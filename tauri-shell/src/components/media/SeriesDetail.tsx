@@ -623,6 +623,24 @@ export function SeriesDetail(props: {
                 )}
               </span>
             )}
+            {/* BUG-495：播放全部 = **总览封面右上角**（媒体通识「海报即播放入口」），
+                绿色 ▶。翻转 BUG-486「放列表下方」旧裁定。起点 = 首个可播集（BUG-262）。 */}
+            {playEps.length > 0 ? (
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="xs"
+                className="absolute right-2 top-2 z-10 h-7 gap-1 px-2 text-[12px]"
+                onClick={() => {
+                  const first = playEps[0]
+                  if (first) props.onPlay(detail.episodes.indexOf(first))
+                }}
+                title={t('media.series.playAllHint')}
+                data-testid="series-play-all"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {t('media.series.playAll')}
+              </Button>
+            ) : null}
           </div>
 
           {/* 标题：**单行省略**（§6.2 用户原话：标题控制好宽度一行显示超出处理）。
@@ -898,8 +916,9 @@ export function SeriesDetail(props: {
                       setEditNonce(0)
                       // BUG-404：聚焦某集时把集级信息并入标题栏面包屑
                       // （「剧名 › S1E3 单集标题」），ContextBar 再前缀「剧集 ›」。
+                      const epCrumb = episodeRowTitle(ep, detail)
                       useStore.getState().setFilesCrumb(
-                        `${detail.title} › ${episodeSlotLabel(ep)} ${episodeRowTitle(ep, detail)}`,
+                        epCrumb ? `${detail.title} › ${epCrumb}` : detail.title,
                       )
                     }}
                     className={`grid w-full grid-cols-[auto_1fr_auto] items-center gap-2 rounded-md px-2 py-1.5 text-left ${
@@ -911,7 +930,11 @@ export function SeriesDetail(props: {
                     <span
                       className={`font-mono text-[10.5px] ${on ? 'text-accent' : 'text-muted'}`}
                     >
-                      {photo ? '🖼' : episodeSlotLabel(ep)}
+                      {photo
+                        ? '🖼'
+                        : ep.ref && (ep.ref.includes('/') || ep.ref.includes('\\'))
+                          ? (ep.ref.split(/[\\/]/).pop() ?? '')
+                          : ''}
                     </span>
                   {/* BUG-260：中列只渲标题，**不回退槽位标签** —— 槽位标签的展位是
                       左列，回退会让无标题分集渲染出 `S1E3S1E3`（与左列逐字重复）。
@@ -1120,26 +1143,8 @@ export function SeriesDetail(props: {
               )
             })}
           </div>
-          {/* BUG-486：播放全部 = **选集器列表下方**（用户两次明示「放在下面,和单集
-              播放应该距离不是很远」——行内 ▶ 的正下方，同列区同语义）。起点 =
-              首个可播集（BUG-262 裁定原文）；列表收起时仍可用（播放不依赖展开）。
-              BUG-476e 的封面覆盖圆钮随本轮撤销。testid `series-play-all` 保留。 */}
-          {playEps.length > 0 ? (
-            <Button
-              variant={TONE_VARIANT.secondary}
-              size="xs"
-              className="mt-0.5 h-7 w-fit gap-1 self-start px-2 text-[12px]"
-              onClick={() => {
-                const first = playEps[0]
-                if (first) props.onPlay(detail.episodes.indexOf(first))
-              }}
-              title={t('media.series.playAllHint')}
-              data-testid="series-play-all"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {t('media.series.playAll')}
-            </Button>
-          ) : null}
+          {/* 播放全部已上移到总览封面右上角（BUG-495 翻转 BUG-486「放列表下方」旧裁定；
+              testid `series-play-all` 保留在封面处，verify 脚本无需改动）。 */}
         </aside>
 
         {/* ============ 右栏：当前单集显示与编辑 ============ */}
@@ -1234,17 +1239,7 @@ export function SeriesDetail(props: {
                       {t('media.episode.viewImage')}
                     </Button>
                   ) : null}
-                  {/* 单一编辑入口（原标题行按钮下移，BUG-197/202 同一开关） */}
-                  <Button
-                    variant={TONE_VARIANT.secondary}
-                    size="xs"
-                    className="h-7 gap-1 px-2 text-[12px]"
-                    onClick={editingEpisode ? closeEdit : openEdit}
-                    data-testid="episode-edit"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    {t('media.episode.editMeta')}
-                  </Button>
+                  {/* 编辑入口已上提至「本集介绍」区同行右上（BUG-495）；此处不再重复。 */}
                   {/* 「给这一集挂图」撤销独立按钮：挂图属「编辑本集」语义，编辑面板
                       图片区已有同一入口（BUG-204 统一编辑）—— 一个语义只留一个入口。 */}
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1411,24 +1406,41 @@ export function SeriesDetail(props: {
                   但可见的重复仍是重复 ⇒ 本次改为右栏仅在「分集独有」时渲染。
                   BUG-203：编辑态隐藏 —— 介绍在编辑面板 textarea 里，正文再渲染一份是
                   第二处重复。 */}
-              {!editingEpisode && !episodeDescriptionIsSeriesLevel(cur, detail) ? (
+              {!editingEpisode ? (
                 <div className="flex flex-col gap-1.5">
-                  <span
-                    className="text-[11px] font-medium text-fg-strong"
-                    data-testid="episode-focus-desc-label"
-                  >
-                    {t('media.episode.sectionDesc')}
-                  </span>
-                  {shouldRenderEpisodeDescription(cur, detail) ? (
-                    <p
-                      className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-muted"
-                      data-testid="episode-focus-desc"
+                  {/* BUG-495：编辑入口与「本集介绍」标签平级、置于右上角（不再在底栏独占一行）。 */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[11px] font-medium text-fg-strong"
+                      data-testid="episode-focus-desc-label"
                     >
-                      {cur.description}
-                    </p>
-                  ) : (
-                    <p className="text-[11px] text-muted/70">{t('media.descEmptyEp')}</p>
-                  )}
+                      {t('media.episode.sectionDesc')}
+                    </span>
+                    <Button
+                      variant={TONE_VARIANT.secondary}
+                      size="xs"
+                      className="h-7 gap-1 px-2 text-[12px]"
+                      onClick={openEdit}
+                      data-testid="episode-edit"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      {t('media.episode.editMeta')}
+                    </Button>
+                  </div>
+                  {/* 仅分集独有介绍才渲染正文（系列级介绍已在左栏总览常驻，右栏不重复，BUG-171/281）；
+                      系列级时仅保留上方标签 + 编辑入口，不渲染误导性「暂无介绍」。 */}
+                  {!episodeDescriptionIsSeriesLevel(cur, detail) ? (
+                    shouldRenderEpisodeDescription(cur, detail) ? (
+                      <p
+                        className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-muted"
+                        data-testid="episode-focus-desc"
+                      >
+                        {cur.description}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-muted/70">{t('media.descEmptyEp')}</p>
+                    )
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1518,7 +1530,7 @@ export function SeriesDetail(props: {
                           <button
                             type="button"
                             onClick={() => detachSource(cur.id, s.itemId)}
-                            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
+                            className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
                             data-testid="episode-source-detach"
                           >
                             {t('media.episode.detachSource')}

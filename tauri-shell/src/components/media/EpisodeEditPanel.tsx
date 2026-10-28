@@ -174,8 +174,8 @@ export function EpisodeEditPanel(props: {
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
         <span>{t('media.episode.editSeason')}</span>
         <input
-          type="number"
-          min={1}
+          type="text"
+          inputMode="numeric"
           value={season}
           onChange={(e) => setSeason(e.target.value)}
           aria-label={t('media.episode.editSeason')}
@@ -184,8 +184,8 @@ export function EpisodeEditPanel(props: {
         />
         <span>{t('media.episode.editEpisodeNo')}</span>
         <input
-          type="number"
-          min={1}
+          type="text"
+          inputMode="numeric"
           value={no}
           onChange={(e) => setNo(e.target.value)}
           aria-label={t('media.episode.editEpisodeNo')}
@@ -194,8 +194,8 @@ export function EpisodeEditPanel(props: {
         />
         <span className="text-muted/70">→</span>
         <input
-          type="number"
-          min={1}
+          type="text"
+          inputMode="numeric"
           value={end}
           onChange={(e) => setEnd(e.target.value)}
           placeholder={t('media.episode.editEpisodeNoEnd')}
@@ -216,15 +216,16 @@ export function EpisodeEditPanel(props: {
 
       {/* BUG-460：序列视角 —— 一张「本剧槽位」一览，先看占用再改号（默认收起，不占版面） */}
       <div className="flex flex-col gap-1">
-        <button
-          type="button"
-          onClick={() => setSlotsOpen((v) => !v)}
-          aria-expanded={slotsOpen}
-          className="self-start rounded px-1.5 py-0.5 text-[10.5px] text-accent hover:bg-accent/10"
-          data-testid="episode-slots-toggle"
-        >
-          {t('media.episode.slotsOwn')} · {props.series.episodes.length}
-        </button>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="self-start px-1.5 text-[10.5px] text-accent hover:bg-accent/10"
+            onClick={() => setSlotsOpen((v) => !v)}
+            aria-expanded={slotsOpen}
+            data-testid="episode-slots-toggle"
+          >
+            {t('media.episode.slotsOwn')} · {props.series.episodes.length}
+          </Button>
         {slotsOpen ? (
           <div className="flex flex-wrap gap-1" data-testid="episode-slots">
             {props.series.episodes.map((e) => {
@@ -338,7 +339,7 @@ export function EpisodeEditPanel(props: {
         className="w-full resize-y rounded-md border border-border-subtle bg-surface px-2 py-1 text-[11px] text-fg-strong"
       />
 
-      <div className="flex gap-2">
+      <div className="flex justify-end gap-2">
         <Button
           size="sm"
           className="h-6 px-2.5 text-[11px]"
