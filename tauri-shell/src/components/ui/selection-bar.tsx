@@ -24,6 +24,7 @@
  */
 import type { ReactNode } from 'react'
 import { Button } from './button'
+import { cn } from '../../lib/utils'
 
 export function SelectionBar({
   count,
@@ -104,29 +105,68 @@ export function SelectAllButtons({
   )
 }
 
-/** 行级选择框：全仓只有这一个尺寸与配色（BUG-393）。 */
+/**
+ * 行级选择框：全仓唯一标准形态（BUG-393），支持 4 态（选中 / 未选 / 已下载 / 已下载+选中）。
+ *
+ * 4 态语义（用户 2026-10-29 裁定）：
+ *   - 未选择且未下载 ⇒ 空心框（透明填充 + 边框），**无 √**；绝不用灰底方块冒充禁用/取消态
+ *     （此前原生 `accent-accent` 未选中=浏览器默认浅灰方块，与禁用/取消灰不可区分，即「灰=选/没选」歧义源）。
+ *   - 已选中 ⇒ accent 填充 + 白 √。
+ *   - 已下载（status=completed）⇒ success(绿) 填充 + 白 √（下载完成即拥为己有，肉眼可辨）。
+ *   - 已下载 + 已选中 ⇒ 绿填充 + 白 √ + accent 外环（标记「同时被选中」）。
+ *
+ * 判据：`checked`(选中) 与 `downloaded`(已完成) 是两个**正交维度**；√ 出现 ⇔ 任一为真。
+ * `downloaded` 缺省 false ⇒ 仅做选择的场景（剧集拆分 / 入库组）仍维持 2 态、零改动。
+ */
 export function RowCheckbox({
   checked,
+  downloaded = false,
   onChange,
   testId,
   ariaLabel,
   disabled,
 }: {
   checked: boolean
+  downloaded?: boolean
   onChange: () => void
   testId: string
   ariaLabel: string
   disabled?: boolean
 }) {
+  const active = checked || downloaded
+  const fill = downloaded ? 'bg-success' : 'bg-accent'
+  const ring = downloaded && checked ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface' : ''
   return (
-    <input
-      type="checkbox"
-      checked={checked}
-      disabled={disabled}
-      onChange={onChange}
-      className="h-4 w-4 cursor-pointer accent-accent"
-      data-testid={testId}
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
       aria-label={ariaLabel}
-    />
+      disabled={disabled}
+      data-testid={testId}
+      onClick={(e) => {
+        e.stopPropagation()
+        onChange()
+      }}
+      className={cn(
+        'flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors',
+        active
+          ? `${fill} border-transparent text-white`
+          : 'border-border-subtle bg-transparent text-transparent',
+        ring,
+        'cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+      )}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.5}
+        className={cn('h-3.5 w-3.5', active ? 'opacity-100' : 'opacity-0')}
+        aria-hidden
+      >
+        <path strokeLinecap="round" strokeLinejoin="round" d="M3.5 8.5l3 3 6-6" />
+      </svg>
+    </button>
   )
 }

@@ -122,19 +122,20 @@ export function DownloadItem({
     >
       <div className="flex items-start justify-between gap-3">
         {/* 行级选中（BUG-353）：点击只切换选中态、不打开详情 Sheet。 */}
-        <label
-          className="mt-0.5 flex shrink-0 cursor-pointer items-center"
+        <div
+          className="mt-0.5 flex shrink-0 cursor-pointer items-center pl-2 pr-3"
           onClick={(e) => e.stopPropagation()}
           title={t('download.item.titleSelect')}
         >
-          {/* BUG-393：行选择框走全仓标准组件（尺寸/配色只有一处定义）。 */}
+          {/* BUG-393：行选择框走全仓标准组件（4 态：选中 / 未选 / 已下载 / 已下载+选中）。 */}
           <RowCheckbox
             checked={!!selected}
+            downloaded={item.status === 'completed'}
             onChange={() => onToggleSelect?.(item.id)}
             testId="download-item-select"
             ariaLabel={t('download.item.ariaSelect')}
           />
-        </label>
+        </div>
         {/* 文件名 + URL */}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -241,7 +242,7 @@ export function DownloadItem({
           绝不以「—」假绿占位 —— 进度与速度分离铁律见 docs/standards/download-progress.md §3） */}
       <div className="mt-3 flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <Progress value={item.progress} animated={isActive} />
+          <Progress value={item.progress} animated={isActive} tone="success" />
         </div>
         {isActive && (
           <span className="shrink-0 font-mono text-xs tabular-nums text-accent">
@@ -253,10 +254,14 @@ export function DownloadItem({
       {/* 元信息（全中文） */}
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
         <span className="font-mono text-fg-mid">
-          {formatBytes(item.downloaded)}
-          {item.total_size > 0 && (
-            <> / {formatBytes(item.total_size)}</>
-          )}
+          {item.status === 'completed'
+            ? formatBytes(item.total_size || item.downloaded)
+            : (
+              <>
+                {formatBytes(item.downloaded)}
+                {item.total_size > 0 && (<> / {formatBytes(item.total_size)}</>)}
+              </>
+            )}
         </span>
         {isActive && item.eta > 0 && (
           <span className="font-mono">{t('download.detail.remaining', { eta: formatEta(item.eta) })}</span>

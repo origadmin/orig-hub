@@ -284,7 +284,7 @@ export function IngestGroupRow({
 
         {/* 进度：条目数为主口径；在传且总量已知时用条目内字节进度（会动） */}
         <div className="mt-3">
-          <Progress value={progress} animated={isActive} />
+          <Progress value={progress} animated={isActive} tone="success" />
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
