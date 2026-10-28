@@ -135,10 +135,7 @@ export function TgOnboarding({
         {/* BUG-389：诊断串 —— 原文照抄（技术细节），但只是证据不是正文。 */}
         {diag && (mode === 'daemonDown' || mode === 'pluginDown' || mode === 'starting') && (
           <div className="mt-3 rounded-md bg-background px-2 py-1.5" data-testid="tg-onboard-diag">
-            <div className="flex items-start gap-2">
-              <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[12px] text-fg-mid">
-                {diag}
-              </code>
+            <div className="flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => void copyDiag()}
@@ -148,6 +145,9 @@ export function TgOnboarding({
                 {copied ? t('global.copied') : t('global.copyDiag')}
               </button>
             </div>
+            <code className="mt-1 block min-w-0 whitespace-pre-wrap break-all font-mono text-[12px] text-fg-mid">
+              {diag}
+            </code>
             {lastError ? (
               <p
                 className="mt-1 break-all font-mono text-[12px] text-danger/90"

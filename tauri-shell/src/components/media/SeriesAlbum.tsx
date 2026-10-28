@@ -71,11 +71,17 @@ export function SeriesAlbum(props: {
                 data-item-id={img.itemId}
                 className="relative h-14 w-14 shrink-0 overflow-hidden rounded border border-border-subtle bg-surface-2"
               >
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] text-muted" aria-hidden>
+                  {t('media.gallery.noPreview')}
+                </span>
                 <img
                   src={img.poster ?? mediaItemUrl(img.itemId)}
                   alt=""
                   loading="lazy"
-                  className={`h-full w-full ${coverFit('photo')}`}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none'
+                  }}
+                  className={`relative h-full w-full ${coverFit('photo')}`}
                 />
               </button>
             ))}

@@ -616,6 +616,7 @@
   "media.gallery.section": "图册 · {n}",
   "media.gallery.groupBatch": "同批图片",
   "media.gallery.groupUngrouped": "未分组",
+  "media.gallery.noPreview": "无预览",
   "media.imagePickerCancel": "取消",
   "media.imagePickerConfirm": "确认挂图",
   "media.importDir": "导入目录",

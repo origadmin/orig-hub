@@ -616,6 +616,7 @@
   "media.gallery.section": "Gallery · {n}",
   "media.gallery.groupBatch": "Same batch",
   "media.gallery.groupUngrouped": "Ungrouped",
+  "media.gallery.noPreview": "No preview",
   "media.imagePickerCancel": "Cancel",
   "media.imagePickerConfirm": "Attach",
   "media.importDir": "Import folder",
