@@ -700,14 +700,27 @@ async fn delete_one(
 async fn events(
     State(st): State<Arc<AppState>>,
 ) -> Sse<impl futures::Stream<Item = Result<Event, std::convert::Infallible>>> {
+    /*
+     * BUG-505：订阅建立后**立刻补一条 `activity`**（「订阅即对齐」）。
+     *
+     * 广播是「变化才发」，所以一个刚连上的订阅者要等到世界再变一次才知道该拉
+     * —— 冷启动时窗口可能空着几分钟（没有任何任务在动）。补这一条让消费方
+     * 一连上就拉一次权威快照；它不代表「变了」，只代表「现在可以对齐了」，
+     * 语义与真实变了的那条事件**完全相同**（载荷都是 `{}`），消费方不需要区分。
+     */
+    let hello = futures::stream::once(async {
+        Ok::<Event, std::convert::Infallible>(
+            Event::default().event("activity").data("{}"),
+        )
+    });
     let rx = st.events.subscribe();
-    let stream = BroadcastStream::new(rx).filter_map(|r| async move {
+    let live = BroadcastStream::new(rx).filter_map(|r| async move {
         match r {
             Ok(ev) => Some(Ok(Event::default().event(ev.name()).data(ev.data_json()))),
             Err(_) => None,
         }
     });
-    Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
+    Sse::new(hello.chain(live)).keep_alive(axum::response::sse::KeepAlive::default())
 }
 
 /// GET /api/activity — 传输中**只读**聚合视图（BUG-077 方案 (a)）。

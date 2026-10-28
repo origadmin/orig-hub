@@ -995,8 +995,8 @@
   "tg.caching": "缓存中",
   "tg.cachingProgress": "缓存中 {n}/{total}",
   "tg.cancel": "取消",
-  "tg.channelCollapse": "收起频道节",
-  "tg.channelExpand": "展开频道节",
+  "tg.channelCollapse": "收起订阅分组节",
+  "tg.channelExpand": "展开订阅分组节",
   "tg.channelSearchScope": "频道",
   "tg.clearCache": "清理缓存",
   "tg.clearCacheFile": "清除缓存文件",
@@ -1092,7 +1092,7 @@
   "tg.monitoring": "监控中",
   "tg.monitorToggleHint": "打开＝跟踪这个频道的新内容；关闭＝不再跟踪",
   "tg.navAll": "全部订阅",
-  "tg.navChannels": "频道",
+  "tg.navChannels": "订阅分组",
   "tg.navMonitor": "监控频道",
   "tg.needsConfig": "尚未配置 Telegram API 凭证",
   "tg.needsConfigHint": "去「设置 → 账号」填写 api_id 与 api_hash（在 my.telegram.org 创建应用即可获取）。保存后服务会自动重启生效，无需手动操作。",
@@ -1207,5 +1207,10 @@
   "ui.titleBar.close": "关闭",
   "ui.titleBar.maximize": "最大化",
   "ui.titleBar.minimize": "最小化",
-  "ui.titleBar.restore": "还原"
+  "ui.titleBar.restore": "还原",
+  "tg.syncAdded": "本次新增 {n} 条",
+  "tg.syncNoNew": "本轮没有新内容",
+  "tg.syncBusy": "另一轮同步正在进行，稍后再试",
+  "common.refreshAll": "刷新",
+  "common.refreshed": "已刷新"
 }

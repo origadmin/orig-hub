@@ -59,6 +59,14 @@ const TG_START_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// 的失职，必须自愈而不是等用户去点开关。
 const TG_SUPERVISE_INTERVAL: Duration = Duration::from_secs(15);
 
+/// BUG-505：活动快照探测间隔（**全应用唯一的轮询点**）。
+///
+/// 2s 的取舍：进度条要跟手（人眼可辨的停顿阈值约 2-3s），而一次快照只是
+/// 读本进程任务表 + 一次到 orig-tg 的本地 HTTP，代价远低于前端原先 5 处
+/// 不同节奏的定时器之和。变化才广播 —— 稳态（没有任何任务）时这条循环
+/// 只产生空转，不产生任何网络事件。
+const ACTIVITY_WATCH_INTERVAL: Duration = Duration::from_millis(2000);
+
 /// 两次真正 spawn 之间的最小间隔：避免二进制缺失等**永久失败**下每 15s 起一个
 /// 立刻就死的进程（进程风暴）。探测本身是廉价的本机 connect，不受此限制。
 const TG_SPAWN_COOLDOWN: Duration = Duration::from_secs(60);
@@ -721,6 +729,33 @@ impl AppState {
     pub async fn tg_restart(&self) -> std::io::Result<bool> {
         self.tg_stop().await;
         self.tg_start().await
+    }
+
+    /// BUG-505：**全应用唯一的活动轮询点**（此前是前端 5 处 `setInterval` 各拉一遍，
+    /// 后台另有 TG 30s 一轮，同一件事被四个驱动者重复触发）。
+    ///
+    /// 只做两件事：算快照 → 与上次指纹不同就广播 `activity` 事件。前端收到后
+    /// 自己拉一次权威快照 —— 事件里**不带**快照副本，否则等于在事件里养第二份
+    /// 会漂移的数据（§「唯一真相源」）。
+    ///
+    /// 为什么放在 daemon 而不是桌面壳：daemon 才是两侧任务的真源（普通下载在它
+    /// 内存里、TG 缓存任务在它的子进程里），壳或前端去探测都是隔着两层猜。
+    ///
+    /// 无订阅者时 `send` 返回 `Err`（只是没人听），不是故障，故忽略返回值。
+    pub async fn activity_watch(self: &Arc<Self>) {
+        let mut last: Option<u64> = None;
+        loop {
+            tokio::time::sleep(ACTIVITY_WATCH_INTERVAL).await;
+            let snap = crate::activity::collect(self, crate::activity::Scope::Active).await;
+            let fp = crate::activity::fingerprint(&snap);
+            if last == Some(fp) {
+                continue;
+            }
+            last = Some(fp);
+            let _ = self
+                .events
+                .send(orig_core::protocol::SseEvent::ActivityChanged);
+        }
     }
 
     /// TG 托管巡检（BUG-177）：daemon 是 orig-tg 的**唯一所有者**，

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronDown, ChevronRight, ChevronUp, Plus, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronUp, History, Plus, Search } from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
 import { Input } from './ui/input'
@@ -1126,15 +1126,23 @@ export function TgPanel(
     void refreshCacheTasks()
   }, [tgBroken, refreshCacheTasks])
 
-  /** 有活跃任务时才轮询（无任务零开销）：5s 一次、固定节拍（BUG-030：1s 过频致卡顿）。
-   *  依赖只用布尔 `hasActive`——任务进度变化不会重建 interval，节拍恒定不抖动。
-   *  缓存管理面板打开时主轮询暂停：面板自轮 tasks/all（5s），避免双源重复请求。 */
-  const hasActiveTask = activeTask !== null
+  /**
+   * BUG-505：任务进度**不再由本组件定时器驱动**。
+   *
+   * 旧实现是「有活跃任务就每 5s 拉一次 /api/tg/cache/tasks」，而 daemon 侧
+   * 另有 activity 聚合探测、下载域还有自己的轮询 —— 同一批任务被几条链以
+   * 不同节奏重复拉。现在：daemon 每 2s 算一次活动快照，变了就发 `activity`
+   * 事件，store 递增 `activityRev`，这里订阅它即可（有活跃任务时自然每 2s 一次，
+   * 空闲时一次都不发）。
+   *
+   * 保留首拉：切进面板/刷新后要立刻恢复「缓存中 n/N」与已完成标记。
+   */
+  const activityRev = useStore((s) => s.activityRev)
   useEffect(() => {
-    if (tgBroken || !hasActiveTask || cacheManagerOpen) return
-    const timer = setInterval(() => void refreshCacheTasks(), 5000)
-    return () => clearInterval(timer)
-  }, [tgBroken, hasActiveTask, cacheManagerOpen, refreshCacheTasks])
+    if (tgBroken) return
+    if (cacheManagerOpen) return
+    void refreshCacheTasks()
+  }, [tgBroken, cacheManagerOpen, activityRev, refreshCacheTasks])
 
   /** feed 最新值（供不依赖 feed 身份的进度刷新读取） */
   const feedRef = useRef<FeedItem[]>([])
@@ -1374,10 +1382,15 @@ export function TgPanel(
       }
     }
     void run()
-    const h = setInterval(run, 60_000)
+    /*
+     * BUG-505：60s 的前端轮询已删 —— orig-tg 的 monitor 自己每 30s 跑一轮增量
+     * 同步（`monitor.rs`），前端再排一条 60s 只是同一件事的第二个驱动者，
+     * 且两条节奏互不知情（用户原话「为什么那么多轮询」）。
+     * 前端只在**进入时**跑一轮（补足「刚切进来」的新鲜度），其余交给后台；
+     * 新内容入库会经 daemon 的 activity 事件回来，未读数照样跟着走。
+     */
     return () => {
       cancelled = true
-      clearInterval(h)
     }
     // BUG-437：计入规则视图 —— 切进/切出规则都要重挂（节拍恒定，不留陈旧闭包）。
   }, [selectedId, monitoredSet, tgFilterId])
@@ -1816,7 +1829,31 @@ export function TgPanel(
     if (syncing) return
     setSyncing(true)
     try {
-      await syncTgMonitor()
+      /*
+       * BUG-505：手工通道**必须消费返回值**。旧实现 `await syncTgMonitor()` 之后
+       * 把 `{ started, added }` 整个丢掉 —— 用户点了「拉取新内容」，不管拉到几条
+       * 界面都一模一样，只能靠猜（对照前端轮询分支：它用了 `added` 并联动未读与
+       * 规则命中）。现在两者走同一套回报。
+       */
+      const r = await syncTgMonitor()
+      if (!r.started) {
+        // 另一轮正在跑：不是失败，如实说清，别装作拉过了。
+        setToast(t('tg.syncBusy'))
+      } else if (r.added > 0) {
+        setToast(t('tg.syncAdded', { n: r.added }))
+      } else {
+        // 关闭原则：零新增也必须开口。沉默 = 用户以为按钮坏了。
+        setToast(t('tg.syncNoNew'))
+      }
+      if (r.added > 0) {
+        // 未读徽标与规则命中数必须跟着走（旧写法只有轮询分支做，手工分支漏）。
+        void listTgMonitorFilters()
+          .then((f) => setFilters(f))
+          .catch(() => {})
+        void listTgMonitoredChannels()
+          .then((m) => setMonitoredList(m))
+          .catch(() => {})
+      }
       if (selectedId !== null) {
         stickBottomRef.current = true
         if (selectedMonitored) {
@@ -2166,14 +2203,14 @@ export function TgPanel(
         {/*
          * 单一滚动容器（设计 §2.1）：撤掉监控节的 max-h-56 与分组节的 flex-1 各自限高
          * ——「规则多了挤垮分组」在结构上不可能发生（诉求②的结构性修法）。
-         * 消费序：③ 筛选（每日第一眼）→ ② 监控 → ① 频道（默认折叠 = 优先级表达）。
+         * 消费序：③ 收集规则（每日第一眼）→ ② 监控频道 → ① 订阅分组（默认折叠 = 优先级表达）。
          * （BUG-330 第三次复报：监听链状态条与 ①②③ 漏斗编号为无授权元素，已撤——
          *  元素授权台账见 BUG-330 复报记录；常量计数仍与 API 真值同源。）
          */}
         {/*
          * 单一滚动容器（设计 §2.1）：撤掉监控节的 max-h-56 与分组节的 flex-1 各自限高
          * ——「规则多了挤垮分组」在结构上不可能发生（诉求②的结构性修法）。
-         * 消费序：③ 筛选（每日第一眼）→ ② 监控 → ① 频道（默认折叠 = 优先级表达）。
+         * 消费序：③ 收集规则（每日第一眼）→ ② 监控频道 → ① 订阅分组（默认折叠 = 优先级表达）。
          */}
         <div className="min-h-0 flex-1 overflow-y-auto">
           {/* ===== ③ 筛选 · 我需要监听的内容（消费序①，默认展开） ===== */}
@@ -2462,7 +2499,13 @@ export function TgPanel(
               </div>
             )}
           </section>
-          {/* ===== ② 监控 · 只检查这些频道的更新（消费序②，只读投影 §2.7） ===== */}
+          {/*
+           * ===== ② 监控频道 · 我在持续跟踪的频道（消费序②） =====
+           *
+           * BUG-503：节名即对象类型（监控中的**频道**），行是频道实体行：
+           * 行内 Switch 是监控布尔的控件（与第二列分组内频道行同一行模型），
+           * 行尾 History 图标是「补齐历史」，节头「拉取新内容」是区级动作。
+           */}
           <section id="tg-section-monitor" className="border-b border-border-subtle/60">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               <button
@@ -2519,6 +2562,7 @@ export function TgPanel(
                         <button
                           onClick={() => openMonitored(ch.id)}
                           data-testid="tg-monitor-row"
+                          data-channel-id={ch.id}
                           className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left"
                         >
                           {/* BUG-454：头像只取可辨识字符，装饰符号（「【」等）不再当头像 */}
@@ -2560,12 +2604,33 @@ export function TgPanel(
                               ch.oldestMessageDate ? fmtDateOnly(ch.oldestMessageDate) : '',
                             )
                           }}
-                          className="h-9 shrink-0 px-2 text-[12px]"
+                          aria-label={t('tg.backfill')}
+                          className="h-8 w-8 shrink-0 px-0"
                         >
-                          {t('tg.backfill')}
+                          <History className="h-3.5 w-3.5" aria-hidden="true" />
                         </Button>
-                        {/* §2.7 单一写面：行尾 ✕ 已撤 —— 取消监控的唯一入口上移到
-                            主列频道实体行（与分组管理列表的 Switch 同写面）。 */}
+                        {/*
+                         * BUG-503：监控布尔控件就在**这一行**——它与第二列分组内
+                         * 频道行的 Switch 是同一个行模型、同一句话（开＝跟踪这个
+                         * 频道，关＝不再跟踪），不是第二个写面。
+                         *
+                         * 此前这一行只有一颗只读徽标、行尾 ✕ 被撤，取消监控只剩
+                         * 第二列分组列表一处 ⇒ 用户在左栏看着「我在跟这些频道」
+                         * 却关不掉任何一个（BUG-502 收写面收过头的地方）。
+                         */}
+                        <div
+                          className="flex shrink-0 items-center pr-1"
+                          title={t('tg.monitorToggleHint')}
+                          data-testid="tg-monitor-row-switch-slot"
+                          data-channel-id={ch.id}
+                        >
+                          <Switch
+                            checked
+                            onChange={(v) => {
+                              if (!v) void removeMonitor(ch.id)
+                            }}
+                          />
+                        </div>
                       </div>
                       {/*
                        * 回溯进行中：进度**必须可见**。回溯是长跑（后台每轮一页），
@@ -2796,7 +2861,7 @@ export function TgPanel(
             )}
           </section>
 
-          {/* ===== ① 频道 · 来源（消费序③，默认折叠） ===== */}
+          {/* ===== ① 订阅分组 · 来源（消费序③，默认折叠） ===== */}
           <section id="tg-section-channels">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               <button
@@ -2850,6 +2915,7 @@ export function TgPanel(
                     <button
                       key={sec.key}
                       data-testid="tg-group-row"
+                      data-group-key={sec.key}
                         onClick={() => {
                           onTgModeChange(tgModeOfGroupKey(sec.key))
                         }}
@@ -3122,8 +3188,19 @@ export function TgPanel(
               )}
               <TgAvatar id={selectedChannel.id} title={selectedChannel.title} size={9} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-fg-strong">
-                  {selectedChannel.title}
+                <p className="flex min-w-0 items-baseline gap-1.5 text-sm font-semibold text-fg-strong">
+                  <span className="truncate">{selectedChannel.title}</span>
+                  {/* BUG-502/503：状态是**事实陈述**，与 @username 同级，不是按钮、
+                      不占动作位；改状态回频道实体行的 Switch。此前这里放的是
+                      Chip +「取消监控」两颗并列件，读起来是「状态按钮 + 命令按钮」。 */}
+                  {monitoredSet.has(selectedChannel.id) ? (
+                    <span
+                      className="shrink-0 text-[12px] font-normal text-muted"
+                      data-testid="tg-channel-monitored-state"
+                    >
+                      {t('tg.monitoring')}
+                    </span>
+                  ) : null}
                 </p>
                 {selectedChannel.username && (
                   <p className="truncate text-[12px] text-muted">
@@ -3132,17 +3209,10 @@ export function TgPanel(
                 )}
               </div>
               {/*
-               * BUG-502：频道头部**不再承载任何监控控件**。
-               *
-               * 旧实现在这里摆了「监控中 Chip」+「取消监控」两颗相邻件 —— 一个只读
-               * 状态件占着动作位，读起来就是「状态按钮 + 命令按钮」两个按钮；用户连
-               * 续多轮报的就是这一对。根因不是样式，是**同一个布尔被表达了四次**
-               * （频道实体行 Switch、Chip、取消按钮、未监控时的「添加监控」）。
-               *
-               * BUG-477 已裁定「频道属于监控，改的是频道」：监控这个布尔的唯一写面
-               * 是**频道实体行的 Switch**（分组/频道列表里每一行右侧那颗），头部只
-               * 显示身份（头像 / 标题 / @username）。要改监控状态就回到那条频道行，
-               * 层级纪律同 BUG-324（条目级动作不下放到节头、不上提到详情页）。
+               * BUG-502：头部**不承载监控写面**（写面 = 频道实体行的 Switch）。
+               * 状态以纯文本并入标题行（见上），因此「状态」与「能不能点」不再
+               * 混在同一个位置；BUG-503 又把写面补回左栏监控频道行——那里也是
+               * 频道实体行，用户看着「我在跟这些」就能直接关掉。
                */}
             </header>
 

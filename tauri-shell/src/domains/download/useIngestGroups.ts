@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchDownloads, fetchSources, downloadControl, removeDownload, type ActivityTask } from '../../api/daemon'
 import type { TgCacheTask } from '../../types'
 import { t as translate } from '../../i18n'
+import { useStore } from '../../store/useStore'
 import {
   groupIngestTasks,
   ingestActionsFor,
-  isCacheActive,
   summarizeGroups,
   type IngestAction,
   type IngestGroup,
@@ -13,7 +13,8 @@ import {
 } from './ingestGroups'
 
 /**
- * TG 入库任务的**单一数据源 + 单一轮询点**（BUG-300 / M3 修正，2026-10-15 复报后收敛）。
+ * TG 入库任务的**单一数据源**（BUG-300 / M3 修正，2026-10-15 复报后收敛）。
+ * 自 BUG-505 起**不再是轮询点**：节奏由 daemon 的 `activity` 事件决定。
  *
  * 数据源 = daemon `GET /api/activity`（`scope=all`）：
  *   - 这是为「引擎下载 + orig-tg 缓存」统一设计的只读聚合端点（五铁律：不改存储、
@@ -25,14 +26,15 @@ import {
  *   - 比首版的 orig-tg 直连更贴近「单一聚合入口」裁定；orig-tg 不可达时端点仍 200，
  *     仅 `sources.cache.available=false`，前端照常渲染其余来源。
  *
- * 轮询三律（AGENTS.md §5）：
- *   ① **有活才轮**：列表里还有**在传**（queued/running）的对象才续轮，没有在传
- *      的 ⇒ 停轮（停滞的 failed/interrupted 不算活：它永远不会自己变好，见
- *      `hasWork` 声明处；行照常显示，只是不轮）；
- *      **例外（BUG-318）**：最近一次拉取是「来源不可用」（orig-tg 取不到）时必须续轮
- *      —— 未知状态若停轮，orig-tg 恢复后不会自动回血，用户看到的「数据丢失」
- *      将一直持续到手动刷新；
- *   ② **等值短路**：签名（id|status|done|error|priority）不变则不 setState，避免每拍重渲染；
+ * 刷新三律（AGENTS.md §5，BUG-505 改写）：
+ *   ① **事件驱动**：数据变化只由 daemon 的 `activity` 事件驱动（它每 2s 算一次
+ *      全来源活动快照，变了才发）。本 hook 不再持有任何定时器 —— 空闲时零请求，
+ *      有任务时事件密度自动跟着任务走。
+ *      旧实现是「有活才轮 / 未知态退避续轮」，那套逻辑连同 `hasWork`、
+ *      `unknownStreak` 一起删了：它存在的唯一理由是「没人告诉前端什么时候变了」，
+ *      而现在有人告诉了。来源恢复也不再靠前端定时空转发现 —— daemon 的探测任务
+ *      会发现 `available` 翻转并广播，恢复延迟更短。
+ *   ② **等值短路**：签名（id|status|done|error|priority）不变则不 setState，避免重渲染；
  *   ③ **卸载即停**：组件卸载后不再回写状态。
  *
  * ## BUG-343：未知态退避续轮 + 停滞不停轮（2026-10-20 用户报障「一直在请求、
@@ -107,9 +109,6 @@ function toCacheTask(t: ActivityTask): TgCacheTask {
   }
 }
 
-/** 轮询间隔：入库按条目推进，且该端点每次读 SQLite（BUG-085 已知豁免），3s 是折中。 */
-const DEFAULT_INTERVAL_MS = 3000
-
 /** 同键批次的任务签名（用于等值短路与变化检测）。
  * `priority` 必须进签名（BUG-277 同款教训）：只看进度会漏掉「只有优先下载变了」
  * 的刷新 —— 顺序与徽标都不更新，用户点了像没点。 */
@@ -155,42 +154,23 @@ export interface UseIngestGroupsResult {
   remove: (task: TgCacheTask) => Promise<void>
 }
 
-export function useIngestGroups(
-  intervalMs: number = DEFAULT_INTERVAL_MS,
-  enabled: boolean = true,
-): UseIngestGroupsResult {
+export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult {
   const [tasks, setTasks] = useState<TgCacheTask[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<string | null>(null)
   const [downloadUnavailable, setDownloadUnavailable] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
+  /**
+   * BUG-505：数据变化的**唯一驱动**是 daemon 的 `activity` 事件（全来源活动集
+   * 变了才发）。此前这里有一套自调度轮询（3s 起、未知态退避到 30s），与
+   * TgPanel 的 5s/60s、缓存弹窗的定时器并存 ⇒ 同一份 `/api/activity` 被多条
+   * 链以不同节奏重复拉取。现在节奏由 daemon 决定，前端零定时器。
+   */
+  const activityRev = useStore((s) => s.activityRev)
 
   const inFlight = useRef(false)
   const lastSig = useRef<string | null>(null)
-  /**
-   * 最近一次拉取是否「来源不可用」（BUG-318）。未知态必须续轮：停轮 ⇒ orig-tg
-   * 恢复后不自动回血，用户观感 = 数据丢了一直不回来。
-   */
-  const sourceUnknown = useRef(false)
-  /**
-   * 连续「来源不可用」的拉取次数（BUG-343 退避档位）：
-   * 1 次 ⇒ 3s 内快速回探；2 次 ⇒ 15s；≥3 次 ⇒ 30s 封顶。任一成功拉取归零。
-   */
-  const unknownStreakRef = useRef(0)
-  /**
-   * 是否有活（在传/停滞）需要**跟手轮询** —— 由数据推导，不额外维护状态。
-   *
-   * 只数真实在跑的任务，**不含**「来源未知」：两者是不同的轮询理由（跟手进度 /
-   * 等恢复回血），混进同一个布尔会让退避分支变成死代码——`schedule` 的
-   * `!active && sourceUnknown` 永真不了，不可用窗口照旧 3s 死磕（BUG-343
-   * 修的就是这个，探针 `_probe_bug343_polling.cjs` 的退避档位断言守它）。
-   *
-   * 初值**必须是 true**：首轮无论如何都要拉一次，否则「无活 ⇒ 不拉 ⇒ 永远无活」
-   * 是死锁（实测表现：下载页永久停在「加载中…」）。
-   */
-  const hasWork = useRef(true)
-
   useEffect(() => {
     // 按视图在场门控（2026-10-16）：下载域不在场 ⇒ 不拉、不起轮。已拉到的行与
     // overview 保留（徽标/状态栏只读快照），切回下载域时本 effect 重建立即补拉。
@@ -198,17 +178,13 @@ export function useIngestGroups(
     // 仍被本门控挡住 —— 语义正确：调用方在场才需要刷新。
     if (!enabled) return
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | null = null
     /**
-     * @param guarded 是否启用重入保护。
-     *
-     * 首次（含 StrictMode 的第二次挂载）**必须不设防**：若首轮就被上一次
-     * 尚未返回的请求挡掉，而那次请求又因 effect 重建被标记取消、在 `finally`
-     * 里跳过状态回写，就会形成「没人写状态 + 没人再发请求」的死锁。
-     * 只有周期轮询需要防重叠（上一拍没回就不追加）。
+     * 事件驱动的拉取**仍然要防重入**：一次活动变化可能连带多次事件（例如一批
+     * 任务同时结束），上一拍没回就再发一遍等于自己造出脉冲式请求。
+     * 注意第一次拉取（挂载时）必须放行 —— `inFlight` 初始为 false，天然放行。
      */
-    const pull = async (guarded: boolean) => {
-      if (guarded && inFlight.current) return
+    const pull = async () => {
+      if (inFlight.current) return
       inFlight.current = true
       try {
         // BUG-395 第一步：健康从独立的 `/api/sources`（~200B）取，与 58KB 任务列表解耦；
@@ -223,7 +199,6 @@ export function useIngestGroups(
         const cacheSrc = (health.sources ?? []).find((s) => s.kind === 'cache')
         const srcUnavailable = cacheSrc != null && cacheSrc.available === false
         if (cancelled) return
-        sourceUnknown.current = srcUnavailable
         // BUG-355：下载源可用性也纳入横幅判据（不再只盯 cache）。全 outage 时两侧都
         // 不可用，横幅须如实报「TG 与普通下载均不可用」，而非写死「普通下载不受影响」。
         const dlSrc = (health.sources ?? []).find((s) => s.kind === 'download')
@@ -233,13 +208,11 @@ export function useIngestGroups(
         if (srcUnavailable) {
           // 取到不取到都不知道 ⇒ 绝不清空已拉到的行（清空即用户观感的数据丢失），
           // 只把原因交给 banner；行继续显示为「断开前的最后快照」。
-          unknownStreakRef.current = Math.min(unknownStreakRef.current + 1, 8)
-          // BUG-141：同上，兜底文案走 i18n。
+          // BUG-141：兜底文案走 i18n。
           setUnavailable(cacheSrc?.error ?? translate('download.ingest.errTgUnavailable'))
           setError(null)
           return
         }
-        unknownStreakRef.current = 0
         setUnavailable(null)
         setError(null)
         const next = (Array.isArray(data?.tasks) ? data.tasks : [])
@@ -253,9 +226,8 @@ export function useIngestGroups(
         }
       } catch (e) {
         if (cancelled) return
-        // daemon 都没通：同样是「未知」⇒ 续轮（恢复后自动回血），行不动。
-        sourceUnknown.current = true
-        unknownStreakRef.current = Math.min(unknownStreakRef.current + 1, 8)
+        // daemon 都没通：同样是「未知」⇒ 行不动、只留原因。恢复由 daemon 侧的
+        // 探测任务发现（它每 2s 算一次快照，恢复即广播），这里不需要自己回血。
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         inFlight.current = false
@@ -263,64 +235,29 @@ export function useIngestGroups(
       }
     }
 
-    /**
-     * 自调度轮询（BUG-343）：取代固定 3s setInterval——节奏由状态推导：
-     *   ① 无活 + 来源已知 ⇒ **休眠**（一个请求都不发；`refresh()` 重激活）；
-     *   ② 无活 + 来源未知 ⇒ 续轮但退避（3s→15s→30s，BUG-318 回血保留、
-     *      请求量降一个量级——用户报障的「3s 死磕、数据不动」正解）；
-     *   ③ 有活 ⇒ 3s 基础节奏（进度跟手）。
-     * 休眠态不续排定时器：门在回调里，命中即不再 schedule。
+    /*
+     * BUG-505：**没有定时器**。事件（daemon `activity`）→ `activityRev` 变化 →
+     * 本 effect 重建 → 拉一次权威快照。`tick` 只服务手动刷新（`refresh()`）。
      *
-     * `hasWork` 只数真实在跑的任务（见其声明处）：来源未知是**另一个**轮询
-     * 理由，走 ② 的退避档，不并进 ③ 的跟手档。
+     * 为什么这样比退避轮询更稳：旧实现在「来源未知」时要靠自己定时空转去
+     * 发现 orig-tg 恢复（3s→15s→30s）；现在 daemon 每 2s 探一次快照，
+     * 恢复那一刻 `available` 翻转 ⇒ 指纹变 ⇒ 广播 ⇒ 这里立刻重拉。
+     * 恢复延迟**更短**，且不依赖前端窗口是否开着。
      */
-    const schedule = () => {
-      if (cancelled) return
-      const work = hasWork.current
-      let delay = intervalMs
-      if (!work && sourceUnknown.current) {
-        // streak = 已连续取不到的次数：1 次 ⇒ 3s 内快速回探（监督重启实测
-        // 5s 内拉回，别错过恢复窗口），2 次 ⇒ 15s，≥3 次 ⇒ 30s 封顶。
-        const streak = unknownStreakRef.current
-        delay = streak >= 3 ? 30_000 : streak === 2 ? 15_000 : intervalMs
-      }
-      timer = setTimeout(() => {
-        if (cancelled) return
-        if (!hasWork.current && !sourceUnknown.current) return
-        void pull(true).then(schedule, schedule)
-      }, delay)
-    }
-
-    void pull(false).then(schedule, schedule)
+    void pull()
     return () => {
       cancelled = true
-      if (timer) clearTimeout(timer)
     }
-  }, [intervalMs, tick, enabled])
+  }, [activityRev, tick, enabled])
 
   const groups = useMemo(() => groupIngestTasks(tasks), [tasks])
   const overview = useMemo(() => summarizeGroups(groups), [groups])
 
   /**
-   * 有活才轮 + **未知态退避续轮**（BUG-318 + BUG-343）：没有在传的任务且来源
-   * 已知 ⇒ 停轮休眠；来源未知（orig-tg 不可用 / daemon 没通）时轮询理由切到
-   * 「等恢复」，走退避档位（3s→15s→30s）而不是 3s 死磕，恢复后自动回血不停。
-   *
-   * 两个判定分属不同的 ref：`hasWork` 只数**在传**（queued/running）任务，
-   * `sourceUnknown` 不并进来（并进来退避分支就永不可达，见 `schedule` 注释）。
-   *
-   * **为什么停滞（failed/interrupted）不算「有活」**（BUG-343 用户报障的实地
-   * 形态）：停滞任务永远不会自己变好——orig-tg 重启时把残留 running 降级成
-   * `interrupted` 且**不**自动重跑（main.rs 的 stale 降级 + RETRYABLE_STATES
-   * 只响应显式 retry）。对它 3s 轮询 = 用户原话「一直在请求、数据完全不更新」：
-   * 行照样摊在概览里（显示不变），但没有任何可跟手的进度。只有用户重试
-   * （或另一个在场窗口代劳）才该把节奏拉回 3s——那一刻它就是 running 了。
+   * 手动刷新（页面级刷新按钮 / 动作后的即时校正）。
+   * 自动刷新不再由本 hook 自己排期，见 effect 上方的 BUG-505 说明。
    */
-  hasWork.current = groups.some((g) => isCacheActive(g.latest.status))
-
   const refresh = useCallback(() => {
-    // 停轮后重新起轮：先解掉「无活」门禁，再触发一次即时拉取。
-    hasWork.current = true
     setTick((n) => n + 1)
   }, [])
 

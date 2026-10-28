@@ -408,6 +408,35 @@ pub async fn collect(st: &AppState, scope: Scope) -> ActivitySnapshot {
     snap
 }
 
+/// BUG-505：活动快照的**内容指纹**，只回答「变了没有」，不参与任何业务判断。
+///
+/// 为什么用 `DefaultHasher` 而不是稳定哈希：同一个进程内前后两次比较即可，
+/// 跨进程/跨版本不需要一致（换算法最多让第一次探测多发一条事件，无害）。
+///
+/// 为什么以整份快照序列化为输入：任何字段变化（新增/结束一条任务、进度、
+/// 来源从不可用恢复）都必须触发一次刷新 —— 逐字段挑「重要字段」会漏，
+/// 漏的表现就是「界面数字卡住」（BUG-492 的老毛病）。
+pub fn fingerprint(snap: &ActivitySnapshot) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut v = serde_json::to_value(snap).unwrap_or(serde_json::Value::Null);
+    /*
+     * `generated_at` 必须摘掉：它每次探测都不同（它描述「这份快照什么时候算的」，
+     * 不描述「世界变了没有」）。带上它 = 每 2s 必判「变了」= 恒定广播
+     * = 前端又变回每 2s 全量拉一次，比修复前更糟。
+     * 实测证据：2026-10-29 首次落地时静置 20s 里 `/api/tg/cache/tasks` 被拉了
+     * 10 次（每 2s 一次），正是这个字段在抖。
+     *
+     * 其余字段一律保留（含 speed/eta/progress/itemBytes）：任务在跑时它们本来就
+     * 该变，变了就该让前端跟手 —— 那不是噪声，是用户要的进度。
+     */
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("generated_at");
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.to_string().hash(&mut h);
+    h.finish()
+}
+
 /// 仅计算来源健康，不含任务列表、不随 `scope` 变（BUG-395 第一步）。
 ///
 /// 与 `collect` 对 `sources.available` 的计算逐字一致：

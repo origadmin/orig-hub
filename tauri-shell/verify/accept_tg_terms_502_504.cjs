@@ -165,18 +165,34 @@ const readLocale = (lang) =>
       const clickables = Array.from(h.querySelectorAll('button, a, [role="button"]')).map((b) =>
         (b.innerText || '').replace(/\s+/g, ' ').trim(),
       )
-      return { txt, buttons, clickables }
+      const stateEl = h.querySelector('[data-testid="tg-channel-monitored-state"]')
+      return {
+        txt,
+        buttons,
+        clickables,
+        stateTag: stateEl ? stateEl.tagName.toLowerCase() : null,
+        stateInButton: !!stateEl?.closest('button'),
+      }
     })
     if (!head) throw new Error('找不到 tg-channel-header')
 
-    const banned = /监控中|取消监控|添加监控/
+    /*
+     * BUG-503 修正判据（原来只查「头部文本不含监控中」）：
+     * 状态**陈述**与状态**控件**是两件事。BUG-502 禁止的是「状态件占动作位」
+     * ——颗只读 Chip 与颗命令按钮并排，读起来是两颗按钮。
+     * 标题行里一个纯文本「监控中」（span，不可点、无边框、与 @username 同排）
+     * 不构成写面，且回答「这个频道在不在监控里」。所以判据改为：
+     *   ① 头部不存在任何监控**动作**可点件；
+     *   ② 若出现状态词，必须是不可点的纯文本，且不得包在 button 里。
+     */
+    const banned = /取消监控|添加监控/
     const hits = head.clickables.filter((t) => banned.test(t))
-    const hasChipText = /监控中/.test(head.txt)
+    const stateIsText = head.stateTag === null || (head.stateTag === 'span' && !head.stateInButton)
     check(
-      '502-① 频道头内不存在任何监控写面（Chip / 取消 / 添加）',
-      hits.length === 0 && !hasChipText,
-      hits.length || hasChipText
-        ? `命中=${JSON.stringify(hits)} 头部文本=${JSON.stringify(head.txt)}`
+      '502-① 频道头内不存在任何监控写面（取消/添加按钮）',
+      hits.length === 0 && stateIsText,
+      hits.length || !stateIsText
+        ? `命中=${JSON.stringify(hits)} 状态件标签=${head.stateTag} 包在按钮里=${head.stateInButton}`
         : `头部文本=${JSON.stringify(head.txt)}`,
     )
 

@@ -995,8 +995,8 @@
   "tg.caching": "Caching",
   "tg.cachingProgress": "Caching {n}/{total}",
   "tg.cancel": "Cancel",
-  "tg.channelCollapse": "Collapse channels section",
-  "tg.channelExpand": "Expand channels section",
+  "tg.channelCollapse": "Collapse subscription groups",
+  "tg.channelExpand": "Expand subscription groups",
   "tg.channelSearchScope": "Channels",
   "tg.clearCache": "Clear cache",
   "tg.clearCacheFile": "Clear cached files",
@@ -1092,7 +1092,7 @@
   "tg.monitoring": "Monitoring",
   "tg.monitorToggleHint": "On - track new posts from this channel; off - stop tracking",
   "tg.navAll": "All Subscriptions",
-  "tg.navChannels": "Channels",
+  "tg.navChannels": "Subscription groups",
   "tg.navMonitor": "Monitored channels",
   "tg.needsConfig": "Telegram API credentials not configured",
   "tg.needsConfigHint": "Open Settings - Accounts and fill in api_id and api_hash (create an app at my.telegram.org). The service restarts itself after saving - no manual step.",
@@ -1207,5 +1207,10 @@
   "ui.titleBar.close": "Close",
   "ui.titleBar.maximize": "Maximize",
   "ui.titleBar.minimize": "Minimize",
-  "ui.titleBar.restore": "Restore"
+  "ui.titleBar.restore": "Restore",
+  "tg.syncAdded": "{n} new posts this round",
+  "tg.syncNoNew": "Nothing new this round",
+  "tg.syncBusy": "Another sync is already running, try again shortly",
+  "common.refreshAll": "Refresh",
+  "common.refreshed": "Refreshed"
 }

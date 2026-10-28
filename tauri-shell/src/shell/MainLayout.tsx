@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { DownloadPanel } from '../domains/download/DownloadPanel'
 import { AddDownloadDialog } from '../domains/download/AddDownloadDialog'
@@ -194,9 +195,29 @@ export function MainLayout() {
    */
   const cacheManagerOpen = useStore((s) => s.tgCacheManagerOpen)
   const ingest = useIngestGroups(
-    undefined,
     view === 'download' || (view === 'tg' && !cacheManagerOpen),
   )
+  /**
+   * BUG-505：**页面级唯一的手动刷新入口**。
+   *
+   * 用户原话：「手动请求应该页面整体提供一个刷新按钮就行了」。此前每个域
+   * 各自有刷新（节头「重新扫描订阅」、行内「拉取新内容」、下载页动作组），
+   * 而它们各自只覆盖自己那一小块 —— 用户想看「现在整体什么状态」时无处可点。
+   *
+   * 这一颗覆盖当前窗口能取到的三件事：下载列表、TG 服务态、入库快照。
+   * 不进领域细节（那三个按钮仍然在各自的上下文里），只做「全部重取一遍」。
+   */
+  const [refreshingAll, setRefreshingAll] = useState(false)
+  const handleRefreshAll = useCallback(() => {
+    if (refreshingAll) return
+    setRefreshingAll(true)
+    void Promise.allSettled([refresh(), refreshTgState()])
+      .then(() => ingest.refresh())
+      .finally(() => {
+        // 转一小会儿即可：按钮不是进度条，转太久会被读成「还在跑」。
+        window.setTimeout(() => setRefreshingAll(false), 600)
+      })
+  }, [refreshingAll, refresh, refreshTgState, ingest])
   /** BUG-384：toast 时间戳（本地 HH:MM:SS）—— 错误可跟踪的第一项数据。 */
 function fmtClock(ts: number): string {
   const d = new Date(ts)
@@ -349,6 +370,24 @@ function fmtClock(ts: number): string {
               onResumeAll={handleResumeAll}
               onClearCompleted={handleClearCompleted}
             />
+            {/*
+             * BUG-505：全局刷新 —— 页面整体唯一的手动入口（见 handleRefreshAll）。
+             * 放在上下文栏右侧而不是各域节头：它不属于任何一个域。
+             */}
+            <button
+              type="button"
+              data-testid="global-refresh"
+              onClick={handleRefreshAll}
+              disabled={refreshingAll}
+              title={t('common.refreshAll')}
+              aria-label={t('common.refreshAll')}
+              className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${refreshingAll ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
           </header>
 
           {/* Content：设置页自带内滚动（标题置顶占满），其余视图用外层滚动 */}

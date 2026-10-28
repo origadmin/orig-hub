@@ -614,7 +614,17 @@ export function subscribeEvents(
   let es: EventSource | null = null
 
   // daemon 发送的是命名事件：progress/completed/error/paused/resumed/deleted
-  const EVENT_NAMES = ['progress', 'completed', 'error', 'paused', 'resumed', 'deleted'] as const
+  // `activity`（BUG-505）：活动快照变了（可能是**别的来源**的任务新增/结束、
+  // 或 TG 侧从不可用恢复）—— 载荷为空对象，消费方收到后自己拉权威快照。
+  const EVENT_NAMES = [
+    'progress',
+    'completed',
+    'error',
+    'paused',
+    'resumed',
+    'deleted',
+    'activity',
+  ] as const
 
   const handle = (event: string) => (msg: MessageEvent) => {
     try {

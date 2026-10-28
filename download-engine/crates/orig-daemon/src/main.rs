@@ -175,6 +175,11 @@ async fn main() {
         let st = state.clone();
         tokio::spawn(async move { st.tg_supervise().await });
     }
+    // BUG-505：活动快照探测与广播（**唯一轮询点**，替代前端 5 处定时器）。
+    {
+        let st = state.clone();
+        tokio::spawn(async move { st.activity_watch().await });
+    }
 
     // BUG-319 启动恢复：把上次进程留下的未完成行重新入队；入队失败的行以
     // 「已中断」的真相留在列表里（记录不丢、也不假装还在跑）。

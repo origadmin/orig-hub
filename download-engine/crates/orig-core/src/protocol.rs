@@ -408,6 +408,10 @@ pub enum SseEvent {
     Paused { id: String },
     Resumed { id: String },
     Deleted { id: String },
+    /// BUG-505：**活动快照变了**（与单个任务无关的聚合变化，例如另一个渠道
+    /// 新增/结束一条任务、TG 侧来源从不可用恢复）。payload 故意为空 ——
+    /// 消费方收到后自己拉一次权威快照，避免事件里塞一份会与列表端点漂移的副本。
+    ActivityChanged,
 }
 
 impl SseEvent {
@@ -419,6 +423,7 @@ impl SseEvent {
             SseEvent::Paused { .. } => "paused",
             SseEvent::Resumed { .. } => "resumed",
             SseEvent::Deleted { .. } => "deleted",
+            SseEvent::ActivityChanged => "activity",
         }
     }
 
@@ -434,6 +439,8 @@ impl SseEvent {
             SseEvent::Paused { id } => serde_json::json!({"id": id}).to_string(),
             SseEvent::Resumed { id } => serde_json::json!({"id": id}).to_string(),
             SseEvent::Deleted { id } => serde_json::json!({"id": id}).to_string(),
+            // 空对象而非空串：消费方 `JSON.parse` 后必得对象，不会因 `""` 抛错。
+            SseEvent::ActivityChanged => "{}".to_string(),
         }
     }
 }

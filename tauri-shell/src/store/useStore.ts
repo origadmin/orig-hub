@@ -225,6 +225,14 @@ interface DownloadState {
   settings: AppSettings
   /** SSE 已连接 */
   connected: boolean
+  /**
+   * BUG-505：**活动快照版本号** —— daemon 的 `activity` 事件（= 全来源活动集变了）
+   * 每到达一次自增。所有「要跟着活动集刷新」的域都 `useSelector` 订阅它，
+   * 不再各自 setInterval 轮询（此前 5 处定时器节奏各异，同一件事被重复拉取）。
+   *
+   * 事件里不带快照：这里只做「变过了」的信号，数据仍从各自权威端点拉取。
+   */
+  activityRev: number
   loading: boolean
   error: string | null
   /** 全局瞬时提示（toast）：按钮/操作失败时的用户可见反馈，避免“点击无反应” */
@@ -417,6 +425,7 @@ export const useStore = create<DownloadState>((set, get) => ({
   daemon: null,
   settings: loadSettings(),
   connected: false,
+  activityRev: 0,
   loading: false,
   error: null,
   toast: null,
@@ -446,6 +455,18 @@ export const useStore = create<DownloadState>((set, get) => ({
     if (!sseUnsub) {
       sseUnsub = subscribeEvents(
       (evt) => {
+        /*
+         * BUG-505：`activity` 是**聚合变化信号**，载荷是空对象 `{}`。
+         * 必须在下面那套「按 id 合并任务」之前分流 —— 否则 `{}` 会被当成一条
+         * id 为 undefined 的任务塞进 downloads（BUG-372 的同型事故）。
+         *
+         * 它不代表「某条任务变了」，因此不改 downloads，只递增版本号让各域
+         * 自己去拉权威数据（TG 缓存行、入库分组、来源健康都在其列）。
+         */
+        if (evt.event === 'activity') {
+          set((s) => ({ activityRev: s.activityRev + 1 }))
+          return
+        }
         const list = Array.isArray(evt.data) ? evt.data : [evt.data]
         if (list.length === 0) return
         // BUG-372：事件引用了 store 里没有的行（任务在别处创建 / 本端启动晚于

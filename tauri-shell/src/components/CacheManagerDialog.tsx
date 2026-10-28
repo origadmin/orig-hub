@@ -9,6 +9,7 @@ import { deriveEntryState } from '../lib/entryState'
 import { useGoLibrary } from '../hooks/useGoLibrary'
 import { hasPriorityPin } from '../domains/download/ingestGroups'
 import { useEvent } from '../hooks/useEvent'
+import { useStore } from '../store/useStore'
 import {
   cancelCacheTask,
   cancelCacheTasks,
@@ -651,15 +652,17 @@ export function CacheManagerDialog(props: {
    * 每 5s 白送一次整面板重渲染（正是 BUG-349 的「卡」的一半来源）。
    */
 
-  // 轮询三律：有活才轮（5s）；全部终态即停。
-  const hasActive = tasks.some((x) => ACTIVE_STATUS.has(x.status))
+  /*
+   * BUG-505：定时器已删。此前这里是「有活才轮、5s 一次」，而主面板、
+   * 下载域、daemon 探测三处都在拉同一批任务 —— 同一份数据四个驱动者。
+   * 现在只订阅 daemon 的 `activity` 事件（`activityRev`）：有任务在动时事件
+   * 密度天然跟着任务走，全部终态后事件停止，弹窗也不再产生任何请求。
+   */
+  const activityRev = useStore((s) => s.activityRev)
   useEffect(() => {
-    if (!hasActive) return
-    const iv = setInterval(() => {
-      void load()
-    }, 5000)
-    return () => clearInterval(iv)
-  }, [hasActive, load])
+    if (!aliveRef.current) return
+    void load()
+  }, [activityRev, load])
 
   // Escape 关闭（键盘可达性，与遮罩点击等价）；有确认条时先撤确认。
   useEffect(() => {
