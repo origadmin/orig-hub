@@ -2532,6 +2532,13 @@ export function TgPanel(
                 size="xs"
                 onClick={doSync}
                 disabled={syncing || monitoredList.length === 0}
+                /*
+                 * BUG-505 第二条：明示「后台一直在自动同步」。
+                 * 不说的话，用户只能靠「按钮在不在」去猜这件事到底自不自动；
+                 * 说了以后这颗按钮才定位成「不想等下一轮时的手动补救」。
+                 */
+                title={t('tg.syncHint')}
+                aria-label={t('tg.syncHint')}
                 /* BUG-363：`xs` token 自带 11px，面板内一律抬到 12px 次级档 */
                 className="text-[12px]"
               >
