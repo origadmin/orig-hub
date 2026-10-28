@@ -104,6 +104,7 @@
 | shot_series_text_edit.cjs | files | S2 |
 | accept_event_driven_505.cjs | tg, download | S2 |
 | accept_left_rail_objects_503.cjs | tg | S2 |
+| accept_tg_rail_two_tabs_507.cjs | tg, shell | S2 |
 | accept_ingest_sheet_grid_492_493.cjs | download | S2 |
 | accept_player_segments_506.cjs | player | S2 |
 | accept_skip_window_496.cjs | player | S2 |

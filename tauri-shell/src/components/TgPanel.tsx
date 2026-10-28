@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, ChevronUp, History, Plus, Search } from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
@@ -1138,6 +1139,12 @@ export function TgPanel(
    * 保留首拉：切进面板/刷新后要立刻恢复「缓存中 n/N」与已完成标记。
    */
   const activityRev = useStore((s) => s.activityRev)
+  /**
+   * BUG-507：监控面板的开关在 store（按钮在 `ContextBar`，内容在这里渲染）。
+   * 关掉面板的唯一动作入口有两个：点遮罩、点某一行（进频道后不需要再看面板）。
+   */
+  const monitorMenuOpen = useStore((s) => s.tgMonitorMenuOpen)
+  const setMonitorMenuOpen = useStore((s) => s.setTgMonitorMenuOpen)
   useEffect(() => {
     if (tgBroken) return
     if (cacheManagerOpen) return
@@ -1600,6 +1607,9 @@ export function TgPanel(
       // TGM-03：点监控行 = 互斥切入 `channel:<id>`（不再有第二份 selectedId/detail）
       cameFromListRef.current = null
       onTgModeChange(`channel:${id}`)
+      // BUG-507：面板是「选一个频道」的入口，选完就该收起来 ——
+      // 否则它会盖住刚打开的那条频道内容。
+      setMonitorMenuOpen(false)
       setMonitoredList((prev) =>
         prev.map((c) => (c.channelId === id && c.newCount !== 0 ? { ...c, newCount: 0 } : c)),
       )
@@ -1607,7 +1617,7 @@ export function TgPanel(
         // BUG-167 纪律：后台记账失败静默，不打脸连接灯。
       })
     },
-    [onTgModeChange, setMonitoredList],
+    [onTgModeChange, setMonitoredList, setMonitorMenuOpen],
   )
 
   // ---- 文字筛选（BUG-329） ----
@@ -2084,429 +2094,21 @@ export function TgPanel(
     openPlayable(items[index], items, index),
   )
 
-  return (
-    <div
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-      data-testid="tg-panel-root"
-      /* BUG-095：四态是面板的 DOM 事实（不靠翻译文案判态） */
-      data-tg-state={tgSwitch.state}
-    >
-      {/*
-        原先这里的顶部工具条只为「缓存管理」一个按钮而存在：1248x41 的容器里只有
-        一个 89x28 的按钮 —— 一整行被单个按钮占着。入口已上移到上下文栏右槽
-        （`TgCacheEntry`，与连接态/速度同处一行），本行整条删除，不留空 div 占位。
-      */}
-      <div className="flex min-h-0 flex-1">
-      {/*
-        M0-T05：五路分流（按优先级从上到下）。
-        1. `tgUnbound`：服务在跑、没有登录会话 → 未绑定引导（判据见上）。
-        2. `tgBroken`：链路真断 → 红色故障卡（这是「配好了但连不上」，
-           与「没启用」不是一类事，故排在启用态之前）。
-        3. `tgDisabled`（`known && !enabled`）：用户主动关着插件 → 引导去启用。
-           （`!known` 的「服务未启动 / daemon 不可达」不算禁用，归下方「正在启动」。）
-        4. `needConfig && !alive`：APP 首启缺凭证 → 原有配置表单。
-        5. `!tgReady`：开着但 daemon 还没拉起 → 「正在启动」。
-        6. 其余：正常两栏。
-        历史：「TG 不可用就把用户弹回文件域」的 effect 已删（见 MainLayout），
-        入口在任何状态下都不消失，改由这里的空态把原因说清。
-      */}
-      {tgUnbound ? (
-        <TgOnboarding
-          mode="unbound"
-          onBind={onOpenAccounts}
-          reasonKey={reasonKey}
-          showReason={showReason}
-        />
-      ) : tgBroken ? (
-        /* 链路故障：说明「为什么用不了」，而不是给一个空列表 */
-        <div className="flex flex-1 items-center justify-center p-6" data-testid="tg-panel-broken">
-          <div className="w-full max-w-md rounded-lg border border-danger/30 bg-danger/10 p-5">
-            <h3 className="text-[14px] font-semibold text-danger" data-testid="tg-panel-broken-title">
-              {t('tg.linkDown')}
-            </h3>
-            <p className="mt-1 text-[12px] leading-relaxed text-danger/90">
-              {/* 面板内不自带「连接诊断」，故用面板专属文案（不指向账号页才有的区块） */}
-              {t('tg.linkDownHint')}
-            </p>
-            {/* 原文不进 DOM（BUG-088）：只渲染分类降级后的中文文案 */}
-            {showReason && (
-              <p className="mt-3 rounded-md bg-surface/60 px-2 py-1.5 text-[12px] leading-relaxed text-danger">
-                {t(reasonKey)}
-              </p>
-            )}
-            {/* BUG-095：重试入口常驻（不是只在故障面板里出现一次就消失） */}
-            {tgSwitch.showRetry && (
-              <div className="mt-4 flex items-center gap-2">
-                <Button
-                  size="sm"
-                  className="h-8 text-xs"
-                  data-testid="tg-retry"
-                  disabled={tgRetrying}
-                  onClick={() => void onRetryTg()}
-                >
-                  {tgRetrying ? t('tg.retrying') : t('tg.retry')}
-                </Button>
-                <span className="text-[12px] text-danger/80" data-testid="tg-retry-hint">
-                  {language === 'en-US'
-                    ? 'Network/proxy changed? Restart the TG plugin to apply it.'
-                    : '刚恢复网络或改过代理？重试会重启 TG 插件使配置生效。'}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-      ) : tgDisabled ? (
-        /*
-         * 插件未启用（M0-T05）：入口常驻后这里必须给出行动出口。
-         * 「启用 Telegram 采集」跳到设置·Telegram —— 复用唯一的开关实现，
-         * 不在这里另起一套启停逻辑。
-         */
-        <TgOnboarding mode="disabled" onEnable={onOpenAccounts} />
-      ) : needConfig && !alive ? (
-        /* APP 首启：Telegram 凭证配置（保存后由 Tauri 壳持久化并拉起服务） */
-        <div className="flex flex-1 items-center justify-center p-6">
-          <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-5">
-            <h3 className="text-[14px] font-semibold text-fg-strong">ⓘ {t('tg.setup')}</h3>
-            <p className="mt-1 text-[12px] leading-relaxed text-muted">{t('tg.setupTip')}</p>
-            <label className="mt-4 block text-[12px] text-muted">{t('tg.setupApiId')}</label>
-            <Input value={cfgId} onChange={(e) => setCfgId(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
-            <label className="mt-3 block text-[12px] text-muted">{t('tg.setupApiHash')}</label>
-            <Input value={cfgHash} onChange={(e) => setCfgHash(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
-            <label className="mt-3 block text-[12px] text-muted">{t('tg.setupProxy')}</label>
-            <Input value={cfgProxy} onChange={(e) => setCfgProxy(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
-            <Button
-              size="sm"
-              className="mt-5 h-8 w-full text-xs"
-              disabled={savingCfg || !cfgId.trim() || !cfgHash.trim()}
-              onClick={() => void saveSetup()}
-            >
-              {savingCfg ? t('tg.setupStarting') : t('tg.setupStart')}
-            </Button>
-          </div>
-        </div>
-      ) : !tgReady ? (
-        /*
-         * BUG-389：此前无论「daemon 不可达」「插件没起」「真在启动」都写
-         * 「Telegram 正在启动」—— 服务全灭时用户被这句话骗着干等，进而读成
-         * 「数据全没了」。现在按可核原因分流（见 `tgOnboardMode`），三态各自
-         * 带可复制诊断串；「正在启动」只在进程确实在跑、会话未就绪时出现。
-         * 仍**刻意无按钮** —— 手动重试曾让 TG 进程有两个主人互相 kill（BUG-178）。
-         */
-        <TgOnboarding
-          mode={tgOnboardMode}
-          diag={tgDiag}
-          lastError={tgService.lastError}
-        />
-      ) : (
-        <>
-      <aside className="flex w-72 shrink-0 flex-col border-r border-border-subtle bg-surface/30">
-        {/*
-         * 单一滚动容器（设计 §2.1）：撤掉监控节的 max-h-56 与分组节的 flex-1 各自限高
-         * ——「规则多了挤垮分组」在结构上不可能发生（诉求②的结构性修法）。
-         * 消费序：③ 收集规则（每日第一眼）→ ② 监控频道 → ① 订阅分组（默认折叠 = 优先级表达）。
-         * （BUG-330 第三次复报：监听链状态条与 ①②③ 漏斗编号为无授权元素，已撤——
-         *  元素授权台账见 BUG-330 复报记录；常量计数仍与 API 真值同源。）
-         */}
-        {/*
-         * 单一滚动容器（设计 §2.1）：撤掉监控节的 max-h-56 与分组节的 flex-1 各自限高
-         * ——「规则多了挤垮分组」在结构上不可能发生（诉求②的结构性修法）。
-         * 消费序：③ 收集规则（每日第一眼）→ ② 监控频道 → ① 订阅分组（默认折叠 = 优先级表达）。
-         */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* ===== ③ 筛选 · 我需要监听的内容（消费序①，默认展开） ===== */}
-          <section id="tg-section-filter" className="border-b border-border-subtle/60">
-            <div className="flex items-center gap-1.5 px-3 py-1.5">
-              {/*
-               * BUG-101：折叠指示器此前是 10px 纯文本字符（读起来像装饰）且与标题共用
-               * 同一个 <button>（点标题就折叠）。现为独立 lucide chevron 真控件
-               *（热区 24×24），标题文字本身不可点（BUG-320）。
-               */}
-              <button
-                type="button"
-                aria-label={filterOpen ? t('tg.filterCollapse') : t('tg.filterExpand')}
-                aria-expanded={filterOpen}
-                aria-controls="tg-filter-list-body"
-                data-testid="filter-collapse-toggle"
-                onClick={() => setFilterOpen((v) => !v)}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
-              >
-                {filterOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-              <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg-strong">
-                {t('tg.filterHeading')}
-              </h3>
-              {/*
-               * BUG-439：检索入口与新建入口同形态（h-7 secondary 图标钮，BUG-344 token），
-               * 贴在 `+` 左边。点它才展开那行 Input；再点 / Esc 收起并清空检索词。
-               */}
-              <Button
-                variant="secondary"
-                size="icon-sm"
-                className="shrink-0"
-                aria-label={t('tg.filterSearchToggle')}
-                aria-expanded={filterSearchOpen}
-                aria-controls="tg-filter-search-field"
-                data-testid="tg-filter-search-toggle"
-                onClick={() => (filterSearchOpen ? closeFilterSearch() : setFilterSearchOpen(true))}
-              >
-                <Search className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-              {/*
-               * 节头动作钮 token（BUG-344）：h-7 + 有边框有底色（secondary）。
-               * BUG-327「存在≠可用」与 BUG-344「按钮过大/右边还有文字」的共同解 =
-               * **可见性由边框+底色承担，不由尺寸+文字承担**：v3 的 h-9 图标+文字是
-               * 对 BUG-327 的过度矫正（把「看得见」错当成「要大要有字」）；收敛为
-               * 28px 图标钮 + secondary 边框底色后，既是真按钮又不占版面。
-               * v3 新建入口（用户 2026-10-20 裁定）：节标题右上角图标钮 → 弹窗。
-               * 撤掉规则列表下方常驻的「一行 Input + 添加按钮」——用户原话「当前下方
-               * 一行的方式严重破坏了整体设计」。弹窗内控件沿用 BUG-329 既有 testid
-               * （验收 selector 不变）。
-               */}
-              <Button
-                variant="secondary"
-                size="icon-sm"
-                className="shrink-0"
-                aria-label={t('tg.filterNewDlgTitle')}
-                aria-expanded={filterDlgOpen}
-                aria-haspopup="dialog"
-                data-testid="tg-filter-new"
-                onClick={() => setFilterDlgOpen((v) => !v)}
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </div>
-            {filterOpen && (
-              <div id="tg-filter-list-body" className="px-1.5 pb-1.5">
-                {/*
-                 * BUG-329/439 收敛：新建筛选输入框收成「点 + 展开 / 再点 + 或 Esc 收起」
-                 * 的行内形态，紧贴 + 所在节头下方，不再浮层遮挡内容。
-                 * 关键：仍包在 `tg-filter-dialog` 容器内 ⇒ 满足验收「输入不得是节内常驻
-                 * 行」（只有 filterDlgOpen 时才存在），且 `tg-filter-input` 仍在弹层内。
-                 */}
-                {filterDlgOpen && (
-                  <div
-                    role="dialog"
-                    aria-label={t('tg.filterNewDlgTitle')}
-                    data-testid="tg-filter-dialog"
-                    className="mb-1.5 rounded-md border border-border-subtle bg-surface p-2 shadow-sm"
-                  >
-                    <p className="px-1 pb-1.5 text-[12px] font-semibold text-fg-strong">
-                      {t('tg.filterNewDlgTitle')}
-                    </p>
-                    <Input
-                      autoFocus
-                      value={filterDraft}
-                      onChange={(e) => setFilterDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void addFilter()
-                        if (e.key === 'Escape') setFilterDlgOpen(false)
-                      }}
-                      placeholder={t('tg.filterKeywordPlaceholder')}
-                      aria-label={t('tg.filterKeyword')}
-                      data-testid="tg-filter-input"
-                      className="h-8 text-[13px]"
-                    />
-                    <Input
-                      value={filterLabelDraft}
-                      onChange={(e) => setFilterLabelDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void addFilter()
-                        if (e.key === 'Escape') setFilterDlgOpen(false)
-                      }}
-                      placeholder={t('tg.filterLabelDlgPlaceholder')}
-                      aria-label={t('tg.filterLabelPlaceholder')}
-                      data-testid="tg-filter-label-input"
-                      className="mt-1 h-8 text-[13px]"
-                    />
-                    <div className="mt-1.5 flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 px-2 text-[12px]"
-                        onClick={() => setFilterDlgOpen(false)}
-                      >
-                        {t('tg.cancel')}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="h-8 px-2 text-[12px]"
-                        onClick={() => void addFilter()}
-                        disabled={!filterDraft.trim() || filterAdding}
-                        data-testid="tg-filter-add"
-                      >
-                        {filterAdding ? t('tg.filterAdding') : t('tg.filterAdd')}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              {/* 节内检索框（BUG-439：折叠）—— 规则量级 ≤ 几百，纯客户端过滤。
-                   BUG-320 纪律说的是「入口不得随数据量显现/消失」：按钮常驻满足它，
-                   这里折的是一行 Input 的版面，不是把入口藏掉。 */}
-              {filterSearchOpen && (
-                <div id="tg-filter-search-field" className="px-1 pb-1">
-                  <Input
-                    autoFocus
-                    value={filterQuery}
-                    onChange={(e) => setFilterQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') closeFilterSearch()
-                    }}
-                    placeholder={t('tg.filterSearchPlaceholder')}
-                    aria-label={t('tg.filterSearchPlaceholder')}
-                    data-testid="tg-filter-search"
-                    className="h-7 text-[12px]"
-                  />
-                </div>
-              )}
-                {/* BUG-390：命中数作用域可见性 —— count_filter_hits 只统计「监控中」
-                    频道的消息（filter_ignores_unmonitored_channels 钉死该语义），
-                    监控列表为空时全部关键词恒 0，被读成「数据全没了」。让 0 自带
-                    解释：无监控频道且有规则时渲染作用域提示，不改计数语义。 */}
-                {monitoredList.length === 0 && filters.length > 0 && (
-                  <p
-                    data-testid="tg-filter-scope-hint"
-                    className="mx-1 mb-1 rounded-md border border-border-subtle bg-surface-2/50 px-2 py-1.5 text-[12px] leading-relaxed text-muted"
-                  >
-                    {t('tg.filterScopeHint')}
-                  </p>
-                )}
-                {/* 文字筛选（BUG-329）：每条规则是**并列的一个条目**（用户裁定
-                    「一条相当于一条监控」），不是单频道内叠加条件的复合过滤器。 */}
-                <div className="space-y-1" data-testid="tg-filter-list">
-                  {filters.length === 0 ? (
-                    <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
-                      {t('tg.filterEmpty')}
-                    </p>
-                  ) : shownRules.length === 0 ? (
-                    <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
-                      {t('tg.filterNoRulesMatch')}
-                    </p>
-                  ) : (
-                    visibleRules.map((f) => {
-                      const active = activeFilter?.id === f.id
-                      /* label≡keyword 去重（v3）：routes.rs label 缺省 = keyword、前端旧版
-                         不传 label ⇒ UI 所建规则 100% 同词，标题行 + 副行渲染出"同一文字
-                         2 串"（用户投诉）。判据：两者相同 ⇒ 只留标题行；用户自起显示名
-                         （两者不同）时才两行都显。 */
-                      const sameAsKeyword = f.label === f.keyword
-                      return (
-                        <div
-                          key={f.id}
-                          data-testid="tg-filter-row"
-                          className={cn(
-                            'flex items-center gap-1 rounded-md pr-1 transition-colors',
-                            active ? 'bg-accent/10' : 'hover:bg-surface-2/70',
-                          )}
-                        >
-                          <button
-                            onClick={() => {
-                              enterTransient(`filter:${f.id}`)
-                              /* 点开这条规则 = 已读（TGM-04，同频道 mark read 范式）：
-                                 本地先乐观归零，再让服务端推进游标；失败静默回真值。 */
-                              setFilters((prev) =>
-                                prev.map((x) =>
-                                  x.id === f.id && (x.newHits ?? 0) > 0
-                                    ? { ...x, newHits: 0 }
-                                    : x,
-                                ),
-                              )
-                              void markTgFilterRead(f.id).catch(() => {})
-                            }}
-                            aria-label={t('tg.filterRowA11y', {
-                              label: f.label,
-                              n: f.hits,
-                            })}
-                            data-testid="tg-filter-chip"
-                            className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-[13px] font-medium text-fg-strong">
-                                {f.label}
-                              </p>
-                              {!sameAsKeyword && (
-                                <p className="truncate text-[12px] text-muted">“{f.keyword}”</p>
-                              )}
-                            </div>
-                            {/* +N 新命中徽标（TGM-04 新增；0 不渲染——同 BUG-329 徽标纪律） */}
-                            {f.newHits && f.newHits > 0 ? (
-                              <span
-                                data-testid="tg-filter-new-badge"
-                                data-count={f.newHits}
-                                title={t('tg.filterNewBadge', { n: f.newHits })}
-                                className="shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent"
-                              >
-                                +{f.newHits}
-                              </span>
-                            ) : null}
-                            {/* 命中计数（BUG-360）：`aria-hidden` —— 它已由行的 aria-label
-                                说明（「命中 N 条」）。不藏的话辅助技术会把标签与计数读成
-                                一串无分隔的文字（"琼明神女录14 条"），正是用户报的
-                                「展示的内容也是混乱的」在可访问性上的同一件事。 */}
-                            <span
-                              data-testid="tg-filter-hits-count"
-                              aria-hidden="true"
-                              className="shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] tabular-nums text-fg-mid"
-                            >
-                              {t('tg.filterHits', { n: f.hits })}
-                            </span>
-                          </button>
-                          {/* 删除钮（BUG-360）：命中区从 28×28 提到 36×36（BUG-327 的
-                              「整行可点、命中区 ≥36px」对行内次要动作同样成立）——
-                              28px 的 ✕ 在 192px 侧栏里既难点中也读不出是按钮。 */}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="shrink-0 text-muted hover:text-danger"
-                            onClick={() => void removeFilter(f.id)}
-                            title={t('tg.filterRemove')}
-                            aria-label={t('tg.filterRemove')}
-                            data-testid="tg-filter-remove"
-                          >
-                            ✕
-                          </Button>
-                        </div>
-                      )
-                    })
-                  )}
-                </div>
-                {/* 规则超 K 折叠（v3，用户「多个显示超出规则后的折叠和展示」）：
-                    真 button + aria-expanded/aria-controls（BUG-320）；节头计数恒显全量
-                    （折叠不改计数口径，BUG-125/133）。 */}
-                {shownRules.length > FILTER_FOLD_K && (
-                  <button
-                    type="button"
-                    aria-expanded={filterExpanded}
-                    aria-controls="tg-filter-list"
-                    data-testid="tg-filter-fold-toggle"
-                    onClick={() => setFilterExpanded((v) => !v)}
-                    className="mt-1 flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-[12px] text-muted transition-colors hover:bg-surface-2/70"
-                  >
-                    {filterExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {filterExpanded
-                      ? t('tg.filterCollapseRules')
-                      : t('tg.filterMoreRules', { n: shownRules.length - FILTER_FOLD_K })}
-                  </button>
-                )}
-              </div>
-            )}
-          </section>
-          {/*
-           * ===== ② 监控频道 · 我在持续跟踪的频道（消费序②） =====
+  /**
+   * BUG-507：监控面板的内容块（原左栏第三节的 JSX，功能零删减）。
+   *
+   * 挂在 `ContextBar` 右槽那颗按钮打开的下拉里，用 portal 渲染到 `body`：
+   * 面板要浮在整页之上，而左栏/主列都有 `overflow-hidden`（放里面会被裁掉）。
+   */
+  const monitorPanel = (
+          /*
+           * ===== 监控频道 · root 标题右槽下拉的内容（BUG-507） =====
            *
-           * BUG-503：节名即对象类型（监控中的**频道**），行是频道实体行：
-           * 行内 Switch 是监控布尔的控件（与第二列分组内频道行同一行模型），
-           * 行尾 History 图标是「补齐历史」，节头「拉取新内容」是区级动作。
-           */}
-          <section id="tg-section-monitor" className="border-b border-border-subtle/60">
+           * 这块 JSX **原样保留**：拉取新内容 / 频道行 / 未读徽标 / 回溯入口 /
+           * 回溯进度 / Switch 一个没删，只是容器从左栏第三节换成了 header 下拉。
+           * 左栏因此只剩 2 个次 TAB（收集规则、订阅）—— 监控不是导航对象。
+           */
+          <section id="tg-section-monitor" className="flex min-h-0 flex-col">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               <button
                 type="button"
@@ -2867,8 +2469,428 @@ export function TgPanel(
               </div>
             )}
           </section>
+  )
 
-          {/* ===== ① 订阅分组 · 来源（消费序③，默认折叠） ===== */}
+  return (
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      data-testid="tg-panel-root"
+      /* BUG-095：四态是面板的 DOM 事实（不靠翻译文案判态） */
+      data-tg-state={tgSwitch.state}
+    >
+      {/*
+        原先这里的顶部工具条只为「缓存管理」一个按钮而存在：1248x41 的容器里只有
+        一个 89x28 的按钮 —— 一整行被单个按钮占着。入口已上移到上下文栏右槽
+        （`TgCacheEntry`，与连接态/速度同处一行），本行整条删除，不留空 div 占位。
+      */}
+      <div className="flex min-h-0 flex-1">
+      {/*
+        M0-T05：五路分流（按优先级从上到下）。
+        1. `tgUnbound`：服务在跑、没有登录会话 → 未绑定引导（判据见上）。
+        2. `tgBroken`：链路真断 → 红色故障卡（这是「配好了但连不上」，
+           与「没启用」不是一类事，故排在启用态之前）。
+        3. `tgDisabled`（`known && !enabled`）：用户主动关着插件 → 引导去启用。
+           （`!known` 的「服务未启动 / daemon 不可达」不算禁用，归下方「正在启动」。）
+        4. `needConfig && !alive`：APP 首启缺凭证 → 原有配置表单。
+        5. `!tgReady`：开着但 daemon 还没拉起 → 「正在启动」。
+        6. 其余：正常两栏。
+        历史：「TG 不可用就把用户弹回文件域」的 effect 已删（见 MainLayout），
+        入口在任何状态下都不消失，改由这里的空态把原因说清。
+      */}
+      {tgUnbound ? (
+        <TgOnboarding
+          mode="unbound"
+          onBind={onOpenAccounts}
+          reasonKey={reasonKey}
+          showReason={showReason}
+        />
+      ) : tgBroken ? (
+        /* 链路故障：说明「为什么用不了」，而不是给一个空列表 */
+        <div className="flex flex-1 items-center justify-center p-6" data-testid="tg-panel-broken">
+          <div className="w-full max-w-md rounded-lg border border-danger/30 bg-danger/10 p-5">
+            <h3 className="text-[14px] font-semibold text-danger" data-testid="tg-panel-broken-title">
+              {t('tg.linkDown')}
+            </h3>
+            <p className="mt-1 text-[12px] leading-relaxed text-danger/90">
+              {/* 面板内不自带「连接诊断」，故用面板专属文案（不指向账号页才有的区块） */}
+              {t('tg.linkDownHint')}
+            </p>
+            {/* 原文不进 DOM（BUG-088）：只渲染分类降级后的中文文案 */}
+            {showReason && (
+              <p className="mt-3 rounded-md bg-surface/60 px-2 py-1.5 text-[12px] leading-relaxed text-danger">
+                {t(reasonKey)}
+              </p>
+            )}
+            {/* BUG-095：重试入口常驻（不是只在故障面板里出现一次就消失） */}
+            {tgSwitch.showRetry && (
+              <div className="mt-4 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  className="h-8 text-xs"
+                  data-testid="tg-retry"
+                  disabled={tgRetrying}
+                  onClick={() => void onRetryTg()}
+                >
+                  {tgRetrying ? t('tg.retrying') : t('tg.retry')}
+                </Button>
+                <span className="text-[12px] text-danger/80" data-testid="tg-retry-hint">
+                  {language === 'en-US'
+                    ? 'Network/proxy changed? Restart the TG plugin to apply it.'
+                    : '刚恢复网络或改过代理？重试会重启 TG 插件使配置生效。'}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : tgDisabled ? (
+        /*
+         * 插件未启用（M0-T05）：入口常驻后这里必须给出行动出口。
+         * 「启用 Telegram 采集」跳到设置·Telegram —— 复用唯一的开关实现，
+         * 不在这里另起一套启停逻辑。
+         */
+        <TgOnboarding mode="disabled" onEnable={onOpenAccounts} />
+      ) : needConfig && !alive ? (
+        /* APP 首启：Telegram 凭证配置（保存后由 Tauri 壳持久化并拉起服务） */
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-5">
+            <h3 className="text-[14px] font-semibold text-fg-strong">ⓘ {t('tg.setup')}</h3>
+            <p className="mt-1 text-[12px] leading-relaxed text-muted">{t('tg.setupTip')}</p>
+            <label className="mt-4 block text-[12px] text-muted">{t('tg.setupApiId')}</label>
+            <Input value={cfgId} onChange={(e) => setCfgId(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
+            <label className="mt-3 block text-[12px] text-muted">{t('tg.setupApiHash')}</label>
+            <Input value={cfgHash} onChange={(e) => setCfgHash(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
+            <label className="mt-3 block text-[12px] text-muted">{t('tg.setupProxy')}</label>
+            <Input value={cfgProxy} onChange={(e) => setCfgProxy(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
+            <Button
+              size="sm"
+              className="mt-5 h-8 w-full text-xs"
+              disabled={savingCfg || !cfgId.trim() || !cfgHash.trim()}
+              onClick={() => void saveSetup()}
+            >
+              {savingCfg ? t('tg.setupStarting') : t('tg.setupStart')}
+            </Button>
+          </div>
+        </div>
+      ) : !tgReady ? (
+        /*
+         * BUG-389：此前无论「daemon 不可达」「插件没起」「真在启动」都写
+         * 「Telegram 正在启动」—— 服务全灭时用户被这句话骗着干等，进而读成
+         * 「数据全没了」。现在按可核原因分流（见 `tgOnboardMode`），三态各自
+         * 带可复制诊断串；「正在启动」只在进程确实在跑、会话未就绪时出现。
+         * 仍**刻意无按钮** —— 手动重试曾让 TG 进程有两个主人互相 kill（BUG-178）。
+         */
+        <TgOnboarding
+          mode={tgOnboardMode}
+          diag={tgDiag}
+          lastError={tgService.lastError}
+        />
+      ) : (
+        <>
+      <aside className="flex w-72 shrink-0 flex-col border-r border-border-subtle bg-surface/30">
+        {/*
+         * 单一滚动容器（设计 §2.1）：不许任何一节自己 max-h 限高 ——
+         * 「规则多了挤垮分组」要在结构上不可能发生（诉求②的结构性修法）。
+         *
+         * **左栏只有 2 节**（BUG-507，用户 2026-10-29 裁定「次TAB可以留2个」）：
+         *   ① 收集规则（默认展开 = 每日第一眼）
+         *   ② 订阅分组 → 频道（默认折叠 = 优先级表达，不是功能隐藏）
+         *
+         * 监控**不在这里**：它不是导航对象，而是「订阅关系上的一个布尔」的汇总，
+         * 已上移到 root 标题右槽（`ContextBar` 的 `tg-monitor-menu`），面板用
+         * portal 渲染。此前把它做成第三节，导致同一批频道实体在左栏出现两次，
+         * 192px 宽里挤到标题全截断。
+         *
+         * （BUG-330 第三次复报：监听链状态条与 ①②③ 漏斗编号为无授权元素，已撤——
+         *  元素授权台账见 BUG-330 复报记录；常量计数仍与 API 真值同源。）
+         */}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* ===== ① 收集规则 · 我要监听的关键词（默认展开） ===== */}
+          <section id="tg-section-filter" className="border-b border-border-subtle/60">
+            <div className="flex items-center gap-1.5 px-3 py-1.5">
+              {/*
+               * BUG-101：折叠指示器此前是 10px 纯文本字符（读起来像装饰）且与标题共用
+               * 同一个 <button>（点标题就折叠）。现为独立 lucide chevron 真控件
+               *（热区 24×24），标题文字本身不可点（BUG-320）。
+               */}
+              <button
+                type="button"
+                aria-label={filterOpen ? t('tg.filterCollapse') : t('tg.filterExpand')}
+                aria-expanded={filterOpen}
+                aria-controls="tg-filter-list-body"
+                data-testid="filter-collapse-toggle"
+                onClick={() => setFilterOpen((v) => !v)}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
+              >
+                {filterOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+              <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg-strong">
+                {t('tg.filterHeading')}
+              </h3>
+              {/*
+               * BUG-439：检索入口与新建入口同形态（h-7 secondary 图标钮，BUG-344 token），
+               * 贴在 `+` 左边。点它才展开那行 Input；再点 / Esc 收起并清空检索词。
+               */}
+              <Button
+                variant="secondary"
+                size="icon-sm"
+                className="shrink-0"
+                aria-label={t('tg.filterSearchToggle')}
+                aria-expanded={filterSearchOpen}
+                aria-controls="tg-filter-search-field"
+                data-testid="tg-filter-search-toggle"
+                onClick={() => (filterSearchOpen ? closeFilterSearch() : setFilterSearchOpen(true))}
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+              {/*
+               * 节头动作钮 token（BUG-344）：h-7 + 有边框有底色（secondary）。
+               * BUG-327「存在≠可用」与 BUG-344「按钮过大/右边还有文字」的共同解 =
+               * **可见性由边框+底色承担，不由尺寸+文字承担**：v3 的 h-9 图标+文字是
+               * 对 BUG-327 的过度矫正（把「看得见」错当成「要大要有字」）；收敛为
+               * 28px 图标钮 + secondary 边框底色后，既是真按钮又不占版面。
+               * v3 新建入口（用户 2026-10-20 裁定）：节标题右上角图标钮 → 弹窗。
+               * 撤掉规则列表下方常驻的「一行 Input + 添加按钮」——用户原话「当前下方
+               * 一行的方式严重破坏了整体设计」。弹窗内控件沿用 BUG-329 既有 testid
+               * （验收 selector 不变）。
+               */}
+              <Button
+                variant="secondary"
+                size="icon-sm"
+                className="shrink-0"
+                aria-label={t('tg.filterNewDlgTitle')}
+                aria-expanded={filterDlgOpen}
+                aria-haspopup="dialog"
+                data-testid="tg-filter-new"
+                onClick={() => setFilterDlgOpen((v) => !v)}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+            {filterOpen && (
+              <div id="tg-filter-list-body" className="px-1.5 pb-1.5">
+                {/*
+                 * BUG-329/439 收敛：新建筛选输入框收成「点 + 展开 / 再点 + 或 Esc 收起」
+                 * 的行内形态，紧贴 + 所在节头下方，不再浮层遮挡内容。
+                 * 关键：仍包在 `tg-filter-dialog` 容器内 ⇒ 满足验收「输入不得是节内常驻
+                 * 行」（只有 filterDlgOpen 时才存在），且 `tg-filter-input` 仍在弹层内。
+                 */}
+                {filterDlgOpen && (
+                  <div
+                    role="dialog"
+                    aria-label={t('tg.filterNewDlgTitle')}
+                    data-testid="tg-filter-dialog"
+                    className="mb-1.5 rounded-md border border-border-subtle bg-surface p-2 shadow-sm"
+                  >
+                    <p className="px-1 pb-1.5 text-[12px] font-semibold text-fg-strong">
+                      {t('tg.filterNewDlgTitle')}
+                    </p>
+                    <Input
+                      autoFocus
+                      value={filterDraft}
+                      onChange={(e) => setFilterDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void addFilter()
+                        if (e.key === 'Escape') setFilterDlgOpen(false)
+                      }}
+                      placeholder={t('tg.filterKeywordPlaceholder')}
+                      aria-label={t('tg.filterKeyword')}
+                      data-testid="tg-filter-input"
+                      className="h-8 text-[13px]"
+                    />
+                    <Input
+                      value={filterLabelDraft}
+                      onChange={(e) => setFilterLabelDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void addFilter()
+                        if (e.key === 'Escape') setFilterDlgOpen(false)
+                      }}
+                      placeholder={t('tg.filterLabelDlgPlaceholder')}
+                      aria-label={t('tg.filterLabelPlaceholder')}
+                      data-testid="tg-filter-label-input"
+                      className="mt-1 h-8 text-[13px]"
+                    />
+                    <div className="mt-1.5 flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 px-2 text-[12px]"
+                        onClick={() => setFilterDlgOpen(false)}
+                      >
+                        {t('tg.cancel')}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="h-8 px-2 text-[12px]"
+                        onClick={() => void addFilter()}
+                        disabled={!filterDraft.trim() || filterAdding}
+                        data-testid="tg-filter-add"
+                      >
+                        {filterAdding ? t('tg.filterAdding') : t('tg.filterAdd')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              {/* 节内检索框（BUG-439：折叠）—— 规则量级 ≤ 几百，纯客户端过滤。
+                   BUG-320 纪律说的是「入口不得随数据量显现/消失」：按钮常驻满足它，
+                   这里折的是一行 Input 的版面，不是把入口藏掉。 */}
+              {filterSearchOpen && (
+                <div id="tg-filter-search-field" className="px-1 pb-1">
+                  <Input
+                    autoFocus
+                    value={filterQuery}
+                    onChange={(e) => setFilterQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') closeFilterSearch()
+                    }}
+                    placeholder={t('tg.filterSearchPlaceholder')}
+                    aria-label={t('tg.filterSearchPlaceholder')}
+                    data-testid="tg-filter-search"
+                    className="h-7 text-[12px]"
+                  />
+                </div>
+              )}
+                {/* BUG-390：命中数作用域可见性 —— count_filter_hits 只统计「监控中」
+                    频道的消息（filter_ignores_unmonitored_channels 钉死该语义），
+                    监控列表为空时全部关键词恒 0，被读成「数据全没了」。让 0 自带
+                    解释：无监控频道且有规则时渲染作用域提示，不改计数语义。 */}
+                {monitoredList.length === 0 && filters.length > 0 && (
+                  <p
+                    data-testid="tg-filter-scope-hint"
+                    className="mx-1 mb-1 rounded-md border border-border-subtle bg-surface-2/50 px-2 py-1.5 text-[12px] leading-relaxed text-muted"
+                  >
+                    {t('tg.filterScopeHint')}
+                  </p>
+                )}
+                {/* 文字筛选（BUG-329）：每条规则是**并列的一个条目**（用户裁定
+                    「一条相当于一条监控」），不是单频道内叠加条件的复合过滤器。 */}
+                <div className="space-y-1" data-testid="tg-filter-list">
+                  {filters.length === 0 ? (
+                    <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
+                      {t('tg.filterEmpty')}
+                    </p>
+                  ) : shownRules.length === 0 ? (
+                    <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
+                      {t('tg.filterNoRulesMatch')}
+                    </p>
+                  ) : (
+                    visibleRules.map((f) => {
+                      const active = activeFilter?.id === f.id
+                      /* label≡keyword 去重（v3）：routes.rs label 缺省 = keyword、前端旧版
+                         不传 label ⇒ UI 所建规则 100% 同词，标题行 + 副行渲染出"同一文字
+                         2 串"（用户投诉）。判据：两者相同 ⇒ 只留标题行；用户自起显示名
+                         （两者不同）时才两行都显。 */
+                      const sameAsKeyword = f.label === f.keyword
+                      return (
+                        <div
+                          key={f.id}
+                          data-testid="tg-filter-row"
+                          className={cn(
+                            'flex items-center gap-1 rounded-md pr-1 transition-colors',
+                            active ? 'bg-accent/10' : 'hover:bg-surface-2/70',
+                          )}
+                        >
+                          <button
+                            onClick={() => {
+                              enterTransient(`filter:${f.id}`)
+                              /* 点开这条规则 = 已读（TGM-04，同频道 mark read 范式）：
+                                 本地先乐观归零，再让服务端推进游标；失败静默回真值。 */
+                              setFilters((prev) =>
+                                prev.map((x) =>
+                                  x.id === f.id && (x.newHits ?? 0) > 0
+                                    ? { ...x, newHits: 0 }
+                                    : x,
+                                ),
+                              )
+                              void markTgFilterRead(f.id).catch(() => {})
+                            }}
+                            aria-label={t('tg.filterRowA11y', {
+                              label: f.label,
+                              n: f.hits,
+                            })}
+                            data-testid="tg-filter-chip"
+                            className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[13px] font-medium text-fg-strong">
+                                {f.label}
+                              </p>
+                              {!sameAsKeyword && (
+                                <p className="truncate text-[12px] text-muted">“{f.keyword}”</p>
+                              )}
+                            </div>
+                            {/* +N 新命中徽标（TGM-04 新增；0 不渲染——同 BUG-329 徽标纪律） */}
+                            {f.newHits && f.newHits > 0 ? (
+                              <span
+                                data-testid="tg-filter-new-badge"
+                                data-count={f.newHits}
+                                title={t('tg.filterNewBadge', { n: f.newHits })}
+                                className="shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent"
+                              >
+                                +{f.newHits}
+                              </span>
+                            ) : null}
+                            {/* 命中计数（BUG-360）：`aria-hidden` —— 它已由行的 aria-label
+                                说明（「命中 N 条」）。不藏的话辅助技术会把标签与计数读成
+                                一串无分隔的文字（"琼明神女录14 条"），正是用户报的
+                                「展示的内容也是混乱的」在可访问性上的同一件事。 */}
+                            <span
+                              data-testid="tg-filter-hits-count"
+                              aria-hidden="true"
+                              className="shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] tabular-nums text-fg-mid"
+                            >
+                              {t('tg.filterHits', { n: f.hits })}
+                            </span>
+                          </button>
+                          {/* 删除钮（BUG-360）：命中区从 28×28 提到 36×36（BUG-327 的
+                              「整行可点、命中区 ≥36px」对行内次要动作同样成立）——
+                              28px 的 ✕ 在 192px 侧栏里既难点中也读不出是按钮。 */}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="shrink-0 text-muted hover:text-danger"
+                            onClick={() => void removeFilter(f.id)}
+                            title={t('tg.filterRemove')}
+                            aria-label={t('tg.filterRemove')}
+                            data-testid="tg-filter-remove"
+                          >
+                            ✕
+                          </Button>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+                {/* 规则超 K 折叠（v3，用户「多个显示超出规则后的折叠和展示」）：
+                    真 button + aria-expanded/aria-controls（BUG-320）；节头计数恒显全量
+                    （折叠不改计数口径，BUG-125/133）。 */}
+                {shownRules.length > FILTER_FOLD_K && (
+                  <button
+                    type="button"
+                    aria-expanded={filterExpanded}
+                    aria-controls="tg-filter-list"
+                    data-testid="tg-filter-fold-toggle"
+                    onClick={() => setFilterExpanded((v) => !v)}
+                    className="mt-1 flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-[12px] text-muted transition-colors hover:bg-surface-2/70"
+                  >
+                    {filterExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {filterExpanded
+                      ? t('tg.filterCollapseRules')
+                      : t('tg.filterMoreRules', { n: shownRules.length - FILTER_FOLD_K })}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+          {/* ===== ② 订阅分组 → 频道（默认折叠 = 优先级表达） ===== */}
           <section id="tg-section-channels">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               <button
@@ -2943,6 +2965,32 @@ export function TgPanel(
           </section>
         </div>
       </aside>
+
+      {/*
+       * BUG-507：监控面板 —— 由 root 标题右槽的 `tg-monitor-menu` 打开。
+       *
+       * 为什么 portal 到 body：面板要浮在整页之上，而左栏（`overflow`）与主列
+       * 都带裁剪，放在任何一节里都会被切掉；同时它不能是左栏的子节 ——
+       * 否则「次 TAB 只有 2 个」这条又破了。
+       *
+       * 关闭：点面板外的遮罩层。面板内部点击不冒泡（否则选日期就关了）。
+       */}
+      {monitorMenuOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-40"
+            data-testid="tg-monitor-overlay"
+            onMouseDown={() => setMonitorMenuOpen(false)}
+          >
+            <div
+              className="absolute right-3 top-[52px] flex max-h-[min(70vh,560px)] w-[360px] flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-2xl"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              {monitorPanel}
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* ===== 第二列：单一 tgMode 五分支（TGM-03：删四态与优先级链） ===== */}
       <section className="relative flex min-w-0 flex-1 flex-col bg-surface/20">

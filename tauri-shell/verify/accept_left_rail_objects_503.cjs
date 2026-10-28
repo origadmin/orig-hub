@@ -1,17 +1,20 @@
 'use strict'
 /**
- * BUG-503 验收：左栏「节名 = 该节行里对象的类型」，且监控布尔控件在**监控行上**。
+ * BUG-503 验收（BUG-507 后重写）：**节名 = 该节行里对象的类型**，且监控布尔
+ * 控件在**监控行上**。
  *
- * 被验的三件事实（都可在真实渲染上读出来，不靠代码推断）：
- *   ① 三个节名分别是 收集规则 / 监控频道 / 订阅分组 —— 节名即对象类型；
+ * 结构变更（BUG-507，用户 2026-10-29 裁定「次TAB可以留2个」「监控放右上角最root标题」）：
+ * 监控不再是左栏第三节，而是 root 标题右槽 `tg-monitor-menu` 打开的面板（portal 到 body）。
+ * 因此本脚本守的判据跟着改，但**每条仍对应一个可观察事实**：
+ *
+ *   ① 左栏两个节名分别是 收集规则 / 订阅分组 —— 节名即对象类型；
  *   ② 「订阅分组」节里全是**分组行**（tg-group-row），没有频道实体行；
- *      「监控频道」节里全是**频道实体行**（tg-monitor-row，带 data-channel-id）；
- *   ③ 每个监控行都有可点的 Switch（取消监控可达），不是只能看不能改。
+ *      监控面板里全是**频道实体行**（tg-monitor-row，带 data-channel-id）；
+ *   ③ 监控面板里每行都有可点的 Switch（取消监控可达），不是只能看不能改；
+ *   ④ 对象唯一：左栏内分组行不重复、左栏内**不出现**频道行（频道只在一处：
+ *      监控面板 / 分组内的频道列表）。
  *
- * 另加对象唯一性：左栏内同一个 channel id 只出现一次（否则「这一行是什么」
- * 又变成靠猜 —— 那正是 BUG-503 的原始症状）。
- *
- * 变异对照（禁恒绿）：\`--mutation\` 会把监控节的 Switch 槽删掉（还原「行尾 ✕ 已撤」
+ * 变异对照（禁恒绿）：`--mutation` 删掉面板里监控行的 Switch 槽（还原「行尾 ✕ 已撤」
  * 的旧实现），503-③ 必须失败。
  *
  * 用法：node tauri-shell/verify/accept_left_rail_objects_503.cjs [--mutation]
@@ -46,18 +49,18 @@ const waitFor = async (page, fn, timeout = 30000, step = 400) => {
   const zh = JSON.parse(fs.readFileSync(path.join(LOCALES, 'zh-CN.json'), 'utf8'))
   const en = JSON.parse(fs.readFileSync(path.join(LOCALES, 'en-US.json'), 'utf8'))
   check(
-    '503-⓪ zh：三个节名都是对象类型（不含「文字筛选」「频道」这种错位词）',
+    '503-⓪ zh：左栏两节名是对象类型 + root 入口名是「监控频道」',
     zh['tg.filterHeading'] === '收集规则' &&
-      zh['tg.navMonitor'] === '监控频道' &&
-      zh['tg.navChannels'] === '订阅分组',
-    `规则=${JSON.stringify(zh['tg.filterHeading'])} 监控=${JSON.stringify(zh['tg.navMonitor'])} 分组=${JSON.stringify(zh['tg.navChannels'])}`,
+      zh['tg.navChannels'] === '订阅分组' &&
+      zh['tg.navMonitor'] === '监控频道',
+    `规则=${JSON.stringify(zh['tg.filterHeading'])} 分组=${JSON.stringify(zh['tg.navChannels'])} 监控=${JSON.stringify(zh['tg.navMonitor'])}`,
   )
   check(
-    '503-⓪ en：同上（不是恒真的 typeof 检查，逐字比对）',
+    '503-⓪ en：同上（逐字比对，不是 typeof 恒真）',
     en['tg.filterHeading'] === 'Collection rules' &&
-      en['tg.navMonitor'] === 'Monitored channels' &&
-      en['tg.navChannels'] === 'Subscription groups',
-    JSON.stringify([en['tg.filterHeading'], en['tg.navMonitor'], en['tg.navChannels']]),
+      en['tg.navChannels'] === 'Subscription groups' &&
+      en['tg.navMonitor'] === 'Monitored channels',
+    JSON.stringify([en['tg.filterHeading'], en['tg.navChannels'], en['tg.navMonitor']]),
   )
 
   const browser = await cdp.launch()
@@ -70,60 +73,63 @@ const waitFor = async (page, fn, timeout = 30000, step = 400) => {
     })
     await sleep(2500)
 
-    // 两节都可能处于收起态：先按需展开（看 aria-expanded，不看就点会反向收起）
-    await page.evaluate(() => {
-      if (!document.querySelector('#tg-section-monitor [data-testid="tg-monitor-row"]')) {
-        document.querySelector('[data-testid="monitor-collapse-toggle"]')?.click()
-      }
-    })
+    // 订阅分组默认折叠：按需展开（看有没有行，不看就点会反向收起）
     await page.evaluate(() => {
       if (!document.querySelector('#tg-section-channels [data-testid="tg-group-row"]')) {
         document.querySelector('[data-testid="channel-collapse-toggle"]')?.click()
       }
     })
-    const okMon = await waitFor(
-      page,
-      () => !!document.querySelector('#tg-section-monitor [data-testid="tg-monitor-row"]'),
-    )
     const okGrp = await waitFor(
       page,
       () => !!document.querySelector('#tg-section-channels [data-testid="tg-group-row"]'),
+    )
+
+    // 监控面板：从 root 标题右槽打开
+    await page.evaluate(() => {
+      document.querySelector('[data-testid="tg-monitor-menu"]')?.click()
+    })
+    const okMon = await waitFor(
+      page,
+      () => !!document.querySelector('[data-testid="tg-monitor-list"] [data-testid="tg-monitor-row"]'),
     )
 
     if (MUTATE) {
       // 还原旧实现：监控行只剩「看」没有「改」（行尾 ✕ 已撤且无 Switch）
       await page.evaluate(() => {
         document
-          .querySelectorAll('#tg-section-monitor [data-testid="tg-monitor-row-switch-slot"]')
+          .querySelectorAll('[data-testid="tg-monitor-row-switch-slot"]')
           .forEach((n) => n.remove())
       })
       console.log('  [mutation] 已删除监控行的 Switch 槽（还原「只能看不能改」）')
     }
 
-    // ── ① 节名 = 对象类型 ──
+    // ── ① 左栏节名 = 对象类型（只有两节） ──
     const titles = await page.evaluate(() => {
       const h = (id) => {
         const s = document.querySelector(id)
         const n = s && s.querySelector('h3')
         return n ? (n.innerText || '').trim() : null
       }
+      const rail = document.querySelector('#tg-section-filter')?.closest('aside') ?? null
+      const ids = rail ? Array.from(rail.querySelectorAll('[id^="tg-section-"]')).map((s) => s.id) : []
       return {
         filter: h('#tg-section-filter'),
-        monitor: h('#tg-section-monitor'),
         channels: h('#tg-section-channels'),
+        railIds: ids,
+        menuTitle: (document.querySelector('[data-testid="tg-monitor-menu"]')?.innerText || '').trim(),
       }
     })
     check(
-      '503-① 三个节名 = 收集规则 / 监控频道 / 订阅分组',
+      '503-① 左栏两节名 = 收集规则 / 订阅分组，且不多不少',
       titles.filter === '收集规则' &&
-        titles.monitor === '监控频道' &&
-        titles.channels === '订阅分组',
+        titles.channels === '订阅分组' &&
+        titles.railIds.length === 2,
       JSON.stringify(titles),
     )
 
     // ── ② 节内容类型与节名一致 ──
     const shapes = await page.evaluate(() => {
-      const mon = document.querySelector('#tg-section-monitor')
+      const mon = document.querySelector('[data-testid="tg-monitor-list"]')
       const grp = document.querySelector('#tg-section-channels')
       const cnt = (root, sel) => (root ? root.querySelectorAll(sel).length : -1)
       return {
@@ -139,19 +145,19 @@ const waitFor = async (page, fn, timeout = 30000, step = 400) => {
       }
     })
     check(
-      '503-②a 「监控频道」节里全是频道实体行、没有分组行',
-      shapes.okMon && shapes.monRows > 0 && shapes.monGroups === 0,
+      '503-②a 监控面板里全是频道实体行、没有分组行',
+      okMon && shapes.okMon && shapes.monRows > 0 && shapes.monGroups === 0,
       `rows=${shapes.monRows} groups=${shapes.monGroups}`,
     )
     check(
       '503-②b 「订阅分组」节里全是分组行、没有频道实体行',
-      shapes.okGrp && shapes.grpRows > 0 && shapes.grpChannelRows === 0,
+      okGrp && shapes.okGrp && shapes.grpRows > 0 && shapes.grpChannelRows === 0,
       `groups=${shapes.grpRows} channelRows=${shapes.grpChannelRows}`,
     )
 
     // ── ③ 监控行上必须有可用的写面（取消监控可达） ──
     const sw = await page.evaluate(() => {
-      const root = document.querySelector('#tg-section-monitor')
+      const root = document.querySelector('[data-testid="tg-monitor-list"]')
       if (!root) return null
       const rows = Array.from(root.querySelectorAll('[data-testid="tg-monitor-row"]'))
       const slots = Array.from(
@@ -180,26 +186,17 @@ const waitFor = async (page, fn, timeout = 30000, step = 400) => {
       JSON.stringify(sw?.titles?.[0] ?? null),
     )
 
-    // ── ④ 对象唯一性：左栏内同一 channel id 只出现一次 ──
+    // ── ④ 对象唯一性 ──
     const uniq = await page.evaluate(() => {
       /*
-       * 不能写 `document.querySelector('aside')` —— 外壳布局里还有别的 aside，
-       * 选错容器会让 total=0、dup=[] 恒绿（第一版就是这么假绿的）。
-       * 从左栏自己的 section 往上找最近的 aside，才是这节所在的容器。
+       * 不能写 `document.querySelector('aside')` —— 外壳一级导航也是 <aside>
+       * （192px），选错容器会让 total=0、dup=[] 恒绿。从左栏自己的节往上找。
        *
-       * 也不能数所有 `[data-channel-id]`：同一行里「行」与「开关槽」都带
-       * channel id（为了验收能定位到具体那一行），按元素数会把一行算成两次，
-       * 造出「对象重复」的假阳性。口径 = **行**。
+       * 也不数所有 `[data-channel-id]`：同一行里「行」与「开关槽」都带 id，
+       * 按元素数会把一行算两次。口径 = **行**。
        */
-      const anchor = document.querySelector('#tg-section-monitor')
-      const root = anchor ? anchor.closest('aside') : null
-      if (!root) return null
-      const channelRows = Array.from(
-        root.querySelectorAll(
-          '[data-testid="tg-monitor-row"], [data-testid="tg-group-channel-open"]',
-        ),
-      )
-      const groupRows = Array.from(root.querySelectorAll('[data-testid="tg-group-row"]'))
+      const anchor = document.querySelector('#tg-section-filter')
+      const rail = anchor ? anchor.closest('aside') : null
       const tally = (arr) => {
         const seen = new Map()
         for (const id of arr) if (id) seen.set(id, (seen.get(id) || 0) + 1)
@@ -209,20 +206,39 @@ const waitFor = async (page, fn, timeout = 30000, step = 400) => {
           dup: [...seen.entries()].filter(([, n]) => n > 1).slice(0, 5),
         }
       }
+      const railGroupRows = rail
+        ? Array.from(rail.querySelectorAll('[data-testid="tg-group-row"]'))
+        : []
+      const railChannelRows = rail
+        ? Array.from(
+            rail.querySelectorAll(
+              '[data-testid="tg-monitor-row"], [data-testid="tg-group-channel-open"]',
+            ),
+          )
+        : []
+      const panel = document.querySelector('[data-testid="tg-monitor-list"]')
+      const panelChannelRows = panel
+        ? Array.from(panel.querySelectorAll('[data-testid="tg-monitor-row"]'))
+        : []
       return {
-        channels: tally(channelRows.map((n) => n.getAttribute('data-channel-id'))),
-        groups: tally(groupRows.map((n) => n.getAttribute('data-group-key'))),
+        groups: tally(railGroupRows.map((n) => n.getAttribute('data-group-key'))),
+        railChannels: tally(railChannelRows.map((n) => n.getAttribute('data-channel-id'))),
+        panelChannels: tally(panelChannelRows.map((n) => n.getAttribute('data-channel-id'))),
       }
     })
     check(
-      '503-④a 左栏频道行唯一（同一频道不在两节各出现一次）',
-      !!uniq && uniq.channels.total > 0 && uniq.channels.dup.length === 0,
-      JSON.stringify(uniq?.channels),
+      '503-④a 左栏不出现频道行（频道只在监控面板 / 分组内出现，不重复占一节）',
+      !!uniq && uniq.railChannels.total === 0,
+      JSON.stringify(uniq?.railChannels),
     )
     check(
-      '503-④b 左栏分组行唯一',
-      !!uniq && uniq.groups.total > 0 && uniq.groups.dup.length === 0,
-      JSON.stringify(uniq?.groups),
+      '503-④b 左栏分组行唯一 + 监控面板内频道行唯一',
+      !!uniq &&
+        uniq.groups.total > 0 &&
+        uniq.groups.dup.length === 0 &&
+        uniq.panelChannels.total > 0 &&
+        uniq.panelChannels.dup.length === 0,
+      JSON.stringify({ groups: uniq?.groups, panel: uniq?.panelChannels }),
     )
 
     // ── ⑤ 进详情：状态是纯文本事实，不是写面 ──
@@ -244,14 +260,16 @@ const waitFor = async (page, fn, timeout = 30000, step = 400) => {
           actionButtons: Array.from(h.querySelectorAll('button'))
             .map((b) => (b.innerText || '').trim())
             .filter((t) => /取消监控|添加监控/.test(t)),
+          panelClosed: !document.querySelector('[data-testid="tg-monitor-list"]'),
         }
       })
       check(
-        '503-⑤ 详情头：监控状态是纯文本（span，不可点），无取消/添加按钮',
+        '503-⑤ 点面板行进频道后：状态是纯文本 span、无取消/添加按钮、面板已收',
         head.state === '监控中' &&
           head.stateTag === 'span' &&
           !head.stateInButton &&
-          head.actionButtons.length === 0,
+          head.actionButtons.length === 0 &&
+          head.panelClosed,
         JSON.stringify(head),
       )
     } else {

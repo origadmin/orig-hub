@@ -358,6 +358,16 @@ interface DownloadState {
    */
   tgCacheManagerOpen: boolean
   setTgCacheManagerOpen: (v: boolean) => void
+  /**
+   * 监控频道面板开关（BUG-507）。
+   *
+   * 监控不再是左栏的一节：它是「订阅关系上的一个布尔」的**汇总视图**，属于
+   * root 标题层（用户裁定「监控可以放右上角最root标题」「次TAB可以留2个」）。
+   * 按钮在 `ContextBar`（header 右槽）、面板内容由 `TgPanel` 渲染 —— 跨子树，
+   * 与 `tgCacheManagerOpen` 同型，开关只能提到 store。
+   */
+  tgMonitorMenuOpen: boolean
+  setTgMonitorMenuOpen: (v: boolean) => void
 
   /** 账号绑定中心状态（当前仅 Telegram，后续可扩展其他账号） */
   accounts: AccountsState
@@ -735,6 +745,8 @@ export const useStore = create<DownloadState>((set, get) => ({
   setPendingTgFocus: (focus) => set({ pendingTgFocus: focus }),
   tgCacheManagerOpen: false,
   setTgCacheManagerOpen: (v) => set({ tgCacheManagerOpen: v }),
+  tgMonitorMenuOpen: false,
+  setTgMonitorMenuOpen: (v) => set({ tgMonitorMenuOpen: v }),
 
   /** 启停插件：写 daemon（拉起/终止它托管的子服务），成功同步服务层状态（BUG-358 走 id） */
   setTgEnabled: async (enabled) => {

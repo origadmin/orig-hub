@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
 import { libraryGroupOf, fileCategoryOf } from '../nav'
 import { ContextBarActions } from './ContextBarActions'
@@ -28,6 +29,45 @@ import { cn } from '../lib/utils'
  * （`view` / `categoryFilter` / useEvent 恒定回调）；高频值由 `SpeedChip` / `ActiveCount`
  * 等叶子各自订阅 `store/selectors.ts` 的标量切片。
  */
+
+/**
+ * 监控频道入口（BUG-507）：**root 标题右槽**，不是左栏一节。
+ *
+ * 用户裁定（2026-10-29）：「监控可以放右上角最root标题」「次TAB可以留2个」。
+ *
+ * 监控本质是「订阅关系上的一个布尔」的**汇总**，不是导航对象 —— 它没有自己的
+ * 内容形态，点进去看的还是频道。把一个布尔的汇总做成与导航并列的次 TAB，
+ * 结果是同一批频道实体在左栏出现两次（监控节一次、订阅分组里又一次），
+ * 192px 宽里挤到标题全截断。
+ *
+ * 这里只做「开关 + 汇总读数」：面板内容由 `TgPanel` 渲染（它持有频道与回溯状态），
+ * 跨子树开关按 `tgCacheManagerOpen` 的同型做法提到 store。
+ */
+const TgMonitorMenuButton = memo(function TgMonitorMenuButton() {
+  const { t } = useTranslation()
+  const open = useStore((s) => s.tgMonitorMenuOpen)
+  const setOpen = useStore((s) => s.setTgMonitorMenuOpen)
+  return (
+    <button
+      type="button"
+      data-testid="tg-monitor-menu"
+      aria-expanded={open}
+      aria-controls="tg-monitor-list"
+      title={t('tg.monitorMenuHint')}
+      aria-label={t('tg.monitorMenuHint')}
+      onClick={() => setOpen(!open)}
+      className={cn(
+        'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors',
+        open
+          ? 'bg-surface-2 text-fg-strong'
+          : 'text-muted hover:bg-surface-2 hover:text-fg-strong',
+      )}
+    >
+      <Radar className="h-3.5 w-3.5" aria-hidden="true" />
+      {t('tg.navMonitor')}
+    </button>
+  )
+})
 
 /** 上下文栏形态：下载类视图给操作组，文件域给库级按钮，其余给全局态 */
 export type ContextKind = 'download' | 'files' | 'status'
@@ -223,6 +263,11 @@ export const ContextBar = memo(function ContextBar({
              导入目录 = page-primary-action，其余次级。选择态动作不在标题行
              —— 它们在面板内的浮动底部选择条（items-selection-bar）。 */
           <ContextBarFilesActions />
+        ) : view === 'tg' ? (
+          <span className="flex items-center gap-2">
+            <TgMonitorMenuButton />
+            <ContextBarStatus />
+          </span>
         ) : (
           <ContextBarStatus />
         )}

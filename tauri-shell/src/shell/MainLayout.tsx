@@ -455,8 +455,25 @@ function fmtClock(ts: number): string {
           )}
 
           {/* Status bar（fd 模式：常规状态全部收敛到底栏；监控/入库/调试为常驻按钮，不论数据量都显示） */}
-          <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-border-subtle px-4 text-[11px] text-muted">
-            <div className="flex min-w-0 items-center gap-3">
+          <footer
+            className="flex h-8 shrink-0 items-center justify-between gap-3 overflow-hidden border-t border-border-subtle px-4 text-[11px] text-muted"
+            data-testid="statusbar"
+          >
+            {/*
+             * BUG-508：底栏是**定高单行**栏 —— 任何子元素都不许换行。
+             *
+             * 实测（1440x900，真实栈）：左侧状态串在数据齐了之后连同「占用 / 登记」
+             * 一起把这一行撑到 33px（line-height 16.5 × 2 行），比 `h-8` 高出 1px，
+             * 视觉上就是文字顶出边框、右侧读数被压到贴底 —— 用户报的「底部状态栏
+             * 样式破坏」。
+             *
+             * 根因不是某段文案太长，而是**这一栏从来没有约束过换行**：三个读数
+             * （状态串 / 库占用 / 入库流水线）都是可变长文本，宽度不足时浏览器
+             * 默认行为就是折行。改为结构性约束：栏 `overflow-hidden`，左组
+             * `min-w-0` + 文本 `whitespace-nowrap`，超出截断（窄窗才会发生；
+             * 900px 最小窗宽下三组读数仍完整）。
+             */}
+            <div className="flex min-w-0 items-center gap-3 overflow-hidden">
               {/*
                 注意：这里的键名 `active` 是 **i18n 模板占位符契约**（对应 zh/en
                 双语模板 `main.status` 里的 `{active}`），**不得**与 <Sidebar counts>
@@ -466,7 +483,7 @@ function fmtClock(ts: number): string {
                 改任一侧都需要**同步双语模板**：占位符缺失不会报错、只显示空字符串，
                 状态栏这个数会静默消失而 tsc 照样绿（典型假绿）。
               */}
-              <span>
+              <span className="truncate whitespace-nowrap">
                 {t('main.status', {
                   // M3/BUG-300：状态栏与侧栏徽标、下载域树档三处同源（含入库任务）
                   active: downloadingCount + overview.active,
