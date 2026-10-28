@@ -76,6 +76,7 @@
   "category.Torrents": "Torrents",
   "category.Videos": "Videos",
   "category.Web": "Web",
+  "common.openPathFailed": "Open failed",
   "ctx.active": "{n} active",
   "ctx.activeHint": "Active tasks in the download queue (TG cache tasks not included)",
   "ctx.allCategory": "All Files · {cat}",

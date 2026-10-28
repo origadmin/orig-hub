@@ -696,6 +696,10 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
             season     INTEGER NOT NULL DEFAULT 1,
             episode_no INTEGER NOT NULL DEFAULT 1,
             title      TEXT,
+            -- BUG-496：分段播放窗口（单集级）。NULL = 不裁片头/片尾。
+            -- 定义权归单集（BUG-490 错放在剧集级，本 bug 反转其层决策）。
+            skip_start_sec INTEGER,
+            skip_end_sec   INTEGER,
             UNIQUE(series_id, season, episode_no)
         );
         CREATE TABLE IF NOT EXISTS media_tag (
@@ -837,6 +841,67 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     if !exists {
         conn.execute("ALTER TABLE media_series ADD COLUMN source_key TEXT", ())
             .await?;
+    }
+    /*
+     * BUG-496：旧库补「分段播放窗口」两列（前跳 / 后跳秒数）到 **media_episode**。
+     *
+     * 这两列在 BUG-490 错放到了 `media_series`（剧集级），BUG-496 裁定它们属于
+     * 单集（每集的头尾裁剪不同）：定义权归单集，播放器只执行。这里：
+     *   1. 给 `media_episode` 补这两列（新库已在 CREATE TABLE 里，旧库走此 ALTER）；
+     *   2. 把 490 旧库中 `media_series` 上的值**下推**到该系列的所有分集；
+     *   3. 删除 `media_series` 上残留的两列（用 pragma 探测护住「从未建过该列」的旧库）。
+     *
+     * 与上面同一条纪律：SQLite 的 ADD COLUMN 不支持 IF NOT EXISTS，用
+     * `pragma_table_info` 探测，避免重复 ALTER 报错（旧库 + 新代码首次启动）。
+     */
+    for col in ["skip_start_sec", "skip_end_sec"] {
+        let probe = conn
+            .prepare(&format!(
+                "SELECT 1 FROM pragma_table_info('media_episode') WHERE name = '{col}'"
+            ))
+            .await?;
+        let exists = probe.query(()).await?.next().await?.is_some();
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE media_episode ADD COLUMN {col} INTEGER"),
+                (),
+            )
+            .await?;
+        }
+    }
+    // 数据下推 + 删除 series 列，只在「490 旧库」才需要执行。
+    //
+    // ⚠️ 必须用 pragma 探测护住：全新库 / 490 之前的旧库，`media_series` **从来没建过**
+    // 这两列（全新库已在 CREATE TABLE 里删掉它们了）。此时若直接跑下面的 UPDATE，
+    // 即便 WHERE 一行都匹配不到，SQLite 仍会解析 `SELECT s.skip_start_sec` 子查询并
+    // 报 `no such column` —— 整条 migrate 失败、`Store::open` 回落空库（=「数据全没了」）。
+    // 所以只有在确认 media_series 确实带这两列的旧库上，才进入本分支。
+    let probe = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_series') WHERE name = 'skip_start_sec'")
+        .await?;
+    let series_has_skip = probe.query(()).await?.next().await?.is_some();
+    if series_has_skip {
+        // 数据下推：490 旧库中 `media_series` 上已设的跳过窗口，原样继承给该系列每一集。
+        // 仅针对「系列级确有设置」的行；从未设置过的系列一律不动。
+        conn.execute(
+            "UPDATE media_episode
+                SET skip_start_sec = (
+                        SELECT s.skip_start_sec FROM media_series s
+                         WHERE s.id = media_episode.series_id),
+                    skip_end_sec = (
+                        SELECT s.skip_end_sec FROM media_series s
+                         WHERE s.id = media_episode.series_id)
+              WHERE series_id IN (
+                        SELECT id FROM media_series
+                         WHERE skip_start_sec IS NOT NULL OR skip_end_sec IS NOT NULL)",
+            (),
+        )
+        .await?;
+        // 删除 media_series 上残留的两列。
+        for col in ["skip_start_sec", "skip_end_sec"] {
+            conn.execute(&format!("ALTER TABLE media_series DROP COLUMN {col}"), ())
+                .await?;
+        }
     }
     // 幂等来源键的唯一索引（BUG-031）：TG 自动成剧用 `tg:group:{chat}:{group_id}` 去重。
     // 独立列而非塞进 description —— description 是用户可见的介绍字段，
@@ -1475,6 +1540,13 @@ pub struct EpisodeView {
     pub kind: Option<String>,
     /// 内容介绍 —— 同样取自条目（`media_item.description`）。
     pub description: Option<String>,
+    /// ★ BUG-496 分段播放窗口起点（前跳秒数，内容绝对秒；BUG-490 原本错放在剧集级）。
+    ///
+    /// 跳帧是针对「单个视频（集）」的头尾裁剪，定义权归单集。`None`/`0` = 不跳过片头。
+    pub skip_start_sec: Option<i64>,
+    /// ★ BUG-496 分段播放窗口终点（后跳秒数，内容绝对秒）。
+    /// `None` = 不截断片尾；必须 `> skip_start_sec` 才有意义（播放器侧再判一次）。
+    pub skip_end_sec: Option<i64>,
     /// 合并溯源：来源剧集标题快照（源剧集已删除，故存快照而非 id）。None = 不是合并来的。
     pub origin_series_title: Option<String>,
     /// 合并溯源：并入目标前的原始集号。None = 不是合并来的。
@@ -3126,7 +3198,8 @@ impl Store {
                 "SELECT e.id, e.item_id, e.season, e.episode_no,
                         i.title, i.poster, i.duration, i.kind, i.description,
                         e.origin_series_title, e.origin_episode_no, i.source, i.ref,
-                        e.episode_no_end, i.file_path
+                        e.episode_no_end, i.file_path,
+                        e.skip_start_sec, e.skip_end_sec
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -3163,6 +3236,8 @@ impl Store {
                 source: r.get(11)?,
                 ref_key: r.get(12)?,
                 episode_no_end: r.get(13)?,
+                skip_start_sec: r.get(15)?,
+                skip_end_sec: r.get(16)?,
                 // BUG-132：`Present` 才算有字节。`Unknown`（stat 失败但并非不存在）
                 // 按「不声称可播」处理 —— 与 `cache.rs` 的三态语义一致。
                 has_bytes: presence == BytesPresence::Present,
@@ -6225,7 +6300,8 @@ impl Store {
         let outcome: libsql::Result<bool> = async {
             let cur = self
                 .row_opt(
-                    "SELECT series_id, season, episode_no, item_id, episode_no_end
+                    "SELECT series_id, season, episode_no, item_id, episode_no_end,
+                            skip_start_sec, skip_end_sec
                        FROM media_episode WHERE id = ?1",
                     params![episode_id],
                 )
@@ -6238,6 +6314,8 @@ impl Store {
             let cur_no: i64 = r.get(2)?;
             let item_id: i64 = r.get(3)?;
             let cur_end: Option<i64> = r.get(4)?;
+            let cur_skip_start_sec: Option<i64> = r.get(5)?;
+            let cur_skip_end_sec: Option<i64> = r.get(6)?;
 
             // 标题/介绍**写穿到条目** —— 分集行不持有内容文案的第二份副本。
             // 「分集改名」与「条目改名」从此是同一件事：改哪边都是改内容，
@@ -6288,10 +6366,31 @@ impl Store {
                 Some(_) => None,
                 None => cur_end.map(|e| e - cur_no + new_no).filter(|e| *e > new_no),
             };
+            /*
+             * BUG-496：分段播放窗口（前跳 / 后跳秒数）。同一套双层 Option 契约（缺省=不改 / null=清空）。
+             *
+             * 脏值防线（与 BUG-490 的剧集级逻辑一致）：负数按 0 处理（`-5` 秒的片头没有意义），
+             * 且**终点必须大于起点**，否则整段被裁光 —— 播放器会「一进去就到终点」，
+             * 用户看到的是「点了没反应」。终点给出但小于等于起点时按「不截断」处理
+             * （保留起点），而不是报错：用户先填终点、后填起点的顺序很常见，报错会打断编辑。
+             */
+            let skip_start_sec = match &edit.skip_start_sec {
+                Some(v) => v.map(|n| n.max(0)),
+                None => cur_skip_start_sec,
+            };
+            let skip_end_sec = match &edit.skip_end_sec {
+                Some(v) => v.map(|n| n.max(0)),
+                None => cur_skip_end_sec,
+            };
+            let skip_end_sec = match (skip_start_sec, skip_end_sec) {
+                (Some(start), Some(end)) if end <= start => None,
+                _ => skip_end_sec,
+            };
             self.conn
                 .execute(
-                    "UPDATE media_episode SET episode_no_end = ?1 WHERE id = ?2",
-                    params![end, episode_id],
+                    "UPDATE media_episode SET episode_no_end = ?1,
+                            skip_start_sec = ?2, skip_end_sec = ?3 WHERE id = ?4",
+                    params![end, skip_start_sec, skip_end_sec, episode_id],
                 )
                 .await?;
 
@@ -7069,6 +7168,14 @@ pub struct EpisodeEdit {
     /// 合集范围终点：缺省=不改；`null`=改回单集；数字=改为该终点（必须 > episode_no）。
     #[serde(default, deserialize_with = "nullable")]
     pub episode_no_end: Option<Option<i64>>,
+    /// ★ BUG-496 分段播放窗口起点（前跳秒数，内容绝对秒；BUG-490 原本错放在剧集级）。
+    /// 缺省 = 不改；`null` = 清空（不跳过片头）；数字 = 改成该值。
+    #[serde(default, deserialize_with = "nullable")]
+    pub skip_start_sec: Option<Option<i64>>,
+    /// ★ BUG-496 分段播放窗口终点（后跳秒数，内容绝对秒）。
+    /// 缺省 = 不改；`null` = 清空（不截断片尾）；数字 = 改成该值。
+    #[serde(default, deserialize_with = "nullable")]
+    pub skip_end_sec: Option<Option<i64>>,
 }
 
 /// 分集换位方向（`POST /api/media/episodes/:id/move`）。
@@ -13730,4 +13837,206 @@ mod tests {
         assert!(s.split_series(sid, &[], None).await.unwrap().is_none());
         assert!(s.split_series(sid, &[999_999], None).await.unwrap().is_none());
     }
+
+    /// BUG-496：单集级「分段播放窗口」（前跳 / 后跳秒数）的存取与三态契约。
+    ///
+    /// BUG-490 错把跳帧放到了**剧集级**（media_series），BUG-496 裁定它属于单集：
+    /// 跳帧是针对单个视频（集）的头尾裁剪。本用例全走**生产路径**
+    /// （`update_episode` 写入 → `get_series` 读回分集），不直连 SQL：
+    /// 直连只能证明列存在，证明不了「PATCH 的三态语义」和「脏值防线」真的生效。
+    #[tokio::test]
+    async fn bug496_episode_skip_window_roundtrip() {
+        let path = tmp_db("bug496_ep_skip_window");
+        let store = Store::open(&path).await.unwrap();
+        let sid = store
+            .create_series("S", None, "series", None, None)
+            .await
+            .unwrap();
+        let iid = store
+            .upsert_media_item("local", "D:/x/a.mp4", "标题", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let ep = store.add_episode(sid, iid, 1, 1).await.unwrap();
+
+        // ① 缺省：两列都空 ⇒ 不裁片头/片尾（全新库就是这个状态）。
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(d.episodes[0].skip_start_sec, None);
+        assert_eq!(d.episodes[0].skip_end_sec, None);
+
+        // ② 写入：30s 起播、90s 停止。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_start_sec: Some(Some(30)),
+                    skip_end_sec: Some(Some(90)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(d.episodes[0].skip_start_sec, Some(30));
+        assert_eq!(d.episodes[0].skip_end_sec, Some(90));
+
+        // ③ 脏值防线：终点 ≤ 起点 ⇒ 终点按「不截断」落地，起点保留。
+        //    否则整段被裁光，播放器一进去就到终点，用户看到的是「点了没反应」。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_start_sec: Some(Some(60)),
+                    skip_end_sec: Some(Some(50)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(d.episodes[0].skip_start_sec, Some(60));
+        assert_eq!(d.episodes[0].skip_end_sec, None, "终点必须被丢弃，不得裁光整段");
+
+        // ④ 负数按 0（`-5` 秒的片头没有意义）。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_start_sec: Some(Some(-5)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(d.episodes[0].skip_start_sec, Some(0));
+
+        // ⑤ 显式清空（`null`）与「缺省=不改」必须可区分。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_start_sec: Some(None),
+                    skip_end_sec: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(d.episodes[0].skip_start_sec, None);
+        assert_eq!(d.episodes[0].skip_end_sec, None);
+
+        // ⑥ 「缺省=不改」：只改终点，起点必须原样保留（与显式清空严格区分）。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_start_sec: Some(Some(20)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_end_sec: Some(Some(80)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(d.episodes[0].skip_start_sec, Some(20), "起点未被后续缺省覆盖");
+        assert_eq!(d.episodes[0].skip_end_sec, Some(80));
+    }
+
+    /// BUG-496：**迁移** —— BUG-490 旧库中 `media_series` 上的跳过窗口，必须从剧集级
+    /// **下推**到该系列每一集的 `media_episode`，且 `media_series` 上残留的两列被删除。
+    ///
+    /// 为什么非测不可：`migrate()` 的数据下推与 DROP 分支只有「490 旧库」才能走到；
+    /// 全新库（列本就在 episode 上、series 上从没有）永远走不到。而这条分支写错，
+    /// 要么丢数据、要么 `Store::open` 失败回落空库 —— 即线上「数据全没了」。这是唯一防线。
+    #[tokio::test]
+    async fn bug496_migrate_down_series_skip_to_episodes() {
+        let path = tmp_db("bug496_migrate_down");
+        // 手工造一个「BUG-490 时代」的库：media_series **带** skip 两列并已有值，
+        // media_episode 还**没有**这两列（无 skip 的 episode 结构）。
+        {
+            let db = libsql::Builder::new_local(&path).build().await.unwrap();
+            let conn = db.connect().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE media_series (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     title TEXT NOT NULL,
+                     description TEXT,
+                     kind TEXT NOT NULL DEFAULT 'series',
+                     poster TEXT,
+                     year INTEGER,
+                     source_key TEXT,
+                     skip_start_sec INTEGER,
+                     skip_end_sec INTEGER,
+                     created_at INTEGER NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE media_episode (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     series_id INTEGER NOT NULL,
+                     item_id INTEGER NOT NULL,
+                     season INTEGER NOT NULL DEFAULT 1,
+                     episode_no INTEGER NOT NULL DEFAULT 1,
+                     title TEXT,
+                     UNIQUE(series_id, season, episode_no)
+                 );
+                 INSERT INTO media_series (title, kind, skip_start_sec, skip_end_sec, created_at, updated_at)
+                     VALUES ('老剧', 'series', 10, 70, 1, 1);
+                 INSERT INTO media_episode (series_id, item_id, season, episode_no)
+                     VALUES (1, 1, 1, 1);",
+            )
+            .await
+            .unwrap();
+        }
+        // 走**生产入口**打开：migrate() 若下推/DROP 失败，这里直接 Err（＝线上回落空库）。
+        let store = Store::open(&path).await.unwrap();
+        let d = store
+            .get_series(1)
+            .await
+            .unwrap()
+            .expect("迁移不得影响既有剧集/分集");
+        assert_eq!(d.series.title, "老剧");
+        // 分集**继承**了剧集级原设的跳过窗口。
+        assert_eq!(d.episodes[0].skip_start_sec, Some(10));
+        assert_eq!(d.episodes[0].skip_end_sec, Some(70));
+        // media_series 上两列已被删除：pragma_table_info 必须查不到。
+        let has_start = scalar_i64(
+            &store.conn,
+            "SELECT COUNT(*) FROM pragma_table_info('media_series') WHERE name = 'skip_start_sec'",
+        )
+        .await;
+        let has_end = scalar_i64(
+            &store.conn,
+            "SELECT COUNT(*) FROM pragma_table_info('media_series') WHERE name = 'skip_end_sec'",
+        )
+        .await;
+        assert_eq!(has_start, 0, "media_series.skip_start_sec 必须已删除");
+        assert_eq!(has_end, 0, "media_series.skip_end_sec 必须已删除");
+        // 且分集上的值**可写** —— 证明 episode 侧列是真的，而不是恰好读到 None。
+        let ep = d.episodes[0].id;
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_start_sec: Some(Some(15)),
+                    skip_end_sec: Some(Some(75)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(1).await.unwrap().unwrap();
+        assert_eq!(d.episodes[0].skip_start_sec, Some(15));
+        assert_eq!(d.episodes[0].skip_end_sec, Some(75));
+    }
+
 }

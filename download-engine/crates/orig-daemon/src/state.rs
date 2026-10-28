@@ -155,6 +155,48 @@ pub async fn select_bindable_port(start: u16) -> Option<u16> {
     None
 }
 
+/// daemon **自身** HTTP 端口顺延选择：跳过 orig-tg 的端口（BUG-487）。
+///
+/// 为什么不能用 [`select_bindable_port`] 直接给 daemon 自己选端口（2026-10-28 实测
+/// 事故链）：桌面壳并发起了两个 daemon，第二个 bind 19786 失败后从 19786 向上扫，
+/// **19787 恰好空着**（orig-tg 还没起来）→ 被它绑走。于是：
+///
+/// 1. 真 daemon 的 [`AppState::tg_start_on`] 调 `tg_is_running_on(19787)`，看到端口
+///    有人监听 ⇒ 判「orig-tg 已在运行」⇒ **永不 spawn orig-tg**；
+/// 2. 前端把 `plugins[].port` 当真源去取 `/api/media/*` ⇒ 打到那个**假 orig-tg**
+///    （其实是 daemon）⇒ 全部 404；
+/// 3. 链路巡检 `tg_link_probe` 拿到 daemon 的 JSON ⇒ `unparsable body`。
+///
+/// 用户看到的三个症状（文件管理 404 / 链路断重启 / Failed to fetch）是同一根因。
+///
+/// **不变量**：daemon 永不监听 orig-tg 的端口。daemon 与 tg 永远是**两个进程**，
+/// 同端口只可能是配置写错；此时宁可把 daemon 挪到下一个可绑端口（`/api/config`
+/// 会把实际端口如实下发，壳与前端都读真源），也不能让「配错」变成「静默顶掉 tg」。
+pub async fn select_daemon_port(start: u16) -> Option<u16> {
+    select_daemon_port_avoiding(start, tg_port()).await
+}
+
+/// [`select_daemon_port`] 的**纯函数**内核（保留位显式传入）。
+///
+/// 拆出来只为可测：`tg_port()` 读 `ORIG_TG_PORT` env，测试里改 env 会与并行用例
+/// 互相踩（本模块已有同类用例），故判据核心不读 env，测试直接喂保留位。
+pub async fn select_daemon_port_avoiding(start: u16, reserved: u16) -> Option<u16> {
+    for offset in 0..PORT_SCAN_LIMIT {
+        let p = start.saturating_add(offset);
+        if p == 0 {
+            break;
+        }
+        // 保留位（orig-tg 的端口）一律不绑，见上方不变量。
+        if p == reserved {
+            continue;
+        }
+        if port_bindable(p).await {
+            return Some(p);
+        }
+    }
+    None
+}
+
 /// daemon 端点文件：把**实际**监听地址写给桌面壳。
 ///
 /// 为什么需要它（BUG-178）：daemon 端口可能顺延（保留区），壳与前端都不得再猜
@@ -920,17 +962,30 @@ impl AppState {
     /// 这种待办态 —— 重启一百次也修不好，还会把刚填完凭证的实例顶掉）。
     /// 原因随结果带出（BUG-351）：界面要能回答「为什么最近重启过」。
     async fn tg_link_probe(&self) -> Result<(), String> {
-        let url = format!("http://127.0.0.1:{}/api/tg/session", self.tg_port_state());
+        let port = self.tg_port_state();
+        let url = format!("http://127.0.0.1:{port}/api/tg/session");
         let resp = match self.http.get(&url).send().await {
             Ok(r) => r,
-            Err(e) => return Err(format!("session probe failed: {e}")),
+            // BUG-487：带出探测端口 —— 只有 `session probe failed: <e>` 时分不清
+            // 是 orig-tg 没起、还是打到了别的服务/别的端口（端口顺延后最常见）。
+            Err(e) => return Err(format!("session probe failed: {e} (port {port})")),
         };
+        // 状态码要在 `text()`（消费 resp）之前取，否则拿不到。
+        let status = resp.status();
         // 走 `text()` + `serde_json`：daemon 不依赖 reqwest 的 `json` feature。
         let Ok(body) = resp.text().await else {
-            return Err("session probe failed: unreadable body".to_string());
+            return Err(format!(
+                "session probe failed: unreadable body (port {port}, HTTP {status})"
+            ));
         };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) else {
-            return Err("session probe failed: unparsable body".to_string());
+            // BUG-487：只报「unparsable body」无法判断根因。带出**端口 + HTTP 状态 +
+            // 响应体片段** —— 典型病症是探测打到了 daemon 自己（返回 HTML/404），
+            // 或服务半死返回非 JSON。用户原话：「针对错误如何调试仍然一头雾水」。
+            let excerpt: String = body.chars().take(120).collect();
+            return Err(format!(
+                "session probe failed: unparsable body (port {port}, HTTP {status}, body: {excerpt:?})"
+            ));
         };
         if tg_link_healthy_from(&v) {
             return Ok(());
@@ -1458,6 +1513,34 @@ mod tests {
         assert_ne!(
             picked, port,
             "起点端口被占用时必须顺延（修前恒返回起点 → 子进程 bind 失败）"
+        );
+        assert!(
+            port_bindable(picked).await,
+            "选出的端口必须真的可绑定：{picked}"
+        );
+    }
+
+    /// BUG-487：daemon 顺延端口**不得**落到 orig-tg 的保留位上。
+    ///
+    /// 有牙：起点被占 ⇒ 旧行为是「起点+1」；本用例把保留位设成起点+1，若实现不跳过
+    /// 保留位，`picked` 就会等于 `reserved` ⇒ FAIL。这正是 2026-10-28 的事故形态
+    /// （第二个 daemon 抢走 19787 ⇒ orig-tg 永不 spawn ⇒ `/api/media/*` 全 404）。
+    #[tokio::test]
+    async fn select_daemon_port_skips_reserved_tg_port() {
+        let taken = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let start = taken.local_addr().unwrap().port();
+        if start >= 65530 {
+            return; // 贴着端口上界，无法构造「起点+1 是保留位」的场景
+        }
+        let reserved = start + 1;
+
+        let picked = select_daemon_port_avoiding(start, reserved)
+            .await
+            .expect("应当能找到可绑定端口");
+        assert_ne!(picked, start, "起点被占用时必须顺延");
+        assert_ne!(
+            picked, reserved,
+            "顺延不得占用 orig-tg 的保留端口（否则 tg 永远起不来、媒体端点全 404）"
         );
         assert!(
             port_bindable(picked).await,

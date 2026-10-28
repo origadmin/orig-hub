@@ -12,6 +12,7 @@ import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { DirectoryPicker } from '../DirectoryPicker'
 import { isTauri, copyToClipboard } from '../../lib/env'
+import { openPathInSystem } from '../../lib/reveal'
 
 /** issue 类型 → 徽标样式（颜色即语义：红=字节阻断，橙=元数据缺失） */
 const ISSUE_STYLE: Record<string, string> = {
@@ -88,12 +89,13 @@ export function ExportPreviewDialog(props: {
       )
       return
     }
-    try {
-      const { openPath } = await import('@tauri-apps/plugin-opener')
-      await openPath(dir)
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e))
-    }
+    /* BUG-489：走唯一出口 `openPathInSystem`（壳侧 `open_path_trusted`）——
+       原先裸调插件的 `openPath` 会被 ACL 空 scope 一律拒绝。 */
+    await openPathInSystem(dir, {
+      unsupported: t('media.export.openFolderWebDir', { dir }),
+      failed: t('common.openPathFailed'),
+      onError,
+    })
   }
 
   const doExport = async () => {

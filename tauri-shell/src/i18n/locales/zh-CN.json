@@ -76,6 +76,7 @@
   "category.Torrents": "种子",
   "category.Videos": "视频",
   "category.Web": "网页",
+  "common.openPathFailed": "打开失败",
   "ctx.active": "进行中 {n}",
   "ctx.activeHint": "下载队列中正在进行的任务数（TG 缓存任务不计入）",
   "ctx.allCategory": "全部文件 · {cat}",

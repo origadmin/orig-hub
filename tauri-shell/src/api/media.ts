@@ -368,22 +368,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Content-Type 只在**真有请求体**时设置（BUG-241）：它不是 CORS 安全头，GET/HEAD
   // 带上会触发跨源 OPTIONS 预检（by-ref 的 54 次 ≈ 27 张照片 × 2）。由 body 派生而非
   // method，未来调用方不可能写错；init.headers 仍按原顺序合并，覆盖同名键。
-  const res = await fetch(`${mediaBase()}${path}`, {
-    ...init,
-    headers: {
-      ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers ?? {}),
-    },
-  })
+  const url = `${mediaBase()}${path}`
+  const method = (init?.method ?? 'GET').toUpperCase()
+  let res: Response
+  try {
+    res = await fetch(url, {
+      ...init,
+      headers: {
+        ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.headers ?? {}),
+      },
+    })
+  } catch (e) {
+    // BUG-487：网络层失败没有状态码。这里必须自带端点，否则界面只剩一句
+    // `Failed to fetch`，分不清是 daemon 没起、orig-tg 没起、还是端口漂了。
+    const reason = e instanceof Error ? e.message : String(e)
+    throw new Error(`资料库服务不可达（${reason}）[${method} ${url}]`)
+  }
   if (!res.ok) {
-    let msg = `${res.status} ${res.statusText}`
+    // BUG-487：状态码**打头**（调用方 `/^4\d\d\b/` 判据不变），补上服务端 `error`
+    // 明细与**端点**（method + 完整 URL）。旧写法若 `body.error` 存在就把状态码整段
+    // 覆盖掉，界面上只剩「原因：404 Not Found」——说不出是哪条路由、哪个端口，
+    // 正是用户 2026-10-28 报的「针对错误如何调试仍然一头雾水」。
+    let detail = ''
     try {
       const body = (await res.json()) as { error?: string }
-      if (body?.error) msg = body.error
+      if (body?.error) detail = `: ${body.error}`
     } catch {
-      /* 保留状态码文案 */
+      /* 非 JSON 体：只保留状态行 */
     }
-    throw new Error(msg)
+    throw new Error(`${res.status} ${res.statusText}${detail} [${method} ${url}]`)
   }
   return (await res.json()) as T
 }

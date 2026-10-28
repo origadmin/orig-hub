@@ -40,13 +40,30 @@ export interface FilesResponse {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${daemonBase()}${path}`, {
-    headers: init?.body != null ? { 'Content-Type': 'application/json' } : undefined,
-    ...init,
-  })
+  const url = `${daemonBase()}${path}`
+  const method = (init?.method ?? 'GET').toUpperCase()
+  let res: Response
+  try {
+    res = await fetch(url, {
+      headers: init?.body != null ? { 'Content-Type': 'application/json' } : undefined,
+      ...init,
+    })
+  } catch (e) {
+    /*
+     * BUG-487：`fetch` 抛 `TypeError: Failed to fetch` 时**没有状态码、没有端点**，
+     * 界面上只剩一句「原因：Failed to fetch」——用户原话「针对错误如何调试仍然
+     * 一头雾水」。网络层失败（daemon 未监听 / 连接被拒 / 端口漂移）与 HTTP 错误
+     * 是两类事故，但都必须能回答「打的是谁」。故这里补端点，并保留原始 reason。
+     */
+    const reason = e instanceof Error ? e.message : String(e)
+    throw new Error(`daemon 不可达（${reason}）[${method} ${url}]`)
+  }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
-    throw new Error(`${res.status} ${res.statusText}${body ? `: ${body}` : ''}`)
+    // BUG-487：补上端点（method + 完整 URL），见 `api/daemon.ts` 同处说明。
+    throw new Error(
+      `${res.status} ${res.statusText}${body ? `: ${body}` : ''} [${method} ${url}]`,
+    )
   }
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>

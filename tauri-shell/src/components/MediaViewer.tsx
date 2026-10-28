@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Image as ImageIcon } from 'lucide-react'
 import { Button } from './ui/button'
 import { useTranslation } from '../i18n'
 import { setPosterExtractionPaused } from '../lib/poster'
 import { episodeRecacheCandidates, recacheFromSource } from '../lib/mediaSources'
 import { cn } from '../lib/utils'
-import { VideoPlayer } from './media/VideoPlayer'
+import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
+import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
+import { currentPlaybackRate } from '../hooks/usePlayerSettings'
 import type { ViewerItem } from '../types'
 
 /**
@@ -89,8 +92,31 @@ export function MediaViewer(props: {
    * 这正是「点了没反应 / 列表没了」的成因。
    */
   const showEpisodes = Boolean(seriesId)
+  /**
+   * ★ BUG-490：右栏收起/展开。
+   *
+   * 用户 2026-10-28 裁定：「收起/展开的误解。播放功能应该移入出现，移除消失，
+   * 收起/展开针对的是右边右栏。可以把功能放在右上角 3/5 位置。」
+   *
+   * 原实现的 ⌄ 在**播放器画面**右上角、收的是播放控件（`player-controls-toggle`），
+   * 于是同一个图标被读成「收右栏」却收掉了控件 —— 一个位置两种语义。
+   * 现在：⌄ 只在顶部行右侧（原「3/5」位置）、只收右栏；播放控件由指针进出驱动。
+   *
+   * 默认展开（`false` = 不收起）：剧集页的主要用途之一就是选集，开局收起等于
+   * 把主路径藏起来。只在有右栏时渲染该开关（无剧集归属时它无事可做）。
+   */
+  const [sideCollapsed, setSideCollapsed] = useState(false)
   /** 分集数据（单一来源）：侧栏列表与「即将播放 第 N 集」标注共用同一份 */
   const { detail, loading, error, notFound } = useSeriesDetail(seriesId)
+
+  /**
+   * 当前聚焦分集（BUG-496：跳帧窗口定义权从剧集下放到单集，播放器/时间轴都从这里读）。
+   * 靠 `cur.messageId` 在剧集分集里定位 —— 当前条目不属于任何剧集（TG 流直接打开）时为 null。
+   */
+  const focusedEpisode = useMemo(
+    () => (cur ? detail?.episodes.find((e) => e.itemId === cur.messageId) ?? null : null),
+    [cur, detail],
+  )
 
   const mode = modeOf(cur?.kind)
   /**
@@ -118,13 +144,12 @@ export function MediaViewer(props: {
    */
   const recacheCandidates = useMemo(() => {
     if (!cur) return []
-    const ep = detail?.episodes.find((e) => e.itemId === cur.messageId)
     return episodeRecacheCandidates({
       source: cur.source,
       ref: cur.ref,
-      sources: ep?.sources ?? [],
+      sources: focusedEpisode?.sources ?? [],
     })
-  }, [cur, detail])
+  }, [cur, focusedEpisode])
   /**
    * 当前组 = 同一使用方式的内容。
    *
@@ -374,7 +399,7 @@ export function MediaViewer(props: {
         >
           {title || cur.caption?.trim() || t('player.untitled')}
         </span>
-        {positionText && (
+        {positionText && !showEpisodes && (
           <span
             className="shrink-0 text-[11px] tabular-nums text-muted"
             data-testid="viewer-position"
@@ -382,22 +407,55 @@ export function MediaViewer(props: {
             {positionText}
           </span>
         )}
+        {/*
+          ★ BUG-490：右栏收起/展开（原「3/5」位置）。
+
+          用户裁定「3/5 位置集的显示带有迷惑性，功能不明，和右栏冲突」——
+          这个位置被「第几集/共几集」占着，既不是按钮也不指向任何操作，
+          而用户想在这里按的是「把右栏收起来」。现在该位置只放这一个开关，
+          位置徽标退到「没有右栏时」才显示（那时它是唯一的位置线索，不冲突）。
+        */}
+        {showEpisodes && (
+          <button
+            type="button"
+            aria-label={t('player.episodes')}
+            aria-expanded={!sideCollapsed}
+            aria-controls="viewer-side"
+            title={t('player.episodes')}
+            data-testid="viewer-side-toggle"
+            onClick={() => setSideCollapsed((v) => !v)}
+            className={cn(
+              'flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-fg-mid',
+              !sideCollapsed && 'bg-surface-2 text-fg-mid',
+            )}
+          >
+            {sideCollapsed ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
+        )}
       </div>
 
       {/* 主体：媒体区 + 分集侧栏 */}
       <div className="flex min-h-0 flex-1">
         {/*
           BUG-416 合并播放（连播不断档）：切到下一集前先**预载字节**。
-          这个隐藏 video 以 `autoNext.src` 为 key，跨集切换时 MediaViewer 不卸载，
+          这个隐藏 video 以预载地址为 key，跨集切换时 MediaViewer 不卸载，
           故预载不被打断；下一集 `<VideoPlayer>` 挂载时字节已在 HTTP 缓存中，
           切换如同单视频续播，不再「重新加载」。
           BUG-444：预载目标与连播目标必须同一份（`autoNext`）—— 预载全量组的下一集、
           却连播可播子集的下一集，等于每次都预载错的那条。
+
+          ★ BUG-488：**预载的地址必须与播放器真正会请求的那条逐字符一致**。
+          原来预载的是 `autoNext.src`（= `/api/media/items/<id>`，原文件），
+          而 `VideoPlayer` 是 stream-first（2026-10-09 裁定）：只要给了 `streamSrc`
+          就一定播 `/stream` 转码流，非 1x 还要换成 `?speed=N` 的 FRC 变体。
+          于是「预载了一条、播放另一条」—— 预载等于白做，下一集仍然冷启动一次
+          服务端转码，用户看到的就是「还是一集一集地重新加载」。
+          这里按播放器的选源规则算同一个地址：`streamSrc ?? src`，非 1x 拼 FRC。
         */}
-        {autoNext?.src ? (
+        {preloadSrc ? (
           <video
-            key={autoNext.src}
-            src={autoNext.src}
+            key={preloadSrc}
+            src={preloadSrc}
             preload="auto"
             muted
             playsInline
@@ -409,10 +467,18 @@ export function MediaViewer(props: {
 
         {/* 媒体区：黑底居中；‹ › 组内切换收在面板两侧，不再出框 */}
         <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center bg-black">
-          {many && prevItem && (
+          {/*
+            ★ BUG-490：两侧 ‹ › 浮钮**只留给图片浏览**（browse）。
+
+            用户 2026-10-28 裁定：「下一级上一级应该和播放、暂停一样的功能按钮，
+            不是像图片一样在播放中两边的按钮，设计核心疏漏问题。」
+            即：视频的跨集切换属于**播放控制**，必须与控制条同级；画面两侧的浮钮
+            是「翻图」的形态（图没有控制条，翻页只能贴着画面）。两者不该混用。
+          */}
+          {browse && many && prevItem && (
             <button
               type="button"
-              aria-label={browse ? t('player.prevPhoto') : t('player.prevItem')}
+              aria-label={t('player.prevPhoto')}
               onClick={() => goTo(prevItem)}
               data-testid="viewer-prev"
               className="absolute left-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-lg text-white hover:bg-white/20"
@@ -447,6 +513,22 @@ export function MediaViewer(props: {
               nextUp={nextUp}
               /* BUG-444：连播推进走 `autoNext`（可播子集）；`›` 按钮与 ←/→ 仍是全量组。 */
               onPlayNext={() => autoNext && goTo(autoNext)}
+              /* BUG-490：跨集切换进控制条（与播放/暂停同级）。判据仍是**全量组**
+                 （与 ←/→ 键位、侧栏 `isSelectable` 同一口径）—— 用户手动点一条
+                 无字节集去看原因，这条通路必须留着。 */
+              onPrev={() => prevItem && goTo(prevItem)}
+              onNext={() => nextItem && goTo(nextItem)}
+              canPrev={Boolean(prevItem)}
+              canNext={Boolean(nextItem)}
+              /* BUG-496：前跳/后跳秒数由**单集**定义（单集编辑里设），播放器只执行。 */
+              skipStartSec={focusedEpisode?.skipStartSec ?? 0}
+              skipEndSec={focusedEpisode?.skipEndSec ?? null}
+              /* BUG-491：合并连播的全局虚拟时间轴 + 跨段落点。
+                 当前条目不在已知前缀内（缺 duration / 无字节）时 timeline 为 null，
+                 播放器回退单段行为（C-4/C-5）。 */
+              timeline={timeline}
+              onTimelineSeek={handleTimelineSeek}
+              startAtSec={startAtSec}
               hasVideoTrack={cur.kind === 'video'}
               /*
                * 兼容流（BUG-208）：视频条目解码不支持时自动切服务端实时转码。
@@ -485,10 +567,10 @@ export function MediaViewer(props: {
             </p>
           )}
 
-          {many && nextItem && (
+          {browse && many && nextItem && (
             <button
               type="button"
-              aria-label={browse ? t('player.nextPhoto') : t('player.nextItem')}
+              aria-label={t('player.nextPhoto')}
               onClick={() => goTo(nextItem)}
               data-testid="viewer-next"
               className="absolute right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-lg text-white hover:bg-white/20"
@@ -504,11 +586,13 @@ export function MediaViewer(props: {
           )}
         </div>
 
-        {showEpisodes && seriesId && (
+        {showEpisodes && seriesId && !sideCollapsed && (
           /* BUG-459：右侧由「恒为 300px 列表」改为「300px 两档 TAB」。宽度不变
              （`EpisodeList` 的 `w-[300px]` 契约保留，这里显式覆盖成容器宽度），
-             面板内部多一条 TAB 行 —— 画面宽度、连播预载挂载位置都不动。 */
+             面板内部多一条 TAB 行 —— 画面宽度、连播预载挂载位置都不动。
+             BUG-490：TAB 顺序按用户裁定改为「介绍 → 选集」。 */
           <aside
+            id="viewer-side"
             className="flex w-[300px] shrink-0 flex-col border-l border-border-subtle/60 bg-surface/30"
             data-testid="viewer-side"
             aria-label={t('player.episodes')}
@@ -517,20 +601,14 @@ export function MediaViewer(props: {
               className="flex shrink-0 items-center gap-1 border-b border-border-subtle/60 px-2 py-1.5"
               data-testid="viewer-side-tabs"
             >
-              <button
-                type="button"
-                onClick={() => chooseSideTab('list')}
-                aria-pressed={sideTab === 'list'}
-                data-testid="viewer-tab-list"
-                className={cn(
-                  'rounded px-2 py-0.5 text-[11px] transition-colors',
-                  sideTab === 'list'
-                    ? 'bg-accent/15 font-medium text-accent'
-                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid',
-                )}
-              >
-                {t('player.episodes')}
-              </button>
+              {/*
+                ★ BUG-490：顺序必须是「介绍」在前、「选集」在后。
+
+                用户 2026-10-28 裁定：「介绍/选集位置反了。」
+                原顺序是 选集 → 介绍，而播放态的默认档恰恰是「介绍」（BUG-459 裁定
+                「播放时不看列表，看文字介绍就够」）—— 默认选中的档排在第二位，
+                第一档是本次会话大概率不点的东西，读起来就是「反了」。
+              */}
               <button
                 type="button"
                 onClick={() => chooseSideTab('info')}
@@ -545,6 +623,20 @@ export function MediaViewer(props: {
               >
                 {/* 无现成 key（不新增 i18n 键，见报告「需主控补 key」） */}
                 {language !== 'en-US' ? '介绍' : 'Info'}
+              </button>
+              <button
+                type="button"
+                onClick={() => chooseSideTab('list')}
+                aria-pressed={sideTab === 'list'}
+                data-testid="viewer-tab-list"
+                className={cn(
+                  'rounded px-2 py-0.5 text-[11px] transition-colors',
+                  sideTab === 'list'
+                    ? 'bg-accent/15 font-medium text-accent'
+                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid',
+                )}
+              >
+                {t('player.episodes')}
               </button>
             </div>
 

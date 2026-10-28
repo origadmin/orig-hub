@@ -26,6 +26,7 @@ import {
   type ManagedRoot,
 } from '../api/tg'
 import { isTauri, copyToClipboard } from '../lib/env'
+import { openPathInSystem } from '../lib/reveal'
 import { CacheManagerDialog } from './CacheManagerDialog'
 import { useStore } from '../store/useStore'
 import { useTranslation, t } from '../i18n'
@@ -553,9 +554,15 @@ export function SettingsPanel({
   }
 
   /**
-   * 打开库根文件夹：桌面走 tauri opener 通道；网页调试模式降级为「复制路径 + 内联提示」（BUG-286）。
+   * 打开库根文件夹：桌面走壳侧命令 `open_path_trusted`；网页调试模式降级为
+   * 「复制路径 + 内联提示」（BUG-286）。
    *
    * BUG-323：目标就是 daemon 下发的派生库根（只读），不再有「编辑态 vs 已保存值」的歧义。
+   *
+   * ★ BUG-489：这里原来调 `@tauri-apps/plugin-opener` 的 `openPath`，而插件在 IPC 层
+   * 按 ACL scope 校验路径 —— capability 里 `opener:allow-open-path` 没配 allow scope
+   * ⇒ 允许集合为空 ⇒ **任何路径都被拒**，用户只看到一句
+   * `Not allowed to open path C:/...`。现在统一走 `openPathInSystem`（唯一出口）。
    */
   const openLibraryFolder = async () => {
     const target = libRoot
@@ -564,13 +571,11 @@ export function SettingsPanel({
       await degradeToCopyPath(target)
       return
     }
-    try {
-      const { openPath } = await import('@tauri-apps/plugin-opener')
-      await openPath(target)
-    } catch (e) {
-      console.error('openPath failed', e)
-      setError(e instanceof Error ? e.message : String(e))
-    }
+    await openPathInSystem(target, {
+      unsupported: t('settings.openPathWebOnly', { path: target }),
+      failed: t('common.openPathFailed'),
+      onError: setError,
+    })
   }
 
   /** 打开调试日志目录（BUG-243；同上：网页调试模式降级为「复制路径 + 内联提示」）。 */
@@ -581,13 +586,11 @@ export function SettingsPanel({
       await degradeToCopyPath(target)
       return
     }
-    try {
-      const { openPath } = await import('@tauri-apps/plugin-opener')
-      await openPath(target)
-    } catch (e) {
-      console.error('openPath failed', e)
-      setError(e instanceof Error ? e.message : String(e))
-    }
+    await openPathInSystem(target, {
+      unsupported: t('settings.openPathWebOnly', { path: target }),
+      failed: t('common.openPathFailed'),
+      onError: setError,
+    })
   }
 
   /** 保存整个设置页（全局） */

@@ -28,6 +28,27 @@ const PORT_SCAN_LIMIT: u16 = 64;
 struct DaemonState {
     /// 由本外壳拉起的 daemon 子进程句柄（复用已运行实例时为 None）。
     child: Mutex<Option<CommandChild>>,
+    /// `ensure_daemon` 的 check→spawn 串行化闸门（BUG-487）。
+    ///
+    /// 为什么必须有（2026-10-28 实测）：前端有**两条**并发入口会调 `ensure_daemon`
+    /// —— `MainLayout` 的 `ensureDaemonReady()` 与 `ensureLibraryBackend()` 里的
+    /// `ensureDaemon()`。旧实现把 `child` 锁留到 spawn **之后**才拿，于是两个调用
+    /// 同时读到「没有活着的 daemon」→ 各 spawn 一个。trace 里的证据是同一毫秒两行
+    /// `[ensure_daemon] spawning daemon`：
+    ///
+    /// ```text
+    /// [1793178283718] [ensure_daemon] port=19787 alive=false busy=false owner=None
+    /// [1793178283718] [ensure_daemon] port=19787 alive=false busy=false owner=None
+    /// [1793178283719] [ensure_daemon] spawning daemon
+    /// [1793178283719] [ensure_daemon] spawning daemon
+    /// ```
+    ///
+    /// 后果不是「多一个进程」这么轻：第一个绑到 19786，第二个 `bind_with_fallback`
+    /// 顺延**抢走 19787**（orig-tg 的端口），于是真 daemon 的 `tg_is_running_on`
+    /// 看到端口有人监听 → 判定 orig-tg「已在运行」→ **永不 spawn orig-tg** →
+    /// `/api/media/*` 全 404、链路巡检拿到 `unparsable body`。用户看到的就是
+    /// 「文件管理 404 / Failed to fetch」。锁必须在**判定之前**拿，整段串行。
+    spawn: Mutex<()>,
 }
 
 /// daemon 端点文件（daemon 把自己实际监听地址写在这里）。
@@ -291,6 +312,20 @@ fn daemon_status(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
 /// 用户体感是「一开就死」。加上之后阻塞工作跑在运行时线程池，UI 照常响应。
 #[tauri::command(async)]
 fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) -> Result<serde_json::Value, String> {
+    /*
+     * ★ BUG-487：闸门必须在**判定之前**拿住，覆盖整个 check→spawn 区间。
+     *
+     * 拿在 spawn 之后（旧写法只锁 `child` 赋值那一行）等于没锁：两个并发调用会
+     * 各自走完判定、各自 spawn，第二个 daemon 顺延端口时抢走 orig-tg 的 19787，
+     * 详见 `DaemonState::spawn` 的文档与 trace 证据。
+     *
+     * 这里用 `std::sync::Mutex` 阻塞是安全的：本命令是 `#[tauri::command(async)]`，
+     * 跑在运行时线程池而非主线程（见 BUG-448 注释），阻塞不会冻结窗口；且临界区
+     * 内的等待最长就是 `spawn_daemon` 的就绪等待，与串行化收益相比代价可接受。
+     * 后到的调用拿到锁时第一个已经 spawn 完，`resolve_daemon_port` 会读到活着的
+     * 实例并直接 `already-running` 复用 —— 正是幂等该有的行为。
+     */
+    let _spawn_guard = state.spawn.lock().unwrap_or_else(|e| e.into_inner());
     // 端口以 daemon 自己写下的为准（可能顺延），不是常量。
     let port = resolve_daemon_port(&app);
     let alive = daemon_alive_on(port);
@@ -344,6 +379,48 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
 #[tauri::command]
 fn shell_probe(msg: String) {
     shell_trace(&format!("[front] {msg}"));
+}
+
+/// 前端命令：用系统默认程序打开一个路径（文件夹 → 资源管理器；文件 → 默认程序）。
+///
+/// ★ BUG-489：**取代 `@tauri-apps/plugin-opener` 的 `openPath`**。
+///
+/// 原实现（设置页「打开日志目录 / 打开库根」、导出完成后的「打开目录」、文件清单里
+/// 双击受管成品、TG 已下载项）一律直接调插件的 `openPath`，而插件在 **IPC 层**会做
+/// ACL scope 校验（`scope.rs::is_path_allowed`）：
+///
+/// ```text
+/// fs_scope.is_allowed(path) && allowed.iter().any(|e| e.matches_path_program(with))
+/// ```
+///
+/// `capabilities/default.json` 里的 `opener:allow-open-path` 只声明「允许这条命令」，
+/// **没有配任何 allow scope** ⇒ `allowed` 是空表 ⇒ 前半段恒为 false ⇒ 每次调用都
+/// 返回 `Not allowed to open path <path>`（`error.rs::ForbiddenPath`）。
+/// 用户看到的现象就是「点了没反应，旁边冒一句读不懂的英文」。
+///
+/// 为什么不去 capability 里补 scope：库根是用户在设置里选的**任意盘符路径**
+/// （本机实测在 D:），编译期无法用 `$APPDATA/**` 这类变量表达；只剩 `**` 这种
+/// 通配可写，那等于把 scope 这道门整个拆掉，而且换不来更好的错误文案 ——
+/// 下次再有人点错地方，用户照样只看到一句 Not allowed。
+///
+/// 所以改成自家命令，把边界放在**能力**上而不是**路径**上：
+///   - 不接受 `with` 程序参数 ⇒ 无法借它启动任意可执行文件（插件那条路可以）；
+///   - 路径必须存在，否则直接说「路径不存在：<path>」，而不是含糊的 Not allowed；
+///   - 任何失败都带原路径 + 底层 OS 原因，用户能照着去查。
+#[tauri::command]
+fn open_path_trusted(path: String) -> Result<(), String> {
+    let raw = path.trim();
+    if raw.is_empty() {
+        return Err("没有可打开的路径（目标为空）".into());
+    }
+    let p = std::path::Path::new(raw);
+    // 存在性先判：`open_path` 内部虽然也会 metadata()，但报出来的是 OS 原话
+    // （英文/系统语言）+ 无路径上下文，用户仍然不知道该看哪里。
+    if !p.exists() {
+        return Err(format!("路径不存在或不可访问：{raw}"));
+    }
+    tauri_plugin_opener::open_path(p, None::<&str>)
+        .map_err(|e| format!("无法用系统默认程序打开 {raw}：{e}"))
 }
 
 /// 返回指定端口上的监听进程是否确为本外壳对应的 orig-daemon（按可执行文件名判断）。
@@ -602,6 +679,7 @@ pub fn run() {
         )
         .manage(DaemonState {
             child: Mutex::new(None),
+            spawn: Mutex::new(()),
         })
         .setup(|app| {
             // BUG-446：能走到这里 = webview 已创建成功（tauri 先建窗口再跑 setup）。
@@ -660,7 +738,8 @@ pub fn run() {
             ensure_daemon,
             stop_daemon,
             tg_save_config,
-            shell_probe
+            shell_probe,
+            open_path_trusted
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -39,13 +39,29 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Content-Type 只在**真有请求体**时设置（BUG-241，与 api/tg.ts、api/media.ts 同模式）：
   // 它是非 CORS 安全头，GET（/health、/api/config、/api/downloads…）带上会触发跨源
   // OPTIONS 预检。由 body 派生而非 method，未来调用方不可能写错。
-  const res = await fetch(`${daemonBase()}${path}`, {
-    headers: init?.body != null ? { 'Content-Type': 'application/json' } : undefined,
-    ...init,
-  })
+  const url = `${daemonBase()}${path}`
+  const method = (init?.method ?? 'GET').toUpperCase()
+  let res: Response
+  try {
+    res = await fetch(url, {
+      headers: init?.body != null ? { 'Content-Type': 'application/json' } : undefined,
+      ...init,
+    })
+  } catch (e) {
+    // BUG-487：网络层失败（daemon 未监听 / 连接被拒）没有状态码，必须自带端点，
+    // 否则界面只剩一句 `Failed to fetch`。详见 `api/files.ts` 同处说明。
+    const reason = e instanceof Error ? e.message : String(e)
+    throw new Error(`daemon 不可达（${reason}）[${method} ${url}]`)
+  }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
-    throw new Error(`${res.status} ${res.statusText}${body ? `: ${body}` : ''}`)
+    // BUG-487：错误必须带**端点**（method + 完整 URL）。只有 `404 Not Found` 时
+    // 既不知是哪个服务（daemon 还是 orig-tg）、也不知哪条路由坏了 —— 用户原话
+    // 「针对错误如何调试仍然一头雾水」。状态码仍在最前：调用方按 `/^4\d\d\b/`
+    // 分流「业务拒绝 vs 后端不可达」的判据保持不变。
+    throw new Error(
+      `${res.status} ${res.statusText}${body ? `: ${body}` : ''} [${method} ${url}]`,
+    )
   }
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>

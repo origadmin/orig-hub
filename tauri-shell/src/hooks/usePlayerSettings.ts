@@ -54,6 +54,20 @@ function readStored(): PlayerSettings {
   return DEFAULTS
 }
 
+/**
+ * 当前生效的倍速（**非 hook**）。
+ *
+ * ★ BUG-488：给「预载下一集」这类**非渲染期决策**用。
+ *
+ * 为什么不能用 `usePlayerSettings()`：它是每个调用方各持一份 `useState`，实例之间
+ * 没有任何同步 —— `MediaViewer` 里那份额外的实例会永远停在挂载那一刻的倍速。
+ * 而预载地址必须与播放器**此刻**真正会请求的 URL 逐字符一致（见 `streamUrlAtRate`），
+ * 所以这里直接读存储，取的是最新落盘值。
+ */
+export function currentPlaybackRate(): number {
+  return readStored().playbackRate
+}
+
 export function usePlayerSettings() {
   const [settings, setSettings] = useState<PlayerSettings>(readStored)
 

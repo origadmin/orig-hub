@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronUp,
   CloudOff,
   FastForward,
   Maximize,
@@ -11,10 +9,10 @@ import {
   PictureInPicture,
   Play,
   Rewind,
-  Scissors,
+  SkipBack,
+  SkipForward,
   Volume2,
   VolumeX,
-  X,
 } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { fmtDuration } from '../../lib/tgmedia'
@@ -41,7 +39,8 @@ import { usePlayerSettings } from '../../hooks/usePlayerSettings'
  *   - 进度条雪碧图预览（spriteVttUrl）：本机无 ffmpeg，无法生成雪碧图与 VTT
  *
  * **保留**的部分是真正决定手感的核心：自绘进度条（含缓冲段与拖拽）、
- * 键盘快捷键、控件自动隐藏、缓冲指示、以及「自动连播下一集」倒计时浮层。
+ * 键盘快捷键、控件自动隐藏、缓冲指示、以及「播完直接接下一集」的自动连播。
+ * （BUG-488：连播原先是「5 秒倒计时浮层 + 立即播放按钮」，已按用户裁定删除。）
  *
  * 快捷键（刻意避开 ←/→，那是 MediaViewer 的「上一个/下一个媒体项」）：
  *   Space / K 播放暂停   J / L 快退·快进 10s   ↑ / ↓ 音量   M 静音   F 全屏   P 画中画
@@ -55,6 +54,29 @@ export interface NextUpInfo {
   poster?: string | null
   /** 集号（1 起），用于「第 N 集」标注 */
   episodeNo?: number | null
+}
+
+/**
+ * BUG-491：合并连播的**全局虚拟时间轴**。
+ *
+ * 「多视频作为一个视频」只发生在时间轴层 —— 解码永远只有一个 `<video>`，
+ * 全局轴 = Σ 各段（跳过片头/片尾裁掉后的长度），段起点累计成边界。
+ * 未传（undefined / null）＝ 单段行为，进度条与现状**逐字一致**（判据 C-4）。
+ */
+export interface PlayerTimeline {
+  /** 全局总长（秒）＝ Σ 已知段长；缺 `duration` 的段不计入、不画边界（判据 C-5）。 */
+  total: number
+  /** 段边界（全局秒，升序，不含 0 与 total）：`|---A---|---B---|` 的竖线位置。 */
+  marks: number[]
+  /**
+   * 当前段在全局轴上的基准：`g = offset + 源内容秒`。
+   * 即 `B_k - skipStart_k`（段起点累计 − 本段裁掉的片头）。
+   */
+  offset: number
+  /** 当前段的段长（源内容秒）：段内 / 段外拖动的判定边界。 */
+  segmentLen: number
+  /** 各段起点与标签（悬停提示）；`start` 为全局秒。 */
+  segments: { start: number; label: string }[]
 }
 
 export interface VideoPlayerProps {
@@ -108,14 +130,46 @@ export interface VideoPlayerProps {
    */
   skipStartSec?: number
   skipEndSec?: number | null
+  /**
+   * BUG-491：合并连播的全局虚拟时间轴（含段边界、当前段基准与段长）。
+   * 未传 = 单段行为与现状逐字一致（判据 C-4，零回归）。
+   */
+  timeline?: PlayerTimeline | null
+  /**
+   * BUG-491：拖动落到**当前段之外**时上抛（父组件定位目标段 + 段内落点）。
+   * 段内的拖动不经过这里 —— 走既有 `contentSeek`（含 BUG-226 的 live 重锚）。
+   */
+  onTimelineSeek?: (globalSec: number) => void
+  /**
+   * BUG-491：跨段落点（**源内容秒**）。变化即生效（挂载后等元数据，就绪即落），
+   * 与 BUG-417 的 `segOffset` 起点不冲突 —— 落点恒在段内。
+   */
+  startAtSec?: number | null
+  /**
+   * BUG-490：组内「上一个 / 下一个」—— 与播放/暂停**同级**的控制条按钮。
+   *
+   * 裁定（用户 2026-10-28）：「下一集上一集应该和播放,暂停一样的功能按钮,
+   * 不是像图片一样在播放中两边的按钮」。视频区两侧的 ‹ › 浮钮是**图片浏览**的
+   * 形态（`MediaViewer` 的 browse 模式保留），播放语义下必须收进控制条。
+   *
+   * `canXxx` 与回调分开：不可用时按钮**仍然渲染**（只置灰），否则按钮行会随
+   * 位置抖动（BUG-327「存在≠可用」的同一口径：未选中仍渲染，只禁用）。
+   */
+  onPrev?: () => void
+  onNext?: () => void
+  canPrev?: boolean
+  canNext?: boolean
 }
 
 /** 可选倍速档位（与 EE 一致；3x/4x 为 BUG-209 新增——用户要求高倍速审看，
  *  转码档已加 fpsmax 30，30fps 内容在 4x 时恰达显示器刷新上限） */
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
 
-/** Build the server-side FRC URL for a non-1x rate. */
-function streamUrlAtRate(src: string, rate: number): string {
+/** Build the server-side FRC URL for a non-1x rate.
+ *
+ *  ★ BUG-488：导出给 `MediaViewer` 的「预载下一集」用 —— 预载**必须**拼出与播放器
+ *  实际会请求的那条 URL 完全一致的地址，否则预载的是另一条流，等于没预载。 */
+export function streamUrlAtRate(src: string, rate: number): string {
   const url = new URL(src, window.location.href)
   url.searchParams.set('speed', String(rate))
   return url.toString()
@@ -185,14 +239,22 @@ const SKIP_SEC = 10
  * 断开也继续转完落盘，太早锚定会让缓存永远建不起来。
  */
 const ANCHOR_MIN_CONTENT_SEC = 10
-/** 播放中控件自动隐藏延时 */
-const HIDE_MS = 3000
 /** 控件层淡出时长（与 Tailwind `duration-300` 对齐）：淡出结束后才把控件层移出合成（BUG-217）。 */
 const CONTROLS_FADE_MS = 300
 /** 居中点击反馈图标停留时长 */
 const CENTER_MS = 1500
-/** 自动连播倒计时秒数 */
-const COUNTDOWN_SEC = 5
+/*
+ * BUG-488（2026-10-28）：`COUNTDOWN_SEC = 5` 的「即将播放」倒计时浮层已**删除**。
+ *
+ * 用户原话：「我需要的是连续播放多个视频，但是当前仍然一个一个播放，且中间还有
+ * 延迟演示，跳转弹窗，这个和合并连播需求完全不一致。」
+ *
+ * 连播的语义是「播完就接下一个」，中间任何**由我们造出来的**停顿都是缺陷：
+ * 5 秒倒计时 + 整屏渐变遮罩 + 下一集海报卡 + 「立即播放 / ✕」两个按钮，
+ * 用户看到的是「每集结束都要我处理一个弹窗」。真正的停顿（新流首帧缓冲）本来就
+ * 存在，再叠 5 秒人为等待，连播就彻底不成连续。
+ * 现在 `onVideoEnded` 直接推进，不再有中间态。
+ */
 
 /**
  * BUG-428：距真源总时长多少秒以内算「播完」。
@@ -346,6 +408,10 @@ interface PlayerProgressBarProps {
    * 返回 true = 父组件已处理（本地不再写 currentTime）；false = 本地 seek。
    */
   onContentSeek?: (contentSec: number) => boolean
+  /** BUG-491：全局虚拟时间轴；未传 = 单段行为与现状逐字一致（C-4）。 */
+  timeline?: PlayerTimeline | null
+  /** BUG-491：时间轴模式下的拖拽提交（全局秒）。段内/段外的分流由父组件裁决。 */
+  onTimelineSeek?: (globalSec: number) => void
 }
 
 /**
@@ -370,6 +436,8 @@ function PlayerProgressBar({
   contentDuration = null,
   contentDurationRef,
   onContentSeek,
+  timeline = null,
+  onTimelineSeek,
 }: PlayerProgressBarProps) {
   const { t } = useTranslation()
   const barRef = useRef<HTMLDivElement>(null)
@@ -381,6 +449,8 @@ function PlayerProgressBar({
   const lastAriaMs = useRef(0)
   const lastBufferedMs = useRef(0)
   const lastBufferedPct = useRef(-1)
+  /** BUG-491：悬停段标签（只在跨段时 setState，不随像素抖动重渲染） */
+  const [hoverSeg, setHoverSeg] = useState<{ label: string; pct: number } | null>(null)
 
   /** 把当前播放位置 / 缓冲 / aria 直接写进 DOM（不经 React state）。
    *  `force=true` 用于离散事件（seek / 拖拽 / 元数据）即时刷新，不受节流限制。
@@ -400,6 +470,8 @@ function PlayerProgressBar({
     return null
   }
   const displayDur = () => {
+    // BUG-491：时间轴模式下分母 = 全局总长（C-1），与时间文本同分母（BUG-450 口径不变）。
+    if (timeline && timeline.total > 0) return timeline.total
     const cd = resolvedContentDuration()
     if (cd != null) return cd
     const v = videoRef.current
@@ -417,7 +489,13 @@ function PlayerProgressBar({
       const dur = displayDur()
       const now = performance.now()
       const ratio = dragRatioRef.current
-      const shown = ratio !== null && dur > 0 ? ratio * dur : contentOffset + v.currentTime * timeScale
+      // BUG-491：全局位置 = 段基准 + 本段源内容位置。未传 timeline 时
+      // `timelineOffset` 恒 0，表达式与旧实现逐字一致（C-4）。
+      const timelineOffset = timeline?.offset ?? 0
+      const shown =
+        ratio !== null && dur > 0
+          ? ratio * dur
+          : timelineOffset + contentOffset + v.currentTime * timeScale
 
       // 播放段：墙钟节流 + 只在值变化时写（compact 态无可见条面，跳过）
       if (played && (force || now - lastBarMs.current >= BAR_WRITE_MS)) {
@@ -441,7 +519,13 @@ function PlayerProgressBar({
         const b = v.buffered
         const bp =
           b.length > 0
-            ? Math.max(0, Math.min(100, ((contentOffset + b.end(b.length - 1) * timeScale) / dur) * 100))
+            ? Math.max(
+                0,
+                Math.min(
+                  100,
+                  ((timelineOffset + contentOffset + b.end(b.length - 1) * timeScale) / dur) * 100,
+                ),
+              )
             : 0
         if (force || Math.abs(bp - lastBufferedPct.current) >= BUFFERED_DELTA_PCT) {
           lastBufferedMs.current = now
@@ -452,7 +536,7 @@ function PlayerProgressBar({
     },
     // `displayDur` 读的是 props 与元素属性，无自身状态；依赖与旧实现一致
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [videoRef, timeScale, contentOffset, contentDuration, contentDurationRef],
+    [videoRef, timeScale, contentOffset, contentDuration, contentDurationRef, timeline],
   )
 
   useEffect(() => {
@@ -489,10 +573,38 @@ function PlayerProgressBar({
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
   }, [])
 
+  /** BUG-491：悬停落在哪一段（全局轴）。只在**未拖拽**时更新，且量化到整百分比 ——
+   *  拖拽跟手走的是 ref 直写（BUG-165/216），悬停提示若每像素 setState 会把
+   *  BUG-217 量出来的合成预算吃回去。 */
+  const updateHoverSeg = useCallback(
+    (clientX: number) => {
+      if (!timeline || timeline.total <= 0 || timeline.segments.length === 0) return
+      if (dragRatioRef.current !== null) return
+      const ratio = seekRatioFromClientX(clientX)
+      if (ratio === null) return
+      const g = ratio * timeline.total
+      let seg = timeline.segments[0]
+      for (const s of timeline.segments) {
+        if (g >= s.start) seg = s
+        else break
+      }
+      const pct = Math.round(ratio * 100)
+      setHoverSeg((prev) => (prev && prev.label === seg.label && prev.pct === pct ? prev : { label: seg.label, pct }))
+    },
+    [timeline, seekRatioFromClientX],
+  )
+
   const seekToRatio = useCallback(
     (ratio: number) => {
       const v = videoRef.current
       if (!v) return
+      // BUG-491：时间轴模式下提交的是**全局秒**，段内/段外的分流由父组件裁决
+      // （段内走既有 contentSeek 通道保留 BUG-226 重锚；段外换集 + 段内落点）。
+      if (timeline && timeline.total > 0 && onTimelineSeek) {
+        onTimelineSeek(Math.max(0, Math.min(timeline.total, ratio * timeline.total)))
+        write(true)
+        return
+      }
       const dur = resolvedContentDuration() ?? ((Number.isFinite(v.duration) ? v.duration : 0) * timeScale + contentOffset)
       if (!dur) return
       const contentSec = ratio * dur
@@ -504,7 +616,7 @@ function PlayerProgressBar({
       v.currentTime = Math.max(0, (contentSec - contentOffset) / (timeScale || 1))
       write(true)
     },
-    [videoRef, write, timeScale, contentOffset, contentDuration, contentDurationRef, onContentSeek],
+    [videoRef, write, timeScale, contentOffset, contentDuration, contentDurationRef, onContentSeek, timeline, onTimelineSeek],
   )
 
   const onPointerDown = useCallback(
@@ -525,13 +637,14 @@ function PlayerProgressBar({
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      updateHoverSeg(e.clientX)
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
       const ratio = seekRatioFromClientX(e.clientX)
       if (ratio === null) return
       dragRatioRef.current = ratio
       write(true) // 拖拽跟手：立即写，不等节流
     },
-    [seekRatioFromClientX, write],
+    [seekRatioFromClientX, write, updateHoverSeg],
   )
 
   const onPointerUp = useCallback(
@@ -545,8 +658,9 @@ function PlayerProgressBar({
       // 松手 = 确认位：此刻才提交唯一一次 seek（BUG-165）。
       if (ratio !== null) seekToRatio(ratio)
       else write(true)
+      updateHoverSeg(e.clientX)
     },
-    [seekToRatio, write, onBarHoverChange],
+    [seekToRatio, write, onBarHoverChange, updateHoverSeg],
   )
 
   // BUG-217：隐藏态只留一个 sr-only 节点——保住 `role="slider"` 与 aria-valuemin/
@@ -584,12 +698,25 @@ function PlayerProgressBar({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onMouseEnter={() => onBarHoverChange(true)}
-      onMouseLeave={() => onBarHoverChange(false)}
+      onMouseLeave={() => {
+        onBarHoverChange(false)
+        setHoverSeg(null)
+      }}
       className={cn(
         'relative mb-3 cursor-pointer touch-none transition-all',
         barHover ? 'h-2.5' : 'h-1.5',
       )}
     >
+      {/* BUG-491：悬停段提示（只在时间轴模式渲染） */}
+      {timeline && hoverSeg && (
+        <div
+          data-testid="player-timeline-hover"
+          className="pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 whitespace-nowrap rounded bg-black/85 px-1.5 py-0.5 text-[10px] leading-4 text-white shadow-lg"
+          style={{ left: `${Math.max(3, Math.min(97, hoverSeg.pct))}%` }}
+        >
+          {hoverSeg.label}
+        </div>
+      )}
       <div className="absolute inset-0 overflow-hidden rounded-full bg-white/25">
         {/* 条宽由 `write()` 直写（BUG-216）；JSX 初值 '0%' 只避免首帧闪满 */}
         <div ref={bufferedRef} className="h-full rounded-full bg-white/45" style={{ width: '0%' }} />
@@ -604,6 +731,18 @@ function PlayerProgressBar({
           />
         </div>
       </div>
+      {/* BUG-491：段边界竖线 `|---A---|---B---|`。画在播放段之上，压暗分界；
+          marks 来自全局轴（C-1/C-5），无时间轴时不渲染（C-4 零回归）。 */}
+      {timeline &&
+        timeline.total > 0 &&
+        timeline.marks.map((m) => (
+          <div
+            key={m}
+            data-testid="player-timeline-mark"
+            className="pointer-events-none absolute top-0 h-full w-[2px] -translate-x-1/2 bg-black/55"
+            style={{ left: `${(m / timeline.total) * 100}%` }}
+          />
+        ))}
     </div>
   )
 }
@@ -625,6 +764,13 @@ export function VideoPlayer({
   onRecache,
   skipStartSec: skipStartProp = 0,
   skipEndSec: skipEndProp = null,
+  timeline = null,
+  onTimelineSeek,
+  startAtSec = null,
+  onPrev,
+  onNext,
+  canPrev = false,
+  canNext = false,
 }: VideoPlayerProps) {
   const { t } = useTranslation()
   /**
@@ -645,7 +791,6 @@ export function VideoPlayer({
 
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const hideTimer = useRef<number | null>(null)
   const centerTimer = useRef<number | null>(null)
   /**
    * 源内容总时长（秒）：**真源优先 `item.duration`**（BUG-253），其次换档探针
@@ -662,15 +807,21 @@ export function VideoPlayer({
   const [isBuffering, setIsBuffering] = useState(false)
   const [showControls, setShowControls] = useState(true)
   /**
-   * BUG-266：控件层的**手动覆写**。`auto` = 现状（播放中 3s 自动隐藏）；
-   * `shown` = 用户钉住（不再自动隐藏）；`hidden` = 用户强制收起（指针移动也不叫回）。
-   * 原缺陷：隐藏态整层 `display:none`（BUG-217），DOM 里没有任何可点的「显示控件」
-   * 入口，只能靠移动指针叫回，且没有主动隐藏的办法 —— 这里补的是那个交互位。
+   * 控件层是否应可见。
+   *
+   * ★ BUG-490：`manualChrome`（auto/shown/hidden 三态 + 右上角 ⌄ 常驻开关）**已删除**。
+   *
+   * 用户 2026-10-28 裁定：「收起/展开的误解。播放功能应该移入出现，移除消失，
+   * 收起/展开针对的是右边右栏。可以把功能放在右上角 3/5 位置。」
+   *
+   * 即：⌄ 这个位置与手势属于**右栏的收起/展开**，不属于播放控件。播放控件的可见性
+   * 只由指针进出决定（`onMouseEnter` / `onMouseLeave`，见容器节点），不再有「钉住」
+   * 这一层状态 —— 那本来就是为了替代「隐藏后无处可点」才加的补丁，而入口归位后
+   * 补丁本身失去存在理由（BUG-266 的诉求由「移入即出现」直接满足）。
+   *
+   * 暂停时仍保持可见：那是「接下来要按播放」的唯一线索，藏起来等于让用户找按钮。
    */
-  const [manualChrome, setManualChrome] = useState<'auto' | 'shown' | 'hidden'>('auto')
-  /** 控件层是否应可见（播放中且未唤起控件时为 false）。 */
-  const controlsVisible =
-    manualChrome === 'shown' || (manualChrome === 'auto' && (showControls || !isPlaying))
+  const controlsVisible = showControls || !isPlaying
   /**
    * BUG-217：控件层是否仍参与布局 / 绘制 / 合成。
    *
@@ -705,8 +856,6 @@ export function VideoPlayer({
   const [showCenter, setShowCenter] = useState(false)
   const [centerIcon, setCenterIcon] = useState<'play' | 'pause'>('play')
   const [speedOpen, setSpeedOpen] = useState(false)
-  const [countdown, setCountdown] = useState(COUNTDOWN_SEC)
-  const [showCountdown, setShowCountdown] = useState(false)
   const [fatal, setFatal] = useState(false)
   const [fellBack, setFellBack] = useState(false)
   /** 2026-10-09 用户裁定（推翻 BUG-229 的「可直解源一律 raw」）：播放一律从服务端转码流起步。
@@ -751,15 +900,19 @@ export function VideoPlayer({
   const [halted, setHalted] = useState(false)
 
   /**
-   * BUG-417 分段播放（前/后跳过只播主段）：内容窗口起点 / 终点（秒），由播放器内
-   * 弹层设置，初始来自 props（外部可预设，缺省 0 / null）。仅用于显示窗口与真实
-   * 元素的钳制边界，不写入 rate-switch 的 ref（避开转码锚点逻辑）。
+   * BUG-417 分段播放（前/后跳过只播主段）：内容窗口起点 / 终点（秒）。
+   *
+   * ★ BUG-490（用户 2026-10-28 裁定）：**不再是播放期设置**。
+   * 原实现是控制条上一个剪刀按钮 + 弹层现场调秒数 —— 用户裁定「这是剧集页面中的
+   * 设置，设置后应用到合并播放，而不是播放时设置，这应该在剧集的编辑中的功能」。
+   * 所以弹层已删除，窗口只从 props（剧集编辑里存的 `skipStartSec`/`skipEndSec`）读：
+   * 播放器只负责**执行**，不负责**定义**。定义权归剧集（`SeriesEditPanel`）。
+   *
+   * 仅用于显示窗口与真实元素的钳制边界，不写入 rate-switch 的 ref（避开转码锚点逻辑）。
    */
-  const [skipStartSec, setSkipStartSec] = useState(skipStartProp)
-  const [skipEndSec, setSkipEndSec] = useState(skipEndProp)
-  const [skipOpen, setSkipOpen] = useState(false)
-  const segOffset = skipStartSec > 0 ? skipStartSec : 0
-  const segDuration = skipEndSec != null && skipEndSec > segOffset ? skipEndSec - segOffset : null
+  const segOffset = skipStartProp > 0 ? skipStartProp : 0
+  const segDuration =
+    skipEndProp != null && skipEndProp > segOffset ? skipEndProp - segOffset : null
 
   /**
    * BUG-417 钳制（真实 `<video>` 元素，按绝对秒）：播放越过窗口起点 → 拉回起点；
@@ -794,6 +947,34 @@ export function VideoPlayer({
     v.addEventListener('loadedmetadata', seekToStart)
     return () => v.removeEventListener('loadedmetadata', seekToStart)
   }, [segOffset, activeSrc])
+
+  /**
+   * BUG-491：跨段/同段拖动的落点（源内容秒）。变化即生效 —— 挂载后等元数据就绪即落。
+   *
+   * 与 BUG-417 的 `seekToStart` 不冲突：落点恒在段内（`≥ segOffset`），两者最多相差
+   * 0.25s 容差内的两次写 `currentTime`，后写者赢且方向一致。
+   * 已知限制（阶段 1 如实记录）：live 转码流上落点若超出已转码覆盖范围，Chromium 会把
+   * `currentTime` 钳回 seekable 末端 —— 零重建换源（`?t=` 深位起转）属阶段 2。
+   */
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || startAtSec == null) return
+    let cancelled = false
+    const apply = () => {
+      if (cancelled || v.readyState < 1) return
+      const speed = activeContentSpeedRef.current || 1
+      const target = Math.max(0, (startAtSec - contentOffsetRef.current) / speed)
+      if (Math.abs(v.currentTime - target) > 0.25) v.currentTime = target
+    }
+    apply()
+    v.addEventListener('loadedmetadata', apply)
+    v.addEventListener('durationchange', apply)
+    return () => {
+      cancelled = true
+      v.removeEventListener('loadedmetadata', apply)
+      v.removeEventListener('durationchange', apply)
+    }
+  }, [startAtSec, activeSrc])
 
   /** 视频轨解不出来 / 解码吃力 —— 两类 onError 抓不到的静默失败（BUG-034）。
    *  换源或改倍速都重设基线：倍速变化会改变所需解码吞吐，旧账不能算到新状态上（BUG-053）。 */
@@ -927,26 +1108,19 @@ export function VideoPlayer({
     applyPrefs()
   }, [applyPrefs])
 
-  // ---------- 控件自动隐藏 ----------
-  const pokeControls = useCallback(() => {
-    // BUG-266：手动收起态下，指针移动 / 点画面**不得**把控件叫回来（否则「隐藏」
-    // 形同虚设）；手动钉住态下只显示、不排隐藏计时器。只有 `auto` 走原逻辑。
-    if (manualChrome === 'hidden') return
-    setShowControls(true)
-    if (hideTimer.current) window.clearTimeout(hideTimer.current)
-    if (manualChrome === 'shown') return
-    const v = videoRef.current
-    // 暂停或指针停在控件/菜单上时不隐藏，否则用户点不到
-    if (v && !v.paused && !speedOpen && !barHover && !volOpen) {
-      hideTimer.current = window.setTimeout(() => setShowControls(false), HIDE_MS)
-    }
-  }, [speedOpen, barHover, volOpen, manualChrome])
+  // ---------- 控件可见性：只由指针进出决定（BUG-490） ----------
+  /**
+   * 叫出控件。**不再排自动隐藏计时器** ——
+   * 用户 2026-10-28 裁定「播放功能应该移入出现，移除消失」，可见性由
+   * `onMouseEnter` / `onMouseLeave` 两个事件唯一决定。3 秒计时器是「鼠标还在画面里
+   * 控件却自己消失」的来源，与「移入出现」相矛盾。
+   * `pokeControls` 保留为「用户做了某个动作 ⇒ 确保控件在场」的入口（播放/暂停、
+   * 点进度条、开关菜单都会调它），它只置 true，不参与隐藏判定。
+   */
+  const pokeControls = useCallback(() => setShowControls(true), [])
 
   useEffect(() => {
     pokeControls()
-    return () => {
-      if (hideTimer.current) window.clearTimeout(hideTimer.current)
-    }
   }, [pokeControls])
 
   useEffect(() => {
@@ -972,8 +1146,6 @@ export function VideoPlayer({
   const togglePlay = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    // 倒计时浮层挂着时，任意播放操作视为取消自动连播
-    setShowCountdown(false)
     if (v.paused) {
       if (pendingRateSwitchRef.current) pendingRateSwitchRef.current.wasPlaying = true
       void v.play().catch(() => {})
@@ -1025,6 +1197,36 @@ export function VideoPlayer({
       return true
     },
     [activeSrc, playbackRate],
+  )
+
+  /**
+   * BUG-491：时间轴拖动的分流裁决（进度条上抛的是**全局秒**）。
+   *
+   * 段内（含 ±0.25s 边界容差）→ 走既有 `contentSeek`（BUG-226：live 流超出已转码
+   * 覆盖范围会重锚，完整代理 / 原生源本地 seek），**不**上抛 —— 行为与单段完全一致；
+   * 段外 → 上抛给父组件定位目标段（换集 + `startAtSec` 段内落点）。
+   *
+   * 位置约束：必须在 `contentSeek` 之后声明（复用同一重锚通道）。
+   */
+  const handleTimelineSeek = useCallback(
+    (globalSec: number) => {
+      if (!timeline || timeline.total <= 0) return
+      const s = globalSec - timeline.offset
+      const segStart = segOffset
+      const segEnd = segOffset + timeline.segmentLen
+      if (s >= segStart - 0.25 && s <= segEnd + 0.25) {
+        if (!contentSeek(s)) {
+          const v = videoRef.current
+          if (v) {
+            const speed = activeContentSpeedRef.current || 1
+            v.currentTime = Math.max(0, (s - contentOffsetRef.current) / speed)
+          }
+        }
+        return
+      }
+      onTimelineSeek?.(globalSec)
+    },
+    [timeline, segOffset, contentSeek, onTimelineSeek],
   )
 
   const skip = useCallback(
@@ -1195,15 +1397,24 @@ export function VideoPlayer({
   }, [fallbackSrc, fellBack, onFatal, applyPrefs])
 
   // ---------- 自动连播 ----------
+  /**
+   * BUG-488：播完**立即**推进下一集（0 秒、无浮层、无需点击）。
+   *
+   * 修前这里走「`setCountdown(5)` + `setShowCountdown(true)`」：先弹整屏「即将播放」
+   * 浮层，5 秒后才 `onPlayNext()`。用户裁定这与「合并连播」完全相反 —— 连播是
+   * 「一集接一集」，不是「每集结束都要人处理一次弹窗」。
+   *
+   * `autoPlayNext` 仍是用户设置（播放设置里可关）：关掉时保持「播完停住」的老行为，
+   * 那是**用户显式选择**，与本次删除的人为停顿不是一回事。
+   */
   const onVideoEnded = useCallback(() => {
     setIsPlaying(false)
     if (nextUp && autoPlayNext) {
-      setCountdown(COUNTDOWN_SEC)
-      setShowCountdown(true)
+      onPlayNext?.()
       return
     }
     onEnded?.()
-  }, [nextUp, autoPlayNext, onEnded])
+  }, [nextUp, autoPlayNext, onPlayNext, onEnded])
 
   /**
    * BUG-428：live 转码流上 `ended` 不可靠，用真源总时长兜底判定「真的播完了」。
@@ -1233,28 +1444,7 @@ export function VideoPlayer({
     onVideoEnded()
   }, [onVideoEnded])
 
-  const cancelCountdown = useCallback(() => {
-    setShowCountdown(false)
-    setCountdown(COUNTDOWN_SEC)
-  }, [])
-
-  const playNextNow = useCallback(() => {
-    setShowCountdown(false)
-    setCountdown(COUNTDOWN_SEC)
-    onPlayNext?.()
-  }, [onPlayNext])
-
-  useEffect(() => {
-    if (!showCountdown) return
-    if (countdown <= 0) {
-      setShowCountdown(false)
-      setCountdown(COUNTDOWN_SEC)
-      onPlayNext?.()
-      return
-    }
-    const id = window.setTimeout(() => setCountdown((c) => c - 1), 1000)
-    return () => window.clearTimeout(id)
-  }, [showCountdown, countdown, onPlayNext])
+  // BUG-488：倒计时的 `cancelCountdown` / `playNextNow` / 秒表 effect 随浮层一并删除。
 
   // ---------- 快捷键 ----------
   useEffect(() => {
@@ -1318,12 +1508,14 @@ export function VideoPlayer({
         'group relative flex h-full w-full items-center justify-center overflow-hidden bg-black outline-none',
         className,
       )}
-      onMouseMove={pokeControls}
+      onMouseEnter={pokeControls}
       onMouseLeave={() => {
-        // BUG-266：手动钉住/收起时不因鼠标移出而改变可见性（用户显式控制的优先级更高）。
-        if (manualChrome !== 'auto') return
-        const v = videoRef.current
-        if (v && !v.paused && !speedOpen) setShowControls(false)
+        /*
+         * BUG-490：移出即消失（用户裁定「播放功能应该移入出现，移除消失」）。
+         * 暂停时 `controlsVisible` 由 `!isPlaying` 兜住仍为 true —— 那不是「没消失」，
+         * 而是暂停态本来就不该藏按钮（要按播放）。
+         */
+        setShowControls(false)
       }}
       onPointerDown={pokeControls}
     >
@@ -1366,31 +1558,16 @@ export function VideoPlayer({
       />
 
       {/*
-        BUG-266：控件层的**常驻开关**（右上角）。
-        必须放在 `role="toolbar"` **之外** —— 控件层隐藏后会被 `display:none` 移出 DOM，
-        若开关在其内部就跟着一起消失（原缺陷：想叫回控件只能靠移动指针）。
-        - 与自动连播倒计时的「取消」按钮同位，故倒计时期间让位（倒计时自带遮罩与焦点）；
-        - i18n 说明：本区域不允许新增 key，暂复用 `player.controls` 作 aria-label +
-          `aria-expanded` 表达「展开/收起」；**需主控补 `player.showControls` /
-          `player.hideControls` 两个 key** 后替换。
+        BUG-490：右上角的 ⌄ 常驻开关**已删除**（连同 `manualChrome` 三态）。
+
+        用户 2026-10-28 裁定原话：「收起/展开的误解。播放功能应该移入出现，移除消失，
+        收起/展开针对的是右边右栏。可以把功能放在右上角 3/5 位置。」
+
+        原实现把它当「控件层常驻开关」用（BUG-266 为「隐藏后无处可点」加的补丁），
+        于是同一个 ⌄ 图标在同一块画面右上角表达了两件不相干的事：用户以为在收右栏，
+        实际收的是播放控件。收起/展开的入口已移到 `MediaViewer` 的顶部行（原来
+        「3/5」位置），播放控件改由指针进出驱动。
       */}
-      {!showCountdown && (
-        <button
-          type="button"
-          aria-label={t('player.controls')}
-          aria-expanded={controlsVisible}
-          aria-controls="player-controls-toolbar"
-          title={t('player.controls')}
-          data-testid="player-controls-toggle"
-          onClick={(e) => {
-            e.stopPropagation()
-            setManualChrome(controlsVisible ? 'hidden' : 'shown')
-          }}
-          className="absolute right-3 top-3 z-30 flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white/90 opacity-70 transition-all hover:bg-black/70 hover:opacity-100"
-        >
-          {controlsVisible ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
-        </button>
-      )}
 
       {/* 点击反馈（居中图标，1.5s 后消失） */}
       {showCenter && !isBuffering && !fatal && (
@@ -1413,7 +1590,7 @@ export function VideoPlayer({
       )}
 
       {/* 暂停时的居中播放按钮（控件可见时才显示） */}
-      {!isPlaying && !fatal && showControls && !showCenter && !isBuffering && (
+      {!isPlaying && !fatal && controlsVisible && !showCenter && !isBuffering && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
           <button
             type="button"
@@ -1491,93 +1668,12 @@ export function VideoPlayer({
         </p>
       )}
 
-      {/* 自动连播倒计时（YouTube 式）
-          data-testid：连播是用户反复报「丢失」的能力（BUG-416），
-          必须能被端到端判据观测到「播完真的浮出下一集」，不能只靠读代码。 */}
-      {showCountdown && nextUp && (
-        <div
-          data-testid="player-autoplay-next"
-          data-next-title={nextUp.title}
-          data-next-episode={nextUp.episodeNo ?? ''}
-          className="absolute inset-0 z-40 flex items-end justify-end p-5 md:p-8"
-          style={{
-            background:
-              'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.45) 50%, rgba(0,0,0,0.2) 100%)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={cancelCountdown}
-            aria-label={t('player.cancelAutoplay')}
-            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-black/85"
-          >
-            <X className="h-5 w-5" />
-          </button>
-
-          <div className="relative aspect-video w-[30%] min-w-[220px] max-w-[320px] overflow-hidden rounded-xl bg-black shadow-2xl ring-1 ring-white/20">
-            {nextUp.poster ? (
-              <img src={nextUp.poster} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <div className="h-full w-full bg-surface-2" />
-            )}
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  'linear-gradient(to top, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.45) 45%, rgba(0,0,0,0.15) 100%)',
-              }}
-            />
-
-            <div className="absolute left-3 top-3 rounded bg-black/50 px-2 py-1 text-xs font-medium text-white backdrop-blur-sm">
-              {nextUp.episodeNo ? t('player.episodeN', { n: nextUp.episodeNo }) : t('player.nextUp')}
-            </div>
-
-            {/* 倒计时圆环 */}
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="relative h-16 w-16">
-                <svg className="h-16 w-16 -rotate-90" viewBox="0 0 36 36">
-                  <circle
-                    cx="18"
-                    cy="18"
-                    r="16"
-                    fill="rgba(0,0,0,0.45)"
-                    stroke="rgba(255,255,255,0.25)"
-                    strokeWidth="2.5"
-                  />
-                  <circle
-                    cx="18"
-                    cy="18"
-                    r="16"
-                    fill="none"
-                    stroke="white"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeDasharray={`${(countdown / COUNTDOWN_SEC) * 100.53} 100.53`}
-                    style={{ transition: 'stroke-dasharray 1s linear' }}
-                  />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="text-lg font-bold tabular-nums text-white">{countdown}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="absolute bottom-3 left-3 right-28">
-              <h3 className="line-clamp-2 text-sm font-semibold leading-tight text-white drop-shadow">
-                {nextUp.title}
-              </h3>
-            </div>
-
-            <button
-              type="button"
-              onClick={playNextNow}
-              className="absolute bottom-3 right-3 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black shadow-lg transition-colors hover:bg-white/90"
-            >
-              {t('player.playNow')}
-            </button>
-          </div>
-        </div>
-      )}
+      {/*
+        BUG-488：这里原本是「即将播放」倒计时浮层（整屏渐变遮罩 + 下一集海报卡 +
+        倒计时圆环 + 「立即播放 / ✕」）。用户裁定它与「合并连播」完全相反 ——
+        连播不该在每集之间要求人处理一次弹窗，也不该有 5 秒人为等待。
+        推进逻辑已改为 `onVideoEnded` 里直接 `onPlayNext()`，故整块 UI 删除。
+      */}
 
       {/* 控件层隐藏态（BUG-217）：整层移出 DOM / 合成，只留一个 sr-only 进度条——
           保住 `role="slider"` 与 aria-valuemin/valuemax/valuenow（无障碍树仍可达、
@@ -1593,6 +1689,8 @@ export function VideoPlayer({
           contentDuration={contentDurationRef.current}
           contentDurationRef={contentDurationRef}
           onContentSeek={contentSeek}
+          timeline={timeline}
+          onTimelineSeek={handleTimelineSeek}
         />
       )}
 
@@ -1626,12 +1724,42 @@ export function VideoPlayer({
               contentDuration={contentDurationRef.current}
               contentDurationRef={contentDurationRef}
               onContentSeek={contentSeek}
+              timeline={timeline}
+              onTimelineSeek={handleTimelineSeek}
             />
           )}
 
           {/* 按钮组 */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 md:gap-2">
+              {/*
+                BUG-490：上一集 / 播放暂停 / 下一集 —— **同一组、同一级**的功能按钮。
+
+                用户 2026-10-28 裁定：「下一集上一集应该和播放,暂停一样的功能按钮,
+                不是像图片一样在播放中两边的按钮」。视频区两侧的 ‹ › 浮钮是**图片
+                浏览**形态（browse 模式保留），播放语义下必须收进控制条 —— 那里原本
+                只有「快退/快进 10s」，跨集切换却要用户去画面边缘找一个小圆钮，
+                同一件事两套位置、两套手感。
+
+                顺序刻意是 [‹][播放/暂停][›]：集间跳转与播放控制是**同类**动作
+                （都在「这一集/下一集」的时间轴上），快退快进 10s 才是另一类。
+                不可用时只禁用不隐藏：按钮行不随位置抖动（BUG-327 口径）。
+              */}
+              <button
+                type="button"
+                aria-label={t('player.prevItem')}
+                title={t('player.prevItem')}
+                disabled={!canPrev || !onPrev}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onPrev?.()
+                }}
+                data-testid="player-prev"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:text-white/30 disabled:hover:bg-transparent"
+              >
+                <SkipBack className="h-5 w-5" />
+              </button>
+
               {/* 播放 / 暂停 */}
               <button
                 type="button"
@@ -1648,6 +1776,21 @@ export function VideoPlayer({
                 ) : (
                   <Play className="ml-0.5 h-6 w-6 fill-current" />
                 )}
+              </button>
+
+              <button
+                type="button"
+                aria-label={t('player.nextItem')}
+                title={t('player.nextItem')}
+                disabled={!canNext || !onNext}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNext?.()
+                }}
+                data-testid="player-next"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:text-white/30 disabled:hover:bg-transparent"
+              >
+                <SkipForward className="h-5 w-5" />
               </button>
 
               {/* 快退 10s */}
@@ -1720,69 +1863,27 @@ export function VideoPlayer({
               <PlayerTimeText
                 videoRef={videoRef}
                 timeScale={activeContentSpeedRef.current}
-                contentOffset={contentOffsetRef.current}
-                contentDuration={contentDurationRef.current}
+                /* BUG-491：时间轴模式下与条面同分母（BUG-450 判据不破）——
+                   全局位置 = 段基准 + 本段内容位置，总数 = 全局总长。 */
+                contentOffset={(timeline?.offset ?? 0) + contentOffsetRef.current}
+                contentDuration={timeline && timeline.total > 0 ? timeline.total : contentDurationRef.current}
               />
             </div>
 
             <div className="flex items-center gap-1 md:gap-2">
-              {/* BUG-417 跳过片头/片尾（分段播放）：弹层设前跳/后跳秒，应用后只播主段 */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-label={t('player.skipSegment')}
-                  aria-expanded={skipOpen}
-                  aria-haspopup="dialog"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setSkipOpen((v) => !v)
-                    pokeControls()
-                  }}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15',
-                    (segOffset > 0 || segDuration != null) && 'bg-accent/30',
-                    skipOpen && 'bg-white/15',
-                  )}
-                  data-testid="player-skip-segment"
-                >
-                  <Scissors className="h-5 w-5" />
-                </button>
-                {skipOpen && (
-                  <div
-                    role="dialog"
-                    aria-label={t('player.skipSegment')}
-                    className="absolute bottom-full right-0 mb-2 w-56 rounded-lg border border-white/10 bg-black/90 p-3 shadow-xl backdrop-blur-md"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <p className="mb-2 text-[11px] font-medium text-white/80">{t('player.skipSegmentHint')}</p>
-                    <label className="mb-2 block">
-                      <span className="mb-1 block text-[10px] text-white/60">{t('player.skipStart')}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={Math.round(skipStartSec)}
-                        onChange={(e) => setSkipStartSec(Math.max(0, Number(e.target.value) || 0))}
-                        className="w-full rounded border border-white/15 bg-white/10 px-2 py-1 text-sm text-white outline-none"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="mb-1 block text-[10px] text-white/60">{t('player.skipEnd')}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={skipEndSec ?? ''}
-                        placeholder="∞"
-                        onChange={(e) =>
-                          setSkipEndSec(e.target.value === '' ? null : Math.max(0, Number(e.target.value) || 0))
-                        }
-                        className="w-full rounded border border-white/15 bg-white/10 px-2 py-1 text-sm text-white outline-none"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
+              {/*
+                BUG-490：剪刀按钮 + 前跳/后跳弹层**已删除**。
+
+                用户 2026-10-28 裁定：「设置前跳与后跳秒数，只播放中间的主要片段
+                这是剧集页面中的设置，设置后应用到合并播放，而不是播放时设置，
+                这应该在剧集的编辑中的功能。」
+
+                即：**定义权归剧集**（`SeriesEditPanel` 的两个秒数字段 → 后端
+                `media_series.skip_start_sec / skip_end_sec`），播放器只**执行**
+                （`skipStartSec`/`skipEndSec` 两个 props 决定 `segOffset`/`segDuration`）。
+                放在这里意味着「每播一集都要重设一次」，且设置不跨集、不跨次留存 ——
+                与「合并播放」的语义直接冲突。
+              */}
 
               {/* 倍速 */}
               <div className="relative">

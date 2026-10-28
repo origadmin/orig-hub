@@ -9,7 +9,6 @@ import { Switch } from './ui/switch'
 import { useTranslation } from '../i18n'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
-import { decodeStateKey, useDecodeHealth } from '../lib/decodeHealth'
 import {
   tgHealth,
   listTgDialogs,
@@ -48,6 +47,7 @@ import type {
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
 import { isTauri, copyToClipboard } from '../lib/env'
+import { openPathInSystem } from '../lib/reveal'
 import { CacheManagerDialog } from './CacheManagerDialog'
 import { TgFilterPanel } from './TgFilterPanel'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
@@ -1565,6 +1565,9 @@ export function TgPanel(
         fallbackSrc: local ? tgFileUrl(u.chatId, u.messageId) : undefined,
         // BUG-253：真源总时长随条目下发，播放器据此显示正确总数。
         duration: u.duration,
+        /* BUG-490：缩略图当海报 —— 统一播放器首帧解析期间显示它，而不是一块纯黑。
+           内联旧播放器时代这是 `<video poster>`，现在播放器换了，海报得跟着传。 */
+        poster: tgThumbUrl(u.chatId, u.messageId),
       }
     })
 
@@ -2056,12 +2059,15 @@ export function TgPanel(
       await copyToClipboard(path)
       return
     }
-    try {
-      const { openPath } = await import('@tauri-apps/plugin-opener')
-      await openPath(path)
-    } catch (e) {
-      console.error('openPath failed', e)
-    }
+    /* BUG-489：走唯一出口 `openPathInSystem`（壳侧 `open_path_trusted`）。
+       原先裸调插件的 `openPath` 会被 ACL 空 scope 一律拒绝，且这里还只有
+       `console.error` ⇒ 用户点「打开」完全没有任何反馈。保留「不打断浏览」的立场
+       （本面板没有错误条），但把失败原因写进控制台并带上路径。 */
+    await openPathInSystem(path, {
+      unsupported: '',
+      failed: t('common.openPathFailed'),
+      onError: (msg) => console.error(msg),
+    })
   }
 
   /**
@@ -3469,18 +3475,16 @@ const MessageBubble = memo(function MessageBubble(props: {
   const caching = state === 'caching'
   const queued = state === 'queued'
   /**
-   * BUG-383：视频是否正在播放。播放态由 VideoBlock 上报——缩略图列里
-   * 播视频不可接受，此时气泡切回上下全宽布局。
-   */
-  const [videoPlaying, setVideoPlaying] = useState(false)
-  /*
    * 左右布局用于**一切有媒体/文件块**的消息（photo/video/audio/file）；
    * 2026-10-23 复报：file/audio 曾是 📄 行式横条（上下感），与左右条并存
    * 「样式突兀」——现在它们也有同尺寸左列（图标块），四态归一。
    * caption-only（无类型）消息没有媒体块可放，保持纯文字上下排。
-   * video 播放态仍回退上下全宽（缩略图列播视频不可接受，有意例外）。
+   *
+   * ★ BUG-490：`videoPlaying` 例外**已删除**。它存在的理由是「缩略图列里内联播
+   * 视频不可接受，所以播放时切全宽」；现在视频一律在全局播放器里播（整页覆盖层），
+   * 气泡内不再出现 `<video>`，那个例外没有触发条件了。
    */
-  const sideLayout = !videoPlaying && (m.type === 'photo' || m.type === 'video' || m.type === 'audio' || m.type === 'file')
+  const sideLayout = m.type === 'photo' || m.type === 'video' || m.type === 'audio' || m.type === 'file'
   /** 元信息 + 操作行（左右/上下两种布局共用一份，不各写一套）。 */
   const bubbleMeta = () => (
     <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -3623,8 +3627,8 @@ const MessageBubble = memo(function MessageBubble(props: {
                 downloaded={cached}
                 downloading={caching || queued}
                 onDownload={() => onDownload(m)}
+                onOpen={() => onPreview(m)}
                 compact
-                onPlayingChange={setVideoPlaying}
               />
             )}
             {(m.type === 'audio' || m.type === 'file') && (
@@ -3658,7 +3662,7 @@ const MessageBubble = memo(function MessageBubble(props: {
                 downloaded={cached}
                 downloading={caching || queued}
                 onDownload={() => onDownload(m)}
-                onPlayingChange={setVideoPlaying}
+                onOpen={() => onPreview(m)}
               />
             )}
             {m.caption && m.type !== 'audio' && m.type !== 'file' && (
@@ -3770,54 +3774,17 @@ function FilterCacheDialog(props: {
   )
 }
 
-/** 可选播放速率（倍速菜单项） */
-const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
-
-/**
- * 倍速控制（v0.4.3）：悬浮在视频容器右上角，点击展开速率菜单（不用原生控件 ... 里藏的倍速）。
- * 速率由父级持有并应用到 <video>.playbackRate（onLoadedMetadata 兜底，视频重挂载后保持）。
+/*
+ * ★ BUG-490：`PLAYBACK_SPEEDS` + `PlaybackSpeed`（悬浮在视频容器右上角的倍速菜单）
+ * **已删除**。
+ *
+ * 它是内联旧播放器的一部分：一套自绘倍速控件只为 TG 内联 `<video>` 服务，而
+ * `media/VideoPlayer` 有自己的一套（8 档 0.5–4x，走服务端 FRC 转码，带位置保持）。
+ * 同一个「调倍速」在两处各有一份实现，档位还不一样（旧 6 档 / 新 8 档）——
+ * 这正是用户说的「新旧两种实现都出现」。
+ * 内联播放器拆除后，倍速只有 `VideoPlayer` 一处实现，本组件不再需要任何播放控件。
  */
-function PlaybackSpeed(props: { rate: number; onRate: (r: number) => void }) {
-  const { rate, onRate } = props
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  return (
-    <div
-      className="absolute right-3 top-3 z-10 flex flex-col items-end"
-      onClick={(e) => e.stopPropagation()}
-    >
-      {/* 入口按钮必须够大够显眼（BUG-033）：此前 22×18 的贴边小字用户找不到。
-          最小可点击目标 24×24，这里取 32 高并加描边提高与黑底的对比度。 */}
-      <button
-        type="button"
-        aria-label={`playback speed ${rate}x`}
-        onClick={() => setOpen((v) => !v)}
-        className="flex h-8 min-w-[2.5rem] items-center justify-center rounded-md bg-black/70 px-2 text-[12px] font-semibold text-white ring-1 ring-white/30 backdrop-blur-sm hover:bg-black/85"
-      >
-        {rate === 1 ? t('tg.speed') : `${rate}x`}
-      </button>
-      {open && (
-        <div className="mt-1 flex flex-col overflow-hidden rounded-md border border-white/20 bg-black/80 text-[12px] text-white shadow-lg backdrop-blur-sm">
-          {PLAYBACK_SPEEDS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => {
-                onRate(s)
-                setOpen(false)
-              }}
-              className={`min-h-[32px] min-w-[64px] px-3 text-center hover:bg-white/20 ${
-                s === rate ? 'font-semibold text-accent' : ''
-              }`}
-            >
-              {s}x
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
+
 
 /**
  * 相册气泡（v0.4.2）：相邻同 grouped_id 的消息聚合为单个气泡。
@@ -4306,103 +4273,59 @@ function PhotoBlock(props: {
 
 /**
  * 视频块（v0.4.1 缓存三态）：
- * - 未缓存：海报 + ⬇，点击 = 开始缓存；左上角「在线播放」小入口兜底（受保护内容无法缓存时）；
- * - 缓存中：海报 + 转圈 + 「缓存中」；
- * - 已缓存：海报 + ▶，点击播放本地文件流（/api/tg/local，支持 Range），
- *   本地流加载失败自动降级在线流。右下角时长徽标（区分预览片段与完整视频）。
+ * - 未缓存 / 缓存中：海报 + ⬇ 或转圈，点击 = **立刻打开全局播放器**（在线流）+ 后台开始缓存；
+ * - 已缓存：海报 + ▶，点击 = 打开全局播放器（本地流，失败自动降级在线流）；
+ * - 右下角时长徽标（区分预览片段与完整视频）。
+ *
+ * ★ BUG-490（用户 2026-10-28）：「发现部分页面跳进播放还是老的播放样式……
+ * 实现不统一，代码不简洁，问题错乱化，各种隐藏问题，核心设计原则都违反，
+ * 没有这部分的统一规则吗？为什么会出现新旧两种实现都出现的问题？
+ * TG 点击视频进入的是旧的播放样式。」
+ *
+ * 根因：本组件自己实现了一套**内联播放器** —— 原生 `<video controls autoPlay>` +
+ * 自绘 `PlaybackSpeed` 浮层 + 自绘解码健康提示。它与 `MediaViewer` +
+ * `media/VideoPlayer` 那套（自绘进度条/倍速/画中画/分段/连播/无字节态/重缓存）
+ * 是两份独立实现，于是同一个「点视频」在媒体库与 TG 得到两种样式、两套能力：
+ * TG 侧没有连播、没有分段、没有无字节态、没有统一快捷键，且原生控件的样式随
+ * 浏览器而定。这正是「新旧两种实现都出现」的来源 —— **一个能力两处实现**。
+ *
+ * 统一规则（本条即规则本身）：**任何视频/音频的播放只有一个入口**
+ * `store.openViewer` → `MediaViewer` → `media/VideoPlayer`。
+ * 本组件只负责「一张可点的海报」，不再持有 `<video>`、不再持有播放状态、
+ * 不再自绘任何播放控件。
+ *
+ * BUG-432「点视频 = 立刻播」因此仍然成立且更强：点一下就直接进入播放器并起播
+ * （未缓存先播在线流），缓存同时在后台跑 —— 不再有「只转圈不出画面」的分支。
+ * 也因此 BUG-383 的「内联播放时气泡切全宽」不再需要：播放器是整页覆盖层，
+ * 气泡里的媒体块永远是缩略形态。
  */
 function VideoBlock(props: {
   item: FeedItem
   downloaded: boolean
   downloading: boolean
   onDownload: () => void
-  /** BUG-383：左右布局的缩略图列（固定高裁切，非全宽大图）。播放态不受此约束。 */
+  /** 打开全局播放器（`openPlayable` → `openViewer`）。唯一播放入口。 */
+  onOpen: () => void
+  /** BUG-383：左右布局的缩略图列（固定高裁切，非全宽大图）。 */
   compact?: boolean
-  /** BUG-383：播放态变化上报（气泡据此切全宽——缩略图列里播视频不可接受）。 */
-  onPlayingChange?: (playing: boolean) => void
 }) {
-  const { item, downloaded, downloading, onDownload, compact = false, onPlayingChange } = props
+  const { item, downloaded, downloading, onDownload, onOpen, compact = false } = props
   const { t } = useTranslation()
-  const [playing, setPlaying] = useState<'off' | 'local' | 'online'>('off')
   const [posterErr, setPosterErr] = useState(false)
-  const [rate, setRate] = useState(1)
-  const videoRef = useRef<HTMLVideoElement | null>(null)
   const thumb = tgThumbUrl(item.chatId, item.messageId)
   const dur = fmtDuration(item.duration)
 
-  // BUG-383：播放态上报给气泡（左右布局 ↔ 全宽的切换依据）。
-  useEffect(() => {
-    onPlayingChange?.(playing !== 'off')
-  }, [playing, onPlayingChange])
-
-  // 倍速即时生效；视频重挂载（本地↔在线降级）后由 onLoadedMetadata 兜底再应用
-  useEffect(() => {
-    if (videoRef.current) videoRef.current.playbackRate = rate
-  }, [rate, playing])
-  /** 视频轨解不出来 / 解码吃力 —— 两种 onError 抓不到的静默失败（BUG-034）。
-   *  倍速入 key：改速即重设基线，否则「调低速度」这个建议本身不会清掉提示（BUG-053）。 */
-  const decode = useDecodeHealth(videoRef, `${playing}-${item.messageId}-${rate}`)
-
-  if (playing !== 'off') {
-    return (
-      <div className="relative">
-        <video
-          ref={videoRef}
-          src={
-            playing === 'local'
-              ? tgLocalFileUrl(item.chatId, item.messageId)
-              : tgFileUrl(item.chatId, item.messageId)
-          }
-          poster={posterErr ? undefined : thumb}
-          controls
-          autoPlay
-          preload="auto"
-          onLoadedMetadata={(e) => {
-            e.currentTarget.playbackRate = rate
-          }}
-          onError={() => {
-            // 本地文件缺失/移动 → 降级在线流（仅降级一次，避免循环）
-            if (playing === 'local') setPlaying('online')
-          }}
-          className="max-h-[70vh] w-full rounded-lg bg-black"
-        />
-        <PlaybackSpeed rate={rate} onRate={setRate} />
-        {/* 解码异常提示：视频轨解不出来 / 丢帧严重时不再静默（BUG-034） */}
-        {decode !== 'ok' && (
-          <p className="absolute bottom-2 left-1/2 z-10 max-w-[80%] -translate-x-1/2 rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-center text-xs text-white/85">
-            {t(decodeStateKey(decode) ?? 'tg.decodeFail')}
-          </p>
-        )}
-      </div>
-    )
-  }
   return (
     <button
       type="button"
       onClick={() => {
-        /*
-         * BUG-432（用户 2026-10-26）：「后台视频在加载，界面依然是展示界面。
-         * 也就是说，没有播放行为，但是做了播放动作。」
-         *
-         * 旧分支：未缓存 ⇒ 只 `onDownload()`，**不进播放态**。于是点一下视频
-         * 只看到转圈/开始下载，画面永远停在缩略图上 —— 用户做了「播放」这个动作，
-         * 却得不到任何播放行为。而同一条「正在缓存」时反而是能在线播的
-         * （下面那个 `downloading → online` 分支），两条分支语义自相矛盾。
-         *
-         * 统一规则：**点视频 = 立刻播**。未缓存就先播在线流，缓存同时在后台跑；
-         * 已缓存才走本地流（省一次回源）。
-         */
-        if (downloaded) {
-          setPlaying('local')
-        } else {
-          setPlaying('online')
-          if (!downloading) onDownload()
-        }
+        // 先开播（在线流兜底），未缓存则同时入队缓存 —— 两件事并行，互不阻塞。
+        onOpen()
+        if (!downloaded && !downloading) onDownload()
       }}
-      /* BUG-432 可观测化：`data-video-state` 是「点了到底有没有播」的唯一事实，
-         不靠猜 DOM 里有没有 <video>（旧行为下点击只开始下载，DOM 里什么都不会变）。 */
+      /* BUG-432 可观测化：`data-video-state` 是「点了到底有没有播」的唯一事实。 */
       data-testid="tg-video-block"
-      data-video-state={playing}
+      data-video-state={downloaded ? 'local' : 'online'}
       data-downloaded={downloaded ? 'true' : 'false'}
       data-downloading={downloading ? 'true' : 'false'}
       /* 2026-10-23 二报：compact 下 flex-1 + min-h-32（左列 flex-col 拉伸）；
@@ -4447,29 +4370,10 @@ function VideoBlock(props: {
           </span>
         ) : (
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 pl-0.5 text-lg text-white backdrop-blur-sm transition-transform hover:scale-105">
-            {downloaded ? '▶' : '⬇'}
+            ▶
           </span>
         )}
       </span>
-      {!downloaded && !downloading && (
-        <span
-          role="button"
-          tabIndex={0}
-          onClick={(e) => {
-            e.stopPropagation()
-            setPlaying('online')
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.stopPropagation()
-              setPlaying('online')
-            }
-          }}
-          className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[12px] text-white/90 hover:bg-black/80"
-        >
-          {t('tg.online')}
-        </span>
-      )}
     </button>
   )
 }

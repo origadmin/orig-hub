@@ -22,7 +22,7 @@ use orig_protocol_http::HttpProtocol;
 use orig_protocol_virtual::VirtualProtocol;
 
 use crate::config::Config;
-use crate::state::{select_bindable_port, write_daemon_endpoint, AppState};
+use crate::state::{select_daemon_port, write_daemon_endpoint, AppState};
 
 /// 绑定监听端口：首选配置端口，**绑不上就顺延**（BUG-178）。
 ///
@@ -31,21 +31,33 @@ use crate::state::{select_bindable_port, write_daemon_endpoint, AppState};
 /// 旧实现直接 panic 退出 → daemon 起不来 → 整个 APP 没有后端；而用户看到的是
 /// 「TG 不显示 / 数据没了」，根因被埋在 panic 里。顺延后把实际端口写进端点文件
 /// 并经 `/api/config` 下发，壳与前端都读真源。
+///
+/// ★ BUG-487：顺延**不得**侵占 orig-tg 的端口。首选端口先过一次保留位判定 ——
+/// 若配置把 daemon 端口写成 orig-tg 的端口（19787），直接走扫描而不是 bind 成功，
+/// 否则 orig-tg 永远起不来，而现象是「文件管理 404」。详见
+/// `state::select_daemon_port` 的事故链说明。
 async fn bind_with_fallback(host: &str, preferred: u16) -> (tokio::net::TcpListener, u16) {
-    match tokio::net::TcpListener::bind((host, preferred)).await {
-        Ok(l) => (l, preferred),
-        Err(e) => {
-            eprintln!(
-                "[daemon] bind {host}:{preferred} failed ({e}); scanning for a bindable port"
-            );
-            match select_bindable_port(preferred).await {
-                Some(p) => match tokio::net::TcpListener::bind((host, p)).await {
-                    Ok(l) => (l, p),
-                    Err(e) => panic!("bind {host}:{p} failed after scan: {e}"),
-                },
-                None => panic!("no bindable port found starting from {preferred}"),
+    let reserved_by_tg = preferred == crate::state::tg_port();
+    if reserved_by_tg {
+        eprintln!(
+            "[daemon] preferred port {preferred} is reserved for orig-tg; scanning for another port"
+        );
+    } else {
+        match tokio::net::TcpListener::bind((host, preferred)).await {
+            Ok(l) => return (l, preferred),
+            Err(e) => {
+                eprintln!(
+                    "[daemon] bind {host}:{preferred} failed ({e}); scanning for a bindable port"
+                );
             }
         }
+    }
+    match select_daemon_port(preferred).await {
+        Some(p) => match tokio::net::TcpListener::bind((host, p)).await {
+            Ok(l) => (l, p),
+            Err(e) => panic!("bind {host}:{p} failed after scan: {e}"),
+        },
+        None => panic!("no bindable port found starting from {preferred}"),
     }
 }
 

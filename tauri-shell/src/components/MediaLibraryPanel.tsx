@@ -31,7 +31,7 @@ import { loadSeriesDetail, isSeriesNotFound } from '../hooks/useSeriesDetail'
 import { cacheKey, cached, invalidateCache, peek } from '../lib/fetchCache'
 import { seriesLabel } from '../lib/displayTitle'
 import { resolveDisplayName } from '../lib/displayName'
-import { revealItemPath } from '../lib/reveal'
+import { revealItemPath, openPathInSystem } from '../lib/reveal'
 import type {
   LibraryStats,
   MediaItem,
@@ -242,17 +242,34 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
    * BUG-176：判据是「后端**明确拒绝**这一条查询」（`4xx`）与「这次读不到」的分界 ——
    * 网络失败 / 5xx 都是「库当前取不到」⇒ 显式降级（banner 直出原因），而业务 4xx
    * 只是这一条查询的数据问题，不得据此把整页标成「取不到」。
+   * **例外（BUG-487）**：`404` 属基础设施（路由/端口不存在），一律按「取不到」处理。
    * 降级时**作废 stats 缓存**：续轮探活与列表共用它，不清掉会命中旧的成功而谎报 up。
    */
   const noteLibraryError = useCallback((e: unknown) => {
     const msg = e instanceof Error ? e.message : String(e)
-    const businessReject = /^4\d\d\b/.test(msg)
+    /*
+     * BUG-487（2026-10-28）：判据分岔修两处。
+     *
+     * ① **404 不再算「业务拒绝」**：列表/统计端点返回 404 = 路由或端口不存在
+     *    （基础设施问题），不是「这一条查询没数据」。旧写法把 404 归为业务拒绝
+     *    ⇒ 既不置 `down`（横幅不出现）也不进自动续轮（永不重试），用户只剩一条
+     *    红色 toast「404 Not Found」，既不知是哪条端点、也没有任何自愈路径 ——
+     *    这正是用户说的「针对错误如何调试一头雾水 / 这部分设计完全有问题」。
+     *    其余 4xx（422 校验等）仍按业务拒绝处理，不把整页误标成「取不到」。
+     * ② **后台加载失败不再弹全局红色 toast**：面板已有专用横幅
+     *    （`media-backend-down-banner`，琥珀色、带原因、可重试）作为唯一呈现面。
+     *    应用默认落地页就是文件管理（`DEFAULT_NAV.view='files'`），旧写法让首屏
+     *    一进来就弹「Failed to fetch / 404」＝「打开应用先看到应用出错」。
+     */
+    const status = /^(\d{3})\b/.exec(msg)?.[1]
+    const businessReject = status != null && status.startsWith('4') && status !== '404'
     if (!businessReject) {
       setBackend({ state: 'down', reason: msg })
       invalidateCache(cacheKey.libraryStats())
     }
-    setError(msg)
-  }, [setError])
+    // 仍写 `error`（不置 toast）供右下角调试抽屉读取，诊断信息不丢。
+    useStore.setState({ error: msg })
+  }, [])
   const noteLibraryOk = useCallback(() => setBackend({ state: 'up', reason: null }), [])
 
   /**
@@ -620,7 +637,7 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
       // BUG-176：失败**不清 stats/tags**（last-known 保留），只把「取不到」显式化。
       noteLibraryError(e)
     }
-  }, [setError, noteLibraryOk, noteLibraryError])
+  }, [noteLibraryOk, noteLibraryError])
 
   /**
    * 标签写操作（新建 / 重命名 / 删除）后的统一收尾。
@@ -746,21 +763,55 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
    * 由 `filesDown` 在列表上方直出。
    */
   const [filesDown, setFilesDown] = useState<string | null>(null)
+  /** 文件清单失败后的续轮轮次（仅用于退避；取到一次即归零）。 */
+  const [filesRound, setFilesRound] = useState(0)
   const loadDownloadFiles = useCallback(async () => {
     try {
       const r = await listFiles()
       setDownloadFiles(r.files)
       setFilesDown(null)
     } catch (e) {
-      setFilesDown(e instanceof Error ? e.message : String(e))
-      setError(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      setFilesDown(msg)
+      // BUG-487：后台枚举失败由 `media-files-down-banner` 呈现，不再额外弹全局
+      // toast（首屏默认就在文件管理，一进来就红条＝「应用出错」）。
+      useStore.setState({ error: msg })
     }
-  }, [setError])
+  }, [])
+
+  /*
+   * BUG-487 第二层（2026-10-28，用户报「原因：Failed to fetch 到底什么问题」）：
+   * 两个独立缺陷，都不在 `backendDown` 这条闸门上。
+   *
+   * ① **不该被资料库降级拖下水**：`/api/files` 在 orig-daemon，`/api/media/*` 在
+   *    orig-tg。旧写法 `if (backendDown || …) return` 把「资料库宿主不可用」当成
+   *    「文件清单也不许取」——两个后端被耦合进一个判据。实测本机就是这种组合：
+   *    orig-tg 从未起来（media 404）而 daemon 正常（files 200），文件清单却整块空着。
+   * ② **首屏竞态 + 失败后永不重试**：面板挂载即发请求，此时 `setDaemonPort()` 还没
+   *    被 `daemon_status()` 校准（仍是占位 19786），且 daemon 尚未监听 ⇒ fetch 直接抛
+   *    `TypeError: Failed to fetch`（网络层失败，没有状态码）。旧实现在 catch 里只写
+   *    一个字符串，依赖数组 `[backendDown, view, tab]` 之后再无变化 ⇒ 这条首屏快照
+   *    **永久留在界面上**，哪怕 daemon 早已就绪、curl 打同一端点 200。
+   *    修法：失败进**有界退避续轮**（3s→6s→12s→24s→30s 封顶），与 `probeLibrary`
+   *    同一套策略；成功一次立即归零，不是常驻轮询。
+   */
+  useEffect(() => {
+    if (view !== 'items' || tab !== 'all') return
+    void loadDownloadFiles()
+  }, [view, tab, loadDownloadFiles])
 
   useEffect(() => {
-    if (backendDown || view !== 'items' || tab !== 'all') return
-    void loadDownloadFiles()
-  }, [backendDown, view, tab, loadDownloadFiles])
+    if (!filesDown) {
+      setFilesRound(0)
+      return
+    }
+    const delay = Math.min(30000, 3000 * 2 ** Math.min(filesRound, 3))
+    const h = setTimeout(() => {
+      setFilesRound((n) => n + 1)
+      void loadDownloadFiles()
+    }, delay)
+    return () => clearTimeout(h)
+  }, [filesDown, filesRound, loadDownloadFiles])
 
   /**
    * **下载↔文件域联动**（用户 2026-10-15 报「入库流水线和下载仍然没有联动」）：
@@ -770,11 +821,12 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
    * 复用现有 `/api/events` 通道（下载域已在用），不新建轮询、不新建 SSE。
    */
   useEffect(() => {
-    if (backendDown || view !== 'items' || tab !== 'all') return
+    // BUG-487：`/api/events` 与 `/api/files` 同属 daemon，判据不掺资料库状态。
+    if (view !== 'items' || tab !== 'all') return
     return subscribeEvents(({ event }) => {
       if (event === 'completed' || event === 'deleted') void loadDownloadFiles()
     })
-  }, [backendDown, view, tab, loadDownloadFiles])
+  }, [view, tab, loadDownloadFiles])
 
   // 剧集列表跟随标签筛选：`loadSeries` 依赖 `activeTagId`，故切换标签即自动重取。
   // 这让 TG 自动归档到剧集的 `#标签` 真正可用（此前标签只能筛「内容」，筛不到剧集）。
@@ -909,12 +961,13 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
             setError(t('media.fileList.openWebUnsupported'))
             return
           }
-          try {
-            const { openPath } = await import('@tauri-apps/plugin-opener')
-            await openPath(fact.path)
-          } catch (e) {
-            setError(e instanceof Error ? e.message : String(e))
-          }
+          /* BUG-489：走唯一出口 `openPathInSystem`（壳侧 `open_path_trusted`）——
+             原先裸调插件的 `openPath` 会被 ACL 空 scope 一律拒绝。 */
+          await openPathInSystem(fact.path, {
+            unsupported: t('media.fileList.openWebUnsupported'),
+            failed: t('common.openPathFailed'),
+            onError: setError,
+          })
         })()
         return
       }
