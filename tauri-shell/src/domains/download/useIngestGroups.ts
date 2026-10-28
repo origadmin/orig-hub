@@ -247,6 +247,17 @@ export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult 
     void pull()
     return () => {
       cancelled = true
+      /**
+       * BUG-509：作废的一拍必须**同时释放防重入闩**。
+       *
+       * 原来只置 `cancelled`，闩留在 `true` 上：下一次 effect（StrictMode 的开发期
+       * 重挂、或 enabled/tick 变化）走进 `pull()` 时被 `if (inFlight.current) return`
+       * 挡死，而作废那一拍的 `finally` 又因 `cancelled` 跳过 `setLoading(false)`
+       * ⇒ `loading` 永远停在初始 `true`，下载页永久「加载中…」（实测 20s 不消失，
+       * 端点是 200/10ms，纯前端闩锁）。Production 构建不重挂 effect，所以只有
+       * 开发栈暴露 —— 但「开发栈看不见内容」等于验收入口被废，必须从根修掉。
+       */
+      inFlight.current = false
     }
   }, [activityRev, tick, enabled])
 
