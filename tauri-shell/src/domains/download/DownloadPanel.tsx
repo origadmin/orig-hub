@@ -75,9 +75,15 @@ interface Props {
  * （orig-tg 抖动期 `ingestRows=0`）整个面板没有任何 overflow 容器，鼠标滚轮
  * 压哪儿都不滚（用户 2026-10-22：「他为什么不滚」连问四遍）；两者都在时也
  * 只有入库那一条窄条能滚，engine 区是滚不动死区。
+ *
+ * BUG-500：**此处不再有「分区标题行」**。旧模型在三类 bitterác 分区前插一条
+ * `kind: 'section'` 的标题行（「待处理 · 可重试 N / 已中断 N / 重试 N」），
+ * 属错误设计已被撤销 —— 同一屏已有侧栏状态档（`nav.dlFilter`）、上下文栏
+ * 「全部暂停 / 全部开始」、以及选中后的标准 `SelectionBar`（含重试），标题行
+ * 是把同一份口径第三遍重实现。分区只保留**排序**（在传 → 待处理 → 已结束），
+ * 不再出标题。
  */
 type DLRow =
-  | { kind: 'section'; section: DlSection; count: number; retryable: number; interrupted: number }
   | { kind: 'engine'; item: DownloadStatus }
   | { kind: 'ingest'; group: IngestGroup }
 
@@ -138,9 +144,10 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
    * BUG-372：engine 行 + 入库行合成**一个**窗口化列表（见 `DLRow` 注释）。
    * 行键带 `e:`/`i:` 前缀，与选中集合 `selected` 同一套命名空间。
    *
-   * BUG-295：两张来源的行先各自归入**分区**（在传 / 待处理 / 已结束），分区标题
-   * 作为独立行插进同一个列表 —— 116 行扁平列表里「还有几件要处理」必须一眼可见，
-   * 且重启后从「下载中」降级成「已中断」的那条必须仍在第一屏（不再被 90 条 done 埋掉）。
+   * 行序沿用 BUG-295 的「在传 → 待处理 → 已结束」分区**排序**（順序有用：
+   * 重启后从「下载中」降级成「已中断」的那条必须仍在第一屏，不被 90 条 done
+   * 埋掉）；分区**标题行**已于 BUG-500 撤销 —— 它把计数与批量重试在第三处
+   * 重实现，而状态档 / 全部开始 / 选中条三处已是唯一入口。
    */
   const dlRows = useMemo<DLRow[]>(() => {
     const buckets: Record<DlSection, DLRow[]> = { active: [], action: [], settled: [] }
@@ -149,57 +156,19 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
     }
     for (const group of ingestRows) {
       const s = group.latest.status
-      // BUG-295：入库侧分区与引擎侧同构（active / stalled / settled）
+      // 入库侧分区与引擎侧同构（active / stalled / settled）
       const section: DlSection = isCacheActive(s) ? 'active' : isCacheStalled(s) ? 'action' : 'settled'
       buckets[section].push({ kind: 'ingest', group })
     }
-    const rows: DLRow[] = []
-    for (const section of ['active', 'action', 'settled'] as const) {
-      const bucket = buckets[section]
-      if (bucket.length === 0) continue
-      let retryable = 0
-      let interrupted = 0
-      for (const r of bucket) {
-        // BUG-249：分区的「可重试 N」必须与逐行按钮同一判据（actions / ingestActionsFor），
-        // 不能另写一份 status 判断 —— 否则会出现「标题说 3 条可重试，行上只有 2 个重试钮」。
-        const acts =
-          r.kind === 'engine'
-            ? (r.item.actions ?? [])
-            : r.kind === 'ingest'
-              ? ingestActionsFor(r.group.latest.status, r.group.latest.priority ?? 0)
-              : []
-        if (acts.includes('retry')) retryable += 1
-        const status =
-          r.kind === 'engine' ? r.item.status : r.kind === 'ingest' ? r.group.latest.status : 'settled'
-        if (status === 'interrupted') interrupted += 1
-      }
-      rows.push({ kind: 'section', section, count: bucket.length, retryable, interrupted }, ...bucket)
-    }
-    return rows
+    return [...buckets.active, ...buckets.action, ...buckets.settled]
   }, [engineRows, ingestRows])
 
   // BUG-366：来源切片与概览两块常驻占位已撤（用户 2026-10-22：「上面死占2垃圾」）。
   // 实测两块合计占 61px 首屏纵向空间，且全 0 时仍原样占位。撤后列表直接置顶。
   const total = engineRows.length + ingestRows.length
 
-  /**
-   * 分区标题文案（BUG-295）。
-   *
-   * 「在传 / 已完成」复用已有键；「待处理」「已结束」locales 里没有对应 key，
-   * 按本仓双语内联模式（与 TgPanel 一致）就地给 —— 需补 key：`download.panel.sectionAction`
-   * / `download.panel.sectionSettled`（locales 归主控，本条不新增）。
-   */
+  /** 双语内联判定（本仓 inline 模式：`language` 只在此处转一次布尔）。 */
   const zh = language === 'zh-CN'
-  const sectionLabel = (s: DlSection): string =>
-    s === 'active'
-      ? t('download.running')
-      : s === 'settled'
-        ? zh
-          ? '已完成 / 已取消'
-          : 'Finished / cancelled'
-        : zh
-          ? '待处理 · 可重试'
-          : 'Needs attention · retryable'
 
   /**
    * 来源健康：orig-tg 不可达 ⇒ 拉取必然失败。
@@ -275,8 +244,7 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
   const selectAllVisible = () => {
     const next = new Set(selected)
     for (const r of dlRows) {
-      // BUG-295：分区标题行不是可选项（它没有 id/key），跳过。
-      if (r.kind === 'section') continue
+      // BUG-500：列表里已无分区标题行，每一行都是可选任务（`keyOf` 同命名空间）。
       next.add(r.kind === 'engine' ? `e:${r.item.id}` : `i:${r.group.key}`)
     }
     setSelected(next)
@@ -288,6 +256,14 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
    * 只有后端判据允许取消的才进队列（引擎 `actions` 含 `cancel` / 入库
    * `ingestActionsFor` 含 `cancel`），不可取消的选中项计入 skipped 并提示 ——
    * 不要让「点了没反应」冒充成功。
+   *
+   * BUG-500：**提示不再按来源归因**。跳过与否的唯一判据是**状态**（队列里的行
+   * 可取消、已终态的行不可取消），与它走 TG 入库还是引擎下载无关。旧文案写死
+   * 「选中的是入库任务 / 请在 Telegram 面板取消」是凭空断言：引擎行被跳过时也
+   * 照样这么报，且把用户推出本视图 —— 而下载任务只有一种，区别仅是实现方式。
+   *
+   * `e:`/`i:` 前缀保留作**内部行键**（两来源 id 命名空间不同，防撞名），不进
+   * 任何用户可见字符串。
    */
   const cancelSelected = async () => {
     const ops: Array<() => Promise<unknown>> = []
@@ -369,30 +345,13 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
   }
 
   /**
-   * BUG-249：批量重试**当前筛选出的集合**（需求原话「批量入口要作用于当前筛选出的集合」）。
+   * BUG-249 的「作用于当前筛选集合」批量重试入口随 BUG-500 撤销。
    *
-   * 作用域 = 当前树档 + 当前分区里所有具备 retry 能力的行（引擎 `actions` /
-   * 入库 `ingestActionsFor`），不要求逐条勾选 —— 几十条失败逐条点重试就是本条缺陷。
+   * 它的唯一载体是分区标题行上的「重试 N」按钮；标题行既已撤销（同一能力已在
+   * 底部选中条：`dl-select-all` 全选后再点 `dl-batch-retry`，数字直出实际会
+   * 被重试的条数），这里就不再留一条**不需要勾选、一次重跑全列表**的孤儿捷径 ——
+   * 那正是「同一功能三个入口」里最容易误触的那个。
    */
-  const retryActionable = async () => {
-    const ops: Array<() => Promise<unknown>> = []
-    for (const item of engineRows) {
-      if ((item.actions ?? []).includes('retry')) ops.push(() => retry(item.id))
-    }
-    for (const g of ingestRows) {
-      if (ingestActionsFor(g.latest.status, g.latest.priority ?? 0).includes('retry')) {
-        ops.push(() => run(g.latest, 'retry'))
-      }
-    }
-    if (ops.length === 0) return
-    try {
-      await Promise.all(ops.map((o) => o()))
-      setSelected(new Set())
-      refresh()
-    } catch (e) {
-      fail(e)
-    }
-  }
 
   /** 选中集合按来源拆成两个 id/key 集合，下传给两个列表（避免跨来源键名冲突）。 */
   const engineSel = useMemo(() => {
@@ -556,66 +515,15 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
           items={dlRows}
           estimate={116}
           overscan={6}
-          keyOf={(r) =>
-            r.kind === 'section'
-              ? `s:${r.section}`
-              : r.kind === 'engine'
-                ? `e:${r.item.id}`
-                : `i:${r.group.key}`
-          }
+          keyOf={(r) => (r.kind === 'engine' ? `e:${r.item.id}` : `i:${r.group.key}`)}
           rowClassName="pb-2.5"
           renderItem={(r) => {
             /*
-             * BUG-295：分区标题 —— 116 行扁平列表里「还有几件要处理」必须一眼可见。
-             * 标题同时给出「已中断 N」（重启把 running 降级成 interrupted 的那一类），
-             * 以及「待处理」分区上的批量重试（BUG-249：作用于当前筛选出的集合，
-             * 数字直出将影响多少条）。
+             * BUG-500：分区标题行（`kind: 'section'`）已整条撤销 —— 它把「可重试 N /
+             * 已中断 N」与批量重试在第三处重实现，而状态档（侧栏树）、「全部暂停 /
+             * 全部开始」（上下文栏右槽）、批量操作（底部 SelectionBar）三处已是唯一
+             * 入口。分区退化为纯排序（见 `dlRows`），列表里只有任务行，没有章标题。
              */
-            if (r.kind === 'section') {
-              return (
-                <div
-                  className="flex items-center gap-2 px-1 pt-1 text-[11px]"
-                  data-testid={`dl-section-${r.section}`}
-                  data-count={r.count}
-                  data-retryable={r.retryable}
-                  data-interrupted={r.interrupted}
-                >
-                  <span className="font-semibold uppercase tracking-wide text-fg-mid">
-                    {sectionLabel(r.section)}
-                  </span>
-                  <span className="tabular-nums text-muted">{r.count}</span>
-                  {r.interrupted > 0 && (
-                    <span
-                      className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning"
-                      data-testid="dl-section-interrupted"
-                      title={
-                        zh
-                          ? '应用重启会把「下载中」降级为「已中断」：已传字节保留，点重试继续'
-                          : 'A restart downgrades "Downloading" to "Interrupted"; transferred data is kept, retry to continue'
-                      }
-                    >
-                      {t('download.item.status.interrupted')} {r.interrupted}
-                    </span>
-                  )}
-                  {r.section === 'action' && r.retryable > 0 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="ml-auto h-6 px-2 text-[11px]"
-                      onClick={() => void retryActionable()}
-                      data-testid="dl-section-retry"
-                      title={
-                        zh
-                          ? `重试当前列表里全部 ${r.retryable} 条可重试任务`
-                          : `Retry all ${r.retryable} retryable tasks in the current list`
-                      }
-                    >
-                      {t('download.item.retry')} {r.retryable}
-                    </Button>
-                  )}
-                </div>
-              )
-            }
             return r.kind === 'engine' ? (
               <DownloadItem
                 item={r.item}
