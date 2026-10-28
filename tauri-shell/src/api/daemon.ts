@@ -496,6 +496,16 @@ export interface ActivityTask {
   unit: ActivityUnit
   total: number
   done: number
+  /**
+   * 条目内已传/总字节（BUG-492 ②）：仅 cache 侧、且仅当 worker 正在传「那一条」
+   * 时存在。`undefined` 的语义是**此刻没有这个读数**（不是 0）—— 消费端据此留空槽，
+   * 绝不拿 0 当分母造百分比。
+   *
+   * 与 `done/total` 的分工：那两个是**条目数**口径；一条 200MB 视频传 5 分钟的窗口
+   * 里它们纹丝不动，只有这两个字节能表示「正在推进」。
+   */
+  itemBytes?: number
+  itemBytesTotal?: number
   speed: number | null
   progress: number
   status: string

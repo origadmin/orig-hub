@@ -507,8 +507,17 @@ export interface ManifestEntry {
   state: ManifestState
   hasBytes: boolean
   episodeId?: number
-  season?: number
-  episodeNo?: number
+  /*
+   * BUG-493：此接口**刻意不再有** `season` / `episodeNo` 两个字段。
+   *
+   * 组清单是**传输域**的产物 —— 它回答「哪几条要搬字节、搬完了没」，不回答
+   * 「它将来是第几季第几集」（那是组织域的事）。此前把 `season/episodeNo` 一路
+   * 带到前端，界面就在下载弹窗里拼出 `S1E14`：下载看起来在「理解剧集」，而它
+   * 既不该理解、也理解错（同一份字节可以属于任何槽位，槽位是后来的决定）。
+   *
+   * 删字段是**结构性防护**（让错误状态不可表达）：谁再想渲 `S{season}E{no}`，
+   * TypeScript 先拦一道 —— 取不到的东西渲不出来。
+   */
   /** BUG-315 信息补齐：文件名（media_message.file_name） */
   fileName?: string | null
   /** BUG-315 信息补齐：消息文案（media_message.caption） */
@@ -526,6 +535,7 @@ export interface ManifestEntry {
   /** BUG-315 状态补齐：已结束尝试累计墙钟（毫秒） */
   accumMs?: number | null
 }
+
 
 /**
  * 组清单（D22-A② / BUG-296）：**序号全集 + 每条状态 + 缺口**。

@@ -92,6 +92,18 @@ function toCacheTask(t: ActivityTask): TgCacheTask {
     updatedAt: t.updated_at,
     title: t.name,
     priority: t.priority ?? 0,
+    /*
+     * BUG-492 ②：条目内字节必须**显式透传**。
+     *
+     * 这里是白名单式构造（逐字段抄），漏一个字段就等于该字段在 UI 世界不存在 ——
+     * 上一轮「逐条下载进度」改在消费端（IngestDetailSheet 读 `latest.itemBytes`），
+     * 而供给端这一行没抄，读数恒 undefined、界面永远显示「在途/—」。用户报的
+     * 「进度仍然没有添加」正是这条断链。
+     *
+     * `?? undefined` 而不是 `?? 0`：缺读数就是缺读数（同 daemon 侧的 skip 语义）。
+     */
+    itemBytes: t.itemBytes ?? undefined,
+    itemBytesTotal: t.itemBytesTotal ?? undefined,
   }
 }
 
@@ -103,7 +115,14 @@ const DEFAULT_INTERVAL_MS = 3000
  * 的刷新 —— 顺序与徽标都不更新，用户点了像没点。 */
 function signature(tasks: TgCacheTask[]): string {
   return tasks
-    .map((t) => `${t.id}|${t.status}|${t.done}|${t.total}|${t.error ?? ''}|${t.priority ?? 0}`)
+    .map(
+      (t) =>
+        // BUG-492 ②：`itemBytes` 必须进签名。签名相同 ⇒ `setTasks` 被短路，而条目内
+        // 字节是**唯一**会在「同一条目内部」变的量：不计它，一条 200MB 视频下载的
+        // 5 分钟里每次拉回都判「没变」，进度条永远停在打开时那一格。这与 BUG-277
+        // （priority 必须进签名）是同一个坑的第二次踩。
+        `${t.id}|${t.status}|${t.done}|${t.total}|${t.error ?? ''}|${t.priority ?? 0}|${t.itemBytes ?? ''}|${t.itemBytesTotal ?? ''}`,
+    )
     .join(';')
 }
 

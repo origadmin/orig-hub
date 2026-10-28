@@ -45,6 +45,33 @@ function isSelectableEntry(e: {
   return !e.hasBytes || (e.mediaType === 'photo' && e.state === 'registered_unslotted')
 }
 
+/**
+ * 条目清单列模板（BUG-492 ①②③⑤）—— 表头与每一行共用**同一份**轨道常量。
+ *
+ * 旧实现是 `flex + ml-auto` 的散装布局，三条病机同源：
+ *   ① 列宽随内容伸缩 ⇒ 同一列在不同行左右漂移（`③ 取消勾选即错位` 的根）；
+ *   ② 勾选不可用时**整列不渲染** ⇒ 文件名左缘依赖勾选控件是否存在，
+ *      于是「已入库行」和「已勾选行」永远对不齐（`⑤ 右栏排版脆弱` 的根）；
+ *   ③ 右栏 `ml-auto` 没有轨道也没有表头 ⇒ 大小/日期/状态悬空（`①④` 的根）。
+ *
+ * 现在：轨道写死一处、勾选列**恒占位**（不可选也占同一宽度的槽），右栏三列
+ * 各自落到固定轨道并给表头 ⇒ 列对齐**不再依赖行内容**。
+ * 与 BUG-399（文件管理列表）同法：不是把补丁补在每个破损点，而是模板归一。
+ */
+const ENTRY_GRID =
+  // 状态列 104px：实测截图里「已登记未入位」在 88px 轨道上被截成「已登...」——
+  // 一行六字 ≈ 78px + 轨道内边距，88px 装不下。列宽必须按**最长词**定，不按常见词定。
+  'grid grid-cols-[20px_52px_minmax(0,1fr)_68px_92px_44px_104px] items-center gap-x-2'
+
+/** 传输域的「类型」口径：只认**载荷形态**，不认剧集槽位（BUG-493，见行内注释）。 */
+function kindKey(mediaType?: string | null): string {
+  if (mediaType === 'photo') return 'media.kindPhoto'
+  if (mediaType === 'video') return 'media.kindVideo'
+  if (mediaType === 'audio') return 'media.kindAudio'
+  if (mediaType === 'document') return 'media.kindFile'
+  return 'download.ingest.unknownContent'
+}
+
 function stamp(sec: number): string {
   if (!sec) return '—'
   const d = new Date(sec * 1000)
@@ -173,6 +200,16 @@ export function IngestDetailSheet({
   const someChecked = selectableIds.some((id) => selected.has(id))
   const selectAllRef = useRef<HTMLInputElement>(null)
 
+  /**
+   * 任务级 `itemBytes` 的**归属者**（「逐条下载进度」用它，见行内注释）：
+   * worker 单飞 ⇒ 在传条目**至多一条**；唯一 ⇒ 其 messageId，否则 null（不猜）。
+   */
+  const soleInFlightId = (() => {
+    if (!isActive || !manifest) return null
+    const flying = manifest.entries.filter((x) => x.startedAt != null)
+    return flying.length === 1 ? flying[0].messageId : null
+  })()
+
   useEffect(() => {
     // `indeterminate` 只能走 DOM 属性，React 没有对应 prop。
     if (selectAllRef.current) {
@@ -280,21 +317,39 @@ export function IngestDetailSheet({
             {!loading && !err && !manifest && (
               <p className="text-[12px] text-muted">{t('download.ingest.noDetail')}</p>
             )}
-            {manifest && (() => {
-              return (
+            {manifest && (
               <>
-              {/*
-                全选放在**条目复选框那一列**（2026-10-20 用户报「全选和选中偏离」）：
-                原来它被 flex-1 的标题挤到最右端，实测 x=1387，而每行复选框在 x≈16 ——
-                相隔 1371px，「控制这些框的开关」和「这些框」在视觉上毫无关系。
-                现结构：[全选 复选框][全选 文字][条目明细 + 计数]。
-                字号 10px → 13px、框 12px → 16px：原来那个 36×15px 的标签几乎点不到。
-              */}
-              <div className="mb-2 flex items-center gap-3">
-                {selectableIds.length > 0 ? (
+                {latest.manifest && (
+                  <p
+                    className="mb-1.5 text-[12px] text-muted"
+                    data-testid="ingest-sheet-entry-counts"
+                  >
+                    {t('download.ingest.entryDetail')}
+                    （{t('download.ingest.entry.slotted')} {latest.manifest.slotted} ·{' '}
+                    {t('download.ingest.entry.registeredUnslotted')}{' '}
+                    {latest.manifest.registeredUnslotted} ·{' '}
+                    {t('download.ingest.entry.missing')} {latest.manifest.missing}）
+                  </p>
+                )}
+                {/*
+                  表头 = 列模板的第一行（BUG-492 ①④）：与每个条目行共用 `ENTRY_GRID`
+                  同一份轨道 ⇒ 头与行、行与行天然对齐。
+                  「全选」落在**勾选列的表头槽**里（2026-10-20 用户报「全选和选中偏离」：
+                  它曾被 flex-1 的标题挤到 x=1387，而每行复选框在 x≈16 —— 相隔 1371px）。
+                */}
+                <div
+                  className={`${ENTRY_GRID} mb-1 border-b border-border-subtle px-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted`}
+                  data-testid="ingest-sheet-entry-header"
+                >
                   <label
-                    className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[13px] text-fg-mid select-none"
-                    title={isActive ? t('download.ingest.selectAllDisabled') : t('download.ingest.selectAllToggle')}
+                    className="flex cursor-pointer items-center"
+                    title={
+                      isActive
+                        ? t('download.ingest.selectAllDisabled')
+                        : selectableIds.length === 0
+                          ? t('download.ingest.selectAllNone')
+                          : t('download.ingest.selectAllToggle')
+                    }
                     data-testid="ingest-sheet-select-all"
                   >
                     <input
@@ -302,39 +357,35 @@ export function IngestDetailSheet({
                       type="checkbox"
                       className="h-4 w-4 shrink-0 accent-accent"
                       checked={allChecked}
-                      disabled={isActive}
+                      disabled={isActive || selectableIds.length === 0}
                       onChange={toggleAll}
                       data-testid="ingest-sheet-select-all-box"
                     />
-                    {t('download.ingest.selectAll')}
                   </label>
-                ) : (
-                  <span className="w-4 shrink-0" aria-hidden="true" />
-                )}
-                <p className="min-w-0 flex-1 text-[13px] font-medium text-fg-strong">
-                  {t('download.ingest.entryDetail')}
-                  {latest.manifest && (
-                    <span className="ml-2 font-normal text-muted">
-                      （{t('download.ingest.entry.slotted')} {latest.manifest.slotted} /{' '}
-                      {t('download.ingest.entry.registeredUnslotted')}{' '}
-                      {latest.manifest.registeredUnslotted} / {t('download.ingest.entry.missing')}{' '}
-                      {latest.manifest.missing}）
-                    </span>
-                  )}
-                </p>
-              </div>
-              <ul className="space-y-1" data-testid="ingest-sheet-entries">
-                {manifest.entries.map((e) => {
-                  const em = entryMeta[e.state]
-                  const isEpisode = e.season != null && e.episodeNo != null
-                  const label = isEpisode
-                    ? `S${e.season}E${e.episodeNo}`
-                    : e.mediaType === 'photo'
-                      ? t('media.kindPhoto')
-                      : e.mediaType === 'video'
-                        ? t('media.kindVideo')
-                        : `#${e.messageId}`
-                  const title = e.caption ?? e.fileName ?? undefined
+                  <span>{t('download.ingest.colKind')}</span>
+                  <span>{t('download.ingest.colContent')}</span>
+                  <span className="text-right">{t('download.ingest.colSize')}</span>
+                  <span>{t('download.ingest.colProgress')}</span>
+                  <span>{t('download.ingest.colDate')}</span>
+                  <span>{t('download.ingest.colState')}</span>
+                </div>
+                <ul className="space-y-0.5" data-testid="ingest-sheet-entries">
+                  {manifest.entries.map((e) => {
+                    const em = entryMeta[e.state]
+                    /**
+                     * BUG-493：左列只认**载荷类型**，绝不拼 `S{季}E{集}`。
+                     *
+                     * 缓存/入库是**传输域**的事 —— 它搬运字节，不知道、也不被允许
+                     * 知道这批字节将来被编成第几季第几集（那是组织域的职责）。旧实现
+                     * 读清单里的 `season/episodeNo` 拼出 `S1E14` 顶在最左列，等于让
+                     * 下载弹窗替剧集管理说话：用户读到「S1E1」会以为下载在理解剧集，
+                     * 而下载根本**没有、也不该有**这回事。
+                     *
+                     * 防护是结构性的（让错误状态不可表达）：`ManifestEntry` 类型里已无
+                     * `season`/`episodeNo` 两个字段 —— 取不到就渲不出来。
+                     */
+                    const kindLabel = t(kindKey(e.mediaType))
+                    const title = e.caption ?? e.fileName ?? undefined
                   const sizeText =
                     typeof e.size === 'number' ? formatBytes(e.size) : '—'
                   const dateText =
@@ -360,6 +411,27 @@ export function IngestDetailSheet({
                   // 判据统一定义在 isSelectableEntry。
                   const downloadable = isSelectableEntry(e)
                   const isSelected = selected.has(e.messageId)
+                  /**
+                   * 逐条下载进度（BUG-492 ②）：三分支**各自如实**，没有读数就留空槽，
+                   * 绝不拿 0 当分母假造百分比。
+                   *
+                   * 读数来源：任务行的 `itemBytes/itemBytesTotal`（引擎 `task_with_progress`
+                   * 只给 `status == running` 的任务）。它是**条目内**字节，不是全批字节。
+                   *
+                   * 归属判据（关键点）：worker **单飞**（`claim_cache_worker` 只有一个名额），
+                   * 所以整批在传时，正在传的条目**至多一条**。只有当清单里确有且仅有一条
+                   * `startedAt != null` 时，任务级字节才**确定属于它**，此时才落到那一行；
+                   * 出现多条标记（崩在途会留下未清理的 marker，引擎注释已承认）时不猜、
+                   * 一律留空 —— 宁缺不假。
+                   */
+                  const bytesDone = soleInFlightId === e.messageId ? latest.itemBytes : undefined
+                  const bytesTotal =
+                    soleInFlightId === e.messageId ? latest.itemBytesTotal : undefined
+                  const hasProgress =
+                    typeof bytesDone === 'number' && typeof bytesTotal === 'number' && bytesTotal > 0
+                  const pct = hasProgress
+                    ? Math.min(100, (bytesDone / bytesTotal) * 100)
+                    : 0
                   return (
                     <li
                       key={e.messageId}
@@ -373,7 +445,7 @@ export function IngestDetailSheet({
                        */
                       onClick={downloadable && !isActive ? () => toggleOne(e.messageId) : undefined}
                       className={[
-                        'flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-1 py-1.5 text-[13px]',
+                        `${ENTRY_GRID} rounded-md px-1 py-1.5 text-[13px]`,
                         downloadable && !isActive
                           ? 'cursor-pointer select-none hover:bg-border-subtle/50'
                           : '',
@@ -387,7 +459,9 @@ export function IngestDetailSheet({
                           ? isSelected
                             ? t('download.ingest.clickToDeselect')
                             : t('download.ingest.clickToSelect')
-                          : undefined
+                          : !downloadable
+                            ? t('download.ingest.rowNotDownloadable')
+                            : undefined
                       }
                       data-testid="ingest-sheet-entry"
                       data-state={e.state}
@@ -395,62 +469,89 @@ export function IngestDetailSheet({
                       data-inflight={inFlight ? '1' : '0'}
                       data-selected={isSelected ? '1' : '0'}
                     >
-                      {downloadable && (
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 shrink-0 accent-accent"
-                          checked={isSelected}
-                          disabled={isActive}
-                          /*
-                           * 行本身已负责切换：复选框的点击必须拦下来，否则
-                           * 「input 触发一次 + 冒泡到行再触发一次」= 双击两下等于没点。
-                           */
-                          onClick={(ev) => ev.stopPropagation()}
-                          onChange={() => toggleOne(e.messageId)}
-                          title={
-                            isActive
+                      {/*
+                        勾选槽**恒占位**（BUG-492 ③）：不可选的行也渲染同一个 16px
+                        的禁用框 —— 旧实现用 `{downloadable && (<input/>)}` 整块不渲染，
+                        于是「已入库行」比「可选行」少一个节点，后面整排左移，这正是
+                        「取消勾选 / 不同状态 ⇒ 文件名列漂移」的真机制。
+                        顺带用 disabled 讲清「这条为什么不能选」（已入库 = 无下载需求）。
+                      */}
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 shrink-0 accent-accent"
+                        checked={isSelected}
+                        disabled={isActive || !downloadable}
+                        /*
+                         * 行本身已负责切换：复选框的点击必须拦下来，否则
+                         * 「input 触发一次 + 冒泡到行再触发一次」= 双击两下等于没点。
+                         */
+                        onClick={(ev) => ev.stopPropagation()}
+                        onChange={() => toggleOne(e.messageId)}
+                        title={
+                          !downloadable
+                            ? t('download.ingest.rowNotDownloadable')
+                            : isActive
                               ? t('download.ingest.bulkActiveHint')
                               : t('download.ingest.checkboxHint')
-                          }
-                          data-testid="ingest-sheet-entry-checkbox"
-                          data-message-id={e.messageId}
-                          aria-label={t('download.ingest.selectEntry', { label })}
-                        />
-                      )}
-                      <span className="w-14 shrink-0 font-mono text-muted">
-                        {label}
+                        }
+                        data-testid="ingest-sheet-entry-checkbox"
+                        data-message-id={e.messageId}
+                        aria-label={t('download.ingest.selectEntry', { label: kindLabel })}
+                      />
+                      <span
+                        className="truncate text-muted"
+                        data-testid="ingest-sheet-entry-kind"
+                      >
+                        {kindLabel}
                       </span>
                       <span
-                        className="min-w-0 flex-1 truncate font-medium text-fg-strong"
+                        className="min-w-0 truncate font-medium text-fg-strong"
                         title={title}
                         data-testid="ingest-sheet-entry-title"
                       >
-                        {/* 没有 caption / fileName 时退回 messageId，**不要退回 label**
-                            —— 左列已经写了「图片 / S1E1」，右列再写一遍就是「图片 图片」，
-                            实测截图里整列重复，等于白占一列宽度。 */}
+                        {/* 没有 caption / fileName 时退回 messageId —— 它是唯一锚点，
+                            不像聚合标签那样会和别的列重复。 */}
                         {title ?? `#${e.messageId}`}
                       </span>
-                      <span className="ml-auto flex shrink-0 items-center gap-2 text-[12px]">
-                        <span className="font-mono text-fg-mid">{sizeText}</span>
-                        <span className="font-mono text-muted">{dateText}</span>
-                        <span className={byteBadge.tone}>{t(byteBadge.key)}</span>
-                        {inFlight ? (
-                          <Badge variant="default" className="shrink-0 text-[12px]">
+                      <span className="text-right font-mono text-fg-mid">{sizeText}</span>
+                      <span
+                        className="flex items-center gap-1.5"
+                        data-testid="ingest-sheet-entry-progress"
+                      >
+                        {hasProgress ? (
+                          <>
+                            <span className="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-border-subtle">
+                              <span
+                                className="block h-full rounded-full bg-accent"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </span>
+                            <span className="font-mono text-[11px] text-fg-mid">
+                              {Math.round(pct)}%
+                            </span>
+                          </>
+                        ) : inFlight ? (
+                          <Badge variant="default" className="shrink-0 text-[11px]">
                             {t('tg.manifestInFlight')}
                           </Badge>
                         ) : accumSec > 0 ? (
-                          <Badge variant="secondary" className="shrink-0 text-[12px]">
+                          <span className="font-mono text-[11px] text-muted">
                             {t('tg.manifestAccum', { s: accumSec })}
-                          </Badge>
-                        ) : null}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-muted">—</span>
+                        )}
+                      </span>
+                      <span className="font-mono text-muted">{dateText}</span>
+                      <span className={`truncate ${byteBadge.tone}`}>
+                        {t(byteBadge.key)}
                       </span>
                     </li>
                   )
                 })}
               </ul>
               </>
-              )
-            })()}
+            )}
           </div>
 
           {history.length > 0 && (

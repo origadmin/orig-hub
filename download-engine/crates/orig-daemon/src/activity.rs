@@ -203,6 +203,19 @@ pub struct TaskView {
     pub unit: Unit,
     pub total: u64,
     pub done: u64,
+    /// 条目内已传字节（BUG-492 ②）。**只有** cache 侧、且只有当 worker 正在传
+    /// 「那一条」时 orig-tg 才给得出读数；其余时刻一律 `None`。
+    ///
+    /// 为什么不复用 `downloaded`：`done`/`downloaded` 是**条目数**口径（覆盖 N 条
+    /// 消息），一条 200MB 视频传 5 分钟期间它们纹丝不动。条目内字节是另一把尺子，
+    /// 混进同一个字段就等于让「7/9 条」冒充「传了多少」。
+    ///
+    /// `None` 的语义是「此刻没有这个读数」，不是 0 —— 前端据此留空槽，不假造百分比。
+    #[serde(rename = "itemBytes", skip_serializing_if = "Option::is_none")]
+    pub item_bytes: Option<u64>,
+    /// 该条目总字节（同上；`itemBytes` 有值时才有意义）。
+    #[serde(rename = "itemBytesTotal", skip_serializing_if = "Option::is_none")]
+    pub item_bytes_total: Option<u64>,
     /// 瞬时速度 bytes/s；`None` = 该侧无速度采样（**不是** 0）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
@@ -347,6 +360,12 @@ struct TgCacheTask {
     total: i64,
     #[serde(default)]
     done: i64,
+    /// 条目内已传/总字节（BUG-492 ②）：orig-tg 只在 worker 正在传那一条时下发。
+    /// 老载荷 / 非在传时刻缺省 `None` —— 不能按 0 处理（0 会被渲染成 0%）。
+    #[serde(default, rename = "itemBytes")]
+    item_bytes: Option<u64>,
+    #[serde(default, rename = "itemBytesTotal")]
+    item_bytes_total: Option<u64>,
     #[serde(default)]
     status: String,
     #[serde(default)]
@@ -531,6 +550,9 @@ async fn download_views(st: &AppState) -> Vec<TaskView> {
                 unit: Unit::Bytes,
                 total,
                 done,
+                // 下载侧没有「条目内字节」这个概念（它整条就是一个文件）⇒ 诚实 None。
+                item_bytes: None,
+                item_bytes_total: None,
                 // 非运行态速度恒 0（AGENTS.md §5）；运行态取引擎采样值。
                 speed: Some(if r.status == "downloading" { r.speed } else { 0.0 }),
                 progress: percent(done, total),
@@ -622,6 +644,10 @@ fn cache_view(t: &TgCacheTask) -> TaskView {
         unit: Unit::Items,
         total,
         done,
+        // 条目内字节：原样转发 orig-tg 的读数（它只在 worker 正传某一条时给值）。
+        // 两侧总量未知时保持 None —— 「没有读数」与「0 字节」必须可区分。
+        item_bytes: t.item_bytes,
+        item_bytes_total: t.item_bytes_total,
         speed: None,
         progress: percent(done, total),
         actions: actions_for(TaskKind::Cache, &t.status),
@@ -725,6 +751,9 @@ mod tests {
             },
             total: 10,
             done: 1,
+            // 测试夹具不涉及条目内字节：缺省 None（= 没有读数，不是 0）。
+            item_bytes: None,
+            item_bytes_total: None,
             speed: None,
             progress: 10.0,
             status: status.to_string(),
@@ -942,6 +971,8 @@ mod tests {
             priority: 3,
             total: 10,
             done: 2,
+            item_bytes: None,
+            item_bytes_total: None,
             status: "interrupted".to_string(),
             error: None,
             updated_at: 0,
@@ -966,6 +997,50 @@ mod tests {
         );
     }
 
+    /// BUG-492 ②：条目内字节必须**穿到聚合层**，而且 `None` 与 `0` 在 JSON 上
+    /// 必须可区分（前者字段缺失 = 没有读数，后者 = 真的 0 字节）。
+    ///
+    /// 这条测试存在的理由：上一轮「逐条下载进度」改在消费端，聚合层既没字段也
+    /// 没透传，前端读到 undefined、界面永远显示「在途/—」，而所有 UI 断言都绿。
+    /// 供给端的缺失只能靠供给端的测试咬住。
+    #[test]
+    fn cache_view_forwards_item_bytes() {
+        let flying = TgCacheTask {
+            id: 11,
+            item_key: "g:-1003969766003:14333518975001516".to_string(),
+            title: "在传".to_string(),
+            chat_id: -1003969766003,
+            message_ids: vec![14333518975001516],
+            priority: 0,
+            total: 9,
+            done: 3,
+            item_bytes: Some(2_097_152),
+            item_bytes_total: Some(310_984_358),
+            status: "running".to_string(),
+            error: None,
+            updated_at: 0,
+        };
+        let v = cache_view(&flying);
+        assert_eq!(v.item_bytes, Some(2_097_152));
+        assert_eq!(v.item_bytes_total, Some(310_984_358));
+        // 线上形状（前端读的是 JSON，不是结构体）：驼峰键必须存在且为数字。
+        let js = serde_json::to_string(&v).expect("serialize TaskView");
+        assert!(js.contains("\"itemBytes\":2097152"), "json={js}");
+        assert!(js.contains("\"itemBytesTotal\":310984358"), "json={js}");
+
+        // 没有读数时必须**整个字段消失**（skip_serializing_if），不能写成 0 ——
+        // 前端把 0 当分母会立刻报出 0% 的假进度。
+        let idle = TgCacheTask {
+            item_bytes: None,
+            item_bytes_total: None,
+            status: "queued".to_string(),
+            ..flying
+        };
+        let jv = serde_json::to_string(&cache_view(&idle)).expect("serialize TaskView");
+        assert!(!jv.contains("itemBytes"), "无读数时不得出现该字段: {jv}");
+        assert!(!jv.contains("itemBytesTotal"), "无读数时不得出现该字段: {jv}");
+    }
+
     #[test]
     fn cache_view_group_key_equals_item_key() {
         // BUG-300 复报（2026-10-15）：聚合键必须 == orig-tg `itemKey`，
@@ -979,6 +1054,9 @@ mod tests {
             priority: 0,
             total: 1,
             done: 0,
+            // 测试夹具不涉及条目内字节（BUG-492 ②）：与老载荷同形，缺省 None。
+            item_bytes: None,
+            item_bytes_total: None,
             status: "queued".to_string(),
             error: None,
             updated_at: 0,
@@ -1002,6 +1080,8 @@ mod tests {
             priority: 5,
             total: 2,
             done: 0,
+            item_bytes: None,
+            item_bytes_total: None,
             status: "queued".to_string(),
             error: None,
             updated_at: 0,

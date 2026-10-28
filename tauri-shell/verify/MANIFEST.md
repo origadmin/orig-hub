@@ -102,6 +102,10 @@
 | shot_media_delete.cjs | files | S2 |
 | shot_media_tags.cjs | files | S2 |
 | shot_series_text_edit.cjs | files | S2 |
+| accept_ingest_sheet_grid_492_493.cjs | download | S2 |
+| accept_player_segments_506.cjs | player | S2 |
+| accept_skip_window_496.cjs | player | S2 |
+| accept_tg_terms_502_504.cjs | tg | S2 |
 | verify_album_action_row.cjs | tg | S2 |
 | verify_album_cover.cjs | tg | S2 |
 | verify_album_photo_import.cjs | tg | S2 |

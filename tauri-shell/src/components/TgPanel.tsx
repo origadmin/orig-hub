@@ -3057,6 +3057,10 @@ export function TgPanel(
                           cameFromListRef.current = tgMode
                           onTgModeChange(`channel:${ch.id}`)
                         }}
+                        /* 可测性：验收要能按 id 定位「这一行的频道入口」，而不是只靠
+                           文本猜（BUG-394 教训：文本匹配会点到同名/近似的别的东西）。 */
+                        data-testid="tg-group-channel-open"
+                        data-channel-id={ch.id}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
                         <TgAvatar id={ch.id} title={ch.title} />
@@ -3074,7 +3078,11 @@ export function TgPanel(
                           （此前 Switch 紧贴频道名按钮，点开关变成进会话）。 */}
                       <div
                         className="ml-1 flex shrink-0 items-center border-l border-border-subtle/70 pl-3"
-                        title={t('tg.monitoring')}
+                        /* BUG-504：title 是**动作提示**（打开/关闭分别意味着什么），
+                           不是状态词。「监控中」是状态，挂在开关上当提示只会让
+                           「状态」与「能不能改」继续混在一起。 */
+                        title={t('tg.monitorToggleHint')}
+                        data-testid="tg-channel-monitor-switch-slot"
                       >
                         <Switch
                           checked={isMon}
@@ -3123,37 +3131,19 @@ export function TgPanel(
                   </p>
                 )}
               </div>
-              {selectedMonitored ? (
-                <>
-                  <Chip tone="success">{t('tg.monitoring')}</Chip>
-                  {/*
-                   * §2.7 单一写面（BUG-330 TGM-02）：左栏 ② 监控节改为只读投影后，
-                   * 「取消监控」的唯一入口随频道实体行落在这里（此前只有一个只读 Chip，
-                   * 没有任何取消动作，取消只能去左栏行尾 ✕ / 分组管理列表 Switch）。
-                   */}
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="shrink-0 text-[12px] text-muted hover:text-danger"
-                    onClick={() => {
-                      if (selectedId !== null) void removeMonitor(selectedId)
-                    }}
-                    title={t('tg.unmonitor')}
-                    aria-label={t('tg.unmonitor')}
-                  >
-                    {t('tg.unmonitor')}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  className="text-[12px]"
-                  onClick={() => void addMonitor(selectedChannel)}
-                >
-                  {t('tg.addMonitor')}
-                </Button>
-              )}
+              {/*
+               * BUG-502：频道头部**不再承载任何监控控件**。
+               *
+               * 旧实现在这里摆了「监控中 Chip」+「取消监控」两颗相邻件 —— 一个只读
+               * 状态件占着动作位，读起来就是「状态按钮 + 命令按钮」两个按钮；用户连
+               * 续多轮报的就是这一对。根因不是样式，是**同一个布尔被表达了四次**
+               * （频道实体行 Switch、Chip、取消按钮、未监控时的「添加监控」）。
+               *
+               * BUG-477 已裁定「频道属于监控，改的是频道」：监控这个布尔的唯一写面
+               * 是**频道实体行的 Switch**（分组/频道列表里每一行右侧那颗），头部只
+               * 显示身份（头像 / 标题 / @username）。要改监控状态就回到那条频道行，
+               * 层级纪律同 BUG-324（条目级动作不下放到节头、不上提到详情页）。
+               */}
             </header>
 
             {/* 监控内容搜索已上移到顶部上下文栏（跨全部监控频道，BUG-100 方案 A）；

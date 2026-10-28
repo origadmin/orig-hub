@@ -507,19 +507,19 @@
 | BUG-489 | 「打开日志目录 / 打开库根 / 导出目录 / 打开已下载文件」一律报 `Not allowed to open path <path>`——capability 里 `opener:allow-open-path` 只放行命令、**未配任何 allow scope** ⇒ 允许集合为空 ⇒ 插件 IPC 层恒判 `ForbiddenPath`；且错误串无任何可操作信息（用户原话「一头雾水」）。改为：新增壳侧命令 `open_path_trusted`（不收 `with` 程序参数、要求路径存在、失败带原路径+OS 原因）+ 前端唯一出口 `lib/reveal.ts::openPathInSystem`，5 处裸调 `openPath` 全部收口 | fixed | shell |
 | BUG-490 | 播放页设计缺陷六连：①前跳/后跳秒数是播放期临时值（每集重设、换集即丢）而非剧集设置；②画面右上角 ⌄ 收的是播放控件、用户读成收右栏（一个位置两种语义）；③「3/5」徽标占着开关位、与右栏冲突；④TAB 顺序「选集→介绍」与默认档「介绍」相反；⑤跨集切换是画面两侧 ‹ › 翻图形态而非控制条按钮；⑥**TG 的 `VideoBlock` 自建一套内联播放器**（原生 `<video controls>` + 自绘倍速），与 `MediaViewer`+`VideoPlayer` 两套并存。改为：剪辑设置迁到剧集编辑（`media_series.skip_start_sec/skip_end_sec` 两列 + 迁移 + PATCH 三态）；⌄ 移到顶部行只收右栏、播放控件改由指针进出驱动；跨集按钮进控制条；TAB 顺序调正；TG 内联播放器整体拆除，**播放入口唯一** `openViewer → MediaViewer → VideoPlayer` | fixed | shell |
 | BUG-491 | 连播不是「一个视频」——无统一时间轴与分段进度条，换集仍是卸载重建。BUG-488 只修掉倒计时浮层与预载错位，未实现需求原点「多视频作为一个视频播放」。改为：虚拟全局时间轴（总长 = Σ 各段裁掉片头片尾后的长度、段起点累计成 `marks`），`PlayerProgressBar` 增加 `timelineTotal/timelineMarks/timelineOffset/onTimelineSeek`（未传时行为与现状逐字一致），跨段拖动 = 定位目标段 + `initialSeekSec` 在新挂载时落到段内秒；缺 `duration` 的段不计入总长也不画边界。文件级 ffmpeg 拼接不做（实测静默失败 + 5× 实时重编码 + 管道不可 seek） | open | shell |
-| BUG-492 | 下载选择弹窗布局混乱：列头与内容错位/右栏无表头/取消勾选即错位/缺下载进度与预估剩余时间 | open | shell |
-| BUG-493 | 下载（缓存入库）路径染指剧集槽位 S1EXXX，违反「下载与剧集管理是两功能」职责边界 | open | engine |
+| BUG-492 | 下载选择弹窗布局混乱：列头与内容错位/右栏无表头/取消勾选即错位/缺下载进度与预估剩余时间 | fixed | shell |
+| BUG-493 | 下载（缓存入库）路径染指剧集槽位 S1EXXX，违反「下载与剧集管理是两功能」职责边界 | fixed | engine |
 | BUG-494 | UI 组件语法缺失：无框样式禁令 + 按钮变体规范 + 内部槽位码(S1E)禁止泄漏到界面标题/面包屑/选集列表 | fixed | shell |
 | BUG-495 | 主卡/编辑面板控件布局错位：播放全部应在主卡右上角绿色、编辑与剧集介绍平级右上、保存/取消右对齐 | fixed | shell |
-| BUG-496 | 跳帧/剪辑设置放错层：BUG-490 迁到剧集级，用户裁定应属单集级，需反转 | open | shell |
+| BUG-496 | 跳帧/剪辑设置放错层：BUG-490 迁到剧集级，用户裁定应属单集级，需反转 | fixed | shell |
 | BUG-497 | 来源区缺浏览/播放入口与单视频确认选择，主版本切换须显式标注当前播放源 | open | shell |
 | BUG-498 | 图片管理缺系列级视图与过滤：默认应呈现当前剧集全部图片分配并支持按集/未分配过滤 | open | shell |
 | BUG-499 | 季号/集号/结束集号数字控件破坏样式：原生步进器破坏布局，改用带框输入 + `~` 区间记法 | fixed | shell |
 | BUG-500 | 下载面板按「来源」区分任务：批量取消误报「选中的是入库任务 / 请去 Telegram 面板」，且分区标题栏（可重试/已中断/重试 N）属冗余错误设计（已有状态档 + 全部开始 + 选中条） | fixed | shell |
 | BUG-501 | 入库流水线被归属为 TG 域：入口可用性判据错绑 tgService.running（非 TG 即消失），同一件事三套呈现面（TG 面板弹窗/设置弹窗/下载域入库行）+ 两套后端 api/cache/* 与 api/tg/cache/* | open | shell |
-| BUG-502 | 监控这一个布尔有三处写面：频道头部「监控中 Chip + 取消监控」相邻两控件再加实体行 Switch，违反 BUG-477「频道属于监控，改的是频道」 | open | shell |
+| BUG-502 | 监控这一个布尔有三处写面：频道头部「监控中 Chip + 取消监控」相邻两控件再加实体行 Switch，违反 BUG-477「频道属于监控，改的是频道」 | fixed | shell |
 | BUG-503 | 频道/分组/筛选规则三类对象在左栏混排：名为「频道」的节列的是分组，频道实体却在第二列；规则行长得与频道行一样，只能靠节名区分 | open | shell |
-| BUG-504 | TG 面板术语不合实际功能：tg.monitoring 与 tg.navMonitor 中文同为「监控中」（状态/导航同词两义）；「文字筛选」实为保存的关键词规则与命中工作台；同步/回溯/刷新三动词无语义差 | open | shell |
+| BUG-504 | TG 面板术语不合实际功能：tg.monitoring 与 tg.navMonitor 中文同为「监控中」（状态/导航同词两义）；「文字筛选」实为保存的关键词规则与命中工作台；同步/回溯/刷新三动词无语义差 | fixed | shell |
 | BUG-505 | 「立即同步」问题明显：一件事三个驱动者（引擎 30s tick + 前端 60s 轮询 + 手工按钮），而手工 doSync() 丢弃 syncTgMonitor 的 {started,added} 返回值、无结果反馈、不联动左栏数字 | open | shell |
 | BUG-506 | 连播链缺作品边界：单个视频被画成无数段、时间错乱——链=当前列表全部同类型条目（无作品边界），且跳过窗口取聚焦那一集的值套给全链 | fixed | shell |
 
