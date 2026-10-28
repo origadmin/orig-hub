@@ -20,8 +20,8 @@
 
 格式：`<type>(<scope>): <subject>`
 
-- **语言（强制）：提交信息（subject 与 body）一律英文，禁止中文。** 这是继承自 EE（orig-cms-ee）的核心规约，优先级高于本文件的格式示例——历史已出现 24/78 中文提交，根因即此规约从未写入本地约定且无门禁拦截。
-- **行尾（强制）：提交信息必须 LF，禁止 CR（`\r`）。** git 按**字节**哈希提交对象，message 里的 CR 会原样进入字节内容；LF 才是通用行尾。本仓库根提交 `206ee70` 与 `645d2c7` 内容完全相同（同 tree `09b3465`、同作者同时刻），仅因结尾 CRLF/LF 之差而哈希不同，并让**所有后代哈希全变**（本分支 78 条里 76 条 message 含 CR，见 BUG-084）。
+- **语言（强制）：提交信息（subject 与 body）一律英文，禁止中文。** 继承自 EE（orig-cms-ee）的核心规约，优先级高于本文件的格式示例。
+- **行尾（强制）：提交信息必须 LF，禁止 CR（`\r`）。** git 按字节哈希提交对象，message 中的 CR 会改变对象哈希并连带改变所有后代提交哈希；LF 才是通用行尾。
 - type：`feat` / `fix` / `refactor` / `docs` / `chore` / `test` / `style`
 - scope：`engine`（内核）/ `shell`（Tauri 壳+前端）/ `docs` / `build`
 - 示例：`feat(engine): support Content-Disposition filename sniffing`
@@ -83,19 +83,19 @@
 - 前端侧：状态统一经 `tauri-shell/src/store/useStore.ts` 的 SSE 合并；非活动任务速度必须为 0。
 - 文件名解析顺序：用户显式 `filename` → `Content-Disposition` → URL path → `<id>.bin`，并依据 `Content-Type` 纠正扩展名。
 
-| 规则 | 判据（必须怎样） | 细则 | 关联 |
-|---|---|---|---|
-| 流畅优先 | 进度类高频数据只影响「正在变化的那一小块 UI」，禁止整面板重渲染；轮询三律（有活才轮／等值短路／失败退避）+ 频率上限 5s + 同一数据单一轮询源；被轮询的读端点不许碰 DB（内存快照）；高频组件必须 `memo`，回调用 useEvent | §D1 | BUG-026 / 030 |
-| 单飞呈现 | 进度类端点只返回一个结果（`{task}` 而非 `{tasks[]}`）；执行侧单飞，多任务 FIFO；进度变化零派生请求（重清单刷新只能由任务终态等离散事件触发） | §D2 | BUG-027 |
-| TG 拉流 | 在线流式端点禁止裸 `iter_download`，必须 `parallel_range_stream`（K=4）；媒体元数据／缩略图必须过 `lru.rs::TtlLru` | §D3 | BUG-028 |
-| 缓存即入库 | 任何缓存成功路径**必须** `upsert_media_item(source="tg", ref="{chat}:{msg}")`；ref 全局唯一 `"<chat_id>:<message_id>"` | §D4 | BUG-029 |
-| 删除联动（单向） | **清缓存只回收字节，条目永不删除**（禁止回头删 `media_item`）；**删 TG 来源条目必须连带清字节**（否则按 `source+ref` 幂等 upsert 会「复活」） | §D4 | BUG-051 / 096 |
-| 投递契约 | `/api/media/items/:id/raw` 与 `/api/tg/local/:chat/:msg` **必须共用 `serve_local_file`**；无 Range → 200 + 完整文件；`bytes=S-` → 206 + 32MiB 有界块 + 如实 `Content-Range`；恒带 `ETag`/`Last-Modified`；MIME 按扩展名，**禁止 `image/jpeg` 兜底**；改任一路径同步 `probe_media.py` | §D5 | BUG-031 |
-| 投递背压 | `serve_local_file` 必须按「码率 × `DELIVERY_BUDGET_FACTOR`」节流；判据是**倍速下冗余倍数在个位数**；新增投递端点同样过背压并纳入 `diag_rate_storm.cjs` 回归 | §D5 | BUG-033 |
-| 播放判据 | 判卡顿**必须**用 `requestVideoFrameCallback` + `getVideoPlaybackQuality()`；**禁用** `timeupdate` 与 `rAF`；`readyState` 满格 ≠ 能播（须看 `videoWidth`）；涉编码判断必须 `BROWSER=msedge` | §D6 | BUG-034 |
-| 解码健康 | 凡喂 `<video>` 的路径必须经 `decodeHealth.ts` 的 `useDecodeHealth` 探测并提示用户，文案给可行动信息 | §D6 | BUG-034 |
-| 迁移与启动 | 建表批只允许出现新旧库都有的列；schema 变更必须配「旧库→新代码」迁移单测；启动期依赖失败必须显式失败（`EXIT_*` + 打印路径），**禁止回落 `:memory:`** | §D7 | BUG-032 |
-| TG 重启托管 | `restart_tg.py` 必须以 Popen+wait 托管（Windows `os.execve` 是 spawn+立即退出，父进程退出即回收进程树） | §D4 | — |
+| 规则 | 判据（必须怎样） | 细则 |
+|---|---|---|
+| 流畅优先 | 进度类高频数据只影响「正在变化的那一小块 UI」，禁止整面板重渲染；轮询三律（有活才轮／等值短路／失败退避）+ 频率上限 5s + 同一数据单一轮询源；被轮询的读端点不许碰 DB（内存快照）；高频组件必须 `memo`，回调用 useEvent | §D1 |
+| 单飞呈现 | 进度类端点只返回一个结果（`{task}` 而非 `{tasks[]}`）；执行侧单飞，多任务 FIFO；进度变化零派生请求（重清单刷新只能由任务终态等离散事件触发） | §D2 |
+| TG 拉流 | 在线流式端点禁止裸 `iter_download`，必须 `parallel_range_stream`（K=4）；媒体元数据／缩略图必须过 `lru.rs::TtlLru` | §D3 |
+| 缓存即入库 | 任何缓存成功路径**必须** `upsert_media_item(source="tg", ref="{chat}:{msg}")`；ref 全局唯一 `"<chat_id>:<message_id>"` | §D4 |
+| 删除联动（单向） | **清缓存只回收字节，条目永不删除**（禁止回头删 `media_item`）；**删 TG 来源条目必须连带清字节**（否则按 `source+ref` 幂等 upsert 会「复活」） | §D4 |
+| 投递契约 | `/api/media/items/:id/raw` 与 `/api/tg/local/:chat/:msg` **必须共用 `serve_local_file`**；无 Range → 200 + 完整文件；`bytes=S-` → 206 + 32MiB 有界块 + 如实 `Content-Range`；恒带 `ETag`/`Last-Modified`；MIME 按扩展名，**禁止 `image/jpeg` 兜底**；改任一路径同步 `probe_media.py` | §D5 |
+| 投递背压 | `serve_local_file` 必须按「码率 × `DELIVERY_BUDGET_FACTOR`」节流；判据是**倍速下冗余倍数在个位数**；新增投递端点同样过背压并纳入 `diag_rate_storm.cjs` 回归 | §D5 |
+| 播放判据 | 判卡顿**必须**用 `requestVideoFrameCallback` + `getVideoPlaybackQuality()`；**禁用** `timeupdate` 与 `rAF`；`readyState` 满格 ≠ 能播（须看 `videoWidth`）；涉编码判断必须 `BROWSER=msedge` | §D6 |
+| 解码健康 | 凡喂 `<video>` 的路径必须经 `decodeHealth.ts` 的 `useDecodeHealth` 探测并提示用户，文案给可行动信息 | §D6 |
+| 迁移与启动 | 建表批只允许出现新旧库都有的列；schema 变更必须配「旧库→新代码」迁移单测；启动期依赖失败必须显式失败（`EXIT_*` + 打印路径），**禁止回落 `:memory:`** | §D7 |
+| TG 重启托管 | `restart_tg.py` 必须以 Popen+wait 托管（Windows `os.execve` 是 spawn+立即退出，父进程退出即回收进程树） | §D4 |
 
 ## 6. 目录归属与污染防线
 
@@ -138,53 +138,36 @@
 
 - 钩子权威副本在 `scripts/hooks/`（**钩子本身不入库**）：新克隆必须 `bash scripts/install-hooks.sh`。
   钩子分工（2026-10-26 用户裁定）：`pre-commit` = 目录污染（毫秒级，提交要快）；`pre-push` = 缺陷登记 + 决策项（编码完成、交付前）；`commit-msg` = 英文 + LF。
-- 任一必需依赖缺失即**失败**，不顺延、不静默跳过。历史教训：pre-commit 曾无条件 `exec` 一个从未入库的
-  脚本 → 恒 exit 127 把所有提交锁死；随后改成「缺了就跳过」，污染门禁又长期空转（根目录因此积了残留）。
+- 任一必需依赖缺失即**失败**，不顺延、不静默跳过。
 - CI 与本地钩子调用同一批脚本，CI 是最后一道闸（本地可被 `--no-verify` 绕过）。
 - **门禁按变更范围选择（唯一判据 = `docs/rules/gate-scope.md` §1 对照表）**：
   跑门禁前必须能说出「本次变更的哪条路径落在它的作用域里」，**说不出就是不跑**。
   **变更集全部落在免检白名单（`docs/**`、`*.md`、`**/locales/**`、`*.css`、`*/verify/**`、`scripts/**`）
   ⇒ 不跑任何门禁。** 工具侧：`check-bugs.py --changed` 在变更集不含 `docs/bugs/**` 时直接 SKIP ——
   实测把一次纯文档改动从 **399 s 降到约 3 s**（≈ Python 解释器启动开销，不进入扫描）。
-- **实测订正（上表「本地钩子」列写的是「应有」行为，非实测）**：实装钩子正文只有
-  `exec sh ".../scripts/check-pollution.sh"`（`framework/.git/modules/orig-hub/hooks/pre-commit`），
-  **不跑** check-bugs / check-decisions（BUG-187）。故在钩子修好前，**只有这两类改动**必须手工补跑：
-  `docs/bugs/**` → `check-bugs.py`；含决策块 `### D…` 的 `docs/**` → `check-decisions.py`。**其余改动不必。**
+- 实装 `pre-commit` 仅跑目录污染（`check-pollution.sh`）；`docs/bugs/**` 改动须手工补跑 `check-bugs.py`，
+  含 `### D…` 决策块的 `docs/**` 改动须手工补跑 `check-decisions.py`，其余改动不必。
 
 ## 8. 汇报与决策约定（待拍板项必须可处置）
 
-一次交付**只汇报四件事**：①依据哪条规则 ②改了什么 ③验收结果 ④待拍板项。
-技术观察、既有测试翻动、旁支缺陷、实验过程、环境/时区分析**一律不进汇报** —— 它们进
-`docs/bugs/` 或本地记忆，不打扰决策人。
+一次交付**只汇报四件事**：①依据规则 ②改了什么 ③验收结果 ④待拍板项。技术观察、测试翻动、旁支缺陷、实验过程一律不进汇报。
 
-**待拍板项禁止只给编号。** 每个待拍板项必须自带三段，缺一段即视为汇报未完成。
-**决策项的完整强制结构（六段 + 9 条硬性要求）以 `docs/rules/decision-spec.md` 为唯一真源**，
-机器门禁 `scripts/check-decisions.py`；下表是本节约汇报口径的摘要：
+**待拍板项必须自带三段，缺一段即汇报未完成。** 决策项的完整强制结构与机器门禁以 `docs/rules/decision-spec.md` / `scripts/check-decisions.py` 为唯一真源；下表是本节约汇报口径：
 
-| 段 | 必须回答 | 缺失的后果 |
+| 段 | 必须给出 | 目的 |
 |---|---|---|
-| **因果** | 现状是什么 → 根因是什么 → **不决定要付什么代价** | 收件人无法判断该不该现在花时间 |
-| **处置** | 具体动哪里（文件/表/端点/界面）、有几种做法、各自影响面与回归风险 | 批准了也不知道会变成什么样 |
-| **请求** | 要对方拍的那**一句**（选 A 还是 B / 是否批准执行 / 是否可延后） | 收件人只能回「你说呢」 |
+| **因果** | 当前是怎么样的 → 我说的是什么问题 → 应该要怎么样 | 让收件人判断该不该现在处置 |
+| **处置** | 修改方案 → 方案对比 → 推荐 | 让收件人知道批准后会变成什么样、我推荐哪条 |
+| **请求** | 一句可拍板的话 + 推荐处置 | 收件人回「继续／按你说的／可以／OK」即按推荐执行 |
 
-反例（真实发生过）：
+正例：
 
-> **待拍板**：是否接着做 BUG-057 ＋ BUG-059
+> **待拍板：媒体库加单条删除入口**
+> - 因果：当前卡片只有「编辑/勾选」，没有删除；删一条须先勾选再走顶部工具栏，被建模成「大小为 1 的批量」。问题在于入口靠猜、单条收尾多两步。应改为卡片常驻/悬停删除入口。
+> - 处置：方案 A（推荐）在 `MediaCard.tsx` 加常驻删除入口，复用 `confirmDelete`（`kind:'items'`），一次提交、无后端改动；方案 B 仅悬停显示，改动更小但发现性更弱。推荐 A。
+> - 请求：批准即按 A 开工；或改 B 再动手。
 
-收件人手里只有两个编号：不知道这两条在讲什么、不知道答应后哪里会被改、不知道有什么代价 ——
-**等于无法处置**，这属于汇报缺陷，不是收件人的理解问题。
-
-正例（同一件事的正确写法）：
-
-> **待拍板：媒体库加单条删除入口（BUG-057）**
-> - 因果：卡片上只有「编辑/勾选」，没有删除；删一条必须先勾选再走顶部工具栏，
->   被建模成「大小为 1 的批量」。不改 → 用户每次收尾单条内容都要多两步，且入口靠猜。
-> - 处置：`tauri-shell/src/components/media/MediaCard.tsx` 加常驻/悬停删除入口，
->   复用现有 `confirmDelete` 状态机（`kind: 'items'`）；删除范围如实回报「将删除 N 条
->   （其中 M 条已归入剧集）」。改动面 = 1 个组件，无后端改动。
-> - 请求：批准即开工（一次提交），或改为「仅悬停显示」再动手。
-
-- 待拍板项一次**不超过 3 条**，按「挡住用户使用」优先排序；能自行定案的不许抛回（见下）。
-- **界线**：方案/模式选择 = 待拍板；方案内的执行细节 = 工程师自决，不得回抛（用户口径：
-  「目的已定 ⇒ 结论已定」，反例如「third_party 是否需要 tracked」属应结论而未结论）。
-- 用户以**问句**提及某事时，一律视为开放待定项显式回抛确认，不得自行记为「已确认」。
+- 禁止只给编号或甩名词——收件人不知道在讲什么、改哪里、代价是什么。
+- 待拍板项一次**不超过 3 条**，按「挡住用户使用」优先；能自行定案的不许抛回。
+- **界线**：方案/模式选择 = 待拍板；方案内执行细节 = 工程师自决，不得回抛（目的已定 ⇒ 结论已定）。
+- 用户以**问句**提及某事 = 开放待定，显式回抛确认，不得自行记为「已确认」。
