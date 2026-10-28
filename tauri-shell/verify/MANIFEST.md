@@ -263,6 +263,9 @@
 | _probe_untitled_where.cjs | misc | S2 |
 | _probe_wall_scroll.cjs | misc | S2 |
 | _shot_bug413_card.cjs | misc | S2 |
+| _shot_series_album_060.cjs | misc | S2 |
 | _shot_pages_eval.cjs | misc | S2 |
 | verify_bug396_status.cjs | misc | S2 |
 | accept_series_page_contract_510_514.cjs | shell | S2 |
+| accept_series_sources_quality_113.cjs | shell+engine | S2 |
+| accept_series_album_060.cjs | shell+engine | S2 |

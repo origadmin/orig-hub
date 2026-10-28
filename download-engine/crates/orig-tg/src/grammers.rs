@@ -941,7 +941,7 @@ impl Client for GrammersClient {
                 break; // 无更多消息
             };
             raw_seen += 1;
-            let Some((media_type, mime_type, size, file_name, duration)) =
+            let Some((media_type, mime_type, size, file_name, duration, width, height)) =
                 classify_media(m.media())
             else {
                 continue; // 纯文本/服务消息：媒体历史不展示
@@ -964,6 +964,8 @@ impl Client for GrammersClient {
                 file_name,
                 date: Some(m.date().timestamp()),
                 duration,
+                width,
+                height,
                 group_id: m.grouped_id().map(|g| g as i64),
             });
         }
@@ -1198,7 +1200,7 @@ impl Client for GrammersClient {
         let Some(message) = found else {
             return Ok(None);
         };
-        let Some((media_type, mime_type, size, file_name, duration)) =
+        let Some((media_type, mime_type, size, file_name, duration, width, height)) =
             classify_media(message.media())
         else {
             return Ok(None); // 非媒体消息（纯文本/服务消息）
@@ -1221,6 +1223,8 @@ impl Client for GrammersClient {
             file_name,
             date: Some(message.date().timestamp()),
             duration,
+            width,
+            height,
             group_id: message.grouped_id().map(|g| g as i64),
         }))
     }
@@ -2010,10 +2014,13 @@ fn extension_for_mime(mime: &str) -> Option<&'static str> {
     }
 }
 
-/// 将消息附件分类为 (media_type, mime_type, size, file_name)。
+/// 将消息附件分类为 (media_type, mime_type, size, file_name, duration, width, height)。
 ///
 /// 仅接受照片与文档（视频/音频/文件）；GeoLive/Sticker/Dice 等返回 `None`，
 /// 由调用方决定跳过（媒体历史只展示照片/视频/可下载文档）。
+///
+/// BUG-113：`width`/`height` 取自文档属性（视频 `w/h`、图片 `ImageSize`），
+/// 是「哪个源更清晰」的唯一可靠依据 —— 不能靠到达先后猜。
 fn classify_media(
     media: Option<Media>,
 ) -> Option<(
@@ -2021,6 +2028,8 @@ fn classify_media(
     Option<String>,
     Option<i64>,
     Option<String>,
+    Option<i64>,
+    Option<i64>,
     Option<i64>,
 )> {
     match media {
@@ -2035,6 +2044,12 @@ fn classify_media(
             // 时长：视频/音频文档属性携带（秒），用于区分预览片段与完整视频。
             // grammers 0.10 media::Document 已聚合 Video/Audio 属性时长。
             let duration = doc.duration().map(|d| d as i64);
+            // BUG-113：分辨率同样在文档属性里（`DocumentAttributeVideo.w/h`），
+            // `Document::resolution()` 已聚合 Video 与 ImageSize 两种属性。
+            let (width, height) = match doc.resolution() {
+                Some((w, h)) if w > 0 && h > 0 => (Some(w as i64), Some(h as i64)),
+                _ => (None, None),
+            };
             Some((
                 media_type.to_string(),
                 mime,
@@ -2043,10 +2058,12 @@ fn classify_media(
                     .map(str::to_string)
                     .filter(|s| !s.is_empty()),
                 duration,
+                width,
+                height,
             ))
         }
         Some(Media::Photo(_)) => {
-            Some(("photo".into(), Some("image/jpeg".into()), None, None, None))
+            Some(("photo".into(), Some("image/jpeg".into()), None, None, None, None, None))
         }
         _ => None,
     }

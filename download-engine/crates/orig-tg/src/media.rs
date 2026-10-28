@@ -553,6 +553,69 @@ async fn backfill_episode_desc_inherit(conn: &Connection) -> libsql::Result<(usi
 ///   （`source_key IS NULL` 的用户自建剧集即便暂时空着也不删）。
 ///
 /// **幂等**：加索引后不可能再有重复，重复跑是空操作（`dup_ids` 为空即早退）。
+/// BUG-113：把 `media_message.width/height` 回填到 `media_item`（只补空，幂等）。
+///
+/// 为什么是「逐条点查」而不是一条 `UPDATE ... SET x = (SELECT ...)`：
+/// 后者在 libsql 上**静默匹配 0 行**（同一表达式写成 JOIN 能命中 34 行）——
+/// 迁移「跑成功但什么都没做」比报错更难发现，实测栽过一次。逐条点查慢一点，
+/// 但每一步都有可观测的计数，回填条数会写进启动日志。
+///
+/// 身份是 `ref = "<channel>:<message>"`（`media_item.ref` 的既定形状，channel 为负数，
+/// 故从右切 `:` 解析）。解析不出来 / 消息没有尺寸 ⇒ 跳过，不算失败。
+async fn backfill_item_dims_from_messages(conn: &Connection) -> libsql::Result<u64> {
+    let pending = {
+        let stmt = conn
+            .prepare(
+                "SELECT id, ref FROM media_item
+                  WHERE source = 'tg' AND (width IS NULL OR height IS NULL)",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut v: Vec<(i64, String)> = Vec::new();
+        while let Some(r) = rows.next().await? {
+            v.push((r.get(0)?, r.get(1)?));
+        }
+        v
+    };
+    if pending.is_empty() {
+        return Ok(0);
+    }
+    let dims_stmt = conn
+        .prepare(
+            "SELECT width, height FROM media_message
+              WHERE channel_id = ?1 AND message_id = ?2",
+        )
+        .await?;
+    let mut filled = 0u64;
+    for (id, ref_key) in pending {
+        let Some((ch, msg)) = ref_key.rsplit_once(':') else {
+            continue;
+        };
+        let (Ok(ch_id), Ok(msg_id)) = (ch.parse::<i64>(), msg.parse::<i64>()) else {
+            continue;
+        };
+        let mut rows = dims_stmt.query(params![ch_id, msg_id]).await?;
+        let Some(r) = rows.next().await? else {
+            continue;
+        };
+        let w: Option<i64> = r.get(0)?;
+        let h: Option<i64> = r.get(1)?;
+        if w.is_none() && h.is_none() {
+            continue;
+        }
+        conn.execute(
+            "UPDATE media_item
+                SET width  = COALESCE(width, ?2),
+                    height = COALESCE(height, ?3)
+              WHERE id = ?1",
+            params![id, w, h],
+        )
+        .await?;
+        filled += 1;
+    }
+    Ok(filled)
+}
+
 async fn converge_duplicate_episode_claims(conn: &Connection) -> libsql::Result<(usize, usize)> {
     let dup_ids: Vec<i64> = {
         let stmt = conn
@@ -602,8 +665,13 @@ async fn converge_duplicate_episode_claims(conn: &Connection) -> libsql::Result<
             if kind.as_deref() == Some("video") {
                 // 同槽多源：主认领那一集保留该条目为**备用源**（BUG-284 语义）。
                 conn.execute(
+                    // BUG-113：双认领收敛时，若被丢弃的分集认领的**就是**保留分集的
+                    // 同一个条目，降级出来的会是一条「自己挂自己」的备用源 ——
+                    // 那不是备用来源，是这个缺陷本身。门禁写在 SQL 里，
+                    // 让「主条目出现在自己的备用源里」在结构上不可表达。
                     "INSERT OR IGNORE INTO media_episode_source (episode_id, item_id, created_at) \
-                     VALUES (?1, ?2, ?3)",
+                     SELECT ?1, ?2, ?3 \
+                      WHERE ?2 <> (SELECT item_id FROM media_episode WHERE id = ?1)",
                     params![keep_ep, *item_id, now_secs()],
                 )
                 .await?;
@@ -1251,6 +1319,41 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     )
     .await?;
 
+    // ── BUG-113 ①：条目尺寸回填（一次性，幂等）──
+    //
+    // `media_item.width/height` 列存在但**从未被写**（活库 715/715 为 NULL）。
+    // TG 侧的事实一直在 `media_message`（同步时已抓 DocumentAttributeVideo.w/h），
+    // 缺的是「消息 → 条目」这一段。这里按 `ref = "<channel>:<message>"` 一次性补齐，
+    // 只写 NULL 行 —— 幂等，不覆盖后续更准的值。
+    //
+    // ⚠️ 刻意**不用** `UPDATE ... SET x = (SELECT ... WHERE ... = i.ref)` 那种相关子查询：
+    // 实测在 libsql 上它静默匹配 0 行（同一表达式写成 JOIN 能命中 34 行），
+    // 迁移「执行成功但什么也没做」是最难发现的一类空转。改成 Rust 侧显式两步：
+    // 先取待补行，再逐条点查（本地 sqlite，715 行 <100ms，启动时一次）。
+    let dims_filled = backfill_item_dims_from_messages(conn).await?;
+    if dims_filled > 0 {
+        eprintln!("[media] BUG-113: backfilled item dimensions for {dims_filled} row(s)");
+    }
+
+    // ── BUG-113 ②：清理「自己挂自己」的备用源行（一次性，幂等）──
+    //
+    // 缺陷原形：`media_episode_source` 的语义是「同一集的**其他**来源」，
+    // 但活库 12/12 行都是 `s.item_id = e.item_id`（自挂）。来源是
+    // `converge_duplicate_episode_claims`：它把「被合并掉的重复认领」降级为备用源，
+    // 而当两条分集认领的是**同一个条目**时，降级出来的就是主条目自己。
+    //
+    // 后果不只是「多一行」：前端按 sources 渲染「N 源」，于是同一集显示
+    // 「主版本」+「主版本（备用）」，且给用户一个「切为主版本」按钮 —— 目标就是
+    // 当前主版本，点了没反应（`switch_episode_source` 见 primary == item_id 直接返回）。
+    conn.execute(
+        "DELETE FROM media_episode_source
+          WHERE EXISTS (SELECT 1 FROM media_episode e
+                         WHERE e.id = media_episode_source.episode_id
+                           AND e.item_id = media_episode_source.item_id)",
+        (),
+    )
+    .await?;
+
     // ── BUG-292/297（D22-A④）：条目**只能被一条分集认领** ──
     //
     // 缺陷原形：`media_episode` 只有 `UNIQUE(series_id, season, episode_no)`，没有
@@ -1583,6 +1686,23 @@ pub struct EpisodeView {
     /// **判据刻意不含 `has_bytes`**：有字节的 TG 条目同样 true —— 那正是
     /// 「有更好版本能切换」的前置信号。纯读模型推导，不新增任何列。
     pub has_recacheable_source: bool,
+    /// 主版本画面宽（`media_item.width`；缺失 None）—— BUG-113：主版本也要能显示质量，
+    /// 否则「切不切」没有可比对象。
+    pub width: Option<i64>,
+    /// 主版本画面高（`media_item.height`）。
+    pub height: Option<i64>,
+    /// 主版本字节数（`media_item.size`）。
+    pub size: Option<i64>,
+    /// 主版本码率 kbps（`size`/`duration` 派生）。
+    pub bitrate_kbps: Option<i64>,
+    /// 该集主条目**自己的相册批次键**（`media_item.album_group`；NULL = 无批次信息）。
+    ///
+    /// BUG-060 ③：前端要靠它把「同批发布的图片」认到**这个视频**头上 ——
+    /// 图片的 `albumGroup` 与本字段相等 ⇒ 归属本集。没有这一列，图片只能按
+    /// 挂载行分组（挂错了也看不出来），也无法区分「批次缺失」与「批次为空」。
+    /// 与 `media_item_source` 无关的纯读列，不新增任何表。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_group: Option<i64>,
 }
 
 /// 集级挂图元数据（BUG-168）：`media_episode_image` join `media_item` 的读视图。
@@ -1597,6 +1717,48 @@ pub struct EpisodeImageMeta {
     pub poster: Option<String>,
     /// 磁盘字节真值（`media_item.size`；未落盘为 None）。
     pub bytes: Option<i64>,
+    /// 该图**自己的相册批次键**（`media_item.album_group`；NULL = 无批次信息）。
+    ///
+    /// BUG-060 ③：图册分组键。同批发布的图（含同批视频）共享同一个 `group_id`，
+    /// 故「与哪个视频同批」是数据里已有的事实，不必猜挂载顺序。
+    /// 注意与**挂载归属**（`media_episode_image.episode_id`）是两个正交事实：
+    /// 挂载说「这张图现在挂在哪一集」，批次说「它与谁一起发布」。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_group: Option<i64>,
+}
+
+/// 来源质量的三元组 `(像素数, 码率 kbps, 字节数)`（BUG-113）。
+///
+/// 「哪个源更清晰」必须**可解释**，不能凭先后：像素数（分辨率）是第一判据，
+/// 同分辨率比码率（`size * 8 / duration`，时长缺失时退化为 0），再比原始字节。
+/// 三者都缺 ⇒ `(0,0,0)`，与其他「同样什么都没记」的源并列 —— 不猜。
+///
+/// **不新增列**：`media_item` 已有 `width/height/size/duration`，质量是它们的
+/// 派生量。存成列会立刻多出第二个真源（列里写 1080p、条目改成 720p 时谁对？）。
+pub fn source_quality(
+    width: Option<i64>,
+    height: Option<i64>,
+    size: Option<i64>,
+    duration: Option<i64>,
+) -> (i64, i64, i64) {
+    let pixels = match (width, height) {
+        (Some(w), Some(h)) => w.max(0).saturating_mul(h.max(0)),
+        _ => 0,
+    };
+    let kbps = match (size, duration) {
+        (Some(s), Some(d)) if d > 0 => (s.max(0).saturating_mul(8) / d) / 1000,
+        _ => 0,
+    };
+    (pixels, kbps, size.unwrap_or(0).max(0))
+}
+
+/// 码率（kbps），与 [`source_quality`] 同一算式 —— 展示用，故单独给一个可空值
+/// （质量三元组里的 0 无法区分「0 码率」与「没数据」，界面不该显示后者）。
+pub fn bitrate_kbps(size: Option<i64>, duration: Option<i64>) -> Option<i64> {
+    match (size, duration) {
+        (Some(s), Some(d)) if d > 0 && s > 0 => Some((s * 8 / d) / 1000),
+        _ => None,
+    }
 }
 
 /// 备用来源引用（剧集详情里展示「N 源」并支持切换主源）。
@@ -1622,6 +1784,18 @@ pub struct SourceRef {
     /// 走 [`crate::cache::probe_cached_bytes`]，`Present` 才算有（三态压成布尔，
     /// `Unknown` 按「不声称有」处理）。
     pub has_bytes: bool,
+    /// 画面宽（`media_item.width`；缺失为 None）—— BUG-113 质量展示用。
+    pub width: Option<i64>,
+    /// 画面高（`media_item.height`；缺失为 None）—— BUG-113 质量展示用。
+    pub height: Option<i64>,
+    /// 码率 kbps（`size` 与 `duration` 派生，非新列）—— BUG-113 质量展示用。
+    pub bitrate_kbps: Option<i64>,
+    /// 在「主版本 + 全部备用源」里**画质最高**（BUG-113 缺口 3）。
+    ///
+    /// 判据是 [`source_quality`] 三元组与全组最大值的相等比较 —— 并列时**都**为 true
+    /// （不制造假的唯一优胜者）。主版本最高时所有源都是 false：界面据此提示
+    /// 「有更高画质的源可切换」，而不是靠列表顺序暗示「第一个更好」。
+    pub is_best: bool,
 }
 
 /// BUG-129：某槽位当前的**占用者**（`None` = 空槽）。
@@ -1685,6 +1859,114 @@ pub struct SeriesDetail {
     #[serde(flatten)]
     pub series: SeriesView,
     pub episodes: Vec<EpisodeView>,
+    /// 剧集图册（BUG-060 ③）：按**归属**分组后的全部挂图。
+    ///
+    /// 归属是派生量（设计 §4 ②）：不落关系表，查询期按 `album_group` 派生 ——
+    /// 剧集合并/条目删除时天然跟随，不需要额外维护一致性。
+    /// 与 `episodes[].images` 是**同一批行的两种视图**（后者按集、前者按批次），
+    /// 故总量必须相等（去重后），前端只消费本字段。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub album: Vec<AlbumGroupView>,
+}
+
+/// 图册分组（BUG-060 ③）。`kind` 三态即归属三规则：
+///
+/// - `episode`：本剧存在**同批视频** ⇒ 这几张图归属于那个视频（`owner_*` 非空）；
+/// - `batch`：有批次但本剧无同批视频（纯图相册）⇒ 归属「该批次」本身；
+/// - `ungrouped`：无批次信息 ⇒ 单独一组、恒在最后，**不并进任何视频**。
+///
+/// 为什么 `ungrouped` 不塞给某个视频：那是在编造归属。批次缺失的图既可能属于
+/// 这一集、也可能原本属于另一批；一旦挂到某个视频名下，用户再也无从发现
+/// 「这几张图没有同批信息」这件事。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumGroupView {
+    /// 稳定 key：`g:<albumGroup>` / `ungrouped`（前端 key 与探针定位共用）
+    pub key: String,
+    /// `episode` / `batch` / `ungrouped`
+    pub kind: String,
+    /// 批次键（`ungrouped` 恒 None）
+    pub album_group: Option<i64>,
+    /// 归属集 id（`episode` 时非空）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_episode_id: Option<i64>,
+    /// **挂载**集 id：这批图实际挂在哪一集上（可能为空 = 无处可挂）。
+    ///
+    /// 与 `owner_episode_id` 语义**正交**，不可互相替代：
+    /// - `owner` = 「与谁一起发布」（来自批次 + 同批视频），用于**判定归属**；
+    /// - `holder` = 「现在挂在哪一集」（`media_episode_image` 的事实），用于**区分同名批次**
+    ///   —— 一部剧里可能有两批都无同批视频，组头若都写「同批图片」就分不清是哪一批。
+    /// 用 holder 冒充 owner 会造出反向的错误归属（纯图批次被算给挂它的那一集）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holder_episode_id: Option<i64>,
+    /// 归属集标题（可能为空 —— 标题归条目，条目可能没标题）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_title: Option<String>,
+    pub images: Vec<EpisodeImageMeta>,
+}
+
+/// 按归属把全剧挂图分组（BUG-060 ③，设计 §4 ② 的落地）。
+///
+/// 三条不变量（每条都有单测钉住）：
+/// 1. **守恒** —— 各组图片数之和 == 全剧挂图去重后的条数：一张不丢、一张不重
+///    （同一张图可挂多集，故按 `item_id` 去重；重复挂载不产生第二个缩略图）。
+/// 2. **组序稳定** —— 按首次出现排序，「未分组」恒在最后；顺序一跳，用户每次
+///    刷新看到的分组位置都会变。
+/// 3. **归属可解释** —— `episode` 组的 `owner_episode_id` 必须指向本剧里
+///    `album_group` 相同的那个视频集；`ungrouped` 组绝不带 owner。
+fn album_groups(episodes: &[EpisodeView]) -> Vec<AlbumGroupView> {
+    use std::collections::{HashMap, HashSet};
+
+    // 批次 → 归属视频集（同批次的第一条非图片集，按剧集顺序）
+    let mut owners: HashMap<i64, (i64, Option<String>)> = HashMap::new();
+    for e in episodes {
+        let Some(g) = e.album_group else { continue };
+        if e.kind.as_deref() == Some("photo") {
+            continue;
+        }
+        owners.entry(g).or_insert((e.id, e.title.clone()));
+    }
+
+    let mut groups: Vec<AlbumGroupView> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    for e in episodes {
+        for img in &e.images {
+            if !seen.insert(img.item_id) {
+                continue;
+            }
+            let (key, kind) = match img.album_group {
+                Some(g) => (
+                    format!("g:{g}"),
+                    if owners.contains_key(&g) { "episode" } else { "batch" },
+                ),
+                None => ("ungrouped".to_string(), "ungrouped"),
+            };
+            if let Some(&i) = index.get(&key) {
+                groups[i].images.push(img.clone());
+                continue;
+            }
+            let owner = img.album_group.and_then(|g| owners.get(&g).cloned());
+            index.insert(key.clone(), groups.len());
+            groups.push(AlbumGroupView {
+                key,
+                kind: kind.to_string(),
+                album_group: img.album_group,
+                owner_episode_id: owner.as_ref().map(|o| o.0),
+                owner_title: owner.and_then(|o| o.1),
+                // 首次出现的这一行就带着「挂在哪一集」的事实 —— 组内各图可能挂在多集，
+                // 取首次出现的那一集作代表（组头只是定位符，不是归属判定）。
+                holder_episode_id: Some(e.id),
+                images: vec![img.clone()],
+            });
+        }
+    }
+
+    // 「未分组」恒末尾：stably 分区，其余保持首次出现序。
+    let (mut rest, ungrouped): (Vec<AlbumGroupView>, Vec<AlbumGroupView>) =
+        groups.into_iter().partition(|g| g.kind != "ungrouped");
+    rest.extend(ungrouped);
+    rest
 }
 
 /// BUG-283：标题是否仍是「… · YYYY-MM-DD」占位形态（入库时拿不到 caption 的兜底名）。
@@ -2610,6 +2892,31 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// 写入条目的画面尺寸（BUG-113）：`media_item.width/height` 一直都在，
+    /// 但**从来没有写入路径**（全库 715/715 为 NULL）—— 质量维度因此不可用。
+    ///
+    /// 只补空（`COALESCE`）：尺寸是来源事实，不覆盖已有值；两个都 None 时不动数据库。
+    pub async fn set_item_dims(
+        &self,
+        id: i64,
+        width: Option<i64>,
+        height: Option<i64>,
+    ) -> libsql::Result<()> {
+        if width.is_none() && height.is_none() {
+            return Ok(());
+        }
+        self.conn
+            .execute(
+                "UPDATE media_item
+                    SET width  = COALESCE(width, ?2),
+                        height = COALESCE(height, ?3)
+                  WHERE id = ?1",
+                params![id, width, height],
+            )
+            .await?;
+        Ok(())
+    }
+
     /// BUG-297：把相册组 id 写进条目自己（`media_item.album_group`）。
     ///
     /// `None` 是 **no-op**，不是「清空」：登记发生在 T0（元数据行可能还没到），
@@ -3199,7 +3506,11 @@ impl Store {
                         i.title, i.poster, i.duration, i.kind, i.description,
                         e.origin_series_title, e.origin_episode_no, i.source, i.ref,
                         e.episode_no_end, i.file_path,
-                        e.skip_start_sec, e.skip_end_sec
+                        e.skip_start_sec, e.skip_end_sec,
+                        -- BUG-113：主版本质量三件套（派生码率由 Rust 侧算）
+                        i.width, i.height, i.size,
+                        -- BUG-060 ③：批次键（图册分组 / 归属判定的唯一依据）
+                        i.album_group
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -3245,6 +3556,11 @@ impl Store {
                 images: Vec::new(),
                 // 占位：备用来源补齐后在下方统一推导（需先知道该集有哪些 TG 备用源）。
                 has_recacheable_source: false,
+                width: r.get(17)?,
+                height: r.get(18)?,
+                size: r.get(19)?,
+                bitrate_kbps: bitrate_kbps(r.get(19)?, r.get(6)?),
+                album_group: r.get(20)?,
             });
         }
         // 备用来源（BUG-039）：一次查询补齐全部分集的来源列表（避免逐集 N+1）。
@@ -3256,10 +3572,20 @@ impl Store {
             let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
             let sql = format!(
                 "SELECT s.episode_id, s.item_id, i.title, i.kind,
-                        i.source, i.ref, i.size, i.duration, i.file_path
+                        i.source, i.ref, i.size, i.duration, i.file_path,
+                        -- BUG-113：备用源也带质量（宽/高/派生码率）
+                        i.width, i.height
                    FROM media_episode_source s
+                   JOIN media_episode e ON e.id = s.episode_id
                    LEFT JOIN media_item i ON i.id = s.item_id
+                  -- BUG-113：备用源 = 「别的来源」。自挂行（`s.item_id = e.item_id`）
+                  -- 在语义上不是备用源，读的时候就排除 —— 存量数据即使没被迁移清掉，
+                  -- 也不会变成界面上那个点了没反应的「切为主版本」。
                   WHERE s.episode_id IN ({placeholders})
+                    AND s.item_id <> e.item_id
+                  -- BUG-113：SQL 只保证稳定顺序（同质量时按先来后到）；
+                  -- 真正的质量排序在 Rust 侧按 (像素, 码率, 字节) 做 ——
+                  -- 码率是派生量，SQL 里算不出来。
                   ORDER BY s.created_at ASC, s.id ASC"
             );
             let stmt = self.conn.prepare(&sql).await?;
@@ -3279,19 +3605,52 @@ impl Store {
                     }
                     None => false,
                 };
+                let size: Option<i64> = r.get(6)?;
+                let duration: Option<i64> = r.get(7)?;
                 by_ep.entry(ep_id).or_default().push(SourceRef {
                     item_id: r.get(1)?,
                     title: r.get(2)?,
                     kind: r.get(3)?,
                     source: r.get(4)?,
                     ref_key: r.get(5)?,
-                    size: r.get(6)?,
-                    duration: r.get(7)?,
+                    size,
+                    duration,
                     has_bytes: src_has_bytes,
+                    width: r.get(9)?,
+                    height: r.get(10)?,
+                    bitrate_kbps: bitrate_kbps(size, duration),
+                    // 占位：补齐后再按全组质量标记。
+                    is_best: false,
                 });
             }
             for e in episodes.iter_mut() {
-                if let Some(list) = by_ep.remove(&e.id) {
+                if let Some(mut list) = by_ep.remove(&e.id) {
+                    /*
+                     * BUG-113 缺口 3：备用源原先按 `created_at ASC` 排 —— **先来的是主**
+                     * 反过来暗示「第一个最好」，而它与质量无关。现在按
+                     * (像素数, 码率, 字节) 降序；同质量的相对次序由 SQL 的
+                     * `created_at ASC, id ASC` 保持稳定（`sort_by` 是稳定排序）。
+                     */
+                    list.sort_by(|a, b| {
+                        let qa = source_quality(a.width, a.height, a.size, a.duration);
+                        let qb = source_quality(b.width, b.height, b.size, b.duration);
+                        qb.cmp(&qa).then(a.item_id.cmp(&b.item_id))
+                    });
+                    /*
+                     * BUG-113 缺口 1/2：「更好的版本」是**全组**比较的结果，主版本必须在
+                     * 参与比较的集合里 —— 主版本最高时没有任何源该被打上「更高画质」。
+                     */
+                    let primary_q = source_quality(e.width, e.height, e.size, e.duration);
+                    let best_q = list
+                        .iter()
+                        .map(|x| source_quality(x.width, x.height, x.size, x.duration))
+                        .chain(std::iter::once(primary_q))
+                        .max()
+                        .unwrap_or(primary_q);
+                    for x in list.iter_mut() {
+                        x.is_best = source_quality(x.width, x.height, x.size, x.duration) == best_q
+                            && primary_q != best_q;
+                    }
                     e.sources = list;
                 }
             }
@@ -3314,7 +3673,8 @@ impl Store {
         if !ids.is_empty() {
             let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
             let sql = format!(
-                "SELECT m.episode_id, m.item_id, i.file_path, i.poster, i.size
+                "SELECT m.episode_id, m.item_id, i.file_path, i.poster, i.size,
+                        i.album_group
                    FROM media_episode_image m
                    LEFT JOIN media_item i ON i.id = m.item_id
                   WHERE m.episode_id IN ({placeholders})
@@ -3331,6 +3691,7 @@ impl Store {
                     path: r.get(2)?,
                     poster: r.get(3)?,
                     bytes: r.get(4)?,
+                    album_group: r.get(5)?,
                 });
             }
             for e in episodes.iter_mut() {
@@ -3339,7 +3700,8 @@ impl Store {
                 }
             }
         }
-        Ok(Some(SeriesDetail { series, episodes }))
+        let album = album_groups(&episodes);
+        Ok(Some(SeriesDetail { series, episodes, album }))
     }
 
     /// 派生**任务级**组清单（D22-A② / BUG-296）——该任务覆盖的全部消息的逐条状态 + 缺口。
@@ -5615,7 +5977,7 @@ impl Store {
         let stmt = self
             .conn
             .prepare(
-                "SELECT m.item_id, i.file_path, i.poster, i.size
+                "SELECT m.item_id, i.file_path, i.poster, i.size, i.album_group
                    FROM media_episode_image m
                    LEFT JOIN media_item i ON i.id = m.item_id
                   WHERE m.episode_id = ?1
@@ -5630,6 +5992,7 @@ impl Store {
                 path: r.get(1)?,
                 poster: r.get(2)?,
                 bytes: r.get(3)?,
+                album_group: r.get(4)?,
             });
         }
         Ok(out)
@@ -7967,6 +8330,188 @@ mod tests {
         assert!(s.item_ids_by_refs("tg", &[]).await.unwrap().is_empty());
     }
 
+    /// BUG-113：备用源按**画质**排序、`isBest` 只在「比主版本更好」时为真、
+    /// 自挂行在**读路径**上不可见。
+    ///
+    /// 三条断言刻意用可控数据（720p / 1080p / 480p 三个源），因为活库此刻没有任何
+    /// 真实多源集 —— 拿空数据集跑「顺序单调不增」是恒绿，等于没测。
+    ///
+    /// **反向证伪**：把 `list.sort_by` 的 `qb.cmp(&qa)` 改成 `qa.cmp(&qb)` ⇒ 断言①必败；
+    /// 去掉 `primary_q != best_q` 条件 ⇒ 断言②必败；去掉读路径 `s.item_id <> e.item_id`
+    /// ⇒ 断言③必败。
+    #[tokio::test]
+    async fn sources_rank_by_quality_and_hide_self_attach_bug113() {
+        let path = tmp_db("bug113_quality");
+        let s = Store::open(&path).await.unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO media_series (id, title, kind, created_at, updated_at)
+                 VALUES (1, '剧', 'series', 1, 1)",
+                (),
+            )
+            .await
+            .unwrap();
+        // 主 = 720p；备用 = 1080p 与 480p（乱序插入：480p 先挂，验证排序不是「先来先到」）
+        for (id, title, w, h, size) in [
+            (1, "主 720p", 1280, 720, 500_000_000i64),
+            (2, "备 1080p", 1920, 1080, 1_500_000_000),
+            (3, "备 480p", 854, 480, 200_000_000),
+        ] {
+            s.conn
+                .execute(
+                    "INSERT INTO media_item (id, source, ref, title, kind, size, duration, width, height, added_at)
+                     VALUES (?1, 'tg', ?2, ?3, 'video', ?4, 3600, ?5, ?6, 1)",
+                    params![id, format!("c:{id}"), title, size, w, h],
+                )
+                .await
+                .unwrap();
+        }
+        s.conn
+            .execute(
+                "INSERT INTO media_episode (id, series_id, item_id, season, episode_no)
+                 VALUES (10, 1, 1, 1, 1)",
+                (),
+            )
+            .await
+            .unwrap();
+        for item in [3i64, 2] {
+            s.conn
+                .execute(
+                    "INSERT INTO media_episode_source (episode_id, item_id, created_at)
+                     VALUES (10, ?1, 1)",
+                    params![item],
+                )
+                .await
+                .unwrap();
+        }
+
+        let detail = s.get_series(1).await.unwrap().expect("series exists");
+        let ep = detail.episodes.iter().find(|e| e.id == 10).expect("episode");
+        assert_eq!(
+            ep.sources.iter().map(|x| x.item_id).collect::<Vec<_>>(),
+            vec![2, 3],
+            "1080p 必须排在 480p 之前（按质量，不按挂载先后）"
+        );
+        assert!(ep.sources[0].is_best, "1080p 比主版本 720p 更清晰 ⇒ is_best");
+        assert!(!ep.sources[1].is_best, "480p 不如主版本 ⇒ 不得标 is_best");
+        assert_eq!(ep.sources[0].height, Some(1080));
+        assert_eq!(
+            ep.sources[0].bitrate_kbps,
+            Some((1_500_000_000 * 8 / 3600) / 1000),
+            "码率必须由 size/duration 派生（不新增列、不猜）"
+        );
+
+        // 主版本换成 4K ⇒ 没有任何备用源「更好」，全部 is_best=false。
+        s.conn
+            .execute(
+                "UPDATE media_item SET width = 3840, height = 2160 WHERE id = 1",
+                (),
+            )
+            .await
+            .unwrap();
+        let detail = s.get_series(1).await.unwrap().expect("series exists");
+        let ep = detail.episodes.iter().find(|e| e.id == 10).expect("episode");
+        assert!(
+            ep.sources.iter().all(|x| !x.is_best),
+            "主版本已是全组最高 ⇒ 一个 is_best 都不该出现（不许制造假的「更好」）"
+        );
+
+        // 并列最高：主版本与备用源质量**完全相同** ⇒ 主版本已经是最好的那一个，
+        // 不该再给备用源贴「更高画质」（贴了就是在骗用户去点一个毫无收益的切换）。
+        // 这一段是 ``primary_q != best_q`` 条件的**唯一**有牙处：没有它，
+        // 并列场景会被判成「源更好」。
+        s.conn
+            .execute(
+                "UPDATE media_item SET width = 1920, height = 1080, size = 1500000000
+                  WHERE id IN (1, 3)",
+                (),
+            )
+            .await
+            .unwrap();
+        let detail = s.get_series(1).await.unwrap().expect("series exists");
+        let ep = detail.episodes.iter().find(|e| e.id == 10).expect("episode");
+        assert!(
+            ep.sources.iter().all(|x| !x.is_best),
+            "与主版本并列最高 ⇒ 不得标 is_best（主版本已是最佳，不存在「更好」）"
+        );
+
+        // 自挂：绕过写路径门禁直接塞一行，读路径必须看不见它。
+        s.conn
+            .execute(
+                "INSERT INTO media_episode_source (episode_id, item_id, created_at)
+                 VALUES (10, 1, 1)",
+                (),
+            )
+            .await
+            .unwrap();
+        let detail = s.get_series(1).await.unwrap().expect("series exists");
+        let ep = detail.episodes.iter().find(|e| e.id == 10).expect("episode");
+        assert!(
+            ep.sources.iter().all(|x| x.item_id != ep.item_id),
+            "主条目不得出现在自己的 sources 里（备用源 = 别的来源）"
+        );
+    }
+
+    /// BUG-113：条目尺寸回填 —— 「消息有分辨率、条目没有」这一段的唯一桥。
+    ///
+    /// **反向证伪**：把 `backfill_item_dims_from_messages` 换成
+    /// `UPDATE ... SET width = (SELECT ... WHERE ... = i.ref)` 那种相关子查询写法 ⇒
+    /// libsql 上静默匹配 0 行 ⇒ 第一条断言必败（本 bug 就是先写成 SQL 才发现的）。
+    #[tokio::test]
+    async fn backfills_item_dims_from_message_metadata_bug113() {
+        let path = tmp_db("bug113_dims");
+        let s = Store::open(&path).await.expect("fresh store");
+        s.conn
+            .execute(
+                "INSERT INTO media_item (id, source, ref, title, kind, added_at)
+                 VALUES (1, 'tg', '-100:7', 'A', 'video', 1)",
+                (),
+            )
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO media_message (channel_id, message_id, caption, downloaded, created_at, width, height)
+                 VALUES (-100, 7, NULL, 0, 1, 1920, 1080)",
+                (),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            backfill_item_dims_from_messages(&s.conn).await.unwrap(),
+            1,
+            "消息里有 1920x1080、条目为空 ⇒ 必须回填且计数为 1"
+        );
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT width FROM media_item WHERE id = 1").await,
+            1920
+        );
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT height FROM media_item WHERE id = 1").await,
+            1080
+        );
+
+        // 幂等：已补过的行不再参与（`width IS NULL` 门控）。
+        assert_eq!(
+            backfill_item_dims_from_messages(&s.conn).await.unwrap(),
+            0,
+            "第二次回填必须 0 条 —— 覆盖已有值等于每次启动都在改数据"
+        );
+
+        // 不覆盖更强的事实：手工写死 640，即使消息侧是 1920 也不改。
+        s.conn
+            .execute("UPDATE media_item SET width = 640 WHERE id = 1", ())
+            .await
+            .unwrap();
+        assert_eq!(backfill_item_dims_from_messages(&s.conn).await.unwrap(), 0);
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT width FROM media_item WHERE id = 1").await,
+            640,
+            "已有尺寸不得被消息侧覆盖（只补空）"
+        );
+    }
+
     /// BUG-292/297（D22-A④）：`UNIQUE(item_id)` 迁移 —— 存量双认领**先收敛再加约束**。
     ///
     /// **反向证伪**：去掉 `converge_duplicate_episode_claims` 调用 ⇒ 唯一索引创建必在
@@ -8031,10 +8576,25 @@ mod tests {
             1,
             "收敛后必须建成 UNIQUE(item_id) 索引"
         );
+        // BUG-113：这条断言此前是 `== 1`，断言的理由是「被收敛掉的 video 认领降级为
+        // 备用源」—— 但两条分集认领的是**同一个 item**，降级出来的那行必然等于保留
+        // 分集的主条目，即「自己挂自己」。也就是说，旧断言把缺陷本身写成了期望：
+        // 界面因此把主版本又列一遍当「备用源」，还给它一个「切为主版本」按钮
+        //（点了什么都不发生 —— `switch_episode_source` 见 primary == item_id 直接返回）。
+        //
+        // 语义上 `media_episode_source` = 「同一集的**其他**来源」，自己被自己排除。
+        // 门禁写在插入 SQL 里（`WHERE ?2 <> (SELECT item_id ...)`），这里断言它确实
+        // 生效：收敛之后**没有**任何自挂行。
         assert_eq!(
-            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_episode_source WHERE item_id = 1").await,
-            1,
-            "被收敛掉的 video 认领降级为备用源（同槽多源，BUG-284 语义）"
+            scalar_i64(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode_source src
+                   JOIN media_episode e ON e.id = src.episode_id
+                  WHERE e.item_id = src.item_id"
+            )
+            .await,
+            0,
+            "收敛不得产生「自己挂自己」的备用源（BUG-113：备用源 = 别的来源）"
         );
         assert_eq!(
             scalar_i64(
@@ -9002,6 +9562,13 @@ mod tests {
     struct SqlCountingSubscriber(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
     impl tracing::Subscriber for SqlCountingSubscriber {
+        /// 必须显式声明 `always`：`tracing` 的 **callsite interest 是全局缓存**，
+        /// 只要本进程里先前有别的 subscriber 把 `sql` 那条 callsite 判成 disabled，
+        /// 这里即便 `enabled()` 返回 true 也收不到事件 —— 语句数读出 0，
+        /// 于是「至少发一条语句」的断言**随机**失败（实测全量并行跑时约 1/3 概率）。
+        fn register_callsite(&self, _meta: &tracing::Metadata<'_>) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::always()
+        }
         fn enabled(&self, _meta: &tracing::Metadata<'_>) -> bool {
             true
         }
@@ -9056,6 +9623,9 @@ mod tests {
             .unwrap();
         let out =
             tracing::subscriber::with_default(SqlCountingSubscriber(count.clone()), || {
+                // 装上订阅者后**重建一次兴趣缓存**：先前别的测试可能已把 callsite
+                // 判成 disabled 并写进全局缓存（见 `register_callsite` 的注释）。
+                tracing::callsite::rebuild_interest_cache();
                 rt.block_on(fut)
             });
         (out, count.load(std::sync::atomic::Ordering::SeqCst))
@@ -10363,6 +10933,169 @@ mod tests {
 
         // 不存在的集 ⇒ 空列表（404 由路由层给；读模型只如实返回，不编造）
         assert!(s.list_episode_bindings(999_999).await.unwrap().is_empty());
+    }
+
+    /// BUG-060 ③：读模型必须把**批次键**带出来 —— 分集带自己的、挂图带自己的。
+    ///
+    /// 「哪几张图属于哪个视频」是数据里已有的事实（`media_item.album_group`，
+    /// 与 TG 相册 `group_id` 同源），但此前读视图两处都没有这个字段：
+    /// 前端于是只能按「挂载顺序」猜归属，而挂载顺序表达的是「挂在哪一集」，
+    /// 不是「与谁一起发布」。缺列的后果不是样式问题 —— 是界面无法证明自己的分组是对的。
+    #[tokio::test]
+    async fn series_detail_carries_album_group_for_episodes_and_images_bug060() {
+        let s = Store::open(tmp_db("album_group_read")).await.unwrap();
+        let sid = s.create_series("剧", None, "series", None, None).await.unwrap();
+
+        // 局部辅助：建条目不关心质量参数（本用例只验批次键的读取）。
+        async fn mk(s: &Store, ref_: String, kind: &str, title: &str) -> i64 {
+            s.upsert_media_item("tg", &ref_, title, kind, None, None, None, None)
+                .await
+                .unwrap()
+        }
+
+        // 第 1 批：1 视频 + 3 图，共享批次 9001；第 2 批：1 视频 + 2 图，共享 9002。
+        // 另加 1 张**无批次**的图挂在第 2 批的视频上 —— 它必须仍被读出来，
+        // 且 album_group 为 None（「批次缺失」与「批次为 0」不可混同）。
+        let v1 = mk(&s, "v:1".into(), "video", "视频一").await;
+        let v2 = mk(&s, "v:2".into(), "video", "视频二").await;
+        let mut p1 = Vec::new();
+        let mut p2 = Vec::new();
+        for i in 0..3 {
+            p1.push(mk(&s, format!("p:1:{i}"), "photo", "图一").await);
+        }
+        for i in 0..2 {
+            p2.push(mk(&s, format!("p:2:{i}"), "photo", "图二").await);
+        }
+        let orphan = mk(&s, "p:2:x".into(), "photo", "无批次图").await;
+
+        for id in [v1].iter().chain(p1.iter()) {
+            s.set_item_album_group(*id, Some(9001)).await.unwrap();
+        }
+        for id in [v2].iter().chain(p2.iter()) {
+            s.set_item_album_group(*id, Some(9002)).await.unwrap();
+        }
+
+        let e1 = s.add_episode(sid, v1, 1, 1).await.unwrap();
+        let e2 = s.add_episode(sid, v2, 1, 2).await.unwrap();
+        assert_eq!(s.attach_episode_images(e1, &p1).await.unwrap(), 3);
+        assert_eq!(
+            s.attach_episode_images(e2, &[p2[0], p2[1], orphan]).await.unwrap(),
+            3
+        );
+
+        let d = s.get_series(sid).await.unwrap().unwrap();
+        let g1 = d.episodes.iter().find(|x| x.id == e1).unwrap();
+        let g2 = d.episodes.iter().find(|x| x.id == e2).unwrap();
+        assert_eq!(g1.album_group, Some(9001), "分集必须带自己的批次键");
+        assert_eq!(g2.album_group, Some(9002));
+
+        // 挂图：张数与批次逐条相等（前端据此分组；去掉列则这里全为 None ⇒ 必败）
+        let imgs1: Vec<Option<i64>> = g1.images.iter().map(|x| x.album_group).collect();
+        assert_eq!(
+            imgs1,
+            vec![Some(9001), Some(9001), Some(9001)],
+            "第 1 批的 3 张图必须全部带 9001（顺序按 sort_no）"
+        );
+        let mut imgs2: Vec<Option<i64>> = g2.images.iter().map(|x| x.album_group).collect();
+        imgs2.sort();
+        assert_eq!(
+            imgs2,
+            vec![None, Some(9002), Some(9002)],
+            "第 2 批：两张带批次、一张无批次 —— 缺批次不得被丢弃、也不得被编造成 9002"
+        );
+
+        // 单集读路径（`list_episode_images`）必须与详情读路径同源同值 ——
+        // 两条查询各写一份 SELECT，只用一处验会漏掉另一处。
+        let single = s.list_episode_images(e2).await.unwrap();
+        let mut sg: Vec<Option<i64>> = single.iter().map(|x| x.album_group).collect();
+        sg.sort();
+        assert_eq!(sg, vec![None, Some(9002), Some(9002)]);
+
+        // 守恒（判据 ③ 的数据侧半条）：分集挂图总数 == 造数总数，一张都不丢。
+        let total: usize = d.episodes.iter().map(|x| x.images.len()).sum();
+        assert_eq!(total, 6, "3 + 3，一张都不能少");
+
+        // ── 归属派生（判据 ①③ 的数据侧）：album 分组 ──
+        let alb = &d.album;
+        let keys: Vec<&str> = alb.iter().map(|g| g.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec!["g:9001", "g:9002", "ungrouped"],
+            "组序按首次出现，「未分组」恒最后；实测 {keys:?}"
+        );
+        let counts: Vec<usize> = alb.iter().map(|g| g.images.len()).collect();
+        assert_eq!(counts, vec![3, 2, 1], "第 1 批 3 张、第 2 批 2 张、无批次 1 张");
+        assert_eq!(
+            counts.iter().sum::<usize>(),
+            total,
+            "守恒：分组计数之和必须等于全剧挂图数（一张不丢、一张不重）"
+        );
+        assert_eq!(
+            (alb[0].kind.as_str(), alb[0].owner_episode_id),
+            ("episode", Some(e1)),
+            "第 1 批有同批视频 ⇒ 归属该视频集"
+        );
+        assert_eq!(
+            (alb[1].kind.as_str(), alb[1].owner_episode_id),
+            ("episode", Some(e2)),
+            "第 2 批有同批视频 ⇒ 归属该视频集"
+        );
+        assert_eq!(
+            (alb[2].kind.as_str(), alb[2].owner_episode_id, alb[2].album_group),
+            ("ungrouped", None, None),
+            "无批次 ⇒ 未分组，且**不得**被编造出归属"
+        );
+        // 每组的图片必须真的同批次（分组正确性，与数字无关）
+        assert!(alb[0].images.iter().all(|x| x.album_group == Some(9001)));
+        assert!(alb[1].images.iter().all(|x| x.album_group == Some(9002)));
+        // 挂载集（holder）与归属（owner）是两个事实：这里两者恰好相同，
+        // 但 ungrouped 组证明它们能分叉 —— 那张图挂在 ep2 上，却没有任何归属。
+        assert_eq!(alb[0].holder_episode_id, Some(e1));
+        assert_eq!(alb[1].holder_episode_id, Some(e2));
+        assert_eq!(alb[2].holder_episode_id, Some(e2), "无批次图挂在 ep2 上（挂载事实）");
+        assert_eq!(alb[2].owner_episode_id, None, "但它没有归属（判定事实）");
+    }
+
+    /// BUG-060 ③ 反向证伪：只有图片、没有视频的批次必须是 `batch` 而不是 `episode`；
+    /// 归属只能来自「同批的视频集」，不得因为「图上挂的就是这个集」而反推。
+    ///
+    /// 这一条会**杀掉**最容易被写错的那种实现：拿 `media_episode_image.episode_id`
+    /// 当归属 —— 那样纯图批次的图会归到它挂的那个视频头上，测出来是 `episode`。
+    #[tokio::test]
+    async fn album_batch_without_video_is_not_attributed_to_holder_episode_bug060() {
+        let s = Store::open(tmp_db("album_batch_only")).await.unwrap();
+        let sid = s.create_series("剧", None, "series", None, None).await.unwrap();
+        let v = s
+            .upsert_media_item("tg", "v:1", "视频", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let ep = s.add_episode(sid, v, 1, 1).await.unwrap();
+
+        // 纯图批次 777：三张图挂在我们这个视频集上，但**批次号不同**于该视频。
+        let mut pics = Vec::new();
+        for i in 0..3 {
+            let p = s
+                .upsert_media_item("tg", &format!("p:{i}"), "图", "photo", None, None, None, None)
+                .await
+                .unwrap();
+            s.set_item_album_group(p, Some(777)).await.unwrap();
+            pics.push(p);
+        }
+        s.attach_episode_images(ep, &pics).await.unwrap();
+
+        let d = s.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(d.album.len(), 1);
+        assert_eq!(
+            (d.album[0].kind.as_str(), d.album[0].owner_episode_id),
+            ("batch", None),
+            "本剧没有与 777 同批的视频 ⇒ 只能归「该批次」，不得归到挂载它的那一集"
+        );
+        assert_eq!(
+            d.album[0].holder_episode_id,
+            Some(ep),
+            "挂载事实仍是这一集（组头用它区分同名批次），但它不是归属"
+        );
+        assert_eq!(d.album[0].images.len(), 3);
     }
 
     /// 回归（BUG-051 / C3 + 唯一清理链）：清缓存必须能把 `file_path` 置空，

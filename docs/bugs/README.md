@@ -12,14 +12,14 @@
 | 编号 | 标题 | 状态 | 模块 |
 |---|---|---|---|
 | BUG-051 | BUG-051 三模块边界失守：展示/缓存/媒体库互相侵入（设计已定稿，P0–P4 实施） | partial | engine+shell |
-| BUG-060 | 图片（分集）没有归属建模，剧集图册只能在一条平铺行里浏览 | open | engine+shell |
+| BUG-060 | 图片（分集）没有归属建模，剧集图册只能在一条平铺行里浏览 | fixed | engine+shell |
 | BUG-085 | TG 全量缓存任务端点被轮询时读 SQLite，且每次多算一条无用 count | partial | engine |
 | BUG-095 | TG 开关无状态建模（不可用/关闭/开启/连接异常）+ 代理恢复后无重试或重启插件机制 | partial | engine+shell |
 | BUG-098 | TG 入库流水线 → 媒体库端到端流程：媒体库无资产生命周期状态，来源不可跳转、清理不可分层 | open | engine+shell |
 | BUG-099 | TG 消息流内容 `#标签` 不高亮、不支持频道内筛选 | open | engine+shell |
 | BUG-101 | 监控列表折叠控件不可辨识且与标题耦合 + 「立即同步」按钮语义冗余 | open | engine+shell |
 | BUG-102 | 增量同步有三个并发触发源而 `sync_once` 全程无单飞（RPC 预算叠加） | open | engine+shell |
-| BUG-113 | 单集多视频**缺「质量」与「主版本」语义** —— 多源结构其实**已经存在**（`media_episode_source`，BUG-039），attach / switch-primary / detach 三个 API 与前端同名函数都在。真正的缺口四条：无质量字段（只有 `size/width/height`，无码率、无 `quality`）；主源仍是**隐式**的 `media_episode.item_id`（无 `is_primary` 列）；备用源按 `created_at ASC` 排序 → **先来的是主**，与质量无关；UI 只有一个「N 源」按钮**盲目把 `sources[0]` 提为主**（`SeriesDetail.tsx:692-709`），用户看不到质量差异也无从选择。**更正**：评审文档 `media-tg-review-2026-09-22.md` 第 20/67-69/204-209 行断言「单集多视频在数据模型上不可能」**是错的** —— 只看了 `episode.item_id` 是 1:1，忽略了已存在的 `media_episode_source`。改造须守住：BUG-044 触发器（备用源只收 video）、`item_id` 全表 UNIQUE、建表批只许新旧库共有列（BUG-032） | open | engine+shell |
+| BUG-113 | 单集多视频**缺「质量」与「主版本」语义** —— 多源结构其实**已经存在**（`media_episode_source`，BUG-039），attach / switch-primary / detach 三个 API 与前端同名函数都在。真正的缺口四条：无质量字段（只有 `size/width/height`，无码率、无 `quality`）；主源仍是**隐式**的 `media_episode.item_id`（无 `is_primary` 列）；备用源按 `created_at ASC` 排序 → **先来的是主**，与质量无关；UI 只有一个「N 源」按钮**盲目把 `sources[0]` 提为主**（`SeriesDetail.tsx:692-709`），用户看不到质量差异也无从选择。**更正**：评审文档 `media-tg-review-2026-09-22.md` 第 20/67-69/204-209 行断言「单集多视频在数据模型上不可能」**是错的** —— 只看了 `episode.item_id` 是 1:1，忽略了已存在的 `media_episode_source`。改造须守住：BUG-044 触发器（备用源只收 video）、`item_id` 全表 UNIQUE、建表批只许新旧库共有列（BUG-032） | fixed | engine+shell |
 | BUG-114 | 在线流零背压 —— `media_file()` 直透下载流，未缓存内容播放卡顿 | open | engine |
 | BUG-116 | 入库与落盘行为不一致 —— 4 条图片入库后没有本地字节 | open | engine |
 | BUG-117 | 图片的「大图」实际是 Telegram 缩略图，且内容域越界调用传输域 | open | engine |
@@ -530,6 +530,8 @@
 | BUG-512 | 剧集页动作按钮无框：`从剧集移除本集`/`删除剧集` 四边 0 + 透明底（只靠红字表危险），`合并到…`/`拆分剧集` 同样无框 —— 违反按钮显式变体禁令与危隖→destructive 映射 | fixed | shell |
 | BUG-513 | 右栏焦点标题「剧名 S1E2」旁再叠一颗 S1E2 徽标：BUG-367 的后缀规则与 BUG-494 允许的 pill 撞在同一行 | fixed | shell |
 | BUG-514 | 「来源」区把主版本再列一遍：`cur.sources` 含当前条目自己，清单语义却是「别的来源」⇒ 同一条来源两行，一行给「切为主版本」一行给「摘除」 | fixed | shell |
+| BUG-515 | 存量条目分辨率仍缺 681/715：分辨率只在同步窗口与下载回填时写入，滚出窗口的旧内容永远补不上 —— 两条通道（历史回溯同步 / 本地 ffprobe 后台探测）见档 | open | engine |
+| BUG-516 | 语句计数型单测偶发假失败（全量并行下实测一次 351 passed / 1 failed，单跑恒过）：`list_tags_statement_count_constant_and_zero_count_kept_bug259`。已按「`tracing` callsite 兴趣进程级缓存」加防御（`Interest::always` + `rebuild_interest_cache`），但回退态连跑 4 次未复现 ⇒ 根因未证实，不标 fixed | open | engine |
 
 
 ## 历史欠账

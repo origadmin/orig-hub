@@ -459,6 +459,7 @@ async fn migrate_media_message(conn: &Connection) -> libsql::Result<()> {
     let mut have_path = false;
     let mut have_group = false;
     let mut have_file_name = false;
+    let mut have_dims = false;
     while let Some(r) = rows.next().await? {
         let name: String = r.get(1)?;
         if name == "media_type" {
@@ -479,6 +480,17 @@ async fn migrate_media_message(conn: &Connection) -> libsql::Result<()> {
         if name == "file_name" {
             have_file_name = true;
         }
+        if name == "width" {
+            have_dims = true;
+        }
+    }
+    // BUG-113：与既有补列同一纪律（BUG-032）—— 单独探测、单独 ALTER，
+    // 绝不把新列塞进建表批（旧库首次启动会让整批失败，表现成「数据全没了」）。
+    if !have_dims {
+        conn.execute("ALTER TABLE media_message ADD COLUMN width INTEGER", ())
+            .await?;
+        conn.execute("ALTER TABLE media_message ADD COLUMN height INTEGER", ())
+            .await?;
     }
     if !have_type {
         conn.execute("ALTER TABLE media_message ADD COLUMN media_type TEXT", ())
@@ -937,6 +949,9 @@ impl Store {
                 file_path  TEXT,
                 group_id   INTEGER,
                 file_name  TEXT,
+                -- BUG-113：画面尺寸（TG 文档属性里的分辨率），质量判据的第一维。
+                width      INTEGER,
+                height     INTEGER,
                 PRIMARY KEY (channel_id, message_id)
             );
             CREATE TABLE IF NOT EXISTS sync_cursor (
@@ -1393,6 +1408,56 @@ impl Store {
             )
             .await?;
         Ok(())
+    }
+
+    /// 写入消息的画面尺寸（BUG-113）。
+    ///
+    /// 与 [`Store::set_item_album_group`] 同型：**只补空**（`COALESCE`），不覆盖已有值 ——
+    /// 尺寸是来源事实，后到的更强事实可以补，但不该把已知的分辨率改回 NULL。
+    /// 两个值都为 None 时直接返回，不发无意义的 UPDATE。
+    pub async fn set_message_dims(
+        &self,
+        channel_id: i64,
+        message_id: i64,
+        width: Option<i64>,
+        height: Option<i64>,
+    ) -> libsql::Result<()> {
+        if width.is_none() && height.is_none() {
+            return Ok(());
+        }
+        self.conn
+            .execute(
+                "UPDATE media_message
+                    SET width  = COALESCE(width, ?3),
+                        height = COALESCE(height, ?4)
+                  WHERE channel_id = ?1 AND message_id = ?2",
+                params![channel_id, message_id, width, height],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// 读消息的画面尺寸（BUG-113）：条目登记时把元数据透传到 `media_item`。
+    ///
+    /// 单独点查而不是塞进 [`StoredMessage`]：后者由 `stored_message_from_row` 按固定
+    /// 列序解析，被 6 处 SELECT 共用 —— 为了两列去动那个函数的列序，属于
+    /// 「为了让某一处方便而给所有调用方埋错位地雷」。点查只在登记路径上发生一次。
+    pub async fn message_dims(
+        &self,
+        channel_id: i64,
+        message_id: i64,
+    ) -> libsql::Result<Option<(Option<i64>, Option<i64>)>> {
+        let row = self
+            .row_opt(
+                "SELECT width, height FROM media_message
+                  WHERE channel_id = ?1 AND message_id = ?2",
+                params![channel_id, message_id],
+            )
+            .await?;
+        match row {
+            Some(r) => Ok(Some((r.get(0)?, r.get(1)?))),
+            None => Ok(None),
+        }
     }
 
     /// 消息 caption 批量取（BUG-232 v2）：按频道一次性取回 caption，

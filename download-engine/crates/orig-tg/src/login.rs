@@ -141,6 +141,16 @@ pub struct MediaItem {
         serialize_with = "crate::store::serialize_group_id_opt"
     )]
     pub group_id: Option<i64>,
+    /// 画面宽（像素；视频 `DocumentAttributeVideo.w` / 图片 `ImageSize.w`）。
+    ///
+    /// BUG-113：质量维度此前全库为空（715/715 条 `width IS NULL`）——
+    /// 「哪个源更清晰」于是只能按到达先后排。TG 消息属性里本来就有分辨率，
+    /// 缺的是**没同步**。这里带上它，入库那一刻就有据可依。
+    #[serde(rename = "width", skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    /// 画面高（像素）。
+    #[serde(rename = "height", skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
     /// 是否含可在线流式播放/预览的媒体。
     #[serde(rename = "hasMedia")]
     pub has_media: bool,

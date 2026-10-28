@@ -161,6 +161,13 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                 )
                 .await
                 .map_err(|e| e.to_string())?;
+            // BUG-113：分辨率不是 upsert_message 的参数（那会给 12 处调用点加噪声），
+            // 而是尺寸专用的点写 —— 只补空、不覆盖，与 album_group 的补写同型。
+            state
+                .store
+                .set_message_dims(ch.channel_id, it.id, it.width, it.height)
+                .await
+                .map_err(|e| e.to_string())?;
             if it.id > cursor {
                 new_max = new_max.max(it.id);
                 added += 1;
@@ -505,6 +512,9 @@ mod tests {
                 file_name: None,
                 date: Some(1_700_000_000),
                 duration: Some(30),
+                // BUG-113：夹具带上分辨率 —— 质量维度有据可验，而不是永远 None。
+                width: Some(1920),
+                height: Some(1080),
                 group_id: None,
                 has_media: true,
             }])

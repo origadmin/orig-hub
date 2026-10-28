@@ -248,6 +248,22 @@ export interface MediaEpisode {
    */
   skipStartSec?: number | null
   skipEndSec?: number | null
+  /**
+   * 主版本质量（BUG-113）：主条目自身的宽/高/字节/派生码率。
+   * 「切不切源」要有可比对象 —— 只给备用源的质量、不给主版本的质量，
+   * 用户仍然不知道当前播放的这一条是好是坏。
+   */
+  width?: number | null
+  height?: number | null
+  size?: number | null
+  bitrateKbps?: number | null
+  /**
+   * 本集主条目自己的相册批次键（BUG-060 ③；后端 `media_item.album_group`，缺省 = 无批次信息）。
+   *
+   * 与「挂图归属」正交：挂图说「这张图挂在哪一集」，批次说「它与谁一起发布」。
+   * 图册分组要判「这几张图属于哪个视频」，只能靠它 —— 挂载顺序不携带这个事实。
+   */
+  albumGroup?: number | null
 }
 
 /** 剧集分集的备用来源引用 */
@@ -265,6 +281,21 @@ export interface EpisodeSourceRef {
   duration?: number | null
   /** 该备用源当前有没有字节（与主条目同一套 probe 真值） */
   hasBytes?: boolean | null
+  /**
+   * 画质三元组的前两项（BUG-113）：`media_item.width/height`。
+   * 界面显示「哪个源更清晰」靠它们，而不是靠列表顺序 —— 顺序曾按 `created_at`
+   * （先缓存的在前）排，与清晰度毫无关系。
+   */
+  width?: number | null
+  height?: number | null
+  /** 码率 kbps（`size`/`duration` 派生，后端算，不是新列） */
+  bitrateKbps?: number | null
+  /**
+   * 在「主版本 + 全部备用源」里画质最高（BUG-113）。
+   * 主版本自己最高时**所有**备用源都是 false —— 界面据此只给「更高画质」徽标，
+   * 不给「更高的那个」的假暗示。
+   */
+  isBest?: boolean
 }
 
 /** 集级挂图元数据（BUG-168）：`media_episode_image` join `media_item` 的读视图 */
@@ -274,6 +305,15 @@ export interface EpisodeImageMeta {
   path?: string | null
   poster?: string | null
   bytes?: number | null
+  /**
+   * 这张图自己的相册批次键（BUG-060 ③；`media_item.album_group`，null = 无批次信息）。
+   *
+   * 图册分组键。同批发布的图（含同批视频）共享同一个 `group_id`，所以
+   * 「与哪个视频同批」是库里已有的**事实**，不需要按挂载顺序猜。
+   * null 不是「批次 0」—— 它表示这张图没有同批信息，必须单独落「未分组」，
+   * 不能塞进任何一个视频名下（那是在编造归属）。
+   */
+  albumGroup?: number | null
 }
 
 /** 合并时被跳过的分集（同一条目已在目标同季） */
@@ -320,6 +360,34 @@ export interface RecacheMissingResult {
 
 export interface MediaSeriesDetail extends MediaSeries {
   episodes: MediaEpisode[]
+  /**
+   * 剧集图册（BUG-060 ③）：引擎按**归属**派生好的分组。
+   *
+   * 归属派生在引擎侧（设计 §4 ②），前端**不再自己算** —— 两处各算一遍就会在
+   * 「纯图批次」「同批跨集」这些边界上悄悄分叉，而界面上看不出来谁对。
+   */
+  album?: AlbumGroupView[]
+}
+
+/** 图册分组（引擎派生）。`kind` 三态 = 归属三规则 */
+export interface AlbumGroupView {
+  /** `g:<albumGroup>` / `ungrouped` */
+  key: string
+  /** `episode`（同批有视频）/ `batch`（纯图批次）/ `ungrouped`（无批次） */
+  kind: 'episode' | 'batch' | 'ungrouped'
+  albumGroup?: number | null
+  /** 归属集 id（`episode` 时非空） */
+  ownerEpisodeId?: number
+  /**
+   * **挂载**集 id：这批图实际挂在哪一集（与 `ownerEpisodeId` 正交）。
+   *
+   * `ownerEpisodeId` 判「与谁一起发布」，`holderEpisodeId` 只是「现在挂在哪」。
+   * 组头在无法判定归属时用 holder 做定位符区分同名批次 —— 绝不拿它当归属。
+   */
+  holderEpisodeId?: number
+  /** 归属集标题（可能为空） */
+  ownerTitle?: string
+  images: EpisodeImageMeta[]
 }
 
 export interface LibraryStats {

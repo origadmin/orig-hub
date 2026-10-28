@@ -19,7 +19,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
 } from 'react'
-import type { MediaEpisode, MediaSeriesDetail, MediaTag } from '../../api/media'
+import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag } from '../../api/media'
 import { getSeriesManifest, recacheSeriesGap, recacheSeriesMissing, splitMediaSeries } from '../../api/media'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
@@ -47,6 +47,8 @@ function useImagePortrait(src: string | undefined) {
 }
 
 import {
+  attachEpisodeSource,
+  listMediaItems,
   mediaItemUrl,
   mediaThumbUrl,
   switchEpisodeSource,
@@ -80,6 +82,8 @@ import { Deck, type DeckFrame } from './Deck'
 import { EpisodeEditPanel } from './EpisodeEditPanel'
 import { SeriesEditPanel } from './SeriesEditPanel'
 import { EpisodeImagePickerDialog } from './EpisodeImagePickerDialog'
+import { SeriesAlbum } from './SeriesAlbum'
+import type { AlbumGroupView } from '../../api/media'
 import { Lightbox, type LightboxItem } from './Lightbox'
 import { TagToken } from './TagToken'
 import { CoverImage } from './CoverImage'
@@ -88,12 +92,50 @@ import { RowCheckbox } from '../ui/selection-bar'
 import { useTranslation } from '../../i18n'
 import { seriesLabel } from '../../lib/displayTitle'
 import { resolveDisplayName } from '../../lib/displayName'
+import { formatBytes } from '../../lib/utils'
 
 /**
  * 剧集介绍折叠阈值（像素）：超过该高度才给「展开 / 收起」（照抄 `SeriesHero.tsx` 的
  * `DESC_CLAMP_PX`，R4 口径一致 —— 短介绍挂一个折叠按钮是噪音）。
  */
 const DESC_CLAMP_PX = 64
+
+/**
+ * 一条来源的画质摘要（BUG-113）。
+ *
+ * 只拼**有数据**的部分：分辨率 → 码率 → 字节。三者都没有 ⇒ 空串，界面不渲染占位。
+ * 「没有质量数据」与「质量差」是两件事，前者不该被显示成 `0p · 0 kbps`。
+ *
+ * 分辨率取**短边**（`min(width, height)`）而不是 `height`：
+ * 横屏 1920×1080 → `1080p`，竖屏 720×1920 → `720p`。若直接取 `height`，
+ * 一条竖屏短视频会显示成「1920p」，看着比横屏 1080p 还高级 —— 档位就骗人了。
+ * 短边是两种画幅下同义的「清晰度档」，也是片源命名（1080p/720p）的本义。
+ */
+function sourceQualityText(s: {
+  width?: number | null
+  height?: number | null
+  bitrateKbps?: number | null
+  size?: number | null
+  duration?: number | null
+}): string {
+  const parts: string[] = []
+  const shortEdge =
+    s.width && s.height && s.width > 0 && s.height > 0
+      ? Math.min(s.width, s.height)
+      : s.height && s.height > 0
+        ? s.height
+        : 0
+  if (shortEdge > 0) parts.push(`${shortEdge}p`)
+  if (s.bitrateKbps && s.bitrateKbps > 0) {
+    parts.push(
+      s.bitrateKbps >= 1000
+        ? `${(s.bitrateKbps / 1000).toFixed(1)} Mbps`
+        : `${s.bitrateKbps} kbps`,
+    )
+  }
+  if (s.size && s.size > 0) parts.push(formatBytes(s.size, 0))
+  return parts.join(' · ')
+}
 
 /** 统一的灯箱状态（设计 §2.3）：items 的范围**收敛到传入数组**（R6） */
 interface LightboxState {
@@ -470,6 +512,21 @@ export function SeriesDetail(props: {
     })
   }
 
+  /** 打开图册灯箱（范围 = **本组**图片，BUG-060 ② —— 不是全剧所有图） */
+  const openAlbumLightbox = (group: AlbumGroupView, index: number) => {
+    if (group.images.length === 0) return
+    setLightbox({
+      items: group.images.map((img) => ({
+        src: img.poster ?? mediaItemUrl(img.itemId),
+        alt: group.ownerTitle ?? '',
+        itemId: img.itemId,
+      })),
+      index,
+      isPhotoOnly: true,
+      episodeId: null,
+    })
+  }
+
   /** 打开图册灯箱（范围 = **本组** photo 分集，R6） */
   const openPhotoLightbox = (index: number) => {
     if (photoEps.length === 0) return
@@ -496,6 +553,35 @@ export function SeriesDetail(props: {
     void run()
       .then(() => onChanged())
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+  }
+
+  /*
+   * BUG-113 缺口 5：「挂载备用源」在界面上原本**根本不存在** ——
+   * `attachEpisodeSource` 早已在 `api/media.ts` 定义，全前端零调用。
+   * 于是用户只能「切主」，既不能把库里同内容的另一版挂上来，也不能摘（摘后来补了）。
+   *
+   * 候选 = 库里**尚未归属任何剧集/来源/挂图**的视频（`unassigned` 的判据是
+   * `ZERO_CLAIM_SQL`，与归集范围同一真源）。不新造端点：一个动词一个端点，
+   * 这里只消费既有的 `GET /api/media/items?kind=video&unassigned=1`。
+   */
+  const [attachOpen, setAttachOpen] = useState(false)
+  const [attachCandidates, setAttachCandidates] = useState<MediaItem[]>([])
+  const [attachBusy, setAttachBusy] = useState(false)
+  const toggleAttach = () => {
+    if (attachOpen) {
+      setAttachOpen(false)
+      return
+    }
+    setAttachOpen(true)
+    setAttachBusy(true)
+    listMediaItems({ kind: 'video', unassigned: true, limit: 50 })
+      .then((r) => setAttachCandidates(r.items))
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setAttachBusy(false))
+  }
+  const attachSource = (epId: number, itemId: number) => {
+    setAttachOpen(false)
+    applyChange(() => attachEpisodeSource(epId, itemId))
   }
 
   /** 切换主版本（显式按钮，不再隐式改数据 —— 设计 §9） */
@@ -770,6 +856,18 @@ export function SeriesDetail(props: {
               </button>
             )}
           </div>
+
+          {/*
+            BUG-060 ③：剧集图册 = 按归属分组浏览。
+            位置：总览卡内、简介之后、实体操作之前 —— 图册是「这部剧里有什么」的
+            浏览内容（与封面/标题/简介同类），不是动作，故不落在 `series-actions` 之下。
+            PRD R6 删掉的是**平铺单行**（`series-gallery`，verify 断言其节点数 == 0）；
+            这里是分组结构，testid 独立（`series-album*`），不复用那个已退役的名字。
+            无挂图整块不渲染 —— 空区块标题是噪音（BUG-340/350 同口径）。
+          */}
+          {!editingSeries && (detail.album?.length ?? 0) > 0 ? (
+            <SeriesAlbum groups={detail.album ?? []} episodes={detail.episodes} onOpen={openAlbumLightbox} />
+          ) : null}
 
           {/* 总览操作（规范 v3 leftPane：编辑剧集 + 标签，置于总览块内）。
               合并/导出/删除是**本剧集实体**的操作 ⇒ 必须落在实体表面（此卡），
@@ -1492,13 +1590,32 @@ export function SeriesDetail(props: {
                 className="flex flex-col gap-1.5"
                 data-testid="episode-source-info"
               >
-                <span className="text-[11px] font-medium text-fg-strong">{t('media.episode.sourcesTitle')}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-fg-strong">{t('media.episode.sourcesTitle')}</span>
+                  {/* BUG-113 缺口 5：挂载入口。放在区块标题右端（导航左、动作右）。 */}
+                  <button
+                    type="button"
+                    onClick={toggleAttach}
+                    className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                    aria-expanded={attachOpen}
+                    aria-controls="episode-source-attach-list"
+                    data-testid="episode-source-attach"
+                  >
+                    {t('media.episode.attachSource')}
+                  </button>
+                </div>
                 {/* 主版本 = 当前播放来源（来源只标 TG/local 这种「哪道菜」，不标 ref 路径） */}
                 <div className="flex items-center gap-2 rounded border border-accent/40 bg-accent/5 px-2 py-1 text-[11px]">
                   <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent">
                     {t('media.episode.sourcePrimary')}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-fg-strong">{cur.title || `#${cur.itemId}`}</span>
+                  {/* BUG-113：主版本也要能看见自己的画质 —— 否则「切不切」没有可比对象。 */}
+                  {sourceQualityText(cur) ? (
+                    <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
+                      {sourceQualityText(cur)}
+                    </span>
+                  ) : null}
                   <span className="shrink-0 text-[10px] text-muted">
                     {/* BUG-265：无来源回退走 i18n（source.local = 本地 / Local），不再用裸字符串 */}
                     {cur.source ? t(sourceLabelKey(cur.source)) : t('source.local')}
@@ -1554,6 +1671,21 @@ export function SeriesDetail(props: {
                           className="flex items-center gap-2 rounded border border-border-subtle/70 px-2 py-1 text-[11px]"
                         >
                           <span className="min-w-0 flex-1 truncate text-fg-mid">{s.title || `#${s.itemId}`}</span>
+                          {/* BUG-113：这一条比主版本更清晰时才给徽标（`isBest` 由引擎按
+                              「主 + 全部备用源」全组比较得出，主版本最高时全为 false）。 */}
+                          {s.isBest ? (
+                            <span
+                              className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent"
+                              data-testid="episode-source-best"
+                            >
+                              {t('media.episode.sourceQualityHighest')}
+                            </span>
+                          ) : null}
+                          {sourceQualityText(s) ? (
+                            <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
+                              {sourceQualityText(s)}
+                            </span>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => switchSource(cur, s.itemId)}
@@ -1600,6 +1732,43 @@ export function SeriesDetail(props: {
                       )
                     })}
                   </ul>
+                ) : null}
+                {/* BUG-113 缺口 5：挂载候选面板。inline 展开（不叠浮层）——
+                    它属于「来源」区块，与来源行同层阅读；浮层会盖住它解释的对象。 */}
+                {attachOpen ? (
+                  <div
+                    id="episode-source-attach-list"
+                    className="flex flex-col gap-1 rounded border border-border-subtle/70 bg-surface-2/40 p-1.5"
+                    data-testid="episode-source-attach-list"
+                  >
+                    <p className="text-[10.5px] text-muted">{t('media.episode.attachSourceHint')}</p>
+                    {attachBusy ? (
+                      <p className="text-[10.5px] text-muted">…</p>
+                    ) : attachCandidates.length === 0 ? (
+                      <p className="text-[10.5px] text-muted" data-testid="episode-source-attach-empty">
+                        {t('media.episode.attachSourceEmpty')}
+                      </p>
+                    ) : (
+                      <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+                        {attachCandidates.map((it) => (
+                          <li key={it.id} className="flex items-center gap-2 text-[11px]">
+                            <span className="min-w-0 flex-1 truncate text-fg-mid">{it.title || `#${it.id}`}</span>
+                            {sourceQualityText(it) ? (
+                              <span className="shrink-0 text-[10px] text-muted">{sourceQualityText(it)}</span>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => attachSource(cur.id, it.id)}
+                              className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                              data-testid="episode-source-attach-pick"
+                            >
+                              {t('media.episode.attachSourcePick')}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 ) : null}
               </div>
 

@@ -231,6 +231,13 @@ chip:        inline-flex max-w-full items-center gap-1 whitespace-nowrap
 
 ### 方案（四层：内容寻址 → 归属派生 → 分组浏览 → 删除引用计数）
 
+> **落地状态（2026-10-29 复核）**：⓪ 内容寻址与 ④ 删除引用计数已随 BUG-309 /
+> D24-A 落地（`media_blob(hash, size, refcount)` + `blob::hash_file` 存量懒纳入 +
+> `acquire/release` 计数）；① 批次透传已随 BUG-297 落地（`media_item.album_group`
+> + 存量回填 + 索引）。本轮补的是 **②③**：归属派生放进**引擎**（`SeriesDetail.album`，
+> 查询期派生、不落关系表）与图册分组浏览 + 灯箱收敛（`SeriesAlbum.tsx`）。
+> 前端不再自行计算归属 —— 两处各算一遍必在「纯图批次 / 同批跨集 / 无批次」上分叉。
+
 **⓪ 内容寻址（engine）—— 用户指名的方向**
 
 - `media_item` 增 `content_hash TEXT NULL`（**只对 `kind='photo'` 强制**；视频 hash 成本高，

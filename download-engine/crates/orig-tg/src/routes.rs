@@ -1408,6 +1408,11 @@ async fn cache_one_bytes(
                 m.file_name.as_deref(),
             )
             .await;
+        // BUG-113：分辨率单独点写（只补空），供条目登记时透传。
+        let _ = st
+            .store
+            .set_message_dims(chat_id, message_id, m.width, m.height)
+            .await;
     }
     let _ = st
         .store
@@ -2451,6 +2456,11 @@ async fn register_media_item_t0(
     // 而本函数在入队路径上**逐条**调用，用它会变成 O(N²) 次查询。
     if let Ok(Some(group)) = st.store.message_group_id(chat_id, msg_id).await {
         let _ = st.store.set_item_album_group(id, Some(group)).await;
+    }
+    // BUG-113：画面尺寸同理 —— 元数据在消息行上（同步时抓自 DocumentAttributeVideo），
+    // 条目侧只是透传。取不到就不写（`set_item_dims` 对双 None 是 no-op）。
+    if let Ok(Some((w, h))) = st.store.message_dims(chat_id, msg_id).await {
+        let _ = st.store.set_item_dims(id, w, h).await;
     }
     Some((id, kind))
 }
@@ -8809,6 +8819,9 @@ mod tests {
             file_name: None,
             date: Some(1_700_000_000 + id),
             duration: if media_type == "video" { Some(12) } else { None },
+            // BUG-113：视频 1080p、照片 1280x960 —— 质量判据的夹具基线。
+            width: Some(if media_type == "video" { 1920 } else { 1280 }),
+            height: Some(if media_type == "video" { 1080 } else { 960 }),
             group_id: group,
             has_media: true,
         }
