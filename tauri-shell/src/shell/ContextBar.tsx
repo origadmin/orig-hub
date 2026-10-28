@@ -123,27 +123,27 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
    */
   const crumb = useStore((s) => s.filesCrumb)
 
-  // 副标题 = 当前树选择的标签（文件域取分类/合并视频入口；下载域取档位）
-  let sub: string | null = null
+  // 副标题层级（BUG-404 / BUG-517）：整体最多「视图标题 › 副标题」两级副标题，
+  // 即面包屑恒为 3 个固定位 —— 文件管理 › 剧集 › 标题。下钻到剧集时固定为
+  // 「剧集 › {清洗后剧名}」，`crumb` 作为单一 token；
+  // **绝不在 crumb 内部再按 `›` 拆出更多级**（此前 `剧名 › 集名` 链式拼接导致 4 级
+  // 面包屑、且原始标题里的绝对禁止内容直接外露，BUG-517）。
+  const parts: string[] = []
   if (view === 'files') {
     const cat = fileCategoryOf(fmode)
     const lib = libraryGroupOf(fmode)
-    if (cat) sub = t(`files.cat.${cat}`)
+    if (cat) parts.push(t(`files.cat.${cat}`))
     // 2026-10-14 撤回 BUG-306 / D19-⑦ 合并：剧集是独立入口（标签 `files.lib.series`），
     // 副标题与侧栏同源，不许侧栏叫「剧集」、顶栏叫「视频」。
-    else if (lib) sub = t('files.lib.series')
+    else if (lib) parts.push(t('files.lib.series'))
     // BUG-409：下钻到某一部剧集 —— 给「剧集 › 剧名」，缺剧名时至少保留「剧集」这一级。
     else if (fmode.startsWith('series:')) {
-      sub = crumb ? `${t('files.lib.series')} › ${crumb}` : t('files.lib.series')
+      parts.push(t('files.lib.series'))
+      if (crumb) parts.push(crumb) // 单一 token，已是 cleanTitle 的结果
     }
   } else if (view === 'download' && dlFilter !== 'all') {
-    sub = t(`download.${dlFilter}`)
+    parts.push(t(`download.${dlFilter}`))
   }
-
-  // BUG-404：面包屑逐级呈现（不是一整串扁平文本）。根级 = 当前视图标题（强）；
-  // 下钻链（剧集 › 剧名 [› 季·集号徽标 › 单集标题]）逐段 muted、用 `›` 分隔，
-  // 末级略强调 —— 层级一眼可见，不靠字号/颜色硬挤在一行。
-  const crumbParts = sub ? sub.split(' › ').map((s) => s.trim()).filter(Boolean) : []
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
       <span
@@ -153,8 +153,8 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
       >
         {t(TITLE_KEY[view])}
       </span>
-      {crumbParts.map((part, i) => {
-        const last = i === crumbParts.length - 1
+      {parts.map((part, i) => {
+        const last = i === parts.length - 1
         return (
           <span key={i} className="flex min-w-0 items-baseline gap-1.5">
             <span className="shrink-0 text-[13px] text-muted">›</span>

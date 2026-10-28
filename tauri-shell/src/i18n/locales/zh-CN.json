@@ -369,6 +369,7 @@
   "main.clear": "清空",
   "main.clearHint": "清空已完成与失败记录",
   "main.globalProgress": "全局进度 {p}%",
+  "main.globalProgressCount": "下载进度 完成 {done}/{total}",
   "main.newDownload": "新建下载",
   "main.pauseAll": "全部暂停",
   "main.pauseAllHint": "暂停所有下载中的任务",

@@ -23,6 +23,7 @@ import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag } from '../..
 import { getSeriesManifest, recacheSeriesGap, recacheSeriesMissing, splitMediaSeries } from '../../api/media'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
+import { cleanTitle } from '../../lib/titleClean'
 
 /**
  * 方向判定 hook：preload 首帧源图，按实际尺寸判竖/横（v3 `isPortrait` 等价实现；
@@ -351,8 +352,9 @@ export function SeriesDetail(props: {
     setEditingEpisode(false)
     setEditNonce(0)
     setAttachingEpisodeId(null)
-    // BUG-404：离开/切换剧集时，面包屑回落到「剧名」（集级信息由聚焦时写入）。
-    useStore.getState().setFilesCrumb(detail.title)
+    // BUG-404 / BUG-517：离开/切换剧集时，面包屑回落到「剧名」（集级信息由聚焦时写入）。
+    // 写入的是清洗后的剧名，禁止原始标题（含绝对禁止内容）进入面包屑。
+    useStore.getState().setFilesCrumb(cleanTitle(detail.title).text)
     setLightbox(null)
     setDescExpanded(false)
   }, [detail.id])
@@ -1040,8 +1042,11 @@ export function SeriesDetail(props: {
                       // BUG-404：聚焦某集时把集级信息并入标题栏面包屑
                       // （「剧名 › S1E3 单集标题」），ContextBar 再前缀「剧集 ›」。
                       const epCrumb = episodeRowTitle(ep, detail)
+                      // BUG-404 / BUG-517：聚焦某集时面包屑尾节 = 清洗后的单集标题（单一
+                      // token）。禁止用 `系列名 › 集名` 链式拼接 —— 那会让面包屑变成 4 级，
+                      // 违反「文件管理 剧集 标题」3 固定位铁律。
                       useStore.getState().setFilesCrumb(
-                        epCrumb ? `${detail.title} › ${epCrumb}` : detail.title,
+                        epCrumb ? cleanTitle(epCrumb).text : cleanTitle(detail.title).text,
                       )
                     }}
                     className={`grid w-full grid-cols-[auto_1fr_auto] items-center gap-2 rounded-md px-2 py-1.5 text-left ${

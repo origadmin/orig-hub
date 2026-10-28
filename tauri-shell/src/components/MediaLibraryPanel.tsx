@@ -28,6 +28,7 @@ import { deleteFile, listFiles } from '../api/files'
 import type { FileFact } from '../api/files'
 import { subscribeEvents } from '../api/daemon'
 import { loadSeriesDetail, isSeriesNotFound } from '../hooks/useSeriesDetail'
+import { cleanTitle } from '../lib/titleClean'
 import { cacheKey, cached, invalidateCache, peek } from '../lib/fetchCache'
 import { seriesLabel } from '../lib/displayTitle'
 import { resolveDisplayName } from '../lib/displayName'
@@ -409,7 +410,10 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
    * 还挂着上一部剧的名字，那是一条假事实。
    */
   useEffect(() => {
-    setFilesCrumb(detail ? detail.title : null)
+    // 面包屑尾节必须是清洗后的剧名（BUG-517）：原始 `detail.title` 含 emoji / 括号 /
+    // 推广语 / 绝对禁止内容（成人短剧 / ai短），直接写入会让这些脏词出现在标题栏。
+    // `cleanTitle` 永不返回空串（剥空回退原值），故 `detail` 存在时必有非空 crumb。
+    setFilesCrumb(detail ? cleanTitle(detail.title).text : null)
   }, [detail, setFilesCrumb])
   useEffect(() => () => setFilesCrumb(null), [setFilesCrumb])
 

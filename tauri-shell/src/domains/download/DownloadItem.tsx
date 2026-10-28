@@ -237,9 +237,17 @@ export function DownloadItem({
         </div>
       </div>
 
-      {/* 进度条 */}
-      <div className="mt-3">
-        <Progress value={item.progress} animated={isActive} />
+      {/* 进度条 + 速度读数（同一行：条占满，速度独立一列。活跃时显示、非活跃隐藏，
+          绝不以「—」假绿占位 —— 进度与速度分离铁律见 docs/standards/download-progress.md §3） */}
+      <div className="mt-3 flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <Progress value={item.progress} animated={isActive} />
+        </div>
+        {isActive && (
+          <span className="shrink-0 font-mono text-xs tabular-nums text-accent">
+            {formatSpeed(item.speed)}
+          </span>
+        )}
       </div>
 
       {/* 元信息（全中文） */}
@@ -249,9 +257,6 @@ export function DownloadItem({
           {item.total_size > 0 && (
             <> / {formatBytes(item.total_size)}</>
           )}
-        </span>
-        <span className="font-mono text-accent">
-          {isActive ? formatSpeed(item.speed) : '—'}
         </span>
         {isActive && item.eta > 0 && (
           <span className="font-mono">{t('download.detail.remaining', { eta: formatEta(item.eta) })}</span>

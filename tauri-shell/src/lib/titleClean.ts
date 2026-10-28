@@ -21,10 +21,20 @@
  * 单点在渲染无关的 `lib` 层：编辑面板与将来的批量清理入口都调它，不得另写一套。
  */
 
-/** 推广语短语：整词剥除（前后可能有分隔符）。 */
+/**
+ * 推广语短语：整词剥除（前后可能有分隔符）。
+ *
+ * **绝对禁止内容（2026-10-29 裁定）**：成人向 / AI 短剧类后缀（`成人短剧` / `ai短` /
+ * `短剧` / `成人`）必须无条件剥除 —— 这些词是来源自带的营销标签，绝不允许出现在
+ * 面包屑 / 列表 / 标题等任何 UI 位置。原为 `cleanTitle` 的 PROMO 名单漏了这几项，
+ * 导致「文件管理 剧集 标题」面包屑尾节直接展示 `…成人短剧 ai短`，反复回退（BUG-517）。
+ * 匹配大小写不敏感（`AI短` 等同 `ai短`）。
+ */
 const PROMO = [
   '新剧首更', '抢先更新', '完整剧集', '连载中', '无二次水印', '内群', '原档',
   '首更', '内测', '完整版', '高清版', '未删减', '持续更新', '每日更新',
+  // 绝对禁止内容（成人向 / AI 短剧营销后缀）
+  '成人短剧', 'ai短', '短剧', '成人',
 ]
 
 /** 只剥首尾的「装饰」字符：emoji / 符号 / 分隔符 / 括号残片。 */
@@ -70,7 +80,10 @@ function stripEpisodeMarkers(s: string): string {
 
 function stripPromo(s: string): string {
   let out = s
-  for (const p of PROMO) out = out.split(p).join(' ')
+  // 大小写不敏感：来源标题可能是 `AI短` / `ai短` / `Ai成人短剧` 等混排形态。
+  for (const p of PROMO) {
+    out = out.replace(new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ')
+  }
   return out
 }
 
@@ -83,6 +96,9 @@ const UNDERSCORE_BETWEEN_CJK = new RegExp(`(?<=${CJK})_+|_+(?=${CJK})`, 'gu')
 function tidy(s: string): string {
   return s
     .replace(UNDERSCORE_BETWEEN_CJK, ' ')
+    // 残留的层级分隔符（来源标题里偶带的 `›` / `»`）：剥成空格，避免面包屑按它
+    // 误拆出多余层级（BUG-517 的「4 级面包屑」真源之一）。
+    .replace(/[›»]/g, ' ')
     // 集号被剥掉后会留下「悬空的」下划线（`某剧名 _AI成人短剧`）：行首或空白后的
     // 连续下划线不再是分隔符，直接丢弃。
     .replace(/(^|\s)_+/g, '$1')

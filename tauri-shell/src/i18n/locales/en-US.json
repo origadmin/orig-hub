@@ -369,6 +369,7 @@
   "main.clear": "Clear",
   "main.clearHint": "Clear completed and failed records",
   "main.globalProgress": "Overall progress {p}%",
+  "main.globalProgressCount": "Downloads {done}/{total} done",
   "main.newDownload": "New download",
   "main.pauseAll": "Pause all",
   "main.pauseAllHint": "Pause all downloading tasks",

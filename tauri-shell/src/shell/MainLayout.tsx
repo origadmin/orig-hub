@@ -258,15 +258,14 @@ function fmtClock(ts: number): string {
   const failed = downloads.filter(
     (d) => d.status === 'error' || d.status === 'cancelled' || d.status === 'interrupted',
   )
-  // 全局聚合进度（BUG-004）：管理中任务（下载中/排队/已暂停）的累计字节占比。
-  // 这是**字节口径**，不是树档 —— 停止项里只有 `paused` 有可续传的字节，
-  // error/cancelled/interrupted 的残片不进分母，否则进度条会因失败任务而失真。
-  const aggregate = downloads.filter(
-    (d) => d.status === 'downloading' || d.status === 'queued' || d.status === 'paused',
-  )
-  const aggDownloaded = aggregate.reduce((sum, d) => sum + (d.downloaded || 0), 0)
-  const aggTotal = aggregate.reduce((sum, d) => sum + (d.total_size || 0), 0)
-  const globalProgress = aggTotal > 0 ? Math.min(100, (aggDownloaded / aggTotal) * 100) : 0
+  // 全局聚合进度（BUG-004 / 2026-10-29 裁定）：**按任务数量**，不是字节。
+  // done = 已完成数，total = 当前列表任务总数，进度 = round(done/total*100)。
+  // 旧字节口径（1GB 与 1KB 文件等同加权）与「数量进度」语义相反，已废除。
+  const totalTasks = downloads.length
+  const doneTasks = downloads.filter((d) => d.status === 'completed').length
+  const globalProgress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0
+  // 列表里有任何任务就显示进度条（含已完成 / 进行中）；无任务则隐藏。
+  const hasProgressTasks = totalTasks > 0
 
   /**
    * 唯一的域间通道（M0-T01）：`navigate()` 是跨域跳转的唯一真源，
@@ -452,9 +451,9 @@ function fmtClock(ts: number): string {
             )}
           </main>
 
-          {/* 全局聚合进度条（BUG-004） */}
-          {aggregate.length > 0 && (
-            <div className="h-0.5 w-full bg-border-subtle" title={t('main.globalProgress', { p: globalProgress.toFixed(1) })}>
+          {/* 全局聚合进度条（BUG-004）：按任务数量，文案「完成 N/M」 */}
+          {hasProgressTasks && (
+            <div className="h-0.5 w-full bg-border-subtle" title={t('main.globalProgressCount', { done: doneTasks, total: totalTasks })}>
               <div
                 className="h-full bg-accent transition-all duration-300"
                 style={{ width: `${globalProgress}%` }}
