@@ -502,8 +502,11 @@ type Confirm = { kind: 'one'; id: number } | { kind: 'batch'; ids: number[] } | 
 export function CacheManagerDialog(props: {
   channels?: TgChannel[]
   onClose: () => void
-  /** 任务状态变化后通知宿主刷新 feed 缓存标记（如 done 后「已缓存」角标） */
-  onTasksChanged?: () => void
+  /*
+   * BUG-510：宿主回调已删除。面板宿主上移后不存在「宿主转发」这回事了 ——
+   * 写操作自己广播一次 `bumpCacheUsageRev`，读占用数字的地方（设置页）订阅，
+   * 比给每个宿主挂一条回调少一类「换宿主就漏接」的缺陷。
+   */
   /**
    * 打开时落在哪个页签（BUG-059）。
    *
@@ -519,7 +522,9 @@ export function CacheManagerDialog(props: {
    */
   onOpenMedia?: () => void
 }) {
-  const { channels, onClose, onTasksChanged, initialView = 'tasks', onOpenMedia } = props
+  const { channels, onClose, initialView = 'tasks', onOpenMedia } = props
+  /** BUG-510：写完就广播，任何读占用/可清数的地方自行失效重取（不再由宿主转发）。 */
+  const bumpCacheUsageRev = useStore((s) => s.bumpCacheUsageRev)
   const { t } = useTranslation()
   const [view, setView] = useState<'tasks' | 'bytes'>(initialView)
   const [tasks, setTasks] = useState<TgCacheTask[]>([])
@@ -682,7 +687,7 @@ export function CacheManagerDialog(props: {
       // 写操作后必须重拉：行消失是列表级变化，靠增量轮询会有滞后。
       sigRef.current = ''
       await load()
-      onTasksChanged?.()
+      bumpCacheUsageRev()
       setErr('')
     } catch (e) {
       if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e))
@@ -917,6 +922,11 @@ export function CacheManagerDialog(props: {
       <div
         className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
         onClick={(e) => e.stopPropagation()}
+        /* BUG-510：补 `role`/`aria-modal` —— 面板现在是根级浮层（任何视图都能开），
+           对读屏与自动化都必须是可命名的 dialog，而不是一团 div。 */
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('tg.cacheManager')}
         data-testid="cache-manager"
       >
         <div className="flex items-center justify-between gap-2">
@@ -1278,7 +1288,7 @@ export function CacheManagerDialog(props: {
                 // 字节回收后宿主读数会变（占用/文件数），必须重拉；任务记录不受影响但一起拉也就一次请求。
                 sigRef.current = ''
                 void load()
-                onTasksChanged?.()
+                bumpCacheUsageRev()
               }}
             />
           </div>

@@ -265,3 +265,4 @@
 | _shot_bug413_card.cjs | misc | S2 |
 | _shot_pages_eval.cjs | misc | S2 |
 | verify_bug396_status.cjs | misc | S2 |
+| accept_series_page_contract_510_514.cjs | shell | S2 |

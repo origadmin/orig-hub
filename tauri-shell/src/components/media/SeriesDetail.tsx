@@ -281,6 +281,16 @@ export function SeriesDetail(props: {
     : null
 
   /**
+   * BUG-514：**备用源** = `cur.sources` 去掉当前这一条本身。
+   *
+   * `cur.sources` 是「该集的全部来源」，包含正在播的那一条；而下面那个 `<ul>` 的
+   * 语义是「可切换 / 可摘除的**别**的来源」。不过滤时单来源剧集会把主版本再列一遍
+   * —— 同一个来源同一句话出现两次，一条给「切为主版本」（本来就已是主版本），
+   * 一条给「摘除」（把正在播的来源摘掉）。用户报的「来源浏览」问题就是这个重复。
+   */
+  const altSources = (cur?.sources ?? []).filter((s) => s.itemId !== cur?.itemId)
+
+  /**
    * BUG-285：当前集的「跳回 TG 源消息」深链。
    * 只在来源自身能解释定位符时非空（本地来源 ⇒ null ⇒ 不渲染入口）。
    */
@@ -594,16 +604,44 @@ export function SeriesDetail(props: {
               和整体样式不一致」。BUG-269 映射表已裁定「返回 → secondary（outline）」，
               此处回归该裁定：标准 Button + ArrowLeft 图标，仍置卡片顶部、封面之上
               （位置语义 = 导航，不与下方动作争权重）。testid `series-back` 保留。 */}
-          <Button
-            variant={TONE_VARIANT.secondary}
-            size="xs"
-            className="h-7 w-fit gap-1 px-2 text-[12px]"
-            onClick={props.onBack}
-            data-testid="series-back"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {t('media.series.back')}
-          </Button>
+          {/*
+            BUG-511：返回与播放全部**同一行**，各占两端。
+
+            用户 2026-10-29 截图标注：返回在左上、旁边那一行右端是空的，而播放全部
+            漂在封面右上角（视觉上掉到第二行、贴着海报）——「两个框正确，错误都标出来了」。
+            BUG-495 把播放全部放到「封面右上角」，在窄栏里必然与返回**换行**，于是
+            「导航在左、主操作在右」这种最普通的一条工具带被拆成两行。现在合成一行：
+            导航靠左、主操作靠右，封面回到纯展示（既不是按钮也不承载动作）。
+          */}
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-7 w-fit gap-1 px-2 text-[12px]"
+              onClick={props.onBack}
+              data-testid="series-back"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t('media.series.back')}
+            </Button>
+            {/* BUG-511：起点 = 首个可播集（BUG-262 判据不变） */}
+            {playEps.length > 0 ? (
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="xs"
+                className="h-7 shrink-0 gap-1 px-2 text-[12px]"
+                onClick={() => {
+                  const first = playEps[0]
+                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
+                }}
+                title={t('media.series.playAllHint')}
+                data-testid="series-play-all"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {t('media.series.playAll')}
+              </Button>
+            ) : null}
+          </div>
           {/* 总览海报：宽高比 ≥ 16:9 + self-start（§3.1.1 / BUG-171 根因 2 沿用）。
               BUG-486：封面**不再**放播放覆盖钮 —— 用户两次明示「播放全部放在下面、
               和单集播放距离不是很远」（见选集器列表下方那颗 `series-play-all`）；
@@ -628,24 +666,6 @@ export function SeriesDetail(props: {
                 )}
               </span>
             )}
-            {/* BUG-495：播放全部 = **总览封面右上角**（媒体通识「海报即播放入口」），
-                绿色 ▶。翻转 BUG-486「放列表下方」旧裁定。起点 = 首个可播集（BUG-262）。 */}
-            {playEps.length > 0 ? (
-              <Button
-                variant={TONE_VARIANT.primary}
-                size="xs"
-                className="absolute right-2 top-2 z-10 h-7 gap-1 px-2 text-[12px]"
-                onClick={() => {
-                  const first = playEps[0]
-                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
-                }}
-                title={t('media.series.playAllHint')}
-                data-testid="series-play-all"
-              >
-                <Play className="h-3.5 w-3.5" />
-                {t('media.series.playAll')}
-              </Button>
-            ) : null}
           </div>
 
           {/* 标题：**单行省略**（§6.2 用户原话：标题控制好宽度一行显示超出处理）。
@@ -789,7 +809,7 @@ export function SeriesDetail(props: {
             data-testid="series-actions"
           >
             <Button
-              variant={TONE_VARIANT.toolbar}
+              variant={TONE_VARIANT.secondary}
               size="xs"
               className="h-6 gap-1 px-1.5 text-[11px]"
               onClick={props.onMerge}
@@ -800,7 +820,7 @@ export function SeriesDetail(props: {
               {t('media.series.merge')}
             </Button>
             <Button
-              variant={TONE_VARIANT.toolbar}
+              variant={TONE_VARIANT.secondary}
               size="xs"
               className="h-6 gap-1 px-1.5 text-[11px]"
               onClick={() => {
@@ -815,9 +835,9 @@ export function SeriesDetail(props: {
               {t('media.series.split')}
             </Button>
             <Button
-              variant={TONE_VARIANT.toolbar}
+              variant={TONE_VARIANT.danger}
               size="xs"
-              className="ml-auto h-6 gap-1 px-1.5 text-[11px] text-destructive hover:text-destructive"
+              className="ml-auto h-6 gap-1 px-1.5 text-[11px]"
               onClick={props.onDeleteSeries}
               title={t('media.series.deleteHint')}
               data-testid="series-delete"
@@ -1174,9 +1194,19 @@ export function SeriesDetail(props: {
                       顶部再渲染一份就是用户看到的「重叠重复 2 行」。 */}
                   {editingEpisode ? episodeSlotLabel(cur) : curDisplayName}
                 </h3>
-                <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 font-mono text-[10.5px] text-accent">
-                  {episodeSlotLabel(cur)}
-                </span>
+                {/*
+                  BUG-513：槽位徽标只在标题**没有**携带同一集号时出现。
+
+                  BUG-367 定下「多集剧所有显名层都带 ` S1E{n}` 后缀」，于是右栏标题
+                  已经是「剧名 S1E2」；徽标再写一次 S1E2 ⇒ 同一行同一信息出现两遍
+                  （用户反复报「S1E1 突兀」）。去重判据沿用 BUG-367 的全等口径
+                  （`endsWith(' ' + label)`），单集剧/标题未带集号时徽标仍在，信息不丢。
+                */}
+                {curDisplayName && curDisplayName.endsWith(` ${episodeSlotLabel(cur)}`) ? null : (
+                  <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 font-mono text-[10.5px] text-accent">
+                    {episodeSlotLabel(cur)}
+                  </span>
+                )}
                 <span className="shrink-0 text-[11px] text-muted">
                   {/* BUG-254：无字节的本集不显示时长（假信息）。 */}
                   {!isPhotoEpisode(cur) && cur.duration != null && hasMediaBytes(cur) ? `${fmtDuration(cur.duration)} · ` : ''}
@@ -1334,9 +1364,9 @@ export function SeriesDetail(props: {
                         危险语义由破坏性色承担，体量与相邻钮一致。testid `episode-remove`
                         保留（探针/verify 依赖）。 */}
                     <Button
-                      variant={TONE_VARIANT.toolbar}
+                      variant={TONE_VARIANT.danger}
                       size="xs"
-                      className="ml-auto h-7 gap-1 px-2 text-[12px] text-destructive hover:text-destructive"
+                      className="ml-auto h-7 gap-1 px-2 text-[12px]"
                       onClick={() => props.onRemoveEpisode(cur)}
                       title={t('media.episode.removeFromSeriesHint')}
                       data-testid="episode-remove"
@@ -1511,9 +1541,9 @@ export function SeriesDetail(props: {
                     </a>
                   ) : null}
                 </div>
-                {(cur.sources ?? []).length > 0 ? (
+                {altSources.length > 0 ? (
                   <ul className="flex flex-col gap-1">
-                    {(cur.sources ?? []).map((s) => {
+                    {altSources.map((s) => {
                       const sTgUrl = sourceMessageUrl(s.source, s.ref)
                       // BUG-305：备用源行同样给应用内跳转（主入口）+ t.me 外链（次要出口）；
                       // 判据同主版本行 —— 解析不出坐标 ⇒ 两个都不渲染。

@@ -355,9 +355,31 @@ interface DownloadState {
    *
    * 入口原先独占 `TgPanel` 顶部一整行（1248x41 的容器里只放一个 89x28 的按钮），
    * 现上移到上下文栏右槽 —— 跨子树（`MainLayout` 触发 / `TgPanel` 渲染），开关只能提到 store。
+   *
+   * BUG-510：入口早在底栏（全场可见），**面板宿主却留在 `TgPanel` 里** —— 于是
+   * 非 TG 视图点入口只改 store、没人渲染，用户看到的就是「点了没反应」。宿主已上移到
+   * `MainLayout` 根部（唯一宿主），本开关与视图无关。
    */
   tgCacheManagerOpen: boolean
   setTgCacheManagerOpen: (v: boolean) => void
+  /**
+   * 那次打开落在哪个页签（BUG-510）。
+   *
+   * 同一个面板有两个门：底栏入口 = 任务清单（`tasks`）、设置页「清理中心」= 缓存字节
+   * （`bytes`）。页签属于**这一次打开**的意图，随开关一起进 store，宿主照读，
+   * 否则两个门要各留一个宿主（正是 BUG-510 的成因）。
+   */
+  tgCacheManagerView: 'tasks' | 'bytes'
+  openTgCacheManager: (view?: 'tasks' | 'bytes') => void
+  /**
+   * 缓存写操作的**失效广播**（BUG-510）。
+   *
+   * 面板从「TgPanel 里的私有宿主 + 宿主回调」变成「根部唯一宿主」之后，原先
+   * 设置页靠 `onTasksChanged` 转发刷新「占用/可清数」的路子断了。改成面板自己
+   * 广播、读数字的一方自订阅：宿主换了位置也不会有人漏接。
+   */
+  cacheUsageRev: number
+  bumpCacheUsageRev: () => void
   /**
    * 监控频道面板开关（BUG-507）。
    *
@@ -745,6 +767,10 @@ export const useStore = create<DownloadState>((set, get) => ({
   setPendingTgFocus: (focus) => set({ pendingTgFocus: focus }),
   tgCacheManagerOpen: false,
   setTgCacheManagerOpen: (v) => set({ tgCacheManagerOpen: v }),
+  tgCacheManagerView: 'tasks',
+  openTgCacheManager: (view = 'tasks') => set({ tgCacheManagerOpen: true, tgCacheManagerView: view }),
+  cacheUsageRev: 0,
+  bumpCacheUsageRev: () => set((s) => ({ cacheUsageRev: s.cacheUsageRev + 1 })),
   tgMonitorMenuOpen: false,
   setTgMonitorMenuOpen: (v) => set({ tgMonitorMenuOpen: v }),
 

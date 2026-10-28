@@ -21,10 +21,22 @@ const check = (name, ok, detail) => {
   const list = await (await fetch(`${API}/api/media/series`)).json()
   let target = null
   let targetEpId = null
+  // BUG-514 之后「备用源清单」不再包含主版本 ⇒ detach 按钮只在 sources≥2 时存在。
+  // 先找 ≥2 来源的集；找不到再退回 ≥1（那时改判「清单不渲染」）。
+  let fallback = null
   for (const s of (list.items || [])) {
     const d = await (await fetch(`${API}/api/media/series/${s.id}`)).json()
-    const ep = (d.episodes || []).find((e) => e.kind !== 'photo' && (e.sources || []).length >= 1)
-    if (ep) { target = { series: s, detail: d }; targetEpId = ep.id; break }
+    const ep2 = (d.episodes || []).find((e) => e.kind !== 'photo' && (e.sources || []).length >= 2)
+    if (ep2) { target = { series: s, detail: d }; targetEpId = ep2.id; break }
+    if (!fallback) {
+      const ep1 = (d.episodes || []).find((e) => e.kind !== 'photo' && (e.sources || []).length >= 1)
+      if (ep1) fallback = { series: s, detail: d, epId: ep1.id }
+    }
+  }
+  if (!target && fallback) {
+    target = { series: fallback.series, detail: fallback.detail }
+    targetEpId = fallback.epId
+    console.log('[note] 库内没有 ≥2 来源的集，退回单来源样本：detach 判据改为「清单不渲染」')
   }
   if (!target) throw new Error('没有带来源的剧集')
   const { series } = target
@@ -85,8 +97,16 @@ const check = (name, ok, detail) => {
         bg: cs.backgroundColor,
       }
     })
-    check('BUG-495 播放全部存在且在封面容器内', playAll.exists && playAll.inCover, JSON.stringify(playAll))
-    check('BUG-495 播放全部为绝对定位（封面右上角）', playAll.position === 'absolute', `position=${playAll.position}`)
+    /*
+     * BUG-511（2026-10-29 用户截图裁定）：播放全部的位置**已改为与「返回」同一行、
+     * 贴卡片右缘**，不再是「封面右上角绝对定位」。
+     *
+     * 这两条旧断言（`inCover=true` / `position=absolute`）把错误位置写成了通过条件，
+     * 是「脚本全绿、界面照错」的典型。位置判据整体移交
+     * `accept_series_page_contract_510_514.cjs`（511-①..④，含右缘对齐与变异对照），
+     * 这里不再留一份会与用户裁定打架的副本。
+     */
+    check('BUG-495→511 播放全部已存在（位置判据见 accept_series_page_contract_510_514）', playAll.exists, JSON.stringify(playAll))
 
     // ── BUG-494：detachSource 按钮有边框（无框禁令）──
     const detach = await page.evaluate(() => {
@@ -95,7 +115,17 @@ const check = (name, ok, detail) => {
       const cs = getComputedStyle(btn)
       return { exists: true, borderTop: cs.borderTopWidth }
     })
-    check('BUG-494 detachSource 有可见边框（非无框）', detach.exists && detach.borderTop !== '0px' && detach.borderTop !== '', JSON.stringify(detach))
+    /*
+     * BUG-514 之后：备用源清单 = 来源 − 主版本。单来源样本里 detach **本来就不该存在**，
+     * 此时把「没有 detach」判成失败是拿数据形态当缺陷（自欺的反面：恒红）。
+     * 故按样本形态二分：有备用源 ⇒ 必须有边框；无备用源 ⇒ 清单必须不渲染。
+     */
+    if (detach.exists) {
+      check('BUG-494 detachSource 有可见边框（非无框）', detach.borderTop !== '0px' && detach.borderTop !== '', JSON.stringify(detach))
+    } else {
+      const altRows = await page.evaluate(() => document.querySelectorAll('[data-testid="episode-source-info"] > ul > li').length)
+      check('BUG-494/514 无备用源 ⇒ 不渲染备用源清单（不留空 <ul>、不做无框孤儿）', altRows === 0, `altRows=${altRows} detach 不存在属预期`)
+    }
 
     // ── BUG-495：编辑入口数量（已从底部操作区上提到介绍区，不应重复）──
     const editCount = await page.evaluate(() => document.querySelectorAll('[data-testid="episode-edit"]').length)

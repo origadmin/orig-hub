@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import { Stepper } from './ui/stepper'
@@ -27,7 +27,6 @@ import {
 } from '../api/tg'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
-import { CacheManagerDialog } from './CacheManagerDialog'
 import { useStore } from '../store/useStore'
 import { useTranslation, t } from '../i18n'
 import { displayPath } from '../lib/pathDisplay'
@@ -131,11 +130,9 @@ interface CategoryRow {
  * 端点与保存语义保持 M0 前原状（tasks.md：只移动，不改读写）。
  */
 export function SettingsPanel({
-  onOpenMedia,
   section,
   onSectionChange,
 }: {
-  onOpenMedia?: () => void
   /** 当前分区锚点（单一真源在 MainLayout 的 `nav.section`） */
   section?: SettingsSection
   /** 用户在面板内切换分区时回写真源，避免两处各存一份 */
@@ -208,7 +205,12 @@ export function SettingsPanel({
    * 所以禁用只在**读完且确实为 0** 时生效（多余的一次点击由面板内的空态承接）。
    */
   const [cacheUsageLoaded, setCacheUsageLoaded] = useState(false)
-  const [cacheManagerOpen, setCacheManagerOpen] = useState(false)
+  /*
+   * BUG-510：清理中心不再自己托管面板 —— 面板唯一宿主在 `MainLayout` 根部，
+   * 本页只是**另一个门**，把「落在 bytes 页签」的意图交给 store。
+   */
+  const openTgCacheManager = useStore((s) => s.openTgCacheManager)
+  const cacheUsageRev = useStore((s) => s.cacheUsageRev)
 
   /**
    * **受管库根**（BUG-323）= `<生效下载路径>/library` —— daemon 下发的**派生值**，
@@ -259,6 +261,18 @@ export function SettingsPanel({
     void refreshCacheUsage()
     loadManagedRoots()
   }, [])
+
+  /*
+   * BUG-510：清理只在面板里发生，而面板的宿主已不在本页 ⇒ 不能靠宿主回调。
+   * 面板写完广播 `cacheUsageRev`，本页订阅后重取占用/可清数（跳过头一次挂载，
+   * 上面那条 effect 已经读过一次）。
+   */
+  const usageRevSeen = useRef(cacheUsageRev)
+  useEffect(() => {
+    if (usageRevSeen.current === cacheUsageRev) return
+    usageRevSeen.current = cacheUsageRev
+    void refreshCacheUsage()
+  }, [cacheUsageRev])
 
   // 代理配置编辑态
   const [proxyMode, setProxyMode] = useState<'direct' | 'system' | 'custom'>('direct')
@@ -1144,7 +1158,7 @@ export function SettingsPanel({
                         // 但**读回判据之前不禁用** —— 那时「正在读取占用…」与灰按钮同屏，
                         // 等于谎报「没什么可清」（转瞬即逝，却正是用户第一眼看到的那一帧）。
                         disabled={cacheUsageLoaded && clearableCount === 0}
-                        onClick={() => setCacheManagerOpen(true)}
+                        onClick={() => openTgCacheManager('bytes')}
                         data-testid="clear-cache-files"
                         title={t('tg.ingestCleanupSection')}
                       >
@@ -1720,14 +1734,6 @@ export function SettingsPanel({
        * 清理能力只此一份实现 —— 设置页与缓存管理面板共享同一个面板，
        * 两处各写一套必然漂移成「同一个动作两个说法」。
        */}
-      {cacheManagerOpen ? (
-        <CacheManagerDialog
-          initialView="bytes"
-          onClose={() => setCacheManagerOpen(false)}
-          onTasksChanged={() => void refreshCacheUsage()}
-          onOpenMedia={onOpenMedia}
-        />
-      ) : null}
     </div>
   )
 }

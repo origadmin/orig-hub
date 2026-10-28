@@ -48,7 +48,6 @@ import type {
 import { tgSaveConfig } from '../api/tauri'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
-import { CacheManagerDialog } from './CacheManagerDialog'
 import { TgFilterPanel } from './TgFilterPanel'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
 import { useStore } from '../store/useStore'
@@ -341,7 +340,6 @@ export function TgPanel(
     tgMode,
     onTgModeChange,
     onOpenAccounts,
-    onOpenMedia,
   }: {
     /**
      * TG 域内选择（BUG-330 / TGM-01/03；二级菜单 → 主列的唯一分流判据）。
@@ -351,11 +349,10 @@ export function TgPanel(
     tgMode: TgMode
     onTgModeChange: (mode: TgMode) => void
     onOpenAccounts?: () => void
-    /**
-     * 入库流水线的「去媒体库查看」出口：切到媒体库视图。
-     * `view` 是 MainLayout 的局部 state，面板自己切不了，只能由宿主给。
+    /*
+     * BUG-510：`onOpenMedia` 已随面板宿主一起迁走。入库流水线的「去媒体库查看」
+     * 现在由 `MainLayout`（唯一宿主）接 `handleOpenMedia`，本组件不再需要这个出口。
      */
-    onOpenMedia?: () => void
   },
 ) {
   const { t, language } = useTranslation()
@@ -701,9 +698,8 @@ export function TgPanel(
    */
   const [queuedTasks, setQueuedTasks] = useState<TgQueuedTask[]>([])
   /** 缓存管理面板开关（BUG-029：缓存任务的可观测面——数量/进度/状态）。
-   *  入口在上下文栏，故开关提到 store（跨子树共享）。 */
+   *  BUG-510：只在本组件做**轮询让位**判据；面板宿主已上移到 `MainLayout`。 */
   const cacheManagerOpen = useStore((s) => s.tgCacheManagerOpen)
-  const setCacheManagerOpen = useStore((s) => s.setTgCacheManagerOpen)
   /** 已提示过的失败任务：避免轮询把同一个错误反复弹给用户 */
   const reportedFailuresRef = useRef<Set<number>>(new Set())
   /** APP 首启配置（api_id/api_hash 由壳持久化，未配置时显示配置卡） */
@@ -3393,13 +3389,12 @@ export function TgPanel(
         </>
       )}
       </div>
-      {cacheManagerOpen ? (
-        <CacheManagerDialog
-          channels={channels}
-          onClose={() => setCacheManagerOpen(false)}
-          onOpenMedia={onOpenMedia}
-        />
-      ) : null}
+      {/*
+        BUG-510：面板宿主已上移到 `MainLayout` 根部（唯一宿主）。
+        原先挂在这里 ⇒ 只有 TG 视图挂载 `TgPanel` 时面板才存在，底栏入口在别的视图
+        点下去只写 store、无人渲染（「第 N 次报告点了没弹出」的真因）。
+        `cacheManagerOpen` 在本组件的用途**只剩**轮询让位判据（见 1150 行附近）。
+      */}
       {/* BUG-470：单条 / 整组共用同一个「缓存入库」面板（预填 caption 兜底名）；
           BUG-484：无模式选择，按标题自动归属 */}
       {filterCache ? (

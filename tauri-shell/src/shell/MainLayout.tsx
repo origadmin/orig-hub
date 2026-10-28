@@ -14,6 +14,7 @@ import { TitleBar } from './TitleBar'
 import { ContextBar } from './ContextBar'
 import { LibraryReadout } from './LibraryReadout'
 import { TgCacheEntry } from '../components/TgCacheEntry'
+import { CacheManagerDialog } from '../components/CacheManagerDialog'
 import { StatusBarDebug } from './StatusBarDebug'
 import { useStore } from '../store/useStore'
 import { selectActiveSpeedLabel, selectHasActiveSpeed } from '../store/selectors'
@@ -194,8 +195,17 @@ export function MainLayout() {
    * last-known 口径）。面板关掉后本链自动接管，轮次回到入口自己手上。
    */
   const cacheManagerOpen = useStore((s) => s.tgCacheManagerOpen)
+  const setCacheManagerOpen = useStore((s) => s.setTgCacheManagerOpen)
+  const cacheManagerView = useStore((s) => s.tgCacheManagerView)
   const ingest = useIngestGroups(
-    view === 'download' || (view === 'tg' && !cacheManagerOpen),
+    /*
+     * BUG-510：门控补上「面板开着」。
+     *
+     * 面板现在挂在根部（任何视图都能开），它的「去媒体库查看」与底栏计数读取的是
+     * 本 hook 的快照；若门控还只看视图名，从文件域打开面板时计数就停在上次视图的
+     * 冻结值。事件驱动之下（BUG-505，零定时器）多算一个在场条件不产生轮询成本。
+     */
+    view === 'download' || (view === 'tg' && !cacheManagerOpen) || cacheManagerOpen,
   )
   /**
    * BUG-505：**页面级唯一的手动刷新入口**。
@@ -402,7 +412,6 @@ function fmtClock(ts: number): string {
           >
             {view === 'settings' ? (
               <SettingsPanel
-                onOpenMedia={handleOpenMedia}
                 section={nav.section}
                 onSectionChange={(s) => setNav((prev) => navigate(prev, 'settings', { section: s }))}
               />
@@ -412,7 +421,6 @@ function fmtClock(ts: number): string {
                   tgMode={nav.tgMode}
                   onTgModeChange={(m) => setNav((prev) => navigate(prev, 'tg', { tgMode: m }))}
                   onOpenAccounts={handleGoAccounts}
-                  onOpenMedia={handleOpenMedia}
                 />
               </ErrorBoundary>
             ) : view === 'share' ? (
@@ -525,6 +533,21 @@ function fmtClock(ts: number): string {
               </span>
             </div>
           </footer>
+
+          {/*
+            BUG-510：入库流水线面板的**唯一宿主**（与 `view` 无关）。
+            入口在底栏、全场可见，宿主原先却在 `TgPanel` 内 —— `TgPanel` 只在 TG 视图
+            挂载，于是非 TG 视图点入口只写 store、无人渲染，表现就是「点了没弹出」。
+            `TgPanel`（tasks 门）与 `SettingsPanel`（bytes 门）里的两处副本已删除，
+            页签由 `tgCacheManagerView` 随开关一起带过来。
+          */}
+          {cacheManagerOpen ? (
+            <CacheManagerDialog
+              initialView={cacheManagerView}
+              onClose={() => setCacheManagerOpen(false)}
+              onOpenMedia={handleOpenMedia}
+            />
+          ) : null}
         </div>
       </div>
 
