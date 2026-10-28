@@ -128,7 +128,12 @@ export function SeriesDetail(props: {
   detail: MediaSeriesDetail
   tags: MediaTag[]
   /** 从第 index 集开始播放（整季作为一个播放组，支持 ←/→ 切换） */
-  onPlay: (index: number) => void
+  /**
+   * 播放入口。`continuous` 区分用户的连播意图（BUG-506）：
+   * `true` = 「播放全部」（要一串视频当一个视频，进度条合并成贯通全局轴）；
+   * 缺省 = 打开**这一集**（单段进度条，`items` 仍提供左右切换的浏览范围）。
+   */
+  onPlay: (index: number, continuous?: boolean) => void
   onRemoveEpisode: (ep: MediaEpisode) => void
   onDeleteSeries: () => void
   /** 打开「合并到…」对话框 */
@@ -632,7 +637,7 @@ export function SeriesDetail(props: {
                 className="absolute right-2 top-2 z-10 h-7 gap-1 px-2 text-[12px]"
                 onClick={() => {
                   const first = playEps[0]
-                  if (first) props.onPlay(detail.episodes.indexOf(first))
+                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
                 }}
                 title={t('media.series.playAllHint')}
                 data-testid="series-play-all"

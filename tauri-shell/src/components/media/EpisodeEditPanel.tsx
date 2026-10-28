@@ -41,6 +41,19 @@ export function EpisodeEditPanel(props: {
    * 不预填等于用户一保存就把区间冲成单集。
    */
   const [end, setEnd] = useState(ep.episodeNoEnd != null ? String(ep.episodeNoEnd) : '')
+  /**
+   * BUG-496：单集级跳帧窗口（前跳 / 后跳秒数）。定义权从剧集下放到单集
+   * （BUG-490 的层决策被用户推翻 —— 跳帧是针对单个视频（集）的头尾裁剪，
+   * 同一部剧不同集的片头尾不一定一致）。三态与剧集 `year` 同一套（`touched`）：
+   * 没碰过 = 省键 = 不改；碰过且清空 = 发 `null` = 显式清空（不裁）。
+   */
+  const [skipStart, setSkipStart] = useState(
+    ep.skipStartSec != null ? String(ep.skipStartSec) : '',
+  )
+  const [skipEnd, setSkipEnd] = useState(
+    ep.skipEndSec != null ? String(ep.skipEndSec) : '',
+  )
+  const [skipTouched, setSkipTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   /** 图片摘除进行中：禁用全部 × 按钮，避免并发摘除把缩略图列表改乱（BUG-204） */
   const [imgBusy, setImgBusy] = useState(false)
@@ -107,6 +120,35 @@ export function EpisodeEditPanel(props: {
         endValue = m
       }
     }
+    /*
+     * BUG-496：前跳 / 后跳秒数（单集级）。空 = 显式清空（`null`）；没碰过 = 省键 = 不改。
+     * 前端先做一次「终点 > 起点」的自检：反过来会让整段被裁光，播放器一进去就到终点，
+     * 用户看到的是「点了没反应」—— 与其让后端静默降级，不如在这里说清楚。
+     */
+    const skipStartRaw = skipStart.trim()
+    const skipEndRaw = skipEnd.trim()
+    let skipStartValue: number | null = null
+    let skipEndValue: number | null = null
+    if (skipStartRaw !== '') {
+      const n = Number(skipStartRaw)
+      if (!Number.isInteger(n) || n < 0) {
+        onError(t('media.series.errSkip'))
+        return
+      }
+      skipStartValue = n
+    }
+    if (skipEndRaw !== '') {
+      const n = Number(skipEndRaw)
+      if (!Number.isInteger(n) || n < 0) {
+        onError(t('media.series.errSkip'))
+        return
+      }
+      skipEndValue = n
+    }
+    if (skipStartValue != null && skipEndValue != null && skipEndValue <= skipStartValue) {
+      onError(t('media.series.errSkip'))
+      return
+    }
     setBusy(true)
     try {
       await patchEpisode(ep.id, {
@@ -117,6 +159,8 @@ export function EpisodeEditPanel(props: {
         episodeNo: n,
         // 恒定下发：省略字段 = 后端「不改」，清空区间就永远生效不了
         episodeNoEnd: endValue,
+        // BUG-496 跳帧窗口三态：碰过就发（空 ⇒ null = 清空），没碰过 ⇒ 省键 = 不改。
+        ...(skipTouched ? { skipStartSec: skipStartValue, skipEndSec: skipEndValue } : {}),
       })
       if (endHint) onError(endHint)
       onSaved()
@@ -338,6 +382,58 @@ export function EpisodeEditPanel(props: {
         rows={3}
         className="w-full resize-y rounded-md border border-border-subtle bg-surface px-2 py-1 text-[11px] text-fg-strong"
       />
+
+      {/*
+        ★ BUG-496：单集级跳帧窗口（前跳 / 后跳秒数）—— 定义权从剧集下放到单集。
+
+        同一部剧不同集的片头尾不一定一致，裁切是针对单个视频（集）的头尾，
+        所以落到 `media_episode.skip_start_sec / skip_end_sec`，由播放器执行
+        （定义权归单集，播放器只执行，与 BUG-490 同理，只是层从剧集改为单集）。
+
+        i18n 复用 `player.skip*` 键：文案本身即「设置前跳与后跳秒数，只播放中间的
+        主要片段」，与语义逐字对应，不另造同义键。
+
+        三态与剧集 `year` 完全一致（`touched`）：没碰过 = 省键 = 不改；
+        碰过且清空 = 发 `null` = 显式清空（不裁）。
+      */}
+      <div className="flex flex-col gap-1">
+        <span className="text-[11px] font-medium text-fg-mid">{t('player.skipSegment')}</span>
+        <span className="text-[10px] text-muted">{t('player.skipSegmentHint')}</span>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-[11px] text-muted">
+            <span>{t('player.skipStart')}</span>
+            <input
+              type="number"
+              min={0}
+              value={skipStart}
+              placeholder="0"
+              onChange={(e) => {
+                setSkipStart(e.target.value)
+                setSkipTouched(true)
+              }}
+              className="h-7 w-24 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
+              aria-label={t('player.skipStart')}
+              data-testid="episode-skip-start"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[11px] text-muted">
+            <span>{t('player.skipEnd')}</span>
+            <input
+              type="number"
+              min={0}
+              value={skipEnd}
+              placeholder="∞"
+              onChange={(e) => {
+                setSkipEnd(e.target.value)
+                setSkipTouched(true)
+              }}
+              className="h-7 w-32 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
+              aria-label={t('player.skipEnd')}
+              data-testid="episode-skip-end"
+            />
+          </label>
+        </div>
+      </div>
 
       <div className="flex justify-end gap-2">
         <Button

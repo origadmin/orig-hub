@@ -302,6 +302,7 @@ function fmtClock(ts: number): string {
               onIndex={setViewerIndex}
               onClose={closeViewer}
               title={viewer.title}
+              continuous={viewer.continuous}
             />
           </div>
         )}

@@ -53,10 +53,16 @@ export function MediaViewer(props: {
   onClose: () => void
   /** 返回行标题；缺省用当前项 caption / #messageId */
   title?: string
+  /**
+   * BUG-506：**连播意图**。仅当用户明确要「多视频作为一个视频」（剧集页「播放全部」）
+   * 时为 true —— 只有这时才把 `items` 合并成一根贯通时间轴。点某一个视频打开时为
+   * 假，进度条按单段显示（`items` 仍提供左右切换的浏览范围）。
+   */
+  continuous?: boolean
   className?: string
 }) {
   const { t, language } = useTranslation()
-  const { items, index, onIndex, onClose, title, className } = props
+  const { items, index, onIndex, onClose, title, className, continuous = false } = props
   const cur = items[index]
 
   /** 图片降级失败（视频的失败由 VideoPlayer 内部处理） */
@@ -193,6 +199,139 @@ export function MediaViewer(props: {
           null,
       }
     : null
+
+  /**
+   * BUG-488：预载地址 = 播放器**此刻**真正会请求的那条 URL。
+   *
+   * 规则必须与 `VideoPlayer` 的选源逻辑逐条对齐，否则预载的是另一条流：
+   *   stream-first：有 `streamSrc` ⇒ 播转码流（`src` 只是兜底）；
+   *   非 1x ⇒ 换成 `?speed=N` 的 FRC 变体。
+   * 倍速读 `currentPlaybackRate()`（非 hook）：hook 实例之间不同步，
+   * 在这里拿到的会是挂载那一刻的旧值。
+   */
+  const preloadSrc = useMemo(() => {
+    if (!autoNext?.src) return null
+    const base = autoNext.streamSrc ?? autoNext.src
+    const rate = currentPlaybackRate()
+    return autoNext.streamSrc && rate !== 1 ? streamUrlAtRate(base, rate) : base
+  }, [autoNext])
+
+  /**
+   * BUG-491：合并连播的**全局虚拟时间轴**（`|---A---|---B---|`）。
+   *
+   * 「一个视频」只发生在时间轴层，解码不变。链 = 组内**可播子集**（与 BUG-444 的
+   * 自动推进同一口径，无字节的集不可能出现在「一个视频」里）；段长 = 真源时长
+   * （BUG-253 唯一真值）裁掉剧集跳过窗口（BUG-417 同源：片头/片尾）后的长度。
+   *
+   * C-5：缺 `duration` 的段不参与总长、不画边界；**其后各段的全局位置也不可知**
+   * ⇒ 已知前缀到此为止（那条段播放时 `curSeg` 找不到 ⇒ 回退单段显示，C-4）。
+   * 实测 55 个多集剧集 55/55 时长齐全，主场景零缺口。
+   */
+  const timelineBase = useMemo(() => {
+    if (mode !== 'play') return null
+    /*
+     * BUG-506：合并轴需要两个前提 —— **用户要连播**，且**链有作品边界**。
+     *
+     * ① 用户意图。点进来的是「这一个视频」还是「这一整部」，以前没有输入：
+     * 剧集页点某一集与点「播放全部」走同一条扩容路径（都把整部剧集塞进 `items`），
+     * 于是点单集也得到 23 段 —— 用户报的「单个视频出现无数段」就是它。
+     * ② 作品边界。`items` 是调用方传进来的浏览范围，媒体库非剧集页直接把整个
+     * 列表传进来 ⇒ 列表相邻（排序的结果）被当成了内容连续。
+     *
+     * ⇒ 非连播意图不合并（仍可左右切换浏览范围，只是不画进同一根轴）；
+     *    无剧集归属不合并。两者各自退化为单段（判据 C-4 同一条退路）。
+     */
+    if (!continuous) return null
+    const workId = cur?.seriesId ?? null
+    if (workId == null) return null
+    const chain = group.filter((i) => i.seriesId === workId && i.hasBytes !== false)
+    if (chain.length <= 1) return null
+    const segments: {
+      key: string
+      start: number
+      skipStart: number
+      len: number
+      label: string
+    }[] = []
+    let total = 0
+    let unknown = false
+    for (const it of chain) {
+      const dur = it.duration
+      if (unknown || dur == null || !(dur > 0)) {
+        unknown = true // C-5：其后位置不可知，已知前缀到此为止
+        continue
+      }
+      /*
+       * BUG-506：跳过窗口**逐段取自己那一集**的值。
+       *
+       * 原缺陷：`skipStart` / `skipEnd` 在循环外取一次（＝当前聚焦那一集），
+       * 循环内再套给每一段 —— 第 3 集的片头秒数被拿去裁第 7 集，每段长度算错，
+       * 全局坐标于是逐段偏移（这就是「时间完全错乱」）。
+       *
+       * BUG-496 把定义权从剧集下放到单集之后，逐段取值才可能正确；在此之前
+       * 「全链共用一个窗口」只是显得自洽。
+       */
+      const ep = detail?.episodes.find((e) => e.itemId === it.messageId) ?? null
+      const skipStart = ep?.skipStartSec ?? 0
+      const skipEnd = ep?.skipEndSec ?? null
+      const segStart = skipStart > 0 ? skipStart : 0
+      if (segStart >= dur) continue // 跳过窗口吞掉整集：该集在时间轴上无长度（回退单段显示）
+      const segEnd = skipEnd != null && skipEnd > segStart ? Math.min(skipEnd, dur) : dur
+      const len = segEnd > segStart ? segEnd - segStart : dur - segStart
+      if (!(len > 0)) continue
+      const epNo = it.episodeNo ?? ep?.episodeNo ?? null
+      const title = it.caption?.trim() || t('player.untitled')
+      segments.push({
+        key: String(it.key),
+        start: total,
+        skipStart: segStart,
+        len,
+        label: epNo ? t('player.timelineSeg', { n: epNo, title }) : title,
+      })
+      total += len
+    }
+    if (segments.length <= 1) return null
+    return { total, marks: segments.slice(1).map((s) => s.start), segments }
+  }, [group, mode, detail, cur, continuous, t])
+
+  /** 当前条目在时间轴上的段（不在 ⇒ 该条回退单段显示，C-4） */
+  const curSeg = timelineBase?.segments.find((s) => s.key === curKey) ?? null
+  /** 传给播放器的时间轴：`offset = B_k − 本段裁掉的片头`（g = offset + 源内容秒） */
+  const timeline: PlayerTimeline | null =
+    timelineBase && curSeg
+      ? {
+          total: timelineBase.total,
+          marks: timelineBase.marks,
+          offset: curSeg.start - curSeg.skipStart,
+          segmentLen: curSeg.len,
+          segments: timelineBase.segments.map(({ start, label }) => ({ start, label })),
+        }
+      : null
+
+  /**
+   * BUG-491：跨段拖动的落点。同段 = 只改落点（`startAtSec` 变化即 seek，不重建）；
+   * 跨段 = 记落点 + `goTo`（`key` 重挂保留，属阶段 2 才去掉），新挂载读到
+   * `pendingSeek` 后落到段内秒。
+   */
+  const [pendingSeek, setPendingSeek] = useState<{ key: string; sec: number } | null>(null)
+  const handleTimelineSeek = (g: number) => {
+    if (!timelineBase || timelineBase.total <= 0) return
+    let target = timelineBase.segments[0]
+    for (const s of timelineBase.segments) {
+      if (g >= s.start) target = s
+      else break
+    }
+    const local = Math.max(
+      target.skipStart,
+      Math.min(target.start + target.len, g - target.start + target.skipStart),
+    )
+    setPendingSeek({ key: target.key, sec: local })
+    if (target.key !== curKey) {
+      const it = group.find((i) => String(i.key) === target.key)
+      if (it) goTo(it)
+    }
+  }
+  const startAtSec = pendingSeek && pendingSeek.key === curKey ? pendingSeek.sec : null
 
   if (!cur) return null
 

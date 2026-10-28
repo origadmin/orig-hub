@@ -872,7 +872,7 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
   // `useCallback`：卡片 `memo` 化的前提（BUG-026）。依赖项只有 `openViewer`
   // —— 其余（`toViewerItems` / `episodesToItems` / `loadSeriesDetail`）都是纯函数或模块级导入。
   const playItems = useCallback(
-    async (list: MediaItem[], index: number, title?: string) => {
+    async (list: MediaItem[], index: number, title?: string, continuous?: boolean) => {
       if (list.length === 0) return
       const picked = list[index]
       const sid = picked?.seriesId
@@ -882,13 +882,13 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
           const d = await loadSeriesDetail(sid)
           const all = episodesToItems(d)
           const start = Math.max(0, all.findIndex((x) => x.id === picked.id))
-          openViewer({ items: toViewerItems(all), index: start, title: d.title })
+          openViewer({ items: toViewerItems(all), index: start, title: d.title, continuous })
           return
         } catch {
           // 拉剧集失败不阻断播放：退回原列表
         }
       }
-      openViewer({ items: toViewerItems(list), index, title })
+      openViewer({ items: toViewerItems(list), index, title, continuous })
     },
     [openViewer],
   )
@@ -1004,9 +1004,11 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
     }
   }, [pendingMediaFocus, openViewer, setPendingMediaFocus])
 
-  const playEpisode = (index: number) => {
+  /** BUG-506：`continuous` = 用户的**连播意图**（「播放全部」），决定播放页是否
+   *  把这部剧集合并成一根贯通时间轴；点某一集时缺省为 false（单段进度条）。 */
+  const playEpisode = (index: number, continuous?: boolean) => {
     if (!detail) return
-    void playItems(episodesToItems(detail), Math.max(0, index), detail.title)
+    void playItems(episodesToItems(detail), Math.max(0, index), detail.title, continuous)
   }
 
   /** BUG-415：拆分对话框逐源预览入口 —— 按来源 itemId 直接打开应用内查看器。 */

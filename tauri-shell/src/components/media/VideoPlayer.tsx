@@ -289,8 +289,16 @@ function PlayerTimeText({
   contentDuration?: number | null
 }) {
   const { currentTime, duration } = useMediaClock(videoRef, timeScale, contentOffset, contentDuration)
+  /*
+   * BUG-506：读数是「<已播> / <总数>」，轴模式下总数即全局虚拟轴总长
+   * （＝ Σ 各段各自裁剪后的长度）。验收脚本把它读回成秒来核对「段长是否逐段
+   * 按自己那一集计算」—— 这是唯一能把该事实落到可复核数字上的锚点。
+   */
   return (
-    <span className="min-w-[92px] pl-1 text-xs font-medium tabular-nums text-white/90 md:text-sm">
+    <span
+      className="min-w-[92px] pl-1 text-xs font-medium tabular-nums text-white/90 md:text-sm"
+      data-testid="player-time-text"
+    >
       {fmtDuration(Math.floor(currentTime)) || '0:00'} / {fmtDuration(Math.floor(duration)) || '--:--'}
     </span>
   )

@@ -238,6 +238,16 @@ export interface MediaEpisode {
    * 判据不含 hasBytes —— 无字节的 TG 来源正是「要缓存」的对象。
    */
   hasRecacheableSource: boolean
+  /**
+   * 单集级跳帧窗口（BUG-496）：前跳/后跳秒数，落点从剧集改到单集（`media_episode`）。
+   *
+   * 语义与 `VideoPlayer` 的 `skipStartSec` / `skipEndSec` 一一对应：
+   * 从 `skipStartSec` 起播、到 `skipEndSec` 停止（内容秒，绝对位置）。
+   * 三态与剧集同一套（`Option<Option<i64>>` 契约）：`undefined`/null = 未设置；
+   * 数字 ≥ 0 = 裁掉该秒数。定义权归单集，播放器只执行。
+   */
+  skipStartSec?: number | null
+  skipEndSec?: number | null
 }
 
 /** 剧集分集的备用来源引用 */
@@ -882,6 +892,16 @@ export async function patchEpisode(
     episodeNo?: number
     /** 合集范围终点：`null` = 改回单集 */
     episodeNoEnd?: number | null
+    /**
+     * 前跳秒数（BUG-496，单集级）：`null` = 显式清空；省略字段 = 不改；
+     * 数字 ≥ 0 = 裁掉片头该秒数。
+     */
+    skipStartSec?: number | null
+    /**
+     * 后跳秒数（BUG-496，单集级）：`null` = 显式清空；省略字段 = 不改；
+     * 数字 ≥ 0 = 在该秒停（终点 ≤ 起点时后端静默丢弃终点）。
+     */
+    skipEndSec?: number | null
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/episodes/${id}`, {

@@ -237,8 +237,28 @@ interface DownloadState {
    * 上下文里 —— 改标题/介绍是**整理资料库**的动作，归媒体库（卡片、剧集分集面板），
    * 那里才看得到归属、排序与影响面。
    */
-  viewer: { items: ViewerItem[]; index: number; title?: string } | null
-  openViewer: (v: { items: ViewerItem[]; index: number; title?: string }) => void
+  /**
+   * BUG-506：播放页的**连播意图**。
+   *
+   * `true` = 用户明确要「多视频作为一个视频」（剧集页的「播放全部」），
+   * 时间轴才合并成一根贯通全局轴 `|---A---|---B---|`（BUG-491 的需求面）。
+   *
+   * `false` / 缺省 = 用户点的是**这一个视频**。此时 `items` 仍然是他可以左右切换
+   * 的浏览范围，但进度条**不再把整个范围画进同一个轴** —— 否则「点单集却出现
+   * 23 段」就是必然结果，「一个视频被画成无数段」是同一件事的两面。
+   */
+  viewer: {
+    items: ViewerItem[]
+    index: number
+    title?: string
+    continuous?: boolean
+  } | null
+  openViewer: (v: {
+    items: ViewerItem[]
+    index: number
+    title?: string
+    continuous?: boolean
+  }) => void
   setViewerIndex: (i: number) => void
   closeViewer: () => void
   /** 自动分类清单（daemon classify_rules 的去重分类名，如 Videos/Music/...）；供侧边栏「全部文件」下钻 */
