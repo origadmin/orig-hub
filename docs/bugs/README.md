@@ -534,6 +534,7 @@
 | BUG-516 | 语句计数型单测偶发假失败（全量并行下实测一次 351 passed / 1 failed，单跑恒过）：`list_tags_statement_count_constant_and_zero_count_kept_bug259`。已按「`tracing` callsite 兴趣进程级缓存」加防御（`Interest::always` + `rebuild_interest_cache`），但回退态连跑 4 次未复现 ⇒ 根因未证实，不标 fixed | open | engine |
 | BUG-517 | 文件管理面包屑回退：标题栏出现超 3 级 + 绝对禁止内容「成人短剧 ai短」外露（三写入点未过 cleanTitle、聚焦集链式拼接成 4 级、PROMO 漏禁止词） | fixed | shell |
 | BUG-518 | 下载行视觉契约反复回退：选择框灰=选/未选分不清、已下载显示成取消态、进度条不绿、大小格式乱、左余白不足（缺书面契约，凭感觉增量改导致来回破坏；接口层 native/sources 横跳同因） | fixed | download |
+| BUG-519 | 接口契约无统一标准文档：各域端点散落代码注释，无全域真源 ⇒ native/sources 横跳、tg_enabled 写死键、前端直连 TG 控制面等反复回退死循环 | fixed | standards |
 
 
 ## 历史欠账

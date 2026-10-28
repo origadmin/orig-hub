@@ -1,0 +1,265 @@
+---
+status: active
+scope: 全仓 HTTP 接口契约（download-engine daemon/orig-tg + tauri-shell 调用方）
+date: 2026-10-29
+enforced-by: 本文件为唯一接口真源；各 api/*.ts 注释、verify/*.py 探针、下载域细则见 docs/standards/download-api.md
+supersedes: 散落在 api/tg.ts、api/media.ts、api/daemon.ts、routes.rs 注释中的端点描述（以本文件为准）
+---
+
+# 接口标准契约（全域）
+
+> 立项原因（用户 2026-10-29）：「接口文档不应只有下载。TG插件、插件标准接口定义/作用、
+> 文件管理接口，各个接口都应该有标准定义。特别是插件应该有实现标准。不能胡乱实现。」
+>
+> 此前契约散落在各 `api/*.ts` 注释里，没有一份全域真源 ⇒ 各域各自造端点
+> （`/api/downloads/native` 横跳、`/api/sources` 被当列表、`tg_enabled` 写死键…），
+> 反复回退、进入修复死循环。本文件是**唯一**接口契约，任何新端点/插件必须先入本文件再实现。
+
+---
+
+## 0. 架构：两个 HTTP 服务
+
+| 服务 | 进程 | 默认端口 | 职责 | 端口真源 |
+|---|---|---|---|---|
+| **daemon** | `orig-daemon` | 19786（保留区可能顺延） | 下载引擎、受管根/文件枚举、配置真源、**托管并监管所有插件子进程（唯一执行者）** | `GET /api/config` 的 `port` 字段 |
+| **orig-tg** | `orig-tg`（daemon 子进程，自动重启） | 19787+（可能顺延） | Telegram 接入、媒体资料库、入库、缓存任务 | `GET /api/config` 的 `plugins[id=tg].port`（前端经 `setTgPort()` 覆盖初值） |
+
+**铁律**
+- 前端**绝不**硬编码 9876/9877/19786/19787——端口一律从 `/api/config` 现取（BUG-178）。
+- 壳（vite 5180）**只**与 daemon 通信；orig-tg 的控制端点（取消/重试/置顶缓存任务）必须经
+  daemon 代理（`/api/downloads/:id?action=...`，见 §6），**前端不得直连 orig-tg 控制面**（BUG-392）。
+- 前端与桌面壳各自只认 daemon 下发的端口；orig-tg 重启顺延端口后，控制动作仍由 daemon 按
+  `st.tg_port_state()` 单一真源转发，前端无感知。
+
+---
+
+## 1. 插件标准接口（实现标准 · 元规则）
+
+> 这是所有插件（当前 `tg`，未来 `bb`/其它）必须实现、前端必须按此消费的**统一契约**。
+> 它本身就是「不能胡乱实现」的护栏：插件名不得写进任何接口键，换插件前端零改动。
+
+### 1.1 插件身份与注册（后端 `routes.rs`）
+
+- 插件在 `PLUGINS: &[PluginSpec]` 注册，每项 `{ id, label }`。**新增插件只改这里 + 实现其端点组**。
+- `id`：稳定标识（`tg`/`bb`…），前端**唯一**识别依据；`label`：**由服务端下发**，前端不写死「Telegram」。
+- `/api/config` 里**禁止**出现 `tg_enabled` 这类把插件名写进契约的键（BUG-358）；
+  插件状态一律走 `plugins[]`，前端按 `id` 取自己那份，**不认识的 id 直接跳过**。
+
+### 1.2 插件生命周期（daemon 是唯一执行者）
+
+| 端点 | 方法 | 作用 | 契约 |
+|---|---|---|---|
+| `/api/plugins` | GET | 插件清单快照 | 返回 `plugins[]`（见 1.4） |
+| `/api/plugins/:id/enabled` | PUT | 启停插件（运行时生效 + 持久化 + 拉起/终止子进程） | body `{enabled:bool}`；`id` 不在 `PLUGINS` ⇒ 404 |
+| `/api/plugins/:id/restart` | POST | 重启插件托管的子进程 | daemon 执行；`id` 未启用 ⇒ 拒绝；body `{}` |
+| `PUT /api/config/tg` | PUT | **废弃别名** → `/api/plugins/tg/enabled` | 仅留兼容，新代码禁用以它 |
+| `POST /api/tg/restart` | POST | **废弃别名** → `/api/plugins/tg/restart` | 仅留兼容，新代码禁用以它 |
+
+### 1.3 插件职责边界
+
+- 插件 = **受 daemon 监管的子进程**，自己暴露一组 HTTP 端点（如 orig-tg 的 `/api/tg/*`、`/api/media/*`）。
+- 插件**不**拥有配置写权：下载路径是全部文件的唯一容器（库根 = `<下载路径>/library`，派生值），
+  由 **daemon** 统一写入并立即下推给 orig-tg（`saveDownloadConfig` 的 `tg_synced`/`tg_error`）；
+  前端**不得**保留直写 TG 的旁路（BUG-323）。
+- 插件**不**自建「列表/健康」平行面：来源健康走 daemon 的 `/api/sources`，任务列表走 `/api/downloads`。
+
+### 1.4 插件状态形状（`DaemonPlugin`）
+
+```ts
+interface DaemonPlugin {
+  id: string            // 稳定标识（前端唯一识别依据）
+  label: string         // 展示名（服务端下发，前端不写死）
+  enabled: boolean      // 用户是否开启（持久化）
+  running: boolean      // 子进程实际在跑（daemon 探活）
+  port?: number         // 子服务实际端口（daemon 唯一真源，可能顺延）
+  lastError?: string|null
+  health?: {            // 链路健康 + 自愈历史（BUG-351）
+    linkDown: boolean
+    downStreak: number
+    confirmsRequired: number
+    restarts: number
+    lastRestartAt: number|null
+    reason: string|null
+  } | null
+}
+```
+
+### 1.5 实现标准清单（新增/修改插件必检）
+
+1. 在 `PLUGINS` 注册 `{id,label}`，不写任何插件名硬编码键。
+2. 启停/重启只走 §1.2 两个端点；前端只**请求**，绝不自己 spawn/kill。
+3. 端点组挂在插件自有端口，控制动作经 daemon 代理（§6），端口只读 `plugins[].port`。
+4. 所有失败回 `{error:"..."}`；前端 wrap 成 `[METHOD URL]`（见 §7）。
+5. 任何新端点先入本文件 §2–§5，再写代码；无人调用的死端点禁止新增。
+
+---
+
+## 2. TG 插件接口（`orig-tg` `/api/tg/*`）
+
+> 作用：Telegram 登录态、频道/对话、监控、缓存任务编排、已入库媒体流。
+> 端口真源见 §0；以下 `:chat`/`:msg` 为 TG 坐标，串型传递（BUG-345：group_id > 2^53 必须走字符串）。
+
+| 域 | 端点 | 方法 | 作用 | 关键契约 |
+|---|---|---|---|---|
+| 登录 | `/api/tg/session` | GET | 登录阶段快照（在途去重，BUG-118） | — |
+| | `/api/tg/start` | POST | 发验证码到手机号（E.164） | body `{phone}` |
+| | `/api/tg/code` | POST | 提交验证码或 2FA 密码 | body `{phone, code|password}` |
+| 诊断 | `/api/tg/diag` | GET | 运行诊断（端口/客户端真实度/代理/阶段/凭证） | — |
+| | `/api/tg/logs?lines=N` | GET | 最近 N 条日志（新→旧） | — |
+| 对话 | `/api/tg/dialogs?limit&offset&refresh` | GET | 订阅频道（缓存优先 + 后台扫描） | `scanning` 真时前端轮询；兼容旧平铺数组 |
+| | `/api/tg/folders` | GET | 用户自定义分组 | — |
+| 监控·频道 | `/api/tg/monitor/channels` | GET/POST/DELETE | 监控频道列表/添加（幂等）/移除（保留入库） | POST body `{channelId,title,username?}` |
+| | `/api/tg/monitor/channels/:id/read` | POST | 标记已读（游标推进，不动监控关系） | 与「取消监控」无关 |
+| | `/api/tg/monitor/backfill` | POST | 历史回溯（登记目标，后台翻页） | body `{channelId,untilDate:YYYY-MM-DD}`；`kicked=false` 非失败 |
+| | `/api/tg/monitor/backfill/:id` | DELETE | 取消回溯（不回滚已入库） | — |
+| 监控·筛选 | `/api/tg/monitor/filters` | GET/POST/DELETE | 筛选规则（带命中条数） | POST 同关键词幂等，返 `{id}` |
+| | `/api/tg/monitor/filters/:id/read` | POST | 标记该规则命中已读（游标只进不退） | — |
+| | `/api/tg/monitor/filters/:id/messages` | GET | 规则命中列表（本地） | `before={date,channelId,messageId}` 三字段齐全（跨频道 message_id 不唯一） |
+| 监控·消息 | `/api/tg/monitor/messages?channelId&beforeId&q` | GET | 本地真列表（新→旧，不足回补 TG） | `beforeId` 历史游标（exclusive） |
+| | `/api/tg/monitor/sync` | POST | 手动增量同步 | `{started:false}` = 被合并挡下（非失败） |
+| | `/api/tg/monitor/search?q=` | GET | 跨频道全文查找（本地） | 命中带 `channelTitle` |
+| 媒体流 | `/api/tg/file/:chat/:msg` | GET | 在线媒体流（照片→JPEG；视频→Range） | `<img>/<video>` 直引 |
+| | `/api/tg/thumb/:chat/:msg` | GET | 缩略图（≤480px JPEG；无则 404） | 列表海报 |
+| | `/api/tg/local/:chat/:msg` | GET | 已缓存本地流（Range，不回源） | 未缓存 404 ⇒ 降级在线流 |
+| 缓存任务 | `/api/tg/cache/tasks` | GET | 当前唯一任务 + 排队摘要 | 挂载即恢复进度，轮询走这里 |
+| | `/api/tg/cache/tasks/by-item?refs=chat:msg,...` | GET | 批量按条目查任务态（剧集详情用） | `tasks[ref]=null` = 从未入队/记录已删（≠失败） |
+| | `/api/tg/cache/tasks` | POST | 入队（幂等两层：活跃复用 + 已入库拦下 `{alreadyIngested:true}`） | body `{chatId,messageIds,groupId?,titleHint?,seriesKey?,seriesHint?}`；`groupId` 必为 string |
+| | `/api/tg/cache/tasks/:id` | DELETE | 取消任务（间隙退出） | — |
+| | `/api/tg/cache/tasks/:id/items` | GET | 任务级组清单（序号全集 + 每条状态 + 真缺口） | 任务不存在 ⇒ 404 |
+| | `/api/tg/cache/tasks/:id/priority` | POST | 单条置顶/取消（`{top:true}` 或 `{priority:0}`；两者同给 ⇒ 422） | 置顶不抢占 |
+| | `/api/tg/cache/tasks/priority` | POST | 批量置顶/取消（一条不可置 ⇒ 整请求 422） | body `{ids,top?|priority?}` |
+| | `/api/tg/cache/tasks/all` | GET | 全量任务（缓存管理面板） | 无 `counts` 字段（BUG-347，计数客户端派生） |
+| 入库流 | `/api/tg/downloaded/:chat` | GET | 该频道已缓存清单 `{messageId:filePath}` | DB 为唯一真源 |
+| | `/api/tg/stored?q&type&downloaded&beforeId&limit` | GET | 缓存库跨频道聚合（新→旧） | — |
+| | `/api/tg/stored/:chat/:msg` | DELETE | 清单条本地缓存（删落盘 + 复位 downloaded；记录保留） | — |
+| | `/api/tg/cache/clear` | POST | 清理 TG 缓存（缩略图/临时媒体） | 4xx ⇒ 前端兜底提示 |
+
+> 注：缓存任务的**取消/重试/批量清/统计/预览**走 daemon 侧 `/api/cache/*`（§4），不经 orig-tg——
+> 保证端口真源与「一个控制入口」原则（BUG-392）。
+
+---
+
+## 3. 文件管理接口（daemon `/api/files`、`/api/fs/*`）
+
+> 作用：受管下载根的**成品事实枚举**与**目录浏览/受管根管理**。
+> 这两组语义不同，不得混用：`/api/files` 是「已落盘成品清单」，`/api/fs/dirs` 是「目录选择器」。
+
+| 端点 | 方法 | 作用 | 关键契约 |
+|---|---|---|---|
+| `/api/files` | GET | 受管根成品事实（含用户手动放入的文件） | 响应 `{roots:string[], files:FileFact[]}`；`roots=[]` 与「根下无成品」是两件事 |
+| `/api/files?path=<abs>` | DELETE | 删除受管成品（文件本体） | 路径须规范化后落在某受管根内（否则 403），须为普通文件（否则 404） |
+| `/api/fs/dirs` | GET | 只读目录浏览（WEB 替代系统对话框，BUG-323③） | 不传 `path` = 列文件系统根（Windows 盘符）；`{path,parent,entries,roots,truncated}` |
+| `/api/fs/dirs?path=` | GET | 列子目录 | 失败带可读原因（404 不存在 / 422 非绝对或非目录 / 403 无权）；**不得把失败渲染成「没有子目录」** |
+| `/api/fs/roots` | GET | 受管根集合（下载根 + 用户根） | 下载根 `locked:true`（不可删） |
+| `/api/fs/roots` | POST | 新增受管根（目录不存在也接受：先登记再导入） | body `{path}` |
+| `/api/fs/roots` | DELETE | 删除受管根 | 下载根恒 422（显式拒绝，不吞成幂等） |
+| `/api/fs/roots/primary` | POST | 切换主根（只改管理视图默认选中，不重定向写入） | body `{path}` |
+
+`FileFact` 形状：`{path,name,ext,category,kind,video|photo|audio|doc|archive|other,size,modified_at}`（详情见 `api/files.ts`）。
+
+---
+
+## 4. 缓存任务控制 / 统计 / 清理（daemon `/api/cache/*`）
+
+> 与 §2 的「入队/优先级」不同，这里走 daemon：保证单一控制入口与端口真源（BUG-392）。
+> 全量形态见 `api/tg.ts` 的 `CacheClearPreview`/`CacheClearResult` 等类型（两接口同形状，BUG-136）。
+
+| 端点 | 方法 | 作用 | 关键契约 |
+|---|---|---|---|
+| `/api/cache/tasks/:id/retry` | POST | 原任务重试（复位终态为 queued，复用同行） | 与「入队新行」区分 |
+| `/api/cache/tasks/:id` | DELETE | 删除单条任务记录（任何状态） | 活跃任务先置 cancelled 再删 |
+| `/api/cache/tasks?ids=1,2,3` | DELETE | 删除勾选的具体几条 | 空数组 ⇒ 422（防误清空） |
+| `/api/cache/tasks?scope=all|success|failed` | DELETE | 批量清除（范围走参，不造 N 个函数） | 仅 `all` 清活跃（先取消） |
+| `/api/cache/tasks/retry?ids=` | POST | 批量重试终态（只收 failed/cancelled/interrupted；含其它 ⇒ 整请求 422 不部分执行） | 返 `{ok,ids:[生效]}` |
+| `/api/cache/tasks/cancel?ids=` | POST | 批量取消活跃（只收 queued/running；含终态 ⇒ 422） | 同上结构 |
+| `/api/cache/stats` | GET | 缓存磁盘占用（`files/bytes/external`） | `external` 与 `CacheClearPreview` 同形状（BUG-136） |
+| `/api/cache/clear/preview?olderThanDays=` | GET | 清理影响面（只读，不产生删除） | `orphan`/`external`/`stale`/`failed`/`byChat`/`items` |
+| `/api/cache/clear` | POST | 清理缓存字节（条目与记录保留） | 范围 `ids|scope|无参(=all)` 互斥；`olderThanDays` 可选 |
+| `/api/cache/items/:id` | DELETE | 清单条已缓存字节（记录保留） | 无字节可清 ⇒ 422 |
+
+---
+
+## 5. 媒体资料库接口（orig-tg `/api/media/*`）
+
+> 作用：用户可管理的资料库——内容(item)、剧集(series/episode)、标签(tag)、整理/导出/扫描。
+> 与 TG 流水（§2）分离。枚举/校验规则见 `api/media.ts`（如 `SeriesKind` 枚举外值 PATCH 一律 422，BUG-258）。
+
+**内容**：`GET/POST /api/media/items`（列表/批量导入）· `GET/PATCH/DELETE /api/media/items/:id` ·
+`GET /api/media/items/by-ref` `by-refs`（按 source+ref 查 id，幂等）· `PUT /api/media/items/:id/tags` ·
+`GET /api/media/items/:id/raw`（原文件流，Range）· `GET /api/media/items/:id/thumb?w=`（服务端缩略图）·
+`GET /api/media/items/:id/stream`（兼容流，HEVC 实时转码）· `GET /api/media/stats`。
+
+**剧集**：`GET/POST /api/media/series` · `GET/PATCH/DELETE /api/media/series/:id` ·
+`PUT /api/media/series/:id/tags` · `POST /api/media/series/:id/episodes`（按槽位，`overwrite` 冲突 409）·
+`POST /api/media/series/:id/episodes/append`（顺序追加）· `POST /api/media/series/:id/merge`
+（body `{sourceId}` 或 `{sourceIds}`，**同一事务全成或全滚**，前端只发一个请求，BUG-407）·
+`POST /api/media/series/:id/recache-missing`（补缺）· `POST /api/media/series/:id/recache-gap`（组清单真缺口）·
+`GET /api/media/series/:id/manifest`（缺集灰条数据源）· `POST /api/media/series/:id/split`（人工拆剧）·
+`GET /api/media/export/preview` · `POST /api/media/export`（完备性闸口未过 ⇒ 422 + issues）。
+
+**分集**：`PATCH/DELETE /api/media/episodes/:id` · `POST /api/media/episodes/:id/sources`（挂备用源）·
+`POST /api/media/episodes/:id/sources/primary`（主备切换）· `DELETE /api/media/episodes/:id/sources/:itemId` ·
+`POST /api/media/episodes/:id/images`（replace-all，只收 photo，否则 422）·
+`DELETE /api/media/episodes/:id/images/:itemId` · `GET /api/media/episodes/:id/bindings`（统一挂载读模型）·
+`POST /api/media/episodes/:id/move`（换位，`moved:false`=边界如实回报）。
+
+**标签**：`GET/POST /api/media/tags` · `PATCH/DELETE /api/media/tags/:id`。
+
+**整理/扫描**：`POST /api/media/organize/preview` `apply`（预览与执行同形状，绝不改 blob/条目路径）·
+`GET /api/media/organize/presets` · `POST /api/media/scan`（本地扫描）。
+
+---
+
+## 6. 下载接口（单一列表端点 · 详见 download-api.md）
+
+> 完整细则见 `docs/standards/download-api.md`，此处只列契约铁律，避免重复。
+
+- **唯一列表端点**：`GET /api/downloads?scope=active|all`（`ActivitySnapshot`）。
+  `/api/downloads/native` **已删除**（BUG-466，自造的分裂端点）；`/api/activity` 退为废弃别名。
+- **唯一状态变更入口**：`POST /api/downloads/:id?action=pause|resume|cancel|retry|prefer|unprefer`，
+  按 `id` 前缀（`dl:`/`tg:`）由 daemon 服务端分流（BUG-392）；前端只认这一个入口。
+- 任务行：`POST /api/downloads`（新增）· `GET /api/downloads/:id` · `POST /api/downloads/:id/retry`
+  （无真续传，`resume:false`）· `DELETE /api/downloads/:id`。
+- 实时：`GET /api/events`（SSE：progress/completed/error/paused/resumed/deleted/activity）。
+- **`/api/sources` = 来源健康快照（~200B），不是列表**；`sources[].count` 已移除（BUG-395），
+  计数由消费端从返回数组本地派生。它与 `ActivitySnapshot.sources` 口径逐字一致。
+
+---
+
+## 7. 配置接口（daemon `/api/config*`）
+
+| 端点 | 方法 | 作用 | 关键契约 |
+|---|---|---|---|
+| `/api/config` | GET | 读取 daemon 配置（端口/路径/插件/代理/分类） | **端口真源**（`port`）；`plugins[]` 含各插件 `port`；`library_root` 为派生值 |
+| `/api/config/proxy` | PUT | 保存代理（运行时生效 + 持久化） | — |
+| `/api/config/classify` | PUT | 保存自动分类规则 | — |
+| `/api/config/download` | PUT | 保存下载目录（即时下推 orig-tg，`tg_synced`/`tg_error` 回报） | `dir:""` = 清除设置回退默认；**库根不可独立写** |
+| `/api/config/library` | PUT | **已废** | 库根是 `<下载路径>/library` 派生值，恒 422（编译期即不应有封装） |
+| `/api/proxy/verify` | POST | 验证代理连通性（对 api.telegram.org 探测） | 返 `{ok,latency_ms,status,target}` |
+
+---
+
+## 8. 跨域铁律（死循环护栏 · 不可违反）
+
+1. **单一列表端点**：下载只有 `/api/downloads`；`native` 端点已删、`/api/activity` 废弃别名。
+2. **`/api/sources` 是健康快照非列表**；无 `count` 字段；计数客户端派生。
+3. **无分裂插件端点**：插件控制只经 daemon 代理；端口真源只在 daemon（BUG-392）。
+4. **端口零硬编码**：一律从 `/api/config` 现取（BUG-178）。
+5. **错误形状** `{error:"..."}`；前端 wrap `[METHOD URL]`+状态（BUG-487），绝不裸显原文/原因。
+6. **Content-Type 仅当有请求体时设置**（BUG-241），避免跨源 OPTIONS 预检翻倍。
+7. **无 TG 直写配置**：下载路径 daemon 拥有并下推（BUG-323）；`PUT /api/config/tg` 仅别名。
+8. **插件按 `id` 识别**；`label` 服务端下发；未知 id 跳过；`tg_enabled` 式键禁止（BUG-358）。
+9. **在途去重 + TTL**：`/api/config`（4s）、`/api/tg/session`（BUG-316/118）避免并发重复调用。
+10. **派生值不可独立配置**：`library_root` 由下载路径派生，`PUT /api/config/library` 422（BUG-323）。
+11. **批量操作后端原子**：merge multi / recache / delete-by-ids 前端**必须单请求**，禁循环单条（BUG-407/249）。
+12. **计数派生非字段**：依赖数组本地派生的计数（BUG-347/395），类型如实反映线上形状。
+
+---
+
+## 9. 验收与护栏
+
+- 既有探针（不得退化）：`verify/verify_bug395_sources.py`（sources 形态 + 与 activity 口径一致）、
+  `verify/verify_bug_135_136.py`（media 删除 + cache stats 同形状）、`verify/verify_bug407_408_merge.py`（merge 原子）。
+- 任何新增端点须自带验收探针 + 至少一个**非恒绿**判据（变异必败）。
+- 本文件与 `module.md`（分层归属）、`download-api.md`（下载细则）、`breadcrumb.md`、
+  `download-row.md`、`download-progress.md` 共同构成设计标准体系；冲突以本文件为准。
