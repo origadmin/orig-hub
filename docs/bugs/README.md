@@ -536,6 +536,7 @@
 | BUG-518 | 下载行视觉契约反复回退：选择框灰=选/未选分不清、已下载显示成取消态、进度条不绿、大小格式乱、左余白不足（缺书面契约，凭感觉增量改导致来回破坏；接口层 native/sources 横跳同因） | fixed | engine+shell |
 | BUG-519 | 接口契约无统一标准文档：各域端点散落代码注释，无全域真源 ⇒ native/sources 横跳、tg_enabled 写死键、前端直连 TG 控制面等反复回退死循环 | fixed | standards |
 | BUG-520 | `api/downloads?scope=all` 与 `api/sources` 反复循环请求：activity 空载荷脏信号驱动全量回拉，缺「A 列表单次 + B 差分更新」刷新模型标准 | open | engine+shell |
+| BUG-521 | 插件类型模型未建立：PluginSpec 缺 kind 字段，四分类（binary/library/script/service）无契约，ffmpeg 接入被迫套 service 型或再写硬编码 | open | engine+shell |
 
 
 ## 历史欠账

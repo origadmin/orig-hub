@@ -142,6 +142,46 @@ daemon → 插件：请求捕获（pull）——按注册表路由，禁止按�
 4. 推送幂等：daemon 按 `row.id + 行内容指纹` 合并，重复推同一状态 = 无操作
    （等值短路下沉到服务端）。
 
+### 1.7 插件类型模型（kind · 运行形态维度）
+
+> 立项（用户 2026-10-29，入 BUG-521）：插件分四类——单体二进制（ffmpeg 这类外部程序）、
+> 库（.so 等可直接调用的）、脚本（纯 WEB 脚本）、二进制服务（TG 这类长驻服务）。
+> 四分类是**运行形态**维度，与 §1.6 的**数据供给**维度（provides/pull/push）**正交**：
+> kind 决定「daemon 如何装载/调用/隔离」，provides 决定「供什么数据」。任何 kind
+> 都可声明任何 provides 子集；§1.1–§1.6 既有条文默认描述 service 型，本节补全其余三型。
+
+**四型定义与判据**（区分判据 = 生命周期 × 执行位置 × 是否有自有端口）：
+
+| kind | 名称 | 实例 | 生命周期 | 执行位置 | 自有端口 | daemon 装载方式 |
+|---|---|---|---|---|---|---|
+| `service` | 二进制服务 | orig-tg | 长驻 | 独立进程 | 有（顺延） | spawn + 探活自愈（既有 §1.2–§1.4 全套） |
+| `binary` | 单体二进制 | ffmpeg | 短命、按任务调用 | 独立进程 | **无** | 按任务 spawn，收退出码/stdout/产物文件，进程即终 |
+| `library` | 库 | .so/.dll | 进程内 | **daemon 进程内** | 无 | FFI 直接调用；**必须**有隔离策略（见下） |
+| `script` | 纯 WEB 脚本 | — | 随页面加载 | **web 壳（webview）内** | 无 | 壳层加载执行；沙箱内无进程/文件系/直连网络能力 |
+
+**各型契约补充**：
+
+1. **`binary` 型**：无端口、无 `/api/plugin/*` 端点——它的数据面只有 §1.6 push
+   （转码开始/进度/完成/失败是离散事件，时机只有插件自己知道 ⇒ push 为主）。
+   产物（转码后文件）写进受管根，经 A 列表/文件枚举自然可见，不造旁路端点。
+   并发与队列由 daemon 统一编排（插件不自管队列），单任务超时与失败退出码必须回报。
+2. **`service` 型**：即现状 orig-tg 模式，§1.2–§1.6 全部适用（端口、控制代理、
+   SourceHealth、监管自愈）。**现存四处 `tg:` 硬编码是 service 型的债务实现**，
+   泛化后 TG 只是 service 型的首个用例，不是特例。
+3. **`library` 型**：FFI 调用在 daemon 进程内执行 ⇒ 库崩溃 = daemon 崩溃。
+   强约束：仅接受无 panic 边界的受信库，或经子进程包裹隔离后降级为 binary 型语义；
+   接入任何 library 型插件前必须先批隔离方案，**默认拒绝进程内直载**。
+4. **`script` 型**：跑在 web 壳层，不经过 daemon 进程 ⇒ 不能直接声明 provides
+   （daemon 无法路由到它）；其数据交互必须经壳层 → daemon 契约面。能力清单
+   （可调用的壳 API、存储、网络白名单）与安全边界在接入首个 script 插件前另行立项。
+
+**PluginSpec 扩展**：`{ id, label, kind, provides }`，`kind ∈ {service, binary, library, script}`
+（缺省 `service` 兼容现状）；`/api/plugins` 快照与 `/api/config.plugins[]` 如实下发 `kind`，
+前端按 kind 渲染不同的启停/诊断形态（binary 无端口无重启，script 无启停子进程）。
+
+**里程碑计划**：见 `docs/design/plugin-system-roadmap-2026-10-29.md`（M-P0～M-P4，
+BUG-520 地基 → 类型模型+注册表泛化 → ffmpeg binary 型接入 → TG 消硬编码回归验证 → script/library 延期项）。
+
 ---
 
 ## 2. TG 插件接口（`orig-tg` `/api/tg/*`）
