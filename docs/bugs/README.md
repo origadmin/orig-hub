@@ -537,6 +537,7 @@
 | BUG-519 | 接口契约无统一标准文档：各域端点散落代码注释，无全域真源 ⇒ native/sources 横跳、tg_enabled 写死键、前端直连 TG 控制面等反复回退死循环 | fixed | standards |
 | BUG-520 | `api/downloads?scope=all` 与 `api/sources` 反复循环请求：activity 空载荷脏信号驱动全量回拉，缺「A 列表单次 + B 差分更新」刷新模型标准 | open | engine+shell |
 | BUG-521 | 插件类型模型未建立：PluginSpec 缺 kind 字段，四分类（binary/library/script/service）无契约，ffmpeg 接入被迫套 service 型或再写硬编码 | open | engine+shell |
+| BUG-522 | 剧集详情/全局底栏绿色状态与调试元素被感知为「日志污染」：statusbar-conn 聚合速度 text-accent 绿字常驻 + 调试抽屉入口恒显，内部态污染内容区视觉主线 | open | shell |
 
 
 ## 历史欠账
