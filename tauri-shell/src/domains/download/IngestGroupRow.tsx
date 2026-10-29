@@ -197,7 +197,12 @@ export function IngestGroupRow({
           </label>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <Badge variant="secondary">{t('download.ingest.tgBadge')}</Badge>
+              {/*
+                BUG-550 复报（2026-10-29）：「TG 入库」标识**只在第二行**（下方来源行）。
+                此前标题行保留 Badge、第二行又放一份 ⇒ 同一标签出现两次 —— 用户原话
+                「入库下面行有了，上面不需要了，我之前说过了**移动**到下面，不是添加」。
+                标题行只留：名称 + 状态徽标（+ 优先/轮次）。
+              */}
               <p
                 className="truncate text-sm font-medium text-fg-strong"
                 title={latest.title || latest.itemKey}

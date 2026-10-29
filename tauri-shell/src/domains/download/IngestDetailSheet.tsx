@@ -61,9 +61,10 @@ const ENTRY_GRID =
   //
   // 列宽口径（沿用 BUG-492 的实测值，不重新拍脑袋）：
   //   类型 52px（「视频」两字 + 内边距）；大小 116px（`999.9 MB / 1.2 GB` 16 字符等宽 ≈106px）；
-  //   日期 92px（`YYYY-MM-DD`）；进度 44px（只剩条，状态词已归状态列）；状态 104px（最长 6 词）。
-  //   勾选 20px = `RowCheckbox` 的 h-5 w-5。
-  'grid grid-cols-[20px_52px_minmax(0,1fr)_116px_92px_44px_104px] items-center gap-x-2'
+  //   日期 92px（`YYYY-MM-DD`）；进度 52px（条 w-9 + 表头「下载进度」四字 12px ≈48px
+  //   —— 2026-10-29 复报：44px 装不下表头四字 ⇒ 标题折行，即「下载进度标题样式破坏」；
+  //   52px + 表头 nowrap 双保险）；状态 104px（最长 6 词）。勾选 20px = `RowCheckbox` 的 h-5 w-5。
+  'grid grid-cols-[20px_52px_minmax(0,1fr)_116px_92px_52px_104px] items-center gap-x-2'
 
 /** 传输域的「类型」口径：只认**载荷形态**，不认剧集槽位（BUG-493，见行内注释）。 */
 function kindKey(mediaType?: string | null): string {
@@ -254,9 +255,22 @@ export function IngestDetailSheet({
   const selectableIds = manifest
     ? manifest.entries.filter(isSelectableEntry).map((e) => e.messageId)
     : []
+  /**
+   * 全选框的状态口径（2026-10-29 复报，用户原话「当前状态应该是全选，如果有未选择
+   * 是半选，这些都是基础逻辑」）：**对齐复选框列的可见状态** —— 列内已下载行渲染
+   * 绿 √（`downloaded`，同样「看着是勾上」），全选框若只数 selection，就会出现
+   * 「整列都是 √、全选框却是空框」的自相矛盾。因此：
+   *   - 勾满 = 列内**全部条目**被标记（选中 ∪ 已下载）；
+   *   - 半选 = 有标记但未全覆盖；
+   *   - 空框 = 一个标记都没有。
+   * 点击语义不变：仍只翻转**可选项**（已下载的没有下载需求，不可勾掉）。
+   */
+  const markedCount = manifest
+    ? manifest.entries.filter((e) => e.hasBytes || selected.has(e.messageId)).length
+    : 0
   const allChecked =
-    selectableIds.length > 0 && selectableIds.every((id) => selected.has(id))
-  const someChecked = selectableIds.some((id) => selected.has(id))
+    manifest != null && manifest.entries.length > 0 && markedCount === manifest.entries.length
+  const someChecked = markedCount > 0 && !allChecked
 
   /**
    * 「条数」唯一口径（BUG-524 ④）：**总 / 已下载 / 待下载**，全部取自清单条目。
@@ -429,7 +443,10 @@ export function IngestDetailSheet({
                     <button
                       type="button"
                       onClick={() => setHelpOpen((v) => !v)}
-                      className="flex h-5 w-5 items-center justify-center rounded-full border border-border-subtle text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      /* 带圈 ? 标准形态（2026-10-29 用户裁定「带圈?不需要边框」）：
+                         圆形命中区 + hover 底色，**无边框** —— 规则已写入
+                         `docs/standards/buttons.md` §3（纯图标例外同段）。 */
+                      className="flex h-5 w-5 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg-mid"
                       title={t('download.ingest.helpAria')}
                       aria-label={t('download.ingest.helpAria')}
                       aria-expanded={helpOpen}
@@ -492,7 +509,7 @@ export function IngestDetailSheet({
                     {t('download.ingest.colSize')}
                   </span>
                   <span data-testid="ingest-sheet-col-date">{t('download.ingest.colDate')}</span>
-                  <span data-testid="ingest-sheet-col-progress">
+                  <span data-testid="ingest-sheet-col-progress" className="whitespace-nowrap">
                     {t('download.ingest.colProgress')}
                   </span>
                   <span data-testid="ingest-sheet-col-state">{t('download.ingest.colState')}</span>
@@ -719,8 +736,10 @@ export function IngestDetailSheet({
                         {dateText}
                       </span>
                       {/* BUG-547：进度列**只画条**；状态词归状态列（一列不干两件事）。
-                          已完成行**不画条** —— 100% 绿条是「进行中」的语言，
-                          完成态由状态列说「已完成」，两者并排会读成「还在跑」。 */}
+                          BUG-524 ③ 复报（2026-10-29 用户裁定，推翻「完成行不画条」）：
+                          「进度条没有显示——之前是被合并的条件，不符合当前需求」+ 前一轮
+                          「下面进度完成用绿条吧」⇒ **每行恒画条**：完成行 = 满绿条
+                          （rowPct=100、不动画），进行中 = 真实百分比，未开始 = 空槽。 */}
                       <span
                         className="flex items-center"
                         data-testid="ingest-sheet-entry-progress"
@@ -728,15 +747,13 @@ export function IngestDetailSheet({
                         data-status={stdStatus.key}
                         title={accumSec > 0 ? t('tg.manifestAccum', { s: accumSec }) : undefined}
                       >
-                        {stdStatus.key === 'done' ? null : (
-                          <Progress
-                            value={rowPct}
-                            tone="success"
-                            animated={inFlight && !e.hasBytes}
-                            className="w-9 shrink-0"
-                            smoothMs={600}
-                          />
-                        )}
+                        <Progress
+                          value={rowPct}
+                          tone="success"
+                          animated={inFlight && !e.hasBytes}
+                          className="w-9 shrink-0"
+                          smoothMs={600}
+                        />
                       </span>
                       {/* BUG-547：状态列 = 标准 6 词之一（唯一真源 `download-status.md`），
                           不带百分比（进度已在条上，`data-pct` 供探针断言）。 */}

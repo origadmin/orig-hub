@@ -82,7 +82,9 @@ async function main() {
         const cb = li.querySelector('[data-testid="ingest-sheet-entry-checkbox"]')
         const prog = li.querySelector('[data-testid="ingest-sheet-entry-progress"]')
         // 注意：Progress 组件不渲染 role="progressbar"（根 div + 内部填充 div），
-        // 判「画没画条」只能看进度槽里**有没有元素子节点** —— done 行渲染 null ⇒ 无子节点。
+        // 判「画没画条」只能看进度槽里**有没有元素子节点**。
+        // 2026-10-29 复报裁定：**每行恒画条**（完成行 = 满绿条）——
+        // 旧判据「done 行渲染 null ⇒ 无子节点」已被用户推翻，方向翻转。
         const hasBar = !!(prog && prog.firstElementChild)
         return {
           bytes: li.getAttribute('data-bytes'),
@@ -112,8 +114,9 @@ async function main() {
       if (!ALLOWED.has(r.state || '')) {
         fails.push(`547: 非标准状态词「${r.state}」（文本「${r.stateText}」）`)
       }
-      // 547-③ done 行不画条
-      if (r.state === 'done' && r.hasBar) fails.push('547: 已完成行仍画进度条')
+      // 547-③（2026-10-29 复报翻转）：每行恒画条，done 行 = 满绿条（pct=100）
+      if (!r.hasBar) fails.push('547复报: 行缺进度条（2026-10-29 裁定：每行恒画条，完成行满绿条）')
+      if (r.state === 'done' && r.pct !== '100') fails.push(`547复报: 已完成行进度非 100%（pct=${r.pct}）`)
       // 548-①/② 可勾选判据 = 没字节
       if (r.bytes === '1' && r.checkboxDisabled === false) fails.push('548: 已入库行（bytes=1）checkbox 未禁用')
       if (r.bytes === '0' && r.checkboxDisabled === true) notes.push('548: 有未下载行 checkbox 被禁用（可能因任务进行中 isActive，需人工区分）')
