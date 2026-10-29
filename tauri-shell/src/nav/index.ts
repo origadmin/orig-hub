@@ -186,13 +186,16 @@ export const DEFAULT_NAV: NavState = {
   tgMode: DEFAULT_TG_MODE,
 }
 
-/** 设置域的分区锚点（M0-T07 七区块；`data-sec` 与 prototype 一致）。 */
+/**
+ * 设置域的分区锚点（BUG-578：`engine` + `telegram` 收敛为 `plugins`；
+ * `data-sec` 与 prototype 一致）。插件管理是全部插件（service + binary）
+ * 状态与动作的唯一家，「关于」只留版本与日志。
+ */
 export type SettingsSection =
   | 'general'
   | 'downloads'
   | 'network'
-  | 'engine'
-  | 'telegram'
+  | 'plugins'
   | 'share'
   | 'about'
 
@@ -200,8 +203,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   'downloads',
   'general',
   'network',
-  'engine',
-  'telegram',
+  'plugins',
   'share',
   'about',
 ]

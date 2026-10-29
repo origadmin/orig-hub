@@ -148,11 +148,11 @@ async function main() {
     // 进设置页。两个坑都在这里（首版就在此 FATAL）：
     // 1) 定位用 `data-testid` —— `nav button[title=…]` 既依赖翻译文案，又会命中**设置页自身的
     //    aside>nav**（它也渲染「通用/下载与存储/…」按钮），是不同的导航层；
-    // 2) M0-T07 起清理入口挂在**「Telegram 插件」**区块（原先在「常规」）——
+    // 2) BUG-578 起清理入口挂在**「插件管理」**区块（TG 卡内）——
     //    不切区块就永远等不到它。
     const entry = page.locator('[data-testid="clear-cache-files"]').first()
     const usage = page.locator('[data-testid="clear-cache-usage"]').first()
-    const tabTg = page.locator('[data-testid="settings-tab-telegram"]').first()
+    const tabTg = page.locator('[data-testid="settings-tab-plugins"]').first()
 
     /** 进设置页 → 切到「Telegram 插件」。`delayPreview` > 0 时把预览请求卡住，用于造「判据未就绪」态。 */
     const openSettings = async (delayPreview = 0) => {

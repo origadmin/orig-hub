@@ -298,7 +298,7 @@ function fmtClock(ts: number): string {
    * TG 未绑定引导区的出口：跳到设置页（→ 账号 Tab）复用已有的绑定入口。
    * 不在此处另起一套登录流程 —— 登录表单归 `AccountsPanel`，只有一份实现。
    */
-  const handleGoAccounts = useEvent(() => handleNavigate('settings', { section: 'telegram' }))
+  const handleGoAccounts = useEvent(() => handleNavigate('settings', { section: 'plugins' }))
   /**
    * 入库流水线 → 媒体库的跨视图出口。
    *

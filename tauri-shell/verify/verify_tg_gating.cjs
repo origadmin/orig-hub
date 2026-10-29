@@ -47,8 +47,8 @@ const DAEMON_PORT = Number(
 const OUT_DIR = process.env.ORIG_VERIFY_OUT || path.join(os.tmpdir(), 'orighub-verify-tggating')
 const NAV_TIMEOUT_MS = Number(process.env.ORIG_VERIFY_NAV_TIMEOUT || 45000)
 
-/** 设置页 TG 开关所在区块（M0-T07 起在「Telegram 插件」，默认区块是 general） */
-const TG_SECTION_TESTID = 'settings-tab-telegram'
+/** 设置页 TG 开关所在区块（BUG-578 起「插件管理」为全部插件唯一家） */
+const TG_SECTION_TESTID = 'settings-tab-plugins'
 
 const results = []
 
@@ -184,6 +184,10 @@ async function main() {
             'tg-unbound-guide',
             'tg-panel-broken',
             'tg-monitor-list',
+            // BUG-578 时代核实（TgPanel.tsx现行）：正常态的监控入口/过滤器条也是
+            // 可读状态锚点 —— 旧清单只认 tg-monitor-list，而它要等监控页签展开
+            // 才渲染，首屏正常态会被误判成白板（预存陈旧断言，与本档结构收敛无关）。
+            'tg-monitor-menu',
           ].some(id => Boolean(document.querySelector(`[data-testid="${id}"]`))),
         { timeout: 10000, intervalMs: 200 },
       )
@@ -197,6 +201,7 @@ async function main() {
         'tg-unbound-guide',
         'tg-panel-broken',
         'tg-monitor-list',
+        'tg-monitor-menu',
       ].filter(id => Boolean(document.querySelector(`[data-testid="${id}"]`))),
     )
     check(
@@ -225,11 +230,13 @@ async function main() {
     }, TG_SECTION_TESTID)
 
     // 状态文案由异步 getConfig 填充 → 有界轮询到目标文案。
+    // BUG-578：运行中态可带「 · 端口 N」后缀（BUG-233 语义随迁）⇒ 按前缀匹配。
     const wantStatus = tgEnabled ? (tgRunning ? '运行中' : '启动失败') : '已停止'
     await page.waitForFunction(
       want =>
-        (document.querySelector('[data-testid="tg-toggle-status"]')?.textContent || '').trim() ===
-        want,
+        (document.querySelector('[data-testid="tg-toggle-status"]')?.textContent || '')
+          .trim()
+          .startsWith(want),
       { timeout: 8000, intervalMs: 150, args: [wantStatus] },
     ).catch(() => {})
 
@@ -255,8 +262,8 @@ async function main() {
     if (tgUi.error) console.log(`[verify:tggating] settings TG error = ${JSON.stringify(tgUi.error)}`)
 
     check(
-      `设置页 TG 状态文案如实（期望「${wantStatus}」）`,
-      () => tgUi.status === wantStatus,
+      `设置页 TG 状态文案如实（期望以「${wantStatus}」开头）`,
+      () => tgUi.status.startsWith(wantStatus),
       `ui=${JSON.stringify(tgUi.status)} want=${JSON.stringify(wantStatus)}`,
     )
 

@@ -43,8 +43,8 @@ const OUT_DIR =
   process.env.ORIG_VERIFY_OUT || path.join(os.tmpdir(), 'orighub-verify-tgownership')
 const NAV_TIMEOUT_MS = Number(process.env.ORIG_VERIFY_NAV_TIMEOUT || 45000)
 
-/** M0-T07 起 TG 开关与账号区同驻「Telegram 插件」区块（原 general + accounts 两个页签） */
-const TG_SECTION = 'settings-tab-telegram'
+/** BUG-578 起 TG 开关、账号区与全部插件同驻「插件管理」区块 */
+const TG_SECTION = 'settings-tab-plugins'
 /** BUG-178 前「待办被说成故障」的那句原话 —— 现在任何页面都不许再出现 */
 const FORBIDDEN_PHRASE = 'Telegram 不可用'
 /** 手动运维入口的文案 —— 重启/kill 归 daemon，不该留给用户点 */
@@ -215,8 +215,9 @@ async function main() {
     )
     console.log(`[verify:tgowner] 设置页 TG 状态 = ${JSON.stringify(status)}`)
     check(
-      `设置页 TG 状态 = daemon 服务层原值（期望「${wantStatus}」）`,
-      () => status === wantStatus,
+      `设置页 TG 状态 = daemon 服务层原值（期望以「${wantStatus}」开头）`,
+      // BUG-578：运行中态可带「 · 端口 N」后缀（BUG-233 语义随迁）⇒ 按前缀匹配。
+      () => status.startsWith(wantStatus),
       `ui=${JSON.stringify(status)} want=${JSON.stringify(wantStatus)}`,
     )
 

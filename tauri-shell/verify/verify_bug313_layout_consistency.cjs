@@ -10,7 +10,7 @@
  *   ① SectionCard 契约含 p-5（20px 内边距）且默认节奏 space-y-5；
  *   ② SettingsPanel / AccountsPanel 中**不再有**手写区块卡 class（单一真源）；
  *   ③ AccountsPanel 无页级 h3、无 mx-auto max-w-2xl（去寄生）；
- *   ④ SettingsPanel 恰 7 个页级 h3（每页签一个，network 的 proxy 标题已降级）；
+ *   ④ SettingsPanel 恰 6 个页级 h3（每页签一个，BUG-578 起 7 分区收敛为 6）；
  *   ⑤ i18n accounts.disabledHint 双语齐全（停用态解释，不允许空壳卡）。
  *
  * 运行时锚（getComputedStyle 实量，不数 testid）：
@@ -67,7 +67,7 @@ const srcChecks = () => {
   check('源码③：AccountsPanel 无页级 h3（标题已降级为区块级）', !/<h3\b/.test(SRC.accounts))
   check('源码③：AccountsPanel 无 mx-auto max-w-2xl（去页面级容器）', !/mx-auto max-w-2xl/.test(SRC.accounts))
   const h3 = (SRC.settings.match(/<h3\b/g) || []).length
-  check('源码④：SettingsPanel 恰 7 个页级 h3（每页签一个）', h3 === 7, `count=${h3}`)
+  check('源码④：SettingsPanel 恰 6 个页级 h3（每页签一个，BUG-578 分区收敛）', h3 === 6, `count=${h3}`)
   check('源码④：SettingsPanel 从 ./ui/section-card 引入', /from '\.\/ui\/section-card'/.test(SRC.settings))
   check('源码⑤：i18n accounts.disabledHint 双语齐全',
     typeof SRC.zh['accounts.disabledHint'] === 'string' && SRC.zh['accounts.disabledHint'].length > 0
@@ -159,9 +159,9 @@ window.__b313 = {
 const TABS = [
   { id: 'downloads', sec: 'downloads' },
   { id: 'network', sec: 'network-nics' },
-  { id: 'telegram', sec: 'telegram' },
+  // BUG-578：telegram + engine 两分区收敛为 plugins
+  { id: 'plugins', sec: 'plugins' },
   { id: 'general', sec: 'general' },
-  { id: 'engine', sec: 'engine' },
   { id: 'share', sec: 'share' },
   { id: 'about', sec: 'about' },
 ]
@@ -229,23 +229,23 @@ async function main() {
     }
 
     /* ── 反证：注入必须 FAIL，还原必须自证 ── */
-    await page.evaluate(() => document.querySelector('[data-testid="settings-tab-telegram"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="settings-tab-plugins"]').click())
     await new Promise((r) => setTimeout(r, 350))
     const before = await page.evaluate(() => window.__b313.hash())
 
     // F1：第二个 h3 → ⑧ 必须红
     const f1 = await page.evaluate(() => {
-      const root = window.__b313.scope('telegram')
+      const root = window.__b313.scope('plugins')
       const h = document.createElement('h3')
       h.textContent = 'FAKE-SECOND-HEADING'
-      document.querySelector('div[data-sec="telegram"]').appendChild(h)
+      document.querySelector('div[data-sec="plugins"]').appendChild(h)
       return window.__b313.audit(root).h3Count
     })
     check('反证 F1：注入第二个 h3 后计数变 2（⑧ 非恒真）', f1 === 2, `h3Count=${f1}`)
 
     // F2：卡中卡 → ⑦ 必须红
     const f2 = await page.evaluate(() => {
-      const root = window.__b313.scope('telegram')
+      const root = window.__b313.scope('plugins')
       const cards = window.__b313.cards().filter((c) => root.contains(c))
       if (cards.length < 2) return -1
       const clone = cards[0].cloneNode(true)
@@ -256,7 +256,7 @@ async function main() {
 
     // F3：padding 改 16px → ⑥ 必须红
     const f3 = await page.evaluate(() => {
-      const root = window.__b313.scope('telegram')
+      const root = window.__b313.scope('plugins')
       const cards = window.__b313.cards().filter((c) => root.contains(c))
       if (cards.length === 0) return -1
       cards[0].style.padding = '16px'
@@ -266,7 +266,7 @@ async function main() {
 
     // 还原 + 自证（剥空 style 后哈希须与注入前一致）
     const after = await page.evaluate(() => {
-      document.querySelectorAll('div[data-sec="telegram"] h3').forEach((h) => {
+      document.querySelectorAll('div[data-sec="plugins"] h3').forEach((h) => {
         if ((h.innerText || '').includes('FAKE-SECOND-HEADING')) h.remove()
       })
       // F2 注入的克隆卡与 F3 的内联样式一并精确还原。

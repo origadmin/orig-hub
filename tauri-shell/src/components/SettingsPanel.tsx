@@ -56,8 +56,9 @@ const SECTIONS: { id: SettingsSection; labelKey: string; descKey: string }[] = [
   { id: 'downloads', labelKey: 'sec.downloads', descKey: 'sec.downloads.desc' },
   { id: 'general', labelKey: 'sec.general', descKey: 'sec.general.desc' },
   { id: 'network', labelKey: 'sec.network', descKey: 'sec.network.desc' },
-  { id: 'engine', labelKey: 'sec.engine', descKey: 'sec.engine.desc' },
-  { id: 'telegram', labelKey: 'sec.telegram', descKey: 'sec.telegram.desc' },
+  // BUG-578：`engine` + `telegram` 收敛为统一的「插件管理」——全部插件
+  // （service + binary）的状态与动作只有一个家（用户裁定，参考 FluxDown）。
+  { id: 'plugins', labelKey: 'sec.plugins', descKey: 'sec.plugins.desc' },
   { id: 'share', labelKey: 'sec.share', descKey: 'sec.share.desc' },
   { id: 'about', labelKey: 'sec.about', descKey: 'sec.about.desc' },
 ]
@@ -216,9 +217,6 @@ export function SettingsPanel({
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
   const tgDown = Boolean(tgHealth?.link_down)
-  /** 近期重启窗口：15 分钟内重启过 ⇒ 状态点转琥珀色（它是「莫名挂了」的直接来源） */
-  const tgRecentlyRestarted =
-    !!tgHealth?.last_restart_at && Date.now() / 1000 - tgHealth.last_restart_at < 900
   const [activeTab, setActiveTab] = useState<SettingsSection>(section ?? 'downloads')
   /**
    * 分区锚点受控同步（M0-T07）：外部（`navigate('settings',{section})`）改分区时
@@ -1125,16 +1123,26 @@ export function SettingsPanel({
             </div>
           )}
 
-          {activeTab === 'telegram' && (
-            <div className="mx-auto max-w-2xl space-y-6" data-sec="telegram">
+          {/*
+            插件管理（BUG-578：`engine` + `telegram` 分区收敛于此）。
+            **全部插件状态与动作的唯一家**（用户裁定，参考 FluxDown 单一组件页）：
+            - service 型（tg）：启停开关 + 状态 + 失败原因 + 缓存清理 + 账号区；
+            - binary 型（ffmpeg / yt-dlp）：注册表驱动的探测状态卡；
+            - daemon 不可达：显式提示（取不到 ≠ 没有，不隐藏区块）。
+            「关于」不再重复渲染插件状态（状态与动作只在一处安放）；
+            BUG-302 的硬件加速/路径指定/受管安装落地时归入组件卡扩展位。
+          */}
+          {activeTab === 'plugins' && (
+            <div className="mx-auto max-w-2xl space-y-6" data-sec="plugins">
               <div>
-                <h3 className="text-lg font-semibold text-fg-strong">{t('tg.sectionHeading')}</h3>
-                <SectionDesc>{t('tg.sectionSub')}</SectionDesc>
+                <h3 className="text-lg font-semibold text-fg-strong">{t('plugins.heading')}</h3>
+                <SectionDesc>{t('plugins.sub')}</SectionDesc>
               </div>
 
-              {/* 启停 + 状态 + 失败原因（M0-T07：自「通用」区迁入本区块）。
-                  旧注释「TG 不可用时侧栏入口被摘除」随 M0-T05 作废（入口常驻），
-                  但**这里的呈现仍是必要的**：入口只负责让人进得来，原因说明仍在设置里。 */}
+              {/* TG 服务插件卡：启停 + 状态 + 失败原因（M0-T07 起，原「Telegram 插件」区块整体迁入）。
+                  开了却没在跑 = 拉起失败（danger），**不是**「启动中」——旧文案在永久失败
+                  （如端口落在系统保留区）时会一直显示「启动中」，把 daemon 的失职伪装成
+                  「再等等就好了」（BUG-177）。 */}
               <SectionCard>
                   {/* TG 模块：启停开关 + 状态 + 清理缓存（属「通用」，不归「账号」） */}
                   <div>
@@ -1151,9 +1159,6 @@ export function SettingsPanel({
                         <span
                           className={cn(
                             'text-[11px]',
-                            // 开了却没在跑 = 拉起失败（danger），**不是**「启动中」：
-                            // 旧文案在永久失败（如端口落在系统保留区）时会一直显示「启动中」，
-                            // 把 daemon 的失职伪装成「再等等就好了」（BUG-177）。
                             tgEnabled && !tgRunning
                               ? 'text-danger'
                               : tgRunning
@@ -1167,6 +1172,11 @@ export function SettingsPanel({
                               ? t('tg.running')
                               : t('tg.startFailed')
                             : t('tg.stopped')}
+                          {/* 端口随服务层状态同屏（BUG-233 语义随迁，BUG-578）：
+                              运行中 ⇒ 用户能直接看到服务落在哪个端口。 */}
+                          {tgEnabled && tgRunning && tgService.port
+                            ? ` · ${t('about.port')} ${tgService.port}`
+                            : ''}
                         </span>
                         <Switch
                           checked={tgEnabled}
@@ -1181,14 +1191,41 @@ export function SettingsPanel({
                       </div>
                     </div>
 
-                    {/* 失败原因可见（BUG-177）：TG 不可用时侧栏入口被摘除，
-                        这里是用户唯一能知道「为什么没有 TG」的地方。 */}
+                    {/* 失败原因可见（BUG-177）：这里是用户唯一能知道「为什么没有 TG」的地方。 */}
                     {tgEnabled && !tgRunning && tgError ? (
                       <p
                         className="mt-2 rounded-md bg-danger/10 px-3 py-2 text-[11px] leading-relaxed text-danger"
                         data-testid="tg-toggle-error"
                       >
                         {t('tg.startFailedHint', { reason: tgError })}
+                      </p>
+                    ) : null}
+
+                    {/* 链路层状态（BUG-233 语义随迁，BUG-578）：服务在跑 ≠ 链路可用，
+                        两件事不合并成一个含糊的绿点。 */}
+                    {tgEnabled && tgRunning ? (
+                      <p className="mt-2 text-[11px] text-muted" data-testid="tg-link-state">
+                        {tgDown
+                          ? t('plugins.tgLinkNotReady')
+                          : tgLink.state === 'ready'
+                            ? t('plugins.tgLinkReady')
+                            : t('plugins.tgLinkNotReady')}
+                      </p>
+                    ) : null}
+
+                    {/* 自愈历史必须可见（BUG-351 语义随迁，BUG-578）：daemon 巡检会在链路
+                        连续不可用时重启 orig-tg（每次重启都会打断在传缓存任务），瞬时
+                        running 快照看不出这件事 —— 直出「累计重启 N 次 · 最近 <时间>」。 */}
+                    {tgEnabled && tgHealth?.restarts ? (
+                      <p
+                        className="mt-2 rounded-md bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning"
+                        data-testid="tg-restarts"
+                      >
+                        {t('plugins.tgRestarts', { n: tgHealth.restarts })}
+                        {tgHealth.last_restart_at
+                          ? ` · ${t('plugins.tgLastRestart', { at: formatClock(tgHealth.last_restart_at) })}`
+                          : ''}
+                        {tgHealth.reason ? ` · ${tgHealth.reason}` : ''}
                       </p>
                     ) : null}
 
@@ -1235,12 +1272,31 @@ export function SettingsPanel({
               </SectionCard>
 
               {/*
-                账号管理区（M0-T07：原「账号」页签整体迁入）。
+                账号管理区（TG 账号随 TG 服务插件同住「插件管理」，BUG-578）。
                 `AccountsPanel` 自带布局与横幅，此处只提供容器与分区归属。
                 M7（BUG-238）多账户化时数据契约预留 `account_id`，UI 仍单账户。
               */}
               {/* Account panel section: AccountsPanel owns block-level layout (BUG-313) */}
               <AccountsPanel />
+
+              {/*
+                binary 型组件（ffmpeg / yt-dlp）：注册表驱动（BUG-238 M-P2 + BUG-578 落位）。
+                判据（§1.7）：binary 无端口无启停，`installed` 是唯一可用性事实；
+                来源三档如实显示（手动指定 > 应用内 > 系统 PATH，BUG-237 §3.4.1）。
+                未安装也**不隐藏** —— 「缺席」是用户排查功能失效的第一现场。
+              */}
+              {binaryPlugins.length > 0 ? (
+                <BinaryPluginCards plugins={binaryPlugins} testPrefix="plugins-binary" />
+              ) : (
+                <SectionCard gap="none" data-testid="plugins-binary-unavailable">
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    {t('plugins.binaryUnavailable')}
+                  </p>
+                </SectionCard>
+              )}
+              <SectionCard gap="none">
+                <p className="text-[11px] leading-relaxed text-muted">{t('plugins.residualHint')}</p>
+              </SectionCard>
             </div>
           )}
 
@@ -1567,34 +1623,10 @@ export function SettingsPanel({
           )}
 
           {/*
-            播放引擎区块（BUG-238 M-P2 起填充）。
-            binary 插件（ffmpeg / yt-dlp）的**实时探测状态**落在这里 —— 用户报障
-            「配置里没有任何反应」的直接根因就是此区块只剩 M5 占位文案，而探测能力
-            （binary_tool_snapshot）已先行落地。这里只渲染**真实状态**：已安装 = 绿点
-            + 版本 + 来源 + 路径；未安装 = 红点「未安装」，不隐藏。仍然不放**不可用
-            的控件**（路径指定 / 硬件加速 / 受管安装是 M5=BUG-302 的活，摆出来就是
-            BUG-148 的假控件复发）。
+            「播放引擎」分区已撤销（BUG-578）：binary 组件卡归「插件管理」；
+            BUG-302（硬件加速/路径指定/受管安装）落地时归 ffmpeg 组件卡扩展位，
+            不再另立分区——插件能力不该有第二个家。
           */}
-          {activeTab === 'engine' && (
-            <div className="mx-auto max-w-2xl space-y-6" data-sec="engine">
-              <div>
-                <h3 className="text-lg font-semibold text-fg-strong">{t('engine.heading')}</h3>
-                <SectionDesc>{t('engine.sub')}</SectionDesc>
-              </div>
-              {binaryPlugins.length > 0 ? (
-                <BinaryPluginCards plugins={binaryPlugins} testPrefix="engine-binary" />
-              ) : (
-                <SectionCard gap="none" data-testid="engine-binary-unavailable">
-                  <p className="text-[11px] leading-relaxed text-muted">
-                    {t('engine.binaryUnavailable')}
-                  </p>
-                </SectionCard>
-              )}
-              <SectionCard gap="none">
-                <p className="text-[11px] leading-relaxed text-muted">{t('engine.residualHint')}</p>
-              </SectionCard>
-            </div>
-          )}
 
           {/*
             共享区块占位（M0-T07；M6 = BUG-303 填充）。
@@ -1642,93 +1674,9 @@ export function SettingsPanel({
               </SectionCard>
 
               {/*
-                Telegram 插件状态（BUG-233）：关于页此前只有下载引擎一项，
-                TG 是可选插件却不见踪影 —— 用户想确认「TG 到底在不在跑」只能去常规页签翻开关。
-                服务层（进程）与链路层（Telegram）分开呈现，与常规页签的语义一致（BUG-178）：
-                「插件：运行中」与「Telegram 不可用」是两件事，不合并成一个含糊的绿点。
-                这里只读状态，开关仍在「常规」页签 —— 状态与动作不重复安放。
+                插件状态卡已全部迁入「插件管理」分区（BUG-578）——关于页回归
+                版本与日志二事，插件状态不再重复渲染（状态与动作只在一处安放）。
               */}
-              <SectionCard data-testid="about-tg">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-[13px] font-medium text-fg-strong">{t('about.tgPlugin')}</p>
-                    <p className="mt-0.5 text-[11px] text-muted">
-                      {!tgEnabled
-                        ? t('about.tgLinkOff')
-                        : // BUG-351：daemon 判定链路不可用时同样如实说「未连接」
-                          // （此前只看前端自探的会话态，daemon 重启期间两者会打架）。
-                          tgDown
-                          ? t('about.tgLinkNotReady')
-                          : tgLink.state === 'ready'
-                            ? t('about.tgLinkReady')
-                            : t('about.tgLinkNotReady')}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <span
-                      className={cn(
-                        'h-2 w-2 rounded-full',
-                        // 判据顺序是设计的一部分：**链路 down / 近期重启过**优先于
-                        // 「进程在跑」—— 反过来写（先判 running ⇒ 绿）会把重启事实
-                        // 短路掉，界面重新回到「两个状态都是好的」（BUG-351 的现象）。
-                        !tgEnabled
-                          ? 'bg-muted'
-                          : tgDown || tgRecentlyRestarted
-                            ? 'bg-warning'
-                            : tgRunning
-                              ? 'bg-success'
-                              : 'bg-danger',
-                      )}
-                      data-testid="about-tg-dot"
-                    />
-                    <span className="text-fg-mid" data-testid="about-tg-status">
-                      {!tgEnabled
-                        ? t('about.tgOff')
-                        : !tgRunning
-                          ? t('about.tgDead')
-                          : tgDown
-                            ? t('about.tgLinkDown')
-                            : t('about.tgRunning')}
-                      {tgEnabled && tgRunning && tgService.port
-                        ? ` · ${t('about.port')} ${tgService.port}`
-                        : ''}
-                    </span>
-                  </div>
-                </div>
-                {/*
-                  BUG-351：自愈历史必须可见。daemon 巡检会在链路**连续**不可用时
-                  重启 orig-tg（每次重启都会打断在传缓存任务），此前界面只有瞬时
-                  `running` 快照 ⇒ 系统每 5 分钟自杀重启一次，关于页两个绿点照常亮。
-                  这里直出「累计重启 N 次 · 最近 <时间>」，让「莫名挂了」有据可查。
-                */}
-                {tgEnabled && tgHealth?.restarts ? (
-                  <p
-                    className="rounded-md bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning"
-                    data-testid="about-tg-restarts"
-                  >
-                    {t('about.tgRestarts', { n: tgHealth.restarts })}
-                    {tgHealth.last_restart_at
-                      ? ` · ${t('about.tgLastRestart', { at: formatClock(tgHealth.last_restart_at) })}`
-                      : ''}
-                    {tgHealth.reason ? ` · ${tgHealth.reason}` : ''}
-                  </p>
-                ) : null}
-                {tgEnabled && !tgRunning && tgError ? (
-                  <p
-                    className="rounded-md bg-danger/10 px-3 py-2 text-[11px] leading-relaxed text-danger"
-                    data-testid="about-tg-error"
-                  >
-                    {t('tg.startFailedHint', { reason: tgError })}
-                  </p>
-                ) : null}
-                            </SectionCard>
-
-              {/*
-                binary 型插件（BUG-238 M-P2，用户 2026-10-29 裁定最高优先级）：
-                与「播放引擎」区块共用 `BinaryPluginCards` —— 注册表驱动，
-                新增 binary 插件 = daemon 注册表加一行，前端零改动。
-              */}
-              <BinaryPluginCards plugins={binaryPlugins} testPrefix="about-binary" />
 
               {/*
                 调试日志（BUG-243）：把**日志路径**摆到关于页，出错时用户照路径就能查，
