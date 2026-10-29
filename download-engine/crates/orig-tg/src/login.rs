@@ -165,6 +165,35 @@ pub struct Thumbnail {
     pub bytes: Vec<u8>,
 }
 
+/// `t.me` 帖子链接的解析结果（BUG-544-B）。
+///
+/// 为什么需要它：消息正文里出现的 `https://t.me/<user>/<id>` 目前只当纯文本渲染，
+/// 用户看不到被引用的那条内容（「这种链接内容能不能实现详情嵌入？和普通内容一样显示？」）。
+/// 本结构是「把链接变成应用内卡片」所需的全部事实，**不含渲染决定**：
+/// 卡片长什么样、要不要标「链接」、点击跳到哪，都由前端按标准渲染。
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkPreview {
+    /// 被引用消息所在会话（Bot API 对话 id 空间）。
+    ///
+    /// 前端拿它拼 `/api/tg/thumb/:chat_id/:message_id` —— 因此后端解析成功后
+    /// 必须把该 peer 放进 `peer_cache`，否则缩略图会因 `resolve_peer` 未命中而 404。
+    #[serde(rename = "chatId")]
+    pub chat_id: i64,
+    /// 被引用消息 id。
+    #[serde(rename = "messageId")]
+    pub message_id: i64,
+    /// 会话标题（频道名 / 群名）；解不到时为空串，前端降级显示 `@username`。
+    pub title: String,
+    pub username: Option<String>,
+    /// 被引用消息本体：媒体元数据 + 正文。纯文本消息 `hasMedia = false`。
+    pub item: MediaItem,
+    /// 是否可能取到缩略图（前端据此决定先请求还是直接给占位）。
+    #[serde(rename = "hasThumb")]
+    pub has_thumb: bool,
+    /// 规范化后的原链接（`https://t.me/<user>/<id>`），供「打开原链接」使用。
+    pub url: String,
+}
+
 /// 一次媒体下载的落盘结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadOutcome {
@@ -400,6 +429,18 @@ pub trait Client: Send + Sync {
         chat_id: i64,
         message_id: i64,
     ) -> Result<Option<MediaItem>, ClientError>;
+
+    /// 解析 `t.me` 帖子链接，返回被引用消息的内容（BUG-544-B）。
+    ///
+    /// **默认返回 `Ok(None)`**：这是刻意的 —— mock / 不可用客户端共 6 个实现不该
+    /// 为「一条新能力」买单，且「解析不出」在前端的语义是「降级为纯链接」，
+    /// 与「实现不存在」表现一致。真实实现（`GrammersClient`）覆写。
+    ///
+    /// 约定：任何解不出的情况（不是 t.me 链接 / 私有频道 / 无权限 / 消息已删）
+    /// 都返回 `Ok(None)`，**不报错** —— 一条链接解不出不该让整条消息渲染失败。
+    async fn link_preview(&self, _url: &str) -> Result<Option<LinkPreview>, ClientError> {
+        Ok(None)
+    }
 }
 
 /// 登录流程错误。

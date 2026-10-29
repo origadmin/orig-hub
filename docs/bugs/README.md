@@ -559,7 +559,7 @@
 | BUG-541 | 文件管理刷新按钮三项不一致：尺寸 `xs` vs 同排 `sm`、`outline` 无底色 vs 有底、与动作组间距 0（缺统一标准） | fixed | shell |
 | BUG-542 | TG 监控入口按钮违反标题行按钮规则：手写 `<button>`、`h-7`、无底无边框，与同排 `sm` 有底按钮不一致 | fixed | shell |
 | BUG-543 | 详情栏监控状态在标题行内且为纯文本——应在 header 右端，形态为下拉选中（可写） | fixed | shell |
-| BUG-544 | 收藏（Saved Messages）内容不可见（`bot_api_dialog_id()` 对 self user 返回 None 被误杀）；t.me 帖子链接无法详情内嵌 | open | engine+shell |
+| BUG-544 | 收藏（Saved Messages）内容不可见（`bot_api_dialog_id()` 对 self user 返回 None 被误杀）；t.me 帖子链接无法详情内嵌 | partial | engine+shell |
 | BUG-545 | 监控状态缺第三态「自动入库」：`monitored_channel` 无去向列、`monitor.rs` 无入库调用点（目标暂定收藏） | open | engine+shell |
 
 

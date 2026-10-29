@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, ChevronUp, History, Plus, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronUp, History, Link2, Plus, Search } from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
 import { Input } from './ui/input'
@@ -31,10 +31,12 @@ import {
   tgFileUrl,
   tgLocalFileUrl,
   tgThumbUrl,
+  fetchTgLinkPreview,
   getCacheTask,
   enqueueCacheTask,
   cancelCacheTask,
 } from '../api/tg'
+import type { TgLinkPreview } from '../api/tg'
 import type {
   TgCacheTask,
   TgChannel,
@@ -2081,6 +2083,19 @@ export function TgPanel(
   const onBubbleDownload = useEvent((item: FeedItem) => void doDownload(item))
   const onBubbleOpen = useEvent((item: FeedItem) => void openDownloaded(item))
   const onBubblePreview = useEvent((item: FeedItem) => openPlayable(item, [item], 0))
+  /**
+   * BUG-544-B：链接卡片「在应用内打开」。
+   *
+   * 复用既有定位循环（`setLocateReq` + `onTgModeChange(channel:<id>)`），
+   * 不新造一套滚动/翻页逻辑 —— 那条循环已经处理了「不在当前页要连续翻页」
+   * 与「翻完仍没有就如实报错」，第二套必然与它分叉。
+   */
+  const onBubbleOpenLink = useEvent((chatId: number, messageId: number) => {
+    cameFromListRef.current = null
+    onTgModeChange(`channel:${chatId}`)
+    setHighlightKey(null)
+    setLocateReq({ chatId, messageId })
+  })
   const onAlbumDownload = useEvent((items: FeedItem[]) => void downloadAlbum(items))
   /* BUG-470 → BUG-484：单条 / 整组「缓存入库」的入口回调（恒定引用，保住子气泡的 memo） */
   const onBubbleCacheIngest = useEvent((item: FeedItem) =>
@@ -3106,6 +3121,7 @@ export function TgPanel(
                                 onCacheIngest={onBubbleCacheIngest}
                                 onOpenDownloaded={onBubbleOpen}
                                 onPreview={onBubblePreview}
+                                onOpenLink={onBubbleOpenLink}
                               />
                               {playable ? (
                                 <div className="mt-1 flex justify-end">
@@ -3360,6 +3376,7 @@ export function TgPanel(
                         onCacheIngest={onBubbleCacheIngest}
                         onOpenDownloaded={onBubbleOpen}
                         onPreview={onBubblePreview}
+                        onOpenLink={onBubbleOpenLink}
                       />
                     ) : (
                       <AlbumBubble
@@ -3468,6 +3485,125 @@ function mergeFeed(older: FeedItem[], current: FeedItem[]): FeedItem[] {
   return out
 }
 
+/**
+ * 消息正文里的 `t.me` 帖子链接 → 应用内引用卡片（BUG-544-B）。
+ *
+ * 为什么不是「把链接渲染成蓝色可点文字」：用户 2026-10-29 的原话是
+ * 「这种链接内容能不能实现详情嵌入？和普通内容一样显示？补充链接跳转和差别标记」
+ * —— 他要看见**被引用的那条内容本身**，而不只是一个跳转入口。
+ *
+ * 三条纪律：
+ *   1. **差别标记**：卡片带 `data-origin="link"` + `Link2` 图标 + 「链接」字样，
+ *      与原生消息（`data-origin` 缺省）在 DOM 与视觉上都可区分，不伪装成本频道消息；
+ *   2. **解不出就降级**：`fetchTgLinkPreview` 返回 `null` 时不渲染卡片，
+ *      链接仍以纯文本留在正文里（不显示「加载失败」，不把失败伪装成内容）；
+ *   3. **不阻塞正文**：请求在 effect 里发，卡片回填前正文已经可读。
+ */
+const TME_LINK_RE = /https?:\/\/(?:www\.)?(?:t|telegram)\.me\/[A-Za-z0-9_]{2,}\/\d+/g
+
+/** 从正文里取出 t.me 帖子链接（去重，最多 2 条 —— 一条消息挂 5 张卡片不是阅读形态）。 */
+function extractTmeLinks(text: string): string[] {
+  const found = text.match(TME_LINK_RE)
+  if (!found) return []
+  return Array.from(new Set(found)).slice(0, 2)
+}
+
+const LinkEmbeds = memo(function LinkEmbeds({
+  text,
+  onOpen,
+}: {
+  text?: string
+  /** 应用内跳转：切到该频道并定位这条消息（走既有定位循环，不新造滚动逻辑）。 */
+  onOpen?: (chatId: number, messageId: number) => void
+}) {
+  const { t } = useTranslation()
+  const links = useMemo(() => (text ? extractTmeLinks(text) : []), [text])
+  const [previews, setPreviews] = useState<Record<string, TgLinkPreview | null>>({})
+  /** 已发起过请求的 URL：`previews` 变化不该重发同一条（幂等，不是性能优化）。 */
+  const asked = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    let cancelled = false
+    for (const url of links) {
+      if (asked.current.has(url)) continue
+      asked.current.add(url)
+      void fetchTgLinkPreview(url)
+        .then((p) => {
+          if (!cancelled) setPreviews((prev) => ({ ...prev, [url]: p }))
+        })
+        .catch(() => {
+          // 链路不可用等硬失败：同样按「解不出」处理 —— 降级为纯链接，不弹错。
+          if (!cancelled) setPreviews((prev) => ({ ...prev, [url]: null }))
+        })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [links])
+
+  if (links.length === 0) return null
+
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5">
+      {links.map((url) => {
+        const p = previews[url]
+        if (!p) return null // 未回 / 解不出 ⇒ 正文里的链接就是唯一呈现
+        const title = p.title || (p.username ? `@${p.username}` : url)
+        const body = p.item.caption?.trim() || p.item.fileName || ''
+        return (
+          <div
+            key={url}
+            data-testid="tg-link-embed"
+            data-origin="link"
+            className="flex gap-2 rounded-lg border border-border-subtle bg-surface-2/60 p-2"
+          >
+            {p.hasThumb ? (
+              <img
+                src={tgThumbUrl(p.chatId, p.messageId)}
+                alt=""
+                loading="lazy"
+                className="h-16 w-24 shrink-0 rounded object-cover"
+              />
+            ) : null}
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex items-center gap-1 text-[12px] text-muted">
+                <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="shrink-0">{t('tg.linkTag')}</span>
+                <span className="truncate">· {title}</span>
+              </span>
+              {body ? (
+                <p className="line-clamp-3 break-words text-[12px] leading-snug text-fg-strong">
+                  {body}
+                </p>
+              ) : null}
+              <div className="mt-auto flex items-center gap-3 pt-0.5">
+                {onOpen ? (
+                  <button
+                    type="button"
+                    data-testid="tg-link-open-app"
+                    className="text-[12px] text-accent hover:underline"
+                    onClick={() => onOpen(p.chatId, p.messageId)}
+                  >
+                    {t('tg.linkOpenInApp')}
+                  </button>
+                ) : null}
+                <a
+                  href={p.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[12px] text-muted hover:text-fg-strong"
+                >
+                  {t('tg.linkOpenOriginal')}
+                </a>
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+})
+
 /** 单条媒体消息气泡（频道风格，全部靠左） */
 /**
  * 单条消息气泡。**memo 化 + 数据回传式回调**（流畅度规则）：
@@ -3494,6 +3630,8 @@ const MessageBubble = memo(function MessageBubble(props: {
   onCacheIngest?: (item: FeedItem) => void
   onOpenDownloaded: (item: FeedItem) => void
   onPreview: (item: FeedItem) => void
+  /** BUG-544-B：链接卡片「在应用内打开」——切频道 + 定位该消息。 */
+  onOpenLink?: (chatId: number, messageId: number) => void
 }) {
   const {
     item: m,
@@ -3505,6 +3643,7 @@ const MessageBubble = memo(function MessageBubble(props: {
     onCacheIngest,
     onOpenDownloaded,
     onPreview,
+    onOpenLink,
   } = props
   const { t, language } = useTranslation()
   /** 入口文案按当前语言取（BUG-484 定稿「缓存入库」，内联双语文案） */
@@ -3686,6 +3825,7 @@ const MessageBubble = memo(function MessageBubble(props: {
                   {m.caption}
                 </p>
               )}
+              <LinkEmbeds text={m.caption} onOpen={onOpenLink} />
               {bubbleMeta()}
             </div>
           </div>
@@ -3708,6 +3848,7 @@ const MessageBubble = memo(function MessageBubble(props: {
                 {m.caption}
               </p>
             )}
+            <LinkEmbeds text={m.caption} onOpen={onOpenLink} />
             {bubbleMeta()}
           </>
         )}

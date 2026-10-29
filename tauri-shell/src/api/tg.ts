@@ -428,6 +428,40 @@ export function tgThumbUrl(chatId: number | string, messageId: number | string):
 }
 
 /**
+ * 被引用帖子（`t.me/<user>/<id>` 的解析结果，BUG-544-B）。
+ *
+ * `item` 复用 `TgMediaItem`：纯文本消息 `hasMedia=false`、正文在 `caption` 里，
+ * 因此卡片渲染与「普通内容」共用同一套字段，不需要第二套模型。
+ */
+export interface TgLinkPreview {
+  /** 被引用消息所在会话（Bot API 对话 id 空间）。 */
+  chatId: number
+  messageId: number
+  /** 会话标题；解不到时为空串，前端降级显示 `@username`。 */
+  title: string
+  username?: string | null
+  /** 是否可能取到缩略图（`tgThumbUrl(chatId, messageId)`）。 */
+  hasThumb: boolean
+  /** 规范化原链接（`https://t.me/<user>/<id>`）。 */
+  url: string
+  item: TgMediaItem
+}
+
+/**
+ * GET /api/tg/link?url= — 解析 t.me 帖子链接（BUG-544-B）。
+ *
+ * **返回 `null` 不是错误**：私有频道 / 已删除 / 无权限 / 不是帖子链接都走这条路，
+ * 调用方据此把链接保留为纯文本（降级），不要显示「加载失败」。
+ * 只有链路本身不可用才抛错（503）。
+ */
+export async function fetchTgLinkPreview(url: string): Promise<TgLinkPreview | null> {
+  const res = await request<{ preview: TgLinkPreview | null }>(
+    `/api/tg/link?url=${encodeURIComponent(url)}`,
+  )
+  return res.preview ?? null
+}
+
+/**
  * orig-tg 的**配置读写通道已整体移除**（BUG-323）。
  *
  * 原因：下载路径是整个引擎的唯一根（受管根 / 权限边界），库根 = 其下 `library`，

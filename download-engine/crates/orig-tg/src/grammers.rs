@@ -35,8 +35,8 @@ use tokio::sync::Mutex;
 
 use crate::config::Config;
 use crate::login::{
-    dialog_display_title, Channel, Client, ClientError, DownloadOutcome, Folder, LoginPhase,
-    MediaItem, MediaRange, MediaStream, SessionView, Thumbnail,
+    dialog_display_title, Channel, Client, ClientError, DownloadOutcome, Folder, LinkPreview,
+    LoginPhase, MediaItem, MediaRange, MediaStream, SessionView, Thumbnail,
 };
 
 /// 把 panic payload 转成可读字符串（BUG-106）。
@@ -1229,6 +1229,80 @@ impl Client for GrammersClient {
         }))
     }
 
+    /// `t.me` 帖子链接解析（BUG-544-B）。
+    ///
+    /// 与 [`Client::message_meta`] 的差别：入口是**链接**而不是 `(chat_id, message_id)`，
+    /// 因此多一步 `resolve_username`。三条约定：
+    ///   1. 解析成功**必须**把 peer 塞进 `peer_cache` —— 前端随后按 `chatId/messageId`
+    ///      请求缩略图，`thumb` 走 `resolve_peer` 缓存未命中会直接 404（卡片变灰块）；
+    ///   2. 任何解不出的情况返回 `Ok(None)`、**不报错**：一条链接解不出不该让整条消息
+    ///      渲染失败，前端据此降级为纯链接（判据 5 的降级分支）；
+    ///   3. 只认 `t.me/<username>/<id>`。`t.me/c/<internal>/<id>` 需要 access_hash，
+    ///      链接里没有 ⇒ 按「解不出」处理，不猜。
+    async fn link_preview(&self, url: &str) -> Result<Option<LinkPreview>, ClientError> {
+        let Some(link) = parse_tme_link(url) else {
+            return Ok(None);
+        };
+        let peer = match self.inner.resolve_username(&link.username).await {
+            Ok(Some(p)) => p,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err(self.rpc_err(e)),
+        };
+        // 身份不可判定（self user 等）按解不出处理 —— 与 `channel_from_dialog` 同一口径。
+        let Some(chat_id) = peer.id().bot_api_dialog_id() else {
+            return Ok(None);
+        };
+        let Some(peer_ref) = peer.to_ref().await.ok().flatten() else {
+            return Ok(None);
+        };
+        let found = self
+            .inner
+            .get_messages_by_id(peer_ref, &[link.message_id as i32])
+            .await
+            .map_err(|e| self.rpc_err(e))?
+            .into_iter()
+            .find_map(|m| m);
+        let Some(message) = found else {
+            return Ok(None);
+        };
+        // 先回填缓存再返回：缩略图请求紧跟在这次响应之后到达。
+        self.peer_cache.lock().await.insert(chat_id, peer_ref);
+
+        let (media_type, mime_type, size, file_name, duration, width, height) =
+            match classify_media(message.media()) {
+                Some((t, mime, sz, name, dur, w, h)) => (Some(t), mime, sz, name, dur, w, h),
+                None => (None, None, None, None, None, None, None),
+            };
+        let text = message.text();
+        let item = MediaItem {
+            id: message.id() as i64,
+            caption: if text.is_empty() {
+                None
+            } else {
+                Some(text.to_string())
+            },
+            mime_type,
+            size,
+            media_type: media_type.clone(),
+            file_name,
+            date: Some(message.date().timestamp()),
+            duration,
+            width,
+            height,
+            group_id: None,
+            has_media: media_type.is_some(),
+        };
+        Ok(Some(LinkPreview {
+            chat_id,
+            message_id: message.id() as i64,
+            title: peer.name().unwrap_or_default().to_string(),
+            username: Some(link.username.clone()),
+            has_thumb: item.has_media,
+            item,
+            url: format!("https://t.me/{}/{}", link.username, link.message_id),
+        }))
+    }
+
     /// 单块下载请求的字节数（介于 grammers 的 MIN=4KiB 与 MAX=512KiB 之间）。
     async fn media(
         &self,
@@ -2021,6 +2095,50 @@ fn extension_for_mime(mime: &str) -> Option<&'static str> {
 ///
 /// BUG-113：`width`/`height` 取自文档属性（视频 `w/h`、图片 `ImageSize`），
 /// 是「哪个源更清晰」的唯一可靠依据 —— 不能靠到达先后猜。
+/// `t.me` 帖子链接的解析产物（BUG-544-B）。
+struct TmeLink {
+    /// 频道/群/用户的公开用户名（不带 `@`）。
+    username: String,
+    /// 帖子消息号。
+    message_id: i64,
+}
+
+/// 解析 `t.me/<username>/<id>`（BUG-544-B）。
+///
+/// 接受：`https://t.me/x/1`、`http://t.me/x/1`、`t.me/x/1`、`https://telegram.me/x/1`、
+/// 带 `?single` / `#comment`、带尾斜杠。
+///
+/// 拒绝（`None`，由调用方降级为纯链接）：
+/// - `t.me/c/<internal>/<id>`：私有频道的内部 id 需要 `access_hash`，链接里没有；
+/// - `t.me/+<hash>`：邀请链接，不是帖子；
+/// - `t.me/s/<user>`：网页预览页，没有消息号；
+/// - `t.me/<user>`：只有用户名。
+fn parse_tme_link(url: &str) -> Option<TmeLink> {
+    let s = url.trim();
+    let s = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .unwrap_or(s);
+    let s = s
+        .strip_prefix("t.me/")
+        .or_else(|| s.strip_prefix("telegram.me/"))
+        .or_else(|| s.strip_prefix("www.t.me/"))?;
+    // 去掉 query（`?single`）与 fragment，再去尾斜杠。
+    let s = s.split(['?', '#']).next().unwrap_or(s);
+    let s = s.trim_end_matches('/');
+    let mut parts = s.split('/');
+    let username = parts.next()?;
+    let id = parts.next()?;
+    if username.is_empty() || username == "c" || username == "s" || username.starts_with('+') {
+        return None;
+    }
+    let message_id: i64 = id.parse().ok()?;
+    (message_id > 0).then_some(TmeLink {
+        username: username.to_string(),
+        message_id,
+    })
+}
+
 fn classify_media(
     media: Option<Media>,
 ) -> Option<(

@@ -44,6 +44,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/tg/diag", get(diag))
         .route("/api/tg/dialogs", get(dialogs))
         .route("/api/tg/folders", get(folders))
+        // BUG-544-B：t.me 帖子链接 → 应用内引用卡片所需的事实（解不出返回 null）。
+        .route("/api/tg/link", get(link_preview))
         .route("/api/tg/thumb/:chat_id/:message_id", get(thumb))
         .route("/api/tg/file/:chat_id/:message_id", get(media_file))
         .route("/api/tg/local/:chat_id/:message_id", get(local_file))
@@ -825,6 +827,41 @@ struct MsgQuery {
 
 fn default_limit() -> u32 {
     30
+}
+
+/// `GET /api/tg/link?url=...` 的入参（BUG-544-B）。
+#[derive(Deserialize)]
+struct LinkQuery {
+    /// 原始 `t.me` 链接（前端从消息正文里提取出来，原样传，不预解析）。
+    url: String,
+}
+
+/// GET /api/tg/link?url=<t.me 链接> — 解析被引用的帖子（BUG-544-B）。
+///
+/// 返回 `{"preview": {...}}` 或 `{"preview": null}`：
+/// **解不出不是错误**（私有频道 / 已删除 / 无权限 / 不是帖子链接），前端据此降级为纯链接。
+/// 只有「链路本身挂了」才 503 —— 与 `messages` 同一分诊口径（BUG-106）。
+async fn link_preview(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<LinkQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    ensure_authorized(&st).await?;
+    match st.client.link_preview(&q.url).await {
+        Ok(p) => Ok(Json(json!({ "preview": p }))),
+        Err(e) => {
+            let reason = e.to_string();
+            let hint = if st.client.link_alive() {
+                "link preview failed"
+            } else {
+                "MTProto link is down; restart orig-tg to recover"
+            };
+            st.push_log(&format!("/api/tg/link?url={}: failed -> {reason}", q.url));
+            Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &format!("{hint}: {reason}"),
+            ))
+        }
+    }
 }
 
 async fn messages(
