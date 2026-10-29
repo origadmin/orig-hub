@@ -88,6 +88,12 @@ export interface FilesActions {
   createSeries: () => void
   export: () => void
   manageTags: () => void
+  /**
+   * BUG-576：剧集下钻态的「返回」——由 `MediaLibraryPanel` 注册、`ContextBar`
+   * 标题行左端调用（返回按钮已从详情卡迁到页面标题行最左侧，提案 1 落位）。
+   * 经 ref 转发（注册侧保闭包常青），面板卸载即注销 ⇒ 按钮整簇不渲染。
+   */
+  backFromSeries: () => void
 }
 
 /** TG 有界退避探测：最多 5 次、每次间隔 1.5s（启动期，非轮询；BUG-097） */

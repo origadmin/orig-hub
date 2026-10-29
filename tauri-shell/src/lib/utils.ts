@@ -107,6 +107,31 @@ export function formatBytes(bytes: number, decimals = 1): string {
   return `${(bytes / Math.pow(k, i)).toFixed(decimals)} ${sizes[i]}`
 }
 
+/**
+ * 传输读数「已下 / 总量」的**共享单位**紧凑形态（BUG-575）。
+ *
+ * 用户 2026-10-30 裁定：`165.3 MB / 296.6 MB` 这种两遍重复单位的形态「间隔太大」
+ * ——它既浪费横向空间（正是大小列被截断的帮凶），又在同一列里读起来啰嗦。
+ * BT 明细（迅雷 / qBittorrent）的标准形态是**同单位共享一个单位词**：
+ *   - 同单位（含 done=0 视作与 total 同单位）⇒ `165.3 / 296.6 MB`、`0 / 296.6 MB`；
+ *   - 跨单位 ⇒ 各自带（`999.9 MB / 1.2 GB`），单位不同删谁都不诚实。
+ * 总量未知/非正数 ⇒ 退回单值形态（与 `formatBytes` 同口径，不造 `— / —`）。
+ */
+export function formatBytesPair(done: number, total: number): string {
+  if (!total || total <= 0) return formatBytes(done)
+  const k = 1024
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
+  const idx = (b: number) =>
+    b <= 0 ? 0 : Math.min(Math.floor(Math.log(b) / Math.log(k)), sizes.length - 1)
+  const ti = idx(total)
+  const di = done > 0 ? idx(done) : ti // done=0 与 total 同单位（`0 / 296.6 MB`）
+  if (di === ti) {
+    const div = Math.pow(k, ti)
+    return `${(done / div).toFixed(1)} / ${(total / div).toFixed(1)} ${sizes[ti]}`
+  }
+  return `${formatBytes(done)} / ${formatBytes(total)}`
+}
+
 /** 速度（字节/秒）→ 人类可读 */
 export function formatSpeed(bytesPerSec: number): string {
   if (!bytesPerSec || bytesPerSec <= 0) return '—'

@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { Radar } from 'lucide-react'
+import { ArrowLeft, Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
 import { libraryGroupOf, fileCategoryOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
@@ -124,6 +124,18 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
    * 尾节由 `MediaLibraryPanel` 写进 store（剧名只有它知道），这里只读。
    */
   const crumb = useStore((s) => s.filesCrumb)
+  /**
+   * BUG-576：剧集下钻态的「返回」在**页面标题行最左侧**（用户 2026-10-30 裁定
+   * 「返回按钮位置不正确,标题最左侧,并使用标题按钮标准」；即 2026-10-29 提案 1 的
+   * 正确落位——标题指本栏，不是详情卡）。样式 = `buttons.md` §1.1 标题行动作组
+   * 标准形态：共享 `Button`、`sm`（h-8）、`subtle`（有底有框，BUG-542 同款）、
+   * 文案「返回」（2 字 ≤4 ✓）、与标题间距 12px（`gap-3`）。动作体经
+   * `filesActions.backFromSeries` 注册表接线（MediaLibraryPanel 持有下钻状态）；
+   * 面板卸载即注销 ⇒ 按钮不渲染（不呈现死按钮）。testid 沿用 `series-back`
+   * （既有验收脚本以它作「在详情页」标记与退出入口，动作语义不变）。
+   */
+  const filesActions = useStore((s) => s.filesActions)
+  const isSeriesDrill = view === 'files' && fmode.startsWith('series:')
 
   // 副标题层级（BUG-404 / BUG-517）：整体最多「视图标题 › 副标题」两级副标题，
   // 即面包屑恒为 3 个固定位 —— 文件管理 › 剧集 › 标题。下钻到剧集时固定为
@@ -147,32 +159,47 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
     parts.push(t(`download.${dlFilter}`))
   }
   return (
-    <span className="flex min-w-0 items-baseline gap-1.5">
-      <span
-        className="shrink-0 truncate text-sm font-semibold text-fg-strong"
-        title={t(TITLE_KEY[view])}
-        data-testid="page-title"
-      >
-        {t(TITLE_KEY[view])}
-      </span>
-      {parts.map((part, i) => {
-        const last = i === parts.length - 1
-        return (
-          <span key={i} className="flex min-w-0 items-baseline gap-1.5">
-            <span className="shrink-0 text-[13px] text-muted">›</span>
-            <span
-              className={
-                last
-                  ? 'min-w-0 truncate text-[13px] font-medium text-fg-mid'
-                  : 'min-w-0 truncate text-[13px] text-muted'
-              }
-              data-testid="context-bar-sub"
-            >
-              {part}
+    <span className="flex min-w-0 items-center gap-3">
+      {isSeriesDrill && filesActions?.backFromSeries ? (
+        <Button
+          type="button"
+          variant={TONE_VARIANT.subtle}
+          size="sm"
+          className="shrink-0"
+          onClick={filesActions.backFromSeries}
+          data-testid="series-back"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('media.series.back')}
+        </Button>
+      ) : null}
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span
+          className="shrink-0 truncate text-sm font-semibold text-fg-strong"
+          title={t(TITLE_KEY[view])}
+          data-testid="page-title"
+        >
+          {t(TITLE_KEY[view])}
+        </span>
+        {parts.map((part, i) => {
+          const last = i === parts.length - 1
+          return (
+            <span key={i} className="flex min-w-0 items-baseline gap-1.5">
+              <span className="shrink-0 text-[13px] text-muted">›</span>
+              <span
+                className={
+                  last
+                    ? 'min-w-0 truncate text-[13px] font-medium text-fg-mid'
+                    : 'min-w-0 truncate text-[13px] text-muted'
+                }
+                data-testid="context-bar-sub"
+              >
+                {part}
+              </span>
             </span>
-          </span>
-        )
-      })}
+          )
+        })}
+      </span>
     </span>
   )
 })

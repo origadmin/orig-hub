@@ -4,7 +4,7 @@ import { Badge } from '../../components/ui/badge'
 import { Progress } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
 import { useTranslation } from '../../i18n'
-import {formatBytes, formatEta, formatSpeed, formatStamp} from '../../lib/utils'
+import {formatBytes, formatBytesPair, formatEta, formatSpeed, formatStamp} from '../../lib/utils'
 import { getCacheTaskItems } from '../../api/tg'
 import type { GroupManifest } from '../../types'
 import { ingestDisplayName, isCacheActive } from './ingestGroups'
@@ -59,12 +59,13 @@ const ENTRY_GRID =
   // 当前是直接把内容删了**」——他要的是**状态词统一**，不是删列。hover 才看得见的信息
   // 等于没有信息。
   //
-  // 列宽口径（沿用 BUG-492 的实测值，不重新拍脑袋）：
-  //   类型 52px（「视频」两字 + 内边距）；大小 116px（`999.9 MB / 1.2 GB` 16 字符等宽 ≈106px）；
+  // 列宽口径（沿用 BUG-492 的实测基线，BUG-575 按新读数形态重新核算）：
+  //   类型 52px（「视频」两字 + 内边距）；大小 132px（最宽跨单位 `999.9 MB / 1.2 GB`
+  //   17 字符等宽 ≈124px；同单位共享形态 `999.9 / 999.9 MB` 16 字符更窄）；
   //   日期 92px（`YYYY-MM-DD`）；进度 52px（条 w-9 + 表头「下载进度」四字 12px ≈48px
   //   —— 2026-10-29 复报：44px 装不下表头四字 ⇒ 标题折行，即「下载进度标题样式破坏」；
   //   52px + 表头 nowrap 双保险）；状态 104px（最长 6 词）。勾选 20px = `RowCheckbox` 的 h-5 w-5。
-  'grid grid-cols-[20px_52px_minmax(0,1fr)_116px_92px_52px_104px] items-center gap-x-2'
+  'grid grid-cols-[20px_52px_minmax(0,1fr)_132px_92px_52px_104px] items-center gap-x-2'
 
 /** 传输域的「类型」口径：只认**载荷形态**，不认剧集槽位（BUG-493，见行内注释）。 */
 function kindKey(mediaType?: string | null): string {
@@ -364,7 +365,8 @@ export function IngestDetailSheet({
           </span>
           {latest.itemBytes != null && latest.itemBytesTotal != null && (
             <span className="font-mono text-accent">
-              {formatBytes(latest.itemBytes)} / {formatBytes(latest.itemBytesTotal)}
+              {/* BUG-575：共享单位紧凑形态（`165.3 / 296.6 MB`），与条目大小列同口径 */}
+              {formatBytesPair(latest.itemBytes, latest.itemBytesTotal)}
             </span>
           )}
           {/* BUG-524 ⑤：速度 + 剩余时间。字段**恒在**（在传时），值未知给「—」——
@@ -600,7 +602,8 @@ export function IngestDetailSheet({
                       ? formatBytes(fileSize)
                       : '—'
                     : rowTotalBytes != null
-                      ? `${formatBytes(rowDoneBytes ?? 0)} / ${formatBytes(rowTotalBytes)}`
+                      ? /* BUG-575：共享单位紧凑形态，用户裁定双单位形态「间隔太大」 */
+                        formatBytesPair(rowDoneBytes ?? 0, rowTotalBytes)
                       : '—'
                   /**
                    * BUG-530：**标准状态词**（唯一真源 `docs/standards/download-status.md`）。

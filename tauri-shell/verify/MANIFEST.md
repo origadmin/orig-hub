@@ -209,6 +209,7 @@
 | verify_bug456_category_counts.cjs | files | S2 |
 | verify_bug573_format_badge.cjs | files | S2 |
 | verify_bug574_state_consistency.cjs | download+files | S2 |
+| verify_bug575_576.cjs | files+download | S2 |
 | _diag_contextbar_overlap.cjs | files | S2 |
 | _diag_ctxbar_candidates.cjs | files | S2 |
 | verify_cache_queue_visibility.cjs | download | S2 |

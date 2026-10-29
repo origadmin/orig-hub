@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   formatBytes,
+  formatBytesPair,
   formatEta,
   formatSpeed,
   formatStamp,
@@ -163,8 +164,8 @@ export function DownloadItem({
               ? formatBytes(item.total_size || item.downloaded)
               : (
                 <>
-                  {formatBytes(item.downloaded)}
-                  {item.total_size > 0 && (<> / {formatBytes(item.total_size)}</>)}
+                  {/* BUG-575：共享单位紧凑形态，与入库行同一读数契约（BUG-570 同口径） */}
+                  {formatBytesPair(item.downloaded, item.total_size > 0 ? item.total_size : 0)}
                 </>
               )}
           </span>

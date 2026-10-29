@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Badge } from '../../components/ui/badge'
 import { useStore } from '../../store/useStore'
-import { cn, formatBytes, formatSpeed, formatEta } from '../../lib/utils'
+import { cn, formatBytes, formatBytesPair, formatSpeed, formatEta } from '../../lib/utils'
 import type { DownloadStatus } from '../../types'
 import { useTranslation } from '../../i18n'
 
@@ -110,8 +110,10 @@ export function DownloadDetailSheet({
         {/* 元信息行 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2 text-xs text-muted">
           <span className="font-mono text-fg-mid">
-            {formatBytes(item.downloaded)}
-            {item.total_size > 0 && <> / {formatBytes(item.total_size)}</>}
+            {/* BUG-575：共享单位紧凑形态，两来源同一读数契约（BUG-570） */}
+            {item.total_size > 0
+              ? formatBytesPair(item.downloaded, item.total_size)
+              : formatBytes(item.downloaded)}
           </span>
           <span className="font-mono text-accent">
             {item.status === 'downloading' ? formatSpeed(item.speed) : '—'}

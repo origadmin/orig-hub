@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../../store/useStore'
 import {
   AlertTriangle,
-  ArrowLeft,
   ChevronDown,
   ChevronUp,
   CloudOff,
@@ -213,7 +212,8 @@ export function SeriesDetail(props: {
   onDeleteSeries: () => void
   /** 打开「合并到…」对话框 */
   onMerge: () => void
-  onBack: () => void
+  /* BUG-576：onBack 已删 —— 返回按钮迁页面标题行（ContextBar）最左侧并套标题按钮
+     标准（buttons.md §1.1），动作体经 filesActions 注册表接线（MediaLibraryPanel）。 */
   onChanged: () => void
   onError: (msg: string) => void
   /** 跳到「内容视图」并聚焦该条目（能力 #11 新增，PRD §2.4） */
@@ -911,27 +911,18 @@ export function SeriesDetail(props: {
               BUG-486：行尾不再放 7x7 icon 孤框编辑钮 —— 无文字无对象语境的悬空
               圆框违反动作可读性底线（用户「什么逻辑,给个框? 什么设计,标准呢?」）。
               剧集编辑入口迁到介绍块（编辑对象 = 这张总览卡的内容，见下方）。 */}
-          {/* BUG-557（2026-10-29 提案 1）：标题行 = 返回（左，导航）+ 标题（右，主内容），
-              同一行。`justify-between` 不需要 —— 标题 `flex-1 truncate` 自然吃满剩余宽。 */}
-          <div className="flex items-center gap-2">
-            <Button
-              variant={TONE_VARIANT.secondary}
-              size="sm"
-              className="shrink-0"
-              onClick={props.onBack}
-              data-testid="series-back"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              {t('media.series.back')}
-            </Button>
-            <h3
-              className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-snug text-fg-strong"
-              title={detail.title}
-              data-testid="series-title"
-            >
-              {detail.title}
-            </h3>
-          </div>
+          {/* BUG-557 → BUG-576（supersede）：「返回」不再在本卡标题行 —— 2026-10-30
+              用户裁定「返回按钮位置不正确,标题最左侧,并使用标题按钮标准」：标题指
+              **页面标题行**（ContextBar 面包屑），不是本卡。返回现在渲染在页面标题
+              最左侧、套 `buttons.md` §1.1 标题行动作组标准（sm + subtle + 12px 间距），
+              见 `ContextBar.ViewTitle`。本行回归纯标题（`flex-1 truncate` 吃满整行）。 */}
+          <h3
+            className="min-w-0 truncate text-[15px] font-semibold leading-snug text-fg-strong"
+            title={detail.title}
+            data-testid="series-title"
+          >
+            {detail.title}
+          </h3>
           <p className="text-[11px] text-muted" data-testid="series-meta">
             {kindLabel(detail.kind)}
             {detail.year ? ` · ${detail.year}` : ''} ·{' '}

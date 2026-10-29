@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import {formatBytes, formatStamp} from '../../lib/utils'
+import {formatBytes, formatBytesPair, formatStamp} from '../../lib/utils'
 import { hasLibraryLocator, hasTgLocator } from '../../hooks/useGoLibrary'
 import { sourceMessageUrl } from '../../lib/mediaSources'
 import type { TgCacheTask } from '../../types'
@@ -287,7 +287,8 @@ export function IngestGroupRow({
           </span>
           {byteProgress != null && (
             <span className="font-mono text-accent" data-testid="ingest-group-bytes">
-              {formatBytes(latest.itemBytes!)} / {formatBytes(latest.itemBytesTotal!)}
+              {/* BUG-575：共享单位紧凑形态，与明细 Sheet 同一读数契约 */}
+              {formatBytesPair(latest.itemBytes!, latest.itemBytesTotal!)}
             </span>
           )}
           {latest.itemBytes != null && byteProgress == null && (

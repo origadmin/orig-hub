@@ -340,6 +340,10 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
    * 捕获的都是 `useState` setter（同样恒定），注册一次即终身有效。
    */
   useEffect(() => {
+    // BUG-576：`backFromSeries` 的闭包捕获 `loadSeries` / `onFmodeChange`（引用随
+    // 数据变化），不能像四个 setter 那样「注册一次终身有效」——经 ref 转发最新实现，
+    // 注册本体只装一次。
+    const backFromSeries = () => backFromSeriesRef.current()
     setFilesActions({
       // BUG-458：主操作由「导入目录（扫描→勾选→写库）」改为「目录管理」——
       // 目录成为**纳管对象**（受管根），其下媒体在登记/对账后直接进文件管理。
@@ -348,9 +352,27 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
       createSeries: () => setCreateOpen(true),
       export: () => setExportOpen(true),
       manageTags: () => setTagMgrOpen(true),
+      backFromSeries,
     })
     return () => setFilesActions(null)
   }, [setFilesActions])
+
+  /**
+   * BUG-576：退出剧集下钻（标题行「返回」的动作体）。
+   *
+   * 原是 `SeriesDetail` 的 `onBack` prop（卡内返回按钮用）；按钮迁到页面标题行
+   * 最左侧后，动作体留在本面板（detail/view/fmode 状态都在这里），经
+   * `backFromSeriesRef` 供注册表取最新闭包。逻辑与原 onBack 逐行等价。
+   */
+  const backFromSeriesRef = useRef<() => void>(() => {})
+  backFromSeriesRef.current = () => {
+    setView('series')
+    setDetail(null)
+    appliedFmode.current = 'lib-series'
+    onFmodeChange?.('lib-series')
+    setActiveSeriesId(null)
+    void loadSeries()
+  }
 
   /**
    * 来源后端存活态（S3）：**只**影响「重新缓存」入口，不影响库的浏览/管理。
@@ -1988,14 +2010,8 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
             }}
             onDeleteSeries={() => setConfirmDelete({ kind: 'series', id: detail.id })}
             onMerge={() => setMergeOpen(true)}
-            onBack={() => {
-              setView('series')
-              setDetail(null)
-        appliedFmode.current = 'lib-series'
-        onFmodeChange?.('lib-series')
-              setActiveSeriesId(null)
-              void loadSeries()
-            }}
+            /* BUG-576：onBack prop 已删 —— 返回按钮迁页面标题行（ContextBar），动作体
+               经 filesActions 注册表接线（见 backFromSeriesRef）。 */
             onChanged={() => void refreshAll()}
             onError={(m) => setError(m)}
             onCreateTag={async (name) => {
