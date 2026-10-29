@@ -30,6 +30,27 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
 - **禁止**把动作挤到标题下方的第二行；标题过长时 `truncate`，动作永远 `shrink-0` 保持在同一行。
 - 先例：BUG-511（「播放全部」掉到封面右上角第二行）即违反本条。
 
+## 1.1 标题行动作组：同尺寸 / 同底色 / 12px 间距（BUG-541）
+
+> 立项原因（用户 2026-10-29）：「刷新按钮样式有问题，大小不一致（定标准），没有背景色
+> （是否需要标准化），间隔无（需要定标准）。」
+
+标题行（`h-12` 上下文栏）里的动作**是一个组**，组内三项必须一致：
+
+| 项 | 规则 | 反面（BUG-541 实测） |
+|---|---|---|
+| 尺寸 | 同一动作组**只允许一种** size token，默认 `sm`（`h-8 px-3 text-[12px]`） | 刷新用 `xs`（`h-7`）、四件套用 `sm`（`h-8`） |
+| 底色 | 标题行工具一律 `TONE_VARIANT.subtle`（`bg-surface-2` + border），常驻可见 | 刷新用 `secondary`→`outline`（`bg-transparent`），四件套有底 |
+| 间距 | 相邻动作组恒 **12px**（容器 `gap-3`）；**禁止**用 `ml-auto` / 空 div 表达间距 | 刷新在 grid 之外靠 `ml-auto`，grid `flex-1` 吃满 ⇒ 间距 0 |
+
+补充口径：
+
+- 「有底」与「有边框」二者不可只取其一：`subtle` 同时给 `bg-surface-2` 与 `border`。
+- `secondary`（`outline`，无底）只用于**取消 / 返回 / 取消选择**这类「退出当前动作」的语义，
+  不得用于标题行工具 —— 否则同一行出现两种外观，用户读成「有一个按钮没画完」。
+- 间距由**容器**负责，不由按钮自己负责（按钮不写 `ml-*` / `mr-*` 造间距）。
+
+
 ## 2. 文案字数
 
 | 语言 | 规则 |
@@ -51,15 +72,26 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
 
 ## 4. 与变体表 / 尺寸基线一体
 
-- 变体：`primary→default`、`secondary→outline`、`toolbar→ghost`、`danger→destructive`（BUG-269/494/512，不变）。
-- 尺寸：次要按钮 `size="sm"` + `h-7 px-2 text-[11px]`；主要按钮 `size="default"` `h-9 px-4 text-[13px] font-semibold`（`style.md` §3）。
+- 变体：`primary→default`、`subtle→secondary`、`secondary→outline`、`toolbar→ghost`、`danger→destructive`
+  （BUG-269/494/512 定表，BUG-541 补 `subtle` 一档）。
+- 尺寸（**与 `ui/button.tsx` 的 token 逐字一致**，2026-10-29 校正）：
+  - `sm` = `h-8 px-3 text-[12px]`（次要按钮 / 标题行动作组默认）
+  - `xs` = `h-7 px-2 text-[12px]`（更紧的行内工具；**不得与 `sm` 混排在同一动作组**）
+  - `default` = `h-9 px-4 text-sm`（主要动作）
+  - 字号下限 12px（BUG-363：`xs` 原为 11px 已上调；不得再下调）
 - 命中区 ≥36×36（BUG-327）。
+
+> 历史坑（BUG-541 根因之一）：本节此前写的是「次要按钮 `size="sm"` + `h-7 px-2 text-[11px]`」，
+> 而 token 里 `sm` 早已是 `h-8 px-3 text-xs` —— 标准描述的是**不存在的尺寸**，
+> 于是每个调用点自己挑一个近似值，同一行必然分叉。标准必须与 token 逐字对齐。
 
 ## 5. 违规实例与处置记录
 
 | 位置 | 现状 | 目标 | 状态 |
 |---|---|---|---|
 | `shell/MainLayout.tsx:386` `global-refresh` | 纯 `RefreshCw` 图标；`rounded-md` 无 `border`、无可见文字（仅 title/aria） | 加边框 + 可见文字「刷新」（≤4 字）；英文另定 | **已修（BUG-525）**：改共享 `Button`（`secondary`/`xs`），图标降为前缀，文字 `common.refreshAll`=「刷新」 |
+| `shell/MainLayout.tsx` `global-refresh` | 与同排四件套尺寸不一（`xs` vs `sm`）、外观不一（`outline` 透明底 vs 有底）、间距 0 | 同 `sm` + `subtle` + 12px 间距 | **已修（BUG-541）**：`sm` + `TONE_VARIANT.subtle`，间距由 header `gap-3` 提供，删 `ml-auto` |
+| `shell/ContextBar.tsx` `tg-monitor-menu` | 手写 `<button>`、`h-7 px-2`、收起态无底无边框 | 走共享 `Button`，`sm` + `subtle`，文字恒可见 | **已修（BUG-542）**：`Button` + `subtle` + `Radar` 前缀，展开态 `text-accent` |
 
 > 修完即入表并标状态：违规表是**回归清单**，不是待办池 —— 同类形态再现时先查这张表。
 

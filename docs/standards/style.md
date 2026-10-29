@@ -21,7 +21,7 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
 | 选择条（选中后的浮层） | `ui/selection-bar.tsx::SelectionBar` | 剧集墙(items)、剧集墙(series)、下载域、后续任何批量选择 |
 | 全选 / 全不选 | `ui/selection-bar.tsx::SelectAllButtons` | 同上（**成对出现**，禁止只有全选） |
 | 行选择框 | `ui/selection-bar.tsx::RowCheckbox` | 下载行、入库行、剧集拆分行、剧集卡片 |
-| 按钮 | `ui/button.tsx::Button`（`size="sm"` + `h-7 px-2 text-[11px]`） | 全仓 |
+| 按钮 | `ui/button.tsx::Button`（尺寸 token：`sm` = `h-8 px-3 text-[12px]`、`xs` = `h-7 px-2 text-[12px]`） | 全仓 |
 | 弹窗容器 | `ui/*` 既有 dialog 原语 | BUG-321 的 dialog 几何门禁 |
 
 验收脚本依赖的 `data-testid` 是**契约**：换实现必须保留原 testid，禁止顺手改名。
@@ -33,7 +33,7 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
   （实测剧集墙比下载域右偏 96px、上移 32px，BUG-393 S1b）。浮层一律视口相对。
 - 容器：`rounded-full border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md`。
 - 计数：`text-[11px] font-medium text-fg-strong`（`count=0` 时不渲染，避免空条噪音）。
-- 按钮：`size="sm"` + `h-7 px-2 text-[11px]`；主要动作 `outline`、次要 `ghost`、破坏性加 `text-destructive`。
+- 按钮：`size="sm"`（`h-8 px-3 text-[12px]`）；变体按 `buttons.md` §0-2 语义表选（`primary` / `subtle` / `secondary` / `toolbar` / `danger`），不在此处另立一套。
 - **模态内嵌批量条**（`CacheManagerDialog` 的 `cache-batch-bar` 等）：在对话框内、`fixed` 会逸出模态，
   故保留 inline（`mt-2`）但**套用同一胶囊/边框/背景形态**，使视觉与全屏视图一致；待后续统一为
   `<SelectionBar fixed={false}>`（相对对话框定位）。
@@ -45,7 +45,7 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
 
 | 项 | 标准 |
 |---|---|
-| 次要按钮（条内/工具条） | `h-7 px-2 text-[11px]` |
+| 次要按钮（条内/工具条） | `size="sm"` = `h-8 px-3 text-[12px]`；更紧的行内工具用 `size="xs"` = `h-7 px-2 text-[12px]`（**同一动作组内只用一种**，见 `buttons.md` §1.1） |
 | 主要按钮 | `size="default"`，`h-9 px-4 text-[13px] font-semibold` |
 | 正文 | `text-[13px]`；次要说明 `text-[12px] text-muted`；微标签 `text-[10px]` |
 | 命中区 | 交互元素 ≥36×36（BUG-327）；行内次要动作同样适用 |

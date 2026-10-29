@@ -48,9 +48,15 @@ const sizeClasses: Record<ButtonSize, string> = {
  * | 语义 `ButtonTone` | variant | 判据 |
  * |---|---|---|
  * | `primary`（保存 / 播放全部 / 确认） | `default` | 实心强调色，一屏最多一个 |
- * | `secondary`（取消 / 返回 / 导出预览 / 取消选择） | `outline` | 有边框、无背景 |
- * | `toolbar`（工具栏 / 行内图标：关闭 / 刷新 / 更多） | `ghost` | 无边框无背景，hover 才出底 |
+ * | `subtle`（**标题行工具**：刷新 / 导出 / 标签管理 / 监控入口） | `secondary` | 有底 + 有边框，常驻可见 |
+ * | `secondary`（取消 / 返回 / 取消选择） | `outline` | 有边框、**无**背景（不与标题行工具混用） |
+ * | `toolbar`（工具栏 / 行内图标：关闭 / 更多） | `ghost` | 无边框无背景，hover 才出底 |
  * | `danger`（删除 / 移除 / 清除） | `destructive` | 危险实心；行内图标态可 `ghost` + 危险色文字 |
+ *
+ * BUG-541（2026-10-29）：`subtle` 是**补表**不是新造外观 —— 标题行（`h-12`）里
+ * 「刷新」原先用 `secondary`（=`outline`，无底），同排「导出/标签管理」却直接写了
+ * `variant="secondary"`（有底），两个都「说得通」⇒ 同一行两种外观 + 两种尺寸。
+ * 现在标题行工具只认 `subtle`，取消/返回只认 `secondary`，语义与外观一一对应。
  *
  * 豁免（显式列出，不是遗漏）：播放器控件层（`media/VideoPlayer.tsx` 的 8 颗白色图标
  * 按钮）处在深色视频背景上，语义与库页面不同，**不纳入**本表。
@@ -58,10 +64,11 @@ const sizeClasses: Record<ButtonSize, string> = {
  * 用法：`<Button variant={TONE_VARIANT.secondary}>`。新增按钮先在本表找语义，
  * 找不到语义说明这是新的一类动作 —— 先补表，再写按钮。
  */
-export type ButtonTone = 'primary' | 'secondary' | 'toolbar' | 'danger'
+export type ButtonTone = 'primary' | 'subtle' | 'secondary' | 'toolbar' | 'danger'
 
 export const TONE_VARIANT: Record<ButtonTone, ButtonVariant> = {
   primary: 'default',
+  subtle: 'secondary',
   secondary: 'outline',
   toolbar: 'ghost',
   danger: 'destructive',

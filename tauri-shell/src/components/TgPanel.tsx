@@ -480,6 +480,13 @@ export function TgPanel(
   /** 监控列表折叠状态（默认展开） */
   const [monitorOpen, setMonitorOpen] = useState(true)
   /**
+   * 详情栏监控下拉的写请求在飞（BUG-543）。
+   *
+   * 只锁这一个控件，不锁整个面板：监控写是**单字段**更新，锁全屏会让
+   * 「改完顺手翻消息」变成等一次往返。失败由 `setError` 呈现（不静默）。
+   */
+  const [monitorSaving, setMonitorSaving] = useState(false)
+  /**
    * 回溯表单：正在填日期的那一行（channel id）；null = 未展开。
    *
    * 2026-10-22 用户第 2 点：增量同步只向新 ⇒ 频道数据只有最新一窗。
@@ -3247,17 +3254,6 @@ export function TgPanel(
               <div className="min-w-0 flex-1">
                 <p className="flex min-w-0 items-baseline gap-1.5 text-sm font-semibold text-fg-strong">
                   <span className="truncate">{selectedChannel.title}</span>
-                  {/* BUG-502/503：状态是**事实陈述**，与 @username 同级，不是按钮、
-                      不占动作位；改状态回频道实体行的 Switch。此前这里放的是
-                      Chip +「取消监控」两颗并列件，读起来是「状态按钮 + 命令按钮」。 */}
-                  {monitoredSet.has(selectedChannel.id) ? (
-                    <span
-                      className="shrink-0 text-[12px] font-normal text-muted"
-                      data-testid="tg-channel-monitored-state"
-                    >
-                      {t('tg.monitoring')}
-                    </span>
-                  ) : null}
                 </p>
                 {selectedChannel.username && (
                   <p className="truncate text-[12px] text-muted">
@@ -3266,10 +3262,57 @@ export function TgPanel(
                 )}
               </div>
               {/*
+               * BUG-543（2026-10-29 用户裁定）：「监控状态应该在右边，样式应该是下拉选中」。
+               *
+               * 覆盖 BUG-502/503 的旧形态（状态曾是标题行内的纯文本「监控中」）：
+               * 那条裁定要防的是「Chip + 取消监控」两件套被读成「状态按钮 + 命令按钮」，
+               * 但它把写面整个推回了左栏 ⇒ 用户「正看着这个频道」时反而改不了。
+               * 现在**状态即控件**：下拉的当前值就是状态，写同一个端点
+               * （addTgMonitoredChannel / removeTgMonitoredChannel），不再有第二颗按钮。
+               *
+               * 位置按标题行规范（buttons.md §1）贴右端；第三态「自动入库」见 BUG-545，
+               * 落地时在本 select 里加一项即可 —— 不新开第二个控件。
+               */}
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <label
+                  htmlFor="tg-channel-monitor-select"
+                  className="text-[12px] text-muted"
+                >
+                  {t('tg.monitorState')}
+                </label>
+                <select
+                  id="tg-channel-monitor-select"
+                  data-testid="tg-channel-monitor-select"
+                  className="h-8 rounded-md border border-border-subtle bg-surface-2 px-2 text-[12px] text-fg-strong disabled:opacity-50"
+                  value={monitoredSet.has(selectedChannel.id) ? 'monitoring' : 'off'}
+                  disabled={monitorSaving}
+                  onChange={(e) => {
+                    const next = e.target.value === 'monitoring'
+                    const cur = monitoredSet.has(selectedChannel.id)
+                    if (next === cur) return
+                    void (async () => {
+                      setMonitorSaving(true)
+                      try {
+                        if (next) await addMonitor(selectedChannel)
+                        else await removeMonitor(selectedChannel.id)
+                      } finally {
+                        setMonitorSaving(false)
+                      }
+                    })()
+                  }}
+                >
+                  <option value="off">{t('tg.monitorOff')}</option>
+                  <option value="monitoring">{t('tg.monitoring')}</option>
+                </select>
+              </div>
+              {/*
                * BUG-502：头部**不承载监控写面**（写面 = 频道实体行的 Switch）。
                * 状态以纯文本并入标题行（见上），因此「状态」与「能不能点」不再
                * 混在同一个位置；BUG-503 又把写面补回左栏监控频道行——那里也是
                * 频道实体行，用户看着「我在跟这些」就能直接关掉。
+               *
+               * ↑ 上述两行是旧口径，已被 BUG-543 覆盖（2026-10-29）：详情栏右端的
+               * 下拉是写面，左栏 Switch 仍在，两者写同一个字段。
                */}
             </header>
 

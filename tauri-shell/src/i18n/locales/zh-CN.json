@@ -1117,6 +1117,8 @@
   "tg.monitorNew": "新增 {n}",
   "tg.monitorNewHint": "自上次点开以来新增 {n} 条",
   "tg.monitoring": "监控中",
+  "tg.monitorState": "监控状态",
+  "tg.monitorOff": "不监控",
   "tg.monitorToggleHint": "打开＝跟踪这个频道的新内容；关闭＝不再跟踪",
   "tg.navAll": "全部订阅",
   "tg.navChannels": "订阅分组",

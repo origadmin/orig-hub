@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
 import { libraryGroupOf, fileCategoryOf } from '../nav'
+import { Button, TONE_VARIANT } from '../components/ui/button'
 import { ContextBarActions } from './ContextBarActions'
 import { ContextBarFilesActions } from './ContextBarFilesActions'
 import { ContextBarStatus } from './ContextBarStatus'
@@ -48,24 +49,25 @@ const TgMonitorMenuButton = memo(function TgMonitorMenuButton() {
   const open = useStore((s) => s.tgMonitorMenuOpen)
   const setOpen = useStore((s) => s.setTgMonitorMenuOpen)
   return (
-    <button
+    /* BUG-542（2026-10-29 用户报「监控频道违反标题按钮样式规则」）：
+       原为手写 `<button>`（`h-7 px-2 rounded-md`，收起态 `bg-transparent` 无边框）——
+       违反 `buttons.md` §0-1（必须走共享 Button）、§3（必须有底/边框）、
+       §4（尺寸与同排一致）。现在与同排动作组同刻度：`sm` + `subtle`（有底 + 边框），
+       展开态用 `text-accent` 表达（底色仍由 `subtle` 提供，不再靠 hover 才出现）。 */
+    <Button
       type="button"
       data-testid="tg-monitor-menu"
       aria-expanded={open}
       aria-controls="tg-monitor-list"
       title={t('tg.monitorMenuHint')}
-      aria-label={t('tg.monitorMenuHint')}
       onClick={() => setOpen(!open)}
-      className={cn(
-        'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors',
-        open
-          ? 'bg-surface-2 text-fg-strong'
-          : 'text-muted hover:bg-surface-2 hover:text-fg-strong',
-      )}
+      variant={TONE_VARIANT.subtle}
+      size="sm"
+      className={cn('shrink-0 gap-1.5', open && 'text-accent')}
     >
       <Radar className="h-3.5 w-3.5" aria-hidden="true" />
       {t('tg.navMonitor')}
-    </button>
+    </Button>
   )
 })
 

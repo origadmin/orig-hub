@@ -370,7 +370,7 @@ function fmtClock(ts: number): string {
             内容随视图切换（下载视图给操作、其余给标题 + 全局态），因此不需要占位。
           */}
           <header
-            className="flex h-12 shrink-0 items-center border-b border-border-subtle bg-surface/60 px-4"
+            className="flex h-12 shrink-0 items-center gap-3 border-b border-border-subtle bg-surface/60 px-4"
             data-testid="context-bar-header"
           >
             <ContextBar
@@ -385,8 +385,14 @@ function fmtClock(ts: number): string {
              * 放在上下文栏右侧而不是各域节头：它不属于任何一个域。
              * BUG-525：原为纯 RefreshCw 图标 + `rounded-md` 无边框无文字（仅 title/aria）
              * ⇒ 违反 `docs/standards/buttons.md` §3「必须有可见文字 + 边框」。
-             * 图标降为**前缀**，文字恒可见（common.refreshAll = 刷新 / Refresh，中文 2 字）；
-             * 尺寸走 `xs` token（h-7 px-2），不自写类名。
+             * 图标降为**前缀**，文字恒可见（common.refreshAll = 刷新 / Refresh，中文 2 字）。
+             *
+             * BUG-541（2026-10-29 用户报「大小不一致 / 没有背景色 / 间隔无」）：
+             * 三处都归到标准上，不再靠调用点自觉 ——
+             *   ① 尺寸：与同排库级动作组同为 `sm`（h-8 px-3），不再用 `xs`（h-7）自成一刻度；
+             *   ② 外观：`TONE_VARIANT.subtle`（有底 + 边框），不再是 `secondary`(outline) 的透明底；
+             *   ③ 间隔：由 `<header>` 的 `gap-3` 提供 12px，**不再用 `ml-auto` 表达间距**
+             *      （grid 是 `flex-1`，剩余空间被它吃满 ⇒ `ml-auto` 实际为 0，间距全靠运气）。
              */}
             <Button
               type="button"
@@ -394,12 +400,12 @@ function fmtClock(ts: number): string {
               onClick={handleRefreshAll}
               disabled={refreshingAll}
               title={t('common.refreshAll')}
-              variant={TONE_VARIANT.secondary}
-              size="xs"
-              className="ml-auto shrink-0 gap-1"
+              variant={TONE_VARIANT.subtle}
+              size="sm"
+              className="shrink-0 gap-1"
             >
               <RefreshCw
-                className={`h-3 w-3 shrink-0 ${refreshingAll ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 shrink-0 ${refreshingAll ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               <span>{t('common.refreshAll')}</span>

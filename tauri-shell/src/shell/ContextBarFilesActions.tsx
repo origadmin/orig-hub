@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { Button } from '../components/ui/button'
+import { Button, TONE_VARIANT } from '../components/ui/button'
 import { useStore } from '../store/useStore'
 import { useTranslation } from '../i18n'
 
@@ -10,7 +10,10 @@ import { useTranslation } from '../i18n'
  * 任何文件视图恒定可用），按页面结构规范应落在**标题区右槽**：
  *   - 导入目录 = `page-primary-action`（每页唯一主操作，primary 变体）——
  *     用户进文件页最高频的入口就是「把新内容纳管进来」；
- *   - 新建剧集 / 导出 / 标签管理 = 次级（secondary 变体），不与主按钮平铺竞争。
+ *   - 新建剧集 / 导出 / 标签管理 = 次级（`TONE_VARIANT.subtle`：有底 + 边框），不与主按钮平铺竞争。
+ *     2026-10-29（BUG-541）：原写 `variant="secondary"`（有底），而全局刷新写
+ *     `TONE_VARIANT.secondary`（= outline，无底）—— 同一个词在两处指了两种外观。
+ *     现在标题行工具统一 `subtle`，语义与外观一一对应（见 button.tsx 的映射表）。
  *
  * **动作实现在 MediaLibraryPanel**（对话框 state、`refreshAll`、数据局部性
  * 都在那里）：面板挂载时把四个 dialog-open handler 注册进 store 的
@@ -47,7 +50,7 @@ export const ContextBarFilesActions = memo(function ContextBarFilesActions() {
       {/* 次级：新建剧集（testid 沿用既有契约，验收脚本直接点） */}
       <Button
         size="sm"
-        variant="secondary"
+        variant={TONE_VARIANT.subtle}
         onClick={filesActions.createSeries}
         data-testid="media-new-series"
       >
@@ -68,7 +71,7 @@ export const ContextBarFilesActions = memo(function ContextBarFilesActions() {
       </Button>
       <Button
         size="sm"
-        variant="secondary"
+        variant={TONE_VARIANT.subtle}
         onClick={filesActions.export}
         data-testid="media-export-preview"
       >
@@ -76,7 +79,7 @@ export const ContextBarFilesActions = memo(function ContextBarFilesActions() {
       </Button>
       <Button
         size="sm"
-        variant="secondary"
+        variant={TONE_VARIANT.subtle}
         onClick={filesActions.manageTags}
         data-testid="media-tag-manage"
       >

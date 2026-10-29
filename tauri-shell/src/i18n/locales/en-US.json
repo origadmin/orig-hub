@@ -1117,6 +1117,8 @@
   "tg.monitorNew": "{n} new",
   "tg.monitorNewHint": "{n} new since you last opened this channel",
   "tg.monitoring": "Monitoring",
+  "tg.monitorState": "Monitor status",
+  "tg.monitorOff": "Not monitored",
   "tg.monitorToggleHint": "On - track new posts from this channel; off - stop tracking",
   "tg.navAll": "All Subscriptions",
   "tg.navChannels": "Subscription groups",
