@@ -92,6 +92,56 @@ interface DaemonPlugin {
 4. 所有失败回 `{error:"..."}`；前端 wrap 成 `[METHOD URL]`（见 §7）。
 5. 任何新端点先入本文件 §2–§5，再写代码；无人调用的死端点禁止新增。
 
+### 1.6 插件数据供给契约（请求捕获 pull / 主动推送 push）
+
+> 立项（用户 2026-10-29 第三次点名，入 BUG-238 复报）：「客户端请求服务 → 服务 ←
+> 插件写入服务提供数据。所有插件支持通过注册支持请求捕获，或者插件主动推送信息。」
+> 现状没有协议：`activity::collect()` / `tg_control()` / `source_health()` /
+> `tg_supervise()` 四处全部**硬编码 orig-tg**——第二个插件（ffmpeg）接入就得把
+> 这四处各再硬编码一遍。本节是数据面的统一契约；身份/生命周期仍归 §1.1–§1.2。
+
+**端到端流程（唯一合法形态）**：
+
+```
+客户端 → daemon（唯一门面，A 列表 + SSE B 通道）
+daemon → 插件：请求捕获（pull）——按注册表路由，禁止按插件名写死
+插件 → daemon：主动推送（push）——差分载荷并入 activity，客户端零感知
+```
+
+**pull（请求捕获）——daemon 按注册表路由到插件取数据**：
+
+1. 插件注册时声明能力：`PluginSpec { id, label, provides }`，`provides` ⊆
+   `{tasks, health, control}`：
+   - `tasks`：插件暴露 `GET /api/plugin/tasks?scope=active|all`，返回
+     `ActivityTask[]`（§2.2 形状，`kind` = 插件 id）——daemon 聚合进
+     `/api/downloads`（统一列表，download-api.md 清单第 1 条）；
+   - `health`：插件暴露 `GET /api/plugin/health`，返回 `SourceHealth` 形状
+     ——daemon 聚合进 `/api/sources` 与 `ActivitySnapshot.sources`；
+   - `control`：插件暴露 `POST /api/plugin/control`（body `{native_id, action}`）
+     ——daemon 按 id 前缀分流（BUG-392 通道的泛化），前端仍只认
+     `/api/downloads/:id?action=…`。
+2. **服务端禁止按插件名写分支**：`collect()` / 控制分流 / 健康探测一律遍历
+   `PLUGINS` 按 `provides` 路由。现存的 `tg:` 硬编码是**待清除的债务**，
+   迁移后 `orig-tg` 与其它插件在代码里不可区分（这正是「TG 改成 BB 还能用」判据）。
+3. 插件不可达 ⇒ 降级为 `sources` 里一条 `available=false` 记录，聚合端点恒 200
+   （activity.rs 五铁律⑤，对全部插件生效）。
+
+**push（主动推送）——插件把变更推给 daemon**：
+
+1. 端点：`POST /api/plugins/:id/push`（仅回环 + 已注册 id，非注册 id 422）。
+   载荷 = 差分：`{kind:"tasks", rows:[ActivityTask…], removed:[id…],
+   health?:SourceHealth}`，形状与 data-refresh.md §4.1 的 activity 载荷
+   **逐字段一致**（同一形状两个来源：daemon 自己 diff 出的 + 插件推的）。
+2. daemon 收到即并入 activity 快照与指纹，下次广播随差分带出——
+   **前端不新增任何端点、不感知插件存在**（未知 `kind` 行跳过渲染不丢弃，§1.1）。
+3. 模式选择判据（每插件二选一或并用）：
+   - **离散事件型**（任务完成、资产注册、转码完成）→ 必须用 push：
+     变更时机只有插件自己知道，让服务定时空转去发现是 BUG-505 之前的病；
+   - **连续状态型**（进度字节、健康探活）→ pull 即可（daemon 2s 节拍已覆盖），
+     插件也可 push 高频进度以降低时延——两条通道可并用，载荷同形状。
+4. 推送幂等：daemon 按 `row.id + 行内容指纹` 合并，重复推同一状态 = 无操作
+   （等值短路下沉到服务端）。
+
 ---
 
 ## 2. TG 插件接口（`orig-tg` `/api/tg/*`）

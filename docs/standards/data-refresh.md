@@ -133,6 +133,18 @@ ref: docs/standards/download-api.md（端点真源）；docs/standards/interface
 - cache 任务的进度行：并入 §4.1 activity 差分（cache 行本来就是活动快照的组成部分），
   前端 `TgPanel`/`useIngestGroups` 不再有任何自己的拉取定时器。
 
+### 4.6 插件数据进 B 通道（pull 捕获 / push 推送，契约在 interfaces.md §1.6）
+
+- 插件（orig-tg / ffmpeg / 未来 BT、网盘）的数据**只有两条合法通路**：
+  daemon 按 `PLUGINS` 注册表**捕获**（pull），或插件把 §4.1 同形状差分**推送**给
+  daemon（push，`POST /api/plugins/:id/push`）。两条通路都汇聚到同一个
+  activity 快照 → 差分广播，**B 通道对客户端保持单一**，不因插件增多而分裂。
+- 禁止：客户端直连插件端口取任务/进度（BUG-392 同判据）；为某插件新开第二条
+  SSE 通道（BUG-505「不新建 SSE 通道」裁定对全插件生效）。
+- ffmpeg 插件落位（最高优先级，BUG-238/237/302）：转码/探测属**离散事件型**
+  （转码开始/完成/失败）→ push 为主；其能力面（可播性探测结果、转码任务行）
+  经统一形状并入 `rows`，前端播放域读 store，零新端点。
+
 ## 5. 数据形态判据（什么数据走什么通道）
 
 | 数据形态 | 通道 | 例 |
