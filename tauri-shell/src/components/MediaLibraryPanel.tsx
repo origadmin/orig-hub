@@ -423,6 +423,14 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
    *  视频库（锁定类型）直接落在内容网格——它是「按类型管的库」，不是剧集墙。 */
   const [view, setView] = useState<View>('series')
   const [activeSeriesId, setActiveSeriesId] = useState<number | null>(null)
+  /**
+   * BUG-539：跨视图进来时要聚焦的**条目**（`media_item.id`，不是分集 id）。
+   *
+   * 来源只有一条：「去媒体库查看」命中一条属于剧集的视频 ⇒ 打开剧集详情并把右栏
+   * 停在这一集。传条目 id 而不是分集 id，是因为流水线手里只有条目（`ref` → item）。
+   * `null` = 无指定，`SeriesDetail` 用自己的默认（第一集）。
+   */
+  const [focusEpisodeItemId, setFocusEpisodeItemId] = useState<number | null>(null)
   const [activeTagId, setActiveTagId] = useState<number | null>(null)
   /**
    * 搜索关键词（BUG-400）：输入框在标题栏（`FilesGlobalSearch`），本面板只订阅
@@ -840,11 +848,14 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
   }, [backendDown, view, loadSeries])
 
   const openSeries = useCallback(
-    async (id: number) => {
+    async (id: number, focusItemId?: number) => {
       try {
         const d = await loadSeriesDetail(id)
         setDetail(d)
         setActiveSeriesId(id)
+        // BUG-539：跨视图进来时（「去媒体库查看」）要**聚焦到那一集** —— 用户点的是一条内容，
+        // 落在详情页却停在第一集，等于又跳错了一次。
+        setFocusEpisodeItemId(focusItemId ?? null)
         setView('seriesDetail')
         // 上报侧栏树（M0-T03）：下钻是**导航**，单一真源在 nav state。
         appliedFmode.current = seriesMode(id)
@@ -936,9 +947,25 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
         try {
           // 与剧集详情共用同一份缓存：这里刚看过的那部剧集不该再拉一次
           const d = await loadSeriesDetail(sid)
-          const all = episodesToItems(d)
-          const start = Math.max(0, all.findIndex((x) => x.id === picked.id))
-          openViewer({ items: toViewerItems(all), index: start, title: d.title, continuous })
+          /*
+           * BUG-540：**播放序列只装可播项**。
+           *
+           * 「剧集结构」与「可播序列」是两个概念：结构 = 全部分集（含无字节、含图片），
+           * 详情页选集器要用它显示缺口；可播序列 = 有字节能播的那部分，播放器只该拿这个。
+           * 旧实现把 `episodesToItems(d)`（全量）直接喂给播放器 ⇒ 入库 10 条、播放页出现 23 条
+           * （= 该剧总分集数），多出来的每一条点下去都播不出来。
+           *
+           * 过滤**只发生在这一步**（进播放器），`episodesToItems` 本身仍返回全量，
+           * 详情页的缺口显示不受影响。
+           */
+          const playable = episodesToItems(d).filter((x) => x.bytesPresence === 'present')
+          const start = playable.findIndex((x) => x.id === picked.id)
+          if (start < 0) {
+            // 被点的那条本身没有字节：如实说，**不静默播别的集**。
+            setError(t('media.playNoBytes'))
+            return
+          }
+          openViewer({ items: toViewerItems(playable), index: start, title: d.title, continuous })
           return
         } catch {
           // 拉剧集失败不阻断播放：退回原列表
@@ -946,7 +973,7 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
       }
       openViewer({ items: toViewerItems(list), index, title, continuous })
     },
-    [openViewer],
+    [openViewer, setError, t],
   )
 
   /** 卡片入口：按 item 定位序号（稳定引用，卡片 `memo` 才不会白做）。 */
@@ -1033,25 +1060,34 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
   /**
    * 消费「入库流水线 → 媒体库」的跳转焦点（`pendingMediaFocus` = tg ref）。
    *
-   * 流水线的「去媒体库查看」**先就地起播、再切视图**：播放器是全屏覆盖层，
-   * 所以用户点下去的第一眼是成品在播；切过来时播放器若还在，这里就只清标记 ——
-   * 再开一次等于把用户刚打开的那一次播放顶掉（关不掉的感觉就从这儿来）。
-   * 播放器已关（或由别的路径带焦点进来）时才按 ref 重新起播。
+   * BUG-539：落点由**媒体库**决定，而不是由流水线起播。
+   * 用户点的是「**查看**」，动词决定了落点：
+   *   - 条目属于剧集（video + seriesId）⇒ 打开**剧集详情**并聚焦该集（他要看「这批内容在库里的位置」）；
+   *   - 不属于剧集 ⇒ 落在内容列表（没有剧集结构可看，也不该顺手开播放器）。
+   * 旧实现在 `useGoLibrary` 里先 `openViewer` 再切视图 —— 用户看到的是「点查看却进了播放页」。
    *
+   * 播放仍然只能从「播放」入口发起（`openViewer`，BUG-490 唯一入口）。
    * 按 ref 现查而不是在当前页列表里找：列表受分页与筛选限制，**不在当前页不等于
-   * 不在库里**；在列表里找不到的分支若一直挂着标记，会在用户翻页时突然弹一次播放。
+   * 不在库里**；在列表里找不到的分支若一直挂着标记，会在用户翻页时突然弹一次。
    */
   useEffect(() => {
     if (!pendingMediaFocus) return
     const ref = pendingMediaFocus
     setPendingMediaFocus(null)
-    if (useStore.getState().viewer) return
     let alive = true
     void (async () => {
       try {
         const id = await findMediaItemIdByRef('tg', ref)
         if (!alive || id == null) return
-        openViewer({ items: [toViewerItem(await getMediaItem(id))], index: 0 })
+        const item = await getMediaItem(id)
+        if (!alive) return
+        // 非 video 一律不挂剧集：媒体库硬规则，图片/音频/文档永远不进剧集
+        // （与 `toViewerItem` 同一口径，勿只改一处）。
+        if (item.kind === 'video' && item.seriesId) {
+          await openSeries(item.seriesId, item.id)
+          return
+        }
+        setView('items')
       } catch {
         /* 媒体库已在此处，查不到就停在库里，不弹错 */
       }
@@ -1059,7 +1095,7 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
     return () => {
       alive = false
     }
-  }, [pendingMediaFocus, openViewer, setPendingMediaFocus])
+  }, [pendingMediaFocus, openSeries, setPendingMediaFocus])
 
   /** BUG-506：`continuous` = 用户的**连播意图**（「播放全部」），决定播放页是否
    *  把这部剧集合并成一根贯通时间轴；点某一集时缺省为 false（单段进度条）。 */
@@ -1925,6 +1961,8 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
           <SeriesDetail
             detail={detail}
             tags={tags}
+            /* BUG-539：跨视图焦点（「去媒体库查看」命中剧集内的一条）⇒ 右栏停在这一集。 */
+            initialFocusItemId={focusEpisodeItemId}
             onPlay={playEpisode}
             onRemoveEpisode={async (ep) => {
               try {

@@ -822,6 +822,14 @@ export async function patchSeries(
      * 键**缺省**仍是「不改」，所以「没碰过这个字段」不会误清别人的值。
      */
     year?: number | null
+    /**
+     * 剧集主图：指定哪一条**内容条目**当封面（BUG-537）。
+     *
+     * `null` = **显式清除**（回退到自动推导：photo 优先 → 首集）；键缺省 = 不改。
+     * 用条目 id 而不是 URL：封面要跟着内容走（换源/重抽帧后 URL 会变），
+     * 且后端会校验它确实是本剧的分集条目 —— 脏引用进不了列。
+     */
+    coverItemId?: number | null
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/series/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })

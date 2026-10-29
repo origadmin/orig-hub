@@ -1,4 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import {
+  FileText,
+  Film,
+  HelpCircle,
+  Image as ImageIcon,
+  Music,
+} from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
 import { Progress } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
@@ -61,13 +68,12 @@ function isSelectableEntry(e: {
  * 与 BUG-399（文件管理列表）同法：不是把补丁补在每个破损点，而是模板归一。
  */
 const ENTRY_GRID =
-  // 状态列 104px：实测截图里「已登记未入位」在 88px 轨道上被截成「已登...」——
-  // 一行六字 ≈ 78px + 轨道内边距，88px 装不下。列宽必须按**最长词**定，不按常见词定。
-  // 大小列 116px（BUG-524 ②）：这一列从「单值总大小」变成「已下载 / 总大小」，
-  // 最长的现实值形如 `999.9 MB / 1.2 GB`（16 字符，11px 等宽 ≈ 106px）——
-  // 仍按 68px 会把它截成 `999.9 M…`，等于「改了但看不见」。
+  // BUG-530：三列（文件名称 / 大小 / 进度），对齐用户给的迅雷 BT 明细形态。
+  // 大小列 116px：这一列是「已下载 / 总大小」，最长现实值形如 `999.9 MB / 1.2 GB`
+  //（16 字符，11px 等宽 ≈ 106px）—— 仍按 68px 会截成 `999.9 M…`，等于「改了但看不见」。
+  // 进度列 112px：绿条 40px + 状态词（「已完成」三字 ≈ 42px）/ 百分比，两者都要装得下。
   // 勾选列 20px = `RowCheckbox` 的 h-5 w-5（BUG-524 ①，替换原生 16px input）。
-  'grid grid-cols-[20px_52px_minmax(0,1fr)_116px_92px_44px_104px] items-center gap-x-2'
+  'grid grid-cols-[20px_minmax(0,1fr)_116px_112px] items-center gap-x-2'
 
 /** 传输域的「类型」口径：只认**载荷形态**，不认剧集槽位（BUG-493，见行内注释）。 */
 function kindKey(mediaType?: string | null): string {
@@ -76,6 +82,21 @@ function kindKey(mediaType?: string | null): string {
   if (mediaType === 'audio') return 'media.kindAudio'
   if (mediaType === 'document') return 'media.kindFile'
   return 'download.ingest.unknownContent'
+}
+
+/**
+ * 载荷类型图标（BUG-530）：类型从独立列降为文件名前的图标（参考迅雷 BT 明细的形态）。
+ *
+ * 只认**载荷形态**（与 `kindKey` 同一口径），不认剧集槽位 —— 传输域不知道
+ * 「这是第几集」，那是组织域的事（BUG-493）。
+ */
+function KindIcon({ mediaType, className }: { mediaType?: string | null; className?: string }) {
+  const cls = className ?? 'h-3 w-3'
+  if (mediaType === 'photo') return <ImageIcon className={cls} aria-hidden="true" />
+  if (mediaType === 'audio') return <Music className={cls} aria-hidden="true" />
+  if (mediaType === 'document') return <FileText className={cls} aria-hidden="true" />
+  // video 与未知类型都给胶片：未知内容仍是「一段媒体」，不是文档。
+  return <Film className={cls} aria-hidden="true" />
 }
 
 function stamp(sec: number): string {
@@ -129,6 +150,8 @@ export function IngestDetailSheet({
   const [err, setErr] = useState<string | null>(null)
   /** 勾选的 messageId 集合（BT 式选择；只装**缺字节**条目）。Sheet 关闭即弃。 */
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  /** BUG-531：使用说明的展开态（带圈 ? 按钮控制；默认收起）。 */
+  const [helpOpen, setHelpOpen] = useState(false)
 
   // Esc 关闭（与 DownloadDetailSheet 同款）
   useEffect(() => {
@@ -389,14 +412,6 @@ export function IngestDetailSheet({
         {/* 主体（滚动）：条目清单 + 历史批次 */}
         <div className="min-h-0 flex-1 space-y-4 overflow-auto border-t border-border-subtle px-4 py-3">
           <div>
-            <p
-              className="mb-2.5 text-[12px] leading-relaxed text-muted"
-              data-testid="ingest-group-entry-note"
-            >
-            {isActive
-              ? t('download.ingest.activeNote')
-              : t('download.ingest.idleNote')}
-            </p>
             {loading && <p className="text-[12px] text-muted">{t('download.list.loading')}</p>}
             {err && <p className="text-[12px] text-danger">{err}</p>}
             {!loading && !err && !manifest && (
@@ -404,33 +419,72 @@ export function IngestDetailSheet({
             )}
             {manifest && (
               <>
-                {latest.manifest && (
+                {/*
+                  BUG-531：使用说明（idleNote/activeNote）**不再常驻正文** —— 它是「怎么用」，
+                  不是「现在是什么」，占着清单首屏最贵的位置、每次打开都念一遍。
+                  现在收进区块标题行右端的**带圈 ?** 按钮，默认收起、点击展开。
+
+                  带圈 ? 属 `buttons.md` §3 的**纯图标例外**：空间受限（标题行右端）、
+                  语义无歧义（问号 = 帮助）、有 `aria-label` 与 `aria-expanded`，
+                  testid `ingest-sheet-help` 供探针断言。
+                */}
+                <div className="mb-1.5 flex items-center justify-between gap-2">
                   <div
-                    className="mb-1.5 flex flex-wrap items-center gap-x-2 text-[12px] text-muted"
+                    className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] text-muted"
                     data-testid="ingest-sheet-entry-counts"
                   >
                     <span className="font-medium text-fg-strong">
                       {t('download.ingest.entryDetail')}
                     </span>
-                    {/* BUG-524 ④：这是**编入**状态，不是条数 —— 明写标签，避免与上方
-                        「总/已下/待下」被读成同一个数字的两种说法。 */}
-                    <span>·</span>
-                    <span>
-                      {t('download.ingest.entry.slotted')} {latest.manifest.slotted} ·{' '}
-                      {t('download.ingest.entry.registeredUnslotted')}{' '}
-                      {latest.manifest.registeredUnslotted} ·{' '}
-                      {t('download.ingest.entry.missing')} {latest.manifest.missing}
-                    </span>
+                    {latest.manifest ? (
+                      <>
+                        {/* BUG-524 ④：这是**编入**状态，不是条数 —— 明写标签，避免与上方
+                            「总/已下/待下」被读成同一个数字的两种说法。 */}
+                        <span>·</span>
+                        <span>
+                          {t('download.ingest.entry.slotted')} {latest.manifest.slotted} ·{' '}
+                          {t('download.ingest.entry.registeredUnslotted')}{' '}
+                          {latest.manifest.registeredUnslotted} ·{' '}
+                          {t('download.ingest.entry.missing')} {latest.manifest.missing}
+                        </span>
+                      </>
+                    ) : null}
                   </div>
-                )}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setHelpOpen((v) => !v)}
+                      className="flex h-5 w-5 items-center justify-center rounded-full border border-border-subtle text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      title={t('download.ingest.helpAria')}
+                      aria-label={t('download.ingest.helpAria')}
+                      aria-expanded={helpOpen}
+                      data-testid="ingest-sheet-help"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    {helpOpen ? (
+                      <div
+                        className="absolute right-0 top-full z-20 mt-1 w-72 rounded-md border border-border-subtle bg-surface p-2.5 text-[12px] leading-relaxed text-muted shadow-lg"
+                        data-testid="ingest-sheet-help-panel"
+                        onClick={(ev) => ev.stopPropagation()}
+                      >
+                        {isActive
+                          ? t('download.ingest.activeNote')
+                          : t('download.ingest.idleNote')}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
                 {/*
                   表头 = 列模板的第一行（BUG-492 ①④）：与每个条目行共用 `ENTRY_GRID`
                   同一份轨道 ⇒ 头与行、行与行天然对齐。
                   「全选」落在**勾选列的表头槽**里（2026-10-20 用户报「全选和选中偏离」：
                   它曾被 flex-1 的标题挤到 x=1387，而每行复选框在 x≈16 —— 相隔 1371px）。
+                  BUG-530：列收敛为**三列**（文件名称 / 大小 / 进度），对齐用户给的迅雷 BT 明细。
+                  类型不再是独立列（降为文件名前的图标），日期与编入状态退出列（见行内注释）。
                 */}
                 <div
-                  className={`${ENTRY_GRID} mb-1 border-b border-border-subtle px-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted`}
+                  className={`${ENTRY_GRID} mb-1 border-b border-border-subtle px-1 pb-1.5 text-[12px] font-semibold text-muted`}
                   data-testid="ingest-sheet-entry-header"
                 >
                   <label
@@ -457,16 +511,12 @@ export function IngestDetailSheet({
                       ariaLabel={t('download.ingest.selectAllToggle')}
                     />
                   </label>
-                  <span>{t('download.ingest.colKind')}</span>
-                  <span>{t('download.ingest.colContent')}</span>
+                  <span>{t('download.ingest.colName')}</span>
                   <span className="text-right">{t('download.ingest.colSize')}</span>
                   <span>{t('download.ingest.colProgress')}</span>
-                  <span>{t('download.ingest.colDate')}</span>
-                  <span>{t('download.ingest.colState')}</span>
                 </div>
                 <ul className="space-y-0.5" data-testid="ingest-sheet-entries">
                   {manifest.entries.map((e) => {
-                    const em = entryMeta[e.state]
                     /**
                      * BUG-493：左列只认**载荷类型**，绝不拼 `S{季}E{集}`。
                      *
@@ -493,13 +543,11 @@ export function IngestDetailSheet({
                   const accumSec =
                     typeof e.accumMs === 'number' ? Math.round(e.accumMs / 1000) : 0
                   /**
-                   * 状态徽标合并字节语义（DLU-T03）：旧版右侧簇里「状态 label +
-                   * 有字节/无字节」两套词重叠且难懂。缺字节优先于清单态显示 ——
-                   * 它是唯一可操作态（可勾选下载），且正是「我不要/我要这条」的判据面。
+                   * BUG-530：编入状态（已入位 / 已登记未入位 / 缺字节）**退出列**，
+                   * 降为行 `title` 的一部分 —— 它是组织域的事实，不是下载状态，
+                   * 与「已完成 / 未开始 / 不下载」并排只会让人以为在说同一件事。
                    */
-                  const byteBadge = !e.hasBytes
-                    ? { key: 'download.ingest.byteBadgeMissing', tone: 'text-warning' as const }
-                    : em
+                  const entryStateLabel = t(entryMeta[e.state].key)
                   // BUG-368：照片「有字节但未入库」也可勾选（历史落盘图未入媒体库），
                   // 判据统一定义在 isSelectableEntry。
                   const downloadable = isSelectableEntry(e)
@@ -547,6 +595,39 @@ export function IngestDetailSheet({
                     : rowTotalBytes != null
                       ? `${formatBytes(rowDoneBytes ?? 0)} / ${formatBytes(rowTotalBytes)}`
                       : '—'
+                  /**
+                   * BUG-530：**标准状态词**（唯一真源 `docs/standards/download-status.md`）。
+                   *
+                   * 判据顺序 = 「事实优先于意图」：
+                   *   ① 已有字节 ⇒ 已完成（与是否勾选无关，字节是事实）；
+                   *   ② 没勾选 ⇒ 不下载（用户的选择，比「未开始」更准确地描述它为什么不动）；
+                   *   ③ 在传 ⇒ 进行中（带百分比）；
+                   *   ④ 整批失败/取消 ⇒ 失败/已取消（条目级没有独立失败态，如实借批次态）；
+                   *   ⑤ 其余 ⇒ 未开始。
+                   */
+                  const stdStatus: { key: string; label: string; tone: string } = e.hasBytes
+                    ? { key: 'done', label: t('download.status.done'), tone: 'text-success' }
+                    : !isSelected
+                      ? { key: 'skipped', label: t('download.status.skipped'), tone: 'text-muted' }
+                      : inFlight
+                        ? {
+                            key: 'running',
+                            label: `${t('download.status.running')} ${Math.round(rowPct)}%`,
+                            tone: 'text-accent',
+                          }
+                        : latest.status === 'failed'
+                          ? { key: 'failed', label: t('download.status.failed'), tone: 'text-danger' }
+                          : latest.status === 'cancelled'
+                            ? {
+                                key: 'cancelled',
+                                label: t('download.status.cancelled'),
+                                tone: 'text-muted',
+                              }
+                            : {
+                                key: 'pending',
+                                label: t('download.status.pending'),
+                                tone: 'text-muted',
+                              }
                   return (
                     <li
                       key={e.messageId}
@@ -570,15 +651,21 @@ export function IngestDetailSheet({
                         isSelected ? 'bg-accent/10 ring-1 ring-accent/50' : '',
                       ].join(' ')}
                       title={
-                        downloadable && !isActive
-                          ? isSelected
-                            ? t('download.ingest.clickToDeselect')
-                            : t('download.ingest.clickToSelect')
-                          : !downloadable
-                            ? t('download.ingest.rowNotDownloadable')
-                            : undefined
-                      }
-                      data-testid="ingest-sheet-entry"
+                        [
+                          downloadable && !isActive
+                            ? isSelected
+                              ? t('download.ingest.clickToDeselect')
+                              : t('download.ingest.clickToSelect')
+                            : !downloadable
+                              ? t('download.ingest.rowNotDownloadable')
+                              : '',
+                          // BUG-530：编入状态与日期退出列，收进 title（信息不丢，列不臃肿）。
+                          entryStateLabel,
+                          dateText !== '—' ? dateText : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || undefined
+                      }                      data-testid="ingest-sheet-entry"
                       data-message-id={e.messageId}
                       data-state={e.state}
                       data-bytes={e.hasBytes ? '1' : '0'}
@@ -604,20 +691,29 @@ export function IngestDetailSheet({
                         testId="ingest-sheet-entry-checkbox"
                         ariaLabel={t('download.ingest.selectEntry', { label: kindLabel })}
                       />
+                      {/*
+                        BUG-530：**文件名称**一列 = 类型图标 + 名称（对齐参考形态）。
+                        类型不再是独立列：它是**载荷形态**的提示，做成图标放在名字前面，
+                        比单开一列 52px 的文字（「视频」）省地方、也更好扫。
+                        `data-testid="ingest-sheet-entry-kind"` 迁到图标上（探针锚不变）。
+                      */}
                       <span
-                        className="truncate text-muted"
-                        data-testid="ingest-sheet-entry-kind"
-                      >
-                        {kindLabel}
-                      </span>
-                      <span
-                        className="min-w-0 truncate font-medium text-fg-strong"
+                        className="flex min-w-0 items-center gap-1.5"
                         title={title}
                         data-testid="ingest-sheet-entry-title"
                       >
-                        {/* 没有 caption / fileName 时退回 messageId —— 它是唯一锚点，
-                            不像聚合标签那样会和别的列重复。 */}
-                        {title ?? `#${e.messageId}`}
+                        <span
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-surface-2 text-muted"
+                          title={kindLabel}
+                          aria-label={kindLabel}
+                          data-testid="ingest-sheet-entry-kind"
+                        >
+                          <KindIcon mediaType={e.mediaType} className="h-3 w-3" />
+                        </span>
+                        <span className="min-w-0 truncate font-medium text-fg-strong">
+                          {/* 没有 caption / fileName 时退回 messageId —— 它是唯一锚点。 */}
+                          {title ?? `#${e.messageId}`}
+                        </span>
                       </span>
                       {/* BUG-524 ②：行级「已下载 / 总大小」（完成行只给文件大小）。 */}
                       <span
@@ -628,36 +724,30 @@ export function IngestDetailSheet({
                         {sizeText}
                       </span>
                       {/*
-                        BUG-524 ③：**每行都有进度槽**（不再只有唯一 in-flight 行有）：
-                        已下载=100% 绿条、在传=真实百分比、未开始=空槽 0%。
-                        绿条 `tone="success"` 与下载行同一契约（`download-row.md` §2）。
-                        累计耗时（BUG-315 `accumMs`）退到 `title`，不再占据这一列 ——
-                        「进度」列只说进度，状态与耗时各归其位（`download-row.md` §4）。
+                        BUG-530：**进度列同时承载状态**（参考形态的做法：未勾选 ⇒「不下载」）。
+                        状态词只允许标准集（`docs/standards/download-status.md`）：
+                        已完成 / 进行中 / 未开始 / 失败 / 已取消 / 不下载。
+                        不再出现「已入位 / 已登记未入位 / 缺字节」这类**编入**词 ——
+                        那是组织域的事，不该冒充下载状态（BUG-493 同一纪律）。
+                        绿条 `tone="success"`（`download-row.md` §2）；累计耗时退到 `title`。
                       */}
                       <span
                         className="flex items-center gap-1.5"
                         data-testid="ingest-sheet-entry-progress"
                         data-pct={Math.round(rowPct)}
+                        data-status={stdStatus.key}
                         title={accumSec > 0 ? t('tg.manifestAccum', { s: accumSec }) : undefined}
                       >
                         <Progress
                           value={rowPct}
                           tone="success"
                           animated={inFlight && !e.hasBytes}
-                          className="w-10 shrink-0"
+                          className="w-9 shrink-0"
                           smoothMs={600}
                         />
-                        <span
-                          className={`shrink-0 font-mono text-[11px] ${
-                            rowPct > 0 ? 'text-fg-mid' : 'text-muted'
-                          }`}
-                        >
-                          {Math.round(rowPct)}%
+                        <span className={`shrink-0 truncate text-[11px] ${stdStatus.tone}`}>
+                          {stdStatus.label}
                         </span>
-                      </span>
-                      <span className="font-mono text-muted">{dateText}</span>
-                      <span className={`truncate ${byteBadge.tone}`}>
-                        {t(byteBadge.key)}
                       </span>
                     </li>
                   )

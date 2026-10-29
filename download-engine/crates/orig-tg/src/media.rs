@@ -834,6 +834,23 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         (),
     )
     .await?;
+    // 旧库兼容：media_series 补 cover_item_id 列（BUG-537）。
+    //
+    // 为什么必须有这一列：剧集主图（封面）一直**无法切换** —— `SeriesView.cover_item_id`
+    // 是 SQL 里现算的派生值（photo 优先、回退首集），结构体注释写着「显式设置优先」，
+    // 但库里**根本没有这个列**，`PATCH /series/:id` 也没有对应字段 ⇒ 那条规则从未生效过。
+    // 补列 + 补写入口，才是「能切换」的最小闭环。
+    //
+    // 与 content_hash 同一纪律：`CREATE TABLE IF NOT EXISTS` 对旧库被跳过，
+    // 新列只能靠 pragma 探查 + ALTER 补（BUG-032 铁律）。
+    let probe_cover = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_series') WHERE name = 'cover_item_id'")
+        .await?;
+    let cover_exists = probe_cover.query(()).await?.next().await?.is_some();
+    if !cover_exists {
+        conn.execute("ALTER TABLE media_series ADD COLUMN cover_item_id INTEGER", ())
+            .await?;
+    }
     // 旧库兼容：media_item 补 album_group 列（BUG-297）。
     //
     // 条目的「定位」有三段：来源坐标（`ref`，必填）、相册组、剧集槽位。组信息一直
@@ -3334,18 +3351,25 @@ impl Store {
                         -- 多源（`media_episode_source`）是同一内容副本，不计。
                         0,
                         (SELECT COUNT(DISTINCT e.season) FROM media_episode e WHERE e.series_id = s.id),
-                        -- 封面条目：优先任一**图片集**（photo 文件即封面，免抽帧），回退首集。
+                        -- 封面条目（BUG-537）：**显式设置优先**（`media_series.cover_item_id`），
+                        -- 未设置才走派生（优先任一图片集 —— photo 文件即封面、免抽帧；回退首集）。
+                        -- 此前只派生不读列 ⇒ 「显式设置」这条规则从未生效，用户报「主图无法切换」。
                         COALESCE(
+                          s.cover_item_id,
                           (SELECT e.item_id FROM media_episode e JOIN media_item i ON i.id = e.item_id
                             WHERE e.series_id = s.id AND i.kind = 'photo'
                             ORDER BY e.season, e.episode_no, e.id LIMIT 1),
                           (SELECT e.item_id FROM media_episode e WHERE e.series_id = s.id
                             ORDER BY e.season, e.episode_no, e.id LIMIT 1)),
-                        (SELECT i.poster FROM media_episode e JOIN media_item i ON i.id = e.item_id
-                          WHERE e.series_id = s.id AND i.poster IS NOT NULL
-                          ORDER BY e.season, e.episode_no, e.id LIMIT 1),
-                        -- cover_kind 与上面 COALESCE 选中的是同一条（同优先级结构）。
+                        -- 封面图 URL：显式条目自己的 poster 优先，其次才是「首个有 poster 的分集」。
                         COALESCE(
+                          (SELECT i.poster FROM media_item i WHERE i.id = s.cover_item_id),
+                          (SELECT i.poster FROM media_episode e JOIN media_item i ON i.id = e.item_id
+                            WHERE e.series_id = s.id AND i.poster IS NOT NULL
+                            ORDER BY e.season, e.episode_no, e.id LIMIT 1)),
+                        -- cover_kind 必须与上面选中的**同一条**（显式 → photo → 首集）。
+                        COALESCE(
+                          (SELECT i.kind FROM media_item i WHERE i.id = s.cover_item_id),
                           (SELECT i.kind FROM media_episode e JOIN media_item i ON i.id = e.item_id
                             WHERE e.series_id = s.id AND i.kind = 'photo'
                             ORDER BY e.season, e.episode_no, e.id LIMIT 1),
@@ -3368,8 +3392,9 @@ impl Store {
                              WHERE e.series_id = s.id AND i.kind = 'photo'
                         )),
                         -- BUG-250：封面条目是否有字节。与上面的 cover_item_id 同优先级
-                        -- （photo 优先、回退首集），避免「封面判了 A、可用性判了 B」。
+                        -- （BUG-537：显式 → photo → 首集），避免「封面判了 A、可用性判了 B」。
                         COALESCE(
+                          (SELECT (i.file_path IS NOT NULL) FROM media_item i WHERE i.id = s.cover_item_id),
                           (SELECT (i.file_path IS NOT NULL) FROM media_episode e JOIN media_item i ON i.id = e.item_id
                             WHERE e.series_id = s.id AND i.kind = 'photo'
                             ORDER BY e.season, e.episode_no, e.id LIMIT 1),
@@ -4735,12 +4760,51 @@ impl Store {
             Some(v) => *v,
             None => s.year,
         };
+        /*
+         * 主图（BUG-537）：Some(Some(item))=设成该条目；Some(None)=清除；None=不改。
+         *
+         * 「不改」必须读**列里的原值**，不能拿 `cur.series.cover_item_id` ——
+         * 那个字段是 COALESCE 出来的**派生值**（显式 → photo → 首集），
+         * 把它写回列等于「第一次改名就顺手把自动封面冻结成显式」，之后换集封面不再跟随。
+         */
+        let cover_item_id: Option<i64> = match &patch.cover_item_id {
+            Some(Some(item_id)) => {
+                let check = self
+                    .conn
+                    .prepare("SELECT 1 FROM media_episode WHERE series_id = ?1 AND item_id = ?2 LIMIT 1")
+                    .await?;
+                let member = check
+                    .query(params![id, *item_id])
+                    .await?
+                    .next()
+                    .await?
+                    .is_some();
+                if !member {
+                    return Err(libsql::Error::Misuse(format!(
+                        "cover item {item_id} is not an episode of series {id}"
+                    )));
+                }
+                Some(*item_id)
+            }
+            Some(None) => None,
+            None => {
+                let stmt = self
+                    .conn
+                    .prepare("SELECT cover_item_id FROM media_series WHERE id = ?1")
+                    .await?;
+                let mut rows = stmt.query(params![id]).await?;
+                match rows.next().await? {
+                    Some(r) => r.get::<Option<i64>>(0)?,
+                    None => None,
+                }
+            }
+        };
         let t = now_secs();
         self.conn
             .execute(
                 "UPDATE media_series SET title = ?1, description = ?2, kind = ?3,
-                        poster = ?4, year = ?5, updated_at = ?6 WHERE id = ?7",
-                params![title, description, kind, poster, year, t, id],
+                        poster = ?4, year = ?5, cover_item_id = ?6, updated_at = ?7 WHERE id = ?8",
+                params![title, description, kind, poster, year, cover_item_id, t, id],
             )
             .await?;
         Ok(true)
@@ -7523,6 +7587,13 @@ pub struct SeriesPatch {
     /// 就是用户看到的「年份是空的，且填了也删不掉」。
     #[serde(default, deserialize_with = "nullable")]
     pub year: Option<Option<i64>>,
+    /// 剧集主图（封面）显式指定哪一条内容（BUG-537）：缺省=不改；`null`=清除（回退自动推导）。
+    ///
+    /// 为什么用**条目 id**而不是 URL：封面必须能跟着内容走（换源、重新抽帧后 URL 会变），
+    /// 而且「这张图属于哪部剧」必须可校验 —— 写入时校验它确实是该剧的分集条目，
+    /// 否则任意 id 都能挂上来（脏引用比没有更糟）。
+    #[serde(default, deserialize_with = "nullable")]
+    pub cover_item_id: Option<Option<i64>>,
 }
 
 /// 分集局部更新入参：文本字段 + 槽位（season / episode_no）。`None` = 不改该字段。
