@@ -638,8 +638,34 @@ export function downloadControl(
  * 10s 封顶等于稳态 6 次/分钟的失败重连永不停，而 60s 封顶把同样的无意义流量压到 1/6。
  * 连接一旦成功 `retryMs` 立刻回 1s，所以「服务回来了」不会因为退避而慢一拍。
  */
+/**
+ * `activity` SSE 事件的**差分载荷**（BUG-520 / M-P0，契约 `docs/standards/data-refresh.md` §4.1）。
+ *
+ * 形状与 `ActivitySnapshot` 的关系：不是同一份数据的两种投影，而是
+ * 「快照 → 变化的行」—— 消费方只做 upsert/delete，**永远不回拉全量**。
+ * 字段语义：
+ * - `rev`：单调递增（重连判缺用；首版 hello 恒全量，故暂不依赖）；
+ * - `rows`：指纹变化的行，**变化后的完整行**（不是补丁）；
+ * - `removed`：本拍消失的行 id（缺省 = 没有删除）；
+ * - `sources`：**仅**健康翻转时携带（缺省 = 健康没变，消费方什么都不做）。
+ */
+export interface ActivityDelta {
+  rev: number
+  rows: ActivityTask[]
+  removed?: string[]
+  sources?: ActivitySourceHealth[]
+}
+
+/**
+ * `subscribeEvents` 的回调载荷联合类型。
+ *
+ * `activity` 走 `ActivityDelta`；其余（progress/completed/…）是单条或批量的
+ * `DownloadStatus`。用联合而不是 `any`：读错分支会在编译期红。
+ */
+export type DownloadEventPayload = DownloadStatus | DownloadStatus[] | ActivityDelta
+
 export function subscribeEvents(
-  onEvent: (evt: { event: string; data: DownloadStatus | DownloadStatus[] }) => void,
+  onEvent: (evt: { event: string; data: DownloadEventPayload }) => void,
   onOpen?: () => void,
   onError?: (err: Error) => void,
 ): () => void {
@@ -649,8 +675,8 @@ export function subscribeEvents(
   let es: EventSource | null = null
 
   // daemon 发送的是命名事件：progress/completed/error/paused/resumed/deleted
-  // `activity`（BUG-505）：活动快照变了（可能是**别的来源**的任务新增/结束、
-  // 或 TG 侧从不可用恢复）—— 载荷为空对象，消费方收到后自己拉权威快照。
+  // `activity`（BUG-505 建立，BUG-520 升级为**差分载荷** `ActivityDelta`）：
+  // 载荷写明「哪些行变成什么」，消费方按行合并即可，不必回拉全量。
   const EVENT_NAMES = [
     'progress',
     'completed',
@@ -663,7 +689,7 @@ export function subscribeEvents(
 
   const handle = (event: string) => (msg: MessageEvent) => {
     try {
-      const data = JSON.parse(msg.data as string) as DownloadStatus | DownloadStatus[]
+      const data = JSON.parse(msg.data as string) as DownloadEventPayload
       onEvent({ event, data })
     } catch {
       // 忽略无法解析的消息

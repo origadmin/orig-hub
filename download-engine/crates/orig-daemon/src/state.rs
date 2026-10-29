@@ -319,6 +319,19 @@ pub struct AppState {
     /// 记「上次成功的值」是为了：值未变一个 HTTP 都不发；发失败就不记账 ⇒
     /// 下一轮巡检自动重试（不依赖用户点任何按钮）。
     pub tg_synced_download_root: Mutex<Option<String>>,
+    /// 活动快照的**版本号**（BUG-520 / M-P0）：每次差分广播前 +1。
+    ///
+    /// 为什么需要它：消费方要能判断「重连窗口里错过的那些事件」有没有缺口。
+    /// 首版策略是 hello 恒全量（§4.3），`rev` 仍照发 —— 有了它才有条件把
+    /// 「重连必全量」演进成「rev 连续即免对齐」，不必再改协议。
+    pub activity_rev: AtomicU64,
+    /// 上一拍的**逐行指纹**（`id -> 行指纹`），差分广播的唯一对照物。
+    ///
+    /// 之前只有一枚整份指纹（`activity::fingerprint`），相等即不发 —— 它回答
+    /// 「变了没有」，回答不了「哪些行变成什么」，于是前端只能回拉全量（BUG-520 病根）。
+    pub activity_rows: Mutex<HashMap<String, u64>>,
+    /// 上一拍的来源健康指纹（§0.6：健康与任务分离，各自判变）。
+    pub activity_sources_fp: AtomicU64,
 }
 
 impl AppState {
@@ -347,6 +360,11 @@ impl AppState {
             tg_port: RwLock::new(tg_port()),
             http: build_http_client(),
             tg_synced_download_root: Mutex::new(None),
+            activity_rev: AtomicU64::new(0),
+            activity_rows: Mutex::new(HashMap::new()),
+            // 0 = 「还没算过任何一拍」的哨兵：与「健康恰好哈希为 0」的碰撞概率 2^-64，
+            // 且首拍一定广播（`last_sources_fp == 0` 时视作未初始化），故不影响正确性。
+            activity_sources_fp: AtomicU64::new(0),
         }
     }
 
@@ -773,30 +791,60 @@ impl AppState {
         self.tg_start().await
     }
 
-    /// BUG-505：**全应用唯一的活动轮询点**（此前是前端 5 处 `setInterval` 各拉一遍，
-    /// 后台另有 TG 30s 一轮，同一件事被四个驱动者重复触发）。
+    /// BUG-505 建立、**BUG-520 / M-P0 改造**（契约 `docs/standards/data-refresh.md`）：
+    /// 全应用唯一的活动观测点。原来只做「算快照 → 指纹不等就广播一条空信号」，
+    /// 前端收到空信号只能回拉全量（活动期每 2s 一轮 58KB，M-P0 判据差 350×）。
     ///
-    /// 只做两件事：算快照 → 与上次指纹不同就广播 `activity` 事件。前端收到后
-    /// 自己拉一次权威快照 —— 事件里**不带**快照副本，否则等于在事件里养第二份
-    /// 会漂移的数据（§「唯一真相源」）。
+    /// 现在做三件事：
+    /// 1. **无订阅者直接跳过**（§0.9）：连 `collect` 都不做 —— 空转不广播只保护了
+    ///    带宽，没保护 CPU（每拍一次读任务表 + 一次到 orig-tg 的本地往返）。
+    /// 2. **逐行 diff**：`id -> 行指纹` 对照上一拍，产出「哪些行变成什么」。
+    /// 3. **差分随事件下发**（`ActivityDelta`），前端按行合并，零额外请求。
     ///
-    /// 为什么放在 daemon 而不是桌面壳：daemon 才是两侧任务的真源（普通下载在它
-    /// 内存里、TG 缓存任务在它的子进程里），壳或前端去探测都是隔着两层猜。
-    ///
-    /// 无订阅者时 `send` 返回 `Err`（只是没人听），不是故障，故忽略返回值。
+    /// 为什么快照取 `Scope::All` 而不是 `Active`：广播出去的行要能和 UI 的列表
+    /// （`?scope=all`）对齐。用 `Active` 时「一条任务刚结束」会表现为**从快照消失**
+    /// ⇒ 被算进 `removed` ⇒ 前端把刚下完的行删掉（用户看到「下完就消失了」）。
+    /// 取 `All` 后，同一件事表现为**该行状态变更（`done`）**，语义正确。
     pub async fn activity_watch(self: &Arc<Self>) {
-        let mut last: Option<u64> = None;
         loop {
             tokio::time::sleep(ACTIVITY_WATCH_INTERVAL).await;
-            let snap = crate::activity::collect(self, crate::activity::Scope::Active).await;
-            let fp = crate::activity::fingerprint(&snap);
-            if last == Some(fp) {
+
+            // §0.9：没人订阅就不算（这一条让 24h 空转从 43200 次白算变成 0）。
+            if self.events.receiver_count() == 0 {
                 continue;
             }
-            last = Some(fp);
-            let _ = self
-                .events
-                .send(orig_core::protocol::SseEvent::ActivityChanged);
+
+            let snap = crate::activity::collect(self, crate::activity::Scope::All).await;
+
+            let (rows, removed, next) = {
+                let prev = self.activity_rows.lock().await;
+                crate::activity::diff_snapshot(&prev, &snap)
+            };
+            let src_fp = crate::activity::sources_fingerprint(&snap.sources);
+            let sources_changed =
+                self.activity_sources_fp.load(Ordering::Relaxed) != src_fp;
+
+            if rows.is_empty() && removed.is_empty() && !sources_changed {
+                continue;
+            }
+
+            *self.activity_rows.lock().await = next;
+            self.activity_sources_fp.store(src_fp, Ordering::Relaxed);
+
+            let rev = self.activity_rev.fetch_add(1, Ordering::SeqCst) + 1;
+            let delta = crate::activity::ActivityDelta {
+                rev,
+                rows,
+                removed,
+                // §0.6：健康只在翻转时携带；没变就整个字段缺省，消费方零动作。
+                sources: if sources_changed {
+                    Some(snap.sources.clone())
+                } else {
+                    None
+                },
+            };
+            let payload = serde_json::to_value(&delta).unwrap_or(serde_json::Value::Null);
+            let _ = self.events.send(SseEvent::ActivityChanged(payload));
         }
     }
 

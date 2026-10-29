@@ -1139,13 +1139,13 @@ export function TgPanel(
    *
    * 旧实现是「有活跃任务就每 5s 拉一次 /api/tg/cache/tasks」，而 daemon 侧
    * 另有 activity 聚合探测、下载域还有自己的轮询 —— 同一批任务被几条链以
-   * 不同节奏重复拉。现在：daemon 每 2s 算一次活动快照，变了就发 `activity`
-   * 事件，store 递增 `activityRev`，这里订阅它即可（有活跃任务时自然每 2s 一次，
-   * 空闲时一次都不发）。
+   * 不同节奏重复拉。BUG-520 / M-P0 起：`activity` 事件携带差分载荷，store
+   * 单点合并，**只有 cache 侧行变化/健康翻转**才递增 `cacheRev` —— 引擎
+   * 下一个普通文件不再牵动 TG 面板回拉（那是 activityRev 的语义，此处弃用）。
    *
    * 保留首拉：切进面板/刷新后要立刻恢复「缓存中 n/N」与已完成标记。
    */
-  const activityRev = useStore((s) => s.activityRev)
+  const cacheRev = useStore((s) => s.cacheRev)
   /**
    * BUG-507：监控面板的开关在 store（按钮在 `ContextBar`，内容在这里渲染）。
    * 关掉面板的唯一动作入口有两个：点遮罩、点某一行（进频道后不需要再看面板）。
@@ -1156,7 +1156,7 @@ export function TgPanel(
     if (tgBroken) return
     if (cacheManagerOpen) return
     void refreshCacheTasks()
-  }, [tgBroken, cacheManagerOpen, activityRev, refreshCacheTasks])
+  }, [tgBroken, cacheManagerOpen, cacheRev, refreshCacheTasks])
 
   /** feed 最新值（供不依赖 feed 身份的进度刷新读取） */
   const feedRef = useRef<FeedItem[]>([])

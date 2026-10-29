@@ -408,10 +408,18 @@ pub enum SseEvent {
     Paused { id: String },
     Resumed { id: String },
     Deleted { id: String },
-    /// BUG-505：**活动快照变了**（与单个任务无关的聚合变化，例如另一个渠道
-    /// 新增/结束一条任务、TG 侧来源从不可用恢复）。payload 故意为空 ——
-    /// 消费方收到后自己拉一次权威快照，避免事件里塞一份会与列表端点漂移的副本。
-    ActivityChanged,
+    /// 活动快照的**差分**（BUG-520 / M-P0，契约 `docs/standards/data-refresh.md` §4.1）。
+    ///
+    /// 载荷形状（由 daemon 侧构造，本 crate 只承载）：
+    /// `{"rev":N, "rows":[TaskView…], "removed":["id"…], "sources":[SourceHealth…]}`
+    ///
+    /// 为什么从空 `{}` 改成差分（BUG-505 → BUG-520）：空载荷只回答「变了」，
+    /// 消费方只能回拉全量 —— 活动期每 2s 一次 58KB，量级差 350×。差分把
+    /// 「变成了什么」随事件送到，前端按行合并，零额外请求（§8 变体对比）。
+    ///
+    /// 类型用 `serde_json::Value` 而不是具体结构：`TaskView` 属 daemon 的聚合层，
+    /// 拉进 protocol crate 会把呈现需求倒灌进协议层（activity.rs 铁律 1 同一纪律）。
+    ActivityChanged(serde_json::Value),
 }
 
 impl SseEvent {
@@ -423,7 +431,7 @@ impl SseEvent {
             SseEvent::Paused { .. } => "paused",
             SseEvent::Resumed { .. } => "resumed",
             SseEvent::Deleted { .. } => "deleted",
-            SseEvent::ActivityChanged => "activity",
+            SseEvent::ActivityChanged(_) => "activity",
         }
     }
 
@@ -439,8 +447,9 @@ impl SseEvent {
             SseEvent::Paused { id } => serde_json::json!({"id": id}).to_string(),
             SseEvent::Resumed { id } => serde_json::json!({"id": id}).to_string(),
             SseEvent::Deleted { id } => serde_json::json!({"id": id}).to_string(),
-            // 空对象而非空串：消费方 `JSON.parse` 后必得对象，不会因 `""` 抛错。
-            SseEvent::ActivityChanged => "{}".to_string(),
+            // 差分载荷原样下发。`Value::Null` 只可能来自上游构造失误，
+            // 仍保证是合法 JSON 对象形态的兜底：消费方 `JSON.parse` 不会抛错。
+            SseEvent::ActivityChanged(payload) => payload.to_string(),
         }
     }
 }

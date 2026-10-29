@@ -660,14 +660,14 @@ export function CacheManagerDialog(props: {
   /*
    * BUG-505：定时器已删。此前这里是「有活才轮、5s 一次」，而主面板、
    * 下载域、daemon 探测三处都在拉同一批任务 —— 同一份数据四个驱动者。
-   * 现在只订阅 daemon 的 `activity` 事件（`activityRev`）：有任务在动时事件
-   * 密度天然跟着任务走，全部终态后事件停止，弹窗也不再产生任何请求。
+   * BUG-520 / M-P0：改订阅 `cacheRev` —— store 只在 **cache 侧行变化或健康
+   * 翻转**时递增它。引擎下载进度（activityRev 每拍都动）不再牵动本弹窗回拉。
    */
-  const activityRev = useStore((s) => s.activityRev)
+  const cacheRev = useStore((s) => s.cacheRev)
   useEffect(() => {
     if (!aliveRef.current) return
     void load()
-  }, [activityRev, load])
+  }, [cacheRev, load])
 
   // Escape 关闭（键盘可达性，与遮罩点击等价）；有确认条时先撤确认。
   useEffect(() => {

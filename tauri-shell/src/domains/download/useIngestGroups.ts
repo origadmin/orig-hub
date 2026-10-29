@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { fetchDownloads, downloadControl, removeDownload, type ActivityTask } from '../../api/daemon'
+import { fetchDownloads, downloadControl, removeDownload, type ActivityTask, type ActivitySourceHealth } from '../../api/daemon'
 import type { TgCacheTask } from '../../types'
 import { t as translate } from '../../i18n'
 import { useStore } from '../../store/useStore'
@@ -109,21 +109,13 @@ function toCacheTask(t: ActivityTask): TgCacheTask {
   }
 }
 
-/** 同键批次的任务签名（用于等值短路与变化检测）。
- * `priority` 必须进签名（BUG-277 同款教训）：只看进度会漏掉「只有优先下载变了」
- * 的刷新 —— 顺序与徽标都不更新，用户点了像没点。 */
-function signature(tasks: TgCacheTask[]): string {
-  return tasks
-    .map(
-      (t) =>
-        // BUG-492 ②：`itemBytes` 必须进签名。签名相同 ⇒ `setTasks` 被短路，而条目内
-        // 字节是**唯一**会在「同一条目内部」变的量：不计它，一条 200MB 视频下载的
-        // 5 分钟里每次拉回都判「没变」，进度条永远停在打开时那一格。这与 BUG-277
-        // （priority 必须进签名）是同一个坑的第二次踩。
-        `${t.id}|${t.status}|${t.done}|${t.total}|${t.error ?? ''}|${t.priority ?? 0}|${t.itemBytes ?? ''}|${t.itemBytesTotal ?? ''}`,
-    )
-    .join(';')
-}
+/**
+ * 【已退役（BUG-520 / M-P0）】`signature` 等值短路随「事件路径回拉」一起删除：
+ * 差分只在内容真变了时才到达（daemon 逐行指纹 diff），投影层天然等值，
+ * 不再需要前端二次防抖。原签名纪律的教训（priority/itemBytes 必须参与变化检测）
+ * 已由 daemon 侧 `row_fingerprint`（整行序列化哈希）永久继承 —— 挑字段必漏，
+ * 整行哈希不会。
+ */
 
 export interface UseIngestGroupsResult {
   /** 聚合后的入库对象（一个 `itemKey` 一行），已排序 */
@@ -155,73 +147,118 @@ export interface UseIngestGroupsResult {
 }
 
 export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult {
-  const [tasks, setTasks] = useState<TgCacheTask[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [unavailable, setUnavailable] = useState<string | null>(null)
-  const [downloadUnavailable, setDownloadUnavailable] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
   /**
-   * BUG-505：数据变化的**唯一驱动**是 daemon 的 `activity` 事件（全来源活动集
-   * 变了才发）。此前这里有一套自调度轮询（3s 起、未知态退避到 30s），与
-   * TgPanel 的 5s/60s、缓存弹窗的定时器并存 ⇒ 同一份 `/api/activity` 被多条
-   * 链以不同节奏重复拉取。现在节奏由 daemon 决定，前端零定时器。
+   * BUG-520 / M-P0：数据**不再经本 hook 发请求获得**。
+   *
+   * `activity` 事件现在携带差分载荷 `{rev, rows, removed, sources}`（`data-refresh.md`
+   * §4.1），由 `useStore` 的 SSE 处理器**单点合并**进 `activityRows` / `activitySources`。
+   * 本 hook 只做投影：从 store 行里挑 `kind === 'cache'` 的投影成 `TgCacheTask`。
+   * 事件路径上**零 HTTP**——「收到事件 → 回拉全量」的写法是 §0.2 明令的回归。
+   *
+   * `activityRev` 仍订阅：它还负责「对齐前（`activitySources === null`）」的兜底拉取
+   * 节奏 —— 见下方 effect。
    */
+  const activityRows = useStore((s) => s.activityRows)
+  const activitySources = useStore((s) => s.activitySources)
   const activityRev = useStore((s) => s.activityRev)
+  /** 对齐标志：`activitySources` 非 null = 至少收到过一份快照（hello 或差分）。 */
+  const aligned = activitySources !== null
+
+  /**
+   * 兜底快照（旧引擎兼容 + SSE 断连保底）：`activitySources === null`（从没对齐过）
+   * 或用户手动刷新时，发**一次** `/api/downloads?scope=all` 并把整份快照写回 store。
+   * 旧引擎（事件载荷是空 `{}`）永远到不了对齐态 ⇒ 每次事件触发一次兜底 —— 行为
+   * 退化为旧轮询，宁可多请求，不可丢数据（§4.2 兼容纪律）。
+   */
+  const [fallback, setFallback] = useState<{
+    tasks: ActivityTask[]
+    sources: ActivitySourceHealth[]
+  } | null>(null)
 
   const inFlight = useRef(false)
-  const lastSig = useRef<string | null>(null)
+  const [tick, setTick] = useState(0)
+
+  // —— 投影：store 差分行 → TgCacheTask（M-P0：纯派生，事件路径零请求）——
+  const storeTasks = useMemo(
+    () =>
+      Object.values(activityRows)
+        .filter((t) => t.kind === 'cache')
+        .map(toCacheTask),
+    [activityRows],
+  )
+  const fbTasks = useMemo(
+    () =>
+      (fallback?.tasks ?? [])
+        .filter((t) => t.kind === 'cache')
+        .map(toCacheTask),
+    [fallback],
+  )
+  const tasks = aligned ? storeTasks : fbTasks
+  const effSources = aligned ? (activitySources ?? []) : (fallback?.sources ?? [])
+
+  /**
+   * BUG-318 / BUG-355：健康横幅改为**纯投影**。
+   * 未知（从未对齐且无兜底快照）= 空表 ⇒ 两横幅都 null —— 「未知」不再被读成
+   * 「没有」，也不撒谎说「不可用」。
+   */
+  const cacheSrc = effSources.find((s) => s.kind === 'cache') ?? null
+  const dlSrc = effSources.find((s) => s.kind === 'download') ?? null
+  const unavailable =
+    cacheSrc != null && cacheSrc.available === false
+      ? (cacheSrc.error ?? translate('download.ingest.errTgUnavailable'))
+      : null
+  const downloadUnavailable =
+    dlSrc != null && dlSrc.available === false
+      ? (dlSrc.error ?? translate('download.ingest.errDlUnavailable'))
+      : null
+
   useEffect(() => {
-    // 按视图在场门控（2026-10-16）：下载域不在场 ⇒ 不拉、不起轮。已拉到的行与
-    // overview 保留（徽标/状态栏只读快照），切回下载域时本 effect 重建立即补拉。
-    // `refresh()` 在场外被调用（如面板挂载 effect）只会 +tick，effect 重建后
-    // 仍被本门控挡住 —— 语义正确：调用方在场才需要刷新。
+    // 按视图在场门控（2026-10-16）：下载域不在场 ⇒ 不拉。store 里的行是全应用
+    // 单点合并的（MainLayout 常驻订阅 SSE），在场与否只影响兜底拉取的必要性。
     if (!enabled) return
+    // 对齐后且非手动刷新 ⇒ **零请求**（M-P0 核心纪律：事件路径不发 HTTP）。
+    if (aligned && tick === 0) {
+      setLoading(false)
+      return
+    }
     let cancelled = false
-    /**
-     * 事件驱动的拉取**仍然要防重入**：一次活动变化可能连带多次事件（例如一批
-     * 任务同时结束），上一拍没回就再发一遍等于自己造出脉冲式请求。
-     * 注意第一次拉取（挂载时）必须放行 —— `inFlight` 初始为 false，天然放行。
-     */
+    /** 兜底/手动刷新：发**一次**权威快照并写回 store（整表替换语义见下）。 */
     const pull = async () => {
       if (inFlight.current) return
       inFlight.current = true
       try {
-        // 健康与任务同源：统一 `/api/downloads?scope=all` 的 `ActivitySnapshot.sources`
-        // 已恒含 download/cache 两条来源健康（与旧 `/api/sources` 逐字一致）。不再为健康
-        // 单独发一个 `/api/sources` 请求 —— 那是无意义的双请求（BUG-520 / BUG-519）。
+        // 健康与任务同源：`/api/downloads?scope=all` 的 `sources` 恒含
+        // download/cache 两条（BUG-519），不为健康单独发请求。
         const data = await fetchDownloads('all')
-        // BUG-318：先问「这一侧取到了吗」，再决定 tasks 能不能当「没有」读。
-        // orig-tg 不可用（监督重启实测约每 10-15 分钟一次）时端点恒 200 但
-        // cache 零条 —— 只读 tasks 就会把「取不到」渲染成「暂无传输任务」。
-        const cacheSrc = (data.sources ?? []).find((s) => s.kind === 'cache')
-        const srcUnavailable = cacheSrc != null && cacheSrc.available === false
         if (cancelled) return
-        // BUG-355：下载源可用性也纳入横幅判据（不再只盯 cache）。全 outage 时两侧都
-        // 不可用，横幅须如实报「TG 与普通下载均不可用」，而非写死「普通下载不受影响」。
-        const dlSrc = (data.sources ?? []).find((s) => s.kind === 'download')
-        const dlDown = dlSrc != null && dlSrc.available === false
-        // BUG-141：兜底文案走 i18n（原中文字面量在 en-US 下混排中文）。
-        setDownloadUnavailable(dlDown ? (dlSrc?.error ?? translate('download.ingest.errDlUnavailable')) : null)
-        if (srcUnavailable) {
-          // 取到不取到都不知道 ⇒ 绝不清空已拉到的行（清空即用户观感的数据丢失），
-          // 只把原因交给 banner；行继续显示为「断开前的最后快照」。
-          // BUG-141：兜底文案走 i18n。
-          setUnavailable(cacheSrc?.error ?? translate('download.ingest.errTgUnavailable'))
-          setError(null)
-          return
-        }
-        setUnavailable(null)
+        useStore.setState((s) => {
+          const snapTasks = Array.isArray(data?.tasks) ? data.tasks : []
+          const snapSources = data.sources ?? []
+          const cSrc = snapSources.find((x) => x.kind === 'cache')
+          const cacheOk = cSrc == null || cSrc.available !== false
+          const nextRows: Record<string, ActivityTask> = {}
+          // BUG-318：cache 来源不可用 ⇒ 旧 cache 行保留（last-known），绝不清空。
+          if (!cacheOk) {
+            for (const t of Object.values(s.activityRows)) {
+              if (t.kind === 'cache') nextRows[t.id] = t
+            }
+          }
+          // 快照是权威（scope=all）：可用侧整表替换（拼接会留幽灵行）。
+          for (const t of snapTasks) nextRows[t.id] = t
+          return {
+            activityRows: nextRows,
+            activitySources: snapSources.length > 0 ? snapSources : s.activitySources,
+          }
+        })
+        // 兜底成功也算对齐过一次：把快照同时存成本地 fallback，供「aligned 仍为
+        // false」（旧引擎）时投影使用。
+        setFallback({
+          tasks: Array.isArray(data?.tasks) ? data.tasks : [],
+          sources: data.sources ?? [],
+        })
         setError(null)
-        const next = (Array.isArray(data?.tasks) ? data.tasks : [])
-          .filter((t) => t.kind === 'cache')
-          .map(toCacheTask)
-        if (cancelled) return
-        const sig = signature(next)
-        if (sig !== lastSig.current) {
-          lastSig.current = sig
-          setTasks(next)
-        }
       } catch (e) {
         if (cancelled) return
         // daemon 都没通：同样是「未知」⇒ 行不动、只留原因。恢复由 daemon 侧的
@@ -232,39 +269,20 @@ export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult 
         if (!cancelled) setLoading(false)
       }
     }
-
-    /*
-     * BUG-505：**没有定时器**。事件（daemon `activity`）→ `activityRev` 变化 →
-     * 本 effect 重建 → 拉一次权威快照。`tick` 只服务手动刷新（`refresh()`）。
-     *
-     * 为什么这样比退避轮询更稳：旧实现在「来源未知」时要靠自己定时空转去
-     * 发现 orig-tg 恢复（3s→15s→30s）；现在 daemon 每 2s 探一次快照，
-     * 恢复那一刻 `available` 翻转 ⇒ 指纹变 ⇒ 广播 ⇒ 这里立刻重拉。
-     * 恢复延迟**更短**，且不依赖前端窗口是否开着。
-     */
     void pull()
     return () => {
       cancelled = true
-      /**
-       * BUG-509：作废的一拍必须**同时释放防重入闩**。
-       *
-       * 原来只置 `cancelled`，闩留在 `true` 上：下一次 effect（StrictMode 的开发期
-       * 重挂、或 enabled/tick 变化）走进 `pull()` 时被 `if (inFlight.current) return`
-       * 挡死，而作废那一拍的 `finally` 又因 `cancelled` 跳过 `setLoading(false)`
-       * ⇒ `loading` 永远停在初始 `true`，下载页永久「加载中…」（实测 20s 不消失，
-       * 端点是 200/10ms，纯前端闩锁）。Production 构建不重挂 effect，所以只有
-       * 开发栈暴露 —— 但「开发栈看不见内容」等于验收入口被废，必须从根修掉。
-       */
+      // BUG-509：作废的一拍必须同时释放防重入闩（原注释教训，不再展开）。
       inFlight.current = false
     }
-  }, [activityRev, tick, enabled])
+  }, [aligned, activityRev, tick, enabled])
 
   const groups = useMemo(() => groupIngestTasks(tasks), [tasks])
   const overview = useMemo(() => summarizeGroups(groups), [groups])
 
   /**
-   * 手动刷新（页面级刷新按钮 / 动作后的即时校正）。
-   * 自动刷新不再由本 hook 自己排期，见 effect 上方的 BUG-505 说明。
+   * 手动刷新（页面级刷新按钮 / 动作后的即时校正）：+tick ⇒ effect 走兜底分支
+   * 拉一次权威快照写回 store（对齐态下这是唯一合法的按需请求）。
    */
   const refresh = useCallback(() => {
     setTick((n) => n + 1)

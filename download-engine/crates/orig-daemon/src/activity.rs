@@ -22,6 +22,7 @@
 //! - `speed` 对 TG 侧恒为 `null`（无采样），不是 0 —— 0 会被读成「已停止」。
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use orig_core::engine::Task;
@@ -403,6 +404,11 @@ pub async fn collect(st: &AppState, scope: Scope) -> ActivitySnapshot {
 /// 为什么以整份快照序列化为输入：任何字段变化（新增/结束一条任务、进度、
 /// 来源从不可用恢复）都必须触发一次刷新 —— 逐字段挑「重要字段」会漏，
 /// 漏的表现就是「界面数字卡住」（BUG-492 的老毛病）。
+///
+/// ⚠️ BUG-520 / M-P0：本函数**已不再是广播判据**（广播改用 [`diff_snapshot`]
+/// 的逐行指纹，见下）。保留它是因为「整份快照变没变」仍是若干自检/探针的
+/// 便捷判据；广播判据换成逐行是因为整份指纹相等时说不出「哪一行变了」——
+/// 那正是「只能回拉全量」的病根。
 pub fn fingerprint(snap: &ActivitySnapshot) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut v = serde_json::to_value(snap).unwrap_or(serde_json::Value::Null);
@@ -422,6 +428,87 @@ pub fn fingerprint(snap: &ActivitySnapshot) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     v.to_string().hash(&mut h);
     h.finish()
+}
+
+/// `activity` 事件的**差分载荷**（BUG-520 / M-P0，契约 `data-refresh.md` §4.1）。
+///
+/// 字段语义（逐条与标准对齐，改这里先改标准）：
+/// - `rev`：单调递增，重连判缺用；
+/// - `rows`：**指纹变化的行**，携带变化后的**完整行数据**（不是字段补丁）——
+///   diff 的粒度是行，消费方直接 `Map.set(id, row)`，不需要理解哪些字段参与了 diff；
+/// - `removed`：本拍从快照里消失的行 id（任务被删 / 记录清理）。**必须显式给**：
+///   消费方只靠 `rows` 无法区分「还在但没变」与「已经没了」；
+/// - `sources`：**仅**在 `available`/`error` 翻转时携带（§0.6）。缺省 = 健康无变化，
+///   消费方什么都不做。
+#[derive(Debug, Clone, Serialize)]
+pub struct ActivityDelta {
+    pub rev: u64,
+    pub rows: Vec<TaskView>,
+    /// 空数组不序列化：绝大多数拍没有删除，省掉 `"removed":[]` 的固定开销。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<SourceHealth>>,
+}
+
+/// 单行的指纹（内容哈希）。**不含 `generated_at`** —— 行结构里本就没有该字段，
+/// 这里用序列化后哈希，仍然只看「这一行有没有变」。
+fn row_fingerprint(v: &TaskView) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(v).unwrap_or_default().hash(&mut h);
+    h.finish()
+}
+
+/// 来源健康的指纹（只在 `available`/`error` 翻转时变）。
+///
+/// 单独一枚而不是混入行指纹：健康与任务是两类数据（§0.6），混在一起会让
+/// 「健康翻转」被读成「某一行变了」。
+pub fn sources_fingerprint(sources: &[SourceHealth]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(sources).unwrap_or_default().hash(&mut h);
+    h.finish()
+}
+
+/// 逐行 diff（纯函数，便于单测）：`prev` = 上一拍的 `id -> 行指纹`。
+///
+/// 返回 `(变化的行, 消失的行 id, 本拍的新指纹表)`。
+/// **行序沿用快照顺序**（在途优先 → 时间新→旧 → id），消费方 upsert 时不依赖顺序，
+/// 但同一输入恒得同一输出这一点让 diff 可被单测钉住。
+pub fn diff_snapshot(
+    prev: &HashMap<String, u64>,
+    snap: &ActivitySnapshot,
+) -> (Vec<TaskView>, Vec<String>, HashMap<String, u64>) {
+    let mut next: HashMap<String, u64> = HashMap::with_capacity(snap.tasks.len());
+    let mut rows: Vec<TaskView> = Vec::new();
+    for t in &snap.tasks {
+        let fp = row_fingerprint(t);
+        if prev.get(&t.id) != Some(&fp) {
+            rows.push(t.clone());
+        }
+        next.insert(t.id.clone(), fp);
+    }
+    let mut removed: Vec<String> = prev
+        .keys()
+        .filter(|id| !next.contains_key(*id))
+        .cloned()
+        .collect();
+    removed.sort(); // 同一输入恒得同一输出
+    (rows, removed, next)
+}
+
+/// 全量载荷（订阅即对齐用，§4.3）：`rows` = 全部行，`removed` 空。
+///
+/// 为什么 hello 给全量而不是「一条信号」：消费方一连上就该完成对齐，
+/// 不必先发一次 A 请求（§4.3）。这是**唯一**合法的「事件里塞全量」场景。
+pub fn full_delta(rev: u64, snap: ActivitySnapshot) -> ActivityDelta {
+    ActivityDelta {
+        rev,
+        rows: snap.tasks,
+        removed: Vec::new(),
+        sources: Some(snap.sources),
+    }
 }
 
 /// 纯合并逻辑（与网络/状态解耦，便于单测覆盖降级路径）。

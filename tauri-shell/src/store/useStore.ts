@@ -28,6 +28,7 @@ import {
 } from '../api/daemon'
 import { getTgSession, setTgPort } from '../api/tg'
 import type { DaemonPlugin } from '../api/daemon'
+import type { ActivityDelta, ActivitySourceHealth, ActivityTask } from '../api/daemon'
 import { logTgReason } from '../lib/tgReason'
 // BUG-312：清空历史的来源判据（单一真源在域内，见 domains/download/clearSources.ts）。
 import { splitClearHistoryRows } from '../domains/download/clearSources'
@@ -226,13 +227,38 @@ interface DownloadState {
   /** SSE 已连接 */
   connected: boolean
   /**
-   * BUG-505：**活动快照版本号** —— daemon 的 `activity` 事件（= 全来源活动集变了）
-   * 每到达一次自增。所有「要跟着活动集刷新」的域都 `useSelector` 订阅它，
-   * 不再各自 setInterval 轮询（此前 5 处定时器节奏各异，同一件事被重复拉取）。
+   * BUG-505 建立的信号版本号，**BUG-520 / M-P0 改义**：现在表示
+   * 「已合并的 activity 差分条数」—— 数据**已经在 `activityRows` 里**，
+   * 这里只用于触发依赖它的组件重渲染。
    *
-   * 事件里不带快照：这里只做「变过了」的信号，数据仍从各自权威端点拉取。
+   * 旧语义是「变过了，去拉」：每个订阅者收到一次就发一轮 HTTP，活动期每 2s
+   * 一轮全量（58KB）。数据随事件到达后，**任何「收到信号就回拉」的写法都是回归**
+   * （`docs/standards/data-refresh.md` §0.2）。
    */
   activityRev: number
+  /**
+   * BUG-520 / M-P0：**全来源活动行的本地镜像**（`id -> ActivityTask`）。
+   *
+   * 唯一写入点是 SSE 的 `activity` 差分合并（见 `init` 里的注释）。各域 hook
+   * 从这里**读**，不再各自发列表请求 —— 「数据到货」与「渲染」解耦，
+   * 场外（域未挂载）时数据照常积累，进域直接读，零请求。
+   *
+   * 与 `downloads` 的关系：`downloads` 是引擎原生面（`DownloadStatus`，另一种
+   * 形状，含本地设置/暂停等 UI 态）；本字段是聚合面（`ActivityTask`，全来源）。
+   * 两者不合并 —— 硬合成一个就会长出「字段一方有一方无」的假类型。
+   */
+  activityRows: Record<string, ActivityTask>
+  /** BUG-520：来源健康（随差分 `sources` 字段到达；`null` = 还没收到过任何快照）。 */
+  activitySources: ActivitySourceHealth[] | null
+  /**
+   * **cache 侧专用的**版本号：只在 cache 行变化或 cache 健康翻转时自增。
+   *
+   * 为什么不能复用 `activityRev`：TG 域（`TgPanel` / 缓存管理弹窗）的刷新成本
+   * 比下载域高（直连 orig-tg 的任务表），而引擎侧每 2s 的进度变化与它们**毫无关系**。
+   * 订阅 `activityRev` 就等于「引擎下个文件，TG 面板跟着拉一次」——
+   * 那正是 BUG-520 报的请求风暴在另一个域的表现。
+   */
+  cacheRev: number
   loading: boolean
   error: string | null
   /** 全局瞬时提示（toast）：按钮/操作失败时的用户可见反馈，避免“点击无反应” */
@@ -458,6 +484,9 @@ export const useStore = create<DownloadState>((set, get) => ({
   settings: loadSettings(),
   connected: false,
   activityRev: 0,
+  activityRows: {},
+  activitySources: null,
+  cacheRev: 0,
   loading: false,
   error: null,
   toast: null,
@@ -488,18 +517,73 @@ export const useStore = create<DownloadState>((set, get) => ({
       sseUnsub = subscribeEvents(
       (evt) => {
         /*
-         * BUG-505：`activity` 是**聚合变化信号**，载荷是空对象 `{}`。
-         * 必须在下面那套「按 id 合并任务」之前分流 —— 否则 `{}` 会被当成一条
-         * id 为 undefined 的任务塞进 downloads（BUG-372 的同型事故）。
+         * BUG-520 / M-P0：`activity` 是**差分载荷**，不是信号。
          *
-         * 它不代表「某条任务变了」，因此不改 downloads，只递增版本号让各域
-         * 自己去拉权威数据（TG 缓存行、入库分组、来源健康都在其列）。
+         * 必须在下面那套「按 id 合并引擎任务」之前分流 —— 否则 `{rev,rows,…}`
+         * 会被当成一条 id 为 undefined 的任务塞进 downloads（BUG-372 的同型事故）。
+         *
+         * 合并纪律（`docs/standards/data-refresh.md` §4.2）：
+         *   - `rows` ⇒ 按 id **覆盖**（载荷是完整行，不是补丁）；
+         *   - `removed` ⇒ 按 id 删除（**只有它**能表达「行没了」，缺了它已结束的行
+         *     会永远留在列表里）；
+         *   - `sources` ⇒ 缺失即「健康没变」，**什么都不做**（连等值比较都省）；
+         *   - 本函数**不发任何请求**。任何「收到就回拉」的写法都是回归（§0.2）。
          */
         if (evt.event === 'activity') {
-          set((s) => ({ activityRev: s.activityRev + 1 }))
+          const delta = evt.data as ActivityDelta
+          // 兼容：daemon 若是旧版（空载荷 `{}`）就退化成旧行为 —— 让「前端已升级、
+          // 引擎未升级」时不至于把行清空（宁可多一轮请求，不可丢数据）。
+          if (!delta || typeof delta !== 'object' || !Array.isArray(delta.rows)) {
+            set((s) => ({ activityRev: s.activityRev + 1 }))
+            return
+          }
+          set((s) => {
+            const map = new Map(Object.entries(s.activityRows))
+            let cacheTouched = false
+            // BUG-318 语义在差分下的落点：cache 来源不可用 ⇒ daemon 快照里 cache
+            // 行**缺席是「取不到」不是「没有」** ⇒ `removed` 里指向 cache 行的一律
+            // 跳过（保留 last-known），否则 orig-tg 每次监督重启（实测 10-15 分钟
+            // 一次）都会把入库行整批闪没再闪回。
+            const effSources = delta.sources ?? s.activitySources ?? []
+            const cacheDown =
+              (effSources.find((x) => x.kind === 'cache') ?? null)?.available === false
+            for (const row of delta.rows) {
+              map.set(row.id, row)
+              if (row.kind === 'cache') cacheTouched = true
+            }
+            for (const id of delta.removed ?? []) {
+              const cur = map.get(id)
+              if (cur?.kind === 'cache' && cacheDown) continue
+              if (cur?.kind === 'cache') cacheTouched = true
+              map.delete(id)
+            }
+            let sources = s.activitySources
+            if (delta.sources) {
+              const prevCache = (s.activitySources ?? []).find((x) => x.kind === 'cache')
+              const nextCache = delta.sources.find((x) => x.kind === 'cache')
+              // 健康翻转也算 cache 侧变化：`unavailable` 横幅要跟着翻，否则
+              // 「orig-tg 恢复」这件事在 TG 面板上要等到下一次任务变化才可见。
+              if (
+                prevCache?.available !== nextCache?.available ||
+                (prevCache?.error ?? null) !== (nextCache?.error ?? null)
+              ) {
+                cacheTouched = true
+              }
+              sources = delta.sources
+            }
+            return {
+              activityRows: Object.fromEntries(map),
+              activitySources: sources,
+              activityRev: s.activityRev + 1,
+              cacheRev: s.cacheRev + (cacheTouched ? 1 : 0),
+            }
+          })
           return
         }
-        const list = Array.isArray(evt.data) ? evt.data : [evt.data]
+        // `activity` 已在上方分流返回 ⇒ 这里只可能是引擎任务事件。收窄成联合类型
+        // 的那一支（类型上仍需断言：`DownloadEventPayload` 含 `ActivityDelta`）。
+        const payload = evt.data as DownloadStatus | DownloadStatus[]
+        const list = Array.isArray(payload) ? payload : [payload]
         if (list.length === 0) return
         // BUG-372：事件引用了 store 里没有的行（任务在别处创建 / 本端启动晚于
         // 任务 / 删后重建）时，旧代码用 `{...(cur ?? {}), ...item}` 拿事件里的

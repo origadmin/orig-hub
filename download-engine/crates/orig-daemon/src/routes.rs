@@ -717,16 +717,24 @@ async fn events(
     State(st): State<Arc<AppState>>,
 ) -> Sse<impl futures::Stream<Item = Result<Event, std::convert::Infallible>>> {
     /*
-     * BUG-505：订阅建立后**立刻补一条 `activity`**（「订阅即对齐」）。
+     * 订阅建立后**立刻补一条 `activity`**（「订阅即对齐」，BUG-505 建立，
+     * BUG-520 / M-P0 升级为**全量差分载荷** `data-refresh.md` §4.3）。
      *
      * 广播是「变化才发」，所以一个刚连上的订阅者要等到世界再变一次才知道该拉
      * —— 冷启动时窗口可能空着几分钟（没有任何任务在动）。补这一条让消费方
-     * 一连上就拉一次权威快照；它不代表「变了」，只代表「现在可以对齐了」，
-     * 语义与真实变了的那条事件**完全相同**（载荷都是 `{}`），消费方不需要区分。
+     * 一连上就**完成对齐**：`rows` = 全部行、`sources` = 完整健康。
+     *
+     * 这与「变化事件」的区别只在载荷大小，**形状完全一致** —— 消费方不需要
+     * 分两种解析路径（同一段合并代码即可）。
      */
-    let hello = futures::stream::once(async {
+    let hello_state = st.clone();
+    let hello = futures::stream::once(async move {
+        let snap = crate::activity::collect(&hello_state, crate::activity::Scope::All).await;
+        let rev = hello_state.activity_rev.load(std::sync::atomic::Ordering::SeqCst);
+        let payload = serde_json::to_value(crate::activity::full_delta(rev, snap))
+            .unwrap_or(serde_json::Value::Null);
         Ok::<Event, std::convert::Infallible>(
-            Event::default().event("activity").data("{}"),
+            Event::default().event("activity").data(payload.to_string()),
         )
     });
     let rx = st.events.subscribe();

@@ -24,12 +24,15 @@
  *     组内已有字节的成员不下发（worker 侧 BUG-308 幂等兜底），只补缺的。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import { enqueueCacheTask, listTgMonitorFilterMessages, tgThumbUrl } from '../api/tg'
 import { t } from '../i18n'
 import { cn } from '../lib/utils'
 import { fmtSize, fmtTime } from '../lib/tgmedia'
+// BUG-563：源链接唯一出口（t.me/c/... 深链只允许 lib/mediaSources 产出）；
+// fmtDuration 从同一文件 re-export 取（媒体库同款口径 mm:ss / h:mm:ss）。
+import { fmtDuration, sourceMessageUrl } from '../lib/mediaSources'
 import { Button } from './ui/button'
 
 interface Props {
@@ -466,6 +469,9 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
               null,
             )
             const totalSize = u.members.reduce((sum, m) => sum + (m.size ?? 0), 0)
+            // BUG-563：视频/音频时长。单条 = 该消息时长；相册 = 成员时长之和
+            // （相册口径下「这组视频一共多长」是用户决策要看的信息）。
+            const totalDuration = u.members.reduce((sum, m) => sum + (m.duration ?? 0), 0)
             return (
               <div
                 key={k}
@@ -530,6 +536,11 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
                         {totalSize > 0 ? (
                           <span className="tabular-nums">{fmtSize(totalSize)}</span>
                         ) : null}
+                        {/* BUG-563：时长（此前折叠行完全不显示视频长度）。
+                            `fmtDuration` 空 = 没有时长数据（照片/文件），不渲染占位。 */}
+                        {totalDuration > 0 ? (
+                          <span className="tabular-nums">{fmtDuration(totalDuration)}</span>
+                        ) : null}
                         {newest?.date != null ? (
                           <span className="tabular-nums">{fmtTime(newest.date)}</span>
                         ) : null}
@@ -548,6 +559,23 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
                       </p>
                     </div>
                   </button>
+                  {/* BUG-563：源链接跳转（单元行锚定组内最新一条消息）。
+                      <a> 放在展开开关 <button> **外面** —— <a> 嵌 <button> 是
+                      无效 HTML，且点链接不能顺带触发展开。 */}
+                  {newest != null &&
+                  sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ? (
+                    <a
+                      href={sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ?? undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={t('download.ingest.openInBrowser')}
+                      title={t('download.ingest.openInBrowser')}
+                      data-testid="tg-filter-origin-link"
+                      className="shrink-0 rounded p-0.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  ) : null}
                 </div>
                 {open ? (
                   isAlbum ? (
@@ -558,6 +586,17 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
                       className="mx-2 mb-2 rounded-md border border-border-subtle/60 bg-surface/40 p-2"
                       data-testid="tg-filter-members"
                     >
+                      {/* BUG-563：组数据内容 —— 相册级 caption 只落在组内一条消息上
+                          （BUG-341 活库实证），折叠行只剩首行截断。展开 = 预览核对，
+                          caption 整段必须显出来。 */}
+                      {(() => {
+                        const cap = u.members.find((m) => (m.caption ?? '').trim())
+                        return cap?.caption ? (
+                          <p className="mb-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid">
+                            {cap.caption}
+                          </p>
+                        ) : null
+                      })()}
                       {u.members.map((m) => {
                         const thumbable = m.type === 'photo' || m.type === 'video'
                         return (
@@ -581,9 +620,27 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
                               <p className="truncate text-[12px] text-muted">
                                 {typeLabel(m.type)}
                                 {m.size ? ` · ${fmtSize(m.size)}` : ''}
+                                {/* BUG-563：成员级时长（视频长度此前只在单条详情有一处，
+                                    且用错键渲染成「N 条」）。 */}
+                                {m.duration ? ` · ${fmtDuration(m.duration)}` : ''}
                                 {m.downloaded ? ` · ${t('tg.downloaded')}` : ''}
                               </p>
                             </div>
+                            {/* BUG-563：成员级源链接 —— 逐条可跳 t.me（组行链接只锚定
+                                最新一条，核对单条成员必须有自己的坐标）。 */}
+                            {sourceMessageUrl('tg', `${m.channelId}:${m.messageId}`) ? (
+                              <a
+                                href={sourceMessageUrl('tg', `${m.channelId}:${m.messageId}`) ?? undefined}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={t('download.ingest.openInBrowser')}
+                                title={t('download.ingest.openInBrowser')}
+                                data-testid="tg-filter-member-link"
+                                className="shrink-0 rounded p-0.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              </a>
+                            ) : null}
                           </div>
                         )
                       })}
@@ -611,9 +668,7 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
                         <span>{typeLabel(u.members[0].type)}</span>
                         <span className="tabular-nums">{fmtSize(u.members[0].size)}</span>
                         {u.members[0].duration ? (
-                          <span className="tabular-nums">
-                            {t('tg.cacheCountUnit', { n: u.members[0].duration })}
-                          </span>
+                          <span className="tabular-nums">{fmtDuration(u.members[0].duration)}</span>
                         ) : null}
                         {u.members[0].date != null ? (
                           <span className="tabular-nums">{fmtTime(u.members[0].date)}</span>
