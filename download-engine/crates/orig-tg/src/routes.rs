@@ -29,7 +29,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::login::{ClientError, DownloadOutcome, LoginPhase, MediaRange};
 use crate::monitor;
 use crate::state::{AppState, Availability};
-use crate::ffmpeg_caps::{describe, probe_config, probe_ffmpeg, probe_gpus, FfmpegConfig};
+use crate::ffmpeg_caps::{describe, probe_ffmpeg, probe_gpus, FfmpegConfig, HwAccel};
 use crate::store::{CacheTask, StoredQuery};
 
 pub fn router(state: Arc<AppState>) -> axum::Router {
@@ -141,6 +141,10 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         )
         .route("/api/tg/downloaded/:chat_id", get(downloaded_map))
         .route("/api/tg/config", get(get_config).put(put_config))
+        // BUG-579（ELT-T06）：组件运行时设置 + 能力探测（S-F1/S-F2）。
+        .route("/api/tools", get(get_tools))
+        .route("/api/tools/ffmpeg", axum::routing::put(put_ffmpeg_settings))
+        .route("/api/tools/ytdlp", axum::routing::put(put_ytdlp_settings))
         // ---- 受管根（管理多根，BUG-323 续 / 用户 2026-10-16）----
         // 下载模块单根（download_dir）不变；以下端点服务于「管理」模块的受管根之并集。
         .route(
@@ -1024,6 +1028,214 @@ async fn get_config(State(st): State<Arc<AppState>>) -> Result<impl IntoResponse
     Ok(Json(json!({
         "downloadDir": download_dir,
         "libraryDir": orig_core::paths::to_wire(&library_root),
+    })))
+}
+
+/// `GET /api/tools` — 组件运行时设置 + 能力探测快照（BUG-579 ELT-T06，S-F2）。
+///
+/// 一次返回：ffmpeg 设置（S-F1 schema 的读链结果）、解析来源（§3.4.1 四态）、
+/// 探测快照（可用后端 / 硬编编码器）与**实际生效**配置摘要（EL-P5：与命令行一致）。
+/// 探测每次现跑（上限 2×5s，设置页可接受）——缓存服务于转码热路径，这里要的是
+/// 「此刻如实」，不是吞吐。
+async fn tools_payload(st: &AppState) -> serde_json::Value {
+    let ff = read_ffmpeg_settings(&st.store).await;
+    let ytdlp = read_ytdlp_settings(&st.store).await;
+    let tool = resolve_ffmpeg_tool_from(ff.manual_path.as_deref(), &st.store.data_dir());
+    let (cfg, snap) = match &tool {
+        Some(t) => {
+            let path = std::path::PathBuf::from(&t.path);
+            build_ffmpeg_config(&path, &ff).await
+        }
+        None => {
+            let cfg = FfmpegConfig::software();
+            let snap = FfmpegToolsSnapshot {
+                probe_ok: false,
+                probe_errors: vec!["ffmpeg 可执行文件未找到（三档来源皆未命中）".to_string()],
+                hwaccels: vec![],
+                hw_encoders: vec![],
+                effective: describe(&cfg),
+                active_hwaccel: None,
+                active_device: None,
+                active_hw_encoder: None,
+            };
+            (cfg, snap)
+        }
+    };
+    let _ = cfg; // effective 已入 snapshot；cfg 留给未来命令行级断言
+    json!({
+        "ffmpeg": {
+            "enabled": ff.enabled,
+            "hwaccel": ff.hwaccel,
+            "hwaccel_device": ff.hwaccel_device,
+            "hwencode": ff.hwencode,
+            "proxy_max_bytes": ff.proxy_max_bytes,
+            "manual_path": ff.manual_path,
+            "resolved": tool,
+            "probe": snap,
+        },
+        "ytdlp": {
+            "enabled": ytdlp.enabled,
+            "path": ytdlp.path,
+        },
+    })
+}
+
+async fn get_tools(
+    State(st): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(tools_payload(&st).await))
+}
+
+/// `PUT /api/tools/ffmpeg` — 写 ffmpeg 设置 + 失效重探（BUG-579 ELT-T06，S-F2）。
+///
+/// 只接受**声明的键**（未知键 422）；`hwaccel` 必须是 `off` / `auto` / 合法后端名
+/// （§1.7 契约闸同型：非法一律 422）。写库成功后 bump epoch ⇒ 下一次转码按新设置
+/// 执行，**不要求重启进程**（EL-P5）。
+async fn put_ffmpeg_settings(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Map<String, serde_json::Value>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    const ALLOWED: [&str; 6] = [
+        "enabled",
+        "path",
+        "hwaccel",
+        "hwaccel_device",
+        "hwencode",
+        "proxy_max_bytes",
+    ];
+    for k in body.keys() {
+        if !ALLOWED.contains(&k.as_str()) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("unknown ffmpeg setting: {k}"),
+            ));
+        }
+    }
+    for (key, value) in &body {
+        match key.as_str() {
+            "enabled" => {
+                let v = value.as_bool().ok_or_else(|| {
+                    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "enabled must be boolean")
+                })?;
+                st.store.set_setting("ffmpeg.enabled", if v { "1" } else { "0" }).await
+            }
+            "path" => {
+                let v = match value {
+                    serde_json::Value::Null => String::new(),
+                    serde_json::Value::String(s) => s.trim().to_string(),
+                    _ => {
+                        return Err(ApiError::new(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "path must be a string or null",
+                        ))
+                    }
+                };
+                st.store.set_setting("ffmpeg.path", &v).await
+            }
+            "hwaccel" => {
+                let v = value.as_str().ok_or_else(|| {
+                    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "hwaccel must be a string")
+                })?;
+                let t = v.trim();
+                let valid = t == "off" || t == "auto" || HwAccel::from_name(t).is_some();
+                if !valid {
+                    return Err(ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &format!("invalid hwaccel: {t} (off | auto | <probed backend>)"),
+                    ));
+                }
+                st.store.set_setting("ffmpeg.hwaccel", t).await
+            }
+            "hwaccel_device" => {
+                let v = match value {
+                    serde_json::Value::Null => String::new(),
+                    serde_json::Value::String(s) => s.trim().to_string(),
+                    _ => {
+                        return Err(ApiError::new(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "hwaccel_device must be a string or null",
+                        ))
+                    }
+                };
+                st.store.set_setting("ffmpeg.hwaccel_device", &v).await
+            }
+            "hwencode" => {
+                let v = value.as_bool().ok_or_else(|| {
+                    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "hwencode must be boolean")
+                })?;
+                st.store.set_setting("ffmpeg.hwencode", if v { "1" } else { "0" }).await
+            }
+            "proxy_max_bytes" => {
+                let v = value.as_u64().ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "proxy_max_bytes must be a positive integer",
+                    )
+                })?;
+                if v < 1024 * 1024 {
+                    return Err(ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "proxy_max_bytes must be >= 1 MiB",
+                    ));
+                }
+                st.store
+                    .set_setting("ffmpeg.proxy_max_bytes", &v.to_string())
+                    .await
+            }
+            _ => unreachable!("allowed keys checked above"),
+        }
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    }
+    if !body.is_empty() {
+        bump_ffmpeg_epoch();
+    }
+    Ok(Json(tools_payload(&st).await))
+}
+
+/// `PUT /api/tools/ytdlp` — 写 yt-dlp 设置（BUG-579 ELT-T06，§3.4.3）。
+///
+/// 只做**登记 + 配置**：yt-dlp 尚未接入下载流程（ELT-T08 未开工），这里改的是
+/// 未来接入时要读的持久化设置，不产生任何下载行为。
+async fn put_ytdlp_settings(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Map<String, serde_json::Value>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for k in body.keys() {
+        if !matches!(k.as_str(), "enabled" | "path") {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("unknown ytdlp setting: {k}"),
+            ));
+        }
+    }
+    for (key, value) in &body {
+        match key.as_str() {
+            "enabled" => {
+                let v = value.as_bool().ok_or_else(|| {
+                    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "enabled must be boolean")
+                })?;
+                st.store.set_setting("ytdlp.enabled", if v { "1" } else { "0" }).await
+            }
+            "path" => {
+                let v = match value {
+                    serde_json::Value::Null => String::new(),
+                    serde_json::Value::String(s) => s.trim().to_string(),
+                    _ => {
+                        return Err(ApiError::new(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "path must be a string or null",
+                        ))
+                    }
+                };
+                st.store.set_setting("ytdlp.path", &v).await
+            }
+            _ => unreachable!("allowed keys checked above"),
+        }
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    }
+    let ytdlp = read_ytdlp_settings(&st.store).await;
+    Ok(Json(json!({
+        "ytdlp": { "enabled": ytdlp.enabled, "path": ytdlp.path }
     })))
 }
 
@@ -5742,10 +5954,6 @@ fn resolve_tool_path(
     )
 }
 
-fn resolve_ffmpeg_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
-    resolve_tool_path(FFMPEG_EXE, "ORIG_FFMPEG_PATH", tg_data_dir)
-}
-
 /// ffprobe 解析（BUG-573）：与 ffmpeg 同一条六候选链、同一个安装位。
 fn resolve_ffprobe_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
     resolve_tool_path(FFPROBE_EXE, "ORIG_FFPROBE_PATH", tg_data_dir)
@@ -5774,10 +5982,45 @@ fn resolve_tool_from(
     app_bin: Option<&std::path::Path>,
     path_var: Option<&str>,
 ) -> Option<PathBuf> {
+    resolve_tool_from_with_source(exe, explicit, exe_dir, tg_data_dir, app_bin, path_var)
+        .map(|(p, _)| p)
+}
+
+/// 工具命中的**来源档**（§3.4.1：manual > managed > system）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolSource {
+    /// 手动指定（env / app_setting `ffmpeg.path` 命中且文件存在）。
+    Manual,
+    /// 托管安装位（sidecar 同目录 / `<数据目录>/bin` / 应用 bin）。
+    Managed,
+    /// 系统 PATH。
+    System,
+}
+
+impl ToolSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            ToolSource::Manual => "manual",
+            ToolSource::Managed => "managed",
+            ToolSource::System => "system",
+        }
+    }
+}
+
+/// [`resolve_tool_from`] 的带来源版：`explicit` 命中 = Manual，六候选安装位 = Managed，
+/// PATH = System。BUG-579（ELT-T05）起 ffmpeg 解析需要如实上报来源。
+fn resolve_tool_from_with_source(
+    exe: &str,
+    explicit: Option<&str>,
+    exe_dir: Option<&std::path::Path>,
+    tg_data_dir: &std::path::Path,
+    app_bin: Option<&std::path::Path>,
+    path_var: Option<&str>,
+) -> Option<(PathBuf, ToolSource)> {
     if let Some(v) = explicit {
         let p = orig_core::paths::expand_tilde(v.trim());
         if p.is_file() {
-            return Some(p);
+            return Some((p, ToolSource::Manual));
         }
     }
     let mut cands: Vec<PathBuf> = Vec::new();
@@ -5793,21 +6036,23 @@ fn resolve_tool_from(
     }
     for p in cands {
         if p.is_file() {
-            return Some(p);
+            return Some((p, ToolSource::Managed));
         }
     }
     if let Some(pv) = path_var {
         for dir in std::env::split_paths(pv) {
             let p = dir.join(exe);
             if p.is_file() {
-                return Some(p);
+                return Some((p, ToolSource::System));
             }
         }
     }
     None
 }
 
-/// ffmpeg 名字进链的薄包装（保留旧名：解析链单测与 stream 路径都以它为名）。
+/// ffmpeg 名字进链的薄包装（保留旧名：解析链单测仍以它为名；生产路径已改走
+/// `resolve_ffmpeg_tool_from` 的带来源链，BUG-579）。
+#[cfg_attr(not(test), allow(dead_code))]
 fn resolve_ffmpeg_from(
     explicit: Option<&str>,
     exe_dir: Option<&std::path::Path>,
@@ -5955,41 +6200,312 @@ async fn media_item_format(
     }
 }
 
-/// §2.5.7：ffmpeg 能力配置（硬件加速解码）进程级缓存。
+/// §2.5.7 + §3.4.2（design engine-lock-thread-ffmpeg）：ffmpeg 能力配置进程级缓存。
 ///
-/// 仅探测一次；探测失败 / 被 `ORIG_TG_HWACCEL=off` 禁用时一律回落软件解码——
-/// 软件解码下 `FfmpegConfig::input_args()` 返回空 `Vec`，命令行逐字等价于现状
-/// （不加任何 `-hwaccel`）。默认 `auto` = 按探测结果启用硬件解码（HEVC 等硬解
-/// 走 GPU，规避纯软件解码的实时性瓶颈）。
-static FFMPEG_CONFIG: tokio::sync::OnceCell<FfmpegConfig> = tokio::sync::OnceCell::const_new();
+/// `OnceCell` 无法失效（EL-P5：改设置必须重启 = 不可接受）⇒ **epoch + 缓存值**：
+/// 设置写入成功后 `FFMPEG_EPOCH.fetch_add(1)`，下一次读取按新 epoch 重探，
+/// **不要求重启进程**。`FfmpegConfig` 已带 `hw_encoder`（hwencode 开关的生效载体）。
+static FFMPEG_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FFMPEG_SNAPSHOT: tokio::sync::RwLock<Option<(u64, FfmpegConfig, FfmpegToolsSnapshot)>> =
+    tokio::sync::RwLock::const_new(None);
 
-/// 解析当前 ffmpeg 的能力配置（带缓存 + 软件兜底）。
-async fn ffmpeg_config(ffmpeg: &std::path::Path) -> FfmpegConfig {
-    if std::env::var("ORIG_TG_HWACCEL").as_deref() == Ok("off") {
+/// 设置写入成功后调用（S-F2）：下一次重探按新设置执行，**无需重启进程**。
+fn bump_ffmpeg_epoch() {
+    FFMPEG_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// ffmpeg 组件**运行时设置**（S-F1 schema，design engine-lock-thread-ffmpeg §3.3）。
+///
+/// 链：**env > app_setting(`ffmpeg.*`) > 默认**（S-F1 既定优先级，不新增档位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FfmpegRuntimeSettings {
+    /// `ffmpeg.enabled`（默认 **true**；false ⇒ 不做兼容流，代理命中不受影响，EL-P7）。
+    enabled: bool,
+    /// 手动路径（env `ORIG_FFMPEG_PATH` 优先于 app_setting `ffmpeg.path`；空 = 走解析链）。
+    manual_path: Option<String>,
+    /// `ffmpeg.hwaccel`：`off` / `auto`（默认）/ 显式后端名。
+    hwaccel: String,
+    /// `ffmpeg.hwaccel_device`（多显卡显式指定；空 = 用探测推荐）。
+    hwaccel_device: Option<String>,
+    /// `ffmpeg.hwencode`（默认 **false**；生效前提 = 探测到 H.264 硬编编码器）。
+    hwencode: bool,
+    /// 代理缓存磁盘预算（env `ORIG_TG_PROXY_MAX_BYTES` > app_setting > 默认 2 GiB）。
+    proxy_max_bytes: u64,
+}
+
+/// yt-dlp 组件设置（§3.4.3；本轮只做登记 + 探测 + 配置，**未接入下载流程**）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct YtdlpRuntimeSettings {
+    /// `ytdlp.enabled`（默认 **false**：当前没有任何调用点，默认开就是假开关）。
+    enabled: bool,
+    /// `ytdlp.path`（手动覆盖；空 = 走三档解析链）。
+    path: Option<String>,
+}
+
+fn setting_trimmed(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// 逐键读设置（S-F1 链：env > app_setting > 默认）。
+async fn read_ffmpeg_settings(store: &crate::store::Store) -> FfmpegRuntimeSettings {
+    let enabled_raw = store.get_setting("ffmpeg.enabled").await.ok().flatten();
+    let enabled = match enabled_raw.as_deref().map(str::trim) {
+        Some("0") | Some("false") | Some("off") => false,
+        Some("1") | Some("true") | Some("on") => true,
+        _ => true, // 缺键 / 空 / 解析失败 = 默认开（EL-P6：硬解默认开启）
+    };
+    let manual_path = match std::env::var("ORIG_FFMPEG_PATH") {
+        Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+        _ => setting_trimmed(store.get_setting("ffmpeg.path").await.ok().flatten()),
+    };
+    let hwaccel = match std::env::var("ORIG_TG_HWACCEL") {
+        Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+        _ => setting_trimmed(store.get_setting("ffmpeg.hwaccel").await.ok().flatten()),
+    }
+    .unwrap_or_else(|| "auto".to_string());
+    let hwaccel_device = setting_trimmed(
+        store.get_setting("ffmpeg.hwaccel_device").await.ok().flatten(),
+    );
+    let hwencode_raw = store.get_setting("ffmpeg.hwencode").await.ok().flatten();
+    let hwencode = matches!(
+        hwencode_raw.as_deref().map(str::trim),
+        Some("1") | Some("true") | Some("on")
+    );
+    let proxy_max_bytes = match std::env::var("ORIG_TG_PROXY_MAX_BYTES") {
+        Ok(v) => v.trim().parse::<u64>().ok(),
+        _ => None,
+    };
+    let proxy_max_bytes = match proxy_max_bytes {
+        Some(v) => Some(v),
+        None => store
+            .get_setting("ffmpeg.proxy_max_bytes")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<u64>().ok()),
+    }
+    .unwrap_or(2 * 1024 * 1024 * 1024);
+    FfmpegRuntimeSettings {
+        enabled,
+        manual_path,
+        hwaccel,
+        hwaccel_device,
+        hwencode,
+        proxy_max_bytes,
+    }
+}
+
+async fn read_ytdlp_settings(store: &crate::store::Store) -> YtdlpRuntimeSettings {
+    let enabled_raw = store.get_setting("ytdlp.enabled").await.ok().flatten();
+    let enabled = matches!(
+        enabled_raw.as_deref().map(str::trim),
+        Some("1") | Some("true") | Some("on")
+    );
+    let path = setting_trimmed(store.get_setting("ytdlp.path").await.ok().flatten());
+    YtdlpRuntimeSettings { enabled, path }
+}
+
+/// ffmpeg 带来源解析结果（§3.4.1 四态，`manual_fallback` **必须可见**）。
+#[derive(Debug, Clone, serde::Serialize)]
+struct ResolvedToolInfo {
+    path: String,
+    /// manual / managed / system（§3.4.1）。
+    source: &'static str,
+    /// **手动路径无效已回退** —— 静默回退 = 「配了没生效」高发形态，禁止。
+    manual_fallback: bool,
+}
+
+fn resolve_ffmpeg_tool_from(
+    manual: Option<&str>,
+    tg_data_dir: &std::path::Path,
+) -> Option<ResolvedToolInfo> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+    let app_bin = app_bin_dir(
+        std::env::var("LOCALAPPDATA").ok().as_deref(),
+        std::env::var("USERPROFILE").ok().as_deref(),
+    );
+    let path_var = std::env::var("PATH").ok();
+    if let Some(m) = manual.map(str::trim).filter(|m| !m.is_empty()) {
+        let p = orig_core::paths::expand_tilde(m);
+        if p.is_file() {
+            return Some(ResolvedToolInfo {
+                path: p.to_string_lossy().into_owned(),
+                source: "manual",
+                manual_fallback: false,
+            });
+        }
+        // manual_fallback：手动路径无效 ⇒ 继续链，但**标记必须带回**（UI 显式警示）。
+        return resolve_tool_from_with_source(
+            FFMPEG_EXE,
+            None,
+            exe_dir.as_deref(),
+            tg_data_dir,
+            app_bin.as_deref(),
+            path_var.as_deref(),
+        )
+        .map(|(path, source)| ResolvedToolInfo {
+            path: path.to_string_lossy().into_owned(),
+            source: source.as_str(),
+            manual_fallback: true,
+        });
+    }
+    resolve_tool_from_with_source(
+        FFMPEG_EXE,
+        None,
+        exe_dir.as_deref(),
+        tg_data_dir,
+        app_bin.as_deref(),
+        path_var.as_deref(),
+    )
+    .map(|(path, source)| ResolvedToolInfo {
+        path: path.to_string_lossy().into_owned(),
+        source: source.as_str(),
+        manual_fallback: false,
+    })
+}
+
+/// /api/tools 的能力快照（设置 + 探测 + **实际生效**配置一体，S-F2）。
+#[derive(Debug, Clone, serde::Serialize)]
+struct FfmpegToolsSnapshot {
+    /// 探测是否成功（失败 ⇒ 软解 + `probe_errors` 说明）。
+    probe_ok: bool,
+    probe_errors: Vec<String>,
+    /// 可用硬解后端（UI 下拉由此生成——探测不到的后端不出现，§6.2 自决）。
+    hwaccels: Vec<String>,
+    /// 探测到的 H.264 硬件编码器（`hwencode` 开关的生效前提）。
+    hw_encoders: Vec<String>,
+    /// **实际生效**配置的一行摘要（与 ffmpeg 命令行一致，EL-P5）。
+    effective: String,
+    active_hwaccel: Option<String>,
+    active_device: Option<String>,
+    active_hw_encoder: Option<String>,
+}
+
+/// 从设置构建实际生效的 `FfmpegConfig`（探测 + 显式覆盖 + 硬编选择）。
+async fn build_ffmpeg_config(
+    ffmpeg: &std::path::Path,
+    s: &FfmpegRuntimeSettings,
+) -> (FfmpegConfig, FfmpegToolsSnapshot) {
+    if !s.enabled {
+        let cfg = FfmpegConfig::software();
+        let snap = FfmpegToolsSnapshot {
+            probe_ok: false,
+            probe_errors: vec!["ffmpeg 组件已停用（ffmpeg.enabled=false）".to_string()],
+            hwaccels: vec![],
+            hw_encoders: vec![],
+            effective: describe(&cfg),
+            active_hwaccel: None,
+            active_device: None,
+            active_hw_encoder: None,
+        };
+        return (cfg, snap);
+    }
+    let probe = probe_ffmpeg(ffmpeg).await;
+    let (mut cfg, probe_ok, probe_errors, hwaccels, hw_encoders) = if probe.ok() {
+        let gpus = probe_gpus().await;
+        let caps = crate::ffmpeg_caps::caps_from_probe(&probe, &gpus);
+        let encoders: Vec<String> = caps
+            .encoders
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.as_str(),
+                    "h264_nvenc" | "h264_qsv" | "h264_amf" | "h264_mf"
+                )
+            })
+            .cloned()
+            .collect();
+        (
+            crate::ffmpeg_caps::recommend(&caps),
+            true,
+            vec![],
+            caps.hwaccels,
+            encoders,
+        )
+    } else {
+        tracing::warn!(
+            target: "orig_tg::transcode",
+            "ffmpeg caps probe failed ({:?}); falling back to software decode",
+            probe.errors
+        );
+        (
+            FfmpegConfig::software(),
+            false,
+            probe.errors.clone(),
+            vec![],
+            vec![],
+        )
+    };
+    if probe_ok {
+        // 显式后端（S-F1）：探测不到的后端**不生效** ⇒ 软解 + warn（describe 如实反映）。
+        if s.hwaccel != "auto" {
+            match crate::ffmpeg_caps::HwAccel::from_name(&s.hwaccel) {
+                Some(h) if hwaccels.iter().any(|a| a == h.as_str()) => {
+                    cfg.hwaccel = Some(h);
+                    cfg.device = s.hwaccel_device.clone();
+                }
+                _ => {
+                    tracing::warn!(
+                        target: "orig_tg::transcode",
+                        "ffmpeg.hwaccel={:?} 未在探测结果中（可用 {:?}）；回退软解",
+                        s.hwaccel,
+                        hwaccels
+                    );
+                    cfg = FfmpegConfig::software();
+                }
+            }
+        }
+        // 硬编（S-F1）：默认关；开了但没探测到编码器 ⇒ 保持软编（绝不硬塞不存在的编码器）。
+        if s.hwencode {
+            let pick = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
+                .iter()
+                .find(|e| hw_encoders.iter().any(|p| p == *e));
+            match pick {
+                Some(enc) => {
+                    cfg.hw_encode = true;
+                    cfg.hw_encoder = Some((*enc).to_string());
+                }
+                None => tracing::warn!(
+                    target: "orig_tg::transcode",
+                    "ffmpeg.hwencode=on 但未探测到 H.264 硬件编码器；保持 libx264"
+                ),
+            }
+        }
+    }
+    let snapshot = FfmpegToolsSnapshot {
+        probe_ok,
+        probe_errors,
+        hwaccels,
+        hw_encoders,
+        effective: describe(&cfg),
+        active_hwaccel: cfg.hwaccel.as_ref().map(|h| h.as_str().to_string()),
+        active_device: cfg.device.clone(),
+        active_hw_encoder: cfg.hw_encoder.clone(),
+    };
+    (cfg, snapshot)
+}
+
+/// 解析当前 ffmpeg 的能力配置（epoch 缓存 + 软件兜底）。
+async fn ffmpeg_config(ffmpeg: &std::path::Path, s: &FfmpegRuntimeSettings) -> FfmpegConfig {
+    if !s.enabled || s.hwaccel == "off" {
+        // off / 停用：软解是**设置语义**，直接返回（与缓存无关，命令行恒等现状）。
         return FfmpegConfig::software();
     }
-    FFMPEG_CONFIG
-        .get_or_init(|| async {
-            let probe = probe_ffmpeg(ffmpeg).await;
-            if !probe.ok() {
-                tracing::warn!(
-                    target: "orig_tg::transcode",
-                    "ffmpeg caps probe failed ({:?}); falling back to software decode",
-                    probe.errors
-                );
-                return FfmpegConfig::software();
+    let e = FFMPEG_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+    {
+        let guard = FFMPEG_SNAPSHOT.read().await;
+        if let Some((ce, cfg, _)) = guard.as_ref() {
+            if *ce == e {
+                return cfg.clone();
             }
-            let gpus = probe_gpus().await;
-            let cfg = probe_config(&probe, &gpus);
-            tracing::info!(
-                target: "orig_tg::transcode",
-                "ffmpeg config resolved: {}",
-                describe(&cfg)
-            );
-            cfg
-        })
-        .await
-        .clone()
+        }
+    }
+    let (cfg, snap) = build_ffmpeg_config(ffmpeg, s).await;
+    tracing::info!(target: "orig_tg::transcode", "ffmpeg config resolved: {}", snap.effective);
+    *FFMPEG_SNAPSHOT.write().await = Some((e, cfg.clone(), snap));
+    cfg
 }
 
 /// `GET /api/media/items/:id/stream[?speed=S]` — H.264 compatibility/FRC stream (BUG-208/223).
@@ -6104,12 +6620,33 @@ async fn media_item_stream(
     // BUG-278：探测落点必须是**真实数据目录本体**（`data_dir()`），而非派生的
     // `proxy_dir`（`<数据目录>/proxies`）——否则 `<数据目录>/bin` 这一受支持落点会
     // 退化成 `<数据目录>/proxies/bin`（恒空）。
-    let ffmpeg = resolve_ffmpeg_path(&st.store.data_dir()).ok_or_else(|| {
-        ApiError::new(
+    // BUG-579（ELT-T05）：设置链 env > app_setting > 默认。停用 ⇒ 不做兼容流，
+    // 但**代理命中不受影响**（上方分支已返回，EL-P7：可直解内容仍可播放）。
+    let ff_set = read_ffmpeg_settings(&st.store).await;
+    if !ff_set.enabled {
+        return Err(ApiError::new(
             StatusCode::NOT_IMPLEMENTED,
-            "ffmpeg not available; install it (set ORIG_FFMPEG_PATH, or place ffmpeg.exe at %LocalAppData%\\OrigHub\\bin\\ffmpeg.exe) to enable compatibility streams",
-        )
-    })?;
+            "ffmpeg disabled (Settings -> Plugins -> FFmpeg); proxy-hit playback is unaffected",
+        ));
+    }
+    let ff_tool = resolve_ffmpeg_tool_from(ff_set.manual_path.as_deref(), &st.store.data_dir())
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_IMPLEMENTED,
+                "ffmpeg not available; install it (set ORIG_FFMPEG_PATH, or place ffmpeg.exe at %LocalAppData%\\OrigHub\\bin\\ffmpeg.exe) to enable compatibility streams",
+            )
+        })?;
+    if ff_tool.manual_fallback {
+        // §3.4.1：manual_fallback **必须可见**——静默回退 = 「配了没生效」高发形态。
+        tracing::warn!(
+            target: "orig_tg::transcode",
+            "ffmpeg manual path invalid ({}); fell back to {} ({})",
+            ff_set.manual_path.as_deref().unwrap_or(""),
+            ff_tool.source,
+            ff_tool.path
+        );
+    }
+    let ffmpeg = PathBuf::from(&ff_tool.path);
 
     // 2)/3) 单飞占坑：抢到 = 冷启动；没抢到 = 在途等待。
     //
@@ -6222,7 +6759,7 @@ async fn media_item_stream(
         }
         let (resp_tx, resp_rx) =
             tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(32);
-        let cfg = ffmpeg_config(&ffmpeg).await;
+        let cfg = ffmpeg_config(&ffmpeg, &ff_set).await;
         // BUG-288：守卫的所有权**随 pump future 一起 move** ⇒ pump 被 drop / panic
         // 也必然出表（原先只有 pump 走到 `finish()` 才出表）。
         tokio::spawn(transcode_pump(
@@ -6237,6 +6774,7 @@ async fn media_item_stream(
             tx,
             resp_tx,
             cfg,
+            ff_set.proxy_max_bytes,
         ));
         let body = axum::body::Body::from_stream(ReceiverStream::new(resp_rx));
         let mut res = Response::new(body);
@@ -6307,6 +6845,8 @@ async fn transcode_pump(
     done_tx: tokio::sync::watch::Sender<bool>,
     resp_tx: tokio::sync::mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>,
     cfg: FfmpegConfig,
+    // 代理缓存磁盘预算（BUG-579 ELT-T05：原为 env 专供，现随设置链快照注入）。
+    proxy_max_bytes: u64,
 ) {
     let id = key.item_id;
     let persist = start_secs.is_none();
@@ -6379,14 +6919,27 @@ async fn transcode_pump(
             .arg("-af")
             .arg(atempo_filter(speed));
     }
+    // 编码器（BUG-579 ELT-T05）：默认 libx264（§2.5.4 ② 现状行为）；
+    // `ffmpeg.hwencode=on` 且探测到 H.264 硬编编码器时按后端给最小安全参数
+    // （探测不到 ⇒ 保持软编——build_ffmpeg_config 已保证，绝不硬塞不存在的编码器）。
+    match cfg.hw_encoder.as_deref() {
+        Some("h264_nvenc") => {
+            command.args(["-c:v", "h264_nvenc", "-preset", "p4", "-cq", crf.as_str(), "-b:v", "0"]);
+        }
+        Some("h264_qsv") => {
+            command.args(["-c:v", "h264_qsv", "-global_quality", crf.as_str()]);
+        }
+        Some("h264_mf") => {
+            command.args(["-c:v", "h264_mf"]);
+        }
+        Some("h264_amf") => {
+            command.args(["-c:v", "h264_amf", "-quality", "balanced"]);
+        }
+        _ => {
+            command.args(["-c:v", "libx264", "-preset", preset, "-crf", crf.as_str()]);
+        }
+    }
     command.args([
-        // H.264：全平台硬解兼容目标。
-        "-c:v",
-        "libx264",
-        "-preset",
-        preset,
-        "-crf",
-        crf.as_str(),
         "-pix_fmt",
         "yuv420p",
         // 兼容代理与 FRC 变体均限制输出视频最高 fps（与滤镜 fps 对齐）。
@@ -6531,7 +7084,9 @@ async fn transcode_pump(
                     tracing::info!(target: "orig_tg::transcode", "item {id}: proxy ready at {}", final_p.display());
                     // 落盘后立刻清算代理缓存磁盘预算（在 blocking 线程跑，不拖慢收尾）。
                     if let Some(dir) = final_p.parent().map(|p| p.to_path_buf()) {
-                        let _ = tokio::task::spawn_blocking(move || enforce_proxy_budget(&dir, id)).await;
+                        let _ =
+                            tokio::task::spawn_blocking(move || enforce_proxy_budget(&dir, id, proxy_max_bytes))
+                                .await;
                     }
                 }
             }
@@ -6562,11 +7117,9 @@ async fn transcode_pump(
 /// 不碰 `*.part`（在途转码尚未完成，删了会打断正在生成的代理）；被 serve 命中的
 /// 代理已在读取前 `set_modified` 刷新 mtime，故「正在看 / 刚看过」的代理不会优先
 /// 被淘汰。这是重播缓存（开播即落盘整部代理）的代价回收器。
-fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64) {
-    let max = std::env::var("ORIG_TG_PROXY_MAX_BYTES")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(2 * 1024 * 1024 * 1024);
+fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64, max: u64) {
+    // 预算真源 = 设置链（env > app_setting > 默认 2 GiB），由调用方（pump 参数）注入。
+    let _ = std::env::var("ORIG_TG_PROXY_MAX_BYTES"); // 兼容注记：env 档已在读链生效
     let mut files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total: u64 = 0;
     let read = match std::fs::read_dir(proxy_dir) {

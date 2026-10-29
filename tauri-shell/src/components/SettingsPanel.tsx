@@ -6,6 +6,7 @@ import { Switch } from './ui/switch'
 import { Input } from './ui/input'
 import { SectionCard, SectionTitle, SectionDesc } from './ui/section-card'
 import { DirectoryPicker } from './DirectoryPicker'
+import { NativeSelect } from './ui/select'
 import { InterfacePickerDialog, type InterfaceSelection } from './InterfacePickerDialog'
 import { AccountsPanel } from './AccountsPanel'
 import {
@@ -19,12 +20,17 @@ import {
 } from '../api/daemon'
 import {
   addManagedRoot,
+  fetchTgTools,
   getCacheClearPreview,
   getCacheStats,
   listManagedRoots,
+  putFfmpegSettings,
+  putYtdlpSettings,
   removeManagedRoot,
   setPrimaryManagedRoot,
+  type FfmpegSettingsPatch,
   type ManagedRoot,
+  type TgTools,
 } from '../api/tg'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
@@ -395,6 +401,13 @@ export function SettingsPanel({
    * 探测在 daemon 侧带 30s 缓存，前端零成本。
    */
   const [binaryPlugins, setBinaryPlugins] = useState<DaemonPlugin[]>([])
+  // BUG-579（ELT-T06）：/api/tools 组件设置快照 + 文本输入草稿（null = 未编辑，
+  // 提交时机 = blur / Enter —— 逐键 PUT 会在探测往返期间把输入框打回旧值）。
+  const [tgTools, setTgTools] = useState<TgTools | null>(null)
+  const [ffPathDraft, setFfPathDraft] = useState<string | null>(null)
+  const [ffDeviceDraft, setFfDeviceDraft] = useState<string | null>(null)
+  const [ffProxyDraft, setFfProxyDraft] = useState<string | null>(null)
+  const [ytdlpPathDraft, setYtdlpPathDraft] = useState<string | null>(null)
 
   useEffect(() => {
     loadClassify()
@@ -447,6 +460,44 @@ export function SettingsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // BUG-579（ELT-T06）：插件管理页打开时拉一次 /api/tools（设置 + 探测 + 生效配置）。
+  // 每次进页都现拉——「此刻如实」优先于缓存；保存后由 patch 回调直接用响应体回填。
+  useEffect(() => {
+    if (activeTab !== 'plugins') return
+    let alive = true
+    fetchTgTools()
+      .then((t) => {
+        if (alive) setTgTools(t)
+      })
+      .catch(() => {
+        if (alive) setTgTools(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [activeTab])
+
+  const patchFfmpeg = async (patch: FfmpegSettingsPatch) => {
+    try {
+      const t = await putFfmpegSettings(patch)
+      setTgTools(t)
+      setFfPathDraft(null)
+      setFfDeviceDraft(null)
+      setFfProxyDraft(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const patchYtdlp = async (patch: { enabled?: boolean; path?: string | null }) => {
+    try {
+      const y = await putYtdlpSettings(patch)
+      setTgTools((cur) => (cur ? { ...cur, ytdlp: y } : cur))
+      setYtdlpPathDraft(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
   // 参与列表（始终含主网卡）：name → { isPrimary, pct }
   const primaryName = sel.primary ?? autoPrimary
   const rows = [
@@ -1294,8 +1345,209 @@ export function SettingsPanel({
                   </p>
                 </SectionCard>
               )}
-              <SectionCard gap="none">
-                <p className="text-[11px] leading-relaxed text-muted">{t('plugins.residualHint')}</p>
+              {/*
+                FFmpeg 组件设置（BUG-579 ELT-T06）：**真实控件**，全部接
+                PUT /api/tools/ffmpeg（写库 + epoch 失效重探，不重启即生效）。
+                硬解下拉项由探测结果生成（探测不到的后端不出现，§6.2 自决）；
+                manual_fallback 必须显式警示（静默回退 = 「配了没生效」高发形态）。
+                在线安装（受管安装）仍归 BUG-237——这里不放装不了的按钮。
+              */}
+              <SectionCard data-testid="ffmpeg-settings">
+                <p className="text-[13px] font-medium text-fg-strong">
+                  {t('tools.ffmpegTitle')}
+                  <InstantBadge />
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">{t('tools.ffmpegHint')}</p>
+                {tgTools ? (
+                  <div className="mt-3 space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-medium text-fg-strong">{t('tools.ffmpegEnabled')}</p>
+                        <p className="mt-0.5 text-[11px] text-muted">{t('tools.ffmpegEnabledHint')}</p>
+                      </div>
+                      <Switch
+                        checked={tgTools.ffmpeg.enabled}
+                        onChange={(v) => void patchFfmpeg({ enabled: v })}
+                        data-testid="ffmpeg-enabled"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-medium text-fg-strong">{t('tools.hwaccel')}</p>
+                        <p className="mt-0.5 text-[11px] text-muted">{t('tools.hwaccelHint')}</p>
+                      </div>
+                      <NativeSelect
+                        value={tgTools.ffmpeg.hwaccel}
+                        onChange={(v) => void patchFfmpeg({ hwaccel: v })}
+                        options={[
+                          { value: 'off', label: t('tools.hwaccelOff') },
+                          { value: 'auto', label: t('tools.hwaccelAuto') },
+                          ...tgTools.ffmpeg.probe.hwaccels.map((h) => ({ value: h, label: h })),
+                        ]}
+                        testId="ffmpeg-hwaccel"
+                        ariaLabel={t('tools.hwaccel')}
+                      />
+                    </div>
+
+                    {tgTools.ffmpeg.hwaccel !== 'off' && tgTools.ffmpeg.hwaccel !== 'auto' ? (
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <p className="text-[12px] font-medium text-fg-strong">{t('tools.hwaccelDevice')}</p>
+                          <p className="mt-0.5 text-[11px] text-muted">{t('tools.hwaccelDeviceHint')}</p>
+                        </div>
+                        <Input
+                          className="w-40 shrink-0"
+                          value={ffDeviceDraft ?? tgTools.ffmpeg.hwaccel_device ?? ''}
+                          onChange={(e) => setFfDeviceDraft(e.target.value)}
+                          onBlur={() => {
+                            if (ffDeviceDraft === null) return
+                            void patchFfmpeg({
+                              hwaccel_device: ffDeviceDraft.trim() === '' ? null : ffDeviceDraft.trim(),
+                            })
+                          }}
+                          data-testid="ffmpeg-hwaccel-device"
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-medium text-fg-strong">{t('tools.hwencode')}</p>
+                        <p className="mt-0.5 text-[11px] text-muted">
+                          {tgTools.ffmpeg.probe.hw_encoders.length > 0
+                            ? t('tools.hwencodeHintOn', { enc: tgTools.ffmpeg.probe.hw_encoders.join(', ') })
+                            : t('tools.hwencodeHintOff')}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={tgTools.ffmpeg.hwencode}
+                        onChange={(v) => void patchFfmpeg({ hwencode: v })}
+                        data-testid="ffmpeg-hwencode"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-medium text-fg-strong">{t('tools.path')}</p>
+                        <p className="mt-0.5 text-[11px] text-muted">{t('tools.pathHint')}</p>
+                      </div>
+                      <Input
+                        className="w-64 shrink-0"
+                        placeholder={t('tools.pathPlaceholder')}
+                        value={ffPathDraft ?? tgTools.ffmpeg.manual_path ?? ''}
+                        onChange={(e) => setFfPathDraft(e.target.value)}
+                        onBlur={() => {
+                          if (ffPathDraft === null) return
+                          void patchFfmpeg({ path: ffPathDraft.trim() === '' ? null : ffPathDraft.trim() })
+                        }}
+                        data-testid="ffmpeg-path"
+                      />
+                    </div>
+
+                    {tgTools.ffmpeg.resolved ? (
+                      <div className="space-y-1">
+                        {tgTools.ffmpeg.resolved.manual_fallback ? (
+                          <p
+                            className="rounded-md bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning"
+                            data-testid="ffmpeg-manual-fallback"
+                          >
+                            {t('tools.manualFallback', { path: tgTools.ffmpeg.resolved.path })}
+                          </p>
+                        ) : null}
+                        <p className="text-[11px] text-muted" data-testid="ffmpeg-resolved">
+                          {t(`tools.resolvedSource.${tgTools.ffmpeg.resolved.source}`)} ·{' '}
+                          <span className="font-mono">{tgTools.ffmpeg.resolved.path}</span>
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="rounded-md bg-danger/10 px-3 py-2 text-[11px] leading-relaxed text-danger" data-testid="ffmpeg-missing">
+                        {t('tools.missing')}
+                      </p>
+                    )}
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-medium text-fg-strong">{t('tools.proxyMax')}</p>
+                        <p className="mt-0.5 text-[11px] text-muted">{t('tools.proxyMaxHint')}</p>
+                      </div>
+                      <Input
+                        className="w-28 shrink-0"
+                        type="number"
+                        min={1}
+                        value={ffProxyDraft ?? Math.max(1, Math.round(tgTools.ffmpeg.proxy_max_bytes / (1024 * 1024)))}
+                        onChange={(e) => setFfProxyDraft(e.target.value)}
+                        onBlur={() => {
+                          if (ffProxyDraft === null) return
+                          const mib = Number(ffProxyDraft)
+                          if (!Number.isFinite(mib) || mib < 1) return
+                          void patchFfmpeg({ proxy_max_bytes: Math.round(mib * 1024 * 1024) })
+                        }}
+                        data-testid="ffmpeg-proxy-max"
+                      />
+                    </div>
+
+                    <p className="rounded-md bg-surface-2/40 px-3 py-2 text-[11px] leading-relaxed text-muted" data-testid="ffmpeg-effective">
+                      {t('tools.effective')}<span className="font-mono">{tgTools.ffmpeg.probe.effective}</span>
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] leading-relaxed text-muted" data-testid="ffmpeg-settings-unavailable">
+                    {t('tools.unavailable')}
+                  </p>
+                )}
+              </SectionCard>
+
+              {/*
+                yt-dlp 组件登记（BUG-579 ELT-T06，§3.4.3）：本轮只做登记 + 探测 + 配置，
+                **未接入下载流程**（ELT-T08 未开工）——能力边界必须写进 UI，不许含糊：
+                配好也不能下 YouTube，默认关（没有调用点的开关默认开就是假开关）。
+              */}
+              <SectionCard data-testid="ytdlp-settings">
+                <p className="text-[13px] font-medium text-fg-strong">{t('tools.ytdlpTitle')}</p>
+                <p className="mt-0.5 text-[11px] text-muted">{t('tools.ytdlpHint')}</p>
+                {tgTools ? (
+                  <div className="mt-3 space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-medium text-fg-strong">{t('tools.ytdlpEnabled')}</p>
+                        <p className="mt-0.5 text-[11px] text-muted">{t('tools.ytdlpEnabledHint')}</p>
+                      </div>
+                      <Switch
+                        checked={tgTools.ytdlp.enabled}
+                        onChange={(v) => void patchYtdlp({ enabled: v })}
+                        data-testid="ytdlp-enabled"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-medium text-fg-strong">{t('tools.ytdlpPath')}</p>
+                        <p className="mt-0.5 text-[11px] text-muted">{t('tools.pathHint')}</p>
+                      </div>
+                      <Input
+                        className="w-64 shrink-0"
+                        placeholder={t('tools.pathPlaceholder')}
+                        value={ytdlpPathDraft ?? tgTools.ytdlp.path ?? ''}
+                        onChange={(e) => setYtdlpPathDraft(e.target.value)}
+                        onBlur={() => {
+                          if (ytdlpPathDraft === null) return
+                          void patchYtdlp({ path: ytdlpPathDraft.trim() === '' ? null : ytdlpPathDraft.trim() })
+                        }}
+                        data-testid="ytdlp-path"
+                      />
+                    </div>
+                    <p
+                      className="rounded-md bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning"
+                      data-testid="ytdlp-boundary"
+                    >
+                      {t('tools.ytdlpBoundary')}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] leading-relaxed text-muted" data-testid="ytdlp-settings-unavailable">
+                    {t('tools.unavailable')}
+                  </p>
+                )}
               </SectionCard>
             </div>
           )}

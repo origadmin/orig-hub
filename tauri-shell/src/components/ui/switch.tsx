@@ -3,13 +3,16 @@ interface SwitchProps {
   onChange: (v: boolean) => void
   disabled?: boolean
   id?: string
+  /** BUG-579：验收脚本按 testid 定位（BUG-394 纪律：点击只准 testid）。 */
+  'data-testid'?: string
 }
 
-export function Switch({ checked, onChange, disabled, id }: SwitchProps) {
+export function Switch({ checked, onChange, disabled, id, 'data-testid': testId }: SwitchProps) {
   return (
     <button
       type="button"
       id={id}
+      data-testid={testId}
       role="switch"
       aria-checked={checked}
       disabled={disabled}

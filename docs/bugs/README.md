@@ -600,3 +600,4 @@
 | BUG-576 | 剧集详情返回按钮不在页面标题行最左侧、未用标题按钮标准（BUG-541/542 先例） | fixed | shell |
 | BUG-577 | 已缓存 HEVC MOV 播放卡顿而部分视频不卡：播放模式（代理/冷转码/raw）呈现不可见，raw 可解性判定按 profile 粗粒度 | open | engine+shell |
 | BUG-578 | 插件管理分散三处（设置→播放引擎 / Telegram 插件 / 关于），无统一插件管理入口（参考 FluxDown 单一组件页） | fixed | shell |
+| BUG-579 | FFmpeg 基础配置面零落地而报告完成：ELT-T05/T06（设置 schema+持久化+失效重探+UI）未实施 | fixed | engine+shell |

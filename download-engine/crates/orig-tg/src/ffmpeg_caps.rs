@@ -478,9 +478,15 @@ pub struct FfmpegConfig {
     pub device: Option<String>,
     /// 是否启用**硬件编码**。
     ///
-    /// ★ 恒为 `false`（§2.5.4 ②）：本机实测 nvenc 驱动不足 / qsv 慢于软编 / amf 无卡，
-    /// 硬件编码仅作**可选项**提供，**默认软编 `libx264`**。
+    /// ★ 默认 `false`（§2.5.4 ②）：本机实测 nvenc 驱动不足 / qsv 慢于软编 / amf 无卡，
+    /// 硬件编码仅作**可选项**提供，**默认软编 `libx264`**（BUG-579 起 `ffmpeg.hwencode`
+    /// 设置可开，但生效前提是探测到了 H.264 硬编编码器，见 [`Self::hw_encoder`]）。
     pub hw_encode: bool,
+    /// 探测命中的 H.264 **硬件编码器**名（`h264_nvenc` / `h264_qsv` / `h264_amf`）。
+    ///
+    /// `None` ⇒ 编码仍走 `libx264`（与 `hw_encode == false` 等价）。**不探测到就不启用**
+    /// —— 设置开了但机器没有可用硬编时，保持软编并如实上报，绝不硬塞不存在的编码器。
+    pub hw_encoder: Option<String>,
 }
 
 impl FfmpegConfig {
@@ -490,6 +496,7 @@ impl FfmpegConfig {
             hwaccel: None,
             device: None,
             hw_encode: false,
+            hw_encoder: None,
         }
     }
 
@@ -594,6 +601,7 @@ pub fn recommend(caps: &Caps) -> FfmpegConfig {
             hwaccel: Some(HwAccel::Cuda),
             device: Some("0".to_string()),
             hw_encode: false,
+            hw_encoder: None,
         };
     }
     if caps.has_dedicated(Vendor::Amd) && caps.has_hwaccel("d3d11va") {
@@ -601,6 +609,7 @@ pub fn recommend(caps: &Caps) -> FfmpegConfig {
             hwaccel: Some(HwAccel::D3d11va),
             device: None,
             hw_encode: false,
+            hw_encoder: None,
         };
     }
 
@@ -610,6 +619,7 @@ pub fn recommend(caps: &Caps) -> FfmpegConfig {
             hwaccel: Some(HwAccel::D3d11va),
             device: None,
             hw_encode: false,
+            hw_encoder: None,
         };
     }
     if caps.has_hwaccel("qsv") {
@@ -617,6 +627,7 @@ pub fn recommend(caps: &Caps) -> FfmpegConfig {
             hwaccel: Some(HwAccel::Qsv),
             device: None,
             hw_encode: false,
+            hw_encoder: None,
         };
     }
     if caps.has_hwaccel("dxva2") {
@@ -624,6 +635,7 @@ pub fn recommend(caps: &Caps) -> FfmpegConfig {
             hwaccel: Some(HwAccel::Dxva2),
             device: None,
             hw_encode: false,
+            hw_encoder: None,
         };
     }
 

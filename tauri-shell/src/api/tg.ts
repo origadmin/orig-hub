@@ -914,3 +914,78 @@ export async function setPrimaryManagedRoot(path: string): Promise<ManagedRoot[]
   })
   return r.roots ?? []
 }
+
+// ===== 组件运行时设置（BUG-579 ELT-T06：GET/PUT /api/tools）=====
+
+/** ffmpeg 能力探测快照（orig-tg `/api/tools`，S-F2：与实际生效命令行一致）。 */
+export interface FfmpegProbeSnapshot {
+  probe_ok: boolean
+  probe_errors: string[]
+  /** 可用硬解后端（下拉由此生成——探测不到的后端不出现）。 */
+  hwaccels: string[]
+  /** 探测到的 H.264 硬件编码器（hwencode 开关的生效前提）。 */
+  hw_encoders: string[]
+  /** 实际生效配置的一行摘要。 */
+  effective: string
+  active_hwaccel: string | null
+  active_device: string | null
+  active_hw_encoder: string | null
+}
+
+/** ffmpeg 带来源解析（§3.4.1 四态；manual_fallback 必须展示）。 */
+export interface FfmpegResolvedTool {
+  path: string
+  source: 'manual' | 'managed' | 'system'
+  manual_fallback: boolean
+}
+
+export interface TgTools {
+  ffmpeg: {
+    enabled: boolean
+    hwaccel: string
+    hwaccel_device: string | null
+    hwencode: boolean
+    proxy_max_bytes: number
+    manual_path: string | null
+    resolved: FfmpegResolvedTool | null
+    probe: FfmpegProbeSnapshot
+  }
+  ytdlp: {
+    enabled: boolean
+    path: string | null
+  }
+}
+
+/** ffmpeg 设置补丁（键值可选；未提的键不动）。 */
+export type FfmpegSettingsPatch = Partial<{
+  enabled: boolean
+  path: string | null
+  hwaccel: string
+  hwaccel_device: string | null
+  hwencode: boolean
+  proxy_max_bytes: number
+}>
+
+/** GET /api/tools — 组件设置 + 能力探测快照。 */
+export function fetchTgTools(): Promise<TgTools> {
+  return request<TgTools>('/api/tools')
+}
+
+/** PUT /api/tools/ffmpeg — 写设置并失效重探（不重启进程即生效）。 */
+export function putFfmpegSettings(patch: FfmpegSettingsPatch): Promise<TgTools> {
+  return request<TgTools>('/api/tools/ffmpeg', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  })
+}
+
+/** PUT /api/tools/ytdlp — 写 yt-dlp 登记（未接入下载流程，ELT-T08）。 */
+export function putYtdlpSettings(patch: {
+  enabled?: boolean
+  path?: string | null
+}): Promise<TgTools['ytdlp']> {
+  return request<TgTools['ytdlp']>('/api/tools/ytdlp', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  })
+}
