@@ -595,3 +595,4 @@
 `docs/bugs/ARCHIVE-pre-registry.md` 逐条对账。
 | BUG-572 | 兼容流 501：ffmpeg 解析依赖 LOCALAPPDATA env，被裁剪进程树找不到已装 ffmpeg | fixed | engine |
 | BUG-573 | 剧集详情来源无视频数据：容器/编码未采集（ffprobe 可选降级），UI 未展示 | fixed | engine+shell |
+| BUG-574 | 在传条目显示「不下载」+ 剧集详情任务态快照冻结：状态推导优先级错误 + 呈现面不同拍 | fixed | shell |
