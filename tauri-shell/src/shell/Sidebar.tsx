@@ -36,6 +36,8 @@ interface Props {
     /** 下载中档（含 queued | idle） */
     downloading: number
     paused: number
+    /** BUG-565：失败档（error | interrupted 子集视图，含入库 stalled） */
+    failed: number
     /** 已完成档 */
     completed: number
     series: number
@@ -98,6 +100,8 @@ const CATEGORY_KEY: Record<FileCategory, string> = {
 const DL_KEY: Record<Exclude<DlFilter, 'all'>, string> = {
   running: 'download.running',
   paused: 'download.paused',
+  // BUG-565（用户 2026-10-29 点名 + FluxDown 参照）：独立「失败」入口。
+  failed: 'download.failed',
   done: 'download.done',
 }
 
@@ -349,7 +353,9 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
                       ? counts.downloading
                       : f === 'paused'
                         ? counts.paused
-                        : counts.completed}
+                        : f === 'failed'
+                          ? counts.failed
+                          : counts.completed}
                   </span>
                 </button>
               ))}

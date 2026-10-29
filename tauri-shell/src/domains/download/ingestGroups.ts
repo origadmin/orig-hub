@@ -246,6 +246,10 @@ export function groupInBucket(status: string, f: DlFilter): boolean {
       return isCacheActive(status)
     case 'paused':
       return isCacheStopped(status)
+    case 'failed':
+      // BUG-565：与引擎侧 ENGINE_FAILED 同构的**子集视图**（failed | interrupted），
+      // 不重排 `paused` 语义（isCacheStopped 仍收它们 + cancelled）。
+      return isCacheStalled(status)
     case 'done':
       return status === 'done'
     case 'all':

@@ -270,3 +270,5 @@
 | accept_series_page_contract_510_514.cjs | shell | S2 |
 | accept_series_sources_quality_113.cjs | shell+engine | S2 |
 | accept_series_album_060.cjs | shell+engine | S2 |
+| accept_single_snapshot_564.cjs | download+engine | S2 |
+| accept_failed_tree_565_566.cjs | download | S2 |

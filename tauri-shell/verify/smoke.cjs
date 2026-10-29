@@ -100,8 +100,8 @@ async function main() {
     await browser.close()
   }
 
-  // M3 统一下载快照
-  const dl = await fetchJson(`http://127.0.0.1:${DAEMON}/api/downloads?scope=all`)
+  // M3 统一下载快照（BUG-564：缺省 scope=all，URL 不再带查询参数）
+  const dl = await fetchJson(`http://127.0.0.1:${DAEMON}/api/downloads`)
   check(
     'M3_unified_downloads_snapshot',
     dl.status === 200 && !!dl.json && Array.isArray(dl.json.tasks) && Array.isArray(dl.json.sources),

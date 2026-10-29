@@ -17,7 +17,8 @@ import {
   downloadAction as apiDownloadAction,
   findPlugin,
   getConfig,
-  listDownloads,
+  fetchDownloads,
+  toEngineStatus,
   listInterfaces,
   removeDownload as apiRemoveDownload,
   restartPlugin,
@@ -28,7 +29,7 @@ import {
 } from '../api/daemon'
 import { getTgSession, setTgPort } from '../api/tg'
 import type { DaemonPlugin } from '../api/daemon'
-import type { ActivityDelta, ActivitySourceHealth, ActivityTask } from '../api/daemon'
+import type { ActivityDelta, ActivitySnapshot, ActivitySourceHealth, ActivityTask } from '../api/daemon'
 import { logTgReason } from '../lib/tgReason'
 // BUG-312：清空历史的来源判据（单一真源在域内，见 domains/download/clearSources.ts）。
 import { splitClearHistoryRows } from '../domains/download/clearSources'
@@ -259,6 +260,24 @@ interface DownloadState {
    * 那正是 BUG-520 报的请求风暴在另一个域的表现。
    */
   cacheRev: number
+  /**
+   * BUG-564：**引擎是旧二进制**（`activity` 事件载荷为空对象 `{}`）。
+   *
+   * 只有在这种兼容模式下，`useIngestGroups` 才允许「收到一次信号 → 拉一次快照」，
+   * 否则数据会冻结（事件里没有数据可合并）。新引擎下恒 false ⇒ 事件路径零 HTTP。
+   * 判定只认真实载荷，不靠版本号（版本协商比数据本身更容易漂移）。
+   */
+  activityLegacy: boolean
+  /**
+   * BUG-564：**一次快照 → 两侧行**的唯一入口。
+   *
+   * `GET /api/downloads`（或 SSE hello 全量差分）回的是同一份
+   * `{tasks, sources}`：引擎行与 TG 入库行都是这一份响应的产物，不是
+   * 「先显示引擎行、再另发一个请求拿 TG 行」。本动作同时写 `downloads`
+   * （引擎面投影）与 `activityRows`（聚合面），并保留 BUG-318 的
+   * last-known 语义（cache 来源不可用时不清空旧 cache 行）。
+   */
+  applyActivitySnapshot: (snap: ActivitySnapshot) => void
   loading: boolean
   error: string | null
   /** 全局瞬时提示（toast）：按钮/操作失败时的用户可见反馈，避免“点击无反应” */
@@ -487,6 +506,42 @@ export const useStore = create<DownloadState>((set, get) => ({
   activityRows: {},
   activitySources: null,
   cacheRev: 0,
+  activityLegacy: false,
+  applyActivitySnapshot: (snap) =>
+    set((s) => {
+      const snapTasks = Array.isArray(snap?.tasks) ? snap.tasks : []
+      const snapSources = Array.isArray(snap.sources) ? snap.sources : []
+      const cSrc = snapSources.find((x) => x.kind === 'cache')
+      const cacheOk = cSrc == null || cSrc.available !== false
+      const nextRows: Record<string, ActivityTask> = {}
+      // BUG-318：cache 侧「取不到」不是「没有」⇒ 旧 cache 行留着（last-known）。
+      if (!cacheOk) {
+        for (const t of Object.values(s.activityRows)) {
+          if (t.kind === 'cache') nextRows[t.id] = t
+        }
+      }
+      for (const t of snapTasks) nextRows[t.id] = t
+      const prevCache = JSON.stringify(
+        Object.values(s.activityRows).filter((t) => t.kind === 'cache'),
+      )
+      const nextCache = JSON.stringify(
+        Object.values(nextRows).filter((t) => t.kind === 'cache'),
+      )
+      return {
+        activityRows: nextRows,
+        activitySources: snapSources.length > 0 ? snapSources : s.activitySources,
+        // BUG-564：引擎行与 TG 行同出这一份响应 —— 不再需要第二次请求。
+        downloads: Object.values(nextRows)
+          .filter((t) => t.kind === 'download')
+          .map(toEngineStatus),
+        // BUG-568：这里**绝不 bump activityRev** —— activityRev 的语义是
+        // 「SSE 事件到达」（事件路径零 HTTP 的节拍器），而本函数是「我们
+        // 自己拉的快照的写回」。写回再 bump 就是自激环：兜底拉取 effect
+        // 依赖 activityRev → 拉一次 → rev++ → effect 重跑 → 再拉 → 永动
+        // （BUG-568 实测短时间 1w+ 请求）。cacheRev 有内容 diff 门控，安全。
+        cacheRev: s.cacheRev + (prevCache !== nextCache ? 1 : 0),
+      }
+    }),
   loading: false,
   error: null,
   toast: null,
@@ -534,7 +589,9 @@ export const useStore = create<DownloadState>((set, get) => ({
           // 兼容：daemon 若是旧版（空载荷 `{}`）就退化成旧行为 —— 让「前端已升级、
           // 引擎未升级」时不至于把行清空（宁可多一轮请求，不可丢数据）。
           if (!delta || typeof delta !== 'object' || !Array.isArray(delta.rows)) {
-            set((s) => ({ activityRev: s.activityRev + 1 }))
+            // BUG-564：旧二进制（空载荷）—— 置兼容标志，让 useIngestGroups 走
+            // 「收到信号 → 拉一次」的退化路径，数据不会冻结。
+            set((s) => ({ activityRev: s.activityRev + 1, activityLegacy: true }))
             return
           }
           set((s) => {
@@ -571,11 +628,18 @@ export const useStore = create<DownloadState>((set, get) => ({
               }
               sources = delta.sources
             }
+            const rowsRecord = Object.fromEntries(map)
             return {
-              activityRows: Object.fromEntries(map),
+              activityRows: rowsRecord,
               activitySources: sources,
+              // BUG-564：差分载荷里的 download 行与 cache 行**同一次到达** ⇒
+              // 引擎面也从这里投影，不再靠另一条独立请求/进度事件补货。
+              downloads: Object.values(rowsRecord)
+                .filter((t) => t.kind === 'download')
+                .map(toEngineStatus),
               activityRev: s.activityRev + 1,
               cacheRev: s.cacheRev + (cacheTouched ? 1 : 0),
+              activityLegacy: false,
             }
           })
           return
@@ -676,10 +740,14 @@ export const useStore = create<DownloadState>((set, get) => ({
   refresh: async () => {
     set({ loading: true })
     try {
-      const downloads = await listDownloads()
+      // BUG-564：只发**一次** `/api/downloads`（缺省 scope=all，URL 不带参数），
+      // 同一份快照经 applyActivitySnapshot 同时产出引擎行与 TG 行 —— 不再有
+      // 「引擎行先到、TG 行等第二个请求」的两段式呈现。
+      const snap = await fetchDownloads()
+      get().applyActivitySnapshot(snap)
       // 列表拉取成功 = daemon 可达（BUG-090：复用既有请求的成功信号，不新发探活）
       get().setDaemonAlive(true)
-      set({ downloads, loading: false, error: null })
+      set({ loading: false, error: null })
     } catch (e) {
       // 拉取失败 = 这会儿真连不上（5s 兜底轮询会再试，恢复后自动翻回 alive）
       get().setDaemonAlive(false)

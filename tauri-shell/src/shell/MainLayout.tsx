@@ -248,6 +248,10 @@ function fmtClock(ts: number): string {
    */
   const downloadingCount = countEngineBucket(downloads, 'running')
   const pausedCount = countEngineBucket(downloads, 'paused')
+  // BUG-565：「失败」档徽章必须与该档列表**同一判据**（ENGINE_FAILED 子集）。
+  // 不能用下面那个 `failed` 三态读数（含 cancelled）—— 那是状态栏语义，
+  // 拿它当徽章会「徽章 N、列表 M」不同源（BUG-377 同型）。
+  const failedBucketCount = countEngineBucket(downloads, 'failed')
   const completedCount = countEngineBucket(downloads, 'done')
   // error / cancelled / interrupted 同属「未成功终态」。**只服务状态栏读数**
   // （下方 `main.status` 的 `{failed}` 占位符）—— 侧栏树档已按 BUG-314 撤档
@@ -356,6 +360,9 @@ function fmtClock(ts: number): string {
             // （stalled + cancelled）也数进来，否则徽标 0 而列表 5 行。
             downloading: downloadingCount + overview.active,
             paused: pausedCount + overview.stalled + overview.cancelled,
+            // BUG-565：引擎 failed 子集 + 入库 stalled（failed|interrupted），
+            // 与该档 groupInBucket/engineInBucket 判据逐字同源。
+            failed: failedBucketCount + overview.stalled,
             completed: completedCount + overview.done,
             series: filesCounts.series,
             tags: filesCounts.tags,

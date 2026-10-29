@@ -36,6 +36,10 @@ pub const ST_CANCELLED: &str = "cancelled";
 pub const ST_ERROR: &str = "error";
 /// 进程消失时仍在跑 ⇒ 下次启动被改写成它，与 orig-tg 的 `interrupted` 同名同义。
 pub const ST_INTERRUPTED: &str = "interrupted";
+/// BUG-567：添加下载两阶段的**占位态** —— 记录已落库（行可见），URL 解析/探测
+/// 在后台跑。解析成功翻 `downloading`、失败翻 `error`。它是「在途」的一种，
+/// 与 `interrupted` 一样必须被启动恢复捞起（见 `unfinished` 的 SQL）。
+pub const ST_RESOLVING: &str = "resolving";
 
 /// 一条引擎下载任务的持久化记录（`engine_task` 行）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,10 +235,14 @@ impl TaskStore {
 
     /// 未完成记录（进程活着时就是内存里那些；进程没了就只剩库里这些）。
     pub async fn unfinished(&self) -> Vec<EngineTaskRecord> {
+        // BUG-567：'resolving' 必须纳入 —— 进程崩在「记录已落库、后台探测还没完」
+        // 的窗口时，这条占位行 otherwise 会永远卡在 resolving（既不在下载也不在
+        // 任何终态）。捞起后 `take_over_unfinished` 改写为 interrupted，
+        // `requeue` 会重新 probe_url ⇒ 天然闭环，零额外代码。
         self.query_all(
             "SELECT id, url, filename, output, added_at, updated_at, max_concurrency, \
              category, status, downloaded, total, error \
-             FROM engine_task WHERE status IN ('downloading', 'paused') ORDER BY added_at",
+             FROM engine_task WHERE status IN ('downloading', 'paused', 'resolving') ORDER BY added_at",
         )
         .await
     }

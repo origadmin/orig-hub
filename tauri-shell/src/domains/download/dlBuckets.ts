@@ -23,8 +23,10 @@ import type { DlFilter } from '../../nav'
  * 档位标签仍叫「已暂停」（用户没要求改名，最小改动）；语义是「非在传、非完成」。
  */
 
-/** 在传：需要看进度。`idle` 是排队前的初态，同样属于「还没结束」。 */
-export const ENGINE_ACTIVE: readonly DownloadStatusValue[] = ['downloading', 'queued', 'idle']
+/** 在传：需要看进度。`idle` 是排队前的初态，同样属于「还没结束」。
+ *  BUG-567：`resolving`（解析中占位）也是活跃态 —— 记录刚落库、后台正在探测，
+ *  必须留在首屏，不能落进「已暂停」。 */
+export const ENGINE_ACTIVE: readonly DownloadStatusValue[] = ['downloading', 'queued', 'idle', 'resolving']
 
 /**
  * 已停止：不推进、也不再产生进度 —— 全部收进「已暂停」档。
@@ -38,6 +40,18 @@ export const ENGINE_STOPPED: readonly DownloadStatusValue[] = [
   'cancelled',
   'interrupted',
 ]
+
+/**
+ * BUG-565：「失败」档 = 停止项的**子集视图**（error / interrupted）。
+ *
+ * 与 FluxDown 侧栏独立「失败」入口同形（用户 2026-10-29 点名参照），但刻意做成
+ * **子集而非互斥拆分**：`error`/`interrupted` 仍留在 `paused` 档里，不挪走、不改
+ * `paused` 语义。理由：2026-10-22 用户裁定「已暂停 = 所有停止项（失败/取消/错误）」
+ * 的核心承诺是「任何停止项至少一个档可见」—— 互斥拆分会让 `paused` 档少掉错误行，
+ * 正是 BUG-314 反复撤销的「分区重排」副作用。子集视图给用户一个直达错误的入口，
+ * 同时不破坏既有可见性。`cancelled` 是用户主动取消、不是「失败」，故不收。
+ */
+export const ENGINE_FAILED: readonly DownloadStatusValue[] = ['error', 'interrupted']
 
 /**
  * 引擎任务的**列表分区**（BUG-295）。
@@ -77,6 +91,9 @@ export function engineInBucket(status: DownloadStatusValue, f: DlFilter): boolea
       return ENGINE_ACTIVE.includes(status)
     case 'paused':
       return ENGINE_STOPPED.includes(status)
+    case 'failed':
+      // BUG-565：停止项子集视图，见 ENGINE_FAILED 注释（paused 语义不变）。
+      return ENGINE_FAILED.includes(status)
     case 'done':
       return status === 'completed'
     case 'all':

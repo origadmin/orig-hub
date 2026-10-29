@@ -28,6 +28,8 @@ const statusMeta: Record<
   // BUG-319 持久化引入的状态：进程消失留下的行。缺了它就会落进 `?? statusMeta.idle`
   // 而被渲染成「空闲」—— 那不是空闲，是没人再跑它了。
   interrupted: { key: 'download.item.status.interrupted', variant: 'warning' },
+  // BUG-567：添加下载两阶段的占位态（记录已落、URL 探测在后台）。
+  resolving: { key: 'download.item.status.resolving', variant: 'default' },
 }
 
 export function DownloadItem({

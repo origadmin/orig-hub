@@ -579,6 +579,11 @@
 | BUG-561 | 入库明细状态词矛盾：在传/排队条目显示「不下载」且选择面锁死，实际在下载 | open | shell |
 | BUG-562 | yt-dlp 组件未实现（ELT-T08 未开工；binary 型插件第二个用例缺失） | open | engine+shell |
 | BUG-563 | 收集规则命中行无源链接、时长错用「{n} 条」键、组 caption 内容不显示 | fixed | shell |
+| BUG-564 | 全部下载引擎行/TG 行由两次独立请求灌入；scope=all 未成端点缺省、列表被轮询 | fixed | engine+shell |
+| BUG-565 | 全部下载缺「失败」树档（参照 FluxDown 状态组，与已暂停互斥） | fixed | shell |
+| BUG-566 | 普通下载行动作按钮全消失（toEngineStatus 漏映射 actions） | fixed | shell |
+| BUG-567 | 添加下载流程时序反了：应「先落记录 → 解析 → 更新文件名/大小」 | fixed | engine+shell |
+| BUG-568 | /api/downloads 请求爆炸（短时间 1w+）：兜底拉取自激成环 | fixed | shell |
 
 
 ## 历史欠账

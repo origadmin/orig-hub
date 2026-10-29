@@ -307,11 +307,25 @@ pub enum Scope {
 }
 
 impl ActivityQuery {
-    /// 未知取值一律回落 `Active`（缺省即最常用档，不把拼写错误放大成 500）。
+    /// `/api/activity` 的口径：未知取值一律回落 `Active`（缺省即最常用档，
+    /// 不把拼写错误放大成 500）。
     pub fn scope(&self) -> Scope {
         match self.scope.as_deref() {
             Some("all") => Scope::All,
             _ => Scope::Active,
+        }
+    }
+
+    /// **统一列表端点 `/api/downloads` 的口径**（BUG-564）：缺省 = `All`。
+    ///
+    /// 为什么与 `/api/activity` 不同：后者是只读活动视图，默认只给在途；
+    /// 前者是下载页的**唯一列表接口**，「进入页面拿全部数据」是它的固有语义
+    /// （用户 2026-10-29 裁定「scope=all 应该作为默认值，不应该在请求中带上」）。
+    /// 显式 `?scope=active` 仍可覆盖（兼容既有验收脚本/调试），只是 UI 不再发。
+    pub fn list_scope(&self) -> Scope {
+        match self.scope.as_deref() {
+            Some("active") => Scope::Active,
+            _ => Scope::All,
         }
     }
 }
@@ -744,6 +758,10 @@ pub fn actions_for(kind: TaskKind, status: &str) -> Vec<Action> {
     match kind {
         TaskKind::Download => match status {
             "downloading" | "queued" | "idle" => vec![Action::Pause, Action::Cancel],
+            // BUG-567：解析中占位行只有库记录、没有内存里的活体 Task —— 它既不能
+            // 暂停（没有 worker）也不能继续。唯一诚实的动作是「撤销」：Cancel 在
+            // `action()` 里对 resolving 行走 `forget(id)`（删占位记录，见 routes.rs）。
+            "resolving" => vec![Action::Cancel],
             "paused" => vec![Action::Resume, Action::Cancel],
             // BUG-322：终态与中断的**重试**入口。记录留下来了（BUG-319）却动不了
             // 等于把结果变成遗迹，用户只能删掉重加。
@@ -761,13 +779,15 @@ pub fn actions_for(kind: TaskKind, status: &str) -> Vec<Action> {
 
 /// 「在途」判定（跨侧**故意不同口径**，因为两侧语义本就不同构）。
 ///
-/// - download：`downloading|queued|idle` —— 与侧栏「下载中」档同口径（BUG-082）。
+/// - download：`downloading|queued|idle|resolving` —— 与侧栏「下载中」档同口径
+///   （BUG-082）。`resolving`（BUG-567 解析中占位）必须在内：它是刚入队的活跃态，
+///   少了它 scope=active 的首屏就看不到这条刚添加的行。
 ///   下载侧的 `paused`/`error` 各有自己的档位与重试路径，不在这里重复出现。
 /// - cache：`queued|running` 在途；`failed|interrupted` 是**停滞的在途**
 ///   （无真续传，只能整任务重跑），必须让用户看见才能推进，故一并纳入。
 pub fn is_in_transit(kind: TaskKind, status: &str) -> bool {
     match kind {
-        TaskKind::Download => matches!(status, "downloading" | "queued" | "idle"),
+        TaskKind::Download => matches!(status, "downloading" | "queued" | "idle" | "resolving"),
         TaskKind::Cache => matches!(status, "queued" | "running" | "failed" | "interrupted"),
     }
 }

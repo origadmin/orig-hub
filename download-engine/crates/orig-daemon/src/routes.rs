@@ -45,11 +45,12 @@ use crate::state::{log_dir, AppState, DownloadTask};
 use crate::status::DownloadStatus;
 use crate::task_store::{
     EngineTaskRecord, ST_CANCELLED, ST_COMPLETED, ST_DOWNLOADING, ST_ERROR, ST_PAUSED,
+    ST_RESOLVING,
 };
 
 // ---- 请求结构 ----
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct AddReq {
     pub url: String,
     #[serde(default)]
@@ -441,161 +442,244 @@ async fn add(
         );
     }
 
-    // 代理：请求级覆盖 > daemon 配置 [proxy] 段（探测与下载同路径）
-    let proxy = req
-        .proxy
-        .clone()
-        .or_else(|| Some(st.config.read().unwrap().proxy.clone()));
-    // 解析 + 探测：与 BUG-319 启动恢复共用 `probe_url`，两处只可能有一份行为。
-    let (proto, parsed, meta) = match probe_url(&st, &req.url, proxy.as_ref()).await {
-        Ok(v) => v,
-        Err(e) => {
-            // 不支持的 scheme 是**用户输入**的错（400）；解析/探测失败是上游问题（500）。
-            let code = if e.starts_with("unsupported scheme") {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            return (
-                code,
-                axum::Json(serde_json::json!({"error": e})),
-            )
-        }
-    };
-
+    // BUG-567 两阶段添加。**阶段 A（同步、零网络 IO）**：先落一条 `resolving`
+    // 占位记录并立即 201 —— 行立刻出现在列表（「先加入数据」），URL 解析与
+    // 探测（真实文件名、总大小）全部移到**阶段 B** 后台跑，完成后更新下载信息。
+    // 此前是同步探测：慢源站让弹窗卡几十秒，探测失败连记录都不留（任务凭空消失）。
     let id = Uuid::new_v4().to_string();
-    // 文件名解析优先级（BUG-001）：用户显式指定 → 嗅探(Content-Disposition) → URL 路径末段 → <id>.bin
-    let filename = req
+    // 临时文件名：用户指定 > URL 路径末段（剥 query/fragment）> <id>.bin。
+    // 它只是占位 —— 阶段 B 会按探测结果定真实文件名并重算落盘路径。
+    let temp_filename = req
         .filename
         .clone()
         .filter(|s| !s.is_empty())
-        .or_else(|| meta.filename.clone().filter(|s| !s.is_empty()))
-        .or_else(|| {
-            parsed
-                .path
-                .rsplit('/')
-                .next()
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-        })
+        .or_else(|| url_tail_filename(&req.url))
         .unwrap_or_else(|| format!("{id}.bin"));
 
-    // 三层目录解析 + 自动分类（R3）：
-    // - 请求显式指定 output_path → 尊重用户选择，不分类
-    // - classify=true 或（classify=None 且配置开启）→ 按扩展名归档子目录
-    // - 否则 → 默认下载目录根（回归）
+    // 三层目录解析 + 分类（R3）用临时名先算一份：占位行也要有落盘路径与分类标签
+    // （前端「全部文件」按分类筛选）。阶段 B 拿到真实文件名后重算并覆盖。
     let category: Option<String>;
-    let (mut output, mut cfg) = {
+    let output = {
         let cfg_guard = st.config.read().unwrap();
-        // 始终按设置 classify_rules 推导分类名（不依赖 enabled：enabled 仅控制是否落子目录，
-        // 这里无论是否落子目录都给任务打分类标签，供前端「全部文件」按分类筛选）。
-        category = Some(cfg_guard.classify.classify(&filename));
+        category = Some(cfg_guard.classify.classify(&temp_filename));
         let classify_on = req.classify.unwrap_or(cfg_guard.classify.enabled);
-        let output = if classify_on {
+        if classify_on {
             resolve_output_classified(
                 req.output_path.as_deref(),
                 &cfg_guard,
-                &filename,
+                &temp_filename,
                 classify_on,
             )
         } else {
-            resolve_output(req.output_path.as_deref(), &cfg_guard, &filename)
-        };
-        let cfg = DownloadConfig {
-            destination: output.parent().map(PathBuf::from),
-            block_size: 1 << 20,
-            max_concurrency: cfg_guard.max_connections,
-            mirrors: req.mirrors.clone(),
-            interfaces: req.interfaces.clone(),
-            supports_range: Some(meta.supports_range),
-            proxy: proxy.clone(),
-        };
-        (output, cfg)
-    };
-    if let Some(parent) = output.parent() {
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(serde_json::json!({"error": "create dir", "detail": e.to_string()})),
-            );
+            resolve_output(req.output_path.as_deref(), &cfg_guard, &temp_filename)
         }
-    }
+    };
+    // **不建目录**：临时名推断的分类子目录可能是错的，阶段 B 定稿后再建。
 
-    // 完整度检测：目标文件已存在且大小等于探测到的总大小 → 拒绝重复下载。
-    // 完整度检测：目标文件已存在且大小等于探测到的总大小 → 处理重复下载。
-    // （引擎的断点续传会把已有长度标记为已完成，若 len >= total 会“秒完成”且无校验，
-    //   用户无法判断文件是否完整，这里拦截处理。）
-    // overwrite=true → 删除旧文件重新下载；否则 → 自动重命名（name (1).ext）继续下载。
-    let mut renamed = false;
-    if meta.total_size > 0 {
-        if let Ok(md) = tokio::fs::metadata(&output).await {
-            if md.is_file() && md.len() == meta.total_size {
-                if req.overwrite {
-                    match tokio::fs::remove_file(&output).await {
-                        Ok(()) => {}
-                        Err(e) => {
-                            return (
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                axum::Json(serde_json::json!({
-                                    "error": "remove old file",
-                                    "detail": format!("删除旧文件失败: {e}")
-                                })),
-                            );
-                        }
+    let added_at = now_secs();
+    // 手工构造占位记录（没有 DownloadTask 可借 `record_of`）：total/downloaded
+    // 皆 0、error=None —— 这正是「解析中」的真相，不撒谎。
+    let placeholder = EngineTaskRecord {
+        id: id.clone(),
+        url: req.url.clone(),
+        filename: temp_filename.clone(),
+        output: orig_core::paths::to_wire(&output),
+        added_at,
+        updated_at: added_at,
+        max_concurrency: st.config.read().unwrap().max_connections,
+        category: category.clone(),
+        status: ST_RESOLVING.to_string(),
+        downloaded: 0,
+        total: 0,
+        error: None,
+    };
+    // BUG-319 登记与传输分离：登记先落库（行可见），传输等阶段 B。
+    st.persist(&placeholder).await;
+
+    // **阶段 B（后台）**：probe → 定真实文件名 → 重算落盘路径 → 完整度检测 →
+    // build_task → 入内存表 → 跑。每个长 await 后查 `record_exists`：
+    // 用户已删/撤销就干净退出，不许复活（与 `spawn_task` 的 is_mine 守卫同理）。
+    let st_b = st.clone();
+    let id_b = id.clone();
+    tokio::spawn(async move {
+        let proxy = req
+            .proxy
+            .clone()
+            .or_else(|| Some(st_b.config.read().unwrap().proxy.clone()));
+        let (proto, parsed, meta) = match probe_url(&st_b, &req.url, proxy.as_ref()).await {
+            Ok(v) => v,
+            Err(e) => {
+                // 探测失败：占位行翻 `error`（带原因），**留在列表里可重试** ——
+                // retry → requeue → probe_url 本就重新解析，天然闭环。
+                // 不删行：任务凭空消失才是数据丢失（BUG-567 现象 2）。
+                if let Some(store) = &st_b.task_store {
+                    if let Some(mut r) = store.get(&id_b).await {
+                        r.status = ST_ERROR.to_string();
+                        r.error = Some(e);
+                        r.updated_at = now_secs();
+                        st_b.persist(&r).await;
                     }
-                } else {
-                    // 自动重命名：name (1).ext / name (2).ext … 直到不冲突
-                    let new_output = next_free_path(&output).await;
-                    eprintln!(
-                        "[download] file exists, auto-rename {} -> {}",
-                        output.display(),
-                        new_output.display()
-                    );
-                    output = new_output;
-                    cfg.destination = output.parent().map(PathBuf::from);
-                    renamed = true;
+                }
+                return;
+            }
+        };
+        // 探测窗口内被用户删除/撤销 ⇒ 干净退出。
+        if !st_b.record_exists(&id_b).await {
+            return;
+        }
+
+        // 真实文件名优先级（BUG-001）：用户指定 → 嗅探(Content-Disposition) →
+        // URL 路径末段 → 占位临时名。
+        let temp_name =
+            placeholder_filename_of(&st_b, &id_b).await.unwrap_or_else(|| format!("{id_b}.bin"));
+        let filename = req
+            .filename
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| meta.filename.clone().filter(|s| !s.is_empty()))
+            .or_else(|| url_tail_filename(&req.url))
+            .unwrap_or(temp_name);
+
+        // 用真实文件名重算落盘路径与分类（覆盖阶段 A 的临时推断）。
+        let (mut output, mut cfg, category) = {
+            let cfg_guard = st_b.config.read().unwrap();
+            // 始终按设置 classify_rules 推导分类名（不依赖 enabled：enabled 仅控制
+            // 是否落子目录，分类标签恒打，供前端「全部文件」按分类筛选）。
+            let category = cfg_guard.classify.classify(&filename);
+            let classify_on = req.classify.unwrap_or(cfg_guard.classify.enabled);
+            let output = if classify_on {
+                resolve_output_classified(
+                    req.output_path.as_deref(),
+                    &cfg_guard,
+                    &filename,
+                    classify_on,
+                )
+            } else {
+                resolve_output(req.output_path.as_deref(), &cfg_guard, &filename)
+            };
+            let cfg = DownloadConfig {
+                destination: output.parent().map(PathBuf::from),
+                block_size: 1 << 20,
+                max_concurrency: cfg_guard.max_connections,
+                mirrors: req.mirrors.clone(),
+                interfaces: req.interfaces.clone(),
+                supports_range: Some(meta.supports_range),
+                proxy: proxy.clone(),
+            };
+            (output, cfg, Some(category))
+        };
+        if let Some(parent) = output.parent() {
+            if let Err(e) = tokio::fs::create_dir_all(parent).await {
+                // 建目录失败同样翻 error 留行（可重试），不许任务无声蒸发。
+                if let Some(store) = &st_b.task_store {
+                    if let Some(mut r) = store.get(&id_b).await {
+                        r.status = ST_ERROR.to_string();
+                        r.error = Some(format!("create dir: {e}"));
+                        r.updated_at = now_secs();
+                        st_b.persist(&r).await;
+                    }
+                }
+                return;
+            }
+        }
+
+        // 完整度检测：目标文件已存在且大小等于探测到的总大小 → 处理重复下载。
+        // （引擎的断点续传会把已有长度标记为已完成，若 len >= total 会“秒完成”且无校验，
+        //   用户无法判断文件是否完整，这里拦截处理。）
+        // overwrite=true → 删除旧文件重新下载；否则 → 自动重命名（name (1).ext）继续下载。
+        let mut renamed = false;
+        if meta.total_size > 0 {
+            if let Ok(md) = tokio::fs::metadata(&output).await {
+                if md.is_file() && md.len() == meta.total_size {
+                    if req.overwrite {
+                        if let Err(e) = tokio::fs::remove_file(&output).await {
+                            if let Some(store) = &st_b.task_store {
+                                if let Some(mut r) = store.get(&id_b).await {
+                                    r.status = ST_ERROR.to_string();
+                                    r.error = Some(format!("删除旧文件失败: {e}"));
+                                    r.updated_at = now_secs();
+                                    st_b.persist(&r).await;
+                                }
+                            }
+                            return;
+                        }
+                    } else {
+                        // 自动重命名：name (1).ext / name (2).ext … 直到不冲突
+                        let new_output = next_free_path(&output).await;
+                        eprintln!(
+                            "[download] file exists, auto-rename {} -> {}",
+                            output.display(),
+                            new_output.display()
+                        );
+                        output = new_output;
+                        cfg.destination = output.parent().map(PathBuf::from);
+                        renamed = true;
+                    }
                 }
             }
         }
-    }
 
-    let task = match build_task(&st, &proto, &parsed, &meta, &output, &id, &cfg).await {
-        Ok(t) => t,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(serde_json::json!({"error": "create task", "detail": e})),
-            )
+        let task = match build_task(&st_b, &proto, &parsed, &meta, &output, &id_b, &cfg).await {
+            Ok(t) => t,
+            Err(e) => {
+                if let Some(store) = &st_b.task_store {
+                    if let Some(mut r) = store.get(&id_b).await {
+                        r.status = ST_ERROR.to_string();
+                        r.error = Some(format!("create task: {e}"));
+                        r.updated_at = now_secs();
+                        st_b.persist(&r).await;
+                    }
+                }
+                return;
+            }
+        };
+        // 构造窗口内被删除 ⇒ 不入内存表、不跑（记录已不在，复活就是假数据）。
+        if !st_b.record_exists(&id_b).await {
+            return;
         }
-    };
 
-    let added_at = now_secs();
-    let dt = DownloadTask {
-        task: task.clone(),
-        url: req.url.clone(),
-        filename: if renamed { output.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| filename.clone()) } else { filename.clone() },
-        output: output.clone(),
-        added_at,
-        max_concurrency: cfg.max_concurrency,
-        category: category.clone(),
-        error: tokio::sync::Mutex::new(None),
-    };
-
-
-    let resp_filename = output.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| filename.clone());
-    // BUG-319：入队即登记。**登记与传输分离** —— 用户加入队列的那一刻记录就落库
-    // （哪怕一个字节都还没下），与媒体库「先登记、字节异步补齐」同源。
-    // 只写这一次 + 终态那一次，进度本身不落盘（否则每轮询一次就写一次，IO 热点）。
-    let rec = AppState::record_of(&dt, ST_DOWNLOADING, meta.total_size, 0, added_at, None);
-    // 后台运行；终态由 `spawn_task` 落库（与启动恢复共用同一段终态处理）。
-    spawn_task(&st, id.clone(), task.clone());
-    st.tasks.lock().await.insert(id.clone(), dt);
-    st.persist(&rec).await;
+        let dt = DownloadTask {
+            task: task.clone(),
+            url: req.url.clone(),
+            filename: if renamed { output.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| filename.clone()) } else { filename.clone() },
+            output: output.clone(),
+            added_at,
+            max_concurrency: cfg.max_concurrency,
+            category,
+            error: tokio::sync::Mutex::new(None),
+        };
+        // 占位 → 下载中：整条 upsert（filename/output/total 都是本阶段定稿的新值，
+        // `set_status` 只改状态不碰这些）。record_of 借 `&dt`，须在 dt 移进内存表
+        // **之前**构造。
+        let rec = AppState::record_of(&dt, ST_DOWNLOADING, meta.total_size, 0, added_at, None);
+        // 后台运行；终态由 `spawn_task` 落库（与启动恢复共用同一段终态处理）。
+        spawn_task(&st_b, id_b.clone(), task.clone());
+        st_b.tasks.lock().await.insert(id_b.clone(), dt);
+        st_b.persist(&rec).await;
+    });
 
     (
         StatusCode::CREATED,
-        axum::Json(serde_json::json!({"id": id, "filename": resp_filename})),
+        axum::Json(serde_json::json!({"id": id, "filename": temp_filename})),
     )
+}
+
+/// URL 路径末段当文件名（阶段 A 无 parse 可用，手工剥 query/fragment）。
+fn url_tail_filename(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next()?;
+    let seg = path.rsplit('/').next()?.trim();
+    if seg.is_empty() {
+        None
+    } else {
+        Some(seg.to_string())
+    }
+}
+
+/// 占位记录里存着的临时文件名（阶段 B 真实名推导的最后兜底）。
+async fn placeholder_filename_of(st: &Arc<AppState>, id: &str) -> Option<String> {
+    let store = st.task_store.as_ref()?;
+    let rec = store.get(id).await?;
+    Some(rec.filename).filter(|s| !s.is_empty())
 }
 
 /// `GET /api/downloads/:id` — 单行。内存里没有的行也要能查到（它在库里）。
@@ -629,6 +713,22 @@ async fn action(
     // UI 只认这一个入口（不再直连 orig-tg，避免端口顺延后动作对空端口发）。
     if let Some(tg_id) = id.strip_prefix("tg:") {
         return tg_control(&st, tg_id, &q.action).await.map(axum::Json);
+    }
+    // BUG-567：resolving 占位行**没有活体句柄**（后台还在解析）⇒ 走不到下面的
+    // 内存表分支，原来直接 404 —— 用户撤销一个还没开始的添加被拒。
+    // 语义是「撤销」：删占位记录（forget），后台探测完发现记录不在就干净退出
+    // （record_exists 守卫），不会复活。仅 cancel；pause/resume 对无句柄行仍 404。
+    if q.action == "cancel" && !st.tasks.lock().await.contains_key(&id) {
+        if let Some(store) = &st.task_store {
+            if let Some(r) = store.get(&id).await {
+                if r.status == ST_RESOLVING {
+                    st.forget(&id).await;
+                    return Ok(axum::Json(
+                        serde_json::json!({"status": "cancelled", "id": id}),
+                    ));
+                }
+            }
+        }
     }
     let (label, next_status) = {
         let tasks = st.tasks.lock().await;
@@ -778,7 +878,8 @@ async fn list_unified(
     State(st): State<Arc<AppState>>,
     Query(q): Query<ActivityQuery>,
 ) -> axum::Json<ActivitySnapshot> {
-    axum::Json(activity::collect(&st, q.scope()).await)
+    // BUG-564：缺省 scope=all —— 唯一列表接口的语义就是「进入即全量」。
+    axum::Json(activity::collect(&st, q.list_scope()).await)
 }
 
 /// BUG-392：**统一状态变更接口**的 TG 侧代理。

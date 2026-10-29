@@ -132,3 +132,5 @@ python verify/verify_delivery_ttfb.py --compare \
 `range_server.py` / `range_server_any.py` / `range_verify_server.py` / `run_verify.sh` /
 `verify_http.py`（Range 下载端到端 + sha256）、`verify_cache_scopes.py`、
 `verify_multinic.py`、`verify_episode_*`、`verify_bug_*` 等历史验收脚本按原用法使用。
+
+- `verify_bug567_two_phase_add.py` — BUG-567 两阶段添加（201 快返回 / resolving 占位 / error 留行 / 撤销不复活 / 残留 0）。对运行中的 daemon 执行：`python verify_bug567_two_phase_add.py`

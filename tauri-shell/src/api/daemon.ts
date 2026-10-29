@@ -102,7 +102,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /**
- * GET /api/downloads?scope=all — **统一列表**（全来源快照 `{tasks, sources}`，BUG-392）。
+ * GET /api/downloads — **统一列表**（全来源快照 `{tasks, sources}`，BUG-392/564）。
+ *
+ * BUG-564：端点缺省 scope 已改为 `all`（`ActivityQuery::list_scope`），前端
+ * **不再在 URL 上带 `?scope=all`** —— 默认值就该是默认值，不该由调用方重复声明。
  *
  * BUG-466：主列表此前误走 `/api/downloads/native`（引擎单源）——那个 native 端点
  * 是统一改造时自己造出来的分裂端点，既违反「下载只有一个列表接口」的裁定，又让
@@ -110,28 +113,40 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
  * download 行现已携带引擎原生细节（`destPath`/`url`/`connections`…），这里只过滤
  * `kind === 'download'` 并映射回 `DownloadStatus`，**单一端点即完整真源**。
  */
+export function toEngineStatus(t: ActivityTask): DownloadStatus {
+  return {
+    // 统一视图 id 形如 `dl:<uuid>`；引擎动作端点吃的是原生 id，故剥掉前缀。
+    id: t.id.startsWith('dl:') ? t.id.slice(3) : t.id,
+    url: t.url ?? '',
+    filename: t.name,
+    dest_path: t.destPath,
+    total_size: t.totalSize ?? t.total,
+    downloaded: t.downloaded ?? t.done,
+    progress: t.progress,
+    speed: t.speed ?? 0,
+    status: t.status as DownloadStatusValue,
+    error: t.error ?? undefined,
+    eta: t.eta ?? 0,
+    connections: t.connections ?? 0,
+    added_at: t.addedAt ?? t.updated_at,
+    time_taken: t.timeTaken ?? 0,
+    avg_speed: t.avgSpeed ?? t.speed ?? 0,
+    /**
+     * BUG-566：传输控制动词必须透传。
+     *
+     * `DownloadItem.tsx` 的 pause/resume/cancel/retry 只认 `item.actions`
+     * （契约：能力由后端 `actions_for` 唯一决定，UI 不许按 status 自己推）。
+     * 上一轮 BUG-564 把引擎行从「原生端点直出」改成「统一快照 map(toEngineStatus)」
+     * 时漏了这一个字段 ⇒ 四颗按钮全不渲染（用户「缺少正常下载重试,暂停开始」）。
+     * SSE 差分路径同样走本函数，故一处补齐、首屏与实时两条通路同时恢复。
+     */
+    actions: t.actions,
+  }
+}
+
 export function listDownloads(): Promise<DownloadStatus[]> {
-  return fetchDownloads('all').then((snap) =>
-    snap.tasks
-      .filter((t) => t.kind === 'download')
-      .map((t): DownloadStatus => ({
-        // 统一视图 id 形如 `dl:<uuid>`；引擎动作端点吃的是原生 id，故剥掉前缀。
-        id: t.id.startsWith('dl:') ? t.id.slice(3) : t.id,
-        url: t.url ?? '',
-        filename: t.name,
-        dest_path: t.destPath,
-        total_size: t.totalSize ?? t.total,
-        downloaded: t.downloaded ?? t.done,
-        progress: t.progress,
-        speed: t.speed ?? 0,
-        status: t.status as DownloadStatusValue,
-        error: t.error ?? undefined,
-        eta: t.eta ?? 0,
-        connections: t.connections ?? 0,
-        added_at: t.addedAt ?? t.updated_at,
-        time_taken: t.timeTaken ?? 0,
-        avg_speed: t.avgSpeed ?? t.speed ?? 0,
-      })),
+  return fetchDownloads().then((snap) =>
+    snap.tasks.filter((t) => t.kind === 'download').map(toEngineStatus),
   )
 }
 
@@ -601,7 +616,7 @@ export interface ActivitySnapshot {
 }
 
 /**
- * GET /api/downloads?scope=active|all — **统一列表接口**（BUG-392）。
+ * GET /api/downloads — **统一列表接口**（BUG-392 / BUG-564 缺省 scope=all）。
  *
  * 全来源（插件/TG 入库 + 原生引擎 + BT）一个端点：此前与本函数等价的
  * `/api/activity` 被读成「另一个列表端点」，而 UI 名义上的列表接口
@@ -609,8 +624,11 @@ export interface ActivitySnapshot {
  * 现在两者合流：列表只有 `/api/downloads`，`/api/activity` 退为已废弃别名
  * （仅既有探针依赖，产品代码不再调用）。
  */
-export function fetchDownloads(scope: 'active' | 'all' = 'active'): Promise<ActivitySnapshot> {
-  return request<ActivitySnapshot>(`/api/downloads?scope=${scope}`)
+export function fetchDownloads(scope?: 'active' | 'all'): Promise<ActivitySnapshot> {
+  // BUG-564：无参 = 服务端缺省 all（唯一列表接口语义）；只有显式覆盖才带查询参数。
+  return request<ActivitySnapshot>(
+    scope ? `/api/downloads?scope=${scope}` : '/api/downloads',
+  )
 }
 
 /**

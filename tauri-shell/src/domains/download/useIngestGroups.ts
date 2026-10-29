@@ -163,6 +163,8 @@ export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult 
   const activityRows = useStore((s) => s.activityRows)
   const activitySources = useStore((s) => s.activitySources)
   const activityRev = useStore((s) => s.activityRev)
+  /** 旧引擎（空载荷脏信号）兼容模式：允许每拍兜底拉取，见 effect。 */
+  const activityLegacy = useStore((s) => s.activityLegacy)
   /** 对齐标志：`activitySources` 非 null = 至少收到过一份快照（hello 或差分）。 */
   const aligned = activitySources !== null
 
@@ -179,6 +181,14 @@ export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult 
 
   const inFlight = useRef(false)
   const [tick, setTick] = useState(0)
+  /**
+   * BUG-568：legacy 兜底限频。旧引擎事件驱动的兜底拉取限 ≥3s 一次
+   * （对齐 M3·BUG-300 的旧轮询节奏）——下载进行中引擎每拍进度都发事件，
+   * 不限频就是「请求量 = 事件量」。手动刷新（tick 变化）不受限。
+   */
+  const LEGACY_PULL_INTERVAL_MS = 3000
+  const lastPullAt = useRef(0)
+  const prevTick = useRef(0)
 
   // —— 投影：store 差分行 → TgCacheTask（M-P0：纯派生，事件路径零请求）——
   const storeTasks = useMemo(
@@ -218,11 +228,24 @@ export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult 
     // 按视图在场门控（2026-10-16）：下载域不在场 ⇒ 不拉。store 里的行是全应用
     // 单点合并的（MainLayout 常驻订阅 SSE），在场与否只影响兜底拉取的必要性。
     if (!enabled) return
+    // 手动刷新（tick 变化）不受限频；事件驱动（rev 变化）在 legacy 模式限 ≥3s。
+    const manual = tick !== prevTick.current
+    prevTick.current = tick
     // 对齐后且非手动刷新 ⇒ **零请求**（M-P0 核心纪律：事件路径不发 HTTP）。
-    if (aligned && tick === 0) {
+    // BUG-568 教训：判据必须是「这一拍**是不是手动**」（manual），不能是
+    // 「从没手动过」（tick===0）——否则手动刷新一次之后，每一个事件驱动的
+    // rev 跳变都会穿透早退、裸拉全量（实测 15s 内 9 个请求）。
+    // BUG-564 例外：旧引擎只发空载荷信号，事件里没有数据可合并 —— 兜底拉取
+    // 保留，但限频 ≥3s（不限频 = 请求量随事件量爆炸，用户实测 1w+）。
+    if (aligned && !manual && !activityLegacy) {
       setLoading(false)
       return
     }
+    if (!manual && activityLegacy && Date.now() - lastPullAt.current < LEGACY_PULL_INTERVAL_MS) {
+      setLoading(false)
+      return
+    }
+    lastPullAt.current = Date.now()
     let cancelled = false
     /** 兜底/手动刷新：发**一次**权威快照并写回 store（整表替换语义见下）。 */
     const pull = async () => {
@@ -231,27 +254,11 @@ export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult 
       try {
         // 健康与任务同源：`/api/downloads?scope=all` 的 `sources` 恒含
         // download/cache 两条（BUG-519），不为健康单独发请求。
-        const data = await fetchDownloads('all')
+        const data = await fetchDownloads()
         if (cancelled) return
-        useStore.setState((s) => {
-          const snapTasks = Array.isArray(data?.tasks) ? data.tasks : []
-          const snapSources = data.sources ?? []
-          const cSrc = snapSources.find((x) => x.kind === 'cache')
-          const cacheOk = cSrc == null || cSrc.available !== false
-          const nextRows: Record<string, ActivityTask> = {}
-          // BUG-318：cache 来源不可用 ⇒ 旧 cache 行保留（last-known），绝不清空。
-          if (!cacheOk) {
-            for (const t of Object.values(s.activityRows)) {
-              if (t.kind === 'cache') nextRows[t.id] = t
-            }
-          }
-          // 快照是权威（scope=all）：可用侧整表替换（拼接会留幽灵行）。
-          for (const t of snapTasks) nextRows[t.id] = t
-          return {
-            activityRows: nextRows,
-            activitySources: snapSources.length > 0 ? snapSources : s.activitySources,
-          }
-        })
+        // BUG-564：一份快照同时写 downloads（引擎行）与 activityRows（全来源行），
+        // 单一入口把「正常下载先显示 / TG 行等第二个请求」的两段式彻底合流。
+        useStore.getState().applyActivitySnapshot(data)
         // 兜底成功也算对齐过一次：把快照同时存成本地 fallback，供「aligned 仍为
         // false」（旧引擎）时投影使用。
         setFallback({

@@ -14,6 +14,9 @@ export type DownloadStatusValue =
   | 'cancelled'
   // BUG-319：进程消失留下的行。后端会真的下发这个词。
   | 'interrupted'
+  // BUG-567：添加下载两阶段 —— 占位记录已落库、URL 解析/探测在后台跑。
+  // 后端 ST_RESOLVING 会真的下发这个词（解析完翻 downloading、失败翻 error）。
+  | 'resolving'
 
 export interface DownloadStatus {
   id: string

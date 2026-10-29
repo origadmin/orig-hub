@@ -28,10 +28,18 @@ export type ViewId = 'files' | 'download' | 'tg' | 'share' | 'settings'
  * 的诉求增设 `cancelled` 独立树档 —— 那是越权解读（用户要的是记录可见，不是新导航位），
  * 主 NAVI 数量严格标准化被破坏，已撤档。取消/中止记录的可见性由「全部」档承担
  * （本就在列表里、可数、可重试），概览区另有「已取消」计数（次级信息，非导航）。
+ *
+ * **BUG-565 例外（2026-10-29 用户裁定）**：用户明确点名「全部下载 目前缺少错误
+ * 入口分支(参考fluxdown)」并给了参照物 —— FluxDown 侧栏「状态」组第 12 项是独立
+ * 「失败」入口（`verify_shots/fluxdown-2026-10-27/00-main.png`）。这与 BUG-314
+ * 撤 `cancelled` 的性质不同：那次是 AI 越权臆断增设，这次是用户明确要求。
+ * 且 `failed` 做成 `paused`（所有停止项）的**子集视图**（error | interrupted），
+ * 不重排 `paused` 语义、不挪走任何行 —— 同一错误行两档都可见，兼容 2026-10-22
+ * 「已暂停 = 所有停止项」裁定的核心承诺（任何停止项至少一档可见）。
  */
-export type DlFilter = 'all' | 'running' | 'paused' | 'done'
+export type DlFilter = 'all' | 'running' | 'paused' | 'failed' | 'done'
 
-export const DL_FILTERS: readonly DlFilter[] = ['all', 'running', 'paused', 'done']
+export const DL_FILTERS: readonly DlFilter[] = ['all', 'running', 'paused', 'failed', 'done']
 
 /**
  * 文件树分类：六类成品。
