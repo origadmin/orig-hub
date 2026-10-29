@@ -155,6 +155,8 @@ export function IngestDetailSheet({
          *
          * 整批在传时不预选：此时选择无法兑现（条目级停止不存在，传输最小单位是任务，
          * 见 BUG-320 ③），预选会给出「已选 N 项」却按不动的假象。
+         * （BUG-574：显示层不在此列 —— 在传时行勾选框/状态词走 `shownSelected`，
+         * 如实反映「这批都会被下载」；真实勾选集仍为空，批量动作仍禁用。）
          */
         if (!isCacheActive(latest.status)) {
           setSelected(
@@ -257,9 +259,13 @@ export function IngestDetailSheet({
    *   - 半选 = 有标记但未全覆盖；
    *   - 空框 = 一个标记都没有。
    * 点击语义不变：仍只翻转**可选项**（已下载的没有下载需求，不可勾掉）。
+   *
+   * BUG-574：整批在传时，任务清单里的全部缺字节条目都**必然会被下载**（任务 items
+   * 就是这份清单，批次由先前的勾选产生）——「会被下载」是事实，计入标记；
+   * 否则全选框空着、行也没勾，而字节在走，三处互相拆台。
    */
   const markedCount = manifest
-    ? manifest.entries.filter((e) => e.hasBytes || selected.has(e.messageId)).length
+    ? manifest.entries.filter((e) => e.hasBytes || isActive || selected.has(e.messageId)).length
     : 0
   const allChecked =
     manifest != null && manifest.entries.length > 0 && markedCount === manifest.entries.length
@@ -546,6 +552,14 @@ export function IngestDetailSheet({
                   const downloadable = isSelectableEntry(e)
                   const isSelected = selected.has(e.messageId)
                   /**
+                   * BUG-574：显示层「有效选中」。整批在传时，任务清单里的全部缺字节
+                   * 条目都**必然会被下载**（任务 items 就是这份清单，批次由先前勾选
+                   * 产生）——「会被下载」是事实，不由本地勾选集冒充。只影响**显示**
+                   * （勾选框、行高亮、状态词）；真实勾选集与批量动作语义不变
+                   * （在传时禁用，见底部栏）。
+                   */
+                  const shownSelected = isActive || isSelected
+                  /**
                    * 逐条下载进度（BUG-492 ②）：三分支**各自如实**，没有读数就留空槽，
                    * 绝不拿 0 当分母假造百分比。
                    *
@@ -591,23 +605,27 @@ export function IngestDetailSheet({
                   /**
                    * BUG-530：**标准状态词**（唯一真源 `docs/standards/download-status.md`）。
                    *
-                   * 判据顺序 = 「事实优先于意图」：
+                   * 判据顺序 = 「事实优先于意图」（BUG-574 重排：在传事实先于勾选——
+                   * 旧顺序把 `!isSelected → 不下载` 排在 `inFlight → 进行中` 前面，而
+                   * 在传时勾选集刻意为空 ⇒ 正在下载的条目显示「不下载」+ 进度条在走，
+                   * 同一行自相矛盾）：
                    *   ① 已有字节 ⇒ 已完成（与是否勾选无关，字节是事实）；
-                   *   ② 没勾选 ⇒ 不下载（用户的选择，比「未开始」更准确地描述它为什么不动）；
-                   *   ③ 在传 ⇒ 进行中（带百分比）；
+                   *   ② 在传 ⇒ 进行中（带百分比；事实先于选择）；
+                   *   ③ 未勾选 ⇒ 不下载（用户的选择，仅闲置批次有意义——在传批次
+                   *     全部条目都必然会被下载，见 `shownSelected`）；
                    *   ④ 整批失败/取消 ⇒ 失败/已取消（条目级没有独立失败态，如实借批次态）；
                    *   ⑤ 其余 ⇒ 未开始。
                    */
                   const stdStatus: { key: string; label: string; tone: string } = e.hasBytes
                     ? { key: 'done', label: t('download.status.done'), tone: 'text-success' }
-                    : !isSelected
-                      ? { key: 'skipped', label: t('download.status.skipped'), tone: 'text-muted' }
-                      : inFlight
-                        ? {
-                            key: 'running',
-                            label: t('download.status.running'),
-                            tone: 'text-accent',
-                          }
+                    : inFlight
+                      ? {
+                          key: 'running',
+                          label: t('download.status.running'),
+                          tone: 'text-accent',
+                        }
+                      : !shownSelected
+                        ? { key: 'skipped', label: t('download.status.skipped'), tone: 'text-muted' }
                         : latest.status === 'failed'
                           ? { key: 'failed', label: t('download.status.failed'), tone: 'text-danger' }
                           : latest.status === 'cancelled'
@@ -641,7 +659,8 @@ export function IngestDetailSheet({
                         // BUG-346：原先只给 `bg-accent/5` —— 在暗底行背景下与未选中
                         // 行的差异肉眼不可辨，用户勾完看到的仍是「灰色的、没选上」。
                         // 选中态必须有**边界**（描边）而不仅是底色深浅。
-                        isSelected ? 'bg-accent/10 ring-1 ring-accent/50' : '',
+                        // BUG-574：高亮跟显示层「有效选中」走（在传批次全部条目必然会被下载）。
+                        shownSelected ? 'bg-accent/10 ring-1 ring-accent/50' : '',
                       ].join(' ')}
                       title={
                         // BUG-547：状态词与日期**已各有独立列**，不再重复塞进 title
@@ -660,7 +679,7 @@ export function IngestDetailSheet({
                       data-state={e.state}
                       data-bytes={e.hasBytes ? '1' : '0'}
                       data-inflight={inFlight ? '1' : '0'}
-                      data-selected={isSelected ? '1' : '0'}
+                      data-selected={shownSelected ? '1' : '0'}
                     >
                       {/*
                         勾选槽**恒占位**（BUG-492 ③）：不可选的行也渲染同一个 20px
@@ -674,7 +693,7 @@ export function IngestDetailSheet({
                         （`checked` 与 `downloaded` 正交，BUG-393/518 契约）。
                       */}
                       <RowCheckbox
-                        checked={isSelected}
+                        checked={shownSelected}
                         downloaded={e.hasBytes}
                         disabled={isActive || !downloadable}
                         onChange={() => toggleOne(e.messageId)}
@@ -808,7 +827,13 @@ export function IngestDetailSheet({
             data-testid="ingest-sheet-bulk-bar"
           >
             <span className="min-w-0 flex-1 text-[13px] text-muted">
-              {selected.size > 0 ? (
+              {isActive ? (
+                /*
+                 * BUG-574：在传时行全部显示为勾着（有效选中=事实），左文案若再说
+                 * 「尚未选择条目」就是同一张卡内自相矛盾。直说在传、选择不可用。
+                 */
+                t('download.ingest.bulkActiveHint')
+              ) : selected.size > 0 ? (
                 <>
                   <span className="font-mono font-semibold text-fg-strong">
                     {selected.size}

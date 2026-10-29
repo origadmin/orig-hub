@@ -290,6 +290,8 @@ export function SeriesDetail(props: {
    * （请求数随分集数线性增长），故此处只发一个 `by-item?refs=…` 请求。
    */
   const [cacheTasks, setCacheTasks] = useState<Record<string, TgCacheTask | null>>({})
+  /** BUG-574：快照里是否有活跃任务（queued/running）——驱动本页任务态轮询。 */
+  const [hasActiveCacheTask, setHasActiveCacheTask] = useState(false)
   /** 一次批量刷新全部分集的任务态（优先下载等操作后重新同步，避免手改本地 state）。 */
   const refreshCacheTasks = useCallback(() => {
     const refs: string[] = []
@@ -299,15 +301,37 @@ export function SeriesDetail(props: {
     }
     if (refs.length === 0) {
       setCacheTasks({})
+      setHasActiveCacheTask(false)
       return
     }
     getCacheTasksForItems(refs)
-      .then(setCacheTasks)
-      .catch(() => setCacheTasks({}))
+      .then((tasks) => {
+        setCacheTasks(tasks)
+        // BUG-574：活跃任务在场 ⇒ 轮询续命；全终态 ⇒ 停表（零空转）。
+        setHasActiveCacheTask(
+          Object.values(tasks).some(
+            (t) => !!t && (t.status === 'queued' || t.status === 'running'),
+          ),
+        )
+      })
+      // BUG-574：取不到 ≠ 没有 —— 失败保留 last-known 快照（BUG-343 口径），
+      // 不把全部任务态清空成「未缓存」；下次轮询/操作会重试。
+      .catch(() => {})
   }, [detail])
   useEffect(() => {
     refreshCacheTasks()
   }, [refreshCacheTasks])
+  /**
+   * BUG-574：剧集详情的任务态必须与在传下载同拍。下载面板/状态弹窗走事件链是活的，
+   * 本页原先是一次性快照 ⇒「详情说失败/未缓存、下载面板进度在走」的矛盾源。
+   * 有活跃任务在场时 5s 轮询（与 TgPanel 同节拍），批次到终态自动停；
+   * `hasActiveCacheTask` 同值 setState 被 React 短路，effect 不会每拍重建。
+   */
+  useEffect(() => {
+    if (!hasActiveCacheTask) return
+    const timer = window.setInterval(() => refreshCacheTasks(), 5000)
+    return () => window.clearInterval(timer)
+  }, [hasActiveCacheTask, refreshCacheTasks])
 
   /**
    * 组清单（D22-A② / BUG-296）：剧集详情的「缺集灰条」数据源。
