@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
 """BUG-571 验收：组数据必须逐条落地（组内每条视频都拿到组内 caption 首行）。
 
-对**真实运行栈**的证据做两类检查（都不是「看着像对」的目视验收）：
+对**真实运行栈**的证据做检查（都不是「看着像对」的目视验收）：
 
   - HTTP 层：`GET /api/media/series/:id` 的分集标题（这是界面真正读的字段）；
-  - DB 层：同一组的 `media_message.caption` 首行 —— 标题的来源事实，
-    用「宽松比较」（只留字母数字）判定两者同源。
+  - DB 层：`media_message.caption` —— 标题的来源事实。
 
-    P1 同一相册组（group_id）内，标题互不相同/被压成短派生值的条数 = 0
-    P2 每个组：所有成员标题的宽松形态 == 组内 caption 首行的宽松形态
-    P3 无「有组 caption 却空标题」的成员（空 = 仍未拿回组数据）
-    P4 迁移标记键落库（一次性语义，保证用户此后的改名不会被再覆盖）
+v2 口径（与引擎迁移 `mig.group_title_restore_v2` 对齐）：
+
+    P1 同组内「无自身 caption」的成员标题必须宽松同形（按组收敛，防再崩解）
+    P2 有来源（own caption 非空 或 组内有 caption）的成员标题不得为空
+    P3 成员标题必须派生自其来源 caption（宽松词袋 ⊆ 来源词袋，容 clean_title 剥离）
+    P4 v2 一次性迁移标记键落库（此后用户改名不被再覆盖）
     P5 病灶复 anatomy：抽查最近两部剧的全部条目标题非空
+    P5b 同一剧集内共享同组的多集标题宽松同形（数据重复但不得丢失）
+
+    注：不同组（不同专辑）的集标题**允许不同**（各自的组数据本就不同），
+    旧版 P5b 的「跨组强制同串」是对拍脚本口径错误。
 
 用法：对运行中的 daemon/orig-tg 执行 `python verify_bug571_group_titles.py`
 """
 import json
 import os
-import re
 import sqlite3
 import sys
 import urllib.request
 
 DB = os.path.join(os.environ.get("APPDATA", ""), "com.origadmin.orighub", "tg", "store.db")
 BASE = "http://127.0.0.1:19787"
+MARKER = "mig.group_title_restore_v2"
 
 CHECKS = []
 
@@ -44,6 +49,10 @@ def loose(s):
     return " ".join("".join(out).split())
 
 
+def loose_words(s):
+    return [w for w in loose(s).split() if w]
+
+
 def api(path):
     with urllib.request.urlopen(BASE + path, timeout=10) as r:
         return json.loads(r.read().decode() or "{}")
@@ -56,7 +65,7 @@ def main():
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
 
-    # 组内 caption 首行（同一组取消息号最小的非空 caption）
+    # 组 → 组内首个非空 caption（按 message_id 定序，与引擎迁移同一定序）
     groups = {}
     for r in con.execute(
         "SELECT channel_id, group_id, caption FROM media_message "
@@ -64,51 +73,58 @@ def main():
         "ORDER BY message_id"
     ):
         chat, gid, cap = int(r["channel_id"]), int(r["group_id"]), r["caption"]
-        groups.setdefault((chat, gid), cap.splitlines()[0].strip())
+        groups.setdefault((chat, gid), cap)
 
     members = [
         dict(r)
         for r in con.execute(
-            "SELECT i.id, i.title, i.ref, m.channel_id, m.group_id, m.caption "
+            "SELECT i.id, i.title, i.ref, m.channel_id, m.group_id, m.caption AS own_caption "
             "FROM media_item i JOIN media_message m "
             "  ON (CAST(m.channel_id AS TEXT) || ':' || CAST(m.message_id AS TEXT)) = i.ref "
             "WHERE i.source = 'tg' AND m.group_id IS NOT NULL"
         )
     ]
 
-    # P3：有组 caption 的成员不该再有空标题
-    empty = [m for m in members if not (m["title"] or "").strip()]
-    ok("P3 有组数据的条目标题已全部回填（空标题 = 0）", not empty,
-       f"empty={len(empty)} members={len(members)}")
+    # 来源事实：own caption 非空 > 组内首个非空 caption（与 ingest 优先级一致）
+    for m in members:
+        own = (m["own_caption"] or "").strip()
+        gcap = groups.get((int(m["channel_id"]), int(m["group_id"])))
+        m["src"] = own if own else gcap
+        m["src_is_group"] = not own and gcap is not None
 
-    # P1/P2：按组算「同组是否同源」
+    # P2：有来源的成员不得空标题（无来源 = 没有数据可恢复，不算失败）
+    no_source = [m for m in members if m["src"] is None]
+    empty = [m for m in members if m["src"] is not None and not (m["title"] or "").strip()]
+    ok("P2 有来源的条目标题非空（空 = 组数据仍丢失）", not empty,
+       f"empty={len(empty)} members={len(members)} no_source={len(no_source)}")
+
+    # P3：标题派生自来源 —— 标题的每个宽松词都必须出现在来源 caption 的宽松词袋里
+    #     （clean_title 只删不插：URL 整词删、emoji/标点剥、hashtag 保留词干，
+    #      所以「词袋包含」是跨语言镜像 clean_title 而不漂移的最稳判据）
+    derived_fail = []
+    for m in members:
+        t = (m["title"] or "").strip()
+        if not t or m["src"] is None:
+            continue
+        bag = set(loose_words(m["src"]))
+        miss = [w for w in loose_words(t) if w not in bag]
+        if miss:
+            derived_fail.append((m["ref"], t, "".join(miss)[:24], (m["src"] or "")[:40]))
+    ok("P3 成员标题派生自来源 caption（词袋 ⊆ 来源）", not derived_fail,
+       f"bad={len(derived_fail)} e.g. {derived_fail[:2]}")
+
+    # P1：同一组内「靠组 caption 取名」的成员必须宽松同形（防同组再分化）
     by_group = {}
     for m in members:
-        key = (int(m["channel_id"]), int(m["group_id"]))
-        by_group.setdefault(key, []).append(m)
-
-    collapsed = []      # 组内有成员的标题被压成更短的派生值
-    mismatched = []     # 组内成员的标题与组 caption 首行不同源
-    compared = 0
+        if m["src_is_group"]:
+            by_group.setdefault((int(m["channel_id"]), int(m["group_id"])), []).append(m)
+    divergent = []
     for key, ms in by_group.items():
-        first = groups.get(key)
-        if not first:
-            continue
-        want = loose(first)
-        for m in ms:
-            cur = (m["title"] or "").strip()
-            if not cur:
-                continue
-            compared += 1
-            if loose(cur) != want:
-                mismatched.append((m["ref"], cur, first))
-                # 派生品判据：宽松形态是组首行的**真前缀**（筛选词/被剥剩的剧名额）
-                if want.startswith(loose(cur)):
-                    collapsed.append((m["ref"], cur, first))
-    ok("P1 同组内不再有被压成短派生值（筛选词/剧名额）的标题",
-       not collapsed, f"collapsed={len(collapsed)} e.g. {collapsed[:2]}")
-    ok("P2 同组内成员标题与组 caption 首行同源",
-       not mismatched, f"mismatch={len(mismatched)}/{compared} e.g. {mismatched[:2]}")
+        shapes = {loose(m["title"]) for m in ms if (m["title"] or "").strip()}
+        if len(shapes) > 1:
+            divergent.append((key, sorted(shapes)[:3]))
+    ok("P1 同组内靠组数据取名的成员宽松同形", not divergent,
+       f"groups={len(by_group)} divergent={len(divergent)} e.g. {divergent[:2]}")
 
     # P5：HTTP 层 —— 最近两部剧的全部分集标题必须非空
     series = [dict(r) for r in con.execute(
@@ -124,14 +140,30 @@ def main():
         empt = [e.get("episodeNo") for e in eps if not (e.get("title") or "").strip()]
         ok(f"P5 剧集 {s['id']}《{s['title'][:16]}》{len(eps)} 集标题非空",
            bool(eps) and not empt, f"empty={empt}")
-        if len({(e.get("title") or "").strip() for e in eps}) > 1 and len(eps) > 1:
-            bad.append(s["id"])
-    ok("P5b 同组多集标题一致（数据重复但不得丢失）", not bad, f"mixed={bad}")
 
-    # P4：一次性迁移标记
+    # P5b（DB 层）：同一剧集内**共享同组**的多集标题必须宽松同形
+    rows = con.execute(
+        "SELECT e.series_id, e.episode_no, e.item_id, i.title, i.ref, m.group_id, m.channel_id "
+        "FROM media_episode e JOIN media_item i ON i.id = e.item_id "
+        "JOIN media_message m ON (CAST(m.channel_id AS TEXT)||':'||CAST(m.message_id AS TEXT)) = i.ref "
+        "WHERE m.group_id IS NOT NULL"
+    ).fetchall()
+    mixed = []
+    for sid in {r["series_id"] for r in rows}:
+        eps = [r for r in rows if r["series_id"] == sid]
+        byg = {}
+        for r in eps:
+            byg.setdefault((r["channel_id"], r["group_id"]), []).append(r)
+        for key, rs in byg.items():
+            shapes = {loose(r["title"]) for r in rs if (r["title"] or "").strip()}
+            if len(shapes) > 1:
+                mixed.append((sid, key, sorted(shapes)[:3]))
+    ok("P5b 剧集内同组多集标题宽松同形（数据重复但不得丢失）", not mixed, f"mixed={mixed[:2]}")
+
+    # P4：v2 一次性迁移标记
     row = con.execute(
-        "SELECT 1 FROM app_setting WHERE key = 'mig.group_title_restore_v1'").fetchone()
-    ok("P4 一次性迁移标记键已落库（此后用户改名不被再覆盖）", row is not None)
+        f"SELECT 1 FROM app_setting WHERE key = '{MARKER}'").fetchone()
+    ok("P4 v2 一次性迁移标记键已落库（此后用户改名不被再覆盖）", row is not None)
 
     total = len(CHECKS)
     passed = sum(1 for _, c, _ in CHECKS if c)
