@@ -545,6 +545,17 @@
 | BUG-527 | 分集/单集显示「剧名 第N集 连载中」长标题，应为固定槽位号 S1E1/S1E1-3；标题归剧集、在标题栏；视频本身无标题（supersede BUG-367 分集合并口径） | fixed | shell |
 | BUG-528 | 剧集详情「来源」栏显示标题，应显示 content hash + 文件信息（视频无标题；EpisodeSourceRef 需补 contentHash） | fixed | shell |
 | BUG-529 | 剧集详情「播放全部」位置（复报）：封面覆盖钮是**错误回退**（用户当场否决），正解 = 顶栏紧邻返回右侧、有字有框（supersede BUG-511 两端分居） | fixed | shell |
+| BUG-530 | 下载明细弹窗列与状态词不对齐「下载清单」语义（参考迅雷 BT 三列：文件名称/大小/进度）；两套自造状态词并存；缺「下载组件状态标准」文档 | open | shell |
+| BUG-531 | 下载明细弹窗的使用说明常驻正文（idleNote/activeNote），应收入「带圈的 ?」帮助按钮，默认收起 | open | shell |
+| BUG-532 | 「播放全部」样式与位置被改坏（第 3 次回归）：正确形态 = 实心主按钮（primary）+ 顶栏两端；上轮改成的 outline + 紧邻返回即破坏 | open | shell |
+| BUG-533 | 详情来源行内容重复：`sourceFingerprint` 与 `sourceQualityText` 各输出一遍分辨率/码率/时长，且 hash 被 `text-fg-strong` 强调 | open | shell |
+| BUG-534 | 详情标题逻辑回退：只剩槽位号 S1E1，单集标题应为「主标题 + 集」（BUG-527 删剧名删过头） | open | shell |
+| BUG-535 | 剧集介绍块「编辑/展开」与正文同行占位：介绍内容必须单列（整行），禁止任何按钮同行 | open | shell |
+| BUG-536 | 剧集详情页仍渲染「图册」区块——用户多次判定为错误实现，要求显示必删（不是折叠/隐藏） | open | shell |
+| BUG-537 | 剧集主图（封面）无法切换：全仓无写入入口，后端亦无写端点（`cover_item_id` 只读，永远 NULL） | open | engine+shell |
+| BUG-538 | 右栏「本集介绍」标签 11px vs 右侧编辑按钮 12px，同行字号不一致导致视觉割裂 | open | shell |
+| BUG-539 | 「去媒体库查看」进入播放页（先起播再切视图）——应进入剧集详情界面，不打开播放器 | open | shell |
+| BUG-540 | 播放序列含无字节分集：10 条视频进入播放出现 23 条（`episodesToItems` 全量喂给播放器，未过滤 `bytesPresence`） | open | shell |
 
 
 ## 历史欠账
