@@ -11,9 +11,11 @@ v2 口径（与引擎迁移 `mig.group_title_restore_v2` 对齐）：
     P1 同组内「无自身 caption」的成员标题必须宽松同形（按组收敛，防再崩解）
     P2 有来源（own caption 非空 或 组内有 caption）的成员标题不得为空
     P3 成员标题必须派生自其来源 caption（宽松词袋 ⊆ 来源词袋，容 clean_title 剥离）
-    P4 v2 一次性迁移标记键落库（此后用户改名不被再覆盖）
+    P4 v2/v3 一次性迁移标记键落库（此后用户改名不被再覆盖）
     P5 病灶复 anatomy：抽查最近两部剧的全部条目标题非空
     P5b 同一剧集内共享同组的多集标题宽松同形（数据重复但不得丢失）
+    P6 有来源成员标题已净化：字符全部落在 clean_title 白名单内
+       （无 emoji / 装饰符；v3 精确收敛的 Python 侧镜像）
 
     注：不同组（不同专辑）的集标题**允许不同**（各自的组数据本就不同），
     旧版 P5b 的「跨组强制同串」是对拍脚本口径错误。
@@ -29,6 +31,15 @@ import urllib.request
 DB = os.path.join(os.environ.get("APPDATA", ""), "com.origadmin.orighub", "tg", "store.db")
 BASE = "http://127.0.0.1:19787"
 MARKER = "mig.group_title_restore_v2"
+MARKER_V3 = "mig.group_title_restore_v3"
+
+# clean_title 的字符白名单（routes.rs ②字符白名单过滤 的镜像；字母数字之外的部分）。
+CLEAN_PUNCT = set("-.,!?\"'&+()，。！？、；：·")
+
+
+def is_cleaned(s):
+    """标题字符是否全部落在 clean_title 白名单内（emoji/装饰符 ⇒ False）。"""
+    return all(ch.isalnum() or ch.isspace() or ch in CLEAN_PUNCT for ch in (s or ""))
 
 CHECKS = []
 
@@ -160,10 +171,24 @@ def main():
                 mixed.append((sid, key, sorted(shapes)[:3]))
     ok("P5b 剧集内同组多集标题宽松同形（数据重复但不得丢失）", not mixed, f"mixed={mixed[:2]}")
 
-    # P4：v2 一次性迁移标记
+    # P6：有来源成员标题已净化（v3 精确收敛）—— 字符全部在 clean_title 白名单内
+    not_cleaned = [
+        (m["ref"], m["title"])
+        for m in members
+        if m["src"] is not None
+        and (m["title"] or "").strip()
+        and not is_cleaned((m["title"] or "").strip())
+    ]
+    ok("P6 有来源成员标题已净化（无 emoji/装饰符，v3）", not not_cleaned,
+       f"bad={len(not_cleaned)} e.g. {not_cleaned[:2]}")
+
+    # P4：v2/v3 一次性迁移标记
     row = con.execute(
         f"SELECT 1 FROM app_setting WHERE key = '{MARKER}'").fetchone()
     ok("P4 v2 一次性迁移标记键已落库（此后用户改名不被再覆盖）", row is not None)
+    row3 = con.execute(
+        f"SELECT 1 FROM app_setting WHERE key = '{MARKER_V3}'").fetchone()
+    ok("P4b v3 一次性迁移标记键已落库（样式统一净化收口）", row3 is not None)
 
     total = len(CHECKS)
     passed = sum(1 for _, c, _ in CHECKS if c)

@@ -71,6 +71,9 @@ const RAW_TITLE_BACKFILL_MIG: &str = "mig.raw_title_backfill_v1";
 const GROUP_TITLE_RESTORE_MIG: &str = "mig.group_title_restore_v1";
 /// 一次性回填标记 v2：按 ingest 优先级重放命名规则（BUG-571 活体对拍后补）。
 const GROUP_TITLE_RESTORE_MIG_V2: &str = "mig.group_title_restore_v2";
+/// 一次性回填标记 v3：同 v2 重放，但收敛到 `clean_title` **精确形态**
+/// （用户 2026-10-30 拍板：标题统一净化样式，不再保留《》/⭐ 等装饰原貌）。
+const GROUP_TITLE_RESTORE_MIG_V3: &str = "mig.group_title_restore_v3";
 
 /// 分集介绍继承剧集介绍的**一次性**回填标记（`app_setting`，BUG-281）。
 ///
@@ -691,16 +694,32 @@ async fn restore_group_titles(conn: &Connection) -> libsql::Result<usize> {
 ///
 /// 一次性语义与 v1 相同：标记键收口，跑过之后用户的改名不再被追回。
 async fn restore_group_titles_v2(conn: &Connection) -> libsql::Result<usize> {
+    restore_group_titles_replay(conn, GROUP_TITLE_RESTORE_MIG_V2, false).await
+}
+
+/// v3（用户 2026-10-30 拍板「需要统一净化样式」）：与 v2 同一条重放，但**去掉
+/// 宽松同形跳过**——`《为母则淫》 第1-2集 … ⭐⭐⭐` 这类装饰原貌在宽松比较下
+/// 与清洗目标「信息相同」而存活，样式却与新入库条目（恒为 `clean_title` 形态）
+/// 不一致。v3 把有来源的成员标题一律收敛到精确清洗形态。
+async fn restore_group_titles_v3(conn: &Connection) -> libsql::Result<usize> {
+    restore_group_titles_replay(conn, GROUP_TITLE_RESTORE_MIG_V3, true).await
+}
+
+/// v2/v3 共用内核：按 ingest 优先级重放条目标题。
+///
+/// `enforce_exact`：v2 = false（宽松同形跳过，最小写放大）；v3 = true（精确收敛，
+/// 统一净化样式）。仅跳过与目标**逐字节相同**的行。
+async fn restore_group_titles_replay(
+    conn: &Connection,
+    marker: &str,
+    enforce_exact: bool,
+) -> libsql::Result<usize> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     )
     .await?;
-    let stmt = conn
-        .prepare("SELECT 1 FROM app_setting WHERE key = ?1")
-        .await?;
-    let mut rows = stmt
-        .query(params![GROUP_TITLE_RESTORE_MIG_V2])
-        .await?;
+    let stmt = conn.prepare("SELECT 1 FROM app_setting WHERE key = ?1").await?;
+    let mut rows = stmt.query(params![marker]).await?;
     let already = rows.next().await?.is_some();
     drop(rows);
     if already {
@@ -760,7 +779,7 @@ async fn restore_group_titles_v2(conn: &Connection) -> libsql::Result<usize> {
         if target.trim().is_empty() || cur == target {
             continue;
         }
-        if loose_text(&cur) == loose_text(&target) {
+        if !enforce_exact && loose_text(&cur) == loose_text(&target) {
             continue;
         }
         conn.execute(
@@ -773,7 +792,7 @@ async fn restore_group_titles_v2(conn: &Connection) -> libsql::Result<usize> {
 
     conn.execute(
         "INSERT OR REPLACE INTO app_setting (key, value) VALUES (?1, '1')",
-        params![GROUP_TITLE_RESTORE_MIG_V2],
+        params![marker],
     )
     .await?;
     Ok(restored)
@@ -1381,6 +1400,14 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         eprintln!(
             "[media] item titles re-derived via ingest precedence (one-time, BUG-571 v2): \
              {title_restored_v2} item(s)"
+        );
+    }
+    // v3：收敛到 clean_title 精确形态，统一净化样式（用户 2026-10-30 拍板，BUG-571）。
+    let title_restored_v3 = restore_group_titles_v3(conn).await?;
+    if title_restored_v3 > 0 {
+        eprintln!(
+            "[media] item titles normalized to cleaned form (one-time, BUG-571 v3): \
+             {title_restored_v3} item(s)"
         );
     }
     // 同槽多来源（BUG-039）：同一 (season, episode_no) 槽位的主条目之外的
@@ -11041,8 +11068,13 @@ mod tests {
                 want,
                 "空标题必须补上组内 caption 首行"
             );
-            // ① 已经是组数据的那条保持不动（宽松同形 ⇒ v2 也不重写）
-            assert_eq!(title_of(&s, 1).await, "妈妈我爱你  EP1-10", "已是组数据的不动");
+            // ① v3 收敛精确形态（用户拍板统一净化样式）：装饰原貌（双空格等）
+            // 在宽松比较下与目标「信息相同」而存活于 v2，v3 把它洗成 clean_title 形态。
+            assert_eq!(
+                title_of(&s, 1).await,
+                want,
+                "v3 精确收敛：已是组数据但带装饰原貌的标题统一净化"
+            );
             // ③ v2 重放 ingest 优先级（BUG-571 活体对拍 3/7 后补）：组数据覆盖一切
             // 派生/兜底标题——「用户自写」与「旧派生值」在存量库不可区分，只能靠
             // 一次性语义收口（跑完这轮，此后的改名永久存活，见下方第二段）。
@@ -11228,6 +11260,120 @@ mod tests {
                 title_of(&s, 1).await,
                 "用户改名",
                 "v2 跑过一次后，用户改名不再被覆盖"
+            );
+        }
+    }
+
+    /// BUG-571 v3：标题样式统一净化（用户 2026-10-30 拍板）。
+    ///
+    /// v2 的宽松同形跳过让 `《…》`/`⭐` 装饰原貌与新入库条目的 `clean_title`
+    /// 形态并存；v3 把有来源成员一律收敛到精确清洗形态，此后改名不再被追回。
+    ///
+    /// 反向证伪：把 v3 的 `enforce_exact` 改回 `false` ⇒ 用例 ①（装饰原貌被洗）
+    /// 断言 FAIL。
+    #[tokio::test]
+    async fn group_title_restore_v3_normalizes_decorated_titles_bug571() {
+        async fn title_of(s: &Store, id: i64) -> String {
+            let stmt = s
+                .conn
+                .prepare("SELECT title FROM media_item WHERE id = ?1")
+                .await
+                .unwrap();
+            let mut rows = stmt.query(params![id]).await.unwrap();
+            rows.next()
+                .await
+                .unwrap()
+                .expect("fixture row must exist")
+                .get::<String>(0)
+                .unwrap()
+        }
+
+        let path = tmp_db("group_title_restore_v3");
+        {
+            let conn = libsql::Builder::new_local(&path)
+                .build()
+                .await
+                .unwrap()
+                .connect()
+                .unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE media_message (
+                    channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL, caption TEXT,
+                    mime_type TEXT, size INTEGER, downloaded INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL, media_type TEXT, msg_date INTEGER,
+                    duration INTEGER, file_path TEXT, group_id INTEGER, file_name TEXT,
+                    width INTEGER, height INTEGER,
+                    PRIMARY KEY (channel_id, message_id)
+                );
+                CREATE TABLE media_item (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, ref TEXT NOT NULL,
+                    title TEXT NOT NULL, kind TEXT NOT NULL, file_path TEXT, poster TEXT,
+                    size INTEGER, duration INTEGER, width INTEGER, height INTEGER,
+                    added_at INTEGER NOT NULL, UNIQUE(source, ref)
+                );
+                INSERT INTO media_message (channel_id, message_id, caption, downloaded, created_at, media_type, group_id, duration)
+                    VALUES (-1008, 801, '《妈妈我爱你》 第1-2集 连载中 全系列完整版 ⭐⭐⭐
+剧情简介占位', 0, 1, 'video', 960, 300);
+                INSERT INTO media_message (channel_id, message_id, downloaded, created_at, media_type, group_id, duration)
+                    VALUES (-1008, 802, 0, 1, 'video', 960, 301);
+                -- ① 装饰原貌（与清洗目标宽松同形，v2 跳过、v3 收敛）
+                INSERT INTO media_item (source, ref, title, kind, added_at)
+                    VALUES ('tg','-1008:801','《妈妈我爱你》 第1-2集 连载中 全系列完整版 ⭐⭐⭐','video',1);
+                -- ② 已是清洗形态（逐字节等于目标，任何版本都不该重写）
+                INSERT INTO media_item (source, ref, title, kind, added_at)
+                    VALUES ('tg','-1008:802','妈妈我爱你 第1-2集 连载中 全系列完整版','video',1);
+                "#,
+            )
+            .await
+            .unwrap();
+        }
+
+        {
+            let s = Store::open(&path).await.unwrap();
+            let want = crate::routes::clean_title("《妈妈我爱你》 第1-2集 连载中 全系列完整版 ⭐⭐⭐");
+            assert!(!want.trim().is_empty());
+            assert_ne!(
+                want, "《妈妈我爱你》 第1-2集 连载中 全系列完整版 ⭐⭐⭐",
+                "夹具必须真的带装饰字符，否则用例恒绿"
+            );
+            assert_eq!(title_of(&s, 1).await, want, "装饰原貌必须被洗成精确形态");
+            assert_eq!(
+                title_of(&s, 2).await,
+                "妈妈我爱你 第1-2集 连载中 全系列完整版",
+                "已是精确形态的标题不被重写"
+            );
+            assert_eq!(
+                scalar_i64(
+                    &s.conn,
+                    &format!(
+                        "SELECT COUNT(*) FROM app_setting WHERE key = '{GROUP_TITLE_RESTORE_MIG_V3}'"
+                    )
+                )
+                .await,
+                1,
+                "v3 一次性标记必须落库"
+            );
+        }
+
+        // 二次启动：v3 跑过之后用户改名永久存活。
+        {
+            let conn = libsql::Builder::new_local(&path)
+                .build()
+                .await
+                .unwrap()
+                .connect()
+                .unwrap();
+            conn.execute("UPDATE media_item SET title = '用户改名' WHERE id = 1", ())
+                .await
+                .unwrap();
+        }
+        {
+            let s = Store::open(&path).await.unwrap();
+            assert_eq!(
+                title_of(&s, 1).await,
+                "用户改名",
+                "v3 跑过一次后，用户改名不再被覆盖"
             );
         }
     }
