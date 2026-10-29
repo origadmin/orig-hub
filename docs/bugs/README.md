@@ -537,7 +537,10 @@
 | BUG-519 | 接口契约无统一标准文档：各域端点散落代码注释，无全域真源 ⇒ native/sources 横跳、tg_enabled 写死键、前端直连 TG 控制面等反复回退死循环 | fixed | standards |
 | BUG-520 | `api/downloads?scope=all` 与 `api/sources` 反复循环请求：activity 空载荷脏信号驱动全量回拉，缺「A 列表单次 + B 差分更新」刷新模型标准 | open | engine+shell |
 | BUG-521 | 插件类型模型未建立：PluginSpec 缺 kind 字段，四分类（binary/library/script/service）无契约，ffmpeg 接入被迫套 service 型或再写硬编码 | open | engine+shell |
-| BUG-522 | 剧集详情/全局底栏绿色状态与调试元素被感知为「日志污染」：statusbar-conn 聚合速度 text-accent 绿字常驻 + 调试抽屉入口恒显，内部态污染内容区视觉主线 | open | shell |
+| BUG-522 | 合并溯源「合并自{剧名} 原 E<n>」用绿色（text-accent）渲染被感知为「日志污染」：规格要求 muted 小字，实现三处（SeriesDetail/EpisodeExpanded/EpisodeList）却用 accent 绿 | in_progress | shell |
+| BUG-523 | 剧集详情「来源」块缺逐源视频预览/播放入口：无法先确认内容就选主版本（BUG-415 只落地拆分对话框，主详情来源块无预览） | open | shell |
+| BUG-524 | 下载明细 Sheet 五项：选择框非三态（仍原生 input）、大小缺「已下载/总大小」、进度仅 in-flight 显示、条数统计错、无速度/ETA（BUG-518 只修了下载行，Sheet 未跟） | open | shell |
+| BUG-525 | 缺按钮规范文档（标题与按钮同行、文案≤4字/上限6字、他语言另定、必须有框有字）；标题区 global-refresh 纯图标无框无文字 | open | shell |
 
 
 ## 历史欠账

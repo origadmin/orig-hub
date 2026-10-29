@@ -356,7 +356,7 @@ export function EpisodeExpanded(props: {
           <span>{fmtDuration(ep.duration ?? undefined)}</span>
         ) : null}
         {ep.originSeriesTitle || ep.originEpisodeNo != null ? (
-          <span className="text-accent/80">
+          <span className="text-muted">
             {ep.originSeriesTitle
               ? t('media.episode.originFrom', { title: seriesLabel(ep.originSeriesTitle) })
               : t('media.episode.originFromUntitled')}

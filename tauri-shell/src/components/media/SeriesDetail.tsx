@@ -1784,7 +1784,7 @@ export function SeriesDetail(props: {
               {/* 合并溯源 */}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
                 {cur.originSeriesTitle || cur.originEpisodeNo != null ? (
-                  <span className="text-accent/80">
+                  <span className="text-muted">
                     {cur.originSeriesTitle
                       ? t('media.episode.originFrom', { title: seriesLabel(cur.originSeriesTitle) })
                       : t('media.episode.originFromUntitled')}

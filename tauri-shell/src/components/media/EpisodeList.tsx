@@ -246,7 +246,7 @@ export function EpisodeList({
                     {/* 合并溯源：集号重编过，必须让人知道「这条原来属于哪部剧、是第几集」——
                         否则合并后与目标原有的同号分集分不清谁是谁 */}
                     {(ep.originSeriesTitle || ep.originEpisodeNo != null) && (
-                      <span className="block text-[10px] text-accent/75">
+                      <span className="block text-[10px] text-muted">
                         {ep.originSeriesTitle
                           ? t('media.episodeList.mergedFrom', { series: seriesLabel(ep.originSeriesTitle) })
                           : t('media.episodeList.mergedFromOther')}
