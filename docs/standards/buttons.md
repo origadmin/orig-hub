@@ -68,6 +68,10 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
 - **每条按钮必须有边框或显式变体底色**（`Button` 的 `outline`/`default`/`destructive` 任一，或
   `border border-border-subtle`）。禁止「`rounded` 无 border + 纯图标」的裸按钮。
 - 纯图标按钮**默认禁止**；确需（空间绝对不足且语义无歧义）须**单独裁定**并在代码注释写明理由与 testid。
+- **带圈 ?（帮助入口）**：全仓统一为**无边框**圆形 —— `rounded-full` + hover 底色
+  （`hover:bg-surface-2 hover:text-fg-mid`），**不加** `border`（2026-10-29 用户裁定
+  「带圈?不需要边框，这点样式标准需要统一」；先例：入库 Sheet `ingest-sheet-help`，
+  BUG-531 引入、本次去框）。后续 BUG-552 合并对话框等新实例按此形态。
 - `title`/`aria-label` **不能替代**可见文字（无障碍属性不等于用户可见）。
 
 ## 4. 与变体表 / 尺寸基线一体
