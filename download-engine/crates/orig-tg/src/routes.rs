@@ -4227,9 +4227,16 @@ struct HashBackfillQuery {
     /// 最多处理多少条（缺省/0 = 全量）。
     #[serde(default)]
     limit: Option<usize>,
+    /// 逗号分隔的条目 id（BUG-549）：只给这些条目补 hash，缺省/空 = 按 `limit` 扫全库。
+    ///
+    /// 为什么需要它：全量回填要顺序读 20 GB，只能做一次；而「来源块要显示 hash」是
+    /// 打开面板那一刻的需求 —— 引擎不能为了看一眼指纹被重启一次，也不该让一次面板
+    /// 展开去扫全库。给了 `ids` 就只读这几个文件。
+    #[serde(default)]
+    ids: Option<String>,
 }
 
-/// `POST /api/media/hashes/backfill?limit=N` — 给存量条目补内容 hash（BUG-420）。
+/// `POST /api/media/hashes/backfill?limit=N&ids=1,2,3` — 给存量条目补内容 hash（BUG-420/549）。
 ///
 /// **幂等**：扫描集是 `content_hash IS NULL`，补过的自然出集，重复调用只做零事。
 /// 只补 hash 不搬字节、不碰 `media_blob` 引用计数（详见 `hash_backfill` 模块文档）。
@@ -4237,7 +4244,18 @@ async fn media_hash_backfill(
     State(st): State<Arc<AppState>>,
     Query(q): Query<HashBackfillQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let rep = crate::hash_backfill::backfill_content_hashes(&st, q.limit.unwrap_or(0)).await;
+    let ids: Vec<i64> = q
+        .ids
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.trim().parse::<i64>().ok())
+        .collect();
+    let rep = if ids.is_empty() {
+        crate::hash_backfill::backfill_content_hashes(&st, q.limit.unwrap_or(0)).await
+    } else {
+        crate::hash_backfill::backfill_ids(&st, &ids).await
+    };
     Ok(Json(json!(rep)))
 }
 

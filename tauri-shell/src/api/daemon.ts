@@ -35,6 +35,39 @@ export function daemonBase(): string {
   return `http://127.0.0.1:${daemonPort}`
 }
 
+/**
+ * 把后端错误体变成**人话**（BUG-546）。
+ *
+ * 后端现在返回 `{error, upstreamStatus, detail, id, action}`，直接 `JSON.stringify`
+ * 怼到界面上等于把内部结构当文案。这里只取用户能行动的三段，顺序即重要性。
+ */
+function humanizeErrorBody(body: string): string {
+  if (!body) return ''
+  try {
+    const v = JSON.parse(body) as Record<string, unknown>
+    const parts: string[] = []
+    if (typeof v.error === 'string') parts.push(v.error)
+    if (typeof v.upstreamStatus === 'number') parts.push(`upstream ${v.upstreamStatus}`)
+    if (v.detail !== undefined) {
+      parts.push(typeof v.detail === 'string' ? v.detail : JSON.stringify(v.detail))
+    }
+    return parts.join(' · ')
+  } catch {
+    return body
+  }
+}
+
+/**
+ * 展示用 URL：把 `%3A` 还原成 `:`（BUG-546）。
+ *
+ * `tg:230` 经 `encodeURIComponent` 变成 `tg%3A230`，用户读成「乱码」——
+ * 但这是**传输层**的编码，不该出现在给人看的错误里。只还原这一个转义：
+ * 整段 `decodeURIComponent` 会把路径里合法的 `%2F` 也放出来，反而更乱。
+ */
+function displayUrl(url: string): string {
+  return url.replace(/%3A/gi, ':')
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Content-Type 只在**真有请求体**时设置（BUG-241，与 api/tg.ts、api/media.ts 同模式）：
   // 它是非 CORS 安全头，GET（/health、/api/config、/api/downloads…）带上会触发跨源
@@ -51,7 +84,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // BUG-487：网络层失败（daemon 未监听 / 连接被拒）没有状态码，必须自带端点，
     // 否则界面只剩一句 `Failed to fetch`。详见 `api/files.ts` 同处说明。
     const reason = e instanceof Error ? e.message : String(e)
-    throw new Error(`daemon 不可达（${reason}）[${method} ${url}]`)
+    throw new Error(`daemon 不可达（${reason}）[${method} ${displayUrl(url)}]`)
   }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
@@ -59,8 +92,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // 既不知是哪个服务（daemon 还是 orig-tg）、也不知哪条路由坏了 —— 用户原话
     // 「针对错误如何调试仍然一头雾水」。状态码仍在最前：调用方按 `/^4\d\d\b/`
     // 分流「业务拒绝 vs 后端不可达」的判据保持不变。
+    const detail = humanizeErrorBody(body)
     throw new Error(
-      `${res.status} ${res.statusText}${body ? `: ${body}` : ''} [${method} ${url}]`,
+      `${res.status} ${res.statusText}${detail ? `: ${detail}` : ''} [${method} ${displayUrl(url)}]`,
     )
   }
   if (res.status === 204) return undefined as T

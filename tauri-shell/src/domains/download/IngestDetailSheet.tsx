@@ -1,18 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  FileText,
-  Film,
-  HelpCircle,
-  Image as ImageIcon,
-  Music,
-} from 'lucide-react'
+import { HelpCircle } from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
 import { Progress } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
 import { useTranslation } from '../../i18n'
 import { formatBytes, formatEta, formatSpeed } from '../../lib/utils'
 import { getCacheTaskItems } from '../../api/tg'
-import type { GroupManifest, ManifestState } from '../../types'
+import type { GroupManifest } from '../../types'
 import { ingestDisplayName, isCacheActive } from './ingestGroups'
 import type { IngestGroup } from './ingestGroups'
 
@@ -29,29 +23,19 @@ const cacheStatusMeta: Record<
   interrupted: { key: 'download.ingest.status.interrupted', variant: 'warning' },
 }
 
-/** 组清单每条状态的 i18n key（BUG-296）。措辞统一到「入库」口径。 */
-const entryMeta: Record<ManifestState, { key: string; tone: string }> = {
-  slotted: { key: 'download.ingest.entry.slotted', tone: 'text-success' },
-  registered_unslotted: { key: 'download.ingest.entry.registeredUnslotted', tone: 'text-warning' },
-  missing: { key: 'download.ingest.entry.missing', tone: 'text-muted' },
-}
-
 /**
- * 条目可勾选判据（BUG-368，用户**第三次**提出「图片无法选择」）。
+ * 条目能不能被「选中下载」（BUG-548）。
  *
- * 旧判据 `!e.hasBytes` 对**照片**漏了一种态：BUG-049 例外分支下「已落盘的历史
- * 图片」`hasBytes=true` 但并未入库（`state=registered_unslotted`）—— 它们在
- * Sheet 里看得见却一个复选框都没有，点不动也没法随「下载选中」入队，用户观感
- * 就是「图片无法选择」。照片补上「有字节但未入库」这一支；后端 enqueue 幂等
- * （BUG-308：已入库 ⇒ `alreadyIngested` 零字节跳过），多给一个勾选不会重下。
- * 视频判据不变（有字节 = 已入库，无下载需求）。
+ * 判据只有一条：**有没有字节**。旧实现给图片开了个口子
+ * （`photo && registered_unslotted` 即使有字节也可选），理由是「历史落盘图未入媒体库」——
+ * 但勾选的语义是「把这批字节取回来」，已经有字节再勾只会重复下载同一份内容。
+ *
+ * 用户 2026-10-29 把语义问清了：「已经下载的剧集图片是否允许独立删除，因为已经入库」。
+ * 结论：入库 = 内容已归入剧集 ⇒ **下载弹窗不再提供选中**；删除走剧集详情/媒体库的
+ * 条目删除入口。两件事不共用一个勾选框（否则「勾上」到底是要下载还是要删，界面说不清）。
  */
-function isSelectableEntry(e: {
-  hasBytes: boolean
-  mediaType?: string | null
-  state: ManifestState
-}): boolean {
-  return !e.hasBytes || (e.mediaType === 'photo' && e.state === 'registered_unslotted')
+function isSelectableEntry(e: { hasBytes: boolean }): boolean {
+  return !e.hasBytes
 }
 
 /**
@@ -68,12 +52,18 @@ function isSelectableEntry(e: {
  * 与 BUG-399（文件管理列表）同法：不是把补丁补在每个破损点，而是模板归一。
  */
 const ENTRY_GRID =
-  // BUG-530：三列（文件名称 / 大小 / 进度），对齐用户给的迅雷 BT 明细形态。
-  // 大小列 116px：这一列是「已下载 / 总大小」，最长现实值形如 `999.9 MB / 1.2 GB`
-  //（16 字符，11px 等宽 ≈ 106px）—— 仍按 68px 会截成 `999.9 M…`，等于「改了但看不见」。
-  // 进度列 112px：绿条 40px + 状态词（「已完成」三字 ≈ 42px）/ 百分比，两者都要装得下。
-  // 勾选列 20px = `RowCheckbox` 的 h-5 w-5（BUG-524 ①，替换原生 16px input）。
-  'grid grid-cols-[20px_minmax(0,1fr)_116px_112px] items-center gap-x-2'
+  // BUG-547：**恢复 7 列**（勾选 / 类型 / 名称 / 大小 / 日期 / 进度 / 状态）。
+  //
+  // 为什么恢复：BUG-530 把列压成 3 列、把日期与编入状态塞进 `title`，用户 2026-10-29
+  // 的原话是「之前的几列和样式，现在有些列被删了，**我说的是文字状态标准化，
+  // 当前是直接把内容删了**」——他要的是**状态词统一**，不是删列。hover 才看得见的信息
+  // 等于没有信息。
+  //
+  // 列宽口径（沿用 BUG-492 的实测值，不重新拍脑袋）：
+  //   类型 52px（「视频」两字 + 内边距）；大小 116px（`999.9 MB / 1.2 GB` 16 字符等宽 ≈106px）；
+  //   日期 92px（`YYYY-MM-DD`）；进度 44px（只剩条，状态词已归状态列）；状态 104px（最长 6 词）。
+  //   勾选 20px = `RowCheckbox` 的 h-5 w-5。
+  'grid grid-cols-[20px_52px_minmax(0,1fr)_116px_92px_44px_104px] items-center gap-x-2'
 
 /** 传输域的「类型」口径：只认**载荷形态**，不认剧集槽位（BUG-493，见行内注释）。 */
 function kindKey(mediaType?: string | null): string {
@@ -82,21 +72,6 @@ function kindKey(mediaType?: string | null): string {
   if (mediaType === 'audio') return 'media.kindAudio'
   if (mediaType === 'document') return 'media.kindFile'
   return 'download.ingest.unknownContent'
-}
-
-/**
- * 载荷类型图标（BUG-530）：类型从独立列降为文件名前的图标（参考迅雷 BT 明细的形态）。
- *
- * 只认**载荷形态**（与 `kindKey` 同一口径），不认剧集槽位 —— 传输域不知道
- * 「这是第几集」，那是组织域的事（BUG-493）。
- */
-function KindIcon({ mediaType, className }: { mediaType?: string | null; className?: string }) {
-  const cls = className ?? 'h-3 w-3'
-  if (mediaType === 'photo') return <ImageIcon className={cls} aria-hidden="true" />
-  if (mediaType === 'audio') return <Music className={cls} aria-hidden="true" />
-  if (mediaType === 'document') return <FileText className={cls} aria-hidden="true" />
-  // video 与未知类型都给胶片：未知内容仍是「一段媒体」，不是文档。
-  return <Film className={cls} aria-hidden="true" />
 }
 
 function stamp(sec: number): string {
@@ -511,9 +486,16 @@ export function IngestDetailSheet({
                       ariaLabel={t('download.ingest.selectAllToggle')}
                     />
                   </label>
-                  <span>{t('download.ingest.colName')}</span>
-                  <span className="text-right">{t('download.ingest.colSize')}</span>
-                  <span>{t('download.ingest.colProgress')}</span>
+                  <span data-testid="ingest-sheet-col-kind">{t('download.ingest.colKind')}</span>
+                  <span data-testid="ingest-sheet-col-name">{t('download.ingest.colName')}</span>
+                  <span className="text-right" data-testid="ingest-sheet-col-size">
+                    {t('download.ingest.colSize')}
+                  </span>
+                  <span data-testid="ingest-sheet-col-date">{t('download.ingest.colDate')}</span>
+                  <span data-testid="ingest-sheet-col-progress">
+                    {t('download.ingest.colProgress')}
+                  </span>
+                  <span data-testid="ingest-sheet-col-state">{t('download.ingest.colState')}</span>
                 </div>
                 <ul className="space-y-0.5" data-testid="ingest-sheet-entries">
                   {manifest.entries.map((e) => {
@@ -543,11 +525,12 @@ export function IngestDetailSheet({
                   const accumSec =
                     typeof e.accumMs === 'number' ? Math.round(e.accumMs / 1000) : 0
                   /**
-                   * BUG-530：编入状态（已入位 / 已登记未入位 / 缺字节）**退出列**，
-                   * 降为行 `title` 的一部分 —— 它是组织域的事实，不是下载状态，
-                   * 与「已完成 / 未开始 / 不下载」并排只会让人以为在说同一件事。
+                   * BUG-547：编入状态（已入位 / 已登记未入位 / 缺字节）**不是下载状态**，
+                   * 不再与「已完成 / 未开始 / 不下载」并排（BUG-493 同一纪律：组织域的事
+                   * 不冒充下载状态）。BUG-530 曾把它降为行 `title`，但 `title` 里的信息
+                   * hover 才看得见 ⇒ 等于没有；现在彻底不进这一行 —— 编入归属由媒体库
+                   * 的剧集详情回答，那里才是它的家。
                    */
-                  const entryStateLabel = t(entryMeta[e.state].key)
                   // BUG-368：照片「有字节但未入库」也可勾选（历史落盘图未入媒体库），
                   // 判据统一定义在 isSelectableEntry。
                   const downloadable = isSelectableEntry(e)
@@ -612,7 +595,7 @@ export function IngestDetailSheet({
                       : inFlight
                         ? {
                             key: 'running',
-                            label: `${t('download.status.running')} ${Math.round(rowPct)}%`,
+                            label: t('download.status.running'),
                             tone: 'text-accent',
                           }
                         : latest.status === 'failed'
@@ -651,21 +634,18 @@ export function IngestDetailSheet({
                         isSelected ? 'bg-accent/10 ring-1 ring-accent/50' : '',
                       ].join(' ')}
                       title={
-                        [
-                          downloadable && !isActive
-                            ? isSelected
-                              ? t('download.ingest.clickToDeselect')
-                              : t('download.ingest.clickToSelect')
-                            : !downloadable
-                              ? t('download.ingest.rowNotDownloadable')
-                              : '',
-                          // BUG-530：编入状态与日期退出列，收进 title（信息不丢，列不臃肿）。
-                          entryStateLabel,
-                          dateText !== '—' ? dateText : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ') || undefined
-                      }                      data-testid="ingest-sheet-entry"
+                        // BUG-547：状态词与日期**已各有独立列**，不再重复塞进 title
+                        // （同一属性出现两次正是 BUG-533 判定的「展示内容重复」）。
+                        // 这里只留「点一下会发生什么」。
+                        downloadable && !isActive
+                          ? isSelected
+                            ? t('download.ingest.clickToDeselect')
+                            : t('download.ingest.clickToSelect')
+                          : !downloadable
+                            ? t('download.ingest.rowNotDownloadable')
+                            : undefined
+                      }
+                      data-testid="ingest-sheet-entry"
                       data-message-id={e.messageId}
                       data-state={e.state}
                       data-bytes={e.hasBytes ? '1' : '0'}
@@ -697,23 +677,22 @@ export function IngestDetailSheet({
                         比单开一列 52px 的文字（「视频」）省地方、也更好扫。
                         `data-testid="ingest-sheet-entry-kind"` 迁到图标上（探针锚不变）。
                       */}
+                      {/* BUG-547：类型回到**独立列**（BUG-530 曾降为图标塞进名称前）。
+                          用户要的是状态词标准化，不是删列；类型文字比 20px 图标更好扫。 */}
                       <span
-                        className="flex min-w-0 items-center gap-1.5"
+                        className="truncate text-muted"
+                        title={kindLabel}
+                        data-testid="ingest-sheet-entry-kind"
+                      >
+                        {kindLabel}
+                      </span>
+                      <span
+                        className="min-w-0 truncate font-medium text-fg-strong"
                         title={title}
                         data-testid="ingest-sheet-entry-title"
                       >
-                        <span
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-surface-2 text-muted"
-                          title={kindLabel}
-                          aria-label={kindLabel}
-                          data-testid="ingest-sheet-entry-kind"
-                        >
-                          <KindIcon mediaType={e.mediaType} className="h-3 w-3" />
-                        </span>
-                        <span className="min-w-0 truncate font-medium text-fg-strong">
-                          {/* 没有 caption / fileName 时退回 messageId —— 它是唯一锚点。 */}
-                          {title ?? `#${e.messageId}`}
-                        </span>
+                        {/* 没有 caption / fileName 时退回 messageId —— 它是唯一锚点。 */}
+                        {title ?? `#${e.messageId}`}
                       </span>
                       {/* BUG-524 ②：行级「已下载 / 总大小」（完成行只给文件大小）。 */}
                       <span
@@ -731,23 +710,41 @@ export function IngestDetailSheet({
                         那是组织域的事，不该冒充下载状态（BUG-493 同一纪律）。
                         绿条 `tone="success"`（`download-row.md` §2）；累计耗时退到 `title`。
                       */}
+                      {/* BUG-547：日期回到独立列（BUG-530 曾收进 title）。 */}
                       <span
-                        className="flex items-center gap-1.5"
+                        className="truncate font-mono text-muted"
+                        title={dateText}
+                        data-testid="ingest-sheet-entry-date"
+                      >
+                        {dateText}
+                      </span>
+                      {/* BUG-547：进度列**只画条**；状态词归状态列（一列不干两件事）。
+                          已完成行**不画条** —— 100% 绿条是「进行中」的语言，
+                          完成态由状态列说「已完成」，两者并排会读成「还在跑」。 */}
+                      <span
+                        className="flex items-center"
                         data-testid="ingest-sheet-entry-progress"
                         data-pct={Math.round(rowPct)}
                         data-status={stdStatus.key}
                         title={accumSec > 0 ? t('tg.manifestAccum', { s: accumSec }) : undefined}
                       >
-                        <Progress
-                          value={rowPct}
-                          tone="success"
-                          animated={inFlight && !e.hasBytes}
-                          className="w-9 shrink-0"
-                          smoothMs={600}
-                        />
-                        <span className={`shrink-0 truncate text-[11px] ${stdStatus.tone}`}>
-                          {stdStatus.label}
-                        </span>
+                        {stdStatus.key === 'done' ? null : (
+                          <Progress
+                            value={rowPct}
+                            tone="success"
+                            animated={inFlight && !e.hasBytes}
+                            className="w-9 shrink-0"
+                            smoothMs={600}
+                          />
+                        )}
+                      </span>
+                      {/* BUG-547：状态列 = 标准 6 词之一（唯一真源 `download-status.md`），
+                          不带百分比（进度已在条上，`data-pct` 供探针断言）。 */}
+                      <span
+                        className={`truncate text-[11px] ${stdStatus.tone}`}
+                        data-testid="ingest-sheet-entry-state"
+                      >
+                        {stdStatus.label}
                       </span>
                     </li>
                   )

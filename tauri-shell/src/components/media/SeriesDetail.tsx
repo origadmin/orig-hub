@@ -20,7 +20,7 @@ import type {
   MouseEvent as ReactMouseEvent,
 } from 'react'
 import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag } from '../../api/media'
-import { getSeriesManifest, patchSeries, recacheSeriesGap, recacheSeriesMissing, splitMediaSeries } from '../../api/media'
+import { backfillContentHashes, getSeriesManifest, patchSeries, recacheSeriesGap, recacheSeriesMissing, splitMediaSeries } from '../../api/media'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
@@ -154,6 +154,59 @@ function sourceQualityText(s: {
  */
 function sourceFingerprint(s: { contentHash?: string | null }): string {
   return s.contentHash ? s.contentHash.slice(0, 12) : ''
+}
+
+/** `t` 的最小形状（只用到 key + 插值，不引 i18n 内部类型）。 */
+type TFn = (key: string, vars?: Record<string, string | number>) => string
+
+/**
+ * BUG-549 判据①②：来源行的**身份段**文案。
+ *
+ * 有 hash ⇒ `内容 <12 位>`；无 hash ⇒ `hash 未计算`。
+ * **绝不退 `#itemId`**：itemId 是行号，不是内容身份 —— 拿它冒充指纹会让
+ * 「两个源是不是同一份内容」变成永远答不出来的问题（用户原话：「文件唯一性证明
+ * 无法判断」「屡教不改」）。
+ */
+function fingerprintText(s: { contentHash?: string | null }, t: TFn): string {
+  const h = sourceFingerprint(s)
+  return h ? t('media.source.fingerprint', { hash: h }) : t('media.source.fingerprintUnknown')
+}
+
+/**
+ * BUG-549 判据⑤：来源行的**来源段**文案（来自哪个频道、哪条消息）。
+ *
+ * TG 源：`<频道名> #<消息号>`；频道名缺失（旧库没记 / `dialog_cache` 没这行）时
+ * 只给 `#<消息号>` —— 消息号是 `ref` 里就有的事实，不必猜。
+ * 本地源：`本地`（`source.local`），没有频道与消息号可言。
+ */
+function sourceOriginText(
+  s: { source?: string | null; chatTitle?: string | null; messageId?: number | null; ref?: string | null },
+  t: TFn,
+): string {
+  if (s.source !== 'tg') return t('source.local')
+  const parts: string[] = []
+  const title = s.chatTitle?.trim()
+  if (title) parts.push(title)
+  // 后端已解析好 `messageId`；老后端没有该字段时退回自己拆 `ref`（只读兜底，不改口径）。
+  const msgId = s.messageId ?? (s.ref ? Number(s.ref.split(':')[1]) : NaN)
+  if (Number.isFinite(msgId)) parts.push(`#${msgId}`)
+  return parts.length > 0 ? parts.join(' ') : t('source.tg')
+}
+
+/**
+ * BUG-549 判据⑥：多源**关系**判定 —— 「这些来源是不是同一份内容」。
+ *
+ * 判据只能是 `contentHash`：标题属于剧集、文件名可被改，都不携带内容身份。
+ * - 全部来源都有 hash 且唯一 ⇒ `same`（同一内容 N 个来源，N = 来源数）；
+ * - 全部有 hash 且有 ≥2 个不同值 ⇒ `diff`（不同内容，「切源」才有意义）；
+ * - 有任何一条没算 hash ⇒ `null`（**不判**）—— 把「不知道」说成「不同内容」
+ *   会让用户以为库里存了两份，那是在编造结论。
+ */
+function sourceRelation(items: { contentHash?: string | null }[]): 'same' | 'diff' | null {
+  if (items.length < 2) return null
+  const hashes = items.map((s) => s.contentHash).filter((h): h is string => !!h)
+  if (hashes.length !== items.length) return null
+  return new Set(hashes).size === 1 ? 'same' : 'diff'
 }
 
 /** 统一的灯箱状态（设计 §2.3）：items 的范围**收敛到传入数组**（R6） */
@@ -354,6 +407,49 @@ export function SeriesDetail(props: {
    * 一条给「摘除」（把正在播的来源摘掉）。用户报的「来源浏览」问题就是这个重复。
    */
   const altSources = (cur?.sources ?? []).filter((s) => s.itemId !== cur?.itemId)
+
+  /**
+   * BUG-549 判据⑥：本集「这些来源是不是同一份内容」。
+   *
+   * 只看 `contentHash`（标题属于剧集、文件名可改，都不携带内容身份）。
+   * `null` = 判不了（不足 2 条 / 有条目没算 hash）—— 不渲染任何结论，
+   * 绝不把「不知道」写成「不同内容」。
+   */
+  const relation = cur ? sourceRelation([cur, ...altSources]) : null
+
+  /**
+   * BUG-549：本集来源里**缺 hash 的条目就地补算**（fire-once-per-item）。
+   *
+   * 为什么要有这一步：后端 `POST /api/media/hashes/backfill` 的能力早就在，
+   * 但全仓**零前端调用点**（BUG-420 只在引擎启动时跑过一次，其后新入库的条目
+   * 永远没有 hash）—— 用户 2026-10-29：「来源 hash 仍然没有显示……屡教不改」。
+   * 打开剧集详情就补这一集的 3~5 个文件，秒级；**已尝试过的条目不再试**
+   * （`hashTriedRef` 防环：补完 `onChanged` 刷新 → 还没算完 → 不再发第二次）。
+   * 失败静默（hash 缺失只影响展示，不该弹错误打断浏览）。
+   */
+  const hashTriedRef = useRef<Set<number>>(new Set())
+  const missingHashIds = cur
+    ? [cur, ...altSources]
+        .filter((s) => !s.contentHash && !hashTriedRef.current.has(s.itemId))
+        .map((s) => s.itemId)
+    : []
+  useEffect(() => {
+    if (missingHashIds.length === 0) return
+    for (const id of missingHashIds) hashTriedRef.current.add(id)
+    let alive = true
+    backfillContentHashes(missingHashIds)
+      .then((rep) => {
+        // 只有真补上了才刷新；`missingFile` 的条目文件不在盘上，补不了，
+        // 反复刷新只会白转一圈。
+        if (alive && rep && rep.hashed > 0) props.onChanged()
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+    // missingHashIds 由 cur/altSources 派生（本 effect 的输入），不单列依赖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingHashIds.join(',')])
 
   /**
    * BUG-285：当前集的「跳回 TG 源消息」深链。
@@ -1676,19 +1772,26 @@ export function SeriesDetail(props: {
                     {t('media.episode.attachSource')}
                   </button>
                 </div>
-                {/* 主版本 = 当前播放来源（来源只标 TG/local 这种「哪道菜」，不标 ref 路径） */}
-                <div className="flex items-center gap-2 rounded border border-accent/40 bg-accent/5 px-2 py-1 text-[11px]">
+                {/* 主版本 = 当前播放来源。BUG-549：一行装不下「身份/位置/数据/来源」四段，
+                    故拆两行 —— 上排 = 身份 + 数据 + 动作，下排 = 位置 + 来源坐标。
+                    四段**都常显**：hover 才看得见的信息等于没有。 */}
+                <div
+                  className="flex flex-col gap-0.5 rounded border border-accent/40 bg-accent/5 px-2 py-1"
+                  data-item-id={cur.itemId}
+                >
+                  <div className="flex items-center gap-2 text-[11px]">
                   <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent">
                     {t('media.episode.sourcePrimary')}
                   </span>
                   {/* BUG-533：指纹 = **纯 hash**，且**次要色 + 等宽**（它只是身份，不是主角；
-                      旧实现用 `text-fg-strong` 加粗强调，用户判「hash 被强调、实现错误」）。 */}
+                      旧实现用 `text-fg-strong` 加粗强调，用户判「hash 被强调、实现错误」）。
+                      BUG-549：无 hash 时显式写「hash 未计算」，不再用 `#itemId` 冒充。 */}
                   <span
                     className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
-                    title={sourceFingerprint(cur) || `#${cur.itemId}`}
+                    title={fingerprintText(cur, t)}
                     data-testid="episode-source-fingerprint"
                   >
-                    {sourceFingerprint(cur) || `#${cur.itemId}`}
+                    {fingerprintText(cur, t)}
                   </span>
                   {/* BUG-113 / BUG-533：**文件属性只在这里输出一次**（大小 · 分辨率 · 码率 · 时长）。
                       「切不切源」要有可比对象 —— 否则主版本行没有自己的画质可看。 */}
@@ -1752,7 +1855,30 @@ export function SeriesDetail(props: {
                       {t('media.episode.openInBrowser')}
                     </a>
                   ) : null}
+                  </div>
+                  {/* 下排 = 位置段 + 来源段（BUG-549 判据③⑤）。路径给 `title` 全文
+                      （右栏窄，长路径截断但可悬停看全）；与 `/api/media/item/:id` 的
+                      `filePath` 同列同口径，前端不再自己拼。 */}
+                  <div className="flex items-center gap-2 text-[10px] text-muted">
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono"
+                      title={cur.filePath || t('media.source.pathUnknown')}
+                      data-testid="episode-source-path"
+                    >
+                      {cur.filePath || t('media.source.pathUnknown')}
+                    </span>
+                    <span className="shrink-0 truncate" data-testid="episode-source-origin">
+                      {sourceOriginText(cur, t)}
+                    </span>
+                  </div>
                 </div>
+                {relation ? (
+                  <p className="text-[10px] text-muted" data-testid="episode-source-relation">
+                    {relation === 'same'
+                      ? t('media.source.relationSame', { n: altSources.length + 1 })
+                      : t('media.source.relationDiff')}
+                  </p>
+                ) : null}
                 {altSources.length > 0 ? (
                   <ul className="flex flex-col gap-1">
                     {altSources.map((s) => {
@@ -1763,15 +1889,18 @@ export function SeriesDetail(props: {
                       return (
                         <li
                           key={s.itemId}
-                          className="flex items-center gap-2 rounded border border-border-subtle/70 px-2 py-1 text-[11px]"
+                          className="flex flex-col gap-0.5 rounded border border-border-subtle/70 px-2 py-1"
+                          data-item-id={s.itemId}
                         >
-                          {/* BUG-533：同主版本行 —— 指纹只有 hash（次要色等宽），文件属性只在画质串里出现一次。 */}
+                          <div className="flex items-center gap-2 text-[11px]">
+                          {/* BUG-533：同主版本行 —— 指纹只有 hash（次要色等宽），文件属性只在画质串里出现一次。
+                              BUG-549：无 hash ⇒「hash 未计算」，不再用 `#itemId` 冒充身份。 */}
                           <span
                             className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
-                            title={sourceFingerprint(s) || `#${s.itemId}`}
+                            title={fingerprintText(s, t)}
                             data-testid="episode-source-fingerprint"
                           >
-                            {sourceFingerprint(s) || `#${s.itemId}`}
+                            {fingerprintText(s, t)}
                           </span>
                           {/* BUG-113：这一条比主版本更清晰时才给徽标（`isBest` 由引擎按
                               「主 + 全部备用源」全组比较得出，主版本最高时全为 false）。 */}
@@ -1842,6 +1971,20 @@ export function SeriesDetail(props: {
                               {t('media.episode.openInBrowser')}
                             </a>
                           ) : null}
+                          </div>
+                          {/* 下排 = 位置段 + 来源段（BUG-549 判据③⑤，与主版本行同款同序）。 */}
+                          <div className="flex items-center gap-2 text-[10px] text-muted">
+                            <span
+                              className="min-w-0 flex-1 truncate font-mono"
+                              title={s.filePath || t('media.source.pathUnknown')}
+                              data-testid="episode-source-path"
+                            >
+                              {s.filePath || t('media.source.pathUnknown')}
+                            </span>
+                            <span className="shrink-0 truncate" data-testid="episode-source-origin">
+                              {sourceOriginText(s, t)}
+                            </span>
+                          </div>
                         </li>
                       )
                     })}
@@ -2057,7 +2200,7 @@ export function SeriesDetail(props: {
             <p className="mb-3 text-[12px] text-muted" data-testid="episode-source-picker-subject">
               {episodeSlotLabel(sourcePick.ep)}
               {' · '}
-              {sourceFingerprint(sourcePick.ep) || `#${sourcePick.ep.itemId}`}
+              {fingerprintText(sourcePick.ep, t)}
               {sourceQualityText(sourcePick.ep) ? ` · ${sourceQualityText(sourcePick.ep)}` : ''}
             </p>
             <div className="flex flex-col gap-1">
@@ -2160,7 +2303,7 @@ export function SeriesDetail(props: {
                                   不把两组属性各拼一遍。 */}
                               <span className="min-w-0 flex-1 truncate text-[11px] text-fg-mid">
                                 <span className="font-mono text-muted">
-                                  {sourceFingerprint(s) || `#${s.itemId}`}
+                                  {fingerprintText(s, t)}
                                 </span>
                                 {sourceQualityText(s) ? ` · ${sourceQualityText(s)}` : ''}
                               </span>

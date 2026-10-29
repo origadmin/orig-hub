@@ -621,7 +621,7 @@ async fn action(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(q): Query<ActionReq>,
-) -> Result<axum::Json<serde_json::Value>, StatusCode> {
+) -> Result<axum::Json<serde_json::Value>, CtrlErr> {
     // 副作用在锁内、落库在锁外：持着任务表的锁去 await DB 会把整张表堵在后面。
     // 返回值是（响应里的动作标签，库里的状态）—— 两者刻意不同名：
     // 「resumed」是给调用方的人话，「downloading」是库内状态机的字面量。
@@ -632,7 +632,13 @@ async fn action(
     }
     let (label, next_status) = {
         let tasks = st.tasks.lock().await;
-        let dt = tasks.get(&id).ok_or(StatusCode::NOT_FOUND)?;
+        let dt = tasks.get(&id).ok_or_else(|| {
+            ctrl_err(
+                StatusCode::NOT_FOUND,
+                "no such task",
+                serde_json::json!({"id": id}),
+            )
+        })?;
         match q.action.as_str() {
             "pause" => {
                 dt.task.control.paused.store(true, Ordering::SeqCst);
@@ -659,7 +665,13 @@ async fn action(
                     .ok();
                 ("cancelled", ST_CANCELLED)
             }
-            _ => return Err(StatusCode::BAD_REQUEST),
+            _ => {
+                return Err(ctrl_err(
+                    StatusCode::BAD_REQUEST,
+                    "unknown action",
+                    serde_json::json!({"id": id, "action": q.action}),
+                ))
+            }
         }
     };
     // BUG-319：状态迁移落库。取消的行**不删** —— 它是用户做过的事，
@@ -671,7 +683,7 @@ async fn action(
 async fn delete_one(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> Result<axum::Json<serde_json::Value>, StatusCode> {
+) -> Result<axum::Json<serde_json::Value>, CtrlErr> {
     // 终态行已让出内存句柄（见 `spawn_task` 收尾）⇒ 必须「内存 + 库」两处都查，
     // 只查内存会让终态行删不掉 —— 而它恰恰是用户最想清掉的那一行。
     // BUG-392：统一状态变更（删除同属状态变更，走同一入口）。
@@ -680,7 +692,11 @@ async fn delete_one(
     }
     let dt = st.tasks.lock().await.remove(&id);
     if dt.is_none() && !st.record_exists(&id).await {
-        return Err(StatusCode::NOT_FOUND);
+        return Err(ctrl_err(
+            StatusCode::NOT_FOUND,
+            "no such task",
+            serde_json::json!({"id": id}),
+        ));
     }
     // 顺序：**先删记录，再取消**。反了的话，正在跑的任务被取消后由后台收尾
     // 落一条终态记录回来 —— 用户刚删掉的行又复活了。
@@ -774,11 +790,28 @@ async fn list_unified(
 /// 现在由 daemon 服务端分流：端口真源只有 `st.tg_port_state()` 一处（BUG-318）。
 ///
 /// **不造假**：TG 无断点续传 ⇒ pause/resume 一律 422（activity.rs 五铁律④）。
+/// 控制类端点的错误形态：**带响应体**（BUG-546）。
+///
+/// 原来统一用裸 `StatusCode`，于是 `tg_control` 把上游的 404/409 折叠成 502 且没有
+/// 任何说明 —— 用户只看到「502 Bad Gateway」+ 一条编码过的 URL，既不知道是哪个任务、
+/// 也不知道是「任务不存在」还是「服务挂了」。
+type CtrlErr = (StatusCode, axum::Json<serde_json::Value>);
+
+fn ctrl_err(code: StatusCode, error: &str, extra: serde_json::Value) -> CtrlErr {
+    let mut body = serde_json::json!({"error": error});
+    if let (Some(obj), Some(src)) = (body.as_object_mut(), extra.as_object()) {
+        for (k, v) in src {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    (code, axum::Json(body))
+}
+
 async fn tg_control(
     st: &AppState,
     id: &str,
     action: &str,
-) -> Result<serde_json::Value, StatusCode> {
+) -> Result<serde_json::Value, CtrlErr> {
     let base = format!("http://127.0.0.1:{}", st.tg_port_state());
     let (method, url, body): (&str, String, Option<serde_json::Value>) = match action {
         "cancel" | "delete" => ("DELETE", format!("{base}/api/tg/cache/tasks/{id}"), None),
@@ -794,8 +827,20 @@ async fn tg_control(
             format!("{base}/api/tg/cache/tasks/{id}/priority"),
             Some(serde_json::json!({"priority": 0})),
         ),
-        "pause" | "resume" => return Err(StatusCode::UNPROCESSABLE_ENTITY),
-        _ => return Err(StatusCode::BAD_REQUEST),
+        "pause" | "resume" => {
+            return Err(ctrl_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "tg tasks have no resume; retry restarts the task",
+                serde_json::json!({"id": format!("tg:{id}"), "action": action}),
+            ))
+        }
+        _ => {
+            return Err(ctrl_err(
+                StatusCode::BAD_REQUEST,
+                "unknown action",
+                serde_json::json!({"id": format!("tg:{id}"), "action": action}),
+            ))
+        }
     };
     let mut req = match method {
         "DELETE" => st.http.delete(&url),
@@ -807,9 +852,36 @@ async fn tg_control(
             .header(axum::http::header::CONTENT_TYPE, "application/json")
             .body(b.to_string());
     }
-    let resp = req.send().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if !resp.status().is_success() {
-        return Err(StatusCode::BAD_GATEWAY);
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            // 只有「连不上 orig-tg」才是 502，且原因要写清楚是哪一侧坏了。
+            return Err(ctrl_err(
+                StatusCode::BAD_GATEWAY,
+                "orig-tg unreachable",
+                serde_json::json!({"id": format!("tg:{id}"), "detail": e.to_string()}),
+            ));
+        }
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        // BUG-546：**透传上游状态码**（404 没有这个任务 / 409 不可重试 / 422 语义不支持），
+        // 并把上游 body 原样带出（是 JSON 就展开，不是就放 detail 字符串）。
+        // 折叠成 502 会把「这个任务不存在」伪装成「服务挂了」——两者用户的处置完全不同。
+        let code = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let raw = resp.text().await.unwrap_or_default();
+        let detail = serde_json::from_str::<serde_json::Value>(&raw)
+            .unwrap_or_else(|_| serde_json::Value::String(raw));
+        return Err(ctrl_err(
+            code,
+            "orig-tg rejected the action",
+            serde_json::json!({
+                "id": format!("tg:{id}"),
+                "action": action,
+                "upstreamStatus": status.as_u16(),
+                "detail": detail,
+            }),
+        ));
     }
     Ok(serde_json::json!({"id": format!("tg:{id}"), "action": action}))
 }

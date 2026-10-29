@@ -258,6 +258,14 @@ export interface MediaEpisode {
   size?: number | null
   bitrateKbps?: number | null
   /**
+   * 主版本的**库内相对路径**（`media_item.file_path`，出口已规范化成 `/`）—— BUG-549。
+   *
+   * 用户 2026-10-29：「文件信息缺失，无法确认文件位置」。此前来源行只有 hash 与画质，
+   * 答不出「这个文件在哪」；`file_path` 一直在库里，只是没下发。
+   * 与 `GET /api/media/item/:id` 的 `filePath` **同一列同一口径**（判据 BUG-549 ③）。
+   */
+  filePath?: string | null
+  /**
    * 主版本内容的 **content hash**（BUG-528；后端 `media_item.content_hash`，未算为 null）。
    *
    * 来源行必须靠它辨识「这是哪份内容」：视频没有标题，标题属于剧集（槽位），
@@ -304,6 +312,22 @@ export interface EpisodeSourceRef {
    * 又与剧集标题混淆（视频无标题，标题是剧集的内容）。
    */
   contentHash?: string | null
+  /**
+   * 该来源的**库内相对路径**（`media_item.file_path`，出口 `/`）—— BUG-549。
+   * 「这个文件在哪」的唯一答案；未落盘为 null ⇒ 界面显示「路径未知」。
+   */
+  filePath?: string | null
+  /**
+   * 该来源所属会话标题（TG 源取 `dialog_cache.title`；本地源为 null）—— BUG-549。
+   *
+   * 用户原话：「同一 hash 的文件来源可能不一样，可能不同频道被入库了」——
+   * 没有频道名时，两个来源在界面上只是两行 hash，无法判断它们来自哪里。
+   */
+  chatTitle?: string | null
+  /** TG 会话 id（后端从 `ref` 解析好再下发；本地源为 null）—— BUG-549 */
+  chatId?: number | null
+  /** TG 消息号（后端从 `ref` 解析好再下发；本地源为 null）—— BUG-549 */
+  messageId?: number | null
   /**
    * 在「主版本 + 全部备用源」里画质最高（BUG-113）。
    * 主版本自己最高时**所有**备用源都是 false —— 界面据此只给「更高画质」徽标，
@@ -576,6 +600,31 @@ export async function findMediaItemIdsByRefs(
 
 export async function getLibraryStats(): Promise<LibraryStats> {
   return request<LibraryStats>('/api/media/stats')
+}
+
+/** `POST /api/media/hashes/backfill?ids=` 的回执（BUG-549）。 */
+export interface HashBackfillReport {
+  scanned: number
+  hashed: number
+  missingFile: number
+  failed: number
+  elapsedMs: number
+}
+
+/**
+ * 给**指定条目**补内容 hash（BUG-549）。
+ *
+ * 为什么需要按 id：全量回填（`POST /api/media/hashes/backfill` 不带 ids）要顺序读
+ * 整个库，只能做一次；而「来源块要显示 hash」是打开面板那一刻的需求。
+ * 传 `ids` ⇒ 只读这几个文件（一集 3~5 个），秒级完成，幂等（已算过的不再进扫描集）。
+ *
+ * 用户 2026-10-29：「来源 hash 仍然没有显示，文件唯一性证明无法判断」——
+ * 后端早就有回填能力，但**全仓零前端调用点**，所以用户永远补不上。
+ */
+export async function backfillContentHashes(ids: number[]): Promise<HashBackfillReport | null> {
+  if (ids.length === 0) return null
+  const sp = new URLSearchParams({ ids: ids.join(',') })
+  return request<HashBackfillReport>(`/api/media/hashes/backfill?${sp}`, { method: 'POST' })
 }
 
 export interface ImportEntry {

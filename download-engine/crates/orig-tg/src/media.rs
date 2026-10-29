@@ -1712,6 +1712,9 @@ pub struct EpisodeView {
     pub size: Option<i64>,
     /// 主版本码率 kbps（`size`/`duration` 派生）。
     pub bitrate_kbps: Option<i64>,
+    /// 主版本库内相对路径（`media_item.file_path`；未落盘为 None）—— BUG-549。
+    #[serde(rename = "filePath", skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
     /// 主版本内容指纹（`media_item.content_hash`；未算为 None）—— BUG-528。
     ///
     /// 与 `SourceRef::content_hash` 同一列同一语义：来源行（主 + 备）都要能回答
@@ -1758,7 +1761,28 @@ pub struct EpisodeImageMeta {
 ///
 /// **不新增列**：`media_item` 已有 `width/height/size/duration`，质量是它们的
 /// 派生量。存成列会立刻多出第二个真源（列里写 1080p、条目改成 720p 时谁对？）。
-pub fn source_quality(
+pub type SourceQuality = (i64, i64, i64);
+
+/// 把 TG 来源 ref（`<chat_id>:<message_id>`）拆成两个可下发的数字（BUG-549）。
+///
+/// 前端「跳到该消息」需要 (chatId, messageId)，而 `ref` 是给缓存引擎用的字符串。
+/// 让前端自己 `split(':')` 等于把格式约定复制一份到另一门语言 —— 这里拆好再下发，
+/// 格式变化只需改这一处。本地路径（`D:/x`、`/home/x`）parse 失败 ⇒ `(None, None)`。
+fn parse_tg_ref(ref_key: Option<&str>) -> (Option<i64>, Option<i64>) {
+    let Some(raw) = ref_key else {
+        return (None, None);
+    };
+    let mut parts = raw.splitn(2, ':');
+    match (parts.next(), parts.next()) {
+        (Some(chat), Some(msg)) => match (chat.parse::<i64>(), msg.parse::<i64>()) {
+            (Ok(c), Ok(m)) => (Some(c), Some(m)),
+            _ => (None, None),
+        },
+        _ => (None, None),
+    }
+}
+
+fn source_quality(
     width: Option<i64>,
     height: Option<i64>,
     size: Option<i64>,
@@ -1819,6 +1843,25 @@ pub struct SourceRef {
     /// 拿 `title` 标识来源既与剧集标题混淆、也答不出「两个源是否同一份内容」。
     /// hash 的语义真源是 BUG-420/421（内容身份，与字节存在哪解耦）。
     pub content_hash: Option<String>,
+    /// 库内相对路径（`media_item.file_path`；未落盘为 None）—— BUG-549。
+    ///
+    /// 用户 2026-10-29：「文件信息缺失，无法确认文件位置」。此前来源行只有 hash 与画质，
+    /// 答不出「这个文件在哪」；`file_path` 一直在库里，只是没下发。
+    /// 出口一律 `/`（`to_wire`），与全仓路径口径一致。
+    #[serde(rename = "filePath", skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    /// 该来源所属会话标题（TG 源：`dialog_cache.title`；本地源为 None）—— BUG-549。
+    ///
+    /// 用户要「同一 hash 的文件来源可能不一样，可能不同频道被入库了」——
+    /// 没有频道名时，两个来源在界面上只是两行 hash，无法判断它们来自哪里。
+    #[serde(rename = "chatTitle", skip_serializing_if = "Option::is_none")]
+    pub chat_title: Option<String>,
+    /// TG 会话 id（从 `ref` 解析；本地源为 None）—— 供「跳到该消息」直接用，不必前端拆串。
+    #[serde(rename = "chatId", skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<i64>,
+    /// TG 消息号（从 `ref` 解析）。
+    #[serde(rename = "messageId", skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<i64>,
     /// 在「主版本 + 全部备用源」里**画质最高**（BUG-113 缺口 3）。
     ///
     /// 判据是 [`source_quality`] 三元组与全组最大值的相等比较 —— 并列时**都**为 true
@@ -2997,8 +3040,40 @@ impl Store {
         Ok(out)
     }
 
-    /// 内容 hash 覆盖率（BUG-420 的体检口径，`GET /api/media/hashes` 用它报数）。
+    /// 指定条目里**仍缺 hash**的那些（BUG-549 追加：按需回填的扫描集）。
     ///
+    /// 与 [`Self::list_items_missing_hash`] 的 WHERE 子句**逐字相同**，只把范围从
+    /// 「全库 ORDER BY id」换成「这 N 个 id」—— 两者若分叉，会出现「全量回填补上了、
+    /// 按需回填漏了」这种只有某一侧能修好的缺陷。
+    ///
+    /// 存在理由：全量回填要顺序读 20 GB，只能做一次（启动期）；而「来源块要显示 hash」
+    /// 是**打开面板那一刻**的需求，用户不可能为了看一眼指纹去重启一次引擎。
+    /// 按集取 3~5 个文件，代价是几百 MB 的顺序读，可以就地做完。
+    pub async fn list_items_missing_hash_by_ids(
+        &self,
+        ids: &[i64],
+    ) -> libsql::Result<Vec<(i64, String)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id, file_path FROM media_item \
+             WHERE TRIM(COALESCE(content_hash,'')) = '' AND file_path IS NOT NULL \
+               AND id IN ({placeholders}) ORDER BY id"
+        );
+        let stmt = self.conn.prepare(&sql).await?;
+        let mut rows = stmt
+            .query(libsql::params_from_iter(ids.iter().copied()))
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push((r.get::<i64>(0)?, r.get::<String>(1)?));
+        }
+        Ok(out)
+    }
+
+    /// 内容 hash 覆盖率（BUG-420 的体检口径，`GET /api/media/hashes` 用它报数）。
     /// 四档互斥：`hashed` / `missing`（有路径无 hash）/ `no_file_path`（从未下载）。
     /// `missing` 里**包含**「路径悬空」的条目 —— 那是路径问题不是 hash 问题，
     /// 回填会跳过并单独计数，见 `hash_backfill::BackfillReport`。
@@ -3601,6 +3676,8 @@ impl Store {
                 bitrate_kbps: bitrate_kbps(r.get(19)?, r.get(6)?),
                 content_hash: r.get(21)?,
                 album_group: r.get(20)?,
+                // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。
+                file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
             });
         }
         // 备用来源（BUG-039）：一次查询补齐全部分集的来源列表（避免逐集 N+1）。
@@ -3616,7 +3693,11 @@ impl Store {
                         -- BUG-113：备用源也带质量（宽/高/派生码率）
                         i.width, i.height,
                         -- BUG-528：备用源的内容指纹（来源行靠 hash 辨识，不靠标题）
-                        i.content_hash
+                        i.content_hash,
+                        -- BUG-549：来源所属会话标题。`i.ref` 形如 `<chat>:<msg>`；
+                        -- 本地路径 CAST 成 0 后匹配不到任何会话 ⇒ NULL（如实为空）。
+                        (SELECT c.title FROM dialog_cache c
+                          WHERE c.id = CAST(substr(i.ref, 1, instr(i.ref, ':') - 1) AS INTEGER))
                    FROM media_episode_source s
                    JOIN media_episode e ON e.id = s.episode_id
                    LEFT JOIN media_item i ON i.id = s.item_id
@@ -3649,12 +3730,18 @@ impl Store {
                 };
                 let size: Option<i64> = r.get(6)?;
                 let duration: Option<i64> = r.get(7)?;
+                let ref_key: Option<String> = r.get(5)?;
+                let (chat_id, message_id) = parse_tg_ref(ref_key.as_deref());
                 by_ep.entry(ep_id).or_default().push(SourceRef {
                     item_id: r.get(1)?,
                     title: r.get(2)?,
                     kind: r.get(3)?,
                     source: r.get(4)?,
-                    ref_key: r.get(5)?,
+                    ref_key,
+                    file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
+                    chat_title: r.get(12)?,
+                    chat_id,
+                    message_id,
                     size,
                     duration,
                     has_bytes: src_has_bytes,

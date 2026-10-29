@@ -100,16 +100,66 @@ pub async fn backfill_store_with_root(
     log: &(dyn Fn(String) + Sync),
 ) -> BackfillReport {
     let started = std::time::Instant::now();
-    let mut rep = BackfillReport::default();
     let rows = match store.list_items_missing_hash(limit).await {
         Ok(r) => r,
         Err(e) => {
             log(format!("BUG-420 hash backfill: list failed: {e}"));
-            rep.elapsed_ms = started.elapsed().as_millis() as u64;
-            return rep;
+            return BackfillReport {
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                ..Default::default()
+            };
         }
     };
-    rep.scanned = rows.len() as i64;
+    backfill_rows(store, lib_root, rows, log, started).await
+}
+
+/// 只回填**指定条目**（BUG-549 追加：来源块按需补 hash）。
+///
+/// 与 [`backfill_content_hashes`] 共用同一段循环（[`backfill_rows`]）与同一条
+/// 「文件不存在就跳过」纪律，只是扫描集来自 `ids` 而不是全库。
+/// `AppState` 版本留给 HTTP 端点；核心逻辑同样只依赖 `Store`。
+pub async fn backfill_ids_store(
+    store: &Store,
+    lib_root: &std::path::Path,
+    ids: &[i64],
+    log: &(dyn Fn(String) + Sync),
+) -> BackfillReport {
+    let started = std::time::Instant::now();
+    let rows = match store.list_items_missing_hash_by_ids(ids).await {
+        Ok(r) => r,
+        Err(e) => {
+            log(format!("BUG-549 hash backfill(ids): list failed: {e}"));
+            return BackfillReport {
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                ..Default::default()
+            };
+        }
+    };
+    backfill_rows(store, lib_root, rows, log, started).await
+}
+
+/// 带 `AppState` 的按条目回填入口（HTTP 端点 `?ids=` 用）。
+pub async fn backfill_ids(st: &Arc<AppState>, ids: &[i64]) -> BackfillReport {
+    let lib_root = st.store.library_root().await;
+    let rep = backfill_ids_store(&st.store, &lib_root, ids, &|line| st.push_log(line)).await;
+    if !rep.is_noop() {
+        st.push_log(format!("BUG-549 hash backfill(ids) done: {}", rep.summary()));
+    }
+    rep
+}
+
+/// 回填主循环：**唯一的写入点**（两条入口共用，避免「全量补上了、按需没补上」）。
+async fn backfill_rows(
+    store: &Store,
+    lib_root: &std::path::Path,
+    rows: Vec<(i64, String)>,
+    log: &(dyn Fn(String) + Sync),
+    started: std::time::Instant,
+) -> BackfillReport {
+    let mut rep = BackfillReport {
+        scanned: rows.len() as i64,
+        ..Default::default()
+    };
     if rows.is_empty() {
         rep.elapsed_ms = started.elapsed().as_millis() as u64;
         return rep;
@@ -184,6 +234,51 @@ mod tests {
             .await
             .unwrap()
             .expect("seeded item")
+    }
+
+    /// BUG-549：按条目 id 回填只动**指定的**那几条。
+    ///
+    /// 反向证伪：把 `list_items_missing_hash_by_ids` 的 `id IN (...)` 去掉（退回全库扫描），
+    /// `hashed` 会变成 2（另一条也被补上）⇒ FAIL。这条闸防的正是「按需回填偷偷扫全库」。
+    #[tokio::test]
+    async fn backfill_by_ids_touches_only_given_rows_bug549() {
+        let s = Store::open(tmp_db("byids")).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("orig_hash_ids_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.bin");
+        let b = dir.join("b.bin");
+        std::fs::write(&a, b"payload-a").unwrap();
+        std::fs::write(&b, b"payload-b").unwrap();
+        let ia = seed_item(&s, "ia", Some(a.to_str().unwrap())).await;
+        let ib = seed_item(&s, "ib", Some(b.to_str().unwrap())).await;
+
+        let rep = backfill_ids_store(&s, &dir, &[ia], &|_| {}).await;
+        assert_eq!(rep.scanned, 1, "只扫指定的那一条");
+        assert_eq!(rep.hashed, 1);
+        let ha: Option<String> = s
+            .row_opt("SELECT content_hash FROM media_item WHERE id = ?1", params![ia])
+            .await
+            .unwrap()
+            .and_then(|r| r.get::<Option<String>>(0).ok())
+            .flatten();
+        let hb: Option<String> = s
+            .row_opt("SELECT content_hash FROM media_item WHERE id = ?1", params![ib])
+            .await
+            .unwrap()
+            .and_then(|r| r.get::<Option<String>>(0).ok())
+            .flatten();
+        assert_eq!(ha.as_deref(), Some(blob::hash_file(&a).unwrap().as_str()));
+        assert_eq!(hb, None, "未指定的条目必须原样保持 NULL");
+
+        // 幂等：同一批再来一次，扫描集为空（已补过）。
+        let rep2 = backfill_ids_store(&s, &dir, &[ia], &|_| {}).await;
+        assert_eq!(rep2.scanned, 0);
+        assert_eq!(rep2.hashed, 0);
+
+        // 空 ids = 零事（不能退化成全库）。
+        let rep3 = backfill_ids_store(&s, &dir, &[], &|_| {}).await;
+        assert_eq!(rep3.scanned, 0, "空 ids 必须零扫描");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 回填**只**给真实存在的文件算 hash：缺文件的跳过并计数，已算过的不再进扫描集。

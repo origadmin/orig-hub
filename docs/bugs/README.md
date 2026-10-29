@@ -561,6 +561,11 @@
 | BUG-543 | 详情栏监控状态在标题行内且为纯文本——应在 header 右端，形态为下拉选中（可写） | fixed | shell |
 | BUG-544 | 收藏（Saved Messages）内容不可见（`bot_api_dialog_id()` 对 self user 返回 None 被误杀）；t.me 帖子链接无法详情内嵌 | partial | engine+shell |
 | BUG-545 | 监控状态缺第三态「自动入库」：`monitored_channel` 无去向列、`monitor.rs` 无入库调用点（目标暂定收藏） | open | engine+shell |
+| BUG-546 | TG 入库重试 502：`tg_control` 把上游 404/409 折叠成 502 且响应体为空；错误提示暴露 `tg%3A230` 编码 | open | engine+shell |
+| BUG-547 | 入库弹窗把列删了（7 列→3 列，日期/状态进 title）——用户要的是状态词标准化，不是删列；已完成行仍画进度条 | fixed | shell |
+| BUG-548 | 已入库图片（hasBytes + registered_unslotted）仍可勾选下载；语义应为「入库后不可选，删除走剧集详情」 | fixed | shell |
+| BUG-549 | 来源块缺 hash（存量 content_hash 为空）/ 文件路径 / 文件信息；同 hash 多来源无标注，无法判断一致性 | open | engine+shell |
+| BUG-550 | 下载列表行卡两套样式：正常行有链接尾行，TG 入库行缺「TG 入库 + 链接跳转（来源标识）」 | open | shell |
 
 
 ## 历史欠账
