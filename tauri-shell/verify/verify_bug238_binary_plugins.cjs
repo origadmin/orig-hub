@@ -9,6 +9,12 @@
  *   C3 关于页渲染 about-binary-ytdlp 卡：本机未装 ⇒ 「未安装」+ 红点——**缺席不隐藏**；
  *      若某天装了 yt-dlp，此断言自动切换为「已安装」（读值断言，不写死字面）。
  *   C4 binary 卡无端口/启停控件（§1.7：binary 无启停语义）。
+ *   C5 ffmpeg 卡正文带版本与路径。
+ *   E1 播放引擎页渲染 engine-binary-ffmpeg / engine-binary-ytdlp（用户 2026-10-30
+ *      报障「配置里没有任何反应」根因 = 引擎页只剩 M5 占位 ⇒ 修复后此处必须有卡）。
+ *   E2 旧 M5 占位文案（「本区块将在 M5 填充」）在引擎页**消失**（反向证伪）。
+ *   E3 daemon 不可达时引擎页显示 engine-binary-unavailable 提示（「取不到 ≠ 没有」，
+ *      不隐藏区块）—— 此检查仅代码审查保证，活体验证走 E1/E2。
  *
  * 反向证伪（验牙）：旧 daemon 的 plugins[] 只有 tg 一条 ⇒ C1 必败；旧前端无 binary 卡
  * ⇒ C2 必败。
@@ -140,6 +146,53 @@ async function main() {
   )
 
   await p.screenshot(path.join(OUT_DIR, 'bug238_about_binary_plugins.png'))
+
+  // E1/E2 —— 播放引擎页（用户实际查看的位置）
+  await p.evaluate(() => document.querySelector('[data-testid="settings-tab-engine"]').click())
+  await p.waitForFunction(() => !!document.querySelector('[data-testid="engine-binary-ffmpeg"]'), {
+    timeout: 20000,
+  })
+  await new Promise((r) => setTimeout(r, 400))
+
+  const engineUi = await p.evaluate(() => {
+    const read = (id) => {
+      const card = document.querySelector(`[data-testid="engine-binary-${id}"]`)
+      if (!card) return null
+      const dot = card.querySelector(`[data-testid="engine-binary-${id}-dot"]`)
+      const status = card.querySelector(`[data-testid="engine-binary-${id}-status"]`)
+      return {
+        text: card.textContent,
+        status: status ? status.textContent.trim() : null,
+        dotCls: dot ? dot.className : null,
+        hasButton: Boolean(card.querySelector('button')),
+      }
+    }
+    const sec = document.querySelector('[data-sec="engine"]')
+    return {
+      ffmpeg: read('ffmpeg'),
+      ytdlp: read('ytdlp'),
+      sectionText: sec ? sec.textContent : '',
+    }
+  })
+
+  ok('E1a 引擎页渲染 engine-binary-ffmpeg 卡', Boolean(engineUi.ffmpeg))
+  ok(
+    'E1b 引擎页 ffmpeg 状态词=「已安装」且绿点',
+    engineUi.ffmpeg?.status === '已安装' && /bg-success/.test(engineUi.ffmpeg?.dotCls ?? ''),
+    `${engineUi.ffmpeg?.status} ${engineUi.ffmpeg?.dotCls?.slice(0, 40)}`,
+  )
+  ok(
+    'E1c 引擎页 ytdlp 状态词 ∈ {已安装, 未安装}（读值断言，不恒绿）',
+    engineUi.ytdlp?.status === '未安装' || engineUi.ytdlp?.status === '已安装',
+    engineUi.ytdlp?.status,
+  )
+  ok('E1d 引擎页 binary 卡无启停按钮（不放不可用控件）', engineUi.ffmpeg?.hasButton === false)
+  ok(
+    'E2 旧 M5 占位文案已从引擎页消失（反向证伪）',
+    !/本区块将在 M5 填充/.test(engineUi.sectionText ?? ''),
+  )
+
+  await p.screenshot(path.join(OUT_DIR, 'bug238_engine_binary_plugins.png'))
 
   await b.close()
 

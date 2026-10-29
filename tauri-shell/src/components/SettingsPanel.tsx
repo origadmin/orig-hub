@@ -62,6 +62,61 @@ const SECTIONS: { id: SettingsSection; labelKey: string; descKey: string }[] = [
   { id: 'about', labelKey: 'sec.about', descKey: 'sec.about.desc' },
 ]
 
+/**
+ * binary 型插件卡片（BUG-238 M-P2）：ffmpeg / yt-dlp 从**注册表**渲染
+ * （`plugins[]` 里 kind==="binary" 的条目），不逐插件手写 —— 新增 binary
+ * 插件 = daemon 注册表加一行，前端零改动。判据（§1.7）：binary 无端口无启停，
+ * `installed` 是唯一可用性事实；来源三档如实显示（BUG-237 §3.4.1）。
+ * 未安装也**不隐藏**（「让错误状态不可表达」：转码/下载不可用必须能在这里找到答案）。
+ * 同一组卡片落在「播放引擎」与「关于」两处：用户在配置里找 ffmpeg 能力状态、
+ * 在关于里查版本，是两条都成立的路径，互不替代。
+ */
+function BinaryPluginCards({
+  plugins,
+  testPrefix,
+}: {
+  plugins: DaemonPlugin[]
+  testPrefix: string
+}) {
+  return (
+    <>
+      {plugins.map((p) => (
+        <SectionCard key={p.id} data-testid={`${testPrefix}-${p.id}`}>
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-fg-strong">
+                {p.label}
+                <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted">
+                  {p.kind}
+                </span>
+              </p>
+              <p className="mt-0.5 truncate text-[11px] text-muted" title={p.path ?? undefined}>
+                {p.installed
+                  ? [p.version, t(`about.binarySource.${p.source ?? 'path'}`), p.path]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : t('about.binaryMissing')}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2 text-xs">
+              <span
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  p.installed ? 'bg-success' : 'bg-danger',
+                )}
+                data-testid={`${testPrefix}-${p.id}-dot`}
+              />
+              <span className="text-fg-mid" data-testid={`${testPrefix}-${p.id}-status`}>
+                {p.installed ? t('about.binaryInstalled') : t('about.binaryMissing')}
+              </span>
+            </div>
+          </div>
+        </SectionCard>
+      ))}
+    </>
+  )
+}
+
 /** 内置分类默认值：必须与 daemon `ClassifyConfig::defaults()` 完全对齐。
  * 分类目录名即磁盘子目录 + classify_rules 键 + 前端筛选值（规范 key），不可随意增删。
  * 旧版的 Audio/Programs/Discs/Torrents/Data/Web 与 daemon 不一致，已统一为
@@ -1512,9 +1567,13 @@ export function SettingsPanel({
           )}
 
           {/*
-            播放引擎区块占位（M0-T07；M5 = BUG-302 填充）。
-            **只放说明、不放控件**：没有探测/安装能力时摆一排开关与下拉，等于给用户
-            一堆点了不动的假控件（BUG-148：实现约束不做成常驻 UI）。
+            播放引擎区块（BUG-238 M-P2 起填充）。
+            binary 插件（ffmpeg / yt-dlp）的**实时探测状态**落在这里 —— 用户报障
+            「配置里没有任何反应」的直接根因就是此区块只剩 M5 占位文案，而探测能力
+            （binary_tool_snapshot）已先行落地。这里只渲染**真实状态**：已安装 = 绿点
+            + 版本 + 来源 + 路径；未安装 = 红点「未安装」，不隐藏。仍然不放**不可用
+            的控件**（路径指定 / 硬件加速 / 受管安装是 M5=BUG-302 的活，摆出来就是
+            BUG-148 的假控件复发）。
           */}
           {activeTab === 'engine' && (
             <div className="mx-auto max-w-2xl space-y-6" data-sec="engine">
@@ -1522,9 +1581,17 @@ export function SettingsPanel({
                 <h3 className="text-lg font-semibold text-fg-strong">{t('engine.heading')}</h3>
                 <SectionDesc>{t('engine.sub')}</SectionDesc>
               </div>
+              {binaryPlugins.length > 0 ? (
+                <BinaryPluginCards plugins={binaryPlugins} testPrefix="engine-binary" />
+              ) : (
+                <SectionCard gap="none" data-testid="engine-binary-unavailable">
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    {t('engine.binaryUnavailable')}
+                  </p>
+                </SectionCard>
+              )}
               <SectionCard gap="none">
-                <p className="text-[13px] font-medium text-fg-strong">{t('engine.placeholderTitle')}</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-muted">{t('engine.placeholderHint')}</p>
+                <p className="text-[11px] leading-relaxed text-muted">{t('engine.residualHint')}</p>
               </SectionCard>
             </div>
           )}
@@ -1658,46 +1725,10 @@ export function SettingsPanel({
 
               {/*
                 binary 型插件（BUG-238 M-P2，用户 2026-10-29 裁定最高优先级）：
-                ffmpeg / yt-dlp 从**注册表**渲染（`plugins[]` 里 kind==="binary" 的条目），
-                不逐插件手写 —— 新增 binary 插件 = daemon 注册表加一行，前端零改动。
-                判据（§1.7）：binary 无端口无启停，`installed` 是唯一可用性事实；
-                来源三档如实显示（手动指定 > 应用内 > 系统 PATH，BUG-237 §3.4.1）。
-                未安装也**不隐藏** —— 「缺席」是用户排查功能失效的第一现场
-                （「让错误状态不可表达」，转码不可用必须能在这里找到答案）。
+                与「播放引擎」区块共用 `BinaryPluginCards` —— 注册表驱动，
+                新增 binary 插件 = daemon 注册表加一行，前端零改动。
               */}
-              {binaryPlugins.map((p) => (
-                <SectionCard key={p.id} data-testid={`about-binary-${p.id}`}>
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-medium text-fg-strong">
-                        {p.label}
-                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted">
-                          {p.kind}
-                        </span>
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] text-muted" title={p.path ?? undefined}>
-                        {p.installed
-                          ? [p.version, t(`about.binarySource.${p.source ?? 'path'}`), p.path]
-                              .filter(Boolean)
-                              .join(' · ')
-                          : t('about.binaryMissing')}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 text-xs">
-                      <span
-                        className={cn(
-                          'h-2 w-2 rounded-full',
-                          p.installed ? 'bg-success' : 'bg-danger',
-                        )}
-                        data-testid={`about-binary-${p.id}-dot`}
-                      />
-                      <span className="text-fg-mid" data-testid={`about-binary-${p.id}-status`}>
-                        {p.installed ? t('about.binaryInstalled') : t('about.binaryMissing')}
-                      </span>
-                    </div>
-                  </div>
-                </SectionCard>
-              ))}
+              <BinaryPluginCards plugins={binaryPlugins} testPrefix="about-binary" />
 
               {/*
                 调试日志（BUG-243）：把**日志路径**摆到关于页，出错时用户照路径就能查，
