@@ -4,7 +4,7 @@ import { Badge } from '../../components/ui/badge'
 import { Progress } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
 import { useTranslation } from '../../i18n'
-import { formatBytes, formatEta, formatSpeed } from '../../lib/utils'
+import {formatBytes, formatEta, formatSpeed, formatStamp} from '../../lib/utils'
 import { getCacheTaskItems } from '../../api/tg'
 import type { GroupManifest } from '../../types'
 import { ingestDisplayName, isCacheActive } from './ingestGroups'
@@ -73,13 +73,6 @@ function kindKey(mediaType?: string | null): string {
   if (mediaType === 'audio') return 'media.kindAudio'
   if (mediaType === 'document') return 'media.kindFile'
   return 'download.ingest.unknownContent'
-}
-
-function stamp(sec: number): string {
-  if (!sec) return '—'
-  const d = new Date(sec * 1000)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 /**
@@ -380,7 +373,7 @@ export function IngestDetailSheet({
               {t('download.ingest.etaLabel', { eta: formatEta(etaSec) })}
             </span>
           )}
-          <span className="font-mono">{stamp(latest.updatedAt)}</span>
+          <span className="font-mono">{formatStamp(latest.updatedAt)}</span>
           {latest.error && (
             <span className="truncate text-danger" title={latest.error}>
               {latest.error}
@@ -786,7 +779,7 @@ export function IngestDetailSheet({
                   >
                     <span className="w-16 shrink-0 font-mono">#{h.id}</span>
                     <span>{t(cacheStatusMeta[h.status]?.key ?? h.status)}</span>
-                    <span className="font-mono">{stamp(h.updatedAt)}</span>
+                    <span className="font-mono">{formatStamp(h.updatedAt)}</span>
                     {h.error && (
                       <span className="truncate text-danger" title={h.error}>
                         {h.error}

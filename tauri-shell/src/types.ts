@@ -32,6 +32,13 @@ export interface DownloadStatus {
   eta: number
   connections: number
   added_at: number
+  /**
+   * 该行**最后一次被更新**的时间（秒）。
+   *
+   * BUG-570：行底「更新时间」读数是行的固定列 —— TG 入库行一直有，引擎下载行没有，
+   * 同一张列表两套读数集合。补齐后两侧共用同一列（其它来源也必须给，不能省略）。
+   */
+  updated_at?: number
   time_taken: number
   avg_speed: number
   /** SSE Completed 事件附加 */

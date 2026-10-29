@@ -129,6 +129,9 @@ export function toEngineStatus(t: ActivityTask): DownloadStatus {
     eta: t.eta ?? 0,
     connections: t.connections ?? 0,
     added_at: t.addedAt ?? t.updated_at,
+    // BUG-570：行底的「更新时间」读数两来源必须同列（TG 行有、引擎行没有 ⇒
+    // 同一张列表两套读数集合）。统一视图每行都带 `updated_at`，这里透传。
+    updated_at: t.updated_at ?? t.addedAt,
     time_taken: t.timeTaken ?? 0,
     avg_speed: t.avgSpeed ?? t.speed ?? 0,
     /**

@@ -134,3 +134,5 @@ python verify/verify_delivery_ttfb.py --compare \
 `verify_multinic.py`、`verify_episode_*`、`verify_bug_*` 等历史验收脚本按原用法使用。
 
 - `verify_bug567_two_phase_add.py` — BUG-567 两阶段添加（201 快返回 / resolving 占位 / error 留行 / 撤销不复活 / 残留 0）。对运行中的 daemon 执行：`python verify_bug567_two_phase_add.py`
+
+- `verify_bug569_tg_control.py` — BUG-569 检查 TG 行 control 动作不再 404（daemon 转发到 `/api/cache/*` 真源），含 orig-tg 新旧前缀对照。对运行中的 daemon 执行：`python verify_bug569_tg_control.py`

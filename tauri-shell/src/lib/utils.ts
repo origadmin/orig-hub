@@ -133,6 +133,19 @@ export function formatTime(ts: number): string {
   })
 }
 
+/**
+ * 列表行里的**时间戳列**（`YYYY-MM-DD HH:mm`）。
+ *
+ * BUG-570：此前 `IngestGroupRow` 与 `IngestDetailSheet` 各写了一份完全同名的私有
+ * `stamp` —— 同一列两种实现。收敛到这一处，两侧都调它。取不到给「—」，不造假数字。
+ */
+export function formatStamp(sec: number): string {
+  if (!sec) return '—'
+  const d = new Date(sec * 1000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 /** URL → 提取文件名 */
 export function filenameFromUrl(url: string): string {
   try {

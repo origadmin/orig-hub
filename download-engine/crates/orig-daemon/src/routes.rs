@@ -913,18 +913,22 @@ async fn tg_control(
     action: &str,
 ) -> Result<serde_json::Value, CtrlErr> {
     let base = format!("http://127.0.0.1:{}", st.tg_port_state());
+    // BUG-569：**一律打新路由组 `/api/cache/*`**（`orig-tg/src/cache.rs::router`，
+    // record 面的唯一真源）。旧别名 `/api/tg/cache/*` 缺 `tasks/:id/retry` —— 走它
+    // 就是恒 404（用户实测 `/api/downloads/tg:234?action=retry` 404 的根因）。
+    // 唯一例外是 `tasks/all`（全量快照），它只在旧别名里存在，见 `activity.rs`。
     let (method, url, body): (&str, String, Option<serde_json::Value>) = match action {
-        "cancel" | "delete" => ("DELETE", format!("{base}/api/tg/cache/tasks/{id}"), None),
-        "retry" => ("POST", format!("{base}/api/tg/cache/tasks/{id}/retry"), None),
+        "cancel" | "delete" => ("DELETE", format!("{base}/api/cache/tasks/{id}"), None),
+        "retry" => ("POST", format!("{base}/api/cache/tasks/{id}/retry"), None),
         // 优先下载（BUG-277）：置顶数值由 orig-tg 算，前端只给意图。
         "prefer" => (
             "POST",
-            format!("{base}/api/tg/cache/tasks/{id}/priority"),
+            format!("{base}/api/cache/tasks/{id}/priority"),
             Some(serde_json::json!({"top": true})),
         ),
         "unprefer" => (
             "POST",
-            format!("{base}/api/tg/cache/tasks/{id}/priority"),
+            format!("{base}/api/cache/tasks/{id}/priority"),
             Some(serde_json::json!({"priority": 0})),
         ),
         "pause" | "resume" => {

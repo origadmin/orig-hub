@@ -1,0 +1,186 @@
+import type { ReactNode } from 'react'
+import { Badge } from '../../components/ui/badge'
+import { Button } from '../../components/ui/button'
+import { Progress } from '../../components/ui/progress'
+import { RowCheckbox } from '../../components/ui/selection-bar'
+
+/**
+ * 下载列表的**唯一行骨架**（BUG-570）。
+ *
+ * 「全部下载」是一张列表，里面的行有两个来源（引擎下载 / TG 入库），但**来源不同
+ * 不等于形态可以不同**：
+ * - 之前 `DownloadItem` 与 `IngestGroupRow` 各写一遍相同的卡片结构（容器 / 头部 /
+ *   复选框 / 标题+徽标 / 次级来源行 / 进度条 / 元信息行 / 明细 Sheet），两边各自演化
+ *   ⇒ 同一张列表两种观感，且没有任何机制阻止继续漂移
+ *   （历史实证 BUG-556：按钮一颗带图标、一颗纯文字）。
+ * - 现在的约定：**骨架只有这一份**，两个来源退化为「数据适配器」，把自己算好的
+ *   值（名称、状态、进度、读数、可行动词、明细 Sheet）喂进来。
+ *   差异只允许出现在**数据**里，不允许出现在**渲染**里。
+ *
+ * 因此本文件是列表行的形态真源：要改行的样式，改这里，两来源一起变。
+ */
+
+export type TaskRowBadgeVariant =
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'default'
+  | 'secondary'
+
+export interface TaskRowAction {
+  key: string
+  label: string
+  title?: string
+  testId?: string
+  onClick: () => void
+}
+
+export interface TaskRowProps {
+  /** 行容器 testid（来源自报：`download-item` / `ingest-group-row`） */
+  testId: string
+  status: string
+  selected: boolean
+  /** 来源自报的附加 data 属性（如入库行的 `data-key` / `data-runs`） */
+  attrs?: Record<string, string | number>
+  selectTestId: string
+  selectAria: string
+  selectTitle: string
+  /** 已完成的行：复选框走「已下载」态 */
+  downloaded?: boolean
+  onToggleSelect?: () => void
+  /** 整行点击 = 打开明细**（两来源同交互：入口是行本身，不是按钮） */
+  onOpenDetail: () => void
+  detailTitle: string
+  name: string
+  nameTitle?: string
+  nameTestId?: string
+  badge: { text: string; variant: TaskRowBadgeVariant }
+  /** 名称行尾部的附加徽标（优先 / 轮次…）—— 数据差异只能从这里进 */
+  badgesExtra?: ReactNode
+  /** 次级来源行（右侧信息：URL / 来源消息 + 外链） */
+  source: ReactNode
+  sourceTestId?: string
+  progress: number
+  active: boolean
+  /** 右侧速度读数（仅在途且有意义时给；给不出就不渲染，避免空占位的假读数） */
+  speedText?: string | null
+  /** 元信息行读数集合（位置、字号全仓统一；内容由来源自己定） */
+  meta: ReactNode
+  /**
+   * 动作按钮。**常驻可见**（不藏 hover）——在途行的「取消」恰恰是用户最需要时
+   * 才找的入口（2026-10-15 TG 侧同型诉求；BUG-320：入口存在但看不见 = 等于没有）。
+   */
+  actions: TaskRowAction[]
+  actionsTestId?: string
+  /** 明细 Sheet（来源各自的明细；关闭由调用方控制） */
+  sheet?: ReactNode
+}
+
+export function TaskRow({
+  testId,
+  status,
+  selected,
+  attrs,
+  selectTestId,
+  selectAria,
+  selectTitle,
+  downloaded = false,
+  onToggleSelect,
+  onOpenDetail,
+  detailTitle,
+  name,
+  nameTitle,
+  nameTestId,
+  badge,
+  badgesExtra,
+  source,
+  sourceTestId,
+  progress,
+  active,
+  speedText,
+  meta,
+  actions,
+  actionsTestId,
+  sheet,
+}: TaskRowProps) {
+  return (
+    <div
+      data-testid={testId}
+      data-status={status}
+      data-selected={selected ? '1' : '0'}
+      {...(attrs ?? {})}
+      className={
+        'cursor-pointer rounded-lg border bg-surface p-4 transition-all duration-200 hover:border-accent/40 hover:bg-surface/80 ' +
+        (selected ? 'border-accent/60 bg-accent/5' : 'border-border-subtle')
+      }
+      onClick={onOpenDetail}
+      title={detailTitle}
+    >
+      <div className="flex items-start justify-between gap-3">
+        {/* 行级选中（BUG-353）：点击只切换选中态、不打开明细 Sheet。 */}
+        <div
+          className="mt-0.5 flex shrink-0 cursor-pointer items-center pl-2 pr-3"
+          onClick={(e) => e.stopPropagation()}
+          title={selectTitle}
+        >
+          {/* BUG-393：行选择框走全仓标准组件（4 态：选中 / 未选 / 已下载 / 已下载+选中）。 */}
+          <RowCheckbox
+            checked={!!selected}
+            downloaded={downloaded}
+            onChange={() => onToggleSelect?.()}
+            testId={selectTestId}
+            ariaLabel={selectAria}
+          />
+        </div>
+
+        {/* 名称 + 状态徽标 + 附加徽标 / 次级来源行 */}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <p className="truncate text-sm font-medium text-fg-strong" title={nameTitle ?? name} data-testid={nameTestId}>
+              {name}
+            </p>
+            <Badge variant={badge.variant}>{badge.text}</Badge>
+            {badgesExtra}
+          </div>
+          <div
+            className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted"
+            data-testid={sourceTestId}
+          >
+            {source}
+          </div>
+        </div>
+
+        {/* 动作按钮（纯文字；stopPropagation 避免触发明细 Sheet） */}
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+          data-testid={actionsTestId}
+        >
+          {actions.map((a) => (
+            <Button key={a.key} size="sm" variant="ghost" onClick={a.onClick} title={a.title} data-testid={a.testId}>
+              {a.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {/* 进度条 + 速度读数（同一行：条占满，速度独立一列。活跃时显示、非活跃隐藏，
+          绝不以「—」假绿占位 —— 见 docs/standards/download-progress.md §3） */}
+      <div className="mt-3 flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <Progress value={progress} animated={active} tone="success" />
+        </div>
+        {speedText ? (
+          <span className="shrink-0 font-mono text-xs tabular-nums text-accent">{speedText}</span>
+        ) : null}
+      </div>
+
+      {/* 元信息读数（全仓同一位置、同一字号） */}
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+        {meta}
+      </div>
+
+      {sheet}
+    </div>
+  )
+}

@@ -58,6 +58,13 @@ pub fn router() -> Router<Arc<AppState>> {
         // `/api/cache/tasks/:id`（仅 DELETE）吃掉；两者的方法也不冲突。
         .route("/api/cache/tasks/retry", post(retry_tasks))
         .route("/api/cache/tasks/cancel", post(cancel_tasks))
+        // BUG-569：这两个 handler 原本只挂在旧别名 `/api/tg/cache/*` 下，导致
+        // `/api/cache/*` 覆盖不全 —— daemon 为了打 retry 不得不混用两套前缀，
+        // 结果打到缺段的那一套 → 404。record 面唯一真源是**本路由组**：
+        // 接着 alias（handler 复用同一个 kernel，零行为分叉），旧别名保持可用
+        // 只为兼容老前端，但不再是转发目标。
+        .route("/api/cache/tasks/:id/priority", post(set_task_priority))
+        .route("/api/cache/tasks/priority", post(set_tasks_priority))
 }
 
 /// 生效的下载目录（运行期设置覆盖 env 默认值）——缓存字节的**唯一可删区**。

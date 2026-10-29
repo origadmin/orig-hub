@@ -1,9 +1,5 @@
-import { useState } from 'react'
-import { Badge } from '../../components/ui/badge'
-import { Button } from '../../components/ui/button'
-import { RowCheckbox } from '../../components/ui/selection-bar'
-import { Progress } from '../../components/ui/progress'
-import { formatBytes } from '../../lib/utils'
+import { useState, type ReactNode } from 'react'
+import {formatBytes, formatStamp} from '../../lib/utils'
 import { hasLibraryLocator, hasTgLocator } from '../../hooks/useGoLibrary'
 import { sourceMessageUrl } from '../../lib/mediaSources'
 import type { TgCacheTask } from '../../types'
@@ -17,6 +13,7 @@ import {
 } from './ingestGroups'
 import { IngestDetailSheet } from './IngestDetailSheet'
 import { useTranslation } from '../../i18n'
+import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
 
 /**
  * TG 入库对象行（BT 类比里的「种子」）。
@@ -36,9 +33,15 @@ import { useTranslation } from '../../i18n'
  * （`ingest-group-header` 的 onClick + title）。不要再长出任何「明细」控件 ——
  * 按钮形态、装饰 `▸`/`▾`、文字链都不行。
  *
- * 与 `DownloadItem`（普通下载行）**并列而非合并**：两侧计量单位、状态词、可执行动作
- * 都不同，硬合成一个组件就会长出「点了没反应」的按钮。显示统一（任务组范式、
- * 条目选择下载模型）见 `docs/design/download-unification-assessment-2026-10-16.md`。
+ * **渲染统一（BUG-570，2026-10-30 用户裁定）**：本组件与 `DownloadItem`
+ * （普通下载行）**共用唯一的行骨架 `TaskRow`**，两侧都退化为「数据适配器」——
+ * 各自把来源数据算成 view-model 后喂给 `TaskRow`，不再自写布局。
+ * 差异只允许在**数据**里（计量单位、状态词、可行动词、读数），不允许在**渲染**里。
+ *
+ * 本文件顶部 2026-10-16 那条「与 DownloadItem **并列而非合并**」的结论（理由：
+ * 两侧计量/状态词/动作不同），连同它在 `docs/design/download-unification-
+ * assessment-2026-10-16.md` 里的论证，已被 2026-10-30 用户原话推翻：
+ * 「列表渲染应该统一才对」。那份文档保留为历史决策记录，**不再约束渲染**。
  *
  * ## 2026-10-15 用户反馈后的补齐（BUG-300 复报）
  *
@@ -68,10 +71,7 @@ import { useTranslation } from '../../i18n'
  */
 
 /** 入库各状态词 → i18n key + 徽标色调（`status` 是 orig-tg **原生**词，不做跨侧归一化）。 */
-const cacheStatusMeta: Record<
-  string,
-  { key: string; variant: 'success' | 'warning' | 'danger' | 'default' | 'secondary' }
-> = {
+const cacheStatusMeta: Record<string, { key: string; variant: TaskRowBadgeVariant }> = {
   queued: { key: 'download.ingest.status.queued', variant: 'secondary' },
   running: { key: 'download.ingest.status.running', variant: 'default' },
   done: { key: 'download.ingest.status.done', variant: 'success' },
@@ -86,13 +86,6 @@ const actionMeta: Record<IngestAction, { key: string; hintKey: string }> = {
   // 优先下载（BUG-277）：语义写在 hint 里 —— 不抢占，只决定「当前任务跑完后接哪一条」。
   prefer: { key: 'download.ingest.action.prefer', hintKey: 'download.ingest.action.preferHint' },
   unprefer: { key: 'download.ingest.action.unprefer', hintKey: 'download.ingest.action.unpreferHint' },
-}
-
-function stamp(sec: number): string {
-  if (!sec) return '—'
-  const d = new Date(sec * 1000)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 interface Props {
@@ -157,205 +150,137 @@ export function IngestGroupRow({
     ? (latest.done / latest.total) * 100
     : 0
 
-  return (
-    <div
-      className={
-        'rounded-lg border bg-surface transition-all duration-200 hover:border-accent/40 ' +
-        (selected ? 'border-accent/60 bg-accent/5' : 'border-border-subtle')
-      }
-      data-testid="ingest-group-row"
-      data-status={latest.status}
-      data-key={group.key}
-      data-runs={runs}
-      data-selected={selected ? '1' : '0'}
-    >
-      {/* ── 折叠头：对象名 + 状态 + 操作 ── */}
-      {/*
-        折叠头整块点击 = 打开明细 Sheet（DLU-T01）。明细按钮与动作按钮都
-        stopPropagation，不拦就会双触发（开 Sheet 后立刻关）。
-      */}
-      <div
-        className="group cursor-pointer p-4"
-        onClick={() => setSheetOpen(true)}
-        title={t('download.ingest.headerTitle')}
-        data-testid="ingest-group-header"
-      >
-        <div className="flex items-start justify-between gap-3">
-          {/* 行级选中：下载域控制面（BUG-353）。点击只切换选中态、不打开明细 Sheet
-              —— stopPropagation 拦掉折叠头整块的 onClick。 */}
-          <label
-            className="mt-0.5 flex shrink-0 cursor-pointer items-center"
-            onClick={(e) => e.stopPropagation()}
-            title={t('download.ingest.selectTitle')}
+  /** 动作集合：唯一决定权在 `ingestActionsFor`（数据源），这里只翻译成按钮。 */
+  const actions: TaskRowAction[] = ingestActionsFor(latest.status, latest.priority ?? 0).map((a) => ({
+    key: a,
+    label: t(actionMeta[a]?.key ?? a),
+    title: t(actionMeta[a]?.hintKey ?? actionMeta[a]?.key ?? a),
+    testId: `ingest-group-action-${a}`,
+    onClick: () => onAction(latest, a),
+  }))
+  /**
+   * 「去媒体库查看」（2026-10-15 用户反馈「入库流水线里面没有跳转查看」）：
+   * 一次入库的终点是媒体库里的成品，出口就该通向成品。只在**已完成**且拿得到
+   * 定位坐标时出现 —— 没入库完成就给这个按钮，点了播不出东西。
+   */
+  if (latest.status === 'done' && hasLibraryLocator(latest)) {
+    actions.push({
+      key: 'golibrary',
+      label: t('download.ingest.goLibrary'),
+      title: t('download.ingest.goLibraryTitle'),
+      testId: 'ingest-group-golibrary',
+      onClick: () => onGoLibrary(latest),
+    })
+  }
+  actions.push({
+    key: 'remove',
+    label: t('download.ingest.remove'),
+    title: t('download.ingest.removeTitle'),
+    testId: 'ingest-group-remove',
+    onClick: () => onRemove(latest),
+  })
+
+  /**
+   * BUG-550：**来源行（第二行）**—— 与 `DownloadItem` 的 URL 行同一位置同一
+   * 字号（`TaskRow` 骨架保证）：普通下载行第二行是「从哪个 URL 来」，TG 入库行
+   * 第二行就是「从哪条 TG 消息来」。左侧固定标「TG 入库」（这行卡的身份），
+   * 右侧可点的「来源消息」跳到 TG 插件并定位到该频道该消息
+   * （`pendingTgFocus`，BUG-305 同一消费端）。解析不出坐标（chatId=0 / 无消息号）
+   * ⇒ 只留身份标签、不渲染死链接。
+   */
+  const msgId = latest.messageIds[0]
+  const canLocate = hasTgLocator(latest) && msgId != null
+  // BUG-558：外链（t.me 深链）=「频道链接」的可见实现。深链形状封在
+  // `lib/mediaSources`（全仓唯一吐 `t.me/c/...` 的地方），这里只调函数、不自拼。
+  const extUrl = canLocate ? sourceMessageUrl('tg', `${latest.chatId}:${msgId}`) : null
+  const source: ReactNode = (
+    <>
+      <span className="shrink-0">{t('download.ingest.tgBadge')}</span>
+      {canLocate ? (
+        <>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onViewInTg?.({ chatId: latest.chatId, messageId: msgId })
+            }}
+            className="min-w-0 truncate text-left hover:text-fg-mid hover:underline"
+            title={t('download.ingest.sourceJumpTitle', {
+              chat: String(latest.chatId),
+              msg: String(msgId),
+            })}
+            data-testid="ingest-group-origin"
           >
-            {/* BUG-393：行选择框走全仓标准组件。 */}
-            <RowCheckbox
-              checked={!!selected}
-              onChange={() => onToggleSelect?.(group.key)}
-              testId="ingest-group-select"
-              ariaLabel={t('download.ingest.selectAria')}
-            />
-          </label>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              {/*
-                BUG-550 复报（2026-10-29）：「TG 入库」标识**只在第二行**（下方来源行）。
-                此前标题行保留 Badge、第二行又放一份 ⇒ 同一标签出现两次 —— 用户原话
-                「入库下面行有了，上面不需要了，我之前说过了**移动**到下面，不是添加」。
-                标题行只留：名称 + 状态徽标（+ 优先/轮次）。
-              */}
-              <p
-                className="truncate text-sm font-medium text-fg-strong"
-                title={latest.title || latest.itemKey}
-                data-testid="ingest-group-name"
-              >
-                {ingestDisplayName(latest)}
-              </p>
-              <Badge variant={meta.variant}>{t(meta.key)}</Badge>
-              {/* 优先下载徽标（BUG-277）：「已优先下载」是这一行的**排序状态**，必须看得见
-                  —— 否则用户点了优先下载，除了列表顺序以外没有任何反馈可核对。 */}
-              {/* BUG-396：徽标判据走唯一源 `hasPriorityPin` —— 终态任务没有优先状态。 */}
-              {hasPriorityPin(latest.status, latest.priority ?? 0) && (
-                <span
-                  className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent"
-                  title={t('download.ingest.prioritizedTitle')}
-                  data-testid="ingest-group-prioritized"
-                >
-                  {t('download.ingest.prioritized')}
-                </span>
-              )}
-              {runs > 1 && (
-                <span
-                  className="shrink-0 text-[10px] text-muted"
-                  title={t('download.ingest.runsTitle')}
-                  data-testid="ingest-group-runs"
-                >
-                  {t('download.ingest.runs', { n: runs })}
-                </span>
-              )}
-            </div>
-            {/*
-              BUG-550：**来源行（第二行）**—— 与 `DownloadItem` 的 URL 行同结构同样式
-              （标题行下、text-xs muted、truncate + title 全文）：普通下载行第二行是
-              「从哪个 URL 来」，TG 入库行第二行就是「从哪条 TG 消息来」。
-              左侧固定标「TG 入库」（这行卡的身份），右侧可点的「来源消息」跳到
-              TG 插件并定位到该频道该消息（`pendingTgFocus`，BUG-305 同一消费端）。
-              解析不出坐标（chatId=0 / 无消息号）⇒ 只留身份标签、不渲染死链接。
-            */}
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
-              <span className="shrink-0">{t('download.ingest.tgBadge')}</span>
-              {(() => {
-                const msgId = latest.messageIds[0]
-                if (!hasTgLocator(latest) || msgId == null) return null
-                const coords = { chatId: latest.chatId, messageId: msgId }
-                // BUG-558：外链（t.me 深链）= 「频道链接」的可见实现。BUG-550 的目标
-                // 写的是「应用内跳转 / t.me 外链同一坐标」，落地时只做了应用内那半边，
-                // 下载行看不到任何真实链接。深链形状封在 `lib/mediaSources`
-                // （全仓唯一吐 `t.me/c/...` 的地方），这里只调函数、不自拼。
-                const extUrl = sourceMessageUrl('tg', `${latest.chatId}:${msgId}`)
-                return (
-                  <>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onViewInTg?.(coords)
-                      }}
-                      className="min-w-0 truncate text-left hover:text-fg-mid hover:underline"
-                      title={t('download.ingest.sourceJumpTitle', {
-                        chat: String(latest.chatId),
-                        msg: String(msgId),
-                      })}
-                      data-testid="ingest-group-origin"
-                    >
-                      {t('download.ingest.viewSource')} · {latest.chatId}#{msgId}
-                    </button>
-                    {extUrl ? (
-                      <a
-                        href={extUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="shrink-0 underline-offset-2 hover:text-fg-mid hover:underline"
-                        title={extUrl}
-                        data-testid="ingest-group-origin-ext"
-                      >
-                        {t('download.ingest.openInBrowser')}
-                      </a>
-                    ) : null}
-                  </>
-                )
-              })()}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-3">
-            {/*
-              明细入口按钮已删除（2026-10-20 用户第三次明确；此前两次：
-              2026-10-16「位置和样式有问题」→ 只改成底部弹出；2026-10-19
-              「下载明细不要按钮，只要选择」→ 只删了条目级逐条「下载」按钮）。
-              用户要的是**没有这个按钮**：入口收回归折叠头整块（下方 div 的
-              onClick + title），Sheet 内容不变。三次诉求只改样式不改结构
-              正是 BUG-320 复报的根因 —— 不要再长一个「明细」控件回来。
-            */}
-            {/*
-              动作按钮**常驻可见**（2026-10-15 用户反馈「下载中的 TG 没有状态控制」）：
-              原先整组 opacity-0 仅 hover 显形，活跃入库行——也就是最需要「取消」的那一行
-              ——在不 hover 时看起来没有任何可控手段。hover 显形适用于低风险次要动作，
-              不适用于「当前唯一能干预正在进行的入库的手段」。
-            */}
-            <div
-              className="flex items-center gap-1"
+            {t('download.ingest.viewSource')} · {latest.chatId}#{msgId}
+          </button>
+          {extUrl ? (
+            <a
+              href={extUrl}
+              target="_blank"
+              rel="noreferrer"
               onClick={(e) => e.stopPropagation()}
-              data-testid="ingest-group-actions"
+              className="shrink-0 underline-offset-2 hover:text-fg-mid hover:underline"
+              title={extUrl}
+              data-testid="ingest-group-origin-ext"
             >
-              {ingestActionsFor(latest.status, latest.priority ?? 0).map((a) => (
-                <Button
-                  key={a}
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onAction(latest, a)}
-                  title={t(actionMeta[a]?.hintKey ?? actionMeta[a]?.key ?? a)}
-                  data-testid={`ingest-group-action-${a}`}
-                >
-                  {t(actionMeta[a]?.key ?? a)}
-                </Button>
-              ))}
-              {/*
-                「去媒体库查看」（2026-10-15 用户反馈「入库流水线里面没有跳转查看」）：
-                一次入库的终点是媒体库里的成品，出口就该通向成品。只在**已完成**且
-                拿得到定位坐标时出现 —— 没入库完成就给这个按钮，点了播不出东西。
-              */}
-              {latest.status === 'done' && hasLibraryLocator(latest) && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onGoLibrary(latest)}
-                  title={t('download.ingest.goLibraryTitle')}
-                  data-testid="ingest-group-golibrary"
-                >
-                  {t('download.ingest.goLibrary')}
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => onRemove(latest)}
-                title={t('download.ingest.removeTitle')}
-                data-testid="ingest-group-remove"
-              >
-                {t('download.ingest.remove')}
-              </Button>
-            </div>
-          </div>
-        </div>
+              {t('download.ingest.openInBrowser')}
+            </a>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  )
 
-        {/* 进度：条目数为主口径；在传且总量已知时用条目内字节进度（会动） */}
-        <div className="mt-3">
-          <Progress value={progress} animated={isActive} tone="success" />
-        </div>
+  /** 名称行尾部的附加徽标：优先 / 轮次 —— 都是数据差异，不动骨架。 */
+  const badgesExtra: ReactNode = (
+    <>
+      {/* 优先下载徽标（BUG-277）：这一行的**排序状态**必须看得见 ——
+          否则用户点了优先下载，除了列表顺序以外没有任何反馈可核对。
+          BUG-396：判据走唯一源 `hasPriorityPin`（终态任务没有优先状态）。 */}
+      {hasPriorityPin(latest.status, latest.priority ?? 0) && (
+        <span
+          className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent"
+          title={t('download.ingest.prioritizedTitle')}
+          data-testid="ingest-group-prioritized"
+        >
+          {t('download.ingest.prioritized')}
+        </span>
+      )}
+      {runs > 1 && (
+        <span
+          className="shrink-0 text-[10px] text-muted"
+          title={t('download.ingest.runsTitle')}
+          data-testid="ingest-group-runs"
+        >
+          {t('download.ingest.runs', { n: runs })}
+        </span>
+      )}
+    </>
+  )
 
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+  return (
+    <TaskRow
+      testId="ingest-group-row"
+      status={latest.status}
+      selected={selected}
+      attrs={{ 'data-key': group.key, 'data-runs': runs }}
+      selectTestId="ingest-group-select"
+      selectAria={t('download.ingest.selectAria')}
+      selectTitle={t('download.ingest.selectTitle')}
+      onToggleSelect={() => onToggleSelect?.(group.key)}
+      onOpenDetail={() => setSheetOpen(true)}
+      detailTitle={t('download.ingest.headerTitle')}
+      name={ingestDisplayName(latest)}
+      nameTitle={latest.title || latest.itemKey}
+      nameTestId="ingest-group-name"
+      badge={{ text: t(meta.key), variant: meta.variant }}
+      badgesExtra={badgesExtra}
+      source={source}
+      progress={progress}
+      active={isActive}
+      meta={
+        <>
+          {/* 读数：条目数为主口径；在传且总量已知时叠加条目内字节进度（会动） */}
           <span className="font-mono text-fg-mid" data-testid="ingest-group-progress">
             {latest.done} / {latest.total}
             {t('download.ingest.entriesUnit')}
@@ -370,7 +295,7 @@ export function IngestGroupRow({
               {t('download.ingest.bytesReceived', { size: formatBytes(latest.itemBytes!) })}
             </span>
           )}
-          <span className="font-mono">{stamp(latest.updatedAt)}</span>
+          <span className="font-mono">{formatStamp(latest.updatedAt)}</span>
           {latest.error && (
             <span className="truncate text-danger" title={latest.error}>
               {latest.error}
@@ -386,17 +311,19 @@ export function IngestGroupRow({
               {t('tg.reasonRestarted')}
             </span>
           )}
-        </div>
-      </div>
-
-      {/* 明细 Sheet（DLU-T01：底部弹出，替代原行内展开区） */}
-      {sheetOpen && (
-        <IngestDetailSheet
-          group={group}
-          onDownloadSelected={onDownloadSelected}
-          onClose={() => setSheetOpen(false)}
-        />
-      )}
-    </div>
+        </>
+      }
+      actions={actions}
+      actionsTestId="ingest-group-actions"
+      sheet={
+        sheetOpen ? (
+          <IngestDetailSheet
+            group={group}
+            onDownloadSelected={onDownloadSelected}
+            onClose={() => setSheetOpen(false)}
+          />
+        ) : undefined
+      }
+    />
   )
 }

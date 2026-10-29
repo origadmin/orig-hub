@@ -584,6 +584,8 @@
 | BUG-566 | 普通下载行动作按钮全消失（toEngineStatus 漏映射 actions） | fixed | shell |
 | BUG-567 | 添加下载流程时序反了：应「先落记录 → 解析 → 更新文件名/大小」 | fixed | engine+shell |
 | BUG-568 | /api/downloads 请求爆炸（短时间 1w+）：兜底拉取自激成环 | fixed | shell |
+| BUG-569 | TG 行 control 转发打废弃路由前缀：`tg:*?action=retry` 恒 404 | fixed | engine |
+| BUG-570 | 下载列表两来源行走不同渲染组件（视觉形态不一致） | fixed | shell |
 
 
 ## 历史欠账

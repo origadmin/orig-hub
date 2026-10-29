@@ -272,3 +272,4 @@
 | accept_series_album_060.cjs | shell+engine | S2 |
 | accept_single_snapshot_564.cjs | download+engine | S2 |
 | accept_failed_tree_565_566.cjs | download | S2 |
+| accept_row_uniform_570.cjs | download | S2 |
