@@ -285,18 +285,34 @@ export interface DaemonConfig {
  * 字段与插件无关：新增插件（BB/其他）走同一形状，前端渲染逻辑不用改。
  */
 export interface DaemonPlugin {
-  /** 稳定标识（`tg` / `bb` …）—— 前端**唯一**的识别依据 */
+  /** 稳定标识（`tg` / `ffmpeg` / `ytdlp` …）—— 前端**唯一**的识别依据 */
   id: string
   /** 展示名（界面文案真源，前端不自己写「Telegram」） */
   label: string
-  /** 用户是否开启（持久化在 daemon 配置里） */
+  /**
+   * 运行形态（interfaces.md §1.7）：`service` = 长驻服务（有启停/端口/健康）、
+   * `binary` = 按任务调用的单体二进制（无端口无启停，`installed` 是它的可用性）。
+   * 缺省 = `service`（兼容旧快照）。
+   */
+  kind?: 'service' | 'binary' | 'library' | 'script'
+  /** 数据供给声明（§1.6），subset of {tasks, health, control} */
+  provides?: string[]
+  /** 用户是否开启（持久化在 daemon 配置里）。binary 型 = 「可用（已安装）」的如实值 */
   enabled: boolean
-  /** 子服务是否实际在跑（daemon 探活） */
-  running: boolean
-  /** 子服务实际监听端口（daemon 是唯一真源；可能被 env 迁移或保留区顺延） */
+  /** 子服务是否实际在跑（daemon 探活）。binary 型不下发该字段 */
+  running?: boolean
+  /** 子服务实际监听端口（daemon 是唯一真源；可能被 env 迁移或保留区顺延）。binary 型无 */
   port?: number
   /** 最近一次拉起/自愈失败的原因（null = 最近一次成功） */
   lastError?: string | null
+  /** binary 型：是否已在本机解析到可执行文件（三档来源探测，BUG-237 §3.4.1） */
+  installed?: boolean
+  /** binary 型：解析来源档 `manual`（env 指定）/ `managed`（应用内 bin）/ `path`（系统 PATH） */
+  source?: 'manual' | 'managed' | 'path' | null
+  /** binary 型：`--version` 首行 */
+  version?: string | null
+  /** binary 型：解析到的可执行文件绝对路径 */
+  path?: string | null
   /**
    * 链路健康 + 自愈历史（BUG-351）：`restarts`/`lastRestartAt` 让界面能如实说
    * 「最近重启过 N 次」—— 只有瞬时 `running` 时，「系统每 5 分钟重启一次」

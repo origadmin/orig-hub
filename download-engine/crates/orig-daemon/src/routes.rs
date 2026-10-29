@@ -1107,17 +1107,193 @@ struct PluginSpec {
     id: &'static str,
     /// 展示名（界面文案的唯一来源，前端不再自己写「Telegram」）。
     label: &'static str,
+    /// 运行形态（`interfaces.md` §1.7）：`service` = 长驻服务（spawn+探活自愈）、
+    /// `binary` = 按任务调用的单体二进制（无端口、无启停子进程、进程即终）。
+    kind: &'static str,
+    /// 数据供给声明（`interfaces.md` §1.6）：`provides ⊆ {tasks, health, control}`。
+    /// binary 型现阶段不供数据面（ffmpeg 转码事件走 push 属 M-P2 任务），空集。
+    provides: &'static [&'static str],
 }
 
 const PLUGIN_TG: &str = "tg";
 
-const PLUGINS: &[PluginSpec] = &[PluginSpec { id: PLUGIN_TG, label: "Telegram" }];
+const PLUGINS: &[PluginSpec] = &[
+    PluginSpec {
+        id: PLUGIN_TG,
+        label: "Telegram",
+        kind: "service",
+        provides: &["tasks", "health", "control"],
+    },
+    // BUG-238（用户 2026-10-29 裁定 ffmpeg 插件最高优先级）：binary 型首批两插件。
+    // 注册即对前端可见（设置-关于从注册表渲染，不再逐个手写）；ffmpeg 转码
+    // 能力本身在 orig-tg 既有链路上，这里先落「身份 + 探测 + 呈现」。
+    PluginSpec {
+        id: "ffmpeg",
+        label: "FFmpeg",
+        kind: "binary",
+        provides: &[],
+    },
+    PluginSpec {
+        id: "ytdlp",
+        label: "yt-dlp",
+        kind: "binary",
+        provides: &[],
+    },
+];
+
+// ---- binary 型插件探测（BUG-238 M-P2 设置面） ----
+
+/// binary 插件（ffmpeg / yt-dlp）的探测结果。 camelCase：前端契约边界。
+#[derive(Debug, Clone, serde::Serialize)]
+struct BinaryToolStatus {
+    installed: bool,
+    /// 解析来源（BUG-237 §3.4.1 三档来源，手动 > 托管 > 系统 PATH）：
+    /// `manual` = env 显式指定 / `managed` = 应用内 bin / `path` = 系统 PATH。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'static str>,
+    /// `<bin> --version` 首行（ffmpeg 用 `-version`）；探测失败缺省。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+}
+
+/// 应用内 bin 目录（BUG-572 同款推导）：`%LOCALAPPDATA%\OrigHub\bin`，
+/// 缺失时按 `%USERPROFILE%\AppData\Local` 确定性推导。
+fn app_bin_dir() -> Option<std::path::PathBuf> {
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        if !l.trim().is_empty() {
+            return Some(
+                std::path::PathBuf::from(l)
+                    .join("OrigHub")
+                    .join("bin"),
+            );
+        }
+    }
+    std::env::var("USERPROFILE").ok().and_then(|u| {
+        let u = u.trim().to_string();
+        (!u.is_empty())
+            .then(|| {
+                std::path::PathBuf::from(u)
+                    .join("AppData")
+                    .join("Local")
+                    .join("OrigHub")
+                    .join("bin")
+            })
+    })
+}
+
+/// 纯函数解析链（便于单测，不读 env 无副作用）：explicit(手动) → managed(应用内 bin) →
+/// path(系统 PATH 逐目录)。返回 `(路径, 来源档)`。
+fn resolve_binary_tool_from(
+    exe: &str,
+    explicit: Option<&str>,
+    app_bin: Option<&std::path::Path>,
+    path_var: Option<&str>,
+) -> Option<(std::path::PathBuf, &'static str)> {
+    // ① 手动：env 指定路径必须真实存在才算，否则顺延下一档（不让配置指错路把
+    //    「PATH 里明明有」的兜底吞掉）。
+    if let Some(v) = explicit {
+        let p = orig_core::paths::expand_tilde(v.trim());
+        if p.is_file() {
+            return Some((p, "manual"));
+        }
+    }
+    // ② 托管：应用内 bin（安装器/托管安装的落点）。
+    if let Some(d) = app_bin {
+        let p = d.join(exe);
+        if p.is_file() {
+            return Some((p, "managed"));
+        }
+    }
+    // ③ 系统 PATH：逐目录 stat（不做 CreateProcess 探测，stat 已足够且无副作用）。
+    if let Some(path_var) = path_var {
+        for dir in path_var.split(';') {
+            if dir.trim().is_empty() {
+                continue;
+            }
+            let p = std::path::Path::new(dir).join(exe);
+            if p.is_file() {
+                return Some((p, "path"));
+            }
+        }
+    }
+    None
+}
+
+/// 版本探测：`ffmpeg/ffprobe` 用 `-version`，其余（yt-dlp 等）用 `--version`。
+/// 3s 超时兜底；只取 stdout 首行（版本串恒在首行）。
+async fn binary_tool_version(p: &std::path::Path, exe: &str) -> Option<String> {
+    let arg = if exe.starts_with("ffmpeg") || exe.starts_with("ffprobe") {
+        "-version"
+    } else {
+        "--version"
+    };
+    let out = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new(p).arg(arg).output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_string())
+}
+
+/// 探测 + 30s TTL 缓存（`/api/config` 是高频端点，子进程探测不能每次都跑）。
+/// 失败结果同样缓存：未安装是稳定事实，逐请求重探纯属浪费。
+static BINARY_STATUS_CACHE: OnceLock<RwLock<Option<(Instant, std::collections::HashMap<&'static str, BinaryToolStatus>)>>> =
+    OnceLock::new();
+
+async fn binary_plugin_statuses() -> std::collections::HashMap<&'static str, BinaryToolStatus> {
+    let slot = BINARY_STATUS_CACHE.get_or_init(|| RwLock::new(None));
+    if let Some((at, map)) = slot.read().unwrap().as_ref() {
+        if at.elapsed() < Duration::from_secs(30) {
+            return map.clone();
+        }
+    }
+    let mut map = std::collections::HashMap::new();
+    for spec in PLUGINS.iter().filter(|s| s.kind == "binary") {
+        let (exe, env_var) = match spec.id {
+            "ffmpeg" => ("ffmpeg.exe", "ORIG_FFMPEG_PATH"),
+            // yt-dlp 官方发布名 yt-dlp.exe；兼容 .exe 缺省的 POSIX 形态。
+            "ytdlp" => ("yt-dlp.exe", "ORIG_YTDLP_PATH"),
+            _ => continue,
+        };
+        let resolved = resolve_binary_tool_from(
+            exe,
+            std::env::var(env_var).ok().as_deref(),
+            app_bin_dir().as_deref(),
+            std::env::var("PATH").ok().as_deref(),
+        );
+        let status = match resolved {
+            Some((p, tier)) => BinaryToolStatus {
+                installed: true,
+                source: Some(tier),
+                version: binary_tool_version(&p, exe).await,
+                path: Some(p.to_string_lossy().into_owned()),
+            },
+            None => BinaryToolStatus {
+                installed: false,
+                source: None,
+                version: None,
+                path: None,
+            },
+        };
+        map.insert(spec.id, status);
+    }
+    *slot.write().unwrap() = Some((Instant::now(), map.clone()));
+    map
+}
 
 /// 插件运行态快照（`/api/config` 与启停/重启端点的**同一份**出参）。
 ///
 /// 字段名用 camelCase：这是给前端消费的契约，与其它 HTTP 边界一致（BUG 族：
 /// snake/camel 混用会让参数被静默忽略）。`health` 只有实现了链路巡检的插件才有。
 async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
+    // binary 型探测整体一次（带 30s 缓存），循环里只查表。
+    let binaries = binary_plugin_statuses().await;
     let mut out = Vec::with_capacity(PLUGINS.len());
     for spec in PLUGINS {
         // 监督器按 id 分派：目前只有 TG 一家实现了 spawn/探活/自愈。
@@ -1128,38 +1304,54 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
         let enabled = if spec.id == PLUGIN_TG {
             let v = st.config.read().unwrap().tg_enabled;
             v
+        } else if spec.kind == "binary" {
+            // binary 型无用户启停语义（§1.7）：`enabled` 如实 = 「可用」= 已安装。
+            binaries.get(spec.id).map(|s| s.installed).unwrap_or(false)
         } else {
             false
-        };
-        let (running, port, last_error, health) = if spec.id == PLUGIN_TG {
-            (
-                st.tg_is_running().await,
-                st.tg_port_state(),
-                st.tg_last_error(),
-                Some(st.tg_link_status()),
-            )
-        } else {
-            (false, 0u16, None, None)
         };
         let mut entry = serde_json::json!({
             "id": spec.id,
             "label": spec.label,
+            "kind": spec.kind,
+            "provides": spec.provides,
             "enabled": enabled,
-            "running": running,
-            "port": port,
-            "lastError": last_error,
         });
-        if let Some(h) = health {
-            // BUG-351：链路健康 + 自愈历史（`restarts`/`lastRestartAt` 让界面能如实说
-            // 「最近重启过 N 次」，而不是在几百 ms 的重启窗口里恒绿）。
-            entry["health"] = serde_json::json!({
-                "linkDown": h["link_down"],
-                "downStreak": h["down_streak"],
-                "confirmsRequired": h["confirms_required"],
-                "restarts": h["restarts"],
-                "lastRestartAt": h["last_restart_at"],
-                "reason": h["reason"],
-            });
+        if spec.kind == "binary" {
+            // binary 型：无端口、无启停子进程（§1.7）—— 不发 port/running，
+            // 发安装事实（来源档/版本/路径），设置页据此渲染。
+            if let Some(s) = binaries.get(spec.id) {
+                entry["installed"] = serde_json::json!(s.installed);
+                entry["source"] = serde_json::json!(s.source);
+                entry["version"] = serde_json::json!(s.version);
+                entry["path"] = serde_json::json!(s.path);
+            }
+        } else {
+            let (running, port, last_error, health) = if spec.id == PLUGIN_TG {
+                (
+                    st.tg_is_running().await,
+                    st.tg_port_state(),
+                    st.tg_last_error(),
+                    Some(st.tg_link_status()),
+                )
+            } else {
+                (false, 0u16, None, None)
+            };
+            entry["running"] = serde_json::json!(running);
+            entry["port"] = serde_json::json!(port);
+            entry["lastError"] = serde_json::json!(last_error);
+            if let Some(h) = health {
+                // BUG-351：链路健康 + 自愈历史（`restarts`/`lastRestartAt` 让界面能如实说
+                // 「最近重启过 N 次」，而不是在几百 ms 的重启窗口里恒绿）。
+                entry["health"] = serde_json::json!({
+                    "linkDown": h["link_down"],
+                    "downStreak": h["down_streak"],
+                    "confirmsRequired": h["confirms_required"],
+                    "restarts": h["restarts"],
+                    "lastRestartAt": h["last_restart_at"],
+                    "reason": h["reason"],
+                });
+            }
         }
         out.push(entry);
     }
@@ -1467,6 +1659,14 @@ async fn put_plugin_enabled(
             format!("unknown plugin id: {id}"),
         ));
     }
+    // binary 型无启停语义（§1.7：按任务调用、进程即终）——启停只对 service 型成立。
+    // 一动词一端点 + 非法输入 422：把「不能启停的插件」表达为契约错误而非假成功。
+    if PLUGINS.iter().any(|p| p.id == id && p.kind != "service") {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("plugin {id} is not start/stop-able (kind != service)"),
+        ));
+    }
     // 目前只有 TG 一家有监督器；新增插件在此加分支（前端无感）。
     if req.enabled {
         {
@@ -1509,6 +1709,13 @@ async fn post_plugin_restart(
         return Err((
             StatusCode::NOT_FOUND,
             format!("unknown plugin id: {id}"),
+        ));
+    }
+    // binary 型无重启语义（§1.7）：短命进程、按任务 spawn，没有「重启」对象。
+    if PLUGINS.iter().any(|p| p.id == id && p.kind != "service") {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("plugin {id} is not restart-able (kind != service)"),
         ));
     }
     let enabled = st.config.read().unwrap().tg_enabled;
@@ -1731,6 +1938,71 @@ pub(crate) fn now_secs() -> i64 {
 mod tests {
     use super::next_free_path;
     use std::path::{Path, PathBuf};
+
+    // ---- BUG-238 M-P2：binary 插件解析链（三档来源，纯函数） ----
+
+    fn touch(dir: &Path, name: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, b"x").unwrap();
+        p
+    }
+
+    #[test]
+    fn binary_tool_manual_tier_wins_and_requires_existing_file() {
+        let d = tmp_dir("bin-manual");
+        let real = touch(&d, "ffmpeg.exe");
+        // 手动档指向存在的文件 ⇒ 命中 manual。
+        let got = super::resolve_binary_tool_from(
+            "ffmpeg.exe",
+            Some(real.to_str().unwrap()),
+            None,
+            None,
+        );
+        assert_eq!(got.unwrap().1, "manual");
+        // 手动档指向**不存在**的文件 ⇒ 不得吞掉后续档位（顺延）。
+        let got = super::resolve_binary_tool_from(
+            "ffmpeg.exe",
+            Some("Z:/no/such/ffmpeg.exe"),
+            None,
+            None,
+        );
+        assert!(got.is_none());
+    }
+
+    #[test]
+    fn binary_tool_managed_before_path() {
+        let d = tmp_dir("bin-managed");
+        let p = touch(&d, "yt-dlp.exe");
+        let path_dirs = format!("{};C:\\Windows", d.to_str().unwrap());
+        // 托管档（应用内 bin）先于 PATH 命中。
+        let got = super::resolve_binary_tool_from(
+            "yt-dlp.exe",
+            None,
+            Some(&d),
+            Some(&path_dirs),
+        )
+        .unwrap();
+        assert_eq!(got.0, p);
+        assert_eq!(got.1, "managed");
+        // 无托管位时 PATH 命中。
+        let got = super::resolve_binary_tool_from(
+            "yt-dlp.exe",
+            None,
+            None,
+            Some(&path_dirs),
+        )
+        .unwrap();
+        assert_eq!(got.0, p);
+        assert_eq!(got.1, "path");
+    }
+
+    #[test]
+    fn binary_tool_all_tiers_miss_is_none() {
+        let got =
+            super::resolve_binary_tool_from("yt-dlp.exe", None, None, Some("C:\\definitely\\no"));
+        assert!(got.is_none());
+    }
 
     fn tmp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("orig-daemon-routes-{tag}-{}", std::process::id()));

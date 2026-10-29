@@ -15,6 +15,7 @@ import {
   saveDownloadConfig,
   saveProxyConfig,
   verifyProxy,
+  type DaemonPlugin,
 } from '../api/daemon'
 import {
   addManagedRoot,
@@ -334,6 +335,14 @@ export function SettingsPanel({
       })
   }
 
+  /**
+   * binary 型插件运行态（BUG-238 M-P2）：`/api/config` 的 `plugins[]` 里 `kind==="binary"`
+   * 的条目（ffmpeg / yt-dlp），关于页按注册表渲染 —— **不再逐插件手写卡片**
+   * （BUG-238 设计裁决：设置页遍历注册表，TG 状态是 service 型的既有特化卡）。
+   * 探测在 daemon 侧带 30s 缓存，前端零成本。
+   */
+  const [binaryPlugins, setBinaryPlugins] = useState<DaemonPlugin[]>([])
+
   useEffect(() => {
     loadClassify()
     loadProxy()
@@ -358,6 +367,8 @@ export function SettingsPanel({
         setManualRoot(c.manual_download_root ?? '')
         setEffectiveRoot(c.effective_download_root ?? '')
         setLibRoot(c.library_root ?? '')
+        // binary 插件（ffmpeg/yt-dlp）：同一份 config 快照，零额外请求。
+        setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary'))
         // 下载目录的**唯一真源是引擎**（它决定文件实际落哪，BUG-234）：
         // 引擎值（含「空 = 未配置」）**双向**对齐本地镜像与编辑态。
         //
@@ -1644,6 +1655,49 @@ export function SettingsPanel({
                   </p>
                 ) : null}
                             </SectionCard>
+
+              {/*
+                binary 型插件（BUG-238 M-P2，用户 2026-10-29 裁定最高优先级）：
+                ffmpeg / yt-dlp 从**注册表**渲染（`plugins[]` 里 kind==="binary" 的条目），
+                不逐插件手写 —— 新增 binary 插件 = daemon 注册表加一行，前端零改动。
+                判据（§1.7）：binary 无端口无启停，`installed` 是唯一可用性事实；
+                来源三档如实显示（手动指定 > 应用内 > 系统 PATH，BUG-237 §3.4.1）。
+                未安装也**不隐藏** —— 「缺席」是用户排查功能失效的第一现场
+                （「让错误状态不可表达」，转码不可用必须能在这里找到答案）。
+              */}
+              {binaryPlugins.map((p) => (
+                <SectionCard key={p.id} data-testid={`about-binary-${p.id}`}>
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-fg-strong">
+                        {p.label}
+                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted">
+                          {p.kind}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px] text-muted" title={p.path ?? undefined}>
+                        {p.installed
+                          ? [p.version, t(`about.binarySource.${p.source ?? 'path'}`), p.path]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : t('about.binaryMissing')}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-xs">
+                      <span
+                        className={cn(
+                          'h-2 w-2 rounded-full',
+                          p.installed ? 'bg-success' : 'bg-danger',
+                        )}
+                        data-testid={`about-binary-${p.id}-dot`}
+                      />
+                      <span className="text-fg-mid" data-testid={`about-binary-${p.id}-status`}>
+                        {p.installed ? t('about.binaryInstalled') : t('about.binaryMissing')}
+                      </span>
+                    </div>
+                  </div>
+                </SectionCard>
+              ))}
 
               {/*
                 调试日志（BUG-243）：把**日志路径**摆到关于页，出错时用户照路径就能查，

@@ -60,7 +60,7 @@ function tgServiceFromPlugins(
   return {
     known: true,
     enabled: p.enabled,
-    running: p.running,
+    running: p.running ?? false,
     port: p.port ?? null,
     lastError: p.lastError ?? null,
     link: h
