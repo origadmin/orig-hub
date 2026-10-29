@@ -5,6 +5,7 @@ import { RowCheckbox } from '../../components/ui/selection-bar'
 import { Progress } from '../../components/ui/progress'
 import { formatBytes } from '../../lib/utils'
 import { hasLibraryLocator, hasTgLocator } from '../../hooks/useGoLibrary'
+import { sourceMessageUrl } from '../../lib/mediaSources'
 import type { TgCacheTask } from '../../types'
 import {
   ingestActionsFor,
@@ -247,22 +248,42 @@ export function IngestGroupRow({
                 const msgId = latest.messageIds[0]
                 if (!hasTgLocator(latest) || msgId == null) return null
                 const coords = { chatId: latest.chatId, messageId: msgId }
+                // BUG-558：外链（t.me 深链）= 「频道链接」的可见实现。BUG-550 的目标
+                // 写的是「应用内跳转 / t.me 外链同一坐标」，落地时只做了应用内那半边，
+                // 下载行看不到任何真实链接。深链形状封在 `lib/mediaSources`
+                // （全仓唯一吐 `t.me/c/...` 的地方），这里只调函数、不自拼。
+                const extUrl = sourceMessageUrl('tg', `${latest.chatId}:${msgId}`)
                 return (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onViewInTg?.(coords)
-                    }}
-                    className="min-w-0 truncate text-left hover:text-fg-mid hover:underline"
-                    title={t('download.ingest.sourceJumpTitle', {
-                      chat: String(latest.chatId),
-                      msg: String(msgId),
-                    })}
-                    data-testid="ingest-group-origin"
-                  >
-                    {t('download.ingest.viewSource')} · {latest.chatId}#{msgId}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onViewInTg?.(coords)
+                      }}
+                      className="min-w-0 truncate text-left hover:text-fg-mid hover:underline"
+                      title={t('download.ingest.sourceJumpTitle', {
+                        chat: String(latest.chatId),
+                        msg: String(msgId),
+                      })}
+                      data-testid="ingest-group-origin"
+                    >
+                      {t('download.ingest.viewSource')} · {latest.chatId}#{msgId}
+                    </button>
+                    {extUrl ? (
+                      <a
+                        href={extUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="shrink-0 underline-offset-2 hover:text-fg-mid hover:underline"
+                        title={extUrl}
+                        data-testid="ingest-group-origin-ext"
+                      >
+                        {t('download.ingest.openInBrowser')}
+                      </a>
+                    ) : null}
+                  </>
                 )
               })()}
             </div>

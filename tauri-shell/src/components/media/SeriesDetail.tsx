@@ -852,18 +852,10 @@ export function SeriesDetail(props: {
             「N 集」计数右移到行尾；顶栏那颗由新位**取代** —— 本行只留返回。
             样式不变（`primary` 实心），testid `series-play-all` 不变。
           */}
-          <div className="flex items-center gap-2">
-            <Button
-              variant={TONE_VARIANT.secondary}
-              size="xs"
-              className="h-7 w-fit gap-1 px-2 text-[12px]"
-              onClick={props.onBack}
-              data-testid="series-back"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              {t('media.series.back')}
-            </Button>
-          </div>
+          {/* BUG-557（2026-10-29 提案 1，supersede BUG-476d/511/532 的「独立一行」）：
+              「返回」迁入**标题行左端**（见下方 `series-title` 行），不再单占一行。
+              导航贴标题（位置的起点）语义更顺，与 `buttons.md` §1「标题与功能按钮同行」
+              同构；样式沿用 BUG-269「返回 → secondary(outline)」，尺寸对齐标题行 `sm`。 */}
           {/* 总览海报：宽高比 ≥ 16:9 + self-start（§3.1.1 / BUG-171 根因 2 沿用）。
               封面 = **纯展示**：不叠播放覆盖钮（BUG-486 撤过一次、BUG-529 用户 2026-10-29
               再判「放在图上是完全错误的回退」—— 两次否决，别再试第三次）。 */}
@@ -893,13 +885,27 @@ export function SeriesDetail(props: {
               BUG-486：行尾不再放 7x7 icon 孤框编辑钮 —— 无文字无对象语境的悬空
               圆框违反动作可读性底线（用户「什么逻辑,给个框? 什么设计,标准呢?」）。
               剧集编辑入口迁到介绍块（编辑对象 = 这张总览卡的内容，见下方）。 */}
-          <h3
-            className="min-w-0 truncate text-[15px] font-semibold leading-snug text-fg-strong"
-            title={detail.title}
-            data-testid="series-title"
-          >
-            {detail.title}
-          </h3>
+          {/* BUG-557（2026-10-29 提案 1）：标题行 = 返回（左，导航）+ 标题（右，主内容），
+              同一行。`justify-between` 不需要 —— 标题 `flex-1 truncate` 自然吃满剩余宽。 */}
+          <div className="flex items-center gap-2">
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="sm"
+              className="shrink-0"
+              onClick={props.onBack}
+              data-testid="series-back"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t('media.series.back')}
+            </Button>
+            <h3
+              className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-snug text-fg-strong"
+              title={detail.title}
+              data-testid="series-title"
+            >
+              {detail.title}
+            </h3>
+          </div>
           <p className="text-[11px] text-muted" data-testid="series-meta">
             {kindLabel(detail.kind)}
             {detail.year ? ` · ${detail.year}` : ''} ·{' '}

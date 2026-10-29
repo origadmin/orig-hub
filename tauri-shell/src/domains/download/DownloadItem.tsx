@@ -159,27 +159,23 @@ export function DownloadItem({
           }
           onClick={(e) => e.stopPropagation()}
         >
+          {/* BUG-556（2026-10-29 用户截图）：动作按钮**纯文字**，与 TG 入库行
+              （`IngestGroupRow`）同形 ——「下载组件样式不一致」的根因就是本行曾给
+              每颗按钮加 SVG 前缀（删除 74px）而入库行是纯文字（48px），同一张列表
+              两种按钮形态。统一到纯文字：`buttons.md` §3 只要求「有可见文字」，
+              图标是可选项；去掉后两行按钮同宽同形。 */}
           {can('pause') && (
             <Button size="sm" variant="ghost" onClick={() => pause(item.id)} title={t('download.item.pause')}>
-              <svg className="mr-1 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8 5v14M16 5v14" />
-              </svg>
               {t('download.item.pause')}
             </Button>
           )}
           {can('resume') && (
             <Button size="sm" variant="ghost" onClick={() => resume(item.id)} title={t('download.item.resume')}>
-              <svg className="mr-1 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86a1 1 0 0 0-1.5.86z" />
-              </svg>
               {t('download.item.resume')}
             </Button>
           )}
           {can('cancel') && (
             <Button size="sm" variant="ghost" onClick={() => cancel(item.id)} title={t('download.item.cancel')}>
-              <svg className="mr-1 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M18 6 6 18M6 6l12 12" />
-              </svg>
               {t('download.item.cancel')}
             </Button>
           )}
@@ -195,9 +191,6 @@ export function DownloadItem({
               onClick={() => retry(item.id)}
               title={t('download.item.retryTitle')}
             >
-              <svg className="mr-1 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" />
-              </svg>
               {t('download.item.retry')}
             </Button>
           )}
@@ -214,23 +207,14 @@ export function DownloadItem({
               {item.status === 'completed' && isTauri() && item.dest_path && (
                 <>
                   <Button size="sm" variant="ghost" onClick={() => { void handleReveal(); }} title={t('download.item.revealTitle')}>
-                    <svg className="mr-1 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2" />
-                    </svg>
                     {t('download.item.openFile')}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => { void handleOpenDir(); }} title={t('download.item.openDirTitle')}>
-                    <svg className="mr-1 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-                    </svg>
                     {t('download.item.openDir')}
                   </Button>
                 </>
               )}
               <Button size="sm" variant="ghost" onClick={() => remove(item.id)} title={t('download.item.delete')}>
-                <svg className="mr-1 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />
-                </svg>
                 {t('download.item.delete')}
               </Button>
             </>
