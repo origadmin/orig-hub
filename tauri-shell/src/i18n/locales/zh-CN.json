@@ -204,6 +204,8 @@
   "download.ingest.errTgUnavailable": "TG 入库任务暂时无法读取",
   "download.ingest.etaLabel": "剩余 {eta}",
   "download.ingest.goLibrary": "去媒体库查看",
+  "download.ingest.viewSource": "来源消息",
+  "download.ingest.sourceJumpTitle": "在 TG 中查看来源：频道 {chat} 消息 {msg}",
   "download.ingest.goLibraryTitle": "在媒体库中查看这批内容的成品",
   "download.ingest.headerTitle": "查看条目明细 / 历史批次",
   "download.ingest.helpAria": "使用说明",

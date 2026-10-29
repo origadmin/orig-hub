@@ -123,6 +123,64 @@ async function main() {
     const doneCount = m.rows.filter((r) => r.state === 'done').length
     if (doneCount === 0) notes.push('本组没有已完成行，547-③ 未被真正 exercised（恒绿风险）')
 
+    // 548-补：全选框三态（全选 / 半选 / 未选 —— 用户 2026-10-29 第三点）。
+    // RowCheckbox 契约：aria-checked = true / 'mixed' / false，data-indeterminate 标记半选。
+    const selState = () =>
+      page.evaluate(() => {
+        const box = document.querySelector('[data-testid="ingest-sheet-select-all-box"]')
+        if (!box) return null
+        return {
+          aria: box.getAttribute('aria-checked'),
+          indet: box.getAttribute('data-indeterminate'),
+        }
+      })
+    const selectableIdx = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('[data-testid="ingest-sheet-entry"]')]
+      return rows
+        .map((li, i) => ({ li, i }))
+        .filter(({ li }) => li.getAttribute('data-bytes') === '0')
+        .map(({ i }) => i)
+    })
+    if (selectableIdx.length === 0) {
+      notes.push('本组没有可选行，全选三态无法 exercised')
+    } else {
+      const s0 = await selState()
+      // 选中 1 行（有 ≥2 可选行时 ⇒ 半选；只有 1 行时 ⇒ 全选）
+      await page.evaluate((i) => {
+        const rows = [...document.querySelectorAll('[data-testid="ingest-sheet-entry"]')]
+        rows[i].click()
+      }, selectableIdx[0])
+      await delay(200)
+      const s1 = await selState()
+      await page.evaluate((i) => {
+        const rows = [...document.querySelectorAll('[data-testid="ingest-sheet-entry"]')]
+        rows[i].click()
+      }, selectableIdx[0])
+      await delay(200)
+      const s2 = await selState()
+      if (!s0 || !s1 || !s2) {
+        fails.push('548: 全选框缺失（ingest-sheet-select-all-box）')
+      } else {
+        // 打开时缺字节条目**默认全选**（BUG-327 裁定），故 s0 可为 true 或 false ——
+        // 断言做**相对**校验：点一下翻转、再点回来；≥2 可选行时中间态必须是半选。
+        if (s1.aria === s0.aria) {
+          fails.push(`548: 选中 1 行后全选态未翻转（${s0.aria} → ${s1.aria}）`)
+        }
+        if (s2.aria !== s0.aria) {
+          fails.push(`548: 再点一次未回到初态（${s1.aria} → ${s2.aria}，初态 ${s0.aria}）`)
+        }
+        if (selectableIdx.length >= 2) {
+          if (s1.aria !== 'mixed') {
+            fails.push(`548: 选中 1/${selectableIdx.length} 行后全选态应为 mixed，实际 ${s1.aria}`)
+          } else if (s1.indet !== '1') {
+            fails.push('548: 半选态 data-indeterminate 未标记')
+          }
+        } else {
+          notes.push('本组只有 1 条可选行 ⇒ 半选态不可达（全选/未选两态已验证）')
+        }
+      }
+    }
+
     console.log(
       JSON.stringify({ pass: fails.length === 0, fails, notes, rowCount: m.rows.length, measured: m }, null, 2),
     )

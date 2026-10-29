@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { DownloadStatus } from '../../types'
 import type { DlFilter } from '../../nav'
 import { DownloadItem } from './DownloadItem'
@@ -66,6 +66,12 @@ interface Props {
    * 播放器弹出，用户从没到达过成品所在的地方。宿主没给时只在本地起播，能力不消失。
    */
   onOpenMedia?: () => void
+  /**
+   * BUG-550：「来源消息」跳转的跨域出口（切到 TG 插件视图）。
+   * 与 `onOpenMedia`（handleOpenMedia）对称 —— MainLayout 的 `handleOpenTg`，
+   * 域间零直接 import（设计原则 4）。
+   */
+  onOpenTg?: () => void
 }
 
 /**
@@ -87,11 +93,11 @@ type DLRow =
   | { kind: 'engine'; item: DownloadStatus }
   | { kind: 'ingest'; group: IngestGroup }
 
-export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
+export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }: Props) {
   /* 计数文案走 i18n（BUG-406）：裸数字「2」没有上下文，用户不知道它数的是什么。
      本文件其余按钮文案仍是历史硬编码中文（不在本条范围），新文案不再添一份。 */
   const { t, language } = useTranslation()
-  const { setError, cancel, retry } = useStore()
+  const { setError, cancel, retry, setPendingTgFocus } = useStore()
   const { groups, loading, error, unavailable, downloadUnavailable, refresh, run, remove } = ingest
   /**
    * BUG-353：下载域的**选中**控制面。
@@ -126,6 +132,20 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
   useEffect(() => {
     refresh()
   }, [refresh])
+
+  /**
+   * BUG-550：「来源消息」应用内跳转 —— 两步同媒体库的 `viewInTg`（BUG-305）：
+   * ①把来源坐标设进 store 正向焦点（TgPanel 消费：选频道 + 定位消息 + 高亮）；
+   * ②经 nav 契约切到 tg 域（`onOpenTg` 是 MainLayout 的唯一跨域通道）。
+   * 稳定引用（useCallback）：`IngestGroupRow` memo，每次渲染新函数等于 memo 白做。
+   */
+  const viewInTg = useCallback(
+    (coords: { chatId: number; messageId: number }) => {
+      setPendingTgFocus(coords)
+      onOpenTg?.()
+    },
+    [setPendingTgFocus, onOpenTg],
+  )
 
   /**
    * 引擎任务按树档过滤。**条件不在本文件写第二份** —— 侧栏徽标与状态栏读数
@@ -544,6 +564,7 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia }: Props) {
                 onGoLibrary={(task) => {
                   void goLibrary(task)
                 }}
+                onViewInTg={viewInTg}
                 onDownloadSelected={(chatId, messageIds) => {
                   void downloadSelected(chatId, messageIds)
                 }}

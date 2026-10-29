@@ -565,7 +565,7 @@
 | BUG-547 | 入库弹窗把列删了（7 列→3 列，日期/状态进 title）——用户要的是状态词标准化，不是删列；已完成行仍画进度条 | fixed | shell |
 | BUG-548 | 已入库图片（hasBytes + registered_unslotted）仍可勾选下载；语义应为「入库后不可选，删除走剧集详情」 | fixed | shell |
 | BUG-549 | 来源块缺 hash（存量 content_hash 为空）/ 文件路径 / 文件信息；同 hash 多来源无标注，无法判断一致性 | open | engine+shell |
-| BUG-550 | 下载列表行卡两套样式：正常行有链接尾行，TG 入库行缺「TG 入库 + 链接跳转（来源标识）」 | open | shell |
+| BUG-550 | 下载列表行卡两套样式：正常行有链接尾行，TG 入库行缺「TG 入库 + 链接跳转（来源标识）」 | fixed | shell |
 
 
 ## 历史欠账

@@ -450,6 +450,8 @@ function fmtClock(ts: number): string {
                   // 视图，按钮照样渲染（死按钮，用户原话「跳转查看」没实现）。
                   // 视图 state 在本组件，接线只能是这一个回调（与 handleOpenTg 同理）。
                   onOpenMedia={handleOpenMedia}
+                  // BUG-550：「来源消息」跳转的出口 —— 与 onOpenMedia 对称的跨域通道。
+                  onOpenTg={handleOpenTg}
                 />
               </ErrorBoundary>
             ) : (

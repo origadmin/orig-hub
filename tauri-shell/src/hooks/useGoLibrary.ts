@@ -95,3 +95,13 @@ export function useGoLibrary(opts: {
 export function hasLibraryLocator(task: TgCacheTask): boolean {
   return task.chatId !== 0 && task.messageIds.length > 0
 }
+
+/**
+ * 「有没有 TG 来源坐标」—— 与 [`hasLibraryLocator`] 同一实现、同一判据。
+ *
+ * BUG-550 给入库行加「来源消息」跳转（下载域 → TG 面板）时复用它：坐标判据只有一份
+ * （`chatId !== 0 && messageIds.length > 0`），跳媒体库与跳 TG 用的是同一对
+ * `chat:msg` 坐标 —— 判据分叉就会出现「能去媒体库却跳不了 TG」的怪行。
+ * 单独起名是因为语义不同：这里是「能定位到来源消息」，不是「成品已入库」。
+ */
+export const hasTgLocator = hasLibraryLocator

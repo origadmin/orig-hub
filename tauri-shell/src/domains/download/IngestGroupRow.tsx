@@ -4,7 +4,7 @@ import { Button } from '../../components/ui/button'
 import { RowCheckbox } from '../../components/ui/selection-bar'
 import { Progress } from '../../components/ui/progress'
 import { formatBytes } from '../../lib/utils'
-import { hasLibraryLocator } from '../../hooks/useGoLibrary'
+import { hasLibraryLocator, hasTgLocator } from '../../hooks/useGoLibrary'
 import type { TgCacheTask } from '../../types'
 import {
   ingestActionsFor,
@@ -101,6 +101,14 @@ interface Props {
   /** 「去媒体库查看」：就地起播成品并把焦点交给媒体库（共享 hook，见 `useGoLibrary`） */
   onGoLibrary: (task: TgCacheTask) => void
   /**
+   * BUG-550：「来源消息」跳转（应用内切到 TG 插件并定位到该频道该消息）。
+   *
+   * 由 `DownloadPanel` 接线（`setPendingTgFocus` + MainLayout 的 `onOpenTg`），
+   * 与媒体库的 `viewInTg`（BUG-305）同一套坐标与消费端 —— TgPanel 只认
+   * `pendingTgFocus` 一个信号源。宿主没给时只显示来源文本、不渲染链接。
+   */
+  onViewInTg?: (coords: { chatId: number; messageId: number }) => void
+  /**
    * 批量下载**勾选的**条目（BT 式选择，2026-10-19 用户裁定）。
    *
    * 只承载勾选项的 messageId 列表；逐条按钮已在 Sheet 内移除。后端幂等
@@ -123,6 +131,7 @@ export function IngestGroupRow({
   onAction,
   onRemove,
   onGoLibrary,
+  onViewInTg,
   onDownloadSelected,
   selected = false,
   onToggleSelect,
@@ -218,6 +227,39 @@ export function IngestGroupRow({
                   {t('download.ingest.runs', { n: runs })}
                 </span>
               )}
+            </div>
+            {/*
+              BUG-550：**来源行（第二行）**—— 与 `DownloadItem` 的 URL 行同结构同样式
+              （标题行下、text-xs muted、truncate + title 全文）：普通下载行第二行是
+              「从哪个 URL 来」，TG 入库行第二行就是「从哪条 TG 消息来」。
+              左侧固定标「TG 入库」（这行卡的身份），右侧可点的「来源消息」跳到
+              TG 插件并定位到该频道该消息（`pendingTgFocus`，BUG-305 同一消费端）。
+              解析不出坐标（chatId=0 / 无消息号）⇒ 只留身份标签、不渲染死链接。
+            */}
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
+              <span className="shrink-0">{t('download.ingest.tgBadge')}</span>
+              {(() => {
+                const msgId = latest.messageIds[0]
+                if (!hasTgLocator(latest) || msgId == null) return null
+                const coords = { chatId: latest.chatId, messageId: msgId }
+                return (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onViewInTg?.(coords)
+                    }}
+                    className="min-w-0 truncate text-left hover:text-fg-mid hover:underline"
+                    title={t('download.ingest.sourceJumpTitle', {
+                      chat: String(latest.chatId),
+                      msg: String(msgId),
+                    })}
+                    data-testid="ingest-group-origin"
+                  >
+                    {t('download.ingest.viewSource')} · {latest.chatId}#{msgId}
+                  </button>
+                )
+              })()}
             </div>
           </div>
 

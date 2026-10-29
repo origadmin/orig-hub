@@ -204,6 +204,8 @@
   "download.ingest.errTgUnavailable": "Ingest tasks are temporarily unavailable",
   "download.ingest.etaLabel": "ETA {eta}",
   "download.ingest.goLibrary": "Open in library",
+  "download.ingest.viewSource": "Source message",
+  "download.ingest.sourceJumpTitle": "View source in Telegram: chat {chat} message {msg}",
   "download.ingest.goLibraryTitle": "View the finished items of this batch in the library",
   "download.ingest.headerTitle": "Item details / past batches",
   "download.ingest.helpAria": "How this works",
