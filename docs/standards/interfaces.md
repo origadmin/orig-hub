@@ -168,19 +168,24 @@ daemon → 插件：请求捕获（pull）——按注册表路由，禁止按�
 2. **`service` 型**：即现状 orig-tg 模式，§1.2–§1.6 全部适用（端口、控制代理、
    SourceHealth、监管自愈）。**现存四处 `tg:` 硬编码是 service 型的债务实现**，
    泛化后 TG 只是 service 型的首个用例，不是特例。
-3. **`library` 型**：FFI 调用在 daemon 进程内执行 ⇒ 库崩溃 = daemon 崩溃。
-   强约束：仅接受无 panic 边界的受信库，或经子进程包裹隔离后降级为 binary 型语义；
-   接入任何 library 型插件前必须先批隔离方案，**默认拒绝进程内直载**。
-4. **`script` 型**：跑在 web 壳层，不经过 daemon 进程 ⇒ 不能直接声明 provides
-   （daemon 无法路由到它）；其数据交互必须经壳层 → daemon 契约面。能力清单
-   （可调用的壳 API、存储、网络白名单）与安全边界在接入首个 script 插件前另行立项。
+3. **`library` 型**（2026-10-29 拍板 A，详见 roadmap §M-P4）：重定义为**库宿主**——
+   一个专门服务 .so 类插件的宿主插件（daemon 子进程加载 .so 并代为暴露 `/api/plugin/*`
+   端点，运行语义 = service 型特例；FFI/ABI 边界消解为 IPC 契约，崩溃隔离天然成立）。
+   **默认不开启**（enabled=false）：service 型（TG 模式）为当前主路径；仅接受第一方
+   编译产物，第三方 .so 一律拒绝。
+4. **`script` 型**（2026-10-29 拍板，FluxDown 同构）：嵌入式 JS 沙箱解释器（QuickJS 同类）
+   执行，脚本无 DOM/进程/文件系；UI 为声明式组件树交宿主渲染。能力 = 基础面
+   （HTTP 默认仅公网/KV/临时文件/日志）+ 逐项权限授权（任务创建/resolver/auth/订阅源/
+   界面扩展/后台常驻），装后默认停用、更新加权限重问、风险三档、审计日志、熔断、
+   fail-closed；分发仅本地导入 + 哈希。拍板清单见 plugin-system-roadmap §M-P4。
 
 **PluginSpec 扩展**：`{ id, label, kind, provides }`，`kind ∈ {service, binary, library, script}`
 （缺省 `service` 兼容现状）；`/api/plugins` 快照与 `/api/config.plugins[]` 如实下发 `kind`，
 前端按 kind 渲染不同的启停/诊断形态（binary 无端口无重启，script 无启停子进程）。
 
 **里程碑计划**：见 `docs/design/plugin-system-roadmap-2026-10-29.md`（M-P0～M-P4，
-BUG-520 地基 → 类型模型+注册表泛化 → ffmpeg binary 型接入 → TG 消硬编码回归验证 → script/library 延期项）。
+BUG-520 地基 → 类型模型+注册表泛化 → ffmpeg binary 型接入 → TG 消硬编码回归验证 →
+script/library 已拍板待真实用例）。
 
 ---
 
