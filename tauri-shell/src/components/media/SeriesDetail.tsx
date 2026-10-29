@@ -92,7 +92,6 @@ import { Button, TONE_VARIANT } from '../ui/button'
 import { RowCheckbox } from '../ui/selection-bar'
 import { useTranslation } from '../../i18n'
 import { seriesLabel } from '../../lib/displayTitle'
-import { resolveDisplayName } from '../../lib/displayName'
 import { formatBytes } from '../../lib/utils'
 
 /**
@@ -135,6 +134,29 @@ function sourceQualityText(s: {
     )
   }
   if (s.size && s.size > 0) parts.push(formatBytes(s.size, 0))
+  return parts.join(' · ')
+}
+
+/**
+ * BUG-528：来源的**内容指纹 + 文件信息**（视频无标题，来源靠 hash + 文件属性辨识）。
+ *
+ * 只拼有数据的部分；`contentHash` 由后端下发（`EpisodeSourceRef.contentHash`），
+ * 未下发时退化为文件信息（size / 分辨率 / 码率 / 时长）；全缺 ⇒ 空串（调用方退 `#id`）。
+ */
+function sourceFingerprint(s: {
+  contentHash?: string | null
+  size?: number | null
+  width?: number | null
+  height?: number | null
+  bitrateKbps?: number | null
+  duration?: number | null
+}): string {
+  const parts: string[] = []
+  if (s.contentHash) parts.push(s.contentHash.slice(0, 12))
+  if (s.size && s.size > 0) parts.push(formatBytes(s.size, 0))
+  if (s.width && s.height && s.width > 0 && s.height > 0) parts.push(`${s.width}×${s.height}`)
+  if (s.bitrateKbps && s.bitrateKbps > 0) parts.push(`${s.bitrateKbps}kbps`)
+  if (s.duration && s.duration > 0) parts.push(fmtDuration(s.duration))
   return parts.join(' · ')
 }
 
@@ -304,24 +326,6 @@ export function SeriesDetail(props: {
     effectiveFocusedId != null
       ? detail.episodes.find((e) => e.id === effectiveFocusedId) ?? null
       : null
-
-  /**
-   * 当前聚焦集的显名（D24-A / BUG-310）：走**唯一**解析函数 ——
-   * 「用户自定义集名 ＞ 剧名+集号（单集用剧名）＞ 来源原文」。
-   * 右栏聚焦标题无左列，故用完整三层（含剧名+集号）。
-   */
-  const curDisplayName = cur
-    ? resolveDisplayName({
-        episode: {
-          season: cur.season,
-          episodeNo: cur.episodeNo,
-          episodeNoEnd: cur.episodeNoEnd,
-          title: cur.title,
-        },
-        series: { title: detail.title },
-        seriesEpisodeCount: detail.episodes?.length ?? null,
-      })
-    : null
 
   /**
    * BUG-514：**备用源** = `cur.sources` 去掉当前这一条本身。
@@ -693,15 +697,20 @@ export function SeriesDetail(props: {
               此处回归该裁定：标准 Button + ArrowLeft 图标，仍置卡片顶部、封面之上
               （位置语义 = 导航，不与下方动作争权重）。testid `series-back` 保留。 */}
           {/*
-            BUG-511：返回与播放全部**同一行**，各占两端。
+            BUG-511：返回与播放全部**同一行**。
 
             用户 2026-10-29 截图标注：返回在左上、旁边那一行右端是空的，而播放全部
             漂在封面右上角（视觉上掉到第二行、贴着海报）——「两个框正确，错误都标出来了」。
             BUG-495 把播放全部放到「封面右上角」，在窄栏里必然与返回**换行**，于是
             「导航在左、主操作在右」这种最普通的一条工具带被拆成两行。现在合成一行：
             导航靠左、主操作靠右，封面回到纯展示（既不是按钮也不承载动作）。
+
+            BUG-529（2026-10-29 用户当场裁定，**推翻本档此前的「封面覆盖钮」方案**）：
+            原话「原本是想在『缓存缺失 0 集』左边，但是放在返回右边目前也没问题。
+            **放在图上是完全错误的回退**」。⇒ 播放入口留在这一行、紧邻返回右侧；
+            封面**永远**不叠播放覆盖钮（BUG-486 已撤过一次，这是第二次否决）。
           */}
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
@@ -712,12 +721,14 @@ export function SeriesDetail(props: {
               <ArrowLeft className="h-3.5 w-3.5" />
               {t('media.series.back')}
             </Button>
-            {/* BUG-511：起点 = 首个可播集（BUG-262 判据不变） */}
+            {/* 播放全部 = 本栏主操作，紧邻导航右侧（不与返回分居两端、不上封面）。
+                起点 = **首个可播集**（BUG-262 判据不变：不是 episodes[0] ——
+                图片集不进播放序列、也未必有字节）。有文字有边框（buttons.md §3）。 */}
             {playEps.length > 0 ? (
               <Button
-                variant={TONE_VARIANT.primary}
+                variant={TONE_VARIANT.secondary}
                 size="xs"
-                className="h-7 shrink-0 gap-1 px-2 text-[12px]"
+                className="h-7 w-fit gap-1 px-2 text-[12px]"
                 onClick={() => {
                   const first = playEps[0]
                   if (first) props.onPlay(detail.episodes.indexOf(first), true)
@@ -731,9 +742,8 @@ export function SeriesDetail(props: {
             ) : null}
           </div>
           {/* 总览海报：宽高比 ≥ 16:9 + self-start（§3.1.1 / BUG-171 根因 2 沿用）。
-              BUG-486：封面**不再**放播放覆盖钮 —— 用户两次明示「播放全部放在下面、
-              和单集播放距离不是很远」（见选集器列表下方那颗 `series-play-all`）；
-              BUG-476e 的「海报即播放入口」形态创新违背明示位置语义，撤销。 */}
+              封面 = **纯展示**：不叠播放覆盖钮（BUG-486 撤过一次、BUG-529 用户 2026-10-29
+              再判「放在图上是完全错误的回退」—— 两次否决，别再试第三次）。 */}
           <div
             className="relative aspect-video w-full overflow-hidden rounded-lg bg-surface-2 self-start"
             data-testid="series-cover"
@@ -847,14 +857,16 @@ export function SeriesDetail(props: {
                 ) : null}
               </div>
             ) : (
-              /* 介绍空态：可编辑空位（R4 判据）—— 不出现首集介绍文本 */
+              /* BUG-526：介绍是内容，编辑入口贴着内容本身 —— 空态给可点占位区，
+                 不再渲染「＋ 添加剧集介绍」独立按钮（把编辑表达成「新建按钮」是语义错位）。 */
               <button
                 type="button"
                 onClick={() => setEditingSeries(true)}
-                className="self-start rounded px-1.5 py-0.5 text-[10.5px] text-accent hover:bg-accent/10"
+                title={t('media.series.editMeta')}
+                className="w-full self-start rounded border border-dashed border-border-subtle/70 px-2 py-1.5 text-left text-[12px] text-muted hover:border-accent/50 hover:text-fg-mid"
                 data-testid="series-desc-edit"
               >
-                {t('media.addSeriesDesc')}
+                {t('media.descEmptySeries')}
               </button>
             )}
           </div>
@@ -1039,15 +1051,8 @@ export function SeriesDetail(props: {
                     onClick={() => {
                       setFocusedEpisodeId(ep.id)
                       setEditNonce(0)
-                      // BUG-404：聚焦某集时把集级信息并入标题栏面包屑
-                      // （「剧名 › S1E3 单集标题」），ContextBar 再前缀「剧集 ›」。
-                      const epCrumb = episodeRowTitle(ep, detail)
-                      // BUG-404 / BUG-517：聚焦某集时面包屑尾节 = 清洗后的单集标题（单一
-                      // token）。禁止用 `系列名 › 集名` 链式拼接 —— 那会让面包屑变成 4 级，
-                      // 违反「文件管理 剧集 标题」3 固定位铁律。
-                      useStore.getState().setFilesCrumb(
-                        epCrumb ? cleanTitle(epCrumb).text : cleanTitle(detail.title).text,
-                      )
+                    // BUG-527：分集无标题，标题栏（面包屑）只显示固定槽位号 S1E1 / S1E1-3。
+                    useStore.getState().setFilesCrumb(episodeSlotLabel(ep))
                     }}
                     className={`grid w-full grid-cols-[auto_1fr_auto] items-center gap-2 rounded-md px-2 py-1.5 text-left ${
                       on ? 'bg-accent/10' : 'hover:bg-surface-2'
@@ -1073,7 +1078,7 @@ export function SeriesDetail(props: {
                       on ? 'font-semibold text-accent' : 'text-fg-mid'
                     }`}
                   >
-                    {episodeRowTitle(ep, detail)}
+                    {episodeSlotLabel(ep)}
                   </span>
                     {/* BUG-254：有字节 → 显示时长；无字节 → 显示「未缓存」标记（不显时长）。
                         BUG-261（用户裁定「点击缺失内容直接进行缓存」）：标记直接发起缓存。
@@ -1271,8 +1276,10 @@ export function SeriesDetail(props: {
               )
             })}
           </div>
-          {/* 播放全部已上移到总览封面右上角（BUG-495 翻转 BUG-486「放列表下方」旧裁定；
-              testid `series-play-all` 保留在封面处，verify 脚本无需改动）。 */}
+          {/* 播放全部的最终位置（BUG-529，用户 2026-10-29 当场裁定）：
+              顶栏工具带、**紧邻返回右侧**，有文字有边框。
+              历史上挪过三次（BUG-495 封面右上角 → BUG-511 顶栏两端 → BUG-529 曾试封面中央被否），
+              现在锁定在这一处：不放图上、不分居两端。testid `series-play-all` 未变，verify 脚本无需改动。 */}
         </aside>
 
         {/* ============ 右栏：当前单集显示与编辑 ============ */}
@@ -1288,28 +1295,16 @@ export function SeriesDetail(props: {
                   BUG-350：头部只留「是什么」（标题 + 槽位标签 + 元信息），
                   编辑入口下移到主区动作条 —— 头部不再混入操作控件。 */}
               <div data-zone="header" className="flex min-w-0 flex-wrap items-center gap-2">
+                {/* BUG-527：分集无标题，右栏聚焦标题只显示固定槽位号 S1E1 / S1E1-3；
+                    不再拼「剧名 S1E2」（supersede BUG-367 的分集合并口径），
+                    也不再另挂一枚重复的槽位徽标（BUG-513 的去重问题随之消失）。 */}
                 <h3
                   className="min-w-0 flex-1 truncate text-[16px] font-semibold text-fg-strong"
-                  title={editingEpisode ? episodeSlotLabel(cur) : curDisplayName ?? ''}
+                  title={episodeSlotLabel(cur)}
                   data-testid="episode-focus-title"
                 >
-                  {/* BUG-203：编辑态只显槽位标签 —— 标题正在下方表单里被编辑，
-                      顶部再渲染一份就是用户看到的「重叠重复 2 行」。 */}
-                  {editingEpisode ? episodeSlotLabel(cur) : curDisplayName}
+                  {episodeSlotLabel(cur)}
                 </h3>
-                {/*
-                  BUG-513：槽位徽标只在标题**没有**携带同一集号时出现。
-
-                  BUG-367 定下「多集剧所有显名层都带 ` S1E{n}` 后缀」，于是右栏标题
-                  已经是「剧名 S1E2」；徽标再写一次 S1E2 ⇒ 同一行同一信息出现两遍
-                  （用户反复报「S1E1 突兀」）。去重判据沿用 BUG-367 的全等口径
-                  （`endsWith(' ' + label)`），单集剧/标题未带集号时徽标仍在，信息不丢。
-                */}
-                {curDisplayName && curDisplayName.endsWith(` ${episodeSlotLabel(cur)}`) ? null : (
-                  <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 font-mono text-[10.5px] text-accent">
-                    {episodeSlotLabel(cur)}
-                  </span>
-                )}
                 <span className="shrink-0 text-[11px] text-muted">
                   {/* BUG-254：无字节的本集不显示时长（假信息）。 */}
                   {!isPhotoEpisode(cur) && cur.duration != null && hasMediaBytes(cur) ? `${fmtDuration(cur.duration)} · ` : ''}
@@ -1614,7 +1609,7 @@ export function SeriesDetail(props: {
                   <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent">
                     {t('media.episode.sourcePrimary')}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-fg-strong">{cur.title || `#${cur.itemId}`}</span>
+                  <span className="min-w-0 flex-1 truncate text-fg-strong" data-testid="episode-source-fingerprint">{sourceFingerprint(cur) || `#${cur.itemId}`}</span>
                   {/* BUG-113：主版本也要能看见自己的画质 —— 否则「切不切」没有可比对象。 */}
                   {sourceQualityText(cur) ? (
                     <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
@@ -1639,6 +1634,20 @@ export function SeriesDetail(props: {
                       用户分不出哪个会离开应用 —— 外链改「在浏览器打开」
                       （新键 media.episode.openInBrowser；testid/href 形状不变，
                       BUG-285 判据①a 不回归，①d 的文案值由本登记 supersede）。 */}
+                  {/* BUG-523：主版本行也要能「先看一眼」。逐源预览能力早已存在
+                      （onPreviewSource → previewSourceItem → openViewer），此前只接到
+                      拆分对话框一个消费点 ⇒ 用户面对多源只能「盲选」主版本。
+                      必须走 openViewer（BUG-490 播放唯一入口），本块不自绘 <video>。 */}
+                  {props.onPreviewSource ? (
+                    <button
+                      type="button"
+                      onClick={() => props.onPreviewSource?.(cur.itemId)}
+                      className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      data-testid="episode-source-preview"
+                    >
+                      {t('media.episode.previewSource')}
+                    </button>
+                  ) : null}
                   {curTgAt && props.onViewInTg ? (
                     <button
                       type="button"
@@ -1675,7 +1684,7 @@ export function SeriesDetail(props: {
                           key={s.itemId}
                           className="flex items-center gap-2 rounded border border-border-subtle/70 px-2 py-1 text-[11px]"
                         >
-                          <span className="min-w-0 flex-1 truncate text-fg-mid">{s.title || `#${s.itemId}`}</span>
+                          <span className="min-w-0 flex-1 truncate text-fg-mid" data-testid="episode-source-fingerprint">{sourceFingerprint(s) || `#${s.itemId}`}</span>
                           {/* BUG-113：这一条比主版本更清晰时才给徽标（`isBest` 由引擎按
                               「主 + 全部备用源」全组比较得出，主版本最高时全为 false）。 */}
                           {s.isBest ? (
@@ -1690,6 +1699,18 @@ export function SeriesDetail(props: {
                             <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
                               {sourceQualityText(s)}
                             </span>
+                          ) : null}
+                          {/* BUG-523：备用源行同样逐源预览 —— 「这条到底是不是我要的那版」
+                              必须先能看，再谈切主版本。本地源（source==='local'）同样有字节可播。 */}
+                          {props.onPreviewSource ? (
+                            <button
+                              type="button"
+                              onClick={() => props.onPreviewSource?.(s.itemId)}
+                              className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                              data-testid="episode-source-preview-alt"
+                            >
+                              {t('media.episode.previewSource')}
+                            </button>
                           ) : null}
                           <button
                             type="button"
@@ -1859,7 +1880,14 @@ export function SeriesDetail(props: {
             <p className="mb-1 text-sm font-medium text-fg-strong">
               {t('media.episode.pickSourceTitle')}
             </p>
-            <p className="mb-3 text-[11px] text-muted">{sourcePick.ep.title}</p>
+            {/* BUG-527：这一集的**身份**是槽位号（S1E1），不是标题；BUG-528：内容靠
+                hash + 文件信息辨识（视频没有标题，标题属于剧集）。 */}
+            <p className="mb-3 text-[11px] text-muted" data-testid="episode-source-picker-subject">
+              {episodeSlotLabel(sourcePick.ep)}
+              {sourceFingerprint(sourcePick.ep)
+                ? ` · ${sourceFingerprint(sourcePick.ep)}`
+                : ` · #${sourcePick.ep.itemId}`}
+            </p>
             <div className="flex flex-col gap-1">
               {sourcePick.candidates.map((c) => (
                 <button
@@ -1957,7 +1985,7 @@ export function SeriesDetail(props: {
                                 }}
                               />
                               <span className="min-w-0 flex-1 truncate text-[10.5px] text-fg-mid">
-                                {s.title || `#${s.itemId}`}
+                                {sourceFingerprint(s) || `#${s.itemId}`}
                               </span>
                               <button
                                 type="button"

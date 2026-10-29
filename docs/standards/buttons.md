@@ -55,11 +55,13 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
 - 尺寸：次要按钮 `size="sm"` + `h-7 px-2 text-[11px]`；主要按钮 `size="default"` `h-9 px-4 text-[13px] font-semibold`（`style.md` §3）。
 - 命中区 ≥36×36（BUG-327）。
 
-## 5. 现有违规实例（待按本档修，归 BUG-525）
+## 5. 违规实例与处置记录
 
-| 位置 | 现状 | 目标 |
-|---|---|---|
-| `shell/MainLayout.tsx:386` `global-refresh` | 纯 `RefreshCw` 图标；`rounded-md` 无 `border`、无可见文字（仅 title/aria） | 加边框 + 可见文字「刷新」（≤4 字）；英文另定 |
+| 位置 | 现状 | 目标 | 状态 |
+|---|---|---|---|
+| `shell/MainLayout.tsx:386` `global-refresh` | 纯 `RefreshCw` 图标；`rounded-md` 无 `border`、无可见文字（仅 title/aria） | 加边框 + 可见文字「刷新」（≤4 字）；英文另定 | **已修（BUG-525）**：改共享 `Button`（`secondary`/`xs`），图标降为前缀，文字 `common.refreshAll`=「刷新」 |
+
+> 修完即入表并标状态：违规表是**回归清单**，不是待办池 —— 同类形态再现时先查这张表。
 
 ## 6. 判据（探针）
 

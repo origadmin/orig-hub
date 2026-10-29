@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '../../components/ui/badge'
+import { Progress } from '../../components/ui/progress'
+import { RowCheckbox } from '../../components/ui/selection-bar'
 import { useTranslation } from '../../i18n'
-import { formatBytes } from '../../lib/utils'
+import { formatBytes, formatEta, formatSpeed } from '../../lib/utils'
 import { getCacheTaskItems } from '../../api/tg'
 import type { GroupManifest, ManifestState } from '../../types'
 import { ingestDisplayName, isCacheActive } from './ingestGroups'
@@ -61,7 +63,11 @@ function isSelectableEntry(e: {
 const ENTRY_GRID =
   // 状态列 104px：实测截图里「已登记未入位」在 88px 轨道上被截成「已登...」——
   // 一行六字 ≈ 78px + 轨道内边距，88px 装不下。列宽必须按**最长词**定，不按常见词定。
-  'grid grid-cols-[20px_52px_minmax(0,1fr)_68px_92px_44px_104px] items-center gap-x-2'
+  // 大小列 116px（BUG-524 ②）：这一列从「单值总大小」变成「已下载 / 总大小」，
+  // 最长的现实值形如 `999.9 MB / 1.2 GB`（16 字符，11px 等宽 ≈ 106px）——
+  // 仍按 68px 会把它截成 `999.9 M…`，等于「改了但看不见」。
+  // 勾选列 20px = `RowCheckbox` 的 h-5 w-5（BUG-524 ①，替换原生 16px input）。
+  'grid grid-cols-[20px_52px_minmax(0,1fr)_116px_92px_44px_104px] items-center gap-x-2'
 
 /** 传输域的「类型」口径：只认**载荷形态**，不认剧集槽位（BUG-493，见行内注释）。 */
 function kindKey(mediaType?: string | null): string {
@@ -180,8 +186,63 @@ export function IngestDetailSheet({
     variant: 'secondary' as const,
   }
   const isActive = isCacheActive(latest.status)
+  /**
+   * 顶部进度条（BUG-524 ③）：**字节优先**。
+   * 条目数口径（`done/total`）只在条目边界跳一次 —— 一条 200MB 视频下 5 分钟，
+   * 数字全程不动；`progressBytes/progressBytesTotal` 是条目内的连续读数（BUG-181/221），
+   * 有它就用它。总量未知（服务端显式 `null`）时退回条目数，绝不拿 0 当分母假造百分比。
+   */
+  const bytePct =
+    typeof latest.progressBytes === 'number' &&
+    typeof latest.progressBytesTotal === 'number' &&
+    latest.progressBytesTotal > 0
+      ? Math.min(100, (latest.progressBytes / latest.progressBytesTotal) * 100)
+      : null
   const progress =
-    latest.total > 0 ? Math.min(100, (latest.done / latest.total) * 100) : 0
+    bytePct ?? (latest.total > 0 ? Math.min(100, (latest.done / latest.total) * 100) : 0)
+
+  /**
+   * 速度 / ETA（BUG-524 ⑤）。
+   *
+   * 数据源只有**瞬时字节读数**（`progressBytes` + `progressAt`），没有现成的 `speed` 字段，
+   * 所以速度只能由**两次采样的差分**得出：`Δbytes / Δt`。采样点是本组件每次拿到新
+   * `progressAt` 的那一帧（父层轮询驱动重渲染）。
+   *
+   * 三条纪律（宁缺不假）：
+   *   ① 读数倒退（换了下一条）⇒ 丢弃这次差分，不出现负速度；
+   *   ② 采样过期（`progressAt` 距今 > 15s，说明已停滞）⇒ 不显示速度，
+   *      而不是把「刚才那一下」当现在的速度；
+   *   ③ 总量未知 ⇒ ETA 不猜（`formatEta` 对 ≤0/NaN 给「—」）。
+   */
+  const speedSampleRef = useRef<{ bytes: number; at: number } | null>(null)
+  const [speedBps, setSpeedBps] = useState(0)
+  useEffect(() => {
+    const bytes = latest.progressBytes
+    const at = latest.progressAt
+    if (!isActive || typeof bytes !== 'number' || typeof at !== 'number') {
+      speedSampleRef.current = null
+      setSpeedBps(0)
+      return
+    }
+    const prev = speedSampleRef.current
+    speedSampleRef.current = { bytes, at }
+    if (!prev || at <= prev.at) return
+    const dtSec = (at - prev.at) / 1000
+    const dBytes = bytes - prev.bytes
+    if (dtSec <= 0 || dBytes <= 0) return
+    setSpeedBps(dBytes / dtSec)
+  }, [latest.progressBytes, latest.progressAt, isActive])
+
+  const speedFresh =
+    typeof latest.progressAt === 'number' && Date.now() - latest.progressAt < 15_000
+  const liveSpeed = isActive && speedFresh ? speedBps : 0
+  const etaSec =
+    liveSpeed > 0 &&
+    typeof latest.progressBytes === 'number' &&
+    typeof latest.progressBytesTotal === 'number' &&
+    latest.progressBytesTotal > latest.progressBytes
+      ? (latest.progressBytesTotal - latest.progressBytes) / liveSpeed
+      : 0
 
   /**
    * 可选集合 = 未入库条目（缺字节，或 BUG-049 例外下「有字节但未入库」的照片，
@@ -198,7 +259,19 @@ export function IngestDetailSheet({
   const allChecked =
     selectableIds.length > 0 && selectableIds.every((id) => selected.has(id))
   const someChecked = selectableIds.some((id) => selected.has(id))
-  const selectAllRef = useRef<HTMLInputElement>(null)
+
+  /**
+   * 「条数」唯一口径（BUG-524 ④）：**总 / 已下载 / 待下载**，全部取自清单条目。
+   *
+   * 旧实现两处混用不同维度冒充同一个「条数」：元信息行给 `latest.done / latest.total`
+   * （任务的消息计数），入口计数给 `slotted / registeredUnslotted / missing`（**编入**
+   * 状态），两个数字永远对不上 ⇒ 用户报「条数统计错误」。
+   * 现在：条数只说「条」（总/已下/待下）；编入状态是另一个维度，文案里明写「编入状态」，
+   * 不再与条数并排冒充同口径。
+   */
+  const entryTotal = manifest ? manifest.entries.length : 0
+  const entryDone = manifest ? manifest.entries.filter((e) => e.hasBytes).length : 0
+  const entryPending = entryTotal - entryDone
 
   /**
    * 任务级 `itemBytes` 的**归属者**（「逐条下载进度」用它，见行内注释）：
@@ -209,13 +282,6 @@ export function IngestDetailSheet({
     const flying = manifest.entries.filter((x) => x.startedAt != null)
     return flying.length === 1 ? flying[0].messageId : null
   })()
-
-  useEffect(() => {
-    // `indeterminate` 只能走 DOM 属性，React 没有对应 prop。
-    if (selectAllRef.current) {
-      selectAllRef.current.indeterminate = someChecked && !allChecked
-    }
-  }, [someChecked, allChecked])
 
   const toggleAll = () => {
     setSelected((prev) => {
@@ -274,13 +340,32 @@ export function IngestDetailSheet({
 
         {/* 元信息行 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2 text-xs text-muted">
-          <span className="font-mono text-fg-mid">
-            {latest.done} / {latest.total}
-            {t('download.ingest.entriesUnit')}
+          {/* BUG-524 ④：「条数」只认一个口径 —— 总 / 已下载 / 待下载（清单条目）。
+              清单未加载时退回任务的 `done / total`，并保持同一「条」量词。 */}
+          <span className="font-mono text-fg-mid" data-testid="ingest-sheet-count">
+            {manifest
+              ? t('download.ingest.countSummary', {
+                  total: entryTotal,
+                  done: entryDone,
+                  pending: entryPending,
+                })
+              : `${latest.done} / ${latest.total} ${t('download.ingest.entriesUnit')}`}
           </span>
           {latest.itemBytes != null && latest.itemBytesTotal != null && (
             <span className="font-mono text-accent">
               {formatBytes(latest.itemBytes)} / {formatBytes(latest.itemBytesTotal)}
+            </span>
+          )}
+          {/* BUG-524 ⑤：速度 + 剩余时间。字段**恒在**（在传时），值未知给「—」——
+              绝不用「没有这个字段」冒充「没有速度」（那正是本档要修的缺陷形态）。 */}
+          {isActive && (
+            <span className="font-mono text-success" data-testid="ingest-sheet-speed">
+              {t('download.ingest.speedLabel', { speed: formatSpeed(liveSpeed) })}
+            </span>
+          )}
+          {isActive && (
+            <span className="font-mono" data-testid="ingest-sheet-eta">
+              {t('download.ingest.etaLabel', { eta: formatEta(etaSec) })}
             </span>
           )}
           <span className="font-mono">{stamp(latest.updatedAt)}</span>
@@ -320,16 +405,23 @@ export function IngestDetailSheet({
             {manifest && (
               <>
                 {latest.manifest && (
-                  <p
-                    className="mb-1.5 text-[12px] text-muted"
+                  <div
+                    className="mb-1.5 flex flex-wrap items-center gap-x-2 text-[12px] text-muted"
                     data-testid="ingest-sheet-entry-counts"
                   >
-                    {t('download.ingest.entryDetail')}
-                    （{t('download.ingest.entry.slotted')} {latest.manifest.slotted} ·{' '}
-                    {t('download.ingest.entry.registeredUnslotted')}{' '}
-                    {latest.manifest.registeredUnslotted} ·{' '}
-                    {t('download.ingest.entry.missing')} {latest.manifest.missing}）
-                  </p>
+                    <span className="font-medium text-fg-strong">
+                      {t('download.ingest.entryDetail')}
+                    </span>
+                    {/* BUG-524 ④：这是**编入**状态，不是条数 —— 明写标签，避免与上方
+                        「总/已下/待下」被读成同一个数字的两种说法。 */}
+                    <span>·</span>
+                    <span>
+                      {t('download.ingest.entry.slotted')} {latest.manifest.slotted} ·{' '}
+                      {t('download.ingest.entry.registeredUnslotted')}{' '}
+                      {latest.manifest.registeredUnslotted} ·{' '}
+                      {t('download.ingest.entry.missing')} {latest.manifest.missing}
+                    </span>
+                  </div>
                 )}
                 {/*
                   表头 = 列模板的第一行（BUG-492 ①④）：与每个条目行共用 `ENTRY_GRID`
@@ -352,14 +444,17 @@ export function IngestDetailSheet({
                     }
                     data-testid="ingest-sheet-select-all"
                   >
-                    <input
-                      ref={selectAllRef}
-                      type="checkbox"
-                      className="h-4 w-4 shrink-0 accent-accent"
+                    {/* BUG-524 ①：原生 `<input>` 只有勾/不勾（+ DOM 的 indeterminate），
+                        未选态=浏览器浅灰方块，与「已下载/禁用」不可区分。改用全仓唯一
+                        选择框形态 `RowCheckbox`（BUG-393/518），半选走 `indeterminate`
+                        prop —— 部分选中时既不是全选也不是全不选。 */}
+                    <RowCheckbox
                       checked={allChecked}
+                      indeterminate={someChecked && !allChecked}
                       disabled={isActive || selectableIds.length === 0}
                       onChange={toggleAll}
-                      data-testid="ingest-sheet-select-all-box"
+                      testId="ingest-sheet-select-all-box"
+                      ariaLabel={t('download.ingest.selectAllToggle')}
                     />
                   </label>
                   <span>{t('download.ingest.colKind')}</span>
@@ -386,8 +481,6 @@ export function IngestDetailSheet({
                      */
                     const kindLabel = t(kindKey(e.mediaType))
                     const title = e.caption ?? e.fileName ?? undefined
-                  const sizeText =
-                    typeof e.size === 'number' ? formatBytes(e.size) : '—'
                   const dateText =
                     typeof e.msgDate === 'number' && e.msgDate > 0
                       ? (() => {
@@ -429,9 +522,31 @@ export function IngestDetailSheet({
                     soleInFlightId === e.messageId ? latest.itemBytesTotal : undefined
                   const hasProgress =
                     typeof bytesDone === 'number' && typeof bytesTotal === 'number' && bytesTotal > 0
-                  const pct = hasProgress
-                    ? Math.min(100, (bytesDone / bytesTotal) * 100)
-                    : 0
+                  /**
+                   * 行级进度（BUG-524 ③）：「进度全显示」——**每一行都有进度槽**，
+                   * 不再只有唯一 in-flight 那行有。三态各自如实：
+                   *   - 已下载（`hasBytes`）⇒ 100%（绿条灌满）；
+                   *   - 在传且读数齐 ⇒ 真实百分比；
+                   *   - 未开始 / 在传但读数缺失 ⇒ 0%（空槽），不假造百分比。
+                   */
+                  const rowPct = e.hasBytes ? 100 : hasProgress ? Math.min(100, (bytesDone / bytesTotal) * 100) : 0
+                  /**
+                   * 行级「已下载 / 总大小」（BUG-524 ②）——与 `download-row.md` §3 同口径：
+                   *   - 已下载行：只给文件大小（`X / X` 是重复形式，标准明令禁止）；
+                   *   - 其余行：`已下 / 共`；已下未知（未开始）就是 `0 B / 共`；
+                   *   - 总大小未知 ⇒ `—`（不拿 0 冒充）。
+                   */
+                  const fileSize =
+                    typeof e.size === 'number' && e.size > 0 ? e.size : undefined
+                  const rowDoneBytes = hasProgress ? bytesDone : e.hasBytes ? fileSize : 0
+                  const rowTotalBytes = hasProgress ? bytesTotal : fileSize
+                  const sizeText = e.hasBytes
+                    ? fileSize != null
+                      ? formatBytes(fileSize)
+                      : '—'
+                    : rowTotalBytes != null
+                      ? `${formatBytes(rowDoneBytes ?? 0)} / ${formatBytes(rowTotalBytes)}`
+                      : '—'
                   return (
                     <li
                       key={e.messageId}
@@ -464,39 +579,30 @@ export function IngestDetailSheet({
                             : undefined
                       }
                       data-testid="ingest-sheet-entry"
+                      data-message-id={e.messageId}
                       data-state={e.state}
                       data-bytes={e.hasBytes ? '1' : '0'}
                       data-inflight={inFlight ? '1' : '0'}
                       data-selected={isSelected ? '1' : '0'}
                     >
                       {/*
-                        勾选槽**恒占位**（BUG-492 ③）：不可选的行也渲染同一个 16px
+                        勾选槽**恒占位**（BUG-492 ③）：不可选的行也渲染同一个 20px
                         的禁用框 —— 旧实现用 `{downloadable && (<input/>)}` 整块不渲染，
                         于是「已入库行」比「可选行」少一个节点，后面整排左移，这正是
                         「取消勾选 / 不同状态 ⇒ 文件名列漂移」的真机制。
                         顺带用 disabled 讲清「这条为什么不能选」（已入库 = 无下载需求）。
+
+                        BUG-524 ①：原生 `<input>` 只有勾/不勾两态，未选态=浏览器浅灰方块，
+                        与「已下载/禁用」不可区分 —— 换成全仓唯一的 4 态 `RowCheckbox`
+                        （`checked` 与 `downloaded` 正交，BUG-393/518 契约）。
                       */}
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 shrink-0 accent-accent"
+                      <RowCheckbox
                         checked={isSelected}
+                        downloaded={e.hasBytes}
                         disabled={isActive || !downloadable}
-                        /*
-                         * 行本身已负责切换：复选框的点击必须拦下来，否则
-                         * 「input 触发一次 + 冒泡到行再触发一次」= 双击两下等于没点。
-                         */
-                        onClick={(ev) => ev.stopPropagation()}
                         onChange={() => toggleOne(e.messageId)}
-                        title={
-                          !downloadable
-                            ? t('download.ingest.rowNotDownloadable')
-                            : isActive
-                              ? t('download.ingest.bulkActiveHint')
-                              : t('download.ingest.checkboxHint')
-                        }
-                        data-testid="ingest-sheet-entry-checkbox"
-                        data-message-id={e.messageId}
-                        aria-label={t('download.ingest.selectEntry', { label: kindLabel })}
+                        testId="ingest-sheet-entry-checkbox"
+                        ariaLabel={t('download.ingest.selectEntry', { label: kindLabel })}
                       />
                       <span
                         className="truncate text-muted"
@@ -513,34 +619,41 @@ export function IngestDetailSheet({
                             不像聚合标签那样会和别的列重复。 */}
                         {title ?? `#${e.messageId}`}
                       </span>
-                      <span className="text-right font-mono text-fg-mid">{sizeText}</span>
+                      {/* BUG-524 ②：行级「已下载 / 总大小」（完成行只给文件大小）。 */}
+                      <span
+                        className="truncate text-right font-mono text-fg-mid"
+                        title={sizeText}
+                        data-testid="ingest-sheet-entry-size"
+                      >
+                        {sizeText}
+                      </span>
+                      {/*
+                        BUG-524 ③：**每行都有进度槽**（不再只有唯一 in-flight 行有）：
+                        已下载=100% 绿条、在传=真实百分比、未开始=空槽 0%。
+                        绿条 `tone="success"` 与下载行同一契约（`download-row.md` §2）。
+                        累计耗时（BUG-315 `accumMs`）退到 `title`，不再占据这一列 ——
+                        「进度」列只说进度，状态与耗时各归其位（`download-row.md` §4）。
+                      */}
                       <span
                         className="flex items-center gap-1.5"
                         data-testid="ingest-sheet-entry-progress"
+                        data-pct={Math.round(rowPct)}
+                        title={accumSec > 0 ? t('tg.manifestAccum', { s: accumSec }) : undefined}
                       >
-                        {hasProgress ? (
-                          <>
-                            <span className="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-border-subtle">
-                              <span
-                                className="block h-full rounded-full bg-accent"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </span>
-                            <span className="font-mono text-[11px] text-fg-mid">
-                              {Math.round(pct)}%
-                            </span>
-                          </>
-                        ) : inFlight ? (
-                          <Badge variant="default" className="shrink-0 text-[11px]">
-                            {t('tg.manifestInFlight')}
-                          </Badge>
-                        ) : accumSec > 0 ? (
-                          <span className="font-mono text-[11px] text-muted">
-                            {t('tg.manifestAccum', { s: accumSec })}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-muted">—</span>
-                        )}
+                        <Progress
+                          value={rowPct}
+                          tone="success"
+                          animated={inFlight && !e.hasBytes}
+                          className="w-10 shrink-0"
+                          smoothMs={600}
+                        />
+                        <span
+                          className={`shrink-0 font-mono text-[11px] ${
+                            rowPct > 0 ? 'text-fg-mid' : 'text-muted'
+                          }`}
+                        >
+                          {Math.round(rowPct)}%
+                        </span>
                       </span>
                       <span className="font-mono text-muted">{dateText}</span>
                       <span className={`truncate ${byteBadge.tone}`}>

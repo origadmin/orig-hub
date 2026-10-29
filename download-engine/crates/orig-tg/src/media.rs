@@ -1695,6 +1695,12 @@ pub struct EpisodeView {
     pub size: Option<i64>,
     /// 主版本码率 kbps（`size`/`duration` 派生）。
     pub bitrate_kbps: Option<i64>,
+    /// 主版本内容指纹（`media_item.content_hash`；未算为 None）—— BUG-528。
+    ///
+    /// 与 `SourceRef::content_hash` 同一列同一语义：来源行（主 + 备）都要能回答
+    /// 「这是哪份内容」。视频没有标题，标题属于剧集，不能拿来标识来源。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
     /// 该集主条目**自己的相册批次键**（`media_item.album_group`；NULL = 无批次信息）。
     ///
     /// BUG-060 ③：前端要靠它把「同批发布的图片」认到**这个视频**头上 ——
@@ -1790,6 +1796,12 @@ pub struct SourceRef {
     pub height: Option<i64>,
     /// 码率 kbps（`size` 与 `duration` 派生，非新列）—— BUG-113 质量展示用。
     pub bitrate_kbps: Option<i64>,
+    /// 内容指纹（`media_item.content_hash`；未算为 None）—— BUG-528。
+    ///
+    /// 来源行靠它辨识「这是哪份内容」。视频**没有标题**：标题属于剧集（槽位），
+    /// 拿 `title` 标识来源既与剧集标题混淆、也答不出「两个源是否同一份内容」。
+    /// hash 的语义真源是 BUG-420/421（内容身份，与字节存在哪解耦）。
+    pub content_hash: Option<String>,
     /// 在「主版本 + 全部备用源」里**画质最高**（BUG-113 缺口 3）。
     ///
     /// 判据是 [`source_quality`] 三元组与全组最大值的相等比较 —— 并列时**都**为 true
@@ -3510,7 +3522,9 @@ impl Store {
                         -- BUG-113：主版本质量三件套（派生码率由 Rust 侧算）
                         i.width, i.height, i.size,
                         -- BUG-060 ③：批次键（图册分组 / 归属判定的唯一依据）
-                        i.album_group
+                        i.album_group,
+                        -- BUG-528：主版本内容指纹（来源行显示 hash 而非标题）
+                        i.content_hash
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -3560,6 +3574,7 @@ impl Store {
                 height: r.get(18)?,
                 size: r.get(19)?,
                 bitrate_kbps: bitrate_kbps(r.get(19)?, r.get(6)?),
+                content_hash: r.get(21)?,
                 album_group: r.get(20)?,
             });
         }
@@ -3574,7 +3589,9 @@ impl Store {
                 "SELECT s.episode_id, s.item_id, i.title, i.kind,
                         i.source, i.ref, i.size, i.duration, i.file_path,
                         -- BUG-113：备用源也带质量（宽/高/派生码率）
-                        i.width, i.height
+                        i.width, i.height,
+                        -- BUG-528：备用源的内容指纹（来源行靠 hash 辨识，不靠标题）
+                        i.content_hash
                    FROM media_episode_source s
                    JOIN media_episode e ON e.id = s.episode_id
                    LEFT JOIN media_item i ON i.id = s.item_id
@@ -3619,6 +3636,7 @@ impl Store {
                     width: r.get(9)?,
                     height: r.get(10)?,
                     bitrate_kbps: bitrate_kbps(size, duration),
+                    content_hash: r.get(11)?,
                     // 占位：补齐后再按全组质量标记。
                     is_best: false,
                 });

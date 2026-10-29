@@ -258,6 +258,14 @@ export interface MediaEpisode {
   size?: number | null
   bitrateKbps?: number | null
   /**
+   * 主版本内容的 **content hash**（BUG-528；后端 `media_item.content_hash`，未算为 null）。
+   *
+   * 来源行必须靠它辨识「这是哪份内容」：视频没有标题，标题属于剧集（槽位），
+   * 拿标题标识来源既会与剧集标题混淆、也答不出「两个源是不是同一份内容」。
+   * 语义真源见 BUG-420/421（hash 是**内容身份**，与字节存在哪解耦）。
+   */
+  contentHash?: string | null
+  /**
    * 本集主条目自己的相册批次键（BUG-060 ③；后端 `media_item.album_group`，缺省 = 无批次信息）。
    *
    * 与「挂图归属」正交：挂图说「这张图挂在哪一集」，批次说「它与谁一起发布」。
@@ -290,6 +298,12 @@ export interface EpisodeSourceRef {
   height?: number | null
   /** 码率 kbps（`size`/`duration` 派生，后端算，不是新列） */
   bitrateKbps?: number | null
+  /**
+   * 该来源的 content hash（BUG-528；后端 `media_item.content_hash`，未算为 null）。
+   * 来源行用它区分「哪个源是哪个 / 是否同一份内容」—— 标题在这里既无意义
+   * 又与剧集标题混淆（视频无标题，标题是剧集的内容）。
+   */
+  contentHash?: string | null
   /**
    * 在「主版本 + 全部备用源」里画质最高（BUG-113）。
    * 主版本自己最高时**所有**备用源都是 false —— 界面据此只给「更高画质」徽标，

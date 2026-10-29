@@ -121,6 +121,7 @@ export function SelectAllButtons({
 export function RowCheckbox({
   checked,
   downloaded = false,
+  indeterminate = false,
   onChange,
   testId,
   ariaLabel,
@@ -128,22 +129,31 @@ export function RowCheckbox({
 }: {
   checked: boolean
   downloaded?: boolean
+  /**
+   * 半选（部分选中）。原生 `<input>` 的 `indeterminate` 只能写 DOM 属性，
+   * 这里作为一等受控 prop 表达 —— 「全选」框在部分选中时**必须**看起来既不是全选
+   * 也不是全不选，否则它是个说谎的开关（BUG-524 ①：Sheet 全选曾是原生 input）。
+   * 仅当 `!checked` 时生效（已勾满就是勾满，不是半选）。
+   */
+  indeterminate?: boolean
   onChange: () => void
   testId: string
   ariaLabel: string
   disabled?: boolean
 }) {
-  const active = checked || downloaded
-  const fill = downloaded ? 'bg-success' : 'bg-accent'
+  const partial = indeterminate && !checked && !downloaded
+  const active = checked || downloaded || partial
+  const fill = downloaded ? 'bg-success' : partial ? 'bg-accent/55' : 'bg-accent'
   const ring = downloaded && checked ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface' : ''
   return (
     <button
       type="button"
       role="checkbox"
-      aria-checked={checked}
+      aria-checked={partial ? 'mixed' : checked}
       aria-label={ariaLabel}
       disabled={disabled}
       data-testid={testId}
+      data-indeterminate={partial ? '1' : '0'}
       onClick={(e) => {
         e.stopPropagation()
         onChange()
@@ -165,7 +175,12 @@ export function RowCheckbox({
         className={cn('h-3.5 w-3.5', active ? 'opacity-100' : 'opacity-0')}
         aria-hidden
       >
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3.5 8.5l3 3 6-6" />
+        {/* 半选用横杠而不是 √：「部分」和「全部」必须一眼可分 */}
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d={partial ? 'M4 8h8' : 'M3.5 8.5l3 3 6-6'}
+        />
       </svg>
     </button>
   )

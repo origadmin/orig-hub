@@ -10,6 +10,7 @@ import { TgPanel } from '../components/TgPanel'
 import { FilesPanel } from '../domains/files/FilesPanel'
 import { MediaViewer } from '../components/MediaViewer'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
+import { Button, TONE_VARIANT } from '../components/ui/button'
 import { TitleBar } from './TitleBar'
 import { ContextBar } from './ContextBar'
 import { LibraryReadout } from './LibraryReadout'
@@ -382,21 +383,27 @@ function fmtClock(ts: number): string {
             {/*
              * BUG-505：全局刷新 —— 页面整体唯一的手动入口（见 handleRefreshAll）。
              * 放在上下文栏右侧而不是各域节头：它不属于任何一个域。
+             * BUG-525：原为纯 RefreshCw 图标 + `rounded-md` 无边框无文字（仅 title/aria）
+             * ⇒ 违反 `docs/standards/buttons.md` §3「必须有可见文字 + 边框」。
+             * 图标降为**前缀**，文字恒可见（common.refreshAll = 刷新 / Refresh，中文 2 字）；
+             * 尺寸走 `xs` token（h-7 px-2），不自写类名。
              */}
-            <button
+            <Button
               type="button"
               data-testid="global-refresh"
               onClick={handleRefreshAll}
               disabled={refreshingAll}
               title={t('common.refreshAll')}
-              aria-label={t('common.refreshAll')}
-              className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong disabled:opacity-60"
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="ml-auto shrink-0 gap-1"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${refreshingAll ? 'animate-spin' : ''}`}
+                className={`h-3 w-3 shrink-0 ${refreshingAll ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-            </button>
+              <span>{t('common.refreshAll')}</span>
+            </Button>
           </header>
 
           {/* Content：设置页自带内滚动（标题置顶占满），其余视图用外层滚动 */}
