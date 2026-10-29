@@ -336,6 +336,31 @@ export interface EpisodeSourceRef {
   isBest?: boolean
 }
 
+/**
+ * 条目的 ffprobe 格式摘要（BUG-573）。
+ *
+ * ffprobe 是**可选**依赖：`available: false` 不是错误（200 下发），界面按
+ * 「无数据」静默隐藏——orig-tg 是插件形态，缺 ffprobe 的机器必须同样可用。
+ */
+export interface ItemFormat {
+  available: boolean
+  reason?: string
+  format?: {
+    container?: string | null
+    codec?: string | null
+    width?: number | null
+    height?: number | null
+    durationSecs?: number | null
+    sizeBytes?: number | null
+    bitrate?: number | null
+  } | null
+}
+
+/** 拉取条目的视频格式摘要（引擎侧 ffprobe 采集 + 缓存；ffprobe 缺失降级 available:false） */
+export async function fetchItemFormat(itemId: number): Promise<ItemFormat> {
+  return request<ItemFormat>(`/api/media/items/${itemId}/format`)
+}
+
 /** 集级挂图元数据（BUG-168）：`media_episode_image` join `media_item` 的读视图 */
 export interface EpisodeImageMeta {
   itemId: number

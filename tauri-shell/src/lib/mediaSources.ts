@@ -19,6 +19,7 @@ import { ensureDaemon } from '../api/tauri'
 import { TG_PLUGIN_ID, restartPlugin } from '../api/daemon'
 import { getLibraryStats } from '../api/media'
 import { cacheKey, cached, invalidateCache } from './fetchCache'
+import { formatBytes } from './utils'
 import {
   coverFit,
   fmtDate,
@@ -367,4 +368,44 @@ export function sourceMessageUrl(source?: string | null, ref?: string | null): s
 
 // 泛型展示工具：实现源自 `lib/tgmedia`，但媒体库只当通用工具用（不引入 TG 语义）。
 // 集中在这里 re-export，媒体库组件统一从本文件取，避免再 import `lib/tgmedia`。
+/**
+ * 一条来源的画质摘要（BUG-113；BUG-573 起移入共享 lib 供 EpisodeExpanded 复用）。
+ *
+ * 只拼**有数据**的部分：分辨率 → 码率 → 字节。三者都没有 ⇒ 空串，界面不渲染占位。
+ * 「没有质量数据」与「质量差」是两件事，前者不该被显示成 `0p · 0 kbps`。
+ *
+ * 分辨率取**短边**（`min(width, height)`）而不是 `height`：
+ * 横屏 1920×1080 → `1080p`，竖屏 720×1920 → `720p`。若直接取 `height`，
+ * 一条竖屏短视频会显示成「1920p」，看着比横屏 1080p 还高级 —— 档位就骗人了。
+ * 短边是两种画幅下同义的「清晰度档」，也是片源命名（1080p/720p）的本义。
+ */
+export function sourceQualityText(s: {
+  width?: number | null
+  height?: number | null
+  bitrateKbps?: number | null
+  size?: number | null
+  duration?: number | null
+}): string {
+  const parts: string[] = []
+  const shortEdge =
+    s.width && s.height && s.width > 0 && s.height > 0
+      ? Math.min(s.width, s.height)
+      : s.height && s.height > 0
+        ? s.height
+        : 0
+  if (shortEdge > 0) parts.push(`${shortEdge}p`)
+  if (s.bitrateKbps && s.bitrateKbps > 0) {
+    parts.push(
+      s.bitrateKbps >= 1000
+        ? `${(s.bitrateKbps / 1000).toFixed(1)} Mbps`
+        : `${s.bitrateKbps} kbps`,
+    )
+  }
+  if (s.size && s.size > 0) parts.push(formatBytes(s.size, 0))
+  // BUG-533：时长并入这一条 —— 文件属性**只在这一处输出**（旧实现时长只在指纹里，
+  // 而指纹又重复了分辨率/码率/大小，导致同一行同一属性出现两次）。
+  if (s.duration && s.duration > 0) parts.push(fmtDuration(s.duration))
+  return parts.join(' · ')
+}
+
 export { coverFit, fmtDate, fmtDuration, fmtSize, hasMediaBytes, isRawFileName }

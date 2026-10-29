@@ -67,6 +67,8 @@ const SERIES_KIND_NORMALIZE_MIG: &str = "mig.series_kind_normalize_v1";
 
 /// 「title 存了落盘原始文件名」存量行的**一次性**回填标记（`app_setting`，BUG-256）。
 const RAW_TITLE_BACKFILL_MIG: &str = "mig.raw_title_backfill_v1";
+/// 一次性回填标记：被崩解的组级标题追回（BUG-571）。
+const GROUP_TITLE_RESTORE_MIG: &str = "mig.group_title_restore_v1";
 
 /// 分集介绍继承剧集介绍的**一次性**回填标记（`app_setting`，BUG-281）。
 ///
@@ -539,6 +541,152 @@ async fn backfill_episode_desc_inherit(conn: &Connection) -> libsql::Result<(usi
     Ok((filled, per_series.into_iter().collect()))
 }
 
+/// 一次性回填（BUG-571）：把被压成「筛选词 / 剧名额」的条目标题，从**组内 caption
+/// 首行**追回。
+///
+/// ## 为什么必须回填
+///
+/// BUG-571 之前，写入路径把组内 caption 的首行解构丢弃（只留正文），组内 N-1 条
+/// 视频的标题落到下一档兜底：筛选入库 ⇒ 筛选词（全组同一个词），非筛选 ⇒ 空标题。
+/// 实测生产库：剧集 968《妈妈我爱你》10 条里 9 条标题是筛选词「妈妈我爱你」，
+/// 真正的组数据「妈妈我爱你 EP1-10」只在第 1 条。写入路径改了只救新数据，
+/// 存量「之前的视频相当于全挂」必须回填 —— 与 [`backfill_item_text`] 同一条理由。
+///
+/// ## 判据（只在现有标题是**更弱的事实**时动手）
+///
+/// 组 caption 首行 `G` 是更强的原始事实，现有标题 `cur` 若与它构成下列任一关系，
+/// 说明它是被崩解出来的派生品 ⇒ 用 `G` 覆盖：
+///
+/// - `cur` 为空/纯空白；
+/// - `loose(cur)` 是 `loose(G)` 的**真前缀**（筛选词通常是剧名，用户敲的就是开头几个字）；
+/// - `loose(cur)` == `loose(normalized_series_name(G))`（被剥成纯粹的剧名额）。
+///
+/// `loose` = 去掉一切非字母数字字符并折叠空白（去 `《》·⭐` 等装饰，只留内容骨架），
+/// 否则同一份原文的两个形态（如 `《为母则淫》` 与 `为母则淫`）比不出来。
+///
+/// ## 边界
+///
+/// 用户**手改过**的标题若恰好也是组首行的弱派生，会被这一次改写回去 —— 概率极低
+/// 且可肉眼复核；标记键收口保证这不是每次启动都在发生的行为，
+/// 而「跑过一次之后」用户改的名字不会再被追回（与 BUG-281 回填同一契约）。
+async fn restore_group_titles(conn: &Connection) -> libsql::Result<usize> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    )
+    .await?;
+    let stmt = conn
+        .prepare("SELECT 1 FROM app_setting WHERE key = ?1")
+        .await?;
+    let mut rows = stmt.query(params![GROUP_TITLE_RESTORE_MIG]).await?;
+    let already = rows.next().await?.is_some();
+    drop(rows);
+    if already {
+        return Ok(0);
+    }
+
+    // ① 组 → 组内 caption（同一组可能多条非空，取消息号最小的那条，确定性）。
+    let mut caps: std::collections::HashMap<(i64, i64), String> = std::collections::HashMap::new();
+    {
+        let stmt = conn
+            .prepare(
+                "SELECT channel_id, group_id, caption FROM media_message
+                  WHERE group_id IS NOT NULL AND COALESCE(TRIM(caption), '') <> ''
+                  ORDER BY message_id",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        while let Some(r) = rows.next().await? {
+            let chat: i64 = r.get(0)?;
+            let group: i64 = r.get(1)?;
+            let cap: String = r.get(2)?;
+            caps.entry((chat, group)).or_insert(cap);
+        }
+    }
+    if caps.is_empty() {
+        conn.execute(
+            "INSERT OR REPLACE INTO app_setting (key, value) VALUES (?1, '1')",
+            params![GROUP_TITLE_RESTORE_MIG],
+        )
+        .await?;
+        return Ok(0);
+    }
+
+    // ② 每条 TG 条目 → 它所属组的 caption 首行。
+    let candidates = {
+        let stmt = conn
+            .prepare(
+                "SELECT i.id, i.title, m.channel_id, m.group_id
+                   FROM media_item i
+                   JOIN media_message m
+                     ON (CAST(m.channel_id AS TEXT) || ':' || CAST(m.message_id AS TEXT)) = i.ref
+                  WHERE i.source = 'tg' AND m.group_id IS NOT NULL",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut out: Vec<(i64, String, i64, i64)> = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
+        }
+        out
+    };
+
+    let mut restored = 0usize;
+    for (id, cur, chat, group) in candidates {
+        let Some(cap) = caps.get(&(chat, group)) else {
+            continue;
+        };
+        let Some(first_line) = split_caption(cap).0 else {
+            continue;
+        };
+        let target = crate::routes::clean_title(&first_line);
+        if target.trim().is_empty() {
+            continue;
+        }
+        let g = loose_text(&target);
+        let c = loose_text(&cur);
+        let weaker = c.is_empty()
+            // 真前缀：`妈妈我爱你` ⊂ `妈妈我爱你 EP1-10`（筛选词 / 被剥剩的剧名）
+            || (!c.is_empty() && c != g && g.starts_with(&c))
+            // 剥号后与剧名额同形：`《为母则淫》…` ⇒ `为母则淫`
+            || (!c.is_empty() && c == loose_text(&crate::routes::normalized_series_name(&first_line)));
+        if !weaker {
+            continue;
+        }
+        if cur == target {
+            continue;
+        }
+        conn.execute(
+            "UPDATE media_item SET title = ?1 WHERE id = ?2",
+            params![target, id],
+        )
+        .await?;
+        restored += 1;
+    }
+
+    conn.execute(
+        "INSERT OR REPLACE INTO app_setting (key, value) VALUES (?1, '1')",
+        params![GROUP_TITLE_RESTORE_MIG],
+    )
+    .await?;
+    Ok(restored)
+}
+
+/// 内容骨架比较用的「宽松形态」：只留字母数字（含 CJK），折叠空白并小写。
+///
+/// 同一份组数据在库里可能已经是两种形态（`《为母则淫》` / `为母则淫`、`妈妈我爱你
+/// EP1-10` / `妈妈我爱你`），逐字节比判不出「后者是前者的派生」。
+fn loose_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_alphanumeric() {
+            out.extend(ch.to_lowercase());
+        } else if ch.is_whitespace() {
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// BUG-292/297（D22-A④）：`media_episode` 的 `UNIQUE(item_id)` 上线前，先收敛存量**双认领**。
 ///
 /// 同一 `media_item` 被两条 `media_episode` 同时认领（实测生产库 3→5 对重复剧集）时，
@@ -865,6 +1013,20 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         conn.execute("ALTER TABLE media_item ADD COLUMN album_group INTEGER", ())
             .await?;
     }
+    // 旧库兼容：media_item 补 format_json 列（BUG-573）。
+    //
+    // ffprobe 采集结果的唯一缓存位（容器/编码/分辨率/时长/码率的紧凑 JSON）。
+    // 与 content_hash 同一纪律：pragma 探查 + ALTER（BUG-032 铁律）——
+    // CREATE TABLE IF NOT EXISTS 对旧库被跳过，新列塞进建表批永远补不上。
+    // 只缓存成功采集；不可用不落库（装上 ffprobe 后下次请求即得真数据）。
+    let probe_fmt = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_item') WHERE name = 'format_json'")
+        .await?;
+    let fmt_exists = probe_fmt.query(()).await?.next().await?.is_some();
+    if !fmt_exists {
+        conn.execute("ALTER TABLE media_item ADD COLUMN format_json TEXT", ())
+            .await?;
+    }
     // 回填：只写 `album_group IS NULL` 的行（幂等；不覆盖已写入的值）。
     conn.execute(
         "UPDATE media_item AS i SET album_group = (
@@ -1092,6 +1254,16 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
              {desc_filled} episode(s) across {} series; per-series filled: {:?}",
             desc_series.len(),
             desc_series
+        );
+    }
+    // BUG-571：组内 caption 的**首行**回填（标题曾被压成筛选词/剧名额，导致 N-1 条视频
+    // 与第 1 条同名、用户分不清哪一集）。必须在 `backfill_episode_desc_inherit`
+    // **之后**：先让结构/介绍位稳定，再动标题（两条迁移互不覆盖）。
+    let title_restored = restore_group_titles(conn).await?;
+    if title_restored > 0 {
+        eprintln!(
+            "[media] item titles restored from group caption first line (one-time, BUG-571): \
+             {title_restored} item(s)"
         );
     }
     // 同槽多来源（BUG-039）：同一 (season, episode_no) 槽位的主条目之外的
@@ -2999,6 +3171,47 @@ impl Store {
             .execute(
                 "UPDATE media_item SET album_group = ?2 WHERE id = ?1",
                 params![id, g],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-573：条目的 ffprobe 采集缓存（`format_json` 列，NULL = 尚未采集过）。
+    /// 只缓存**成功**的采集结果；ffprobe 缺失 / 文件缺失不落库——装上 ffprobe 后
+    /// 下一次请求就应得到真数据，不可让「当时的不可用」变成永久状态。
+    pub async fn get_item_format_json(&self, id: i64) -> libsql::Result<Option<String>> {
+        let row = self
+            .row_opt(
+                "SELECT format_json FROM media_item WHERE id = ?1",
+                params![id],
+            )
+            .await?;
+        Ok(row.and_then(|r| r.get::<Option<String>>(0).ok().flatten()))
+    }
+
+    pub async fn set_item_format_json(&self, id: i64, json: &str) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE media_item SET format_json = ?2 WHERE id = ?1",
+                params![id, json],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-573：ffprobe 采集顺手回填 width/height——**只补空**（与
+    /// `set_item_album_group` 的 COALESCE 纪律一致），不覆盖入库时已写入的值。
+    pub async fn backfill_item_dims(
+        &self,
+        id: i64,
+        width: i64,
+        height: i64,
+    ) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE media_item SET width = COALESCE(width, ?2), \
+                       height = COALESCE(height, ?3) WHERE id = ?1",
+                params![id, width, height],
             )
             .await?;
         Ok(())
@@ -8248,6 +8461,63 @@ mod tests {
     /// 两条条目共指同一 blob，删第一条时**文件必须在**（refcount 1），
     /// 删第二条时才回收（refcount 0 + 字节真的没了）。
     ///
+    /// BUG-573：format_json 缓存往返 + width/height 回填**只补空**。
+    #[tokio::test]
+    async fn item_format_json_roundtrip_and_dims_backfill_fills_blanks_only_bug573() {
+        let s = Store::open(tmp_db("bug573_format")).await.unwrap();
+        let id = s
+            .upsert_media_item("tg", "-100:f573", "f573.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+
+        // ① 初始无缓存。
+        assert_eq!(s.get_item_format_json(id).await.unwrap(), None);
+
+        // ② 写入 → 读回一致。
+        s.set_item_format_json(id, r#"{"container":"mp4","codec":"hevc"}"#)
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get_item_format_json(id).await.unwrap().as_deref(),
+            Some(r#"{"container":"mp4","codec":"hevc"}"#)
+        );
+
+        // ③ 回填：入库时无 width/height → 写入；已有值 → 不覆盖（COALESCE 纪律）。
+        //    用 COALESCE(w,-1) 把 NULL 变可断言值（scalar 助手读不出 NULL）。
+        s.backfill_item_dims(id, 1920, 1080).await.unwrap();
+        let w = scalar_i64_p(
+            &s.conn,
+            "SELECT COALESCE(width,-1) FROM media_item WHERE id = ?1",
+            libsql::params![id],
+        )
+        .await;
+        let h = scalar_i64_p(
+            &s.conn,
+            "SELECT COALESCE(height,-1) FROM media_item WHERE id = ?1",
+            libsql::params![id],
+        )
+        .await;
+        assert_eq!((w, h), (1920, 1080));
+        s.backfill_item_dims(id, 3840, 2160).await.unwrap();
+        let w = scalar_i64_p(
+            &s.conn,
+            "SELECT COALESCE(width,-1) FROM media_item WHERE id = ?1",
+            libsql::params![id],
+        )
+        .await;
+        let h = scalar_i64_p(
+            &s.conn,
+            "SELECT COALESCE(height,-1) FROM media_item WHERE id = ?1",
+            libsql::params![id],
+        )
+        .await;
+        assert_eq!(
+            (w, h),
+            (1920, 1080),
+            "回填必须只补空，不覆盖既有元数据"
+        );
+    }
+
     /// 反向证伪：若把 `release_blob` 写成「无条件删行」，`clear_item_bytes(a)`
     /// 就会报 orphan=true ⇒ 调用方去删文件 ⇒ 第一个用例当场失败。
     #[tokio::test]
@@ -10564,6 +10834,135 @@ mod tests {
                 title_of(&s, 6).await,
                 "doc--1001_16",
                 "④ 标记键存在后迁移不得再跑（一次性语义）"
+            );
+        }
+    }
+
+    /// BUG-571：组内 caption 首行回填 —— N-1 条被压成「筛选词/剧名额」的标题必须追回，
+    /// 用户自写的标题不得被改写，且一次性标记保证它**只跑一次**。
+    ///
+    /// 反向证伪：把 `restore_group_titles` 的 `weaker` 判据改成 `true`（无差别覆盖）⇒
+    /// 「用户自写」那条断言 FAIL；改成 `false`（从不覆盖）⇒ 被崩解的两条 FAIL。
+    #[tokio::test]
+    async fn group_title_restore_recovers_collapsed_titles_bug571() {
+        async fn title_of(s: &Store, id: i64) -> String {
+            let stmt = s
+                .conn
+                .prepare("SELECT title FROM media_item WHERE id = ?1")
+                .await
+                .unwrap();
+            let mut rows = stmt.query(params![id]).await.unwrap();
+            rows.next()
+                .await
+                .unwrap()
+                .expect("fixture row must exist")
+                .get::<String>(0)
+                .unwrap()
+        }
+
+        let path = tmp_db("group_title_restore");
+        {
+            let conn = libsql::Builder::new_local(&path)
+                .build()
+                .await
+                .unwrap()
+                .connect()
+                .unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE media_message (
+                    channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL, caption TEXT,
+                    mime_type TEXT, size INTEGER, downloaded INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL, media_type TEXT, msg_date INTEGER,
+                    duration INTEGER, file_path TEXT, group_id INTEGER, file_name TEXT,
+                    width INTEGER, height INTEGER,
+                    PRIMARY KEY (channel_id, message_id)
+                );
+                CREATE TABLE media_item (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, ref TEXT NOT NULL,
+                    title TEXT NOT NULL, kind TEXT NOT NULL, file_path TEXT, poster TEXT,
+                    size INTEGER, duration INTEGER, width INTEGER, height INTEGER,
+                    added_at INTEGER NOT NULL, UNIQUE(source, ref)
+                );
+                -- 组 900：只有 501 带 caption（相册组的常态）
+                INSERT INTO media_message (channel_id, message_id, caption, downloaded, created_at, media_type, group_id, duration)
+                    VALUES (-1002, 501, '妈妈我爱你  EP1-10
+和少妇妈妈的不论之情', 0, 1, 'video', 900, 175);
+                INSERT INTO media_message (channel_id, message_id, downloaded, created_at, media_type, group_id, duration)
+                    VALUES (-1002, 502, 0, 1, 'video', 900, 187);
+                INSERT INTO media_message (channel_id, message_id, downloaded, created_at, media_type, group_id, duration)
+                    VALUES (-1002, 503, 0, 1, 'video', 900, 189);
+                INSERT INTO media_message (channel_id, message_id, downloaded, created_at, media_type, group_id, duration)
+                    VALUES (-1002, 504, 0, 1, 'video', 900, 190);
+                -- ① 已是组数据 ② 被压成筛选词（真前缀） ③ 用户自写 ④ 空标题
+                INSERT INTO media_item (source, ref, title, kind, added_at)
+                    VALUES ('tg','-1002:501','妈妈我爱你  EP1-10','video',1);
+                INSERT INTO media_item (source, ref, title, kind, added_at)
+                    VALUES ('tg','-1002:502','妈妈我爱你','video',1);
+                INSERT INTO media_item (source, ref, title, kind, added_at)
+                    VALUES ('tg','-1002:503','我喜欢的名字','video',1);
+                INSERT INTO media_item (source, ref, title, kind, added_at)
+                    VALUES ('tg','-1002:504','','video',1);
+                "#,
+            )
+            .await
+            .unwrap();
+        }
+
+        {
+            let s = Store::open(&path).await.unwrap();
+            let want = crate::routes::clean_title("妈妈我爱你  EP1-10");
+            // ② N-1 条必须与第 1 条同源同形（用户：虽然数据一样，绝对禁止丢失）
+            assert_eq!(
+                title_of(&s, 2).await,
+                want,
+                "被压成筛选词的标题必须回到组内 caption 首行"
+            );
+            // ④ 空标题同样是「还没有更强事实」的一格
+            assert_eq!(
+                title_of(&s, 4).await,
+                want,
+                "空标题必须补上组内 caption 首行"
+            );
+            // ① 已经是组数据的那条保持不动
+            assert_eq!(title_of(&s, 1).await, "妈妈我爱你  EP1-10", "已是组数据的不动");
+            // ③ 用户自写的名字必须存活（不被重写成组数据）
+            assert_eq!(
+                title_of(&s, 3).await,
+                "我喜欢的名字",
+                "用户自写的标题不得被组数据覆盖"
+            );
+            assert_eq!(
+                scalar_i64(
+                    &s.conn,
+                    &format!(
+                        "SELECT COUNT(*) FROM app_setting WHERE key = '{GROUP_TITLE_RESTORE_MIG}'"
+                    )
+                )
+                .await,
+                1,
+                "一次性标记必须落库"
+            );
+        }
+
+        // 二次启动：**用户此刻改的名字**不得被再追回（标记键收口的全部意义）。
+        {
+            let conn = libsql::Builder::new_local(&path)
+                .build()
+                .await
+                .unwrap()
+                .connect()
+                .unwrap();
+            conn.execute("UPDATE media_item SET title = '用户改名' WHERE id = 2", ())
+                .await
+                .unwrap();
+        }
+        {
+            let s = Store::open(&path).await.unwrap();
+            assert_eq!(
+                title_of(&s, 2).await,
+                "用户改名",
+                "修复跑过一次之后，用户改名不再被覆盖"
             );
         }
     }

@@ -586,9 +586,12 @@
 | BUG-568 | /api/downloads 请求爆炸（短时间 1w+）：兜底拉取自激成环 | fixed | shell |
 | BUG-569 | TG 行 control 转发打废弃路由前缀：`tg:*?action=retry` 恒 404 | fixed | engine |
 | BUG-570 | 下载列表两来源行走不同渲染组件（视觉形态不一致） | fixed | shell |
+| BUG-571 | 入库丢弃组内 caption 首行：剧集内 N-1 条视频标题被压成筛选词/空 | open | engine |
 
 
 ## 历史欠账
 
 登记册建立之前的修复提交（19 条 `fix` 无 `BUG-<编号>`）在
 `docs/bugs/ARCHIVE-pre-registry.md` 逐条对账。
+| BUG-572 | 兼容流 501：ffmpeg 解析依赖 LOCALAPPDATA env，被裁剪进程树找不到已装 ffmpeg | open | engine |
+| BUG-573 | 剧集详情来源无视频数据：容器/编码未采集（ffprobe 可选降级），UI 未展示 | open | engine+shell |

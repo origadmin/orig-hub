@@ -167,6 +167,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/media/items/:id/thumb", get(media_item_thumb))
         // BUG-208：浏览器无硬件 HEVC 时的兼容流（按需实时转码 H.264 + 代理缓存）。
         .route("/api/media/items/:id/stream", get(media_item_stream))
+        .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
         .route("/api/media/items/by-refs", get(media_item_by_refs))
         .route("/api/media/export/preview", get(export_preview))
@@ -1511,29 +1512,30 @@ async fn import_cached_file(
     // BUG-436（用户 2026-10-26）：「筛选入库时，因为包含多组数据，视频标题应该以
     // 文字筛选默认为主，当前缺少标题名称，变成了未命名视频。」
     //
+    // BUG-571（用户 2026-10-30）**重定序**：筛选词是栅栏外敲的一个词，对全组恒等 ⇒
+    // 每条视频拿到同一个名字，用户读不出「这是哪一集」—— 用户原话「剧集中所有入库
+    // 内容标题全部丢失…不清楚哪一集」。组数据是组内每条视频自己的内容数据，
+    // 因此 ② 由「组内共用 caption」提到筛选词之前：
+    //
+    //   ① 本条自己的 caption；② **组内共用 caption**（每条视频都得一份）；
+    //   ③ 筛选词 `title_hint`；④ 全空则落空标题（如实表达「未命名」，
+    //      绝不拿文件名/频道名伪装，BUG-154）。
+    //
     // TG 相册通常只在**一条**消息上挂 caption，其余成员 `caption` 恒为空串；
     // 于是整组入库后只有 1/N 有标题，其余落成空标题 → 界面「未命名」。
-    //
-    // 用户明确要的是「以文字筛选默认为主」—— 即**筛选入库时用户打的那个筛选词**
-    // （`title_hint`），不是组内 caption（那是 TG 消息原文，与筛选词不是一回事）。
-    // 优先级：① 本条自己的 caption；② 筛选词 `title_hint`（首要兜底）；
-    // ③ 组内共用 caption（仅非筛选入库、无筛选词时回落，保留原 BUG-436 行为）；
-    // ④ 全空则落空标题，由展示层如实表达「未命名」（绝不拿文件名/频道名伪装，BUG-154）。
     // 只补标题，不补介绍（`description` 的归属是另一条决策，不在本次范围）。
+    if caption_title.as_deref().map(|t| t.trim().is_empty()).unwrap_or(true) {
+        if let Some(gid) = meta.as_ref().and_then(|m| m.group_id) {
+            if let Ok(Some(group_cap)) = st.store.group_caption(chat_id, gid).await {
+                caption_title = split_caption(&group_cap).0;
+            }
+        }
+    }
     if caption_title.as_deref().map(|t| t.trim().is_empty()).unwrap_or(true) {
         if let Some(hint) = title_hint {
             let hint = hint.trim();
             if !hint.is_empty() {
                 caption_title = Some(clean_title(hint));
-            }
-        }
-    }
-    // 回落：筛选词为空（非筛选入库 / 没传）且本条无 caption 时，沿用组内共用 caption
-    // （原 BUG-436：相册组通常只一条带 caption，其余 N-1 条空标题）。
-    if caption_title.as_deref().map(|t| t.trim().is_empty()).unwrap_or(true) {
-        if let Some(gid) = meta.as_ref().and_then(|m| m.group_id) {
-            if let Ok(Some(group_cap)) = st.store.group_caption(chat_id, gid).await {
-                caption_title = split_caption(&group_cap).0;
             }
         }
     }
@@ -1864,6 +1866,89 @@ fn non_empty(s: &str) -> Option<&str> {
 ///
 /// 清空 ≠ 报错：全符号标题清后为空 = 如实表达「没有标题」（BUG-154 纪律），
 /// 由调用方的回退链（文件名 → 频道名）接手。
+/// **条目标题的唯一推导器**（BUG-571）：所有写入路径（`register_media_item_t0` /
+/// `strengthen_registered_item` / `import_cached_file`）一律调它，各自不再自写链条。
+///
+/// 优先级（强 → 弱；一手事实优先、推导事实垫底）：
+///
+///   ① 本条自己的 caption 首行 —— 它自己的原文，最强；
+///   ② **组内 caption 首行** —— 组数据是**组内每条视频的内容数据**
+///      （用户 2026-10-30 裁定：「组数据 -> 视频1,2 -> 包含组数据信息 ->
+///      1,显示组数据信息,2,显示组数据信息。虽然数据一样,但是绝对禁止丢失」）。
+///      此前这一档被砍掉，N 条里只有挂 caption 那条有标题（详见 BUG-571）；
+///   ③ 筛选词 `title_hint`（BUG-436 保留，但降级为「组内也无 caption」时的兜底）；
+///   ④ 照片可读兜底 `{频道} · 图片 #{msg_id}`（BUG-049/362，由调用方给好）；
+///   ⑤ 空串 —— 如实表达「没有标题」（BUG-154 纪律：绝不拿内部合成文件名伪装）。
+///
+/// 为什么要 ② 而不是继续优先筛选词：筛选词是用户在**栅栏外**敲的一个词，对全组
+/// 恒等 ⇒ 每条视频拿到同一个名字，用户从中读不出「这是哪一集」；组 caption 是
+/// 这条内容在 TG 上的原文（含集号），把它逐条落地才谈得上可维护。
+pub(crate) fn item_title_from_facts(
+    own_caption_title: Option<String>,
+    group_title: Option<&str>,
+    title_hint: Option<&str>,
+    photo_fallback: Option<String>,
+) -> String {
+    let cleaned = |s: &str| {
+        let c = clean_title(s);
+        if c.trim().is_empty() {
+            None
+        } else {
+            Some(c)
+        }
+    };
+    if let Some(t) = own_caption_title.as_deref().and_then(cleaned) {
+        return t;
+    }
+    if let Some(t) = group_title.and_then(cleaned) {
+        return t;
+    }
+    if let Some(t) = title_hint.and_then(cleaned) {
+        return t;
+    }
+    photo_fallback.unwrap_or_default()
+}
+
+/// **组内 caption 的整份文案**：`(首行标题, 其余正文)`。
+///
+/// BUG-571 之前，调用方都写成 `.map(split_caption).and_then(|(_title, body)| body)`
+/// —— 正文字段留下、**首行标题当场解构丢弃**，于是组数据只在剧集层留了一份。提取成
+/// 单一函数后被要求一次拿全两份，丢一半这件事在数据流上就不可表达。
+///
+/// BUG-378：来源以 `media_message` 的**权威组**为准（任务行 items 只是入队快照，
+/// 单条任务不含组内带 caption 的那条 ⇒ 按它取会漏），取不到才退化为按消息集合
+/// 取第一条 caption —— 与 [`IngestCtx::ensure_series`] 同一来源，保证**剧集标题与
+/// 条目标题同源**（否则同一部剧里会出现两套名字）。
+pub(crate) async fn group_caption_parts(
+    st: &std::sync::Arc<AppState>,
+    chat_id: i64,
+    msg_ids: &[i64],
+) -> (Option<String>, Option<String>) {
+    let anchor = msg_ids.first().copied().unwrap_or(0);
+    let cap = if anchor != 0 {
+        st.store
+            .tg_group_facts(chat_id, anchor)
+            .await
+            .ok()
+            .and_then(|(_group, cap)| cap)
+    } else {
+        None
+    };
+    let cap = cap.or(st
+        .store
+        .first_caption(chat_id, msg_ids)
+        .await
+        .ok()
+        .flatten());
+    match cap {
+        Some(c) => {
+            let (title, body) = crate::media::split_caption(&c);
+            (title, body)
+        }
+        None => (None, None),
+    }
+}
+
 pub(crate) fn clean_title(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for tok in raw.split_whitespace() {
@@ -2403,14 +2488,20 @@ fn path_ext(path: &str) -> String {
 /// 与 [`IngestCtx::ensure_series`] 同一来源）。相册组的 caption 在 TG 上通常只挂在
 /// **一条**消息上（实测组 3373-3380 只有 3378 有），该消息自己的 caption 没有正文时
 /// （无 caption / 单行 caption / 行未到位），分集介绍继承组级正文 —— 否则 79% 的
-/// 分集介绍全空。**标题不继承**（BUG-154：不拿内部文件名/别条文案伪造标题）。
+/// 分集介绍全空。
+///
+/// BUG-571：`group_title` = 同一份组级 caption 的**首行**。此前只有正文继承、标题
+/// 被解构丢弃，N 条视频里 N-1 条只剩筛选词/空标题 ⇒ 用户分不清哪一集。组数据是组内
+/// 每条视频的内容数据（用户 2026-10-30 裁定：数据重复也必须逐条保留），`group_title`
+/// 与 `group_desc` 必须**成对传递**（同源于 [`group_caption_parts`]）。
 async fn register_media_item_t0(
     st: &Arc<AppState>,
     chat_id: i64,
     msg_id: i64,
     photo_rule: bool,
+    group_title: Option<&str>,
     group_desc: Option<&str>,
-    // BUG-436 补强：筛选入库时用户打的筛选词，作为无 caption 条目标题的首要兜底
+    // BUG-436 补强：筛选入库时用户打的筛选词，作为无 caption 条目标题的兜底
     // （仅筛选入库传入；非筛选入库路径传 None）。
     title_hint: Option<&str>,
 ) -> Option<(i64, String)> {
@@ -2423,8 +2514,10 @@ async fn register_media_item_t0(
     let id = match st.store.item_id_by_ref("tg", &ref_key).await {
         Ok(Some(id)) => {
             // 已在库：只做补强（同一事实的更完整版本），不再开口重新 upsert。
-            strengthen_registered_item(st, id, &row, kind.as_str(), msg_id, photo_rule, group_desc, title_hint)
-                .await;
+            strengthen_registered_item(
+                st, id, &row, kind.as_str(), msg_id, photo_rule, group_title, group_desc, title_hint,
+            )
+            .await;
             id
         }
         _ => {
@@ -2437,35 +2530,20 @@ async fn register_media_item_t0(
                 .map(crate::media::split_caption)
                 .unwrap_or((None, None));
             // BUG-281：自己的 caption 没有正文时，继承组级 caption 正文
-            // （相册组只有一条消息带 caption；标题不继承，见函数文档）。
+            // （相册组只有一条消息带 caption）。
             let desc = desc.or_else(|| group_desc.map(str::to_string));
-            // BUG-049 照片条目的可读兜底标题（旧 import_photo_item 同款）；
-            // 非照片维持空串（BUG-154：不拿内部文件名伪装标题）。
-            //
-            // BUG-362：兜底标题必须带**频道名**。旧形态 `TG 图片 #{msg_id}` 只说了
-            // 「这是 TG 的一张图」—— 媒体库列表里它和 `NanaZip_xxx.zip`、
-            // `未命名视频 #1574 SE4`、真 caption 并排成五种互不相干的题命名方式，
-            // 用户原话「样式混乱：NanaZip 在第一行，TG弹窗标题在第二行」：
-            // 他要看的是**这条内容来自哪个 TG 会话**，而旧标题把它抹成了编号。
-            // 取不到频道名时才退回 `TG {chat_id}`（与剧集命名同一把尺子，见
-            // `channel_title` 的调用处），绝不退回空串（空标题不可辨识）。
-            let title = match title {
-                Some(t) => t,
-                // BUG-436 补强：无 caption 且传入了筛选词，优先用筛选词作标题
-                // （用户要的「以文字筛选默认为主」），视频/照片统一。
-                None if title_hint.map(|h| !h.trim().is_empty()).unwrap_or(false) => {
-                    clean_title(title_hint.unwrap().trim())
-                }
-                None if photo_rule => {
-                    let base = channel_title(st, chat_id)
-                        .await
-                        .unwrap_or_else(|| format!("TG {chat_id}"));
-                    format!("{base} · 图片 #{msg_id}")
-                }
-                // 既无 caption 也无筛选词：落空标题，由展示层如实表达「未命名」
-                // （绝不拿文件名/频道名伪装，BUG-154）。
-                None => String::new(),
+            // 标题的唯一推导（BUG-571）：自身 caption 首行 → **组内 caption 首行** →
+            // 筛选词 → 照片兜底 → 空串。组级标题与组级正文**成对继承**，缺一半就是
+            // 「剧集有内容、视频没头」的根源。
+            let photo_fallback = if photo_rule {
+                let base = channel_title(st, chat_id)
+                    .await
+                    .unwrap_or_else(|| format!("TG {chat_id}"));
+                Some(format!("{base} · 图片 #{msg_id}"))
+            } else {
+                None
             };
+            let title = item_title_from_facts(title, group_title, title_hint, photo_fallback);
             match st
                 .store
                 .upsert_media_item(
@@ -2533,6 +2611,9 @@ async fn register_media_item_t0(
 /// （fill-empty guard）：用户写过的介绍不覆盖；有自有正文时走既有 own-caption 写法
 /// （本条不改其行为）。组级补填**单独**就能触发一次写入——监控同步会预填
 /// `media_message` 行，入队时条目已带完整 kind/时长，只有介绍位是空的。
+///
+/// BUG-571：`group_title` = 同一份组级 caption 的首行，与正文**成对传递**。空标题 =
+/// 「这条还没有任何更强的事实」，正是它可以被填补的唯一窗口（已有标题一律不动）。
 async fn strengthen_registered_item(
     st: &Arc<AppState>,
     id: i64,
@@ -2540,8 +2621,9 @@ async fn strengthen_registered_item(
     derived_kind: &str,
     msg_id: i64,
     photo_rule: bool,
+    group_title: Option<&str>,
     group_desc: Option<&str>,
-    // BUG-436 补强：筛选入库时用户打的筛选词，作为无 caption 条目标题的首要兜底。
+    // BUG-436：筛选入库时用户打的筛选词，标题链条的一档（见 [`item_title_from_facts`]）。
     title_hint: Option<&str>,
 ) {
     let Some(msg) = row.as_ref() else {
@@ -2557,22 +2639,25 @@ async fn strengthen_registered_item(
         .as_deref()
         .map(crate::media::split_caption)
         .unwrap_or((None, None));
-    let patch_title = match title {
-        Some(t) if existing_blank => Some(t),
-        // BUG-436 补强（最高优先）：无 caption 且标题仍空，用筛选词兜底
-        // （仅筛选入库传入）；视频/照片统一。
-        None if existing_blank && title_hint.as_deref().map(|h| !h.trim().is_empty()).unwrap_or(false) => {
-            Some(clean_title(title_hint.unwrap().trim()))
-        }
-        // 没有 caption、无筛选词、标题仍空的照片：BUG-049/362 兜底标题带**频道名**
-        // （`{频道} · 图片 #{msg_id}`），不再是无从辨认的 `TG 图片 #{msg_id}`。
-        None if existing_blank && photo_rule => {
+    // 标题：走**唯一推导器**（BUG-571），与 T0 登记完全同一条链；
+    // 「只有现有标题为空时才写」的保守纪律不变（用户的事实不可改写）。
+    let patch_title = if existing_blank {
+        let photo_fallback = if photo_rule {
             let base = channel_title(st, msg.channel_id)
                 .await
                 .unwrap_or_else(|| format!("TG {}", msg.channel_id));
             Some(format!("{base} · 图片 #{msg_id}"))
+        } else {
+            None
+        };
+        let t = item_title_from_facts(title, group_title, title_hint, photo_fallback);
+        if t.trim().is_empty() {
+            None
+        } else {
+            Some(t)
         }
-        _ => None,
+    } else {
+        None
     };
     // kind 只单向升级：`file` 是从「没有元数据」推出来的占位，被更有信息量的判定替换
     // 才叫补强；反过来把已明确的 kind 降级成一无所知的 `file` 是破坏。
@@ -2647,29 +2732,32 @@ async fn register_enqueued_items(
     // ① T0 事实登记：快路径，不为元数据行等待。此刻 `media_message` 行一般还没落
     // （监控同步 / worker 才会补），组级 caption 取不到 ⇒ 传 None，留给 ③ 补。
     for msg_id in msg_ids {
-        register_media_item_t0(st, chat_id, *msg_id, false, None, title_hint).await;
+        register_media_item_t0(st, chat_id, *msg_id, false, None, None, title_hint).await;
     }
     // ② 元数据登记（BUG-246 的唯一真源，幂等、缺黄豆几百毫秒到几十秒都可能）。
     ensure_message_rows(st, chat_id, msg_ids).await;
-    // BUG-281：组级 caption 只取一次（与 `IngestCtx::ensure_series` 同一来源）——
-    // 首行标题、其余正文。相册组的 caption 通常只挂在一条消息上，正文在这里
-    // 分发给组内其余分集（标题不分发：BUG-154 不伪造标题）。
-    let group_desc = st
-        .store
-        .first_caption(chat_id, msg_ids)
-        .await
-        .ok()
-        .flatten()
-        .as_deref()
-        .map(crate::media::split_caption)
-        .and_then(|(_title, body)| body);
+    // BUG-281/571：组级 caption（同一份，与 `IngestCtx::ensure_series` 同源）
+    // —— 相册组的 caption 通常只挂在一条消息上，**首行标题与正文都必须分发给组内
+    // 每条视频**：组数据是组内每条视频自己的内容数据（用户 2026-10-30 裁定：
+    // 虽然数据一样，绝对禁止丢失）。此前这里只取正文（`.and_then(|(_title, body)|
+    // body)`），标题当场被解构丢弃 ⇒ N 条里只有 1 条有标题。
+    let (group_title, group_desc) = group_caption_parts(st, chat_id, msg_ids).await;
     // ③ 元数据到位后补强既有条目（标题 / kind / 时长 / 组级介绍）。
     for msg_id in msg_ids {
         let photo_rule = matches!(
             st.store.get_message(chat_id, *msg_id).await,
             Ok(Some(m)) if m.media_type.as_deref() == Some("photo")
         );
-        register_media_item_t0(st, chat_id, *msg_id, photo_rule, group_desc.as_deref(), title_hint).await;
+        register_media_item_t0(
+            st,
+            chat_id,
+            *msg_id,
+            photo_rule,
+            group_title.as_deref(),
+            group_desc.as_deref(),
+            title_hint,
+        )
+        .await;
     }
 }
 
@@ -2709,8 +2797,10 @@ struct IngestCtx {
     series_fresh: bool,
     /// 剧集建立失败/回滚后不再重试（旧实现整批只尝试一次，逐条路径等价为一次）。
     series_blocked: bool,
-    /// BUG-281：组级 caption 的**正文**（`prepare` 时取一次，与 `ensure_series`
-    /// 同源）——自己的 caption 没有正文的分集继承它；标题不继承（BUG-154）。
+    /// BUG-281/571：组级 caption 的 (首行标题, 正文)（`prepare` 时取一次，与
+    /// `ensure_series` 同源）—— 组内每条视频拿同一份：**标题与正文成对继承**。
+    /// 此前只有正文分发、标题被丢弃 ⇒ N 条里只有挂 caption 那条有标题。
+    group_title: Option<String>,
     group_desc: Option<String>,
     /// BUG-436 补强：筛选入库时用户打的筛选词，T0 登记作标题首要兜底（贯穿 worker 路径）。
     title_hint: Option<String>,
@@ -2726,33 +2816,11 @@ impl IngestCtx {
     // 元数据登记走唯一真源（BUG-246）：入队时通常已补过行，这里重跑是幂等的
     // 安全网——历史任务、入队时登记失败的消息、以及升级前入队的任务都靠它兜底。
     ensure_message_rows(st, task.chat_id, &task.message_ids).await;
-    // BUG-281：组级 caption 正文只取一次（与 `ensure_series` 同一来源）——相册组
-    // 的 caption 通常只挂一条消息上，正文分发给组内自己的 caption 没有正文的
-    // 分集；标题不分发（BUG-154：不伪造标题）。
-    // BUG-378：来源同样以 `media_message` 的**权威组**为准 —— 任务行 items 只是
-    // 当时入队的消息（单条任务不含组内有 caption 的那条），按 items 找会漏。
-    let group_desc = {
-        let anchor = task.message_ids.first().copied().unwrap_or(0);
-        let cap = if anchor != 0 {
-            st.store
-                .tg_group_facts(task.chat_id, anchor)
-                .await
-                .ok()
-                .and_then(|(_group, cap)| cap)
-        } else {
-            None
-        };
-        cap.or(
-            st.store
-                .first_caption(task.chat_id, &task.message_ids)
-                .await
-                .ok()
-                .flatten(),
-        )
-        .as_deref()
-        .map(crate::media::split_caption)
-        .and_then(|(_title, body)| body)
-    };
+    // BUG-281/571：组级 caption 只取一次、两份都要（与 `ensure_series` 同一来源）——
+    // 相册组的 caption 通常只挂一条消息，标题与正文**都分发给组内每条视频**。
+    // BUG-378：来源以 `media_message` 的**权威组**为准 —— 任务行 items 只是
+    // 当时入队的消息集合（单条任务不含组内有 caption 的那条），按 items 找会漏。
+    let (group_title, group_desc) = group_caption_parts(st, task.chat_id, &task.message_ids).await;
     let mut slot_msgs = Vec::new();
     let mut has_video = false;
         for msg_id in &task.message_ids {
@@ -2779,6 +2847,7 @@ impl IngestCtx {
             series: None,
             series_fresh: false,
             series_blocked: false,
+            group_title,
             group_desc,
             title_hint: task.title_hint.clone(),
         }
@@ -2802,6 +2871,7 @@ impl IngestCtx {
             self.chat_id,
             msg_id,
             photo_rule,
+            self.group_title.as_deref(),
             self.group_desc.as_deref(),
             self.title_hint.as_deref(),
         )
@@ -2965,26 +3035,8 @@ impl IngestCtx {
         // 当时入队的消息集合（单条任务不含组内有 caption 的那条），按 items 找
         // 会漏；漏了 name 就空，键退化成 `tg:group:{…}`，与整组任务的
         // `tg:named:{剧名}` 裂成两部（生产：《时停手表》266/486，EP3 丢失）。
-        let anchor = self.task_msgs.first().copied().unwrap_or(0);
-        let group_caption = if anchor != 0 {
-            st.store
-                .tg_group_facts(self.chat_id, anchor)
-                .await
-                .ok()
-                .and_then(|(_group, cap)| cap)
-        } else {
-            None
-        };
-        let cap = group_caption.or(
-            st.store
-                .first_caption(self.chat_id, &self.task_msgs)
-                .await
-                .unwrap_or(None),
-        );
-        let (title, desc) = match cap {
-            Some(cap) => crate::media::split_caption(&cap),
-            None => (None, None),
-        };
+        // 与BUG-571 同一份组级 caption：取一次、标题与正文都拿，和条目标题同源。
+        let (title, desc) = group_caption_parts(st, self.chat_id, &self.task_msgs).await;
         // BUG-152：剧集名由 caption 的**规范化剧集名**（去集号）决定；无 caption
         //（或首行为空）才回退「频道名 · 日期」；剥完为空同样回退（空标题不可辨识）。
         let norm = title.as_deref().map(normalized_series_name).unwrap_or_default();
@@ -3001,6 +3053,7 @@ impl IngestCtx {
         // 于是裂成两部（实测生产库 3→5 对）。
         // BUG-378：退化兜底的 group 分量同样以 `media_message` 权威组为先 ——
         // 任务行 `task_group` 是入队快照，可能与消息事实不一致（实测 108≠109）。
+        let anchor = self.task_msgs.first().copied().unwrap_or(0);
         let authoritative_group = if anchor != 0 {
             st.store
                 .tg_group_facts(self.chat_id, anchor)
@@ -5648,26 +5701,39 @@ fn stream_mode_header(speed_hundredths: Option<u16>, fallback: &'static str) -> 
 
 /// ffmpeg 可执行文件名（平台差异只在这一个常量）。
 const FFMPEG_EXE: &str = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+/// ffprobe 同装于 ffmpeg 旁（BUG-573：视频格式采集；**可选**依赖，缺失走降级契约）。
+const FFPROBE_EXE: &str = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
 
-/// ffmpeg 解析链（BUG-208，首个命中为准）：
-///   1. env `ORIG_FFMPEG_PATH`（显式指定，最高优先）；
+/// 工具解析链（BUG-208 六候选，BUG-573 起与 ffprobe 共享）：
+///   1. env 显式指定（`ORIG_FFMPEG_PATH` / `ORIG_FFPROBE_PATH`，最高优先）；
 ///   2. sidecar 同目录（打包布局）；
 ///   3. `<TG 数据目录>/bin/`；
 ///   4. `<应用 bin 目录>`（`%LocalAppData%\OrigHub\bin`，dev 与生产通吃的安装位）；
 ///   5. `<TG 数据目录>/../bin/`（生产布局 `%LocalAppData%\OrigHub\{tg,bin}`）；
 ///   6. `PATH`。
-/// 找不到返回 None——调用方把「装 ffmpeg 的可行动指引」放进 501 响应，
-/// 前端保留 BUG-207 停载遮罩兜底，绝不静默降级。
-fn resolve_ffmpeg_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
-    let explicit = std::env::var("ORIG_FFMPEG_PATH").ok();
+/// 找不到返回 None——调用方决定语义：stream 501（可行动指引），format 降级
+/// `{"available":false}`（BUG-573：插件形态，ffprobe 是可选依赖）。
+fn resolve_tool_path(
+    exe: &str,
+    explicit_env: &str,
+    tg_data_dir: &std::path::Path,
+) -> Option<PathBuf> {
+    let explicit = std::env::var(explicit_env).ok();
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(std::path::Path::to_path_buf));
-    let app_bin = std::env::var("LOCALAPPDATA")
-        .ok()
-        .map(|v| std::path::Path::new(&v).join("OrigHub").join("bin"));
+    // BUG-572：`%LocalAppData%\OrigHub\bin` 是 dev 与生产通吃的安装位，但它
+    // **不是**从注册表来的标准用户 env——服务账户、计划任务、被裁剪的沙箱 shell
+    // （实证：本机 dev 栈由缺 `LOCALAPPDATA` 的进程树拉起 ⇒ 候选 4 全灭 ⇒ 501）
+    // 都可能没有它。安装位相对 `USERPROFILE` 是确定性的（`<USERPROFILE>\AppData\Local`），
+    // 所以 env 缺失时按 USERPROFILE 推导，不让「装了 ffmpeg 却找不到」这种状态可表达。
+    let app_bin = app_bin_dir(
+        std::env::var("LOCALAPPDATA").ok().as_deref(),
+        std::env::var("USERPROFILE").ok().as_deref(),
+    );
     let path_var = std::env::var("PATH").ok();
-    resolve_ffmpeg_from(
+    resolve_tool_from(
+        exe,
         explicit.as_deref(),
         exe_dir.as_deref(),
         tg_data_dir,
@@ -5676,8 +5742,32 @@ fn resolve_ffmpeg_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
     )
 }
 
+fn resolve_ffmpeg_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
+    resolve_tool_path(FFMPEG_EXE, "ORIG_FFMPEG_PATH", tg_data_dir)
+}
+
+/// ffprobe 解析（BUG-573）：与 ffmpeg 同一条六候选链、同一个安装位。
+fn resolve_ffprobe_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
+    resolve_tool_path(FFPROBE_EXE, "ORIG_FFPROBE_PATH", tg_data_dir)
+}
+
+/// 应用 bin 目录推导（BUG-572）：`LOCALAPPDATA` 优先；缺失时按
+/// `<USERPROFILE>\AppData\Local` 确定性推导。两者皆缺返回 None。
+fn app_bin_dir(
+    local_appdata: Option<&str>,
+    userprofile: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let base = match (local_appdata, userprofile) {
+        (Some(l), _) => std::path::PathBuf::from(l),
+        (None, Some(u)) => std::path::Path::new(u).join("AppData").join("Local"),
+        (None, None) => return None,
+    };
+    Some(base.join("OrigHub").join("bin"))
+}
+
 /// 纯函数版解析链（便于单测）：不读 env、不做副作用，只 stat 文件。
-fn resolve_ffmpeg_from(
+fn resolve_tool_from(
+    exe: &str,
     explicit: Option<&str>,
     exe_dir: Option<&std::path::Path>,
     tg_data_dir: &std::path::Path,
@@ -5692,14 +5782,14 @@ fn resolve_ffmpeg_from(
     }
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Some(d) = exe_dir {
-        cands.push(d.join(FFMPEG_EXE));
+        cands.push(d.join(exe));
     }
-    cands.push(tg_data_dir.join("bin").join(FFMPEG_EXE));
+    cands.push(tg_data_dir.join("bin").join(exe));
     if let Some(ab) = app_bin {
-        cands.push(ab.join(FFMPEG_EXE));
+        cands.push(ab.join(exe));
     }
     if let Some(parent) = tg_data_dir.parent() {
-        cands.push(parent.join("bin").join(FFMPEG_EXE));
+        cands.push(parent.join("bin").join(exe));
     }
     for p in cands {
         if p.is_file() {
@@ -5708,13 +5798,161 @@ fn resolve_ffmpeg_from(
     }
     if let Some(pv) = path_var {
         for dir in std::env::split_paths(pv) {
-            let p = dir.join(FFMPEG_EXE);
+            let p = dir.join(exe);
             if p.is_file() {
                 return Some(p);
             }
         }
     }
     None
+}
+
+/// ffmpeg 名字进链的薄包装（保留旧名：解析链单测与 stream 路径都以它为名）。
+fn resolve_ffmpeg_from(
+    explicit: Option<&str>,
+    exe_dir: Option<&std::path::Path>,
+    tg_data_dir: &std::path::Path,
+    app_bin: Option<&std::path::Path>,
+    path_var: Option<&str>,
+) -> Option<PathBuf> {
+    resolve_tool_from(
+        FFMPEG_EXE,
+        explicit,
+        exe_dir,
+        tg_data_dir,
+        app_bin,
+        path_var,
+    )
+}
+
+/// BUG-573：从 ffprobe 的 `-show_format -show_streams` JSON 里抽**紧凑格式摘要**。
+/// 纯函数（单测钉真实输出形态）：只留人看得懂且 UI 直出的字段，音轨/字幕流丢弃。
+/// 没有 video 流（纯音频/图片）返回 None——调用方按「探测无果」降级，不落缓存。
+fn extract_format(probe: &serde_json::Value) -> Option<serde_json::Value> {
+    let streams = probe.get("streams")?.as_array()?;
+    let v = streams
+        .iter()
+        .find(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("video"))?;
+    let fmt = probe.get("format")?;
+    // `format_name` 是逗号串（如 `mov,mp4,m4a,3gp,3g2,mj2`），取首个短名；
+    // matroska/webm 特例成用户认识的容器名。
+    let raw_container = fmt
+        .get("format_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let container = match raw_container {
+        "matroska,webm" => "mkv/webm".to_string(),
+        _ => raw_container
+            .split(',')
+            .next()
+            .unwrap_or(raw_container)
+            .trim()
+            .to_string(),
+    };
+    let codec = v
+        .get("codec_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let width = v.get("width").and_then(|x| x.as_i64());
+    let height = v.get("height").and_then(|x| x.as_i64());
+    let duration_secs = fmt
+        .get("duration")
+        .and_then(|x| x.as_str())
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|d| d.round() as i64);
+    let size_bytes = fmt
+        .get("size")
+        .and_then(|x| x.as_str())
+        .and_then(|s| s.parse::<u64>().ok());
+    let bitrate = fmt
+        .get("bit_rate")
+        .and_then(|x| x.as_str())
+        .and_then(|s| s.parse::<u64>().ok());
+    if container.is_empty() && codec.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "container": container,
+        "codec": codec,
+        "width": width,
+        "height": height,
+        "durationSecs": duration_secs,
+        "sizeBytes": size_bytes,
+        "bitrate": bitrate,
+    }))
+}
+
+/// BUG-573：跑一次 ffprobe（10s 超时），成功返回格式摘要 JSON。
+async fn ffprobe_format(ffprobe: &std::path::Path, file: &std::path::Path) -> Option<serde_json::Value> {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio::process::Command::new(ffprobe)
+            .args(["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams"])
+            .arg(file)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    let probe: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    extract_format(&probe)
+}
+
+/// `GET /api/media/items/:id/format` — 视频格式摘要（BUG-573，可选依赖契约）。
+///
+/// 降级铁律：ffprobe 是**可选**依赖（orig-tg 是插件形态），缺它**不是错误**——
+/// 一律 200 + `{"available":false, ...}`，前端静默隐藏；缓存只存成功采集，
+/// 不可用不落库（装上 ffprobe 后下一次请求即得真数据）。
+async fn media_item_format(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    // 命中缓存直接回（缓存里就是摘要本体，不含 available 包装）。
+    if let Ok(Some(cached)) = st.store.get_item_format_json(id).await {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&cached) {
+            return Ok(Json(json!({ "available": true, "format": v })).into_response());
+        }
+    }
+    let unavailable = |reason: &str| json!({ "available": false, "reason": reason });
+    let Some(p) = item.file_path.clone() else {
+        return Ok(Json(unavailable("no local file")).into_response());
+    };
+    let lib_root = st.store.library_root().await;
+    let download_root = st.store.download_root().await;
+    let Some(src) = crate::cache::resolve_managed_path(&download_root, &lib_root, &p) else {
+        return Ok(Json(unavailable("path outside managed root")).into_response());
+    };
+    if tokio::fs::metadata(&src).await.is_err() {
+        return Ok(Json(unavailable("source file missing")).into_response());
+    }
+    let Some(ffprobe) = resolve_ffprobe_path(&st.store.data_dir()) else {
+        return Ok(Json(unavailable("ffprobe not available")).into_response());
+    };
+    match ffprobe_format(&ffprobe, &src).await {
+        Some(fmt) => {
+            let body = fmt.to_string();
+            let _ = st.store.set_item_format_json(id, &body).await;
+            // 顺手回填空缺的宽高（只补空，不覆盖入库元数据）。
+            if let (Some(w), Some(h)) = (
+                fmt.get("width").and_then(|x| x.as_i64()),
+                fmt.get("height").and_then(|x| x.as_i64()),
+            ) {
+                let _ = st.store.backfill_item_dims(id, w, h).await;
+            }
+            Ok(Json(json!({ "available": true, "format": fmt })).into_response())
+        }
+        None => Ok(Json(unavailable("probe failed")).into_response()),
+    }
 }
 
 /// §2.5.7：ffmpeg 能力配置（硬件加速解码）进程级缓存。
@@ -8228,6 +8466,70 @@ mod tests {
         assert_eq!(hit5.as_deref(), Some(sibling.as_path()));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// BUG-572：应用 bin 目录的推导不依赖单一 env——`LOCALAPPDATA` 缺失时按
+    /// `<USERPROFILE>\AppData\Local` 确定性推导；两者皆缺才返回 None。
+    #[test]
+    fn app_bin_dir_falls_back_to_userprofile() {
+        use super::app_bin_dir;
+        // 1) LOCALAPPDATA 在 → 直接用
+        let a = app_bin_dir(Some("C:/lc"), Some("C:/Users/x")).unwrap();
+        assert_eq!(a, std::path::Path::new("C:/lc").join("OrigHub").join("bin"));
+        // 2) LOCALAPPDATA 缺 → USERPROFILE 推导（本机 dev 栈实证的缺失形态）
+        let b = app_bin_dir(None, Some("C:/Users/x")).unwrap();
+        assert_eq!(
+            b,
+            std::path::Path::new("C:/Users/x")
+                .join("AppData")
+                .join("Local")
+                .join("OrigHub")
+                .join("bin")
+        );
+        // 3) 双缺 → None（此时才轮到 501 的可行动指引）
+        assert_eq!(app_bin_dir(None, None), None);
+    }
+
+    /// BUG-573：`extract_format` 钉 ffprobe 真实输出形态——字符串化数字
+    /// （duration/size/bit_rate 都是 str）、逗号串容器名、多流里挑 video。
+    #[test]
+    fn extract_format_parses_real_ffprobe_shape() {
+        use super::extract_format;
+        let probe = json!({
+            "streams": [
+                { "codec_type": "audio", "codec_name": "aac" },
+                { "codec_type": "video", "codec_name": "hevc",
+                  "width": 1920, "height": 1080 }
+            ],
+            "format": {
+                "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+                "duration": "304.133000",
+                "size": "230555725",
+                "bit_rate": "6066629"
+            }
+        });
+        let f = extract_format(&probe).expect("video 流存在必须抽得出");
+        assert_eq!(f["container"], "mov");
+        assert_eq!(f["codec"], "hevc");
+        assert_eq!(f["width"], 1920);
+        assert_eq!(f["height"], 1080);
+        assert_eq!(f["durationSecs"], 304);
+        assert_eq!(f["sizeBytes"], 230555725u64);
+        assert_eq!(f["bitrate"], 6066629u64);
+
+        // matroska 容器名归并成用户认识的写法（BUG-122 的 TS/MKV 误命名据此可见）。
+        let mkv = json!({
+            "streams": [{ "codec_type": "video", "codec_name": "h264", "width": 1280, "height": 720 }],
+            "format": { "format_name": "matroska,webm", "duration": "61.5", "size": "1", "bit_rate": "1" }
+        });
+        assert_eq!(extract_format(&mkv).unwrap()["container"], "mkv/webm");
+
+        // 纯音频/无 video 流 → None（不落缓存，UI 静默隐藏）。
+        let audio_only = json!({
+            "streams": [{ "codec_type": "audio", "codec_name": "mp3" }],
+            "format": { "format_name": "mp3", "duration": "10", "size": "1", "bit_rate": "1" }
+        });
+        assert_eq!(extract_format(&audio_only), None);
     }
 
     use serde_json::json;
@@ -11470,13 +11772,17 @@ mod tests {
         // 夹具没有为 424242 建监控频道 ⇒ `channel_title` 取不到 ⇒ 退回 `TG {chat_id}`
         // （与剧集命名同一把尺子）。旧口径 `TG 图片 #12` 已废：它在媒体库列表里
         // 与 `NanaZip_xxx.zip` / 真 caption 并排，五种题命名方式互相不可辨。
-        wait_title(&st, photo_id, "TG 424242 · 图片 #12").await;
+        //
+        // BUG-571 **重定序**：本批入组的 caption（“先登记的一集 标题行”）是这条内容
+        // 的原文，**强于**任何合成兜底 ⇒ 照片也先拿组数据；`{频道} · 图片 #{msg}` 退回
+        // 到「整批连一条 caption 都没有」时的最后兜底（不是常用形态了）。
+        wait_title(&st, photo_id, "先登记的一集 标题行").await;
         let photo = st.store.get_media_item(photo_id).await.unwrap().unwrap();
         assert_eq!(photo.file_path, None);
         assert_eq!(photo.kind, "photo");
         assert_eq!(
-            photo.title, "TG 424242 · 图片 #12",
-            "photo 兜底标题口径必须与 worker 一致（BUG-049 / BUG-362）"
+            photo.title, "先登记的一集 标题行",
+            "组内 caption 优先于照片合成兜底标题（BUG-571）"
         );
 
         // 剧集槽位不在入队时刻登记（没有剧集上下文），worker 处理时才建。
@@ -11633,7 +11939,7 @@ mod tests {
             );
         }
         // 直接再打一次登记内核（幂等性的最低层 Likewise 由 `item_id_by_ref` 命中保证）。
-        let again_id = register_media_item_t0(&st, CACHE_FIXTURE_CHAT, 21, false, None, None)
+        let again_id = register_media_item_t0(&st, CACHE_FIXTURE_CHAT, 21, false, None, None, None)
             .await
             .expect("重复登记必须返回既有条目")
             .0;
@@ -11662,7 +11968,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let (id, _kind) = register_media_item_t0(&st, chat, 5001, false, None, Some("时停手表"))
+        let (id, _kind) = register_media_item_t0(&st, chat, 5001, false, None, None, Some("时停手表"))
             .await
             .expect("无 caption 视频也必须登记成功");
         let item = st.store.get_media_item(id).await.unwrap().unwrap();
@@ -11680,11 +11986,30 @@ mod tests {
             )
             .await
             .unwrap();
-        let (id2, _) = register_media_item_t0(&st, chat, 5002, false, None, Some("时停手表"))
+        let (id2, _) = register_media_item_t0(&st, chat, 5002, false, None, Some("组内标题 EP1-10"), Some("时停手表"))
             .await
             .unwrap();
         let item2 = st.store.get_media_item(id2).await.unwrap().unwrap();
         assert_eq!(item2.title, "真实剧名 EP1", "有 caption 绝不被筛选词覆盖");
+
+        // BUG-571：无自己的 caption 但有**组内 caption** ⇒ 组数据胜出（它才是这一集
+        // 的内容数据），筛选词降级为兜底。这条正是「N-1 条视频标题全丢」的防回归。
+        st.store
+            .upsert_message(
+                chat, 5004, None, Some("video/mp4"), Some(4096), Some("video"),
+                Some(1_700_000_003), Some(12), Some(9001), None,
+            )
+            .await
+            .unwrap();
+        let (id4, _) = register_media_item_t0(&st, chat, 5004, false, Some("组内标题 EP1-10"), None, Some("时停手表"))
+            .await
+            .unwrap();
+        let item4 = st.store.get_media_item(id4).await.unwrap().unwrap();
+        assert_eq!(
+            item4.title,
+            clean_title("组内标题 EP1-10"),
+            "组内 caption 必须逐条落地，优先于筛选词（BUG-571）"
+        );
 
         // 无 caption 且无筛选词 ⇒ 落空标题（如实表达未命名，BUG-154）。
         st.store
@@ -11694,7 +12019,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let (id3, _) = register_media_item_t0(&st, chat, 5003, false, None, None)
+        let (id3, _) = register_media_item_t0(&st, chat, 5003, false, None, None, None)
             .await
             .unwrap();
         let item3 = st.store.get_media_item(id3).await.unwrap().unwrap();
@@ -11704,10 +12029,11 @@ mod tests {
         );
     }
 
-    /// BUG-436 复报：`import_cached_file` 里筛选词（`title_hint`）必须**优先于**组内
-    /// caption；无筛选词时才回落到组内 caption（保留原 BUG-436 行为）。
+    /// BUG-571：组内 caption 是组内**每条**视频的内容数据 ⇒ 必须**优先于**筛选词落地
+    /// （筛选词对全组恒等，用户读不出这是哪一集）；组内也没有 caption 时筛选词仍是兜底
+    /// （BUG-436 保留的那半条，不废弃）。
     #[tokio::test]
-    async fn import_cached_file_prefers_title_hint_over_group_caption() {
+    async fn import_cached_file_prefers_group_caption_over_title_hint() {
         let dir = scratch_dir("bug436_import_hint_a");
         let chat = CACHE_FIXTURE_CHAT;
         let gid = 7777i64;
@@ -11722,18 +12048,17 @@ mod tests {
             .await
             .unwrap();
 
-        // ① 有筛选词：必须优先于组内 caption。
+        // ① 有组内 caption：即使传了筛选词，也必须用它（每条视频一份组数据）。
         let id = import_cached_file(&*st, chat, 6001, "ignored.mp4", Some("时停手表"))
             .await
             .expect("import must succeed");
         let item = st.store.get_media_item(id).await.unwrap().unwrap();
         assert_eq!(
-            item.title,
-            clean_title("时停手表"),
-            "筛选词必须优先于组内 caption"
+            item.title, "组内共有标题",
+            "组内 caption 必须优先于筛选词落地（BUG-571）"
         );
 
-        // ② 无筛选词：回落到组内 caption（保留原 BUG-436 行为）。
+        // ② 无筛选词：同样落组内 caption（与 ① 同一结果，筛选词不得改变组数据的落地）。
         let dir2 = scratch_dir("bug436_import_hint_b");
         let target2 = fixture_msg(6003, "video", "video/mp4", None, Some(gid));
         let st2 = cache_fixture_state(&dir2, vec![], vec![target2]).await;
@@ -11777,7 +12102,7 @@ mod tests {
 
         // 内核层：故障必须表现为 `None`（无可奉告），不得 panic / 不得谎报成功。
         assert_eq!(
-            register_media_item_t0(&st, CACHE_FIXTURE_CHAT, 31, false, None, None).await,
+            register_media_item_t0(&st, CACHE_FIXTURE_CHAT, 31, false, None, None, None).await,
             None,
             "登记失败必须返回 None（调用方据此不阻断）"
         );
@@ -12298,10 +12623,10 @@ mod tests {
     // ── BUG-281：相册组的分集介绍继承组级 caption 正文 ───────────────────────
 
     /// BUG-281 判据 1（**可证伪**）：组里只有一条消息带多行 caption ⇒ 入库后
-    /// **每个分集**的介绍都等于组级正文；caption 所有者保留自己的；无 caption 的
-    /// 视频标题仍空（BUG-154：不拿内部文件名伪造标题）。
+    /// **每个分集**的介绍等于组级正文、标题等于组级首行（BUG-571：组数据逐条落地）。
     ///
-    /// 反向证伪：把 `register_enqueued_items` 传给 ③ 的 `group_desc` 改回 None
+    /// 反向证伪：把 `register_enqueued_items` 传给 ③ 的 `group_title` / `group_desc`
+    /// 改回 None（移除继承）⇒ 非所有者的标题与介绍回到 NULL ⇒ 本断言 FAIL。
     /// （移除继承）⇒ 非所有者的介绍回到 NULL ⇒ 本断言 FAIL（实测 118/149 的原病）。
     #[tokio::test]
     async fn enqueue_group_inherits_caption_body_for_every_episode_bug281() {
@@ -12340,8 +12665,11 @@ mod tests {
             );
             assert_eq!(it.kind, "video", "msg {msg} 的 kind 必须被补强");
         }
-        // BUG-154：无 caption 的视频不伪造标题 ⇒ 保持空串。
-        for msg in [91, 93] {
+        // BUG-154 的**适用边界**（BUG-571 更正）：它禁的是拿**内部合成文件名**
+        // （`photo--xxx`）伪装标题；组内 caption 是用户原文，必须逐条落地。
+        // 于是无自己 caption 的 91/93 也拿到组 caption 首行 —— 同一组数据，
+        // 重复不等于冗余（用户 2026-10-30 裁定）。
+        for msg in [91, 92, 93] {
             let id = st
                 .store
                 .item_id_by_ref("tg", &format!("{CACHE_FIXTURE_CHAT}:{msg}"))
@@ -12349,13 +12677,12 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let it = st.store.get_media_item(id).await.unwrap().unwrap();
-            assert!(
-                it.title.trim().is_empty(),
-                "无 caption 的视频标题必须保持空（BUG-154），实得 {:?}",
-                it.title
+            assert_eq!(
+                it.title, "组剧标题",
+                "msg {msg} 的标题必须是组 caption 首行（BUG-571：N 条都得一份）"
             );
         }
-        // caption 所有者：标题取自己 caption 的首行（不继承别条、不伪造）。
+        // caption 所有者：标题取自己 caption 的首行（与本组数据同源，值一致）。
         let owner = st
             .store
             .item_id_by_ref("tg", &format!("{CACHE_FIXTURE_CHAT}:92"))
@@ -12403,7 +12730,7 @@ mod tests {
             .await
             .unwrap();
         let row101 = st.store.get_message(CACHE_FIXTURE_CHAT, 101).await.unwrap();
-        strengthen_registered_item(&st, id_empty, &row101, "video", 101, false, Some(group), None).await;
+        strengthen_registered_item(&st, id_empty, &row101, "video", 101, false, None, Some(group), None).await;
         assert_eq!(
             st.store
                 .get_media_item(id_empty)
@@ -12432,7 +12759,7 @@ mod tests {
             .await
             .unwrap();
         let row103 = st.store.get_message(CACHE_FIXTURE_CHAT, 103).await.unwrap();
-        strengthen_registered_item(&st, id_user, &row103, "video", 103, false, Some(group), None).await;
+        strengthen_registered_item(&st, id_user, &row103, "video", 103, false, None, Some(group), None).await;
         assert_eq!(
             st.store
                 .get_media_item(id_user)
@@ -12472,7 +12799,7 @@ mod tests {
             .await
             .unwrap();
         let row102 = st.store.get_message(CACHE_FIXTURE_CHAT, 102).await.unwrap();
-        strengthen_registered_item(&st, id_cleared, &row102, "video", 102, false, Some(group), None)
+        strengthen_registered_item(&st, id_cleared, &row102, "video", 102, false, None, Some(group), None)
             .await;
         assert!(
             st.store

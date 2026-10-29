@@ -19,7 +19,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
 } from 'react'
-import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag } from '../../api/media'
+import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag, ItemFormat } from '../../api/media'
 import { backfillContentHashes, getSeriesManifest, patchSeries, recacheSeriesGap, recacheSeriesMissing, splitMediaSeries } from '../../api/media'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
@@ -49,6 +49,7 @@ function useImagePortrait(src: string | undefined) {
 
 import {
   attachEpisodeSource,
+  fetchItemFormat,
   listMediaItems,
   mediaItemUrl,
   mediaThumbUrl,
@@ -68,6 +69,7 @@ import {
   recacheFromSource,
   sourceLabelKey,
   sourceMessageUrl,
+  sourceQualityText,
 } from '../../lib/mediaSources'
 import {
   episodeDescriptionIsSeriesLevel,
@@ -90,53 +92,12 @@ import { Button, TONE_VARIANT } from '../ui/button'
 import { RowCheckbox } from '../ui/selection-bar'
 import { useTranslation } from '../../i18n'
 import { seriesLabel } from '../../lib/displayTitle'
-import { formatBytes } from '../../lib/utils'
 
 /**
  * 剧集介绍折叠阈值（像素）：超过该高度才给「展开 / 收起」（照抄 `SeriesHero.tsx` 的
  * `DESC_CLAMP_PX`，R4 口径一致 —— 短介绍挂一个折叠按钮是噪音）。
  */
 const DESC_CLAMP_PX = 64
-
-/**
- * 一条来源的画质摘要（BUG-113）。
- *
- * 只拼**有数据**的部分：分辨率 → 码率 → 字节。三者都没有 ⇒ 空串，界面不渲染占位。
- * 「没有质量数据」与「质量差」是两件事，前者不该被显示成 `0p · 0 kbps`。
- *
- * 分辨率取**短边**（`min(width, height)`）而不是 `height`：
- * 横屏 1920×1080 → `1080p`，竖屏 720×1920 → `720p`。若直接取 `height`，
- * 一条竖屏短视频会显示成「1920p」，看着比横屏 1080p 还高级 —— 档位就骗人了。
- * 短边是两种画幅下同义的「清晰度档」，也是片源命名（1080p/720p）的本义。
- */
-function sourceQualityText(s: {
-  width?: number | null
-  height?: number | null
-  bitrateKbps?: number | null
-  size?: number | null
-  duration?: number | null
-}): string {
-  const parts: string[] = []
-  const shortEdge =
-    s.width && s.height && s.width > 0 && s.height > 0
-      ? Math.min(s.width, s.height)
-      : s.height && s.height > 0
-        ? s.height
-        : 0
-  if (shortEdge > 0) parts.push(`${shortEdge}p`)
-  if (s.bitrateKbps && s.bitrateKbps > 0) {
-    parts.push(
-      s.bitrateKbps >= 1000
-        ? `${(s.bitrateKbps / 1000).toFixed(1)} Mbps`
-        : `${s.bitrateKbps} kbps`,
-    )
-  }
-  if (s.size && s.size > 0) parts.push(formatBytes(s.size, 0))
-  // BUG-533：时长并入这一条 —— 文件属性**只在这一处输出**（旧实现时长只在指纹里，
-  // 而指纹又重复了分辨率/码率/大小，导致同一行同一属性出现两次）。
-  if (s.duration && s.duration > 0) parts.push(fmtDuration(s.duration))
-  return parts.join(' · ')
-}
 
 /**
  * BUG-528 / BUG-533：来源的**内容指纹** = 短 hash，**只此一项**。
@@ -405,6 +366,47 @@ export function SeriesDetail(props: {
    * 一条给「摘除」（把正在播的来源摘掉）。用户报的「来源浏览」问题就是这个重复。
    */
   const altSources = (cur?.sources ?? []).filter((s) => s.itemId !== cur?.itemId)
+
+  // BUG-573：来源行的**容器/编码**（HEVC/H.264、MP4/Matroska…）。分辨率/码率/大小/
+  // 时长已由 BUG-113 的 `EpisodeSourceRef` 下发（`sourceQualityText` 渲染），但这两项
+  // 只有 ffprobe 能采集 —— 引擎 `/format` 端点缓存式下发；ffprobe 缺失降级
+  // `available:false` ⇒ 这里静默无数据（插件形态的可选依赖，绝不报错打扰）。
+  const [itemFormats, setItemFormats] = useState<
+    Record<number, NonNullable<ItemFormat['format']>>
+  >({})
+  const formatIdsKey = cur
+    ? [cur.itemId, ...altSources.map((s) => s.itemId)].join(',')
+    : ''
+  useEffect(() => {
+    if (!formatIdsKey) return
+    let alive = true
+    Promise.all(
+      formatIdsKey
+        .split(',')
+        .map(Number)
+        .map(async (id) => [id, await fetchItemFormat(id)] as const),
+    )
+      .then((entries) => {
+        if (!alive) return
+        const next: Record<number, NonNullable<ItemFormat['format']>> = {}
+        for (const [id, f] of entries) if (f.available && f.format) next[id] = f.format
+        setItemFormats(next)
+      })
+      .catch(() => {
+        /* 降级契约：拉不到就没有徽标 */
+      })
+    return () => {
+      alive = false
+    }
+  }, [formatIdsKey])
+  /** 来源行的格式前缀（`HEVC · mp4 · `）；无数据空串，与画质串无缝衔接 */
+  const formatPrefix = (id: number): string => {
+    const f = itemFormats[id]
+    const parts: string[] = []
+    if (f?.codec) parts.push(String(f.codec).toUpperCase())
+    if (f?.container) parts.push(f.container)
+    return parts.length > 0 ? `${parts.join(' · ')} · ` : ''
+  }
 
   /**
    * BUG-549 判据⑥：本集「这些来源是不是同一份内容」。
@@ -1796,10 +1798,12 @@ export function SeriesDetail(props: {
                     {fingerprintText(cur, t)}
                   </span>
                   {/* BUG-113 / BUG-533：**文件属性只在这里输出一次**（大小 · 分辨率 · 码率 · 时长）。
-                      「切不切源」要有可比对象 —— 否则主版本行没有自己的画质可看。 */}
-                  {sourceQualityText(cur) ? (
+                      「切不切源」要有可比对象 —— 否则主版本行没有自己的画质可看。
+                      BUG-573：ffprobe 的容器/编码前缀（HEVC · mp4 · …）拼在同一处 ——
+                      没有 ffprobe 时前缀为空串，画质串照旧。 */}
+                  {formatPrefix(cur.itemId) + sourceQualityText(cur) ? (
                     <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
-                      {sourceQualityText(cur)}
+                      {formatPrefix(cur.itemId) + sourceQualityText(cur)}
                     </span>
                   ) : null}
                   <span className="shrink-0 text-[10px] text-muted">
@@ -1914,9 +1918,10 @@ export function SeriesDetail(props: {
                               {t('media.episode.sourceQualityHighest')}
                             </span>
                           ) : null}
-                          {sourceQualityText(s) ? (
+                          {/* BUG-573：备用源行同样拼 ffprobe 前缀（主/备两行同一口径）。 */}
+                          {formatPrefix(s.itemId) + sourceQualityText(s) ? (
                             <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
-                              {sourceQualityText(s)}
+                              {formatPrefix(s.itemId) + sourceQualityText(s)}
                             </span>
                           ) : null}
                           {/* BUG-523：备用源行同样逐源预览 —— 「这条到底是不是我要的那版」
