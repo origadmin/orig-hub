@@ -18,8 +18,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
  *
  *   BUG-429 补充：上限除了声明值 `maxW`，还要与**父容器可用宽**取小（见组件内
  *   `boxRef`/`avail`）—— `maxW` 是写死的数，而窗口最小 900 时右栏可能窄于它，
- *   只按声明值算会横向溢出。露边太薄会让后卡点不准（用户报「后面的图片不容易点击」），
- *   所以本次同时把声明值放大到 560 / peek 56，由响应式上限兜住窄窗口。
+ *   只按声明值算会横向溢出。露边太薄会让后卡点不准（用户报「后面的图片不容易点击」）。
+ *
+ *   BUG-555（2026-10-29 用户裁定，supersede BUG-429 的 580px 声明值）：
+ *   「本集图组右边出现大量空白，为什么没有平铺出去？跑马灯不应该影响宽度啊」⇒
+ *   ① deck **恒占满父容器可用宽**（`maxW` 缺省 = 无声明上限，只剩 avail 兜底）；
+ *   ② 堆叠态步进不再被 `peek` 封顶 —— 步进 = 可用富余 / (可见槽-1)，卡片**均匀
+ *   铺满整行**（能平铺就平铺，装不下才层叠，层叠也铺满行宽）。跑马灯只负责
+ *   自动翻页，不负责把宽度钉死在某个写死的数上。
  */
 export interface DeckFrame {
   src: string
@@ -50,10 +56,8 @@ export function Deck(props: {
   w?: number
   /** 单卡高（px） */
   h?: number
-  /** 总宽上限（px）；peek 由它反推。0 = 不设上限 */
+  /** 总宽声明上限（px）；仍与父容器可用宽取小。0 = 无声明上限（BUG-555：以容器宽为准） */
   maxW?: number
-  /** 初始露边宽度（px），会被上限约束收窄 */
-  peek?: number
   /** 最多几个可见槽位（超出者叠在队尾那条边下）。默认 6（v3 原口径） */
   maxSlots?: number
   /** 点按卡片中央以外翻页；这里提供「翻到某帧」的回调（灯箱用） */
@@ -65,7 +69,6 @@ export function Deck(props: {
     w = 300,
     h = 169,
     maxW = 0,
-    peek = 30,
     maxSlots = 6,
     onOpenFrame,
     testId,
@@ -97,9 +100,11 @@ export function Deck(props: {
 
   const { mode, p, total, visible } = useMemo(() => {
     if (n === 0) return { mode: 'stack' as const, p: 0, total: 0, visible: 0 }
-    // 可用宽尚未量到（首帧）时按声明上限走，避免闪一帧 0 宽
+    // 可用宽尚未量到（首帧）时按声明上限走，避免闪一帧 0 宽。
+    // BUG-555：maxW=0 缺省=无声明上限，cap 直接取父容器可用宽（avail），
+    // 图组恒占满整行 —— 不再被写死的单卡宽 w 封顶（旧逻辑 cap=w ⇒ 只显 1 张 + 右侧空白）。
     const declared = maxW > 0 ? maxW : w
-    const cap = avail > 0 ? Math.min(declared, Math.max(w, avail)) : declared
+    const cap = avail > 0 ? Math.min(maxW > 0 ? maxW : avail, Math.max(w, avail)) : declared
     /*
      * BUG-270：用户原裁定 D2/D4「**够宽就一行平铺、放不下才堆叠**」——判定必须由
      * **容器可用宽**驱动（不是帧数阈值、也不是视口断点）。平铺所需宽 = n 张单卡 +
@@ -119,10 +124,11 @@ export function Deck(props: {
      */
     const maxByStep = Math.floor(room / MIN_PEEK_PX) + 1
     const vis = Math.max(1, Math.min(n, maxSlots, maxByStep))
-    const step =
-      n > 1 ? Math.max(8, Math.min(peek, Math.round(room / Math.max(1, vis - 1)))) : 0
+    // BUG-555：堆叠态步进不再被写死的 peek 封顶 —— 步进 = 可用富余 / (可见槽-1)，
+    // 卡片均匀铺满整行（总宽 = w + room = cap），跑马灯只负责自动翻页、不决定宽度。
+    const step = n > 1 ? Math.max(MIN_PEEK_PX, Math.round(room / Math.max(1, vis - 1))) : 0
     return { mode: 'stack' as const, p: step, total: w + Math.max(0, vis - 1) * step, visible: vis }
-  }, [n, w, maxW, peek, maxSlots, avail])
+  }, [n, w, maxW, maxSlots, avail])
 
   /**
    * BUG-270：堆叠态的**自动跑马**（裁定 D1）。指针悬停时暂停（可选增强，

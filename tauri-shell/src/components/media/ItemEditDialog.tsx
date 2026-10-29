@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import { NativeSelect } from '../ui/select'
 import { patchMediaItem, setItemTags } from '../../api/media'
 import type { MediaItem, MediaTag } from '../../api/media'
 import { kindLabelKey, mediaItemUrl } from '../../api/media'
@@ -156,15 +157,16 @@ export function ItemEditDialog(props: {
              */}
             <label className="flex items-center gap-1.5" title={t('media.episode.editAffectsAll')}>
               <span className="shrink-0">{t('media.item.kind')}</span>
-              <select
+              <NativeSelect
+                className="min-w-0 flex-1"
+                triggerClassName="h-6 cursor-not-allowed bg-surface-2 px-1 text-[10.5px] text-muted opacity-70"
                 value={item.kind}
                 disabled
-                aria-label={t('media.series.editKind')}
-                data-testid="item-edit-kind"
-                className="h-6 min-w-0 flex-1 cursor-not-allowed rounded border border-border-subtle bg-surface-2 px-1 text-[10.5px] text-muted opacity-70"
-              >
-                <option value={item.kind}>{kindText}</option>
-              </select>
+                onChange={() => {}}
+                ariaLabel={t('media.series.editKind')}
+                testId="item-edit-kind"
+                options={[{ value: item.kind, label: kindText }]}
+              />
             </label>
             {/* 来源（S2）：库只存 `source` 这个可扩展的来源类型，展示层问 mediaSources 拿标签 */}
             <p className="truncate" data-testid="item-edit-source">

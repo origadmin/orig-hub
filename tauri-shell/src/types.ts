@@ -322,6 +322,14 @@ export interface TgMonitoredChannel {
    * 用户不再凭记忆猜「回溯到几号」。
    */
   oldestMessageDate?: number
+  /**
+   * 自动归档目标（BUG-545）：`0` = 仅监控不归档；非 0 = 开启自动归档。
+   *
+   * 根逻辑：自动归档不是 UI 挑目录，而是监控同步直接驱动既有入库路径——新出现的
+   * 媒体由 `run_sync_pass` 自动入队缓存任务落媒体库。目标恒为本地媒体库（收藏夹只是
+   * 记账坐标，不是中转站），故该字段只作开关用，不承载具体路径。
+   */
+  ingestTarget?: number
 }
 
 /** 文字筛选规则（GET/POST /api/tg/monitor/filters）。

@@ -96,7 +96,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         )
         .route(
             "/api/tg/monitor/channels/:id",
-            axum::routing::delete(remove_monitor_channel),
+            axum::routing::patch(set_monitor_ingest_target).delete(remove_monitor_channel),
         )
         // 历史回溯（2026-10-22 用户第 2 点）：设定目标日期 / 取消。
         // 「开始」= 写游标 + 立刻翻一页（用户点了要马上看到有东西进库，
@@ -1594,12 +1594,12 @@ async fn import_cached_file(
 }
 
 #[derive(Deserialize)]
-struct EnqueueCacheReq {
+pub(crate) struct EnqueueCacheReq {
     #[serde(rename = "chatId")]
-    chat_id: i64,
+    pub chat_id: i64,
     /// 待缓存消息号（有序）：整组=组内全部，单条=1 项。
     #[serde(rename = "messageIds")]
-    message_ids: Vec<i64>,
+    pub message_ids: Vec<i64>,
     /// 相册分组 id（整组缓存时传，用于同组去重）。
     ///
     /// BUG-345：收 string 也收 number——串界修复后前端发字符串（group_id
@@ -1609,22 +1609,22 @@ struct EnqueueCacheReq {
         default,
         deserialize_with = "crate::store::deserialize_group_id_opt"
     )]
-    group_id: Option<i64>,
+    pub group_id: Option<i64>,
     #[serde(rename = "dir", default)]
-    dir: Option<String>,
+    pub dir: Option<String>,
     /// BUG-436 补强（用户 2026-10-26「以文字筛选默认为主」）：筛选入库时用户打的
     /// 筛选/规则文字，作为标题最终兜底。引擎在 caption / 组内共用 caption 都拿不到时
     /// 用它。可空（非筛选入库路径不传）。
     #[serde(rename = "titleHint", default)]
-    title_hint: Option<String>,
+    pub title_hint: Option<String>,
     /// BUG-438：**归档轴**的稳定幂等键。只有「文字筛选」入库会填
     /// （`tg:filter:{filter_id}`）；其余入库路径一律不传 ⇒ 键沿既定口径算
     /// （组内 caption / 条目标题，BUG-292 / BUG-378）。
     #[serde(rename = "seriesKey", default)]
-    series_key: Option<String>,
+    pub series_key: Option<String>,
     /// BUG-438：命中新建时才用的**剧名**（键已命中既有剧集时不写，故用户改名不被回滚）。
     #[serde(rename = "seriesHint", default)]
-    series_hint: Option<String>,
+    pub series_hint: Option<String>,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -1636,6 +1636,18 @@ async fn enqueue_cache_task(
     Json(req): Json<EnqueueCacheReq>,
 ) -> Result<impl IntoResponse, ApiError> {
     ensure_authorized(&st).await?;
+    Ok(Json(enqueue_cache_task_core(st, req).await?))
+}
+
+/// BUG-545：手动入队与监控自动归档**共用**同一套去重 + 起 worker 流程。
+///
+/// 抽成 core 是为了让 `monitor::run_sync_pass` 在「自动归档」时直接复用，
+/// 而不是另写一份去重（否则每轮同步都会对已入库内容重下，违反 BUG-308）。
+/// 内部不鉴权——自动归档是引擎内部受信任调用，复用路径但跳过 HTTP 鉴权。
+pub(crate) async fn enqueue_cache_task_core(
+    st: Arc<AppState>,
+    req: EnqueueCacheReq,
+) -> Result<serde_json::Value, ApiError> {
     if req.message_ids.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "messageIds is empty"));
     }
@@ -1665,11 +1677,11 @@ async fn enqueue_cache_task(
         if all_claimed {
             let bytes_all = claims.iter().all(|(_, _, has)| *has);
             if bytes_all {
-                return Ok(Json(json!({
+                return Ok(json!({
                     "alreadyIngested": true,
                     "chatId": req.chat_id,
                     "messageIds": req.message_ids,
-                })));
+                }));
             }
             // 只补**字节已失**的那几条所在的最近任务（不是「任意覆盖」），避免复位到
             // 一个不含缺字节条目的任务上白跑。
@@ -1686,7 +1698,7 @@ async fn enqueue_cache_task(
             {
                 st.refresh_cache_tasks().await;
                 spawn_cache_task(st.clone(), task.id);
-                return Ok(Json(json!(task)));
+                return Ok(json!(task));
             }
         }
     }
@@ -1745,7 +1757,7 @@ async fn enqueue_cache_task(
             register_enqueued_items(&st_bg, chat_id, &msg_ids, title_hint.as_deref()).await;
         });
     }
-    Ok(Json(json!(task)))
+    Ok(json!(task))
 }
 
 /// BUG-181：任务 JSON 注入条目内字节进度（仅 `running` 且字节归属当前任务时）。
@@ -3615,6 +3627,34 @@ async fn remove_monitor_channel(
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     st.push_log(format!("/monitor remove channel {id}"));
     Ok(Json(json!({"ok": true})))
+}
+
+/// PATCH /api/tg/monitor/channels/:id — 设置某监控频道的「自动归档」目标（BUG-545）。
+///
+/// 根逻辑修正：自动归档不是 UI 挑目录，而是监控同步直接驱动既有入库路径。
+/// `ingestTarget = 0` 表示仅监控不归档；非 0 表示开启自动归档（落媒体库，
+/// 由 `run_sync_pass` 对每个新出现的媒体调用 `enqueue_cache_task_core`）。
+#[derive(Deserialize)]
+struct SetMonitorIngestTargetReq {
+    #[serde(rename = "ingestTarget")]
+    ingest_target: i64,
+}
+
+async fn set_monitor_ingest_target(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(req): Json<SetMonitorIngestTargetReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    ensure_authorized(&st).await?;
+    st.store
+        .set_monitor_ingest_target(id, req.ingest_target)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    st.push_log(format!(
+        "/monitor set auto-archive channel {id} -> {}",
+        req.ingest_target
+    ));
+    Ok(Json(json!({ "channelId": id, "ingestTarget": req.ingest_target })))
 }
 
 #[derive(Deserialize)]
@@ -5900,31 +5940,44 @@ async fn media_item_stream(
         // 无 pump 认领的孤儿条目（与「路径 A」同源的变体）。现在守卫 `slot` 随
         // `return` 一起 drop ⇒ 出表，不会污染单飞表。
         if registered {
-            // BUG-401：回跳（含浏览器发出的 closed range `bytes=START-END`）必须命中
-            // 已转码落盘的 `.part`，回 206 + ETag + Cache-Control，而非重新起一条直播首转。
-            // 旧实现用 `range_start_only` 只认 open range（`bytes=N-`），closed range 被放过
-            // ⇒ 落到 live 分支重新拉流（现象即 `x-orig-stream: live` 的「回跳重新拉流」）。
-            // 现改为用 `media_parse_range` 解析任意合法 Range，只要起点已落在当前 `.part`
-            // 字节内即从 `.part` 回 206；起点超出（seek 到尚未转码的区段）才交给 live 首转。
-            if let Some(rstr) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
-                if let Ok(meta) = tokio::fs::metadata(&part_p).await {
-                    let part_len = meta.len();
-                    if let Some((start, _, _)) = media_parse_range(Some(rstr), part_len) {
-                        if start < part_len {
-                            let mut res = serve_local_file(
-                                part_p.to_string_lossy().as_ref(),
-                                Some("video"),
-                                None,
-                                &headers,
-                                None,
-                            )
-                            .await?;
-                            res.headers_mut().insert(
-                                "x-orig-stream",
-                                stream_mode_header(speed_hundredths, "part"),
-                            );
-                            return Ok(res);
-                        }
+            // BUG-229 复报修复：冷转码首屏也走可 seek 的 `.part` 投递，不再把直播首转的
+            // `empty_moov` fMP4（moov 永不在流内、无 `Content-Length`、无 `Accept-Ranges`）
+            // 直接喂浏览器——浏览器拿不到时长 / 索引 ⇒ 无法建轴 ⇒ 反复 `buffer→abort→重取`
+            // （实测 116 请求 + 第 3 个 `.mov/QuickTime` 直接挂死，每个连接在单飞表上卡成
+            // `Role::Wait` 直到代理就绪）。
+            //
+            // 现改为：`.part` 已落盘任何字节即视为可 seek 的代理预览——
+            //   · 带 Range 且起点落在 `.part` 内 → 206（既有 BUG-401 回跳语义）；
+            //   · 无 Range（首屏）→ 200 + 当前 `.part` 长度（`Content-Length` / `Accept-Ranges`
+            //     / `ETag` 齐备），浏览器按播放进度再发 Range 取增量，不再风暴。
+            // `.part` 只增不减，按快照长度回 200/206 必能足额交付（读时文件已 ≥ 快照长度）。
+            // 0 字节（首转尚未落盘第一片）才退回 live 管道，此时仅一个连接、不构成风暴。
+            if let Ok(meta) = tokio::fs::metadata(&part_p).await {
+                let part_len = meta.len();
+                if part_len > 0 {
+                    let serve_from_part = match headers
+                        .get(header::RANGE)
+                        .and_then(|v| v.to_str().ok())
+                    {
+                        Some(rstr) => media_parse_range(Some(rstr), part_len)
+                            .map(|(start, _, _)| start < part_len)
+                            .unwrap_or(false),
+                        None => true, // 首屏：直接 200
+                    };
+                    if serve_from_part {
+                        let mut res = serve_local_file(
+                            part_p.to_string_lossy().as_ref(),
+                            Some("video"),
+                            None,
+                            &headers,
+                            None,
+                        )
+                        .await?;
+                        res.headers_mut().insert(
+                            "x-orig-stream",
+                            stream_mode_header(speed_hundredths, "part"),
+                        );
+                        return Ok(res);
                     }
                 }
             }

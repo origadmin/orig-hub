@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
+import { NativeSelect } from './ui/select'
 import { listInterfaces } from '../api/daemon'
 import { useTranslation } from '../i18n'
 import type { NetworkInterface } from '../types'
@@ -95,22 +96,22 @@ export function InterfacePickerDialog({ open, onClose, selected, onConfirm }: Pr
               <span className="text-xs font-medium text-fg-mid">{t('nic.primary')}</span>
               <Badge variant="default" className="text-[9px]">{t('nic.default')}</Badge>
             </div>
-            <select
+            <NativeSelect
+              className="max-w-[60%] min-w-0 flex-1"
               value={primary ?? ''}
-              onChange={(e) => {
-                const name = e.target.value
+              onChange={(name) => {
                 setPrimary(name)
                 setChecked((c) => ({ ...c, [name]: true }))
               }}
-              className="max-w-[60%] flex-1 truncate rounded-md border border-border-subtle bg-surface px-2 py-1.5 text-xs text-fg-strong focus:outline-none focus:ring-2 focus:ring-accent/50"
-            >
-              <option value="">{t('nic.autoDetect')}</option>
-              {connIfaces.map((nic) => (
-                <option key={nic.name} value={nic.name}>
-                  {nic.name} {nic.is_default ? t('nic.defaultParen') : ''}
-                </option>
-              ))}
-            </select>
+              ariaLabel={t('nic.primary')}
+              options={[
+                { value: '', label: t('nic.autoDetect') },
+                ...connIfaces.map((nic) => ({
+                  value: nic.name,
+                  label: `${nic.name}${nic.is_default ? t('nic.defaultParen') : ''}`,
+                })),
+              ]}
+            />
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
             {t('nic.hintPrimary')}

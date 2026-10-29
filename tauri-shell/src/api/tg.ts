@@ -233,6 +233,21 @@ export function removeTgMonitoredChannel(channelId: number | string): Promise<{ 
   )
 }
 
+/** PATCH /api/tg/monitor/channels/:id — 设置自动归档目标（BUG-545）。
+ *  ingestTarget=0 关；非 0 开（自动入队既有入库路径，落媒体库）。 */
+export function setTgMonitorIngestTarget(
+  channelId: number | string,
+  ingestTarget: number,
+): Promise<{ channelId: number; ingestTarget: number }> {
+  return request(
+    `/api/tg/monitor/channels/${encodeURIComponent(String(channelId))}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ ingestTarget }),
+    },
+  )
+}
+
 /**
  * POST /api/tg/monitor/channels/:id/read — 标记该频道已读。
  *

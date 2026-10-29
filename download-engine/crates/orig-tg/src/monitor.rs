@@ -171,6 +171,28 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
             if it.id > cursor {
                 new_max = new_max.max(it.id);
                 added += 1;
+                // BUG-545：自动归档——监控同步直接驱动既有入库路径，零新增组件。
+                // ingest_target != 0 表示开启自动归档：新出现的媒体直接入队缓存任务，
+                // 由同一套 cache worker 完成「下载 = 入库」落媒体库。收藏夹只是记账坐标，不是中转站。
+                if ch.ingest_target != 0 {
+                    let req = crate::routes::EnqueueCacheReq {
+                        chat_id: ch.channel_id,
+                        message_ids: vec![it.id],
+                        group_id: it.group_id,
+                        dir: None,
+                        title_hint: None,
+                        series_key: None,
+                        series_hint: None,
+                    };
+                    if let Err(e) =
+                        crate::routes::enqueue_cache_task_core(state.clone(), req).await
+                    {
+                        state.push_log(format!(
+                            "auto-archive enqueue failed for {}:{}: {:?}",
+                            ch.channel_id, it.id, e
+                        ));
+                    }
+                }
             }
         }
         if new_max > cursor {

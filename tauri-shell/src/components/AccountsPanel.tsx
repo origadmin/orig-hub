@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import { Input } from './ui/input'
+import { NativeSelect } from './ui/select'
 import { SectionCard, SectionTitle, SectionDesc } from './ui/section-card'
 import { cn } from '../lib/utils'
 import { useStore } from '../store/useStore'
@@ -260,18 +261,15 @@ export function AccountsPanel() {
             {step === 'phone' && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <select
+                  <NativeSelect
+                    className="w-24 shrink-0"
+                    triggerClassName="h-9 text-sm"
                     value={countryCode}
-                    onChange={(e) => setCountryCode(e.target.value)}
+                    onChange={setCountryCode}
                     disabled={busy}
-                    className="h-9 w-24 shrink-0 rounded-md border border-border-subtle bg-surface px-2 py-1 text-sm text-fg-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-50 transition-colors"
-                  >
-                    {COUNTRY_CODES.map((cc) => (
-                      <option key={cc} value={cc}>
-                        {cc}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel={t('accounts.countryCode')}
+                    options={COUNTRY_CODES.map((cc) => ({ value: cc, label: cc }))}
+                  />
                   <div className="flex-1">
                     <Input
                       value={phone}

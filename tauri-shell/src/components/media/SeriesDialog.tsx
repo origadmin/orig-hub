@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { GitMerge } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import { NativeSelect } from '../ui/select'
 import { appendEpisodes, createSeries, mergeSeries, mergeSeriesMulti } from '../../api/media'
 import type { MediaSeries, MergeResult } from '../../api/media'
 import { useTranslation } from '../../i18n'
@@ -148,18 +149,17 @@ export function AddToSeriesDialog(props: {
           </p>
         ) : (
           <div className="mt-3 space-y-2">
-            <select
-              value={target ?? ''}
-              onChange={(e) => setTarget(Number(e.target.value))}
-              className="h-8 w-full rounded-md border border-border-subtle bg-surface px-2 text-xs text-fg-strong"
-            >
-              {series.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title}
-                  {t('media.series.episodeCountParen', { n: s.episodeCount })}
-                </option>
-              ))}
-            </select>
+            <NativeSelect
+              value={target != null ? String(target) : null}
+              onChange={(v) => setTarget(Number(v))}
+              filterable
+              placeholder={t('media.series.selectPlaceholder')}
+              options={series.map((s) => ({
+                value: String(s.id),
+                label: s.title,
+                rightLabel: t('media.series.episodeCountParen', { n: s.episodeCount }),
+              }))}
+            />
             <Input
               value={season}
               onChange={(e) => setSeason(e.target.value)}
@@ -259,28 +259,41 @@ export function MergeSeriesDialog(props: {
           <p className="py-6 text-center text-xs text-muted">{t('media.seriesMergeEmpty')}</p>
         ) : (
           <div className="mt-3 space-y-2">
-            <select
-              value={sourceId ?? ''}
-              onChange={(e) => {
-                setSourceId(Number(e.target.value))
+            <NativeSelect
+              value={sourceId != null ? String(sourceId) : null}
+              onChange={(v) => {
+                setSourceId(Number(v))
                 setConfirming(false)
               }}
-              className="h-8 w-full rounded-md border border-border-subtle bg-surface px-2 text-xs text-fg-strong"
-            >
-              {candidates.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {t('media.seriesMergeOption', { title: s.title, n: s.episodeCount })}
-                </option>
-              ))}
-            </select>
-            <p className="text-[10px] leading-relaxed text-muted">
-              {t('media.seriesMergeOrderHint')}
-            </p>
-            <p className="text-[10px] leading-relaxed text-muted">
-              {t('media.seriesMergeNumberPrefix')}
-              <span className="font-medium text-fg-mid">{t('media.seriesMergeNumberEmph')}</span>
-              {t('media.seriesMergeNumberSuffix')}
-            </p>
+              filterable
+              placeholder={t('media.seriesMergeSelectPlaceholder')}
+              options={candidates.map((s) => ({
+                value: String(s.id),
+                label: s.title,
+                rightLabel: t('media.series.episodeCountParen', { n: s.episodeCount }),
+              }))}
+            />
+            {/*
+             * BUG-552（2026-10-29）：两段「合并规则」长说明原为常驻正文（各 text-[10px]），
+             * 与 BUG-531 裁定同型（使用说明不再占正文，收进带圈 ?）。这里用 <details>
+             * 的圆形 ? 触发器收起，不打断选择流。
+             */}
+            <details className="group mt-1">
+              <summary className="flex w-fit cursor-help list-none items-center gap-1 text-[10px] text-muted">
+                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-border-subtle text-[10px] leading-none text-muted">
+                  ?
+                </span>
+                合并规则
+              </summary>
+              <div className="mt-1.5 space-y-1 rounded-md border border-border-subtle bg-surface-2 p-2 text-[10px] leading-relaxed text-muted">
+                <p>{t('media.seriesMergeOrderHint')}</p>
+                <p>
+                  {t('media.seriesMergeNumberPrefix')}
+                  <span className="font-medium text-fg-mid">{t('media.seriesMergeNumberEmph')}</span>
+                  {t('media.seriesMergeNumberSuffix')}
+                </p>
+              </div>
+            </details>
             {confirming && source && (
               <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] leading-relaxed text-destructive">
                 {t('media.seriesMergeConfirmBodySingle', {

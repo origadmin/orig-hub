@@ -213,6 +213,15 @@ export function useDecodeHealth(
       const dt = now - lastAt
       lastAt = now
 
+      // BUG-229 复报（补充）：致命媒体错误（`MEDIA_ERR_SRC_NOT_SUPPORTED`）是浏览器下的
+      // 定论，与 `readyState` 无关。live 转码流（empty_moov fMP4）解不出时 `readyState`
+      // 永远到不了 2，旧判据（`readyState >= 2` 门槛）会把这条「最该判死」的路径漏掉，
+      // 于是浏览器对不可建轴的流反复 abort/重取 → 风暴（116 请求）+ 第 3 个 `.mov` 挂死。
+      // 这里在 readyState 门槛之前就抓 media-error，立即判死交由上层切兼容流 / 停载。
+      if (el.error && el.error.code === MEDIA_ERR_SRC_NOT_SUPPORTED) {
+        setState('unsupported')
+        return
+      }
       // 情况 1：元数据已就绪却没有画面尺寸 → 视频轨解不出来。
       // 裁决全在 `zeroFrameVerdict`（BUG-224）：媒体元素明确报
       // MEDIA_ERR_SRC_NOT_SUPPORTED 立即判死；否则零帧只扣预算，预算用尽才判死。

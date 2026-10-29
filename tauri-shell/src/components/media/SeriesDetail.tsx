@@ -1684,15 +1684,9 @@ export function SeriesDetail(props: {
                       frames={focusFrames}
                       w={focusPortrait ? 170 : 300}
                       h={focusPortrait ? 302 : 169}
-                      /* BUG-429（用户 2026-10-26：「本集图组 平铺需要再展开一点，
-                         后面的图片不容易点击」）：原 420/26/6 让后卡只露 26px
-                         （竖版 170px 卡宽的 15%），实测父容器有 830px 富余，
-                         且 9 帧时后 3 帧完全叠在同一槽位（露边 0）。
-                         放宽到 580/56/10 ⇒ 露边下限 44px 由 Deck 保证，
-                         槽位数按宽度预算自适应（9 帧实测排满 9 个，各露 51px）；
-                         窄窗口由 Deck 内部的「可用宽取小」兜住，不溢出。 */
-                      maxW={580}
-                      peek={56}
+                      /* BUG-555（2026-10-29）：移除写死的 maxW/peek 上限 —— 图组恒占满
+                         父容器可用宽（Deck 内部 avail 兜底），装得下平铺、装不下均匀铺满
+                         整行；旧的 580/56 正是「右侧大量空白」的根因。maxSlots 保留上限。 */
                       maxSlots={10}
                       onOpenFrame={(i) => openFocusLightbox(cur, i)}
                     />

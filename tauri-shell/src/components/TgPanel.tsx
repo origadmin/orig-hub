@@ -6,6 +6,7 @@ import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
 import { Input } from './ui/input'
 import { Switch } from './ui/switch'
+import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
@@ -35,6 +36,7 @@ import {
   getCacheTask,
   enqueueCacheTask,
   cancelCacheTask,
+  setTgMonitorIngestTarget,
 } from '../api/tg'
 import type { TgLinkPreview } from '../api/tg'
 import type {
@@ -3296,30 +3298,46 @@ export function TgPanel(
                 >
                   {t('tg.monitorState')}
                 </label>
-                <select
+                <NativeSelect
                   id="tg-channel-monitor-select"
-                  data-testid="tg-channel-monitor-select"
-                  className="h-8 rounded-md border border-border-subtle bg-surface-2 px-2 text-[12px] text-fg-strong disabled:opacity-50"
-                  value={monitoredSet.has(selectedChannel.id) ? 'monitoring' : 'off'}
+                  testId="tg-channel-monitor-select"
+                  className="h-8"
                   disabled={monitorSaving}
-                  onChange={(e) => {
-                    const next = e.target.value === 'monitoring'
-                    const cur = monitoredSet.has(selectedChannel.id)
-                    if (next === cur) return
+                  value={
+                    !monitoredSet.has(selectedChannel.id)
+                      ? 'off'
+                      : ((monitoredList.find((c) => c.channelId === selectedChannel.id)?.ingestTarget ?? 0) !== 0
+                          ? 'archive'
+                          : 'monitoring')
+                  }
+                  onChange={(v) => {
                     void (async () => {
                       setMonitorSaving(true)
                       try {
-                        if (next) await addMonitor(selectedChannel)
-                        else await removeMonitor(selectedChannel.id)
+                        // BUG-545：三态——不监控 / 仅监控 / 自动归档。
+                        // 自动归档（ingestTarget≠0）复用既有入库路径，落媒体库，不新开控件。
+                        if (v === 'off') {
+                          await removeMonitor(selectedChannel.id)
+                        } else {
+                          if (!monitoredSet.has(selectedChannel.id)) {
+                            await addMonitor(selectedChannel)
+                          }
+                          await setTgMonitorIngestTarget(selectedChannel.id, v === 'archive' ? 1 : 0)
+                          await refreshMonitored()
+                        }
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : String(e))
                       } finally {
                         setMonitorSaving(false)
                       }
                     })()
                   }}
-                >
-                  <option value="off">{t('tg.monitorOff')}</option>
-                  <option value="monitoring">{t('tg.monitoring')}</option>
-                </select>
+                  options={[
+                    { value: 'off', label: t('tg.monitorOff') },
+                    { value: 'monitoring', label: t('tg.monitoring') },
+                    { value: 'archive', label: t('tg.monitorArchive') },
+                  ]}
+                />
               </div>
               {/*
                * BUG-502：头部**不承载监控写面**（写面 = 频道实体行的 Switch）。

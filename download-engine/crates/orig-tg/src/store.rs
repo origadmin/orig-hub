@@ -72,6 +72,11 @@ pub struct MonitoredChannel {
     pub username: Option<String>,
     #[serde(rename = "addedAt")]
     pub added_at: i64,
+    /// 自动归档目标（BUG-545）：0 = 不自动入库（仅监控）；否则为目标对话 id。
+    /// 目标 = Telegram 内置收藏（Saved Messages / self user）时即把监控到的新媒体
+    /// 直接走现有入库链路（复用缓存 worker，零新组件）；收藏夹只是记账坐标，不是中转站。
+    #[serde(rename = "ingestTarget", default)]
+    pub ingest_target: i64,
     /// **自上次点开以来**新增的媒体条数（`message_id > last_read_message_id`）。
     ///
     /// 口径由用户 2026-10-19 裁定：「显示自上次点开以来新增条数」——不是
@@ -646,6 +651,35 @@ async fn migrate_monitored_channel_last_read(conn: &Connection) -> libsql::Resul
     Ok(true)
 }
 
+/// 迁移：为 `monitored_channel` 补「自动归档目标」列 `ingest_target`（BUG-545）。
+///
+/// **为什么必须有这一列**：自动归档 = 监控轮次发现新媒体直接走现有入库链路，
+/// 但「归到哪个目标」此前无处记 —— 只能凭内存状态，进程重启即丢，且无法与
+/// 「仅监控」逐字节区分（BUG-545：三态必须由一个字段表达，避免「mode=auto 但
+/// target=0」这类非法组合）。
+///
+/// **存量语义：一律 0（不自动入库）**——升级前没有自动归档，行为不变。
+/// 单列表达三态：target=0 ⇒ 不自动入库；target≠0 ⇒ 自动入库到该对话。
+async fn migrate_monitored_channel_ingest_target(conn: &Connection) -> libsql::Result<bool> {
+    let mut rows = conn.query("PRAGMA table_info(monitored_channel)", ()).await?;
+    let mut have = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        if name == "ingest_target" {
+            have = true;
+        }
+    }
+    if have {
+        return Ok(false);
+    }
+    conn.execute(
+        "ALTER TABLE monitored_channel ADD COLUMN ingest_target INTEGER NOT NULL DEFAULT 0",
+        (),
+    )
+    .await?;
+    Ok(true)
+}
+
 /// 迁移：为 `monitor_filter` 补「已读游标」列 `last_read_at`（BUG-330 / TGM-06）。
 ///
 /// 与 `migrate_monitored_channel_last_read` 同坑同解：存量行一律初始化为
@@ -922,7 +956,10 @@ impl Store {
                 added_at   INTEGER NOT NULL,
                 -- 「自上次点开以来新增」的已读游标（见 MonitoredChannel::new_count）。
                 -- 老库没有这列，由 migrate_monitored_channel_last_read 幂等补上。
-                last_read_message_id INTEGER NOT NULL DEFAULT 0
+                last_read_message_id INTEGER NOT NULL DEFAULT 0,
+                -- 自动归档目标（BUG-545）：0 = 关；非 0 = 目标对话 id。
+                -- 老库没有这列，由 migrate_monitored_channel_ingest_target 幂等补上。
+                ingest_target INTEGER NOT NULL DEFAULT 0
             );
             -- 文字筛选规则（每条 = 一条虚拟监控，用户 2026-10-19 裁定）。
             CREATE TABLE IF NOT EXISTS monitor_filter (
@@ -1036,6 +1073,7 @@ impl Store {
         migrate_cache_task_series_filing(&conn).await?;
         // 旧库的 monitored_channel 缺 last_read_message_id：幂等补列 + 存量视为已读。
         migrate_monitored_channel_last_read(&conn).await?;
+        migrate_monitored_channel_ingest_target(&conn).await?;
         // 旧库的 monitor_filter 缺 last_read_at（BUG-330 / TGM-06）：幂等补列 +
         // 存量初始化为迁移时刻 now（不初始化则升级后首屏全是假「新命中」）。
         migrate_monitor_filter_last_read(&conn).await?;
@@ -1238,10 +1276,10 @@ impl Store {
         let t = now();
         self.conn
             .execute(
-                "INSERT INTO monitored_channel (channel_id, title, username, added_at, last_read_message_id)
+                "INSERT INTO monitored_channel (channel_id, title, username, added_at, last_read_message_id, ingest_target)
                  VALUES (?1, ?2, ?3, ?4,
                          COALESCE((SELECT MAX(m.message_id) FROM media_message m
-                                    WHERE m.channel_id = ?1), 0))
+                                    WHERE m.channel_id = ?1), 0), 0)
                  ON CONFLICT(channel_id) DO UPDATE
                    SET title = excluded.title, username = excluded.username",
                 params![channel_id, title, username, t],
@@ -1271,7 +1309,8 @@ impl Store {
                         /* BUG-394: 库内最老已入库消息日期（回溯表单默认值真源）。
                            COALESCE 包住整个标量子查询（空集返 NULL，BUG-388 同型）。 */
                         COALESCE((SELECT MIN(COALESCE(m.msg_date, m.created_at)) FROM media_message m
-                          WHERE m.channel_id = c.channel_id), 0)
+                          WHERE m.channel_id = c.channel_id), 0),
+                        c.ingest_target
                  FROM monitored_channel c ORDER BY c.added_at",
             )
             .await?;
@@ -1288,6 +1327,7 @@ impl Store {
                 backfill_before_id: r.get(6)?,
                 last_message_id: r.get(7)?,
                 oldest_message_date: r.get(8)?,
+                ingest_target: r.get(9)?,
             });
         }
         Ok(out)
@@ -1312,7 +1352,8 @@ impl Store {
                           WHERE sc.channel_id = c.channel_id), 0),
                         /* BUG-394: 同 list_channels。 */
                         COALESCE((SELECT MIN(COALESCE(m.msg_date, m.created_at)) FROM media_message m
-                          WHERE m.channel_id = c.channel_id), 0)
+                          WHERE m.channel_id = c.channel_id), 0),
+                        c.ingest_target
                  FROM monitored_channel c WHERE c.channel_id = ?1",
                 params![channel_id],
             )
@@ -1328,6 +1369,7 @@ impl Store {
                 backfill_before_id: r.get(6)?,
                 last_message_id: r.get(7)?,
                 oldest_message_date: r.get(8)?,
+                ingest_target: r.get(9)?,
             })),
             None => Ok(None),
         }
@@ -1364,6 +1406,25 @@ impl Store {
             .execute(
                 "DELETE FROM sync_cursor WHERE channel_id = ?1",
                 params![channel_id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// 设置监控频道的自动归档目标（BUG-545）。
+    ///
+    /// `target = 0` ⇒ 关闭自动归档（仅监控）；`target != 0` ⇒ 自动归档到该对话
+    /// （Telegram 内置收藏 = self user id，应用不新建收藏实体）。单列表达三态，
+    /// 不存在「mode=auto 但 target=0」这类非法组合。失败不破坏既有监控行。
+    pub async fn set_monitor_ingest_target(
+        &self,
+        channel_id: i64,
+        target: i64,
+    ) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE monitored_channel SET ingest_target = ?2 WHERE channel_id = ?1",
+                params![channel_id, target],
             )
             .await?;
         Ok(())

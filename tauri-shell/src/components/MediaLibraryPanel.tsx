@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, TONE_VARIANT } from './ui/button'
+import { NativeSelect } from './ui/select'
 import { SelectAllButtons, SelectionBar } from './ui/selection-bar'
 import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
@@ -1694,18 +1695,19 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
               排序下拉只对**网格分类视图**（tab!=='all'）保留：cat-all 是 Explorer
               列表，排序溶入列头（FileListView 列头点击），整行工具条随之撤销 ——
               只剩一个控件的整行就是「多余的栏」。 */}
-          <select
-              data-testid="media-sort-select"
-              value={sort}
-              onChange={(e) => setSort(e.target.value as typeof sort)}
-              className="h-7 rounded-md border border-border-subtle bg-surface px-2 text-[11px] text-fg-strong"
-            >
-              <option value="recent">{t('media.sortRecent')}</option>
-              <option value="oldest">{t('media.sortOldest')}</option>
-              <option value="title">{t('media.sortTitle')}</option>
-              <option value="duration">{t('media.sortDuration')}</option>
-              <option value="size">{t('media.sortSize')}</option>
-            </select>
+          <NativeSelect
+            testId="media-sort-select"
+            triggerClassName="h-7 text-[11px]"
+            value={sort}
+            onChange={(v) => setSort(v as typeof sort)}
+            options={[
+              { value: 'recent', label: t('media.sortRecent') },
+              { value: 'oldest', label: t('media.sortOldest') },
+              { value: 'title', label: t('media.sortTitle') },
+              { value: 'duration', label: t('media.sortDuration') },
+              { value: 'size', label: t('media.sortSize') },
+            ]}
+          />
           {/* BUG-304 / D18：原「只看散片（未归入剧集）」勾选框删除 —— 「未归档」状态本身
               取消（视频=剧集 ⇒ 单集即单集剧集），该筛选永远只会返回空集。
               后端 `?unassigned=` 参数保留（BUG-138 缓存键判据仍在用），只是前端不再有入口。 */}
