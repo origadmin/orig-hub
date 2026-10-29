@@ -3,7 +3,7 @@ status: enforced（已裁定，代码已落地 2026-10-29）
 scope: tauri-shell 下载 / 来源 API 层（api/daemon.ts、lib/mediaSources.ts）+ 引擎侧对应路由
 date: 2026-10-29
 enforced-by: api/daemon.ts 单一端点 + verify/ 探针 + 本文件不可违反清单
-ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）；docs/standards/download-row.md
+ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）；docs/standards/download-row.md；docs/standards/data-refresh.md（请求节奏与刷新模型，本文件只管端点是什么）
 ---
 
 # 下载 / 来源 接口分析设计（终结 native↔sources 死循环）

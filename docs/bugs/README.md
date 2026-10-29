@@ -533,8 +533,9 @@
 | BUG-515 | 存量条目分辨率仍缺 681/715：分辨率只在同步窗口与下载回填时写入，滚出窗口的旧内容永远补不上 —— 两条通道（历史回溯同步 / 本地 ffprobe 后台探测）见档 | open | engine |
 | BUG-516 | 语句计数型单测偶发假失败（全量并行下实测一次 351 passed / 1 failed，单跑恒过）：`list_tags_statement_count_constant_and_zero_count_kept_bug259`。已按「`tracing` callsite 兴趣进程级缓存」加防御（`Interest::always` + `rebuild_interest_cache`），但回退态连跑 4 次未复现 ⇒ 根因未证实，不标 fixed | open | engine |
 | BUG-517 | 文件管理面包屑回退：标题栏出现超 3 级 + 绝对禁止内容「成人短剧 ai短」外露（三写入点未过 cleanTitle、聚焦集链式拼接成 4 级、PROMO 漏禁止词） | fixed | shell |
-| BUG-518 | 下载行视觉契约反复回退：选择框灰=选/未选分不清、已下载显示成取消态、进度条不绿、大小格式乱、左余白不足（缺书面契约，凭感觉增量改导致来回破坏；接口层 native/sources 横跳同因） | fixed | download |
+| BUG-518 | 下载行视觉契约反复回退：选择框灰=选/未选分不清、已下载显示成取消态、进度条不绿、大小格式乱、左余白不足（缺书面契约，凭感觉增量改导致来回破坏；接口层 native/sources 横跳同因） | fixed | engine+shell |
 | BUG-519 | 接口契约无统一标准文档：各域端点散落代码注释，无全域真源 ⇒ native/sources 横跳、tg_enabled 写死键、前端直连 TG 控制面等反复回退死循环 | fixed | standards |
+| BUG-520 | `api/downloads?scope=all` 与 `api/sources` 反复循环请求：activity 空载荷脏信号驱动全量回拉，缺「A 列表单次 + B 差分更新」刷新模型标准 | open | engine+shell |
 
 
 ## 历史欠账
