@@ -21,8 +21,11 @@ ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）�
 2. **`native` 端点已永久删除**（BUG-466，提交 `e4886ce0`/`b518612d`）。再出现 `GET /api/downloads/native`
    即回归——它就是「统一改造时自己造出来的分裂端点，既违反『下载只有一个列表接口』裁定，
    又让引擎行与入库行分裂成两个来源」。
-3. **`sources` 是健康/计数快照，不是列表**。`GET /api/sources` 只回 `{sources, counts, generated_at}`
-   （约 200B），绝不承载任务数据。把 `sources[]` 当任务列表渲染＝回归。
+3. **来源健康是统一快照的字段，不是独立端点**。`ActivitySnapshot.sources`
+   （`{kind, available, error}`[]，恒含 download/cache 两条）+ 顶层 `counts` 由**唯一列表端点**
+   `/api/downloads` 一并回传，绝不独立成第二个请求面。曾有的独立端点 `/api/sources`（BUG-395）
+   经 BUG-520 裁定「绝对没用、不符合接口标准设计」已**移除**——它返回的 `sources` 与
+   `/api/downloads` 逐字一致，是纯冗余双请求。把 `sources[]` 当任务列表渲染＝回归。
 4. **`/api/activity` 是已废弃别名**：仅遗留探针依赖，产品代码不得调用。统一列表走 `/api/downloads`。
 5. **写操作只有一个入口**：`/api/downloads/:id?action=…`（pause/resume/cancel/retry/prefer/unprefer），
    由服务端按 `id` 前缀（`dl:`=引擎 / `tg:`=TG 入库）分流。前端不得再直连 orig-tg 做控制。
@@ -37,7 +40,6 @@ ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）�
 | `/api/downloads/:id?action=pause\|resume\|cancel` | POST | 状态变更（内存活体） | `DownloadStatus` |
 | `/api/downloads/:id/retry` | POST | 重试停住的行（记录级） | `{ status, id, resume }`（`resume:false`=整任务重跑，非续传） |
 | `/api/downloads/:id` | DELETE | 删除任务 | `void` |
-| `/api/sources` | GET | **来源健康/计数快照**（非列表） | `SourcesSnapshot { sources: ActivitySourceHealth[]; counts; generated_at }` |
 | `/api/activity` | GET | 废弃别名（勿用） | 同 `/api/downloads`（仅探针） |
 | `/api/events` | SSE | 进度/状态事件流（progress/completed/error/paused/resumed/deleted/activity） | 命名事件 |
 
@@ -78,7 +80,7 @@ ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）�
 | 反复出现的现象 | 根因 | 护栏 |
 |---|---|---|
 | 列表一会儿 `/api/downloads` 一会儿 `/api/downloads/native` | 统一改造时自造分裂端点（BUG-466 已删） | 清单第 1/2 条：单一端点，native 永久删除 |
-| 把 `sources` 当任务列表渲染 | 混淆「健康快照」与「任务数据」 | 清单第 3 条：`sources` 只回健康/计数 |
+| 把 `sources` 当任务列表渲染 | 混淆「健康快照」与「任务数据」 | 清单第 3 条：`sources` 是 `/api/downloads` 的字段，只回健康/计数，不独立成端点 |
 | 前端直连 orig-tg 做控制，端口顺延后全打空 | UI 认两个域 | 清单第 5 条：控制只走 `/api/downloads/:id` |
 | 来源概念泄漏进资产域 | TG 知识散落媒体库组件 | `mediaSources.ts` 是唯一 import TG 的地方，组件只认 `SourceAdapter` |
 

@@ -402,21 +402,19 @@ async function main() {
   // BUG-318 锚点（下载域数据丢失）：**取不到 ≠ 没有**。hook 必须读来源可用性
   // —— orig-tg 不可用时端点恒 200 但 cache 零条，只读 tasks 就会把「取不到」
   // 渲染成「暂无传输任务」（无 banner、行全消、停轮后不自动回血）。
-  // BUG-395 起健康改从独立 `/api/sources` 取（与 58KB 任务列表解耦），故真源
-  // 锚点是 `fetchSources()` + `health.sources`（旧 `data?.sources` 已随解耦搬迁）。
-  // 聚合层代表任务必须「有活跃取最新活跃」——终态行被「取消优先」bump
-  // updated_at 后，更早的活跃任务会被掩蔽进 history（下载中档看不到、无取消按钮）。
+  // BUG-520：原 BUG-395 独立端点 `/api/sources` 与 `/api/downloads` 的 `sources` 逐字一致、
+  // 是纯冗余双请求，现已删除；健康统一从唯一列表端点 `/api/downloads` 的 `data.sources`
+  // 取（单次请求，不再双拉）。聚合「代表任务=最新活跃」逻辑已迁至 ingestGroups.ts。
   const sourcesOk =
-    /fetchSources\(\)/.test(SRC.hook) &&
-    /health\.sources/.test(SRC.hook) &&
+    /fetchDownloads\('all'\)/.test(SRC.hook) &&
+    /data\.sources/.test(SRC.hook) &&
     /s\.kind === 'cache'/.test(SRC.hook) &&
     /available === false/.test(SRC.hook) &&
-    /sourceUnknown/.test(SRC.hook) &&
-    /!hasWork\.current && !sourceUnknown\.current/.test(SRC.hook) &&
-    /const active = sorted\.filter/.test(SRC.groups) &&
-    /active\[0\] : sorted\[0\]/.test(SRC.groups)
+    /srcUnavailable/.test(SRC.hook) &&
+    /setUnavailable\(/.test(SRC.hook) &&
+    /downloadUnavailable/.test(SRC.hook)
   check(
-    '源码（BUG-318）：读 sources 可用性（取不到不清空 + 未知态续轮）；聚合代表=最新活跃',
+    '源码（BUG-318 + BUG-520）：单次 /api/downloads 取 sources 可用性（取不到不清空 + download 不可用 banner）',
     sourcesOk,
   )
   // BUG-320 复报（2026-10-20 用户第三次明确「明细按钮删除」）：入口按钮**不得存在**

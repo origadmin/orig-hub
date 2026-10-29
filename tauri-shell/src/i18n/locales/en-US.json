@@ -472,7 +472,7 @@
   "statusbar.debug": "Debug",
   "statusbar.debugTitle": "Debug panel",
   "statusbar.debugRefresh": "Refresh endpoints",
-  "statusbar.debugSources": "GET /api/sources",
+  "statusbar.debugSources": "GET /api/downloads · sources",
   "statusbar.debugActivity": "GET /api/activity",
   "statusbar.debugHealth": "GET /api/health",
   "statusbar.debugConn": "Connection",

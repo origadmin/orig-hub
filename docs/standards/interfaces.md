@@ -61,7 +61,8 @@ supersedes: 散落在 api/tg.ts、api/media.ts、api/daemon.ts、routes.rs 注�
 - 插件**不**拥有配置写权：下载路径是全部文件的唯一容器（库根 = `<下载路径>/library`，派生值），
   由 **daemon** 统一写入并立即下推给 orig-tg（`saveDownloadConfig` 的 `tg_synced`/`tg_error`）；
   前端**不得**保留直写 TG 的旁路（BUG-323）。
-- 插件**不**自建「列表/健康」平行面：来源健康走 daemon 的 `/api/sources`，任务列表走 `/api/downloads`。
+- 插件**不**自建「列表/健康」平行面：来源健康由 daemon 统一在 `/api/downloads` 的 `sources`
+  字段回传（不再单独设 `/api/sources`，BUG-520 裁定其冗余），任务列表走 `/api/downloads`。
 
 ### 1.4 插件状态形状（`DaemonPlugin`）
 
@@ -116,7 +117,8 @@ daemon → 插件：请求捕获（pull）——按注册表路由，禁止按�
      `ActivityTask[]`（§2.2 形状，`kind` = 插件 id）——daemon 聚合进
      `/api/downloads`（统一列表，download-api.md 清单第 1 条）；
    - `health`：插件暴露 `GET /api/plugin/health`，返回 `SourceHealth` 形状
-     ——daemon 聚合进 `/api/sources` 与 `ActivitySnapshot.sources`；
+     ——daemon 聚合进 `ActivitySnapshot.sources`（经统一端点 `/api/downloads` 回传，
+     不再单独设 `/api/sources`，BUG-520）；
    - `control`：插件暴露 `POST /api/plugin/control`（body `{native_id, action}`）
      ——daemon 按 id 前缀分流（BUG-392 通道的泛化），前端仍只认
      `/api/downloads/:id?action=…`。

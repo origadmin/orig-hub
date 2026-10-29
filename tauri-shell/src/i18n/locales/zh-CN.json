@@ -472,7 +472,7 @@
   "statusbar.debug": "调试",
   "statusbar.debugTitle": "调试面板",
   "statusbar.debugRefresh": "刷新接口",
-  "statusbar.debugSources": "GET /api/sources",
+  "statusbar.debugSources": "GET /api/downloads · sources",
   "statusbar.debugActivity": "GET /api/activity",
   "statusbar.debugHealth": "GET /api/health",
   "statusbar.debugConn": "连接状态",

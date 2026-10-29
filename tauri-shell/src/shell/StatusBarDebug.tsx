@@ -3,15 +3,16 @@ import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
 import { useConnState, CONN_LABEL } from '../store/connState'
 import { selectActiveSpeedLabel, selectHasActiveSpeed } from '../store/selectors'
-import { fetchSources, fetchDownloads, health } from '../api/daemon'
+import { fetchDownloads, health } from '../api/daemon'
 
 /**
  * 底部状态栏的「调试」入口（D4.1：app 态下速度/任务态/错误追踪/接口调用完全不可追踪）。
  *
  * fd 没有等价面板，但 orig-hub 状态跨 3 进程（daemon / orig-tg / shell），
  * 出错时用户在 app 里**什么痕迹都看不到**——只有 console 里一行 logTgReason。
- * 这里把「接口调用可见」做成一个常驻入口：点开抽屉即拉 /api/sources、/api/activity、
- * /api/health 原始响应，外加连接态 / TG 服务态 / 聚合速度 / 最近错误与提示。
+ * 这里把「接口调用可见」做成一个常驻入口：点开抽屉即拉 /api/downloads（统一列表，
+ * 已含 sources 健康）、/api/health 原始响应，外加连接态 / TG 服务态 / 聚合速度 /
+ * 最近错误与提示。来源健康已并入统一端点，不再单独请求 /api/sources（BUG-520）。
  *
  * 抽屉走右滑浮层（fixed right-0），不挤占 32px 高的状态栏本身。
  */
@@ -41,27 +42,24 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
     setStateSources('loading')
     setStateActivity('loading')
     setStateHealth('loading')
-    const [s, a, h] = await Promise.allSettled([
-      fetchSources().then((r) => JSON.stringify(r, null, 2)),
-      fetchDownloads('all').then((r) => JSON.stringify(r, null, 2)),
-      health().then((r) => JSON.stringify(r, null, 2)),
+    // 来源健康已从统一 /api/downloads 的 sources 携带，不再单独请求 /api/sources（BUG-520）。
+    const [a, h] = await Promise.allSettled([
+      fetchDownloads('all'),
+      health(),
     ])
-    if (s.status === 'fulfilled') {
-      setSources(s.value)
-      setStateSources('ok')
-    } else {
-      setSources(String(s.reason))
-      setStateSources('error')
-    }
     if (a.status === 'fulfilled') {
-      setActivity(a.value)
+      setActivity(JSON.stringify(a.value, null, 2))
       setStateActivity('ok')
+      setSources(JSON.stringify(a.value?.sources ?? null, null, 2))
+      setStateSources('ok')
     } else {
       setActivity(String(a.reason))
       setStateActivity('error')
+      setSources(String(a.reason))
+      setStateSources('error')
     }
     if (h.status === 'fulfilled') {
-      setHealthRaw(h.value)
+      setHealthRaw(JSON.stringify(h.value, null, 2))
       setStateHealth('ok')
     } else {
       setHealthRaw(String(h.reason))

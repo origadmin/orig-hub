@@ -590,17 +590,12 @@ export interface SourceCounts {
   cache: number
 }
 
-/** BUG-395 第一步：来源健康独立端点 `GET /api/sources` 的响应。 */
-export interface SourcesSnapshot {
-  sources: ActivitySourceHealth[]
-  counts: SourceCounts
-  generated_at: number
-}
-
+/** 统一活动快照（来自 `GET /api/downloads` / `GET /api/activity`）。 */
 export interface ActivitySnapshot {
   tasks: ActivityTask[]
+  /** 来源健康（恒含 download / cache 两条）。健康与任务同源，不另设独立端点。 */
   sources: ActivitySourceHealth[]
-  /** BUG-395 第二步：顶层计数（替代旧 `sources[].count`）。 */
+  /** 顶层计数（替代旧 `sources[].count`，BUG-395 第二步）。 */
   counts: SourceCounts
   generated_at: number
 }
@@ -616,16 +611,6 @@ export interface ActivitySnapshot {
  */
 export function fetchDownloads(scope: 'active' | 'all' = 'active'): Promise<ActivitySnapshot> {
   return request<ActivitySnapshot>(`/api/downloads?scope=${scope}`)
-}
-
-/**
- * BUG-395 第一步：来源健康独立端点 `GET /api/sources`。
- *
- * 把「横幅要不要显示」这个全局判据从 58KB 任务列表里摘出来：本端点只有约 200B，
- * 与 `fetchDownloads` 的任务列表解耦。健康口径与 `ActivitySnapshot.sources` 逐字一致。
- */
-export function fetchSources(): Promise<SourcesSnapshot> {
-  return request<SourcesSnapshot>(`/api/sources`)
 }
 
 /**

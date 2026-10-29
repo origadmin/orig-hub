@@ -59,7 +59,7 @@ ref: docs/standards/download-api.md（端点真源）；docs/standards/interface
 | 1 | 下载引擎行：SSE `progress`/`completed`/… 携带逐行载荷，按 id 合并 | `useStore.ts:502-548` | **符合 B**（保留） |
 | 2 | TG/cache 行：`activity` 空载荷脏信号 → `activityRev++` → 全量回拉 | `useStore.ts:498-500`；`useIngestGroups.ts:192-195` | **违反 B**（改造主对象） |
 | 3 | 服务端每 2s 算快照取指纹；指纹含进度字节 ⇒ 活动期间恒广播 | `state.rs:68,787-801`；`activity.rs:419` | 节拍合规，但广播的是脏信号不是数据 |
-| 4 | `fetchSources()` 与 58KB 列表每次并行双拉 | `useIngestGroups.ts:190-195` | **违反 §0.6** |
+| 4 | `fetchSources()` 与 58KB 列表每次并行双拉（**已修**：BUG-520 子项移除 `/api/sources` 端点 + `useIngestGroups` 改读 `/api/downloads` 的 `sources`，见 §6.3） | `useIngestGroups.ts` | 原违反 §0.6，现已消除 |
 | 5 | 文件域：分页列表 + 读缓存 + 显式失效，无「新资产已注册」通知 ⇒ 外部变化（TG 入库完成）列表不自动感知 | `MediaLibraryPanel.tsx:681-757`（cached + 显式 invalidate） | A 合规；**缺 B** |
 | 6 | 每次全量回拉都触发 `signature()` 等值短路，UI 不闪但**带宽照付** | `useIngestGroups.ts:222-226` | 短路只保护渲染，不保护请求面 |
 
@@ -162,7 +162,10 @@ ref: docs/standards/download-api.md（端点真源）；docs/standards/interface
    **订阅者为 0 时跳过快照计算**（§0.9，`receiver_count()==0 ⇒ continue`）。
 2. **前端 store**：合并 §4.1 载荷；`activityRev` 降级为内部渲染信号。
 3. **前端消费**：`useIngestGroups` 删除 `fetchDownloads/fetchSources` 回拉与 effect 拉取，
-   改读 store；`fetchSources` 调用点清零（端点保留，探针用）。
+   改读 store；`fetchSources` 调用点清零，**冗余端点 `/api/sources` 已移除**（其 `sources`
+   与 `/api/downloads` 逐字一致，是纯冗余双请求，BUG-520 裁定「绝对没用、不符合接口标准设计」）。
+   健康现统一从 `/api/downloads` 的 `ActivitySnapshot.sources` 取；保留的 `verify_bug395_sources.py`
+   改验「`/api/sources` 404 + `/api/downloads` 携带 sources/counts」。
 4. **文件域**：daemon 广播 `media_changed` + 前端失效拉取（§4.4）。
 5. **验收探针**（落 `tauri-shell/verify/`，网络面断言）：
    - 空闲 30s：除 SSE 长连接与用户动作外 **0** HTTP 请求；
