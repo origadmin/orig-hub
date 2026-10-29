@@ -151,35 +151,34 @@ const PROBE = `
       await sleep(300)
     }
 
-    /* ─────────── BUG-511：播放全部与返回同一行、贴右缘、不在封面内 ─────────── */
+    /* ─────── BUG-511（2026-10-29 裁定改版）：播放全部在选集器头部「N 集」行
+       左端、「N 集」贴行尾；不再与返回同行、不在封面内 ─────── */
     const geo = await page.evaluate(() => {
       const g = (t) => document.querySelector(`[data-testid="${t}"]`)
       const back = g('series-back'), all = g('series-play-all'), cover = g('series-cover')
+      const count = g('series-episode-count')
       const rr = (el) => { const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), right: Math.round(b.right), top: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) } }
-      const card = back ? back.parentElement?.parentElement : null
       return {
         back: back ? rr(back) : null,
         all: all ? rr(all) : null,
         cover: cover ? rr(cover) : null,
+        count: count ? rr(count) : null,
         inCover: !!(all && cover && cover.contains(all)),
-        cardRight: card ? Math.round(card.getBoundingClientRect().right) : null,
-        cardPadRight: card ? parseFloat(getComputedStyle(card).paddingRight) : null,
         allPosition: all ? getComputedStyle(all).position : null,
       }
     })
-    check('511-① 播放全部与返回**同一行**（顶边差 ≤ 2px）',
-      geo.back && geo.all && Math.abs(geo.all.top - geo.back.top) <= 2,
-      `back.top=${geo.back && geo.back.top} all.top=${geo.all && geo.all.top}`)
+    check('511-① 播放全部与「N 集」计数**同一行**（选集器头部，顶边差 ≤ 2px）',
+      geo.all && geo.count && Math.abs(geo.all.top - geo.count.top) <= 2,
+      `all.top=${geo.all && geo.all.top} count.top=${geo.count && geo.count.top}`)
     check('511-② 播放全部不再挂在封面内（不是封面右上角浮层）',
       geo.all && !geo.inCover && geo.allPosition !== 'absolute',
       `inCover=${geo.inCover} position=${geo.allPosition}`)
-    check('511-③ 播放全部贴卡片右内缘（±2px）',
-      geo.all && geo.cardRight != null &&
-        Math.abs(geo.all.right - (geo.cardRight - geo.cardPadRight)) <= 2,
-      `all.right=${geo.all && geo.all.right} 期望=${geo.cardRight - geo.cardPadRight}`)
-    check('511-④ 返回在左、播放全部在右（顺序不倒）',
-      geo.back && geo.all && geo.back.x < geo.all.x,
-      `back.x=${geo.back && geo.back.x} all.x=${geo.all && geo.all.x}`)
+    check('511-③ 播放全部不再与返回同行（顶栏已只剩返回）',
+      geo.back && geo.all && Math.abs(geo.all.top - geo.back.top) > 2,
+      `back.top=${geo.back && geo.back.top} all.top=${geo.all && geo.all.top}`)
+    check('511-④ 「N 集」贴行右端、播放全部在其左（N 集放右边）',
+      geo.count && geo.all && geo.all.x < geo.count.x && geo.count.w > 0,
+      `all.x=${geo.all && geo.all.x} count.x=${geo.count && geo.count.x}`)
 
     /* ─────────── BUG-512：动作按钮一律有框/实心（无框禁令） ─────────── */
     const act = await page.evaluate(() => {

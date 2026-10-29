@@ -307,8 +307,6 @@ export function SeriesDetail(props: {
    */
   const [editingEpisode, setEditingEpisode] = useState(false)
   const [editNonce, setEditNonce] = useState(0)
-  /** 选集列表折叠（规范 §6 左栏 picker 头含「收起」） */
-  const [pickerCollapsed, setPickerCollapsed] = useState(false)
   /** 编辑本集区块引用（「编辑介绍」按钮滚动定位用） */
   const editBlockRef = useRef<HTMLDivElement>(null)
   const [attachingEpisodeId, setAttachingEpisodeId] = useState<number | null>(null)
@@ -848,8 +846,13 @@ export function SeriesDetail(props: {
             `secondary` —— **那本身就是破坏**（用户：「之前的正确样式和位置被破坏」）。
             正确形态就是 BUG-511 落地版：`justify-between`（返回左端 / 播放全部右端）
             + `primary` 实心（一屏唯一主操作，`buttons.md` §4）。位置可接受 ≠ 可以顺手改样式。
+
+            2026-10-29 同日第二次裁定（原话「播放全部 → N 集位置、N 集放右边：取代」）：
+            播放全部**离开顶栏**，落到选集器头部「N 集」所在行左端（原「N 集」的展位）、
+            「N 集」计数右移到行尾；顶栏那颗由新位**取代** —— 本行只留返回。
+            样式不变（`primary` 实心），testid `series-play-all` 不变。
           */}
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
@@ -860,25 +863,6 @@ export function SeriesDetail(props: {
               <ArrowLeft className="h-3.5 w-3.5" />
               {t('media.series.back')}
             </Button>
-            {/* 播放全部 = 本栏主操作（实心 `primary`），贴右端。
-                起点 = **首个可播集**（BUG-262 判据不变：不是 episodes[0] ——
-                图片集不进播放序列、也未必有字节）。有文字有边框（buttons.md §3）。 */}
-            {playEps.length > 0 ? (
-              <Button
-                variant={TONE_VARIANT.primary}
-                size="xs"
-                className="h-7 shrink-0 gap-1 px-2 text-[12px]"
-                onClick={() => {
-                  const first = playEps[0]
-                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
-                }}
-                title={t('media.series.playAllHint')}
-                data-testid="series-play-all"
-              >
-                <Play className="h-3.5 w-3.5" />
-                {t('media.series.playAll')}
-              </Button>
-            ) : null}
           </div>
           {/* 总览海报：宽高比 ≥ 16:9 + self-start（§3.1.1 / BUG-171 根因 2 沿用）。
               封面 = **纯展示**：不叠播放覆盖钮（BUG-486 撤过一次、BUG-529 用户 2026-10-29
@@ -1125,8 +1109,30 @@ export function SeriesDetail(props: {
               分集的可缓存来源入队（引擎原子端点，1 个请求）。刻意放在选集器头部
               （N 随列表实时派生），**不进右栏来源块**（BUG-265 刚收口的信息/控件
               两层门控，补缺是剧集级动作，不属于单集来源展示）。N=0 时禁用。 */}
+          {/* 选集器头部（2026-10-29 用户裁定「播放全部 → N 集位置、N 集放右边：取代」）：
+              「播放全部」落到本行**左端**（原「N 集」的展位），「N 集」计数右移到**行尾**；
+              顶栏那颗由本颗**取代**（见上方顶栏注释）。样式沿用 BUG-532 形态
+              （`primary` 实心 + Play 前缀），起点 = 首个可播集（BUG-262 判据不变）。
+              「缓存缺失 N 集」（BUG-261）保持剧集级补缺入口，仍在本行。
+              「收起」控件按同一裁定删除 —— 播放选集区不应有折叠（列表恒展开；
+              BUG-269 的双 disclosure 矛盾随之消失，介绍区 `series-desc-toggle` 不受影响）。 */}
           <div className="flex items-center gap-2 border-t border-border-subtle/60 pt-2.5 text-[12px] font-semibold text-fg-mid">
-            <span className="flex-1">{t('media.episodeCount', { n: detail.episodeCount })}</span>
+            {playEps.length > 0 ? (
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="xs"
+                className="h-7 shrink-0 gap-1 px-2 text-[12px]"
+                onClick={() => {
+                  const first = playEps[0]
+                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
+                }}
+                title={t('media.series.playAllHint')}
+                data-testid="series-play-all"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {t('media.series.playAll')}
+              </Button>
+            ) : null}
             <button
               type="button"
               onClick={cacheMissingEpisodes}
@@ -1138,14 +1144,10 @@ export function SeriesDetail(props: {
               <CloudOff className="h-3 w-3" />
               {t('media.series.cacheMissing', { n: missingCount })}
             </button>
-            <button
-              type="button"
-              onClick={() => setPickerCollapsed((v) => !v)}
-              className="rounded px-1.5 py-0.5 text-[10.5px] font-normal text-muted hover:bg-surface-2 hover:text-fg-mid"
-              data-testid="episode-picker-collapse"
-            >
-              {pickerCollapsed ? t('media.episode.expand') : t('media.episode.collapse')}
-            </button>
+            <span className="flex-1" />
+            <span data-testid="series-episode-count">
+              {t('media.episodeCount', { n: detail.episodeCount })}
+            </span>
           </div>
           {/* D22-A②（BUG-296）：**缺集灰条** —— 组清单真缺口（未编入 − 挂图）。
               它比上方 `series-recache-missing`（无字节分集数）更完整：还能报出
@@ -1192,8 +1194,7 @@ export function SeriesDetail(props: {
             属 BUG-369 教训里的「判据与诉求方向相反」。最小 diff 优先。
           */}
           <div className="flex min-h-0 flex-col gap-px overflow-y-auto" data-testid="episode-picker">
-            {!pickerCollapsed &&
-              detail.episodes.map((ep, i) => {
+            {detail.episodes.map((ep, i) => {
               const on = ep.id === cur?.id
               const photo = isPhotoEpisode(ep)
               // BUG-254：字节态决定这一行尾列是「时长」还是「未缓存」。无字节分集不显示时长
@@ -1440,10 +1441,11 @@ export function SeriesDetail(props: {
               )
             })}
           </div>
-          {/* 播放全部的最终位置（BUG-529，用户 2026-10-29 当场裁定）：
-              顶栏工具带、**紧邻返回右侧**，有文字有边框。
-              历史上挪过三次（BUG-495 封面右上角 → BUG-511 顶栏两端 → BUG-529 曾试封面中央被否），
-              现在锁定在这一处：不放图上、不分居两端。testid `series-play-all` 未变，verify 脚本无需改动。 */}
+          {/* 播放全部的最终位置（2026-10-29 第二次裁定，supersede BUG-529 顶栏版）：
+              **选集器头部「N 集」行左端**、「N 集」右移行尾，顶栏那颗被**取代**。
+              历史上挪过四次（BUG-495 封面右上角 → BUG-511 顶栏两端 → BUG-529 顶栏锁定
+              → 本裁定选集器头部行），样式不变（primary 实心）。
+              testid `series-play-all` 未变，verify 脚本无需改动。 */}
         </aside>
 
         {/* ============ 右栏：当前单集显示与编辑 ============ */}
