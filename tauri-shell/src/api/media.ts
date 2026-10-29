@@ -560,6 +560,52 @@ export function mediaItemStreamUrl(id: number): string {
   return `${mediaBase()}/api/media/items/${id}/stream`
 }
 
+/**
+ * 后台预烤兼容流代理（BUG-580）：触发 orig-tg 把该条目的 H.264 代理**落盘**（不向本连接推流），
+ * 立即返回状态。条目被打开时即调用，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
+ * 返回 `status` ∈ ready（已就绪）/ baking（正在烤）/ disabled（ffmpeg 停用）/ no_ffmpeg（无 ffmpeg）。
+ */
+export async function bakeMediaItem(id: number): Promise<string> {
+  try {
+    const res = await request<{ status?: string }>(
+      `${mediaBase()}/api/media/items/${id}/stream?bake=1`,
+    )
+    return res.status ?? 'unknown'
+  } catch {
+    return 'error'
+  }
+}
+
+/** 探测某条流地址的代理就绪状态与流模式（BUG-580 debug 叠层用）。 */
+export interface StreamProbeResult {
+  ready: boolean
+  duration: number | null
+  /** proxy=静态代理（平滑）/ part=正在生成 / none=将走实时冷转码（可能卡顿） */
+  mode: 'proxy' | 'part' | 'none'
+}
+
+export async function probeMediaStream(streamUrl: string): Promise<StreamProbeResult | null> {
+  try {
+    const url = new URL(streamUrl, window.location.href)
+    url.searchParams.set('probe', '1')
+    const res = await fetch(url.toString())
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      ready?: unknown
+      duration?: unknown
+      mode?: unknown
+    }
+    if (typeof data.ready !== 'boolean') return null
+    return {
+      ready: data.ready,
+      duration: typeof data.duration === 'number' && data.duration > 0 ? data.duration : null,
+      mode: data.mode === 'proxy' || data.mode === 'part' || data.mode === 'none' ? data.mode : 'none',
+    }
+  } catch {
+    return null
+  }
+}
+
 // ────────────────── 内容 ──────────────────
 
 /**

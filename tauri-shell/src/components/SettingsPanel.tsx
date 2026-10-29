@@ -1178,10 +1178,10 @@ export function SettingsPanel({
             插件管理（BUG-578：`engine` + `telegram` 分区收敛于此）。
             **全部插件状态与动作的唯一家**（用户裁定，参考 FluxDown 单一组件页）：
             - service 型（tg）：启停开关 + 状态 + 失败原因 + 缓存清理 + 账号区；
-            - binary 型（ffmpeg / yt-dlp）：注册表驱动的探测状态卡；
+            - binary 型（ffmpeg / yt-dlp）：注册表驱动的探测状态卡，ffmpeg 卡已直接
+              暴露硬件加速 / 路径指定 / 受管安装（BUG-579），不另设开关区；
             - daemon 不可达：显式提示（取不到 ≠ 没有，不隐藏区块）。
-            「关于」不再重复渲染插件状态（状态与动作只在一处安放）；
-            BUG-302 的硬件加速/路径指定/受管安装落地时归入组件卡扩展位。
+            「关于」不再重复渲染插件状态（状态与动作只在一处安放）。
           */}
           {activeTab === 'plugins' && (
             <div className="mx-auto max-w-2xl space-y-6" data-sec="plugins">
@@ -1875,8 +1875,8 @@ export function SettingsPanel({
           )}
 
           {/*
-            「播放引擎」分区已撤销（BUG-578）：binary 组件卡归「插件管理」；
-            BUG-302（硬件加速/路径指定/受管安装）落地时归 ffmpeg 组件卡扩展位，
+            「播放引擎」分区已撤销（BUG-578）：binary 组件卡归「插件管理」，
+            ffmpeg 卡已直接暴露硬件加速 / 路径指定 / 受管安装（BUG-579），
             不再另立分区——插件能力不该有第二个家。
           */}
 

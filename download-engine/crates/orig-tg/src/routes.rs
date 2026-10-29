@@ -6588,9 +6588,65 @@ async fn media_item_stream(
     //    追上来的分钟级等待。
     if query.get("probe").map(String::as_str) == Some("1") {
         let ready = tokio::fs::metadata(&final_p).await.is_ok();
+        // 流模式：代理已落盘 = proxy（静态投递，平滑）；`.part` 在增长 = part（正在生成）；
+        // 两者皆无 = none（播放将走实时冷转码，可能卡顿——debug 叠层据此告警）。
+        let mode = if ready {
+            "proxy"
+        } else if tokio::fs::metadata(&part_p).await.is_ok() {
+            "part"
+        } else {
+            "none"
+        };
         return Ok(
-            Json(json!({ "ready": ready, "duration": item.duration })).into_response(),
+            Json(json!({ "ready": ready, "duration": item.duration, "mode": mode })).into_response(),
         );
+    }
+
+    // 0.5) 后台预烤（BUG-580）：代理已就绪直接返回 ready；否则触发一次 persist 转码
+    // （落盘、不向本连接推流），立即返回 202。与播放**共用单飞表**：播放若在烤制中
+    // 点开始，会 Role::Wait 直到落盘后取静态代理，不再经历实时冷转码卡顿。
+    // 设计意图：条目被打开（用户在看详情/海报）时即触发，首播命中静态代理。
+    if query.get("bake").map(String::as_str) == Some("1") {
+        if tokio::fs::metadata(&final_p).await.is_ok() {
+            return Ok(Json(json!({ "status": "ready" })).into_response());
+        }
+        let ff_set = read_ffmpeg_settings(&st.store).await;
+        if !ff_set.enabled {
+            return Ok(Json(json!({ "status": "disabled" })).into_response());
+        }
+        let ff_tool = match resolve_ffmpeg_tool_from(ff_set.manual_path.as_deref(), &st.store.data_dir()) {
+            Some(t) => t,
+            None => return Ok(Json(json!({ "status": "no_ffmpeg" })).into_response()),
+        };
+        let ffmpeg = PathBuf::from(&ff_tool.path);
+        let cfg = ffmpeg_config(&ffmpeg, &ff_set).await;
+        // 占单飞坑：已被别人（播放/另一次烤）认领 ⇒ 直接返回 baking，不重复 spawn。
+        match acquire_transcode_role(key) {
+            Role::Wait(_) => {
+                return Ok(Json(json!({ "status": "baking" })).into_response());
+            }
+            Role::Start(tx, slot) => {
+                // 丢弃响应接收端：pump 仍 persist 落盘，但字节不推给任何连接。
+                let (resp_tx, _resp_rx) =
+                    tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(32);
+                tokio::spawn(transcode_pump(
+                    ffmpeg,
+                    src,
+                    part_p,
+                    final_p,
+                    key,
+                    speed_hundredths,
+                    None,
+                    slot,
+                    tx,
+                    resp_tx,
+                    false,
+                    cfg,
+                    ff_set.proxy_max_bytes,
+                ));
+                return Ok(Json(json!({ "status": "baking" })).into_response());
+            }
+        }
     }
 
     let start_secs = parse_stream_start(&query, item.duration)?;
@@ -6773,6 +6829,7 @@ async fn media_item_stream(
             slot,
             tx,
             resp_tx,
+            true,
             cfg,
             ff_set.proxy_max_bytes,
         ));
@@ -6844,6 +6901,9 @@ async fn transcode_pump(
     mut slot: Option<TranscodeSlot>,
     done_tx: tokio::sync::watch::Sender<bool>,
     resp_tx: tokio::sync::mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>,
+    // `true` = 把字节同时投递给客户端（播放冷转码）；`false` = 仅落盘（后台预烤
+    // BUG-580：无客户端消费，绝不能把 `resp_tx` 发送失败当 `client_gone` 处理）。
+    deliver: bool,
     cfg: FfmpegConfig,
     // 代理缓存磁盘预算（BUG-579 ELT-T05：原为 env 专供，现随设置链快照注入）。
     proxy_max_bytes: u64,
@@ -7041,7 +7101,7 @@ async fn transcode_pump(
                         tracing::warn!(target: "orig_tg::transcode", "item {id}: write .part failed; proxy will be skipped");
                     }
                 }
-                if !client_gone {
+                if deliver && !client_gone {
                     // BUG-293：投递也必须有界 —— 客户端停读时不得让泵永久阻塞
                     // （否则泵停 ⇒ 不再排空 ffmpeg stdout ⇒ ffmpeg 被反压顶死）。
                     let sent = tokio::time::timeout(

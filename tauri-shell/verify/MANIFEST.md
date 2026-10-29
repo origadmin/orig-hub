@@ -213,6 +213,7 @@
 | verify_bug238_binary_plugins.cjs | settings | S2 |
 | verify_bug578_unified_plugins.cjs | settings | S2 |
 | verify_bug579_ffmpeg_tools.cjs | settings+engine | S2 |
+| verify_bug580_bake.cjs | playback+engine | S2 |
 | _diag_contextbar_overlap.cjs | files | S2 |
 | _diag_ctxbar_candidates.cjs | files | S2 |
 | verify_cache_queue_visibility.cjs | download | S2 |

@@ -9,6 +9,7 @@ import { cn } from '../lib/utils'
 import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
+import { bakeMediaItem } from '../api/media'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
 import type { ViewerItem } from '../types'
@@ -204,6 +205,17 @@ export function MediaViewer(props: {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [prevItem, nextItem, index, items, onIndex, onClose])
+
+  // BUG-580：打开视频条目即触发后台预烤兼容流代理。用户在看详情/海报的几秒里
+  // orig-tg 把 H.264 代理落盘，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
+  // 仅对媒体库条目（streamSrc 指向 /api/media/items/<id>/stream）生效；TG 条目不计。
+  useEffect(() => {
+    const url = cur?.streamSrc
+    if (!url || mode !== 'play') return
+    const m = url.match(/\/api\/media\/items\/(\d+)\/stream/)
+    if (!m) return
+    void bakeMediaItem(Number(m[1]))
+  }, [cur?.streamSrc, mode])
 
   // 分集列表点击：在**全量** items 内按 itemId 定位（媒体库里 messageId 即 MediaItem.id）。
   // 定位到另一种类型也没关系 —— 上面的 group 会随之切换模式。

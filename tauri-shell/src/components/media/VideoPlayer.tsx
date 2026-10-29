@@ -23,6 +23,8 @@ import {
   useDecodeHealth,
 } from '../../lib/decodeHealth'
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
+import { probeMediaStream } from '../../api/media'
+import { fetchTgTools } from '../../api/tg'
 
 /**
  * 自绘控件视频播放器（移植自 orig-studio-web 的 VideoPlayer，按 orig-hub 裁剪）。
@@ -747,6 +749,106 @@ function PlayerProgressBar({
   )
 }
 
+/**
+ * 播放调试叠层（BUG-580，仿 YouTube Stats for Nerds）：右键画面或按 D 切换。
+ * 直读 <video> 实时解码指标 + 服务端转码流模式 + 生效配置，定位「为何有的视频卡顿」——
+ * mode=none/part（实时冷转码）+ dropped>0 即根因；proxy（静态代理）即平滑。
+ */
+function PlayerDebugOverlay({
+  videoRef,
+  activeSrc,
+  contentSpeedRef,
+}: {
+  videoRef: React.RefObject<HTMLVideoElement | null>
+  activeSrc: string
+  contentSpeedRef: React.RefObject<number>
+}) {
+  const [tick, setTick] = useState(0)
+  const [mode, setMode] = useState<string>('…')
+  const [server, setServer] = useState<{
+    enabled: boolean
+    hwaccel: string
+    hwencode: boolean
+    resolved: { path: string; source: string; manual_fallback: boolean } | null
+    probe: { probe_ok: boolean; effective: string; active_hwaccel: string | null; active_hw_encoder: string | null }
+  } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    const id = window.setInterval(() => setTick((n) => n + 1), 1000)
+    const probe = async () => {
+      const r = await probeMediaStream(activeSrc)
+      if (r && !cancelled) setMode(r.mode)
+    }
+    void probe()
+    const pid = window.setInterval(() => void probe(), 2500)
+    void fetchTgTools()
+      .then((tg) => {
+        if (!cancelled) setServer(tg.ffmpeg)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+      window.clearInterval(pid)
+    }
+  }, [activeSrc])
+
+  void tick
+  const v = videoRef.current
+  const w = v?.videoWidth ?? 0
+  const h = v?.videoHeight ?? 0
+  const q = v?.getVideoPlaybackQuality?.() ?? { totalVideoFrames: 0, droppedVideoFrames: 0 }
+  const total = q.totalVideoFrames
+  const dropped = q.droppedVideoFrames
+  const dropPct = total > 0 ? (dropped / total) * 100 : 0
+  let ahead = 0
+  if (v && v.buffered.length > 0) ahead = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime)
+  const rate = v?.playbackRate ?? 1
+  const contentSpeed = contentSpeedRef.current ?? 1
+  const ns = v?.networkState ?? 0
+  const nsLabel = ['空', '忙', '已缓冲', '无源', '空闲'][ns] ?? String(ns)
+
+  const row = (k: string, val: string) => (
+    <div className="flex justify-between gap-3" key={k}>
+      <span className="text-white/55">{k}</span>
+      <span className="font-mono text-white">{val}</span>
+    </div>
+  )
+  const modeLabel =
+    mode === 'proxy' ? 'proxy 静态代理' : mode === 'part' ? 'part 生成中' : mode === 'none' ? 'none 实时冷转码' : '…'
+  const modeColor =
+    mode === 'proxy' ? 'text-emerald-400' : mode === 'part' ? 'text-amber-400' : mode === 'none' ? 'text-red-400' : 'text-white/70'
+
+  return (
+    <div
+      data-testid="player-debug-overlay"
+      className="pointer-events-none absolute left-2 top-2 z-50 w-[264px] rounded-md border border-white/15 bg-black/80 px-3 py-2 text-[11px] leading-5 shadow-xl backdrop-blur-sm"
+    >
+      <div className="mb-1 flex items-center justify-between border-b border-white/10 pb-1">
+        <span className="font-semibold text-white/80">播放调试 (D)</span>
+        <span className={cn('font-mono', modeColor)}>{modeLabel}</span>
+      </div>
+      {row('分辨率', w && h ? `${w}×${h}` : '—')}
+      {row('帧 总/丢', `${total} / ${dropped}`)}
+      {row('丢帧率', `${dropPct.toFixed(2)}%`)}
+      {row('缓冲前移', `${ahead.toFixed(1)} s`)}
+      {row('播放速率', `${((rate * contentSpeed) as number).toFixed(2)}× (元素 ${rate}× 内容 ${contentSpeed}×)`)}
+      {row('网络态', nsLabel)}
+      {server && (
+        <>
+          <div className="my-1 border-t border-white/10" />
+          {row('ffmpeg', server.enabled ? '启用' : '停用')}
+          {row('硬解', server.hwaccel || '—')}
+          {row('硬编', server.hwencode ? '开' : '关')}
+          {row('生效', server.probe.effective || '—')}
+          {row('来源', server.resolved ? `${server.resolved.source}${server.resolved.manual_fallback ? ' (回退!)' : ''}` : '—')}
+        </>
+      )}
+    </div>
+  )
+}
+
 export function VideoPlayer({
   src,
   fallbackSrc,
@@ -898,6 +1000,8 @@ export function VideoPlayer({
   const streamSeekableRef = useRef(!activeSrcAtMountRef.current.includes('/stream'))
   /** 已停载（退无可退）：渲染 BUG-207 的诚实失败遮罩 */
   const [halted, setHalted] = useState(false)
+  /** 播放调试叠层开关：D 键 / 右键切换（YouTube Stats-for-Nerds 式），见 PlayerDebugOverlay */
+  const [debug, setDebug] = useState(false)
 
   /**
    * BUG-417 分段播放（前/后跳过只播主段）：内容窗口起点 / 终点（秒）。
@@ -1492,6 +1596,10 @@ export function VideoPlayer({
           e.preventDefault()
           void togglePiP()
           break
+        case 'd':
+          e.preventDefault()
+          setDebug((d) => !d)
+          break
       }
     }
     document.addEventListener('keydown', onKey)
@@ -1555,7 +1663,19 @@ export function VideoPlayer({
         onTimeUpdate={onTimeUpdateEnd}
         onError={onError}
         onDoubleClick={() => void toggleFullscreen()}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          setDebug((d) => !d)
+        }}
       />
+
+      {debug && (
+        <PlayerDebugOverlay
+          videoRef={videoRef}
+          activeSrc={activeSrc}
+          contentSpeedRef={activeContentSpeedRef}
+        />
+      )}
 
       {/*
         BUG-490：右上角的 ⌄ 常驻开关**已删除**（连同 `manualChrome` 三态）。
