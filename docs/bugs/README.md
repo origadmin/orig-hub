@@ -604,3 +604,5 @@
 | BUG-580 | 播放卡顿根因（无后台预烤，首播实时冷转码）+ deliver 误判 client_gone 秒删预烤；补 YouTube 式调试叠层 | fixed | engine+shell |
 | BUG-581 | ffmpeg / yt-dlp 受管安装缺失（无 fluxdown 式点击安装→自动下载）；落点复用解析链第 4 位 OrigHub/bin | fixed | engine+shell |
 | BUG-585 | TG 行「取消」与「删除」同端点（tg_control 把 cancel 映到 delete_task），取消=删记录→无法重试再开 | fixed | engine |
+| BUG-587 | shell 接口层无域边界：api/daemon.ts、api/tg.ts 神模块被各页面跨域直调，需按数据域强模块化 | open | shell |
+| BUG-588 | 裸 useStore() 整店订阅 ×8（含 MainLayout/TgPanel）：SSE 每拍差分触发整壳+整面板重渲染，数据无更新也重画全页卡死 | open | shell |
