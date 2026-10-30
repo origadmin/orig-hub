@@ -613,6 +613,7 @@
 | BUG-588 | 裸 useStore() 整店订阅 ×10（含 MainLayout/TgPanel/SettingsPanel）：SSE 每拍差分触发整壳+整面板重渲染，数据无更新也重画全页卡死 | fixed | shell |
 | BUG-589 | 交付链无守门：bin/ 产物陈旧无检测（壳内嵌 dist，dev 页生效≠应用生效），改动静默不达用户 | fixed | shell |
 | BUG-598 | `/api/config` 无变更仍反复请求：被 refreshTgState 的 SSE onConnect + probeTg 退避环反复拉；daemon 无 config 变更 SSE 事件，前端只能探测兜底 | open | shell+daemon |
+| BUG-599 | 设置页底部「保存 / 恢复默认」无作用且破坏即时性：恢复默认只改本地 state、保存一次提交全部区块、默认值前端硬编码 | open | shell |
 | BUG-591 | 无可用启动入口：README 与真实入口（hub.py/hub.cmd）脱节，hub.cmd 无参只打 status 就退出，用户无从启动或验证 | fixed | build |
 | BUG-592 | 拖到未缓存位置后画面卡在同一帧循环、进度条不更新（对不可 seek 位置反复写 currentTime 自激） | open | shell |
 | BUG-593 | 剧集详情页在 1200×780 基准下排版不成立：竖版图组吃掉半屏，来源/剧集列表被推到折叠线以下 | open | shell |

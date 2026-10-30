@@ -87,15 +87,32 @@
 
 ### `series.json`（版本化，缺字段要有默认值）
 
-| 字段 | 用途 | 是否参与身份 |
-|---|---|---|
-| `schema` | 版本号，用于导入时升级 | 否 |
-| `title` / `year` / `description` / `tags` | 剧集展示信息 | 否 |
-| `key` | 原 `source_key`（可为 null = 手工剧集） | **是**（有则优先按它认剧集） |
-| `episodes[]` | 每集：`no` / `title` / `file`（相对路径）/ `hash` / `duration` / `skip_start_sec` / `skip_end_sec` | `hash` **是** |
-| `images[]` | 图位：`episode_no` / `file` / `hash` | `hash` 是 |
+用户 2026-10-30 定：「hash 是必须的，但是 hash 对应的文件写相对路径或者名称（路径如果按规则可以省略的）」
 
-**`hash` 是重定位的唯一依据**：路径会变，hash 不会。
+⇒ **每集必写 `hash`；位置只写「名称」，不写路径** —— 目录结构是约定好的，
+`视频/`、`图片/` 由规则决定，写进 JSON 就是冗余，而且搬家后会变成假信息。
+
+| 字段 | 用途 | 必填 | 是否参与身份 |
+|---|---|---|---|
+| `schema` | 版本号，导入时升级 | 是 | 否 |
+| `title` / `year` / `description` / `tags` | 剧集展示信息 | 否 | 否 |
+| `key` | 原 `source_key`（可为 null = 手工剧集） | 否 | **是**（有则优先按它认剧集） |
+| `episodes[].no` | 集号 | 是 | 否 |
+| `episodes[].hash` | 内容 hash | **是** | **是** |
+| `episodes[].name` | 文件名（**不含目录**，可省略） | 否 | 否 |
+| `episodes[].title` | 集标题 | 否 | 否 |
+| `episodes[].skip_start_sec` / `skip_end_sec` | 跳过片头片尾 | 否 | 否 |
+| `images[].hash` / `images[].name` / `images[].episode_no` | 图位 | hash 是 | hash 是 |
+
+**`name` 省略时的默认规则**（导入侧据此还原文件）：
+
+- 视频：`视频/E{no:02d}.mp4`
+- 图片：`图片/E{episode_no:02d}-{i:02d}.jpg`
+
+**`hash` 是重定位的唯一依据**：路径会变，hash 不会；`name` 只用来「人看」，不参与判重。
+
+> 反例（不许做）：把 `视频/E01.mp4` 这种**完整相对路径**写进 JSON —— 一旦改了命名规则，
+> 全库 JSON 都要迁移；只写 `name` 时，规则变了导入侧改一行就能兼容。
 
 ### 「添加管理目录 → 自动导入」的流程
 
