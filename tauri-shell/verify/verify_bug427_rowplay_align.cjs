@@ -13,18 +13,21 @@
  * 时长一变宽（"11:34" 5 字符 vs "5:12" 4 字符）图标整体左移。
  * 实测极差 **5.78px**（选中集 468.13 / 其余 473.91）。
  *
- * ## 修复
- * 时长格按**本剧最长时长**统一 `minWidth`（`font-mono` ⇒ `1ch` 恒等于一个字符宽）
- * 并 `text-right` ⇒ 时长格左右缘都固定 ⇒ 其左侧的 ▶ 也固定。
+ * ## 修复（2026-10-30 BUG-593 重写）
+ * 列序改为 `[时长][▶]` 且 ▶ 恒贴行右缘：行尾 `<span class="flex flex-row-reverse …">`
+ * 内 ▶ 为首个子节点、`flex-row-reverse` ⇒ ▶ 落在单元格右缘（px 恒等），时长格退到其左侧。
+ * 时长格仍按本剧最长时长统一 `minWidth`（`font-mono` ⇒ `1ch` 恒等）作双保险 —— 即便时长
+ * 文本差异也绝不带动 ▶。两层叠加 ⇒ 整列天然对齐。
  *
  * ## 判据
  *  427-A 所有带 ▶ 的行，▶ 的 `x` 极差 ≤ 0.5px（同一条竖线）。
  *  427-B 每行的 ▶ 都在它自己的 `episode-pick` 行内，命中区 ≥ 24×24。
- *  427-C 所有带字节行的「时长格」宽度一致（±0.5px）——A 的因。
+ *  427-C 所有带字节行的「时长格」宽度一致（±0.5px）——A 的因（双保险之一）。
  *  427-D 右栏不得有任何播放语义的可点击元素（BUG-369 回归位）。
  *  427-E 全程无页面错误 / console 错误。
- *  RF   反向证伪：抹掉某一行的 `minWidth` ⇒ 427-A/C 必须 FAIL；
- *       把该行时长文本改短（模拟真实数据差异）而保留 minWidth ⇒ 427-A 必须仍 PASS；
+ *  RF   反向证伪：去掉 wrapper 的 `flex-row-reverse`（▶ 不再钉右缘）并注入
+ *       `justify-content:flex-end`，再拔掉某行时长格 `minWidth` 并把时长写成超长串
+ *       ⇒ 该行长时长把 ▶ 往左推，playSpan 必须 > 0（427-A/C 必须 FAIL）；
  *       还原后 A/C 复绿。判据不灵敏就等于没修。
  *
  * 用法（先起 dev 栈 5180）：
@@ -183,19 +186,28 @@ function judge(rows) {
     )
 
     // ---- RF 反向证伪 ----
-    // RF1：抹掉**一行**的 minWidth ⇒ 该行时长格缩回文本宽 ⇒ A/C 必须 FAIL
+    // RF1：去掉 wrapper 的 `flex-row-reverse`（▶ 不再钉右缘）并注入 justify-end，
+    //      再拔掉某行时长格 minWidth 并把时长写成超长串 ⇒ ▶ 随时长宽度漂移 ⇒ A/C 必须 FAIL
     const rf1 = await page.evaluate(() => {
+      const wraps = [...document.querySelectorAll('[data-testid="episode-pick"] span.flex.flex-row-reverse')]
+      for (const w of wraps) {
+        w.setAttribute('data-rf1-wrap', w.className)
+        w.classList.remove('flex-row-reverse')
+        w.style.flexDirection = 'row'
+        w.style.justifyContent = 'flex-end'
+      }
       const rows = [...document.querySelectorAll('[data-testid="episode-pick"]')]
-      // 取一个时长文本最短的行（真实数据差异里最容易漂移的那一行）
       const withDur = rows
         .map((row) => ({ row, dur: row.querySelector('[data-testid="episode-duration"]') }))
         .filter((x) => x.dur && (x.dur.textContent || '').trim())
-      if (withDur.length < 2) return { ok: false, why: 'not enough rows' }
+      if (withDur.length < 2) return { ok: false, why: 'not enough rows', wraps: wraps.length }
       withDur.sort((a, b) => a.dur.textContent.trim().length - b.dur.textContent.trim().length)
       const victim = withDur[0]
-      victim.dur.setAttribute('data-rf1-saved', victim.dur.style.minWidth || '')
+      victim.dur.setAttribute('data-rf1-saved-min', victim.dur.style.minWidth || '')
       victim.dur.style.minWidth = ''
-      return { ok: true, text: victim.dur.textContent.trim() }
+      victim.dur.setAttribute('data-rf1-saved-text', victim.dur.textContent || '')
+      victim.dur.textContent = '1:02:33'
+      return { ok: true, wraps: wraps.length, text: victim.dur.textContent.trim() }
     })
     if (!rf1.ok) {
       check('RF1 抹掉一行 minWidth ⇒ 427-A/C 必须 FAIL', false, rf1.why)
@@ -225,9 +237,21 @@ function judge(rows) {
       // 还原 RF1/RF2
       const restored = await page.evaluate(() => {
         let n = 0
-        for (const el of document.querySelectorAll('[data-rf1-saved]')) {
-          el.style.minWidth = el.getAttribute('data-rf1-saved') || ''
-          el.removeAttribute('data-rf1-saved')
+        for (const el of document.querySelectorAll('[data-rf1-wrap]')) {
+          el.className = el.getAttribute('data-rf1-wrap') || ''
+          el.style.flexDirection = ''
+          el.style.justifyContent = ''
+          el.removeAttribute('data-rf1-wrap')
+          n++
+        }
+        for (const el of document.querySelectorAll('[data-rf1-saved-min]')) {
+          el.style.minWidth = el.getAttribute('data-rf1-saved-min') || ''
+          el.removeAttribute('data-rf1-saved-min')
+          n++
+        }
+        for (const el of document.querySelectorAll('[data-rf1-saved-text]')) {
+          el.textContent = el.getAttribute('data-rf1-saved-text') || ''
+          el.removeAttribute('data-rf1-saved-text')
           n++
         }
         for (const el of document.querySelectorAll('[data-rf2-saved]')) {

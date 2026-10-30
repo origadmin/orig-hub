@@ -176,6 +176,28 @@ const READ_HERO_DESC = () => {
 }
 
 /**
+ * 页面内：剧集级介绍（Hero）节点 `series-description` 的**数量**。
+ * 2026-10-24 裁定「hero 是唯一权威源」= 该节点恰 1 个；用节点数而非正文出现次数——
+ * 后者会把右栏 `episode-focus-desc`（集级介绍，单集同文夹具里文本相同）一并计入，
+ * 导致同文夹具里恒为 2。
+ * BUG-593（2026-10-30）：该节点只在「简介」Tab 下渲染（默认 Tab = 选集），
+ * 读数前必须先 `showIntroTab`。
+ */
+const COUNT_HERO_NODE = () => document.querySelectorAll('[data-testid="series-description"]').length
+
+/**
+ * 切到「简介」Tab：BUG-593 后 `series-description` 仅在「简介」Tab 下渲染。
+ * 读数前必须切 Tab。失败静默（异常态由后续断言报错）。
+ */
+async function showIntroTab(page) {
+  await waitTestidSoft(page, 'series-tab-intro', 8000)
+  try {
+    await clickTestid(page, 'series-tab-intro')
+  } catch (_e) {}
+  await delay(450)
+}
+
+/**
  * 页面内：单集层介绍块的**归属读数**（BUG-281 新裁定）。
  *
  * 「恰出现 2 次」只证明数量；要证明第二处是**被标注的剧集级介绍**（而不是某处
@@ -587,15 +609,17 @@ async function main() {
     // 同向判据 = 恰 2 次（hero 1 + 单集层 1）且第二处可归属（episode-focus-desc
     // 文本 === 剧集介绍原文 + 「剧集介绍」标签）。1 ⇒ 退回旧门控；≥3 ⇒ 未标注重复。
     await openSeriesById(page, singleDup.id, 1)
+    // BUG-593：剧集介绍块只在「简介」Tab 下渲染（默认 Tab = 选集）
+    await showIntroTab(page)
     const desc101 = await page.evaluate(READ_HERO_DESC)
     if (!desc101) {
       fails.push(`R2: series ${singleDup.id} hero description not found (cannot test dedup)`)
     } else {
-      const n1 = await page.evaluate(COUNT_OCCURRENCES, desc101.text)
+      const n1 = await page.evaluate(COUNT_HERO_NODE)
       const ep1 = await page.evaluate(READ_EPISODE_DESC_STATE, desc101.text)
-      console.log(`[tl21] R2 (identical case) desc len=${desc101.text.length} occurrences=${n1} (2026-10-24 ruling: expect exactly 1 — hero only; right panel omits series-level) episodeLevel=${JSON.stringify(ep1)}`)
+      console.log(`[tl21] R2 (identical case) desc len=${desc101.text.length} heroNodes=${n1} (2026-10-24 ruling: expect exactly 1 — hero is the single authority; right-panel episode-level desc is a distinct node) episodeLevel=${JSON.stringify(ep1)}`)
       if (n1 !== 1) {
-        fails.push(`R2: identical ep/series description appears ${n1}x, expected exactly 1 under the 2026-10-24 ruling (right panel omits series-level desc; hero is the single authority; 0 => hero hidden, >=2 => duplication)`)
+        fails.push(`R2: series-level description node (series-description) appears ${n1}x, expected exactly 1 under the 2026-10-24 ruling (hero is the single authority; 0 => hero hidden, >=2 => duplication)`)
       }
       // 2026-10-24：剧集级介绍右栏不再渲染 ⇒ 不再要求右栏带「剧集介绍」标签的归属块。
 

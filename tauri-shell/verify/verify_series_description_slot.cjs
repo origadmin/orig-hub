@@ -214,6 +214,16 @@ async function openSeriesDetail(page, seriesId) {
   const up = await waitTestidSoft(page, 'series-cover', 15000)
   if (!up) throw new Error(`series ${seriesId}: series-cover never rendered`)
   await delay(700)
+  // BUG-593（2026-10-30）：剧集介绍块 `series-description` 仅在「简介」Tab 下渲染
+  // （默认 Tab = 选集）。本文件所有调用方都要读 `series-description`，故在此统一切到
+  // 「简介」Tab，避免默认 Tab 下节点缺失导致断言误 FAIL。
+  await waitTestidSoft(page, 'series-tab-intro', 8000)
+  try {
+    await clickTestid(page, 'series-tab-intro')
+  } catch (_e) {
+    /* 简介 Tab 不存在时（异常态）不阻塞，交给后续断言报错 */
+  }
+  await delay(450)
 }
 
 /**
