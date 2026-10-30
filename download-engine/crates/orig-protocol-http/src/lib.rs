@@ -524,6 +524,14 @@ impl Protocol for HttpProtocol {
             .await
             .map_err(|e| OrigError::Other(format!("http range probe {}: {}", url.raw, e)))?;
 
+        // 响应体的 content-type 要在**判定大小之前**就拿到：下面的「意外状态」
+        // 分支要靠它区分「服务器拒绝 Range 但文件真的大」与「这是个错误页」。
+        let resp_content_type = range_resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_lowercase();
         let (total_size, supports_range) = match range_resp.status() {
             StatusCode::PARTIAL_CONTENT => {
                 // 服务器支持 Range：Content-Range: bytes 0-N/TOTAL 的 TOTAL 是权威大小
@@ -561,8 +569,19 @@ impl Protocol for HttpProtocol {
                 // 注意：此时即使 HEAD 声明 accept-ranges，也不可信（服务器实际拒绝
                 // 了 Range 请求，如防盗链站点返回 503）→ 强制 supports_range=false，
                 // 引擎降级单块顺序 GET 下载（不带 Range 头，服务器可能放行）。
+                // BUG-615 实测（2026-10-31）：GitHub release 资产签名过期时返回
+                // `status=618` + 431 字节错误体，旧逻辑「CL > 1 就采信」把错误页
+                // 当成 431 字节的文件下完，任务显示成功、内容却是 XML 报错。
+                // 非 2xx 状态下只采信「像文件」的大 CL：
+                //   - `text/*` / `application/xml|json` / 空类型 + CL ≤ 8KB ⇒ 必是错误页；
+                //   - 其余（二进制大文件）维持原行为，保留防盗链站点的后路。
+                let looks_like_error_body = head_cl.map(|c| c <= 8192).unwrap_or(false)
+                    && (resp_content_type.is_empty()
+                        || resp_content_type.starts_with("text/")
+                        || resp_content_type.contains("xml")
+                        || resp_content_type.contains("json"));
                 match head_cl {
-                    Some(cl) if cl > 1 => {
+                    Some(cl) if cl > 1 && !looks_like_error_body => {
                         eprintln!(
                             "[probe] {} → range probe status={} (fallback to HEAD CL={}, range disabled)",
                             url.raw, status, cl
@@ -584,12 +603,7 @@ impl Protocol for HttpProtocol {
         // 反爬/错误页检测：若服务器返回的是 HTML 网页（而非文件）且 URL 本身
         // 不像 HTML 页面（如 down.php?softid=... 这类下载入口被重定向到首页），
         // 明确报错，避免把网页当文件下载（ZOL 等站点的典型行为）。
-        let content_type = range_resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_lowercase();
+        let content_type = resp_content_type.clone();
         let url_looks_html = url
             .path
             .to_lowercase()

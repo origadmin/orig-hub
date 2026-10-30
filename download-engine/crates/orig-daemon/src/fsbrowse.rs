@@ -77,7 +77,7 @@ pub async fn list_dirs(
     Query(q): Query<ListDirsReq>,
 ) -> Result<Json<ListDirsResp>, (StatusCode, Json<serde_json::Value>)> {
     let raw = q.path.unwrap_or_default().trim().to_string();
-    let cfg = st.config.read().unwrap().clone();
+    let cfg = st.cfg().clone();
     // 目录枚举是同步阻塞 IO（网络盘可能久挂）：丢阻塞池，别占 async worker。
     let out = tokio::task::spawn_blocking(move || browse(&raw, &cfg))
         .await

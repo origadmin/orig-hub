@@ -1216,7 +1216,7 @@ mod tests {
 
         let (tx, _rx) = tokio::sync::broadcast::channel(8);
         let st = AppState::new(0, Registry::new(), tx, Config::default(), None);
-        st.config.write().unwrap().tg_enabled = true;
+        st.cfg_mut().tg_enabled = true;
         *st.tg_port.write().unwrap() = fake_port; // 顺延后的实际端口
 
         let snap = collect(&st, Scope::All).await;

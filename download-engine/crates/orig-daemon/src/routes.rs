@@ -88,7 +88,7 @@ async fn auth_middleware(
     req: axum::extract::Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    let token = state.config.read().unwrap().token.clone();
+    let token = state.cfg().token.clone();
     if let Some(token) = token {
         let header_ok = req
             .headers()
@@ -390,7 +390,7 @@ async fn requeue(st: &Arc<AppState>, rec: &EngineTaskRecord) -> Result<(), Strin
             .await
             .map_err(|e| format!("create dir: {e}"))?;
     }
-    let proxy = Some(st.config.read().unwrap().proxy.clone());
+    let proxy = Some(st.cfg().proxy.clone());
     let (proto, parsed, meta) = probe_url(st, &rec.url, proxy.as_ref()).await?;
     // 恢复时用记录里存下来的并发数（用户设过的），其余按探测结果重建。
     // 落盘路径**不重新分类、不重命名**：上次已经落到那儿了，再走一遍
@@ -460,7 +460,7 @@ async fn add(
     // （前端「全部文件」按分类筛选）。阶段 B 拿到真实文件名后重算并覆盖。
     let category: Option<String>;
     let output = {
-        let cfg_guard = st.config.read().unwrap();
+        let cfg_guard = st.cfg();
         category = Some(cfg_guard.classify.classify(&temp_filename));
         let classify_on = req.classify.unwrap_or(cfg_guard.classify.enabled);
         if classify_on {
@@ -486,7 +486,7 @@ async fn add(
         output: orig_core::paths::to_wire(&output),
         added_at,
         updated_at: added_at,
-        max_concurrency: st.config.read().unwrap().max_connections,
+        max_concurrency: st.cfg().max_connections,
         category: category.clone(),
         status: ST_RESOLVING.to_string(),
         downloaded: 0,
@@ -505,7 +505,7 @@ async fn add(
         let proxy = req
             .proxy
             .clone()
-            .or_else(|| Some(st_b.config.read().unwrap().proxy.clone()));
+            .or_else(|| Some(st_b.cfg().proxy.clone()));
         let (proto, parsed, meta) = match probe_url(&st_b, &req.url, proxy.as_ref()).await {
             Ok(v) => v,
             Err(e) => {
@@ -542,7 +542,7 @@ async fn add(
 
         // 用真实文件名重算落盘路径与分类（覆盖阶段 A 的临时推断）。
         let (mut output, mut cfg, category) = {
-            let cfg_guard = st_b.config.read().unwrap();
+            let cfg_guard = st_b.cfg();
             // 始终按设置 classify_rules 推导分类名（不依赖 enabled：enabled 仅控制
             // 是否落子目录，分类标签恒打，供前端「全部文件」按分类筛选）。
             let category = cfg_guard.classify.classify(&filename);
@@ -1034,7 +1034,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         proxy_mode,
         proxy_url,
     ) = {
-        let cfg = st.config.read().unwrap();
+        let cfg = st.cfg();
         let map = cfg.classify.merged_map();
         let mut sorted: Vec<(String, String)> = map.into_iter().collect();
         sorted.sort();
@@ -1326,7 +1326,7 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
         // 读配置必须在**独立语句块**里取完：`RwLockReadGuard` 跨 await 会让 future
         // 变成 !Send（axum 只报「Handler 未实现」，看不出根因）。
         let enabled = if spec.id == PLUGIN_TG {
-            let v = st.config.read().unwrap().tg_enabled;
+            let v = st.cfg().tg_enabled;
             v
         } else if spec.kind == "binary" {
             // binary 型无用户启停语义（§1.7）：`enabled` 如实 = 「可用」= 已安装。
@@ -1416,7 +1416,7 @@ async fn put_config_download(
             )
         });
     {
-        let mut cfg = st.config.write().unwrap();
+        let mut cfg = st.cfg_mut();
         cfg.download_dir = dir.map(std::path::PathBuf::from);
         // 持久化（读锁已释放）
         cfg.save_download_dir("download-engine.toml")
@@ -1428,14 +1428,14 @@ async fn put_config_download(
             })?;
     }
     let (eff, lib) = {
-        let cfg = st.config.read().unwrap();
+        let cfg = st.cfg();
         (
             crate::config::effective_download_root(&cfg),
             crate::config::library_root(&cfg),
         )
     };
     let (tg_synced, tg_error) = sync_tg_download_dir(&st, &eff).await;
-    let cfg = st.config.read().unwrap();
+    let cfg = st.cfg();
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "download_dir": cfg.download_dir.as_ref().map(|p| dir_out(p)),
@@ -1514,7 +1514,7 @@ async fn put_config_classify(
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
     // 完整覆盖写入
     {
-        let mut cfg = st.config.write().unwrap();
+        let mut cfg = st.cfg_mut();
         cfg.classify.map = req.rules;
         cfg.classify.enabled = req.enabled;
         // 持久化（读锁已释放）
@@ -1525,7 +1525,7 @@ async fn put_config_classify(
             )
         })?;
     }
-    let merged = st.config.read().unwrap().classify.merged_map();
+    let merged = st.cfg().classify.merged_map();
     let mut sorted: Vec<(String, String)> = merged.into_iter().collect();
     sorted.sort();
     let rules: serde_json::Map<String, serde_json::Value> = sorted
@@ -1534,7 +1534,7 @@ async fn put_config_classify(
         .collect();
     Ok(axum::Json(serde_json::json!({
         "ok": true,
-        "classify_enabled": st.config.read().unwrap().classify.enabled,
+        "classify_enabled": st.cfg().classify.enabled,
         "classify_rules": rules,
     })))
 }
@@ -1565,7 +1565,7 @@ async fn put_config_connections(
         ));
     }
     {
-        let mut cfg = st.config.write().unwrap();
+        let mut cfg = st.cfg_mut();
         cfg.max_connections = req.max_connections;
         cfg.save_max_connections("download-engine.toml").map_err(|e| {
             (
@@ -1576,7 +1576,7 @@ async fn put_config_connections(
     }
     Ok(axum::Json(serde_json::json!({
         "ok": true,
-        "max_connections": st.config.read().unwrap().max_connections,
+        "max_connections": st.cfg().max_connections,
     })))
 }
 
@@ -1629,13 +1629,13 @@ async fn put_config_proxy(
     }
     let url = req.url.filter(|u| !u.is_empty());
     {
-        let mut cfg = st.config.write().unwrap();
+        let mut cfg = st.cfg_mut();
         cfg.proxy.mode = mode;
         cfg.proxy.url = url;
         cfg.save_proxy("download-engine.toml")
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("persist proxy config: {e}")))?;
     }
-    let cfg = st.config.read().unwrap();
+    let cfg = st.cfg();
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "proxy": {
@@ -1757,7 +1757,7 @@ async fn put_plugin_enabled(
     // 目前只有 TG 一家有监督器；新增插件在此加分支（前端无感）。
     if req.enabled {
         {
-            let mut cfg = st.config.write().unwrap();
+            let mut cfg = st.cfg_mut();
             cfg.tg_enabled = true;
             cfg.save_tg("download-engine.toml").map_err(|e| {
                 (StatusCode::INTERNAL_SERVER_ERROR, format!("persist plugin config: {e}"))
@@ -1768,7 +1768,7 @@ async fn put_plugin_enabled(
         })?;
     } else {
         {
-            let mut cfg = st.config.write().unwrap();
+            let mut cfg = st.cfg_mut();
             cfg.tg_enabled = false;
             cfg.save_tg("download-engine.toml").map_err(|e| {
                 (StatusCode::INTERNAL_SERVER_ERROR, format!("persist plugin config: {e}"))
@@ -1805,7 +1805,7 @@ async fn post_plugin_restart(
             format!("plugin {id} is not restart-able (kind != service)"),
         ));
     }
-    let enabled = st.config.read().unwrap().tg_enabled;
+    let enabled = st.cfg().tg_enabled;
     if !enabled {
         return Err((
             StatusCode::CONFLICT,

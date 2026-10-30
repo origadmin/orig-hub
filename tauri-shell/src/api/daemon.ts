@@ -36,6 +36,53 @@ export function daemonBase(): string {
 }
 
 /**
+ * 端口自愈：当初始端口打不通时，从本地候选里把**真实**端口找回来（BUG-616）。
+ *
+ * 为什么必需：daemon 在 Windows 上端口被占时会顺延（BUG-178），而本轮实测到的
+ * 真实事故是「旧实例仍占 19786、新实例漂到 19788、壳与前端钉 19786」⇒ 前端连到
+ * 一个 `/health` 回 200 但 `/api/config` 零字节断连的僵尸，整块界面一半死。
+ * 引擎侧已改成「拒绝漂移」（`main.rs::bind_with_fallback`），但**存量部署**与
+ * 「壳没跟上」的情形仍需前端自己找得回来。
+ *
+ * 判据刻意用 `/api/config` 而不是 `/health`：僵尸实例恰恰是「/health 200、
+ * /api/config 挂」—— 只有 config 能证明这个端口上的实例**真的能干活**。
+ *
+ * 单飞 + 冷却：失败时会被很多调用方同时触发，绝不允许多路并发探测。
+ */
+const PORT_SCAN_OFFSETS = [0, 1, 2, 3, 4] as const
+const PORT_SCAN_COOLDOWN_MS = 5000
+let portScanInFlight: Promise<boolean> | null = null
+let portScanAt = 0
+
+export function discoverDaemonPort(): Promise<boolean> {
+  if (remoteDaemonUrl) return Promise.resolve(false)
+  if (portScanInFlight) return portScanInFlight
+  const now = Date.now()
+  if (now - portScanAt < PORT_SCAN_COOLDOWN_MS) return Promise.resolve(false)
+  portScanAt = now
+  portScanInFlight = (async () => {
+    for (const off of PORT_SCAN_OFFSETS) {
+      const p = DAEMON_PORT + off
+      try {
+        const r = await fetch(`http://127.0.0.1:${p}/api/config`, {
+          signal: AbortSignal.timeout(1500),
+        })
+        if (!r.ok) continue
+        const cfg = (await r.json()) as { port?: number }
+        setDaemonPort(typeof cfg.port === 'number' ? cfg.port : p)
+        return true
+      } catch {
+        /* 该候选不可用：继续下一个 */
+      }
+    }
+    return false
+  })().finally(() => {
+    portScanInFlight = null
+  })
+  return portScanInFlight
+}
+
+/**
  * 把后端错误体变成**人话**（BUG-546）。
  *
  * 后端现在返回 `{error, upstreamStatus, detail, id, action}`，直接 `JSON.stringify`
@@ -84,6 +131,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // BUG-487：网络层失败（daemon 未监听 / 连接被拒）没有状态码，必须自带端点，
     // 否则界面只剩一句 `Failed to fetch`。详见 `api/files.ts` 同处说明。
     const reason = e instanceof Error ? e.message : String(e)
+    // BUG-616：连接层失败顺手做一次端口自愈（单飞 + 5s 冷却，不会形成探测风暴）。
+    // 不在这里重放原请求 —— 各调用方自己的重试/退避链会打在新的 base 上。
+    void discoverDaemonPort()
     throw new Error(`daemon 不可达（${reason}）[${method} ${displayUrl(url)}]`)
   }
   if (!res.ok) {

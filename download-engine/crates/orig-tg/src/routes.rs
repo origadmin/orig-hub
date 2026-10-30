@@ -2119,20 +2119,54 @@ fn non_empty(s: &str) -> Option<&str> {
 ///
 /// 优先级（强 → 弱；一手事实优先、推导事实垫底）：
 ///
-///   ① 本条自己的 caption 首行 —— 它自己的原文，最强；
-///   ② **组内 caption 首行** —— 组数据是**组内每条视频的内容数据**
+///   ① 本条自己的 caption 首行 —— 它自己的原文，最强。**若它与组标题同形**，
+///      说明这条带的是组文案（相册 caption 只挂在其中一条上）⇒ 跳过（BUG-624）；
+///   ② **条目自身文件名**（去扩展名）—— 组内逐条不同，是「哪一集」的唯一一手
+///      线索。BUG-624 实证：剧集 `妈妈我爱你` 的 10 集 caption 全是
+///      「妈妈我爱你 EP1-10」（组数据，不含集号），文件名却是 `…第1集…` 到
+///      `…第10集…` —— 只靠 caption 就必然整组同标题，界面无法按集区分；
+///   ③ **组内 caption 首行** —— 组数据是**组内每条视频的内容数据**
 ///      （用户 2026-10-30 裁定：「组数据 -> 视频1,2 -> 包含组数据信息 ->
 ///      1,显示组数据信息,2,显示组数据信息。虽然数据一样,但是绝对禁止丢失」）。
 ///      此前这一档被砍掉，N 条里只有挂 caption 那条有标题（详见 BUG-571）；
-///   ③ 筛选词 `title_hint`（BUG-436 保留，但降级为「组内也无 caption」时的兜底）；
-///   ④ 照片可读兜底 `{频道} · 图片 #{msg_id}`（BUG-049/362，由调用方给好）；
-///   ⑤ 空串 —— 如实表达「没有标题」（BUG-154 纪律：绝不拿内部合成文件名伪装）。
+///   ④ 筛选词 `title_hint`（BUG-436 保留，但降级为「组内也无 caption」时的兜底）；
+///   ⑤ 照片可读兜底 `{频道} · 图片 #{msg_id}`（BUG-049/362，由调用方给好）；
+///   ⑥ 空串 —— 如实表达「没有标题」（BUG-154 纪律：绝不拿内部合成文件名伪装）。
+///
+/// ⑤ 与 ⑥ 的「伪装」不冲突：② 用的是**落盘真实文件名**（用户自己在 TG 上发的
+/// 那条文件的名字），不是内部合成 id；BUG-154 禁的是拿 `tg-12345.mp4` 这类
+/// 程序生成名冒充标题。
 ///
 /// 为什么要 ② 而不是继续优先筛选词：筛选词是用户在**栅栏外**敲的一个词，对全组
 /// 恒等 ⇒ 每条视频拿到同一个名字，用户从中读不出「这是哪一集」；组 caption 是
 /// 这条内容在 TG 上的原文（含集号），把它逐条落地才谈得上可维护。
+/// 落盘文件名 → 可读标题（去扩展名；`_` 归一为空格）。
+///
+/// BUG-624：相册组的 caption 是**组**数据（实测 10 集共用一句
+/// 「妈妈我爱你 EP1-10」），拿它当每条视频的标题会让整组标题逐字相同，
+/// 界面上无法按集区分。文件名是条目**自身**的事实（`… 第1集 …mp4`），
+/// 是组内唯一可区分的一手线索。
+pub(crate) fn file_name_title(file_name: &str) -> Option<String> {
+    let t = file_name.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let stem = match t.rfind('.') {
+        // 只有「点后是 ≤5 位的字母数字」才当扩展名：`第1.5集` 这类不能被腰斩。
+        Some(i) if t.len() - i <= 6 => &t[..i],
+        _ => t,
+    };
+    let s = stem.replace('_', " ").trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
 pub(crate) fn item_title_from_facts(
     own_caption_title: Option<String>,
+    own_file_name: Option<&str>,
     group_title: Option<&str>,
     title_hint: Option<&str>,
     photo_fallback: Option<String>,
@@ -2145,12 +2179,27 @@ pub(crate) fn item_title_from_facts(
             Some(c)
         }
     };
+    let group_clean = group_title.and_then(cleaned);
+    // ① 本条自己的 caption 首行。
+    //
+    // BUG-624 补丁：若它与**组标题**同形，说明这条消息带的就是组文案（相册的
+    // caption 只挂在其中一条上，内容却是整组的）⇒ 不能当「自身标题」用，
+    // 否则这一条与其它条仍然同标题，且会盖掉下面更可区分的文件名。
     if let Some(t) = own_caption_title.as_deref().and_then(cleaned) {
+        let is_group_text = group_clean.as_deref() == Some(t.as_str());
+        if !is_group_text {
+            return t;
+        }
+    }
+    // ② 条目自身文件名 —— 组内逐条不同，是「哪一集」的唯一一手线索（BUG-624）。
+    if let Some(t) = own_file_name.and_then(file_name_title).and_then(|s| cleaned(&s)) {
         return t;
     }
-    if let Some(t) = group_title.and_then(cleaned) {
+    // ③ 组内 caption 首行（BUG-571：组数据必须逐条落地，不许丢失）。
+    if let Some(t) = group_clean {
         return t;
     }
+    // ④ 筛选词。
     if let Some(t) = title_hint.and_then(cleaned) {
         return t;
     }
@@ -2791,7 +2840,9 @@ async fn register_media_item_t0(
             } else {
                 None
             };
-            let title = item_title_from_facts(title, group_title, title_hint, photo_fallback);
+            let own_file_name = row.as_ref().and_then(|m| m.file_name.as_deref());
+            let title =
+                item_title_from_facts(title, own_file_name, group_title, title_hint, photo_fallback);
             match st
                 .store
                 .upsert_media_item(
@@ -2898,7 +2949,13 @@ async fn strengthen_registered_item(
         } else {
             None
         };
-        let t = item_title_from_facts(title, group_title, title_hint, photo_fallback);
+        let t = item_title_from_facts(
+            title,
+            msg.file_name.as_deref(),
+            group_title,
+            title_hint,
+            photo_fallback,
+        );
         if t.trim().is_empty() {
             None
         } else {

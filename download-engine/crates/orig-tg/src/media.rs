@@ -75,6 +75,13 @@ const GROUP_TITLE_RESTORE_MIG_V2: &str = "mig.group_title_restore_v2";
 /// （用户 2026-10-30 拍板：标题统一净化样式，不再保留《》/⭐ 等装饰原貌）。
 const GROUP_TITLE_RESTORE_MIG_V3: &str = "mig.group_title_restore_v3";
 
+/// 一次性回填标记 v4：**组内标题逐字重复**的条目改用自身文件名（BUG-624）。
+///
+/// 与 v1~v3 的区别：那三版都往「组 caption 首行」收敛（组数据逐条落地），
+/// 但组 caption 若只有范围（`妈妈我爱你 EP1-10`）就会把 10 集写成同一标题。
+/// v4 在 v3 之后跑，只修「重复」的部分。
+const GROUP_TITLE_SPLIT_MIG: &str = "mig.group_title_split_v4";
+
 /// 分集介绍继承剧集介绍的**一次性**回填标记（`app_setting`，BUG-281）。
 ///
 /// 与 [`ITEM_TEXT_SPLIT_MIG`] / [`RAW_TITLE_BACKFILL_MIG`] 同一套机制：存量库
@@ -703,6 +710,96 @@ async fn restore_group_titles_v2(conn: &Connection) -> libsql::Result<usize> {
 /// 不一致。v3 把有来源的成员标题一律收敛到精确清洗形态。
 async fn restore_group_titles_v3(conn: &Connection) -> libsql::Result<usize> {
     restore_group_titles_replay(conn, GROUP_TITLE_RESTORE_MIG_V3, true).await
+}
+
+/// v4（BUG-624）：**组内标题逐字重复**的条目改用自己的文件名。
+///
+/// 实证（用户 2026-10-31 第 9 条）：剧集「妈妈我爱你」10 集的 caption 全是
+/// `妈妈我爱你 EP1-10`（组数据，只有范围没有集号），v2/v3 按「组 caption 首行」
+/// 回填 ⇒ 10 条标题逐字相同，界面上无法区分是哪一集。文件名却是条目自身的事实
+/// （`2048真实故事改编 - 妈妈我爱你 第1集 - AI短剧.mp4` … `第10集`）。
+///
+/// 只动「同组内标题逐字重复」的行：
+/// - 用户手工改过的、或本来就能区分的标题不碰（那是人的事实）；
+/// - 生成的新标题若与组内已有标题撞车，也跳过（绝不制造新的重复）。
+///
+/// 一次性语义与前几版相同：`app_setting` 标记收口，跑过之后用户的改名不再被追回。
+async fn split_duplicate_group_titles(conn: &Connection) -> libsql::Result<usize> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    )
+    .await?;
+    {
+        let stmt = conn.prepare("SELECT 1 FROM app_setting WHERE key = ?1").await?;
+        let mut rows = stmt.query(params![GROUP_TITLE_SPLIT_MIG]).await?;
+        let already = rows.next().await?.is_some();
+        drop(rows);
+        if already {
+            return Ok(0);
+        }
+    }
+
+    // (chat, group, title) → 出现次数。>1 就是「组标题被逐条复制」的形态。
+    let mut seen: std::collections::HashMap<(i64, i64, String), usize> = Default::default();
+    // 候选行：(item_id, 当前 title, chat, group, file_name)
+    let mut candidates: Vec<(i64, String, i64, i64, String)> = Vec::new();
+    {
+        let stmt = conn
+            .prepare(
+                "SELECT i.id, i.title, m.channel_id, m.group_id, m.file_name
+                   FROM media_item i
+                   JOIN media_message m
+                     ON (CAST(m.channel_id AS TEXT) || ':' || CAST(m.message_id AS TEXT)) = i.ref
+                  WHERE i.source = 'tg'
+                    AND m.group_id IS NOT NULL
+                    AND COALESCE(TRIM(m.file_name), '') <> ''",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        while let Some(r) = rows.next().await? {
+            let id: i64 = r.get(0)?;
+            let title: String = r.get(1)?;
+            let chat: i64 = r.get(2)?;
+            let group: i64 = r.get(3)?;
+            let file_name: String = r.get(4)?;
+            *seen.entry((chat, group, title.clone())).or_insert(0) += 1;
+            candidates.push((id, title, chat, group, file_name));
+        }
+    }
+
+    let mut restored = 0usize;
+    // 已用新标题登记，防止两条生成出同一个名字。
+    let mut used: std::collections::HashSet<(i64, i64, String)> = Default::default();
+    for (id, title, chat, group, file_name) in candidates {
+        if seen.get(&(chat, group, title.clone())).copied().unwrap_or(0) < 2 {
+            continue; // 本就能区分，不碰
+        }
+        let Some(raw) = crate::routes::file_name_title(&file_name) else {
+            continue;
+        };
+        let target = crate::routes::clean_title(&raw);
+        if target.trim().is_empty() || target == title {
+            continue;
+        }
+        let key = (chat, group, target.clone());
+        // 新名字与组内**别人的现有标题**或**已生成的新标题**撞车 ⇒ 跳过。
+        if seen.contains_key(&key) || !used.insert(key) {
+            continue;
+        }
+        conn.execute(
+            "UPDATE media_item SET title = ?1 WHERE id = ?2",
+            params![target, id],
+        )
+        .await?;
+        restored += 1;
+    }
+
+    conn.execute(
+        "INSERT OR REPLACE INTO app_setting (key, value) VALUES (?1, '1')",
+        params![GROUP_TITLE_SPLIT_MIG],
+    )
+    .await?;
+    Ok(restored)
 }
 
 /// v2/v3 共用内核：按 ingest 优先级重放条目标题。
@@ -1408,6 +1505,15 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         eprintln!(
             "[media] item titles normalized to cleaned form (one-time, BUG-571 v3): \
              {title_restored_v3} item(s)"
+        );
+    }
+    // v4：组内标题逐字重复 ⇒ 改用条目自身文件名（BUG-624）。必须排在 v3 之后：
+    // v1~v3 会把标题收敛到组 caption 首行，v4 只修「收敛后仍重复」的那部分。
+    let title_split = split_duplicate_group_titles(conn).await?;
+    if title_split > 0 {
+        eprintln!(
+            "[media] duplicated group titles replaced by per-item file names (one-time, BUG-624): \
+             {title_split} item(s)"
         );
     }
     // 同槽多来源（BUG-039）：同一 (season, episode_no) 槽位的主条目之外的

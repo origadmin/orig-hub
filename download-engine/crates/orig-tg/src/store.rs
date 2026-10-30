@@ -231,6 +231,13 @@ pub struct StoredMessage {
         serialize_with = "serialize_group_id_opt"
     )]
     pub group_id: Option<i64>,
+    /// 落盘文件名（条目**自身**的事实，逐条不同）。
+    ///
+    /// BUG-624：相册组的 caption 是**组**数据（10 集共用一句标题），拿它当每条
+    /// 视频的标题会让整组标题逐字相同、无法按集区分。文件名才是条目自身可区分
+    /// 的事实，故标题链在「自身 caption 首行」之后、组标题之前读它。
+    #[serde(rename = "fileName", skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
 }
 
 /// 缓存库聚合行：媒体消息 + 所属频道标题（LEFT JOIN monitored_channel）。
@@ -855,7 +862,7 @@ async fn repair_group_key_precision(conn: &Connection) -> libsql::Result<usize> 
 
 /// 按 `list_messages`/`get_message` 的 SELECT 列顺序映射一行。
 /// 列顺序：channel_id, message_id, caption, mime_type, size, downloaded, created_at,
-///         media_type, msg_date, duration, file_path, group_id
+///         media_type, msg_date, duration, file_path, group_id, file_name
 /// 全局监控搜索命中：消息本体（拍平）+ 所属监控频道标题（前端按频道分组展示用）。
 #[derive(Debug, Clone, Serialize)]
 pub struct MonitoredMessageHit {
@@ -890,6 +897,7 @@ fn stored_message_from_row(r: &Row) -> libsql::Result<StoredMessage> {
         duration: r.get(9)?,
         file_path: r.get(10)?,
         group_id: r.get(11)?,
+        file_name: r.get(12)?,
     })
 }
 
@@ -1667,13 +1675,13 @@ impl Store {
     ) -> libsql::Result<Vec<StoredMessage>> {
         let (sql, args): (&str, Vec<libsql::Value>) = match before_id {
             None => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id
+                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
                  FROM media_message WHERE channel_id = ?1
                  ORDER BY message_id DESC LIMIT ?2",
                 vec![channel_id.into(), (limit.max(1) as i64).into()],
             ),
             Some(before) => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id
+                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
                  FROM media_message WHERE channel_id = ?1 AND message_id < ?2
                  ORDER BY message_id DESC LIMIT ?3",
                 vec![channel_id.into(), before.into(), (limit.max(1) as i64).into()],
@@ -1706,7 +1714,7 @@ impl Store {
         );
         let (sql, args): (&str, Vec<libsql::Value>) = match before_id {
             None => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id
+                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
                  FROM media_message WHERE channel_id = ?1 AND caption LIKE ?2 ESCAPE '\\'
                  ORDER BY message_id DESC LIMIT ?3",
                 vec![
@@ -1716,7 +1724,7 @@ impl Store {
                 ],
             ),
             Some(before) => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id
+                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
                  FROM media_message WHERE channel_id = ?1 AND caption LIKE ?2 ESCAPE '\\' AND message_id < ?3
                  ORDER BY message_id DESC LIMIT ?4",
                 vec![
@@ -2155,7 +2163,7 @@ impl Store {
     ) -> libsql::Result<Option<StoredMessage>> {
         let row = self
             .row_opt(
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id
+                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
                  FROM media_message WHERE channel_id = ?1 AND message_id = ?2",
                 params![channel_id, message_id],
             )
@@ -3929,7 +3937,8 @@ impl Store {
         };
         let sql = format!(
             "SELECT m.channel_id, m.message_id, m.caption, m.mime_type, m.size, m.downloaded,
-                    m.created_at, m.media_type, m.msg_date, m.duration, m.file_path, m.group_id, c.title
+                    m.created_at, m.media_type, m.msg_date, m.duration, m.file_path, m.group_id,
+                    m.file_name, c.title
              FROM media_message m
              LEFT JOIN monitored_channel c ON c.channel_id = m.channel_id{where_sql}
              ORDER BY m.message_id DESC LIMIT ?{limit_idx}"
@@ -3939,7 +3948,7 @@ impl Store {
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
             out.push(StoredItem {
-                channel_title: r.get(12)?,
+                channel_title: r.get(13)?,
                 msg: StoredMessage {
                     channel_id: r.get(0)?,
                     message_id: r.get(1)?,
@@ -3953,6 +3962,7 @@ impl Store {
                     duration: r.get(9)?,
                     file_path: r.get(10)?,
                     group_id: r.get(11)?,
+                    file_name: r.get(12)?,
                 },
             });
         }

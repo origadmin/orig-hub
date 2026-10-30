@@ -233,7 +233,7 @@ fn walk(root: &Path, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
 
 /// 枚举全部受管成品（跨根去重：同一文件出现在两个根下只留第一条）。
 pub async fn enumerate(st: &AppState) -> Vec<FileFact> {
-    let cfg = st.config.read().unwrap().clone();
+    let cfg = st.cfg().clone();
     let roots = scan_roots(&cfg);
     let active = active_outputs(st).await;
     let mut out: Vec<FileFact> = Vec::new();
@@ -261,7 +261,7 @@ pub async fn enumerate(st: &AppState) -> Vec<FileFact> {
 /// 承担——空 `roots` 才是「没有受管根」）。文件域据此把 downloads 成品与
 /// 已登记媒体合并呈现（BUG-299 M2-T01a 的 FileListView 即消费者）。
 pub async fn list_files(State(st): State<Arc<AppState>>) -> Json<FilesResponse> {
-    let cfg = st.config.read().unwrap().clone();
+    let cfg = st.cfg().clone();
     let roots = scan_roots(&cfg);
     let files = enumerate(&st).await;
     Json(FilesResponse {
@@ -288,7 +288,7 @@ pub async fn delete_file(
     if !meta.is_file() {
         return Err(StatusCode::NOT_FOUND);
     }
-    let cfg = st.config.read().unwrap().clone();
+    let cfg = st.cfg().clone();
     let roots = scan_roots(&cfg);
     let canon_target = target.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
     let in_managed = roots.iter().any(|r| {

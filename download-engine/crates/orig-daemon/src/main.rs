@@ -15,14 +15,52 @@ mod status;
 mod task_store;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use orig_core::registry::Registry;
 use orig_protocol_http::HttpProtocol;
 use orig_protocol_virtual::VirtualProtocol;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::Config;
 use crate::state::{select_daemon_port, write_daemon_endpoint, AppState};
+
+/// 探测 `host:port` 上是否已经有一个 **orig-daemon** 在应答（BUG-614 / 616 根因层）。
+///
+/// 返回 `Some((health_ok, config_ok))`；端口上**没有任何 HTTP 应答**时返回 `None`
+/// —— 那是被别的程序占用，顺延是合理行为（BUG-178 的原始场景）。
+///
+/// 为什么要探测两次：`/health` 是不读共享状态的轻端点，僵尸实例照样 200；
+/// 真正判「还能不能干活」的是读配置快照的 `/api/config`。两者拆开才能区分
+/// 「健康的同类实例」与「占着端口的僵尸」。
+async fn probe_existing_daemon(host: &str, port: u16) -> Option<(bool, bool)> {
+    async fn get(host: &str, port: u16, path: &str) -> Option<String> {
+        let mut s = tokio::time::timeout(
+            Duration::from_millis(1500),
+            tokio::net::TcpStream::connect((host, port)),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).await.ok()?;
+        let mut buf = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_millis(2000), s.read_to_end(&mut buf)).await;
+        if buf.is_empty() {
+            None
+        } else {
+            Some(String::from_utf8_lossy(&buf).into_owned())
+        }
+    }
+    let health = get(host, port, "/health").await?;
+    let health_ok = health.starts_with("HTTP/1.1 200") && health.contains("\"ok\"");
+    let config_ok = match get(host, port, "/api/config").await {
+        Some(c) => c.starts_with("HTTP/1.1 200"),
+        None => false,
+    };
+    Some((health_ok, config_ok))
+}
 
 /// 绑定监听端口：首选配置端口，**绑不上就顺延**（BUG-178）。
 ///
@@ -36,6 +74,18 @@ use crate::state::{select_daemon_port, write_daemon_endpoint, AppState};
 /// 若配置把 daemon 端口写成 orig-tg 的端口（19787），直接走扫描而不是 bind 成功，
 /// 否则 orig-tg 永远起不来，而现象是「文件管理 404」。详见
 /// `state::select_daemon_port` 的事故链说明。
+///
+/// ★ BUG-616（2026-10-31 实测坐实）：顺延**不得**发生在「占位者是另一个
+/// orig-daemon」的情形。日志实证同一台机器上叠了 6 代 daemon：
+/// ```
+/// [daemon] bind 127.0.0.1:19786 failed (os error 10048); scanning for a bindable port
+/// orig-daemon listening on http://127.0.0.1:19788 (configured 19786 was unavailable)
+/// ```
+/// 旧实例仍占 19786、新实例静默漂到 19788，而桌面壳/前端钉的是 19786 ⇒
+/// 前端连到「还在但已不能干活」的旧实例，`/api/config` 5ms 零字节断连、
+/// 整个应用一半活一半死（用户看到的「双请求爆炸 + 数据全无」）。
+/// 现在：占位者是 orig-daemon 时**拒绝漂移**，直接退出 —— 宁可如实报
+/// 「已有实例在跑」，也不要在另一个端口上假装自己起来了。
 async fn bind_with_fallback(host: &str, preferred: u16) -> (tokio::net::TcpListener, u16) {
     let reserved_by_tg = preferred == crate::state::tg_port();
     if reserved_by_tg {
@@ -49,6 +99,25 @@ async fn bind_with_fallback(host: &str, preferred: u16) -> (tokio::net::TcpListe
                 eprintln!(
                     "[daemon] bind {host}:{preferred} failed ({e}); scanning for a bindable port"
                 );
+                // BUG-616：占位者是 orig-daemon ⇒ 拒绝漂移（理由见函数头注释）。
+                if let Some((health_ok, config_ok)) = probe_existing_daemon(host, preferred).await {
+                    if health_ok && config_ok {
+                        eprintln!(
+                            "[daemon] another orig-daemon is already serving on {host}:{preferred}; \
+                             this instance exits instead of drifting to another port (BUG-616). \
+                             已有实例在服务，无需再起一个。"
+                        );
+                    } else {
+                        eprintln!(
+                            "[daemon] port {host}:{preferred} is held by an orig-daemon that answers \
+                             /health but NOT /api/config (stale/poisoned instance, BUG-614). \
+                             Refusing to drift: the shell and the UI both point at {preferred}, \
+                             so a second instance on another port would only hide the failure. \
+                             Stop the stale instance first (dev_services.py --stop)."
+                        );
+                    }
+                    std::process::exit(0);
+                }
             }
         }
     }

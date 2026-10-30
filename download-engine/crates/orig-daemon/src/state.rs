@@ -335,6 +335,31 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// 读配置 guard（**poison 容忍**，BUG-614）。
+    ///
+    /// 为什么需要它：`config` 是 `std::sync::RwLock`。任何一次在持锁期间 panic 的
+    /// 写路径（任务状态写库、活动流写入等）都会把锁标记为 poisoned，之后所有
+    /// `.read().unwrap()` 的 handler **立刻 panic** —— axum 只会表现为
+    /// 「连接 5ms 内被零字节关闭」，客户端看到的是 `curl (52) empty reply`，
+    /// `/health` 却照常 200（它不读这把锁）。这就是「界面一半活一半死」的机制。
+    ///
+    /// poison 只说明「上一次持锁时有人崩了」，不代表数据不可读（`Config` 是普通
+    /// 结构体，不存在跨字段不变量）。继续用旧值服务，远好过整族端点一起 500。
+    pub fn cfg(&self) -> std::sync::RwLockReadGuard<'_, Config> {
+        self.config.read().unwrap_or_else(|e| {
+            eprintln!("[daemon] config read lock poisoned; recovering (BUG-614)");
+            e.into_inner()
+        })
+    }
+
+    /// 写配置 guard（poison 容忍，见 [`Self::cfg`]）。
+    pub fn cfg_mut(&self) -> std::sync::RwLockWriteGuard<'_, Config> {
+        self.config.write().unwrap_or_else(|e| {
+            eprintln!("[daemon] config write lock poisoned; recovering (BUG-614)");
+            e.into_inner()
+        })
+    }
+
     pub fn new(
         port: u16,
         registry: Registry,
@@ -407,7 +432,7 @@ impl AppState {
     /// 巡检里自然收敛。失败原因写日志，不静默。
     pub async fn sync_download_root_if_needed(&self) {
         let eff = {
-            let cfg = self.config.read().unwrap();
+            let cfg = self.cfg();
             crate::config::effective_download_root(&cfg)
         };
         let want = eff.to_string_lossy().into_owned();
@@ -619,7 +644,7 @@ impl AppState {
         if self.tg_is_running_on(port).await {
             return Ok(true);
         }
-        let cfg = self.config.read().unwrap().clone();
+        let cfg = self.cfg().clone();
 
         // 二进制缺失是**永久失败**：先拦截，给出可行动的明确信息，而不是 spawn 后才拿到
         // 一句笼统的 "exited without listening"（那会把「文件不存在」伪装成「进程自杀」）。
@@ -897,7 +922,7 @@ impl AppState {
                 continue;
             }
 
-            let enabled = self.config.read().unwrap().tg_enabled;
+            let enabled = self.cfg().tg_enabled;
             if !enabled {
                 continue;
             }
