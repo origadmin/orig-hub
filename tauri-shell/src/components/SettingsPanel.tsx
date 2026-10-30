@@ -345,8 +345,14 @@ export function SettingsPanel({
   onSectionChange?: (s: SettingsSection) => void
 } = {}) {
   const { t, language, setLanguage, supported } = useTranslation()
-  const { settings, updateSettings, daemon, setError, tgService, tgLink, setTgEnabled, refreshTgState } =
-    useStore()
+  const settings = useStore((s) => s.settings)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const daemon = useStore((s) => s.daemon)
+  const setError = useStore((s) => s.setError)
+  const tgService = useStore((s) => s.tgService)
+  const tgLink = useStore((s) => s.tgLink)
+  const setTgEnabled = useStore((s) => s.setTgEnabled)
+  const refreshTgState = useStore((s) => s.refreshTgState)
   // 服务层（进程）与链路层（Telegram）分开（BUG-178）：开关说的是「服务在不在」，
   // 不再掺链路状态 —— 掺了就会出现「插件：运行中」与「Telegram 不可用」同屏打架。
   const tgEnabled = tgService.enabled

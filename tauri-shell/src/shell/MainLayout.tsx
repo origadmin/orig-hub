@@ -61,7 +61,22 @@ export function MainLayout() {
   // BUG-134: 状态栏下载速度改读全局选择器，与全局速度文案同源（不再用 active.reduce 自算一套）
   const activeSpeedLabel = useStore(selectActiveSpeedLabel)
   const hasActiveSpeed = useStore(selectHasActiveSpeed)
-  const { downloads, init, setDaemon, setDaemonAlive, refresh, pauseAll, resumeAll, clearCompleted, toast, clearToast, viewer, setViewerIndex, closeViewer, tgService, refreshTgState, probeTg } = useStore()
+  const downloads = useStore((s) => s.downloads)
+  const init = useStore((s) => s.init)
+  const setDaemon = useStore((s) => s.setDaemon)
+  const setDaemonAlive = useStore((s) => s.setDaemonAlive)
+  const refresh = useStore((s) => s.refresh)
+  const pauseAll = useStore((s) => s.pauseAll)
+  const resumeAll = useStore((s) => s.resumeAll)
+  const clearCompleted = useStore((s) => s.clearCompleted)
+  const toast = useStore((s) => s.toast)
+  const clearToast = useStore((s) => s.clearToast)
+  const viewer = useStore((s) => s.viewer)
+  const setViewerIndex = useStore((s) => s.setViewerIndex)
+  const closeViewer = useStore((s) => s.closeViewer)
+  const tgService = useStore((s) => s.tgService)
+  const refreshTgState = useStore((s) => s.refreshTgState)
+  const probeTg = useStore((s) => s.probeTg)
 
   useEffect(() => {
     init()

@@ -210,15 +210,13 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
   // BUG-176 / BUG-299：`language` 只用于尚无 locale key 的双语内联文案。
   const { t, language } = useTranslation()
   const zh = language.startsWith('zh')
-  const {
-    setError,
-    openViewer,
-    pendingMediaFocus,
-    setPendingMediaFocus,
-    setPendingTgFocus,
-    setFilesActions,
-    setFilesCrumb,
-  } = useStore()
+  const setError = useStore((s) => s.setError)
+  const openViewer = useStore((s) => s.openViewer)
+  const pendingMediaFocus = useStore((s) => s.pendingMediaFocus)
+  const setPendingMediaFocus = useStore((s) => s.setPendingMediaFocus)
+  const setPendingTgFocus = useStore((s) => s.setPendingTgFocus)
+  const setFilesActions = useStore((s) => s.setFilesActions)
+  const setFilesCrumb = useStore((s) => s.setFilesCrumb)
 
   // ---- 资料库后端探活（**不探 TG**：TG 只是来源之一，挂了不影响库）----
   /**

@@ -42,7 +42,12 @@ export function DownloadItem({
   onToggleSelect?: (id: string) => void
 }) {
   const { t } = useTranslation()
-  const { pause, resume, cancel, retry, remove, setError } = useStore()
+  const pause = useStore((s) => s.pause)
+  const resume = useStore((s) => s.resume)
+  const cancel = useStore((s) => s.cancel)
+  const retry = useStore((s) => s.retry)
+  const remove = useStore((s) => s.remove)
+  const setError = useStore((s) => s.setError)
   const [sheetOpen, setSheetOpen] = useState(false)
   const isActive = item.status === 'downloading'
   const meta = statusMeta[item.status] ?? statusMeta.idle

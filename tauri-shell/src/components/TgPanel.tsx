@@ -360,8 +360,14 @@ export function TgPanel(
   },
 ) {
   const { t, language } = useTranslation()
-  const { setError, setToast, openViewer, tgService, tgLink, accounts, refreshTgState, restartTg } =
-    useStore()
+  const setError = useStore((s) => s.setError)
+  const setToast = useStore((s) => s.setToast)
+  const openViewer = useStore((s) => s.openViewer)
+  const tgService = useStore((s) => s.tgService)
+  const tgLink = useStore((s) => s.tgLink)
+  const accounts = useStore((s) => s.accounts)
+  const refreshTgState = useStore((s) => s.refreshTgState)
+  const restartTg = useStore((s) => s.restartTg)
   /**
    * BUG-305：媒体库 → TG 面板的跳转焦点（`pendingMediaFocus` 的正向对应）。
    *

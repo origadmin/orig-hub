@@ -216,6 +216,7 @@
 | verify_bug580_bake.cjs | playback+engine | S2 |
 | verify_bug581_install.cjs | playback+engine | S2 |
 | verify_bug585_cancel_delete.cjs | playback+engine | S2 |
+| verify_bug588.cjs | shell | S2 |
 | _diag_contextbar_overlap.cjs | files | S2 |
 | _diag_ctxbar_candidates.cjs | files | S2 |
 | verify_cache_queue_visibility.cjs | download | S2 |

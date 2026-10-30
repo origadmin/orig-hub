@@ -54,7 +54,7 @@ export function DownloadDetailSheet({
   }, [onClose])
 
   const { t } = useTranslation()
-  const { downloads } = useStore()
+  const downloads = useStore((s) => s.downloads)
   const statusLabel = t(STATUS_KEY[item.status] ?? STATUS_KEY.idle)
 
   // 源下标 → 网卡名 → 颜色

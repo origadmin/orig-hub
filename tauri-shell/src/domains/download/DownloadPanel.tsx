@@ -97,7 +97,10 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
   /* 计数文案走 i18n（BUG-406）：裸数字「2」没有上下文，用户不知道它数的是什么。
      本文件其余按钮文案仍是历史硬编码中文（不在本条范围），新文案不再添一份。 */
   const { t, language } = useTranslation()
-  const { setError, cancel, retry, setPendingTgFocus } = useStore()
+  const setError = useStore((s) => s.setError)
+  const cancel = useStore((s) => s.cancel)
+  const retry = useStore((s) => s.retry)
+  const setPendingTgFocus = useStore((s) => s.setPendingTgFocus)
   const { groups, loading, error, unavailable, downloadUnavailable, refresh, run, remove } = ingest
   /**
    * BUG-353：下载域的**选中**控制面。

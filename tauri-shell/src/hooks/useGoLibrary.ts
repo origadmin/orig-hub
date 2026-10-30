@@ -38,7 +38,7 @@ export function useGoLibrary(opts: {
   /** 失败上报（宿主各自渲染错误位） */
   onError?: (msg: string) => void
 }) {
-  const { setPendingMediaFocus } = useStore()
+  const setPendingMediaFocus = useStore((s) => s.setPendingMediaFocus)
   /** 已查过的 tg ref → 媒体库条目 id（`null` = 查过但不在库里）。 */
   const libRefCache = useRef<Map<string, number | null>>(new Map())
   /** 点过「去媒体库查看」但库里查不到成品的 ref：宿主据此行内如实写「尚未入库」。 */

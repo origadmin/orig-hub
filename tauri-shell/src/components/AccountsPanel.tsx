@@ -35,7 +35,12 @@ function normalizeE164(countryCode: string, national: string): string {
  */
 export function AccountsPanel() {
   const { t } = useTranslation()
-  const { accounts, setTgAccount, setError, refreshTgState, tgService, tgLink } = useStore()
+  const accounts = useStore((s) => s.accounts)
+  const setTgAccount = useStore((s) => s.setTgAccount)
+  const setError = useStore((s) => s.setError)
+  const refreshTgState = useStore((s) => s.refreshTgState)
+  const tgService = useStore((s) => s.tgService)
+  const tgLink = useStore((s) => s.tgLink)
   const tg = accounts.tg
   /**
    * 只有**链路真断了**才算故障（BUG-178）。

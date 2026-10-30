@@ -20,7 +20,9 @@ interface Props {
 
 export function AddDownloadDialog({ open, onClose }: Props) {
   const { t } = useTranslation()
-  const { addDownload, setError, settings } = useStore()
+  const addDownload = useStore((s) => s.addDownload)
+  const setError = useStore((s) => s.setError)
+  const settings = useStore((s) => s.settings)
   const [url, setUrl] = useState('')
   const [filename, setFilename] = useState('')
   const [outputPath, setOutputPath] = useState('')
