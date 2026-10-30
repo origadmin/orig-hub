@@ -72,7 +72,7 @@ function readResources() {
 
 async function openSeries(page, sid) {
   await page.goto(APP_URL, { waitForRoot: true, settleMs: 1800, timeout: NAV_TIMEOUT })
-  await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]')?.click())
+  await page.evaluate(() => document.querySelector('[data-testid="nav-series"]')?.click())
   for (let i = 0; i < 50; i++) {
     if (await page.evaluate(() => !!document.querySelector('[data-testid="series-card"]'))) break
     await delay(500)

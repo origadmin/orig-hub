@@ -139,7 +139,7 @@ async function main() {
     check('判据3 下载父行 = 「全部下载」', labels.dlTitle === '全部下载', `title=${labels.dlTitle}`)
 
     // ── 判据 8：剧集/视频合并撤回后的双入口（BUG-298 撤回 BUG-307 合并）──
-    // BUG-298（4609043）裁定：文件树下恢复「剧集」（TG 插件派生，nav-child-lib-series）
+    // BUG-298（4609043）裁定：文件树下恢复「剧集」（TG 插件派生，nav-series）
     // 与「视频」（普通下载扁平库，nav-child-cat-video）两个独立入口，且**剧集在
     // 视频之上**。本脚本 bbff8a6 时代的断言（「无独立剧集入口、唯一视频入口」）写
     // 的是合并期形态，随合并撤回一并失效 —— 按当前设计裁定重写：
@@ -150,19 +150,19 @@ async function main() {
       return {
         children,
         legacyFlatVideo: window.__b306.present('[data-testid="nav-child-video"]'),
-        seriesEntries: children.filter((c) => c.testid === 'nav-child-lib-series').length,
+        seriesEntries: children.filter((c) => c.testid === 'nav-series').length,
         videoEntries: children.filter((c) => c.testid === 'nav-child-cat-video').length,
-        seriesFirst: Boolean(children[0]) && children[0].testid === 'nav-child-lib-series',
+        seriesFirst: Boolean(children[0]) && children[0].testid === 'nav-series',
       }
     })
     check('判据8 无旧扁平视频 testid（nav-child-video 废止）', merge.legacyFlatVideo === 0, `count=${merge.legacyFlatVideo}`)
-    check('判据8 剧集入口唯一（nav-child-lib-series）', merge.seriesEntries === 1, `子项 ${merge.seriesEntries} 个`)
+    check('判据8 剧集入口唯一（nav-series）', merge.seriesEntries === 1, `子项 ${merge.seriesEntries} 个`)
     check('判据8 视频入口唯一（nav-child-cat-video）', merge.videoEntries === 1, `视频 子项 ${merge.videoEntries} 个`)
     check('判据8 剧集入口位于视频之上（BUG-298 排序裁定）',
       merge.seriesFirst,
       `首项=${merge.children[0] && merge.children[0].label}`)
     const wall = await page.evaluate(async () => {
-      const ok = window.__b306.click('[data-testid="nav-child-lib-series"]')
+      const ok = window.__b306.click('[data-testid="nav-series"]')
       await window.__b306.wait(1500)
       const cards = window.__b306.present('[data-testid="series-card-root"]')
       const all = await window.__b306.api('/api/media/series?limit=500')
@@ -188,10 +188,10 @@ async function main() {
       `parentLit=${music.parentLit} bg=${music.parentBg}`)
     await page.screenshot(path.join(EVIDENCE, '2_files_child_selected_parent_dark.png'))
     const seriesEntry = await page.evaluate(async () => {
-      window.__b306.click('[data-testid="nav-child-lib-series"]')
+      window.__b306.click('[data-testid="nav-series"]')
       await window.__b306.wait(1200)
       return {
-        childLit: window.__b306.lit('[data-testid="nav-child-lib-series"]'),
+        childLit: window.__b306.lit('[data-testid="nav-series"]'),
         parentLit: window.__b306.lit('[data-testid="nav-files-row"]'),
       }
     })
@@ -237,7 +237,7 @@ async function main() {
 
     // ── 判据 6：剧集下钻保父行（D18/原型规则不破）──
     const drill = await page.evaluate(async () => {
-      window.__b306.click('[data-testid="nav-child-lib-series"]')
+      window.__b306.click('[data-testid="nav-series"]')
       await window.__b306.wait(1500)
       const card = document.querySelector('[data-testid="series-card"]')
       if (!card) return { opened: false }

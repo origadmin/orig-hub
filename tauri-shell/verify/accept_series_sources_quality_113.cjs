@@ -177,8 +177,8 @@ const cmpQ = (a, b) => {
     const browser = await cdp.launch()
     const page = await browser.newPage()
     await page.goto(APP, { timeout: 60000 })
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-child-lib-series"]'), { timeout: 60000 })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-series"]'), { timeout: 60000 })
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await sleep(1500)
     await page.evaluate(
       (sid) => document.querySelector(`[data-testid="series-card"][data-series-id="${sid}"]`)?.click(),

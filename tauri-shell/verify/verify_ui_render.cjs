@@ -56,9 +56,9 @@ const REQUIRED_TESTIDS = [
   'nav-files-row',
   'files-chevron',
   // BUG-298 侧栏重构后「视频」入口的 testid：nav-child-cat-video（落点 cat:video）；
-  // 「剧集」入口独立为 nav-child-lib-series。旧 nav-child-video 随合并撤回废止。
+  // 「剧集」入口独立为 nav-series。旧 nav-child-video 随合并撤回废止。
   'nav-child-cat-video',
-  'nav-child-lib-series',
+  'nav-series',
   'nav-download',
   'nav-download-row',
   'download-chevron',

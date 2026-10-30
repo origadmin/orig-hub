@@ -218,9 +218,9 @@ async function main() {
     /* ── ③ series 域 ── */
     // 注：`media-rail-*` 系列入口已随 BUG-304/D18 从代码里移除（旧脚本
     // verify_bug_214_qa_independent 里的 `media-rail-series-all` 因此过期），
-    // 侧栏 `nav-child-lib-series` 直达剧集墙，无需再点 rail。
+    // 侧栏 `nav-series` 直达剧集墙，无需再点 rail。
     await page.evaluate(() => {
-      document.querySelector('[data-testid="nav-child-lib-series"]')?.click()
+      document.querySelector('[data-testid="nav-series"]')?.click()
     })
     await waitFor(page, () => document.querySelectorAll('[data-testid="series-card-root"]').length >= 2)
     await page.evaluate(async () => {

@@ -394,12 +394,12 @@ async function main() {
 
     // ── 进入媒体库 → 全部内容 ──
     const navOk = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    if (!navOk) throw new Error('nav-child-lib-series 入口不存在')
+    if (!navOk) throw new Error('nav-series 入口不存在')
     await delay(1800)
     // M0（BUG-298）：`media-cat-all` 已废止，items 视图入口是侧栏 `nav-child-cat-video`。
     // BUG-422：旧代码点了废止的 media-cat-all 就抛错，从没试过新入口（半截适配）——

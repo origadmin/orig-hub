@@ -71,7 +71,7 @@ async function clickNav(page, testid, waitTestid) {
 
 async function openSeries(page, sid) {
   await boot(page)
-  await clickNav(page, 'nav-child-lib-series', 'series-card')
+  await clickNav(page, 'nav-series', 'series-card')
   await delay(1200)
   const clicked = await page.evaluate((id) => {
     const c = document.querySelector(`[data-testid="series-card"][data-series-id="${id}"]`)
@@ -143,7 +143,7 @@ async function main() {
     // ---------- B / BUG-406 ----------
     try {
       await boot(page)
-      await clickNav(page, 'nav-child-lib-series', 'series-card')
+      await clickNav(page, 'nav-series', 'series-card')
       await delay(1200)
       // 选中必须走卡片上的勾选框（`series-card-select`），点卡片本体是「打开详情」
       const picked = await page.evaluate(() => {

@@ -18,8 +18,8 @@ async function main() {
   const page = await browser.newPage()
   try {
     await page.goto(APP_URL, { waitUntil: 'load' })
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-child-lib-series"]'), { timeout: 20000 })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-series"]'), { timeout: 20000 })
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await page.waitForFunction(() => !!document.querySelector('[data-testid="series-card-root"]'), { timeout: 20000 })
     await new Promise((r) => setTimeout(r, 3000))
 

@@ -8,6 +8,7 @@ import { countEngineBucket } from '../domains/download/dlBuckets'
 import { SettingsPanel } from '../components/SettingsPanel'
 import { TgPanel } from '../components/TgPanel'
 import { FilesPanel } from '../domains/files/FilesPanel'
+import { SeriesPanel } from '../domains/series/SeriesPanel'
 import { MediaViewer } from '../components/MediaViewer'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
 import { Button, TONE_VARIANT } from '../components/ui/button'
@@ -26,7 +27,9 @@ import { copyToClipboard } from '../lib/env'
 import {
   DEFAULT_NAV,
   navigate,
+  isSeriesMode,
   type NavState,
+  type PanelMode,
   type SidebarCounts,
   type ViewId,
 } from '../nav'
@@ -322,7 +325,18 @@ function fmtClock(ts: number): string {
    * 否则「查看」只是一次播放器弹出，用户从没到达过成品所在的地方。
    * 视图 state 在本组件（局部），接线只能是这一个回调 —— 组件间不另开通道。
    */
-  const handleOpenMedia = useEvent(() => handleNavigate('files', { fmode: 'lib-series' }))
+  const handleOpenMedia = useEvent(() => handleNavigate('series', { smode: 'lib-series' }))
+  /**
+   * 面板落点 → 域的分派（2026-10-30 剧集独立成域）。
+   *
+   * `MediaLibraryPanel` 两域共用、只报落点值。若是剧集坐标（`lib-series` /
+   * `series:<id>`）就落剧集域，文件坐标（`cat-all` / `cat:<kind>`）落文件域。
+   * 于是「在文件墙里点进一部剧」会自动切到剧集域，而不是把剧集下钻塞进文件域状态；
+   * 反向（在剧集里点开某个文件）同理。判别走 nav 单一真源。
+   */
+  const handleModeChange = useEvent((m: PanelMode) =>
+    isSeriesMode(m) ? handleNavigate('series', { smode: m }) : handleNavigate('files', { fmode: m }),
+  )
   /**
    * BUG-305：媒体库 → TG 面板的跨域出口（`handleOpenMedia` 的反向对应）。
    *
@@ -476,11 +490,22 @@ function fmtClock(ts: number): string {
                   onOpenTg={handleOpenTg}
                 />
               </ErrorBoundary>
+            ) : view === 'series' ? (
+              /* 剧集域（2026-10-30 B 方案）：剧集墙 + 剧集下钻。
+                 与文件域共用 MediaLibraryPanel，各自持有自己的域内选择。 */
+              <ErrorBoundary>
+                <SeriesPanel
+                  nav={nav}
+                  onModeChange={handleModeChange}
+                  onCounts={setFilesCounts}
+                  onOpenTg={handleOpenTg}
+                />
+              </ErrorBoundary>
             ) : (
               <ErrorBoundary>
                 <FilesPanel
                   nav={nav}
-                  onFmodeChange={(m) => setNav((prev) => navigate(prev, 'files', { fmode: m }))}
+                  onModeChange={handleModeChange}
                   onCounts={setFilesCounts}
                   onOpenTg={handleOpenTg}
                 />

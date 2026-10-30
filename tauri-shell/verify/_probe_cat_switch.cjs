@@ -34,7 +34,7 @@ async function main() {
       return ok
     }
 
-    await click('nav-child-lib-series')
+    await click('nav-series')
     await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-child-cat-video"]'), { timeout: 20000 }).catch(e => console.log('[probe] wait cat-video FAILED:', e.message))
     await sleep(1500)
     console.log('[probe] after lib-series: items reqs =', JSON.stringify(reqs))

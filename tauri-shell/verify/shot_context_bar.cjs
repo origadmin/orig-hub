@@ -101,11 +101,16 @@ async function main() {
    * 视图 → 期望标题（zh-CN 默认语言）。
    * M0 起一级域只剩五个，下载三档降为侧栏树子项（`nav-child-dl-*`），
    * 标题统一取域标题（下载=「下载」，档位进副标题 `context-bar-sub`）。
+   *
+   * **2026-10-30 起剧集是第六个一级域**：键从 `nav-child-lib-series`（文件树子项）
+   * 变为 `nav-series`（一级项），标题从「文件 / 剧集」变为「剧集」（自身即域标题，
+   * 不再有副标题 —— 否则渲染成「剧集 › 剧集」）。
+   *
    * 键 = 侧栏锚点；`sub` = 期望副标题（无则省略）。
    */
   const EXPECT = {
     'nav-files': { title: '文件', sub: null },
-    'nav-child-lib-series': { title: '文件', sub: '剧集' },
+    'nav-series': { title: '剧集', sub: null },
     'nav-tg': { title: 'Telegram' },
     'nav-settings': { title: '设置' },
     'nav-child-dl-running': { title: '下载', sub: '下载中' },
@@ -174,7 +179,7 @@ async function main() {
    * 等待 `page-primary-action` 出现再读数：面板挂载→store 注册→按钮渲染
    * 之间有一个 tick 的窗口，直接读会把这个**脚本侧时序竞态**误报成产品缺陷。
    */
-  for (const testid of ['nav-files', 'nav-child-lib-series']) {
+  for (const testid of ['nav-files', 'nav-series']) {
     const reached = await goto(page, testid)
     if (!reached) {
       console.log(`SKIP  ${testid}  |  导航不可达（入口级门控未放开）`)

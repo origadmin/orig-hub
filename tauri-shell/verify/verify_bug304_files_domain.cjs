@@ -64,11 +64,11 @@ window.__b304 = {
   },
   async enterFiles() {
     // 文件树子项只在 filesOpen 时渲染；默认展开，未展开则点 chevron。
-    if (!document.querySelector('[data-testid="nav-child-lib-series"]')) {
+    if (!document.querySelector('[data-testid="nav-series"]')) {
       document.querySelector('[data-testid="files-chevron"]')?.click()
       await new Promise((r) => setTimeout(r, 300))
     }
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (!el) return false
     el.click()
     await new Promise((r) => setTimeout(r, 1200))
@@ -106,14 +106,14 @@ async function main() {
 
     // ── 进入文件域（剧集墙） ──
     const entered = await page.evaluate(() => window.__b304.enterFiles())
-    check('进入文件域（nav-child-lib-series）', entered === true)
+    check('进入文件域（nav-series）', entered === true)
     if (!entered) throw new Error('无法进入文件域，后续判据全部作废')
 
     // ── 判据②：空转入口与缺陷固化口已删 ──
     const treeCounts = await page.evaluate(() => ({
       tags: window.__b304.present('[data-testid="nav-child-lib-tags"]'),
       unfiled: window.__b304.present('[data-testid="nav-child-lib-unfiled"]'),
-      series: window.__b304.present('[data-testid="nav-child-lib-series"]'),
+      series: window.__b304.present('[data-testid="nav-series"]'),
     }))
     check('判据② 侧栏无「标签」树项（空转入口）', treeCounts.tags === 0, `count=${treeCounts.tags}`)
     check('判据② 侧栏无「未归档」树项（缺陷固化口）', treeCounts.unfiled === 0, `count=${treeCounts.unfiled}`)

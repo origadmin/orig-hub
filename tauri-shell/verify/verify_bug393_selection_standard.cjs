@@ -137,17 +137,17 @@ async function main() {
     await page.screenshot(path.join(OUT, '02-series-selection-bar.png'))
 
     // ---- 剧集墙（series）视图：勾两条 → 选择条必须为底部居中胶囊（BUG-393 复验）----
-    // `nav-child-lib-series` 仅在文件子菜单展开（filesOpen）时渲染；先确保展开，
+    // `nav-series` 仅在文件子菜单展开（filesOpen）时渲染；先确保展开，
     // 否则点不到入口、视图不切到 series，选择条永不出现。
     await page.evaluate(() => {
-      if (!document.querySelector('[data-testid="nav-child-lib-series"]')) {
+      if (!document.querySelector('[data-testid="nav-series"]')) {
         const chev = document.querySelector('[data-testid="files-chevron"]')
         if (chev) chev.click()
       }
     })
     await sleep(800)
     await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (el) el.click()
     })
     await sleep(4500)

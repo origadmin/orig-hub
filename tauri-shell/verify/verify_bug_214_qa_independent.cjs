@@ -264,12 +264,12 @@ async function main() {
     // ── 导航：侧栏媒体库 → 剧集墙（一律 data-testid）──
     phase = 'items-view'
     const navOk = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    if (!navOk) throw new Error('nav-child-lib-series 入口不存在')
+    if (!navOk) throw new Error('nav-series 入口不存在')
     await delay(3000) // items 视图渲染窗口（供 /raw 归因）
 
   // M0 导航模型（BUG-298）：`media-rail-series-all` 已废止，侧栏入口直达剧集墙。

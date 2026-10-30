@@ -423,7 +423,7 @@ async function openSeriesDetail(page, seriesId) {
   })
   await delay(1200)
   await page.evaluate(() => {
-    const child = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const child = document.querySelector('[data-testid="nav-series"]')
     if (child) child.click()
   })
   await delay(1000)

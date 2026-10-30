@@ -239,7 +239,7 @@ async function hasTestId(page, testid) {
  * 2. **不能 `document.querySelector('nav')`**：页面上有**多个** `<nav>` —— 应用左栏
  *    导航与媒体库面板自己的分类栏。`querySelector` 返回第一个，命中的是**应用左栏**，
  *    于是找不到入口。M0（BUG-298）后媒体库左栏已删、导航收进应用侧栏双树，
- *    「剧集」入口 = 侧栏 `nav-child-lib-series`（旧的 `media-rail-series-all` 随
+ *    「剧集」入口 = 侧栏 `nav-series`（旧的 `media-rail-series-all` 随
  *    左栏一并废止，这里同步改锚）。
  *
  * @param {object} page CDP page
@@ -250,7 +250,7 @@ async function clickRailAllSeries(page, timeoutMs = STEP_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     const hit = await page.evaluate(() => {
-      const btn = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const btn = document.querySelector('[data-testid="nav-series"]')
       if (!btn) return false
       btn.click()
       return true
@@ -485,15 +485,15 @@ async function main() {
     console.log('')
     console.log('--- 前置：进入媒体库 ---')
     try {
-      await waitForTestId(page, 'nav-child-lib-series', 15000)
+      await waitForTestId(page, 'nav-series', 15000)
     } catch (_err) {
-      check('侧栏 nav-child-lib-series 存在', false, '侧栏未渲染（页面白屏？）')
-      fs.writeFileSync(path.join(OUT_DIR, 'dom-no-nav-child-lib-series.html'), await page.content(), 'utf8')
+      check('侧栏 nav-series 存在', false, '侧栏未渲染（页面白屏？）')
+      fs.writeFileSync(path.join(OUT_DIR, 'dom-no-nav-series.html'), await page.content(), 'utf8')
       dumpResults()
       console.log('[verify:merge-fe] RESULT: FAIL (app did not render sidebar)')
       return 1
     }
-    await clickTestId(page, 'nav-child-lib-series')
+    await clickTestId(page, 'nav-series')
     try {
       // M0（BUG-298）后媒体库面板没有自带标题锚点（`media-panel-title` 随
       // 面板头部整改废止）；「面板渲染了」的判据换成 lib-series 落点的
@@ -526,7 +526,7 @@ async function main() {
     check('默认视图为 series（media-select-all 缺席）', onSeriesView)
 
     // 若不在 series（用户上次停留视图被持久化），点左栏「剧集」回到 series 视图
-    // （M0 导航模型：`media-rail-series-all` 已废止，侧栏入口是 nav-child-lib-series）。
+    // （M0 导航模型：`media-rail-series-all` 已废止，侧栏入口是 nav-series）。
     if (!onSeriesView) {
       const back = await clickRailAllSeries(page)
       check('点击左栏「剧集」回到 series 视图', back)

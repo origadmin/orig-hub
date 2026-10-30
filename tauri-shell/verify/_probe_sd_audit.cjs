@@ -24,8 +24,8 @@ async function main() {
     page.on && page.on('pageerror', e => errs.push('PAGEERR: ' + (e && e.message)))
 
     await page.goto(APP, { waitUntil: 'load', settleMs: 2500 })
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-child-lib-series"]'), { timeout: 30000 })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-series"]'), { timeout: 30000 })
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="series-card"]').length > 0, { timeout: 30000 })
     await sleep(600)
 

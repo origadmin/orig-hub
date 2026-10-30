@@ -133,12 +133,12 @@ async function main() {
     await page.pressKey('Escape')
     await delay(400)
     const navSeries = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    if (!navSeries) throw new Error('nav-child-lib-series not found')
+    if (!navSeries) throw new Error('nav-series not found')
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="series-card"]').length > 0,
       { timeout: 20000 },

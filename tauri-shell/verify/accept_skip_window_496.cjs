@@ -67,7 +67,7 @@ async function playAllTotal(page, seriesId) {
   await page.goto(APP, { waitUntil: 'domcontentloaded' })
   await sleep(3500)
   await page.evaluate(() => {
-    document.querySelector('[data-testid="nav-child-lib-series"]')?.click()
+    document.querySelector('[data-testid="nav-series"]')?.click()
   })
   await sleep(2500)
   await page.evaluate((sid) => {

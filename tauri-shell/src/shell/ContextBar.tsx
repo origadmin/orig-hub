@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { ArrowLeft, Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
-import { libraryGroupOf, fileCategoryOf } from '../nav'
+import { fileCategoryOf, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
 import { ContextBarActions } from './ContextBarActions'
 import { ContextBarFilesActions } from './ContextBarFilesActions'
@@ -93,14 +93,17 @@ export interface ContextBarProps {
  *  三档改由侧栏树驱动（模块重整 BUG-298 / M0-T02）。 */
 export function resolveContextKind(view: ViewId): ContextKind {
   if (view === 'download') return 'download'
-  if (view === 'files') return 'files'
+  // 剧集域与文件域同源：库级操作组（刷新 / 新建剧集 / 导出 / 标签管理）在剧集域
+  // 一样成立 —— 剧集独立出去的是导航归属，不是它那套库级动作（2026-10-30 B 方案）。
+  if (view === 'files' || view === 'series') return 'files'
   return 'status'
 }
 
-/** 视图 → 标题 i18n key（五项一级域） */
+/** 视图 → 标题 i18n key（六项一级域；剧集 2026-10-30 独立成域） */
 export const TITLE_KEY: Record<ViewId, string> = {
   files: 'nav.all',
   download: 'nav.download',
+  series: 'files.lib.series',
   tg: 'nav.tg',
   share: 'nav.share',
   settings: 'nav.settings',
@@ -113,7 +116,7 @@ interface ViewTitleProps {
 /** 左槽：域标题 + 树选择副标题（对应 prototype `renderCtx()` 的 `ctx-sub`）。 */
 export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
   const { t } = useTranslation()
-  const { view, fmode, dlFilter } = nav
+  const { view, fmode, smode, dlFilter } = nav
   /**
    * BUG-409：剧集下钻时的面包屑尾节（剧名）。
    *
@@ -135,7 +138,8 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
    * （既有验收脚本以它作「在详情页」标记与退出入口，动作语义不变）。
    */
   const filesActions = useStore((s) => s.filesActions)
-  const isSeriesDrill = view === 'files' && fmode.startsWith('series:')
+  // 剧集下钻的判据 2026-10-30 起归剧集域：坐标在 `smode` 里，判别走 nav 单一真源。
+  const isSeriesDrill = view === 'series' && seriesIdOf(smode) !== null
 
   // 副标题层级（BUG-404 / BUG-517）：整体最多「视图标题 › 副标题」两级副标题，
   // 即面包屑恒为 3 个固定位 —— 文件管理 › 剧集 › 标题。下钻到剧集时固定为
@@ -144,17 +148,18 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
   // 面包屑、且原始标题里的绝对禁止内容直接外露，BUG-517）。
   const parts: string[] = []
   if (view === 'files') {
+    // 文件域只剩分类视角（全部 / cat:<kind>）：剧集墙与剧集下钻已随剧集独立成域移出，
+    // 这里不留 `lib-series` 的分支空壳（2026-10-30 B 方案）。
     const cat = fileCategoryOf(fmode)
-    const lib = libraryGroupOf(fmode)
     if (cat) parts.push(t(`files.cat.${cat}`))
-    // 2026-10-14 撤回 BUG-306 / D19-⑦ 合并：剧集是独立入口（标签 `files.lib.series`），
-    // 副标题与侧栏同源，不许侧栏叫「剧集」、顶栏叫「视频」。
-    else if (lib) parts.push(t('files.lib.series'))
-    // BUG-409：下钻到某一部剧集 —— 给「剧集 › 剧名」，缺剧名时至少保留「剧集」这一级。
-    else if (fmode.startsWith('series:')) {
-      parts.push(t('files.lib.series'))
-      if (crumb) parts.push(crumb) // 单一 token，已是 cleanTitle 的结果
-    }
+  } else if (view === 'series') {
+    /*
+     * 剧集域（2026-10-30 B 方案）：视图标题本身已是「剧集」（TITLE_KEY），
+     * 故剧集墙不再追加「剧集」这一级（否则渲染成「剧集 › 剧集」）。
+     * 下钻时给尾节剧名：标题行读作「剧集 › {清洗后剧名}」。
+     * 缺剧名时只显示「剧集」—— 缺就少一级，不拿占位符冒充已知（BUG-409）。
+     */
+    if (seriesIdOf(smode) !== null && crumb) parts.push(crumb) // 单一 token，已是 cleanTitle 的结果
   } else if (view === 'download' && dlFilter !== 'all') {
     parts.push(t(`download.${dlFilter}`))
   }

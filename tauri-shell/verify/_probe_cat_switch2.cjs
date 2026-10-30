@@ -55,7 +55,7 @@ async function main() {
     }
 
     await snap('boot')
-    await mouseClick('nav-child-lib-series')
+    await mouseClick('nav-series')
     await sleep(2000)
     await snap('after lib-series')
     await mouseClick('nav-child-cat-video')

@@ -138,7 +138,7 @@ const check = (name, ok, detail = '') => {
 const T = {
   navDownload: 'nav-download',
   navChildDl: 'nav-child-dl',
-  navChildLibSeries: 'nav-child-lib-series',
+  navChildLibSeries: 'nav-series',
   sourceFilter: 'dl-source-filter',
   sourceAll: 'dl-source-all',
   sourceDownload: 'dl-source-download',

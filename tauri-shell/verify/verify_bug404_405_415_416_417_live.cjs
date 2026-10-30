@@ -145,7 +145,7 @@ async function main() {
   // ── 进入文件域**剧集库视图** ──
   // BUG-405 的标签 pill 只在 `view === 'series'` 分支渲染（`MediaLibraryPanel`），
   // 停在 items 列表去查必然是 null —— 那是本脚本的定位错，不是产品回归。
-  await clickTid(page, 'nav-child-lib-series')
+  await clickTid(page, 'nav-series')
   await sleep(2200)
 
   // ── BUG-405：标签过滤收成一个紧凑 pill（不再「标签文字 + 长输入框」两件）──
@@ -169,7 +169,7 @@ async function main() {
   )
 
   // ── 切到剧集库，取面包屑（BUG-404）──
-  await clickTid(page, 'nav-child-lib-series')
+  await clickTid(page, 'nav-series')
   await sleep(2200)
   const subNodes = await page.evaluate(() =>
     Array.from(document.querySelectorAll('[data-testid="context-bar-sub"]')).map((e) =>
@@ -275,7 +275,7 @@ async function main() {
     .waitForFunction(() => !!document.querySelector('[data-testid="page-title"]'), { timeout: 30000 })
     .catch(() => {})
   await sleep(2000)
-  await clickTid(page, 'nav-child-lib-series')
+  await clickTid(page, 'nav-series')
   await sleep(2200)
 
   let dialogSeen = false

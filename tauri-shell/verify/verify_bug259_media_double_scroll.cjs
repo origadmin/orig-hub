@@ -155,12 +155,12 @@ async function main() {
     await new Promise((r) => setTimeout(r, 2500))
 
     const entered = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    check('进入媒体库（侧栏 nav-child-lib-series）', entered === true)
+    check('进入媒体库（侧栏 nav-series）', entered === true)
     await new Promise((r) => setTimeout(r, 3500))
 
     await page.evaluate(PAGE)

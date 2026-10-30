@@ -22,7 +22,7 @@ async function main() {
 
   // 进「剧集」墙
   await page.evaluate(() => {
-    const b = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const b = document.querySelector('[data-testid="nav-series"]')
     if (b) b.click()
   })
   // 等剧集墙真的渲染出来（BUG-427 教训：固定 sleep 不能当「等它发生」）

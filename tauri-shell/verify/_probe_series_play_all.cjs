@@ -33,7 +33,7 @@ async function openSeriesById(page, sid) {
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.goto(APP_URL, { waitForRoot: true, settleMs: 1800, timeout: 90000 })
     const ok = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true

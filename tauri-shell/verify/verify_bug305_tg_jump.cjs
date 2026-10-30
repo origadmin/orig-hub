@@ -640,7 +640,7 @@ async function scrollToFileRow(page, itemId, timeoutMs = 30000) {
 /** 打开剧集墙并进入指定剧集详情（等来源块出现）。 */
 async function openSeriesDetail(page, seriesId) {
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await page.waitForFunction(

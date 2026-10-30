@@ -66,8 +66,8 @@ async function setViewport(page, w, h) {
 /** 冷导航打开指定剧集详情，并自证落到了目标剧集（区分真实渲染与残留 DOM）。 */
 async function openSeriesById(page, id, expectMinRows = 1) {
   await gotoApp(page)
-  await waitTestidSoft(page, 'nav-child-lib-series', 15000)
-  await clickTestid(page, 'nav-child-lib-series')
+  await waitTestidSoft(page, 'nav-series', 15000)
+  await clickTestid(page, 'nav-series')
   await page.waitForFunction(
     () => document.querySelectorAll('[data-testid="series-card"]').length > 0,
     { timeout: 15000 },

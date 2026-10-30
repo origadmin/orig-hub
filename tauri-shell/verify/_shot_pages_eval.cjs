@@ -34,7 +34,7 @@ const PAGES = [
   { name: '04-files-doc', label: '文件域 / 文档', steps: ['nav-files', 'nav-child-cat-doc'] },
   { name: '05-files-archive', label: '文件域 / 压缩包', steps: ['nav-files', 'nav-child-cat-archive'] },
   { name: '06-files-other', label: '文件域 / 其他', steps: ['nav-files', 'nav-child-cat-other'] },
-  { name: '07-files-series', label: '文件域 / 剧集墙', steps: ['nav-files', 'nav-child-lib-series'] },
+  { name: '07-files-series', label: '文件域 / 剧集墙', steps: ['nav-files', 'nav-series'] },
   { name: '08-download-all', label: '下载域 / 全部', steps: ['nav-download', 'nav-child-dl-all'] },
   { name: '09-download-running', label: '下载域 / 进行中', steps: ['nav-download', 'nav-child-dl-running'] },
   { name: '10-download-paused', label: '下载域 / 已暂停', steps: ['nav-download', 'nav-child-dl-paused'] },

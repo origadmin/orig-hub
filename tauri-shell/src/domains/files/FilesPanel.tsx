@@ -1,5 +1,5 @@
 import { MediaLibraryPanel } from '../../components/MediaLibraryPanel'
-import type { FileMode, NavState, SidebarCounts } from '../../nav'
+import type { NavState, PanelMode, SidebarCounts } from '../../nav'
 
 /**
  * 文件域容器（模块重整 M0 · BUG-298 / M0-T03）。
@@ -24,10 +24,20 @@ import type { FileMode, NavState, SidebarCounts } from '../../nav'
  * 本注释是违反标记，修复以 BUG-299 为准。
  */
 
+/**
+ * 落点上报的域分派（2026-10-30 剧集独立成域后新增）。
+ *
+ * 本面板身处**文件域**，但媒体库面板是两域共用的：用户在文件墙里点进某部剧集时，
+ * 上报的是剧集坐标（`series:<id>`）。若把它塞进文件域的 `fmode`，就是
+ * 「文件域状态里装着剧集下钻」—— 正是本次独立要消灭的状态。
+ *
+ * 故上报值先经 `isSeriesMode` 判别：剧集坐标 → 切到剧集域；文件坐标 → 留在文件域。
+ * 判别与导航都走 nav 单一真源，本文件不自行 `startsWith`。
+ */
 interface Props {
   nav: NavState
-  /** 树选择变化（下钻/返回/未归档勾选）→ 上报给 nav 单一真源 */
-  onFmodeChange: (m: FileMode) => void
+  /** 树选择变化 → 上报给 nav 单一真源（值决定落在哪个域，见上） */
+  onModeChange: (m: PanelMode) => void
   /** 侧栏徽标的事实计数上报（同源纪律，见 nav/index.ts） */
   onCounts: (c: SidebarCounts) => void
   /**
@@ -37,13 +47,8 @@ interface Props {
   onOpenTg: () => void
 }
 
-export function FilesPanel({ nav, onFmodeChange, onCounts, onOpenTg }: Props) {
+export function FilesPanel({ nav, onModeChange, onCounts, onOpenTg }: Props) {
   return (
-    <MediaLibraryPanel
-      fmode={nav.fmode}
-      onFmodeChange={onFmodeChange}
-      onCounts={onCounts}
-      onOpenTg={onOpenTg}
-    />
+    <MediaLibraryPanel mode={nav.fmode} onModeChange={onModeChange} onCounts={onCounts} onOpenTg={onOpenTg} />
   )
 }

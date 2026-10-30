@@ -75,8 +75,8 @@ async function main() {
     await page.goto(APP_URL, { waitForRoot: true, settleMs: 1500 })
 
     // 1) 媒体库 → 打开导出预览
-    await waitTestid(page, 'nav-child-lib-series')
-    await clickTestid(page, 'nav-child-lib-series')
+    await waitTestid(page, 'nav-series')
+    await clickTestid(page, 'nav-series')
     await delay(1000)
     await waitTestid(page, 'media-export-preview')
     await clickTestid(page, 'media-export-preview')

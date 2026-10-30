@@ -474,12 +474,12 @@ async function main() {
 
     await page.goto(APP_URL, { waitForRoot: true, settleMs: 1800 })
     const navOk = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    if (!navOk) throw new Error('nav-child-lib-series entry not found')
+    if (!navOk) throw new Error('nav-series entry not found')
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="series-card-root"]').length > 0,
       { timeout: 20000 },

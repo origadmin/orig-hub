@@ -638,20 +638,20 @@ async function main() {
 
     // 侧栏「媒体库」入口 —— 自己探索出来的锚点，不猜。
     try {
-      await waitForTestId(page, 'nav-child-lib-series', 15000)
+      await waitForTestId(page, 'nav-series', 15000)
     } catch (_err) {
-      check('sidebar [data-testid="nav-child-lib-series"] 存在', false, '侧栏未渲染出媒体库入口（页面白屏？）')
+      check('sidebar [data-testid="nav-series"] 存在', false, '侧栏未渲染出媒体库入口（页面白屏？）')
       const html = await page.content()
-      fs.writeFileSync(path.join(OUT_DIR, 'dom-no-nav-child-lib-series.html'), html, 'utf8')
+      fs.writeFileSync(path.join(OUT_DIR, 'dom-no-nav-series.html'), html, 'utf8')
       dumpResults()
       console.log('[verify:card-kind] RESULT: FAIL (app did not render sidebar)')
       return 1
     }
-    check('sidebar [data-testid="nav-child-lib-series"] 存在', true)
+    check('sidebar [data-testid="nav-series"] 存在', true)
 
-    const enteredNav = await clickNavAndAck(page, 'nav-child-lib-series')
+    const enteredNav = await clickNavAndAck(page, 'nav-series')
     check(
-      '点击 nav-child-lib-series 进入媒体库（侧栏高亮确认，丢了会重点）',
+      '点击 nav-series 进入媒体库（侧栏高亮确认，丢了会重点）',
       enteredNav.acked,
       `clicks=${enteredNav.clicks}`,
     )
@@ -929,7 +929,7 @@ async function main() {
     check('切换后 <html lang> 变为 en-US', langAfter === 'en-US', `lang=${langAfter}`)
 
     // 回媒体库，重新进入图片分类（SPA 切视图会重建卡片 DOM）
-    await clickNavAndAck(page, 'nav-child-lib-series')
+    await clickNavAndAck(page, 'nav-series')
     try {
       await waitForTestId(page, 'nav-child-cat-video', 15000)
     } catch (_err) {
@@ -1026,7 +1026,7 @@ async function main() {
     // ---- 还原 zh-CN：证明切换双向可用，且 BUG-123 的 zh-CN 渲染值一字未变 ----
     const restored = await switchLocaleViaUI(page, '简体中文', 'zh-CN')
     check('走真实 UI 切回 zh-CN', restored)
-    await clickNavAndAck(page, 'nav-child-lib-series')
+    await clickNavAndAck(page, 'nav-series')
     try {
       await waitForTestId(page, 'nav-child-cat-video', 15000)
     } catch (_err) {

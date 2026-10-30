@@ -20,7 +20,7 @@ function chk(id, ok, detail) {
 
 async function openFirstSeries(page) {
   await page.evaluate(() => {
-    const b = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const b = document.querySelector('[data-testid="nav-series"]')
     if (b) b.click()
   })
   for (let i = 0; i < 60; i++) {

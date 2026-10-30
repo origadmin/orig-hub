@@ -9,7 +9,7 @@
  *   - 左栏 `<nav>`（大滚动条）→ rail 整段删除（`MediaLibraryPanel.tsx:999` 只剩注释占位）；
  *   - 剧集列表 `max-h-72 overflow-y-auto`（**小滚动条**）与 `RAIL_SERIES_LIMIT = 9`
  *     → 剧集栅格成为主区内容（`view === 'series'`），左栏不再有剧集列表；
- *   - 「全部剧集」按钮 → 侧栏 `nav-child-lib-series`（可达性判据移交
+ *   - 「全部剧集」按钮 → 侧栏 `nav-series`（可达性判据移交
  *     `verify_bug259_rail_reachability.cjs`，判据「series-card 数 == API 剧集数」不变）。
  *
  * 唯一**原样保留**的是标签区：容器 / 展开控件 / 过滤框 / `RAIL_TAG_LIMIT` 全部
@@ -180,12 +180,12 @@ async function main() {
 
     // 进入媒体库剧集墙（侧栏树子项；标签块只在 view === 'series' 渲染）
     const entered = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    check('进入媒体库（侧栏 nav-child-lib-series）', entered === true)
+    check('进入媒体库（侧栏 nav-series）', entered === true)
     await new Promise((r) => setTimeout(r, 3500))
 
     await page.evaluate(PAGE)

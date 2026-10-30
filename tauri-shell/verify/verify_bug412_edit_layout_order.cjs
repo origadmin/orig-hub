@@ -62,8 +62,8 @@ async function main() {
   try {
     const page = await browser.newPage()
     await page.goto(APP_URL, { waitForRoot: true, settleMs: 1500 })
-    await waitTid(page, 'nav-child-lib-series', 15000)
-    await clickTid(page, 'nav-child-lib-series')
+    await waitTid(page, 'nav-series', 15000)
+    await clickTid(page, 'nav-series')
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="series-card"]').length > 0,
       { timeout: 15000 },

@@ -207,8 +207,8 @@ async function enterItems(page) {
 /** 离开 items 视图（回剧集墙）。 */
 async function leaveItems(page) {
   // M0（BUG-298）后 `media-rail-series-all` 已废止，回剧集墙改点侧栏剧集入口。
-  const ok = await page.evaluate(CLICK, '[data-testid="nav-child-lib-series"]')
-  if (!ok) throw new Error('nav-child-lib-series not found')
+  const ok = await page.evaluate(CLICK, '[data-testid="nav-series"]')
+  if (!ok) throw new Error('nav-series not found')
   await sleep(500)
 }
 
@@ -383,8 +383,8 @@ async function main() {
     await page.evaluate(INSTALL_COUNTER)
 
     // ---- 进入媒体库面板 ----
-    const opened = await page.evaluate(CLICK, '[data-testid="nav-child-lib-series"]')
-    if (!opened) throw new Error('nav-child-lib-series not found')
+    const opened = await page.evaluate(CLICK, '[data-testid="nav-series"]')
+    if (!opened) throw new Error('nav-series not found')
     // BUG-422：`media-panel-title` 随面板头部整改已废止（恒超时）——换成墙卡片锚点。
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="series-card-root"]').length > 0,

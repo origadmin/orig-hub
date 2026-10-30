@@ -89,7 +89,7 @@ async function main() {
 
   // ── 剧集墙 ─────────────────────────────────────────────────────────
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await page.waitForFunction(
@@ -115,7 +115,7 @@ async function main() {
   out.videosMin = await snap(page, '03-video-grid-900x600')
 
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await page.waitForFunction(

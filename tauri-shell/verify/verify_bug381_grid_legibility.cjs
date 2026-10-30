@@ -53,7 +53,7 @@ async function main() {
   })
   await sleep(2500)
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await sleep(2500)

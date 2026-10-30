@@ -73,7 +73,7 @@ async function main() {
 
     // ── F3：剧集详情右栏区块顺序 ────────────────────────────────────
     await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (el) el.click()
     })
     await page.waitForFunction(

@@ -53,7 +53,7 @@ async function main() {
     }
 
     // ---------- BUG-576：返回按钮 ----------
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="series-card"]').length > 0,
       { timeout: 25000 },

@@ -335,7 +335,7 @@ async function main() {
      * 2026-10-15 用户裁定「剧集作为核心」：文件域组织形态以剧集为纲，普通下载的
      * 扁平视频库次之。判据用 DOM 文档序（compareDocumentPosition），换回去即 FAIL。 */
     const order = await page.evaluate(() => {
-      const s = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const s = document.querySelector('[data-testid="nav-series"]')
       const v = document.querySelector('[data-testid="nav-child-cat-video"]')
       if (!s || !v) return null
       return {

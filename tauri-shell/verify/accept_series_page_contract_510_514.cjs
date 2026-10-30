@@ -102,7 +102,7 @@ const PROBE = `
     check('510-③ 关闭后浮层消失（不是只隐藏）', closed, `closed=${closed}`)
 
     /* ─────────── 进媒体库 → 剧集 → 详情 ─────────── */
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]')?.click())
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]')?.click())
     await sleep(2500)
     await page.evaluate((sid) => document.querySelector(`[data-testid="series-card"][data-series-id="${sid}"]`)?.click(), target.series.id)
     await page.waitForFunction(() => !!document.querySelector('[data-testid="series-cover"]'), { timeout: 20000 })

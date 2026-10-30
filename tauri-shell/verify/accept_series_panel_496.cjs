@@ -48,7 +48,7 @@ const SET_VAL = (sel, val) => {
   try {
     const navToSeries = async () => {
       await page.evaluate(() => {
-        const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+        const el = document.querySelector('[data-testid="nav-series"]')
         if (el) el.click()
       })
       await sleep(2500)

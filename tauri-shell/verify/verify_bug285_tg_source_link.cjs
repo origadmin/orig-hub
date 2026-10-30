@@ -213,7 +213,7 @@ async function forceLanguage(page, appUrl, lang) {
  */
 async function openSeriesDetail(page, seriesId, title) {
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await delay(1200)

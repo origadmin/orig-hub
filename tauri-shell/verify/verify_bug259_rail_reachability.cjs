@@ -7,7 +7,7 @@
  * 该裁定的**前提**是「左栏那两个子列表只是快捷入口，完整列表另有入口」——
  * 本脚本把这个前提变成可执行断言，**修复前后都必须 PASS**：
  *
- *   前提 A：侧栏「剧集」(`nav-child-lib-series`) 点开后，主区剧集墙（M0 后
+ *   前提 A：侧栏「剧集」(`nav-series`) 点开后，主区剧集墙（M0 后
  *   左栏 rail 废止，入口已改锚，见正文）
  *           (`series-wall-scroll`) 必须渲染**与按钮计数相同数量**的 `series-card`。
  *   前提 B：「标签管理」(`media-tag-manage`) 点开后，弹窗内 `tag-row-*` 数量
@@ -70,17 +70,17 @@ async function main() {
     const page = await browser.newPage()
     await page.goto(APP_URL, { waitUntil: 'load' })
     await new Promise((r) => setTimeout(r, 2500))
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await new Promise((r) => setTimeout(r, 3500))
 
     // ── 前提 A：侧栏「剧集」子项 → 完整剧集列表 ───────────────────────────
-    // M0-T01 后左栏 rail 已删，「全部剧集」这一步由侧栏树子项 `nav-child-lib-series`
+    // M0-T01 后左栏 rail 已删，「全部剧集」这一步由侧栏树子项 `nav-series`
     // 直接承担（同一个落地视图），故判据不变、入口换位：不再有中间那枚 rail 按钮。
     const label = await page.evaluate(() => {
-      const b = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const b = document.querySelector('[data-testid="nav-series"]')
       return b ? b.innerText.replace(/\s+/g, ' ').trim() : null
     })
-    check('侧栏存在「剧集」子项（原左栏「全部剧集」的替代入口）', label !== null, label || '未找到 nav-child-lib-series')
+    check('侧栏存在「剧集」子项（原左栏「全部剧集」的替代入口）', label !== null, label || '未找到 nav-series')
 
     const wall = await page.evaluate(() => {
       const w = document.querySelector('[data-testid="series-wall-scroll"]')

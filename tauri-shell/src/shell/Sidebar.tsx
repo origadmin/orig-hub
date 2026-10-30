@@ -6,20 +6,25 @@ import {
   DL_FILTERS,
   FILE_CATEGORIES,
   isNavChildActive,
-  seriesIdOf,
   type DlFilter,
   type FileCategory,
   type FileMode,
   type NavState,
+  type SeriesMode,
   type SettingsSection,
   type ViewId,
 } from '../nav'
 
 /**
- * 侧栏：五项一级域 + 两棵树（模块重整 M0 · BUG-298 / M0-T01）。
+ * 侧栏：六项一级域 + 两棵树（模块重整 M0 · BUG-298 / M0-T01）。
+ *
+ * **剧集于 2026-10-30 独立成第六个一级域**（用户裁定 B 方案，
+ * 出处 `docs/design/series-module-boundary.md`）：此前它是文件树的第一子项
+ * （`nav-child-lib-series`），现在是一级项 `nav-series`，位置在「全部下载」与
+ * 「采集插件」之间；文件树里不再有剧集视图。
  *
  * 与 M0 前的最小差异（契约细节见 `nav/index.ts`）：
- *  1. `ViewId` 收五域，**下载三档与文件分类不再是顶级导航位**，而是各自树下的子项；
+ *  1. `ViewId` 收六域，**下载三档与文件分类不再是顶级导航位**，而是各自树下的子项；
  *  2. TG 入口**常驻**：M0 前 `tgReady` 为 false 时整项消失 ⇒ 用户既看不到入口、
  *     也看不到引导。门控移入 TgPanel 内部空状态（M0-T05），本组件不再感知 TG 就绪态；
  *  3. chevron 两棵树各自独立展开、不互斥（原「全部文件」的 chevron 双点击区原语沿用）。
@@ -27,7 +32,10 @@ import {
 
 interface Props {
   nav: NavState
-  onNavigate: (view: ViewId, opts?: { dlFilter?: DlFilter; fmode?: FileMode; section?: SettingsSection }) => void
+  onNavigate: (
+    view: ViewId,
+    opts?: { dlFilter?: DlFilter; fmode?: FileMode; smode?: SeriesMode; section?: SettingsSection },
+  ) => void
   collapsed: boolean
   onToggle: () => void
   counts: {
@@ -53,6 +61,14 @@ interface Props {
 const FolderIcon = (
   <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
     <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75A2.25 2.25 0 014.5 4.5h3.879a2.25 2.25 0 011.59.659l1.171 1.171a2.25 2.25 0 001.59.659H19.5a2.25 2.25 0 012.25 2.25v8.25A2.25 2.25 0 0119.5 19.5H4.5A2.25 2.25 0 012.25 17.25V6.75z" />
+  </svg>
+)
+
+/** 剧集域图标（2026-10-30 剧集独立成一级导航）：屏幕形态，与「文件=文件夹」区分。 */
+const SeriesIcon = (
+  <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="m17 2-5 5-5-5" />
+    <rect x="2" y="7" width="20" height="15" rx="2" />
   </svg>
 )
 
@@ -110,12 +126,13 @@ const DL_KEY: Record<Exclude<DlFilter, 'all'>, string> = {
  *
  * - 视频（普通下载）：`nav-child-cat-video`，标签 `files.cat.video`，落点 `cat:video`
  *   → items 网格（kind=video）—— **扁平视频库**；
- * - 剧集（TG 插件或其他来源）：`nav-child-lib-series`，标签 `files.lib.series`，落点 `lib-series`
- *   → 剧集墙。
  *
  * 两者是**两种不同浏览方式**，必须分开：合并曾让「视频」入口落到剧集墙、
  * 混入照片剧集、且吃掉独立「剧集」入口（用户报「视频混入了图片 / 视频剧集没分开」）。
- * `cat:video` 不再被合并吸收，作为独立分类子项渲染。
+ *
+ * **2026-10-30 起这里只剩分类子项**：剧集（`nav-child-lib-series`）已升级为一级项
+ * `nav-series`（B 方案，出处 `docs/design/series-module-boundary.md`），
+ * 与「视频」分属两个域 —— 两个入口不但分开，而且不再有父子关系。
  */
 
 export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props) {
@@ -130,11 +147,13 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
   /**
    * 父子排他选中（BUG-306 / D19-⑤）。
    *
-   * 父行只在「父自身被选中」时点亮：文件父行 = `cat-all`（全部）或剧集下钻
-   * （`series:<id>`，D18 / 原型「剧集下钻只留父行」规则）；下载父行 = `all` 档。
+   * 父行只在「父自身被选中」时点亮：文件父行 = `cat-all`（全部）；下载父行 = `all` 档。
    * 选中任一子项时父行熄灭 —— 父=容器、子=当前位置，二者同亮语义冲突。
+   *
+   * 2026-10-30 起文件父行不再兼管剧集下钻：剧集已是独立域，下钻态（`series:<id>`）
+   * 归剧集一级项，文件域里不存在下钻态。
    */
-  const filesActive = view === 'files' && (fmode === 'cat-all' || seriesIdOf(fmode) !== null)
+  const filesActive = view === 'files' && fmode === 'cat-all'
   const dlActive = view === 'download' && dlFilter === 'all'
 
   /** 父行底色（与一级项同一原语，保证「父行/子项/一级项」三态视觉一致）。 */
@@ -243,28 +262,14 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
 
           {filesOpen && !collapsed && (
             <div className="mt-0.5 space-y-0.5">
-              {/* 剧集（TG 插件或其他来源）：**文件树第一子项**（2026-10-15 用户裁定
-                  「剧集作为核心」——文件域的组织形态以剧集为纲，普通下载的扁平视频库
-                  次之）。落点 lib-series → 剧集墙。 */}
-              <button
-                type="button"
-                data-testid="nav-child-lib-series"
-                onClick={() => onNavigate('files', { fmode: 'lib-series' })}
-                title={t('files.lib.series')}
-                className={childCls(isNavChildActive(view, fmode, dlFilter, { fmode: 'lib-series' }))}
-              >
-                <span className="min-w-0 flex-1 truncate text-left">{t('files.lib.series')}</span>
-                {/* 徽标数与剧集墙同源（BUG-125 / BUG-133：不许侧栏另算一套）。
-                    0 不渲染 —— 0 = 「确认没有」，与「不知道」是两件事。 */}
-                {counts.series > 0 ? (
-                  <span className="shrink-0 text-[10px] text-muted">{counts.series}</span>
-                ) : null}
-              </button>
-              {/* 视频（普通下载）：扁平视频库，落点 cat:video → items 网格（kind=video）。
+              {/* 剧集已于 2026-10-30 独立成一级域（B 方案，出处
+                  `docs/design/series-module-boundary.md`），文件树下不再挂剧集视图 ——
+                  「文件管理」回到按类型看文件的语义，剧集入口在下方一级项。
+                  视频（普通下载）：扁平视频库，落点 cat:video → items 网格（kind=video）。
                   与剧集是两种不同浏览方式，必须分开（2026-10-14 撤回 BUG-306 / D19-⑦ 合并）：
                   之前合并成单一「视频」入口、落点 lib-series 剧集墙，导致「视频」里混入照片剧集、
                   且剧集入口被吃掉 —— 正是用户报的「视频混入了图片 / 视频剧集没分开」。
-                  顺序上位于剧集之后（剧集为核心，见上）。 */}
+                  现在二者分属两个域，「视频」是文件树的第一个分类子项。 */}
               <button
                 type="button"
                 data-testid="nav-child-cat-video"
@@ -362,6 +367,34 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
             </div>
           )}
         </div>
+
+        {/*
+         * ── 剧集域（2026-10-30 用户裁定 B 方案）────────────────────────────
+         * 一级项，位置在「全部下载」与「采集插件」之间
+         * （出处 `docs/design/series-module-boundary.md` §B 位置裁定）。
+         *
+         * 为什么是一级项而不是文件树的子项：剧集有独立于文件的实体
+         * （`media_series` / `media_episode` / `media_episode_source`）与独立于
+         * 文件的动作集（重命名 / 按剧归类放置 / 打包 / 转码 / 播放优化）。
+         * 继续挂在文件树下 ⇒ 这些动作无处安放，只能往文件列表里塞。
+         *
+         * 点击落剧集墙（`smode: 'lib-series'`）：进域默认页，与文件树父行
+         * 点「全部文件」同性质 —— 不保留上次的下钻位置。
+         * 徽标数与剧集墙同源（BUG-125 / BUG-133：不许侧栏另算一套）；
+         * 0 不渲染 —— 0 = 「确认没有」，与「不知道」是两件事。
+         */}
+        <button
+          onClick={() => onNavigate('series', { smode: 'lib-series' })}
+          title={t('files.lib.series')}
+          data-testid="nav-series"
+          className={cn(rowCls(view === 'series'), 'gap-2.5', collapsed && 'justify-center px-0')}
+        >
+          <span className="shrink-0">{SeriesIcon}</span>
+          {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('files.lib.series')}</span>}
+          {!collapsed && counts.series > 0 ? (
+            <span className="shrink-0 text-[10px] text-muted">{counts.series}</span>
+          ) : null}
+        </button>
 
         {tgService.known && (
           <>

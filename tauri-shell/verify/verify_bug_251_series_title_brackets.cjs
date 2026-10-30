@@ -334,7 +334,7 @@ async function htmlLang(page) {
 
 async function gotoSeriesWall(page) {
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await delay(1200)
@@ -419,12 +419,12 @@ async function main() {
 
     // ── 导航（data-testid）：媒体库 → 剧集墙 ──
     const navOk = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    if (!navOk) throw new Error('nav-child-lib-series 入口不存在')
+    if (!navOk) throw new Error('nav-series 入口不存在')
     await delay(1500)
   // M0 导航模型（BUG-298）：`media-rail-series-all` 已废止，侧栏入口直达剧集墙；
   // 墙可达性由下面的 series-card-root 有界等待承担（不再点已删除的 rail）。

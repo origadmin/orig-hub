@@ -76,10 +76,11 @@ import {
 import type { ViewerItem } from '../types'
 import {
   fileCategoryOf,
-  libraryGroupOf,
   seriesIdOf,
   seriesMode,
-  type FileMode,
+  isSeriesMode,
+  isFileMode,
+  type PanelMode,
   type SidebarCounts,
 } from '../nav'
 
@@ -87,17 +88,21 @@ type Tab = 'all' | MediaKind
 type View = 'items' | 'series' | 'seriesDetail'
 
 /**
- * 文件域树选择（M0-T03，来自 `nav/index.ts`）。
+ * 落点入参（M0-T03 的 `fmode`，2026-10-30 起扩为文件域 + 剧集域共用）。
  *
- * **受控/非受控两用**：`fmode` 缺省（老调用方，如直接渲染本面板的路径）= 面板自管导航态；
+ * **受控/非受控两用**：`mode` 缺省（老调用方，如直接渲染本面板的路径）= 面板自管导航态；
  * 传入 = 侧栏树是导航单一真源，本面板只保留数据态。
  * 之所以不做成「纯受控」：M0 的边界是**搬运不改写**，把 1850 行里的导航 setter 全部
  * 改成 props 回调属于重写，风险不在本阶段承担（那属于 M2 的「拆成 Contents/Series/Tags
  * 三视图」）。受控同步只新增一条 effect，不动任何数据流。
+ *
+ * **上报的域归属由宿主判定**：本面板只报落点值（`lib-series` / `series:<id>` /
+ * `cat:<kind>`），由 FilesPanel / SeriesPanel 按值分派到 `navigate()` 的目标域 ——
+ * 面板不知道自己现在身处哪个域，也就不会把剧集坐标写进文件域状态。
  */
 interface Props {
-  fmode?: FileMode
-  onFmodeChange?: (m: FileMode) => void
+  mode?: PanelMode
+  onModeChange?: (m: PanelMode) => void
   /** 侧栏树的事实计数上报（M0-T01）：徽标数必须与面板里的数是同一个数 */
   onCounts?: (c: SidebarCounts) => void
   /**
@@ -206,7 +211,7 @@ function toViewerItem(i: MediaItem): ViewerItem {
  * 能力：本地目录导入、剧集（季/集）编排、标签交叉归类、图片（图集）管理、多选批量操作。
  * 播放统一交给全局播放器页（openViewer），不在本面板内嵌。
  */
-export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: Props = {}) {
+export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Props = {}) {
   // BUG-176 / BUG-299：`language` 只用于尚无 locale key 的双语内联文案。
   const { t, language } = useTranslation()
   const zh = language.startsWith('zh')
@@ -366,8 +371,8 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
   backFromSeriesRef.current = () => {
     setView('series')
     setDetail(null)
-    appliedFmode.current = 'lib-series'
-    onFmodeChange?.('lib-series')
+    appliedMode.current = 'lib-series'
+    onModeChange?.('lib-series')
     setActiveSeriesId(null)
     void loadSeries()
   }
@@ -489,36 +494,40 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
    * 导航受控同步（M0-T03）：侧栏树 → 本面板的导航态。
    *
    * 只写 state、**不发请求**（加载由既有的 `view`/`tab`/`activeTagId` effect 触发）；
-   * `appliedFmode` 记录「已应用」，避免面板内部导航后回流的 fmode 重复触发加载 effect。
-   * 这是**单向**的：fmode 变了才应用；面板内部导航不写 fmode，由各回调经
-   * `onFmodeChange` 上报（见 openSeries / series-back / 未归档勾选）。
+   * `appliedMode` 记录「已应用」，避免面板内部导航后回流的 mode 重复触发加载 effect。
+   * 这是**单向**的：mode 变了才应用；面板内部导航不写 mode，由各回调经
+   * `onModeChange` 上报（见 openSeries / series-back / 未归档勾选）。
+   *
+   * **落点解析按域分流**（2026-10-30）：`isSeriesMode(mode)` 命中才走剧集分支，
+   * 否则按文件分类解析。判别来自 nav 单一真源，本处不写 `startsWith`。
    */
-  const appliedFmode = useRef<FileMode | null>(null)
+  const appliedMode = useRef<PanelMode | null>(null)
   useEffect(() => {
-    if (!fmode || appliedFmode.current === fmode) return
-    appliedFmode.current = fmode
-    const sid = seriesIdOf(fmode)
-    if (sid !== null) {
-      setActiveSeriesId(sid)
-      setView('seriesDetail')
+    if (!mode || appliedMode.current === mode) return
+    appliedMode.current = mode
+    if (isSeriesMode(mode)) {
+      const sid = seriesIdOf(mode)
+      if (sid !== null) {
+        setActiveSeriesId(sid)
+        setView('seriesDetail')
+        return
+      }
+      setDetail(null)
+      setActiveSeriesId(null)
+      setView('series')
       return
     }
     setDetail(null)
     setActiveSeriesId(null)
     /*
-     * 资料库组只剩「剧集」（BUG-304 / D18）。
-     * 原 `lib === 'tags'` 分支与 `lib === 'series'` 落同一视图，是**空转入口**（已删）；
-     * 原 `lib === 'unfiled'` 会把 items 视图切成「只看散片」——「未归档」状态本身取消，
-     * 因为**视频=剧集**（单集即单集剧集），「有条目无剧集归属」是缺陷症状而非正常态。
+     * 文件视角（cat-all / cat:<kind>）：剧集下钻与剧集墙已随剧集独立成域
+     * 移出文件域，这里只剩分类解析。原「资料库组」分支（`lib-tags` / `lib-unfiled`）
+     * 早在 BUG-304 / D18 删除，此处不留空壳。
      */
-    if (libraryGroupOf(fmode) === 'series') {
-      setView('series')
-      return
-    }
-    const cat = fileCategoryOf(fmode)
+    const cat = isFileMode(mode) ? fileCategoryOf(mode) : null
     setView('items')
     setTab(cat ? CATEGORY_TO_KIND[cat] : 'all')
-  }, [fmode])
+  }, [mode])
 
   /**
    * 侧栏树的事实计数上报（M0-T01）。
@@ -879,8 +888,8 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
         setFocusEpisodeItemId(focusItemId ?? null)
         setView('seriesDetail')
         // 上报侧栏树（M0-T03）：下钻是**导航**，单一真源在 nav state。
-        appliedFmode.current = seriesMode(id)
-        onFmodeChange?.(seriesMode(id))
+        appliedMode.current = seriesMode(id)
+        onModeChange?.(seriesMode(id))
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         // 剧集已被删除/合并：清掉死缓存、退回剧集墙并给语义提示，而不是卡在 404。
@@ -896,8 +905,8 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
         setDetail(null)
         setActiveSeriesId(null)
         setView('series')
-        appliedFmode.current = 'lib-series'
-        onFmodeChange?.('lib-series')
+        appliedMode.current = 'lib-series'
+        onModeChange?.('lib-series')
         void loadSeries()
         setError(t('media.seriesGone'))
         return
@@ -1392,8 +1401,8 @@ export function MediaLibraryPanel({ fmode, onFmodeChange, onCounts, onOpenTg }: 
       setView('series')
       setDetail(null)
       setActiveSeriesId(null)
-        appliedFmode.current = 'lib-series'
-        onFmodeChange?.('lib-series')
+        appliedMode.current = 'lib-series'
+        onModeChange?.('lib-series')
       await refreshAll()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

@@ -122,7 +122,7 @@ async function clickTestId(page, testid) {
 }
 
 async function enterMedia(page) {
-  const ok = await clickTestId(page, 'nav-child-lib-series')
+  const ok = await clickTestId(page, 'nav-series')
   await delay(FIRST_SCREEN_MS)
   return ok
 }

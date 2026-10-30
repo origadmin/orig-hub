@@ -151,12 +151,12 @@ async function xhrJson(page, url) {
 async function gotoWall(page) {
   await page.goto(APP_URL, { waitForRoot: true, settleMs: 1500 })
   const navOk = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (!el) return false
     el.click()
     return true
   })
-  if (!navOk) throw new Error('nav-child-lib-series 入口不存在')
+  if (!navOk) throw new Error('nav-series 入口不存在')
   // BUG-422：原判据等 `media-panel-title`——该 testid 已从 MediaLibraryPanel 消失
   // （面板头部重构），恒超时。墙可达性的真锚点是下面的 series-card-root。
   await page.waitForFunction(

@@ -102,7 +102,7 @@ async function scanPages() {
       const rowCount = await page.evaluate(
         () =>
           document.querySelectorAll(
-            '[data-testid="file-list-row"], [data-testid="media-card"], [data-testid="series-card"], [data-testid="download-item"], [data-testid="nav-child-lib-series"]',
+            '[data-testid="file-list-row"], [data-testid="media-card"], [data-testid="series-card"], [data-testid="download-item"], [data-testid="nav-series"]',
           ).length,
       )
       if ((label === 'files' || label === 'download') && rowCount === 0) {

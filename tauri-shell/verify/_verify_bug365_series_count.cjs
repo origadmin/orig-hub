@@ -40,7 +40,7 @@ async function main() {
 
     // 进剧集视图
     await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (el) el.click()
     })
     await page.waitForFunction(

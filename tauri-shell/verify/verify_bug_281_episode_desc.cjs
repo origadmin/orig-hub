@@ -249,12 +249,12 @@ async function readHeroDesc(page) {
 async function gotoWall(page) {
   await page.goto(APP_URL, { waitForRoot: true, settleMs: 1500 })
   const navOk = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (!el) return false
     el.click()
     return true
   })
-  if (!navOk) throw new Error('nav-child-lib-series 入口不存在')
+  if (!navOk) throw new Error('nav-series 入口不存在')
   // BUG-422：`media-panel-title` 随面板头部整改已废止（恒超时）——删掉该等待，
   // 墙可达性由下面的 series-card-root 有界等待承担。
   // M0 导航模型（BUG-298）：`media-rail-series-all` 已废止，侧栏入口直达剧集墙。

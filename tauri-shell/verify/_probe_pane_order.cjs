@@ -24,7 +24,7 @@ async function main() {
   try {
     await page.conn.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, { sessionId: page.sessionId })
     await page.goto(APP_URL, { waitForRoot: true, settleMs: 1500 })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="series-card"]').length > 0, { timeout: 20000 })
     await delay(600)
     await page.evaluate((sid) => document.querySelector(`[data-testid="series-card"][data-series-id="${sid}"]`).click(), SERIES_ID)

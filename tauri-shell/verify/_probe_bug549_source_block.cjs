@@ -73,12 +73,12 @@ async function openSeriesDetail(page) {
     }
   }
   const ok = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (!el) return false
     el.click()
     return true
   })
-  if (!ok) throw new Error('nav-child-lib-series not found')
+  if (!ok) throw new Error('nav-series not found')
   await page.waitForFunction(
     () => document.querySelectorAll('[data-testid="series-card"]').length > 0,
     { timeout: 30000 },

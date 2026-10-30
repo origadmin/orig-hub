@@ -41,7 +41,7 @@ async function main() {
       console.log(`[probe3] ${label}: ${JSON.stringify(s)}`)
     }
 
-    await click('nav-child-lib-series')
+    await click('nav-series')
     await sleep(2500)
     await snap('after lib-series')
     await click('nav-child-image')

@@ -34,7 +34,7 @@ async function main() {
   try {
     const page = await browser.newPage()
     await page.goto(APP, { waitUntil: 'load', settleMs: 2500 })
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-child-lib-series"]'), { timeout: 30000 })
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-series"]'), { timeout: 30000 })
 
     // 页面内 fetch 补丁：记录 /api/media/series/<id> 详情请求的发起/返回/失败与耗时
     await page.evaluate(() => {
@@ -59,7 +59,7 @@ async function main() {
       }
     })
 
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="series-card"]').length > 0, { timeout: 30000 })
     await sleep(800)
     const t0 = Date.now()

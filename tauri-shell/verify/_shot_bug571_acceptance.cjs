@@ -12,7 +12,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.goto('http://127.0.0.1:5180/', { waitForRoot: true, settleMs: 1800 })
   // 进入「剧集」页
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await page.waitForFunction(

@@ -60,7 +60,7 @@ async function main() {
   const page = await browser.newPage()
   try {
     await forceLanguage(page, 'en-US')
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await delay(2500)
 
     const readDialog = () => page.evaluate((st) => {
@@ -79,7 +79,7 @@ async function main() {
 
     const openMerge = async () => {
       await page.evaluate((sid) => {
-        const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+        const el = document.querySelector('[data-testid="nav-series"]')
         if (el) el.click()
       }, t.sid)
       await delay(1500)
@@ -136,8 +136,8 @@ async function main() {
     fs.writeFileSync(EN_US, beforeText.replace(tamperLine, tamperLine.replace(/"Merge series"/, '"合并剧集"')))
     await delay(1200)
     await forceLanguage(page, 'en-US')
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-child-lib-series"]'), { timeout: 20000 })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-series"]'), { timeout: 20000 })
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await delay(2500)
     await openMerge()
     const red = await readDialog()
@@ -159,8 +159,8 @@ async function main() {
       console.log('[probe] ③a 残留上下文 =', JSON.stringify(rest.slice(Math.max(0, idx - 60), idx + 60)))
     }
     await forceLanguage(page, 'en-US')
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-child-lib-series"]'), { timeout: 20000 })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-series"]'), { timeout: 20000 })
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await delay(2500)
     await openMerge()
     const greenReload = await readDialog()

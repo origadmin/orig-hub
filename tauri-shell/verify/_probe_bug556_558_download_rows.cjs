@@ -130,7 +130,7 @@ async function main() {
     // ---------------- BUG-557：剧集详情返回进标题行 ----------------
     await page.evaluate(() => document.querySelector('[data-testid="nav-files"]').click())
     await delay(600)
-    await page.evaluate(() => document.querySelector('[data-testid="nav-child-lib-series"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]').click())
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="series-card"]').length > 0,
       { timeout: 20000 },

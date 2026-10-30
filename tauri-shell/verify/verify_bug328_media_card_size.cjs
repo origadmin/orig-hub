@@ -86,7 +86,7 @@ const MEASURE = (cardSel, gridSel) => {
 
 async function gotoSeries(page) {
   await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+    const el = document.querySelector('[data-testid="nav-series"]')
     if (el) el.click()
   })
   await page.waitForFunction(

@@ -49,7 +49,7 @@ const check = (name, ok, detail) => {
     await sleep(3500)
     // 进媒体库 → 剧集
     await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (el) el.click()
     })
     await sleep(2500)

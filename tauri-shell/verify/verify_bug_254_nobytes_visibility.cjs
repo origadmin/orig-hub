@@ -166,12 +166,12 @@ async function main() {
     // ── 0. 打开媒体库 → 剧集墙 ─────────────────────────────
     await page.goto(APP, { settleMs: 1500 })
     const opened = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="nav-child-lib-series"]')
+      const el = document.querySelector('[data-testid="nav-series"]')
       if (!el) return false
       el.click()
       return true
     })
-    check(opened, 'media library nav entry exists ([data-testid="nav-child-lib-series"])', `clicked=${opened}`)
+    check(opened, 'media library nav entry exists ([data-testid="nav-series"])', `clicked=${opened}`)
     if (!opened) throw new Error('media library nav not found — cannot continue')
 
     // 必须回布尔：直接返回 DOM 元素会让 CDP returnByValue 序列化抛
@@ -179,7 +179,7 @@ async function main() {
     // BUG-422：`media-panel-title` 随面板头部整改已废止（恒超时）——删掉该等待，
     // 可达性由下面的 series-card-root 有界等待承担。
     // M0 导航模型（BUG-298）：`media-rail-series-all` 已随左栏 rail 一并废止，
-    // 侧栏 `nav-child-lib-series` 直达剧集墙 —— 上一步已点到，这里改为直接
+    // 侧栏 `nav-series` 直达剧集墙 —— 上一步已点到，这里改为直接
     // 等墙上的卡片（可达性判据由下面的有界等待承担，不再依赖已删除的入口）。
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="series-card-root"]').length > 0, {
       timeout: 25000,

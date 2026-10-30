@@ -18,8 +18,22 @@
  * 高亮规则见 `prototype/app.js::syncNav()`，本文件的注释逐条对应。
  */
 
-/** 一级域（五项）。顺序即侧栏自上而下。 */
-export type ViewId = 'files' | 'download' | 'tg' | 'share' | 'settings'
+/**
+ * 一级域（六项）。顺序即侧栏自上而下。
+ *
+ * **「剧集」独立成域（2026-10-30 用户裁定，出处 `docs/design/series-module-boundary.md`）**：
+ * 用户原话「剧集功能我在考虑是否需要独立出来。因为他属于单独的功能脱离于文件管理」，
+ * 结论记在该文档 §推荐「先 B」—— B = 独立为一级导航。
+ *
+ * 为什么必须在类型层独立，而不只是侧栏加个按钮：剧集早就有独立于文件的实体
+ * （`media_series` / `media_episode` / `media_episode_source`）与独立的动作集
+ * （重命名 / 按剧归类 / 打包 / 转码 / 播放优化），只有导航还挂在文件域下。
+ * 让它继续是 `fmode` 的一个值 ⇒ 「文件域里出现非文件视图」这个错误状态
+ * 在类型上**可表达**，而本契约的立身之本就是让错误状态不可表达。
+ *
+ * 位置（同文档 §B）：文件管理 → 全部下载 → **剧集** → 采集插件（Telegram）→ 对外（共享）→ 设置。
+ */
+export type ViewId = 'files' | 'download' | 'series' | 'tg' | 'share' | 'settings'
 
 /**
  * 下载树三档 + 父行「全部任务」。`running` 含 downloading | queued | idle（BUG-082 口径）。
@@ -47,8 +61,9 @@ export const DL_FILTERS: readonly DlFilter[] = ['all', 'running', 'paused', 'fai
  * `video` 的侧栏入口**独立渲染**（标签 `files.cat.video`，落点 `cat:video` → items 网格，
  * kind=video）—— 扁平视频库。**2026-10-14 撤回 BUG-306 / D19-⑦ 合并**：此前「视频」
  * 与「剧集」被合并成单一入口、落点 `lib-series` 剧集墙，导致「视频」混入照片剧集、
- * 且剧集入口被吃掉。现在「视频」与「剧集」是两种不同浏览方式，分开为两个入口。
- * `cat:video` 与 `lib-series` 都是合法 fmode，分别对应 items 网格与剧集墙。
+ * 且剧集入口被吃掉。现在「视频」与「剧集」是两种不同浏览方式，分开为两个入口；
+ * 2026-10-30 起进而**分属两个域**：`cat:video` 是文件域选择（items 网格），
+ * `lib-series` 是剧集域选择（剧集墙）—— 二者不再共用一个联合类型。
  */
 export type FileCategory = 'video' | 'music' | 'image' | 'doc' | 'archive' | 'other'
 
@@ -61,55 +76,73 @@ export const FILE_CATEGORIES: readonly FileCategory[] = [
   'other',
 ]
 
-/**
- * 资料库组（保留 `lib-series` 落点判据）。
+/*
+ * 「资料库组」这一层于 2026-10-30 取消 —— 它只剩剧集一个成员，而剧集已独立成
+ * 一级域，落点判据由 `isSeriesMode` 承担。`LibraryGroup` 与 `libraryGroupOf()`
+ * 随之删除（不留空壳：没人调用的导出就是下次误用的入口）。
  *
- * `libraryGroupOf()` 仍返回 `'series'` 当且仅当 `fmode === 'lib-series'` —— 它是
- * MediaLibraryPanel / ContextBar 的**落点判据**，与侧栏渲染形态解耦。
- * 侧栏如何渲染「剧集」入口是 `Sidebar.tsx` 的事（2026-10-14 起为独立 `nav-child-lib-series`
- * 条目，标签 `files.lib.series`），本类型不限定其形态。
- *
- * 已移除（BUG-304 / D18，2026-10-14 用户四点裁定）：
- *   - `tags` 被移除 —— 标签是**过滤维度**不是目的地。`lib-tags` 与 `lib-series` 落在
- *     完全相同的视图，是**空转入口**；标签云与筛选框留在剧集墙顶部。
+ * 三条历史裁定保留在这里作证据链，不随类型一起删：
+ *   - `tags` 被移除（BUG-304 / D18，2026-10-14 用户四点裁定）—— 标签是**过滤维度**
+ *     不是目的地，`lib-tags` 与 `lib-series` 落同一视图，是**空转入口**；
+ *     标签云与筛选框留在剧集墙顶部。
  *   - `unfiled` 被移除 —— **「未归档」状态本身取消**。用户口径「视频=剧集，单集必然是
  *     一个单集剧集」⇒「有条目但无剧集归属」是**缺陷症状**而非正常态。
- *
- * **关于「剧集 = 视频」合并（BUG-306 / D19-⑦）已撤回**（2026-10-14 续裁）：
- * 该合并把「视频」入口落点改成 `lib-series` 剧集墙、吞掉独立「剧集」入口，导致
- * 「视频」混入照片剧集、视频/剧集不分。现恢复二者为独立入口：视频→`cat:video` 扁平库，
- * 剧集→`lib-series` 剧集墙。D18「视频=剧集」仍是**数据模型**不变量（单集视频即 S1E1
- * 剧集），但 UI 上允许两种浏览方式并存。
+ *   - 「剧集 = 视频」合并（BUG-306 / D19-⑦）已撤回（2026-10-14 续裁）：该合并把
+ *     「视频」落点改成剧集墙、吞掉独立剧集入口，导致「视频」混入照片剧集。
+ *     D18「视频=剧集」仍是**数据模型**不变量（单集视频即 S1E1 剧集），
+ *     UI 上两种浏览方式并存 —— 2026-10-30 起进而分属**文件域**与**剧集域**。
  */
-export type LibraryGroup = 'series'
 
 /**
  * 文件域树选择。
  *
  * - `cat-all`               父行「全部文件」= 成品媒体墙全部（`tab: 'all'`）
  * - `cat:<category>`        分类组子项（按 kind 过滤，`tab: <kind>`）；`cat:video`
- *                            现为独立入口（侧栏 `nav-child-cat-video`，扁平视频库）
- * - `lib-series`            剧集栅格（标签云与筛选框同屏，标签是过滤维度不是目的地）；
- *                            侧栏入口 `nav-child-lib-series`，标签 `files.lib.series`
- * - `series:<id>`           剧集下钻（drill-in；返回即回到 `lib-series`）
+ *                            为独立入口（侧栏 `nav-child-cat-video`，扁平视频库）
  *
- * **已移除**（BUG-304 / D18）：`lib-tags`（空转入口，与 `lib-series` 同视图）、
+ * **2026-10-30 起只含文件视角**：原成员 `lib-series` / `series:<id>` 随剧集独立
+ * 成域（B 方案）移出，成为 `SeriesMode` 的值。二者不再共用一个联合类型 ——
+ * 「文件域状态里装着剧集下钻坐标」自此不可表达。
+ *
+ * 更早的移除（BUG-304 / D18）：`lib-tags`（空转入口，与 `lib-series` 同视图）、
  * `lib-unfiled`（「未归档」状态取消：视频=剧集 ⇒ 单集即单集剧集）。
  *
  * 设计取舍：用**字符串模板**而非嵌套对象 —— 它要进 React state、要能直接当
  * `key`/比较值，嵌套对象每次渲染都是新引用，`memo` 会失效。
  */
-export type FileMode =
-  | 'cat-all'
-  | `cat:${FileCategory}`
-  | 'lib-series'
-  | `series:${number}`
+export type FileMode = 'cat-all' | `cat:${FileCategory}`
+
+/**
+ * 剧集域树选择（2026-10-30 用户裁定 B 方案，出处 `docs/design/series-module-boundary.md`）。
+ *
+ * **从 `FileMode` 里切出来，不是加进去**：`FileMode` 的文件视角（`cat-all` /
+ * `cat:<kind>`）与剧集视角（`lib-series` / `series:<id>`）是两套信息架构，
+ * 曾共存在同一个联合类型里 —— 于是「文件域里能选中剧集视图」是合法类型，
+ * 这正是本次要把剧集独立出去的直接病灶。
+ *
+ * - `lib-series`   剧集墙（标签云与筛选框同屏，标签是过滤维度不是目的地）
+ * - `series:<id>`  剧集下钻（drill-in；返回即回到 `lib-series`）
+ *
+ * 与 `fmode` 同构（字符串模板、可当 key/比较值），差别只在**归属域**。
+ */
+export type SeriesMode = 'lib-series' | `series:${number}`
+
+/** 剧集域默认落地：剧集墙（与文件域默认 `cat-all` 同性质）。 */
+export const DEFAULT_SERIES_MODE: SeriesMode = 'lib-series'
 
 /** 全局导航状态（单一真源在 MainLayout；禁止组件各存一份 view）。 */
 export interface NavState {
   view: ViewId
   dlFilter: DlFilter
   fmode: FileMode
+  /**
+   * 剧集域内的树选择（2026-10-30 用户裁定 B 方案）。
+   *
+   * 与 `dlFilter` / `fmode` 同性质：**域内选择存在域状态里**，不散在各面板。
+   * 独立成字段而非塞进 `fmode`：剧集已是一级域，它的选择再挂在文件域的字段上，
+   * 等于「切到剧集域时文件域字段里装着剧集坐标」—— 状态与域脱节。
+   */
+  smode: SeriesMode
   /**
    * 设置域内的分区锚点（M0-T07 七区块）。
    *
@@ -182,6 +215,7 @@ export const DEFAULT_NAV: NavState = {
   view: 'files',
   dlFilter: 'all',
   fmode: 'cat-all',
+  smode: DEFAULT_SERIES_MODE,
   section: 'downloads',
   tgMode: DEFAULT_TG_MODE,
 }
@@ -213,6 +247,14 @@ export interface NavigateOptions {
   dlFilter?: DlFilter
   /** 文件树选择（仅 view= 'files' 有意义） */
   fmode?: FileMode
+  /**
+   * 剧集树选择（仅 view= 'series' 有意义）。
+   *
+   * **两个域选择在类型上互斥**：`navigate()` 只对目标域应用对应的那个，
+   * 传 `files` 时给的 `smode` 会被丢弃（与 `fmode` 在 `series` 域同理），
+   * 于是「文件域拿着剧集下钻坐标」不可表达。
+   */
+  smode?: SeriesMode
   /** 设置分区锚点（仅 view= 'settings' 有意义） */
   section?: SettingsSection
   /** TG 域内选择（仅 view= 'tg' 有意义） */
@@ -232,6 +274,8 @@ export function navigate(prev: NavState, view: ViewId, opts: NavigateOptions = {
     view,
     dlFilter: opts.dlFilter ?? (view === 'download' ? prev.dlFilter : 'all'),
     fmode: opts.fmode ?? (view === 'files' ? prev.fmode : 'cat-all'),
+    // 与上两行同构：离开剧集域回剧集墙，回来时保留上次所在的剧集/下钻位置。
+    smode: opts.smode ?? (view === 'series' ? prev.smode : DEFAULT_SERIES_MODE),
     // 与上两行同构：离开设置域就回默认区，回来时保留上次所在的分区。
     section: opts.section ?? (view === 'settings' ? prev.section : DEFAULT_NAV.section),
     // 与上三行同构：离开 TG 域回默认档，回来时保留上次所在的 tgMode（BUG-330）。
@@ -246,22 +290,42 @@ export function fileCategoryOf(fmode: FileMode): FileCategory | null {
   return (FILE_CATEGORIES as readonly string[]).includes(c) ? (c as FileCategory) : null
 }
 
-/** 是否资料库组选择。当前只有「剧集」（BUG-304 / D18 移除了 tags 与 unfiled）。 */
-export function libraryGroupOf(fmode: FileMode): LibraryGroup | null {
-  return fmode === 'lib-series' ? 'series' : null
-}
-
 /** 从 `series:<id>` 取剧集 id；非下钻返回 null。 */
-export function seriesIdOf(fmode: FileMode): number | null {
-  if (!fmode.startsWith('series:')) return null
-  const n = Number(fmode.slice(7))
+export function seriesIdOf(smode: SeriesMode): number | null {
+  if (!smode.startsWith('series:')) return null
+  const n = Number(smode.slice(7))
   return Number.isFinite(n) ? n : null
 }
 
-/** 构造剧集下钻的 fmode。 */
-export function seriesMode(seriesId: number): FileMode {
+/** 构造剧集下钻的 smode。 */
+export function seriesMode(seriesId: number): SeriesMode {
   return `series:${seriesId}`
 }
+
+/**
+ * 判别：这个导航值是剧集域的还是文件域的。
+ *
+ * 存在理由：组件（MediaLibraryPanel）同时服务两个域、收同一个联合类型入参，
+ * 若各处自己写 `startsWith('series:')` 就等于把「什么算剧集坐标」的判定复制
+ * 到 N 个文件里 —— 判据一改就散。这里是唯一真源。
+ */
+export function isSeriesMode(m: FileMode | SeriesMode): m is SeriesMode {
+  return m === 'lib-series' || m.startsWith('series:')
+}
+
+/** 判别：这个导航值是文件域的（全部 / 某分类）。 */
+export function isFileMode(m: FileMode | SeriesMode): m is FileMode {
+  return m === 'cat-all' || m.startsWith('cat:')
+}
+
+/**
+ * 面板落点入参：文件域与剧集域共用的联合类型。
+ *
+ * 存在理由：`MediaLibraryPanel` 同时被 `FilesPanel` 与 `SeriesPanel` 包裹，
+ * 收的是同一类值。把它定义在 nav 而不是某个组件里 —— 它是导航契约的一部分，
+ * 且「哪些值算合法落点」只有 nav 有资格定。
+ */
+export type PanelMode = FileMode | SeriesMode
 
 /**
  * 高亮判据（逐条对应 prototype `syncNav()`，2026-10-14 BUG-306 / D19 起父子排他）：
@@ -279,7 +343,8 @@ export function isNavChildActive(
   dlFilter: DlFilter,
   child: { fmode?: FileMode; dlFilter?: DlFilter },
 ): boolean {
-  if (child.fmode !== undefined) return view === 'files' && !seriesIdOf(fmode) && child.fmode === fmode
+  // 剧集下钻的「子项全灭」规则随剧集独立成域而消失：文件域里已没有下钻态。
+  if (child.fmode !== undefined) return view === 'files' && child.fmode === fmode
   if (child.dlFilter !== undefined) return view === 'download' && child.dlFilter === dlFilter
   return false
 }
