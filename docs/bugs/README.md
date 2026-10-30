@@ -635,3 +635,5 @@
 | BUG-611 | 来源主版本行违反 §5.2 三段式：右上角挂两个跳转按钮 + 渲染「最高质量」徽标（框 10） | fixed | shell |
 | BUG-612 | 选集行渲染来源数据（剧名 + 时长），集只应负责排序输出、显示「集」（框 4） | fixed | shell |
 | BUG-613 | 剧集改名媒体库 + 新增收藏入口 + 详情五角星标记收藏（新需求） | open | engine+shell |
+| BUG-614 | daemon 配置锁污染：`/api/config` `/api/downloads` `/api/activity` 三端点 5ms 内 panic 断连（`/health`、`/api/fs/dirs` 仍 200） | open | engine |
+| BUG-615 | 下载任务源失效后无限重试无终态 + 日志洪泛（任务 d56a9080 / linkstar-desktop.exe，status 618，431 字节） | open | engine |
