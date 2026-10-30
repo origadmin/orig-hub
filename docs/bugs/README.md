@@ -608,7 +608,7 @@
 | BUG-583 | yt-dlp 安装/下载期间页面卡顿（1s 轮询 benign，疑引擎 IPC/IO 争用；渲染机制见 BUG-588） | open | engine+shell |
 | BUG-584 | 播放调试叠层升级为完整 YouTube Stats for Nerds（实时 fps/缓冲区间/供给速率/丢帧时间线/x-orig-stream 原值） | in_progress | shell |
 | BUG-586 | 引擎静默退出：daemon/tg 双端口下线、无错误日志、壳层无提示 | open | engine |
-| BUG-590 | 同 hash 多源不共享转码代理（按条目 id 各存一份）⇒ 一源秒开一源冷转/挂死；代理与单飞键改挂内容 hash | in_progress | engine |
+| BUG-590 | 同 hash 多源不共享转码代理（按条目 id 各存一份）⇒ 一源秒开一源冷转/挂死；代理与单飞键改挂内容 hash | fixed | engine |
 | BUG-587 | shell 接口层无域边界：api/daemon.ts、api/tg.ts 神模块被各页面跨域直调，需按数据域强模块化 | open | shell |
 | BUG-588 | 裸 useStore() 整店订阅 ×10（含 MainLayout/TgPanel/SettingsPanel）：SSE 每拍差分触发整壳+整面板重渲染，数据无更新也重画全页卡死 | fixed | shell |
 | BUG-589 | 交付链无守门：bin/ 产物陈旧无检测（壳内嵌 dist，dev 页生效≠应用生效），改动静默不达用户 | fixed | shell |

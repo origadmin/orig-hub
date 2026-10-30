@@ -11,7 +11,7 @@
 命令行等价：
 
 ```bash
-python scripts/hub.py release run     # 启动已构建的应用（bin/orig-hub.exe 同一份壳）
+python scripts/hub.py release run     # 启动已构建的应用（tauri-shell/src-tauri/target/release/orig-hub.exe）
 python scripts/hub.py dev start       # 启动开发栈，浏览器开 http://localhost:5180
 python scripts/hub.py status          # 两个世界的总览
 ```
