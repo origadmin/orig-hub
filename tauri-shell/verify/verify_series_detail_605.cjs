@@ -24,6 +24,9 @@ const cdp = require('./lib/cdp.cjs')
 
 const APP_PORT = Number(process.env.APP_PORT || 5180)
 const DAEMON_PORT = Number(process.env.DAEMON_PORT || 19786)
+/* 媒体库（`/api/media/*`）托管在 **orig-tg**（19787），不在 daemon（19786）。
+   此前 C8 把地址打到 daemon ⇒ 恒 404/空体，判据退化成弱判据（BUG-605 遗留）。 */
+const MEDIA_PORT = Number(process.env.MEDIA_PORT || 19787)
 const APP_URL = `http://127.0.0.1:${APP_PORT}/`
 const SERIES_ID = Number(process.env.SERIES_ID || 968)
 const OUT_DIR = process.env.ORIG_VERIFY_OUT || path.join(os.tmpdir(), 'orighub-bug605-shots')
@@ -240,8 +243,12 @@ async function main() {
       if (c6.hasClock) fails.push('C6: 选集行仍渲染时长（来源数据）')
       if (c6.durCells > 0) fails.push(`C6: 仍有 ${c6.durCells} 个时长格`)
       if (!c6.allIndexed) fails.push(`C6: 行文本不是集序：${JSON.stringify(c6.texts)}`)
-      if (c6.heights.length !== 1 || c6.heights[0] !== 40)
-        fails.push(`C6: 行高 ${JSON.stringify(c6.heights)} ≠ 40`)
+      // 行高在 BUG-620 收敛到 30（内容只剩「第 N 集」）；本判据只要求**一致且紧凑**，
+      // 不钉死具体像素 —— 否则每次排版收敛都会误报「回归」。
+      if (c6.heights.length !== 1)
+        fails.push(`C6: 行高不一致 ${JSON.stringify(c6.heights)}`)
+      else if (c6.heights[0] > 32)
+        fails.push(`C6: 行高 ${c6.heights[0]}px > 32px（内容已收敛，行高应紧凑）`)
     }
 
     /* ── C7：第5条·框8、9 —— 本集介绍上提到视频框右侧 ───────────────── */
@@ -292,7 +299,7 @@ async function main() {
       } catch (e) {
         return { ok: false, err: String(e && e.message) }
       }
-    }, SERIES_ID, DAEMON_PORT)
+    }, SERIES_ID, MEDIA_PORT)
     const c8 = await page.evaluate(() => {
       const t = document.querySelector('[data-testid="episode-focus-title"]')
       const s = document.querySelector('[data-testid="series-title"]')

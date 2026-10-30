@@ -81,6 +81,7 @@ import {
   shouldRenderEpisodeDescription,
   showSeasonHeaders,
 } from '../../lib/episodePresentation'
+import { cancelCoverJob, requestVideoPoster } from '../../lib/poster'
 import { Deck, type DeckFrame } from './Deck'
 import { EpisodeEditPanel } from './EpisodeEditPanel'
 import { SeriesEditPanel } from './SeriesEditPanel'
@@ -858,6 +859,46 @@ export function SeriesDetail(props: {
       竖图剧 170×302 竖版大卡，横图 300×169；以首帧实际尺寸为准） */
   const focusPortrait = useImagePortrait(focusFrames[0]?.src)
 
+  /* BUG-608（用户 2026-10-31 第 4 条）：右栏预览框必须是**视频内抽帧**，
+     不是入库海报 / 挂图。
+     用户原话：「之前视频有抽帧功能,显示视频内的图片,只是没有图片保存而已」——
+     抽帧能力就在 `lib/poster`（`requestVideoPoster`：seek + canvas 抓帧 + 落
+     dataUrl，运行时出图、不落盘），卡片墙（MediaCard / SeriesCard）一直在用，
+     唯独右栏预览框吃的是 `focusFrames[0]`（海报 / 挂图）⇒ 它随主源切换而变化
+     的只有「哪张挂图」，画面内容本身不是这一集的画面。
+     现在：视频 + 有字节 ⇒ 抽帧（seek 1s）；照片集走原图；无字节不抽（BUG-250：
+     `/raw` 对无字节条目 404，发请求只会拿到失败）。
+     主源切换 = `cur.itemId` 变化 ⇒ effect 重跑 ⇒ 旧任务 `cancelCoverJob` 取消。 */
+  const [focusProbe, setFocusProbe] = useState<{ src: string; w: number; h: number } | null>(null)
+  const focusCanProbe = !!cur && !isPhotoEpisode(cur) && hasMediaBytes(cur)
+  useEffect(() => {
+    setFocusProbe(null)
+    if (!cur || !focusCanProbe) return
+    const key = `ep-focus-${cur.itemId}`
+    let alive = true
+    void requestVideoPoster(key, mediaItemUrl(cur.itemId), 1, 640).then(
+      (p) => {
+        if (alive) setFocusProbe({ src: p.dataUrl, w: p.width, h: p.height })
+      },
+      () => {
+        /* 抽帧失败（超预算 / 解码失败）⇒ 保持 `null`，回退到海报 / 占位，
+           不把「抽不到」显示成「没有画面」。 */
+      },
+    )
+    return () => {
+      alive = false
+      cancelCoverJob(key)
+    }
+  }, [cur?.itemId, focusCanProbe])
+
+  /** 预览框宽高比：以**抽帧的实际像素**为准；抽帧未就绪时按海报方向估
+      （竖版海报 ⇒ 9:16，其余 16:9）。框高恒定 300 ⇒ 宽 = 300 × 比例。 */
+  const focusAspect = focusProbe
+    ? focusProbe.w / focusProbe.h
+    : focusPortrait
+      ? 9 / 16
+      : 16 / 9
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* BUG-476e：原「标签编辑条」整块拆除 —— 标签编辑唯一入口 = `SeriesEditPanel`
@@ -932,7 +973,15 @@ export function SeriesDetail(props: {
             右端承载 BUG-606 迁来的「播放全部」—— 用户给的「改位置」分支，
             原话即「放独立出来标题右边」。
           */}
-          <div className="flex items-center gap-2" data-testid="series-title-row">
+          {/* 用户 2026-10-31 第 1、2 条：标题行**恒定 h-8**，让「播放全部」与标题
+              同行同高 —— 此前按钮 `sm`(32px) 直接撑在 24.75px 的标题文本行旁边，
+              行被撑高 ⇒ 按钮下沿压到下方区块边线（第 2 条的「边框和横条重叠」）。
+              现在容器高度 = 按钮高度（都是 32），标题在行内垂直居中，
+              下方间距由父容器 `gap` 提供，按钮不再溢出。
+              边框样式**不动**：`buttons.md` §3 要求按钮必须有边框/显式变体底色，
+              `primary` 实心本身就满足，用户问「所有边框样式是否需要调整」的答案是
+              —— 不需要，本次只修几何，不改边框语言。 */}
+          <div className="flex h-8 items-center gap-2" data-testid="series-title-row">
             <h3
               className="min-w-0 flex-1 truncate text-[18px] font-semibold leading-snug text-fg-strong"
               title={detail.title}
@@ -941,13 +990,14 @@ export function SeriesDetail(props: {
               {detail.title}
             </h3>
             {/* BUG-606（框 3）：播放全部 **离开 Tab 行** → 独立标题行右端。
-                移动的是位置，不是样式：仍是 `primary` 实心 `sm`（一屏唯一主操作），
-                testid `series-play-all` 不变。 */}
+                移动的是位置，不是样式：仍是 `primary` 实心（一屏唯一主操作），
+                testid `series-play-all` 不变。
+                高度与容器严格一致（`h-full`），不靠 size token 猜 32/28。 */}
             {playEps.length > 0 ? (
               <Button
                 variant={TONE_VARIANT.primary}
                 size="sm"
-                className="shrink-0 gap-1"
+                className="h-full shrink-0 gap-1"
                 onClick={() => {
                   const first = playEps[0]
                   if (first) props.onPlay(detail.episodes.indexOf(first), true)
@@ -1083,17 +1133,25 @@ export function SeriesDetail(props: {
             删除仍是末位 + `danger`。
           */}
           <div
-            className="flex items-center gap-3 border-b border-border-subtle/60"
+            className="flex h-8 items-center gap-3 border-b border-border-subtle/60"
             data-testid="series-view-tabs"
             role="tablist"
           >
+            {/* 用户 2026-10-31 第 2 条：「按钮边框和下面横条重叠了」。
+                病根：Tab 与动作组此前共用**同一条** `border-b`，而 Tab 侧用
+                `pb-1.5 + -mb-px` 把下划线压到行底，动作按钮却是 28px 的 `w-7`
+                圆形钮 —— 它比 Tab 的内容盒高，底边直接压在横线上（实测
+                `actionsGapToLine = -1.5`，负值即重叠）。
+                修法：行高固定 32（`h-8`），Tab 改 `h-full + items-center`
+                （下划线仍然贴行底，视觉不变），动作钮降到 24（`h-6 w-6`）
+                ⇒ 上下各留 4px 呼吸，边框不再与横线相切。 */}
             <button
               type="button"
               role="tab"
               aria-selected={leftTab === 'episodes'}
               onClick={() => setLeftTab('episodes')}
               data-testid="series-tab-episodes"
-              className={`-mb-px border-b-2 pb-1.5 text-[12px] ${
+              className={`flex h-full items-center border-b-2 text-[12px] ${
                 leftTab === 'episodes'
                   ? 'border-accent font-semibold text-fg-strong'
                   : 'border-transparent text-muted hover:text-fg-mid'
@@ -1107,7 +1165,7 @@ export function SeriesDetail(props: {
               aria-selected={leftTab === 'intro'}
               onClick={() => setLeftTab('intro')}
               data-testid="series-tab-intro"
-              className={`-mb-px border-b-2 pb-1.5 text-[12px] ${
+              className={`flex h-full items-center border-b-2 text-[12px] ${
                 leftTab === 'intro'
                   ? 'border-accent font-semibold text-fg-strong'
                   : 'border-transparent text-muted hover:text-fg-mid'
@@ -1123,7 +1181,7 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="xs"
-                className="w-7 shrink-0 p-0"
+                className="h-6 w-6 shrink-0 p-0"
                 onClick={props.onMerge}
                 title={t('media.series.mergeHint')}
                 aria-label={t('media.series.merge')}
@@ -1134,7 +1192,7 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="xs"
-                className="w-7 shrink-0 p-0"
+                className="h-6 w-6 shrink-0 p-0"
                 onClick={() => {
                   setSplitSelected([])
                   setSplitTitle('')
@@ -1149,7 +1207,7 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="xs"
-                className="w-7 shrink-0 p-0"
+                className="h-6 w-6 shrink-0 p-0"
                 onClick={() => setCoverPickOpen(true)}
                 title={t('media.series.coverPickHint')}
                 aria-label={t('media.series.coverPick')}
@@ -1160,7 +1218,7 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="xs"
-                className="w-7 shrink-0 p-0"
+                className="h-6 w-6 shrink-0 p-0"
                 onClick={() => setEditingSeries(true)}
                 title={t('media.series.editMeta')}
                 aria-label={t('media.series.editMeta')}
@@ -1171,7 +1229,7 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.danger}
                 size="xs"
-                className="w-7 shrink-0 p-0"
+                className="h-6 w-6 shrink-0 p-0"
                 onClick={props.onDeleteSeries}
                 title={t('media.series.deleteHint')}
                 aria-label={t('media.series.delete')}
@@ -1414,9 +1472,14 @@ export function SeriesDetail(props: {
                     className={`flex w-full items-center gap-2 rounded-md px-2 text-left ${
                       on ? 'bg-accent/10' : 'hover:bg-surface-2'
                     }`}
-                    style={{ height: 40 }}
+                    /* 用户 2026-10-31 第 5 条：「空隙太大,观感不如之前的」。
+                       行高 40 → 30 的直接原因是 BUG-612：行内现在**只有**
+                       「第 N 集」＋ 一个播放入口，40px 的高度是旧行（剧名 + 时长 +
+                       来源三列）的尺寸，内容抽走之后留下的全是空。行高跟着内容走，
+                       不跟着历史走。行距 `gap-px` 不动（它本身就是最紧的一档）。 */
+                    style={{ height: 30 }}
                     data-testid="episode-pick"
-                    data-row-height={40}
+                    data-row-height={30}
                     /* BUG-612：tooltip 给槽位标签（`S1E1` / 合集 `S1E1-3`）——
                        它标识位置，不是来源数据；行内显示的是集序。 */
                     title={episodeSlotLabel(ep)}
@@ -1481,16 +1544,16 @@ export function SeriesDetail(props: {
                               act()
                             }
                           }}
-                          className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded transition-colors ${
+                          className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded transition-colors ${
                             on
                               ? 'bg-accent/15 text-accent'
                               : 'bg-surface-2 text-accent hover:bg-accent/15'
                           }`}
                         >
                           {canView ? (
-                            <ImageIcon className="h-3.5 w-3.5" />
+                            <ImageIcon className="h-3 w-3" />
                           ) : (
-                            <Play className="h-3.5 w-3.5" />
+                            <Play className="h-3 w-3" />
                           )}
                         </span>
                       )
@@ -1651,13 +1714,31 @@ export function SeriesDetail(props: {
                 （播放在左栏 `series-play-all` + 每行 `episode-row-play`），BUG-486 / BUG-529
                 两次否决「海报即播放入口」。框只是「这一集长什么样」。
               */}
-              <div className="flex items-start gap-3" data-testid="episode-focus-top">
+              <div className="flex items-stretch gap-3" data-testid="episode-focus-top">
+                {/* BUG-608 / 用户 2026-10-31 第 4、7 条（图 2.2）：
+                    框的高度按**固定预算**给（300px），宽度由**这一集实际画面的
+                    宽高比**推出来 —— 不再写死 `w-[420px] aspect 16/9`。
+                    为什么必须变：该剧视频是 1080×1922 **竖版**，16:9 的框里
+                    `object-contain` 只能把画面压成 133×236（两侧全是黑边），
+                    用户原话「当前完全看不清内容」。框形跟着画面走 ⇒ 同样 300px
+                    高度下画面占满 169×300，无黑边、无裁切（裁切会切掉人物）。
+                    框的**高度**恒定，所以右栏节奏不随素材方向跳（BUG-593 的
+                    「布局恒定」仍然成立：恒定的是一屏一栏、不是框的宽高比）。 */}
                 <div
-                  className="relative w-[240px] shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-surface-2"
-                  style={{ aspectRatio: '16 / 9' }}
+                  className="relative shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-surface-2"
+                  style={{ height: 300, aspectRatio: String(focusAspect) }}
                   data-testid="episode-preview-frame"
                 >
-                  {focusFrames[0]?.src ? (
+                  {/* BUG-608：优先**视频内抽帧**（`focusProbe`），抽不到才回退海报 / 挂图。
+                      照片集没有可抽的帧 ⇒ 直接走原图（与图组同一路）。 */}
+                  {focusProbe ? (
+                    <img
+                      src={focusProbe.src}
+                      alt={`${detail.title} ${episodeSlotLabel(cur)}`}
+                      className="h-full w-full object-contain"
+                      data-testid="episode-preview-probe"
+                    />
+                  ) : focusFrames[0]?.src ? (
                     <CoverImage
                       src={focusFrames[0].src}
                       alt={`${detail.title} ${episodeSlotLabel(cur)}`}
@@ -1699,26 +1780,11 @@ export function SeriesDetail(props: {
                   {cur.source ? `${t(sourceLabelKey(cur.source))} · ` : ''}#{cur.itemId}
                 </span>
               </div>
-                  {/* BUG-609（框 8、9）：本集介绍**上提到视频框右侧**。
-                      用户 2026-10-30 原话：「右边剧集位置不对,放视频框右边填充」。
-                      它原先排在动作条之后，与视频框不在同一水平带 ⇒ 视频框右侧
-                      481×28 之外 y147–250 共 103px 高度区间全空。现在它是右侧列的
-                      第二段（紧跟标题行），视频框旁边的空间由它填充；长介绍 clamp 3 行，
-                      不把下方动作条挤走。
-                      仅分集独有介绍才渲染正文（系列级介绍已在左栏总览常驻，
-                      右栏不重复，BUG-171/281）；系列级时不渲染误导性「暂无介绍」。 */}
-                  {!episodeDescriptionIsSeriesLevel(cur, detail) ? (
-                    shouldRenderEpisodeDescription(cur, detail) ? (
-                      <p
-                        className="line-clamp-3 min-w-0 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
-                        data-testid="episode-focus-desc"
-                      >
-                        {cur.description}
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-muted/70">{t('media.descEmptyEp')}</p>
-                    )
-                  ) : null}
+                  {/* BUG-609（框 8、9）→ 用户 2026-10-31 第 3 / 8 条改判：
+                      本集介绍**从视频框右侧列下移到动作条下方**（见下方
+                      `episode-desc-zone`）。上一版把介绍塞在标题与动作条之间
+                      纯为「填空」；用户复看后判「介绍放到 3 位置」（3 = 动作条
+                      下方那条空白带）⇒ 顺序改为**动作在上、介绍在下**。 */}
               {/*
                 BUG-350 主区（data-zone="primary"）：单集的**动作面**。
                 播放 = 右栏唯一实心主按钮（设计 `episode-internal-ia-v2` §4.2），
@@ -1883,6 +1949,49 @@ export function SeriesDetail(props: {
                   </div>
                 </div>
               </div>
+                {/* 本集介绍（用户 2026-10-31 第 3 条 + 第 8 条后半）：
+                    位置 = **动作条下方**（此前在视频框右侧列、且标签与正文分居两处）。
+                    标签 / 正文 / 编辑入口合到同一块（`episode-desc-zone`），
+                    不允许再出现「标签空壳 + 正文在别处」。
+                    仅分集独有介绍才渲染正文（系列级介绍已在左栏总览常驻，
+                    右栏不重复，BUG-171/281）；系列级时整块不渲染 ——
+                    空态也不渲染（BUG-340：没有获取就应该不显示）。 */}
+                {!editingEpisode && !episodeDescriptionIsSeriesLevel(cur, detail) ? (
+                  <div
+                    className="flex min-h-0 flex-1 flex-col gap-1.5 rounded-lg border border-border-subtle/40 bg-surface-2/30 p-2.5"
+                    data-testid="episode-desc-zone"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[12px] font-medium text-fg-strong"
+                        data-testid="episode-focus-desc-label"
+                      >
+                        {t('media.episode.sectionDesc')}
+                      </span>
+                      {/* BUG-495：编辑入口与标签平级、置于右上角（不在底栏独占一行）。 */}
+                      <Button
+                        variant={TONE_VARIANT.secondary}
+                        size="xs"
+                        className="h-7 gap-1 px-2 text-[12px]"
+                        onClick={openEdit}
+                        data-testid="episode-edit"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        {t('media.episode.editMeta')}
+                      </Button>
+                    </div>
+                    {shouldRenderEpisodeDescription(cur, detail) ? (
+                      <p
+                        className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
+                        data-testid="episode-focus-desc"
+                      >
+                        {cur.description}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-muted/70">{t('media.descEmptyEp')}</p>
+                    )}
+                  </div>
+                ) : null}
                 </div>
               </div>
 
@@ -1934,38 +2043,9 @@ export function SeriesDetail(props: {
                 </div>
               ) : null}
 
-              {/* 本集介绍（2026-10-24 裁定）：剧集级介绍（与剧集介绍 trim 后逐字相同）
-                  已在左栏总览常驻展示（`series-description`），右栏**不再重复渲染**，
-                  消除「同一段简介出现两次」（BUG-171 复报 / 用户 2026-10-24 报障）。
-                  只有分集独有介绍才在右栏渲染（标签恒为「本集介绍」）；空态显示
-                  「本集暂无介绍」。
-                  演进：BUG-281（2026-10-12）曾改「非空即渲染 + 贴『剧集介绍』标签」，
-                  但可见的重复仍是重复 ⇒ 本次改为右栏仅在「分集独有」时渲染。
-                  BUG-203：编辑态隐藏 —— 介绍在编辑面板 textarea 里，正文再渲染一份是
-                  第二处重复。 */}
-              {!editingEpisode ? (
-                <div className="flex flex-col gap-1.5">
-                  {/* BUG-495：编辑入口与「本集介绍」标签平级、置于右上角（不再在底栏独占一行）。 */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="text-[12px] font-medium text-fg-strong"
-                      data-testid="episode-focus-desc-label"
-                    >
-                      {t('media.episode.sectionDesc')}
-                    </span>
-                    <Button
-                      variant={TONE_VARIANT.secondary}
-                      size="xs"
-                      className="h-7 gap-1 px-2 text-[12px]"
-                      onClick={openEdit}
-                      data-testid="episode-edit"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      {t('media.episode.editMeta')}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
+              {/* 本集介绍（整块）已按用户 2026-10-31 第 3 条下移到动作条下方
+                  （`episode-desc-zone`）—— 标签 / 正文 / 编辑入口只允许存在一处，
+                  此处整块删除，不留空壳（空壳是用户框 3 的直接来源）。 */}
 
               {/* 来源（BUG-265）= 「信息段 + 控件段」两层门控：
                   信息段（区块标题 + 当前播放来源行）**恒渲染** ——「正在从哪播」是信息，

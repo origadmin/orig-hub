@@ -252,6 +252,7 @@
 | verify_series_tab_604.cjs | files | S2 |
 | verify_series_detail_rows.cjs | files | S2 |
 | verify_series_detail_605.cjs | files | S2 |
+| verify_series_detail_616.cjs | files（剧集详情排版：按钮同高/动作组不压线/介绍归位/抽帧/行高/文案字数） | S2 |
 | verify_series_master_detail.cjs | files | S2 |
 | verify_series_merge_batch_contract.cjs | files | S2 |
 | verify_series_merge_ui_wall.cjs | files | S2 |
