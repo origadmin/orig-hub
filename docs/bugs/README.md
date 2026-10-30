@@ -617,6 +617,7 @@
 | BUG-600 | 数据库分离：媒体库/核心数据迁出 tg store.db、daemon TaskStore 移出 tg_data_dir、每插件独占数据 | open | engine |
 | BUG-601 | TG 完全剥离为独立插件项目：独立 build artifact + daemon 消 tg: 硬编码 + 前端 api/tg.ts→插件客户端工厂 + TgPanel 经 nav 描述符挂载 | open | engine+shell |
 | BUG-602 | 插件通用前端标准：manifest uiEntry/navDescriptor/uiKind + 宿主 PluginHost 通用容器 + 动态加载，前端零改动支持插件扩展 | open | shell |
+| BUG-603 | `/api/events` 与 `/api/config` 双接口请求爆炸（根因在服务端：daemon 两端点零字节断连 + 端口漂移/僵尸实例）；实测 16s 内 events 32 次、config 24 次 | open | engine+shell |
 | BUG-591 | 无可用启动入口：README 与真实入口（hub.py/hub.cmd）脱节，hub.cmd 无参只打 status 就退出，用户无从启动或验证 | fixed | build |
 | BUG-592 | 拖到未缓存位置后画面卡在同一帧循环、进度条不更新（对不可 seek 位置反复写 currentTime 自激） | open | shell |
 | BUG-593 | 剧集详情页在 1200×780 基准下排版不成立：竖版图组吃掉半屏，来源/剧集列表被推到折叠线以下 | fixed | shell |

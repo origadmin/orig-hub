@@ -389,14 +389,29 @@ export function listDirs(path?: string): Promise<FsDirListing> {
  * TTL 内复用，过期后下一次调用重新拉取。写配置后立即 `invalidateConfig()` 保证回读最新。
  */
 const CONFIG_TTL_MS = 4000
+/**
+ * 最小重拉间隔（用户报「config 双请求爆炸」防御）：即便缓存被 `invalidateConfig()`
+ * 清空或因失败被清空，也限制**最小重拉间隔**，避免出现「5 次请求挤在 219ms 内」的
+ * 突发。正常稳态下 TTL(4s) 已足够；此下限只在失败重试 / 频繁失效时兜底，把峰值速率
+ * 压到 ≤1 次/秒，杜绝把 daemon 打崩后的重试雪崩。
+ */
+const CONFIG_MIN_INTERVAL_MS = 1000
 let configCache: { p: Promise<DaemonConfig>; at: number } | null = null
+let configLastAttempt = 0
 
 export function getConfig(): Promise<DaemonConfig> {
   const now = Date.now()
   if (configCache && now - configCache.at < CONFIG_TTL_MS) return configCache.p
+  // 冷却中且尚有可用缓存（在途或近期成功）：复用之，不发起新请求。
+  if (now - configLastAttempt < CONFIG_MIN_INTERVAL_MS && configCache) return configCache.p
+  return startConfigFetch(now)
+}
+
+function startConfigFetch(now: number): Promise<DaemonConfig> {
+  configLastAttempt = now
   const p = request<DaemonConfig>('/api/config')
   configCache = { p, at: now }
-  // 失败不缓存：下一次调用可重试，避免把「一次性的网络抖动」误当成「配置不可达」。
+  // 失败不缓存：下一次调用可重试，但受 CONFIG_MIN_INTERVAL_MS 兜底，不会雪崩。
   p.catch(() => {
     if (configCache?.p === p) configCache = null
   })
@@ -734,63 +749,98 @@ export interface ActivityDelta {
  */
 export type DownloadEventPayload = DownloadStatus | DownloadStatus[] | ActivityDelta
 
+/**
+ * **单 EventSource + 本地扇出总线**（用户报「events 双请求爆炸」根因修复）。
+ *
+ * 旧实现：每个 `subscribeEvents()` 调用都 `new EventSource` 开一条**独立**长连接。
+ * store 的 `init()` 走 `sseUnsub` 单例守卫只开一条，但 `MediaLibraryPanel` 等组件
+ * 直接调 `subscribeEvents` 绕过了守卫 ⇒ 每挂载一处就多一条连接；StrictMode 双挂 +
+ * HMR 重跑还会叠加。浏览器同源 6 连接上限被 SSE 打满后，连 `getConfig()` 的 fetch
+ * 都拿不到槽位 → 超时失败 → 重试风暴（config 也被拖崩）。
+ *
+ * 现在：全应用**只有一条** EventSource，由本模块级总线持有；所有消费方（store /
+ * MediaLibraryPanel / 未来任何组件）都只是「在总线上挂一个监听」，引用计数管理
+ * 连接生命周期（≥1 监听才开，0 监听才关）。「多条 SSE 连接」从构造上不可能出现。
+ */
+interface BusListener {
+  onEvent: (evt: { event: string; data: DownloadEventPayload }) => void
+  onOpen?: () => void
+  onError?: (err: Error) => void
+}
+interface EventBus {
+  listeners: Map<number, BusListener>
+  es: EventSource | null
+  closed: boolean
+  retryMs: number
+  timer: number | undefined
+}
+let eventBus: EventBus | null = null
+let busSeq = 0
+
+const SSE_EVENT_NAMES = [
+  'progress',
+  'completed',
+  'error',
+  'paused',
+  'resumed',
+  'deleted',
+  'activity',
+] as const
+
+function busConnect(bus: EventBus) {
+  if (bus.closed) return
+  const es = new EventSource(`${daemonBase()}/api/events`)
+  bus.es = es
+  es.onopen = () => {
+    bus.retryMs = 1000
+    for (const l of bus.listeners.values()) l.onOpen?.()
+  }
+  for (const name of SSE_EVENT_NAMES) {
+    es.addEventListener(name, (msg) => {
+      let data: DownloadEventPayload
+      try {
+        data = JSON.parse((msg as MessageEvent).data as string) as DownloadEventPayload
+      } catch {
+        return // 忽略无法解析的消息
+      }
+      for (const l of bus.listeners.values()) l.onEvent({ event: name, data })
+    })
+  }
+  es.onerror = () => {
+    es.close()
+    bus.es = null
+    if (!bus.closed) {
+      for (const l of bus.listeners.values()) l.onError?.(new Error('SSE connection lost'))
+      bus.timer = window.setTimeout(() => busConnect(bus), bus.retryMs)
+      bus.retryMs = Math.min(bus.retryMs * 2, 60000)
+    }
+  }
+}
+
+function busTearDown(bus: EventBus) {
+  bus.closed = true
+  if (bus.timer) window.clearTimeout(bus.timer)
+  bus.es?.close()
+  bus.es = null
+  eventBus = null
+}
+
 export function subscribeEvents(
   onEvent: (evt: { event: string; data: DownloadEventPayload }) => void,
   onOpen?: () => void,
   onError?: (err: Error) => void,
 ): () => void {
-  let closed = false
-  let retryMs = 1000
-  let timer: number | undefined
-  let es: EventSource | null = null
-
-  // daemon 发送的是命名事件：progress/completed/error/paused/resumed/deleted
-  // `activity`（BUG-505 建立，BUG-520 升级为**差分载荷** `ActivityDelta`）：
-  // 载荷写明「哪些行变成什么」，消费方按行合并即可，不必回拉全量。
-  const EVENT_NAMES = [
-    'progress',
-    'completed',
-    'error',
-    'paused',
-    'resumed',
-    'deleted',
-    'activity',
-  ] as const
-
-  const handle = (event: string) => (msg: MessageEvent) => {
-    try {
-      const data = JSON.parse(msg.data as string) as DownloadEventPayload
-      onEvent({ event, data })
-    } catch {
-      // 忽略无法解析的消息
-    }
+  if (!eventBus) {
+    eventBus = { listeners: new Map(), es: null, closed: false, retryMs: 1000, timer: undefined }
   }
-
-  const connect = () => {
-    if (closed) return
-    es = new EventSource(`${daemonBase()}/api/events`)
-    es.onopen = () => {
-      retryMs = 1000
-      onOpen?.()
-    }
-    for (const name of EVENT_NAMES) {
-      es.addEventListener(name, handle(name))
-    }
-    es.onerror = () => {
-      es?.close()
-      es = null
-      if (!closed) {
-        onError?.(new Error('SSE connection lost'))
-        timer = window.setTimeout(connect, retryMs)
-        retryMs = Math.min(retryMs * 2, 60000)
-      }
-    }
-  }
-
-  connect()
+  const bus = eventBus
+  const id = ++busSeq
+  bus.listeners.set(id, { onEvent, onOpen, onError })
+  // 仅当当前既无在途连接、也无重连计时器时才发起；否则复用现有连接（监听已登记，
+  // 连接就绪 / 重连成功后会自然广播给本监听）。
+  if (!bus.es && bus.timer === undefined) busConnect(bus)
   return () => {
-    closed = true
-    if (timer) window.clearTimeout(timer)
-    es?.close()
+    bus.listeners.delete(id)
+    if (bus.listeners.size === 0) busTearDown(bus)
   }
 }
