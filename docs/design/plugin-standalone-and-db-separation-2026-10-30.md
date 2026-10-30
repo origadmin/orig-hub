@@ -1,211 +1,267 @@
-# 插件独立化 / 插件安装标准 / DB 分离 —— 方案与处置
+# 插件独立化 / 安装标准 / 统一模板渲染 / 数据归属 —— 方案与处置（定稿）
 
-- 状态: 待拍板（设计定稿候选）
+- 状态: 已拍板（2026-10-30），交接实施
 - 日期: 2026-10-30
-- 触发: 用户提出「接口分离是一点，还有数据库分离，准备把 TG 插件完全剥离开，要做些什么？插件安装需要标准，相当于插件是单独的项目，后端是 bin，前端采用通用标准方式，所有插件同一套，前端不需要改任何就能支持扩展，规避单页前端扩展问题。」
-- 关联: BUG-238（插件化 epic）、BUG-521（type model）、BUG-358（插件注册表契约）、BUG-581（binary tool 安装器，与本档区分）、M-P0～M-P4（plugin-system-roadmap）、interfaces.md §1.6/§1.7。
+- 关联: BUG-238（插件 epic）、BUG-521（type model）、BUG-358（注册表契约）、BUG-581（binary tool 安装器，与本档区分）、M-P0～M-P4（plugin-system-roadmap）、interfaces.md §1.6/§1.7。
+- 参考实现: FluxDown v0.6.0（declarative host-rendered UI / manifest / 内容寻址包）、Motrix v2（capability 权限 / 两步安装 / settings schema）。
 
 ---
 
-## 0. 结论先给
+## 0. 结论
 
-1. **方向正确且已有地基**：`PluginSpec{id,label,kind,provides}` + `PLUGINS` 注册表 + `/api/plugins/:id/{enabled,restart}` + `/api/config.plugins[]` + 前端按 `id` 泛化（BUG-358）已存在；interfaces §1.6（pull/push）、§1.7（四 kind）已定契约。
-2. **还差三块才能达到「插件是独立项目、装上即用、前端零改动」**：
-   - 注册表是**编译期 `const PLUGINS`**（`routes.rs:1144`）→ 装新插件必须改 Rust 重编译；
-   - **无插件包/清单标准**（无 `plugin.toml`、无磁盘发现、无安装/卸载端点）；
-   - **前端导航是封闭枚举**（`nav/index.ts:22` 固定 `files|download|tg|share|settings`）+ MainLayout 静态挂组件 + **无声明式渲染器** → 插件无法自带页面。
-3. **DB 物理已分，但语义耦合**：daemon 自有 `engine_tasks.db` 在 `<data_dir>/`，TG 在 `<data_dir>/tg/store.db`；错在 `tg_data_dir()`（`state.rs:1216`）**靠探测 `tg/store.db` 存在性来选数据目录**——TG 剥走后 daemon 数据目录会选错。
-4. **硬约束（决定前端标准形态）**：壳前端编译期内嵌（`tauri.conf.json frontendDist=../dist`），插件自带 JS/HTML/DOM 在「前端零改动」下**不可能生效**。所以「通用前端标准」唯一可行形态 = **声明式 UI schema（插件出 JSON，宿主通用渲染器渲染）**，即 M-P4/S1 已拍板的 FluxDown 同构；iframe 仅在未来「必须真实 DOM」时降级启用，届时另批。
+1. **「统一模板渲染」好做**，而且是四条路里成本最低、最安全的一条：插件只出**声明式 JSON 模板**，宿主一套 `TemplateRenderer` 渲染（admin 表数据统一化同构），**前端代码零改动**。
+2. **「为什么探测 TG 的库」——逻辑确实错**。根因不是路径，是**归属倒置**：daemon 用插件的数据文件存在性决定 daemon 自己的数据目录。正确做法：daemon 数据目录无条件自持；插件就绪由**插件自己的接口自报**，daemon 永不读/探插件数据。
+3. **「插件是独立 APP，为什么混入」——对**。当前有 4 处把插件编进宿主代码（编译期注册表、`tg:` 硬编码、探库选目录、前端固定 tg 域）。本档的目标就是把插件从「代码」降为「配置 + 进程」，宿主只认契约。
+4. **不引入 QuickJS/iframe**：前端编译期内嵌，插件 JS 要被沙箱解释器执行（FluxDown 走的就是 QuickJS），成本与安全面都大；orig-hub 选 **JSON 模板 + 宿主渲染**，零沙箱、跨端天然一致。
 
 ---
 
-## 1. 现状盘点（已有什么，避免重复造）
+## 1. 拍板记录（2026-10-30，逐条定稿）
 
-| 能力 | 位置 | 状态 |
+| # | 议题 | 定稿 | 说明 |
+|---|---|---|---|
+| D1 | 插件发现 | **A：统一 `<app_data_dir>/plugins/` 路径 + 注册表配置文件，不扫盘** | daemon 只读注册表文件，不遍历目录；安装=写注册表 + 落目录 |
+| D2 | 前端形态 | **A：统一插件模板渲染（声明式 JSON → 宿主渲染），前端零改动** | 与「统一插件模板」同义，不冲突（见 §3） |
+| D3 | 数据/DB | **A：拆 `app_data_dir()` / `plugin_data_dir(id)`；daemon 不探测插件数据，就绪由插件自报** | 归属边界优先于目录搬家（见 §5） |
+| D4 | 安装器 | **A：独立插件安装器，参考 FluxDown + Motrix** | 与 BUG-581（工具下载器）语义分开（见 §4.4） |
+
+---
+
+## 2. 三点纠偏（回答用户提问）
+
+### 2.1 「为什么探测 TG 的库？逻辑有问题」——根因是归属倒置
+
+**错误写法（我上一版）**：把重心放在「把 `tg/store.db` 搬到 `plugins/tg/data/`」，把搬目录当成了 DB 分离。
+
+**真实缺陷（代码实证）**：
+- `orig-daemon/src/state.rs:1216 tg_data_dir()`：在 `%APPDATA%/com.origadmin.orighub` 与 `%LOCALAPPDATA%/OrigHub` 两个候选里，**用 `tg/store.db` 是否存在来选目录**（`:1235` 同类判断）。
+- 即：**daemon 自己的数据目录，由插件的数据文件决定**。TG 一剥走，daemon 选目录就直接错。
+
+**正确原则（数据归属 = 谁产生谁拥有）**：
+- daemon 拥有 `engine_tasks.db` 与 `app_data_dir()`，**无条件**，不探测任何插件文件；
+- 插件拥有自己的全部数据（DB / 会话 / 配置），**自己打开、自己判断就绪**；
+- daemon 需要知道插件「能不能用」时，只读插件 `/api/plugin/health`（或 service 型 `/api/tg/session`）自报的 `SourceHealth{available,…}`，**不看文件、不读库**。
+
+**结论**：TG 的数据在插件之外确实不需要——daemon 现有的 TG 相关行为只有「HTTP 代理 + 把数据目录路径注入子进程」，`store.db` 的存在性探测是唯一越界处，删掉即可，不丢任何能力。
+
+### 2.2 「插件是独立 APP，为什么混入」——混入点清单
+
+| 混入点 | 位置 | 性质 |
 |---|---|---|
-| 插件注册表 | `orig-daemon/src/routes.rs:1129` `PluginSpec`，`:1144` `PLUGINS` | 存在，但**编译期 const** |
-| 插件启停/重启 | `/api/plugins/:id/enabled`、`/api/plugins/:id/restart`（routes.rs:2010） | 存在 |
-| 插件态下发前端 | `/api/config.plugins[]`（id/label/enabled/kind） | 存在，前端按 id 泛化（BUG-358） |
-| 数据供给契约 | interfaces.md §1.6 pull（`/api/plugin/{tasks,health,control}`）/ push（`/api/plugins/:id/push`） | 已定契约，M-P1 待落地 |
-| 四类型模型 | interfaces.md §1.7 `service/binary/library/script` | 已定 |
-| TG 监督自愈 | `tg_supervise`（daemon） | 存在，硬编码 tg（M-P1 待泛化） |
-| binary tool 安装 | `orig-tg/src/installer.rs`（ffmpeg/yt-dlp） | 存在（**这是「工具」安装，不是「插件」安装**） |
-| daemon 自有 DB | `task_store.rs` → `<data_dir>/engine_tasks.db` | 存在 |
-| TG 自有 DB | `<data_dir>/tg/store.db`、`session.session`、`config.json` | 存在，路径由 daemon 经 env 传给 tg |
-| 前端导航 | `nav/index.ts:22` 固定 5 域枚举 + MainLayout 静态挂组件 | **静态，是零改动障碍** |
-| 声明式渲染器 | 无 | **缺失** |
+| 插件身份编进 daemon 代码 | `routes.rs:1144 const PLUGINS` | 编译期 const，装新插件要改 Rust 重编译 |
+| daemon 认识插件名 | `collect()` / `tg_control()` / `source_health()` / `tg_supervise()` 四处 `tg:` 硬编码 | 换成第二个插件要复制这四处 |
+| daemon 用插件数据决定自身路径 | `state.rs:1216/1235` 探 `tg/store.db` | 归属倒置 |
+| 前端认识插件 | `nav/index.ts:22` 固定 `tg` 域 + `MainLayout` 静态挂 `TgPanel` | 插件页面写死在前端 |
+
+**去混入后的边界**：
+- 插件 = 独立进程（bin）+ 独立 `plugin.toml`（能力声明）+ 独立 data 目录 + 独立就绪判定；
+- daemon = 注册表（读配置）、生命周期（spawn/health/restart）、代理（`/api/plugin/:id/*`）、聚合（activity）——**不读插件数据、不写插件名分支**；
+- 前端 = 动态 TAB（来自注册表）+ 模板渲染（来自插件 JSON）——**不认识任何具体插件**。
+
+### 2.3 「统一模板好做不好做」——好做，见 §3
 
 ---
 
-## 2. 插件包与清单标准（新增，核心）
+## 3. 统一模板渲染（D2 落地，回答「好做不好做」）
 
-### 2.1 插件项目形态（用户要的「单独项目」）
-
-一个插件 = 一个独立项目/仓库，构建产物固定为：
+### 3.1 你描述的流程 = 标准四步
 
 ```
-plugins/<id>/
-├── plugin.toml          # 清单（唯一权威声明，daemon 只读它）
-├── bin/
-│   └── <entry>.exe      # 后端 bin（kind=service/binary 必填；library 为 .dll）
-└── data/                # 运行时数据目录（首次启用时创建，卸载默认保留）
-    ├── store.db         # 插件自有 DB（插件自己开，daemon 不读）
-    └── ...
+插件 enabled → 注册表出现 TAB 项 → 点 TAB → GET /api/plugin/:id/ui/{page}
+            → 返回 JSON 模板 → 宿主 TemplateRenderer 渲染（表格/详情/表单/看板）
 ```
 
-> `data/` 是**运行时生成**，不随包分发；分发物只含 `plugin.toml + bin/`（+ 可选 `assets/`）。
+### 3.2 为什么好做
 
-### 2.2 清单 `plugin.toml`（Schema 草案，字段即契约）
+- 壳前端已有完整组件库（Tailwind + Radix/shadcn），`TemplateRenderer` 只是**类型 → 现有组件**的映射，不新建视觉体系；
+- 「admin 表数据渲染统一化」本质就是 schema 驱动表格，业界成熟（ProTable / Ant Design Table 的 `columns + dataSource + actions` 同构）；
+- 不需要插件 JS 运行时（省掉 QuickJS 沙箱、SSRF、熔断那一整套），安全面最小。
+
+### 3.3 模板 Schema（最小集）
+
+```jsonc
+{
+  "id": "main",
+  "title": "Telegram",
+  "layout": "table",                       // table | detail | form | dashboard
+  "dataSource": { "path": "/api/plugin/tg/tasks", "pagination": true },
+  "columns": [
+    { "key": "name",   "label": "名称", "type": "text" },
+    { "key": "status", "label": "状态", "type": "badge" },
+    { "key": "progress", "label": "进度", "type": "progress" },
+    { "key": "size",   "label": "大小", "type": "bytes" }
+  ],
+  "actions": [
+    { "id": "retry", "label": "重试", "method": "POST",
+      "path": "/api/plugin/tg/control", "body": { "native_id": "$row.id", "action": "retry" } }
+  ],
+  "settings": { "schema": "ui/settings.json" }   // 可选：设置页签，同 schema 渲染
+}
+```
+
+**四个内置布局渲染器**（同一份 schema 驱动）：
+- `table`（列表/表格 + 行动作，admin 同构）
+- `detail`（键值详情 + 分组）
+- `form`（设置/提交表单，字段类型 text/password/select/toggle/number）
+- `dashboard`（卡片/tiles + 统计 + 进度）
+
+**约束（保证前端零改动仍安全）**：
+- `dataSource.path` / `actions.path` 只允许 `/api/plugin/:id/*`（daemon 代理），不暴露任意 URL；
+- 组件白名单固定（title/badge/progress/callout/table/form/markdown/code/list/link/button），**不接受可执行 JS**；
+- 超出白名单的展示需求 → 走 `markdown`/`code` 兜底，或后续另批 iframe 降级（非本期）。
+
+### 3.4 动态导航（前端唯一改动，一次性）
+
+- `nav/index.ts` 的 `ViewId` 放宽为 `string`，内置域保留常量，插件域用 `plugin:<id>`；
+- 侧栏 = 内置项 ∪ 注册表里 `enabled=true` 且 `ui.nav` 存在的插件项（按 `order`）；
+- `MainLayout` 增加一个兜底分支 `<PluginPage pluginId pageId />`，渲染 `TemplateRenderer`；
+- **这是一次性的前端改造，之后新增插件 `git diff = 0`**。
+
+---
+
+## 4. 插件包与安装标准（D1 + D4）
+
+### 4.1 统一路径 + 注册表配置（不扫盘）
+
+```
+<app_data_dir>/plugins/
+├── plugins.toml                 # 唯一注册表（daemon 只读它，不遍历目录）
+├── tg/
+│   ├── plugin.toml              # 清单（身份/能力/UI 声明）
+│   ├── bin/orig-tg.exe
+│   └── data/                    # 运行时数据（插件自己开）
+└── <other>/...
+```
+
+`plugins.toml`（注册表 = 已安装集合 + 启停状态，**不含能力声明**）：
 
 ```toml
-id = "tg"                     # 稳定标识，全局唯一，前端按它取
-label = "Telegram"            # 展示名（界面文案唯一来源）
+[[plugin]]
+id = "tg"
+path = "tg"            # 相对 plugins/ 的目录名
 version = "0.3.0"
-kind = "service"              # service | binary | library | script（interfaces §1.7）
-provides = ["tasks", "health", "control"]   # interfaces §1.6
+enabled = true
+sha256 = "…"           # 安装包内容哈希（来源可核）
 
-# --- 后端启动（kind=service）---
-[entry]
-type = "exe"                  # exe | dll | script
+[[plugin]]
+id = "ffmpeg"
+path = "ffmpeg"
+version = "7.1"
+enabled = true
+```
+
+**纪律**：
+- daemon 启动只读 `plugins.toml`，按 `path` 读对应 `plugin.toml`；**不遍历 `plugins/` 目录**（用户裁定：不扫盘）；
+- 内置首方插件（tg/ffmpeg/yt-dlp）首次启动 **seed** 进 `plugins/` + 注册表，此后与第三方插件同一机制，不再有编译期特权；
+- 注册表是唯一真相源；目录里存在但注册表没有的，视为未安装（不自动发现）。
+
+### 4.2 清单 `plugin.toml`
+
+```toml
+id = "tg"
+label = "Telegram"
+version = "0.3.0"
+kind = "service"                         # service | binary | library | script（interfaces §1.7）
+provides = ["tasks", "health", "control"]# interfaces §1.6
+
+[entry]                                  # kind=service/binary
+type = "exe"
 path = "bin/orig-tg.exe"
-args = ["--port", "{port}"]   # {port} / {data_dir} 由 daemon 注入
-health = { path = "/api/tg/session", timeout_ms = 3000, interval_ms = 2000 }
-port = { mode = "fallback", preferred = 19787 }   # 无兜底→改顺延，见 §5.3
+args = ["--port", "{port}", "--data", "{data_dir}"]
+health = { path = "/api/tg/session", timeout_ms = 3000 }
+port = { mode = "fallback", preferred = 19787 }
 
-# --- 数据供给（pull 端点由插件实现，daemon 代理）---
-[provides.tasks]
-path = "/api/plugin/tasks"
-
-# --- 前端声明式 UI（宿主通用渲染器消费，见 §3）---
 [ui]
-nav = { icon = "telegram", order = 30, label_key = "plugin.tg.label" }
+nav = { icon = "telegram", order = 30, label = "Telegram" }
 
 [[ui.pages]]
 id = "main"
 title = "Telegram"
-schema = "ui/main.json"       # 页面组件树（声明式，非可执行 JS）
+template = "ui/main.json"                # 声明式模板（§3.3）
 ```
 
-**字段纪律**：
-- `id` 一旦发布不可改（DB 目录、插件行 `kind` 都按它绑定）。
-- `kind` 决定装载方式（§1.7 表），未知 kind 拒绝启用并回 `{error}`（M-P1 已定）。
-- `ui.*` 只允许**声明式 JSON**（组件树），**不允许**可执行 JS/DOM——这是前端零改动的前提（见 §3.1）。
-- 权限（script 型）按 M-P4/S2 的「基础面 + 逐项授权」写入清单，装上默认停用。
-
-### 2.3 安装 / 卸载 / 更新（标准流程）
+### 4.3 安装 / 卸载 / 更新
 
 | 动作 | 端点 | 流程 |
 |---|---|---|
-| 安装 | `POST /api/plugins/install`（body=本地包路径或上传 zip） | 解压到临时→校验 `plugin.toml` + `id` 合法性 + 文件哈希→落 `plugins/<id>/`→登记注册表（**默认 `enabled=false`**）→返回待授权 |
-| 授权启用 | `PUT /api/plugins/:id/enabled`（既有） | 首次启用弹权限清单（S2），用户确认→spawn→探活 |
-| 卸载 | `DELETE /api/plugins/:id` | 停进程→反注册→删 `bin/` + `plugin.toml`→`data/` 询问保留/删除 |
-| 更新 | `POST /api/plugins/:id/update` | 校验新版本→停→换 `bin/`→迁移（如需要）→重启→权限新增重问（S2） |
+| 安装 | `POST /api/plugins/install`（本地包 `.ohplug`） | 校验清单 + id 合法 + sha256 → 解压到 `plugins/<id>/` → **追加注册表**（默认 `enabled=false`）→ 待授权 |
+| 启用 | `PUT /api/plugins/:id/enabled`（既有） | 首启用授权（能力清单）→ spawn → 探活 |
+| 卸载 | `DELETE /api/plugins/:id` | 停进程 → **删注册表项** → 删 `plugin.toml`+`bin/` → `data/` 询问保留 |
+| 更新 | `POST /api/plugins/:id/update` | 校验新包 → 停 → 替换 → 更新注册表 version/sha → 重启；新增权限重问 |
 
-**信任模型（沿用 S3 已拍板）**：仅本地导入 + 来源/哈希展示；远程市场默认禁。**与 BUG-581 区分**：BUG-581 的 installer 是「binary tool（ffmpeg/yt-dlp）下载器」，本档是「插件包安装器」，两者不合并、复用安装态机但语义分开。
+**包格式**：`.ohplug` = zip（`plugin.toml` + `bin/` + `ui/*.json`），整包 sha256 内容寻址（FluxDown `.fxplug` 同构）；仅本地导入 + 来源/哈希展示（S3 已定），远程市场默认禁。
 
-### 2.4 daemon 运行时发现（替换编译期 const）
+### 4.4 与 BUG-581 的边界
 
-- `PLUGINS` 由「**内置静态表 ∪ `plugins/` 目录扫描**」合并而成；内置表保留 TG/ffmpeg/yt-dlp 作为随应用分发的第一方插件（迁移期），第三方插件走磁盘。
-- 扫描时机：启动时 + `POST /api/plugins/reload`（安装/卸载后触发）。
-- 注册表结构体从 `&'static str` 改为拥有所有权的 `String`（磁盘来源无法 `'static`）；编译期 const 仅作为种子。
-- **验收判据（沿用 M-P3）**：装一个新插件只放 `plugins/<id>/`，不改任何 Rust/前端代码，`/api/plugins` 自动出现、前端导航自动出现、页面可渲染。
-
----
-
-## 3. 前端通用标准（零改动扩展，核心）
-
-### 3.1 硬约束（必须先接受）
-
-壳前端编译期内嵌（`frontendDist=../dist`）。**插件无法向前端注入可执行代码**（无 plugin JS/DOM 加载通道，且不应开）。因此：
-
-- ✅ 允许：插件提供**声明式组件树 JSON**（标题/徽标/进度条/callout/表格/表单/Markdown/代码块…），由宿主通用渲染器渲染。
-- ❌ 禁止：插件自带 React 组件 / HTML / iframe 注入（除非未来另批 iframe 降级方案）。
-
-> 这不是限制，是「前端零改动」的唯一实现路径：只有数据化 UI 才能在编译期固定的前端里被通用渲染。
-
-### 3.2 两块改造
-
-**① 动态导航（替换固定枚举）**
-- 现状：`nav/index.ts:22` `ViewId = 'files'|'download'|'tg'|'share'|'settings'`，MainLayout 静态 `switch` 挂组件。
-- 改造：`ViewId` 放宽为 `string`（内置域保留常量，插件域用 `plugin:<id>`）；侧栏项 = 内置项 ∪ `plugins[].ui.nav`（按 `order` 排序）；`MainLayout` 增加 `<PluginPage pluginId=… pageId=… />` 兜底分支，从注册表取 schema 渲染。
-- 纪律：主 NAVI 数量标准化（BUG-314）不破——插件项归「插件」分组下，不混入下载/文件树。
-
-**② 声明式渲染器（新增 `components/plugin/PluginPage.tsx` + `SchemaRenderer.tsx`）**
-- 输入：`GET /api/plugin/:id/ui/{pageId}` 返回的组件树 JSON。
-- 组件白名单（先做最小集）：`title / badge / progress / stats / callout / table / form / markdown / code / list / link / button`。
-- 事件：`button` / `form.submit` 绑定到 `POST /api/plugin/:id/control`（标准动作端点），**不暴露任意 URL**。
-- 数据绑定：组件树内的 `dataSource` 只能引用 `/api/plugin/:id/*` 标准端点（daemon 代理），前端不拼任意后端地址。
-
-### 3.3 「前端零改动」判据（可执行断言）
-
-1. 新插件 `plugins/<id>/` 放好 → `POST /api/plugins/reload` → `/api/plugins` 出现该 id；
-2. 前端代码 `git diff --stat` = 0；
-3. 侧栏出现插件项，点击渲染出 `ui/main.json` 的组件树；
-4. 数据来自该插件 `/api/plugin/*` 并经 daemon 代理；
-5. 把 TG 换成试验桩 BB（M-P3）同样成立。
+- BUG-581 的 `installer.rs` = **binary tool 下载器**（ffmpeg/yt-dlp 从分发源拉 exe）；
+- 本档 = **插件包装器**（校验 + 落目录 + 注册表 + 授权）；
+- 两者复用「安装态机（idle/downloading/extracting/verifying/done/error）」但不合并，语义分开。
 
 ---
 
-## 4. 数据库分离（要做的事）
+## 5. 数据归属与 DB 分离（D3）
 
-### 4.1 目标布局
+### 5.1 归属表
 
-```
-<app_data_dir>/                    # 应用级（daemon 自有，TG 剥走不受影响）
-├── engine_tasks.db                # daemon 任务库（不动，留根）
-└── plugins/                       # 所有插件数据，一插件一目录
-    ├── tg/
-    │   ├── data/
-    │   │   ├── store.db           # TG 媒体库（TG 自己开）
-    │   │   ├── session.session
-    │   │   └── config.json
-    │   └── plugin.toml / bin/
-    └── <other>/data/...
-```
+| 数据 | 归属 | 位置 | daemon 可否读 |
+|---|---|---|---|
+| daemon 任务库 | daemon | `<app_data_dir>/engine_tasks.db` | 是（自己的） |
+| 插件数据（store.db/会话/配置） | **插件** | `<app_data_dir>/plugins/<id>/data/` | **否**（永不打开、永不探测） |
+| 媒体库根 | 下载域（派生） | `<下载根>/.orighub/library` | 不受本档影响（BUG-323 规则） |
 
-### 4.2 去耦合（关键改动）
+### 5.2 改动清单
 
 | 现症 | 改动 |
 |---|---|
-| `tg_data_dir()`（`state.rs:1216`）靠探测 `<c>/tg/store.db` 存在性选目录 | 拆为 `app_data_dir()`（应用级，**不探测任何插件库**）+ `plugin_data_dir(id)`（`<app_data_dir>/plugins/<id>`）。`tg_data_dir()` 仅在 TG 插件内部使用或删除。 |
-| daemon `TaskStore::open(tg_data_dir())` → `engine_tasks.db` 落在**以 tg 命名语义**的目录 | 改为 `TaskStore::open(app_data_dir())`，与 TG 无关。 |
-| `tg_db_path`/`tg_session_path` 由 daemon 计算并 env 传给 tg | 改为 `plugin_data_dir("tg")` 派生，继续经 `ORIG_TG_DB`/`ORIG_TG_SESSION` 注入（**daemon 仍不打开 TG 的库**，只传路径——此纪律保持）。 |
-| daemon 存在 `c.join("tg").join("store.db").exists()` 目录选择探测（state.rs:1235） | 删除（正是 TG 剥走后选错目录的根因）。 |
+| `state.rs:1216 tg_data_dir()` 探 `tg/store.db` 选目录 | 新增 `app_data_dir()`（**无条件**，不探测任何插件文件）；`tg_data_dir()` 降级为 `plugin_data_dir("tg")` 或删除 |
+| `state.rs:1235 c.join("tg").join("store.db").exists()` | **删除**（归属倒置的根因） |
+| `TaskStore::open(tg_data_dir())` | 改 `TaskStore::open(app_data_dir())` |
+| daemon 计算 tg 的 db/session 路径并 env 注入 | 改为注入 `plugin_data_dir("tg")` 根（`ORIG_PLUGIN_DATA`）；插件内部自己布局（`store.db`/`session.session`/`config.json`） |
+| 迁移 | `<app_data_dir>/tg/*` → `<app_data_dir>/plugins/tg/data/*`；幂等、备份、失败不删源、可回滚 |
 
-### 4.3 迁移（存量）
+### 5.3 就绪判定（替代探库）
 
-- 一次性迁移：`<app_data_dir>/tg/{store.db,session.session,config.json}` → `<app_data_dir>/plugins/tg/data/`。
-- 幂等 + 可回滚：目标已存在则跳过；迁移前 `copy` 备份；失败不删源。
-- 与 BUG-323 库根派生规则不冲突（`store.db` 是插件元数据库，**不是**媒体库根；媒体库根仍派生自下载根 `<下载根>/.orighub/library`，不动）。
-- 迁移判据：迁移后 TG 媒体条数、会话、配置一致；daemon 重启后选中同一 `app_data_dir`。
-
-### 4.4 跨库纪律
-
-- **禁止 daemon 直接打开任何插件 DB**（现状已满足：daemon 对 TG 只 HTTP 代理 + env 传路径）。保持并写成断言：daemon 源码中不得出现 `Store::open(plugin_data_dir(...))`。
-- 插件间禁止 DB join——跨插件数据只能经 daemon 的 `activity` 聚合（§1.6 已定）。
+- 插件自检（配置可读、会话存在、DB 可打开）→ 通过 `/api/plugin/health` 返回 `SourceHealth{available, reason}`；
+- daemon 聚合只看 health（`activity.rs` 五铁律⑤：不可达 ⇒ `available=false`，聚合端点恒 200）；
+- **不引入任何「daemon 检查插件文件」的旁路**。
 
 ---
 
-## 5. 工作分解与排期（要做些什么）
+## 6. 参考实现（FluxDown / Motrix 对照）
 
-| 阶段 | 内容 | 判据 | 前置 |
+| 维度 | FluxDown v0.6.0 | Motrix v2 | orig-hub 采纳 |
 |---|---|---|---|
-| **P1 清单与发现** | `plugin.toml` schema + 磁盘扫描 + `PLUGINS` 内置∪磁盘合并 + `/api/plugins/reload` | 放目录即出现在 `/api/plugins`，不改 Rust | 无 |
-| **P2 安装标准** | `POST /api/plugins/install`、`DELETE /api/plugins/:id`、`POST /api/plugins/:id/update` + 默认停用/授权 + 哈希 | 装/卸/更 全链路可跑，重装幂等 | P1 |
-| **P3 前端通用渲染** | 动态导航（`plugin:<id>`）+ `PluginPage`/`SchemaRenderer` + `/api/plugin/:id/ui/{page}` 代理 + 组件白名单 | 前端 `git diff`=0 下新插件可显示页 | P1 |
-| **P4 DB 分离与迁移** | `app_data_dir()`/`plugin_data_dir(id)` + 去探测 + TG 目录迁移脚本 | TG 剥走后 daemon 数据目录正确；存量迁移一致 | 可与 P1 并行 |
-| **P5 端口与监督泛化** | tg 固定端口→顺延兜底；`tg_supervise`→按 `PLUGINS` 泛化 | `grep '"tg:' 零命中`（M-P1 判据） | P1 |
-| **P6 handoff 验收** | 试验桩 BB 插件 + TG 剥离演练 | M-P3 判据 + §3.3 零改动判据 | P1-P5 |
+| 清单 | `manifest.json` | `motrix-plugin.json` | `plugin.toml`（Rust serde 原生） |
+| 包 | `.fxplug`（zip，sha256 整包） | `.moext`（zip） | `.ohplug`（zip + sha256） |
+| 发现 | registry 扫 plugins + builtin | registry 扫 plugins + builtin | **注册表配置文件，不扫盘**（用户裁定） |
+| 安装 | 检查 → 同意 → 装 | 检查 → 同意 → 装（两步） | 校验 → 默认停用 → 授权启用（两步） |
+| 权限 | 基础面 + 逐项授权 + 风险三档 | required/optional capabilities + 主机访问范围 | service/bin 首方受信；script 型按 M-P4/S2 逐项授权 |
+| UI | **JSX 由 QuickJS 执行，产出组件树交宿主渲染**（标题/徽标/进度/callout/表格/表单/Markdown/代码块） | settings schema 由宿主渲染 | **JSON 模板交宿主渲染**（不引入 QuickJS，见 §0.4） |
+| 设置 | manifest `settings` 声明式字段 | configuration schema | `ui/settings.json` 同 schema 渲染 |
+| 安全 | QuickJS 沙箱/预算/熔断/SSRF/fail-closed | QuickJS in Node Worker + capability bridge | 进程隔离（service/bin）；script 型后置 |
+| 市场 | GitHub 版本化 JSON 索引，多镜像 | 官方 registry + GitHub/URL/本地 | 仅本地导入（S3），市场远期 |
 
-> 与既有 roadmap 对齐：P1/P5 即 M-P1；P3 是 M-P3 的「前端零改动」落地；P2 是新增（roadmap 未覆盖安装标准）。
+**关键取舍**：FluxDown 能做「JSX 插件界面」是因为它自带 QuickJS 运行时；orig-hub 不必付这个成本——**JSON 模板 + 宿主渲染**即可覆盖 TG/下载类插件的展示需求，且天然跨 APP/WEB/API 多端一致。
 
 ---
 
-## 6. 待拍板
+## 7. 工作分解（P1→P6）
 
-| # | 因果 | 处置 | 请求 |
-|---|---|---|---|
-| 1 | 注册表是编译期 const，装新插件必须改 Rust 重编译，与「插件=独立项目」直接冲突 | A. 磁盘扫描 + 内置表兜底（推荐，本档 §2.4）；B. 维持编译期注册（放弃即装即用） | 拍板 A/B |
-| 2 | 前端内嵌，插件只能给声明式 JSON，不能自带 JS/DOM | A. 声明式渲染器 + 动态导航（推荐，M-P4/S1 已定）；B. iframe 降级（未来「必须真实 DOM」时另批） | 拍板 A/B |
-| 3 | DB 已物理分，但 `tg_data_dir()` 探测 tg 库选目录，TG 剥走会选错 | A. 拆 `app_data_dir`/`plugin_data_dir` + 迁移（推荐）；B. 暂不动（TG 不剥则无感） | 拍板 A/B |
-| 4 | 安装标准新增，与 BUG-581（工具下载器）边界 | A. 独立插件安装器，复用安装态机（推荐）；B. 合并（语义混淆） | 拍板 A/B |
+| 阶段 | 内容 | 判据 |
+|---|---|---|
+| P1 注册表与清单 | `plugins.toml` + `plugin.toml` schema；daemon 改为读注册表（不扫盘）；内置插件 seed | 改注册表即改插件集，不改 Rust |
+| P2 安装标准 | install/uninstall/update 端点 + `.ohplug` 校验 + 默认停用/授权 | 装/卸/更全链路，重装幂等 |
+| P3 模板渲染 | `TemplateRenderer` + 4 布局 + 动态导航 + `/api/plugin/:id/ui/{page}` 代理 | 前端 `git diff=0` 下新插件出 TAB + 出页面 |
+| P4 数据归属 | `app_data_dir()`/`plugin_data_dir(id)`；删探库；TG 目录迁移 | TG 剥走后 daemon 目录正确；存量一致 |
+| P5 去硬编码/端口 | `collect/control/health/supervise` 按 `provides` 路由；tg 端口顺延兜底 | `grep '"tg:'` 零命中 |
+| P6 演练 | 试验桩 BB 插件 + TG 剥离演练 | M-P3 判据 + 前端零改动判据 |
+
+---
+
+## 8. 验收判据（非恒绿）
+
+1. **不扫盘**：删掉 `plugins/` 下某目录但保留注册表项 → 该插件报「缺失」而非静默消失；删注册表项但保留目录 → 视为未安装。
+2. **零改动**：新增插件后前端 `git diff --stat` = 0，侧栏出现 TAB、页面可渲染、数据经 daemon 代理。
+3. **归属**：`grep -rn "store.db" download-engine/crates/orig-daemon/src` 不再出现「探测插件库」用法；daemon 源码无 `Store::open(plugin_data_dir(...))`。
+4. **自报就绪**：把插件进程杀掉 → `sources` 里 `available=false`（而非 daemon 报错）；插件恢复 → 自动回 `available=true`。
+5. **反证**：装回一处 `tg:` 硬编码 / 一处探库 → 判据 3 必须 FAIL（禁恒绿）。
