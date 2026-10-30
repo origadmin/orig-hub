@@ -635,14 +635,14 @@
 | BUG-611 | 来源主版本行违反 §5.2 三段式：右上角挂两个跳转按钮 + 渲染「最高质量」徽标（框 10） | fixed | shell |
 | BUG-612 | 选集行渲染来源数据（剧名 + 时长），集只应负责排序输出、显示「集」（框 4） | fixed | shell |
 | BUG-613 | 剧集改名媒体库 + 新增收藏入口 + 详情五角星标记收藏（新需求） | open | engine+shell |
-| BUG-614 | daemon 配置锁污染：`/api/config` `/api/downloads` `/api/activity` 三端点 5ms 内 panic 断连（`/health`、`/api/fs/dirs` 仍 200） | open | engine |
-| BUG-615 | 下载任务源失效后无限重试无终态 + 日志洪泛（任务 d56a9080 / linkstar-desktop.exe，status 618，431 字节） | open | engine |
+| BUG-614 | daemon 配置锁污染：`/api/config` `/api/downloads` `/api/activity` 三端点 5ms 内 panic 断连（`/health`、`/api/fs/dirs` 仍 200） | fixed | engine |
+| BUG-615 | 源失效时把 431 字节错误页当成文件下完（「无限重试」经实证为误判） | fixed | engine |
 | BUG-616 | 「播放全部」h32 与剧名 h24.75 不同高，撑高标题行并压到下方区块（图1-1） | fixed | shell |
 | BUG-617 | Tab 行动作组按钮（28px）底边压住行分隔线，实测重叠 1.5px（图1-2） | fixed | shell |
 | BUG-618 | 本集介绍位置错：在底部长条、标签与正文分居两处，应移到动作条下方「3」位置（图1-3） | fixed | shell |
 | BUG-619 | 右栏预览框未用视频抽帧（误判「引擎无端点」），改用 lib/poster 抽帧并随主源切换（图1-4，supersede 608） | fixed | shell |
 | BUG-620 | 选集行高 40px 与仅剩「第 N 集」的内容不匹配，整列表空隙过大（图1-5） | fixed | shell |
-| BUG-621 | 两颗「编辑」按钮是否收进图 2.1（Tab 行动作组）位置 —— 评估待拍板（图2.1） | open | shell |
+| BUG-621 | 剧集编辑按钮位置（「两颗编辑合并」为误读；实测已在图 2.1 位置，无需改动） | fixed | shell |
 | BUG-622 | 右栏预览框偏小且框形 16:9 与竖版素材不符，画面只剩 133px 宽（图2.2） | fixed | shell |
 | BUG-623 | 右栏按钮文案超 6 字规范（「在媒体库中查看该内容」9 字）（图2.3） | fixed | shell |
-| BUG-624 | 分集「入库标题」本身即 TG 相册组数据：10 集 title 全同「妈妈我爱你 EP1-10」（图2.4） | open | engine |
+| BUG-624 | 分集「入库标题」本身即 TG 相册组数据：10 集 title 全同「妈妈我爱你 EP1-10」（图2.4） | fixed | engine |
