@@ -5616,10 +5616,30 @@ async fn media_item_raw(
 // ---- 兼容流（BUG-208）：浏览器解不动的编码（实测整类 HEVC）按需转码 ----
 
 /// Transcode variant: None is the legacy compatibility proxy; Some is a speed FRC variant.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+///
+/// BUG-587：相等性只由 `content_key`（内容身份，见 [`proxy_content_key`]）与档位决定；
+/// `item_id` 仅用于日志、**不参与**相等性 —— 否则同一内容 hash 的多个来源会各自占坑，
+/// 两个 ffmpeg 并发写同一个 `.part`。
+#[derive(Clone, Debug)]
 struct TranscodeKey {
+    /// 仅日志展示。
     item_id: i64,
+    content_key: String,
     speed_hundredths: Option<u16>,
+}
+
+impl PartialEq for TranscodeKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.content_key == other.content_key
+            && self.speed_hundredths == other.speed_hundredths
+    }
+}
+impl Eq for TranscodeKey {}
+impl std::hash::Hash for TranscodeKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.content_key.hash(state);
+        self.speed_hundredths.hash(state);
+    }
 }
 
 type TranscodeDone = tokio::sync::watch::Receiver<bool>;
@@ -5706,7 +5726,7 @@ fn acquire_transcode_role(key: TranscodeKey) -> Role {
         return Role::Wait(rx.clone());
     }
     let (tx, rx) = tokio::sync::watch::channel(false);
-    m.insert(key, rx);
+    m.insert(key.clone(), rx);
     Role::Start(tx, Some(TranscodeSlot::new(key)))
 }
 
@@ -5721,7 +5741,7 @@ fn reclaim_transcode_slot(
 ) -> (tokio::sync::watch::Sender<bool>, Option<TranscodeSlot>) {
     let (tx, rx) = tokio::sync::watch::channel(false);
     if let Ok(mut m) = transcode_inflight().lock() {
-        m.insert(key, rx);
+        m.insert(key.clone(), rx);
     }
     (tx, Some(TranscodeSlot::new(key)))
 }
@@ -5893,17 +5913,31 @@ fn encode_profile_fingerprint(p: EncodeProfile) -> String {
 ///
 /// `speed_hundredths = None`（兼容代理）同样带指纹：它的档位由
 /// `COMPAT_ENCODE_PROFILE` 定义，改了也应失效重建。
-fn proxy_variant_for(id: i64, speed_hundredths: Option<u16>, profile: EncodeProfile) -> String {
+/// 代理与单飞的**内容身份键**（BUG-587）：有 `content_hash` ⇒ 直接用 hash ——
+/// 同一内容的多个来源（同 hash 挂源、重缓存副本等）共享同一份转码产物与同一个
+/// 单飞坑，谁转过谁都秒开；无 hash ⇒ 回退条目 id。
+fn proxy_content_key(content_hash: Option<&str>, item_id: i64) -> String {
+    match content_hash.map(str::trim) {
+        Some(h) if !h.is_empty() => h.to_string(),
+        _ => item_id.to_string(),
+    }
+}
+
+fn proxy_variant_for(
+    content_key: &str,
+    speed_hundredths: Option<u16>,
+    profile: EncodeProfile,
+) -> String {
     let fp = encode_profile_fingerprint(profile);
     match speed_hundredths {
-        Some(speed) => format!("{id}-speed-{speed}-{fp}.mp4"),
-        None => format!("{id}-{fp}.mp4"),
+        Some(speed) => format!("{content_key}-speed-{speed}-{fp}.mp4"),
+        None => format!("{content_key}-{fp}.mp4"),
     }
 }
 
 /// 当前档位下的代理变体文件名（BUG-291）。
-fn proxy_variant(id: i64, speed_hundredths: Option<u16>) -> String {
-    proxy_variant_for(id, speed_hundredths, encode_profile_for(speed_hundredths))
+fn proxy_variant(content_key: &str, speed_hundredths: Option<u16>) -> String {
+    proxy_variant_for(content_key, speed_hundredths, encode_profile_for(speed_hundredths))
 }
 
 fn speed_video_filter(speed_hundredths: u16, fps: u16) -> String {
@@ -6597,9 +6631,11 @@ async fn media_item_stream(
             &format!("create proxy dir {}: {e}", proxy_dir.display()),
         ));
     }
-    let key = TranscodeKey { item_id: id, speed_hundredths };
+    // BUG-587：键挂**内容身份** —— 同 hash 多源共享产物与单飞（谁转过谁都秒开）。
+    let content_key = proxy_content_key(item.content_hash.as_deref(), id);
+    let key = TranscodeKey { item_id: id, content_key: content_key.clone(), speed_hundredths };
     // BUG-291：变体名带编码档位指纹，档位变更 ⇒ 旧代理不再可能被命中。
-    let variant = proxy_variant(id, speed_hundredths);
+    let variant = proxy_variant(&content_key, speed_hundredths);
     let final_p = proxy_dir.join(&variant);
     let part_p = proxy_dir.join(format!("{variant}.part"));
     let stream_duration = transformed_duration(item.duration, speed_hundredths);
@@ -6644,7 +6680,7 @@ async fn media_item_stream(
         let ffmpeg = PathBuf::from(&ff_tool.path);
         let cfg = ffmpeg_config(&ffmpeg, &ff_set).await;
         // 占单飞坑：已被别人（播放/另一次烤）认领 ⇒ 直接返回 baking，不重复 spawn。
-        match acquire_transcode_role(key) {
+        match acquire_transcode_role(key.clone()) {
             Role::Wait(_) => {
                 return Ok(Json(json!({ "status": "baking" })).into_response());
             }
@@ -6737,7 +6773,7 @@ async fn media_item_stream(
         let (tx, _rx) = tokio::sync::watch::channel(false);
         Role::Start(tx, None)
     } else {
-        acquire_transcode_role(key)
+        acquire_transcode_role(key.clone())
     };
 
     // BUG-288：**先**做孤儿自愈判定。`Role::Wait` 要么直接返回响应 / 503，要么把
@@ -6780,7 +6816,7 @@ async fn media_item_stream(
                 "item {}: orphaned transcode slot (no live pump); reclaiming and restarting",
                 id
             );
-            reclaim_transcode_slot(key)
+            reclaim_transcode_slot(key.clone())
         }
         Role::Start(tx, slot) => (tx, slot),
     };
@@ -8626,7 +8662,7 @@ mod tests {
             crf: 28,
             fps: 24,
         };
-        let current_4x = proxy_variant(ID, Some(400));
+        let current_4x = proxy_variant(&ID.to_string(), Some(400));
 
         // ① 修复前的旧命名（磁盘上真实存在的陈旧代理就是这个名字）绝不能被再命中。
         assert_ne!(
@@ -8637,14 +8673,14 @@ mod tests {
         // ② 旧档位（30 fps）算出的名字 ≠ 现行档位名 ⇒ 改档位即失效重建。
         assert_ne!(
             current_4x,
-            proxy_variant_for(ID, Some(400), stale_profile),
+            proxy_variant_for(&ID.to_string(), Some(400), stale_profile),
             "BUG-291 回归：改了 fps 之后代理名不变，旧档代理仍会被命中"
         );
         // ③ crf 变了名字也要变（指纹必须覆盖 crf，不只是 fps）。
         assert_ne!(
             current_4x,
             proxy_variant_for(
-                ID,
+                &ID.to_string(),
                 Some(400),
                 EncodeProfile {
                     preset: "ultrafast",
@@ -8658,7 +8694,7 @@ mod tests {
         assert_ne!(
             current_4x,
             proxy_variant_for(
-                ID,
+                &ID.to_string(),
                 Some(400),
                 EncodeProfile {
                     preset: "veryfast",
@@ -8674,15 +8710,54 @@ mod tests {
             "代理名形状应为 `<id>-speed-<n>-<指纹>.mp4`，实际：{current_4x}"
         );
         // ⑥ 不回归秒开：指纹必须**确定性**（同参数两次调用同名），否则每次都重转。
-        assert_eq!(current_4x, proxy_variant(ID, Some(400)));
+        assert_eq!(current_4x, proxy_variant(&ID.to_string(), Some(400)));
         // ⑦ 不推翻 BUG-226：不同变体（1x 兼容代理 / 各倍速）仍各自独立成文件。
-        let compat = proxy_variant(ID, None);
+        let compat = proxy_variant(&ID.to_string(), None);
         assert_ne!(compat, current_4x);
-        assert_ne!(compat, proxy_variant(ID, Some(200)));
-        assert_ne!(proxy_variant(ID, Some(200)), proxy_variant(ID, Some(300)));
+        assert_ne!(compat, proxy_variant(&ID.to_string(), Some(200)));
+        assert_ne!(proxy_variant(&ID.to_string(), Some(200)), proxy_variant(&ID.to_string(), Some(300)));
         // ⑧ 兼容代理同样带指纹（其档位由 COMPAT_ENCODE_PROFILE 定义）。
         assert_ne!(compat, format!("{ID}.mp4"));
-        assert_eq!(compat, proxy_variant_for(ID, None, encode_profile_for(None)));
+        assert_eq!(compat, proxy_variant_for(&ID.to_string(), None, encode_profile_for(None)));
+    }
+
+    // ── BUG-587：代理与单飞挂在内容身份上（同 hash 多源共享） ─────────────
+
+    /// 同一内容 hash 的多个来源必须共享：① 同一代理变体文件名（谁转过谁都秒开）；
+    /// ② 同一个单飞坑（否则两个 ffmpeg 并发写同一个 `.part`）。无 hash 回退条目 id。
+    #[test]
+    fn bug587_same_content_hash_shares_variant_and_slot_key() {
+        let hash = "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8";
+        // ① 同 hash ⇒ 同内容键 ⇒ 同一代理文件名。
+        let a = proxy_content_key(Some(hash), 111);
+        let b = proxy_content_key(Some(hash), 222);
+        assert_eq!(a, b, "同 hash 多源必须共享同一份代理文件");
+        assert_eq!(
+            proxy_variant(&a, Some(200)),
+            proxy_variant(&b, Some(200)),
+            "同 hash 两源的变体名必须一致"
+        );
+        // ② 无 hash ⇒ 回退条目 id，不同条目互不共享。
+        assert_ne!(proxy_content_key(None, 111), proxy_content_key(None, 222));
+        // ③ 不同内容 hash 不得串味。
+        assert_ne!(a, proxy_content_key(Some(&hash.replace('a', "b")), 111));
+        // ④ 单飞键相等性只看 (content_key, speed)：同 hash 不同 item_id 仍视为
+        //    同一次转码；item_id 差异与不同档位各自的表现如下。
+        let ka = TranscodeKey { item_id: 111, content_key: a, speed_hundredths: Some(200) };
+        let kb = TranscodeKey { item_id: 222, content_key: b, speed_hundredths: Some(200) };
+        assert_eq!(
+            ka, kb,
+            "同 hash 两源必须共享单飞坑（否则双 ffmpeg 并发写同一个 .part）"
+        );
+        assert_ne!(
+            ka,
+            TranscodeKey {
+                item_id: 111,
+                content_key: ka.content_key.clone(),
+                speed_hundredths: None
+            },
+            "不同档位仍是不同变体"
+        );
     }
 
     // ── BUG-288：单飞表条目泄漏（孤儿条目永久 503） ───────────────────────
@@ -8701,13 +8776,14 @@ mod tests {
     async fn bug288_cancellation_between_insert_and_spawn_leaves_no_orphan_slot() {
         let key = TranscodeKey {
             item_id: 991_288,
+            content_key: "991288".to_string(),
             speed_hundredths: Some(400),
         };
         // 本测试独占这个 key：先清场，收尾也清场（表是进程级 static）。
         transcode_inflight().lock().expect("poisoned").remove(&key);
 
         // ① 占坑：与 handler 走同一个 `acquire_transcode_role`（不是测试内重写的副本）。
-        let (tx, slot) = match acquire_transcode_role(key) {
+        let (tx, slot) = match acquire_transcode_role(key.clone()) {
             Role::Start(tx, slot) => (tx, slot.expect("抢到坑必带出表守卫")),
             Role::Wait(_) => panic!("首个请求必须抢到坑（Start），而不是 Wait"),
         };
@@ -8736,7 +8812,7 @@ mod tests {
                 .contains_key(&key),
             "BUG-288 回归：handler 被取消后单飞表仍残留该键（无 pump 认领 ⇒ 该变体永久 503）"
         );
-        match acquire_transcode_role(key) {
+        match acquire_transcode_role(key.clone()) {
             Role::Start(_, Some(_)) => {}
             Role::Start(_, None) => panic!("重新抢到的坑必须带出表守卫"),
             Role::Wait(_) => panic!("BUG-288 回归：取消之后该键仍被视为在途 ⇒ 请求会拿到 503"),
@@ -8792,6 +8868,7 @@ mod tests {
     async fn bug288_reclaim_of_orphan_slot_keeps_single_flight() {
         let key = TranscodeKey {
             item_id: 992_288,
+            content_key: "992288".to_string(),
             speed_hundredths: Some(200),
         };
         transcode_inflight().lock().expect("poisoned").remove(&key);
@@ -8801,22 +8878,22 @@ mod tests {
         transcode_inflight()
             .lock()
             .expect("poisoned")
-            .insert(key, dead_rx);
+            .insert(key.clone(), dead_rx);
         drop(dead_tx);
         assert!(
-            matches!(acquire_transcode_role(key), Role::Wait(_)),
+            matches!(acquire_transcode_role(key.clone()), Role::Wait(_)),
             "孤儿条目在被回收前确实会让请求走 Wait —— 这正是恒 503 的来源"
         );
 
         // 回收：出表 + **重新**占坑（handler 在判定孤儿后走的就是这一步）。
-        let (_tx, slot) = reclaim_transcode_slot(key);
+        let (_tx, slot) = reclaim_transcode_slot(key.clone());
         assert!(slot.is_some(), "回收后必须持有出表守卫");
         assert!(
             transcode_inflight().lock().expect("poisoned").contains_key(&key),
             "BUG-288 回归：回收后表里没有该键 ⇒ 后续请求会各起一条 ffmpeg（单飞被打破）"
         );
         assert!(
-            matches!(acquire_transcode_role(key), Role::Wait(_)),
+            matches!(acquire_transcode_role(key.clone()), Role::Wait(_)),
             "BUG-288 回归：回收后该键没被占住 ⇒ 并发请求会各起一条 ffmpeg"
         );
 
@@ -11812,6 +11889,7 @@ mod tests {
             series_episode_no: None,
             series_episode_no_end: None,
             series_episode_count: None,
+            content_hash: None,
             bytes_presence: crate::cache::BytesPresence::Present,
         };
         // 有本地字节 → 本地。

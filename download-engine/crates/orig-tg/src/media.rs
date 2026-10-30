@@ -1893,6 +1893,10 @@ pub struct MediaItem {
     /// 条目未入剧时为 `None`。
     #[serde(rename = "seriesEpisodeCount", skip_serializing_if = "Option::is_none")]
     pub series_episode_count: Option<i64>,
+    /// 内容指纹（D24-A / BUG-309 入库；BUG-587 起流端点用它当代理与单飞的
+    /// 内容身份键 —— 同 hash 多源共享转码产物）。未算时序列化省略。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
     /// 磁盘字节真值（BUG-132）：**唯一**的「这条内容现在能不能本地播」判据。
     ///
     /// 为什么不能沿用 `file_path IS NOT NULL`：那是数据库里的**承诺**不是字节本身 ——
@@ -2686,6 +2690,7 @@ fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
         series_episode_no: r.get(17)?,
         series_episode_no_end: r.get(18)?,
         series_episode_count: r.get(19)?,
+        content_hash: r.get(20)?,
         // 占位值：**必须由调用方** `attach_bytes_presence()` 覆盖。
         // 这里填 `Missing` 而不是 `Unknown` —— `Unknown` 的语义是「stat 失败、别动状态」，
         // 用它当初始值会让「忘了探测」看起来像一次合法判定。填 `Missing` 则方向保守：
@@ -2744,7 +2749,8 @@ const ITEM_SELECT: &str = "
              ORDER BY e.season, e.episode_no LIMIT 1) AS series_episode_no_end,
            (SELECT COUNT(*) FROM media_episode e2
              WHERE e2.series_id = (SELECT e.series_id FROM media_episode e WHERE e.item_id = i.id
-                                     ORDER BY e.season, e.episode_no LIMIT 1)) AS series_episode_count
+                                     ORDER BY e.season, e.episode_no LIMIT 1)) AS series_episode_count,
+           i.content_hash
       FROM media_item i";
 
 fn order_by(sort: Option<&str>) -> &'static str {
@@ -13793,6 +13799,7 @@ mod tests {
             series_episode_no: None,
             series_episode_no_end: None,
             series_episode_count: None,
+            content_hash: None,
             // 构造时的占位值（见 `media_item_from_row` 的注释）
             bytes_presence: BytesPresence::Missing,
         }
