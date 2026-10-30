@@ -298,3 +298,4 @@
 | verify_filter_done_649.cjs | tg（筛选完成：doneAt 落库、命中数归零、历史命中仍可查、重复点不后推、置 0 重新开始） | S2 |
 | verify_tg_nav_650.cjs | tg（订阅分组默认展开 + 「监控状态」文字不再出现；含 aria-label 保留断言） | S2 |
 | verify_bug652_binary_probe.cjs | engine（二进制探针：装了就有版本/不许静默 null/probeError 与 lastError 分离/跨 60s TTL 不重新 spawn⇒延迟 <1500ms） | S2 |
+| verify_bug647_cover_visual.cjs | files（横版主图视觉留档：剧集 325 的真实 480×270 poster 在 150×9:16 槽内 dx=dy=0、object-contain、底色 rgb(39,39,42)） | S2 |
