@@ -385,12 +385,12 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
          */}
         <button
           onClick={() => onNavigate('series', { smode: 'lib-series' })}
-          title={t('files.lib.series')}
+          title={t('nav.library')}
           data-testid="nav-series"
           className={cn(rowCls(view === 'series'), 'gap-2.5', collapsed && 'justify-center px-0')}
         >
           <span className="shrink-0">{SeriesIcon}</span>
-          {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('files.lib.series')}</span>}
+          {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.library')}</span>}
           {!collapsed && counts.series > 0 ? (
             <span className="shrink-0 text-[10px] text-muted">{counts.series}</span>
           ) : null}

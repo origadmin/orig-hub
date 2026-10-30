@@ -70,6 +70,7 @@ import {
   sourceMessageUrl,
   sourceQualityText,
 } from '../../lib/mediaSources'
+import { fmtDate } from '../../lib/tgmedia'
 import {
   episodeDescriptionIsSeriesLevel,
   episodeRowTitle,
@@ -492,15 +493,11 @@ export function SeriesDetail(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missingHashIds.join(',')])
 
-  /**
-   * BUG-285：当前集的「跳回 TG 源消息」深链。
-   * 只在来源自身能解释定位符时非空（本地来源 ⇒ null ⇒ 不渲染入口）。
-   */
-  const curTgUrl = cur ? sourceMessageUrl(cur.source, cur.ref) : null
+  /* BUG-611：主版本行的 t.me 外链按钮移除（右上角不再并列两颗按钮），
+     `curTgUrl` 随之删除 —— 坐标段已给出 ref，跳转走 `curTgAt` 应用内入口。 */
   /**
    * BUG-305：当前集的 TG 源坐标（应用内跳转用）。
-   * 与 `curTgUrl` 同源同判据（解析不出 ⇒ null ⇒ 不渲染入口），
-   * 一个是 t.me 外链（次要出口），一个是应用内跳转（主入口）。
+   * 解析不出 ⇒ null ⇒ 不渲染入口（坐标段退化为纯文本）。
    */
   const curTgAt = cur ? parseSourceRef(cur.ref, cur.source) : null
 
@@ -831,18 +828,18 @@ export function SeriesDetail(props: {
   const coverPortrait = useImagePortrait(cover ?? undefined)
   const showSeasons = showSeasonHeaders(detail)
 
-  /**
-   * BUG-427：选集器行尾「时长格」统一宽度（字符数 = 本剧最长时长长度）。
-   *
-   * 行尾是 `[▶][时长]` 且该列右对齐 ⇒ `▶.x` 随时长文本宽度漂移
-   * （实测 "11:34" 与 "5:12" 差 5.78px，整列图标对不齐）。
-   * `font-mono` 下 `1ch` 恒等于一个字符宽，故按最长时长预留即可让 ▶ 对齐。
-   * 照片集没有时长（`fmtDuration` 返回空串），不参与计算。
-   */
-  const durCellCh = detail.episodes.reduce((m, ep) => {
-    if (isPhotoEpisode(ep) || ep.duration == null) return m
-    return Math.max(m, fmtDuration(ep.duration).length)
+  /* BUG-612：选集行不再渲染时长格（时长是 media_item 的来源数据，集只输出集序），
+     故 BUG-427 的 `durCellCh` 等宽预留随之移除 —— 它服务于已被删除的那一列。 */
+  /** 总时长（非照片集、有时长的各集之和）—— 剧集级聚合值（BUG-605 概览数据表）。 */
+  const totalDurationSec = detail.episodes.reduce((s, ep) => {
+    if (isPhotoEpisode(ep) || ep.duration == null) return s
+    return s + ep.duration
   }, 0)
+  /** 已缓存集数（有字节的分集）—— 剧集级聚合值（BUG-605 概览数据表）。 */
+  const cachedEpCount = detail.episodes.filter((ep) => hasMediaBytes(ep)).length
+  /** 来源分布（各集主来源的聚合计数）—— 剧集级聚合值（BUG-605 概览数据表）。 */
+  const srcLocalCount = detail.episodes.filter((ep) => !ep.source || ep.source === 'local').length
+  const srcTgCount = detail.episodes.filter((ep) => ep.source === 'tg').length
 
   /** 当前聚焦集的本集图组帧：集图（poster）为底 + 挂图（images）依次入列 */
   const focusFrames: DeckFrame[] = cur
@@ -928,100 +925,162 @@ export function SeriesDetail(props: {
             底部动作行（合并/拆分/选封面/编辑/删除）在两个形态下位置逐像素不变，
             见下方 `series-actions`（用户：「位置需要不变，不应该随排版变」）。
           */}
+          {/*
+            BUG-605（框 1）：**标题独立成行并放大**。
+            旧形态把剧名塞在封面右侧 194px 窄列里（`text-[15px]`，与封面同行），
+            标题的可用宽度被图片吃掉。现在标题单独占一行、放大到 18px；
+            右端承载 BUG-606 迁来的「播放全部」—— 用户给的「改位置」分支，
+            原话即「放独立出来标题右边」。
+          */}
+          <div className="flex items-center gap-2" data-testid="series-title-row">
+            <h3
+              className="min-w-0 flex-1 truncate text-[18px] font-semibold leading-snug text-fg-strong"
+              title={detail.title}
+              data-testid="series-title"
+            >
+              {detail.title}
+            </h3>
+            {/* BUG-606（框 3）：播放全部 **离开 Tab 行** → 独立标题行右端。
+                移动的是位置，不是样式：仍是 `primary` 实心 `sm`（一屏唯一主操作），
+                testid `series-play-all` 不变。 */}
+            {playEps.length > 0 ? (
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="sm"
+                className="shrink-0 gap-1"
+                onClick={() => {
+                  const first = playEps[0]
+                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
+                }}
+                title={t('media.series.playAllHint')}
+                data-testid="series-play-all"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {t('media.series.playAll')}
+              </Button>
+            ) : null}
+          </div>
+          {/*
+            BUG-605（框 2）：**竖版剧集图放大 + 右侧数据填充**。
+            用户 2026-10-30 原话：「放大剧集图(纵向格式),修补右边数据太空填充」。
+            竖素材封面 110×196 → **150×267**（仍 9:16，去掉 `maxHeight` 夹紧，
+            让它按 9:16 自然长高）；右侧列原先只有一行元信息、下方 195×145 全空，
+            现在改为**组数据键值表**（类型 / 年份 / 视频 / 图片 / 季 / 总时长 /
+            已缓存），空白由数据吃满。横素材形态不变（整宽 16:9 + 信息在下）。
+            封面恒为**纯展示** —— 不叠播放覆盖钮（BUG-486 撤过一次、BUG-529 用户
+            再判「放在图上是完全错误的回退」，两次否决）。
+          */}
           <div
-            className={coverPortrait ? 'flex items-start gap-2.5' : 'flex flex-col gap-2'}
+            className={coverPortrait ? 'flex items-start gap-3' : 'flex flex-col gap-2'}
             data-testid="series-overview"
             data-cover-orientation={coverPortrait ? 'portrait' : 'landscape'}
           >
             <div
               className={
                 coverPortrait
-                  ? 'relative w-[110px] shrink-0 overflow-hidden rounded-lg bg-surface-2'
+                  ? 'relative w-[150px] shrink-0 overflow-hidden rounded-lg bg-surface-2'
                   : 'relative aspect-video w-full overflow-hidden rounded-lg bg-surface-2 self-start'
               }
-              style={coverPortrait ? { aspectRatio: '9 / 16', maxHeight: 196 } : undefined}
+              style={coverPortrait ? { aspectRatio: '9 / 16' } : undefined}
               data-testid="series-cover"
             >
-            {cover ? (
-              <CoverImage
-                src={cover}
-                alt={detail.title}
-                fit={coverFit(detail.coverKind)}
-                className="h-full w-full"
-              />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center text-muted">
-                {detail.kind === 'album' ? (
-                  <ImageIcon className="h-8 w-8" />
-                ) : (
-                  <Film className="h-8 w-8" />
-                )}
-              </span>
-            )}
-          </div>
-
-          {/* 标题：**单行省略**（§6.2 用户原话：标题控制好宽度一行显示超出处理）。
-              BUG-486：行尾不再放 7x7 icon 孤框编辑钮 —— 无文字无对象语境的悬空
-              圆框违反动作可读性底线（用户「什么逻辑,给个框? 什么设计,标准呢?」）。
-              剧集编辑入口迁到介绍块（编辑对象 = 这张总览卡的内容，见下方）。 */}
-          {/* BUG-557 → BUG-576（supersede）：「返回」不再在本卡标题行 —— 2026-10-30
-              用户裁定「返回按钮位置不正确,标题最左侧,并使用标题按钮标准」：标题指
-              **页面标题行**（ContextBar 面包屑），不是本卡。返回现在渲染在页面标题
-              最左侧、套 `buttons.md` §1.1 标题行动作组标准（sm + subtle + 12px 间距），
-              见 `ContextBar.ViewTitle`。本行回归纯标题（`flex-1 truncate` 吃满整行）。 */}
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3
-            className="min-w-0 truncate text-[15px] font-semibold leading-snug text-fg-strong"
-            title={detail.title}
-            data-testid="series-title"
-          >
-            {detail.title}
-          </h3>
-          <p className="text-[11px] text-muted" data-testid="series-meta">
-            {kindLabel(detail.kind)}
-            {detail.year ? ` · ${detail.year}` : ''} ·{' '}
-            {/*
-              BUG-365：这里原先渲染 `media.episodeCount`（`{n} 集`），而
-              `episodeCount` 的口径是「集数 + 集级挂图」（BUG-255 设计：混编组的
-              海报/截图也计入，否则「1 预告片 + N 海报」只数到 1 集）。
-              于是「2 视频 + 1 挂图」的剧集在详情页显示「3 集」，而左栏选集器只有
-              **2 行** —— 用户按「3 集」去找第 3 集，只找到 2 行加一张挂在 EP2 上的
-              挂图，判定「其中 1 个文件丢失」（2026-10-22 复报原话）。
-              同一次复报里剧集卡已经显示「视频 2 · 图片 1」（BUG-220 修的正是这个
-              口径），**详情页与卡片互相矛盾** = 同一部剧两个数。
-              修为与卡片同源：视频数 + 图片数分列，视频数可与左栏行数一一对上。
-              老后端不下发这两个字段时退回原 `episodeCount`（不编造 0）。
-            */}
-            {detail.videoCount != null || detail.photoCount != null
-              ? t('player.mixedCount', {
-                  v: detail.videoCount ?? 0,
-                  p: detail.photoCount ?? 0,
-                })
-              : t('media.episodeCount', { n: detail.episodeCount })}{' '}
-            · {t('media.series.seasonCount', { n: detail.seasonCount })}
-          </p>
-
-          {detail.tags.length > 0 ? (
-            <div className="flex flex-wrap gap-x-1.5 gap-y-0.5" data-testid="series-hero-tags">
-              {detail.tags.map((tag) => (
-                <TagToken key={tag.id} name={tag.name} />
-              ))}
+              {cover ? (
+                <CoverImage
+                  src={cover}
+                  alt={detail.title}
+                  fit={coverFit(detail.coverKind)}
+                  className="h-full w-full"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-muted">
+                  {detail.kind === 'album' ? (
+                    <ImageIcon className="h-8 w-8" />
+                  ) : (
+                    <Film className="h-8 w-8" />
+                  )}
+                </span>
+              )}
             </div>
-          ) : null}
-          </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              {/*
+                组数据键值表（BUG-605）：**信息密度取代空白**。
+                紧凑元信息串被本表取代、不再并存 —— 同一属性只输出一次（BUG-533）。
+                `series-meta` testid 保留在本容器上（既有验收以它作右侧信息列锚点）。
+              */}
+              <dl className="flex flex-col gap-0.5" data-testid="series-meta">
+                <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                  <dt className="shrink-0 text-muted">{t('media.series.factKind')}</dt>
+                  <dd className="min-w-0 truncate text-fg-mid">{kindLabel(detail.kind)}</dd>
+                </div>
+                {detail.year ? (
+                  <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                    <dt className="shrink-0 text-muted">{t('media.series.factYear')}</dt>
+                    <dd className="min-w-0 truncate text-fg-mid">{detail.year}</dd>
+                  </div>
+                ) : null}
+                <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                  <dt className="shrink-0 text-muted">{t('media.series.factVideo')}</dt>
+                  <dd className="min-w-0 truncate text-fg-mid">{detail.videoCount ?? 0}</dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                  <dt className="shrink-0 text-muted">{t('media.series.factPhoto')}</dt>
+                  <dd className="min-w-0 truncate text-fg-mid">{detail.photoCount ?? 0}</dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                  <dt className="shrink-0 text-muted">{t('media.series.factSeason')}</dt>
+                  <dd className="min-w-0 truncate text-fg-mid">{detail.seasonCount}</dd>
+                </div>
+                {totalDurationSec > 0 ? (
+                  <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                    <dt className="shrink-0 text-muted">{t('media.series.factDuration')}</dt>
+                    <dd className="min-w-0 truncate font-mono text-fg-mid">
+                      {fmtDuration(totalDurationSec)}
+                    </dd>
+                  </div>
+                ) : null}
+                <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                  <dt className="shrink-0 text-muted">{t('media.series.factCached')}</dt>
+                  <dd className="min-w-0 truncate text-fg-mid">
+                    {cachedEpCount}/{detail.episodes.length}
+                  </dd>
+                </div>
+                {/* 来源分布：各集主来源的聚合，与「已缓存」是两件事（来源 ≠ 有无字节）。 */}
+                <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                  <dt className="shrink-0 text-muted">{t('media.series.factSource')}</dt>
+                  <dd className="min-w-0 truncate text-fg-mid">
+                    {t('source.local')} {srcLocalCount} · {t('source.tg')} {srcTgCount}
+                  </dd>
+                </div>
+                {/* 入库日期：0 / 缺省时 `fmtDate` 返回空串（不显示 1970），故整行不渲染。 */}
+                {fmtDate(detail.createdAt) ? (
+                  <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                    <dt className="shrink-0 text-muted">{t('media.series.factCreated')}</dt>
+                    <dd className="min-w-0 truncate font-mono text-fg-mid">
+                      {fmtDate(detail.createdAt)}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              {detail.tags.length > 0 ? (
+                <div className="flex flex-wrap gap-x-1.5 gap-y-0.5" data-testid="series-hero-tags">
+                  {detail.tags.map((tag) => (
+                    <TagToken key={tag.id} name={tag.name} />
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           {/*
-            BUG-593（第五次修正）：**Tab 行** —— 左半视图切换，右半动作组。
-
-            为什么不是「标题行 + 播放全部」两块：用户 2026-10-30 看过浏览图后唯一的顾虑是
-            「我怕孤立的这个按钮影响观感」。把「播放全部」放进 Tab 行右端，它就不是漂着的
-            一块，而是这一行的**动作组**（与 `buttons.md` §1「标题与功能按钮同行」同构）。
-
-            为什么「缺字节 N」不在这里：用户原话「`[缺字节 N]` 这个感觉有点突兀，
-            有点不想要的感觉」。它原先恒渲染（N=0 时禁用态），Tab 行里就永远有一条
-            琥珀色的东西 —— 突兀的是**常驻**，不是文案。补缺入口改挂到缺口条，
-            且只在真有缺口时出现（见 `series-gap-bar`）。
+            BUG-593（第五次修正）保留：本行**左半 = 左视图切换**。
+            BUG-606：「播放全部」已从本行右端迁走（见 `series-title-row`）。
+            BUG-607（框 5）：右端现在承载**剧集级动作组** —— 它原先是左栏底部
+            `mt-auto` 的独立条，5 键被 `flex-wrap` 折成 2 行（314×69）。
+            用户要求「作为顶部右下角按钮,横向位置一致」：迁入本行右端
+            （顶部区块的右下角），`flex-nowrap` + 右对齐 ⇒ 恒一行、位置一致。
+            5 个带文字的 xs 按钮在 316px 栏宽内放不下（实测需 ~350px），
+            故统一为**图标形态**：能力不丢（title / aria-label 齐全），也不必砍功能。
+            删除仍是末位 + `danger`。
           */}
           <div
             className="flex items-center gap-3 border-b border-border-subtle/60"
@@ -1057,22 +1116,70 @@ export function SeriesDetail(props: {
               {t('media.series.tabIntro')}
             </button>
             <span className="flex-1" />
-            {playEps.length > 0 ? (
+            <div
+              className="flex shrink-0 flex-nowrap items-center gap-1"
+              data-testid="series-actions"
+            >
               <Button
-                variant={TONE_VARIANT.primary}
-                size="sm"
-                className="mb-1 shrink-0 gap-1"
-                onClick={() => {
-                  const first = playEps[0]
-                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
-                }}
-                title={t('media.series.playAllHint')}
-                data-testid="series-play-all"
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="w-7 shrink-0 p-0"
+                onClick={props.onMerge}
+                title={t('media.series.mergeHint')}
+                aria-label={t('media.series.merge')}
+                data-testid="series-merge"
               >
-                <Play className="h-3.5 w-3.5" />
-                {t('media.series.playAll')}
+                <GitMerge className="h-3.5 w-3.5" />
               </Button>
-            ) : null}
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="w-7 shrink-0 p-0"
+                onClick={() => {
+                  setSplitSelected([])
+                  setSplitTitle('')
+                  setSplitOpen(true)
+                }}
+                title={t('media.series.splitHint')}
+                aria-label={t('media.series.split')}
+                data-testid="series-split"
+              >
+                <Scissors className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="w-7 shrink-0 p-0"
+                onClick={() => setCoverPickOpen(true)}
+                title={t('media.series.coverPickHint')}
+                aria-label={t('media.series.coverPick')}
+                data-testid="series-cover-pick"
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="w-7 shrink-0 p-0"
+                onClick={() => setEditingSeries(true)}
+                title={t('media.series.editMeta')}
+                aria-label={t('media.series.editMeta')}
+                data-testid="series-edit"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant={TONE_VARIANT.danger}
+                size="xs"
+                className="w-7 shrink-0 p-0"
+                onClick={props.onDeleteSeries}
+                title={t('media.series.deleteHint')}
+                aria-label={t('media.series.delete')}
+                data-testid="series-delete"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           </div>
 
           {leftTab === 'intro' ? (
@@ -1304,53 +1411,34 @@ export function SeriesDetail(props: {
                     // BUG-527：分集无标题，标题栏（面包屑）只显示固定槽位号 S1E1 / S1E1-3。
                     useStore.getState().setFilesCrumb(episodeSlotLabel(ep))
                     }}
-                    className={`grid w-full grid-cols-[40px_1fr_auto] items-center gap-2 rounded-md px-2 text-left ${
+                    className={`flex w-full items-center gap-2 rounded-md px-2 text-left ${
                       on ? 'bg-accent/10' : 'hover:bg-surface-2'
                     }`}
                     style={{ height: 40 }}
                     data-testid="episode-pick"
                     data-row-height={40}
-                    /* BUG-534：行内只给槽位号（整列同一部剧，逐行重复剧名是噪音），
-                       但 tooltip 给完整的「主标题 + 集」—— 信息不丢，噪音不增。 */
-                    title={`${detail.title} ${episodeSlotLabel(ep)}`}
+                    /* BUG-612：tooltip 给槽位标签（`S1E1` / 合集 `S1E1-3`）——
+                       它标识位置，不是来源数据；行内显示的是集序。 */
+                    title={episodeSlotLabel(ep)}
                     data-episode-id={ep.id}
                   >
-                    {/* BUG-593（第五次修正）：**行高 40、纯文字**（用户原话「不要，
-                        纯文字更紧凑」—— 缩略图方案被否）。列序 `[集号][标题][时长][播放]`。
-                        第一列是**槽位号**：旧实现把文件名放这里、槽位号塞进第二列，
-                        与 BUG-260「左列 = 槽位标签」的裁定相反，本档一并纠正。 */}
+                    {/* BUG-612（框 4）：**行内只输出集序**。
+                        用户 2026-10-30 原话：「集不存在从任何来源获取任何数据,
+                        他只负责排序输出内容. 显示集」。
+                        旧行把剧名（`episodeRowTitle` → 组数据）与时长（`ep.duration`
+                        → media_item 来源数据）都摊在行里；那些是来源的东西，不是集的。
+                        集只持有顺序 ⇒ 第一列只给「第 N 集」，其后留白。
+                        字节态标记（无字节 ⇒ 未缓存）保留：它不是来源数据，
+                        是这一集能否播放的状态（BUG-254 / BUG-261）。
+                        右列仍 `flex-row-reverse` ⇒ 视觉序 = [状态][▶]，▶ 贴行右缘。 */}
                     <span
-                      className={`font-mono text-[11px] ${on ? 'text-accent' : 'text-muted'}`}
+                      className={`shrink-0 text-[12.5px] ${
+                        on ? 'font-semibold text-accent' : 'text-fg-mid'
+                      }`}
                     >
-                      {episodeSlotLabel(ep)}
+                      {t('media.series.episodeIndex', { n: ep.episodeNo })}
                     </span>
-                  {/* BUG-260：中列只渲标题，**不回退槽位标签** —— 槽位标签的展位是
-                      左列，回退会让无标题分集渲染出 `S1E3S1E3`（与左列逐字重复）。
-                      门控为假（标题为空 / 等于剧集标题 / 等于槽位标签）时本函数返回
-                      null，React 渲染 nothing，中列留空而非重复。 */}
-                  {/* BUG-593：第二列 = **内容标题**。`episodeRowTitle` 已做「标题为空 /
-                      等于剧名 / 等于槽位号」三重门控（BUG-260），返回 null 就留空 ——
-                      不回退槽位号，否则第一列与第二列逐字重复。 */}
-                  <span
-                    className={`min-w-0 truncate text-[12.5px] ${
-                      on ? 'font-semibold text-accent' : 'text-fg-mid'
-                    }`}
-                  >
-                    {episodeRowTitle(ep, detail)}
-                  </span>
-                    {/* BUG-254：有字节 → 显示时长；无字节 → 显示「未缓存」标记（不显时长）。
-                        BUG-261（用户裁定「点击缺失内容直接进行缓存」）：标记直接发起缓存。
-                        行本身是 `<button episode-pick>`（点击=切右栏），HTML 不允许嵌套
-                        button —— 标记保持 span，可缓存时以 role="button" 承载点击并
-                        stopPropagation（不触发行聚焦切换）；无可缓存来源时禁用并在
-                        title 里说明原因，不得静默。`episode-nobytes` 外壳逐字保留
-                        （BUG-254 的回归锚），可点击语义由内层 `episode-nobytes-cache` 承载。
-                        BUG-305：右列外包一层 flex，行内「在 TG 中查看」入口与既有内容
-                        同行并列（同为 span+role=button+stopPropagation 模式）。 */}
-                    {/* BUG-593：`flex-row-reverse` ⇒ 视觉列序变成 `[时长/状态][▶]`，
-                        ▶ 贴行右缘。旧形态是 `[▶][时长]`，图标随右侧留白漂移；
-                        现在 ▶ 的右缘 = 单元格右缘（恒等），整列天然对齐，
-                        BUG-427 的「时长格等宽」仍保留（双保险）。 */}
+                    <span className="min-w-0 flex-1" />
                     <span className="flex flex-row-reverse items-center gap-1.5">
                     {/*
                       播放入口归**左栏**（BUG-369 用户裁定：「现在右边播放是错误,
@@ -1407,17 +1495,7 @@ export function SeriesDetail(props: {
                         </span>
                       )
                     })()}
-                    {withBytes ? (
-                      /* BUG-427：`text-right` + 统一 `minWidth` ⇒ 时长右缘固定、
-                         时长格左缘固定 ⇒ 其左侧的 ▶ 也固定，整列对齐。 */
-                      <span
-                        className="text-right font-mono text-[10.5px] text-muted"
-                        style={durCellCh > 0 ? { minWidth: `${durCellCh}ch` } : undefined}
-                        data-testid="episode-duration"
-                      >
-                        {!photo && ep.duration != null ? fmtDuration(ep.duration) : ''}
-                      </span>
-                    ) : (
+                    {withBytes ? null : (
                       (() => {
                         const candidates = episodeRecacheCandidates(ep)
                         const cacheable = candidates.length > 0
@@ -1545,82 +1623,6 @@ export function SeriesDetail(props: {
           </>
           )}
 
-          {/*
-            BUG-593（第五次修正）：动作行**钉在左栏底部**，位置不随封面横竖变。
-
-            用户 2026-10-30 原话：「选封面 · 编辑 … 都放在右下角，位置需要不变，
-            不应该随排版变」。上一版把这两颗放在概览块内部（竖素材在封面右侧、
-            横素材在下方），位置跟着封面方向跑 —— 那就是「随排版变」。
-
-            左端 = 结构调整（合并 / 拆分），右端 = 实体操作（选封面 / 编辑 / 删除）。
-            `编辑` 从「剧集介绍」标题行迁来（同一动作只留一个入口，`series-edit`）。
-            判据：两种封面形态下本行 `y` 差 ≤ 2、右端三颗 `x` 差 ≤ 2。
-          */}
-          <div
-            className="mt-auto flex flex-wrap items-center gap-1 border-t border-border-subtle/60 pt-2"
-            data-testid="series-actions"
-          >
-            <Button
-              variant={TONE_VARIANT.secondary}
-              size="xs"
-              className="gap-1 px-1.5"
-              onClick={props.onMerge}
-              title={t('media.series.mergeHint')}
-              data-testid="series-merge"
-            >
-              <GitMerge className="h-3 w-3" />
-              {t('media.series.merge')}
-            </Button>
-            <Button
-              variant={TONE_VARIANT.secondary}
-              size="xs"
-              className="gap-1 px-1.5"
-              onClick={() => {
-                setSplitSelected([])
-                setSplitTitle('')
-                setSplitOpen(true)
-              }}
-              title={t('media.series.splitHint')}
-              data-testid="series-split"
-            >
-              <Scissors className="h-3 w-3" />
-              {t('media.series.split')}
-            </Button>
-            <span className="flex-1" />
-            <Button
-              variant={TONE_VARIANT.secondary}
-              size="xs"
-              className="gap-1 px-1.5"
-              onClick={() => setCoverPickOpen(true)}
-              title={t('media.series.coverPickHint')}
-              data-testid="series-cover-pick"
-            >
-              <ImageIcon className="h-3 w-3" />
-              {t('media.series.coverPick')}
-            </Button>
-            <Button
-              variant={TONE_VARIANT.secondary}
-              size="xs"
-              className="gap-1 px-1.5"
-              onClick={() => setEditingSeries(true)}
-              title={t('media.series.editMeta')}
-              data-testid="series-edit"
-            >
-              <Pencil className="h-3 w-3" />
-              {t('media.series.editMeta')}
-            </Button>
-            <Button
-              variant={TONE_VARIANT.danger}
-              size="xs"
-              className="gap-1 px-1.5"
-              onClick={props.onDeleteSeries}
-              title={t('media.series.deleteHint')}
-              data-testid="series-delete"
-            >
-              <Trash2 className="h-3 w-3" />
-              {t('media.series.delete')}
-            </Button>
-          </div>
         </aside>
 
         {/* ============ 右栏：当前单集显示与编辑 ============ */}
@@ -1675,18 +1677,21 @@ export function SeriesDetail(props: {
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
               <div data-zone="header" className="flex min-w-0 flex-wrap items-center gap-2">
                 {/*
-                  BUG-534：**单集标题 = 主标题 + 集**。
-                  上一轮（BUG-527）把剧名删光了，只剩 `S1E1` —— 用户判「严重回退」。
-                  正确的层级是**拼接**而不是替换：剧集拥有主标题（`detail.title`），
-                  分集的身份是槽位号（`episodeSlotLabel`：`S1E1` / 合集 `S1E1-3`）。
-                  槽位号仍然是唯一真源，不在这里另拼集号。
+                  BUG-610（框 7）：**详情标题 = 入库标题**。
+                  用户 2026-10-30 原话：「标题显示不对,详情标题不应该显示上面内容,
+                  显示的应该是入库的标题,右边所有数据来源都是组数据,没存在任何其他
+                  来源. 除非手动编辑过」。
+                  旧实现按 BUG-534 拼「剧名 + 派生集号」（`妈妈我爱你 S1E1`）——
+                  剧名是组数据、集号是从槽位算出来的，两边都不是这一集入库时的标题。
+                  现在直接用 `cur.title`（取自所指向条目的入库标题；手动编辑过即编辑值）。
+                  无标题时给「未命名」，不拿槽位号冒充已知（BUG-409 同一口径）。
                 */}
                 <h3
                   className="min-w-0 flex-1 truncate text-[16px] font-semibold text-fg-strong"
-                  title={`${detail.title} ${episodeSlotLabel(cur)}`}
+                  title={cur.title || ''}
                   data-testid="episode-focus-title"
                 >
-                  {detail.title} {episodeSlotLabel(cur)}
+                  {cur.title || t('media.episode.untitled', undefined, '未命名')}
                 </h3>
                 <span className="shrink-0 text-[11px] text-muted">
                   {/* BUG-254：无字节的本集不显示时长（假信息）。 */}
@@ -1694,6 +1699,26 @@ export function SeriesDetail(props: {
                   {cur.source ? `${t(sourceLabelKey(cur.source))} · ` : ''}#{cur.itemId}
                 </span>
               </div>
+                  {/* BUG-609（框 8、9）：本集介绍**上提到视频框右侧**。
+                      用户 2026-10-30 原话：「右边剧集位置不对,放视频框右边填充」。
+                      它原先排在动作条之后，与视频框不在同一水平带 ⇒ 视频框右侧
+                      481×28 之外 y147–250 共 103px 高度区间全空。现在它是右侧列的
+                      第二段（紧跟标题行），视频框旁边的空间由它填充；长介绍 clamp 3 行，
+                      不把下方动作条挤走。
+                      仅分集独有介绍才渲染正文（系列级介绍已在左栏总览常驻，
+                      右栏不重复，BUG-171/281）；系列级时不渲染误导性「暂无介绍」。 */}
+                  {!episodeDescriptionIsSeriesLevel(cur, detail) ? (
+                    shouldRenderEpisodeDescription(cur, detail) ? (
+                      <p
+                        className="line-clamp-3 min-w-0 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
+                        data-testid="episode-focus-desc"
+                      >
+                        {cur.description}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-muted/70">{t('media.descEmptyEp')}</p>
+                    )
+                  ) : null}
               {/*
                 BUG-350 主区（data-zone="primary"）：单集的**动作面**。
                 播放 = 右栏唯一实心主按钮（设计 `episode-internal-ia-v2` §4.2），
@@ -1939,20 +1964,6 @@ export function SeriesDetail(props: {
                       {t('media.episode.editMeta')}
                     </Button>
                   </div>
-                  {/* 仅分集独有介绍才渲染正文（系列级介绍已在左栏总览常驻，右栏不重复，BUG-171/281）；
-                      系列级时仅保留上方标签 + 编辑入口，不渲染误导性「暂无介绍」。 */}
-                  {!episodeDescriptionIsSeriesLevel(cur, detail) ? (
-                    shouldRenderEpisodeDescription(cur, detail) ? (
-                      <p
-                        className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-muted"
-                        data-testid="episode-focus-desc"
-                      >
-                        {cur.description}
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-muted/70">{t('media.descEmptyEp')}</p>
-                    )
-                  ) : null}
                 </div>
               ) : null}
 
@@ -2015,11 +2026,43 @@ export function SeriesDetail(props: {
                       {formatPrefix(cur.itemId) + sourceQualityText(cur)}
                     </span>
                   ) : null}
+                  {/* BUG-611（框 10）：**坐标段 = 「来源 · ref」**（§5.2 三段式的第三段）。
+
+                      设计 `episode-multi-source-design-2026-09-22.md` §5.2 的规格行：
+                      `[主] 剧名 EP01 1080P / 1080p · 1.0 GB · 24:13 / TG · 1234:5678`
+                      ⇒ 坐标是**信息**，不是控件。旧实现在行右上角并排挂「应用内打开」
+                      +「在浏览器打开」两颗按钮，把信息行撑成控件带（用户 2026-10-30
+                      框 10 指出「来源设计不符合之前讨论」）。
+
+                      BUG-265：无来源回退走 i18n（source.local = 本地 / Local），不用裸字符串。
+                      可跳时由文本本身承载应用内跳转（能力不丢，形态仍是第三段）。 */}
                   {!sourceOpen ? (
-                    <span className="shrink-0 text-[10px] text-muted">
-                      {/* BUG-265：无来源回退走 i18n（source.local = 本地 / Local），不再用裸字符串 */}
-                      {cur.source ? t(sourceLabelKey(cur.source)) : t('source.local')}
-                    </span>
+                    (() => {
+                      const label = `${cur.source ? t(sourceLabelKey(cur.source)) : t('source.local')}${
+                        cur.ref ? ` · ${cur.ref}` : ''
+                      }`
+                      if (!curTgAt || !props.onViewInTg) {
+                        return (
+                          <span
+                            className="shrink-0 truncate text-[10px] text-muted"
+                            data-testid="episode-source-origin"
+                          >
+                            {label}
+                          </span>
+                        )
+                      }
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => props.onViewInTg?.(curTgAt)}
+                          className="shrink-0 truncate text-[10px] text-muted underline decoration-dotted underline-offset-2 hover:text-fg-mid"
+                          title={t('media.viewInTg')}
+                          data-testid="episode-source-jump-tg"
+                        >
+                          {label}
+                        </button>
+                      )
+                    })()
                   ) : null}
                   {/* BUG-285：「跳回 TG 源消息」入口 —— 贴着它所解释的那条来源（同一行）。
                       坐标是入库时记下的 `ref`（TG 即 `<chat>:<msg>`），数据一直在、
@@ -2049,29 +2092,8 @@ export function SeriesDetail(props: {
                       {t('media.episode.previewSource')}
                     </button>
                   ) : null}
-                  {curTgAt && props.onViewInTg ? (
-                    <button
-                      type="button"
-                      onClick={() => props.onViewInTg?.(curTgAt)}
-                      className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                      title={t('media.viewInTg')}
-                      data-testid="episode-source-jump-tg"
-                    >
-                      {t('media.viewInTg')}
-                    </button>
-                  ) : null}
-                  {curTgUrl ? (
-                    <a
-                      href={curTgUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
-                      title={curTgUrl}
-                      data-testid="episode-source-view-tg"
-                    >
-                      {t('media.episode.openInBrowser')}
-                    </a>
-                  ) : null}
+                  {/* BUG-611：右上角两颗跳转按钮移除 —— 坐标段（上）已是信息 + 跳转入口。
+                      外链（t.me）不再并列：坐标给了 ref，TG 域内可达同一条消息。 */}
                   {/* BUG-593：折叠 / 展开开关。折叠态 **1 行**（`预览` 恒显），
                       展开态 **3 行** + 备用源列表。用户 2026-10-30：「折叠成一行，
                       展开才三行」；「预览不论展开与否都应该要显示」。 */}
@@ -2145,16 +2167,11 @@ export function SeriesDetail(props: {
                           >
                             {fingerprintText(s, t)}
                           </span>
-                          {/* BUG-113：这一条比主版本更清晰时才给徽标（`isBest` 由引擎按
-                              「主 + 全部备用源」全组比较得出，主版本最高时全为 false）。 */}
-                          {s.isBest ? (
-                            <span
-                              className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent"
-                              data-testid="episode-source-best"
-                            >
-                              {t('media.episode.sourceQualityHighest')}
-                            </span>
-                          ) : null}
+                          {/* BUG-611：「最高质量」徽标移除 —— 设计
+                              `episode-multi-source-design-2026-09-22.md` §5.2 明令
+                              「**不显示最高质量徽标**：系统不知道」（§1.3：标题清晰度
+                              命中率实测 0%，`size` 与 `bitrate_est` 都不能判质量）。
+                              客观量（分辨率 · 体积 · 时长 · 码率）照旧显示，可比的它都在。 */}
                           {/* BUG-573：备用源行同样拼 ffprobe 前缀（主/备两行同一口径）。 */}
                           {formatPrefix(s.itemId) + sourceQualityText(s) ? (
                             <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">

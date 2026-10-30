@@ -251,6 +251,7 @@
 | verify_bug593_layout.cjs | files | S2 |
 | verify_series_tab_604.cjs | files | S2 |
 | verify_series_detail_rows.cjs | files | S2 |
+| verify_series_detail_605.cjs | files | S2 |
 | verify_series_master_detail.cjs | files | S2 |
 | verify_series_merge_batch_contract.cjs | files | S2 |
 | verify_series_merge_ui_wall.cjs | files | S2 |

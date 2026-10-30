@@ -110,7 +110,7 @@ async function main() {
    */
   const EXPECT = {
     'nav-files': { title: '文件', sub: null },
-    'nav-series': { title: '剧集', sub: null },
+    'nav-series': { title: '媒体库', sub: null },
     'nav-tg': { title: 'Telegram' },
     'nav-settings': { title: '设置' },
     'nav-child-dl-running': { title: '下载', sub: '下载中' },

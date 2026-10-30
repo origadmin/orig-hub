@@ -103,7 +103,7 @@ export function resolveContextKind(view: ViewId): ContextKind {
 export const TITLE_KEY: Record<ViewId, string> = {
   files: 'nav.all',
   download: 'nav.download',
-  series: 'files.lib.series',
+  series: 'nav.library',
   tg: 'nav.tg',
   share: 'nav.share',
   settings: 'nav.settings',

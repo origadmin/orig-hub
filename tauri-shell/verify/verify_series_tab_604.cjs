@@ -26,7 +26,7 @@ const cdp = require('./lib/cdp.cjs')
 const APP_PORT = Number(process.env.APP_PORT || 5180)
 const APP_URL = `http://127.0.0.1:${APP_PORT}/`
 const OUT_DIR = process.env.ORIG_VERIFY_OUT || path.join(os.tmpdir(), 'orighub-bug604-shots')
-const SERIES_LABEL = '剧集'
+const SERIES_LABEL = '媒体库'
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 
