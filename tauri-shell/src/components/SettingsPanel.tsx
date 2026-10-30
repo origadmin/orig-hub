@@ -173,6 +173,20 @@ function BinaryPluginCard({
                   .join(' · ')
               : t('about.binaryMissing')}
           </p>
+          {/*
+            BUG-652（用户 2026-10-31 第 8 条后半，截图 `yt-dlp.exe - 0xc0000142`）：
+            装了但探测不到版本时，旧界面只有一个红点和「插件错误」，真实原因
+            （spawn 失败 / 超时 / 退出码 + stderr）被吞在引擎里。现在原样显示，
+            让「点安装重试」之前先能读到为什么。
+          */}
+          {plugin.installed && !plugin.version && plugin.probeError ? (
+            <p
+              className="mt-0.5 break-all text-[10.5px] text-danger"
+              data-testid={`${testPrefix}-${plugin.id}-probe-error`}
+            >
+              {t('plugins.probeFailed', { reason: plugin.probeError })}
+            </p>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2 text-xs">
           <span

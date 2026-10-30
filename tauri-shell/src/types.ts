@@ -357,6 +357,14 @@ export interface TgMonitorFilter {
   hits: number
   /** 自上次点开该规则以来新增的命中条数（BUG-330 / TGM-06；0 不渲染徽标） */
   newHits: number
+  /**
+   * 完成时刻（unix 秒；0 / 缺省 = 未完成）—— BUG-649。
+   *
+   * 用户 2026-10-31 第 6 条：「点击完成后说明这部片子更新完了,不再进入筛选抓取了.
+   * 后续如果有第二季可以重新开始」。完成后命中集合以此刻封口（不再收新），
+   * 规则与历史命中都保留；置回 0 = 重新开始。
+   */
+  doneAt?: number
 }
 
 /** 筛选命中行（GET /api/tg/monitor/filters/:id/messages） */

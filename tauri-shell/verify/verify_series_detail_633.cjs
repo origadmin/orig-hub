@@ -21,7 +21,8 @@
  *   · C1b 点遮罩后弹窗仍在 —— 旧实现 `onClick={onClose}` ⇒ 必败；
  *   · C2a `input.type === 'text'` —— 旧实现 `type="number"` ⇒ 必败；
  *   · C3 `tagsTop >= metaBottom` —— 旧实现标签在说明之上 ⇒ 必败；
- *   · C4b 反向变异：把封面写回 `width:100%` 必须 > 160（证明 160 这个阈值抓得住旧实现）；
+ *   · C4e/C4f 反向变异：封面写回 `width:100%` 必 > 160、槽换回 16:9 高度必塌 ~100px
+ *     —— 证明 C4a/C4b 量的是槽的真几何与真居中，不是恒绿（BUG-647 改写）；
  *   · C6 主版本 toggle 只能改自己那一行（`data-open` 不动）—— 旧实现一颗 state 管全部；
  *   · C8 展开前高度 ≤ 100、展开后 > 100 —— 旧实现无上限 ⇒ 展开前后同高，必败；
  *   · C9 徽标与标记文件同生同灭（先植入标记、点重建、再读盘）。
@@ -134,6 +135,11 @@ const MEASURE = () => {
     grid: rect(grid),
     cover: rect(cover),
     coverOrientation: overview?.getAttribute('data-cover-orientation'),
+    // BUG-647：封面槽是**恒定纵图几何**，所以要分别量「槽」与「槽里的图」——
+    // 只量槽会漏掉「横图贴顶、下方留白」这个用户真正看到的问题。
+    coverImg: rect(cover ? cover.querySelector('img') : null),
+    coverImgClass: (cover ? cover.querySelector('img') : null)?.className || '',
+    coverBg: cover ? getComputedStyle(cover).backgroundColor : '',
     overview: rect(overview),
     meta: rect(meta),
     tags: rect(tags),
@@ -187,34 +193,80 @@ async function main() {
     if (wide.coverOrientation !== 'landscape') {
       notes.push(`C4 跳过：剧集 ${SERIES_ID} 封面不是横版（${wide.coverOrientation}），前提不成立`)
     } else {
+      /**
+       * C4 的契约在 BUG-647 变了（用户 2026-10-31 第 4 条：
+       * 「横图需要上下位置居中，按纵图方式显示。空余地方+背景色」）。
+       *
+       * 旧判据（150×84、16:9 缩略图、在总览块内居中）已作废 —— 那正是「贴顶留白」
+       * 的成因：按图片方向写两套几何，横图那套天生比竖图矮，换主图就跳布局。
+       * 新判据是**几何与方向无关**：槽恒定 150 宽 9:16（≈267 高），图在槽内
+       * 双向居中 + `object-contain` + 槽有底色（剩下的空白由底色补，不是白洞）。
+       */
+      const expectH = Math.round(((wide.cover?.w ?? 0) * 16) / 9)
       add(
-        'C4a 横版封面宽 = 竖版基准 150（高按 16:9 ≈ 84）',
-        Boolean(wide.cover && wide.cover.w <= 152 && wide.cover.w >= 100 && wide.cover.h <= 100),
-        `cover=${wide.cover?.w}x${wide.cover?.h} orientation=${wide.coverOrientation}`,
+        'C4a 封面槽仍是纵图几何：宽 150、高 ≈ 9:16（≈267）',
+        Boolean(wide.cover) && wide.cover.w <= 152 && wide.cover.w >= 148 &&
+          Math.abs((wide.cover.h ?? 0) - expectH) <= 4,
+        `cover=${wide.cover?.w}x${wide.cover?.h} expectH≈${expectH} orientation=${wide.coverOrientation}`,
       )
-      // 居中：封面中心与总览块中心对齐（±2px）
-      const dc = wide.cover && wide.overview
-        ? Math.abs(wide.cover.x + wide.cover.w / 2 - (wide.overview.x + wide.overview.w / 2))
+      // 图在槽内双向居中（横图上下居中、竖图填满）—— 横向与纵向都 ±2px
+      const dx = wide.coverImg && wide.cover
+        ? Math.abs(wide.coverImg.x + wide.coverImg.w / 2 - (wide.cover.x + wide.cover.w / 2))
         : 999
-      add('C4b 封面在总览块内水平居中', dc <= 2, `centerDelta=${Math.round(dc)}px`)
+      const dy = wide.coverImg && wide.cover
+        ? Math.abs(wide.coverImg.y + wide.coverImg.h / 2 - (wide.cover.y + wide.cover.h / 2))
+        : 999
+      add(
+        'C4b 图在槽内双向居中（横图上下居中，不再贴顶）',
+        dx <= 2 && dy <= 2,
+        `dx=${Math.round(dx)}px dy=${Math.round(dy)}px img=${wide.coverImg?.w}x${wide.coverImg?.h}`,
+      )
+      add(
+        'C4c 等比缩放 object-contain（不是 object-cover 裁切）',
+        /object-contain/.test(wide.coverImgClass) && !/object-cover/.test(wide.coverImgClass),
+        `class="${String(wide.coverImgClass).slice(0, 80)}"`,
+      )
+      add(
+        'C4d 空余处有底色（不是白洞）',
+        /rgba?\(/.test(wide.coverBg) &&
+          !/rgba\(0, 0, 0, 0\)/.test(wide.coverBg),
+        `bg=${wide.coverBg}`,
+      )
     }
 
-    /* ── C4 反向证伪：把封面写回旧写法 `width:100%`，必须超阈值 ──────── */
+    /* ── C4 反向证伪：① 宽度写 100% 必超 160；② 槽换回 16:9 高度必须塌到 ≈84 ── */
     const mutated = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="series-cover"]')
       if (!el) return null
       const before = el.getBoundingClientRect().width
+      const beforeH = el.getBoundingClientRect().height
       const keep = el.getAttribute('style') || ''
       el.style.width = '100%'
       const after = el.getBoundingClientRect().width
       if (keep) el.setAttribute('style', keep)
       else el.removeAttribute('style')
-      return { before: Math.round(before), after: Math.round(after) }
+      // 反向变异②：把纵图几何换成横图几何，高度必须跟着塌 —— 证明 C4a 量的是槽的
+      // 真几何，而不是「恰好图有这么高」。
+      el.style.aspectRatio = '16 / 9'
+      const afterH = el.getBoundingClientRect().height
+      if (keep) el.setAttribute('style', keep)
+      else el.removeAttribute('style')
+      return {
+        before: Math.round(before),
+        after: Math.round(after),
+        beforeH: Math.round(beforeH),
+        afterH: Math.round(afterH),
+      }
     })
     add(
-      'C4c 反向变异：写回 width:100% 必超 160（判据有牙）',
+      'C4e 反向变异：宽度写回 width:100% 必超 160（判据有牙）',
       Boolean(mutated && mutated.after > 160 && mutated.after > mutated.before),
       `before=${mutated?.before} after=${mutated?.after}`,
+    )
+    add(
+      'C4f 反向变异：槽换回 16:9 高度必塌到 ≈84（C4a 量的是槽几何）',
+      Boolean(mutated && mutated.afterH < mutated.beforeH - 100),
+      `h ${mutated?.beforeH}->${mutated?.afterH}`,
     )
 
     /* ═══ C1 / C2：编辑弹窗 ═══════════════════════════════════════ */
@@ -265,14 +317,29 @@ async function main() {
     /* ═══ C8：集介绍限高 + 展开 ═══════════════════════════════════ */
     const collapsed = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="episode-focus-desc"]')
+      const toggle = document.querySelector('[data-testid="episode-desc-toggle"]')
       return el
-        ? { h: Math.round(el.getBoundingClientRect().height), toggle: !!document.querySelector('[data-testid="episode-desc-toggle"]') }
+        ? {
+            h: Math.round(el.getBoundingClientRect().height),
+            toggle: !!toggle,
+            // BUG-648：按钮已经在介绍标题右边，文案不该再自带省略号前缀
+            // （「…展开」在标题右侧读起来像半句话）。同时必须**非空**：
+            // 切成纯文字后若 i18n 键取不到，会退化成空按钮，那是另一种坏。
+            toggleText: (toggle?.textContent || '').trim(),
+          }
         : null
     })
     add(
-      'C8a 长介绍折起后高度 ≤ 100 且给「…展开」',
+      'C8a 长介绍折起后高度 ≤ 100 且给展开按钮',
       Boolean(collapsed && collapsed.h <= 100 && collapsed.toggle),
       `h=${collapsed?.h} toggle=${collapsed?.toggle}`,
+    )
+    add(
+      'C8a2 展开按钮是纯文字：非空且不带「…」前缀（BUG-648）',
+      Boolean(collapsed?.toggleText) &&
+        !collapsed.toggleText.startsWith('…') &&
+        !collapsed.toggleText.startsWith('...'),
+      `text="${collapsed?.toggleText}"`,
     )
     await page.evaluate(() =>
       document.querySelector('[data-testid="episode-desc-toggle"]')?.click(),

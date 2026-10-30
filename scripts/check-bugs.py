@@ -22,6 +22,11 @@
   9. 非终态（open/in_progress/partial）必须带 `- 排期: YYYY-MM-DD` 或
      `- 延期至: YYYY-MM-DD（理由）`；排期已过且无未过期延期即 ERROR ——
      把「除非显式延期，否则不该有旧 BUG」机械化，杜绝「只进不出」的单向棘轮积压。
+ 10. 用户逐条确认闭环（2026-10-31 / BUG-644）：`fixed` 只表示「我方认为修好了」。
+     `- 用户确认: NG: …` 不得停在 fixed/closed（必须退回 open）；`closed` 必须有确认日期
+     （生效日之前登记的档不追溯，避免伪造用户签收）；生效日（2026-10-31）之后的 `fixed`
+     必须有 `- 用户确认:` 字段（默认 pending）。
+     操作面 `scripts/bug-confirm.py`，规格见 `docs/rules/bug-registry.md` §七。
 
 历史期的旧登记不追加强制章节（RULE_FROM 之前只告警），因为事后补写的「证据」
 本身就是伪造 —— 规则从升级点起生效，历史如实标注。
@@ -78,6 +83,11 @@ NOW_FIELD_NAMES = {
     # 「不认识的字段名」，20 条未知字段 warn 里 14 条是它。加白只让门禁认得
     # 这行是元数据，不产生任何规则口径变化。
     "关联",
+    # 2026-10-31 BUG-644（用户逐条确认闭环）：
+    # `- 用户确认: pending | YYYY-MM-DD | NG: <原因>`。`fixed` 只表示「我方认为修好了」，
+    # 只有用户按编号确认过才算关 —— 这一行就是那个判定位的载体，必须被门禁解析，
+    # 否则第 10 条不变量会退化成「字段不存在 ⇒ 恒通过」的假绿。
+    "用户确认",
 }
 # 正则**从集合生成**，不再手抄一份：上面那段注释骂的就是「硬编码字段名 ⇒
 # 新字段被静默忽略 ⇒ 规则假绿」，而正则里原本又抄了一遍同样的名单。
@@ -450,6 +460,50 @@ def main() -> int:
                 elif d_sched is not None and d_sched < today:
                     err(f"{rel}: 排期 {d_sched} 已过期且无有效延期（今天 {today}）—— "
                         f"请改排期或加 `- 延期至: YYYY-MM-DD（理由）`")
+
+        # 10. 用户逐条确认闭环（2026-10-31，BUG-644）。
+        #
+        #     用户原话：「需要将我提交的 BUG 一条一条我确认完才 OK（也不一定每一条，
+        #     如果有我显示提交错误的 NG）」。此前 `fixed` 是我方单方面宣布的终点，
+        #     用户没有任何逐条核对的载体 —— 于是「我已修好」与「你说的是不是这事儿」
+        #     之间没有任何机制连接，漏条/并条/修错全都无法被发现。
+        #
+        #     三条不变量（生效日 2026-10-31，不追溯改写历史记录）：
+        #       a) `- 用户确认: NG: …` 的档不得停在 fixed/closed（必须退回 open）；
+        #       b) `closed` 必须有具体确认日期（NG 不算）；存量（发现日期早于生效日）不改写不改判。
+        #
+        #     为什么 b) 要挂 发现日期：`closed` 在生效日之前只是「我方修完的另一个写法」，
+        #     追溯要求确认日期等于伪造用户签收（docs/rules/bug-registry.md §七.4）。
+        #     生效日之后登记的档若走到 closed，一定先经过 fixed，必带 `- 用户确认:`，
+        #     所以这条不会漏 —— 除非有人手改状态绕过脚本，而那时报错正是要报的东西。
+        CONFIRM_FROM = datetime.date(2026, 10, 31)
+        confirm_val = field.get("用户确认", "").strip()
+        found_val = field.get("发现日期", "").strip()
+        try:
+            found_date = datetime.date.fromisoformat(found_val) if found_val else None
+        except ValueError:
+            found_date = None
+        if confirm_val.upper().startswith("NG"):
+            if status in ("fixed", "closed"):
+                err(f"{rel}: `用户确认: {confirm_val}` 但状态仍是 {status} —— "
+                    f"判 NG 必须退回 open 并追加复现记录（bug-confirm.py ng 已内置）")
+            elif not confirm_val.upper().startswith("NG:"):
+                err(f"{rel}: NG 必须写明原因（`- 用户确认: NG: <原因>`）")
+        if (
+            status == "closed"
+            and (found_date is None or found_date >= CONFIRM_FROM)
+            and not re.match(r"^\d{4}-\d{2}-\d{2}$", confirm_val)
+        ):
+            err(f"{rel}: 状态 closed 必须有 `- 用户确认: YYYY-MM-DD`（当前 `{confirm_val or '缺省'}`）"
+                f" —— closed 只由用户确认决定")
+        if (
+            status == "fixed"
+            and found_date is not None
+            and found_date >= CONFIRM_FROM
+            and not confirm_val
+        ):
+            err(f"{rel}: {CONFIRM_FROM} 起的 fixed 档必须有 `- 用户确认:`"
+                f"（pending / YYYY-MM-DD / NG: 原因）—— 见 docs/rules/bug-registry.md §七")
 
         if status not in ("fixed", "closed"):
             continue

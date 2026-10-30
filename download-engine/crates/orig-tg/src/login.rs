@@ -378,6 +378,26 @@ pub trait Client: Send + Sync {
         limit: u32,
         before_id: Option<i64>,
     ) -> Result<Vec<MediaItem>, ClientError>;
+    /// 直接按 `message_id` 取**单条**媒体消息（BUG-646）。
+    ///
+    /// 为什么需要它：`messages` 只能从新到旧逐页翻，媒体库里那些「几个月前入库」的
+    /// 条目要翻几百页历史才追得到 —— 这正是用户报的「视频跳转经常因为数据过老
+    /// 跳转失败」。此接口是 O(1) 定点查询：命中返回那一条，消息已被删除
+    /// （或根本没这个 id）返回 `Ok(None)`，非媒体消息同样 `Ok(None)`
+    /// （调用方据此区分「消息不存在」与「取不到」）。
+    async fn message_by_id(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<Option<MediaItem>, ClientError> {
+        // 默认「不支持定点取回」——只有**测试桩**走这里。真实客户端（`grammers.rs`）
+        // 必须覆盖；`mock.rs` 也覆盖为「没有这条」（离线态下不可能有在线消息）。
+        // 保留默认值是为了不让每个只关心其他方法的测试桩都被迫写一个空实现，
+        // 代价是「新增客户端忘记覆盖 ⇒ 定点跳转退化为找不到」——由
+        // `verify_locate_by_id_646.cjs` 的端到端判据兜住（真客户端必须返回消息）。
+        let _ = (chat_id, message_id);
+        Ok(None)
+    }
     /// 获取指定会话中某条媒体消息的轻量缩略图（列表海报用，不落盘）。
     /// 无可用缩略图（非媒体/无 thumb）时返回 `Ok(None)`。
     async fn thumb(&self, chat_id: i64, message_id: i64) -> Result<Option<Thumbnail>, ClientError>;

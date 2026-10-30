@@ -914,6 +914,34 @@ impl Client for GrammersClient {
         !self.sender_dead.load(Ordering::SeqCst)
     }
 
+    /// 定点取单条媒体消息（BUG-646）。
+    ///
+    /// 实现方式：`iter_messages(peer).offset_id(id + 1).limit(1)` —— `offset_id` 是
+    /// **exclusive 上界**，所以「从 id+1 开始往前取 1 条」正好落到 id 本身（若存在）。
+    /// 取回来还要**核对 id 相等**：消息被删掉时 Telegram 会返回比它更旧的那一条，
+    /// 不核对就会把「隔壁那条视频」当成命中，跳转看起来成功但内容全错。
+    ///
+    /// 只走一次 RPC（不翻页、不扫媒体），与「数据有多老」无关 —— 这正是它存在的理由。
+    async fn message_by_id(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<Option<MediaItem>, ClientError> {
+        let peer = self.resolve_peer(chat_id).await?;
+        let mut iter = self
+            .inner
+            .iter_messages(peer)
+            .offset_id((message_id + 1) as i32)
+            .limit(1);
+        let Some(m) = iter.next().await.map_err(|e| self.rpc_err(e))? else {
+            return Ok(None);
+        };
+        if m.id() as i64 != message_id {
+            return Ok(None); // 该 id 不存在（多半已删除）：不做邻近兜底
+        }
+        Ok(media_item_of(&m))
+    }
+
     async fn messages(
         &self,
         chat_id: i64,
@@ -941,33 +969,10 @@ impl Client for GrammersClient {
                 break; // 无更多消息
             };
             raw_seen += 1;
-            let Some((media_type, mime_type, size, file_name, duration, width, height)) =
-                classify_media(m.media())
-            else {
+            let Some(item) = media_item_of(&m) else {
                 continue; // 纯文本/服务消息：媒体历史不展示
             };
-            let caption = {
-                let text = m.text();
-                if text.is_empty() {
-                    None
-                } else {
-                    Some(text.to_string())
-                }
-            };
-            out.push(MediaItem {
-                id: m.id() as i64,
-                caption,
-                mime_type,
-                size,
-                has_media: true,
-                media_type: Some(media_type),
-                file_name,
-                date: Some(m.date().timestamp()),
-                duration,
-                width,
-                height,
-                group_id: m.grouped_id().map(|g| g as i64),
-            });
+            out.push(item);
         }
         Ok(out)
     }
@@ -2136,6 +2141,38 @@ fn parse_tme_link(url: &str) -> Option<TmeLink> {
     (message_id > 0).then_some(TmeLink {
         username: username.to_string(),
         message_id,
+    })
+}
+
+/// 把一条 grammers 消息折成 `MediaItem`（媒体消息才返回 `Some`）。
+///
+/// BUG-646 提取：`messages()` 与 `message_by_id()` 必须**同一套字段映射** ——
+/// 定点取回的那一条要是少填 `group_id` / `date`，面板里的相册分组与时间就与
+/// 翻页取到的同一条不一样（同一个消息两种长相）。
+fn media_item_of(m: &grammers_client::message::Message) -> Option<MediaItem> {
+    let (media_type, mime_type, size, file_name, duration, width, height) =
+        classify_media(m.media())?;
+    let caption = {
+        let text = m.text();
+        if text.is_empty() {
+            None
+        } else {
+            Some(text.to_string())
+        }
+    };
+    Some(MediaItem {
+        id: m.id() as i64,
+        caption,
+        mime_type,
+        size,
+        has_media: true,
+        media_type: Some(media_type),
+        file_name,
+        date: Some(m.date().timestamp()),
+        duration,
+        width,
+        height,
+        group_id: m.grouped_id().map(|g| g as i64),
     })
 }
 

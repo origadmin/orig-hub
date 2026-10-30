@@ -89,6 +89,16 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             axum::routing::post(crate::cache::set_tasks_priority),
         )
         .route("/api/tg/messages/:chat_id", get(messages))
+        /*
+         * BUG-646：定点取单条消息。
+         *
+         * 媒体库「在 TG 中查看」走的是**本地消息库**（监控存量的那一段历史），
+         * 三个月前入库的视频不在可加载范围内 ⇒ 翻页翻到预算尽也找不到，
+         * 用户看到「未能在 TG 面板定位到对应的来源消息」。数据老不是错误，
+         * 真正的问题是我们**只会逐页翻**。这条端点按 id 定点取一次（1 个 RPC），
+         * 与历史深度无关。
+         */
+        .route("/api/tg/message/:chat_id/:message_id", get(message_by_id))
         .route("/api/tg/download/:chat_id/:message_id", axum::routing::post(download))
         .route(
             "/api/tg/monitor/channels",
@@ -126,6 +136,15 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route(
             "/api/tg/monitor/filters/:id/read",
             axum::routing::post(mark_monitor_filter_read),
+        )
+        /*
+         * BUG-649：「这部片子更新完了」/「重新开始」。
+         * 一个动词一个端点：`done` 是这条规则的一个状态位，不走 PATCH 全量更新
+         * （全量更新会让「只改完成态」变成「必须把 label/keyword 一起回传」）。
+         */
+        .route(
+            "/api/tg/monitor/filters/:id/done",
+            axum::routing::post(mark_monitor_filter_done),
         )
         .route(
             "/api/tg/monitor/filters/:id/messages",
@@ -907,6 +926,50 @@ async fn messages(
             };
             st.push_log(&format!(
                 "/api/tg/messages/{chat_id}: failed -> {reason} ({hint})"
+            ));
+            Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &format!("{hint}: {reason}"),
+            ))
+        }
+    }
+}
+
+/// GET /api/tg/message/:chat_id/:message_id — 定点取单条媒体消息（BUG-646）。
+///
+/// 与 `/api/tg/messages/:chat_id` 的分工：
+/// - `messages` = **历史浏览**（从新到旧、可翻页），用于面板 feed；
+/// - `message`  = **定位**（按 id 直取一条），用于「在 TG 中查看」这类跳转。
+///
+/// 三种结果必须**互相可辨**，不能都压成 404：
+///   200 `{item}` —— 拿到了（可能在本地库里没有，但 Telegram 上有）；
+///   404 `{code:"not_found"}` —— 这个 id 不存在（多半已删除）；
+///   503 —— 取不到（链路断/超时），是可重试的故障，不是「没有这条」。
+async fn message_by_id(
+    State(st): State<Arc<AppState>>,
+    Path((chat_id, message_id)): Path<(i64, i64)>,
+) -> Result<Response, ApiError> {
+    ensure_authorized(&st).await?;
+    match st.client.message_by_id(chat_id, message_id).await {
+        Ok(Some(item)) => Ok(Json(json!({"item": item})).into_response()),
+        Ok(None) => {
+            st.push_log(&format!(
+                "/api/tg/message/{chat_id}/{message_id}: not found (deleted or non-media)"
+            ));
+            Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "message not found: deleted, out of range, or not a media message",
+            ))
+        }
+        Err(e) => {
+            let reason = e.to_string();
+            let hint = if st.client.link_alive() {
+                "single message request failed"
+            } else {
+                "MTProto link is down; restart orig-tg to recover"
+            };
+            st.push_log(&format!(
+                "/api/tg/message/{chat_id}/{message_id}: failed -> {reason} ({hint})"
             ));
             Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -4121,6 +4184,13 @@ struct AddMonitorFilterReq {
     keyword: String,
 }
 
+/// `POST /api/tg/monitor/filters/:id/done` 的请求体（BUG-649）。
+#[derive(Deserialize)]
+struct SetFilterDoneReq {
+    /// true = 这部片子更新完了；false = 重新开始（第二季来了）。
+    done: bool,
+}
+
 /// GET /api/tg/monitor/filters — 文字筛选规则列表（含各规则命中条数）。
 async fn list_monitor_filters(
     State(st): State<Arc<AppState>>,
@@ -4209,6 +4279,23 @@ async fn monitor_filter_messages(
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({ "items": items })))
+}
+
+/// POST /api/tg/monitor/filters/:id/done — 标记「这部片子更新完了」/「重新开始」（BUG-649）。
+///
+/// 请求体 `{"done": true|false}`。语义见 `Store::set_filter_done`：
+/// 完成 = 命中封口（不再收新）但**不删规则、不删历史命中**；第二季来了置回 false。
+async fn mark_monitor_filter_done(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(req): Json<SetFilterDoneReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    st.store
+        .set_filter_done(id, req.done)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    st.push_log(format!("/monitor filter done {id} -> {}", req.done));
+    Ok(Json(json!({"ok": true, "done": req.done})))
 }
 
 /// POST /api/tg/monitor/filters/:id/read — 「点开某条规则」：已读游标推到当前时刻，

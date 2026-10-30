@@ -144,6 +144,18 @@ pub struct MonitorFilter {
     /// 现算不另存计数列（存了就和真实行漂移，BUG-329 纪律）。
     #[serde(rename = "newHits")]
     pub new_hits: i64,
+    /// 完成时刻（unix 秒；0 = 未完成）—— BUG-649。
+    ///
+    /// 用户 2026-10-31 第 6 条：「筛选需要提供完成功能,点击完成后说明这部片子
+    /// 更新完了,不再进入筛选抓取了.后续如果有第二季可以重新开始」。
+    ///
+    /// 语义边界（必须写死，否则「完成」会变成「删除」的同义词）：
+    /// - **不删规则、不删命中**：历史命中仍然可查，规则名还在；
+    /// - **不再收新**：命中集合以 `done_at` 为**上界**（`COALESCE(msg_date,created_at) <= done_at`），
+    ///   完成之后到达的消息不再进入这条规则的命中，也不再有「+N 新命中」；
+    /// - **可重启**：第二季来了把 `done_at` 清 0，上界解除，规则从当下继续收。
+    #[serde(rename = "doneAt", default)]
+    pub done_at: i64,
 }
 
 /// 筛选命中行：媒体消息 + 所属频道标题。
@@ -719,6 +731,30 @@ async fn migrate_monitor_filter_last_read(conn: &Connection) -> libsql::Result<b
     Ok(true)
 }
 
+/// 迁移：为 `monitor_filter` 补 `done_at`（BUG-649「这部片子更新完了」）。
+///
+/// 默认 **0 = 未完成** —— 升级不得替用户把他手上的规则全部判成「已完结」
+/// （那会让所有筛选当场停止收新内容，且用户看不出是谁干的）。
+async fn migrate_monitor_filter_done(conn: &Connection) -> libsql::Result<bool> {
+    let mut rows = conn.query("PRAGMA table_info(monitor_filter)", ()).await?;
+    let mut have = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        if name == "done_at" {
+            have = true;
+        }
+    }
+    if have {
+        return Ok(false);
+    }
+    conn.execute(
+        "ALTER TABLE monitor_filter ADD COLUMN done_at INTEGER NOT NULL DEFAULT 0",
+        (),
+    )
+    .await?;
+    Ok(true)
+}
+
 /// 迁移：为 `sync_cursor` 补历史回溯两列（2026-10-22 用户第 2 点）。
 ///
 /// `backfill_before_id` / `backfill_until` 默认 **0 = 不回溯**。这一点是刻意的：
@@ -978,7 +1014,10 @@ impl Store {
                 -- 「自上次点开该规则以来新增」的已读游标（BUG-330 / TGM-06）。
                 -- 老库没有这列，由 migrate_monitor_filter_last_read 幂等补上
                 -- （存量初始化为迁移时刻 now——不初始化则升级后首屏全是假「新命中」）。
-                last_read_at INTEGER NOT NULL DEFAULT 0
+                last_read_at INTEGER NOT NULL DEFAULT 0,
+                -- 「这部片子更新完了」（BUG-649）：0 = 未完成；非 0 = 完成时刻，
+                -- 命中集合以它为**上界**（完成之后到达的内容不再进入这条规则）。
+                done_at INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS media_message (
                 channel_id INTEGER NOT NULL,
@@ -1085,6 +1124,8 @@ impl Store {
         // 旧库的 monitor_filter 缺 last_read_at（BUG-330 / TGM-06）：幂等补列 +
         // 存量初始化为迁移时刻 now（不初始化则升级后首屏全是假「新命中」）。
         migrate_monitor_filter_last_read(&conn).await?;
+        // BUG-649：筛选规则的「完成」标记列（默认 0 = 未完成，升级不改既有口径）。
+        migrate_monitor_filter_done(&conn).await?;
         // 旧库的 sync_cursor 缺回溯两列（2026-10-22 第 2 点）：幂等补列，
         // 默认 0 = 不回溯（升级后行为与升级前逐字一致，不擅自替用户开始回溯）。
         migrate_sync_cursor_backfill(&conn).await?;
@@ -1791,15 +1832,24 @@ impl Store {
     pub async fn list_filters(&self) -> libsql::Result<Vec<MonitorFilter>> {
         let stmt = self
             .conn
-            .prepare("SELECT id, label, keyword, created_at, last_read_at FROM monitor_filter ORDER BY id")
+            .prepare(
+                "SELECT id, label, keyword, created_at, last_read_at, done_at
+                   FROM monitor_filter ORDER BY id",
+            )
             .await?;
         let mut rows = stmt.query(()).await?;
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
             let keyword: String = r.get(2)?;
             let last_read_at: i64 = r.get(4)?;
-            let hits = self.count_filter_hits(&keyword).await?;
-            let new_hits = self.count_filter_new_hits(&keyword, last_read_at).await?;
+            let done_at: i64 = r.get(5)?;
+            // BUG-649：完成后的规则**命中集合封口**（上界 done_at），新命中恒 0。
+            let hits = self.count_filter_hits(&keyword, done_at).await?;
+            let new_hits = if done_at > 0 {
+                0
+            } else {
+                self.count_filter_new_hits(&keyword, last_read_at).await?
+            };
             out.push(MonitorFilter {
                 id: r.get(0)?,
                 label: r.get(1)?,
@@ -1807,6 +1857,7 @@ impl Store {
                 created_at: r.get(3)?,
                 hits,
                 new_hits,
+                done_at,
             });
         }
         Ok(out)
@@ -1816,21 +1867,25 @@ impl Store {
     /// caption **或** file_name 匹配 ⇒ 整个相册算 1 个单元；无 group_id 的单条
     /// 消息算 1 个）。与 `filter_messages` 的呈现粒度同源——UI 显示组，计数就必须
     /// 数组，否则左栏「命中 200」与面板「25 个相册」永远对不上。
-    async fn count_filter_hits(&self, keyword: &str) -> libsql::Result<i64> {
+    async fn count_filter_hits(&self, keyword: &str, until: i64) -> libsql::Result<i64> {
         let row = self
             .row_opt(
+                // BUG-649：`?2` 是完成上界（0 = 无上界）。同一个 `?2 = 0 OR …`
+                // 写法让「未完成」与旧行为逐字等价 —— 不改既有规则的口径。
                 "SELECT
                    (SELECT COUNT(DISTINCT m.channel_id || ':' || m.group_id)
                       FROM media_message m
                       JOIN monitored_channel c ON c.channel_id = m.channel_id
                      WHERE m.group_id IS NOT NULL
-                       AND m.caption LIKE ?1 ESCAPE '\\')
+                       AND m.caption LIKE ?1 ESCAPE '\\'
+                       AND (?2 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?2))
                  + (SELECT COUNT(*)
                       FROM media_message m
                       JOIN monitored_channel c ON c.channel_id = m.channel_id
                      WHERE m.group_id IS NULL
-                       AND m.caption LIKE ?1 ESCAPE '\\')",
-                params![like_pattern(keyword)],
+                       AND m.caption LIKE ?1 ESCAPE '\\'
+                       AND (?2 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?2))",
+                params![like_pattern(keyword), until],
             )
             .await?;
         match row {
@@ -1974,6 +2029,31 @@ impl Store {
         Ok(())
     }
 
+    /// 标记 / 取消「这部片子更新完了」（BUG-649）。
+    ///
+    /// `done = true` ⇒ `done_at = now()`，命中集合以此刻封口（不再收新）；
+    /// `done = false` ⇒ `done_at = 0`，上界解除 —— 第二季来了点「重新开始」即此路径。
+    /// 幂等：重复点「完成」不会把上界一直往后推（`done_at = 0` 时才写）。
+    pub async fn set_filter_done(&self, id: i64, done: bool) -> libsql::Result<()> {
+        if done {
+            self.conn
+                .execute(
+                    "UPDATE monitor_filter SET done_at = CASE WHEN done_at = 0 THEN ?2 ELSE done_at END
+                      WHERE id = ?1",
+                    params![id, now()],
+                )
+                .await?;
+        } else {
+            self.conn
+                .execute(
+                    "UPDATE monitor_filter SET done_at = 0 WHERE id = ?1",
+                    params![id],
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
     /// 删除一条筛选规则（只删规则，不动已入库消息）。
     pub async fn remove_filter(&self, id: i64) -> libsql::Result<()> {
         self.conn
@@ -2014,7 +2094,7 @@ impl Store {
     ) -> libsql::Result<Vec<MonitorFilterHit>> {
         let Some(r) = self
             .row_opt(
-                "SELECT keyword FROM monitor_filter WHERE id = ?1",
+                "SELECT keyword, done_at FROM monitor_filter WHERE id = ?1",
                 params![filter_id],
             )
             .await?
@@ -2022,6 +2102,9 @@ impl Store {
             return Ok(Vec::new());
         };
         let keyword: String = r.get(0)?;
+        // BUG-649：完成上界（0 = 未完成）。命中列表与计数同源，否则「左栏命中 12」
+        // 与「列表里只有 9 条」会各说各话。
+        let done_at: i64 = r.get(1)?;
         // 游标条件按「展开式」写而不用行值比较 `(a,b,c) < (?,?,?)`：判据要在旧版
         // libsql 上也能跑，且展开式在 EXPLAIN 下与行值等价。
         // 比较基准是**单元**三元组（unit_date, channel_id, COALESCE(group_id,
@@ -2051,6 +2134,7 @@ impl Store {
                   JOIN monitored_channel c ON c.channel_id = m.channel_id
                  WHERE m.group_id IS NOT NULL
                    AND m.caption LIKE ?1 ESCAPE '\\'
+                   AND (?6 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?6)
              ),
              hit_units AS (
                 SELECT g.channel_id AS channel_id,
@@ -2068,6 +2152,7 @@ impl Store {
                   JOIN monitored_channel c ON c.channel_id = m.channel_id
                  WHERE m.group_id IS NULL
                    AND m.caption LIKE ?1 ESCAPE '\\'
+                   AND (?6 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?6)
              ),
              cursor_unit AS (
                 SELECT cu.channel_id AS channel_id,
@@ -2119,7 +2204,8 @@ impl Store {
                     limit.clamp(1, 500) as i64,
                     d,
                     c,
-                    m
+                    m,
+                    done_at
                 ])
                 .await?
             }
@@ -2129,7 +2215,8 @@ impl Store {
                     limit.clamp(1, 500) as i64,
                     0i64,
                     0i64,
-                    0i64
+                    0i64,
+                    done_at
                 ])
                 .await?
             }

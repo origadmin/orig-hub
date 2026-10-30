@@ -86,7 +86,6 @@ import {
   seriesKindLabelKey,
 } from '../../api/media'
 import {
-  coverFit,
   episodeCacheStatus,
   episodeRecacheCandidates,
   fmtDuration,
@@ -843,18 +842,44 @@ export function SeriesDetail(props: {
   }
 
   /**
-   * BUG-537：主图候选 = 本剧里**有 poster** 的分集（按 `itemId` 去重）。
+   * BUG-645（用户 2026-10-31 第 2 条）：「更换主图 功能有问题,应该从所有集
+   * (是否要包含视频raw图?)中选择,而不是当前乱七八糟的实现」。
    *
-   * 只列有图的：没有 poster 的条目选上去会得到一个空封面 —— 候选列表本身就是
-   * 「哪些能用」的答案，不给选不到的东西。
+   * 旧实现（BUG-537）只列出**已有 poster 的分集** —— 那条「不给选不到的东西」
+   * 的理由是错的：poster 是抽帧缓存，不是「这张图能不能用」的判据。结果是
+   * 没抽过帧的集整集从候选里消失，用户想拿第 7 集的画面当主图时**那一集根本不在列表里**，
+   * 而列表里剩下的是若干张顺序混乱、看不出属于哪一集的缩略图。
+   *
+   * 现在的候选口径 = **本剧的全部素材**，谁都逃不掉：
+   *   ① 每一集的主条目（视频取原始帧 / 图片取原图 —— 用户问的「视频 raw 图」
+   *      就是这一条：`mediaThumbUrl` 对视频走服务端抽帧，拿到的就是原画面）；
+   *   ② 每一集的挂图（一集可挂多张，能当主图）；
+   *   ③ 图册里按归属分好组的图（`detail.album`，含未分组）。
+   * 同一个条目只出现一次（`seen` 去重），每项都带**集号/图册归属**标签，
+   * 让「这是哪一集的哪张」在列表里可读，而不是一片无名缩略图。
    */
   const coverCandidates = (() => {
     const seen = new Set<number>()
-    const out: MediaEpisode[] = []
+    const out: { itemId: number; label: string; img: boolean }[] = []
+    const push = (itemId: number | null | undefined, label: string, img: boolean) => {
+      if (!itemId || seen.has(itemId)) return
+      seen.add(itemId)
+      out.push({ itemId, label, img })
+    }
     for (const ep of detail.episodes) {
-      if (!ep.poster || seen.has(ep.itemId)) continue
-      seen.add(ep.itemId)
-      out.push(ep)
+      push(ep.itemId, episodeSlotLabel(ep), ep.kind === 'photo')
+    }
+    for (const ep of detail.episodes) {
+      const slot = episodeSlotLabel(ep)
+      ;(ep.images ?? []).forEach((img, i) =>
+        push(img.itemId, `${slot} · ${t('media.series.coverImageNo', { n: i + 1 })}`, true),
+      )
+    }
+    for (const g of detail.album ?? []) {
+      const gname = (g.ownerTitle || '').trim() || t('media.series.coverAlbumGroup')
+      g.images.forEach((img, i) =>
+        push(img.itemId, `${gname} · ${t('media.series.coverImageNo', { n: i + 1 })}`, true),
+      )
     }
     return out
   })()
@@ -1170,31 +1195,40 @@ export function SeriesDetail(props: {
             再判「放在图上是完全错误的回退」，两次否决）。
           */}
           <div
-            className={coverPortrait ? 'flex items-start gap-3' : 'flex flex-col gap-2'}
+            className="flex items-start gap-3"
             data-testid="series-overview"
             data-cover-orientation={coverPortrait ? 'portrait' : 'landscape'}
           >
+            {/*
+              BUG-647（用户 2026-10-31 第 4 条）：「横图需要上下位置居中,按纵图方式显示.
+              空余地方+背景色」。
+
+              旧实现按方向给了**两套几何**：竖版 = 150×267 的 9:16 槽（图填满），
+              横版 = 150×84 的 16:9 小图再 `self-center`。两套几何的后果是
+              「换一张主图，整块总览的高度与信息列位置都跟着跳」，而横图那种
+              小图居中在信息列旁边看起来像没对齐的一枚贴纸。
+
+              现在统一成**纵图那一套**：槽恒为 150 宽的 9:16，图片在槽内
+              `object-contain` 居中（横图上下居中、左右贴满），槽底色
+              `bg-surface-2` 把空余部分填掉 —— 换任何方向的主图，槽的尺寸与位置都不动
+              （与 BUG-593「布局恒定」同一原则）。
+            */}
             <div
-              className={
-                coverPortrait
-                  ? 'relative w-[150px] shrink-0 overflow-hidden rounded-lg bg-surface-2'
-                  : /* BUG-638（用户 2026-10-31 第 4 条：「需要缩小图片框,和纵向宽度一样.
-                       图片居中缩起」）：横版封面不再 `w-full`。
-                       旧写法 `aspect-video w-full` 在单列（<1100px）下 = 主栏整宽
-                       （1088 窗口实测 828×466），一张封面就把主体内容推到首屏之外。
-                       现在**与竖版同宽**（150px，高度由 16:9 自然得出 84px），
-                       用 `self-center` 在行内居中（父容器是 `flex-col`，
-                       信息列仍按 stretch 占满整宽，不被图片牵扯）。 */
-                    'relative aspect-video w-[150px] shrink-0 self-center overflow-hidden rounded-lg bg-surface-2'
-              }
-              style={coverPortrait ? { aspectRatio: '9 / 16' } : undefined}
+              className="relative flex w-[150px] shrink-0 items-center justify-center self-start overflow-hidden rounded-lg bg-surface-2"
+              style={{ aspectRatio: '9 / 16' }}
               data-testid="series-cover"
             >
               {cover ? (
+                /*
+                  `object-contain` 在这里是**唯一正确**的 fit：槽是固定的 9:16，
+                  画面可能是 16:9（横图，上下留白）/ 9:16（竖图，正好填满）/
+                  其他比例。任何 `cover` 都会裁掉剧情画面（用户两次否决过裁切）。
+                  CoverImage 的竖版兜底与本处同向（都往 contain 走），不会互相打架。
+                */
                 <CoverImage
                   src={cover}
                   alt={detail.title}
-                  fit={coverFit(detail.coverKind)}
+                  fit="object-contain"
                   className="h-full w-full"
                 />
               ) : (
@@ -2181,7 +2215,10 @@ export function SeriesDetail(props: {
                       {/* BUG-641（用户第 6 条）：「下面加上...展开缩起」。
                           只在正文真的超阈值时出现（短介绍挂按钮是噪音）。
                           与剧集介绍用同一套 disclosure 文案（BUG-269 口径：同一页面
-                          同类控件不允许两套外观）。 */}
+                          同类控件不允许两套外观）。
+                          BUG-648（用户 2026-10-31 第 5 条）：「展开既然加在介绍标题
+                          右边就不需要...了,纯文字就可以了」—— 按钮已在本行右端，
+                          前导省略号是把「还有更多」的隐喻叠在已有位置上，纯文字即可。 */}
                       {epDescOverflowing ? (
                         <button
                           type="button"
@@ -2191,7 +2228,7 @@ export function SeriesDetail(props: {
                         >
                           {epDescExpanded
                             ? t('media.series.descShowLess')
-                            : `…${t('media.series.descShowMore')}`}
+                            : t('media.series.descShowMore')}
                         </button>
                       ) : null}
                       {/* BUG-628：编辑入口已回到动作条（恒渲染）——介绍区不再承载动作，
@@ -2689,7 +2726,10 @@ export function SeriesDetail(props: {
                 {t('media.series.coverPickEmpty')}
               </p>
             ) : (
-              <div className="grid max-h-[50vh] grid-cols-4 gap-2 overflow-auto">
+              <div
+                className="grid max-h-[50vh] grid-cols-4 gap-2 overflow-auto"
+                data-testid="series-cover-options"
+              >
                 {coverCandidates.map((c) => {
                   const active = detail.coverItemId === c.itemId
                   return (
@@ -2698,7 +2738,7 @@ export function SeriesDetail(props: {
                       type="button"
                       disabled={coverSaving}
                       onClick={() => saveCover(c.itemId)}
-                      title={`${detail.title} ${episodeSlotLabel(c)}`}
+                      title={`${detail.title} ${c.label}`}
                       className={`overflow-hidden rounded border text-left transition-colors disabled:opacity-50 ${
                         active
                           ? 'border-accent ring-1 ring-accent/60'
@@ -2706,18 +2746,21 @@ export function SeriesDetail(props: {
                       }`}
                       data-testid="series-cover-option"
                       data-item-id={c.itemId}
+                      data-kind={c.img ? 'image' : 'episode'}
                       data-active={active ? '1' : '0'}
                     >
-                      <img
-                        src={mediaThumbUrl(c.itemId, 160)}
-                        alt=""
-                        className="h-16 w-full object-cover"
-                        onError={(e) => {
-                          ;(e.currentTarget as HTMLImageElement).style.visibility = 'hidden'
-                        }}
-                      />
+                      <span className="flex h-16 w-full items-center justify-center bg-surface-2">
+                        <img
+                          src={mediaThumbUrl(c.itemId, 160)}
+                          alt=""
+                          className="h-16 w-full object-contain"
+                          onError={(e) => {
+                            ;(e.currentTarget as HTMLImageElement).style.visibility = 'hidden'
+                          }}
+                        />
+                      </span>
                       <span className="block truncate px-1 py-0.5 text-[11px] text-muted">
-                        {episodeSlotLabel(c)}
+                        {c.label}
                       </span>
                     </button>
                   )

@@ -361,6 +361,15 @@ export interface DaemonPlugin {
   source?: 'manual' | 'managed' | 'path' | null
   /** binary 型：`--version` 首行 */
   version?: string | null
+  /**
+   * binary 型：**探测失败的原因**（BUG-652）。
+   *
+   * 与上面的 `lastError`（服务型插件的拉起/自愈失败）是两件事，故意不用同一个字段：
+   * 二进制的失败是「这个 exe 跑不起来」，服务型的失败是「这个进程挂了」。
+   * 有这个字段，设置页才能把 `0xc0000142` 这类真实原因显示出来，
+   * 而不是只给一个 `version: null` + 红点。
+   */
+  probeError?: string | null
   /** binary 型：解析到的可执行文件绝对路径 */
   path?: string | null
   /**

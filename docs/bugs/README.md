@@ -665,3 +665,13 @@
 | BUG-641 | 本集介绍不限高，长文案把右栏布局顶穿 | fixed | shell |
 | BUG-642 | 播放追上转码末端时「跳点循环」；用户要求到无缓存处直接进下一集 | fixed | shell |
 | BUG-643 | 媒体库 `bakeMediaItem` / `resetMediaStream` 把 base 拼了两次，后台预烤从未生效 | fixed | shell |
+
+| BUG-644 | BUG 修完即 fixed，用户从未逐条确认（漏验/漏记无兜底） | fixed | docs |
+| BUG-645 | 更换主图只列有 poster 的分集，选不到想要的集与图 | fixed | shell |
+| BUG-646 | TG 跳转因本地历史过老失败：定位只会翻页，不会按 id 回源 | fixed | engine+shell |
+| BUG-647 | 横版主图在竖槽内不居中、空余无底色（两套几何随方向跳） | fixed | shell |
+| BUG-648 | 本集介绍折起按钮带「…」前缀 | fixed | shell |
+| BUG-649 | 筛选缺「完成」态：片子更新完了仍继续收新命中 | fixed | engine+shell |
+| BUG-650 | 订阅分组默认折叠 | fixed | shell |
+| BUG-651 | 频道头部「监控状态」文字标签未删 | fixed | shell |
+| BUG-652 | 二进制探测 3s 超时 + 每 60s 重跑 ⇒ version 恒 null、0xc0000142 弹窗 | fixed | engine |

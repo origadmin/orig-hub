@@ -326,6 +326,20 @@ export function markTgFilterRead(id: number | string): Promise<{ ok: boolean }> 
   )
 }
 
+/** POST /api/tg/monitor/filters/:id/done — 「这部片子更新完了」/「重新开始」（BUG-649）。
+ *
+ *  `done: true` ⇒ 命中集合以此刻封口（不再收新内容），规则与历史命中都保留；
+ *  `done: false` ⇒ 上界解除（第二季来了点「重新开始」走这条）。 */
+export function setTgFilterDone(
+  id: number | string,
+  done: boolean,
+): Promise<{ ok: boolean; done: boolean }> {
+  return request(`/api/tg/monitor/filters/${encodeURIComponent(String(id))}/done`, {
+    method: 'POST',
+    body: JSON.stringify({ done }),
+  })
+}
+
 /** GET /api/tg/monitor/filters/:id/messages — 该规则的命中列表（新→旧，只查本地）
  *
  *  `before` = 上一页最后一行的复合游标 `{ date, channelId, messageId }`
@@ -415,6 +429,32 @@ export async function listTgMessages(
   return {
     items: Array.isArray(page.items) ? page.items : [],
     hasMore: Boolean(page.hasMore),
+  }
+}
+
+/** GET /api/tg/message/:chat/:msg — 定点取**单条**媒体消息（BUG-646）。
+ *
+ *  为什么不用 `listTgMessages`：那个是历史浏览（从新到旧翻页）。媒体库里几个月前
+ *  入库的视频在监控存量之外，翻页翻几百页也追不到 —— 用户看到的是
+ *  「未能在 TG 面板定位到对应的来源消息」。本接口按 id 直取，1 个 RPC，与历史深度无关。
+ *
+ *  三种结果要分开：`item` 有值 = 拿到了；`notFound` = 这个 id 不存在（已删除）；
+ *  抛错 = 链路故障（可重试），不能混成同一个「找不到」。
+ */
+export async function getTgMessage(
+  chatId: number | string,
+  messageId: number | string,
+): Promise<{ item: TgMediaItem | null; notFound: boolean }> {
+  try {
+    const res = await request<{ item?: TgMediaItem }>(
+      `/api/tg/message/${encodeURIComponent(String(chatId))}/${encodeURIComponent(String(messageId))}`,
+    )
+    return { item: res.item ?? null, notFound: !res.item }
+  } catch (e) {
+    // 404 是「真没有这条」，不是故障；其余（503/超时）如实上抛。
+    const msg = e instanceof Error ? e.message : String(e)
+    if (/\b404\b|not found/i.test(msg)) return { item: null, notFound: true }
+    throw e
   }
 }
 

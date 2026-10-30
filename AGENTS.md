@@ -41,6 +41,14 @@
 - 状态机：`open` → `in_progress` → `fixed` / `wontfix` → `closed`。
 - **登记规格（标准档／轻量档）、索引行规格、门禁行为、建档要点**：
   见 `docs/rules/bug-registry.md`。索引表本身在 `docs/bugs/README.md`。
+- **`fixed` ≠ 完事（2026-10-31 用户裁定）**：`fixed` 只表示「我方认为修好了」，
+  必须由用户**按编号逐条确认**才允许 `closed`。三条硬约束（门禁第 10 条强制）：
+  ① 生效日后的 `fixed` 档必须有 `- 用户确认:`（默认 `pending`）；
+  ② `closed` 必须有确认日期；③ 判 `NG` 必须退回 `open` 并追加复报记录。
+  操作面：`python scripts/bug-confirm.py`（`list` / `--write` / `ok N` / `ng N "原因"`），
+  **不手改状态**。规格见 `docs/rules/bug-registry.md` §七。
+- **每轮交付必须附「待确认清单」**（编号 + 现象一句话 + 处置一句话），
+  用户按编号回 OK / NG；清单文件由 `bug-confirm.py --write` 生成到 `docs/bugs/CONFIRM.md`。
 
 ## 4. 分支模型
 

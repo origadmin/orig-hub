@@ -24,9 +24,11 @@ import {
   addTgMonitorFilter,
   removeTgMonitorFilter,
   markTgFilterRead,
+  setTgFilterDone,
   listTgMonitorMessages,
   searchTgMonitorMessages,
   listTgMessages,
+  getTgMessage,
   listTgDownloaded,
   syncTgMonitor,
   tgFileUrl,
@@ -109,6 +111,15 @@ const PAGE_SIZE = 30
  */
 const LOCATE_TICK_MS = 300
 const LOCATE_MAX_PAGES = 20
+/**
+ * BUG-646：翻到第几页开始「定点取回」。
+ *
+ * 为什么是 2：第一页通常已含最新内容（绝大多数跳转在这一页就命中，不该多打一次
+ * RPC）；第二页之后仍在翻，说明目标比存量新端更旧 —— 此时翻页的边际收益极低
+ * （每页 30 条、预算 20 页 = 600 条仍未命中就是「存量没这一段」），
+ * 直接按 id 取一次比继续翻 18 页快几十倍。
+ */
+const LOCATE_BY_ID_AFTER_PAGES = 2
 
 /**
  * 相册级缓存进度（BUG-181 扩展）：
@@ -536,11 +547,14 @@ export function TgPanel(
     })
   }, [])
   /**
-   * 频道节折叠状态（BUG-330 TGM-02，设计 §2.6 优先级三机制）：
-   * 频道 = 消费序最底、偶尔动作 ⇒ **默认折叠**。折叠是优先级表达，不是功能隐藏——
-   * 节头计数与入口常驻可点（BUG-320）。
+   * 频道节折叠状态。
+   *
+   * BUG-650（用户 2026-10-31 第 7 条）：「订阅分组 默认展开」。
+   * BUG-330 曾按「消费序最底」把它判成默认折叠 —— 那是我方的优先级假设，
+   * 用户的真实动线是从订阅分组进频道（这是他每天都在走的路），每次进来先点一次
+   * 展开纯属额外动作。折叠能力保留（能收），默认值按用户动线改成展开。
    */
-  const [channelOpen, setChannelOpen] = useState(false)
+  const [channelOpen, setChannelOpen] = useState(true)
   /**
    * 文字筛选规则（BUG-329）：每条 = 一条虚拟监控（用户 2026-10-19 裁定
    * 「多次作为多条，不是单一过滤。一条相当于一条监控」）⇒ 与监控频道**并列**
@@ -635,6 +649,15 @@ export function TgPanel(
   const [locateReq, setLocateReq] = useState<{ chatId: number; messageId: number } | null>(null)
   /** BUG-305：当前高亮的消息 key（定位成功后滚进可视区并高亮；null = 无高亮） */
   const [highlightKey, setHighlightKey] = useState<string | null>(null)
+  /**
+   * BUG-646：定点取回的那一条（源消息的本地存量已经滚出可加载范围时）。
+   *
+   * 为什么要有独立状态而不是「把它塞进 feed」：feed 是**本地消息库**的镜像，
+   * 往里插一条库里不存在的行，翻页游标（`feed[0].messageId`）与相册分组都会失真。
+   * 所以它单独渲染成一张「已从 Telegram 直接取回」的定位卡，键仍是
+   * `l-<chat>-<msg>` ⇒ 定位循环的 `findHit` 照样命中、照样滚动高亮。
+   */
+  const [locatedMsg, setLocatedMsg] = useState<FeedItem | null>(null)
 
   const [feed, setFeed] = useState<FeedItem[]>([])
   const [feedLoading, setFeedLoading] = useState(false)
@@ -1694,6 +1717,21 @@ export function TgPanel(
     }
   }
 
+  /**
+   * BUG-649：把一条规则标记「这部片子更新完了」/「重新开始」。
+   *
+   * 完成后重新拉一次列表：命中数与 +N 都由服务端算（前端不自己抹零，
+   * 否则「界面上是 0、换台机器又是 12」）。失败如实报错，不静默回滚。
+   */
+  const toggleFilterDone = async (f: TgMonitorFilter) => {
+    try {
+      await setTgFilterDone(f.id, !(f.doneAt && f.doneAt > 0))
+      await refreshFilters()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   // 挂载即拉一次筛选规则（命中数由服务端算，前端不重算一遍口径）。
   // 同步到新内容后也会重拉（见下方增量同步 effect），否则命中数会停在旧值。
   useEffect(() => {
@@ -1784,6 +1822,12 @@ export function TgPanel(
     let cancelled = false
     let busy = false
     let pages = 0
+    /** BUG-646：定点取回只试一次（失败就退回翻页，不每轮重复打 RPC）。 */
+    let byIdTried = false
+    // 新一次定位：旧的定位卡只在与本次目标一致时保留（避免上一部剧的卡片留着）
+    setLocatedMsg((cur) =>
+      cur && cur.chatId === chatId && cur.messageId === messageId ? cur : null,
+    )
     const findHit = () => {
       for (const k of keys) {
         const el = document.querySelector(`[data-message-key="${k}"]`)
@@ -1827,7 +1871,28 @@ export function TgPanel(
         // ③b 目标频道首屏未就绪 ⇒ 只等待。冷面板首屏 4–19s，旧实现在这里
         //      空转烧光预算；现在预算一分不花，界面持续显示「正在定位」。
         if (!feedReadyRef.current) return
-        // ④ 就绪后翻页：仅当 loadOlder 真发起了一次翻页才扣预算
+        // ④a BUG-646：翻了两页还不在本地存量里 ⇒ **直接按 id 向 Telegram 要这一条**。
+        //
+        //      旧契约只有「逐页翻本地库」这一条路：媒体库里三个月前入库的视频，
+        //      本地存量根本没有那一段，翻 20 页（600 条）也追不到，最后报
+        //      「可能已被删除或不在可加载范围内」—— 数据老不是错误，是我们只会翻页。
+        //      定点取回是 O(1) 的：命中即渲染定位卡（键 `l-<chat>-<msg>`），
+        //      下一轮 tick 的 `findHit` 会照常命中并滚动高亮。
+        //      只有「已删除」时才继续翻页 —— 那才是真的要靠翻页确认的情形。
+        if (!byIdTried && pages >= LOCATE_BY_ID_AFTER_PAGES) {
+          byIdTried = true
+          try {
+            const got = await getTgMessage(chatId, messageId)
+            if (cancelled) return
+            if (got.item) {
+              setLocatedMsg(fromLive(chatId, got.item))
+              return
+            }
+          } catch {
+            /* 取不到（链路抖动）不是「没有这条」：继续走翻页，最终由 ④b 如实报 */
+          }
+        }
+        // ④ 就绪后翻页：仅当 `loadOlder` 真发起了一次翻页才扣预算
         //      （空转/在途/无更多都不扣 —— 预算只对真实翻页生效）。
         if (hasMoreRef.current && pages < LOCATE_MAX_PAGES) {
           const started = await loadOlderRef.current()
@@ -2882,7 +2947,37 @@ export function TgPanel(
                             >
                               {t('tg.filterHits', { n: f.hits })}
                             </span>
+                            {/*
+                              BUG-649：完成态徽标。完成 ≠ 删除 —— 规则、历史命中都还在，
+                              只是不再收新内容；徽标是让「为什么这条一直不涨」有答案。
+                            */}
+                            {f.doneAt && f.doneAt > 0 ? (
+                              <span
+                                data-testid="tg-filter-done-badge"
+                                title={t('tg.filterDoneHint')}
+                                className="shrink-0 rounded-md border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted"
+                              >
+                                {t('tg.filterDoneBadge')}
+                              </span>
+                            ) : null}
                           </button>
+                          {/* 完成 / 重新开始（BUG-649）：单一状态位，一颗按钮两种动作。 */}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="shrink-0 text-muted hover:text-accent"
+                            onClick={() => void toggleFilterDone(f)}
+                            title={
+                              f.doneAt && f.doneAt > 0 ? t('tg.filterReopen') : t('tg.filterDone')
+                            }
+                            aria-label={
+                              f.doneAt && f.doneAt > 0 ? t('tg.filterReopen') : t('tg.filterDone')
+                            }
+                            data-testid="tg-filter-done"
+                            data-done={f.doneAt && f.doneAt > 0 ? '1' : '0'}
+                          >
+                            {f.doneAt && f.doneAt > 0 ? '↺' : '✓'}
+                          </Button>
                           {/* 删除钮（BUG-360）：命中区从 28×28 提到 36×36（BUG-327 的
                               「整行可点、命中区 ≥36px」对行内次要动作同样成立）——
                               28px 的 ✕ 在 192px 侧栏里既难点中也读不出是按钮。 */}
@@ -3303,15 +3398,16 @@ export function TgPanel(
                * 落地时在本 select 里加一项即可 —— 不新开第二个控件。
                */}
               <div className="ml-auto flex shrink-0 items-center gap-2">
-                <label
-                  htmlFor="tg-channel-monitor-select"
-                  className="text-[12px] text-muted"
-                >
-                  {t('tg.monitorState')}
-                </label>
+                {/*
+                  BUG-651（用户 2026-10-31 第 8 条）：「监控状态 文字删掉说了好多次了」。
+                  下拉的当前值本身就是状态（不监控 / 监控中 / 自动归档），前面再挂一枚
+                  「监控状态」标签只是把控件读成了表单字段，还白占标题行的宽度。
+                  标签**整块删除**，可访问名改由 `aria-label` 承担（不丢无障碍语义）。
+                */}
                 <NativeSelect
                   id="tg-channel-monitor-select"
                   testId="tg-channel-monitor-select"
+                  ariaLabel={t('tg.monitorState')}
                   className="h-8"
                   disabled={monitorSaving}
                   value={
@@ -3383,6 +3479,47 @@ export function TgPanel(
                     <span className="text-[12px] text-muted">{t('tg.historyNoMore')}</span>
                   ) : null}
                 </div>
+
+                {/*
+                  BUG-646：定点取回的定位卡。
+                  它不在 feed 里（feed 是本地消息库的镜像，插行会让翻页游标与相册分组失真），
+                  单独渲染在列表顶部，且**带消息 key** ⇒ 定位循环照样能命中、滚动、高亮。
+                */}
+                {locatedMsg && locatedMsg.chatId === selectedChannel.id ? (
+                  <div
+                    className={cn(
+                      'mx-1.5 mt-1.5 rounded-lg border p-2 transition-colors',
+                      highlightKey === locatedMsg.key
+                        ? 'border-accent bg-accent/10'
+                        : 'border-accent/40 bg-accent/5',
+                    )}
+                    data-testid="tg-located-pin"
+                    data-message-key={locatedMsg.key}
+                    data-message-keys={locatedMsg.key}
+                  >
+                    <p className="text-[11px] text-accent">{t('tg.locatedFromTg')}</p>
+                    <div className="mt-1 flex gap-2">
+                      <span className="flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded bg-surface-2">
+                        <img
+                          src={tgThumbUrl(locatedMsg.chatId, locatedMsg.messageId)}
+                          alt=""
+                          className="h-full w-full object-contain"
+                        />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className="truncate text-[12.5px] text-fg-strong"
+                          title={locatedMsg.caption || ''}
+                        >
+                          {locatedMsg.caption || t('tg.locatedUntitled')}
+                        </p>
+                        <p className="text-[11px] text-muted">
+                          #{locatedMsg.messageId} · {fmtDateOnly(locatedMsg.date ?? 0)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
 
                 {feedLoading ? (
                   <p className="py-10 text-center text-sm text-muted">{t('tg.historyLoading')}</p>

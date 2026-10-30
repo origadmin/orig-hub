@@ -1180,6 +1180,17 @@ struct BinaryToolStatus {
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
+    /// 探测失败的原因（BUG-652）：spawn 错误 / 退出码 / stderr 首行。
+    ///
+    /// 为什么必须回报：旧实现把失败吞成 `version: null`，设置页只能显示一个
+    /// 「插件错误」——用户截图里那个 Windows 弹窗（`yt-dlp.exe 0xc0000142`）
+    /// 与界面上的红字之间**没有任何可追的线索**，只能靠猜。
+    ///
+    /// JSON 键必须是 `probeError`：前端的 `DaemonPlugin.probeError` 与
+    /// 「服务崩溃」的 `lastError` 是两个概念（二进制探针失败 ≠ 服务挂了），
+    /// 键名混用会让「插件错误」和「服务未运行」在界面上重新长成同一句话。
+    #[serde(rename = "probeError", skip_serializing_if = "Option::is_none")]
+    probe_error: Option<String>,
 }
 
 /// 应用内 bin 目录（BUG-572 同款推导）：`%LOCALAPPDATA%\OrigHub\bin`，
@@ -1246,23 +1257,50 @@ fn resolve_binary_tool_from(
 }
 
 /// 版本探测：`ffmpeg/ffprobe` 用 `-version`，其余（yt-dlp 等）用 `--version`。
-/// 3s 超时兜底；只取 stdout 首行（版本串恒在首行）。
-async fn binary_tool_version(p: &std::path::Path, exe: &str) -> Option<String> {
+///
+/// BUG-652（2026-10-31）：旧实现 3s 超时 + 每 60s 重跑一次子进程。
+/// 实测 `yt-dlp.exe --version` 稳定要 **2.3s**（PyInstaller onefile 每次启动都要
+/// 把 23MB 解包到 `%TEMP%`），3s 预算在磁盘/杀软抖动时必然超时 ⇒ `version: null`
+/// ⇒ 设置页「插件错误」；而超时的子进程仍在解包，紧接着的下一次启动会撞上
+/// 半初始化的运行环境，Windows 弹出 `yt-dlp.exe - 0xc0000142`（DLL 初始化失败）。
+/// 现在：① 超时 20s（足够冷启动）；② 结果按「二进制文件的 mtime+size」**持久记忆**，
+/// 文件没换就再也不 spawn（频率从每 60s 一次降到每次换二进制一次）；
+/// ③ 失败原因逐字回报，不再吞成 null。
+async fn binary_tool_version(p: &std::path::Path, exe: &str) -> Result<String, String> {
     let arg = if exe.starts_with("ffmpeg") || exe.starts_with("ffprobe") {
         "-version"
     } else {
         "--version"
     };
-    let out = tokio::time::timeout(
-        Duration::from_secs(3),
+    let out = match tokio::time::timeout(
+        Duration::from_secs(20),
         tokio::process::Command::new(p).arg(arg).output(),
     )
     .await
-    .ok()?
-    .ok()?;
+    {
+        Err(_) => return Err("timeout after 20s".to_string()),
+        Ok(Err(e)) => return Err(format!("spawn failed: {e}")),
+        Ok(Ok(o)) => o,
+    };
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let line = text.lines().next()?.trim();
-    (!line.is_empty()).then(|| line.to_string())
+    let line = text.lines().next().unwrap_or("").trim().to_string();
+    if !line.is_empty() {
+        return Ok(line);
+    }
+    // stdout 空 ⇒ 必须报**为什么**（退出码 + stderr 首行）。
+    // 0xc0000142 这类 Windows 初始化失败会以巨大的负退出码出现，宁可原样抛。
+    let err_line = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    Err(match (out.status.code(), err_line.is_empty()) {
+        (Some(c), true) => format!("exited with code {c}, empty stdout"),
+        (Some(c), false) => format!("exited with code {c}: {err_line}"),
+        (None, true) => "terminated by signal, empty stdout".to_string(),
+        (None, false) => format!("terminated by signal: {err_line}"),
+    })
 }
 
 /// 探测 + 30s TTL 缓存（`/api/config` 是高频端点，子进程探测不能每次都跑）。
@@ -1277,7 +1315,54 @@ static BINARY_STATUS_REFRESHING: std::sync::atomic::AtomicBool =
 /// 缓存 TTL：过期后**不阻塞请求**，返回旧值并另起后台刷新（见 [`binary_plugin_statuses`]）。
 const BINARY_STATUS_TTL: Duration = Duration::from_secs(60);
 
-/// 真正跑子进程的那一段（ffmpeg `-version` / yt-dlp `--version`，各 3s 超时）。
+/// 版本探测结果的**跨 TTL 记忆**（BUG-652）：键 = (路径, mtime 纳秒, 字节数)。
+///
+/// 为什么 TTL 之外还要这一层：`yt-dlp.exe` 是 PyInstaller onefile，每次启动都要
+/// 解包 23MB（实测 2.3s）。旧实现只要 TTL 过期就重新 spawn —— 每天几百次解包，
+/// 换来的信息却一个字都没变。二进制文件本身没换（mtime+size 相同）时，版本
+/// 不可能变，直接复用上次结论（含失败结论），一次 spawn 都不打。
+static BINARY_VERSION_MEMO: OnceLock<RwLock<std::collections::HashMap<String, (Option<String>, Option<String>)>>> =
+    OnceLock::new();
+
+/// 取 (路径, mtime, size) 指纹；拿不到 stat 时回退成只用路径（宁可多 spawn 一次）。
+fn binary_fingerprint(p: &std::path::Path) -> String {
+    let meta = std::fs::metadata(p).ok();
+    let mtime = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let len = meta.map(|m| m.len()).unwrap_or(0);
+    format!("{}|{}|{}", p.to_string_lossy(), mtime, len)
+}
+
+/// 带记忆的版本探测：命中即返回，未命中才 spawn 一次（超时 20s）。
+async fn binary_tool_version_cached(
+    p: &std::path::Path,
+    exe: &str,
+) -> (Option<String>, Option<String>) {
+    let key = binary_fingerprint(p);
+    let slot = BINARY_VERSION_MEMO.get_or_init(|| RwLock::new(std::collections::HashMap::new()));
+    if let Some(hit) = slot
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return hit;
+    }
+    let (version, last_error) = match binary_tool_version(p, exe).await {
+        Ok(v) => (Some(v), None),
+        Err(e) => (None, Some(e)),
+    };
+    slot.write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, (version.clone(), last_error.clone()));
+    (version, last_error)
+}
+
+/// 真正跑子进程的那一段（ffmpeg `-version` / yt-dlp `--version`）。
 async fn compute_binary_statuses() -> std::collections::HashMap<&'static str, BinaryToolStatus> {
     let mut map = std::collections::HashMap::new();
     for spec in PLUGINS.iter().filter(|s| s.kind == "binary") {
@@ -1294,17 +1379,22 @@ async fn compute_binary_statuses() -> std::collections::HashMap<&'static str, Bi
             std::env::var("PATH").ok().as_deref(),
         );
         let status = match resolved {
-            Some((p, tier)) => BinaryToolStatus {
-                installed: true,
-                source: Some(tier),
-                version: binary_tool_version(&p, exe).await,
-                path: Some(p.to_string_lossy().into_owned()),
-            },
+            Some((p, tier)) => {
+                let (version, last_error) = binary_tool_version_cached(&p, exe).await;
+                BinaryToolStatus {
+                    installed: true,
+                    source: Some(tier),
+                    version,
+                    path: Some(p.to_string_lossy().into_owned()),
+                    probe_error: last_error,
+                }
+            }
             None => BinaryToolStatus {
                 installed: false,
                 source: None,
                 version: None,
                 path: None,
+                probe_error: None,
             },
         };
         map.insert(spec.id, status);
@@ -1391,6 +1481,13 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
                 entry["source"] = serde_json::json!(s.source);
                 entry["version"] = serde_json::json!(s.version);
                 entry["path"] = serde_json::json!(s.path);
+                // BUG-652：探测失败的原因必须**跟着条目一起发出去**。
+                // 上面这四个字段是照抄 struct 的，`probe_error` 漏在这个 list 之外时，
+                // 界面永远拿不到原因 —— 又是一个「结构里有、接口上没有」的假修复，
+                // 所以 `verify_bug652_binary_probe.cjs` 直接对着 HTTP 响应断言，不看 struct。
+                if let Some(reason) = s.probe_error.as_deref() {
+                    entry["probeError"] = serde_json::json!(reason);
+                }
             }
         } else {
             let (running, port, last_error, health) = if spec.id == PLUGIN_TG {

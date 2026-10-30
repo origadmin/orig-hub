@@ -293,3 +293,8 @@
 | verify_series_detail_633.cjs | files（剧集详情 2026-10-31 第三批复核：弹窗不误关/年份无 spinner+默认当年/标签在说明下/横版封面 150 居中/主栏 1240 居中/每源独立展开/无「合并自」/介绍限高展开/转码失败徽标+重建缓存） | S2 |
 | verify_player_menu_636.cjs | playback（播放页：侧栏开合用菜单图标、折叠展开同一图标、选集列表头无装饰图标，含 chevron 反向变异） | S2 |
 | verify_playback_642.cjs | playback（播到无缓存进下一集：等待缓存文案 3s/放弃阈值 20s/源只换 1 次/切集后自动续播；附 BUG-643 预烤 `?bake=1` 200） | S2 |
+| verify_cover_picker_645.cjs | files（换主图：候选含每集挂图/图册分组、标签非空、itemId 去重、缩略图 object-contain；含「只列 poster」反向证伪） | S2 |
+| verify_locate_by_id_646.cjs | tg（TG 定点回源：message id 200 且 id 相等/不存在 404/UI 的 located-pin 与高亮/不出现「未能在 TG 面板定位」toast） | S2 |
+| verify_filter_done_649.cjs | tg（筛选完成：doneAt 落库、命中数归零、历史命中仍可查、重复点不后推、置 0 重新开始） | S2 |
+| verify_tg_nav_650.cjs | tg（订阅分组默认展开 + 「监控状态」文字不再出现；含 aria-label 保留断言） | S2 |
+| verify_bug652_binary_probe.cjs | engine（二进制探针：装了就有版本/不许静默 null/probeError 与 lastError 分离/跨 60s TTL 不重新 spawn⇒延迟 <1500ms） | S2 |
