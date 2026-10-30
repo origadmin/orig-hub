@@ -328,7 +328,8 @@ async function main() {
     const picked = await page.evaluate(() => window.__val('[data-testid="download-dir-picker"] input'))
     check('C1 选中结果回填输入框', norm(picked) === norm(homeDir), `"${picked}"`)
 
-    await page.evaluate(() => window.__click('[data-testid="settings-save"]'))
+    // BUG-599：底部全局「保存」已删除 —— 下载目录改为**就地**按钮（中断项）。
+    await page.evaluate(() => window.__click('[data-testid="download-dir-apply"]'))
     await page.waitForFunction(
       () => {
         const el = document.querySelector('[data-testid="download-dir-effective"]')

@@ -1539,6 +1539,69 @@ async fn put_config_classify(
     })))
 }
 
+/// PUT /api/config/connections — 保存并发连接数（运行时生效 + 持久化）。
+///
+/// BUG-599：并发数此前**没有任何写入口** —— 设置页的「保存」只把它写进 localStorage，
+/// 引擎永远读不到（用户看到的就是「保存了没反应」）。改成即时项后需要这条端点。
+/// body: {"max_connections": 8}
+#[derive(Deserialize)]
+pub struct ConnectionsUpdateReq {
+    pub max_connections: u32,
+}
+
+async fn put_config_connections(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<ConnectionsUpdateReq>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    // 与设置页 Stepper 的 min/max 逐字对齐：越界直接 400，不静默截断
+    //（静默改值会让界面显示 128、引擎跑 64）。
+    if req.max_connections == 0 || req.max_connections > 64 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!(
+                "max_connections out of range (1..=64): {}",
+                req.max_connections
+            ),
+        ));
+    }
+    {
+        let mut cfg = st.config.write().unwrap();
+        cfg.max_connections = req.max_connections;
+        cfg.save_max_connections("download-engine.toml").map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("persist connections config: {e}"),
+            )
+        })?;
+    }
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "max_connections": st.config.read().unwrap().max_connections,
+    })))
+}
+
+/// GET /api/config/defaults — **引擎**侧的配置默认值（BUG-599 判据 5）。
+///
+/// 设置页的「重置本区」必须取这里的值，不得用前端常量：前端硬编码 `8` 而引擎默认
+/// 改成别的数时，重置后两边立刻分叉（此前 `SettingsPanel` 的 `BUILTIN_CLASSIFY`
+/// 就靠注释「必须与 daemon 完全对齐」人肉维持）。
+async fn get_config_defaults() -> axum::Json<serde_json::Value> {
+    let defaults = crate::config::ClassifyConfig::defaults();
+    let mut sorted: Vec<(String, String)> = defaults.into_iter().collect();
+    sorted.sort();
+    let rules: serde_json::Map<String, serde_json::Value> = sorted
+        .into_iter()
+        .map(|(k, v)| (k, serde_json::Value::String(v)))
+        .collect();
+    let cfg = crate::config::Config::default();
+    axum::Json(serde_json::json!({
+        "max_connections": cfg.max_connections,
+        "classify_enabled": cfg.classify.enabled,
+        "classify_rules": rules,
+        "proxy": {"mode": "direct", "url": null},
+    }))
+}
+
 /// PUT /api/config/proxy — 保存 HTTP 下载代理配置（运行时生效 + 持久化到 download-engine.toml）。
 /// body: {"mode": "direct"|"system"|"custom", "url": "http://..."|"socks5://..."}
 #[derive(Deserialize)]
@@ -1934,6 +1997,12 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         // BUG-234：download_dir 此前只读（GET /api/config），设置页改了也不生效 ——
         // 补上与 classify/proxy/tg 同语义的「运行时生效 + 持久化」端点。
         .route("/api/config/download", axum::routing::put(put_config_download))
+        // BUG-599：并发数即时项的唯一写入口 + 「重置本区」要用的引擎默认值。
+        .route(
+            "/api/config/connections",
+            axum::routing::put(put_config_connections),
+        )
+        .route("/api/config/defaults", axum::routing::get(get_config_defaults))
         // D23-A⑥：设置页「库根目录」同步写 daemon（与 TG 共用同一受管根）。
         .route("/api/config/library", axum::routing::put(put_config_library))
         .route("/api/proxy/verify", axum::routing::post(post_proxy_verify))

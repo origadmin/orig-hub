@@ -408,6 +408,39 @@ export function invalidateConfig() {
   configCache = null
 }
 
+/**
+ * PUT /api/config/connections — 保存并发连接数（运行时生效 + 持久化）。
+ *
+ * BUG-599：并发数原本只写 localStorage，引擎从没收到过 —— 设置页那颗「保存」
+ * 对它是纯装饰。改成即时项（改动即落盘）后走这条端点。
+ */
+export function saveMaxConnections(maxConnections: number): Promise<{
+  ok: boolean
+  max_connections: number
+}> {
+  return request<{ ok: boolean; max_connections: number }>('/api/config/connections', {
+    method: 'PUT',
+    body: JSON.stringify({ max_connections: maxConnections }),
+  }).then((r) => {
+    invalidateConfig()
+    return r
+  })
+}
+
+/**
+ * GET /api/config/defaults — **引擎**侧默认值（BUG-599 判据 5）。
+ *
+ * 「重置本区」取这里的值，前端不保留常量表：两边各存一份必然分叉。
+ */
+export function getConfigDefaults(): Promise<{
+  max_connections: number
+  classify_enabled: boolean
+  classify_rules: Record<string, string>
+  proxy: { mode: 'direct' | 'system' | 'custom'; url: string | null }
+}> {
+  return request('/api/config/defaults')
+}
+
 /** PUT /api/config/proxy — 保存代理配置（运行时生效 + 持久化） */
 export function saveProxyConfig(req: ProxyConfig): Promise<{
   ok: boolean

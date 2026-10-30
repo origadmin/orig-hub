@@ -11,9 +11,11 @@ import { InterfacePickerDialog, type InterfaceSelection } from './InterfacePicke
 import { AccountsPanel } from './AccountsPanel'
 import {
   getConfig,
+  getConfigDefaults,
   listInterfaces,
   saveClassifyConfig,
   saveDownloadConfig,
+  saveMaxConnections,
   saveProxyConfig,
   verifyProxy,
   type DaemonPlugin,
@@ -395,7 +397,24 @@ export function SettingsPanel({
     primary: settings.primaryInterface,
     enabledNames: Object.keys(settings.enabledInterfaces),
   })
-  const [saved, setSaved] = useState(false)
+  /*
+   * BUG-599：**没有全局保存键**。设置项按「是否可即时」分两类 ——
+   *   即时项（并发数 / 分类规则）：改动即落盘（debounce 400ms），失败**回滚到上一值**；
+   *   中断项（下载目录 / 代理 / 网卡）：就地一颗按钮，文案写明后果。
+   *
+   * 为什么不留全局保存：它的存在让每个控件都变成「改了不算数」，而页面另一半
+   * （主题/语言/通知）本来就是即时的 —— 用户无法判断「我刚改的这个到底存了没」。
+   * 为什么不留全局恢复默认：一次点击跨分区，且会把「空下载目录」写进引擎
+   * （= 清空库根）。破坏性动作不跨域，降级为分区「重置本区」，默认值取**引擎**的。
+   */
+  /** 并发数上一次成功落盘的值（失败回滚的基准）。 */
+  const connSavedRef = useRef<number | null>(null)
+  /** 引擎快照是否已回填（未回填前不触发即时保存，否则会拿 localStorage 的旧值去打 PUT）。 */
+  const [connLoaded, setConnLoaded] = useState(false)
+  const [connErr, setConnErr] = useState<string | null>(null)
+  /** 分类规则上次成功落盘的快照（序列化），用于去重与防自激。 */
+  const classifySavedRef = useRef<string>('')
+  const [classifyLoaded, setClassifyLoaded] = useState(false)
   // 默认主网卡名（自动识别），用于外部展示
   const [autoPrimary, setAutoPrimary] = useState<string | null>(null)
   // 分类规则保存状态
@@ -527,6 +546,7 @@ export function SettingsPanel({
         // daemon 不可达：回退内置默认展示
         setCategories(toCategories(BUILTIN_CLASSIFY))
       })
+      .finally(() => setClassifyLoaded(true))
   }
 
   /** 从 daemon 读取代理配置 */
@@ -599,10 +619,23 @@ export function SettingsPanel({
         const displayDir = degenerate ? (c.effective_download_root ?? engineDir) : engineDir
         setDir(displayDir)
         updateSettings({ downloadDirectory: displayDir })
+        // BUG-599：并发数的**唯一真源也是引擎**。此前它只活在前端 localStorage 里，
+        // 引擎从未收到过 —— 设置页那颗「保存」对它是纯装饰（用户看到的「保存没作用」）。
+        const engineConn = c.max_connections
+        if (typeof engineConn === 'number' && engineConn > 0) {
+          setMaxConnections(engineConn)
+          updateSettings({ maxConnections: engineConn })
+          // 回滚基准 = 引擎值；不 seed 的话首帧会把 localStorage 的旧值 PUT 回去。
+          connSavedRef.current = engineConn
+        }
+        setConnLoaded(true)
         // 调试日志路径（BUG-243）：同一份 config 里带下来，不额外打一次请求。
         if (c.logs) setLogPaths(c.logs)
       })
-      .catch(() => {})
+      .catch(() => {
+        // 引擎不可达：仍允许用户改（即时保存会失败并回滚），只是没有基准值。
+        setConnLoaded(true)
+      })
     // TG 拉起失败原因（BUG-177 / BUG-178）：服务不可用时侧栏没有 TG 入口，
     // 若这里也不说原因，用户只会以为「TG 功能没了」。走唯一刷新入口，不另拉一次 config。
     void refreshTgState()
@@ -703,7 +736,14 @@ export function SettingsPanel({
     try {
       const res = await saveClassifyConfig({ enabled: autoClassify, rules: map })
       setAutoClassify(res.classify_enabled)
-      setCategories(toCategories(res.classify_rules))
+      const nextRows = toCategories(res.classify_rules)
+      setCategories(nextRows)
+      // BUG-599：回包即「已落盘」的形态 —— 把快照同步成它，否则上面那个去重 effect
+      // 会把「回包导致的 state 变化」当成一次新编辑，再 PUT 一次（自激）。
+      classifySavedRef.current = JSON.stringify({
+        e: res.classify_enabled,
+        c: nextRows.map((c) => [c.category, c.exts]),
+      })
     } catch (e) {
       setClassifyErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -888,34 +928,84 @@ export function SettingsPanel({
     })
   }
 
-  /** 保存整个设置页（全局） */
-  const handleSave = async () => {
-    // enabledInterfaces：附属网卡名 → 权重份数（默认 1）
-    const enabledInterfaces: Record<string, number> = {}
-    for (const name of sel.enabledNames) enabledInterfaces[name] = 1
-    updateSettings({
-      maxConnections,
-      downloadDirectory: dir,
-      primaryInterface: sel.primary,
-      enabledInterfaces,
-      autoClassify,
+  /**
+   * 即时项：**并发数**。改动 400ms 后落盘；失败回滚到上一值并报错。
+   *
+   * debounce 而不是逐键 PUT：Stepper 连点（8→9→10）会打出 3 次请求，
+   * 而引擎每次都要重写 toml —— 噪音且无意义（判据 2 的反向证伪就是这条）。
+   */
+  useEffect(() => {
+    if (!connLoaded) return
+    const next = maxConnections
+    // 与已落盘值相同 ⇒ 不动（首次回填、reset 后回到同值都走这里，不打无谓请求）。
+    if (connSavedRef.current === next) return
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const r = await saveMaxConnections(next)
+          connSavedRef.current = r.max_connections
+          if (r.max_connections !== next) setMaxConnections(r.max_connections)
+          updateSettings({ maxConnections: r.max_connections })
+          setConnErr(null)
+        } catch (e) {
+          // 回滚：界面必须回到引擎里那个值，否则就是「界面显示新值、引擎还是旧值」
+          // 的分裂态（用户下次进页面又会看到另一个数，像「改不动」）。
+          if (connSavedRef.current != null) setMaxConnections(connSavedRef.current)
+          setConnErr(e instanceof Error ? e.message : String(e))
+        }
+      })()
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [maxConnections, connLoaded, updateSettings])
+
+  /**
+   * 即时项：**分类规则**（自动分类开关 + 规则表）。只影响后续分类，不动在途任务。
+   *
+   * 去重靠序列化快照：`persistClassify` 会用引擎回包覆盖本地 state（归一化后的形态），
+   * 不看快照就会「回包→state 变→再 PUT」自激。
+   */
+  useEffect(() => {
+    if (!classifyLoaded) return
+    const payload = JSON.stringify({
+      e: autoClassify,
+      c: categories.map((c) => [c.category, c.exts]),
     })
-    await persistClassify()
-    await persistDownload()
-    await persistProxy()
-    setSaved(true)
-    setTimeout(() => setSaved(false), 1500)
+    if (payload === classifySavedRef.current) return
+    const timer = window.setTimeout(() => {
+      classifySavedRef.current = payload
+      void persistClassify()
+    }, 400)
+    return () => window.clearTimeout(timer)
+    // persistClassify 每次渲染都是新闭包，进依赖会自激；它只读当前 state。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoClassify, categories, classifyLoaded])
+
+  /**
+   * 「重置本区」—— 默认值取**引擎**（`GET /api/config/defaults`），前端不保留常量表。
+   *
+   * 只把 state 设成默认值，落盘由上面的即时保存机制完成（同一条路，不写第二份）。
+   * 前端硬编码 8 / BUILTIN_CLASSIFY 的老做法会在引擎改默认值时立刻分叉（判据 5）。
+   */
+  const resetDownloadsSection = async () => {
+    try {
+      const d = await getConfigDefaults()
+      setMaxConnections(d.max_connections)
+      setAutoClassify(d.classify_enabled)
+      setCategories(toCategories(d.classify_rules))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
   }
 
-  /** 恢复整个设置页默认（全局） */
-  const handleReset = () => {
-    setMaxConnections(8)
-    setDir('')
-    setAutoClassify(false)
-    setSel({ primary: undefined, enabledNames: [] })
-    setCategories(toCategories(BUILTIN_CLASSIFY))
-    setProxyMode('direct')
-    setProxyUrl('')
+  /** 代理是**中断项**：就地一颗按钮（换代理会让在途连接失效），不参与即时保存。 */
+  const resetProxySection = async () => {
+    try {
+      const d = await getConfigDefaults()
+      setProxyMode(d.proxy.mode)
+      setProxyUrl(d.proxy.url ?? '')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const addCategory = () => {
@@ -1007,10 +1097,6 @@ export function SettingsPanel({
                     <div className="min-w-0">
                       <p className="text-[13px] font-medium text-fg-strong">
                         {t('downloads.dirCardTitle')}
-                        {/* BUG-335：显式标注本卡属于「显式保存」语义（与即时生效的开关区分）。 */}
-                        <Badge variant="outline" className="ml-2 align-middle text-[10px]">
-                          {t('settings.needsSave')}
-                        </Badge>
                       </p>
                       <p className="mt-0.5 text-[11px] text-muted">{t('downloads.dirCardHint')}</p>
                     </div>
@@ -1023,6 +1109,23 @@ export function SettingsPanel({
                       initialPath={dir || manualRoot || defaultDir}
                       onError={setError}
                     />
+                  </div>
+                  {/*
+                    BUG-599：下载目录是**中断项** —— 换库根要停任务、迁移登记，不能「改到一半
+                    就断流」。所以这里保留一颗**就地**按钮，文案直接写明后果（判据 4）。
+                    此前它挂在页面底部的全局「保存」上，而那颗键的作用范围对用户不可知。
+                  */}
+                  <div className="mt-2 flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        void persistDownload()
+                      }}
+                      data-testid="download-dir-apply"
+                    >
+                      {t('settings.applyDownloadDir')}
+                    </Button>
                   </div>
                   {/* 生效值显式列出：输入框为空时它只是灰色占位（看着像「已经设好了」），
                       用户会以为改不动 —— 把 daemon 实际会用的路径直出，语义只有一种。 */}
@@ -1197,11 +1300,15 @@ export function SettingsPanel({
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-fg-strong">
                       {t('downloads.conn')}
-                      <Badge variant="outline" className="ml-2 align-middle text-[10px]">
-                        {t('settings.needsSave')}
-                      </Badge>
+                      {/* BUG-599：并发数已是**即时项**（改动即落盘，引擎运行时可改）。 */}
+                      <InstantBadge />
                     </p>
                     <p className="mt-0.5 text-[11px] text-muted">{t('downloads.connHint')}</p>
+                    {connErr && (
+                      <p className="mt-0.5 text-[11px] text-danger" data-testid="settings-conn-error">
+                        {t('settings.saveFailedReverted')}
+                      </p>
+                    )}
                   </div>
                   <Stepper value={maxConnections} onChange={setMaxConnections} min={1} max={64} />
                 </div>
@@ -1214,9 +1321,8 @@ export function SettingsPanel({
                     <div className="min-w-0">
                       <p className="text-[13px] font-medium text-fg-strong">
                         {t('downloads.classify')}
-                        <Badge variant="outline" className="ml-2 align-middle text-[10px]">
-                          {t('settings.needsSave')}
-                        </Badge>
+                        {/* BUG-599：分类规则同样即时 —— 只影响后续分类，不动在途任务。 */}
+                        <InstantBadge />
                       </p>
                       <p className="mt-0.5 text-[11px] text-muted">
                         {t('downloads.classifyHint')}
@@ -1335,6 +1441,22 @@ export function SettingsPanel({
                   {classifyErr && (
                     <p className="mt-1.5 text-[11px] text-danger">{t('downloads.saveError')}{classifyErr}</p>
                   )}
+                  {classifyBusy && (
+                    <p className="mt-1.5 text-[10px] text-muted">{t('settings.saving')}</p>
+                  )}
+                </div>
+
+                {/* BUG-599：全局「恢复默认」降级为**分区**小链接 —— 破坏性动作不跨域。
+                    默认值取引擎 `GET /api/config/defaults`，前端不保留常量表（判据 5）。 */}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void resetDownloadsSection()}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                    data-testid="settings-reset-downloads"
+                  >
+                    {t('settings.resetSection')}
+                  </button>
                 </div>
               </SectionCard>
             </div>
@@ -1735,9 +1857,6 @@ export function SettingsPanel({
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-fg-strong">
                       {t('network.nics')}
-                      <Badge variant="outline" className="ml-2 align-middle text-[10px]">
-                        {t('settings.needsSave')}
-                      </Badge>
                     </p>
                     <p className="mt-0.5 text-[11px] text-muted">
                       {t('network.nicsHint')}
@@ -1786,9 +1905,28 @@ export function SettingsPanel({
                   )}
                 </div>
 
-                <div className="flex justify-end">
-                  <Button variant="secondary" size="sm" onClick={() => setPickerOpen(true)}>
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setPickerOpen(true)}>
                     {t('network.select')}
+                  </Button>
+                  {/*
+                    BUG-599：网卡是**中断项**（改绑定要断连接重连），所以选择与应用分开：
+                    选完不立刻生效，按这颗才写 —— 文案直接写明后果（判据 4）。
+                  */}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const enabledInterfaces: Record<string, number> = {}
+                      for (const name of sel.enabledNames) enabledInterfaces[name] = 1
+                      updateSettings({
+                        primaryInterface: sel.primary,
+                        enabledInterfaces,
+                      })
+                    }}
+                    data-testid="network-apply"
+                  >
+                    {t('settings.applyInterfaces')}
                   </Button>
                 </div>
 
@@ -1796,6 +1934,18 @@ export function SettingsPanel({
                 <p className="text-[11px] leading-relaxed text-muted">
                   {t('network.weightHint')}
                 </p>
+
+                {/* BUG-599：本区的「重置」只重置本区（代理模式回到引擎默认直连）。 */}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void resetProxySection()}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                    data-testid="settings-reset-network"
+                  >
+                    {t('settings.resetSection')}
+                  </button>
+                </div>
               </SectionCard>
             </div>
           )}
@@ -2152,30 +2302,21 @@ export function SettingsPanel({
           )}
         </div>
 
-        {/* 全局底部操作：作用于整个设置页（所有 Tab） */}
-        <div className="border-t border-border-subtle/60 bg-surface/60 px-6 py-3">
-          <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
-            {/* BUG-335：保存键的**作用范围**必须写在键旁。此前只写「作用于整个设置页」，
-                而实际只有 目录/分类/网卡/代理 走显式保存，主题等开关是即时生效的 ——
-                口径不说清，用户就分不清「改了没生效」是 bug 还是没点保存。 */}
-            <div className="min-w-0">
-              <p className="text-[11px] text-muted">{t('settings.saveScope')}</p>
-              <p className="mt-0.5 text-[10px] text-muted">
-                {activeTab === 'general'
-                  ? t('settings.saveHintGeneral')
-                  : t('settings.saveHintOther')}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="ghost" onClick={handleReset}>
-                {t('settings.reset')}
-              </Button>
-              <Button onClick={handleSave} disabled={classifyBusy} data-testid="settings-save">
-                {classifyBusy ? t('settings.saving') : saved ? t('settings.saved') : t('settings.save')}
-              </Button>
-            </div>
-          </div>
-        </div>
+        {/*
+          BUG-599：**底部全局「保存 / 恢复默认」整块删除**。
+
+          用户原话：「下面的保存/恢复默认，当前很突兀，且没有作用。我考虑删掉，需要保存的
+          配置单独提供按钮保存，最好是大部分按即时的路走。」
+
+          两个键的真实行为：
+          - 「保存」一次提交全部区块（分类 + 目录 + 代理 + 网卡 + 并发数），而并发数在
+            这次改动之前**根本没有写入口**（只进 localStorage）—— 点它等于什么都没发生；
+          - 「恢复默认」只改本地 state、不落盘：点它什么都不发生，点完再点「保存」反而会把
+            「空下载目录」写进引擎 —— 一个「恢复」动作能把用户的库根清空。
+
+          现在：即时项（并发数 / 分类）改动即落盘 + 失败回滚；中断项（目录 / 代理 / 网卡）
+          就地一颗写明后果的按钮；「重置本区」降级为分区小链接，默认值取引擎的。
+        */}
       </div>
 
       <InterfacePickerDialog

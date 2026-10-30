@@ -31,7 +31,7 @@ impl Default for ClassifyConfig {
 
 impl ClassifyConfig {
     /// 内置默认分类映射。
-    fn defaults() -> HashMap<String, String> {
+    pub fn defaults() -> HashMap<String, String> {
         let mut m = HashMap::new();
         // 视频
         for ext in ["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "ts", "rmvb"] {
@@ -471,6 +471,34 @@ impl Config {
     /// 派生值，没有独立写入口（`PUT /api/config/library` 恒 422）。
     /// 保留 `library_dir` 的**读取**只是为了让旧 toml 不报错，别再无写路径。
 
+    /// 保存并发连接数（顶层键 `max_connections`）：运行时生效 + 持久化。
+    ///
+    /// BUG-599：并发数原本**只写 localStorage**，引擎从头到尾没收到过 —— 设置页那颗
+    /// 「保存」对它是纯装饰。改成即时项后需要一条真正的写入口。
+    /// 与 `save_download_dir` 同为顶层键（段重写器帮不上忙），写法保持一致。
+    pub fn save_max_connections(&self, path: &str) -> std::io::Result<String> {
+        let existing = std::fs::read_to_string(path).unwrap_or_default();
+        let value = self.max_connections.to_string();
+        let mut out = String::new();
+        let mut written = false;
+        for raw in existing.lines() {
+            let line = raw.trim_end();
+            let trimmed = line.trim();
+            if trimmed.starts_with("max_connections") && trimmed.contains('=') {
+                out.push_str(&format!("max_connections = {value}\n"));
+                written = true;
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        if !written {
+            out = format!("max_connections = {value}\n{out}");
+        }
+        std::fs::write(path, &out)?;
+        Ok(out)
+    }
+
     /// 将代理配置持久化到 `download-engine.toml` 的 `[proxy]` 段（保留其它段）。
     /// 返回写出的完整文本。
     pub fn save_proxy(&self, path: &str) -> std::io::Result<String> {
@@ -818,6 +846,52 @@ mod tests {
         let cfg2 = Config::load_from(path.to_str().unwrap());
         assert_eq!(cfg2.classify.map.get("mp4").map(|s| s.as_str()), Some("Films"));
         assert!(cfg2.classify.enabled);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// BUG-599：并发数是**顶层键**，段重写器帮不上忙 —— 单独一条写入器，
+    /// 必须「原地替换、保留其它顶层键、不重复追加」。
+    #[test]
+    fn save_max_connections_rewrites_top_level_key() {
+        use std::io::Write;
+
+        let dir = std::env::temp_dir().join(format!("orig-daemon-conn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("download-engine.toml");
+        let mut f = std::fs::File::create(&path).unwrap();
+        f.write_all(b"download_dir = \"D:/dl\"\nmax_connections = 8\nport = 9999\n")
+            .unwrap();
+        drop(f);
+
+        let mut cfg = Config::load_from(path.to_str().unwrap());
+        assert_eq!(cfg.max_connections, 8);
+        cfg.max_connections = 16;
+        cfg.save_max_connections(path.to_str().unwrap()).unwrap();
+
+        let txt = std::fs::read_to_string(&path).unwrap();
+        assert!(txt.contains("max_connections = 16"), "值必须被改写：{txt}");
+        assert_eq!(
+            txt.matches("max_connections").count(),
+            1,
+            "不得重复追加第二行：{txt}"
+        );
+        assert!(txt.contains("download_dir = \"D:/dl\""), "其它顶层键必须保留");
+        assert!(txt.contains("port = 9999"), "其它顶层键必须保留");
+
+        // roundtrip：重新加载即生效（不是只写不进读）
+        assert_eq!(Config::load_from(path.to_str().unwrap()).max_connections, 16);
+
+        // 原本没有该键 ⇒ 补在最前面，仍只有一行
+        let mut f = std::fs::File::create(&path).unwrap();
+        f.write_all(b"download_dir = \"D:/dl\"\n").unwrap();
+        drop(f);
+        let mut cfg = Config::load_from(path.to_str().unwrap());
+        cfg.max_connections = 4;
+        cfg.save_max_connections(path.to_str().unwrap()).unwrap();
+        let txt = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(txt.matches("max_connections").count(), 1, "{txt}");
+        assert_eq!(Config::load_from(path.to_str().unwrap()).max_connections, 4);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

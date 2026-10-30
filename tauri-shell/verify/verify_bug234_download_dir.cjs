@@ -48,8 +48,9 @@ async function main() {
   }, target)
   if (typed !== target) throw new Error(`目录输入失败：${typed}`)
   await delay(400)
-  if (!await page.evaluate(() => { const b = document.querySelector('[data-testid="settings-save"]'); if (!b) return false; b.click(); return true }))
-    throw new Error('settings-save not found')
+  // BUG-599：底部全局「保存」已删除 —— 下载目录改为**就地**按钮（中断项）。
+  if (!await page.evaluate(() => { const b = document.querySelector('[data-testid="download-dir-apply"]'); if (!b) return false; b.click(); return true }))
+    throw new Error('download-dir-apply not found')
 
   // 等引擎读回变化（接口延迟 + 落盘）
   let after = null
