@@ -750,9 +750,9 @@ function PlayerProgressBar({
 }
 
 /**
- * 播放调试叠层（BUG-580，仿 YouTube Stats for Nerds）：右键画面或按 D 切换。
- * 直读 <video> 实时解码指标 + 服务端转码流模式 + 生效配置，定位「为何有的视频卡顿」——
- * mode=none/part（实时冷转码）+ dropped>0 即根因；proxy（静态代理）即平滑。
+ * 播放调试叠层（BUG-580 建立，BUG-584 升级）：右键画面或按 D 切换。
+ * 直读 <video> 的实时指标（fps / 帧间隔分位 / 缓冲区间 / 供给速率 / 丢帧时间线）
+ * + 服务端流模式（proxy=静态代理、part=生成中、none=实时冷转码）+ 生效配置。
  */
 function PlayerDebugOverlay({
   videoRef,
@@ -773,9 +773,48 @@ function PlayerDebugOverlay({
     probe: { probe_ok: boolean; effective: string; active_hwaccel: string | null; active_hw_encoder: string | null }
   } | null>(null)
 
+  /** rVFC 逐帧时间戳（仅进 ref，不触发重渲染；渲染按 1s tick 快照读取）。 */
+  const frameStamps = useRef<number[]>([])
+  /** 每秒丢帧增量序列（最近 40 点）与上一拍基线。 */
+  const dropTrack = useRef<{ series: number[]; lastDropped: number; lastAt: number }>({
+    series: [],
+    lastDropped: 0,
+    lastAt: 0,
+  })
+  /** 供给速率：buffered 末端增长（媒体秒 / 墙钟秒）。 */
+  const supplyTrack = useRef<{ lastEnd: number; lastAt: number; rate: number }>({
+    lastEnd: 0,
+    lastAt: 0,
+    rate: 0,
+  })
+
   useEffect(() => {
     let cancelled = false
-    const id = window.setInterval(() => setTick((n) => n + 1), 1000)
+    // 每秒一拍：推进丢帧序列与供给速率，再重渲染。
+    const id = window.setInterval(() => {
+      const v = videoRef.current
+      if (v) {
+        const now = performance.now()
+        const q = v.getVideoPlaybackQuality?.()
+        const d = dropTrack.current
+        if (q && d.lastAt > 0) {
+          d.series.push(Math.max(0, q.droppedVideoFrames - d.lastDropped))
+          if (d.series.length > 40) d.series.shift()
+        }
+        if (q) {
+          d.lastDropped = q.droppedVideoFrames
+          d.lastAt = now
+        }
+        const sp = supplyTrack.current
+        const end = v.buffered.length > 0 ? v.buffered.end(v.buffered.length - 1) : 0
+        if (sp.lastAt > 0 && now > sp.lastAt && end > sp.lastEnd) {
+          sp.rate = (end - sp.lastEnd) / ((now - sp.lastAt) / 1000)
+        }
+        sp.lastEnd = end
+        sp.lastAt = now
+      }
+      setTick((n) => n + 1)
+    }, 1000)
     const probe = async () => {
       const r = await probeMediaStream(activeSrc)
       if (r && !cancelled) setMode(r.mode)
@@ -792,7 +831,33 @@ function PlayerDebugOverlay({
       window.clearInterval(id)
       window.clearInterval(pid)
     }
-  }, [activeSrc])
+  }, [activeSrc, videoRef])
+
+  // rVFC 逐帧采样：保留最近 120 帧（≈2 s @60fps），供 fps 与帧间隔分位使用。
+  useEffect(() => {
+    frameStamps.current = []
+    const el = videoRef.current as
+      | (HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: (now: number) => void) => number
+          cancelVideoFrameCallback?: (h: number) => void
+        })
+      | null
+    if (!el || typeof el.requestVideoFrameCallback !== 'function') return
+    let handle = 0
+    let stopped = false
+    const onFrame = (now: number) => {
+      if (stopped) return
+      const s = frameStamps.current
+      s.push(now)
+      if (s.length > 120) s.splice(0, s.length - 120)
+      handle = el.requestVideoFrameCallback?.(onFrame) ?? 0
+    }
+    handle = el.requestVideoFrameCallback(onFrame)
+    return () => {
+      stopped = true
+      if (handle) el.cancelVideoFrameCallback?.(handle)
+    }
+  }, [activeSrc, videoRef])
 
   void tick
   const v = videoRef.current
@@ -809,6 +874,28 @@ function PlayerDebugOverlay({
   const ns = v?.networkState ?? 0
   const nsLabel = ['空', '忙', '已缓冲', '无源', '空闲'][ns] ?? String(ns)
 
+  // 实时 fps 与帧间隔分位（窗口 = 最近 1000 ms；样本不足显示 —）。
+  const stamps = frameStamps.current
+  const nowMs = performance.now()
+  const recent = stamps.filter((t) => nowMs - t <= 1000)
+  const fps = recent.length >= 2 ? (recent.length - 1) / ((recent[recent.length - 1] - recent[0]) / 1000) : 0
+  const gaps: number[] = []
+  for (let i = 1; i < stamps.length; i++) gaps.push(stamps[i] - stamps[i - 1])
+  gaps.sort((a, b) => a - b)
+  const pct = (p: number) => (gaps.length ? gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * p))] : 0)
+  const p50 = pct(0.5)
+  const p90 = pct(0.9)
+  const p99 = pct(0.99)
+
+  // 缓冲区间（YouTube 式时间轴条）。
+  const ranges: Array<[number, number]> = []
+  if (v) for (let i = 0; i < v.buffered.length; i++) ranges.push([v.buffered.start(i), v.buffered.end(i)])
+  const dur = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0
+
+  const supplyRate = supplyTrack.current.rate
+  const dropSeries = dropTrack.current.series
+  const dropMax = Math.max(1, ...dropSeries)
+
   const row = (k: string, val: string) => (
     <div className="flex justify-between gap-3" key={k}>
       <span className="text-white/55">{k}</span>
@@ -823,18 +910,59 @@ function PlayerDebugOverlay({
   return (
     <div
       data-testid="player-debug-overlay"
-      className="pointer-events-none absolute left-2 top-2 z-50 w-[264px] rounded-md border border-white/15 bg-black/80 px-3 py-2 text-[11px] leading-5 shadow-xl backdrop-blur-sm"
+      className="pointer-events-none absolute left-2 top-2 z-50 w-[300px] rounded-md border border-white/15 bg-black/80 px-3 py-2 text-[11px] leading-5 shadow-xl backdrop-blur-sm"
     >
       <div className="mb-1 flex items-center justify-between border-b border-white/10 pb-1">
         <span className="font-semibold text-white/80">播放调试 (D)</span>
         <span className={cn('font-mono', modeColor)}>{modeLabel}</span>
       </div>
       {row('分辨率', w && h ? `${w}×${h}` : '—')}
+      {row('实时 fps', fps > 0 ? fps.toFixed(1) : '—')}
+      {row('帧间隔 p50/90/99', gaps.length ? `${p50.toFixed(0)}/${p90.toFixed(0)}/${p99.toFixed(0)} ms` : '—')}
       {row('帧 总/丢', `${total} / ${dropped}`)}
       {row('丢帧率', `${dropPct.toFixed(2)}%`)}
       {row('缓冲前移', `${ahead.toFixed(1)} s`)}
+      {row('供给速率', supplyRate > 0 ? `${supplyRate.toFixed(1)}× 实时` : '—')}
       {row('播放速率', `${((rate * contentSpeed) as number).toFixed(2)}× (元素 ${rate}× 内容 ${contentSpeed}×)`)}
       {row('网络态', nsLabel)}
+      {row('流模式', mode)}
+      {dur > 0 && (
+        <div className="mt-1">
+          <div className="text-white/55">缓冲区间</div>
+          <div className="relative mt-0.5 h-2 w-full overflow-hidden rounded-sm bg-white/10">
+            {ranges.map(([s, e], i) => (
+              <div
+                key={i}
+                className="absolute top-0 h-full bg-emerald-400/70"
+                style={{ left: `${(s / dur) * 100}%`, width: `${Math.max(0.4, ((e - s) / dur) * 100)}%` }}
+              />
+            ))}
+            <div
+              className="absolute top-0 h-full w-[1px] bg-white/80"
+              style={{ left: `${Math.min(100, (v!.currentTime / dur) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
+      {dropSeries.length > 1 && (
+        <div className="mt-1">
+          <div className="text-white/55">丢帧/秒（最近 {dropSeries.length} s，峰值 {dropMax}）</div>
+          <svg width={276} height={26} className="mt-0.5 block" role="img" aria-label="dropped frames per second">
+            <polyline
+              fill="none"
+              stroke="#f59e0b"
+              strokeWidth={1.2}
+              points={dropSeries
+                .map((n, i) => {
+                  const x = dropSeries.length > 1 ? (i / (dropSeries.length - 1)) * 276 : 0
+                  const y = 24 - (n / dropMax) * 22
+                  return `${x.toFixed(1)},${y.toFixed(1)}`
+                })
+                .join(' ')}
+            />
+          </svg>
+        </div>
+      )}
       {server && (
         <>
           <div className="my-1 border-t border-white/10" />
