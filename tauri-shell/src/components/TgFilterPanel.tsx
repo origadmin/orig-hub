@@ -383,15 +383,13 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
           // BUG-436 补强：筛选入库时把用户打的筛选文字作为标题兜底传下去
           // （引擎在 caption / 组内共用 caption 都缺时用作标题）。
           titleHint: filter.keyword || filter.label,
-          // BUG-438：**归档轴**——这批内容归到「筛选规则自己那部剧」里，而不是每个
-          // 相册各按自己的 caption 起一部。
-          //   - `seriesKey` 是一次入库钉死的身份 ⇒ 用户之后把这部剧改名，后续入库
-          //     照样投进同一部（不会被拆、名字也不会被回滚）；
-          //   - `seriesHint` 是**新建**那部剧时才用的名字，命中既有剧集时不生效；
-          //   - 两者与 `titleHint`（条目自己的显示名）互不干扰：筛选词当剧名，
-          //     条目还叫它本来的名字。
-          seriesKey: `tg:filter:${filter.id}`,
-          seriesHint: filter.label || filter.keyword,
+          // BUG-596：**不再传 `seriesKey` / `seriesHint`**。
+          //
+          // 旧实现把「筛选规则 id」当剧集身份（`tg:filter:{id}`），于是一条规则命中的
+          // 每个相册都被并进同一部剧 —— 生产库 series 959 实证 23 集、三部不同作品。
+          // 现在交给引擎按「剧名 → 组 → 消息号」推导：每个相册一部剧，集号各自从 1 起。
+          // 剧集标题由入库弹窗（BUG-595）确定，届时再恢复 `seriesHint`（只当名字，
+          // 不再当身份）。
         })
         succeededKeys.push(u.key)
         if (!r?.alreadyIngested) queued += ids.length

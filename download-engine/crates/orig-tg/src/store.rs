@@ -3160,12 +3160,15 @@ impl Store {
     /// 签名（那会牵连几十处测试调用点）。只写**新建**任务，复用活跃任务时不覆盖 ——
     /// 那条任务已有自己的归档轴，本次入队只是把消息并进它，语义不该被第二个筛选词抢走。
     ///
-    /// `key` 非空才写：`file_items_into_series` 里「有 key ⇒ 用它」的判据必须与使用
-    /// 方严格一致，避免写空串却被当成显式归档轴。
+    /// BUG-595/596：`key` 改成可选。名与键从此**分离**：
+    /// - `hint`（剧名）由入库弹窗决定，只用于新建剧集时的标题；
+    /// - `key`（身份）留空时由 worker 按 caption 推导 —— 这正是「一条筛选命中三部作品
+    ///   不再并成一部」的关键（series 959 病因）。
+    /// 历史任务仍可能带非空 `key`，语义不变。
     pub async fn set_cache_task_series_filing(
         &self,
         id: i64,
-        key: &str,
+        key: Option<&str>,
         hint: &str,
     ) -> libsql::Result<()> {
         self.conn

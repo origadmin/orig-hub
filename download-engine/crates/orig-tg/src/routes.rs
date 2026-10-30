@@ -1965,11 +1965,24 @@ pub(crate) async fn enqueue_cache_task_core(
         // BUG-438：新任务才钉归档轴。同为「只有新建才写」：复用活跃任务时这批消息
         // 并入的是**原来那条任务**的家，不该被第二个筛选词抢走（否则同一部内容会被
         // 两个 key 拉扯，正是 BUG-292 裂剧的形态）。
-        if let (Some(key), Some(hint)) = (
-            req.series_key.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-            req.series_hint.as_deref(),
-        ) {
-            let _ = st.store.set_cache_task_series_filing(task.id, key, hint.trim()).await;
+        // BUG-595/596：名与键分离 —— 只要带了**剧名**就写，键可有可无。
+        // 键留空 ⇒ worker 按 caption 推导身份（一部作品一个剧集）；
+        // 名只用于新建那一刻的标题，之后用户改名不被回滚（BUG-152）。
+        let filing_key = req
+            .series_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let filing_hint = req
+            .series_hint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(hint) = filing_hint {
+            let _ = st
+                .store
+                .set_cache_task_series_filing(task.id, filing_key, hint)
+                .await;
         }
         spawn_cache_task(st.clone(), task.id);
     }
@@ -3039,6 +3052,12 @@ struct IngestCtx {
     group_desc: Option<String>,
     /// BUG-436 补强：筛选入库时用户打的筛选词，T0 登记作标题首要兜底（贯穿 worker 路径）。
     title_hint: Option<String>,
+    /// BUG-595/596：用户**为剧集起的名字**（入库弹窗里选/新建的那个标题）。
+    ///
+    /// 只当**标题**用，绝不参与算键 —— 键恒由 caption 推导（`episodic_group_key`）。
+    /// 上一版把「键」和「名」绑在一个 `series_key` 上，于是筛选入库一条规则命中三部作品
+    /// 就把它们并成了一部（series 959 实证 23 集）。
+    series_hint: Option<String>,
 }
 
 impl IngestCtx {
@@ -3085,6 +3104,7 @@ impl IngestCtx {
             group_title,
             group_desc,
             title_hint: task.title_hint.clone(),
+            series_hint: task.series_hint.clone(),
         }
     }
 
@@ -3275,13 +3295,23 @@ impl IngestCtx {
         // BUG-152：剧集名由 caption 的**规范化剧集名**（去集号）决定；无 caption
         //（或首行为空）才回退「频道名 · 日期」；剥完为空同样回退（空标题不可辨识）。
         let norm = title.as_deref().map(normalized_series_name).unwrap_or_default();
-        let title = if norm.trim().is_empty() {
-            let base = channel_title(st, self.chat_id)
-                .await
-                .unwrap_or_else(|| format!("TG {}", self.chat_id));
-            format!("{base} · {}", ymd_str(self.created_at as u64))
-        } else {
-            norm.clone()
+        // BUG-595/596：用户在入库弹窗里起的名字优先当**标题**，但它**不参与算键**
+        // （下面 `episodic_group_key` 仍用 caption 的 `norm`）。这条分离是本档的核心：
+        // 键是身份（改名不动它），名是展示（可随时改）。
+        let hint = self
+            .series_hint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let title = match hint {
+            Some(h) => h.to_string(),
+            None if norm.trim().is_empty() => {
+                let base = channel_title(st, self.chat_id)
+                    .await
+                    .unwrap_or_else(|| format!("TG {}", self.chat_id));
+                format!("{base} · {}", ymd_str(self.created_at as u64))
+            }
+            None => norm.clone(),
         };
         // D22-A①（BUG-292）：幂等键统一为**规范化剧名**，相册 `group_id` 只作退化兜底。
         // 旧实现按 `task.group_id` 有无二选一 —— 同一部剧分批缓存两次入库键不等，
@@ -3654,6 +3684,21 @@ async fn run_one_cache_task(st: &Arc<AppState>, task_id: i64) {
                             {
                                 let _ = st.store.set_item_content_hash(*item, &h).await;
                             }
+                        }
+                        // BUG-596 P2：hash 是**字节落盘之后**才知道的 —— 入库那一刻
+                        // （metadata-first）只能按消息身份占位，所以「同一份内容被两个相册
+                        // 各发一遍」那时判不出来。这里字节与 hash 都齐了，重判一次：
+                        // 命中同剧集内已有同内容的一集 ⇒ 本条目降为备用源、原集号回收并重排。
+                        match st.store.merge_duplicate_episode_by_hash(*item).await {
+                            Ok(Some(ep)) => st.push_log(format!(
+                                "cache task {task_id}: item {msg_id} merged into episode {ep} \
+                                 (same content hash, kept as alternate source)"
+                            )),
+                            Ok(None) => {}
+                            Err(e) => st.push_log(format!(
+                                "cache task {task_id}: item {msg_id} hash merge failed \
+                                 (non-fatal): {e}"
+                            )),
                         }
                     }
                     None => {
@@ -10026,7 +10071,12 @@ mod tests {
                 }
             }
             let path = std::path::Path::new(dir).join(format!("fixture-{chat_id}-{message_id}.mp4"));
-            std::fs::write(&path, b"fixture-bytes")
+            // BUG-596 P2：每条消息的夹具字节必须**不同** —— 真实世界里两个视频不可能
+            // 是同一份内容。此前所有消息都写 `fixture-bytes`，于是它们的 `content_hash`
+            // 完全相同，按内容身份归并（一集多源）会把两条不同消息并成一集，
+            // 让「新旧实现结构等价」这类断言失去意义。长度仍是 13（`bytes` 判据不变）。
+            let payload = format!("fixture-{message_id:05}");
+            std::fs::write(&path, payload.as_bytes())
                 .map_err(|e| ClientError::Other(format!("write: {e}")))?;
             Ok(DownloadOutcome {
                 message_id,
@@ -11183,7 +11233,9 @@ mod tests {
                     let path = dir_old.join(format!("fixture-{chat}-{}.mp4", m.id));
                     // 旧实现里路径来自真实下载落盘；对照组同样写出夹具文件，
                     // 让 has_bytes 的磁盘探测与新旧两侧同一真值。
-                    std::fs::write(&path, b"fixture-bytes").expect("fixture file must write");
+                    // 字节内容与 `CacheFixtureClient::download` 逐字一致（BUG-596 P2）。
+                    std::fs::write(&path, format!("fixture-{:05}", m.id))
+                        .expect("fixture file must write");
                     let (title, desc) = crate::media::split_caption(m.caption.as_deref().unwrap_or(""));
                     store
                         .upsert_media_item(

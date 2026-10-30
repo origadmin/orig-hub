@@ -2020,8 +2020,11 @@ export function TgPanel(
     if (!label) return
     try {
       const picked = filters.find((f) => f.label === label || f.keyword === label)
-      const id = picked ? picked.id : (await addTgMonitorFilter({ keyword: label, label })).id
-      if (!picked) setFilters(await listTgMonitorFilters())
+      // BUG-596：规则只用于「记住这个筛选词」，不再当剧集身份（原 `seriesKey`）。
+      if (!picked) {
+        await addTgMonitorFilter({ keyword: label, label })
+        setFilters(await listTgMonitorFilters())
+      }
       const target =
         filterCache.kind === 'item'
           ? { chatId: filterCache.item.chatId, messageIds: [filterCache.item.messageId] }
@@ -2033,8 +2036,10 @@ export function TgPanel(
       const res = await enqueueCacheTask({
         ...target,
         titleHint: label,
-        seriesHint: label,
-        seriesKey: `tg:filter:${id}`,
+        // BUG-596：**不传 `seriesKey` / `seriesHint`**。旧实现用 `tg:filter:{id}` 当剧集
+        // 身份，一条规则命中的多个相册会被并成一部剧（series 959 实证 23 集/三部作品）。
+        // 现在由引擎按「剧名 → 组 → 消息号」推导，每个相册一部剧。
+        // 剧集标题归入库弹窗（BUG-595）：届时传 `seriesHint`（只当名字，不当身份）。
       })
       setFilterCache(null)
       // 已入库 ⇒ 后端拦下（BUG-308）：归属已在更早的入库里钉死，这里如实说明而非假成功

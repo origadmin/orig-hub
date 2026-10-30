@@ -6211,14 +6211,25 @@ impl Store {
     /// 的粒度），本函数覆盖**全库**。`media_episode UNIQUE(item_id)` 落地后，跨剧集 / 跨季的
     /// 重复追加不再表现为「多一条分集」，而是唯一约束报错 —— 用本查询把它降级为**跳过**，
     /// 与既有的季内幂等去重同一语义（自动路径不因重复缓存而报错）。
+    ///
+    /// BUG-596 P2：**备用源也算已归属**。同一份内容被并成一集多源后，那个条目不在
+    /// `media_episode` 里；只看这一张表会让「重新缓存同一批消息」把它当成新条目再追加
+    /// 一集（实测表现为「重跑一次多一集」），正是 BUG-304 那个教训的同型错误。
     async fn claimed_item_ids(&self, item_ids: &[i64]) -> libsql::Result<HashSet<i64>> {
         if item_ids.is_empty() {
             return Ok(HashSet::new());
         }
         let placeholders = item_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql =
-            format!("SELECT DISTINCT item_id FROM media_episode WHERE item_id IN ({placeholders})");
-        let params: Vec<libsql::Value> = item_ids.iter().map(|i| (*i).into()).collect();
+        let sql = format!(
+            "SELECT item_id FROM media_episode WHERE item_id IN ({placeholders})
+             UNION
+             SELECT item_id FROM media_episode_source WHERE item_id IN ({placeholders})"
+        );
+        let params: Vec<libsql::Value> = item_ids
+            .iter()
+            .chain(item_ids.iter())
+            .map(|i| (*i).into())
+            .collect();
         let mut rows = self.conn.query(&sql, params).await?;
         let mut out = HashSet::new();
         while let Some(r) = rows.next().await? {
@@ -6340,6 +6351,120 @@ impl Store {
             )
             .await?;
         Ok(changed > 0)
+    }
+
+    /// BUG-596 P2：同剧集内按**内容身份**找「已经是同一份内容」的那一集。
+    ///
+    /// 只认 `media_item.content_hash` —— **不看**标题、文件名、集号：同一部剧里
+    /// 两个相册各发一遍同一个文件，名字必然不同，但内容只有一个（实测跨剧重复
+    /// 30 组，另有 1 组「同名不同内容」必须仍判成两集）。
+    /// 任一侧 hash 为空则判不了（`= NULL` 恒假）⇒ 返回 `None`，留给下载完成钩子重判。
+    pub async fn episode_with_same_content_hash(
+        &self,
+        series_id: i64,
+        item_id: i64,
+    ) -> libsql::Result<Option<i64>> {
+        let row = self
+            .row_opt(
+                "SELECT e.id
+                   FROM media_episode e
+                   JOIN media_item other ON other.id = e.item_id
+                  WHERE e.series_id = ?1
+                    AND e.item_id <> ?2
+                    AND other.content_hash IS NOT NULL
+                    AND other.content_hash = (SELECT content_hash FROM media_item WHERE id = ?2)
+                  ORDER BY e.season, e.episode_no
+                  LIMIT 1",
+                params![series_id, item_id],
+            )
+            .await?;
+        match row {
+            Some(r) => Ok(Some(r.get(0)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// 该条目是否已被**任何**一张认领表收下（分集 / 备用源 / 挂图）。
+    ///
+    /// 与 `ZERO_CLAIM_SQL` 同一口径 —— BUG-304 的教训：只看 `media_episode` 会把
+    /// 备用源与挂图误判成「没有归属」。
+    pub async fn item_is_claimed(&self, item_id: i64) -> libsql::Result<bool> {
+        let n: i64 = self
+            .count_one(
+                "SELECT (SELECT COUNT(*) FROM media_episode WHERE item_id = ?1)
+                      + (SELECT COUNT(*) FROM media_episode_source WHERE item_id = ?1)
+                      + (SELECT COUNT(*) FROM media_episode_image WHERE item_id = ?1)",
+                params![item_id],
+            )
+            .await?;
+        Ok(n > 0)
+    }
+
+    /// BUG-596 P2：把 `item_id` 自己那一集并进「同内容」的那一集 —— 后到者降为备用源。
+    ///
+    /// 下载完成钩子调用（入库那一刻 hash 往往还不知道，只能按消息身份先占位）。
+    /// 步骤与 `merge_series` 同源：本条目挂成目标集的备用源 → 原集的备用源/挂图改挂
+    /// → 删掉自己那一集 → 同季后继集号整体 -1（不留 S1E1/S1E3 这种断层）。
+    ///
+    /// **不写墓碑**（BUG-126 反向）：并集不是用户摘除；写墓碑会让自动路径日后跳过这份内容。
+    ///
+    /// 返回被并到的集 id；无可并对象 / 判不了 / 已同集 ⇒ `None`。
+    pub async fn merge_duplicate_episode_by_hash(
+        &self,
+        item_id: i64,
+    ) -> libsql::Result<Option<i64>> {
+        let Some(r) = self
+            .row_opt(
+                "SELECT id, series_id, season, episode_no FROM media_episode WHERE item_id = ?1",
+                params![item_id],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let own_ep: i64 = r.get(0)?;
+        let series_id: i64 = r.get(1)?;
+        let season: i64 = r.get(2)?;
+        let no: i64 = r.get(3)?;
+        let Some(target) = self.episode_with_same_content_hash(series_id, item_id).await? else {
+            return Ok(None);
+        };
+        if target == own_ep {
+            return Ok(None);
+        }
+        // 先挂再删：任何时刻这份内容都有归属（删了再挂失败就会凭空消失一条）。
+        self.attach_episode_source(target, item_id).await?;
+        // 原集上的备用源 / 挂图改挂目标集；搬不动的（目标已有同一 item）留在原集，
+        // 随原集一起被 `trg_media_episode_cleanup_sources` 清掉 —— 不静默、也不破坏约束。
+        self.conn
+            .execute(
+                "UPDATE OR IGNORE media_episode_source SET episode_id = ?1 WHERE episode_id = ?2",
+                params![target, own_ep],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "UPDATE OR IGNORE media_episode_image SET episode_id = ?1 WHERE episode_id = ?2",
+                params![target, own_ep],
+            )
+            .await?;
+        self.conn
+            .execute("DELETE FROM media_episode WHERE id = ?1", params![own_ep])
+            .await?;
+        self.conn
+            .execute(
+                "UPDATE media_episode SET episode_no = episode_no - 1
+                  WHERE series_id = ?1 AND season = ?2 AND episode_no > ?3",
+                params![series_id, season, no],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "UPDATE media_series SET updated_at = ?2 WHERE id = ?1",
+                params![series_id, now_secs()],
+            )
+            .await?;
+        Ok(Some(target))
     }
 
     /// 主备切换：`item_id` 必须已是该集的备用源；原主条目降级为备用源。
@@ -6697,28 +6822,28 @@ impl Store {
             } else {
                 None
             };
-            // BUG-438：**显式归档轴**（只有筛选入库会填）。返回 `(幂等键, 首次建剧用的剧名)`。
-            //
-            // 为什么必须与最终的**剧名**分开：键是入库那一刻钉死的身份，剧名是用户可以改的
-            // 展示文案。键由入队那一刻一次写入，`source_key` 命中既有剧集后就不再用到剧名
-            // ⇒ 用户改名既不拆剧（后续入库照样投进同一部），也不被回滚（`create_series`
-            // 只在 miss 时调用）。两者若共用一份字符串，改名就会变成「新建一部同内容的旧名剧」。
-            let explicit_filing: Option<(String, Option<String>)> = match tg_ref {
-                Some((chat, msg)) => index.get(&(chat, msg)).and_then(|(_, _, _, filing)| {
-                    let k = filing.0.as_deref()?.trim();
-                    if k.is_empty() {
-                        None
-                    } else {
-                        Some((k.to_string(), filing.1.clone()))
-                    }
-                }),
+            // BUG-438 的历史注释（键与名必须分开）仍然成立，实现见下：
+            // 键是入库那一刻钉死的身份，剧名是用户可以改的展示文案。
+            // BUG-595/596：**名与键分离**。`filing.1` 是用户为剧集起的名字（只当标题），
+            // `filing.0` 是历史显式键（筛选入库曾传 `tg:filter:{id}`）。
+            // 键留空 ⇒ 按 caption 推导，于是「一条筛选命中三部作品」不会再并成一部。
+            let filing = match tg_ref {
+                Some((chat, msg)) => index.get(&(chat, msg)).map(|(_, _, _, f)| f.clone()),
                 None => None,
             };
-            let key = match (&explicit_filing, tg_ref) {
-                // BUG-438：显式归档轴就是这批内容的「家」，优先于组内 caption —— 否则
-                // 同一次筛选会按各相册自己的 caption 裂成 N 部剧，用户在库里找不到
-                // 「我刚才入库的那一批」。
-                (Some((k, _)), _) => k.clone(),
+            let explicit_title: Option<String> = filing
+                .as_ref()
+                .and_then(|f| f.1.clone())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let explicit_key: Option<String> = filing
+                .as_ref()
+                .and_then(|f| f.0.clone())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let key = match (&explicit_key, tg_ref) {
+                // BUG-438（历史兼容）：任务行带显式键时仍以它为准。新入队不再产生这种键。
+                (Some(k), _) => k.clone(),
                 (None, Some((chat, msg))) => match index.get(&(chat, msg)) {
                         Some((task_group, first, msgs, _filing)) => {
                             // BUG-378：组归属与组级剧名以 `media_message` 为权威。
@@ -6782,14 +6907,11 @@ impl Store {
                         );
                         continue;
                     }
-                    // BUG-438：有显式归档轴 ⇒ 用它给的剧名建剧；没有 ⇒ 沿用既定口径
+                    // BUG-595/596：有**剧名**就用它建剧；没有 ⇒ 沿用既定口径
                     // （条目自己的标题，空则「未命名X #id」，BUG-304 / D18）。
-                    let name = explicit_filing
-                        .as_ref()
-                        .and_then(|(_, hint)| {
-                            hint.as_deref().map(str::trim).filter(|s| !s.is_empty())
-                        })
-                        .map(str::to_string)
+                    // 注意这里只取名字，键仍是上面推导出来的那个 —— 名与键互不干涉。
+                    let name = explicit_title
+                        .clone()
                         .unwrap_or_else(|| fallback_series_title(&title, &kind, item_id));
                     match self.create_series(&name, None, "series", None, Some(&key)).await {
                         Ok(sid) => {
@@ -6800,6 +6922,18 @@ impl Store {
                     }
                 }
             };
+            // BUG-596 P2：同剧集内按**内容身份**归并 —— 这一条已经是这部剧里某一集的
+            // 同一份内容（两个相册各发一遍 / 同片不同名）⇒ 降为那一集的备用源，
+            // **不占新集号**。判据只认 `content_hash`，与名字无关；hash 还没有的条目
+            // 走正常占位，等下载完成钩子（`merge_duplicate_episode_by_hash`）再判一次。
+            if let Ok(Some(ep)) = self.episode_with_same_content_hash(sid, item_id).await {
+                if !self.item_is_claimed(item_id).await.unwrap_or(true) {
+                    if self.attach_episode_source(ep, item_id).await.is_ok() {
+                        attached += 1;
+                    }
+                }
+                continue;
+            }
             match self.append_episodes_ranged(sid, 1, &[(item_id, None)]).await {
                 Ok(0) if fresh => {
                     // 墓碑拦下了它 —— 空壳没有存在理由（用户摘除的语义优先）。
@@ -14891,23 +15025,26 @@ mod tests {
         assert_eq!(eps, 6, "六个条目全部编入同一部剧");
     }
 
-    /// BUG-438 判据：筛选入库必须落在**筛选规则自己那部剧**里，且改名不影响后续入库。
+    /// BUG-596 判据 1（筛选入库）：筛选规则**不再**把自己的 id 当剧集键。
     ///
-    /// 三条断言（缺一不可）：
-    ///   ① 两条不同相册的任务（各自 caption 不同）带同一个 `series_key` ⇒ 建**一部**剧，
-    ///      剧名取 `series_hint`（不是任一相册的 caption）；
-    ///   ② 用户**改名**这部剧后，同一 key 的新条目仍投进同一部剧（`created == 0`），
-    ///      且不新建「旧名剧」——这正是「标题可改、不该影响后续入库」的机制前提；
-    ///   ③ 显示名没有被渗透：条目自身的标题仍是它自己的 caption（不是筛选词）。
+    /// 修复前：前端给筛选入库传 `seriesKey = tg:filter:{id}`，于是一条规则命中的
+    /// **不同作品**被并进同一部剧（生产库 series 959 实测 23 集 = 9+4+10，来自三个
+    /// 不同 `album_group`）。修复：筛选路径不传键、也不传名，键回到 caption 推导
+    /// （`episodic_group_key`）⇒「一条规则命中两部作品」＝两部剧。
     ///
-    /// **反向证伪**：把 `explicit_filing` 的优先级拿掉（回落到组内 caption 那条支路）
-    /// ⇒ ① 的 `created` 必为 2（两个相册两部剧）⇒ FAIL。
+    /// 三条断言：
+    ///   ① 两个相册（caption 各异）⇒ 建**两部**剧，四条全部挂上；
+    ///   ② 两部剧的键各自来自自己的 caption（`tg:named:600:相册甲` / `…:相册乙`），
+    ///      且 `tg:filter:7` 这类规则键**不再出现**；
+    ///   ③ 条目标题仍是自己的 caption（入库不改显示名）。
+    ///
+    /// **反向证伪**：把前端 `seriesKey` 改回 `tg:filter:${id}`
+    /// ⇒ ① 的 `created` 必为 1 ⇒ FAIL。
     #[tokio::test]
-    async fn filter_ingest_files_into_its_own_series_and_survives_rename_bug438() {
-        let s = Store::open(tmp_db("bug438_series_filing")).await.unwrap();
+    async fn filter_ingest_does_not_share_one_series_key_bug596() {
+        let s = Store::open(tmp_db("bug596_filter_no_key")).await.unwrap();
         let now = now_secs();
-        // 两个相册：组 11（101/102）、组 12（201/202）。caption 各异（真实相册就是这样，
-        // 没有归档轴时它们必然各起一部剧 —— 这正是 BUG-438 的现象）。
+        // 两个相册：组 11（101/102）、组 12（201/202），caption 各异 —— 真实相册就是这样。
         for (group, msgs, caption) in [
             (11i64, vec![101i64, 102], "相册甲"),
             (12i64, vec![201i64, 202], "相册乙"),
@@ -14916,7 +15053,7 @@ mod tests {
                 .execute(
                     "INSERT INTO cache_task (chat_id, group_id, item_key, items, total, done, status, \
                      created_at, updated_at, series_key, series_hint) \
-                     VALUES (?1, ?2, ?3, ?4, 2, 0, 'queued', ?5, ?5, 'tg:filter:7', '我的筛选')",
+                     VALUES (?1, ?2, ?3, ?4, 2, 0, 'queued', ?5, ?5, NULL, NULL)",
                     params![
                         600i64,
                         group,
@@ -14956,70 +15093,38 @@ mod tests {
                 .unwrap(),
             );
         }
-        // ① 两个相册 ⇒ 一部剧，且是筛选标题那部。
+        // ① 两个相册 ⇒ 两部剧（修复前这里只有 1）。
         let (created, attached) = s.file_items_into_series(&ids).await.unwrap();
-        assert_eq!(created, 1, "两个相册必须落同一部剧（BUG-438：归档轴优先于组内 caption）");
-        assert_eq!(attached, 4, "四个条目全部编入该剧");
-        let sid = s
-            .find_series_by_source_key("tg:filter:7")
-            .await
-            .unwrap()
-            .expect("键必须是 tg:filter:{id}");
+        assert_eq!(created, 2, "一条筛选命中两部作品必须落两部剧（BUG-596）");
+        assert_eq!(attached, 4, "四个条目全部编入各自的剧");
+        // ② 键来自各自的 caption，剧名回落到条目自己的标题。
+        for (key, want_title) in [
+            ("tg:named:600:相册甲", "相册甲"),
+            ("tg:named:600:相册乙", "相册乙"),
+        ] {
+            let sid = s
+                .find_series_by_source_key(key)
+                .await
+                .unwrap()
+                .unwrap_or_else(|| panic!("键必须由 caption 推导：{key}"));
+            let title: Option<String> = s
+                .row_opt(
+                    "SELECT title FROM media_series WHERE id = ?1",
+                    params![sid],
+                )
+                .await
+                .unwrap()
+                .map(|r| r.get(0).unwrap());
+            assert_eq!(title.as_deref(), Some(want_title), "剧名回落到条目自己的标题");
+        }
         assert!(
-            s.find_series_by_source_key("tg:named:600:相册甲")
+            s.find_series_by_source_key("tg:filter:7")
                 .await
                 .unwrap()
                 .is_none(),
-            "不得再按相册 caption 建出第二部剧"
+            "筛选规则 id 不得再成为剧集键"
         );
-        let title: Option<String> = s
-            .row_opt(
-                "SELECT title FROM media_series WHERE id = ?1",
-                params![sid],
-            )
-            .await
-            .unwrap()
-            .map(|r| r.get(0).unwrap());
-        assert_eq!(title.as_deref(), Some("我的筛选"), "新建剧集的剧名必须是筛选规则的标题");
-
-        // ② 用户改名 ⇒ 后续入库照样投进同一部，且不冒出新剧。
-        let _ = s // 改名：直接 UPDATE series.title（用户在剧集详情改名的最终落点）
-            .conn
-            .execute("UPDATE media_series SET title = '我改过的名字' WHERE id = ?1", params![sid])
-            .await
-            .unwrap();
-        let extra = s
-            .upsert_media_item("tg", "600:203", "后来入库的一条", "video", None, Some(10), None, None)
-            .await
-            .unwrap();
-        s.conn
-            .execute(
-                "INSERT INTO cache_task (chat_id, group_id, item_key, items, total, done, status, \
-                 created_at, updated_at, series_key, series_hint) \
-                 VALUES (600, 13, 'g:600:13', ?1, 1, 0, 'queued', ?2, ?2, 'tg:filter:7', '我的筛选')",
-                params![serde_json::to_string(&vec![203i64]).unwrap(), now],
-            )
-            .await
-            .unwrap();
-        let (created2, attached2) = s.file_items_into_series(&[extra]).await.unwrap();
-        assert_eq!(
-            (created2, attached2),
-            (0, 1),
-            "改名不得拆剧：新条目必须投进同一部剧（created == 0）"
-        );
-        let total: i64 = s
-            .count_one("SELECT COUNT(*) FROM media_series", ())
-            .await
-            .unwrap();
-        assert_eq!(total, 1, "改名不得冒出第二部剧（库内仍只有一部）");
-        let kept: Option<String> = s
-            .row_opt("SELECT title FROM media_series WHERE id = ?1", params![sid])
-            .await
-            .unwrap()
-            .map(|r| r.get(0).unwrap());
-        assert_eq!(kept.as_deref(), Some("我改过的名字"), "用户改的名字不得被回滚");
-
-        // ③ 条目自己的标题仍是它的 caption（归档轴不改显示名）。
+        // ③ 入库不改条目标题（BUG-154：显示名保持原样）。
         let item_title: Option<String> = s
             .row_opt(
                 "SELECT title FROM media_item WHERE id = ?1",
@@ -15028,11 +15133,361 @@ mod tests {
             .await
             .unwrap()
             .map(|r| r.get(0).unwrap());
-        assert_eq!(
-            item_title.as_deref(),
-            Some("相册甲"),
-            "归档轴不得渗透条目标题（BUG-154：显示名保持原样）"
+        assert_eq!(item_title.as_deref(), Some("相册甲"), "入库不得渗透条目标题");
+    }
+
+    /// BUG-595 判据：剧集**名**与剧集**键**分离 —— 名是用户可改的展示文案，
+    /// 键是入库那一刻钉死的身份（`episodic_group_key` 的产物）。
+    ///
+    /// ① 任务行只带 `series_hint`（用户在入库弹窗里起的名字）、不带 `series_key`
+    ///    ⇒ 新建剧集的**标题**用 hint；
+    /// ② 键**不**由 hint 推导，仍是 `tg:named:{chat}:{规范化 caption}`；
+    /// ③ 之后**不带 hint** 的入库照样投进同一部剧（`created == 0`），用户改过的名字不回滚。
+    ///
+    /// **反向证伪**：让 hint 参与算键（`episodic_group_key(chat, &hint, …)`）
+    /// ⇒ ② 的键变成 `tg:named:600:我的剧` ⇒ FAIL；③ 也会因键不等而新建第二部剧。
+    #[tokio::test]
+    async fn series_hint_names_the_series_but_never_its_key_bug595() {
+        let s = Store::open(tmp_db("bug595_hint_title_only")).await.unwrap();
+        let now = now_secs();
+        // 一个相册（组 11）：101 带 caption「相册甲」，102 无 caption。
+        s.conn
+            .execute(
+                "INSERT INTO cache_task (chat_id, group_id, item_key, items, total, done, status, \
+                 created_at, updated_at, series_key, series_hint) \
+                 VALUES (600, 11, 'g:600:11', ?1, 2, 0, 'queued', ?2, ?2, NULL, '我的剧')",
+                params![serde_json::to_string(&vec![101i64, 102]).unwrap(), now],
+            )
+            .await
+            .unwrap();
+        for (m, cap) in [(101i64, Some("相册甲")), (102i64, None)] {
+            s.conn
+                .execute(
+                    "INSERT INTO media_message (channel_id, message_id, group_id, caption, media_type, mime_type, created_at) \
+                     VALUES (?1, ?2, 11, ?3, 'video', 'video/mp4', ?4)",
+                    params![600i64, m, cap, now],
+                )
+                .await
+                .unwrap();
+        }
+        let mut ids = Vec::new();
+        for (m, t) in [(101i64, "相册甲"), (102i64, "")] {
+            ids.push(
+                s.upsert_media_item(
+                    "tg",
+                    &format!("600:{m}"),
+                    t,
+                    "video",
+                    None,
+                    Some(10),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let (created, attached) = s.file_items_into_series(&ids).await.unwrap();
+        assert_eq!((created, attached), (1, 2), "同一相册 ⇒ 一部剧、两集");
+        // ① 标题来自 hint。
+        let sid = s
+            .find_series_by_source_key("tg:named:600:相册甲")
+            .await
+            .unwrap()
+            .expect("键必须来自 caption（tg:named:600:相册甲）");
+        let title: Option<String> = s
+            .row_opt(
+                "SELECT title FROM media_series WHERE id = ?1",
+                params![sid],
+            )
+            .await
+            .unwrap()
+            .map(|r| r.get(0).unwrap());
+        assert_eq!(title.as_deref(), Some("我的剧"), "剧名必须用弹窗里起的名字（hint）");
+        // ② 键不得由 hint 推导。
+        assert!(
+            s.find_series_by_source_key("tg:named:600:我的剧")
+                .await
+                .unwrap()
+                .is_none(),
+            "hint 不得参与算键（名可改、键不可改）"
         );
+
+        // ③ 改名 + 之后**不带 hint** 的入库 ⇒ 仍投进同一部，且名字不回滚。
+        s.conn
+            .execute(
+                "UPDATE media_series SET title = '改名后' WHERE id = ?1",
+                params![sid],
+            )
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO cache_task (chat_id, group_id, item_key, items, total, done, status, \
+                 created_at, updated_at, series_key, series_hint) \
+                 VALUES (600, 11, 'g:600:11-b', ?1, 1, 0, 'queued', ?2, ?2, NULL, NULL)",
+                params![serde_json::to_string(&vec![103i64]).unwrap(), now + 1],
+            )
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO media_message (channel_id, message_id, group_id, caption, media_type, mime_type, created_at) \
+                 VALUES (600, 103, 11, NULL, 'video', 'video/mp4', ?1)",
+                params![now],
+            )
+            .await
+            .unwrap();
+        let extra = s
+            .upsert_media_item("tg", "600:103", "", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        let (created2, attached2) = s.file_items_into_series(&[extra]).await.unwrap();
+        assert_eq!(
+            (created2, attached2),
+            (0, 1),
+            "无名任务也必须投进同一部剧（键只认 caption，不认名字）"
+        );
+        assert_eq!(
+            s.count_one("SELECT COUNT(*) FROM media_series", ())
+                .await
+                .unwrap(),
+            1,
+            "不得冒出第二部剧"
+        );
+        let kept: Option<String> = s
+            .row_opt(
+                "SELECT title FROM media_series WHERE id = ?1",
+                params![sid],
+            )
+            .await
+            .unwrap()
+            .map(|r| r.get(0).unwrap());
+        assert_eq!(kept.as_deref(), Some("改名后"), "用户改的名字不得被回滚");
+    }
+
+    /// BUG-596 P2 判据 1：**同 hash 不同名** ⇒ 并成一集（后到降为备用源，不占新集号）。
+    ///
+    /// 场景就是生产里的样子：同一部剧的两个相册各发一遍同一个文件，条目标题完全不同。
+    /// 内容身份（`content_hash`）相同 ⇒ 一集两源；`attached` 仍算 2（两条都进了这部剧）。
+    ///
+    /// **反向证伪**：把判据换成「标题相同」⇒ 本例标题不同 ⇒ 两集 ⇒ FAIL。
+    #[tokio::test]
+    async fn same_content_hash_merges_into_one_episode_bug596() {
+        let s = Store::open(tmp_db("bug596_same_hash")).await.unwrap();
+        let now = now_secs();
+        s.conn
+            .execute(
+                "INSERT INTO cache_task (chat_id, group_id, item_key, items, total, done, status, \
+                 created_at, updated_at, series_key, series_hint) \
+                 VALUES (600, 11, 'g:600:11', ?1, 2, 0, 'queued', ?2, ?2, NULL, NULL)",
+                params![serde_json::to_string(&vec![101i64, 102]).unwrap(), now],
+            )
+            .await
+            .unwrap();
+        for (m, cap) in [(101i64, Some("相册甲")), (102i64, None)] {
+            s.conn
+                .execute(
+                    "INSERT INTO media_message (channel_id, message_id, group_id, caption, media_type, mime_type, created_at) \
+                     VALUES (?1, ?2, 11, ?3, 'video', 'video/mp4', ?4)",
+                    params![600i64, m, cap, now],
+                )
+                .await
+                .unwrap();
+        }
+        let a = s
+            .upsert_media_item("tg", "600:101", "第01集 正片", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        let b = s
+            .upsert_media_item("tg", "600:102", "完全不同的名字", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        let hash = "ab".repeat(32);
+        s.set_item_content_hash(a, &hash).await.unwrap();
+        s.set_item_content_hash(b, &hash).await.unwrap();
+
+        let (created, attached) = s.file_items_into_series(&[a, b]).await.unwrap();
+        assert_eq!((created, attached), (1, 2), "同内容必须落在同一部剧，两条都算已归档");
+        assert_eq!(
+            s.count_one("SELECT COUNT(*) FROM media_episode", ())
+                .await
+                .unwrap(),
+            1,
+            "同 hash 不得占两个集号"
+        );
+        let ep: i64 = s
+            .count_one(
+                "SELECT id FROM media_episode WHERE item_id = ?1",
+                params![a],
+            )
+            .await
+            .unwrap();
+        let alt: Option<i64> = s
+            .row_opt(
+                "SELECT episode_id FROM media_episode_source WHERE item_id = ?1",
+                params![b],
+            )
+            .await
+            .unwrap()
+            .map(|r| r.get(0).unwrap());
+        assert_eq!(alt, Some(ep), "后到的那条必须挂成该集的备用源");
+    }
+
+    /// BUG-596 P2 判据 2（与判据 1 **方向相反**）：**同名不同 hash** ⇒ 必须仍是两集。
+    ///
+    /// 生产库实测有这种数据（485《时停手表》E2/E3 同名不同内容）。按名字归并会把它们
+    /// 错并成一集、直接丢一集内容 —— 所以判据只能是内容身份，不能是标题。
+    #[tokio::test]
+    async fn same_title_different_hash_stays_two_episodes_bug596() {
+        let s = Store::open(tmp_db("bug596_same_title")).await.unwrap();
+        let now = now_secs();
+        s.conn
+            .execute(
+                "INSERT INTO cache_task (chat_id, group_id, item_key, items, total, done, status, \
+                 created_at, updated_at, series_key, series_hint) \
+                 VALUES (600, 11, 'g:600:11', ?1, 2, 0, 'queued', ?2, ?2, NULL, NULL)",
+                params![serde_json::to_string(&vec![101i64, 102]).unwrap(), now],
+            )
+            .await
+            .unwrap();
+        for (m, cap) in [(101i64, Some("相册甲")), (102i64, None)] {
+            s.conn
+                .execute(
+                    "INSERT INTO media_message (channel_id, message_id, group_id, caption, media_type, mime_type, created_at) \
+                     VALUES (?1, ?2, 11, ?3, 'video', 'video/mp4', ?4)",
+                    params![600i64, m, cap, now],
+                )
+                .await
+                .unwrap();
+        }
+        let a = s
+            .upsert_media_item("tg", "600:101", "第01集 正片", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        let b = s
+            .upsert_media_item("tg", "600:102", "第01集 正片", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        s.set_item_content_hash(a, &"ab".repeat(32)).await.unwrap();
+        s.set_item_content_hash(b, &"cd".repeat(32)).await.unwrap();
+
+        let (created, attached) = s.file_items_into_series(&[a, b]).await.unwrap();
+        assert_eq!((created, attached), (1, 2));
+        assert_eq!(
+            s.count_one("SELECT COUNT(*) FROM media_episode", ())
+                .await
+                .unwrap(),
+            2,
+            "同名不同内容必须各占一集（按名字归并会丢一集）"
+        );
+        assert_eq!(
+            s.count_one("SELECT COUNT(*) FROM media_episode_source", ())
+                .await
+                .unwrap(),
+            0,
+            "不同内容不得互相当备用源"
+        );
+    }
+
+    /// BUG-596 P2 判据 3：入库时 hash 还未知（metadata-first 只有消息身份）⇒ 先各占一集；
+    /// 下载完成钩子拿到 hash 后重判，命中则并成一集、**集号回收重排**。
+    ///
+    /// 这一步是「先入队后下载」架构下的必然形态：占位发生在字节之前，判重只能发生在字节之后。
+    #[tokio::test]
+    async fn late_hash_merges_and_renumbers_bug596() {
+        let s = Store::open(tmp_db("bug596_late_hash")).await.unwrap();
+        let now = now_secs();
+        s.conn
+            .execute(
+                "INSERT INTO cache_task (chat_id, group_id, item_key, items, total, done, status, \
+                 created_at, updated_at, series_key, series_hint) \
+                 VALUES (600, 11, 'g:600:11', ?1, 2, 0, 'queued', ?2, ?2, NULL, NULL)",
+                params![serde_json::to_string(&vec![101i64, 102]).unwrap(), now],
+            )
+            .await
+            .unwrap();
+        for (m, cap) in [(101i64, Some("相册甲")), (102i64, None)] {
+            s.conn
+                .execute(
+                    "INSERT INTO media_message (channel_id, message_id, group_id, caption, media_type, mime_type, created_at) \
+                     VALUES (?1, ?2, 11, ?3, 'video', 'video/mp4', ?4)",
+                    params![600i64, m, cap, now],
+                )
+                .await
+                .unwrap();
+        }
+        let a = s
+            .upsert_media_item("tg", "600:101", "第01集 正片", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        let b = s
+            .upsert_media_item("tg", "600:102", "另一条", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        s.set_item_content_hash(a, &"ab".repeat(32)).await.unwrap();
+        // b 此刻还没有 hash（字节未落盘）⇒ 按消息身份正常占位。
+        let (created, attached) = s.file_items_into_series(&[a, b]).await.unwrap();
+        assert_eq!((created, attached), (1, 2));
+        assert_eq!(
+            s.count_one("SELECT COUNT(*) FROM media_episode", ())
+                .await
+                .unwrap(),
+            2,
+            "hash 未知时只能按消息身份各占一集"
+        );
+        let ep_a: i64 = s
+            .count_one(
+                "SELECT id FROM media_episode WHERE item_id = ?1",
+                params![a],
+            )
+            .await
+            .unwrap();
+        let no_b: i64 = s
+            .count_one(
+                "SELECT episode_no FROM media_episode WHERE item_id = ?1",
+                params![b],
+            )
+            .await
+            .unwrap();
+        assert_eq!(no_b, 2);
+
+        // 下载完成：hash 落库 ⇒ 钩子重判 ⇒ 并进 a 那一集，b 原来的集号回收。
+        s.set_item_content_hash(b, &"ab".repeat(32)).await.unwrap();
+        assert_eq!(
+            s.merge_duplicate_episode_by_hash(b).await.unwrap(),
+            Some(ep_a),
+            "钩子必须把它并到同内容的那一集"
+        );
+        assert_eq!(
+            s.count_one("SELECT COUNT(*) FROM media_episode", ())
+                .await
+                .unwrap(),
+            1,
+            "并集后只剩一集"
+        );
+        assert_eq!(
+            s.count_one(
+                "SELECT episode_no FROM media_episode WHERE id = ?1",
+                params![ep_a],
+            )
+            .await
+            .unwrap(),
+            1,
+            "剩余那一集必须还在 E1（不得留断层）"
+        );
+        assert_eq!(
+            s.count_one(
+                "SELECT episode_id FROM media_episode_source WHERE item_id = ?1",
+                params![b],
+            )
+            .await
+            .unwrap(),
+            ep_a,
+            "后到的条目必须成为该集的备用源"
+        );
+        // 幂等：再判一次什么都不做（它已经没有自己的集了）。
+        assert_eq!(s.merge_duplicate_episode_by_hash(b).await.unwrap(), None);
     }
 
     /// BUG-441：`cache_task_msg_index` 去重**完全忽略 `series_key`**（BUG-438 修复的回归）。
