@@ -179,9 +179,16 @@ fn build_cors(cfg: &Config) -> tower_http::cors::CorsLayer {
 
 #[tokio::main]
 async fn main() {
+    // BUG-654：启动阶段耗时。每一行都相对进程起点，用户/复核者不必再手算 epoch 差
+    // （2026-10-31 排查「APP 开了 22s 后端才起」时只能靠 shell trace 的裸毫秒互减）。
+    let t0 = std::time::Instant::now();
+    let stage = |name: &str| eprintln!("[daemon][boot] +{:>6}ms {name}", t0.elapsed().as_millis());
+    stage("process start");
+
     tracing_subscriber::fmt::init();
 
     let config = Config::load();
+    stage("config loaded");
 
     // 绑定到非回环地址（容器/远程部署常见）时，若未配置 token 仅告警不阻断：
     // 本地 docker / 私网部署通常不需要鉴权，强制 token 反而阻碍启动。
@@ -203,6 +210,7 @@ async fn main() {
     // 先定端口再建 state：端口是 state 的字段，`/api/config` 与端点文件都从它取，
     // 不允许出现「配置文件写 9876、实际监听 9878」的两套真源。
     let (listener, port) = bind_with_fallback(&config.host, config.port).await;
+    stage(&format!("bound 127.0.0.1:{port}"));
     eprintln!(
         "orig-daemon listening on http://127.0.0.1:{port}{}",
         if port == config.port {
@@ -275,6 +283,7 @@ async fn main() {
     // CORS：桌面端用内置白名单；远程/容器部署经 ORIG_CORS_ORIGINS 显式放行管理端源。
     // 注意：`router` 消费 `Arc<AppState>`，这里传 clone，保留 `state` 给下方优雅停机闭包。
     let app: Router = routes::router(state.clone()).layer(build_cors(&config));
+    stage("state built; serving /health from here");
 
     // 生命周期提示（daemon 是 windows_subsystem，无控制台 —— 落文件 + 控制台双写）：
     // 明确告诉用户「启动了什么、归谁管、怎么停、怎么更新」，对应「启动内容要有明确提示」。

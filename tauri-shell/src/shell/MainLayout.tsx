@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { trace } from '../lib/appTrace'
 import { RefreshCw } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { DownloadPanel } from '../domains/download/DownloadPanel'
@@ -96,6 +97,7 @@ export function MainLayout() {
     ensureDaemonReady()
       .then(() => daemonStatus())
       .then((d) => {
+        trace("boot: ensureDaemonReady resolved", { port: d?.port })
         // daemon 实际端口（可能顺延）：先校准 base，再让后续请求打到真服务上（BUG-178）。
         if (typeof d?.port === 'number') setDaemonPort(d.port)
         setDaemon(d)

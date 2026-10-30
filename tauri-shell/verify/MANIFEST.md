@@ -300,4 +300,5 @@
 | verify_bug652_binary_probe.cjs | engine（二进制探针：装了就有版本/不许静默 null/probeError 与 lastError 分离/跨 60s TTL 不重新 spawn⇒延迟 <1500ms） | S2 |
 | verify_bug653_transcode_repair.cjs | engine（转码失败自愈：注入失败→循环消费+代理落盘→probe 恢复 / 退避不被提前消费 / 陈旧 .part 清扫而新鲜保留 / itemId=0 反向证伪 / failures+repair 两入口） | S2 |
 | verify_bug653_badge_visual.cjs | shell（失败徽标实拍：含「第 N 次」「HH:MM 自动重试」且 title 是真 ffmpeg 原因；注入标记自清） | S2 |
+| verify_bug654_startup_timing.cjs | engine+shell（启动全链路计时：daemon/tg 阶段行存在且 bind<3s、tg spawn→listen<15s；壳 early-ensure 行 <2s） | S2 |
 | verify_bug647_cover_visual.cjs | files（横版主图视觉留档：剧集 325 的真实 480×270 poster 在 150×9:16 槽内 dx=dy=0、object-contain、底色 rgb(39,39,42)） | S2 |

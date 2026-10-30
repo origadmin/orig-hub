@@ -713,6 +713,9 @@ impl AppState {
             None => {}
         }
         let child = cmd.spawn()?;
+        // BUG-654：spawn→listening 耗时。TG「慢」必须能量化：是进程起得慢，
+        // 还是被 daemon 自身的启动顺延拖晚，一目了然。
+        let spawn_t = std::time::Instant::now();
         *self.tg_child.lock().await = Some(child);
         *self.tg_last_spawn.lock().await = Some(tokio::time::Instant::now());
 
@@ -725,6 +728,10 @@ impl AppState {
         loop {
             if tg_port_has_listener(port).await {
                 self.clear_tg_last_error();
+                eprintln!(
+                    "[tg][boot] orig-tg listening on 127.0.0.1:{port} after {}ms (spawn→listen)",
+                    spawn_t.elapsed().as_millis()
+                );
                 daemon_log(&format!("orig-tg started and listening on 127.0.0.1:{port}"));
                 return Ok(true);
             }

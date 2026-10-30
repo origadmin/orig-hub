@@ -65,6 +65,20 @@ fn read_daemon_endpoint(app: &tauri::AppHandle) -> Option<u16> {
     text.rsplit(':').next()?.trim().parse::<u16>().ok()
 }
 
+/// BUG-654：进程启动基准点 —— 所有启动阶段的耗时都相对它。
+///
+/// 为什么必须有：`run() entered` 与 `setup complete` 各自是孤立时间戳，
+/// 而 `ensure_daemon` 的 probe 行没有相对基准 ⇒ 排查「APP 打开到后端可用要多久」
+/// 时只能手算 epoch 差（2026-10-31 排查 22s 空洞就是这么算的）。现在每一行
+/// 启动相关 trace 都自带 `+Xms`。
+fn run_t0() -> std::time::Instant {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *T0.get_or_init(std::time::Instant::now)
+}
+fn since_run_ms() -> u128 {
+    run_t0().elapsed().as_millis()
+}
+
 /// 桌面壳运行期 trace：**写文件**而不是只 eprintln。
 ///
 /// release 构建带 `windows_subsystem = "windows"`（GUI 子系统、无控制台），
@@ -332,7 +346,8 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
     let busy = port_busy(port);
     let owner = if alive { port_owner_is_daemon_on(port) } else { None };
     shell_trace(&format!(
-        "[ensure_daemon] port={port} alive={alive} busy={busy} owner={owner:?}"
+        "[ensure_daemon] port={port} alive={alive} busy={busy} owner={owner:?} (+{}ms after run)",
+        since_run_ms()
     ));
     let mut need_kill = false;
     if alive {
@@ -740,6 +755,7 @@ fn install_crash_hooks() {
 /// 好让 `setup` 阶段也能直接调用（BUG-094）。
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    run_t0();
     // BUG-446：release 壳「打开即无响应、WebView2 进程从未创建」在壳侧**完全不可观测**
     // （GUI 子系统丢弃 stderr，挂起时连一行日志都没有）。这两条 trace 是**判定边界**：
     //   有 `run() entered` 但**没有** `setup hook entered` ⇒ 主线程卡在
@@ -771,7 +787,8 @@ pub fn run() {
             // BUG-446：能走到这里 = webview 已创建成功（tauri 先建窗口再跑 setup）。
             // 连它都没打印 ⇒ 挂起点在 WebView2 环境初始化，不在下面的托盘/命令注册。
             shell_trace(&format!(
-                "[shell] setup hook entered (webview created); app_local_data_dir={:?}",
+                "[shell] setup hook entered (webview created) (+{}ms; webview creation took this long) ; app_local_data_dir={:?}",
+                since_run_ms(),
                 app.path().app_local_data_dir().ok()
             ));
             // 系统托盘：显示主窗 / 退出
@@ -797,7 +814,35 @@ pub fn run() {
                 })
                 .build(app)?;
             let _ = _tray;
-            shell_trace("[shell] setup complete (tray built)");
+            shell_trace(&format!(
+                "[shell] setup complete (tray built) (+{}ms)",
+                since_run_ms()
+            ));
+            // ★ BUG-654（2026-10-31）：后端就绪不得等前端挂载。trace 实证 daemon 唯一的
+            // 触发点是前端 `MainLayout` 挂载后的 `ensureDaemonReady()` ⇒ daemon 启动时间
+            // = webview 冷启动时间（本机实测 20s+），daemon 本体其实 306ms 就绪。
+            // 修复：setup（托盘建完）就拉起 daemon，与 webview 加载**并行**；前端调用
+            // 保留为幂等兜底（`ensure_daemon` 复用语义不变，BUG-487 闸门天然串行化两者）。
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    shell_trace(&format!(
+                        "[shell] early ensure_daemon kicked at +{}ms (parallel to webview load)",
+                        since_run_ms()
+                    ));
+                    let st = handle.state::<DaemonState>();
+                    match ensure_daemon(handle.clone(), st) {
+                        Ok(v) => shell_trace(&format!(
+                            "[shell] early ensure_daemon done at +{}ms: {v}",
+                            since_run_ms()
+                        )),
+                        Err(e) => shell_trace(&format!(
+                            "[shell] early ensure_daemon FAILED at +{}ms: {e}",
+                            since_run_ms()
+                        )),
+                    }
+                });
+            }
 
             Ok(())
         })

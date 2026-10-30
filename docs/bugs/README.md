@@ -676,3 +676,4 @@
 | BUG-651 | 频道头部「监控状态」文字标签未删 | fixed | shell |
 | BUG-652 | 二进制探测 3s 超时 + 每 60s 重跑 ⇒ version 恒 null、0xc0000142 弹窗 | fixed | engine |
 | BUG-653 | 转码失败是终态：只留红点、不自愈，同一命令重试永远同结果 | fixed | engine+shell |
+| BUG-654 | daemon 启动被前端挂载扣为人质：HUB 开了 22s 后端才起（本体只要 0.3s） | fixed | shell+engine |

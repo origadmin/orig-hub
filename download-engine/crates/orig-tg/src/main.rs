@@ -148,6 +148,12 @@ fn ensure_isolated_db() -> Result<(), String> {
 
 #[tokio::main]
 async fn main() {
+    // BUG-654：启动阶段耗时。TG「慢」此前只能靠无时间戳的 eprintln 与相邻的
+    // grammers tracing 行互猜；现在每一阶段都带相对进程起点的毫秒数。
+    let t0 = std::time::Instant::now();
+    let stage = |name: &str| eprintln!("[tg][boot] +{:>6}ms {name}", t0.elapsed().as_millis());
+    stage("process start");
+
     tracing_subscriber::fmt::init();
 
     #[cfg(feature = "mock")]
@@ -159,6 +165,7 @@ async fn main() {
     }
 
     let config = Config::load();
+    stage("config loaded");
     // 投递节流按 bind 是否环回切换（BUG-199）：仅本机 → 不限速；非环回 → 启用 BUG-033 抑风暴。
     configure_delivery_loopback_only(
         config
@@ -192,8 +199,10 @@ async fn main() {
         }
     };
     eprintln!("orig-tg bound {addr} (TCP listening; telegram connect follows)");
+    stage("tcp bound");
 
     let (client, availability, mock) = build_client(&config).await;
+    stage(&format!("telegram client built (availability={})", availability.label()));
 
     // 打开存储；失败即致命退出（见 `EXIT_STORE_FAILED` 注释），不做空库兜底。
     let store = match orig_tg::store::Store::open(&config.db_path).await {
@@ -206,6 +215,7 @@ async fn main() {
             std::process::exit(EXIT_STORE_FAILED);
         }
     };
+    stage("store opened");
 
     let state = Arc::new(AppState::new(client, config.clone(), availability.clone(), mock, store));
 
@@ -521,6 +531,7 @@ async fn main() {
         "orig-tg listening on http://{addr} (mode={} mock={mock})",
         availability.label()
     );
+    stage("http serving");
 
     // BUG-653：转码自愈循环。用户原话「转码失败的视频一直就失败了,永远不会修复」——
     // 失败标记此前只有界面在消费，没有任何东西会重试。循环放在 serve 之前启动：
