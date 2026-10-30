@@ -269,12 +269,19 @@ async function waitCountEq(page, testid, want, timeout = 9000) {
 async function waitBackupRowText(page, want, timeout = 10000) {
   const deadline = Date.now() + timeout
   for (;;) {
-    const txt = await page.evaluate(() => {
+    /**
+     * 判据用 **`data-item-id`** 而不是行内文本（BUG-640 修正）：来源行从不渲染条目
+     * 标题 —— 原实现拿 `li.innerText` 去匹配 `mainTitle`，结构上永远匹配不到，
+     * 是一条恒红的假前提（它下面的摘除断言其实一直是通过的）。
+     * 「这一行现在是不是切换前的主条目」由身份字段回答，不由文案回答。
+     */
+    const hit = await page.evaluate((wantId) => {
       const btn = document.querySelector('[data-testid="episode-source-detach"]')
       const li = btn && btn.closest('li')
-      return li ? (li.innerText || '') : ''
-    })
-    if (txt.includes(want)) return true
+      if (!li) return null
+      return { id: Number(li.getAttribute('data-item-id')), text: (li.innerText || '').slice(0, 60) }
+    }, Number(want))
+    if (hit && hit.id === Number(want)) return true
     if (Date.now() > deadline) return false
     await delay(250)
   }
@@ -486,7 +493,14 @@ async function buildFixture(withSource) {
  * @returns {string} 原始文件内容（用于还原）
  */
 function injectPreFixForm() {
-  const original = fs.readFileSync(SERIES_DETAIL_SRC, 'utf8')
+  const raw = fs.readFileSync(SERIES_DETAIL_SRC, 'utf8')
+  /**
+   * 行尾归一化：本仓 `SeriesDetail.tsx` 是 **CRLF**，而锚点字面量按 `\n` 拼 ——
+   * 不归一化就恒 0 命中，「拒绝盲改」直接抛错、反向证伪静默跳过（实测）。
+   * 注入后按原始行尾写回，不改动文件的 EOL 风格。
+   */
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n'
+  const original = raw.split('\r\n').join('\n')
   for (const [label, anchor] of [
     ['open', ANCHOR_OPEN],
     ['close', ANCHOR_CLOSE],
@@ -502,8 +516,8 @@ function injectPreFixForm() {
     .replace(ANCHOR_OPEN, ANCHOR_OPEN_INJECTED)
     .replace(ANCHOR_CLOSE, ANCHOR_CLOSE_INJECTED)
   if (patched === original) throw new Error('revert: replacement produced no change (unexpected)')
-  fs.writeFileSync(SERIES_DETAIL_SRC, patched)
-  return original
+  fs.writeFileSync(SERIES_DETAIL_SRC, patched.split('\n').join(eol))
+  return raw
 }
 
 /** 还原源文件（幂等）。 */
@@ -680,11 +694,11 @@ async function main() {
     // BUG-422：先等 UI 重渲染出「主条目 = 备用源行」再点摘除。
     // 不等就点会点到切换前的旧行（闭包里 s.itemId 还是旧备用源，而它切换后
     // 已是主版本 ⇒ 摘除 no-op，api/db 恒 1，判据 4 假红——实测踩过）。
-    const rowReady = await waitBackupRowText(page, fx2.mainTitle)
+    const rowReady = await waitBackupRowText(page, fx2.mainItem)
     check(
-      'C/fixture: 切换后 UI 重渲染 —— 备用源行显示主条目（判据4 的 UI 侧前提）',
+      'C/fixture: 切换后 UI 重渲染 —— 备用源行已变成切换前的主条目（判据4 的 UI 侧前提）',
       rowReady,
-      `backup row should contain "${fx2.mainTitle}" after switch`,
+      `backup row data-item-id should be ${fx2.mainItem} (${fx2.mainTitle})`,
     )
     await clickTestid(page, 'episode-source-detach')
     console.log('[bug265] clicked [data-testid="episode-source-detach"]')

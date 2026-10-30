@@ -283,6 +283,13 @@ const SEEK_REACH_SLACK = 0.4
 const SEEK_WRITE_BUDGET = 2
 
 /**
+ * BUG-642：转码停滞的放弃阈值。已缓冲位置连续这么久没有任何增长 ⇒ 判「这条流追不上」，
+ * 推进下一集（用户 2026-10-31：「正常播放到无缓存进入下一集」）。
+ * 20s 取值理由：正常冷转码首帧最坏 3–8s 就有新字节；20s 无进展只可能是源文件坏段。
+ */
+const STALL_GIVE_UP_MS = 20000
+
+/**
  * BUG-592：目标媒体时间是否落在元素**当前可 seek 的范围**内。
  *
  * 为什么必须判：live 转码流（`/stream`，`x-orig-stream: live`）的 `seekable` 末端
@@ -1776,55 +1783,84 @@ export function VideoPlayer({
   }, [onVideoEnded])
 
   /**
-   * BUG-592 后半（用户 2026-10-31 第 7 条原话：「有时候也会不循环,但是直接跳下一个视频了」）。
+   * BUG-642（用户 2026-10-31 第 7 条二次复核）：
+   * 「第 7 条…这条有问题,当前是跳点循环播放,正常播放到无缓存进入下一集」。
    *
-   * `/stream` 是 chunked live 流：转码推送到当前位置、或连接被对端收掉之后，元素会抛
-   * `ended`。这**不是**「本集播完」，只是「当前转码窗口到此为止」。旧实现直接交给
-   * `onVideoEnded` ⇒ `autoPlayNext` 立刻切下一集 —— 用户看到的就是「跳走了」。
+   * 上一版（BUG-592 后半）在 `ended` 提前到来时**从当前位置重锚**（`?t=`）继续等缓存。
+   * 重锚会重新拉一条锚点流：真正的病因（源文件某段转不出来）一条流解决不了，于是
+   * 「锚点 → 播几秒 → 再 ended → 再重锚」—— 用户看到的就是**跳点循环**。
+   * 重试预算只是把死循环限成 2 次，观感依旧是「原地打转」。
    *
-   * 现在：不可任意 seek 的流上，若内容时间距真源总时长还差得远 ⇒ 判「转码没追上」，
-   * 从当前位置重锚（`?t=`）继续等缓存并播放，**不推进下一集**。每个源最多重锚 2 次
-   * （防止对端持续立即断流时打成死循环）；真到末尾 / 时长未知才走正常推进。
+   * 现在**不再重锚**：播到没有缓存的地方就是「这一集到此为止」——
+   * 推进下一集（连播），与本集正常播完走同一条路径。差异只在可观测性：
+   * 提前结束时落一条 `video.ended-premature` 面包屑（含内容时间 / 真源时长），
+   * 售后能据此判断「是源文件转不出来」而不是「用户手动切集」。
    */
-  const reanchorBudgetRef = useRef(0)
-  useEffect(() => {
-    // 只在「换集/换源」时重置预算：重锚自身改的是 `activeSrc`，不能重置，
-    // 否则每次都当成新机会 ⇒ 无穷重锚。
-    reanchorBudgetRef.current = 0
-  }, [src, startAtSec])
-
   const onEndedSafe = useCallback(() => {
     const v = videoRef.current
     if (v && !streamSeekableRef.current) {
       const dur = contentDurationRef.current
       const speed = activeContentSpeedRef.current || 1
-      if (dur != null && dur > 0) {
-        const contentTime = v.currentTime * speed + contentOffsetRef.current
-        if (contentTime < dur - END_EPSILON_SEC && reanchorBudgetRef.current < 2) {
-          reanchorBudgetRef.current += 1
-          const base = compatSrcRef.current || (activeSrc.includes('/stream') ? activeSrc : null)
-          if (base) {
-            const url = playbackRate === 1 ? base : streamUrlAtRate(base, playbackRate)
-            const anchor = Math.floor(Math.max(0, contentTime))
-            trace('video.ended-premature', {
-              item: src,
-              contentTime: Math.round(contentTime * 10) / 10,
-              duration: Math.round(dur * 10) / 10,
-              attempt: reanchorBudgetRef.current,
-              anchor,
-            })
-            pendingRateSwitchRef.current = { contentTime, wasPlaying: true, offset: anchor }
-            contentOffsetRef.current = anchor
-            activeContentSpeedRef.current = playbackRate
-            streamSeekableRef.current = false
-            setActiveSrc(withStartParam(url, anchor))
-            return
-          }
-        }
+      const contentTime = v.currentTime * speed + contentOffsetRef.current
+      if (dur != null && dur > 0 && contentTime < dur - END_EPSILON_SEC) {
+        trace('video.ended-premature', {
+          item: src,
+          contentTime: Math.round(contentTime * 10) / 10,
+          duration: Math.round(dur * 10) / 10,
+          action: 'advance-next',
+        })
       }
     }
     onVideoEnded()
-  }, [activeSrc, onVideoEnded, playbackRate, src])
+  }, [onVideoEnded, src])
+
+  /**
+   * BUG-642 后半：**「等缓存」必须有出口**。
+   *
+   * 转码追不上时元素停在 `waiting`，界面上只有一圈转不完的圈 —— 用户无法判断
+   * 「在等」还是「死了」。两件事一起做：
+   *   ① 暂停 3 秒仍未恢复 ⇒ 转圈下面加一句「等待缓存…」（纯文案，不动几何）；
+   *   ② 停滞 20 秒且已缓冲到的位置没有任何增长 ⇒ 判定这条流到不了下一帧，
+   *      **推进下一集**（与 `ended` 同一条路径），不再无限转圈。
+   *
+   * 只在「已经播起来过」时才计时（`currentTime > 1 && readyState >= 2`）：
+   * 冷启动的首次转码本来就要几十秒，那时判死会把能播的集直接跳掉。
+   */
+  const [stallHint, setStallHint] = useState(false)
+  const stallRef = useRef<{ since: number; buffered: number } | null>(null)
+  useEffect(() => {
+    if (!isBuffering) {
+      stallRef.current = null
+      setStallHint(false)
+      return
+    }
+    const id = window.setInterval(() => {
+      const v = videoRef.current
+      if (!v) return
+      const buffered = v.buffered.length > 0 ? v.buffered.end(v.buffered.length - 1) : 0
+      const started = v.currentTime > 1 && v.readyState >= 2
+      const cur = stallRef.current
+      if (!cur || buffered > cur.buffered + 0.5) {
+        stallRef.current = { since: Date.now(), buffered }
+        setStallHint(false)
+        return
+      }
+      const waited = Date.now() - cur.since
+      if (started && waited >= 3000) setStallHint(true)
+      if (started && waited >= STALL_GIVE_UP_MS) {
+        stallRef.current = null
+        trace('video.stall-give-up', {
+          item: src,
+          currentTime: Math.round(v.currentTime * 10) / 10,
+          buffered: Math.round(buffered * 10) / 10,
+          waitedMs: waited,
+          action: 'advance-next',
+        })
+        onVideoEnded()
+      }
+    }, 500)
+    return () => window.clearInterval(id)
+  }, [isBuffering, onVideoEnded, src])
 
   // BUG-488：倒计时的 `cancelCountdown` / `playNextNow` / 秒表 effect 随浮层一并删除。
 
@@ -1997,10 +2033,18 @@ export function VideoPlayer({
         </div>
       )}
 
-      {/* 缓冲指示 */}
+      {/* 缓冲指示（BUG-642：等缓存要能读出来，不然「在等」和「死了」长得一样） */}
       {isBuffering && !fatal && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center" aria-hidden="true">
-          <div className="h-14 w-14 animate-spin rounded-full border-4 border-white/25 border-t-white" />
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2" data-testid="player-buffering">
+          <div className="h-14 w-14 animate-spin rounded-full border-4 border-white/25 border-t-white" aria-hidden="true" />
+          {stallHint && (
+            <span
+              className="rounded bg-black/55 px-2 py-1 text-[11px] text-white/85"
+              data-testid="player-buffering-hint"
+            >
+              {t('player.waitingCache')}
+            </span>
+          )}
         </div>
       )}
 

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { ListVideo } from 'lucide-react'
 import type { MediaEpisode } from '../../api/media'
 import { mediaItemUrl } from '../../api/media'
 import { cn } from '../../lib/utils'
@@ -127,8 +126,13 @@ export function EpisodeList({
       )}
       aria-label={t('player.episodes')}
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5">
-        <ListVideo className="h-4 w-4 shrink-0 text-fg-mid" />
+      {/* BUG-636（用户 2026-10-31 第 3 条）：「播放页面菜单 ICON 不要」。
+          此处原有一枚 `ListVideo` 装饰图标（横线 + 播放三角，看起来像「菜单」），
+          而紧挨着的标题已经写明了这是什么列表 ⇒ 纯噪声，删掉图标、标题左移占位。 */}
+      <div
+        className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5"
+        data-testid="episode-list-header"
+      >
         <span
           className="min-w-0 flex-1 truncate text-[12px] font-medium text-fg-strong"
           title={title}

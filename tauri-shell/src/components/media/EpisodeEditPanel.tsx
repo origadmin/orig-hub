@@ -403,12 +403,15 @@ export function EpisodeEditPanel(props: {
           <label className="flex flex-col gap-1 text-[11px] text-muted">
             <span>{t('player.skipStart')}</span>
             <input
-              type="number"
-              min={0}
+              /* BUG-634：与剧集「年份」同一个病 —— `type="number"` 的原生 spinner
+                 把 96px 的框挤成「数字 + 上下箭头」两截。改文本 + 数字键盘，
+                 只过滤非数字/非小数点字符，提交前仍有数值校验。 */
+              type="text"
+              inputMode="decimal"
               value={skipStart}
               placeholder="0"
               onChange={(e) => {
-                setSkipStart(e.target.value)
+                setSkipStart(e.target.value.replace(/[^\d.]/g, ''))
                 setSkipTouched(true)
               }}
               className="h-7 w-24 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
@@ -419,12 +422,12 @@ export function EpisodeEditPanel(props: {
           <label className="flex flex-col gap-1 text-[11px] text-muted">
             <span>{t('player.skipEnd')}</span>
             <input
-              type="number"
-              min={0}
+              type="text"
+              inputMode="decimal"
               value={skipEnd}
               placeholder="∞"
               onChange={(e) => {
-                setSkipEnd(e.target.value)
+                setSkipEnd(e.target.value.replace(/[^\d.]/g, ''))
                 setSkipTouched(true)
               }}
               className="h-7 w-32 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"

@@ -19,7 +19,18 @@ import type {
   MouseEvent as ReactMouseEvent,
 } from 'react'
 import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag, ItemFormat } from '../../api/media'
-import { backfillContentHashes, getSeriesManifest, patchSeries, recacheSeriesGap, recacheSeriesMissing, splitMediaSeries } from '../../api/media'
+import {
+  backfillContentHashes,
+  getSeriesManifest,
+  mediaItemStreamUrl,
+  mediaItemUrl,
+  patchSeries,
+  probeMediaStream,
+  recacheSeriesGap,
+  recacheSeriesMissing,
+  resetMediaStream,
+  splitMediaSeries,
+} from '../../api/media'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
@@ -67,7 +78,6 @@ import {
   attachEpisodeSource,
   fetchItemFormat,
   listMediaItems,
-  mediaItemUrl,
   mediaThumbUrl,
   switchEpisodeSource,
   detachEpisodeImage,
@@ -109,13 +119,18 @@ import { CoverImage } from './CoverImage'
 import { Button, TONE_VARIANT } from '../ui/button'
 import { RowCheckbox } from '../ui/selection-bar'
 import { useTranslation } from '../../i18n'
-import { seriesLabel } from '../../lib/displayTitle'
 
 /**
  * 剧集介绍折叠阈值（像素）：超过该高度才给「展开 / 收起」（照抄 `SeriesHero.tsx` 的
  * `DESC_CLAMP_PX`，R4 口径一致 —— 短介绍挂一个折叠按钮是噪音）。
  */
 const DESC_CLAMP_PX = 64
+
+/**
+ * 本集介绍（右栏）折叠阈值：比剧集介绍宽一档 —— 右栏是阅读位，一屏能读 3 行左右
+ * 后再折起（96px ≈ 4 行 12.5px/1.6）。超过即给「…展开」（BUG-641）。
+ */
+const EP_DESC_CLAMP_PX = 96
 
 /**
  * BUG-528 / BUG-533：来源的**内容指纹** = 短 hash，**只此一项**。
@@ -315,7 +330,38 @@ export function SeriesDetail(props: {
    * ⇒ 折叠态 = `主 · 指纹 · 画质 · 源 · [预览][展开]`；
    *    展开态 = 3 行（身份+动作 / 画质串 / 路径+坐标）+ 备用源列表（含 `设为主源`）。
    */
-  const [sourceOpen, setSourceOpen] = useState(false)
+  /**
+   * BUG-640：来源的展开状态**按源各自独立**（旧实现是一颗 `sourceOpen` 统管
+   * 主版本详情 + 整张备用源列表 ⇒「展开主版本」把别人的路径也一起摊开）。
+   * 主版本一个布尔，备用源按 `itemId` 记。
+   */
+  const [primarySourceOpen, setPrimarySourceOpen] = useState(false)
+  const [altSourceOpen, setAltSourceOpen] = useState<Record<number, boolean>>({})
+
+  /**
+   * BUG-637（用户 2026-10-31 第 3 条后半）：「有一集视频…点击一直无法缓存,可能是转码
+   * 中间出错了,后续一直出问题,我感觉这个状态需要标出来」。
+   *
+   * 引擎在转码失败时留下 `<content_key>.failed.json`，`?probe=1` 会把它读回来。
+   * 这里按 `itemId → 失败原因` 记账：
+   *   · 聚焦到哪一集就探哪一集（一次一个请求，不做 N+1 全量扫描）；
+   *   · 探到失败 ⇒ 右栏出红色徽标 + 「重建缓存」按钮，选集行出红点；
+   *   · 一旦重建成功 ⇒ 立刻删掉这条记录（红点与徽标同时消失）。
+   */
+  const [transcodeFail, setTranscodeFail] = useState<Record<number, string | null>>({})
+
+  /**
+   * BUG-641（用户 2026-10-31 第 6 条）：「集介绍要设置上限, 下面加上...展开缩起,
+   * 不然破坏样式了」。
+   *
+   * 本集介绍此前是 `flex-1 + overflow-y-auto`，而它所在的区块本身没有高度约束 ——
+   * 一段长文案就能把动作条与来源区块推出可视区，右栏里还套出一根内嵌滚动条。
+   * 现在与剧集介绍同口径：超过 `EP_DESC_CLAMP_PX` 才折起并给「…展开」，
+   * 换集自动回到折起态（否则上一集的展开状态会泄漏到下一集）。
+   */
+  const epDescRef = useRef<HTMLParagraphElement>(null)
+  const [epDescOverflowing, setEpDescOverflowing] = useState(false)
+  const [epDescExpanded, setEpDescExpanded] = useState(false)
 
   const { playEps, photoEps } = partitionEpisodes(detail)
 
@@ -518,6 +564,24 @@ export function SeriesDetail(props: {
    * 解析不出 ⇒ null ⇒ 不渲染入口（坐标段退化为纯文本）。
    */
   const curTgAt = cur ? parseSourceRef(cur.ref, cur.source) : null
+  /** 主版本的外链出口（BUG-640：6 个动作齐备，主版本也要有「在浏览器打开」）。 */
+  const curTgUrl = cur ? sourceMessageUrl(cur.source, cur.ref) : null
+  /**
+   * BUG-640 补：主版本行的**坐标信息**（`TG · 1234:5678` / `本地`）。
+   *
+   * 为什么必须常显在信息行（BUG-265 / BUG-611）：坐标是**信息**，不是控件。
+   * 重写来源块时一度只剩展开态里的 `sourceOriginText`，于是「这一集从哪个源来的」
+   * 默认看不见 —— 正是 BUG-265 判据③查的「只剩 #itemId」。跳转按钮在第三行，
+   * 与这条信息互不替代。
+   */
+  const primaryOriginLabel = cur
+    ? `${cur.source ? t(sourceLabelKey(cur.source)) : t('source.local')}${
+        cur.ref ? ` · ${cur.ref}` : ''
+      }`
+    : ''
+  /** 备用源行的同一段坐标（同口径：信息，不是控件）。 */
+  const originLabelOf = (s: { source?: string | null; ref?: string | null }) =>
+    `${s.source ? t(sourceLabelKey(s.source)) : t('source.local')}${s.ref ? ` · ${s.ref}` : ''}`
 
   // 换剧集时清空所有编辑态 —— 否则上一部剧的面板会「挂着」新剧的数据。
   useEffect(() => {
@@ -545,6 +609,61 @@ export function SeriesDetail(props: {
     const el = descRef.current
     setDescOverflowing(el != null && el.scrollHeight > DESC_CLAMP_PX + 4)
   }, [detail.description, leftTab])
+
+  /**
+   * BUG-641：本集介绍超阈值判定 + 换集复位。
+   *
+   * 依赖里带 `cur?.id`：换集必须重新量（上一集长、这一集短 ⇒ 按钮要消失），
+   * 同时把展开态归零 —— 否则「第 3 集展开过」的状态会带到第 4 集，
+   * 表现为「短介绍一进来就是全展开、且没有收起按钮」。
+   */
+  useEffect(() => {
+    setEpDescExpanded(false)
+  }, [cur?.id])
+
+  useEffect(() => {
+    const el = epDescRef.current
+    setEpDescOverflowing(el != null && el.scrollHeight > EP_DESC_CLAMP_PX + 4)
+  }, [cur?.id, cur?.description, epDescExpanded])
+
+  /**
+   * BUG-637：聚焦到哪一集就探一次这条内容的转码状态。
+   * 一次一个请求（`probe=1` 只 stat 代理目录，不 spawn 转码）；
+   * 切集时旧的探针结果不撤销 —— 失败是**内容级**事实，用户切走再回来不该丢。
+   */
+  useEffect(() => {
+    const id = cur?.itemId
+    if (!id) return
+    let alive = true
+    void probeMediaStream(mediaItemStreamUrl(id)).then((r) => {
+      if (!alive || !r) return
+      setTranscodeFail((m) => {
+        const next = { ...m }
+        if (r.failed) next[id] = r.error
+        else delete next[id]
+        return next
+      })
+    })
+    return () => {
+      alive = false
+    }
+  }, [cur?.itemId])
+
+  /** BUG-637：重建缓存（删代理产物 + 失败标记），成功后清掉本地红点/徽标。 */
+  const rebuildTranscode = async () => {
+    const id = cur?.itemId
+    if (!id) return
+    const r = await resetMediaStream(id)
+    if (!r.ok) {
+      onError(t('media.episode.transcodeRebuildFailed', undefined, '重建缓存失败'))
+      return
+    }
+    setTranscodeFail((m) => {
+      const next = { ...m }
+      delete next[id]
+      return next
+    })
+  }
 
   /** 播放下标必须相对 `detail.episodes`（父层 `episodesToItems` 用的是全量序列） */
   const playEpisode = (ep: MediaEpisode) => {
@@ -935,8 +1054,16 @@ export function SeriesDetail(props: {
         左右主从：左 340px（总览 + 选集器）/ 右自适应（单集显示与编辑）。
         `< 1100px` 退化为上下堆叠（壳 minWidth=900 —— 交接文档 §4：900 窗口下
         两左列 + 340 后右栏仅余 ~160px，必须单列退化，v3 已实测）。
+
+        BUG-639（用户 2026-10-31 第 5 条：「最小展开统计有问题,应该导航+主栏+N冗余
+        这个值,当前导致主栏过大了」）：**主栏要有上限，多余宽度留作冗余**。
+        旧实现 `grid-cols-[340px_1fr]` 的 1fr 随窗口无限增长 —— 1603 窗口下右栏
+        实测 1023px，一行文字拉成 1000px 长的「火车轨」，扫读成本与空白同时失控。
+        现在整块 `max-w-[1240px]` + `mx-auto`：超过这个宽度的像素作为**两侧冗余**
+        （居中留白），主栏既不再被拉宽，也不至于在宽屏上贴边。
+        1240 = 340（导航列）+ 900（主栏舒适上限），不随窗口变化。
       */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_1fr] min-[1100px]:overflow-hidden">
+      <div className="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:overflow-hidden">
         {/* ============ 左栏：总览 + 选集器 ============ */}
         <aside className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-3 min-[1100px]:h-full min-[1100px]:min-h-0">
           {/* BUG-476d：返回是**导航**不是动作，但外观必须归队 —— 上一版做成裸文字
@@ -1051,7 +1178,14 @@ export function SeriesDetail(props: {
               className={
                 coverPortrait
                   ? 'relative w-[150px] shrink-0 overflow-hidden rounded-lg bg-surface-2'
-                  : 'relative aspect-video w-full overflow-hidden rounded-lg bg-surface-2 self-start'
+                  : /* BUG-638（用户 2026-10-31 第 4 条：「需要缩小图片框,和纵向宽度一样.
+                       图片居中缩起」）：横版封面不再 `w-full`。
+                       旧写法 `aspect-video w-full` 在单列（<1100px）下 = 主栏整宽
+                       （1088 窗口实测 828×466），一张封面就把主体内容推到首屏之外。
+                       现在**与竖版同宽**（150px，高度由 16:9 自然得出 84px），
+                       用 `self-center` 在行内居中（父容器是 `flex-col`，
+                       信息列仍按 stretch 占满整宽，不被图片牵扯）。 */
+                    'relative aspect-video w-[150px] shrink-0 self-center overflow-hidden rounded-lg bg-surface-2'
               }
               style={coverPortrait ? { aspectRatio: '9 / 16' } : undefined}
               data-testid="series-cover"
@@ -1074,25 +1208,15 @@ export function SeriesDetail(props: {
               )}
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-2">
-              {/* 标签（BUG-632，用户 2026-10-31 第 6 条）：
-                  「TAG 标记也应该属于上面,放图片下面,左右布局放右边类型说明上面」。
-                  横版封面时它在图片下方、竖版封面时它在图片右侧 —— 两种形态都是
-                  **类型说明之上**，且恒定横向排列（不再跟在本表末尾当尾巴）。 */}
-              {detail.tags.length > 0 ? (
-                <div className="flex flex-wrap gap-x-1.5 gap-y-1" data-testid="series-hero-tags">
-                  {detail.tags.map((tag) => (
-                    <TagToken key={tag.id} name={tag.name} />
-                  ))}
-                </div>
-              ) : null}
               {/*
-                组数据说明（BUG-605 → BUG-630 重排）。
+                组数据说明（BUG-605 → BUG-630 重排 → BUG-635 回到上方）。
                 BUG-630（用户 2026-10-31 第 4 条）：「横屏下的类型 视频 图片这些说明
                 不需要一行一个,不然占用太多行了」。旧实现是 `flex-col` 的键值表，
                 8 个事实各占一行（实测 8×17.8px = 143px 全被文字吃掉）。
                 现在改为**横向流式 chip**：容器 `flex-wrap`，每对「键 值」是一个
                 不可拆的 inline 单元 —— 宽则一行摆多个，窄则自然换行，事实不丢、
                 行数由可用宽度决定而不是由字段数决定。
+                空格子仍然保留：横向对齐（BUG-605「修补右边数据太空填充」）。
                 `series-meta` testid 保留在本容器上（既有验收以它作信息列锚点）。
               */}
               <dl
@@ -1131,6 +1255,18 @@ export function SeriesDetail(props: {
                   />
                 ) : null}
               </dl>
+              {/* 标签（BUG-632 → BUG-635 再判）。
+                  BUG-632 曾把标签提到说明之前；用户 2026-10-31 复核第 2 条要求
+                  「标签和说明上下互换」⇒ 说明回到上方、标签回到下方，
+                  **两者都保持横向流式**（不再是竖向一行一个）。
+                  位置仍在封面右侧（竖版）/ 封面下方（横版），不离开总览块。 */}
+              {detail.tags.length > 0 ? (
+                <div className="flex flex-wrap gap-x-1.5 gap-y-1" data-testid="series-hero-tags">
+                  {detail.tags.map((tag) => (
+                    <TagToken key={tag.id} name={tag.name} />
+                  ))}
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -1515,6 +1651,14 @@ export function SeriesDetail(props: {
                     >
                       {t('media.series.episodeIndex', { n: ep.episodeNo })}
                     </span>
+                    {/* BUG-637：这条内容转码失败过 ⇒ 集序后面一颗红点（进详情才能看到徽标）。 */}
+                    {transcodeFail[ep.itemId] !== undefined ? (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
+                        title={t('media.episode.transcodeFailed', undefined, '转码失败')}
+                        data-testid="episode-transcode-failed-dot"
+                      />
+                    ) : null}
                     <span className="min-w-0 flex-1" />
                     <span className="flex flex-row-reverse items-center gap-1.5">
                     {/*
@@ -1800,6 +1944,29 @@ export function SeriesDetail(props: {
                 >
                   {cur.title || t('media.episode.untitled', undefined, '未命名')}
                 </h3>
+                {/* BUG-637：转码失败徽标 + 重建入口（只在探到失败时出现）。
+                    「一直无法缓存」的可见化：用户不必再靠反复点击去猜。 */}
+                {transcodeFail[cur.itemId] !== undefined ? (
+                  <span
+                    className="flex shrink-0 items-center gap-1 rounded border border-destructive/50 bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive"
+                    title={transcodeFail[cur.itemId] || undefined}
+                    data-testid="episode-transcode-failed"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    {t('media.episode.transcodeFailed', undefined, '转码失败')}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void rebuildTranscode()
+                      }}
+                      className="ml-1 rounded bg-destructive/15 px-1 py-0.5 text-[10px] hover:bg-destructive/25"
+                      data-testid="episode-transcode-reset"
+                    >
+                      {t('media.episode.transcodeRebuild', undefined, '重建缓存')}
+                    </button>
+                  </span>
+                ) : null}
                 <span className="shrink-0 text-[11px] text-muted">
                   {/* BUG-254：无字节的本集不显示时长（假信息）。 */}
                   {!isPhotoEpisode(cur) && cur.duration != null && hasMediaBytes(cur) ? `${fmtDuration(cur.duration)} · ` : ''}
@@ -2011,12 +2178,36 @@ export function SeriesDetail(props: {
                       >
                         {t('media.episode.sectionDesc')}
                       </span>
+                      {/* BUG-641（用户第 6 条）：「下面加上...展开缩起」。
+                          只在正文真的超阈值时出现（短介绍挂按钮是噪音）。
+                          与剧集介绍用同一套 disclosure 文案（BUG-269 口径：同一页面
+                          同类控件不允许两套外观）。 */}
+                      {epDescOverflowing ? (
+                        <button
+                          type="button"
+                          onClick={() => setEpDescExpanded((v) => !v)}
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[12px] font-normal text-muted hover:bg-surface-2 hover:text-fg-mid"
+                          data-testid="episode-desc-toggle"
+                        >
+                          {epDescExpanded
+                            ? t('media.series.descShowLess')
+                            : `…${t('media.series.descShowMore')}`}
+                        </button>
+                      ) : null}
                       {/* BUG-628：编辑入口已回到动作条（恒渲染）——介绍区不再承载动作，
                           否则「有没有介绍」会决定「能不能编辑」，正是本条的病根。 */}
                     </div>
                     {shouldRenderEpisodeDescription(cur, detail) ? (
                       <p
-                        className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
+                        ref={epDescRef}
+                        /* BUG-641：折起 = 限高 + 裁切；展开 = 不限高（右栏整体滚动，
+                           不再在段落里再套一根内嵌滚动条）。 */
+                        style={
+                          !epDescExpanded
+                            ? { maxHeight: EP_DESC_CLAMP_PX, overflow: 'hidden' }
+                            : undefined
+                        }
+                        className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
                         data-testid="episode-focus-desc"
                       >
                         {cur.description}
@@ -2108,147 +2299,130 @@ export function SeriesDetail(props: {
                     {t('media.episode.attachSource')}
                   </button>
                 </div>
-                {/* 主版本 = 当前播放来源。BUG-549：一行装不下「身份/位置/数据/来源」四段，
-                    故拆两行 —— 上排 = 身份 + 数据 + 动作，下排 = 位置 + 来源坐标。
-                    四段**都常显**：hover 才看得见的信息等于没有。 */}
+                {/* BUG-640（用户 2026-10-31 第 4 条「来源实现错误」）整块重排：
+                    · **展开只管自己那一条** —— 主版本一个开关、每个备用源各一个开关，
+                      不再用一颗 `sourceOpen` 同时控制「主版本详情 + 整张备用源列表」；
+                    · 每行三段：L1 身份 + 画质 + [预览][展开]；L2（展开）路径 + 坐标；
+                      动作行 = 管理与跳转 —— 按功能分区，「部分第一行、部分第三行」，
+                      一行放不下自动换行（`flex-wrap`）；
+                    · 动作齐备 6 个：预览 / 展开·收起 / 切为主版本 / 移除 / 在 TG 中查看 /
+                      在浏览器打开（缺坐标或缺能力的按钮不渲染，不摆空壳）；
+                    · 块尾「合并自《…》原 E3」**删除**（用户：「底部那条屎说明禁止出现」）。
+                */}
                 <div
-                  className="flex flex-col gap-0.5 rounded border border-accent/40 bg-accent/5 px-2 py-1"
+                  className="flex flex-col gap-1 rounded border border-accent/40 bg-accent/5 px-2 py-1"
                   data-item-id={cur.itemId}
+                  data-testid="episode-source-primary-row"
                 >
-                  <div className="flex items-center gap-2 text-[11px]">
-                  <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent">
-                    {t('media.episode.sourcePrimary')}
-                  </span>
-                  {/* BUG-533：指纹 = **纯 hash**，且**次要色 + 等宽**（它只是身份，不是主角；
-                      旧实现用 `text-fg-strong` 加粗强调，用户判「hash 被强调、实现错误」）。
-                      BUG-549：无 hash 时显式写「hash 未计算」，不再用 `#itemId` 冒充。 */}
-                  <span
-                    className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
-                    title={fingerprintText(cur, t)}
-                    data-testid="episode-source-fingerprint"
+                  {/* L1 = 信息行（身份 + 画质 + 坐标 + 预览/展开）。
+                      单独挂 testid：验收要能区分「信息行」与「第三行动作行」——
+                      否则「按钮是否被塞回信息行」无法断言（BUG-605 C9）。 */}
+                  <div
+                    className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]"
+                    data-testid="episode-source-primary-info"
                   >
-                    {fingerprintText(cur, t)}
-                  </span>
-                  {/* BUG-113 / BUG-533：**文件属性只在这里输出一次**（大小 · 分辨率 · 码率 · 时长）。
-                      「切不切源」要有可比对象 —— 否则主版本行没有自己的画质可看。
-                      BUG-573：ffprobe 的容器/编码前缀（HEVC · mp4 · …）拼在同一处 ——
-                      没有 ffprobe 时前缀为空串，画质串照旧。 */}
-                  {/* BUG-593：折叠态把画质与来源塞进这一行（横向空间够）；展开态它们下移到
-                      L2 —— 同一属性不许输出两次（BUG-533）。 */}
-                  {!sourceOpen && formatPrefix(cur.itemId) + sourceQualityText(cur) ? (
-                    <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
-                      {formatPrefix(cur.itemId) + sourceQualityText(cur)}
+                    <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent">
+                      {t('media.episode.sourcePrimary')}
                     </span>
+                    {/* BUG-533：指纹 = **纯 hash**，次要色等宽；无 hash ⇒「hash 未计算」 */}
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
+                      title={fingerprintText(cur, t)}
+                      data-testid="episode-source-fingerprint"
+                    >
+                      {fingerprintText(cur, t)}
+                    </span>
+                    {/* 画质串**恒显**（折叠态也在）——「切不切源」要有可比对象 */}
+                    {formatPrefix(cur.itemId) + sourceQualityText(cur) ? (
+                      <span
+                        className="shrink-0 text-[10px] text-muted"
+                        title={formatPrefix(cur.itemId) + sourceQualityText(cur)}
+                        data-testid="episode-source-quality"
+                      >
+                        {formatPrefix(cur.itemId) + sourceQualityText(cur)}
+                      </span>
+                    ) : null}
+                    {/* 坐标段（BUG-265 / BUG-611）：来源词 + ref 常显在信息行；
+                        跳转**动作**在第三行，两者互不替代。 */}
+                    <span
+                      className="max-w-[45%] shrink-0 truncate text-[10px] text-muted"
+                      title={primaryOriginLabel}
+                      data-testid="episode-source-origin"
+                    >
+                      {primaryOriginLabel}
+                    </span>
+                    {/* 第一行只放「查看类」动作：预览 + 本行自己的展开开关 */}
+                    <span className="ml-auto flex shrink-0 items-center gap-1">
+                      {props.onPreviewSource ? (
+                        <button
+                          type="button"
+                          onClick={() => props.onPreviewSource?.(cur.itemId)}
+                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                          data-testid="episode-source-preview"
+                        >
+                          {t('media.episode.previewSource')}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setPrimarySourceOpen((v) => !v)}
+                        aria-expanded={primarySourceOpen}
+                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                        data-testid="episode-source-toggle"
+                      >
+                        {primarySourceOpen
+                          ? t('media.series.descShowLess')
+                          : t('media.series.descShowMore')}
+                      </button>
+                    </span>
+                  </div>
+                  {primarySourceOpen ? (
+                    <div className="flex items-center gap-2 text-[10px] text-muted">
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono"
+                        title={cur.filePath || t('media.source.pathUnknown')}
+                        data-testid="episode-source-path"
+                      >
+                        {cur.filePath || t('media.source.pathUnknown')}
+                      </span>
+                      <span
+                        className="max-w-[40%] shrink-0 truncate"
+                        data-testid="episode-source-origin-detail"
+                      >
+                        {sourceOriginText(cur, t)}
+                      </span>
+                    </div>
                   ) : null}
-                  {/* BUG-611（框 10）：**坐标段 = 「来源 · ref」**（§5.2 三段式的第三段）。
-
-                      设计 `episode-multi-source-design-2026-09-22.md` §5.2 的规格行：
-                      `[主] 剧名 EP01 1080P / 1080p · 1.0 GB · 24:13 / TG · 1234:5678`
-                      ⇒ 坐标是**信息**，不是控件。旧实现在行右上角并排挂「应用内打开」
-                      +「在浏览器打开」两颗按钮，把信息行撑成控件带（用户 2026-10-30
-                      框 10 指出「来源设计不符合之前讨论」）。
-
-                      BUG-265：无来源回退走 i18n（source.local = 本地 / Local），不用裸字符串。
-                      可跳时由文本本身承载应用内跳转（能力不丢，形态仍是第三段）。 */}
-                  {!sourceOpen ? (
-                    (() => {
-                      const label = `${cur.source ? t(sourceLabelKey(cur.source)) : t('source.local')}${
-                        cur.ref ? ` · ${cur.ref}` : ''
-                      }`
-                      if (!curTgAt || !props.onViewInTg) {
-                        return (
-                          <span
-                            className="shrink-0 truncate text-[10px] text-muted"
-                            data-testid="episode-source-origin"
-                          >
-                            {label}
-                          </span>
-                        )
-                      }
-                      return (
+                  {/* 第三行 = 「跳转类」动作（管理动作对主版本不适用：它已经是主版本） */}
+                  {curTgAt || curTgUrl ? (
+                    <div
+                      className="flex flex-wrap items-center gap-1"
+                      data-testid="episode-source-primary-actions"
+                    >
+                      {curTgAt && props.onViewInTg ? (
                         <button
                           type="button"
                           onClick={() => props.onViewInTg?.(curTgAt)}
-                          className="shrink-0 truncate text-[10px] text-muted underline decoration-dotted underline-offset-2 hover:text-fg-mid"
+                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                           title={t('media.viewInTg')}
                           data-testid="episode-source-jump-tg"
                         >
-                          {label}
+                          {t('media.viewInTg')}
                         </button>
-                      )
-                    })()
-                  ) : null}
-                  {/* BUG-285：「跳回 TG 源消息」入口 —— 贴着它所解释的那条来源（同一行）。
-                      坐标是入库时记下的 `ref`（TG 即 `<chat>:<msg>`），数据一直在、
-                      只是没有出口；无标内容（占位标题）靠它才能被人工辨认。
-                      本地来源解析不出 TG 消息 ⇒ 无入口（点了也没有可跳的坐标）。
-                      BUG-305：应用内跳转（不离开 OrigHub，切到 TG 插件面板并定位到
-                      该频道该消息）+ t.me 外链（`episode-source-view-tg` 原样不改名 ——
-                      BUG-285 判据①a 依赖该 testid 与 href 形状）。
-                      BUG-350：应用内跳转按钮**视觉降级为次要样式**（与外链同款灰边）
-                      —— 「去 TG 看」是次内容：左栏选集器每行已有该入口，右栏来源行
-                      再放高亮主位按钮就是主次颠倒（用户 2026-10-21）。
-                      BUG-364：两个入口文案曾**完全相同**（「在 TG 中查看」×2 相邻），
-                      用户分不出哪个会离开应用 —— 外链改「在浏览器打开」
-                      （新键 media.episode.openInBrowser；testid/href 形状不变，
-                      BUG-285 判据①a 不回归，①d 的文案值由本登记 supersede）。 */}
-                  {/* BUG-523：主版本行也要能「先看一眼」。逐源预览能力早已存在
-                      （onPreviewSource → previewSourceItem → openViewer），此前只接到
-                      拆分对话框一个消费点 ⇒ 用户面对多源只能「盲选」主版本。
-                      必须走 openViewer（BUG-490 播放唯一入口），本块不自绘 <video>。 */}
-                  {props.onPreviewSource ? (
-                    <button
-                      type="button"
-                      onClick={() => props.onPreviewSource?.(cur.itemId)}
-                      className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                      data-testid="episode-source-preview"
-                    >
-                      {t('media.episode.previewSource')}
-                    </button>
-                  ) : null}
-                  {/* BUG-611：右上角两颗跳转按钮移除 —— 坐标段（上）已是信息 + 跳转入口。
-                      外链（t.me）不再并列：坐标给了 ref，TG 域内可达同一条消息。 */}
-                  {/* BUG-593：折叠 / 展开开关。折叠态 **1 行**（`预览` 恒显），
-                      展开态 **3 行** + 备用源列表。用户 2026-10-30：「折叠成一行，
-                      展开才三行」；「预览不论展开与否都应该要显示」。 */}
-                  <button
-                    type="button"
-                    onClick={() => setSourceOpen((v) => !v)}
-                    aria-expanded={sourceOpen}
-                    className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                    data-testid="episode-source-toggle"
-                  >
-                    {sourceOpen ? t('media.series.descShowLess') : t('media.series.descShowMore')}
-                  </button>
-                  </div>
-                  {sourceOpen ? (
-                  <>
-                  {/* L2 = 画质串（编码 · 容器 · 分辨率 · 码率 · 时长 · 体积） */}
-                  {formatPrefix(cur.itemId) + sourceQualityText(cur) ? (
-                    <div
-                      className="min-w-0 truncate text-[10px] text-muted"
-                      title={formatPrefix(cur.itemId) + sourceQualityText(cur)}
-                      data-testid="episode-source-quality"
-                    >
-                      {formatPrefix(cur.itemId) + sourceQualityText(cur)}
+                      ) : null}
+                      {curTgUrl ? (
+                        <a
+                          href={curTgUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
+                          title={curTgUrl}
+                          data-testid="episode-source-view-tg"
+                        >
+                          {t('media.episode.openInBrowser')}
+                        </a>
+                      ) : null}
                     </div>
-                  ) : null}
-                  {/* 下排 = 位置段 + 来源段（BUG-549 判据③⑤）。路径给 `title` 全文
-                      （右栏窄，长路径截断但可悬停看全）；与 `/api/media/item/:id` 的
-                      `filePath` 同列同口径，前端不再自己拼。 */}
-                  <div className="flex items-center gap-2 text-[10px] text-muted">
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono"
-                      title={cur.filePath || t('media.source.pathUnknown')}
-                      data-testid="episode-source-path"
-                    >
-                      {cur.filePath || t('media.source.pathUnknown')}
-                    </span>
-                    <span className="max-w-[40%] shrink-0 truncate" data-testid="episode-source-origin">
-                      {sourceOriginText(cur, t)}
-                    </span>
-                  </div>
-                  </>
                   ) : null}
                 </div>
                 {relation ? (
@@ -2258,107 +2432,130 @@ export function SeriesDetail(props: {
                       : t('media.source.relationDiff')}
                   </p>
                 ) : null}
-                {sourceOpen && altSources.length > 0 ? (
+                {altSources.length > 0 ? (
                   <ul className="flex flex-col gap-1">
                     {altSources.map((s) => {
                       const sTgUrl = sourceMessageUrl(s.source, s.ref)
-                      // BUG-305：备用源行同样给应用内跳转（主入口）+ t.me 外链（次要出口）；
-                      // 判据同主版本行 —— 解析不出坐标 ⇒ 两个都不渲染。
                       const sTgAt = parseSourceRef(s.ref, s.source)
+                      const open = altSourceOpen[s.itemId] === true
+                      const q = formatPrefix(s.itemId) + sourceQualityText(s)
                       return (
                         <li
                           key={s.itemId}
-                          className="flex flex-col gap-0.5 rounded border border-border-subtle/70 px-2 py-1"
+                          className="flex flex-col gap-1 rounded border border-border-subtle/70 px-2 py-1"
                           data-item-id={s.itemId}
+                          data-open={open ? '1' : '0'}
                         >
-                          <div className="flex items-center gap-2 text-[11px]">
-                          {/* BUG-533：同主版本行 —— 指纹只有 hash（次要色等宽），文件属性只在画质串里出现一次。
-                              BUG-549：无 hash ⇒「hash 未计算」，不再用 `#itemId` 冒充身份。 */}
-                          <span
-                            className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
-                            title={fingerprintText(s, t)}
-                            data-testid="episode-source-fingerprint"
-                          >
-                            {fingerprintText(s, t)}
-                          </span>
-                          {/* BUG-611：「最高质量」徽标移除 —— 设计
-                              `episode-multi-source-design-2026-09-22.md` §5.2 明令
-                              「**不显示最高质量徽标**：系统不知道」（§1.3：标题清晰度
-                              命中率实测 0%，`size` 与 `bitrate_est` 都不能判质量）。
-                              客观量（分辨率 · 体积 · 时长 · 码率）照旧显示，可比的它都在。 */}
-                          {/* BUG-573：备用源行同样拼 ffprobe 前缀（主/备两行同一口径）。 */}
-                          {formatPrefix(s.itemId) + sourceQualityText(s) ? (
-                            <span className="shrink-0 text-[10px] text-muted" data-testid="episode-source-quality">
-                              {formatPrefix(s.itemId) + sourceQualityText(s)}
-                            </span>
-                          ) : null}
-                          {/* BUG-523：备用源行同样逐源预览 —— 「这条到底是不是我要的那版」
-                              必须先能看，再谈切主版本。本地源（source==='local'）同样有字节可播。 */}
-                          {props.onPreviewSource ? (
-                            <button
-                              type="button"
-                              onClick={() => props.onPreviewSource?.(s.itemId)}
-                              className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                              data-testid="episode-source-preview-alt"
-                            >
-                              {t('media.episode.previewSource')}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => switchSource(cur, s.itemId)}
-                            className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                            data-testid="episode-source-switch"
-                          >
-                            {t('media.episode.switchPrimary')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => detachSource(cur.id, s.itemId)}
-                            className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
-                            data-testid="episode-source-detach"
-                          >
-                            {t('media.episode.detachSource')}
-                          </button>
-                          {/* BUG-285：备用源行同样贴一个「跳回 TG 源消息」——入口跟着
-                              它解释的那条来源走；本地备用源无坐标 ⇒ 不渲染。
-                              BUG-305：应用内跳转为主入口，t.me 外链为次要出口。 */}
-                          {sTgAt && props.onViewInTg ? (
-                            <button
-                              type="button"
-                              onClick={() => props.onViewInTg?.(sTgAt)}
-                              className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                              title={t('media.viewInTg')}
-                              data-testid="episode-source-jump-tg"
-                            >
-                              {t('media.viewInTg')}
-                            </button>
-                          ) : null}
-                          {sTgUrl ? (
-                            <a
-                              href={sTgUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
-                              title={sTgUrl}
-                              data-testid="episode-source-view-tg"
-                            >
-                              {t('media.episode.openInBrowser')}
-                            </a>
-                          ) : null}
-                          </div>
-                          {/* 下排 = 位置段 + 来源段（BUG-549 判据③⑤，与主版本行同款同序）。 */}
-                          <div className="flex items-center gap-2 text-[10px] text-muted">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
                             <span
-                              className="min-w-0 flex-1 truncate font-mono"
-                              title={s.filePath || t('media.source.pathUnknown')}
-                              data-testid="episode-source-path"
+                              className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
+                              title={fingerprintText(s, t)}
+                              data-testid="episode-source-fingerprint"
                             >
-                              {s.filePath || t('media.source.pathUnknown')}
+                              {fingerprintText(s, t)}
                             </span>
-                            <span className="shrink-0 truncate" data-testid="episode-source-origin">
-                              {sourceOriginText(s, t)}
+                            {q ? (
+                              <span
+                                className="shrink-0 text-[10px] text-muted"
+                                title={q}
+                                data-testid="episode-source-quality"
+                              >
+                                {q}
+                              </span>
+                            ) : null}
+                            {/* 坐标常显（与主版本同口径，BUG-265）：备用源尤其需要 ——
+                                「这条是从哪来的」正是决定切不切主的依据。 */}
+                            <span
+                              className="max-w-[42%] shrink-0 truncate text-[10px] text-muted"
+                              title={originLabelOf(s)}
+                              data-testid="episode-source-origin"
+                            >
+                              {originLabelOf(s)}
                             </span>
+                            <span className="ml-auto flex shrink-0 items-center gap-1">
+                              {props.onPreviewSource ? (
+                                <button
+                                  type="button"
+                                  onClick={() => props.onPreviewSource?.(s.itemId)}
+                                  className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                  data-testid="episode-source-preview-alt"
+                                >
+                                  {t('media.episode.previewSource')}
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAltSourceOpen((m) => ({ ...m, [s.itemId]: !open }))
+                                }
+                                aria-expanded={open}
+                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                data-testid="episode-source-alt-toggle"
+                              >
+                                {open
+                                  ? t('media.series.descShowLess')
+                                  : t('media.series.descShowMore')}
+                              </button>
+                            </span>
+                          </div>
+                          {open ? (
+                            <div className="flex items-center gap-2 text-[10px] text-muted">
+                              <span
+                                className="min-w-0 flex-1 truncate font-mono"
+                                title={s.filePath || t('media.source.pathUnknown')}
+                                data-testid="episode-source-path"
+                              >
+                                {s.filePath || t('media.source.pathUnknown')}
+                              </span>
+                              <span className="shrink-0 truncate" data-testid="episode-source-origin-detail">
+                                {sourceOriginText(s, t)}
+                              </span>
+                            </div>
+                          ) : null}
+                          {/* 管理动作 + 跳转动作 = 同一行，按功能从「变更」到「查看」排列 */}
+                          <div
+                            className="flex flex-wrap items-center gap-1"
+                            data-testid="episode-source-alt-actions"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => switchSource(cur, s.itemId)}
+                              className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                              data-testid="episode-source-switch"
+                            >
+                              {t('media.episode.switchPrimary')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => detachSource(cur.id, s.itemId)}
+                              className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
+                              data-testid="episode-source-detach"
+                            >
+                              {t('media.episode.detachSource')}
+                            </button>
+                            {sTgAt && props.onViewInTg ? (
+                              <button
+                                type="button"
+                                onClick={() => props.onViewInTg?.(sTgAt)}
+                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                title={t('media.viewInTg')}
+                                data-testid="episode-source-jump-tg"
+                              >
+                                {t('media.viewInTg')}
+                              </button>
+                            ) : null}
+                            {sTgUrl ? (
+                              <a
+                                href={sTgUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
+                                title={sTgUrl}
+                                data-testid="episode-source-view-tg"
+                              >
+                                {t('media.episode.openInBrowser')}
+                              </a>
+                            ) : null}
                           </div>
                         </li>
                       )
@@ -2408,19 +2605,13 @@ export function SeriesDetail(props: {
                   主区动作条（episode-primary-zone）—— 此前管理动作散布右栏三处，
                   与展示块交错平铺 8 段。 */}
 
-              {/* 合并溯源 */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
-                {cur.originSeriesTitle || cur.originEpisodeNo != null ? (
-                  <span className="text-muted">
-                    {cur.originSeriesTitle
-                      ? t('media.episode.originFrom', { title: seriesLabel(cur.originSeriesTitle) })
-                      : t('media.episode.originFromUntitled')}
-                    {cur.originEpisodeNo != null
-                      ? ` ${t('media.episode.originEpisode', { n: cur.originEpisodeNo })}`
-                      : ''}
-                  </span>
-                ) : null}
-              </div>
+              {/* BUG-640（用户 2026-10-31：「底部那条屎说明禁止出现」）：
+                  「合并自《…》· 原 E3」这条溯源行**整块删除**。
+                  它挂在来源区块尾部，解释的是「这一集从哪部剧并过来」——
+                  与来源（字节从哪来）是两件事，混在一起让来源块的最后一行变成
+                  一段与上方无关的散句。溯源信息在选集行（`mergedFrom`）已有出口，
+                  同一事实不需要两个位置（BUG-533 同口径）。
+                  注意：`originSeriesTitle/originEpisodeNo` 数据不动，只是这里不再渲染。 */}
               </div>
             </>
           )}

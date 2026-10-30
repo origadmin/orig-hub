@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Menu } from 'lucide-react'
 import { Image as ImageIcon } from 'lucide-react'
 import { Button } from './ui/button'
 import { useTranslation } from '../i18n'
@@ -441,7 +441,12 @@ export function MediaViewer(props: {
               !sideCollapsed && 'bg-surface-2 text-fg-mid',
             )}
           >
-            {sideCollapsed ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            {/* BUG-636（用户 2026-10-31 第 3 条）：「> ICON 改成菜单 ICON」。
+                这颗按钮的功能是「开合右侧面板」，箭头只表达方向、不表达「有一栏
+                可以拉开」；换成菜单图标后与侧栏/列表语义一致（同一颗图标在左栏也用于
+                展开收起）。折叠与展开**同一个图标**，状态由 `aria-expanded` + 底色表达
+                —— 图标本身就代表「这里有一个面板」。 */}
+            <Menu className="h-4 w-4" />
           </button>
         )}
       </div>

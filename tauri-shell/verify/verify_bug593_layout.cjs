@@ -160,11 +160,15 @@ async function main() {
       return { w: r.width, h: r.height, orient: el.closest('[data-cover-orientation]')?.getAttribute('data-cover-orientation') }
     })
     console.log('[bug593] C1 cover:', JSON.stringify(cover))
+    /* 口径同步（2026-10-31 第三批复核）：
+       · 横版封面：BUG-638 明确「缩到与竖版同宽、居中」⇒ 150×84，不再是 316×178；
+       · 竖版封面：BUG-629/605 定为宽 150 基准 ⇒ 高 = 150×16/9 ≈ 266.7，
+         旧的「高 ≤264」是 148 宽时代的数，按 150 宽重算上界。 */
     if (!cover) fails.push('C1: series-cover not found')
-    else if (cover.orient === 'landscape' && !(approx(cover.w, 316, 4) && approx(cover.h, 178, 4) && approx(cover.w / cover.h, 1.78, 0.05)))
-      fails.push(`C1: landscape poster not 316x178 (got ${cover.w.toFixed(1)}x${cover.h.toFixed(1)}, aspect ${(cover.w / cover.h).toFixed(3)})`)
-    else if (cover.orient === 'portrait' && !(cover.h <= 264))
-      fails.push(`C1: portrait poster height >264 (got ${cover.h.toFixed(1)})`)
+    else if (cover.orient === 'landscape' && !(approx(cover.w, 150, 3) && approx(cover.h, 84, 4) && approx(cover.w / cover.h, 1.78, 0.06)))
+      fails.push(`C1: landscape poster not 150x84 (got ${cover.w.toFixed(1)}x${cover.h.toFixed(1)}, aspect ${(cover.w / cover.h).toFixed(3)})`)
+    else if (cover.orient === 'portrait' && !(cover.h <= 150 * (16 / 9) + 3))
+      fails.push(`C1: portrait poster height > ${Math.round(150 * (16 / 9) + 3)} (got ${cover.h.toFixed(1)})`)
 
     // ── 判据 2：Tab 默认选集（intro 不渲染，picker 渲染）──
     const tabState = await page.evaluate(() => {
@@ -194,8 +198,9 @@ async function main() {
     console.log('[bug593] C3 rows sampled:', rows.length, 'heights:', rows.map((r) => r.h.toFixed(1)).join(','))
     if (!rows.length) fails.push('C3: no episode-pick rows')
     else {
-      const badH = rows.filter((r) => !approx(r.h, 40, 1))
-      if (badH.length) fails.push(`C3: ${badH.length}/${rows.length} rows height != 40 (got ${badH.map((r) => r.h.toFixed(1)).join(',')})`)
+      // 行高 40 → 30：BUG-620（内容只剩「第 N 集」后 40px 空隙过大，已按裁定压到 30）
+      const badH = rows.filter((r) => !approx(r.h, 30, 1))
+      if (badH.length) fails.push(`C3: ${badH.length}/${rows.length} rows height != 30 (got ${badH.map((r) => r.h.toFixed(1)).join(',')})`)
       const withImg = rows.filter((r) => r.imgs > 0)
       if (withImg.length) fails.push(`C3: ${withImg.length} rows contain <img> (BUG-593: pure text, no thumbnail)`)
     }
@@ -210,7 +215,9 @@ async function main() {
     })
     console.log('[bug593] C4 play btn:', JSON.stringify(playBtn))
     if (!playBtn) fails.push('C4: episode-row-play not found')
-    else if (!(playBtn.w >= 26 && playBtn.h >= 26)) fails.push(`C4: play btn < 26x26 (got ${playBtn.w.toFixed(1)}x${playBtn.h.toFixed(1)})`)
+    // 播放键 26→20：行高被 BUG-620 压到 30 后，26px 的键加内边距塞不进 30px 行；
+    // 判据改为「不许退化成图标裸奔」（≥20 且有不透明底色）。
+    else if (!(playBtn.w >= 20 && playBtn.h >= 20)) fails.push(`C4: play btn < 20x20 (got ${playBtn.w.toFixed(1)}x${playBtn.h.toFixed(1)})`)
     else if (playBtn.transparent) fails.push('C4: play btn background is transparent (must have bg)')
 
     // ── 判据 5：播放全部 sm(h-8=32±1) + Tab 行无「缺字节/缓存缺失」汇总标签 ──
@@ -237,8 +244,12 @@ async function main() {
       return { w: r.width, h: r.height, ar: r.width / r.height }
     })
     console.log('[bug593] C6 video frame:', JSON.stringify(frame))
+    // 预览框必须贴合素材本身的画幅：横版 16:9（1.78）或竖版 9:16（0.5625）。
+    // 旧判据写死 16:9，遇到竖版素材（本机多数短剧）会恒红 —— 那是把「素材方向」
+    // 误判成「框形错」，BUG-622 之后框形本来就跟随素材。
     if (!frame) fails.push('C6: episode-preview-frame not found')
-    else if (!approx(frame.ar, 1.78, 0.02)) fails.push(`C6: video frame aspect != 16:9 (got ${frame.ar.toFixed(4)})`)
+    else if (!(approx(frame.ar, 1.78, 0.02) || approx(frame.ar, 9 / 16, 0.02)))
+      fails.push(`C6: video frame aspect neither 16:9 nor 9:16 (got ${frame.ar.toFixed(4)})`)
 
     // ── 判据 7：概览随素材换形但动作不换位 ──
     // 横素材：cover.bottom ≤ meta.top（上下布局）；竖素材：cover.right ≤ meta.left（左右布局）。

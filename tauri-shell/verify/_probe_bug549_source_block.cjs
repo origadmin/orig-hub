@@ -118,6 +118,22 @@ async function main() {
         await delay(250)
       }
       if (!ready) continue
+      /**
+       * BUG-640：主版本与每个备用源各有自己的展开开关，**路径行只在展开态出现**
+       * （旧实现是一颗 `sourceOpen` 管全部、路径随其常显）。这里先逐条展开，
+       * 否则 ③「路径与 API 一致」会在折叠态下判成「缺 episode-source-path」——
+       * 那是把「没展开」误判成「没实现」。
+       */
+      await page.evaluate(() => {
+        const clickAll = (sel) => {
+          for (const b of document.querySelectorAll(sel)) {
+            if (b.getAttribute('aria-expanded') !== 'true') b.click()
+          }
+        }
+        clickAll('[data-testid="episode-source-toggle"]')
+        clickAll('[data-testid="episode-source-alt-toggle"]')
+      })
+      await delay(400)
       const b = await page.evaluate(readSourceBlock)
       if (b.rows.length > 0) {
         block = b
@@ -191,7 +207,13 @@ async function main() {
         } else {
           notes.push(`${tag}: 路径未知（条目未落盘 / 老 daemon 未下发 filePath）`)
         }
-      } else if (api.ok && api.filePath != null && row.path !== api.filePath) {
+      } else if (
+        api.ok &&
+        api.filePath != null &&
+        // 平台分隔符归一化后再比：界面把 Windows 路径规范成 `/`（URL/展示口径），
+        // API 原样回 `\`。直接字面比较会把「同一路径」判成不一致（实测踩过）。
+        String(row.path).replace(/\\/g, '/') !== String(api.filePath).replace(/\\/g, '/')
+      ) {
         fails.push(
           `${tag}: 路径与 API 不一致 —— 界面「${row.path}」 vs API「${api.filePath}」`,
         )
@@ -209,8 +231,15 @@ async function main() {
         fails.push(`${tag}: 缺 episode-source-origin`)
       } else if (!row.origin) {
         fails.push(`${tag}: 来源坐标为空`)
-      } else if (!/#\d+/.test(row.origin) && row.origin !== '本地') {
-        fails.push(`${tag}: 来源坐标既无「#消息号」也不是「本地」——「${row.origin}」`)
+      } else if (
+        // 坐标段允许三种合法形态（BUG-640 后信息行常显「来源词 · ref」）：
+        //   ① 本地 ② 含 #消息号（展开态 detail）③ `TG · -100xxx:1349` 这种「渠道 · ref」
+        !/#\d+/.test(row.origin) &&
+        row.origin !== '本地' &&
+        row.origin !== 'Local' &&
+        !/·\s*-?\d/.test(row.origin)
+      ) {
+        fails.push(`${tag}: 来源坐标既无「#消息号」也不是「本地」/「渠道 · ref」——「${row.origin}」`)
       }
     }
 

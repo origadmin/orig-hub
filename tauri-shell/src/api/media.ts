@@ -567,8 +567,12 @@ export function mediaItemStreamUrl(id: number): string {
  */
 export async function bakeMediaItem(id: number): Promise<string> {
   try {
+    // BUG-643：`request()` 内部已经拼好 `${mediaBase()}${path}`。此前这里又写了一遍
+    // `mediaBase()` ⇒ 实际发的是 `http://host:port http://host:port/api/...`，
+    // fetch 直接抛 `Failed to parse URL`，被 `catch` 吞成 'error' ——
+    // 于是「打开条目就后台预烤」这条链路**从来没生效过**，每次播放都是冷转码。
     const res = await request<{ status?: string }>(
-      `${mediaBase()}/api/media/items/${id}/stream?bake=1`,
+      `/api/media/items/${id}/stream?bake=1`,
     )
     return res.status ?? 'unknown'
   } catch {
@@ -582,6 +586,13 @@ export interface StreamProbeResult {
   duration: number | null
   /** proxy=静态代理（平滑）/ part=正在生成 / none=将走实时冷转码（可能卡顿） */
   mode: 'proxy' | 'part' | 'none'
+  /**
+   * BUG-637：这条内容**上一次转码是否失败**（引擎侧 `<content_key>.failed.json` 标记）。
+   * 失败是持久的：不重建缓存就会一直失败，所以必须能被界面读出来。
+   */
+  failed: boolean
+  /** 失败原因（引擎截断后的最后一行 ffmpeg 输出），成功/无记录时为 null。 */
+  error: string | null
 }
 
 export async function probeMediaStream(streamUrl: string): Promise<StreamProbeResult | null> {
@@ -596,13 +607,32 @@ export async function probeMediaStream(streamUrl: string): Promise<StreamProbeRe
       mode?: unknown
     }
     if (typeof data.ready !== 'boolean') return null
+    const failed = (data as { failed?: unknown }).failed === true
+    const err = (data as { error?: unknown }).error
     return {
       ready: data.ready,
       duration: typeof data.duration === 'number' && data.duration > 0 ? data.duration : null,
       mode: data.mode === 'proxy' || data.mode === 'part' || data.mode === 'none' ? data.mode : 'none',
+      failed,
+      error: failed && typeof err === 'string' && err.trim() ? err : null,
     }
   } catch {
     return null
+  }
+}
+
+/** BUG-637：重建缓存 —— 删掉该条内容的全部代理产物与失败标记，下次播放从零转。 */
+export async function resetMediaStream(
+  id: number,
+): Promise<{ ok: boolean; cleared: number }> {
+  try {
+    const res = await request<{ cleared?: number }>(
+      `/api/media/items/${id}/stream/reset`,
+      { method: 'POST' },
+    )
+    return { ok: true, cleared: typeof res.cleared === 'number' ? res.cleared : 0 }
+  } catch {
+    return { ok: false, cleared: 0 }
   }
 }
 

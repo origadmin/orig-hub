@@ -176,6 +176,12 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/media/items/:id/thumb", get(media_item_thumb))
         // BUG-208：浏览器无硬件 HEVC 时的兼容流（按需实时转码 H.264 + 代理缓存）。
         .route("/api/media/items/:id/stream", get(media_item_stream))
+        // BUG-637：「重建缓存」动词 —— 删掉这条内容的所有代理产物（含 `.part`）与
+        // 失败标记，让下一次播放从零开始转（而不是接着在坏产物/坏标记上重试）。
+        .route(
+            "/api/media/items/:id/stream/reset",
+            axum::routing::post(media_item_stream_reset),
+        )
         .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
         .route("/api/media/items/by-refs", get(media_item_by_refs))
@@ -6070,6 +6076,68 @@ fn stream_mode_header(speed_hundredths: Option<u16>, fallback: &'static str) -> 
     }
 }
 
+// ─────────── 转码失败留痕（BUG-637） ───────────
+//
+// 病根：转码泵失败只写一行 `tracing::warn` 就把 `.part` 删掉。前端只知道「播不动」，
+// 服务端日志事后也翻不到（日志会滚动），于是同一集每次点都重试同一段坏路径、
+// 每次都失败 —— 用户描述为「一直无法缓存，后续一直出问题」，却没有任何状态可看。
+//
+// 落点选**代理目录里的标记文件**而不是数据库：
+//   · 与代理同生命周期、同目录，清理代理时天然一起清；
+//   · 不需要 schema 迁移（本轮不改库）；
+//   · `probe=1` 一次 `stat` 就能答「这条内容上次转失败了吗」，不查表不加锁。
+const PROXY_FAIL_SUFFIX: &str = ".failed.json";
+
+fn proxy_fail_path(proxy_dir: &std::path::Path, content_key: &str) -> std::path::PathBuf {
+    proxy_dir.join(format!("{content_key}{PROXY_FAIL_SUFFIX}"))
+}
+
+/// 记下一条失败（尽力而为：写不下去也绝不打断转码主流程）。
+async fn record_transcode_failure(
+    proxy_dir: &std::path::Path,
+    content_key: &str,
+    reason: &str,
+) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // 只留最后一行 + 300 字符：ffmpeg 的 stderr 常常是「一大段 banner + 真正的错」。
+    let tail: String = reason
+        .lines()
+        .last()
+        .unwrap_or(reason)
+        .trim()
+        .chars()
+        .take(300)
+        .collect();
+    let payload = serde_json::json!({ "at": at, "reason": tail });
+    let _ = tokio::fs::write(
+        proxy_fail_path(proxy_dir, content_key),
+        payload.to_string(),
+    )
+    .await;
+}
+
+async fn clear_transcode_failure(proxy_dir: &std::path::Path, content_key: &str) {
+    let _ = tokio::fs::remove_file(proxy_fail_path(proxy_dir, content_key)).await;
+}
+
+async fn read_transcode_failure(
+    proxy_dir: &std::path::Path,
+    content_key: &str,
+) -> Option<String> {
+    let body = tokio::fs::read_to_string(proxy_fail_path(proxy_dir, content_key))
+        .await
+        .ok()?;
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+        if let Some(r) = v.get("reason").and_then(|x| x.as_str()) {
+            return Some(r.to_string());
+        }
+    }
+    Some(body.trim().to_string())
+}
+
 /// ffmpeg 可执行文件名（平台差异只在这一个常量）。
 const FFMPEG_EXE: &str = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
 /// ffprobe 同装于 ffmpeg 旁（BUG-573：视频格式采集；**可选**依赖，缺失走降级契约）。
@@ -6758,9 +6826,17 @@ async fn media_item_stream(
         } else {
             "none"
         };
-        return Ok(
-            Json(json!({ "ready": ready, "duration": item.duration, "mode": mode })).into_response(),
-        );
+        // BUG-637：连同「上次转码失败过吗」一起答 —— 详情页据此把那一条标红
+        // 并给「重建缓存」入口，而不是让用户反复点一个必然失败的播放键。
+        let failure = read_transcode_failure(&proxy_dir, &content_key).await;
+        return Ok(Json(json!({
+            "ready": ready,
+            "duration": item.duration,
+            "mode": mode,
+            "failed": failure.is_some(),
+            "error": failure,
+        }))
+        .into_response());
     }
 
     // 0.5) 后台预烤（BUG-580）：代理已就绪直接返回 ready；否则触发一次 persist 转码
@@ -7051,6 +7127,49 @@ fn transcode_slots() -> &'static tokio::sync::Semaphore {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `POST /api/media/items/:id/stream/reset`（BUG-637）：**重建缓存**。
+///
+/// 语义只有一件事：把这条内容的转码产物清干净，让下一次播放从零开始。
+///   · 删 `<content_key>*` 的代理与 `.part`（同一内容多源共享 key ⇒ 一起清）；
+///   · 删失败标记 —— 否则标记还在，详情页会继续显示「转码失败」；
+///   · 不触发转码本身：什么时候烤由播放/详情页决定（动词单一，不夹带副作用）。
+///
+/// 幂等：没有产物可删时返回 `cleared: 0`，不报错（重复点「重建」不应变成 500）。
+async fn media_item_stream_reset(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let proxy_dir = st.store.proxy_dir().await;
+    let content_key = proxy_content_key(item.content_hash.as_deref(), id);
+    let mut cleared = 0usize;
+    if let Ok(mut rd) = tokio::fs::read_dir(&proxy_dir).await {
+        while let Ok(Some(ent)) = rd.next_entry().await {
+            let name = ent.file_name().to_string_lossy().to_string();
+            // 只认**同一 key 的产物**：名字形如 `<key>-<fp>.mp4` / `<key>-speed-<n>-<fp>.mp4`
+            // / `<key>.failed.json`。分隔符必须跟着，避免 key 恰为另一个 key 的前缀时误删。
+            let rest = name.strip_prefix(content_key.as_str());
+            let same_key = matches!(rest, Some(r) if r.starts_with('-') || r.starts_with('.'));
+            if !same_key {
+                continue;
+            }
+            if tokio::fs::remove_file(ent.path()).await.is_ok() {
+                cleared += 1;
+            }
+        }
+    }
+    clear_transcode_failure(&proxy_dir, &content_key).await;
+    tracing::info!(target: "orig_tg::transcode", "item {id}: proxy reset by user ({cleared} artifact(s))");
+    Ok(Json(
+        serde_json::json!({ "cleared": cleared, "contentKey": content_key }),
+    ))
+}
+
 async fn transcode_pump(
     ffmpeg: PathBuf,
     src: PathBuf,
@@ -7071,6 +7190,9 @@ async fn transcode_pump(
 ) {
     let id = key.item_id;
     let persist = start_secs.is_none();
+    // BUG-637：失败留痕的落点与身份（同一条内容多源共享 key ⇒ 标记也共享）。
+    let content_key = key.content_key.clone();
+    let fail_dir = part_p.parent().map(|p| p.to_path_buf());
     // BUG-290：补完型转码先排队取槽（permit 活到函数结束，任何 return/drop 都归还）。
     // 放在 create_dir_all / spawn 之前 —— 排队期间不起进程、不占 CPU。
     let _transcode_permit = if persist {
@@ -7192,6 +7314,10 @@ async fn transcode_pump(
         Ok(c) => c,
         Err(e) => {
             tracing::error!(target: "orig_tg::transcode", "item {id}: spawn ffmpeg failed: {e}");
+            if let Some(dir) = fail_dir.as_deref() {
+                record_transcode_failure(dir, &content_key, &format!("spawn ffmpeg failed: {e}"))
+                    .await;
+            }
             finish(false);
             return;
         }
@@ -7248,6 +7374,14 @@ async fn transcode_pump(
                 if persist {
                     let _ = tokio::fs::remove_file(&part_p).await;
                 }
+                if let Some(dir) = fail_dir.as_deref() {
+                    record_transcode_failure(
+                        dir,
+                        &content_key,
+                        &format!("ffmpeg produced no output for {:.0}s", stall_limit.as_secs_f32()),
+                    )
+                    .await;
+                }
                 finish(false);
                 return;
             }
@@ -7300,6 +7434,11 @@ async fn transcode_pump(
         drop(stdout); // 关闭管道让 ffmpeg 收到 EOF、自然退出
         match child.wait().await {
             Ok(s) if s.success() => {
+                if let Some(dir) = fail_dir.as_deref() {
+                    // 成功即撤销失败标记：旧标记若不撤，一次偶发失败会把这条内容
+                    // 永久钉在「转码失败」，比没有标记更糟（那是假警报）。
+                    clear_transcode_failure(dir, &content_key).await;
+                }
                 if persist && tokio::fs::rename(&part_p, &final_p).await.is_ok() {
                     completed = true;
                     tracing::info!(target: "orig_tg::transcode", "item {id}: proxy ready at {}", final_p.display());
@@ -7316,11 +7455,18 @@ async fn transcode_pump(
                 if persist {
                     let _ = tokio::fs::remove_file(&part_p).await;
                 }
+                if let Some(dir) = fail_dir.as_deref() {
+                    record_transcode_failure(dir, &content_key, &format!("ffmpeg exited: {s}")).await;
+                }
             }
             Err(e) => {
                 tracing::error!(target: "orig_tg::transcode", "item {id}: wait ffmpeg failed: {e}");
                 if persist {
                     let _ = tokio::fs::remove_file(&part_p).await;
+                }
+                if let Some(dir) = fail_dir.as_deref() {
+                    record_transcode_failure(dir, &content_key, &format!("wait ffmpeg failed: {e}"))
+                        .await;
                 }
             }
         }

@@ -224,10 +224,17 @@ async function main() {
     if (!t.tags) {
       notes.push(`C5 跳过：剧集 ${LAND_SERIES_ID} 无标签节点（数据前提不成立，不算通过）`)
     } else {
+      /**
+       * ★ 判据方向已被用户 2026-10-31 第三次复核推翻（BUG-635）。
+       * 本条原先断言「标签在类型说明**之上**」（BUG-632 的第二方案）；用户随后明确
+       * 「标签和说明上下互换下,横向一样」⇒ 现在是**说明在上、标签在下**。
+       * 这里不删断言、只反转方向：换回旧实现（标签压在说明上）本条必须重新变红。
+       * 新判据的真源在 `verify_series_detail_633.cjs` 的 C3；本条只作历史口径的同步。
+       */
       add(
-        'C5 标签行在类型说明之上（横向）',
-        Boolean(t.tags && t.meta.rect && t.tags.bottom <= t.meta.rect.y + 1),
-        `tagsBottom=${t.tags.bottom} metaTop=${t.meta.rect?.y} metaLines=${t.meta.lines}`,
+        'C5 标签行在类型说明之下（横向；BUG-635 反转）',
+        Boolean(t.tags && t.meta.rect && t.tags.y >= t.meta.rect.bottom - 1),
+        `tagsTop=${t.tags.y} metaBottom=${t.meta.rect?.bottom} metaLines=${t.meta.lines}`,
       )
     }
   } finally {

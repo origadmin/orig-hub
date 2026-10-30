@@ -152,8 +152,18 @@ async function main() {
     console.log('[bug605] C3 meta:', JSON.stringify(c3))
     if (!c3.ok) fails.push('C3: series-meta 缺失')
     else {
-      if (c3.rows < 7) fails.push(`C3: 组数据键值行 ${c3.rows} < 7（右侧空白未填充）`)
-      if (c3.h < 120) fails.push(`C3: 数据区高 ${c3.h} < 120（右侧空白未填充）`)
+      /**
+       * ★ 判据被 BUG-630 推翻（用户 2026-10-31 第三批复核）：「一项一行」占 143px
+       * 被判「占用太多行」，改成**横向流式 chip**（横屏 2 行）。所以「高度 ≥120」
+       * 这个填充判据已经反过来 —— 现在要小、要 inline。
+       * 保留「键值项数 ≥7」的信息量要求（内容没被删，只是排版变紧凑），
+       * 并把高度判据反过来：h 必须显著小于「一项一行」的线性高度（rows×24）。
+       */
+      if (c3.rows < 7) fails.push(`C3: 组数据键值项 ${c3.rows} < 7（信息量倒退）`)
+      const linear = c3.rows * 24
+      if (!(c3.h < linear)) {
+        fails.push(`C3: 元信息仍是「一项一行」（h=${c3.h} ≥ 线性高 ${linear}；BUG-630 要求横向 chip）`)
+      }
     }
 
     /* ── C4：第2条·框3 —— 播放全部在独立标题行右端，且不挂在 Tab 行 ────── */
@@ -205,6 +215,8 @@ async function main() {
         count: btns.length,
         cyDiff: Math.round(Math.abs(ar.top + ar.height / 2 - (tr.top + tr.height / 2))),
         rightAligned: Math.abs(ar.right - tr.right) <= 2,
+        actsBottom: Math.round(ar.bottom),
+        tabsTop: Math.round(tr.top),
         mtAuto: aside ? false : false,
         asideContains: aside ? aside.contains(acts) : false,
       }
@@ -212,7 +224,14 @@ async function main() {
     console.log('[bug605] C5 actions:', JSON.stringify(c5))
     if (!c5.ok) fails.push('C5: series-actions / series-view-tabs 缺失')
     else {
-      if (!c5.inTabs) fails.push('C5: 动作组不在 Tab 行内（仍在底部？）')
+      /**
+       * ★ 判据被 BUG-631 推翻（用户 2026-10-31）：「剧集功能图标…挤在 TAB 行右端」
+       * ⇒ 移到 **TAB 上方独立一行**并加大到 32/16（与 628 的 C4a/C4b 同口径）。
+       * 故「必须在 Tab 行内」反转为「必须在 Tab 行外、且位于其上方」。
+       */
+      if (c5.inTabs) fails.push('C5: 动作组又挂回 Tab 行内（BUG-631 要求独立一行）')
+      if (!(c5.actsBottom <= c5.tabsTop + 1))
+        fails.push(`C5: 动作组不在 Tab 行上方（actsBottom=${c5.actsBottom} tabsTop=${c5.tabsTop}）`)
       if (c5.rows > 1) fails.push(`C5: 动作组排成 ${c5.rows} 行（应 1 行）`)
       if (c5.count !== 5) fails.push(`C5: 动作键 ${c5.count} 个（应 5）`)
       if (c5.h > 36) fails.push(`C5: 动作组高 ${c5.h} > 36（未收成单行）`)
@@ -329,20 +348,31 @@ async function main() {
       notes.push(`C8 入库标题=「${c8.text}」（旧拼接式应为「${concat[0]}」）`)
     }
 
-    /* ── C9：第7条·框10 —— 主版本行右上角不再并列两颗跳转按钮 ────────── */
+    /* ── C9：第7条·框10 —— 主版本**信息行**不再并列两颗跳转按钮 ──────────
+       BUG-640 口径更新（用户 2026-10-31 第 5 条：「按钮重新布局，部分第一行、
+       部分第三行，按功能区分」）：跳转类动作允许存在，但必须在**独立第三行**
+       （`episode-source-primary-actions`），信息行（`episode-source-primary-row`）
+       仍只放坐标文本 + 预览/展开 —— 用户当初反对的是「信息行被撑成控件带」，
+       不是反对跳转能力本身。 */
     const c9 = await page.evaluate(() => {
       const primary = document.querySelector('[data-testid="episode-source-info"] [data-item-id]')
       if (!primary) return { ok: false }
-      const anchors = primary.querySelectorAll('a[href]').length
-      const btns = Array.from(primary.querySelectorAll('button')).map((b) =>
-        String(b.getAttribute('data-testid') || ''),
-      )
+      const infoRow = primary.querySelector('[data-testid="episode-source-primary-info"]')
+      const actionRow = primary.querySelector('[data-testid="episode-source-primary-actions"]')
+      const anchorsInInfo = infoRow ? infoRow.querySelectorAll('a[href]').length : -1
+      const btnsInInfo = infoRow
+        ? Array.from(infoRow.querySelectorAll('button')).map((b) =>
+            String(b.getAttribute('data-testid') || ''),
+          )
+        : []
       const origin = primary.querySelector('[data-testid="episode-source-origin"]')
       const jump = primary.querySelector('[data-testid="episode-source-jump-tg"]')
       return {
         ok: true,
-        anchors,
-        btns,
+        anchorsInInfo,
+        btnsInInfo,
+        hasActionRow: !!actionRow,
+        jumpInActionRow: actionRow ? !!actionRow.querySelector('[data-testid="episode-source-jump-tg"]') : false,
         hasOrigin: !!origin,
         hasJump: !!jump,
         originText: origin ? String(origin.textContent || '').trim() : null,
@@ -351,10 +381,12 @@ async function main() {
     console.log('[bug605] C9 source-row:', JSON.stringify(c9))
     if (!c9.ok) fails.push('C9: 来源主版本行缺失')
     else {
-      if (c9.anchors > 0) fails.push(`C9: 主版本行仍有 ${c9.anchors} 个外链（t.me 按钮未移除）`)
+      if (c9.anchorsInInfo !== 0) fails.push(`C9: 信息行仍有 ${c9.anchorsInInfo} 个外链（应全部移到第三行）`)
+      if (c9.btnsInInfo.some((b) => b === 'episode-source-view-tg'))
+        fails.push('C9: 信息行仍有 episode-source-view-tg')
+      if (!c9.hasActionRow) fails.push('C9: 缺第三行动作区（episode-source-primary-actions）')
+      if (c9.hasActionRow && !c9.jumpInActionRow) fails.push('C9: 第三行缺「在 TG 中查看」')
       if (!c9.hasOrigin && !c9.hasJump) fails.push('C9: 坐标段缺失（来源 · ref 未渲染）')
-      if (c9.btns.filter((b) => b === 'episode-source-view-tg').length > 0)
-        fails.push('C9: 仍有 episode-source-view-tg')
     }
 
     /* ── C10：第7条 —— 备用源行不渲染「最高质量」徽标（§5.2 明令） ────── */

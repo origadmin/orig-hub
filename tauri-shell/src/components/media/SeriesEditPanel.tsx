@@ -8,6 +8,12 @@ import { useTranslation } from '../../i18n'
 import { cleanTitle } from '../../lib/titleClean'
 
 /**
+ * 年份输入框的默认值来源（BUG-634）。模块加载时取一次即可 —— 面板不跨年存活。
+ * 单测/验收注入不了系统时间，故集中在这一处常量，验证据此对账。
+ */
+const CURRENT_YEAR = new Date().getFullYear()
+
+/**
  * 剧集编辑面板：`title` / `description` / `year` / `tags` **一次提交**（R10）。
  *
  * **BUG-258 产品裁定（kind 收敛）**：剧集类型收敛为唯一值 `series`，本面板
@@ -43,14 +49,17 @@ export function SeriesEditPanel(props: {
   /** BUG-264 D1-a：清理剥空时提示「这条需要手工命名」，而不是静默保留/写空 */
   const [cleanFellBack, setCleanFellBack] = useState(false)
   const [desc, setDesc] = useState(series.description ?? '')
-  const [year, setYear] = useState(series.year != null ? String(series.year) : '')
   /**
-   * 用户是否碰过年份输入框（BUG-258）—— 三态里的第三个状态。
+   * 年份（BUG-634）：空值开框时**预填当前年**。
    *
-   * **没碰过** ⇒ 键缺省 ⇒ 后端按「不改」处理，于是「打开面板什么都不改就保存」
-   * 不会误清别人填的年份；**碰过且清空** ⇒ 显式发 `null` ⇒ 真清空。
+   * 三态语义随之调整（BUG-258 的 `touched` 保留，只是初值不再恒为 false）：
+   *   - 原值非空 ⇒ 预填原值、`touched=false`（不改就不写回，避免无意义 UPDATE）；
+   *   - 原值为空 ⇒ 预填当前年、`touched=true`（用户看到的就是「今年」，保存即落库；
+   *     否则预填值只是幻觉，下次打开又是空的，等于没填）。
    */
-  const [yearTouched, setYearTouched] = useState(false)
+  const prefilledYear = series.year != null ? String(series.year) : String(CURRENT_YEAR)
+  const [year, setYear] = useState(prefilledYear)
+  const [yearTouched, setYearTouched] = useState(series.year == null)
   const [selected, setSelected] = useState<number[]>(series.tags.map((x) => x.id))
   const [busy, setBusy] = useState(false)
 
@@ -96,13 +105,16 @@ export function SeriesEditPanel(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
-      onClick={onClose}
-    >
+    /*
+      BUG-633（用户 2026-10-31 第 1 条）：**点弹窗外不再关闭**。
+      旧实现遮罩层挂 `onClick={onClose}`：面板里正在填标题/介绍/年份/标签，
+      手一抖点在遮罩上（或拖动选中文本时在遮罩上松手）⇒ 立刻关闭且无确认，
+      全部输入静默丢失。本面板承载的是**表单**而非只读信息，误关的代价是重填。
+      现在只有「取消 / 保存」能关闭；遮罩仅作视觉分隔与点击拦截。
+    */
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6">
       <div
         className="flex max-h-[80vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-lg border border-border-subtle bg-surface p-4"
-        onClick={(e) => e.stopPropagation()}
         data-testid="series-edit-panel"
       >
         <h4 className="text-[13px] font-semibold text-fg-strong">
@@ -162,16 +174,18 @@ export function SeriesEditPanel(props: {
           <label className="flex flex-col gap-1 text-[11px] text-muted">
             <span>{t('media.series.editYear')}</span>
             <Input
-              type="number"
-              min={0}
+              /* BUG-634：**不用 `type="number"`** —— 原生 spinner 的上下箭头会挤进
+                 96px 宽的框里（用户：「数字上下破坏样式」）。改成文本 + 数字键盘，
+                 过滤在 onChange 内做（只留数字，最多 4 位），提交前仍有整数校验。 */
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
               value={year}
-              // BUG-258：一旦用户碰过这个字段就置位，于是「清空输入框 + 保存」
-              // 会被当作**显式清空**下发（`year: null`），而不是「省键 = 不改」。
               onChange={(e) => {
-                setYear(e.target.value)
+                setYear(e.target.value.replace(/\D+/g, '').slice(0, 4))
                 setYearTouched(true)
               }}
-              className="h-7 w-24 text-[11.5px]"
+              className="h-7 w-24 text-[11.5px] tabular-nums"
               aria-label={t('media.series.editYear')}
               data-testid="series-year-input"
             />

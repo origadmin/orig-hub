@@ -290,3 +290,6 @@
 | verify_series_detail_628.cjs | files（剧集详情：编辑入口不被介绍区门控/预览框 ≤1/3/元信息非一行一个/动作行在 TAB 上/标签在类型说明上） | S2 |
 | verify_playback_592.cjs | files（播放：未转码位置不产生 seek 自激，含 durationchange 反向证伪） | S2 |
 | verify_bug627_crash_trace.cjs | 通用（崩溃留痕：面包屑/心跳/异常结束回放/播放期面包屑） | S2 |
+| verify_series_detail_633.cjs | files（剧集详情 2026-10-31 第三批复核：弹窗不误关/年份无 spinner+默认当年/标签在说明下/横版封面 150 居中/主栏 1240 居中/每源独立展开/无「合并自」/介绍限高展开/转码失败徽标+重建缓存） | S2 |
+| verify_player_menu_636.cjs | playback（播放页：侧栏开合用菜单图标、折叠展开同一图标、选集列表头无装饰图标，含 chevron 反向变异） | S2 |
+| verify_playback_642.cjs | playback（播到无缓存进下一集：等待缓存文案 3s/放弃阈值 20s/源只换 1 次/切集后自动续播；附 BUG-643 预烤 `?bake=1` 200） | S2 |
