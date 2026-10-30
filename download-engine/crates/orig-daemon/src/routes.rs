@@ -1270,13 +1270,15 @@ async fn binary_tool_version(p: &std::path::Path, exe: &str) -> Option<String> {
 static BINARY_STATUS_CACHE: OnceLock<RwLock<Option<(Instant, std::collections::HashMap<&'static str, BinaryToolStatus>)>>> =
     OnceLock::new();
 
-async fn binary_plugin_statuses() -> std::collections::HashMap<&'static str, BinaryToolStatus> {
-    let slot = BINARY_STATUS_CACHE.get_or_init(|| RwLock::new(None));
-    if let Some((at, map)) = slot.read().unwrap().as_ref() {
-        if at.elapsed() < Duration::from_secs(30) {
-            return map.clone();
-        }
-    }
+/// 是否已有一次后台刷新在跑（防重入，见 [`spawn_binary_status_refresh`]）。
+static BINARY_STATUS_REFRESHING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 缓存 TTL：过期后**不阻塞请求**，返回旧值并另起后台刷新（见 [`binary_plugin_statuses`]）。
+const BINARY_STATUS_TTL: Duration = Duration::from_secs(60);
+
+/// 真正跑子进程的那一段（ffmpeg `-version` / yt-dlp `--version`，各 3s 超时）。
+async fn compute_binary_statuses() -> std::collections::HashMap<&'static str, BinaryToolStatus> {
     let mut map = std::collections::HashMap::new();
     for spec in PLUGINS.iter().filter(|s| s.kind == "binary") {
         let (exe, env_var) = match spec.id {
@@ -1307,7 +1309,47 @@ async fn binary_plugin_statuses() -> std::collections::HashMap<&'static str, Bin
         };
         map.insert(spec.id, status);
     }
-    *slot.write().unwrap() = Some((Instant::now(), map.clone()));
+    map
+}
+
+/// 后台刷新一次缓存（正在刷新时直接返回，不排队）。
+fn spawn_binary_status_refresh() {
+    if BINARY_STATUS_REFRESHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tokio::spawn(async move {
+        let map = compute_binary_statuses().await;
+        let slot = BINARY_STATUS_CACHE.get_or_init(|| RwLock::new(None));
+        // 静态锁也可能被 poison：本文件本轮已把此类 unwrap 全部改成容忍（BUG-614）。
+        *slot.write().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), map));
+        BINARY_STATUS_REFRESHING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// 探测结果查询（stale-while-revalidate）。
+///
+/// BUG-626（2026-10-31 实测）：旧实现「TTL 到了就在请求路径上重算」——
+/// `ffmpeg -version` + `yt-dlp --version` 两个子进程把 `/api/config` 拖到
+/// **每 30 秒一次 ~4 秒**（实测 4.045s，其余请求 2ms）。前端 `getConfig` 带 1s
+/// 冷却、SSE 重连也要读它，于是每次尖峰都把请求堆在连接池里 —— 这就是
+/// 「配置/事件双请求爆炸」里被漏掉的那一半。现在过期只返回旧值并后台刷新，
+/// 请求路径上永不跑子进程（**首次**调用除外：那时没有旧值可用）。
+async fn binary_plugin_statuses() -> std::collections::HashMap<&'static str, BinaryToolStatus> {
+    let slot = BINARY_STATUS_CACHE.get_or_init(|| RwLock::new(None));
+    let cached = {
+        let g = slot.read().unwrap_or_else(|e| e.into_inner());
+        g.as_ref()
+            .map(|(at, map)| (map.clone(), at.elapsed() >= BINARY_STATUS_TTL))
+    };
+    if let Some((map, stale)) = cached {
+        if stale {
+            spawn_binary_status_refresh();
+        }
+        return map;
+    }
+    // 首次：没有旧值可返回，同步算一次（进程启动后第一次 `/api/config`）。
+    let map = compute_binary_statuses().await;
+    *slot.write().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), map.clone()));
     map
 }
 

@@ -647,3 +647,4 @@
 | BUG-623 | 右栏按钮文案超 6 字规范（「在媒体库中查看该内容」9 字）（图2.3） | fixed | shell |
 | BUG-624 | 分集「入库标题」本身即 TG 相册组数据：10 集 title 全同「妈妈我爱你 EP1-10」（图2.4） | fixed | engine |
 | BUG-625 | 剧集需支持「特别影像」（PV / PT / 花絮）：设计稿已出（`docs/design/media-special-videos-design-2026-10-31.md`），待拍板方案与范围 | open | engine+shell |
+| BUG-626 | `/api/config` 每 30 秒被二进制插件探测阻塞 ~4s（前端请求堆叠的隐藏一半），改 stale-while-revalidate | fixed | engine |
