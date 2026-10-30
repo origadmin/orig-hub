@@ -46,6 +46,23 @@ function useImagePortrait(src: string | undefined) {
   return portrait
 }
 
+/**
+ * 单条组数据（键 + 值），**不可拆分的最小单元**（BUG-630）。
+ *
+ * 必须整体参与父容器的 `flex-wrap`：拆开会让「视频」落在上一行、「10」落在下一行，
+ * 值失去键就变成孤立的数字。`whitespace-nowrap` 保证键值不被折断。
+ */
+function SeriesFact(props: { label: string; value: string | number; mono?: boolean }) {
+  return (
+    <div className="flex shrink-0 items-baseline gap-1 whitespace-nowrap">
+      <dt className="text-muted">{props.label}</dt>
+      <dd className={props.mono ? 'font-mono tabular-nums text-fg-mid' : 'text-fg-mid'}>
+        {props.value}
+      </dd>
+    </div>
+  )
+}
+
 import {
   attachEpisodeSource,
   fetchItemFormat,
@@ -798,7 +815,12 @@ export function SeriesDetail(props: {
    * 不动 `editNonce`：表单内部草稿在挂载时一次性初始化，幂等打开复用同一实例即可。
    */
   const openEdit = () => {
-    if (editingEpisode) return
+    // BUG-628：编辑入口回到动作条后**常驻可见**（不再随介绍区一起消失）。
+    // 常驻就必须可关：编辑态下再点是「收起」，否则是一颗看得见、按了没反应的死按钮。
+    if (editingEpisode) {
+      closeEdit()
+      return
+    }
     setEditingEpisode(true)
     // 等 React 把面板挂上去再滚——否则 `editBlockRef.current` 还指着空节点
     setTimeout(() => editBlockRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
@@ -1052,99 +1074,156 @@ export function SeriesDetail(props: {
               )}
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-2">
-              {/*
-                组数据键值表（BUG-605）：**信息密度取代空白**。
-                紧凑元信息串被本表取代、不再并存 —— 同一属性只输出一次（BUG-533）。
-                `series-meta` testid 保留在本容器上（既有验收以它作右侧信息列锚点）。
-              */}
-              <dl className="flex flex-col gap-0.5" data-testid="series-meta">
-                <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                  <dt className="shrink-0 text-muted">{t('media.series.factKind')}</dt>
-                  <dd className="min-w-0 truncate text-fg-mid">{kindLabel(detail.kind)}</dd>
-                </div>
-                {detail.year ? (
-                  <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                    <dt className="shrink-0 text-muted">{t('media.series.factYear')}</dt>
-                    <dd className="min-w-0 truncate text-fg-mid">{detail.year}</dd>
-                  </div>
-                ) : null}
-                <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                  <dt className="shrink-0 text-muted">{t('media.series.factVideo')}</dt>
-                  <dd className="min-w-0 truncate text-fg-mid">{detail.videoCount ?? 0}</dd>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                  <dt className="shrink-0 text-muted">{t('media.series.factPhoto')}</dt>
-                  <dd className="min-w-0 truncate text-fg-mid">{detail.photoCount ?? 0}</dd>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                  <dt className="shrink-0 text-muted">{t('media.series.factSeason')}</dt>
-                  <dd className="min-w-0 truncate text-fg-mid">{detail.seasonCount}</dd>
-                </div>
-                {totalDurationSec > 0 ? (
-                  <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                    <dt className="shrink-0 text-muted">{t('media.series.factDuration')}</dt>
-                    <dd className="min-w-0 truncate font-mono text-fg-mid">
-                      {fmtDuration(totalDurationSec)}
-                    </dd>
-                  </div>
-                ) : null}
-                <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                  <dt className="shrink-0 text-muted">{t('media.series.factCached')}</dt>
-                  <dd className="min-w-0 truncate text-fg-mid">
-                    {cachedEpCount}/{detail.episodes.length}
-                  </dd>
-                </div>
-                {/* 来源分布：各集主来源的聚合，与「已缓存」是两件事（来源 ≠ 有无字节）。 */}
-                <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                  <dt className="shrink-0 text-muted">{t('media.series.factSource')}</dt>
-                  <dd className="min-w-0 truncate text-fg-mid">
-                    {t('source.local')} {srcLocalCount} · {t('source.tg')} {srcTgCount}
-                  </dd>
-                </div>
-                {/* 入库日期：0 / 缺省时 `fmtDate` 返回空串（不显示 1970），故整行不渲染。 */}
-                {fmtDate(detail.createdAt) ? (
-                  <div className="flex items-baseline justify-between gap-2 text-[11px]">
-                    <dt className="shrink-0 text-muted">{t('media.series.factCreated')}</dt>
-                    <dd className="min-w-0 truncate font-mono text-fg-mid">
-                      {fmtDate(detail.createdAt)}
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
+              {/* 标签（BUG-632，用户 2026-10-31 第 6 条）：
+                  「TAG 标记也应该属于上面,放图片下面,左右布局放右边类型说明上面」。
+                  横版封面时它在图片下方、竖版封面时它在图片右侧 —— 两种形态都是
+                  **类型说明之上**，且恒定横向排列（不再跟在本表末尾当尾巴）。 */}
               {detail.tags.length > 0 ? (
-                <div className="flex flex-wrap gap-x-1.5 gap-y-0.5" data-testid="series-hero-tags">
+                <div className="flex flex-wrap gap-x-1.5 gap-y-1" data-testid="series-hero-tags">
                   {detail.tags.map((tag) => (
                     <TagToken key={tag.id} name={tag.name} />
                   ))}
                 </div>
               ) : null}
+              {/*
+                组数据说明（BUG-605 → BUG-630 重排）。
+                BUG-630（用户 2026-10-31 第 4 条）：「横屏下的类型 视频 图片这些说明
+                不需要一行一个,不然占用太多行了」。旧实现是 `flex-col` 的键值表，
+                8 个事实各占一行（实测 8×17.8px = 143px 全被文字吃掉）。
+                现在改为**横向流式 chip**：容器 `flex-wrap`，每对「键 值」是一个
+                不可拆的 inline 单元 —— 宽则一行摆多个，窄则自然换行，事实不丢、
+                行数由可用宽度决定而不是由字段数决定。
+                `series-meta` testid 保留在本容器上（既有验收以它作信息列锚点）。
+              */}
+              <dl
+                className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[11px] leading-none"
+                data-testid="series-meta"
+              >
+                <SeriesFact label={t('media.series.factKind')} value={kindLabel(detail.kind)} />
+                {detail.year ? (
+                  <SeriesFact label={t('media.series.factYear')} value={detail.year} />
+                ) : null}
+                <SeriesFact label={t('media.series.factVideo')} value={detail.videoCount ?? 0} />
+                <SeriesFact label={t('media.series.factPhoto')} value={detail.photoCount ?? 0} />
+                <SeriesFact label={t('media.series.factSeason')} value={detail.seasonCount} />
+                {totalDurationSec > 0 ? (
+                  <SeriesFact
+                    label={t('media.series.factDuration')}
+                    value={fmtDuration(totalDurationSec)}
+                    mono
+                  />
+                ) : null}
+                <SeriesFact
+                  label={t('media.series.factCached')}
+                  value={`${cachedEpCount}/${detail.episodes.length}`}
+                />
+                {/* 来源分布：各集主来源的聚合，与「已缓存」是两件事（来源 ≠ 有无字节）。 */}
+                <SeriesFact
+                  label={t('media.series.factSource')}
+                  value={`${t('source.local')} ${srcLocalCount} · ${t('source.tg')} ${srcTgCount}`}
+                />
+                {/* 入库日期：0 / 缺省时 `fmtDate` 返回空串（不显示 1970），故整项不渲染。 */}
+                {fmtDate(detail.createdAt) ? (
+                  <SeriesFact
+                    label={t('media.series.factCreated')}
+                    value={fmtDate(detail.createdAt)}
+                    mono
+                  />
+                ) : null}
+              </dl>
             </div>
           </div>
 
           {/*
-            BUG-593（第五次修正）保留：本行**左半 = 左视图切换**。
-            BUG-606：「播放全部」已从本行右端迁走（见 `series-title-row`）。
-            BUG-607（框 5）：右端现在承载**剧集级动作组** —— 它原先是左栏底部
-            `mt-auto` 的独立条，5 键被 `flex-wrap` 折成 2 行（314×69）。
-            用户要求「作为顶部右下角按钮,横向位置一致」：迁入本行右端
-            （顶部区块的右下角），`flex-nowrap` + 右对齐 ⇒ 恒一行、位置一致。
-            5 个带文字的 xs 按钮在 316px 栏宽内放不下（实测需 ~350px），
-            故统一为**图标形态**：能力不丢（title / aria-label 齐全），也不必砍功能。
-            删除仍是末位 + `danger`。
+            BUG-631（用户 2026-10-31 第 5 条）：**剧集级功能键独立成行、放在 TAB 之上**。
+            原话「当前图标太小了。不行就把这些功能按钮放TAB上面,单独一行吧」。
+
+            上一版（BUG-617）为消除「按钮压住 TAB 横线」把 5 颗按钮从 28px 压到 24px
+            （`h-6 w-6` + 14px 图标）——压线的病根是**共用一行**，降尺寸只是把症状压小，
+            代价是图标小到认不出（用户当场判定不可接受）。现在两件事一起解决：
+              ① 按钮**离开** TAB 行 —— 不再与 Tab 的下划线争同一行的垂直空间；
+              ② 尺寸**回升并加大**（32px 键、16px 图标），因为这一行只放它们。
+            位置：TAB 之上（`series-actions` 仍是同一 testid，能力一个不丢）。
+            删除仍是末位 + `danger`（破坏性动作靠右隔离）。
+          */}
+          <div className="flex h-9 items-center justify-end gap-1" data-testid="series-actions-row">
+            <div
+              className="flex shrink-0 flex-nowrap items-center gap-1"
+              data-testid="series-actions"
+            >
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={props.onMerge}
+                title={t('media.series.mergeHint')}
+                aria-label={t('media.series.merge')}
+                data-testid="series-merge"
+              >
+                <GitMerge className="h-4 w-4" />
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={() => {
+                  setSplitSelected([])
+                  setSplitTitle('')
+                  setSplitOpen(true)
+                }}
+                title={t('media.series.splitHint')}
+                aria-label={t('media.series.split')}
+                data-testid="series-split"
+              >
+                <Scissors className="h-4 w-4" />
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={() => setCoverPickOpen(true)}
+                title={t('media.series.coverPickHint')}
+                aria-label={t('media.series.coverPick')}
+                data-testid="series-cover-pick"
+              >
+                <ImageIcon className="h-4 w-4" />
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={() => setEditingSeries(true)}
+                title={t('media.series.editMeta')}
+                aria-label={t('media.series.editMeta')}
+                data-testid="series-edit"
+              >
+                <Pencil className="h-4 w-4" />
+              </Button>
+
+              <Button
+                variant={TONE_VARIANT.danger}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={props.onDeleteSeries}
+                title={t('media.series.deleteHint')}
+                aria-label={t('media.series.delete')}
+                data-testid="series-delete"
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+
+          {/*
+            左视图切换（选集 / 简介）。
+            BUG-631：动作组已迁到上一行 ⇒ 本行只剩 Tab，`flex-1` 占位也不需要了。
+            Tab 仍 `h-full + border-b-2`（下划线贴行底），行高 32 保持视觉节奏不变。
           */}
           <div
             className="flex h-8 items-center gap-3 border-b border-border-subtle/60"
             data-testid="series-view-tabs"
             role="tablist"
           >
-            {/* 用户 2026-10-31 第 2 条：「按钮边框和下面横条重叠了」。
-                病根：Tab 与动作组此前共用**同一条** `border-b`，而 Tab 侧用
-                `pb-1.5 + -mb-px` 把下划线压到行底，动作按钮却是 28px 的 `w-7`
-                圆形钮 —— 它比 Tab 的内容盒高，底边直接压在横线上（实测
-                `actionsGapToLine = -1.5`，负值即重叠）。
-                修法：行高固定 32（`h-8`），Tab 改 `h-full + items-center`
-                （下划线仍然贴行底，视觉不变），动作钮降到 24（`h-6 w-6`）
-                ⇒ 上下各留 4px 呼吸，边框不再与横线相切。 */}
             <button
               type="button"
               role="tab"
@@ -1173,71 +1252,6 @@ export function SeriesDetail(props: {
             >
               {t('media.series.tabIntro')}
             </button>
-            <span className="flex-1" />
-            <div
-              className="flex shrink-0 flex-nowrap items-center gap-1"
-              data-testid="series-actions"
-            >
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-6 w-6 shrink-0 p-0"
-                onClick={props.onMerge}
-                title={t('media.series.mergeHint')}
-                aria-label={t('media.series.merge')}
-                data-testid="series-merge"
-              >
-                <GitMerge className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-6 w-6 shrink-0 p-0"
-                onClick={() => {
-                  setSplitSelected([])
-                  setSplitTitle('')
-                  setSplitOpen(true)
-                }}
-                title={t('media.series.splitHint')}
-                aria-label={t('media.series.split')}
-                data-testid="series-split"
-              >
-                <Scissors className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-6 w-6 shrink-0 p-0"
-                onClick={() => setCoverPickOpen(true)}
-                title={t('media.series.coverPickHint')}
-                aria-label={t('media.series.coverPick')}
-                data-testid="series-cover-pick"
-              >
-                <ImageIcon className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-6 w-6 shrink-0 p-0"
-                onClick={() => setEditingSeries(true)}
-                title={t('media.series.editMeta')}
-                aria-label={t('media.series.editMeta')}
-                data-testid="series-edit"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.danger}
-                size="xs"
-                className="h-6 w-6 shrink-0 p-0"
-                onClick={props.onDeleteSeries}
-                title={t('media.series.deleteHint')}
-                aria-label={t('media.series.delete')}
-                data-testid="series-delete"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            </div>
           </div>
 
           {leftTab === 'intro' ? (
@@ -1725,8 +1739,20 @@ export function SeriesDetail(props: {
                     框的**高度**恒定，所以右栏节奏不随素材方向跳（BUG-593 的
                     「布局恒定」仍然成立：恒定的是一屏一栏、不是框的宽高比）。 */}
                 <div
-                  className="relative shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-surface-2"
-                  style={{ height: 300, aspectRatio: String(focusAspect) }}
+                  className="relative shrink-0 self-start overflow-hidden rounded-lg border border-border-subtle bg-surface-2"
+                  /* BUG-629（用户 2026-10-31 第 3 条）：「视频图太大了,应该占右栏1/3大小
+                     就够了」。上一版（BUG-622 修「看不清」）用固定 300px 高度推宽度，
+                     在窄窗口下右栏整宽都给了这张图，标题被挤成「为…」——
+                     一次过度纠偏（先太小、后太大）。
+                     现在**宽度**是几何约束：`min(右栏 1/3, 300px 高对应的宽)`。
+                     · 33.333% ⇒ 恒占右栏三分之一（用户给的量化上限）；
+                     · 300px 对应的宽是**高度上限**：竖向素材不会因为右栏变宽而长成
+                       一屏高（`aspect-ratio` 由抽帧真实比例决定，`object-contain`
+                       保证不裁切画面）。 */
+                  style={{
+                    width: `min(33.333%, ${Math.round(300 * focusAspect)}px)`,
+                    aspectRatio: String(focusAspect),
+                  }}
                   data-testid="episode-preview-frame"
                 >
                   {/* BUG-608：优先**视频内抽帧**（`focusProbe`），抽不到才回退海报 / 挂图。
@@ -1849,6 +1875,23 @@ export function SeriesDetail(props: {
                   {/* 编辑入口已上提至「本集介绍」区同行右上（BUG-495）；此处不再重复。 */}
                   {/* 「给这一集挂图」撤销独立按钮：挂图属「编辑本集」语义，编辑面板
                       图片区已有同一入口（BUG-204 统一编辑）—— 一个语义只留一个入口。 */}
+                  {/* 编辑入口（BUG-628，用户 2026-10-31 第 2 条「有的视频右边的编辑显示不出来」）：
+                      此前 `episode-edit` 唯一实例长在 `episode-desc-zone` 里，而那个区块
+                      **只在「本集介绍 ≠ 剧集介绍」时渲染** —— TG 相册组的组级 caption 被
+                      全组共用，逐集比较全部相等 ⇒ 区块整块不渲染 ⇒ 编辑按钮随之消失。
+                      一个**动作**被一条**展示**判定门控，是本条的病根。
+                      现在动作回到动作条（恒渲染），介绍区只留「标签 + 正文」。
+                      testid 不变（`episode-edit`），全仓仍只有这一个实例。 */}
+                  <Button
+                    variant={TONE_VARIANT.secondary}
+                    size="xs"
+                    className="h-7 gap-1 px-2 text-[12px]"
+                    onClick={openEdit}
+                    data-testid="episode-edit"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    {t('media.episode.editMeta')}
+                  </Button>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       variant={TONE_VARIANT.secondary}
@@ -1968,17 +2011,8 @@ export function SeriesDetail(props: {
                       >
                         {t('media.episode.sectionDesc')}
                       </span>
-                      {/* BUG-495：编辑入口与标签平级、置于右上角（不在底栏独占一行）。 */}
-                      <Button
-                        variant={TONE_VARIANT.secondary}
-                        size="xs"
-                        className="h-7 gap-1 px-2 text-[12px]"
-                        onClick={openEdit}
-                        data-testid="episode-edit"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        {t('media.episode.editMeta')}
-                      </Button>
+                      {/* BUG-628：编辑入口已回到动作条（恒渲染）——介绍区不再承载动作，
+                          否则「有没有介绍」会决定「能不能编辑」，正是本条的病根。 */}
                     </div>
                     {shouldRenderEpisodeDescription(cur, detail) ? (
                       <p

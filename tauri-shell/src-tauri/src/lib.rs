@@ -650,6 +650,90 @@ fn tg_save_config(
     }
 }
 
+/// 壳层日志目录（**持久、可找、可交付**）。
+///
+/// `%TEMP%` 里的 trace 会被清理工具/重启丢掉，也没有「日志目录」这种入口语义。
+/// 这里与引擎日志同址：`%APPDATA%\com.origadmin.orighub\logs`（daemon 的
+/// app_data_dir 就是它），于是「引擎日志 + 壳层日志 + 前端面包屑」在一处可查。
+fn shell_log_dir() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("APPDATA")?;
+    let dir = std::path::PathBuf::from(base)
+        .join("com.origadmin.orighub")
+        .join("logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// 追加若干行到指定目录下的文件（可注入目录，便于单测不碰真实日志）。
+fn append_lines_in(dir: &std::path::Path, file: &str, lines: &[String]) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(file))
+    {
+        for line in lines {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+/// 追加若干行到日志目录下的指定文件（尽力而为：日志失败绝不打断主流程）。
+fn append_log_lines(file: &str, lines: &[String]) {
+    if let Some(dir) = shell_log_dir() {
+        append_lines_in(&dir, file, lines);
+    }
+}
+
+/// 前端面包屑落盘（BUG-627）。
+///
+/// 前端把 `lib/appTrace.ts` 的环形缓冲按批送来 —— 崩溃现场的最后若干条动作
+/// （播放哪一集、seek 到哪、卡在哪个事件）由此进文件。命令名刻意与日志同义，
+/// 便于 `grep append_client_log` 找到唯一写入口。
+#[tauri::command]
+fn append_client_log(lines: Vec<String>) -> Result<String, String> {
+    if lines.is_empty() {
+        return Ok("empty".into());
+    }
+    append_log_lines("shell-client.log", &lines);
+    Ok(format!("{} lines", lines.len()))
+}
+
+/// 装崩溃留痕（BUG-627）：panic 钩子 + 修复前「什么都不留」的取证背景。
+///
+/// 用户 2026-10-31 报「APP 播放视频时崩溃」，查遍 CrashDumps / Windows 应用日志 /
+/// 引擎日志**零痕迹**：release 是 GUI 子系统（stderr 被丢弃），panic 也被
+/// `windows_subsystem` 一起吞掉，于是「崩了」这件事在机器上不可证明。
+/// 钩子把 panic 消息 + 位置 + 精简回溯写进 `logs/shell-panic.log`，并在控制台
+/// （dev）保留原始钩子的输出，不改变 dev 体验。
+fn install_crash_hooks() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".into());
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "<non-string panic payload>".into()
+        };
+        let bt = std::backtrace::Backtrace::force_capture();
+        let lines = vec![
+            format!("[{stamp}] PANIC at {location}: {msg}"),
+            format!("[{stamp}] backtrace:\n{bt}"),
+        ];
+        append_log_lines("shell-panic.log", &lines);
+        shell_trace(&format!("[shell] PANIC at {location}: {msg}"));
+        prev(info);
+    }));
+}
+
 /// 桌面壳入口：装托盘、起 daemon、注册命令。
 ///
 /// TG 配置读写提成独立函数（`read_tg_config` / `write_tg_config` / `tg_save_config`），
@@ -663,7 +747,9 @@ pub fn run() {
     //   **之前**创建配置窗口，见 `tauri::app::setup`）—— 即 WebView2 环境初始化，
     //   与本文件后续的 setup/托盘代码无关；反之则卡在启动更早的阶段。
     shell_trace("[shell] run() entered; building tauri app (windows are created before setup)");
-    tauri::Builder::default()
+    // BUG-627：先装崩溃钩子再建窗口 —— WebView2 环境初始化 panic 也要能被写下来。
+    install_crash_hooks();
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
@@ -739,8 +825,55 @@ pub fn run() {
             stop_daemon,
             tg_save_config,
             shell_probe,
-            open_path_trusted
+            open_path_trusted,
+            append_client_log
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    // BUG-627：退出必须留痕。原实现 `.run(ctx)` 在 EventLoop 结束后直接返回，
+    // 「正常退出 / 托盘退出 / 崩溃前退出」在日志上完全一样 —— 崩因无从判断。
+    app.run(|_handle, event| match event {
+        tauri::RunEvent::ExitRequested { code, .. } => {
+            shell_trace(&format!("[shell] ExitRequested code={code:?}"));
+        }
+        tauri::RunEvent::Exit => {
+            shell_trace("[shell] event loop exit (process about to end)");
+            append_log_lines(
+                "shell-exit.log",
+                &[format!(
+                    "[{}] clean exit",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                )],
+            );
+        }
+        tauri::RunEvent::WindowEvent { label, event, .. } => {
+            if let tauri::WindowEvent::Destroyed = event {
+                shell_trace(&format!("[shell] window destroyed: {label}"));
+            }
+        }
+        _ => {}
+    });
+}
+
+#[cfg(test)]
+mod crash_trace_tests {
+    use super::*;
+
+    /// BUG-627 判据 1 的机器可核部分：日志行必须真的落盘、而且是**追加**（不能覆盖
+    /// 上一次崩溃的记录 —— 覆盖等于没有留痕）。
+    #[test]
+    fn append_lines_in_appends_and_creates() {
+        let dir = std::env::temp_dir().join(format!("orighub-trace-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        append_lines_in(&dir, "shell-client.log", &["first".to_string()]);
+        append_lines_in(&dir, "shell-client.log", &["second".to_string()]);
+        let body = std::fs::read_to_string(dir.join("shell-client.log")).expect("read back");
+        assert_eq!(body, "first\nsecond\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

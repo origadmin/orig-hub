@@ -25,6 +25,9 @@ import {
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
 import { probeMediaStream } from '../../api/media'
 import { fetchTgTools } from '../../api/tg'
+// BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
+// `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
+import { trace } from '../../lib/appTrace'
 
 /**
  * 自绘控件视频播放器（移植自 orig-studio-web 的 VideoPlayer，按 orig-hub 裁剪）。
@@ -273,6 +276,33 @@ const CENTER_MS = 1500
  * 容差 0.75s 足以覆盖 timeupdate 的 ~4Hz 采样粒度。
  */
 const END_EPSILON_SEC = 0.75
+
+/** 判断 seekable 覆盖时的容差（秒）：fMP4 分片的 `seekable.end` 与目标差几十毫秒属正常。 */
+const SEEK_REACH_SLACK = 0.4
+/** 同一目标的写 `currentTime` 预算：超过即放弃原地重试（BUG-592 的自激闸门）。 */
+const SEEK_WRITE_BUDGET = 2
+
+/**
+ * BUG-592：目标媒体时间是否落在元素**当前可 seek 的范围**内。
+ *
+ * 为什么必须判：live 转码流（`/stream`，`x-orig-stream: live`）的 `seekable` 末端
+ * 只到「已经转码产出」的位置。向前拖到未产出处时，Chromium 会把 `currentTime`
+ * **钳回** seekable 末端；任何"无条件写回目标值"的逻辑都会被这条钳制激成
+ * 无限 seek 循环 —— 现象正是用户报的「从跳的那帧开始循环播放、进度不更新」。
+ *
+ * `seekable.length === 0`（元数据未就绪）一律判不可达：此时写入同样会被丢弃。
+ */
+function seekReachable(v: HTMLVideoElement, target: number): boolean {
+  if (!Number.isFinite(target) || target < 0) return false
+  const s = v.seekable
+  if (!s || s.length === 0) return false
+  for (let i = 0; i < s.length; i += 1) {
+    if (target >= s.start(i) - SEEK_REACH_SLACK && target <= s.end(i) + SEEK_REACH_SLACK) {
+      return true
+    }
+  }
+  return false
+}
 
 // ---- 兼容流记忆（BUG-208）已彻底移除（BUG-224 停用 + 2026-10-09 stream-first 翻转）----
 //
@@ -1102,6 +1132,8 @@ export function VideoPlayer({
         : src,
   )
   const [activeSrc, setActiveSrc] = useState(activeSrcAtMountRef.current)
+  /** BUG-627：`waiting` 面包屑节流（timeupdate 级别的高频事件不进日志）。 */
+  const lastWaitTraceRef = useRef(0)
   const [usingCompat, setUsingCompat] = useState(streamFirst)
   const compatTriedRef = useRef(streamFirst)
   const baseCompatRef = useRef(streamFirst)
@@ -1113,6 +1145,26 @@ export function VideoPlayer({
     compatSrcRef.current = compatSrc
     hasVideoTrackRef.current = hasVideoTrack
   }, [compatSrc, hasVideoTrack, src])
+  /**
+   * BUG-627：换源留痕（含倍速/锚点参数）。
+   *
+   * 「崩溃前在放哪一集、走的是哪条流」是唯一能缩小排查范围的事实。只记路径与查询
+   * 参数，不记签名 URL 之外的隐私内容；`t=` 锚点直接暴露「从第几秒起转」。
+   */
+  useEffect(() => {
+    let q: Record<string, unknown> = {}
+    try {
+      const u = new URL(activeSrc, window.location.href)
+      q = {
+        path: u.pathname,
+        speed: u.searchParams.get('speed'),
+        t: u.searchParams.get('t'),
+      }
+    } catch {
+      q = { path: activeSrc.slice(0, 120) }
+    }
+    trace('video.src', { item: src, ...q })
+  }, [activeSrc, src])
   /** Rate-transcoded streams use a compressed media timeline; scale back to source-content seconds. */
   const activeContentSpeedRef = useRef(initialFrc ? playbackRate : 1)
   /**
@@ -1155,16 +1207,38 @@ export function VideoPlayer({
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
+    /**
+     * BUG-592：只有在目标**真的可达**时才写 `currentTime`。
+     *
+     * 原实现在 `timeupdate` 上无条件 `v.currentTime = segOffset`：live 流上该位置
+     * 若还没转码产出，Chromium 立刻钳回 seekable 末端 → 下一次 `timeupdate` 再写 →
+     * 无限 seek 循环（画面卡在同一帧、进度条不动）。现在不可达就**不写**，
+     * 等 `progress`（转码追上、seekable 变长）再落；且同一目标最多写
+     * `SEEK_WRITE_BUDGET` 次，超限即停手 —— 宁可不跳片头，也不自激。
+     */
+    let segWrites = 0
+    const clampBack = () => {
+      if (segOffset <= 0 || v.currentTime >= segOffset - 0.15) return
+      if (!seekReachable(v, segOffset)) return
+      if (segWrites >= SEEK_WRITE_BUDGET) return
+      segWrites += 1
+      v.currentTime = segOffset
+    }
     const onTime = () => {
-      if (segOffset > 0 && v.currentTime < segOffset - 0.15) {
-        v.currentTime = segOffset
-      } else if (segDuration != null && v.currentTime >= segOffset + segDuration - 0.1) {
+      clampBack()
+      if (segDuration != null && v.currentTime >= segOffset + segDuration - 0.1) {
         v.pause()
         if (onPlayNext) onPlayNext()
       }
     }
     v.addEventListener('timeupdate', onTime)
-    return () => v.removeEventListener('timeupdate', onTime)
+    // 仅用于「转码追上后补落一次」：`progress` 是 seekable 变化的正确信号，
+    // `durationchange` 的语义是「时长变了」，不是「可 seek 范围变了」（BUG-592 第 3 条）。
+    v.addEventListener('progress', clampBack)
+    return () => {
+      v.removeEventListener('timeupdate', onTime)
+      v.removeEventListener('progress', clampBack)
+    }
   }, [segOffset, segDuration, onPlayNext])
 
   /** BUG-417：元数据就绪后若设了起点，直接落到起点（不播片头）。 */
@@ -1192,19 +1266,34 @@ export function VideoPlayer({
     const v = videoRef.current
     if (!v || startAtSec == null) return
     let cancelled = false
+    let writes = 0
+    const targetMediaTime = () =>
+      Math.max(0, (startAtSec - contentOffsetRef.current) / (activeContentSpeedRef.current || 1))
+    /**
+     * BUG-592（本处是自激的第二半）：原实现在 `loadedmetadata` **与 `durationchange`**
+     * 上都无条件写 `currentTime = 目标`。live 流的 `durationchange` 会随转码持续触发，
+     * 而目标尚未转码时每次写入都被钳回末端 ⇒ 「写→钳回→再写」的无限循环。
+     * 现在：① 先判 `seekReachable`，不可达就不写；② 触发源换成 `progress`
+     * （seekable 真的变长了）与 `seeked`；③ 同一目标最多写 `SEEK_WRITE_BUDGET` 次。
+     */
     const apply = () => {
       if (cancelled || v.readyState < 1) return
-      const speed = activeContentSpeedRef.current || 1
-      const target = Math.max(0, (startAtSec - contentOffsetRef.current) / speed)
-      if (Math.abs(v.currentTime - target) > 0.25) v.currentTime = target
+      const target = targetMediaTime()
+      if (Math.abs(v.currentTime - target) <= 0.25) return
+      if (!seekReachable(v, target)) return
+      if (writes >= SEEK_WRITE_BUDGET) return
+      writes += 1
+      v.currentTime = target
     }
     apply()
     v.addEventListener('loadedmetadata', apply)
-    v.addEventListener('durationchange', apply)
+    v.addEventListener('progress', apply)
+    v.addEventListener('seeked', apply)
     return () => {
       cancelled = true
       v.removeEventListener('loadedmetadata', apply)
-      v.removeEventListener('durationchange', apply)
+      v.removeEventListener('progress', apply)
+      v.removeEventListener('seeked', apply)
     }
   }, [startAtSec, activeSrc])
 
@@ -1587,6 +1676,16 @@ export function VideoPlayer({
   const onError = useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    /* BUG-627：解码/网络失败是崩溃前最常见的最后一帧事件 —— 先落一条再处置。
+       记 `error.code` / `MEDIA_ERR_*` / 已就绪状态，能区分「格式不支持」与「流断了」。 */
+    trace('video.error', {
+      item: src,
+      code: v.error?.code ?? null,
+      message: v.error?.message ?? null,
+      readyState: v.readyState,
+      networkState: v.networkState,
+      fellBack,
+    })
     // 首选失败 → 回退一次；再失败才认输
     if (fallbackSrc && !fellBack) {
       setFellBack(true)
@@ -1626,7 +1725,7 @@ export function VideoPlayer({
     }
     setFatal(true)
     onFatal?.()
-  }, [fallbackSrc, fellBack, onFatal, applyPrefs])
+  }, [fallbackSrc, fellBack, onFatal, applyPrefs, src])
 
   // ---------- 自动连播 ----------
   /**
@@ -1675,6 +1774,57 @@ export function VideoPlayer({
     endGuardRef.current = true
     onVideoEnded()
   }, [onVideoEnded])
+
+  /**
+   * BUG-592 后半（用户 2026-10-31 第 7 条原话：「有时候也会不循环,但是直接跳下一个视频了」）。
+   *
+   * `/stream` 是 chunked live 流：转码推送到当前位置、或连接被对端收掉之后，元素会抛
+   * `ended`。这**不是**「本集播完」，只是「当前转码窗口到此为止」。旧实现直接交给
+   * `onVideoEnded` ⇒ `autoPlayNext` 立刻切下一集 —— 用户看到的就是「跳走了」。
+   *
+   * 现在：不可任意 seek 的流上，若内容时间距真源总时长还差得远 ⇒ 判「转码没追上」，
+   * 从当前位置重锚（`?t=`）继续等缓存并播放，**不推进下一集**。每个源最多重锚 2 次
+   * （防止对端持续立即断流时打成死循环）；真到末尾 / 时长未知才走正常推进。
+   */
+  const reanchorBudgetRef = useRef(0)
+  useEffect(() => {
+    // 只在「换集/换源」时重置预算：重锚自身改的是 `activeSrc`，不能重置，
+    // 否则每次都当成新机会 ⇒ 无穷重锚。
+    reanchorBudgetRef.current = 0
+  }, [src, startAtSec])
+
+  const onEndedSafe = useCallback(() => {
+    const v = videoRef.current
+    if (v && !streamSeekableRef.current) {
+      const dur = contentDurationRef.current
+      const speed = activeContentSpeedRef.current || 1
+      if (dur != null && dur > 0) {
+        const contentTime = v.currentTime * speed + contentOffsetRef.current
+        if (contentTime < dur - END_EPSILON_SEC && reanchorBudgetRef.current < 2) {
+          reanchorBudgetRef.current += 1
+          const base = compatSrcRef.current || (activeSrc.includes('/stream') ? activeSrc : null)
+          if (base) {
+            const url = playbackRate === 1 ? base : streamUrlAtRate(base, playbackRate)
+            const anchor = Math.floor(Math.max(0, contentTime))
+            trace('video.ended-premature', {
+              item: src,
+              contentTime: Math.round(contentTime * 10) / 10,
+              duration: Math.round(dur * 10) / 10,
+              attempt: reanchorBudgetRef.current,
+              anchor,
+            })
+            pendingRateSwitchRef.current = { contentTime, wasPlaying: true, offset: anchor }
+            contentOffsetRef.current = anchor
+            activeContentSpeedRef.current = playbackRate
+            streamSeekableRef.current = false
+            setActiveSrc(withStartParam(url, anchor))
+            return
+          }
+        }
+      }
+    }
+    onVideoEnded()
+  }, [activeSrc, onVideoEnded, playbackRate, src])
 
   // BUG-488：倒计时的 `cancelCountdown` / `playNextNow` / 秒表 effect 随浮层一并删除。
 
@@ -1784,10 +1934,27 @@ export function VideoPlayer({
           setIsPlaying(false)
           setShowControls(true)
         }}
-        onWaiting={() => setIsBuffering(true)}
+        onWaiting={() => {
+          setIsBuffering(true)
+          // BUG-627：卡顿是崩溃/循环故障的共同前兆，留一条带位置的痕迹（1s 节流）
+          const now = Date.now()
+          if (now - lastWaitTraceRef.current > 1000) {
+            lastWaitTraceRef.current = now
+            const el = videoRef.current
+            trace('video.waiting', {
+              item: src,
+              t: el ? Math.round(el.currentTime * 10) / 10 : null,
+              readyState: el?.readyState ?? null,
+              seekableEnd: el && el.seekable.length > 0
+                ? Math.round(el.seekable.end(el.seekable.length - 1) * 10) / 10
+                : null,
+              live: !streamSeekableRef.current,
+            })
+          }
+        }}
         onPlaying={() => setIsBuffering(false)}
         onCanPlay={() => setIsBuffering(false)}
-        onEnded={onVideoEnded}
+        onEnded={onEndedSafe}
         onTimeUpdate={onTimeUpdateEnd}
         onError={onError}
         onDoubleClick={() => void toggleFullscreen()}

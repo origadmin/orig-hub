@@ -620,7 +620,7 @@
 | BUG-603 | `/api/events` 与 `/api/config` 双接口请求爆炸（根因在服务端：daemon 两端点零字节断连 + 端口漂移/僵尸实例）；实测 16s 内 events 32 次、config 24 次 | open | engine+shell |
 | BUG-604 | 剧集没有独立入口：只是文件树子项（诉求有设计文档但无 BUG 编号承接 ⇒ 任务丢失）；独立为第六个一级域 | fixed | shell |
 | BUG-591 | 无可用启动入口：README 与真实入口（hub.py/hub.cmd）脱节，hub.cmd 无参只打 status 就退出，用户无从启动或验证 | fixed | build |
-| BUG-592 | 拖到未缓存位置后画面卡在同一帧循环、进度条不更新（对不可 seek 位置反复写 currentTime 自激） | open | shell |
+| BUG-592 | 拖到未缓存位置后画面卡在同一帧循环、进度条不更新（对不可 seek 位置反复写 currentTime 自激） | fixed | shell |
 | BUG-593 | 剧集详情页在 1200×780 基准下排版不成立：竖版图组吃掉半屏，来源/剧集列表被推到折叠线以下 | fixed | shell |
 | BUG-594 | TG 频道头部工具栏控件不统一：搜索框 h-7、返回列表 ghost/xs、频道名撑高行、监控状态多挂说明文字 | open | shell |
 | BUG-595 | 批量入库只给自由输入框：列表名不能当标题、无法选已有标题、二次入库要重打 | open | shell |
@@ -648,3 +648,9 @@
 | BUG-624 | 分集「入库标题」本身即 TG 相册组数据：10 集 title 全同「妈妈我爱你 EP1-10」（图2.4） | fixed | engine |
 | BUG-625 | 剧集需支持「特别影像」（PV / PT / 花絮）：设计稿已出（`docs/design/media-special-videos-design-2026-10-31.md`），待拍板方案与范围 | open | engine+shell |
 | BUG-626 | `/api/config` 每 30 秒被二进制插件探测阻塞 ~4s（前端请求堆叠的隐藏一半），改 stale-while-revalidate | fixed | engine |
+| BUG-627 | APP 播放视频时崩溃且全机无痕迹（无 dmp / 无 panic / 无退出日志）⇒ 壳侧 panic+退出留痕 + 前端面包屑与「异常结束」回放 | fixed | shell |
+| BUG-628 | 有的视频右栏「编辑本集」不显示：编辑入口长在条件渲染的 `episode-desc-zone` 里，剧集级介绍时整块消失 | fixed | shell |
+| BUG-629 | 右栏预览图太大：固定 300 高推出的宽度在横版素材下占右栏 70%，改为宽度 ≤1/3、高 ≤300 | fixed | shell |
+| BUG-630 | 剧集元信息「一项一行」：8 条事实占 143px，改为横向流式 chip（横屏下 2 行） | fixed | shell |
+| BUG-631 | 剧集功能图标 24px 键 / 14px 图标且挤在 TAB 行右端：移到 TAB 上方独立一行并加大到 32/16 | fixed | shell |
+| BUG-632 | TAG 标签排在类型说明之后（下方），改为图片右/下方、类型说明之上的横向布局 | fixed | shell |

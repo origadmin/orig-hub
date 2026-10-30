@@ -287,3 +287,6 @@
 | accept_single_snapshot_564.cjs | download+engine | S2 |
 | accept_failed_tree_565_566.cjs | download | S2 |
 | accept_row_uniform_570.cjs | download | S2 |
+| verify_series_detail_628.cjs | files（剧集详情：编辑入口不被介绍区门控/预览框 ≤1/3/元信息非一行一个/动作行在 TAB 上/标签在类型说明上） | S2 |
+| verify_playback_592.cjs | files（播放：未转码位置不产生 seek 自激，含 durationchange 反向证伪） | S2 |
+| verify_bug627_crash_trace.cjs | 通用（崩溃留痕：面包屑/心跳/异常结束回放/播放期面包屑） | S2 |
