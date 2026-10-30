@@ -5617,7 +5617,7 @@ async fn media_item_raw(
 
 /// Transcode variant: None is the legacy compatibility proxy; Some is a speed FRC variant.
 ///
-/// BUG-587：相等性只由 `content_key`（内容身份，见 [`proxy_content_key`]）与档位决定；
+/// BUG-590：相等性只由 `content_key`（内容身份，见 [`proxy_content_key`]）与档位决定；
 /// `item_id` 仅用于日志、**不参与**相等性 —— 否则同一内容 hash 的多个来源会各自占坑，
 /// 两个 ffmpeg 并发写同一个 `.part`。
 #[derive(Clone, Debug)]
@@ -5904,16 +5904,7 @@ fn encode_profile_fingerprint(p: EncodeProfile) -> String {
     format!("{}-crf{}-{}fps", p.preset, p.crf, p.fps)
 }
 
-/// 代理变体文件名（BUG-291）：**带档位指纹**。
-///
-/// 旧命名只有 `(item_id, speed)`，改了 `encode_profile` 之后文件名不变 ⇒
-/// 命中判据（`metadata(final_p)` 只判存在）会永久沿用旧档位产出的陈旧代理
-/// （BUG-289 实测某 4x 代理仍是旧档 30 fps）。把指纹折进名字后，档位一改 ⇒
-/// 名字变 ⇒ 旧代理自然失效、不可能再被命中。
-///
-/// `speed_hundredths = None`（兼容代理）同样带指纹：它的档位由
-/// `COMPAT_ENCODE_PROFILE` 定义，改了也应失效重建。
-/// 代理与单飞的**内容身份键**（BUG-587）：有 `content_hash` ⇒ 直接用 hash ——
+/// 代理与单飞的**内容身份键**（BUG-590）：有 `content_hash` ⇒ 直接用 hash ——
 /// 同一内容的多个来源（同 hash 挂源、重缓存副本等）共享同一份转码产物与同一个
 /// 单飞坑，谁转过谁都秒开；无 hash ⇒ 回退条目 id。
 fn proxy_content_key(content_hash: Option<&str>, item_id: i64) -> String {
@@ -5923,6 +5914,15 @@ fn proxy_content_key(content_hash: Option<&str>, item_id: i64) -> String {
     }
 }
 
+/// 代理变体文件名（BUG-291）：**带档位指纹**。
+///
+/// 旧命名只有 `(item_id, speed)`，改了 `encode_profile` 之后文件名不变 ⇒
+/// 命中判据（`metadata(final_p)` 只判存在）会永久沿用旧档位产出的陈旧代理
+/// （BUG-289 实测某 4x 代理仍是旧档 30 fps）。把指纹折进名字后，档位一改 ⇒
+/// 名字变 ⇒ 旧代理自然失效、不可能再被命中。
+///
+/// `speed_hundredths = None`（兼容代理）同样带指纹：它的档位由
+/// `COMPAT_ENCODE_PROFILE` 定义，改了也应失效重建。
 fn proxy_variant_for(
     content_key: &str,
     speed_hundredths: Option<u16>,
@@ -6631,7 +6631,7 @@ async fn media_item_stream(
             &format!("create proxy dir {}: {e}", proxy_dir.display()),
         ));
     }
-    // BUG-587：键挂**内容身份** —— 同 hash 多源共享产物与单飞（谁转过谁都秒开）。
+    // BUG-590：键挂**内容身份** —— 同 hash 多源共享产物与单飞（谁转过谁都秒开）。
     let content_key = proxy_content_key(item.content_hash.as_deref(), id);
     let key = TranscodeKey { item_id: id, content_key: content_key.clone(), speed_hundredths };
     // BUG-291：变体名带编码档位指纹，档位变更 ⇒ 旧代理不再可能被命中。
@@ -8620,6 +8620,7 @@ mod tests {
     use super::encode_profile_for;
     use super::proxy_variant;
     use super::proxy_variant_for;
+    use super::proxy_content_key;
     use super::EncodeProfile;
     use super::acquire_transcode_role;
     use super::reclaim_transcode_slot;
@@ -8721,12 +8722,12 @@ mod tests {
         assert_eq!(compat, proxy_variant_for(&ID.to_string(), None, encode_profile_for(None)));
     }
 
-    // ── BUG-587：代理与单飞挂在内容身份上（同 hash 多源共享） ─────────────
+    // ── BUG-590：代理与单飞挂在内容身份上（同 hash 多源共享） ─────────────
 
     /// 同一内容 hash 的多个来源必须共享：① 同一代理变体文件名（谁转过谁都秒开）；
     /// ② 同一个单飞坑（否则两个 ffmpeg 并发写同一个 `.part`）。无 hash 回退条目 id。
     #[test]
-    fn bug587_same_content_hash_shares_variant_and_slot_key() {
+    fn bug590_same_content_hash_shares_variant_and_slot_key() {
         let hash = "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8";
         // ① 同 hash ⇒ 同内容键 ⇒ 同一代理文件名。
         let a = proxy_content_key(Some(hash), 111);

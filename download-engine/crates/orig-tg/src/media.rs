@@ -1893,7 +1893,7 @@ pub struct MediaItem {
     /// 条目未入剧时为 `None`。
     #[serde(rename = "seriesEpisodeCount", skip_serializing_if = "Option::is_none")]
     pub series_episode_count: Option<i64>,
-    /// 内容指纹（D24-A / BUG-309 入库；BUG-587 起流端点用它当代理与单飞的
+    /// 内容指纹（D24-A / BUG-309 入库；BUG-590 起流端点用它当代理与单飞的
     /// 内容身份键 —— 同 hash 多源共享转码产物）。未算时序列化省略。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
