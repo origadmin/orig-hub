@@ -302,3 +302,5 @@
 | verify_bug653_badge_visual.cjs | shell（失败徽标实拍：含「第 N 次」「HH:MM 自动重试」且 title 是真 ffmpeg 原因；注入标记自清） | S2 |
 | verify_bug654_startup_timing.cjs | engine+shell（启动全链路计时：daemon/tg 阶段行存在且 bind<3s、tg spawn→listen<15s；壳 early-ensure 行 <2s） | S2 |
 | verify_bug647_cover_visual.cjs | files（横版主图视觉留档：剧集 325 的真实 480×270 poster 在 150×9:16 槽内 dx=dy=0、object-contain、底色 rgb(39,39,42)） | S2 |
+| verify_bug656_diag.cjs | misc | S2 |
+| verify_bug656_episode_switch.cjs | playback（跳集加载态：冷集转圈 3s 内出现/加载中无播放按钮/自动起播/落点=跳过窗口起点 ±3s；含转圈判据反向证伪） | S2 |

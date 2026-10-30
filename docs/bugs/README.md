@@ -678,5 +678,5 @@
 | BUG-653 | 转码失败是终态：只留红点、不自愈，同一命令重试永远同结果 | fixed | engine+shell |
 | BUG-654 | daemon 启动被前端挂载扣为人质：HUB 开了 22s 后端才起（本体只要 0.3s） | fixed | shell+engine |
 | BUG-655 | TG 下载中断后从零重来（无断点续传）：底层按块偏移续拉已现成，`PartFile` 未续 | open | engine |
-| BUG-656 | 跳集点击后不是缓冲转圈而是「暂停在开头」，需二次点击播放才到位（待真栈确认） | open | shell |
+| BUG-656 | 跳集点击后不是缓冲转圈而是「暂停在开头」：冷流不发 waiting+autoPlay 不自愈+冷流窗口落点不可达 | fixed | shell |
 | BUG-657 | 前跳/后跳 ±10s 盲猜：多段跳过（截取式）+ 进度条位置帧预览可行性已析 | open | engine+shell |

@@ -1072,6 +1072,23 @@ export function VideoPlayer({
 
   const [isPlaying, setIsPlaying] = useState(false)
   const [isBuffering, setIsBuffering] = useState(false)
+  /**
+   * BUG-656：挂载后**从未起播**的加载态。
+   *
+   * 真栈实证（verify_bug656_diag）：跳到冷集后元素停在 `paused=true, rs=0` 并
+   * `stalled`——元素从未起播就**永远不会发 `waiting`**，于是 `isBuffering` 恒假、
+   * 转圈恒不出现；`isPlaying=false` 只渲染居中大播放按钮，观感就是用户报的
+   * 「不是读缓存转圈，而是会暂停播放，暂停位置是开始」。
+   * `hasStarted` 在本 src 上第一次 `play`/`playing` 时置位；换 src 复位。
+   * autoPlay 意图存在且从未起播 ⇒ 渲染加载转圈（而不是暂停按钮）。
+   */
+  const [hasStarted, setHasStarted] = useState(false)
+  const hasStartedRef = useRef(false)
+  /**
+   * BUG-656：autoplay 被策略拒绝时的显式降级标志——此时转圈换回播放按钮，
+   * 让用户能手点（否则永远转圈无处可点）。
+   */
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [showControls, setShowControls] = useState(true)
   /**
    * 控件层是否应可见。
@@ -1139,6 +1156,28 @@ export function VideoPlayer({
         : src,
   )
   const [activeSrc, setActiveSrc] = useState(activeSrcAtMountRef.current)
+  // BUG-656：换 src（换集/换档/重锚）= 回到「从未起播」；降级标志一并复位
+  useEffect(() => {
+    hasStartedRef.current = false
+    setHasStarted(false)
+    setAutoplayBlocked(false)
+  }, [activeSrc])
+  /**
+   * BUG-656：数据一到位就主动起播。
+   *
+   * `autoPlay` 属性在 WebView2 上并不总能在换源后自愈（实测换集后 `canplay
+   * rs=4 paused=true` 停住、或 `stalled` 回 rs=0），也不依赖 `waiting` 事件。
+   * 在 canplay/loadedmetadata 时主动 `play()` 一次：数据在就播起来；被策略
+   * 拒绝则置 `autoplayBlocked` 降级为可点播放按钮。
+   * 有 `pendingRateSwitchRef` 时不动——那是换档/重锚的显式播放态意图，
+   * 由 onLoadedMetadata 的恢复分支负责。
+   */
+  const tryAutoplay = useCallback(() => {
+    const v = videoRef.current
+    if (!v || !autoPlay || v.paused === false) return
+    if (hasStartedRef.current || pendingRateSwitchRef.current) return
+    void v.play().catch(() => setAutoplayBlocked(true))
+  }, [autoPlay])
   /** BUG-627：`waiting` 面包屑节流（timeupdate 级别的高频事件不进日志）。 */
   const lastWaitTraceRef = useRef(0)
   const [usingCompat, setUsingCompat] = useState(streamFirst)
@@ -1215,25 +1254,27 @@ export function VideoPlayer({
     const v = videoRef.current
     if (!v) return
     /**
-     * BUG-592：只有在目标**真的可达**时才写 `currentTime`。
-     *
-     * 原实现在 `timeupdate` 上无条件 `v.currentTime = segOffset`：live 流上该位置
-     * 若还没转码产出，Chromium 立刻钳回 seekable 末端 → 下一次 `timeupdate` 再写 →
-     * 无限 seek 循环（画面卡在同一帧、进度条不动）。现在不可达就**不写**，
-     * 等 `progress`（转码追上、seekable 变长）再落；且同一目标最多写
-     * `SEEK_WRITE_BUDGET` 次，超限即停手 —— 宁可不跳片头，也不自激。
+     * BUG-656：跳过窗口的钳制全部走**内容时间**（媒体时间 × 速度 + 偏移）。
+     * 原实现拿 `v.currentTime` 当绝对内容秒——只在未锚定、1x 的流上成立；
+     * 冷缓存锚定起转（本 BUG 新增：`?t=segOffset`）后 0:00 就是窗口起点，
+     * 绝对秒语义会把锚定流又「钳」回错位。锚定与否统一由 offset 换算吸收。
      */
+    const contentTime = () =>
+      v.currentTime * (activeContentSpeedRef.current || 1) + contentOffsetRef.current
+    const mediaTimeOf = (content: number) =>
+      Math.max(0, (content - contentOffsetRef.current) / (activeContentSpeedRef.current || 1))
     let segWrites = 0
     const clampBack = () => {
-      if (segOffset <= 0 || v.currentTime >= segOffset - 0.15) return
-      if (!seekReachable(v, segOffset)) return
+      if (segOffset <= 0 || contentTime() >= segOffset - 0.15) return
+      const target = mediaTimeOf(segOffset)
+      if (!seekReachable(v, target)) return
       if (segWrites >= SEEK_WRITE_BUDGET) return
       segWrites += 1
-      v.currentTime = segOffset
+      v.currentTime = target
     }
     const onTime = () => {
       clampBack()
-      if (segDuration != null && v.currentTime >= segOffset + segDuration - 0.1) {
+      if (segDuration != null && contentTime() >= segOffset + segDuration - 0.1) {
         v.pause()
         if (onPlayNext) onPlayNext()
       }
@@ -1253,8 +1294,13 @@ export function VideoPlayer({
     if (segOffset <= 0) return
     const v = videoRef.current
     if (!v) return
+    // BUG-656：换算到**媒体时间**（锚定流 0:00 = 内容 segOffset，差值即 0）
     const seekToStart = () => {
-      if (Math.abs(v.currentTime - segOffset) > 0.25) v.currentTime = segOffset
+      const target = Math.max(
+        0,
+        (segOffset - contentOffsetRef.current) / (activeContentSpeedRef.current || 1),
+      )
+      if (Math.abs(v.currentTime - target) > 0.25) v.currentTime = target
     }
     if (v.readyState >= 1) seekToStart()
     v.addEventListener('loadedmetadata', seekToStart)
@@ -1373,13 +1419,18 @@ export function VideoPlayer({
       }
       // 冷缓存：位置 ≥ 阈值时从当前内容位置起转（锚点取整到秒）；片头附近
       // 保持 from-0 起转以累积正式代理缓存（见 ANCHOR_MIN_CONTENT_SEC 注释）。
-      const offset = contentTime >= ANCHOR_MIN_CONTENT_SEC ? Math.floor(contentTime) : 0
+      // BUG-656：设了跳过窗口且尚未起播时，从**窗口起点**起转（`?t=segOffset`）
+      // —— 否则冷流只能从 0:00 产出，窗口落点在转码追上之前不可达，
+      // 播放器只能先播片头再等钳制，正是「点了播放还在开头」的成因。
+      const segAnchor = segOffset > 0 ? segOffset : 0
+      const anchorBase = Math.max(contentTime, segAnchor)
+      const offset = anchorBase >= ANCHOR_MIN_CONTENT_SEC ? Math.floor(anchorBase) : 0
       commit(offset, false)
     })()
     return () => {
       cancelled = true
     }
-  }, [activeSrc, autoPlay, decode, playbackRate, usingCompat])
+  }, [activeSrc, autoPlay, decode, playbackRate, usingCompat, segOffset])
 
   /**
    * 视频轨判定「解不出来」→ **先试兼容流，退无可退才停载**（BUG-208 接棒 BUG-207）。
@@ -1678,7 +1729,9 @@ export function VideoPlayer({
     applyPrefs()
     if (pending?.wasPlaying) void v.play().catch(() => {})
     else if (pending) v.pause()
-  }, [applyPrefs])
+    // BUG-656：元数据就绪也补一次起播意图（无 pending 时 tryAutoplay 才会动）
+    else tryAutoplay()
+  }, [applyPrefs, tryAutoplay])
 
   const onError = useCallback(() => {
     const v = videoRef.current
@@ -1962,6 +2015,9 @@ export function VideoPlayer({
         onPlay={() => {
           setIsPlaying(true)
           setIsBuffering(false)
+          // BUG-656：本 src 第一次真正起播 ⇒ 加载态退位
+          hasStartedRef.current = true
+          setHasStarted(true)
           // BUG-428：每次重新开始播放都复位播完兜底闸门，否则「重播」后不再触发连播
           endGuardRef.current = false
           pokeControls()
@@ -1969,6 +2025,16 @@ export function VideoPlayer({
         onPause={() => {
           setIsPlaying(false)
           setShowControls(true)
+        }}
+        onPlaying={() => {
+          setIsBuffering(false)
+          hasStartedRef.current = true
+          setHasStarted(true)
+        }}
+        onCanPlay={() => {
+          setIsBuffering(false)
+          // BUG-656：数据到位就补一次起播意图（autoPlay 属性在换源后不总自愈）
+          tryAutoplay()
         }}
         onWaiting={() => {
           setIsBuffering(true)
@@ -1988,8 +2054,6 @@ export function VideoPlayer({
             })
           }
         }}
-        onPlaying={() => setIsBuffering(false)}
-        onCanPlay={() => setIsBuffering(false)}
         onEnded={onEndedSafe}
         onTimeUpdate={onTimeUpdateEnd}
         onError={onError}
@@ -2033,8 +2097,14 @@ export function VideoPlayer({
         </div>
       )}
 
-      {/* 缓冲指示（BUG-642：等缓存要能读出来，不然「在等」和「死了」长得一样） */}
-      {isBuffering && !fatal && (
+      /*
+       * BUG-656：加载指示的判据从「isBuffering」扩为「isBuffering || 从未起播的
+       * autoPlay 加载态」。冷集上元素从未起播就永远不发 `waiting`，旧判据下转圈
+       * 恒不出现、只剩一个居中播放按钮——用户看到的是「暂停在开头」而不是「在加载」。
+       * autoplay 被策略拒绝（autoplayBlocked）时不转圈，降级回可点的播放按钮。
+       */
+      {(isBuffering || (Boolean(autoPlay) && !hasStarted && !autoplayBlocked)) &&
+        !fatal && !halted && !noContent && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2" data-testid="player-buffering">
           <div className="h-14 w-14 animate-spin rounded-full border-4 border-white/25 border-t-white" aria-hidden="true" />
           {stallHint && (
@@ -2047,9 +2117,21 @@ export function VideoPlayer({
           )}
         </div>
       )}
+      {/*
+        BUG-656：居中播放按钮在「autoPlay 加载中」时不渲染——那是「暂停」的形态，
+        加载中显示它就是把「还没起播」误报成「已暂停」。
+      */}
 
-      {/* 暂停时的居中播放按钮（控件可见时才显示） */}
-      {!isPlaying && !fatal && controlsVisible && !showCenter && !isBuffering && (
+      {/* 暂停时的居中播放按钮（控件可见时才显示）。
+          BUG-656：autoPlay 加载中（从未起播且未被策略拒绝）时不渲染 —— 那是把
+          「还没起播」误报成「已暂停」；被拒绝（autoplayBlocked）时必须渲染，
+          否则用户无处可点。 */}
+      {!isPlaying &&
+        !fatal &&
+        controlsVisible &&
+        !showCenter &&
+        !isBuffering &&
+        (hasStarted || autoplayBlocked || !autoPlay) && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
           <button
             type="button"
