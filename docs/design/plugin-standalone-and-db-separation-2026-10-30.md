@@ -7,6 +7,14 @@
 
 ---
 
+## 移交说明（给实施者，一两句话）
+
+**按本档 §7 的优先级批次执行：第一批让 TG 变成「注册表里的一个插件」（删探库 → 注册表化 → 去 `tg:` 硬编码），第二批做「新插件装上即用、前端零改动」（模板渲染 + 安装标准），每阶段以 §8 判据验收；唯一不可省的前端改动是 §3.4 的动态导航 + `TemplateRenderer` 一次性改造。**
+
+交付纪律：改动完成走 `bash scripts/deliver.sh`（前端-only 不加 `--engine`），`python scripts/check-delivery.py` 必须 PASS 才算交付；不 push。
+
+---
+
 ## 0. 结论
 
 1. **「统一模板渲染」好做**，而且是四条路里成本最低、最安全的一条：插件只出**声明式 JSON 模板**，宿主一套 `TemplateRenderer` 渲染（admin 表数据统一化同构），**前端代码零改动**。
@@ -245,16 +253,36 @@ template = "ui/main.json"                # 声明式模板（§3.3）
 
 ---
 
-## 7. 工作分解（P1→P6）
+## 7. 工作分解与优先级
 
-| 阶段 | 内容 | 判据 |
-|---|---|---|
-| P1 注册表与清单 | `plugins.toml` + `plugin.toml` schema；daemon 改为读注册表（不扫盘）；内置插件 seed | 改注册表即改插件集，不改 Rust |
-| P2 安装标准 | install/uninstall/update 端点 + `.ohplug` 校验 + 默认停用/授权 | 装/卸/更全链路，重装幂等 |
-| P3 模板渲染 | `TemplateRenderer` + 4 布局 + 动态导航 + `/api/plugin/:id/ui/{page}` 代理 | 前端 `git diff=0` 下新插件出 TAB + 出页面 |
-| P4 数据归属 | `app_data_dir()`/`plugin_data_dir(id)`；删探库；TG 目录迁移 | TG 剥走后 daemon 目录正确；存量一致 |
-| P5 去硬编码/端口 | `collect/control/health/supervise` 按 `provides` 路由；tg 端口顺延兜底 | `grep '"tg:'` 零命中 |
-| P6 演练 | 试验桩 BB 插件 + TG 剥离演练 | M-P3 判据 + 前端零改动判据 |
+### 7.1 优先级批次（交付顺序）
+
+| 批次 | 目标 | 含阶段 | 完成标志 |
+|---|---|---|---|
+| **第一批（P0，立即）** | TG 从「代码里的特例」变成「注册表里的一个插件」 | P4 → P1 → P5 | `grep '"tg:'` 零命中；删掉 `tg/` 目录后 daemon 正常起；TG 仍可用 |
+| **第二批（P1，核心）** | 新插件装上即用、前端零改动 | P3 → P2 | 前端 `git diff=0` 下新插件出 TAB + 出页面；装/卸/更全链路 |
+| **第三批（P2，收尾）** | 演练验证 | P6 | 试验桩 BB 插件跑通；TG 剥离演练通过 |
+
+**为什么这个顺序**：P4 是唯一的具体缺陷（归属倒置），小改动、不依赖他人，先做立消风险；P1 是 P2/P3/P5 的共同地基，必须紧随；P5 与 P1 同批做，回归面一致；P3 是用户核心诉求（零改动扩展）但依赖 P1，排第二批；P2 与 P3 同批（装上才能用）。
+
+### 7.2 阶段明细
+
+| 阶段 | 优先级 | 内容 | 判据 | 依赖 |
+|---|---|---|---|---|
+| P4 数据归属 | **P0** | `app_data_dir()`/`plugin_data_dir(id)`；删探库；TG 目录迁移 | TG 剥走后 daemon 目录正确；存量一致 | 无 |
+| P1 注册表与清单 | **P0** | `plugins.toml` + `plugin.toml` schema；daemon 改读注册表（不扫盘）；内置插件 seed | 改注册表即改插件集，不改 Rust | 无 |
+| P5 去硬编码/端口 | **P0** | `collect/control/health/supervise` 按 `provides` 路由；tg 端口顺延兜底 | `grep '"tg:'` 零命中 | P1 |
+| P3 模板渲染 | **P1** | `TemplateRenderer` + 4 布局 + 动态导航 + `/api/plugin/:id/ui/{page}` 代理 | 前端 `git diff=0` 下新插件出 TAB + 出页面 | P1 |
+| P2 安装标准 | **P1** | install/uninstall/update + `.ohplug` 校验 + 默认停用/授权 | 装/卸/更全链路，重装幂等 | P1 |
+| P6 演练 | **P2** | 试验桩 BB 插件 + TG 剥离演练 | M-P3 判据 + 前端零改动判据 | P1–P5 |
+
+### 7.3 每个阶段的完成定义（Definition of Done）
+
+1. 代码改动 + 对应 verify 脚本（新增脚本入 `tauri-shell/verify/MANIFEST.md`）；
+2. `bash scripts/deliver.sh` 通过（引擎改动加 `--engine`）；
+3. `python scripts/check-delivery.py` PASS（bin 产物已刷新）；
+4. 按 §8 判据取证，回填 BUG 档 `## 验收证据`（含 commit hash）；
+5. 英文 commit message，不 push。
 
 ---
 
