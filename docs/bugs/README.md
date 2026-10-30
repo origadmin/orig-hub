@@ -675,3 +675,4 @@
 | BUG-650 | 订阅分组默认折叠 | fixed | shell |
 | BUG-651 | 频道头部「监控状态」文字标签未删 | fixed | shell |
 | BUG-652 | 二进制探测 3s 超时 + 每 60s 重跑 ⇒ version 恒 null、0xc0000142 弹窗 | fixed | engine |
+| BUG-653 | 转码失败是终态：只留红点、不自愈，同一命令重试永远同结果 | fixed | engine+shell |

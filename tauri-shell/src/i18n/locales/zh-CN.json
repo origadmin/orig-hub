@@ -1325,5 +1325,7 @@
   "tools.ytdlpEnabled": "启用 yt-dlp（登记）",
   "tools.ytdlpEnabledHint": "仅登记；尚未接入下载流程。",
   "tools.ytdlpPath": "yt-dlp 路径",
-  "tools.ytdlpBoundary": "能力边界：yt-dlp 尚未接入下载流程 —— 现在配置了也不能直接下载视频站点，接入另行交付。"
+  "tools.ytdlpBoundary": "能力边界：yt-dlp 尚未接入下载流程 —— 现在配置了也不能直接下载视频站点，接入另行交付。",
+  "media.episode.transcodeAttempts": "第 {n} 次",
+  "media.episode.transcodeRetryAt": "{time} 自动重试"
 }

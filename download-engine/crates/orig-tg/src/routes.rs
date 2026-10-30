@@ -201,6 +201,15 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/items/:id/stream/reset",
             axum::routing::post(media_item_stream_reset),
         )
+        // BUG-653：转码失败不再是终态 —— 清单可读、可立即重试（自愈循环的显式入口）。
+        .route(
+            "/api/media/transcode/failures",
+            get(list_transcode_failures),
+        )
+        .route(
+            "/api/media/transcode/repair",
+            axum::routing::post(repair_transcode_failures),
+        )
         .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
         .route("/api/media/items/by-refs", get(media_item_by_refs))
@@ -6163,11 +6172,15 @@ fn stream_mode_header(speed_hundredths: Option<u16>, fallback: &'static str) -> 
     }
 }
 
-// ─────────── 转码失败留痕（BUG-637） ───────────
+// ─────────── 转码失败留痕与自愈（BUG-637 / BUG-653） ───────────
 //
-// 病根：转码泵失败只写一行 `tracing::warn` 就把 `.part` 删掉。前端只知道「播不动」，
-// 服务端日志事后也翻不到（日志会滚动），于是同一集每次点都重试同一段坏路径、
+// 病根（BUG-637）：转码泵失败只写一行 `tracing::warn` 就把 `.part` 删掉。前端只知道
+// 「播不动」，服务端日志事后也翻不到（日志会滚动），于是同一集每次点都重试同一段坏路径、
 // 每次都失败 —— 用户描述为「一直无法缓存，后续一直出问题」，却没有任何状态可看。
+//
+// 病根（BUG-653）：那个状态**只是显示**。失败标记没有重试时间、没有次数，也没有任何
+// 后台循环去消费它；唯一的修复入口「重建缓存」跑的还是同一条 ffmpeg 命令 ⇒ 一次失败
+// 就把这条内容钉死。用户原话：「转码失败的视频一直就失败了,永远不会修复」。
 //
 // 落点选**代理目录里的标记文件**而不是数据库：
 //   · 与代理同生命周期、同目录，清理代理时天然一起清；
@@ -6175,54 +6188,115 @@ fn stream_mode_header(speed_hundredths: Option<u16>, fallback: &'static str) -> 
 //   · `probe=1` 一次 `stat` 就能答「这条内容上次转失败了吗」，不查表不加锁。
 const PROXY_FAIL_SUFFIX: &str = ".failed.json";
 
+/// 自动重试的退避阶梯（秒）：1m → 5m → 15m → 1h → 6h（封顶）。
+///
+/// 为什么封顶而不是放弃：转码失败的绝大多数成因是**瞬时**的（多任务抢占 CPU、
+/// 磁盘抖动、客户端断流把 ffmpeg 顶死触发 30s 无出流判定），一次失败不代表这条
+/// 内容永远转不了；但「永不放弃」又会让真的转不了的文件每 60s 烧一次 CPU。
+const RETRY_BACKOFF_SECS: [u64; 5] = [60, 300, 900, 3600, 21600];
+
+/// 陈旧 `.part` 的判定阈值：活着的转码每秒钟都在写，30 分钟没有 mtime 变化 = 没人写。
+const STALE_PART_SECS: u64 = 1800;
+
+/// 一条转码失败记录（落 `<content_key>.failed.json`）。
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct TranscodeFailure {
+    /// 首次失败时间（epoch 秒）。
+    #[serde(default)]
+    at: u64,
+    /// 最后一次失败原因（ffmpeg stderr 尾部，拿不到才退化到退出码）。
+    #[serde(default)]
+    reason: String,
+    /// 连续失败次数。成功即整份标记被删，所以它只增不减直到成功。
+    #[serde(default)]
+    attempts: u32,
+    /// 下一次自动重试时间（epoch 秒）。0 = 老格式（没有这个字段）⇒ 视为立即到期。
+    #[serde(default, rename = "nextAt")]
+    next_at: u64,
+    /// 关联条目（自愈循环靠它反查源文件）。旧标记没有 ⇒ 跳过，不猜。
+    #[serde(default, rename = "itemId")]
+    item_id: i64,
+}
+
 fn proxy_fail_path(proxy_dir: &std::path::Path, content_key: &str) -> std::path::PathBuf {
     proxy_dir.join(format!("{content_key}{PROXY_FAIL_SUFFIX}"))
 }
 
+fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 第 `attempts` 次失败之后等多久再试（`attempts` 从 1 起算）。
+fn retry_delay_secs(attempts: u32) -> u64 {
+    let idx = (attempts.max(1) as usize - 1).min(RETRY_BACKOFF_SECS.len() - 1);
+    RETRY_BACKOFF_SECS[idx]
+}
+
 /// 记下一条失败（尽力而为：写不下去也绝不打断转码主流程）。
+///
+/// 写之前先读旧记录：`attempts` 必须累加，否则退避永远停在第一档（每秒重试一次）。
 async fn record_transcode_failure(
     proxy_dir: &std::path::Path,
     content_key: &str,
+    item_id: i64,
     reason: &str,
 ) {
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let prev = read_failure_record(proxy_dir, content_key).await;
+    let attempts = prev.as_ref().map(|p| p.attempts).unwrap_or(0) + 1;
     // 只留最后一行 + 300 字符：ffmpeg 的 stderr 常常是「一大段 banner + 真正的错」。
     let tail: String = reason
         .lines()
+        .filter(|l| !l.trim().is_empty())
         .last()
         .unwrap_or(reason)
         .trim()
         .chars()
         .take(300)
         .collect();
-    let payload = serde_json::json!({ "at": at, "reason": tail });
-    let _ = tokio::fs::write(
-        proxy_fail_path(proxy_dir, content_key),
-        payload.to_string(),
-    )
-    .await;
+    let now = now_epoch_secs();
+    let payload = TranscodeFailure {
+        at: prev.map(|p| p.at).filter(|v| *v > 0).unwrap_or(now),
+        reason: tail,
+        attempts,
+        next_at: now + retry_delay_secs(attempts),
+        item_id,
+    };
+    if let Ok(body) = serde_json::to_string(&payload) {
+        let _ = tokio::fs::write(proxy_fail_path(proxy_dir, content_key), body).await;
+    }
 }
 
 async fn clear_transcode_failure(proxy_dir: &std::path::Path, content_key: &str) {
     let _ = tokio::fs::remove_file(proxy_fail_path(proxy_dir, content_key)).await;
 }
 
-async fn read_transcode_failure(
+/// 读一条失败记录。兼容只有 `{at, reason}` 的老标记（缺省字段用 Default 补）。
+async fn read_failure_record(
     proxy_dir: &std::path::Path,
     content_key: &str,
-) -> Option<String> {
+) -> Option<TranscodeFailure> {
     let body = tokio::fs::read_to_string(proxy_fail_path(proxy_dir, content_key))
         .await
         .ok()?;
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
-        if let Some(r) = v.get("reason").and_then(|x| x.as_str()) {
-            return Some(r.to_string());
+    match serde_json::from_str::<TranscodeFailure>(&body) {
+        Ok(mut r) => {
+            if r.reason.is_empty() {
+                r.reason = body.trim().chars().take(300).collect();
+            }
+            Some(r)
         }
+        // 非 JSON（早期直接写一句纯文本）也算一条失败，按老语义兜住。
+        Err(_) => Some(TranscodeFailure {
+            at: 0,
+            reason: body.trim().chars().take(300).collect(),
+            attempts: 1,
+            next_at: 0,
+            item_id: 0,
+        }),
     }
-    Some(body.trim().to_string())
 }
 
 /// ffmpeg 可执行文件名（平台差异只在这一个常量）。
@@ -6915,13 +6989,17 @@ async fn media_item_stream(
         };
         // BUG-637：连同「上次转码失败过吗」一起答 —— 详情页据此把那一条标红
         // 并给「重建缓存」入口，而不是让用户反复点一个必然失败的播放键。
-        let failure = read_transcode_failure(&proxy_dir, &content_key).await;
+        // BUG-653：再带上「第几次失败 / 下次自动重试什么时候」——
+        // 只在界面写「转码失败」等于告诉用户「这条死了」，而它其实在自愈队列里。
+        let failure = read_failure_record(&proxy_dir, &content_key).await;
         return Ok(Json(json!({
             "ready": ready,
             "duration": item.duration,
             "mode": mode,
             "failed": failure.is_some(),
-            "error": failure,
+            "error": failure.as_ref().map(|f| f.reason.clone()),
+            "attempts": failure.as_ref().map(|f| f.attempts).unwrap_or(0),
+            "retryAt": failure.as_ref().map(|f| f.next_at).unwrap_or(0),
         }))
         .into_response());
     }
@@ -6929,48 +7007,12 @@ async fn media_item_stream(
     // 0.5) 后台预烤（BUG-580）：代理已就绪直接返回 ready；否则触发一次 persist 转码
     // （落盘、不向本连接推流），立即返回 202。与播放**共用单飞表**：播放若在烤制中
     // 点开始，会 Role::Wait 直到落盘后取静态代理，不再经历实时冷转码卡顿。
-    // 设计意图：条目被打开（用户在看详情/海报）时即触发，首播命中静态代理。
+    //
+    // BUG-653：实现搬进 `start_compat_bake` —— 自愈循环必须与这里**同一份**代码，
+    // 否则「手动能烤、自动烤不出来」这种漂移迟早发生。
     if query.get("bake").map(String::as_str) == Some("1") {
-        if tokio::fs::metadata(&final_p).await.is_ok() {
-            return Ok(Json(json!({ "status": "ready" })).into_response());
-        }
-        let ff_set = read_ffmpeg_settings(&st.store).await;
-        if !ff_set.enabled {
-            return Ok(Json(json!({ "status": "disabled" })).into_response());
-        }
-        let ff_tool = match resolve_ffmpeg_tool_from(ff_set.manual_path.as_deref(), &st.store.data_dir()) {
-            Some(t) => t,
-            None => return Ok(Json(json!({ "status": "no_ffmpeg" })).into_response()),
-        };
-        let ffmpeg = PathBuf::from(&ff_tool.path);
-        let cfg = ffmpeg_config(&ffmpeg, &ff_set).await;
-        // 占单飞坑：已被别人（播放/另一次烤）认领 ⇒ 直接返回 baking，不重复 spawn。
-        match acquire_transcode_role(key.clone()) {
-            Role::Wait(_) => {
-                return Ok(Json(json!({ "status": "baking" })).into_response());
-            }
-            Role::Start(tx, slot) => {
-                // 丢弃响应接收端：pump 仍 persist 落盘，但字节不推给任何连接。
-                let (resp_tx, _resp_rx) =
-                    tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(32);
-                tokio::spawn(transcode_pump(
-                    ffmpeg,
-                    src,
-                    part_p,
-                    final_p,
-                    key,
-                    speed_hundredths,
-                    None,
-                    slot,
-                    tx,
-                    resp_tx,
-                    false,
-                    cfg,
-                    ff_set.proxy_max_bytes,
-                ));
-                return Ok(Json(json!({ "status": "baking" })).into_response());
-            }
-        }
+        let status = start_compat_bake(&st, id, speed_hundredths).await;
+        return Ok(Json(json!({ "status": status })).into_response());
     }
 
     let start_secs = parse_stream_start(&query, item.duration)?;
@@ -7213,6 +7255,321 @@ fn transcode_slots() -> &'static tokio::sync::Semaphore {
     TRANSCODE_SLOTS.get_or_init(|| tokio::sync::Semaphore::new(transcode_concurrency_limit()))
 }
 
+// ─────────── 转码自愈（BUG-653） ───────────
+//
+// 病根：转码失败只留一个标记 + 一颗红点，没有任何循环去消费它。用户原话
+// 「转码失败的视频一直就失败了,永远不会修复」——「重建缓存」跑的是同一条
+// ffmpeg 命令，对瞬时失败（多任务抢占、磁盘抖动、30s 无出流判定）等于没修。
+//
+// 这里的契约：
+//   · 失败记录自带 `nextAt`（退避阶梯见 `RETRY_BACKOFF_SECS`），到期才重试；
+//   · 重试走 `start_compat_bake`（与 `?bake=1` 同一份代码，行为不可能漂移）；
+//   · 重试**不依赖界面**：进程活着就在跑，用户不需要打开那一集；
+//   · 顺带清扫陈旧 `.part` —— 死掉的 `.part` 会让 `?probe=1` 永远报「正在生成」。
+/// 每个 tick 最多重试几条。低优先：自愈不该抢用户正在看的那一集的 CPU。
+const MAX_REPAIRS_PER_TICK: usize = 2;
+
+fn repair_enabled() -> bool {
+    std::env::var("ORIG_TG_TRANSCODE_REPAIR").map(|v| v != "0").unwrap_or(true)
+}
+
+fn repair_tick_secs() -> u64 {
+    std::env::var("ORIG_TG_REPAIR_TICK_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v >= 1)
+        .unwrap_or(60)
+}
+
+/// 触发一次「兼容代理」烤制（落盘、不推流），返回状态串 —— 与 `?bake=1` 的
+/// `{"status": ...}` 同源。**手动预烤与自愈循环必须共用这一个入口。**
+pub(crate) async fn start_compat_bake(
+    st: &Arc<AppState>,
+    id: i64,
+    speed_hundredths: Option<u16>,
+) -> &'static str {
+    let item = match st.store.get_media_item(id).await {
+        Ok(Some(i)) => i,
+        Ok(None) => return "no_item",
+        Err(_) => return "error",
+    };
+    let lib_root = st.store.library_root().await;
+    let download_root = st.store.download_root().await;
+    let src = match item
+        .file_path
+        .clone()
+        .and_then(|p| crate::cache::resolve_managed_path(&download_root, &lib_root, &p))
+    {
+        Some(p) => p,
+        None => return "no_file",
+    };
+    if tokio::fs::metadata(&src).await.is_err() {
+        return "no_file";
+    }
+    let proxy_dir = st.store.proxy_dir().await;
+    if tokio::fs::create_dir_all(&proxy_dir).await.is_err() {
+        return "error";
+    }
+    let content_key = proxy_content_key(item.content_hash.as_deref(), id);
+    let key = TranscodeKey {
+        item_id: id,
+        content_key: content_key.clone(),
+        speed_hundredths,
+    };
+    let variant = proxy_variant(&content_key, speed_hundredths);
+    let final_p = proxy_dir.join(&variant);
+    let part_p = proxy_dir.join(format!("{variant}.part"));
+    if tokio::fs::metadata(&final_p).await.is_ok() {
+        return "ready";
+    }
+    // ffmpeg 停用 / 找不到 ⇒ 不 spawn：这种情况下每次重试都必然失败，
+    // 只会把 attempts 推高、把「失败」做成噪声。
+    let ff_set = read_ffmpeg_settings(&st.store).await;
+    if !ff_set.enabled {
+        return "disabled";
+    }
+    let ff_tool = match resolve_ffmpeg_tool_from(ff_set.manual_path.as_deref(), &st.store.data_dir()) {
+        Some(t) => t,
+        None => return "no_ffmpeg",
+    };
+    let ffmpeg = PathBuf::from(&ff_tool.path);
+    let cfg = ffmpeg_config(&ffmpeg, &ff_set).await;
+    // 占单飞坑：已被别人（播放 / 另一次烤）认领 ⇒ 直接返回 baking，不重复 spawn。
+    match acquire_transcode_role(key.clone()) {
+        Role::Wait(_) => "baking",
+        Role::Start(tx, slot) => {
+            // 丢弃响应接收端：pump 仍 persist 落盘，但字节不推给任何连接。
+            let (resp_tx, _resp_rx) =
+                tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(32);
+            tokio::spawn(transcode_pump(
+                ffmpeg,
+                src,
+                part_p,
+                final_p,
+                key,
+                speed_hundredths,
+                None,
+                slot,
+                tx,
+                resp_tx,
+                false,
+                cfg,
+                ff_set.proxy_max_bytes,
+            ));
+            "baking"
+        }
+    }
+}
+
+/// 清扫陈旧 `.part`：活着的转码每秒钟都在写盘，30 分钟没有 mtime 变化 = 没人写。
+///
+/// 为什么必须清：`?probe=1` 只要看到 `.part` 就报 `mode:"part"`，界面读成
+/// 「正在生成缓存」—— 一个崩溃后残留的 `.part` 会让那一集**永远**显示在生成中。
+async fn sweep_stale_parts(proxy_dir: &std::path::Path) -> usize {
+    let mut swept = 0usize;
+    let Ok(mut rd) = tokio::fs::read_dir(proxy_dir).await else {
+        return 0;
+    };
+    while let Ok(Some(ent)) = rd.next_entry().await {
+        let name = ent.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".part") {
+            continue;
+        }
+        let age = match ent.metadata().await {
+            Ok(m) => m
+                .modified()
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            Err(_) => continue,
+        };
+        if age > STALE_PART_SECS && tokio::fs::remove_file(ent.path()).await.is_ok() {
+            swept += 1;
+            tracing::info!(
+                target: "orig_tg::transcode",
+                "swept stale .part {} (age {}s)",
+                name,
+                age
+            );
+        }
+    }
+    swept
+}
+
+/// 只推后重试时间、不累加 attempts（用于「这条内容现在根本没法重试」：源文件不在）。
+async fn defer_failure(
+    proxy_dir: &std::path::Path,
+    content_key: &str,
+    mut rec: TranscodeFailure,
+    reason: &str,
+) {
+    rec.reason = reason.chars().take(300).collect();
+    rec.next_at = now_epoch_secs() + RETRY_BACKOFF_SECS[RETRY_BACKOFF_SECS.len() - 1];
+    if let Ok(body) = serde_json::to_string(&rec) {
+        let _ = tokio::fs::write(proxy_fail_path(proxy_dir, content_key), body).await;
+    }
+}
+
+/// 一轮自愈：清扫陈旧 `.part` + 消费到期的失败标记。返回（重试数, 清扫数）。
+pub async fn transcode_repair_tick(st: &Arc<AppState>) -> (usize, usize) {
+    let proxy_dir = st.store.proxy_dir().await;
+    let swept = sweep_stale_parts(&proxy_dir).await;
+    if !repair_enabled() {
+        return (0, swept);
+    }
+    // ffmpeg 停用 ⇒ 一次都不试（每次必然失败，纯噪声）。
+    if !read_ffmpeg_settings(&st.store).await.enabled {
+        return (0, swept);
+    }
+    let now = now_epoch_secs();
+    let mut due: Vec<(String, TranscodeFailure)> = Vec::new();
+    if let Ok(mut rd) = tokio::fs::read_dir(&proxy_dir).await {
+        while let Ok(Some(ent)) = rd.next_entry().await {
+            let name = ent.file_name().to_string_lossy().to_string();
+            let Some(key) = name.strip_suffix(PROXY_FAIL_SUFFIX) else {
+                continue;
+            };
+            if let Some(rec) = read_failure_record(&proxy_dir, key).await {
+                // `nextAt == 0` = BUG-637 时代的老标记（没有这个字段）⇒ 视为到期。
+                if rec.next_at == 0 || rec.next_at <= now {
+                    due.push((key.to_string(), rec));
+                }
+            }
+        }
+    }
+    due.sort_by_key(|(_, r)| r.next_at);
+    due.truncate(MAX_REPAIRS_PER_TICK);
+    let mut retried = 0usize;
+    for (key, rec) in due {
+        if rec.item_id <= 0 {
+            // 老标记没有 itemId，无从反查源文件 —— 不猜，留给下一次播放覆盖。
+            continue;
+        }
+        match st.store.get_media_item(rec.item_id).await {
+            Ok(Some(item)) => {
+                // 条目内容可能已经换了（换源 / 换文件）⇒ 旧标记作废，不要拿它去烤新内容。
+                let cur_key = proxy_content_key(item.content_hash.as_deref(), rec.item_id);
+                if cur_key != key {
+                    let _ = tokio::fs::remove_file(proxy_fail_path(&proxy_dir, &key)).await;
+                    continue;
+                }
+                match start_compat_bake(st, rec.item_id, None).await {
+                    "baking" | "ready" => retried += 1,
+                    "no_file" => {
+                        defer_failure(
+                            &proxy_dir,
+                            &key,
+                            rec,
+                            "源文件不存在（需要重新缓存/重新下载）",
+                        )
+                        .await;
+                    }
+                    // disabled / no_ffmpeg 已在上面拦过；error 留给下一 tick。
+                    _ => {}
+                }
+            }
+            // 条目被删 ⇒ 标记也一并作废。
+            _ => {
+                let _ = tokio::fs::remove_file(proxy_fail_path(&proxy_dir, &key)).await;
+            }
+        }
+    }
+    (retried, swept)
+}
+
+/// 启动自愈循环（BUG-653）。进程活着就一直在跑 —— 这是「失败不再是终态」的兑现。
+pub fn spawn_transcode_repair_loop(st: Arc<AppState>) {
+    if !repair_enabled() {
+        eprintln!("[tg] transcode self-repair disabled (ORIG_TG_TRANSCODE_REPAIR=0)");
+        return;
+    }
+    let every = repair_tick_secs();
+    tokio::spawn(async move {
+        // 让启动期的库迁移 / 登录扫描先跑完，别和它们抢 IO。
+        tokio::time::sleep(std::time::Duration::from_secs(every.min(5))).await;
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(every));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            let (retried, swept) = transcode_repair_tick(&st).await;
+            if retried > 0 || swept > 0 {
+                tracing::info!(
+                    target: "orig_tg::transcode",
+                    "self-repair tick: {retried} retried, {swept} stale .part swept"
+                );
+            }
+        }
+    });
+}
+
+/// `GET /api/media/transcode/failures` —— 全部失败清单（含原因 / 次数 / 下次重试）。
+async fn list_transcode_failures(
+    State(st): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let proxy_dir = st.store.proxy_dir().await;
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    if let Ok(mut rd) = tokio::fs::read_dir(&proxy_dir).await {
+        while let Ok(Some(ent)) = rd.next_entry().await {
+            let name = ent.file_name().to_string_lossy().to_string();
+            let Some(key) = name.strip_suffix(PROXY_FAIL_SUFFIX) else {
+                continue;
+            };
+            if let Some(rec) = read_failure_record(&proxy_dir, key).await {
+                out.push(serde_json::json!({
+                    "contentKey": key,
+                    "itemId": rec.item_id,
+                    "at": rec.at,
+                    "reason": rec.reason,
+                    "attempts": rec.attempts,
+                    "nextAt": rec.next_at,
+                }));
+            }
+        }
+    }
+    out.sort_by_key(|v| v.get("nextAt").and_then(|x| x.as_u64()).unwrap_or(0));
+    Ok(Json(serde_json::json!({
+        "items": out,
+        "repairEnabled": repair_enabled(),
+        "tickSecs": repair_tick_secs(),
+    })))
+}
+
+/// `POST /api/media/transcode/repair` —— 立即重试全部（把 nextAt 归零后跑一轮）。
+///
+/// 与自愈循环同一个函数；返回本轮实际重试数与清扫数，界面无需猜。
+async fn repair_transcode_failures(
+    State(st): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let proxy_dir = st.store.proxy_dir().await;
+    let mut forced = 0usize;
+    if let Ok(mut rd) = tokio::fs::read_dir(&proxy_dir).await {
+        while let Ok(Some(ent)) = rd.next_entry().await {
+            let name = ent.file_name().to_string_lossy().to_string();
+            let Some(key) = name.strip_suffix(PROXY_FAIL_SUFFIX) else {
+                continue;
+            };
+            if let Some(mut rec) = read_failure_record(&proxy_dir, key).await {
+                rec.next_at = 0;
+                if let Ok(body) = serde_json::to_string(&rec) {
+                    if tokio::fs::write(proxy_fail_path(&proxy_dir, key), body)
+                        .await
+                        .is_ok()
+                    {
+                        forced += 1;
+                    }
+                }
+            }
+        }
+    }
+    let (retried, swept) = transcode_repair_tick(&st).await;
+    Ok(Json(serde_json::json!({
+        "forced": forced,
+        "retried": retried,
+        "swept": swept,
+    })))
+}
+
 #[allow(clippy::too_many_arguments)]
 /// `POST /api/media/items/:id/stream/reset`（BUG-637）：**重建缓存**。
 ///
@@ -7300,6 +7657,17 @@ async fn transcode_pump(
     if let Some(parent) = part_p.parent() {
         if let Err(e) = tokio::fs::create_dir_all(parent).await {
             tracing::error!(target: "orig_tg::transcode", "item {id}: create proxy dir failed: {e}");
+            // BUG-653：这类失败此前**连标记都不写**（只 finish 就返回）⇒ 界面上完全
+            // 不可见，重试也无从谈起。写不了标记是磁盘本身有问题，尽力而为。
+            if let Some(dir) = fail_dir.as_deref() {
+                record_transcode_failure(
+                    dir,
+                    &content_key,
+                    id,
+                    &format!("create proxy dir failed: {e}"),
+                )
+                .await;
+            }
             finish(false);
             return;
         }
@@ -7402,7 +7770,7 @@ async fn transcode_pump(
         Err(e) => {
             tracing::error!(target: "orig_tg::transcode", "item {id}: spawn ffmpeg failed: {e}");
             if let Some(dir) = fail_dir.as_deref() {
-                record_transcode_failure(dir, &content_key, &format!("spawn ffmpeg failed: {e}"))
+                record_transcode_failure(dir, &content_key, id, &format!("spawn ffmpeg failed: {e}"))
                     .await;
             }
             finish(false);
@@ -7410,8 +7778,16 @@ async fn transcode_pump(
         }
     };
     let mut stdout = child.stdout.take().expect("stdout was piped");
-    // stderr 必须持续排干（管道写满会卡死 ffmpeg），失败原因落日志
-    if let Some(stderr) = child.stderr.take() {
+    // stderr 必须持续排干（管道写满会卡死 ffmpeg）。
+    //
+    // BUG-653：这里原来只把 stderr 写进 `tracing::warn` —— 日志会滚动，落在失败标记里的
+    // 只有 `ffmpeg exited: exit status: 1`，等于「失败了但不知道为什么」。真正的错在
+    // stderr 尾部（例如 `Invalid data found` / `Could not find codec`），所以把尾部
+    // 缓进一个共享槽，进程非正常退出时把它写进失败记录。
+    let stderr_tail: std::sync::Arc<std::sync::Mutex<String>> =
+        std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let stderr_task = child.stderr.take().map(|stderr| {
+        let sink = stderr_tail.clone();
         tokio::spawn(async move {
             let mut s = stderr;
             let mut buf = Vec::new();
@@ -7420,17 +7796,30 @@ async fn transcode_pump(
                 .read_to_end(&mut buf)
                 .await;
             let msg = String::from_utf8_lossy(&buf);
+            if let Ok(mut slot) = sink.lock() {
+                *slot = msg.trim().to_string();
+            }
             if !msg.trim().is_empty() {
                 tracing::warn!(target: "orig_tg::transcode", "ffmpeg stderr: {}", msg.trim());
             }
-        });
-    }
+        })
+    });
     // `.part` 只为可缓存的正式代理而写；锚点 live-only 流不落盘。
     let mut file = if persist {
         match tokio::fs::File::create(&part_p).await {
             Ok(f) => Some(f),
             Err(e) => {
                 tracing::error!(target: "orig_tg::transcode", "item {id}: create .part failed: {e}");
+                // BUG-653：同上 —— 此前这类失败在界面上不存在。
+                if let Some(dir) = fail_dir.as_deref() {
+                    record_transcode_failure(
+                        dir,
+                        &content_key,
+                        id,
+                        &format!("create .part failed: {e}"),
+                    )
+                    .await;
+                }
                 finish(false);
                 return;
             }
@@ -7465,6 +7854,7 @@ async fn transcode_pump(
                     record_transcode_failure(
                         dir,
                         &content_key,
+                        id,
                         &format!("ffmpeg produced no output for {:.0}s", stall_limit.as_secs_f32()),
                     )
                     .await;
@@ -7542,8 +7932,22 @@ async fn transcode_pump(
                 if persist {
                     let _ = tokio::fs::remove_file(&part_p).await;
                 }
+                // BUG-653：等 stderr 排干（进程已退出，最多再等 500ms），把真正的错
+                // 取出来 —— 只记退出码等于「失败了但不知道原因」。
+                if let Some(t) = stderr_task {
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), t).await;
+                }
+                let tail = stderr_tail
+                    .lock()
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default();
+                let reason = if tail.is_empty() {
+                    format!("ffmpeg exited: {s}")
+                } else {
+                    format!("ffmpeg exited: {s} :: {tail}")
+                };
                 if let Some(dir) = fail_dir.as_deref() {
-                    record_transcode_failure(dir, &content_key, &format!("ffmpeg exited: {s}")).await;
+                    record_transcode_failure(dir, &content_key, id, &reason).await;
                 }
             }
             Err(e) => {
@@ -7552,7 +7956,7 @@ async fn transcode_pump(
                     let _ = tokio::fs::remove_file(&part_p).await;
                 }
                 if let Some(dir) = fail_dir.as_deref() {
-                    record_transcode_failure(dir, &content_key, &format!("wait ffmpeg failed: {e}"))
+                    record_transcode_failure(dir, &content_key, id, &format!("wait ffmpeg failed: {e}"))
                         .await;
                 }
             }
@@ -8974,6 +9378,84 @@ mod tests {
     // BUG-129：409 判据要直接调 handler（状态码与错误信息都只在 handler 层可见）。
     use super::add_media_episode;
     use super::EpisodeReq;
+    use super::defer_failure;
+    use super::read_failure_record;
+    use super::record_transcode_failure;
+    use super::retry_delay_secs;
+    use super::RETRY_BACKOFF_SECS;
+
+    // ── BUG-653：转码失败必须自带重试计划 ────────────────────────────────
+    //
+    // 缺陷形态是「失败标记只有 {at, reason}」⇒ 没有任何消费方可重试。
+    //
+    // 反向证伪：把 `retry_delay_secs` 改成恒返回 60 ⇒ 第一条断言变红；
+    // 把 `record_transcode_failure` 里的 `attempts` 改成恒 1 ⇒ 第二条断言变红
+    // （退避会永远停在第一档，等于每 60s 重烤一次、永不上台阶）。
+    #[test]
+    fn bug653_retry_ladder_is_monotonic_and_capped() {
+        let ladder: Vec<u64> = (1u32..=7).map(retry_delay_secs).collect();
+        assert_eq!(ladder[0], RETRY_BACKOFF_SECS[0], "首次失败必须先等最短一档");
+        assert!(
+            ladder.windows(2).all(|w| w[0] <= w[1]),
+            "退避必须单调不减，实测 {ladder:?}"
+        );
+        assert_eq!(
+            *ladder.last().unwrap(),
+            RETRY_BACKOFF_SECS[RETRY_BACKOFF_SECS.len() - 1],
+            "超过阶梯长度必须封顶，不能无限增长"
+        );
+        assert!(ladder[1] > ladder[0], "第二档必须比第一档长，否则等于没有退避");
+    }
+
+    #[tokio::test]
+    async fn bug653_failure_record_accumulates_attempts_and_pushes_next_at() {
+        let dir = std::env::temp_dir().join(format!(
+            "orighub-bug653-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = "testkey";
+
+        record_transcode_failure(&dir, key, 42, "first\nboom line").await;
+        let first = read_failure_record(&dir, key).await.expect("必须能读回");
+        assert_eq!(first.attempts, 1);
+        assert_eq!(first.item_id, 42, "自愈循环全靠这个字段反查源文件");
+        assert_eq!(first.reason, "boom line", "只留最后一行非空 stderr");
+        assert!(first.next_at > first.at, "必须排下一次重试");
+
+        record_transcode_failure(&dir, key, 42, "second").await;
+        let second = read_failure_record(&dir, key).await.expect("必须能读回");
+        assert_eq!(second.attempts, 2, "重复失败必须累加次数，否则永远停在第一档");
+        assert!(
+            second.next_at > first.next_at,
+            "第 2 次必须比第 1 次排得更远（{} vs {}）",
+            second.next_at,
+            first.next_at
+        );
+        assert_eq!(second.at, first.at, "首次失败时间不该被后来的失败覆盖");
+
+        // 源文件不在时只推后、不累加（否则「没源可烤」会把 attempts 冲到上限）。
+        defer_failure(&dir, key, second.clone(), "源文件不存在").await;
+        let deferred = read_failure_record(&dir, key).await.unwrap();
+        assert_eq!(deferred.attempts, second.attempts, "defer 不得累加次数");
+        assert!(deferred.next_at > second.next_at);
+
+        // BUG-637 时代的老标记（只有 at/reason）必须仍能读出来，否则存量失败没人管。
+        std::fs::write(
+            dir.join(format!("{key}2.failed.json")),
+            r#"{"at":1700000000,"reason":"legacy"}"#,
+        )
+        .unwrap();
+        let legacy = read_failure_record(&dir, "testkey2").await.expect("老格式必须兼容");
+        assert_eq!(legacy.reason, "legacy");
+        assert_eq!(legacy.item_id, 0, "老标记没有 itemId，自愈循环据此跳过而不是瞎猜");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // ── BUG-291：代理文件名必须带编码档位指纹 ─────────────────────────────
 

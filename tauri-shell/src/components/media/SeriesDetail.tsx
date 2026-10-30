@@ -21,6 +21,7 @@ import type {
 import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag, ItemFormat } from '../../api/media'
 import {
   backfillContentHashes,
+  bakeMediaItem,
   getSeriesManifest,
   mediaItemStreamUrl,
   mediaItemUrl,
@@ -342,12 +343,18 @@ export function SeriesDetail(props: {
    * 中间出错了,后续一直出问题,我感觉这个状态需要标出来」。
    *
    * 引擎在转码失败时留下 `<content_key>.failed.json`，`?probe=1` 会把它读回来。
-   * 这里按 `itemId → 失败原因` 记账：
+   * 这里按 `itemId → 失败信息` 记账：
    *   · 聚焦到哪一集就探哪一集（一次一个请求，不做 N+1 全量扫描）；
    *   · 探到失败 ⇒ 右栏出红色徽标 + 「重建缓存」按钮，选集行出红点；
    *   · 一旦重建成功 ⇒ 立刻删掉这条记录（红点与徽标同时消失）。
+   *
+   * BUG-653（用户 2026-10-31）：「转码失败的视频一直就失败了,永远不会修复」。
+   * 引擎补了自愈循环（退避重试），界面必须把这个事实说出来 —— 只写「转码失败」
+   * 等于告诉用户「这条死了」，而它其实排在重试队列里。所以记录里带上
+   * `attempts` / `retryAt`，显示成「第 N 次失败 · 下次 14:32 自动重试」。
    */
-  const [transcodeFail, setTranscodeFail] = useState<Record<number, string | null>>({})
+  type TranscodeFailInfo = { reason: string | null; attempts: number; retryAt: number }
+  const [transcodeFail, setTranscodeFail] = useState<Record<number, TranscodeFailInfo>>({})
 
   /**
    * BUG-641（用户 2026-10-31 第 6 条）：「集介绍要设置上限, 下面加上...展开缩起,
@@ -638,7 +645,7 @@ export function SeriesDetail(props: {
       if (!alive || !r) return
       setTranscodeFail((m) => {
         const next = { ...m }
-        if (r.failed) next[id] = r.error
+        if (r.failed) next[id] = { reason: r.error, attempts: r.attempts, retryAt: r.retryAt }
         else delete next[id]
         return next
       })
@@ -648,7 +655,13 @@ export function SeriesDetail(props: {
     }
   }, [cur?.itemId])
 
-  /** BUG-637：重建缓存（删代理产物 + 失败标记），成功后清掉本地红点/徽标。 */
+  /**
+   * BUG-637：重建缓存（删代理产物 + 失败标记），成功后清掉本地红点/徽标。
+   *
+   * BUG-653：删完必须**立刻重烤**。旧实现只删不烤，用户点完「重建缓存」界面看起来好了，
+   * 实际要等他再点一次播放才动 —— 而自愈循环那时也没标记可消费。清标记 + 触发烤制
+   * 是同一个动作的两半，拆开就是「点了没反应」。
+   */
   const rebuildTranscode = async () => {
     const id = cur?.itemId
     if (!id) return
@@ -662,6 +675,7 @@ export function SeriesDetail(props: {
       delete next[id]
       return next
     })
+    void bakeMediaItem(id)
   }
 
   /** 播放下标必须相对 `detail.episodes`（父层 `episodesToItems` 用的是全量序列） */
@@ -1979,15 +1993,40 @@ export function SeriesDetail(props: {
                   {cur.title || t('media.episode.untitled', undefined, '未命名')}
                 </h3>
                 {/* BUG-637：转码失败徽标 + 重建入口（只在探到失败时出现）。
-                    「一直无法缓存」的可见化：用户不必再靠反复点击去猜。 */}
+                    「一直无法缓存」的可见化：用户不必再靠反复点击去猜。
+                    BUG-653：补「第几次 / 下次什么时候自动重试」——
+                    只说「转码失败」等于宣判死刑，而引擎其实在按退避阶梯自己重试。 */}
                 {transcodeFail[cur.itemId] !== undefined ? (
                   <span
                     className="flex shrink-0 items-center gap-1 rounded border border-destructive/50 bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive"
-                    title={transcodeFail[cur.itemId] || undefined}
+                    title={transcodeFail[cur.itemId]?.reason || undefined}
                     data-testid="episode-transcode-failed"
+                    data-attempts={transcodeFail[cur.itemId]?.attempts || 0}
+                    data-retry-at={transcodeFail[cur.itemId]?.retryAt || 0}
                   >
                     <AlertTriangle className="h-3 w-3" />
                     {t('media.episode.transcodeFailed', undefined, '转码失败')}
+                    {(transcodeFail[cur.itemId]?.attempts || 0) > 0 ? (
+                      <span data-testid="episode-transcode-attempts">
+                        {t('media.episode.transcodeAttempts', {
+                          n: transcodeFail[cur.itemId]?.attempts || 0,
+                        })}
+                      </span>
+                    ) : null}
+                    {(transcodeFail[cur.itemId]?.retryAt || 0) > 0 ? (
+                      <span
+                        className="text-destructive/80"
+                        data-testid="episode-transcode-retry-at"
+                      >
+                        {t('media.episode.transcodeRetryAt', {
+                          time: new Date((transcodeFail[cur.itemId]?.retryAt || 0) * 1000)
+                            .toLocaleTimeString(undefined, {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            }),
+                        })}
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       onClick={(e) => {

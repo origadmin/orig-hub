@@ -589,10 +589,17 @@ export interface StreamProbeResult {
   /**
    * BUG-637：这条内容**上一次转码是否失败**（引擎侧 `<content_key>.failed.json` 标记）。
    * 失败是持久的：不重建缓存就会一直失败，所以必须能被界面读出来。
+   *
+   * BUG-653：失败**不再是终态** —— 引擎有一条自愈循环按退避阶梯自己重试，
+   * 所以界面除了「失败了」还要说「第几次、下次什么时候」。
    */
   failed: boolean
   /** 失败原因（引擎截断后的最后一行 ffmpeg 输出），成功/无记录时为 null。 */
   error: string | null
+  /** 连续失败次数（0 = 从未失败）。 */
+  attempts: number
+  /** 下一次自动重试的时间（epoch 秒，0 = 没有排期）。 */
+  retryAt: number
 }
 
 export async function probeMediaStream(streamUrl: string): Promise<StreamProbeResult | null> {
@@ -609,12 +616,16 @@ export async function probeMediaStream(streamUrl: string): Promise<StreamProbeRe
     if (typeof data.ready !== 'boolean') return null
     const failed = (data as { failed?: unknown }).failed === true
     const err = (data as { error?: unknown }).error
+    const attempts = (data as { attempts?: unknown }).attempts
+    const retryAt = (data as { retryAt?: unknown }).retryAt
     return {
       ready: data.ready,
       duration: typeof data.duration === 'number' && data.duration > 0 ? data.duration : null,
       mode: data.mode === 'proxy' || data.mode === 'part' || data.mode === 'none' ? data.mode : 'none',
       failed,
       error: failed && typeof err === 'string' && err.trim() ? err : null,
+      attempts: typeof attempts === 'number' && attempts > 0 ? attempts : 0,
+      retryAt: typeof retryAt === 'number' && retryAt > 0 ? retryAt : 0,
     }
   } catch {
     return null

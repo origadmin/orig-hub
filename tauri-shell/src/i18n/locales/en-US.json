@@ -1325,5 +1325,7 @@
   "tools.ytdlpEnabled": "Enable yt-dlp (registration)",
   "tools.ytdlpEnabledHint": "Registration only; not wired into the download flow yet.",
   "tools.ytdlpPath": "yt-dlp path",
-  "tools.ytdlpBoundary": "Capability boundary: yt-dlp is NOT wired into the download flow yet -- configuring it here will not download from video sites; integration ships separately."
+  "tools.ytdlpBoundary": "Capability boundary: yt-dlp is NOT wired into the download flow yet -- configuring it here will not download from video sites; integration ships separately.",
+  "media.episode.transcodeAttempts": "attempt {n}",
+  "media.episode.transcodeRetryAt": "retry {time}"
 }

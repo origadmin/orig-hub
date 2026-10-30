@@ -494,7 +494,7 @@ async fn main() {
         }
     }
 
-    let app = routes::router(state).layer(
+    let app = routes::router(state.clone()).layer(
         tower_http::cors::CorsLayer::new()
             .allow_origin(origins)
             // 媒体资料库用到 PATCH（改标题/封面/剧集元数据）与 PUT（重设标签集合）；
@@ -521,6 +521,11 @@ async fn main() {
         "orig-tg listening on http://{addr} (mode={} mock={mock})",
         availability.label()
     );
+
+    // BUG-653：转码自愈循环。用户原话「转码失败的视频一直就失败了,永远不会修复」——
+    // 失败标记此前只有界面在消费，没有任何东西会重试。循环放在 serve 之前启动：
+    // 它自己 sleep 首轮，不会拖慢监听。
+    routes::spawn_transcode_repair_loop(state.clone());
 
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("[fatal] server error: {e}");
