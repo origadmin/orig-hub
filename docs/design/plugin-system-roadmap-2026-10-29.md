@@ -39,6 +39,9 @@ supersedes: 无（首次成文；与 module-restructure-2026-10-13/tasks.md §M7
 - `docs/design/module-restructure-2026-10-13/tasks.md` §M7（T01–T04）是插件化框架的**首个**任务分解，其 T01/T02 被本计划 M-P1 吸收，T03（动态导航位）、T04（TG 多账户）保持原计划排期不变，不受本计划影响。
 - ffmpeg 实施规格源 `docs/design/engine-lock-thread-ffmpeg-2026-10-13.md` §3（ELT-T05/ELT-T06）继续有效，M-P2 执行时以它为技术细节真源、以本文为排期与判据真源。
 - B 通道载荷契约以 `docs/standards/data-refresh.md` §4.1 为准；本计划不重复定义载荷。
+- **插件包/安装标准与 DB 分离**见 `docs/design/plugin-standalone-and-db-separation-2026-10-30.md`
+  （补本计划未覆盖的：`plugin.toml` 清单、磁盘发现、安装/卸载端点、动态导航+声明式渲染器、
+  `app_data_dir`/`plugin_data_dir` 去耦合与 TG 目录迁移）。
 
 ## M-P4 拍板清单（2026-10-29 入档，同日拍板完成，全部闭合）
 
