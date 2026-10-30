@@ -32,6 +32,7 @@
 - 二进制（sidecar `*.exe`、`target/`、`dist/`、`node_modules/`、`/bin`、`/data`）**绝不入库**（已由根 `.gitignore` 覆盖）。
 - **提交要快（2026-10-26 用户裁定）**：提交期只跑毫秒级目录污染检查，**不在提交时跑 `check-bugs` / `check-decisions`，也不跑构建**。登记/决策门禁与构建属「编码完成、推送/交付前」的闸门，由 `pre-push` 与 CI 执行；本地提交不应被内容门禁或构建拖慢。
 - 交付/推送前确保 `cargo build`（engine）与 `npm run build`（shell 前端）通过。
+- **交付定义（BUG-589，2026-10-30 用户裁定「改了相当于没改」）**：改动的交付以 `bin/` 产物更新为准，**不以 5180 dev 页生效为准**（壳是编译期内嵌 `dist` 的，dev 页生效 ≠ 用户应用生效）。前端/引擎改动交付必经 `scripts/deliver.sh`（重打壳/重建引擎 → 落 `bin/`）；任何「已交付」汇报前 `scripts/check-delivery.py` 必须 PASS —— FAIL 即改动未送达，禁止汇报完成。
 - 不 `--no-verify` 跳过钩子，除非显式授权。
 
 ## 3. 缺陷追踪
