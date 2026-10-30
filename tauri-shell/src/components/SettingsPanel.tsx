@@ -414,6 +414,8 @@ export function SettingsPanel({
   const [connErr, setConnErr] = useState<string | null>(null)
   /** 分类规则上次成功落盘的快照（序列化），用于去重与防自激。 */
   const classifySavedRef = useRef<string>('')
+  /** 分类规则上次成功落盘的**内容**（失败回滚用；判据 3 要求回滚而不只是报错）。 */
+  const classifySavedStateRef = useRef<{ e: boolean; rows: CategoryRow[] } | null>(null)
   const [classifyLoaded, setClassifyLoaded] = useState(false)
   // 默认主网卡名（自动识别），用于外部展示
   const [autoPrimary, setAutoPrimary] = useState<string | null>(null)
@@ -539,8 +541,16 @@ export function SettingsPanel({
     getConfig()
       .then((cfg) => {
         const merged = { ...BUILTIN_CLASSIFY, ...cfg.classify_rules }
+        const rows = toCategories(merged)
         setAutoClassify(cfg.classify_enabled)
-        setCategories(toCategories(merged))
+        setCategories(rows)
+        // BUG-599：把读回来的值当作「已落盘」的基准 —— 否则即时保存的 effect 会把
+        // 「首次加载」当成一次编辑，一进设置页就先 PUT 一次。
+        classifySavedRef.current = JSON.stringify({
+          e: cfg.classify_enabled,
+          c: rows.map((c) => [c.category, c.exts]),
+        })
+        classifySavedStateRef.current = { e: cfg.classify_enabled, rows }
       })
       .catch(() => {
         // daemon 不可达：回退内置默认展示
@@ -735,8 +745,8 @@ export function SettingsPanel({
     }
     try {
       const res = await saveClassifyConfig({ enabled: autoClassify, rules: map })
-      setAutoClassify(res.classify_enabled)
       const nextRows = toCategories(res.classify_rules)
+      setAutoClassify(res.classify_enabled)
       setCategories(nextRows)
       // BUG-599：回包即「已落盘」的形态 —— 把快照同步成它，否则上面那个去重 effect
       // 会把「回包导致的 state 变化」当成一次新编辑，再 PUT 一次（自激）。
@@ -744,7 +754,14 @@ export function SettingsPanel({
         e: res.classify_enabled,
         c: nextRows.map((c) => [c.category, c.exts]),
       })
+      classifySavedStateRef.current = { e: res.classify_enabled, rows: nextRows }
     } catch (e) {
+      // 判据 3：失败必须**回滚**，不能留「界面新值 / 引擎旧值」的分裂态。
+      const prev = classifySavedStateRef.current
+      if (prev) {
+        setAutoClassify(prev.e)
+        setCategories(prev.rows)
+      }
       setClassifyErr(e instanceof Error ? e.message : String(e))
     } finally {
       setClassifyBusy(false)
@@ -972,7 +989,8 @@ export function SettingsPanel({
     })
     if (payload === classifySavedRef.current) return
     const timer = window.setTimeout(() => {
-      classifySavedRef.current = payload
+      // 快照只在**成功后**才更新（`persistClassify` 里写），否则请求失败会被记成
+      // 「已落盘」—— 界面显示新规则、引擎还是旧的，且再也不会重试。
       void persistClassify()
     }, 400)
     return () => window.clearTimeout(timer)
