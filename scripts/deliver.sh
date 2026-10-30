@@ -42,6 +42,12 @@ echo "== [3/4] tauri 打壳（内嵌 dist）"
 echo "== [4/4] 产物落 bin/"
 SRC_EXE="tauri-shell/src-tauri/target/release/orig-hub.exe"
 [[ -f "$SRC_EXE" ]] && cp -f "$SRC_EXE" bin/orig-hub.exe
+# 独立引擎二进制：dev 栈（dev_services.py）与直接引擎部署都从 bin/ 取，必须同步刷新，
+# 否则 dev 栈永远跑旧引擎（BUG-589「改了没改」在引擎侧再现）。
+for b in orig-daemon orig-tg; do
+  SRC_BIN="download-engine/target/release/${b}.exe"
+  [[ -f "$SRC_BIN" ]] && cp -f "$SRC_BIN" "bin/${b}.exe"
+done
 for f in tauri-shell/src-tauri/target/release/bundle/nsis/*.exe \
          tauri-shell/src-tauri/target/release/bundle/msi/*.msi; do
   [[ -f "$f" ]] && cp -f "$f" bin/
