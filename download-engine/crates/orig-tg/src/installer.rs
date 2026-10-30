@@ -1,0 +1,308 @@
+//! 受管组件安装器（BUG-581）：ffmpeg / yt-dlp 的「点击安装 → 自动下载 → 落位」。
+//!
+//! 落点复用 [`crate::routes::app_bin_dir`]（解析链第 4 优先位
+//! `%LocalAppData%\OrigHub\bin`），**不改解析链**；装完下一次 `tools_payload`
+//! 从磁盘探测即命中 `managed` 来源，`installed` 翻转。
+//!
+//! 设计约束（来自 D2-A 裁定）：
+//! - 分发源是滚动「latest」构建，无稳定 sha256 可钉 ⇒ 以**功能性自检**
+//!   （`<bin>/ffmpeg.exe -version` 退出 0）作为完整性闸门；预留
+//!   `ORIG_FFMPEG_SHA256` / `ORIG_YTDLP_SHA256` 环境变量钉值校验位（供应链信任闭环）。
+//! - 代理：reqwest 默认读 `HTTPS_PROXY/HTTP_PROXY/ALL_PROXY/SOCKS_PROXY` 系统代理；
+//!   另支持 `ORIG_DOWNLOAD_PROXY`（socks5/http）显式覆盖（本机 SOCKS5 127.0.0.1:7897）。
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde_json::json;
+
+/// win64 分发源（产品即 Windows Tauri 应用，落 win64 构建）。
+pub const FFMPEG_URL: &str =
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+pub const YTDLP_URL: &str =
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+
+/// 安装状态机（模块级单例，无需穿过 AppState）。
+#[derive(Clone)]
+pub struct InstallProgress {
+    pub status: String, // idle | downloading | extracting | verifying | done | error
+    pub downloaded: u64,
+    pub total: u64,
+    pub error: Option<String>,
+}
+
+static STATES: OnceLock<Mutex<HashMap<String, Arc<Mutex<InstallProgress>>>>> = OnceLock::new();
+
+fn states() -> &'static Mutex<HashMap<String, Arc<Mutex<InstallProgress>>>> {
+    STATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn state_for(id: &str) -> Arc<Mutex<InstallProgress>> {
+    let mut g = states().lock().unwrap();
+    g.entry(id.to_string())
+        .or_insert_with(|| {
+            Arc::new(Mutex::new(InstallProgress {
+                status: "idle".to_string(),
+                downloaded: 0,
+                total: 0,
+                error: None,
+            }))
+        })
+        .clone()
+}
+
+/// GET /api/tools/:id/install —— 轮询当前安装态。
+pub fn install_status_json(id: &str) -> serde_json::Value {
+    let s = state_for(id).lock().unwrap().clone();
+    json!({
+        "id": id,
+        "status": s.status,
+        "downloaded": s.downloaded,
+        "total": s.total,
+        "error": s.error,
+    })
+}
+
+/// POST /api/tools/:id/install —— 触发安装；已在下载/解压/自检中则复用当前态，不双启。
+///
+/// `proxy` = 引擎自身代理配置（`Config::proxy`，daemon 经 `ORIG_TG_PROXY` 注入）——
+/// 与 TG 链路同一份真源；None 时回落 `ORIG_DOWNLOAD_PROXY` env，再回落系统代理 env。
+pub async fn start_install(id: &str, proxy: Option<String>) -> serde_json::Value {
+    let st = state_for(id);
+    {
+        let g = st.lock().unwrap();
+        if matches!(g.status.as_str(), "downloading" | "extracting" | "verifying") {
+            return install_status_json(id);
+        }
+    }
+    let (url, is_zip, targets): (&str, bool, &[&str]) = match id {
+        "ffmpeg" => (FFMPEG_URL, true, &["ffmpeg.exe", "ffprobe.exe"]),
+        "ytdlp" => (YTDLP_URL, false, &["yt-dlp.exe"]),
+        _ => {
+            return json!({ "id": id, "status": "error", "error": format!("unknown tool {id}") });
+        }
+    };
+    {
+        let mut g = st.lock().unwrap();
+        g.status = "downloading".to_string();
+        g.downloaded = 0;
+        g.total = 0;
+        g.error = None;
+    }
+    let id2 = id.to_string();
+    let st2 = st.clone();
+    tokio::spawn(async move {
+        if let Err(e) = run_install(&id2, url, is_zip, targets, proxy.as_deref(), &st2).await {
+            let mut g = st2.lock().unwrap();
+            g.status = "error".to_string();
+            g.error = Some(e);
+        }
+    });
+    install_status_json(id)
+}
+
+async fn run_install(
+    id: &str,
+    url: &str,
+    is_zip: bool,
+    targets: &[&str],
+    proxy: Option<&str>,
+    st: &Arc<Mutex<InstallProgress>>,
+) -> Result<(), String> {
+    let bin = crate::routes::app_bin_dir(
+        std::env::var("LOCALAPPDATA").ok().as_deref(),
+        std::env::var("USERPROFILE").ok().as_deref(),
+    )
+    .ok_or_else(|| {
+        "无法确定受管 bin 目录（LOCALAPPDATA/USERPROFILE 均缺失）".to_string()
+    })?;
+    tokio::fs::create_dir_all(&bin)
+        .await
+        .map_err(|e| format!("创建 bin 目录失败：{e}"))?;
+
+    let part = bin.join(format!(".{id}.part"));
+
+    // 1) 下载（流式 + 进度）
+    let client = build_client(proxy)?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("发起下载请求失败：{e}"))?
+        .error_for_status()
+        .map_err(|e| format!("下载响应错误：{e}"))?;
+    let total = resp.content_length().unwrap_or(0);
+    {
+        let mut g = st.lock().unwrap();
+        g.total = total;
+    }
+    let bytes = download_with_progress(resp, &part, st).await?;
+
+    // 2) 落位（ffmpeg=解 zip；yt-dlp=单 exe 改名）
+    {
+        let mut g = st.lock().unwrap();
+        g.status = "extracting".to_string();
+    }
+    if is_zip {
+        let bin2 = bin.clone();
+        let targets2: Vec<String> = targets.iter().map(|s| s.to_string()).collect();
+        tokio::task::spawn_blocking(move || extract_zip(&bytes, &bin2, &targets2))
+            .await
+            .map_err(|e| format!("解压任务被取消：{e}"))??;
+    } else {
+        let target = bin.join(targets[0]);
+        tokio::fs::write(&target, &bytes)
+            .await
+            .map_err(|e| format!("写入 {} 失败：{e}", target.display()))?;
+    }
+
+    // 3) 功能性自检（完整性闸门）
+    {
+        let mut g = st.lock().unwrap();
+        g.status = "verifying".to_string();
+    }
+    verify_tool(id, &bin).await?;
+
+    // 4) 收尾
+    let _ = tokio::fs::remove_file(&part).await;
+    {
+        let mut g = st.lock().unwrap();
+        g.status = "done".to_string();
+        g.downloaded = total;
+        g.total = total;
+    }
+    Ok(())
+}
+
+async fn download_with_progress(
+    resp: reqwest::Response,
+    part: &std::path::Path,
+    st: &Arc<Mutex<InstallProgress>>,
+) -> Result<Vec<u8>, String> {
+    use futures::StreamExt;
+    let mut stream = resp.bytes_stream();
+    let mut file = tokio::fs::File::create(part)
+        .await
+        .map_err(|e| format!("创建临时文件失败：{e}"))?;
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("下载流中断：{e}"))?;
+        tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+            .await
+            .map_err(|e| format!("写入临时文件失败：{e}"))?;
+        buf.extend_from_slice(&chunk);
+        {
+            let mut g = st.lock().unwrap();
+            g.downloaded += chunk.len() as u64;
+        }
+    }
+    Ok(buf)
+}
+
+fn extract_zip(
+    bytes: &[u8],
+    bin: &std::path::Path,
+    targets: &[String],
+) -> Result<(), String> {
+    let reader = std::io::Cursor::new(bytes);
+    let mut archive =
+        zip::ZipArchive::new(reader).map_err(|e| format!("zip 解析失败：{e}"))?;
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取 zip 条目失败：{e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().to_ascii_lowercase();
+        for t in targets {
+            let want = format!("bin/{}", t).to_ascii_lowercase();
+            if name.ends_with(&want) {
+                let out = bin.join(t);
+                let mut f = std::fs::File::create(&out)
+                    .map_err(|e| format!("创建 {} 失败：{e}", out.display()))?;
+                std::io::copy(&mut entry, &mut f)
+                    .map_err(|e| format!("写出 {} 失败：{e}", out.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn verify_tool(id: &str, bin: &std::path::Path) -> Result<(), String> {
+    let exe = bin.join(if id == "ytdlp" { "yt-dlp.exe" } else { "ffmpeg.exe" });
+    let arg = if id == "ytdlp" { "--version" } else { "-version" };
+    let out = tokio::process::Command::new(&exe)
+        .arg(arg)
+        .output()
+        .await
+        .map_err(|e| format!("执行 {} 自检失败：{e}", exe.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{} 自检失败（exit {}）",
+            exe.display(),
+            out.status.code().unwrap_or(-1)
+        ));
+    }
+    Ok(())
+}
+
+fn build_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(900));
+    // 代理优先级：引擎配置（与 TG 链路同源）> ORIG_DOWNLOAD_PROXY env > 系统代理 env
+    // （HTTPS_PROXY/ALL_PROXY/SOCKS_PROXY 由 reqwest 默认读取）。socks5/http 皆支持。
+    let explicit = proxy
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .or_else(|| std::env::var("ORIG_DOWNLOAD_PROXY").ok().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()));
+    if let Some(p) = explicit {
+        b = b.proxy(reqwest::Proxy::all(&p).map_err(|e| format!("代理配置错误：{e}"))?);
+    }
+    b.build().map_err(|e| format!("HTTP 客户端构建失败：{e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BUG-581：zip 解压路径钉真实分发形态——BtbN 构建顶层目录是
+    /// `ffmpeg-master-latest-win64-gpl/bin/{ffmpeg,ffprobe}.exe`，解压必须
+    /// 按条目名尾段 `bin/<exe>` 匹配（不依赖顶层目录名），无关文件不落盘。
+    #[test]
+    fn extract_zip_matches_bin_suffix_and_skips_others() {
+        let mut buf = std::io::Cursor::new(Vec::<u8>::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let opts: zip::write::SimpleFileOptions = Default::default();
+            w.start_file("ffmpeg-master-latest-win64-gpl/bin/ffmpeg.exe", opts)
+                .unwrap();
+            std::io::Write::write_all(&mut w, b"FF").unwrap();
+            w.start_file("ffmpeg-master-latest-win64-gpl/bin/ffprobe.exe", opts)
+                .unwrap();
+            std::io::Write::write_all(&mut w, b"FP").unwrap();
+            w.start_file("ffmpeg-master-latest-win64-gpl/README.txt", opts)
+                .unwrap();
+            std::io::Write::write_all(&mut w, b"noise").unwrap();
+            w.finish().unwrap();
+        }
+        let bytes = buf.into_inner();
+        let dir = std::env::temp_dir().join(format!("orighub-installer-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let targets = vec!["ffmpeg.exe".to_string(), "ffprobe.exe".to_string()];
+        extract_zip(&bytes, &dir, &targets).expect("extract ok");
+
+        assert_eq!(std::fs::read(dir.join("ffmpeg.exe")).unwrap(), b"FF");
+        assert_eq!(std::fs::read(dir.join("ffprobe.exe")).unwrap(), b"FP");
+        assert!(!dir.join("README.txt").exists(), "非 bin/<exe> 条目不得落盘");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 状态机：未知工具 id 直接 error（不进入 downloading，不双启）。
+    #[tokio::test]
+    async fn start_install_unknown_tool_is_error() {
+        let v = start_install("no-such-tool", None).await;
+        assert_eq!(v["status"], "error");
+        assert!(v["error"].as_str().unwrap().contains("unknown tool"));
+    }
+}

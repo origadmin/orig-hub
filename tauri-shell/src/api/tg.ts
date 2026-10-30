@@ -989,3 +989,22 @@ export function putYtdlpSettings(patch: {
     body: JSON.stringify(patch),
   })
 }
+
+/** 受管安装状态（BUG-581）：点击安装→自动下载的轮询态。 */
+export interface ToolInstallState {
+  id: string
+  status: 'idle' | 'downloading' | 'extracting' | 'verifying' | 'done' | 'error'
+  downloaded: number
+  total: number
+  error: string | null
+}
+
+/** GET /api/tools/:id/install — 轮询安装态。 */
+export function getToolInstall(id: string): Promise<ToolInstallState> {
+  return request<ToolInstallState>(`/api/tools/${id}/install`)
+}
+
+/** POST /api/tools/:id/install — 触发受管安装（下载+落位）。 */
+export function startToolInstall(id: string): Promise<ToolInstallState> {
+  return request<ToolInstallState>(`/api/tools/${id}/install`, { method: 'POST' })
+}

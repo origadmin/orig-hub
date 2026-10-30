@@ -33,6 +33,10 @@ tokio-stream.workspace = true
 futures.workspace = true
 uuid.workspace = true
 sha2.workspace = true
+reqwest.workspace = true
+# 受管安装（BUG-581）：ffmpeg/yt-dlp 下载后解压落位到解析链第 4 位 OrigHub/bin。
+# zip 2.x 同步 API 配合 spawn_blocking 解压，避免阻塞运行时。
+zip = "2"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 axum = "0.7"

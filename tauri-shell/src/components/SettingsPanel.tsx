@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import { Stepper } from './ui/stepper'
@@ -28,8 +28,11 @@ import {
   putYtdlpSettings,
   removeManagedRoot,
   setPrimaryManagedRoot,
+  startToolInstall,
+  getToolInstall,
   type FfmpegSettingsPatch,
   type ManagedRoot,
+  type ToolInstallState,
   type TgTools,
 } from '../api/tg'
 import { isTauri, copyToClipboard } from '../lib/env'
@@ -78,47 +81,187 @@ const SECTIONS: { id: SettingsSection; labelKey: string; descKey: string }[] = [
  * 同一组卡片落在「播放引擎」与「关于」两处：用户在配置里找 ffmpeg 能力状态、
  * 在关于里查版本，是两条都成立的路径，互不替代。
  */
+/**
+ * binary 型组件卡（BUG-238 M-P2 + BUG-578 落位 + BUG-581 受管安装）。
+ *
+ * 未安装时提供「安装」按钮（fluxdown 式点击安装 → 触发后端自动下载落位）；
+ * 安装中显示进度条，完成后回调父组件刷新 `/api/config` 与 `/api/tools`，
+ * `installed` 翻转即按钮消失。已安装也提供「重新安装」入口（幂等，重下覆盖）。
+ */
+function BinaryPluginCard({
+  plugin,
+  testPrefix,
+  onInstalled,
+}: {
+  plugin: DaemonPlugin
+  testPrefix: string
+  onInstalled: () => void
+}) {
+  const { t } = useTranslation()
+  const [install, setInstall] = useState<ToolInstallState | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const active =
+    install != null &&
+    (install.status === 'downloading' ||
+      install.status === 'extracting' ||
+      install.status === 'verifying')
+
+  // 安装进行中轮询状态；done/error 停止并据结果刷新父组件。
+  useEffect(() => {
+    if (!active || !install) return
+    let alive = true
+    const tick = async () => {
+      try {
+        const s = await getToolInstall(plugin.id)
+        if (!alive) return
+        setInstall(s)
+        if (s.status === 'done') onInstalled()
+      } catch {
+        /* 轮询失败不阻断 UI；下次 tick 重试 */
+      }
+    }
+    void tick()
+    const h = setInterval(() => void tick(), 1000)
+    return () => {
+      alive = false
+      clearInterval(h)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, plugin.id])
+
+  const start = async () => {
+    setBusy(true)
+    try {
+      const s = await startToolInstall(plugin.id)
+      setInstall(s)
+      if (s.status === 'done') onInstalled()
+    } catch (e) {
+      setInstall({
+        id: plugin.id,
+        status: 'error',
+        downloaded: 0,
+        total: 0,
+        error: e instanceof Error ? e.message : String(e),
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const pct =
+    install && install.total > 0
+      ? Math.min(100, Math.round((install.downloaded / install.total) * 100))
+      : 0
+
+  return (
+    <SectionCard data-testid={`${testPrefix}-${plugin.id}`}>
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-fg-strong">
+            {plugin.label}
+            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted">
+              {plugin.kind}
+            </span>
+          </p>
+          <p className="mt-0.5 truncate text-[11px] text-muted" title={plugin.path ?? undefined}>
+            {plugin.installed
+              ? [plugin.version, t(`about.binarySource.${plugin.source ?? 'path'}`), plugin.path]
+                  .filter(Boolean)
+                  .join(' · ')
+              : t('about.binaryMissing')}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 text-xs">
+          <span
+            className={cn(
+              'h-2 w-2 rounded-full',
+              plugin.installed ? 'bg-success' : 'bg-danger',
+            )}
+            data-testid={`${testPrefix}-${plugin.id}-dot`}
+          />
+          <span className="text-fg-mid" data-testid={`${testPrefix}-${plugin.id}-status`}>
+            {plugin.installed ? t('about.binaryInstalled') : t('about.binaryMissing')}
+          </span>
+        </div>
+      </div>
+
+      {/* BUG-581：受管安装（点击安装 → 自动下载 → 落位解析链第 4 位） */}
+      <div className="mt-3">
+        {active ? (
+          <div data-testid={`${testPrefix}-${plugin.id}-install-progress`}>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-300"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <p className="mt-1 text-[10px] text-muted">
+              {t('plugins.installProgress', {
+                pct,
+                status: t(`plugins.installStatus.${install!.status}`),
+              })}
+            </p>
+          </div>
+        ) : install?.status === 'error' ? (
+          <div>
+            <button
+              type="button"
+              onClick={() => void start()}
+              disabled={busy}
+              data-testid={`${testPrefix}-${plugin.id}-install`}
+              className="rounded bg-danger px-3 py-1 text-[12px] font-medium text-white disabled:opacity-60"
+            >
+              {t('plugins.installRetry')}
+            </button>
+            <p className="mt-1 break-all text-[10px] text-danger" data-testid={`${testPrefix}-${plugin.id}-install-error`}>
+              {install.error}
+            </p>
+          </div>
+        ) : !plugin.installed ? (
+          <button
+            type="button"
+            onClick={() => void start()}
+            disabled={busy}
+            data-testid={`${testPrefix}-${plugin.id}-install`}
+            className="rounded bg-primary px-3 py-1 text-[12px] font-medium text-white disabled:opacity-60"
+          >
+            {t('plugins.install')}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void start()}
+            disabled={busy}
+            data-testid={`${testPrefix}-${plugin.id}-install`}
+            className="rounded border border-border px-3 py-1 text-[12px] font-medium text-fg-mid disabled:opacity-60"
+          >
+            {t('plugins.reinstall')}
+          </button>
+        )}
+      </div>
+    </SectionCard>
+  )
+}
+
 function BinaryPluginCards({
   plugins,
   testPrefix,
+  onInstalled,
 }: {
   plugins: DaemonPlugin[]
   testPrefix: string
+  onInstalled: () => void
 }) {
   return (
     <>
       {plugins.map((p) => (
-        <SectionCard key={p.id} data-testid={`${testPrefix}-${p.id}`}>
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium text-fg-strong">
-                {p.label}
-                <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted">
-                  {p.kind}
-                </span>
-              </p>
-              <p className="mt-0.5 truncate text-[11px] text-muted" title={p.path ?? undefined}>
-                {p.installed
-                  ? [p.version, t(`about.binarySource.${p.source ?? 'path'}`), p.path]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : t('about.binaryMissing')}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2 text-xs">
-              <span
-                className={cn(
-                  'h-2 w-2 rounded-full',
-                  p.installed ? 'bg-success' : 'bg-danger',
-                )}
-                data-testid={`${testPrefix}-${p.id}-dot`}
-              />
-              <span className="text-fg-mid" data-testid={`${testPrefix}-${p.id}-status`}>
-                {p.installed ? t('about.binaryInstalled') : t('about.binaryMissing')}
-              </span>
-            </div>
-          </div>
-        </SectionCard>
+        <BinaryPluginCard
+          key={p.id}
+          plugin={p}
+          testPrefix={testPrefix}
+          onInstalled={onInstalled}
+        />
       ))}
     </>
   )
@@ -498,6 +641,23 @@ export function SettingsPanel({
       setError(e instanceof Error ? e.message : String(e))
     }
   }
+
+  /**
+   * 受管安装完成后的统一刷新（BUG-581）：重新拉 `/api/config`（更新 binary 卡片
+   * 的 `installed` 翻转）与 `/api/tools`（更新探测/生效配置）。装完即按钮消失、
+   * 状态自描述即时更新。
+   */
+  const refreshPlugins = useCallback(() => {
+    getConfig()
+      .then((c) => setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary')))
+      .catch(() => {})
+    if (activeTab === 'plugins') {
+      fetchTgTools()
+        .then((t) => setTgTools(t))
+        .catch(() => {})
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab])
   // 参与列表（始终含主网卡）：name → { isPrimary, pct }
   const primaryName = sel.primary ?? autoPrimary
   const rows = [
@@ -1337,7 +1497,11 @@ export function SettingsPanel({
                 未安装也**不隐藏** —— 「缺席」是用户排查功能失效的第一现场。
               */}
               {binaryPlugins.length > 0 ? (
-                <BinaryPluginCards plugins={binaryPlugins} testPrefix="plugins-binary" />
+                <BinaryPluginCards
+                  plugins={binaryPlugins}
+                  testPrefix="plugins-binary"
+                  onInstalled={refreshPlugins}
+                />
               ) : (
                 <SectionCard gap="none" data-testid="plugins-binary-unavailable">
                   <p className="text-[11px] leading-relaxed text-muted">
@@ -1350,7 +1514,8 @@ export function SettingsPanel({
                 PUT /api/tools/ffmpeg（写库 + epoch 失效重探，不重启即生效）。
                 硬解下拉项由探测结果生成（探测不到的后端不出现，§6.2 自决）；
                 manual_fallback 必须显式警示（静默回退 = 「配了没生效」高发形态）。
-                在线安装（受管安装）仍归 BUG-237——这里不放装不了的按钮。
+                在线安装（受管安装）已由 BUG-581 落地：未安装时 binary 卡片显
+                「安装」按钮，点击触发后端自动下载落位到解析链第 4 位 OrigHub/bin。
               */}
               <SectionCard data-testid="ffmpeg-settings">
                 <p className="text-[13px] font-medium text-fg-strong">

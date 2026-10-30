@@ -145,6 +145,11 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/tools", get(get_tools))
         .route("/api/tools/ffmpeg", axum::routing::put(put_ffmpeg_settings))
         .route("/api/tools/ytdlp", axum::routing::put(put_ytdlp_settings))
+        // BUG-581：受管安装（点击安装 → 自动下载 → 落位解析链第 4 位）。
+        .route(
+            "/api/tools/:id/install",
+            get(get_tool_install).post(start_tool_install),
+        )
         // ---- 受管根（管理多根，BUG-323 续 / 用户 2026-10-16）----
         // 下载模块单根（download_dir）不变；以下端点服务于「管理」模块的受管根之并集。
         .route(
@@ -1237,6 +1242,24 @@ async fn put_ytdlp_settings(
     Ok(Json(json!({
         "ytdlp": { "enabled": ytdlp.enabled, "path": ytdlp.path }
     })))
+}
+
+/// GET /api/tools/:id/install — 轮询受管安装态（BUG-581）。
+async fn get_tool_install(
+    Path(id): Path<String>,
+) -> Json<serde_json::Value> {
+    Json(crate::installer::install_status_json(&id))
+}
+
+/// POST /api/tools/:id/install — 触发受管安装（BUG-581）。
+///
+/// 落点 = 解析链第 4 位 `app_bin_dir()`；已在下载/解压/自检中则复用当前态（不双启）。
+/// 代理与 TG 链路同一份真源（`Config::proxy`，daemon 经 `ORIG_TG_PROXY` 注入）。
+async fn start_tool_install(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Json<serde_json::Value> {
+    Json(crate::installer::start_install(&id, st.config.proxy.clone()).await)
 }
 
 /// PUT /api/tg/config — 更新运行时配置，持久化到 app_setting。
@@ -5961,7 +5984,7 @@ fn resolve_ffprobe_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
 
 /// 应用 bin 目录推导（BUG-572）：`LOCALAPPDATA` 优先；缺失时按
 /// `<USERPROFILE>\AppData\Local` 确定性推导。两者皆缺返回 None。
-fn app_bin_dir(
+pub(crate) fn app_bin_dir(
     local_appdata: Option<&str>,
     userprofile: Option<&str>,
 ) -> Option<std::path::PathBuf> {
