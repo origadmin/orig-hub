@@ -613,3 +613,7 @@
 | BUG-588 | 裸 useStore() 整店订阅 ×10（含 MainLayout/TgPanel/SettingsPanel）：SSE 每拍差分触发整壳+整面板重渲染，数据无更新也重画全页卡死 | fixed | shell |
 | BUG-589 | 交付链无守门：bin/ 产物陈旧无检测（壳内嵌 dist，dev 页生效≠应用生效），改动静默不达用户 | fixed | shell |
 | BUG-591 | 无可用启动入口：README 与真实入口（hub.py/hub.cmd）脱节，hub.cmd 无参只打 status 就退出，用户无从启动或验证 | fixed | build |
+| BUG-592 | 拖到未缓存位置后画面卡在同一帧循环、进度条不更新（对不可 seek 位置反复写 currentTime 自激） | open | shell |
+| BUG-593 | 剧集详情页在 1200×780 基准下排版不成立：竖版图组吃掉半屏，来源/剧集列表被推到折叠线以下 | open | shell |
+| BUG-594 | TG 频道头部工具栏控件不统一：搜索框 h-7、返回列表 ghost/xs、频道名撑高行、监控状态多挂说明文字 | open | shell |
+| BUG-595 | 批量入库只给自由输入框：列表名不能当标题、无法选已有标题、二次入库要重打 | open | shell |
