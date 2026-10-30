@@ -917,35 +917,13 @@ async fn tg_control(
     // record 面的唯一真源）。旧别名 `/api/tg/cache/*` 缺 `tasks/:id/retry` —— 走它
     // 就是恒 404（用户实测 `/api/downloads/tg:234?action=retry` 404 的根因）。
     // 唯一例外是 `tasks/all`（全量快照），它只在旧别名里存在，见 `activity.rs`。
-    let (method, url, body): (&str, String, Option<serde_json::Value>) = match action {
-        "cancel" | "delete" => ("DELETE", format!("{base}/api/cache/tasks/{id}"), None),
-        "retry" => ("POST", format!("{base}/api/cache/tasks/{id}/retry"), None),
-        // 优先下载（BUG-277）：置顶数值由 orig-tg 算，前端只给意图。
-        "prefer" => (
-            "POST",
-            format!("{base}/api/cache/tasks/{id}/priority"),
-            Some(serde_json::json!({"top": true})),
-        ),
-        "unprefer" => (
-            "POST",
-            format!("{base}/api/cache/tasks/{id}/priority"),
-            Some(serde_json::json!({"priority": 0})),
-        ),
-        "pause" | "resume" => {
-            return Err(ctrl_err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "tg tasks have no resume; retry restarts the task",
-                serde_json::json!({"id": format!("tg:{id}"), "action": action}),
-            ))
+    let (method, url, body) = tg_control_req(&base, id, action).map_err(|(code, msg, extra)| {
+        let mut payload = serde_json::json!({"id": format!("tg:{id}"), "action": action});
+        if let Some(x) = extra {
+            payload["extra"] = x;
         }
-        _ => {
-            return Err(ctrl_err(
-                StatusCode::BAD_REQUEST,
-                "unknown action",
-                serde_json::json!({"id": format!("tg:{id}"), "action": action}),
-            ))
-        }
-    };
+        ctrl_err(code, msg, payload)
+    })?;
     let mut req = match method {
         "DELETE" => st.http.delete(&url),
         _ => st.http.post(&url),
@@ -988,6 +966,52 @@ async fn tg_control(
         ));
     }
     Ok(serde_json::json!({"id": format!("tg:{id}"), "action": action}))
+}
+
+/// `tg_control` 的**纯映射**（无 IO，可单测）：动作 → (method, url, body)。
+///
+/// BUG-585：`cancel` 与 `delete` **必须**是两个端点——
+/// - cancel → `POST /api/cache/tasks/cancel?ids=`（`cancel_task_kernel`，BUG-249/257
+///   单飞真源：停传输、记录保留、可重试）；
+/// - delete → `DELETE /api/cache/tasks/:id`（`delete_task`，唯一合法删记录路径）。
+/// BUG-569 迁移新路由组时把两者错并成一个 DELETE——「取消」实为删记录，
+/// 取消后任务连同重试入口一起消失（无法再开）。
+fn tg_control_req(
+    base: &str,
+    id: &str,
+    action: &str,
+) -> Result<(&'static str, String, Option<serde_json::Value>), (StatusCode, &'static str, Option<serde_json::Value>)>
+{
+    match action {
+        "cancel" => Ok((
+            "POST",
+            format!("{base}/api/cache/tasks/cancel?ids={id}"),
+            None,
+        )),
+        "delete" => Ok(("DELETE", format!("{base}/api/cache/tasks/{id}"), None)),
+        "retry" => Ok((
+            "POST",
+            format!("{base}/api/cache/tasks/{id}/retry"),
+            None,
+        )),
+        // 优先下载（BUG-277）：置顶数值由 orig-tg 算，前端只给意图。
+        "prefer" => Ok((
+            "POST",
+            format!("{base}/api/cache/tasks/{id}/priority"),
+            Some(serde_json::json!({"top": true})),
+        )),
+        "unprefer" => Ok((
+            "POST",
+            format!("{base}/api/cache/tasks/{id}/priority"),
+            Some(serde_json::json!({"priority": 0})),
+        )),
+        "pause" | "resume" => Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tg tasks have no resume; retry restarts the task",
+            None,
+        )),
+        _ => Err((StatusCode::BAD_REQUEST, "unknown action", None)),
+    }
 }
 
 /// GET /api/config — 当前 daemon 配置（供设置页初始化）。
@@ -1938,6 +1962,34 @@ pub(crate) fn now_secs() -> i64 {
 mod tests {
     use super::next_free_path;
     use std::path::{Path, PathBuf};
+
+    // ---- BUG-585：tg 动作映射，cancel ≠ delete ----
+
+    #[test]
+    fn tg_cancel_and_delete_are_distinct_endpoints() {
+        let base = "http://127.0.0.1:19787";
+        let (m_c, u_c, _) = super::tg_control_req(base, "42", "cancel").unwrap();
+        let (m_d, u_d, _) = super::tg_control_req(base, "42", "delete").unwrap();
+        // 取消必须打批量取消内核（记录保留、可重试），删除才删记录。
+        assert_eq!(m_c, "POST");
+        assert_eq!(
+            u_c,
+            "http://127.0.0.1:19787/api/cache/tasks/cancel?ids=42"
+        );
+        assert_eq!(m_d, "DELETE");
+        assert_eq!(u_d, "http://127.0.0.1:19787/api/cache/tasks/42");
+        assert_ne!((m_c, u_c.as_str()), (m_d, u_d.as_str()));
+    }
+
+    #[test]
+    fn tg_unknown_and_pause_actions_are_rejected() {
+        for a in ["pause", "resume", "nope"] {
+            assert!(
+                super::tg_control_req("http://x", "1", a).is_err(),
+                "action {a} must not proxy"
+            );
+        }
+    }
 
     // ---- BUG-238 M-P2：binary 插件解析链（三档来源，纯函数） ----
 
