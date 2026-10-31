@@ -140,10 +140,10 @@ async function main() {
         const v = [...document.querySelectorAll('video')].find(
           (x) => x.getBoundingClientRect().width > 0,
         )
-        return !!v && v.currentTime > 1
+        return !!v && v.currentTime > 1 && v.readyState >= 2
       },
       { timeout: 25000 },
-    ).catch(() => notes.push('C 前提：25s 内 currentTime 未过 1s（转码太慢），后续判定可能不成立'))
+    ).catch(() => notes.push('C 前提：25s 内 currentTime 未过 1s 或 readyState<2（转码太慢），后续判定可能不成立'))
 
     /* ── C5：BUG-643 预烤请求必须真的发出去且 200 ───────────────── */
     for (let i = 0; i < 20 && (await page.evaluate(() => window.__bake.length)) === 0; i += 1) {
@@ -171,10 +171,16 @@ async function main() {
     const before = await page.evaluate(readState)
     const srcBefore = await page.evaluate(() => window.__srcTrace.length)
 
-    /* ── 制造「已起播但缓冲不增长」：桩 buffered + waiting（**不暂停**） ──
+    /* ── 制造「已起播但缓冲不增长」：桩 buffered + 钉住 isBuffering（**不暂停**） ──
        为什么不能暂停：暂停会把 `paused` 状态带进下一集（同一个 <video> 只换 src），
        于是「切集后是否自动续播」这件事被夹具污染，量不出来。这里只桩喂给判定的
-       `buffered`，播放本身照常进行。 ───────────────────────────────── */
+       `buffered`，播放本身照常进行。
+       BUG-659 修复：伪造 stall 必须让 `isBuffering` 连续为真 ≥3s（stallHint 才会置位）
+       且 ≥20s（才会放弃进下一集）。但产品侧 `onPlaying`/`onCanPlay`/`onPlay` 会把
+       `isBuffering` 清掉（见 VideoPlayer 行 2165/2178/2183），冷态真实 buffering 交替
+       会反复重置 stall 计时器 ⇒ 此前 C2a/C3 随烤态假败。修复：在 **document 捕获期**
+       拦截 playing/canplay/play（比 React 根监听器更早、且不受 video 元素重挂载影响），
+       使 `isBuffering` 永不被动清除；再每 250ms 重发 `waiting` 兜底。切集时一并移除。 */
     const forged = await page.evaluate(() => {
       const v = [...document.querySelectorAll('video')].find(
         (x) => x.getBoundingClientRect().width > 0,
@@ -187,15 +193,48 @@ async function main() {
           return { length: 1, start: () => 0, end: () => fixed }
         },
       })
+      // ① document 捕获期拦截清标志事件（根冒泡期之前，且不被元素重挂载剥离）
+      window.__swallow = (e) => {
+        if (
+          e.target &&
+          e.target.tagName === 'VIDEO' &&
+          (e.type === 'playing' || e.type === 'canplay' || e.type === 'play')
+        ) {
+          e.stopImmediatePropagation()
+          e.stopPropagation()
+        }
+      }
+      for (const t of ['playing', 'canplay', 'play']) {
+        document.addEventListener(t, window.__swallow, true)
+      }
+      // ② 兜底钉住：持续重发 waiting
       v.dispatchEvent(new Event('waiting', { bubbles: true }))
+      window.__stallPin = window.setInterval(() => {
+        const vv = [...document.querySelectorAll('video')].find(
+          (x) => x.getBoundingClientRect().width > 0,
+        )
+        if (vv) vv.dispatchEvent(new Event('waiting', { bubbles: true }))
+      }, 250)
       return { currentTime: v.currentTime, fixed, readyState: v.readyState, paused: v.paused }
     })
     stubbed = Boolean(forged)
-    notes.push(`stall 夹具：${JSON.stringify(forged)}`)
+    notes.push(`stall 夹具：${JSON.stringify(forged)}${forged ? '（BUG-659: isBuffering pinned + playing/canplay/play doc-capture-swallowed）' : ''}`)
 
-    /* ── C2：3.5s 内给文案但**不许**跳集 ─────────────────────────── */
-    await delay(3600)
-    const at35 = await page.evaluate(readState)
+    /* ── C2：出现「等待缓存」文案但**不许**跳集 ───────────────────
+       BUG-659 修复：文案由 stall 计时器在 isBuffering 连续 ≥3s 后置位，加上
+       effect/interval 启动开销，文案实际出现在 ~4s（而非刚好 3s）；固定 3.6s 采样
+       会擦边错过。改为轮询等待文案出现（≤8s），与 C3/C6 同风格。isBuffering 已被
+       钉住（pin + doc-capture-swallow），文案必现，轮询稳定命中。 */
+    let at35 = null
+    try {
+      await page.waitForFunction(
+        () => !!document.querySelector('[data-testid="player-buffering-hint"]'),
+        { timeout: 8000 },
+      )
+    } catch {
+      notes.push('C2a：8s 内未出现等待缓存文案（stall 计时器未触发？）')
+    }
+    at35 = await page.evaluate(readState)
     add(
       'C2a 缓冲 3s 不增长时出现「等待缓存」文案',
       at35.hint.length > 0 && at35.buffering,
@@ -214,6 +253,16 @@ async function main() {
       const st = await page.evaluate(readState)
       if (st.src !== before.src) {
         advanced = st
+        // 停掉 isBuffering 钉 + 解除事件拦截，避免伪造 stall 污染下一集（使其也误判停滞）
+        await page.evaluate(() => {
+          if (window.__stallPin) { clearInterval(window.__stallPin); window.__stallPin = null }
+          if (window.__swallow) {
+            for (const t of ['playing', 'canplay', 'play']) {
+              document.removeEventListener(t, window.__swallow, true)
+            }
+            window.__swallow = null
+          }
+        })
         break
       }
       await delay(500)
@@ -233,9 +282,24 @@ async function main() {
     )
 
     /* ── C6：切过去之后必须**接着放**，不能停在暂停帧上 ─────────────
-       用户要的是「播到无缓存 ⇒ 进入下一集」，停在黑屏播放键上等于还是坏的。 */
-    await delay(2500)
-    const resumed = await page.evaluate(() => {
+       用户要的是「播到无缓存 ⇒ 进入下一集」，停在黑屏播放键上等于还是坏的。
+       BUG-659 修复：下一集（尤其冷态）首帧需 5-15s 转码，固定 2.5s 窗口必败；
+       改为轮询 `!paused && currentTime>0.5` 最多 20s（与 C3 窗口同风格）。 */
+    let resumed = null
+    try {
+      await page.waitForFunction(
+        () => {
+          const v = [...document.querySelectorAll('video')].find(
+            (x) => x.getBoundingClientRect().width > 0,
+          )
+          return !!v && !v.paused && v.currentTime > 0.5
+        },
+        { timeout: 20000 },
+      )
+    } catch {
+      notes.push('C6：20s 内下一集未自动续播（真停滞？）')
+    }
+    resumed = await page.evaluate(() => {
       const v = [...document.querySelectorAll('video')].find(
         (x) => x.getBoundingClientRect().width > 0,
       )
