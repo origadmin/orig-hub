@@ -239,14 +239,13 @@ export interface MediaEpisode {
    */
   hasRecacheableSource: boolean
   /**
-   * 单集级跳帧窗口（BUG-496）：前跳/后跳秒数，落点从剧集改到单集（`media_episode`）。
-   *
-   * 语义与 `VideoPlayer` 的 `skipStartSec` / `skipEndSec` 一一对应：
-   * 从 `skipStartSec` 起播、到 `skipEndSec` 停止（内容秒，绝对位置）。
-   * 三态与剧集同一套（`Option<Option<i64>>` 契约）：`undefined`/null = 未设置；
-   * 数字 ≥ 0 = 裁掉该秒数。定义权归单集，播放器只执行。
+   * BUG-657A 多段跳过（不播区间列表，内容绝对秒，升序、不重叠、end>start）。
+   * `null`/未设置 = 全集可播；非空 = 整列替换。定义权归单集，播放器只执行。
    */
+  skipSegments?: { start: number; end: number }[] | null
+  /** @deprecated 后端已迁移至 `skipSegments`（BUG-657A）；保留仅为编译兼容，下一里程碑删除。 */
   skipStartSec?: number | null
+  /** @deprecated 同上。 */
   skipEndSec?: number | null
   /**
    * 主版本质量（BUG-113）：主条目自身的宽/高/字节/派生码率。
@@ -1167,14 +1166,13 @@ export async function patchEpisode(
     /** 合集范围终点：`null` = 改回单集 */
     episodeNoEnd?: number | null
     /**
-     * 前跳秒数（BUG-496，单集级）：`null` = 显式清空；省略字段 = 不改；
-     * 数字 ≥ 0 = 裁掉片头该秒数。
+     * BUG-657A 多段跳过（不播区间列表，内容绝对秒）。
+     * `null` = 显式清空；省略字段 = 不改；数组 = 整列替换（后端归一化、合并重叠）。
      */
+    skipSegments?: { start: number; end: number }[] | null
+    /** @deprecated 后端已迁移至 `skipSegments`（BUG-657A）；保留仅为编译兼容，下一里程碑删除。 */
     skipStartSec?: number | null
-    /**
-     * 后跳秒数（BUG-496，单集级）：`null` = 显式清空；省略字段 = 不改；
-     * 数字 ≥ 0 = 在该秒停（终点 ≤ 起点时后端静默丢弃终点）。
-     */
+    /** @deprecated 同上。 */
     skipEndSec?: number | null
   },
 ): Promise<{ ok: boolean }> {
