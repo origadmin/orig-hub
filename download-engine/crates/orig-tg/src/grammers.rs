@@ -1108,7 +1108,7 @@ impl Client for GrammersClient {
 
         let dir = PathBuf::from(dir);
         // 临时文件落在 `<dir>/.blobs/_tmp/`（与正式 blob 同卷 ⇒ rename 原子）。
-        let tmp = crate::blob::tmp_path(&dir);
+        let _tmp_legacy = crate::blob::tmp_path(&dir); // uuid 命名保留给未来非续传用途
         tokio::fs::create_dir_all(crate::blob::tmp_dir(&dir))
             .await
             .map_err(|e| ClientError::Other(format!("create blob tmp dir: {e}")))?;
@@ -1124,17 +1124,96 @@ impl Client for GrammersClient {
             Media::Document(d) => d.size().map(|s| s as u64),
             _ => None,
         };
-        let mut body = parallel_range_stream(self.inner.clone(), media, 0, 0, total);
+        // BUG-655 断点续传：
+        //   ① `.part` 用**确定性**命名（`cache-<chat>_<msg>.part`）—— 同一条消息的
+        //      重试/重启恢复落到同一个续传载体上（uuid 命名每次都是新文件，续不了）；
+        //   ② 独占锁防并发写（单飞 worker 已串行化缓存路径，锁防的是手工下载端点
+        //      与 worker 同时抓同一条消息）；陈旧锁（超过 wall 上限 24h）接管；
+        //   ③ 拉流起点 = 既有 `.part` 的连续前缀（对齐到 chunk），`take` = 剩余量
+        //      —— `parallel_range_stream` 的 boundary/take 语义天然支持，无需新机制。
+        //   `file_reference` 时效无需刷新：本函数每次尝试都 `get_messages_by_id`
+        //   重新取消息，引用总是新的。
+        let part_path = crate::blob::tmp_dir(&dir).join(format!("cache-{chat_id}_{message_id}.part"));
+        let lock_path =
+            crate::blob::tmp_dir(&dir).join(format!("cache-{chat_id}_{message_id}.lock"));
+        const LOCK_STALE_SECS: u64 = 24 * 3600; // 与墙钟上限（BUG-271 MAX_SECS）对齐
+        let lock = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = writeln!(f, "{}", std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0));
+                Some(lock_path.clone())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let age = std::fs::metadata(&lock_path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                if age > LOCK_STALE_SECS {
+                    // 陈旧锁（持有者已死）接管：删掉重抢一次
+                    let _ = std::fs::remove_file(&lock_path);
+                    match std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&lock_path)
+                    {
+                        Ok(_) => Some(lock_path.clone()),
+                        Err(e) => {
+                            return Err(ClientError::Other(format!(
+                                "download lock takeover failed for {chat_id}_{message_id}: {e}"
+                            )))
+                        }
+                    }
+                } else {
+                    return Err(ClientError::Other(format!(
+                        "download already in progress for chat {chat_id} msg {message_id} \
+                         (BUG-655 exclusive lock, age {age}s)"
+                    )));
+                }
+            }
+            Err(e) => {
+                return Err(ClientError::Other(format!(
+                    "create download lock for {chat_id}_{message_id}: {e}"
+                )))
+            }
+        };
+        // 锁的释放：成功/失败两条路都走（guard Drop 语义，含 ? 早退）。
+        struct LockGuard(PathBuf);
+        impl Drop for LockGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _lock_guard = lock.map(LockGuard);
+
+        let (mut out, resume_from) = PartFile::open_or_create_at(&part_path, RANGE_CHUNK as u64, total)
+            .await
+            .map_err(|e| ClientError::Other(format!("open part file: {e}")))?;
+        if resume_from > 0 {
+            // 续传是可观测行为：留一行 stdout（daemon 的 tg_start_on / [tg][boot] 同通道），
+            // 验收脚本据此断言「重试从偏移续」而不是从头再来。
+            eprintln!(
+                "[tg] download resume: chat {chat_id} msg {message_id} from {resume_from} bytes ({})",
+                total.map(|t| t.to_string()).unwrap_or_else(|| "?".into()),
+            );
+        }
+        let take = total.map(|t| t.saturating_sub(resume_from));
+        let mut body = parallel_range_stream(self.inner.clone(), media, resume_from, 0, take);
         // BUG-181：总量在开流前就可知 → 先报，让 UI 从第一拍起就有分母。
         if let Some(p) = progress {
             if let Some(t) = total {
                 p.set_total(t);
             }
         }
-        let mut out = PartFile::create_at(&tmp)
-            .await
-            .map_err(|e| ClientError::Other(format!("create file: {e}")))?;
-        let mut bytes: u64 = 0;
+        let mut bytes: u64 = resume_from;
         // 空闲停滞看门狗（单飞 worker 的生死线）：TCP 半死（代理断流/DC 停滞）时
         // range 流的 `next()` 永不返回，缓存 worker 卡死在条目内 ⇒ 单飞队列永久饿死
         // （「添加一个后,后续无法添加」根因），且协作式取消只在条目间隙生效，
@@ -1853,15 +1932,57 @@ fn truncate_chars(s: &str, max: usize) -> String {
 /// 每项一块，供 `Body::from_stream` 直接透传。
 /// 原子落盘守卫：写 `<name>.part`，`persist()` 改名为最终路径。
 ///
-/// 未调用 `persist` 就被丢弃（拉流报错、请求被中断、任务取消）时，`Drop` 直接删掉半成品，
-/// 保证磁盘上**永不出现「半截但看起来像已缓存」**的文件——状态与内容不会脱节。
+/// BUG-024 的「Drop 删半成品」语义已被 BUG-655 取代：半成品 `.part` 现在是
+/// **断点续传的载体**——拉流报错 / 墙钟掐断 / 任务取消 / 进程退出后，
+/// 非空 `.part` 保留在 `_tmp/`，下一次尝试从它的连续前缀继续 append。
+/// 「永不出现半截但看起来像已缓存」的保证不变：`downloaded` 标记与最终 blob
+/// 路径只由 `finish_into_blob` 的 rename 产生，`_tmp/*.part` 永远不会被当成
+/// 已缓存内容（`cached_path` 只认 `file_path`）。
 struct PartFile {
     file: Option<tokio::fs::File>,
     part: PathBuf,
     persisted: bool,
     /// 流式 SHA-256（D24-A / BUG-309）：在 `write_all` 里顺序累计，`persist` / 落 blob 前
     /// finalize。写路径全程无 seek、无回退、无并发写 ⇒ 零额外 IO 拿到内容指纹。
+    /// BUG-655：续传路径（`resumed_from > 0`）前缀哈希状态不可恢复 ⇒
+    /// `finish_into_blob` 改为全文重算（一次顺序读，仅续传路径付出）。
     hasher: sha2::Sha256,
+    /// BUG-655：续传起点（0 = 全新下载）。
+    resumed_from: u64,
+}
+
+/// BUG-655：从既有 `.part` 长度算**对齐后的续传偏移**（纯函数，单测钉行为）。
+///
+/// - `len` 对齐到 `align` 的下取整倍数（append 只能从 chunk 边界续）；
+/// - `total` 已知且 `len > total` ⇒ 内容已不可信（TG 文件不可变，长度对不上 =
+///   旧残留与当前文件无关）⇒ 返回 `None`，调用方丢弃重来；
+/// - 否则 `Some(对齐偏移)`；`aligned == total` ⇒ take=0，直接收尾。
+fn aligned_resume(len: u64, align: u64, total: Option<u64>) -> Option<u64> {
+    if let Some(t) = total {
+        if len > t {
+            return None;
+        }
+    }
+    let aligned = if align <= 1 { len } else { len / align * align };
+    // 截断到对齐点后不得越过 total（len ≤ total 时 aligned ≤ len ≤ total，恒成立）
+    Some(aligned)
+}
+
+/// 全文重算 SHA-256（续传路径的收尾哈希）。
+async fn hash_file(path: &Path) -> io::Result<String> {
+    use sha2::Digest;
+    use tokio::io::AsyncReadExt;
+    let mut f = tokio::fs::File::open(path).await?;
+    let mut h = sha2::Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(crate::blob::hex_encode(&h.finalize()))
 }
 
 impl PartFile {
@@ -1881,7 +2002,58 @@ impl PartFile {
             part: part.to_path_buf(),
             persisted: false,
             hasher: sha2::Sha256::new(),
+            resumed_from: 0,
         })
+    }
+
+    /// 断点续传构造（BUG-655）：复用既有 `.part` 的连续前缀，从对齐点继续 append。
+    ///
+    /// 返回 `(PartFile, resume_offset)`——`resume_offset` 是「已可靠落盘的字节」，
+    /// 调用方把它交给拉流起点（`parallel_range_stream` 的 boundary）与进度计数。
+    /// 对齐裁掉的尾巴字节用 `set_len` 截掉（保证「盘上字节 = 连续前缀」）；
+    /// 残留长于 `total`（内容不可信）或文件不存在时按全新下载处理。
+    async fn open_or_create_at(
+        part: &Path,
+        align: u64,
+        total: Option<u64>,
+    ) -> io::Result<(Self, u64)> {
+        let existing = match tokio::fs::metadata(part).await {
+            Ok(m) if m.len() > 0 => Some(m.len()),
+            _ => None,
+        };
+        let resumed = match existing {
+            None => None,
+            Some(len) => match aligned_resume(len, align, total) {
+                // 长度对不上已知总量：旧残留与当前文件无关，丢弃重来
+                None => {
+                    let _ = tokio::fs::remove_file(part).await;
+                    None
+                }
+                Some(off) => Some(off),
+            },
+        };
+        match resumed {
+            None => Ok((Self::create_at(part).await?, 0)),
+            Some(off) => {
+                use tokio::io::AsyncSeekExt;
+                let mut f = tokio::fs::OpenOptions::new().write(true).open(part).await?;
+                let len = tokio::fs::metadata(part).await?.len();
+                if len != off {
+                    f.set_len(off).await?;
+                }
+                f.seek(std::io::SeekFrom::End(0)).await?;
+                Ok((
+                    Self {
+                        file: Some(f),
+                        part: part.to_path_buf(),
+                        persisted: false,
+                        hasher: sha2::Sha256::new(),
+                        resumed_from: off,
+                    },
+                    off,
+                ))
+            }
+        }
     }
 
     async fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
@@ -1923,7 +2095,13 @@ impl PartFile {
             f.flush().await?;
         }
         drop(self.file.take());
-        let hash = crate::blob::hex_encode(&self.hasher.clone().finalize());
+        // BUG-655：续传文件的前缀哈希状态不可恢复 ⇒ 全文重算；全新下载保持
+        // 零额外 IO 的流式哈希不变。
+        let hash = if self.resumed_from > 0 {
+            hash_file(&self.part).await?
+        } else {
+            crate::blob::hex_encode(&self.hasher.clone().finalize())
+        };
         let final_path = crate::blob::blob_path(download_dir, &hash);
         if final_path.exists() {
             let _ = tokio::fs::remove_file(&self.part);
@@ -1941,8 +2119,16 @@ impl PartFile {
 
 impl Drop for PartFile {
     fn drop(&mut self) {
-        if !self.persisted {
-            // Drop 不能 await：用同步删除清掉半成品（文件通常已在磁盘上，开销可忽略）。
+        if self.persisted {
+            return;
+        }
+        // BUG-655：未收尾的 `.part` 是续传载体，**非空保留**（下一次尝试从它续）。
+        // 空文件没有续传价值，同步删除避免 `_tmp/` 堆零字节垃圾。
+        // Drop 不能 await：metadata/remove 都是同步调用（文件已在盘上，开销可忽略）。
+        let empty = std::fs::metadata(&self.part)
+            .map(|m| m.len() == 0)
+            .unwrap_or(true);
+        if empty {
             let _ = std::fs::remove_file(&self.part);
         }
     }
@@ -2260,8 +2446,10 @@ mod tests {
         dir
     }
 
-    /// 未 `persist` 就被丢弃（拉流报错 / 请求中断 / 任务取消）→ 半成品必须被清理，
-    /// 磁盘上不得留下「半截但看起来像已缓存」的文件。
+    /// BUG-655 契约（取代 BUG-024 的「Drop 删半成品」）：未收尾的非空 `.part`
+    /// 是**续传载体**，Drop 保留；空 `.part`（无续传价值）Drop 清理。
+    /// 「半截文件不会被当成已缓存」的保证不变——`downloaded` 标记与 blob 路径
+    /// 只由 `finish_into_blob` 的 rename 产生。
     #[tokio::test]
     async fn part_file_discarded_on_drop() {
         let dir = tmp_dir("drop");
@@ -2273,10 +2461,88 @@ mod tests {
             assert!(!final_path.exists(), "写入期间不得出现最终文件");
         }
         assert!(
-            !dir.join("video.mp4.part").exists(),
-            "丢弃后半成品必须被清理"
+            dir.join("video.mp4.part").exists(),
+            "非空半成品必须保留（BUG-655：它是续传载体）"
         );
         assert!(!final_path.exists(), "失败不得留下最终文件");
+        // 空文件：Drop 清理，不给 _tmp 堆零字节垃圾
+        {
+            let _f = PartFile::create(&dir, "empty.mp4").await.unwrap();
+        }
+        assert!(
+            !dir.join("empty.mp4.part").exists(),
+            "空 .part 应被 Drop 清理"
+        );
+        // 收尾清理：别把测试残留留给断言续传偏移的用例
+        let _ = std::fs::remove_file(dir.join("video.mp4.part"));
+    }
+
+    /// BUG-655：续传 = 复用连续前缀、从对齐点 append、全文哈希与一次性下载一致。
+    #[tokio::test]
+    async fn part_file_resume_appends_and_hashes_full_content() {
+        let dir = tmp_dir("resume");
+        let blob_dir = dir.join("blobs");
+        let part = dir.join("cache-42_7.part");
+        let content: Vec<u8> = (0u8..=255).cycle().take(1024 * 10 + 37).collect();
+        let align = 512u64;
+
+        // 第一轮：写前 5000 字节后「中断」（Drop 保留）
+        {
+            let (mut f, off) = PartFile::open_or_create_at(&part, align, Some(content.len() as u64))
+                .await
+                .unwrap();
+            assert_eq!(off, 0, "首次下载无续传偏移");
+            f.write_all(&content[..5000]).await.unwrap();
+        }
+        // 第二轮：从对齐前缀续传（5000 → 对齐到 9×512=4608）
+        let expected_off: u64 = 4608;
+        {
+            let (mut f, off) = PartFile::open_or_create_at(&part, align, Some(content.len() as u64))
+                .await
+                .unwrap();
+            assert_eq!(off, expected_off, "续传偏移必须对齐到 chunk 且为连续前缀");
+            assert_eq!(
+                std::fs::metadata(&part).unwrap().len(),
+                expected_off,
+                "对齐裁掉的尾巴必须被截掉（盘上字节=连续前缀）"
+            );
+            f.write_all(&content[expected_off as usize..]).await.unwrap();
+            let (path, hash, dedup) = f.finish_into_blob(&blob_dir).await.unwrap();
+            assert!(!dedup, "首次落盘不是 dedup 命中");
+            assert_eq!(std::fs::read(&path).unwrap(), content, "blob 字节必须完整");
+            // 内容寻址：哈希必须与全文一次性算出的结果逐位一致
+            use sha2::Digest;
+            let expect = crate::blob::hex_encode(&sha2::Sha256::digest(&content));
+            assert_eq!(hash, expect, "续传路径的哈希必须等于全文哈希");
+        }
+    }
+
+    /// BUG-655：残留长度 > 已知总量 ⇒ 内容不可信，丢弃重来（不做截断续传）。
+    #[tokio::test]
+    async fn part_file_resume_discards_oversize_leftover() {
+        let dir = tmp_dir("oversize");
+        let part = dir.join("cache-42_8.part");
+        {
+            let mut f = PartFile::create_at(&part).await.unwrap();
+            f.write_all(&vec![7u8; 4096]).await.unwrap();
+        }
+        let (_f, off) = PartFile::open_or_create_at(&part, 512, Some(100)).await.unwrap();
+        assert_eq!(off, 0, "超长残留必须整份丢弃，从 0 重下");
+        assert_eq!(
+            std::fs::metadata(&part).unwrap().len(),
+            0,
+            "丢弃后应从空文件起步"
+        );
+    }
+
+    /// BUG-655：下载完成（长度 == total）⇒ 续传偏移 = 全长、take = 0，直接收尾。
+    #[tokio::test]
+    async fn aligned_resume_math() {
+        assert_eq!(aligned_resume(0, 512, Some(1000)), Some(0));
+        assert_eq!(aligned_resume(1000, 512, Some(1000)), Some(512));
+        assert_eq!(aligned_resume(512, 512, Some(1000)), Some(512));
+        assert_eq!(aligned_resume(1200, 512, Some(1000)), None, "超长=不可信");
+        assert_eq!(aligned_resume(700, 512, None), Some(512), "总量未知照常对齐");
     }
 
     /// `persist` → 改名为最终路径，无 `.part` 残留（原子可见性）。
