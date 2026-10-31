@@ -193,6 +193,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/media/items/:id/raw", get(media_item_raw))
         // 网格/封面用的**真缩略图**（`?w=`）：原图当缩略图是媒体库卡顿的根因。
         .route("/api/media/items/:id/thumb", get(media_item_thumb))
+        // BUG-657B：进度条位置帧雪碧图（悬停看帧选位）
+        .route("/api/media/items/:id/sprite", get(media_item_sprite))
+        .route("/api/media/items/:id/sprite.jpg", get(media_item_sprite_jpg))
         // BUG-208：浏览器无硬件 HEVC 时的兼容流（按需实时转码 H.264 + 代理缓存）。
         .route("/api/media/items/:id/stream", get(media_item_stream))
         // BUG-637：「重建缓存」动词 —— 删掉这条内容的所有代理产物（含 `.part`）与
@@ -5644,6 +5647,207 @@ fn thumb_response(bytes: Vec<u8>) -> Response {
         HeaderValue::from_static("private, max-age=86400"),
     );
     res
+}
+
+// ---- BUG-657B：进度条位置帧雪碧图（悬停看帧选位，替代「±10s 盲猜」） ----
+
+/// 雪碧图清单（`GET /api/media/items/:id/sprite` 的响应体）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SpriteManifest {
+    ready: bool,
+    /// 雪碧图图片地址（`?ver=<content_key>` 供浏览器缓存键）。
+    image: String,
+    /// 采样间隔（秒）：`fps=1/interval`，第 n 格对应内容时间 `n*interval`。
+    interval: i64,
+    /// 网格：固定 10 列，行数 = ceil(count/10)。
+    cols: u32,
+    rows: u32,
+    count: u32,
+    tile_w: u32,
+    tile_h: u32,
+    duration: i64,
+}
+
+/// 每条目雪碧图的进程内生成锁（悬停首请求可能同时到达，避免并发起 ffmpeg 风暴）。
+static SPRITE_LOCKS: std::sync::LazyLock<
+    tokio::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// 雪碧图目录：`<download_root>/.orighub/sprites`（与 proxies 同级，同为可再生产物）。
+async fn sprite_dir(st: &AppState) -> std::path::PathBuf {
+    let pd = st.store.proxy_dir().await;
+    pd.parent()
+        .map(|p| p.join("sprites"))
+        .unwrap_or_else(|| pd.join("../sprites"))
+}
+
+/// 取（必要时生成）条目雪碧图。`Ok(None)` = 条目不具备生成条件（无字节/无时长/无 ffmpeg）。
+async fn ensure_sprite_manifest(
+    st: &AppState,
+    id: i64,
+) -> Result<Option<SpriteManifest>, String> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "media item not found".to_string())?;
+    if item.kind != "video" {
+        return Ok(None);
+    }
+    let duration = match item.duration {
+        Some(d) if d > 0 => d,
+        _ => return Ok(None),
+    };
+    let RawLocator::LocalPath(p) = resolve_raw_locator(&item) else {
+        return Ok(None);
+    };
+    let lib_root = st.store.library_root().await;
+    let download_root = st.store.download_root().await;
+    let src = crate::cache::resolve_managed_path(&download_root, &lib_root, &p)
+        .ok_or_else(|| "media file path is outside the managed download root".to_string())?;
+
+    let dir = sprite_dir(st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("create sprite dir: {e}"))?;
+    let jpg = dir.join(format!("{key}.jpg"));
+    let json = dir.join(format!("{key}.json"));
+
+    // 已生成：直接回（文件坏了由 404/读失败暴露，不静默重造）
+    if let Ok(text) = tokio::fs::read_to_string(&json).await {
+        if let Ok(m) = serde_json::from_str::<SpriteManifest>(&text) {
+            if tokio::fs::metadata(&jpg).await.is_ok() {
+                return Ok(Some(m));
+            }
+        }
+    }
+
+    // 生成锁：同一 item 并发请求只起一次 ffmpeg
+    let lock = {
+        let mut map = SPRITE_LOCKS.lock().await;
+        map.entry(id).or_default().clone()
+    };
+    let _guard = lock.lock().await;
+    // 双检（等锁期间别人可能已生成）
+    if let Ok(text) = tokio::fs::read_to_string(&json).await {
+        if let Ok(m) = serde_json::from_str::<SpriteManifest>(&text) {
+            if tokio::fs::metadata(&jpg).await.is_ok() {
+                return Ok(Some(m));
+            }
+        }
+    }
+
+    let ff_set = read_ffmpeg_settings(&st.store).await;
+    if !ff_set.enabled {
+        return Err("ffmpeg disabled (Settings -> Plugins -> FFmpeg)".to_string());
+    }
+    let ff_tool = resolve_ffmpeg_tool_from(ff_set.manual_path.as_deref(), &st.store.data_dir())
+        .ok_or_else(|| "ffmpeg not available".to_string())?;
+
+    // 采样间隔：≤100 格（10×10），下限 4s（过密没有选位价值）
+    let interval: i64 = ((duration + 99) / 100).max(4);
+    let count: u32 = ((duration + interval - 1) / interval).max(1) as u32;
+    let cols: u32 = 10;
+    let rows: u32 = count.div_ceil(cols);
+    const TILE_W: u32 = 160;
+    const TILE_H: u32 = 90;
+
+    // 落 `.part` 再 rename：并发/中途死掉都不留半张图冒充成品
+    let part = dir.join(format!("{key}.{}.part", uuid::Uuid::new_v4()));
+    let mut command = tokio::process::Command::new(&ff_tool.path);
+    command.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        &src.to_string_lossy(),
+        "-vf",
+        &format!("fps=1/{interval},scale={TILE_W}:{TILE_H},tile={cols}x{cols}"),
+        "-frames:v",
+        "1",
+        "-q:v",
+        "7",
+        // 输出落 `.part`（并发安全），ffmpeg 无法从该扩展名推断封装 ⇒ 显式给 image2
+        "-f",
+        "image2",
+        "-y",
+    ]);
+    command.arg(&part);
+    let out = command.output().await.map_err(|e| format!("spawn ffmpeg: {e}"))?;
+    if !out.status.success() || !part.exists() {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(format!(
+            "ffmpeg sprite failed: {}",
+            String::from_utf8_lossy(&out.stderr).chars().take(200).collect::<String>()
+        ));
+    }
+    tokio::fs::rename(&part, &jpg)
+        .await
+        .map_err(|e| format!("persist sprite: {e}"))?;
+
+    let manifest = SpriteManifest {
+        ready: true,
+        image: format!("/api/media/items/{id}/sprite.jpg"),
+        interval,
+        cols,
+        rows,
+        count,
+        tile_w: TILE_W,
+        tile_h: TILE_H,
+        duration,
+    };
+    tokio::fs::write(&json, serde_json::to_string(&manifest).unwrap_or_default())
+        .await
+        .map_err(|e| format!("write sprite manifest: {e}"))?;
+    Ok(Some(manifest))
+}
+
+/// GET /api/media/items/:id/sprite —— 进度条悬停预览的**位置帧雪碧图清单**。
+///
+/// BUG-657B：前跳/后跳 ±10s 是盲猜，选段/选点的地基是「看到那个位置的画面」。
+/// 服务端用内置 ffmpeg 每隔 interval 秒抽一帧（160×90）拼成 10 列网格图并落盘缓存；
+/// 前端进度条悬停时按 `时间 → (行, 列)` 取格显示。可再生产物，删除零风险。
+async fn media_item_sprite(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<SpriteManifest>, ApiError> {
+    match ensure_sprite_manifest(&st, id).await {
+        Ok(Some(m)) => Ok(Json(m)),
+        Ok(None) => Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "sprite not applicable (no local bytes / no duration / not a video)",
+        )),
+        Err(e) => Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, &e)),
+    }
+}
+
+/// GET /api/media/items/:id/sprite.jpg —— 雪碧图图片本体（清单生成后才有）。
+async fn media_item_sprite_jpg(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let dir = sprite_dir(&st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let jpg = dir.join(format!("{key}.jpg"));
+    let bytes = tokio::fs::read(&jpg)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
+    let mut res = Response::new(axum::body::Body::from(bytes));
+    res.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    Ok(res)
 }
 
 /// GET /api/media/items/:id/thumb?w=320 —— 网格/封面用的**真缩略图**。

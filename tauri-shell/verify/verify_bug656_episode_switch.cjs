@@ -10,9 +10,14 @@
  *   A1 切到冷集后 3s 内出现 `[data-testid="player-buffering"]` 转圈（加载态可见）；
  *   A2 转圈期间居中大播放按钮**不**渲染（不再把「加载中」误报成「已暂停」）；
  *   A3 数据到位后**无需点击**自动起播（autoPlay 自愈，tryAutoplay 补一发）；
- *   A4 设了跳过窗口的冷集：起播内容位置 = 窗口起点（锚定 `?t=` 起转，容差 ±3s）。
+ *   A4 设了跳过窗口的冷集：起播内容位置 = 窗口起点（锚定 `?t=` 起转，容差 ±3s）；
+ *   A5（wire 级，BUG-658）：orig-tg.log 出现本冷集 `anchored live stream from 30.000s`
+ *      且时间戳在近 10 分钟内 —— 「`?t=` 真的发出去了」的不可伪造证据。
+ *      （656 的 A4 曾被热夹具假阳性骗过：钳制 seek 在完整代理上也能瞬时落点，
+ *      但锚定请求从未发生；A5 对旧行为必败。）
  * 反向证伪（验牙）：A2 若把「加载中」判据删掉（回到 isBuffering-only），
- *   冷集上转圈不出现 ⇒ A1 必败；A4 若锚定分支被删，冷流从 0:00 产出 ⇒ 起播位置 ≈0 ⇒ 必败。
+ *   冷集上转圈不出现 ⇒ A1 必败；A4/A5 若锚定分支被删，冷流从 0:00 产出
+ *   ⇒ 起播位置 ≈0 且无锚定日志 ⇒ 必败。
  *
  * 夹具自清：测试用的 skipStartSec 经 PATCH 写入，finally 恢复 null。
  *
@@ -232,11 +237,40 @@ async function restoreFixture(TG) {
 
     await page.screenshot(path.join(OUT_DIR, 'bug656-started-at-skip.png'))
 
-    const ok = a1 && a2 && a3 && a4
+    const ok4 = a1 && a2 && a3 && a4
+
+    // A5（wire 级）：服务端日志出现本冷集的锚定行（BUG-658）
+    let a5 = false
+    try {
+      const logPath = path.join(
+        process.env.APPDATA || '',
+        'com.origadmin.orighub',
+        'logs',
+        'orig-tg.log',
+      )
+      const lines = fs.readFileSync(logPath, 'utf8').split('\n')
+      const needle = `item ${coldEp.itemId}: anchored live stream from ${SKIP_TEST_SEC}.000s`
+      const now = Date.now()
+      a5 = lines.some((raw) => {
+        // 日志带 ANSI 色码（\x1b[..m），剥离后再匹配时间戳
+        const l = raw.replace(/\x1b\[[0-9;]*m/g, '')
+        if (!l.includes(needle)) return false
+        const m = l.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/)
+        if (!m) return false
+        return now - Date.parse(`${m[1]}Z`) < 10 * 60 * 1000
+      })
+    } catch {
+      a5 = false
+    }
+    console.log(
+      `[acc] A5 anchored-log(item=${coldEp.itemId}, t=${SKIP_TEST_SEC}s, <10min) → ${a5 ? 'PASS' : 'FAIL'}`,
+    )
+
+    const ok = ok4 && a5
     // 夹具恢复必须在 process.exit 之前显式做——process.exit 不展开 finally
     await restoreFixture(TG)
     console.log(ok
-      ? 'PASS BUG-656：冷集跳转=转圈加载态、无暂停假象、到位自动起播、落点=窗口起点'
+      ? 'PASS BUG-656：冷集跳转=转圈加载态、无暂停假象、到位自动起播、落点=窗口起点（含锚定 wire 证据）'
       : `FAIL BUG-656（step=${step}）`)
     process.exit(ok ? 0 : 1)
   } finally {

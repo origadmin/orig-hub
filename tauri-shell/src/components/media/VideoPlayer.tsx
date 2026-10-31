@@ -24,7 +24,7 @@ import {
 } from '../../lib/decodeHealth'
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
 import { probeMediaStream } from '../../api/media'
-import { fetchTgTools } from '../../api/tg'
+import { fetchTgTools, tgBase } from '../../api/tg'
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
 import { trace } from '../../lib/appTrace'
@@ -150,6 +150,11 @@ export interface VideoPlayerProps {
    * 与 BUG-417 的 `segOffset` 起点不冲突 —— 落点恒在段内。
    */
   startAtSec?: number | null
+  /**
+   * BUG-657B：位置帧雪碧图清单地址（`/api/media/items/:id/sprite`）。
+   * 有值时进度条悬停/拖拽显示位置帧预览；未传 = 无预览（TG 流等）。
+   */
+  spriteUrl?: string | null
   /**
    * BUG-490：组内「上一个 / 下一个」—— 与播放/暂停**同级**的控制条按钮。
    *
@@ -447,6 +452,8 @@ interface PlayerProgressBarProps {
    * 返回 true = 父组件已处理（本地不再写 currentTime）；false = 本地 seek。
    */
   onContentSeek?: (contentSec: number) => boolean
+  /** BUG-657B：位置帧雪碧图（服务端生成，悬停/拖拽时按时间取格显示）。 */
+  spriteUrl?: string | null
   /** BUG-491：全局虚拟时间轴；未传 = 单段行为与现状逐字一致（C-4）。 */
   timeline?: PlayerTimeline | null
   /** BUG-491：时间轴模式下的拖拽提交（全局秒）。段内/段外的分流由父组件裁决。 */
@@ -477,6 +484,7 @@ function PlayerProgressBar({
   onContentSeek,
   timeline = null,
   onTimelineSeek,
+  spriteUrl = null,
 }: PlayerProgressBarProps) {
   const { t } = useTranslation()
   const barRef = useRef<HTMLDivElement>(null)
@@ -490,6 +498,51 @@ function PlayerProgressBar({
   const lastBufferedPct = useRef(-1)
   /** BUG-491：悬停段标签（只在跨段时 setState，不随像素抖动重渲染） */
   const [hoverSeg, setHoverSeg] = useState<{ label: string; pct: number } | null>(null)
+  /**
+   * BUG-657B：位置帧悬停预览。
+   *
+   * 「±10s 盲猜」的根治：进度条悬停/拖拽时显示那个位置的画面帧。
+   * 服务端按集生成雪碧图（每 interval 秒一帧 160×90 拼网格），本组件在
+   * **第一次悬停时**才取清单（不hover不花钱），之后从浏览器缓存走。
+   * 时间 → (行, 列)：`idx = floor(内容秒 / interval)`，列 = idx % cols，
+   * 行 = idx / cols | 0；`background-position` 直接指到那一格。
+   */
+  const [sprite, setSprite] = useState<{
+    image: string
+    interval: number
+    cols: number
+    tile_w: number
+    tile_h: number
+  } | null>(null)
+  const spriteTriedRef = useRef(false)
+  const [hoverPct, setHoverPct] = useState<number | null>(null)
+  const ensureSprite = useCallback(() => {
+    if (!spriteUrl || spriteTriedRef.current) return
+    spriteTriedRef.current = true
+    void fetch(spriteUrl)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m) => {
+        if (
+          m &&
+          typeof m.image === 'string' &&
+          m.interval > 0 &&
+          m.cols > 0 &&
+          m.tile_w > 0
+        ) {
+          setSprite({
+            // 清单里的 image 是相对路径（`/api/media/items/:id/sprite.jpg`）——
+            // 必须**归一化成绝对地址**（`tgBase()`），否则 `background-image` 打到
+            // vite 被 SPA fallback 成 index.html，帧图区域渲染成黑块（B4 截图实证）。
+            image: m.image.startsWith('/') ? `${tgBase()}${m.image}` : m.image,
+            interval: m.interval,
+            cols: m.cols,
+            tile_w: m.tile_w,
+            tile_h: m.tile_h,
+          })
+        }
+      })
+      .catch(() => {})
+  }, [spriteUrl])
 
   /** 把当前播放位置 / 缓冲 / aria 直接写进 DOM（不经 React state）。
    *  `force=true` 用于离散事件（seek / 拖拽 / 元数据）即时刷新，不受节流限制。
@@ -617,17 +670,20 @@ function PlayerProgressBar({
    *  BUG-217 量出来的合成预算吃回去。 */
   const updateHoverSeg = useCallback(
     (clientX: number) => {
-      if (!timeline || timeline.total <= 0 || timeline.segments.length === 0) return
-      if (dragRatioRef.current !== null) return
       const ratio = seekRatioFromClientX(clientX)
       if (ratio === null) return
+      // BUG-657B：悬停位置无论有无时间轴都要记（帧预览在单段模式同样工作），
+      // 量化到整百分比避免每像素 setState。
+      const pct = Math.round(ratio * 100)
+      setHoverPct((prev) => (prev === pct ? prev : pct))
+      if (!timeline || timeline.total <= 0 || timeline.segments.length === 0) return
+      if (dragRatioRef.current !== null) return
       const g = ratio * timeline.total
       let seg = timeline.segments[0]
       for (const s of timeline.segments) {
         if (g >= s.start) seg = s
         else break
       }
-      const pct = Math.round(ratio * 100)
       setHoverSeg((prev) => (prev && prev.label === seg.label && prev.pct === pct ? prev : { label: seg.label, pct }))
     },
     [timeline, seekRatioFromClientX],
@@ -736,10 +792,15 @@ function PlayerProgressBar({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      onMouseEnter={() => onBarHoverChange(true)}
+      onMouseEnter={() => {
+        onBarHoverChange(true)
+        // BUG-657B：第一次悬停才取雪碧图清单（不 hover 不花钱，之后走 HTTP 缓存）
+        ensureSprite()
+      }}
       onMouseLeave={() => {
         onBarHoverChange(false)
         setHoverSeg(null)
+        setHoverPct(null)
       }}
       className={cn(
         'relative mb-3 cursor-pointer touch-none transition-all',
@@ -756,6 +817,42 @@ function PlayerProgressBar({
           {hoverSeg.label}
         </div>
       )}
+      {/*
+        BUG-657B：位置帧悬停预览 —— 悬停/拖拽时显示那个位置的画面帧，
+        「±10s 盲猜」的地基。刻意只做单段模式：时间轴（合并连播）模式下悬停
+        位置是全局轴，帧图却是当前集的内容，位置映射会错位——那是多段截取
+        （BUG-657 A 期）的范围，不在本期硬塞。
+      */}
+      {sprite && hoverPct !== null && !(timeline && timeline.total > 0) && (() => {
+        const dur = displayDur()
+        if (!(dur > 0)) return null
+        const sec = (hoverPct / 100) * dur
+        const idx = Math.max(0, Math.floor(sec / sprite.interval))
+        const col = idx % sprite.cols
+        const row = Math.floor(idx / sprite.cols)
+        return (
+          <div
+            data-testid="player-frame-preview"
+            data-sec={Math.round(sec)}
+            className="pointer-events-none absolute bottom-full mb-2 flex -translate-x-1/2 flex-col items-center gap-0.5 rounded-md border border-white/15 bg-black/85 p-1 shadow-xl"
+            style={{ left: `${Math.max(6, Math.min(94, hoverPct))}%` }}
+          >
+            <div
+              className="rounded-sm bg-surface-2"
+              style={{
+                width: sprite.tile_w,
+                height: sprite.tile_h,
+                backgroundImage: `url(${sprite.image})`,
+                backgroundPosition: `-${col * sprite.tile_w}px -${row * sprite.tile_h}px`,
+                backgroundRepeat: 'no-repeat',
+              }}
+            />
+            <span className="text-[10px] font-medium tabular-nums leading-3 text-white/90">
+              {fmtDuration(Math.floor(sec)) || '0:00'}
+            </span>
+          </div>
+        )
+      })()}
       <div className="absolute inset-0 overflow-hidden rounded-full bg-white/25">
         {/* 条宽由 `write()` 直写（BUG-216）；JSX 初值 '0%' 只避免首帧闪满 */}
         <div ref={bufferedRef} className="h-full rounded-full bg-white/45" style={{ width: '0%' }} />
@@ -1034,6 +1131,7 @@ export function VideoPlayer({
   timeline = null,
   onTimelineSeek,
   startAtSec = null,
+  spriteUrl = null,
   onPrev,
   onNext,
   canPrev = false,
@@ -1431,6 +1529,56 @@ export function VideoPlayer({
       cancelled = true
     }
   }, [activeSrc, autoPlay, decode, playbackRate, usingCompat, segOffset])
+
+  /**
+   * BUG-658：挂载期冷/热裁决 —— 换集 = 重挂载（`key=media-<id>`），挂载时
+   * `activeSrc` 已是目标变体 ⇒ 上面换档 effect 的 `sameStreamTarget` 早退让
+   * 探针/锚定分支**结构性不可达**，BUG-656 的「冷集从窗口起点起转」在换集
+   * 路径上从未生效（656 的 A4 证据是热夹具假阳性，wire 实证无 `?t=` 请求）。
+   * 这里在挂载（及 `segOffset` 晚到补裁）时独立裁决一次：
+   * 热代理 → 补 seekable 语义（同 `commit(0,true)`）；冷缓存 + 跳过窗口 →
+   * 锚定重锚。幂等护栏避免与换档 effect / 倍速换档互相打架。
+   */
+  useEffect(() => {
+    const compat = compatSrcRef.current
+    if (!compat || !hasVideoTrackRef.current) return
+    const targetSrc = activeSrcAtMountRef.current
+    if (!targetSrc.includes('/stream')) return
+    // 幂等：已裁决（热代理已补 seekable / 已锚定）不再重复
+    if (streamSeekableRef.current || contentOffsetRef.current > 0) return
+    let cancelled = false
+    void (async () => {
+      const probe = await probeStream(targetSrc)
+      if (cancelled) return
+      if (probe?.duration != null && contentDurationRef.current == null) {
+        contentDurationRef.current = probe.duration
+      }
+      if (probe?.ready) {
+        // 热代理：完整文件任意位置 Range 可拖（与换档 commit(0,true) 同语义；
+        // 不动 pendingRateSwitchRef —— 起播意图由 tryAutoplay 负责）
+        contentOffsetRef.current = 0
+        streamSeekableRef.current = true
+        return
+      }
+      // 冷缓存：设了跳过窗口且 ≥ 锚定阈值 → 从窗口起点起转（BUG-656 意图）
+      const segAnchor = segOffset > 0 ? segOffset : 0
+      const offset = segAnchor >= ANCHOR_MIN_CONTENT_SEC ? Math.floor(segAnchor) : 0
+      if (offset <= 0) return
+      contentOffsetRef.current = offset
+      streamSeekableRef.current = false
+      pendingRateSwitchRef.current = {
+        contentTime: offset,
+        wasPlaying: Boolean(autoPlay),
+        offset,
+      }
+      setActiveSrc(withStartParam(targetSrc, offset))
+    })()
+    return () => {
+      cancelled = true
+    }
+    // 挂载一次；`segOffset`（聚焦分集的跳过窗口）晚到时补裁一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segOffset])
 
   /**
    * 视频轨判定「解不出来」→ **先试兼容流，退无可退才停载**（BUG-208 接棒 BUG-207）。
@@ -2231,6 +2379,7 @@ export function VideoPlayer({
           contentDurationRef={contentDurationRef}
           onContentSeek={contentSeek}
           timeline={timeline}
+          spriteUrl={spriteUrl}
           onTimelineSeek={handleTimelineSeek}
         />
       )}
@@ -2266,6 +2415,7 @@ export function VideoPlayer({
               contentDurationRef={contentDurationRef}
               onContentSeek={contentSeek}
               timeline={timeline}
+              spriteUrl={spriteUrl}
               onTimelineSeek={handleTimelineSeek}
             />
           )}

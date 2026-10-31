@@ -303,5 +303,7 @@
 | verify_bug654_startup_timing.cjs | engine+shell（启动全链路计时：daemon/tg 阶段行存在且 bind<3s、tg spawn→listen<15s；壳 early-ensure 行 <2s） | S2 |
 | verify_bug647_cover_visual.cjs | files（横版主图视觉留档：剧集 325 的真实 480×270 poster 在 150×9:16 槽内 dx=dy=0、object-contain、底色 rgb(39,39,42)） | S2 |
 | verify_bug656_diag.cjs | misc | S2 |
-| verify_bug656_episode_switch.cjs | playback（跳集加载态：冷集转圈 3s 内出现/加载中无播放按钮/自动起播/落点=跳过窗口起点 ±3s；含转圈判据反向证伪） | S2 |
+| verify_bug656_episode_switch.cjs | playback（跳集加载态：冷集转圈 3s 内出现/加载中无播放按钮/自动起播/落点=跳过窗口起点 ±3s/orig-tg.log 锚定行 wire 证据（BUG-658）；含转圈判据反向证伪） | S2 |
 | verify_bug655_download_resume.cjs | engine（下载断点续传：中断后 .part 保留/重试 done 且 .part 收尾/字节到位/resume 日志行；含 Drop 旧行为反向证伪） | S2 |
+| verify_bug657b_frame_preview.cjs | playback+engine（进度条位置帧悬停预览：雪碧图清单/图片 200/落盘缓存命中 <500ms/悬停前无预览/悬停后 data-sec 随位置变化；CDP 真实鼠标事件驱动） | S2 |
+| _diag_bug656_anchor.cjs | playback（诊断：换集 wire 抓包——probe/锚定/?bake 请求全记录，BUG-658 取证） | S2 |

@@ -561,6 +561,15 @@ export function mediaItemStreamUrl(id: number): string {
 }
 
 /**
+ * 位置帧雪碧图清单地址（BUG-657B）。**必须绝对地址**：前端所有 API 都直连
+ * orig-tg 端口（`tgBase()`），相对路径会打到 vite dev server 被 SPA fallback
+ * 成 index.html —— 实证 B4 诊断：200 + HTML body，`r.json()` 解析即失败。
+ */
+export function mediaItemSpriteUrl(id: number): string {
+  return `${mediaBase()}/api/media/items/${id}/sprite`
+}
+
+/**
  * 后台预烤兼容流代理（BUG-580）：触发 orig-tg 把该条目的 H.264 代理**落盘**（不向本连接推流），
  * 立即返回状态。条目被打开时即调用，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
  * 返回 `status` ∈ ready（已就绪）/ baking（正在烤）/ disabled（ffmpeg 停用）/ no_ffmpeg（无 ffmpeg）。

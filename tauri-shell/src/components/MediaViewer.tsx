@@ -9,7 +9,7 @@ import { cn } from '../lib/utils'
 import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
-import { bakeMediaItem } from '../api/media'
+import { bakeMediaItem, mediaItemSpriteUrl } from '../api/media'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
 import type { ViewerItem } from '../types'
@@ -215,6 +215,19 @@ export function MediaViewer(props: {
     const m = url.match(/\/api\/media\/items\/(\d+)\/stream/)
     if (!m) return
     void bakeMediaItem(Number(m[1]))
+  }, [cur?.streamSrc, mode])
+
+  /**
+   * BUG-657B：进度条位置帧雪碧图。与预烤同一条判据 —— 只有媒体库条目
+   * （streamSrc 指向 /api/media/items/<id>/stream）才有服务端生成帧图的能力；
+   * TG 直流条目没有本地字节，无从抽帧，不传 = 无预览（悬停回落纯时间提示）。
+   */
+  const spriteUrl = useMemo(() => {
+    if (mode !== 'play') return null
+    const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
+    // BUG-657B：绝对地址（`mediaItemSpriteUrl` 内走 `tgBase()`）。相对路径会被
+    // vite SPA fallback 成 index.html（200 + HTML），`r.json()` 直接失败。
+    return m ? mediaItemSpriteUrl(Number(m[1])) : null
   }, [cur?.streamSrc, mode])
 
   // 分集列表点击：在**全量** items 内按 itemId 定位（媒体库里 messageId 即 MediaItem.id）。
@@ -546,6 +559,7 @@ export function MediaViewer(props: {
               timeline={timeline}
               onTimelineSeek={handleTimelineSeek}
               startAtSec={startAtSec}
+              spriteUrl={spriteUrl}
               hasVideoTrack={cur.kind === 'video'}
               /*
                * 兼容流（BUG-208）：视频条目解码不支持时自动切服务端实时转码。
