@@ -1386,11 +1386,18 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         .await?;
     let ep_has_skip = probe.query(()).await?.next().await?.is_some();
     if ep_has_skip {
-        // 逐行：两列都非 NULL 且 end>start 才生成单段；否则 skip_segments 留 NULL（= 无跳过）。
+        // BUG-657A 语义修正：旧单窗口 [skip_start, skip_end] 是「**播放**窗口」
+        // （播放器只放中段、裁头去尾），而新 `skip_segments` 存的是「**不播区间**」
+        // （playedSegments = 全集 − skip_segments，见 update_episode 的 `played` 校验）。
+        // 两者互为补集，迁移必须**取反**——否则旧「裁头去尾」会变成「只放头尾、裁中段」，
+        // 完全反向（657A 静默回归，且不可逆地写进用户库）。
+        // 旧窗口 [s,e] → 不播区间 [{0,s}, {e,∞}]（∞ = i64::MAX，由播放器按真实 duration 钳制）。
+        // 旧库允许「仅设 skip_start」（裁头、播到结尾）：s>0 ⇒ 仅 [{0,s}]；
+        // 「仅设 skip_end」（旧播放器视为无截断 no-op）迁后仍是全集可播，不写。
         let mut rows = conn
             .query(
                 "SELECT id, skip_start_sec, skip_end_sec FROM media_episode
-                  WHERE skip_start_sec IS NOT NULL AND skip_end_sec IS NOT NULL",
+                  WHERE skip_start_sec IS NOT NULL OR skip_end_sec IS NOT NULL",
                 (),
             )
             .await?;
@@ -1398,9 +1405,20 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         while let Some(r) = rows.next().await? {
             let id: i64 = r.get(0)?;
             let start: i64 = r.get(1)?;
-            let end: i64 = r.get(2)?;
-            if end > start {
-                to_write.push((id, format!("[{{\"start\":{start},\"end\":{end}}}]")));
+            let end: Option<i64> = r.get(2)?;
+            let mut gaps: Vec<SkipSegment> = Vec::new();
+            if start > 0 {
+                gaps.push(SkipSegment { start: 0, end: start });
+            }
+            if let Some(e) = end {
+                if e > start {
+                    gaps.push(SkipSegment { start: e, end: i64::MAX });
+                }
+            }
+            if !gaps.is_empty() {
+                if let Ok(json) = serde_json::to_string(&gaps) {
+                    to_write.push((id, json));
+                }
             }
         }
         for (id, json) in to_write {
@@ -16389,8 +16407,16 @@ mod tests {
             .unwrap()
             .expect("迁移不得影响既有剧集/分集");
         assert_eq!(d.series.title, "老剧");
-        // 分集**继承**了剧集级原设的跳过窗口，并被 657A 迁移合并进 skip_segments。
-        assert_eq!(d.episodes[0].skip_segments, Some(vec![SkipSegment { start: 10, end: 70 }]));
+        // 分集**继承**了剧集级原设的跳过窗口，并被 657A 迁移**取反**为多段不播区间：
+        // 旧 [10,70] 是「播放窗口」（裁头去尾），新 skip_segments 存不播区间 = [{0,10},{70,∞}]。
+        // ∞ = i64::MAX 由播放器按真实 duration 钳制为 [{0,10},{70,dur}]，播放中段 [10,70] 不变。
+        assert_eq!(
+            d.episodes[0].skip_segments,
+            Some(vec![
+                SkipSegment { start: 0, end: 10 },
+                SkipSegment { start: 70, end: i64::MAX },
+            ])
+        );
         // media_series 上两列已被删除：pragma_table_info 必须查不到。
         let has_start = scalar_i64(
             &store.conn,
