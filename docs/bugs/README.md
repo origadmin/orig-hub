@@ -681,4 +681,4 @@
 | BUG-656 | 跳集点击后不是缓冲转圈而是「暂停在开头」：冷流不发 waiting+autoPlay 不自愈+冷流窗口落点不可达 | fixed | shell |
 | BUG-657 | 前跳/后跳 ±10s 盲猜：多段跳过（截取式）+ 进度条位置帧预览可行性已析（B 期帧图预览已落地，A 期多段跳过待排期） | open | engine+shell |
 | BUG-658 | 冷集跳过窗口锚定在换集路径上从未生效（换档 effect sameStreamTarget 早退 + 656 A4 热夹具假阳性）：挂载期冷/热裁决 effect 修复 | fixed | shell |
-| BUG-659 | verify_playback_642 三处断言依赖 2067/2068 代理烤态，冷态下假败（C6 仅 2.5s 窗口） | open | verify |
+| BUG-659 | verify_playback_642 三处断言依赖代理烤态 / 采样时点（C2a isBuffering 闪烁 + 3.6s 擦边错过文案 / C6 冷态 2.5s）：钉住 isBuffering + C2a/C6 改为轮询 | fixed | verify |
