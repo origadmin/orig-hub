@@ -61,6 +61,14 @@ async function readSkip(seriesId, episodeId) {
   return e ? e.skipSegments ?? null : undefined
 }
 
+// 不播区间按值比较（后端 serde 序列化键序为 {end,start}，前端 {start,end}）。
+function segEq(a, b) {
+  if (!a || !b || a.length !== b.length) return false
+  const ca = [...a].sort((x, y) => x.start - y.start)
+  const cb = [...b].sort((x, y) => x.start - y.start)
+  return ca.every((s, i) => s.start === cb[i].start && s.end === cb[i].end)
+}
+
 /** 打开剧集页并点「播放全部」，返回播放器总时长（秒）。 */
 async function playAllTotal(page, seriesId) {
   await page.goto(APP, { waitUntil: 'domcontentloaded' })
@@ -142,7 +150,7 @@ async function playAllTotal(page, seriesId) {
     const wroteBack = await readSkip(series.id, target.id)
     check(
       '③ PATCH skipSegments 写穿（GET 读回同值）',
-      JSON.stringify(wroteBack) === JSON.stringify([{ start: 0, end: SKIP }]),
+      segEq(wroteBack, [{ start: 0, end: SKIP }]),
       `读回=${JSON.stringify(wroteBack)}（期望 [{start:0,end:${SKIP}}]）`,
     )
 

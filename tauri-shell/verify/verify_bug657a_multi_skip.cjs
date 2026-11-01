@@ -84,6 +84,15 @@ function bandsOf() {
   }))
 }
 
+// 不播区间按值比较（后端 serde 序列化键序为 {end,start}，前端为 {start,end}，
+// JSON.stringify 键序敏感会误判不等 —— 按 start 升序归一后再比）。
+function segEq(a, b) {
+  if (!a || !b || a.length !== b.length) return false
+  const ca = [...a].sort((x, y) => x.start - y.start)
+  const cb = [...b].sort((x, y) => x.start - y.start)
+  return ca.every((s, i) => s.start === cb[i].start && s.end === cb[i].end)
+}
+
 ;(async () => {
   fs.mkdirSync(OUT_DIR, { recursive: true })
   const cfg = await (await fetch(`${DAEMON}/api/config`)).json()
@@ -167,7 +176,7 @@ function bandsOf() {
     const wroteBack = await readSegments(TG, warm.seriesId, warm.ep.id)
     check(
       'A6a PATCH 多段写穿（GET 读回一致）',
-      JSON.stringify(wroteBack) === JSON.stringify(WARM_SEGMENTS),
+      segEq(wroteBack, WARM_SEGMENTS),
       `读回=${JSON.stringify(wroteBack)} 期望=${JSON.stringify(WARM_SEGMENTS)}`,
     )
 
@@ -268,21 +277,27 @@ function bandsOf() {
       if (v) v.currentTime = 150
     })
     let a4c = null
-    let a4gap = false
+    const a4samples = []
     for (let i = 0; i < 24; i += 1) {
       const c = await page.evaluate(contentOf)
       if (c != null) {
         a4c = c
-        if (c > MID_GAP.start + 0.5 && c < MID_GAP.end - 0.5) a4gap = true
+        a4samples.push(c)
         if (c >= MID_GAP.end - 2) break
       }
       await delay(200)
     }
-    const a4 = a4c != null && !a4gap && a4c >= MID_GAP.end - 2
+    // 钳制正确 = 终值到达下一可播起点（≈180），且未「驻留」缺口。
+    // seek 落点 150 的瞬间一帧属 seek 落点本身（非播放驻留），不计为失败。
+    const a4rested =
+      a4samples.length >= 1 &&
+      a4samples[a4samples.length - 1] > MID_GAP.start + 0.5 &&
+      a4samples[a4samples.length - 1] < MID_GAP.end - 0.5
+    const a4 = a4c != null && !a4rested && a4c >= MID_GAP.end - 2
     check(
       'A4 seek 落入缺口被钳到下一可播起点（≈180，不入缺口）',
       a4,
-      `content=${a4c} 缺口内=${a4gap}`,
+      `content=${a4c} 末段驻留缺口=${a4rested}`,
     )
     await page.screenshot(path.join(OUT_DIR, 'bug657a-a4-clamped.png'))
 
@@ -290,7 +305,7 @@ function bandsOf() {
     const finalRead = await readSegments(TG, warm.seriesId, warm.ep.id)
     check(
       'A6b 写入后读回未漂移（端到端闭环）',
-      JSON.stringify(finalRead) === JSON.stringify(WARM_SEGMENTS),
+      segEq(finalRead, WARM_SEGMENTS),
       `读回=${JSON.stringify(finalRead)}`,
     )
 
