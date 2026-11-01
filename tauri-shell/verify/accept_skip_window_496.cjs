@@ -1,20 +1,19 @@
 'use strict'
 /**
- * 真实渲染验收：BUG-496（单集级前/后跳过窗口，逐段按**自己**的窗口计时）
+ * 真实渲染验收：BUG-657A（多段跳过，单集级「裁头」退化为 head gap）
  *
- * 为什么需要这个脚本：BUG-496 的代码两侧都写完了（后端 PATCH + 列迁移、前端
- * EpisodeEditPanel 两个输入框），但「写完」与「真的生效」是两件事 ——
- * 中间的断链形态在 492 已经踩过一次（消费端读了永远为空的字段）。
+ * 旧 BUG-496 单窗口（skipStartSec=30 ⇒ 裁掉片头 30s）在 657A 中由 head gap
+ * `{start:0,end:30}` 等价承接；连播轴用 `computePlayedSegments` 逐集逆算可播区间，
+ * 单集 head gap 只压缩它自己的段（BUG-496 逐段按自己窗口计时的语义不变）。
  *
  * 判据（三态闭环，全部数值）：
- *   ① 清空窗口 ⇒ 连播总时长 = 各集片长之和（基线 2207s）；
- *   ② 给**第二集**设 `skipStartSec=30` ⇒ 连播总时长**恰好**少 30s（2177s），
- *      且变化只来自这一段（其余段不变）—— 这同时证明「逐段用自己的窗口」，
- *      旧实现（用聚焦那一集的窗口套所有段）会给出完全不同的数；
- *   ③ 清回 `null` ⇒ 总时长回到基线（值真的能清，不是写进去就下不来）；
- *   ④ 后端往返：PATCH 后 GET 必须读回同一个值（否则 UI 侧的一切都是巧合）。
+ *   ① 清空 ⇒ 连播总时长 = 各集片长之和（基线）；
+ *   ② 给**第二集**设 head gap `{0,30}` ⇒ 连播总时长**恰好**少 30s，
+ *      且变化只来自这一段（其余段不变）—— 证明「逐段用自己的跳过区间」；
+ *   ③ 清回 `null` ⇒ 总时长回到基线（值真的能清）；
+ *   ④ 后端往返：PATCH 后 GET 必须读回同一数组（否则 UI 侧一切都是巧合）。
  *
- * 夹具自清：结束时无论成败都把该集的窗口写回 `null`（catch 里也做一遍）。
+ * 夹具自清：结束时无论成败都把该集的 skipSegments 写回 `null`（catch 里也做一遍）。
  *
  * 用法：node tauri-shell/verify/accept_skip_window_496.cjs
  */
@@ -45,21 +44,21 @@ async function seriesDetail(id) {
   return (await fetch(`${API}/api/media/series/${id}`)).json()
 }
 
-async function patchSkip(episodeId, skipStartSec) {
+async function patchSkip(episodeId, segments) {
   const r = await fetch(`${API}/api/media/episodes/${episodeId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ skipStartSec }),
+    body: JSON.stringify({ skipSegments: segments }),
   })
   if (!r.ok) throw new Error(`PATCH episode ${episodeId} -> ${r.status}`)
   return r.json()
 }
 
-/** 把某集的窗口读回来（断言写穿，而不是相信 PATCH 的 ok）。 */
+/** 把某集的跳过区间读回来（断言写穿，而不是相信 PATCH 的 ok）。 */
 async function readSkip(seriesId, episodeId) {
   const d = await seriesDetail(seriesId)
   const e = (d.episodes || []).find((x) => x.id === episodeId)
-  return e ? e.skipStartSec ?? null : undefined
+  return e ? e.skipSegments ?? null : undefined
 }
 
 /** 打开剧集页并点「播放全部」，返回播放器总时长（秒）。 */
@@ -129,7 +128,7 @@ async function playAllTotal(page, seriesId) {
     // ── 零态：确保起点是「无窗口」 ──
     await patchSkip(target.id, null)
     const zeroSkip = await readSkip(series.id, target.id)
-    check('① 起点：目标集窗口为 null（夹具干净）', zeroSkip === null, `skipStartSec=${zeroSkip}`)
+    check('① 起点：目标集 skipSegments 为 null（夹具干净）', zeroSkip === null, `skipSegments=${zeroSkip}`)
 
     const base = await playAllTotal(page, series.id)
     check(
@@ -138,13 +137,13 @@ async function playAllTotal(page, seriesId) {
       `读数=${JSON.stringify(base.raw)} 期望=${sum}s`,
     )
 
-    // ── 设窗口：第二集裁掉 30s 片头 ──
-    await patchSkip(target.id, SKIP)
+    // ── 设 head gap：第二集裁掉 30s 片头（657A：gap {0,30}） ──
+    await patchSkip(target.id, [{ start: 0, end: SKIP }])
     const wroteBack = await readSkip(series.id, target.id)
     check(
-      '③ PATCH skipStartSec 写穿（GET 读回同值）',
-      wroteBack === SKIP,
-      `读回=${wroteBack}（期望 ${SKIP}）`,
+      '③ PATCH skipSegments 写穿（GET 读回同值）',
+      JSON.stringify(wroteBack) === JSON.stringify([{ start: 0, end: SKIP }]),
+      `读回=${JSON.stringify(wroteBack)}（期望 [{start:0,end:${SKIP}}]）`,
     )
 
     await page.evaluate(() => {
@@ -167,11 +166,11 @@ async function playAllTotal(page, seriesId) {
     // ── 清空：必须回得去 ──
     await patchSkip(target.id, null)
     const cleared = await readSkip(series.id, target.id)
-    check('⑥ 清空后读回 null（值能下去）', cleared === null, `skipStartSec=${cleared}`)
+    check('⑥ 清空后读回 null（值能下去）', cleared === null, `skipSegments=${cleared}`)
   } finally {
     await cleanup()
     const final = await readSkip(series.id, target.id).catch(() => 'unknown')
-    check('⑦ 夹具自清：结束时目标集窗口为 null', final === null, `skipStartSec=${final}`)
+    check('⑦ 夹具自清：结束时目标集 skipSegments 为 null', final === null, `skipSegments=${final}`)
     await browser.close()
   }
 

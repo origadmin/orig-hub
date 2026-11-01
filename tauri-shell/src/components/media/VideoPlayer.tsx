@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CloudOff,
@@ -23,7 +23,7 @@ import {
   useDecodeHealth,
 } from '../../lib/decodeHealth'
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
-import { probeMediaStream } from '../../api/media'
+import { computePlayedSegments, playedAxisToContent, probeMediaStream } from '../../api/media'
 import { fetchTgTools, tgBase } from '../../api/tg'
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
@@ -128,13 +128,12 @@ export interface VideoPlayerProps {
   /** 无字节时「重新缓存」入口（BUG-254）；缺省 = 不展示重缓存按钮。 */
   onRecache?: () => void
   /**
-   * BUG-417 分段播放（前/后跳过只播主段）：内容窗口起点 / 终点（秒）。
-   * 仅作为**显示窗口**与**真实元素的钳制边界**使用，不写入 rate-switch 的
-   * `contentOffsetRef`/`contentDurationRef`（避免与转码锚点逻辑冲突）。
-   * `skipStartSec` 缺省 0；`skipEndSec` 缺省 null（不截断结尾）。
+   * BUG-657A 多段跳过：不播区间列表（内容绝对秒，升序、不重叠、end>start）。
+   * `null`/未传 = 全集可播。播放器只**执行**：由 `skipSegments` + `duration` 逆算
+   * `playedSegments`（可播区间 = 全集 − 跳过区间），钳制/跨段推进/拖拽分流全部按
+   * 可播区间进行。定义权归单集（剧集编辑 UI），播放器不定义。
    */
-  skipStartSec?: number
-  skipEndSec?: number | null
+  skipSegments?: { start: number; end: number }[] | null
   /**
    * BUG-491：合并连播的全局虚拟时间轴（含段边界、当前段基准与段长）。
    * 未传 = 单段行为与现状逐字一致（判据 C-4，零回归）。
@@ -147,7 +146,7 @@ export interface VideoPlayerProps {
   onTimelineSeek?: (globalSec: number) => void
   /**
    * BUG-491：跨段落点（**源内容秒**）。变化即生效（挂载后等元数据，就绪即落），
-   * 与 BUG-417 的 `segOffset` 起点不冲突 —— 落点恒在段内。
+   * 与 BUG-657A 的首个可播区间起点不冲突 —— 落点恒在段内。
    */
   startAtSec?: number | null
   /**
@@ -458,6 +457,13 @@ interface PlayerProgressBarProps {
   timeline?: PlayerTimeline | null
   /** BUG-491：时间轴模式下的拖拽提交（全局秒）。段内/段外的分流由父组件裁决。 */
   onTimelineSeek?: (globalSec: number) => void
+  /**
+   * BUG-657A：被「跳过」的不播区间（内容绝对秒，升序、不重叠、`end>start`）。
+   * 条面把这些区间渲染为暗带/hatch（A.6），作为可播轨道上的负空间提示；
+   * 悬停（title）显示该缺口的起止秒。仅单段模式生效——合并连播全局轴下不画
+   * 单集缺口（位置映射会错位，属 A 期范围外，与 BUG-657B 帧图同口径 defer）。
+   */
+  skipSegments?: { start: number; end: number }[] | null
 }
 
 /**
@@ -485,6 +491,7 @@ function PlayerProgressBar({
   timeline = null,
   onTimelineSeek,
   spriteUrl = null,
+  skipSegments = null,
 }: PlayerProgressBarProps) {
   const { t } = useTranslation()
   const barRef = useRef<HTMLDivElement>(null)
@@ -867,6 +874,42 @@ function PlayerProgressBar({
           />
         </div>
       </div>
+      {/*
+        BUG-657A（A.6）：被跳过的不播区间渲染为暗带/hatch —— 可播轨道上的负空间提示。
+        仅在单段模式（非合并连播全局轴）绘制；缺口起止秒由 `title` 悬停展示。
+        位置按内容轴百分比：`left = gap.start / dur`、`width = (gap.end - gap.start) / dur`，
+        `dur = displayDur()`（与条面同一分母，BUG-450 口径一致）。
+      */}
+      {(() => {
+        if (timeline && timeline.total > 0) return null
+        const dur = displayDur()
+        if (!(dur > 0) || !skipSegments || !skipSegments.length) return null
+        return skipSegments
+          .filter((g) => g.end > g.start)
+          .map((g) => {
+            const s = Math.max(0, Math.min(g.start, dur))
+            const e = Math.max(0, Math.min(g.end, dur))
+            if (e <= s) return null
+            const left = (s / dur) * 100
+            const width = ((e - s) / dur) * 100
+            return (
+              <div
+                key={`skip-${s}-${e}`}
+                data-testid="player-skip-band"
+                data-start={Math.round(s)}
+                data-end={Math.round(e)}
+                className="pointer-events-none absolute top-0 z-10 h-full"
+                style={{
+                  left: `${left}%`,
+                  width: `${width}%`,
+                  backgroundImage:
+                    'repeating-linear-gradient(45deg, rgba(0,0,0,0.6) 0px, rgba(0,0,0,0.6) 3px, rgba(0,0,0,0.25) 3px, rgba(0,0,0,0.25) 6px)',
+                }}
+                title={`${fmtDuration(Math.floor(s))} – ${fmtDuration(Math.floor(e))}`}
+              />
+            )
+          })
+      })()}
       {/* BUG-491：段边界竖线 `|---A---|---B---|`。画在播放段之上，压暗分界；
           marks 来自全局轴（C-1/C-5），无时间轴时不渲染（C-4 零回归）。 */}
       {timeline &&
@@ -1126,8 +1169,7 @@ export function VideoPlayer({
   duration,
   hasBytes,
   onRecache,
-  skipStartSec: skipStartProp = 0,
-  skipEndSec: skipEndProp = null,
+  skipSegments: skipSegmentsProp = null,
   timeline = null,
   onTimelineSeek,
   startAtSec = null,
@@ -1328,53 +1370,96 @@ export function VideoPlayer({
   const [debug, setDebug] = useState(false)
 
   /**
-   * BUG-417 分段播放（前/后跳过只播主段）：内容窗口起点 / 终点（秒）。
+   * BUG-657A 多段跳过（由不播区间逆算可播区间）。
    *
-   * ★ BUG-490（用户 2026-10-28 裁定）：**不再是播放期设置**。
-   * 原实现是控制条上一个剪刀按钮 + 弹层现场调秒数 —— 用户裁定「这是剧集页面中的
-   * 设置，设置后应用到合并播放，而不是播放时设置，这应该在剧集的编辑中的功能」。
-   * 所以弹层已删除，窗口只从 props（剧集编辑里存的 `skipStartSec`/`skipEndSec`）读：
-   * 播放器只负责**执行**，不负责**定义**。定义权归剧集（`SeriesEditPanel`）。
+   * ★ BUG-490（用户 2026-10-28 裁定）：跳过定义权归单集（剧集编辑 UI），播放器只**执行**。
+   * 旧实现是单窗口 `skipStartSec`/`skipEndSec`；A 期推广为 `skipSegments`（不播区间列表），
+   * 由 `computePlayedSegments` 逆算出 `playedSegments`（全集 − 跳过区间）。
+   * 当 `skipSegments` 为空 / 单窗口时，本机行为逐字等价于旧单窗口（判据：零回归）。
    *
-   * 仅用于显示窗口与真实元素的钳制边界，不写入 rate-switch 的 ref（避开转码锚点逻辑）。
+   * `played` 仅用于钳制边界与跨段推进，不写入 rate-switch 的 ref（避开转码锚点逻辑）。
    */
-  const segOffset = skipStartProp > 0 ? skipStartProp : 0
-  const segDuration =
-    skipEndProp != null && skipEndProp > segOffset ? skipEndProp - segOffset : null
+  const played = useMemo(
+    () => computePlayedSegments(skipSegmentsProp, duration ?? null),
+    [skipSegmentsProp, duration],
+  )
+  /** 首个可播区间起点（= 旧 segOffset；无跳过 = 0）。 */
+  const firstPlay = played.length ? played[0].start : 0
 
   /**
-   * BUG-417 钳制（真实 `<video>` 元素，按绝对秒）：播放越过窗口起点 → 拉回起点；
-   * 到达窗口终点 → 暂停并当作「播完」处理（续播走 `onPlayNext`，与 416 合并播放衔接）。
-   * 独立于 rate-switch 的 `contentOffsetRef`/`contentDurationRef`，只服务于分段播放，
-   * 不干扰转码锚点逻辑。本地文件（timeScale=1）下绝对秒即内容秒，钳制精确。
+   * 给定内容时间 `t`，返回此刻「应当处于的可播区间起点」：
+   * - t 在某可播区间内 → 该区间起点（无需跳）；
+   * - t 在某缺口内 / 落在首个起点之前 → 下一个可播区间起点（把 t 钳出缺口）；
+   * - t 越过最后一个可播区间末端 → null（交由 onPlayNext 进下一集/结束）。
+   */
+  const playedStartFor = useCallback(
+    (t: number): number | null => {
+      if (played.length === 0) return null
+      if (t < played[0].start) return played[0].start
+      for (let i = 0; i < played.length; i++) {
+        const p = played[i]
+        if (t >= p.start && t < p.end) return p.start
+        if (t < p.start) return p.start
+      }
+      return null
+    },
+    [played],
+  )
+
+  /**
+   * BUG-657A 钳制 + 跨段推进（真实 `<video>` 元素，按内容时间）：
+   * 内容时间落在某缺口 / 首个起点之前 → 钳到「应当处于的可播区间起点」；
+   * 到达当前可播区间末端 → 跳到下一可播区间起点（不是 onPlayNext）；
+   * 仅当是最后一个可播区间且到达其末端 → 暂停并 onPlayNext（与 416 合并播放衔接）。
+   * 全部走内容时间（媒体时间 × 速度 + 偏移），锚定与否由 offset 换算吸收（BUG-656）。
    */
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
-    /**
-     * BUG-656：跳过窗口的钳制全部走**内容时间**（媒体时间 × 速度 + 偏移）。
-     * 原实现拿 `v.currentTime` 当绝对内容秒——只在未锚定、1x 的流上成立；
-     * 冷缓存锚定起转（本 BUG 新增：`?t=segOffset`）后 0:00 就是窗口起点，
-     * 绝对秒语义会把锚定流又「钳」回错位。锚定与否统一由 offset 换算吸收。
-     */
     const contentTime = () =>
       v.currentTime * (activeContentSpeedRef.current || 1) + contentOffsetRef.current
     const mediaTimeOf = (content: number) =>
       Math.max(0, (content - contentOffsetRef.current) / (activeContentSpeedRef.current || 1))
     let segWrites = 0
     const clampBack = () => {
-      if (segOffset <= 0 || contentTime() >= segOffset - 0.15) return
-      const target = mediaTimeOf(segOffset)
-      if (!seekReachable(v, target)) return
-      if (segWrites >= SEEK_WRITE_BUDGET) return
-      segWrites += 1
-      v.currentTime = target
+      const t = contentTime()
+      const start = playedStartFor(t)
+      if (start == null) return // 越过全部可播区间：onTime 负责 onPlayNext
+      if (t < start - 0.15) {
+        const target = mediaTimeOf(start)
+        if (!seekReachable(v, target)) return
+        if (segWrites >= SEEK_WRITE_BUDGET) return
+        segWrites += 1
+        v.currentTime = target
+      }
     }
     const onTime = () => {
-      clampBack()
-      if (segDuration != null && contentTime() >= segOffset + segDuration - 0.1) {
+      const t = contentTime()
+      const start = playedStartFor(t)
+      if (start == null) {
+        // 越过全部可播区间末端：当作播完，进下一集/结束
         v.pause()
         if (onPlayNext) onPlayNext()
+        return
+      }
+      clampBack()
+      const seg = played.find((p) => p.start === start)
+      if (!seg) return
+      const effectiveEnd =
+        seg.end === Infinity ? contentDurationRef.current ?? Infinity : seg.end
+      if (t >= effectiveEnd - 0.1) {
+        const nextStart = playedStartFor(effectiveEnd)
+        if (nextStart == null) {
+          v.pause()
+          if (onPlayNext) onPlayNext()
+        } else {
+          const target = mediaTimeOf(nextStart)
+          if (seekReachable(v, target)) {
+            if (segWrites >= SEEK_WRITE_BUDGET) return
+            segWrites += 1
+            v.currentTime = target
+          }
+        }
       }
     }
     v.addEventListener('timeupdate', onTime)
@@ -1385,30 +1470,30 @@ export function VideoPlayer({
       v.removeEventListener('timeupdate', onTime)
       v.removeEventListener('progress', clampBack)
     }
-  }, [segOffset, segDuration, onPlayNext])
+  }, [played, playedStartFor, onPlayNext])
 
-  /** BUG-417：元数据就绪后若设了起点，直接落到起点（不播片头）。 */
+  /** BUG-657A：元数据就绪后若首个可播区间不是 0，直接落到起点（不播片头）。 */
   useEffect(() => {
-    if (segOffset <= 0) return
+    if (firstPlay <= 0) return
     const v = videoRef.current
     if (!v) return
-    // BUG-656：换算到**媒体时间**（锚定流 0:00 = 内容 segOffset，差值即 0）
+    // BUG-656：换算到**媒体时间**（锚定流 0:00 = 内容 firstPlay，差值即 0）
     const seekToStart = () => {
       const target = Math.max(
         0,
-        (segOffset - contentOffsetRef.current) / (activeContentSpeedRef.current || 1),
+        (firstPlay - contentOffsetRef.current) / (activeContentSpeedRef.current || 1),
       )
       if (Math.abs(v.currentTime - target) > 0.25) v.currentTime = target
     }
     if (v.readyState >= 1) seekToStart()
     v.addEventListener('loadedmetadata', seekToStart)
     return () => v.removeEventListener('loadedmetadata', seekToStart)
-  }, [segOffset, activeSrc])
+  }, [firstPlay, activeSrc])
 
   /**
    * BUG-491：跨段/同段拖动的落点（源内容秒）。变化即生效 —— 挂载后等元数据就绪即落。
    *
-   * 与 BUG-417 的 `seekToStart` 不冲突：落点恒在段内（`≥ segOffset`），两者最多相差
+   * 与 BUG-657A 的 `seekToStart` 不冲突：落点恒在段内（`≥ firstPlay`），两者最多相差
    * 0.25s 容差内的两次写 `currentTime`，后写者赢且方向一致。
    * 已知限制（阶段 1 如实记录）：live 转码流上落点若超出已转码覆盖范围，Chromium 会把
    * `currentTime` 钳回 seekable 末端 —— 零重建换源（`?t=` 深位起转）属阶段 2。
@@ -1517,10 +1602,10 @@ export function VideoPlayer({
       }
       // 冷缓存：位置 ≥ 阈值时从当前内容位置起转（锚点取整到秒）；片头附近
       // 保持 from-0 起转以累积正式代理缓存（见 ANCHOR_MIN_CONTENT_SEC 注释）。
-      // BUG-656：设了跳过窗口且尚未起播时，从**窗口起点**起转（`?t=segOffset`）
-      // —— 否则冷流只能从 0:00 产出，窗口落点在转码追上之前不可达，
-      // 播放器只能先播片头再等钳制，正是「点了播放还在开头」的成因。
-      const segAnchor = segOffset > 0 ? segOffset : 0
+      // BUG-657A：设了跳过区间且首个可播起点 > 0 时，从**首个可播区间起点**起转
+      // （`?t=firstPlay`）—— 否则冷流只能从 0:00 产出，首个可播落点在转码追上之前
+      // 不可达，播放器只能先播片头再等钳制，正是「点了播放还在开头」的成因。
+      const segAnchor = firstPlay > 0 ? firstPlay : 0
       const anchorBase = Math.max(contentTime, segAnchor)
       const offset = anchorBase >= ANCHOR_MIN_CONTENT_SEC ? Math.floor(anchorBase) : 0
       commit(offset, false)
@@ -1528,14 +1613,14 @@ export function VideoPlayer({
     return () => {
       cancelled = true
     }
-  }, [activeSrc, autoPlay, decode, playbackRate, usingCompat, segOffset])
+  }, [activeSrc, autoPlay, decode, playbackRate, usingCompat, firstPlay])
 
   /**
    * BUG-658：挂载期冷/热裁决 —— 换集 = 重挂载（`key=media-<id>`），挂载时
    * `activeSrc` 已是目标变体 ⇒ 上面换档 effect 的 `sameStreamTarget` 早退让
    * 探针/锚定分支**结构性不可达**，BUG-656 的「冷集从窗口起点起转」在换集
    * 路径上从未生效（656 的 A4 证据是热夹具假阳性，wire 实证无 `?t=` 请求）。
-   * 这里在挂载（及 `segOffset` 晚到补裁）时独立裁决一次：
+   * 这里在挂载（及 `firstPlay` 晚到补裁）时独立裁决一次：
    * 热代理 → 补 seekable 语义（同 `commit(0,true)`）；冷缓存 + 跳过窗口 →
    * 锚定重锚。幂等护栏避免与换档 effect / 倍速换档互相打架。
    */
@@ -1560,8 +1645,8 @@ export function VideoPlayer({
         streamSeekableRef.current = true
         return
       }
-      // 冷缓存：设了跳过窗口且 ≥ 锚定阈值 → 从窗口起点起转（BUG-656 意图）
-      const segAnchor = segOffset > 0 ? segOffset : 0
+      // 冷缓存：设了跳过区间且首个可播起点 ≥ 锚定阈值 → 从首个可播起点起转（BUG-657A 意图）
+      const segAnchor = firstPlay > 0 ? firstPlay : 0
       const offset = segAnchor >= ANCHOR_MIN_CONTENT_SEC ? Math.floor(segAnchor) : 0
       if (offset <= 0) return
       contentOffsetRef.current = offset
@@ -1576,9 +1661,9 @@ export function VideoPlayer({
     return () => {
       cancelled = true
     }
-    // 挂载一次；`segOffset`（聚焦分集的跳过窗口）晚到时补裁一次
+    // 挂载一次；`firstPlay`（聚焦分集的跳过区间）晚到时补裁一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [segOffset])
+  }, [firstPlay])
 
   /**
    * 视频轨判定「解不出来」→ **先试兼容流，退无可退才停载**（BUG-208 接棒 BUG-207）。
@@ -1738,22 +1823,24 @@ export function VideoPlayer({
   const handleTimelineSeek = useCallback(
     (globalSec: number) => {
       if (!timeline || timeline.total <= 0) return
-      const s = globalSec - timeline.offset
-      const segStart = segOffset
-      const segEnd = segOffset + timeline.segmentLen
-      if (s >= segStart - 0.25 && s <= segEnd + 0.25) {
-        if (!contentSeek(s)) {
+      const s = globalSec - timeline.offset // 本集可播轴上的位置（跳过区间已被压缩）
+      if (s >= -0.25 && s <= timeline.segmentLen + 0.25) {
+        // 落在本集可播轴内：映射回内容绝对秒后 seek（复用 BUG-226 重锚通道）。
+        // 多段跳过下可播轴 ≠ 内容轴（缺口被压缩），必须经 playedAxisToContent 换算。
+        const axis = Math.max(0, Math.min(s, timeline.segmentLen))
+        const contentTarget = playedAxisToContent(played, axis)
+        if (!contentSeek(contentTarget)) {
           const v = videoRef.current
           if (v) {
             const speed = activeContentSpeedRef.current || 1
-            v.currentTime = Math.max(0, (s - contentOffsetRef.current) / speed)
+            v.currentTime = Math.max(0, (contentTarget - contentOffsetRef.current) / speed)
           }
         }
         return
       }
       onTimelineSeek?.(globalSec)
     },
-    [timeline, segOffset, contentSeek, onTimelineSeek],
+    [timeline, played, contentSeek, onTimelineSeek],
   )
 
   const skip = useCallback(
@@ -2381,6 +2468,7 @@ export function VideoPlayer({
           timeline={timeline}
           spriteUrl={spriteUrl}
           onTimelineSeek={handleTimelineSeek}
+          skipSegments={skipSegmentsProp}
         />
       )}
 
@@ -2406,7 +2494,7 @@ export function VideoPlayer({
               onBarHoverChange={setBarHover}
               timeScale={activeContentSpeedRef.current}
               /* BUG-450：条面必须与左侧时间文本同一分母（**内容轴**）。
-                 旧实现传的是 `segOffset`/`segDuration`（跳过片头/片尾之后的**分段轴**），
+                 旧实现传的是单窗口跳过区间（skipStartSec/skipEndSec），
                  而它俩默认是 `0`/`null` ⇒ `displayDur()` 回退到元素 `duration`，
                  在 live 转码流上那只是「已转码到哪」⇒ 10:30 的片子播到 1:14 条面就满了。
                  片头/片尾该画成条面上的区间标记，不该改分母。 */
@@ -2417,6 +2505,7 @@ export function VideoPlayer({
               timeline={timeline}
               spriteUrl={spriteUrl}
               onTimelineSeek={handleTimelineSeek}
+              skipSegments={skipSegmentsProp}
             />
           )}
 
@@ -2569,9 +2658,9 @@ export function VideoPlayer({
                 这是剧集页面中的设置，设置后应用到合并播放，而不是播放时设置，
                 这应该在剧集的编辑中的功能。」
 
-                即：**定义权归剧集**（`SeriesEditPanel` 的两个秒数字段 → 后端
-                `media_series.skip_start_sec / skip_end_sec`），播放器只**执行**
-                （`skipStartSec`/`skipEndSec` 两个 props 决定 `segOffset`/`segDuration`）。
+                即：**定义权归单集**（`EpisodeEditPanel` 的不播区间列表 → 后端
+                `media_episode.skip_segments`），播放器只**执行**
+                （`skipSegments` 不播区间逆算 `played` 可播区间）。
                 放在这里意味着「每播一集都要重设一次」，且设置不跨集、不跨次留存 ——
                 与「合并播放」的语义直接冲突。
               */}

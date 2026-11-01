@@ -679,6 +679,6 @@
 | BUG-654 | daemon 启动被前端挂载扣为人质：HUB 开了 22s 后端才起（本体只要 0.3s） | fixed | shell+engine |
 | BUG-655 | TG 下载中断后从零重来：确定性 .part 续传载体 + Drop 保留半成品 + 按连续前缀偏移续拉 | fixed | engine |
 | BUG-656 | 跳集点击后不是缓冲转圈而是「暂停在开头」：冷流不发 waiting+autoPlay 不自愈+冷流窗口落点不可达 | fixed | shell |
-| BUG-657 | 前跳/后跳 ±10s 盲猜：多段跳过（截取式）+ 进度条位置帧预览可行性已析（B 期帧图预览已落地，A 期多段跳过待排期） | open | engine+shell |
+| BUG-657 | 前跳/后跳 ±10s 盲猜：多段跳过（截取式）+ 进度条位置帧预览可行性已析（B 期帧图预览已落地，A 期后端+前端代码已落地，待 orig-tg 重部署后 CDP 验收） | in_progress | engine+shell |
 | BUG-658 | 冷集跳过窗口锚定在换集路径上从未生效（换档 effect sameStreamTarget 早退 + 656 A4 热夹具假阳性）：挂载期冷/热裁决 effect 修复 | fixed | shell |
 | BUG-659 | verify_playback_642 三处断言依赖代理烤态 / 采样时点（C2a isBuffering 闪烁 + 3.6s 擦边错过文案 / C6 冷态 2.5s）：钉住 isBuffering + C2a/C6 改为轮询 | fixed | verify |

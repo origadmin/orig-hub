@@ -42,16 +42,19 @@ export function EpisodeEditPanel(props: {
    */
   const [end, setEnd] = useState(ep.episodeNoEnd != null ? String(ep.episodeNoEnd) : '')
   /**
-   * BUG-496：单集级跳帧窗口（前跳 / 后跳秒数）。定义权从剧集下放到单集
-   * （BUG-490 的层决策被用户推翻 —— 跳帧是针对单个视频（集）的头尾裁剪，
-   * 同一部剧不同集的片头尾不一定一致）。三态与剧集 `year` 同一套（`touched`）：
-   * 没碰过 = 省键 = 不改；碰过且清空 = 发 `null` = 显式清空（不裁）。
+   * BUG-657A：单集级多段不播区间（gaps）。定义权归单集，播放器只执行。
+   * 状态为「字符串对」数组（与 BUG-496 同款文本+数字键盘输入），保存时归一化为数字 gaps。
+   * 三态：未碰过 = 省键 = 不改；碰过且清空全部 = 发 `null` = 显式清空；否则发 gaps 数组。
+   * 空终点 = 到片尾（保存时归一为安全大数，由后端按真实 duration 钳制）。
    */
-  const [skipStart, setSkipStart] = useState(
-    ep.skipStartSec != null ? String(ep.skipStartSec) : '',
-  )
-  const [skipEnd, setSkipEnd] = useState(
-    ep.skipEndSec != null ? String(ep.skipEndSec) : '',
+  const [skipSegments, setSkipSegments] = useState<{ start: string; end: string }[]>(
+    (ep.skipSegments && ep.skipSegments.length
+      ? ep.skipSegments
+      : [{ start: 0, end: Infinity }]
+    ).map((g) => ({
+      start: g.start > 0 ? String(g.start) : '',
+      end: Number.isFinite(g.end) && g.end < 9_999_999 ? String(g.end) : '',
+    })),
   )
   const [skipTouched, setSkipTouched] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -121,31 +124,32 @@ export function EpisodeEditPanel(props: {
       }
     }
     /*
-     * BUG-496：前跳 / 后跳秒数（单集级）。空 = 显式清空（`null`）；没碰过 = 省键 = 不改。
-     * 前端先做一次「终点 > 起点」的自检：反过来会让整段被裁光，播放器一进去就到终点，
-     * 用户看到的是「点了没反应」—— 与其让后端静默降级，不如在这里说清楚。
+     * BUG-657A：多段不播区间（单集级）。空列表 / 仅空行 = 显式清空（`null`）；
+     * 没碰过 = 省键 = 不改。每段 end>start 才是有效 gap（后端归一化也会丢无效段，
+     * 这里先做「终点 > 起点」自检，避免「整段被裁光」的播放器假死）。
+     * 空终点 = 到片尾（归一为安全大数，由后端按真实 duration 钳制）。
      */
-    const skipStartRaw = skipStart.trim()
-    const skipEndRaw = skipEnd.trim()
-    let skipStartValue: number | null = null
-    let skipEndValue: number | null = null
-    if (skipStartRaw !== '') {
-      const n = Number(skipStartRaw)
-      if (!Number.isInteger(n) || n < 0) {
-        onError(t('media.series.errSkip'))
-        return
+    const TO_END = 9_999_999
+    const gaps: { start: number; end: number }[] = []
+    let skipInvalid = false
+    for (const g of skipSegments) {
+      const sRaw = g.start.trim()
+      const eRaw = g.end.trim()
+      if (sRaw === '' && eRaw === '') continue // 完全空行：忽略
+      const s = sRaw === '' ? 0 : Number(sRaw)
+      const e = eRaw === '' ? TO_END : Number(eRaw)
+      if (!Number.isFinite(s) || !Number.isInteger(s) || s < 0
+        || !Number.isFinite(e) || !Number.isInteger(e) || e < 0) {
+        skipInvalid = true
+        break
       }
-      skipStartValue = n
-    }
-    if (skipEndRaw !== '') {
-      const n = Number(skipEndRaw)
-      if (!Number.isInteger(n) || n < 0) {
-        onError(t('media.series.errSkip'))
-        return
+      if (e <= s) {
+        skipInvalid = true
+        break
       }
-      skipEndValue = n
+      gaps.push({ start: s, end: e })
     }
-    if (skipStartValue != null && skipEndValue != null && skipEndValue <= skipStartValue) {
+    if (skipInvalid) {
       onError(t('media.series.errSkip'))
       return
     }
@@ -159,8 +163,8 @@ export function EpisodeEditPanel(props: {
         episodeNo: n,
         // 恒定下发：省略字段 = 后端「不改」，清空区间就永远生效不了
         episodeNoEnd: endValue,
-        // BUG-496 跳帧窗口三态：碰过就发（空 ⇒ null = 清空），没碰过 ⇒ 省键 = 不改。
-        ...(skipTouched ? { skipStartSec: skipStartValue, skipEndSec: skipEndValue } : {}),
+        // BUG-657A 多段不播区间三态：碰过就发（空列表 ⇒ null = 清空），没碰过 ⇒ 省键 = 不改。
+        ...(skipTouched ? { skipSegments: gaps.length ? gaps : null } : {}),
       })
       if (endHint) onError(endHint)
       onSaved()
@@ -384,57 +388,85 @@ export function EpisodeEditPanel(props: {
       />
 
       {/*
-        ★ BUG-496：单集级跳帧窗口（前跳 / 后跳秒数）—— 定义权从剧集下放到单集。
-
-        同一部剧不同集的片头尾不一定一致，裁切是针对单个视频（集）的头尾，
-        所以落到 `media_episode.skip_start_sec / skip_end_sec`，由播放器执行
-        （定义权归单集，播放器只执行，与 BUG-490 同理，只是层从剧集改为单集）。
-
-        i18n 复用 `player.skip*` 键：文案本身即「设置前跳与后跳秒数，只播放中间的
-        主要片段」，与语义逐字对应，不另造同义键。
-
-        三态与剧集 `year` 完全一致（`touched`）：没碰过 = 省键 = 不改；
-        碰过且清空 = 发 `null` = 显式清空（不裁）。
+        ★ BUG-657A：单集级多段不播区间（gaps）—— 定义权归单集，播放器只执行。
+        用户直接标记「不播区间」（哪几段跳过），播放器由 skipSegments 逆算可播区间。
+        复用 BUG-496 同款文本+数字键盘输入；每段一对 start/end；可增删。
+        三态（touched）：没碰过 = 省键 = 不改；碰过且清空 = 发 null = 清空；否则发数组。
       */}
       <div className="flex flex-col gap-1">
         <span className="text-[11px] font-medium text-fg-mid">{t('player.skipSegment')}</span>
         <span className="text-[10px] text-muted">{t('player.skipSegmentHint')}</span>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-[11px] text-muted">
-            <span>{t('player.skipStart')}</span>
-            <input
-              /* BUG-634：与剧集「年份」同一个病 —— `type="number"` 的原生 spinner
-                 把 96px 的框挤成「数字 + 上下箭头」两截。改文本 + 数字键盘，
-                 只过滤非数字/非小数点字符，提交前仍有数值校验。 */
-              type="text"
-              inputMode="decimal"
-              value={skipStart}
-              placeholder="0"
-              onChange={(e) => {
-                setSkipStart(e.target.value.replace(/[^\d.]/g, ''))
-                setSkipTouched(true)
-              }}
-              className="h-7 w-24 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
-              aria-label={t('player.skipStart')}
-              data-testid="episode-skip-start"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-[11px] text-muted">
-            <span>{t('player.skipEnd')}</span>
-            <input
-              type="text"
-              inputMode="decimal"
-              value={skipEnd}
-              placeholder="∞"
-              onChange={(e) => {
-                setSkipEnd(e.target.value.replace(/[^\d.]/g, ''))
-                setSkipTouched(true)
-              }}
-              className="h-7 w-32 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
-              aria-label={t('player.skipEnd')}
-              data-testid="episode-skip-end"
-            />
-          </label>
+        <div className="flex flex-col gap-2">
+          {skipSegments.map((g, idx) => (
+            <div key={idx} className="flex items-end gap-2">
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                <span>{t('player.skipStart')}</span>
+                <input
+                  /* BUG-634：与剧集「年份」同一个病 —— `type="number"` 的原生 spinner
+                     把 96px 的框挤成「数字 + 上下箭头」两截。改文本 + 数字键盘，
+                     只过滤非数字/非小数点字符，提交前仍有数值校验。 */
+                  type="text"
+                  inputMode="decimal"
+                  value={g.start}
+                  placeholder="0"
+                  onChange={(e) => {
+                    const next = skipSegments.map((x, i) =>
+                      i === idx ? { ...x, start: e.target.value.replace(/[^\d.]/g, '') } : x,
+                    )
+                    setSkipSegments(next)
+                    setSkipTouched(true)
+                  }}
+                  className="h-7 w-24 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
+                  aria-label={t('player.skipStart')}
+                  data-testid={`episode-skip-start-${idx}`}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                <span>{t('player.skipEnd')}</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={g.end}
+                  placeholder="∞"
+                  onChange={(e) => {
+                    const next = skipSegments.map((x, i) =>
+                      i === idx ? { ...x, end: e.target.value.replace(/[^\d.]/g, '') } : x,
+                    )
+                    setSkipSegments(next)
+                    setSkipTouched(true)
+                  }}
+                  className="h-7 w-32 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
+                  aria-label={t('player.skipEnd')}
+                  data-testid={`episode-skip-end-${idx}`}
+                />
+              </label>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-[11px]"
+                onClick={() => {
+                  setSkipSegments(skipSegments.filter((_, i) => i !== idx))
+                  setSkipTouched(true)
+                }}
+                aria-label={t('media.skipSegmentRemove')}
+                data-testid={`episode-skip-remove-${idx}`}
+              >
+                {t('media.skipSegmentRemove')}
+              </Button>
+            </div>
+          ))}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-6 w-28 px-2 text-[11px]"
+            onClick={() => {
+              setSkipSegments([...skipSegments, { start: '', end: '' }])
+              setSkipTouched(true)
+            }}
+            data-testid="episode-skip-add"
+          >
+            {t('media.skipSegmentAdd')}
+          </Button>
         </div>
       </div>
 

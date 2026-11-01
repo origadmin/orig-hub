@@ -108,7 +108,7 @@
 | accept_tg_rail_two_tabs_507.cjs | tg, shell | S2 |
 | accept_ingest_sheet_grid_492_493.cjs | download | S2 |
 | accept_player_segments_506.cjs | player | S2 |
-| accept_skip_window_496.cjs | player | S2 |
+| accept_skip_window_496.cjs | player（BUG-657A 退化档：单集 head gap {0,30} 只压缩自己那段连播轴；三态闭环+后端往返，契约已迁 skipSegments） | S2 |
 | accept_tg_terms_502_504.cjs | tg | S2 |
 | verify_album_action_row.cjs | tg | S2 |
 | verify_album_cover.cjs | tg | S2 |
@@ -306,4 +306,5 @@
 | verify_bug656_episode_switch.cjs | playback（跳集加载态：冷集转圈 3s 内出现/加载中无播放按钮/自动起播/落点=跳过窗口起点 ±3s/orig-tg.log 锚定行 wire 证据（BUG-658）；含转圈判据反向证伪） | S2 |
 | verify_bug655_download_resume.cjs | engine（下载断点续传：中断后 .part 保留/重试 done 且 .part 收尾/字节到位/resume 日志行；含 Drop 旧行为反向证伪） | S2 |
 | verify_bug657b_frame_preview.cjs | playback+engine（进度条位置帧悬停预览：雪碧图清单/图片 200/落盘缓存命中 <500ms/悬停前无预览/悬停后 data-sec 随位置变化；CDP 真实鼠标事件驱动） | S2 |
-| _diag_bug656_anchor.cjs | playback（诊断：换集 wire 抓包——probe/锚定/?bake 请求全记录，BUG-658 取证） | S2 |
+| verify_bug657a_multi_skip.cjs | playback（BUG-657A 多段跳过真实执行：A1 起播落首个可播起点/A2 播到段末跳下一段/A3 暗带数=跳过段数且位置正确/A4 seek 落缺口被钳出/A5 冷集锚定起转+服务端锚定日志/A6 写入读回闭环；含运行后端契约预检） | S2 |
+| _diag_bug656_anchor.cjs | playback（诊断：换集 wire 抓包——probe/锚定/?bake 请求全记录，BUG-658 取证；夹具已迁 skipSegments head gap） | S2 |

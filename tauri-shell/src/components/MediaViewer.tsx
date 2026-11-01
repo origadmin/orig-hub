@@ -9,7 +9,7 @@ import { cn } from '../lib/utils'
 import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
-import { bakeMediaItem, mediaItemSpriteUrl } from '../api/media'
+import { bakeMediaItem, computePlayedSegments, mediaItemSpriteUrl } from '../api/media'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
 import type { ViewerItem } from '../types'
@@ -322,12 +322,16 @@ export function MediaViewer(props: {
        * 「全链共用一个窗口」只是显得自洽。
        */
       const ep = detail?.episodes.find((e) => e.itemId === it.messageId) ?? null
-      const skipStart = ep?.skipStartSec ?? 0
-      const skipEnd = ep?.skipEndSec ?? null
-      const segStart = skipStart > 0 ? skipStart : 0
-      if (segStart >= dur) continue // 跳过窗口吞掉整集：该集在时间轴上无长度（回退单段显示）
-      const segEnd = skipEnd != null && skipEnd > segStart ? Math.min(skipEnd, dur) : dur
-      const len = segEnd > segStart ? segEnd - segStart : dur - segStart
+      /*
+       * BUG-657A：每集的「可播区间」由该集的不播区间（skipSegments）逆算。
+       * 单窗口旧语义（裁头去尾）是此处的退化情形：旧 [s,e] 播放窗口 → 新 gaps [{0,s},{e,dur}]
+       * → 可播区间 [{s,e}]，segStart=s、len=e-s，与 BUG-496 逐字一致（零回归）。
+       * 多段跳过时 len = Σ(可播段长)，合并连播全局轴自动按「可播总长」拼接（跳过区间被压缩掉）。
+       */
+      const played = computePlayedSegments(ep?.skipSegments, dur)
+      const segStart = played.length ? played[0].start : 0
+      if (segStart >= dur || played.length === 0) continue // 可播被吞光：该集在时间轴上无长度
+      const len = played.reduce((a, p) => a + (Math.min(p.end, dur) - p.start), 0)
       if (!(len > 0)) continue
       const epNo = it.episodeNo ?? ep?.episodeNo ?? null
       const title = it.caption?.trim() || t('player.untitled')
@@ -550,9 +554,8 @@ export function MediaViewer(props: {
               onNext={() => nextItem && goTo(nextItem)}
               canPrev={Boolean(prevItem)}
               canNext={Boolean(nextItem)}
-              /* BUG-496：前跳/后跳秒数由**单集**定义（单集编辑里设），播放器只执行。 */
-              skipStartSec={focusedEpisode?.skipStartSec ?? 0}
-              skipEndSec={focusedEpisode?.skipEndSec ?? null}
+              /* BUG-657A：多段不播区间由**单集**定义（单集编辑里设），播放器只执行。 */
+              skipSegments={focusedEpisode?.skipSegments ?? null}
               /* BUG-491：合并连播的全局虚拟时间轴 + 跨段落点。
                  当前条目不在已知前缀内（缺 duration / 无字节）时 timeline 为 null，
                  播放器回退单段行为（C-4/C-5）。 */

@@ -10,7 +10,7 @@
  *   A1 切到冷集后 3s 内出现 `[data-testid="player-buffering"]` 转圈（加载态可见）；
  *   A2 转圈期间居中大播放按钮**不**渲染（不再把「加载中」误报成「已暂停」）；
  *   A3 数据到位后**无需点击**自动起播（autoPlay 自愈，tryAutoplay 补一发）；
- *   A4 设了跳过窗口的冷集：起播内容位置 = 窗口起点（锚定 `?t=` 起转，容差 ±3s）；
+ *   A4 设了 head gap 的冷集：起播内容位置 = 首个可播区间起点（锚定 `?t=` 起转，容差 ±3s）；
  *   A5（wire 级，BUG-658）：orig-tg.log 出现本冷集 `anchored live stream from 30.000s`
  *      且时间戳在近 10 分钟内 —— 「`?t=` 真的发出去了」的不可伪造证据。
  *      （656 的 A4 曾被热夹具假阳性骗过：钳制 seek 在完整代理上也能瞬时落点，
@@ -19,7 +19,7 @@
  *   冷集上转圈不出现 ⇒ A1 必败；A4/A5 若锚定分支被删，冷流从 0:00 产出
  *   ⇒ 起播位置 ≈0 且无锚定日志 ⇒ 必败。
  *
- * 夹具自清：测试用的 skipStartSec 经 PATCH 写入，finally 恢复 null。
+ * 夹具自清：测试用的 skipSegments（head gap）经 PATCH 写入，finally 恢复 null。
  *
  * Usage: APP_PORT(5180) ORIG_VERIFY_OUT
  * Exit:  0 = 全部断言通过；1 = 任一失败
@@ -48,7 +48,7 @@ async function restoreFixture(TG) {
     await fetch(`${TG}/api/media/episodes/${patchedEpisode.id}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ skipStartSec: null, skipEndSec: null }),
+      body: JSON.stringify({ skipSegments: null }),
     })
   } catch { /* 尽力而为 */ }
 }
@@ -117,9 +117,9 @@ async function restoreFixture(TG) {
     const patchRes = await fetch(`${TG}/api/media/episodes/${coldEp.id}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ skipStartSec: SKIP_TEST_SEC }),
+      body: JSON.stringify({ skipSegments: [{ start: 0, end: SKIP_TEST_SEC }] }),
     })
-    if (!patchRes.ok) throw new Error(`PATCH skipStartSec 失败: ${patchRes.status}`)
+    if (!patchRes.ok) throw new Error(`PATCH skipSegments 失败: ${patchRes.status}`)
     patchedEpisode = { id: coldEp.id, restored: false }
 
     // 打开热集

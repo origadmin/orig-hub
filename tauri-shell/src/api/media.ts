@@ -243,10 +243,6 @@ export interface MediaEpisode {
    * `null`/未设置 = 全集可播；非空 = 整列替换。定义权归单集，播放器只执行。
    */
   skipSegments?: { start: number; end: number }[] | null
-  /** @deprecated 后端已迁移至 `skipSegments`（BUG-657A）；保留仅为编译兼容，下一里程碑删除。 */
-  skipStartSec?: number | null
-  /** @deprecated 同上。 */
-  skipEndSec?: number | null
   /**
    * 主版本质量（BUG-113）：主条目自身的宽/高/字节/派生码率。
    * 「切不切源」要有可比对象 —— 只给备用源的质量、不给主版本的质量，
@@ -1170,10 +1166,6 @@ export async function patchEpisode(
      * `null` = 显式清空；省略字段 = 不改；数组 = 整列替换（后端归一化、合并重叠）。
      */
     skipSegments?: { start: number; end: number }[] | null
-    /** @deprecated 后端已迁移至 `skipSegments`（BUG-657A）；保留仅为编译兼容，下一里程碑删除。 */
-    skipStartSec?: number | null
-    /** @deprecated 同上。 */
-    skipEndSec?: number | null
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/episodes/${id}`, {
@@ -1188,6 +1180,69 @@ export function attachEpisodeSource(episodeId: number, itemId: number): Promise<
     method: 'POST',
     body: JSON.stringify({ itemId }),
   })
+}
+
+/**
+ * BUG-657A：由「不播区间」(`skipSegments`，内容绝对秒) + 真源时长 `duration`
+ * 逆算出「可播区间」(`playedSegments` = 全集 − 跳过区间)。
+ *
+ * 与后端 `SkipSegment::normalize` 对齐：过滤 `end<=start`、钳制 `[0, duration]`
+ * （`duration` 缺失/非正时用 `Infinity` 即不钳上界，播放器按真实时长再钳）、
+ * 升序、合并重叠/相邻。随后取补集得到可播区间。
+ *
+ * 单一真源：播放器钳制、进度条暗带、合并连播时间轴长度、编辑器预览全部复用本函数，
+ * 杜绝「跳过区间」与「可播区间」双份计算漂移。
+ */
+export function computePlayedSegments(
+  skipSegments: { start: number; end: number }[] | null | undefined,
+  duration: number | null | undefined,
+): { start: number; end: number }[] {
+  const dur = duration != null && duration > 0 ? duration : Infinity
+  // 1) 归一化不播区间
+  const gaps: { start: number; end: number }[] = []
+  if (skipSegments && skipSegments.length) {
+    const norm = skipSegments
+      .filter((g) => g.end > g.start)
+      .map((g) => ({
+        start: Math.max(0, Math.min(g.start, dur)),
+        end: Math.max(0, Math.min(g.end, dur)),
+      }))
+      .filter((g) => g.end > g.start)
+      .sort((a, b) => a.start - b.start)
+    for (const g of norm) {
+      const last = gaps[gaps.length - 1]
+      if (last && g.start <= last.end) last.end = Math.max(last.end, g.end)
+      else gaps.push({ ...g })
+    }
+  }
+  // 2) 取补集 = 可播区间
+  const played: { start: number; end: number }[] = []
+  let cursor = 0
+  for (const g of gaps) {
+    if (g.start > cursor) played.push({ start: cursor, end: g.start })
+    cursor = Math.max(cursor, g.end)
+  }
+  if (cursor < dur) played.push({ start: cursor, end: dur })
+  return played
+}
+
+/**
+ * BUG-657A：可播轴（跳过区间已被压缩掉）上的「已播秒数」→ 内容绝对秒。
+ * 合并连播全局时间轴与单集可播区间共用：给定在本集可播轴上的偏移 `axisSec`
+ * （0..本集可播总长），返回对应的内容绝对秒（落在可播区间内）。
+ */
+export function playedAxisToContent(
+  played: { start: number; end: number }[],
+  axisSec: number,
+): number {
+  let acc = 0
+  for (const p of played) {
+    const len = p.end - p.start
+    if (axisSec <= acc + len) return p.start + Math.max(0, axisSec - acc)
+    acc += len
+  }
+  const last = played[played.length - 1]
+  return last ? last.end : axisSec
 }
 
 /** 主备切换：itemId 必须已是该集备用源；原主条目降级为备用 */

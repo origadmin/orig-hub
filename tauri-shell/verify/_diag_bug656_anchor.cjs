@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * BUG-656 A4 诊断：跳到设了跳过窗口的冷集时，客户端到底发了什么请求。
+ * BUG-656 A4 诊断：跳到设了 head gap（首个可播区间起点）的冷集时，客户端到底发了什么请求。
  *
  * 抓 CDP Network 域里所有 /api/media/items/.../stream 请求（含 probe=1），
  * 回答三个问题：
@@ -64,14 +64,14 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms))
   const rs = await fetch(`${TG}/api/media/items/${coldEp.itemId}/stream/reset`, { method: 'POST' })
   console.log(`[diag] stream/reset cold=${coldEp.itemId} → ${rs.status} ${await rs.text()}`)
 
-  // ② 夹具：冷集 skipStartSec=30（诊断完恢复）
+  // ② 夹具：冷集 head gap {0,30}（诊断完恢复）
   const pr = await fetch(`${TG}/api/media/episodes/${coldEp.id}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ skipStartSec: SKIP_TEST_SEC }),
+    body: JSON.stringify({ skipSegments: [{ start: 0, end: SKIP_TEST_SEC }] }),
   })
   if (!pr.ok) throw new Error(`PATCH failed: ${pr.status}`)
-  console.log(`[diag] skipStartSec=${SKIP_TEST_SEC} patched on ep ${coldEp.id}`)
+  console.log(`[diag] skipSegments head gap {0,${SKIP_TEST_SEC}} patched on ep ${coldEp.id}`)
 
   const browser = await cdp.launch()
   const collected = []
@@ -206,7 +206,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms))
     await fetch(`${TG}/api/media/episodes/${coldEp.id}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ skipStartSec: null, skipEndSec: null }),
+      body: JSON.stringify({ skipSegments: null }),
     }).catch(() => {})
     console.log('[diag] fixture restored')
     await browser.close().catch(() => {})
