@@ -50,7 +50,7 @@ landed-in: 无（工具侧已落地 `check-bugs.py --changed`，规则侧待确�
 | `docs/**`（不含上面两类） | **无** | `doc-first.md` §3.2 免检档 |
 | `download-engine/**`（Rust 源码/测试） | `cargo test`（在 `download-engine/` 下跑）+ `sh scripts/sync-sidecars.sh --check` | `AGENTS.md` §7 |
 | `tauri-shell/src/**` | `node node_modules/typescript/bin/tsc --noEmit` + 构建 | `AGENTS.md` §7 |
-| `tauri-shell/src/**/*.tsx`（含 `data-testid` 增删） | 另加 `python scripts/check_ui_entries.py`（新增入口须在 `docs/standards/ui-entries.md` 登记受体/层，P8/P9） | `AGENTS.md` §7 · `ui-change-protocol.md` §八 |
+| `tauri-shell/src/**/*.tsx`（含 `data-testid` 增删） | 另加 `python scripts/check_ui_entries.py`（新增入口须在 `docs/standards/ui-entries.md` 登记受体/层，P8/P9）+ `python scripts/audit_surfaces.py --check`（新增入口须进 `docs/audit/module-surfaces.md` 台账，否则验收分母漏项） | `AGENTS.md` §7 · `ui-change-protocol.md` §八 · `acceptance-flow.md` §3 |
 | `tauri-shell/src/**/*.tsx`（含注释改动） | 另加 `node scripts/verify_jsx_text.cjs`（JSX 子节点不得有裸注释，否则会被渲染成页面文本；BUG-674） | `AGENTS.md` §7 |
 | `tauri-shell/verify/**`、`download-engine/verify/**` | **无**（验收脚本自身免检） | `doc-first.md` §3.2 |
 | 新增/修改 `scripts/check-*.py`、`docs/rules/*.md` | 同行**必须**带 `docs/design/*.md` 或 `docs/rules/*.md` | `doc-first.md` §3.1 **T5** |
