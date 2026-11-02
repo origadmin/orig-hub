@@ -94,6 +94,11 @@ export interface FilesActions {
    * 经 ref 转发（注册侧保闭包常青），面板卸载即注销 ⇒ 按钮整簇不渲染。
    */
   backFromSeries: () => void
+  /**
+   * BUG-703：全库「重复内容清理」——受体是**库内同 hash 的冗余条目**（不是选中集、
+   * 也不是某部剧），按 `docs/standards/context-actions.md` §2 归 `files` 域。
+   */
+  dedupe: () => void
 }
 
 /** TG 有界退避探测：最多 5 次、每次间隔 1.5s（启动期，非轮询；BUG-097） */

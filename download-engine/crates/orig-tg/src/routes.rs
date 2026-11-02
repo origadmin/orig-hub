@@ -263,6 +263,10 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/series/:id/normalize",
             axum::routing::post(normalize_media_series),
         )
+        // BUG-703：全库「重复内容」清理 —— 同集多份同内容 / 纯孤儿条目可清，
+        // 跨集同内容只报告（`media_episode.item_id` 全表 UNIQUE，同一份内容进两部剧
+        // 必须两条，删了等于删集）。同样两段式：`apply=false` 预览。
+        .route("/api/media/dedupe", axum::routing::post(dedupe_media_content))
         .route(
             "/api/media/series/:id/recache-missing",
             axum::routing::post(recache_series_missing),
@@ -8913,6 +8917,39 @@ async fn append_media_episodes(
 /// 整理请求体（BUG-704）：`apply=false` 只预览，`true` 才真写。
 #[derive(Deserialize)]
 struct NormalizeSeriesReq {
+    #[serde(default)]
+    apply: bool,
+}
+
+/// `POST /api/media/dedupe` — 全库「重复内容」清理（BUG-703）。
+///
+/// 用户 2026-11-02：「内容第二次依然重新下载……反复进行过度下载缓存」，
+/// 补正后又划清边界：下载前算不出 hash 属正常，**下载后要能去重、要能清冗余**。
+///
+/// `apply=false` 只算计划（界面先给用户看「会删哪些」），`true` 才真写。
+async fn dedupe_media_content(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<DedupeReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let report = st
+        .store
+        .dedupe_content(req.apply)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if req.apply {
+        st.push_log(format!(
+            "/api/media/dedupe: 移除冗余 {} 条（解挂 {} 处），跨集同内容 {} 组（只报告）",
+            report.removed_items,
+            report.removed_links,
+            report.cross.len()
+        ));
+    }
+    Ok(Json(serde_json::to_value(&report).unwrap_or_default()))
+}
+
+/// 清理请求体：`{ "apply": false }` 预览 / `true` 真写。
+#[derive(Deserialize)]
+struct DedupeReq {
     #[serde(default)]
     apply: bool,
 }

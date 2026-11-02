@@ -7,7 +7,7 @@
 //!
 //! 表结构见 `migrate()`。所有写入均通过 `Store`（同一 SQLite 连接）完成。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2852,6 +2852,84 @@ pub struct NormalizePath {
     pub episode_no: i64,
     /// `missing` 没有文件 / `absolute` 非库内规范形式 / `ok`。
     pub status: String,
+}
+
+/// 一次「重复内容清理」的计划 / 结果（BUG-703）。
+///
+/// 用户 2026-11-02：「**图片获取后应该能拿到数据了吧？这时候 hash 一直去重逻辑处理有没有？
+/// 这部分应该属于可清除冗余数据了**。」—— 下载前算不出 hash（TG 不给内容指纹），
+/// 这是事实、不是缺陷；但下载后 hash 已经落库，缺的是**把已产生的冗余清掉**的入口。
+///
+/// 两类**可自动清**（[`Self::actions`]）：
+/// 1. `same_episode`：同一集挂了 ≥2 份同 hash 的内容。活库实测：「为母则淫」第 7 集
+///    挂了 9 张一模一样的图，另一部同名剧的同集又是 9 张 —— 18 次下载、17 份冗余；
+/// 2. `orphan`：同 hash 组里**没有任何分集引用**的条目（纯孤儿，删了不影响任何播放）。
+///
+/// 一类**只报告不动手**（[`Self::cross`]）：同 hash 的条目各自是**不同集**的主源。
+/// `media_episode.item_id` 全表 UNIQUE ⇒ 同一份内容进两部剧**必须**两条，
+/// 删其中一条等于删掉那部剧的一集 —— 那不是清理，是破坏。
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DedupeReport {
+    /// 本次是真写还是只算计划。
+    pub applied: bool,
+    /// 将会移除的冗余（同一集的多份同内容 / 纯孤儿条目）。
+    pub actions: Vec<DedupeAction>,
+    /// 跨集同内容：**只报告**，见上。
+    pub cross: Vec<DedupeCross>,
+    /// 真写时实际解除的挂载行数。
+    pub removed_links: usize,
+    /// 真写时实际删除的条目行数。
+    pub removed_items: usize,
+}
+
+/// 一条冗余移除：`item_id` 是**要移除**的那条，`keep_item_id` 是保留的那条。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DedupeAction {
+    pub hash: String,
+    /// `same_episode`（同集多份同内容）| `orphan`（无任何分集引用的重复条目）。
+    pub kind: String,
+    #[serde(rename = "itemId")]
+    pub item_id: i64,
+    #[serde(rename = "keepItemId")]
+    pub keep_item_id: i64,
+    pub title: String,
+    /// 来源引用（`<chat>:<message>`），让用户看得见「这条是哪来的」。
+    #[serde(rename = "ref")]
+    pub item_ref: String,
+    #[serde(rename = "episodeId", skip_serializing_if = "Option::is_none")]
+    pub episode_id: Option<i64>,
+    #[serde(rename = "seriesId", skip_serializing_if = "Option::is_none")]
+    pub series_id: Option<i64>,
+    #[serde(rename = "seriesTitle", skip_serializing_if = "Option::is_none")]
+    pub series_title: Option<String>,
+    #[serde(rename = "episodeNo", skip_serializing_if = "Option::is_none")]
+    pub episode_no: Option<i64>,
+    /// 解除挂载后是否连条目行一起删（无任何其他引用才为 true）。
+    #[serde(rename = "deleteItem")]
+    pub delete_item: bool,
+}
+
+/// 一组跨集同内容（只报告）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DedupeCross {
+    pub hash: String,
+    pub items: Vec<DedupeCrossItem>,
+}
+
+/// 跨集同内容里的一个条目。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DedupeCrossItem {
+    #[serde(rename = "itemId")]
+    pub item_id: i64,
+    pub title: String,
+    #[serde(rename = "seriesTitle")]
+    pub series_title: String,
+    #[serde(rename = "episodeNo")]
+    pub episode_no: i64,
 }
 
 /// 合并时「同一集」的落位结果（BUG-407 / BUG-408）。
@@ -5748,6 +5826,323 @@ impl Store {
                     params![series_id, now_secs()],
                 )
                 .await?;
+            Ok(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => {
+                self.conn.execute("COMMIT", ()).await?;
+                Ok(report)
+            }
+            Err(e) => {
+                let _ = self.conn.execute("ROLLBACK", ()).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// 全库「重复内容」清理（BUG-703）：报告 + 可选真写。
+    ///
+    /// 用户 2026-11-02 第 2 条：「TG 数据组 → 收藏 → 入库，2 条相同数据重复入库，
+    /// 内容第二次依然重新下载……**反复进行过度下载缓存**」。补正后又划清了边界：
+    /// 「下载前能获取或者计算 hash 吗？如果不能那属于正常。但是图片获取后应该能拿到
+    /// 数据了吧？这时候 hash 一直去重逻辑处理有没有？这部分应该属于**可清除冗余数据**了。」
+    ///
+    /// ## 为什么判据是「挂载」而不是「条目数」
+    ///
+    /// `media_item` 一行 = **一个来源**（频道一条消息 / 收藏一条消息），这层重复是
+    /// 来源记录，不是冗余。真正冗余的是**同一集挂了多份同一份内容**（图集里 9 张一样的图、
+    /// 同一集的备用源与主源同 hash）。故本函数按 `hash × 集` 判，而不是按 hash 计数判。
+    ///
+    /// ## 分类
+    ///
+    /// | 类别 | 判据 | 处置 |
+    /// | --- | --- | --- |
+    /// | `same_episode` | 同一集挂了 ≥2 条同 hash 条目 | 留一条（优先该集主源，其次最小 id），其余解挂；解挂后无任何引用则删条目行 |
+    /// | `orphan` | 同 hash 组里没有任何分集引用的条目 | 留最小 id，其余删行 |
+    /// | `cross` | 同 hash 各自是**不同集**的主源 | **只报告**（删了等于删集） |
+    ///
+    /// ## 字节不动
+    ///
+    /// 删条目行前先 [`Self::clear_item_bytes`]：只释放**本条目**的引用计数。
+    /// 同 hash 的保留条目还引用着同一个 blob ⇒ `refcount` 自动回落但不归零，
+    /// 字节不会被误删；真归零的情况交给既有按 refcount 回收的清理通道。
+    ///
+    /// `apply = false` 只算计划；`true` 才在一个事务里真写。重复调用必须收敛（第二次空计划）。
+    pub async fn dedupe_content(&self, apply: bool) -> libsql::Result<DedupeReport> {
+        struct G {
+            item_id: i64,
+            item_ref: String,
+            title: String,
+            /// 作为**主源**的分集（`media_episode.item_id` 全表 UNIQUE，最多一个）。
+            primary_ep: Option<i64>,
+            primary_series: Option<i64>,
+            primary_no: Option<i64>,
+            /// 作为**备用源**的分集。
+            alts: Vec<i64>,
+            /// 作为**挂图**的分集。
+            images: Vec<i64>,
+        }
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT i.id, i.ref, COALESCE(i.title, ''), i.content_hash,
+                        e.id, e.series_id, e.episode_no
+                   FROM media_item i
+                   LEFT JOIN media_episode e ON e.item_id = i.id
+                  WHERE TRIM(COALESCE(i.content_hash, '')) IN (
+                        SELECT content_hash FROM media_item
+                         WHERE TRIM(COALESCE(content_hash, '')) <> ''
+                         GROUP BY content_hash HAVING COUNT(*) > 1)
+                  ORDER BY i.content_hash ASC, i.id ASC",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut groups: BTreeMap<String, Vec<G>> = BTreeMap::new();
+        while let Some(r) = rows.next().await? {
+            let hash: Option<String> = r.get(3)?;
+            let Some(hash) = hash.filter(|h| !h.trim().is_empty()) else {
+                continue;
+            };
+            groups.entry(hash).or_default().push(G {
+                item_id: r.get(0)?,
+                item_ref: r.get(1)?,
+                title: r.get(2)?,
+                primary_ep: r.get(4)?,
+                primary_series: r.get(5)?,
+                primary_no: r.get(6)?,
+                alts: Vec::new(),
+                images: Vec::new(),
+            });
+        }
+        drop(rows);
+
+        // 备用源 / 挂图关系（按条目点查：组内条目数在百量级，本地库 <50ms）。
+        let ids: Vec<i64> = groups
+            .values()
+            .flat_map(|v| v.iter().map(|g| g.item_id))
+            .collect();
+        for id in ids {
+            let stmt = self
+                .conn
+                .prepare("SELECT episode_id FROM media_episode_source WHERE item_id = ?1")
+                .await?;
+            let mut rows = stmt.query(params![id]).await?;
+            let mut alts = Vec::new();
+            while let Some(r) = rows.next().await? {
+                alts.push(r.get::<i64>(0)?);
+            }
+            drop(rows);
+            let stmt = self
+                .conn
+                .prepare("SELECT episode_id FROM media_episode_image WHERE item_id = ?1")
+                .await?;
+            let mut rows = stmt.query(params![id]).await?;
+            let mut images = Vec::new();
+            while let Some(r) = rows.next().await? {
+                images.push(r.get::<i64>(0)?);
+            }
+            drop(rows);
+            for v in groups.values_mut() {
+                if let Some(g) = v.iter_mut().find(|g| g.item_id == id) {
+                    g.alts = alts.clone();
+                    g.images = images.clone();
+                    break;
+                }
+            }
+        }
+
+        // 剧集 → 剧名（报告里要给人看）。
+        let mut series_title: HashMap<i64, String> = HashMap::new();
+        let stmt = self.conn.prepare("SELECT id, title FROM media_series").await?;
+        let mut rows = stmt.query(()).await?;
+        while let Some(r) = rows.next().await? {
+            series_title.insert(r.get::<i64>(0)?, r.get::<String>(1)?);
+        }
+        drop(rows);
+        // 集 → (剧集 id, 集号)。**必须按集查**，不能拿保留条目的 `primary_*`：
+        // 图片条目根本没有主源位（「为母则淫」那 18 条全是挂图），照它取会全是空。
+        let mut ep_info: HashMap<i64, (i64, i64)> = HashMap::new();
+        let stmt = self
+            .conn
+            .prepare("SELECT id, series_id, episode_no FROM media_episode")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        while let Some(r) = rows.next().await? {
+            ep_info.insert(r.get::<i64>(0)?, (r.get::<i64>(1)?, r.get::<i64>(2)?));
+        }
+        drop(rows);
+
+        let mut report = DedupeReport {
+            applied: apply,
+            ..Default::default()
+        };
+
+        for (hash, items) in &groups {
+            // 集 → 该集上挂了哪些条目（主源 / 备用源 / 挂图 三个入口合起来看）。
+            let mut per_ep: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+            for (i, g) in items.iter().enumerate() {
+                if let Some(ep) = g.primary_ep {
+                    per_ep.entry(ep).or_default().push(i);
+                }
+                for ep in g.alts.iter().chain(g.images.iter()) {
+                    let v = per_ep.entry(*ep).or_default();
+                    if !v.contains(&i) {
+                        v.push(i);
+                    }
+                }
+            }
+
+            // ① 同集多份同内容。
+            let mut handled: HashSet<i64> = HashSet::new();
+            for (ep, idxs) in &per_ep {
+                if idxs.len() < 2 {
+                    continue;
+                }
+                // 保留者：该集主源优先，其次最小 id（`items` 已按 id 升序）。
+                let keeper = idxs
+                    .iter()
+                    .copied()
+                    .find(|i| items[*i].primary_ep == Some(*ep))
+                    .unwrap_or(idxs[0]);
+                let keeper_id = items[keeper].item_id;
+                let (sid, no) = match ep_info.get(ep) {
+                    Some((s, n)) => (Some(*s), Some(*n)),
+                    None => (None, None),
+                };
+                for i in idxs {
+                    if *i == keeper {
+                        continue;
+                    }
+                    let g = &items[*i];
+                    // 解挂后还有别的引用吗？有就只解挂、不删行。
+                    let other = g.primary_ep.is_some()
+                        || g.alts.iter().any(|e| e != ep)
+                        || g.images.iter().any(|e| e != ep);
+                    report.actions.push(DedupeAction {
+                        hash: hash.clone(),
+                        kind: "same_episode".into(),
+                        item_id: g.item_id,
+                        keep_item_id: keeper_id,
+                        title: g.title.clone(),
+                        item_ref: g.item_ref.clone(),
+                        episode_id: Some(*ep),
+                        series_id: sid,
+                        series_title: sid.and_then(|s| series_title.get(&s).cloned()),
+                        episode_no: no,
+                        delete_item: !other,
+                    });
+                    handled.insert(g.item_id);
+                }
+            }
+
+            // ② 纯孤儿（同 hash 组里没有任何分集引用）。
+            let orphans: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| {
+                    g.primary_ep.is_none() && g.alts.is_empty() && g.images.is_empty()
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if orphans.len() > 1 {
+                let keeper_id = items[orphans[0]].item_id;
+                for i in &orphans[1..] {
+                    let g = &items[*i];
+                    report.actions.push(DedupeAction {
+                        hash: hash.clone(),
+                        kind: "orphan".into(),
+                        item_id: g.item_id,
+                        keep_item_id: keeper_id,
+                        title: g.title.clone(),
+                        item_ref: g.item_ref.clone(),
+                        episode_id: None,
+                        series_id: None,
+                        series_title: None,
+                        episode_no: None,
+                        delete_item: true,
+                    });
+                    handled.insert(g.item_id);
+                }
+            }
+
+            // ③ 跨集同内容：只报告。
+            let cross: Vec<&G> = items
+                .iter()
+                .filter(|g| {
+                    !handled.contains(&g.item_id)
+                        && g.primary_ep.is_some()
+                        && per_ep
+                            .get(&g.primary_ep.unwrap_or_default())
+                            .map(|v| v.len() < 2)
+                            .unwrap_or(true)
+                })
+                .collect();
+            if cross.len() > 1 {
+                report.cross.push(DedupeCross {
+                    hash: hash.clone(),
+                    items: cross
+                        .iter()
+                        .map(|g| DedupeCrossItem {
+                            item_id: g.item_id,
+                            title: g.title.clone(),
+                            series_title: g
+                                .primary_series
+                                .and_then(|s| series_title.get(&s).cloned())
+                                .unwrap_or_default(),
+                            episode_no: g.primary_no.unwrap_or_default(),
+                        })
+                        .collect(),
+                });
+            }
+        }
+
+        if !apply || report.actions.is_empty() {
+            return Ok(report);
+        }
+
+        // ── 真写：一个事务，失败整体回滚 ──
+        self.conn.execute("BEGIN IMMEDIATE", ()).await?;
+        let outcome: libsql::Result<()> = async {
+            for a in &report.actions {
+                if let Some(ep) = a.episode_id {
+                    let n = self
+                        .conn
+                        .execute(
+                            "DELETE FROM media_episode_image WHERE episode_id = ?1 AND item_id = ?2",
+                            params![ep, a.item_id],
+                        )
+                        .await?;
+                    report.removed_links += n as usize;
+                    let n = self
+                        .conn
+                        .execute(
+                            "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
+                            params![ep, a.item_id],
+                        )
+                        .await?;
+                    report.removed_links += n as usize;
+                }
+                if a.delete_item {
+                    // 先释放本条目对 blob 的引用（**不删字节**：同 hash 的保留条目还引用着）。
+                    // 归零时也不 unlink —— 字节回收归既有 refcount 通道，这里只动索引。
+                    let _ = self.clear_item_bytes(a.item_id).await?;
+                    self.conn
+                        .execute("DELETE FROM media_item_tag WHERE item_id = ?1", params![a.item_id])
+                        .await?;
+                    // `media_episode_source` 只有「删集」的触发器，没有「删条目」的 —— 必须显式清。
+                    self.conn
+                        .execute("DELETE FROM media_episode_source WHERE item_id = ?1", params![a.item_id])
+                        .await?;
+                    self.conn
+                        .execute("DELETE FROM media_episode WHERE item_id = ?1", params![a.item_id])
+                        .await?;
+                    self.conn
+                        .execute("DELETE FROM media_item WHERE id = ?1", params![a.item_id])
+                        .await?;
+                    report.removed_items += 1;
+                }
+            }
             Ok(())
         }
         .await;
@@ -14187,6 +14582,112 @@ mod tests {
         let again = s.normalize_series(sid, true).await.unwrap();
         assert!(again.merged.is_empty(), "第二次不得再报归并");
         assert!(again.titles.is_empty(), "第二次不得再报改标题");
+    }
+
+    /// **BUG-703 去重清理**：同一集挂多份同内容 ⇒ 收敛成一份；跨集同内容只报告。
+    ///
+    /// 场景照抄活库实测：剧集「为母则淫」第 7 集挂了 **9 张一模一样**的图
+    /// （频道 9 条消息），另一部同名剧同集又是 9 张（收藏 9 条消息）—— 18 次下载、
+    /// 17 份冗余。另有「有五个姐姐的我」那种**同一份内容进两部剧**的，必须只报告：
+    /// `media_episode.item_id` 全表 UNIQUE，删其中一条等于删掉那部剧的一集。
+    ///
+    /// 反向证伪：只解挂不删条目 ⇒ `removed_items` 为 0 ⇒ FAIL；
+    /// 把保留者也删掉 ⇒ 该集挂图为 0 ⇒ FAIL；不幂等 ⇒ 第二次仍有计划 ⇒ FAIL。
+    #[tokio::test]
+    async fn dedupe_content_collapses_same_hash_images_on_one_episode_bug703() {
+        let path = tmp_db("bug703_dedupe");
+        let s = Store::open(&path).await.unwrap();
+        let hash = "07ff8e40".repeat(8);
+
+        let mut episodes = Vec::new();
+        for tag in ["ch", "fav"] {
+            let sid = s
+                .create_series("为母则淫", None, "series", None, None)
+                .await
+                .unwrap();
+            let v = s
+                .upsert_media_item("tg", &format!("{tag}:v"), "为母则淫第7集", "video", None, None, None, None)
+                .await
+                .unwrap();
+            let ep = s.add_episode(sid, v, 1, 7).await.unwrap();
+            for n in 0..9 {
+                let p = s
+                    .upsert_media_item("tg", &format!("{tag}:p{n}"), "为母则淫", "photo", None, None, None, None)
+                    .await
+                    .unwrap();
+                s.set_item_content_hash(p, &hash).await.unwrap();
+                assert!(s.add_episode_image(ep, p).await.unwrap(), "挂图必须成功");
+            }
+            episodes.push(ep);
+        }
+
+        // 跨集同内容：同一份**视频**各自主源不同剧的集（实测 1427@321 / 1992@959）。
+        let cross_hash = "00109b57".repeat(8);
+        let mut cross_items = Vec::new();
+        for (tag, title) in [("x1", "有五个姐姐的我"), ("x2", "有五个姐姐的我")] {
+            let sid = s
+                .create_series(title, None, "series", None, None)
+                .await
+                .unwrap();
+            let v = s
+                .upsert_media_item("tg", &format!("{tag}:v"), title, "video", None, None, None, None)
+                .await
+                .unwrap();
+            s.set_item_content_hash(v, &cross_hash).await.unwrap();
+            s.add_episode(sid, v, 1, 1).await.unwrap();
+            cross_items.push(v);
+        }
+
+        let items_before = scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_item").await;
+        let images_before = scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_episode_image").await;
+        assert_eq!(images_before, 18);
+
+        // ① 预览：16 条冗余（每集 8 条），跨集同内容 1 组只报告，一行不写。
+        let plan = s.dedupe_content(false).await.unwrap();
+        assert!(!plan.applied);
+        assert_eq!(plan.actions.len(), 16, "两集各 9 张 ⇒ 各留 1 张、各清 8 张");
+        assert_eq!(plan.cross.len(), 1, "跨集同内容只报告，不进动作");
+        assert_eq!(plan.cross[0].items.len(), 2);
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_episode_image").await,
+            images_before,
+            "预览不得改库"
+        );
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_item").await,
+            items_before,
+            "预览不得删条目"
+        );
+
+        // ② 真写。
+        let done = s.dedupe_content(true).await.unwrap();
+        assert!(done.applied);
+        assert_eq!(done.removed_links, 16);
+        assert_eq!(done.removed_items, 16, "解挂后无任何引用 ⇒ 条目行一起清");
+        for ep in &episodes {
+            let left = scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode_image WHERE episode_id = {ep}"),
+            )
+            .await;
+            assert_eq!(left, 1, "每集只剩一份同内容挂图（保留者不能被误删）");
+        }
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_item").await,
+            items_before - 16
+        );
+        for v in &cross_items {
+            assert_eq!(
+                scalar_i64(&s.conn, &format!("SELECT COUNT(*) FROM media_item WHERE id = {v}")).await,
+                1,
+                "跨集同内容的条目一条都不许删"
+            );
+        }
+
+        // ③ 幂等：再来一次，计划必须为空。
+        let again = s.dedupe_content(true).await.unwrap();
+        assert!(again.actions.is_empty(), "第二次不得再报冗余");
+        assert_eq!(again.removed_items, 0);
     }
 
     /// **BUG-702 主用例（用户实测数据）**：目标 1~7 + 源 1~2，两侧内容不同

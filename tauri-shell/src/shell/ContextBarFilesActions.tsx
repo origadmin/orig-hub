@@ -15,6 +15,7 @@ import { useTranslation } from '../i18n'
  * | 导入目录（主） | 磁盘上的一个目录 | 把新内容纳管进来是媒体库的**入口动作** |
  * | 导出 | 库内条目与剧集集合 | 导出的是「库里的东西」，只在能看见条目/剧集的域成立 |
  * | 标签管理 | 库内条目的标签 | 同上：标签挂在条目上，剧集域看不到条目 |
+ * | 重复内容清理 | 库内同 hash 的冗余条目 | 冗余是**全库**属性（同一份内容会同时出现在频道剧与收藏剧里），不属于任何一部剧 |
  *
  * **「新建剧集」不在这里**（BUG-700 / BUG-681）：新建的是「被管理的视频（剧集）」
  * 本身（用户原话「新建属于管理的视频」），受体属于剧集域 ⇒ 归
@@ -55,6 +56,16 @@ export const ContextBarFilesActions = memo(function ContextBarFilesActions() {
         data-testid="media-tag-manage"
       >
         {t('media.manageTags')}
+      </Button>
+      {/* BUG-703：全库重复内容清理。与「整理」（剧集级）区分：整理动的是**一部剧**的
+          集号/标题，这里动的是**同一份内容被挂多次**产生的冗余。 */}
+      <Button
+        size="sm"
+        variant={TONE_VARIANT.subtle}
+        onClick={filesActions.dedupe}
+        data-testid="media-dedupe"
+      >
+        {t('media.dedupe.open')}
       </Button>
     </>
   )

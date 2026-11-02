@@ -1131,6 +1131,51 @@ export interface SeriesNormalizePlan {
 }
 
 /**
+ * 全库「重复内容清理」计划（BUG-703）。
+ *
+ * 三类（判据见 `orig-tg/src/media.rs::dedupe_content`）：
+ * - `same_episode`：同一集挂了 ≥2 份同 hash 的内容 ⇒ 留一份、其余解挂；
+ * - `orphan`：同 hash 组里没有任何分集引用的条目 ⇒ 删行；
+ * - `cross`：同 hash 各自是**不同集**的主源 ⇒ **只报告**（删了等于删集）。
+ */
+export interface MediaDedupePlan {
+  applied: boolean
+  actions: Array<{
+    hash: string
+    kind: 'same_episode' | 'orphan'
+    itemId: number
+    keepItemId: number
+    title: string
+    ref: string
+    episodeId?: number
+    seriesId?: number
+    seriesTitle?: string
+    episodeNo?: number
+    deleteItem: boolean
+  }>
+  cross: Array<{
+    hash: string
+    items: Array<{ itemId: number; title: string; seriesTitle: string; episodeNo: number }>
+  }>
+  removedLinks: number
+  removedItems: number
+}
+
+/**
+ * 全库「重复内容清理」（BUG-703）：`apply = false` 预览 / `true` 真写。
+ *
+ * 用户 2026-11-02：「内容第二次依然重新下载……反复进行过度下载缓存」，
+ * 补正后划清边界 —— 下载前算不出 hash 属正常，**下载后要能去重、要能清冗余**。
+ * 与剧集级「整理」同一纪律：先预览给用户看「会删哪些」，确认后才 apply。
+ */
+export function dedupeMediaContent(apply: boolean): Promise<MediaDedupePlan> {
+  return request('/api/media/dedupe', {
+    method: 'POST',
+    body: JSON.stringify({ apply }),
+  })
+}
+
+/**
  * 剧集「整理」（BUG-704）：归并错编的集、统一集标题、报告路径异常。
  *
  * `apply = false` 只算计划（一行不写库），`true` 才真写。界面必须走「先预览、

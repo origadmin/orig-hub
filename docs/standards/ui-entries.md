@@ -90,3 +90,15 @@
 | `series-normalize-path-row` | 单条路径异常 | 弹窗 · 计划行 | `data-status` = `missing` / `absolute`；无动作 |
 | `series-normalize-apply` | 应用整理（真写） | 弹窗 · 主按钮 | 只在有计划时可用；幂等 —— 第二次打开应报「无需整理」 |
 | `series-normalize-close` | 关闭弹层 | 弹窗 · 次按钮 | 不改任何数据 |
+| `media-dedupe` | 库内同 hash 的冗余条目（**全库**，不读选择集） | 标题行 · 文件域动作组 | 受体是「同一份内容被挂多次」，跨剧集，不属于任何一部剧；与剧集级「整理」区分（BUG-703） |
+| `media-dedupe-dialog` | 清理的计划与确认 | 弹窗 | 预览（dry-run）与真写是两次请求；打开时只算计划 |
+| `media-dedupe-loading` | 扫描中（文字） | 弹窗 | 只陈述状态，无动作 |
+| `media-dedupe-error` | 预览/应用的失败原因 | 弹窗 | 如实报错，不假装「没有重复」 |
+| `media-dedupe-empty` | 无重复内容的空态 | 弹窗 | 动作与跨集两组都为空时才出现 |
+| `media-dedupe-actions` | 将移除的冗余（计数） | 弹窗 · 计划段 | `data-count` = 动作条数；每条都会解挂、可能连条目行一起删 |
+| `media-dedupe-action-row` | 单条冗余（剧集 · 集 · 标题 · 来源 ref） | 弹窗 · 计划行 | 只读；`ref` 必须直出，让用户看得见「这条是哪来的」 |
+| `media-dedupe-cross` | 跨集同内容（计数） | 弹窗 · 计划段 | **只报告不动手**：`media_episode.item_id` 全表 UNIQUE，同一份内容进两部剧必须两条，删了等于删集 |
+| `media-dedupe-cross-row` | 单条跨集同内容 | 弹窗 · 计划行 | 只读；无任何动作入口 |
+| `media-dedupe-applied` | 已清理的结果（条数 / 解挂处数） | 弹窗 | 数字取自引擎返回值，不由前端推算 |
+| `media-dedupe-apply` | 应用清理（真写） | 弹窗 · 主按钮 | 只在有动作时可用；幂等 —— 第二次应报「没有发现重复内容」 |
+| `media-dedupe-close` | 关闭弹层 | 弹窗 · 次按钮 | 不改任何数据 |

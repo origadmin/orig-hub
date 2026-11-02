@@ -57,6 +57,7 @@ import { BulkTagDialog, TagManagerDialog } from './media/TagManagerDialog'
 import { AddToSeriesDialog, CreateSeriesDialog, MergeSeriesDialog, MergeSeriesMultiDialog } from './media/SeriesDialog'
 import { ExportPreviewDialog } from './media/ExportPreviewDialog'
 import { OrganizeWizard } from './media/OrganizeWizard'
+import { DedupeDialog } from './media/DedupeDialog'
 import { ItemEditDialog } from './media/ItemEditDialog'
 import { Tag } from 'lucide-react'
 import { ItemDetailDialog } from './media/ItemDetailDialog'
@@ -356,6 +357,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       createSeries: () => setCreateOpen(true),
       export: () => setExportOpen(true),
       manageTags: () => setTagMgrOpen(true),
+      dedupe: () => setDedupeOpen(true),
       backFromSeries,
     })
     return () => setFilesActions(null)
@@ -619,6 +621,11 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [addToOpen, setAddToOpen] = useState(false)
   /** 批量整理向导（D24-A / BUG-311）：mp3tag 式模板命名 / 归位，作用于 items 多选集 */
   const [organizeOpen, setOrganizeOpen] = useState(false)
+  /**
+   * 全库「重复内容」清理（BUG-703）：受体是库内同 hash 的冗余条目，
+   * **不读选择集**（与上面的批量整理向导不同）—— 冗余是跨剧集的属性。
+   */
+  const [dedupeOpen, setDedupeOpen] = useState(false)
   /** 「合并到…」对话框（把另一个剧集并入当前打开的剧集） */
   const [mergeOpen, setMergeOpen] = useState(false)
   /** 剧集墙多选合并对话框（BUG-186）：把选中的多条剧集合并为一条 */
@@ -2550,6 +2557,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         <OrganizeWizard
           itemIds={[...selected]}
           onClose={() => setOrganizeOpen(false)}
+          onError={(m) => setError(m)}
+        />
+      ) : null}
+
+      {/* BUG-703：全库重复内容清理（会删冗余条目行，故先预览再应用）。 */}
+      {dedupeOpen ? (
+        <DedupeDialog
+          onClose={() => setDedupeOpen(false)}
+          onDone={() => void refreshAll()}
           onError={(m) => setError(m)}
         />
       ) : null}
