@@ -183,6 +183,7 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                         title_hint: None,
                         series_key: None,
                         series_hint: None,
+                        series_id: None,
                     };
                     if let Err(e) =
                         crate::routes::enqueue_cache_task_core(state.clone(), req).await

@@ -1943,6 +1943,14 @@ pub(crate) struct EnqueueCacheReq {
     /// BUG-438：命中新建时才用的**剧名**（键已命中既有剧集时不写，故用户改名不被回滚）。
     #[serde(rename = "seriesHint", default)]
     pub series_hint: Option<String>,
+    /// BUG-595：入库弹窗里「归入已有剧集」选中的剧集 id。
+    ///
+    /// 为什么不直接传 `seriesKey`：键是内部判据（`source_key`，含 `item:<N>` 这类
+    /// 便利序列标识），不该进前端契约。前端只认剧集 id，由引擎换一次键。
+    /// 该剧集**没有键**（手动创建）时返回 422，而不是静默按 caption 另建一部
+    /// ——「选了却新建一个」正是 BUG-595 要消灭的形态。
+    #[serde(rename = "seriesId", default)]
+    pub series_id: Option<i64>,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -1968,6 +1976,48 @@ pub(crate) async fn enqueue_cache_task_core(
 ) -> Result<serde_json::Value, ApiError> {
     if req.message_ids.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "messageIds is empty"));
+    }
+    // BUG-595：`seriesId` → 归档键，**必须在建任务之前**解析。
+    // 解析失败就直接 422/404：否则任务会按 caption 另建一部剧，用户看到的是
+    // 「我明明选了『X』，结果多出一部同名剧集」——比报错难查得多。
+    let mut filing_key = req
+        .series_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let filing_hint = req
+        .series_hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if filing_key.is_none() {
+        if let Some(sid) = req.series_id {
+            match st.store.series_filing_key(sid).await {
+                Ok(Some(Some(k))) if !k.trim().is_empty() => filing_key = Some(k),
+                Ok(Some(_)) => {
+                    return Err(ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &format!(
+                            "series {sid} has no filing key (created manually); pick a TG series or create a new one"
+                        ),
+                    ))
+                }
+                Ok(None) => {
+                    return Err(ApiError::new(
+                        StatusCode::NOT_FOUND,
+                        &format!("series {sid} not found"),
+                    ))
+                }
+                Err(e) => {
+                    return Err(ApiError::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &e.to_string(),
+                    ))
+                }
+            }
+        }
     }
     let dir = resolve_cache_dir(&st, req.dir).await?;
     // BUG-308（D22-A②）：去重窗口从「活跃任务」扩到**历史认领**。
@@ -2049,20 +2099,10 @@ pub(crate) async fn enqueue_cache_task_core(
         // BUG-595/596：名与键分离 —— 只要带了**剧名**就写，键可有可无。
         // 键留空 ⇒ worker 按 caption 推导身份（一部作品一个剧集）；
         // 名只用于新建那一刻的标题，之后用户改名不被回滚（BUG-152）。
-        let filing_key = req
-            .series_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let filing_hint = req
-            .series_hint
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(hint) = filing_hint {
+        if let Some(hint) = filing_hint.clone() {
             let _ = st
                 .store
-                .set_cache_task_series_filing(task.id, filing_key, hint)
+                .set_cache_task_series_filing(task.id, filing_key.as_deref(), &hint)
                 .await;
         }
         spawn_cache_task(st.clone(), task.id);
@@ -13371,6 +13411,7 @@ mod tests {
                 title_hint: None,
                 series_key: None,
                 series_hint: None,
+                series_id: None,
             },
         )
         .await
@@ -13477,6 +13518,7 @@ mod tests {
                 title_hint: None,
                 series_key: None,
                 series_hint: None,
+                series_id: None,
             },
         )
         .await
@@ -13569,6 +13611,7 @@ mod tests {
                 title_hint: None,
                 series_key: None,
                 series_hint: None,
+                series_id: None,
             },
         )
         .await
@@ -13614,6 +13657,7 @@ mod tests {
                 title_hint: None,
                 series_key: None,
                 series_hint: None,
+                series_id: None,
             },
         )
         .await
@@ -13651,6 +13695,7 @@ mod tests {
                 title_hint: None,
                 series_key: None,
                 series_hint: None,
+                series_id: None,
             },
         )
         .await
@@ -13671,6 +13716,7 @@ mod tests {
                     title_hint: None,
                     series_key: None,
                     series_hint: None,
+                    series_id: None,
                 },
             )
             .await
@@ -13864,6 +13910,7 @@ mod tests {
                 title_hint: None,
                 series_key: None,
                 series_hint: None,
+                series_id: None,
             },
         )
         .await

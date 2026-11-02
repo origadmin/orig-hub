@@ -2122,6 +2122,15 @@ pub struct SeriesView {
     /// 「整体需要重新架构设计，当前先进行简单的错误修复」）时可能改名/换字段，不进 API 契约。
     #[serde(skip)]
     pub source_key: Option<String>,
+    /// BUG-595：**可归档键** —— 前端「归入已有剧集」时回传给引擎，由引擎据此把
+    /// 这一批内容追加进该剧集（而不是按 caption 另建一部）。
+    ///
+    /// 与 `source_key` 是同一个值，但**导出**：`source_key` 是内部判据（含
+    /// `item:<N>` 这类便利序列标识，架构调整时可能改名/换字段），不能进 API 契约；
+    /// 前端要的只是「这个 id 能不能被归档」这一件事。
+    /// 为 `None` ⇒ 该剧集不是 TG 入库创建的（手动建的没有键），不可归入。
+    #[serde(rename = "filingKey", skip_serializing_if = "Option::is_none")]
+    pub filing_key: Option<String>,
     pub tags: Vec<TagRef>,
 }
 
@@ -4078,6 +4087,7 @@ impl Store {
                 cover_has_bytes: r.get::<i64>(15)? != 0,
                 has_bytes: r.get::<i64>(16)? != 0,
                 source_key: r.get(17)?,
+                filing_key: r.get(17)?,
                 tags: Vec::new(),
             });
         }

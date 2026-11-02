@@ -41,6 +41,16 @@ interface Props {
   onClose: () => void
   /** 入库提交成功后回调（宿主据此刷新规则命中数 / 缓存任务态） */
   onIngested?: (queued: number) => void
+  /**
+   * BUG-595：批量入库前先确认**归到哪部剧**（与单条/相册同一个弹窗）。
+   *
+   * 返回 `null` = 用户取消，整批不入队（不留半批副作用）。
+   * 未提供时退回「用规则名当标题」——纯 API 调用方（探针/脚本）不该被 UI 阻塞。
+   */
+  onChooseIngestTitle?: (
+    defaultTitle: string,
+    count: number,
+  ) => Promise<{ seriesId?: number; title: string } | null>
 }
 
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
@@ -116,7 +126,7 @@ function unitTitle(u: HitUnit): string {
   return t('tg.albumN', { n: u.members.length })
 }
 
-export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
+export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle }: Props) {
   const [hits, setHits] = useState<TgMonitorFilterHit[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -366,6 +376,13 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
       setNotice(t('tg.filterIngestNone'))
       return
     }
+    // BUG-595：先确认归到哪部剧（同一个弹窗）。取消 ⇒ 整批不入队，
+    // 不留「一半已入队、一半没入」的中间态。
+    const defaultTitle = (filter.keyword || filter.label || '').trim()
+    const choice = onChooseIngestTitle
+      ? await onChooseIngestTitle(defaultTitle, picked.length)
+      : { title: defaultTitle }
+    if (!choice) return
     setIngesting(true)
     setNotice(null)
     let queued = 0
@@ -382,7 +399,11 @@ export function TgFilterPanel({ filter, onClose, onIngested }: Props) {
           groupId: u.groupId,
           // BUG-436 补强：筛选入库时把用户打的筛选文字作为标题兜底传下去
           // （引擎在 caption / 组内共用 caption 都缺时用作标题）。
-          titleHint: filter.keyword || filter.label,
+          titleHint: choice.title,
+          // BUG-595：剧名由弹窗确定（只当名字，不当身份；键仍由引擎按
+          // 「剧名 → 组 → 消息号」推导，见 BUG-596）。
+          seriesHint: choice.title,
+          ...(choice.seriesId ? { seriesId: choice.seriesId } : {}),
           // BUG-596：**不再传 `seriesKey` / `seriesHint`**。
           //
           // 旧实现把「筛选规则 id」当剧集身份（`tg:filter:{id}`），于是一条规则命中的

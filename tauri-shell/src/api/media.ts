@@ -186,6 +186,13 @@ export interface MediaSeries {
    * 与 `coverHasBytes` 的兼容策略一致：宁可多显示，也不要因为字段缺失把库清空。
    */
   hasBytes?: boolean
+  /**
+   * BUG-595：**可归档键** —— 只有「能被入库归入」的剧集才有（TG 入库创建的）。
+   *
+   * 入库弹窗据此决定「归入」是否可点：手动创建的剧集没有键，点「归入」只会
+   * 让引擎按 caption 另建一部同名剧，所以那颗按钮必须禁用并说明原因。
+   */
+  filingKey?: string
   tags: MediaTag[]
 }
 

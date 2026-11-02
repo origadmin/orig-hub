@@ -498,6 +498,10 @@ async fn add(
     // 三层目录解析 + 分类（R3）用临时名先算一份：占位行也要有落盘路径与分类标签
     // （前端「全部文件」按分类筛选）。阶段 B 拿到真实文件名后重算并覆盖。
     let category: Option<String>;
+    // BUG-672 判据 C4：落点**只在任务创建时解析一次**，之后与配置解耦。
+    // 由此「改下载目录」对在途任务是无效的（它们继续写原目录）——这不是遗漏，
+    // 是设计：每块/每秒重算路径会让同一个文件被撕到两个根下。
+    // 想让在途任务换根 = 取消后重新入队，不是改配置。
     let output = {
         let cfg_guard = st.cfg();
         category = Some(cfg_guard.classify.classify(&temp_filename));
@@ -1580,6 +1584,13 @@ pub struct ClassifyUpdateReq {
 /// **立即把生效路径下发给 orig-tg**（`PUT /api/tg/config`），不依赖「改完重启引擎」。
 /// TG 不可用时**不静默**：把原因带回响应（`tg_error`）并写日志，但本次保存不回滚
 /// （daemon 侧已落库，回滚会让用户看到「保存失败」却查不出所以然）。
+///
+/// **BUG-672（作用域，别再写错）**：本端点**不停止任何任务**。
+/// - 在途任务的落点在其入队时就已解析（见 `create_task` 里的 `resolve_output`），
+///   改配置对它们无效 —— 它们继续写原目录直到完成；
+/// - 真正会「中断」的是 orig-tg 收到新根后的**全量搬库**（`migrate_root_change`），
+///   耗时与库大小成正比。
+/// 因此界面文案只能写「影响之后的下载 + 库内已有文件会迁移」，不许写「会停止当前任务」。
 async fn put_config_download(
     State(st): State<Arc<AppState>>,
     Json(req): Json<DownloadUpdateReq>,

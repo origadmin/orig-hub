@@ -906,6 +906,17 @@ pub struct MonitoredMessageHit {
     pub message: StoredMessage,
     #[serde(rename = "channelTitle")]
     pub channel_title: Option<String>,
+    /// BUG-673：本条所属**内容单元**的成员消息号（升序）。
+    ///
+    /// 相册（`group_id` 非空）= 组内全部成员；单条 = 只有自身。
+    /// 前端「缓存入库」按它入队，才不会出现「点一个相册却只下一张」。
+    #[serde(rename = "unitMessageIds")]
+    pub unit_message_ids: Vec<i64>,
+    /// BUG-673：单元内出现过的媒体类型（去重、升序）。**相册通常是混合的**
+    /// （实测本机库 98 个相册里 79 个同时含 photo 与 video），
+    /// 所以行首那个类型列只能由它算，不能拿代表消息的 `media_type` 冒充整组。
+    #[serde(rename = "unitTypes")]
+    pub unit_types: Vec<String>,
 }
 
 /// 关键词 → `LIKE` 模式（`%kw%`），转义 `\` / `%` / `_`。
@@ -1814,11 +1825,45 @@ impl Store {
         let mut rows = stmt
             .query(params![pattern, limit.max(1) as i64])
             .await?;
-        let mut out = Vec::new();
+        // BUG-673：结果按**内容单元**折叠 —— 一个相册一行，不是一条消息一行。
+        //
+        // 为什么必须折叠：相册里 80% 是「图片+视频」混排（本机库实测 79/98），
+        // 按消息返回时前端只能拿某一条的 `media_type` 当整组类型 ⇒ 整组被标错；
+        // 且「缓存入库」只拿到那一条的 message_id ⇒ 点一个相册只下一张。
+        //
+        // 代表行取**最新**那条（SQL 已按 `msg_date DESC, message_id DESC` 排好，先到者即最新），
+        // 后续同组成员只并入 `unit_message_ids` / `unit_types`，不改变行序。
+        let mut out: Vec<MonitoredMessageHit> = Vec::new();
+        let mut by_group: std::collections::HashMap<(i64, i64), usize> =
+            std::collections::HashMap::new();
         while let Some(r) = rows.next().await? {
+            let message = stored_message_from_row(&r)?;
+            let channel_title: Option<String> = r.get(12)?;
+            let message_id = message.message_id;
+            let media_type = message.media_type.clone();
+            if let Some(gid) = message.group_id {
+                let key = (message.channel_id, gid);
+                if let Some(&idx) = by_group.get(&key) {
+                    let hit = &mut out[idx];
+                    if !hit.unit_message_ids.contains(&message_id) {
+                        hit.unit_message_ids.push(message_id);
+                        hit.unit_message_ids.sort_unstable();
+                    }
+                    if let Some(t) = media_type {
+                        if !hit.unit_types.contains(&t) {
+                            hit.unit_types.push(t);
+                            hit.unit_types.sort();
+                        }
+                    }
+                    continue;
+                }
+                by_group.insert(key, out.len());
+            }
             out.push(MonitoredMessageHit {
-                message: stored_message_from_row(&r)?,
-                channel_title: r.get(12)?,
+                unit_message_ids: vec![message_id],
+                unit_types: media_type.into_iter().collect(),
+                message,
+                channel_title,
             });
         }
         Ok(out)
@@ -3185,6 +3230,24 @@ impl Store {
     /// `last_insert_rowid()` 是**连接级且不区分表**的值，Store 用单一共享连接，并发交错时
     /// 会返回他人（甚至别的表）的 rowid（同 `media::create_series`/`create_tag` 的根因）。
     /// RETURNING 由 SQLite 在**同一语句内**返回本行 id，从根本上消除该窗口。
+    /// BUG-595：剧集的**可归档键**（`media_series.source_key`）。
+    ///
+    /// 入库弹窗里「归入已有剧集」提交的是剧集 id，而归档轴要的是键 —— 由这里换一次。
+    /// 返回 `Ok(None)` 有两种情况，调用方**必须分开对待**：行不存在（id 过期）与
+    /// 键为空（手动创建的剧集，不可归档）。都用 `Option<String>` 表达时后者会被
+    /// 静默当成「按 caption 另建」，正是 BUG-595 要消灭的「选了却新建一个」。
+    pub async fn series_filing_key(&self, id: i64) -> libsql::Result<Option<Option<String>>> {        let Some(row) = self
+            .row_opt(
+                "SELECT source_key FROM media_series WHERE id = ?1",
+                params![id],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(row.get::<Option<String>>(0)?))
+    }
+
     pub async fn enqueue_cache_task(        &self,
         chat_id: i64,
         group_id: Option<i64>,
@@ -4481,6 +4544,87 @@ mod tests {
         let _ = std::fs::remove_file(dir.join("store.db-wal"));
         let _ = std::fs::remove_file(dir.join("store.db-shm"));
         Store::open(db).await.unwrap()
+    }
+
+    /// BUG-595：`series_filing_key` 的**三态必须分开** —— 行不存在 / 手动剧集（无键）/
+    /// 可归档。合并成两态（`Option<String>`）就会把「手动剧集」读成「没有键」进而
+    /// 按 caption 另建一部同名剧，正是用户报的「选了却新建一个」。
+    #[tokio::test]
+    async fn series_filing_key_distinguishes_missing_and_manual_bug595() {
+        let s = store("bug595_filing_key").await;
+        let tg = s
+            .create_series("可归档", None, "series", None, Some("tg:named:1:x"))
+            .await
+            .unwrap();
+        let manual = s
+            .create_series("手动", None, "series", None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            s.series_filing_key(tg).await.unwrap(),
+            Some(Some("tg:named:1:x".to_string())),
+            "TG 剧集必须能换出归档键"
+        );
+        assert_eq!(
+            s.series_filing_key(manual).await.unwrap(),
+            Some(None),
+            "手动剧集：行存在但没有键（≠ 行不存在）"
+        );
+        assert_eq!(
+            s.series_filing_key(999_999).await.unwrap(),
+            None,
+            "id 不存在必须是 None，不能与「无键」混淆"
+        );
+    }
+
+    /// BUG-673：搜索结果按**内容单元**折叠 —— 一个相册一行，并带出成员与类型构成。
+    ///
+    /// 反向证伪：不折叠（旧实现）时相册的两条各占一行，`hits.len()` 会是 3 而不是 2；
+    /// 只按代表消息的 `media_type` 报类型时 `unit_types` 只有 `photo`，用户看到的就是
+    /// 「组里明明有视频，左边却写图片」。
+    #[tokio::test]
+    async fn search_folds_album_into_one_unit_bug673() {
+        let s = store("bug673_search_unit").await;
+        s.add_channel(7, "Ch", None).await.unwrap();
+        // 相册 555：101 图 + 102 视频；999 是无组单条视频。
+        s.upsert_message(
+            7, 101, Some("目标"), Some("image/jpeg"), None, Some("photo"), Some(1000), None,
+            Some(555), None,
+        )
+        .await
+        .unwrap();
+        s.upsert_message(
+            7, 102, Some("目标"), Some("video/mp4"), None, Some("video"), Some(999), None,
+            Some(555), None,
+        )
+        .await
+        .unwrap();
+        s.upsert_message(
+            7, 999, Some("目标"), Some("video/mp4"), None, Some("video"), Some(998), None, None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        let hits = s.search_monitored_messages("目标", 50).await.unwrap();
+        assert_eq!(hits.len(), 2, "相册折成一行；无组单条各自一行");
+        let album = hits
+            .iter()
+            .find(|h| h.message.group_id == Some(555))
+            .expect("相册行必须存在");
+        assert_eq!(album.message.message_id, 101, "代表行取最新那条");
+        assert_eq!(album.unit_message_ids, vec![101, 102]);
+        assert_eq!(
+            album.unit_types,
+            vec!["photo".to_string(), "video".to_string()],
+            "类型构成必须覆盖整组，不能只报代表消息的 photo"
+        );
+        let single = hits
+            .iter()
+            .find(|h| h.message.message_id == 999)
+            .expect("单条行必须存在");
+        assert_eq!(single.unit_message_ids, vec![999]);
+        assert_eq!(single.unit_types, vec!["video".to_string()]);
     }
 
     #[tokio::test]

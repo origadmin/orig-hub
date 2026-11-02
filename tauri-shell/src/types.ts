@@ -427,6 +427,18 @@ export interface TgStoredMessage {
   filePath?: string
   /** TG 相册分组 ID（grouped_id；同组消息构成一个相册，v0.4.2） */
   groupId?: string
+  /**
+   * BUG-673：本条所属**内容单元**的成员消息号（只有全局搜索命中带）。
+   *
+   * 相册 = 组内全部成员，单条 = 只有自身。缓存入库按它入队，
+   * 否则「点一个相册只下一张」。
+   */
+  unitMessageIds?: number[]
+  /**
+   * BUG-673：单元内出现过的媒体类型（去重、升序）。相册通常是混合的
+   * （实测 98 个相册里 79 个同时含 photo 与 video），行首类型列只能由它算。
+   */
+  unitTypes?: Array<'photo' | 'video' | 'audio' | 'file'>
 }
 
 /** 缓存库聚合行（GET /api/tg/stored）：媒体消息 + 所属频道标题 */

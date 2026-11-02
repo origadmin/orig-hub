@@ -52,6 +52,8 @@ import type {
   TgStoredMessage,
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
+import { listSeries, patchSeries } from '../api/media'
+import type { MediaSeries } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -176,6 +178,25 @@ interface FeedItem {
    */
   groupId?: string
   downloaded?: boolean
+  /**
+   * BUG-673：本条所属**内容单元**的成员消息号（仅搜索结果带；相册 = 全组成员）。
+   *
+   * 为什么放在 FeedItem 上而不是搜索行局部状态：`缓存入库` 的提交发生在气泡里
+   * （`onBubbleCacheIngest`），它只拿到 item；没有这串 id 就只能按单条入队，
+   * 用户点一个相册会只下一张。
+   */
+  unitMessageIds?: number[]
+  /**
+   * BUG-673：单元内的媒体类型构成（去重）。相册 80% 是「图片+视频」混排，
+   * 行首类型列必须由它算 —— 拿代表消息的 `type` 冒充整组就是用户报的
+   * 「组里明明有视频，左边写图片」。
+   */
+  unitTypes?: MediaType[]
+  /**
+   * BUG-595：来源频道标题（只有搜索命中带；feed 里的条目用当前选中频道兜底）。
+   * 入库弹窗头部要显示它 —— 组号 + 频道是「这批是不是同一部剧」的唯一线索。
+   */
+  channelTitle?: string
 }
 
 /** 中栏频道视图行（监控本地记录与订阅缓存共用） */
@@ -272,7 +293,7 @@ function fromLive(chatId: number, m: TgMediaItem): FeedItem {
 }
 
 /** 全局命中 → feed 视图模型（与 `fromStored` 同构，键前缀 `g-` 区分来源） */
-function fromHit(h: TgStoredMessage): FeedItem {
+function fromHit(h: TgStoredMessage & { channelTitle?: string }): FeedItem {
   return {
     key: `g-${h.channelId}-${h.messageId}`,
     chatId: h.channelId,
@@ -286,6 +307,10 @@ function fromHit(h: TgStoredMessage): FeedItem {
     filePath: h.filePath,
     groupId: h.groupId,
     downloaded: h.downloaded,
+    // BUG-673：单元成员与类型构成由后端折叠结果带出（一个相册一行）。
+    unitMessageIds: h.unitMessageIds,
+    unitTypes: h.unitTypes as MediaType[] | undefined,
+    channelTitle: h.channelTitle,
   }
 }
 
@@ -298,6 +323,42 @@ function fromHit(h: TgStoredMessage): FeedItem {
  */
 function isPlayable(u: FeedItem): boolean {
   return u.type !== 'file'
+}
+
+/** 单条内容的类型全称（用户读的那个词，不缩写）。 */
+function mediaTypeWord(t: MediaType): string {
+  return t === 'photo' ? '图片' : t === 'video' ? '视频' : t === 'audio' ? '音频' : '文件'
+}
+
+/** 相册构成里的单字（宽度只够一个汉字）。 */
+function mediaTypeGlyph(t: MediaType): string {
+  return t === 'photo' ? '图' : t === 'video' ? '视' : t === 'audio' ? '音' : '件'
+}
+
+/**
+ * BUG-673：**内容单元**的类型标签。
+ *
+ * 搜索结果的一行代表一个内容单元（相册 or 单条），不是一条消息：
+ * - 单条 ⇒ 全称（图片 / 视频 / 音频 / 文件），与用户既有读法一致；
+ * - 相册 ⇒ 构成 + 条数（`图+视×6`、`图×4`）—— 相册 80% 是混排的，
+ *   只报代表消息的类型等于给整组贴错标签（用户报的「左边显示图片，组里却有视频」）。
+ *
+ * 不缩写单条的原因：`图` 一个字在单条上下文里没有信息量，用户要的是「这是什么」；
+ * 相册上下文里信息量在**构成**，所以那里才用单字拼。
+ */
+function unitTypeLabel(item: FeedItem): string {
+  const types = Array.from(new Set((item.unitTypes ?? [item.type]).filter(Boolean))) as MediaType[]
+  const count = item.unitMessageIds?.length ?? 1
+  if (count <= 1) return mediaTypeWord(item.type)
+  return `${types.map(mediaTypeGlyph).join('+')}×${count}`
+}
+
+/** 相册标签的完整说明（title / 无障碍读法）。 */
+function unitTypeTitle(item: FeedItem): string {
+  const count = item.unitMessageIds?.length ?? 1
+  if (count <= 1) return mediaTypeWord(item.type)
+  const types = Array.from(new Set((item.unitTypes ?? []).filter(Boolean))) as MediaType[]
+  return `相册 ${count} 项 · ${types.map(mediaTypeWord).join('+')}`
 }
 
 /**
@@ -568,10 +629,33 @@ export function TgPanel(
    *
    * 定稿语义：筛选名 = 入库后这批内容的标题 = 剧集名，三者同一字符串。
    * 单条与整组共用同一个面板，只是提交时 `messageIds` 不同 —— 不存在「给条目还是给剧」的分支。
+   *
+   * BUG-595：`channelTitle` / `groupId` 是弹窗头部的两条线索（来源频道 + 组号），
+   * 打开那一刻定下来 —— 弹窗内不重新推导，否则搜索态（跨频道）会取到当前选中频道。
    */
   const [filterCache, setFilterCache] = useState<
-    { kind: 'item'; item: FeedItem } | { kind: 'album'; items: FeedItem[] } | null
+    | { kind: 'item'; item: FeedItem; channelTitle?: string; groupId?: string }
+    | { kind: 'album'; items: FeedItem[]; channelTitle?: string; groupId?: string }
+    | null
   >(null)
+  /**
+   * BUG-595：批量入库的「先确认归到哪部剧」——用 Promise 把弹窗桥成一次 await。
+   *
+   * 为什么不让 `TgFilterPanel` 自己弹：用户看到的必须是**同一个框**。
+   * 两套弹窗 = 同一动作两种长相（BUG-490 的老毛病），而且「选择已有剧集」的列表
+   * 与重命名逻辑会分叉成两份。
+   */
+  const [ingestAsk, setIngestAsk] = useState<{
+    defaultName: string
+    count: number
+    resolve: (choice: IngestChoice | null) => void
+  } | null>(null)
+  const chooseIngestTitle = useEvent(
+    (defaultTitle: string, count: number) =>
+      new Promise<IngestChoice | null>((resolve) => {
+        setIngestAsk({ defaultName: defaultTitle, count, resolve })
+      }),
+  )
   const [filterOpen, setFilterOpen] = useState(true)
   /** 新建筛选的输入（弹窗内；旧版是节内常驻一行 Input+按钮，用户「严重破坏整体设计」） */
   const [filterDraft, setFilterDraft] = useState('')
@@ -2064,29 +2148,39 @@ export function TgPanel(
   }
 
   /**
-   * BUG-470：**缓存入库**一次提交（单条与整组共用）。
+   * BUG-595 / BUG-674：**缓存入库**一次提交（单条 / 相册 / 收集规则批量共用）。
    *
-   * BUG-484 裁定：不存在「加入筛选」这个显式动作——筛选按标题匹配，标题本来就在
-   * 消息上。入库时按标题**精确匹配**复用已有筛选（`label === title || keyword === title`）
-   * 作 `seriesKey`（BUG-438 轴，筛选面板与 TG 面板同轴）；没有才落一条新规则
-   * （`addTgMonitorFilter`，keyword 与 label 同值）。三者同一不变：
-   * 标题 = 入库后内容的标题 = 剧集名，同时下发 `titleHint` / `seriesHint`。
-   * 引擎零改动：仍是既有 `POST /api/tg/cache/tasks`。
+   * 用户选定的是「归入哪部剧」或「新建什么标题」，两条路都在这里落地：
+   * - 归入已有 ⇒ 传 `seriesId`（引擎换成归档键，见 `EnqueueCacheReq::series_id`）；
+   * - 新建 ⇒ 只传 `seriesHint`/`titleHint`，键由引擎按「剧名 → 组 → 消息号」推导。
+   *
+   * BUG-673：单条入库按**内容单元**入队 —— 命中属于相册时用整组 `unitMessageIds`，
+   * 否则「点一个相册只下一张」。这不是新能力，是把 feed 侧早就有的「整组缓存」
+   * 语义补到搜索/单条路径上。
+   *
+   * BUG-484 的「标题即筛选」保留：标题对应的筛选规则不存在时补一条（keyword 与 label
+   * 同值），否则筛选面板看不到刚入库的这批内容。
    */
-  const submitFilterCache = async (name: string) => {
+  const submitFilterCache = async (choice: IngestChoice) => {
     if (!filterCache) return
-    const label = name.trim()
+    const label = choice.title.trim()
     if (!label) return
     try {
       const picked = filters.find((f) => f.label === label || f.keyword === label)
-      // BUG-596：规则只用于「记住这个筛选词」，不再当剧集身份（原 `seriesKey`）。
       if (!picked) {
         await addTgMonitorFilter({ keyword: label, label })
         setFilters(await listTgMonitorFilters())
       }
       const target =
         filterCache.kind === 'item'
-          ? { chatId: filterCache.item.chatId, messageIds: [filterCache.item.messageId] }
+          ? {
+              chatId: filterCache.item.chatId,
+              messageIds:
+                filterCache.item.unitMessageIds && filterCache.item.unitMessageIds.length > 0
+                  ? filterCache.item.unitMessageIds
+                  : [filterCache.item.messageId],
+              groupId: filterCache.item.groupId,
+            }
           : {
               chatId: filterCache.items[0].chatId,
               messageIds: filterCache.items.map((it) => it.messageId),
@@ -2095,11 +2189,13 @@ export function TgPanel(
       const res = await enqueueCacheTask({
         ...target,
         titleHint: label,
-        // BUG-596：**不传 `seriesKey` / `seriesHint`**。旧实现用 `tg:filter:{id}` 当剧集
-        // 身份，一条规则命中的多个相册会被并成一部剧（series 959 实证 23 集/三部作品）。
-        // 现在由引擎按「剧名 → 组 → 消息号」推导，每个相册一部剧。
-        // 剧集标题归入库弹窗（BUG-595）：届时传 `seriesHint`（只当名字，不当身份）。
+        // BUG-596：`seriesKey` 不传 —— 键是引擎的事（`tg:filter:{id}` 会把一条规则
+        // 命中的多个相册并成一部剧，series 959 实证 23 集/三部作品）。
+        seriesHint: label,
+        ...(choice.seriesId ? { seriesId: choice.seriesId } : {}),
       })
+      // BUG-595：记住这次的选择，同 chat+组再入库时预选它（二次入库不必重打）。
+      writeIngestMemory(target.chatId, target.groupId, label)
       setFilterCache(null)
       // 已入库 ⇒ 后端拦下（BUG-308）：归属已在更早的入库里钉死，这里如实说明而非假成功
       if (res.alreadyIngested) {
@@ -2171,10 +2267,22 @@ export function TgPanel(
   const onAlbumDownload = useEvent((items: FeedItem[]) => void downloadAlbum(items))
   /* BUG-470 → BUG-484：单条 / 整组「缓存入库」的入口回调（恒定引用，保住子气泡的 memo） */
   const onBubbleCacheIngest = useEvent((item: FeedItem) =>
-    setFilterCache({ kind: 'item', item }),
+    setFilterCache({
+      kind: 'item',
+      item,
+      // 搜索态是跨频道的：频道标题取命中自带的那一个，不用当前选中频道兜底。
+      channelTitle: item.channelTitle ?? selectedChannel?.title,
+      groupId: item.groupId,
+    }),
   )
   const onAlbumCacheIngest = useEvent((items: FeedItem[]) => {
-    if (items.length > 0) setFilterCache({ kind: 'album', items })
+    if (items.length > 0)
+      setFilterCache({
+        kind: 'album',
+        items,
+        channelTitle: items[0].channelTitle ?? selectedChannel?.title,
+        groupId: items[0].groupId,
+      })
   })
   const onAlbumCancel = useEvent((items: FeedItem[]) =>
     void cancelAlbum(`a-${items[0].chatId}-${items[0].groupId}`),
@@ -3153,6 +3261,7 @@ export function TgPanel(
             onIngested={() => {
               void refreshFilters()
             }}
+            onChooseIngestTitle={chooseIngestTitle}
           />
         ) : tgMode === 'search' ? (
           <>
@@ -3199,7 +3308,6 @@ export function TgPanel(
                       {title} · {hits.length}
                     </p>
                     {hits.map((hit) => {
-                      const typ = hit.type ?? guessMediaType(hit.mimeType, hit.filePath)
                       const rk = hitKeyOf(hit)
                       const open = expandedHit === rk
                       const item = fromHit(hit)
@@ -3221,8 +3329,13 @@ export function TgPanel(
                             <span className="w-6 shrink-0 text-center text-[12px] text-muted">
                               {open ? '▾' : '▸'}
                             </span>
-                            <span className="w-10 shrink-0 text-center text-[12px] text-muted">
-                              {typ === 'photo' ? '图片' : typ === 'video' ? '视频' : typ === 'audio' ? '音频' : '文件'}
+                            <span
+                              className="w-14 shrink-0 text-center text-[11px] text-muted"
+                              title={unitTypeTitle(item)}
+                              data-testid="tg-hit-unit-type"
+                              data-unit-count={item.unitMessageIds?.length ?? 1}
+                            >
+                              {unitTypeLabel(item)}
                             </span>
                             <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid">
                               {hit.caption}
@@ -3651,9 +3764,35 @@ export function TgPanel(
               ? (filterCache.item.caption ?? '')
               : (filterCache.items.find((x) => x.caption?.trim())?.caption ?? '')
           }
-          count={filterCache.kind === 'item' ? 1 : filterCache.items.length}
+          /* BUG-673：条数 = **内容单元**的条数（相册 = 组内成员数），不是行数 */
+          count={
+            filterCache.kind === 'item'
+              ? (filterCache.item.unitMessageIds?.length ?? 1)
+              : filterCache.items.length
+          }
+          channelTitle={filterCache.channelTitle}
+          groupId={filterCache.groupId}
+          memoryTitle={readIngestMemory(
+            filterCache.kind === 'item' ? filterCache.item.chatId : filterCache.items[0].chatId,
+            filterCache.groupId,
+          )}
           onCancel={() => setFilterCache(null)}
-          onSubmit={(name) => void submitFilterCache(name)}
+          onSubmit={(choice) => void submitFilterCache(choice)}
+        />
+      ) : null}
+      {/* BUG-595：批量入库的同一个弹窗（Promise 桥，见 `chooseIngestTitle`） */}
+      {ingestAsk ? (
+        <FilterCacheDialog
+          defaultName={ingestAsk.defaultName}
+          count={ingestAsk.count}
+          onCancel={() => {
+            ingestAsk.resolve(null)
+            setIngestAsk(null)
+          }}
+          onSubmit={(choice) => {
+            ingestAsk.resolve(choice)
+            setIngestAsk(null)
+          }}
         />
       ) : null}
     </div>
@@ -4044,31 +4183,93 @@ const MessageBubble = memo(function MessageBubble(props: {
   )
 })
 
+/** 入库弹窗的提交结果：归入已有剧集 / 新建剧集（二选一，不存在第三种）。 */
+interface IngestChoice {
+  /** 归入已有剧集时给 id；新建时缺省 */
+  seriesId?: number
+  title: string
+}
+
+/** 名称归一化（BUG-595 同名近似冲突判据）：去空白、全半角、大小写。 */
+function normTitle(s: string): string {
+  return s.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+}
+
 /**
- * BUG-470：单条 / 整组共用的「缓存入库」轻量面板。
+ * 入库记忆（BUG-595 方案 B）：`(chatId, groupId|single) → 上次归入的剧集标题`。
  *
- * BUG-484 裁定：不存在「加入筛选」的显式动作——筛选按标题匹配，标题本来就在
- * 消息上，同名自动归入（提交时按标题精确匹配复用，见 `submitFilterCache`）。
- * 因此这里**只有一件事**：确认/编辑标题（预填 caption），没有「新建/已有」模式、
- * 没有规则下拉。留空不提交并显式说明原因——「没有名字的内容在库里认不出来」。
+ * 为什么存 localStorage 而不是新表：它只影响**下一次**弹窗的预选，丢了最多多点一下；
+ * 为它加一张表 + 迁移 + 清理规则，成本远大于收益。键里带 chatId+groupId，
+ * 不同相册的记忆互不污染（同一部剧的不同集不会互相覆盖成别的名字）。
+ */
+function ingestMemoryKey(chatId: number, groupId?: string): string {
+  return `orighub.tg.ingest.last.${chatId}.${groupId ?? 'single'}`
+}
+function readIngestMemory(chatId: number, groupId?: string): string | undefined {
+  try {
+    return localStorage.getItem(ingestMemoryKey(chatId, groupId)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+function writeIngestMemory(chatId: number, groupId: string | undefined, title: string): void {
+  try {
+    localStorage.setItem(ingestMemoryKey(chatId, groupId), title)
+  } catch {
+    /* 隐私模式/配额满：记忆只是便利，失败不影响入库本身 */
+  }
+}
+
+/**
+ * BUG-595 / BUG-674：单条 / 相册 / 收集规则批量**共用的「缓存入库」弹窗**。
+ *
+ * 用户 2026-10-30 的规格（`docs/bugs/BUG-595.md`）与 2026-11-02 的复报
+ * （「没有根据之前讨论实现,完全脱离实际」）共同定死了这四区：
+ *
+ * | 区 | 内容 | 为什么必须有 |
+ * | --- | --- | --- |
+ * | 头部 | 条数 + 来源频道 + 组号 | 组号是「这批是不是同一部剧」的唯一线索 |
+ * | 记忆行 | 上次归入『X』 | 二次入库不必重打（原实现每次都从 caption 重来） |
+ * | 筛选 + 选择 | 一个输入框过滤已有剧集，点行选中 | 列表名不能当标题；同名作品必须人判 |
+ * | 新建 / 重命名 | 主按钮动态；选中行内改名 | 改名改的是**剧集标题**，不是这批内容 |
+ *
+ * **主按钮只有一个**：有选中 ⇒「归入『X』」；输入不匹配任何已有 ⇒「新建『X』」。
+ * 两颗同等按钮会让用户在两个入口之间猜（P8：同一动作只留一个入口）。
+ *
+ * BUG-484 的「没有模式选择」与本节不冲突：模式不是用户选的，是**输入决定的**
+ * —— 匹配到已有就是归入，匹配不到就是新建。用户不需要先声明自己在做什么。
  */
 function FilterCacheDialog(props: {
-  /** 预填名（caption 兜底，可为空 ⇒ 用户必须自己起名） */
+  /** 预填名（caption 首行，可为空 ⇒ 用户必须自己起名） */
   defaultName: string
-  /** 本次涉及的条目数（1 = 单条） */
+  /** 本次涉及的条目数（相册 = 组内条数） */
   count: number
+  /** 来源频道标题（头部第二行） */
+  channelTitle?: string
+  /** 来源相册组号（有则显示；它是「同一部剧」的唯一线索） */
+  groupId?: string
+  /** 上次归入的剧集标题（同 chat+group 的记忆；空 = 没有记录） */
+  memoryTitle?: string
   onCancel: () => void
-  onSubmit: (name: string) => void
+  onSubmit: (choice: IngestChoice) => void
 }) {
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
-  const { defaultName, count } = props
-  const [name, setName] = useState(defaultName)
+  const { defaultName, count, channelTitle, groupId, memoryTitle } = props
+  const [series, setSeries] = useState<MediaSeries[] | null>(null)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  /** 输入框 = 过滤已有 + 新建候选（同一个框，见规格「筛选」区） */
+  const [query, setQuery] = useState(defaultName)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [forceNew, setForceNew] = useState(false)
+  const [renamingId, setRenamingId] = useState<number | null>(null)
+  const [renameText, setRenameText] = useState('')
+  const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
   /*
    * BUG-666：Esc 关闭（`docs/standards/dialog.md` D2）。
-   * 遮罩**不再**承担关闭（D1）——这里有一个必填输入框，点外面等于静默丢弃用户正在改的标题。
+   * 遮罩**不**承担关闭（D1）——这里有一个必填输入框，点外面等于静默丢弃用户正在改的标题。
    */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -4078,8 +4279,56 @@ function FilterCacheDialog(props: {
     return () => window.removeEventListener('keydown', onKey)
   }, [props.onCancel])
 
+  /* 已有剧集：进弹窗就拉一次（不缓存——用户刚在别处改过名，必须看到新的）。 */
+  useEffect(() => {
+    let alive = true
+    void listSeries()
+      .then((rows) => {
+        if (!alive) return
+        setSeries(rows)
+        // 预选顺序：记忆 > 与预填名同名的剧集 > 不选（= 新建候选）。
+        const mem = memoryTitle ? rows.find((r) => r.title === memoryTitle) : undefined
+        const same = rows.find((r) => r.title === defaultName.trim())
+        const pick = mem ?? same
+        if (pick) setSelectedId(pick.id)
+      })
+      .catch((e) => {
+        if (!alive) return
+        setSeries([])
+        setLoadErr(e instanceof Error ? e.message : String(e))
+      })
+    return () => {
+      alive = false
+    }
+    // `defaultName`/`memoryTitle` 只在打开那一刻有意义；后续输入不改预选。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const all = series ?? []
+  const trimmed = query.trim()
+  const exact = all.find((s) => s.title === trimmed)
+  const near = !exact && trimmed ? all.find((s) => normTitle(s.title) === normTitle(trimmed)) : undefined
+  const chosen = selectedId != null ? all.find((s) => s.id === selectedId) ?? null : exact ?? null
+  const visible = trimmed
+    ? all.filter((s) => normTitle(s.title).includes(normTitle(trimmed)))
+    : all
+  /** 同名近似冲突：只在「用户想新建」且与已有仅差空白/大小写/全半角时拦一次。 */
+  const dupWarn = !chosen && !forceNew && !!near
+
   const submit = () => {
-    if (!name.trim()) {
+    if (chosen) {
+      if (!chosen.filingKey) {
+        setErr(
+          zh
+            ? '该剧集是手动创建的，没有可归档的键，无法归入；请选择由 TG 入库创建的剧集，或新建一个。'
+            : 'This series was created manually and has no filing key; pick a TG-ingested series or create a new one.',
+        )
+        return
+      }
+      props.onSubmit({ seriesId: chosen.id, title: chosen.title })
+      return
+    }
+    if (!trimmed) {
       setErr(
         zh
           ? '标题必填：没有名字的内容在库里认不出来'
@@ -4087,7 +4336,26 @@ function FilterCacheDialog(props: {
       )
       return
     }
-    props.onSubmit(name.trim())
+    props.onSubmit({ title: trimmed })
+  }
+
+  const doRename = async (id: number) => {
+    const next = renameText.trim()
+    if (!next) {
+      setErr(zh ? '剧集标题不能为空' : 'Series title cannot be empty')
+      return
+    }
+    setBusy(true)
+    setErr(null)
+    try {
+      await patchSeries(id, { title: next })
+      setSeries((prev) => (prev ?? []).map((s) => (s.id === id ? { ...s, title: next } : s)))
+      setRenamingId(null)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -4096,30 +4364,175 @@ function FilterCacheDialog(props: {
       /* BUG-666 / dialog.md D1：遮罩只阻挡，不关闭。关闭入口 = 底部「取消」+ Esc。 */
     >
       <div
-        className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
+        className="flex max-h-[86vh] w-full max-w-lg flex-col rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
         data-testid="tg-filter-cache-dialog"
       >
+        {/* 头部：标题 + 本批条数 + 来源频道 + 组号（BUG-595 四区之一） */}
         <h2 className="text-sm font-semibold text-fg-strong">
           {zh ? '缓存入库' : 'Cache & ingest'}
         </h2>
-        <p className="mt-1 text-[12px] leading-relaxed text-muted">
-          {zh
-            ? `标题 = 这批 ${count} 条内容的标题 = 剧集名；同名自动归入同一剧集，不会重复建。`
-            : `Title of these ${count} item(s) = series name; items with the same title merge into one series automatically.`}
+        <p
+          className="mt-1 text-[12px] leading-relaxed text-muted"
+          data-testid="tg-filter-cache-meta"
+          data-count={count}
+        >
+          {zh ? `本批 ${count} 条` : `${count} item(s)`}
+          {channelTitle ? ` · ${channelTitle}` : ''}
+          {groupId ? ` · 组 ${groupId}` : ''}
         </p>
 
+        {/* 记忆行：上次归入『X』——二次入库不必重打（BUG-595 §方案 B） */}
+        {memoryTitle ? (
+          <p className="mt-1 text-[12px] text-muted" data-testid="tg-filter-cache-memory">
+            {zh ? `上次归入『${memoryTitle}』` : `Last filed into “${memoryTitle}”`}
+          </p>
+        ) : null}
+
+        {/* 筛选 + 新建候选：同一个输入框（输入即过滤；不匹配任何已有 ⇒ 变新建） */}
         <Input
-          value={name}
+          value={query}
           onChange={(e) => {
-            setName(e.target.value)
+            setQuery(e.target.value)
+            setSelectedId(null)
+            setForceNew(false)
             setErr(null)
           }}
-          placeholder={zh ? '标题（必填）' : 'Title (required)'}
+          placeholder={zh ? '筛选已有剧集，或输入新标题' : 'Filter series, or type a new title'}
           className="mt-3 h-8 text-xs"
           spellCheck={false}
           autoFocus
           data-testid="tg-filter-cache-name"
         />
+
+        {/* 选择：已有剧集单选列表（标题 + 集数 + 最近更新） */}
+        <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-md border border-border-subtle/70">
+          {series === null ? (
+            <p className="px-3 py-4 text-center text-[12px] text-muted">
+              {zh ? '加载已有剧集…' : 'Loading series…'}
+            </p>
+          ) : loadErr ? (
+            <p className="px-3 py-4 text-center text-[12px] text-danger">{loadErr}</p>
+          ) : visible.length === 0 ? (
+            <p className="px-3 py-4 text-center text-[12px] text-muted" data-testid="tg-filter-cache-empty">
+              {zh ? '没有匹配的剧集；输入标题即可新建' : 'No matching series; type a title to create one'}
+            </p>
+          ) : (
+            visible.map((s) => {
+              const active = chosen?.id === s.id
+              return (
+                <div
+                  key={s.id}
+                  className={cn(
+                    'flex items-center gap-2 border-b border-border-subtle/40 px-2 py-1.5 last:border-b-0',
+                    active && 'bg-surface-2/70',
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(active ? null : s.id)
+                      setForceNew(false)
+                      setErr(null)
+                    }}
+                    className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left"
+                    data-testid="tg-filter-cache-series"
+                    data-series-id={s.id}
+                    data-selected={active ? 'true' : 'false'}
+                  >
+                    <span
+                      className={cn(
+                        'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                        active ? 'border-accent bg-accent text-white' : 'border-border-subtle',
+                      )}
+                    >
+                      {active ? '✓' : ''}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] text-fg-mid">{s.title}</span>
+                      <span className="block text-[11px] text-muted">
+                        {zh ? `${s.episodeCount ?? 0} 集` : `${s.episodeCount ?? 0} ep`}
+                        {' · '}
+                        {fmtTime(s.updatedAt)}
+                      </span>
+                    </span>
+                  </button>
+                  {/* 重命名：只在选中行出现（改的是**剧集标题**，不是本批内容） */}
+                  {active ? (
+                    renamingId === s.id ? (
+                      <span className="flex shrink-0 items-center gap-1">
+                        <Input
+                          value={renameText}
+                          onChange={(e) => setRenameText(e.target.value)}
+                          className="h-7 w-32 text-[12px]"
+                          data-testid="tg-filter-cache-rename-input"
+                          autoFocus
+                        />
+                        <Button
+                          size="sm"
+                          className="h-7 px-2 text-[12px]"
+                          disabled={busy}
+                          onClick={() => void doRename(s.id)}
+                          data-testid="tg-filter-cache-rename-save"
+                        >
+                          {zh ? '保存' : 'Save'}
+                        </Button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="shrink-0 rounded px-2 py-1 text-[12px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                        onClick={() => {
+                          setRenamingId(s.id)
+                          setRenameText(s.title)
+                          setErr(null)
+                        }}
+                        data-testid="tg-filter-cache-rename"
+                      >
+                        {zh ? '重命名' : 'Rename'}
+                      </button>
+                    )
+                  ) : null}
+                </div>
+              )
+            })
+          )}
+        </div>
+
+        {/* 同名近似冲突：不得静默新建（库里出现两条看起来同名的剧集正是它造成的） */}
+        {dupWarn && near ? (
+          <div
+            className="mt-2 rounded-md border border-warning/50 bg-warning/10 px-2 py-1.5 text-[12px] text-fg-mid"
+            data-testid="tg-filter-cache-dup"
+          >
+            <span>
+              {zh
+                ? `已存在『${near.title}』（只差空格/大小写/全半角）——归入它还是仍然新建？`
+                : `“${near.title}” already exists (differs only in spaces/case/width) — file into it or create another?`}
+            </span>
+            <span className="mt-1 flex items-center gap-2">
+              <Button
+                size="sm"
+                className="h-7 px-2 text-[12px]"
+                onClick={() => {
+                  setSelectedId(near.id)
+                  setForceNew(false)
+                }}
+                data-testid="tg-filter-cache-dup-use"
+              >
+                {zh ? '归入它' : 'Use it'}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-[12px]"
+                onClick={() => setForceNew(true)}
+                data-testid="tg-filter-cache-dup-new"
+              >
+                {zh ? '仍然新建' : 'Create anyway'}
+              </Button>
+            </span>
+          </div>
+        ) : null}
 
         {err ? (
           <p className="mt-2 text-[12px] text-danger" data-testid="tg-filter-cache-error">
@@ -4141,9 +4554,16 @@ function FilterCacheDialog(props: {
             size="sm"
             className="h-7 px-3 text-[12px]"
             onClick={submit}
+            disabled={dupWarn}
             data-testid="tg-filter-cache-submit"
           >
-            {zh ? '入库' : 'Ingest'}
+            {chosen
+              ? zh
+                ? `归入『${chosen.title}』`
+                : `File into “${chosen.title}”`
+              : zh
+                ? `新建『${trimmed || '…'}』`
+                : `Create “${trimmed || '…'}”`}
           </Button>
         </div>
       </div>

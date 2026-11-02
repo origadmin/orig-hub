@@ -641,6 +641,14 @@ export async function enqueueCacheTask(opts: {
   seriesKey?: string
   /** BUG-438：键首次命中时才用的剧名（筛选规则的自名）。 */
   seriesHint?: string
+  /**
+   * BUG-595：入库弹窗里「归入已有剧集」选中的剧集 id。
+   *
+   * 与 `seriesKey` 二选一：`seriesKey` 是内部轴（前端不该知道），`seriesId` 是用户
+   * 真正选的东西。后端把 id 换成键；该剧集没有键（手动创建）时返回 422 ——
+   * 不会静默按 caption 另建一部同名剧。
+   */
+  seriesId?: number
 }): Promise<TgCacheTask & { alreadyIngested?: boolean }> {
   return request<TgCacheTask & { alreadyIngested?: boolean }>('/api/tg/cache/tasks', {
     method: 'POST',
@@ -651,6 +659,7 @@ export async function enqueueCacheTask(opts: {
       titleHint: opts.titleHint,
       seriesKey: opts.seriesKey,
       seriesHint: opts.seriesHint,
+      seriesId: opts.seriesId,
     }),
   })
 }

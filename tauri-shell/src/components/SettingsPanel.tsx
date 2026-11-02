@@ -1175,9 +1175,12 @@ export function SettingsPanel({
                     />
                   </div>
                   {/*
-                    BUG-599：下载目录是**中断项** —— 换库根要停任务、迁移登记，不能「改到一半
-                    就断流」。所以这里保留一颗**就地**按钮，文案直接写明后果（判据 4）。
-                    此前它挂在页面底部的全局「保存」上，而那颗键的作用范围对用户不可知。
+                    BUG-599：下载目录是**中断项** —— 但「中断」的到底是什么，必须说准。
+                    BUG-672：此前文案写「会停止当前任务」，而这条链上**没有任何一处停任务**：
+                    落点路径在任务入队时就解析完了（daemon `resolve_output`），在途任务
+                    继续写原目录。真正发生的中断是 orig-tg 的**全量搬库**
+                    （`migrate_root_change`）。文案与作用域说明因此分开写，不合并成一句
+                    「会停止当前任务」——那是把一个不存在的后果挂在按钮上。
                   */}
                   <div className="mt-2 flex items-center gap-2">
                     <Button
@@ -1191,6 +1194,12 @@ export function SettingsPanel({
                       {t('settings.applyDownloadDir')}
                     </Button>
                   </div>
+                  <p
+                    className="mt-1.5 text-[11px] leading-relaxed text-muted"
+                    data-testid="download-dir-apply-scope"
+                  >
+                    {t('settings.applyDownloadDirScope')}
+                  </p>
                   {/* 生效值显式列出：输入框为空时它只是灰色占位（看着像「已经设好了」），
                       用户会以为改不动 —— 把 daemon 实际会用的路径直出，语义只有一种。 */}
                   <p className="mt-1.5 text-[11px] leading-relaxed text-muted" data-testid="download-dir-effective">
