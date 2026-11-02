@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef } from 'react'
+import { X } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
 import { resolveTgFeatureReady } from '../store/selectors'
@@ -22,7 +23,6 @@ export const TgGlobalSearch = memo(function TgGlobalSearch() {
   const input = useTgSearch((s) => s.input)
   const setInput = useTgSearch((s) => s.setInput)
   const committed = useTgSearch((s) => s.committed)
-  const hits = useTgSearch((s) => s.hits.length)
   const searching = useTgSearch((s) => s.searching)
   const clear = useTgSearch((s) => s.clear)
 
@@ -84,28 +84,29 @@ export const TgGlobalSearch = memo(function TgGlobalSearch() {
         />
         {searching ? (
           <span
-            className="shrink-0 text-[10px] text-muted"
+            className="shrink-0 text-[12px] text-muted"
             data-testid="tg-global-search-searching"
           >
-            ...
-          </span>
-        ) : committed ? (
-          <span
-            className="shrink-0 text-[10px] tabular-nums text-muted"
-            data-testid="tg-global-search-hits"
-          >
-            {hits}
+            …
           </span>
         ) : null}
+        {/*
+          BUG-665：这里原有一枚「命中数」徽标（`tg-global-search-hits`），与结果头部的计数
+          是同一个数字的两个渲染点 —— 两处各自异步，必然出现「框里 12、头上 11」。
+          计数唯一出口 = 结果头部（`page-structure-standard.md` P3）。
+        */}
         {input ? (
           <button
             type="button"
             onClick={clear}
             aria-label={t('tg.globalSearchClear')}
+            title={t('tg.globalSearchClear')}
             data-testid="tg-global-search-clear"
-            className="shrink-0 rounded px-1 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-strong"
+            /* BUG-665：原实现是文本小写字母 `x` + `text-[11px]`（低于 12px 门禁、字形随字体变化、
+               热区约 12×16）。改为 lucide 图标 16px + 24×24 热区（`page-structure-standard.md` §4）。 */
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
           >
-            x
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         ) : null}
       </div>

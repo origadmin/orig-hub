@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, ChevronUp, History, Link2, Plus, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronUp, History, Link2, Plus, Search, X } from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
 import { Input } from './ui/input'
@@ -114,12 +114,14 @@ const LOCATE_MAX_PAGES = 20
 /**
  * BUG-646：翻到第几页开始「定点取回」。
  *
- * 为什么是 2：第一页通常已含最新内容（绝大多数跳转在这一页就命中，不该多打一次
- * RPC）；第二页之后仍在翻，说明目标比存量新端更旧 —— 此时翻页的边际收益极低
- * （每页 30 条、预算 20 页 = 600 条仍未命中就是「存量没这一段」），
- * 直接按 id 取一次比继续翻 18 页快几十倍。
+ * 为什么是 0（BUG-669 改判）：定点取是**与历史深度无关的 1 次 RPC**，而翻页是
+ * 「每页 30 条、预算 20 页」的线性搜索。原值 2 的意思是「先白翻两页再问」——
+ * 在冷面板（首屏 4–19s）下，用户先等两轮真实翻页才轮到本该第一个发出的请求。
+ *
+ * 前一轮 `findHit()` 已经保证了「在已加载 DOM 里能找到就不必定点」，所以第 0 页
+ * 调定点取不会与「本地已有」重复；命中即渲染定位卡，未命中再翻页确认。
  */
-const LOCATE_BY_ID_AFTER_PAGES = 2
+const LOCATE_BY_ID_AFTER_PAGES = 0
 
 /**
  * 相册级缓存进度（BUG-181 扩展）：
@@ -1824,6 +1826,8 @@ export function TgPanel(
     let pages = 0
     /** BUG-646：定点取回只试一次（失败就退回翻页，不每轮重复打 RPC）。 */
     let byIdTried = false
+    /** BUG-669：定点接口明确回了「这条不存在」——只用来选最终文案，不提前停表。 */
+    let byIdNotFound = false
     // 新一次定位：旧的定位卡只在与本次目标一致时保留（避免上一部剧的卡片留着）
     setLocatedMsg((cur) =>
       cur && cur.chatId === chatId && cur.messageId === messageId ? cur : null,
@@ -1879,6 +1883,10 @@ export function TgPanel(
         //      定点取回是 O(1) 的：命中即渲染定位卡（键 `l-<chat>-<msg>`），
         //      下一轮 tick 的 `findHit` 会照常命中并滚动高亮。
         //      只有「已删除」时才继续翻页 —— 那才是真的要靠翻页确认的情形。
+        //
+        //      BUG-669：顺序反过来 —— 定点取从「翻满 2 页之后」提到**第 0 页**。
+        //      它本来就是 O(1) 的那一条（1 次 RPC，与历史深度无关），排在两次真实
+        //      翻页（每页 30 条）后面，等于让用户先白等两轮才轮到该第一个做的请求。
         if (!byIdTried && pages >= LOCATE_BY_ID_AFTER_PAGES) {
           byIdTried = true
           try {
@@ -1888,6 +1896,12 @@ export function TgPanel(
               setLocatedMsg(fromLive(chatId, got.item))
               return
             }
+            // BUG-669：`notFound` 以前**没人读**（API 层声明了三态，唯一的调用点只判
+            // `got.item`）⇒「已删除/不可访问」（终态）与「链路抖动」（可重试）在用户
+            // 眼里是同一句「未能在 TG 面板定位到」。这里记下来，④b 用它选文案；
+            // 但仍继续翻页确认 —— 定点接口对「非媒体消息」也返回 notFound，
+            // 提前停表会把「翻页能找到的那条」误判成永久失败。
+            if (got.notFound) byIdNotFound = true
           } catch {
             /* 取不到（链路抖动）不是「没有这条」：继续走翻页，最终由 ④b 如实报 */
           }
@@ -1903,8 +1917,10 @@ export function TgPanel(
         }
         // ④b 走到这里 = 面板就绪、真实翻页已尽（或本就可加载范围已穷）：
         //      「不在可加载范围内」此时才是事实。
+        //      BUG-669：定点取已明确回 notFound ⇒ 用终态文案，并把「内容还在库里」说清楚；
+        //      否则才用「可能已被删除或不在可加载范围内」。
         setLocateReq(null)
-        setError(t('tg.locateFailed'))
+        setError(byIdNotFound ? t('tg.locateNotFound') : t('tg.locateFailed'))
       } finally {
         busy = false
       }
@@ -2891,8 +2907,17 @@ export function TgPanel(
                         <div
                           key={f.id}
                           data-testid="tg-filter-row"
+                          /*
+                           * BUG-668：两颗 36×36 动作钮（✓/↺ 与 ✕）原先常驻在行内，
+                           * 占 80px / 276px = **29%**（用户「2个按钮占用了差不多1/3位置」），
+                           * 规则名被挤到约 3 个汉字。
+                           *
+                           * 现在动作层绝对定位、常态不占位（`page-structure-standard.md` P6）：
+                           * 行宽 100% 归标题，动作在 `group-hover` / `group-focus-within` /
+                           * **当前项** 三种情况显示。命中区仍 36×36（不牺牲 BUG-360 的可点性）。
+                           */
                           className={cn(
-                            'flex items-center gap-1 rounded-md pr-1 transition-colors',
+                            'group relative flex items-center rounded-md transition-colors',
                             active ? 'bg-accent/10' : 'hover:bg-surface-2/70',
                           )}
                         >
@@ -2961,37 +2986,52 @@ export function TgPanel(
                               </span>
                             ) : null}
                           </button>
-                          {/* 完成 / 重新开始（BUG-649）：单一状态位，一颗按钮两种动作。 */}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="shrink-0 text-muted hover:text-accent"
-                            onClick={() => void toggleFilterDone(f)}
-                            title={
-                              f.doneAt && f.doneAt > 0 ? t('tg.filterReopen') : t('tg.filterDone')
-                            }
-                            aria-label={
-                              f.doneAt && f.doneAt > 0 ? t('tg.filterReopen') : t('tg.filterDone')
-                            }
-                            data-testid="tg-filter-done"
-                            data-done={f.doneAt && f.doneAt > 0 ? '1' : '0'}
+                          {/*
+                           * BUG-668：动作层 —— 绝对定位在行右端，常态不占位。
+                           * 渐变色从右往左铺（`from-surface`）是为了让覆盖时标题尾部自然淡出，
+                           * 而不是被硬切一半；`pointer-events-none` 保证不可见时点不到。
+                           */}
+                          <div
+                            className={cn(
+                              'absolute right-0 top-0 flex h-full items-center gap-1 pl-4 pr-1',
+                              'bg-gradient-to-l from-surface via-surface to-transparent',
+                              'transition-opacity',
+                              active
+                                ? 'pointer-events-auto opacity-100'
+                                : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+                            )}
+                            data-testid="tg-filter-row-actions"
                           >
-                            {f.doneAt && f.doneAt > 0 ? '↺' : '✓'}
-                          </Button>
-                          {/* 删除钮（BUG-360）：命中区从 28×28 提到 36×36（BUG-327 的
-                              「整行可点、命中区 ≥36px」对行内次要动作同样成立）——
-                              28px 的 ✕ 在 192px 侧栏里既难点中也读不出是按钮。 */}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="shrink-0 text-muted hover:text-danger"
-                            onClick={() => void removeFilter(f.id)}
-                            title={t('tg.filterRemove')}
-                            aria-label={t('tg.filterRemove')}
-                            data-testid="tg-filter-remove"
-                          >
-                            ✕
-                          </Button>
+                            {/* 完成 / 重新开始（BUG-649）：单一状态位，一颗按钮两种动作。 */}
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="shrink-0 text-muted hover:text-accent"
+                              onClick={() => void toggleFilterDone(f)}
+                              title={
+                                f.doneAt && f.doneAt > 0 ? t('tg.filterReopen') : t('tg.filterDone')
+                              }
+                              aria-label={
+                                f.doneAt && f.doneAt > 0 ? t('tg.filterReopen') : t('tg.filterDone')
+                              }
+                              data-testid="tg-filter-done"
+                              data-done={f.doneAt && f.doneAt > 0 ? '1' : '0'}
+                            >
+                              {f.doneAt && f.doneAt > 0 ? '↺' : '✓'}
+                            </Button>
+                            {/* 删除钮（BUG-360）：命中区 36×36 保持；常驻性由 BUG-668 收回。 */}
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="shrink-0 text-muted hover:text-danger"
+                              onClick={() => void removeFilter(f.id)}
+                              title={t('tg.filterRemove')}
+                              aria-label={t('tg.filterRemove')}
+                              data-testid="tg-filter-remove"
+                            >
+                              ✕
+                            </Button>
+                          </div>
                         </div>
                       )
                     })
@@ -3138,29 +3178,33 @@ export function TgPanel(
           />
         ) : tgMode === 'search' ? (
           <>
-            {/* 全局监控内容查找结果：跨全部监控频道，按频道分组（新→旧混排后归组）。
-                搜索框已上移到上下文栏（BUG-100），这里只留范围说明 / 命中数 / 清除，
-                避免同一 state 出现第二个输入框。 */}
-            <header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-4 py-2.5">
-              {/* 原此处常驻「仅搜索已同步到本地的监控消息」（03bf4d4 引入）。
-                  同 TgGlobalSearch：能力限制说明不做常驻元素，改在空态按需解释。 */}
-              <span className="min-w-0 flex-1" />
-              <span className="shrink-0 text-[12px] tabular-nums text-muted">
-                {globalHits.length}
-              </span>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="shrink-0 text-[12px]"
-                onClick={() => {
-                  clearGlobalSearch()
-                  // TGM-03：清除 = 退出瞬态 'search' 模式，回到进来之前的那一屏
-                  // （不清 mode 的话，分支判据仍是 'search'，清除后停在一张空搜索台上）
-                  if (tgMode === 'search') exitTransient()
-                }}
+            {/*
+              * BUG-665：这里原先是「空占位 + 裸计数 + 清除」—— 709px 宽的头部里只有右端 55px
+              * 有内容（占 7.9%），用户看到的就是一条 32px 高的空条（报障原话「顶部出现错误样式」）。
+              *
+              * 现在按 `page-structure-standard.md` P1/P2 给主体：左 = **这一屏是什么**
+              * （找到 N 条），右 = **在找什么**（关键词回显）。
+              * 头部的「清除」已删：清空搜索只有一个入口 = 搜索框里的 ✕；退出搜索视图由
+              * 下方 effect（`committed` 变空 ⇒ `exitTransient`）承担，不需要第二颗同义按钮。
+              */}
+            <header className="flex shrink-0 items-baseline gap-2 border-b border-border-subtle/60 px-4 py-2.5">
+              <h3
+                className="shrink-0 text-[13px] font-semibold text-fg-strong"
+                data-testid="tg-search-result-title"
               >
-                {t('tg.globalSearchClear')}
-              </Button>
+                {t('tg.searchResultTitle', { n: globalHits.length })}
+              </h3>
+              {globalSearch ? (
+                <span
+                  className="min-w-0 flex-1 truncate text-[12px] text-muted"
+                  data-testid="tg-search-result-keyword"
+                  title={globalSearch}
+                >
+                  “{globalSearch}”
+                </span>
+              ) : (
+                <span className="min-w-0 flex-1" />
+              )}
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
               {globalSearching ? (
@@ -3231,16 +3275,29 @@ export function TgPanel(
                                 onPreview={onBubblePreview}
                                 onOpenLink={onBubbleOpenLink}
                               />
-                              {playable ? (
-                                <div className="mt-1 flex justify-end">
+                              {/*
+                               * BUG-667：这颗钮原先无条件出现、且 `justify-end` 推到内容区右下角
+                               * ⇒ 读作页面级浮动动作，与所属气泡隔着一整行空白；已缓存时气泡里
+                               * 已经有「播放」，于是同一条内容出现两颗播放钮（其中一颗在屏幕角落）。
+                               *
+                               * 现在的规则 = 「什么时候它才是唯一出口」：
+                               *   - 已落盘 ⇒ 气泡自己的「播放」（`bubble-open`）负责，这里**不渲染**；
+                               *   - 未落盘 ⇒ 气泡只有「缓存入库」，播放在线流是另一件事 ⇒ 这里给
+                               *     「在线播放」，并**左对齐贴在气泡下方**（与气泡同一列，不再飘到右边缘）。
+                               * 尺寸回到 h-7（行内按钮 28px 下限，BUG-139），不再用 `h-6` 覆写 `size="sm"`。
+                               */}
+                              {playable &&
+                              !item.downloaded &&
+                              !downloadedPaths.get(item.key) ? (
+                                <div className="mt-0.5 px-2">
                                   <Button
                                     variant="secondary"
-                                    size="sm"
-                                    className="h-6 px-2 text-[12px]"
+                                    size="xs"
+                                    className="h-7 px-2 text-[12px]"
                                     onClick={() => onGlobalHitPreview(hit)}
                                     data-testid="tg-hit-play"
                                   >
-                                    {t('tg.play')}
+                                    {t('tg.online')}
                                   </Button>
                                 </div>
                               ) : null}
@@ -3275,17 +3332,20 @@ export function TgPanel(
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={t('tg.searchPlaceholder')}
-                  className="h-8 pr-7 text-xs"
+                  className="h-8 pr-8 text-xs"
                 />
+                {/* BUG-665 同族：次栏搜索的清除钮原为 12px 文本 `x`（热区约 16×16）。
+                    统一为 lucide 图标 16px + 24×24 热区（page-structure-standard.md §4）。 */}
                 {search ? (
                   <button
                     type="button"
                     onClick={() => setSearch('')}
                     aria-label={t('tg.globalSearchClear')}
+                    title={t('tg.globalSearchClear')}
                     data-testid="tg-group-search-clear"
-                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1 text-[12px] text-muted hover:bg-surface-2 hover:text-fg-strong"
+                    className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-fg-strong"
                   >
-                    x
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 ) : null}
               </div>
@@ -4045,6 +4105,18 @@ function FilterCacheDialog(props: {
   const [name, setName] = useState(defaultName)
   const [err, setErr] = useState<string | null>(null)
 
+  /*
+   * BUG-666：Esc 关闭（`docs/standards/dialog.md` D2）。
+   * 遮罩**不再**承担关闭（D1）——这里有一个必填输入框，点外面等于静默丢弃用户正在改的标题。
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') props.onCancel()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [props.onCancel])
+
   const submit = () => {
     if (!name.trim()) {
       setErr(
@@ -4060,11 +4132,10 @@ function FilterCacheDialog(props: {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={props.onCancel}
+      /* BUG-666 / dialog.md D1：遮罩只阻挡，不关闭。关闭入口 = 底部「取消」+ Esc。 */
     >
       <div
         className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         data-testid="tg-filter-cache-dialog"
       >
         <h2 className="text-sm font-semibold text-fg-strong">
