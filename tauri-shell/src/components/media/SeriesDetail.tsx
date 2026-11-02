@@ -3794,6 +3794,7 @@ export function SeriesDetail(props: {
                 </p>
               ) : normalizePlan &&
                 normalizePlan.titles.length === 0 &&
+                normalizePlan.renumber.length === 0 &&
                 normalizePlan.paths.length === 0 ? (
                 <p className="text-muted" data-testid="series-normalize-empty">
                   {t('media.series.normalizeEmpty')}
@@ -3802,6 +3803,30 @@ export function SeriesDetail(props: {
                 <div className="flex flex-col gap-2.5" data-testid="series-normalize-plan">
                   {/* BUG-729：这里原先有「归并 N 集」一节。整节删除 —— 归并能力已不存在，
                       留着任何一句「并回第 N 集」都是在 UI 上继续承诺一个被判定为错误的操作。 */}
+                  {/* BUG-747：集号重排（顺序被弄乱时按内容集号改回槽位）。放在标题之前：
+                      标题是按重排后的集号生成的，顺序换了标题也会跟着换。 */}
+                  {normalizePlan.renumber.length > 0 && (
+                    <section
+                      data-testid="series-normalize-renumber"
+                      data-count={normalizePlan.renumber.length}
+                    >
+                      <p className="mb-1 font-medium text-fg-strong">
+                        {t('media.series.normalizeRenumber', { n: normalizePlan.renumber.length })}
+                      </p>
+                      {normalizePlan.renumber.map((x) => (
+                        <p
+                          key={`r-${x.episodeId}`}
+                          className="text-muted"
+                          data-testid="series-normalize-renumber-row"
+                        >
+                          {t('media.series.normalizeRenumberRow', {
+                            before: x.before,
+                            after: x.after,
+                          })}
+                        </p>
+                      ))}
+                    </section>
+                  )}
                   {normalizePlan.titles.length > 0 && (
                     <section
                       data-testid="series-normalize-titles"

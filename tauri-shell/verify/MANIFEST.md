@@ -308,3 +308,4 @@
 | verify_bug657b_frame_preview.cjs | playback+engine（进度条位置帧悬停预览：雪碧图清单/图片 200/落盘缓存命中 <500ms/悬停前无预览/悬停后 data-sec 随位置变化；CDP 真实鼠标事件驱动） | S2 |
 | verify_bug657a_multi_skip.cjs | playback（BUG-657A 多段跳过真实执行：A1 起播落首个可播起点/A2 播到段末跳下一段/A3 暗带数=跳过段数且位置正确/A4 seek 落缺口被钳出/A5 冷集锚定起转+服务端锚定日志/A6 写入读回闭环；含运行后端契约预检） | S2 |
 | _diag_bug656_anchor.cjs | playback（诊断：换集 wire 抓包——probe/锚定/?bake 请求全记录，BUG-658 取证；夹具已迁 skipSegments head gap） | S2 |
+| verify_bug753_skip_editor.cjs | episode+skip（BUG-753/747 界面验收：集编辑面板跳过区间编辑器存在/多来源切换器/标尺或时长未知回退/整理对话框新增重排区块；CDP 截图落 verify_shots/bug753） | S2 |

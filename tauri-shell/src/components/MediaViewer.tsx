@@ -12,7 +12,7 @@ import { EpisodeList } from './media/EpisodeList'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
-import { bakeMediaItem, computePlayedSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
+import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
@@ -467,7 +467,8 @@ export function MediaViewer(props: {
        * → 可播区间 [{s,e}]，segStart=s、len=e-s，与 BUG-496 逐字一致（零回归）。
        * 多段跳过时 len = Σ(可播段长)，合并连播全局轴自动按「可播总长」拼接（跳过区间被压缩掉）。
        */
-      const played = computePlayedSegments(ep?.skipSegments, dur)
+      // BUG-753：区间按**播放来源**取 —— 这一段播的是 `it.messageId` 那个文件。
+      const played = computePlayedSegments(episodeSkipSegments(ep, it.messageId), dur)
       const segStart = played.length ? played[0].start : 0
       if (segStart >= dur || played.length === 0) continue // 可播被吞光：该集在时间轴上无长度
       const len = played.reduce((a, p) => a + (Math.min(p.end, dur) - p.start), 0)
@@ -766,7 +767,7 @@ export function MediaViewer(props: {
               canPrev={Boolean(prevItem)}
               canNext={Boolean(nextItem)}
               /* BUG-657A：多段不播区间由**单集**定义（单集编辑里设），播放器只执行。 */
-              skipSegments={focusedEpisode?.skipSegments ?? null}
+              skipSegments={episodeSkipSegments(focusedEpisode, cur.messageId)}
               /* BUG-491：合并连播的全局虚拟时间轴 + 跨段落点。
                  当前条目不在已知前缀内（缺 duration / 无字节）时 timeline 为 null，
                  播放器回退单段行为（C-4/C-5）。 */

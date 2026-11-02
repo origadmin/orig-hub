@@ -1163,16 +1163,9 @@ async fn converge_duplicate_slots(conn: &Connection) -> libsql::Result<usize> {
     // 不存在就只删多余行 —— 那时也没有内容可搬，不是「静默丢数据」。
     let has_src = table_exists(conn, "media_episode_source").await?;
     let has_img = table_exists(conn, "media_episode_image").await?;
-    // `skip_segments` / `poster_item_id` 都是后补列，老库上可能没有 ⇒ 有才读、有才搬。
-    let has_skip = {
-        let stmt = conn
-            .prepare("SELECT 1 FROM pragma_table_info('media_episode') WHERE name = 'skip_segments' LIMIT 1")
-            .await?;
-        let mut rows = stmt.query(()).await?;
-        let hit = rows.next().await?.is_some();
-        drop(rows);
-        hit
-    };
+    // BUG-753：跳过区间按来源表存；本函数在**很旧**的库上也可能先于建表执行 ⇒ 先探存在性。
+    let has_skip_tbl = table_exists(conn, "media_episode_skip_segment").await?;
+    // `poster_item_id` 是后补列，老库上可能没有 ⇒ 有才读、有才搬。
     let has_poster = {
         let stmt = conn
             .prepare("SELECT 1 FROM pragma_table_info('media_episode') WHERE name = 'poster_item_id' LIMIT 1")
@@ -1183,15 +1176,14 @@ async fn converge_duplicate_slots(conn: &Connection) -> libsql::Result<usize> {
         hit
     };
     let dup_sql = format!(
-        "SELECT id, item_id, {}, {} FROM media_episode
+        "SELECT id, item_id, {} FROM media_episode
           WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3 AND id <> ?4
           ORDER BY id ASC",
-        if has_skip { "skip_segments" } else { "NULL" },
         if has_poster { "poster_item_id" } else { "NULL" },
     );
     let mut removed = 0usize;
     for (series_id, season, no, keep) in groups {
-        let dups: Vec<(i64, i64, Option<String>, Option<i64>)> = {
+        let dups: Vec<(i64, i64, Option<i64>)> = {
             let stmt = conn.prepare(&dup_sql).await?;
             let mut rows = stmt.query(params![series_id, season, no, keep]).await?;
             let mut v = Vec::new();
@@ -1199,14 +1191,13 @@ async fn converge_duplicate_slots(conn: &Connection) -> libsql::Result<usize> {
                 v.push((
                     r.get::<i64>(0)?,
                     r.get::<i64>(1)?,
-                    r.get::<Option<String>>(2)?,
-                    r.get::<Option<i64>>(3)?,
+                    r.get::<Option<i64>>(2)?,
                 ));
             }
             drop(rows);
             v
         };
-        for (dup, dup_item, dup_skip, dup_poster) in dups {
+        for (dup, dup_item, dup_poster) in dups {
             // ① 多余行自己的主内容并进保留行。
             let kind: Option<String> = {
                 let stmt = conn
@@ -1269,15 +1260,27 @@ async fn converge_duplicate_slots(conn: &Connection) -> libsql::Result<usize> {
             }
             // ③ 用户设过的跳过段 / 集级主图：保留行空着就接过来 ——
             //    收敛不能把用户配置静默抹掉（保留行已有值时以保留行为准）。
-            if has_skip {
-                if let Some(v) = dup_skip {
-                    conn.execute(
-                        "UPDATE media_episode SET skip_segments = ?2
-                          WHERE id = ?1 AND skip_segments IS NULL",
-                        params![keep, v],
-                    )
-                    .await?;
-                }
+            //
+            //    BUG-753：区间按来源存，「保留行已有该来源的区间」即视为已有值 ——
+            //    只搬保留行**还没有的**来源，避免两组区间叠加成误跳。
+            if has_skip_tbl {
+                conn.execute(
+                    "INSERT OR IGNORE INTO media_episode_skip_segment
+                         (episode_id, item_id, start_sec, end_sec)
+                     SELECT ?1, item_id, start_sec, end_sec
+                       FROM media_episode_skip_segment
+                      WHERE episode_id = ?2
+                        AND item_id NOT IN (SELECT item_id
+                                              FROM media_episode_skip_segment
+                                             WHERE episode_id = ?1)",
+                    params![keep, dup],
+                )
+                .await?;
+                conn.execute(
+                    "DELETE FROM media_episode_skip_segment WHERE episode_id = ?1",
+                    params![dup],
+                )
+                .await?;
             }
             if has_poster {
                 if let Some(v) = dup_poster {
@@ -1700,41 +1703,65 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
                 .await?;
         }
     }
-    // BUG-657A：确保 media_episode 带 `skip_segments` 列（老库 CREATE 没有，全新库已有），
-    // 并把可能存在的旧单窗口两列（含 490 下推来的）并入该列后删除，完成全量切换、杜绝双源。
-    let probe = conn
-        .prepare("SELECT 1 FROM pragma_table_info('media_episode') WHERE name = 'skip_segments'")
-        .await?;
-    if !probe.query(()).await?.next().await?.is_some() {
-        conn.execute("ALTER TABLE media_episode ADD COLUMN skip_segments TEXT", ())
-            .await?;
-    }
-    // 仅当旧单窗口两列仍存在时才转 JSON 并 DROP（最老库本就没有这两列，跳过即可）。
-    let probe = conn
-        .prepare("SELECT 1 FROM pragma_table_info('media_episode') WHERE name = 'skip_start_sec'")
-        .await?;
-    let ep_has_skip = probe.query(()).await?.next().await?.is_some();
-    if ep_has_skip {
-        // BUG-657A 语义修正：旧单窗口 [skip_start, skip_end] 是「**播放**窗口」
-        // （播放器只放中段、裁头去尾），而新 `skip_segments` 存的是「**不播区间**」
-        // （playedSegments = 全集 − skip_segments，见 update_episode 的 `played` 校验）。
-        // 两者互为补集，迁移必须**取反**——否则旧「裁头去尾」会变成「只放头尾、裁中段」，
-        // 完全反向（657A 静默回归，且不可逆地写进用户库）。
-        // 旧窗口 [s,e] → 不播区间 [{0,s}, {e,∞}]（∞ = i64::MAX，由播放器按真实 duration 钳制）。
-        // 旧库允许「仅设 skip_start」（裁头、播到结尾）：s>0 ⇒ 仅 [{0,s}]；
-        // 「仅设 skip_end」（旧播放器视为无截断 no-op）迁后仍是全集可播，不写。
+    // ── 跳过区间按**播放来源**归属（BUG-753 根治）──
+    //
+    // 缺陷原形：`media_episode.skip_segments` 是**集级单列**，而一集可以有多个来源
+    // （不同文件、不同时长）。同一段不播区间被套到另一个来源上，跳过的就是**正确内容**，
+    // 且界面完全无感（区间只显示在集上，看不出它属于哪个来源）。
+    //
+    // 语义：一行 = 「某集的某个播放来源的一个不播区间」。
+    // 主键 `(episode_id, item_id, start_sec)` 天然去重：同来源同起点的段只可能有一条
+    // （归一化后段不重叠）。`item_id` 不加 UNIQUE —— 同一来源只属于一集，但这里按集分键，
+    // 保持与 `media_episode_source` 不同的纪律是有意的：那是「归属唯一」，这是「区间集合」。
+    //
+    // ⚠️ 必须建在**迁移之前**：下面的迁移段会直接写这张表（旧库首次升级就是这条路径）。
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS media_episode_skip_segment (
+            episode_id INTEGER NOT NULL,
+            item_id    INTEGER NOT NULL,
+            start_sec  INTEGER NOT NULL,
+            end_sec    INTEGER NOT NULL,
+            PRIMARY KEY (episode_id, item_id, start_sec)
+        )",
+        (),
+    )
+    .await?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_episode_skip_ep
+             ON media_episode_skip_segment(episode_id)",
+        (),
+    )
+    .await?;
+
+    // ── BUG-753：跳过区间从「集级单列」迁到「按播放来源」表 ──
+    //
+    // 三级历史：①旧单窗口两列（`skip_start_sec`/`skip_end_sec`，语义是**播放**窗口）
+    // → ②BUG-657A 集级 JSON（`media_episode.skip_segments`，不播区间）
+    // → ③本轮 `media_episode_skip_segment`（`episode_id + item_id` 双键）。
+    //
+    // 为什么必须迁到 ③：区间作用于**文件**（每个来源时长不同）。挂在集上时，A 来源的
+    // 区间会套到 B 来源上 —— 跳过的是 B 里**正确的内容**，且界面完全看不出。
+    // 用户 2026-11-03 裁定「没有妥协，只有最佳方案」⇒ 不做 per-episode 折中。
+    //
+    // 迁完立刻 DROP 旧列（与 BUG-657A 同一纪律）：留着旧列就会有第二个写入路径，
+    // 迟早再次分裂成「改了这边、那边还在跳」的双源。
+    //
+    // 语义换算不可省：旧播放窗口 [s,e] = 只放中段 ⇒ 不播区间 [{0,s}, {e,∞}]。
+    // 直接当不播区间写进去会把语义取反（BUG-657A 已踩过一次，此处显式保留该注释）。
+    if column_exists(conn, "media_episode", "skip_start_sec").await? {
         let mut rows = conn
             .query(
-                "SELECT id, skip_start_sec, skip_end_sec FROM media_episode
+                "SELECT id, item_id, skip_start_sec, skip_end_sec FROM media_episode
                   WHERE skip_start_sec IS NOT NULL OR skip_end_sec IS NOT NULL",
                 (),
             )
             .await?;
-        let mut to_write: Vec<(i64, String)> = Vec::new();
+        let mut to_write: Vec<(i64, i64, Vec<SkipSegment>)> = Vec::new();
         while let Some(r) = rows.next().await? {
             let id: i64 = r.get(0)?;
-            let start: i64 = r.get(1)?;
-            let end: Option<i64> = r.get(2)?;
+            let item: i64 = r.get(1)?;
+            let start: i64 = r.get(2)?;
+            let end: Option<i64> = r.get(3)?;
             let mut gaps: Vec<SkipSegment> = Vec::new();
             if start > 0 {
                 gaps.push(SkipSegment { start: 0, end: start });
@@ -1745,24 +1772,70 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
                 }
             }
             if !gaps.is_empty() {
-                if let Ok(json) = serde_json::to_string(&gaps) {
-                    to_write.push((id, json));
-                }
+                to_write.push((id, item, gaps));
             }
         }
-        for (id, json) in to_write {
-            conn.execute(
-                "UPDATE media_episode SET skip_segments = ?1 WHERE id = ?2",
-                params![json, id],
-            )
-            .await?;
+        drop(rows);
+        for (ep, item, segs) in to_write {
+            for s in segs {
+                conn.execute(
+                    "INSERT OR IGNORE INTO media_episode_skip_segment
+                         (episode_id, item_id, start_sec, end_sec)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![ep, item, s.start, s.end],
+                )
+                .await?;
+            }
         }
-        // 全量切换：删除单窗口两列，skip 信息唯一真源 = skip_segments。
         for col in ["skip_start_sec", "skip_end_sec"] {
             conn.execute(&format!("ALTER TABLE media_episode DROP COLUMN {col}"), ())
                 .await?;
         }
     }
+    // 集级 JSON 列 → 按来源表（归属**主条目**，即当时唯一可知的播放来源），随后 DROP 列。
+    // `INSERT OR IGNORE` 而非覆盖写：若上一段（单窗口）刚迁过同一来源，以后者为准。
+    if column_exists(conn, "media_episode", "skip_segments").await? {
+        let mut rows = conn
+            .query(
+                "SELECT id, item_id, skip_segments FROM media_episode
+                  WHERE skip_segments IS NOT NULL AND skip_segments <> ''",
+                (),
+            )
+            .await?;
+        let mut to_write: Vec<(i64, i64, Vec<SkipSegment>)> = Vec::new();
+        while let Some(r) = rows.next().await? {
+            let id: i64 = r.get(0)?;
+            let item: i64 = r.get(1)?;
+            let json: String = r.get(2)?;
+            if let Ok(segs) = serde_json::from_str::<Vec<SkipSegment>>(&json) {
+                if !segs.is_empty() {
+                    to_write.push((id, item, segs));
+                }
+            }
+        }
+        drop(rows);
+        for (ep, item, segs) in to_write {
+            for s in segs {
+                conn.execute(
+                    "INSERT OR IGNORE INTO media_episode_skip_segment
+                         (episode_id, item_id, start_sec, end_sec)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![ep, item, s.start, s.end],
+                )
+                .await?;
+            }
+        }
+        conn.execute("ALTER TABLE media_episode DROP COLUMN skip_segments", ())
+            .await?;
+    }
+    // 孤儿清理（一次性，幂等）：触发器只管将来，这条管过去。
+    conn.execute(
+        "DELETE FROM media_episode_skip_segment
+          WHERE episode_id NOT IN (SELECT id FROM media_episode)",
+        (),
+    )
+    .await?;
+
     // 幂等来源键的唯一索引（BUG-031）：TG 自动成剧用 `tg:group:{chat}:{group_id}` 去重。
     // 独立列而非塞进 description —— description 是用户可见的介绍字段，
     // 内部标记写进去会在剧集详情页直接显示出来。
@@ -1918,6 +1991,9 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         (),
     )
     .await?;
+
+    // （`media_episode_skip_segment` 的建表不在此处：它必须早于 BUG-753 的迁移段，
+    //  故建在迁移之前，见上文。）
 
     // ── 集级图片挂载（BUG-168）──
     //
@@ -2132,6 +2208,9 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
              FOR EACH ROW
              BEGIN
                  DELETE FROM media_episode_source WHERE episode_id = OLD.id;
+                 -- BUG-753：跳过区间按来源存在，随分集一起清 —— 否则同一 episode_id
+                 -- 被复用时，旧区间会「复活」并跳到新内容上（静默、不可察觉）。
+                 DELETE FROM media_episode_skip_segment WHERE episode_id = OLD.id;
              END",
         (),
     )
@@ -2496,6 +2575,86 @@ impl SkipSegment {
     }
 }
 
+/// 合集宽度：单集 = 1；合集 = 终点 - 起点 + 1（终点必须大于起点才算合集）。
+fn epi_width(no: i64, end: Option<i64>) -> i64 {
+    end.filter(|e| *e > no).map(|e| e - no + 1).unwrap_or(1)
+}
+
+/// 该表是否有某列（旧库兼容判据；`pragma_table_info` 参数不可绑定，故拼表名）。
+async fn column_exists(conn: &libsql::Connection, table: &str, column: &str) -> libsql::Result<bool> {
+    let stmt = conn
+        .prepare(&format!(
+            "SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1 LIMIT 1"
+        ))
+        .await?;
+    let mut rows = stmt.query(params![column]).await?;
+    let hit = rows.next().await?.is_some();
+    drop(rows);
+    Ok(hit)
+}
+
+/// 读某来源的不播区间（按 start 升序）。无行 = 该来源全集可播。
+async fn load_skip_segments(
+    conn: &libsql::Connection,
+    episode_id: i64,
+    item_id: i64,
+) -> libsql::Result<Vec<SkipSegment>> {
+    let stmt = conn
+        .prepare(
+            "SELECT start_sec, end_sec FROM media_episode_skip_segment
+              WHERE episode_id = ?1 AND item_id = ?2 ORDER BY start_sec ASC",
+        )
+        .await?;
+    let mut rows = stmt.query(params![episode_id, item_id]).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(SkipSegment {
+            start: r.get(0)?,
+            end: r.get(1)?,
+        });
+    }
+    Ok(out)
+}
+
+/// 覆盖写某来源的不播区间（先删后插，同事务由调用方保证）。
+async fn replace_skip_segments(
+    conn: &libsql::Connection,
+    episode_id: i64,
+    item_id: i64,
+    segs: &[SkipSegment],
+) -> libsql::Result<()> {
+    conn.execute(
+        "DELETE FROM media_episode_skip_segment WHERE episode_id = ?1 AND item_id = ?2",
+        params![episode_id, item_id],
+    )
+    .await?;
+    for s in segs {
+        conn.execute(
+            "INSERT OR IGNORE INTO media_episode_skip_segment
+                 (episode_id, item_id, start_sec, end_sec)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![episode_id, item_id, s.start, s.end],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// 某一**播放来源**的跳过区间（BUG-753）。
+///
+/// 不播区间归**播放源（条目）**所有，不归「集」：同一集的每个来源是不同文件、
+/// 时长不同。把区间挂在集上，A 来源的区间会在 B 来源上误跳过（内容缺失且界面无感）。
+/// `item_id` 是 `media_item` 的 id —— 主源 = `media_episode.item_id`，
+/// 备用源 = `media_episode_source.item_id`。
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceSkipSegments {
+    pub item_id: i64,
+    /// 该来源的不播区间（内容绝对秒，升序、不重叠、end>start）。
+    /// 空数组不会下发（`skip_segments_by_source` 只含**有区间**的来源）。
+    pub skip_segments: Vec<SkipSegment>,
+}
+
 /// 分集（剧集详情页用，内联条目摘要避免二次请求）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2523,10 +2682,14 @@ pub struct EpisodeView {
     pub kind: Option<String>,
     /// 内容介绍 —— 同样取自条目（`media_item.description`）。
     pub description: Option<String>,
-    /// ★ BUG-657A 多段跳过：不播区间列表（内容绝对秒，升序、不重叠、end>start）。
-    /// `None` = 未设置（= 全集可播）；`Some(vec![])` 等同无跳过；非空 = 整列替换。
-    /// 旧 BUG-496 单窗口（skip_start_sec/skip_end_sec）已迁移并入此字段后删除。
-    pub skip_segments: Option<Vec<SkipSegment>>,
+    /// ★ BUG-753 多段跳过：**按播放来源**分组的不播区间（内容绝对秒，升序、不重叠、end>start）。
+    ///
+    /// 只包含**有区间**的来源；某来源不在列表里即「该来源全集可播」。
+    /// 存储真源 = `media_episode_skip_segment` 表（`episode_id + item_id` 双键）。
+    /// 旧 BUG-657A 的集级单列 `media_episode.skip_segments` 已迁移并按来源拆开后删除
+    /// （per-episode 单值会在同集其它来源上误跳过，见 BUG-753 根因）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_segments_by_source: Vec<SourceSkipSegments>,
     /// 合并溯源：来源剧集标题快照（源剧集已删除，故存快照而非 id）。None = 不是合并来的。
     pub origin_series_title: Option<String>,
     /// 合并溯源：并入目标前的原始集号。None = 不是合并来的。
@@ -3156,8 +3319,21 @@ pub struct NormalizeReport {
     pub merged: Vec<NormalizeMerge>,
     /// 集标题统一为 `<剧名> EPnn`。
     pub titles: Vec<NormalizeTitle>,
+    /// BUG-747：集号重排计划 —— 按「标题/文件名解析出的真实集号」重排后顺序编号。
+    /// 只改 `media_episode` 的槽位号，**不动字节、不删条目**（非破坏性）。
+    pub renumber: Vec<NormalizeRenumber>,
     /// 路径异常（**只报告，不搬字节** —— 搬字节必须单独一步，见 BUG-421）。
     pub paths: Vec<NormalizePath>,
+}
+
+/// 一条集号重排（BUG-747）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizeRenumber {
+    #[serde(rename = "episodeId")]
+    pub episode_id: i64,
+    pub before: i64,
+    pub after: i64,
 }
 
 /// 一条「归并」计划（BUG-729 起**不再产生**，仅为接口契约保留，见 [`NormalizeReport::merged`]）。
@@ -4668,7 +4844,6 @@ impl Store {
                         i.title, i.poster, i.duration, i.kind, i.description,
                         e.origin_series_title, e.origin_episode_no, i.source, i.ref,
                         e.episode_no_end, i.file_path,
-                        e.skip_segments, NULL AS skip_end_sec,
                         -- BUG-113：主版本质量三件套（派生码率由 Rust 侧算）
                         i.width, i.height, i.size,
                         -- BUG-060 ③：批次键（图册分组 / 归属判定的唯一依据）
@@ -4713,10 +4888,8 @@ impl Store {
                 source: r.get(11)?,
                 ref_key: r.get(12)?,
                 episode_no_end: r.get(13)?,
-                skip_segments: match r.get::<Option<String>>(15)? {
-                    Some(s) if !s.is_empty() => serde_json::from_str(&s).ok(),
-                    _ => None,
-                },
+                // 跳过区间按来源在下方批量读入（BUG-753）——避免逐集 N+1。
+                skip_segments_by_source: Vec::new(),
                 // BUG-132：`Present` 才算有字节。`Unknown`（stat 失败但并非不存在）
                 // 按「不声称可播」处理 —— 与 `cache.rs` 的三态语义一致。
                 has_bytes: presence == BytesPresence::Present,
@@ -4724,22 +4897,61 @@ impl Store {
                 images: Vec::new(),
                 // 占位：备用来源补齐后在下方统一推导（需先知道该集有哪些 TG 备用源）。
                 has_recacheable_source: false,
-                width: r.get(17)?,
-                height: r.get(18)?,
-                size: r.get(19)?,
-                bitrate_kbps: bitrate_kbps(r.get(19)?, r.get(6)?),
-                content_hash: r.get(21)?,
-                album_group: r.get(20)?,
-                poster_item_id: r.get(22)?,
+                width: r.get(15)?,
+                height: r.get(16)?,
+                size: r.get(17)?,
+                bitrate_kbps: bitrate_kbps(r.get(17)?, r.get(6)?),
+                content_hash: r.get(19)?,
+                album_group: r.get(18)?,
+                poster_item_id: r.get(20)?,
                 // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。
                 file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
             });
+        }
+        // 跳过区间按**来源**批量读入（BUG-753）：一次查全部分集，避免逐集 N+1。
+        // 只收**有区间**的来源 ⇒ 不下发空数组，前端「查不到 = 该来源全集可播」。
+        let ids: Vec<i64> = episodes.iter().map(|e| e.id).collect();
+        if !ids.is_empty() {
+            let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT episode_id, item_id, start_sec, end_sec
+                   FROM media_episode_skip_segment
+                  WHERE episode_id IN ({placeholders})
+                  ORDER BY episode_id ASC, item_id ASC, start_sec ASC"
+            );
+            let stmt = self.conn.prepare(&sql).await?;
+            let vals: Vec<libsql::Value> = ids.iter().map(|v| libsql::Value::Integer(*v)).collect();
+            let mut rows = stmt.query(libsql::params_from_iter(vals)).await?;
+            let mut by_ep: std::collections::HashMap<i64, Vec<SourceSkipSegments>> =
+                std::collections::HashMap::new();
+            while let Some(r) = rows.next().await? {
+                let ep: i64 = r.get(0)?;
+                let item: i64 = r.get(1)?;
+                let seg = SkipSegment {
+                    start: r.get(2)?,
+                    end: r.get(3)?,
+                };
+                let list = by_ep.entry(ep).or_default();
+                match list.last_mut() {
+                    Some(last) if last.item_id == item => last.skip_segments.push(seg),
+                    _ => list.push(SourceSkipSegments {
+                        item_id: item,
+                        skip_segments: vec![seg],
+                    }),
+                }
+            }
+            drop(rows);
+            for e in episodes.iter_mut() {
+                if let Some(v) = by_ep.remove(&e.id) {
+                    e.skip_segments_by_source = v;
+                }
+            }
         }
         // 备用来源（BUG-039）：一次查询补齐全部分集的来源列表（避免逐集 N+1）。
         // BUG-261：补 SELECT 列（source/ref/size/duration/file_path）——壳侧要能
         // 按**来源 ref**（`chatId + messageIds`）对备用源直接下发缓存任务，并展示
         // 大小/时长/是否已有字节；判据与主条目同源（probe_cached_bytes），零 schema 变更。
-        let ids: Vec<i64> = episodes.iter().map(|e| e.id).collect();
+        // （`ids` 在上面的跳过区间批量读里已算好，同为「本剧全部分集 id」。）
         if !ids.is_empty() {
             let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
             let sql = format!(
@@ -6124,7 +6336,9 @@ impl Store {
         // `ep_id` / `kind` / `origin_episode_no` 原本只服务于归并，规则删除后一并去掉
         // （留着就是「读一个不参与判断的字段」，下一个人会以为它在起什么作用）。
         struct Epi {
+            id: i64,
             item_id: i64,
+            season: i64,
             no: i64,
             end: Option<i64>,
             title: String,
@@ -6133,7 +6347,7 @@ impl Store {
         let stmt = self
             .conn
             .prepare(
-                "SELECT e.item_id, e.episode_no, e.episode_no_end,
+                "SELECT e.id, e.item_id, e.season, e.episode_no, e.episode_no_end,
                         COALESCE(i.title, ''), i.file_path
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
@@ -6145,31 +6359,102 @@ impl Store {
         let mut epis: Vec<Epi> = Vec::new();
         while let Some(r) = rows.next().await? {
             epis.push(Epi {
-                item_id: r.get(0)?,
-                no: r.get(1)?,
-                end: r.get(2)?,
-                title: r.get(3)?,
-                file_path: r.get(4)?,
+                id: r.get(0)?,
+                item_id: r.get(1)?,
+                season: r.get(2)?,
+                no: r.get(3)?,
+                end: r.get(4)?,
+                title: r.get(5)?,
+                file_path: r.get(6)?,
             });
         }
         drop(rows);
 
-        // BUG-729：归并计划整条删除 —— 见函数文档。「归并」没有任何可反驳的事实依据，
-        // 而且会把用户主动做的「合并剧集」当成脏数据回滚掉（活库 967/485 两例）。
+        // ① BUG-747：集号重排计划。
+        //
+        // 用户报「媒体库顺序被弄乱」。槽位号是**位置**，位置错了只能靠内容自证：
+        // 标题 / 文件名里解析出的集号（`EP03`、`第5集`、`#12`…）才是这条内容真正的序号。
+        //
+        // **判据必须严格**：仅当本季每集都能解析出集号、且各集号恰好构成 `1..N` 的一个排列时
+        // 才重排。理由（实测教训）：合并进来的来源标题常带**别的剧**的集号
+        // （如两条「…EP1-2 原档享」被编到 8、9 集），按标题排序会把它们拽回 1、2 集，
+        // 把用户已排好的内容整体推移 —— 那不是修复，是制造新的错乱。
+        // 解析不出 / 有重复 / 有合集占位 ⇒ **保持原样**（宁可不动，也不猜）。
+        let mut new_no: HashMap<i64, i64> = HashMap::new();
+        let mut renumber_plan: Vec<(i64, i64, i64)> = Vec::new(); // (episode_id, before, after)
+        {
+            let mut by_season: std::collections::BTreeMap<i64, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (i, e) in epis.iter().enumerate() {
+                by_season.entry(e.season).or_default().push(i);
+            }
+            for idxs in by_season.values() {
+                // 合集（一文件多集）按宽度占位，重排会让区间互相重叠 ⇒ 本季不参与重排。
+                if idxs
+                    .iter()
+                    .any(|&i| epi_width(epis[i].no, epis[i].end) != 1)
+                {
+                    continue;
+                }
+                let mut parsed: Vec<(usize, i64)> = Vec::new();
+                let mut usable = true;
+                for &i in idxs {
+                    match parse_episode_range(&epis[i].title) {
+                        Some((n, None)) if n >= 1 => parsed.push((i, n)),
+                        _ => {
+                            usable = false;
+                            break;
+                        }
+                    }
+                }
+                if !usable || parsed.is_empty() {
+                    continue;
+                }
+                let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+                if parsed.iter().any(|(_, n)| !seen.insert(*n)) {
+                    continue; // 集号重复 ⇒ 不是「同一部剧的正片序列」，无从判断
+                }
+                let n = idxs.len() as i64;
+                if seen.iter().any(|v| *v < 1 || *v > n) || seen.len() as i64 != n {
+                    continue; // 不是 1..N 的排列 ⇒ 不擅自改号（可能是特意的 5..9 起编）
+                }
+                parsed.sort_by_key(|(_, v)| *v);
+                for (i, no) in parsed {
+                    let e = &epis[i];
+                    new_no.insert(e.id, no);
+                    if no != e.no {
+                        renumber_plan.push((e.id, e.no, no));
+                    }
+                }
+            }
+        }
+
+        // ② 标题计划（用**重排后**的集号，否则整理完标题与槽位又对不上）。
         let total = epis.len();
         let mut report = NormalizeReport {
             applied: apply,
+            renumber: renumber_plan
+                .iter()
+                .map(|(id, before, after)| NormalizeRenumber {
+                    episode_id: *id,
+                    before: *before,
+                    after: *after,
+                })
+                .collect(),
             ..Default::default()
         };
 
         // ① 标题计划。
         let desired_title = |e: &Epi| -> String {
+            let no = *new_no.get(&e.id).unwrap_or(&e.no);
+            let end = no + epi_width(e.no, e.end) - 1;
             if total <= 1 {
                 return series_title.trim().to_string();
             }
-            match e.end.filter(|end| *end > e.no) {
-                Some(end) => format!("{} EP{:02}-{:02}", series_title.trim(), e.no, end),
-                None => format!("{} EP{:02}", series_title.trim(), e.no),
+            if end > no {
+                format!("{} EP{:02}-{:02}", series_title.trim(), no, end)
+            } else {
+                format!("{} EP{:02}", series_title.trim(), no)
             }
         };
         // 计划里带上 ep_id / item_id —— 真写时要按**条目**改标题（集标题的真源是
@@ -6205,13 +6490,39 @@ impl Store {
 
         // BUG-729：判空只看 `titles`。`merged` 恒空（规则已删），把它写进条件会让
         // 「只有路径异常」的情况永远提前返回 —— 那个判断本来就只服务于归并。
-        if !apply || report.titles.is_empty() {
+        // BUG-747：重排也算「有事要做」，不能因标题无需改动而跳过。
+        if !apply || (report.titles.is_empty() && report.renumber.is_empty()) {
             return Ok(report);
         }
 
         // ── 真写：一个事务，失败整体回滚 ──
         self.conn.execute("BEGIN IMMEDIATE", ()).await?;
         let outcome: libsql::Result<()> = async {
+            // 集号重排：**两段式**。`UNIQUE(series_id, season, episode_no)` 在中间态会被
+            // 自己撞上（A→2 时 2 还被 B 占着）⇒ 先把全部目标行挪到负数（互不冲突、
+            // 也不可能与正数相撞），再落到终值。
+            if !renumber_plan.is_empty() {
+                for (id, _before, _after) in &renumber_plan {
+                    self.conn
+                        .execute(
+                            "UPDATE media_episode SET episode_no = ?2 WHERE id = ?1",
+                            params![*id, -*id],
+                        )
+                        .await?;
+                }
+                for (id, _before, after) in &renumber_plan {
+                    let e = epis.iter().find(|x| x.id == *id);
+                    let width = e.map(|x| epi_width(x.no, x.end)).unwrap_or(1);
+                    let new_end = if width > 1 { Some(after + width - 1) } else { None };
+                    self.conn
+                        .execute(
+                            "UPDATE media_episode SET episode_no = ?2, episode_no_end = ?3
+                              WHERE id = ?1",
+                            params![*id, *after, new_end],
+                        )
+                        .await?;
+                }
+            }
             // 标题统一：改的是**条目标题**（集标题的真源），不是剧名。
             for (item_id, after) in &title_plan {
                 self.conn
@@ -8766,7 +9077,7 @@ impl Store {
             let cur = self
                 .row_opt(
                     "SELECT series_id, season, episode_no, item_id, episode_no_end,
-                            skip_segments, poster_item_id
+                            poster_item_id
                        FROM media_episode WHERE id = ?1",
                     params![episode_id],
                 )
@@ -8779,29 +9090,58 @@ impl Store {
             let cur_no: i64 = r.get(2)?;
             let item_id: i64 = r.get(3)?;
             let cur_end: Option<i64> = r.get(4)?;
-            let cur_skip_json: Option<String> = r.get(5)?;
-            let cur_poster: Option<i64> = r.get(6)?;
-            let cur_segments: Option<Vec<SkipSegment>> = cur_skip_json
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .and_then(|s| serde_json::from_str(s).ok());
+            let cur_poster: Option<i64> = r.get(5)?;
+            /*
+             * BUG-753：跳过区间**归属某个播放来源**（`item_id`），不再归属「集」。
+             *
+             * `skipSourceItemId` 缺省 = 主条目（向后兼容：老客户端只发 `skipSegments`）。
+             * 显式给出时必须确实是本集的来源之一 —— 否则等于把区间写到别集的来源上，
+             * 那边会莫名跳内容，且用户在自己的集里看不到任何配置。故硬校验，不静默忽略。
+             */
+            let skip_item: i64 = edit.skip_source_item_id.unwrap_or(item_id);
+            if skip_item != item_id {
+                let owned = self
+                    .row_opt(
+                        "SELECT 1 FROM media_episode_source
+                          WHERE episode_id = ?1 AND item_id = ?2",
+                        params![episode_id, skip_item],
+                    )
+                    .await?
+                    .is_some();
+                if !owned {
+                    return Err(libsql::Error::Misuse(
+                        "skipSegments target is not a source of this episode".into(),
+                    ));
+                }
+            }
+            // 该来源自己的时长（校验用）—— 用集时长校验会把「B 源比 A 源长」误判为非法。
+            let skip_duration: Option<i64> = self
+                .row_opt("SELECT duration FROM media_item WHERE id = ?1", params![skip_item])
+                .await?
+                .map(|r| r.get::<Option<i64>>(0))
+                .transpose()?
+                .flatten();
+            let cur_segments: Vec<SkipSegment> =
+                load_skip_segments(&self.conn, episode_id, skip_item).await?;
+            let cur_segments: Option<Vec<SkipSegment>> =
+                if cur_segments.is_empty() { None } else { Some(cur_segments) };
 
             // 标题/介绍**写穿到条目** —— 分集行不持有内容文案的第二份副本。
             // 「分集改名」与「条目改名」从此是同一件事：改哪边都是改内容，
             // 于是剧集页、媒体库、播放页永远看到同一个名字与同一段介绍。
             // 标题与介绍**同一套双层契约**：缺省 = 不改，`null`/纯空白 = 显式清空
             // （标题可清空见 BUG-200 —— 集可以没有标题，剧集已经有名称了）。
-            let (cur_item_title, cur_item_desc, cur_duration): (Option<String>, Option<String>, Option<i64>) = {
+            let (cur_item_title, cur_item_desc): (Option<String>, Option<String>) = {
                 let row = self
                     .row_opt(
-                        "SELECT title, description, duration FROM media_item WHERE id = ?1",
+                        "SELECT title, description FROM media_item WHERE id = ?1",
                         params![item_id],
                     )
                     .await?;
                 match row {
-                    Some(r) => (r.get(0)?, r.get(1)?, r.get(2)?),
+                    Some(r) => (r.get(0)?, r.get(1)?),
                     // 条目已不存在（分集是悬空引用）：不写，也不报错 —— 槽位操作本身仍应成功。
-                    None => (None, None, None),
+                    None => (None, None),
                 }
             };
             if let Some(cur_item_title) = cur_item_title {
@@ -8844,29 +9184,42 @@ impl Store {
              * （保留起点），而不是报错：用户先填终点、后填起点的顺序很常见，报错会打断编辑。
              */
             /*
-             * BUG-657A：多段跳过（不播区间）。
-             * 三态契约：缺省 = 不改；`null` = 清空（全集可播）；数组 = 整列替换并归一化。
+             * BUG-753：多段跳过（不播区间）——**按播放来源**写。
+             * 三态契约（作用域是 `skipSourceItemId` 指向的那个来源）：
+             * 缺省 = 不改；`null` = 清空（该来源全集可播）；数组 = 整组替换并归一化。
              * 归一化（D2=合并重叠/相邻）：过滤 end<=start、升序、合并、钳制 [0,duration]。
-             * 防「整集被裁光」：总可播时长须 > 0，否则拒绝落库（返回 Err，由 API 层转 422）。
+             * 时长取**该来源自己的** `duration`：用集时长会误判另一来源的合法区间。
+             * 防「整集被裁光」：该来源总可播时长须 > 0，否则拒绝落库（API 层转 422）。
              */
             let next_segments: Option<Vec<SkipSegment>> = match &edit.skip_segments {
-                Some(Some(segs)) => Some(SkipSegment::normalize(segs.clone(), cur_duration)),
+                Some(Some(segs)) => Some(SkipSegment::normalize(segs.clone(), skip_duration)),
                 Some(None) => None,
                 None => cur_segments,
             };
-            if let (Some(dur), Some(segs)) = (cur_duration, &next_segments) {
+            if let (Some(dur), Some(segs)) = (skip_duration, &next_segments) {
                 if dur > 0 {
                     let played: i64 = dur
                         - segs.iter().map(|s| (s.end - s.start).max(0)).sum::<i64>();
                     if played <= 0 {
                         return Err(libsql::Error::Misuse(
-                            "skip segments cover the entire episode duration".into(),
+                            "skip segments cover the entire source duration".into(),
                         ));
                     }
                 }
             }
-            let skip_json: Option<String> =
-                next_segments.filter(|v| !v.is_empty()).map(|v| serde_json::to_string(&v).unwrap_or_default());
+            // 只在用户**显式改区间**时落表（缺省 = 不改，避免无关编辑重写区间行）。
+            match &edit.skip_segments {
+                Some(_) => {
+                    replace_skip_segments(
+                        &self.conn,
+                        episode_id,
+                        skip_item,
+                        next_segments.as_deref().unwrap_or(&[]),
+                    )
+                    .await?;
+                }
+                None => {}
+            }
             // BUG-709：集级主图。缺省 = 保持原值（不能无条件写 `cur_poster`，
             // 否则「只改集号」也会把主图重写一遍 —— 语义上无害，但会白白 bump 行版本）。
             let next_poster: Option<i64> = match &edit.poster_item_id {
@@ -8876,9 +9229,9 @@ impl Store {
             };
             self.conn
                 .execute(
-                    "UPDATE media_episode SET episode_no_end = ?1,
-                            skip_segments = ?2, poster_item_id = ?3 WHERE id = ?4",
-                    params![end, skip_json, next_poster, episode_id],
+                    "UPDATE media_episode SET episode_no_end = ?1, poster_item_id = ?2
+                      WHERE id = ?3",
+                    params![end, next_poster, episode_id],
                 )
                 .await?;
 
@@ -9028,7 +9381,7 @@ impl Store {
          */
         let occupant = self
             .row_opt(
-                "SELECT id, item_id, skip_segments, poster_item_id FROM media_episode
+                "SELECT id, item_id, poster_item_id FROM media_episode
                   WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3 AND id <> ?4
                   ORDER BY id ASC LIMIT 1",
                 params![series_id, to.0, to.1, episode_id],
@@ -9038,8 +9391,7 @@ impl Store {
             Some(o) => {
                 let other_id: i64 = o.get(0)?;
                 let other_item: i64 = o.get(1)?;
-                let other_skip: Option<String> = o.get(2)?;
-                let other_poster: Option<i64> = o.get(3)?;
+                let other_poster: Option<i64> = o.get(2)?;
                 if !allow_swap {
                     // ── 手工改集号撞号 ⇒ 并入目标槽那一行（一集恒一行）──
                     // ① 占用者的主内容降级：视频 → 备用源；其余（图片/未知）→ 挂图。
@@ -9082,15 +9434,26 @@ impl Store {
                         )
                         .await?;
                     // ③ 用户设过的跳过段 / 集级主图：本条空着就接过来（已有值以本条为准）。
-                    if let Some(v) = other_skip {
-                        self.conn
-                            .execute(
-                                "UPDATE media_episode SET skip_segments = ?2
-                                  WHERE id = ?1 AND skip_segments IS NULL",
-                                params![episode_id, v],
-                            )
-                            .await?;
-                    }
+                    //    BUG-753：区间按来源搬 —— 只搬本条**还没有的**来源，避免两组叠加。
+                    self.conn
+                        .execute(
+                            "INSERT OR IGNORE INTO media_episode_skip_segment
+                                 (episode_id, item_id, start_sec, end_sec)
+                             SELECT ?1, item_id, start_sec, end_sec
+                               FROM media_episode_skip_segment
+                              WHERE episode_id = ?2
+                                AND item_id NOT IN (SELECT item_id
+                                                      FROM media_episode_skip_segment
+                                                     WHERE episode_id = ?1)",
+                            params![episode_id, other_id],
+                        )
+                        .await?;
+                    self.conn
+                        .execute(
+                            "DELETE FROM media_episode_skip_segment WHERE episode_id = ?1",
+                            params![other_id],
+                        )
+                        .await?;
                     if let Some(v) = other_poster {
                         self.conn
                             .execute(
@@ -9800,10 +10163,14 @@ pub struct EpisodeEdit {
     /// 合集范围终点：缺省=不改；`null`=改回单集；数字=改为该终点（必须 > episode_no）。
     #[serde(default, deserialize_with = "nullable")]
     pub episode_no_end: Option<Option<i64>>,
-    /// ★ BUG-657A 多段跳过覆盖写（整列替换）。
-    /// 缺省 = 不改；`null` = 清空（全集可播）；数组 = 替换并归一化（D2=合并重叠/相邻）。
+    /// ★ BUG-753 多段跳过覆盖写（**归属来源**：`skip_source_item_id`）。
+    /// 缺省 = 不改；`null` = 清空（该来源全集可播）；数组 = 替换并归一化（D2=合并重叠/相邻）。
     #[serde(default, deserialize_with = "nullable")]
     pub skip_segments: Option<Option<Vec<SkipSegment>>>,
+    /// ★ BUG-753 这组跳过区间作用于**哪个播放来源**（`media_item` id）。
+    /// 缺省 = 本集主条目（向后兼容）；显式给出时必须是本集的来源（主条目或备用源），
+    /// 否则 422 —— 写到别集的来源上会让那边莫名跳内容，且此处完全无感。
+    pub skip_source_item_id: Option<i64>,
     /// ★ BUG-709 这一集的主图（显式选择的那张图）。
     /// 缺省 = 不改；`null` = 清空（回到自动推导）；数字 = 用该条目当这一集的主图。
     #[serde(default, deserialize_with = "nullable")]
@@ -11539,10 +11906,17 @@ mod tests {
                     series_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
                     season INTEGER NOT NULL DEFAULT 1, episode_no INTEGER NOT NULL DEFAULT 1,
                     title TEXT, description TEXT, origin_series_title TEXT,
-                    origin_episode_no INTEGER, episode_no_end INTEGER, skip_segments TEXT,
+                    origin_episode_no INTEGER, episode_no_end INTEGER,
                     poster_item_id INTEGER
                  );
-                 INSERT INTO media_episode_old SELECT * FROM media_episode;
+                 -- BUG-753：`skip_segments` 列已迁到按来源表并从 media_episode 删除
+                 -- ⇒ 这里按列名显式拷贝（`SELECT *` 会因列数不等而失败）。
+                 INSERT INTO media_episode_old
+                     (id, series_id, item_id, season, episode_no, title, description,
+                      origin_series_title, origin_episode_no, episode_no_end, poster_item_id)
+                 SELECT id, series_id, item_id, season, episode_no, title, description,
+                        origin_series_title, origin_episode_no, episode_no_end, poster_item_id
+                   FROM media_episode;
                  DROP TABLE media_episode;
                  ALTER TABLE media_episode_old RENAME TO media_episode;
                  CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id);
@@ -11660,6 +12034,7 @@ mod tests {
             episode_no: Some(no),
             episode_no_end: None,
             skip_segments: None,
+            skip_source_item_id: None,
             poster_item_id: None,
         };
 
@@ -15350,6 +15725,86 @@ mod tests {
         let again = s.normalize_series(sid, true).await.unwrap();
         assert!(again.merged.is_empty(), "第二次不得报归并");
         assert!(again.titles.is_empty(), "第二次不得再报改标题");
+        assert!(again.renumber.is_empty(), "第二次不得再报重排");
+    }
+
+    /// **BUG-747 集号重排**：槽位号被弄乱（1/2/3 上挂着 EP03/EP01/EP02）时，
+    /// 「整理」按内容自证的集号把位置改回来，且**不动字节、不删条目**。
+    ///
+    /// 反向证伪：若判据放宽成「解析不出就用现有集号排序」，合并来源标题里的
+    /// 别的剧的集号会把用户已排好的内容整体推移（见上一条用例 8/9 集的情形）——
+    /// 故本用例同时断言「非 1..N 排列时一动不动」。
+    #[tokio::test]
+    async fn bug747_normalize_renumbers_scrambled_episode_order() {
+        let s = Store::open(&tmp_db("bug747_renumber")).await.unwrap();
+        let sid = s.create_series("剧", None, "series", None, None).await.unwrap();
+        let mut items = Vec::new();
+        for (slot, title) in [(1_i64, "剧 EP03"), (2, "剧 EP01"), (3, "剧 EP02")] {
+            let it = s
+                .upsert_media_item(
+                    "local",
+                    &format!("D:/x/{slot}.mp4"),
+                    title,
+                    "video",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            s.add_episode(sid, it, 1, slot).await.unwrap();
+            items.push(it);
+        }
+
+        // ① 预览：报 3 条重排，但一行不写。
+        let plan = s.normalize_series(sid, false).await.unwrap();
+        assert!(!plan.applied);
+        assert_eq!(plan.renumber.len(), 3, "三集的号都与内容不符");
+        let before = s.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(before.episodes[0].item_id, items[0], "预览不得改库");
+
+        // ② 真写：按各自真实集号落位（EP01 → 1，EP02 → 2，EP03 → 3）。
+        s.normalize_series(sid, true).await.unwrap();
+        let after = s.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(
+            after.episodes.iter().map(|e| e.item_id).collect::<Vec<_>>(),
+            vec![items[1], items[2], items[0]],
+            "第 1 集应是 EP01 那条内容"
+        );
+        assert_eq!(
+            after.episodes.iter().map(|e| e.episode_no).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+
+        // ③ 幂等：第二次既不改号也不改标题。
+        let again = s.normalize_series(sid, false).await.unwrap();
+        assert!(again.renumber.is_empty(), "第二次不得再报重排");
+        assert!(again.titles.is_empty(), "第二次不得再报改标题");
+
+        // ④ 反例：集号不构成 1..N 排列（EP05/EP06/EP07）⇒ **不擅自改号**。
+        let sid2 = s.create_series("剧二", None, "series", None, None).await.unwrap();
+        for (slot, title) in [(1_i64, "剧二 EP05"), (2, "剧二 EP06"), (3, "剧二 EP07")] {
+            let it = s
+                .upsert_media_item(
+                    "local",
+                    &format!("D:/y/{slot}.mp4"),
+                    title,
+                    "video",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            s.add_episode(sid2, it, 1, slot).await.unwrap();
+        }
+        let plan2 = s.normalize_series(sid2, false).await.unwrap();
+        assert!(
+            plan2.renumber.is_empty(),
+            "不是 1..N 的排列 ⇒ 无从判断是否错乱，必须保持原样"
+        );
     }
 
     /// **BUG-730 换主图「其他图片」层**：只出图、只出**能显示**的图、并带上归属。
@@ -18423,6 +18878,16 @@ mod tests {
         assert!(s.split_series(sid, &[999_999], None).await.unwrap().is_none());
     }
 
+    /// BUG-753：读某来源的跳过区间（`item_id` = 播放来源条目 id）。
+    /// 来源不存在于 `skipSegmentsBySource` ⇒ 该来源全集可播（空）。
+    fn segs_of(ep: &EpisodeView, item_id: i64) -> Vec<SkipSegment> {
+        ep.skip_segments_by_source
+            .iter()
+            .find(|s| s.item_id == item_id)
+            .map(|s| s.skip_segments.clone())
+            .unwrap_or_default()
+    }
+
     /// BUG-496：单集级「分段播放窗口」（前跳 / 后跳秒数）的存取与三态契约。
     ///
     /// BUG-490 错把跳帧放到了**剧集级**（media_series），BUG-496 裁定它属于单集：
@@ -18445,7 +18910,7 @@ mod tests {
 
         // ① 缺省：无跳过 ⇒ skip_segments = None。
         let d = store.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, None);
+        assert!(segs_of(&d.episodes[0], iid).is_empty());
 
         // ② 写入单段 [30,90] ⇒ 读回整列。
         store
@@ -18459,7 +18924,7 @@ mod tests {
             .await
             .unwrap();
         let d = store.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, Some(vec![SkipSegment { start: 30, end: 90 }]));
+        assert_eq!(segs_of(&d.episodes[0], iid), vec![SkipSegment { start: 30, end: 90 }]);
 
         // ③ 脏值：end<=start ⇒ 该段丢弃 ⇒ 整段清空（None）。
         store
@@ -18473,7 +18938,7 @@ mod tests {
             .await
             .unwrap();
         let d = store.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, None, "end<=start 段必须丢弃，不得裁光");
+        assert!(segs_of(&d.episodes[0], iid).is_empty(), "end<=start 段必须丢弃，不得裁光");
 
         // ④ 负数钳制到 0：[-5,100] ⇒ [0,100]。
         store
@@ -18487,7 +18952,7 @@ mod tests {
             .await
             .unwrap();
         let d = store.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, Some(vec![SkipSegment { start: 0, end: 100 }]));
+        assert_eq!(segs_of(&d.episodes[0], iid), vec![SkipSegment { start: 0, end: 100 }]);
 
         // ⑤ 显式清空（null）⇒ None。
         store
@@ -18501,7 +18966,7 @@ mod tests {
             .await
             .unwrap();
         let d = store.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, None);
+        assert!(segs_of(&d.episodes[0], iid).is_empty());
 
         // ⑥ 缺省=不改：先写 [20,80]，再发空 EpisodeEdit ⇒ 原样保留。
         store
@@ -18516,7 +18981,7 @@ mod tests {
             .unwrap();
         store.update_episode(ep, &EpisodeEdit::default()).await.unwrap();
         let d = store.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, Some(vec![SkipSegment { start: 20, end: 80 }]), "缺省不得覆盖现有段");
+        assert_eq!(segs_of(&d.episodes[0], iid), vec![SkipSegment { start: 20, end: 80 }], "缺省不得覆盖现有段");
 
         // ⑦ D2 合并重叠：[10,30]+[20,40] ⇒ [10,40]。
         store
@@ -18533,7 +18998,7 @@ mod tests {
             .await
             .unwrap();
         let d = store.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, Some(vec![SkipSegment { start: 10, end: 40 }]), "重叠段必须合并");
+        assert_eq!(segs_of(&d.episodes[0], iid), vec![SkipSegment { start: 10, end: 40 }], "重叠段必须合并");
 
         // ⑧ 全集覆盖拒绝落库：duration=100 时写 [0,100] 覆盖全集 ⇒ Err。
         store.conn.execute("UPDATE media_item SET duration=100 WHERE id=?", params![iid]).await.unwrap();
@@ -18547,6 +19012,132 @@ mod tests {
             )
             .await;
         assert!(r.is_err(), "全集覆盖必须被拒绝落库");
+    }
+
+    /// BUG-753：跳过区间必须**按来源隔离**。
+    ///
+    /// 这是本 BUG 的核心判据：同一集的两个来源是不同文件、不同时长，区间必须各自持有。
+    /// 旧实现（集级单列）会把 A 的区间套到 B 上 —— 跳过的是 B 里正确的内容，且界面无感。
+    /// 用例覆盖：写入互不影响、时长按来源校验、非本集来源拒绝、清空只清一个来源。
+    #[tokio::test]
+    async fn bug753_skip_segments_are_per_source() {
+        let path = tmp_db("bug753_skip_per_source");
+        let store = Store::open(&path).await.unwrap();
+        let sid = store
+            .create_series("S", None, "series", None, None)
+            .await
+            .unwrap();
+        // A 源 90 秒、B 源 600 秒 —— 时长不同正是「必须按来源隔离」的根因。
+        let a = store
+            .upsert_media_item("local", "D:/x/a.mp4", "A", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let b = store
+            .upsert_media_item("local", "D:/x/b.mp4", "B", "video", None, None, None, None)
+            .await
+            .unwrap();
+        store
+            .conn
+            .execute("UPDATE media_item SET duration=90 WHERE id=?", params![a])
+            .await
+            .unwrap();
+        store
+            .conn
+            .execute("UPDATE media_item SET duration=600 WHERE id=?", params![b])
+            .await
+            .unwrap();
+        let ep = store.add_episode(sid, a, 1, 1).await.unwrap();
+        store.attach_episode_source(ep, b).await.unwrap();
+
+        // ① 写 A（缺省来源 = 主条目）⇒ B 上不得出现任何区间。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_segments: Some(Some(vec![SkipSegment { start: 0, end: 20 }])),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(segs_of(&d.episodes[0], a), vec![SkipSegment { start: 0, end: 20 }]);
+        assert!(
+            segs_of(&d.episodes[0], b).is_empty(),
+            "写 A 不得在 B 上产生区间（旧集级单列正是在这里误伤）"
+        );
+
+        // ② 显式写 B ⇒ 两组独立共存，互不覆盖。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_segments: Some(Some(vec![SkipSegment { start: 300, end: 360 }])),
+                    skip_source_item_id: Some(b),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(
+            segs_of(&d.episodes[0], a),
+            vec![SkipSegment { start: 0, end: 20 }],
+            "写 B 不得改动 A"
+        );
+        assert_eq!(
+            segs_of(&d.episodes[0], b),
+            vec![SkipSegment { start: 300, end: 360 }]
+        );
+
+        // ③ 校验用**该来源**时长：[0,300] 对 90 秒的 A 是全覆盖 ⇒ 拒绝；
+        //    同样的秒数对 600 秒的 B 是合法区间（上面 ② 已写入成功）。
+        let r = store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_segments: Some(Some(vec![SkipSegment { start: 0, end: 300 }])),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(r.is_err(), "A 源 90 秒被 [0,300] 全覆盖必须拒绝落库");
+
+        // ④ 非本集来源 ⇒ 拒绝（不得静默把区间写到别集的条目上）。
+        let other = store
+            .upsert_media_item("local", "D:/x/c.mp4", "C", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let r = store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_segments: Some(Some(vec![SkipSegment { start: 0, end: 10 }])),
+                    skip_source_item_id: Some(other),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(r.is_err(), "非本集来源必须拒绝");
+
+        // ⑤ 清空只清指定来源：A 清空后 B 仍在。
+        store
+            .update_episode(
+                ep,
+                &EpisodeEdit {
+                    skip_segments: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let d = store.get_series(sid).await.unwrap().unwrap();
+        assert!(segs_of(&d.episodes[0], a).is_empty());
+        assert_eq!(
+            segs_of(&d.episodes[0], b),
+            vec![SkipSegment { start: 300, end: 360 }],
+            "清 A 不得连带清 B"
+        );
     }
 
     /// BUG-496：**迁移** —— BUG-490 旧库中 `media_series` 上的跳过窗口，必须从剧集级
@@ -18606,11 +19197,11 @@ mod tests {
         // 旧 [10,70] 是「播放窗口」（裁头去尾），新 skip_segments 存不播区间 = [{0,10},{70,∞}]。
         // ∞ = i64::MAX 由播放器按真实 duration 钳制为 [{0,10},{70,dur}]，播放中段 [10,70] 不变。
         assert_eq!(
-            d.episodes[0].skip_segments,
-            Some(vec![
+            segs_of(&d.episodes[0], d.episodes[0].item_id),
+            vec![
                 SkipSegment { start: 0, end: 10 },
                 SkipSegment { start: 70, end: i64::MAX },
-            ])
+            ]
         );
         // media_series 上两列已被删除：pragma_table_info 必须查不到。
         let has_start = scalar_i64(
@@ -18637,7 +19228,7 @@ mod tests {
             "SELECT COUNT(*) FROM pragma_table_info('media_episode') WHERE name = 'skip_segments'",
         )
         .await;
-        assert_eq!(ep_has_seg, 1, "media_episode.skip_segments 必须存在");
+        assert_eq!(ep_has_seg, 0, "media_episode.skip_segments 必须已删除（BUG-753 全量切换到按来源表）");
         // 且分集上的 skip_segments **可写** —— 证明迁移后列是真的，而不是恰好读到 None。
         let ep = d.episodes[0].id;
         store
@@ -18651,7 +19242,10 @@ mod tests {
             .await
             .unwrap();
         let d = store.get_series(1).await.unwrap().unwrap();
-        assert_eq!(d.episodes[0].skip_segments, Some(vec![SkipSegment { start: 15, end: 75 }]));
+        assert_eq!(
+            segs_of(&d.episodes[0], d.episodes[0].item_id),
+            vec![SkipSegment { start: 15, end: 75 }]
+        );
     }
 
 }

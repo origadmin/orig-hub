@@ -1452,5 +1452,10 @@
   "about.pluginActiveOfTotal": "{active}/{total} active",
   "about.pluginTotal": "{total} items",
   "about.pluginsRuntime": "Runtime status",
-  "media.skipSegmentNoDuration": "Duration unknown; enter seconds or mm:ss"
+  "media.skipSegmentNoDuration": "Duration unknown; enter seconds or mm:ss",
+  "media.episode.skipSource": "Source",
+  "media.episode.skipSourcePrimary": "Primary",
+  "media.episode.skipSourceAlt": "Source {n}",
+  "media.series.normalizeRenumber": "Renumber {n} episode(s) by their real numbers",
+  "media.series.normalizeRenumberRow": "Episode {before} → {after}"
 }

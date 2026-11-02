@@ -1,10 +1,49 @@
 import { useState } from 'react'
 import { Button } from '../ui/button'
-import { detachEpisodeImage, mediaItemUrl, patchEpisode } from '../../api/media'
+import { detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode } from '../../api/media'
 import type { MediaEpisode, MediaSeriesDetail } from '../../api/media'
 import { useTranslation } from '../../i18n'
+import { cn } from '../../lib/utils'
+import { fmtDuration } from '../../lib/tgmedia'
 import { HintBubble } from './HintBubble'
 import { SkipSegmentEditor, parseTimecode } from './SkipSegmentEditor'
+
+/** 不播区间 → 编辑框文本行（空列表 = 一行「0 → 片尾」，让用户有可编辑的落点）。 */
+function skipRows(segs: { start: number; end: number }[]): { start: string; end: string }[] {
+  const list = segs.length ? segs : [{ start: 0, end: Infinity }]
+  return list.map((g) => ({
+    start: g.start > 0 ? String(g.start) : '',
+    end: Number.isFinite(g.end) && g.end < 9_999_999 ? String(g.end) : '',
+  }))
+}
+
+/** 「到片尾」的哨兵秒数（后端按该来源真实 duration 钳制）。 */
+const TO_END = 9_999_999
+
+/**
+ * 编辑框文本行 → 数字 gaps。`null` = 有非法输入（调用方拦下并提示）。
+ * 空行忽略；空终点 = 到片尾；`end <= start` 视为非法（整段被裁光 = 播放器一进去就到终点）。
+ */
+function parseSkipRows(
+  rows: { start: string; end: string }[],
+): { start: number; end: number }[] | null {
+  const gaps: { start: number; end: number }[] = []
+  for (const g of rows) {
+    const sRaw = g.start.trim()
+    const eRaw = g.end.trim()
+    if (sRaw === '' && eRaw === '') continue // 完全空行：忽略
+    const sNum = sRaw === '' ? 0 : parseTimecode(sRaw)
+    const eNum = eRaw === '' ? TO_END : parseTimecode(eRaw)
+    if (sNum == null || eNum == null) return null
+    const s = Math.round(sNum)
+    const e = Math.round(eNum)
+    if (!Number.isFinite(s) || !Number.isInteger(s) || s < 0) return null
+    if (!Number.isFinite(e) || !Number.isInteger(e) || e < 0) return null
+    if (e <= s) return null
+    gaps.push({ start: s, end: e })
+  }
+  return gaps
+}
 
 /**
  * 单集编辑面板：**标题 + 介绍 + 槽位（季号/集号/结束集号）一次提交**。
@@ -43,21 +82,47 @@ export function EpisodeEditPanel(props: {
    */
   const [end, setEnd] = useState(ep.episodeNoEnd != null ? String(ep.episodeNoEnd) : '')
   /**
-   * BUG-657A：单集级多段不播区间（gaps）。定义权归单集，播放器只执行。
-   * 状态为「字符串对」数组（与 BUG-496 同款文本+数字键盘输入），保存时归一化为数字 gaps。
-   * 三态：未碰过 = 省键 = 不改；碰过且清空全部 = 发 `null` = 显式清空；否则发 gaps 数组。
-   * 空终点 = 到片尾（保存时归一为安全大数，由后端按真实 duration 钳制）。
+   * BUG-753：跳过区间**按播放来源**（不是按集）。
+   *
+   * 一集可有多个来源（主条目 + 备用源），每个是不同文件、时长不同；区间必须各自持有，
+   * 否则 A 的区间会在 B 上误跳过正确内容。这里为**每个来源**各留一份草稿，
+   * 切换来源只是切草稿 —— 不会丢别的来源上未保存的编辑。
+   *
+   * 三态仍是「未碰过 = 省键 = 不改；碰过且清空 = 发 null = 清空该来源；否则发数组」。
    */
-  const [skipSegments, setSkipSegments] = useState<{ start: string; end: string }[]>(
-    (ep.skipSegments && ep.skipSegments.length
-      ? ep.skipSegments
-      : [{ start: 0, end: Infinity }]
-    ).map((g) => ({
-      start: g.start > 0 ? String(g.start) : '',
-      end: Number.isFinite(g.end) && g.end < 9_999_999 ? String(g.end) : '',
+  type SkipDraft = { rows: { start: string; end: string }[]; touched: boolean }
+  const [skipDrafts, setSkipDrafts] = useState<Record<number, SkipDraft>>(() => {
+    const out: Record<number, SkipDraft> = {}
+    for (const id of [ep.itemId, ...(ep.sources ?? []).map((s) => s.itemId)]) {
+      out[id] = { rows: skipRows(episodeSkipSegments(ep, id)), touched: false }
+    }
+    return out
+  })
+  /** 当前正在编辑的来源（默认主条目） */
+  const [skipItemId, setSkipItemId] = useState<number>(ep.itemId)
+  const skipDraft: SkipDraft =
+    skipDrafts[skipItemId] ?? { rows: skipRows(episodeSkipSegments(ep, skipItemId)), touched: false }
+  const setSkipRows = (rows: { start: string; end: string }[]) =>
+    setSkipDrafts((prev) => ({ ...prev, [skipItemId]: { ...skipDraft, rows } }))
+  const touchSkip = () =>
+    setSkipDrafts((prev) => ({ ...prev, [skipItemId]: { ...skipDraft, touched: true } }))
+  /**
+   * 可选来源列表（主条目在前，备用源依次）。
+   * 时长取**该来源自己的** `duration` —— 标尺与钳制都必须以它为准，用集时长会错。
+   */
+  const skipSources: { itemId: number; label: string; duration: number | null }[] = [
+    {
+      itemId: ep.itemId,
+      label: t('media.episode.skipSourcePrimary'),
+      duration: ep.duration ?? null,
+    },
+    ...(ep.sources ?? []).map((s, i) => ({
+      itemId: s.itemId,
+      label: t('media.episode.skipSourceAlt', { n: i + 1 }),
+      duration: s.duration ?? null,
     })),
-  )
-  const [skipTouched, setSkipTouched] = useState(false)
+  ]
+  const skipDuration = skipSources.find((s) => s.itemId === skipItemId)?.duration ?? null
   const [busy, setBusy] = useState(false)
   /** 图片摘除进行中：禁用全部 × 按钮，避免并发摘除把缩略图列表改乱（BUG-204） */
   const [imgBusy, setImgBusy] = useState(false)
@@ -140,43 +205,22 @@ export function EpisodeEditPanel(props: {
       }
     }
     /*
-     * BUG-657A：多段不播区间（单集级）。空列表 / 仅空行 = 显式清空（`null`）；
-     * 没碰过 = 省键 = 不改。每段 end>start 才是有效 gap（后端归一化也会丢无效段，
-     * 这里先做「终点 > 起点」自检，避免「整段被裁光」的播放器假死）。
-     * 空终点 = 到片尾（归一为安全大数，由后端按真实 duration 钳制）。
+     * BUG-753：多段不播区间（**按来源**）。只处理用户真正碰过的来源；
+     * 其余来源原样不动（省键 = 后端不改）。空列表 = 该来源显式清空（`null`）。
      */
-    const TO_END = 9_999_999
-    const gaps: { start: number; end: number }[] = []
-    let skipInvalid = false
-    for (const g of skipSegments) {
-      const sRaw = g.start.trim()
-      const eRaw = g.end.trim()
-      if (sRaw === '' && eRaw === '') continue // 完全空行：忽略
-      const sNum = sRaw === '' ? 0 : parseTimecode(sRaw)
-      const eNum = eRaw === '' ? TO_END : parseTimecode(eRaw)
-      if (sNum == null || eNum == null) {
-        skipInvalid = true
-        break
+    const touchedSources: { itemId: number; gaps: { start: number; end: number }[] | null }[] = []
+    for (const [idStr, draft] of Object.entries(skipDrafts)) {
+      if (!draft.touched) continue
+      const gaps = parseSkipRows(draft.rows)
+      if (gaps == null) {
+        onError(t('media.series.errSkip'))
+        return
       }
-      const s = Math.round(sNum)
-      const e = Math.round(eNum)
-      if (!Number.isFinite(s) || !Number.isInteger(s) || s < 0
-        || !Number.isFinite(e) || !Number.isInteger(e) || e < 0) {
-        skipInvalid = true
-        break
-      }
-      if (e <= s) {
-        skipInvalid = true
-        break
-      }
-      gaps.push({ start: s, end: e })
-    }
-    if (skipInvalid) {
-      onError(t('media.series.errSkip'))
-      return
+      touchedSources.push({ itemId: Number(idStr), gaps: gaps.length ? gaps : null })
     }
     setBusy(true)
     try {
+      const primary = touchedSources.find((s) => s.itemId === ep.itemId)
       await patchEpisode(ep.id, {
         // 留空 → `null` = 显式清空（集可以没有标题，见 BUG-200）；非空下发 trim 后的值
         title: title.trim() || null,
@@ -185,9 +229,17 @@ export function EpisodeEditPanel(props: {
         episodeNo: n,
         // 恒定下发：省略字段 = 后端「不改」，清空区间就永远生效不了
         episodeNoEnd: endValue,
-        // BUG-657A 多段不播区间三态：碰过就发（空列表 ⇒ null = 清空），没碰过 ⇒ 省键 = 不改。
-        ...(skipTouched ? { skipSegments: gaps.length ? gaps : null } : {}),
+        // BUG-753：一个 PATCH 只作用于一个来源 ⇒ 主条目的区间随本次请求下发
+        ...(primary ? { skipSegments: primary.gaps, skipSourceItemId: primary.itemId } : {}),
       })
+      // 备用来源各自一次（只带区间字段 ⇒ 不重复提交标题/槽位，避免二次触发槽位合并）。
+      for (const src of touchedSources) {
+        if (src.itemId === ep.itemId) continue
+        await patchEpisode(ep.id, {
+          skipSegments: src.gaps,
+          skipSourceItemId: src.itemId,
+        })
+      }
       if (endHint) onError(endHint)
       onSaved()
     } catch (e) {
@@ -419,19 +471,43 @@ export function EpisodeEditPanel(props: {
       />
 
       {/*
-        ★ BUG-657A：单集级多段不播区间（gaps）—— 定义权归单集，播放器只执行。
-        用户直接标记「不播区间」（哪几段跳过），播放器由 skipSegments 逆算可播区间。
-        复用 BUG-496 同款文本+数字键盘输入；每段一对 start/end；可增删。
-        三态（touched）：没碰过 = 省键 = 不改；碰过且清空 = 发 null = 清空；否则发数组。
+        ★ BUG-753：多段不播区间（gaps）—— **归属播放来源**，不是归属「集」。
+        一集多源时各源时长不同，区间必须各自设置，否则 A 的区间会在 B 上误跳过正确内容。
+        选中来源即切草稿（未保存的其它来源编辑不会丢）。播放器由该来源的区间逆算可播区间。
+        三态：没碰过 = 省键 = 不改；碰过且清空 = 发 null = 清空该来源；否则发数组。
       */}
       <div className="flex flex-col gap-1">
         <span className="text-[11px] font-medium text-fg-mid">{t('player.skipSegment')}</span>
         <span className="text-[10px] text-muted">{t('player.skipSegmentHint')}</span>
+        {skipSources.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-1" data-testid="episode-skip-sources">
+            <span className="text-[10px] text-muted">{t('media.episode.skipSource')}</span>
+            {skipSources.map((s) => (
+              <button
+                key={s.itemId}
+                type="button"
+                onClick={() => setSkipItemId(s.itemId)}
+                data-testid={`episode-skip-source-${s.itemId}`}
+                aria-pressed={s.itemId === skipItemId}
+                className={cn(
+                  'rounded px-1.5 py-0.5 text-[10px]',
+                  s.itemId === skipItemId
+                    ? 'bg-accent/20 text-fg-strong'
+                    : 'text-muted hover:text-fg-strong',
+                )}
+              >
+                {s.label}
+                {s.duration ? ` · ${fmtDuration(s.duration)}` : ''}
+                {skipDrafts[s.itemId]?.touched ? ' *' : ''}
+              </button>
+            ))}
+          </div>
+        ) : null}
           <SkipSegmentEditor
-            duration={ep.duration ?? null}
-            segments={skipSegments}
-            onChange={setSkipSegments}
-            onTouch={() => setSkipTouched(true)}
+            duration={skipDuration}
+            segments={skipDraft.rows}
+            onChange={setSkipRows}
+            onTouch={touchSkip}
           />
       </div>
 

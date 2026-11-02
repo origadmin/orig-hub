@@ -1455,5 +1455,10 @@
   "about.pluginActiveOfTotal": "{active}/{total} 在传",
   "about.pluginTotal": "{total} 项",
   "about.pluginsRuntime": "运行状态",
-  "media.skipSegmentNoDuration": "时长未知，无法显示时间轴（可直接输入 秒 或 mm:ss）"
+  "media.skipSegmentNoDuration": "时长未知，无法显示时间轴（可直接输入 秒 或 mm:ss）",
+  "media.episode.skipSource": "区间来源",
+  "media.episode.skipSourcePrimary": "主版本",
+  "media.episode.skipSourceAlt": "来源 {n}",
+  "media.series.normalizeRenumber": "集号重排 {n} 集（按内容里的集号改回位置）",
+  "media.series.normalizeRenumberRow": "第 {before} 集 → 第 {after} 集"
 }

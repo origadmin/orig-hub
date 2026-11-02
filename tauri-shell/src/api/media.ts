@@ -254,10 +254,16 @@ export interface MediaEpisode {
    */
   hasRecacheableSource: boolean
   /**
-   * BUG-657A 多段跳过（不播区间列表，内容绝对秒，升序、不重叠、end>start）。
-   * `null`/未设置 = 全集可播；非空 = 整列替换。定义权归单集，播放器只执行。
+   * BUG-753 多段跳过（不播区间）—— **按播放来源**分组。
+   *
+   * 同一集可有多个来源（不同文件、不同时长），区间必须各自持有：把 A 的区间套到 B 上，
+   * 跳过的是 B 里正确的内容，且界面完全看不出。后端真源 =
+   * `media_episode_skip_segment(episode_id, item_id)`。
+   *
+   * 只含**有区间**的来源 ⇒ 查不到某来源 = 该来源全集可播（用 `episodeSkipSegments()` 取）。
+   * 旧集级单值 `skipSegments` 已随迁移删除（per-episode 会在其它来源上误跳）。
    */
-  skipSegments?: { start: number; end: number }[] | null
+  skipSegmentsBySource?: { itemId: number; skipSegments: { start: number; end: number }[] }[]
   /**
    * 主版本质量（BUG-113）：主条目自身的宽/高/字节/派生码率。
    * 「切不切源」要有可比对象 —— 只给备用源的质量、不给主版本的质量，
@@ -1149,6 +1155,14 @@ export interface SeriesNormalizePlan {
    */
   merged: Array<{ fromEpisodeNo: number; intoEpisodeNo: number; itemId: number }>
   titles: Array<{ episodeNo: number; before: string; after: string }>
+  /**
+   * BUG-747：集号重排（槽位号与内容解析出的集号不一致时改回）。
+   *
+   * 只在「本季每集都能解析出集号、且恰为 1..N 的一个排列」时产生 ——
+   * 判据严格是有意的：合并来源的标题常带**别的剧**的集号，宽松排序会把用户排好的内容整体推移。
+   * 非破坏性：只改槽位号，不动字节、不删条目。
+   */
+  renumber: Array<{ episodeId: number; before: number; after: number }>
   paths: Array<{ episodeNo: number; status: 'missing' | 'absolute' | 'ok' }>
 }
 
@@ -1291,10 +1305,16 @@ export async function patchEpisode(
     /** 合集范围终点：`null` = 改回单集 */
     episodeNoEnd?: number | null
     /**
-     * BUG-657A 多段跳过（不播区间列表，内容绝对秒）。
-     * `null` = 显式清空；省略字段 = 不改；数组 = 整列替换（后端归一化、合并重叠）。
+     * BUG-753 多段跳过（不播区间列表，内容绝对秒）。
+     * `null` = 显式清空**该来源**；省略字段 = 不改；数组 = 整组替换（后端归一化、合并重叠）。
+     * 作用域由 `skipSourceItemId` 指定（缺省 = 本集主条目）。
      */
     skipSegments?: { start: number; end: number }[] | null
+    /**
+     * BUG-753 这组跳过区间作用于**哪个播放来源**（`EPISODE.sourceItemId`）。
+     * 缺省 = 主条目（向后兼容）；显式给出时必须是本集的来源，否则后端 422。
+     */
+    skipSourceItemId?: number
     /**
      * BUG-709：本集主图（条目 id）。`null` = **显式清除**（回到默认解析：
      * 挂图首张 → raw 原始帧）；省略字段 = 不改。
@@ -1358,6 +1378,21 @@ export function computePlayedSegments(
   }
   if (cursor < dur) played.push({ start: cursor, end: dur })
   return played
+}
+
+/**
+ * BUG-753：取某**播放来源**的跳过区间（不播区间）。
+ *
+ * 单一入口 —— 播放器、合并时间轴、编辑器全部走这里，杜绝「各处自己 find」的漂移。
+ * 查不到该来源 ⇒ 该来源全集可播（返回空数组，不是 undefined）。
+ */
+export function episodeSkipSegments(
+  ep: { skipSegmentsBySource?: { itemId: number; skipSegments: { start: number; end: number }[] }[] } | null | undefined,
+  itemId: number | null | undefined,
+): { start: number; end: number }[] {
+  if (!ep || itemId == null) return []
+  const hit = ep.skipSegmentsBySource?.find((s) => s.itemId === itemId)
+  return hit ? hit.skipSegments : []
 }
 
 /**

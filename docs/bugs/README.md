@@ -769,10 +769,11 @@
 | BUG-744 | 下载中 TG 选中任务无法取消（取消闸 isCacheActive 对 TG 口径过窄） | fixed | shell |
 | BUG-745 | 下载「去媒体库查看」无法跳正确详情页（ref 契约写入/读取漂移） | fixed | shell |
 | BUG-746 | 入库流水线插件通用化（底栏浮层改插件枚举，去硬编码三档） | fixed | shell |
-| BUG-747 | 媒体库顺序损坏需重排序入库（待确认显示序/物理序范围） | open | shell+engine |
+| BUG-747 | 媒体库集序被弄乱：整理按内容集号重排槽位（非破坏性，严格判据） | fixed | shell+engine |
 | BUG-748 | 关于页展示插件与引擎状态（复用 /api/activity.sources） | fixed | shell |
 | BUG-749 | 插件管理按插件划分+安装钮（开关只切 enabled，状态只读在关于） | fixed | shell |
 | BUG-750 | ffmpeg 硬解探测一次缓存而非每次探测（探调用点） | fixed | engine |
-| BUG-751 | 视频大小/码流优化评估（预览图 vs 原视频，归格式转换插件） | open | engine+shell |
+| BUG-751 | 视频大小/码流优化（预览帧已设上限并取证；原视频转码转 BUG-754） | fixed | engine+shell |
 | BUG-752 | 调试面板折叠+限高（底栏上方弹出，不压顶栏） | fixed | shell |
-| BUG-753 | 跳过区间编辑器：雪碧图时间轴+分:秒读数+按来源绑定（承接 BUG-743 编辑器痛点） | open | shell |
+| BUG-753 | 跳过区间按播放来源存 + 时长标尺/分:秒读数（per-(episode,item) 根治） | fixed | shell+engine |
+| BUG-754 | 格式转换插件立项（原视频码率/容器转码，单独立项不散做） | open | engine+shell |
