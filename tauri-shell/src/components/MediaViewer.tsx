@@ -9,7 +9,9 @@ import { cn } from '../lib/utils'
 import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
-import { bakeMediaItem, computePlayedSegments, mediaItemSpriteUrl } from '../api/media'
+import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
+import { bakeMediaItem, computePlayedSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
+import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
 import type { ViewerItem } from '../types'
@@ -120,6 +122,68 @@ export function MediaViewer(props: {
   )
 
   const mode = modeOf(cur?.kind)
+
+  /**
+   * BUG-721（用户 2026-11-02 第 4 条）：「播放页面列表缺少之前提出的可播放状态.
+   * 严重疏漏问题.」
+   *
+   * 剧集详情每行有状态灯（`episode-play-state`，四档），播放页右栏列表没有 ——
+   * 同一份事实两个出口两个答案。这里补上，判据与渲染都走
+   * `./media/episodePlayState` 的**唯一实现**，本文件只负责喂两份数据：
+   *
+   * - `cacheTasks`：一次 `by-item?refs=…` 批量取全部分集的任务态（逐集请求会
+   *   触发 BUG-241 的请求爆炸），与剧集详情同款；
+   * - `transcodeFail`：只探**当前这一集**（切集探一次，一次一个请求）。
+   *   失败是内容级事实，切走不撤销 —— 与 `SeriesDetail` 同一口径。
+   */
+  const [cacheTasks, setCacheTasks] = useState<CacheTaskMap>({})
+  const [transcodeFail, setTranscodeFail] = useState<TranscodeFailMap>({})
+  useEffect(() => {
+    const eps = detail?.episodes ?? []
+    const refs: string[] = []
+    for (const ep of eps) {
+      const r = episodeRecacheCandidates(ep)[0]?.ref
+      if (r && !refs.includes(r)) refs.push(r)
+    }
+    if (refs.length === 0) {
+      setCacheTasks({})
+      return
+    }
+    let alive = true
+    getCacheTasksForItems(refs)
+      .then((tasks) => {
+        if (alive) setCacheTasks(tasks)
+      })
+      // 取不到 ≠ 没有 —— 保留 last-known 快照（BUG-343 口径），不清成「未缓存」。
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [detail])
+
+  useEffect(() => {
+    const id = cur?.messageId
+    if (!id) return
+    let alive = true
+    void probeMediaStream(mediaItemStreamUrl(id)).then((r) => {
+      if (!alive || !r) return
+      setTranscodeFail((m) => {
+        const next = { ...m }
+        if (r.failed)
+          next[id] = {
+            reason: r.error,
+            attempts: r.attempts,
+            retryAt: r.retryAt,
+            exhausted: r.exhausted,
+          }
+        else delete next[id]
+        return next
+      })
+    })
+    return () => {
+      alive = false
+    }
+  }, [cur?.messageId])
   /**
    * BUG-459：侧栏两档 —— 「介绍」（本集/本剧正文，左对齐可滚动）/「列表」（现状分集列表）。
    * 根因：侧栏可见性只由 `showEpisodes && seriesId`（数据结构）决定，与「此刻要不要看列表」
@@ -684,6 +748,9 @@ export function MediaViewer(props: {
                 currentItemId={cur.messageId}
                 onSelect={selectEpisode}
                 isSelectable={isSelectable}
+                /* BUG-721：可播放状态灯的两份事实（与剧集详情同源同实现） */
+                transcodeFail={transcodeFail}
+                cacheTasks={cacheTasks}
                 /* 宽度交给外层 300px 容器；边框由容器承担，避免双线 */
                 embedded
               />

@@ -739,3 +739,8 @@
 | BUG-714 | 硬编码器「探测到」≠「能用」—— nvenc API 版本不够，所有转码 0 字节 | fixed | engine |
 | BUG-715 | 降级绕过唯一真源 —— decodeHealth 预算不重置，转码失败被误报成「浏览器解不了 HEVC」 | fixed | shell |
 | BUG-716 | 设计写着「硬解失败回落软解重试一次」，而 `fallback()` 零生产调用点 | open | engine |
+| BUG-717 | 换图候选把「其他剧集（不分类）」与「管理路径」拆成两层 —— 二者本是一类 | fixed | shell |
+| BUG-718 | 多选播放按钮与 Tab 不同款（实心绿、高度与基线不齐） | fixed | shell |
+| BUG-719 | 转码失败徽标挤在标题行里 —— ffmpeg 原文一长就把标题行撑成两行 | fixed | shell |
+| BUG-720 | 槽位撞号预告在「没改号」时也报「已被本集另一集占用：保存后两集将对调」 | fixed | shell |
+| BUG-721 | 播放页分集列表没有「可播放状态」—— 同一事实两个出口两个答案 | fixed | shell |

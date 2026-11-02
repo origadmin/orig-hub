@@ -67,9 +67,29 @@ export function EpisodeEditPanel(props: {
    * BUG-460：撞号预告。后端在目标槽被占用时**对调**两条（见 `save` 注释），
    * 但原 UI 完全没有表达 ⇒ 用户只能保存后才发现两集换了位置。
    * 这里只做**提示**，不拦提交（对调是后端已能正确处理的行为，拦下反而是假报错）。
+   *
+   * BUG-720（用户 2026-11-02 第 5 条）：「1~9 的问题仍然没有解决，显示
+   * `S1E1 已被本剧另一集占用：保存后两集将对调`。之前逻辑强调过无数次了。」
+   *
+   * 根因是**判据缺了「改过号」这个前提**，于是面板一打开就报错：
+   *   - 没改号时，「目标槽」就是**我自己现在的槽**。此时若数据里另有一条同槽
+   *     （重复槽位，历史脏数据），旧判据把它读成「你要去撞别人」，
+   *     可 `place_episode_in_slot` 第一行就是 `if from == to { return Ok(false) }`
+   *     —— 保存根本不会对调。提示说的是**不会发生的事**。
+   *   - 用户于是读作「这一集被另一集占着、怎么改都改不掉」，也就是他说的「无法修复」。
+   *
+   * 现在分两件事，各自只说自己：
+   *   · `slotConflict`（改过号 + 目标槽被另一条占）⇒ 保存会**对调**（真事实，预告）；
+   *   · `slotDuplicated`（**本集现在**的槽位在数据里重复）⇒ 数据重复（真事实，不提前提对调）。
    */
-  const slotConflict = props.series.episodes.some(
-    (e) => e.id !== ep.id && e.season === Number(season) && e.episodeNo === Number(no),
+  const slotDirty = Number(season) !== ep.season || Number(no) !== ep.episodeNo
+  const slotConflict =
+    slotDirty &&
+    props.series.episodes.some(
+      (e) => e.id !== ep.id && e.season === Number(season) && e.episodeNo === Number(no),
+    )
+  const slotDuplicated = props.series.episodes.some(
+    (e) => e.id !== ep.id && e.season === ep.season && e.episodeNo === ep.episodeNo,
   )
 
   /**
@@ -255,10 +275,16 @@ export function EpisodeEditPanel(props: {
         <HintBubble text={t('media.episode.endHintRow')} />
       </div>
 
-      {/* BUG-460：撞号预告（只提示，不拦提交 —— 后端对调是既定行为） */}
+      {/* BUG-460 / BUG-720：撞号预告（只提示，不拦提交 —— 后端对调是既定行为）。
+          只有「**改过号**且目标槽被另一条占」才预告对调；没改号时目标槽就是自己，
+          谈「被占用」是假信息（后端 `from == to` 直接返回，不对调）。 */}
       {slotConflict ? (
         <p className="text-[10px] leading-relaxed text-amber-500" data-testid="episode-slot-conflict">
           {t('media.episode.slotTaken', { season, no })}
+        </p>
+      ) : slotDuplicated ? (
+        <p className="text-[10px] leading-relaxed text-amber-500" data-testid="episode-slot-duplicated">
+          {t('media.episode.slotDuplicated', { season: ep.season, no: ep.episodeNo })}
         </p>
       ) : null}
 

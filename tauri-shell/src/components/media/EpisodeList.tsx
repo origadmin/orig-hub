@@ -7,6 +7,8 @@ import { useTranslation } from '../../i18n'
 import { sortEpisodes } from '../../hooks/useSeriesDetail'
 import { seriesLabel } from '../../lib/displayTitle'
 import { resolveDisplayName } from '../../lib/displayName'
+import { EpisodePlayStateDot } from './episodePlayState'
+import type { CacheTaskMap, TranscodeFailMap } from './episodePlayState'
 
 /**
  * 播放/浏览中的分集列表侧栏（纯展示）。
@@ -43,6 +45,17 @@ export interface EpisodeListProps {
   isSelectable?: (itemId: number) => boolean
   /** BUG-459：嵌在播放页侧栏的「列表」TAB 内 —— 宽度与边框由外层 300px 容器承担 */
   embedded?: boolean
+  /**
+   * BUG-721（用户 2026-11-02 第 4 条）：「播放页面列表缺少之前提出的可播放状态.
+   * 严重疏漏问题.」—— 剧集详情每行有状态灯（`episode-play-state`），播放页列表没有，
+   * 同一份事实两处两个答案。这里补上，且**判据与渲染都用 `./episodePlayState` 的
+   * 唯一实现**（不另写一套判断）。
+   *
+   * 两份数据由调用方喂进来（`transcodeFail` / `cacheTasks`）；都不传时不渲染灯 ——
+   * 拿不到事实就不假装知道（缺省渲染 `missing` 会把「未知」说成「待处理」）。
+   */
+  transcodeFail?: TranscodeFailMap
+  cacheTasks?: CacheTaskMap
   className?: string
 }
 
@@ -56,6 +69,8 @@ export function EpisodeList({
   onSelect,
   isSelectable,
   embedded,
+  transcodeFail,
+  cacheTasks,
   className,
 }: EpisodeListProps) {
   const { t } = useTranslation()
@@ -104,6 +119,9 @@ export function EpisodeList({
   }, [sorted, currentItemId])
 
   const empty = !loading && (error || sorted.length === 0)
+
+  /** 两份事实都没喂 ⇒ 不渲染状态灯（不把「未知」渲染成「待处理」） */
+  const showPlayState = transcodeFail !== undefined || cacheTasks !== undefined
 
   /** 头部计数：混合剧集把两类都标出来，避免「8 集」实为 5 视频 + 3 图片的误导 */
   const headerCount = (() => {
@@ -237,6 +255,19 @@ export function EpisodeList({
                     {label}
                   </span>
                   <span className="mt-0.5 block text-[10px] tabular-nums text-muted">
+                    {/* BUG-721：可播放状态灯（与剧集详情同一实现、同一四档语义）。
+                        放在副行行首 —— 主行要留给「这是哪一集」，状态是次要信息；
+                        只有灯没有文字（列表要能一行扫完），完整说法在 `title` 里。 */}
+                    {showPlayState ? (
+                      <EpisodePlayStateDot
+                        ep={ep}
+                        transcodeFail={transcodeFail ?? {}}
+                        cacheTasks={cacheTasks ?? {}}
+                        anchor="list"
+                        itemId={ep.itemId}
+                        className="mr-1 inline-block align-middle"
+                      />
+                    ) : null}
                     {isPhoto ? (
                       t('player.photoLabel')
                     ) : (

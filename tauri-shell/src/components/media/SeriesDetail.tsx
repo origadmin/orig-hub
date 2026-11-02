@@ -49,9 +49,11 @@ import {
   resetMediaStream,
   splitMediaSeries,
 } from '../../api/media'
-import { getCacheTasksForItems, listManagedRoots, setCacheTaskPriority } from '../../api/tg'
+import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
+import { EpisodePlayStateDot } from './episodePlayState'
+import type { TranscodeFailMap } from './episodePlayState'
 
 /**
  * BUG-695：封面槽的**成形依据** —— 主图自身比例，不只是「竖 / 横」二分。
@@ -397,13 +399,18 @@ export function SeriesDetail(props: {
   const [pickTarget, setPickTarget] = useState<'cover' | 'episode'>('cover')
   /** 对话框里当前选中的集（`episode` 受体与「本剧 → 每一集图」这一层都用它） */
   const [pickEpisodeId, setPickEpisodeId] = useState<number | null>(null)
-  /** 候选层（C2 固定层序：本剧每集图 → 其他剧集（不分类）→ 管理路径） */
-  const [pickLayer, setPickLayer] = useState<'series' | 'others' | 'roots'>('series')
-  /** 「其他剧集」/「管理路径」两层的条目（懒加载，切到该层才取一次） */
+  /**
+   * 候选层（C2 固定层序：本剧每集图 → 其他图片）。
+   *
+   * BUG-717（用户 2026-11-02 第 3 条）：「换图的其他剧集（不分类）和管理路径是一类,
+   * 当前分类错误」——原实现把同一批图片按**路径属性**拆成「其他剧集（不分类）」与
+   * 「管理路径」两层，用户裁定这两层是**同一类**（都只是「不在本剧的图」），
+   * 路径不是分类维度。现在只剩一层，筛选条件 = 不在本剧 + 本剧没用过。
+   */
+  const [pickLayer, setPickLayer] = useState<'series' | 'others'>('series')
+  /** 「其他图片」层的条目（懒加载，切到该层才取一次） */
   const [pickPool, setPickPool] = useState<MediaItem[] | null>(null)
   const [pickPoolBusy, setPickPoolBusy] = useState(false)
-  /** 受管根（「管理路径」层的判据：条目的真实路径落在其中某个根下） */
-  const [pickRoots, setPickRoots] = useState<string[]>([])
   /**
    * C5：缩略图没就绪的条目**不可选**。旧实现是「黑框但可点」——
    * 点了等于给这一集设了一张看不见的主图（正是用户截图里 8 个黑格的结果）。
@@ -466,15 +473,10 @@ export function SeriesDetail(props: {
    * 引擎补了自愈循环（退避重试），界面必须把这个事实说出来 —— 只写「转码失败」
    * 等于告诉用户「这条死了」，而它其实排在重试队列里。所以记录里带上
    * `attempts` / `retryAt`，显示成「第 N 次失败 · 下次 14:32 自动重试」。
+   *
+   * BUG-721：类型与状态灯实现移到 `./episodePlayState`（播放页列表共用同一套）。
    */
-  type TranscodeFailInfo = {
-    reason: string | null
-    attempts: number
-    retryAt: number
-    /** BUG-710：自动重试用尽（终态）。此时不再显示「N 分钟后自动重试」。 */
-    exhausted: boolean
-  }
-  const [transcodeFail, setTranscodeFail] = useState<Record<number, TranscodeFailInfo>>({})
+  const [transcodeFail, setTranscodeFail] = useState<TranscodeFailMap>({})
 
   /**
    * BUG-641（用户 2026-10-31 第 6 条）：「集介绍要设置上限, 下面加上...展开缩起,
@@ -660,28 +662,10 @@ export function SeriesDetail(props: {
    * 原话：「视频针对播放应该有状态灯(后端好像有转码?), 可直接播放, 处理中, 完成, 出问题了.
    * 这些状态都需要评估. 如果出问题了播放是否会正常重建, 这点是之前 BUG 提出的, 是否修复?」
    *
-   * 四档，`data-state` 可核：
-   * - `playable` **可直接播放**：有字节且无失败记录；
-   * - `processing` **处理中**：该集有排队/在跑的缓存任务（字节还没落地）；
-   * - `error` **出问题**：转码失败过（`transcodeFail`），或缓存任务失败/中断/完成却无字节；
-   * - `missing` **待处理**：无字节、无任务、无失败 —— 还没轮到它。
-   *
-   * 「完成」为什么不单独占一档：它的**可观测结果就是「能播」**，与 `playable` 是同一事实的
-   * 两个说法；另起一档会出现「既能播又是完成」的双灯。这一档的原始事实改用
-   * `data-cached="1|0"` 暴露（字节是否已落地），需要区分时读它。
+   * BUG-721：判据与灯的渲染移到 `./episodePlayState`（唯一实现）——
+   * 播放页右栏列表是同一份事实的另一个出口，两处必须同源（与 BUG-490 同一条纪律）。
+   * 本文件只负责把 `transcodeFail` / `cacheTasks` 两份数据喂进去。
    */
-  type EpPlayState = 'playable' | 'processing' | 'error' | 'missing'
-  const episodePlayState = (ep: MediaEpisode): EpPlayState => {
-    const failedTranscode = transcodeFail[ep.itemId] !== undefined
-    const ref = episodeRecacheCandidates(ep)[0]?.ref ?? null
-    const st = episodeCacheStatus(ref ? (cacheTasks[ref] ?? null) : null)
-    const cacheBad =
-      st.kind === 'failed' || st.kind === 'interrupted' || st.kind === 'done-no-bytes'
-    if (failedTranscode || cacheBad) return 'error'
-    if (st.kind === 'queued' || st.kind === 'running') return 'processing'
-    if (hasMediaBytes(ep)) return 'playable'
-    return 'missing'
-  }
 
   /**
    * BUG-514：**备用源** = `cur.sources` 去掉当前这一条本身。
@@ -1158,20 +1142,11 @@ export function SeriesDetail(props: {
     hint: null as string | null,
   }))
 
-  const normPath = (p: string) => p.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')
-  /** 条目落在哪个受管根下（`null` = 不在任何根下 ⇒ 不属于「管理路径」层） */
-  const rootOf = (it: MediaItem): string | null => {
-    const abs = it.absolutePath || it.filePath
-    if (!abs) return null
-    const n = normPath(abs)
-    for (const r of pickRoots) {
-      const rn = normPath(r)
-      if (rn && (n === rn || n.startsWith(`${rn}/`))) return r
-    }
-    return null
-  }
-
-  /** ② 其他剧集（不分类）—— 平铺，不按剧集分组（用户原话「不分类」） */
+  /**
+   * ② 其他图片 —— 平铺，不按剧集分组（用户原话「不分类」），也不按路径分组
+   * （BUG-717：路径不是分类维度，「管理路径」不是独立一层）。
+   * 排除本剧自己用过的图，避免同一张图在两个层里各出现一次。
+   */
   const layerOthers = (pickPool ?? [])
     .filter((it) => it.seriesId !== detail.id && !ownImageIds.has(it.id))
     .map((it) => ({
@@ -1180,17 +1155,7 @@ export function SeriesDetail(props: {
       hint: it.absolutePath || it.filePath || null,
     }))
 
-  /** ③ 管理路径 —— 受管根下的文件（判据是**真实路径**落在根内，不是「有没有归属」） */
-  const layerRoots = (pickPool ?? [])
-    .filter((it) => rootOf(it) != null)
-    .map((it) => ({
-      itemId: it.id,
-      label: it.title || `#${it.id}`,
-      hint: it.absolutePath || it.filePath || null,
-    }))
-
-  const pickCandidates =
-    pickLayer === 'series' ? layerSeries : pickLayer === 'others' ? layerOthers : layerRoots
+  const pickCandidates = pickLayer === 'series' ? layerSeries : layerOthers
 
   /** 当前受体上「已经生效」的那一张（`episode` 受体在没人定过时是自动解析结果） */
   const pickActiveId =
@@ -1256,20 +1221,14 @@ export function SeriesDetail(props: {
   }
 
   /**
-   * ②③ 两层的池子懒加载一次：库里的**图片条目** + 受管根。
-   * 不新造端点 —— 「其他剧集」与「管理路径」是同一份图片条目的两种**筛法**。
+   * 「其他图片」层的池子懒加载一次：库里的**图片条目**。
+   * 不新造端点，也不额外取受管根 —— BUG-717 后路径不再是分类维度。
    */
   useEffect(() => {
     if (!coverPickOpen || pickLayer === 'series' || pickPool || pickPoolBusy) return
     setPickPoolBusy(true)
-    void Promise.all([
-      listMediaItems({ kind: 'photo', limit: 300, sort: 'recent' }),
-      listManagedRoots().catch(() => []),
-    ])
-      .then(([r, roots]) => {
-        setPickPool(r.items)
-        setPickRoots(roots.map((x) => x.path))
-      })
+    void listMediaItems({ kind: 'photo', limit: 300, sort: 'recent' })
+      .then((r) => setPickPool(r.items))
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setPickPoolBusy(false))
   }, [coverPickOpen, pickLayer, pickPool, pickPoolBusy, onError])
@@ -1894,32 +1853,39 @@ export function SeriesDetail(props: {
               {t('media.series.tabIntro')}
             </button>
             {/* BUG-694（用户 2026-11-02 第 2 条）：**多选播放移到 Tab 行右端**（用户红框位置）。
-                高度 = Tab 行高（`h-full`），不靠 `size` token 猜 —— 用户「注意高度」。
-                为什么不再放标题行：标题行是**剧名**的地盘（BUG-605 让标题独占一行），
-                动作与它同行会让剧名可用宽度随按钮文案变化；Tab 行本来就是「切换视图 +
-                对当前视图的操作」，播放入口在这里与「选集」同组，读者不用跨行找。
-                形态仍是 `primary` 实心（一屏唯一主操作，`buttons.md` §4），
-                多选态换成「退出多选」`secondary` —— 同一位置同一尺寸，不新增第二颗主按钮。
+                BUG-718（用户 2026-11-02 第 2 条复报）：「多选播放 样式导致高度和左边不一致,
+                要求和 TAB 采用相同样式高度,位置. 是否需要背景(绿),需要评估.」
+
+                上一版用 `Button variant=primary`（实心绿 + `size=sm`）—— 实测高度与 Tab 不等、
+                左边界也与 Tab 不在同一基线，整行读成「Tab 后面跟了一颗按钮」。
+                **评估结论：不要绿底。** 三条理由：
+                  ① Tab 行表达的是「我在看哪一屏」，行内出现实心主按钮会让同一行有两种控件外观
+                     （`tabs.md` T1/T2 禁止）；
+                  ② 多选播放不是这一屏唯一的主动作 —— 左栏 `series-play-all` 才是播放主入口，
+                     这里再用 `primary` 等于一屏两颗主按钮（`buttons.md` §4）；
+                  ③ 用户明确要求「和 Tab 相同样式」⇒ 同款式 = 无底色无边框。
+
+                现在它与 Tab 共用同一套外观（原生 button、`h-full`、`border-b-2` 透明、
+                12px、hover 只改文字色），差别只有「右侧贴边 + 带图标」。
+                多选态换成「退出多选」，同一位置同一尺寸，不新增第二颗主按钮。
                 Tab 本身**不走按钮标准**，见 `docs/standards/tabs.md`。 */}
             {playEps.length > 0 ? (
               <span className="ml-auto flex h-full items-center">
                 {selectMode ? (
-                  <Button
-                    variant={TONE_VARIANT.secondary}
-                    size="sm"
-                    className="h-full shrink-0 gap-1"
+                  <button
+                    type="button"
+                    className="flex h-full items-center gap-1 border-b-2 border-transparent text-[12px] text-muted hover:text-fg-mid"
                     onClick={exitSelectMode}
                     title={t('media.series.selectExitHint')}
                     data-testid="series-multi-exit"
                   >
                     <X className="h-3.5 w-3.5" />
                     {t('media.series.selectExit')}
-                  </Button>
+                  </button>
                 ) : (
-                  <Button
-                    variant={TONE_VARIANT.primary}
-                    size="sm"
-                    className="h-full shrink-0 gap-1"
+                  <button
+                    type="button"
+                    className="flex h-full items-center gap-1 border-b-2 border-transparent text-[12px] text-muted hover:text-fg-mid"
                     onClick={() => {
                       setPickedEp(new Set())
                       setSelectMode(true)
@@ -1929,7 +1895,7 @@ export function SeriesDetail(props: {
                   >
                     <ListChecks className="h-3.5 w-3.5" />
                     {t('media.series.multiPlay')}
-                  </Button>
+                  </button>
                 )}
               </span>
             ) : null}
@@ -2316,40 +2282,15 @@ export function SeriesDetail(props: {
                       {t('media.series.episodeIndex', { n: ep.episodeNo })}
                     </span>
                     {/* BUG-697（用户 2026-11-02 第 4 条）：**播放状态灯**（替代 BUG-637 的单颗红点）。
-                        一集一个点，四档见 `episodePlayState`。行内只放「灯」不放文字
-                        （列表要能一行扫完），完整说法进 `title`。
+                        BUG-721：判据与渲染是 `./episodePlayState` 的唯一实现 ——
+                        播放页右栏列表用同一个组件（同一份事实不能有两份答案）。
                         `data-state` / `data-cached` 是验收锚点，别改语义。 */}
-                    {(() => {
-                      const st = episodePlayState(ep)
-                      const cached = hasMediaBytes(ep) ? '1' : '0'
-                      const tone =
-                        st === 'playable'
-                          ? 'bg-emerald-500'
-                          : st === 'processing'
-                            ? 'bg-blue-400 animate-pulse'
-                            : st === 'error'
-                              ? 'bg-destructive'
-                              : 'bg-border'
-                      const hint =
-                        st === 'playable'
-                          ? t('media.episode.statePlayable', undefined, '可直接播放')
-                          : st === 'processing'
-                            ? t('media.episode.stateProcessing', undefined, '处理中')
-                            : st === 'error'
-                              ? transcodeFail[ep.itemId] !== undefined
-                                ? t('media.episode.transcodeFailed', undefined, '转码失败')
-                                : t('media.episode.stateError', undefined, '出问题')
-                              : t('media.episode.stateMissing', undefined, '待处理')
-                      return (
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone}`}
-                          title={hint}
-                          data-testid="episode-play-state"
-                          data-state={st}
-                          data-cached={cached}
-                        />
-                      )
-                    })()}
+                    <EpisodePlayStateDot
+                      ep={ep}
+                      transcodeFail={transcodeFail}
+                      cacheTasks={cacheTasks}
+                      anchor="detail"
+                    />
                     <span className="min-w-0 flex-1" />
                     <span className="flex flex-row-reverse items-center gap-1.5">
                     {/*
@@ -2592,7 +2533,10 @@ export function SeriesDetail(props: {
                   「标题行左边界 = 卡片左边界」，不是「标题看起来靠左」。
                   BUG-664 红框 3：编辑本集移到本行右端（红框 3 标在标题行右端的空位），
                   动作条因此回归**一行**。 */}
-              <div data-zone="header" className="flex min-w-0 flex-wrap items-center gap-2">
+              {/* BUG-719：标题行**恒单行** —— 无 `flex-wrap`。
+                  标题 `flex-1 truncate`（`min-w-0` 保证能在 flex 里真收缩），
+                  其余成员一律 `shrink-0`。任何「可长可短」的内容都不许进这一行。 */}
+              <div data-zone="header" className="flex min-w-0 items-center gap-2">
                 {/*
                   BUG-610（框 7）：**详情标题 = 入库标题**。
                   用户 2026-10-30 原话：「标题显示不对,详情标题不应该显示上面内容,
@@ -2610,74 +2554,11 @@ export function SeriesDetail(props: {
                 >
                   {cur.title || t('media.episode.untitled', undefined, '未命名')}
                 </h3>
-                {/* BUG-637：转码失败徽标 + 重建入口（只在探到失败时出现）。
-                    「一直无法缓存」的可见化：用户不必再靠反复点击去猜。
-                    BUG-653：补「第几次 / 下次什么时候自动重试」——
-                    只说「转码失败」等于宣判死刑，而引擎其实在按退避阶梯自己重试。 */}
-                {transcodeFail[cur.itemId] !== undefined ? (
-                  <span
-                    className="flex shrink-0 items-center gap-1 rounded border border-destructive/50 bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive"
-                    title={transcodeFail[cur.itemId]?.reason || undefined}
-                    data-testid="episode-transcode-failed"
-                    data-attempts={transcodeFail[cur.itemId]?.attempts || 0}
-                    data-retry-at={transcodeFail[cur.itemId]?.retryAt || 0}
-                  >
-                    <AlertTriangle className="h-3 w-3" />
-                    {t('media.episode.transcodeFailed', undefined, '转码失败')}
-                    {(transcodeFail[cur.itemId]?.attempts || 0) > 0 ? (
-                      <span data-testid="episode-transcode-attempts">
-                        {t('media.episode.transcodeAttempts', {
-                          n: transcodeFail[cur.itemId]?.attempts || 0,
-                        })}
-                      </span>
-                    ) : null}
-                    {/* BUG-710 C2：原因必须**直出**，不能只藏在 title 里。
-                        只写「转码失败」等于告诉用户「这条死了」，而他真正需要的是
-                        ffmpeg 那句有效错误（编码不支持 / 源文件缺失 / 磁盘满）。 */}
-                    {transcodeFail[cur.itemId]?.reason ? (
-                      <span
-                        className="max-w-[260px] truncate text-destructive/80"
-                        title={transcodeFail[cur.itemId]?.reason || undefined}
-                        data-testid="episode-transcode-reason"
-                      >
-                        {transcodeFail[cur.itemId]?.reason}
-                      </span>
-                    ) : null}
-                    {/* BUG-710 C1：用尽自动重试 ⇒ 明说「停了」，不再显示一个永远在滚的时间。 */}
-                    {transcodeFail[cur.itemId]?.exhausted ? (
-                      <span
-                        className="font-medium"
-                        data-testid="episode-transcode-exhausted"
-                      >
-                        {t('media.episode.transcodeExhausted', undefined, '已停止自动重试')}
-                      </span>
-                    ) : (transcodeFail[cur.itemId]?.retryAt || 0) > 0 ? (
-                      <span
-                        className="text-destructive/80"
-                        data-testid="episode-transcode-retry-at"
-                      >
-                        {t('media.episode.transcodeRetryAt', {
-                          time: new Date((transcodeFail[cur.itemId]?.retryAt || 0) * 1000)
-                            .toLocaleTimeString(undefined, {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            }),
-                        })}
-                      </span>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void rebuildTranscode()
-                      }}
-                      className="ml-1 rounded bg-destructive/15 px-1 py-0.5 text-[10px] hover:bg-destructive/25"
-                      data-testid="episode-transcode-reset"
-                    >
-                      {t('media.episode.transcodeRebuild', undefined, '重建缓存')}
-                    </button>
-                  </span>
-                ) : null}
+                {/* BUG-719（用户 2026-11-02 第 1 条）：转码失败徽标**不在标题行**。
+                    原实现把含 ffmpeg 原文的徽标挂在这条标题行里，原文一长就把整行
+                    `flex-wrap` 折成两行、标题换行、右栏节奏全乱。信息层级错了：
+                    标题行只回答「这一集是什么」，失败详情是「为什么播不了」，
+                    必须独占一行（见下方 `episode-transcode-banner`）。 */}
                 {/*
                   用户 2026-11-02 第 3 条：「标题时间 来源 编号优化，时间属于播放栏，
                   左下角播放缺少时间显示。编号不需要。来源属于特种表示，需要优化。
@@ -2721,6 +2602,75 @@ export function SeriesDetail(props: {
                   {t('media.episode.editMeta')}
                 </Button>
               </div>
+
+              {/* BUG-637 / BUG-653 / BUG-710 C1-C2 的内容，位置由 BUG-719 修正：
+                  转码失败**独占一行**（标题行下方），不再挤进标题行。
+                  行内是「状态 + 原因 + 处置」三段：原因 `min-w-0 flex-1 truncate`
+                  吃掉剩余宽度并省略（全文在 `title`），处置按钮 `shrink-0` 恒可见 ——
+                  长 stderr 只会让原因被截断，不会把这一行撑破，更不会波及标题。 */}
+              {transcodeFail[cur.itemId] !== undefined ? (
+                <div
+                  className="flex min-w-0 items-center gap-1.5 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive"
+                  data-testid="episode-transcode-banner"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span className="shrink-0 font-medium" data-testid="episode-transcode-failed"
+                    data-attempts={transcodeFail[cur.itemId]?.attempts || 0}
+                    data-retry-at={transcodeFail[cur.itemId]?.retryAt || 0}
+                  >
+                    {t('media.episode.transcodeFailed', undefined, '转码失败')}
+                  </span>
+                  {(transcodeFail[cur.itemId]?.attempts || 0) > 0 ? (
+                    <span className="shrink-0" data-testid="episode-transcode-attempts">
+                      {t('media.episode.transcodeAttempts', {
+                        n: transcodeFail[cur.itemId]?.attempts || 0,
+                      })}
+                    </span>
+                  ) : null}
+                  {/* BUG-710 C2：原因必须**直出**，不能只藏在 title 里。
+                      只写「转码失败」等于告诉用户「这条死了」，而他真正需要的是
+                      ffmpeg 那句有效错误（编码不支持 / 源文件缺失 / 磁盘满）。 */}
+                  {transcodeFail[cur.itemId]?.reason ? (
+                    <span
+                      className="min-w-0 flex-1 truncate text-destructive/80"
+                      title={transcodeFail[cur.itemId]?.reason || undefined}
+                      data-testid="episode-transcode-reason"
+                    >
+                      {transcodeFail[cur.itemId]?.reason}
+                    </span>
+                  ) : (
+                    <span className="min-w-0 flex-1" />
+                  )}
+                  {/* BUG-710 C1：用尽自动重试 ⇒ 明说「停了」，不再显示一个永远在滚的时间。 */}
+                  {transcodeFail[cur.itemId]?.exhausted ? (
+                    <span className="shrink-0 font-medium" data-testid="episode-transcode-exhausted">
+                      {t('media.episode.transcodeExhausted', undefined, '已停止自动重试')}
+                    </span>
+                  ) : (transcodeFail[cur.itemId]?.retryAt || 0) > 0 ? (
+                    <span className="shrink-0 text-destructive/80" data-testid="episode-transcode-retry-at">
+                      {t('media.episode.transcodeRetryAt', {
+                        time: new Date((transcodeFail[cur.itemId]?.retryAt || 0) * 1000)
+                          .toLocaleTimeString(undefined, {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          }),
+                      })}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void rebuildTranscode()
+                    }}
+                    className="ml-0.5 shrink-0 rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] hover:bg-destructive/25"
+                    data-testid="episode-transcode-reset"
+                  >
+                    {t('media.episode.transcodeRebuild', undefined, '重建缓存')}
+                  </button>
+                </div>
+              ) : null}
+
               <div className="flex items-stretch gap-3" data-testid="episode-focus-top">
                 {/* BUG-608 / 用户 2026-10-31 第 4、7 条（图 2.2）：
                     框的高度按**固定预算**给（300px），宽度由**这一集实际画面的
@@ -3555,13 +3505,13 @@ export function SeriesDetail(props: {
               ) : null}
             </div>
 
-            {/* 层（C2）：层序固定，同层不混入另一层的条目。 */}
+            {/* 层（C2）：层序固定，同层不混入另一层的条目。
+                BUG-717：只剩两层 —— 「其他图片」是一类，不按路径再拆。 */}
             <div className="mb-2 flex flex-wrap items-center gap-1" data-testid="series-cover-layers">
               {(
                 [
                   ['series', 'media.series.coverLayerSeries'],
                   ['others', 'media.series.coverLayerOthers'],
-                  ['roots', 'media.series.coverLayerRoots'],
                 ] as const
               ).map(([key, label]) => (
                 <button
