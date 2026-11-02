@@ -8514,7 +8514,7 @@ impl Store {
                 edit.season.unwrap_or(cur_season),
                 edit.episode_no.unwrap_or(cur_no),
             );
-            self.place_episode_in_slot(series_id, episode_id, (cur_season, cur_no), to)
+            self.place_episode_in_slot(series_id, episode_id, (cur_season, cur_no), to, false)
                 .await?;
             Ok(true)
         }
@@ -8587,7 +8587,7 @@ impl Store {
             }
 
             let target = if up { no - 1 } else { no + 1 };
-            self.place_episode_in_slot(series_id, episode_id, (season, no), (season, target))
+            self.place_episode_in_slot(series_id, episode_id, (season, no), (season, target), true)
                 .await
         }
         .await;
@@ -8604,8 +8604,17 @@ impl Store {
         }
     }
 
-    /// 把一条分集放到指定槽位；目标槽若被同剧另一条占用则**对调**两者槽位。
-    /// 调用方必须已处于事务内。
+    /// 把一条分集放到指定槽位。
+    ///
+    /// `allow_swap` 决定目标槽被同剧另一条占用时的行为 —— **两种语义不能混用**：
+    ///
+    /// - `true`（上移 / 下移）：用户**显式移动一格**，他要的就是「4 再上移和 3 互换」
+    ///   （用户 2026-11-02 第 5 条原话）⇒ 对调两条的槽位。
+    /// - `false`（手工改集号）：用户说的是「把这一条放到第 N 位」，**没有要求动别人**。
+    ///   隐式对调会改写一条他根本没编辑的记录 —— BUG-720（用户 2026-11-02 第 5 条复报）：
+    ///   「8(X) 已知存在, 修改为 1(正确号)」时系统回「保存后两集将对调」，用户判定
+    ///   「这部分逻辑完全错误，当成正确逻辑处理」。撞号就该**拒绝**并说清是谁占着，
+    ///   让用户自己决定先改哪一条，而不是替他换位置。
     ///
     /// 为什么需要「哨兵」：`UNIQUE(series_id, season, episode_no)` 是**立即**约束，
     /// 两条 UPDATE 必然在中途撞车（第一条写下去时第二条还占着目标槽）。
@@ -8617,6 +8626,7 @@ impl Store {
         episode_id: i64,
         from: (i64, i64),
         to: (i64, i64),
+        allow_swap: bool,
     ) -> libsql::Result<bool> {
         if from == to {
             return Ok(false);
@@ -8631,6 +8641,13 @@ impl Store {
         match occupant {
             Some(o) => {
                 let other_id: i64 = o.get(0)?;
+                // 手工改号撞号 ⇒ 拒绝，且不写任何一条（事务由调用方回滚）。
+                if !allow_swap {
+                    return Err(libsql::Error::Misuse(format!(
+                        "S{}E{} 已被本剧另一条分集占用（episode #{}），请先把它改成别的号",
+                        to.0, to.1, other_id
+                    )));
+                }
                 let sentinel: i64 = self
                     .count_one(
                         "SELECT COALESCE(MIN(episode_no), 1) - 1 FROM media_episode WHERE series_id = ?1",
@@ -10989,6 +11006,63 @@ mod tests {
             !s.move_episode(e5, false).await.unwrap(),
             "最后一集下移应返回 false（下移只对调、不延长集号）"
         );
+    }
+
+    /// BUG-720（用户 2026-11-02 第 5 条复报）：「8(X) 已知存在, 修改为 1(正确号).
+    /// 这部分逻辑完全错误, 当成正确逻辑处理」。
+    ///
+    /// 手工改集号撞号 ⇒ **拒绝**，两条记录都不动。
+    /// 旧实现走 `place_episode_in_slot` 的对调分支：用户把 8 改成 1，系统把原本在 1 号位
+    /// 的那条挪到 8 号位 —— 替他改了一条他没编辑的记录。用户判定这是「错误逻辑侵入
+    /// 正确逻辑」。对调只保留给**显式移动**（上一条测试钉住）。
+    ///
+    /// 反向变异：把 `place_episode_in_slot` 的 `allow_swap` 传回 `true` ⇒ ① 的
+    /// `is_err()` 立刻失败（改成了 Ok，且两条被互换）。
+    #[tokio::test]
+    async fn update_episode_rejects_slot_collision_without_swapping() {
+        let s = Store::open(tmp_db("episode_slot_conflict")).await.unwrap();
+        let mut items = Vec::new();
+        for i in 0..2 {
+            items.push(
+                s.upsert_media_item(
+                    "tg",
+                    &format!("sc:{i}"),
+                    &format!("c{i}"),
+                    "video",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let sid = s.create_series("SC", None, "series", None, None).await.unwrap();
+        let e1 = s.add_episode(sid, items[0], 1, 1).await.unwrap();
+        let e8 = s.add_episode(sid, items[1], 1, 8).await.unwrap();
+
+        let edit_no = |no: i64| EpisodeEdit {
+            title: None,
+            description: None,
+            season: None,
+            episode_no: Some(no),
+            episode_no_end: None,
+            skip_segments: None,
+            poster_item_id: None,
+        };
+
+        // ① 8 → 1（1 已被另一条占）⇒ 报错，且两条槽位都没变
+        let err = s.update_episode(e8, &edit_no(1)).await;
+        let msg = format!("{}", err.expect_err("撞号必须报错，不能静默对调"));
+        assert!(msg.contains("已被本剧另一条"), "错误消息应说清是撞号：{msg}");
+        assert_eq!(episode_no_of(&s, e1).await, 1, "被占的那条不得被换位");
+        assert_eq!(episode_no_of(&s, e8).await, 8, "本条不得被挪动");
+
+        // ② 8 → 2（空槽）⇒ 正常落号
+        assert!(s.update_episode(e8, &edit_no(2)).await.unwrap(), "空槽应落号成功");
+        assert_eq!(episode_no_of(&s, e8).await, 2);
+        assert_eq!(episode_no_of(&s, e1).await, 1, "空槽落号不得影响其它条目");
     }
 
     /// 实测（BUG-126 规格第 3 条的前提）：`media_episode.item_id` **没有**全表唯一约束 ——

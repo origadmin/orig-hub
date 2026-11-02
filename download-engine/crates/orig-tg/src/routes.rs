@@ -9532,8 +9532,13 @@ async fn recache_series_missing(
 
 /// `PATCH /api/media/episodes/:id` — 改单集标题 / 介绍 / 集号 / 季号。
 ///
-/// 集号允许任意值（2、3…不必从 1 连续）；目标槽被同剧另一条占用时后端**对调**两条
-/// 的槽位（见 `Store::update_episode`）—— 故不会因为「号重复」而 409。
+/// 集号允许任意值（2、3…不必从 1 连续）。
+///
+/// **手工改集号撞号 ⇒ 409，不对调**（BUG-720，用户 2026-11-02 第 5 条）：
+/// 「8(X) 已知存在, 修改为 1(正确号)」时旧实现回「保存后两集将对调」并真的换了位置
+/// —— 用户判定「这部分逻辑完全错误，当成正确逻辑处理」。改号只该动**这一条**；
+/// 目标槽被占就是冲突，把「谁占着」告诉用户，由他决定先改哪一条。
+/// 对调只保留给**显式移动**（上移 / 下移，见 `move_media_episode`）。
 async fn patch_media_episode(
     State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
@@ -9553,11 +9558,12 @@ async fn patch_media_episode(
             "season must be >= 1",
         ));
     }
-    let ok = st
-        .store
-        .update_episode(id, &body)
-        .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let ok = st.store.update_episode(id, &body).await.map_err(|e| match e {
+        // 撞号是**用户可修正的输入冲突**，不是服务端故障 ⇒ 409，并把
+        // 「哪个号被哪一条占着」原样带回（消息由 `place_episode_in_slot` 生成）。
+        libsql::Error::Misuse(m) => ApiError::new(StatusCode::CONFLICT, &m),
+        other => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &other.to_string()),
+    })?;
     if !ok {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "episode not found"));
     }

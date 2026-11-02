@@ -64,33 +64,28 @@ export function EpisodeEditPanel(props: {
   const [slotsOpen, setSlotsOpen] = useState(false)
 
   /**
-   * BUG-460：撞号预告。后端在目标槽被占用时**对调**两条（见 `save` 注释），
-   * 但原 UI 完全没有表达 ⇒ 用户只能保存后才发现两集换了位置。
-   * 这里只做**提示**，不拦提交（对调是后端已能正确处理的行为，拦下反而是假报错）。
+   * BUG-720（用户 2026-11-02 第 5 条复报）：「8(X) 已知存在, 修改为 1(正确号).
+   * 这部分逻辑完全错误, 当成正确逻辑处理」。
    *
-   * BUG-720（用户 2026-11-02 第 5 条）：「1~9 的问题仍然没有解决，显示
-   * `S1E1 已被本剧另一集占用：保存后两集将对调`。之前逻辑强调过无数次了。」
+   * 上一版（BUG-460 选项 B / BUG-720）把「目标槽被占」渲染成**预告对调**
+   * 「保存后两集将对调」—— 那是**替用户动了他没编辑的那条记录**：
+   * 用户要把这条放到 1 号位，系统却把原本在 1 号位的那条挪到 8 号位。
+   * 用户判定这是「错误逻辑侵入正确逻辑」，而「对调」本来就不是他要求的。
    *
-   * 根因是**判据缺了「改过号」这个前提**，于是面板一打开就报错：
-   *   - 没改号时，「目标槽」就是**我自己现在的槽**。此时若数据里另有一条同槽
-   *     （重复槽位，历史脏数据），旧判据把它读成「你要去撞别人」，
-   *     可 `place_episode_in_slot` 第一行就是 `if from == to { return Ok(false) }`
-   *     —— 保存根本不会对调。提示说的是**不会发生的事**。
-   *   - 用户于是读作「这一集被另一集占着、怎么改都改不掉」，也就是他说的「无法修复」。
+   * 现在：**改号撞号 = 冲突 = 不能保存**。提示说清是谁占着，由用户决定先改哪一条。
+   * 对调只保留在**显式移动**（上移 / 下移，`episode-move-up` / `episode-move-down`）
+   * —— 那是用户 2026-11-02 亲口要的「4 再上移和 3 互换」。
    *
-   * 现在分两件事，各自只说自己：
-   *   · `slotConflict`（改过号 + 目标槽被另一条占）⇒ 保存会**对调**（真事实，预告）；
-   *   · `slotDuplicated`（**本集现在**的槽位在数据里重复）⇒ 数据重复（真事实，不提前提对调）。
+   * `slotDirty` 前置仍然必要：没改号时「目标槽」就是自己现在的槽，
+   * 拿它去查占用者毫无意义（而且会把自己算成占用者）。
    */
   const slotDirty = Number(season) !== ep.season || Number(no) !== ep.episodeNo
-  const slotConflict =
-    slotDirty &&
-    props.series.episodes.some(
-      (e) => e.id !== ep.id && e.season === Number(season) && e.episodeNo === Number(no),
-    )
-  const slotDuplicated = props.series.episodes.some(
-    (e) => e.id !== ep.id && e.season === ep.season && e.episodeNo === ep.episodeNo,
-  )
+  const slotOccupant = slotDirty
+    ? (props.series.episodes.find(
+        (e) => e.id !== ep.id && e.season === Number(season) && e.episodeNo === Number(no),
+      ) ?? null)
+    : null
+  const slotConflict = slotOccupant !== null
 
   /**
    * 保存本集：**标题 + 介绍 + 槽位**一次提交。
@@ -101,9 +96,9 @@ export function EpisodeEditPanel(props: {
    * 回落到「S1E3」这类槽位标签。清空时下发 `null`（= 显式清空）：此前下发空串会被引擎
    * 按「不改」处理，表现为「保存了但没变」。
    *
-   * 集号允许任意值（2、3…不必从 1 连续）；若目标槽已被同剧另一条占用，后端对调两条的
-   * 槽位 —— 所以这里不做「号是否重复」的客户端校验，那会把后端已经能正确处理的情形
-   * 变成假报错。只挡明显非法的输入（空/非正整数）。
+   * 集号允许任意值（2、3…不必从 1 连续）。目标槽被同剧另一条占用时**不提交**
+   * （BUG-720：后端返回 409，见 `update_episode`）—— 撞号是冲突，不是「帮你换位」。
+   * 只挡明显非法的输入（空/非正整数）。
    *
    * 合集区间终点（`episodeNoEnd`）随本次提交一起下发 —— 两集合装在一个文件里的分集
    * 此前只能改起点，这里是它唯一的编辑入口（BUG-153）。
@@ -113,6 +108,11 @@ export function EpisodeEditPanel(props: {
     const n = Number(no)
     if (!Number.isInteger(s) || s < 1 || !Number.isInteger(n) || n < 1) {
       onError(t('media.episode.errSlot'))
+      return
+    }
+    // BUG-720：撞号直接拦下（按钮已 disabled，这里是键盘提交/竞态的第二道闸）。
+    if (slotConflict) {
+      onError(t('media.episode.slotTaken', { season, no }))
       return
     }
     /*
@@ -275,16 +275,13 @@ export function EpisodeEditPanel(props: {
         <HintBubble text={t('media.episode.endHintRow')} />
       </div>
 
-      {/* BUG-460 / BUG-720：撞号预告（只提示，不拦提交 —— 后端对调是既定行为）。
-          只有「**改过号**且目标槽被另一条占」才预告对调；没改号时目标槽就是自己，
-          谈「被占用」是假信息（后端 `from == to` 直接返回，不对调）。 */}
+      {/* BUG-720：撞号 = 冲突 = 不能保存。
+          旧文案「保存后两集将对调」是**替用户动了他没编辑的那条**（把原本在 1 号位的
+          那条挪到 8 号位）—— 用户判定为「错误逻辑侵入正确逻辑」。现在只说事实：
+          这个号被谁占着、要怎么做才能保存。 */}
       {slotConflict ? (
         <p className="text-[10px] leading-relaxed text-amber-500" data-testid="episode-slot-conflict">
           {t('media.episode.slotTaken', { season, no })}
-        </p>
-      ) : slotDuplicated ? (
-        <p className="text-[10px] leading-relaxed text-amber-500" data-testid="episode-slot-duplicated">
-          {t('media.episode.slotDuplicated', { season: ep.season, no: ep.episodeNo })}
         </p>
       ) : null}
 
@@ -500,7 +497,11 @@ export function EpisodeEditPanel(props: {
         <Button
           size="sm"
           className="h-6 px-2.5 text-[11px]"
-          disabled={busy}
+          /* BUG-720：撞号时**不允许提交** —— 目标槽被占是冲突，不是「保存后帮你换位」。
+             后端同口径（`update_episode` 撞号返回 409），这里禁用只是提前把话说清，
+             避免用户点一下才吃到一个错误。 */
+          disabled={busy || slotConflict}
+          title={slotConflict ? t('media.episode.slotTaken', { season, no }) : undefined}
           onClick={() => void save()}
           data-testid="episode-save"
         >
