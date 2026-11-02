@@ -155,6 +155,7 @@ function SeriesFact(props: { label: string; value: string | number; mono?: boole
 }
 
 import {
+  appendEpisodes,
   attachEpisodeSource,
   fetchItemFormat,
   listCoverCandidates,
@@ -1382,6 +1383,19 @@ export function SeriesDetail(props: {
   const detachSource = (epId: number, itemId: number) =>
     applyChange(() => detachEpisodeSource(epId, itemId))
 
+  /**
+   * 拆出来源为新集（BUG-738）：把某条备用源从当前集**摘除**，再作为**连续集号的新集**
+   * 追加进同一部剧。复用既有端点、不新增后端：
+   *   `detachEpisodeSource`（只摘关联，条目留库）→ `appendEpisodes`（按连续集号追加为独立新集）。
+   * 两步必须顺序执行：先摘后追加，否则条目仍挂在旧集时后端会因「同一 item 已在某集」拒。
+   * 主版本（`cur.itemId`）是集本身、拆出无意义，故该动作只挂在备用源行。
+   */
+  const extractSource = (epId: number, itemId: number) =>
+    applyChange(async () => {
+      await detachEpisodeSource(epId, itemId)
+      await appendEpisodes(detail.id, [itemId], cur?.season ?? 1)
+    })
+
   const gotoItem = (ep: MediaEpisode) => {
     if (props.onGotoItem) props.onGotoItem(ep.itemId)
     else onError(t('media.episode.recacheQueued'))
@@ -1448,14 +1462,22 @@ export function SeriesDetail(props: {
   const srcLocalCount = detail.episodes.filter((ep) => !ep.source || ep.source === 'local').length
   const srcTgCount = detail.episodes.filter((ep) => ep.source === 'tg').length
 
-  /** 当前聚焦集的本集图组帧：集图（poster）为底 + 挂图（images）依次入列 */
+  /**
+   * 当前聚焦集的本集图组帧：**只收真实图片**（挂图），不含视频原始抽帧。
+   *
+   * BUG-739：原先把 `cur.poster`（机器生成的抽帧/缩略图缓存，对视频即原始帧）当图组首帧，
+   * 而灯箱 `openEpisodeLightbox` 只索引 `ep.images` —— 两处下标错位一帧（点 raw 帧开灯箱
+   * 却显示挂图首张）。且视频原始帧本就不该出现在「图片集」：它只在视频框（`focusProbe`
+   * 抽帧区，BUG-608/709）且「无显示图时才显示」。故图组帧仅取 `cur.images`，照片集无挂图时
+   * 走 `mediaItemUrl(cur.itemId)` 兜底（照片本身是图片，正确）；视频集无挂图时为空 → 区块按
+   * BUG-350 不渲染，视频框仍显示抽帧。
+   */
   const focusFrames: DeckFrame[] = cur
     ? [
-        ...(cur.poster ? [{ src: cur.poster }] : []),
         ...(cur.images ?? []).map((img) => ({
           src: img.poster ?? mediaItemUrl(img.itemId),
         })),
-        ...(!cur.poster && !(cur.images ?? []).length && isPhotoEpisode(cur)
+        ...(!(cur.images ?? []).length && isPhotoEpisode(cur)
           ? [{ src: mediaItemUrl(cur.itemId) }]
           : []),
       ]
@@ -3360,6 +3382,14 @@ export function SeriesDetail(props: {
                                 data-testid="episode-source-switch"
                               >
                                 {t('media.episode.switchPrimary')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => extractSource(cur.id, s.itemId)}
+                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                data-testid="episode-source-extract"
+                              >
+                                {t('media.episode.extractSource')}
                               </button>
                               <button
                                 type="button"

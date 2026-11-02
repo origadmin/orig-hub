@@ -2123,7 +2123,9 @@ export function TgPanel(
    */
   const doBackfill = async (channelId: number) => {
     if (backfillBusy) return
-    if (!backfillDate) {
+    // BUG-740：文本输入占位符为项目约定 `YYYY-MM-DD`，提交前按契约格式校验
+    // （原生 date 输入的本地化提示串不可控，已改为受控文本输入）。
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(backfillDate)) {
       setError(t('tg.backfillInvalidDate'))
       return
     }
@@ -2706,8 +2708,11 @@ export function TgPanel(
                             </label>
                             <input
                               id={`tg-backfill-date-${ch.id}`}
-                              type="date"
+                              type="text"
+                              inputMode="numeric"
+                              placeholder="YYYY-MM-DD"
                               data-testid="tg-monitor-backfill-date"
+                              aria-label={t('tg.backfillDateLabel')}
                               value={backfillDate}
                               onChange={(e) => setBackfillDate(e.target.value)}
                               className="h-9 min-w-0 flex-1 rounded-md border border-border-subtle bg-surface px-2 text-[13px] text-fg-strong"
