@@ -1454,5 +1454,6 @@
   "about.pluginUnknown": "未知",
   "about.pluginActiveOfTotal": "{active}/{total} 在传",
   "about.pluginTotal": "{total} 项",
-  "about.pluginsRuntime": "运行状态"
+  "about.pluginsRuntime": "运行状态",
+  "media.skipSegmentNoDuration": "时长未知，无法显示时间轴（可直接输入 秒 或 mm:ss）"
 }

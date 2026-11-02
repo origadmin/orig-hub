@@ -4,6 +4,7 @@ import { detachEpisodeImage, mediaItemUrl, patchEpisode } from '../../api/media'
 import type { MediaEpisode, MediaSeriesDetail } from '../../api/media'
 import { useTranslation } from '../../i18n'
 import { HintBubble } from './HintBubble'
+import { SkipSegmentEditor, parseTimecode } from './SkipSegmentEditor'
 
 /**
  * 单集编辑面板：**标题 + 介绍 + 槽位（季号/集号/结束集号）一次提交**。
@@ -151,8 +152,14 @@ export function EpisodeEditPanel(props: {
       const sRaw = g.start.trim()
       const eRaw = g.end.trim()
       if (sRaw === '' && eRaw === '') continue // 完全空行：忽略
-      const s = sRaw === '' ? 0 : Number(sRaw)
-      const e = eRaw === '' ? TO_END : Number(eRaw)
+      const sNum = sRaw === '' ? 0 : parseTimecode(sRaw)
+      const eNum = eRaw === '' ? TO_END : parseTimecode(eRaw)
+      if (sNum == null || eNum == null) {
+        skipInvalid = true
+        break
+      }
+      const s = Math.round(sNum)
+      const e = Math.round(eNum)
       if (!Number.isFinite(s) || !Number.isInteger(s) || s < 0
         || !Number.isFinite(e) || !Number.isInteger(e) || e < 0) {
         skipInvalid = true
@@ -420,78 +427,12 @@ export function EpisodeEditPanel(props: {
       <div className="flex flex-col gap-1">
         <span className="text-[11px] font-medium text-fg-mid">{t('player.skipSegment')}</span>
         <span className="text-[10px] text-muted">{t('player.skipSegmentHint')}</span>
-        <div className="flex flex-col gap-2">
-          {skipSegments.map((g, idx) => (
-            <div key={idx} className="flex items-end gap-2">
-              <label className="flex flex-col gap-1 text-[11px] text-muted">
-                <span>{t('player.skipStart')}</span>
-                <input
-                  /* BUG-634：与剧集「年份」同一个病 —— `type="number"` 的原生 spinner
-                     把 96px 的框挤成「数字 + 上下箭头」两截。改文本 + 数字键盘，
-                     只过滤非数字/非小数点字符，提交前仍有数值校验。 */
-                  type="text"
-                  inputMode="decimal"
-                  value={g.start}
-                  placeholder="0"
-                  onChange={(e) => {
-                    const next = skipSegments.map((x, i) =>
-                      i === idx ? { ...x, start: e.target.value.replace(/[^\d.]/g, '') } : x,
-                    )
-                    setSkipSegments(next)
-                    setSkipTouched(true)
-                  }}
-                  className="h-7 w-24 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
-                  aria-label={t('player.skipStart')}
-                  data-testid={`episode-skip-start-${idx}`}
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-[11px] text-muted">
-                <span>{t('player.skipEnd')}</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={g.end}
-                  placeholder="∞"
-                  onChange={(e) => {
-                    const next = skipSegments.map((x, i) =>
-                      i === idx ? { ...x, end: e.target.value.replace(/[^\d.]/g, '') } : x,
-                    )
-                    setSkipSegments(next)
-                    setSkipTouched(true)
-                  }}
-                  className="h-7 w-32 text-[11.5px] rounded-md border border-border-subtle bg-surface px-1.5 text-fg-strong"
-                  aria-label={t('player.skipEnd')}
-                  data-testid={`episode-skip-end-${idx}`}
-                />
-              </label>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-[11px]"
-                onClick={() => {
-                  setSkipSegments(skipSegments.filter((_, i) => i !== idx))
-                  setSkipTouched(true)
-                }}
-                aria-label={t('media.skipSegmentRemove')}
-                data-testid={`episode-skip-remove-${idx}`}
-              >
-                {t('media.skipSegmentRemove')}
-              </Button>
-            </div>
-          ))}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 w-28 px-2 text-[11px]"
-            onClick={() => {
-              setSkipSegments([...skipSegments, { start: '', end: '' }])
-              setSkipTouched(true)
-            }}
-            data-testid="episode-skip-add"
-          >
-            {t('media.skipSegmentAdd')}
-          </Button>
-        </div>
+          <SkipSegmentEditor
+            duration={ep.duration ?? null}
+            segments={skipSegments}
+            onChange={setSkipSegments}
+            onTouch={() => setSkipTouched(true)}
+          />
       </div>
 
       <div className="flex justify-end gap-2">

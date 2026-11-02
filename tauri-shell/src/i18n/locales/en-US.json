@@ -1451,5 +1451,6 @@
   "about.pluginUnknown": "unknown",
   "about.pluginActiveOfTotal": "{active}/{total} active",
   "about.pluginTotal": "{total} items",
-  "about.pluginsRuntime": "Runtime status"
+  "about.pluginsRuntime": "Runtime status",
+  "media.skipSegmentNoDuration": "Duration unknown; enter seconds or mm:ss"
 }

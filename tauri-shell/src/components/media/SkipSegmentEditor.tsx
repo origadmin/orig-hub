@@ -1,0 +1,274 @@
+import { useRef, useState } from 'react'
+import { Button } from '../ui/button'
+import { useTranslation } from '../../i18n'
+import { fmtDuration } from '../../lib/tgmedia'
+import { cn } from '../../lib/utils'
+
+/**
+ * 跳过区间编辑器（BUG-753）——**时长标尺 + 实时 mm:ss + 拖拽手柄**。
+ *
+ * ## 为什么不是「雪碧图铺底」
+ *
+ * 雪碧图依赖转码管线（BUG-637/710/714 多处失败），多数视频根本没有图。
+ * 把时间锚点绑在图上 ⇒ 「没图就设不了时间点」。因此本组件把锚点放在**时长本身**：
+ * 有 `duration` 就能画出 0..N 标尺并拖拽；无图也能精确落点。雪碧图只作后续可选增强。
+ *
+ * ## 三件事实，一处生成
+ *
+ * - 输入框接受 `秒` 或 `mm:ss`（如 `120` ≡ `2:00`）；等价性由 `parseTimecode` 保证；
+ * - 框旁恒显 `mm:ss` 读数（`fmtTimecode`），消除「输入 120 到底是几分几秒」；
+ * - 标尺手柄拖拽实时回写**同一段字符串**，文本与手柄双向同步，不另存一份坐标。
+ */
+export function parseTimecode(raw: string): number | null {
+  const s = raw.trim()
+  if (!s) return null
+  if (s.includes(':')) {
+    const parts = s.split(':')
+    let acc = 0
+    for (const p of parts) {
+      const n = Number(p)
+      if (!Number.isFinite(n) || n < 0) return null
+      acc = acc * 60 + n
+    }
+    return acc
+  }
+  const n = Number(s)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+
+/** 秒 → `mm:ss` / `h:mm:ss`；0 显示 `0:00`（`fmtDuration` 对 0 返回空串，这里补上）。 */
+export function fmtTimecode(sec: number | null): string {
+  if (sec == null) return ''
+  return fmtDuration(Math.max(0, sec)) || '0:00'
+}
+
+type Seg = { start: string; end: string }
+
+export function SkipSegmentEditor(props: {
+  /** 真源时长（秒）；未知则只保留文本输入 + 读数，不画标尺。 */
+  duration: number | null
+  segments: Seg[]
+  onChange: (next: Seg[]) => void
+  /** 任一改动都算「碰过」，保存时才会下发（三态之一）。 */
+  onTouch: () => void
+}) {
+  const { t } = useTranslation()
+  const { duration, segments, onChange, onTouch } = props
+  const trackRef = useRef<HTMLDivElement | null>(null)
+  const [drag, setDrag] = useState<{ i: number; edge: 'start' | 'end' } | null>(null)
+  const D = duration && duration > 0 ? duration : null
+
+  const update = (i: number, edge: 'start' | 'end', raw: string) => {
+    const next = segments.map((g, idx) => (idx === i ? { ...g, [edge]: raw } : g))
+    onChange(next)
+    onTouch()
+  }
+
+  const secOf = (s: string) => parseTimecode(s)
+  const endOf = (g: Seg) => {
+    const e = secOf(g.end)
+    return e ?? D ?? 0
+  }
+
+  const secFromClientX = (clientX: number): number => {
+    const el = trackRef.current
+    if (!el || !D) return 0
+    const r = el.getBoundingClientRect()
+    const ratio = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+    return Math.round(ratio * D)
+  }
+
+  const onMove = (clientX: number) => {
+    if (!drag) return
+    const sec = secFromClientX(clientX)
+    const g = segments[drag.i]
+    if (!g) return
+    const s = secOf(g.start) ?? 0
+    const e = endOf(g)
+    if (drag.edge === 'start') {
+      update(drag.i, 'start', String(Math.min(sec, Math.max(0, e - 1))))
+    } else {
+      update(drag.i, 'end', String(Math.max(sec, s + 1)))
+    }
+  }
+
+  const add = () => {
+    onChange([...segments, { start: '', end: '' }])
+    onTouch()
+  }
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="skip-segment-editor">
+      {segments.map((g, i) => {
+        const s = secOf(g.start)
+        const e = secOf(g.end)
+        return (
+          <div key={i} className="flex flex-col gap-1">
+            <div className="flex items-end gap-2">
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                <span>{t('player.skipStart')}</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={g.start}
+                    placeholder="0"
+                    onChange={(ev) => update(i, 'start', ev.target.value)}
+                    className="h-7 w-20 rounded-md border border-border-subtle bg-surface px-1.5 text-[11.5px] text-fg-strong"
+                    aria-label={t('player.skipStart')}
+                    data-testid={`episode-skip-start-${i}`}
+                  />
+                  <span
+                    className="text-[11px] tabular-nums text-fg-mid"
+                    data-testid={`episode-skip-start-clock-${i}`}
+                  >
+                    {fmtTimecode(s) || '0:00'}
+                  </span>
+                </div>
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                <span>{t('player.skipEnd')}</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={g.end}
+                    placeholder="∞"
+                    onChange={(ev) => update(i, 'end', ev.target.value)}
+                    className="h-7 w-20 rounded-md border border-border-subtle bg-surface px-1.5 text-[11.5px] text-fg-strong"
+                    aria-label={t('player.skipEnd')}
+                    data-testid={`episode-skip-end-${i}`}
+                  />
+                  <span
+                    className="text-[11px] tabular-nums text-fg-mid"
+                    data-testid={`episode-skip-end-clock-${i}`}
+                  >
+                    {e == null ? (D ? fmtTimecode(D) : '∞') : fmtTimecode(e)}
+                  </span>
+                </div>
+              </label>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-[11px]"
+                onClick={() => {
+                  onChange(segments.filter((_, idx) => idx !== i))
+                  onTouch()
+                }}
+                aria-label={t('media.skipSegmentRemove')}
+                data-testid={`episode-skip-remove-${i}`}
+              >
+                {t('media.skipSegmentRemove')}
+              </Button>
+            </div>
+          </div>
+        )
+      })}
+
+      {D ? (
+        <div className="flex flex-col gap-1">
+          <div
+            ref={trackRef}
+            className="relative h-11 select-none rounded-md border border-border-subtle bg-surface-2/60"
+            data-testid="episode-skip-track"
+            data-duration={D}
+            onPointerDown={(ev) => {
+              // 点空白处：把最近的手柄拖到该点（就地定位，无需先精确抓到手柄）。
+              const sec = secFromClientX(ev.clientX)
+              let best: { i: number; edge: 'start' | 'end'; d: number } | null = null
+              segments.forEach((g, i) => {
+                const s = secOf(g.start) ?? 0
+                const e = endOf(g)
+                if (Math.abs(sec - s) < (best?.d ?? Infinity)) best = { i, edge: 'start', d: Math.abs(sec - s) }
+                if (Math.abs(sec - e) < (best?.d ?? Infinity)) best = { i, edge: 'end', d: Math.abs(sec - e) }
+              })
+              if (best) {
+                const b = best as { i: number; edge: 'start' | 'end' }
+                setDrag(b)
+                ;(ev.currentTarget as HTMLDivElement).setPointerCapture(ev.pointerId)
+                onMove(ev.clientX)
+              }
+            }}
+            onPointerMove={(ev) => {
+              if (drag) onMove(ev.clientX)
+            }}
+            onPointerUp={() => setDrag(null)}
+            onPointerCancel={() => setDrag(null)}
+          >
+            {segments.map((g, i) => {
+              const s = secOf(g.start) ?? 0
+              const e = endOf(g)
+              const sp = (s / D) * 100
+              const ep = (e / D) * 100
+              return (
+                <div key={`seg-${i}`}>
+                  <div
+                    className="absolute top-2 bottom-2 rounded bg-danger/20"
+                    style={{ left: `${sp}%`, width: `${Math.max(0, ep - sp)}%` }}
+                    aria-hidden="true"
+                  />
+                  {(['start', 'end'] as const).map((edge) => {
+                    const p = edge === 'start' ? sp : ep
+                    return (
+                      <div
+                        key={edge}
+                        role="slider"
+                        aria-label={`${edge === 'start' ? t('player.skipStart') : t('player.skipEnd')} ${i}`}
+                        aria-valuemin={0}
+                        aria-valuemax={D}
+                        aria-valuenow={edge === 'start' ? s : e}
+                        tabIndex={0}
+                        className={cn(
+                          'absolute top-0 bottom-0 w-1.5 -translate-x-1/2 cursor-ew-resize rounded-sm bg-accent',
+                          drag && drag.i === i && drag.edge === edge ? 'ring-2 ring-accent/60' : '',
+                        )}
+                        style={{ left: `${p}%` }}
+                        data-testid={`episode-skip-handle-${edge}-${i}`}
+                        onPointerDown={(ev) => {
+                          ev.stopPropagation()
+                          setDrag({ i, edge })
+                          ;(ev.currentTarget as HTMLDivElement).setPointerCapture(ev.pointerId)
+                        }}
+                        onPointerMove={(ev) => {
+                          if (drag && drag.i === i && drag.edge === edge) onMove(ev.clientX)
+                        }}
+                        onPointerUp={() => setDrag(null)}
+                        onKeyDown={(ev) => {
+                          const step = ev.shiftKey ? 10 : 1
+                          if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+                            ev.preventDefault()
+                            const cur = edge === 'start' ? s : e
+                            const next = Math.max(0, Math.min(D, cur + (ev.key === 'ArrowRight' ? step : -step)))
+                            update(i, edge, String(next))
+                          }
+                        }}
+                      />
+                    )
+                  })}
+                </div>
+              )
+            })}
+          </div>
+          <div className="flex justify-between text-[10px] tabular-nums text-muted">
+            <span>0:00</span>
+            <span data-testid="episode-skip-track-duration">{fmtTimecode(D)}</span>
+          </div>
+        </div>
+      ) : (
+        <p className="text-[10px] text-muted" data-testid="episode-skip-no-duration">
+          {t('media.skipSegmentNoDuration', undefined, '时长未知，无法显示时间轴（可直接输入 秒 或 mm:ss）')}
+        </p>
+      )}
+
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-6 w-28 px-2 text-[11px]"
+        onClick={add}
+        data-testid="episode-skip-add"
+      >
+        {t('media.skipSegmentAdd')}
+      </Button>
+    </div>
+  )
+}
