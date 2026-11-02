@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, ChevronUp, History, Link2, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronUp, History, Link2, Plus, Search } from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
 import { Input } from './ui/input'
@@ -3332,20 +3332,17 @@ export function TgPanel(
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={t('tg.searchPlaceholder')}
-                  className="h-8 pr-8 text-xs"
+                  className="h-8 pr-7 text-xs"
                 />
-                {/* BUG-665 同族：次栏搜索的清除钮原为 12px 文本 `x`（热区约 16×16）。
-                    统一为 lucide 图标 16px + 24×24 热区（page-structure-standard.md §4）。 */}
                 {search ? (
                   <button
                     type="button"
                     onClick={() => setSearch('')}
                     aria-label={t('tg.globalSearchClear')}
-                    title={t('tg.globalSearchClear')}
                     data-testid="tg-group-search-clear"
-                    className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-fg-strong"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1 text-[12px] text-muted hover:bg-surface-2 hover:text-fg-strong"
                   >
-                    <X className="h-4 w-4" aria-hidden="true" />
+                    x
                   </button>
                 ) : null}
               </div>
