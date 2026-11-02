@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
 import { useConnState, CONN_LABEL } from '../store/connState'
@@ -14,16 +14,20 @@ import { fetchDownloads, health } from '../api/daemon'
  * 已含 sources 健康）、/api/health 原始响应，外加连接态 / TG 服务态 / 聚合速度 /
  * 最近错误与提示。来源健康已并入统一端点，不再单独请求 /api/sources（BUG-520）。
  *
- * 抽屉走右滑浮层（fixed right-0），不挤占 32px 高的状态栏本身。
+ * BUG-752：从「右滑满高抽屉」改为**底栏上方弹出**（`fixed bottom-*`、`max-h-[60vh]`），
+ * 永不侵入顶栏；health / sources / activity 三块**默认折叠**，常显只留关键卡（连接 /
+ * TG / 速度 / 末错）；activity 去掉整段任务 dump，只留**异常摘要**。
  */
 
 type RawState = 'idle' | 'loading' | 'ok' | 'error'
+
+type ActivityObj = { tasks?: unknown[]; [k: string]: unknown } | null
 
 export const StatusBarDebug = memo(function StatusBarDebug() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [sources, setSources] = useState<string>('')
-  const [activity, setActivity] = useState<string>('')
+  const [activityObj, setActivityObj] = useState<ActivityObj>(null)
   const [healthRaw, setHealthRaw] = useState<string>('')
   const [stateSources, setStateSources] = useState<RawState>('idle')
   const [stateActivity, setStateActivity] = useState<RawState>('idle')
@@ -48,12 +52,12 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
       health(),
     ])
     if (a.status === 'fulfilled') {
-      setActivity(JSON.stringify(a.value, null, 2))
+      setActivityObj((a.value as unknown as ActivityObj) ?? null)
       setStateActivity('ok')
       setSources(JSON.stringify(a.value?.sources ?? null, null, 2))
       setStateSources('ok')
     } else {
-      setActivity(String(a.reason))
+      setActivityObj(null)
       setStateActivity('error')
       setSources(String(a.reason))
       setStateSources('error')
@@ -84,7 +88,7 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
       </button>
 
       {open && (
-        <div className="fixed right-0 top-0 z-[60] flex h-full w-[420px] max-w-[92vw] flex-col border-l border-border-subtle bg-surface shadow-2xl">
+        <div className="fixed inset-x-3 bottom-9 z-[60] flex max-h-[60vh] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">
           <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
             <span className="text-sm font-semibold text-fg-strong">{t('statusbar.debugTitle')}</span>
             <button
@@ -137,9 +141,15 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
               </button>
             </div>
 
-            <RawBlock label={t('statusbar.debugHealth')} state={stateHealth} text={healthRaw} />
-            <RawBlock label={t('statusbar.debugSources')} state={stateSources} text={sources} />
-            <RawBlock label={t('statusbar.debugActivity')} state={stateActivity} text={activity} />
+            <Section title={t('statusbar.debugHealth')} state={stateHealth}>
+              <RawBlock text={healthRaw} state={stateHealth} />
+            </Section>
+            <Section title={t('statusbar.debugSources')} state={stateSources}>
+              <RawBlock text={sources} state={stateSources} />
+            </Section>
+            <Section title={t('statusbar.debugActivity')} state={stateActivity}>
+              <AnomalySummary obj={activityObj} t={t} />
+            </Section>
             {errAll && <div className="text-[10px] text-danger">{errAll}</div>}
           </div>
         </div>
@@ -147,6 +157,34 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
     </>
   )
 })
+
+function Section({
+  title,
+  state,
+  children,
+}: {
+  title: string
+  state: RawState
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const color =
+    state === 'error' ? 'text-danger' : state === 'loading' ? 'text-muted' : 'text-fg-mid'
+  return (
+    <div className="rounded border border-border-subtle">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-2 py-1.5 text-left hover:bg-surface-2"
+        data-testid={`statusbar-debug-section-${title}`}
+      >
+        <span className={`text-[10px] ${color}`}>{title} · {state}</span>
+        <span className="text-[10px] text-muted">{open ? '收起' : '展开'}</span>
+      </button>
+      {open && <div className="px-2 pb-2">{children}</div>}
+    </div>
+  )
+}
 
 function Field({ label, value, danger }: { label: string; value: string; danger?: boolean }) {
   return (
@@ -159,17 +197,51 @@ function Field({ label, value, danger }: { label: string; value: string; danger?
   )
 }
 
-function RawBlock({ label, state, text }: { label: string; state: RawState; text: string }) {
+function RawBlock({ text, state }: { text: string; state: RawState }) {
   const color =
     state === 'error' ? 'text-danger' : state === 'loading' ? 'text-muted' : 'text-fg-mid'
   return (
-    <div className="min-w-0">
-      <div className={`mb-0.5 text-[10px] ${color}`}>
-        {label} · {state}
-      </div>
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-border-subtle bg-background/40 p-2 font-mono text-[10px] text-fg-strong">
-        {text || '—'}
-      </pre>
+    <pre className={`max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-border-subtle bg-background/40 p-2 font-mono text-[10px] ${color}`}>
+      {text || '—'}
+    </pre>
+  )
+}
+
+/**
+ * BUG-752：activity 不再 dump 整段任务 JSON，只汇总**异常**——非完成/取消态或带 error 的任务。
+ * 正常海量任务不进入视野，调试时一眼看到卡住/失败的条目。
+ */
+function AnomalySummary({
+  obj,
+  t,
+}: {
+  obj: ActivityObj
+  t: (k: string, p?: Record<string, string | number>) => string
+}) {
+  const tasks = (obj?.tasks ?? []) as Array<{ id?: number; name?: string; itemKey?: string; status?: string; error?: string }>
+  const total = tasks.length
+  const anomalies = tasks.filter(
+    (x) => (x.status && x.status !== 'done' && x.status !== 'cancelled') || x.error,
+  )
+  return (
+    <div>
+      <div className="mb-1 text-[10px] text-muted">{t('statusbar.debugTasksTotal', { n: total })}</div>
+      {anomalies.length === 0 ? (
+        <div className="text-[11px] text-fg-mid">{t('statusbar.debugAnomalyNone')}</div>
+      ) : (
+        <ul className="space-y-1">
+          {anomalies.slice(0, 50).map((x, i) => (
+            <li
+              key={i}
+              className="rounded border border-border-subtle bg-background/40 px-2 py-1 font-mono text-[10px]"
+            >
+              <span className="text-danger">{x.status ?? '?'}</span>{' '}
+              {x.name ?? x.itemKey ?? `#${x.id ?? i}`}
+              {x.error ? <span className="text-danger"> · {x.error}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
