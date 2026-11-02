@@ -54,6 +54,7 @@
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
 | `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 四档 `data-state=playable|processing|error|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现 |
+| `player-pip` | 这次播放是否进入画中画（非入口） | 播放器 · 控制条 | BUG-722：`data-active` 必须由 `enter/leavepictureinpicture` 事件驱动，不得靠「点过按钮」推断；离开播放页必须结束会话（否则孤儿小窗 + 两路音轨） |
 | `episode-transcode-banner` | 这一集为什么播不了（非入口） | 剧集详情 · 标题行**下方独立一行** | BUG-719：含 ffmpeg 原文的信息**不得**进标题行（原文一长就把标题行撑成两行）。行内 = 状态 + 原因（`min-w-0 flex-1 truncate`，全文在 `title`）+ 处置；原因再长只截断自己 |
 | `tg-filter-cache-target` | 本次要归入/新建的目标名（非入口） | TG · 缓存入库弹窗底部 | 只陈述目标（`truncate` + `title` 看全文）；**动作按钮的文案不得来自它**（≤6 字） |
 | `ingest-popover` | 入库三档概览（全局） | 底栏 · 上部右侧浮层 | 只给计数与最近几条；**数据只来自状态接口**（daemon `/api/activity` 聚合 → `useIngestGroups`），不得直连 TG 私有列表接口；不得提供取消/删除任务（全局层不改模块状态） |

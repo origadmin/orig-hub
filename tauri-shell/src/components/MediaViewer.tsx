@@ -87,6 +87,20 @@ export function MediaViewer(props: {
     return () => setPosterExtractionPaused(false)
   }, [])
 
+  /**
+   * BUG-722（用户 2026-11-03）：打开播放器时先结束任何**残留**的 PiP 会话。
+   *
+   * 正常路径下上一台播放器卸载时已经退出画中画（见 `VideoPlayer` 的卸载清理）。
+   * 这里是第二道闸：崩溃 / 热更新等异常路径可能留下孤儿小窗，而它的后果正是
+   * 用户报的「同时有 2 个视频播放，一个前台一个后台」—— 两个音轨一起响。
+   * 只在新播放器挂载时清一次，不影响「用户主动开小窗继续看」的正常用法。
+   */
+  useEffect(() => {
+    if (document.pictureInPictureElement) {
+      void document.exitPictureInPicture().catch(() => {})
+    }
+  }, [])
+
   const seriesId = cur?.seriesId ?? null
   /**
    * 有剧集归属就显示侧栏 —— **刻意不按媒体类型过滤**。

@@ -1758,6 +1758,80 @@ export function VideoPlayer({
     }
   }, [])
 
+  /**
+   * BUG-722（用户 2026-11-03）：**卸载时必须主动结束画中画**。
+   *
+   * 现象（用户原话）：「播放窗口的小窗播放，切出去后正常浏览其他功能。再点击，
+   * 无法切回来了。播放其他视频后台视频仍然播放（同时有 2 个视频播放，一个前台一个后台）。」
+   *
+   * 根因：PiP 会话的生命周期绑在 `<video>` 元素上，而 `MainLayout` 是
+   * `{viewer && <MediaViewer/>}` —— 关闭播放页 = 卸载整个播放器 = 元素从文档移除。
+   * **WebView2 在元素被移除后不会立刻结束 PiP 会话**（浏览器内部仍持有该元素继续
+   * 解码），于是留下一个既无法「返回标签页」（元素已不在文档里，无处可放）、
+   * 又还在出声的孤儿窗口；用户再播另一个视频 ⇒ 两个音轨同时响。
+   *
+   * 处置顺序（缺一不可）：
+   *   ① 是本元素在 PiP ⇒ `exitPictureInPicture()`，让浏览器释放引用、关掉小窗；
+   *   ② `pause()` + 去掉 `src` + `load()` ⇒ 停解码、释放音频设备。
+   * 只做 ② 不做 ① 小窗会残留；只做 ① 不做 ② 元素仍持有解码器直到 GC。
+   */
+  useEffect(() => {
+    const v = videoRef.current
+    return () => {
+      if (!v) return
+      if (document.pictureInPictureElement === v) {
+        void document.exitPictureInPicture().catch(() => {})
+      }
+      try {
+        v.pause()
+        v.removeAttribute('src')
+        v.load()
+      } catch {
+        // 元素已被销毁时 load() 可能抛；卸载路径上不打扰用户
+      }
+    }
+  }, [])
+
+  /**
+   * BUG-722：画中画的**真实状态**只认浏览器事件。
+   *
+   * 旧实现没有任何状态：按钮永远是同一副样子，用户无法知道此刻是不是在小窗里；
+   * 更重要的是 —— 在小窗里点「返回标签页」时（`leavepictureinpicture`），
+   * 组件毫无感知，界面与事实脱节。现在进/出都同步到 `isPiP`。
+   */
+  const [isPiP, setIsPiP] = useState(false)
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const onEnter = () => setIsPiP(true)
+    const onLeave = () => {
+      setIsPiP(false)
+      /*
+       * BUG-722：用户在小窗里点「返回标签页」时，把主窗口提回前台。
+       *
+       * 用户报的「再点击，无法切回来了」有两种成因，这一条覆盖第二种：
+       * 他把 app 窗口最小化后去用别的程序，小窗一直在播；点小窗的「返回」，
+       * 浏览器把焦点还给一个**最小化**的窗口 —— 屏幕上什么都没变，读作「切不回来」。
+       * `unminimize()` 对未最小化的窗口是 no-op，故无需先判 `isMinimized()`。
+       *
+       * 动态 import + 全 catch：非 Tauri 环境（纯浏览器调试）下静默跳过。
+       */
+      void import('@tauri-apps/api/window')
+        .then(async ({ getCurrentWindow }) => {
+          const win = getCurrentWindow()
+          await win.unminimize().catch(() => {})
+          await win.setFocus().catch(() => {})
+        })
+        .catch(() => {})
+    }
+    v.addEventListener('enterpictureinpicture', onEnter)
+    v.addEventListener('leavepictureinpicture', onLeave)
+    return () => {
+      v.removeEventListener('enterpictureinpicture', onEnter)
+      v.removeEventListener('leavepictureinpicture', onLeave)
+    }
+  }, [])
+
   // ---------- 基础操作 ----------
   const flashCenter = useCallback((icon: 'play' | 'pause') => {
     setCenterIcon(icon)
@@ -2775,15 +2849,22 @@ export function VideoPlayer({
                 )}
               </div>
 
-              {/* 画中画 */}
+              {/* 画中画。BUG-722：`aria-pressed` + 高亮反映**真实** PiP 状态
+                  （由 `enter/leavepictureinpicture` 事件同步），而不是「点过按钮」。 */}
               <button
                 type="button"
                 aria-label={t('player.pip')}
+                aria-pressed={isPiP}
                 onClick={(e) => {
                   e.stopPropagation()
                   void togglePiP()
                 }}
-                className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+                className={cn(
+                  'flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15',
+                  isPiP && 'bg-accent/25 text-accent',
+                )}
+                data-testid="player-pip"
+                data-active={isPiP ? '1' : '0'}
               >
                 <PictureInPicture className="h-5 w-5" />
               </button>
