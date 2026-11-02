@@ -22,6 +22,15 @@
 | 桌面壳 | `tauri-shell/` | Tauri v2 壳，`src-tauri/`(Rust) + `src/`(React 前端) |
 
 > 不在仓库保留 Wails/Go 残留（`ui/`、`go.work*` 已清理）。内核通过 sidecar 模式被 Tauri 壳调用，**非 cgo FFI**。
+>
+> **引擎是常驻进程（2026-11-02，BUG-671）**：壳用 `std::process::Command` +
+> `DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB` 独立拉起 `orig-daemon`，**不再**走
+> `tauri-plugin-shell` 的 sidecar（那个插件在 `RunEvent::Exit` 会杀掉自己登记的子进程，
+> 常驻做不到）。壳只 attach：`DaemonState.pid` 记住自己拉起的那一份，退出不杀。
+> 于是「换一份引擎」不再随「重开 APP」发生 —— 唯一出口是 `restart_daemon` 命令
+> （设置 → 关于 → 引擎 → 重启引擎）。判「跑的是不是磁盘上那一版」用两条独立判据：
+> `/health.build` vs 壳自己的 `ORIG_BUILD_COMMIT`、`/health.startedAt` vs `orig-daemon.exe`
+> 的 mtime（后者与 git 无关，未提交的本地重编译也能抓到）。
 
 ## 2. 提交约定（强制）
 
