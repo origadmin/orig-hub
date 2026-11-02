@@ -150,8 +150,20 @@ export function IngestGroupRow({
     ? (latest.done / latest.total) * 100
     : 0
 
-  /** 动作集合：唯一决定权在 `ingestActionsFor`（数据源），这里只翻译成按钮。 */
-  const actions: TaskRowAction[] = ingestActionsFor(latest.status, latest.priority ?? 0).map((a) => ({
+  /**
+   * 动作集合：传输动词（cancel/retry）的唯一决定权在 daemon 的 `actions`
+   * （与引擎行 `DownloadRow.actions` 同口径，types.ts 明令「不许按 status 自己推」），
+   * 优先下载（prefer/unprefer）是队列排序态，仍由 `ingestActionsFor` 按 status+priority 派生。
+   * 二者并集即本行可执行的全部动作 —— BUG-744 / BUG-500 收口「取消不按来源归因」。
+   */
+  const daemonActions = (latest.actions ?? []) as IngestAction[]
+  const transferActions = daemonActions.filter((a) => a === 'cancel' || a === 'retry')
+  const priorityActions = ingestActionsFor(latest.status, latest.priority ?? 0).filter(
+    (a) => a === 'prefer' || a === 'unprefer',
+  )
+  const actions: TaskRowAction[] = Array.from(
+    new Set<IngestAction>([...transferActions, ...priorityActions]),
+  ).map((a) => ({
     key: a,
     label: t(actionMeta[a]?.key ?? a),
     title: t(actionMeta[a]?.hintKey ?? actionMeta[a]?.key ?? a),

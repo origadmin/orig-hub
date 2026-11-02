@@ -94,6 +94,9 @@ function toCacheTask(t: ActivityTask): TgCacheTask {
     updatedAt: t.updated_at,
     title: t.name,
     priority: t.priority ?? 0,
+    // BUG-744：透传 daemon 权威 `actions`（取消/重试唯一真源），不再用 status 重算。
+    // 与引擎行 `DownloadRow.actions` 同口径，彻底收口「取消按来源归因」（BUG-500）。
+    actions: t.actions ?? undefined,
     /*
      * BUG-492 ②：条目内字节必须**显式透传**。
      *
@@ -297,7 +300,12 @@ export function useIngestGroups(enabled: boolean = true): UseIngestGroupsResult 
 
   const run = useCallback(
     async (task: TgCacheTask, action: IngestAction) => {
-      const allowed = ingestActionsFor(task.status, task.priority ?? 0)
+      // BUG-744：传输动词（cancel/retry）以 daemon `actions` 为权威；prefer/unprefer
+      // 是队列排序态，仍由 ingestActionsFor 按 status+priority 派生。二者并集即允许集。
+      const allowed: string[] = [
+        ...(task.actions ?? []),
+        ...ingestActionsFor(task.status, task.priority ?? 0),
+      ]
       if (!allowed.includes(action)) {
         // BUG-141：错误文案走 i18n（错误文本会直出到界面）。
         throw new Error(translate('download.ingest.errActionUnsupported', { action }))

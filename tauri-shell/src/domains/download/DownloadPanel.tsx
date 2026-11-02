@@ -4,7 +4,7 @@ import type { DlFilter } from '../../nav'
 import { DownloadItem } from './DownloadItem'
 import { IngestGroupRow } from './IngestGroupRow'
 import type { UseIngestGroupsResult } from './useIngestGroups'
-import { groupInBucket, ingestActionsFor, isCacheActive, isCacheStalled } from './ingestGroups'
+import { groupInBucket, isCacheActive, isCacheStalled } from './ingestGroups'
 import { engineRowsInBucket, engineSection, type DlSection } from './dlBuckets'
 import { useStore } from '../../store/useStore'
 import { useGoLibrary } from '../../hooks/useGoLibrary'
@@ -303,7 +303,8 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
       } else if (k.startsWith('i:')) {
         const gk = k.slice(2)
         const g = groups.find((x) => x.key === gk)
-        if (g && ingestActionsFor(g.latest.status, g.latest.priority ?? 0).includes('cancel')) {
+        // BUG-744：TG 取消闸信任 daemon `actions`（与引擎行同口径），不再用 status 重算。
+        if (g && (g.latest.actions ?? []).includes('cancel')) {
           ops.push(() => run(g.latest, 'cancel'))
         } else {
           skipped += 1
@@ -333,7 +334,8 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
         if (it && (it.actions ?? []).includes('retry')) keys.push(k)
       } else if (k.startsWith('i:')) {
         const g = groups.find((x) => x.key === k.slice(2))
-        if (g && ingestActionsFor(g.latest.status, g.latest.priority ?? 0).includes('retry')) {
+        // BUG-744：TG 重试闸信任 daemon `actions`（与引擎行同口径），不再用 status 重算。
+        if (g && (g.latest.actions ?? []).includes('retry')) {
           keys.push(k)
         }
       }

@@ -513,6 +513,13 @@ export interface TgCacheTask {
    */
   priority?: number
   /**
+   * 本任务**真实具备**的传输控制动词（daemon 计算，唯一真源；与引擎 `DownloadRow.actions`
+   * 同口径）。取消/重试必须按它渲染，不许按 `status` 自推（types.ts 铁律）。
+   * BUG-744：此前投影层丢弃该字段、改用 `ingestActionsFor(status)` 重算，导致 TG 与引擎
+   * 走了两套取消闸 → 选中 TG 任务无法取消。现透传并信任 daemon `actions`。
+   */
+  actions?: string[]
+  /**
    * 组清单摘要（D22-A② / BUG-296）：该任务覆盖消息的编入状态计数。
    *
    * 只在 `/api/tg/cache/tasks/all`（缓存管理面板）注入；`/tasks` 与 `/tasks/:id`
