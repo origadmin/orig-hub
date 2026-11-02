@@ -58,25 +58,40 @@ export function useGoLibrary(opts: {
 
   const goLibrary = useCallback(
     async (task: TgCacheTask) => {
-      const msgId = task.messageIds[0]
-      if (msgId == null) return
-      const ref = `${task.chatId}:${msgId}`
-      let id = libRefCache.current.get(ref)
-      if (id === undefined) {
-        try {
-          id = await findMediaItemIdByRef('tg', ref)
-        } catch {
-          id = null
+      const chatId = task.chatId
+      if (!chatId || task.messageIds.length === 0) return
+      // BUG-745：写入端 `ref = "{chat}:{msg}"`，其中 `msg` 取组内**某条**消息，未必是
+      // `messageIds[0]`（组主消息 / 带 caption 的那条常与任务首条不同）。读取端若只试
+      // `[0]` 就会与写入端漂移 → 命中空 → 跳错页。修复：对组内**所有** messageIds 逐一
+      // by-ref 尝试，命中即跳转，覆盖写入端实际用的那条，不再依赖「首条」假设。
+      const candidates = task.messageIds.map((m) => `${chatId}:${m}`)
+      let id: number | null = null
+      let hitRef: string | null = null
+      for (const ref of candidates) {
+        let cached = libRefCache.current.get(ref)
+        if (cached === undefined) {
+          try {
+            cached = await findMediaItemIdByRef('tg', ref)
+          } catch {
+            cached = null
+          }
+          libRefCache.current.set(ref, cached)
         }
-        libRefCache.current.set(ref, id)
+        if (cached != null) {
+          id = cached
+          hitRef = ref
+          break
+        }
       }
       if (!aliveRef.current) return
       if (id == null) {
-        setMissRefs((prev) => (prev.has(ref) ? prev : new Set(prev).add(ref)))
+        setMissRefs((prev) =>
+          prev.has(candidates[0]) ? prev : new Set(prev).add(candidates[0]),
+        )
         return
       }
       // 只交焦点、不起播（BUG-539）：落点（剧集详情 / 内容列表）归媒体库判断。
-      setPendingMediaFocus(ref)
+      setPendingMediaFocus(hitRef ?? candidates[0])
       cbRef.current.onOpenMedia?.()
     },
     [setPendingMediaFocus],
