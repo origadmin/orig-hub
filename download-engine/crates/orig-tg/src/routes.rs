@@ -213,6 +213,25 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/transcode/repair",
             axum::routing::post(repair_transcode_failures),
         )
+        /*
+         * BUG-754：格式转换插件（原视频转成目标格式，产物 = 新条目）。
+         *
+         * 与上面的 `/transcode/failures|repair` **不是同一件事**：那两条是「播放代理
+         * 转码失败的自愈」，属播放链路；这里是把整片转成另一个文件，属插件能力。
+         * 路径同族是历史原因（都叫 transcode），语义以 `/jobs` 这一段区分。
+         */
+        .route(
+            "/api/media/transcode/jobs",
+            get(list_transcode_jobs).post(create_transcode_job),
+        )
+        .route(
+            "/api/media/transcode/jobs/:id",
+            axum::routing::delete(delete_transcode_job),
+        )
+        .route(
+            "/api/media/transcode/jobs/:id/cancel",
+            axum::routing::post(cancel_transcode_job),
+        )
         .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
         .route("/api/media/items/by-refs", get(media_item_by_refs))
@@ -1166,6 +1185,13 @@ async fn tools_payload(st: &AppState) -> serde_json::Value {
         }
     };
     let _ = cfg; // effective 已入 snapshot；cfg 留给未来命令行级断言
+    // BUG-754：插件页要显示「已找到 vX.Y」，而 `probe` 只回答能力（硬解/编码器），
+    // 不含版本。版本单独一次 `ffmpeg -version`，按可执行文件路径缓存（BUG-750 同一条
+    // 理由：不许每次请求都 spawn）。未解析到可执行文件时如实为 null。
+    let version = match &tool {
+        Some(t) => crate::transcode::ffmpeg_version(std::path::Path::new(&t.path)).await,
+        None => None,
+    };
     json!({
         "ffmpeg": {
             "enabled": ff.enabled,
@@ -1175,6 +1201,7 @@ async fn tools_payload(st: &AppState) -> serde_json::Value {
             "proxy_max_bytes": ff.proxy_max_bytes,
             "manual_path": ff.manual_path,
             "resolved": tool,
+            "version": version,
             "probe": snap,
         },
         "ytdlp": {
@@ -7041,6 +7068,25 @@ struct ResolvedToolInfo {
     manual_fallback: bool,
 }
 
+/// 格式转换插件（BUG-754）用的 ffmpeg 解析：**与播放共用同一条解析链**，
+/// 不另写第二份（否则「设置里改的路径播放生效、转码不生效」这类分裂必定发生）。
+///
+/// 与播放侧的差别只有一处语义：这里返回 `Result`，因为插件必须**告知为什么不能用**
+/// —— 「组件被停用」和「可执行文件找不到」是两种不同的处置，合成一句就是误导。
+pub(crate) async fn resolve_ffmpeg_executable(
+    st: &AppState,
+) -> Result<std::path::PathBuf, String> {
+    let ff = read_ffmpeg_settings(&st.store).await;
+    if !ff.enabled {
+        return Err("ffmpeg 组件已停用（设置 → 插件 → ffmpeg 打开）".to_string());
+    }
+    let tool = resolve_ffmpeg_tool_from(ff.manual_path.as_deref(), &st.store.data_dir())
+        .ok_or_else(|| {
+            "ffmpeg 未找到（装到 %LOCALAPPDATA%\\OrigHub\\bin 或在设置里指定路径）".to_string()
+        })?;
+    Ok(std::path::PathBuf::from(tool.path))
+}
+
 fn resolve_ffmpeg_tool_from(
     manual: Option<&str>,
     tg_data_dir: &std::path::Path,
@@ -7989,6 +8035,55 @@ async fn repair_transcode_failures(
         "retried": retried,
         "swept": swept,
     })))
+}
+
+/// `GET /api/media/transcode/jobs` — 格式转换任务列表（前端 1s 轮询）。
+async fn list_transcode_jobs() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "jobs": crate::transcode::list() }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateTranscodeJobReq {
+    item_id: i64,
+    params: crate::transcode::TranscodeParams,
+}
+
+/// `POST /api/media/transcode/jobs` — 建任务并立即起跑（BUG-754）。
+///
+/// 拒绝一律 **422 + 原因**（参数非法 / 源不是视频 / ffmpeg 未就绪）：
+/// 这是「用户点开始前就该知道的事」，不是服务器故障，不能报 500。
+async fn create_transcode_job(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<CreateTranscodeJobReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let job = crate::transcode::start(st.clone(), body.item_id, body.params)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    st.push_log(&format!(
+        "/api/media/transcode/jobs created #{} for item {}",
+        job.id, job.item_id
+    ));
+    Ok(Json(serde_json::json!({ "job": job })))
+}
+
+/// `POST /api/media/transcode/jobs/:id/cancel` — 取消（杀进程 + 删半成品）。
+async fn cancel_transcode_job(
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let job = crate::transcode::cancel(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    Ok(Json(serde_json::json!({ "job": job })))
+}
+
+/// `DELETE /api/media/transcode/jobs/:id` — 清掉已结束任务（运行中拒绝：先取消）。
+async fn delete_transcode_job(
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    crate::transcode::delete(id)
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    Ok(Json(serde_json::json!({ "deleted": id })))
 }
 
 #[allow(clippy::too_many_arguments)]

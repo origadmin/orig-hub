@@ -84,8 +84,14 @@ const TgIcon = (
   </svg>
 )
 
-const ShareIcon = (
+/** 格式转换插件图标（BUG-754）：双向箭头，表达「换成另一种格式」，与采集/共享区分。 */
+const TranscodeIcon = (
   <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+  </svg>
+)
+
+const ShareIcon = (  <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
     <path strokeLinecap="round" strokeLinejoin="round" d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1" />
   </svg>
 )
@@ -396,20 +402,38 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
           ) : null}
         </button>
 
+        {/*
+         * 插件分组（2026-11-03 用户裁定，BUG-755）：组名「插件」，组内 Telegram（采集）
+         * + 格式转换（转码）。
+         *
+         * **分组必须常显**：此前整组挂在 `tgService.known` 条件里，等于「插件」这个
+         * 类别是否存在由**某一个插件**是否装好决定 —— TG 未就绪时整组消失，新插件
+         * 也跟着消失。现在只有 Telegram 这一项受它自身的 known 门控（未装就不显示它，
+         * 这是该插件的事实），格式转换常显。
+         */}
+        <GroupLabel>{t('nav.group.plugins')}</GroupLabel>
         {tgService.known && (
-          <>
-            <GroupLabel>{t('nav.group.plugins')}</GroupLabel>
-            <button
-              onClick={() => onNavigate('tg')}
-              title={t('nav.tg')}
-              data-testid="nav-tg"
-              className={cn(rowCls(view === 'tg'), 'gap-2.5', collapsed && 'justify-center px-0')}
-            >
-              <span className="shrink-0">{TgIcon}</span>
-              {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.tg')}</span>}
-            </button>
-          </>
+          <button
+            onClick={() => onNavigate('tg')}
+            title={t('nav.tg')}
+            data-testid="nav-tg"
+            className={cn(rowCls(view === 'tg'), 'gap-2.5', collapsed && 'justify-center px-0')}
+          >
+            <span className="shrink-0">{TgIcon}</span>
+            {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.tg')}</span>}
+          </button>
         )}
+        <button
+          onClick={() => onNavigate('transcode')}
+          title={t('nav.transcode')}
+          data-testid="nav-transcode"
+          className={cn(rowCls(view === 'transcode'), 'gap-2.5', collapsed && 'justify-center px-0')}
+        >
+          <span className="shrink-0">{TranscodeIcon}</span>
+          {!collapsed && (
+            <span className="min-w-0 flex-1 truncate text-left">{t('nav.transcode')}</span>
+          )}
+        </button>
 
         <GroupLabel>{t('nav.group.external')}</GroupLabel>
         <button

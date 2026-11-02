@@ -1017,6 +1017,11 @@ export interface TgTools {
     proxy_max_bytes: number
     manual_path: string | null
     resolved: FfmpegResolvedTool | null
+    /**
+     * ffmpeg 版本（`ffmpeg -version` 首行的版本串，如 `9.0.2-full_build`）。
+     * 解析不到可执行文件时为 `null` —— 插件页据此显示「已就绪 vX.Y / 未找到」（BUG-754）。
+     */
+    version: string | null
     probe: FfmpegProbeSnapshot
   }
   ytdlp: {

@@ -117,12 +117,13 @@ export function resolveContextKind(view: ViewId): ContextKind {
   return 'status'
 }
 
-/** 视图 → 标题 i18n key（六项一级域；剧集 2026-10-30 独立成域） */
+/** 视图 → 标题 i18n key（七项一级域；剧集 2026-10-30 独立成域、格式转换 2026-11-03 入插件组） */
 export const TITLE_KEY: Record<ViewId, string> = {
   files: 'nav.all',
   download: 'nav.download',
   series: 'nav.library',
   tg: 'nav.tg',
+  transcode: 'nav.transcode',
   share: 'nav.share',
   settings: 'nav.settings',
 }

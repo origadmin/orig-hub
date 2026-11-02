@@ -776,4 +776,5 @@
 | BUG-751 | 视频大小/码流优化（预览帧已设上限并取证；原视频转码转 BUG-754） | fixed | engine+shell |
 | BUG-752 | 调试面板折叠+限高（底栏上方弹出，不压顶栏） | fixed | shell |
 | BUG-753 | 跳过区间按播放来源存 + 时长标尺/分:秒读数（per-(episode,item) 根治） | fixed | shell+engine |
-| BUG-754 | 格式转换插件立项（原视频码率/容器转码，单独立项不散做） | open | engine+shell |
+| BUG-754 | 格式转换插件（原视频转码 + ffmpeg 检查门禁，参考 3FUI，产物为新条目） | fixed | engine+shell |
+| BUG-755 | 导航分组「采集插件」改名「插件」并由单插件状态解绑（分组常显） | fixed | shell |

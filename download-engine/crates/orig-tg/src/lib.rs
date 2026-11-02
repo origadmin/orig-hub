@@ -31,6 +31,8 @@ pub mod state;
 pub mod store;
 /// ffmpeg 硬件解码能力探测与推荐配置（PD-T06，设计 §2.5；只编译，尚未接线进转码参数构造）。
 pub mod ffmpeg_caps;
+/// 格式转换插件（BUG-754）：把源视频转成目标格式，产物注册为新条目。
+pub mod transcode;
 pub mod installer;
 /// 不可用时的诚实空对象（说真话，不产假数据）。
 pub mod unavailable;

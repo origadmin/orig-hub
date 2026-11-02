@@ -37,6 +37,7 @@ import {
   type ViewId,
 } from '../nav'
 import { SharePanel } from '../domains/share/SharePanel'
+import { TranscodePanel } from '../domains/plugins/TranscodePanel'
 import { cn } from '../lib/utils'
 
 export function MainLayout() {
@@ -513,6 +514,11 @@ function fmtClock(ts: number): string {
             ) : view === 'share' ? (
               <ErrorBoundary>
                 <SharePanel />
+              </ErrorBoundary>
+            ) : view === 'transcode' ? (
+              /* 格式转换插件（BUG-754）：插件域的一员，不是新的一级分组。 */
+              <ErrorBoundary>
+                <TranscodePanel />
               </ErrorBoundary>
             ) : view === 'download' ? (
               <ErrorBoundary>

@@ -1,0 +1,810 @@
+//! 格式转换插件（BUG-754）：把库内源视频转成目标格式，产物注册为**新条目**。
+//!
+//! ## 为什么不复用播放转码泵
+//!
+//! `routes::transcode_pump` 产出的是**代理流**（fMP4，落在 `<下载路径>/.orighub/proxies`，
+//! 不进媒体库、不保证可独立播放，S 倍速变体还改了时间轴）。格式转换要的是
+//! **一个能和源并列的新文件**：完整、可独立播放、进库、有体积。
+//! 两者的产物、生命周期、失败语义都不同 ⇒ 各自一条实现，只共用 ffmpeg 解析链。
+//!
+//! ## 不变量
+//!
+//! 1. **源条目与源字节不动** —— 输出永远是 `<下载路径>/transcode/` 下的新文件。
+//!    下载路径是唯一权限边界（BUG-323），产物同居其下才能被库访问。
+//! 2. **ffmpeg 未就绪 = 不允许入队** —— 入队前先解析可执行文件，缺失直接拒绝并直出原因；
+//!    否则用户只会看到一个看不懂的失败任务（BUG-714 的教训：能列出来 ≠ 能用）。
+//! 3. **参数透明** —— 任务里带 `command` 字段，就是**真执行的那一份** argv（3FUI 的招牌：
+//!    用户能看见将要跑什么，不靠猜）。
+//! 4. 取消 = 杀进程 + 删半成品；失败 = 删半成品 + 留错误。不留 `.part` 垃圾。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde::{Deserialize, Serialize};
+
+use crate::state::AppState;
+
+/// 输出子目录（相对下载根）。与 `.orighub/proxies` 同族但**用户可见**：
+/// 代理是派生缓存，可随时删；转码产物是用户的成品，不能被缓存清理链带走。
+pub const OUTPUT_DIR: &str = "transcode";
+
+/// 允许的容器（首版只这两类：mp4 兼容性最好，mkv 容得下更多轨）。
+const CONTAINERS: [&str; 2] = ["mp4", "mkv"];
+
+/// 软件编码器 → (显示用编码, 对应 ffmpeg 参数名)。
+const SOFTWARE_ENCODERS: [&str; 2] = ["libx264", "libx265"];
+
+/// 硬件编码器（NVENC）。只收 NVENC：QSV/AMF 的质量参数语义各异，
+/// 首版不硬塞（宁缺勿错，见 `docs/design/product-direction-and-ffmpeg-2026-10-09.md` §2.5.5）。
+const NVENC_ENCODERS: [&str; 2] = ["h264_nvenc", "hevc_nvenc"];
+
+const PRESETS: [&str; 9] = [
+    "ultrafast",
+    "superfast",
+    "veryfast",
+    "faster",
+    "fast",
+    "medium",
+    "slow",
+    "slower",
+    "veryslow",
+];
+
+const AUDIO_ENCODERS: [&str; 3] = ["aac", "copy", "none"];
+
+/// 允许的缩放目标高度（`None` = 保持原分辨率）。
+const SCALE_HEIGHTS: [i64; 6] = [2160, 1440, 1080, 720, 480, 360];
+
+/// 转码参数（首版「预设 + 关键参数」，用户 2026-11-03 选定）。
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscodeParams {
+    /// `libx264` / `libx265` / `h264_nvenc` / `hevc_nvenc`
+    pub video_encoder: String,
+    /// 质量（CRF / CQ）：0–51，越小越清晰越大。
+    pub quality: u8,
+    /// 编码速度档（仅软件编码器生效）。
+    pub speed_preset: String,
+    /// 目标高度；`None` = 保持原分辨率。
+    #[serde(default)]
+    pub scale_height: Option<i64>,
+    /// `mp4` / `mkv`
+    pub container: String,
+    /// `aac` / `copy` / `none`
+    pub audio_encoder: String,
+    /// AAC 码率（kbps）；`copy` / `none` 时忽略。
+    pub audio_bitrate_kbps: u16,
+}
+
+impl Default for TranscodeParams {
+    fn default() -> Self {
+        Self {
+            video_encoder: "libx264".to_string(),
+            quality: 23,
+            speed_preset: "medium".to_string(),
+            scale_height: None,
+            container: "mp4".to_string(),
+            audio_encoder: "aac".to_string(),
+            audio_bitrate_kbps: 128,
+        }
+    }
+}
+
+/// 参数校验 —— 非法一律拒绝（端点层转 422），不做「尽力而为」的静默纠正。
+pub fn validate(p: &TranscodeParams) -> Result<(), String> {
+    if !SOFTWARE_ENCODERS.contains(&p.video_encoder.as_str())
+        && !NVENC_ENCODERS.contains(&p.video_encoder.as_str())
+    {
+        return Err(format!(
+            "unsupported video encoder: {} (allowed: {} / {})",
+            p.video_encoder,
+            SOFTWARE_ENCODERS.join(", "),
+            NVENC_ENCODERS.join(", ")
+        ));
+    }
+    if p.quality > 51 {
+        return Err(format!("quality out of range 0-51: {}", p.quality));
+    }
+    if !PRESETS.contains(&p.speed_preset.as_str()) {
+        return Err(format!("unsupported preset: {}", p.speed_preset));
+    }
+    if let Some(h) = p.scale_height {
+        if !SCALE_HEIGHTS.contains(&h) {
+            return Err(format!(
+                "unsupported scale height: {h} (allowed: {:?} or null)",
+                SCALE_HEIGHTS
+            ));
+        }
+    }
+    if !CONTAINERS.contains(&p.container.as_str()) {
+        return Err(format!("unsupported container: {}", p.container));
+    }
+    if !AUDIO_ENCODERS.contains(&p.audio_encoder.as_str()) {
+        return Err(format!("unsupported audio encoder: {}", p.audio_encoder));
+    }
+    if p.audio_encoder == "aac" && !(32..=512).contains(&p.audio_bitrate_kbps) {
+        return Err(format!(
+            "audio bitrate out of range 32-512 kbps: {}",
+            p.audio_bitrate_kbps
+        ));
+    }
+    Ok(())
+}
+
+/// 是否为硬件编码器（决定质量参数是 `-crf` 还是 `-rc vbr -cq`）。
+pub fn is_hw_encoder(enc: &str) -> bool {
+    NVENC_ENCODERS.contains(&enc)
+}
+
+/// 构造 ffmpeg argv（**纯函数**：可单测，且与 `TranscodeJob.command` 同源）。
+pub fn build_args(
+    src: &Path,
+    out: &Path,
+    p: &TranscodeParams,
+) -> Vec<String> {
+    let mut a: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-nostdin".into(),
+        "-y".into(),
+        // `-progress pipe:1` 把结构化进度写到 stdout（每块以 `progress=` 结束）。
+        "-progress".into(),
+        "pipe:1".into(),
+        "-nostats".into(),
+        "-i".into(),
+        src.to_string_lossy().into_owned(),
+        "-c:v".into(),
+        p.video_encoder.clone(),
+    ];
+    if is_hw_encoder(&p.video_encoder) {
+        // NVENC：CQ 恒定质量模式，必须 `-b:v 0` 才真正按质量而不是按码率。
+        a.extend(["-rc".into(), "vbr".into(), "-cq".into(), p.quality.to_string(), "-b:v".into(), "0".into()]);
+    } else {
+        a.extend(["-crf".into(), p.quality.to_string()]);
+        a.extend(["-preset".into(), p.speed_preset.clone()]);
+    }
+    a.extend(["-pix_fmt".into(), "yuv420p".into()]);
+    if let Some(h) = p.scale_height {
+        // `-2` 保证宽为偶数（H.264 要求），只给高 ⇒ 保持比例。
+        a.extend(["-vf".into(), format!("scale=-2:{h}")]);
+    }
+    match p.audio_encoder.as_str() {
+        "none" => a.push("-an".into()),
+        "copy" => a.extend(["-c:a".into(), "copy".into()]),
+        _ => a.extend([
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            format!("{}k", p.audio_bitrate_kbps),
+        ]),
+    }
+    if p.container == "mp4" {
+        // 网页/移动端边下边播：moov 前置。
+        a.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
+/// `-progress pipe:1` 的一块进度。字段名见 ffmpeg 文档（`key=value` 逐行）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProgressBlock {
+    pub out_time_us: Option<i64>,
+    pub speed: Option<String>,
+    pub total_size: Option<i64>,
+    pub done: bool,
+}
+
+impl ProgressBlock {
+    /// 读取一行；返回 `true` 表示这一块已结束（`progress=continue|end`），需要落库。
+    pub fn feed(&mut self, line: &str) -> bool {
+        let line = line.trim();
+        let Some((k, v)) = line.split_once('=') else {
+            return false;
+        };
+        match k.trim() {
+            "out_time_us" | "out_time_ms" => {
+                // 注意：ffmpeg 的 `out_time_ms` **实际是微秒**（历史命名坑），两者等价。
+                if let Ok(n) = v.trim().parse::<i64>() {
+                    if n >= 0 {
+                        self.out_time_us = Some(n);
+                    }
+                }
+            }
+            "speed" => {
+                let s = v.trim();
+                if !s.is_empty() && s != "N/A" {
+                    self.speed = Some(s.to_string());
+                }
+            }
+            "total_size" => {
+                if let Ok(n) = v.trim().parse::<i64>() {
+                    if n >= 0 {
+                        self.total_size = Some(n);
+                    }
+                }
+            }
+            "progress" => {
+                self.done = v.trim() == "end";
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+/// 任务状态机：`queued → running → done | failed | canceled`（后三者终态）。
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscodeJob {
+    pub id: i64,
+    /// 源条目 id（`media_item.id`）。
+    pub item_id: i64,
+    pub source_title: String,
+    /// 源文件绝对路径。
+    pub source_path: String,
+    /// 产物绝对路径。
+    pub output_path: String,
+    pub params: TranscodeParams,
+    /// queued / running / done / failed / canceled
+    pub status: String,
+    /// 0.0–1.0；源时长未知时为 0（前端按 `outTimeSec` 显示已处理时长）。
+    pub progress: f64,
+    pub out_time_sec: i64,
+    pub duration_sec: Option<i64>,
+    pub speed: Option<String>,
+    pub out_bytes: Option<i64>,
+    /// 成功后注册出的新条目 id（失败/取消为 None）。
+    pub new_item_id: Option<i64>,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+    /// 真执行的那一份 argv（空格连接，仅用于界面透明展示）。
+    pub command: String,
+}
+
+struct Slot {
+    job: TranscodeJob,
+    /// 杀进程句柄（`cancel` 用）。tokio Mutex 因为 kill 在异步路径上。
+    kill: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
+}
+
+fn slots() -> &'static Mutex<Vec<Slot>> {
+    static JOBS: OnceLock<Mutex<Vec<Slot>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn next_id() -> i64 {
+    static SEQ: OnceLock<Mutex<i64>> = OnceLock::new();
+    let m = SEQ.get_or_init(|| Mutex::new(0));
+    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+    *g += 1;
+    *g
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn patch<F: FnOnce(&mut TranscodeJob)>(id: i64, f: F) {
+    let mut g = slots().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = g.iter_mut().find(|s| s.job.id == id) {
+        f(&mut s.job);
+    }
+}
+
+/// 列任务（新→旧）。前端 1s 轮询用。
+pub fn list() -> Vec<TranscodeJob> {
+    let g = slots().lock().unwrap_or_else(|e| e.into_inner());
+    let mut v: Vec<TranscodeJob> = g.iter().map(|s| s.job.clone()).collect();
+    v.sort_by(|a, b| b.id.cmp(&a.id));
+    v
+}
+
+pub fn get(id: i64) -> Option<TranscodeJob> {
+    let g = slots().lock().unwrap_or_else(|e| e.into_inner());
+    g.iter().find(|s| s.job.id == id).map(|s| s.job.clone())
+}
+
+/// 删已结束任务（运行中拒绝：先取消）。
+pub fn delete(id: i64) -> Result<(), String> {
+    let mut g = slots().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(pos) = g.iter().position(|s| s.job.id == id) else {
+        return Err("job not found".to_string());
+    };
+    if g[pos].job.status == "running" || g[pos].job.status == "queued" {
+        return Err("job still running; cancel it first".to_string());
+    }
+    g.remove(pos);
+    Ok(())
+}
+
+/// 取消：置终态 + 杀 ffmpeg（监视任务随后会删半成品）。
+pub async fn cancel(id: i64) -> Result<TranscodeJob, String> {
+    let kill = {
+        let g = slots().lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = g.iter().find(|s| s.job.id == id) else {
+            return Err("job not found".to_string());
+        };
+        match s.job.status.as_str() {
+            "queued" | "running" => {}
+            _ => return Err("job already finished".to_string()),
+        }
+        s.kill.clone()
+    };
+    patch(id, |j| {
+        j.status = "canceled".to_string();
+        j.finished_at = Some(now_secs());
+    });
+    {
+        let mut guard = kill.lock().await;
+        if let Some(child) = guard.as_mut() {
+            let _ = child.start_kill();
+        }
+    }
+    get(id).ok_or_else(|| "job not found".to_string())
+}
+
+/// 输出目录：`<下载路径>/transcode`（派生，随下载根走）。
+pub async fn output_dir(st: &AppState) -> PathBuf {
+    st.store.download_root().await.join(OUTPUT_DIR)
+}
+
+/// 产物命名：`<源文件名>.<ext>`，重名追加 `-1`/`-2`…（不覆盖既有成品）。
+pub fn unique_output(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let mut candidate = dir.join(format!("{stem}.{ext}"));
+    let mut n = 1;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem}-{n}.{ext}"));
+        n += 1;
+    }
+    candidate
+}
+
+/// 建任务并立即起跑。
+///
+/// 拒绝条件（都在入队前判定，返回 `Err(原因)` → 端点转 422）：
+/// - 参数非法；
+/// - 源条目不存在 / 不是视频 / 没有本地文件 / 越出下载根；
+/// - ffmpeg 未找到或组件被停用。
+pub async fn start(
+    st: Arc<AppState>,
+    item_id: i64,
+    params: TranscodeParams,
+) -> Result<TranscodeJob, String> {
+    validate(&params)?;
+
+    let item = st
+        .store
+        .get_media_item(item_id)
+        .await
+        .map_err(|e| format!("load item: {e}"))?
+        .ok_or_else(|| format!("media item {item_id} not found"))?;
+    if item.kind != "video" {
+        return Err(format!(
+            "item {item_id} is not a video (kind={})",
+            item.kind
+        ));
+    }
+    let raw = item
+        .file_path
+        .clone()
+        .ok_or_else(|| format!("item {item_id} has no local file"))?;
+    let download_root = st.store.download_root().await;
+    let lib_root = st.store.library_root().await;
+    let src = crate::cache::resolve_managed_path(&download_root, &lib_root, &raw)
+        .ok_or_else(|| "source path is outside the managed download root (BUG-323)".to_string())?;
+    if !src.is_file() {
+        return Err(format!("source file missing: {}", src.display()));
+    }
+
+    let ffmpeg = crate::routes::resolve_ffmpeg_executable(&st).await?;
+
+    let dir = output_dir(&st).await;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("create output dir {}: {e}", dir.display()))?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output")
+        .to_string();
+    let out = unique_output(&dir, &stem, &params.container);
+
+    let args = build_args(&src, &out, &params);
+    let mut cmd = tokio::process::Command::new(&ffmpeg);
+    cmd.args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        // 无窗口（0x0800_0000 = CREATE_NO_WINDOW），与既有 spawn 点一致。
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let id = next_id();
+    let command = format!(
+        "{} {}",
+        ffmpeg.to_string_lossy(),
+        args.join(" ")
+    );
+    // 产物标题：源标题为空时用文件名（否则会得到只有后缀的「（转换）」—— 实测踩到）。
+    let base_title = {
+        let t = item.title.trim();
+        if t.is_empty() {
+            stem.clone()
+        } else {
+            t.to_string()
+        }
+    };
+    let out_title = format!("{base_title}（转换）");
+    let job = TranscodeJob {
+        id,
+        item_id,
+        // 源标题为空时用文件名（否则队列行只剩一个 `#id`，认不出是哪条）。
+        source_title: base_title.clone(),
+        source_path: src.to_string_lossy().into_owned(),
+        output_path: out.to_string_lossy().into_owned(),
+        params: params.clone(),
+        status: "running".to_string(),
+        progress: 0.0,
+        out_time_sec: 0,
+        duration_sec: item.duration,
+        speed: None,
+        out_bytes: None,
+        new_item_id: None,
+        error: None,
+        created_at: now_secs(),
+        finished_at: None,
+        command,
+    };
+
+    let mut child = cmd.spawn().map_err(|e| format!("spawn ffmpeg: {e}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "ffmpeg stdout unavailable".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "ffmpeg stderr unavailable".to_string())?;
+    let kill = Arc::new(tokio::sync::Mutex::new(Some(child)));
+
+    {
+        let mut g = slots().lock().unwrap_or_else(|e| e.into_inner());
+        g.push(Slot {
+            job: job.clone(),
+            kill: kill.clone(),
+        });
+    }
+
+    let st2 = st.clone();
+    let out2 = out.clone();
+    let dur = item.duration;
+    let title = out_title;
+    let item_id2 = item_id;
+    tokio::spawn(async move {
+        supervise(id, st2, stdout, stderr, kill, out2, dur, title, item_id2).await;
+    });
+
+    Ok(job)
+}
+
+/// 监视一个转码任务：读进度 → 等结束 → 成功注册条目 / 失败清理。
+#[allow(clippy::too_many_arguments)]
+async fn supervise(
+    id: i64,
+    st: Arc<AppState>,
+    stdout: tokio::process::ChildStdout,
+    stderr: tokio::process::ChildStderr,
+    kill: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
+    out: PathBuf,
+    duration: Option<i64>,
+    title: String,
+    item_id: i64,
+) {
+    use tokio::io::AsyncBufReadExt;
+
+    // stderr 单独收：失败时它是唯一的真原因（ffmpeg 的错误全在这里）。
+    let err_tail = tokio::spawn(async move {
+        let mut tail: Vec<String> = Vec::new();
+        let mut lines = tokio::io::BufReader::new(stderr).lines();
+        while let Ok(Some(l)) = lines.next_line().await {
+            if l.trim().is_empty() {
+                continue;
+            }
+            tail.push(l);
+            if tail.len() > 20 {
+                tail.remove(0);
+            }
+        }
+        tail.join(" | ")
+    });
+
+    let mut block = ProgressBlock::default();
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if !block.feed(&line) {
+            continue;
+        }
+        let out_us = block.out_time_us.unwrap_or(0);
+        let secs = out_us / 1_000_000;
+        let pct = match duration.filter(|d| *d > 0) {
+            Some(d) => (secs as f64 / d as f64).clamp(0.0, 1.0),
+            None => 0.0,
+        };
+        let speed = block.speed.clone();
+        let bytes = block.total_size;
+        patch(id, |j| {
+            j.out_time_sec = secs;
+            j.progress = pct;
+            j.speed = speed.clone();
+            if let Some(b) = bytes {
+                j.out_bytes = Some(b);
+            }
+        });
+        block = ProgressBlock::default();
+    }
+
+    let status = {
+        let mut guard = kill.lock().await;
+        match guard.as_mut() {
+            Some(c) => c.wait().await.map(|s| s.success()).unwrap_or(false),
+            None => false,
+        }
+    };
+    let tail = err_tail.await.unwrap_or_default();
+    let canceled = get(id).map(|j| j.status == "canceled").unwrap_or(false);
+
+    if status && !canceled {
+        let size = tokio::fs::metadata(&out).await.ok().map(|m| m.len() as i64);
+        // 注册为新条目：源条目/源字节不动。`ref` 用绝对路径（与本地导入同形，
+        // 库内规范形式由 `resolve_item_path` 的绝对路径分支原样保留）。
+        let out_str = out.to_string_lossy().into_owned();
+        let new_id = st
+            .store
+            .upsert_media_item(
+                "local",
+                &out_str,
+                &title,
+                "video",
+                Some(&out_str),
+                size,
+                duration,
+                None,
+            )
+            .await
+            .ok();
+        if let Some(i) = new_id {
+            // 「视频=剧集」（D18）：转换产物同样落成单集剧集，否则它在媒体库里无归属。
+            let _ = st.store.file_items_into_series(&[i]).await;
+        }
+        patch(id, |j| {
+            j.status = "done".to_string();
+            j.progress = 1.0;
+            j.finished_at = Some(now_secs());
+            j.out_bytes = size;
+            j.new_item_id = new_id;
+            if let Some(d) = duration {
+                j.out_time_sec = d;
+            }
+        });
+        st.push_log(&format!(
+            "transcode #{id}: item {item_id} -> {} (new item {:?})",
+            out.display(),
+            new_id
+        ));
+    } else {
+        // 失败 / 取消：删半成品 + 留原因（不留 .part 垃圾，也不留半截 mp4）。
+        let _ = tokio::fs::remove_file(&out).await;
+        let msg = if canceled {
+            "已取消".to_string()
+        } else if tail.is_empty() {
+            "ffmpeg 执行失败（无 stderr 输出）".to_string()
+        } else {
+            tail
+        };
+        patch(id, |j| {
+            if j.status != "canceled" {
+                j.status = "failed".to_string();
+            }
+            j.error = Some(msg.clone());
+            j.finished_at = Some(now_secs());
+        });
+        st.push_log(&format!("transcode #{id}: item {item_id} stopped ({msg})"));
+    }
+}
+
+/// ffmpeg 版本（首行 `ffmpeg version X …` 的 X）。探测一次缓存，key = 可执行文件路径 ——
+/// 换路径要重探（BUG-750 同一条理由：不许每次请求都 spawn）。
+pub async fn ffmpeg_version(ffmpeg: &Path) -> Option<String> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = ffmpeg.to_string_lossy().into_owned();
+    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return hit.clone();
+    }
+    let mut cmd = tokio::process::Command::new(ffmpeg);
+    cmd.arg("-version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+    let version = match cmd.output().await {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            parse_version(&text)
+        }
+        _ => None,
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, version.clone());
+    version
+}
+
+/// 从 `ffmpeg -version` 输出首行解析版本号（纯函数，可单测）。
+///
+/// 形态：`ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) ...`
+/// 也可能是 `ffmpeg version n7.1 ...` / `ffmpeg version git-2024-…`。
+pub fn parse_version(text: &str) -> Option<String> {
+    let first = text.lines().next()?.trim();
+    let rest = first.strip_prefix("ffmpeg version ")?;
+    let token = rest.split_whitespace().next()?;
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p() -> TranscodeParams {
+        TranscodeParams::default()
+    }
+
+    /// 软件编码 + mp4 + 缩放的完整 argv：位置与取值都钉住。
+    #[test]
+    fn build_args_software_mp4_with_scale() {
+        let mut params = p();
+        params.quality = 20;
+        params.scale_height = Some(720);
+        let a = build_args(
+            Path::new("/in/a.mkv"),
+            Path::new("/out/a.mp4"),
+            &params,
+        );
+        let joined = a.join(" ");
+        assert!(joined.contains("-i /in/a.mkv"), "{joined}");
+        assert!(joined.contains("-c:v libx264"), "{joined}");
+        assert!(joined.contains("-crf 20"), "{joined}");
+        assert!(joined.contains("-preset medium"), "{joined}");
+        assert!(joined.contains("-vf scale=-2:720"), "{joined}");
+        assert!(joined.contains("-c:a aac -b:a 128k"), "{joined}");
+        assert!(joined.contains("-movflags +faststart"), "{joined}");
+        assert_eq!(a.last().map(String::as_str), Some("/out/a.mp4"));
+        // `-progress` 必须在输入之前（它是全局选项，放到输出侧会被当输出参数）。
+        let ipos = a.iter().position(|x| x == "-i").unwrap();
+        let ppos = a.iter().position(|x| x == "-progress").unwrap();
+        assert!(ppos < ipos);
+    }
+
+    /// NVENC 走 CQ 而不是 CRF，且不带 `-preset`（NVENC 的 preset 是 p1..p7，语义不同）。
+    #[test]
+    fn build_args_nvenc_uses_cq() {
+        let mut params = p();
+        params.video_encoder = "h264_nvenc".to_string();
+        params.quality = 26;
+        let a = build_args(Path::new("a.mp4"), Path::new("b.mp4"), &params).join(" ");
+        assert!(a.contains("-rc vbr -cq 26 -b:v 0"), "{a}");
+        assert!(!a.contains("-crf"), "{a}");
+        assert!(!a.contains("-preset"), "{a}");
+    }
+
+    /// 音频 copy / none 都必须真的改变参数（不是只改 UI 文案）。
+    #[test]
+    fn build_args_audio_copy_and_none() {
+        let mut params = p();
+        params.audio_encoder = "copy".to_string();
+        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        assert!(a.contains("-c:a copy"), "{a}");
+
+        params.audio_encoder = "none".to_string();
+        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        assert!(a.contains("-an"), "{a}");
+        assert!(!a.contains("-c:a"), "{a}");
+    }
+
+    /// mkv 不加 faststart（那是 mp4 的 moov 前置开关）。
+    #[test]
+    fn build_args_mkv_has_no_faststart() {
+        let mut params = p();
+        params.container = "mkv".to_string();
+        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        assert!(!a.contains("faststart"), "{a}");
+    }
+
+    /// 非法入参一律拒绝：不认识的编码器 / 越界质量 / 非法容器 / 非法缩放。
+    #[test]
+    fn validate_rejects_illegal_params() {
+        assert!(validate(&p()).is_ok());
+
+        let mut bad = p();
+        bad.video_encoder = "h264_qsv".to_string();
+        assert!(validate(&bad).is_err(), "非白名单编码器必须拒绝");
+
+        let mut bad = p();
+        bad.quality = 60;
+        assert!(validate(&bad).is_err());
+
+        let mut bad = p();
+        bad.container = "avi".to_string();
+        assert!(validate(&bad).is_err());
+
+        let mut bad = p();
+        bad.scale_height = Some(999);
+        assert!(validate(&bad).is_err());
+
+        let mut bad = p();
+        bad.audio_encoder = "mp3".to_string();
+        assert!(validate(&bad).is_err());
+
+        let mut bad = p();
+        bad.speed_preset = "insane".to_string();
+        assert!(validate(&bad).is_err());
+    }
+
+    /// `-progress` 输出按块解析：`out_time_us` 是微秒，`progress=end` 收块。
+    #[test]
+    fn progress_block_parses_ffmpeg_output() {
+        let mut b = ProgressBlock::default();
+        assert!(!b.feed("frame=120"));
+        assert!(!b.feed("out_time_us=2500000"));
+        assert!(!b.feed("speed=1.75x"));
+        assert!(!b.feed("total_size=1048576"));
+        assert!(b.feed("progress=continue"));
+        assert_eq!(b.out_time_us, Some(2_500_000));
+        assert_eq!(b.speed.as_deref(), Some("1.75x"));
+        assert_eq!(b.total_size, Some(1_048_576));
+        assert!(!b.done);
+
+        let mut end = ProgressBlock::default();
+        assert!(end.feed("progress=end"));
+        assert!(end.done);
+    }
+
+    /// `out_time_us` 为负（ffmpeg 在首帧前会吐 -1）不写入 —— 否则进度会回跳。
+    #[test]
+    fn progress_ignores_negative_out_time() {
+        let mut b = ProgressBlock::default();
+        b.feed("out_time_us=-1");
+        assert_eq!(b.out_time_us, None);
+    }
+
+    #[test]
+    fn parse_version_from_banner() {
+        assert_eq!(
+            parse_version("ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2023"),
+            Some("9.0.2-full_build-www.gyan.dev".to_string())
+        );
+        assert_eq!(
+            parse_version("ffmpeg version n7.1 Copyright (c)"),
+            Some("n7.1".to_string())
+        );
+        assert_eq!(parse_version("not ffmpeg"), None);
+    }
+}

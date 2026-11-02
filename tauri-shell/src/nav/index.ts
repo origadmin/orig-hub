@@ -31,9 +31,13 @@
  * 让它继续是 `fmode` 的一个值 ⇒ 「文件域里出现非文件视图」这个错误状态
  * 在类型上**可表达**，而本契约的立身之本就是让错误状态不可表达。
  *
- * 位置（同文档 §B）：文件管理 → 全部下载 → **剧集** → 采集插件（Telegram）→ 对外（共享）→ 设置。
+ * 位置（同文档 §B）：文件管理 → 全部下载 → **剧集** → 插件（Telegram / 格式转换）→ 对外（共享）→ 设置。
+ *
+ * **`transcode` 是插件域的一员而不是新一级分组**（2026-11-03 用户裁定，BUG-754/755）：
+ * 「采集插件 要改名,插件. 把转码支持放进去」—— 组名从「采集插件」改为「插件」，
+ * 转码作为新插件放进同一组。分组名从此描述**类别**（插件），不再描述某个插件的能力。
  */
-export type ViewId = 'files' | 'download' | 'series' | 'tg' | 'share' | 'settings'
+export type ViewId = 'files' | 'download' | 'series' | 'tg' | 'transcode' | 'share' | 'settings'
 
 /**
  * 下载树三档 + 父行「全部任务」。`running` 含 downloading | queued | idle（BUG-082 口径）。
