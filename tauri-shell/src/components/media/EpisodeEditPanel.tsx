@@ -64,18 +64,26 @@ export function EpisodeEditPanel(props: {
   const [slotsOpen, setSlotsOpen] = useState(false)
 
   /**
-   * BUG-720（复报）（用户 2026-11-03）：「**强改集号不允许存在任何限制**。一级多源是事实存在的
-   * 逻辑和需求」。
+   * 与当前输入值同号、且**不是本条**的那一条（保存后要被并进来的对象）。
    *
-   * 这里原先有一整套「撞号拦截」：`slotDirty` / `slotOccupant` / `slotConflict`，
-   * 撞上同剧另一条就把「保存」禁用并提示「请先把那一集改成别的号再保存」。
-   * 那是 BUG-720 的处置 —— 用户复报驳回：**同槽多行（一集多源）本来就是合法形态**，
-   * 拒绝改号等于让用户先去改一条他没打算动的记录。
+   * 只用来解释「保存后会发生什么」，**不参与任何判断**：改号没有前置条件，
+   * 后端会把它降为备用源。`Number('')` = 0，不会误匹配（季号集号都 ≥ 1）。
+   */
+  const slotOccupant = props.series.episodes.find(
+    (e) => e.id !== ep.id && e.season === Number(season) && e.episodeNo === Number(no),
+  )
+
+  /**
+   * BUG-720（第三次复报）（用户 2026-11-03）：「**第一集是唯一的**，多源、多视频、多多多
+   * 全是允许的……**2 个第一集选集是绝对禁止的**」。
    *
-   * 现在改号**无任何前置条件**：填什么号就落什么号，撞号就两条并存
-   * （后端已拆掉 `UNIQUE(series_id, season, episode_no)`）。
-   * 序列一览里仍会把「与当前输入值同号的那一条」标黄 —— 那是**信息**，
-   * 告诉你改完会有两条同号，不是拦你。
+   * 这一块被翻过三次，别再翻回去：
+   *   ① 撞号 ⇒ 禁用保存 + 「请先把那一集改成别的号再保存」→ 用户驳回：拒绝本身也是限制；
+   *   ② 撞号 ⇒ 两条同号并存 → 用户驳回：出现两个「第一集」；
+   *   ③ 撞号 ⇒ **并入那一集**（本版）：一集恒一行，本条成为主内容、原那一条降为备用源。
+   *
+   * 前端**不做任何拦截**，只在撞号时给一句**信息**（`slotMergeHint`）：告诉用户保存后
+   * 会发生什么。拦截在这里毫无意义 —— 用户要的号就是那个号。
    */
 
   /**
@@ -87,8 +95,9 @@ export function EpisodeEditPanel(props: {
    * 回落到「S1E3」这类槽位标签。清空时下发 `null`（= 显式清空）：此前下发空串会被引擎
    * 按「不改」处理，表现为「保存了但没变」。
    *
-   * 集号允许任意值（2、3…不必从 1 连续），**也允许与别的集同号**（一集多源，
-   * BUG-720（复报）：改号没有任何前置条件）。只挡明显非法的输入（空/非正整数）。
+   * 集号允许任意值（2、3…不必从 1 连续），**撞号也不拦**：保存后本条落到该槽，
+   * 原来那一条降为本集的备用源（BUG-720 第三次复报：一集恒一行，多源可切）。
+   * 只挡明显非法的输入（空/非正整数）。
    *
    * 合集区间终点（`episodeNoEnd`）随本次提交一起下发 —— 两集合装在一个文件里的分集
    * 此前只能改起点，这里是它唯一的编辑入口（BUG-153）。
@@ -100,7 +109,7 @@ export function EpisodeEditPanel(props: {
       onError(t('media.episode.errSlot'))
       return
     }
-    // BUG-720（复报）：改号不再有任何前置拦截（撞号＝两条同号并存，不是冲突）。
+    // BUG-720（第三次复报）：改号仍然没有任何前置拦截（撞号＝并入那一集，不是冲突）。
     /*
      * 区间终点（BUG-153）：
      *  - 留空      → `null`，显式表达「改回单集」。**必须传字段**：后端 Option<Option<i64>>，
@@ -261,9 +270,20 @@ export function EpisodeEditPanel(props: {
         <HintBubble text={t('media.episode.endHintRow')} />
       </div>
 
-      {/* BUG-720（复报）：这里原先有一条「撞号提示 / 保存禁用」。**整块删除** ——
-          同槽多行是合法形态，改号不允许任何前置条件；用一条黄字解释「你不能保存」
-          本身就是那个被驳回的逻辑。序列一览里同号会标黄，那是信息，不是闸。 */}
+      {/* BUG-720（第三次复报）：撞号时给一句**信息**，不是闸 —— 保存照样可以点。
+          保存后后端把本条落到该槽、原那一条降为备用源（一集恒一行，多源可切）。
+          提示条不承载「你不能保存」这种语义，所以**不禁用** `episode-save`。 */}
+      {slotOccupant ? (
+        <p
+          className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10.5px] leading-snug text-amber-600"
+          data-testid="episode-slot-merge-hint"
+        >
+          {t('media.episode.slotMergeHint', {
+            season: Number(season),
+            ep: Number(no),
+          })}
+        </p>
+      ) : null}
 
       {/* BUG-460：序列视角 —— 一张「本剧槽位」一览，先看占用再改号（默认收起，不占版面） */}
       <div className="flex flex-col gap-1">
@@ -281,8 +301,8 @@ export function EpisodeEditPanel(props: {
           <div className="flex flex-wrap gap-1" data-testid="episode-slots">
             {props.series.episodes.map((e) => {
               const on = e.id === ep.id
-              // BUG-720（复报）：与当前输入值同号的那一条标黄 —— 这是**信息**（保存后会有两条同号），
-              // 不是拦截：改号没有前置条件，也不会去动它。
+              // BUG-720（第三次复报）：与当前输入值同号的那一条标黄 —— 这是**信息**
+              //（保存后本条并入它，它降为备用源），不是拦截：改号没有前置条件。
               const clash = !on && e.season === Number(season) && e.episodeNo === Number(no)
               const label = `S${e.season}E${e.episodeNo}${
                 e.episodeNoEnd != null ? `-${e.episodeNoEnd}` : ''

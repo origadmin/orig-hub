@@ -127,3 +127,4 @@
 | `episode-transcode-exhausted` | 自动重试已停止（文字） | 分集行 · 转码失败脚注 | 只在 `attempts ≥ 5` 时出现，与 `episode-transcode-retry-at` **互斥**；两者同现即 FAIL（C1） |
 | `player-raw-fallback` | 播放降级的**事实**（正在播原文件） | 播放器 · 角标 | 只在 stream-first 失败并切到 raw 后出现；转码流恢复即消失（BUG-710 C3） |
 | `download-integrity` | 已落盘字节的**完整性结论** | 下载明细 · 条目详情 | 只在 `completed` 行出现；`data-verified=1` ⇒ 前 12 位 sha256，`0` ⇒ 「未校验」+ 原因；用进度 100% 冒充已校验即 FAIL（BUG-711） |
+| `episode-slot-merge-hint` | 改号撞上同剧另一集时**会发生什么**（非入口） | 单集编辑面板 · 集号行下方 | 只陈述后果（本条成为主内容、原那一条降为备用源），**不得**禁用保存或要求用户先改别人 —— 它出现即等于撞号，但它本身不是闸（BUG-720 第三次复报） |
