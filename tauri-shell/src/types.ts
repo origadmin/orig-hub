@@ -133,7 +133,26 @@ export interface AddDownloadRequest {
 export interface DaemonStatus {
   alive: boolean
   port: number
+  /** 是否由**本次运行的**外壳拉起（复用的常驻实例为 false —— 常驻后的常态） */
   managed: boolean
+  /** 本壳拉起的那一份的 pid（复用别人的实例时为 null） */
+  pid?: number | null
+  /** 引擎自报版本（`/health.version`） */
+  version?: string | null
+  /** 引擎构建提交（`/health.build`；`unknown` = 不可判定） */
+  build?: string | null
+  /** 引擎进程启动时刻（unix ms） */
+  startedAt?: number | null
+  /** 外壳自己的构建提交，用来和 `build` 比 */
+  shellBuild?: string | null
+  /** 是否同一份提交：`null` = 任一侧不可判定（**不是**不一致） */
+  buildMatch?: boolean | null
+  /** 磁盘上 daemon exe 的位置 */
+  exePath?: string | null
+  /** 该 exe 的修改时刻（unix ms） */
+  exeMtime?: number | null
+  /** 正在跑的进程早于磁盘上的 exe ⇒ 跑的是旧编译；`null` = 不可判定 */
+  stale?: boolean | null
 }
 
 export type ThemeValue = 'dark' | 'light' | 'system'

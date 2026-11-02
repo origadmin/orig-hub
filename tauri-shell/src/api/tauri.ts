@@ -55,6 +55,19 @@ export function stopDaemon(): Promise<void> {
 }
 
 /**
+ * 重启引擎（常驻引擎的**唯一显式出口**）。
+ *
+ * 为什么需要：引擎常驻后壳退出不再带走它，于是「换一份引擎」失去了唯一的旧途径
+ * （重开 APP）。这条命令停掉当前监听者、用磁盘上的 exe 重新拉起，并把新身份
+ * （build / startedAt / stale）回报给调用方 —— 用户按一下就生效，不必关应用。
+ *
+ * 浏览器开发模式下 `invoke` 不存在，调用方必须先判宿主（`isTauri()`）。
+ */
+export function restartDaemon(): Promise<DaemonStatus> {
+  return invoke('restart_daemon')
+}
+
+/**
  * 保存 Telegram 配置（api_id/api_hash/proxy）。
  *
  * 壳只负责写 `tg/config.json`，随后**请 daemon 重启**它托管的 orig-tg（BUG-178）：

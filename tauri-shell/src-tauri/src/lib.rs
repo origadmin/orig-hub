@@ -10,8 +10,6 @@ use std::net::TcpStream;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
-use tauri_plugin_shell::process::CommandChild;
-use tauri_plugin_shell::ShellExt;
 
 /// 侧边进程名（与 tauri.conf.json externalBin 对应）。
 const DAEMON_BIN: &str = "orig-daemon";
@@ -26,8 +24,14 @@ const DAEMON_PORT: u16 = 19786;
 const PORT_SCAN_LIMIT: u16 = 64;
 
 struct DaemonState {
-    /// 由本外壳拉起的 daemon 子进程句柄（复用已运行实例时为 None）。
-    child: Mutex<Option<CommandChild>>,
+    /// 由本外壳拉起的 daemon 的 **pid**（复用已运行实例时为 None）。
+    ///
+    /// 2026-11-02 起不再是 `CommandChild`：daemon 改成**常驻**（壳用 `DETACHED_PROCESS`
+    /// 独立拉起、退出时**不**连带杀死）。`CommandChild` 属于 `tauri-plugin-shell`，
+    /// 该插件在 `RunEvent::Exit` 会杀掉自己登记过的所有子进程 —— 持有它就等于
+    /// 「常驻」永远做不到；而且它不接受 Windows 的 creation flags，无法 detach。
+    /// 现在只记 pid：`stop_daemon` 要杀时按 pid 杀，判「是否本壳托管」也只看它有没有值。
+    pid: Mutex<Option<u32>>,
     /// `ensure_daemon` 的 check→spawn 串行化闸门（BUG-487）。
     ///
     /// 为什么必须有（2026-10-28 实测）：前端有**两条**并发入口会调 `ensure_daemon`
@@ -174,6 +178,174 @@ fn wait_port_free(port: u16) {
     }
 }
 
+/// 最小 HTTP GET，返回**响应体**（去掉状态行与响应头）。
+///
+/// 为什么另写一个而不是复用 `daemon_alive_on`：后者只读 512 字节判状态码，
+/// 拿不到 `/health` 的 JSON 体；而「正在跑的是哪一版引擎」这个判据全在体里
+/// （`build` / `startedAt`，2026-11-02 常驻引擎后必需）。
+fn http_get_body(path: &str, port: u16) -> Result<String, String> {
+    let mut stream = TcpStream::connect_timeout(
+        &format!("127.0.0.1:{port}").parse().unwrap(),
+        Duration::from_millis(300),
+    )
+    .map_err(|e| format!("connect daemon: {e}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(1500)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(800)))
+        .map_err(|e| e.to_string())?;
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    stream.read_to_string(&mut out).map_err(|e| e.to_string())?;
+    if !(out.starts_with("HTTP/1.1 200") || out.starts_with("HTTP/1.0 200")) {
+        return Err(format!("unexpected status: {}", out.lines().next().unwrap_or("")));
+    }
+    Ok(match out.split_once("\r\n\r\n") {
+        Some((_, body)) => body.to_string(),
+        None => String::new(),
+    })
+}
+
+/// `/health` 里能说明「这是哪一版引擎」的字段（全可选：老引擎一个都不回）。
+#[derive(Debug, Default)]
+struct DaemonIdentity {
+    version: Option<String>,
+    build: Option<String>,
+    started_at: Option<u64>,
+}
+
+/// 读引擎身份。拿不到（连不上 / 体不是 JSON / 老引擎）返回 `None` —— 判据降级为
+/// 「不可判定」，绝不据此杀进程。
+fn daemon_identity(port: u16) -> Option<DaemonIdentity> {
+    let body = http_get_body("/health", port).ok()?;
+    let v: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    Some(DaemonIdentity {
+        version: v.get("version").and_then(|x| x.as_str()).map(str::to_string),
+        build: v.get("build").and_then(|x| x.as_str()).map(str::to_string),
+        started_at: v.get("startedAt").and_then(|x| x.as_u64()),
+    })
+}
+
+/// 本外壳自己的构建标识（`build.rs` 注入；取不到 git 时为 `unknown`）。
+const SHELL_BUILD_COMMIT: &str = match option_env!("ORIG_BUILD_COMMIT") {
+    Some(v) => v,
+    None => "unknown",
+};
+
+/// daemon 可执行文件在磁盘上的位置。
+///
+/// 顺序：**主程序同目录**优先 —— Tauri 的 `externalBin` 在安装包里就落在主程序旁边
+/// （本仓 `bin/` 手工分发目录也是同布局），`tauri dev` 则拷到 `target/debug/`，
+/// 三种情形都命中这一条。资源目录作兜底，两者都没有就只能报错（绝不猜路径：
+/// 猜错会拉起另一个目录里的旧 daemon，正是要消灭的现象）。
+fn daemon_exe_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let file = if cfg!(windows) {
+        format!("{DAEMON_BIN}.exe")
+    } else {
+        DAEMON_BIN.to_string()
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join(&file);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        let p = dir.join(&file);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// 文件的修改时刻（unix ms）。用来判「磁盘上的 exe 比正在跑的进程新」。
+fn file_mtime_ms(path: &std::path::Path) -> Option<u64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    t.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as u64)
+}
+
+/// 按 pid 强杀（Windows: taskkill /F；其他: kill -9）。
+fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill")
+            .arg("-9")
+            .arg(pid.to_string())
+            .output();
+    }
+}
+
+/// daemon 的控制台输出落点（append）。
+///
+/// 为什么要它：detach 之后子进程**没有控制台**，`[daemon][boot] +Xms` 这类启动
+/// 阶段 trace 会被直接丢弃 —— 常驻场景下「它到底有没有起来、卡在哪一步」就无从查。
+/// 落到 `app_data_dir()/daemon.console.log`，与 daemon 自己的业务日志分开（那份归
+/// `ORIG_LOG_DIR`，滚动策略不同）。
+fn daemon_console_log(app: &tauri::AppHandle) -> Option<std::fs::File> {
+    let dir = app.path().app_data_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("daemon.console.log"))
+        .ok()
+}
+
+/// `DETACHED_PROCESS`：子进程不继承控制台。
+/// `CREATE_NEW_PROCESS_GROUP`：不接收父进程控制台的 Ctrl+C / Ctrl+Break。
+/// `CREATE_BREAKAWAY_FROM_JOB`：连 job object 一起脱离（见下方 `spawn_detached`）。
+#[cfg(windows)]
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+#[cfg(windows)]
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 以「壳退出也不带走」的方式 spawn。
+///
+/// ★ 为什么必须带 `CREATE_BREAKAWAY_FROM_JOB`：`DETACHED_PROCESS` **只脱离控制台，
+/// 不脱离 job object**。若外壳运行在一个 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 job
+/// 里（从某些宿主/沙箱启动时就是），job 一关，子进程照样被连带杀掉 —— 那「常驻」
+/// 就是假象。job 不允许 breakaway 时 `spawn` 会返回 `ERROR_ACCESS_DENIED(5)`，
+/// 这时去掉该标志重试一次（此时至少控制台与进程组已脱离，父进程正常退出仍能存活）。
+#[cfg(windows)]
+fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(
+        DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB,
+    );
+    match cmd.spawn() {
+        Ok(c) => Ok(c),
+        Err(e) if e.raw_os_error() == Some(5) => {
+            cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+            cmd.spawn()
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(windows))]
+fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    cmd.spawn()
+}
+
 /// 最小 HTTP POST（JSON 空体）：用于通知 daemon 重启它托管的 orig-tg。
 ///
 /// 不引入 HTTP 客户端依赖：这里只需要一次本机回环调用。
@@ -217,9 +389,13 @@ fn daemon_tg_data_dir(app: &tauri::AppHandle) -> Option<String> {
     }
 }
 
-/// 用 Tauri sidecar 拉起 daemon（阻塞直到端口就绪或超时）。
+/// 以**常驻**方式拉起 daemon（阻塞直到端口就绪或超时），返回实际端口。
 ///
-/// 返回 `(子进程句柄, 实际端口)`：端口由 daemon 自己写在端点文件里，壳不猜。
+/// 与旧实现的差别只有一处，但决定性质：不再用 `tauri-plugin-shell` 的 sidecar，
+/// 而是 `std::process::Command` + `DETACHED_PROCESS`。插件会在壳退出时杀掉自己登记
+/// 过的子进程，那样「常驻」无从谈起；`CommandChild` 也不接受 Windows creation flags。
+///
+/// 端口仍由 daemon 自己写进端点文件，壳不猜。
 ///
 /// ★ BUG-448：就绪等待的时限必须**大于 daemon 侧最长的启动阻塞**，否则「等得不够」
 /// 会被读成「起不来」。原值是 5s，而 daemon 曾把 TG 插件拉起（上限
@@ -227,39 +403,59 @@ fn daemon_tg_data_dir(app: &tauri::AppHandle) -> Option<String> {
 /// 每次必然误判超时。daemon 侧已把插件移出就绪路径（`main.rs`），这里同时把
 /// 时限提到 35s 作为**兜底**（防的是将来又有人在启动路径上加了慢动作）。
 ///
-/// ★ 超时**必须杀掉子进程**。`CommandChild` 的 `Drop` 不杀进程：原实现返回 `Err`
-/// 时只丢掉句柄，那个 daemon 会继续跑、稍后自己 bind 成功，而壳已不认识它
-/// （`state.child` 仍是 `None`）；下次再 spawn 就变成两个 daemon 抢同一端口，
+/// ★ 超时**必须杀掉刚拉起的进程**：detach 之后它不再受壳约束，留在那儿会稍后自己
+/// bind 成功、变成一个壳不认识的 daemon；下次再拉起就是两个 daemon 抢同一端口，
 /// 后起者走 `bind_with_fallback` 的 `panic!`（`main.rs:46`）——用户看到「一开就死」。
 const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(35);
 
-fn spawn_daemon(app: &tauri::AppHandle) -> Result<(CommandChild, u16), String> {
-    let sidecar = app
-        .shell()
-        .sidecar(DAEMON_BIN)
-        .map_err(|e| format!("sidecar resolve failed: {e}"))?;
+fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
+    let exe = daemon_exe_path(app).ok_or_else(|| {
+        format!("找不到 {DAEMON_BIN}（既不在主程序同目录，也不在资源目录）—— 安装不完整")
+    })?;
+    let mut cmd = std::process::Command::new(&exe);
     // BUG-094：把壳侧的 TG 数据目录（父目录）交给 daemon，避免它自猜目录。
-    let sidecar = match daemon_tg_data_dir(app) {
-        Some(dir) => sidecar.env("ORIG_TG_DATA", dir),
-        None => sidecar,
-    };
-    let (mut rx, child) = sidecar
-        .spawn()
-        .map_err(|e| format!("sidecar spawn failed: {e}"))?;
+    if let Some(dir) = daemon_tg_data_dir(app) {
+        cmd.env("ORIG_TG_DATA", dir);
+    }
+    cmd.stdin(std::process::Stdio::null());
+    // 控制台输出落文件：detach 后没有控制台，`[daemon][boot] +Xms` 会被丢掉。
+    match daemon_console_log(app) {
+        Some(f) => {
+            let err = f.try_clone().ok();
+            cmd.stdout(std::process::Stdio::from(f));
+            match err {
+                Some(f2) => cmd.stderr(std::process::Stdio::from(f2)),
+                None => cmd.stderr(std::process::Stdio::null()),
+            };
+        }
+        None => {
+            cmd.stdout(std::process::Stdio::null());
+            cmd.stderr(std::process::Stdio::null());
+        }
+    }
+    let mut child = spawn_detached(&mut cmd)
+        .map_err(|e| format!("spawn {} failed: {e}", exe.display()))?;
+    let pid = child.id();
+    shell_trace(&format!(
+        "[spawn_daemon] detached pid={pid} exe={}",
+        exe.display()
+    ));
 
     // 等待就绪：端点文件里的端口优先，其次扫起始段。
     let started = std::time::Instant::now();
     let deadline = started + DAEMON_READY_TIMEOUT;
     // 进度留痕的节流：每 500ms 一行，既能看到「等了多久」，又不会把日志刷满。
     let mut last_note = 0u64;
-    while std::time::Instant::now() < deadline {
+    loop {
         if let Some(p) = read_daemon_endpoint(app) {
             if daemon_alive_on(p) {
                 shell_trace(&format!(
-                    "[ensure_daemon] daemon ready on {p} after {}ms",
+                    "[spawn_daemon] ready on {p} after {}ms",
                     started.elapsed().as_millis()
                 ));
-                return Ok((child, p));
+                // 句柄在这里离开作用域：`std::process::Child` 的 Drop **不杀进程**
+                // （Windows 上也不会留僵尸），正是常驻要的语义 —— 壳只留 pid。
+                return Ok((pid, p));
             }
         }
         for offset in 0..PORT_SCAN_LIMIT {
@@ -269,51 +465,100 @@ fn spawn_daemon(app: &tauri::AppHandle) -> Result<(CommandChild, u16), String> {
             }
             if daemon_alive_on(p) {
                 shell_trace(&format!(
-                    "[ensure_daemon] daemon ready on {p} after {}ms",
+                    "[spawn_daemon] ready on {p} after {}ms",
                     started.elapsed().as_millis()
                 ));
-                return Ok((child, p));
+                return Ok((pid, p));
             }
         }
-        // 消费子进程输出，避免管道阻塞（同时也是「进程是否已退出」的间接信号）
-        let _ = rx.try_recv();
+        // 提前失败：进程已经退出就别把 35s 等满（旧实现没有这条，失败一律表现为超时）。
+        if let Ok(Some(status)) = child.try_wait() {
+            shell_trace(&format!(
+                "[spawn_daemon] pid={pid} exited early: {status} after {}ms",
+                started.elapsed().as_millis()
+            ));
+            return Err(format!(
+                "引擎进程启动后立即退出（{status}）；详见 app_data_dir/daemon.console.log"
+            ));
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
         let elapsed_ms = started.elapsed().as_millis() as u64;
         if elapsed_ms >= last_note + 500 {
             last_note = elapsed_ms;
-            shell_trace(&format!("[ensure_daemon] waiting for daemon… {elapsed_ms}ms"));
+            shell_trace(&format!("[spawn_daemon] waiting for daemon… {elapsed_ms}ms"));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    // ★ 超时：先杀再报。不杀 = 留下一个「壳不认识但还活着」的 daemon。
-    let pid = child.pid();
-    match child.kill() {
-        Ok(()) => shell_trace(&format!(
-            "[ensure_daemon] spawn timeout after {}ms, killed pid={pid}",
-            started.elapsed().as_millis()
-        )),
-        Err(e) => shell_trace(&format!(
-            "[ensure_daemon] spawn timeout after {}ms, kill pid={pid} failed: {e}",
-            started.elapsed().as_millis()
-        )),
-    }
+    // ★ 超时：先杀再报。不杀 = 留下一个「壳不认识但还活着」的常驻 daemon。
+    kill_pid(pid);
+    shell_trace(&format!(
+        "[spawn_daemon] timeout after {}ms, killed pid={pid}",
+        started.elapsed().as_millis()
+    ));
     Err(format!(
         "daemon did not become ready within {}s (child killed)",
         DAEMON_READY_TIMEOUT.as_secs()
     ))
 }
 
-/// 前端查询：daemon 是否存活 + **实际**端口。
+/// 组装「引擎现状」报告：存活 / 端口 / 托管 + **身份** + **新旧判据**。
+///
+/// 为什么要有后两项（2026-11-02 常驻引擎）：daemon 一旦常驻，APP 复用的是
+/// **已经在跑的那一份**。它可能是上一版编的、可能早于磁盘上的 exe —— 此时界面
+/// 按新契约调用只会得到一堆看不懂的错误，而界面上没有任何东西提示「引擎是旧的」。
+/// 于是把三件事一次说清：
+/// - `build` / `shellBuild` / `buildMatch`：跑着的引擎 vs 外壳，是不是同一份提交
+///   （任一侧 `unknown` ⇒ `buildMatch=null`「不可判定」，不当成不一致）；
+/// - `exeMtime` / `startedAt` / `stale`：进程启动时刻是否早于 exe 的修改时刻
+///   —— 早于就说明磁盘上已经换成新编译的二进制，而正在跑的还是旧的。
+///   这条判据与 git 无关，未提交的本地重编译也能抓到；
+/// - `pid`：壳自己拉起的那一份（复用别人的实例时为 null）。
+fn daemon_report(app: &tauri::AppHandle, port: u16, alive: bool, pid: Option<u32>) -> serde_json::Value {
+    let id = if alive { daemon_identity(port) } else { None };
+    let exe = daemon_exe_path(app);
+    let exe_mtime = exe.as_deref().and_then(file_mtime_ms);
+    let started_at = id.as_ref().and_then(|i| i.started_at).filter(|v| *v > 0);
+    let build = id.as_ref().and_then(|i| i.build.clone());
+    let build_match = match (build.as_deref(), SHELL_BUILD_COMMIT) {
+        (Some(a), b) if a != "unknown" && b != "unknown" => Some(a == b),
+        _ => None,
+    };
+    // 允许 1s 抖动：exe 的 mtime 与进程启动时刻由不同来源给出。
+    let stale = match (started_at, exe_mtime) {
+        (Some(started), Some(mtime)) => Some(started + 1000 < mtime),
+        _ => None,
+    };
+    if stale == Some(true) {
+        shell_trace(&format!(
+            "[daemon_report] stale engine on {port}: startedAt={started_at:?} exeMtime={exe_mtime:?}"
+        ));
+    }
+    serde_json::json!({
+        "alive": alive,
+        "port": port,
+        "managed": pid.is_some(),
+        "pid": pid,
+        "version": id.as_ref().and_then(|i| i.version.clone()),
+        "build": build,
+        "startedAt": started_at,
+        "shellBuild": SHELL_BUILD_COMMIT,
+        "buildMatch": build_match,
+        "exePath": exe.map(|p| p.to_string_lossy().to_string()),
+        "exeMtime": exe_mtime,
+        "stale": stale,
+    })
+}
+
+/// 前端查询：daemon 是否存活 + **实际**端口 + 身份（见 `daemon_report`）。
 #[tauri::command]
 fn daemon_status(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) -> serde_json::Value {
     let port = resolve_daemon_port(&app);
     let alive = daemon_alive_on(port);
-    let owned = state.child.lock().unwrap().is_some();
-    serde_json::json!({
-        "alive": alive,
-        "port": port,
-        "managed": owned,
-    })
+    let pid = *state.pid.lock().unwrap();
+    daemon_report(&app, port, alive, pid)
 }
 
 /// 前端命令：确保 daemon 运行（幂等）。
@@ -359,7 +604,15 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
         match owner {
             Some(true) | None => {
                 shell_trace(&format!("[ensure_daemon] reusing daemon on {port}"));
-                return Ok(serde_json::json!({"started": false, "reason": "already-running", "port": port}));
+                // 复用是常驻的**常态**（这正是它省下的东西：不重开、不重载库）。
+                // 但复用必须带上「这一份是不是旧的」，否则新旧冲突没有任何线索。
+                let report = daemon_report(&app, port, true, *state.pid.lock().unwrap());
+                let mut v = report;
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("started".into(), serde_json::Value::Bool(false));
+                    obj.insert("reason".into(), serde_json::Value::String("already-running".into()));
+                }
+                return Ok(v);
             }
             Some(false) => {
                 shell_trace(&format!(
@@ -378,12 +631,17 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
         kill_port_owner(port);
         // 无论是否释放都继续尝试拉起；若没杀掉则 spawn 会失败报错
         wait_port_free(port);
+        *state.pid.lock().unwrap() = None;
     }
     shell_trace("[ensure_daemon] spawning daemon");
-    let (child, actual) = spawn_daemon(&app)?;
-    shell_trace(&format!("[ensure_daemon] daemon spawned ok on {actual}"));
-    *state.child.lock().unwrap() = Some(child);
-    Ok(serde_json::json!({"started": true, "port": actual}))
+    let (pid, actual) = spawn_daemon_detached(&app)?;
+    shell_trace(&format!("[ensure_daemon] daemon spawned ok on {actual} pid={pid}"));
+    *state.pid.lock().unwrap() = Some(pid);
+    let mut v = daemon_report(&app, actual, true, Some(pid));
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("started".into(), serde_json::Value::Bool(true));
+    }
+    Ok(v)
 }
 
 /// 前端探针：把消息写进壳侧 trace（`%TEMP%/orighub-shell-trace.log`）。
@@ -563,13 +821,45 @@ fn kill_port_owner(port: u16) {
 }
 
 /// 前端命令：强制停止由本外壳管理的 daemon（未托管的不动）。
+///
+/// 常驻之后这条命令的语义收窄了：它只杀**本次运行由本壳拉起**的那一份。
+/// 「把别人拉起的常驻引擎也停掉」是另一件事，走 `restart_daemon`（用户显式动作）。
 #[tauri::command]
 fn stop_daemon(state: tauri::State<'_, DaemonState>) -> Result<(), String> {
-    let mut guard = state.child.lock().unwrap();
-    if let Some(child) = guard.take() {
-        let _ = child.kill();
+    let pid = state.pid.lock().unwrap().take();
+    if let Some(pid) = pid {
+        kill_pid(pid);
+        shell_trace(&format!("[stop_daemon] killed pid={pid}"));
     }
     Ok(())
+}
+
+/// 前端命令：**重启引擎**（常驻引擎的显式出口）。
+///
+/// 为什么必须有（2026-11-02 常驻化）：引擎常驻后，「换一份引擎」不再是「重开 APP」的
+/// 副作用 —— 壳退出不再带走 daemon，于是用户没有任何办法让新编译/新部署的引擎生效。
+/// 这条命令就是那个出口：停掉当前监听者 → 用磁盘上的 exe 重新拉起 → 回报新身份。
+///
+/// 边界：这里杀的是**端口占用者**，不管它是谁拉起的（本壳 / 上一次的 APP / 手工起的）。
+/// 这是用户按下按钮时的明确意图，与 `ensure_daemon` 的保守策略（判不出就不杀）不同 ——
+/// 后者是自动路径，误杀代价不对称；前者是显式动作，不动才叫没做事。
+#[tauri::command(async)]
+fn restart_daemon(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DaemonState>,
+) -> Result<serde_json::Value, String> {
+    let _guard = state.spawn.lock().unwrap_or_else(|e| e.into_inner());
+    let port = resolve_daemon_port(&app);
+    if port_busy(port) {
+        shell_trace(&format!("[restart_daemon] killing port owner on {port}"));
+        kill_port_owner(port);
+        wait_port_free(port);
+    }
+    *state.pid.lock().unwrap() = None;
+    let (pid, actual) = spawn_daemon_detached(&app)?;
+    *state.pid.lock().unwrap() = Some(pid);
+    shell_trace(&format!("[restart_daemon] restarted on {actual} pid={pid}"));
+    Ok(daemon_report(&app, actual, true, Some(pid)))
 }
 
 // ---------------------------------------------------------------------------
@@ -780,7 +1070,7 @@ pub fn run() {
             }),
         )
         .manage(DaemonState {
-            child: Mutex::new(None),
+            pid: Mutex::new(None),
             spawn: Mutex::new(()),
         })
         .setup(|app| {
@@ -868,6 +1158,7 @@ pub fn run() {
             daemon_status,
             ensure_daemon,
             stop_daemon,
+            restart_daemon,
             tg_save_config,
             shell_probe,
             open_path_trusted,

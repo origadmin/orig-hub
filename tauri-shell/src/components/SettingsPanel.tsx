@@ -39,6 +39,7 @@ import {
 } from '../api/tg'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
+import { restartDaemon } from '../api/tauri'
 import { useStore } from '../store/useStore'
 import { useTranslation, t } from '../i18n'
 import { displayPath } from '../lib/pathDisplay'
@@ -364,6 +365,7 @@ export function SettingsPanel({
   const settings = useStore((s) => s.settings)
   const updateSettings = useStore((s) => s.updateSettings)
   const daemon = useStore((s) => s.daemon)
+  const setDaemon = useStore((s) => s.setDaemon)
   const setError = useStore((s) => s.setError)
   const tgService = useStore((s) => s.tgService)
   const tgLink = useStore((s) => s.tgLink)
@@ -389,6 +391,9 @@ export function SettingsPanel({
   }
   const tgDown = Boolean(tgHealth?.link_down)
   const [activeTab, setActiveTab] = useState<SettingsSection>(section ?? 'downloads')
+  /** 引擎重启（关于页）：进行中态 + 失败原因就地显示，不弹全局错误条。 */
+  const [restarting, setRestarting] = useState(false)
+  const [restartErr, setRestartErr] = useState<string | null>(null)
   /**
    * 分区锚点受控同步（M0-T07）：外部（`navigate('settings',{section})`）改分区时
    * 面板跟着走。用 `!==` 比较而非无条件 setState —— 无条件 set 每次渲染都写一次，
@@ -945,6 +950,33 @@ export function SettingsPanel({
   }
 
   /** 打开调试日志目录（BUG-243；同上：网页调试模式降级为「复制路径 + 内联提示」）。 */
+  /**
+   * 重启引擎（常驻引擎的**唯一显式出口**）。
+   *
+   * 常驻之后「换一份引擎」不再随「重开 APP」发生 —— 壳退出不带走 daemon，于是
+   * 用户没有任何办法让新编译/新部署的引擎生效。这里就是那个办法：
+   * 停掉当前监听者 → 用磁盘上的 exe 重新拉起 → 把新身份写回 store。
+   *
+   * 成功后立刻用返回值覆盖 `daemon`：`startedAt` 变了、`stale` 归 false，
+   * 界面上的「旧引擎」提示随即消失 —— 判据与动作闭环，不靠刷新页面。
+   */
+  const restartEngine = async () => {
+    if (!isTauri()) {
+      setRestartErr(t('about.engineRestartWebOnly'))
+      return
+    }
+    setRestarting(true)
+    setRestartErr(null)
+    try {
+      const next = await restartDaemon()
+      setDaemon(next)
+    } catch (e) {
+      setRestartErr(String(e))
+    } finally {
+      setRestarting(false)
+    }
+  }
+
   const openLogFolder = async () => {
     const target = logPaths?.dir
     if (!target) return
@@ -2256,15 +2288,23 @@ export function SettingsPanel({
                 <h3 className="text-lg font-semibold text-fg-strong">{t('about.heading')}</h3>
                 <SectionDesc>{t('about.sub')}</SectionDesc>
               </div>
-              <SectionCard>
-                <div className="flex items-center justify-between gap-4">
-                  <div>
+              {/*
+                引擎卡（2026-11-02 常驻化重写）：
+                引擎改成常驻后，界面复用的可能是**上一版编的** daemon —— 若这里只显示
+                「运行中 · 端口」，新旧冲突就完全没有线索。所以这一卡回答三个问题：
+                ① 活着吗（状态点 + 端口）；② 是哪一版（build / 启动时刻）；
+                ③ 是不是旧的（stale / buildMatch，两条判据各自独立，`null` = 不可判定）。
+                动作只有一个：重启引擎 —— 常驻之后它是「让新版本生效」的唯一出口。
+              */}
+              <SectionCard data-testid="about-engine">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
                     <p className="text-[13px] font-medium text-fg-strong">{t('about.engine')}</p>
-                    <p className="mt-0.5 text-[11px] text-muted">
+                    <p className="mt-0.5 text-[12px] text-muted">
                       {daemon?.managed ? t('about.engineManaged') : t('about.engineExternal')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex shrink-0 items-center gap-2 text-[12px]">
                     <span
                       className={cn(
                         'h-2 w-2 rounded-full',
@@ -2272,10 +2312,66 @@ export function SettingsPanel({
                       )}
                     />
                     <span className="text-fg-mid">
-                      {daemon?.alive ? t('about.alive') : t('about.dead')} · {t('about.port')} {daemon?.port ?? 9876}
+                      {daemon?.alive ? t('about.alive') : t('about.dead')} · {t('about.port')}{' '}
+                      {daemon?.port ?? 9876}
                     </span>
                   </div>
                 </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-subtle/60 pt-3 text-[12px] text-muted">
+                  <span>
+                    {t('about.engineBuild')}{' '}
+                    <span className="font-mono text-fg-mid" data-testid="about-engine-build">
+                      {daemon?.build ?? '—'}
+                    </span>
+                  </span>
+                  <span>
+                    {t('about.engineStarted')}{' '}
+                    <span className="text-fg-mid" data-testid="about-engine-started">
+                      {daemon?.startedAt ? formatClock(Math.floor(daemon.startedAt / 1000)) : '—'}
+                    </span>
+                  </span>
+                  <span className="ml-auto">
+                    <Button
+                      variant="secondary"
+                      onClick={restartEngine}
+                      disabled={restarting}
+                      data-testid="about-engine-restart"
+                    >
+                      {restarting ? t('about.engineRestarting') : t('about.engineRestart')}
+                    </Button>
+                  </span>
+                </div>
+
+                {/* 旧引擎 / 版本不一致：两种都只是「提示」，不自动重启 —— 自动重启会
+                    在用户不知情时打断正在跑的下载与转码。 */}
+                {daemon?.stale ? (
+                  <p
+                    className="mt-2 rounded-md bg-warning/10 px-3 py-2 text-[12px] leading-relaxed text-warning"
+                    data-testid="about-engine-stale"
+                  >
+                    {t('about.engineStale')}
+                  </p>
+                ) : null}
+                {daemon?.buildMatch === false ? (
+                  <p
+                    className="mt-2 rounded-md bg-warning/10 px-3 py-2 text-[12px] leading-relaxed text-warning"
+                    data-testid="about-engine-build-mismatch"
+                  >
+                    {t('about.engineBuildMismatch', {
+                      shell: daemon?.shellBuild ?? '—',
+                      engine: daemon?.build ?? '—',
+                    })}
+                  </p>
+                ) : null}
+                {restartErr ? (
+                  <p
+                    className="mt-2 break-all rounded-md bg-danger/10 px-3 py-2 text-[12px] leading-relaxed text-danger"
+                    data-testid="about-engine-restart-error"
+                  >
+                    {t('about.engineRestartFailed', { err: restartErr })}
+                  </p>
+                ) : null}
               </SectionCard>
 
               {/*
