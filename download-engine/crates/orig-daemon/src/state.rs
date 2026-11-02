@@ -501,6 +501,8 @@ impl AppState {
         downloaded: u64,
         updated_at: i64,
         error: Option<String>,
+        // BUG-711：完成时引擎算出的 sha256。只有终态才有值 —— 传 None 表示「未校验」。
+        content_hash: Option<String>,
     ) -> EngineTaskRecord {
         EngineTaskRecord {
             id: dt.task.id.clone(),
@@ -516,6 +518,7 @@ impl AppState {
             downloaded,
             total,
             error,
+            content_hash,
         }
     }
 

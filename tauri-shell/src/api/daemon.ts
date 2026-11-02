@@ -193,6 +193,9 @@ export function toEngineStatus(t: ActivityTask): DownloadStatus {
      * 时漏了这一个字段 ⇒ 四颗按钮全不渲染（用户「缺少正常下载重试,暂停开始」）。
      * SSE 差分路径同样走本函数，故一处补齐、首屏与实时两条通路同时恢复。
      */
+    // BUG-711：把「完成时的指纹」透传到行上（`hash_sha256` 是 DownloadStatus 里
+    // 既有的同一语义字段，SSE Completed 也写它）。缺省 = 未校验。
+    hash_sha256: t.contentHash,
     actions: t.actions,
   }
 }
@@ -717,6 +720,13 @@ export interface ActivityTask {
   avgSpeed?: number
   addedAt?: number
   timeTaken?: number
+  /**
+   * BUG-711：完成时的 sha256（缺省 = **未校验**）。
+   *
+   * 「已完成」要有凭据：长度与源一致 + 指纹算得出来。缺这一项时界面必须说
+   * 「未校验」，不能把「引擎认为写完了」当成「文件完整」。
+   */
+  contentHash?: string
 }
 
 export interface ActivitySourceHealth {

@@ -412,10 +412,33 @@ impl Task {
             return Err(e);
         }
 
-        // 全块完成：计算文件 sha256 作为校验。
-        let hash = compute_sha256(&self.output)
+        // 全块完成：**先校验长度，再算指纹**（BUG-711）。
+        //
+        // 此前这里直接算 sha256 就发 `Completed` —— 而「完成」的唯一判据是
+        // 「所有块都被标成 Done」。源少给了字节、末块写短了、文件被别的进程截断，
+        // 都会得到一个「100% 已完成」但内容不全的文件（用户原话「无法确定是否完成了,
+        // 还是算法导致的错误完成」）。
+        //
+        // 长度必须与源声明的总长逐字节相等；不等 ⇒ 直接判失败，不产生 Completed 事件。
+        let expected = { self.block_map.read().await.total };
+        let actual = tokio::fs::metadata(&self.output)
             .await
-            .unwrap_or_else(|_| "sha256-compute-failed".to_string());
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if expected > 0 && actual != expected {
+            return Err(OrigError::Integrity(format!(
+                "length mismatch: expected {expected} bytes, got {actual} bytes"
+            )));
+        }
+
+        // 指纹算不出就是失败态 —— 不许降级成 `"sha256-compute-failed"` 这种
+        // 看起来合法的假值（下游若按「有 hash = 已校验」判断，会把失败读成成功）。
+        let hash = match compute_sha256(&self.output).await {
+            Ok(h) => h,
+            Err(e) => {
+                return Err(OrigError::Integrity(format!("sha256 failed: {e}")));
+            }
+        };
         *self.final_hash.write().unwrap() = Some(hash.clone());
         self.events
             .send(SseEvent::Completed {

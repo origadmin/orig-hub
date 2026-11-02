@@ -1222,6 +1222,23 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         conn.execute("ALTER TABLE media_series ADD COLUMN cover_item_id INTEGER", ())
             .await?;
     }
+    // 旧库兼容：media_episode 补 poster_item_id 列（BUG-709）。
+    //
+    // 为什么必须有这一列：用户要的「每一集各自的主图」在数据模型里**根本不存在** ——
+    // 只有剧集级的 `media_series.cover_item_id`，而 `EpisodeView.poster` 是**抽帧缓存路径**，
+    // 不是「用户选了哪张图」。于是「给第 7 集换主图」这件事无处可写，界面只能把整部剧的
+    // 封面改掉（甚至把「集」本身当成一张候选图，见截图 S1E1…S1E8 全黑框）。
+    //
+    // 语义与 `cover_item_id` 同构：`NULL` = 未设置（走自动推导：有挂图取挂图、无挂图取
+    // raw 原始帧）；有值 = 用户显式选定的那张图。
+    let probe_ep_poster = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_episode') WHERE name = 'poster_item_id'")
+        .await?;
+    let ep_poster_exists = probe_ep_poster.query(()).await?.next().await?.is_some();
+    if !ep_poster_exists {
+        conn.execute("ALTER TABLE media_episode ADD COLUMN poster_item_id INTEGER", ())
+            .await?;
+    }
     // 旧库兼容：media_item 补 album_group 列（BUG-297）。
     //
     // 条目的「定位」有三段：来源坐标（`ref`，必填）、相册组、剧集槽位。组信息一直
@@ -2183,7 +2200,13 @@ pub struct EpisodeView {
     /// 在媒体库里叫新名，介绍一边有一边空（用户报的「剧集和视频天差地远」）。
     /// 列还在（老库兼容），但**没有任何读写路径再碰它**。
     pub title: Option<String>,
+    /// 抽帧缓存路径（**不是**用户选择，只是「有没有现成缩略图」）。
     pub poster: Option<String>,
+    /// ★ BUG-709 用户显式选定的这一集主图条目 id。
+    ///
+    /// `None` = 未设置 ⇒ 走自动推导：本集有挂图取第一张，否则取本集视频的 raw 原始帧。
+    /// 与 `poster` 的区别是**定义权**：`poster` 是引擎算的缓存，这个是用户定的。
+    pub poster_item_id: Option<i64>,
     pub duration: Option<i64>,
     pub kind: Option<String>,
     /// 内容介绍 —— 同样取自条目（`media_item.description`）。
@@ -4320,7 +4343,9 @@ impl Store {
                         -- BUG-060 ③：批次键（图册分组 / 归属判定的唯一依据）
                         i.album_group,
                         -- BUG-528：主版本内容指纹（来源行显示 hash 而非标题）
-                        i.content_hash
+                        i.content_hash,
+                        -- BUG-709：这一集用户选定的主图（NULL = 自动推导）
+                        e.poster_item_id
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -4374,6 +4399,7 @@ impl Store {
                 bitrate_kbps: bitrate_kbps(r.get(19)?, r.get(6)?),
                 content_hash: r.get(21)?,
                 album_group: r.get(20)?,
+                poster_item_id: r.get(22)?,
                 // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。
                 file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
             });
@@ -8350,7 +8376,7 @@ impl Store {
             let cur = self
                 .row_opt(
                     "SELECT series_id, season, episode_no, item_id, episode_no_end,
-                            skip_segments
+                            skip_segments, poster_item_id
                        FROM media_episode WHERE id = ?1",
                     params![episode_id],
                 )
@@ -8364,6 +8390,7 @@ impl Store {
             let item_id: i64 = r.get(3)?;
             let cur_end: Option<i64> = r.get(4)?;
             let cur_skip_json: Option<String> = r.get(5)?;
+            let cur_poster: Option<i64> = r.get(6)?;
             let cur_segments: Option<Vec<SkipSegment>> = cur_skip_json
                 .as_deref()
                 .filter(|s| !s.is_empty())
@@ -8450,11 +8477,18 @@ impl Store {
             }
             let skip_json: Option<String> =
                 next_segments.filter(|v| !v.is_empty()).map(|v| serde_json::to_string(&v).unwrap_or_default());
+            // BUG-709：集级主图。缺省 = 保持原值（不能无条件写 `cur_poster`，
+            // 否则「只改集号」也会把主图重写一遍 —— 语义上无害，但会白白 bump 行版本）。
+            let next_poster: Option<i64> = match &edit.poster_item_id {
+                Some(Some(v)) => Some(*v),
+                Some(None) => None,
+                None => cur_poster,
+            };
             self.conn
                 .execute(
                     "UPDATE media_episode SET episode_no_end = ?1,
-                            skip_segments = ?2 WHERE id = ?3",
-                    params![end, skip_json, episode_id],
+                            skip_segments = ?2, poster_item_id = ?3 WHERE id = ?4",
+                    params![end, skip_json, next_poster, episode_id],
                 )
                 .await?;
 
@@ -9261,6 +9295,10 @@ pub struct EpisodeEdit {
     /// 缺省 = 不改；`null` = 清空（全集可播）；数组 = 替换并归一化（D2=合并重叠/相邻）。
     #[serde(default, deserialize_with = "nullable")]
     pub skip_segments: Option<Option<Vec<SkipSegment>>>,
+    /// ★ BUG-709 这一集的主图（显式选择的那张图）。
+    /// 缺省 = 不改；`null` = 清空（回到自动推导）；数字 = 用该条目当这一集的主图。
+    #[serde(default, deserialize_with = "nullable")]
+    pub poster_item_id: Option<Option<i64>>,
 }
 
 /// 分集换位方向（`POST /api/media/episodes/:id/move`）。

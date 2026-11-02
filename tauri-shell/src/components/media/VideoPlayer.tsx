@@ -1287,6 +1287,17 @@ export function VideoPlayer({
    *  实测流畅 —— raw 退役为下载/导出端点，不再参与播放。有 compatSrc 即 stream-first；
    *  非 1x 直接起对应 FRC 变体。 */
   const streamFirst = Boolean(compatSrc && compatSrc !== src)
+  /**
+   * BUG-710：**转码流失败必须能回到原文件播放**（用户原话「转码不是为了转码，是为了播放」）。
+   *
+   * 此前 `fallbackSrc` 只有 TG 面板传（本地文件），媒体库条目一个都没传 ⇒
+   * stream-first 下转码失败 = 这一集直接 fatal，界面只剩「转码失败」+ 无限重试。
+   * 这里补上**默认降级源**：`src` 就是原始文件（stream-first 的定义是
+   * `compatSrc !== src`），既然它和兼容流不同，它就是天然的第二条路。
+   *
+   * 显式传入的 `fallbackSrc`（TG 本地文件）优先 —— 那条路更短、更稳。
+   */
+  const effectiveFallback = fallbackSrc ?? (streamFirst ? src : undefined)
   const initialFrc = streamFirst && playbackRate !== 1
   const activeSrcAtMountRef = useRef(
     initialFrc
@@ -1982,9 +1993,9 @@ export function VideoPlayer({
       fellBack,
     })
     // 首选失败 → 回退一次；再失败才认输
-    if (fallbackSrc && !fellBack) {
+    if (effectiveFallback && !fellBack) {
       setFellBack(true)
-      v.src = fallbackSrc
+      v.src = effectiveFallback
       v.load()
       void v.play().catch(() => {})
       return
@@ -2020,7 +2031,7 @@ export function VideoPlayer({
     }
     setFatal(true)
     onFatal?.()
-  }, [fallbackSrc, fellBack, onFatal, applyPrefs, src])
+  }, [effectiveFallback, fellBack, onFatal, applyPrefs, src])
 
   // ---------- 自动连播 ----------
   /**
@@ -2353,6 +2364,19 @@ export function VideoPlayer({
           )}
         </div>
       )}
+      {/*
+        BUG-710：降级到原文件时必须**明示**。否则用户只会看到「画质变差 / 倍速变卡」
+        却不知道发生了什么，下一次又报「播放有问题」。
+      */}
+      {fellBack && streamFirst ? (
+        <div
+          className="pointer-events-none absolute left-2 top-2 z-30 rounded bg-black/60 px-2 py-1 text-[11px] text-white/85"
+          data-testid="player-raw-fallback"
+          title={t('player.rawFallbackHint')}
+        >
+          {t('player.rawFallback', undefined, '原文件播放')}
+        </div>
+      ) : null}
       {/*
         BUG-656：居中播放按钮在「autoPlay 加载中」时不渲染——那是「暂停」的形态，
         加载中显示它就是把「还没起播」误报成「已暂停」。

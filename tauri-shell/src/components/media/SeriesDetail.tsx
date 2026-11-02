@@ -49,7 +49,7 @@ import {
   resetMediaStream,
   splitMediaSeries,
 } from '../../api/media'
-import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
+import { getCacheTasksForItems, listManagedRoots, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
 
@@ -156,6 +156,7 @@ import {
   fetchItemFormat,
   listMediaItems,
   mediaThumbUrl,
+  patchEpisode,
   switchEpisodeSource,
   detachEpisodeImage,
   detachEpisodeSource,
@@ -176,6 +177,8 @@ import {
 import { fmtDate } from '../../lib/tgmedia'
 import {
   episodeDescriptionIsSeriesLevel,
+  episodePosterIsUserSet,
+  episodePosterItem,
   episodeRowTitle,
   episodeSlotLabel,
   isPhotoEpisode,
@@ -380,9 +383,32 @@ export function SeriesDetail(props: {
     if (epId != null) setFocusedEpisodeId(epId)
   }, [props.initialFocusItemId, props.detail.episodes])
   const [editingSeries, setEditingSeries] = useState(false)
-  /** BUG-537：主图选择对话框开关 + 保存中（保存中禁用候选，防重复提交）。 */
+  /**
+   * BUG-709：主图选择对话框。
+   *
+   * 一个对话框、**两个受体**（C3：剧集封面与每一集的主图是两次独立的选择）：
+   * `pickTarget = 'cover'` 写 `media_series.cover_item_id`；
+   * `pickTarget = 'episode'` 写 `media_episode.poster_item_id`（用户 2026-11-02
+   * 「核心是每一集中选整个的主图」）。
+   * 动词只有一个：**选一张**（C1「仅允许选择」）。
+   */
   const [coverPickOpen, setCoverPickOpen] = useState(false)
   const [coverSaving, setCoverSaving] = useState(false)
+  const [pickTarget, setPickTarget] = useState<'cover' | 'episode'>('cover')
+  /** 对话框里当前选中的集（`episode` 受体与「本剧 → 每一集图」这一层都用它） */
+  const [pickEpisodeId, setPickEpisodeId] = useState<number | null>(null)
+  /** 候选层（C2 固定层序：本剧每集图 → 其他剧集（不分类）→ 管理路径） */
+  const [pickLayer, setPickLayer] = useState<'series' | 'others' | 'roots'>('series')
+  /** 「其他剧集」/「管理路径」两层的条目（懒加载，切到该层才取一次） */
+  const [pickPool, setPickPool] = useState<MediaItem[] | null>(null)
+  const [pickPoolBusy, setPickPoolBusy] = useState(false)
+  /** 受管根（「管理路径」层的判据：条目的真实路径落在其中某个根下） */
+  const [pickRoots, setPickRoots] = useState<string[]>([])
+  /**
+   * C5：缩略图没就绪的条目**不可选**。旧实现是「黑框但可点」——
+   * 点了等于给这一集设了一张看不见的主图（正是用户截图里 8 个黑格的结果）。
+   */
+  const [pickLoaded, setPickLoaded] = useState<Record<number, boolean>>({})
   /**
    * 单集内联编辑面板的开关（BUG-197）。**默认 false**：剧集内页是浏览/播放主战场，
    * 编辑是显式二次动作。打开方式见 `openEdit`；关闭走面板内自带的「保存/取消」按钮
@@ -441,7 +467,13 @@ export function SeriesDetail(props: {
    * 等于告诉用户「这条死了」，而它其实排在重试队列里。所以记录里带上
    * `attempts` / `retryAt`，显示成「第 N 次失败 · 下次 14:32 自动重试」。
    */
-  type TranscodeFailInfo = { reason: string | null; attempts: number; retryAt: number }
+  type TranscodeFailInfo = {
+    reason: string | null
+    attempts: number
+    retryAt: number
+    /** BUG-710：自动重试用尽（终态）。此时不再显示「N 分钟后自动重试」。 */
+    exhausted: boolean
+  }
   const [transcodeFail, setTranscodeFail] = useState<Record<number, TranscodeFailInfo>>({})
 
   /**
@@ -827,7 +859,13 @@ export function SeriesDetail(props: {
       if (!alive || !r) return
       setTranscodeFail((m) => {
         const next = { ...m }
-        if (r.failed) next[id] = { reason: r.error, attempts: r.attempts, retryAt: r.retryAt }
+        if (r.failed)
+          next[id] = {
+            reason: r.error,
+            attempts: r.attempts,
+            retryAt: r.retryAt,
+            exhausted: r.exhausted,
+          }
         else delete next[id]
         return next
       })
@@ -1086,50 +1124,85 @@ export function SeriesDetail(props: {
   }
 
   /**
-   * BUG-645（用户 2026-10-31 第 2 条）：「更换主图 功能有问题,应该从所有集
-   * (是否要包含视频raw图?)中选择,而不是当前乱七八糟的实现」。
+   * BUG-709（用户 2026-11-02 第 1 条）：「主栏换图, **仅允许选择**, 所以图全部都是从
+   * **当前剧集 → 每一集图 / 其他剧集(不分类) | 管理路径**下选择. **核心是每一集中选整个的主图**.」
    *
-   * 旧实现（BUG-537）只列出**已有 poster 的分集** —— 那条「不给选不到的东西」
-   * 的理由是错的：poster 是抽帧缓存，不是「这张图能不能用」的判据。结果是
-   * 没抽过帧的集整集从候选里消失，用户想拿第 7 集的画面当主图时**那一集根本不在列表里**，
-   * 而列表里剩下的是若干张顺序混乱、看不出属于哪一集的缩略图。
+   * BUG-645 的方向（「从所有集中选择」）是对的，但实现把**集**直接当成了候选图
+   * （`push(ep.itemId, episodeSlotLabel(ep))`）：视频集的 `itemId` 是一段视频，
+   * 它的「缩略图」要靠服务端抽帧，抽不到就是一片黑框 —— 用户截图里 `S1E1…S1E8`
+   * 八格全黑正是这个。本档起 **「集」不再是候选，只有「图」才是候选**。
    *
-   * 现在的候选口径 = **本剧的全部素材**，谁都逃不掉：
-   *   ① 每一集的主条目（视频取原始帧 / 图片取原图 —— 用户问的「视频 raw 图」
-   *      就是这一条：`mediaThumbUrl` 对视频走服务端抽帧，拿到的就是原画面）；
-   *   ② 每一集的挂图（一集可挂多张，能当主图）；
-   *   ③ 图册里按归属分好组的图（`detail.album`，含未分组）。
-   * 同一个条目只出现一次（`seen` 去重），每项都带**集号/图册归属**标签，
-   * 让「这是哪一集的哪张」在列表里可读，而不是一片无名缩略图。
+   * 候选分层固定（C2，层序不可换、同层不得混入另一层的条目）：
+   *   ① 本剧 → 每一集的图（先选集，再选这一集的图）；
+   *   ② 其他剧集（不分类）；
+   *   ③ 管理路径（受管根下的文件）。
+   *
+   * 受体（写哪儿）与候选（从哪选）正交：`pickTarget = 'cover'` 写剧集封面，
+   * `'episode'` 写这一集的主图 —— 用户说的「核心是每一集中选整个的主图」就是后者。
    */
-  const coverCandidates = (() => {
-    const seen = new Set<number>()
-    const out: { itemId: number; label: string; img: boolean }[] = []
-    const push = (itemId: number | null | undefined, label: string, img: boolean) => {
-      if (!itemId || seen.has(itemId)) return
-      seen.add(itemId)
-      out.push({ itemId, label, img })
-    }
-    for (const ep of detail.episodes) {
-      push(ep.itemId, episodeSlotLabel(ep), ep.kind === 'photo')
-    }
-    for (const ep of detail.episodes) {
-      const slot = episodeSlotLabel(ep)
-      ;(ep.images ?? []).forEach((img, i) =>
-        push(img.itemId, `${slot} · ${t('media.series.coverImageNo', { n: i + 1 })}`, true),
-      )
-    }
-    for (const g of detail.album ?? []) {
-      const gname = (g.ownerTitle || '').trim() || t('media.series.coverAlbumGroup')
-      g.images.forEach((img, i) =>
-        push(img.itemId, `${gname} · ${t('media.series.coverImageNo', { n: i + 1 })}`, true),
-      )
-    }
-    return out
+  const pickEp =
+    detail.episodes.find((e) => e.id === pickEpisodeId) ?? cur ?? detail.episodes[0] ?? null
+
+  /** 本剧已用的图片条目（「其他剧集」层不重复列出本剧的图） */
+  const ownImageIds = (() => {
+    const s = new Set<number>()
+    for (const ep of detail.episodes) for (const img of ep.images ?? []) s.add(img.itemId)
+    for (const g of detail.album ?? []) for (const img of g.images) s.add(img.itemId)
+    return s
   })()
 
+  /** ① 本剧 → 这一集的图。只有**挂图**是真图；`ep.itemId` 是内容，不是图（C5）。 */
+  const layerSeries = (pickEp?.images ?? []).map((img, i) => ({
+    itemId: img.itemId,
+    label: `${episodeSlotLabel(pickEp!)} · ${t('media.series.coverImageNo', { n: i + 1 })}`,
+    hint: null as string | null,
+  }))
+
+  const normPath = (p: string) => p.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')
+  /** 条目落在哪个受管根下（`null` = 不在任何根下 ⇒ 不属于「管理路径」层） */
+  const rootOf = (it: MediaItem): string | null => {
+    const abs = it.absolutePath || it.filePath
+    if (!abs) return null
+    const n = normPath(abs)
+    for (const r of pickRoots) {
+      const rn = normPath(r)
+      if (rn && (n === rn || n.startsWith(`${rn}/`))) return r
+    }
+    return null
+  }
+
+  /** ② 其他剧集（不分类）—— 平铺，不按剧集分组（用户原话「不分类」） */
+  const layerOthers = (pickPool ?? [])
+    .filter((it) => it.seriesId !== detail.id && !ownImageIds.has(it.id))
+    .map((it) => ({
+      itemId: it.id,
+      label: [it.seriesTitle, it.title].filter(Boolean).join(' · ') || `#${it.id}`,
+      hint: it.absolutePath || it.filePath || null,
+    }))
+
+  /** ③ 管理路径 —— 受管根下的文件（判据是**真实路径**落在根内，不是「有没有归属」） */
+  const layerRoots = (pickPool ?? [])
+    .filter((it) => rootOf(it) != null)
+    .map((it) => ({
+      itemId: it.id,
+      label: it.title || `#${it.id}`,
+      hint: it.absolutePath || it.filePath || null,
+    }))
+
+  const pickCandidates =
+    pickLayer === 'series' ? layerSeries : pickLayer === 'others' ? layerOthers : layerRoots
+
+  /** 当前受体上「已经生效」的那一张（`episode` 受体在没人定过时是自动解析结果） */
+  const pickActiveId =
+    pickTarget === 'cover'
+      ? (detail.coverItemId ?? null)
+      : pickEp
+        ? episodePosterItem(pickEp)
+        : null
+  const pickActiveIsAuto = pickTarget === 'episode' && pickEp != null && !episodePosterIsUserSet(pickEp)
+
   /**
-   * BUG-537：写主图。`itemId = null` ⇒ 显式清除（回退自动推导：photo 优先 → 首集）。
+   * BUG-537：写剧集封面。`itemId = null` ⇒ 显式清除（回退自动推导：photo 优先 → 首集）。
    *
    * 落库后必须 `onChanged()` 重取详情 —— 只改本地 state 的话，刷新一次就回退，
    * 用户会再次报「改了没用」（这正是本档之前的形态：根本没有写入口）。
@@ -1145,6 +1218,122 @@ export function SeriesDetail(props: {
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setCoverSaving(false))
   }
+
+  /**
+   * BUG-709 C3：写**这一集**的主图（`media_episode.poster_item_id`）。
+   * `null` ⇒ 显式清除 = 回到默认解析（挂图首张 → raw 原始帧）。
+   */
+  const saveEpisodePoster = (episodeId: number, itemId: number | null) => {
+    if (coverSaving) return
+    setCoverSaving(true)
+    void patchEpisode(episodeId, { posterItemId: itemId })
+      .then(() => {
+        setCoverPickOpen(false)
+        onChanged()
+      })
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setCoverSaving(false))
+  }
+
+  /** 换图器里**唯一**的动作：选一张（C1）。写哪儿由 `pickTarget` 决定。 */
+  const pickImage = (itemId: number) => {
+    if (pickTarget === 'cover') saveCover(itemId)
+    else if (pickEp) saveEpisodePoster(pickEp.id, itemId)
+  }
+
+  /** 「恢复默认」：清掉显式选择，回到自动解析（不是另一种动词，是同一个槽位置空） */
+  const resetPick = () => {
+    if (pickTarget === 'cover') saveCover(null)
+    else if (pickEp) saveEpisodePoster(pickEp.id, null)
+  }
+
+  const openPicker = (target: 'cover' | 'episode', episodeId?: number | null) => {
+    setPickTarget(target)
+    setPickEpisodeId(episodeId ?? cur?.id ?? detail.episodes[0]?.id ?? null)
+    setPickLayer('series')
+    setPickLoaded({})
+    setCoverPickOpen(true)
+  }
+
+  /**
+   * ②③ 两层的池子懒加载一次：库里的**图片条目** + 受管根。
+   * 不新造端点 —— 「其他剧集」与「管理路径」是同一份图片条目的两种**筛法**。
+   */
+  useEffect(() => {
+    if (!coverPickOpen || pickLayer === 'series' || pickPool || pickPoolBusy) return
+    setPickPoolBusy(true)
+    void Promise.all([
+      listMediaItems({ kind: 'photo', limit: 300, sort: 'recent' }),
+      listManagedRoots().catch(() => []),
+    ])
+      .then(([r, roots]) => {
+        setPickPool(r.items)
+        setPickRoots(roots.map((x) => x.path))
+      })
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setPickPoolBusy(false))
+  }, [coverPickOpen, pickLayer, pickPool, pickPoolBusy, onError])
+
+  /**
+   * 候选网格（C5）：缩略图**真正载入成功**才可点。
+   *
+   * 旧实现把 `ep.itemId`（视频）塞进 `<img>`，服务端抽帧没就绪时 `onError` 只是把图
+   * `visibility:hidden` —— 按钮照样可点，于是「选了一张看不见的主图」。现在三态：
+   * 载入中（不可点）/ 无缩略图（不可点，写明原因）/ 就绪（可点）。
+   */
+  const renderPickGrid = (list: { itemId: number; label: string; hint: string | null }[]) => (
+    <div
+      className="grid max-h-[46vh] grid-cols-4 gap-2 overflow-auto"
+      data-testid="series-cover-options"
+    >
+      {list.map((c) => {
+        const active = pickActiveId === c.itemId
+        const ready = pickLoaded[c.itemId] === true
+        const failed = pickLoaded[c.itemId] === false
+        return (
+          <button
+            key={c.itemId}
+            type="button"
+            disabled={coverSaving || !ready}
+            onClick={() => pickImage(c.itemId)}
+            title={c.hint ?? c.label}
+            className={`overflow-hidden rounded border text-left transition-colors disabled:cursor-not-allowed ${
+              active
+                ? 'border-accent ring-1 ring-accent/60'
+                : 'border-border-subtle enabled:hover:border-accent/60'
+            }`}
+            data-testid="series-cover-option"
+            data-item-id={c.itemId}
+            data-active={active ? '1' : '0'}
+            data-ready={ready ? '1' : '0'}
+          >
+            <span className="relative flex h-16 w-full items-center justify-center bg-surface-2">
+              <img
+                src={mediaThumbUrl(c.itemId, 160)}
+                alt=""
+                className="h-16 w-full object-contain"
+                onLoad={() =>
+                  setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
+                }
+                onError={() => setPickLoaded((s) => ({ ...s, [c.itemId]: false }))}
+              />
+              {!ready ? (
+                <span
+                  className="absolute inset-0 flex items-center justify-center bg-black/45 px-1 text-center text-[10px] leading-tight text-white"
+                  data-testid="series-cover-option-pending"
+                >
+                  {failed
+                    ? t('media.series.coverPickNoThumb')
+                    : t('media.series.coverPickThumbPending')}
+                </span>
+              ) : null}
+            </span>
+            <span className="block truncate px-1 py-0.5 text-[11px] text-muted">{c.label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
 
   /*
    * BUG-113 缺口 5：「挂载备用源」在界面上原本**根本不存在** ——
@@ -1308,13 +1497,27 @@ export function SeriesDetail(props: {
     }
   }, [cur?.itemId, focusCanProbe])
 
+  /**
+   * BUG-709 C4（用户 2026-11-02 第 2 条）：「视频主图应该尝试 **raw 图（如果没有图片）**，
+   * **其中一张作主图（如果有图）**」。
+   *
+   * 解析顺序 = `episodePosterItem()`：人定的主图 → 挂图首张 → 都没有才用 raw 抽帧。
+   * 这条**推翻 BUG-608 的「抽帧优先」**：抽帧是兜底画面，不是主图 —— 用户给这一集
+   * 挂了图，主图就该是他挂的那张；只有一集连图都没有时，才拿视频原始画面顶。
+   */
+  const focusPosterItem = cur ? episodePosterItem(cur) : null
+  const focusPosterSrc = focusPosterItem != null ? mediaItemUrl(focusPosterItem) : null
+  const focusPosterShape = useImageShape(focusPosterSrc ?? undefined)
+
   /** 预览框宽高比：以**抽帧的实际像素**为准；抽帧未就绪时按海报方向估
       （竖版海报 ⇒ 9:16，其余 16:9）。框高恒定 300 ⇒ 宽 = 300 × 比例。 */
-  const focusAspect = focusProbe
-    ? focusProbe.w / focusProbe.h
-    : focusPortrait
-      ? 9 / 16
-      : 16 / 9
+  const focusAspect = focusPosterSrc
+    ? Math.min(2.4, Math.max(0.4, focusPosterShape.ratio))
+    : focusProbe
+      ? focusProbe.w / focusProbe.h
+      : focusPortrait
+        ? 9 / 16
+        : 16 / 9
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1497,7 +1700,7 @@ export function SeriesDetail(props: {
               */}
               <button
                 type="button"
-                onClick={() => setCoverPickOpen(true)}
+                onClick={() => openPicker('cover')}
                 className="absolute inset-x-0 bottom-0 flex h-8 items-center justify-center gap-1 bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
                 title={t('media.series.coverPickHint')}
                 aria-label={t('media.series.coverPick')}
@@ -2428,7 +2631,27 @@ export function SeriesDetail(props: {
                         })}
                       </span>
                     ) : null}
-                    {(transcodeFail[cur.itemId]?.retryAt || 0) > 0 ? (
+                    {/* BUG-710 C2：原因必须**直出**，不能只藏在 title 里。
+                        只写「转码失败」等于告诉用户「这条死了」，而他真正需要的是
+                        ffmpeg 那句有效错误（编码不支持 / 源文件缺失 / 磁盘满）。 */}
+                    {transcodeFail[cur.itemId]?.reason ? (
+                      <span
+                        className="max-w-[260px] truncate text-destructive/80"
+                        title={transcodeFail[cur.itemId]?.reason || undefined}
+                        data-testid="episode-transcode-reason"
+                      >
+                        {transcodeFail[cur.itemId]?.reason}
+                      </span>
+                    ) : null}
+                    {/* BUG-710 C1：用尽自动重试 ⇒ 明说「停了」，不再显示一个永远在滚的时间。 */}
+                    {transcodeFail[cur.itemId]?.exhausted ? (
+                      <span
+                        className="font-medium"
+                        data-testid="episode-transcode-exhausted"
+                      >
+                        {t('media.episode.transcodeExhausted', undefined, '已停止自动重试')}
+                      </span>
+                    ) : (transcodeFail[cur.itemId]?.retryAt || 0) > 0 ? (
                       <span
                         className="text-destructive/80"
                         data-testid="episode-transcode-retry-at"
@@ -2529,9 +2752,18 @@ export function SeriesDetail(props: {
                   }}
                   data-testid="episode-preview-frame"
                 >
-                  {/* BUG-608：优先**视频内抽帧**（`focusProbe`），抽不到才回退海报 / 挂图。
-                      照片集没有可抽的帧 ⇒ 直接走原图（与图组同一路）。 */}
-                  {focusProbe ? (
+                  {/* BUG-709 C4：**有图先用图**（人定 → 挂图首张），都没有才用 raw 抽帧。
+                      这条推翻 BUG-608 的「抽帧优先」—— 抽帧是兜底画面，不是主图。
+                      照片集没有可抽的帧 ⇒ 落到海报 / 原图（与图组同一路）。 */}
+                  {focusPosterSrc ? (
+                    <img
+                      src={focusPosterSrc}
+                      alt={`${detail.title} ${episodeSlotLabel(cur)}`}
+                      className="h-full w-full object-contain"
+                      data-testid="episode-preview-poster"
+                      data-user-set={cur && episodePosterIsUserSet(cur) ? '1' : '0'}
+                    />
+                  ) : focusProbe ? (
                     <img
                       src={focusProbe.src}
                       alt={`${detail.title} ${episodeSlotLabel(cur)}`}
@@ -2554,6 +2786,20 @@ export function SeriesDetail(props: {
                       )}
                     </span>
                   )}
+                  {/* 用户 2026-11-02 第 2 条：「右边的视屏主图」也要能换。
+                      形态与封面那颗一致 —— 动作的受体**就是这张图**，所以贴在图上，
+                      不进动作条（那里是「这一集是什么」的管理动作，不是「这张图是哪张」）。 */}
+                  <button
+                    type="button"
+                    onClick={() => openPicker('episode', cur.id)}
+                    className="absolute inset-x-0 bottom-0 flex h-7 items-center justify-center gap-1 bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                    title={t('media.episode.pickPosterHint')}
+                    aria-label={t('media.episode.pickPoster')}
+                    data-testid="episode-poster-pick"
+                  >
+                    <ImageIcon className="h-3 w-3" />
+                    {t('media.episode.pickPoster')}
+                  </button>
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   {/* BUG-609（框 8、9）→ 用户 2026-10-31 第 3 / 8 条改判：
@@ -3254,10 +3500,9 @@ export function SeriesDetail(props: {
       {/* 缓存来源选择（BUG-220）：多个可缓存来源时按下按钮先选来源，不再暗箱取 [0]。
           单来源路径不经过这里（recacheEpisode 直接入队），保持一键缓存。 */}
       {/*
-        BUG-537：主图选择对话框。
-        此前「剧集主图无法切换」不是 UI 缺按钮，而是**整条写链路都不存在**：
-        后端没有 `cover_item_id` 列、`PATCH /series/:id` 没有该字段、前端也没有入口。
-        本档补列 + 补端点 + 补入口三件一起落地，才谈得上「能切换」。
+        BUG-537：主图选择对话框（补列 + 补端点 + 补入口三件一起落地）。
+        BUG-709：候选与受体双双重做 —— 「集」不再是候选（只有图是），
+        受体分「剧集封面」与「本集主图」两个独立槽位。
       */}
       {coverPickOpen ? (
         <div
@@ -3266,66 +3511,141 @@ export function SeriesDetail(props: {
           data-testid="series-cover-picker"
         >
           <div
-            className="w-full max-w-lg rounded-lg border border-border bg-surface p-4"
+            className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-surface p-4"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="mb-1 text-sm font-medium text-fg-strong">
               {t('media.series.coverPick')}
             </p>
-            <p className="mb-3 text-[12px] text-muted">{t('media.series.coverPickHint')}</p>
-            {coverCandidates.length === 0 ? (
-              <p className="py-6 text-center text-[12px] text-muted">
-                {t('media.series.coverPickEmpty')}
+            <p className="mb-2 text-[12px] text-muted">{t('media.series.coverPickHint')}</p>
+
+            {/* 受体（C3）：剧集封面 / 本集主图 —— 两次独立的选择，同一个「选一张」动作。 */}
+            <div className="mb-2 flex flex-wrap items-center gap-1" data-testid="series-cover-target">
+              <button
+                type="button"
+                onClick={() => setPickTarget('cover')}
+                data-testid="series-cover-target-cover"
+                data-active={pickTarget === 'cover' ? '1' : '0'}
+                className={`rounded px-2 py-1 text-[12px] ${
+                  pickTarget === 'cover'
+                    ? 'bg-accent/15 text-accent'
+                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid'
+                }`}
+              >
+                {t('media.series.coverTargetCover')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickTarget('episode')}
+                data-testid="series-cover-target-episode"
+                data-active={pickTarget === 'episode' ? '1' : '0'}
+                className={`rounded px-2 py-1 text-[12px] ${
+                  pickTarget === 'episode'
+                    ? 'bg-accent/15 text-accent'
+                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid'
+                }`}
+              >
+                {t('media.series.coverTargetEpisode')}
+                {pickEp ? ` · ${episodeSlotLabel(pickEp)}` : ''}
+              </button>
+              {pickTarget === 'episode' && pickActiveIsAuto ? (
+                <span className="text-[11px] text-muted" data-testid="series-cover-target-auto">
+                  {t('media.series.coverTargetAuto')}
+                </span>
+              ) : null}
+            </div>
+
+            {/* 层（C2）：层序固定，同层不混入另一层的条目。 */}
+            <div className="mb-2 flex flex-wrap items-center gap-1" data-testid="series-cover-layers">
+              {(
+                [
+                  ['series', 'media.series.coverLayerSeries'],
+                  ['others', 'media.series.coverLayerOthers'],
+                  ['roots', 'media.series.coverLayerRoots'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setPickLayer(key)}
+                  data-testid={`series-cover-layer-${key}`}
+                  data-active={pickLayer === key ? '1' : '0'}
+                  className={`rounded border px-2 py-1 text-[12px] ${
+                    pickLayer === key
+                      ? 'border-accent/60 bg-accent/10 text-accent'
+                      : 'border-border-subtle text-muted hover:text-fg-mid'
+                  }`}
+                >
+                  {t(label)}
+                </button>
+              ))}
+            </div>
+
+            {pickLayer === 'series' ? (
+              <div className="flex min-h-[220px] gap-2">
+                {/* 左列选集：用户原话「核心是每一集中选整个的主图」⇒ 先选集，再选这一集的图。 */}
+                <div
+                  className="w-[86px] shrink-0 overflow-auto rounded border border-border-subtle"
+                  data-testid="series-cover-episodes"
+                >
+                  {detail.episodes.map((ep) => {
+                    const on = pickEp?.id === ep.id
+                    return (
+                      <button
+                        key={ep.id}
+                        type="button"
+                        onClick={() => setPickEpisodeId(ep.id)}
+                        title={episodeSlotLabel(ep)}
+                        data-testid="series-cover-episode"
+                        data-episode-id={ep.id}
+                        data-active={on ? '1' : '0'}
+                        data-custom={episodePosterIsUserSet(ep) ? '1' : '0'}
+                        className={`flex w-full items-center justify-between gap-1 px-2 py-1 text-left text-[11px] ${
+                          on ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-surface-2'
+                        }`}
+                      >
+                        <span className="truncate">{episodeSlotLabel(ep)}</span>
+                        {episodePosterIsUserSet(ep) ? (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                        ) : null}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="min-w-0 flex-1">
+                  {pickCandidates.length === 0 ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-1 rounded border border-dashed border-border-subtle p-3 text-center">
+                      <p className="text-[12px] text-muted">
+                        {t('media.series.coverPickNoEpisodeImage')}
+                      </p>
+                      <p className="text-[11px] text-muted">
+                        {t('media.series.coverPickNoEpisodeImageHint')}
+                      </p>
+                    </div>
+                  ) : (
+                    renderPickGrid(pickCandidates)
+                  )}
+                </div>
+              </div>
+            ) : pickPoolBusy && !pickPool ? (
+              <p className="py-10 text-center text-[12px] text-muted" data-testid="series-cover-loading">
+                {t('media.series.coverPickLoading')}
+              </p>
+            ) : pickCandidates.length === 0 ? (
+              <p className="py-10 text-center text-[12px] text-muted" data-testid="series-cover-empty">
+                {t('media.series.coverPickEmptyLayer')}
               </p>
             ) : (
-              <div
-                className="grid max-h-[50vh] grid-cols-4 gap-2 overflow-auto"
-                data-testid="series-cover-options"
-              >
-                {coverCandidates.map((c) => {
-                  const active = detail.coverItemId === c.itemId
-                  return (
-                    <button
-                      key={c.itemId}
-                      type="button"
-                      disabled={coverSaving}
-                      onClick={() => saveCover(c.itemId)}
-                      title={`${detail.title} ${c.label}`}
-                      className={`overflow-hidden rounded border text-left transition-colors disabled:opacity-50 ${
-                        active
-                          ? 'border-accent ring-1 ring-accent/60'
-                          : 'border-border-subtle hover:border-accent/60'
-                      }`}
-                      data-testid="series-cover-option"
-                      data-item-id={c.itemId}
-                      data-kind={c.img ? 'image' : 'episode'}
-                      data-active={active ? '1' : '0'}
-                    >
-                      <span className="flex h-16 w-full items-center justify-center bg-surface-2">
-                        <img
-                          src={mediaThumbUrl(c.itemId, 160)}
-                          alt=""
-                          className="h-16 w-full object-contain"
-                          onError={(e) => {
-                            ;(e.currentTarget as HTMLImageElement).style.visibility = 'hidden'
-                          }}
-                        />
-                      </span>
-                      <span className="block truncate px-1 py-0.5 text-[11px] text-muted">
-                        {c.label}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+              renderPickGrid(pickCandidates)
             )}
+
             <div className="mt-3 flex items-center justify-between">
-              {/* 「恢复默认」= 显式清除 `cover_item_id`，回退到自动推导（photo 优先 → 首集）。 */}
+              {/* 「恢复默认」= 把**当前受体**的选择清空，回到自动解析。 */}
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="sm"
                 disabled={coverSaving}
-                onClick={() => saveCover(null)}
+                onClick={resetPick}
                 data-testid="series-cover-reset"
               >
                 {t('media.series.coverReset')}

@@ -24,6 +24,13 @@ pub enum OrigError {
     #[error("no available source for block")]
     NoSource,
 
+    /// BUG-711：下载完成但**校验不通过**（长度不符 / 指纹算不出）。
+    ///
+    /// 必须是独立变体，不能塞进 `Other` —— 界面要能把「校验未通过」与「网络失败」
+    /// 分开说：前者意味着「文件在这儿但不可信」，后者意味着「没下完」。
+    #[error("integrity check failed: {0}")]
+    Integrity(String),
+
     #[error("other: {0}")]
     Other(String),
 }

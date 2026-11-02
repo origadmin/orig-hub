@@ -322,7 +322,23 @@ fn spawn_task(st: &Arc<AppState>, id: String, task: Arc<Task>) {
             let tasks = st_run.tasks.lock().await;
             tasks
                 .get(&id_run)
-                .map(|t| AppState::record_of(t, status, prog.total, prog.downloaded, now_secs(), err.clone()))
+                .map(|t| {
+                    // BUG-711：只有「完成」才有指纹；其它终态留 None（未校验）。
+                    let hash = if status == ST_COMPLETED {
+                        prog.hash_sha256.clone()
+                    } else {
+                        None
+                    };
+                    AppState::record_of(
+                        t,
+                        status,
+                        prog.total,
+                        prog.downloaded,
+                        now_secs(),
+                        err.clone(),
+                        hash,
+                    )
+                })
         };
         if let Some(r) = terminal {
             st_run.persist(&r).await;
@@ -535,6 +551,7 @@ async fn add(
         downloaded: 0,
         total: 0,
         error: None,
+        content_hash: None,
     };
     // BUG-319 登记与传输分离：登记先落库（行可见），传输等阶段 B。
     st.persist(&placeholder).await;
@@ -694,7 +711,7 @@ async fn add(
         // 占位 → 下载中：整条 upsert（filename/output/total 都是本阶段定稿的新值，
         // `set_status` 只改状态不碰这些）。record_of 借 `&dt`，须在 dt 移进内存表
         // **之前**构造。
-        let rec = AppState::record_of(&dt, ST_DOWNLOADING, meta.total_size, 0, added_at, None);
+        let rec = AppState::record_of(&dt, ST_DOWNLOADING, meta.total_size, 0, added_at, None, None);
         // 后台运行；终态由 `spawn_task` 落库（与启动恢复共用同一段终态处理）。
         spawn_task(&st_b, id_b.clone(), task.clone());
         st_b.tasks.lock().await.insert(id_b.clone(), dt);

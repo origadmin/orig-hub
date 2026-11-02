@@ -200,6 +200,33 @@ export function resolveSeriesCover(
   return firstPlayable?.poster ?? null
 }
 
+/**
+ * 这一集**主图**用哪一条内容（BUG-709 C4，用户 2026-11-02 第 2 条）：
+ * 「视频主图应该尝试 **raw 图（如果没有图片）**，**其中一张作主图（如果有图）**」。
+ *
+ * 解析顺序（唯一实现，界面各处不得各自兜底）：
+ *   1. `posterItemId` —— **人定的**（集级主图槽位，`media_episode.poster_item_id`）；
+ *   2. `images[0]` —— 这一集有挂图 ⇒ 取其中一张（缺省第一张）；
+ *   3. `null` —— 这一集没有任何图 ⇒ 调用方用 **raw 原始帧**（视频抽帧 / 照片原图）。
+ *
+ * 为什么 `null` 不返回 `ep.itemId`：`itemId` 是**内容**（可能是一段视频），
+ * 把它当图片用正是 BUG-709 的原始缺陷 —— 视频条目进 `<img>` 只能靠服务端抽帧，
+ * 抽不到就是一片黑框，而「黑框」还会被当成一张可选的主图。
+ * 抽帧这件事必须由调用方按「有字节」的前提单独发起（`requestVideoPoster`）。
+ */
+export function episodePosterItem(
+  ep: Pick<MediaEpisode, 'posterItemId' | 'images'>,
+): number | null {
+  if (ep.posterItemId != null) return ep.posterItemId
+  const first = ep.images?.[0]?.itemId
+  return first != null ? first : null
+}
+
+/** 这一集的主图是不是**人定的**（决定界面显示「已自定义」而不是「自动」）。 */
+export function episodePosterIsUserSet(ep: Pick<MediaEpisode, 'posterItemId'>): boolean {
+  return ep.posterItemId != null
+}
+
 /** 分集按形态分桶：可播序列 / 图片序列（P6：图片永不进播放序列）。 */
 export interface EpisodePartition {
   playEps: MediaEpisode[]

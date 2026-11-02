@@ -731,6 +731,7 @@
 | BUG-706 | 下载前判不了重 ⇒ 同一张图被完整下载 18 次（TG 文件 id 没被用上） | open | engine |
 | BUG-707 | daemon 启动流程两处错 —— 先扫 64 个死端口白等 20s，且前端在它起来之前就发请求 | fixed | shell |
 | BUG-708 | 监控频道入口回退：定案的「root 标题右槽」被搬回左栏第三节（fd531fb 自己改的） | fixed | shell |
-| BUG-709 | 更换主图把「集」当候选图，且没有「每一集各自的主图」（只有剧集级 cover_item_id） | open | engine+shell |
-| BUG-710 | 转码失败无限重试、原因看不见，而播放被 stream-first 绑死无降级 | open | engine+shell |
-| BUG-711 | 文件完整性无法确认 —— sha256 只发事件不落库，完成判据只看块写完 | open | engine |
+| BUG-709 | 更换主图把「集」当候选图，且没有「每一集各自的主图」（只有剧集级 cover_item_id） | fixed | engine+shell |
+| BUG-710 | 转码失败无限重试、原因看不见，而播放被 stream-first 绑死无降级 | fixed | engine+shell |
+| BUG-711 | 文件完整性无法确认 —— sha256 只发事件不落库，完成判据只看块写完 | fixed | engine |
+| BUG-712 | 续传单测恒红 —— 非空 `.part` 被 Drop 当空文件删掉，续传偏移恒 0 | open | engine |

@@ -109,3 +109,19 @@
 | `boot-gate-error` | 引擎起不来的原因区 | 闸门 · 失败态 | 只在真失败时出现；不得渲染成「正在启动」 |
 | `boot-gate-error-detail` | 底层失败原因（原文） | 闸门 · 失败态 | 直出错误串（含端点），供排障复制；不得改写成形容词 |
 | `boot-gate-retry` | 引擎进程 | 闸门 · 失败态 · 主按钮 | 重新走 `ensure_daemon`（幂等）；成功即放行，失败留在原地并换新原因 |
+| `series-cover-target` | 这次换图改哪个槽位（剧集封面 / 本集主图） | 弹窗 · 受体选择 | 两个槽位是**两次独立写入**（BUG-709 C3）；切换只改目标，不写库 |
+| `series-cover-target-cover` | 剧集封面槽位 | 弹窗 · 受体 | 选中后「选一张」写 `media_series.cover_item_id` |
+| `series-cover-target-episode` | 本集主图槽位 | 弹窗 · 受体 | 选中后「选一张」写 `media_episode.poster_item_id`；标签必须带当前集号，否则不知道改的是哪一集 |
+| `series-cover-target-auto` | 本集主图的来源（自动） | 弹窗 · 受体说明 | 只在**未人定**时出现，说明「挂图首张 / 原始画面」；它是说明不是入口 |
+| `series-cover-layers` | 候选的三个来源层 | 弹窗 · 层选择 | 层序固定：本剧每集图 → 其他剧集（不分类）→ 管理路径；同一层混入另一层条目即 FAIL（C2） |
+| `series-cover-episodes` | 本剧的集列表（左列） | 弹窗 · 选集 | 先选集再选图；列出**全部**集，不因「有没有图」隐藏（BUG-645 的教训） |
+| `series-cover-episode` | 单集的槽位号 | 弹窗 · 选集行 | `data-custom=1` = 这一集的主图是人定的；只切当前集，不写库 |
+| `series-cover-option-pending` | 缩略图未就绪的占位 | 弹窗 · 候选格 | 未就绪的格子**不可点**（`data-ready=0`）；「黑框但可点」即 FAIL（C5，BUG-709 原始形态） |
+| `series-cover-loading` | 候选池加载中（文字） | 弹窗 | 只陈述状态；不得用空态冒充「没有图」 |
+| `series-cover-empty` | 某一层没有可用图片 | 弹窗 | 只在加载完成后出现，与 `series-cover-loading` 互斥 |
+| `episode-poster-pick` | 这一集的主图（**图片本身**） | 单集右栏 · 预览框底条 | 受体就是这张图 ⇒ 贴在图上、不进动作条；打开换图器且受体预设为「本集主图」（BUG-709） |
+| `episode-preview-poster` | 本集主图（人定 → 挂图首张） | 单集右栏 · 预览框 | `data-user-set=1` = 人定的；顺序必须是 人定 → 挂图首张 → raw 抽帧，抽帧优先即 FAIL（C4） |
+| `episode-transcode-reason` | 转码失败的**原因原文** | 分集行 · 转码失败脚注 | 直出 ffmpeg 尾部原因，不得改写成「失败」；原因为空时不得渲染空壳（BUG-710 C2） |
+| `episode-transcode-exhausted` | 自动重试已停止（文字） | 分集行 · 转码失败脚注 | 只在 `attempts ≥ 5` 时出现，与 `episode-transcode-retry-at` **互斥**；两者同现即 FAIL（C1） |
+| `player-raw-fallback` | 播放降级的**事实**（正在播原文件） | 播放器 · 角标 | 只在 stream-first 失败并切到 raw 后出现；转码流恢复即消失（BUG-710 C3） |
+| `download-integrity` | 已落盘字节的**完整性结论** | 下载明细 · 条目详情 | 只在 `completed` 行出现；`data-verified=1` ⇒ 前 12 位 sha256，`0` ⇒ 「未校验」+ 原因；用进度 100% 冒充已校验即 FAIL（BUG-711） |

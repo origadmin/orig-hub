@@ -62,6 +62,11 @@ pub struct EngineRow {
     pub max_concurrency: u32,
     /// 实时速度（非运行态恒 0 —— 0 是「没在动」，不是「不知道」）。
     pub speed: f64,
+    /// BUG-711：完成时的 sha256（`None` = 未校验）。
+    ///
+    /// 这是「已完成」可信的唯一凭据：只有长度与源一致、指纹真的算出来了才会有值。
+    /// 界面据此把「已完成」与「已完成（未校验）」分开说。
+    pub content_hash: Option<String>,
     /// 内存活体句柄。`None` = 本进程已不持有该 Task ⇒ 无实时明细可采、也无
     /// pause/resume 可言，但**记录仍然可见**（记录是结果，不是待办）。
     pub live: Option<Arc<Task>>,
@@ -93,6 +98,7 @@ pub async fn engine_rows(st: &AppState) -> Vec<EngineRow> {
                 category: dt.category.clone(),
                 max_concurrency: dt.max_concurrency,
                 speed: prog.speed as f64,
+                content_hash: prog.hash_sha256.clone(),
                 live: Some(dt.task.clone()),
             });
             live_ids.push(dt.task.id.clone());
@@ -118,6 +124,7 @@ pub async fn engine_rows(st: &AppState) -> Vec<EngineRow> {
                 category: r.category.clone(),
                 max_concurrency: r.max_concurrency,
                 speed: 0.0,
+                content_hash: r.content_hash.clone(),
                 live: None,
             });
         }
@@ -252,6 +259,12 @@ pub struct TaskView {
     pub time_taken: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// BUG-711：完成时的 sha256（缺省 = 未校验）。
+    ///
+    /// 「已完成」要有凭据：长度与源一致 + 指纹算得出来。没有这一项，
+    /// 「100%」只代表「引擎认为写完了」——用户报的「无法确定是否完成」正是这个。
+    #[serde(rename = "contentHash", skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
 }
 
 /// 单个来源的健康状况：聚合是跨进程的，必须让调用方看得见「哪一侧没取到」。
@@ -639,6 +652,7 @@ async fn download_views(st: &AppState) -> Vec<TaskView> {
                 added_at: r.added_at,
                 time_taken: 0,
                 error: r.error,
+                content_hash: r.content_hash,
                 status: r.status,
             }
         })
@@ -734,6 +748,8 @@ fn cache_view(t: &TgCacheTask) -> TaskView {
         added_at: t.updated_at,
         time_taken: 0,
         error: t.error.clone(),
+        // TG 缓存侧没有引擎 sha256（入库走另一条链路）⇒ 诚实缺省。
+        content_hash: None,
         status: t.status.clone(),
     }
 }

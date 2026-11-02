@@ -57,6 +57,12 @@ pub struct EngineTaskRecord {
     pub downloaded: u64,
     pub total: u64,
     pub error: Option<String>,
+    /// 完成时引擎算出的 sha256（BUG-711）。
+    ///
+    /// 为什么必须落库：引擎算完只把它塞进 `Completed` 事件，daemon 从来不存 ⇒
+    /// 事件过去就丢了，用户事后完全无法确认「这个文件是不是当初那个」。
+    /// `None` = 未校验（还在下 / 老任务 / 校验失败）。
+    pub content_hash: Option<String>,
 }
 
 /// 引擎任务库（`<数据目录>/engine_tasks.db`）。
@@ -106,7 +112,8 @@ impl TaskStore {
                     status          TEXT NOT NULL,
                     downloaded      INTEGER NOT NULL DEFAULT 0,
                     total           INTEGER NOT NULL DEFAULT 0,
-                    error           TEXT
+                    error           TEXT,
+                    content_hash    TEXT
                 );
                 "#,
             )
@@ -114,6 +121,27 @@ impl TaskStore {
         {
             eprintln!("[engine-store] migrate failed: {e}");
             return None;
+        }
+        // BUG-711：老库补 `content_hash`（`CREATE TABLE IF NOT EXISTS` 不会改已有表）。
+        // 与 `media_series.cover_item_id` 同一手法：先查 pragma，缺了才 ALTER。
+        let mut has_hash = false;
+        if let Ok(stmt) = conn
+            .prepare("SELECT 1 FROM pragma_table_info('engine_task') WHERE name = 'content_hash'")
+            .await
+        {
+            if let Ok(mut rows) = stmt.query(()).await {
+                if let Ok(Some(_)) = rows.next().await {
+                    has_hash = true;
+                }
+            }
+        }
+        if !has_hash {
+            if let Err(e) = conn
+                .execute("ALTER TABLE engine_task ADD COLUMN content_hash TEXT", ())
+                .await
+            {
+                eprintln!("[engine-store] add content_hash failed: {e}");
+            }
         }
         Some(Self { conn })
     }
@@ -125,8 +153,8 @@ impl TaskStore {
             .execute(
                 "INSERT INTO engine_task
                  (id, url, filename, output, added_at, updated_at, max_concurrency,
-                  category, status, downloaded, total, error)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                  category, status, downloaded, total, error, content_hash)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT(id) DO UPDATE SET
                    url = excluded.url,
                    filename = excluded.filename,
@@ -137,7 +165,8 @@ impl TaskStore {
                    status = excluded.status,
                    downloaded = excluded.downloaded,
                    total = excluded.total,
-                   error = excluded.error",
+                   error = excluded.error,
+                   content_hash = excluded.content_hash",
                 params![
                     r.id.clone(),
                     r.url.clone(),
@@ -151,6 +180,7 @@ impl TaskStore {
                     r.downloaded as i64,
                     r.total as i64,
                     r.error.clone(),
+                    r.content_hash.clone(),
                 ],
             )
             .await;
@@ -191,7 +221,7 @@ impl TaskStore {
     /// 全部记录（按入队时间正序）。
     pub async fn all(&self) -> Vec<EngineTaskRecord> {
         self.query_all("SELECT id, url, filename, output, added_at, updated_at, max_concurrency, \
-                        category, status, downloaded, total, error \
+                        category, status, downloaded, total, error, content_hash \
                         FROM engine_task ORDER BY added_at")
             .await
     }
@@ -205,7 +235,7 @@ impl TaskStore {
             .conn
             .prepare(
                 "SELECT id, url, filename, output, added_at, updated_at, max_concurrency, \
-                 category, status, downloaded, total, error \
+                 category, status, downloaded, total, error, content_hash \
                  FROM engine_task WHERE id = ?1",
             )
             .await
@@ -241,7 +271,7 @@ impl TaskStore {
         // `requeue` 会重新 probe_url ⇒ 天然闭环，零额外代码。
         self.query_all(
             "SELECT id, url, filename, output, added_at, updated_at, max_concurrency, \
-             category, status, downloaded, total, error \
+             category, status, downloaded, total, error, content_hash \
              FROM engine_task WHERE status IN ('downloading', 'paused', 'resolving') ORDER BY added_at",
         )
         .await
@@ -342,6 +372,7 @@ fn record_from_row(r: &Row) -> Option<EngineTaskRecord> {
         downloaded: r.get::<i64>(9).ok()?.max(0) as u64,
         total: r.get::<i64>(10).ok()?.max(0) as u64,
         error: r.get(11).ok(),
+        content_hash: r.get(12).ok().flatten(),
     })
 }
 

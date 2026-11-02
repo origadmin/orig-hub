@@ -233,6 +233,14 @@ export interface MediaEpisode {
   /** 集级挂图（BUG-168）：一集可挂多张图，同一张图也可挂到多集；不进播放序列 */
   images?: EpisodeImageMeta[]
   /**
+   * 用户为**这一集**指定的主图（BUG-709；后端 `media_episode.poster_item_id`）。
+   *
+   * 与 `poster` 的**主体**不同：`poster` 是抽帧/缩略图缓存（机器算的，会随重抽变），
+   * 本字段是**人定的**（`null` = 没定过）。解析顺序见 `episodePosterItem()`：
+   * 人定的 → 挂图首张 → 空（空 ⇒ 界面用 raw 原始帧）。
+   */
+  posterItemId?: number | null
+  /**
    * 这一集当前有没有字节（BUG-080；后端 `file_path IS NOT NULL`）。
    * 清缓存只删字节留条目，没有它前端无从分辨「点开能播」与「点了 404」。
    */
@@ -611,6 +619,13 @@ export interface StreamProbeResult {
   attempts: number
   /** 下一次自动重试的时间（epoch 秒，0 = 没有排期）。 */
   retryAt: number
+  /**
+   * BUG-710：自动重试**已用尽**（引擎侧终态）。
+   *
+   * 此时 `retryAt` 恒为 0 —— 界面必须说「已停止自动重试」并只留手动入口，
+   * 不能再显示一个永远在滚的「N 分钟后自动重试」（那是在骗用户它还活着）。
+   */
+  exhausted: boolean
 }
 
 export async function probeMediaStream(streamUrl: string): Promise<StreamProbeResult | null> {
@@ -637,6 +652,7 @@ export async function probeMediaStream(streamUrl: string): Promise<StreamProbeRe
       error: failed && typeof err === 'string' && err.trim() ? err : null,
       attempts: typeof attempts === 'number' && attempts > 0 ? attempts : 0,
       retryAt: typeof retryAt === 'number' && retryAt > 0 ? retryAt : 0,
+      exhausted: failed && (data as { exhausted?: unknown }).exhausted === true,
     }
   } catch {
     return null
@@ -1242,6 +1258,11 @@ export async function patchEpisode(
      * `null` = 显式清空；省略字段 = 不改；数组 = 整列替换（后端归一化、合并重叠）。
      */
     skipSegments?: { start: number; end: number }[] | null
+    /**
+     * BUG-709：本集主图（条目 id）。`null` = **显式清除**（回到默认解析：
+     * 挂图首张 → raw 原始帧）；省略字段 = 不改。
+     */
+    posterItemId?: number | null
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/episodes/${id}`, {

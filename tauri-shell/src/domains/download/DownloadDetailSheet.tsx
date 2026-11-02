@@ -126,6 +126,20 @@ export function DownloadDetailSheet({
             {t('download.detail.blocksUnit')}
             {item.blocks_total ? t('download.detail.perBlock', { size: formatBytes(Math.ceil((item.total_size || 0) / (item.blocks_total || 1))) }) : ''}
           </span>
+          {/* BUG-711：完整性凭据。完成且有 sha256 ⇒ 已校验；完成但没指纹 ⇒ 明说「未校验」，
+              不让「100%」冒充「文件是完整的」。 */}
+          {item.status === 'completed' ? (
+            <span
+              className={item.hash_sha256 ? 'font-mono text-emerald-500' : 'font-mono text-amber-500'}
+              title={item.hash_sha256 ?? t('download.detail.notVerifiedHint')}
+              data-testid="download-integrity"
+              data-verified={item.hash_sha256 ? '1' : '0'}
+            >
+              {item.hash_sha256
+                ? t('download.detail.verified', { hash: item.hash_sha256.slice(0, 12) })
+                : t('download.detail.notVerified', undefined, '未校验')}
+            </span>
+          ) : null}
         </div>
 
         {/* 该任务字节进度条 */}

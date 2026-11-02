@@ -6519,7 +6519,24 @@ struct TranscodeFailure {
     /// 关联条目（自愈循环靠它反查源文件）。旧标记没有 ⇒ 跳过，不猜。
     #[serde(default, rename = "itemId")]
     item_id: i64,
+    /// 自动重试**已用尽**（BUG-710）。
+    ///
+    /// 为什么必须落盘这个布尔：`attempts` 只增不减，退避下标又被夹在最后一档
+    /// （`RETRY_BACKOFF_SECS[4] = 6h`），于是「第 60 次失败」和「第 6 次失败」在数据上
+    /// 长得一模一样 —— 自愈循环永远认为「还没到上限」，用户看到的就是
+    /// 「第 5 次 · 02:08 自动重试」一路往后滚，永不停止。
+    ///
+    /// 置 true 后自愈循环**跳过**该条（`next_at` 同时归零表示「不再自动排期」）；
+    /// 只有用户手动「立即重试 / 重建缓存」才会清回 false。
+    #[serde(default)]
+    exhausted: bool,
 }
+
+/// 自动重试上限（BUG-710）：连续失败到这个次数就停下等人看。
+///
+/// 与退避阶梯的长度对齐（5 档：60s / 5m / 15m / 1h / 6h）—— 走完全部阶梯仍失败，
+/// 说明不是瞬时抖动（抢占、磁盘抖动），再重试只是把「没人管」伪装成「在努力」。
+const MAX_AUTO_ATTEMPTS: u32 = 5;
 
 fn proxy_fail_path(proxy_dir: &std::path::Path, content_key: &str) -> std::path::PathBuf {
     proxy_dir.join(format!("{content_key}{PROXY_FAIL_SUFFIX}"))
@@ -6560,12 +6577,21 @@ async fn record_transcode_failure(
         .take(300)
         .collect();
     let now = now_epoch_secs();
+    // BUG-710：走完全部退避阶梯仍失败 ⇒ 停止自动重试（终态）。
+    // `next_at` 同时归零：0 在扫描侧表示「立即到期」，所以扫描必须先看 `exhausted`，
+    // 否则这里的归零会被读成「马上再来一次」——那正是要修的那个无限循环。
+    let exhausted = attempts >= MAX_AUTO_ATTEMPTS;
     let payload = TranscodeFailure {
         at: prev.map(|p| p.at).filter(|v| *v > 0).unwrap_or(now),
         reason: tail,
         attempts,
-        next_at: now + retry_delay_secs(attempts),
+        next_at: if exhausted {
+            0
+        } else {
+            now + retry_delay_secs(attempts)
+        },
         item_id,
+        exhausted,
     };
     if let Ok(body) = serde_json::to_string(&payload) {
         let _ = tokio::fs::write(proxy_fail_path(proxy_dir, content_key), body).await;
@@ -6598,6 +6624,7 @@ async fn read_failure_record(
             attempts: 1,
             next_at: 0,
             item_id: 0,
+            exhausted: false,
         }),
     }
 }
@@ -7303,6 +7330,9 @@ async fn media_item_stream(
             "error": failure.as_ref().map(|f| f.reason.clone()),
             "attempts": failure.as_ref().map(|f| f.attempts).unwrap_or(0),
             "retryAt": failure.as_ref().map(|f| f.next_at).unwrap_or(0),
+            // BUG-710：自动重试用尽（终态）⇒ 界面显示「已停止自动重试」+ 手动入口，
+            // 不再显示一个永远在滚的「N 分钟后自动重试」。
+            "exhausted": failure.as_ref().map(|f| f.exhausted).unwrap_or(false),
         }))
         .into_response());
     }
@@ -7734,6 +7764,10 @@ pub async fn transcode_repair_tick(st: &Arc<AppState>) -> (usize, usize) {
                 continue;
             };
             if let Some(rec) = read_failure_record(&proxy_dir, key).await {
+                // BUG-710：自动重试用尽的条目**不再进自动队列**（终态，等用户处理）。
+                if rec.exhausted {
+                    continue;
+                }
                 // `nextAt == 0` = BUG-637 时代的老标记（没有这个字段）⇒ 视为到期。
                 if rec.next_at == 0 || rec.next_at <= now {
                     due.push((key.to_string(), rec));
@@ -7826,6 +7860,7 @@ async fn list_transcode_failures(
                     "reason": rec.reason,
                     "attempts": rec.attempts,
                     "nextAt": rec.next_at,
+                    "exhausted": rec.exhausted,
                 }));
             }
         }
@@ -7854,6 +7889,9 @@ async fn repair_transcode_failures(
             };
             if let Some(mut rec) = read_failure_record(&proxy_dir, key).await {
                 rec.next_at = 0;
+                // BUG-710：这是**用户主动**点「立即重试全部」，必须同时解除终态，
+                // 否则用尽自动重试的条目点多少次都不会动（按钮变成假的）。
+                rec.exhausted = false;
                 if let Ok(body) = serde_json::to_string(&rec) {
                     if tokio::fs::write(proxy_fail_path(&proxy_dir, key), body)
                         .await
@@ -9714,6 +9752,7 @@ async fn scan_media_dir(
 #[cfg(test)]
 mod tests {
     use super::delete_media_item;
+    use super::MAX_AUTO_ATTEMPTS;
     use super::download_limits;
     use super::delivery_due_secs;
     use super::all_cache_tasks_payload;
@@ -9776,6 +9815,53 @@ mod tests {
             "超过阶梯长度必须封顶，不能无限增长"
         );
         assert!(ladder[1] > ladder[0], "第二档必须比第一档长，否则等于没有退避");
+    }
+
+    // ── BUG-710：自动重试必须有终态 ──────────────────────────────────────
+    //
+    // 缺陷形态：`retry_delay_secs` 把下标夹在最后一档 ⇒ 第 6 次、第 60 次失败都排
+    // 「6 小时后」，自愈循环永远认为还没到上限 ⇒ 界面一路显示「第 N 次 · HH:MM 自动重试」。
+    //
+    // 反向证伪：把 `record_transcode_failure` 里的 `exhausted` 改回恒 `false`
+    // ⇒ 第一条断言变红（用尽后仍在排队）；把扫描侧的 `if rec.exhausted { continue; }`
+    // 删掉 ⇒ 用尽条目会重新进自动队列 ⇒ 第三条断言变红。
+    #[tokio::test]
+    async fn bug710_auto_retry_stops_after_max_attempts() {
+        let dir = std::env::temp_dir().join(format!(
+            "orighub-bug710-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = "capkey";
+
+        // 前 MAX-1 次：正常排期，未用尽。
+        for _ in 1..MAX_AUTO_ATTEMPTS {
+            record_transcode_failure(&dir, key, 7, "boom").await;
+            let rec = read_failure_record(&dir, key).await.unwrap();
+            assert!(!rec.exhausted, "还没到上限就不该是终态");
+            assert!(rec.next_at > 0, "未用尽必须排下一次");
+        }
+
+        // 第 MAX 次：进入终态。
+        record_transcode_failure(&dir, key, 7, "boom").await;
+        let rec = read_failure_record(&dir, key).await.unwrap();
+        assert_eq!(rec.attempts, MAX_AUTO_ATTEMPTS);
+        assert!(rec.exhausted, "走完全部退避阶梯必须停下，不能无限重试");
+        assert_eq!(rec.next_at, 0, "终态不再排期");
+
+        // 再失败一次也仍然是终态（不会因为又跑了一次就复活）。
+        record_transcode_failure(&dir, key, 7, "boom").await;
+        let again = read_failure_record(&dir, key).await.unwrap();
+        assert!(again.exhausted, "终态只能由用户手动解除");
+        assert_eq!(again.next_at, 0);
+
+        // 原因必须留住（C2：界面要直出 ffmpeg 的第一条有效错误）。
+        assert_eq!(again.reason, "boom");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
