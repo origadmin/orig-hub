@@ -1,7 +1,7 @@
 //! HTTP 路由：对齐 orig-hub `internal/core/api.go` + `api_test.go` 的真实 REST 契约。
 //!
 //! 端点：
-//!   GET  /health                        -> {"status":"ok"}            (token 配置后也需鉴权)
+//!   GET  /health                        -> {"status","version","build","startedAt"} (token 配置后也需鉴权)
 //!   GET  /api/downloads                 -> [DownloadStatus]
 //!   POST /api/downloads                 -> {"id":"..."}              (201)
 //!        body: {"url","output_path"?,"filename"?,"mirrors"?,"headers"?}
@@ -120,8 +120,47 @@ fn query_token_matches(query: Option<&str>, token: &str) -> bool {
 
 // ---- 路由处理 ----
 
+/// 本二进制的提交标识（`build.rs` 注入；取不到 git 时为 `unknown`）。
+const BUILD_COMMIT: &str = match option_env!("ORIG_BUILD_COMMIT") {
+    Some(v) => v,
+    None => "unknown",
+};
+
+/// 进程启动时刻（wall clock，unix ms）。由 `main()` 在最早的时机写入。
+///
+/// 用途：壳拿「这个时刻」与「daemon.exe 的 mtime」比较 —— **exe 比进程新**就说明
+/// 磁盘上已经换成新编译的二进制，而正在跑的还是旧的（常驻场景下必然发生）。
+/// 这条判据与 git 无关，未提交的本地重编译也能抓到。
+pub static STARTED_AT_MS: OnceLock<u64> = OnceLock::new();
+
+/// 记录进程启动时刻（幂等；重复调用只保留第一次）。
+pub fn mark_started() {
+    STARTED_AT_MS.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    });
+}
+
+/// `GET /health` —— 存活 + **身份**。
+///
+/// 原先只回 `{"status":"ok"}`，于是壳只能判断「活着」，判断不了「活的是不是我要的
+/// 那一版」（2026-11-02 常驻引擎后暴露：旧进程会被无限复用，界面与引擎契约不一致
+/// 时没有任何可诊断的线索）。现在带三个字段：
+/// - `version`：`CARGO_PKG_VERSION`
+/// - `build`：提交号（`unknown` = 不可判定）
+/// - `startedAt`：进程启动时刻，供壳与 exe mtime 比较
+///
+/// **保持向后兼容**：老壳只读 `status`，多出的字段不影响它；新壳读不到这些字段
+/// 时按「不可判定」处理，不阻断。
 async fn health() -> impl IntoResponse {
-    axum::Json(serde_json::json!({"status": "ok"}))
+    axum::Json(serde_json::json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+        "build": BUILD_COMMIT,
+        "startedAt": STARTED_AT_MS.get().copied().unwrap_or(0),
+    }))
 }
 
 /// 同名文件自动重命名的候选：`name (1).ext` / `name (2).ext` … 直到磁盘上不存在。

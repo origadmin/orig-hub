@@ -185,6 +185,10 @@ async fn main() {
     let stage = |name: &str| eprintln!("[daemon][boot] +{:>6}ms {name}", t0.elapsed().as_millis());
     stage("process start");
 
+    // 2026-11-02：把启动时刻记进 `/health.startedAt`。壳用它和 daemon.exe 的 mtime
+    // 比较，判断「正在跑的是不是磁盘上那一版」——常驻引擎的必备判据。
+    routes::mark_started();
+
     tracing_subscriber::fmt::init();
 
     let config = Config::load();
