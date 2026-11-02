@@ -2824,6 +2824,29 @@ export function SeriesDetail(props: {
                     <ImageIcon className="h-3 w-3" />
                     {t('media.episode.pickPoster')}
                   </button>
+                  {/* BUG-741：人定主图（poster_item_id 非空）时，视频框右上角给一颗
+                      「清除主图」—— 直接把 poster_item_id 置空回默认解析
+                      （挂图首张 → raw 抽帧），免得用户找不到取消入口（换图器内的
+                      「恢复默认」藏在二级操作里）。无主图设置时这颗不渲染。 */}
+                  {cur && episodePosterIsUserSet(cur) ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchEpisode(cur.id, { posterItemId: null })
+                          .then(() => onChanged())
+                          .catch((e: unknown) =>
+                            onError(e instanceof Error ? e.message : String(e)),
+                          )
+                      }
+                      className="absolute right-1 top-1 flex h-6 items-center gap-1 rounded bg-black/55 px-1.5 text-[10px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                      title={t('media.episode.clearPosterHint')}
+                      aria-label={t('media.episode.clearPoster')}
+                      data-testid="episode-poster-clear"
+                    >
+                      <X className="h-3 w-3" />
+                      {t('media.episode.clearPoster')}
+                    </button>
+                  ) : null}
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   {/* BUG-609（框 8、9）→ 用户 2026-10-31 第 3 / 8 条改判：

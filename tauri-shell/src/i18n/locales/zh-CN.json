@@ -585,6 +585,8 @@
   "media.episode.pickSourceTitle": "选择缓存来源",
   "media.episode.pickPoster": "更换本集主图",
   "media.episode.pickPosterHint": "从本剧的每一集 / 其他剧集 / 管理路径里选一张，作为这一集的主图",
+  "media.episode.clearPoster": "清除主图",
+  "media.episode.clearPosterHint": "取消本集的人定主图，回到默认解析（挂图首张 → 原始抽帧）",
   "media.episode.play": "播放",
   "media.episode.previewSource": "预览",
   "media.episode.recacheNoRoute": "这一集的来源（{source}）没有可重新拉取的地址",
