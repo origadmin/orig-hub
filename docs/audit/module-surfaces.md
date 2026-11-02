@@ -646,9 +646,14 @@
 | 下载 | `ingest-sheet-history-item` | domains/download/IngestDetailSheet.tsx:799 | 待验 |  |
 | 下载 | `ingest-sheet-select-all` | domains/download/IngestDetailSheet.tsx:492 | 待验 |  |
 | 下载 | `ingest-sheet-speed` | domains/download/IngestDetailSheet.tsx:375 | 待验 |  |
+| 外壳 | `boot-gate` | shell/BootGate.tsx:119 | 待验 |  |
+| 外壳 | `boot-gate-error` | shell/BootGate.tsx:131 | 待验 |  |
+| 外壳 | `boot-gate-error-detail` | shell/BootGate.tsx:137 | 待验 |  |
+| 外壳 | `boot-gate-retry` | shell/BootGate.tsx:145 | 待验 |  |
+| 外壳 | `boot-gate-starting` | shell/BootGate.tsx:124 | 待验 |  |
 | 外壳 | `context-active` | shell/ContextBarStatus.tsx:47 | 待验 |  |
 | 外壳 | `context-bar` | shell/ContextBar.tsx:246 | 待验 |  |
-| 外壳 | `context-bar-header` | shell/MainLayout.tsx:417 | 待验 |  |
+| 外壳 | `context-bar-header` | shell/MainLayout.tsx:397 | 待验 |  |
 | 外壳 | `context-bar-sub` | shell/ContextBar.tsx:175 | 待验 |  |
 | 外壳 | `context-speed` | shell/ContextBarStatus.tsx:31 | 待验 |  |
 | 外壳 | `download-chevron` | shell/Sidebar.tsx:336 | 待验 |  |
@@ -663,10 +668,10 @@
 | 外壳 | `files-global-search` | shell/FilesGlobalSearch.tsx:46 | 待验 |  |
 | 外壳 | `files-global-search-clear` | shell/FilesGlobalSearch.tsx:77 | 待验 |  |
 | 外壳 | `files-status-bar` | shell/LibraryReadout.tsx:34 | 待验 |  |
-| 外壳 | `global-refresh` | shell/MainLayout.tsx:442 | 待验 |  |
-| 外壳 | `global-toast` | shell/MainLayout.tsx:656 | 待验 |  |
-| 外壳 | `global-toast-close` | shell/MainLayout.tsx:683 | 待验 |  |
-| 外壳 | `global-toast-copy` | shell/MainLayout.tsx:671 | 待验 |  |
+| 外壳 | `global-refresh` | shell/MainLayout.tsx:422 | 待验 |  |
+| 外壳 | `global-toast` | shell/MainLayout.tsx:636 | 待验 |  |
+| 外壳 | `global-toast-close` | shell/MainLayout.tsx:663 | 待验 |  |
+| 外壳 | `global-toast-copy` | shell/MainLayout.tsx:651 | 待验 |  |
 | 外壳 | `ingest-bucket-*` | shell/IngestPopover.tsx:111 | 待验 |  |
 | 外壳 | `ingest-popover` | shell/IngestPopover.tsx:79 | 待验 |  |
 | 外壳 | `ingest-popover-close` | shell/IngestPopover.tsx:91 | 待验 |  |
@@ -695,8 +700,8 @@
 | 外壳 | `page-secondary-info` | shell/LibraryReadout.tsx:37 | 待验 |  |
 | 外壳 | `page-title` | shell/ContextBar.tsx:160 | 待验 |  |
 | 外壳 | `series-back` | shell/ContextBar.tsx:150 | 待验 |  |
-| 外壳 | `statusbar` | shell/MainLayout.tsx:536 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
-| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:607 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
+| 外壳 | `statusbar` | shell/MainLayout.tsx:516 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
+| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:587 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
 | 外壳 | `statusbar-debug` | shell/StatusBarDebug.tsx:80 | 待验 |  |
 | 外壳 | `statusbar-debug-close` | shell/StatusBarDebug.tsx:94 | 待验 |  |
 | 外壳 | `statusbar-debug-refresh` | shell/StatusBarDebug.tsx:134 | 待验 |  |
@@ -758,9 +763,9 @@
 | 设置 | 55 | 14 | 0 | 41 |
 | TG 插件 | 169 | 38 | 0 | 131 |
 | 下载 | 43 | 1 | 0 | 42 |
-| 外壳 | 54 | 5 | 0 | 49 |
+| 外壳 | 59 | 5 | 0 | 54 |
 | 其它 | 49 | 5 | 0 | 44 |
-| **合计** | **724** | **124** | **0** | **600** |
+| **合计** | **729** | **124** | **0** | **605** |
 
 ## 同一文件内重复的 testid
 

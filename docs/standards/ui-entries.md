@@ -102,3 +102,8 @@
 | `media-dedupe-applied` | 已清理的结果（条数 / 解挂处数） | 弹窗 | 数字取自引擎返回值，不由前端推算 |
 | `media-dedupe-apply` | 应用清理（真写） | 弹窗 · 主按钮 | 只在有动作时可用；幂等 —— 第二次应报「没有发现重复内容」 |
 | `media-dedupe-close` | 关闭弹层 | 弹窗 · 次按钮 | 不改任何数据 |
+| `boot-gate` | 整个界面的**启动前置条件**（引擎就绪） | 应用最外层 · 闸门 | 就绪前不挂载任何面板 ⇒ 结构上不存在「面板比 daemon 早」的请求（BUG-707）；`data-phase=starting|failed` 可核 |
+| `boot-gate-starting` | 启动进度（文字） | 闸门 | `data-step=daemon|store`；只陈述状态，无动作，不可跳过 |
+| `boot-gate-error` | 引擎起不来的原因区 | 闸门 · 失败态 | 只在真失败时出现；不得渲染成「正在启动」 |
+| `boot-gate-error-detail` | 底层失败原因（原文） | 闸门 · 失败态 | 直出错误串（含端点），供排障复制；不得改写成形容词 |
+| `boot-gate-retry` | 引擎进程 | 闸门 · 失败态 · 主按钮 | 重新走 `ensure_daemon`（幂等）；成功即放行，失败留在原地并换新原因 |

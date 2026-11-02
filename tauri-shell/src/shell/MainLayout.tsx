@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { trace } from '../lib/appTrace'
 import { RefreshCw } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { DownloadPanel } from '../domains/download/DownloadPanel'
@@ -37,8 +36,6 @@ import {
   type ViewId,
 } from '../nav'
 import { SharePanel } from '../domains/share/SharePanel'
-import { ensureDaemonReady, daemonStatus } from '../api/tauri'
-import { health, setDaemonPort } from '../api/daemon'
 import { cn } from '../lib/utils'
 
 export function MainLayout() {
@@ -68,9 +65,6 @@ export function MainLayout() {
   const activeSpeedLabel = useStore(selectActiveSpeedLabel)
   const hasActiveSpeed = useStore(selectHasActiveSpeed)
   const downloads = useStore((s) => s.downloads)
-  const init = useStore((s) => s.init)
-  const setDaemon = useStore((s) => s.setDaemon)
-  const setDaemonAlive = useStore((s) => s.setDaemonAlive)
   const refresh = useStore((s) => s.refresh)
   const pauseAll = useStore((s) => s.pauseAll)
   const resumeAll = useStore((s) => s.resumeAll)
@@ -85,30 +79,16 @@ export function MainLayout() {
   const probeTg = useStore((s) => s.probeTg)
 
   useEffect(() => {
-    init()
     /*
-     * 确保 daemon 运行（先拉起，再查状态）。
+     * BUG-707：**`init()` 与 daemon 拉起已搬到 `BootGate`**（`App.tsx` 包住整个界面）。
      *
-     * `ensureDaemon` / `daemonStatus` 都是 **Tauri Rust 命令**：纯浏览器开发模式
-     * （直接开 dev server、无桌面宿主）下 `invoke` 不存在 → Promise reject。
-     * 旧写法 `.catch(() => {})` 把失败咽掉 → `daemon` 恒 null → 连接态恒 offline，
-     * 而此时 `/api/downloads` 等请求明明一直在成功（BUG-090：指示器说谎）。
-     * 故 Tauri 路径不可用时退到**一次** HTTP 健康探测播种 alive —— 启动期一次性请求，
-     * 不是轮询；此后的存活完全由既有请求的成功/失败反推（见 store.refresh / SSE onOpen）。
+     * 原写法在这里先 `init()`、再 `ensureDaemonReady()`，两者**并发**：`init()` 的
+     * `GET /api/downloads` 与 `GET /api/config` 会落在「daemon 还没监听」的空端口上
+     * ⇒ 首屏必报 `daemon 不可达（Failed to fetch）`。用户判定「APP启动 = daemon 必定 OK」，
+     * 所以顺序由闸门保证：**就绪之后**本组件才会被挂载。
+     *
+     * 这里只留「SSE 断线时的兜底刷新」——它本来就该在界面活着的时候跑。
      */
-    ensureDaemonReady()
-      .then(() => daemonStatus())
-      .then((d) => {
-        trace("boot: ensureDaemonReady resolved", { port: d?.port })
-        // daemon 实际端口（可能顺延）：先校准 base，再让后续请求打到真服务上（BUG-178）。
-        if (typeof d?.port === 'number') setDaemonPort(d.port)
-        setDaemon(d)
-      })
-      .catch(() => {
-        health()
-          .then(() => setDaemonAlive(true))
-          .catch(() => setDaemonAlive(false))
-      })
     /*
      * 兜底刷新：仅在 SSE 断线（connected=false）时真正拉取。
      *
@@ -142,7 +122,7 @@ export function MainLayout() {
     return () => {
       if (timer) window.clearTimeout(timer)
     }
-  }, [init, refresh, setDaemon, setDaemonAlive])
+  }, [refresh])
 
   /*
    * M0-T01 / M0-T05：**删除「TG 不可用就把用户弹回」的 effect**。

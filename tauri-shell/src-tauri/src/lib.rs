@@ -20,8 +20,18 @@ const DAEMON_BIN: &str = "orig-daemon";
 /// daemon 自己会在 bind 失败时顺延，并把实际端口写进端点文件 / 经 `/api/config` 下发；
 /// 这里只作为扫描起点与兜底。
 const DAEMON_PORT: u16 = 19786;
-/// 端口扫描上限（与 daemon 侧 `PORT_SCAN_LIMIT` 同序）。
-const PORT_SCAN_LIMIT: u16 = 64;
+/// 决策路径的**近场**扫描窗口（BUG-707）。
+///
+/// 背景：daemon 侧顺延上限是 64（`PORT_SCAN_LIMIT`，与这里同序），但**壳不该线性扫满**。
+///
+/// 实测（2026-11-02 21:47 trace + 本机复测）：`TcpStream::connect_timeout(300ms)`
+/// 打到**没人监听**的环回端口时**不会立刻 RST**，而是把超时等满 ——
+/// 独立探针跑 64 个端口：`alive=[19786,19787] slow_probes=62 total=19111ms avg=298ms`。
+/// 也就是说「确认 daemon 不在」这件事，旧实现要花 19~20.5 秒，然后才开始 spawn。
+///
+/// 取 2 的理由：真源是 daemon 自己写的端点文件，漂移超出近场的实例会由端点文件告诉壳；
+/// 2 × 300ms = 最坏 600ms，与「20s 白等」不是一个量级。
+const PORT_SCAN_NEAR: u16 = 2;
 
 struct DaemonState {
     /// 由本外壳拉起的 daemon 的 **pid**（复用已运行实例时为 None）。
@@ -147,24 +157,45 @@ fn port_busy(port: u16) -> bool {
     .is_ok()
 }
 
-/// 解析 daemon 实际端口：端点文件优先（真源），否则从起始端口扫一个活着的。
+/// 解析 daemon 实际端口：端点文件优先（真源），否则在**近场**窗口里找一个活着的。
+///
+/// ★ BUG-707：这里原来扫 `PORT_SCAN_LIMIT`（64）个端口，每个 `connect_timeout(300ms)`。
+/// daemon **没跑**时这是纯亏：64 × 321ms ≈ 20.5s 全花在「确认它不在」上，
+/// 之后才 spawn —— trace 实证 `early ensure_daemon kicked at +1470ms` 到
+/// `[ensure_daemon] port=19786 alive=false` 之间空了 20557ms，正好对上。
+///
+/// 现在只在端点文件指向的端口 + 近场 `PORT_SCAN_NEAR` 个里找：
+/// - 活着的实例几乎总在端点文件里（daemon 绑定成功就写）；
+/// - 端点文件缺失/过期时，近场 4 个覆盖实战见过的顺延；
+/// - 再找不到就返回「期望端口」，交给 spawn 去拉 —— **不再为「确认不在」付 20 秒**。
 fn resolve_daemon_port(app: &tauri::AppHandle) -> u16 {
-    if let Some(p) = read_daemon_endpoint(app) {
+    let started = std::time::Instant::now();
+    let endpoint = read_daemon_endpoint(app);
+    if let Some(p) = endpoint {
         if daemon_alive_on(p) {
             return p;
         }
     }
-    for offset in 0..PORT_SCAN_LIMIT {
+    for offset in 0..PORT_SCAN_NEAR {
         let p = DAEMON_PORT.saturating_add(offset);
         if p == 0 {
             break;
+        }
+        // 端点文件已经探过这个端口了，不重复付一次超时。
+        if Some(p) == endpoint {
+            continue;
         }
         if daemon_alive_on(p) {
             return p;
         }
     }
     // 没有活着的：以端点文件（可能是上一次的）或起始端口作为"将要监听"的期望值。
-    read_daemon_endpoint(app).unwrap_or(DAEMON_PORT)
+    let expect = endpoint.unwrap_or(DAEMON_PORT);
+    shell_trace(&format!(
+        "[resolve_daemon_port] nothing alive, expect={expect} (probed {}ms)",
+        started.elapsed().as_millis()
+    ));
+    expect
 }
 
 /// 等端口真正释放（kill 之后）。
@@ -460,7 +491,10 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
                 return Ok((pid, p));
             }
         }
-        for offset in 0..PORT_SCAN_LIMIT {
+        // ★ BUG-707：这里也只探近场。原来每轮扫 64 个端口 × 300ms ≈ 20s/轮，
+        // 而每轮末尾才 sleep 100ms ⇒ 「等它就绪」的循环自己比 daemon 还慢
+        // （首次安装没有端点文件时尤其明显）。端点文件一出现就命中，近场只是兜底。
+        for offset in 0..PORT_SCAN_NEAR {
             let p = DAEMON_PORT.saturating_add(offset);
             if p == 0 {
                 break;
