@@ -41,8 +41,10 @@ sh 系另有等价入口 `./scripts/hub …`（与 `scripts/hub.cmd` 同一份 `
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -57,10 +59,16 @@ import dev_stack as dv  # noqa: E402  (dev 世界逻辑全在此模块；本脚�
 
 # release 世界常量
 RELEASE_EXE = REPO / "tauri-shell" / "src-tauri" / "target" / "release" / "orig-hub.exe"
+RELEASE_DIR = RELEASE_EXE.parent
 RELEASE_PORT = 19786
 RELEASE_PID_FILE = Path(os.environ.get("TEMP", str(REPO))) / "orighub-release.pid"
 DETACHED = getattr(subprocess, "DETACHED_PROCESS", 0x8)
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+# 用户双击的就是这里（gitignore 的发布目录）。`tauri build` 只写 target/release，
+# **不会**更新 bin/ —— 2026-11-02 实测：bin/ 里的 exe 比源码旧 1 小时，
+# 用户双击后看到的是上一版界面，于是判「bin 下没有任何修复」。拷贝必须是构建的一步。
+BIN_DIR = REPO / "bin"
+DIST_EXES = ("orig-hub.exe", "orig-daemon.exe", "orig-tg.exe")
 
 
 # ── 通用 Windows 进程工具（release 用；dev 复用 dev_stack 的）───────────────────────
@@ -200,7 +208,54 @@ def release_build() -> int:
         return rc
 
     print()
-    print("release 构建完成。运行：python scripts/hub.py release run")
+    print("⑤ 拷到发布目录 bin/（用户双击的就是这里；`tauri build` 不会写它）")
+    rc = release_dist()
+    if rc != 0:
+        return rc
+
+    print()
+    print("release 构建完成。双击 bin\\orig-hub.exe，或：python scripts/hub.py release run")
+    return 0
+
+
+def release_dist() -> int:
+    """把 target/release 的产物拷进 `bin/`，并逐字节校验。
+
+    为什么单列一步：`tauri build` 只写 `target/release`，而用户双击的是 `bin/`。
+    漏掉这一步的后果不是「构建失败」，是「构建成功但用户看到上一版」—— 2026-11-02
+    就是这样被判「bin 下没有任何修复」的。所以拷完必须比 sha256，不一致就报错。
+    """
+    if not BIN_DIR.is_dir():
+        print(f"  bin/ 不存在：{BIN_DIR}")
+        return 1
+    items: list[tuple[Path, Path]] = [(RELEASE_DIR / n, BIN_DIR / n) for n in DIST_EXES]
+    # 安装包：文件名带版本号，按 glob 取最新一个，不硬编码版本
+    for pat in ("bundle/nsis/*-setup.exe", "bundle/msi/*.msi"):
+        found = sorted(RELEASE_DIR.glob(pat), key=lambda p: p.stat().st_mtime)
+        if found:
+            items.append((found[-1], BIN_DIR / found[-1].name))
+
+    import hashlib
+
+    bad: list[str] = []
+    print(f"  {'文件':28s} {'大小':>12s}  {'写入时刻':19s}  sha256")
+    for src, dst in items:
+        if not src.is_file():
+            print(f"  {src.name:28s} 缺失：{src}")
+            bad.append(src.name)
+            continue
+        shutil.copy2(src, dst)
+        a = hashlib.sha256(src.read_bytes()).hexdigest()
+        b = hashlib.sha256(dst.read_bytes()).hexdigest()
+        if a != b:
+            bad.append(dst.name)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(dst.stat().st_mtime))
+        print(f"  {dst.name:28s} {dst.stat().st_size:>12,d}  {stamp:19s}  {a[:12]}{'  ✗' if a != b else ''}")
+
+    if bad:
+        print(f"  校验失败：{bad}")
+        return 1
+    print(f"  bin/ 与 target/release 逐字节一致（{len(items)} 个文件）")
     return 0
 
 
@@ -340,6 +395,7 @@ def main() -> int:
     r = sub.add_parser("release", help="release 世界（app：orig-hub.exe）")
     rs = r.add_subparsers(dest="cmd")
     rs.add_parser("build")
+    rs.add_parser("dist", help="只把 target/release 的产物拷进 bin/ 并校验（不重新构建）")
     rs.add_parser("run")
     rs.add_parser("stop")
     rs.add_parser("status")
@@ -380,6 +436,8 @@ def main() -> int:
     if args.world == "release":
         if args.cmd == "build":
             return release_build()
+        if args.cmd == "dist":
+            return release_dist()
         if args.cmd == "run":
             return release_run()
         if args.cmd == "stop":
