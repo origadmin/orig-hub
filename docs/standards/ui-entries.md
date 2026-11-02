@@ -70,6 +70,8 @@
 | `engine-status-daemon` | 引擎（daemon）进程 | 底栏 · 状态浮层首行 | `data-level=ok|down`；daemon 挂了，下面所有插件都不可信（顺序由它决定） |
 | `engine-status-plugin` | 一个插件 | 底栏 · 状态浮层 | `data-level=ok|partial|down` 三档由 enabled/running/installed/lastError/linkDown 派生，不是形容词 |
 | `engine-status-error` | 状态查询失败的原因（非入口） | 底栏 · 状态浮层 | 直出原因，不得静默渲染成「全部正常」 |
+| `tg-monitor-menu` | 监控中的频道集合（订阅关系上的那个布尔） | TG 域 · root 标题右槽（右上角） | **只在 `view==='tg'` 存在**；左栏恒 2 节，出现「监控」第三节即 FAIL（BUG-507 定案 / BUG-708 恢复）；`aria-controls="tg-monitor-list"` |
+| `tg-monitor-overlay` | 关闭监控面板（点面板外） | TG 域 · portal 到 body 的遮罩 | 只关闭；面板内部点击不冒泡（否则选日期就关了）。**不是**左栏一节，也不在任何滚动容器里 |
 | `tg-filter-edit` | 这条收集规则（显示名 / 关键词） | 清单 · 规则行动作 | 受体是规则本身，不是命中内容；原地更新，不删规则（BUG-705） |
 | `tg-filter-edit-dialog` | 规则的编辑态 | 弹窗 | 与「+ 新建」同形态同位置；清空即非法（显示名与关键词都必填） |
 | `tg-filter-edit-label` | 规则的显示名 | 弹窗 · 输入 | 只改显示名，不影响命中计数 |

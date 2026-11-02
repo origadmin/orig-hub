@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Check,
   ChevronDown,
@@ -1285,9 +1286,11 @@ export function TgPanel(
    */
   const cacheRev = useStore((s) => s.cacheRev)
   /**
-   * BUG-507：监控面板的开关在 store（按钮在 `ContextBar`，内容在这里渲染）。
-   * 关掉面板的唯一动作入口有两个：点遮罩、点某一行（进频道后不需要再看面板）。
+   * BUG-507 / BUG-708：监控面板的开关在 store（按钮在 `ContextBar` 的 root 标题右槽，
+   * 内容在这里渲染）。关掉面板的唯一动作入口有两个：点遮罩、点某一行
+   * （进频道后不需要再看面板）。
    */
+  const monitorMenuOpen = useStore((s) => s.tgMonitorMenuOpen)
   const setMonitorMenuOpen = useStore((s) => s.setTgMonitorMenuOpen)
   useEffect(() => {
     if (tgBroken) return
@@ -3375,17 +3378,39 @@ export function TgPanel(
               </div>
             )}
           </section>
-          {/* ===== ③ 监控频道（BUG-700：从全局顶栏搬回本域） =====
-              用户 2026-11-02 第 9 条「顶栏问题没有修复」+ `context-actions.md` §2：
-              全局域顶栏不得挂模块私有动作。监控管的是 **TG 的订阅关系**，它的面板
-              内容本来就在 `TgPanel`（`monitorPanel`），入口却挂在全局标题栏 ——
-              任何域点一下都会弹出一个 TG 面板（跨模块显示，BUG-682 的同一类错误）。
-              现在入口与内容同域：左栏第三节，与「收集规则 / 订阅」并列。 */}
-          <section id="tg-section-monitor-host" className="border-t border-border-subtle/60">
-            {monitorPanel}
-          </section>
+          {/* BUG-708：这里**故意没有**第三节。
+              `fd531fb`（BUG-700）曾把监控面板塞成左栏第三节，撤掉了 BUG-507 的定案
+              （用户 2026-11-02 复报「监控频道 又出现回退. 右上角(✅), 现在又回退到次栏列表了」）。
+              左栏恒 2 节：① 收集规则 ② 订阅分组 → 频道。监控面板由 root 标题右槽
+              （`ContextBar` 的 `tg-monitor-menu`）打开，portal 到 body —— 见本文件下方。 */}
         </div>
       </aside>
+
+      {/*
+       * BUG-507 / BUG-708：监控面板 —— 由 root 标题右槽的 `tg-monitor-menu` 打开。
+       *
+       * 为什么 portal 到 body：面板要浮在整页之上，而左栏（`overflow`）与主列
+       * 都带裁剪，放在任何一节里都会被切掉；同时它不能是左栏的子节 ——
+       * 否则「次 TAB 只有 2 个」这条又破了。
+       *
+       * 关闭：点面板外的遮罩层。面板内部点击不冒泡（否则选日期就关了）。
+       */}
+      {monitorMenuOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-40"
+            data-testid="tg-monitor-overlay"
+            onMouseDown={() => setMonitorMenuOpen(false)}
+          >
+            <div
+              className="absolute right-3 top-[52px] flex max-h-[min(70vh,560px)] w-[360px] flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-2xl"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              {monitorPanel}
+            </div>
+          </div>,
+          document.body,
+        )}
 
 
       {/* ===== 第二列：单一 tgMode 五分支（TGM-03：删四态与优先级链） ===== */}

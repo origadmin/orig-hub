@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
 import { fileCategoryOf, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
@@ -32,6 +32,38 @@ import { cn } from '../lib/utils'
  * 等叶子各自订阅 `store/selectors.ts` 的标量切片。
  */
 
+/**
+ * 监控频道入口（BUG-507 定案 / BUG-708 恢复）：**TG 域 root 标题右槽**，不是左栏一节。
+ *
+ * 这里只做「开关 + 汇总读数」：面板内容由 `TgPanel` 渲染（它持有频道与回溯状态），
+ * 跨子树开关按 `tgCacheManagerOpen` 的同型做法提到 store。
+ *
+ * BUG-542（2026-10-29 用户报「监控频道违反标题按钮样式规则」）：原为手写 `<button>`
+ * （`h-7 px-2`、收起态无底无边框）—— 违反 `buttons.md` §0-1/§3/§4。现在与同排动作组
+ * 同刻度：`sm` + `subtle`（有底 + 边框），展开态用 `text-accent` 表达。
+ */
+const TgMonitorMenuButton = memo(function TgMonitorMenuButton() {
+  const { t } = useTranslation()
+  const open = useStore((s) => s.tgMonitorMenuOpen)
+  const setOpen = useStore((s) => s.setTgMonitorMenuOpen)
+  return (
+    <Button
+      type="button"
+      data-testid="tg-monitor-menu"
+      aria-expanded={open}
+      aria-controls="tg-monitor-list"
+      title={t('tg.monitorMenuHint')}
+      onClick={() => setOpen(!open)}
+      variant={TONE_VARIANT.subtle}
+      size="sm"
+      className={cn('shrink-0 gap-1.5', open && 'text-accent')}
+    >
+      <Radar className="h-3.5 w-3.5" aria-hidden="true" />
+      {t('tg.navMonitor')}
+    </Button>
+  )
+})
+
 /** 上下文栏形态：下载类视图给操作组，媒体库 / 剧集各自给本域动作，其余给全局态 */
 export type ContextKind = 'download' | 'files' | 'series' | 'status'
 
@@ -62,10 +94,21 @@ export interface ContextBarProps {
  * | `download` | 新建下载 / 全部暂停 / 全部开始 / （已完成）清空 | 下载任务 |
  * | `files` | 导入目录（主）/ 导出 / 标签管理 | 库内条目与剧集集合 |
  * | `series` | 新建剧集 | 被管理的视频（剧集）本身 |
- * | `tg` / `share` / `settings` | 无（只有全局状态） | —— |
+ * | `tg` | **监控频道**（`tg-monitor-menu`，域内右上角）+ 全局状态 | 订阅关系上的那个布尔 |
+ * | `share` / `settings` | 无（只有全局状态） | —— |
  *
- * 全局域（tg / share / settings）**不得挂任何模块私有动作**（C4）：
- * 监控入口 `tg-monitor-menu` 因此搬回 `TgPanel` 左栏（它管的是 TG 的订阅关系）。
+ * ## BUG-708：`tg-monitor-menu` **留在 TG 域右上角**，不要搬进左栏
+ *
+ * `fd531fb`（BUG-700）把监控入口搬进了 `TgPanel` 左栏第三节，**撤掉了 BUG-507 的定案**。
+ * 用户 2026-11-02 22:38 复报：「监控频道 又出现回退. 右上角(✅), 现在又回退到次栏列表了」。
+ *
+ * 定案（2026-10-29 用户裁定「监控可以放右上角最root标题」「次TAB可以留2个」）：
+ * 监控本质是「订阅关系上的一个布尔」的**汇总**，不是导航对象 —— 它没有自己的内容形态，
+ * 点进去看的还是频道。做成与导航并列的第三节，结果是同一批频道实体在左栏出现两次，
+ * 192px 宽里挤到标题全截断。所以：**入口在域内 root 标题右槽，面板 portal 到 body**。
+ *
+ * 「全局域不挂模块私有动作」与这条不冲突：这里限定 `view === 'tg'`，
+ * 只有 TG 域自己看得到，不是任何域都能开一个 TG 面板。
  */
 export function resolveContextKind(view: ViewId): ContextKind {
   if (view === 'download') return 'download'
@@ -273,10 +316,15 @@ export const ContextBar = memo(function ContextBar({
         ) : kind === 'series' ? (
           /* 剧集域：只有「新建剧集」（受体 = 被管理的视频本身）。 */
           <ContextBarSeriesActions />
+        ) : view === 'tg' ? (
+          /* BUG-708：监控入口在 TG 域**自己的**右上角（定案 BUG-507）。
+             与「全局域不挂模块动作」不冲突 —— 这里限定 `view === 'tg'`。 */
+          <span className="flex items-center gap-2">
+            <TgMonitorMenuButton />
+            <ContextBarStatus />
+          </span>
         ) : (
-          /* 全局域（tg / share / settings）：只有全局状态，不挂模块私有动作。
-             BUG-700：`tg-monitor-menu` 已搬回 `TgPanel` 左栏 —— 它管的是 TG 的
-             订阅关系，属于 TG 自己的东西，挂在全局顶栏等于「任何域都能开 TG 面板」。 */
+          /* share / settings：只有全局状态，不挂模块私有动作。 */
           <ContextBarStatus />
         )}
       </div>
