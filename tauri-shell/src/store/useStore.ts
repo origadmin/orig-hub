@@ -324,6 +324,19 @@ interface DownloadState {
     continuous?: boolean
   }) => void
   setViewerIndex: (i: number) => void
+  /**
+   * BUG-723（用户 2026-11-03 第 1 条）：「小窗的需求就是播放不被打断.」
+   *
+   * `true` = 播放页**隐藏但没卸载**。画中画会话的生命周期绑在 `<video>` 元素上
+   * （元素移除 ⇒ 会话成为孤儿窗口），所以「关掉播放页继续用小窗看」的唯一实现
+   * 方式是**保留元素**：整页 `opacity-0 + pointer-events-none + inert`，DOM 活着、
+   * 解码继续、PiP 不中断；用户在小窗点「返回标签页」时再翻回来。
+   *
+   * 语义上它是「最小化」，与 `closeViewer`（真关，停止播放）是两件事 —— 合用一个
+   * 字段就没法表达「页面没了但还在播」。
+   */
+  viewerHidden: boolean
+  setViewerHidden: (v: boolean) => void
   closeViewer: () => void
   /** 自动分类清单（daemon classify_rules 的去重分类名，如 Videos/Music/...）；供侧边栏「全部文件」下钻 */
   categories: string[]
@@ -921,10 +934,14 @@ export const useStore = create<DownloadState>((set, get) => ({
   setToast: (msg) => set({ toast: msg }),
 
   viewer: null,
-  openViewer: (v) => set({ viewer: v }),
+  /* BUG-723：开新会话必须复位「隐藏」—— 否则隐藏态下点另一个视频，
+     新视频会在看不见的播放页里起播（用户以为「点了没反应」）。 */
+  openViewer: (v) => set({ viewer: v, viewerHidden: false }),
   setViewerIndex: (i) =>
     set((s) => (s.viewer ? { viewer: { ...s.viewer, index: i } } : s)),
-  closeViewer: () => set({ viewer: null }),
+  viewerHidden: false,
+  setViewerHidden: (v) => set({ viewerHidden: v }),
+  closeViewer: () => set({ viewer: null, viewerHidden: false }),
   setCategoryFilter: (c) => set({ categoryFilter: c }),
   setPendingMediaFocus: (ref) => set({ pendingMediaFocus: ref }),
   setPendingTgFocus: (focus) => set({ pendingTgFocus: focus }),

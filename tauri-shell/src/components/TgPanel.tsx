@@ -89,6 +89,7 @@ import {
   fmtSize,
   fmtTime,
   guessMediaType,
+  resolveMediaType,
   type MediaType,
 } from '../lib/tgmedia'
 
@@ -279,7 +280,7 @@ function fromStored(m: TgStoredMessage): FeedItem {
     caption: m.caption,
     mimeType: m.mimeType,
     size: m.size,
-    type: m.type ?? guessMediaType(m.mimeType, m.filePath),
+    type: resolveMediaType(m.type, m.mimeType, m.filePath, m.size),
     date: m.date ?? m.createdAt,
     duration: m.duration,
     filePath: m.filePath,
@@ -298,7 +299,7 @@ function fromLive(chatId: number, m: TgMediaItem): FeedItem {
     size: m.size,
     // `TgMediaItem` 没有落盘路径列（该端点不返回 filePath），兜底只用 mime ——
     // 这是有意的：不能传一个不存在的字段来假装满足判型契约。
-    type: m.type ?? guessMediaType(m.mimeType),
+    type: resolveMediaType(m.type, m.mimeType, null, m.size),
     date: m.date,
     duration: m.duration,
     groupId: m.groupId,
@@ -314,7 +315,7 @@ function fromHit(h: TgStoredMessage & { channelTitle?: string }): FeedItem {
     caption: h.caption,
     mimeType: h.mimeType,
     size: h.size,
-    type: h.type ?? guessMediaType(h.mimeType, h.filePath),
+    type: resolveMediaType(h.type, h.mimeType, h.filePath, h.size),
     date: h.date ?? h.createdAt,
     duration: h.duration,
     filePath: h.filePath,
@@ -335,17 +336,26 @@ function fromHit(h: TgStoredMessage & { channelTitle?: string }): FeedItem {
  * 「不支持预览」的条目之间空翻 —— 那不是邻居，是噪音。
  */
 function isPlayable(u: FeedItem): boolean {
-  return u.type !== 'file'
+  // BUG-726：`text` 同样不可播 —— 它没有可呈现的字节，塞进序列只会空翻。
+  return u.type !== 'file' && u.type !== 'text'
 }
 
 /** 单条内容的类型全称（用户读的那个词，不缩写）。 */
 function mediaTypeWord(t: MediaType): string {
-  return t === 'photo' ? '图片' : t === 'video' ? '视频' : t === 'audio' ? '音频' : '文件'
+  return t === 'photo'
+    ? '图片'
+    : t === 'video'
+      ? '视频'
+      : t === 'audio'
+        ? '音频'
+        : t === 'text'
+          ? '文字'
+          : '文件'
 }
 
 /** 相册构成里的单字（宽度只够一个汉字）。 */
 function mediaTypeGlyph(t: MediaType): string {
-  return t === 'photo' ? '图' : t === 'video' ? '视' : t === 'audio' ? '音' : '件'
+  return t === 'photo' ? '图' : t === 'video' ? '视' : t === 'audio' ? '音' : t === 'text' ? '文' : '件'
 }
 
 /**
@@ -1676,25 +1686,33 @@ export function TgPanel(
     },
   )
 
-  /** 归一化 feed 条目 → 全局播放器条目（已缓存走本地流并带在线降级，未缓存直连在线流） */
+  /**
+   * 归一化 feed 条目 → 全局播放器条目（已缓存走本地流并带在线降级，未缓存直连在线流）。
+   *
+   * BUG-726：**只放可播项**。`ViewerItem.kind` 不含 `text`（纯文本没有可呈现的字节），
+   * 而调用方给的 `fallback` 可能混进它 —— 过滤发生在这里，索引由调用方按过滤后的
+   * 序列重新算（`openPlayable` 已经只用 `sameKindSeq` 的结果，过滤是幂等的）。
+   */
   const toViewerItems = (unit: FeedItem[]) =>
-    unit.map((u) => {
-      const local = downloadedPaths.get(u.key)
-      return {
-        key: u.key,
-        chatId: u.chatId,
-        messageId: u.messageId,
-        kind: u.type,
-        caption: u.caption,
-        src: local ? tgLocalFileUrl(u.chatId, u.messageId) : tgFileUrl(u.chatId, u.messageId),
-        fallbackSrc: local ? tgFileUrl(u.chatId, u.messageId) : undefined,
-        // BUG-253：真源总时长随条目下发，播放器据此显示正确总数。
-        duration: u.duration,
-        /* BUG-490：缩略图当海报 —— 统一播放器首帧解析期间显示它，而不是一块纯黑。
-           内联旧播放器时代这是 `<video poster>`，现在播放器换了，海报得跟着传。 */
-        poster: tgThumbUrl(u.chatId, u.messageId),
-      }
-    })
+    unit
+      .filter(isPlayable)
+      .map((u) => {
+        const local = downloadedPaths.get(u.key)
+        return {
+          key: u.key,
+          chatId: u.chatId,
+          messageId: u.messageId,
+          kind: u.type as 'photo' | 'video' | 'audio' | 'file',
+          caption: u.caption,
+          src: local ? tgLocalFileUrl(u.chatId, u.messageId) : tgFileUrl(u.chatId, u.messageId),
+          fallbackSrc: local ? tgFileUrl(u.chatId, u.messageId) : undefined,
+          // BUG-253：真源总时长随条目下发，播放器据此显示正确总数。
+          duration: u.duration,
+          /* BUG-490：缩略图当海报 —— 统一播放器首帧解析期间显示它，而不是一块纯黑。
+             内联旧播放器时代这是 `<video poster>`，现在播放器换了，海报得跟着传。 */
+          poster: tgThumbUrl(u.chatId, u.messageId),
+        }
+      })
 
   // ---- 监控增删（本地乐观更新 + 后端持久化） ----
   const refreshMonitored = useCallback(async () => {
@@ -3527,6 +3545,10 @@ export function TgPanel(
                                 onOpenDownloaded={onBubbleOpen}
                                 onPreview={onBubblePreview}
                                 onOpenLink={onBubbleOpenLink}
+                                /* BUG-727：详情独占一行 ⇒ 满宽；并把「从哪个频道来」
+                                   交给元信息行（分组头一滚就看不见了）。 */
+                                full
+                                sourceLabel={item.channelTitle}
                               />
                               {/*
                                * BUG-667（2026-11-02 二报后删除）：「在线播放」整颗钮**移除**。
@@ -4121,6 +4143,21 @@ const MessageBubble = memo(function MessageBubble(props: {
   onPreview: (item: FeedItem) => void
   /** BUG-544-B：链接卡片「在应用内打开」——切频道 + 定位该消息。 */
   onOpenLink?: (chatId: number, messageId: number) => void
+  /**
+   * BUG-727（用户 2026-11-03 第 5 条）：「查询过滤卡片详情的卡片右边出现空白冗余.」
+   *
+   * 气泡的 `max-w-[88%]` 是**聊天流**的形状语言（留出对侧呼吸位）。但搜索命中的
+   * 展开详情不是聊天流里的一个气泡，它独占一行、左右都没有对侧 —— 88% 一卡，右边
+   * 就白出一整条（实测卡片右边界 x=616，列表右边界 x≈682，死区 66px）。用户圈红框
+   * 圈的就是这条。这里给 `full` 取消上限，只在展开详情用，feed 里的气泡不变。
+   */
+  full?: boolean
+  /**
+   * BUG-727：来源（频道）标题。搜索命中的条目知道自己来自哪个频道，feed 里的条目
+   * 由当前选中频道兜底 —— 两种场合下「这条从哪来」都是事实，但此前只在展开详情里
+   * 丢失（分组头一滚就看不见了）。给到元信息行右端，与时间同簇。
+   */
+  sourceLabel?: string
 }) {
   const {
     item: m,
@@ -4133,6 +4170,8 @@ const MessageBubble = memo(function MessageBubble(props: {
     onOpenDownloaded,
     onPreview,
     onOpenLink,
+    full = false,
+    sourceLabel,
   } = props
   const { t, language } = useTranslation()
   /** 入口文案按当前语言取（BUG-484 定稿「缓存入库」，内联双语文案） */
@@ -4166,7 +4205,18 @@ const MessageBubble = memo(function MessageBubble(props: {
       {cached && <Chip tone="success">{t('tg.downloaded')}</Chip>}
       {state === 'bytesMissing' && <Chip tone="warn">{t('tg.bytesMissing')}</Chip>}
       {state === 'failed' && <Chip tone="warn">{t('tg.statusFailed')}</Chip>}
-      <span className="ml-auto text-[12px] text-muted">{fmtTime(m.date)}</span>
+      {/* BUG-727：来源（频道）与时间同簇贴右端 —— 元信息行左端只留「这条是什么」，
+          右端是「什么时候、从哪来」，两组各归其位。 */}
+      {sourceLabel ? (
+        <span className="ml-auto min-w-0 max-w-[45%]" title={sourceLabel}>
+          <Chip tone="muted" className="max-w-full overflow-hidden whitespace-nowrap">
+            {sourceLabel}
+          </Chip>
+        </span>
+      ) : null}
+      <span className={cn('text-[12px] text-muted', sourceLabel ? 'shrink-0' : 'ml-auto')}>
+        {fmtTime(m.date)}
+      </span>
       {/* 缓存/播放按钮：视频与图片同构（BUG-046）——此前视频只靠海报上的 ⬇ 图标，
           图片却有显式「缓存」按钮，逻辑倒置。海报点击行为不变（已缓存=播放，
           缓存中=在线播放，未缓存=开始缓存），按钮是明确的兜底入口。 */}
@@ -4181,7 +4231,11 @@ const MessageBubble = memo(function MessageBubble(props: {
         `file` 类型没有内置呈现（MediaViewer 对 file 返回 none）⇒ 系统打开是它的唯一
         动作，所以仍是按钮，但同样显式命名，不留「播放一个 zip」的歧义。
       */}
-      {downloadedPath || m.downloaded ? (
+      {/*
+        BUG-726：纯文本 / 纯链接消息**没有字节**，缓存与播放入口在这里一律不渲染 ——
+        给了就是「点了必然失败」的死按钮（BUG-324 纪律：不给点不动的入口）。
+      */}
+      {m.type === 'text' ? null : downloadedPath || m.downloaded ? (
         m.type === 'file' ? (
           <Button
             variant="secondary"
@@ -4267,7 +4321,9 @@ const MessageBubble = memo(function MessageBubble(props: {
     >
       <div
         className={cn(
-          'max-w-[88%] rounded-2xl rounded-tl-md border bg-surface p-2.5 shadow-sm',
+          'rounded-2xl rounded-tl-md border bg-surface p-2.5 shadow-sm',
+          /* BUG-727：展开详情独占一行，不需要聊天流那 12% 的呼吸位 */
+          full ? 'w-full max-w-full' : 'max-w-[88%]',
           // BUG-305：定位高亮只做「描边」一层 —— 不改布局、不抢内容的戏
           highlighted ? 'border-accent ring-2 ring-accent/70' : 'border-border-subtle',
         )}

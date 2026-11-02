@@ -969,8 +969,10 @@ impl Client for GrammersClient {
                 break; // 无更多消息
             };
             raw_seen += 1;
+            // BUG-726：无附件的纯文本/纯链接消息**也算内容**，不再 `continue`。
+            // 上一版只放行带附件的消息 ⇒ 频道里「只贴一个链接」的那条永远不出现。
             let Some(item) = media_item_of(&m) else {
-                continue; // 纯文本/服务消息：媒体历史不展示
+                continue; // 服务消息 / 空消息：不是内容
             };
             out.push(item);
         }
@@ -2336,23 +2338,44 @@ fn parse_tme_link(url: &str) -> Option<TmeLink> {
 /// 定点取回的那一条要是少填 `group_id` / `date`，面板里的相册分组与时间就与
 /// 翻页取到的同一条不一样（同一个消息两种长相）。
 fn media_item_of(m: &grammers_client::message::Message) -> Option<MediaItem> {
-    let (media_type, mime_type, size, file_name, duration, width, height) =
-        classify_media(m.media())?;
-    let caption = {
-        let text = m.text();
-        if text.is_empty() {
-            None
-        } else {
-            Some(text.to_string())
+    /*
+     * BUG-726（用户 2026-11-03 第 4 条）：「TG插件,频道内内容的纯链接信息根本不显示,
+     * 更不要说之前的需求加载源,和正常内容一样显示的需求了.」
+     *
+     * 旧实现在这里 `classify_media(...)?` —— 无附件就**整条丢弃**。于是「只贴一个
+     * t.me 链接」的消息既不进库也不上屏：频道内容列表里那一格直接消失，用户读作
+     * 「插件不显示纯链接」。而「加载源」（`/api/tg/link` 的引用卡片，BUG-544-B）
+     * 只对**媒体消息的 caption** 生效，纯链接消息连 caption 都没入库，自然永远
+     * 加载不出来。
+     *
+     * 现在：无附件的消息只要有正文就照常返回（`has_media=false`、`media_type=None`），
+     * 与媒体消息走同一条入库/渲染链路 —— 「和正常内容一样显示」就是这么来的。
+     * 服务消息、空消息（无正文无附件）仍然跳过：它们不是内容。
+     */
+    let text = m.text();
+    let classified = classify_media(m.media());
+    if classified.is_none() && text.trim().is_empty() {
+        return None;
+    }
+    let (media_type, mime_type, size, file_name, duration, width, height) = match classified {
+        Some((mt, mime, size, name, dur, w, h)) => {
+            (Some(mt), mime, size, name, dur, w, h)
         }
+        // 纯文本 / 纯链接：无附件，但有正文 —— 是内容，照常入库
+        None => (None, None, None, None, None, None, None),
+    };
+    let caption = if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
     };
     Some(MediaItem {
         id: m.id() as i64,
         caption,
         mime_type,
         size,
-        has_media: true,
-        media_type: Some(media_type),
+        has_media: media_type.is_some(),
+        media_type,
         file_name,
         date: Some(m.date().timestamp()),
         duration,

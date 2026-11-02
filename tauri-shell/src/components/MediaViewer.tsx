@@ -10,6 +10,7 @@ import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
+import { EpisodePlayStateChip } from './media/episodePlayState'
 import { bakeMediaItem, computePlayedSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
@@ -65,10 +66,18 @@ export function MediaViewer(props: {
    * 假，进度条按单段显示（`items` 仍提供左右切换的浏览范围）。
    */
   continuous?: boolean
+  /**
+   * BUG-723：本页当前被**隐藏但仍在播放**（小窗接管画面）。
+   *
+   * 隐藏态下必须停掉页面级快捷键：`Esc` 会走 `onClose`、`←/→` 会切集，而用户此刻
+   * 在别的模块里打字/翻列表，一次误按就把片子换掉了。`<video>` 自己的快捷键靠
+   * 焦点判断（容器已 `inert`），这条只管 `window` 上那一个监听。
+   */
+  hidden?: boolean
   className?: string
 }) {
   const { t, language } = useTranslation()
-  const { items, index, onIndex, onClose, title, className, continuous = false } = props
+  const { items, index, onIndex, onClose, title, className, continuous = false, hidden = false } = props
   const cur = items[index]
 
   /** 图片降级失败（视频的失败由 VideoPlayer 内部处理） */
@@ -270,7 +279,9 @@ export function MediaViewer(props: {
   const many = group.length > 1
 
   // 键盘导航：←/→ 组内切换，Esc 返回（组件自持，任何挂载处行为一致）
+  // BUG-723：隐藏态（小窗接管）一律不响应 —— 见 `hidden` 的说明。
   useEffect(() => {
+    if (hidden) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'ArrowLeft') {
         if (prevItem) goTo(prevItem)
@@ -282,7 +293,19 @@ export function MediaViewer(props: {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [prevItem, nextItem, index, items, onIndex, onClose])
+  }, [prevItem, nextItem, index, items, onIndex, onClose, hidden])
+
+  /**
+   * BUG-723：隐藏瞬间把焦点交还给文档。
+   *
+   * 隐藏层已 `inert`，但焦点可能**留在里面**（用户刚点过播放器的按钮再关页面）——
+   * 于是接下来的 Tab 会掉进一个看不见的区域，读作「界面卡住了」。主动 blur 一次即可。
+   */
+  useEffect(() => {
+    if (!hidden) return
+    const el = document.activeElement as HTMLElement | null
+    el?.blur?.()
+  }, [hidden])
 
   // BUG-580：打开视频条目即触发后台预烤兼容流代理。用户在看详情/海报的几秒里
   // orig-tg 把 H.264 代理落盘，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
@@ -506,6 +529,17 @@ export function MediaViewer(props: {
         >
           {title || cur.caption?.trim() || t('player.untitled')}
         </span>
+        {/* BUG-724：**此刻这一集**的播放状态。
+            右栏默认停在「介绍」TAB，逐集状态在列表里、看不见 —— 用户报的
+            「播放的视频状态」就是这一刻缺失的东西。判据与词都走
+            `./media/episodePlayState` 的唯一实现（列表里的灯读同一份）。 */}
+        {focusedEpisode ? (
+          <EpisodePlayStateChip
+            ep={focusedEpisode}
+            transcodeFail={transcodeFail}
+            cacheTasks={cacheTasks}
+          />
+        ) : null}
         {positionText && !showEpisodes && (
           <span
             className="shrink-0 text-[11px] tabular-nums text-muted"

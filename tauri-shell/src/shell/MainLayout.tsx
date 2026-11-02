@@ -72,6 +72,8 @@ export function MainLayout() {
   const toast = useStore((s) => s.toast)
   const clearToast = useStore((s) => s.clearToast)
   const viewer = useStore((s) => s.viewer)
+  const viewerHidden = useStore((s) => s.viewerHidden)
+  const setViewerHidden = useStore((s) => s.setViewerHidden)
   const setViewerIndex = useStore((s) => s.setViewerIndex)
   const closeViewer = useStore((s) => s.closeViewer)
   const tgService = useStore((s) => s.tgService)
@@ -334,6 +336,40 @@ function fmtClock(ts: number): string {
    */
   const handleOpenTg = useEvent(() => handleNavigate('tg'))
 
+  /**
+   * BUG-723（用户 2026-11-03 第 1 条）：「小窗的需求就是播放不被打断. 按你的逻辑小窗有什么?」
+   *
+   * 上一版把「关掉播放页」做成「结束画中画」—— 那等于把小窗唯一的用途取消了：
+   * 用户开小窗就是为了**去干别的、回来接着看**，结果一去不回。
+   *
+   * 现在的语义按「此刻有没有小窗」分岔：
+   *   · 在画中画里 ⇒ 关闭只**隐藏**播放页（`viewerHidden`），元素留在文档里，
+   *     解码与 PiP 会话都不中断，用户在小窗里继续看；
+   *   · 不在画中画 ⇒ 真关（`closeViewer`，卸载 + 停解码 + 释放音频设备）。
+   * 不这么做的话，没有小窗时隐藏播放页 = 有声音没画面，那是更糟的缺陷。
+   */
+  const handleViewerClose = useEvent(() => {
+    if (document.pictureInPictureElement) {
+      setViewerHidden(true)
+      return
+    }
+    closeViewer()
+  })
+
+  /**
+   * BUG-723：小窗「返回标签页」= 把播放页翻回来。
+   *
+   * 隐藏态下唯一能把页面找回来的路径就是这条事件 —— 不接它，用户只能重启应用。
+   * 用**捕获**阶段监听：`leavepictureinpicture` 派发在 `<video>` 上，捕获不受冒泡
+   * 行为差异影响（WebView2 与 Chromium 在媒体事件上的冒泡口径并不一致）。
+   */
+  useEffect(() => {
+    if (!viewer) return
+    const onLeave = () => setViewerHidden(false)
+    document.addEventListener('leavepictureinpicture', onLeave, true)
+    return () => document.removeEventListener('leavepictureinpicture', onLeave, true)
+  }, [viewer, setViewerHidden])
+
   // 下载档位过滤已随 M0-T02 移入 `domains/download/DownloadPanel`（读 nav.dlFilter）。
   // 本组件只保留**状态栏/徽标口径**用的三个桶（BUG-082 三处同源纪律）。
 
@@ -343,17 +379,30 @@ function fmtClock(ts: number): string {
       <TitleBar title="Orig Hub" />
 
       <div className="relative flex min-h-0 flex-1">
-        {/* 全局播放器页：打开时独占整个内容区（连侧边导航在内无任何模块信息），返回后回到原视图 */}
+        {/* 全局播放器页：打开时独占整个内容区（连侧边导航在内无任何模块信息），返回后回到原视图。
+            BUG-723：小窗播放中「返回」只隐藏（`viewerHidden`），**不卸载** —— 元素一移除，
+            画中画就成了无法返回的孤儿窗口。`opacity-0` 而不是 `display:none`：后者会把元素
+            从渲染树摘掉，WebView2 同样会结束 PiP。`inert` 断掉隐藏层的焦点与交互。 */}
         {viewer && (
-          <div className="absolute inset-0 z-40 flex bg-background">
+          <div
+            className={cn(
+              'absolute inset-0 z-40 flex bg-background',
+              viewerHidden && 'pointer-events-none opacity-0',
+            )}
+            aria-hidden={viewerHidden || undefined}
+            inert={viewerHidden || undefined}
+            data-testid="viewer-host"
+            data-hidden={viewerHidden ? '1' : '0'}
+          >
             <MediaViewer
               className="min-w-0 flex-1"
               items={viewer.items}
               index={viewer.index}
               onIndex={setViewerIndex}
-              onClose={closeViewer}
+              onClose={handleViewerClose}
               title={viewer.title}
               continuous={viewer.continuous}
+              hidden={viewerHidden}
             />
           </div>
         )}

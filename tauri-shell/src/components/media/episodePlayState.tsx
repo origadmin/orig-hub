@@ -59,6 +59,15 @@ export function episodePlayState(
 /**
  * 状态灯本体。行内只放「灯」不放文字（列表要能一行扫完），完整说法进 `title`。
  * `data-state` / `data-cached` 是验收锚点，别改语义。
+ *
+ * ★ BUG-724（用户 2026-11-03 第 2 条）：「播放的视频状态提出无数遍了,仍然没有修复.」
+ *
+ * 上一版只有一颗 **6px 圆点**，状态词全在 `title` 里 —— 不悬停就等于没有。用户连着三轮
+ * 报同一件事，根因不是判据错，而是**看不见**。同一时期剧集详情里「无字节」行本来就
+ * 有文字（未缓存 / 排队中 / 缓存失败），只有「有字节」行退化成一个点 —— 同一页两种
+ * 表达，用户自然读作「没有状态」。
+ *
+ * 现在 `withLabel` 打开时圆点后面直接跟状态词，与详情页那套文字同一种语言。
  */
 export function EpisodePlayStateDot(props: {
   ep: MediaEpisode
@@ -75,10 +84,12 @@ export function EpisodePlayStateDot(props: {
   anchor: 'detail' | 'list'
   /** `anchor='list'` 时必填 —— 逐行锚点要能唯一定位到某一条 */
   itemId?: number
+  /** BUG-724：圆点后面跟状态词（默认不跟，详情行已有自己的文字出口） */
+  withLabel?: boolean
   className?: string
 }) {
   const { t } = useTranslation()
-  const { ep, transcodeFail, cacheTasks, anchor, itemId, className } = props
+  const { ep, transcodeFail, cacheTasks, anchor, itemId, withLabel, className } = props
   const st = episodePlayState(ep, transcodeFail, cacheTasks)
   const cached = hasMediaBytes(ep) ? '1' : '0'
   const tone =
@@ -89,24 +100,97 @@ export function EpisodePlayStateDot(props: {
         : st === 'error'
           ? 'bg-destructive'
           : 'bg-border'
-  const hint =
-    st === 'playable'
-      ? t('media.episode.statePlayable', undefined, '可直接播放')
-      : st === 'processing'
-        ? t('media.episode.stateProcessing', undefined, '处理中')
-        : st === 'error'
-          ? transcodeFail[ep.itemId] !== undefined
-            ? t('media.episode.transcodeFailed', undefined, '转码失败')
-            : t('media.episode.stateError', undefined, '出问题')
-          : t('media.episode.stateMissing', undefined, '待处理')
-  const dot = `h-1.5 w-1.5 shrink-0 rounded-full ${tone} ${className ?? ''}`
+  const hint = playStateWord(st, transcodeFail[ep.itemId] !== undefined, t)
+  const dot = `h-1.5 w-1.5 shrink-0 rounded-full ${tone}`
   const common = {
-    className: dot,
     title: hint,
     'aria-label': hint,
     'data-state': st,
     'data-cached': cached,
   }
-  if (anchor === 'detail') return <span data-testid="episode-play-state" {...common} />
-  return <span data-testid={`episode-list-play-state-${itemId ?? ep.itemId}`} {...common} />
+  const body = withLabel ? (
+    <>
+      <span className={dot} />
+      <span className="whitespace-nowrap">{hint}</span>
+    </>
+  ) : (
+    <span className={dot} />
+  )
+  const wrap = `inline-flex items-center gap-1 ${withLabel ? 'text-[10px]' : ''} ${className ?? ''}`
+  if (anchor === 'detail')
+    return (
+      <span className={wrap} {...common} data-testid="episode-play-state">
+        {body}
+      </span>
+    )
+  return (
+    <span
+      className={wrap}
+      {...common}
+      data-testid={`episode-list-play-state-${itemId ?? ep.itemId}`}
+    >
+      {body}
+    </span>
+  )
+}
+
+/** 四档 → 状态词。**唯一实现**：灯与播放页顶栏芯片都读它（不各写一份 switch）。 */
+export function playStateWord(
+  st: EpPlayState,
+  transcodeFailed: boolean,
+  t: ReturnType<typeof useTranslation>['t'],
+): string {
+  if (st === 'playable') return t('media.episode.statePlayable', undefined, '可直接播放')
+  if (st === 'processing') return t('media.episode.stateProcessing', undefined, '处理中')
+  if (st === 'error')
+    return transcodeFailed
+      ? t('media.episode.transcodeFailed', undefined, '转码失败')
+      : t('media.episode.stateError', undefined, '出问题')
+  return t('media.episode.stateMissing', undefined, '待处理')
+}
+
+/**
+ * 播放页顶栏的「此刻这一集」状态芯片（BUG-724）。
+ *
+ * 与列表里的灯是**同一判据、同一份词**，区别只在受体：列表说「每一集能不能播」，
+ * 这里说「你正在看的这一条是什么状态」。播放页右栏默认停在「介绍」TAB，列表根本
+ * 不在视野里 —— 用户报的「播放的视频状态」正是这一刻看不到的东西。
+ */
+export function EpisodePlayStateChip(props: {
+  ep: MediaEpisode
+  transcodeFail: TranscodeFailMap
+  cacheTasks: CacheTaskMap
+}) {
+  const { t } = useTranslation()
+  const { ep, transcodeFail, cacheTasks } = props
+  const st = episodePlayState(ep, transcodeFail, cacheTasks)
+  const word = playStateWord(st, transcodeFail[ep.itemId] !== undefined, t)
+  const tone =
+    st === 'playable'
+      ? 'text-emerald-500'
+      : st === 'processing'
+        ? 'text-blue-400'
+        : st === 'error'
+          ? 'text-destructive'
+          : 'text-muted'
+  const dot =
+    st === 'playable'
+      ? 'bg-emerald-500'
+      : st === 'processing'
+        ? 'bg-blue-400 animate-pulse'
+        : st === 'error'
+          ? 'bg-destructive'
+          : 'bg-border'
+  return (
+    <span
+      data-testid="viewer-play-state"
+      data-state={st}
+      data-cached={hasMediaBytes(ep) ? '1' : '0'}
+      title={word}
+      className={`inline-flex shrink-0 items-center gap-1 rounded bg-surface-2/70 px-1.5 py-0.5 text-[10px] ${tone}`}
+    >
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+      <span className="whitespace-nowrap">{word}</span>
+    </span>
+  )
 }

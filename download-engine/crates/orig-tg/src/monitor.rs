@@ -133,7 +133,8 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
             .await
             .map_err(|e| e.to_string())?
             .unwrap_or(0);
-        // messages 已在 client 层过滤为纯媒体（纯文本/服务消息不返回）。
+        // BUG-726：client 层现在**也返回纯文本/纯链接消息**（`has_media=false`）——
+        // 频道内容是「内容」，不是「附件列表」。只跳过服务消息与空消息。
         let items = state
             .client
             .messages(ch.channel_id, SYNC_LIMIT, None)
@@ -174,7 +175,10 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                 // BUG-545：自动归档——监控同步直接驱动既有入库路径，零新增组件。
                 // ingest_target != 0 表示开启自动归档：新出现的媒体直接入队缓存任务，
                 // 由同一套 cache worker 完成「下载 = 入库」落媒体库。收藏夹只是记账坐标，不是中转站。
-                if ch.ingest_target != 0 {
+                //
+                // BUG-726：`has_media` 为假的（纯文本 / 纯链接）**只入库、不入队** ——
+                // 它们没有字节可下，入队只会产出一堆必然失败的任务。
+                if ch.ingest_target != 0 && it.has_media {
                     let req = crate::routes::EnqueueCacheReq {
                         chat_id: ch.channel_id,
                         message_ids: vec![it.id],

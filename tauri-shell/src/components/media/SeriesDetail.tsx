@@ -1887,7 +1887,18 @@ export function SeriesDetail(props: {
                     type="button"
                     className="flex h-full items-center gap-1 border-b-2 border-transparent text-[12px] text-muted hover:text-fg-mid"
                     onClick={() => {
-                      setPickedEp(new Set())
+                      /*
+                       * BUG-725（用户 2026-11-03 第 3 条）：「多选播放 点击默认应该是全选」。
+                       *
+                       * 旧实现进多选态是**空集** —— 用户得逐个勾。而「多选播放」这个入口
+                       * 的本意就是「先全都播，再取消掉不想要的那几个」，空集等于把最常见
+                       * 的用法（整季连播）变成 N 次点击。默认全选 = 一次点击即达默认意图，
+                       * 取消是减法（用户明确说了要哪个不要哪个）。
+                       *
+                       * 全选范围 = `selectableEps`（有字节的视频集）—— 与勾选框的可选性
+                       * 同一真源，不会把图片集/无字节集选进来（选了也放不出来，P9）。
+                       */
+                      setPickedEp(new Set(selectableEps.map((e) => e.id)))
                       setSelectMode(true)
                     }}
                     title={t('media.series.multiPlayHint')}

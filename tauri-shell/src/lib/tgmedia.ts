@@ -1,6 +1,14 @@
 /** TG 媒体共用工具：判型兜底 + 尺寸/时间格式化（TgPanel / MediaLibraryPanel 共用） */
 
-export type MediaType = 'photo' | 'video' | 'audio' | 'file'
+/**
+ * 内容类型。
+ *
+ * BUG-726（用户 2026-11-03 第 4 条）：新增 `text` —— 无附件的纯文本/纯链接消息。
+ * 后端 `media_item_of` 现在也放行这类消息（`hasMedia=false`、`mediaType` 缺省），
+ * 前端不能把它猜成 `file`（那会渲染成 📄 并给出「用系统打开」这种点不动的入口）。
+ * 「纯文字」是它自己的形态：正文 + 链接引用卡，没有媒体块。
+ */
+export type MediaType = 'photo' | 'video' | 'audio' | 'file' | 'text'
 
 const PHOTO_EXT = /\.(jpe?g|png|gif|webp|bmp|heic)$/i
 const VIDEO_EXT = /\.(mp4|mkv|webm|mov|avi|m4v|ts|3gp)$/i
@@ -18,6 +26,32 @@ export function guessMediaType(mime?: string, filePath?: string): MediaType {
   if (VIDEO_EXT.test(p)) return 'video'
   if (AUDIO_EXT.test(p)) return 'audio'
   return 'file'
+}
+
+/**
+ * 后端给的 `type` + `mime` + 落盘路径 + 体积 → 最终呈现类型（BUG-726）。
+ *
+ * 判据顺序不能反：**先看后端给的 `type`**（权威），再看「三样附件事实是不是全空」
+ * （全空 ⇒ 无附件 ⇒ `text`），最后才回退到 mime/扩展名猜型。若把 `guessMediaType`
+ * 放在前面，纯文本消息会掉进它的 `file` 兜底，渲染成 📄 + 「用系统打开」。
+ */
+export function resolveMediaType(
+  type?: string | null,
+  mime?: string | null,
+  filePath?: string | null,
+  size?: number | null,
+): MediaType {
+  if (
+    type === 'photo' ||
+    type === 'video' ||
+    type === 'audio' ||
+    type === 'file' ||
+    type === 'text'
+  ) {
+    return type
+  }
+  if (!mime && !filePath && !size) return 'text'
+  return guessMediaType(mime ?? undefined, filePath ?? undefined)
 }
 
 export function fmtSize(bytes?: number | null): string {

@@ -295,10 +295,16 @@ export const ContextBar = memo(function ContextBar({
           flex 下中槽只在「标题之后到右槽之前」的剩余空间里居中，实测偏左 53px。
 
           文件域 items 视图同位挂 `FilesGlobalSearch`（BUG-400 用户裁定：搜索
-          属标题栏）。剧集视图（lib-series）不挂 —— 搜索对剧集墙无效，
-          恒渲染但恒无效等于控件撒谎（BUG-131 同一口径）。 */}
+          属标题栏）。剧集视图（lib-series）**同样挂**（BUG-728，用户 2026-11-03 第 6 条：
+          「输入框应该在顶部标题栏，过滤应该分为普通文字过滤、#标签过滤」）——
+          旧实现以「搜索对剧集墙无效」为由不挂，于是剧集墙只能用一个塞在内容区顶部的
+          输入框筛标签名，既不在标题栏、也筛不了内容。 */}
       {view === 'tg' ? <TgGlobalSearch /> : null}
-      {view === 'files' && (nav.fmode === 'cat-all' || fileCategoryOf(nav.fmode) !== null) ? (
+      {(view === 'files' &&
+        (nav.fmode === 'cat-all' || fileCategoryOf(nav.fmode) !== null)) ||
+      /* 剧集墙：`view === 'series'` 且停在 `lib-series`。下钻（`series:<id>`）不挂 ——
+         详情页的过滤对象是分集，不是剧集标题/标签，同一个框在详情页上恒无效。 */
+      (view === 'series' && nav.smode === 'lib-series') ? (
         <FilesGlobalSearch />
       ) : null}
       <div className="col-start-3 flex shrink-0 items-center justify-end gap-3">

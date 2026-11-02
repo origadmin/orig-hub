@@ -256,8 +256,11 @@ export function EpisodeList({
                   </span>
                   <span className="mt-0.5 block text-[10px] tabular-nums text-muted">
                     {/* BUG-721：可播放状态灯（与剧集详情同一实现、同一四档语义）。
-                        放在副行行首 —— 主行要留给「这是哪一集」，状态是次要信息；
-                        只有灯没有文字（列表要能一行扫完），完整说法在 `title` 里。 */}
+                        BUG-724（用户 2026-11-03 第 2 条「播放的视频状态提出无数遍了」）：
+                        **必须带状态词**。上一版只有一颗 6px 圆点、说法全在 `title` 里，
+                        不悬停等于没有 —— 剧集详情里「无字节」行本来就有文字（未缓存 /
+                        排队中 / 缓存失败），只有这里退化成一个点，于是同一页两种表达，
+                        读作「没有状态」。现在与详情页同一种语言：`● 可直接播放`。 */}
                     {showPlayState ? (
                       <EpisodePlayStateDot
                         ep={ep}
@@ -265,9 +268,11 @@ export function EpisodeList({
                         cacheTasks={cacheTasks ?? {}}
                         anchor="list"
                         itemId={ep.itemId}
-                        className="mr-1 inline-block align-middle"
+                        withLabel
+                        className="mr-1 align-middle"
                       />
                     ) : null}
+                    {showPlayState ? <span className="mr-1">·</span> : null}
                     {isPhoto ? (
                       t('player.photoLabel')
                     ) : (

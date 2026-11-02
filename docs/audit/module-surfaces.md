@@ -25,7 +25,7 @@
 
 | 模块 | testid | 文件:行 | 状态 | 依据 |
 | --- | --- | --- | --- | --- |
-| 媒体库 | `confirm-grouped-warn` | components/MediaLibraryPanel.tsx:2751 | 待验 |  |
+| 媒体库 | `confirm-grouped-warn` | components/MediaLibraryPanel.tsx:2749 | 待验 |  |
 | 媒体库 | `dir-manage-add` | components/media/ManagedRootsDialog.tsx:189 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
 | 媒体库 | `dir-manage-done` | components/media/ManagedRootsDialog.tsx:206 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
 | 媒体库 | `dir-manage-new-picker` | components/media/ManagedRootsDialog.tsx:170 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
@@ -33,28 +33,28 @@
 | 媒体库 | `dir-manage-remove` | components/media/ManagedRootsDialog.tsx:160 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
 | 媒体库 | `dir-manage-root-row` | components/media/ManagedRootsDialog.tsx:121 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
 | 媒体库 | `dir-manage-set-primary` | components/media/ManagedRootsDialog.tsx:148 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
-| 媒体库 | `episode-action-secondary` | components/media/SeriesDetail.tsx:2798 | 待验 |  |
+| 媒体库 | `episode-action-secondary` | components/media/SeriesDetail.tsx:2809 | 待验 |  |
 | 媒体库 | `episode-attach-images` | components/media/EpisodeExpanded.tsx:255 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
 | 媒体库 | `episode-deck-count` | components/media/Deck.tsx:285 | 待验 |  |
 | 媒体库 | `episode-deck-flat-tile` | components/media/Deck.tsx:182 | 待验 |  |
 | 媒体库 | `episode-deck-open` | components/media/Deck.tsx:228 | 待验 |  |
 | 媒体库 | `episode-desc-input` | components/media/EpisodeEditPanel.tsx:408 | 待验 |  |
-| 媒体库 | `episode-desc-toggle` | components/media/SeriesDetail.tsx:2965 | 待验 |  |
-| 媒体库 | `episode-desc-zone` | components/media/SeriesDetail.tsx:2944 | 待验 |  |
+| 媒体库 | `episode-desc-toggle` | components/media/SeriesDetail.tsx:2976 | 待验 |  |
+| 媒体库 | `episode-desc-zone` | components/media/SeriesDetail.tsx:2955 | 待验 |  |
 | 媒体库 | `episode-edit` | components/media/EpisodeExpanded.tsx:245 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-edit` | components/media/SeriesDetail.tsx:2599 | 待验 |  |
+| 媒体库 | `episode-edit` | components/media/SeriesDetail.tsx:2610 | 待验 |  |
 | 媒体库 | `episode-edit-images` | components/media/EpisodeEditPanel.tsx:349 | 待验 |  |
 | 媒体库 | `episode-edit-images-empty` | components/media/EpisodeEditPanel.tsx:343 | 待验 |  |
 | 媒体库 | `episode-edit-panel` | components/media/EpisodeEditPanel.tsx:216 | 待验 |  |
 | 媒体库 | `episode-end-input` | components/media/EpisodeEditPanel.tsx:271 | 待验 |  |
 | 媒体库 | `episode-expanded` | components/media/EpisodeExpanded.tsx:100 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-focus-desc` | components/media/SeriesDetail.tsx:2986 | 待验 |  |
-| 媒体库 | `episode-focus-desc-label` | components/media/SeriesDetail.tsx:2949 | 待验 |  |
-| 媒体库 | `episode-focus-source` | components/media/SeriesDetail.tsx:2582 | 待验 |  |
-| 媒体库 | `episode-focus-title` | components/media/SeriesDetail.tsx:2553 | 待验 |  |
-| 媒体库 | `episode-focus-top` | components/media/SeriesDetail.tsx:2674 | 待验 |  |
+| 媒体库 | `episode-focus-desc` | components/media/SeriesDetail.tsx:2997 | 待验 |  |
+| 媒体库 | `episode-focus-desc-label` | components/media/SeriesDetail.tsx:2960 | 待验 |  |
+| 媒体库 | `episode-focus-source` | components/media/SeriesDetail.tsx:2593 | 待验 |  |
+| 媒体库 | `episode-focus-title` | components/media/SeriesDetail.tsx:2564 | 待验 |  |
+| 媒体库 | `episode-focus-top` | components/media/SeriesDetail.tsx:2685 | 待验 |  |
 | 媒体库 | `episode-goto-item` | components/media/EpisodeExpanded.tsx:313 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-goto-item` | components/media/SeriesDetail.tsx:2832 | 待验 |  |
+| 媒体库 | `episode-goto-item` | components/media/SeriesDetail.tsx:2843 | 待验 |  |
 | 媒体库 | `episode-image-detach` | components/media/EpisodeEditPanel.tsx:375 | 待验 |  |
 | 媒体库 | `episode-image-open` | components/media/EpisodeExpanded.tsx:390 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
 | 媒体库 | `episode-image-option` | components/media/EpisodeImagePickerDialog.tsx:100 | 待验 |  |
@@ -66,37 +66,37 @@
 | 媒体库 | `episode-images-toggle` | components/media/EpisodeExpanded.tsx:181 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
 | 媒体库 | `episode-list-header` | components/media/EpisodeList.tsx:152 | 待验 |  |
 | 媒体库 | `episode-list-item-*` | components/media/EpisodeList.tsx:206 | 待验 |  |
-| 媒体库 | `episode-list-play-state-*` | components/media/episodePlayState.tsx:111 | 待验 |  |
+| 媒体库 | `episode-list-play-state-*` | components/media/episodePlayState.tsx:130 | 待验 |  |
 | 媒体库 | `episode-move-down` | components/media/EpisodeExpanded.tsx:281 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-move-down` | components/media/SeriesDetail.tsx:2884 | 待验 |  |
+| 媒体库 | `episode-move-down` | components/media/SeriesDetail.tsx:2895 | 待验 |  |
 | 媒体库 | `episode-move-up` | components/media/EpisodeExpanded.tsx:271 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-move-up` | components/media/SeriesDetail.tsx:2858 | 待验 |  |
+| 媒体库 | `episode-move-up` | components/media/SeriesDetail.tsx:2869 | 待验 |  |
 | 媒体库 | `episode-no-input` | components/media/EpisodeEditPanel.tsx:260 | 待验 |  |
-| 媒体库 | `episode-nobytes` | components/media/SeriesDetail.tsx:2408 | 待验 |  |
-| 媒体库 | `episode-nobytes-cache` | components/media/SeriesDetail.tsx:2446 | 待验 |  |
+| 媒体库 | `episode-nobytes` | components/media/SeriesDetail.tsx:2419 | 待验 |  |
+| 媒体库 | `episode-nobytes-cache` | components/media/SeriesDetail.tsx:2457 | 待验 |  |
 | 媒体库 | `episode-photo-grid` | components/media/EpisodePhotoGrid.tsx:29 | NG | BUG-686 · N5 幽灵面：该文件零 import |
 | 媒体库 | `episode-photo-remove-*` | components/media/EpisodePhotoGrid.tsx:72 | NG | BUG-686 · N5 幽灵面：该文件零 import |
 | 媒体库 | `episode-photo-tile-*` | components/media/EpisodePhotoGrid.tsx:46 | NG | BUG-686 · N5 幽灵面：该文件零 import |
-| 媒体库 | `episode-pick` | components/media/SeriesDetail.tsx:2193 | 待验 |  |
-| 媒体库 | `episode-picker` | components/media/SeriesDetail.tsx:2151 | 待验 |  |
+| 媒体库 | `episode-pick` | components/media/SeriesDetail.tsx:2204 | 待验 |  |
+| 媒体库 | `episode-picker` | components/media/SeriesDetail.tsx:2162 | 待验 |  |
 | 媒体库 | `episode-play` | components/media/EpisodeExpanded.tsx:303 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-play-state` | components/media/episodePlayState.tsx:110 | 待验 |  |
-| 媒体库 | `episode-poster-pick` | components/media/SeriesDetail.tsx:2748 | 待验 |  |
-| 媒体库 | `episode-prefer-download` | components/media/SeriesDetail.tsx:2455 | 待验 |  |
-| 媒体库 | `episode-preview-frame` | components/media/SeriesDetail.tsx:2703 | 待验 |  |
-| 媒体库 | `episode-preview-poster` | components/media/SeriesDetail.tsx:2713 | 待验 |  |
-| 媒体库 | `episode-preview-probe` | components/media/SeriesDetail.tsx:2721 | 待验 |  |
-| 媒体库 | `episode-primary-zone` | components/media/SeriesDetail.tsx:2770 | 待验 |  |
+| 媒体库 | `episode-play-state` | components/media/episodePlayState.tsx:122 | 待验 |  |
+| 媒体库 | `episode-poster-pick` | components/media/SeriesDetail.tsx:2759 | 待验 |  |
+| 媒体库 | `episode-prefer-download` | components/media/SeriesDetail.tsx:2466 | 待验 |  |
+| 媒体库 | `episode-preview-frame` | components/media/SeriesDetail.tsx:2714 | 待验 |  |
+| 媒体库 | `episode-preview-poster` | components/media/SeriesDetail.tsx:2724 | 待验 |  |
+| 媒体库 | `episode-preview-probe` | components/media/SeriesDetail.tsx:2732 | 待验 |  |
+| 媒体库 | `episode-primary-zone` | components/media/SeriesDetail.tsx:2781 | 待验 |  |
 | 媒体库 | `episode-recache` | components/media/EpisodeExpanded.tsx:326 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-recache` | components/media/SeriesDetail.tsx:2908 | 待验 |  |
+| 媒体库 | `episode-recache` | components/media/SeriesDetail.tsx:2919 | 待验 |  |
 | 媒体库 | `episode-remove` | components/media/EpisodeExpanded.tsx:291 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-remove` | components/media/SeriesDetail.tsx:2926 | 待验 |  |
-| 媒体库 | `episode-row-duration` | components/media/SeriesDetail.tsx:2487 | 待验 |  |
-| 媒体库 | `episode-row-play` | components/media/SeriesDetail.tsx:2328 | 待验 |  |
+| 媒体库 | `episode-remove` | components/media/SeriesDetail.tsx:2937 | 待验 |  |
+| 媒体库 | `episode-row-duration` | components/media/SeriesDetail.tsx:2498 | 待验 |  |
+| 媒体库 | `episode-row-play` | components/media/SeriesDetail.tsx:2339 | 待验 |  |
 | 媒体库 | `episode-save` | components/media/EpisodeEditPanel.tsx:506 | 待验 |  |
 | 媒体库 | `episode-season-input` | components/media/EpisodeEditPanel.tsx:250 | 待验 |  |
-| 媒体库 | `episode-secondary-zone` | components/media/SeriesDetail.tsx:3020 | 待验 |  |
-| 媒体库 | `episode-select-check` | components/media/SeriesDetail.tsx:2251 | 待验 |  |
+| 媒体库 | `episode-secondary-zone` | components/media/SeriesDetail.tsx:3031 | 待验 |  |
+| 媒体库 | `episode-select-check` | components/media/SeriesDetail.tsx:2262 | 待验 |  |
 | 媒体库 | `episode-skip-add` | components/media/EpisodeEditPanel.tsx:489 | 待验 |  |
 | 媒体库 | `episode-skip-end-*` | components/media/EpisodeEditPanel.tsx:463 | 待验 |  |
 | 媒体库 | `episode-skip-remove-*` | components/media/EpisodeEditPanel.tsx:475 | 待验 |  |
@@ -105,44 +105,44 @@
 | 媒体库 | `episode-slot-conflict` | components/media/EpisodeEditPanel.tsx:283 | 待验 |  |
 | 媒体库 | `episode-slots` | components/media/EpisodeEditPanel.tsx:301 | 待验 |  |
 | 媒体库 | `episode-slots-toggle` | components/media/EpisodeEditPanel.tsx:296 | 待验 |  |
-| 媒体库 | `episode-source-alt-actions` | components/media/SeriesDetail.tsx:3302 | 待验 |  |
-| 媒体库 | `episode-source-alt-toggle` | components/media/SeriesDetail.tsx:3271 | 待验 |  |
-| 媒体库 | `episode-source-attach` | components/media/SeriesDetail.tsx:3072 | 待验 |  |
-| 媒体库 | `episode-source-attach-empty` | components/media/SeriesDetail.tsx:3362 | 待验 |  |
-| 媒体库 | `episode-source-attach-list` | components/media/SeriesDetail.tsx:3356 | 待验 |  |
-| 媒体库 | `episode-source-attach-pick` | components/media/SeriesDetail.tsx:3377 | 待验 |  |
+| 媒体库 | `episode-source-alt-actions` | components/media/SeriesDetail.tsx:3313 | 待验 |  |
+| 媒体库 | `episode-source-alt-toggle` | components/media/SeriesDetail.tsx:3282 | 待验 |  |
+| 媒体库 | `episode-source-attach` | components/media/SeriesDetail.tsx:3083 | 待验 |  |
+| 媒体库 | `episode-source-attach-empty` | components/media/SeriesDetail.tsx:3373 | 待验 |  |
+| 媒体库 | `episode-source-attach-list` | components/media/SeriesDetail.tsx:3367 | 待验 |  |
+| 媒体库 | `episode-source-attach-pick` | components/media/SeriesDetail.tsx:3388 | 待验 |  |
 | 媒体库 | `episode-source-detach` | components/media/EpisodeExpanded.tsx:228 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-source-detach` | components/media/SeriesDetail.tsx:3316 | 待验 |  |
-| 媒体库 | `episode-source-fingerprint` | components/media/SeriesDetail.tsx:3106 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
-| 媒体库 | `episode-source-info` | components/media/SeriesDetail.tsx:3061 | 待验 |  |
-| 媒体库 | `episode-source-jump-tg` | components/media/SeriesDetail.tsx:3186 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
-| 媒体库 | `episode-source-option` | components/media/SeriesDetail.tsx:3642 | 待验 |  |
-| 媒体库 | `episode-source-origin` | components/media/SeriesDetail.tsx:3125 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
-| 媒体库 | `episode-source-origin-detail` | components/media/SeriesDetail.tsx:3165 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
-| 媒体库 | `episode-source-path` | components/media/SeriesDetail.tsx:3159 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
-| 媒体库 | `episode-source-picker` | components/media/SeriesDetail.tsx:3619 | 待验 |  |
-| 媒体库 | `episode-source-picker-subject` | components/media/SeriesDetail.tsx:3631 | 待验 |  |
-| 媒体库 | `episode-source-preview` | components/media/SeriesDetail.tsx:3136 | 待验 |  |
-| 媒体库 | `episode-source-preview-alt` | components/media/SeriesDetail.tsx:3259 | 待验 |  |
+| 媒体库 | `episode-source-detach` | components/media/SeriesDetail.tsx:3327 | 待验 |  |
+| 媒体库 | `episode-source-fingerprint` | components/media/SeriesDetail.tsx:3117 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
+| 媒体库 | `episode-source-info` | components/media/SeriesDetail.tsx:3072 | 待验 |  |
+| 媒体库 | `episode-source-jump-tg` | components/media/SeriesDetail.tsx:3197 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
+| 媒体库 | `episode-source-option` | components/media/SeriesDetail.tsx:3653 | 待验 |  |
+| 媒体库 | `episode-source-origin` | components/media/SeriesDetail.tsx:3136 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
+| 媒体库 | `episode-source-origin-detail` | components/media/SeriesDetail.tsx:3176 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
+| 媒体库 | `episode-source-path` | components/media/SeriesDetail.tsx:3170 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
+| 媒体库 | `episode-source-picker` | components/media/SeriesDetail.tsx:3630 | 待验 |  |
+| 媒体库 | `episode-source-picker-subject` | components/media/SeriesDetail.tsx:3642 | 待验 |  |
+| 媒体库 | `episode-source-preview` | components/media/SeriesDetail.tsx:3147 | 待验 |  |
+| 媒体库 | `episode-source-preview-alt` | components/media/SeriesDetail.tsx:3270 | 待验 |  |
 | 媒体库 | `episode-source-primary` | components/media/EpisodeExpanded.tsx:204 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-source-primary-actions` | components/media/SeriesDetail.tsx:3178 | 待验 |  |
-| 媒体库 | `episode-source-primary-info` | components/media/SeriesDetail.tsx:3097 | 待验 |  |
-| 媒体库 | `episode-source-primary-row` | components/media/SeriesDetail.tsx:3090 | 待验 |  |
-| 媒体库 | `episode-source-quality` | components/media/SeriesDetail.tsx:3115 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
-| 媒体库 | `episode-source-relation` | components/media/SeriesDetail.tsx:3207 | 待验 |  |
+| 媒体库 | `episode-source-primary-actions` | components/media/SeriesDetail.tsx:3189 | 待验 |  |
+| 媒体库 | `episode-source-primary-info` | components/media/SeriesDetail.tsx:3108 | 待验 |  |
+| 媒体库 | `episode-source-primary-row` | components/media/SeriesDetail.tsx:3101 | 待验 |  |
+| 媒体库 | `episode-source-quality` | components/media/SeriesDetail.tsx:3126 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
+| 媒体库 | `episode-source-relation` | components/media/SeriesDetail.tsx:3218 | 待验 |  |
 | 媒体库 | `episode-source-switch` | components/media/EpisodeExpanded.tsx:220 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-source-switch` | components/media/SeriesDetail.tsx:3308 | 待验 |  |
-| 媒体库 | `episode-source-toggle` | components/media/SeriesDetail.tsx:3146 | 待验 |  |
-| 媒体库 | `episode-source-view-tg` | components/media/SeriesDetail.tsx:3198 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
+| 媒体库 | `episode-source-switch` | components/media/SeriesDetail.tsx:3319 | 待验 |  |
+| 媒体库 | `episode-source-toggle` | components/media/SeriesDetail.tsx:3157 | 待验 |  |
+| 媒体库 | `episode-source-view-tg` | components/media/SeriesDetail.tsx:3209 | NG | BUG-687 · N1 行为错：主/备源共用同一 testid，展开备用源后各 2 个元素，querySelector 只能命中主源 |
 | 媒体库 | `episode-title-input` | components/media/EpisodeEditPanel.tsx:234 | 待验 |  |
-| 媒体库 | `episode-transcode-attempts` | components/media/SeriesDetail.tsx:2624 | 待验 |  |
-| 媒体库 | `episode-transcode-banner` | components/media/SeriesDetail.tsx:2614 | 待验 |  |
-| 媒体库 | `episode-transcode-exhausted` | components/media/SeriesDetail.tsx:2646 | 待验 |  |
-| 媒体库 | `episode-transcode-failed` | components/media/SeriesDetail.tsx:2617 | 待验 |  |
-| 媒体库 | `episode-transcode-reason` | components/media/SeriesDetail.tsx:2637 | 待验 |  |
-| 媒体库 | `episode-transcode-reset` | components/media/SeriesDetail.tsx:2667 | 待验 |  |
-| 媒体库 | `episode-transcode-retry-at` | components/media/SeriesDetail.tsx:2650 | 待验 |  |
-| 媒体库 | `episode-view-image` | components/media/SeriesDetail.tsx:2815 | 待验 |  |
+| 媒体库 | `episode-transcode-attempts` | components/media/SeriesDetail.tsx:2635 | 待验 |  |
+| 媒体库 | `episode-transcode-banner` | components/media/SeriesDetail.tsx:2625 | 待验 |  |
+| 媒体库 | `episode-transcode-exhausted` | components/media/SeriesDetail.tsx:2657 | 待验 |  |
+| 媒体库 | `episode-transcode-failed` | components/media/SeriesDetail.tsx:2628 | 待验 |  |
+| 媒体库 | `episode-transcode-reason` | components/media/SeriesDetail.tsx:2648 | 待验 |  |
+| 媒体库 | `episode-transcode-reset` | components/media/SeriesDetail.tsx:2678 | 待验 |  |
+| 媒体库 | `episode-transcode-retry-at` | components/media/SeriesDetail.tsx:2661 | 待验 |  |
+| 媒体库 | `episode-view-image` | components/media/SeriesDetail.tsx:2826 | 待验 |  |
 | 媒体库 | `export-action` | components/media/ExportPreviewDialog.tsx:288 | 待验 |  |
 | 媒体库 | `export-preview-dialog` | components/media/ExportPreviewDialog.tsx:151 | NG | BUG-666 · N1 行为错：点遮罩即关，导出参数丢失 |
 | 媒体库 | `export-preview-result` | components/media/ExportPreviewDialog.tsx:223 | 待验 |  |
@@ -153,7 +153,7 @@
 | 媒体库 | `file-list` | components/media/FileListView.tsx:333 | 待验 |  |
 | 媒体库 | `file-list-check-*` | components/media/FileListView.tsx:182 | 待验 |  |
 | 媒体库 | `file-list-delete-*` | components/media/FileListView.tsx:248 | 待验 |  |
-| 媒体库 | `file-list-empty` | components/MediaLibraryPanel.tsx:2221 | 待验 |  |
+| 媒体库 | `file-list-empty` | components/MediaLibraryPanel.tsx:2219 | 待验 |  |
 | 媒体库 | `file-list-header` | components/media/FileListView.tsx:345 | 待验 |  |
 | 媒体库 | `file-list-open-*` | components/media/FileListView.tsx:210 | 待验 |  |
 | 媒体库 | `file-list-reveal-*` | components/media/FileListView.tsx:220 | 待验 |  |
@@ -191,10 +191,10 @@
 | 媒体库 | `item-title-clean` | components/media/ItemEditDialog.tsx:227 | 待验 |  |
 | 媒体库 | `item-title-clean-empty` | components/media/ItemEditDialog.tsx:232 | 待验 |  |
 | 媒体库 | `item-view-tg` | components/media/MediaCard.tsx:596 | 待验 |  |
-| 媒体库 | `items-add-to-series` | components/MediaLibraryPanel.tsx:2410 | 待验 |  |
-| 媒体库 | `items-bulk-remove` | components/MediaLibraryPanel.tsx:2440 | 待验 |  |
-| 媒体库 | `items-bulk-tag` | components/MediaLibraryPanel.tsx:2421 | 待验 |  |
-| 媒体库 | `items-selection-clear` | components/MediaLibraryPanel.tsx:2450 | 待验 |  |
+| 媒体库 | `items-add-to-series` | components/MediaLibraryPanel.tsx:2408 | 待验 |  |
+| 媒体库 | `items-bulk-remove` | components/MediaLibraryPanel.tsx:2438 | 待验 |  |
+| 媒体库 | `items-bulk-tag` | components/MediaLibraryPanel.tsx:2419 | 待验 |  |
+| 媒体库 | `items-selection-clear` | components/MediaLibraryPanel.tsx:2448 | 待验 |  |
 | 媒体库 | `lightbox` | components/media/Lightbox.tsx:61 | 待验 |  |
 | 媒体库 | `lightbox-close` | components/media/Lightbox.tsx:71 | 待验 |  |
 | 媒体库 | `lightbox-detach` | components/media/Lightbox.tsx:114 | 待验 |  |
@@ -202,14 +202,14 @@
 | 媒体库 | `lightbox-position` | components/media/Lightbox.tsx:129 | 待验 |  |
 | 媒体库 | `lightbox-prev` | components/media/Lightbox.tsx:86 | 待验 |  |
 | 媒体库 | `managed-roots-dialog` | components/media/ManagedRootsDialog.tsx:107 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
-| 媒体库 | `media-backend-down-banner` | components/MediaLibraryPanel.tsx:1946 | 待验 |  |
-| 媒体库 | `media-backend-retry` | components/MediaLibraryPanel.tsx:1958 | 待验 |  |
+| 媒体库 | `media-backend-down-banner` | components/MediaLibraryPanel.tsx:1944 | 待验 |  |
+| 媒体库 | `media-backend-retry` | components/MediaLibraryPanel.tsx:1956 | 待验 |  |
 | 媒体库 | `media-card` | components/media/MediaCard.tsx:377 | 待验 |  |
 | 媒体库 | `media-card-cover` | components/media/MediaCard.tsx:407 | 待验 |  |
 | 媒体库 | `media-card-select` | components/media/MediaCard.tsx:514 | 待验 |  |
 | 媒体库 | `media-card-title` | components/media/MediaCard.tsx:538 | 待验 |  |
-| 媒体库 | `media-confirm-no` | components/MediaLibraryPanel.tsx:2762 | 待验 |  |
-| 媒体库 | `media-confirm-yes` | components/MediaLibraryPanel.tsx:2778 | 待验 |  |
+| 媒体库 | `media-confirm-no` | components/MediaLibraryPanel.tsx:2760 | 待验 |  |
+| 媒体库 | `media-confirm-yes` | components/MediaLibraryPanel.tsx:2776 | 待验 |  |
 | 媒体库 | `media-dedupe-action-row` | components/media/DedupeDialog.tsx:127 | 待验 |  |
 | 媒体库 | `media-dedupe-actions` | components/media/DedupeDialog.tsx:109 | 待验 |  |
 | 媒体库 | `media-dedupe-applied` | components/media/DedupeDialog.tsx:168 | 待验 |  |
@@ -221,20 +221,18 @@
 | 媒体库 | `media-dedupe-empty` | components/media/DedupeDialog.tsx:103 | 待验 |  |
 | 媒体库 | `media-dedupe-error` | components/media/DedupeDialog.tsx:99 | 待验 |  |
 | 媒体库 | `media-dedupe-loading` | components/media/DedupeDialog.tsx:95 | 待验 |  |
-| 媒体库 | `media-empty-dir-manage` | components/MediaLibraryPanel.tsx:1725 | 待验 |  |
-| 媒体库 | `media-files-down-banner` | components/MediaLibraryPanel.tsx:1972 | 待验 |  |
-| 媒体库 | `media-grid` | components/MediaLibraryPanel.tsx:2251 | 待验 |  |
-| 媒体库 | `media-loading` | components/MediaLibraryPanel.tsx:2206 | 待验 |  |
-| 媒体库 | `media-organize` | components/MediaLibraryPanel.tsx:2431 | 待验 |  |
-| 媒体库 | `media-service-down` | components/MediaLibraryPanel.tsx:2014 | 待验 |  |
-| 媒体库 | `media-source-offline-banner` | components/MediaLibraryPanel.tsx:1989 | 待验 |  |
-| 媒体库 | `media-tag-chip-*` | components/MediaLibraryPanel.tsx:1885 | 待验 |  |
-| 媒体库 | `media-tag-filter` | components/MediaLibraryPanel.tsx:1812 | 待验 |  |
-| 媒体库 | `media-tag-filter-wrap` | components/MediaLibraryPanel.tsx:1808 | 待验 |  |
-| 媒体库 | `media-tag-list` | components/MediaLibraryPanel.tsx:1830 | 待验 |  |
-| 媒体库 | `media-tag-toggle` | components/MediaLibraryPanel.tsx:1920 | 待验 |  |
-| 媒体库 | `media-viewer` | components/MediaViewer.tsx:483 | 待验 |  |
-| 媒体库 | `next-episode-preload` | components/MediaViewer.tsx:576 | 待验 |  |
+| 媒体库 | `media-empty-dir-manage` | components/MediaLibraryPanel.tsx:1752 | 待验 |  |
+| 媒体库 | `media-files-down-banner` | components/MediaLibraryPanel.tsx:1970 | 待验 |  |
+| 媒体库 | `media-grid` | components/MediaLibraryPanel.tsx:2249 | 待验 |  |
+| 媒体库 | `media-loading` | components/MediaLibraryPanel.tsx:2204 | 待验 |  |
+| 媒体库 | `media-organize` | components/MediaLibraryPanel.tsx:2429 | 待验 |  |
+| 媒体库 | `media-service-down` | components/MediaLibraryPanel.tsx:2012 | 待验 |  |
+| 媒体库 | `media-source-offline-banner` | components/MediaLibraryPanel.tsx:1987 | 待验 |  |
+| 媒体库 | `media-tag-chip-*` | components/MediaLibraryPanel.tsx:1884 | 待验 |  |
+| 媒体库 | `media-tag-list` | components/MediaLibraryPanel.tsx:1829 | 待验 |  |
+| 媒体库 | `media-tag-toggle` | components/MediaLibraryPanel.tsx:1921 | 待验 |  |
+| 媒体库 | `media-viewer` | components/MediaViewer.tsx:506 | 待验 |  |
+| 媒体库 | `next-episode-preload` | components/MediaViewer.tsx:610 | 待验 |  |
 | 媒体库 | `organize-apply` | components/media/OrganizeWizard.tsx:270 | 待验 |  |
 | 媒体库 | `organize-conflict-*` | components/media/OrganizeWizard.tsx:230 | 待验 |  |
 | 媒体库 | `organize-preset-*` | components/media/OrganizeWizard.tsx:145 | 待验 |  |
@@ -246,7 +244,7 @@
 | 媒体库 | `organize-template` | components/media/OrganizeWizard.tsx:129 | 待验 |  |
 | 媒体库 | `organize-wizard` | components/media/OrganizeWizard.tsx:112 | NG | BUG-666 · N1 行为错：点遮罩即关，多步向导直接退出 |
 | 媒体库 | `organize-written` | components/media/OrganizeWizard.tsx:200 | 待验 |  |
-| 媒体库 | `photo-strip-item` | components/MediaViewer.tsx:858 | 待验 |  |
+| 媒体库 | `photo-strip-item` | components/MediaViewer.tsx:892 | 待验 |  |
 | 媒体库 | `player-buffering` | components/media/VideoPlayer.tsx:2448 | 待验 |  |
 | 媒体库 | `player-buffering-hint` | components/media/VideoPlayer.tsx:2453 | 待验 |  |
 | 媒体库 | `player-debug-overlay` | components/media/VideoPlayer.tsx:1089 | 待验 |  |
@@ -271,50 +269,50 @@
 | 媒体库 | `series-album-group-row` | components/media/SeriesAlbum.tsx:63 | NG | BUG-686 · N5 幽灵面：该文件零 import |
 | 媒体库 | `series-album-item` | components/media/SeriesAlbum.tsx:70 | NG | BUG-686 · N5 幽灵面：该文件零 import |
 | 媒体库 | `series-back` | components/media/SeriesHero.tsx:77 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
-| 媒体库 | `series-bulk-export` | components/MediaLibraryPanel.tsx:2335 | 待验 |  |
-| 媒体库 | `series-bulk-remove` | components/MediaLibraryPanel.tsx:2348 | 待验 |  |
-| 媒体库 | `series-bulk-tag` | components/MediaLibraryPanel.tsx:2326 | 待验 |  |
+| 媒体库 | `series-bulk-export` | components/MediaLibraryPanel.tsx:2333 | 待验 |  |
+| 媒体库 | `series-bulk-remove` | components/MediaLibraryPanel.tsx:2346 | 待验 |  |
+| 媒体库 | `series-bulk-tag` | components/MediaLibraryPanel.tsx:2324 | 待验 |  |
 | 媒体库 | `series-card` | components/media/SeriesCard.tsx:176 | 待验 |  |
 | 媒体库 | `series-card-delete` | components/media/SeriesCard.tsx:259 | 待验 |  |
 | 媒体库 | `series-card-root` | components/media/SeriesCard.tsx:127 | 待验 |  |
 | 媒体库 | `series-card-select` | components/media/SeriesCard.tsx:146 | 待验 |  |
-| 媒体库 | `series-confirm-delete-item` | components/MediaLibraryPanel.tsx:2729 | 待验 |  |
-| 媒体库 | `series-confirm-delete-list` | components/MediaLibraryPanel.tsx:2723 | 待验 |  |
-| 媒体库 | `series-confirm-keep-items` | components/MediaLibraryPanel.tsx:2740 | 待验 |  |
+| 媒体库 | `series-confirm-delete-item` | components/MediaLibraryPanel.tsx:2727 | 待验 |  |
+| 媒体库 | `series-confirm-delete-list` | components/MediaLibraryPanel.tsx:2721 | 待验 |  |
+| 媒体库 | `series-confirm-keep-items` | components/MediaLibraryPanel.tsx:2738 | 待验 |  |
 | 媒体库 | `series-content-kinds` | components/media/SeriesCard.tsx:240 | 待验 |  |
 | 媒体库 | `series-cover` | components/media/SeriesDetail.tsx:1623 | 待验 |  |
 | 媒体库 | `series-cover` | components/media/SeriesHero.tsx:155 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
-| 媒体库 | `series-cover-empty` | components/media/SeriesDetail.tsx:3585 | 待验 |  |
-| 媒体库 | `series-cover-episode` | components/media/SeriesDetail.tsx:3549 | 待验 |  |
-| 媒体库 | `series-cover-episodes` | components/media/SeriesDetail.tsx:3539 | 待验 |  |
-| 媒体库 | `series-cover-layer-*` | components/media/SeriesDetail.tsx:3521 | 待验 |  |
-| 媒体库 | `series-cover-layers` | components/media/SeriesDetail.tsx:3510 | 待验 |  |
-| 媒体库 | `series-cover-loading` | components/media/SeriesDetail.tsx:3581 | 待验 |  |
+| 媒体库 | `series-cover-empty` | components/media/SeriesDetail.tsx:3596 | 待验 |  |
+| 媒体库 | `series-cover-episode` | components/media/SeriesDetail.tsx:3560 | 待验 |  |
+| 媒体库 | `series-cover-episodes` | components/media/SeriesDetail.tsx:3550 | 待验 |  |
+| 媒体库 | `series-cover-layer-*` | components/media/SeriesDetail.tsx:3532 | 待验 |  |
+| 媒体库 | `series-cover-layers` | components/media/SeriesDetail.tsx:3521 | 待验 |  |
+| 媒体库 | `series-cover-loading` | components/media/SeriesDetail.tsx:3592 | 待验 |  |
 | 媒体库 | `series-cover-option` | components/media/SeriesDetail.tsx:1264 | 待验 |  |
 | 媒体库 | `series-cover-option-pending` | components/media/SeriesDetail.tsx:1282 | 待验 |  |
 | 媒体库 | `series-cover-options` | components/media/SeriesDetail.tsx:1246 | 待验 |  |
 | 媒体库 | `series-cover-pick` | components/media/SeriesDetail.tsx:1666 | 待验 |  |
-| 媒体库 | `series-cover-picker` | components/media/SeriesDetail.tsx:3461 | 待验 |  |
-| 媒体库 | `series-cover-reset` | components/media/SeriesDetail.tsx:3599 | 待验 |  |
-| 媒体库 | `series-cover-target` | components/media/SeriesDetail.tsx:3473 | 待验 |  |
-| 媒体库 | `series-cover-target-auto` | components/media/SeriesDetail.tsx:3502 | 待验 |  |
-| 媒体库 | `series-cover-target-cover` | components/media/SeriesDetail.tsx:3477 | 待验 |  |
-| 媒体库 | `series-cover-target-episode` | components/media/SeriesDetail.tsx:3490 | 待验 |  |
+| 媒体库 | `series-cover-picker` | components/media/SeriesDetail.tsx:3472 | 待验 |  |
+| 媒体库 | `series-cover-reset` | components/media/SeriesDetail.tsx:3610 | 待验 |  |
+| 媒体库 | `series-cover-target` | components/media/SeriesDetail.tsx:3484 | 待验 |  |
+| 媒体库 | `series-cover-target-auto` | components/media/SeriesDetail.tsx:3513 | 待验 |  |
+| 媒体库 | `series-cover-target-cover` | components/media/SeriesDetail.tsx:3488 | 待验 |  |
+| 媒体库 | `series-cover-target-episode` | components/media/SeriesDetail.tsx:3501 | 待验 |  |
 | 媒体库 | `series-create-dialog` | components/media/SeriesDialog.tsx:59 | NG | BUG-666 · N1 行为错：点遮罩即关，多步合并向导直接退出 |
 | 媒体库 | `series-delete` | components/media/SeriesDetail.tsx:1810 | 待验 |  |
 | 媒体库 | `series-delete` | components/media/SeriesHero.tsx:136 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
-| 媒体库 | `series-desc-edit` | components/media/SeriesDetail.tsx:1973 | 待验 |  |
+| 媒体库 | `series-desc-edit` | components/media/SeriesDetail.tsx:1984 | 待验 |  |
 | 媒体库 | `series-desc-edit` | components/media/SeriesHero.tsx:236 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
 | 媒体库 | `series-desc-input` | components/media/SeriesEditPanel.tsx:166 | 待验 |  |
-| 媒体库 | `series-desc-label` | components/media/SeriesDetail.tsx:1930 | 待验 |  |
-| 媒体库 | `series-desc-toggle` | components/media/SeriesDetail.tsx:1947 | 待验 |  |
+| 媒体库 | `series-desc-label` | components/media/SeriesDetail.tsx:1941 | 待验 |  |
+| 媒体库 | `series-desc-toggle` | components/media/SeriesDetail.tsx:1958 | 待验 |  |
 | 媒体库 | `series-desc-toggle` | components/media/SeriesHero.tsx:225 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
-| 媒体库 | `series-description` | components/media/SeriesDetail.tsx:1960 | 待验 |  |
+| 媒体库 | `series-description` | components/media/SeriesDetail.tsx:1971 | 待验 |  |
 | 媒体库 | `series-description` | components/media/SeriesHero.tsx:215 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
 | 媒体库 | `series-edit` | components/media/SeriesDetail.tsx:1798 | 待验 |  |
 | 媒体库 | `series-edit` | components/media/SeriesHero.tsx:88 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
 | 媒体库 | `series-edit-panel` | components/media/SeriesEditPanel.tsx:118 | 待验 |  |
-| 媒体库 | `series-gap-bar` | components/media/SeriesDetail.tsx:2053 | 待验 |  |
+| 媒体库 | `series-gap-bar` | components/media/SeriesDetail.tsx:2064 | 待验 |  |
 | 媒体库 | `series-hero` | components/media/SeriesHero.tsx:69 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
 | 媒体库 | `series-hero-export` | components/media/SeriesHero.tsx:125 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
 | 媒体库 | `series-hero-tags` | components/media/SeriesDetail.tsx:1726 | 待验 |  |
@@ -330,41 +328,41 @@
 | 媒体库 | `series-merge-multi-dialog` | components/media/SeriesDialog.tsx:390 | NG | BUG-666 · N1 行为错：点遮罩即关，多步合并向导直接退出 |
 | 媒体库 | `series-merge-multi-next` | components/media/SeriesDialog.tsx:529 | 待验 |  |
 | 媒体库 | `series-merge-target-badge` | components/media/SeriesDialog.tsx:439 | 待验 |  |
-| 媒体库 | `series-merge-wall` | components/MediaLibraryPanel.tsx:2315 | 待验 |  |
+| 媒体库 | `series-merge-wall` | components/MediaLibraryPanel.tsx:2313 | 待验 |  |
 | 媒体库 | `series-meta` | components/media/SeriesDetail.tsx:1686 | 待验 |  |
 | 媒体库 | `series-meta` | components/media/SeriesHero.tsx:190 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
 | 媒体库 | `series-multi-exit` | components/media/SeriesDetail.tsx:1880 | 待验 |  |
-| 媒体库 | `series-multi-play` | components/media/SeriesDetail.tsx:1894 | 待验 |  |
+| 媒体库 | `series-multi-play` | components/media/SeriesDetail.tsx:1905 | 待验 |  |
 | 媒体库 | `series-normalize` | components/media/SeriesDetail.tsx:1761 | 待验 |  |
-| 媒体库 | `series-normalize-apply` | components/media/SeriesDetail.tsx:3794 | 待验 |  |
-| 媒体库 | `series-normalize-close` | components/media/SeriesDetail.tsx:3781 | 待验 |  |
-| 媒体库 | `series-normalize-dialog` | components/media/SeriesDetail.tsx:3670 | 待验 |  |
-| 媒体库 | `series-normalize-empty` | components/media/SeriesDetail.tsx:3694 | 待验 |  |
-| 媒体库 | `series-normalize-error` | components/media/SeriesDetail.tsx:3687 | 待验 |  |
-| 媒体库 | `series-normalize-loading` | components/media/SeriesDetail.tsx:3683 | 待验 |  |
-| 媒体库 | `series-normalize-merged` | components/media/SeriesDetail.tsx:3701 | 待验 |  |
-| 媒体库 | `series-normalize-merged-row` | components/media/SeriesDetail.tsx:3711 | 待验 |  |
-| 媒体库 | `series-normalize-path-row` | components/media/SeriesDetail.tsx:3761 | 待验 |  |
-| 媒体库 | `series-normalize-paths` | components/media/SeriesDetail.tsx:3751 | 待验 |  |
-| 媒体库 | `series-normalize-plan` | components/media/SeriesDetail.tsx:3698 | 待验 |  |
-| 媒体库 | `series-normalize-title-row` | components/media/SeriesDetail.tsx:3733 | 待验 |  |
-| 媒体库 | `series-normalize-titles` | components/media/SeriesDetail.tsx:3723 | 待验 |  |
+| 媒体库 | `series-normalize-apply` | components/media/SeriesDetail.tsx:3805 | 待验 |  |
+| 媒体库 | `series-normalize-close` | components/media/SeriesDetail.tsx:3792 | 待验 |  |
+| 媒体库 | `series-normalize-dialog` | components/media/SeriesDetail.tsx:3681 | 待验 |  |
+| 媒体库 | `series-normalize-empty` | components/media/SeriesDetail.tsx:3705 | 待验 |  |
+| 媒体库 | `series-normalize-error` | components/media/SeriesDetail.tsx:3698 | 待验 |  |
+| 媒体库 | `series-normalize-loading` | components/media/SeriesDetail.tsx:3694 | 待验 |  |
+| 媒体库 | `series-normalize-merged` | components/media/SeriesDetail.tsx:3712 | 待验 |  |
+| 媒体库 | `series-normalize-merged-row` | components/media/SeriesDetail.tsx:3722 | 待验 |  |
+| 媒体库 | `series-normalize-path-row` | components/media/SeriesDetail.tsx:3772 | 待验 |  |
+| 媒体库 | `series-normalize-paths` | components/media/SeriesDetail.tsx:3762 | 待验 |  |
+| 媒体库 | `series-normalize-plan` | components/media/SeriesDetail.tsx:3709 | 待验 |  |
+| 媒体库 | `series-normalize-title-row` | components/media/SeriesDetail.tsx:3744 | 待验 |  |
+| 媒体库 | `series-normalize-titles` | components/media/SeriesDetail.tsx:3734 | 待验 |  |
 | 媒体库 | `series-overview` | components/media/SeriesDetail.tsx:1600 | 待验 |  |
-| 媒体库 | `series-play-selected` | components/media/SeriesDetail.tsx:2143 | 待验 |  |
-| 媒体库 | `series-recache-gap` | components/media/SeriesDetail.tsx:2088 | 待验 |  |
-| 媒体库 | `series-recache-missing` | components/media/SeriesDetail.tsx:2075 | 待验 |  |
+| 媒体库 | `series-play-selected` | components/media/SeriesDetail.tsx:2154 | 待验 |  |
+| 媒体库 | `series-recache-gap` | components/media/SeriesDetail.tsx:2099 | 待验 |  |
+| 媒体库 | `series-recache-missing` | components/media/SeriesDetail.tsx:2086 | 待验 |  |
 | 媒体库 | `series-save` | components/media/SeriesEditPanel.tsx:214 | 待验 |  |
-| 媒体库 | `series-select-all` | components/media/SeriesDetail.tsx:2131 | 待验 |  |
-| 媒体库 | `series-select-bar` | components/media/SeriesDetail.tsx:2117 | 待验 |  |
-| 媒体库 | `series-select-count` | components/media/SeriesDetail.tsx:2121 | 待验 |  |
-| 媒体库 | `series-selection-clear` | components/MediaLibraryPanel.tsx:2361 | 待验 |  |
+| 媒体库 | `series-select-all` | components/media/SeriesDetail.tsx:2142 | 待验 |  |
+| 媒体库 | `series-select-bar` | components/media/SeriesDetail.tsx:2128 | 待验 |  |
+| 媒体库 | `series-select-count` | components/media/SeriesDetail.tsx:2132 | 待验 |  |
+| 媒体库 | `series-selection-clear` | components/MediaLibraryPanel.tsx:2359 | 待验 |  |
 | 媒体库 | `series-split` | components/media/SeriesDetail.tsx:1787 | 待验 |  |
-| 媒体库 | `series-split-confirm` | components/media/SeriesDetail.tsx:3927 | 待验 |  |
-| 媒体库 | `series-split-dialog` | components/media/SeriesDetail.tsx:3809 | 待验 |  |
-| 媒体库 | `series-split-option` | components/media/SeriesDetail.tsx:3828 | 待验 |  |
-| 媒体库 | `series-split-source` | components/media/SeriesDetail.tsx:3863 | 待验 |  |
-| 媒体库 | `series-split-source-preview` | components/media/SeriesDetail.tsx:3886 | 待验 |  |
-| 媒体库 | `series-split-title` | components/media/SeriesDetail.tsx:3906 | 待验 |  |
+| 媒体库 | `series-split-confirm` | components/media/SeriesDetail.tsx:3938 | 待验 |  |
+| 媒体库 | `series-split-dialog` | components/media/SeriesDetail.tsx:3820 | 待验 |  |
+| 媒体库 | `series-split-option` | components/media/SeriesDetail.tsx:3839 | 待验 |  |
+| 媒体库 | `series-split-source` | components/media/SeriesDetail.tsx:3874 | 待验 |  |
+| 媒体库 | `series-split-source-preview` | components/media/SeriesDetail.tsx:3897 | 待验 |  |
+| 媒体库 | `series-split-title` | components/media/SeriesDetail.tsx:3917 | 待验 |  |
 | 媒体库 | `series-tab-episodes` | components/media/SeriesDetail.tsx:1832 | 待验 |  |
 | 媒体库 | `series-tab-intro` | components/media/SeriesDetail.tsx:1846 | 待验 |  |
 | 媒体库 | `series-tag-edit` | components/media/SeriesHero.tsx:99 | NG | BUG-686 · N5 幽灵面：该文件零 import（grep 无引用），台账里的面永不渲染 |
@@ -376,7 +374,7 @@
 | 媒体库 | `series-title-row` | components/media/SeriesDetail.tsx:1575 | 待验 |  |
 | 媒体库 | `series-video-count` | components/media/SeriesCard.tsx:214 | 待验 |  |
 | 媒体库 | `series-view-tabs` | components/media/SeriesDetail.tsx:1824 | 待验 |  |
-| 媒体库 | `series-wall-scroll` | components/MediaLibraryPanel.tsx:2107 | 待验 |  |
+| 媒体库 | `series-wall-scroll` | components/MediaLibraryPanel.tsx:2105 | 待验 |  |
 | 媒体库 | `series-year-input` | components/media/SeriesEditPanel.tsx:190 | 待验 |  |
 | 媒体库 | `tag-manager-search` | components/media/TagManagerDialog.tsx:336 | 待验 |  |
 | 媒体库 | `tag-new-input` | components/media/TagManagerDialog.tsx:313 | 待验 |  |
@@ -387,17 +385,18 @@
 | 媒体库 | `tag-picker-create` | components/media/TagManagerDialog.tsx:135 | 待验 |  |
 | 媒体库 | `tag-picker-input` | components/media/TagManagerDialog.tsx:99 | 待验 |  |
 | 媒体库 | `tag-row-*` | components/media/TagManagerDialog.tsx:348 | 待验 |  |
-| 媒体库 | `viewer-info` | components/MediaViewer.tsx:774 | 待验 |  |
-| 媒体库 | `viewer-next` | components/MediaViewer.tsx:687 | 待验 |  |
-| 媒体库 | `viewer-position` | components/MediaViewer.tsx:512 | 待验 |  |
-| 媒体库 | `viewer-prev` | components/MediaViewer.tsx:595 | 待验 |  |
-| 媒体库 | `viewer-side` | components/MediaViewer.tsx:709 | 待验 |  |
-| 媒体库 | `viewer-side-tabs` | components/MediaViewer.tsx:714 | 待验 |  |
-| 媒体库 | `viewer-side-toggle` | components/MediaViewer.tsx:532 | 待验 |  |
-| 媒体库 | `viewer-tab-info` | components/MediaViewer.tsx:728 | 待验 |  |
-| 媒体库 | `viewer-tab-list` | components/MediaViewer.tsx:743 | 待验 |  |
-| 媒体库 | `viewer-text` | components/MediaViewer.tsx:826 | 待验 |  |
-| 媒体库 | `viewer-title` | components/MediaViewer.tsx:505 | 待验 |  |
+| 媒体库 | `viewer-info` | components/MediaViewer.tsx:808 | 待验 |  |
+| 媒体库 | `viewer-next` | components/MediaViewer.tsx:721 | 待验 |  |
+| 媒体库 | `viewer-play-state` | components/media/episodePlayState.tsx:186 | 待验 |  |
+| 媒体库 | `viewer-position` | components/MediaViewer.tsx:546 | 待验 |  |
+| 媒体库 | `viewer-prev` | components/MediaViewer.tsx:629 | 待验 |  |
+| 媒体库 | `viewer-side` | components/MediaViewer.tsx:743 | 待验 |  |
+| 媒体库 | `viewer-side-tabs` | components/MediaViewer.tsx:748 | 待验 |  |
+| 媒体库 | `viewer-side-toggle` | components/MediaViewer.tsx:566 | 待验 |  |
+| 媒体库 | `viewer-tab-info` | components/MediaViewer.tsx:762 | 待验 |  |
+| 媒体库 | `viewer-tab-list` | components/MediaViewer.tsx:777 | 待验 |  |
+| 媒体库 | `viewer-text` | components/MediaViewer.tsx:860 | 待验 |  |
+| 媒体库 | `viewer-title` | components/MediaViewer.tsx:528 | 待验 |  |
 | 设置 | `${testPrefix}-*` | components/SettingsPanel.tsx:161 | 待验 |  |
 | 设置 | `about-engine` | components/SettingsPanel.tsx:2308 | NG | BUG-688 · N2 层级错：引擎是 service 型插件，状态与重启动作应在插件管理（BUG-578），且 nav 注释写「关于只留版本与日志」 |
 | 设置 | `about-engine-build` | components/SettingsPanel.tsx:2333 | NG | BUG-688 · N2 层级错：引擎是 service 型插件，状态与重启动作应在插件管理（BUG-578），且 nav 注释写「关于只留版本与日志」 |
@@ -453,20 +452,20 @@
 | 设置 | `ytdlp-path` | components/SettingsPanel.tsx:1902 | 待验 |  |
 | 设置 | `ytdlp-settings` | components/SettingsPanel.tsx:1872 | 待验 |  |
 | 设置 | `ytdlp-settings-unavailable` | components/SettingsPanel.tsx:1913 | 待验 |  |
-| TG 插件 | `album-cache-ingest` | components/TgPanel.tsx:5128 | 待验 |  |
-| TG 插件 | `album-collapse` | components/TgPanel.tsx:4889 | 待验 |  |
-| TG 插件 | `album-cover` | components/TgPanel.tsx:4930 | 待验 |  |
-| TG 插件 | `album-cover-count` | components/TgPanel.tsx:4952 | 待验 |  |
-| TG 插件 | `album-cover-single` | components/TgPanel.tsx:4968 | 待验 |  |
-| TG 插件 | `album-done` | components/TgPanel.tsx:5150 | 待验 |  |
-| TG 插件 | `album-grid` | components/TgPanel.tsx:5021 | 待验 |  |
-| TG 插件 | `album-open` | components/TgPanel.tsx:5158 | 待验 |  |
-| TG 插件 | `album-progress` | components/TgPanel.tsx:5094 | 待验 |  |
-| TG 插件 | `album-queued` | components/TgPanel.tsx:5090 | 待验 |  |
-| TG 插件 | `bubble-cache-ingest` | components/TgPanel.tsx:4244 | 待验 |  |
-| TG 插件 | `bubble-item-bytes` | components/TgPanel.tsx:4161 | 待验 |  |
-| TG 插件 | `bubble-open` | components/TgPanel.tsx:4203 | 待验 |  |
-| TG 插件 | `bubble-open-system` | components/TgPanel.tsx:4192 | 待验 |  |
+| TG 插件 | `album-cache-ingest` | components/TgPanel.tsx:5184 | 待验 |  |
+| TG 插件 | `album-collapse` | components/TgPanel.tsx:4945 | 待验 |  |
+| TG 插件 | `album-cover` | components/TgPanel.tsx:4986 | 待验 |  |
+| TG 插件 | `album-cover-count` | components/TgPanel.tsx:5008 | 待验 |  |
+| TG 插件 | `album-cover-single` | components/TgPanel.tsx:5024 | 待验 |  |
+| TG 插件 | `album-done` | components/TgPanel.tsx:5206 | 待验 |  |
+| TG 插件 | `album-grid` | components/TgPanel.tsx:5077 | 待验 |  |
+| TG 插件 | `album-open` | components/TgPanel.tsx:5214 | 待验 |  |
+| TG 插件 | `album-progress` | components/TgPanel.tsx:5150 | 待验 |  |
+| TG 插件 | `album-queued` | components/TgPanel.tsx:5146 | 待验 |  |
+| TG 插件 | `bubble-cache-ingest` | components/TgPanel.tsx:4298 | 待验 |  |
+| TG 插件 | `bubble-item-bytes` | components/TgPanel.tsx:4200 | 待验 |  |
+| TG 插件 | `bubble-open` | components/TgPanel.tsx:4257 | 待验 |  |
+| TG 插件 | `bubble-open-system` | components/TgPanel.tsx:4246 | 待验 |  |
 | TG 插件 | `cache-batch-bar` | components/CacheManagerDialog.tsx:1070 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-batch-cancel` | components/CacheManagerDialog.tsx:1144 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-batch-counts` | components/CacheManagerDialog.tsx:1074 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
@@ -502,68 +501,68 @@
 | TG 插件 | `cache-task-reason` | components/CacheManagerDialog.tsx:434 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-task-retry` | components/CacheManagerDialog.tsx:385 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-task-row` | components/CacheManagerDialog.tsx:283 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
-| TG 插件 | `channel-collapse-toggle` | components/TgPanel.tsx:3316 | 待验 |  |
-| TG 插件 | `filter-collapse-toggle` | components/TgPanel.tsx:2882 | 待验 |  |
+| TG 插件 | `channel-collapse-toggle` | components/TgPanel.tsx:3334 | 待验 |  |
+| TG 插件 | `filter-collapse-toggle` | components/TgPanel.tsx:2900 | 待验 |  |
 | TG 插件 | `ingest-summary-active` | components/CacheManagerDialog.tsx:998 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `ingest-summary-done` | components/CacheManagerDialog.tsx:994 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `ingest-summary-failed` | components/CacheManagerDialog.tsx:1002 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
-| TG 插件 | `monitor-collapse-toggle` | components/TgPanel.tsx:2380 | 待验 |  |
-| TG 插件 | `tg-album-tile-*` | components/TgPanel.tsx:5038 | 待验 |  |
+| TG 插件 | `monitor-collapse-toggle` | components/TgPanel.tsx:2398 | 待验 |  |
+| TG 插件 | `tg-album-tile-*` | components/TgPanel.tsx:5094 | 待验 |  |
 | TG 插件 | `tg-avatar` | components/TgAvatar.tsx:50 | 待验 |  |
 | TG 插件 | `tg-cache-manager-entry` | components/TgCacheEntry.tsx:47 | 待验 |  |
-| TG 插件 | `tg-channel-header` | components/TgPanel.tsx:3656 | 待验 |  |
-| TG 插件 | `tg-channel-monitor-switch-slot` | components/TgPanel.tsx:3636 | 待验 |  |
-| TG 插件 | `tg-filter-add` | components/TgPanel.tsx:3064 | 待验 |  |
+| TG 插件 | `tg-channel-header` | components/TgPanel.tsx:3678 | 待验 |  |
+| TG 插件 | `tg-channel-monitor-switch-slot` | components/TgPanel.tsx:3658 | 待验 |  |
+| TG 插件 | `tg-filter-add` | components/TgPanel.tsx:3082 | 待验 |  |
 | TG 插件 | `tg-filter-back` | components/TgFilterPanel.tsx:449 | 待验 |  |
-| TG 插件 | `tg-filter-cache-cancel` | components/TgPanel.tsx:4741 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dialog` | components/TgPanel.tsx:4531 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dup` | components/TgPanel.tsx:4676 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dup-new` | components/TgPanel.tsx:4700 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dup-use` | components/TgPanel.tsx:4691 | 待验 |  |
-| TG 插件 | `tg-filter-cache-empty` | components/TgPanel.tsx:4587 | 待验 |  |
-| TG 插件 | `tg-filter-cache-error` | components/TgPanel.tsx:4709 | 待验 |  |
-| TG 插件 | `tg-filter-cache-memory` | components/TgPanel.tsx:4555 | 待验 |  |
-| TG 插件 | `tg-filter-cache-meta` | components/TgPanel.tsx:4540 | 待验 |  |
-| TG 插件 | `tg-filter-cache-name` | components/TgPanel.tsx:4575 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rename` | components/TgPanel.tsx:4660 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rename-input` | components/TgPanel.tsx:4638 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rename-save` | components/TgPanel.tsx:4646 | 待验 |  |
-| TG 插件 | `tg-filter-cache-series` | components/TgPanel.tsx:4609 | 待验 |  |
-| TG 插件 | `tg-filter-cache-submit` | components/TgPanel.tsx:4750 | 待验 |  |
-| TG 插件 | `tg-filter-cache-target` | components/TgPanel.tsx:4723 | 待验 |  |
-| TG 插件 | `tg-filter-chip` | components/TgPanel.tsx:3157 | 待验 |  |
-| TG 插件 | `tg-filter-dialog` | components/TgPanel.tsx:3018 | 待验 |  |
-| TG 插件 | `tg-filter-done` | components/TgPanel.tsx:3255 | 待验 |  |
-| TG 插件 | `tg-filter-done-badge` | components/TgPanel.tsx:3196 | 待验 |  |
-| TG 插件 | `tg-filter-edit` | components/TgPanel.tsx:3240 | 待验 |  |
-| TG 插件 | `tg-filter-edit-dialog` | components/TgPanel.tsx:2952 | 待验 |  |
-| TG 插件 | `tg-filter-edit-hint` | components/TgPanel.tsx:2988 | 待验 |  |
-| TG 插件 | `tg-filter-edit-keyword` | components/TgPanel.tsx:2984 | 待验 |  |
-| TG 插件 | `tg-filter-edit-label` | components/TgPanel.tsx:2970 | 待验 |  |
-| TG 插件 | `tg-filter-edit-save` | components/TgPanel.tsx:3007 | 待验 |  |
-| TG 插件 | `tg-filter-fold-toggle` | components/TgPanel.tsx:3291 | 待验 |  |
+| TG 插件 | `tg-filter-cache-cancel` | components/TgPanel.tsx:4797 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dialog` | components/TgPanel.tsx:4587 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dup` | components/TgPanel.tsx:4732 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dup-new` | components/TgPanel.tsx:4756 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dup-use` | components/TgPanel.tsx:4747 | 待验 |  |
+| TG 插件 | `tg-filter-cache-empty` | components/TgPanel.tsx:4643 | 待验 |  |
+| TG 插件 | `tg-filter-cache-error` | components/TgPanel.tsx:4765 | 待验 |  |
+| TG 插件 | `tg-filter-cache-memory` | components/TgPanel.tsx:4611 | 待验 |  |
+| TG 插件 | `tg-filter-cache-meta` | components/TgPanel.tsx:4596 | 待验 |  |
+| TG 插件 | `tg-filter-cache-name` | components/TgPanel.tsx:4631 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rename` | components/TgPanel.tsx:4716 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rename-input` | components/TgPanel.tsx:4694 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rename-save` | components/TgPanel.tsx:4702 | 待验 |  |
+| TG 插件 | `tg-filter-cache-series` | components/TgPanel.tsx:4665 | 待验 |  |
+| TG 插件 | `tg-filter-cache-submit` | components/TgPanel.tsx:4806 | 待验 |  |
+| TG 插件 | `tg-filter-cache-target` | components/TgPanel.tsx:4779 | 待验 |  |
+| TG 插件 | `tg-filter-chip` | components/TgPanel.tsx:3175 | 待验 |  |
+| TG 插件 | `tg-filter-dialog` | components/TgPanel.tsx:3036 | 待验 |  |
+| TG 插件 | `tg-filter-done` | components/TgPanel.tsx:3273 | 待验 |  |
+| TG 插件 | `tg-filter-done-badge` | components/TgPanel.tsx:3214 | 待验 |  |
+| TG 插件 | `tg-filter-edit` | components/TgPanel.tsx:3258 | 待验 |  |
+| TG 插件 | `tg-filter-edit-dialog` | components/TgPanel.tsx:2970 | 待验 |  |
+| TG 插件 | `tg-filter-edit-hint` | components/TgPanel.tsx:3006 | 待验 |  |
+| TG 插件 | `tg-filter-edit-keyword` | components/TgPanel.tsx:3002 | 待验 |  |
+| TG 插件 | `tg-filter-edit-label` | components/TgPanel.tsx:2988 | 待验 |  |
+| TG 插件 | `tg-filter-edit-save` | components/TgPanel.tsx:3025 | 待验 |  |
+| TG 插件 | `tg-filter-fold-toggle` | components/TgPanel.tsx:3309 | 待验 |  |
 | TG 插件 | `tg-filter-hit-detail` | components/TgFilterPanel.tsx:673 | 待验 |  |
 | TG 插件 | `tg-filter-hits` | components/TgFilterPanel.tsx:469 | 待验 |  |
-| TG 插件 | `tg-filter-hits-count` | components/TgPanel.tsx:3184 | 待验 |  |
+| TG 插件 | `tg-filter-hits-count` | components/TgPanel.tsx:3202 | 待验 |  |
 | TG 插件 | `tg-filter-ingest` | components/TgFilterPanel.tsx:760 | 待验 |  |
-| TG 插件 | `tg-filter-input` | components/TgPanel.tsx:3034 | 待验 |  |
-| TG 插件 | `tg-filter-label-input` | components/TgPanel.tsx:3046 | 待验 |  |
-| TG 插件 | `tg-filter-list` | components/TgPanel.tsx:3104 | 待验 |  |
+| TG 插件 | `tg-filter-input` | components/TgPanel.tsx:3052 | 待验 |  |
+| TG 插件 | `tg-filter-label-input` | components/TgPanel.tsx:3064 | 待验 |  |
+| TG 插件 | `tg-filter-list` | components/TgPanel.tsx:3122 | 待验 |  |
 | TG 插件 | `tg-filter-load-more` | components/TgFilterPanel.tsx:728 | 待验 |  |
 | TG 插件 | `tg-filter-member` | components/TgFilterPanel.tsx:624 | 待验 |  |
 | TG 插件 | `tg-filter-member-link` | components/TgFilterPanel.tsx:657 | 待验 |  |
 | TG 插件 | `tg-filter-members` | components/TgFilterPanel.tsx:606 | 待验 |  |
-| TG 插件 | `tg-filter-new` | components/TgPanel.tsx:2929 | 待验 |  |
-| TG 插件 | `tg-filter-new-badge` | components/TgPanel.tsx:3171 | 待验 |  |
+| TG 插件 | `tg-filter-new` | components/TgPanel.tsx:2947 | 待验 |  |
+| TG 插件 | `tg-filter-new-badge` | components/TgPanel.tsx:3189 | 待验 |  |
 | TG 插件 | `tg-filter-notice` | components/TgFilterPanel.tsx:768 | 待验 |  |
 | TG 插件 | `tg-filter-origin-link` | components/TgFilterPanel.tsx:592 | 待验 |  |
 | TG 插件 | `tg-filter-panel` | components/TgFilterPanel.tsx:442 | 待验 |  |
-| TG 插件 | `tg-filter-remove` | components/TgPanel.tsx:3273 | 待验 |  |
-| TG 插件 | `tg-filter-row` | components/TgPanel.tsx:3124 | 待验 |  |
-| TG 插件 | `tg-filter-row-actions` | components/TgPanel.tsx:3218 | 待验 |  |
-| TG 插件 | `tg-filter-scope-hint` | components/TgPanel.tsx:3096 | 待验 |  |
-| TG 插件 | `tg-filter-search` | components/TgPanel.tsx:3085 | 待验 |  |
-| TG 插件 | `tg-filter-search-toggle` | components/TgPanel.tsx:2906 | 待验 |  |
+| TG 插件 | `tg-filter-remove` | components/TgPanel.tsx:3291 | 待验 |  |
+| TG 插件 | `tg-filter-row` | components/TgPanel.tsx:3142 | 待验 |  |
+| TG 插件 | `tg-filter-row-actions` | components/TgPanel.tsx:3236 | 待验 |  |
+| TG 插件 | `tg-filter-scope-hint` | components/TgPanel.tsx:3114 | 待验 |  |
+| TG 插件 | `tg-filter-search` | components/TgPanel.tsx:3103 | 待验 |  |
+| TG 插件 | `tg-filter-search-toggle` | components/TgPanel.tsx:2924 | 待验 |  |
 | TG 插件 | `tg-filter-select-all` | components/TgFilterPanel.tsx:742 | 待验 |  |
 | TG 插件 | `tg-filter-selected-count` | components/TgFilterPanel.tsx:751 | 待验 |  |
 | TG 插件 | `tg-filter-submitted` | components/TgFilterPanel.tsx:571 | 待验 |  |
@@ -571,53 +570,53 @@
 | TG 插件 | `tg-global-search-clear` | components/TgGlobalSearch.tsx:104 | 待验 |  |
 | TG 插件 | `tg-global-search-input` | components/TgGlobalSearch.tsx:82 | 待验 |  |
 | TG 插件 | `tg-global-search-searching` | components/TgGlobalSearch.tsx:88 | 待验 |  |
-| TG 插件 | `tg-group-channel-open` | components/TgPanel.tsx:3613 | 待验 |  |
-| TG 插件 | `tg-group-row` | components/TgPanel.tsx:3361 | 待验 |  |
-| TG 插件 | `tg-group-search-clear` | components/TgPanel.tsx:3582 | 待验 |  |
-| TG 插件 | `tg-group-search-scope` | components/TgPanel.tsx:3566 | 待验 |  |
-| TG 插件 | `tg-hit-detail` | components/TgPanel.tsx:3520 | 待验 |  |
-| TG 插件 | `tg-hit-row` | components/TgPanel.tsx:3485 | 待验 |  |
-| TG 插件 | `tg-hit-unit-type` | components/TgPanel.tsx:3498 | 待验 |  |
-| TG 插件 | `tg-link-embed` | components/TgPanel.tsx:4045 | 待验 |  |
-| TG 插件 | `tg-link-open-app` | components/TgPanel.tsx:4072 | 待验 |  |
-| TG 插件 | `tg-located-pin` | components/TgPanel.tsx:3793 | 待验 |  |
-| TG 插件 | `tg-locating` | components/TgPanel.tsx:3770 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-bar` | components/TgPanel.tsx:2638 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-bounds` | components/TgPanel.tsx:2585 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-cancel` | components/TgPanel.tsx:2572 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-close` | components/TgPanel.tsx:2704 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-date` | components/TgPanel.tsx:2691 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-days` | components/TgPanel.tsx:2606 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-done` | components/TgPanel.tsx:2622 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-form` | components/TgPanel.tsx:2675 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-last` | components/TgPanel.tsx:2662 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-latest` | components/TgPanel.tsx:2630 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-open` | components/TgPanel.tsx:2464 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-progress` | components/TgPanel.tsx:2556 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-reached` | components/TgPanel.tsx:2592 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-reading` | components/TgPanel.tsx:2615 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-remaining` | components/TgPanel.tsx:2598 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-start` | components/TgPanel.tsx:2717 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-target` | components/TgPanel.tsx:2589 | 待验 |  |
-| TG 插件 | `tg-monitor-list` | components/TgPanel.tsx:2415 | 待验 |  |
-| TG 插件 | `tg-monitor-new-badge` | components/TgPanel.tsx:2450 | 待验 |  |
-| TG 插件 | `tg-monitor-overlay` | components/TgPanel.tsx:3402 | 待验 |  |
-| TG 插件 | `tg-monitor-row` | components/TgPanel.tsx:2435 | 待验 |  |
-| TG 插件 | `tg-monitor-row-switch-slot` | components/TgPanel.tsx:2495 | 待验 |  |
+| TG 插件 | `tg-group-channel-open` | components/TgPanel.tsx:3635 | 待验 |  |
+| TG 插件 | `tg-group-row` | components/TgPanel.tsx:3379 | 待验 |  |
+| TG 插件 | `tg-group-search-clear` | components/TgPanel.tsx:3604 | 待验 |  |
+| TG 插件 | `tg-group-search-scope` | components/TgPanel.tsx:3588 | 待验 |  |
+| TG 插件 | `tg-hit-detail` | components/TgPanel.tsx:3538 | 待验 |  |
+| TG 插件 | `tg-hit-row` | components/TgPanel.tsx:3503 | 待验 |  |
+| TG 插件 | `tg-hit-unit-type` | components/TgPanel.tsx:3516 | 待验 |  |
+| TG 插件 | `tg-link-embed` | components/TgPanel.tsx:4067 | 待验 |  |
+| TG 插件 | `tg-link-open-app` | components/TgPanel.tsx:4094 | 待验 |  |
+| TG 插件 | `tg-located-pin` | components/TgPanel.tsx:3815 | 待验 |  |
+| TG 插件 | `tg-locating` | components/TgPanel.tsx:3792 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-bar` | components/TgPanel.tsx:2656 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-bounds` | components/TgPanel.tsx:2603 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-cancel` | components/TgPanel.tsx:2590 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-close` | components/TgPanel.tsx:2722 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-date` | components/TgPanel.tsx:2709 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-days` | components/TgPanel.tsx:2624 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-done` | components/TgPanel.tsx:2640 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-form` | components/TgPanel.tsx:2693 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-last` | components/TgPanel.tsx:2680 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-latest` | components/TgPanel.tsx:2648 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-open` | components/TgPanel.tsx:2482 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-progress` | components/TgPanel.tsx:2574 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-reached` | components/TgPanel.tsx:2610 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-reading` | components/TgPanel.tsx:2633 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-remaining` | components/TgPanel.tsx:2616 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-start` | components/TgPanel.tsx:2735 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-target` | components/TgPanel.tsx:2607 | 待验 |  |
+| TG 插件 | `tg-monitor-list` | components/TgPanel.tsx:2433 | 待验 |  |
+| TG 插件 | `tg-monitor-new-badge` | components/TgPanel.tsx:2468 | 待验 |  |
+| TG 插件 | `tg-monitor-overlay` | components/TgPanel.tsx:3420 | 待验 |  |
+| TG 插件 | `tg-monitor-row` | components/TgPanel.tsx:2453 | 待验 |  |
+| TG 插件 | `tg-monitor-row-switch-slot` | components/TgPanel.tsx:2513 | 待验 |  |
 | TG 插件 | `tg-onboard-bind` | domains/tg/TgOnboarding.tsx:183 | 待验 |  |
 | TG 插件 | `tg-onboard-diag` | domains/tg/TgOnboarding.tsx:137 | 待验 |  |
 | TG 插件 | `tg-onboard-diag-copy` | domains/tg/TgOnboarding.tsx:142 | 待验 |  |
 | TG 插件 | `tg-onboard-enable` | domains/tg/TgOnboarding.tsx:167 | 待验 |  |
 | TG 插件 | `tg-onboard-last-error` | domains/tg/TgOnboarding.tsx:154 | 待验 |  |
-| TG 插件 | `tg-panel-broken` | components/TgPanel.tsx:2771 | 待验 |  |
-| TG 插件 | `tg-panel-broken-title` | components/TgPanel.tsx:2773 | 待验 |  |
-| TG 插件 | `tg-panel-root` | components/TgPanel.tsx:2739 | 待验 |  |
-| TG 插件 | `tg-photo-preview` | components/TgPanel.tsx:5240 | 待验 |  |
-| TG 插件 | `tg-retry` | components/TgPanel.tsx:2792 | 待验 |  |
-| TG 插件 | `tg-retry-hint` | components/TgPanel.tsx:2798 | 待验 |  |
-| TG 插件 | `tg-search-result-keyword` | components/TgPanel.tsx:3450 | 待验 |  |
-| TG 插件 | `tg-search-result-title` | components/TgPanel.tsx:3443 | 待验 |  |
-| TG 插件 | `tg-video-block` | components/TgPanel.tsx:5310 | 待验 |  |
+| TG 插件 | `tg-panel-broken` | components/TgPanel.tsx:2789 | 待验 |  |
+| TG 插件 | `tg-panel-broken-title` | components/TgPanel.tsx:2791 | 待验 |  |
+| TG 插件 | `tg-panel-root` | components/TgPanel.tsx:2757 | 待验 |  |
+| TG 插件 | `tg-photo-preview` | components/TgPanel.tsx:5296 | 待验 |  |
+| TG 插件 | `tg-retry` | components/TgPanel.tsx:2810 | 待验 |  |
+| TG 插件 | `tg-retry-hint` | components/TgPanel.tsx:2816 | 待验 |  |
+| TG 插件 | `tg-search-result-keyword` | components/TgPanel.tsx:3468 | 待验 |  |
+| TG 插件 | `tg-search-result-title` | components/TgPanel.tsx:3461 | 待验 |  |
+| TG 插件 | `tg-video-block` | components/TgPanel.tsx:5366 | 待验 |  |
 | 下载 | `dl-batch-cancel` | domains/download/DownloadPanel.tsx:486 | 待验 |  |
 | 下载 | `dl-batch-clear` | domains/download/DownloadPanel.tsx:452 | 待验 |  |
 | 下载 | `dl-batch-retry` | domains/download/DownloadPanel.tsx:467 | 待验 |  |
@@ -669,7 +668,7 @@
 | 外壳 | `boot-gate-starting` | shell/BootGate.tsx:124 | 待验 |  |
 | 外壳 | `context-active` | shell/ContextBarStatus.tsx:47 | 待验 |  |
 | 外壳 | `context-bar` | shell/ContextBar.tsx:289 | 待验 |  |
-| 外壳 | `context-bar-header` | shell/MainLayout.tsx:397 | 待验 |  |
+| 外壳 | `context-bar-header` | shell/MainLayout.tsx:446 | 待验 |  |
 | 外壳 | `context-bar-sub` | shell/ContextBar.tsx:218 | 待验 |  |
 | 外壳 | `context-speed` | shell/ContextBarStatus.tsx:31 | 待验 |  |
 | 外壳 | `download-chevron` | shell/Sidebar.tsx:336 | 待验 |  |
@@ -683,10 +682,10 @@
 | 外壳 | `files-global-search` | shell/FilesGlobalSearch.tsx:46 | 待验 |  |
 | 外壳 | `files-global-search-clear` | shell/FilesGlobalSearch.tsx:77 | 待验 |  |
 | 外壳 | `files-status-bar` | shell/LibraryReadout.tsx:34 | 待验 |  |
-| 外壳 | `global-refresh` | shell/MainLayout.tsx:422 | 待验 |  |
-| 外壳 | `global-toast` | shell/MainLayout.tsx:643 | 待验 |  |
-| 外壳 | `global-toast-close` | shell/MainLayout.tsx:670 | 待验 |  |
-| 外壳 | `global-toast-copy` | shell/MainLayout.tsx:658 | 待验 |  |
+| 外壳 | `global-refresh` | shell/MainLayout.tsx:471 | 待验 |  |
+| 外壳 | `global-toast` | shell/MainLayout.tsx:692 | 待验 |  |
+| 外壳 | `global-toast-close` | shell/MainLayout.tsx:719 | 待验 |  |
+| 外壳 | `global-toast-copy` | shell/MainLayout.tsx:707 | 待验 |  |
 | 外壳 | `ingest-bucket-*` | shell/IngestPopover.tsx:170 | 待验 |  |
 | 外壳 | `ingest-cancelled-note` | shell/IngestPopover.tsx:233 | 待验 |  |
 | 外壳 | `ingest-popover` | shell/IngestPopover.tsx:123 | 待验 |  |
@@ -716,12 +715,13 @@
 | 外壳 | `page-secondary-info` | shell/LibraryReadout.tsx:37 | 待验 |  |
 | 外壳 | `page-title` | shell/ContextBar.tsx:203 | 待验 |  |
 | 外壳 | `series-back` | shell/ContextBar.tsx:193 | 待验 |  |
-| 外壳 | `statusbar` | shell/MainLayout.tsx:516 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
-| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:586 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
+| 外壳 | `statusbar` | shell/MainLayout.tsx:565 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
+| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:635 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
 | 外壳 | `statusbar-debug` | shell/StatusBarDebug.tsx:80 | 待验 |  |
 | 外壳 | `statusbar-debug-close` | shell/StatusBarDebug.tsx:94 | 待验 |  |
 | 外壳 | `statusbar-debug-refresh` | shell/StatusBarDebug.tsx:134 | 待验 |  |
 | 外壳 | `tg-monitor-menu` | shell/ContextBar.tsx:52 | 待验 |  |
+| 外壳 | `viewer-host` | shell/MainLayout.tsx:394 | 待验 |  |
 | 其它 | `cache-bytes-chat-*` | components/CacheBytesPanel.tsx:433 | 待验 |  |
 | 其它 | `cache-bytes-chats` | components/CacheBytesPanel.tsx:414 | 待验 |  |
 | 其它 | `cache-bytes-check-*` | components/CacheBytesPanel.tsx:588 | 待验 |  |
@@ -776,11 +776,11 @@
 
 | 模块 | 入口数 | NG | OK | 待验 |
 | --- | --- | --- | --- | --- |
-| 媒体库 | 373 | 61 | 0 | 312 |
+| 媒体库 | 372 | 61 | 0 | 311 |
 | 设置 | 55 | 14 | 0 | 41 |
 | TG 插件 | 165 | 38 | 0 | 127 |
 | 下载 | 44 | 1 | 0 | 43 |
-| 外壳 | 60 | 5 | 0 | 55 |
+| 外壳 | 61 | 5 | 0 | 56 |
 | 其它 | 49 | 5 | 0 | 44 |
 | **合计** | **746** | **124** | **0** | **622** |
 
@@ -795,18 +795,18 @@
 | components/CacheManagerDialog.tsx | `cache-task-reason` | 434, 446 |
 | components/media/Deck.tsx | `episode-deck-open` | 228, 297 |
 | components/media/EpisodePhotoGrid.tsx | `episode-photo-grid` | 29, 38 |
-| components/media/SeriesDetail.tsx | `episode-source-fingerprint` | 3106, 3231 |
-| components/media/SeriesDetail.tsx | `episode-source-quality` | 3115, 3239 |
-| components/media/SeriesDetail.tsx | `episode-source-origin` | 3125, 3249 |
-| components/media/SeriesDetail.tsx | `episode-source-path` | 3159, 3284 |
-| components/media/SeriesDetail.tsx | `episode-source-origin-detail` | 3165, 3288 |
-| components/media/SeriesDetail.tsx | `episode-source-jump-tg` | 3186, 3326 |
-| components/media/SeriesDetail.tsx | `episode-source-view-tg` | 3198, 3338 |
+| components/media/SeriesDetail.tsx | `episode-source-fingerprint` | 3117, 3242 |
+| components/media/SeriesDetail.tsx | `episode-source-quality` | 3126, 3250 |
+| components/media/SeriesDetail.tsx | `episode-source-origin` | 3136, 3260 |
+| components/media/SeriesDetail.tsx | `episode-source-path` | 3170, 3295 |
+| components/media/SeriesDetail.tsx | `episode-source-origin-detail` | 3176, 3299 |
+| components/media/SeriesDetail.tsx | `episode-source-jump-tg` | 3197, 3337 |
+| components/media/SeriesDetail.tsx | `episode-source-view-tg` | 3209, 3349 |
 | components/media/SeriesHero.tsx | `series-desc-edit` | 236, 248 |
 | components/media/VideoPlayer.tsx | `player-decode-error` | 2531, 2543, 2564 |
-| components/MediaLibraryPanel.tsx | `media-backend-retry` | 1958, 2028 |
-| components/TgPanel.tsx | `bubble-open-system` | 4192, 4213 |
-| components/TgPanel.tsx | `album-cover-count` | 4952, 4987 |
+| components/MediaLibraryPanel.tsx | `media-backend-retry` | 1956, 2026 |
+| components/TgPanel.tsx | `bubble-open-system` | 4246, 4267 |
+| components/TgPanel.tsx | `album-cover-count` | 5008, 5043 |
 | domains/download/IngestDetailSheet.tsx | `ingest-sheet-entry-kind` | 710, 717 |
 | domains/download/IngestGroupRow.tsx | `ingest-group-bytes` | 289, 295 |
 | shell/Sidebar.tsx | `nav-files` | 233, 243 |

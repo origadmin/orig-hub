@@ -59,7 +59,6 @@ import { ExportPreviewDialog } from './media/ExportPreviewDialog'
 import { OrganizeWizard } from './media/OrganizeWizard'
 import { DedupeDialog } from './media/DedupeDialog'
 import { ItemEditDialog } from './media/ItemEditDialog'
-import { Tag } from 'lucide-react'
 import { ItemDetailDialog } from './media/ItemDetailDialog'
 import {
   isRawFileName,
@@ -467,11 +466,37 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 本地 `search` state 已删 —— 两棵子树各存一份必漂移。
    */
   const search = useFilesSearch((s) => s.committed)
+  /**
+   * BUG-728（用户 2026-11-03 第 6 条）：「媒体库过滤功能实现不对. 输入框应该在顶部标题栏,
+   * 过滤应该分为普通文字过滤,#标签过滤.」
+   *
+   * 标题栏那**一个**输入框（`FilesGlobalSearch`）承担两种过滤，靠前缀区分：
+   *   · `#关键词` ⇒ 按**标签名**过滤剧集（含该标签的那些）；
+   *   · 其它文字 ⇒ 按**剧集标题**过滤。
+   *
+   * 为什么用前缀而不是两个输入框：标题栏中槽只有一个位置（BUG-400 的三列网格，
+   * 左右各 `1fr` 才让中槽真居中），塞两个框会把标题挤掉；而 `#` 本来就是标签的
+   * 书写方式（TagToken 也是这么显示的），用户不必学新语法。
+   *
+   * 过滤在**本地**做（`series` 已在手）：文字过滤不必往返后端；`#` 过滤也**不改**
+   * `activeTagId` —— 那是「点 chip 选中」的独立维度，两者可以叠加（先点标签再搜文字）。
+   */
+  const wallQuery = view === 'series' ? search.trim() : ''
+  const wallTagQuery = wallQuery.startsWith('#') ? wallQuery.slice(1).trim().toLowerCase() : ''
+  const wallTextQuery = wallQuery.startsWith('#') ? '' : wallQuery.toLowerCase()
+  const wallSeries = useMemo(() => {
+    if (!wallQuery) return series
+    if (wallTagQuery) {
+      return series.filter((s) =>
+        (s.tags ?? []).some((tag) => tag.name.toLowerCase().includes(wallTagQuery)),
+      )
+    }
+    return series.filter((s) => (s.title ?? '').toLowerCase().includes(wallTextQuery))
+  }, [series, wallQuery, wallTagQuery, wallTextQuery])
   const [sort, setSort] = useState<'recent' | 'oldest' | 'title' | 'duration' | 'size'>('recent')
   /* 左栏标签区（BUG-259）：默认收起 —— 只显示片数最多的 RAIL_TAG_LIMIT 个；
      展开后显示全部并出现过滤框。 */
   const [tagExpanded, setTagExpanded] = useState(false)
-  const [tagFilter, setTagFilter] = useState('')
 
   /**
    * 侧栏分类（6 类）→ 资料库 kind（4 值）的映射。
@@ -1462,7 +1487,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   // BUG-131：`activeTagId` 对 series 视图同样生效（`loadSeries` 消费它），故不加视图条件；
   // `search` 只在 items 视图真正参与过滤 ——
   // 否则 series 视图会呈现「已过滤」的假象（显示「清除筛选」却没有过滤发生）。
-  const filterActive = activeTagId !== null || (view === 'items' && search.trim() !== '')
+  /* BUG-728：搜索对**所有**列表视图生效（items 走后端 `?q=`，series 走本地过滤），
+     故空态里的「清除过滤」判据不再限定 items。 */
+  const filterActive = activeTagId !== null || search.trim() !== ''
 
   /**
    * 路径 → 稳定负 id（FNV-1a 取正后取负）。
@@ -1799,34 +1826,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         */}
         {view === "series" && series.length > 0 && (
           <>
-                    <div className="flex items-center gap-2 px-2 pt-3">
-                      {/* BUG-405 修正：原设计「标签」文字 + 撑满长输入框是**两个组件**，且输入框
-                          flex-1 过长。改为单一紧凑 pill（与标题栏搜索框同一视觉语言：圆角描边 + 图标
-                          前缀），标签用 Tag 图标作前缀、输入限宽 w-56 不再撑满、自带一键清空。 */}
-                      <div
-                        className="flex h-7 w-56 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-2/40 px-2"
-                        data-testid="media-tag-filter-wrap"
-                      >
-                        <Tag className="h-3.5 w-3.5 shrink-0 text-muted" />
-                        <input
-                          data-testid="media-tag-filter"
-                          value={tagFilter}
-                          onChange={(e) => setTagFilter(e.target.value)}
-                          placeholder={t('media.tag.filterPlaceholder')}
-                          className="h-full min-w-0 flex-1 bg-transparent text-[11px] text-fg-strong outline-none placeholder:text-muted"
-                        />
-                        {tagFilter ? (
-                          <button
-                            type="button"
-                            onClick={() => setTagFilter('')}
-                            aria-label={t('media.clearFilter')}
-                            className="shrink-0 rounded px-1 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-strong"
-                          >
-                            x
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
                     <div className="mt-1 flex flex-wrap gap-1 px-1" data-testid="media-tag-list">
                       {(() => {
                         /*
@@ -1857,17 +1856,17 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                         if (visible.length === 0) {
                           return <p className="px-1 text-[10px] text-muted">—</p>
                         }
-                        const q = tagFilter.trim().toLowerCase()
-                        const searched = q
-                          ? visible.filter(({ tag }) => tag.name.toLowerCase().includes(q))
-                          : visible
+                        /* BUG-728：chips 不再被一个独立的「过滤标签」框二次筛选 ——
+                           那个框已归标题栏，且语义改为过滤**内容**（文字 / #标签）。
+                           这里只需按片数排序后的全集。 */
+                        const searched = visible
                         /* BUG-259：收起态**截断**（只渲染片数最多的前 RAIL_TAG_LIMIT 个），
                            不是「限高 + 滚动」—— 左栏不允许出现任何滚动容器。展开态渲染全部；
                            **过滤生效时也渲染全部匹配**（BUG-304 / D18：筛选框在列表上方，
                            用户输入后若只看到前 N 个匹配，会以为「就这些」）。选中的标签
                            **永远渲染**，否则用户看不到自己在筛什么、也没有可点的取消入口
                            （同 BUG-068 的例外规则）。 */
-                        const shown = tagExpanded || q
+                        const shown = tagExpanded
                           ? searched
                           : searched
                               .slice(0, RAIL_TAG_LIMIT)
@@ -1912,7 +1911,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                     </div>
                     {/* BUG-259：收起态是**截断**（不是限高 + 滚动），所以必须给出「还有 N 个」
                         的可点出口 —— 否则被截掉的标签在界面上无从发现。
-                        BUG-304 / D18：过滤框已移到**列表上方**（常态可见），这里只剩展开/收起。 */}
+                        BUG-304 / D18：过滤框不再在这里。
+                        BUG-728：左栏那个标签过滤框**整块删掉** —— 标题栏那一个输入框
+                        （`#` 前缀 = 按标签名筛剧集）已覆盖它的全部用途，留着就是同一件事两个入口。 */}
                     {railTagTotal > RAIL_TAG_LIMIT || tagExpanded ? (
                       <div className="mt-1 flex items-center gap-1 px-1">
                         <button
@@ -1920,10 +1921,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                           data-testid="media-tag-toggle"
                           aria-expanded={tagExpanded}
                           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-accent transition-colors hover:bg-accent/10"
-                          onClick={() => {
-                            setTagExpanded((v) => !v)
-                            setTagFilter('')
-                          }}
+                          onClick={() => setTagExpanded((v) => !v)}
                         >
                           {tagExpanded
                             ? t('media.tag.collapse')
@@ -2112,7 +2110,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
              * 勾选视口外/下方的卡片后向上浏览时就随内容滚出视野，动作不可达。
              * 现在浮在内容区底部（见下方 `series-selection-bar`）。
              */}
-            {series.length === 0 ? (
+            {wallSeries.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 py-20">
                 {filterActive ? (
                   <>
@@ -2137,7 +2135,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               </div>
             ) : (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
-                {series.map((s) => (
+                {wallSeries.map((s) => (
                   <SeriesCard
                     key={s.id}
                     series={s}
@@ -2302,7 +2300,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           >
             {/* BUG-393：全选/全不选并入标准组件（与下载域、items 同形）。 */}
             <SelectAllButtons
-              onSelectAll={() => setSelectedSeries(new Set(series.map((s) => s.id)))}
+              onSelectAll={() => setSelectedSeries(new Set(wallSeries.map((s) => s.id)))}
               onSelectNone={clearSeriesSelection}
               allLabel={t('media.selectAll')}
               noneLabel={t('media.selectNone')}
