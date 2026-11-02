@@ -277,6 +277,14 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/series/:id/manifest",
             get(get_series_manifest),
         )
+        // BUG-730：换主图「其他图片」层的候选 —— 只出**图**（photo），带上「这张图在
+        // 别处属于哪部剧」，并排除本剧自己用过的、以及没有字节的（后者永远点不动）。
+        // 不能复用 `/api/media/items?kind=photo`：那里 `seriesId` 只从 `media_episode`
+        // 派生，图片的 `seriesId` 恒为 NULL ⇒ 前端「不是本剧」的过滤形同虚设。
+        .route(
+            "/api/media/series/:id/cover-candidates",
+            get(list_cover_candidates),
+        )
         // D22-A⑥：人工**拆剧** —— 把同一部剧里被误并进来的条目移到新剧集。
         // 组键统一后「同频道同名幂等同一部」，误并的出口只有这一个（不做自动冲突弹窗）。
         .route(
@@ -9086,8 +9094,11 @@ struct DedupeReq {
 
 /// `POST /api/media/series/:id/normalize` — 剧集「整理」（BUG-704）。
 ///
-/// 三件事：① 把 `origin_episode_no` 指向已有集号的错编集并回去（BUG-702 修复前
-/// 合并留下的 8、9 就是这一类）；② 集标题统一为 `<剧名> EPnn`；③ 路径异常只报告。
+/// 两件事：① 集标题统一为 `<剧名> EPnn`；② 路径异常只报告。
+///
+/// BUG-729：原先还有「把 `origin_episode_no` 指向已有集号的错编集并回去」—— 用户
+/// 2026-11-03 判定那是**事实错误**（没有任何数据源说那些集是错的），整条规则已删除。
+/// 报告里的 `merged` 恒为空数组（字段保留只为接口契约）。
 ///
 /// 用户 2026-11-02：「管理的基础需求就是文件归类、管理」—— 这是基础动作，不是可选项。
 /// 预览与真写是**两个请求**：界面先拿计划给用户看，确认后再 `apply: true`。
@@ -9103,13 +9114,35 @@ async fn normalize_media_series(
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     if req.apply {
         st.push_log(format!(
-            "/api/media/series/{id}/normalize: 归并 {} 集，改标题 {} 条，路径异常 {} 条",
-            report.merged.len(),
+            "/api/media/series/{id}/normalize: 改标题 {} 条，路径异常 {} 条",
             report.titles.len(),
             report.paths.len()
         ));
     }
     Ok(Json(serde_json::to_value(&report).unwrap_or_default()))
+}
+
+/// 换主图候选查询参数（BUG-730）。
+#[derive(Deserialize)]
+struct CoverCandidateQuery {
+    limit: Option<i64>,
+}
+
+/// `GET /api/media/series/:id/cover-candidates` — 换主图「其他图片」层的候选（BUG-730）。
+///
+/// 只出图、只出**能显示**的图，并带上归属（哪部剧用过它）。`limit` 是查询上限，
+/// 过滤掉无字节的条目后可能少于它 —— 如实返回，不拿空白卡凑数。
+async fn list_cover_candidates(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Query(q): Query<CoverCandidateQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let items = st
+        .store
+        .cover_pick_candidates(id, q.limit.unwrap_or(300))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(serde_json::json!({ "items": items })))
 }
 
 /// 合并请求体：把源剧集的**全部分集**并入路径上的剧集。

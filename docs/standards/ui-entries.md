@@ -82,14 +82,12 @@
 | `tg-filter-edit-keyword` | 规则的匹配关键词 | 弹窗 · 输入 | 改它 ⇒ 命中集合换一批，保存后必须重拉列表（不得沿用旧数） |
 | `tg-filter-edit-hint` | 改动的后果说明（文字） | 弹窗 | 只陈述已实现后果：改名不动命中、改词重算命中；无动作 |
 | `tg-filter-edit-save` | 保存本次编辑 | 弹窗 · 主按钮 | 只在有改动时可用；撞车（409）走错误条，不静默合并两条规则 |
-| `series-normalize` | 整部剧的结构（集号归并 + 集标题） | 剧集详情 · 动作组 | 受体是剧集结构，不是某条内容的字节；必须先预览再应用 |
+| `series-normalize` | 整部剧的结构（集标题统一 + 路径异常报告） | 剧集详情 · 动作组 | 受体是剧集结构，不是某条内容的字节；必须先预览再应用。**不归并**（BUG-729） |
 | `series-normalize-dialog` | 整理的计划与确认 | 弹窗 | 预览（dry-run）与真写是两次请求；打开时只算计划 |
 | `series-normalize-loading` | 预览计算中（文字） | 弹窗 | 只陈述状态，无动作 |
 | `series-normalize-error` | 预览/应用的失败原因 | 弹窗 | 如实报错，不假装成功 |
-| `series-normalize-empty` | 无需整理的空态 | 弹窗 | 全部为 0 时才出现；有任一项改动即不出现 |
-| `series-normalize-plan` | 整理计划（三条列表的容器） | 弹窗 · 计划 | 只读；`data-count` 逐段可核 |
-| `series-normalize-merged` | 要归并的集（计数） | 弹窗 · 计划段 | `data-count` = 归并条数；归并会把多余集降为备用源 |
-| `series-normalize-merged-row` | 单条归并（第 X 集 → 并回第 Y 集） | 弹窗 · 计划行 | 只读；集号取自 `origin_episode_no` 与同季已有槽位 |
+| `series-normalize-empty` | 无需整理的空态 | 弹窗 | 标题与路径都为空时才出现；有任一项改动即不出现 |
+| `series-normalize-plan` | 整理计划（两段列表的容器） | 弹窗 · 计划 | 只读；`data-count` 逐段可核。**没有「归并」段**（BUG-729 整条删除） |
 | `series-normalize-titles` | 要统一的集标题（计数） | 弹窗 · 计划段 | `data-count` = 改标题条数；标准形 `<剧名> EPnn` |
 | `series-normalize-title-row` | 单条标题改动（前 → 后） | 弹窗 · 计划行 | 只读；完整文本进 `title`，行内截断 |
 | `series-normalize-paths` | 路径异常（计数） | 弹窗 · 计划段 | **只报告不搬字节**：改路径 = 搬文件，必须单独一步（BUG-421） |

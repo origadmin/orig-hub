@@ -2830,14 +2830,15 @@ pub struct MergeReport {
 
 /// 一部剧「整理」的结果（BUG-704）。
 ///
-/// `apply=false` 时是**计划**（dry-run）：三条列表就是「将会改什么」，一行不写库。
+/// `apply=false` 时是**计划**（dry-run）：列表就是「将会改什么」，一行不写库。
 /// 连点两次，第二次必须全部为空（幂等）。
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NormalizeReport {
     /// 本次是「真写」还是「只算计划」。
     pub applied: bool,
-    /// 错编的集归并回本集号（BUG-702 修复前合并留下的 8、9 属于这一类）。
+    /// **恒为空数组**（BUG-729：归并规则整条删除，见 [`Store::normalize_series`]）。
+    /// 字段保留只为接口契约 —— 删掉会让老前端解析失败。
     pub merged: Vec<NormalizeMerge>,
     /// 集标题统一为 `<剧名> EPnn`。
     pub titles: Vec<NormalizeTitle>,
@@ -2845,7 +2846,7 @@ pub struct NormalizeReport {
     pub paths: Vec<NormalizePath>,
 }
 
-/// 一条「归并」计划：把 `fromEpisodeNo` 那集并回 `intoEpisodeNo`。
+/// 一条「归并」计划（BUG-729 起**不再产生**，仅为接口契约保留，见 [`NormalizeReport::merged`]）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NormalizeMerge {
@@ -2875,6 +2876,22 @@ pub struct NormalizePath {
     pub episode_no: i64,
     /// `missing` 没有文件 / `absolute` 非库内规范形式 / `ok`。
     pub status: String,
+}
+
+/// 换主图「其他图片」层的一条候选（BUG-730，见 [`Store::cover_pick_candidates`]）。
+///
+/// **它是一张图，不是一集**：`owner*` 只是「这张图在别处被谁用过」，用来让用户认出
+/// 它来自哪部剧；散图（没挂到任何分集）三个字段全 `null`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverPickCandidate {
+    pub item_id: i64,
+    /// 图片条目自己的标题（只作悬浮提示，**不当卡片主文案** —— 它常是消息正文或
+    /// 集名，直接显示就会被读成「其他集」，正是 BUG-730 的观感来源）。
+    pub title: String,
+    pub owner_series_id: Option<i64>,
+    pub owner_series_title: Option<String>,
+    pub owner_episode_no: Option<i64>,
 }
 
 /// 一次「重复内容清理」的计划 / 结果（BUG-703）。
@@ -5553,6 +5570,92 @@ impl Store {
         }
     }
 
+    /// 换主图「其他图片」层的候选（BUG-730）。
+    ///
+    /// 用户 2026-11-03 第 2 条：「**其他图片显示的应该是其他图片,不是其他集!**」——
+    /// 旧实现拿 `list_media_items` 的 `seriesId` 做「不是本剧」的过滤，而那个字段
+    /// **只从 `media_episode`（分集主条目）派生**；图片挂在 `media_episode_image` 上，
+    /// 于是**任何一张图的 `seriesId` 都是 NULL**，`NULL !== 本剧 id` 恒真 ⇒ 那一层
+    /// 实际是「全库所有图片」（活库 319 张），标签还只能退回条目标题（读起来像集名）。
+    ///
+    /// 本查询的归属口径：一张图属于哪部剧 = `media_episode_image → media_episode →
+    /// media_series`（按季/集号取第一条）；没有归属的（散图）`ownerSeriesId` 为 `null`。
+    ///
+    /// 三条硬约束：
+    /// 1. **只出图**（`kind = 'photo'`）—— 「集」永远不是候选（BUG-709 C5）；
+    /// 2. **排除本剧自己用过的图**（任一分集的挂图 / 本剧分集主条目）—— 它们在
+    ///    「本剧」层按集已经能选到，出现在「其他」层就是同一个东西两个入口；
+    /// 3. **排除没有字节的**（磁盘上不存在 / 从没落盘）—— 选了当封面只会得到一片空白，
+    ///    而且 `/thumb`、`/raw` 都必然 404，界面上就是「一张永远点不动的卡」。
+    ///    活库实测（2026-11-03）：319 张图里 **169 张没有 `file_path`**，正是用户
+    ///    报「点击无效」的物理来源。
+    ///
+    /// 因为要逐条探磁盘，`limit` 是**查询上限**，过滤后可能少于它（如实返回）。
+    pub async fn cover_pick_candidates(
+        &self,
+        series_id: i64,
+        limit: i64,
+    ) -> libsql::Result<Vec<CoverPickCandidate>> {
+        let limit = limit.clamp(1, 500);
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT i.id, COALESCE(i.title, ''), i.file_path,
+                        (SELECT s.id FROM media_episode_image im
+                           JOIN media_episode e ON e.id = im.episode_id
+                           JOIN media_series s ON s.id = e.series_id
+                          WHERE im.item_id = i.id
+                          ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1) AS owner_sid,
+                        (SELECT s.title FROM media_episode_image im
+                           JOIN media_episode e ON e.id = im.episode_id
+                           JOIN media_series s ON s.id = e.series_id
+                          WHERE im.item_id = i.id
+                          ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1) AS owner_title,
+                        (SELECT e.episode_no FROM media_episode_image im
+                           JOIN media_episode e ON e.id = im.episode_id
+                          WHERE im.item_id = i.id
+                          ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1) AS owner_no
+                   FROM media_item i
+                  WHERE i.kind = 'photo'
+                    AND NOT EXISTS (SELECT 1 FROM media_episode_image im2
+                                      JOIN media_episode e2 ON e2.id = im2.episode_id
+                                     WHERE im2.item_id = i.id AND e2.series_id = ?1)
+                    AND NOT EXISTS (SELECT 1 FROM media_episode e3
+                                     WHERE e3.item_id = i.id AND e3.series_id = ?1)
+                  ORDER BY i.added_at DESC, i.id DESC
+                  LIMIT ?2",
+            )
+            .await?;
+        let mut rows = stmt.query(params![series_id, limit]).await?;
+        let mut raw: Vec<(i64, String, Option<String>, Option<i64>, Option<String>, Option<i64>)> =
+            Vec::new();
+        while let Some(r) = rows.next().await? {
+            raw.push((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?));
+        }
+        drop(rows);
+
+        let lib_root = self.library_root().await;
+        let mut out = Vec::new();
+        for (item_id, title, file_path, owner_sid, owner_title, owner_no) in raw {
+            // 约束③：没有字节的图不能当封面（选了是一片空白，卡片也永远点不动）。
+            let Some(p) = file_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) else {
+                continue;
+            };
+            let abs = crate::cache::resolve_item_path(&lib_root, p);
+            if probe_cached_bytes(&abs.to_string_lossy()).await != BytesPresence::Present {
+                continue;
+            }
+            out.push(CoverPickCandidate {
+                item_id,
+                title,
+                owner_series_id: owner_sid,
+                owner_series_title: owner_title,
+                owner_episode_no: owner_no,
+            });
+        }
+        Ok(out)
+    }
+
     /// 更新剧集元数据。
     ///
     /// 每个可空字段都是**三态**（缺省 / 显式 null / 新值），`None` 一律表示
@@ -5650,16 +5753,43 @@ impl Store {
         Ok(rows.next().await?.is_some())
     }
 
-    /// 一部剧的「整理」：把错编的集并回去、统一集标题、报告路径异常（BUG-704）。
+    /// 一部剧的「整理」：统一集标题、报告路径异常（BUG-704；归并规则见下）。
     ///
     /// 用户 2026-11-02：「**管理的基础需求就是文件归类、管理**」—— 整理不是可选项。
     ///
-    /// 三条规则（标准见 `docs/bugs/BUG-704.md` §3）：
-    /// 1. **归并**：某集的 `origin_episode_no` 与同季已有的集号相同 ⇒ 它本来就是那一集
-    ///    （BUG-702 修复前被合并续编出来的 8、9 就是这种），并回去、降为备用源；
-    /// 2. **标题**：`<剧名> EPnn`（合集 `<剧名> EPnn-mm`；全剧只有一集则用剧名）；
-    /// 3. **路径**：只**报告**（`missing` / `absolute` / `ok`），一行不写 ——
+    /// ## BUG-729：**归并规则整条删除**（用户 2026-11-03 第 1 条）
+    ///
+    /// 原规则是：「某集的 `origin_episode_no` 与同季已有的集号相同 ⇒ 它本来就是那一集
+    /// （BUG-702 修复前被合并续编出来的 8、9 就是这种），并回去、降为备用源」。
+    ///
+    /// 用户判定这是**事实错误**，不是数据错误：
+    ///
+    /// > 「从来没有任何数据源说明,8,9是错误的. 所以整个整理逻辑完全是不符合逻辑的错误实现.」
+    ///
+    /// 活库实测（`store.db`，2026-11-03）证实用户是对的：
+    ///
+    /// | 剧 | 集 | `origin_episode_no` | `content_hash` | 与同号集的关系 |
+    /// | --- | --- | --- | --- | --- |
+    /// | 967 | 8 | 1 | `19df6a77…` | E1 是 `15a151cc…` —— **不同内容** |
+    /// | 967 | 9 | 2 | `16ec870b…` | E2 是 `3bd45c13…` —— **不同内容** |
+    /// | 485 | 5 / 6 | 1 / 2 | 各不相同 | 同上 |
+    ///
+    /// `origin_episode_no` 是**来源坐标**（这条内容在原来的那部剧里是第几集），
+    /// 不是「它应该排第几」。合并剧集（BUG-292）本来就会让二者不相等，把它读成
+    /// 「错编」等于**把用户主动做的合并当成脏数据回滚掉** —— 归并之后那两集的内容
+    /// 只剩一份（另一份降为备用源），是实打实的数据损失。
+    ///
+    /// 而且「错编」这个前提本身没有数据源：没有任何字段、任何事件说明 8、9 是错的。
+    /// 全库 `GROUP BY series_id, season, episode_no HAVING COUNT(*)>1` **零行**
+    /// （2026-11-03 实测）—— 连「同槽位重复」都不存在，归并从来没有正当触发条件。
+    ///
+    /// 现在只剩两条规则：
+    /// 1. **标题**：`<剧名> EPnn`（合集 `<剧名> EPnn-mm`；全剧只有一集则用剧名）；
+    /// 2. **路径**：只**报告**（`missing` / `absolute` / `ok`），一行不写 ——
     ///    改路径等于搬字节，必须单独一步（BUG-421 教训）。
+    ///
+    /// `merged` 字段保留在报告里（恒为空数组）—— 它是接口契约的一部分，
+    /// 删字段会让老前端解析失败；但要清楚：**这个能力已经不存在了**。
     ///
     /// `apply = false` 只算计划；`true` 才在事务里真写。重复调用必须收敛（第二次空计划）。
     pub async fn normalize_series(
@@ -5674,23 +5804,21 @@ impl Store {
             Some(r) => r.get(0)?,
             None => return Err(libsql::Error::QueryReturnedNoRows),
         };
+        // BUG-729：只取「整理真正要用的三样」—— 集号 / 集号终点 / 标题 / 落盘路径。
+        // `ep_id` / `kind` / `origin_episode_no` 原本只服务于归并，规则删除后一并去掉
+        // （留着就是「读一个不参与判断的字段」，下一个人会以为它在起什么作用）。
         struct Epi {
-            ep_id: i64,
             item_id: i64,
-            season: i64,
             no: i64,
             end: Option<i64>,
-            origin_no: Option<i64>,
             title: String,
-            kind: String,
             file_path: Option<String>,
         }
         let stmt = self
             .conn
             .prepare(
-                "SELECT e.id, e.item_id, e.season, e.episode_no, e.episode_no_end,
-                        e.origin_episode_no, COALESCE(i.title, ''), COALESCE(i.kind, ''),
-                        i.file_path
+                "SELECT e.item_id, e.episode_no, e.episode_no_end,
+                        COALESCE(i.title, ''), i.file_path
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -5701,59 +5829,24 @@ impl Store {
         let mut epis: Vec<Epi> = Vec::new();
         while let Some(r) = rows.next().await? {
             epis.push(Epi {
-                ep_id: r.get(0)?,
-                item_id: r.get(1)?,
-                season: r.get(2)?,
-                no: r.get(3)?,
-                end: r.get(4)?,
-                origin_no: r.get(5)?,
-                title: r.get(6)?,
-                kind: r.get(7)?,
-                file_path: r.get(8)?,
+                item_id: r.get(0)?,
+                no: r.get(1)?,
+                end: r.get(2)?,
+                title: r.get(3)?,
+                file_path: r.get(4)?,
             });
         }
         drop(rows);
 
-        // 单集槽位表：(季, 集号) → 该集（合集占多槽，不参与「同集号」判定）。
-        let mut slot: HashMap<(i64, i64), usize> = HashMap::new();
-        for (i, e) in epis.iter().enumerate() {
-            if e.end.unwrap_or(e.no) <= e.no {
-                slot.entry((e.season, e.no)).or_insert(i);
-            }
-        }
-
-        // ① 归并计划。只并「自己不是槽主、且来源集号另有其集」的那些。
-        let mut plan: Vec<(usize, usize)> = Vec::new(); // (loser idx, keeper idx)
-        let mut merged_into: HashSet<usize> = HashSet::new();
-        for (i, e) in epis.iter().enumerate() {
-            let Some(origin) = e.origin_no else { continue };
-            if origin == e.no {
-                continue;
-            }
-            let Some(&k) = slot.get(&(e.season, origin)) else {
-                continue;
-            };
-            if k == i || merged_into.contains(&k) {
-                continue;
-            }
-            merged_into.insert(i);
-            plan.push((i, k));
-        }
-
+        // BUG-729：归并计划整条删除 —— 见函数文档。「归并」没有任何可反驳的事实依据，
+        // 而且会把用户主动做的「合并剧集」当成脏数据回滚掉（活库 967/485 两例）。
         let total = epis.len();
         let mut report = NormalizeReport {
             applied: apply,
             ..Default::default()
         };
-        for (loser, keeper) in &plan {
-            report.merged.push(NormalizeMerge {
-                from_episode_no: epis[*loser].no,
-                into_episode_no: epis[*keeper].no,
-                item_id: epis[*loser].item_id,
-            });
-        }
 
-        // ② 标题计划（归并后仍保留的那些集）。归并只改「谁的标题算数」，不改剧名。
+        // ① 标题计划。
         let desired_title = |e: &Epi| -> String {
             if total <= 1 {
                 return series_title.trim().to_string();
@@ -5767,10 +5860,7 @@ impl Store {
         // `media_item.title`，`media_episode` 只存槽位），不能再按集号二次查一遍
         // （同一季里集号唯一，但合集与单集混排时按集号找会错位）。
         let mut title_plan: Vec<(i64, String)> = Vec::new(); // (item_id, after)
-        for (i, e) in epis.iter().enumerate() {
-            if merged_into.contains(&i) {
-                continue;
-            }
+        for e in epis.iter() {
             let want = desired_title(e);
             if want != e.title {
                 report.titles.push(NormalizeTitle {
@@ -5782,11 +5872,8 @@ impl Store {
             }
         }
 
-        // ③ 路径报告（只读，不写）。
-        for (i, e) in epis.iter().enumerate() {
-            if merged_into.contains(&i) {
-                continue;
-            }
+        // ② 路径报告（只读，不写）。
+        for e in epis.iter() {
             let status = match e.file_path.as_deref().map(str::trim) {
                 None | Some("") => "missing",
                 Some(p) if p.len() > 1 && p.as_bytes()[1] == b':' => "absolute",
@@ -5800,61 +5887,15 @@ impl Store {
             }
         }
 
-        if !apply || (report.merged.is_empty() && report.titles.is_empty()) {
+        // BUG-729：判空只看 `titles`。`merged` 恒空（规则已删），把它写进条件会让
+        // 「只有路径异常」的情况永远提前返回 —— 那个判断本来就只服务于归并。
+        if !apply || report.titles.is_empty() {
             return Ok(report);
         }
 
         // ── 真写：一个事务，失败整体回滚 ──
         self.conn.execute("BEGIN IMMEDIATE", ()).await?;
         let outcome: libsql::Result<()> = async {
-            // 各集挂的备用源 / 挂图（归并时随集搬走）。
-            let mut alt_videos: HashMap<i64, Vec<i64>> = HashMap::new();
-            let stmt = self
-                .conn
-                .prepare(
-                    "SELECT episode_id, item_id FROM media_episode_source
-                      WHERE episode_id IN (SELECT id FROM media_episode WHERE series_id = ?1)
-                      ORDER BY id ASC",
-                )
-                .await?;
-            let mut rows = stmt.query(params![series_id]).await?;
-            while let Some(r) = rows.next().await? {
-                alt_videos
-                    .entry(r.get::<i64>(0)?)
-                    .or_default()
-                    .push(r.get(1)?);
-            }
-            drop(rows);
-            let mut alt_images: HashMap<i64, Vec<i64>> = HashMap::new();
-            let stmt = self
-                .conn
-                .prepare(
-                    "SELECT im.episode_id, im.item_id FROM media_episode_image im
-                      WHERE im.episode_id IN (SELECT id FROM media_episode WHERE series_id = ?1)
-                      ORDER BY im.sort_no ASC, im.item_id ASC",
-                )
-                .await?;
-            let mut rows = stmt.query(params![series_id]).await?;
-            while let Some(r) = rows.next().await? {
-                alt_images
-                    .entry(r.get::<i64>(0)?)
-                    .or_default()
-                    .push(r.get(1)?);
-            }
-            drop(rows);
-
-            for (loser, keeper) in &plan {
-                let (l, k) = (&epis[*loser], &epis[*keeper]);
-                // 子项先随集搬走（否则删行时一起没了）。
-                self.merge_carry_children(l.ep_id, k.ep_id, &alt_videos, &alt_images)
-                    .await?;
-                // 内容降为该集的备用源 / 挂图。
-                self.merge_attach_same_episode(k.ep_id, l.item_id, Some(l.kind.as_str()))
-                    .await?;
-                self.conn
-                    .execute("DELETE FROM media_episode WHERE id = ?1", params![l.ep_id])
-                    .await?;
-            }
             // 标题统一：改的是**条目标题**（集标题的真源），不是剧名。
             for (item_id, after) in &title_plan {
                 self.conn
@@ -14602,16 +14643,19 @@ mod tests {
         );
     }
 
-    /// **BUG-704 整理**：把 BUG-702 修复前留下的错编集并回去、统一集标题、可重复执行。
+    /// **BUG-729 整理**：只统一集标题，**永不归并**。
     ///
-    /// 场景照抄用户实测数据：剧集「为母则淫」1~7 集，另有两条被续编成 8、9 的条目
-    /// （`origin_episode_no` = 1 / 2）。
+    /// 用户 2026-11-03：「从来没有任何数据源说明,8,9是错误的. 所以整个整理逻辑
+    /// 完全是不符合逻辑的错误实现.」—— 本用例把这条裁定钉成判据。
     ///
-    /// 反向证伪：不做归并只改标题 ⇒ `episodes.len()` 仍是 9、第 8/9 集仍在 ⇒ FAIL；
-    /// 不幂等（第二次仍报 2 条归并）⇒ FAIL。
+    /// 场景照抄活库：剧集「为母则淫」1~7 集，另有两条被合并续编成 8、9 的条目
+    /// （`origin_episode_no` = 1 / 2，内容与 E1/E2 **不同**）。
+    ///
+    /// 反向证伪（这是本用例存在的理由）：只要整理把 8、9 并回 1、2
+    /// ⇒ `episodes.len()` 变 7、`sources` 非空 ⇒ FAIL。
     #[tokio::test]
-    async fn normalize_series_folds_misnumbered_episodes_and_unifies_titles() {
-        let path = tmp_db("bug704_normalize");
+    async fn normalize_series_unifies_titles_and_never_merges() {
+        let path = tmp_db("bug729_normalize_no_merge");
         let s = Store::open(&path).await.unwrap();
         let sid = s
             .create_series("为母则淫", None, "series", None, None)
@@ -14633,7 +14677,7 @@ mod tests {
                 .unwrap();
             let _ = s.add_episode(sid, item, 1, n).await.unwrap();
         }
-        // 两条被续编成 8、9 的「同一集的另一版本」：origin_episode_no 指向 1、2。
+        // 两条被合并续编成 8、9 的条目：origin_episode_no 指向 1、2。
         let mut strays = Vec::new();
         for (slot, origin) in [(8_i64, 1_i64), (9, 2)] {
             let item = s
@@ -14664,8 +14708,11 @@ mod tests {
         // ① 预览：只算计划，一行不写。
         let plan = s.normalize_series(sid, false).await.unwrap();
         assert!(!plan.applied);
-        assert_eq!(plan.merged.len(), 2, "8、9 两集都要并回去");
-        assert_eq!(plan.titles.len(), 7, "七集标题都要改（原先是「为母则淫1」这种）");
+        assert!(
+            plan.merged.is_empty(),
+            "归并能力已删除：`origin_episode_no` 是来源坐标，不是「错编」的证据"
+        );
+        assert_eq!(plan.titles.len(), 9, "九集标题都要改（含 8、9 两条）");
         let after_preview = s.get_series(sid).await.unwrap().unwrap();
         assert_eq!(after_preview.episodes.len(), 9, "预览不得改库");
         assert_eq!(
@@ -14674,32 +14721,25 @@ mod tests {
             "预览不得改标题"
         );
 
-        // ② 真写。
+        // ② 真写：只有标题变，集数与归属一字不动。
         let done = s.normalize_series(sid, true).await.unwrap();
         assert!(done.applied);
+        assert!(done.merged.is_empty(), "真写也不得报归并");
         let after = s.get_series(sid).await.unwrap().unwrap();
-        assert_eq!(after.episodes.len(), 7, "9 集收敛成 7 集");
+        assert_eq!(after.episodes.len(), 9, "9 集就是 9 集 —— 不许收敛成 7 集");
         assert_eq!(
             after.episodes.iter().map(|e| e.episode_no).collect::<Vec<_>>(),
-            vec![1, 2, 3, 4, 5, 6, 7]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
         );
-        assert_eq!(
-            after.episodes[0]
-                .sources
-                .iter()
-                .map(|x| x.item_id)
-                .collect::<Vec<_>>(),
-            vec![strays[0]],
-            "第 8 集（原 EP1）降为第 1 集的备用源"
+        assert_eq!(after.episodes[7].item_id, strays[0], "第 8 集仍是自己那条内容");
+        assert_eq!(after.episodes[8].item_id, strays[1], "第 9 集仍是自己那条内容");
+        assert!(
+            after.episodes[0].sources.is_empty(),
+            "不得把第 8 集降成第 1 集的备用源（那是数据损失）"
         );
-        assert_eq!(
-            after.episodes[1]
-                .sources
-                .iter()
-                .map(|x| x.item_id)
-                .collect::<Vec<_>>(),
-            vec![strays[1]],
-            "第 9 集（原 EP2）降为第 2 集的备用源"
+        assert!(
+            after.episodes[1].sources.is_empty(),
+            "不得把第 9 集降成第 2 集的备用源（那是数据损失）"
         );
         assert_eq!(
             after.episodes[0].title.as_deref(),
@@ -14707,11 +14747,112 @@ mod tests {
             "标题统一为「剧名 EPnn」"
         );
         assert_eq!(after.episodes[6].title.as_deref(), Some("为母则淫 EP07"));
+        assert_eq!(after.episodes[8].title.as_deref(), Some("为母则淫 EP09"));
 
         // ③ 幂等：再来一次，计划必须为空。
         let again = s.normalize_series(sid, true).await.unwrap();
-        assert!(again.merged.is_empty(), "第二次不得再报归并");
+        assert!(again.merged.is_empty(), "第二次不得报归并");
         assert!(again.titles.is_empty(), "第二次不得再报改标题");
+    }
+
+    /// **BUG-730 换主图「其他图片」层**：只出图、只出**能显示**的图、并带上归属。
+    ///
+    /// 用户 2026-11-03 第 2 条：「其他图片显示的应该是其他图片,不是其他集! 显示的是所有图片」。
+    ///
+    /// 反向证伪（这是本用例存在的理由）：若仍按 `media_item.series_id` 过滤「不是本剧」，
+    /// 那个字段对图片恒为 `NULL` ⇒ 本剧的图与无字节的图都会留在候选里 ⇒ 断言 FAIL。
+    #[tokio::test]
+    async fn cover_pick_candidates_excludes_own_and_byteless_images() {
+        let path = tmp_db("bug730_cover_candidates");
+        let s = Store::open(&path).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("orig_bug730_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("good.png");
+        std::fs::write(&good, b"bytes").unwrap();
+        let good_path = good.to_string_lossy().to_string();
+
+        // 本剧 A：一集 + 一张挂图（必须**不**出现在「其他图片」里）。
+        let a = s.create_series("剧A", None, "series", None, None).await.unwrap();
+        let a_video = s
+            .upsert_media_item("tg", "a:1", "剧A1", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let a_ep = s.add_episode(a, a_video, 1, 1).await.unwrap();
+        let a_img = s
+            .upsert_media_item("tg", "a:img", "剧A的图", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET file_path = ?1 WHERE id = ?2",
+                params![good_path.clone(), a_img],
+            )
+            .await
+            .unwrap();
+        assert!(s.add_episode_image(a_ep, a_img).await.unwrap());
+
+        // 别的剧 B：一集 + 一张挂图（必须出现，且归属 B 的第 2 集）。
+        let b = s.create_series("剧B", None, "series", None, None).await.unwrap();
+        let b_video = s
+            .upsert_media_item("tg", "b:2", "剧B2", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let b_ep = s.add_episode(b, b_video, 1, 2).await.unwrap();
+        let b_img = s
+            .upsert_media_item("tg", "b:img", "剧B的图", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET file_path = ?1 WHERE id = ?2",
+                params![good_path.clone(), b_img],
+            )
+            .await
+            .unwrap();
+        assert!(s.add_episode_image(b_ep, b_img).await.unwrap());
+
+        // 散图（有字节、没挂任何分集）。
+        let loose = s
+            .upsert_media_item("tg", "loose:1", "散图标题", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET file_path = ?1 WHERE id = ?2",
+                params![good_path.clone(), loose],
+            )
+            .await
+            .unwrap();
+
+        // 无字节的图（从没落盘）：`/thumb`、`/raw` 都必然 404 ⇒ 选了当封面是一片空白。
+        let no_bytes = s
+            .upsert_media_item("tg", "nb:1", "没字节的图", "photo", None, None, None, None)
+            .await
+            .unwrap();
+
+        let cands = s.cover_pick_candidates(a, 300).await.unwrap();
+        let ids: Vec<i64> = cands.iter().map(|c| c.item_id).collect();
+        assert!(
+            !ids.contains(&a_img),
+            "本剧自己用过的图不得出现在「其他图片」层（本剧层按集能选到）"
+        );
+        assert!(
+            !ids.contains(&no_bytes),
+            "没有字节的图不得出现 —— 它当封面是空白，卡片也永远点不动（用户报的「点击无效」）"
+        );
+        assert!(ids.contains(&b_img), "别的剧的图必须能选");
+        assert!(ids.contains(&loose), "散图必须能选");
+
+        let got_b = cands.iter().find(|c| c.item_id == b_img).unwrap();
+        assert_eq!(got_b.owner_series_id, Some(b), "归属必须是**别的剧**，不是本剧");
+        assert_eq!(got_b.owner_series_title.as_deref(), Some("剧B"));
+        assert_eq!(got_b.owner_episode_no, Some(2), "归属集号来自挂它的那一集");
+
+        let got_l = cands.iter().find(|c| c.item_id == loose).unwrap();
+        assert_eq!(got_l.owner_series_id, None, "散图没有归属（界面写「散图」）");
+        assert_eq!(got_l.title, "散图标题", "条目标题只作悬浮提示，不当卡片主文案");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// **BUG-703 去重清理**：同一集挂多份同内容 ⇒ 收敛成一份；跨集同内容只报告。

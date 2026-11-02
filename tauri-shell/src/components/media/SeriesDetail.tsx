@@ -28,6 +28,7 @@ import type {
   MouseEvent as ReactMouseEvent,
 } from 'react'
 import type {
+  CoverPickCandidate,
   MediaEpisode,
   MediaItem,
   MediaSeriesDetail,
@@ -156,6 +157,7 @@ function SeriesFact(props: { label: string; value: string | number; mono?: boole
 import {
   attachEpisodeSource,
   fetchItemFormat,
+  listCoverCandidates,
   listMediaItems,
   mediaThumbUrl,
   patchEpisode,
@@ -405,17 +407,30 @@ export function SeriesDetail(props: {
    * BUG-717（用户 2026-11-02 第 3 条）：「换图的其他剧集（不分类）和管理路径是一类,
    * 当前分类错误」——原实现把同一批图片按**路径属性**拆成「其他剧集（不分类）」与
    * 「管理路径」两层，用户裁定这两层是**同一类**（都只是「不在本剧的图」），
-   * 路径不是分类维度。现在只剩一层，筛选条件 = 不在本剧 + 本剧没用过。
+   * 路径不是分类维度。现在只剩一层。
+   *
+   * BUG-730（用户 2026-11-03 第 2 条）：「其他图片显示的应该是其他图片,不是其他集!
+   * 显示的是所有图片」——旧实现拿 `listMediaItems` 的 `seriesId` 过滤「不是本剧」，
+   * 而图片的 `seriesId` 恒为 `null`（该字段只从 `media_episode` 派生，图片挂在
+   * `media_episode_image` 上）⇒ 过滤形同虚设，那一层其实是**全库 319 张图**，
+   * 标签还只能退回条目标题（读起来像集名）。现在改由服务端
+   * `cover-candidates` 给候选：只出图、只出能显示的图、并带上「这张图属于哪部剧」。
    */
   const [pickLayer, setPickLayer] = useState<'series' | 'others'>('series')
-  /** 「其他图片」层的条目（懒加载，切到该层才取一次） */
-  const [pickPool, setPickPool] = useState<MediaItem[] | null>(null)
+  /** 「其他图片」层的候选（懒加载，切到该层才取一次） */
+  const [pickPool, setPickPool] = useState<CoverPickCandidate[] | null>(null)
   const [pickPoolBusy, setPickPoolBusy] = useState(false)
   /**
    * C5：缩略图没就绪的条目**不可选**。旧实现是「黑框但可点」——
    * 点了等于给这一集设了一张看不见的主图（正是用户截图里 8 个黑格的结果）。
+   *
+   * BUG-730：`/thumb` 对**解码失败**的图会 404（HEIC 等），此时按后端文档回落
+   * `/raw` 再试一次；两次都失败才是「真的显示不出来」，此时才禁用。
+   * 旧实现没有回落 ⇒ 卡片永远停在「无缩略图 + 点不动」，用户读作「点击无效」。
    */
   const [pickLoaded, setPickLoaded] = useState<Record<number, boolean>>({})
+  /** 该格已回落到 `/raw`（原图） */
+  const [pickRaw, setPickRaw] = useState<Record<number, boolean>>({})
   /**
    * 单集内联编辑面板的开关（BUG-197）。**默认 false**：剧集内页是浏览/播放主战场，
    * 编辑是显式二次动作。打开方式见 `openEdit`；关闭走面板内自带的「保存/取消」按钮
@@ -1043,7 +1058,12 @@ export function SeriesDetail(props: {
       .finally(() => setNormalizing(false))
   }
 
-  /** 应用整理（真写）：归并 + 统一标题。路径只报告，不在这里动文件。 */
+  /**
+   * 应用整理（真写）：只统一标题。路径只报告，不在这里动文件。
+   *
+   * BUG-729：不再报「归并 N 集」—— 这个能力已被用户裁定为**事实错误**并整条删除
+   * （`origin_episode_no` 是来源坐标，不是「错编」的证据）。`plan.merged` 恒空。
+   */
   const applyNormalize = () => {
     if (normalizing) return
     setNormalizing(true)
@@ -1051,12 +1071,7 @@ export function SeriesDetail(props: {
     normalizeMediaSeries(detail.id, true)
       .then((plan) => {
         setNormalizePlan(plan)
-        onError(
-          t('media.series.normalizeApplied', {
-            merged: plan.merged.length,
-            titles: plan.titles.length,
-          }),
-        )
+        onError(t('media.series.normalizeApplied', { titles: plan.titles.length }))
         onChanged()
       })
       .catch((e: unknown) => setNormalizeError(e instanceof Error ? e.message : String(e)))
@@ -1144,15 +1159,24 @@ export function SeriesDetail(props: {
 
   /**
    * ② 其他图片 —— 平铺，不按剧集分组（用户原话「不分类」），也不按路径分组
-   * （BUG-717：路径不是分类维度，「管理路径」不是独立一层）。
-   * 排除本剧自己用过的图，避免同一张图在两个层里各出现一次。
+   * （BUG-717：路径不是分类维度）。
+   *
+   * BUG-730：**这一层只有图，没有集**。文案由「归属」生成，绝不拿条目标题当主文案
+   * —— 图片的 title 常是消息正文或集名，显示出来就会被读成「其他集」（用户报的
+   * 「其他图片显示的应该是其他图片,不是其他集」）。归属由服务端按
+   * `media_episode_image → media_episode → media_series` 解析，散图为 `null`。
    */
   const layerOthers = (pickPool ?? [])
-    .filter((it) => it.seriesId !== detail.id && !ownImageIds.has(it.id))
+    .filter((it) => !ownImageIds.has(it.itemId))
     .map((it) => ({
-      itemId: it.id,
-      label: [it.seriesTitle, it.title].filter(Boolean).join(' · ') || `#${it.id}`,
-      hint: it.absolutePath || it.filePath || null,
+      itemId: it.itemId,
+      label: it.ownerSeriesTitle
+        ? t('media.series.coverOtherFrom', {
+            series: it.ownerSeriesTitle,
+            ep: it.ownerEpisodeNo == null ? '' : ` E${it.ownerEpisodeNo}`,
+          })
+        : t('media.series.coverOtherLoose'),
+      hint: it.title || null,
     }))
 
   const pickCandidates = pickLayer === 'series' ? layerSeries : layerOthers
@@ -1217,21 +1241,25 @@ export function SeriesDetail(props: {
     setPickEpisodeId(episodeId ?? cur?.id ?? detail.episodes[0]?.id ?? null)
     setPickLayer('series')
     setPickLoaded({})
+    setPickRaw({})
     setCoverPickOpen(true)
   }
 
   /**
-   * 「其他图片」层的池子懒加载一次：库里的**图片条目**。
-   * 不新造端点，也不额外取受管根 —— BUG-717 后路径不再是分类维度。
+   * 「其他图片」层的候选懒加载一次（BUG-730）。
+   *
+   * 走服务端 `cover-candidates`，不再用 `listMediaItems`：后者给不出图片的归属
+   * （图片的 `seriesId` 恒为 `null`），也过滤不掉没有字节的图 —— 那正是「显示的是
+   * 所有图片」+「点击无效」两个症状的来源。
    */
   useEffect(() => {
     if (!coverPickOpen || pickLayer === 'series' || pickPool || pickPoolBusy) return
     setPickPoolBusy(true)
-    void listMediaItems({ kind: 'photo', limit: 300, sort: 'recent' })
+    void listCoverCandidates(detail.id, 300)
       .then((r) => setPickPool(r.items))
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setPickPoolBusy(false))
-  }, [coverPickOpen, pickLayer, pickPool, pickPoolBusy, onError])
+  }, [coverPickOpen, pickLayer, pickPool, pickPoolBusy, detail.id, onError])
 
   /**
    * 候选网格（C5）：缩略图**真正载入成功**才可点。
@@ -1239,6 +1267,10 @@ export function SeriesDetail(props: {
    * 旧实现把 `ep.itemId`（视频）塞进 `<img>`，服务端抽帧没就绪时 `onError` 只是把图
    * `visibility:hidden` —— 按钮照样可点，于是「选了一张看不见的主图」。现在三态：
    * 载入中（不可点）/ 无缩略图（不可点，写明原因）/ 就绪（可点）。
+   *
+   * BUG-730：`/thumb` 404 时先回落 `/raw`（后端文档的既定契约：「解不动 ⇒ 404 回落，
+   * 不让『没有缩略图』变成『图没了』」），两次都失败才禁用。没有这条回落，一张解码
+   * 失败的图就是一张**永远点不动的卡** —— 用户报的「点击无效」。
    */
   const renderPickGrid = (list: { itemId: number; label: string; hint: string | null }[]) => (
     <div
@@ -1247,6 +1279,7 @@ export function SeriesDetail(props: {
     >
       {list.map((c) => {
         const active = pickActiveId === c.itemId
+        const useRaw = pickRaw[c.itemId] === true
         const ready = pickLoaded[c.itemId] === true
         const failed = pickLoaded[c.itemId] === false
         return (
@@ -1268,13 +1301,21 @@ export function SeriesDetail(props: {
           >
             <span className="relative flex h-16 w-full items-center justify-center bg-surface-2">
               <img
-                src={mediaThumbUrl(c.itemId, 160)}
+                src={useRaw ? mediaItemUrl(c.itemId) : mediaThumbUrl(c.itemId, 160)}
                 alt=""
                 className="h-16 w-full object-contain"
                 onLoad={() =>
                   setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
                 }
-                onError={() => setPickLoaded((s) => ({ ...s, [c.itemId]: false }))}
+                onError={() => {
+                  // 第一跳：缩略图生成失败（HEIC / 未落盘缓存）⇒ 回落原图。
+                  if (!useRaw) {
+                    setPickRaw((s) => ({ ...s, [c.itemId]: true }))
+                    return
+                  }
+                  // 第二跳也失败 ⇒ 这张图真的显示不出来，才禁用。
+                  setPickLoaded((s) => ({ ...s, [c.itemId]: false }))
+                }}
               />
               {!ready ? (
                 <span
@@ -3699,7 +3740,6 @@ export function SeriesDetail(props: {
                   {normalizeError}
                 </p>
               ) : normalizePlan &&
-                normalizePlan.merged.length === 0 &&
                 normalizePlan.titles.length === 0 &&
                 normalizePlan.paths.length === 0 ? (
                 <p className="text-muted" data-testid="series-normalize-empty">
@@ -3707,28 +3747,8 @@ export function SeriesDetail(props: {
                 </p>
               ) : normalizePlan ? (
                 <div className="flex flex-col gap-2.5" data-testid="series-normalize-plan">
-                  {normalizePlan.merged.length > 0 && (
-                    <section
-                      data-testid="series-normalize-merged"
-                      data-count={normalizePlan.merged.length}
-                    >
-                      <p className="mb-1 font-medium text-fg-strong">
-                        {t('media.series.normalizeMerged', { n: normalizePlan.merged.length })}
-                      </p>
-                      {normalizePlan.merged.map((m) => (
-                        <p
-                          key={`m-${m.itemId}`}
-                          className="text-muted"
-                          data-testid="series-normalize-merged-row"
-                        >
-                          {t('media.series.normalizeMergedRow', {
-                            from: m.fromEpisodeNo,
-                            into: m.intoEpisodeNo,
-                          })}
-                        </p>
-                      ))}
-                    </section>
-                  )}
+                  {/* BUG-729：这里原先有「归并 N 集」一节。整节删除 —— 归并能力已不存在，
+                      留着任何一句「并回第 N 集」都是在 UI 上继续承诺一个被判定为错误的操作。 */}
                   {normalizePlan.titles.length > 0 && (
                     <section
                       data-testid="series-normalize-titles"

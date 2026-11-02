@@ -1141,6 +1141,12 @@ export function getSeriesManifest(seriesId: number): Promise<GroupManifest> {
 /** 一条「整理」计划项（BUG-704） */
 export interface SeriesNormalizePlan {
   applied: boolean
+  /**
+   * **恒为空数组**（BUG-729）：归并规则已整条删除。
+   *
+   * 字段留在契约里只为兼容，不代表能力存在 —— 任何界面都**不得**再渲染它，
+   * 否则就是继续向用户承诺一个被判定为「事实错误」的操作。
+   */
   merged: Array<{ fromEpisodeNo: number; intoEpisodeNo: number; itemId: number }>
   titles: Array<{ episodeNo: number; before: string; after: string }>
   paths: Array<{ episodeNo: number; status: 'missing' | 'absolute' | 'ok' }>
@@ -1192,7 +1198,10 @@ export function dedupeMediaContent(apply: boolean): Promise<MediaDedupePlan> {
 }
 
 /**
- * 剧集「整理」（BUG-704）：归并错编的集、统一集标题、报告路径异常。
+ * 剧集「整理」（BUG-704）：统一集标题、报告路径异常。
+ *
+ * BUG-729：**不再归并**。原先「`origin_episode_no` 与同季某集号相同 ⇒ 并回去」
+ * 的规则被用户判定为事实错误（那是来源坐标，不是错编的证据），已整条删除。
  *
  * `apply = false` 只算计划（一行不写库），`true` 才真写。界面必须走「先预览、
  * 用户确认再 apply」两步 —— 这是会改用户数据的基础动作，不允许一键直接落库。
@@ -1207,8 +1216,36 @@ export function normalizeMediaSeries(
   })
 }
 
-/** 人工**拆剧**结果（D22-A⑥ / BUG-292 误并出口） */
-export interface SplitSeriesResult {
+/**
+ * 换主图「其他图片」层的一条候选（BUG-730）—— **它是一张图，不是一集**。
+ *
+ * `owner*` 只是「这张图在别处被谁用过」，用来让用户认出它来自哪部剧；
+ * 散图（没挂到任何分集）三个字段全为 `null`。
+ */
+export interface CoverPickCandidate {
+  itemId: number
+  /** 图片条目自己的标题 —— 只作悬浮提示，**不当卡片主文案**（常是消息正文/集名） */
+  title: string
+  ownerSeriesId: number | null
+  ownerSeriesTitle: string | null
+  ownerEpisodeNo: number | null
+}
+
+/**
+ * 换主图「其他图片」层的候选（BUG-730）：只出**能显示**的图。
+ *
+ * 不能拿 `listMediaItems({kind:'photo'})` 顶替：那里 `seriesId` 只从 `media_episode`
+ * 派生，图片的 `seriesId` 恒为 `null` ⇒ 「不是本剧」的过滤形同虚设（用户报的
+ * 「显示的是所有图片」）。服务端已排除本剧自己用过的图与没有字节的图。
+ */
+export function listCoverCandidates(
+  seriesId: number,
+  limit = 300,
+): Promise<{ items: CoverPickCandidate[] }> {
+  return request(`/api/media/series/${seriesId}/cover-candidates?limit=${limit}`)
+}
+
+/** 人工**拆剧**结果（D22-A⑥ / BUG-292 误并出口） */export interface SplitSeriesResult {
   /** 拆出的新（手工）剧集 id */
   newSeriesId: number
   /** 实际搬移的分集数 */
