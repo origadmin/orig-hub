@@ -696,5 +696,5 @@
 | BUG-671 | 引擎无法常驻：随壳退出而死、`/health` 无身份、无「重启引擎」入口（常驻后换引擎无路可走） | fixed | engine+shell |
 | BUG-672 | 「应用下载目录（会停止当前任务）」：文案声称的后果从未实现，真实中断是 orig-tg 全量搬库 | fixed | engine+shell |
 | BUG-673 | 搜索结果按消息而非内容单元归类：相册混排图片+视频时左侧只显示单一类型，缓存入库只入队一张 | fixed | engine+shell |
-| BUG-674 | JSX 子节点写了裸块注释：整段 BUG-656 说明被当文本渲染到播放页上（tsc / vite build 全绿） | open | shell |
-| BUG-675 | 第三栏来源区备用源整行动作常驻：折叠态也挂着「切为主版本 / 移除」，BUG-664 C4 的判据只数了两颗跳转钮 | open | shell |
+| BUG-674 | JSX 子节点写了裸块注释：整段 BUG-656 说明被当文本渲染到播放页上（tsc / vite build 全绿） | fixed | shell |
+| BUG-675 | 第三栏来源区备用源整行动作常驻：折叠态也挂着「切为主版本 / 移除」，BUG-664 C4 的判据只数了两颗跳转钮 | fixed | shell |
