@@ -257,6 +257,12 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         )
         // BUG-261：剧集级「补缺」——一次请求把这部剧所有无字节分集的可缓存来源
         // 入队（本仓规约：批量操作禁止前端循环调单条；判据 2 要求 10 集缺 ⇒ 1 个请求）。
+        // BUG-704：剧集「整理」——归并错编的集、统一集标题、报告路径异常。
+        // `apply=false` 是预览（dry-run），`true` 才真写；两步都要，禁止一键直接改库。
+        .route(
+            "/api/media/series/:id/normalize",
+            axum::routing::post(normalize_media_series),
+        )
         .route(
             "/api/media/series/:id/recache-missing",
             axum::routing::post(recache_series_missing),
@@ -8902,6 +8908,41 @@ async fn append_media_episodes(
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({"added": n})))
+}
+
+/// 整理请求体（BUG-704）：`apply=false` 只预览，`true` 才真写。
+#[derive(Deserialize)]
+struct NormalizeSeriesReq {
+    #[serde(default)]
+    apply: bool,
+}
+
+/// `POST /api/media/series/:id/normalize` — 剧集「整理」（BUG-704）。
+///
+/// 三件事：① 把 `origin_episode_no` 指向已有集号的错编集并回去（BUG-702 修复前
+/// 合并留下的 8、9 就是这一类）；② 集标题统一为 `<剧名> EPnn`；③ 路径异常只报告。
+///
+/// 用户 2026-11-02：「管理的基础需求就是文件归类、管理」—— 这是基础动作，不是可选项。
+/// 预览与真写是**两个请求**：界面先拿计划给用户看，确认后再 `apply: true`。
+async fn normalize_media_series(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(req): Json<NormalizeSeriesReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let report = st
+        .store
+        .normalize_series(id, req.apply)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if req.apply {
+        st.push_log(format!(
+            "/api/media/series/{id}/normalize: 归并 {} 集，改标题 {} 条，路径异常 {} 条",
+            report.merged.len(),
+            report.titles.len(),
+            report.paths.len()
+        ));
+    }
+    Ok(Json(serde_json::to_value(&report).unwrap_or_default()))
 }
 
 /// 合并请求体：把源剧集的**全部分集**并入路径上的剧集。

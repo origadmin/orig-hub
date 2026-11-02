@@ -2805,6 +2805,55 @@ pub struct MergeReport {
     pub sources_attached: i64,
 }
 
+/// 一部剧「整理」的结果（BUG-704）。
+///
+/// `apply=false` 时是**计划**（dry-run）：三条列表就是「将会改什么」，一行不写库。
+/// 连点两次，第二次必须全部为空（幂等）。
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizeReport {
+    /// 本次是「真写」还是「只算计划」。
+    pub applied: bool,
+    /// 错编的集归并回本集号（BUG-702 修复前合并留下的 8、9 属于这一类）。
+    pub merged: Vec<NormalizeMerge>,
+    /// 集标题统一为 `<剧名> EPnn`。
+    pub titles: Vec<NormalizeTitle>,
+    /// 路径异常（**只报告，不搬字节** —— 搬字节必须单独一步，见 BUG-421）。
+    pub paths: Vec<NormalizePath>,
+}
+
+/// 一条「归并」计划：把 `fromEpisodeNo` 那集并回 `intoEpisodeNo`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizeMerge {
+    #[serde(rename = "fromEpisodeNo")]
+    pub from_episode_no: i64,
+    #[serde(rename = "intoEpisodeNo")]
+    pub into_episode_no: i64,
+    #[serde(rename = "itemId")]
+    pub item_id: i64,
+}
+
+/// 一条标题改动。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizeTitle {
+    #[serde(rename = "episodeNo")]
+    pub episode_no: i64,
+    pub before: String,
+    pub after: String,
+}
+
+/// 一条路径异常。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizePath {
+    #[serde(rename = "episodeNo")]
+    pub episode_no: i64,
+    /// `missing` 没有文件 / `absolute` 非库内规范形式 / `ok`。
+    pub status: String,
+}
+
 /// 合并时「同一集」的落位结果（BUG-407 / BUG-408）。
 ///
 /// 合并处置**全自动**、无手动「保留 / 删除」：标题与介绍取「有值侧」，视频与图片
@@ -5477,6 +5526,241 @@ impl Store {
             .await?;
         let mut rows = stmt.query(params![id]).await?;
         Ok(rows.next().await?.is_some())
+    }
+
+    /// 一部剧的「整理」：把错编的集并回去、统一集标题、报告路径异常（BUG-704）。
+    ///
+    /// 用户 2026-11-02：「**管理的基础需求就是文件归类、管理**」—— 整理不是可选项。
+    ///
+    /// 三条规则（标准见 `docs/bugs/BUG-704.md` §3）：
+    /// 1. **归并**：某集的 `origin_episode_no` 与同季已有的集号相同 ⇒ 它本来就是那一集
+    ///    （BUG-702 修复前被合并续编出来的 8、9 就是这种），并回去、降为备用源；
+    /// 2. **标题**：`<剧名> EPnn`（合集 `<剧名> EPnn-mm`；全剧只有一集则用剧名）；
+    /// 3. **路径**：只**报告**（`missing` / `absolute` / `ok`），一行不写 ——
+    ///    改路径等于搬字节，必须单独一步（BUG-421 教训）。
+    ///
+    /// `apply = false` 只算计划；`true` 才在事务里真写。重复调用必须收敛（第二次空计划）。
+    pub async fn normalize_series(
+        &self,
+        series_id: i64,
+        apply: bool,
+    ) -> libsql::Result<NormalizeReport> {
+        let series_title: String = match self
+            .row_opt("SELECT title FROM media_series WHERE id = ?1", params![series_id])
+            .await?
+        {
+            Some(r) => r.get(0)?,
+            None => return Err(libsql::Error::QueryReturnedNoRows),
+        };
+        struct Epi {
+            ep_id: i64,
+            item_id: i64,
+            season: i64,
+            no: i64,
+            end: Option<i64>,
+            origin_no: Option<i64>,
+            title: String,
+            kind: String,
+            file_path: Option<String>,
+        }
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT e.id, e.item_id, e.season, e.episode_no, e.episode_no_end,
+                        e.origin_episode_no, COALESCE(i.title, ''), COALESCE(i.kind, ''),
+                        i.file_path
+                   FROM media_episode e
+                   LEFT JOIN media_item i ON i.id = e.item_id
+                  WHERE e.series_id = ?1
+                  ORDER BY e.season ASC, e.episode_no ASC, e.id ASC",
+            )
+            .await?;
+        let mut rows = stmt.query(params![series_id]).await?;
+        let mut epis: Vec<Epi> = Vec::new();
+        while let Some(r) = rows.next().await? {
+            epis.push(Epi {
+                ep_id: r.get(0)?,
+                item_id: r.get(1)?,
+                season: r.get(2)?,
+                no: r.get(3)?,
+                end: r.get(4)?,
+                origin_no: r.get(5)?,
+                title: r.get(6)?,
+                kind: r.get(7)?,
+                file_path: r.get(8)?,
+            });
+        }
+        drop(rows);
+
+        // 单集槽位表：(季, 集号) → 该集（合集占多槽，不参与「同集号」判定）。
+        let mut slot: HashMap<(i64, i64), usize> = HashMap::new();
+        for (i, e) in epis.iter().enumerate() {
+            if e.end.unwrap_or(e.no) <= e.no {
+                slot.entry((e.season, e.no)).or_insert(i);
+            }
+        }
+
+        // ① 归并计划。只并「自己不是槽主、且来源集号另有其集」的那些。
+        let mut plan: Vec<(usize, usize)> = Vec::new(); // (loser idx, keeper idx)
+        let mut merged_into: HashSet<usize> = HashSet::new();
+        for (i, e) in epis.iter().enumerate() {
+            let Some(origin) = e.origin_no else { continue };
+            if origin == e.no {
+                continue;
+            }
+            let Some(&k) = slot.get(&(e.season, origin)) else {
+                continue;
+            };
+            if k == i || merged_into.contains(&k) {
+                continue;
+            }
+            merged_into.insert(i);
+            plan.push((i, k));
+        }
+
+        let total = epis.len();
+        let mut report = NormalizeReport {
+            applied: apply,
+            ..Default::default()
+        };
+        for (loser, keeper) in &plan {
+            report.merged.push(NormalizeMerge {
+                from_episode_no: epis[*loser].no,
+                into_episode_no: epis[*keeper].no,
+                item_id: epis[*loser].item_id,
+            });
+        }
+
+        // ② 标题计划（归并后仍保留的那些集）。归并只改「谁的标题算数」，不改剧名。
+        let desired_title = |e: &Epi| -> String {
+            if total <= 1 {
+                return series_title.trim().to_string();
+            }
+            match e.end.filter(|end| *end > e.no) {
+                Some(end) => format!("{} EP{:02}-{:02}", series_title.trim(), e.no, end),
+                None => format!("{} EP{:02}", series_title.trim(), e.no),
+            }
+        };
+        // 计划里带上 ep_id / item_id —— 真写时要按**条目**改标题（集标题的真源是
+        // `media_item.title`，`media_episode` 只存槽位），不能再按集号二次查一遍
+        // （同一季里集号唯一，但合集与单集混排时按集号找会错位）。
+        let mut title_plan: Vec<(i64, String)> = Vec::new(); // (item_id, after)
+        for (i, e) in epis.iter().enumerate() {
+            if merged_into.contains(&i) {
+                continue;
+            }
+            let want = desired_title(e);
+            if want != e.title {
+                report.titles.push(NormalizeTitle {
+                    episode_no: e.no,
+                    before: e.title.clone(),
+                    after: want.clone(),
+                });
+                title_plan.push((e.item_id, want));
+            }
+        }
+
+        // ③ 路径报告（只读，不写）。
+        for (i, e) in epis.iter().enumerate() {
+            if merged_into.contains(&i) {
+                continue;
+            }
+            let status = match e.file_path.as_deref().map(str::trim) {
+                None | Some("") => "missing",
+                Some(p) if p.len() > 1 && p.as_bytes()[1] == b':' => "absolute",
+                Some(_) => "ok",
+            };
+            if status != "ok" {
+                report.paths.push(NormalizePath {
+                    episode_no: e.no,
+                    status: status.to_string(),
+                });
+            }
+        }
+
+        if !apply || (report.merged.is_empty() && report.titles.is_empty()) {
+            return Ok(report);
+        }
+
+        // ── 真写：一个事务，失败整体回滚 ──
+        self.conn.execute("BEGIN IMMEDIATE", ()).await?;
+        let outcome: libsql::Result<()> = async {
+            // 各集挂的备用源 / 挂图（归并时随集搬走）。
+            let mut alt_videos: HashMap<i64, Vec<i64>> = HashMap::new();
+            let stmt = self
+                .conn
+                .prepare(
+                    "SELECT episode_id, item_id FROM media_episode_source
+                      WHERE episode_id IN (SELECT id FROM media_episode WHERE series_id = ?1)
+                      ORDER BY id ASC",
+                )
+                .await?;
+            let mut rows = stmt.query(params![series_id]).await?;
+            while let Some(r) = rows.next().await? {
+                alt_videos
+                    .entry(r.get::<i64>(0)?)
+                    .or_default()
+                    .push(r.get(1)?);
+            }
+            drop(rows);
+            let mut alt_images: HashMap<i64, Vec<i64>> = HashMap::new();
+            let stmt = self
+                .conn
+                .prepare(
+                    "SELECT im.episode_id, im.item_id FROM media_episode_image im
+                      WHERE im.episode_id IN (SELECT id FROM media_episode WHERE series_id = ?1)
+                      ORDER BY im.sort_no ASC, im.item_id ASC",
+                )
+                .await?;
+            let mut rows = stmt.query(params![series_id]).await?;
+            while let Some(r) = rows.next().await? {
+                alt_images
+                    .entry(r.get::<i64>(0)?)
+                    .or_default()
+                    .push(r.get(1)?);
+            }
+            drop(rows);
+
+            for (loser, keeper) in &plan {
+                let (l, k) = (&epis[*loser], &epis[*keeper]);
+                // 子项先随集搬走（否则删行时一起没了）。
+                self.merge_carry_children(l.ep_id, k.ep_id, &alt_videos, &alt_images)
+                    .await?;
+                // 内容降为该集的备用源 / 挂图。
+                self.merge_attach_same_episode(k.ep_id, l.item_id, Some(l.kind.as_str()))
+                    .await?;
+                self.conn
+                    .execute("DELETE FROM media_episode WHERE id = ?1", params![l.ep_id])
+                    .await?;
+            }
+            // 标题统一：改的是**条目标题**（集标题的真源），不是剧名。
+            for (item_id, after) in &title_plan {
+                self.conn
+                    .execute(
+                        "UPDATE media_item SET title = ?1 WHERE id = ?2",
+                        params![after.clone(), *item_id],
+                    )
+                    .await?;
+            }
+            self.conn
+                .execute(
+                    "UPDATE media_series SET updated_at = ?2 WHERE id = ?1",
+                    params![series_id, now_secs()],
+                )
+                .await?;
+            Ok(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => {
+                self.conn.execute("COMMIT", ()).await?;
+                Ok(report)
+            }
+            Err(e) => {
+                let _ = self.conn.execute("ROLLBACK", ()).await;
+                Err(e)
+            }
+        }
     }
 
     /// 合并剧集（BUG-037）：把 `source_id` 的**全部分集**搬到 `target_id` 末尾，再删除源剧集。
@@ -13791,6 +14075,118 @@ mod tests {
             Some(5),
             "原始集号要留痕（源剧集会被删）"
         );
+    }
+
+    /// **BUG-704 整理**：把 BUG-702 修复前留下的错编集并回去、统一集标题、可重复执行。
+    ///
+    /// 场景照抄用户实测数据：剧集「为母则淫」1~7 集，另有两条被续编成 8、9 的条目
+    /// （`origin_episode_no` = 1 / 2）。
+    ///
+    /// 反向证伪：不做归并只改标题 ⇒ `episodes.len()` 仍是 9、第 8/9 集仍在 ⇒ FAIL；
+    /// 不幂等（第二次仍报 2 条归并）⇒ FAIL。
+    #[tokio::test]
+    async fn normalize_series_folds_misnumbered_episodes_and_unifies_titles() {
+        let path = tmp_db("bug704_normalize");
+        let s = Store::open(&path).await.unwrap();
+        let sid = s
+            .create_series("为母则淫", None, "series", None, None)
+            .await
+            .unwrap();
+        for n in 1..=7 {
+            let item = s
+                .upsert_media_item(
+                    "tg",
+                    &format!("n:{n}"),
+                    &format!("为母则淫{n}"),
+                    "video",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            let _ = s.add_episode(sid, item, 1, n).await.unwrap();
+        }
+        // 两条被续编成 8、9 的「同一集的另一版本」：origin_episode_no 指向 1、2。
+        let mut strays = Vec::new();
+        for (slot, origin) in [(8_i64, 1_i64), (9, 2)] {
+            let item = s
+                .upsert_media_item(
+                    "tg",
+                    &format!("n:stray{origin}"),
+                    "为母则淫EP1-2 原档观享",
+                    "video",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            let ep = s.add_episode(sid, item, 1, slot).await.unwrap();
+            s.conn
+                .execute(
+                    "UPDATE media_episode SET origin_episode_no = ?1, origin_series_title = ?2
+                      WHERE id = ?3",
+                    params![origin, "🌟🔥🔥《为母则淫》", ep],
+                )
+                .await
+                .unwrap();
+            strays.push(item);
+        }
+
+        // ① 预览：只算计划，一行不写。
+        let plan = s.normalize_series(sid, false).await.unwrap();
+        assert!(!plan.applied);
+        assert_eq!(plan.merged.len(), 2, "8、9 两集都要并回去");
+        assert_eq!(plan.titles.len(), 7, "七集标题都要改（原先是「为母则淫1」这种）");
+        let after_preview = s.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(after_preview.episodes.len(), 9, "预览不得改库");
+        assert_eq!(
+            after_preview.episodes[0].title.as_deref(),
+            Some("为母则淫1"),
+            "预览不得改标题"
+        );
+
+        // ② 真写。
+        let done = s.normalize_series(sid, true).await.unwrap();
+        assert!(done.applied);
+        let after = s.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(after.episodes.len(), 7, "9 集收敛成 7 集");
+        assert_eq!(
+            after.episodes.iter().map(|e| e.episode_no).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5, 6, 7]
+        );
+        assert_eq!(
+            after.episodes[0]
+                .sources
+                .iter()
+                .map(|x| x.item_id)
+                .collect::<Vec<_>>(),
+            vec![strays[0]],
+            "第 8 集（原 EP1）降为第 1 集的备用源"
+        );
+        assert_eq!(
+            after.episodes[1]
+                .sources
+                .iter()
+                .map(|x| x.item_id)
+                .collect::<Vec<_>>(),
+            vec![strays[1]],
+            "第 9 集（原 EP2）降为第 2 集的备用源"
+        );
+        assert_eq!(
+            after.episodes[0].title.as_deref(),
+            Some("为母则淫 EP01"),
+            "标题统一为「剧名 EPnn」"
+        );
+        assert_eq!(after.episodes[6].title.as_deref(), Some("为母则淫 EP07"));
+
+        // ③ 幂等：再来一次，计划必须为空。
+        let again = s.normalize_series(sid, true).await.unwrap();
+        assert!(again.merged.is_empty(), "第二次不得再报归并");
+        assert!(again.titles.is_empty(), "第二次不得再报改标题");
     }
 
     /// **BUG-702 主用例（用户实测数据）**：目标 1~7 + 源 1~2，两侧内容不同

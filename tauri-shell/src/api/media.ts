@@ -1122,6 +1122,30 @@ export function getSeriesManifest(seriesId: number): Promise<GroupManifest> {
   return request(`/api/media/series/${seriesId}/manifest`)
 }
 
+/** 一条「整理」计划项（BUG-704） */
+export interface SeriesNormalizePlan {
+  applied: boolean
+  merged: Array<{ fromEpisodeNo: number; intoEpisodeNo: number; itemId: number }>
+  titles: Array<{ episodeNo: number; before: string; after: string }>
+  paths: Array<{ episodeNo: number; status: 'missing' | 'absolute' | 'ok' }>
+}
+
+/**
+ * 剧集「整理」（BUG-704）：归并错编的集、统一集标题、报告路径异常。
+ *
+ * `apply = false` 只算计划（一行不写库），`true` 才真写。界面必须走「先预览、
+ * 用户确认再 apply」两步 —— 这是会改用户数据的基础动作，不允许一键直接落库。
+ */
+export function normalizeMediaSeries(
+  seriesId: number,
+  apply: boolean,
+): Promise<SeriesNormalizePlan> {
+  return request(`/api/media/series/${seriesId}/normalize`, {
+    method: 'POST',
+    body: JSON.stringify({ apply }),
+  })
+}
+
 /** 人工**拆剧**结果（D22-A⑥ / BUG-292 误并出口） */
 export interface SplitSeriesResult {
   /** 拆出的新（手工）剧集 id */

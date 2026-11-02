@@ -20,17 +20,26 @@ import {
   Scissors,
   Send,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react'
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
 } from 'react'
-import type { MediaEpisode, MediaItem, MediaSeriesDetail, MediaTag, ItemFormat } from '../../api/media'
+import type {
+  MediaEpisode,
+  MediaItem,
+  MediaSeriesDetail,
+  MediaTag,
+  ItemFormat,
+  SeriesNormalizePlan,
+} from '../../api/media'
 import {
   backfillContentHashes,
   bakeMediaItem,
   getSeriesManifest,
+  normalizeMediaSeries,
   mediaItemStreamUrl,
   mediaItemUrl,
   patchSeries,
@@ -959,6 +968,17 @@ export function SeriesDetail(props: {
   const [splitSelected, setSplitSelected] = useState<number[]>([])
   const [splitTitle, setSplitTitle] = useState('')
   const [splitting, setSplitting] = useState(false)
+  /**
+   * BUG-704：整理（预览 → 应用两步）。
+   *
+   * 用户 2026-11-02：「管理的基础需求就是文件归类、管理」—— 整理是基础动作。
+   * `plan` 为 null 表示还没预览；打开弹层时**先预览**，用户看到「会改什么」再点应用，
+   * 绝不一键直接改库。
+   */
+  const [normalizeOpen, setNormalizeOpen] = useState(false)
+  const [normalizePlan, setNormalizePlan] = useState<SeriesNormalizePlan | null>(null)
+  const [normalizing, setNormalizing] = useState(false)
+  const [normalizeError, setNormalizeError] = useState('')
   const toggleSplitSelect = (itemId: number) => {
     setSplitSelected((prev) =>
       prev.includes(itemId) ? prev.filter((x) => x !== itemId) : [...prev, itemId],
@@ -982,6 +1002,43 @@ export function SeriesDetail(props: {
       })
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setSplitting(false))
+  }
+
+  /**
+   * BUG-704：打开整理 → **先预览**（dry-run，一行不写库）。
+   *
+   * 用户 2026-11-02：「管理的基础需求就是文件归类、管理」。整理会改用户数据，
+   * 所以必须「看到会改什么 → 再点应用」，不允许一键直接落库。
+   */
+  const openNormalize = () => {
+    setNormalizeOpen(true)
+    setNormalizePlan(null)
+    setNormalizeError('')
+    setNormalizing(true)
+    normalizeMediaSeries(detail.id, false)
+      .then((plan) => setNormalizePlan(plan))
+      .catch((e: unknown) => setNormalizeError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setNormalizing(false))
+  }
+
+  /** 应用整理（真写）：归并 + 统一标题。路径只报告，不在这里动文件。 */
+  const applyNormalize = () => {
+    if (normalizing) return
+    setNormalizing(true)
+    setNormalizeError('')
+    normalizeMediaSeries(detail.id, true)
+      .then((plan) => {
+        setNormalizePlan(plan)
+        onError(
+          t('media.series.normalizeApplied', {
+            merged: plan.merged.length,
+            titles: plan.titles.length,
+          }),
+        )
+        onChanged()
+      })
+      .catch((e: unknown) => setNormalizeError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setNormalizing(false))
   }
 
   /** 打开集级挂图灯箱（范围 = **本集** `images`，R6） */
@@ -1530,6 +1587,19 @@ export function SeriesDetail(props: {
               className="flex shrink-0 flex-nowrap items-center gap-1"
               data-testid="series-actions"
             >
+              {/* BUG-704：整理 —— 归并错编的集 + 统一集标题（预览后才应用）。
+                  放在合并/拆分之后、编辑之前：它属于「结构调整」组。 */}
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={openNormalize}
+                title={t('media.series.normalizeHint')}
+                aria-label={t('media.series.normalize')}
+                data-testid="series-normalize"
+              >
+                <Wand2 className="h-4 w-4" />
+              </Button>
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="xs"
@@ -3314,6 +3384,146 @@ export function SeriesDetail(props: {
               {/* BUG-269：取消 = 次要动作 → secondary（与对话框底部同一形态） */}
               <Button variant={TONE_VARIANT.secondary} size="sm" onClick={() => setSourcePick(null)}>
                 {t('media.cancel')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* BUG-704：**整理**对话框 —— 先预览（dry-run），看到「会改什么」再应用。
+          用户 2026-11-02：「管理的基础需求就是文件归类、管理」。整理会改用户数据，
+          所以刻意分成两次请求：打开时只算计划，点「应用整理」才真写。
+          路径异常**只列出**、不在这里搬文件（搬字节是独立一步，BUG-421 教训）。 */}
+      {normalizeOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          data-testid="series-normalize-dialog"
+          onClick={() => !normalizing && setNormalizeOpen(false)}
+        >
+          <div
+            className="flex max-h-[80vh] w-full max-w-md flex-col rounded-lg border border-border bg-surface p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="mb-1 text-sm font-medium text-fg-strong">
+              {t('media.series.normalizeTitle')}
+            </p>
+            <p className="mb-3 text-[11px] text-muted">{t('media.series.normalizeHint')}</p>
+            <div className="mb-3 min-h-0 flex-1 overflow-y-auto text-[12px]">
+              {normalizing && !normalizePlan ? (
+                <p className="text-muted" data-testid="series-normalize-loading">
+                  {t('media.series.normalizePreview')}
+                </p>
+              ) : normalizeError ? (
+                <p className="text-danger" data-testid="series-normalize-error">
+                  {normalizeError}
+                </p>
+              ) : normalizePlan &&
+                normalizePlan.merged.length === 0 &&
+                normalizePlan.titles.length === 0 &&
+                normalizePlan.paths.length === 0 ? (
+                <p className="text-muted" data-testid="series-normalize-empty">
+                  {t('media.series.normalizeEmpty')}
+                </p>
+              ) : normalizePlan ? (
+                <div className="flex flex-col gap-2.5" data-testid="series-normalize-plan">
+                  {normalizePlan.merged.length > 0 && (
+                    <section
+                      data-testid="series-normalize-merged"
+                      data-count={normalizePlan.merged.length}
+                    >
+                      <p className="mb-1 font-medium text-fg-strong">
+                        {t('media.series.normalizeMerged', { n: normalizePlan.merged.length })}
+                      </p>
+                      {normalizePlan.merged.map((m) => (
+                        <p
+                          key={`m-${m.itemId}`}
+                          className="text-muted"
+                          data-testid="series-normalize-merged-row"
+                        >
+                          {t('media.series.normalizeMergedRow', {
+                            from: m.fromEpisodeNo,
+                            into: m.intoEpisodeNo,
+                          })}
+                        </p>
+                      ))}
+                    </section>
+                  )}
+                  {normalizePlan.titles.length > 0 && (
+                    <section
+                      data-testid="series-normalize-titles"
+                      data-count={normalizePlan.titles.length}
+                    >
+                      <p className="mb-1 font-medium text-fg-strong">
+                        {t('media.series.normalizeTitles', { n: normalizePlan.titles.length })}
+                      </p>
+                      {normalizePlan.titles.map((x) => (
+                        <p
+                          key={`t-${x.episodeNo}-${x.after}`}
+                          className="truncate text-muted"
+                          data-testid="series-normalize-title-row"
+                          title={t('media.series.normalizeTitleRow', {
+                            no: x.episodeNo,
+                            before: x.before,
+                            after: x.after,
+                          })}
+                        >
+                          {t('media.series.normalizeTitleRow', {
+                            no: x.episodeNo,
+                            before: x.before,
+                            after: x.after,
+                          })}
+                        </p>
+                      ))}
+                    </section>
+                  )}
+                  {normalizePlan.paths.length > 0 && (
+                    <section
+                      data-testid="series-normalize-paths"
+                      data-count={normalizePlan.paths.length}
+                    >
+                      <p className="mb-1 font-medium text-fg-strong">
+                        {t('media.series.normalizePaths', { n: normalizePlan.paths.length })}
+                      </p>
+                      {normalizePlan.paths.map((x) => (
+                        <p
+                          key={`p-${x.episodeNo}-${x.status}`}
+                          className="text-muted"
+                          data-testid="series-normalize-path-row"
+                          data-status={x.status}
+                        >
+                          {x.status === 'missing'
+                            ? t('media.series.normalizePathMissing', { no: x.episodeNo })
+                            : t('media.series.normalizePathAbsolute', { no: x.episodeNo })}
+                        </p>
+                      ))}
+                    </section>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="xs"
+                className="h-8 px-3"
+                onClick={() => setNormalizeOpen(false)}
+                disabled={normalizing}
+                data-testid="series-normalize-close"
+              >
+                {t('media.series.normalizeClose')}
+              </Button>
+              <Button
+                size="xs"
+                className="h-8 px-3"
+                onClick={applyNormalize}
+                disabled={
+                  normalizing ||
+                  !normalizePlan ||
+                  (normalizePlan.merged.length === 0 && normalizePlan.titles.length === 0)
+                }
+                data-testid="series-normalize-apply"
+              >
+                {t('media.series.normalizeApply')}
               </Button>
             </div>
           </div>
