@@ -4,6 +4,7 @@ import { Sidebar } from './Sidebar'
 import { DownloadPanel } from '../domains/download/DownloadPanel'
 import { AddDownloadDialog } from '../domains/download/AddDownloadDialog'
 import { useIngestGroups } from '../domains/download/useIngestGroups'
+import { usePluginStatuses } from '../domains/plugins/pluginStatus'
 import { countEngineBucket } from '../domains/download/dlBuckets'
 import { SettingsPanel } from '../components/SettingsPanel'
 import { TgPanel } from '../components/TgPanel'
@@ -215,6 +216,8 @@ export function MainLayout() {
      */
     view === 'download' || (view === 'tg' && !cacheManagerOpen) || cacheManagerOpen,
   )
+  /** BUG-746/748：插件状态唯一模型（底栏浮层 + 关于页同源）。 */
+  const plugins = usePluginStatuses()
   /**
    * BUG-505：**页面级唯一的手动刷新入口**。
    *
@@ -654,10 +657,9 @@ function fmtClock(ts: number): string {
           {ingestOpen ? (
             <IngestPopover
               onClose={() => setIngestOpen(false)}
-              /* 数据只吃这一份 `useIngestGroups` 快照（daemon `/api/activity` 聚合，
-                 事件驱动零 HTTP）。浮层自己再发一份请求 = 第二条真相。 */
-              groups={ingest.groups}
-              overview={ingest.overview}
+              /* BUG-746：底栏浮层改吃共用插件状态模型（与关于页同源），不再渲染
+                 硬编码三档与任务明细。 */
+              plugins={plugins}
               loading={ingest.loading}
               error={ingest.error}
               unavailable={ingest.unavailable}

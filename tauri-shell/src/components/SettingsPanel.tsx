@@ -41,6 +41,7 @@ import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { restartDaemon } from '../api/tauri'
 import { useStore } from '../store/useStore'
+import { usePluginStatuses } from '../domains/plugins/pluginStatus'
 import { useTranslation, t } from '../i18n'
 import { displayPath } from '../lib/pathDisplay'
 import { fmtSize } from '../lib/tgmedia'
@@ -365,10 +366,11 @@ export function SettingsPanel({
   const settings = useStore((s) => s.settings)
   const updateSettings = useStore((s) => s.updateSettings)
   const daemon = useStore((s) => s.daemon)
+  /** BUG-748：插件状态唯一模型（与底栏浮层同源）。状态只读在「关于」，管理页不显示。 */
+  const plugins = usePluginStatuses()
   const setDaemon = useStore((s) => s.setDaemon)
   const setError = useStore((s) => s.setError)
   const tgService = useStore((s) => s.tgService)
-  const tgLink = useStore((s) => s.tgLink)
   const setTgEnabled = useStore((s) => s.setTgEnabled)
   const refreshTgState = useStore((s) => s.refreshTgState)
   // 服务层（进程）与链路层（Telegram）分开（BUG-178）：开关说的是「服务在不在」，
@@ -376,20 +378,15 @@ export function SettingsPanel({
   const tgEnabled = tgService.enabled
   const tgRunning = tgService.running
   /**
-   * BUG-351：daemon 侧链路健康 + 自愈历史（唯一真源 `/api/config` 的 `tg_link`）。
-   *
-   * 与上面的 `tgLink`（前端自探的 Telegram 会话态）是两件事：那是「Telegram 连没连上」，
-   * 这是「daemon 巡检判定的链路健康 + 它重启过 orig-tg 几次」。没有后者，界面只能
-   * 看到瞬时 `running` —— 系统每 5 分钟自杀重启一次，关于页却恒绿。
+   * BUG-749：TG 的链路/自愈状态已按裁定移到「关于」页（`about-plugins-runtime`），
+   * 此处不再持有 `tgLink`/`tgHealth`/`tgDown` —— 管理页只切 `enabled`，不渲染状态。
    */
-  const tgHealth = tgService.link ?? null
-  /** epoch 秒 → 本地时钟串（「最近重启时间」用；不引额外依赖） */
+  /** epoch 秒 → 本地时钟串（引擎启动时间用；不引额外依赖） */
   const formatClock = (epochSec: number) => {
     const d = new Date(epochSec * 1000)
     const pad = (n: number) => String(n).padStart(2, '0')
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
-  const tgDown = Boolean(tgHealth?.link_down)
   const [activeTab, setActiveTab] = useState<SettingsSection>(section ?? 'downloads')
   /** 引擎重启（关于页）：进行中态 + 失败原因就地显示，不弹全局错误条。 */
   const [restarting, setRestarting] = useState(false)
@@ -1568,28 +1565,6 @@ export function SettingsPanel({
                         <p className="mt-0.5 text-[11px] text-muted">{t('tg.toggleHint')}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <span
-                          className={cn(
-                            'text-[11px]',
-                            tgEnabled && !tgRunning
-                              ? 'text-danger'
-                              : tgRunning
-                                ? 'text-success'
-                                : 'text-muted',
-                          )}
-                          data-testid="tg-toggle-status"
-                        >
-                          {tgEnabled
-                            ? tgRunning
-                              ? t('tg.running')
-                              : t('tg.startFailed')
-                            : t('tg.stopped')}
-                          {/* 端口随服务层状态同屏（BUG-233 语义随迁，BUG-578）：
-                              运行中 ⇒ 用户能直接看到服务落在哪个端口。 */}
-                          {tgEnabled && tgRunning && tgService.port
-                            ? ` · ${t('about.port')} ${tgService.port}`
-                            : ''}
-                        </span>
                         <Switch
                           checked={tgEnabled}
                           onChange={(v) => {
@@ -1603,43 +1578,8 @@ export function SettingsPanel({
                       </div>
                     </div>
 
-                    {/* 失败原因可见（BUG-177）：这里是用户唯一能知道「为什么没有 TG」的地方。 */}
-                    {tgEnabled && !tgRunning && tgError ? (
-                      <p
-                        className="mt-2 rounded-md bg-danger/10 px-3 py-2 text-[11px] leading-relaxed text-danger"
-                        data-testid="tg-toggle-error"
-                      >
-                        {t('tg.startFailedHint', { reason: tgError })}
-                      </p>
-                    ) : null}
-
-                    {/* 链路层状态（BUG-233 语义随迁，BUG-578）：服务在跑 ≠ 链路可用，
-                        两件事不合并成一个含糊的绿点。 */}
-                    {tgEnabled && tgRunning ? (
-                      <p className="mt-2 text-[11px] text-muted" data-testid="tg-link-state">
-                        {tgDown
-                          ? t('plugins.tgLinkNotReady')
-                          : tgLink.state === 'ready'
-                            ? t('plugins.tgLinkReady')
-                            : t('plugins.tgLinkNotReady')}
-                      </p>
-                    ) : null}
-
-                    {/* 自愈历史必须可见（BUG-351 语义随迁，BUG-578）：daemon 巡检会在链路
-                        连续不可用时重启 orig-tg（每次重启都会打断在传缓存任务），瞬时
-                        running 快照看不出这件事 —— 直出「累计重启 N 次 · 最近 <时间>」。 */}
-                    {tgEnabled && tgHealth?.restarts ? (
-                      <p
-                        className="mt-2 rounded-md bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning"
-                        data-testid="tg-restarts"
-                      >
-                        {t('plugins.tgRestarts', { n: tgHealth.restarts })}
-                        {tgHealth.last_restart_at
-                          ? ` · ${t('plugins.tgLastRestart', { at: formatClock(tgHealth.last_restart_at) })}`
-                          : ''}
-                        {tgHealth.reason ? ` · ${tgHealth.reason}` : ''}
-                      </p>
-                    ) : null}
+                    {/* BUG-749：状态（运行/失败原因/链路/自愈历史）只读在「关于」，
+                        此处只留开关与操作，不再渲染任何状态点或状态文案。 */}
 
                     <div className="mt-3 flex items-center justify-between gap-4 rounded-lg bg-surface-2/40 px-3 py-2.5">
                       <div className="min-w-0">
@@ -2384,9 +2324,141 @@ export function SettingsPanel({
               </SectionCard>
 
               {/*
-                插件状态卡已全部迁入「插件管理」分区（BUG-578）——关于页回归
-                版本与日志二事，插件状态不再重复渲染（状态与动作只在一处安放）。
+                BUG-748 / BUG-749（用户裁定，supersede BUG-578 的「状态迁入插件管理」）：
+                **插件状态只读在「关于」**，插件管理页只切 `enabled`、不渲染状态点。
+                本卡渲染共用模型 `usePluginStatuses()`（与底栏浮层同源），
+                新增插件自动进入列表，前端零改动。
               */}
+              <SectionCard data-testid="about-plugins">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-fg-strong">{t('about.plugins')}</p>
+                    <p className="mt-0.5 text-[11px] text-muted">{t('about.pluginsHint')}</p>
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-col gap-1.5" data-testid="about-plugin-list">
+                  {plugins.length === 0 ? (
+                    <p className="text-[12px] text-muted" data-testid="about-plugins-unknown">
+                      {t('about.pluginsUnknown')}
+                    </p>
+                  ) : (
+                    plugins.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center gap-2 text-[12px]"
+                        data-testid={`about-plugin-${p.id}`}
+                        data-state={p.state}
+                      >
+                        <span
+                          className={cn(
+                            'h-1.5 w-1.5 shrink-0 rounded-full',
+                            p.state === 'available'
+                              ? 'bg-emerald-500'
+                              : p.state === 'unavailable'
+                                ? 'bg-danger'
+                                : 'bg-muted',
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="font-medium text-fg-strong">{p.name}</span>
+                        <span
+                          className={cn(
+                            p.state === 'available'
+                              ? 'text-emerald-500'
+                              : p.state === 'unavailable'
+                                ? 'text-danger'
+                                : 'text-muted',
+                          )}
+                        >
+                          {p.state === 'available'
+                            ? t('about.pluginAvailable')
+                            : p.state === 'unavailable'
+                              ? t('about.pluginUnavailable')
+                              : t('about.pluginUnknown')}
+                        </span>
+                        {p.total > 0 ? (
+                          <span className="ml-auto tabular-nums text-fg-mid">
+                            {p.active > 0
+                              ? t('about.pluginActiveOfTotal', { active: p.active, total: p.total })
+                              : t('about.pluginTotal', { total: p.total })}
+                          </span>
+                        ) : null}
+                        {p.error ? (
+                          <span className="max-w-[46%] shrink-0 truncate text-danger" title={p.error}>
+                            · {p.error}
+                          </span>
+                        ) : null}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </SectionCard>
+
+              {/* BUG-748/749：服务型（TG）与 binary 型（ffmpeg/yt-dlp）插件的运行状态
+                  同住「关于」——管理页只切 enabled，不再渲染状态点（防回退）。 */}
+              <SectionCard data-testid="about-plugins-runtime">
+                <p className="text-[13px] font-medium text-fg-strong">{t('about.pluginsRuntime')}</p>
+                <div className="mt-3 flex flex-col gap-1.5">
+                  <div
+                    className="flex items-center gap-2 text-[12px]"
+                    data-testid="about-plugin-tg-service"
+                  >
+                    <span
+                      className={cn(
+                        'h-1.5 w-1.5 shrink-0 rounded-full',
+                        tgRunning ? 'bg-emerald-500' : tgEnabled ? 'bg-danger' : 'bg-muted',
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-fg-strong">{t('tg.toggle')}</span>
+                    <span
+                      className={cn(
+                        tgRunning ? 'text-emerald-500' : tgEnabled ? 'text-danger' : 'text-muted',
+                      )}
+                    >
+                      {tgRunning
+                        ? t('tg.running')
+                        : tgEnabled
+                          ? t('tg.startFailed')
+                          : t('tg.stopped')}
+                    </span>
+                    {tgEnabled && tgRunning && tgService.port ? (
+                      <span className="ml-auto tabular-nums text-fg-mid">
+                        {t('about.port')} {tgService.port}
+                      </span>
+                    ) : null}
+                  </div>
+                  {tgEnabled && !tgRunning && tgError ? (
+                    <p className="break-all text-[11px] text-danger" data-testid="about-plugin-tg-error">
+                      {t('tg.startFailedHint', { reason: tgError })}
+                    </p>
+                  ) : null}
+                  {binaryPlugins.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center gap-2 text-[12px]"
+                      data-testid={`about-plugin-binary-${p.id}`}
+                    >
+                      <span
+                        className={cn(
+                          'h-1.5 w-1.5 shrink-0 rounded-full',
+                          p.installed ? 'bg-emerald-500' : 'bg-danger',
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="font-medium text-fg-strong">{p.label}</span>
+                      <span className={p.installed ? 'text-emerald-500' : 'text-danger'}>
+                        {p.installed
+                          ? (p.version ?? t('about.pluginAvailable'))
+                          : t('about.pluginUnavailable')}
+                      </span>
+                      <span className="ml-auto truncate text-[11px] text-muted">
+                        {p.probeError ?? p.source ?? ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </SectionCard>
 
               {/*
                 调试日志（BUG-243）：把**日志路径**摆到关于页，出错时用户照路径就能查，
