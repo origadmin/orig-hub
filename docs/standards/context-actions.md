@@ -60,9 +60,34 @@
 **「受管目录」这个概念取消。** 它是 `/api/fs/list` 的读范围闸门（实现细节），
 不该有用户界面。原列表里的「下载根（locked）」正是「同一条路径出现在两个概念里」的来源。
 
-读范围改为**自动登记**：`读范围 = 下载落点 ∪ 用户显式选过的导入目录`。
-用户每选一次导入目录就自动登记一条，**不给增删界面**；需要清理时由
-「导入目录」对话框提供一条「忘记已登记的目录」即可（不进设置、不设主根）。
+**读范围：取消应用层闸门。** 依据（2026-11-02 复核）：
+
+| 事实 | 位置 |
+| --- | --- |
+| API 只绑回环地址，默认 `127.0.0.1` | `orig-tg/src/config.rs:49`（有单测断言） |
+| CORS 白名单只有壳来源（`localhost:5180` / `tauri://localhost`） | `orig-tg/src/main.rs:488-500` |
+| 单用户桌面应用，同机进程本就能直接读盘 | 操作系统权限即边界 |
+
+也就是说：这道闸门**只拦住了用户自己** —— 拦不住任何本来就能读盘的东西，
+却要求用户先维护一份目录列表才能选目录。所以删掉闸门本身，而不是把它改成另一种形态
+（自动登记仍然是「一份要维护的列表」，只是把负担从界面挪到了看不见的地方）。
+
+`store.managed_roots()` 保留为**内部**已知根集合（启动时的 `migrate_legacy_managed_roots`
+与对账还要用它），但**不再有 API、不再有界面**。
+
+### 3.1 目录浏览器怎么改（闸门没了之后）
+
+`DirectoryBrowserDialog` 现在顶部有一排「受管根」chips（`dir-browser-root-*`）。
+根列表消失后，这一排换成三样**不需要维护**的东西：
+
+| 位置 | 内容 | 依据 |
+| --- | --- | --- |
+| 顶部 | **盘符入口**（`C:` / `D:` …） | 从「根」到盘符是机械映射，用户不用登记。**需新增** `GET /api/fs/volumes`（现状没有这个端点，`grep volumes` 零命中） |
+| 顶部 | **最近用过的目录**（复用已有的 `lib/recentDirs`） | 已经存在，不新造持久化 |
+| 输入行 | 手输绝对路径（已有 `dir-browser-input`） | 已有能力，兜底 |
+
+「设为主根」这个动作随之消失 —— 它只服务于「管理视图默认选中哪个根」，
+而管理视图本身已经不存在。
 
 ## 4. 由此删除的入口（代码级清单）
 
@@ -72,6 +97,7 @@
 | 设置 · 下载与存储 | `lib-root-readonly` / `settings-lib-open` / `settings-lib-hint` | 删除（库根不是配置项） |
 | 设置 · 下载与存储 | `managed-root-row` / `-add` / `-remove` / `-set-primary` / `-new-picker` / `managed-roots` / `managed-roots-error` | 删除 |
 | 媒体库 | `components/media/ManagedRootsDialog.tsx`（整文件，8 个 testid） | 删除 |
+| orig-tg 后端 | `GET/POST/DELETE /api/fs/roots`、`POST /api/fs/roots/primary` 五个端点 | 删除（`store.managed_roots()` 降级为内部迁移/对账用，无 API） |
 | 媒体库顶栏 | `page-primary-action` 的语义从「目录管理」改回「导入目录」 | 改名/改文案，保留 testid |
 | 媒体库顶栏 | `media-new-series` | 迁到 `series` 域 |
 | 全局顶栏 | `tg-monitor-menu` | 迁回 TG 域 |
@@ -84,6 +110,8 @@
 | 设置里没有目录项 | `SettingsPanel.tsx` 中 `download-dir-\|lib-root-\|managed-root-\|settings-lib-` 计数为 0 |
 | `series` 域不继承 `files` 域动作 | `resolveContextKind('series') !== 'files'` |
 | 受管目录概念消失 | `grep -rn 'managed-root\|dir-manage' tauri-shell/src` 计数为 0 |
+| 后端不再暴露根管理 | `grep -c 'api/fs/roots' download-engine/crates/orig-tg/src/routes.rs` = 0 |
+| `/api/fs/list` 不再查根集合 | `list_fs_dir` 里 `managed_roots()` 调用计数 = 0 |
 
 ## 6. 变更流程
 
