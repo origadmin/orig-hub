@@ -148,7 +148,7 @@ BUG-608 改高度、BUG-622 放大、BUG-629 收到 1/3 —— 于是「太小 �
 
 | # | 动作 | 落点 | 谁检查 |
 |---|---|---|---|
-| 1 | 答两问：**受体是谁 / 为什么在这一层** | BUG 档「判据」段，一句话，可被反驳 | 评审 |
+| 1 | 答两问：**受体是谁 / 为什么在这一层**；顶栏与目录类动作另查 `docs/standards/context-actions.md` 的归属表 | BUG 档「判据」段，一句话，可被反驳 | 评审 |
 | 2 | 新增入口 ⇒ 登记 | `docs/standards/ui-entries.md` 一行（testid / 受体 / 层 / 判据） | `check_ui_entries.py` |
 | 3 | 删入口 ⇒ 连专用通路一起删（P10） | `tsc --noEmit` 通过（`noUnusedLocals`） | 编译 |
 | 4 | 跑门禁 | `python scripts/check_ui_entries.py` + `python scripts/audit_surfaces.py --check` | CI `registry` |
