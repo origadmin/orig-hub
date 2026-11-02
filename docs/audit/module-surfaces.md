@@ -64,9 +64,10 @@
 | 媒体库 | `episode-images` | components/media/EpisodeExpanded.tsx:160 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
 | 媒体库 | `episode-images-manage` | components/media/EpisodeEditPanel.tsx:391 | 待验 |  |
 | 媒体库 | `episode-images-toggle` | components/media/EpisodeExpanded.tsx:181 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-list-header` | components/media/EpisodeList.tsx:152 | 待验 |  |
-| 媒体库 | `episode-list-item-*` | components/media/EpisodeList.tsx:206 | 待验 |  |
-| 媒体库 | `episode-list-play-state-*` | components/media/episodePlayState.tsx:130 | 待验 |  |
+| 媒体库 | `episode-list-fix-*` | components/media/EpisodeList.tsx:314 | 待验 |  |
+| 媒体库 | `episode-list-header` | components/media/EpisodeList.tsx:164 | 待验 |  |
+| 媒体库 | `episode-list-item-*` | components/media/EpisodeList.tsx:226 | 待验 |  |
+| 媒体库 | `episode-list-play-state-*` | components/media/episodePlayState.tsx:212 | 待验 |  |
 | 媒体库 | `episode-move-down` | components/media/EpisodeExpanded.tsx:281 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
 | 媒体库 | `episode-move-down` | components/media/SeriesDetail.tsx:2936 | 待验 |  |
 | 媒体库 | `episode-move-up` | components/media/EpisodeExpanded.tsx:271 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
@@ -80,7 +81,7 @@
 | 媒体库 | `episode-pick` | components/media/SeriesDetail.tsx:2245 | 待验 |  |
 | 媒体库 | `episode-picker` | components/media/SeriesDetail.tsx:2203 | 待验 |  |
 | 媒体库 | `episode-play` | components/media/EpisodeExpanded.tsx:303 | NG | BUG-686 · N5 幽灵面：该文件零 import，动作实际在 SeriesDetail 内联实现 |
-| 媒体库 | `episode-play-state` | components/media/episodePlayState.tsx:122 | 待验 |  |
+| 媒体库 | `episode-play-state` | components/media/episodePlayState.tsx:204 | 待验 |  |
 | 媒体库 | `episode-poster-pick` | components/media/SeriesDetail.tsx:2800 | 待验 |  |
 | 媒体库 | `episode-prefer-download` | components/media/SeriesDetail.tsx:2507 | 待验 |  |
 | 媒体库 | `episode-preview-frame` | components/media/SeriesDetail.tsx:2755 | 待验 |  |
@@ -231,8 +232,8 @@
 | 媒体库 | `media-tag-chip-*` | components/MediaLibraryPanel.tsx:1884 | 待验 |  |
 | 媒体库 | `media-tag-list` | components/MediaLibraryPanel.tsx:1829 | 待验 |  |
 | 媒体库 | `media-tag-toggle` | components/MediaLibraryPanel.tsx:1921 | 待验 |  |
-| 媒体库 | `media-viewer` | components/MediaViewer.tsx:506 | 待验 |  |
-| 媒体库 | `next-episode-preload` | components/MediaViewer.tsx:610 | 待验 |  |
+| 媒体库 | `media-viewer` | components/MediaViewer.tsx:559 | 待验 |  |
+| 媒体库 | `next-episode-preload` | components/MediaViewer.tsx:709 | 待验 |  |
 | 媒体库 | `organize-apply` | components/media/OrganizeWizard.tsx:270 | 待验 |  |
 | 媒体库 | `organize-conflict-*` | components/media/OrganizeWizard.tsx:230 | 待验 |  |
 | 媒体库 | `organize-preset-*` | components/media/OrganizeWizard.tsx:145 | 待验 |  |
@@ -244,22 +245,23 @@
 | 媒体库 | `organize-template` | components/media/OrganizeWizard.tsx:129 | 待验 |  |
 | 媒体库 | `organize-wizard` | components/media/OrganizeWizard.tsx:112 | NG | BUG-666 · N1 行为错：点遮罩即关，多步向导直接退出 |
 | 媒体库 | `organize-written` | components/media/OrganizeWizard.tsx:200 | 待验 |  |
-| 媒体库 | `photo-strip-item` | components/MediaViewer.tsx:892 | 待验 |  |
-| 媒体库 | `player-buffering` | components/media/VideoPlayer.tsx:2448 | 待验 |  |
-| 媒体库 | `player-buffering-hint` | components/media/VideoPlayer.tsx:2453 | 待验 |  |
-| 媒体库 | `player-debug-overlay` | components/media/VideoPlayer.tsx:1089 | 待验 |  |
-| 媒体库 | `player-decode-error` | components/media/VideoPlayer.tsx:2531 | 待验 |  |
-| 媒体库 | `player-frame-preview` | components/media/VideoPlayer.tsx:842 | 待验 |  |
-| 媒体库 | `player-next` | components/media/VideoPlayer.tsx:2694 | 待验 |  |
-| 媒体库 | `player-nobytes` | components/media/VideoPlayer.tsx:2509 | 待验 |  |
-| 媒体库 | `player-pip` | components/media/VideoPlayer.tsx:2866 | 待验 |  |
-| 媒体库 | `player-prev` | components/media/VideoPlayer.tsx:2661 | 待验 |  |
-| 媒体库 | `player-raw-fallback` | components/media/VideoPlayer.tsx:2467 | 待验 |  |
-| 媒体库 | `player-recache` | components/media/VideoPlayer.tsx:2519 | 待验 |  |
-| 媒体库 | `player-skip-band` | components/media/VideoPlayer.tsx:898 | 待验 |  |
-| 媒体库 | `player-time-text` | components/media/VideoPlayer.tsx:405 | 待验 |  |
-| 媒体库 | `player-timeline-hover` | components/media/VideoPlayer.tsx:820 | 待验 |  |
-| 媒体库 | `player-timeline-mark` | components/media/VideoPlayer.tsx:920 | 待验 |  |
+| 媒体库 | `photo-strip-item` | components/MediaViewer.tsx:993 | 待验 |  |
+| 媒体库 | `player-buffering` | components/media/VideoPlayer.tsx:2508 | 待验 |  |
+| 媒体库 | `player-buffering-hint` | components/media/VideoPlayer.tsx:2513 | 待验 |  |
+| 媒体库 | `player-debug-overlay` | components/media/VideoPlayer.tsx:1108 | 待验 |  |
+| 媒体库 | `player-decode-error` | components/media/VideoPlayer.tsx:2591 | 待验 |  |
+| 媒体库 | `player-frame-preview` | components/media/VideoPlayer.tsx:861 | 待验 |  |
+| 媒体库 | `player-next` | components/media/VideoPlayer.tsx:2756 | 待验 |  |
+| 媒体库 | `player-nobytes` | components/media/VideoPlayer.tsx:2569 | 待验 |  |
+| 媒体库 | `player-pip` | components/media/VideoPlayer.tsx:2937 | 待验 |  |
+| 媒体库 | `player-prev` | components/media/VideoPlayer.tsx:2723 | 待验 |  |
+| 媒体库 | `player-raw-fallback` | components/media/VideoPlayer.tsx:2527 | 待验 |  |
+| 媒体库 | `player-recache` | components/media/VideoPlayer.tsx:2579 | 待验 |  |
+| 媒体库 | `player-skip-band` | components/media/VideoPlayer.tsx:917 | 待验 |  |
+| 媒体库 | `player-time-text` | components/media/VideoPlayer.tsx:414 | 待验 |  |
+| 媒体库 | `player-time-text-secondary` | components/media/VideoPlayer.tsx:420 | 待验 |  |
+| 媒体库 | `player-timeline-hover` | components/media/VideoPlayer.tsx:839 | 待验 |  |
+| 媒体库 | `player-timeline-mark` | components/media/VideoPlayer.tsx:939 | 待验 |  |
 | 媒体库 | `series-actions` | components/media/SeriesDetail.tsx:1791 | 待验 |  |
 | 媒体库 | `series-actions-row` | components/media/SeriesDetail.tsx:1788 | 待验 |  |
 | 媒体库 | `series-album` | components/media/SeriesAlbum.tsx:39 | NG | BUG-686 · N5 幽灵面：该文件零 import |
@@ -383,18 +385,24 @@
 | 媒体库 | `tag-picker-create` | components/media/TagManagerDialog.tsx:135 | 待验 |  |
 | 媒体库 | `tag-picker-input` | components/media/TagManagerDialog.tsx:99 | 待验 |  |
 | 媒体库 | `tag-row-*` | components/media/TagManagerDialog.tsx:348 | 待验 |  |
-| 媒体库 | `viewer-info` | components/MediaViewer.tsx:808 | 待验 |  |
-| 媒体库 | `viewer-next` | components/MediaViewer.tsx:721 | 待验 |  |
-| 媒体库 | `viewer-play-state` | components/media/episodePlayState.tsx:186 | 待验 |  |
-| 媒体库 | `viewer-position` | components/MediaViewer.tsx:546 | 待验 |  |
-| 媒体库 | `viewer-prev` | components/MediaViewer.tsx:629 | 待验 |  |
-| 媒体库 | `viewer-side` | components/MediaViewer.tsx:743 | 待验 |  |
-| 媒体库 | `viewer-side-tabs` | components/MediaViewer.tsx:748 | 待验 |  |
-| 媒体库 | `viewer-side-toggle` | components/MediaViewer.tsx:566 | 待验 |  |
-| 媒体库 | `viewer-tab-info` | components/MediaViewer.tsx:762 | 待验 |  |
-| 媒体库 | `viewer-tab-list` | components/MediaViewer.tsx:777 | 待验 |  |
-| 媒体库 | `viewer-text` | components/MediaViewer.tsx:860 | 待验 |  |
-| 媒体库 | `viewer-title` | components/MediaViewer.tsx:528 | 待验 |  |
+| 媒体库 | `viewer-info` | components/MediaViewer.tsx:909 | 待验 |  |
+| 媒体库 | `viewer-next` | components/MediaViewer.tsx:820 | 待验 |  |
+| 媒体库 | `viewer-play-alert` | components/MediaViewer.tsx:641 | 待验 |  |
+| 媒体库 | `viewer-play-alert-detail` | components/MediaViewer.tsx:648 | 待验 |  |
+| 媒体库 | `viewer-play-alert-fix` | components/MediaViewer.tsx:665 | 待验 |  |
+| 媒体库 | `viewer-play-alert-reason` | components/MediaViewer.tsx:656 | 待验 |  |
+| 媒体库 | `viewer-play-alert-word` | components/MediaViewer.tsx:644 | 待验 |  |
+| 媒体库 | `viewer-play-fix-msg` | components/MediaViewer.tsx:676 | 待验 |  |
+| 媒体库 | `viewer-play-state` | components/media/episodePlayState.tsx:238 | 待验 |  |
+| 媒体库 | `viewer-position` | components/MediaViewer.tsx:598 | 待验 |  |
+| 媒体库 | `viewer-prev` | components/MediaViewer.tsx:728 | 待验 |  |
+| 媒体库 | `viewer-side` | components/MediaViewer.tsx:842 | 待验 |  |
+| 媒体库 | `viewer-side-tabs` | components/MediaViewer.tsx:847 | 待验 |  |
+| 媒体库 | `viewer-side-toggle` | components/MediaViewer.tsx:618 | 待验 |  |
+| 媒体库 | `viewer-tab-info` | components/MediaViewer.tsx:861 | 待验 |  |
+| 媒体库 | `viewer-tab-list` | components/MediaViewer.tsx:876 | 待验 |  |
+| 媒体库 | `viewer-text` | components/MediaViewer.tsx:961 | 待验 |  |
+| 媒体库 | `viewer-title` | components/MediaViewer.tsx:580 | 待验 |  |
 | 设置 | `${testPrefix}-*` | components/SettingsPanel.tsx:161 | 待验 |  |
 | 设置 | `about-engine` | components/SettingsPanel.tsx:2308 | NG | BUG-688 · N2 层级错：引擎是 service 型插件，状态与重启动作应在插件管理（BUG-578），且 nav 注释写「关于只留版本与日志」 |
 | 设置 | `about-engine-build` | components/SettingsPanel.tsx:2333 | NG | BUG-688 · N2 层级错：引擎是 service 型插件，状态与重启动作应在插件管理（BUG-578），且 nav 注释写「关于只留版本与日志」 |
@@ -774,13 +782,13 @@
 
 | 模块 | 入口数 | NG | OK | 待验 |
 | --- | --- | --- | --- | --- |
-| 媒体库 | 370 | 61 | 0 | 309 |
+| 媒体库 | 378 | 61 | 0 | 317 |
 | 设置 | 55 | 14 | 0 | 41 |
 | TG 插件 | 165 | 38 | 0 | 127 |
 | 下载 | 44 | 1 | 0 | 43 |
 | 外壳 | 61 | 5 | 0 | 56 |
 | 其它 | 49 | 5 | 0 | 44 |
-| **合计** | **744** | **124** | **0** | **620** |
+| **合计** | **752** | **124** | **0** | **628** |
 
 ## 同一文件内重复的 testid
 
@@ -801,7 +809,7 @@
 | components/media/SeriesDetail.tsx | `episode-source-jump-tg` | 3238, 3378 |
 | components/media/SeriesDetail.tsx | `episode-source-view-tg` | 3250, 3390 |
 | components/media/SeriesHero.tsx | `series-desc-edit` | 236, 248 |
-| components/media/VideoPlayer.tsx | `player-decode-error` | 2531, 2543, 2564 |
+| components/media/VideoPlayer.tsx | `player-decode-error` | 2591, 2603, 2624 |
 | components/MediaLibraryPanel.tsx | `media-backend-retry` | 1956, 2026 |
 | components/TgPanel.tsx | `bubble-open-system` | 4246, 4267 |
 | components/TgPanel.tsx | `album-cover-count` | 5008, 5043 |

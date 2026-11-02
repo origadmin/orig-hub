@@ -387,11 +387,20 @@ function PlayerTimeText({
   timeScale = 1,
   contentOffset = 0,
   contentDuration = null,
+  secondary = null,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>
   timeScale?: number
   contentOffset?: number
   contentDuration?: number | null
+  /**
+   * BUG-731：主文案之外的第二条轴（PiP 时 = 整剧全局轴）。
+   *
+   * 为什么不并排两根条：两根条同时可见时，不同分母必然被读作「有一根是错的」
+   * （用户截图实证：APP `1:20 / 5:25` 对 PiP `0:40 / 0:42`）。主文案与小窗逐字一致，
+   * 整剧位置退成一段次要色的**文字**，保留信息但不构成第二个进度条。
+   */
+  secondary?: { offset: number; total: number } | null
 }) {
   const { currentTime, duration } = useMediaClock(videoRef, timeScale, contentOffset, contentDuration)
   /*
@@ -405,6 +414,16 @@ function PlayerTimeText({
       data-testid="player-time-text"
     >
       {fmtDuration(Math.floor(currentTime)) || '0:00'} / {fmtDuration(Math.floor(duration)) || '--:--'}
+      {secondary ? (
+        <span
+          className="ml-1.5 text-[10px] font-normal text-white/45 md:text-[11px]"
+          data-testid="player-time-text-secondary"
+          title={fmtDuration(Math.floor(secondary.total)) || ''}
+        >
+          · 全剧 {fmtDuration(Math.floor(secondary.offset + currentTime)) || '0:00'} /{' '}
+          {fmtDuration(Math.floor(secondary.total)) || '--:--'}
+        </span>
+      ) : null}
     </span>
   )
 }
@@ -1225,6 +1244,29 @@ export function VideoPlayer({
   const [hasStarted, setHasStarted] = useState(false)
   const hasStartedRef = useRef(false)
   /**
+   * ★ BUG-733（用户 2026-11-03 第 3 批第 3 条）：「画中画模式下, APP 的背景图大小被破坏.
+   * 被拉伸改变了图片形状.」
+   *
+   * 根因不是 `object-fit` 写错，而是**元素盒子与画面比例不等**：盒子 `h-full w-full`
+   * 跟着容器走（窗口 1200 − 右栏 300 ≈ 1.38:1），画面是 16:9（1.78:1）。
+   * `object-contain` 只约束**视频帧**的绘制，管不到盒子；非 PiP 时看起来正常，
+   * 是因为帧自己按 contain 画、两侧留黑边；一旦进 PiP，那块区域的绘制权交给
+   * WebView2（占位层 / poster 重绘），这条路径不吃 `object-fit` ⇒ 按盒子比例拉伸。
+   *
+   * 修法：把**盒子**对齐画面比例（按容器与画面的 `min(缩放比)` 算出 px 尺寸），
+   * 结构上消灭「盒子比例」这个变量。任何一条绘制路径（帧 / poster / 占位层 /
+   * PiP 窗口）都不可能再拉伸。
+   *
+   * 为什么不用纯 CSS：`max-h-full max-w-full` + `aspect-ratio` 只能**缩小**不能放大
+   * —— 480×270 的片子会在 1300×800 的媒体区里缩成一小块（这正是旧注释里记着的坑）；
+   * 而 `width:100%` 在「画面比容器更竖」时会被 `max-height` 截断、比例又破掉。
+   * `min(容器/画面)` 同时解决放大与比例，且与容器尺寸解耦（不写死分辨率）。
+   * 元数据未到时为 `null`，退回 `h-full w-full`（那时还没有画面可拉伸）。
+   */
+  const [videoAspect, setVideoAspect] = useState<number | null>(null)
+  /** BUG-733：盒子像素尺寸（= 画面比例 × 尽量填满容器的缩放比） */
+  const [videoBox, setVideoBox] = useState<{ w: number; h: number } | null>(null)
+  /**
    * BUG-656：autoplay 被策略拒绝时的显式降级标志——此时转圈换回播放按钮，
    * 让用户能手点（否则永远转圈无处可点）。
    */
@@ -1832,6 +1874,51 @@ export function VideoPlayer({
     }
   }, [])
 
+  /**
+   * ★ BUG-731（用户 2026-11-03 第 3 批第 1 条）：「小窗进度条不对.」
+   *
+   * 实测截图：APP 条 `1:20 / 5:25`，PiP 原生条 `0:40 / 0:42`。两根条**同时可见**，
+   * 量的却不是同一条轴：
+   *   · APP 条读 `timeline`（合并连播全局虚拟轴，分母 = 整剧各集可播长度之和）；
+   *   · PiP 原生条由 WebView2 自己渲染，只认 `<video>` 的 `currentTime / duration`
+   *     —— 当前这一条文件自己的轴，APP 改不了它的分母。
+   * 两条都对，但并排出现必然被读作「有一根是错的」。
+   *
+   * 处置：**两根条同时可见时必须是同一分母，以小窗那根为准。**
+   * PiP 期间绘制层改用文件轴（`uiTimeline = null`），`timeline` 只留给
+   * seek / 连播语义（`skip()` / `onTimelineSeek` 仍读它）。整剧位置不丢 ——
+   * 时间文案后面跟一段次要色的「全剧 g / total」。
+   */
+  const uiTimeline = isPiP ? null : timeline
+
+  /**
+   * BUG-733：把 `<video>` 的盒子钉在「画面比例 × 尽量填满」上。
+   *
+   * 只在**容器尺寸变化**或**元数据到达**时重算（`ResizeObserver` + `videoAspect`），
+   * 不参与播放推进 —— BUG-216「播放中不重渲染」的约束不破。
+   */
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const compute = () => {
+      const v = videoRef.current
+      const cw = el.clientWidth
+      const ch = el.clientHeight
+      const vw = v?.videoWidth ?? 0
+      const vh = v?.videoHeight ?? 0
+      if (!cw || !ch || !vw || !vh) {
+        setVideoBox(null)
+        return
+      }
+      const s = Math.min(cw / vw, ch / vh)
+      setVideoBox({ w: Math.floor(vw * s), h: Math.floor(vh * s) })
+    }
+    compute()
+    const ro = new ResizeObserver(compute)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [videoAspect])
+
   // ---------- 基础操作 ----------
   const flashCenter = useCallback((icon: 'play' | 'pause') => {
     setCenterIcon(icon)
@@ -2031,6 +2118,8 @@ export function VideoPlayer({
   const onLoadedMetadata = useCallback(() => {
     const v = videoRef.current
     if (!v) return
+    // BUG-733：记下画面自身比例（盒子必须与它同比例，见 `videoAspect` 注释）
+    if (v.videoWidth > 0 && v.videoHeight > 0) setVideoAspect(v.videoWidth / v.videoHeight)
     const dur = Number.isFinite(v.duration) ? v.duration : 0
     const speed = activeContentSpeedRef.current
     if (contentDurationRef.current == null && dur > 0) {
@@ -2318,6 +2407,10 @@ export function VideoPlayer({
       tabIndex={0}
       role="application"
       aria-label={t('player.region')}
+      /* BUG-731 / BUG-733 验收锚点：PiP 激活时 `data-pip="1"`，
+         用于核对「两根条是否同分母」「盒子是否等于画面比例」两条判据。 */
+      data-pip={isPiP ? '1' : '0'}
+      data-video-aspect={videoAspect ? videoAspect.toFixed(4) : ''}
       className={cn(
         'group relative flex h-full w-full items-center justify-center overflow-hidden bg-black outline-none',
         className,
@@ -2343,11 +2436,11 @@ export function VideoPlayer({
         data-content-offset={contentOffsetRef.current}
         playsInline
         preload="auto"
-        /* 必须 h-full w-full + object-contain：max-h/max-w 只能缩小不能放大，
-           会让分辨率低于容器的视频缩在中间一小块（实测 480×270 的视频在
-           1300×800 的媒体区里只占一角）。object-contain 保证任意宽高比
-           （含竖屏 1080×1882）都不变形且铺满可用区域。 */
-        className="h-full w-full bg-black object-contain"
+        /* BUG-733：盒子恒等于画面比例（按 `min(容器/画面)` 算出的 px 尺寸），
+           不再由容器比例决定 ⇒ PiP 态任何绘制路径都拉不歪。
+           留黑边的观感与修复前一致（容器本来就是 `bg-black` + 居中）。 */
+        style={videoBox ? { width: videoBox.w, height: videoBox.h } : undefined}
+        className={cn('bg-black object-contain', videoBox ? '' : 'h-full w-full')}
         onClick={togglePlay}
         onLoadedMetadata={onLoadedMetadata}
         onDurationChange={onDurationChange}
@@ -2589,7 +2682,8 @@ export function VideoPlayer({
           contentDuration={contentDurationRef.current}
           contentDurationRef={contentDurationRef}
           onContentSeek={contentSeek}
-          timeline={timeline}
+          /* BUG-731：同上 —— 两根条同时可见时必须同分母 */
+          timeline={uiTimeline}
           spriteUrl={spriteUrl}
           onTimelineSeek={handleTimelineSeek}
           skipSegments={skipSegmentsProp}
@@ -2626,7 +2720,8 @@ export function VideoPlayer({
               contentDuration={contentDurationRef.current}
               contentDurationRef={contentDurationRef}
               onContentSeek={contentSeek}
-              timeline={timeline}
+              /* BUG-731：PiP 期间绘制层切文件轴（与原生条同分母），seek 语义仍读 timeline */
+              timeline={uiTimeline}
               spriteUrl={spriteUrl}
               onTimelineSeek={handleTimelineSeek}
               skipSegments={skipSegmentsProp}
@@ -2709,9 +2804,18 @@ export function VideoPlayer({
                 videoRef={videoRef}
                 timeScale={activeContentSpeedRef.current}
                 /* BUG-491：时间轴模式下与条面同分母（BUG-450 判据不破）——
-                   全局位置 = 段基准 + 本段内容位置，总数 = 全局总长。 */
-                contentOffset={(timeline?.offset ?? 0) + contentOffsetRef.current}
-                contentDuration={timeline && timeline.total > 0 ? timeline.total : contentDurationRef.current}
+                   全局位置 = 段基准 + 本段内容位置，总数 = 全局总长。
+                   BUG-731：PiP 期间改读 `uiTimeline`（= null），与小窗原生条同分母；
+                   整剧位置退到 `secondary`，不丢信息也不并排两个分母。 */
+                contentOffset={(uiTimeline?.offset ?? 0) + contentOffsetRef.current}
+                contentDuration={
+                  uiTimeline && uiTimeline.total > 0 ? uiTimeline.total : contentDurationRef.current
+                }
+                secondary={
+                  isPiP && timeline && timeline.total > 0
+                    ? { offset: timeline.offset, total: timeline.total }
+                    : null
+                }
               />
 
               {/* 快退 10s */}

@@ -10,12 +10,14 @@ import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
-import { EpisodePlayStateChip } from './media/episodePlayState'
+import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
+import { repairEpisode } from '../lib/episodeRepair'
 import { bakeMediaItem, computePlayedSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
 import type { ViewerItem } from '../types'
+import type { MediaEpisode } from '../api/media'
 
 /**
  * 内容的**使用方式**（不是类型别名 —— 它决定播放组如何分流）。
@@ -161,6 +163,42 @@ export function MediaViewer(props: {
    */
   const [cacheTasks, setCacheTasks] = useState<CacheTaskMap>({})
   const [transcodeFail, setTranscodeFail] = useState<TranscodeFailMap>({})
+  /**
+   * ★ BUG-732：「出问题处理没有提醒和处理方式.」
+   *
+   * 处置动作的唯一入口（列表行内 + 顶栏提醒条都调它）。动作本身在
+   * `lib/episodeRepair` —— 那里面写清了两种成因各走哪条路，这里只管
+   * 「调完把界面上的红点摘掉 / 失败时说实话」。
+   */
+  const [fixMsg, setFixMsg] = useState<string | null>(null)
+  const fixEpisode = (ep: MediaEpisode | null | undefined) => {
+    if (!ep) return
+    const failedTranscode = transcodeFail[ep.itemId] !== undefined
+    setFixMsg(null)
+    void repairEpisode(ep, failedTranscode).then((out) => {
+      if (out === 'rebuilt' || out === 'requeued') {
+        // 事实已改写：把内容级失败标记摘掉，灯立刻重算（不假装成功 —— 字节要等任务跑完）
+        if (failedTranscode) {
+          setTranscodeFail((m) => {
+            const next = { ...m }
+            delete next[ep.itemId]
+            return next
+          })
+        }
+        setFixMsg(
+          out === 'rebuilt'
+            ? t('media.episode.transcodeRebuildQueued', undefined, '已重建缓存，正在重新转码')
+            : t('media.episode.recacheQueued', undefined, '已重新入队缓存，完成后这一集会恢复播放'),
+        )
+        return
+      }
+      setFixMsg(
+        out === 'no-source'
+          ? t('media.episode.recacheNoRoute', { source: ep.source ?? '' }, '这一集的来源没有可重新拉取的地址')
+          : t('media.episode.transcodeRebuildFailed', undefined, '重建缓存失败'),
+      )
+    })
+  }
   useEffect(() => {
     const eps = detail?.episodes ?? []
     const refs: string[] = []
@@ -500,13 +538,27 @@ export function MediaViewer(props: {
     return `${n}/${group.length}`
   })()
 
+  /**
+   * ★ BUG-732：「出问题处理没有提醒和处理方式.」
+   *
+   * 提醒条只在**当前这一集**真的出问题时出现（`error` / `cancelled`），
+   * 词与判据都走 `episodePlayState` 的唯一实现 —— 不在这里另写一套 if。
+   */
+  const curHint = focusedEpisode
+    ? playStateHint(focusedEpisode, transcodeFail, cacheTasks, t)
+    : null
+  const curAlert = curHint && (curHint.state === 'error' || curHint.state === 'cancelled')
+  const curReason = focusedEpisode ? (transcodeFail[focusedEpisode.itemId]?.reason ?? null) : null
+  const curFixWord = focusedEpisode && transcodeFail[focusedEpisode.itemId]
+    ? t('media.episode.transcodeRebuild', undefined, '重建缓存')
+    : t('media.recache', undefined, '重新缓存')
+
   return (
     <div
       className={cn('flex min-h-0 flex-col bg-surface/20', className)}
       data-testid="media-viewer"
       data-message-id={cur.messageId}
-    >
-      {/* 返回行：← 返回 + 标题 + 位置/总数 */}
+    >      {/* 返回行：← 返回 + 标题 + 位置/总数 */}
       <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5">
         <Button
           variant="ghost"
@@ -579,6 +631,53 @@ export function MediaViewer(props: {
           </button>
         )}
       </div>
+
+      {/* ★ BUG-732：提醒 + 处置。灯只说「出问题」，既不说是哪种问题，也没有出口。
+          这里给一条紧凑条：词 + 副信息（第 N 次 / 重试时间 / 已停止）+ 原因原文
+          （有就直出，长 stderr 省略在 title）+ 一个处置按钮。 */}
+      {curAlert && focusedEpisode && curHint ? (
+        <div
+          className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[11px] text-destructive"
+          data-testid="viewer-play-alert"
+          data-state={curHint.state}
+        >
+          <span className="shrink-0 font-medium" data-testid="viewer-play-alert-word">
+            {curHint.word}
+          </span>
+          {curHint.detail ? (
+            <span className="shrink-0 text-destructive/80" data-testid="viewer-play-alert-detail">
+              {curHint.detail}
+            </span>
+          ) : null}
+          {curReason ? (
+            <span
+              className="min-w-0 flex-1 truncate text-destructive/80"
+              title={curReason}
+              data-testid="viewer-play-alert-reason"
+            >
+              {curReason}
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1" />
+          )}
+          <button
+            type="button"
+            data-testid="viewer-play-alert-fix"
+            onClick={() => fixEpisode(focusedEpisode)}
+            className="shrink-0 rounded bg-destructive/15 px-1.5 py-0.5 text-[10.5px] hover:bg-destructive/25"
+          >
+            {curFixWord}
+          </button>
+        </div>
+      ) : null}
+      {fixMsg ? (
+        <p
+          className="shrink-0 border-b border-border-subtle/60 bg-surface-2/60 px-3 py-1 text-[11px] text-fg-mid"
+          data-testid="viewer-play-fix-msg"
+        >
+          {fixMsg}
+        </p>
+      ) : null}
 
       {/* 主体：媒体区 + 分集侧栏 */}
       <div className="flex min-h-0 flex-1">
@@ -799,6 +898,8 @@ export function MediaViewer(props: {
                 /* BUG-721：可播放状态灯的两份事实（与剧集详情同源同实现） */
                 transcodeFail={transcodeFail}
                 cacheTasks={cacheTasks}
+                /* BUG-732：出问题/已取消的行给处置（同一动作入口 `fixEpisode`） */
+                onFix={fixEpisode}
                 /* 宽度交给外层 300px 容器；边框由容器承担，避免双线 */
                 embedded
               />

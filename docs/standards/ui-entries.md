@@ -128,3 +128,10 @@
 | `player-raw-fallback` | 播放降级的**事实**（正在播原文件） | 播放器 · 角标 | 只在 stream-first 失败并切到 raw 后出现；转码流恢复即消失（BUG-710 C3） |
 | `download-integrity` | 已落盘字节的**完整性结论** | 下载明细 · 条目详情 | 只在 `completed` 行出现；`data-verified=1` ⇒ 前 12 位 sha256，`0` ⇒ 「未校验」+ 原因；用进度 100% 冒充已校验即 FAIL（BUG-711） |
 | `episode-slot-merge-hint` | 改号撞上同剧另一集时**会发生什么**（非入口） | 单集编辑面板 · 集号行下方 | 只陈述后果（本条成为主内容、原那一条降为备用源），**不得**禁用保存或要求用户先改别人 —— 它出现即等于撞号，但它本身不是闸（BUG-720 第三次复报） |
+| `player-time-text-secondary` | 第二条轴（PiP 时 = 整剧全局位置） | 播放器 · 时间文案后半 | **只是文字，不是第二根条**：PiP 原生条量的是文件轴，APP 主文案必须与它同分母（BUG-731）；这里只补信息，若它变成一根条即 FAIL |
+| `viewer-play-alert` | 当前这一集出问题的**提醒** | 播放页 · 返回行下方 | 只在 `data-state` 为 `error`/`cancelled` 时出现；无问题的集出现即 FAIL（BUG-732） |
+| `viewer-play-alert-word` | 问题类型（转码失败 / 缓存失败 / 缓存中断 / 已取消） | 提醒条 · 左 | 词取自 `episodePlayState` 唯一实现，不得在本处另写 if |
+| `viewer-play-alert-detail` | 会不会自己好（第 N 次 / {time} 自动重试 / 已停止自动重试） | 提醒条 · 词后 | 与 `viewer-play-alert-word` 同层；「已停止」与「重试中」互斥 |
+| `viewer-play-alert-reason` | 失败的**原因原文** | 提醒条 · 中部 | 直出，长文本省略在 `title`；为空时不得渲染空壳 |
+| `viewer-play-alert-fix` | 处置（重建缓存 / 重新缓存） | 提醒条 · 右 | 唯一动作入口 `lib/episodeRepair`；词随成因变（转码 → 重建缓存，缓存 → 重新缓存），不得出现第二个按钮 |
+| `viewer-play-fix-msg` | 处置结果（已重建 / 已重新入队 / 失败原因） | 提醒条下方 | 只陈述结果；**不得**在字节未落地前说「已恢复播放」 |

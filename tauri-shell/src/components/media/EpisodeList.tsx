@@ -7,7 +7,7 @@ import { useTranslation } from '../../i18n'
 import { sortEpisodes } from '../../hooks/useSeriesDetail'
 import { seriesLabel } from '../../lib/displayTitle'
 import { resolveDisplayName } from '../../lib/displayName'
-import { EpisodePlayStateDot } from './episodePlayState'
+import { EpisodePlayStateDot, episodePlayState } from './episodePlayState'
 import type { CacheTaskMap, TranscodeFailMap } from './episodePlayState'
 
 /**
@@ -56,6 +56,17 @@ export interface EpisodeListProps {
    */
   transcodeFail?: TranscodeFailMap
   cacheTasks?: CacheTaskMap
+  /**
+   * ★ BUG-732（用户 2026-11-03 第 3 批第 2 条）：「出问题处理没有提醒和处理方式.」
+   *
+   * 剧集详情里早有 `episode-transcode-banner`（原因 + 第 N 次 + 重试时间 + 「重建缓存」），
+   * 播放页右栏一个都没有 —— 同一份事实两处两种能力（N5 不可达）。
+   * 这里给**动作**；原因原文留在灯/芯片的 `title` 与顶栏提醒条（右栏只有 300px，
+   * 把详情页那整条横幅搬进来会把每行撑成三行，列表就不再能一行扫完）。
+   *
+   * 不传 ⇒ 不渲染动作（拿不到事实就不假装能修）。
+   */
+  onFix?: (ep: MediaEpisode) => void
   className?: string
 }
 
@@ -71,6 +82,7 @@ export function EpisodeList({
   embedded,
   transcodeFail,
   cacheTasks,
+  onFix,
   className,
 }: EpisodeListProps) {
   const { t } = useTranslation()
@@ -197,6 +209,14 @@ export function EpisodeList({
               }) ||
               (isPhoto ? t('player.photoEp', { n: seq?.pos ?? 1 }) : '') ||
               t('player.untitled')
+            /* BUG-732：处置入口的显隐读**同一份判据**（不另写一套 if） */
+            const playState = showPlayState
+              ? episodePlayState(ep, transcodeFail ?? {}, cacheTasks ?? {})
+              : null
+            const fixable = playState === 'error' || playState === 'cancelled'
+            const fixWord = transcodeFail?.[ep.itemId]
+              ? t('media.episode.transcodeRebuild', undefined, '重建缓存')
+              : t('media.recache', undefined, '重新缓存')
             return (
               <button
                 key={ep.id}
@@ -254,7 +274,7 @@ export function EpisodeList({
                   >
                     {label}
                   </span>
-                  <span className="mt-0.5 block text-[10px] tabular-nums text-muted">
+                  <span className="mt-0.5 block text-[11px] tabular-nums text-muted">
                     {/* BUG-721：可播放状态灯（与剧集详情同一实现、同一四档语义）。
                         BUG-724（用户 2026-11-03 第 2 条「播放的视频状态提出无数遍了」）：
                         **必须带状态词**。上一版只有一颗 6px 圆点、说法全在 `title` 里，
@@ -283,6 +303,31 @@ export function EpisodeList({
                       </>
                     )}
                     {!enabled && ` · ${t('player.notInPlaylist')}`}
+                    {/* ★ BUG-732：出问题/已取消的行必须给**处置**。
+                        行本身是 <button>，这里用 `span role=button`（与
+                        `episode-nobytes-cache` 同一模式），并 `stopPropagation`
+                        —— 点「重建缓存」不能顺手把这一集切走。 */}
+                    {fixable && onFix ? (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        data-testid={`episode-list-fix-${ep.itemId}`}
+                        title={fixWord}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onFix(ep)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter' && e.key !== ' ') return
+                          e.preventDefault()
+                          e.stopPropagation()
+                          onFix(ep)
+                        }}
+                        className="ml-1.5 inline-block rounded bg-destructive/10 px-1.5 py-0.5 align-middle text-[10.5px] text-destructive hover:bg-destructive/20"
+                      >
+                        {fixWord}
+                      </span>
+                    ) : null}
                     {/* 合并溯源：集号重编过，必须让人知道「这条原来属于哪部剧、是第几集」——
                         否则合并后与目标原有的同号分集分不清谁是谁 */}
                     {(ep.originSeriesTitle || ep.originEpisodeNo != null) && (
