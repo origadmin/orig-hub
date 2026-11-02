@@ -1840,12 +1840,11 @@ export function SeriesDetail(props: {
                   <button
                     type="button"
                     onClick={() => {
-                      /* 多选态里点行 = 勾选/取消勾选（行就是复选框的整块热区）；
-                         非多选态语义逐字不变：聚焦这一集。 */
-                      if (selectMode) {
-                        if (pickable) togglePicked(ep.id)
-                        return
-                      }
+                      /* 用户 2026-11-02 当场纠正：「点行切预览、只有勾选框才选中」
+                         ——「正常逻辑不应该这样吗？按你说的，那浏览怎么处理？」
+                         所以多选态**不改行的语义**：点行永远是「把右栏切到这一集」，
+                         勾选只走左边那颗勾选框。行与勾选框各管一件事，
+                         否则多选态里就没法浏览别的集了。 */
                       setFocusedEpisodeId(ep.id)
                       setEditNonce(0)
                     // BUG-527：分集无标题，标题栏（面包屑）只显示固定槽位号 S1E1 / S1E1-3。
@@ -1853,7 +1852,7 @@ export function SeriesDetail(props: {
                     }}
                     className={`flex w-full items-center gap-2 rounded-md px-2 text-left ${
                       picked ? 'bg-accent/15' : on ? 'bg-accent/10' : 'hover:bg-surface-2'
-                    } ${selectMode && !pickable ? 'cursor-not-allowed opacity-55' : ''}`}
+                    }`}
                     /* 用户 2026-10-31 第 5 条：「空隙太大,观感不如之前的」。
                        行高 40 → 30 的直接原因是 BUG-612：行内现在**只有**
                        「第 N 集」＋ 一个播放入口，40px 的高度是旧行（剧名 + 时长 +
@@ -1864,32 +1863,75 @@ export function SeriesDetail(props: {
                     data-row-height={30}
                     /* BUG-612：tooltip 给槽位标签（`S1E1` / 合集 `S1E1-3`）——
                        它标识位置，不是来源数据；行内显示的是集序。 */
-                    title={
-                      selectMode && !pickable
-                        ? photo
-                          ? t('media.series.pickPhotoNotPlayable')
-                          : t('media.series.pickNoBytes')
-                        : episodeSlotLabel(ep)
-                    }
+                    title={episodeSlotLabel(ep)}
                     data-episode-id={ep.id}
                     data-picked={picked ? '1' : '0'}
                   >
-                    {/* 多选态的勾选框：16×16（P4「复选框 ≥16px」），
-                        未选中也渲染（只禁用不隐藏）。视觉只是状态，
-                        真正的热区是整行（上面 onClick）。 */}
+                    {/* 多选态的勾选框：16×16 视觉（P4「复选框 ≥16px」）+ 24×24 热区
+                        （P4「图标钮热区 ≥24」）。未选中也渲染（只禁用不隐藏）。
+                        它是**唯一**的勾选入口 —— 点行是切预览（用户 2026-11-02 裁定），
+                        所以这里必须 stopPropagation，否则一点勾选框就把右栏也切走了。
+                        行本身是 `<button>`，HTML 不允许嵌套 button ⇒ span + role=button
+                        （与 `episode-row-play` 同一模式）。 */}
                     {selectMode ? (
                       <span
-                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                          picked
-                            ? 'border-accent bg-accent text-white'
-                            : 'border-border bg-surface'
+                        role={pickable ? 'button' : undefined}
+                        tabIndex={pickable ? 0 : -1}
+                        title={
+                          pickable
+                            ? picked
+                              ? t('media.series.unpickHint')
+                              : t('media.series.pickHint')
+                            : photo
+                              ? t('media.series.pickPhotoNotPlayable')
+                              : t('media.series.pickNoBytes')
+                        }
+                        aria-label={
+                          pickable
+                            ? picked
+                              ? t('media.series.unpickHint')
+                              : t('media.series.pickHint')
+                            : t('media.series.pickNoBytes')
+                        }
+                        aria-pressed={pickable ? picked : undefined}
+                        aria-disabled={pickable ? undefined : true}
+                        onClick={
+                          pickable
+                            ? (e: ReactMouseEvent) => {
+                                e.stopPropagation()
+                                togglePicked(ep.id)
+                              }
+                            : (e: ReactMouseEvent) => e.stopPropagation()
+                        }
+                        onKeyDown={
+                          pickable
+                            ? (e: ReactKeyboardEvent) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.stopPropagation()
+                                  e.preventDefault()
+                                  togglePicked(ep.id)
+                                }
+                              }
+                            : undefined
+                        }
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded ${
+                          pickable ? 'cursor-pointer hover:bg-surface-2' : 'cursor-not-allowed'
                         }`}
-                        aria-hidden="true"
                         data-testid="episode-select-check"
                         data-checked={picked ? '1' : '0'}
                         data-pickable={pickable ? '1' : '0'}
                       >
-                        {picked ? <Check className="h-3 w-3" /> : null}
+                        <span
+                          className={`flex h-4 w-4 items-center justify-center rounded border ${
+                            picked
+                              ? 'border-accent bg-accent text-white'
+                              : pickable
+                                ? 'border-border bg-surface'
+                                : 'border-border/60 bg-surface-2 opacity-55'
+                          }`}
+                        >
+                          {picked ? <Check className="h-3 w-3" /> : null}
+                        </span>
                       </span>
                     ) : null}
                     {/* BUG-612（框 4）：**行内只输出集序**。

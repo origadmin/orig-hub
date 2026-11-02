@@ -800,6 +800,8 @@
   "media.series.selectNone": "Clear",
   "media.series.playSelected": "Play {n}",
   "media.series.playSelectedHint": "Play only the selected episodes, starting from the first one",
+  "media.series.pickHint": "Select this episode for playback",
+  "media.series.unpickHint": "Deselect",
   "media.series.pickNoBytes": "This episode has no bytes and cannot be queued for playback",
   "media.series.pickPhotoNotPlayable": "Photo episodes are not part of playback; use the row icon to view them",
   "media.series.tabEpisodes": "Episodes ({n})",

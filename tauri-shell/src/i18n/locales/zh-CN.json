@@ -800,6 +800,8 @@
   "media.series.selectNone": "取消全选",
   "media.series.playSelected": "播放选中 {n}",
   "media.series.playSelectedHint": "从选中集的第一集开始，只连播选中的集",
+  "media.series.pickHint": "选中这一集，加入待播",
+  "media.series.unpickHint": "取消选中",
   "media.series.pickNoBytes": "这一集没有字节，不能加入播放",
   "media.series.pickPhotoNotPlayable": "图片集不参与播放，点行内图标可看图",
   "media.series.tabEpisodes": "选集 {n}",
