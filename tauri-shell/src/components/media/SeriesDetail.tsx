@@ -457,8 +457,10 @@ export function SeriesDetail(props: {
     props.onPlaySelected(ids)
     exitSelectMode()
   }, [detail.episodes, pickedEp, props, exitSelectMode])
-  /* 切剧集 / 刷新详情时退出多选：上一部的选择对下一部毫无意义，
-     留着只会让「播放选中」播出一部剧里不存在的组合。 */
+  /* 切剧集时退出多选：上一部的选择对下一部毫无意义，
+     留着只会让「播放选中」播出一部剧里不存在的组合。
+     注意只依赖 `detail.id` —— 同一部剧刷新（改名 / 补字节）不清选择，
+     用户勾到一半被后台刷新清空是另一种缺陷。 */
   useEffect(() => {
     setSelectMode(false)
     setPickedEp(new Set())
