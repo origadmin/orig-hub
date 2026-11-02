@@ -33,6 +33,7 @@ import {
   requestVideoPoster,
 } from '../../lib/poster'
 import { TagToken } from './TagToken'
+import { CoverImage } from './CoverImage'
 
 const KIND_ICON: Record<string, string> = {
   video: '🎬',
@@ -407,16 +408,16 @@ function MediaCardBase(props: {
             data-testid="media-card-cover"
           >
             {thumbSrc ? (
-              <img
+              <CoverImage
                 src={thumbSrc}
                 alt={displayName}
-                loading="lazy"
+                kind={item.kind}
+                fit={coverFit(item.kind)}
+                className="h-full w-full"
                 /* 缩略图端点 404（未落盘/解不动）⇒ 回落原图一次，之后不再试缩略图 */
                 onError={() => {
                   if (item.kind === 'photo' && !poster && !thumbUnavailable) setThumbUnavailable(true)
                 }}
-                /* 图片类 `object-contain`：卡片几何统一（16:9），但图片**不裁切** */
-                className={`h-full w-full ${coverFit(item.kind)}`}
               />
             ) : (
               <span className="flex h-full w-full items-center justify-center text-2xl text-muted">

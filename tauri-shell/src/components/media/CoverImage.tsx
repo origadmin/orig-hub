@@ -25,8 +25,10 @@ export function CoverImage(props: {
   /** `coverFit(kind)` 的结果，由调用方算好传入 —— 保证基准判定单点不变 */
   fit: string
   className?: string
+  /** 透传 onError（如缩略图端点 404 回落原图） */
+  onError?: (e: React.SyntheticEvent<HTMLImageElement>) => void
 }) {
-  const { src, alt = '', fit, className = '' } = props
+  const { src, alt = '', fit, className = '', onError } = props
   /** 源图是否竖版（仅在加载完成后可知） */
   const [portrait, setPortrait] = useState(false)
 
@@ -47,6 +49,7 @@ export function CoverImage(props: {
       src={src}
       alt={alt}
       loading="lazy"
+      onError={onError}
       onLoad={(e) => {
         const el = e.currentTarget
         // 只在「竖版 且 当前会裁」时改判：横版与本就 contain 的图不受影响

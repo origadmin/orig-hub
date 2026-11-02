@@ -11,6 +11,7 @@ import {
   requestVideoPoster,
 } from '../../lib/poster'
 import { TagToken } from './TagToken'
+import { CoverImage } from './CoverImage'
 import { useTranslation } from '../../i18n'
 import { seriesLabel } from '../../lib/displayTitle'
 
@@ -194,10 +195,12 @@ export function SeriesCard(props: {
         className="relative block aspect-video w-full overflow-hidden bg-surface-2"
       >
         {cover ? (
-          <img
+          <CoverImage
             src={cover}
             alt={series.title}
-            className={`h-full w-full ${coverFit(series.coverKind)}`}
+            kind={series.coverKind}
+            fit={coverFit(series.coverKind)}
+            className="h-full w-full"
           />
         ) : (
           <span className="flex h-full w-full items-center justify-center text-muted">

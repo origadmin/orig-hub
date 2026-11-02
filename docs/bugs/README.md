@@ -764,3 +764,4 @@
 | BUG-739 | 本集图组混入视频原始帧且点击灯箱错位一帧 | fixed | shell |
 | BUG-740 | 回溯日期输入占位符本地化不一致（yyyy/mm/日 英中混排） | fixed | shell |
 | BUG-741 | 媒体库详情视频框缺「清除主图」入口，人定主图无法取消 | fixed | shell |
+| BUG-742 | 媒体库浏览墙（剧集卡/内容卡）竖版封面被 object-cover 裁切变形 | fixed | shell |
