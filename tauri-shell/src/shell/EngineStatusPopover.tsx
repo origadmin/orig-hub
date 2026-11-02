@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from 'react'
-import { RotateCcw, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { Button } from '../components/ui/button'
-import { getConfig, health, restartPlugin } from '../api/daemon'
+import { getConfig, health } from '../api/daemon'
 import type { DaemonPlugin } from '../api/daemon'
 import { useTranslation } from '../i18n'
 import { cn } from '../lib/utils'
@@ -23,8 +23,17 @@ import { cn } from '../lib/utils'
  * 为什么「部分可用」必须单独一档：只有二元的「可用/不可用」时，一个正在自愈重启的
  * 插件与一个用户主动关闭的插件在界面上完全一样，用户无从判断该不该管它。
  *
- * 「重启」的归属（C5）：动作由 **daemon** 执行（`POST /api/plugins/:id/restart`），
- * 前端只发请求、不伪造本地状态 —— 重启是插件自己的事，界面没有第二套真相。
+ * 「重启」的归属（C5，2026-11-02 用户第二次裁定后收严）：**底栏不提供任何重启**。
+ *
+ * 用户原话：「一个带重新的按钮破坏了整个布局. 说过很多遍, **底栏负责整体状态显示,
+ * 不应该设计任何模块问题. 按钮就是职责侵占** … 重启呢? 这根本就不是底栏可以涉及到的
+ * 功能.」上一版每行挂一颗 `engine-status-restart`（调 `POST /api/plugins/:id/restart`），
+ * 那是**在全局层提供模块动作**，且已有两处正主：
+ *
+ *   - 引擎（daemon）自己的显式出口 = 设置页 `SettingsPanel::restartEngine`；
+ *   - TG 插件自己的显式出口 = TG 面板 `store.restartTg`。
+ *
+ * 底栏这一颗是第三个重复入口 ⇒ 已删除。本面板只剩**读**：谁正常、谁半死、谁关了。
  */
 
 type Level = 'ok' | 'partial' | 'down'
@@ -59,7 +68,6 @@ export const EngineStatusPopover = memo(function EngineStatusPopover(props: {
   const [plugins, setPlugins] = useState<DaemonPlugin[] | null>(null)
   const [daemonOk, setDaemonOk] = useState<boolean | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
 
   const load = () => {
     setErr(null)
@@ -166,28 +174,13 @@ export const EngineStatusPopover = memo(function EngineStatusPopover(props: {
                     {p.label}
                   </span>
                   <span className={cn('shrink-0', LEVEL_TONE[lv])}>{labelOf(lv)}</span>
-                  {/* C5：重启由 daemon 执行；binary 型没有「重启」这回事（按任务调用）。 */}
-                  {p.kind === 'service' ? (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={busy === p.id}
-                      title={t('shell.engineRestart', undefined, '重启')}
-                      aria-label={t('shell.engineRestart', undefined, '重启')}
-                      onClick={() => {
-                        setBusy(p.id)
-                        void restartPlugin(p.id)
-                          .catch((e) => setErr(e instanceof Error ? e.message : String(e)))
-                          .finally(() => {
-                            setBusy(null)
-                            load()
-                          })
-                      }}
-                      data-testid="engine-status-restart"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  ) : null}
+                  {/*
+                    这里**故意没有**「重启」按钮（BUG-682 第二次复报，2026-11-02）。
+                    底栏只回答「现在是什么状态」；重启是模块自己的动作，家在两处正主
+                    （设置页 `restartEngine` / TG 面板 `restartTg`）。在此再加一颗就是
+                    第三个重复入口，还会把一行的右侧挤成动作条 —— 用户报的「一个带
+                    重新的按钮破坏了整个布局」正是这个。
+                  */}
                 </div>
               )
             })

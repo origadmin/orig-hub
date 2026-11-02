@@ -560,11 +560,10 @@ function fmtClock(ts: number): string {
               {/* D1：入库流水线入口 + 简易状态，从顶栏 ContextBar 迁入底部状态栏 */}
               {/* BUG-701（用户 2026-11-02 第 8 条）：入口展开的是**非模态**的上部右侧面板，
                   不是模态弹窗 —— 「入库流水线的弹窗这个设计属于完全错误」。 */}
-              <TgCacheEntry
-                overview={overview}
-                unavailable={ingest.unavailable}
-                onOpen={() => setIngestOpen((v) => !v)}
-              />
+              {/* BUG-682 第二次复报：入口**不带任何状态数字** —— 那三档是模块内部
+                  队列档位，印在每一页都看得见的底栏上等于把模块状态冒充全局状态。
+                  状态在点开之后由浮层显示，且只走 daemon 状态接口。 */}
+              <TgCacheEntry onOpen={() => setIngestOpen((v) => !v)} />
               {/* D4.1：调试面板入口（接口调用 / 错误追踪可见，app 态不再黑盒） */}
               <StatusBarDebug />
               {/*
@@ -606,7 +605,15 @@ function fmtClock(ts: number): string {
           {ingestOpen ? (
             <IngestPopover
               onClose={() => setIngestOpen(false)}
-              onGoTg={() => setNav((prev) => navigate(prev, 'tg'))}
+              /* 数据只吃这一份 `useIngestGroups` 快照（daemon `/api/activity` 聚合，
+                 事件驱动零 HTTP）。浮层自己再发一份请求 = 第二条真相。 */
+              groups={ingest.groups}
+              overview={ingest.overview}
+              loading={ingest.loading}
+              error={ingest.error}
+              unavailable={ingest.unavailable}
+              /* 跨域出口 = 导航回**下载域**（入库对象归下载域），不是 TG。 */
+              onOpenDownload={() => setNav((prev) => navigate(prev, 'download', { dlFilter: 'running' }))}
             />
           ) : null}
 

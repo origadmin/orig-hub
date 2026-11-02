@@ -491,7 +491,7 @@
 | TG 插件 | `monitor-collapse-toggle` | components/TgPanel.tsx:2377 | 待验 |  |
 | TG 插件 | `tg-album-tile-*` | components/TgPanel.tsx:5013 | 待验 |  |
 | TG 插件 | `tg-avatar` | components/TgAvatar.tsx:50 | 待验 |  |
-| TG 插件 | `tg-cache-manager-entry` | components/TgCacheEntry.tsx:57 | 待验 |  |
+| TG 插件 | `tg-cache-manager-entry` | components/TgCacheEntry.tsx:47 | 待验 |  |
 | TG 插件 | `tg-channel-header` | components/TgPanel.tsx:3631 | 待验 |  |
 | TG 插件 | `tg-channel-monitor-switch-slot` | components/TgPanel.tsx:3611 | 待验 |  |
 | TG 插件 | `tg-filter-add` | components/TgPanel.tsx:3061 | 待验 |  |
@@ -559,11 +559,6 @@
 | TG 插件 | `tg-hit-detail` | components/TgPanel.tsx:3495 | 待验 |  |
 | TG 插件 | `tg-hit-row` | components/TgPanel.tsx:3460 | 待验 |  |
 | TG 插件 | `tg-hit-unit-type` | components/TgPanel.tsx:3473 | 待验 |  |
-| TG 插件 | `tg-ingest-active` | components/TgCacheEntry.tsx:86 | 待验 |  |
-| TG 插件 | `tg-ingest-done` | components/TgCacheEntry.tsx:92 | 待验 |  |
-| TG 插件 | `tg-ingest-pending` | components/TgCacheEntry.tsx:89 | 待验 |  |
-| TG 插件 | `tg-ingest-status` | components/TgCacheEntry.tsx:78 | 待验 |  |
-| TG 插件 | `tg-ingest-unavailable` | components/TgCacheEntry.tsx:81 | 待验 |  |
 | TG 插件 | `tg-link-embed` | components/TgPanel.tsx:4020 | 待验 |  |
 | TG 插件 | `tg-link-open-app` | components/TgPanel.tsx:4047 | 待验 |  |
 | TG 插件 | `tg-located-pin` | components/TgPanel.tsx:3768 | 待验 |  |
@@ -657,29 +652,29 @@
 | 外壳 | `context-bar-sub` | shell/ContextBar.tsx:175 | 待验 |  |
 | 外壳 | `context-speed` | shell/ContextBarStatus.tsx:31 | 待验 |  |
 | 外壳 | `download-chevron` | shell/Sidebar.tsx:336 | 待验 |  |
-| 外壳 | `engine-status-close` | shell/EngineStatusPopover.tsx:112 | 待验 |  |
-| 外壳 | `engine-status-daemon` | shell/EngineStatusPopover.tsx:128 | 待验 |  |
-| 外壳 | `engine-status-error` | shell/EngineStatusPopover.tsx:120 | 待验 |  |
-| 外壳 | `engine-status-overlay` | shell/EngineStatusPopover.tsx:93 | 待验 |  |
-| 外壳 | `engine-status-plugin` | shell/EngineStatusPopover.tsx:160 | 待验 |  |
-| 外壳 | `engine-status-popover` | shell/EngineStatusPopover.tsx:100 | 待验 |  |
-| 外壳 | `engine-status-restart` | shell/EngineStatusPopover.tsx:186 | 待验 |  |
+| 外壳 | `engine-status-close` | shell/EngineStatusPopover.tsx:120 | 待验 |  |
+| 外壳 | `engine-status-daemon` | shell/EngineStatusPopover.tsx:136 | 待验 |  |
+| 外壳 | `engine-status-error` | shell/EngineStatusPopover.tsx:128 | 待验 |  |
+| 外壳 | `engine-status-overlay` | shell/EngineStatusPopover.tsx:101 | 待验 |  |
+| 外壳 | `engine-status-plugin` | shell/EngineStatusPopover.tsx:168 | 待验 |  |
+| 外壳 | `engine-status-popover` | shell/EngineStatusPopover.tsx:108 | 待验 |  |
 | 外壳 | `files-chevron` | shell/Sidebar.tsx:255 | 待验 |  |
 | 外壳 | `files-global-search` | shell/FilesGlobalSearch.tsx:46 | 待验 |  |
 | 外壳 | `files-global-search-clear` | shell/FilesGlobalSearch.tsx:77 | 待验 |  |
 | 外壳 | `files-status-bar` | shell/LibraryReadout.tsx:34 | 待验 |  |
 | 外壳 | `global-refresh` | shell/MainLayout.tsx:422 | 待验 |  |
-| 外壳 | `global-toast` | shell/MainLayout.tsx:636 | 待验 |  |
-| 外壳 | `global-toast-close` | shell/MainLayout.tsx:663 | 待验 |  |
-| 外壳 | `global-toast-copy` | shell/MainLayout.tsx:651 | 待验 |  |
-| 外壳 | `ingest-bucket-*` | shell/IngestPopover.tsx:111 | 待验 |  |
-| 外壳 | `ingest-popover` | shell/IngestPopover.tsx:79 | 待验 |  |
-| 外壳 | `ingest-popover-close` | shell/IngestPopover.tsx:91 | 待验 |  |
-| 外壳 | `ingest-popover-error` | shell/IngestPopover.tsx:99 | 待验 |  |
-| 外壳 | `ingest-popover-goto-tg` | shell/IngestPopover.tsx:146 | 待验 |  |
-| 外壳 | `ingest-popover-open-tg` | shell/IngestPopover.tsx:173 | 待验 |  |
-| 外壳 | `ingest-popover-overlay` | shell/IngestPopover.tsx:75 | 待验 |  |
-| 外壳 | `ingest-popover-row` | shell/IngestPopover.tsx:129 | 待验 |  |
+| 外壳 | `global-toast` | shell/MainLayout.tsx:643 | 待验 |  |
+| 外壳 | `global-toast-close` | shell/MainLayout.tsx:670 | 待验 |  |
+| 外壳 | `global-toast-copy` | shell/MainLayout.tsx:658 | 待验 |  |
+| 外壳 | `ingest-bucket-*` | shell/IngestPopover.tsx:170 | 待验 |  |
+| 外壳 | `ingest-cancelled-note` | shell/IngestPopover.tsx:233 | 待验 |  |
+| 外壳 | `ingest-popover` | shell/IngestPopover.tsx:123 | 待验 |  |
+| 外壳 | `ingest-popover-close` | shell/IngestPopover.tsx:135 | 待验 |  |
+| 外壳 | `ingest-popover-error` | shell/IngestPopover.tsx:145 | 待验 |  |
+| 外壳 | `ingest-popover-open-download` | shell/IngestPopover.tsx:248 | 待验 |  |
+| 外壳 | `ingest-popover-overlay` | shell/IngestPopover.tsx:117 | 待验 |  |
+| 外壳 | `ingest-popover-row` | shell/IngestPopover.tsx:190 | 待验 |  |
+| 外壳 | `ingest-popover-unavailable` | shell/IngestPopover.tsx:152 | 待验 |  |
 | 外壳 | `media-dedupe` | shell/ContextBarFilesActions.tsx:66 | 待验 |  |
 | 外壳 | `media-export-preview` | shell/ContextBarFilesActions.tsx:48 | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
 | 外壳 | `media-new-series` | shell/ContextBarSeriesActions.tsx:29 | 待验 |  |
@@ -701,7 +696,7 @@
 | 外壳 | `page-title` | shell/ContextBar.tsx:160 | 待验 |  |
 | 外壳 | `series-back` | shell/ContextBar.tsx:150 | 待验 |  |
 | 外壳 | `statusbar` | shell/MainLayout.tsx:516 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
-| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:587 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
+| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:586 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
 | 外壳 | `statusbar-debug` | shell/StatusBarDebug.tsx:80 | 待验 |  |
 | 外壳 | `statusbar-debug-close` | shell/StatusBarDebug.tsx:94 | 待验 |  |
 | 外壳 | `statusbar-debug-refresh` | shell/StatusBarDebug.tsx:134 | 待验 |  |
@@ -761,11 +756,11 @@
 | --- | --- | --- | --- | --- |
 | 媒体库 | 354 | 61 | 0 | 293 |
 | 设置 | 55 | 14 | 0 | 41 |
-| TG 插件 | 169 | 38 | 0 | 131 |
+| TG 插件 | 164 | 38 | 0 | 126 |
 | 下载 | 43 | 1 | 0 | 42 |
 | 外壳 | 59 | 5 | 0 | 54 |
 | 其它 | 49 | 5 | 0 | 44 |
-| **合计** | **729** | **124** | **0** | **605** |
+| **合计** | **724** | **124** | **0** | **600** |
 
 ## 同一文件内重复的 testid
 
