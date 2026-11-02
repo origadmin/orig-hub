@@ -51,7 +51,6 @@ import { SeriesDetail } from './media/SeriesDetail'
 import { SeriesCard } from './media/SeriesCard'
 import { ImportDialog } from './media/ImportDialog'
 // BUG-458：主操作改为「目录管理」（受管根集合的登记/移除/设主/对账）
-import { ManagedRootsDialog } from './media/ManagedRootsDialog'
 // BUG-461：常驻说明改为「带圈 ?」按钮 + 短时气泡
 import { HintBubble } from './media/HintBubble'
 import { BulkTagDialog, TagManagerDialog } from './media/TagManagerDialog'
@@ -348,10 +347,12 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     // 注册本体只装一次。
     const backFromSeries = () => backFromSeriesRef.current()
     setFilesActions({
-      // BUG-458：主操作由「导入目录（扫描→勾选→写库）」改为「目录管理」——
-      // 目录成为**纳管对象**（受管根），其下媒体在登记/对账后直接进文件管理。
-      // 「导入文件（勾选）」降级为目录管理面板里的次级入口，能力不删。
-      import: () => setRootsOpen(true),
+      /* BUG-700（`docs/standards/context-actions.md` §3）：主操作回到**导入目录**
+         ——「扫描 → 勾选 → 写库」的一次性动作。
+         BUG-458 曾把它换成「目录管理」（受管根登记/对账），那是把「库根」当成
+         用户要维护的对象；库根是**派生值**（设置里的库位置），不是动作。
+         受管目录概念已按 BUG-690 取消，故这里接回 `ImportDialog`。 */
+      import: () => setImportOpen(true),
       createSeries: () => setCreateOpen(true),
       export: () => setExportOpen(true),
       manageTags: () => setTagMgrOpen(true),
@@ -597,8 +598,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
 
   // ---- 弹窗 ----
   const [importOpen, setImportOpen] = useState(false)
-  // BUG-458：目录管理（受管根集合）弹窗 —— 主操作落点
-  const [rootsOpen, setRootsOpen] = useState(false)
+  // BUG-700 / BUG-690：受管目录弹窗（`rootsOpen`）已撤 —— 库根是派生值，
+  // 没有任何「目录管理」动作属于用户；导入走 `ImportDialog`。
   const [tagMgrOpen, setTagMgrOpen] = useState(false)
   // 导出预览（P5）：只读完备性校验，不做导出本体（P6）
   const [exportOpen, setExportOpen] = useState(false)
@@ -1708,15 +1709,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           <p className="text-sm text-muted">{loading ? t('media.loading') : t('media.empty')}</p>
           {!loading && (
             <>
-              {/* BUG-458：主操作 = 目录管理（登记受管根 + 完成后对账），不再是「导入目录」 */}
+              {/* BUG-700 / BUG-690：主操作回到「导入目录」（受管目录概念已取消） */}
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
                   className="h-8 px-3 text-xs"
-                  onClick={() => setRootsOpen(true)}
+                  onClick={() => setImportOpen(true)}
                   data-testid="media-empty-dir-manage"
                 >
-                  {t('downloads.managedTitle')}
+                  {t('media.importDir')}
                 </Button>
                 {/* BUG-461：空态长说明不再常驻整屏，收进带圈 ? 按钮的短时气泡 */}
                 <HintBubble text={t('media.emptyHint')} />
@@ -2228,10 +2229,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             ) : (
               <>
                 <p className="text-sm text-muted">
-                  {zh ? '受管目录下还没有文件' : 'No files under the managed roots yet'}
+                  {zh ? '还没有文件' : 'No files yet'}
                 </p>
-                <Button size="sm" className="h-8 px-3 text-xs" onClick={() => setRootsOpen(true)}>
-                  {t('downloads.managedTitle')}
+                <Button size="sm" className="h-8 px-3 text-xs" onClick={() => setImportOpen(true)}>
+                  {t('media.importDir')}
                 </Button>
               </>
             )}
@@ -2449,22 +2450,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       </div>
 
       {/* ───────── 弹窗 ───────── */}
-      {/* BUG-458：目录管理（受管根登记/移除/设主 + 完成时对账一次） */}
-      {rootsOpen ? (
-        <ManagedRootsDialog
-          onClose={() => setRootsOpen(false)}
-          onReconciled={async (n) => {
-            clearSelection()
-            await refreshAll()
-            if (n > 0) setError(t('media.library.imported', { n }))
-          }}
-          onOpenImport={() => {
-            setRootsOpen(false)
-            setImportOpen(true)
-          }}
-          onError={(m) => setError(m)}
-        />
-      ) : null}
+      {/* BUG-700 / BUG-690：受管目录弹窗已撤（库根是派生值，不是用户维护的对象）。
+          导入 = 主操作 ⇒ 直接开 `ImportDialog`（扫描 → 勾选 → 写库）。 */}
 
       {importOpen ? (
         <ImportDialog

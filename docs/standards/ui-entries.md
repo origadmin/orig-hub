@@ -52,3 +52,21 @@
 | `series-play-selected` | 选中集的字节 | 剧集卡 · 选集器之上 | 受体是内容的字节 ⇒ 只在多选态出现；未选任何集时禁用（不隐藏），且只播选中集，不得回退成整部剧集 |
 | `episode-select-check` | 这一集是否进播放序列 | 清单 · 选集行内 | 状态标记（非独立按钮，热区=整行）：16×16、未选中也渲染；图片集/无字节集必须 `data-pickable="0"` 并禁用 |
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
+| `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
+| `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 四档 `data-state=playable|processing|error|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地 |
+| `tg-filter-cache-target` | 本次要归入/新建的目标名（非入口） | TG · 缓存入库弹窗底部 | 只陈述目标（`truncate` + `title` 看全文）；**动作按钮的文案不得来自它**（≤6 字） |
+| `ingest-popover` | 入库三档概览（全局） | 底栏 · 上部右侧浮层 | 只给计数与最近几条；不得提供取消/删除任务（全局层不改模块状态） |
+| `ingest-popover-overlay` | 关闭浮层（点外面） | 底栏 · 浮层遮罩 | 只关闭，不执行任何动作 |
+| `ingest-popover-close` | 关闭浮层 | 底栏 · 浮层头部 | 与 Esc / 点外面同一语义，只留这两个关闭入口 |
+| `ingest-popover-row` | 一档里的某条入库记录（非入口） | 底栏 · 浮层内 | 只陈述状态与条数；管理动作不在这里 |
+| `ingest-popover-goto-tg` | 这一批内容所属的域 | 底栏 · 浮层行内 | 跨域出口 = **导航**到 TG 域，不是把 TG 面板搬进全局层 |
+| `ingest-popover-open-tg` | TG 域 | 底栏 · 浮层底部 | 同上，入口级；与行内出口同受体不同层（行级 vs 域级） |
+| `ingest-popover-error` | 取不到任务列表的原因（非入口） | 底栏 · 浮层内 | 必须直出原因，不得渲染成「没有任务」 |
+| `ingest-bucket-*` | 某一档（在传/待处理/已完成）的计数（非入口） | 底栏 · 浮层内 | `data-count` 必须等于该档行数；三档互斥且并集 = 全部任务 |
+| `engine-status-popover` | 插件与引擎的此刻状态（非入口） | 底栏 · 连接状态点浮层 | 只陈述状态；写动作只有「重启」一颗 |
+| `engine-status-overlay` | 关闭状态浮层（点外面） | 底栏 · 浮层遮罩 | 只关闭 |
+| `engine-status-close` | 关闭状态浮层 | 底栏 · 浮层头部 | 与 Esc / 点外面同一语义 |
+| `engine-status-daemon` | 引擎（daemon）进程 | 底栏 · 状态浮层首行 | `data-level=ok|down`；daemon 挂了，下面所有插件都不可信（顺序由它决定） |
+| `engine-status-plugin` | 一个插件 | 底栏 · 状态浮层 | `data-level=ok|partial|down` 三档由 enabled/running/installed/lastError/linkDown 派生，不是形容词 |
+| `engine-status-restart` | 该插件托管的子服务 | 底栏 · 状态浮层 · 插件行 | 由 daemon 执行（`POST /api/plugins/:id/restart`），前端不伪造本地状态；binary 型不给这颗 |
+| `engine-status-error` | 状态查询失败的原因（非入口） | 底栏 · 状态浮层 | 直出原因，不得静默渲染成「全部正常」 |

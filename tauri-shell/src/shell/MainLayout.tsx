@@ -18,6 +18,8 @@ import { ContextBar } from './ContextBar'
 import { LibraryReadout } from './LibraryReadout'
 import { TgCacheEntry } from '../components/TgCacheEntry'
 import { CacheManagerDialog } from '../components/CacheManagerDialog'
+import { IngestPopover } from './IngestPopover'
+import { EngineStatusPopover } from './EngineStatusPopover'
 import { StatusBarDebug } from './StatusBarDebug'
 import { useStore } from '../store/useStore'
 import { selectActiveSpeedLabel, selectHasActiveSpeed } from '../store/selectors'
@@ -216,6 +218,9 @@ export function MainLayout() {
    * last-known 口径）。面板关掉后本链自动接管，轮次回到入口自己手上。
    */
   const cacheManagerOpen = useStore((s) => s.tgCacheManagerOpen)
+  /** BUG-701：底栏两个非模态浮层的开关（局部状态 —— 与视图无关，不需要进 store）。 */
+  const [ingestOpen, setIngestOpen] = useState(false)
+  const [engineOpen, setEngineOpen] = useState(false)
   const setCacheManagerOpen = useStore((s) => s.setTgCacheManagerOpen)
   const cacheManagerView = useStore((s) => s.tgCacheManagerView)
   const ingest = useIngestGroups(
@@ -573,7 +578,13 @@ function fmtClock(ts: number): string {
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {/* D1：入库流水线入口 + 简易状态，从顶栏 ContextBar 迁入底部状态栏 */}
-              <TgCacheEntry overview={overview} unavailable={ingest.unavailable} />
+              {/* BUG-701（用户 2026-11-02 第 8 条）：入口展开的是**非模态**的上部右侧面板，
+                  不是模态弹窗 —— 「入库流水线的弹窗这个设计属于完全错误」。 */}
+              <TgCacheEntry
+                overview={overview}
+                unavailable={ingest.unavailable}
+                onOpen={() => setIngestOpen((v) => !v)}
+              />
               {/* D4.1：调试面板入口（接口调用 / 错误追踪可见，app 态不再黑盒） */}
               <StatusBarDebug />
               {/*
@@ -583,8 +594,16 @@ function fmtClock(ts: number): string {
                 三处收敛全部移除。真源唯一（`useConnState`）+ 渲染唯一（本处）+
                 无旁路断言（BUG-167）。速度读数同处展示（BUG-134，来源不变）。
               */}
-              <span
-                className="flex items-center gap-1.5"
+              {/* BUG-701 / BUG-682 C4：连接状态点**可点**，点开是「所有插件 + daemon」的分档状态。
+                  用户原话「状态监控也一样, 连接状态点击应该显示所有插件, daemon(涉及到其他进程)
+                  的状态(3 中, 完全不可用, 部分可用, 完全正常)」。 */}
+              <button
+                type="button"
+                onClick={() => setEngineOpen((v) => !v)}
+                aria-expanded={engineOpen}
+                aria-controls="engine-status-popover"
+                title={t('shell.engineStatusHint', undefined, '查看插件与引擎状态')}
+                className="flex items-center gap-1.5 rounded px-1 hover:bg-surface-2"
                 data-testid="statusbar-conn"
                 data-conn-state={connState}
               >
@@ -593,7 +612,7 @@ function fmtClock(ts: number): string {
                 {hasActiveSpeed && (
                   <span className="font-mono text-accent">{activeSpeedLabel}</span>
                 )}
-              </span>
+              </button>
             </div>
           </footer>
 
@@ -604,6 +623,19 @@ function fmtClock(ts: number): string {
             `TgPanel`（tasks 门）与 `SettingsPanel`（bytes 门）里的两处副本已删除，
             页签由 `tgCacheManagerView` 随开关一起带过来。
           */}
+          {ingestOpen ? (
+            <IngestPopover
+              onClose={() => setIngestOpen(false)}
+              onGoTg={() => setNav((prev) => navigate(prev, 'tg'))}
+            />
+          ) : null}
+
+          {engineOpen ? (
+            <EngineStatusPopover
+              onClose={() => setEngineOpen(false)}
+            />
+          ) : null}
+
           {cacheManagerOpen ? (
             <CacheManagerDialog
               initialView={cacheManagerView}

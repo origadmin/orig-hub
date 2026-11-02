@@ -45,6 +45,40 @@ import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
 
 /**
+ * BUG-695：封面槽的**成形依据** —— 主图自身比例，不只是「竖 / 横」二分。
+ *
+ * 用户 2026-11-02 第 3 条报的是「横图被塞进竖槽，上下两条空条」。只判竖横还不够：
+ * 4:3 的横图放进 16:9 的槽仍会留边。这里把 `naturalWidth / naturalHeight` 一并取回，
+ * 槽的 `aspect-ratio` 直接用图的比例 ⇒ 横图铺满、不留边（用户「默认应该也是横向」）。
+ *
+ * 默认值（未加载 / 无源 / 尺寸非法）= 16:9 横形：`useImagePortrait` 原本就默认
+ * `portrait = false`，本条把「默认横」写实。
+ */
+function useImageShape(src: string | undefined): { portrait: boolean; ratio: number } {
+  const [shape, setShape] = useState<{ portrait: boolean; ratio: number }>({
+    portrait: false,
+    ratio: 16 / 9,
+  })
+  useEffect(() => {
+    setShape({ portrait: false, ratio: 16 / 9 })
+    if (!src) return
+    let alive = true
+    const img = new Image()
+    img.onload = () => {
+      if (!alive) return
+      const w = img.naturalWidth
+      const h = img.naturalHeight
+      if (w > 0 && h > 0) setShape({ portrait: h > w, ratio: w / h })
+    }
+    img.src = src
+    return () => {
+      alive = false
+    }
+  }, [src])
+  return shape
+}
+
+/**
  * 方向判定 hook：preload 首帧源图，按实际尺寸判竖/横（v3 `isPortrait` 等价实现；
  * 判据 `h > w`，与 DeckImage/parseDims 同一口径）。加载中默认横形（v3 默认 300×169）。
  */
@@ -564,6 +598,49 @@ export function SeriesDetail(props: {
     effectiveFocusedId != null
       ? detail.episodes.find((e) => e.id === effectiveFocusedId) ?? null
       : null
+
+  /**
+   * BUG-693（用户 2026-11-02 第 5 条）：「考虑 5 是否要支持下移,如果不需要,这时候应该灰度」。
+   *
+   * 上移 / 下移的受体是**这一集在季内的位置**，边界集没有可换的位置 ⇒ 按钮**置灰**
+   * （`disabled`），而不是点了弹一句「已是第一集」。旧实现两颗钮恒可点、失败才报错，
+   * 用户读作「点了没反应 / 逻辑错」。
+   *
+   * 判据：`curIsFirst` = 聚焦集是列表第一行；`curIsLast` = 最后一行。
+   * 顺序真源是 `detail.episodes`（后端按 season, episode_no 排好）。
+   */
+  const curIdx = cur ? detail.episodes.findIndex((e) => e.id === cur.id) : -1
+  const curIsFirst = curIdx <= 0
+  const curIsLast = curIdx < 0 || curIdx >= detail.episodes.length - 1
+
+  /**
+   * BUG-697（用户 2026-11-02 第 4 条）：**分集播放状态灯**。
+   *
+   * 原话：「视频针对播放应该有状态灯(后端好像有转码?), 可直接播放, 处理中, 完成, 出问题了.
+   * 这些状态都需要评估. 如果出问题了播放是否会正常重建, 这点是之前 BUG 提出的, 是否修复?」
+   *
+   * 四档，`data-state` 可核：
+   * - `playable` **可直接播放**：有字节且无失败记录；
+   * - `processing` **处理中**：该集有排队/在跑的缓存任务（字节还没落地）；
+   * - `error` **出问题**：转码失败过（`transcodeFail`），或缓存任务失败/中断/完成却无字节；
+   * - `missing` **待处理**：无字节、无任务、无失败 —— 还没轮到它。
+   *
+   * 「完成」为什么不单独占一档：它的**可观测结果就是「能播」**，与 `playable` 是同一事实的
+   * 两个说法；另起一档会出现「既能播又是完成」的双灯。这一档的原始事实改用
+   * `data-cached="1|0"` 暴露（字节是否已落地），需要区分时读它。
+   */
+  type EpPlayState = 'playable' | 'processing' | 'error' | 'missing'
+  const episodePlayState = (ep: MediaEpisode): EpPlayState => {
+    const failedTranscode = transcodeFail[ep.itemId] !== undefined
+    const ref = episodeRecacheCandidates(ep)[0]?.ref ?? null
+    const st = episodeCacheStatus(ref ? (cacheTasks[ref] ?? null) : null)
+    const cacheBad =
+      st.kind === 'failed' || st.kind === 'interrupted' || st.kind === 'done-no-bytes'
+    if (failedTranscode || cacheBad) return 'error'
+    if (st.kind === 'queued' || st.kind === 'running') return 'processing'
+    if (hasMediaBytes(ep)) return 'playable'
+    return 'missing'
+  }
 
   /**
    * BUG-514：**备用源** = `cur.sources` 去掉当前这一条本身。
@@ -1103,6 +1180,13 @@ export function SeriesDetail(props: {
    * 判据 `h > w`，与 `focusPortrait` / `DeckImage` 同一口径。
    */
   const coverPortrait = useImagePortrait(cover ?? undefined)
+  /**
+   * BUG-695：封面槽的比例真源（`w / h`）。竖图仍钉 9:16（与信息列同高、换图不跳），
+   * 横图用**图片自身比例**（4:3 就 4:3，16:9 就 16:9）⇒ 铺满不留边。
+   * 夹在 [1, 2.4]：低于 1 会变成竖槽（与本分支矛盾），高于 2.4 的超宽图会把信息列挤到屏幕外。
+   */
+  const coverShape = useImageShape(cover ?? undefined)
+  const coverRatio = coverShape.portrait ? 9 / 16 : Math.min(2.4, Math.max(1, coverShape.ratio))
   const showSeasons = showSeasonHeaders(detail)
 
   /* BUG-612：选集行不再渲染时长格（时长是 media_item 的来源数据，集只输出集序），
@@ -1277,46 +1361,10 @@ export function SeriesDetail(props: {
             >
               {detail.title}
             </h3>
-            {/* BUG-606（框 3）：播放全部 **离开 Tab 行** → 独立标题行右端。
-                移动的是位置，不是样式：仍是 `primary` 实心（一屏唯一主操作），
-                testid `series-play-all` 不变（★ 2026-11-02 起改为 `series-multi-play`，见 BUG-676）。
-                高度与容器严格一致（`h-full`），不靠 size token 猜 32/28。 */}
-            {/* 用户 2026-11-02 第 1 条：**「播放全部」→「多选播放」**。
-                原话「考虑加入多选播放,而不是全部播放,播放时播放选中集,其余逻辑不变」。
-                位置与尺寸不变（标题行右端、`primary` 实心 = 一屏唯一主操作，BUG-532/606），
-                变的是语义：点它进多选态，播放在选集器里的「播放选中」。
-                多选态下这颗换成「退出多选」（`secondary`）—— 同一位置、同一尺寸，
-                不新增第二颗主按钮（一屏只允许一颗实心，`buttons.md` §4）。 */}
-            {playEps.length > 0 ? (
-              selectMode ? (
-                <Button
-                  variant={TONE_VARIANT.secondary}
-                  size="sm"
-                  className="h-full shrink-0 gap-1"
-                  onClick={exitSelectMode}
-                  title={t('media.series.selectExitHint')}
-                  data-testid="series-multi-exit"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  {t('media.series.selectExit')}
-                </Button>
-              ) : (
-                <Button
-                  variant={TONE_VARIANT.primary}
-                  size="sm"
-                  className="h-full shrink-0 gap-1"
-                  onClick={() => {
-                    setPickedEp(new Set())
-                    setSelectMode(true)
-                  }}
-                  title={t('media.series.multiPlayHint')}
-                  data-testid="series-multi-play"
-                >
-                  <ListChecks className="h-3.5 w-3.5" />
-                  {t('media.series.multiPlay')}
-                </Button>
-              )
-            ) : null}
+            {/* BUG-694（用户 2026-11-02 第 2 条）：**多选播放大离开标题行 → Tab 行右端**。
+                用户给了红框位置（与「选集 / 简介」同一行、贴右缘），原话
+                「这个按钮位置应该在红框位置, 注意高度」。
+                同一动作只留一个实例 —— 标题行不再承载任何按钮。 */}
           </div>
           {/*
             BUG-605（框 2）：**竖版剧集图放大 + 右侧数据填充**。
@@ -1329,28 +1377,32 @@ export function SeriesDetail(props: {
             再判「放在图上是完全错误的回退」，两次否决）。
           */}
           <div
-            className="flex items-start gap-3"
+            className={`flex gap-3 ${coverPortrait ? 'items-start' : 'flex-col items-stretch'}`}
             data-testid="series-overview"
             data-cover-orientation={coverPortrait ? 'portrait' : 'landscape'}
           >
             {/*
-              BUG-647（用户 2026-10-31 第 4 条）：「横图需要上下位置居中,按纵图方式显示.
-              空余地方+背景色」。
+              BUG-695（用户 2026-11-02 第 3 条）：**封面槽随主图方向换形**。
 
-              旧实现按方向给了**两套几何**：竖版 = 150×267 的 9:16 槽（图填满），
-              横版 = 150×84 的 16:9 小图再 `self-center`。两套几何的后果是
-              「换一张主图，整块总览的高度与信息列位置都跟着跳」，而横图那种
-              小图居中在信息列旁边看起来像没对齐的一枚贴纸。
+              用户原话：「主栏横向图片 … 这不符合需求. 是没有识别到还是什么? 默认应该也是横向.」
+              方向**是识别到的**（`useImagePortrait` 读 `naturalWidth/Height`，
+              `data-cover-orientation` 早已在报），错的是几何：BUG-647 为了「换图不跳」
+              把槽**恒钉**成 150 宽的 9:16，横图只能 `object-contain` 塞进去 ⇒
+              上下两条 `bg-surface-2` 空条，看起来像「一张横图被塞进竖相框」。
+              稳定性买不到正确性，本条推翻 BUG-647 的「槽恒 9:16」。
 
-              现在统一成**纵图那一套**：槽恒为 150 宽的 9:16，图片在槽内
-              `object-contain` 居中（横图上下居中、左右贴满），槽底色
-              `bg-surface-2` 把空余部分填掉 —— 换任何方向的主图，槽的尺寸与位置都不动
-              （与 BUG-593「布局恒定」同一原则）。
+              现在的形态（与 BUG-593 的「横素材上下布局」一致）：
+              - 竖素材（h > w）⇒ 封面 150×267（9:16）在左、信息在右（左右布局）；
+              - 横素材 ⇒ 封面**整宽 16:9** 在上、信息在下（上下布局），图片铺满无黑边；
+              - 方向未定时 `useImagePortrait` 默认 `false` ⇒ **横形**（用户「默认应该也是横向」）。
             */}
             <div
-              className="relative flex w-[150px] shrink-0 items-center justify-center self-start overflow-hidden rounded-lg bg-surface-2"
-              style={{ aspectRatio: '9 / 16' }}
+              className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 ${
+                coverPortrait ? 'w-[150px] self-start' : 'w-full'
+              }`}
+              style={{ aspectRatio: String(coverRatio) }}
               data-testid="series-cover"
+              data-cover-ratio={coverRatio.toFixed(3)}
             >
               {cover ? (
                 /*
@@ -1568,6 +1620,46 @@ export function SeriesDetail(props: {
             >
               {t('media.series.tabIntro')}
             </button>
+            {/* BUG-694（用户 2026-11-02 第 2 条）：**多选播放移到 Tab 行右端**（用户红框位置）。
+                高度 = Tab 行高（`h-full`），不靠 `size` token 猜 —— 用户「注意高度」。
+                为什么不再放标题行：标题行是**剧名**的地盘（BUG-605 让标题独占一行），
+                动作与它同行会让剧名可用宽度随按钮文案变化；Tab 行本来就是「切换视图 +
+                对当前视图的操作」，播放入口在这里与「选集」同组，读者不用跨行找。
+                形态仍是 `primary` 实心（一屏唯一主操作，`buttons.md` §4），
+                多选态换成「退出多选」`secondary` —— 同一位置同一尺寸，不新增第二颗主按钮。
+                Tab 本身**不走按钮标准**，见 `docs/standards/tabs.md`。 */}
+            {playEps.length > 0 ? (
+              <span className="ml-auto flex h-full items-center">
+                {selectMode ? (
+                  <Button
+                    variant={TONE_VARIANT.secondary}
+                    size="sm"
+                    className="h-full shrink-0 gap-1"
+                    onClick={exitSelectMode}
+                    title={t('media.series.selectExitHint')}
+                    data-testid="series-multi-exit"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    {t('media.series.selectExit')}
+                  </Button>
+                ) : (
+                  <Button
+                    variant={TONE_VARIANT.primary}
+                    size="sm"
+                    className="h-full shrink-0 gap-1"
+                    onClick={() => {
+                      setPickedEp(new Set())
+                      setSelectMode(true)
+                    }}
+                    title={t('media.series.multiPlayHint')}
+                    data-testid="series-multi-play"
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                    {t('media.series.multiPlay')}
+                  </Button>
+                )}
+              </span>
+            ) : null}
           </div>
 
           {leftTab === 'intro' ? (
@@ -1950,14 +2042,41 @@ export function SeriesDetail(props: {
                     >
                       {t('media.series.episodeIndex', { n: ep.episodeNo })}
                     </span>
-                    {/* BUG-637：这条内容转码失败过 ⇒ 集序后面一颗红点（进详情才能看到徽标）。 */}
-                    {transcodeFail[ep.itemId] !== undefined ? (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
-                        title={t('media.episode.transcodeFailed', undefined, '转码失败')}
-                        data-testid="episode-transcode-failed-dot"
-                      />
-                    ) : null}
+                    {/* BUG-697（用户 2026-11-02 第 4 条）：**播放状态灯**（替代 BUG-637 的单颗红点）。
+                        一集一个点，四档见 `episodePlayState`。行内只放「灯」不放文字
+                        （列表要能一行扫完），完整说法进 `title`。
+                        `data-state` / `data-cached` 是验收锚点，别改语义。 */}
+                    {(() => {
+                      const st = episodePlayState(ep)
+                      const cached = hasMediaBytes(ep) ? '1' : '0'
+                      const tone =
+                        st === 'playable'
+                          ? 'bg-emerald-500'
+                          : st === 'processing'
+                            ? 'bg-blue-400 animate-pulse'
+                            : st === 'error'
+                              ? 'bg-destructive'
+                              : 'bg-border'
+                      const hint =
+                        st === 'playable'
+                          ? t('media.episode.statePlayable', undefined, '可直接播放')
+                          : st === 'processing'
+                            ? t('media.episode.stateProcessing', undefined, '处理中')
+                            : st === 'error'
+                              ? transcodeFail[ep.itemId] !== undefined
+                                ? t('media.episode.transcodeFailed', undefined, '转码失败')
+                                : t('media.episode.stateError', undefined, '出问题')
+                              : t('media.episode.stateMissing', undefined, '待处理')
+                      return (
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone}`}
+                          title={hint}
+                          data-testid="episode-play-state"
+                          data-state={st}
+                          data-cached={cached}
+                        />
+                      )
+                    })()}
                     <span className="min-w-0 flex-1" />
                     <span className="flex flex-row-reverse items-center gap-1.5">
                     {/*
@@ -2139,6 +2258,24 @@ export function SeriesDetail(props: {
                         应用内跳转收敛为「每颗来源一颗」——来源块主版本行 + 各备用
                         源行（入口贴着它解释的那条来源，BUG-285 原则不变）；
                         BUG-305 判据3 的行级入口由本登记 supersede。 */}
+                    {/* BUG-696（用户 2026-11-02 第 1 条）：**分集行要有时间**。
+                        原话「时间呢? 2改1删处理时的要求的时间显示呢?」——上一轮
+                        （BUG-678）把时长从「右栏标题行」挪到播放器控制条，用户翻选集列表
+                        仍看不到任何时间，于是又报一次。
+                        位置：行内**播放键左侧**（`flex-row-reverse` 的最后一个 DOM 子节点
+                        ⇒ 视觉最左），与集序分居两端，扫读时先看「第几集」再看「多长」。
+                        真源 `ep.duration`（秒，media_item 下发）；缺失就不渲染，不写 `--:--`。
+                        BUG-612「行内只输出集序」的**时长部分**由本条 supersede
+                        （它撤的是「来源数据污染行」，时长是这一集自身的可播长度）。 */}
+                    {ep.duration != null && ep.duration > 0 ? (
+                      <span
+                        className="shrink-0 pl-1 font-mono text-[11px] tabular-nums text-muted"
+                        data-testid="episode-row-duration"
+                        data-duration-sec={Math.floor(ep.duration)}
+                      >
+                        {fmtDuration(ep.duration)}
+                      </span>
+                    ) : null}
                     </span>
                   </button>
                 </div>
@@ -2435,6 +2572,8 @@ export function SeriesDetail(props: {
                       variant={TONE_VARIANT.secondary}
                       size="xs"
                       className="h-7 gap-1 px-2 text-[12px]"
+                      /* BUG-693：边界集置灰（第一行没有可换的位置） */
+                      disabled={curIsFirst}
                       onClick={() => {
                         void (async () => {
                           try {
@@ -2447,7 +2586,9 @@ export function SeriesDetail(props: {
                         })()
                       }}
                       aria-label={t('media.episode.moveUp')}
-                      title={t('media.episode.moveUp')}
+                      title={
+                        curIsFirst ? t('media.episode.firstInSeason') : t('media.episode.moveUp')
+                      }
                       data-testid="episode-move-up"
                     >
                       <ChevronUp className="h-3.5 w-3.5" />
@@ -2457,6 +2598,8 @@ export function SeriesDetail(props: {
                       variant={TONE_VARIANT.secondary}
                       size="xs"
                       className="h-7 gap-1 px-2 text-[12px]"
+                      /* BUG-693：最后一行不支持「下移」⇒ 置灰（用户「这时候应该灰度」） */
+                      disabled={curIsLast}
                       onClick={() => {
                         void (async () => {
                           try {
@@ -2469,7 +2612,9 @@ export function SeriesDetail(props: {
                         })()
                       }}
                       aria-label={t('media.episode.moveDown')}
-                      title={t('media.episode.moveDown')}
+                      title={
+                        curIsLast ? t('media.episode.lastInSeason') : t('media.episode.moveDown')
+                      }
                       data-testid="episode-move-down"
                     >
                       <ChevronDown className="h-3.5 w-3.5" />

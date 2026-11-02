@@ -1,10 +1,11 @@
 import { memo } from 'react'
-import { ArrowLeft, Radar } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
 import { fileCategoryOf, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
 import { ContextBarActions } from './ContextBarActions'
 import { ContextBarFilesActions } from './ContextBarFilesActions'
+import { ContextBarSeriesActions } from './ContextBarSeriesActions'
 import { ContextBarStatus } from './ContextBarStatus'
 import { FilesGlobalSearch } from './FilesGlobalSearch'
 import { TgGlobalSearch } from '../components/TgGlobalSearch'
@@ -31,48 +32,8 @@ import { cn } from '../lib/utils'
  * 等叶子各自订阅 `store/selectors.ts` 的标量切片。
  */
 
-/**
- * 监控频道入口（BUG-507）：**root 标题右槽**，不是左栏一节。
- *
- * 用户裁定（2026-10-29）：「监控可以放右上角最root标题」「次TAB可以留2个」。
- *
- * 监控本质是「订阅关系上的一个布尔」的**汇总**，不是导航对象 —— 它没有自己的
- * 内容形态，点进去看的还是频道。把一个布尔的汇总做成与导航并列的次 TAB，
- * 结果是同一批频道实体在左栏出现两次（监控节一次、订阅分组里又一次），
- * 192px 宽里挤到标题全截断。
- *
- * 这里只做「开关 + 汇总读数」：面板内容由 `TgPanel` 渲染（它持有频道与回溯状态），
- * 跨子树开关按 `tgCacheManagerOpen` 的同型做法提到 store。
- */
-const TgMonitorMenuButton = memo(function TgMonitorMenuButton() {
-  const { t } = useTranslation()
-  const open = useStore((s) => s.tgMonitorMenuOpen)
-  const setOpen = useStore((s) => s.setTgMonitorMenuOpen)
-  return (
-    /* BUG-542（2026-10-29 用户报「监控频道违反标题按钮样式规则」）：
-       原为手写 `<button>`（`h-7 px-2 rounded-md`，收起态 `bg-transparent` 无边框）——
-       违反 `buttons.md` §0-1（必须走共享 Button）、§3（必须有底/边框）、
-       §4（尺寸与同排一致）。现在与同排动作组同刻度：`sm` + `subtle`（有底 + 边框），
-       展开态用 `text-accent` 表达（底色仍由 `subtle` 提供，不再靠 hover 才出现）。 */
-    <Button
-      type="button"
-      data-testid="tg-monitor-menu"
-      aria-expanded={open}
-      aria-controls="tg-monitor-list"
-      title={t('tg.monitorMenuHint')}
-      onClick={() => setOpen(!open)}
-      variant={TONE_VARIANT.subtle}
-      size="sm"
-      className={cn('shrink-0 gap-1.5', open && 'text-accent')}
-    >
-      <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-      {t('tg.navMonitor')}
-    </Button>
-  )
-})
-
-/** 上下文栏形态：下载类视图给操作组，文件域给库级按钮，其余给全局态 */
-export type ContextKind = 'download' | 'files' | 'status'
+/** 上下文栏形态：下载类视图给操作组，媒体库 / 剧集各自给本域动作，其余给全局态 */
+export type ContextKind = 'download' | 'files' | 'series' | 'status'
 
 /** 稳定回调（由 `useEvent` 产出，引用恒定；禁止内联箭头 —— AGENTS.md §5） */
 export type OnAction = () => void
@@ -86,16 +47,30 @@ export interface ContextBarProps {
   onClearCompleted: OnAction
 }
 
-/** 视图 → 形态（唯一真源，禁止在 JSX 里散写三元）。
- *  M0 起只有「下载」域给下载操作组；文件域给库级按钮组（BUG-317 / 任务 #9）；
- *  TG/共享/设置都给全局态 ——
- *  原 `all/downloading/paused/completed` 四个下载态收成一个 `download` 域，
- *  三档改由侧栏树驱动（模块重整 BUG-298 / M0-T02）。 */
+/**
+ * 视图 → 形态（唯一真源，禁止在 JSX 里散写三元）。
+ *
+ * BUG-700（用户 2026-11-02 第 9 条「顶栏问题没有修复」）：**改成逐域一张表，
+ * 不再有任何继承**。旧实现是 `if (view === 'files' || view === 'series') return 'files'`
+ * —— 剧集域把媒体库那一整套（导入目录 / 新建剧集 / 导出 / 标签管理）**整组继承**过来，
+ * 于是「标签管理属于媒体库」这条判断在代码里没有落点，只能靠读注释猜（BUG-681 C3）。
+ *
+ * 现在的表（与 `docs/standards/context-actions.md` §2 逐行对应，改一处必须两边一起改）：
+ *
+ * | 域 | 右槽动作 | 受体 |
+ * | --- | --- | --- |
+ * | `download` | 新建下载 / 全部暂停 / 全部开始 / （已完成）清空 | 下载任务 |
+ * | `files` | 导入目录（主）/ 导出 / 标签管理 | 库内条目与剧集集合 |
+ * | `series` | 新建剧集 | 被管理的视频（剧集）本身 |
+ * | `tg` / `share` / `settings` | 无（只有全局状态） | —— |
+ *
+ * 全局域（tg / share / settings）**不得挂任何模块私有动作**（C4）：
+ * 监控入口 `tg-monitor-menu` 因此搬回 `TgPanel` 左栏（它管的是 TG 的订阅关系）。
+ */
 export function resolveContextKind(view: ViewId): ContextKind {
   if (view === 'download') return 'download'
-  // 剧集域与文件域同源：库级操作组（刷新 / 新建剧集 / 导出 / 标签管理）在剧集域
-  // 一样成立 —— 剧集独立出去的是导航归属，不是它那套库级动作（2026-10-30 B 方案）。
-  if (view === 'files' || view === 'series') return 'files'
+  if (view === 'files') return 'files'
+  if (view === 'series') return 'series'
   return 'status'
 }
 
@@ -293,16 +268,15 @@ export const ContextBar = memo(function ContextBar({
             onClearCompleted={onClearCompleted}
           />
         ) : kind === 'files' ? (
-          /* 文件域库级动作组（BUG-317 四件套①+② / 任务 #9）：
-             导入目录 = page-primary-action，其余次级。选择态动作不在标题行
-             —— 它们在面板内的浮动底部选择条（items-selection-bar）。 */
+          /* 媒体库：导入目录（主）+ 导出 + 标签管理。 */
           <ContextBarFilesActions />
-        ) : view === 'tg' ? (
-          <span className="flex items-center gap-2">
-            <TgMonitorMenuButton />
-            <ContextBarStatus />
-          </span>
+        ) : kind === 'series' ? (
+          /* 剧集域：只有「新建剧集」（受体 = 被管理的视频本身）。 */
+          <ContextBarSeriesActions />
         ) : (
+          /* 全局域（tg / share / settings）：只有全局状态，不挂模块私有动作。
+             BUG-700：`tg-monitor-menu` 已搬回 `TgPanel` 左栏 —— 它管的是 TG 的
+             订阅关系，属于 TG 自己的东西，挂在全局顶栏等于「任何域都能开 TG 面板」。 */
           <ContextBarStatus />
         )}
       </div>

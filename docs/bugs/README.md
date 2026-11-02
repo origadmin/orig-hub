@@ -715,3 +715,12 @@
 | BUG-690 | 受管目录两份实现：两处入口全删、概念取消（读范围改为自动登记），能力由「导入目录」承接 | open | shell |
 | BUG-691 | 同文件内重复 testid 19 处：12 处没有裁定是「互斥分支」还是「漂移」 | open | shell |
 | BUG-692 | 构建不更新 `bin/`：`tauri build` 只写 target/release，用户双击的是 1.5 小时前的 exe ⇒「bin 下没有任何修复」 | fixed | build |
+| BUG-693 | 上移 / 下移 = 集号 ±1（断层落号、有占用才对调），边界置灰 | fixed | shell |
+| BUG-694 | 多选播放移到 Tab 行右端；Tab 另立标准（`docs/standards/tabs.md`），不复用按钮标准 | fixed | shell |
+| BUG-695 | 封面槽随主图方向换形：横图整宽 16:9（用图自身比例），不再塞进 9:16 竖槽 | fixed | shell |
+| BUG-696 | 选集行没有时间：分集行补时长（BUG-612 的时长部分 supersede） | fixed | shell |
+| BUG-697 | 播放状态灯四档（可直接播放 / 处理中 / 出问题 / 待处理），替代单颗红点 | fixed | shell |
+| BUG-698 | 缓存入库弹窗：主按钮文案不得来自标题（≤6 字），溢出源全部封住 | fixed | shell |
+| BUG-699 | 收集规则 √/× 紧凑化：36→28px，Unicode 字形换 lucide | fixed | shell |
+| BUG-700 | 顶栏按域重新划分：逐域一张表、零继承；监控入口搬回 TG 域 | fixed | shell |
+| BUG-701 | 底栏不再开模块模态：入库三档改上部右侧浮层；连接状态点可点出插件/引擎三档 | fixed | shell |

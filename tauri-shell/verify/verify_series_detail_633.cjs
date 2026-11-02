@@ -425,7 +425,7 @@ async function main() {
           present: !!el,
           text: (el?.textContent || '').trim(),
           title: el?.getAttribute('title') || '',
-          rowDot: document.querySelectorAll('[data-testid="episode-transcode-failed-dot"]').length,
+          rowDot: document.querySelectorAll('[data-testid="episode-play-state"][data-state="error"]').length,
         }
       })
       add(
@@ -433,7 +433,7 @@ async function main() {
         badge.present && badge.text.includes('转码失败') && badge.title.includes('exit status'),
         `text="${badge.text}" title="${badge.title.slice(0, 40)}"`,
       )
-      add('C9b 选集行同步红点', badge.rowDot >= 1, `dots=${badge.rowDot}`)
+      add('C9b 选集行同步出问题状态灯', badge.rowDot >= 1, `dots=${badge.rowDot}`)
 
       await page.evaluate(() =>
         document.querySelector('[data-testid="episode-transcode-reset"]')?.click(),
@@ -441,7 +441,7 @@ async function main() {
       await delay(1200)
       const afterReset = await page.evaluate(() => ({
         badge: !!document.querySelector('[data-testid="episode-transcode-failed"]'),
-        dot: document.querySelectorAll('[data-testid="episode-transcode-failed-dot"]').length,
+        dot: document.querySelectorAll('[data-testid="episode-play-state"][data-state="error"]').length,
       }))
       add(
         'C9c 点「重建缓存」后徽标与红点消失',

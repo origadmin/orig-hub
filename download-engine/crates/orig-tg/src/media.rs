@@ -7668,11 +7668,25 @@ impl Store {
         }
     }
 
-    /// 剧集内换位（`up` = 与同季上一集换位，`false` = 与下一集换位）。
+    /// 剧集内上移 / 下移：**集号 ±1**，目标槽被占则对调。
     ///
-    /// **只换两条、不重排全季**：集号允许不连续，重排成 1..N 会把用户改过的号
-    /// （例如 2、3）无声抹平。返回 `Ok(false)` = 已在边界（没有相邻分集），
-    /// 由调用方决定是否提示，而不是静默成功。
+    /// 用户 2026-11-02 第 5 条：「上移,下移逻辑调整. … 5 上移应该是 4, 4 再上移和 3 互换,
+    /// 这样才符合逻辑」。
+    ///
+    /// 旧实现取的是「同季内最近的另一集」（`episode_no < no ORDER BY DESC LIMIT 1`）：
+    /// 集号一旦有断层（1、3、5），第 5 集上移会**跨过 4 直接落到 3** —— 一次点击跳两号，
+    /// 与「移动一格」的直觉不符，用户读作「逻辑错」。
+    /// 现在目标槽恒为 `no ∓ 1`：
+    ///
+    /// - 目标槽**空**（断层）⇒ 直接落到该号（5 上移 = 4）；
+    /// - 目标槽**有**另一集 ⇒ 对调集号（4 再上移与 3 互换）。
+    ///
+    /// 边界（返回 `Ok(false)`，由前端把按钮置灰而不是弹错）：
+    /// 上移时 `no <= 1`；下移时**本集已是同季最大集号** —— 用户同条
+    /// 「考虑 5 是否要支持下移,如果不需要,这时候应该灰度」，最后一行的「下移」
+    /// 不提供（下移只对调、不延长集号，否则点一下会凭空多出一个号）。
+    ///
+    /// **不重排全季**：集号允许不连续，重排成 1..N 会把用户改过的号无声抹平。
     pub async fn move_episode(&self, episode_id: i64, up: bool) -> libsql::Result<bool> {
         self.conn.execute("BEGIN IMMEDIATE", ()).await?;
         let outcome: libsql::Result<bool> = async {
@@ -7689,23 +7703,27 @@ impl Store {
             let season: i64 = r.get(1)?;
             let no: i64 = r.get(2)?;
 
-            // 相邻分集：同季内按集号取最近的一侧（(series, season, episode_no) 唯一，无需再 tie-break）
-            let sql = if up {
-                "SELECT episode_no FROM media_episode
-                  WHERE series_id = ?1 AND season = ?2 AND episode_no < ?3
-                  ORDER BY episode_no DESC LIMIT 1"
+            if up {
+                if no <= 1 {
+                    return Ok(false); // 边界：已经是第一集
+                }
             } else {
-                "SELECT episode_no FROM media_episode
-                  WHERE series_id = ?1 AND season = ?2 AND episode_no > ?3
-                  ORDER BY episode_no ASC LIMIT 1"
-            };
-            let nb = self.row_opt(sql, params![series_id, season, no]).await?;
-            let Some(nr) = nb else {
-                return Ok(false); // 边界：没有可换的邻居
-            };
-            let nb_no: i64 = nr.get(0)?;
+                // 边界：本集已是同季最大集号（下移只对调，不延长集号）
+                let has_later = self
+                    .row_opt(
+                        "SELECT episode_no FROM media_episode
+                          WHERE series_id = ?1 AND season = ?2 AND episode_no > ?3
+                          ORDER BY episode_no ASC LIMIT 1",
+                        params![series_id, season, no],
+                    )
+                    .await?;
+                if has_later.is_none() {
+                    return Ok(false);
+                }
+            }
 
-            self.place_episode_in_slot(series_id, episode_id, (season, no), (season, nb_no))
+            let target = if up { no - 1 } else { no + 1 };
+            self.place_episode_in_slot(series_id, episode_id, (season, no), (season, target))
                 .await
         }
         .await;
@@ -8843,6 +8861,15 @@ mod tests {
 
     async fn scalar_i64(conn: &libsql::Connection, sql: &str) -> i64 {
         scalar_i64_p(conn, sql, ()).await
+    }
+
+    /// 读一条分集当前的集号（BUG-693 的换位判据用它，避免每处都拼一遍 SQL）。
+    async fn episode_no_of(s: &Store, id: i64) -> i64 {
+        scalar_i64(
+            &s.conn,
+            &format!("SELECT episode_no FROM media_episode WHERE id = {id}"),
+        )
+        .await
     }
 
     /// 带参数的标量查询（`scalar_i64` 的无参版本不够用：`?1` 占位必须真绑值，
@@ -10036,6 +10063,63 @@ mod tests {
             s.append_episodes_ranged(s2, 1, &[(items[2], None)]).await.unwrap(),
             0,
             "S2 的墓碑仍应拦住自动路径"
+        );
+    }
+
+    /// BUG-693（用户 2026-11-02 第 5 条）：上移 / 下移 = **集号 ±1**，目标槽被占则对调。
+    ///
+    /// 判据直接照抄用户原话：
+    /// - 「5 上移应该是 4」—— 集号有断层（1、3、5）时，第 5 集上移落到 **4**，
+    ///   而不是旧实现那样跨过 4 直接和 3 换（一次点击跳两号）；
+    /// - 「4 再上移和 3 互换」—— 再上移时目标槽 3 被占 ⇒ 两条对调；
+    /// - 「考虑 5 是否要支持下移,如果不需要,这时候应该灰度」—— 最后一集下移返回 `false`
+    ///   （下移只对调、不延长集号），由前端把按钮置灰。
+    #[tokio::test]
+    async fn move_episode_steps_by_one_and_swaps_on_collision() {
+        let s = Store::open(tmp_db("move_episode_step")).await.unwrap();
+        let mut items = Vec::new();
+        for i in 0..3 {
+            items.push(
+                s.upsert_media_item(
+                    "tg",
+                    &format!("mv:{i}"),
+                    &format!("m{i}"),
+                    "video",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let sid = s.create_series("MV", None, "series", None, None).await.unwrap();
+        // 刻意造断层：1、3、5（旧实现取「最近的另一集」⇒ 5 上移会落到 3）
+        let e1 = s.add_episode(sid, items[0], 1, 1).await.unwrap();
+        let e3 = s.add_episode(sid, items[1], 1, 3).await.unwrap();
+        let e5 = s.add_episode(sid, items[2], 1, 5).await.unwrap();
+
+        // ① 5 上移 ⇒ 4（目标槽空，直接落号）
+        assert!(s.move_episode(e5, true).await.unwrap(), "5 上移应成功");
+        assert_eq!(episode_no_of(&s, e5).await, 4, "5 上移应该是 4");
+        assert_eq!(episode_no_of(&s, e3).await, 3, "3 未被占用时不得被挪走");
+
+        // ② 4 再上移 ⇒ 与 3 互换
+        assert!(s.move_episode(e5, true).await.unwrap(), "4 再上移应成功");
+        assert_eq!(episode_no_of(&s, e5).await, 3, "4 再上移应与 3 互换");
+        assert_eq!(episode_no_of(&s, e3).await, 4, "被换下的那条落到原槽 4");
+
+        // ③ 下移回去 ⇒ 目标槽 4 被占 ⇒ 再换回来
+        assert!(s.move_episode(e5, false).await.unwrap(), "下移应成功");
+        assert_eq!(episode_no_of(&s, e5).await, 4, "下移一格回到 4");
+        assert_eq!(episode_no_of(&s, e3).await, 3, "对调后另一条回到 3");
+
+        // ④ 边界：第一集上移、最后一集下移 ⇒ false（前端据此置灰）
+        assert!(!s.move_episode(e1, true).await.unwrap(), "第一集上移应返回 false");
+        assert!(
+            !s.move_episode(e5, false).await.unwrap(),
+            "最后一集下移应返回 false（下移只对调、不延长集号）"
         );
     }
 

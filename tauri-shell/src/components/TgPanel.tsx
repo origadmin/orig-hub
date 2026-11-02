@@ -1,7 +1,17 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, ChevronUp, History, Link2, Plus, Search } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  History,
+  Link2,
+  Plus,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
 import { Input } from './ui/input'
@@ -1265,7 +1275,6 @@ export function TgPanel(
    * BUG-507：监控面板的开关在 store（按钮在 `ContextBar`，内容在这里渲染）。
    * 关掉面板的唯一动作入口有两个：点遮罩、点某一行（进频道后不需要再看面板）。
    */
-  const monitorMenuOpen = useStore((s) => s.tgMonitorMenuOpen)
   const setMonitorMenuOpen = useStore((s) => s.setTgMonitorMenuOpen)
   useEffect(() => {
     if (tgBroken) return
@@ -3079,7 +3088,7 @@ export function TgPanel(
                            */}
                           <div
                             className={cn(
-                              'absolute right-0 top-0 flex h-full items-center gap-1 pl-4 pr-1',
+                              'absolute right-0 top-0 flex h-full items-center gap-0.5 pl-2 pr-0.5',
                               'bg-gradient-to-l from-surface via-surface to-transparent',
                               'transition-opacity',
                               active
@@ -3088,10 +3097,16 @@ export function TgPanel(
                             )}
                             data-testid="tg-filter-row-actions"
                           >
-                            {/* 完成 / 重新开始（BUG-649）：单一状态位，一颗按钮两种动作。 */}
+                            {/* 完成 / 重新开始（BUG-649）：单一状态位，一颗按钮两种动作。
+                                BUG-699（用户 2026-11-02 第 7 条）「√ 和 × 我的要求是紧凑化」：
+                                ① 尺寸从 `icon`(36×36) 收到 `icon-sm`(28×28)，间距 4→2px、
+                                   左侧渐隐留白 16→8px —— 动作层总宽从 ~80px 收到 ~62px；
+                                ② 字形 `✓ / ↺ / ✕` 换成 lucide 图标（`page-structure-standard.md`
+                                   §4：禁止 Unicode 字形冒充图标；这三颗此前是纯文本，
+                                   与相邻的 lucide 图标不同源，字号/基线都对不齐）。 */}
                             <Button
                               variant="ghost"
-                              size="icon"
+                              size="icon-sm"
                               className="shrink-0 text-muted hover:text-accent"
                               onClick={() => void toggleFilterDone(f)}
                               title={
@@ -3103,19 +3118,24 @@ export function TgPanel(
                               data-testid="tg-filter-done"
                               data-done={f.doneAt && f.doneAt > 0 ? '1' : '0'}
                             >
-                              {f.doneAt && f.doneAt > 0 ? '↺' : '✓'}
+                              {f.doneAt && f.doneAt > 0 ? (
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
                             </Button>
-                            {/* 删除钮（BUG-360）：命中区 36×36 保持；常驻性由 BUG-668 收回。 */}
+                            {/* 删除钮（BUG-360）：命中区随「紧凑化」收到 28×28（仍 > 24px 最小
+                                可点阈值）；常驻性由 BUG-668 收回。 */}
                             <Button
                               variant="ghost"
-                              size="icon"
+                              size="icon-sm"
                               className="shrink-0 text-muted hover:text-danger"
                               onClick={() => void removeFilter(f.id)}
                               title={t('tg.filterRemove')}
                               aria-label={t('tg.filterRemove')}
                               data-testid="tg-filter-remove"
                             >
-                              ✕
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
                             </Button>
                           </div>
                         </div>
@@ -3221,34 +3241,18 @@ export function TgPanel(
               </div>
             )}
           </section>
+          {/* ===== ③ 监控频道（BUG-700：从全局顶栏搬回本域） =====
+              用户 2026-11-02 第 9 条「顶栏问题没有修复」+ `context-actions.md` §2：
+              全局域顶栏不得挂模块私有动作。监控管的是 **TG 的订阅关系**，它的面板
+              内容本来就在 `TgPanel`（`monitorPanel`），入口却挂在全局标题栏 ——
+              任何域点一下都会弹出一个 TG 面板（跨模块显示，BUG-682 的同一类错误）。
+              现在入口与内容同域：左栏第三节，与「收集规则 / 订阅」并列。 */}
+          <section id="tg-section-monitor-host" className="border-t border-border-subtle/60">
+            {monitorPanel}
+          </section>
         </div>
       </aside>
 
-      {/*
-       * BUG-507：监控面板 —— 由 root 标题右槽的 `tg-monitor-menu` 打开。
-       *
-       * 为什么 portal 到 body：面板要浮在整页之上，而左栏（`overflow`）与主列
-       * 都带裁剪，放在任何一节里都会被切掉；同时它不能是左栏的子节 ——
-       * 否则「次 TAB 只有 2 个」这条又破了。
-       *
-       * 关闭：点面板外的遮罩层。面板内部点击不冒泡（否则选日期就关了）。
-       */}
-      {monitorMenuOpen &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-40"
-            data-testid="tg-monitor-overlay"
-            onMouseDown={() => setMonitorMenuOpen(false)}
-          >
-            <div
-              className="absolute right-3 top-[52px] flex max-h-[min(70vh,560px)] w-[360px] flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-2xl"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              {monitorPanel}
-            </div>
-          </div>,
-          document.body,
-        )}
 
       {/* ===== 第二列：单一 tgMode 五分支（TGM-03：删四态与优先级链） ===== */}
       <section className="relative flex min-w-0 flex-1 flex-col bg-surface/20">
@@ -4364,17 +4368,21 @@ function FilterCacheDialog(props: {
       /* BUG-666 / dialog.md D1：遮罩只阻挡，不关闭。关闭入口 = 底部「取消」+ Esc。 */
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-lg flex-col rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
+        className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
         data-testid="tg-filter-cache-dialog"
       >
         {/* 头部：标题 + 本批条数 + 来源频道 + 组号（BUG-595 四区之一） */}
         <h2 className="text-sm font-semibold text-fg-strong">
           {zh ? '缓存入库' : 'Cache & ingest'}
         </h2>
+        {/* BUG-698：频道名 / 组号可能很长 ⇒ 单行截断 + title，不许撑破弹窗宽度。 */}
         <p
-          className="mt-1 text-[12px] leading-relaxed text-muted"
+          className="mt-1 truncate text-[12px] leading-relaxed text-muted"
           data-testid="tg-filter-cache-meta"
           data-count={count}
+          title={`${zh ? `本批 ${count} 条` : `${count} item(s)`}${
+            channelTitle ? ` · ${channelTitle}` : ''
+          }${groupId ? ` · 组 ${groupId}` : ''}`}
         >
           {zh ? `本批 ${count} 条` : `${count} item(s)`}
           {channelTitle ? ` · ${channelTitle}` : ''}
@@ -4383,7 +4391,11 @@ function FilterCacheDialog(props: {
 
         {/* 记忆行：上次归入『X』——二次入库不必重打（BUG-595 §方案 B） */}
         {memoryTitle ? (
-          <p className="mt-1 text-[12px] text-muted" data-testid="tg-filter-cache-memory">
+          <p
+            className="mt-1 truncate text-[12px] text-muted"
+            data-testid="tg-filter-cache-memory"
+            title={zh ? `上次归入『${memoryTitle}』` : `Last filed into “${memoryTitle}”`}
+          >
             {zh ? `上次归入『${memoryTitle}』` : `Last filed into “${memoryTitle}”`}
           </p>
         ) : null}
@@ -4445,7 +4457,7 @@ function FilterCacheDialog(props: {
                         active ? 'border-accent bg-accent text-white' : 'border-border-subtle',
                       )}
                     >
-                      {active ? '✓' : ''}
+                      {active ? <Check className="h-3 w-3" aria-hidden="true" /> : null}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[12px] text-fg-mid">{s.title}</span>
@@ -4504,7 +4516,7 @@ function FilterCacheDialog(props: {
             className="mt-2 rounded-md border border-warning/50 bg-warning/10 px-2 py-1.5 text-[12px] text-fg-mid"
             data-testid="tg-filter-cache-dup"
           >
-            <span>
+            <span className="block break-words">
               {zh
                 ? `已存在『${near.title}』（只差空格/大小写/全半角）——归入它还是仍然新建？`
                 : `“${near.title}” already exists (differs only in spaces/case/width) — file into it or create another?`}
@@ -4540,6 +4552,27 @@ function FilterCacheDialog(props: {
           </p>
         ) : null}
 
+        {/* BUG-698（用户 2026-11-02 第 6 条）：**主按钮文案不得来自标题**。
+            用户原话「一个按钮内容来自标题超长了(违反不超过 6 字规则)」。
+            旧实现把目标名拼进按钮（「归入『某某某某某某…』」）：名字多长按钮就多长，
+            长标题直接把对话框撑破（同一条报障里的「样式破坏 / 内容完全溢出」）。
+            现在按钮只写**动作**（2 字），目标是**数据** —— 放在按钮上方一行，
+            `truncate` + `title` 看全文，长度不再参与布局。 */}
+        {chosen || trimmed ? (
+          <p
+            className="mt-3 truncate text-[12px] text-fg-mid"
+            data-testid="tg-filter-cache-target"
+            title={chosen?.title ?? trimmed}
+          >
+            {chosen
+              ? zh
+                ? `将归入『${chosen.title}』`
+                : `File into “${chosen.title}”`
+              : zh
+                ? `将新建『${trimmed}』`
+                : `Create “${trimmed}”`}
+          </p>
+        ) : null}
         <div className="mt-3 flex items-center justify-end gap-2">
           <Button
             variant="outline"
@@ -4557,13 +4590,7 @@ function FilterCacheDialog(props: {
             disabled={dupWarn}
             data-testid="tg-filter-cache-submit"
           >
-            {chosen
-              ? zh
-                ? `归入『${chosen.title}』`
-                : `File into “${chosen.title}”`
-              : zh
-                ? `新建『${trimmed || '…'}』`
-                : `Create “${trimmed || '…'}”`}
+            {chosen ? (zh ? '归入' : 'File in') : zh ? '新建' : 'Create'}
           </Button>
         </div>
       </div>

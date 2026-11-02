@@ -29,26 +29,29 @@ export interface TgCacheEntryProps {
   overview?: IngestOverview
   /** 「取不到」原因（BUG-318）；非空时计数不可信，显示为不可用而不是假 0 */
   unavailable?: string | null
+  /**
+   * BUG-701（用户 2026-11-02 第 8 条）：点击展开**上部右侧面板**（`IngestPopover`），
+   * **不再打开模态弹窗**。原话「入库流水线的弹窗这个设计属于完全错误」。
+   */
+  onOpen: () => void
 }
 
 export const TgCacheEntry = memo(function TgCacheEntry({
   overview,
   unavailable,
+  onOpen,
 }: TgCacheEntryProps) {
   const { t } = useTranslation()
   const up = useStore(
     // 服务层判据（BUG-178）：进程在不在只由 daemon 回答，前端不再自己探 orig-tg。
     (s) => s.tgService.running,
   )
-  /** BUG-510：入口只声明「落 tasks 页签」；宿主在 `MainLayout` 根部，与视图无关。 */
-  const open = useStore((s) => s.openTgCacheManager)
-
   if (!up) return null
 
   return (
     <button
       type="button"
-      onClick={() => open('tasks')}
+      onClick={onOpen}
       title={t('tg.cacheManagerHint')}
       className="flex h-7 shrink-0 items-center gap-1 rounded border border-border-subtle px-2 text-[11px] text-fg-muted hover:bg-surface-2 hover:text-fg-strong"
       data-testid="tg-cache-manager-entry"
