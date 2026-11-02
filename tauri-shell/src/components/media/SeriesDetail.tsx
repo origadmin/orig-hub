@@ -2601,54 +2601,58 @@ export function SeriesDetail(props: {
                               </span>
                             </div>
                           ) : null}
-                          {/* 管理动作 + 跳转动作 = 同一行，按功能从「变更」到「查看」排列 */}
-                          <div
-                            className="flex flex-wrap items-center gap-1"
-                            data-testid="episode-source-alt-actions"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => switchSource(cur, s.itemId)}
-                              className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                              data-testid="episode-source-switch"
+                          {/* 第三行 = 管理动作 + 跳转动作（同一行，按功能从「变更」到「查看」排列）。
+                              BUG-675（用户 2026-11-02：「第三栏所有功能都在展开中，这是强制要求的」）：
+                              整行**必须在展开态才渲染**。原实现只给两颗跳转钮加了 `open &&`，
+                              「切为主版本 / 移除」无条件常驻 ⇒ 折叠态下备用源仍挂着 4 颗按钮，
+                              与主版本行的「折叠只留 L1 信息 + 预览/展开」变成同一个界面里的两套规矩。
+                              BUG-664 C4 的原话就是「备用源行同一规则」，别再按按钮逐个加条件。 */}
+                          {open ? (
+                            <div
+                              className="flex flex-wrap items-center gap-1"
+                              data-testid="episode-source-alt-actions"
                             >
-                              {t('media.episode.switchPrimary')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => detachSource(cur.id, s.itemId)}
-                              className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
-                              data-testid="episode-source-detach"
-                            >
-                              {t('media.episode.detachSource')}
-                            </button>
-                            {/* BUG-664 红框 4 同一条规则覆盖备用源行：跳转属细节，
-                                折叠态不出现（否则「主源收起没有、备用源收起有」是
-                                同一个界面里两套规矩）。 */}
-                            {open && sTgAt && props.onViewInTg ? (
                               <button
                                 type="button"
-                                onClick={() => props.onViewInTg?.(sTgAt)}
+                                onClick={() => switchSource(cur, s.itemId)}
                                 className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                title={t('media.viewInTg')}
-                                data-testid="episode-source-jump-tg"
+                                data-testid="episode-source-switch"
                               >
-                                {t('media.viewInTg')}
+                                {t('media.episode.switchPrimary')}
                               </button>
-                            ) : null}
-                            {open && sTgUrl ? (
-                              <a
-                                href={sTgUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
-                                title={sTgUrl}
-                                data-testid="episode-source-view-tg"
+                              <button
+                                type="button"
+                                onClick={() => detachSource(cur.id, s.itemId)}
+                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
+                                data-testid="episode-source-detach"
                               >
-                                {t('media.episode.openInBrowser')}
-                              </a>
-                            ) : null}
-                          </div>
+                                {t('media.episode.detachSource')}
+                              </button>
+                              {sTgAt && props.onViewInTg ? (
+                                <button
+                                  type="button"
+                                  onClick={() => props.onViewInTg?.(sTgAt)}
+                                  className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                  title={t('media.viewInTg')}
+                                  data-testid="episode-source-jump-tg"
+                                >
+                                  {t('media.viewInTg')}
+                                </button>
+                              ) : null}
+                              {sTgUrl ? (
+                                <a
+                                  href={sTgUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
+                                  title={sTgUrl}
+                                  data-testid="episode-source-view-tg"
+                                >
+                                  {t('media.episode.openInBrowser')}
+                                </a>
+                              ) : null}
+                            </div>
+                          ) : null}
                         </li>
                       )
                     })}

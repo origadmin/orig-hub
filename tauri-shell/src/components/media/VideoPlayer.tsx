@@ -2332,12 +2332,13 @@ export function VideoPlayer({
         </div>
       )}
 
-      /*
-       * BUG-656：加载指示的判据从「isBuffering」扩为「isBuffering || 从未起播的
-       * autoPlay 加载态」。冷集上元素从未起播就永远不发 `waiting`，旧判据下转圈
-       * 恒不出现、只剩一个居中播放按钮——用户看到的是「暂停在开头」而不是「在加载」。
-       * autoplay 被策略拒绝（autoplayBlocked）时不转圈，降级回可点的播放按钮。
-       */
+      {/* BUG-656：加载指示的判据从「isBuffering」扩为「isBuffering || 从未起播的
+          autoPlay 加载态」。冷集上元素从未起播就永远不发 `waiting`，旧判据下转圈
+          恒不出现、只剩一个居中播放按钮——用户看到的是「暂停在开头」而不是「在加载」。
+          autoplay 被策略拒绝（autoplayBlocked）时不转圈，降级回可点的播放按钮。
+          BUG-674：这段原本写成裸块注释（没有花括号）。JSX 的子节点位置里，
+          裸注释是**文本节点**，会被原样渲染到播放页上（`tsc` / `vite build` 都不报错，
+          因为它在语法上完全合法）。JSX 里写注释必须用花括号包起来。 */}
       {(isBuffering || (Boolean(autoPlay) && !hasStarted && !autoplayBlocked)) &&
         !fatal && !halted && !noContent && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2" data-testid="player-buffering">

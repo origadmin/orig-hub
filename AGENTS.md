@@ -175,6 +175,7 @@
 | 目录污染 | `sh scripts/check-pollution.sh` | 根 4 文件白名单（I1）/ 未跟踪的产物与 AI 目录（I2）/ 未忽略残留（I3） | pre-commit（必需） | `registry` |
 | sidecar 一致性 | `sh scripts/sync-sidecars.sh --check` | release 产物不旧于源码 + 四处副本逐字节一致 | — | `engine` |
 | UI 入口登记（P8/P9） | `python scripts/check_ui_entries.py` | 每个 `data-testid` 必须能在 `docs/standards/ui-entries.md` 找到「受体 / 层」，或在 `ui-entry-baseline.txt`（存量豁免）；新增入口未登记即 FAIL。防「毫无逻辑的按钮」一路绿灯合入（BUG-667 / BUG-673） | — | `registry` |
+| JSX 子节点无裸注释 | `node scripts/verify_jsx_text.cjs` | AST 判据：`tauri-shell/src/**/*.tsx` 里不得存在「文本子节点含注释残渣」。JSX 子节点位置的裸块注释是**文本节点**，会被原样渲染到页面上，而 `tsc` / `vite build` 都不报错（语法合法）。防「播放页印出一整段 BUG-656 注释」（BUG-674） | — | `registry` |
 
 - 钩子权威副本在 `scripts/hooks/`（**钩子本身不入库**）：新克隆必须 `bash scripts/install-hooks.sh`。
   钩子分工（2026-10-26 用户裁定）：`pre-commit` = 目录污染（毫秒级，提交要快）；`pre-push` = 缺陷登记 + 决策项（编码完成、交付前）；`commit-msg` = 英文 + LF。

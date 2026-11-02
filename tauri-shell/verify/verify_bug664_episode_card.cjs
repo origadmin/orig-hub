@@ -18,6 +18,9 @@
  *   C4 红框 4（x=14..181, y=555..584）「4 内容仅在展开中可以查看」
  *      ⇒ 折叠态 episode-source-jump-tg / episode-source-view-tg 计数 = 0
  *      ⇒ 展开后 > 0（正对照：证明这一集确实有 TG 坐标，不是「没数据所以没有」）
+ *      ⇒ BUG-675：折叠态 `episode-source-alt-actions` 计数 = 0（切主/移除也不许常驻）
+ *      ⇒ BUG-675：展开主源**不**连带展开备用源动作行
+ *      ⇒ BUG-675：备用源自己的展开开关能放出整行动作（正对照，防「删按钮」式假绿）
  *
  * 反向证伪：把 `self-center` 改回 `self-start` ⇒ C2 必红（框贴列顶，中心差 ≥ 60px）；
  * 把 header 塞回右列 ⇒ C1 两条同时红。改这两处任一条重跑，若仍全绿说明断言恒绿。
@@ -159,17 +162,33 @@ async function main() {
       check('C3c 动作条一行', geo.rows === 1, `rows=${geo.rows} buttons=${JSON.stringify(geo.buttons)}`)
     }
 
-    /* ── C4：来源跳转仅在展开态 ───────────────────────────────────────── */
+    /* ── C4：来源区动作仅在展开态 ─────────────────────────────────────── */
+    /* BUG-675（用户 2026-11-02）：「第三栏所有功能都在展开中，这是强制要求的」。
+       BUG-664 的判据原来只数 `episode-source-jump-tg` / `episode-source-view-tg`，
+       于是备用源行里**无条件下渲染**的「切为主版本 / 移除」两颗按钮（
+       `episode-source-switch` / `episode-source-detach`）从来没被数进去 ⇒
+       折叠态下四颗按钮全挂着，闸门照样全绿。判据必须数**整行动作**，不是数某几颗钮。 */
     const countJumps = () =>
       page.evaluate(() => ({
         primary: document.querySelectorAll(
           '[data-testid="episode-source-jump-tg"], [data-testid="episode-source-view-tg"]',
         ).length,
+        altActions: document.querySelectorAll('[data-testid="episode-source-alt-actions"]').length,
+        altManage: document.querySelectorAll(
+          '[data-testid="episode-source-switch"], [data-testid="episode-source-detach"]',
+        ).length,
+        altToggle: document.querySelectorAll('[data-testid="episode-source-alt-toggle"]').length,
         toggle: !!document.querySelector('[data-testid="episode-source-toggle"]'),
       }))
     const collapsed = await countJumps()
     console.log('[bug664] C4 collapsed:', JSON.stringify(collapsed))
     check('C4a 折叠态无跳转按钮', collapsed.primary === 0, `count=${collapsed.primary}`)
+    // BUG-675：折叠态备用源**整行动作**也不许出现（不是只数跳转钮）
+    check(
+      'C4a2 折叠态无备用源动作行（切主/移除也不许出现）',
+      collapsed.altActions === 0 && collapsed.altManage === 0,
+      `altActions=${collapsed.altActions} altManage=${collapsed.altManage}`,
+    )
     if (!collapsed.toggle) {
       check('C4b 展开后出现跳转按钮', false, 'episode-source-toggle 缺失（无法展开，判据不可测）')
     } else {
@@ -179,11 +198,44 @@ async function main() {
       console.log('[bug664] C4 expanded:', JSON.stringify(expanded))
       await shot(page, 'b664-source-expanded.png')
       check('C4b 展开后出现跳转按钮（正对照）', expanded.primary > 0, `count=${expanded.primary}`)
+      // BUG-675：展开**主版本**不得连带展开备用源的动作行（各行的展开态互不串台）
+      check(
+        'C4b2 展开主源不连带展开备用源动作行',
+        expanded.altActions === 0,
+        `altActions=${expanded.altActions}`,
+      )
       // 收起复原，避免污染后续探针的折叠态假设
       await clickTid(page, 'episode-source-toggle')
       await delay(400)
       const again = await countJumps()
       check('C4c 收起后跳转按钮消失', again.primary === 0, `count=${again.primary}`)
+    }
+    /* BUG-675 正对照：备用源**自己的**展开开关必须能把动作行放出来。
+       没有这一条，「把四颗按钮全删了」也能让上面三条全绿 —— 那是另一种错。 */
+    if (collapsed.altToggle > 0) {
+      const opened = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="episode-source-alt-toggle"]')
+        if (!el) return false
+        el.click()
+        return true
+      })
+      await delay(500)
+      const altExpanded = await countJumps()
+      console.log('[bug676] alt expanded:', JSON.stringify(altExpanded))
+      await shot(page, 'b676-alt-source-expanded.png')
+      check(
+        'C4d 备用源展开后出现整行动作（正对照）',
+        opened && altExpanded.altActions === 1 && altExpanded.altManage === 2,
+        `altActions=${altExpanded.altActions} altManage=${altExpanded.altManage}`,
+      )
+      // 收起复原
+      await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="episode-source-alt-toggle"]')
+        if (el) el.click()
+      })
+      await delay(300)
+    } else {
+      console.log('[bug676] 本集无备用源（episode-source-alt-toggle 计数 0）⇒ C4d 不适用')
     }
 
     const benign = (u) => /favicon\.ico/.test(String(u || ''))
