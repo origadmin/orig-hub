@@ -682,3 +682,7 @@
 | BUG-657 | 前跳/后跳 ±10s 盲猜：多段跳过（截取式）+ 进度条位置帧预览可行性已析（B 期帧图预览已落地，A 期后端+前端+CDP 验收已完成） | fixed | engine+shell |
 | BUG-658 | 冷集跳过窗口锚定在换集路径上从未生效（换档 effect sameStreamTarget 早退 + 656 A4 热夹具假阳性）：挂载期冷/热裁决 effect 修复 | fixed | shell |
 | BUG-659 | verify_playback_642 三处断言依赖代理烤态 / 采样时点（C2a isBuffering 闪烁 + 3.6s 擦边错过文案 / C6 冷态 2.5s）：钉住 isBuffering + C2a/C6 改为轮询 | fixed | verify |
+| BUG-660 | sidecar 子进程缺 CREATE_NO_WINDOW ⇒ 每次探测新开一个终端标签，重启后堆满一屏 | open | engine |
+| BUG-661 | 竖屏视频左贴边、右侧 676px 纯黑（应左右对称居中）；实测与仓库代码/构建 CSS 不一致 | open | shell |
+| BUG-662 | 引擎死了没人管：无运行期自愈、无重启入口、状态与日志路径单点依赖 daemon | open | engine+shell |
+| BUG-663 | 遗留 OrigHubDaemonWatchdog 计划任务指向错误目录，每分钟报错且构成第二个进程所有者 | open | engine |
