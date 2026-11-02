@@ -663,7 +663,9 @@ impl AppState {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, msg));
         }
 
-        let mut cmd = tokio::process::Command::new(&bin);
+        // BUG-660：统一走无窗口拉起。orig-tg 自身是 GUI 子系统（本不需要窗口），
+        // 但规则要绝对 —— 「按子进程类型判断要不要给标志」正是上一轮 4 处漏网的成因。
+        let mut cmd = orig_core::proc::hidden_tokio_command(&bin);
         // 端口由入参决定（起点 `TG_PORT`=19787，不可绑定时 `tg_reselect_port` 顺延）。
         // 凭据显式注入（不依赖父进程环境继承），保证 Tauri/开机重启后 real 模式仍生效；
         // `[tg]` 段为空时回退同目录 `tg/config.json`（BUG-094）。

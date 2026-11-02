@@ -412,6 +412,8 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
     let exe = daemon_exe_path(app).ok_or_else(|| {
         format!("找不到 {DAEMON_BIN}（既不在主程序同目录，也不在资源目录）—— 安装不完整")
     })?;
+    // no-console-ok: 常驻引擎必须 DETACHED_PROCESS（而非 CREATE_NO_WINDOW），
+    // 标志在 `spawn_detached()` 里统一设置 —— 那里同时处理 job breakaway 被拒的重试。
     let mut cmd = std::process::Command::new(&exe);
     // BUG-094：把壳侧的 TG 数据目录（父目录）交给 daemon，避免它自猜目录。
     if let Some(dir) = daemon_tg_data_dir(app) {

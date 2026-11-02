@@ -1313,7 +1313,10 @@ async fn binary_tool_version(p: &std::path::Path, exe: &str) -> Result<String, S
     };
     let out = match tokio::time::timeout(
         Duration::from_secs(20),
-        tokio::process::Command::new(p).arg(arg).output(),
+        // BUG-660：必须走 `hidden_tokio_command` —— daemon 是 GUI 子系统（无控制台），
+        // 直接 spawn 控制台程序会让 Windows 新建一个控制台会话（Win11 = 新 Terminal
+        // 标签，标题就是 yt-dlp.exe 的路径）。这里曾是「一堆标签」的直接来源。
+        orig_core::proc::hidden_tokio_command(p).arg(arg).output(),
     )
     .await
     {

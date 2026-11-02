@@ -12,6 +12,8 @@
 pub mod engine;
 pub mod error;
 pub mod paths;
+/// 子进程拉起的统一入口（BUG-660：无控制台父进程 spawn 控制台程序会新建窗口）。
+pub mod proc;
 pub mod protocol;
 pub mod registry;
 

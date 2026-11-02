@@ -5756,7 +5756,7 @@ async fn ensure_sprite_manifest(
 
     // 落 `.part` 再 rename：并发/中途死掉都不留半张图冒充成品
     let part = dir.join(format!("{key}.{}.part", uuid::Uuid::new_v4()));
-    let mut command = tokio::process::Command::new(&ff_tool.path);
+    let mut command = orig_core::proc::hidden_tokio_command(&ff_tool.path);
     command.args([
         "-hide_banner",
         "-loglevel",
@@ -6724,7 +6724,7 @@ fn extract_format(probe: &serde_json::Value) -> Option<serde_json::Value> {
 async fn ffprobe_format(ffprobe: &std::path::Path, file: &std::path::Path) -> Option<serde_json::Value> {
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        tokio::process::Command::new(ffprobe)
+        orig_core::proc::hidden_tokio_command(ffprobe)
             .args(["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams"])
             .arg(file)
             .output(),
