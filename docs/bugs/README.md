@@ -686,3 +686,4 @@
 | BUG-661 | 竖屏视频左贴边、右侧 676px 纯黑（应左右对称居中）；实测与仓库代码/构建 CSS 不一致 | open | shell |
 | BUG-662 | 引擎死了没人管：无运行期自愈、无重启入口、状态与日志路径单点依赖 daemon | open | engine+shell |
 | BUG-663 | 遗留 OrigHubDaemonWatchdog 计划任务指向错误目录，每分钟报错且构成第二个进程所有者 | open | engine |
+| BUG-664 | 本集详情卡四项：标题行未横跨整卡 / 视频图未居中 / 编辑本集独占一行 / 来源跳转折叠态常驻 | open | shell |
