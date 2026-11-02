@@ -1291,40 +1291,18 @@ export function TgPanel(
     }
   }, [globalSearch, setError, setGlobalHits, setGlobalSearching])
 
-  /**
-   * 命中集里的**可播**子集 —— 全局搜索预览的邻居序列（BUG-137）。
+  /*
+   * 2026-11-02 二报（BUG-667 纠偏）：`playableHits` / `sameKindOfHits` /
+   * `onGlobalHitPreview` 整组删除。
    *
-   * 顺序即命中顺序（用户看到的那一行行结果），不按频道重排。
-   * BUG-150：它只用于「这条能不能打开播放器」的准入判断；真正的邻居序列必须再按
-   * 点击项的 kind 收窄（`sameSeqOf`），否则点图片会串到视频。
+   * 上一轮把它们留着、只给按钮加条件（未落盘才显示「在线播放」），方向是错的：
+   * 用户要的是**搜索结果里没有播放入口**，不是「换一个更窄的条件」。这一组代码
+   * 的唯一用途就是那颗按钮，所以它必须跟着按钮一起消失，否则「删了入口、留了通路」
+   * 迟早会被人重新接上。
+   *
+   * 内容仍然可以播 —— 走气泡自己的动作（`bubbleMeta`：已落盘 = 「播放」）。
+   * 搜索结果的职责是「告诉你有什么、在哪」，不是播放器。
    */
-  const playableHits = useMemo(() => globalHits.map(fromHit).filter(isPlayable), [globalHits])
-
-  /** 命中集里与 `item` 同型的子序列（BUG-150，跨频道搜索结果版）。 */
-  const sameKindOfHits = useEvent((item: FeedItem): FeedItem[] =>
-    playableHits.filter((u) => isSameKind(u, item)),
-  )
-
-  /** 点全局命中 → 打开预览（已缓存走本地流，未缓存在线流）。
-   * BUG-231：播放器标题必须是**内容标题**（命中消息的 caption），绝不能是频道名 ——
-   * 用户裁定「要求是记录标题，不是频道；现在是显示频道，完全不知道内容」。
-   * 频道名只用于结果分组（`globalGroups` 的 key），不进播放器标题。
-   * 与本文件其他 openViewer 调用点（1286/1318 `item.caption?.trim()`）同一约定：
-   * caption 为空时标题留空，由播放器内部兜底，不拿频道名顶替。 */
-  const onGlobalHitPreview = useEvent((hit: TgStoredMessage & { channelTitle?: string }) => {
-    const item = fromHit(hit)
-    // BUG-137：命中集就是邻居序列（跨频道搜索结果按命中顺序）。此前这里只传
-    // `[item]`，于是 TG 侧永远没有上一条/下一条，而同一个播放器在媒体库侧能连播整剧。
-    // BUG-150：序列按点击项 kind 收窄 —— 点图片只在图片命中间翻，不串到视频。
-    const seq = sameKindOfHits(item)
-    const idx = seq.findIndex((u) => u.key === item.key)
-    openViewer({
-      title: hit.caption?.trim() || undefined,
-      // 点击项不可播（file）时它不在序列里 —— 单条打开，不谎报位置。
-      index: idx < 0 ? 0 : idx,
-      items: toViewerItems(idx < 0 ? [item] : seq),
-    })
-  })
 
   /** 命中按频道分组（保持时间倒序的频道首次出现顺序） */
   const globalGroups = useMemo(() => {
@@ -3225,7 +3203,6 @@ export function TgPanel(
                       const rk = hitKeyOf(hit)
                       const open = expandedHit === rk
                       const item = fromHit(hit)
-                      const playable = isPlayable(item)
                       return (
                         <div key={rk} className="mb-0.5">
                           {/* 行 = 「展开这条内容」；播放是展开态里的二次动作（BUG-151）。
@@ -3276,31 +3253,18 @@ export function TgPanel(
                                 onOpenLink={onBubbleOpenLink}
                               />
                               {/*
-                               * BUG-667：这颗钮原先无条件出现、且 `justify-end` 推到内容区右下角
-                               * ⇒ 读作页面级浮动动作，与所属气泡隔着一整行空白；已缓存时气泡里
-                               * 已经有「播放」，于是同一条内容出现两颗播放钮（其中一颗在屏幕角落）。
+                               * BUG-667（2026-11-02 二报后删除）：「在线播放」整颗钮**移除**。
                                *
-                               * 现在的规则 = 「什么时候它才是唯一出口」：
-                               *   - 已落盘 ⇒ 气泡自己的「播放」（`bubble-open`）负责，这里**不渲染**；
-                               *   - 未落盘 ⇒ 气泡只有「缓存入库」，播放在线流是另一件事 ⇒ 这里给
-                               *     「在线播放」，并**左对齐贴在气泡下方**（与气泡同一列，不再飘到右边缘）。
-                               * 尺寸回到 h-7（行内按钮 28px 下限，BUG-139），不再用 `h-6` 覆写 `size="sm"`。
+                               * 上一轮的处理是错的：把它从「右下角无条件出现」改成「未落盘时
+                               * 出现在气泡左下」，等于承认「可以有一条在线播放」。用户原话
+                               * 「播放是错误，在线播放是更大的错误」—— 方向是**没有**，不是
+                               * 「更窄的条件」。而且 `isPlayable` 只排除 `file`，图片也会通过
+                               * ⇒ 按钮写着「播放」、点进去是看图，文案与行为不一致。
+                               *
+                               * 现在的规则：展开态里气泡是**唯一**的动作源 ——
+                               *   已落盘 → 气泡内「播放」；未落盘 → 气泡内「缓存入库」。
+                               * 搜索结果不承载播放。要看内容就先入库，再在气泡/媒体库里播。
                                */}
-                              {playable &&
-                              !item.downloaded &&
-                              !downloadedPaths.get(item.key) ? (
-                                <div className="mt-0.5 px-2">
-                                  <Button
-                                    variant="secondary"
-                                    size="xs"
-                                    className="h-7 px-2 text-[12px]"
-                                    onClick={() => onGlobalHitPreview(hit)}
-                                    data-testid="tg-hit-play"
-                                  >
-                                    {t('tg.online')}
-                                  </Button>
-                                </div>
-                              ) : null}
                             </div>
                           ) : null}
                         </div>
