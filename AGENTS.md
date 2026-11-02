@@ -6,6 +6,13 @@
 > 样式 [`docs/standards/style.md`](docs/standards/style.md) ·
 > 模块 [`docs/standards/module.md`](docs/standards/module.md)。
 > 三者是本文档 §5–§8 的可执行展开；**冲突以本文档为准**。新增控件/端点/模块前先读对应一份。
+>
+> **界面层级与浮层（强制，2026-11-02 起）**：页面标题区四件套 / 节头空间预算 / 行级动作预算
+> [`docs/standards/page-structure-standard.md`](docs/standards/page-structure-standard.md) ·
+> 浮层关闭契约（**禁止点击框外关闭**）[`docs/standards/dialog.md`](docs/standards/dialog.md) ·
+> 区域术语 [`docs/standards/ui-regions.md`](docs/standards/ui-regions.md) ·
+> 改动流程 [`docs/standards/ui-change-protocol.md`](docs/standards/ui-change-protocol.md)。
+> 门禁：`python scripts/verify_dialog_dismiss.py`（遮罩关闭）必须为 0 ERROR。
 
 ## 1. 仓库结构（双舱）
 
