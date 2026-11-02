@@ -2574,6 +2574,23 @@ export function VideoPlayer({
                 <SkipForward className="h-5 w-5" />
               </button>
 
+              {/* 时间（BUG-216：状态在叶子组件内；BUG-225/226：内容时间契约）
+                  用户 2026-11-02 第 3 条：「时间属于播放栏，左下角播放缺少时间显示」
+                  —— 时长从剧集详情的标题行搬到**这里**，紧跟 [‹][播放][›]。
+                  为什么紧跟播放键：时间读的是「这一集播到哪、一共多长」，与播放/暂停
+                  是同一件事；原先排在音量右边，位置仍在左下角，但被两颗跳转钮和音量
+                  隔开，扫读时要跨过三颗按钮才找得到。
+                  总时长来自 `duration` 真源（BUG-253）⇒ 冷启动、未起播时也显示
+                  `0:00 / 7:06`，不是 `--:--`。 */}
+              <PlayerTimeText
+                videoRef={videoRef}
+                timeScale={activeContentSpeedRef.current}
+                /* BUG-491：时间轴模式下与条面同分母（BUG-450 判据不破）——
+                   全局位置 = 段基准 + 本段内容位置，总数 = 全局总长。 */
+                contentOffset={(timeline?.offset ?? 0) + contentOffsetRef.current}
+                contentDuration={timeline && timeline.total > 0 ? timeline.total : contentDurationRef.current}
+              />
+
               {/* 快退 10s */}
               <button
                 type="button"
@@ -2640,15 +2657,8 @@ export function VideoPlayer({
                 </div>
               </div>
 
-              {/* 时间（BUG-216：状态在叶子组件内；BUG-225/226：内容时间契约） */}
-              <PlayerTimeText
-                videoRef={videoRef}
-                timeScale={activeContentSpeedRef.current}
-                /* BUG-491：时间轴模式下与条面同分母（BUG-450 判据不破）——
-                   全局位置 = 段基准 + 本段内容位置，总数 = 全局总长。 */
-                contentOffset={(timeline?.offset ?? 0) + contentOffsetRef.current}
-                contentDuration={timeline && timeline.total > 0 ? timeline.total : contentDurationRef.current}
-              />
+              {/* 时间文案已上移到 [‹][播放][›] 右侧（用户 2026-11-02 第 3 条），
+                  此处不再重复渲染 —— 同一事实只允许一个呈现点。 */}
             </div>
 
             <div className="flex items-center gap-1 md:gap-2">

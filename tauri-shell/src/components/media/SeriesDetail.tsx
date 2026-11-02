@@ -2,17 +2,25 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../../store/useStore'
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
   CloudOff,
+  Download,
   ExternalLink,
   Film,
   GitMerge,
+  HardDrive,
   Image as ImageIcon,
+  Link2,
+  ListChecks,
   Pencil,
   Play,
   Scissors,
+  Send,
   Trash2,
+  X,
 } from 'lucide-react'
 import type {
   KeyboardEvent as ReactKeyboardEvent,
@@ -56,6 +64,31 @@ function useImagePortrait(src: string | undefined) {
     }
   }, [src])
   return portrait
+}
+
+/**
+ * 来源徽标图标（用户 2026-11-02 第 3 条：「来源属于特种表示，需要优化」）。
+ *
+ * 来源是**离散的少数几种**（tg / local / download / netdisk / oss / s3），
+ * 用图标 + 名称的 chip 表达，扫读时不必逐字读「TG」「本地」。
+ * 图标只用 lucide（`page-structure-standard.md` §4：禁止 Unicode 字形冒充图标）。
+ */
+function SourceGlyph({ source }: { source: string }) {
+  const cls = 'h-3 w-3'
+  switch (source) {
+    case 'tg':
+      return <Send className={cls} />
+    case 'local':
+      return <HardDrive className={cls} />
+    case 'download':
+      return <Download className={cls} />
+    case 'netdisk':
+    case 'oss':
+    case 's3':
+      return <Cloud className={cls} />
+    default:
+      return <Link2 className={cls} />
+  }
 }
 
 /**
@@ -237,11 +270,23 @@ export function SeriesDetail(props: {
   tags: MediaTag[]
   /** 从第 index 集开始播放（整季作为一个播放组，支持 ←/→ 切换） */
   /**
-   * 播放入口。`continuous` 区分用户的连播意图（BUG-506）：
-   * `true` = 「播放全部」（要一串视频当一个视频，进度条合并成贯通全局轴）；
-   * 缺省 = 打开**这一集**（单段进度条，`items` 仍提供左右切换的浏览范围）。
+   * 播放入口（单集）：打开**这一集**，`items` 仍是整部剧集（左右切换的浏览范围）。
+   *
+   * 用户 2026-11-02 第 1 条之后，`continuous` 不再由这里传入 ——「要一串视频当一个
+   * 视频、进度条合并成贯通全局轴」这件事改由 `onPlaySelected`（多选播放）表达：
+   * 多选是**显式的序列选择**，单集播放是**打开这一集**。两个意图各有各的入口，
+   * 不再靠一个布尔参数在同一个入口上切换（P10：删掉一个入口就连它的专用参数一起删）。
    */
-  onPlay: (index: number, continuous?: boolean) => void
+  onPlay: (index: number) => void
+  /**
+   * BUG-676 → 本轮需求（用户 2026-11-02 第 1 条）：「加入多选播放，而不是全部播放，
+   * 播放时播放选中集，其余逻辑不变」。
+   *
+   * 与 `onPlay` 的区别只有一条：`onPlay` 的序列由父层**扩容成整部剧集**，
+   * 这里传入的 `itemIds` 就是**播放序列本身**（按剧集顺序排好、已剔除无字节项）。
+   * 其余（连播时间轴、侧栏分集列表、预载）走同一条通路，不另写一套。
+   */
+  onPlaySelected?: (itemIds: number[]) => void
   onRemoveEpisode: (ep: MediaEpisode) => void
   onDeleteSeries: () => void
   /** 打开「合并到…」对话框 */
@@ -370,6 +415,55 @@ export function SeriesDetail(props: {
   const [epDescExpanded, setEpDescExpanded] = useState(false)
 
   const { playEps, photoEps } = partitionEpisodes(detail)
+
+  /*
+   * 多选播放（用户 2026-11-02 第 1 条）：「加入多选播放，而不是全部播放，
+   * 播放时播放选中集，其余逻辑不变」。
+   *
+   * 两个状态：
+   * - `selectMode` = 选集器进入多选态（标题行那颗主按钮是唯一开关）；
+   * - `pickedEp` = 已选分集 **id 集合**（用 `ep.id`，不是 itemId —— 分集身份是槽位，
+   *   同一 itemId 可能被两条分集指向，用 itemId 会一选两行）。
+   *
+   * 可选项 = 「有字节的视频集」（`playEps` ∩ `hasMediaBytes`）：
+   * 图片集走灯箱、无字节集放不出来 —— 让它们可选等于给一个必然落空的承诺（P9）。
+   * 不可选的行走「只禁用不隐藏」：仍渲染，`title` 说明原因，勾选框置灰。
+   */
+  const [selectMode, setSelectMode] = useState(false)
+  const [pickedEp, setPickedEp] = useState<Set<number>>(() => new Set())
+  const isSelectableEp = useCallback(
+    (ep: MediaEpisode) => !isPhotoEpisode(ep) && hasMediaBytes(ep),
+    [],
+  )
+  const selectableEps = detail.episodes.filter(isSelectableEp)
+  const allPicked = selectableEps.length > 0 && selectableEps.every((e) => pickedEp.has(e.id))
+  const togglePicked = useCallback((epId: number) => {
+    setPickedEp((prev) => {
+      const next = new Set(prev)
+      if (next.has(epId)) next.delete(epId)
+      else next.add(epId)
+      return next
+    })
+  }, [])
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false)
+    setPickedEp(new Set())
+  }, [])
+  /** 播放选中集：按**剧集顺序**（不是点击顺序）拼序列 —— 选集器读的是「第 N 集」。 */
+  const playPicked = useCallback(() => {
+    if (!props.onPlaySelected) return
+    const ids = detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId)
+    if (ids.length === 0) return
+    props.onPlaySelected(ids)
+    exitSelectMode()
+  }, [detail.episodes, pickedEp, props, exitSelectMode])
+  /* 切剧集 / 刷新详情时退出多选：上一部的选择对下一部毫无意义，
+     留着只会让「播放选中」播出一部剧里不存在的组合。 */
+  useEffect(() => {
+    setSelectMode(false)
+    setPickedEp(new Set())
+  }, [detail.id])
+
 
   /**
    * BUG-279：每集的缓存任务态（按 ref 索引）。未缓存分集据此展示「排队中 / 下载中 /
@@ -1181,21 +1275,41 @@ export function SeriesDetail(props: {
                 移动的是位置，不是样式：仍是 `primary` 实心（一屏唯一主操作），
                 testid `series-play-all` 不变。
                 高度与容器严格一致（`h-full`），不靠 size token 猜 32/28。 */}
+            {/* 用户 2026-11-02 第 1 条：**「播放全部」→「多选播放」**。
+                原话「考虑加入多选播放,而不是全部播放,播放时播放选中集,其余逻辑不变」。
+                位置与尺寸不变（标题行右端、`primary` 实心 = 一屏唯一主操作，BUG-532/606），
+                变的是语义：点它进多选态，播放在选集器里的「播放选中」。
+                多选态下这颗换成「退出多选」（`secondary`）—— 同一位置、同一尺寸，
+                不新增第二颗主按钮（一屏只允许一颗实心，`buttons.md` §4）。 */}
             {playEps.length > 0 ? (
-              <Button
-                variant={TONE_VARIANT.primary}
-                size="sm"
-                className="h-full shrink-0 gap-1"
-                onClick={() => {
-                  const first = playEps[0]
-                  if (first) props.onPlay(detail.episodes.indexOf(first), true)
-                }}
-                title={t('media.series.playAllHint')}
-                data-testid="series-play-all"
-              >
-                <Play className="h-3.5 w-3.5" />
-                {t('media.series.playAll')}
-              </Button>
+              selectMode ? (
+                <Button
+                  variant={TONE_VARIANT.secondary}
+                  size="sm"
+                  className="h-full shrink-0 gap-1"
+                  onClick={exitSelectMode}
+                  title={t('media.series.selectExitHint')}
+                  data-testid="series-multi-exit"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  {t('media.series.selectExit')}
+                </Button>
+              ) : (
+                <Button
+                  variant={TONE_VARIANT.primary}
+                  size="sm"
+                  className="h-full shrink-0 gap-1"
+                  onClick={() => {
+                    setPickedEp(new Set())
+                    setSelectMode(true)
+                  }}
+                  title={t('media.series.multiPlayHint')}
+                  data-testid="series-multi-play"
+                >
+                  <ListChecks className="h-3.5 w-3.5" />
+                  {t('media.series.multiPlay')}
+                </Button>
+              )
             ) : null}
           </div>
           {/*
@@ -1254,6 +1368,29 @@ export function SeriesDetail(props: {
                   )}
                 </span>
               )}
+              {/*
+                用户 2026-11-02 第 2 条：「主栏改图按钮嵌入图片，而不是独立外部按钮」。
+
+                为什么这次可以叠在封面上（与 BUG-486 / BUG-529 的两次否决不冲突）：
+                那两次否决的对象是**播放入口**——播放的受体是「这条内容的字节」，
+                不是这张图（P8）；而「改图」的受体**就是这张图本身**，
+                动作与受体同一物，贴在图上才是它的位置。此前它和合并/拆分/编辑/删除
+                挤在 `series-actions` 一行里，读者无法从位置上判断它改的是哪张图。
+
+                形态：图片底部的**常驻**整宽条（`bg-black/55` + 11px 白字 + 图标）。
+                不用 hover 显形（BUG-328：找不到 = 没有），不占外部行高。
+              */}
+              <button
+                type="button"
+                onClick={() => setCoverPickOpen(true)}
+                className="absolute inset-x-0 bottom-0 flex h-8 items-center justify-center gap-1 bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                title={t('media.series.coverPickHint')}
+                aria-label={t('media.series.coverPick')}
+                data-testid="series-cover-pick"
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                {t('media.series.coverPick')}
+              </button>
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               {/*
@@ -1360,17 +1497,6 @@ export function SeriesDetail(props: {
                 data-testid="series-split"
               >
                 <Scissors className="h-4 w-4" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={() => setCoverPickOpen(true)}
-                title={t('media.series.coverPickHint')}
-                aria-label={t('media.series.coverPick')}
-                data-testid="series-cover-pick"
-              >
-                <ImageIcon className="h-4 w-4" />
               </Button>
               <Button
                 variant={TONE_VARIANT.secondary}
@@ -1641,6 +1767,47 @@ export function SeriesDetail(props: {
             不采用「把 ▶ 挪到行末」：那会再动一次用户已经在看的位置，
             属 BUG-369 教训里的「判据与诉求方向相反」。最小 diff 优先。
           */}
+          {/*
+            多选态的动作条（用户 2026-11-02 第 1 条）。
+            位置：选集器**上方**（TAB 之下），因为它作用于「下面的这份清单」；
+            不塞进标题行（340px 宽塞不下，且标题行只允许一颗主按钮）。
+            播放选中 = 唯一实心按钮；全选是清单级动作（`secondary` 文字按钮）。
+          */}
+          {selectMode ? (
+            <div
+              className="flex shrink-0 items-center gap-1.5 rounded-md border border-border-subtle/60 bg-surface-2 px-2 py-1"
+              data-testid="series-select-bar"
+            >
+              <span
+                className="shrink-0 text-[11px] tabular-nums text-fg-mid"
+                data-testid="series-select-count"
+              >
+                {t('media.series.selectCount', { n: pickedEp.size })}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPickedEp(allPicked ? new Set() : new Set(selectableEps.map((e) => e.id)))
+                }
+                className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/10"
+                data-testid="series-select-all"
+              >
+                {allPicked ? t('media.series.selectNone') : t('media.series.selectAll')}
+              </button>
+              <span className="min-w-0 flex-1" />
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="xs"
+                className="h-7 shrink-0 px-2 text-[11px]"
+                disabled={pickedEp.size === 0}
+                onClick={playPicked}
+                title={t('media.series.playSelectedHint')}
+                data-testid="series-play-selected"
+              >
+                {t('media.series.playSelected', { n: pickedEp.size })}
+              </Button>
+            </div>
+          ) : null}
           <div
             className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1"
             data-testid="episode-picker"
@@ -1651,6 +1818,10 @@ export function SeriesDetail(props: {
               // BUG-254：字节态决定这一行尾列是「时长」还是「未缓存」。无字节分集不显示时长
               // （那是假信息，会误导用户以为可播），改用 `episode-nobytes` 标记。
               const withBytes = hasMediaBytes(ep)
+              // 多选态（用户 2026-11-02 第 1 条）：图片集 / 无字节集不可选，
+              // 只禁用不隐藏（P9 + BUG-327）—— 藏起来等于「这集不存在」。
+              const pickable = selectMode && isSelectableEp(ep)
+              const picked = pickedEp.has(ep.id)
               const showGroup = showSeasons && (i === 0 || detail.episodes[i - 1].season !== ep.season)
               return (
                 <div key={ep.id}>
@@ -1662,14 +1833,20 @@ export function SeriesDetail(props: {
                   <button
                     type="button"
                     onClick={() => {
+                      /* 多选态里点行 = 勾选/取消勾选（行就是复选框的整块热区）；
+                         非多选态语义逐字不变：聚焦这一集。 */
+                      if (selectMode) {
+                        if (pickable) togglePicked(ep.id)
+                        return
+                      }
                       setFocusedEpisodeId(ep.id)
                       setEditNonce(0)
                     // BUG-527：分集无标题，标题栏（面包屑）只显示固定槽位号 S1E1 / S1E1-3。
                     useStore.getState().setFilesCrumb(episodeSlotLabel(ep))
                     }}
                     className={`flex w-full items-center gap-2 rounded-md px-2 text-left ${
-                      on ? 'bg-accent/10' : 'hover:bg-surface-2'
-                    }`}
+                      picked ? 'bg-accent/15' : on ? 'bg-accent/10' : 'hover:bg-surface-2'
+                    } ${selectMode && !pickable ? 'cursor-not-allowed opacity-55' : ''}`}
                     /* 用户 2026-10-31 第 5 条：「空隙太大,观感不如之前的」。
                        行高 40 → 30 的直接原因是 BUG-612：行内现在**只有**
                        「第 N 集」＋ 一个播放入口，40px 的高度是旧行（剧名 + 时长 +
@@ -1680,9 +1857,34 @@ export function SeriesDetail(props: {
                     data-row-height={30}
                     /* BUG-612：tooltip 给槽位标签（`S1E1` / 合集 `S1E1-3`）——
                        它标识位置，不是来源数据；行内显示的是集序。 */
-                    title={episodeSlotLabel(ep)}
+                    title={
+                      selectMode && !pickable
+                        ? photo
+                          ? t('media.series.pickPhotoNotPlayable')
+                          : t('media.series.pickNoBytes')
+                        : episodeSlotLabel(ep)
+                    }
                     data-episode-id={ep.id}
+                    data-picked={picked ? '1' : '0'}
                   >
+                    {/* 多选态的勾选框：16×16（P4「复选框 ≥16px」），
+                        未选中也渲染（只禁用不隐藏）。视觉只是状态，
+                        真正的热区是整行（上面 onClick）。 */}
+                    {selectMode ? (
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                          picked
+                            ? 'border-accent bg-accent text-white'
+                            : 'border-border bg-surface'
+                        }`}
+                        aria-hidden="true"
+                        data-testid="episode-select-check"
+                        data-checked={picked ? '1' : '0'}
+                        data-pickable={pickable ? '1' : '0'}
+                      >
+                        {picked ? <Check className="h-3 w-3" /> : null}
+                      </span>
+                    ) : null}
                     {/* BUG-612（框 4）：**行内只输出集序**。
                         用户 2026-10-30 原话：「集不存在从任何来源获取任何数据,
                         他只负责排序输出内容. 显示集」。
@@ -1722,7 +1924,12 @@ export function SeriesDetail(props: {
                       整部剧集，所以这是**入口**不是新能力（BUG-262 裁定）。
                       无字节 / 无来源 ⇒ 不渲染（不做假按钮，BUG-324 复报）。
                     */}
-                    {(() => {
+                    {/*
+                      多选态里**不渲染**行内 ▶：这一行此刻的语义是「选中」，
+                      同一行同时给「播这一集」与「把这一集加入待播」= 两种播放含义并列
+                      （P9：受体必须唯一）。退出多选即恢复，能力不丢。
+                    */}
+                    {selectMode ? null : (() => {
                       const photoEp = photo
                       const canView = photoEp && withBytes
                       const canPlay = !photoEp && withBytes
@@ -1992,11 +2199,33 @@ export function SeriesDetail(props: {
                     </button>
                   </span>
                 ) : null}
-                <span className="shrink-0 text-[11px] text-muted">
-                  {/* BUG-254：无字节的本集不显示时长（假信息）。 */}
-                  {!isPhotoEpisode(cur) && cur.duration != null && hasMediaBytes(cur) ? `${fmtDuration(cur.duration)} · ` : ''}
-                  {cur.source ? `${t(sourceLabelKey(cur.source))} · ` : ''}#{cur.itemId}
-                </span>
+                {/*
+                  用户 2026-11-02 第 3 条：「标题时间 来源 编号优化，时间属于播放栏，
+                  左下角播放缺少时间显示。编号不需要。来源属于特种表示，需要优化。
+                  `7:06 · TG · #1587` 这种 2删1改。」
+
+                  - 删 `#1587`（编号）：条目 id 是实现细节，不是这一集的身份 ——
+                    分集的身份是槽位（S1E1），来源的身份是坐标（在来源块里）。
+                  - 删 `7:06`（时长）：时长是**播放属性**，归播放栏；留在标题行会让
+                    「这一集是什么」和「这一集多长」抢同一行，而播放页本来就显示
+                    `已播 / 总长`（`player-time-text`，冷启动即用条目 duration）。
+                  - 改 `TG`（来源）：改成**徽标**（图标 + 来源名，带底色边框），
+                    与「未命名 / 转码失败」同一套 chip 语言；纯文字 `TG ·` 挂在
+                    标题后面读起来像标题的一部分。
+                */}
+                {cur.source ? (
+                  <span
+                    className="flex shrink-0 items-center gap-1 rounded border border-border-subtle/70 bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-mid"
+                    title={t('media.episode.sourceBadgeHint', {
+                      source: t(sourceLabelKey(cur.source)),
+                    })}
+                    data-testid="episode-focus-source"
+                    data-source={cur.source}
+                  >
+                    <SourceGlyph source={cur.source} />
+                    {t(sourceLabelKey(cur.source))}
+                  </span>
+                ) : null}
                 {/* BUG-664 红框 3（用户 2026-11-02）：「编辑本集」搬到**标题行右端**
                     —— 红框 3 就标在标题行右端、元信息（5:05 · TG · #3066）之后的空位上。
                     此前它独占动作条第一行，把一条动作带撑成两行（用户 2026-10-28 已判

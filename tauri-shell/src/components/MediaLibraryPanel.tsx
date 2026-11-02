@@ -969,7 +969,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   // `useCallback`：卡片 `memo` 化的前提（BUG-026）。依赖项只有 `openViewer`
   // —— 其余（`toViewerItems` / `episodesToItems` / `loadSeriesDetail`）都是纯函数或模块级导入。
   const playItems = useCallback(
-    async (list: MediaItem[], index: number, title?: string, continuous?: boolean) => {
+    async (list: MediaItem[], index: number, title?: string) => {
       if (list.length === 0) return
       const picked = list[index]
       const sid = picked?.seriesId
@@ -995,13 +995,13 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             setError(t('media.playNoBytes'))
             return
           }
-          openViewer({ items: toViewerItems(playable), index: start, title: d.title, continuous })
+          openViewer({ items: toViewerItems(playable), index: start, title: d.title })
           return
         } catch {
           // 拉剧集失败不阻断播放：退回原列表
         }
       }
-      openViewer({ items: toViewerItems(list), index, title, continuous })
+      openViewer({ items: toViewerItems(list), index, title })
     },
     [openViewer, setError, t],
   )
@@ -1127,11 +1127,45 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     }
   }, [pendingMediaFocus, openSeries, setPendingMediaFocus])
 
-  /** BUG-506：`continuous` = 用户的**连播意图**（「播放全部」），决定播放页是否
-   *  把这部剧集合并成一根贯通时间轴；点某一集时缺省为 false（单段进度条）。 */
-  const playEpisode = (index: number, continuous?: boolean) => {
+  /**
+   * 单集播放入口（点某一集的 ▶ / 选集行）。
+   *
+   * 用户 2026-11-02 第 1 条把「连播整部」从这颗入口上拆走（改成多选播放
+   * `playSelectedEpisodes`），所以这里不再有 `continuous` 参数：点一集 = 打开这一集。
+   */
+  const playEpisode = (index: number) => {
     if (!detail) return
-    void playItems(episodesToItems(detail), Math.max(0, index), detail.title, continuous)
+    void playItems(episodesToItems(detail), Math.max(0, index), detail.title)
+  }
+
+  /**
+   * 多选播放（用户 2026-11-02 第 1 条：「播放时播放选中集，其余逻辑不变」）。
+   *
+   * 与 `playEpisode` 的唯一区别：这里传进来的 `itemIds` **就是播放序列**，
+   * 不再经 `playItems` 扩容成整部剧集。其余全部走同一条通路：
+   * `openViewer` + `continuous`（合并连播时间轴）+ `seriesId` 留在条目上
+   * （播放器右侧分集列表照常出现，未选中的集按 `isSelectable` 置灰不可点）。
+   *
+   * 无字节的选中项在这里被剔除（BUG-540 同一条纪律：进播放器的序列只装可播项）。
+   * 全被剔除 ⇒ 如实报「没有字节」，不静默播别的集。
+   */
+  const playSelectedEpisodes = (itemIds: number[]) => {
+    if (!detail || itemIds.length === 0) return
+    const wanted = new Set(itemIds)
+    // 顺序 = 剧集顺序（`episodesToItems` 已按槽位排好），不是用户点击顺序
+    const playable = episodesToItems(detail)
+      .filter((x) => wanted.has(x.id))
+      .filter((x) => x.bytesPresence === 'present')
+    if (playable.length === 0) {
+      setError(t('media.playNoBytes'))
+      return
+    }
+    openViewer({
+      items: toViewerItems(playable),
+      index: 0,
+      title: detail.title,
+      continuous: true,
+    })
   }
 
   /** BUG-415：拆分对话框逐源预览入口 —— 按来源 itemId 直接打开应用内查看器。 */
@@ -1995,6 +2029,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             /* BUG-539：跨视图焦点（「去媒体库查看」命中剧集内的一条）⇒ 右栏停在这一集。 */
             initialFocusItemId={focusEpisodeItemId}
             onPlay={playEpisode}
+            onPlaySelected={playSelectedEpisodes}
             onRemoveEpisode={async (ep) => {
               try {
                 await deleteEpisode(ep.id)
