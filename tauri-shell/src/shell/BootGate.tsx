@@ -57,8 +57,51 @@ async function probeHttpBounded(): Promise<boolean> {
   return false
 }
 
-export function BootGate({ children }: { children: ReactNode }) {
-  const { t } = useTranslation()
+/**
+ * ★ BUG-736：启动期间的「后台页面」骨架。
+ *
+ * 尺寸/颜色**逐项对齐真实布局**，否则放行瞬间会看到一次跳动（那比黑框更像故障）：
+ * - 标题栏条 = `--titlebar-h`（40px，`h-10`）+ `border-b` + `bg-titlebar-bg`；
+ * - 侧栏 = `w-48`（与 `Sidebar` 展开态同一个类）+ `bg-surface` + `border-r`，
+ *   顶部 logo 行 `h-12`（与真实 logo 行同高），下面五条导航位；
+ * - 内容区 = `bg-background` + 一行标题占位 + 4 列卡位（媒体库墙的常见密度）。
+ *
+ * `aria-hidden`：它是装饰，不该被读屏念出来；真正有语义的是上面那张卡。
+ */
+function BootSkeleton() {
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 flex flex-col overflow-hidden bg-background"
+      aria-hidden="true"
+      data-testid="boot-skeleton"
+    >
+      <div className="h-10 shrink-0 border-b border-border-subtle bg-titlebar-bg" />
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-48 shrink-0 flex-col border-r border-border-subtle bg-surface px-2.5">
+          <div className="flex h-12 items-center gap-2">
+            <div className="h-7 w-7 shrink-0 rounded-md bg-accent/20" />
+            <div className="h-3 w-20 rounded bg-surface-2" />
+          </div>
+          <div className="space-y-1.5">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-8 rounded bg-surface-2/60" />
+            ))}
+          </div>
+        </div>
+        <div className="min-w-0 flex-1 p-4">
+          <div className="mb-4 h-7 w-1/4 rounded bg-surface-2/70" />
+          <div className="grid grid-cols-4 gap-3">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <div key={i} className="aspect-[3/4] rounded-lg bg-surface-2/40" />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function BootGate({ children }: { children: ReactNode }) {  const { t } = useTranslation()
   const [phase, setPhase] = useState<Phase>({ kind: 'starting', step: 'daemon' })
   const [attempt, setAttempt] = useState(0)
   const init = useStore((s) => s.init)
@@ -115,11 +158,27 @@ export function BootGate({ children }: { children: ReactNode }) {
 
   return (
     <div
-      className="flex h-screen w-screen items-center justify-center bg-surface"
+      className="relative flex h-screen w-screen items-center justify-center bg-background"
       data-testid="boot-gate"
       data-phase={phase.kind}
     >
-      <div className="w-full max-w-sm rounded-lg border border-border bg-surface-2/40 p-5">
+      {/*
+        ★ BUG-736（用户 2026-11-03 第 2 批第 3 条）：「启动进度问题. 当前启动器中间框以外
+        全是黑框. 建议改成纯启动器框(小框), 或者后面的页面(初始页面)+ 启动器框.
+        按性能评估方案.」
+
+        原状：闸门根节点是 `bg-surface`（#18181b）的一块纯色，中间浮一张略亮的卡 ——
+        视觉上就是「中间一个框，四周一片黑」。用户给的两条路里选了**方案 B（初始页骨架 +
+        启动器框）**，因为它比方案 A（独立小窗）便宜得多：
+          · 方案 A 要第二个 WebView2 实例 + `set_size` + 一个中间态（框 → 页面的切换动画），
+            冷启动预算里最贵的恰恰是「再起一个 WebView」；
+          · 方案 B 是**同一棵 React 树里的几个 div**，0 次额外加载、0 次 resize、0 个新进程，
+            放行时只是 `phase` 变化换掉这一层 —— 骨架与真实布局同色同尺寸，切换不跳。
+        骨架**不取任何数据**（不发请求、不读 store）：它只是「后台页面长这样」的占位，
+        任何真实请求都属于 daemon 就绪之后的事（BUG-707 的纪律）。
+      */}
+      <BootSkeleton />
+      <div className="relative z-10 w-full max-w-sm rounded-lg border border-border bg-surface-2/90 p-5 shadow-lg backdrop-blur-sm">
         {phase.kind === 'starting' ? (
           <div data-testid="boot-gate-starting" data-step={phase.step}>
             <p className="mb-1 text-sm font-medium text-fg-strong">{t('boot.title')}</p>

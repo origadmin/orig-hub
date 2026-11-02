@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import { enqueueCacheTask, listTgMonitorFilterMessages, tgThumbUrl } from '../api/tg'
+import { TgThumb } from './tg/TgThumb'
 import { t } from '../i18n'
 import { cn } from '../lib/utils'
 import { fmtSize, fmtTime } from '../lib/tgmedia'
@@ -624,12 +625,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                             data-testid="tg-filter-member"
                             className="flex items-center gap-2 py-1"
                           >
+                            {/* ★ BUG-735：40×40 的方片把 16:9 视频压成中间一条，
+                                用户原话「筛选图片,视频框过小,无法观看」。
+                                改用统一缩略件：图片方片、视频 16:9，点开即放大。 */}
                             {thumbable ? (
-                              <img
-                                src={tgThumbUrl(m.channelId, m.messageId)}
-                                alt=""
-                                className="h-10 w-10 shrink-0 rounded border border-border-subtle/60 object-cover"
-                                loading="lazy"
+                              <TgThumb
+                                channelId={m.channelId}
+                                messageId={m.messageId}
+                                type={m.type ?? ''}
+                                size="tile"
+                                alt={hitTitle(m)}
                               />
                             ) : null}
                             <div className="min-w-0 flex-1">

@@ -82,6 +82,7 @@ import type { EntryState } from '../lib/entryState'
 import { resolveTgSwitch } from '../lib/tgState'
 // BUG-457：回溯进度按天切片（复用既有 backfillUntil / oldestMessageDate，不新增端点）
 import { backfillDays } from '../lib/tgBackfill'
+import { TgThumb } from './tg/TgThumb'
 import {
   ALBUM_MAX_TILES,
   albumGridClass,
@@ -3518,6 +3519,18 @@ export function TgPanel(
                             >
                               {unitTypeLabel(item)}
                             </span>
+                            {/* ★ BUG-735：行内**先给内容**再给文字。
+                                用户原话「缺内容浏览(只有一个,无法确认详细内容)」——
+                                此前这一行只有类型词 + 标题，确认内容必须一条条展开，
+                                而且 `expandedHit` 是单值，同一时刻只能展开一条。
+                                缩略图点开即放大（复用 `media/Lightbox`），不展开、不跳走。 */}
+                            <TgThumb
+                              channelId={item.chatId}
+                              messageId={item.messageId}
+                              type={item.type}
+                              size="row"
+                              alt={hit.caption || undefined}
+                            />
                             <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid">
                               {hit.caption}
                             </span>

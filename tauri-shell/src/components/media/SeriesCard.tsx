@@ -35,11 +35,14 @@ export function SeriesCard(props: {
   const { t } = useTranslation()
   const { series, tags, onOpen, onDelete, onCoverReady, selected, onSelectToggle } = props
   const [poster, setPoster] = useState<string | null>(series.poster ?? null)
+  /** BUG-734：这个 poster 是**本地抽帧**算出来的（而不是后端派生列的原样） */
+  const [posterLocal, setPosterLocal] = useState(false)
   const [coverFailed, setCoverFailed] = useState(false)
   const cardRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setPoster(series.poster ?? null)
+    setPosterLocal(false)
     setCoverFailed(false)
   }, [series.id, series.poster])
 
@@ -77,6 +80,7 @@ export function SeriesCard(props: {
         (p) => {
           if (!alive) return
           setPoster(p.dataUrl)
+          setPosterLocal(true)
           onCoverReady?.(series.id, p.dataUrl)
         },
         (e) => {
@@ -116,9 +120,21 @@ export function SeriesCard(props: {
   }, [series.id, series.coverKind, series.coverItemId, series.coverHasBytes, poster, coverFailed])
 
   // 封面走**单点回退链**（R12）：与 `SeriesHero` 同一函数，不再各写一遍。
-  // 本地抽帧结果（poster state）优先于 resolver —— 它是刚算出来的、必然有效。
+  /*
+   * ★ BUG-734（用户 2026-11-03 第 2 批第 1 条）：「媒体库无法正确显示剧集中修改选中的图片.」
+   *
+   * 原写法 `poster ?? resolved`：`poster` 的初值就是后端的 `series.poster`，
+   * 而那个值是**派生列** —— 显式封面（`cover_item_id`）指向一张照片时，
+   * `media_item.poster` 为 NULL（照片没有抽帧），SQL 的 COALESCE 于是退化到
+   * 「首个有 poster 的分集」（实测剧集 967：显式封面是照片 2057，卡片显示的却是
+   * 首集视频 2066 的抽帧）。`resolved` 明明知道 `coverKind === 'photo'` 该走
+   * `mediaItemUrl(coverItemId)`，却被这个退化值挡住 —— 详情页对、列表卡错，同一条规则两处两个答案。
+   *
+   * 现在按**来源**分优先级：本地刚抽出来的帧（`posterLocal`）> 单点回退链 > 后端派生值。
+   * 本地帧仍然最高，因为它是这一刻算出来的、必然有效（抽帧路径不能回归）。
+   */
   const resolved = resolveSeriesCover({ ...series, episodes: [] })
-  const cover = poster ?? resolved ?? null
+  const cover = (posterLocal ? poster : null) ?? resolved ?? poster ?? null
   const kindLabel = (k: string): string => t(seriesKindLabelKey(k))
   const isSelected = Boolean(selected)
   return (

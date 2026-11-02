@@ -446,45 +446,72 @@ export function MergeSeriesMultiDialog(props: {
                 )
               })}
             </div>
-            {/* 将被删除的源（列出**名字**，防误删） */}
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-2 py-1.5">
-              <p className="text-[10px] font-medium text-destructive">
-                {t('media.seriesMergeWillDelete')}
+            {/* ★ BUG-737（用户 2026-11-03 第 2 批第 4 条）：「合并剧集 提示有严重问题,
+                全是删除删除删除,实际上合并逻辑不允许任何删除,只是 merge 的动作,
+                但是动作详情,最重要的没有提示」。
+                这里原来写的是「将删除：」+ 红色清单 —— 与后端事实相反：
+                `merge_one_source_in_tx` 只搬分集/备用源，最后 `DELETE FROM media_series
+                WHERE id = 源` 删的是**那一行剧集记录**，`media_item` 与字节从不参与删除。
+                改成「并入」：说清去哪、留什么。 */}
+            <div className="rounded-md border border-border-subtle/60 bg-surface-2/40 px-2 py-1.5">
+              <p className="text-[10px] font-medium text-fg-mid">
+                {t('media.seriesMergeMergeInTitle', { n: sources.length })}
               </p>
-              <ul className="mt-0.5 list-disc pl-4 text-[10px] leading-relaxed text-destructive">
+              <ul
+                className="mt-0.5 space-y-0.5 text-[10px] leading-relaxed text-muted"
+                data-testid="series-merge-merge-in-list"
+              >
                 {sources.map((s) => (
                   <li key={s.id} className="truncate" title={s.title}>
-                    {s.title}
+                    · {s.title}
+                    <span className="ml-1 text-muted/70">
+                      {t('media.episodeCount', { n: s.episodeCount })}
+                    </span>
                   </li>
                 ))}
               </ul>
             </div>
           </div>
         ) : (
-          /* ── 第二步：确认（不可逆警示） ── */
+          /* ── 第二步：确认 —— **保留 / 并入 / 结果** 三段（BUG-737） ── */
           <div className="mt-3 space-y-2">
             <p className="text-[11px] font-medium text-fg-strong">
               {t('media.seriesMergeConfirmTitle')}
             </p>
-            <p
-              className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] leading-relaxed text-destructive"
+            <div
+              className="space-y-1.5 rounded-md border border-border-subtle/60 bg-surface-2/40 px-2 py-1.5"
               data-testid="series-merge-confirm-warn"
             >
-              {t('media.seriesMergeConfirmBody', { n: sourceIds.length, target: seriesLabel(target?.title ?? '') })}
-            </p>
-            <p className="text-[10px] font-medium text-destructive">
-              {t('media.seriesMergeWillDelete')}
-            </p>
-            <ul
-              className="max-h-40 list-disc overflow-y-auto pl-4 text-[11px] leading-relaxed text-destructive"
-              data-testid="series-merge-delete-list"
-            >
-              {sources.map((s) => (
-                <li key={s.id} className="truncate" title={s.title}>
-                  {s.title}
-                </li>
-              ))}
-            </ul>
+              <p className="text-[11px] leading-relaxed text-fg-strong">
+                <span className="mr-1 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                  {t('media.seriesMergeTargetBadge')}
+                </span>
+                {seriesLabel(target?.title ?? '')}
+                <span className="ml-1 text-muted">
+                  {t('media.episodeCount', { n: target?.episodeCount ?? 0 })}
+                </span>
+              </p>
+              <ul
+                className="max-h-32 space-y-0.5 overflow-y-auto pl-0.5 text-[11px] leading-relaxed text-muted"
+                data-testid="series-merge-merge-in-list"
+              >
+                {sources.map((s) => (
+                  <li key={s.id} className="truncate" title={s.title}>
+                    ＋ {s.title}
+                  </li>
+                ))}
+              </ul>
+              {/* 结果：说清「合并后是什么样」，以及**不删内容**这条硬事实 */}
+              <p
+                className="border-t border-border-subtle/50 pt-1 text-[11px] leading-relaxed text-fg-mid"
+                data-testid="series-merge-result"
+              >
+                {t('media.seriesMergeResultBody', {
+                  max: (target?.episodeCount ?? 0) +
+                    sources.reduce((a, s) => a + s.episodeCount, 0),
+                })}
+              </p>
+            </div>
           </div>
         )}
 
@@ -517,7 +544,12 @@ export function MergeSeriesMultiDialog(props: {
                 onClick={() => void submit()}
                 data-testid="series-merge-multi-confirm"
               >
-                {busy ? t('media.seriesMergeBusy') : t('media.seriesMergeDone')}
+                {busy
+                  ? t('media.seriesMergeBusy')
+                  : t('media.seriesMergeConfirmAction', {
+                      /* BUG-737：按钮自己写数量 —— 「确认合并」不说合几条，等于让用户凭记忆确认 */
+                      n: (target?.episodeCount ?? 0) + sources.reduce((a, s) => a + s.episodeCount, 0),
+                    })}
               </Button>
             </>
           ) : (

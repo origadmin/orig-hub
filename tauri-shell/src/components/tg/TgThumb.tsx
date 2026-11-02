@@ -1,0 +1,75 @@
+import { useState } from 'react'
+import { tgThumbUrl } from '../../api/tg'
+import { Lightbox } from '../media/Lightbox'
+
+/**
+ * ★ BUG-735（用户 2026-11-03 第 2 批第 2 条）：
+ * 「TG 插件统一筛选和查询样式. 问题点, 查询缺调整. 缺内容浏览(只有一个,无法确认详细内容).
+ *  筛选图片,视频框过小,无法观看. 整体样式采用查询方案, 在这个基础上, 下面补上剩余内容(图,视频).」
+ *
+ * 两处**同一个需求**：行内要能看见内容，且看得清。
+ * 此前两边各写一套、且尺寸都不可用：
+ * - 查询命中行（`TgPanel`）**根本没有缩略图** —— 只有类型词 + 标题，确认内容必须
+ *   一条一条展开，而且同一时刻只能展开一条（`expandedHit` 是单值）；
+ * - 筛选面板（`TgFilterPanel`）相册成员是 **40×40** 的 `object-cover` 方片，
+ *   16:9 的视频压进方格里只剩中间一条，用户原话「框过小，无法观看」。
+ *
+ * 所以做成**一个**组件：同一尺寸档、同一点开即放大（复用 `media/Lightbox`，
+ * 不另造第二个放大浮层）。图片按 1:1、视频按 16:9 —— 视频是横向内容，
+ * 塞进方格里就是「看不清」的根源。
+ *
+ * 尺寸档：`row`（行内，56px 高）/ `tile`（筛选成员，96px 高）。
+ */
+export function TgThumb(props: {
+  channelId: number | string
+  messageId: number | string
+  /** `photo` 走方片、`video` 走 16:9；其余（文件/文本）不渲染 */
+  type: string
+  size?: 'row' | 'tile'
+  /** 大图地址：默认与缩略图同一端点（TG 缩略图本身就是原图缩放，足够核对内容） */
+  fullSrc?: string
+  alt?: string
+  className?: string
+}) {
+  const { channelId, messageId, type, size = 'row', fullSrc, alt, className } = props
+  const [open, setOpen] = useState(false)
+  if (type !== 'photo' && type !== 'video') return null
+  const isVideo = type === 'video'
+  const box = size === 'tile' ? 'h-24' : 'h-14'
+  const width = isVideo ? 'w-40' : size === 'tile' ? 'w-24' : 'w-14'
+  const src = tgThumbUrl(channelId, messageId)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={(e) => {
+          // 行本身可能是「展开这一条」的按钮 —— 点缩略图只放大，不展开、不跳走
+          e.stopPropagation()
+          setOpen(true)
+        }}
+        title={alt}
+        data-testid="tg-thumb"
+        data-thumb-type={type}
+        data-thumb-size={size}
+        className={`${box} ${width} relative shrink-0 overflow-hidden rounded border border-border-subtle/60 bg-surface-2 ${className ?? ''}`}
+      >
+        <img src={src} alt={alt ?? ''} loading="lazy" className="h-full w-full object-cover" />
+        {isVideo ? (
+          <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[10px] text-white">
+            ▶
+          </span>
+        ) : null}
+      </button>
+      {open ? (
+        <Lightbox
+          items={[{ src: fullSrc ?? src, alt: alt ?? '', itemId: Number(messageId) }]}
+          index={0}
+          /* 图册成员：灯箱里不提供「摘除」（那是集级挂图的动作） */
+          isPhotoOnly
+          onIndexChange={() => {}}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
+  )
+}
