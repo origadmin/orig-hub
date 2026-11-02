@@ -1138,6 +1138,7 @@
   "tg.decodeFail": "This format (e.g. .mov/QuickTime) cannot be decoded by the browser, and the compatibility stream is also unavailable. Make sure the OrigHub backend service (orig-tg) is running, or open the original file with your system player outside the app",
   "tg.decodeStrained": "Decoding is struggling: frames are being dropped. A lower playback speed will be noticeably smoother",
   "tg.decodeUnsupported": "This video's codec cannot be decoded by the local browser (e.g. HEVC/H.265). Loading has been stopped to avoid wasted traffic; open the original file with the system player",
+  "tg.playbackFallbackFailed": "The transcoded stream is unavailable (server-side transcode failed) and the original file cannot play here either. Retry later or open the original file with the system player",
   "tg.download": "Cache",
   "tg.downloaded": "Cached",
   "tg.emptyGroup": "No channels in this group",

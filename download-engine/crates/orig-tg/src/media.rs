@@ -5525,6 +5525,34 @@ impl Store {
         Ok(changed)
     }
 
+    /// 这一条能不能当**本剧封面**（BUG-713）。
+    ///
+    /// 两条判据之一成立即可：
+    /// ① 它是**本剧的分集条目**（BUG-537 的原始语义：从本剧素材里选）；
+    /// ② 它是**存在的图片条目**（`kind = 'photo'`）。
+    ///
+    /// 为什么必须放宽：BUG-709 把候选扩到「其他剧集（不分类）」与「管理路径」之后，
+    /// 用户能选到的图**天然不在本剧分集里**，而这里仍按「必须是本剧分集」拒收 ⇒
+    /// 每一次从这两层选图都 500（用户 2026-11-02 实测：`cover item 2057 is not an
+    /// episode of series 967`）。图片当封面本来就是封面的语义，没有理由拒绝。
+    ///
+    /// 仍然拒绝：**不存在的 id**，以及**他人剧里的非图片条目**（拿别人剧的一段视频
+    /// 当封面只能靠抽帧，那是另一条路，不能从封面槽位偷偷塞进来）。
+    pub async fn cover_item_allowed(&self, series_id: i64, item_id: i64) -> libsql::Result<bool> {
+        let stmt = self
+            .conn
+            .prepare("SELECT 1 FROM media_episode WHERE series_id = ?1 AND item_id = ?2 LIMIT 1")
+            .await?;
+        let mut rows = stmt.query(params![series_id, item_id]).await?;
+        if rows.next().await?.is_some() {
+            return Ok(true);
+        }
+        match self.get_media_item(item_id).await? {
+            Some(it) => Ok(it.kind == "photo"),
+            None => Ok(false),
+        }
+    }
+
     /// 更新剧集元数据。
     ///
     /// 每个可空字段都是**三态**（缺省 / 显式 null / 新值），`None` 一律表示
@@ -5580,19 +5608,9 @@ impl Store {
          */
         let cover_item_id: Option<i64> = match &patch.cover_item_id {
             Some(Some(item_id)) => {
-                let check = self
-                    .conn
-                    .prepare("SELECT 1 FROM media_episode WHERE series_id = ?1 AND item_id = ?2 LIMIT 1")
-                    .await?;
-                let member = check
-                    .query(params![id, *item_id])
-                    .await?
-                    .next()
-                    .await?
-                    .is_some();
-                if !member {
+                if !self.cover_item_allowed(id, *item_id).await? {
                     return Err(libsql::Error::Misuse(format!(
-                        "cover item {item_id} is not an episode of series {id}"
+                        "cover item {item_id} is neither an episode of series {id} nor an existing photo item"
                     )));
                 }
                 Some(*item_id)

@@ -1138,6 +1138,7 @@
   "tg.decodeFail": "浏览器无法解码该格式（如 .mov/QuickTime），且兼容转码流也不可用。请确认 OrigHub 后台服务（orig-tg）正在运行；或退出 APP 用系统播放器打开原文件",
   "tg.decodeStrained": "解码吃力：画面在丢帧，调低播放速度会明显更流畅",
   "tg.decodeUnsupported": "该视频编码本机浏览器无法解码（如 HEVC/H.265），已停止加载以避免无效流量；请用系统播放器打开原文件",
+  "tg.playbackFallbackFailed": "转码流不可用（服务端转码失败），原文件也无法在本机播放。请稍后重试，或用系统播放器打开原文件",
   "tg.download": "缓存",
   "tg.downloaded": "已缓存",
   "tg.emptyGroup": "该分组暂无频道",

@@ -735,3 +735,7 @@
 | BUG-710 | 转码失败无限重试、原因看不见，而播放被 stream-first 绑死无降级 | fixed | engine+shell |
 | BUG-711 | 文件完整性无法确认 —— sha256 只发事件不落库，完成判据只看块写完 | fixed | engine |
 | BUG-712 | 续传单测恒红 —— 非空 `.part` 被 Drop 当空文件删掉，续传偏移恒 0 | open | engine |
+| BUG-713 | 换图必失败 —— 后端只收「本剧分集条目」，候选里的其他剧集/管理路径图全被拒 | fixed | engine+shell |
+| BUG-714 | 硬编码器「探测到」≠「能用」—— nvenc API 版本不够，所有转码 0 字节 | fixed | engine |
+| BUG-715 | 降级绕过唯一真源 —— decodeHealth 预算不重置，转码失败被误报成「浏览器解不了 HEVC」 | fixed | shell |
+| BUG-716 | 设计写着「硬解失败回落软解重试一次」，而 `fallback()` 零生产调用点 | open | engine |

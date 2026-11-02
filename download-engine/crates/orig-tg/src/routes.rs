@@ -7121,7 +7121,7 @@ async fn build_ffmpeg_config(
         return (cfg, snap);
     }
     let probe = probe_ffmpeg(ffmpeg).await;
-    let (mut cfg, probe_ok, probe_errors, hwaccels, hw_encoders) = if probe.ok() {
+    let (mut cfg, probe_ok, mut probe_errors, hwaccels, hw_encoders) = if probe.ok() {
         let gpus = probe_gpus().await;
         let caps = crate::ffmpeg_caps::caps_from_probe(&probe, &gpus);
         let encoders: Vec<String> = caps
@@ -7176,15 +7176,27 @@ async fn build_ffmpeg_config(
             }
         }
         // 硬编（S-F1）：默认关；开了但没探测到编码器 ⇒ 保持软编（绝不硬塞不存在的编码器）。
+        // BUG-714：**探测到 ≠ 能用** —— 选中后必须真跑一帧，跑不起来就回退 libx264
+        // 并把原因记进 `probe_errors`（`/api/tools` 直出），不许让「编码器打不开」
+        // 变成「所有视频都放不了」。
         if s.hwencode {
             let pick = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
                 .iter()
                 .find(|e| hw_encoders.iter().any(|p| p == *e));
             match pick {
-                Some(enc) => {
-                    cfg.hw_encode = true;
-                    cfg.hw_encoder = Some((*enc).to_string());
-                }
+                Some(enc) => match hw_encoder_works(ffmpeg, enc).await {
+                    Ok(()) => {
+                        cfg.hw_encode = true;
+                        cfg.hw_encoder = Some((*enc).to_string());
+                    }
+                    Err(reason) => {
+                        tracing::warn!(
+                            target: "orig_tg::transcode",
+                            "ffmpeg.hwencode=on 但 {enc} 实测不可用（{reason}）⇒ 回退 libx264"
+                        );
+                        probe_errors.push(format!("{enc} 实测不可用（{reason}）⇒ 已回退 libx264"));
+                    }
+                },
                 None => tracing::warn!(
                     target: "orig_tg::transcode",
                     "ffmpeg.hwencode=on 但未探测到 H.264 硬件编码器；保持 libx264"
@@ -7203,6 +7215,66 @@ async fn build_ffmpeg_config(
         active_hw_encoder: cfg.hw_encoder.clone(),
     };
     (cfg, snapshot)
+}
+
+/// BUG-714：**「列在 `-encoders` 里」≠「这台机器能用」**。
+///
+/// 实测（2026-11-02，本机）：`h264_nvenc` 出现在 `ffmpeg -encoders` 输出里，
+/// 但驱动只到 NVENC API 12.2 而该 ffmpeg 要求 13.1 ⇒ **每一次**转码都在开编码器时失败：
+///
+/// ```text
+/// [h264_nvenc] Driver does not support the required nvenc API version. Required: 13.1 Found: 12.2
+/// [out#0/mp4] Nothing was written into output file, because at least one of its streams received no packets.
+/// ```
+///
+/// 结果：`/stream` 返回 200 却**一个字节都没有**，播放器等 12 秒零帧后报「浏览器无法解码」——
+/// 把**服务端编码器选择错误**说成**浏览器解码能力不足**（用户 2026-11-02 报的正是这句假话）。
+///
+/// 判据只能是**真跑一帧**：合成 0.2 秒画面编码 1 帧到 `-f null`，进程退出码为 0 才算可用。
+async fn hw_encoder_works(ffmpeg: &std::path::Path, enc: &str) -> Result<(), String> {
+    let mut cmd = tokio::process::Command::new(ffmpeg);
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=128x72:d=0.2",
+        "-frames:v",
+        "1",
+        "-c:v",
+        enc,
+        "-f",
+        "null",
+        "-",
+    ]);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+    match cmd.output().await {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let raw = String::from_utf8_lossy(&out.stderr);
+            let msg = raw
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" | ");
+            Err(if msg.is_empty() {
+                format!("exit {}", out.status)
+            } else {
+                msg
+            })
+        }
+        Err(e) => Err(format!("spawn failed: {e}")),
+    }
 }
 
 /// 解析当前 ffmpeg 的能力配置（epoch 缓存 + 软件兜底）。
@@ -8786,6 +8858,26 @@ async fn patch_media_series(
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 &format!("invalid series kind {kind:?}: expected one of {SERIES_KINDS:?}"),
+            ));
+        }
+    }
+    /*
+     * BUG-713：封面条目**在路由层先判**，不合法就 422 并说清是哪一条 ——
+     * 之前这类校验只在 store 里，失败被统一包成 500，用户只看到
+     * 「500 Internal Server Error: API misuse: ...」，分不清是自己选错了还是服务坏了。
+     */
+    if let Some(Some(item_id)) = body.cover_item_id {
+        let allowed = st
+            .store
+            .cover_item_allowed(id, item_id)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        if !allowed {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!(
+                    "cover item {item_id} is neither an episode of series {id} nor an existing photo item"
+                ),
             ));
         }
     }
@@ -10783,6 +10875,112 @@ mod tests {
     }
 
     // ---- BUG-258：剧集类型枚举 422 / 年份三态（HTTP 契约层）----
+
+    /// BUG-714：自检函数本身必须**如实返回失败** —— 二进制不存在 ⇒ `Err`。
+    /// （防的是「自检恒 Ok」这种更隐蔽的形态：那样等于没检。）
+    #[tokio::test]
+    async fn hw_encoder_self_test_reports_failure_for_a_missing_binary() {
+        let err = super::hw_encoder_works(
+            std::path::Path::new("no_such_ffmpeg_for_bug714.exe"),
+            "h264_nvenc",
+        )
+        .await
+        .expect_err("不存在的 ffmpeg 必须返回 Err");
+        assert!(
+            err.contains("spawn failed"),
+            "失败原因要能定位（实际：{err}）"
+        );
+    }
+
+    /// BUG-713：封面候选来自三层（本剧每集图 / 其他剧集 / 管理路径），后两层选来的
+    /// **图片条目天然不在本剧分集里** —— 旧校验按「必须是本剧分集」拒收，于是用户
+    /// 每换一次图就吃一个 500（实测：`cover item 2057 is not an episode of series 967`）。
+    ///
+    /// 判据三条：
+    /// ① 本剧分集条目 ⇒ 通过（BUG-537 原语义）；
+    /// ② **任意存在的图片条目** ⇒ 通过（图片当封面就是封面的语义）；
+    /// ③ 不存在的 id / 他人剧的**视频**条目 ⇒ 422（不是 500），且列值原封不动。
+    #[tokio::test]
+    async fn patch_series_accepts_photo_covers_from_other_sources_and_422s_on_dirty_ids() {
+        let dir = scratch_dir("cover_713");
+        let st = state_in_download_dir(&dir).await;
+        let sid = st
+            .store
+            .create_series("换图剧", None, "series", None, None)
+            .await
+            .unwrap();
+        let ep_item = st
+            .store
+            .upsert_media_item("local", "ep1", "第一集", "video", None, None, None, None)
+            .await
+            .unwrap();
+        st.store.add_episode(sid, ep_item, 1, 1).await.unwrap();
+        // 另一部剧里的图（＝「其他剧集 / 管理路径」层选来的那种）
+        let other_photo = st
+            .store
+            .upsert_media_item("local", "p1", "别处的图", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        let other_video = st
+            .store
+            .upsert_media_item("local", "v9", "别处的视频", "video", None, None, None, None)
+            .await
+            .unwrap();
+
+        let patch = |v: serde_json::Value| -> SeriesPatch {
+            serde_json::from_value(v).expect("body deserializes")
+        };
+
+        // ② 外部图片：必须成功
+        patch_media_series(
+            State(st.clone()),
+            Path(sid),
+            Json(patch(json!({ "coverItemId": other_photo }))),
+        )
+        .await
+        .expect("外部图片条目必须能当封面（BUG-709 的三层候选都落在这一条上）");
+        assert_eq!(
+            st.store.get_series(sid).await.unwrap().unwrap().series.cover_item_id,
+            Some(other_photo),
+            "外部图片必须真的写进 cover_item_id"
+        );
+
+        // ③ 不存在的 id ⇒ 422（可枚举的非法输入不该报成 500）
+        let err = patch_media_series(
+            State(st.clone()),
+            Path(sid),
+            Json(patch(json!({ "coverItemId": 999_999 }))),
+        )
+        .await
+        .err()
+        .expect("不存在的条目必须被拒绝");
+        assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // ③ 他人剧的视频条目 ⇒ 422（视频进封面槽只能靠抽帧，那是另一条路）
+        let err = patch_media_series(
+            State(st.clone()),
+            Path(sid),
+            Json(patch(json!({ "coverItemId": other_video }))),
+        )
+        .await
+        .err()
+        .expect("他人剧的视频条目必须被拒绝");
+        assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            st.store.get_series(sid).await.unwrap().unwrap().series.cover_item_id,
+            Some(other_photo),
+            "被拒后列值必须原封不动（不得部分写入）"
+        );
+
+        // ① 本剧分集条目仍然通过（老行为不变）
+        patch_media_series(
+            State(st.clone()),
+            Path(sid),
+            Json(patch(json!({ "coverItemId": ep_item }))),
+        )
+        .await
+        .expect("本剧分集条目必须仍然能当封面");
+    }
 
     /// BUG-258：`PATCH /api/media/series/:id` 收到非法 `kind` 必须 **422**。
     ///

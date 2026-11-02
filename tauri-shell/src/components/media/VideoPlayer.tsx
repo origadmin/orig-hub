@@ -2017,7 +2017,9 @@ export function VideoPlayer({
      */
     if (v.error && v.error.code === MEDIA_ERR_SRC_NOT_SUPPORTED) {
       const compat = compatSrcRef.current
-      if (compat && !compatTriedRef.current && hasVideoTrackRef.current) {
+      // BUG-715：**已经在这条流上**就别再「切到它自己」—— 那是原地重载，只会再报一次错。
+      const onCompatAlready = compat != null && activeSrc === compat
+      if (compat && !compatTriedRef.current && hasVideoTrackRef.current && !onCompatAlready) {
         compatTriedRef.current = true
         baseCompatRef.current = true
         setFellBack(true)
@@ -2029,9 +2031,26 @@ export function VideoPlayer({
         return
       }
     }
+    /*
+     * BUG-710 C3 / BUG-715：转码流不可用 ⇒ 回退**原始文件**播放一次。
+     *
+     * 必须走 `setActiveSrc`（唯一真源），**不得**直接写 `v.src`：
+     * `decodeHealth` 的基线以 `${activeSrc}|${playbackRate}` 为 resetKey，直接改
+     * 元素 src 不换 resetKey ⇒ 上一轮「转码流零帧」的预算被原封不动带到原文件上，
+     * 于是刚切过去就被判 `unsupported`，界面报「浏览器无法解码 HEVC」——
+     * 而原文件其实是能播的（用户 2026-11-02 报的正是这句假话）。
+     *
+     * `compatTriedRef = true`：降级后不再回头试转码流，避免 A→B→A 弹跳。
+     */
+    if (effectiveFallback && !fellBack) {
+      setFellBack(true)
+      compatTriedRef.current = true
+      setActiveSrc(effectiveFallback)
+      return
+    }
     setFatal(true)
     onFatal?.()
-  }, [effectiveFallback, fellBack, onFatal, applyPrefs, src])
+  }, [activeSrc, effectiveFallback, fellBack, onFatal, applyPrefs, src])
 
   // ---------- 自动连播 ----------
   /**
@@ -2448,10 +2467,16 @@ export function VideoPlayer({
         <div
           role="alert"
           data-testid="player-decode-error"
+          data-reason={fellBack ? 'both' : 'codec'}
           className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
         >
           <AlertTriangle className="h-12 w-12 text-danger" />
-          <p className="max-w-md text-center text-sm text-white/90">{t('tg.decodeUnsupported')}</p>
+          {/* BUG-715：降级过就别再说「浏览器解码不了这个编码」—— 那是**转码流**
+              没起来（服务端 ffmpeg 失败），原文件也放不了。把真实链条说清楚，
+              否则用户拿着「HEVC 解不了」去查硬件，而问题在服务端的编码器选择。 */}
+          <p className="max-w-md text-center text-sm text-white/90">
+            {fellBack ? t('tg.playbackFallbackFailed') : t('tg.decodeUnsupported')}
+          </p>
         </div>
       )}
 
