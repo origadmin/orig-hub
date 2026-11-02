@@ -138,15 +138,21 @@ async function main() {
       if (c2.count !== 5) notes.push(`C2 动作钮 ${c2.count} 个（期望 5）`)
     }
 
-    /* ── C3（第3条）：介绍块在动作条下方、右栏、且撑满到预览框底 ──────── */
+    /* ── C3（第3条）：介绍块在动作条下方、右栏、且撑满右列到底 ──────────
+       BUG-664 红框 2 改了契约：预览框改为**垂直居中**（用户 2026-11-02
+       「视频图按 2 居中」），框底不再等于列底 ⇒ 「介绍块底 = 框底」这条旧判据
+       必然假败，改为「介绍块底 = episode-focus-top 底」，并补一条
+       「框中心 = 列中心」（新契约的可执行投影）。这是换契约，不是放宽。 */
     const c3 = await page.evaluate(() => {
       const bar = document.querySelector('[data-testid="episode-action-secondary"]')
       const zone = document.querySelector('[data-testid="episode-desc-zone"]')
       const frame = document.querySelector('[data-testid="episode-preview-frame"]')
-      if (!bar || !zone || !frame) return { ok: false }
+      const row = document.querySelector('[data-testid="episode-focus-top"]')
+      if (!bar || !zone || !frame || !row) return { ok: false }
       const b = bar.getBoundingClientRect()
       const z = zone.getBoundingClientRect()
       const f = frame.getBoundingClientRect()
+      const r = row.getBoundingClientRect()
       return {
         ok: true,
         barBottom: +b.bottom.toFixed(1),
@@ -155,17 +161,22 @@ async function main() {
         zoneLeft: +z.left.toFixed(1),
         frameRight: +f.right.toFixed(1),
         frameBottom: +f.bottom.toFixed(1),
+        rowBottom: +r.bottom.toFixed(1),
+        frameCenterY: +(f.top + f.height / 2).toFixed(1),
+        rowCenterY: +(r.top + r.height / 2).toFixed(1),
         belowBar: z.top >= b.bottom - 1,
         inRightCol: z.left >= f.right - 1,
-        fillGap: +Math.abs(z.bottom - f.bottom).toFixed(1),
+        fillGap: +Math.abs(z.bottom - r.bottom).toFixed(1),
+        centerDelta: +Math.abs(f.top + f.height / 2 - (r.top + r.height / 2)).toFixed(1),
       }
     })
     console.log('[bug616] C3:', JSON.stringify(c3))
-    if (!c3.ok) fails.push('C3: episode-action-secondary / episode-desc-zone / episode-preview-frame 缺失')
+    if (!c3.ok) fails.push('C3: episode-action-secondary / episode-desc-zone / episode-preview-frame / episode-focus-top 缺失')
     else {
       if (!c3.belowBar) fails.push(`C3: 介绍块 top ${c3.zoneTop} 未在动作条下沿 ${c3.barBottom} 之下`)
       if (!c3.inRightCol) fails.push('C3: 介绍块不在预览框右侧列')
-      if (c3.fillGap > 24) fails.push(`C3: 介绍块底 ${c3.zoneBottom} 与框底 ${c3.frameBottom} 差 ${c3.fillGap}px（未填满右侧空洞）`)
+      if (c3.fillGap > 24) fails.push(`C3: 介绍块底 ${c3.zoneBottom} 与列底 ${c3.rowBottom} 差 ${c3.fillGap}px（未填满右侧空洞）`)
+      if (c3.centerDelta > 2) fails.push(`C3: 预览框中心 ${c3.frameCenterY} 与列中心 ${c3.rowCenterY} 差 ${c3.centerDelta}px（未居中，BUG-664 红框 2）`)
     }
 
     /* ── C4（第4条）：预览框渲染的是**视频抽帧**（data-uri，非海报 URL）── */

@@ -1920,60 +1920,12 @@ export function SeriesDetail(props: {
                 （播放在左栏 `series-play-all` + 每行 `episode-row-play`），BUG-486 / BUG-529
                 两次否决「海报即播放入口」。框只是「这一集长什么样」。
               */}
-              <div className="flex items-stretch gap-3" data-testid="episode-focus-top">
-                {/* BUG-608 / 用户 2026-10-31 第 4、7 条（图 2.2）：
-                    框的高度按**固定预算**给（300px），宽度由**这一集实际画面的
-                    宽高比**推出来 —— 不再写死 `w-[420px] aspect 16/9`。
-                    为什么必须变：该剧视频是 1080×1922 **竖版**，16:9 的框里
-                    `object-contain` 只能把画面压成 133×236（两侧全是黑边），
-                    用户原话「当前完全看不清内容」。框形跟着画面走 ⇒ 同样 300px
-                    高度下画面占满 169×300，无黑边、无裁切（裁切会切掉人物）。
-                    框的**高度**恒定，所以右栏节奏不随素材方向跳（BUG-593 的
-                    「布局恒定」仍然成立：恒定的是一屏一栏、不是框的宽高比）。 */}
-                <div
-                  className="relative shrink-0 self-start overflow-hidden rounded-lg border border-border-subtle bg-surface-2"
-                  /* BUG-629（用户 2026-10-31 第 3 条）：「视频图太大了,应该占右栏1/3大小
-                     就够了」。上一版（BUG-622 修「看不清」）用固定 300px 高度推宽度，
-                     在窄窗口下右栏整宽都给了这张图，标题被挤成「为…」——
-                     一次过度纠偏（先太小、后太大）。
-                     现在**宽度**是几何约束：`min(右栏 1/3, 300px 高对应的宽)`。
-                     · 33.333% ⇒ 恒占右栏三分之一（用户给的量化上限）；
-                     · 300px 对应的宽是**高度上限**：竖向素材不会因为右栏变宽而长成
-                       一屏高（`aspect-ratio` 由抽帧真实比例决定，`object-contain`
-                       保证不裁切画面）。 */
-                  style={{
-                    width: `min(33.333%, ${Math.round(300 * focusAspect)}px)`,
-                    aspectRatio: String(focusAspect),
-                  }}
-                  data-testid="episode-preview-frame"
-                >
-                  {/* BUG-608：优先**视频内抽帧**（`focusProbe`），抽不到才回退海报 / 挂图。
-                      照片集没有可抽的帧 ⇒ 直接走原图（与图组同一路）。 */}
-                  {focusProbe ? (
-                    <img
-                      src={focusProbe.src}
-                      alt={`${detail.title} ${episodeSlotLabel(cur)}`}
-                      className="h-full w-full object-contain"
-                      data-testid="episode-preview-probe"
-                    />
-                  ) : focusFrames[0]?.src ? (
-                    <CoverImage
-                      src={focusFrames[0].src}
-                      alt={`${detail.title} ${episodeSlotLabel(cur)}`}
-                      fit="object-contain"
-                      className="h-full w-full"
-                    />
-                  ) : (
-                    <span className="flex h-full w-full items-center justify-center text-muted">
-                      {isPhotoEpisode(cur) ? (
-                        <ImageIcon className="h-6 w-6" />
-                      ) : (
-                        <Film className="h-6 w-6" />
-                      )}
-                    </span>
-                  )}
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
+              {/* BUG-664 红框 1（用户 2026-11-02）：标题行**横跨整卡**。
+                  原实现把 header 放在视频框右侧的窄列里，标题左边界 = 视频框右边界
+                  （实测 x≈234），而用户标注的红框从卡片左边缘（x≈3）起 —— 判据是
+                  「标题行左边界 = 卡片左边界」，不是「标题看起来靠左」。
+                  BUG-664 红框 3：编辑本集移到本行右端（红框 3 标在标题行右端的空位），
+                  动作条因此回归**一行**。 */}
               <div data-zone="header" className="flex min-w-0 flex-wrap items-center gap-2">
                 {/*
                   BUG-610（框 7）：**详情标题 = 入库标题**。
@@ -2045,7 +1997,80 @@ export function SeriesDetail(props: {
                   {!isPhotoEpisode(cur) && cur.duration != null && hasMediaBytes(cur) ? `${fmtDuration(cur.duration)} · ` : ''}
                   {cur.source ? `${t(sourceLabelKey(cur.source))} · ` : ''}#{cur.itemId}
                 </span>
+                {/* BUG-664 红框 3（用户 2026-11-02）：「编辑本集」搬到**标题行右端**
+                    —— 红框 3 就标在标题行右端、元信息（5:05 · TG · #3066）之后的空位上。
+                    此前它独占动作条第一行，把一条动作带撑成两行（用户 2026-10-28 已判
+                    「一个按钮占了一行」），而动作条本可以一行放下全部管理动作。
+                    动作语义不变：仍是同一个编辑开关（BUG-197/202），testid 不变。 */}
+                <Button
+                  variant={TONE_VARIANT.secondary}
+                  size="xs"
+                  className="h-7 shrink-0 gap-1 px-2 text-[12px]"
+                  onClick={openEdit}
+                  data-testid="episode-edit"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  {t('media.episode.editMeta')}
+                </Button>
               </div>
+              <div className="flex items-stretch gap-3" data-testid="episode-focus-top">
+                {/* BUG-608 / 用户 2026-10-31 第 4、7 条（图 2.2）：
+                    框的高度按**固定预算**给（300px），宽度由**这一集实际画面的
+                    宽高比**推出来 —— 不再写死 `w-[420px] aspect 16/9`。
+                    为什么必须变：该剧视频是 1080×1922 **竖版**，16:9 的框里
+                    `object-contain` 只能把画面压成 133×236（两侧全是黑边），
+                    用户原话「当前完全看不清内容」。框形跟着画面走 ⇒ 同样 300px
+                    高度下画面占满 169×300，无黑边、无裁切（裁切会切掉人物）。
+                    框的**高度**恒定，所以右栏节奏不随素材方向跳（BUG-593 的
+                    「布局恒定」仍然成立：恒定的是一屏一栏、不是框的宽高比）。 */}
+                <div
+                  /* BUG-664 红框 2（用户 2026-11-02）：视频图在左列**垂直居中**。
+                     原实现 `self-start` 把框钉在列顶，列高由右侧（动作条 + 本集介绍）
+                     撑起来 ⇒ 框下方留一大片空卡片底色（实测 1220 宽截图里框占
+                     y=55..130、列到 y=290）。判据：框的中心与左列中心相差 ≤ 2px。 */
+                  className="relative shrink-0 self-center overflow-hidden rounded-lg border border-border-subtle bg-surface-2"
+                  /* BUG-629（用户 2026-10-31 第 3 条）：「视频图太大了,应该占右栏1/3大小
+                     就够了」。上一版（BUG-622 修「看不清」）用固定 300px 高度推宽度，
+                     在窄窗口下右栏整宽都给了这张图，标题被挤成「为…」——
+                     一次过度纠偏（先太小、后太大）。
+                     现在**宽度**是几何约束：`min(右栏 1/3, 300px 高对应的宽)`。
+                     · 33.333% ⇒ 恒占右栏三分之一（用户给的量化上限）；
+                     · 300px 对应的宽是**高度上限**：竖向素材不会因为右栏变宽而长成
+                       一屏高（`aspect-ratio` 由抽帧真实比例决定，`object-contain`
+                       保证不裁切画面）。 */
+                  style={{
+                    width: `min(33.333%, ${Math.round(300 * focusAspect)}px)`,
+                    aspectRatio: String(focusAspect),
+                  }}
+                  data-testid="episode-preview-frame"
+                >
+                  {/* BUG-608：优先**视频内抽帧**（`focusProbe`），抽不到才回退海报 / 挂图。
+                      照片集没有可抽的帧 ⇒ 直接走原图（与图组同一路）。 */}
+                  {focusProbe ? (
+                    <img
+                      src={focusProbe.src}
+                      alt={`${detail.title} ${episodeSlotLabel(cur)}`}
+                      className="h-full w-full object-contain"
+                      data-testid="episode-preview-probe"
+                    />
+                  ) : focusFrames[0]?.src ? (
+                    <CoverImage
+                      src={focusFrames[0].src}
+                      alt={`${detail.title} ${episodeSlotLabel(cur)}`}
+                      fit="object-contain"
+                      className="h-full w-full"
+                    />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center text-muted">
+                      {isPhotoEpisode(cur) ? (
+                        <ImageIcon className="h-6 w-6" />
+                      ) : (
+                        <Film className="h-6 w-6" />
+                      )}
+                    </span>
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
                   {/* BUG-609（框 8、9）→ 用户 2026-10-31 第 3 / 8 条改判：
                       本集介绍**从视频框右侧列下移到动作条下方**（见下方
                       `episode-desc-zone`）。上一版把介绍塞在标题与动作条之间
@@ -2112,27 +2137,12 @@ export function SeriesDetail(props: {
                       {t('media.episode.viewImage')}
                     </Button>
                   ) : null}
-                  {/* 编辑入口已上提至「本集介绍」区同行右上（BUG-495）；此处不再重复。 */}
+                  {/* 编辑入口（`episode-edit`）已按 BUG-664 红框 3 搬到**标题行右端**，
+                      动作条不再承载它 —— 同一动作全仓仍只有一个实例（BUG-628 的
+                      「恒渲染、不被展示条件门控」这条判据不变，只是位置换了）。 */}
                   {/* 「给这一集挂图」撤销独立按钮：挂图属「编辑本集」语义，编辑面板
                       图片区已有同一入口（BUG-204 统一编辑）—— 一个语义只留一个入口。 */}
-                  {/* 编辑入口（BUG-628，用户 2026-10-31 第 2 条「有的视频右边的编辑显示不出来」）：
-                      此前 `episode-edit` 唯一实例长在 `episode-desc-zone` 里，而那个区块
-                      **只在「本集介绍 ≠ 剧集介绍」时渲染** —— TG 相册组的组级 caption 被
-                      全组共用，逐集比较全部相等 ⇒ 区块整块不渲染 ⇒ 编辑按钮随之消失。
-                      一个**动作**被一条**展示**判定门控，是本条的病根。
-                      现在动作回到动作条（恒渲染），介绍区只留「标签 + 正文」。
-                      testid 不变（`episode-edit`），全仓仍只有这一个实例。 */}
-                  <Button
-                    variant={TONE_VARIANT.secondary}
-                    size="xs"
-                    className="h-7 gap-1 px-2 text-[12px]"
-                    onClick={openEdit}
-                    data-testid="episode-edit"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    {t('media.episode.editMeta')}
-                  </Button>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-1 flex-wrap items-center gap-1.5">
                     <Button
                       variant={TONE_VARIANT.secondary}
                       size="xs"
@@ -2469,8 +2479,11 @@ export function SeriesDetail(props: {
                       </span>
                     </div>
                   ) : null}
-                  {/* 第三行 = 「跳转类」动作（管理动作对主版本不适用：它已经是主版本） */}
-                  {curTgAt || curTgUrl ? (
+                  {/* 第三行 = 「跳转类」动作（管理动作对主版本不适用：它已经是主版本）。
+                      BUG-664 红框 4（用户 2026-11-02）：「4 内容仅在展开中可以查看」
+                      —— 跳转动作属于**细节**，折叠态只留 L1 的「预览 / 展开」，
+                      展开后才出现。原实现无条件下渲染，折叠态底部常驻两颗跳转钮。 */}
+                  {primarySourceOpen && (curTgAt || curTgUrl) ? (
                     <div
                       className="flex flex-wrap items-center gap-1"
                       data-testid="episode-source-primary-actions"
@@ -2609,7 +2622,10 @@ export function SeriesDetail(props: {
                             >
                               {t('media.episode.detachSource')}
                             </button>
-                            {sTgAt && props.onViewInTg ? (
+                            {/* BUG-664 红框 4 同一条规则覆盖备用源行：跳转属细节，
+                                折叠态不出现（否则「主源收起没有、备用源收起有」是
+                                同一个界面里两套规矩）。 */}
+                            {open && sTgAt && props.onViewInTg ? (
                               <button
                                 type="button"
                                 onClick={() => props.onViewInTg?.(sTgAt)}
@@ -2620,7 +2636,7 @@ export function SeriesDetail(props: {
                                 {t('media.viewInTg')}
                               </button>
                             ) : null}
-                            {sTgUrl ? (
+                            {open && sTgUrl ? (
                               <a
                                 href={sTgUrl}
                                 target="_blank"
