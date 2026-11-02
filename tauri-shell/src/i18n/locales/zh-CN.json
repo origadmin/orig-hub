@@ -1354,7 +1354,6 @@
   "media.series.tagsOwn": "本剧标签",
   "media.series.exportPreviewOwn": "本剧导出预览",
   "media.episode.slotsOwn": "本剧槽位",
-  "media.episode.slotTaken": "S{season}E{no} 已被本剧另一集占用，请先把那一集改成别的号再保存",
   "ui.stepper.decrease": "减少",
   "ui.stepper.increase": "增加",
   "ui.titleBar.close": "关闭",

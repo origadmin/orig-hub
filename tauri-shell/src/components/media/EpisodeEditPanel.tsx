@@ -64,28 +64,19 @@ export function EpisodeEditPanel(props: {
   const [slotsOpen, setSlotsOpen] = useState(false)
 
   /**
-   * BUG-720（用户 2026-11-02 第 5 条复报）：「8(X) 已知存在, 修改为 1(正确号).
-   * 这部分逻辑完全错误, 当成正确逻辑处理」。
+   * BUG-720（复报）（用户 2026-11-03）：「**强改集号不允许存在任何限制**。一级多源是事实存在的
+   * 逻辑和需求」。
    *
-   * 上一版（BUG-460 选项 B / BUG-720）把「目标槽被占」渲染成**预告对调**
-   * 「保存后两集将对调」—— 那是**替用户动了他没编辑的那条记录**：
-   * 用户要把这条放到 1 号位，系统却把原本在 1 号位的那条挪到 8 号位。
-   * 用户判定这是「错误逻辑侵入正确逻辑」，而「对调」本来就不是他要求的。
+   * 这里原先有一整套「撞号拦截」：`slotDirty` / `slotOccupant` / `slotConflict`，
+   * 撞上同剧另一条就把「保存」禁用并提示「请先把那一集改成别的号再保存」。
+   * 那是 BUG-720 的处置 —— 用户复报驳回：**同槽多行（一集多源）本来就是合法形态**，
+   * 拒绝改号等于让用户先去改一条他没打算动的记录。
    *
-   * 现在：**改号撞号 = 冲突 = 不能保存**。提示说清是谁占着，由用户决定先改哪一条。
-   * 对调只保留在**显式移动**（上移 / 下移，`episode-move-up` / `episode-move-down`）
-   * —— 那是用户 2026-11-02 亲口要的「4 再上移和 3 互换」。
-   *
-   * `slotDirty` 前置仍然必要：没改号时「目标槽」就是自己现在的槽，
-   * 拿它去查占用者毫无意义（而且会把自己算成占用者）。
+   * 现在改号**无任何前置条件**：填什么号就落什么号，撞号就两条并存
+   * （后端已拆掉 `UNIQUE(series_id, season, episode_no)`）。
+   * 序列一览里仍会把「与当前输入值同号的那一条」标黄 —— 那是**信息**，
+   * 告诉你改完会有两条同号，不是拦你。
    */
-  const slotDirty = Number(season) !== ep.season || Number(no) !== ep.episodeNo
-  const slotOccupant = slotDirty
-    ? (props.series.episodes.find(
-        (e) => e.id !== ep.id && e.season === Number(season) && e.episodeNo === Number(no),
-      ) ?? null)
-    : null
-  const slotConflict = slotOccupant !== null
 
   /**
    * 保存本集：**标题 + 介绍 + 槽位**一次提交。
@@ -96,9 +87,8 @@ export function EpisodeEditPanel(props: {
    * 回落到「S1E3」这类槽位标签。清空时下发 `null`（= 显式清空）：此前下发空串会被引擎
    * 按「不改」处理，表现为「保存了但没变」。
    *
-   * 集号允许任意值（2、3…不必从 1 连续）。目标槽被同剧另一条占用时**不提交**
-   * （BUG-720：后端返回 409，见 `update_episode`）—— 撞号是冲突，不是「帮你换位」。
-   * 只挡明显非法的输入（空/非正整数）。
+   * 集号允许任意值（2、3…不必从 1 连续），**也允许与别的集同号**（一集多源，
+   * BUG-720（复报）：改号没有任何前置条件）。只挡明显非法的输入（空/非正整数）。
    *
    * 合集区间终点（`episodeNoEnd`）随本次提交一起下发 —— 两集合装在一个文件里的分集
    * 此前只能改起点，这里是它唯一的编辑入口（BUG-153）。
@@ -110,11 +100,7 @@ export function EpisodeEditPanel(props: {
       onError(t('media.episode.errSlot'))
       return
     }
-    // BUG-720：撞号直接拦下（按钮已 disabled，这里是键盘提交/竞态的第二道闸）。
-    if (slotConflict) {
-      onError(t('media.episode.slotTaken', { season, no }))
-      return
-    }
+    // BUG-720（复报）：改号不再有任何前置拦截（撞号＝两条同号并存，不是冲突）。
     /*
      * 区间终点（BUG-153）：
      *  - 留空      → `null`，显式表达「改回单集」。**必须传字段**：后端 Option<Option<i64>>，
@@ -275,15 +261,9 @@ export function EpisodeEditPanel(props: {
         <HintBubble text={t('media.episode.endHintRow')} />
       </div>
 
-      {/* BUG-720：撞号 = 冲突 = 不能保存。
-          旧文案「保存后两集将对调」是**替用户动了他没编辑的那条**（把原本在 1 号位的
-          那条挪到 8 号位）—— 用户判定为「错误逻辑侵入正确逻辑」。现在只说事实：
-          这个号被谁占着、要怎么做才能保存。 */}
-      {slotConflict ? (
-        <p className="text-[10px] leading-relaxed text-amber-500" data-testid="episode-slot-conflict">
-          {t('media.episode.slotTaken', { season, no })}
-        </p>
-      ) : null}
+      {/* BUG-720（复报）：这里原先有一条「撞号提示 / 保存禁用」。**整块删除** ——
+          同槽多行是合法形态，改号不允许任何前置条件；用一条黄字解释「你不能保存」
+          本身就是那个被驳回的逻辑。序列一览里同号会标黄，那是信息，不是闸。 */}
 
       {/* BUG-460：序列视角 —— 一张「本剧槽位」一览，先看占用再改号（默认收起，不占版面） */}
       <div className="flex flex-col gap-1">
@@ -301,7 +281,8 @@ export function EpisodeEditPanel(props: {
           <div className="flex flex-wrap gap-1" data-testid="episode-slots">
             {props.series.episodes.map((e) => {
               const on = e.id === ep.id
-              // 与当前输入值撞号的那一条标红：改号前就能看见「谁会被换」
+              // BUG-720（复报）：与当前输入值同号的那一条标黄 —— 这是**信息**（保存后会有两条同号），
+              // 不是拦截：改号没有前置条件，也不会去动它。
               const clash = !on && e.season === Number(season) && e.episodeNo === Number(no)
               const label = `S${e.season}E${e.episodeNo}${
                 e.episodeNoEnd != null ? `-${e.episodeNoEnd}` : ''
@@ -497,11 +478,8 @@ export function EpisodeEditPanel(props: {
         <Button
           size="sm"
           className="h-6 px-2.5 text-[11px]"
-          /* BUG-720：撞号时**不允许提交** —— 目标槽被占是冲突，不是「保存后帮你换位」。
-             后端同口径（`update_episode` 撞号返回 409），这里禁用只是提前把话说清，
-             避免用户点一下才吃到一个错误。 */
-          disabled={busy || slotConflict}
-          title={slotConflict ? t('media.episode.slotTaken', { season, no }) : undefined}
+          /* BUG-720（复报）：不再因「撞号」禁用 —— 改号没有前置条件，同号两条并存是合法结果。 */
+          disabled={busy}
           onClick={() => void save()}
           data-testid="episode-save"
         >

@@ -2465,6 +2465,11 @@ mod tests {
 
     fn tmp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("orig_tg_part_{tag}_{}", std::process::id()));
+        // **先清空再建**：目录名只带 pid，而 Windows 会**回收 pid** —— 上一轮留下的
+        // `cache-42_7.part` 会让 `open_or_create_at` 直接续传（偏移 4608 而不是 0），
+        // 于是 `part_file_resume_appends_and_hashes_full_content` 偶发失败。
+        // 用例必须自带「从零开始」的前提，不能依赖上一次运行的残留。
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

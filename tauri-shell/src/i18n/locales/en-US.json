@@ -1354,7 +1354,6 @@
   "media.series.tagsOwn": "Series tags",
   "media.series.exportPreviewOwn": "Export this series",
   "media.episode.slotsOwn": "Series slots",
-  "media.episode.slotTaken": "S{season}E{no} is already taken by another episode — change that one first, then save",
   "ui.stepper.decrease": "Decrease",
   "ui.stepper.increase": "Increase",
   "ui.titleBar.close": "Close",

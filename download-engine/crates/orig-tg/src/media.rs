@@ -1138,8 +1138,9 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
             title      TEXT,
             -- BUG-657A：多段跳过（不播区间列表），JSON 数组 `[{start,end}]`（内容绝对秒）。
             -- 旧 BUG-496 单窗口（skip_start_sec/skip_end_sec）已迁移并入此列后删除（见 migrate）。
-            skip_segments TEXT,
-            UNIQUE(series_id, season, episode_no)
+            skip_segments TEXT
+            -- BUG-720（复报）：**没有** `UNIQUE(series_id, season, episode_no)` —— 同一集号允许多行
+            -- （一集多源）。旧库上的这条表级约束由 `migrate` 里的重建步骤拆掉。
         );
         CREATE TABLE IF NOT EXISTS media_tag (
             id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1187,6 +1188,98 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         "#,
     )
     .await?;
+    // ── BUG-720（复报）：拆掉 `media_episode` 的「同季集号唯一」表级约束 ──
+    //
+    // 用户 2026-11-03：「**强改集号不允许存在任何限制**。一级多源是事实存在的逻辑和需求，
+    // 但是当前『S1E1 已被本剧另一集占用，请先把那一集改成别的号再保存』完全违反基础逻辑」。
+    //
+    // 「一集多源」在这套模型里是合法形态：同一个 `(season, episode_no)` 挂两条不同内容。
+    // 旧约束把它变成不可表达，于是手工改号撞号时只能拒绝（BUG-720 的处置）—— 用户复报，
+    // 判定拒绝本身也是错的。约束必须真的消失，不是再换一句提示。
+    //
+    // SQLite 的表级 `UNIQUE` 是**隐式索引**，没有 `DROP CONSTRAINT` ⇒ 只能按官方建议
+    // 重建表。重建必须发生在**本函数后面的触发器/索引创建之前**（那些对象随 DROP 一起消失，
+    // 后面几段会用 `CREATE ... IF NOT EXISTS` 在新表上重建它们）。
+    //
+    // ⚠️ 列序在旧库上 = 建表顺序 + 历次 ALTER 的追加顺序，**不同库不一致**
+    // （新库 `skip_segments` 紧跟 `title`，老库它排在 `poster_item_id` 之前），
+    // 所以只能按**列名**拷贝，绝不能 `INSERT INTO new SELECT * FROM old`。
+    //
+    // ⚠️ `id` 必须原样拷贝：`media_episode_image.episode_id` /
+    // `media_episode_source.episode_id` 都是按 id 指的（无外键），换 id 等于把挂图与备用源全丢。
+    let slot_unique = {
+        let stmt = conn
+            .prepare(
+                "SELECT 1 FROM pragma_index_list('media_episode')
+                  WHERE \"unique\" = 1 AND origin = 'u' LIMIT 1",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let hit = rows.next().await?.is_some();
+        drop(rows);
+        hit
+    };
+    if slot_unique {
+        // ⚠️ 两个探测语句必须**先 drop 干净**再动 DDL：libsql 上「同一连接里还有
+        // 未释放的语句/游标」时 `DROP TABLE` 会报 `database table is locked`（实测）。
+        let mut cols: Vec<String> = Vec::new();
+        {
+            let stmt = conn
+                .prepare("SELECT name FROM pragma_table_info('media_episode')")
+                .await?;
+            let mut rows = stmt.query(()).await?;
+            while let Some(r) = rows.next().await? {
+                cols.push(r.get::<String>(0)?);
+            }
+        }
+        let list = cols.join(", ");
+        conn.execute("BEGIN IMMEDIATE", ()).await?;
+        let rebuilt: libsql::Result<()> = async {
+            conn.execute(
+                "CREATE TABLE media_episode_new (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    series_id  INTEGER NOT NULL,
+                    item_id    INTEGER NOT NULL,
+                    season     INTEGER NOT NULL DEFAULT 1,
+                    episode_no INTEGER NOT NULL DEFAULT 1,
+                    title      TEXT,
+                    description TEXT,
+                    origin_series_title TEXT,
+                    origin_episode_no INTEGER,
+                    episode_no_end INTEGER,
+                    skip_segments TEXT,
+                    poster_item_id INTEGER
+                )",
+                (),
+            )
+            .await?;
+            conn.execute(
+                &format!("INSERT INTO media_episode_new ({list}) SELECT {list} FROM media_episode"),
+                (),
+            )
+            .await?;
+            // DROP 不会触发 `AFTER DELETE` 触发器 ⇒ 挂图 / 备用源行原地保留，id 不变。
+            conn.execute("DROP TABLE media_episode", ()).await?;
+            conn.execute("ALTER TABLE media_episode_new RENAME TO media_episode", ())
+                .await?;
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id)",
+                (),
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+        match rebuilt {
+            Ok(()) => {
+                conn.execute("COMMIT", ()).await?;
+            }
+            Err(e) => {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(e);
+            }
+        }
+    }
     // 旧库兼容：media_item 补 content_hash 列（D24-A / BUG-309）。
     //
     // **必须**走 pragma 探查 + ALTER，不得写进上面的 CREATE —— 旧库里 media_item 已存在，
@@ -2420,15 +2513,17 @@ pub struct SourceRef {
 
 /// BUG-129：某槽位当前的**占用者**（`None` = 空槽）。
 ///
-/// 存在的意义：槽位 upsert（[`Store::add_episode`] 的
-/// `ON CONFLICT(series_id, season, episode_no) DO UPDATE`）**不留任何痕迹** ——
-/// 顶掉原条目时不报错、不提示，被顶掉者的去向从返回值里看不出来。调用方要
-/// 「不覆盖就得先知道有没有人占着」，只能自己问一句。
+/// 存在的意义：槽位写入（[`Store::add_episode`] → `add_episode_ranged`）**不留任何痕迹** ——
+/// 同槽已有行时它**直接改那一行指向的条目**，不报错、不提示，被顶掉者的去向从返回值里
+/// 看不出来。调用方要「不覆盖就得先知道有没有人占着」，只能自己问一句。
 ///
-/// 与 upsert 的冲突键**逐字对齐**（`(series_id, season, episode_no)`）：只看这三个字段，
+/// 与那次写入的判定键**逐字对齐**（`(series_id, season, episode_no)`）：只看这三个字段，
 /// 因此合集（`episode_no_end`，BUG-039）展开占用的中间号**不算**占用 ——
-/// 那不是 upsert 会撞到的键，判定口径必须与真正会发生覆盖的那次写入一致，
+/// 那不是写入会撞到的键，判定口径必须与真正会发生覆盖的那次写入一致，
 /// 否则就会出现「报 409 但其实没覆盖」或「覆盖了却不报」的错位。
+///
+/// BUG-720（复报） 起同槽允许多行（一集多源），本结构给的是 `MIN(id)` 那一行 ——
+/// 与 `add_episode_ranged` 覆盖时选的行同一口径。
 #[derive(Debug, Clone, Copy)]
 pub struct EpisodeSlotOccupant {
     /// 被占用槽位所在的那行 `media_episode.id`。
@@ -5782,6 +5877,8 @@ impl Store {
     /// 而且「错编」这个前提本身没有数据源：没有任何字段、任何事件说明 8、9 是错的。
     /// 全库 `GROUP BY series_id, season, episode_no HAVING COUNT(*)>1` **零行**
     /// （2026-11-03 实测）—— 连「同槽位重复」都不存在，归并从来没有正当触发条件。
+    /// （同槽重复后来成了**合法形态**，见 BUG-720（复报）：一集多源。届时本函数仍然不碰它 ——
+    /// 同号的两条各自有标题、各自占一行，整理只统一标题，不合并。）
     ///
     /// 现在只剩两条规则：
     /// 1. **标题**：`<剧名> EPnn`（合集 `<剧名> EPnn-mm`；全剧只有一集则用剧名）；
@@ -7223,9 +7320,11 @@ impl Store {
 
     /// BUG-129：查 `(series_id, season, episode_no)` 槽位当前被谁占着（`None` = 空槽）。
     ///
-    /// 给「按槽位写入」的入口用：先问占用者，再决定是写入、还是拒绝并告知占用者。
-    /// 判定键与 [`Store::add_episode`] 的 upsert 冲突键逐字一致（见
-    /// [`EpisodeSlotOccupant`] 的说明），所以「查出来有人」⇒「不覆盖就一定会撞上」。
+    /// 给「按槽位写入」的入口用：先问占用者，再决定是写入、还是**覆盖**并告知占用者。
+    ///
+    /// BUG-720（复报） 起同槽**可以有多行**（一集多源），本函数按 `MIN(id)` 取「最早那一行」
+    /// 作为代表 —— 与 [`Store::add_episode_ranged`] 覆盖时选的行逐字一致，
+    /// 否则「查出来是谁」与「实际被覆盖的是谁」会各说各话。
     pub async fn episode_slot_occupant(
         &self,
         series_id: i64,
@@ -7235,7 +7334,8 @@ impl Store {
         let row = self
             .row_opt(
                 "SELECT id, item_id FROM media_episode
-                  WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3",
+                  WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3
+                  ORDER BY id ASC LIMIT 1",
                 params![series_id, season, episode_no],
             )
             .await?;
@@ -7263,15 +7363,46 @@ impl Store {
         episode_no_end: Option<i64>,
     ) -> libsql::Result<i64> {
         let end = episode_no_end.filter(|e| *e > episode_no);
-        self.conn
-            .execute(
-                "INSERT INTO media_episode (series_id, item_id, season, episode_no, episode_no_end)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(series_id, season, episode_no) DO UPDATE SET
-                   item_id = excluded.item_id, episode_no_end = excluded.episode_no_end",
-                params![series_id, item_id, season, episode_no, end],
+        /*
+         * BUG-720（复报）：同槽**不再唯一**，所以不能再用 `ON CONFLICT(series_id, season,
+         * episode_no) DO UPDATE` —— upsert 的冲突目标必须对应真实存在的唯一索引，
+         * 那条约束已经拆掉，留着这句就是「每次调用直接报错」。
+         *
+         * 语义**保持不变**（这是自动路径的幂等基础）：同槽已有行 ⇒ 更新那一行，
+         * 没有才插入。手工改号允许撞号是另一条路（`place_episode_in_slot`），
+         * 两者不冲突：这里只在「没有该槽」时新增。
+         *
+         * 取哪一行：同槽可能已有多行（手工撞号造成的），取 `MIN(id)` = 最早的那条，
+         * 与「这一槽的主行」直觉一致，也保证重复调用落到同一行（幂等）。
+         */
+        let existing = self
+            .row_opt(
+                "SELECT id FROM media_episode
+                  WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3
+                  ORDER BY id ASC LIMIT 1",
+                params![series_id, season, episode_no],
             )
             .await?;
+        match existing {
+            Some(r) => {
+                let id: i64 = r.get(0)?;
+                self.conn
+                    .execute(
+                        "UPDATE media_episode SET item_id = ?1, episode_no_end = ?2 WHERE id = ?3",
+                        params![item_id, end, id],
+                    )
+                    .await?;
+            }
+            None => {
+                self.conn
+                    .execute(
+                        "INSERT INTO media_episode (series_id, item_id, season, episode_no, episode_no_end)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![series_id, item_id, season, episode_no, end],
+                    )
+                    .await?;
+            }
+        }
         // 归属变更需刷新剧集时间戳，保证列表按最近整理排序。
         self.conn
             .execute(
@@ -7279,10 +7410,12 @@ impl Store {
                 params![now_secs(), series_id],
             )
             .await?;
+        // 按**条目**回查（`media_episode.item_id` 全表唯一，见
+        // `idx_media_episode_item_unique`）：按槽位回查在「一集多源」下会取到别人的行。
         let row = self
             .row_opt(
-                "SELECT id FROM media_episode WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3",
-                params![series_id, season, episode_no],
+                "SELECT id FROM media_episode WHERE item_id = ?1",
+                params![item_id],
             )
             .await?;
         match row {
@@ -8672,23 +8805,32 @@ impl Store {
         if from == to {
             return Ok(false);
         }
-        let occupant = self
-            .row_opt(
+        /*
+         * BUG-720（复报）（用户 2026-11-03）：「**强改集号不允许存在任何限制**。一集多源是事实
+         * 存在的逻辑和需求」。所以：
+         *
+         * - `allow_swap = false`（手工改集号）⇒ **直接落号，撞了也落**。同槽允许多行，
+         *   目标槽被占不再是错误 —— 用户要的是「把这一条放到第 N 位」，不是「先求别人腾位」。
+         *   BUG-720 那一版在这里返回 `Misuse`（「请先把那一集改成别的号」），已被用户驳回。
+         * - `allow_swap = true`（上移 / 下移）⇒ 保留对调。那是用户 2026-11-02 亲口要的
+         *   「4 再上移和 3 互换」—— 显式移动的语义就是交换位置。
+         *
+         * 对调路径保持原样：它自己负责腾挪，落号前不会撞上唯一索引（那索引也不存在了）。
+         */
+        let occupant = if allow_swap {
+            self.row_opt(
                 "SELECT id FROM media_episode
-                  WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3 AND id <> ?4",
+                  WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3 AND id <> ?4
+                  ORDER BY id ASC LIMIT 1",
                 params![series_id, to.0, to.1, episode_id],
             )
-            .await?;
+            .await?
+        } else {
+            None
+        };
         match occupant {
             Some(o) => {
                 let other_id: i64 = o.get(0)?;
-                // 手工改号撞号 ⇒ 拒绝，且不写任何一条（事务由调用方回滚）。
-                if !allow_swap {
-                    return Err(libsql::Error::Misuse(format!(
-                        "S{}E{} 已被本剧另一条分集占用（episode #{}），请先把它改成别的号",
-                        to.0, to.1, other_id
-                    )));
-                }
                 let sentinel: i64 = self
                     .count_one(
                         "SELECT COALESCE(MIN(episode_no), 1) - 1 FROM media_episode WHERE series_id = ?1",
@@ -11049,19 +11191,152 @@ mod tests {
         );
     }
 
-    /// BUG-720（用户 2026-11-02 第 5 条复报）：「8(X) 已知存在, 修改为 1(正确号).
-    /// 这部分逻辑完全错误, 当成正确逻辑处理」。
+    /// **BUG-720（复报） 迁移**：旧库上的 `UNIQUE(series_id, season, episode_no)` 必须被**真的拆掉**，
+    /// 而且拆的过程**不丢行、不换 id**（`media_episode_image` / `media_episode_source`
+    /// 都按 episode id 指，换 id 等于把挂图与备用源全丢）。
     ///
-    /// 手工改集号撞号 ⇒ **拒绝**，两条记录都不动。
-    /// 旧实现走 `place_episode_in_slot` 的对调分支：用户把 8 改成 1，系统把原本在 1 号位
-    /// 的那条挪到 8 号位 —— 替他改了一条他没编辑的记录。用户判定这是「错误逻辑侵入
-    /// 正确逻辑」。对调只保留给**显式移动**（上一条测试钉住）。
+    /// 造「旧库」的方式：先用正常库建好数据，再把表**按旧定义重建一次**（加回 UNIQUE），
+    /// 然后跑一遍 `migrate` —— 这正是真实升级路径（老库 → 新代码启动）。
     ///
-    /// 反向变异：把 `place_episode_in_slot` 的 `allow_swap` 传回 `true` ⇒ ① 的
-    /// `is_err()` 立刻失败（改成了 Ok，且两条被互换）。
+    /// 反向证伪：删掉 `migrate` 里的重建步骤 ⇒ ①（唯一索引仍在）与 ④（同槽插第二行失败）
+    /// 同时 FAIL。
     #[tokio::test]
-    async fn update_episode_rejects_slot_collision_without_swapping() {
-        let s = Store::open(tmp_db("episode_slot_conflict")).await.unwrap();
+    async fn migrate_drops_slot_unique_and_keeps_rows() {
+        let path = tmp_db("bug731_drop_slot_unique");
+        let s = Store::open(&path).await.unwrap();
+        let vid = s
+            .upsert_media_item("tg", "mig:v", "旧集", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let photo = s
+            .upsert_media_item("tg", "mig:p", "旧图", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        let sid = s.create_series("迁移剧", None, "series", None, None).await.unwrap();
+        let ep = s.add_episode(sid, vid, 1, 1).await.unwrap();
+        assert!(s.add_episode_image(ep, photo).await.unwrap());
+        s.conn
+            .execute("UPDATE media_episode SET title = '旧标题' WHERE id = ?1", params![ep])
+            .await
+            .unwrap();
+
+        // 把表按「旧定义」重建（带 UNIQUE），模拟升级前的库。
+        s.conn
+            .execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE media_episode_old (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    series_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+                    season INTEGER NOT NULL DEFAULT 1, episode_no INTEGER NOT NULL DEFAULT 1,
+                    title TEXT, description TEXT, origin_series_title TEXT,
+                    origin_episode_no INTEGER, episode_no_end INTEGER, skip_segments TEXT,
+                    poster_item_id INTEGER,
+                    UNIQUE(series_id, season, episode_no)
+                 );
+                 INSERT INTO media_episode_old SELECT * FROM media_episode;
+                 DROP TABLE media_episode;
+                 ALTER TABLE media_episode_old RENAME TO media_episode;
+                 CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id);
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_media_episode_item_unique ON media_episode(item_id);
+                 COMMIT;",
+            )
+            .await
+            .unwrap();
+        // 前提自检：旧形态确实有表级唯一约束，否则这个用例什么也没测。
+        // 探测语句必须**先释放**（libsql：同一连接里留着游标时 DDL 会 `table is locked`）。
+        let has_unique = {
+            let stmt = s
+                .conn
+                .prepare(
+                    "SELECT 1 FROM pragma_index_list('media_episode')
+                      WHERE \"unique\" = 1 AND origin = 'u' LIMIT 1",
+                )
+                .await
+                .unwrap();
+            let mut rows = stmt.query(()).await.unwrap();
+            let hit = rows.next().await.unwrap().is_some();
+            drop(rows);
+            hit
+        };
+        assert!(has_unique, "测试前提：重建后的表必须带表级 UNIQUE");
+
+        // 跑真实迁移。
+        migrate(&s.conn).await.unwrap();
+
+        // ① 唯一约束没了。
+        let has_unique = {
+            let stmt = s
+                .conn
+                .prepare(
+                    "SELECT 1 FROM pragma_index_list('media_episode')
+                      WHERE \"unique\" = 1 AND origin = 'u' LIMIT 1",
+                )
+                .await
+                .unwrap();
+            let mut rows = stmt.query(()).await.unwrap();
+            let hit = rows.next().await.unwrap().is_some();
+            drop(rows);
+            hit
+        };
+        assert!(!has_unique, "迁移必须拆掉「同季集号唯一」");
+
+        // ② 行还在，id / 标题 / 槽位一字不变。
+        let row = s
+            .row_opt(
+                "SELECT id, title, season, episode_no FROM media_episode WHERE id = ?1",
+                params![ep],
+            )
+            .await
+            .unwrap()
+            .expect("迁移不得丢行");
+        assert_eq!(row.get::<i64>(0).unwrap(), ep, "id 必须原样保留（子表按它指）");
+        assert_eq!(row.get::<Option<String>>(1).unwrap().as_deref(), Some("旧标题"));
+        assert_eq!(row.get::<i64>(2).unwrap(), 1);
+        assert_eq!(row.get::<i64>(3).unwrap(), 1);
+
+        // ③ 子表仍然指得到（挂图没被 DROP 的 AFTER DELETE 触发器顺手清掉）。
+        let imgs = s.get_series(sid).await.unwrap().unwrap().episodes[0]
+            .images
+            .iter()
+            .map(|i| i.item_id)
+            .collect::<Vec<_>>();
+        assert_eq!(imgs, vec![photo], "挂图必须跟着 episode id 一起活下来");
+
+        // ④ 同槽可以插第二行（一集多源）—— 约束真没了，不是只改了提示。
+        let vid2 = s
+            .upsert_media_item("tg", "mig:v2", "同集另一源", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO media_episode (series_id, item_id, season, episode_no)
+                 VALUES (?1, ?2, 1, 1)",
+                params![sid, vid2],
+            )
+            .await
+            .expect("同槽第二行必须能写进去");
+        assert_eq!(
+            s.get_series(sid).await.unwrap().unwrap().episodes.len(),
+            2,
+            "一集多源：两条同号分集并存"
+        );
+    }
+
+    /// **BUG-720（复报）**（用户 2026-11-03）：「强改集号不允许存在任何限制。一集多源是事实
+    /// 存在的逻辑和需求」。
+    ///
+    /// 手工改集号撞号 ⇒ **照落**：两条同号并存（一集多源），且**不动另一条**。
+    ///
+    /// 这是 BUG-720 的**判据翻转**。BUG-720 把撞号判成「冲突、必须拒绝」，并让前端
+    /// 禁用保存、提示「请先把那一集改成别的号再保存」—— 用户复报驳回：拒绝也是限制。
+    /// 那条用例（`update_episode_rejects_slot_collision_without_swapping`）已按新判据重写，
+    /// 不再保留「撞号报错」的断言（判据与诉求方向相反＝白改）。
+    ///
+    /// 反向变异：把表上的 `UNIQUE(series_id, season, episode_no)` 加回去（或让
+    /// `place_episode_in_slot` 恢复拒绝分支）⇒ ① 直接失败。
+    #[tokio::test]
+    async fn update_episode_allows_slot_collision_as_multi_source() {
+        let s = Store::open(tmp_db("episode_slot_collision_allowed")).await.unwrap();
         let mut items = Vec::new();
         for i in 0..2 {
             items.push(
@@ -11093,14 +11368,24 @@ mod tests {
             poster_item_id: None,
         };
 
-        // ① 8 → 1（1 已被另一条占）⇒ 报错，且两条槽位都没变
-        let err = s.update_episode(e8, &edit_no(1)).await;
-        let msg = format!("{}", err.expect_err("撞号必须报错，不能静默对调"));
-        assert!(msg.contains("已被本剧另一条"), "错误消息应说清是撞号：{msg}");
-        assert_eq!(episode_no_of(&s, e1).await, 1, "被占的那条不得被换位");
-        assert_eq!(episode_no_of(&s, e8).await, 8, "本条不得被挪动");
+        // ① 8 → 1（1 已被另一条占）⇒ **成功**，两条都是 S1E1，另一条一个字没动。
+        assert!(
+            s.update_episode(e8, &edit_no(1)).await.unwrap(),
+            "撞号必须允许：改集号不允许任何前置条件"
+        );
+        assert_eq!(episode_no_of(&s, e8).await, 1, "本条落到 1");
+        assert_eq!(
+            episode_no_of(&s, e1).await,
+            1,
+            "被撞的那条**不得被换位**（对调是 BUG-720 被驳回的处置）"
+        );
+        assert_eq!(
+            s.get_series(sid).await.unwrap().unwrap().episodes.len(),
+            2,
+            "一集多源：两条都在，不是覆盖、也不是合并"
+        );
 
-        // ② 8 → 2（空槽）⇒ 正常落号
+        // ② 8 → 2（空槽）⇒ 正常落号，同号的两条不受影响
         assert!(s.update_episode(e8, &edit_no(2)).await.unwrap(), "空槽应落号成功");
         assert_eq!(episode_no_of(&s, e8).await, 2);
         assert_eq!(episode_no_of(&s, e1).await, 1, "空槽落号不得影响其它条目");
