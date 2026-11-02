@@ -310,6 +310,26 @@ export function addTgMonitorFilter(input: {
   })
 }
 
+/**
+ * PATCH /api/tg/monitor/filters/:id — 改规则的显示名 / 关键词（BUG-705）。
+ *
+ * 用户 2026-11-02：「收集规则 标题错了,无法编辑修改」—— 此前只能删了重建，
+ * 而删除会连命中历史、已读游标、完成态一起丢掉。
+ *
+ * PATCH 语义：**只传要改的字段**（没传的保持原值）。关键词改成另一条规则在用的
+ * 会 409（`request` 会抛错），绝不静默把两条规则并成一条。
+ * `keywordChanged` 为真 ⇒ 命中集合换了一批，调用方必须重拉列表刷新计数。
+ */
+export function updateTgMonitorFilter(
+  id: number | string,
+  input: { label?: string; keyword?: string },
+): Promise<{ ok: boolean; id: number; keywordChanged: boolean }> {
+  return request(`/api/tg/monitor/filters/${encodeURIComponent(String(id))}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
 /** DELETE /api/tg/monitor/filters/:id — 删除筛选规则（不动已入库消息） */
 export function removeTgMonitorFilter(id: number | string): Promise<{ ok: boolean }> {
   return request(`/api/tg/monitor/filters/${encodeURIComponent(String(id))}`, {

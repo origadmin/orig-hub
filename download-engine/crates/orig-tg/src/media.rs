@@ -5486,14 +5486,17 @@ impl Store {
     /// 合并**不是**「一律续编新集号」。每个源条目先做一次**同一性判定**，命中就归并、
     /// 不命中才占新集号。判据**两级**：
     ///
-    /// 1. **集号优先**（BUG-702，用户 2026-11-02：「1 并入 1，而不是并入 8」）——
-    ///    两侧都是单集、同季同集号、且**两侧都有内容 hash** ⇒ 同一集（同一集的另一版本 /
-    ///    另一清晰度），源条目降为备用源，**不占新集号**；
+    /// 1. **集号优先**（BUG-702，用户 2026-11-02：「1 并入 1，而不是并入 8」，
+    ///    并明确「**不论 hash 是否相同**，永远不可能存在 8、9」）——
+    ///    两侧都是单集、同季同集号 ⇒ 同一集，源条目降为备用源，**不占新集号**。
+    ///    这一条**不看 hash**：有没有算出 hash、hash 是否相同，都不影响「是不是同一集」；
     /// 2. **内容兜底**（BUG-408）—— 否则 `content_hash` 相同（非空）⇒ 同一份文件 ⇒ 也归并，
     ///    与集号无关（跨集号）。
     ///
-    /// 其余一律各自续编：**没有 hash 就是没有文件**（hash 由文件内容算出），任一侧无 hash 时
-    /// 不存在「同一集的两个版本」（用户 2026-10-23 追加裁定），绝不按集号瞎猜。
+    /// 其余（合集区间、集号不同且内容也不同）一律各自续编。
+    ///
+    /// 归并后若目标主源**没有文件**而来源有，主源换成来源那一份（`merge_promote_primary`）——
+    /// 合并不能让一集变成「待处理」，否则文件在库里却显示要下载。
     ///
     /// 归并的落位：视频进 `media_episode_source`（备用源）、图片进 `media_episode_image`
     /// （挂图）。**不存在手动「保留 / 删除」** —— 用户 2026-10-23 裁定：这套判定必须
@@ -5753,12 +5756,22 @@ impl Store {
             title: Option<String>,
             kind: Option<String>,
             hash: Option<String>,
+            /// `media_item.file_path`：**承诺级**的「有没有文件」判据，只用于决定
+            /// 合并后谁当主源（真值仍由出口 `probe_cached_bytes` 探测）。
+            file_path: Option<String>,
+        }
+        /// 目标某一槽（季 + 单集号）当前的占用者（BUG-702）。
+        #[derive(Clone)]
+        struct SlotEntry {
+            ep_id: i64,
+            item_id: i64,
+            has_file: bool,
         }
         let stmt = self
             .conn
             .prepare(
                 "SELECT e.id, e.item_id, e.season, e.episode_no, e.episode_no_end,
-                        i.title, i.kind, i.content_hash
+                        i.title, i.kind, i.content_hash, i.file_path
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -5777,6 +5790,7 @@ impl Store {
                 title: r.get(5)?,
                 kind: r.get(6)?,
                 hash: r.get(7)?,
+                file_path: r.get(8)?,
             });
         }
         drop(rows);
@@ -5855,7 +5869,8 @@ impl Store {
                 .conn
                 .prepare(
                     "SELECT e.id, e.item_id, e.season, e.episode_no,
-                            COALESCE(e.episode_no_end, e.episode_no), i.content_hash
+                            COALESCE(e.episode_no_end, e.episode_no), i.content_hash,
+                            i.file_path
                        FROM media_episode e
                        LEFT JOIN media_item i ON i.id = e.item_id
                       WHERE e.series_id = ?1",
@@ -5865,9 +5880,9 @@ impl Store {
             let mut occupied: HashMap<i64, HashSet<i64>> = HashMap::new();
             let mut next: HashMap<i64, i64> = HashMap::new();
             let mut hash_index: HashMap<(i64, String), (i64, i64)> = HashMap::new();
-            // BUG-702：**同集号索引** —— 同一季里「单集」占着哪一槽，值带该集内容的 hash。
-            // 只索引单集（合集占多槽，不参与同集号归并），与 `hash_index` 同一条纪律。
-            let mut slot_index: HashMap<(i64, i64), (i64, i64, Option<String>)> = HashMap::new();
+            // BUG-702：**同集号索引** —— 同一季里「单集」占着哪一槽。
+            // 只索引单集（合集占多槽，没有「单集号」可言），与 `hash_index` 同一条纪律。
+            let mut slot_index: HashMap<(i64, i64), SlotEntry> = HashMap::new();
             while let Some(r) = rows.next().await? {
                 let ep_id: i64 = r.get(0)?;
                 let item_id: i64 = r.get(1)?;
@@ -5875,12 +5890,12 @@ impl Store {
                 let no: i64 = r.get(3)?;
                 let end: i64 = r.get(4)?;
                 let hash: Option<String> = r.get(5)?;
+                let file_path: Option<String> = r.get(6)?;
                 for n in no..=end {
                     occupied.entry(season).or_default().insert(n);
                 }
                 if end <= no {
-                    // hash 归一（trim + 去空）只做一次，两张索引共用同一份值 —— 否则
-                    // `slot_index` 里带空白的 hash 会让「两侧都有内容」判成「没有内容」。
+                    // hash 归一（trim + 去空）只做一次，两张索引共用同一份值。
                     let content = hash
                         .as_deref()
                         .map(str::trim)
@@ -5891,9 +5906,11 @@ impl Store {
                             .entry((season, h.to_string()))
                             .or_insert((ep_id, item_id));
                     }
-                    slot_index
-                        .entry((season, no))
-                        .or_insert((ep_id, item_id, content));
+                    slot_index.entry((season, no)).or_insert(SlotEntry {
+                        ep_id,
+                        item_id,
+                        has_file: file_path.as_deref().is_some_and(|p| !p.trim().is_empty()),
+                    });
                 }
                 let next_slot = next.entry(season).or_insert(0);
                 if end > *next_slot {
@@ -5933,50 +5950,61 @@ impl Store {
                 // 合并处置**全自动**，不存在手动「保留 / 删除」（用户 2026-10-23 裁定）。
                 //
                 // BUG-702（用户 2026-11-02）：「1~7 和 1~2 合并后出现了 1~9 列表，8、9 无法并入
-                // 1、2 的不符合逻辑情况……**1 并入 1，而不是并入 8**」。
+                // 1、2 的不符合逻辑情况……**1 并入 1，而不是并入 8**」，并且明确
+                // 「**不论 hash 是否相同**，永远不可能存在 8、9」。
                 //
-                // 旧实现只认 hash 一条判据 ⇒ **同集号但内容不同**（同一集的另一清晰度 / 另一来源）
-                // 会被续编成 8、9 —— 那不是「两集」，是「同一集的两个版本」。判定改为两级：
+                // 旧实现只认 hash 一条判据 ⇒ 同集号但内容不同（同一集的另一清晰度 / 另一来源）
+                // 被续编成 8、9 —— 那不是「两集」，是「同一集的两个版本」。判定改为两级：
                 //
                 // | 次序 | 判据 | 结论 |
                 // | --- | --- | --- |
-                // | ① | 两侧**都是单集**、**同季同集号**、**两侧都有内容 hash** | 同一集 ⇒ 降为备用源（多源） |
+                // | ① | 两侧**都是单集**且**同季同集号** | 同一集 ⇒ 降为备用源（多源），**无条件** |
                 // | ② | 否则内容 hash 相同（非空） | 同一份文件 ⇒ 也归并（跨集号，BUG-408） |
-                // | ③ | 其余（含任一侧无 hash、合集区间、集号不同 hash 也不同） | 各自保留、续编 |
+                // | ③ | 其余（合集区间、集号不同且 hash 也不同） | 各自保留、续编 |
                 //
-                // ① 为什么仍要求「两侧都有 hash」：**没有 hash 就是没有文件**（用户 2026-10-23
-                // 追加裁定），一侧无内容时「同一集的两个版本」无从谈起，且把一个有字节的来源挂到
-                // 一条无字节的主源下面，列表会显示「待处理」而文件其实已经在库里。这条边界不许
-                // 顺手放宽 —— 要放宽先改裁定。
+                // ①**不看 hash**：集号是用户可见的结构事实，两个 EP01 就是同一集，与
+                // 「有没有算出 hash」「hash 是否相同」无关。用户 2026-10-23 的「没有 hash 就是
+                // 没有文件，两边都是空，不存在合并」只约束**内容身份**，不能拿来推翻集号。
                 //
-                // ① 与 ② 不冲突：②处理「集号不同但文件相同」，①处理「集号相同」；
-                // 同集号且同 hash 时两条都指向同一集。
+                // ① 与 ② 不冲突：②处理「集号不同但文件相同」，①处理「集号相同」。
                 let declared_end = ep.episode_no_end.filter(|e| *e >= episode_no);
                 let src_hash = ep
                     .hash
                     .as_deref()
                     .map(str::trim)
                     .filter(|h| !h.is_empty());
+                let src_has_file = ep
+                    .file_path
+                    .as_deref()
+                    .is_some_and(|p| !p.trim().is_empty());
                 let mut same_as: Option<(i64, i64)> = None;
+                let mut dst_slot: Option<SlotEntry> = None;
                 // ② 同一份文件（跨集号也归并，BUG-408）。
                 if let Some(h) = src_hash {
                     if let Some(&(eid, iid)) = hash_index.get(&(season, h.to_string())) {
                         same_as = Some((eid, iid));
                     }
                 }
-                // ① 同一集号：结构事实优先于内容差异（BUG-702）。
-                if same_as.is_none() && declared_end.is_none() && src_hash.is_some() {
-                    if let Some((eid, iid, dst_hash)) = slot_index.get(&(season, episode_no)) {
-                        if dst_hash.is_some() {
-                            same_as = Some((*eid, *iid));
-                        }
+                // ① 同一集号：结构事实优先，**无条件**（BUG-702）。
+                if same_as.is_none() && declared_end.is_none() {
+                    if let Some(slot) = slot_index.get(&(season, episode_no)) {
+                        same_as = Some((slot.ep_id, slot.item_id));
+                        dst_slot = Some(slot.clone());
                     }
                 }
 
                 if let Some((dst_ep, dst_item)) = same_as {
                     // 同一集：源条目**不占新集号**，降为该集的备用源（视频）或挂图（图片）。
                     // `dst_item == item_id` 只可能来自 hash 自映射（同一条记录），无操作。
-                    if dst_item != item_id {
+                    //
+                    // BUG-702：合并后这一集**必须能播**。目标主源没有文件、来源有 ⇒ 换主
+                    // （否则列表显示「待处理」，而文件其实就在库里；用户点缓存还会按目标
+                    // 的 ref 再下一遍）。图片没有「主源」概念，不换。
+                    let promote = dst_item != item_id
+                        && ep.kind.as_deref() == Some("video")
+                        && src_has_file
+                        && !dst_slot.as_ref().is_some_and(|s| s.has_file);
+                    if dst_item != item_id && !promote {
                         match self
                             .merge_attach_same_episode(dst_ep, item_id, ep.kind.as_deref())
                             .await?
@@ -6004,6 +6032,14 @@ impl Store {
                     // 该源分集自己挂的备用源 / 挂图一并搬到同一集（BUG-103 正修）。
                     self.merge_carry_children(ep.ep_id, dst_ep, &src_alt_videos, &src_alt_images)
                         .await?;
+                    if promote {
+                        // 顺序要紧：先搬完子项（上一行），再删源分集行腾出 `UNIQUE(item_id)`，
+                        // 最后换主 —— 中途失败由外层事务整体回滚。
+                        self.merge_promote_primary(dst_ep, dst_item, item_id, source_id)
+                            .await?;
+                        report.merged_same_episode += 1;
+                        report.sources_attached += 1;
+                    }
                     // BUG-126：合并是用户显式操作 ⇒ 清掉该内容的墓碑。
                     self.clear_episode_tombstones(target_id, &[item_id]).await?;
                     continue;
@@ -6094,7 +6130,11 @@ impl Store {
                 if slot_end.is_none() {
                     slot_index
                         .entry((season, slot))
-                        .or_insert((new_ep, item_id, src_hash.map(str::to_string)));
+                        .or_insert(SlotEntry {
+                            ep_id: new_ep,
+                            item_id,
+                            has_file: src_has_file,
+                        });
                     if let Some(h) = src_hash {
                         hash_index
                             .entry((season, h.to_string()))
@@ -6251,6 +6291,47 @@ impl Store {
         } else {
             SameEpisodeAttach::Already
         })
+    }
+
+    /// **在调用方事务内**把同一集的主源换成 `src_item`（BUG-702）。
+    ///
+    /// 只在「目标主源没有文件、来源有文件」时调用 —— 合并**不能**把一集变成「待处理」：
+    /// 文件明明就在库里，列表却显示要下载，用户点缓存还会按目标的 ref 再下一遍。
+    ///
+    /// 三步（顺序不可换）：
+    /// 1. 删掉源剧集里该条目的分集行 —— `media_episode.item_id` 全表 UNIQUE，不腾出来就换不了主；
+    /// 2. 原主条目降为该集的备用源（内容不丢，仍可切回）；
+    /// 3. 主位换新。
+    ///
+    /// 中途失败由外层合并事务整体回滚。
+    async fn merge_promote_primary(
+        &self,
+        dst_ep: i64,
+        dst_item: i64,
+        src_item: i64,
+        source_id: i64,
+    ) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM media_episode WHERE series_id = ?1 AND item_id = ?2",
+                params![source_id, src_item],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "INSERT INTO media_episode_source (episode_id, item_id, created_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(episode_id, item_id) DO NOTHING",
+                params![dst_ep, dst_item, now_secs()],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "UPDATE media_episode SET item_id = ?2 WHERE id = ?1",
+                params![dst_ep, src_item],
+            )
+            .await?;
+        Ok(())
     }
 
     /// **在调用方事务内**把源分集 `from_ep` 挂的备用源 / 挂图改归属到 `to_ep`（BUG-103 正修）。
@@ -13614,18 +13695,17 @@ mod tests {
         assert_eq!(rows, 2, "两条备用源必须真的落库");
     }
 
-    /// **两侧都没有 hash 就不能合并**（用户 2026-10-23 裁定）：
-    /// 「文件怎么可能没有 hash，没有 hash 说明没有文件，两边都是空，不存在合并。」
+    /// **两侧都没有 hash 也照样按集号归并**（BUG-702，用户 2026-11-02 改判）。
     ///
-    /// 所以「同季同集号」**不单独构成**同一性依据 —— 两条各含第 1 集、都没有文件的剧集
-    /// 合并后，必须仍是**两个分集**（第 1、2 集），绝不能被归并成「一集两源」。
-    /// （BUG-702 只放开了「两侧都有内容」的同集号归并，这条边界不动。）
+    /// 用户原话：「**不论 hash 是否相同**，上面问题永远绝对不可能存在 8、9」。
+    /// 10-23 的「没有 hash 说明没有文件，两边都是空，不存在合并」约束的是**内容身份**，
+    /// 不能拿来推翻集号 —— 两条 EP01 就是同一集，哪怕两边都还没下载。
     ///
-    /// 反向证伪：把判据改回「同槽且两侧 hash 不冲突 ⇒ 同一集」⇒ 本用例 FAIL
-    /// （`episodes.len()` 变 1、`added` 变 0）。
+    /// 反向证伪：把判据退回「必须两侧都有 hash」⇒ 本用例 FAIL（`episodes.len()` 变 2、
+    /// `added` 变 1，正是用户报的 8、9 那种续编）。
     #[tokio::test]
-    async fn merge_series_no_hash_never_merges_bug407() {
-        let path = tmp_db("bug407_no_hash");
+    async fn merge_series_same_slot_without_hash_still_merges_bug702() {
+        let path = tmp_db("bug702_no_hash");
         let s = Store::open(&path).await.unwrap();
         let target = s.create_series("A", None, "series", None, None).await.unwrap();
         let source = s.create_series("B", None, "series", None, None).await.unwrap();
@@ -13643,11 +13723,8 @@ mod tests {
         let _ = s.add_episode(source, b1, 1, 1).await.unwrap();
 
         let report = s.merge_series(target, source).await.unwrap();
-        assert_eq!(
-            report.merged_same_episode, 0,
-            "没有文件就没有「同一份内容」，不得归并"
-        );
-        assert_eq!(report.added, 1, "两边都没文件 ⇒ 各自成集（续编）");
+        assert_eq!(report.merged_same_episode, 1, "同集号 ⇒ 同一集，与 hash 无关");
+        assert_eq!(report.added, 0, "不占新集号（绝不出现第 2 集）");
 
         let after = s.get_series(target).await.unwrap().unwrap();
         let shape: Vec<(i64, i64, usize)> = after
@@ -13655,15 +13732,15 @@ mod tests {
             .iter()
             .map(|e| (e.episode_no, e.item_id, e.sources.len()))
             .collect();
-        println!("[BUG-407] 无 hash 合并后 (集号, 主条目, 源数) = {shape:?}");
+        println!("[BUG-702] 两侧无 hash 合并后 (集号, 主条目, 源数) = {shape:?}");
         assert_eq!(
             shape,
-            vec![(1, a1, 0), (2, b1, 0)],
-            "两个分集各自保留，谁也不是谁的备用源"
+            vec![(1, a1, 1)],
+            "一集两源：目标当主源，来源进备用源表"
         );
         assert!(
-            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_episode_source").await == 0,
-            "备用源表必须一行都没有"
+            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_episode_source").await == 1,
+            "归并必须真的落一行备用源"
         );
     }
 
@@ -13804,13 +13881,74 @@ mod tests {
         );
     }
 
-    /// **BUG-702 边界**：同集号但**一侧没有 hash** ⇒ 仍各自续编。
+    /// **BUG-702 换主**：目标主源没有文件、来源有文件 ⇒ 合并后**来源当主源**。
     ///
-    /// 依据用户 2026-10-23 追加裁定（「没有 hash 说明没有文件」）：无内容的一侧谈不上
-    /// 「同一集的另一个版本」，硬并会把有字节的来源挂到无字节主源下，界面显示「待处理」
-    /// 而文件其实已在库里。要放宽这条必须先改裁定。
+    /// 为什么必须换：不换的话这一集显示「待处理」（`bytesPresence` 只看主条目），
+    /// 而文件其实已在库里；用户点「缓存」还会按**目标**的 ref 再下一遍 —— 一个缺陷变三个。
+    /// 原主条目降为备用源，内容不丢、可切回。
     #[tokio::test]
-    async fn merge_series_same_slot_one_side_no_hash_still_appends_bug702() {
+    async fn merge_series_promotes_the_source_that_has_bytes_bug702() {
+        let path = tmp_db("bug702_promote");
+        let s = Store::open(&path).await.unwrap();
+        let target = s.create_series("A", None, "series", None, None).await.unwrap();
+        let source = s.create_series("B", None, "series", None, None).await.unwrap();
+
+        // 目标 EP1：登记过但**没有文件**（file_path 为空）。
+        let a1 = s
+            .upsert_media_item("tg", "p:1", "A 第1集", "video", None, None, None, None)
+            .await
+            .unwrap();
+        // 来源 EP1：有文件、有 hash。
+        let b1 = s
+            .upsert_media_item(
+                "tg",
+                "p:2",
+                "B 第1集",
+                "video",
+                Some("/lib/b1.mp4"),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        set_content_hash(&s, b1, "hash-b1").await;
+
+        let _ = s.add_episode(target, a1, 1, 1).await.unwrap();
+        let _ = s.add_episode(source, b1, 1, 1).await.unwrap();
+
+        let report = s.merge_series(target, source).await.unwrap();
+        assert_eq!(report.added, 0, "同集号 ⇒ 不占新集号");
+        assert_eq!(report.merged_same_episode, 1);
+
+        let after = s.get_series(target).await.unwrap().unwrap();
+        assert_eq!(after.episodes.len(), 1, "只有一集");
+        let ep = &after.episodes[0];
+        assert_eq!(ep.episode_no, 1);
+        assert_eq!(ep.item_id, b1, "有文件的那一份当主源");
+        assert_eq!(
+            ep.sources.iter().map(|x| x.item_id).collect::<Vec<_>>(),
+            vec![a1],
+            "原主条目降为备用源（内容不丢）"
+        );
+        // 主条目唯一：源剧集里那条分集行必须已经删掉，否则 UNIQUE(item_id) 早炸了。
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE item_id = {b1}")
+            )
+            .await,
+            1,
+            "每个条目只允许属一集"
+        );
+    }
+
+    /// **BUG-702 边界**：同集号但**一侧没有 hash** ⇒ 仍然归并（不再续编）。
+    ///
+    /// 用户 2026-11-02：「不论 hash 是否相同……永远绝对不可能存在 8、9」。
+    /// 一侧没内容只影响「谁当主源」（见换主用例），不影响「是不是同一集」。
+    #[tokio::test]
+    async fn merge_series_same_slot_one_side_no_hash_still_merges_bug702() {
         let path = tmp_db("bug702_one_side_no_hash");
         let s = Store::open(&path).await.unwrap();
         let target = s.create_series("A", None, "series", None, None).await.unwrap();
@@ -13830,8 +13968,8 @@ mod tests {
         let _ = s.add_episode(source, b1, 1, 1).await.unwrap();
 
         let report = s.merge_series(target, source).await.unwrap();
-        assert_eq!(report.merged_same_episode, 0, "一侧无内容 ⇒ 不归并");
-        assert_eq!(report.added, 1, "各自续编");
+        assert_eq!(report.merged_same_episode, 1, "同集号 ⇒ 归并，与 hash 无关");
+        assert_eq!(report.added, 0, "不续编（没有第 2 集）");
 
         let after = s.get_series(target).await.unwrap().unwrap();
         assert_eq!(
@@ -13840,8 +13978,8 @@ mod tests {
                 .iter()
                 .map(|e| (e.episode_no, e.item_id, e.sources.len()))
                 .collect::<Vec<_>>(),
-            vec![(1, a1, 0), (2, b1, 0)],
-            "两个分集各自保留"
+            vec![(1, a1, 1)],
+            "一集两源：目标有 hash 无文件，来源无 hash 无文件 ⇒ 主源仍是目标的"
         );
     }
 

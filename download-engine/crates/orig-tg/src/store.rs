@@ -158,6 +158,20 @@ pub struct MonitorFilter {
     pub done_at: i64,
 }
 
+/// [`Store::update_filter`] 的结果（BUG-705）。
+///
+/// 三种「不成功」必须分开报，否则界面只能给一句含糊的「保存失败」：
+/// 规则不存在（404）、关键词被别人占（409）、字段被清空（422）。
+pub enum FilterUpdate {
+    /// 已写入；`keyword_changed` 为真 ⇒ 命中集合换了一批，前端必须重算计数。
+    Updated { keyword_changed: bool },
+    NotFound,
+    /// 该关键词已被 `i64` 这条规则占用。
+    KeywordTaken(i64),
+    /// 想写空标题 / 空关键词 —— 拒绝，不留半条空规则。
+    Empty,
+}
+
 /// 筛选命中行：媒体消息 + 所属频道标题。
 ///
 /// 与 [`MonitoredMessageHit`] 的区别：这里带出 `file_name`。
@@ -2020,6 +2034,68 @@ impl Store {
             Some(r) => r.get(0),
             None => Err(libsql::Error::Misuse("insert monitor_filter returned no id".into())),
         }
+    }
+
+    /// 改一条筛选规则的显示名 / 关键词（BUG-705）。
+    ///
+    /// 用户 2026-11-02：「收集规则 标题错了,无法编辑修改,无法修复了.」
+    /// 此前只能删了重建 —— 而删除会连**命中历史、已读游标、完成态（`done_at`）**
+    /// 一起丢掉，等于这条规则这些年收的内容重新变成「没被它收过」。改名必须是原地更新。
+    ///
+    /// - `label` / `keyword` 传 `None` ⇒ 保持原值（PATCH 语义，不是整体替换）；
+    /// - 关键词改动会让「命中」换成**另一批内容** ⇒ 返回 `keyword_changed`，调用方必须
+    ///   让前端重算计数，不得沿用旧数字；
+    /// - 关键词全表唯一（`add_filter` 靠它做幂等），改成别人在用的词会把两条规则并成一条
+    ///   ⇒ 直接拒绝并报出占用者，绝不静默合并。
+    pub async fn update_filter(
+        &self,
+        id: i64,
+        label: Option<&str>,
+        keyword: Option<&str>,
+    ) -> libsql::Result<FilterUpdate> {
+        let Some(r) = self
+            .row_opt(
+                "SELECT label, keyword FROM monitor_filter WHERE id = ?1",
+                params![id],
+            )
+            .await?
+        else {
+            return Ok(FilterUpdate::NotFound);
+        };
+        let cur_label: String = r.get(0)?;
+        let cur_keyword: String = r.get(1)?;
+        let next_label = label.map(str::trim).filter(|s| !s.is_empty());
+        let next_keyword = keyword.map(str::trim).filter(|s| !s.is_empty());
+        // 两个字段都给了空串 = 想把标题和关键词都清空 —— 拒绝，不写半条空规则。
+        if label.is_some() && next_label.is_none() {
+            return Ok(FilterUpdate::Empty);
+        }
+        if keyword.is_some() && next_keyword.is_none() {
+            return Ok(FilterUpdate::Empty);
+        }
+        let new_label = next_label.unwrap_or(&cur_label);
+        let new_keyword = next_keyword.unwrap_or(&cur_keyword);
+        let keyword_changed = new_keyword != cur_keyword;
+        if keyword_changed {
+            if let Some(x) = self
+                .row_opt(
+                    "SELECT id FROM monitor_filter WHERE keyword = ?1 AND id <> ?2",
+                    params![new_keyword, id],
+                )
+                .await?
+            {
+                return Ok(FilterUpdate::KeywordTaken(x.get(0)?));
+            }
+        }
+        if new_label != cur_label || keyword_changed {
+            self.conn
+                .execute(
+                    "UPDATE monitor_filter SET label = ?1, keyword = ?2 WHERE id = ?3",
+                    params![new_label, new_keyword, id],
+                )
+                .await?;
+        }
+        Ok(FilterUpdate::Updated { keyword_changed })
     }
 
     /// 「点开某条规则」= 把已读游标推到**当前命中单元集合的最大 unit_date**，
@@ -4847,6 +4923,62 @@ mod tests {
     /// 同时证伪两种假实现：①把总数当新命中（点开后不清零）；
     /// ②存量误判为新（建规则时把库里已有命中算成 +N——与 BUG-329 频道游标同坑）。
     ///
+    /// BUG-705：规则可原地改名 / 改关键词，且不丢命中历史、已读游标、完成态。
+    ///
+    /// 反向证伪（旧行为）：没有更新路径 ⇒ 只能删了重建 ⇒ `created_at` 变新、
+    /// 完成态归零、已读游标重置（这条规则的 +N 与「已完成」全丢）。
+    #[tokio::test]
+    async fn filter_update_keeps_history_and_flags_keyword_change() {
+        let s = store("filter_update").await;
+        s.add_channel(1, "Ch", None).await.unwrap();
+        s.upsert_message(1, 1, Some("为母则淫 第1集"), None, None, None, None, None, None, None)
+            .await
+            .unwrap();
+        let id = s.add_filter("为母则", "为母则").await.unwrap();
+        s.set_filter_done(id, true).await.unwrap();
+        let before = s.list_filters().await.unwrap();
+        assert_eq!(before[0].hits, 1, "旧关键词命中 1 条");
+        assert!(before[0].done_at > 0, "先置完成态，改完必须还在");
+
+        // 只改显示名：关键词不变 ⇒ 命中集合不变、完成态不变、不报 keywordChanged。
+        let r = s.update_filter(id, Some("为母则淫（改名）"), None).await.unwrap();
+        assert!(matches!(r, FilterUpdate::Updated { keyword_changed: false }));
+        let after = s.list_filters().await.unwrap();
+        assert_eq!(after[0].label, "为母则淫（改名）");
+        assert_eq!(after[0].keyword, "为母则", "没传的关键词保持原值（PATCH 语义）");
+        assert_eq!(after[0].hits, 1, "改名不影响命中");
+        assert_eq!(after[0].done_at, before[0].done_at, "完成态不能被改名弄丢");
+
+        // 改关键词：命中按新词重算，且明确回报 keyword_changed。
+        let r = s.update_filter(id, None, Some("第1集")).await.unwrap();
+        assert!(matches!(r, FilterUpdate::Updated { keyword_changed: true }));
+        let after = s.list_filters().await.unwrap();
+        assert_eq!(after[0].keyword, "第1集");
+        assert_eq!(after[0].label, "为母则淫（改名）", "没传的显示名保持原值");
+        assert_eq!(after[0].hits, 1, "新关键词也命中 1 条（重新统计，不是沿用旧数）");
+
+        // 关键词撞车：绝不静默把两条规则并成一条。
+        let other = s.add_filter("别的", "别的词").await.unwrap();
+        let r = s.update_filter(other, None, Some("第1集")).await.unwrap();
+        assert!(matches!(r, FilterUpdate::KeywordTaken(x) if x == id));
+        assert_eq!(
+            s.list_filters().await.unwrap().iter().filter(|f| f.keyword == "第1集").count(),
+            1,
+            "撞车时一条都不改"
+        );
+
+        // 不存在的 id / 清空字段：如实回报，不写半条空规则。
+        assert!(matches!(
+            s.update_filter(999_999, Some("x"), None).await.unwrap(),
+            FilterUpdate::NotFound
+        ));
+        assert!(matches!(
+            s.update_filter(id, Some("   "), None).await.unwrap(),
+            FilterUpdate::Empty
+        ));
+        assert_eq!(s.list_filters().await.unwrap()[0].label, "为母则淫（改名）");
+    }
+
     /// **秒粒度说明**：游标是 unix 秒，与消息 `msg_date` 同粒度 ⇒ 「与点开同一秒内
     /// 到达的命中」落在边界上不计 +N（消息本身仍在命中列表里，费的只是徽标）。
     /// 监控同步 30s 一轮、用户点击是离散动作，同秒碰撞罕见；测试用**显式未来

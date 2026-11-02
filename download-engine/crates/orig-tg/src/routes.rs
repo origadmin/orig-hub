@@ -131,7 +131,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         )
         .route(
             "/api/tg/monitor/filters/:id",
-            axum::routing::delete(remove_monitor_filter),
+            axum::routing::delete(remove_monitor_filter).patch(update_monitor_filter),
         )
         .route(
             "/api/tg/monitor/filters/:id/read",
@@ -4277,6 +4277,55 @@ async fn add_monitor_filter(
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     st.push_log(format!("/monitor filter add {id} {keyword:?}"));
     Ok(Json(json!({"ok": true, "id": id})))
+}
+
+/// PATCH /api/tg/monitor/filters/:id — 改规则的显示名 / 关键词（BUG-705）。
+///
+/// 用户 2026-11-02：「收集规则 标题错了,无法编辑修改,无法修复了.」
+/// 此前只能删了重建，而删除会连命中历史、已读游标、完成态一起丢掉。
+///
+/// PATCH 语义：**只传要改的字段**，没传的保持原值（不是整体替换 —— 否则「只改标题」
+/// 会顺手把关键词清空）。关键词被别的规则占用时 409 并报出占用者 id，绝不静默合并。
+#[derive(Deserialize)]
+struct UpdateMonitorFilterReq {
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    keyword: Option<String>,
+}
+
+async fn update_monitor_filter(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(req): Json<UpdateMonitorFilterReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let outcome = st
+        .store
+        .update_filter(id, req.label.as_deref(), req.keyword.as_deref())
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    match outcome {
+        crate::store::FilterUpdate::Updated { keyword_changed } => {
+            st.push_log(format!("/monitor filter update {id} keyword_changed={keyword_changed}"));
+            Ok(Json(json!({
+                "ok": true,
+                "id": id,
+                "keywordChanged": keyword_changed,
+            })))
+        }
+        crate::store::FilterUpdate::NotFound => Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            &format!("filter {id} not found"),
+        )),
+        crate::store::FilterUpdate::KeywordTaken(other) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            &format!("keyword already used by filter {other}"),
+        )),
+        crate::store::FilterUpdate::Empty => Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "label and keyword must not be empty",
+        )),
+    }
 }
 
 /// DELETE /api/tg/monitor/filters/:id — 删除筛选规则（不动已入库消息）。

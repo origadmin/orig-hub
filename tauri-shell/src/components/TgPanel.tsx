@@ -7,6 +7,7 @@ import {
   ChevronUp,
   History,
   Link2,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
@@ -32,6 +33,7 @@ import {
   startTgMonitorBackfill,
   cancelTgMonitorBackfill,
   addTgMonitorFilter,
+  updateTgMonitorFilter,
   removeTgMonitorFilter,
   markTgFilterRead,
   setTgFilterDone,
@@ -673,6 +675,17 @@ export function TgPanel(
   const [filterLabelDraft, setFilterLabelDraft] = useState('')
   /** 「+ 新建」弹窗开关 */
   const [filterDlgOpen, setFilterDlgOpen] = useState(false)
+  /**
+   * BUG-705：正在编辑的规则（null = 没有编辑弹层）。
+   *
+   * 用户 2026-11-02：「收集规则 标题错了,无法编辑修改,无法修复了」—— 此前只能删了
+   * 重建，而删除会连命中历史、已读游标、完成态一起丢掉。编辑是**原地更新**。
+   */
+  const [filterEdit, setFilterEdit] = useState<{
+    id: number
+    label: string
+    keyword: string
+  } | null>(null)
   /** 节内规则检索（常驻；BUG-320：入口可见性不搞「多了才出现」） */
   const [filterQuery, setFilterQuery] = useState('')
   /**
@@ -1754,6 +1767,39 @@ export function TgPanel(
       await refreshFilters()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setFilterAdding(false)
+    }
+  }
+
+  /**
+   * BUG-705：保存规则编辑（原地 PATCH，不是删了重建）。
+   *
+   * 只发改动过的字段 —— 标题没改就不传 `label`，免得把别处刚改的名字又写回去。
+   * 关键词被别人占用时后端 409：这里译成人话，不把 HTTP 状态码丢给用户。
+   */
+  const saveFilterEdit = async () => {
+    if (!filterEdit || filterAdding) return
+    const label = filterEdit.label.trim()
+    const keyword = filterEdit.keyword.trim()
+    if (!label || !keyword) return
+    const origin = filters.find((f) => f.id === filterEdit.id)
+    const patch: { label?: string; keyword?: string } = {}
+    if (!origin || origin.label !== label) patch.label = label
+    if (!origin || origin.keyword !== keyword) patch.keyword = keyword
+    if (Object.keys(patch).length === 0) {
+      setFilterEdit(null)
+      return
+    }
+    setFilterAdding(true)
+    try {
+      await updateTgMonitorFilter(filterEdit.id, patch)
+      setFilterEdit(null)
+      setToast(t('tg.filterSaved'))
+      await refreshFilters()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setError(msg.includes('409') ? t('tg.filterKeywordTaken') : msg)
     } finally {
       setFilterAdding(false)
     }
@@ -2891,6 +2937,77 @@ export function TgPanel(
                  * 关键：仍包在 `tg-filter-dialog` 容器内 ⇒ 满足验收「输入不得是节内常驻
                  * 行」（只有 filterDlgOpen 时才存在），且 `tg-filter-input` 仍在弹层内。
                  */}
+                {/*
+                  BUG-705：编辑弹层。与「+ 新建」同一形态、同一位置（节头下方），
+                  不复用同一个弹层是因为两者的**必填语义不同**：新建可以不填显示名
+                  （缺省同关键词），编辑时显示名与关键词都是既有值，清空即非法。
+                */}
+                {filterEdit && (
+                  <div
+                    role="dialog"
+                    aria-label={t('tg.filterEditTitle')}
+                    data-testid="tg-filter-edit-dialog"
+                    className="mb-1.5 rounded-md border border-border-subtle bg-surface p-2 shadow-sm"
+                  >
+                    <p className="px-1 pb-1.5 text-[12px] font-semibold text-fg-strong">
+                      {t('tg.filterEditTitle')}
+                    </p>
+                    <Input
+                      autoFocus
+                      value={filterEdit.label}
+                      onChange={(e) =>
+                        setFilterEdit((v) => (v ? { ...v, label: e.target.value } : v))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void saveFilterEdit()
+                        if (e.key === 'Escape') setFilterEdit(null)
+                      }}
+                      placeholder={t('tg.filterLabelDlgPlaceholder')}
+                      aria-label={t('tg.filterLabelPlaceholder')}
+                      data-testid="tg-filter-edit-label"
+                      className="h-8 text-[13px]"
+                    />
+                    <Input
+                      value={filterEdit.keyword}
+                      onChange={(e) =>
+                        setFilterEdit((v) => (v ? { ...v, keyword: e.target.value } : v))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void saveFilterEdit()
+                        if (e.key === 'Escape') setFilterEdit(null)
+                      }}
+                      placeholder={t('tg.filterKeywordPlaceholder')}
+                      aria-label={t('tg.filterKeyword')}
+                      data-testid="tg-filter-edit-keyword"
+                      className="mt-1 h-8 text-[13px]"
+                    />
+                    <p
+                      data-testid="tg-filter-edit-hint"
+                      className="mt-1 px-1 text-[12px] leading-relaxed text-muted"
+                    >
+                      {t('tg.filterEditHint')}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 px-2 text-[12px]"
+                        onClick={() => setFilterEdit(null)}
+                      >
+                        {t('tg.cancel')}
+                      </Button>
+                      <Button
+                        size="sm"
+                        className="h-8 px-2 text-[12px]"
+                        onClick={() => void saveFilterEdit()}
+                        disabled={!filterEdit.label.trim() || !filterEdit.keyword.trim() || filterAdding}
+                        data-testid="tg-filter-edit-save"
+                      >
+                        {filterAdding ? t('tg.filterSaving') : t('tg.filterEditSave')}
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {filterDlgOpen && (
                   <div
                     role="dialog"
@@ -3104,6 +3221,23 @@ export function TgPanel(
                                 ② 字形 `✓ / ↺ / ✕` 换成 lucide 图标（`page-structure-standard.md`
                                    §4：禁止 Unicode 字形冒充图标；这三颗此前是纯文本，
                                    与相邻的 lucide 图标不同源，字号/基线都对不齐）。 */}
+                            {/* BUG-705：编辑（原地改名 / 改关键词）。动作层第三颗，
+                                仍是 `icon-sm` 28px、仍只在 hover / 当前项显示 ——
+                                不新增常驻占位（BUG-668 的口径）。 */}
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="shrink-0 text-muted hover:text-accent"
+                              onClick={() => {
+                                setFilterEdit({ id: f.id, label: f.label, keyword: f.keyword })
+                                setFilterDlgOpen(false)
+                              }}
+                              title={t('tg.filterEdit')}
+                              aria-label={t('tg.filterEdit')}
+                              data-testid="tg-filter-edit"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
                             <Button
                               variant="ghost"
                               size="icon-sm"
