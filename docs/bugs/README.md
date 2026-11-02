@@ -765,7 +765,7 @@
 | BUG-740 | 回溯日期输入占位符本地化不一致（yyyy/mm/日 英中混排） | fixed | shell |
 | BUG-741 | 媒体库详情视频框缺「清除主图」入口，人定主图无法取消 | fixed | shell |
 | BUG-742 | 媒体库浏览墙（剧集卡/内容卡）竖版封面被 object-cover 裁切变形 | fixed | shell |
-| BUG-743 | 媒体库浏览墙补充雪碧图/帧图预览（参考 orig-studio-ee，横竖走 CoverImage 兜底） | open | shell |
+| BUG-743 | 雪碧图/帧图服务跳帧（纠正作用域：核心目的已由 BUG-657B 实现，编辑器痛点并入 BUG-753） | closed | shell |
 | BUG-744 | 下载中 TG 选中任务无法取消（取消闸 isCacheActive 对 TG 口径过窄） | open | shell |
 | BUG-745 | 下载「去媒体库查看」无法跳正确详情页（ref 契约写入/读取漂移） | open | shell |
 | BUG-746 | 入库流水线插件通用化（底栏浮层改插件枚举，去硬编码三档） | open | shell |
@@ -775,4 +775,4 @@
 | BUG-750 | ffmpeg 硬解探测一次缓存而非每次探测（探调用点） | open | engine |
 | BUG-751 | 视频大小/码流优化评估（预览图 vs 原视频，归格式转换插件） | open | engine+shell |
 | BUG-752 | 调试面板折叠+限高（底栏上方弹出，不压顶栏） | open | shell |
-| BUG-753 | 跳过区间拖拽绑定来源（per-(episode,source) 存储，待查 schema） | open | shell |
+| BUG-753 | 跳过区间编辑器：雪碧图时间轴+分:秒读数+按来源绑定（承接 BUG-743 编辑器痛点） | open | shell |
