@@ -784,8 +784,8 @@
 | BUG-759 | 转码队列名不副实：无并发调度、无 ETA、无媒体库直转、选择器简陋 | fixed | engine+shell |
 | BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | fixed | shell |
 | BUG-761 | 架构债：转码作业落在 orig-tg 内违反 BUG-600 定稿（越界/命名摇摆/重复治理/易失队列） | open | engine |
-| BUG-762 | 「可直接播放」词越权：芯片只知字节在盘，冒充播放能力（词改「已缓存」） | fixed | shell |
-| BUG-763 | 转码子系统以轮询端点 GET /jobs + GET /queue 违反 data-refresh A/B 裁定（重复请求） | open | shell+engine |
+| BUG-762 | 「可直接播放」词越权：芯片只知字节在盘，冒充播放能力（词改「已缓存」） | open | shell |
+| BUG-763 | 转码子系统以轮询端点 GET /jobs + GET /queue 违反 data-refresh A/B 裁定（重复请求） | open | engine+shell |
 | BUG-764 | 格式转换绕过插件路径：orig-tg 自建轮询端点+独立面板+自管队列，未走 §1.6 插件数据供给与共享行渲染 | open | engine+shell |
 | BUG-765 | 收集规则行 +N 徽标与 hover 动作层重叠（徽标未让位） | open | shell |
 | BUG-766 | 入库编号三方案缺失（追加/从1覆盖/自定义起始号）＋第二季归属与弹窗编号区评估 | open | engine+shell |
@@ -803,3 +803,7 @@
 | BUG-778 | 跳过区间编辑器「输入/拖拽不持久」：EpisodeEditPanel 陈旧闭包 clobber，每次键入/拖拽被还原成初始值（形同虚设） | fixed | shell |
 | BUG-779 | 视频播放窗口文本可被鼠标选中（影响观看）：MediaViewer 根容器缺 user-select 约束，加 select-none 级联全窗 | fixed | shell |
 | BUG-780 | ffmpeg 后台无限调起导致系统崩溃：transcode_slots 闸门只覆盖 persist=true 补完型，锚点直播流/雪碧图裸 spawn 无上限，叠加 BUG-122 解不动源反复触发 | fixed | engine |
+| BUG-781 | 播放页返回行右端常驻「已缓存」标签（红框区域禁止存在项目）：芯片改为仅 processing 渲染 | fixed | shell |
+| BUG-782 | 详情栏本集预览框底部圆角被「更换本集主图」黑条压断＋框尺寸随素材方向变（应定尺、横版居中） | fixed | shell |
+| BUG-783 | 「已缓存」说假话：字节在盘即标已缓存，实际播放卡顿；判据须含可直放性（推翻 BUG-762 结论） | open | engine+shell |
+| BUG-784 | 进度条位置帧预览雪碧图竖版被压成 16:9（tile 写死 160×90 强制拉伸）；tile 改按素材宽高比推出 + 旧产物 v2 失效 | fixed | engine+shell |

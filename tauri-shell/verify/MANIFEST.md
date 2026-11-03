@@ -317,3 +317,7 @@
 | accept_p0_queue_fav_word.cjs | playback+plugins（P0：收藏筛选/五角星/转码队列并发上限/徽标词「已缓存」，CDP 真实栈 6 断言） | S2 |
 | accept_p1_ia_remediation_hw.cjs | playback+plugins+settings（P1：就绪态零状态卡+未就绪处置框/任务流主栏全宽+高级折叠/并发徽标/硬解继承预览与真命令双向证伪/设置页作用域文案，CDP 真实栈） | S2 |
 | accept_p1b_picker_direct.cjs | plugins+media（P1b：素材选择器体积降序+码率列+分辨率/体积筛选+全选结果/剧集分集行「转码」直转入队+成功回执+夹具自清，CDP 真实栈） | S2 |
+| accept_viewer_header_no_cache_badge_bug781.cjs | playback（BUG-781：播放页返回行右端禁常驻「已缓存」——`viewer-play-state` 在该行数量=0 / 返回行文本不含「已缓存」/ 牙齿：同页选集列表仍渲染 11 条含「已缓存」/ 面板开关仍在；CDP 真实栈，落 verify_shots/bug781） | S2 |
+| accept_episode_frame_fixed_size_bug782.cjs | series（BUG-782：详情栏本集预览框定尺 9:16（169×300）不随素材方向变 / 底部两角真圆角（角点 elementFromPoint 落到父容器）/ 底部主图条内缩 5px 且自带圆角 / 横版剧集 1019 框尺寸差 0px 且 object-contain；CDP 真实栈，落 verify_shots/bug782） | S2 |
+| accept_sprite_portrait_aspect_bug784.cjs | engine（BUG-784 引擎侧像素验收：竖版源 tile=90×160 且 tileAspect=源 0.563 / 内容包围盒占满格子 / 内容宽高比 0.570±0.10 / 牙齿：tile 宽高比必须≠16:9；ffmpeg 解像素直量产物，不靠命令字符串） | S2 |
+| accept_frame_preview_portrait_bug784.cjs | playback（BUG-784 界面验收：竖版视频进度条悬停预览为竖版 90×160（h/w=1.78）、宽高比 0.563、真实鼠标事件驱动；截图落 verify_shots/bug784） | S2 |

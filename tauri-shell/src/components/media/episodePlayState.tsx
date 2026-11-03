@@ -226,6 +226,19 @@ export function EpisodePlayStateDot(props: {
  * 与列表里的灯是**同一判据、同一份词**，区别只在受体：列表说「每一集能不能播」，
  * 这里说「你正在看的这一条是什么状态」。播放页右栏默认停在「介绍」TAB，列表根本
  * 不在视野里 —— 用户报的「播放的视频状态」正是这一刻看不到的东西。
+ *
+ * ★ BUG-781（用户 2026-11-04）：「红框中禁止存在项目,仍然存在!」——
+ * 红框 = 返回行右端（面板开关左侧）。此前**任何已缓存剧集**一播，那里就恒挂一颗
+ * `● 已缓存`，用户判定该区域禁止存在项目。
+ *
+ * 只留 `processing` 一档，判据不是"哪档好看"，而是**有没有第二轮出口**：
+ * - `playable`（已缓存）/ `missing`（待处理）是**稳态**：字节在盘、流正在放，
+ *   用户已经在看它了；「有字节」是缓存资产的旧口径（同 CacheManagerDialog 定案），
+ *   挂在角上不提供任何当下可用的信息 ⇒ **不渲染**，返回行右端只剩控件。
+ * - `error` / `cancelled` 已有 `viewer-play-alert` 提醒条（BUG-732）直出词 + 会不会
+ *   自己好 + 处置按钮；此处再挂一颗芯片就是同一属性两处输出（BUG-533）⇒ **不渲染**。
+ * - `processing`（处理中/转码中）没有第二条出口，且它正是 BUG-724 裁定过要留在
+ *   右上角的「转码状态」⇒ 只有它渲染。
  */
 export function EpisodePlayStateChip(props: {
   ep: MediaEpisode
@@ -235,6 +248,8 @@ export function EpisodePlayStateChip(props: {
   const { t } = useTranslation()
   const { ep, transcodeFail, cacheTasks } = props
   const hint = playStateHint(ep, transcodeFail, cacheTasks, t)
+  // ★ BUG-781：稳态不占角，异常态归提醒条，只留即时进行态（见上方判据注释）。
+  if (hint.state !== 'processing') return null
   const tone = toneOf(hint.state)
   const title = hint.detail ? `${hint.word} · ${hint.detail}` : hint.word
   return (

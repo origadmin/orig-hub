@@ -6026,6 +6026,43 @@ async fn sprite_dir(st: &AppState) -> std::path::PathBuf {
         .unwrap_or_else(|| pd.join("../sprites"))
 }
 
+/// 雪碧图单格尺寸：**长边 160，宽高比随源**（取偶数，JPEG 网格对齐）。
+///
+/// BUG-784：旧实现把 tile 写死 160×90，竖版素材被横向拉伸 3.16 倍。
+/// 这里只做几何推导（纯函数，单测钉住横/竖/方形三种输入）；`None` = 输入不可用
+/// （探针失败/无宽高）⇒ 调用方退回 16:9 常量并由 decrease+pad 兜底。
+fn sprite_tile_dims(w: i64, h: i64) -> Option<(u32, u32)> {
+    const LONG: f64 = 160.0;
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let (tw, th) = if w >= h {
+        (LONG, (LONG * h as f64 / w as f64).round())
+    } else {
+        ((LONG * w as f64 / h as f64).round(), LONG)
+    };
+    let even = |v: f64| -> u32 {
+        let n = (v.round() as u32).max(2);
+        if n % 2 == 1 { n - 1 } else { n }
+    };
+    Some((even(tw.max(2.0)), even(th.max(2.0))))
+}
+
+/// 雪碧图产物命名 —— **唯一实现**（生成端 `ensure_sprite_manifest` 与读取端
+/// `media_item_sprite_jpg` 必须同解析，否则清单是新版、图片还是旧版：
+/// 用户看到「改了没生效」而接口全 200）。
+///
+/// BUG-784：`v2` 是滤镜修复（不再强制拉伸）的产物版本；旧版图是变形的，
+/// 只改滤镜不换名 ⇒ 磁盘上的旧图继续被投递。雪碧图是可再生产物，换名即失效。
+const SPRITE_REV: &str = "v3";
+
+fn sprite_files(dir: &std::path::Path, key: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    (
+        dir.join(format!("{key}.{SPRITE_REV}.jpg")),
+        dir.join(format!("{key}.{SPRITE_REV}.json")),
+    )
+}
+
 /// 取（必要时生成）条目雪碧图。`Ok(None)` = 条目不具备生成条件（无字节/无时长/无 ffmpeg）。
 async fn ensure_sprite_manifest(
     st: &AppState,
@@ -6057,8 +6094,10 @@ async fn ensure_sprite_manifest(
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| format!("create sprite dir: {e}"))?;
-    let jpg = dir.join(format!("{key}.jpg"));
-    let json = dir.join(format!("{key}.json"));
+    // BUG-784：产物带**版本后缀**。旧版把竖版素材强制拉成 16:9，磁盘上的旧图是错的；
+    // 只改滤镜不失效产物 ⇒ 用户看到的还是旧变形图（「改了不生效」的经典假闭环）。
+    // 雪碧图是可再生产物，换 key 即完成失效，旧文件留着不动（不删、不迁移）。
+    let (jpg, json) = sprite_files(&dir, &key);
 
     // 已生成：直接回（文件坏了由 404/读失败暴露，不静默重造）
     if let Ok(text) = tokio::fs::read_to_string(&json).await {
@@ -6118,8 +6157,25 @@ async fn ensure_sprite_manifest(
     let count: u32 = ((duration + interval - 1) / interval).max(1) as u32;
     let cols: u32 = 10;
     let rows: u32 = count.div_ceil(cols);
-    const TILE_W: u32 = 160;
-    const TILE_H: u32 = 90;
+
+    // ★ BUG-784：单格尺寸**按素材方向推出**，不再常量 160×90。
+    // 竖版（1152×2048）⇒ 90×160，横版（1920×1080）⇒ 160×90：格子里画面占满，
+    // 不拉伸也不留无用的黑边（用户：「这是纵向视频」，预览却按 16:9 呈现）。
+    // ffprobe 是可依赖（BUG-573）；缺失/失败时退回 16:9 常量，并由下面的
+    // decrease + pad 兜底 —— **降级也绝不允许变形**。
+    let probed = match resolve_ffprobe_path(&st.store.data_dir()) {
+        Some(fpp) => ffprobe_format(&fpp, &src).await,
+        None => None,
+    };
+    let (tile_w, tile_h) = probed
+        .as_ref()
+        .and_then(|v| {
+            sprite_tile_dims(
+                v.get("width").and_then(|x| x.as_i64()).unwrap_or(0),
+                v.get("height").and_then(|x| x.as_i64()).unwrap_or(0),
+            )
+        })
+        .unwrap_or((160, 90));
 
     // 落 `.part` 再 rename：并发/中途死掉都不留半张图冒充成品
     let part = dir.join(format!("{key}.{}.part", uuid::Uuid::new_v4()));
@@ -6130,8 +6186,17 @@ async fn ensure_sprite_manifest(
         "error",
         "-i",
         &src.to_string_lossy(),
+        // BUG-784：**不许强制拉伸**（旧 `scale=160:90` 把竖版横向放大 3.16 倍）。
+        // `force_original_aspect_ratio=decrease` + `pad` 是 orig-cms-ee 已落地的解法
+        // （`internal/features/media/ffmpeg/sprite.go`）：宽高比由源决定时不产生任何
+        // 缩放畸变；与源不一致（旋转元数据 / 探针缺失）时居中留黑边，也不拉伸。
         "-vf",
-        &format!("fps=1/{interval},scale={TILE_W}:{TILE_H},tile={cols}x{cols}"),
+        &format!(
+            "fps=1/{interval},\
+             scale={tile_w}:{tile_h}:force_original_aspect_ratio=decrease,\
+             pad={tile_w}:{tile_h}:(ow-iw)/2:(oh-ih)/2:color=black,\
+             tile={cols}x{cols}"
+        ),
         "-frames:v",
         "1",
         "-q:v",
@@ -6185,8 +6250,8 @@ async fn ensure_sprite_manifest(
         cols,
         rows,
         count,
-        tile_w: TILE_W,
-        tile_h: TILE_H,
+        tile_w,
+        tile_h,
         duration,
     };
     tokio::fs::write(&json, serde_json::to_string(&manifest).unwrap_or_default())
@@ -6227,7 +6292,7 @@ async fn media_item_sprite_jpg(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
     let dir = sprite_dir(&st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), id);
-    let jpg = dir.join(format!("{key}.jpg"));
+    let (jpg, _) = sprite_files(&dir, &key);
     let bytes = tokio::fs::read(&jpg)
         .await
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
@@ -11133,6 +11198,27 @@ mod tests {
         );
         // 3) 双缺 → None（此时才轮到 501 的可行动指引）
         assert_eq!(app_bin_dir(None, None), None);
+    }
+
+    use super::sprite_tile_dims;
+
+    /// BUG-784：单格尺寸随源宽高比 —— 竖版 5:9 落到 90×160，横版 16:9 落到 160×90，
+    /// 方形 160×160；不可用输入返回 None（调用方退 16:9 常量 + decrease/pad 兜底）。
+    /// 这条单测钉的是「tile 不再常量」这个根因，改回常量必 FAIL。
+    #[test]
+    fn sprite_tile_dims_follow_source_aspect() {
+        assert_eq!(sprite_tile_dims(1152, 2048), Some((90, 160)));
+        assert_eq!(sprite_tile_dims(1920, 1080), Some((160, 90)));
+        assert_eq!(sprite_tile_dims(1000, 1000), Some((160, 160)));
+        assert_eq!(sprite_tile_dims(0, 1080), None);
+        assert_eq!(sprite_tile_dims(1920, -1), None);
+        // 长边恒为 160，且不会出现 0/奇数
+        for (w, h) in [(1080, 1920), (3840, 2160), (720, 1280), (4, 3)] {
+            let (tw, th) = sprite_tile_dims(w, h).expect("dims");
+            assert_eq!(tw.max(th), 160, "{w}x{h} => {tw}x{th}");
+            assert_eq!(tw % 2, 0);
+            assert_eq!(th % 2, 0);
+        }
     }
 
     /// BUG-573：`extract_format` 钉 ffprobe 真实输出形态——字符串化数字

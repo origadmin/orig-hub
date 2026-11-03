@@ -1600,17 +1600,10 @@ export function SeriesDetail(props: {
    */
   const focusPosterItem = cur ? episodePosterItem(cur) : null
   const focusPosterSrc = focusPosterItem != null ? mediaItemUrl(focusPosterItem) : null
-  const focusPosterShape = useImageShape(focusPosterSrc ?? undefined)
 
-  /** 预览框宽高比：以**抽帧的实际像素**为准；抽帧未就绪时按海报方向估
-      （竖版海报 ⇒ 9:16，其余 16:9）。框高恒定 300 ⇒ 宽 = 300 × 比例。 */
-  const focusAspect = focusPosterSrc
-    ? Math.min(2.4, Math.max(0.4, focusPosterShape.ratio))
-    : focusProbe
-      ? focusProbe.w / focusProbe.h
-      : focusPortrait
-        ? 9 / 16
-        : 16 / 9
+  /* ★ BUG-782：预览框尺寸不再由素材方向推导 —— 框按竖版（9:16）定尺，横版在框内
+     居中留边（判据见 JSX 处）。原先的 `focusAspect`（海报/抽帧/方向三路推导）随之
+     下线：它让框随素材忽宽忽窄，与「按纵向视频固定大小」直接冲突。 */
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -2890,7 +2883,7 @@ export function SeriesDetail(props: {
                      原实现 `self-start` 把框钉在列顶，列高由右侧（动作条 + 本集介绍）
                      撑起来 ⇒ 框下方留一大片空卡片底色（实测 1220 宽截图里框占
                      y=55..130、列到 y=290）。判据：框的中心与左列中心相差 ≤ 2px。 */
-                  className="relative shrink-0 self-center overflow-hidden rounded-lg border border-border-subtle bg-surface-2"
+                  className="relative shrink-0 self-center overflow-hidden rounded-lg border border-border-subtle bg-black"
                   /* BUG-629（用户 2026-10-31 第 3 条）：「视频图太大了,应该占右栏1/3大小
                      就够了」。上一版（BUG-622 修「看不清」）用固定 300px 高度推宽度，
                      在窄窗口下右栏整宽都给了这张图，标题被挤成「为…」——
@@ -2900,9 +2893,16 @@ export function SeriesDetail(props: {
                      · 300px 对应的宽是**高度上限**：竖向素材不会因为右栏变宽而长成
                        一屏高（`aspect-ratio` 由抽帧真实比例决定，`object-contain`
                        保证不裁切画面）。 */
+                  /* ★ BUG-782（用户 2026-11-04 第 1 条）：「框的大小按照纵向视频固定大小,
+                     横向视频居中位置放置」。上一版宽度与宽高比都跟着素材走
+                     （`min(33.333%, 300 × 画面宽高比)` + `aspectRatio: 画面宽高比`）⇒
+                     切竖版/横版分集时框忽窄忽宽，右栏节奏跟着跳。
+                     现在**框是定尺**：按竖版（9:16）定宽 = 300px 高预算对应的宽 ≈169px，
+                     再由右栏 33.3% 上限钳制；横版素材由 `object-contain` 在框内**居中**
+                     留黑边（`bg-black`，画布留边是黑边，不是卡片底色）。 */
                   style={{
-                    width: `min(33.333%, ${Math.round(300 * focusAspect)}px)`,
-                    aspectRatio: String(focusAspect),
+                    width: `min(33.333%, ${Math.round(300 * (9 / 16))}px)`,
+                    aspectRatio: '9 / 16',
                   }}
                   data-testid="episode-preview-frame"
                 >
@@ -2946,7 +2946,11 @@ export function SeriesDetail(props: {
                   <button
                     type="button"
                     onClick={() => openPicker('episode', cur.id)}
-                    className="absolute inset-x-0 bottom-0 flex h-7 items-center justify-center gap-1 bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                    /* ★ BUG-782：原先是 `inset-x-0 bottom-0` 的全宽直角黑条 —— 它把框的
+                       下圆角整段吃掉，框底看起来是方的（用户：「底部圆角有问题,可能是
+                       背景色」）。现在内缩 4px 并自带圆角（与右上角「清除主图」同一形态），
+                       框的四个圆角全部可见。 */
+                    className="absolute inset-x-1 bottom-1 flex h-7 items-center justify-center gap-1 rounded bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
                     title={t('media.episode.pickPosterHint')}
                     aria-label={t('media.episode.pickPoster')}
                     data-testid="episode-poster-pick"
