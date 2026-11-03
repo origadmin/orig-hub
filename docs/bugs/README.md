@@ -785,3 +785,11 @@
 | BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | fixed | shell |
 | BUG-761 | 架构债：转码作业落在 orig-tg 内违反 BUG-600 定稿（越界/命名摇摆/重复治理/易失队列） | open | engine |
 | BUG-762 | 「可直接播放」词越权：芯片只知字节在盘，冒充播放能力（词改「已缓存」） | fixed | shell |
+| BUG-763 | 转码子系统以轮询端点 GET /jobs + GET /queue 违反 data-refresh A/B 裁定（重复请求） | open | shell+engine |
+| BUG-764 | 格式转换绕过插件路径：orig-tg 自建轮询端点+独立面板+自管队列，未走 §1.6 插件数据供给与共享行渲染 | open | engine+shell |
+| BUG-765 | 收集规则行 +N 徽标与 hover 动作层重叠（徽标未让位） | open | shell |
+| BUG-766 | 入库编号三方案缺失（追加/从1覆盖/自定义起始号）＋第二季归属与弹窗编号区评估 | open | engine+shell |
+| BUG-767 | 订阅分组被收集规则推出视口（左栏改两段式：规则自滚、分组底部占位） | open | shell |
+| BUG-768 | 样式统一化未完成：收集行缺缩略图/详情留白；**动作集按「面」分层**（入库面零播放、浏览面带播放） | open | shell |
+| BUG-769 | 链接卡片第 4 套缩略渲染并入 TgThumb；缺直接入库按钮（待接线） | open | shell |
+| BUG-770 | 底栏流水线三档状态被 BUG-746 连带撤除；恢复三档＋监控频道数/有无更新补充行 | open | shell |

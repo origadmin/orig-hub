@@ -341,49 +341,6 @@ function isPlayable(u: FeedItem): boolean {
   return u.type !== 'file' && u.type !== 'text'
 }
 
-/** 单条内容的类型全称（用户读的那个词，不缩写）。 */
-function mediaTypeWord(t: MediaType): string {
-  return t === 'photo'
-    ? '图片'
-    : t === 'video'
-      ? '视频'
-      : t === 'audio'
-        ? '音频'
-        : t === 'text'
-          ? '文字'
-          : '文件'
-}
-
-/** 相册构成里的单字（宽度只够一个汉字）。 */
-function mediaTypeGlyph(t: MediaType): string {
-  return t === 'photo' ? '图' : t === 'video' ? '视' : t === 'audio' ? '音' : t === 'text' ? '文' : '件'
-}
-
-/**
- * BUG-673：**内容单元**的类型标签。
- *
- * 搜索结果的一行代表一个内容单元（相册 or 单条），不是一条消息：
- * - 单条 ⇒ 全称（图片 / 视频 / 音频 / 文件），与用户既有读法一致；
- * - 相册 ⇒ 构成 + 条数（`图+视×6`、`图×4`）—— 相册 80% 是混排的，
- *   只报代表消息的类型等于给整组贴错标签（用户报的「左边显示图片，组里却有视频」）。
- *
- * 不缩写单条的原因：`图` 一个字在单条上下文里没有信息量，用户要的是「这是什么」；
- * 相册上下文里信息量在**构成**，所以那里才用单字拼。
- */
-function unitTypeLabel(item: FeedItem): string {
-  const types = Array.from(new Set((item.unitTypes ?? [item.type]).filter(Boolean))) as MediaType[]
-  const count = item.unitMessageIds?.length ?? 1
-  if (count <= 1) return mediaTypeWord(item.type)
-  return `${types.map(mediaTypeGlyph).join('+')}×${count}`
-}
-
-/** 相册标签的完整说明（title / 无障碍读法）。 */
-function unitTypeTitle(item: FeedItem): string {
-  const count = item.unitMessageIds?.length ?? 1
-  if (count <= 1) return mediaTypeWord(item.type)
-  const types = Array.from(new Set((item.unitTypes ?? []).filter(Boolean))) as MediaType[]
-  return `相册 ${count} 项 · ${types.map(mediaTypeWord).join('+')}`
-}
 
 /**
  * 同型序列的准入判据（BUG-150）。
@@ -2874,8 +2831,10 @@ export function TgPanel(
         <>
       <aside className="flex w-72 shrink-0 flex-col border-r border-border-subtle bg-surface/30">
         {/*
-         * 单一滚动容器（设计 §2.1）：不许任何一节自己 max-h 限高 ——
-         * 「规则多了挤垮分组」要在结构上不可能发生（诉求②的结构性修法）。
+         * BUG-767（用户 2026-11-03，**推翻**原「单一滚动容器」设计）：左栏两段式——
+         * ① 收集规则独占剩余高度、列表自己滚；② 订阅分组 `shrink-0` 底部强制占位。
+         * 原设计（两节共用一个滚动容器）在规则变多时把订阅分组整体推出视口，
+         * 正是用户报的「不能被收集规则推出显示范围，滚动应该针对收集规则」。
          *
          * **左栏只有 2 节**（BUG-507，用户 2026-10-29 裁定「次TAB可以留2个」）：
          *   ① 收集规则（默认展开 = 每日第一眼）
@@ -2891,7 +2850,7 @@ export function TgPanel(
          */}
         <div className="min-h-0 flex-1 overflow-y-auto">
           {/* ===== ① 收集规则 · 我要监听的关键词（默认展开） ===== */}
-          <section id="tg-section-filter" className="border-b border-border-subtle/60">
+          <section id="tg-section-filter" className="flex min-h-0 flex-1 flex-col border-b border-border-subtle/60">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               {/*
                * BUG-101：折叠指示器此前是 10px 纯文本字符（读起来像装饰）且与标题共用
@@ -2957,7 +2916,7 @@ export function TgPanel(
               </Button>
             </div>
             {filterOpen && (
-              <div id="tg-filter-list-body" className="px-1.5 pb-1.5">
+              <div id="tg-filter-list-body" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
                 {/*
                  * BUG-329/439 收敛：新建筛选输入框收成「点 + 展开 / 再点 + 或 Esc 收起」
                  * 的行内形态，紧贴 + 所在节头下方，不再浮层遮挡内容。
@@ -3189,13 +3148,20 @@ export function TgPanel(
                                 <p className="truncate text-[12px] text-muted">“{f.keyword}”</p>
                               )}
                             </div>
-                            {/* +N 新命中徽标（TGM-04 新增；0 不渲染——同 BUG-329 徽标纪律） */}
+                            {/* +N 新命中徽标（TGM-04 新增；0 不渲染——同 BUG-329 徽标纪律）。
+                                BUG-765：hover/聚焦/当前项时动作层从右端盖进来，右端三枚
+                                徽标与按钮重叠（用户「+N 在光标进入时没有隐藏导致样式重叠」）
+                                ⇒ 徽标让位：动作层可见的三种情况下 opacity-0（占位不变）。 */}
                             {f.newHits && f.newHits > 0 ? (
                               <span
                                 data-testid="tg-filter-new-badge"
                                 data-count={f.newHits}
                                 title={t('tg.filterNewBadge', { n: f.newHits })}
-                                className="shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent"
+                                className={cn(
+                                  'shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent transition-opacity',
+                                  'group-hover:opacity-0 group-focus-within:opacity-0',
+                                  active && 'opacity-0',
+                                )}
                               >
                                 +{f.newHits}
                               </span>
@@ -3207,7 +3173,11 @@ export function TgPanel(
                             <span
                               data-testid="tg-filter-hits-count"
                               aria-hidden="true"
-                              className="shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] tabular-nums text-fg-mid"
+                              className={cn(
+                                'shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] tabular-nums text-fg-mid transition-opacity',
+                                'group-hover:opacity-0 group-focus-within:opacity-0',
+                                active && 'opacity-0',
+                              )}
                             >
                               {t('tg.filterHits', { n: f.hits })}
                             </span>
@@ -3219,7 +3189,11 @@ export function TgPanel(
                               <span
                                 data-testid="tg-filter-done-badge"
                                 title={t('tg.filterDoneHint')}
-                                className="shrink-0 rounded-md border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted"
+                                className={cn(
+                                  'shrink-0 rounded-md border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted transition-opacity',
+                                  'group-hover:opacity-0 group-focus-within:opacity-0',
+                                  active && 'opacity-0',
+                                )}
                               >
                                 {t('tg.filterDoneBadge')}
                               </span>
@@ -3329,8 +3303,11 @@ export function TgPanel(
               </div>
             )}
           </section>
-          {/* ===== ② 订阅分组 → 频道（默认折叠 = 优先级表达） ===== */}
-          <section id="tg-section-channels">
+        </div>
+        {/* ===== ② 订阅分组 → 频道（默认折叠 = 优先级表达）=====
+            BUG-767：本节 shrink-0 恒在底部可见（不被 ① 推出视口）；
+            组列表通常很少，超长时自己限高滚动。 */}
+        <section id="tg-section-channels" className="shrink-0">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               <button
                 type="button"
@@ -3376,7 +3353,7 @@ export function TgPanel(
               </Button>
             </div>
             {channelOpen && (
-              <div id="tg-channel-list" className="p-1.5">
+              <div id="tg-channel-list" className="max-h-64 overflow-y-auto p-1.5">
                 {groupSections.map((sec) => {
                   const active = groupMode === sec.key
                   return (
@@ -3407,7 +3384,6 @@ export function TgPanel(
               （用户 2026-11-02 复报「监控频道 又出现回退. 右上角(✅), 现在又回退到次栏列表了」）。
               左栏恒 2 节：① 收集规则 ② 订阅分组 → 频道。监控面板由 root 标题右槽
               （`ContextBar` 的 `tg-monitor-menu`）打开，portal 到 body —— 见本文件下方。 */}
-        </div>
       </aside>
 
       {/*
@@ -3516,14 +3492,6 @@ export function TgPanel(
                             <span className="w-6 shrink-0 text-center text-[12px] text-muted">
                               {open ? '▾' : '▸'}
                             </span>
-                            <span
-                              className="w-14 shrink-0 text-center text-[11px] text-muted"
-                              title={unitTypeTitle(item)}
-                              data-testid="tg-hit-unit-type"
-                              data-unit-count={item.unitMessageIds?.length ?? 1}
-                            >
-                              {unitTypeLabel(item)}
-                            </span>
                             {/* ★ BUG-735：行内**先给内容**再给文字。
                                 用户原话「缺内容浏览(只有一个,无法确认详细内容)」——
                                 此前这一行只有类型词 + 标题，确认内容必须一条条展开，
@@ -3561,10 +3529,17 @@ export function TgPanel(
                                 onDownload={onBubbleDownload}
                                 onCacheIngest={onBubbleCacheIngest}
                                 onOpenDownloaded={onBubbleOpen}
-                                onPreview={onBubblePreview}
                                 onOpenLink={onBubbleOpenLink}
                                 /* BUG-727：详情独占一行 ⇒ 满宽；并把「从哪个频道来」
-                                   交给元信息行（分组头一滚就看不见了）。 */
+                                   交给元信息行（分组头一滚就看不见了）。
+                                   BUG-768（复评）：**查询命中 = 入库面** —— 这里的内容
+                                   是「待入库候选」，动作只有「入库」；出现播放＝与入库
+                                   功能冲突（用户原话「筛选入库不存在播放」）。
+                                   ⇒ `surface="ingest"`：零播放；缩略图点开只开灯箱
+                                   「看内容」（BUG-667 同向）。
+                                   ⚠ 浏览面（频道内容流）**照旧带播放** —— 那里的播放
+                                   符合逻辑和设计，两者不可混为一谈。 */
+                                surface="ingest"
                                 full
                                 sourceLabel={item.channelTitle}
                               />
@@ -3574,12 +3549,11 @@ export function TgPanel(
                                * 上一轮的处理是错的：把它从「右下角无条件出现」改成「未落盘时
                                * 出现在气泡左下」，等于承认「可以有一条在线播放」。用户原话
                                * 「播放是错误，在线播放是更大的错误」—— 方向是**没有**，不是
-                               * 「更窄的条件」。而且 `isPlayable` 只排除 `file`，图片也会通过
-                               * ⇒ 按钮写着「播放」、点进去是看图，文案与行为不一致。
+                               * 「更窄的条件」。
                                *
-                               * 现在的规则：展开态里气泡是**唯一**的动作源 ——
-                               *   已落盘 → 气泡内「播放」；未落盘 → 气泡内「缓存入库」。
-                               * 搜索结果不承载播放。要看内容就先入库，再在气泡/媒体库里播。
+                               * BUG-768（复评）：**只对入库面成立** —— 查询命中展开态里
+                               * 气泡是**唯一**的动作源：未落盘 →「缓存入库」，
+                               * 已落盘 → 状态徽标。想播就去媒体库。
                                */}
                             </div>
                           ) : null}
@@ -3878,8 +3852,10 @@ export function TgPanel(
                         onDownload={onBubbleDownload}
                         onCacheIngest={onBubbleCacheIngest}
                         onOpenDownloaded={onBubbleOpen}
-                        onPreview={onBubblePreview}
                         onOpenLink={onBubbleOpenLink}
+                        /* 浏览面（频道内容流）：播放是**正常动作** —— 用户在这里
+                           看内容，播放符合逻辑和设计（BUG-768 复评）。 */
+                        onPreview={onBubblePreview}
                       />
                     ) : (
                       <AlbumBubble
@@ -3913,6 +3889,7 @@ export function TgPanel(
                         onDownload={onAlbumDownload}
                         onCacheIngest={onAlbumCacheIngest}
                         onCancel={onAlbumCancel}
+                        /* 浏览面：相册点封面/瓦片 = 进入组内浏览（内置播放器）。 */
                         onPreview={onAlbumPreview}
                       />
                     ),
@@ -4086,12 +4063,16 @@ const LinkEmbeds = memo(function LinkEmbeds({
             data-origin="link"
             className="flex gap-2 rounded-lg border border-border-subtle bg-surface-2/60 p-2"
           >
+            {/* ★ BUG-769：第 4 套缩略写法（h-16 w-24 裸 img）并入唯一原语 TgThumb
+                （图 1:1 / 视频 16:9 / ▶ 角标），点开即放大。直接入库按钮待
+                BUG-769 评估确认接线方式后补（见该档评估节）。 */}
             {p.hasThumb ? (
-              <img
-                src={tgThumbUrl(p.chatId, p.messageId)}
-                alt=""
-                loading="lazy"
-                className="h-16 w-24 shrink-0 rounded object-cover"
+              <TgThumb
+                channelId={p.chatId}
+                messageId={p.messageId}
+                type={p.item.type ?? ''}
+                size="row"
+                alt={title}
               />
             ) : null}
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -4158,7 +4139,27 @@ const MessageBubble = memo(function MessageBubble(props: {
   /** BUG-484：缓存入库（缺省不渲染 —— 不给点不动的入口） */
   onCacheIngest?: (item: FeedItem) => void
   onOpenDownloaded: (item: FeedItem) => void
-  onPreview: (item: FeedItem) => void
+  /**
+   * ★ BUG-768（用户 2026-11-03 复评：**「全删播放是基础逻辑混淆的实现」**）：
+   * 打开**哪个面** —— TG 面板里同一条内容有两种语义面，**动作集不同**：
+   *
+   * - `browse`（默认）：**浏览面** —— 频道内容流。用户在这里「看内容」，
+   *   播放**符合逻辑和设计**（用户原话），保留播放入口。
+   * - `ingest`：**入库面** —— 查询/收集规则命中的**待入库候选**。这里的动作
+   *   只有「入库」，出现播放＝**功能冲突**（用户原话「筛选入库不存在播放，
+   *   两者功能冲突」）。⇒ 零播放；缩略图点开只开灯箱「看内容」，不给播放。
+   *
+   * 此前把浏览面的播放也一起撤了（＝"全删播放"），是把两个面混成一件事 ⇒ 用户驳回。
+   * 判据：**先问「这条在哪个面」，再决定给什么动作**。
+   */
+  surface?: 'browse' | 'ingest'
+  /**
+   * 打开内置播放器（浏览面才用；入库面不渲染播放 ⇒ 不传）。
+   *
+   * BUG-139：「打开」这个动词在本面板必须只有**一种**含义 —— 主入口统一走内置
+   * 播放器（`onPreview` → openViewer，带解码健康提示 BUG-034、倍速与连播 BUG-137）。
+   */
+  onPreview?: (item: FeedItem) => void
   /** BUG-544-B：链接卡片「在应用内打开」——切频道 + 定位该消息。 */
   onOpenLink?: (chatId: number, messageId: number) => void
   /**
@@ -4186,8 +4187,9 @@ const MessageBubble = memo(function MessageBubble(props: {
     onDownload,
     onCacheIngest,
     onOpenDownloaded,
-    onPreview,
     onOpenLink,
+    surface = 'browse',
+    onPreview,
     full = false,
     sourceLabel,
   } = props
@@ -4254,7 +4256,16 @@ const MessageBubble = memo(function MessageBubble(props: {
         给了就是「点了必然失败」的死按钮（BUG-324 纪律：不给点不动的入口）。
       */}
       {m.type === 'text' ? null : downloadedPath || m.downloaded ? (
-        m.type === 'file' ? (
+        /* ★ BUG-768（用户 2026-11-03 复评：「基础逻辑错误,筛选入库不存在播放,两者功能
+           冲突. 浏览也带播放符合逻辑和设计. 全删播放是基础逻辑混淆的实现.」）：
+           **动作集由「面」决定，不是由「类型」决定。**
+           - 入库面（`surface==='ingest'`）：已入库只给状态徽标，**零播放** ——
+             这里的内容是「待入库候选」，出现播放＝与入库功能冲突。
+           - 浏览面（`surface==='browse'`）：已入库给「播放」（用户在这里看内容，
+             播放符合逻辑）+ 次要的系统打开文字链（BUG-139）。
+           `file` 没有内置呈现（MediaViewer 对 file 返回 none）⇒ 系统打开是它的唯一
+           动作，所以仍是按钮，但同样显式命名，不留「播放一个 zip」的歧义。 */
+        surface === 'ingest' ? null : m.type === 'file' ? (
           <Button
             variant="secondary"
             size="sm"
@@ -4273,7 +4284,7 @@ const MessageBubble = memo(function MessageBubble(props: {
               size="sm"
               className="h-7 px-2.5 text-[12px]"
               data-testid="bubble-open"
-              onClick={() => onPreview(m)}
+              onClick={() => onPreview?.(m)}
             >
               {t('tg.play')}
             </Button>
@@ -4341,7 +4352,7 @@ const MessageBubble = memo(function MessageBubble(props: {
         className={cn(
           'rounded-2xl rounded-tl-md border bg-surface p-2.5 shadow-sm',
           /* BUG-727：展开详情独占一行，不需要聊天流那 12% 的呼吸位 */
-          full ? 'w-full max-w-full' : 'max-w-[88%]',
+          full ? 'w-fit max-w-full' : 'max-w-[88%]',
           // BUG-305：定位高亮只做「描边」一层 —— 不改布局、不抢内容的戏
           highlighted ? 'border-accent ring-2 ring-accent/70' : 'border-border-subtle',
         )}
@@ -4355,33 +4366,36 @@ const MessageBubble = memo(function MessageBubble(props: {
              等高裁切。h-full 链在无确定高度时回退固有比例（实测 160 宽图
              撑到 284px），所以子块高度必须由 flex 布局给出，不靠 height:100%。 */
           <div className="flex gap-2.5">
-            <div className="flex w-40 shrink-0 flex-col self-stretch">
-            {m.type === 'photo' && (
-              /* BUG-359：图片块只做预览；缓存入口在下方操作行（与视频同构的一处），
-                 不再往图上压一个黑框按钮 —— 同一动作两个入口就是「不清楚用途」的来源。 */
-              <PhotoBlock item={m} onPreview={() => onPreview(m)} compact />
-            )}
-            {m.type === 'video' && (
-              <VideoBlock
-                item={m}
-                downloaded={cached}
-                downloading={caching || queued}
-                onDownload={() => onDownload(m)}
-                onOpen={() => onPreview(m)}
-                compact
-              />
-            )}
-            {(m.type === 'audio' || m.type === 'file') && (
-              /* 2026-10-23 复报（BUG-383 追节）：file/audio 并入左右框架 ——
-                 左列图标块与图列同尺寸（w-40 h-32），消除「📄 行式横条」
-                 与左右条并存的突兀感。文件名/大小/动作在右列，与 photo/video
-                 同一套 meta 行（不各写一套）。
-                 2026-10-23 二报：flex-1 + min-h-32 等高拉伸（见上）。 */
-              <div className="flex min-h-32 flex-1 items-center justify-center rounded-lg bg-surface-2 text-2xl">
-                {m.type === 'audio' ? '🎵' : '📄'}
-              </div>
-            )}
-          </div>
+            <div className="flex shrink-0 flex-col self-stretch justify-center">
+              {m.type === 'photo' && (
+                <TgThumb
+                  channelId={m.chatId}
+                  messageId={m.messageId}
+                  type="photo"
+                  size="detail"
+                  alt={m.caption || undefined}
+                  /* BUG-768（复评）：浏览面点缩略图 = 进播放器看图；入库面不注入
+                     ⇒ 点开只开灯箱「看内容」（入库面零播放）。 */
+                  onActivate={surface === 'ingest' ? undefined : () => onPreview?.(m)}
+                />
+              )}
+              {m.type === 'video' && (
+                /* 同上：浏览面进播放器；入库面只开灯箱看封面（BUG-667/768 同向）。 */
+                <TgThumb
+                  channelId={m.chatId}
+                  messageId={m.messageId}
+                  type="video"
+                  size="detail"
+                  alt={m.caption || undefined}
+                  onActivate={surface === 'ingest' ? undefined : () => onPreview?.(m)}
+                />
+              )}
+              {(m.type === 'audio' || m.type === 'file') && (
+                <div className="flex h-40 w-40 items-center justify-center rounded-lg bg-surface-2 text-2xl">
+                  {m.type === 'audio' ? '🎵' : '📄'}
+                </div>
+              )}
+            </div>
             <div className="flex min-w-0 flex-1 flex-col">
               {m.caption && (
                 <p className="whitespace-pre-wrap break-words text-[13px] leading-snug text-fg-strong">
@@ -4394,18 +4408,6 @@ const MessageBubble = memo(function MessageBubble(props: {
           </div>
         ) : (
           <>
-            {m.type === 'photo' && (
-              <PhotoBlock item={m} onPreview={() => onPreview(m)} />
-            )}
-            {m.type === 'video' && (
-              <VideoBlock
-                item={m}
-                downloaded={cached}
-                downloading={caching || queued}
-                onDownload={() => onDownload(m)}
-                onOpen={() => onPreview(m)}
-              />
-            )}
             {m.caption && m.type !== 'audio' && m.type !== 'file' && (
               <p className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-snug text-fg-strong">
                 {m.caption}
@@ -4871,7 +4873,6 @@ const AlbumBubble = memo(function AlbumBubble(props: {
   onCacheIngest?: (items: FeedItem[]) => void
   /** 取消整组缓存（进行中时操作行显示「取消」） */
   onCancel?: (items: FeedItem[]) => void
-  onPreview: (index: number, items: FeedItem[]) => void
   /**
    * 是否已展开（2026-10-22 用户第 3 点）。
    *
@@ -4888,6 +4889,14 @@ const AlbumBubble = memo(function AlbumBubble(props: {
    * 旧行为，否则「能渲染的按钮做不了它承诺的事」——BUG-324 复报的死按钮。
    */
   onToggleExpand?: () => void
+  /**
+   * ★ BUG-768（用户 2026-11-03 复评：「浏览也带播放符合逻辑和设计. 全删播放是基础
+   * 逻辑混淆的实现.」）：**浏览面**的相册 —— 点封面/瓦片 = 从该格进入组内浏览
+   * （`onPreview(index, items)`，走内置播放器，带解码健康提示 BUG-034、倍速与连播
+   * BUG-137）。相册只在**频道内容流**（浏览面）出现，因此这里带播放是符合逻辑的；
+   * 入库面（查询/收集规则命中）不渲染相册，也就没有这一路。
+   */
+  onPreview?: (index: number, items: FeedItem[]) => void
 }) {
   const {
     items,
@@ -4898,13 +4907,19 @@ const AlbumBubble = memo(function AlbumBubble(props: {
     onDownload,
     onCacheIngest,
     onCancel,
-    onPreview,
     expanded = false,
     onToggleExpand,
+    onPreview,
   } = props
   const { t, language } = useTranslation()
   /** 入口文案按当前语言取（BUG-484 定稿「缓存入库」，内联双语文案） */
   const zh = language !== 'en-US'
+  /*
+   * ★ BUG-768（复评）：**浏览面带播放**。相册封面/宫格点击 → 从该格进入组内浏览
+   * （`onPreview(index, items)`，内置播放器），这是浏览面的正常动作。
+   * 此前一轮把它改成灯箱（"零播放"）是**误判** —— 把「入库面不播放」错误地
+   * 推广到浏览面，＝基础逻辑混淆（用户原话）。
+   */
   /* BUG-352：完成判据只有一条 —— **全部条目都有字节**。此前按组构成分叉
      （纯图组改判「图片是否已入库」），那是因为图片当时不落盘；现在图片与视频同样
      落盘，分叉就成了两套互斥的「完成」定义（同一组可以按一个口径算完成、按另一个
@@ -4979,7 +4994,7 @@ const AlbumBubble = memo(function AlbumBubble(props: {
          * 「展开后变成上下了，需要重新设计」。
          *
          * 新形态（折叠/展开同一框架，与 MessageBubble 单条同构）：
-         *  - 左列 w-40 h-32 封面（与单条 PhotoBlock compact 同尺寸）：
+         *  - 左列 w-40 h-32 封面（与单条缩略图同尺寸）：
          *    多样本点击 = 展开/收起 toggle（底条文案随之切换，收起入口
          *    从 11px 状态行小字变为封面通栏底条 + 状态行 ⌃ 按钮两处）；
          *    单样本（不可折叠）点击 = 看大图，testid 另起 album-cover-single，
@@ -5038,7 +5053,7 @@ const AlbumBubble = memo(function AlbumBubble(props: {
                  点击 = 看大图；testid 不带 album-cover（A5：单条不折叠）。 */
               <button
                 type="button"
-                onClick={() => onPreview(0, items)}
+                onClick={() => onPreview?.(0, items)}
                 data-testid="album-cover-single"
                 data-count={items.length}
                 data-chat-id={cover.chatId}
@@ -5108,7 +5123,7 @@ const AlbumBubble = memo(function AlbumBubble(props: {
                 <button
                   key={it.key}
                   type="button"
-                  onClick={() => onPreview(i, items)}
+                  onClick={() => onPreview?.(i, items)}
                   data-testid={`tg-album-tile-${i}`}
                   data-message-id={it.messageId}
                   /* BUG-305：瓦片也带消息 key —— 相册内单条消息同样是定位锚点 */
@@ -5219,7 +5234,9 @@ const AlbumBubble = memo(function AlbumBubble(props: {
           ) : (
             /* BUG-185：完成态**不得落 null** —— 此前整行消失，用户无法区分
                「已完成」与「这个页面不支持缓存」。给明确标识 + 可点击出口，
-               与单条完成后的「播放」按钮对称。 */
+               与单条完成后的「播放」按钮对称。
+               BUG-768（复评）：相册只在**浏览面**出现 ⇒ 完成态给「播放」出口是
+               符合逻辑的（此前一轮误删，属回归，BUG-185 的验收证据依赖它）。 */
             <div className="ml-auto flex items-center gap-2">
               <span className="text-[12px] text-success" data-testid="album-done">
                 {t('tg.downloaded')}
@@ -5228,7 +5245,7 @@ const AlbumBubble = memo(function AlbumBubble(props: {
                 variant="outline"
                 size="sm"
                 className="h-6 px-2 text-[12px]"
-                onClick={() => onPreview(0, items)}
+                onClick={() => onPreview?.(0, items)}
                 data-testid="album-open"
               >
                 {t('tg.play')}
@@ -5262,180 +5279,5 @@ const AlbumBubble = memo(function AlbumBubble(props: {
   a.progress?.itemBytesTotal === b.progress?.itemBytesTotal,
 )
 
-/** 图片块：列表用轻量缩略图（自然比例不裁切），点击弹遮罩看原图 */
-/**
- * 图片块：**只做预览**（BUG-359）。
- *
- * 图片与视频是**两条互不相干的分支**（2026-10-21 用户裁定）：
- * - **剧集线（EP）**：图片永不进入（BUG-044 的触发器硬门）——「图片不入剧集」的
- *   全部含义到此为止，它**不**推导出「不下载」；
- * - **展示线**：图片必须能展示，而可靠展示依赖**本地字节**：未落盘时只能靠 `/raw`
- *   现场代理 TG，链路一断整库图片全瞎。所以图片同样要缓存，只是不参与成剧。
- *
- * 历史包袱：BUG-049 曾把「不入剧集」误扩成「不缓存」，气泡只剩预览、没有任何动作；
- * 引擎侧已由 BUG-352 改正（图片照常落盘）。入口补在**气泡操作行**（与视频同构，
- * 见 `MessageBubble` 尾部那一行）—— 不在图上再压一个黑框按钮：同一个动作两个入口、
- * 其中一个是压在内容上的半透明黑片，正是 BUG-359 用户报的「有黑框，不清楚用途」。
- */
-function PhotoBlock(props: {
-  item: FeedItem
-  onPreview: () => void
-  /** BUG-383：左右布局的缩略图列（固定高裁切，非全宽大图）。 */
-  compact?: boolean
-}) {
-  const { item, onPreview, compact = false } = props
-  const [err, setErr] = useState(false)
-  if (err) {
-    return (
-      <button
-        type="button"
-        onClick={onPreview}
-        className={cn(
-          'flex w-full items-center justify-center rounded-lg bg-surface-2 text-[12px] text-muted',
-          // 2026-10-23 二报：flex-1 + min-h-32 —— 左列 flex-col 下的等高拉伸
-          compact ? 'min-h-32 flex-1' : 'h-28',
-        )}
-      >
-        <PhotoPlaceholder />
-      </button>
-    )
-  }
-  return (
-    <div className={cn('relative', compact && 'min-h-32 flex-1')}>
-      <button
-        type="button"
-        onClick={onPreview}
-        /* 2026-10-23 二报：absolute 铺满根块（根块高度由 flex 布局给出）——
-           img 不参与高度计算，从根上杜绝「图片固有比例撑高卡片」。 */
-        className={cn(
-          'overflow-hidden rounded-lg bg-surface-2',
-          compact ? 'absolute inset-0' : 'block w-full',
-        )}
-        data-testid="tg-photo-preview"
-        data-message-id={item.messageId}
-      >
-        <img
-          src={tgThumbUrl(item.chatId, item.messageId)}
-          alt={item.caption || ''}
-          loading="lazy"
-          onError={() => setErr(true)}
-          className={cn(
-            compact ? 'h-full w-full object-contain' : 'mx-auto h-auto max-h-[60vh] w-auto max-w-full object-contain',
-          )}
-        />
-      </button>
-    </div>
-  )
-}
 
-/**
- * 视频块（v0.4.1 缓存三态）：
- * - 未缓存 / 缓存中：海报 + ⬇ 或转圈，点击 = **立刻打开全局播放器**（在线流）+ 后台开始缓存；
- * - 已缓存：海报 + ▶，点击 = 打开全局播放器（本地流，失败自动降级在线流）；
- * - 右下角时长徽标（区分预览片段与完整视频）。
- *
- * ★ BUG-490（用户 2026-10-28）：「发现部分页面跳进播放还是老的播放样式……
- * 实现不统一，代码不简洁，问题错乱化，各种隐藏问题，核心设计原则都违反，
- * 没有这部分的统一规则吗？为什么会出现新旧两种实现都出现的问题？
- * TG 点击视频进入的是旧的播放样式。」
- *
- * 根因：本组件自己实现了一套**内联播放器** —— 原生 `<video controls autoPlay>` +
- * 自绘 `PlaybackSpeed` 浮层 + 自绘解码健康提示。它与 `MediaViewer` +
- * `media/VideoPlayer` 那套（自绘进度条/倍速/画中画/分段/连播/无字节态/重缓存）
- * 是两份独立实现，于是同一个「点视频」在媒体库与 TG 得到两种样式、两套能力：
- * TG 侧没有连播、没有分段、没有无字节态、没有统一快捷键，且原生控件的样式随
- * 浏览器而定。这正是「新旧两种实现都出现」的来源 —— **一个能力两处实现**。
- *
- * 统一规则（本条即规则本身）：**任何视频/音频的播放只有一个入口**
- * `store.openViewer` → `MediaViewer` → `media/VideoPlayer`。
- * 本组件只负责「一张可点的海报」，不再持有 `<video>`、不再持有播放状态、
- * 不再自绘任何播放控件。
- *
- * BUG-432「点视频 = 立刻播」因此仍然成立且更强：点一下就直接进入播放器并起播
- * （未缓存先播在线流），缓存同时在后台跑 —— 不再有「只转圈不出画面」的分支。
- * 也因此 BUG-383 的「内联播放时气泡切全宽」不再需要：播放器是整页覆盖层，
- * 气泡里的媒体块永远是缩略形态。
- */
-function VideoBlock(props: {
-  item: FeedItem
-  downloaded: boolean
-  downloading: boolean
-  onDownload: () => void
-  /** 打开全局播放器（`openPlayable` → `openViewer`）。唯一播放入口。 */
-  onOpen: () => void
-  /** BUG-383：左右布局的缩略图列（固定高裁切，非全宽大图）。 */
-  compact?: boolean
-}) {
-  const { item, downloaded, downloading, onDownload, onOpen, compact = false } = props
-  const { t } = useTranslation()
-  const [posterErr, setPosterErr] = useState(false)
-  const thumb = tgThumbUrl(item.chatId, item.messageId)
-  const dur = fmtDuration(item.duration)
 
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        // 先开播（在线流兜底），未缓存则同时入队缓存 —— 两件事并行，互不阻塞。
-        onOpen()
-        if (!downloaded && !downloading) onDownload()
-      }}
-      /* BUG-432 可观测化：`data-video-state` 是「点了到底有没有播」的唯一事实。 */
-      data-testid="tg-video-block"
-      data-video-state={downloaded ? 'local' : 'online'}
-      data-downloaded={downloaded ? 'true' : 'false'}
-      data-downloading={downloading ? 'true' : 'false'}
-      /* 2026-10-23 二报：compact 下 flex-1 + min-h-32（左列 flex-col 拉伸）；
-         海报 img absolute 铺满，不参与高度计算（防固有比例撑高卡片）。 */
-      className={cn(
-        'relative block w-full overflow-hidden rounded-lg bg-black',
-        compact ? 'min-h-32 flex-1' : 'aspect-video',
-      )}
-    >
-      {posterErr ? (
-        <span
-          className={cn(
-            'flex w-full items-center justify-center text-[12px] text-white/50',
-            compact ? 'absolute inset-0' : 'aspect-video',
-          )}
-        >
-          {t('tg.thumbUnavailable')}
-        </span>
-      ) : (
-        <img
-          src={thumb}
-          alt={item.caption || ''}
-          loading="lazy"
-          onError={() => setPosterErr(true)}
-          className={cn(
-            compact
-              ? 'absolute inset-0 h-full w-full object-contain'
-              : 'mx-auto h-auto max-h-[50vh] w-auto object-contain',
-          )}
-        />
-      )}
-      {dur && (
-        <span className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[12px] font-medium text-white">
-          {dur}
-        </span>
-      )}
-      <span className="absolute inset-0 flex items-center justify-center">
-        {downloading ? (
-          <span className="flex flex-col items-center gap-1.5">
-            <span className="h-8 w-8 animate-spin rounded-full border-2 border-white/80 border-t-transparent" />
-            <span className="text-[12px] text-white/90">{t('tg.caching')}</span>
-          </span>
-        ) : (
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 pl-0.5 text-lg text-white backdrop-blur-sm transition-transform hover:scale-105">
-            ▶
-          </span>
-        )}
-      </span>
-    </button>
-  )
-}
-
-function PhotoPlaceholder() {
-  const { t } = useTranslation()
-  return <span className="text-muted">{t('tg.thumbUnavailable')}</span>
-}

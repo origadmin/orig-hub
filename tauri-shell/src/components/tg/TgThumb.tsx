@@ -18,42 +18,64 @@ import { Lightbox } from '../media/Lightbox'
  * 不另造第二个放大浮层）。图片按 1:1、视频按 16:9 —— 视频是横向内容，
  * 塞进方格里就是「看不清」的根源。
  *
- * 尺寸档：`row`（行内，56px 高）/ `tile`（筛选成员，96px 高）。
+ * 尺寸档：`row`（行内，72px 高）/ `tile`（筛选成员，96px 高）/ `detail`（展开态，160px 高）。
  */
 export function TgThumb(props: {
   channelId: number | string
   messageId: number | string
   /** `photo` 走方片、`video` 走 16:9；其余（文件/文本）不渲染 */
   type: string
-  size?: 'row' | 'tile'
+  size?: 'row' | 'tile' | 'detail'
   /** 大图地址：默认与缩略图同一端点（TG 缩略图本身就是原图缩放，足够核对内容） */
   fullSrc?: string
   alt?: string
   className?: string
+  /**
+   * 点开行为（BUG-735 复报）：默认点开 = Lightbox 放大（照片 / 搜索·筛选里看内容）；
+   * 注入 `onActivate` 则走此回调（**视频在 feed / 详情里进播放器**）。外观与类型无关，
+   * 视频仅以 ▶ 角标区分，不再有单独的媒体组件或类型文本列。
+   */
+  onActivate?: () => void
 }) {
-  const { channelId, messageId, type, size = 'row', fullSrc, alt, className } = props
+  const { channelId, messageId, type, size = 'row', fullSrc, alt, className, onActivate } = props
   const [open, setOpen] = useState(false)
   if (type !== 'photo' && type !== 'video') return null
   const isVideo = type === 'video'
-  const box = size === 'tile' ? 'h-24' : 'h-14'
-  const width = isVideo ? 'w-40' : size === 'tile' ? 'w-24' : 'w-14'
+  /*
+   * ★ BUG-768（用户 2026-11-03 第 2 批第 2 条）：
+   * 「小图大小不一致,视频和图片显示方式有差异. 应该需要固定框大小,内容采用居中方式.」
+   *
+   * ⇒ **固定方框 + 内容居中**（`object-contain`）：框形只由档位决定（row/tile/detail），
+   * 与内容类型无关 —— 图与视频**同框**，16:9 的视频在方框里留边居中，类型只由 ▶ 角标表达。
+   * 此前是「图 1:1 / 视频 16:9」两套框形（同一行里图 72px、视频 128px 宽），
+   * 正是用户说的「大小不一致、显示方式有差异」。
+   */
+  const box =
+    size === 'tile' ? 'h-24 w-24' : size === 'detail' ? 'h-40 w-40' : 'h-[72px] w-[72px]'
   const src = tgThumbUrl(channelId, messageId)
   return (
     <>
       <button
         type="button"
         onClick={(e) => {
-          // 行本身可能是「展开这一条」的按钮 —— 点缩略图只放大，不展开、不跳走
+          // 行本身可能是「展开这一条」的按钮 —— 点缩略图只做自己的事，不展开、不跳走。
           e.stopPropagation()
+          // 注入 onActivate（视频→播放器）优先；否则 Lightbox 放大。
+          if (onActivate) {
+            onActivate()
+            return
+          }
           setOpen(true)
         }}
         title={alt}
         data-testid="tg-thumb"
         data-thumb-type={type}
         data-thumb-size={size}
-        className={`${box} ${width} relative shrink-0 overflow-hidden rounded border border-border-subtle/60 bg-surface-2 ${className ?? ''}`}
+        className={`${box} relative shrink-0 overflow-hidden rounded border border-border-subtle/60 bg-surface-2 ${className ?? ''}`}
       >
-        <img src={src} alt={alt ?? ''} loading="lazy" className="h-full w-full object-cover" />
+        {/* 固定框 + 内容居中（BUG-768）：`object-contain` 让 16:9 视频在方框里留边居中，
+            与方图同框 —— 图/视频外观一致，类型只由 ▶ 角标区分。 */}
+        <img src={src} alt={alt ?? ''} loading="lazy" className="h-full w-full object-contain" />
         {isVideo ? (
           <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[10px] text-white">
             ▶

@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
-import { enqueueCacheTask, listTgMonitorFilterMessages, tgThumbUrl } from '../api/tg'
+import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
 import { TgThumb } from './tg/TgThumb'
 import { t } from '../i18n'
 import { cn } from '../lib/utils'
@@ -489,6 +489,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
               null,
             )
             const totalSize = u.members.reduce((sum, m) => sum + (m.size ?? 0), 0)
+            // BUG-768：折叠行与查询命中行同一模板（缩略图先行）。封面取首个媒体成员
+            // （相册 caption 只落在一条成员上，可看的封面同理取首个图/视频）。
+            const thumbM = u.members.find((m) => m.type === 'photo' || m.type === 'video')
             // BUG-563：视频/音频时长。单条 = 该消息时长；相册 = 成员时长之和
             // （相册口径下「这组视频一共多长」是用户决策要看的信息）。
             const totalDuration = u.members.reduce((sum, m) => sum + (m.duration ?? 0), 0)
@@ -536,6 +539,18 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     ) : (
                       <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
                     )}
+                    {/* ★ BUG-768（用户「最大差异图-1有小图,图-2没有小图」）：查询行有缩略图、
+                        收集行没有 —— 折叠行补同一枚 TgThumb(row)。点缩略图只放大不展开
+                        （stopPropagation 在 TgThumb 内置），展开仍是点行主体。 */}
+                    {thumbM ? (
+                      <TgThumb
+                        channelId={thumbM.channelId}
+                        messageId={thumbM.messageId}
+                        type={thumbM.type ?? ''}
+                        size="row"
+                        alt={unitTitle(u)}
+                      />
+                    ) : null}
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13px] font-medium text-fg-strong">
                         {unitTitle(u)}
@@ -671,49 +686,59 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     </div>
                   ) : (
                     /* 单条就地预览（BUG-151 范式）：完整说明 + 文件名 + MIME +
-                       时长 + 缩略图。播放入口留在频道内容流与全局搜索（BUG-151
-                       范式在那两处已成范式，不在这里再开第三个播放入口）。 */
+                       时长 + 缩略图。
+                       ★ BUG-768（复评，用户 2026-11-03）：**本面板是入库面**
+                       （收集规则命中的待入库候选）—— 动作只有「入库」，
+                       出现播放＝与入库功能冲突（用户原话「筛选入库不存在播放，
+                       两者功能冲突」）。缩略图点开只开灯箱「看内容」（TgThumb 默认），
+                       不进播放器；**浏览面**（频道内容流）才带播放。 */
                     <div
                       className="mx-2 mb-2 rounded-md border border-border-subtle/60 bg-surface/40 p-2"
                       data-testid="tg-filter-hit-detail"
                     >
-                      {u.members[0].caption ? (
-                        <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid">
-                          {u.members[0].caption}
-                        </p>
-                      ) : null}
-                      {u.members[0].fileName ? (
-                        <p className="mt-1 break-all text-[12px] text-muted">
-                          {u.members[0].fileName}
-                          {u.members[0].mimeType ? ` · ${u.members[0].mimeType}` : ''}
-                        </p>
-                      ) : null}
-                      <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted">
-                        <span>{typeLabel(u.members[0].type)}</span>
-                        <span className="tabular-nums">{fmtSize(u.members[0].size)}</span>
-                        {u.members[0].duration ? (
-                          <span className="tabular-nums">{fmtDuration(u.members[0].duration)}</span>
-                        ) : null}
-                        {u.members[0].date != null ? (
-                          <span className="tabular-nums">{fmtTime(u.members[0].date)}</span>
-                        ) : null}
-                        {u.members[0].channelTitle ? (
-                          <span className="max-w-[50%] truncate">{u.members[0].channelTitle}</span>
-                        ) : null}
-                        {u.members[0].downloaded ? (
-                          <span className="text-success">{t('tg.downloaded')}</span>
-                        ) : (
-                          <span>{t('tg.bytesMissing')}</span>
-                        )}
-                      </p>
-                      {u.members[0].type === 'photo' || u.members[0].type === 'video' ? (
-                        <img
-                          src={tgThumbUrl(u.members[0].channelId, u.members[0].messageId)}
+                      {/* ★ BUG-768：详情与 MessageBubble 同一左右模板（图左文右）——
+                          此前图挂在整段文字下方、右侧大片留白（用户「中间大量留白,
+                          内容排版不合理」）。TgThumb 自守卫：非图/视频不渲染。 */}
+                      <div className="flex gap-2.5">
+                        <TgThumb
+                          channelId={u.members[0].channelId}
+                          messageId={u.members[0].messageId}
+                          type={u.members[0].type ?? ''}
+                          size="detail"
                           alt={hitTitle(u.members[0])}
-                          className="mt-1.5 max-h-48 rounded-md border border-border-subtle/60 object-contain"
-                          loading="lazy"
                         />
-                      ) : null}
+                        <div className="min-w-0 flex-1">
+                          {u.members[0].caption ? (
+                            <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid">
+                              {u.members[0].caption}
+                            </p>
+                          ) : null}
+                          {u.members[0].fileName ? (
+                            <p className="mt-1 break-all text-[12px] text-muted">
+                              {u.members[0].fileName}
+                              {u.members[0].mimeType ? ` · ${u.members[0].mimeType}` : ''}
+                            </p>
+                          ) : null}
+                          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted">
+                            <span>{typeLabel(u.members[0].type)}</span>
+                            <span className="tabular-nums">{fmtSize(u.members[0].size)}</span>
+                            {u.members[0].duration ? (
+                              <span className="tabular-nums">{fmtDuration(u.members[0].duration)}</span>
+                            ) : null}
+                            {u.members[0].date != null ? (
+                              <span className="tabular-nums">{fmtTime(u.members[0].date)}</span>
+                            ) : null}
+                            {u.members[0].channelTitle ? (
+                              <span className="max-w-[50%] truncate">{u.members[0].channelTitle}</span>
+                            ) : null}
+                            {u.members[0].downloaded ? (
+                              <span className="text-success">{t('tg.downloaded')}</span>
+                            ) : (
+                              <span>{t('tg.bytesMissing')}</span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   )
                 ) : null}
