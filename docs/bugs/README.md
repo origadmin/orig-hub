@@ -805,6 +805,6 @@
 | BUG-780 | ffmpeg 后台无限调起导致系统崩溃：transcode_slots 闸门只覆盖 persist=true 补完型，锚点直播流/雪碧图裸 spawn 无上限，叠加 BUG-122 解不动源反复触发 | fixed | engine |
 | BUG-781 | 播放页返回行右端常驻「已缓存」标签（红框区域禁止存在项目）：芯片改为仅 processing 渲染 | fixed | shell |
 | BUG-782 | 详情栏本集预览框底部圆角被「更换本集主图」黑条压断＋框尺寸随素材方向变（应定尺、横版居中） | fixed | shell |
-| BUG-783 | 「已缓存」说假话：字节在盘即标已缓存，实际播放卡顿；判据须含可直放性（推翻 BUG-762 结论） | open | engine+shell |
+| BUG-783 | 「已缓存」说假话：字节在盘即标已缓存，实际播放卡顿；判据须含可直放性（推翻 BUG-762 结论） | fixed | engine+shell |
 | BUG-784 | 进度条位置帧预览雪碧图竖版被压成 16:9（tile 写死 160×90 强制拉伸）；tile 改按素材宽高比推出 + 旧产物 v2 失效 | fixed | engine+shell |
 | BUG-785 | 编辑集号保存失败（资料库服务不可达/Failed to fetch）：引擎重启窗口内的一次网络失败即作废整次编辑；`request()` 加网络层重试 | fixed | shell |

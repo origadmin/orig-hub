@@ -1,0 +1,276 @@
+'use strict'
+/**
+ * BUG-783 验收（真实栈 + 真实浏览器）：**「已缓存」必须= 能直放**。
+ *
+ * 用户 2026-11-04 原话：
+ *   「播放视频时,"已缓存"这个状态存在绝对错误. 播放依然卡顿异常. 违反基础逻辑.
+ *     只有可以直接流畅播放的这才叫已缓存.」
+ *
+ * 根因（本轮实测）：源 MP4 的 `moov` 在文件**尾部**（未 faststart）⇒ 浏览器不能
+ * 边下边播，必须几乎整段下完才出第一帧；真正秒开的是引擎代理（`-movflags +faststart`）。
+ * 旧实现把「源字节在盘」当作「已缓存」，于是界面说着已缓存、点开一直转圈。
+ *
+ * 判据：
+ *   A1  引擎为每一集下发 `streamReady`（布尔）—— 旧引擎没有该字段，缺即 FAIL
+ *   A2  ★ 同一剧集内 true/false 并存 —— 证明它是**真判据**不是常量
+ *   B1  ★ `streamReady=false` 的集：状态灯 `data-state=preparing`，词「待优化」
+ *   B2  ★ `streamReady=true` 的集：状态灯 `data-state=playable`，词「已缓存」
+ *   C1  ★ 点播放未就绪集 ⇒ 出现 `viewer-stream-preparing`，且**页面上没有 `<video>`**
+ *       （硬挂播放器就是用户看到的「0:00 一直转圈」）
+ *   C2  ★ 预烤完成后自动出现 `<video>` 并开始播放（不需要用户再点一次）
+ *   D   牙齿（`--teeth`）：用 CDP 把 series 响应的 `streamReady` 全改成 true
+ *       ⇒ B1/C1 必须转红。若仍全绿，说明判据没接在这条链路上（假绿）。
+ *
+ * 数据安全：只读接口 + 播放；不写库。选中的集会在本脚本里被预烤（可再生产物）。
+ */
+const path = require('node:path')
+const fs = require('node:fs')
+const http = require('node:http')
+const cdp = require('./lib/cdp.cjs')
+
+const ROOT = path.resolve(__dirname, '../..')
+const SHOTS = path.join(ROOT, 'verify_shots', 'bug783')
+fs.mkdirSync(SHOTS, { recursive: true })
+
+const SERIES = process.env.BUG783_SERIES || '958'
+const ENGINE = process.env.BUG783_ENGINE || 'http://127.0.0.1:19787'
+const UI = process.env.BUG783_UI || 'http://127.0.0.1:5180/'
+const TEETH = process.argv.includes('--teeth')
+const READY_WAIT_MS = Number(process.env.BUG783_READY_WAIT_MS || 300000)
+
+let checks = 0
+let failed = 0
+function check(name, ok, extra = '') {
+  checks += 1
+  if (!ok) failed += 1
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${extra ? ' :: ' + extra : ''}`)
+}
+const delay = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function httpJson(pathname) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(`${ENGINE}${pathname}`, { timeout: 15000 }, (res) => {
+      let buf = ''
+      res.on('data', (c) => (buf += c))
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, json: buf ? JSON.parse(buf) : null })
+        } catch {
+          resolve({ status: res.statusCode, json: null, raw: buf })
+        }
+      })
+    })
+    req.on('error', reject)
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+  })
+}
+
+async function clickSel(page, sel, { timeout = 20000 } = {}) {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    const hit = await page.evaluate((s) => {
+      const el = document.querySelector(s)
+      if (!el) return false
+      el.scrollIntoView({ block: 'center' })
+      el.click()
+      return true
+    }, sel)
+    if (hit) return true
+    await delay(250)
+  }
+  return false
+}
+async function waitFor(page, sel, timeout = 25000) {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    const n = await page.evaluate((s) => document.querySelectorAll(s).length, sel)
+    if (n > 0) return n
+    await delay(300)
+  }
+  return 0
+}
+
+;(async () => {
+  const r = await httpJson(`/api/media/series/${SERIES}`)
+  const eps = (r.json && r.json.episodes) || []
+  check('A0 series readable', eps.length > 0, `episodes=${eps.length}`)
+
+  const allBool = eps.length > 0 && eps.every((e) => typeof e.streamReady === 'boolean')
+  check(
+    'A1 engine reports streamReady per episode',
+    allBool,
+    allBool ? '' : `sample=${JSON.stringify(eps[0] && { id: eps[0].itemId, streamReady: eps[0].streamReady })}`,
+  )
+
+  const readyIdx = eps.findIndex((e) => e.streamReady === true)
+  const notReadyIdx = eps.findIndex((e) => e.streamReady === false)
+  check(
+    'A2 readiness is a real judgement (true and false coexist)',
+    readyIdx >= 0 && notReadyIdx >= 0,
+    `ready=${readyIdx} notReady=${notReadyIdx}`,
+  )
+
+  const browser = await cdp.launch()
+  const page = await browser.newPage()
+  try {
+    if (TEETH) {
+      /*
+       * 反向故障注入：把每一集的 streamReady 都改成 true（等价于「旧实现：有字节就算
+       * 已缓存」）。用**页面内 fetch 包装**而不是 CDP Fetch 域：后者要重写响应体与
+       * 响应头，稍有出入页面就整片空白（实测 rows=0），那种红是「拦截把页面弄坏了」，
+       * 证明不了判据有牙。这里只改字段、原样透传其余语义。
+       */
+      await page.conn.send(
+        'Page.addScriptToEvaluateOnNewDocument',
+        {
+          source: `(() => {
+            const of = window.fetch;
+            window.fetch = async function (...a) {
+              const r = await of.apply(this, a);
+              try {
+                const u = String((a[0] && (a[0].url || a[0])) || '');
+                if (u.includes('/api/media/series/')) {
+                  const j = await r.clone().json();
+                  if (j && Array.isArray(j.episodes)) for (const e of j.episodes) e.streamReady = true;
+                  return new Response(JSON.stringify(j), {
+                    status: r.status,
+                    headers: { 'content-type': 'application/json' },
+                  });
+                }
+              } catch {}
+              return r;
+            };
+          })();`,
+        },
+        { sessionId: page.sessionId },
+      )
+    }
+
+    await page.goto(UI, { timeout: 60000 })
+    await waitFor(page, '[data-testid^="nav-"]', 30000)
+    await clickSel(page, '[data-testid="nav-series"]')
+    await delay(900)
+    await clickSel(page, `[data-testid="series-card"][data-series-id="${SERIES}"]`)
+    const rows = await waitFor(page, '[data-testid="episode-play-state"]', 30000)
+    check('B0 episode rows rendered', rows === eps.length, `rows=${rows} expect=${eps.length}`)
+
+    const states = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-testid="episode-play-state"]')].map((el) => ({
+        state: el.getAttribute('data-state'),
+        // 详情页行内是「圆点 + 词」还是纯圆点（展开面板才带词）随布局而变，
+        // 所以词取 `title`（`playStateHint` 的唯一出口），不取 textContent。
+        label: el.getAttribute('title') || '',
+        text: (el.textContent || '').trim(),
+        cached: el.getAttribute('data-cached'),
+      })),
+    )
+
+    if (notReadyIdx >= 0) {
+      const s = states[notReadyIdx]
+      check(
+        'B1 not-ready episode is NOT labelled cached',
+        s && s.state === 'preparing' && s.label.includes('待优化'),
+        s ? `state=${s.state} label=${s.label} cached=${s.cached}` : 'row missing',
+      )
+      // 同一行必须仍然承认「字节在盘」—— 说成「待处理」会让人以为要重新下载
+      check('B1b not-ready episode still reports bytes present', s && s.cached === '1', `cached=${s && s.cached}`)
+    }
+    if (readyIdx >= 0) {
+      const s = states[readyIdx]
+      check(
+        'B2 ready episode is labelled cached',
+        s && s.state === 'playable' && s.label.includes('已缓存'),
+        s ? `state=${s.state} label=${s.label}` : 'row missing',
+      )
+    }
+
+    // ★ 牙齿模式只验**列表判据**：C 段的播放门控读的是 `/stream?probe=1`（另一条真源），
+    //   注入 series 响应本来就影响不到它 —— 硬跑只会得到「等预烤超时」的噪声。
+    if (TEETH) console.log('SKIP C* —— teeth 注入只覆盖 series 响应，播放门控走 probe')
+    if (notReadyIdx >= 0 && !TEETH) {
+      const clicked = await page.evaluate((idx) => {
+        const btns = [...document.querySelectorAll('[data-testid="episode-row-play"]')]
+        const b = btns[idx]
+        if (!b) return false
+        b.scrollIntoView({ block: 'center' })
+        b.click()
+        return true
+      }, notReadyIdx)
+      check('C0 clicked play on the not-ready episode', clicked)
+      await waitFor(page, '[data-testid="media-viewer"]', 20000)
+
+      /**
+       * 「可见 video」才算播放面：MediaViewer 关闭时会把上一份播放器以 `inert`
+       * 隐藏层留在 DOM 里（BUG-723 的既有机制），直接数 `video` 会把那个残留
+       * 当成正在播的播放器 —— 它恰好 currentTime=0/paused=true，会伪造出
+       * 「卡在 0:00」的假红。判据必须只看**看得见、非 inert** 的那一个。
+       */
+      const visibleVideos = () =>
+        page.evaluate(() => {
+          return [...document.querySelectorAll('[data-testid="media-viewer"] video')].filter((v) => {
+            const r = v.getBoundingClientRect()
+            return r.width > 0 && r.height > 0 && !v.closest('[inert]')
+          }).length
+        })
+
+      const pre = await page.evaluate(() => ({
+        hold: document.querySelectorAll('[data-testid="viewer-stream-preparing"]').length,
+        text: (document.querySelector('[data-testid="viewer-stream-preparing"]') || {}).textContent || '',
+      }))
+      check(
+        'C1 not-ready play shows the preparing surface',
+        pre.hold > 0 && pre.text.includes('正在优化'),
+        `hold=${pre.hold} text=${(pre.text || '').trim().slice(0, 30)}`,
+      )
+      const visibleWhilePreparing = await visibleVideos()
+      check(
+        'C1b no visible <video> while preparing (no fake buffering spin)',
+        visibleWhilePreparing === 0,
+        `visibleVideos=${visibleWhilePreparing}`,
+      )
+      await page.screenshot(path.join(SHOTS, '01-preparing.png'))
+
+      const started = Date.now()
+      let videos = 0
+      while (Date.now() - started < READY_WAIT_MS) {
+        videos = await visibleVideos()
+        if (videos > 0) break
+        await delay(2000)
+      }
+      check(
+        'C2 playback starts by itself once the proxy is ready',
+        videos > 0,
+        `waited=${Math.round((Date.now() - started) / 1000)}s`,
+      )
+      await delay(2500)
+      const playing = await page.evaluate(() => {
+        const v = [...document.querySelectorAll('[data-testid="media-viewer"] video')].find((el) => {
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 && !el.closest('[inert]')
+        })
+        if (!v) return null
+        return {
+          t: v.currentTime,
+          paused: v.paused,
+          ready: v.readyState,
+          net: v.networkState,
+          src: (v.currentSrc || v.src || '').slice(-80),
+          error: v.error ? `${v.error.code}:${v.error.message}` : null,
+          autoplay: v.autoplay,
+          preload: v.preload,
+        }
+      })
+      check(
+        'C2b video actually progresses (not stuck at 0:00)',
+        Boolean(playing && playing.t > 0.2),
+        JSON.stringify(playing),
+      )
+      await page.screenshot(path.join(SHOTS, '02-playing.png'))
+    }
+  } finally {
+    await browser.close()
+  }
+
+  console.log(`SUMMARY checks=${checks} failed=${failed}${TEETH ? ' (teeth mode)' : ''}`)
+  if (failed > 0) process.exit(1)
+})()

@@ -6777,7 +6777,7 @@ fn encode_profile_fingerprint(p: EncodeProfile) -> String {
 /// 代理与单飞的**内容身份键**（BUG-590）：有 `content_hash` ⇒ 直接用 hash ——
 /// 同一内容的多个来源（同 hash 挂源、重缓存副本等）共享同一份转码产物与同一个
 /// 单飞坑，谁转过谁都秒开；无 hash ⇒ 回退条目 id。
-fn proxy_content_key(content_hash: Option<&str>, item_id: i64) -> String {
+pub(crate) fn proxy_content_key(content_hash: Option<&str>, item_id: i64) -> String {
     match content_hash.map(str::trim) {
         Some(h) if !h.is_empty() => h.to_string(),
         _ => item_id.to_string(),
@@ -6806,7 +6806,10 @@ fn proxy_variant_for(
 }
 
 /// 当前档位下的代理变体文件名（BUG-291）。
-fn proxy_variant(content_key: &str, speed_hundredths: Option<u16>) -> String {
+///
+/// BUG-783 起 `pub(crate)`：剧集详情要用**同一个**变体名判断「这一集能不能直放」，
+/// 自己拼文件名会在档位变更后与播放链路错开（清单说就绪、实际命中不了）。
+pub(crate) fn proxy_variant(content_key: &str, speed_hundredths: Option<u16>) -> String {
     proxy_variant_for(content_key, speed_hundredths, encode_profile_for(speed_hundredths))
 }
 

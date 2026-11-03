@@ -1527,8 +1527,17 @@ export function SeriesDetail(props: {
     if (isPhotoEpisode(ep) || ep.duration == null) return s
     return s + ep.duration
   }, 0)
-  /** 已缓存集数（有字节的分集）—— 剧集级聚合值（BUG-605 概览数据表）。 */
-  const cachedEpCount = detail.episodes.filter((ep) => hasMediaBytes(ep)).length
+  /**
+   * 已缓存集数 —— 剧集级聚合值（BUG-605 概览数据表）。
+   *
+   * ★ BUG-783：口径与分集状态灯**必须同一份**（用户裁定「只有可以直接流畅播放的
+   * 这才叫已缓存」）。此处原按 `hasMediaBytes`（源字节在盘）计数，会出现「概览说
+   * 11/11 已缓存、每一集却都点开转圈」的自相矛盾。现在同样认 `streamReady`：
+   * 有字节但代理未落盘 ⇒ 计为「待优化」，不计入已缓存。
+   */
+  const cachedEpCount = detail.episodes.filter(
+    (ep) => hasMediaBytes(ep) && ep.streamReady !== false,
+  ).length
   /** 来源分布（各集主来源的聚合计数）—— 剧集级聚合值（BUG-605 概览数据表）。 */
   const srcLocalCount = detail.episodes.filter((ep) => !ep.source || ep.source === 'local').length
   const srcTgCount = detail.episodes.filter((ep) => ep.source === 'tg').length

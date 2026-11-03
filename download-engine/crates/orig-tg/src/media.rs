@@ -2695,6 +2695,16 @@ pub struct EpisodeView {
     pub poster_item_id: Option<i64>,
     pub duration: Option<i64>,
     pub kind: Option<String>,
+    /// ★ BUG-783：这一集**此刻就能直放**吗 —— 转码代理（faststart 静态文件）是否已落盘。
+    ///
+    /// 为什么不复用 `has_bytes`：源文件在盘 ≠ 浏览器放得动。实测（2026-11-04）
+    /// `3320-media.mp4` 的 `moov` 在文件**尾部**（未 faststart），浏览器必须几乎
+    /// 整段下载完才出第一帧；真正秒开的是引擎产出的 H.264 代理（`-movflags +faststart`）。
+    /// 用户裁定「只有可以直接流畅播放的这才叫已缓存」，所以列表的「已缓存」取本字段，
+    /// 不取字节存在性。
+    ///
+    /// 非视频（图片/音频）不经过代理链路 ⇒ 恒 `true`，不会把它们误标成「待优化」。
+    pub stream_ready: bool,
     /// 内容介绍 —— 同样取自条目（`media_item.description`）。
     pub description: Option<String>,
     /// ★ BUG-753 多段跳过：**按播放来源**分组的不播区间（内容绝对秒，升序、不重叠、end>start）。
@@ -4910,6 +4920,24 @@ impl Store {
                 }
                 None => BytesPresence::Missing,
             };
+            // ★ BUG-783：这一集「能不能直放」的真源 = 转码代理是否已落盘。
+            // 源字节存在只说明「下载完了」，不说明浏览器放得动：
+            // 实测源 MP4 的 moov 在文件尾部（未 faststart）⇒ 浏览器必须整段下完才出帧，
+            // 用户看到的就是「已缓存却一直转圈」。真能秒开的是带 +faststart 的代理。
+            let kind: Option<String> = r.get(7)?;
+            let content_hash: Option<String> = r.get(19)?;
+            let stream_ready = if kind.as_deref() == Some("video") {
+                let variant = crate::routes::proxy_variant(
+                    &crate::routes::proxy_content_key(content_hash.as_deref(), r.get(1)?),
+                    None,
+                );
+                tokio::fs::metadata(self.proxy_dir().await.join(variant))
+                    .await
+                    .is_ok()
+            } else {
+                // 图片/音频不经过代理链路：没有「优化」这一步，不能误标成待优化。
+                true
+            };
             episodes.push(EpisodeView {
                 id: r.get(0)?,
                 item_id: r.get(1)?,
@@ -4918,7 +4946,7 @@ impl Store {
                 title: r.get(4)?,
                 poster: r.get(5)?,
                 duration: r.get(6)?,
-                kind: r.get(7)?,
+                kind,
                 description: r.get(8)?,
                 origin_series_title: r.get(9)?,
                 origin_episode_no: r.get(10)?,
@@ -4930,6 +4958,8 @@ impl Store {
                 // BUG-132：`Present` 才算有字节。`Unknown`（stat 失败但并非不存在）
                 // 按「不声称可播」处理 —— 与 `cache.rs` 的三态语义一致。
                 has_bytes: presence == BytesPresence::Present,
+                // BUG-783：字节在 ≠ 放得动；列表的「已缓存」以本字段为准。
+                stream_ready,
                 sources: Vec::new(),
                 images: Vec::new(),
                 // 占位：备用来源补齐后在下方统一推导（需先知道该集有哪些 TG 备用源）。
@@ -4938,7 +4968,7 @@ impl Store {
                 height: r.get(16)?,
                 size: r.get(17)?,
                 bitrate_kbps: bitrate_kbps(r.get(17)?, r.get(6)?),
-                content_hash: r.get(19)?,
+                content_hash: content_hash.clone(),
                 album_group: r.get(18)?,
                 poster_item_id: r.get(20)?,
                 // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。

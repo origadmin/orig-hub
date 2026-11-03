@@ -40,7 +40,13 @@ import { hasMediaBytes } from '../../lib/tgmedia'
  * 两个说法；另起一档会出现「既能播又是完成」的双灯。这一档的原始事实改用
  * `data-cached="1|0"` 暴露（字节是否已落地），需要区分时读它。
  */
-export type EpPlayState = 'playable' | 'processing' | 'error' | 'cancelled' | 'missing'
+export type EpPlayState =
+  | 'playable'
+  | 'preparing'
+  | 'processing'
+  | 'error'
+  | 'cancelled'
+  | 'missing'
 
 /** 转码失败记录（`probeMediaStream` 探到的内容级事实） */
 export type TranscodeFailInfo = {
@@ -65,9 +71,17 @@ export function episodePlayState(
   const st = episodeCacheStatus(ref ? (cacheTasks[ref] ?? null) : null)
   // ② 正在排队/在跑：字节还没落地，先说「处理中」
   if (st.kind === 'queued' || st.kind === 'running') return 'processing'
-  // ③ **字节优先**：有字节就是能播。任务记录里的 failed/interrupted/done
-  //    都是「过去时」，不能推翻眼前这份文件（BUG-697 根因）
-  if (hasMediaBytes(ep)) return 'playable'
+  // ③ **能直放才算「已缓存」**（★ BUG-783，用户 2026-11-04 裁定：
+  //    「只有可以直接流畅播放的这才叫已缓存. 违反基础逻辑.」）。
+  //
+  //    上一版（BUG-762）把「字节在盘」直接说成「已缓存」，理由是灯只能观测字节。
+  //    但字节在 ≠ 放得动：实测源 MP4 的 `moov` 在文件**尾部**（未 faststart），
+  //    浏览器必须几乎整段下完才出第一帧 —— 界面标「已缓存」，点开却一直转圈。
+  //
+  //    现在引擎下发 `streamReady`（转码代理已落盘 = 带 +faststart 的静态文件，
+  //    实测秒开）。有字节但代理未落盘 ⇒ `preparing`「待优化」，交给播放页自动预烤；
+  //    老后端不下发该字段（undefined）时按就绪处理，不倒退既有行为。
+  if (hasMediaBytes(ep)) return ep.streamReady === false ? 'preparing' : 'playable'
   // ④ 无字节：这时任务记录才是唯一解释
   if (st.kind === 'failed' || st.kind === 'interrupted' || st.kind === 'done-no-bytes') return 'error'
   if (st.kind === 'cancelled') return 'cancelled'
@@ -89,6 +103,14 @@ export function playStateHint(
   const state = episodePlayState(ep, transcodeFail, cacheTasks)
   if (state === 'playable')
     return { state, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
+  // ★ BUG-783：字节已经在盘，但还不能直放 —— 不冒称「已缓存」，也不说成「待处理」
+  //（那会让人以为还要重新下载）。说清楚「点开会自动优化一次」。
+  if (state === 'preparing')
+    return {
+      state,
+      word: t('media.episode.statePreparing', undefined, '待优化'),
+      detail: t('media.episode.statePreparingHint', undefined, '首次播放自动转码'),
+    }
   if (state === 'processing')
     return { state, word: t('media.episode.stateProcessing', undefined, '处理中'), detail: null }
   if (state === 'cancelled')
@@ -130,6 +152,7 @@ export function playStateWord(
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
   if (st === 'playable') return t('media.episode.statePlayable', undefined, '已缓存')
+  if (st === 'preparing') return t('media.episode.statePreparing', undefined, '待优化')
   if (st === 'processing') return t('media.episode.stateProcessing', undefined, '处理中')
   if (st === 'cancelled') return t('media.episode.stateCancelled', undefined, '已取消')
   if (st === 'error')
@@ -142,6 +165,7 @@ export function playStateWord(
 /** 五档 → 灯色（点与文字共用一份，避免两处各挑颜色） */
 function toneOf(st: EpPlayState): { dot: string; text: string } {
   if (st === 'playable') return { dot: 'bg-emerald-500', text: 'text-emerald-500' }
+  if (st === 'preparing') return { dot: 'bg-sky-400', text: 'text-sky-400' }
   if (st === 'processing') return { dot: 'bg-blue-400 animate-pulse', text: 'text-blue-400' }
   if (st === 'error') return { dot: 'bg-destructive', text: 'text-destructive' }
   if (st === 'cancelled') return { dot: 'bg-amber-500', text: 'text-amber-500' }

@@ -251,6 +251,17 @@ export interface MediaEpisode {
    */
   hasBytes?: boolean | null
   /**
+   * ★ BUG-783：这一集**此刻就能直放**吗 —— 转码代理（faststart 静态文件）已落盘。
+   *
+   * 与 `hasBytes` 是两个问题：`hasBytes` 只回答「源文件在不在盘」。实测源 MP4 的
+   * `moov` 在文件尾部（未 faststart），浏览器要几乎整段下完才出第一帧 —— 那正是
+   * 用户报的「标着已缓存却一直转圈」。用户裁定「只有可以直接流畅播放的这才叫已缓存」，
+   * 所以状态灯的「已缓存」取本字段，不取 `hasBytes`。
+   *
+   * 老后端不下发（`undefined`）时按「就绪」处理，保持既有行为不变。
+   */
+  streamReady?: boolean
+  /**
    * 这一集是否仍有可重取/可切的 TG 来源（BUG-261 下发步）。
    * 主条目 `source === 'tg'` 且 ref 非空，或任一备用源如此 ⇒ true。
    * true ⇒ 该集无论何时都可缓存/切换来源（缓存引擎端点吃来源 ref）；

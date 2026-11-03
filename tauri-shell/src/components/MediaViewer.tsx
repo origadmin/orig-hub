@@ -8,6 +8,7 @@ import { episodeRecacheCandidates, recacheFromSource } from '../lib/mediaSources
 import { openPathInSystem } from '../lib/reveal'
 import { cn } from '../lib/utils'
 import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
+import { useStreamReadiness } from './media/useStreamReadiness'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
@@ -386,6 +387,19 @@ export function MediaViewer(props: {
     // vite SPA fallback 成 index.html（200 + HTML），`r.json()` 直接失败。
     return m ? mediaItemSpriteUrl(Number(m[1])) : null
   }, [cur?.streamSrc, mode])
+
+  /**
+   * BUG-783：播放前的就绪门控（实现见 `useStreamReadiness`）。
+   *
+   * 只在「播放态 + 视频 + 媒体库条目（streamSrc 指 /stream）」生效；
+   * 图片、TG 直流条目没有代理概念，`unknown` 直接照常渲染。
+   */
+  const curStreamItemId = useMemo(() => {
+    if (mode !== 'play' || cur?.kind !== 'video') return null
+    const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
+    return m ? Number(m[1]) : null
+  }, [cur?.streamSrc, cur?.kind, mode])
+  const streamReadiness = useStreamReadiness(curStreamItemId, curStreamItemId != null)
 
   // 分集列表点击：在**全量** items 内按 itemId 定位（媒体库里 messageId 即 MediaItem.id）。
   // 定位到另一种类型也没关系 —— 上面的 group 会随之切换模式。
@@ -767,6 +781,21 @@ export function MediaViewer(props: {
               }}
             />
           ) : mode === 'play' ? (
+            /*
+             * BUG-783：代理未就绪时**不挂 video**。源文件 moov 在尾部、实时冷转码
+             * 又不带索引，硬挂上去只会让用户对着「0:00 / 7:15」原地转圈。这里改成
+             * 明确的「正在优化 + 完成后自动播放」，就绪后自动换成播放器。
+             */
+            streamReadiness === 'preparing' ? (
+              <div
+                data-testid="viewer-stream-preparing"
+                className="flex max-w-[80%] flex-col items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-6 py-5 text-center"
+              >
+                <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
+                <p className="text-sm text-white/90">{t('player.preparingStream')}</p>
+                <p className="text-xs text-white/55">{t('player.preparingStreamHint')}</p>
+              </div>
+            ) : (
             <VideoPlayer
               key={String(cur.key)}
               src={cur.src}
@@ -826,6 +855,7 @@ export function MediaViewer(props: {
               /* Q2：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口 */
               onOpenOriginal={cur.localPath ? openOriginal : undefined}
             />
+            )
           ) : (
             <p className="max-w-[80%] rounded-md border border-white/20 bg-white/5 px-3 py-2 text-center text-xs text-white/85">
               {t('player.unsupported')}

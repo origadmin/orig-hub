@@ -1828,6 +1828,23 @@ export function VideoPlayer({
     const v = videoRef.current
     return () => {
       if (!v) return
+      /*
+       * ★ BUG-783（2026-11-04）：**元素还挂在文档里就不要释放**。
+       *
+       * React StrictMode（dev / 本工程所有 vite 页面）会把 effect 跑成
+       * 「挂载 → 清理 → 再挂载」。清理里的 `removeAttribute('src') + load()` 是在
+       * **真释放解码器**，但此刻元素并没有卸载 —— 于是 src 被真的摘掉；第二次挂载
+       * 时 React 认为 `src` 这个受控属性的值没变，**不会重新写回**
+       * ⇒ `<video>` 永久无源（实测 `readyState=0 / networkState=0`，currentSrc 只剩历史值），
+       * 画面停在首帧、时间停在 0:00、播放键点了也没反应 —— 用户报的「已缓存却一直卡、
+       * 播放卡顿异常」正是这个状态（同一条流手动赋值后 5 秒内推进到 4.9s，证明流没坏）。
+       *
+       * 判据用 `isConnected`：真卸载时（passive effect cleanup 在 DOM 移除之后跑）
+       * 元素已不在文档里，释放照做；StrictMode 的假卸载时元素仍在文档里，直接跳过。
+       *
+       * PiP 同理：假卸载时不该去退出用户正在用的画中画。
+       */
+      if (v.isConnected) return
       if (document.pictureInPictureElement === v) {
         void document.exitPictureInPicture().catch(() => {})
       }
