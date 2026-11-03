@@ -725,6 +725,12 @@ export interface ViewerItem {
    */
   hasBytes?: boolean | null
   /**
+   * 库内绝对路径（Q2，2026-11-03）：本集原文件的磁盘绝对路径，用于「用系统播放器
+   * 打开原文件」入口。取自 `MediaItem.absolutePath ?? filePath`；TG 直流条目无本地落盘
+   * 路径时为空 ⇒ 入口自动隐藏（见 `MediaViewer#openOriginal`）。
+   */
+  localPath?: string | null
+  /**
    * 来源定位符（BUG-254）：无字节时驱动「重新缓存」入口
    * （`recacheFromSource(ref, source)`）。缺省 = 无法定位来源，隐藏入口。
    */

@@ -197,6 +197,8 @@ function toViewerItem(i: MediaItem): ViewerItem {
     // 字节态用 `hasMediaBytes` 统一推导（TG 图片不落盘 / 后端 probe 真值 / 落盘路径兜底），
     // 不在各消费点重复判定。
     hasBytes: hasMediaBytes(i),
+    // Q2（2026-11-03）：库内绝对路径，供「用系统播放器打开原文件」入口使用。
+    localPath: i.absolutePath ?? i.filePath ?? null,
     ref: i.ref ?? null,
     source: i.source ?? null,
   }

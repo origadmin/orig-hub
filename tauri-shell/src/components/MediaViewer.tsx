@@ -5,6 +5,7 @@ import { Button } from './ui/button'
 import { useTranslation } from '../i18n'
 import { setPosterExtractionPaused } from '../lib/poster'
 import { episodeRecacheCandidates, recacheFromSource } from '../lib/mediaSources'
+import { openPathInSystem } from '../lib/reveal'
 import { cn } from '../lib/utils'
 import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import type { PlayerTimeline } from './media/VideoPlayer'
@@ -36,12 +37,14 @@ const modeOf = (k: ViewerItem['kind'] | undefined): Mode =>
   k === 'photo' ? 'browse' : k === 'video' || k === 'audio' ? 'play' : 'none'
 
 /**
- * BUG-459：右侧侧栏 TAB 的**会话内**记忆（不持久化、不写 store）。
+ * BUG-459 会话内记忆（不持久化、不写 store）。
  *
- * 裁定：进入播放默认「介绍」；用户手切「列表」后本次会话内记住 —— 用模块级变量
- * 而非 state，是为了在播放器卸载/重挂载（换集、返回再进）后仍保留用户的选择。
+ * 2026-11-03 裁定**反转** BUG-490（2026-10-28「介绍在前」）：
+ * 现在默认「选集」，且 TAB 顺序选集在前 —— 播放页首屏即见分集状态灯
+ * （播放页列表缺状态灯曾被反复报，见 BUG-721/724/732），直接回答「这一集到底
+ * 能不能播」；介绍退为第二档、按需展开。用户手切后本次会话内仍记住。
  */
-let sessionSideTab: 'list' | 'info' = 'info'
+let sessionSideTab: 'list' | 'info' = 'list'
 
 /**
  * 全局媒体播放器页（模块无关，不带任何模块信息）：打开时独占内容区整页。
@@ -246,11 +249,12 @@ export function MediaViewer(props: {
     }
   }, [cur?.messageId])
   /**
-   * BUG-459：侧栏两档 —— 「介绍」（本集/本剧正文，左对齐可滚动）/「列表」（现状分集列表）。
+   * BUG-459：侧栏两档 —— 「列表」（现状分集列表，含逐集状态灯）/「介绍」（本集/本剧正文）。
    * 根因：侧栏可见性只由 `showEpisodes && seriesId`（数据结构）决定，与「此刻要不要看列表」
    * 无关 ⇒ 播放全程 300px 恒被不看的东西占着，而要看的是底部 96px 窄条。
-   * 默认值按模式分：播放 → 「介绍」（用户原话「播放时不看列表，看文字介绍就够」）；
-   * 浏览 / 选集 → 「列表」（与改动前逐像素一致，BUG-451 回归面只落在播放态）。
+   * 默认值按模式分：播放 → 「选集」（2026-11-03 反转 BUG-490：首屏即见分集状态灯，
+   * 直接回答「这一集能不能播」）；浏览 → 「列表」（图片模式本就看图，列表即导航）。
+   * `sessionSideTab` 2026-11-03 起默认 `'list'`，故播放态首屏即停在「选集」。
    */
   const [sideTab, setSideTab] = useState<'list' | 'info'>(
     mode === 'browse' ? 'list' : sessionSideTab,
@@ -258,6 +262,20 @@ export function MediaViewer(props: {
   const chooseSideTab = (k: 'list' | 'info') => {
     setSideTab(k)
     if (mode !== 'browse') sessionSideTab = k
+  }
+  /**
+   * ★ Q2（2026-11-03）：转码流不可用、原文件在本机也放不了时，界面提示「用系统播放器
+   * 打开原文件」却**没有任何入口**。这里补原生打开：直接用库内绝对路径调系统默认播放器。
+   * 仅媒体库条目有 `localPath`（TG 直流条目无本地落盘路径，入口自动隐藏）。
+   */
+  const openOriginal = () => {
+    const p = cur?.localPath
+    if (!p) return
+    void openPathInSystem(p, {
+      unsupported: t('player.openOriginalWeb'),
+      failed: t('player.openOriginalFailed'),
+      onError: (msg) => setFixMsg(msg),
+    })
   }
   /** 本集正文（与剧集详情同一段文本的两个来源：条目介绍优先，退回 caption） */
   const episodeText = (cur?.description ?? '').trim() || (cur?.caption ?? '').trim()
@@ -806,6 +824,8 @@ export function MediaViewer(props: {
                     }
                   : undefined
               }
+              /* Q2：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口 */
+              onOpenOriginal={cur.localPath ? openOriginal : undefined}
             />
           ) : (
             <p className="max-w-[80%] rounded-md border border-white/20 bg-white/5 px-3 py-2 text-center text-xs text-white/85">
@@ -847,14 +867,26 @@ export function MediaViewer(props: {
               className="flex shrink-0 items-center gap-1 border-b border-border-subtle/60 px-2 py-1.5"
               data-testid="viewer-side-tabs"
             >
-              {/*
-                ★ BUG-490：顺序必须是「介绍」在前、「选集」在后。
-
-                用户 2026-10-28 裁定：「介绍/选集位置反了。」
-                原顺序是 选集 → 介绍，而播放态的默认档恰恰是「介绍」（BUG-459 裁定
-                「播放时不看列表，看文字介绍就够」）—— 默认选中的档排在第二位，
-                第一档是本次会话大概率不点的东西，读起来就是「反了」。
+            {/*
+              ★ BUG-490 反转（2026-11-03 用户裁定）：顺序改为「选集」在前、「介绍」在后，
+                且默认选中选集。原因：播放页右栏列表（EpisodeList）的逐集状态灯是
+                用户反复报缺失的「视频状态」出口（BUG-721/724/732），首屏即见分集灯，
+                才能回答「这一集到底能不能播」。介绍退为第二档、按需展开。
               */}
+              <button
+                type="button"
+                onClick={() => chooseSideTab('list')}
+                aria-pressed={sideTab === 'list'}
+                data-testid="viewer-tab-list"
+                className={cn(
+                  'rounded px-2 py-0.5 text-[11px] transition-colors',
+                  sideTab === 'list'
+                    ? 'bg-accent/15 font-medium text-accent'
+                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid',
+                )}
+              >
+                {t('player.episodes')}
+              </button>
               <button
                 type="button"
                 onClick={() => chooseSideTab('info')}
@@ -869,20 +901,6 @@ export function MediaViewer(props: {
               >
                 {/* 无现成 key（不新增 i18n 键，见报告「需主控补 key」） */}
                 {language !== 'en-US' ? '介绍' : 'Info'}
-              </button>
-              <button
-                type="button"
-                onClick={() => chooseSideTab('list')}
-                aria-pressed={sideTab === 'list'}
-                data-testid="viewer-tab-list"
-                className={cn(
-                  'rounded px-2 py-0.5 text-[11px] transition-colors',
-                  sideTab === 'list'
-                    ? 'bg-accent/15 font-medium text-accent'
-                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid',
-                )}
-              >
-                {t('player.episodes')}
               </button>
             </div>
 

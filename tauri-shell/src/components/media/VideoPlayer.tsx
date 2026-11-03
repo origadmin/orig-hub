@@ -128,6 +128,11 @@ export interface VideoPlayerProps {
   /** 无字节时「重新缓存」入口（BUG-254）；缺省 = 不展示重缓存按钮。 */
   onRecache?: () => void
   /**
+   * 转码流不可用 / 原文件无法在本机解码时，提供「用系统播放器打开原文件」入口
+   * （Q2，2026-11-03）。缺省 = 不展示该按钮。
+   */
+  onOpenOriginal?: () => void
+  /**
    * BUG-657A 多段跳过：不播区间列表（内容绝对秒，升序、不重叠、end>start）。
    * `null`/未传 = 全集可播。播放器只**执行**：由 `skipSegments` + `duration` 逆算
    * `playedSegments`（可播区间 = 全集 − 跳过区间），钳制/跨段推进/拖拽分流全部按
@@ -1188,6 +1193,8 @@ export function VideoPlayer({
   duration,
   hasBytes,
   onRecache,
+  /** Q2（2026-11-03）：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口。 */
+  onOpenOriginal,
   skipSegments: skipSegmentsProp = null,
   timeline = null,
   onTimelineSeek,
@@ -2604,16 +2611,28 @@ export function VideoPlayer({
         >
           <CloudOff className="h-12 w-12 text-amber-500" />
           <p className="max-w-md text-center text-sm text-white/90">{t('player.noContent')}</p>
-          {onRecache && (
-            <button
-              type="button"
-              onClick={onRecache}
-              className="rounded bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
-              data-testid="player-recache"
-            >
-              {t('media.recache')}
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {onRecache && (
+              <button
+                type="button"
+                onClick={onRecache}
+                className="rounded bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent/90"
+                data-testid="player-recache"
+              >
+                {t('media.recache')}
+              </button>
+            )}
+            {onOpenOriginal && (
+              <button
+                type="button"
+                onClick={onOpenOriginal}
+                className="rounded border border-white/25 px-3 py-1.5 text-[12px] font-medium text-white/90 transition-colors hover:bg-white/10"
+                data-testid="player-open-original"
+              >
+                {t('player.openOriginal')}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -2626,6 +2645,16 @@ export function VideoPlayer({
         >
           <AlertTriangle className="h-12 w-12 text-danger" />
           <p className="max-w-md text-center text-sm text-white/90">{t('tg.decodeFail')}</p>
+          {onOpenOriginal && (
+            <button
+              type="button"
+              onClick={onOpenOriginal}
+              className="rounded border border-white/25 px-3 py-1.5 text-[12px] font-medium text-white/90 transition-colors hover:bg-white/10"
+              data-testid="player-open-original"
+            >
+              {t('player.openOriginal')}
+            </button>
+          )}
         </div>
       )}
 
@@ -2644,6 +2673,16 @@ export function VideoPlayer({
           <p className="max-w-md text-center text-sm text-white/90">
             {fellBack ? t('tg.playbackFallbackFailed') : t('tg.decodeUnsupported')}
           </p>
+          {onOpenOriginal && (
+            <button
+              type="button"
+              onClick={onOpenOriginal}
+              className="rounded border border-white/25 px-3 py-1.5 text-[12px] font-medium text-white/90 transition-colors hover:bg-white/10"
+              data-testid="player-open-original"
+            >
+              {t('player.openOriginal')}
+            </button>
+          )}
         </div>
       )}
 
