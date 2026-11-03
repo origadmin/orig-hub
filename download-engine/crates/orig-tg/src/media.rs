@@ -3720,6 +3720,25 @@ pub fn resolve_display_name(
 
 // ────────────────── 批量整理（D24-A / BUG-311）──────────────────
 
+/// [`Store::move_item_to_slot`] 的结果（BUG-771 切片 B）。
+///
+/// 必须放在 `impl Store` **外**：Rust 的 `impl` 块里只能放关联函数/常量/关联类型，
+/// 结构体定义不属于关联项（第一次落实现时误写进 `impl` 内，`struct is not supported
+/// in impls` 直接编译失败）。
+///
+/// `rename_all = "camelCase"`：线格式与 shell 的 `MoveItemToSlotResult` 对齐
+/// （`targetEpisodeId` / `becameSecondary` / `removedSourceEpisodes`）。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveItemReport {
+    /// 最终落位的那一集 `media_episode.id`。
+    pub target_episode_id: i64,
+    /// `true` = 落入目标集的备用来源（目标槽已被占）；`false` = 成为/保留为主条目。
+    pub became_secondary: bool,
+    /// 因本次移动而删除的幽灵集行数。
+    pub removed_source_episodes: usize,
+}
+
 impl Store {
     /// 整理候选（BUG-311）：按 id 集合读出模板渲染所需的全字段（含剧集槽位派生）。
     ///
@@ -6985,12 +7004,20 @@ impl Store {
         source_id: i64,
         item_ids: &[i64],
         new_title: Option<&str>,
+        target_series_id: Option<i64>,
+        target_episode_no: Option<i64>,
     ) -> libsql::Result<Option<SplitReport>> {
         if item_ids.is_empty() {
             return Ok(None);
         }
         if !self.series_exists(source_id).await? {
             return Ok(None);
+        }
+        // BUG-771 切片 C：拆到**已有剧集**的指定起点（不新建剧集）。
+        if let Some(tid) = target_series_id {
+            if !self.series_exists(tid).await? {
+                return Ok(None);
+            }
         }
         let source_key = self.series_source_key(source_id).await?;
         let meta = self
@@ -7034,38 +7061,62 @@ impl Store {
             if moving.is_empty() {
                 return Ok(None);
             }
-            let title = new_title
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("{src_title} · 拆分"));
-            // 手工剧集：`source_key = NULL`（见上方「为什么必须是手工剧集」）。
-            let new_id = self
-                .create_series(&title, None, &src_kind, src_year, None)
-                .await?;
             let t = now_secs();
-            for (i, (ep_id, item_id)) in moving.iter().enumerate() {
-                // 搬移 = 改归属 + 重排编号（`UNIQUE(item_id)` 下不新增行，只改 series/槽位）。
+            let (report_series_id, moved) = if let Some(tid) = target_series_id {
+                // BUG-771 切片 C：拆到**已有剧集**的**指定集**，不新建剧集。
+                //
+                // 落位规则 = 用户指定的那一个集号，**不累加、不后移**：
+                // - 不做 `+1`：用户说第 X 集就是第 X 集，不是 X+1；
+                // - 不做 `+i`：绝不擅自把后续条目往后排（那会把用户指定的槽位挤走）；
+                // - 槽位已被占 ⇒ 走 [`Store::move_item_in_tx`] 既有语义「并入该集备用来源」
+                //   （内容是身份、集是槽位；内容不丢，用户可再切主源）。
+                let target_no = target_episode_no.unwrap_or(1);
+                let mut placed = 0usize;
+                for (_ep_id, item_id) in moving.iter() {
+                    self.move_item_in_tx(*item_id, tid, 1, target_no).await?;
+                    placed += 1;
+                }
+                (tid, placed)
+            } else {
+                // 现状语义：拆出一个**新建的手工剧集**（`source_key = NULL`），从 1 重编。
+                let title = new_title
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{src_title} · 拆分"));
+                let new_id = self
+                    .create_series(&title, None, &src_kind, src_year, None)
+                    .await?;
+                for (i, (ep_id, item_id)) in moving.iter().enumerate() {
+                    // 搬移 = 改归属 + 重排编号（`UNIQUE(item_id)` 下不新增行，只改 series/槽位）。
+                    self.conn
+                        .execute(
+                            "UPDATE media_episode SET series_id = ?1, season = 1, episode_no = ?2 \
+                              WHERE id = ?3",
+                            params![new_id, (i as i64) + 1, *ep_id],
+                        )
+                        .await?;
+                    // 源剧集记墓碑：自动路径下次不得把它编回来（BUG-126）。
+                    self.tombstone_episode(source_id, *item_id, source_key.as_deref())
+                        .await?;
+                }
                 self.conn
                     .execute(
-                        "UPDATE media_episode SET series_id = ?1, season = 1, episode_no = ?2 \
-                          WHERE id = ?3",
-                        params![new_id, (i as i64) + 1, *ep_id],
+                        "UPDATE media_series SET updated_at = ?1 WHERE id = ?2",
+                        params![t, new_id],
                     )
                     .await?;
-                // 源剧集记墓碑：自动路径下次不得把它编回来（BUG-126）。
-                self.tombstone_episode(source_id, *item_id, source_key.as_deref())
-                    .await?;
-            }
+                (new_id, moving.len())
+            };
             self.conn
                 .execute(
-                    "UPDATE media_series SET updated_at = ?1 WHERE id IN (?2, ?3)",
-                    params![t, source_id, new_id],
+                    "UPDATE media_series SET updated_at = ?1 WHERE id = ?2",
+                    params![t, source_id],
                 )
                 .await?;
             Ok(Some(SplitReport {
-                new_series_id: new_id,
-                moved: moving.len(),
+                new_series_id: report_series_id,
+                moved,
             }))
         }
         .await;
@@ -7079,6 +7130,213 @@ impl Store {
                 Err(e)
             }
         }
+    }
+
+    /// BUG-771 切片 B：**源级移动到指定集**。
+    ///
+    /// 把条目 `item_id`（作为某集**主条目**或**备用来源**）移动到《目标剧集》的指定槽位
+    /// `(target_season, target_episode_no)`。判据与 [`Store::merge_one_source_in_tx`] /
+    /// [`Store::append_episodes_ranged`] 同一口径（内容是身份、集是槽位）：
+    ///
+    /// 1. 目标槽空闲 → `item_id` 成为该集主条目（原是主条目则直接改归属+槽位；
+    ///    原是备用来源则从原集来源表摘除后在目标槽新建主条目）。
+    /// 2. 目标槽已被**别的**主条目占用 → `item_id` 并入那一集的**备用来源**（尾部追加），
+    ///    原集若因此既无主源也无备用源 → 删行（不留幽灵槽）。
+    /// 3. `item_id` 已在目标槽作主条目 → 幂等 no-op。
+    ///
+    /// 跨剧集移动时对源剧集记「已摘除」墓碑（BUG-126，自动路径不得编回）。
+    pub async fn move_item_to_slot(
+        &self,
+        item_id: i64,
+        target_series_id: i64,
+        target_season: i64,
+        target_episode_no: i64,
+    ) -> libsql::Result<MoveItemReport> {
+        if !self.series_exists(target_series_id).await? {
+            return Err(libsql::Error::Misuse("target series not found".into()));
+        }
+        self.conn.execute("BEGIN IMMEDIATE", ()).await?;
+        let outcome: libsql::Result<MoveItemReport> =
+            self.move_item_in_tx(item_id, target_series_id, target_season, target_episode_no)
+                .await;
+        match outcome {
+            Ok(r) => {
+                self.conn.execute("COMMIT", ()).await?;
+                Ok(r)
+            }
+            Err(e) => {
+                let _ = self.conn.execute("ROLLBACK", ()).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// [`Store::move_item_to_slot`] 的事务内核心（调用方负责 BEGIN/COMMIT）。
+    async fn move_item_in_tx(
+        &self,
+        item_id: i64,
+        target_series_id: i64,
+        target_season: i64,
+        target_episode_no: i64,
+    ) -> libsql::Result<MoveItemReport> {
+        // 当前主条目（item 全局唯一主条目，UNIQUE(item_id)）。
+        // 注意：不能用 `Option::map(|r| (r.get(0)?, ...))` —— `Option::map` 的闭包返回
+        // 元组而非 `Result`，`?` 无处可传播（E0277）。
+        let cur: Option<(i64, i64)> = match self
+            .row_opt(
+                "SELECT id, series_id FROM media_episode WHERE item_id = ?1",
+                params![item_id],
+            )
+            .await?
+        {
+            Some(r) => Some((r.get(0)?, r.get(1)?)),
+            None => None,
+        };
+        // 当前作为备用来源的集行。
+        let cur_sec: Vec<i64> = {
+            let s = self
+                .conn
+                .prepare("SELECT episode_id FROM media_episode_source WHERE item_id = ?1")
+                .await?;
+            let mut q = s.query(params![item_id]).await?;
+            let mut v = Vec::new();
+            while let Some(r) = q.next().await? {
+                v.push(r.get(0)?);
+            }
+            v
+        };
+        if cur.is_none() && cur_sec.is_empty() {
+            return Err(libsql::Error::Misuse("item not in any episode".into()));
+        }
+        let src_series = cur.map(|c| c.1);
+
+        // 目标槽占用者（合集按区间展开判定）。
+        let target_slot: Option<(i64, i64)> = match self
+            .row_opt(
+                "SELECT id, item_id FROM media_episode \
+                  WHERE series_id = ?1 AND season = ?2 AND episode_no <= ?3 \
+                    AND COALESCE(episode_no_end, episode_no) >= ?3",
+                params![target_series_id, target_season, target_episode_no],
+            )
+            .await?
+        {
+            Some(r) => Some((r.get(0)?, r.get(1)?)),
+            None => None,
+        };
+
+        let mut removed: usize = 0;
+        let (target_ep_id, became_secondary) = match target_slot {
+            Some((ts_ep, ts_item)) if ts_item == item_id => (ts_ep, false),
+            Some((ts_ep, _)) => {
+                // 目标槽被占 → 并入备用来源。
+                self.attach_episode_source(ts_ep, item_id).await?;
+                if let Some((cp_id, _)) = cur {
+                    if cp_id != ts_ep {
+                        removed += self.remove_episode_if_orphan(cp_id).await?;
+                    }
+                }
+                for e in &cur_sec {
+                    self.conn
+                        .execute(
+                            "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
+                            params![*e, item_id],
+                        )
+                        .await?;
+                    removed += self.remove_episode_if_orphan(*e).await?;
+                }
+                (ts_ep, true)
+            }
+            None => {
+                if let Some((cp_id, _)) = cur {
+                    // 目标槽空闲且 item 是主条目 → 直接改归属+槽位。
+                    self.conn
+                        .execute(
+                            "UPDATE media_episode SET series_id = ?1, season = ?2, episode_no = ?3 \
+                              WHERE id = ?4",
+                            params![target_series_id, target_season, target_episode_no, cp_id],
+                        )
+                        .await?;
+                    (cp_id, false)
+                } else {
+                    // item 原只是备用来源 → 摘出后在目标槽新建主条目。
+                    for e in &cur_sec {
+                        self.conn
+                            .execute(
+                                "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
+                                params![*e, item_id],
+                            )
+                            .await?;
+                        removed += self.remove_episode_if_orphan(*e).await?;
+                    }
+                    let new_ep = self
+                        .add_episode_ranged(target_series_id, item_id, target_season, target_episode_no, None)
+                        .await?;
+                    (new_ep, false)
+                }
+            }
+        };
+
+        // 跨剧集移动时对源剧集记摘除墓碑（BUG-126）。
+        if let Some(ss) = src_series {
+            if ss != target_series_id {
+                let sk = self.series_source_key(ss).await?;
+                self.tombstone_episode(ss, item_id, sk.as_deref()).await?;
+            }
+        }
+        let t = now_secs();
+        self.conn
+            .execute(
+                "UPDATE media_series SET updated_at = ?1 WHERE id = ?2",
+                params![t, target_series_id],
+            )
+            .await?;
+        Ok(MoveItemReport {
+            target_episode_id: target_ep_id,
+            became_secondary,
+            removed_source_episodes: removed,
+        })
+    }
+
+    /// 若给定集行**仅由 `item_id` 作主条目、且无任何备用来源**，则删除该行（含其来源/挂图）。
+    /// 返回是否删除。用于「某源移走后原集空了」的清理（BUG-771 判据 2）。
+    async fn remove_episode_if_orphan(&self, episode_id: i64) -> libsql::Result<usize> {
+        // 该集是否还存在（本身已不存在 ⇒ 无需清理，返回 0）。
+        let exists = self
+            .row_opt(
+                "SELECT item_id FROM media_episode WHERE id = ?1",
+                params![episode_id],
+            )
+            .await?
+            .is_some();
+        if !exists {
+            return Ok(0);
+        }
+        // 还有备用来源 ⇒ 不是孤儿，保留。
+        // （libsql 的 `Connection` 没有 `query_one`，统一走 `row_opt`。）
+        let sec: i64 = match self
+            .row_opt(
+                "SELECT COUNT(*) FROM media_episode_source WHERE episode_id = ?1",
+                params![episode_id],
+            )
+            .await?
+        {
+            Some(r) => r.get(0)?,
+            None => 0,
+        };
+        if sec > 0 {
+            return Ok(0);
+        }
+        // 删集行（来源/挂图随 ON DELETE 级联或单独清理）+ 自身。
+        self.conn
+            .execute(
+                "DELETE FROM media_episode_image WHERE episode_id = ?1",
+                params![episode_id],
+            )
+            .await?;
+        self.conn
+            .execute("DELETE FROM media_episode WHERE id = ?1", params![episode_id])
+            .await?;
+        Ok(1)
     }
 
     /// 批量合并剧集（BUG-186）：把 `source_ids` 中**每一个源剧集**的全部分集搬入
@@ -18891,7 +19149,7 @@ mod tests {
         let c = ids[2];
 
         let rep = s
-            .split_series(sid, &[c], Some("另一部剧"))
+            .split_series(sid, &[c], Some("另一部剧"), None, None)
             .await
             .unwrap()
             .expect("给定条目在源剧集里 ⇒ 必须真的拆");
@@ -18927,8 +19185,16 @@ mod tests {
             "自动路径不得把拆走的条目再编回源剧集"
         );
         // 空 itemIds / 不存在的条目 ⇒ no-op（None），不改库。
-        assert!(s.split_series(sid, &[], None).await.unwrap().is_none());
-        assert!(s.split_series(sid, &[999_999], None).await.unwrap().is_none());
+        assert!(s
+            .split_series(sid, &[], None, None, None)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(s
+            .split_series(sid, &[999_999], None, None, None)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     /// BUG-753：读某来源的跳过区间（`item_id` = 播放来源条目 id）。
@@ -19301,4 +19567,181 @@ mod tests {
         );
     }
 
+    // ────────── BUG-771：源级移动到指定集 / 拆分到指定集 ──────────
+
+    /// 取某剧集某集号上的主条目 id（0 = 该槽位空）。BUG-771 的落位判据。
+    async fn item_at(s: &Store, series_id: i64, episode_no: i64) -> i64 {
+        s.row_opt(
+            "SELECT item_id FROM media_episode WHERE series_id = ?1 AND season = 1 AND episode_no = ?2",
+            params![series_id, episode_no],
+        )
+        .await
+        .unwrap()
+        .map(|r| r.get::<i64>(0).unwrap())
+        .unwrap_or(0)
+    }
+
+    /// 判定 1（BUG-771）：目标槽空闲 ⇒ 条目改归属成为该集**主条目**，源集变空则删行。
+    #[tokio::test]
+    async fn bug771_move_item_to_free_slot_rehomes_primary() {
+        let s = Store::open(tmp_db("bug771_free")).await.unwrap();
+        let src = s.create_series("源剧", None, "series", None, None).await.unwrap();
+        let dst = s.create_series("目标剧", None, "series", None, None).await.unwrap();
+        let item_a = s
+            .upsert_media_item("local", "D:/x/bug771_free_a.mp4", "a", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let item_b = s
+            .upsert_media_item("local", "D:/x/bug771_free_b.mp4", "b", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.add_episode_ranged(src, item_a, 1, 1, None).await.unwrap();
+        s.add_episode_ranged(dst, item_b, 1, 1, None).await.unwrap();
+
+        let rep = s.move_item_to_slot(item_a, dst, 1, 2).await.unwrap();
+        assert!(!rep.became_secondary, "目标槽空闲 ⇒ 必须成为主条目，不得降级为备用源");
+        assert_eq!(item_at(&s, dst, 2).await, item_a, "条目必须落在目标剧集第 2 集");
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE series_id = {src}")
+            )
+            .await,
+            0,
+            "源集既无主源也无备用源 ⇒ 幽灵集行必须删除"
+        );
+        assert!(s.series_exists(src).await.unwrap(), "源剧集本身保留，不擅自删剧");
+    }
+
+    /// 判定 2（BUG-771）：目标槽已被别的条目占用 ⇒ 并入该集**备用来源**，原集清空后删除。
+    #[tokio::test]
+    async fn bug771_move_item_to_taken_slot_becomes_secondary() {
+        let s = Store::open(tmp_db("bug771_taken")).await.unwrap();
+        let src = s.create_series("源剧", None, "series", None, None).await.unwrap();
+        let dst = s.create_series("目标剧", None, "series", None, None).await.unwrap();
+        let item_a = s
+            .upsert_media_item("local", "D:/x/bug771_taken_a.mp4", "a", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let item_b = s
+            .upsert_media_item("local", "D:/x/bug771_taken_b.mp4", "b", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.add_episode_ranged(src, item_a, 1, 1, None).await.unwrap();
+        let ep_dst = s.add_episode_ranged(dst, item_b, 1, 1, None).await.unwrap();
+
+        let rep = s.move_item_to_slot(item_a, dst, 1, 1).await.unwrap();
+        assert!(rep.became_secondary, "目标槽已占 ⇒ 必须并入备用来源，不得覆盖原主条目");
+        assert_eq!(item_at(&s, dst, 1).await, item_b, "原主条目必须保持不变");
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                      WHERE episode_id = {ep_dst} AND item_id = {item_a}"
+                )
+            )
+            .await,
+            1,
+            "搬来的条目必须登记为备用来源（内容不丢）"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE series_id = {src}")
+            )
+            .await,
+            0,
+            "源集清空后必须删除"
+        );
+    }
+
+    /// 判定 3（BUG-771）：拆到**已有剧集**的**指定集**。
+    ///
+    /// 语义铁律（用户 2026-11-04 裁定）：
+    /// - 指定第 X 集就落第 X 集，**不累加集号、不后移原有集**；
+    /// - 目标槽已被占 ⇒ **并入该集备用来源**（既有正确逻辑，绝不覆盖、绝不挤位）。
+    #[tokio::test]
+    async fn bug771_split_to_existing_series_uses_exact_slot_and_merges_on_conflict() {
+        let s = Store::open(tmp_db("bug771_split")).await.unwrap();
+        let src = s.create_series("源剧", None, "series", None, None).await.unwrap();
+        let dst = s.create_series("目标剧", None, "series", None, None).await.unwrap();
+        let mut items = Vec::new();
+        for name in ["a", "b", "c", "d", "e", "f"] {
+            items.push(
+                s.upsert_media_item(
+                    "local",
+                    &format!("D:/x/bug771_split_{name}.mp4"),
+                    name,
+                    "video",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        // 源剧：a=1、b=2、c=3；目标剧：d=1、e=2、f=3。
+        s.add_episode_ranged(src, items[0], 1, 1, None).await.unwrap();
+        s.add_episode_ranged(src, items[1], 1, 2, None).await.unwrap();
+        s.add_episode_ranged(src, items[2], 1, 3, None).await.unwrap();
+        s.add_episode_ranged(dst, items[3], 1, 1, None).await.unwrap();
+        let ep_e = s.add_episode_ranged(dst, items[4], 1, 2, None).await.unwrap();
+        s.add_episode_ranged(dst, items[5], 1, 3, None).await.unwrap();
+
+        // ① 目标槽**已占**：把 b、c 都拆到目标剧第 2 集 ⇒ 两者都并入 e 的备用来源，
+        //    e 仍是主条目，f 仍在第 3 集（不后移、不覆盖）。
+        let rep = s
+            .split_series(src, &[items[1], items[2]], None, Some(dst), Some(2))
+            .await
+            .unwrap()
+            .expect("拆分必须返回报告");
+        assert_eq!(rep.new_series_id, dst, "拆到已有剧集时报告的是目标剧集 id");
+        assert_eq!(rep.moved, 2);
+        assert_eq!(item_at(&s, dst, 2).await, items[4], "指定集的原有主条目必须保持不变");
+        for expected in [items[1], items[2]] {
+            assert_eq!(
+                scalar_i64(
+                    &s.conn,
+                    &format!(
+                        "SELECT COUNT(*) FROM media_episode_source \
+                          WHERE episode_id = {ep_e} AND item_id = {expected}"
+                    )
+                )
+                .await,
+                1,
+                "目标槽被占 ⇒ 拆出的条目必须并入该集备用来源（内容不丢）"
+            );
+        }
+        assert_eq!(item_at(&s, dst, 3).await, items[5], "原有第 3 集不得后移");
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE series_id = {dst}")
+            )
+            .await,
+            3,
+            "不累加集号 ⇒ 目标剧集数不变"
+        );
+
+        // ② 目标槽**空闲**：把源剧剩下的 a 拆到目标剧第 4 集 ⇒ 成为第 4 集主条目。
+        let rep2 = s
+            .split_series(src, &[items[0]], None, Some(dst), Some(4))
+            .await
+            .unwrap()
+            .expect("拆分必须返回报告");
+        assert_eq!(rep2.moved, 1);
+        assert_eq!(item_at(&s, dst, 4).await, items[0], "空槽 ⇒ 条目落在用户指定的第 4 集");
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE series_id = {src}")
+            )
+            .await,
+            0,
+            "源剧集分集全部拆走后不留幽灵行"
+        );
+    }
 }

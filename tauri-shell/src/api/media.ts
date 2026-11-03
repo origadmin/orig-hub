@@ -1296,10 +1296,38 @@ export function splitMediaSeries(
   seriesId: number,
   itemIds: number[],
   title: string,
+  target?: { seriesId: number; episodeNo: number },
 ): Promise<SplitSeriesResult> {
+  const body: Record<string, unknown> = { itemIds, title }
+  if (target) {
+    body.targetSeriesId = target.seriesId
+    body.targetEpisodeNo = target.episodeNo
+  }
   return request(`/api/media/series/${seriesId}/split`, {
     method: 'POST',
-    body: JSON.stringify({ itemIds, title }),
+    body: JSON.stringify(body),
+  })
+}
+
+/** BUG-771 切片 B：把某个条目（主条目或备用来源）移动到指定剧集的指定槽位。 */
+export interface MoveItemToSlotResult {
+  targetEpisodeId: number
+  becameSecondary: boolean
+  removedSourceEpisodes: number
+}
+export function moveItemToSlot(
+  itemId: number,
+  targetSeriesId: number,
+  targetEpisodeNo: number,
+  targetSeason = 1,
+): Promise<MoveItemToSlotResult> {
+  return request(`/api/media/item/${itemId}/move-to-slot`, {
+    method: 'POST',
+    body: JSON.stringify({
+      targetSeriesId,
+      targetSeason,
+      targetEpisodeNo,
+    }),
   })
 }
 

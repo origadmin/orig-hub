@@ -323,6 +323,11 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/series/:id/split",
             axum::routing::post(split_media_series),
         )
+        // BUG-771 切片 B：把某个条目（主条目或备用来源）移动到指定剧集的指定槽位。
+        .route(
+            "/api/media/item/:itemId/move-to-slot",
+            axum::routing::post(move_item_to_slot_handler),
+        )
         // D22-A②（BUG-296）：**按组清单真缺口**补缓存 —— 收「连条目都没有 / 已登记未编入」
         // 的序号（挂图除外）。与 recache-missing（只收已存在但无字节的分集）互补。
         .route(
@@ -9766,15 +9771,21 @@ async fn get_series_manifest(
     Ok(Json(json!(m)))
 }
 
-/// `POST /api/media/series/:id/split` 的请求体（D22-A⑥ 人工拆剧）。
+/// `POST /api/media/series/:id/split` 的请求体（D22-A⑥ 人工拆剧 / BUG-771 切片 C）。
 #[derive(Debug, Deserialize)]
 struct SplitSeriesReq {
     /// 要拆出的条目 id（`media_item.id`）。空 ⇒ 400。
     #[serde(rename = "itemIds", default)]
     item_ids: Vec<i64>,
-    /// 新剧集标题；缺省 = `原剧名 · 拆分`。
+    /// 新剧集标题；缺省 = `原剧名 · 拆分`。仅在未给 `targetSeriesId` 时生效。
     #[serde(default)]
     title: Option<String>,
+    /// BUG-771 切片 C：拆到**已有剧集**的 id（不新建剧集）。缺省 = 新建剧集。
+    #[serde(rename = "targetSeriesId", default)]
+    target_series_id: Option<i64>,
+    /// 目标剧集内的**起始集号**（从该号起顺延落位）；缺省 = 1。需配合 `targetSeriesId`。
+    #[serde(rename = "targetEpisodeNo", default)]
+    target_episode_no: Option<i64>,
 }
 
 /// `POST /api/media/series/:id/split` — 人工**拆剧**（D22-A⑥）。
@@ -9801,7 +9812,13 @@ async fn split_media_series(
     }
     let rep = st
         .store
-        .split_series(id, &item_ids, body.title.as_deref())
+        .split_series(
+            id,
+            &item_ids,
+            body.title.as_deref(),
+            body.target_series_id,
+            body.target_episode_no,
+        )
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     match rep {
@@ -9818,6 +9835,39 @@ async fn split_media_series(
             "series not found or none of itemIds belong to it",
         )),
     }
+}
+
+/// `POST /api/media/item/:itemId/move-to-slot` — BUG-771 切片 B：源级移动到指定集。
+///
+/// 把 `itemId`（作为某集主条目或备用来源）移动到 `targetSeriesId` 的
+/// `(targetSeason, targetEpisodeNo)` 槽位。语义见 [`crate::media::Store::move_item_to_slot`]。
+async fn move_item_to_slot_handler(
+    State(st): State<Arc<AppState>>,
+    Path(item_id): Path<i64>,
+    Json(body): Json<MoveItemToSlotReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let rep = st
+        .store
+        .move_item_to_slot(
+            item_id,
+            body.target_series_id,
+            body.target_season.unwrap_or(1),
+            body.target_episode_no,
+        )
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!(rep)))
+}
+
+/// `POST /api/media/item/:itemId/move-to-slot` 的请求体。
+#[derive(Debug, Deserialize)]
+struct MoveItemToSlotReq {
+    #[serde(rename = "targetSeriesId")]
+    target_series_id: i64,
+    #[serde(rename = "targetSeason", default)]
+    target_season: Option<i64>,
+    #[serde(rename = "targetEpisodeNo")]
+    target_episode_no: i64,
 }
 
 /// `POST /api/media/series/:id/recache-gap` — **按组清单真缺口**补缓存（D22-A② / BUG-296）。

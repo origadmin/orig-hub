@@ -50,6 +50,7 @@ import {
   recacheSeriesMissing,
   resetMediaStream,
   splitMediaSeries,
+  listSeries,
 } from '../../api/media'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../../api/transcode'
@@ -1043,6 +1044,24 @@ export function SeriesDetail(props: {
   const [splitSelected, setSplitSelected] = useState<number[]>([])
   const [splitTitle, setSplitTitle] = useState('')
   const [splitting, setSplitting] = useState(false)
+  // BUG-771 切片 C：拆分目的地 —— 默认新建剧集；可改拆到**已有剧集**的指定起点。
+  const [splitToExisting, setSplitToExisting] = useState(false)
+  const [splitTargetSeriesId, setSplitTargetSeriesId] = useState<number | ''>('')
+  const [splitTargetEpisodeNo, setSplitTargetEpisodeNo] = useState<number>(1)
+  const [splitSeriesOptions, setSplitSeriesOptions] = useState<{ id: number; title: string }[]>([])
+  useEffect(() => {
+    if (splitOpen && splitToExisting && splitSeriesOptions.length === 0) {
+      listSeries()
+        .then((items) =>
+          setSplitSeriesOptions(
+            items
+              .filter((s) => s.id !== detail.id)
+              .map((s) => ({ id: s.id, title: s.title ?? String(s.id) })),
+          ),
+        )
+        .catch(() => setSplitSeriesOptions([]))
+    }
+  }, [splitOpen, splitToExisting, splitSeriesOptions.length, detail.id])
   /**
    * BUG-704：整理（预览 → 应用两步）。
    *
@@ -1061,18 +1080,33 @@ export function SeriesDetail(props: {
   }
   const submitSplit = () => {
     if (splitting || splitSelected.length === 0) return
-    const title = splitTitle.trim()
-    if (title.length === 0) {
-      onError(t('media.series.splitTitleRequired'))
-      return
+    // BUG-771 切片 C：拆到已有剧集无需新标题；新建剧集才要标题。
+    if (splitToExisting) {
+      if (splitTargetSeriesId === '') {
+        onError(t('media.series.splitTargetRequired'))
+        return
+      }
+    } else {
+      const title = splitTitle.trim()
+      if (title.length === 0) {
+        onError(t('media.series.splitTitleRequired'))
+        return
+      }
     }
     setSplitting(true)
-    splitMediaSeries(detail.id, splitSelected, title)
+    const target =
+      splitToExisting && splitTargetSeriesId !== ''
+        ? { seriesId: splitTargetSeriesId as number, episodeNo: splitTargetEpisodeNo }
+        : undefined
+    splitMediaSeries(detail.id, splitSelected, splitTitle.trim(), target)
       .then((r) => {
         onError(t('media.series.splitDone', { moved: r.moved }))
         setSplitOpen(false)
         setSplitSelected([])
         setSplitTitle('')
+        setSplitToExisting(false)
+        setSplitTargetSeriesId('')
+        setSplitTargetEpisodeNo(1)
         onChanged()
       })
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
@@ -4101,15 +4135,61 @@ export function SeriesDetail(props: {
                 )
               })}
             </div>
-            <input
-              type="text"
-              value={splitTitle}
-              onChange={(e) => setSplitTitle(e.target.value)}
-              disabled={splitting}
-              placeholder={t('media.series.splitTitlePlaceholder')}
-              className="mb-3 w-full rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
-              data-testid="series-split-title"
-            />
+            {/* BUG-771 切片 C：拆分目的地 —— 新建剧集 / 拆到已有剧集的指定起点 */}
+            <div className="mb-3 flex flex-col gap-2 rounded border border-border-subtle/70 p-2">
+              <label className="flex items-center gap-2 text-[12px] text-fg-mid">
+                <input
+                  type="checkbox"
+                  checked={splitToExisting}
+                  disabled={splitting}
+                  onChange={(e) => setSplitToExisting(e.target.checked)}
+                  data-testid="series-split-to-existing"
+                />
+                {t('media.series.splitToExisting')}
+              </label>
+              {splitToExisting ? (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={splitTargetSeriesId}
+                    disabled={splitting}
+                    onChange={(e) =>
+                      setSplitTargetSeriesId(e.target.value === '' ? '' : Number(e.target.value))
+                    }
+                    className="min-w-0 flex-1 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                    data-testid="series-split-target-series"
+                  >
+                    <option value="">{t('media.series.splitTargetSeriesPlaceholder')}</option>
+                    {splitSeriesOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="shrink-0 text-[11px] text-muted">
+                    {t('media.series.splitTargetEpisode')}
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={splitTargetEpisodeNo}
+                    disabled={splitting}
+                    onChange={(e) => setSplitTargetEpisodeNo(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-16 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                    data-testid="series-split-target-episode"
+                  />
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  value={splitTitle}
+                  onChange={(e) => setSplitTitle(e.target.value)}
+                  disabled={splitting}
+                  placeholder={t('media.series.splitTitlePlaceholder')}
+                  className="w-full rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                  data-testid="series-split-title"
+                />
+              )}
+            </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-muted">
                 {t('media.series.splitSelected', { n: splitSelected.length })}
