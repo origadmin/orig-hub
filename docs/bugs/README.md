@@ -746,7 +746,7 @@
 | BUG-721 | 播放页分集列表没有「可播放状态」—— 同一事实两个出口两个答案 | fixed | shell |
 | BUG-722 | 画中画小窗与播放器生命周期脱钩 —— 关播放页后留孤儿小窗、点返回回不来、两路音轨 | fixed | shell |
 | BUG-723 | 关闭播放页就结束画中画 —— 小窗唯一的用途被取消了 | fixed | shell |
-| BUG-724 | 播放状态「看不见」—— 一颗 6px 圆点不构成状态 | fixed | shell |
+| BUG-724 | 播放状态「看不见」—— 一颗 6px 圆点不构成状态（播放页右上角当前集转码/播放态芯片，与列表同判据） | fixed | shell |
 | BUG-725 | 多选播放进入多选态默认空选 | fixed | shell |
 | BUG-726 | 频道内「纯链接」消息根本不显示 —— 无附件被当成「不是内容」 | fixed | engine+shell |
 | BUG-727 | 搜索命中展开详情右侧空出一条 —— 聊天流的 88% 上限被搬进独占一行的详情 | fixed | shell |
@@ -801,3 +801,5 @@
 | BUG-776 | 入库行速度/剩余双横线：progress 读数依赖链脆弱 + 任务级剩余无数据源，恒「—」无原因标注 | fixed | shell |
 | BUG-777 | TgPanel cacheRev 驱动全量回拉 cache/tasks：活跃期 1 req/s，违反 data-refresh §0.2/§0.3（第五处同型残留） | fixed | shell |
 | BUG-778 | 跳过区间编辑器「输入/拖拽不持久」：EpisodeEditPanel 陈旧闭包 clobber，每次键入/拖拽被还原成初始值（形同虚设） | fixed | shell |
+| BUG-779 | 视频播放窗口文本可被鼠标选中（影响观看）：MediaViewer 根容器缺 user-select 约束，加 select-none 级联全窗 | fixed | shell |
+| BUG-780 | ffmpeg 后台无限调起导致系统崩溃：transcode_slots 闸门只覆盖 persist=true 补完型，锚点直播流/雪碧图裸 spawn 无上限，叠加 BUG-122 解不动源反复触发 | fixed | engine |

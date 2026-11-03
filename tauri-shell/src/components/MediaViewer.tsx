@@ -574,7 +574,7 @@ export function MediaViewer(props: {
 
   return (
     <div
-      className={cn('flex min-h-0 flex-col bg-surface/20', className)}
+      className={cn('flex min-h-0 flex-col select-none bg-surface/20', className)}
       data-testid="media-viewer"
       data-message-id={cur.messageId}
     >      {/* 返回行：← 返回 + 标题 + 位置/总数 */}
@@ -600,10 +600,9 @@ export function MediaViewer(props: {
         >
           {title || cur.caption?.trim() || t('player.untitled')}
         </span>
-        {/* BUG-724：**此刻这一集**的播放状态。
-            右栏默认停在「介绍」TAB，逐集状态在列表里、看不见 —— 用户报的
-            「播放的视频状态」就是这一刻缺失的东西。判据与词都走
-            `./media/episodePlayState` 的唯一实现（列表里的灯读同一份）。 */}
+        {/* BUG-724：此刻这一集的转码/播放态（处理中/转码失败/出问题）。
+            与 Tab 列表是**不同视图**：列表是逐集总览，这里是「正在看这一集」的即时态，
+            不构成冗余。判据与词都走 ./media/episodePlayState 的唯一实现（列表灯同份）。 */}
         {focusedEpisode ? (
           <EpisodePlayStateChip
             ep={focusedEpisode}
