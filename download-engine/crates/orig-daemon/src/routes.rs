@@ -766,13 +766,86 @@ async fn action(
     Path(id): Path<String>,
     Query(q): Query<ActionReq>,
 ) -> Result<axum::Json<serde_json::Value>, CtrlErr> {
+    do_action(&st, &id, &q.action).await.map(axum::Json)
+}
+
+/// BUG-773：批量动作的**统一意图入口** —— `POST /api/downloads/bulk?action=pause|resume`。
+///
+/// 用户裁定（2026-11-04）：「下载部分tg,统一接口调用->后端底层处理差分逻辑.
+/// 前端无意图渲染操作.」——批量动作的 targets 挑选、来源判别、能力判别、逐条
+/// 循环全部在 daemon 这一处完成；前端只发**一次**意图调用并如实渲染聚合结果。
+///
+/// 语义：
+/// - `pause`：引擎侧全部 `downloading | queued` 行暂停；TG 入库行（cache_task 无
+///   暂停语义，暂停≠取消，不得静默替换）⇒ 如实 `skipped` + 原因；
+/// - `resume`：引擎侧全部 `paused` 行恢复；TG 行同理 skipped；
+/// - 其余 action 不接受（单行动作不作批量）。
+///
+/// 快照与实际行之间存在 TOCTOU 窗口（行可能在快照后终态）——单行 `do_action`
+/// 自身的 404 语义照常生效，聚合结果按行如实回报，不为凑数而谎报成功。
+async fn bulk_action(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<ActionReq>,
+) -> Result<axum::Json<serde_json::Value>, CtrlErr> {
+    let act = q.action.as_str();
+    if !matches!(act, "pause" | "resume") {
+        return Err(ctrl_err(
+            StatusCode::BAD_REQUEST,
+            "bulk supports only pause|resume",
+            serde_json::json!({"action": q.action}),
+        ));
+    }
+    let snap = crate::activity::collect(&st, crate::activity::Scope::All).await;
+    let mut acted: Vec<String> = Vec::new();
+    let mut skipped: Vec<serde_json::Value> = Vec::new();
+    for row in &snap.tasks {
+        let eligible = match act {
+            "pause" => matches!(row.status.as_str(), "downloading" | "queued"),
+            _ => row.status == "paused",
+        };
+        if !eligible {
+            continue;
+        }
+        if row.control.side == crate::activity::ControlSide::Tg {
+            // cache_task 无暂停语义：如实跳过（前端 toast 说明），绝不静默换成 cancel。
+            skipped.push(serde_json::json!({
+                "id": row.id, "kind": "cache",
+                "reason": "tg ingest task has no pause capability",
+            }));
+            continue;
+        }
+        match do_action(&st, &row.id, act).await {
+            Ok(_) => acted.push(row.id.clone()),
+            // CtrlErr = (StatusCode, Json<Value>)：把失败正文原样带给调用方（如实回报）。
+            Err(e) => skipped.push(serde_json::json!({
+                "id": row.id, "kind": "download",
+                "reason": e.1 .0,
+            })),
+        }
+    }
+    Ok(axum::Json(serde_json::json!({
+        "action": act,
+        "acted": acted,
+        "skipped": skipped,
+    })))
+}
+
+/// `action` 与 `bulk_action` 共用的单行内核（BUG-773 抽出：批量与单行的
+/// 副作用必须逐字一致，不许两份实现漂移）。
+async fn do_action(
+    st: &Arc<AppState>,
+    id: &str,
+    action: &str,
+) -> Result<serde_json::Value, CtrlErr> {
+    let q = ActionReq { action: action.to_string() };
     // 副作用在锁内、落库在锁外：持着任务表的锁去 await DB 会把整张表堵在后面。
     // 返回值是（响应里的动作标签，库里的状态）—— 两者刻意不同名：
     // 「resumed」是给调用方的人话，「downloading」是库内状态机的字面量。
     // BUG-392：统一状态变更 —— `tg:<id>` 行由服务端代理到 orig-tg，
     // UI 只认这一个入口（不再直连 orig-tg，避免端口顺延后动作对空端口发）。
+    let id = id.to_string();
     if let Some(tg_id) = id.strip_prefix("tg:") {
-        return tg_control(&st, tg_id, &q.action).await.map(axum::Json);
+        return tg_control(st, tg_id, &q.action).await;
     }
     // BUG-567：resolving 占位行**没有活体句柄**（后台还在解析）⇒ 走不到下面的
     // 内存表分支，原来直接 404 —— 用户撤销一个还没开始的添加被拒。
@@ -783,9 +856,9 @@ async fn action(
             if let Some(r) = store.get(&id).await {
                 if r.status == ST_RESOLVING {
                     st.forget(&id).await;
-                    return Ok(axum::Json(
+                    return Ok(
                         serde_json::json!({"status": "cancelled", "id": id}),
-                    ));
+                    );
                 }
             }
         }
@@ -837,7 +910,7 @@ async fn action(
     // BUG-319：状态迁移落库。取消的行**不删** —— 它是用户做过的事，
     // 重启后还在列表里，与「失败」区分开。
     st.set_task_status(&id, next_status).await;
-    Ok(axum::Json(serde_json::json!({"status": label, "id": id})))
+    Ok(serde_json::json!({"status": label, "id": id}))
 }
 
 async fn delete_one(
@@ -2187,6 +2260,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/downloads/:id",
             get(get_one).post(action).delete(delete_one),
         )
+        // BUG-773：批量动作统一意图入口（全来源，后端差分处置，前端零意图逻辑）。
+        .route("/api/downloads/bulk", axum::routing::post(bulk_action))
         // BUG-322：重试与 pause/resume/cancel 操作对象不同（记录 vs 活体句柄），
         // 故独立成动词端点，不塞进 `?action=`。
         .route("/api/downloads/:id/retry", axum::routing::post(retry_one))

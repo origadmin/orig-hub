@@ -727,6 +727,21 @@ export interface ActivityTask {
    * 「未校验」，不能把「引擎认为写完了」当成「文件完整」。
    */
   contentHash?: string
+  // ── BUG-777：cache 侧差分载荷补齐（daemon 原样转发 orig-tg 读数）──
+  // 前端据这些字段**纯派生** TgCacheTask 形状（TgPanel 零回拉的地基）。
+  /** 正在缓存的消息号（仅 running 且 worker 正传某一条时有值）。 */
+  currentId?: number | null
+  /** 字节心跳：最后推进墙钟 ms epoch（总量未知也下发；区分「在传/已停滞」）。 */
+  progressAt?: number | null
+  progressBytes?: number | null
+  /** 总量；`null` = 服务端显式「未知」（不是 0）。字段缺失 = 此刻无读数。 */
+  progressBytesTotal?: number | null
+  /** 去重键：`g:{chat}:{group}` / `m:{chat}:{msg}`（cache 行恒有）。 */
+  itemKey?: string
+  /** 相册分组 id（单条缓存无）。 */
+  groupId?: string | null
+  /** 入队时刻（Unix 秒）。 */
+  createdAt?: number
 }
 
 export interface ActivitySourceHealth {
@@ -782,6 +797,20 @@ export function downloadControl(
     `/api/downloads/${encodeURIComponent(id)}?action=${action}`,
     { method: 'POST' },
   )
+}
+
+/**
+ * BUG-773：**批量动作的统一意图入口** —— 一次调用，后端全来源处置。
+ *
+ * 用户裁定：「统一接口调用 -> 后端底层处理差分逻辑. 前端无意图渲染操作.」
+ * targets 挑选、来源判别、能力判别、逐条循环全部在 daemon；前端只发意图 +
+ * 如实渲染聚合结果（`acted` / `skipped[{id,kind,reason}]`）。
+ * TG 入库行无暂停语义 ⇒ 后端如实 skipped（绝不静默替换成取消）。
+ */
+export function bulkDownloadAction(
+  action: 'pause' | 'resume',
+): Promise<{ action: string; acted: string[]; skipped: { id: string; kind: string; reason: string }[] }> {
+  return request(`/api/downloads/bulk?action=${action}`, { method: 'POST' })
 }
 
 /**

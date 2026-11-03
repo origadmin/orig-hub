@@ -265,6 +265,36 @@ pub struct TaskView {
     /// 「100%」只代表「引擎认为写完了」——用户报的「无法确定是否完成」正是这个。
     #[serde(rename = "contentHash", skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
+    // ── BUG-777：cache 侧差分载荷补齐（前端零回拉的地基）──
+    //
+    // 用户裁定：「统一接口调用 → 后端底层处理差分逻辑，前端无意图渲染操作」。
+    // orig-tg 的 `/all` 载荷本就带这些字段，此前投影时丢弃 ⇒ 前端只能回拉
+    // `/api/tg/cache/tasks`（活跃期 1 req/s 违规）。补齐后差分行一次带全，
+    // TG 面板的任务形状由 activityRows 纯派生（零请求）。
+    /// 正在缓存的消息号（仅 cache 侧 running；下载侧 None）。
+    #[serde(rename = "currentId", skip_serializing_if = "Option::is_none")]
+    pub current_id: Option<i64>,
+    /// 字节心跳：最后推进墙钟 ms epoch（BUG-221；总量未知也要下发）。
+    #[serde(rename = "progressAt", skip_serializing_if = "Option::is_none")]
+    pub progress_at: Option<i64>,
+    /// 字节心跳：已传字节（同上）。
+    #[serde(rename = "progressBytes", skip_serializing_if = "Option::is_none")]
+    pub progress_bytes: Option<u64>,
+    /// 字节心跳：总量；`Some(None)` = 服务端显式「未知」（下发 null，不是 0）。
+    #[serde(
+        rename = "progressBytesTotal",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub progress_bytes_total: Option<Option<u64>>,
+    /// 去重键（`g:{chat}:{group}` / `m:{chat}:{msg}`；前端派生 TgCacheTask 用）。
+    #[serde(rename = "itemKey", skip_serializing_if = "Option::is_none")]
+    pub item_key: Option<String>,
+    /// 相册分组 id（单条缓存 None；老载荷/下载侧 None）。
+    #[serde(rename = "groupId", skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    /// 入队时刻（Unix 秒；cache 侧 TgCacheTask.createdAt）。
+    #[serde(rename = "createdAt", skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
 }
 
 /// 单个来源的健康状况：聚合是跨进程的，必须让调用方看得见「哪一侧没取到」。
@@ -381,6 +411,18 @@ struct TgCacheTask {
     item_bytes: Option<u64>,
     #[serde(default, rename = "itemBytesTotal")]
     item_bytes_total: Option<u64>,
+    // BUG-777：cache 侧差分载荷补齐（原样反序列化，转发进 TaskView）。
+    #[serde(default, rename = "currentId")]
+    current_id: Option<i64>,
+    #[serde(default, rename = "progressAt")]
+    progress_at: Option<i64>,
+    #[serde(default, rename = "progressBytes")]
+    progress_bytes: Option<u64>,
+    /// orig-tg 显式下发 null = 总量未知（与缺省区分）。
+    #[serde(default, rename = "progressBytesTotal", deserialize_with = "deserialize_opt_opt_u64")]
+    progress_bytes_total: Option<Option<u64>>,
+    #[serde(default, rename = "createdAt")]
+    created_at: i64,
     #[serde(default)]
     status: String,
     #[serde(default)]
@@ -654,6 +696,14 @@ async fn download_views(st: &AppState) -> Vec<TaskView> {
                 error: r.error,
                 content_hash: r.content_hash,
                 status: r.status,
+                // BUG-777：cache 专属字段，下载侧诚实缺省（None ⇒ 序列化时省略）。
+                current_id: None,
+                progress_at: None,
+                progress_bytes: None,
+                progress_bytes_total: None,
+                item_key: None,
+                group_id: None,
+                created_at: None,
             }
         })
         .collect()
@@ -696,6 +746,27 @@ async fn fetch_cache_views(st: &AppState) -> Result<Vec<TaskView>, String> {
     let payload: TgTasksPayload = serde_json::from_str(&body)
         .map_err(|e| format!("decode orig-tg payload: {e}"))?;
     Ok(payload.tasks.iter().map(cache_view).collect())
+}
+
+/// `TaskView.progress_bytes_total` 的宽松反序列化（BUG-777）：
+/// 缺省（字段不在）→ `None`（老载荷，前端按「无读数」处理）；
+/// 显式 `null` → `Some(None)`（orig-tg 语义：「总量未知」，下发 null 不是 0）；
+/// 数字 → `Some(Some(n))`。三态不可合并 —— 合并就是「未知」被读成 0%。
+fn deserialize_opt_opt_u64<'de, D>(d: D) -> Result<Option<Option<u64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v: Option<serde_json::Value> = Option::deserialize(d)?;
+    Ok(match v {
+        None | Some(serde_json::Value::Null) => Some(None),
+        Some(other) => Some(
+            other
+                .as_u64()
+                .or_else(|| other.as_str().and_then(|s| s.parse().ok()))
+                .ok_or_else(|| serde::de::Error::custom("progressBytesTotal must be u64|null"))?,
+        )
+        .map(Some),
+    })
 }
 
 fn cache_view(t: &TgCacheTask) -> TaskView {
@@ -751,6 +822,14 @@ fn cache_view(t: &TgCacheTask) -> TaskView {
         // TG 缓存侧没有引擎 sha256（入库走另一条链路）⇒ 诚实缺省。
         content_hash: None,
         status: t.status.clone(),
+        // BUG-777：cache 侧差分载荷补齐（原样转发 orig-tg 读数，None 语义不变）。
+        current_id: t.current_id,
+        progress_at: t.progress_at,
+        progress_bytes: t.progress_bytes,
+        progress_bytes_total: t.progress_bytes_total,
+        item_key: Some(t.item_key.clone()),
+        group_id: None,
+        created_at: Some(t.created_at),
     }
 }
 
@@ -856,6 +935,14 @@ mod tests {
             avg_speed: 0.0,
             added_at: 0,
             time_taken: 0,
+            // BUG-777：cache 专属字段，测试夹具缺省 None。
+            current_id: None,
+            progress_at: None,
+            progress_bytes: None,
+            progress_bytes_total: None,
+            item_key: None,
+            group_id: None,
+            created_at: None,
             actions: actions_for(kind, status),
             control: ControlRef {
                 side: match kind {
@@ -865,6 +952,8 @@ mod tests {
                 native_id: status.to_string(),
             },
             updated_at: 0,
+            // BUG-711：完成时 sha256，测试夹具缺省 None（= 未校验）。
+            content_hash: None,
             error: None,
         }
     }
@@ -1065,6 +1154,12 @@ mod tests {
             status: "interrupted".to_string(),
             error: None,
             updated_at: 0,
+            // BUG-777：cache 专属差分字段，测试夹具缺省 None。
+            current_id: None,
+            progress_at: None,
+            progress_bytes: None,
+            progress_bytes_total: None,
+            created_at: 0,
         };
         assert_eq!(cache_view(&titled).name, "《妈妈陪儿子高考》EP10 原档观享");
         // 反向证伪：标题缺失（老数据）必须回退 itemKey —— 空名/空白名都是缺陷。
@@ -1108,6 +1203,12 @@ mod tests {
             status: "running".to_string(),
             error: None,
             updated_at: 0,
+            // BUG-777：cache 专属差分字段，测试夹具缺省 None。
+            current_id: None,
+            progress_at: None,
+            progress_bytes: None,
+            progress_bytes_total: None,
+            created_at: 0,
         };
         let v = cache_view(&flying);
         assert_eq!(v.item_bytes, Some(2_097_152));
@@ -1149,6 +1250,12 @@ mod tests {
             status: "queued".to_string(),
             error: None,
             updated_at: 0,
+            // BUG-777：cache 专属差分字段，测试夹具缺省 None。
+            current_id: None,
+            progress_at: None,
+            progress_bytes: None,
+            progress_bytes_total: None,
+            created_at: 0,
         };
         assert_eq!(cache_view(&t).group_key, "m:-1001341930464:208031");
         // 下载侧 key 必须是本任务 id（唯一），不能是共享值 ⇒ 反向证伪：
@@ -1174,6 +1281,12 @@ mod tests {
             status: "queued".to_string(),
             error: None,
             updated_at: 0,
+            // BUG-777：cache 专属差分字段，测试夹具缺省 None。
+            current_id: None,
+            progress_at: None,
+            progress_bytes: None,
+            progress_bytes_total: None,
+            created_at: 0,
         };
         let v = cache_view(&t);
         assert_eq!(v.chat_id, Some(-1003969766003));

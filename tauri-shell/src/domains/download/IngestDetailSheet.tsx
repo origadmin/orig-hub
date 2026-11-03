@@ -230,6 +230,11 @@ export function IngestDetailSheet({
 
   const speedFresh =
     typeof latest.progressAt === 'number' && Date.now() - latest.progressAt < 15_000
+  // BUG-776：停滞时长（给「已停滞 mm:ss」标注用；0 = 没有可判定的依据）。
+  const stallSecs =
+    typeof latest.progressAt === 'number' && !speedFresh
+      ? Math.max(0, (Date.now() - latest.progressAt) / 1000)
+      : 0
   const liveSpeed = isActive && speedFresh ? speedBps : 0
   const etaSec =
     liveSpeed > 0 &&
@@ -370,10 +375,24 @@ export function IngestDetailSheet({
             </span>
           )}
           {/* BUG-524 ⑤：速度 + 剩余时间。字段**恒在**（在传时），值未知给「—」——
-              绝不用「没有这个字段」冒充「没有速度」（那正是本档要修的缺陷形态）。 */}
+              绝不用「没有这个字段」冒充「没有速度」（那正是本档要修的缺陷形态）。
+              BUG-776：「—」不许裸着装没事 —— 无读数时标注**原因**（排队中 /
+              条目间隙 / 已停滞 mm:ss），否则用户分不清「没速度」和「坏了」。 */}
           {isActive && (
             <span className="font-mono text-success" data-testid="ingest-sheet-speed">
               {t('download.ingest.speedLabel', { speed: formatSpeed(liveSpeed) })}
+              {!speedFresh && (
+                <span className="ml-1 text-[10px] text-muted" data-testid="ingest-sheet-speed-stale">
+                  {latest.status === 'queued'
+                    ? t('download.ingest.speedStaleQueued')
+                    : stallSecs > 0
+                      ? t('download.ingest.speedStall', {
+                          m: Math.floor(stallSecs / 60),
+                          s: Math.floor(stallSecs % 60),
+                        })
+                      : t('download.ingest.speedStaleWaiting')}
+                </span>
+              )}
             </span>
           )}
           {isActive && (

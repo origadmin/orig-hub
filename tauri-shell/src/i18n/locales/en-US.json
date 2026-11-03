@@ -951,7 +951,7 @@
   "nav.transcode": "Convert",
   "transcode.title": "Format conversion",
   "transcode.subtitle": "Convert library videos to a target format. The output becomes a new item; the source file and item stay untouched.",
-      "transcode.preset.compress": "Compress",
+  "transcode.preset.compress": "Compress",
   "transcode.preset.compatible": "Compatible",
   "transcode.preset.quality": "High quality",
   "transcode.preset.custom": "Custom",
@@ -1529,5 +1529,11 @@
   "transcode.eta": "{v} left",
   "media.series.favorite": "Favorite",
   "media.series.unfavorite": "Unfavorite",
-  "media.series.favoritesFilter": "Favorites"
+  "media.series.favoritesFilter": "Favorites",
+  "download.bulkPausedSkipped": "Paused {n} task(s); {m} TG ingest task(s) skipped (no pause capability)",
+  "download.bulkResumedSkipped": "Resumed {n} task(s); {m} TG ingest task(s) not applicable",
+  "download.bulkActionFailed": "Bulk action failed: {reason}",
+  "download.ingest.speedStaleQueued": "queued",
+  "download.ingest.speedStall": "stalled {m}m{s}s",
+  "download.ingest.speedStaleWaiting": "no reading yet"
 }

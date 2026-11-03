@@ -14,6 +14,7 @@ import {
   DAEMON_PORT,
   TG_PLUGIN_ID,
   addDownload as apiAddDownload,
+  bulkDownloadAction,
   downloadAction as apiDownloadAction,
   findPlugin,
   getConfig,
@@ -814,53 +815,52 @@ export const useStore = create<DownloadState>((set, get) => ({
   },
 
   /**
-   * 批量操作失败必须**聚合后如实提示**（BUG-106 同类病根：静默吞错）。
-   *
-   * 此前每条都 `.catch(() => {})`，调用方再吞一次 —— 于是「全部暂停」在 daemon 不可用
-   * 时会**一条都没暂停成功，而界面毫无反应**：用户分不清是「没有符合条件的任务」
-   * 还是「操作失败了」。对比单条 `pause`：`await` 抛出、由 `DownloadItem` 用 `setError`
-   * 提示 —— 同一功能两套容错策略，批量那条是缺的那一半。
-   *
-   * 批量语义是「尽力而为」：单条失败不中断其余，但**结束时必须把失败数说清楚**。
+   * BUG-773（用户裁定「统一接口调用→后端底层处理差分逻辑，前端无意图渲染操作」）：
+   * 批量动作 = **一次意图调用**。targets 挑选、来源判别、能力判别、逐条循环
+   * 全部在 daemon `/api/downloads/bulk`；前端只发意图 + 如实渲染聚合结果。
+   * 此前的本地过滤 + 逐条 `apiDownloadAction` 循环整段删除（TG 入库行根本不在
+   * `downloads` 里 ⇒ 旧实现形同虚设，BUG-773 根因）。
    */
   pauseAll: async () => {
-    const targets = get().downloads.filter(
-      (d) => d.status === 'downloading' || d.status === 'queued',
-    )
-    let failed = 0
-    let firstErr: unknown = null
-    for (const d of targets) {
-      try {
-        await apiDownloadAction(d.id, 'pause')
-      } catch (e) {
-        failed += 1
-        firstErr ??= e
+    try {
+      const res = await bulkDownloadAction('pause')
+      await get().refresh()
+      if (res.skipped.length > 0) {
+        set({
+          toast: t('download.bulkPausedSkipped', {
+            n: res.acted.length,
+            m: res.skipped.length,
+          }),
+        })
       }
-    }
-    await get().refresh()
-    if (failed > 0) {
-      const reason = firstErr instanceof Error ? firstErr.message : String(firstErr)
-      set({ toast: `${failed}/${targets.length} 个任务暂停失败：${reason}` })
+    } catch (e) {
+      set({
+        toast: t('download.bulkActionFailed', {
+          reason: e instanceof Error ? e.message : String(e),
+        }),
+      })
     }
   },
 
-  /** 全部开始（仅作用于已暂停任务） */
+  /** 全部开始（仅作用于已暂停任务）—— 同为一次意图调用（BUG-773）。 */
   resumeAll: async () => {
-    const targets = get().downloads.filter((d) => d.status === 'paused')
-    let failed = 0
-    let firstErr: unknown = null
-    for (const d of targets) {
-      try {
-        await apiDownloadAction(d.id, 'resume')
-      } catch (e) {
-        failed += 1
-        firstErr ??= e
+    try {
+      const res = await bulkDownloadAction('resume')
+      await get().refresh()
+      if (res.skipped.length > 0) {
+        set({
+          toast: t('download.bulkResumedSkipped', {
+            n: res.acted.length,
+            m: res.skipped.length,
+          }),
+        })
       }
-    }
-    await get().refresh()
-    if (failed > 0) {
-      const reason = firstErr instanceof Error ? firstErr.message : String(firstErr)
-      set({ toast: `${failed}/${targets.length} 个任务续跑失败：${reason}` })
+    } catch (e) {
+      set({
+        toast: t('download.bulkActionFailed', {
+          reason: e instanceof Error ? e.message : String(e),
+        }),
+      })
     }
   },
 

@@ -954,7 +954,7 @@
   "nav.transcode": "格式转换",
   "transcode.title": "格式转换",
   "transcode.subtitle": "把库内视频转成目标格式，产物作为新条目入库（源文件与源条目不动）",
-      "transcode.preset.compress": "压缩",
+  "transcode.preset.compress": "压缩",
   "transcode.preset.compatible": "兼容",
   "transcode.preset.quality": "高画质",
   "transcode.preset.custom": "自定义",
@@ -1532,5 +1532,11 @@
   "transcode.eta": "剩余 {v}",
   "media.series.favorite": "收藏",
   "media.series.unfavorite": "取消收藏",
-  "media.series.favoritesFilter": "收藏"
+  "media.series.favoritesFilter": "收藏",
+  "download.bulkPausedSkipped": "已暂停 {n} 个任务；{m} 条 TG 入库任务不支持暂停（未改动）",
+  "download.bulkResumedSkipped": "已恢复 {n} 个任务；{m} 条 TG 入库任务不适用（未改动）",
+  "download.bulkActionFailed": "批量操作失败：{reason}",
+  "download.ingest.speedStaleQueued": "排队中",
+  "download.ingest.speedStall": "已停滞 {m}分{s}秒",
+  "download.ingest.speedStaleWaiting": "等待读数"
 }

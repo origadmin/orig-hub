@@ -1263,11 +1263,90 @@ export function TgPanel(
    *
    * 保留首拉：切进面板/刷新后要立刻恢复「缓存中 n/N」与已完成标记。
    */
-  const cacheRev = useStore((s) => s.cacheRev)
+  /**
+   * BUG-777：任务视图由 activityRows 纯派生（见下方 effect）。cacheRev 的旧职责
+   * 「变化 ⇒ 回拉 cache/tasks」已删除（活跃期 1 req/s 违规）；它只剩
+   * useIngestGroups 等其它消费方，本组件不再订阅。
+   */
+  const activityRows = useStore((s) => s.activityRows)
+  /**
+   * BUG-777（2026-11-04 用户裁定「后端底层处理差分逻辑，前端无意图渲染操作」）：
+   * 任务视图改由 **activityRows 纯派生** —— cache 行差分（SSE activity 载荷）
+   * 已带全部字段（daemon 投影补齐 currentId/progressBytes/progressAt/…，BUG-777），
+   * 行合并 → 派生 → 渲染，**零请求**。此前的
+   * 「cacheRev 变化 ⇒ GET /api/tg/cache/tasks 全量回拉」在任务进行中是每秒一次
+   * （itemBytes 每拍变），直接违反 data-refresh §0.2/§0.3 —— 那条 effect 整体删除。
+   *
+   * 派生规则与 `GET /api/tg/cache/tasks` 的单飞语义逐字一致：
+   * running → 当前任务；无 running → 最老 queued；再无 → 最近一条已结束（终态呈现）。
+   * `refreshCacheTasks` 仅保留显式刷新触发（挂载首拉 = 跨视图切回 §0.3③、
+   * 缓存管理面板关闭、用户操作后）——进行中的速率必须为 0。
+   */
+  /**
+   * BUG-777：任务视图由 activityRows 纯派生（见下方 effect）。cacheRev 的旧职责
+   * 「变化 ⇒ 回拉 cache/tasks」已删除（活跃期 1 req/s 违规）；它只剩
+   * useIngestGroups 等其它消费方，本组件不再订阅。
+   */
+  useEffect(() => {
+    if (tgBroken) return
+    const cacheRows = Object.values(activityRows).filter((r) => r.kind === 'cache')
+    if (cacheRows.length === 0) return
+    const byStatus = (s: string) => cacheRows.filter((r) => r.status === s)
+    const running = byStatus('running')
+    const queuedRows = byStatus('queued').sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    const doneRows = cacheRows
+      .filter((r) => !['queued', 'running'].includes(r.status))
+      .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
+    const picked = running[0] ?? queuedRows[0] ?? doneRows[0]
+    if (!picked) return
+    const numericId = Number(picked.id.replace(/^tg:/, ''))
+    const groupIdFromKey = picked.itemKey?.startsWith('g:')
+      ? picked.itemKey.split(':')[2]
+      : undefined
+    const task: TgCacheTask = {
+      id: numericId,
+      chatId: picked.chatId ?? 0,
+      groupId: picked.groupId ?? groupIdFromKey,
+      itemKey: picked.itemKey ?? picked.groupKey,
+      messageIds: picked.messageIds ?? [],
+      total: picked.total,
+      done: picked.done,
+      status: picked.status as TgCacheTask['status'],
+      currentId: picked.currentId ?? undefined,
+      error: picked.error ?? undefined,
+      createdAt: picked.createdAt ?? 0,
+      updatedAt: picked.updated_at,
+      itemBytes: picked.itemBytes,
+      itemBytesTotal: picked.itemBytesTotal,
+      progressAt: picked.progressAt ?? undefined,
+      progressBytes: picked.progressBytes ?? undefined,
+      progressBytesTotal: picked.progressBytesTotal ?? undefined,
+      priority: picked.priority,
+    }
+    const queued: TgQueuedTask[] = queuedRows
+      .filter((r) => picked.id !== r.id)
+      .map((r) => ({
+        id: Number(r.id.replace(/^tg:/, '')),
+        chatId: r.chatId ?? 0,
+        groupId: r.groupId ?? (r.itemKey?.startsWith('g:') ? r.itemKey.split(':')[2] : undefined),
+        messageIds: r.messageIds ?? [],
+        total: r.total,
+      }))
+    const queuedSig = queued.map((q) => q.id).join(',')
+    const sig = `${task.id}:${task.status}:${task.done}:${task.currentId ?? ''}:${task.itemBytes ?? ''}:${task.error ?? ''}:${queuedSig}`
+    if (sig === cacheTasksSigRef.current) return
+    cacheTasksSigRef.current = sig
+    setCacheTask(task)
+    setQueuedTasks(queued)
+  }, [activityRows, tgBroken])
   /**
    * BUG-507 / BUG-708：监控面板的开关在 store（按钮在 `ContextBar` 的 root 标题右槽，
    * 内容在这里渲染）。关掉面板的唯一动作入口有两个：点遮罩、点某一行
    * （进频道后不需要再看面板）。
+   */
+  /**
+   * BUG-777：cacheRev 不再驱动任何回拉（差分直达）。仅缓存管理面板**关闭**时
+   * 拉一次（跨视图切回 = §0.3③ 合法触发；面板自身打开时它有自己的数据链）。
    */
   const monitorMenuOpen = useStore((s) => s.tgMonitorMenuOpen)
   const setMonitorMenuOpen = useStore((s) => s.setTgMonitorMenuOpen)
@@ -1275,7 +1354,7 @@ export function TgPanel(
     if (tgBroken) return
     if (cacheManagerOpen) return
     void refreshCacheTasks()
-  }, [tgBroken, cacheManagerOpen, cacheRev, refreshCacheTasks])
+  }, [tgBroken, cacheManagerOpen, refreshCacheTasks])
 
   /** feed 最新值（供不依赖 feed 身份的进度刷新读取） */
   const feedRef = useRef<FeedItem[]>([])
@@ -4888,6 +4967,18 @@ function FilterCacheDialog(props: {
                     <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid" title={title}>
                       {title}
                     </span>
+                    {/* BUG-775：行内类型标注 —— 混编组（1 视频 + N 图）不标注，
+                        用户会把「9 行」当成「9 个集号」，实际只有视频编集（图挂图）。 */}
+                    <span
+                      data-testid="tg-filter-cache-order-kind"
+                      className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${
+                        (it.type ?? '') === 'photo'
+                          ? 'border border-border-subtle bg-surface-2 text-muted'
+                          : 'border border-accent/30 bg-accent/5 text-accent'
+                      }`}
+                    >
+                      {(it.type ?? '') === 'photo' ? (zh ? '图片' : 'photo') : zh ? '视频' : 'video'}
+                    </span>
                     <span
                       className="shrink-0 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-accent"
                       title={zh ? '从标题推断的集号' : 'Episode number inferred from title'}
@@ -4927,6 +5018,36 @@ function FilterCacheDialog(props: {
           className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5"
           data-testid="tg-filter-cache-numbering"
         >
+          {/* BUG-775：提交前把落位算给用户看 —— 混编组「9 行只编 1 行」的预期差
+              就是这里什么都不说造成的。数字只数**视频**（图片挂图不占集号）。 */}
+          {items && items.length > 0 ? (
+            <p className="mb-1 text-[11px]" data-testid="tg-filter-cache-forecast">
+              {(() => {
+                const vids = items.filter((x) => (x.type ?? '') !== 'photo').length
+                const pics = items.length - vids
+                const picsNote =
+                  pics > 0
+                    ? zh
+                      ? `；${pics} 张图片将挂为对应集的挂图（不占集号）`
+                      : `; ${pics} photo(s) become episode images (no slot)`
+                    : ''
+                if (numberingMode === 'fromStart') {
+                  return zh
+                    ? `将编号 ${vids} 条视频（EP1–EP${vids}）${picsNote}`
+                    : `Will number ${vids} video(s) (EP1–EP${vids})${picsNote}`
+                }
+                if (numberingMode === 'custom') {
+                  const s = Math.max(1, parseInt(startNo, 10) || 1)
+                  return zh
+                    ? `将编号 ${vids} 条视频（EP${s}–EP${s + vids - 1}）${picsNote}`
+                    : `Will number ${vids} video(s) (EP${s}–EP${s + vids - 1})${picsNote}`
+                }
+                return zh
+                  ? `追加：${vids} 条视频接在该季现有分集之后（撞已占集号并入）${picsNote}`
+                  : `Append: ${vids} video(s) after existing episodes${picsNote}`
+              })()}
+            </p>
+          ) : null}
           <p className="text-[11px] text-muted">
             {zh ? '编号方式' : 'Numbering'}
             {items && items.length > 1

@@ -236,12 +236,17 @@ export const ContextBar = memo(function ContextBar({
   onClearCompleted,
 }: ContextBarProps) {
   const { t } = useTranslation()
-  const { view, dlFilter } = nav
+  const { view } = nav
   const kind = resolveContextKind(view)
 
-  /** 只有「已完成」档挂「清空」：失败·已取消没有专属档位（树里没有它），
-   *  其单条清理走 `DownloadItem` 行内的「删除」按钮（覆盖 completed | error | cancelled）。 */
-  const showClear = view === 'download' && dlFilter === 'done'
+  /**
+   * BUG-774：清空按钮在**整个下载视图恒渲染**（槽位固定、不可用即 disabled），
+   * 不再按档位条件渲染增删 —— 条件渲染让右槽宽度随档位跳变、且只在已完成档
+   * 一处出现（用户：「布局也影响全局,只有一处显示」）。对象仍是全部终态行
+   * （completed | error | cancelled，`clearCompleted` 既有口径），任何档位点它
+   * 效果一致，失败·已取消档不再缺席。
+   */
+  const showClear = view === 'download'
 
   /**
    * 三列网格（唯一真源，禁止在 JSX 里散写三元）。

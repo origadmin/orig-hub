@@ -398,6 +398,8 @@ mod tests {
             downloaded: 0,
             total: 1024,
             error: None,
+            // BUG-711：完成时 sha256，测试夹具缺省 None（= 未校验）。
+            content_hash: None,
         }
     }
 
