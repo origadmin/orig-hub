@@ -800,3 +800,4 @@
 | BUG-775 | 入库编号实测有效（248 实证 S1E8）：混编组弹窗不标注类型/挂图预期，9 行只编 1 行致「参数无效」观感 | fixed | shell |
 | BUG-776 | 入库行速度/剩余双横线：progress 读数依赖链脆弱 + 任务级剩余无数据源，恒「—」无原因标注 | fixed | shell |
 | BUG-777 | TgPanel cacheRev 驱动全量回拉 cache/tasks：活跃期 1 req/s，违反 data-refresh §0.2/§0.3（第五处同型残留） | fixed | shell |
+| BUG-778 | 跳过区间编辑器「输入/拖拽不持久」：EpisodeEditPanel 陈旧闭包 clobber，每次键入/拖拽被还原成初始值（形同虚设） | fixed | shell |

@@ -309,6 +309,7 @@
 | verify_bug657a_multi_skip.cjs | playback（BUG-657A 多段跳过真实执行：A1 起播落首个可播起点/A2 播到段末跳下一段/A3 暗带数=跳过段数且位置正确/A4 seek 落缺口被钳出/A5 冷集锚定起转+服务端锚定日志/A6 写入读回闭环；含运行后端契约预检） | S2 |
 | _diag_bug656_anchor.cjs | playback（诊断：换集 wire 抓包——probe/锚定/?bake 请求全记录，BUG-658 取证；夹具已迁 skipSegments head gap） | S2 |
 | verify_bug753_skip_editor.cjs | episode+skip（BUG-753/747 界面验收：集编辑面板跳过区间编辑器存在/多来源切换器/标尺或时长未知回退/整理对话框新增重排区块；CDP 截图落 verify_shots/bug753） | S2 |
+| accept_skip_editor_persist_bug778.cjs | episode+skip（BUG-778 回归：编辑器「输入/拖拽不持久」clobber 反向证伪——键入 "30" 持久化不回弹/C4 读数 0:30/拖拽 25% 值变 63s；CDP 真实栈 + data-testid，落 verify_shots/bug778） | S2 |
 | verify_bug754_transcode_plugin.cjs | plugins（格式转换插件 BUG-754/755：侧栏分组改名「插件」/ffmpeg 检查卡（版本+路径+缺失阻断）/预设→命令预览真绑定（含两预设反向证伪）/素材选择器勾选/引擎端到端转码→done+新条目+夹具自清并删字节） | S2 |
 | accept_q1_viewer_tabs.cjs | playback（播放页右栏 TAB：选集在前/默认选集，含 DOM 顺序 + aria-pressed 反向证伪） | S2 |
 | accept_p0_queue_fav_word.cjs | playback+plugins（P0：收藏筛选/五角星/转码队列并发上限/徽标词「已缓存」，CDP 真实栈 6 断言） | S2 |

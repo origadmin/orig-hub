@@ -102,10 +102,19 @@ export function EpisodeEditPanel(props: {
   const [skipItemId, setSkipItemId] = useState<number>(ep.itemId)
   const skipDraft: SkipDraft =
     skipDrafts[skipItemId] ?? { rows: skipRows(episodeSkipSegments(ep, skipItemId)), touched: false }
-  const setSkipRows = (rows: { start: string; end: string }[]) =>
-    setSkipDrafts((prev) => ({ ...prev, [skipItemId]: { ...skipDraft, rows } }))
-  const touchSkip = () =>
-    setSkipDrafts((prev) => ({ ...prev, [skipItemId]: { ...skipDraft, touched: true } }))
+  /**
+   * BUG-778 根因修复：旧的 `setSkipRows`/`touchSkip` 把 `...skipDraft`（**当前渲染闭包里的旧值**）
+   * 摊进 updater，而 `update()` 先 `onChange(next)` 再 `onTouch()`，React 18 事件内批量提交时
+   * U2 用陈旧闭包覆盖掉 U1 刚写的 rows ⇒ 每次输入/拖拽都被还原成初始值（"形同虚设"）。
+   * 改为一律读 `prev[skipItemId]`（函数式更新里的真值），两次更新串行合并、互不覆盖。
+   */
+  const applySkipPatch = (patch: Partial<SkipDraft>) =>
+    setSkipDrafts((prev) => ({
+      ...prev,
+      [skipItemId]: { ...(prev[skipItemId] ?? skipDraft), ...patch },
+    }))
+  const setSkipRows = (rows: { start: string; end: string }[]) => applySkipPatch({ rows })
+  const touchSkip = () => applySkipPatch({ touched: true })
   /**
    * 可选来源列表（主条目在前，备用源依次）。
    * 时长取**该来源自己的** `duration` —— 标尺与钳制都必须以它为准，用集时长会错。
