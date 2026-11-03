@@ -32,12 +32,15 @@ pub const OUTPUT_DIR: &str = "transcode";
 /// 允许的容器（首版只这两类：mp4 兼容性最好，mkv 容得下更多轨）。
 const CONTAINERS: [&str; 2] = ["mp4", "mkv"];
 
-/// 软件编码器 → (显示用编码, 对应 ffmpeg 参数名)。
-const SOFTWARE_ENCODERS: [&str; 2] = ["libx264", "libx265"];
+/// 软件编码器（CPU）。
+/// - H.264 / H.265：`libx264` / `libx265`
+/// - AV1：`libaom-av1`（参考实现，质量好但慢）+ `svt-av1`（快、多线程友好）
+const SOFTWARE_ENCODERS: [&str; 4] = ["libx264", "libx265", "libaom-av1", "svt-av1"];
 
 /// 硬件编码器（NVENC）。只收 NVENC：QSV/AMF 的质量参数语义各异，
 /// 首版不硬塞（宁缺勿错，见 `docs/design/product-direction-and-ffmpeg-2026-10-09.md` §2.5.5）。
-const NVENC_ENCODERS: [&str; 2] = ["h264_nvenc", "hevc_nvenc"];
+/// av1_nvenc 需要 Turing+（RTX 20 起支持 H.265 NVENC，AV1 NVENC 需 RTX 40 / Ada）。
+const NVENC_ENCODERS: [&str; 3] = ["h264_nvenc", "hevc_nvenc", "av1_nvenc"];
 
 const PRESETS: [&str; 9] = [
     "ultrafast",
@@ -60,7 +63,7 @@ const SCALE_HEIGHTS: [i64; 6] = [2160, 1440, 1080, 720, 480, 360];
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscodeParams {
-    /// `libx264` / `libx265` / `h264_nvenc` / `hevc_nvenc`
+    /// `libx264` / `libx265` / `libaom-av1` / `svt-av1` / `h264_nvenc` / `hevc_nvenc` / `av1_nvenc`
     pub video_encoder: String,
     /// 质量（CRF / CQ）：0–51，越小越清晰越大。
     pub quality: u8,
@@ -137,6 +140,54 @@ pub fn is_hw_encoder(enc: &str) -> bool {
     NVENC_ENCODERS.contains(&enc)
 }
 
+/// AV1 软件编码器需要自己的「速度」语义（x264/x265 的 `-preset` 对它们不适用）：
+/// - `libaom-av1`：`cpu-used` 0(最慢)..8(最快)
+/// - `svt-av1`：`preset` 0(最慢)..13(最快)
+fn av1_cpu_used(speed: &str) -> u8 {
+    match speed {
+        "ultrafast" => 8,
+        "superfast" => 7,
+        "veryfast" => 6,
+        "faster" => 5,
+        "fast" => 4,
+        "medium" => 3,
+        "slow" => 2,
+        "slower" => 1,
+        "veryslow" => 0,
+        _ => 3,
+    }
+}
+
+fn svt_preset(speed: &str) -> u8 {
+    match speed {
+        "ultrafast" => 13,
+        "superfast" => 12,
+        "veryfast" => 11,
+        "faster" => 10,
+        "fast" => 9,
+        "medium" => 8,
+        "slow" => 6,
+        "slower" => 4,
+        "veryslow" => 2,
+        _ => 8,
+    }
+}
+
+/// 软件编码器的「速度档」参数（H.264/265 用 `-preset`；AV1 各家不同）。
+fn software_speed_args(enc: &str, speed: &str) -> Vec<String> {
+    match enc {
+        "libaom-av1" => vec![
+            "-cpu-used".into(),
+            av1_cpu_used(speed).to_string(),
+            // libaom 默认单线程；开 row-mt 才能用满多核，否则极慢。
+            "-row-mt".into(),
+            "1".into(),
+        ],
+        "svt-av1" => vec!["-preset".into(), svt_preset(speed).to_string()],
+        _ => vec!["-preset".into(), speed.to_string()],
+    }
+}
+
 /// 构造 ffmpeg argv（**纯函数**：可单测，且与 `TranscodeJob.command` 同源）。
 pub fn build_args(
     src: &Path,
@@ -163,7 +214,7 @@ pub fn build_args(
         a.extend(["-rc".into(), "vbr".into(), "-cq".into(), p.quality.to_string(), "-b:v".into(), "0".into()]);
     } else {
         a.extend(["-crf".into(), p.quality.to_string()]);
-        a.extend(["-preset".into(), p.speed_preset.clone()]);
+        a.extend(software_speed_args(&p.video_encoder, &p.speed_preset));
     }
     a.extend(["-pix_fmt".into(), "yuv420p".into()]);
     if let Some(h) = p.scale_height {
@@ -736,6 +787,45 @@ mod tests {
         params.container = "mkv".to_string();
         let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
         assert!(!a.contains("faststart"), "{a}");
+    }
+
+    /// AV1 软件编码器 `libaom-av1`：`cpu-used` 来自速度档，且必须带 `-row-mt 1`。
+    #[test]
+    fn build_args_av1_libaom_uses_cpu_used() {
+        let mut params = p();
+        params.video_encoder = "libaom-av1".to_string();
+        params.speed_preset = "fast".to_string();
+        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        assert!(a.contains("-c:v libaom-av1"), "{a}");
+        assert!(a.contains("-crf 23"), "{a}");
+        assert!(a.contains("-cpu-used 4"), "{a}");
+        assert!(a.contains("-row-mt 1"), "{a}");
+        assert!(!a.contains("-preset fast"), "{a}");
+    }
+
+    /// AV1 软件编码器 `svt-av1`：速度档映射到 SVT 自己的 `-preset`（medium→8）。
+    #[test]
+    fn build_args_av1_svt_uses_svt_preset() {
+        let mut params = p();
+        params.video_encoder = "svt-av1".to_string();
+        params.speed_preset = "slow".to_string();
+        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        assert!(a.contains("-c:v svt-av1"), "{a}");
+        assert!(a.contains("-crf 23"), "{a}");
+        assert!(a.contains("-preset 6"), "{a}");
+        assert!(!a.contains("-cpu-used"), "{a}");
+    }
+
+    /// AV1 硬件编码器 `av1_nvenc`：走 CQ（同 h264_nvenc 族），不带 `-preset`。
+    #[test]
+    fn build_args_av1_nvenc_uses_cq() {
+        let mut params = p();
+        params.video_encoder = "av1_nvenc".to_string();
+        params.quality = 25;
+        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        assert!(a.contains("-rc vbr -cq 25 -b:v 0"), "{a}");
+        assert!(!a.contains("-crf"), "{a}");
+        assert!(!a.contains("-preset"), "{a}");
     }
 
     /// 非法入参一律拒绝：不认识的编码器 / 越界质量 / 非法容器 / 非法缩放。

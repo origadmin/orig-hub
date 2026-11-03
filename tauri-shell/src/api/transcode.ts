@@ -40,14 +40,35 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /** 视频编码器（与后端白名单逐字对应：`transcode.rs::SOFTWARE_ENCODERS|NVENC_ENCODERS`）。 */
-export type TranscodeVideoEncoder = 'libx264' | 'libx265' | 'h264_nvenc' | 'hevc_nvenc'
+export type TranscodeVideoEncoder =
+  | 'libx264'
+  | 'libx265'
+  | 'libaom-av1'
+  | 'svt-av1'
+  | 'h264_nvenc'
+  | 'hevc_nvenc'
+  | 'av1_nvenc'
 
 export const TRANSCODE_VIDEO_ENCODERS: readonly TranscodeVideoEncoder[] = [
   'libx264',
   'libx265',
+  'libaom-av1',
+  'svt-av1',
   'h264_nvenc',
   'hevc_nvenc',
+  'av1_nvenc',
 ] as const
+
+/** 界面展示名（编码器是技术名，给用户一句能懂的标注）。 */
+export const TRANSCODE_ENCODER_LABELS: Record<TranscodeVideoEncoder, string> = {
+  'libx264': 'H.264 (libx264)',
+  'libx265': 'H.265 / HEVC (libx265)',
+  'libaom-av1': 'AV1 (libaom)',
+  'svt-av1': 'AV1 (SVT)',
+  'h264_nvenc': 'H.264 (NVENC 硬件)',
+  'hevc_nvenc': 'H.265 (NVENC 硬件)',
+  'av1_nvenc': 'AV1 (NVENC 硬件)',
+}
 
 /** 音频处理：`copy` = 不重编码（最快、无损），`none` = 去掉音轨。 */
 export type TranscodeAudioEncoder = 'aac' | 'copy' | 'none'
@@ -178,6 +199,36 @@ export async function deleteTranscodeJob(id: number): Promise<void> {
   await request<{ deleted: number }>(`/api/media/transcode/jobs/${id}`, { method: 'DELETE' })
 }
 
+/** AV1 软件编码器的「速度档」参数（与后端 `software_speed_args` 同源）。 */
+function av1CpuUsed(speed: string): number {
+  switch (speed) {
+    case 'ultrafast': return 8
+    case 'superfast': return 7
+    case 'veryfast': return 6
+    case 'faster': return 5
+    case 'fast': return 4
+    case 'medium': return 3
+    case 'slow': return 2
+    case 'slower': return 1
+    case 'veryslow': return 0
+    default: return 3
+  }
+}
+function svtPreset(speed: string): number {
+  switch (speed) {
+    case 'ultrafast': return 13
+    case 'superfast': return 12
+    case 'veryfast': return 11
+    case 'faster': return 10
+    case 'fast': return 9
+    case 'medium': return 8
+    case 'slow': return 6
+    case 'slower': return 4
+    case 'veryslow': return 2
+    default: return 8
+  }
+}
+
 /** 命令行预览（与后端 `build_args` 同序，仅用于界面展示）。 */
 export function previewCommand(
   ffmpegPath: string | null | undefined,
@@ -190,7 +241,14 @@ export function previewCommand(
   if (hw) {
     a.push('-rc', 'vbr', '-cq', String(params.quality), '-b:v', '0')
   } else {
-    a.push('-crf', String(params.quality), '-preset', params.speedPreset)
+    a.push('-crf', String(params.quality))
+    if (params.videoEncoder === 'libaom-av1') {
+      a.push('-cpu-used', String(av1CpuUsed(params.speedPreset)), '-row-mt', '1')
+    } else if (params.videoEncoder === 'svt-av1') {
+      a.push('-preset', String(svtPreset(params.speedPreset)))
+    } else {
+      a.push('-preset', params.speedPreset)
+    }
   }
   a.push('-pix_fmt', 'yuv420p')
   if (params.scaleHeight) a.push('-vf', `scale=-2:${params.scaleHeight}`)

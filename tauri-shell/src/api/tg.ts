@@ -994,6 +994,11 @@ export interface FfmpegProbeSnapshot {
   hwaccels: string[]
   /** 探测到的 H.264 硬件编码器（hwencode 开关的生效前提）。 */
   hw_encoders: string[]
+  /**
+   * ffmpeg `-encoders` 实际支持的**全部视频编码器**（转码白名单与之一取交集，
+   * 才能避免出现「界面列出但本地 ffmpeg 没有」导致运行时才报错的编码器）。
+   */
+  encoders: string[]
   /** 实际生效配置的一行摘要。 */
   effective: string
   active_hwaccel: string | null

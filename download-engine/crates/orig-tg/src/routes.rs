@@ -1176,6 +1176,7 @@ async fn tools_payload(st: &AppState) -> serde_json::Value {
                 probe_errors: vec!["ffmpeg 可执行文件未找到（三档来源皆未命中）".to_string()],
                 hwaccels: vec![],
                 hw_encoders: vec![],
+                encoders: vec![],
                 effective: describe(&cfg),
                 active_hwaccel: None,
                 active_device: None,
@@ -1202,7 +1203,17 @@ async fn tools_payload(st: &AppState) -> serde_json::Value {
             "manual_path": ff.manual_path,
             "resolved": tool,
             "version": version,
-            "probe": snap,
+            "probe": {
+                "probe_ok": snap.probe_ok,
+                "probe_errors": snap.probe_errors,
+                "hwaccels": snap.hwaccels,
+                "hw_encoders": snap.hw_encoders,
+                "encoders": snap.encoders,
+                "effective": snap.effective,
+                "active_hwaccel": snap.active_hwaccel,
+                "active_device": snap.active_device,
+                "active_hw_encoder": snap.active_hw_encoder,
+            },
         },
         "ytdlp": {
             "enabled": ytdlp.enabled,
@@ -7148,6 +7159,9 @@ struct FfmpegToolsSnapshot {
     hwaccels: Vec<String>,
     /// 探测到的 H.264 硬件编码器（`hwencode` 开关的生效前提）。
     hw_encoders: Vec<String>,
+    /// ffmpeg `-encoders` 实际支持的**全部视频编码器**（转码白名单与之一取交集，
+    /// 才能避免出现「界面列出但本地 ffmpeg 没有」导致运行时才报错的编码器）。
+    encoders: Vec<String>,
     /// **实际生效**配置的一行摘要（与 ffmpeg 命令行一致，EL-P5）。
     effective: String,
     active_hwaccel: Option<String>,
@@ -7167,6 +7181,7 @@ async fn build_ffmpeg_config(
             probe_errors: vec!["ffmpeg 组件已停用（ffmpeg.enabled=false）".to_string()],
             hwaccels: vec![],
             hw_encoders: vec![],
+            encoders: vec![],
             effective: describe(&cfg),
             active_hwaccel: None,
             active_device: None,
@@ -7175,7 +7190,7 @@ async fn build_ffmpeg_config(
         return (cfg, snap);
     }
     let probe = probe_ffmpeg(ffmpeg).await;
-    let (mut cfg, probe_ok, mut probe_errors, hwaccels, hw_encoders) = if probe.ok() {
+    let (mut cfg, probe_ok, mut probe_errors, hwaccels, hw_encoders, all_encoders) = if probe.ok() {
         let gpus = probe_gpus().await;
         let caps = crate::ffmpeg_caps::caps_from_probe(&probe, &gpus);
         let encoders: Vec<String> = caps
@@ -7195,6 +7210,7 @@ async fn build_ffmpeg_config(
             vec![],
             caps.hwaccels,
             encoders,
+            caps.encoders.clone(),
         )
     } else {
         tracing::warn!(
@@ -7206,6 +7222,7 @@ async fn build_ffmpeg_config(
             FfmpegConfig::software(),
             false,
             probe.errors.clone(),
+            vec![],
             vec![],
             vec![],
         )
@@ -7263,6 +7280,7 @@ async fn build_ffmpeg_config(
         probe_errors,
         hwaccels,
         hw_encoders,
+        encoders: all_encoders,
         effective: describe(&cfg),
         active_hwaccel: cfg.hwaccel.as_ref().map(|h| h.as_str().to_string()),
         active_device: cfg.device.clone(),

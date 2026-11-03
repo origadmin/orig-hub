@@ -21,6 +21,7 @@ import {
   TRANSCODE_PRESETS_PARAMS,
   TRANSCODE_SCALE_HEIGHTS,
   TRANSCODE_PRESETS,
+  TRANSCODE_ENCODER_LABELS,
   TRANSCODE_VIDEO_ENCODERS,
   type TranscodeJob,
   type TranscodeParams,
@@ -206,10 +207,23 @@ export function TranscodePanel() {
 
   const command = previewCommand(ffmpeg?.resolved?.path, params)
 
-  const encoderOptions = TRANSCODE_VIDEO_ENCODERS.map((v) => ({
-    value: v,
-    label: v,
-  }))
+  const encoderOptions = useMemo(() => {
+    const hw = (ffmpeg?.probe.hw_encoders ?? []).some((e) => e.includes('nvenc'))
+    const available = new Set(ffmpeg?.probe.encoders ?? [])
+    return TRANSCODE_VIDEO_ENCODERS.filter((v) => {
+      // 当前选中的编码器永远保留（否则下拉框丢失当前值，用户看不到自己选了什么）
+      if (v === params.videoEncoder) return true
+      // 硬件编码器还要看本机 GPU 是否支持 NVENC（av1_nvenc 需 RTX 40 / Ada 驱动 610+）
+      if (v.endsWith('_nvenc') && !hw) return false
+      // 只在 ffmpeg 实际支持的编码器里出现 —— 避免列出本地 ffmpeg 没有的编码器
+      // （如本机 gyan.dev 构建未编入 svt-av1），否则选了也是运行时才报错。
+      if (available.size > 0 && !available.has(v)) return false
+      return true
+    }).map((v) => ({
+      value: v,
+      label: TRANSCODE_ENCODER_LABELS[v] ?? v,
+    }))
+  }, [ffmpeg?.probe.hw_encoders, ffmpeg?.probe.encoders, params.videoEncoder])
   const hasHwEncoder = (ffmpeg?.probe.hw_encoders ?? []).some((e) => e.includes('nvenc'))
 
   return (
