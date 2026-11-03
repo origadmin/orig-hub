@@ -68,6 +68,36 @@ pub fn is_tmp_path(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// BUG-772：启动期清理**下载锁残留**（`cache-<chat>_<msg>.lock`）。
+///
+/// 为什么安全：下载锁的语义有效期 = **进程生命周期**（BUG-655 独占写防的是
+/// 「同一进程内的手工端点与 worker 并发抓同一条」），而本进程是单实例
+/// （既有单实例约束：新进程直接退出）⇒ 启动时刻不可能存在合法持有者，
+/// 上一进程留下的锁全部是残留（进程被 kill / 崩溃 / 构建停栈时 `LockGuard`
+/// 的 Drop 没跑到）。不清理的后果：残留锁把该消息拦 24h（`LOCK_STALE_SECS`），
+/// 用户重试永远撞「download already in progress」——中断下载无法恢复。
+///
+/// 只删 `cache-*.lock` 形状的文件，**不碰** `.part`（断点续传数据）与其它内容；
+/// 目录不存在 / 读取失败一律静默返回（清理失败不应阻止启动，下次抢锁时
+/// 还有 24h 接管兜底）。返回删除数量仅用于启动日志留痕。
+pub fn cleanup_download_locks(download_dir: &Path) -> usize {
+    let dir = tmp_dir(download_dir);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("cache-") && name.ends_with(".lock") {
+            if std::fs::remove_file(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 /// 该路径是否落在 blob 区（`.blobs` 子树）内 —— 用于「是否是受管 blob 字节」的判定。
 pub fn is_blob_path(p: &Path) -> bool {
     p.components().any(|c| c.as_os_str() == BLOB_DIR)
@@ -105,6 +135,38 @@ pub fn hash_file(path: &Path) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-772：启动清理只删 `cache-*.lock`，不碰 `.part` 与其它文件；
+    /// 目录不存在时静默返回 0。
+    #[test]
+    fn cleanup_download_locks_removes_only_lock_files_bug772() {
+        let dl = crate::store::fixture_base("bug772-lock-cleanup");
+        let tmp = tmp_dir(&dl);
+        std::fs::create_dir_all(&tmp).unwrap();
+        // 锁（应删）×2 + 续传数据（必须保留）+ 无关文件（必须保留）。
+        std::fs::write(tmp.join("cache--100123_456.lock"), "1700000000").unwrap();
+        std::fs::write(tmp.join("cache--100123_789.lock"), "1700000001").unwrap();
+        std::fs::write(tmp.join("cache--100123_456.part"), "partial-bytes").unwrap();
+        std::fs::write(tmp.join("other.bin"), "x").unwrap();
+
+        let removed = cleanup_download_locks(&dl);
+        assert_eq!(removed, 2, "两把锁都必须删掉");
+        assert!(!tmp.join("cache--100123_456.lock").exists());
+        assert!(!tmp.join("cache--100123_789.lock").exists());
+        assert!(
+            tmp.join("cache--100123_456.part").exists(),
+            ".part 是断点续传数据，清理绝不可碰"
+        );
+        assert!(tmp.join("other.bin").exists(), "无关文件不得误删");
+
+        // 幂等：再清一次 = 0。
+        assert_eq!(cleanup_download_locks(&dl), 0);
+
+        // 目录不存在 ⇒ 静默 0，不 panic。
+        let empty = crate::store::fixture_base("bug772-lock-cleanup-empty");
+        let _ = std::fs::remove_dir_all(tmp_dir(&empty));
+        assert_eq!(cleanup_download_locks(&empty), 0);
+    }
 
     #[test]
     fn blob_path_uses_two_level_sharding() {

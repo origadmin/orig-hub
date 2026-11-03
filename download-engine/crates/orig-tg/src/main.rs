@@ -219,6 +219,20 @@ async fn main() {
 
     let state = Arc::new(AppState::new(client, config.clone(), availability.clone(), mock, store));
 
+    // BUG-772：启动期清理上一进程残留的下载锁（`cache-*.lock`）。单实例 ⇒ 此刻
+    // 不可能存在合法持有者；残留锁会拦死断点续传 24h（「中断下载无法恢复」）。
+    // 必须在任何下载请求可到达之前执行 —— 排在路由服务启动前的装配区。
+    {
+        let removed = orig_tg::blob::cleanup_download_locks(&config.download_dir);
+        if removed > 0 {
+            eprintln!(
+                "[tg][boot] removed {removed} stale download lock(s) from {} (BUG-772)",
+                config.download_dir.display()
+            );
+        }
+        stage("download locks cleaned");
+    }
+
     // BUG-759/P0：转码调度器常驻 + 启动期孤儿回收（上一进程的 running 任务清算）。
     // 必须在任何入队请求可到达之前就位——排在路由服务启动前的装配区。
     orig_tg::transcode::init_scheduler(state.clone()).await;
