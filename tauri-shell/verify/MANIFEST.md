@@ -322,3 +322,4 @@
 | accept_sprite_portrait_aspect_bug784.cjs | engine（BUG-784 引擎侧像素验收：竖版源 tile=90×160 且 tileAspect=源 0.563 / 内容包围盒占满格子 / 内容宽高比 0.570±0.10 / 牙齿：tile 宽高比必须≠16:9；ffmpeg 解像素直量产物，不靠命令字符串） | S2 |
 | accept_frame_preview_portrait_bug784.cjs | playback（BUG-784 界面验收：竖版视频进度条悬停预览为竖版 90×160（h/w=1.78）、宽高比 0.563、真实鼠标事件驱动；截图落 verify_shots/bug784） | S2 |
 | accept_ffmpeg_concurrency_cap_bug780.cjs | engine（BUG-780 复发黑盒进程验收：并发 8/20 路锚点流请求后，**真正在干活**的 ffmpeg 数 ≤2 / 每路线程 ≤60 / 总 RSS ≤1400MB / 断开后进程数回落到基线；牙齿：`measure.ps1` 同源 A/B（默认 937MB·116 线程 vs 限线程 451MB·35 线程），旧实现 4 路≈3.7GB；采样落 verify_shots/bug780-regress） | S2 |
+| accept_write_retry_on_engine_restart_bug785.cjs | shell+engine（BUG-785：引擎重启窗口（引擎不在监听 ⇒ `fetch` 直接 reject）内保存集号必须自动重试成功并真落库。用 CDP `Fetch.failRequest` errorReason=ConnectionRefused 在网络层打断前 2 次 PATCH ⇒ 引擎侧集号变 10→11 且 PATCH 尝试数=3；牙齿：截断全部 PATCH ⇒ 5 次尝试封顶、界面报「资料库服务不可达」、服务端数据不被写、输入不丢；跑完把集号还原。装回零重试实现（`NET_RETRY_BACKOFF_MS=[]`）本脚本 C2/C3 必 FAIL，已实证） | S2 |

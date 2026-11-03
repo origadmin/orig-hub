@@ -516,6 +516,57 @@ export interface MediaListQuery {
   offset?: number
 }
 
+/**
+ * 网络层失败的退避表（BUG-785）。
+ *
+ * 场景是**实证过的**：引擎（orig-tg）冷启动到 `http serving` 约 3.2s，这段时间端口上
+ * 没有监听者，`fetch` 直接抛 `Failed to fetch` —— 用户的「保存集号」正好落进这个窗口，
+ * 一次编辑就白填了。旧实现对网络层失败零重试，等于让每一次引擎重启都能吃掉用户的输入。
+ *
+ * 长度按「覆盖一次冷启动」选：350+900+2000+3000 ≈ 6.2s（5 次尝试）。
+ * **只覆盖瞬时不可用**，不覆盖「服务真的没起来」（那时重试耗尽仍如实报错）。
+ */
+const NET_RETRY_BACKOFF_MS = [350, 900, 2000, 3000]
+
+/**
+ * 允许在网络层失败后重试的方法。
+ *
+ * 判据是**幂等**：本域所有写请求都是绝对赋值（`episodeNo: n`、`skipSegments: [...]`、
+ * `posterItemId: id`），重发一次结果相同；`POST` 不在此列（发消息 / 建任务 / 触发转码
+ * 都不幂等，重发会造出两份）。
+ */
+const NET_RETRY_METHODS = new Set(['GET', 'HEAD', 'PATCH', 'PUT', 'DELETE'])
+
+/** `fetch` 抛错是否为用户主动取消（取消不是「服务不可用」，重试没有意义） */
+function isAbortError(e: unknown): boolean {
+  return e instanceof DOMException ? e.name === 'AbortError' : (e as { name?: string })?.name === 'AbortError'
+}
+
+/**
+ * 带重试的 `fetch`：**只重试网络层失败**（连接被拒/被重置 ⇒ 请求根本没送到服务端）。
+ *
+ * 关键边界：一旦拿到 `Response`（哪怕 4xx/409/500）就立刻返回 —— 那是服务端给出的业务
+ * 结论，重试等于把「撞号 409」变成重复提交。
+ */
+async function fetchWithNetRetry(
+  url: string,
+  init: RequestInit | undefined,
+  method: string,
+): Promise<Response> {
+  const attempts = NET_RETRY_METHODS.has(method) ? NET_RETRY_BACKOFF_MS.length + 1 : 1
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await fetch(url, init)
+    } catch (e) {
+      lastErr = e
+      if (isAbortError(e) || i === attempts - 1) throw e
+      await new Promise((r) => setTimeout(r, NET_RETRY_BACKOFF_MS[i]))
+    }
+  }
+  throw lastErr
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Content-Type 只在**真有请求体**时设置（BUG-241）：它不是 CORS 安全头，GET/HEAD
   // 带上会触发跨源 OPTIONS 预检（by-ref 的 54 次 ≈ 27 张照片 × 2）。由 body 派生而非
@@ -524,16 +575,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
   let res: Response
   try {
-    res = await fetch(url, {
-      ...init,
-      headers: {
-        ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
-        ...(init?.headers ?? {}),
+    res = await fetchWithNetRetry(
+      url,
+      {
+        ...init,
+        headers: {
+          ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
+          ...(init?.headers ?? {}),
+        },
       },
-    })
+      method,
+    )
   } catch (e) {
     // BUG-487：网络层失败没有状态码。这里必须自带端点，否则界面只剩一句
     // `Failed to fetch`，分不清是 daemon 没起、orig-tg 没起、还是端口漂了。
+    // BUG-785：走到这里说明**退避重试已耗尽**（约 6.2s 内都没连上），才如实报不可达。
     const reason = e instanceof Error ? e.message : String(e)
     throw new Error(`资料库服务不可达（${reason}）[${method} ${url}]`)
   }
