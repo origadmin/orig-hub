@@ -6079,6 +6079,28 @@ async fn ensure_sprite_manifest(
         }
     }
 
+    // BUG-780：负缓存——解不动的源（BUG-122 的 MPEG-TS 误命名 .mp4）每次请求都裸 spawn
+    // ffmpeg 必败，记失败并按退避挡住，否则后台 ffmpeg 无限堆积。退避期内 / 终态项直接返回
+    // Err，不再裸 spawn；`next_at <= now` 才落入下方重试。
+    let sprite_fail = dir.join(format!("{key}{SPRITE_FAIL_SUFFIX}"));
+    let now = now_epoch_secs();
+    if let Ok(text) = tokio::fs::read_to_string(&sprite_fail).await {
+        if let Ok(rec) = serde_json::from_str::<SpriteFailure>(&text) {
+            if rec.exhausted {
+                return Err(format!(
+                    "sprite generation exhausted after {} attempts: {}",
+                    rec.attempts, rec.reason
+                ));
+            }
+            if rec.next_at > now {
+                return Err(format!(
+                    "sprite generation throttled until {}: {}",
+                    rec.next_at, rec.reason
+                ));
+            }
+        }
+    }
+
     let ff_set = read_ffmpeg_settings(&st.store).await;
     if !ff_set.enabled {
         return Err("ffmpeg disabled (Settings -> Plugins -> FFmpeg)".to_string());
@@ -6115,13 +6137,37 @@ async fn ensure_sprite_manifest(
         "-y",
     ]);
     command.arg(&part);
+    // BUG-780：所有 ffmpeg 派发过同一全局闸门，避免雪碧图无上限 spawn。
+    let _permit = transcode_slots().acquire().await.ok();
     let out = command.output().await.map_err(|e| format!("spawn ffmpeg: {e}"))?;
     if !out.status.success() || !part.exists() {
         let _ = tokio::fs::remove_file(&part).await;
-        return Err(format!(
-            "ffmpeg sprite failed: {}",
-            String::from_utf8_lossy(&out.stderr).chars().take(200).collect::<String>()
-        ));
+        let reason = String::from_utf8_lossy(&out.stderr)
+            .chars()
+            .take(200)
+            .collect::<String>();
+        // BUG-780：写负缓存，按退避阶梯挡住后续重复 spawn（解不动的源不再反复 spawn）。
+        let prev = tokio::fs::read_to_string(&sprite_fail)
+            .await
+            .ok()
+            .and_then(|t| serde_json::from_str::<SpriteFailure>(&t).ok());
+        let attempts = prev.as_ref().map(|p| p.attempts).unwrap_or(0) + 1;
+        let exhausted = attempts >= SPRITE_MAX_AUTO_ATTEMPTS;
+        let idx = (attempts.max(1) as usize - 1).min(SPRITE_BACKOFF_SECS.len() - 1);
+        let rec = SpriteFailure {
+            attempts,
+            next_at: if exhausted {
+                0
+            } else {
+                now_epoch_secs() + SPRITE_BACKOFF_SECS[idx]
+            },
+            reason: reason.clone(),
+            exhausted,
+        };
+        if let Ok(body) = serde_json::to_string(&rec) {
+            let _ = tokio::fs::write(&sprite_fail, body).await;
+        }
+        return Err(format!("ffmpeg sprite failed: {reason}"));
     }
     tokio::fs::rename(&part, &jpg)
         .await
@@ -6731,6 +6777,23 @@ fn stream_mode_header(speed_hundredths: Option<u16>, fallback: &'static str) -> 
 //   · 不需要 schema 迁移（本轮不改库）；
 //   · `probe=1` 一次 `stat` 就能答「这条内容上次转失败了吗」，不查表不加锁。
 const PROXY_FAIL_SUFFIX: &str = ".failed.json";
+
+/// 雪碧图生成失败负缓存后缀（与转码失败标记同目录、互不干扰）。BUG-780：解不动的源
+/// （BUG-122 的 MPEG-TS 误命名 .mp4）每次请求都裸 spawn ffmpeg 必败，必须记失败并按
+/// 退避挡住，否则后台 ffmpeg 无限堆积导致系统崩溃。
+const SPRITE_FAIL_SUFFIX: &str = ".sprite.failed.json";
+
+/// 雪碧图失败退避阶梯（秒），与转码阶梯同源思路：失败越久越久等。
+const SPRITE_BACKOFF_SECS: [u64; 5] = [60, 300, 900, 3600, 21600];
+const SPRITE_MAX_AUTO_ATTEMPTS: u32 = 5;
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct SpriteFailure {
+    attempts: u32,
+    next_at: u64,
+    reason: String,
+    exhausted: bool,
+}
 
 /// 自动重试的退避阶梯（秒）：1m → 5m → 15m → 1h → 6h（封顶）。
 ///
@@ -7927,8 +7990,10 @@ async fn media_item_stream(
 /// 把正在播的那一路也拖慢。这里给**补完型**转码加一个有界队列 —— 超限不是拒绝，
 /// 而是排队（拿到许可才 spawn ffmpeg，最终仍会转完落盘）。
 ///
-/// 前台锚点流（`start_secs` 带值、`persist = false`）**不**过闸门：那是用户正在等的
-/// 那一路，让它在后台补完的任务后面排队正是本条要避免的观感。
+/// 前台锚点流（`start_secs` 带值、`persist = false`）**同样过闸门**（BUG-780）：此前不过闸
+/// 门导致每次 seek/换速都裸 spawn 一路 ffmpeg、无上限，叠加 BUG-122 解不动源反复触发 →
+/// 后台 ffmpeg 无限堆积、系统崩溃。现在所有 ffmpeg 派发共享同一上限，锚点流仍会拿到槽位
+/// （只是必要时在补完型任务后排队），但绝不会突破并发上限。
 ///
 /// 上限默认「可用核数 / 2」并夹在 1..=4；`ORIG_TG_TRANSCODE_CONCURRENCY` 可覆盖。
 fn transcode_concurrency_limit() -> usize {
@@ -8465,13 +8530,11 @@ async fn transcode_pump(
     // BUG-637：失败留痕的落点与身份（同一条内容多源共享 key ⇒ 标记也共享）。
     let content_key = key.content_key.clone();
     let fail_dir = part_p.parent().map(|p| p.to_path_buf());
-    // BUG-290：补完型转码先排队取槽（permit 活到函数结束，任何 return/drop 都归还）。
-    // 放在 create_dir_all / spawn 之前 —— 排队期间不起进程、不占 CPU。
-    let _transcode_permit = if persist {
-        transcode_slots().acquire().await.ok()
-    } else {
-        None
-    };
+    // BUG-780：所有 ffmpeg 派发（含锚点直播流 persist=false）都必须过全局并发闸门。
+    // 旧实现只对 persist=true 取 permit，锚点流每次 seek/换速都裸 spawn 一路 ffmpeg，
+    // 叠加 BUG-122 那 27.6% 解不动的 MPEG-TS 误命名文件 → 后台 ffmpeg 无限堆积 → 系统崩溃。
+    // permit 活到函数结束，任何 return/drop 都归还；放在 create_dir_all / spawn 之前。
+    let _transcode_permit = transcode_slots().acquire().await.ok();
     let mut finish = |completed: bool| {
         // BUG-288：出表交给守卫（`disarm` = 显式出表，之后 `Drop` 不再重复 remove）。
         // 守卫为 `None` ⇒ 锚点流没占过坑，绝不能把（可能属于别人的）同键条目顶掉。
