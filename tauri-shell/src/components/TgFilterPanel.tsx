@@ -24,13 +24,15 @@
  *     组内已有字节的成员不下发（worker 侧 BUG-308 幂等兜底），只补缺的。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
 import { TgThumb } from './tg/TgThumb'
+import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { t } from '../i18n'
 import { cn } from '../lib/utils'
-import { fmtSize, fmtTime } from '../lib/tgmedia'
+// fmtTime 只剩共用模板内部在用（折叠行/详情的 meta 行），本文件不再直取
+import { fmtSize } from '../lib/tgmedia'
 // BUG-563：源链接唯一出口（t.me/c/... 深链只允许 lib/mediaSources 产出）；
 // fmtDuration 从同一文件 re-export 取（媒体库同款口径 mm:ss / h:mm:ss）。
 import { fmtDuration, sourceMessageUrl } from '../lib/mediaSources'
@@ -504,114 +506,80 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                 data-new-hit={isNew ? '1' : undefined}
                 className={cn(
                   'rounded-md transition-colors',
-                  checked ? 'bg-accent/5' : 'hover:bg-surface-2/60',
+                  checked && 'bg-accent/5',
                   isNew && 'ring-1 ring-accent/50',
                 )}
               >
-                <div className="flex items-start gap-2 px-2 py-2">
-                  {/* 勾选区是独立热区：点行 = 展开预览，不再整行劫持勾选。
-                      BUG-341：勾选 = **组级**——勾相册即整组，展开仅作预览。 */}
-                  <label
-                    className={cn(
-                      'flex shrink-0 cursor-pointer items-center pt-0.5',
-                      !pickable && 'cursor-default',
-                    )}
-                  >
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4"
-                      checked={checked}
-                      disabled={!pickable}
-                      onChange={() => toggle(k)}
-                      aria-label={t('tg.filterSelectRow')}
-                    />
-                  </label>
-                  {/* 行主体 = 展开开关（BUG-151 范式：先看清这是不是我要的，
-                      勾选与入库是显式动作，不是点行顺带发生） */}
-                  <button
-                    type="button"
-                    onClick={() => toggleExpand(k)}
-                    aria-expanded={open}
-                    className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                  >
-                    {open ? (
-                      <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-                    )}
-                    {/* ★ BUG-768（用户「最大差异图-1有小图,图-2没有小图」）：查询行有缩略图、
-                        收集行没有 —— 折叠行补同一枚 TgThumb(row)。点缩略图只放大不展开
-                        （stopPropagation 在 TgThumb 内置），展开仍是点行主体。 */}
-                    {thumbM ? (
-                      <TgThumb
-                        channelId={thumbM.channelId}
-                        messageId={thumbM.messageId}
-                        type={thumbM.type ?? ''}
-                        size="row"
-                        alt={unitTitle(u)}
-                      />
-                    ) : null}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13px] font-medium text-fg-strong">
-                        {unitTitle(u)}
-                      </p>
-                      <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted">
-                        {/* BUG-340：channelTitle 缺失 = 不渲染该段，不渲染 `—` 占位
-                            （用户「从来没有需要显示(-)的要求」）。 */}
-                        {u.members[0]?.channelTitle ? (
-                          <span className="max-w-[45%] truncate">{u.members[0].channelTitle}</span>
-                        ) : null}
-                        {isAlbum ? (
-                          <span className="font-medium text-accent">
-                            {t('tg.albumN', { n: u.members.length })}
-                          </span>
-                        ) : (
-                          <span>{typeLabel(u.members[0]?.type)}</span>
-                        )}
-                        {totalSize > 0 ? (
-                          <span className="tabular-nums">{fmtSize(totalSize)}</span>
-                        ) : null}
-                        {/* BUG-563：时长（此前折叠行完全不显示视频长度）。
-                            `fmtDuration` 空 = 没有时长数据（照片/文件），不渲染占位。 */}
-                        {totalDuration > 0 ? (
-                          <span className="tabular-nums">{fmtDuration(totalDuration)}</span>
-                        ) : null}
-                        {newest?.date != null ? (
-                          <span className="tabular-nums">{fmtTime(newest.date)}</span>
-                        ) : null}
-                        {/* BUG-485：不可勾有两种语义，不混成一个「已下载」——
-                            本会话提交过 = 「已提交」（等后台落盘），整组已有字节 = 「已下载」。 */}
-                        {submitted.has(k) ? (
-                          <span
-                            className="text-success"
-                            data-testid="tg-filter-submitted"
-                          >
-                            {t('tg.filterSubmittedTag')}
-                          </span>
-                        ) : !pickable ? (
-                          <span className="text-success">{t('tg.downloaded')}</span>
-                        ) : null}
-                      </p>
-                    </div>
-                  </button>
-                  {/* BUG-563：源链接跳转（单元行锚定组内最新一条消息）。
-                      <a> 放在展开开关 <button> **外面** —— <a> 嵌 <button> 是
-                      无效 HTML，且点链接不能顺带触发展开。 */}
-                  {newest != null &&
-                  sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ? (
-                    <a
-                      href={sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ?? undefined}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label={t('download.ingest.openInBrowser')}
-                      title={t('download.ingest.openInBrowser')}
-                      data-testid="tg-filter-origin-link"
-                      className="shrink-0 rounded p-0.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
+                {/* ★ BUG-768（用户三报「我说的是一套模板的样式」）：折叠行与查询命中行
+                    渲染**同一个** `TgHitRow`（`components/tg/TgHitUnit.tsx`）——
+                    结构、字段、meta 顺序只有一份；差异只走插槽：
+                    lead=勾选框（组级，BUG-341）、tail=源链接（BUG-563）。 */}
+                <TgHitRow
+                  item={{
+                    channelId: u.channelId,
+                    // 缩略图取首个媒体成员（相册 caption/封面只落在一条成员上），
+                    // 单条单元 = 自身
+                    messageId: thumbM?.messageId ?? u.members[0].messageId,
+                    type: thumbM?.type ?? u.members[0].type,
+                    title: unitTitle(u),
+                    channelTitle: u.members[0]?.channelTitle,
+                    size: totalSize,
+                    duration: totalDuration,
+                    date: newest?.date,
+                    downloaded: !pickable,
+                  }}
+                  open={open}
+                  onToggle={() => toggleExpand(k)}
+                  albumN={isAlbum ? u.members.length : undefined}
+                  status={
+                    /* BUG-485：不可勾有两种语义，不混成一个「已下载」——
+                       本会话提交过 = 「已提交」（等后台落盘），整组已有字节 = 「已下载」。 */
+                    submitted.has(k) ? (
+                      <span className="text-success" data-testid="tg-filter-submitted">
+                        {t('tg.filterSubmittedTag')}
+                      </span>
+                    ) : !pickable ? (
+                      <span className="text-success">{t('tg.downloaded')}</span>
+                    ) : null
+                  }
+                  lead={
+                    /* 勾选区是独立热区：点行 = 展开预览，不再整行劫持勾选。
+                        BUG-341：勾选 = **组级**——勾相册即整组，展开仅作预览。 */
+                    <label
+                      className={cn(
+                        'flex shrink-0 cursor-pointer items-center pt-0.5',
+                        !pickable && 'cursor-default',
+                      )}
                     >
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                    </a>
-                  ) : null}
-                </div>
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4"
+                        checked={checked}
+                        disabled={!pickable}
+                        onChange={() => toggle(k)}
+                        aria-label={t('tg.filterSelectRow')}
+                      />
+                    </label>
+                  }
+                  tail={
+                    /* BUG-563：源链接跳转（单元行锚定组内最新一条消息）。
+                        <a> 在展开开关 <button> **外面** —— 无效 HTML 与误触发展开都不发生。 */
+                    newest != null &&
+                    sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ? (
+                      <a
+                        href={sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ?? undefined}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={t('download.ingest.openInBrowser')}
+                        title={t('download.ingest.openInBrowser')}
+                        data-testid="tg-filter-origin-link"
+                        className="shrink-0 rounded p-0.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </a>
+                    ) : null
+                  }
+                />
                 {open ? (
                   isAlbum ? (
                     /* 相册展开 = 组内全部成员（BUG-341「必须显示组数据」：
@@ -685,61 +653,35 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                       })}
                     </div>
                   ) : (
-                    /* 单条就地预览（BUG-151 范式）：完整说明 + 文件名 + MIME +
-                       时长 + 缩略图。
-                       ★ BUG-768（复评，用户 2026-11-03）：**本面板是入库面**
-                       （收集规则命中的待入库候选）—— 动作只有「入库」，
-                       出现播放＝与入库功能冲突（用户原话「筛选入库不存在播放，
-                       两者功能冲突」）。缩略图点开只开灯箱「看内容」（TgThumb 默认），
-                       不进播放器；**浏览面**（频道内容流）才带播放。 */
-                    <div
-                      className="mx-2 mb-2 rounded-md border border-border-subtle/60 bg-surface/40 p-2"
-                      data-testid="tg-filter-hit-detail"
-                    >
-                      {/* ★ BUG-768：详情与 MessageBubble 同一左右模板（图左文右）——
-                          此前图挂在整段文字下方、右侧大片留白（用户「中间大量留白,
-                          内容排版不合理」）。TgThumb 自守卫：非图/视频不渲染。 */}
-                      <div className="flex gap-2.5">
-                        <TgThumb
-                          channelId={u.members[0].channelId}
-                          messageId={u.members[0].messageId}
-                          type={u.members[0].type ?? ''}
-                          size="detail"
-                          alt={hitTitle(u.members[0])}
-                        />
-                        <div className="min-w-0 flex-1">
-                          {u.members[0].caption ? (
-                            <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid">
-                              {u.members[0].caption}
-                            </p>
-                          ) : null}
-                          {u.members[0].fileName ? (
-                            <p className="mt-1 break-all text-[12px] text-muted">
-                              {u.members[0].fileName}
-                              {u.members[0].mimeType ? ` · ${u.members[0].mimeType}` : ''}
-                            </p>
-                          ) : null}
-                          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted">
-                            <span>{typeLabel(u.members[0].type)}</span>
-                            <span className="tabular-nums">{fmtSize(u.members[0].size)}</span>
-                            {u.members[0].duration ? (
-                              <span className="tabular-nums">{fmtDuration(u.members[0].duration)}</span>
-                            ) : null}
-                            {u.members[0].date != null ? (
-                              <span className="tabular-nums">{fmtTime(u.members[0].date)}</span>
-                            ) : null}
-                            {u.members[0].channelTitle ? (
-                              <span className="max-w-[50%] truncate">{u.members[0].channelTitle}</span>
-                            ) : null}
-                            {u.members[0].downloaded ? (
-                              <span className="text-success">{t('tg.downloaded')}</span>
-                            ) : (
-                              <span>{t('tg.bytesMissing')}</span>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
+                    /* ★ 单条就地预览 = 入库面模板 `TgHitDetail`（与查询命中展开**同一份**，
+                        BUG-768 三报「一套模板」）。本面板是**入库面**（待入库候选）——
+                        动作只有「入库」（组级勾选 + 面板级提交），零播放；
+                        缩略图点开只开灯箱「看内容」（TgThumb 默认），不进播放器。 */
+                    <TgHitDetail
+                      testId="tg-filter-hit-detail"
+                      item={{
+                        channelId: u.members[0].channelId,
+                        messageId: u.members[0].messageId,
+                        type: u.members[0].type,
+                        title: hitTitle(u.members[0]),
+                        fileName: u.members[0].fileName,
+                        caption: u.members[0].caption,
+                        mimeType: u.members[0].mimeType,
+                        channelTitle: u.members[0].channelTitle,
+                        size: u.members[0].size,
+                        duration: u.members[0].duration,
+                        date: u.members[0].date,
+                        downloaded: u.members[0].downloaded,
+                      }}
+                      caption={u.members[0].caption}
+                      status={
+                        u.members[0].downloaded ? (
+                          <span className="text-success">{t('tg.downloaded')}</span>
+                        ) : (
+                          <span>{t('tg.bytesMissing')}</span>
+                        )
+                      }
+                    />
                   )
                 ) : null}
               </div>

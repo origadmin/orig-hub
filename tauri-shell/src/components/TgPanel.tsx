@@ -83,6 +83,7 @@ import { resolveTgSwitch } from '../lib/tgState'
 // BUG-457：回溯进度按天切片（复用既有 backfillUntil / oldestMessageDate，不新增端点）
 import { backfillDays } from '../lib/tgBackfill'
 import { TgThumb } from './tg/TgThumb'
+import { TgHitDetail, TgHitRow, hitTitleOf } from './tg/TgHitUnit'
 import {
   ALBUM_MAX_TILES,
   albumGridClass,
@@ -772,9 +773,19 @@ export function TgPanel(
    * 现在点行 = 就地展开内容；播放退为展开态内的显式二次动作。
    *
    * 用 ref 键（`chatId:messageId`）而不是索引：结果列表会随关键词变化重排。
+   *
+   * ★ BUG-768（三报）：**多值展开**（Set）——收集规则命中就是多行独立展开，
+   * 查询单值（同一时刻只能开一条）是「展开方式不一致」的另一半；统一成多值。
    */
-  const [expandedHit, setExpandedHit] = useState<string | null>(null)
+  const [expandedHits, setExpandedHits] = useState<Set<string>>(new Set())
   const hitKeyOf = (h: TgStoredMessage) => `${h.channelId}:${h.messageId}`
+  const toggleHit = (k: string) =>
+    setExpandedHits((prev) => {
+      const next = new Set(prev)
+      if (next.has(k)) next.delete(k)
+      else next.add(k)
+      return next
+    })
 
   const [syncing, setSyncing] = useState(false)
   const [downloadedPaths, setDownloadedPaths] = useState<Map<string, string>>(new Map())
@@ -1346,9 +1357,9 @@ export function TgPanel(
       setGlobalSearching(false)
       return
     }
-    // 关键词变了 → 结果集换了，上一轮展开的那条可能已不在列表里（BUG-151）。
-    // 收起而不按 ref 保留：留着会出现「没有一行是展开态，却记着一个展开键」的悬空状态。
-    setExpandedHit(null)
+    // 关键词变了 → 结果集换了，上一轮展开的那些可能已不在列表里（BUG-151）。
+    // 收起而不按 ref 保留：留着会出现「没有一行是展开态，却记着展开键」的悬空状态。
+    setExpandedHits(new Set())
     let cancelled = false
     setGlobalSearching(true)
     searchTgMonitorMessages(globalSearch)
@@ -3472,89 +3483,78 @@ export function TgPanel(
                     </p>
                     {hits.map((hit) => {
                       const rk = hitKeyOf(hit)
-                      const open = expandedHit === rk
+                      const open = expandedHits.has(rk)
                       const item = fromHit(hit)
+                      const state = entryStateFor(item)
+                      const zh = language !== 'en-US'
+                      /* 状态词单源派生（BUG-170）——行与详情同用一个徽标（一套模板） */
+                      const stateChip =
+                        state === 'cached' ? (
+                          <Chip tone="success">{t('tg.downloaded')}</Chip>
+                        ) : state === 'bytesMissing' ? (
+                          <Chip tone="warn">{t('tg.bytesMissing')}</Chip>
+                        ) : state === 'failed' ? (
+                          <Chip tone="warn">{t('tg.statusFailed')}</Chip>
+                        ) : null
+                      const hitView = {
+                        channelId: hit.channelId,
+                        messageId: hit.messageId,
+                        type: item.type,
+                        title: hitTitleOf(hit),
+                        channelTitle: hit.channelTitle,
+                        size: hit.size,
+                        duration: hit.duration,
+                        date: hit.date ?? hit.createdAt,
+                        downloaded: hit.downloaded,
+                      }
                       return (
                         <div key={rk} className="mb-0.5">
-                          {/* 行 = 「展开这条内容」；播放是展开态里的二次动作（BUG-151）。
-                              此前整行 onClick 直接开播放器，用户没有核对内容的机会。 */}
-                          <button
-                            type="button"
-                            onClick={() => setExpandedHit(open ? null : rk)}
-                            aria-expanded={open}
-                            data-testid="tg-hit-row"
-                            data-message-id={hit.messageId}
-                            className={cn(
-                              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-2/70',
-                              open && 'bg-surface-2/70',
-                            )}
-                          >
-                            <span className="w-6 shrink-0 text-center text-[12px] text-muted">
-                              {open ? '▾' : '▸'}
-                            </span>
-                            {/* ★ BUG-735：行内**先给内容**再给文字。
-                                用户原话「缺内容浏览(只有一个,无法确认详细内容)」——
-                                此前这一行只有类型词 + 标题，确认内容必须一条条展开，
-                                而且 `expandedHit` 是单值，同一时刻只能展开一条。
-                                缩略图点开即放大（复用 `media/Lightbox`），不展开、不跳走。 */}
-                            <TgThumb
-                              channelId={item.chatId}
-                              messageId={item.messageId}
-                              type={item.type}
-                              size="row"
-                              alt={hit.caption || undefined}
-                            />
-                            <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid">
-                              {hit.caption}
-                            </span>
-                            {hit.downloaded && (
-                              <span className="shrink-0 text-[12px] text-success">
-                                {t('tg.downloaded')}
-                              </span>
-                            )}
-                            <span className="shrink-0 text-[12px] tabular-nums text-muted">
-                              {fmtTime(hit.date ?? hit.createdAt)}
-                            </span>
-                          </button>
+                          {/* ★ BUG-768（用户三报：「我说的是一套模板的样式,现在完全不一样.
+                              基础的列表数据就不一致」）：查询命中行与收集规则命中行渲染
+                              **同一个** `TgHitRow`（`components/tg/TgHitUnit.tsx`）——
+                              结构、字段、meta 顺序只有一份；查询行此前缺类型/大小/频道，
+                              统一后给全。行 = 「展开这条内容」（BUG-151）。 */}
+                          <TgHitRow
+                            item={hitView}
+                            open={open}
+                            onToggle={() => toggleHit(rk)}
+                            active={open}
+                            status={stateChip}
+                            testId="tg-hit-row"
+                          />
 
-                          {/* 展开态：复用 feed 的气泡呈现（同一份内容一个样子），
-                              播放按钮只在**可播**时给出 —— 对纯文本/无媒体命中给播放按钮
-                              等于把用户送进「不支持预览」。 */}
+                          {/* ★ 展开详情 = 入库面模板 `TgHitDetail`（与收集规则命中**同一份**）。
+                              此前这里渲染 feed 的 `MessageBubble`（聊天气泡形态）——
+                              「查询展开是气泡、收集展开是面板卡」＝两套完全不同的样子。
+                              入库面动作 = 「缓存入库」（BUG-667：零播放）。 */}
                           {open ? (
-                            <div className="px-2 pb-1 pt-0.5" data-testid="tg-hit-detail">
-                              <MessageBubble
-                                item={item}
-                                state={entryStateFor(item)}
-                                downloadedPath={downloadedPaths.get(item.key)}
-                                onDownload={onBubbleDownload}
-                                onCacheIngest={onBubbleCacheIngest}
-                                onOpenDownloaded={onBubbleOpen}
-                                onOpenLink={onBubbleOpenLink}
-                                /* BUG-727：详情独占一行 ⇒ 满宽；并把「从哪个频道来」
-                                   交给元信息行（分组头一滚就看不见了）。
-                                   BUG-768（复评）：**查询命中 = 入库面** —— 这里的内容
-                                   是「待入库候选」，动作只有「入库」；出现播放＝与入库
-                                   功能冲突（用户原话「筛选入库不存在播放」）。
-                                   ⇒ `surface="ingest"`：零播放；缩略图点开只开灯箱
-                                   「看内容」（BUG-667 同向）。
-                                   ⚠ 浏览面（频道内容流）**照旧带播放** —— 那里的播放
-                                   符合逻辑和设计，两者不可混为一谈。 */
-                                surface="ingest"
-                                full
-                                sourceLabel={item.channelTitle}
+                            <div className="px-2 pb-1 pt-0.5">
+                              <TgHitDetail
+                                testId="tg-hit-detail"
+                                item={hitView}
+                                caption={hit.caption}
+                                status={stateChip}
+                                progress={singleProgress.get(hit.messageId)}
+                                belowCaption={
+                                  /* BUG-544-B：正文里的 t.me 链接卡照常给（应用内定位） */
+                                  <LinkEmbeds text={hit.caption} onOpen={onBubbleOpenLink} />
+                                }
+                                actions={
+                                  state === 'caching' || state === 'queued' || state === 'cached' ? null : (
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      className="h-6 px-2 text-[12px]"
+                                      onClick={() => onBubbleCacheIngest(item)}
+                                      /* BUG-691 纪律：与浏览面气泡的 `bubble-cache-ingest`
+                                         同动作不同面 ⇒ 不同名，选择器不串。 */
+                                      data-testid="tg-hit-cache-ingest"
+                                    >
+                                      {zh ? '缓存入库' : 'Cache & ingest'}
+                                    </Button>
+                                  )
+                                }
                               />
-                              {/*
-                               * BUG-667（2026-11-02 二报后删除）：「在线播放」整颗钮**移除**。
-                               *
-                               * 上一轮的处理是错的：把它从「右下角无条件出现」改成「未落盘时
-                               * 出现在气泡左下」，等于承认「可以有一条在线播放」。用户原话
-                               * 「播放是错误，在线播放是更大的错误」—— 方向是**没有**，不是
-                               * 「更窄的条件」。
-                               *
-                               * BUG-768（复评）：**只对入库面成立** —— 查询命中展开态里
-                               * 气泡是**唯一**的动作源：未落盘 →「缓存入库」，
-                               * 已落盘 → 状态徽标。想播就去媒体库。
-                               */}
                             </div>
                           ) : null}
                         </div>
@@ -4140,24 +4140,12 @@ const MessageBubble = memo(function MessageBubble(props: {
   onCacheIngest?: (item: FeedItem) => void
   onOpenDownloaded: (item: FeedItem) => void
   /**
-   * ★ BUG-768（用户 2026-11-03 复评：**「全删播放是基础逻辑混淆的实现」**）：
-   * 打开**哪个面** —— TG 面板里同一条内容有两种语义面，**动作集不同**：
-   *
-   * - `browse`（默认）：**浏览面** —— 频道内容流。用户在这里「看内容」，
-   *   播放**符合逻辑和设计**（用户原话），保留播放入口。
-   * - `ingest`：**入库面** —— 查询/收集规则命中的**待入库候选**。这里的动作
-   *   只有「入库」，出现播放＝**功能冲突**（用户原话「筛选入库不存在播放，
-   *   两者功能冲突」）。⇒ 零播放；缩略图点开只开灯箱「看内容」，不给播放。
-   *
-   * 此前把浏览面的播放也一起撤了（＝"全删播放"），是把两个面混成一件事 ⇒ 用户驳回。
-   * 判据：**先问「这条在哪个面」，再决定给什么动作**。
-   */
-  surface?: 'browse' | 'ingest'
-  /**
-   * 打开内置播放器（浏览面才用；入库面不渲染播放 ⇒ 不传）。
-   *
-   * BUG-139：「打开」这个动词在本面板必须只有**一种**含义 —— 主入口统一走内置
-   * 播放器（`onPreview` → openViewer，带解码健康提示 BUG-034、倍速与连播 BUG-137）。
+   * ★ BUG-768（用户 2026-11-03 复评：「浏览也带播放符合逻辑和设计」）：
+   * 本组件 = **浏览面模板**（频道内容流专用，播放是正常动作）。
+   * **入库面**（查询命中 / 收集规则命中 = 待入库候选）的模板是
+   * `components/tg/TgHitUnit.tsx` 的 `TgHitRow` / `TgHitDetail` —— 零播放，
+   * 动作只有「缓存入库」。**两个面 = 两套显式模板，不是运行时开关**；
+   * 「一套模板」指入库面内部（查询 + 收集）绝对一致。
    */
   onPreview?: (item: FeedItem) => void
   /** BUG-544-B：链接卡片「在应用内打开」——切频道 + 定位该消息。 */
@@ -4188,7 +4176,6 @@ const MessageBubble = memo(function MessageBubble(props: {
     onCacheIngest,
     onOpenDownloaded,
     onOpenLink,
-    surface = 'browse',
     onPreview,
     full = false,
     sourceLabel,
@@ -4256,16 +4243,12 @@ const MessageBubble = memo(function MessageBubble(props: {
         给了就是「点了必然失败」的死按钮（BUG-324 纪律：不给点不动的入口）。
       */}
       {m.type === 'text' ? null : downloadedPath || m.downloaded ? (
-        /* ★ BUG-768（用户 2026-11-03 复评：「基础逻辑错误,筛选入库不存在播放,两者功能
-           冲突. 浏览也带播放符合逻辑和设计. 全删播放是基础逻辑混淆的实现.」）：
-           **动作集由「面」决定，不是由「类型」决定。**
-           - 入库面（`surface==='ingest'`）：已入库只给状态徽标，**零播放** ——
-             这里的内容是「待入库候选」，出现播放＝与入库功能冲突。
-           - 浏览面（`surface==='browse'`）：已入库给「播放」（用户在这里看内容，
-             播放符合逻辑）+ 次要的系统打开文字链（BUG-139）。
+        /* ★ BUG-768：本组件是**浏览面模板**（feed = 看内容，播放符合逻辑）。
+           入库面（查询/收集命中）的模板是 `tg/TgHitUnit.tsx`（零播放，只有入库），
+           两套模板各归其面 —— 不再有一个运行时开关把两个面混起来。
            `file` 没有内置呈现（MediaViewer 对 file 返回 none）⇒ 系统打开是它的唯一
            动作，所以仍是按钮，但同样显式命名，不留「播放一个 zip」的歧义。 */
-        surface === 'ingest' ? null : m.type === 'file' ? (
+        m.type === 'file' ? (
           <Button
             variant="secondary"
             size="sm"
@@ -4368,26 +4351,25 @@ const MessageBubble = memo(function MessageBubble(props: {
           <div className="flex gap-2.5">
             <div className="flex shrink-0 flex-col self-stretch justify-center">
               {m.type === 'photo' && (
+                /* 浏览面：点缩略图 = 进播放器看图（播放符合逻辑，BUG-768 复评） */
                 <TgThumb
                   channelId={m.chatId}
                   messageId={m.messageId}
                   type="photo"
                   size="detail"
                   alt={m.caption || undefined}
-                  /* BUG-768（复评）：浏览面点缩略图 = 进播放器看图；入库面不注入
-                     ⇒ 点开只开灯箱「看内容」（入库面零播放）。 */
-                  onActivate={surface === 'ingest' ? undefined : () => onPreview?.(m)}
+                  onActivate={() => onPreview?.(m)}
                 />
               )}
               {m.type === 'video' && (
-                /* 同上：浏览面进播放器；入库面只开灯箱看封面（BUG-667/768 同向）。 */
+                /* 同上：浏览面视频点缩略图 = 进播放器 */
                 <TgThumb
                   channelId={m.chatId}
                   messageId={m.messageId}
                   type="video"
                   size="detail"
                   alt={m.caption || undefined}
-                  onActivate={surface === 'ingest' ? undefined : () => onPreview?.(m)}
+                  onActivate={() => onPreview?.(m)}
                 />
               )}
               {(m.type === 'audio' || m.type === 'file') && (
