@@ -122,30 +122,45 @@ async function api(base, p, method = 'GET', body = null) {
     const panel = await waitFor(page, '[data-testid="transcode-panel"]', 15000)
     check('transcode panel visible', panel > 0)
 
-    const status = await waitFor(page, '[data-testid="transcode-ffmpeg-status"]', 20000)
-    check('ffmpeg status card present', status > 0)
-    // 检测是异步的：等 data-ready 落定（最多 20s）。
-    let ready = '0'
+    // BUG-760（2026-11-03）：就绪态不渲染任何 ffmpeg 状态卡 —— 就绪信号改为
+    // 「处置框不出现 + 主按钮可点」。检测是异步的，最多等 20s。
+    let ready = false
     for (let i = 0; i < 40; i++) {
       ready = await page.evaluate(
         () =>
-          document
-            .querySelector('[data-testid="transcode-ffmpeg-status"]')
-            ?.getAttribute('data-ready') || '0',
+          !document.querySelector('[data-testid="transcode-remediation"]') &&
+          (() => {
+            const pick = document.querySelector('[data-testid="transcode-pick-source"]')
+            return !!pick && pick.disabled === false
+          })(),
       )
-      if (ready === '1') break
+      if (ready) break
       await sleep(500)
     }
-    check('ffmpeg checked and ready', ready === '1', `data-ready=${ready}`)
+    check('ffmpeg ready (no remediation, pick enabled)', ready)
+    // 反向证伪（BUG-760 验牙锚点）：就绪态下旧状态卡必须不存在 —— 装回旧实现必败。
+    const statusCard = await page.evaluate(
+      () => !!document.querySelector('[data-testid="transcode-ffmpeg-status"]'),
+    )
+    check('no ffmpeg status card in ready state', !statusCard)
 
+    // BUG-756：版本/路径收进「高级」折叠区 —— 先展开再读。
+    check('expand advanced', await clickTestId(page, 'transcode-advanced'))
+    await sleep(300)
+    const advOpen = await page.evaluate(
+      () =>
+        document.querySelector('[data-testid="transcode-advanced"]')?.getAttribute('aria-expanded') ===
+        'true',
+    )
+    check('advanced expanded', advOpen)
     const ffmpegInfo = await page.evaluate(() => ({
       version: document.querySelector('[data-testid="transcode-ffmpeg-version"]')?.textContent || '',
       path: document.querySelector('[data-testid="transcode-ffmpeg-path"]')?.textContent || '',
-      missing: !!document.querySelector('[data-testid="transcode-ffmpeg-missing"]'),
+      remediation: !!document.querySelector('[data-testid="transcode-remediation"]'),
     }))
-    check('ffmpeg version shown', /^v\d/.test(ffmpegInfo.version.trim()), ffmpegInfo.version)
-    check('ffmpeg path shown', /ffmpeg/i.test(ffmpegInfo.path), ffmpegInfo.path)
-    check('no "missing ffmpeg" banner when ready', !ffmpegInfo.missing)
+    check('ffmpeg version shown (advanced grey line)', /ffmpeg v\d/.test(ffmpegInfo.version.trim()), ffmpegInfo.version)
+    check('ffmpeg path shown (advanced)', /ffmpeg/i.test(ffmpegInfo.path), ffmpegInfo.path)
+    check('no remediation banner when ready', !ffmpegInfo.remediation)
 
     // 3) 参数 → 命令预览（真绑定，非写死）
     check('apply compress preset', await clickTestId(page, 'transcode-preset-compress'))
@@ -228,7 +243,9 @@ async function api(base, p, method = 'GET', body = null) {
       })
       const job = created.job
       cleanup.jobIds.push(job.id)
-      check('job created (running)', job.status === 'running', `id=${job.id} item=${item.id}`)
+      // BUG-759/P0 调度器语义：POST 只入队（queued），调度器负责起跑 ——
+      // 创建即 running 是旧语义；queued 由随后 wait-for-done 链路兑现。
+      check('job created (queued, scheduler-owned)', job.status === 'queued', `id=${job.id} item=${item.id} status=${job.status}`)
 
       let cur = job
       for (let i = 0; i < 90; i++) {

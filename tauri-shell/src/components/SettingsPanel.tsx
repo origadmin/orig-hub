@@ -1681,7 +1681,10 @@ export function SettingsPanel({
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0">
                         <p className="text-[12px] font-medium text-fg-strong">{t('tools.hwaccel')}</p>
-                        <p className="mt-0.5 text-[11px] text-muted">{t('tools.hwaccelHint')}</p>
+                        {/* BUG-757：作用域显式标注（文案见 locale；验收钉在 hint 上反向证伪）。 */}
+                        <p className="mt-0.5 text-[11px] text-muted" data-testid="ffmpeg-hwaccel-hint">
+                          {t('tools.hwaccelHint')}
+                        </p>
                       </div>
                       <NativeSelect
                         value={tgTools.ffmpeg.hwaccel}

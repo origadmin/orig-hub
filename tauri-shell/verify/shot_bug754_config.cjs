@@ -81,20 +81,25 @@ async function waitFor(page, sel, timeout = 15000) {
     console.log('shot: 06b-ffmpeg-settings.png')
 
     // 2) 格式转换面板：等 ffmpeg 探测就绪（编码器下拉在此之前是 disabled），再开下拉
+    // BUG-756/760：就绪信号 = 无处置框 + 主按钮可点；编码器下拉收在「高级」折叠区，先展开。
     await clickTestId(page, 'nav-transcode')
     await waitFor(page, '[data-testid="transcode-panel"]', 15000)
-    let ready = '0'
+    let ready = false
     for (let i = 0; i < 40; i++) {
       ready = await page.evaluate(
         () =>
-          document
-            .querySelector('[data-testid="transcode-ffmpeg-status"]')
-            ?.getAttribute('data-ready') || '0',
+          !document.querySelector('[data-testid="transcode-remediation"]') &&
+          (() => {
+            const pick = document.querySelector('[data-testid="transcode-pick-source"]')
+            return !!pick && pick.disabled === false
+          })(),
       )
-      if (ready === '1') break
+      if (ready) break
       await sleep(500)
     }
-    console.log('ffmpeg data-ready:', ready)
+    console.log('ffmpeg ready:', ready)
+    await page.evaluate(() => document.querySelector('[data-testid="transcode-advanced"]')?.click())
+    await sleep(300)
     const disabled = await page.evaluate(
       () => document.querySelector('[data-testid="transcode-encoder"]')?.disabled === true,
     )

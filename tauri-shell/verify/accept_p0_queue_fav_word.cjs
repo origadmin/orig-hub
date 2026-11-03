@@ -95,7 +95,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
       const ffmpegCard=document.querySelector('[data-testid="transcode-ffmpeg-status"]');
       return {jobs, hasClear:!!clear, hasFfmpegCard:!!ffmpegCard};
     })()`)
-    check('C4a 转码面板存在且无 ffmpeg 状态卡或存在队列', !!panel, JSON.stringify(panel && panel.jobs))
+    check('C4a 转码面板存在且无 ffmpeg 状态卡（BUG-760：就绪态零卡）', !!panel && !panel.hasFfmpegCard, JSON.stringify(panel && panel.jobs))
     if (panel) {
       // 调度器语义：running+queued ≤ 1（auto 且无 NVENC → sw=1）
       const active = panel.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length

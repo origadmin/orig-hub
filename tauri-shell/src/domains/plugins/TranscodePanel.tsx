@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Film, Loader2, RefreshCw, X } from 'lucide-react'
+import { Check, ChevronDown, Film, Loader2, RefreshCw, TriangleAlert, X } from 'lucide-react'
 
 import { useTranslation } from '../../i18n'
 import { Button, TONE_VARIANT } from '../../components/ui/button'
@@ -18,6 +18,7 @@ import {
   DEFAULT_TRANSCODE_PARAMS,
   deleteTranscodeJob,
   fetchTranscodeJobs,
+  fetchTranscodeQueue,
   previewCommand,
   retryTranscodeJob,
   TRANSCODE_PRESETS_PARAMS,
@@ -28,25 +29,30 @@ import {
   type TranscodeJob,
   type TranscodeParams,
   type TranscodePresetId,
+  type TranscodeQueueConfig,
 } from '../../api/transcode'
 
 /**
- * 格式转换插件（BUG-754）。
+ * 格式转换插件（BUG-754；IA 重排 BUG-756 / 处置框 BUG-760 / 硬解继承 BUG-757）。
  *
  * ## 形态出处
  *
  * 用户 2026-11-03 指定参考 **FFmpegFreeUI（3FUI）**：参数面板 + 预设方案 + 批量队列 +
- * 命令透明。首版只取它「参数透明 + 队列」两条骨架，参数面按用户选定收窄为
- * **预设 + 关键参数**（不是把 40 个编码器全铺开）。
+ * 命令透明。BUG-756 裁定后 IA 是「批处理能力」不是「转码实验台」：
+ * **首屏主体 = 转换任务流（全宽），参数降级为「预设一行 + 高级折叠」**。
  *
  * ## 铁律
  *
- * 1. **ffmpeg 未就绪 = 不许入队**（`transcode.rs` 同一条判据）：界面先挡，
- *    而不是让用户点完再收到一个 422。状态卡直出路径与版本，缺就直说缺。
+ * 1. **ffmpeg 未就绪 = 不许入队**（`transcode.rs` 同一条判据）：未就绪走 TG 同款
+ *    **处置框**（直出原因 + 打开设置 + 重新检测）；**就绪态不渲染任何状态卡** ——
+ *    正常态不制造可见性噪音（BUG-760），版本号只在「高级」折叠区一行灰字。
  * 2. **参数只在这里编辑，任务里带的是快照**：入队那一刻参数被复制进任务，
  *    之后改面板不影响已入队任务（3FUI 的 snapshot 语义）。
  * 3. **不做「假预设」**：任何手动改动立刻回落「自定义」，不假装预设还生效。
- * 4. 队列轮询（1.5s）在面板挂载期内进行；组件卸载即停 —— 不留后台定时器。
+ * 4. **硬解默认继承设置页**（BUG-757）：解码侧 `inherit` = 播放泵同一真源
+ *    （`ffmpeg.hwaccel` 生效配置），高级区可覆写为纯软解；命令预览与
+ *    后端 `build_args(input_pre)` 同位放置（`-i` 之前），透明可核。
+ * 5. 队列轮询（1.5s）在面板挂载期内进行；组件卸载即停 —— 不留后台定时器。
  */
 
 const POLL_MS = 1500
@@ -56,7 +62,10 @@ function pctOf(job: TranscodeJob): number {
   return Math.max(0, Math.min(100, job.progress * 100))
 }
 
-export function TranscodePanel() {
+export function TranscodePanel(props: {
+  /** BUG-760：处置框「打开 ffmpeg 设置」—— 跳设置页定位 ffmpeg 卡（宿主接线，域间只走 navigate）。 */
+  onOpenFfmpegSettings?: () => void
+}) {
   const { t } = useTranslation()
 
   const [tools, setTools] = useState<TgTools | null>(null)
@@ -65,9 +74,13 @@ export function TranscodePanel() {
 
   const [preset, setPreset] = useState<TranscodePresetId>('compatible')
   const [params, setParams] = useState<TranscodeParams>({ ...DEFAULT_TRANSCODE_PARAMS })
+  /** BUG-756：「高级」折叠区默认收起 —— 参数是手段，不该首屏占版面。 */
+  const [advOpen, setAdvOpen] = useState(false)
 
   const [jobs, setJobs] = useState<TranscodeJob[]>([])
   const [jobsError, setJobsError] = useState<string | null>(null)
+  /** BUG-756：并发徽标真源 = GET /queue（读端点只读）。 */
+  const [queueCfg, setQueueCfg] = useState<TranscodeQueueConfig | null>(null)
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [sources, setSources] = useState<MediaItem[]>([])
@@ -104,7 +117,7 @@ export function TranscodePanel() {
     }
   }, [refreshTools])
 
-  /** 队列轮询：面板活着才轮询（卸载即停）。 */
+  /** 队列轮询：面板活着才轮询（卸载即停）；并发徽标同拍刷新（读端点）。 */
   useEffect(() => {
     let alive = true
     const tick = async () => {
@@ -117,6 +130,13 @@ export function TranscodePanel() {
         if (!alive) return
         setJobsError(e instanceof Error ? e.message : String(e))
       }
+      try {
+        const q = await fetchTranscodeQueue()
+        if (!alive) return
+        setQueueCfg(q)
+      } catch {
+        /* 徽标拿不到就不显示，不与队列错误混流 */
+      }
     }
     void tick()
     const id = window.setInterval(() => void tick(), POLL_MS)
@@ -127,7 +147,9 @@ export function TranscodePanel() {
   }, [])
 
   const ffmpeg = tools?.ffmpeg
-  const ready = Boolean(ffmpeg?.resolved)
+  // 就绪 = 组件启用 **且** 可执行文件已解析（C1c 实证：disabled 时 resolved 仍非空，
+  // 只查 resolved 会让「已停用」漏过门禁 —— 处置框必须出）。
+  const ready = Boolean(ffmpeg?.resolved) && ffmpeg?.enabled === true
   const readyReason = !tools
     ? null
     : !ffmpeg?.enabled
@@ -226,7 +248,17 @@ export function TranscodePanel() {
     return sources.filter((s) => (s.title || '').toLowerCase().includes(q))
   }, [sources, sourceQuery])
 
-  const command = previewCommand(ffmpeg?.resolved?.path, params)
+  // BUG-757：预览的输入侧参数与后端 launch 同一规则 —— 覆写 off ⇒ 空；
+  // inherit ⇒ 设置页生效配置（`active_hwaccel/active_device` 是 /api/tools 直出的真源，
+  // off/停用时本就为 null ⇒ 预览自动无硬解参数，与引擎命令逐字一致）。
+  const hwInputPre = useMemo(() => {
+    if (params.hwDecode === 'off') return []
+    const backend = tools?.ffmpeg.probe.active_hwaccel
+    if (!backend) return []
+    const device = tools?.ffmpeg.probe.active_device
+    return device ? ['-hwaccel', backend, '-hwaccel_device', device] : ['-hwaccel', backend]
+  }, [params.hwDecode, tools?.ffmpeg.probe.active_hwaccel, tools?.ffmpeg.probe.active_device])
+  const command = previewCommand(ffmpeg?.resolved?.path, params, undefined, undefined, hwInputPre)
 
   const encoderOptions = useMemo(() => {
     const hw = (ffmpeg?.probe.hw_encoders ?? []).some((e) => e.includes('nvenc'))
@@ -256,83 +288,130 @@ export function TranscodePanel() {
         {t('transcode.subtitle')}
       </p>
 
-      {/* ── ffmpeg 门禁卡（未就绪时阻断整页动作）──────────────── */}
-      <section
-        data-testid="transcode-ffmpeg-status"
-        data-ready={ready ? '1' : '0'}
-        className={cn(
-          'mt-3 rounded-lg border px-3 py-2.5',
-          ready
-            ? 'border-border-subtle bg-surface-1'
-            : 'border-warning/40 bg-warning/10',
-        )}
-      >
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span
-            className={cn(
-              'inline-flex items-center gap-1.5 text-xs font-medium',
-              ready ? 'text-success' : 'text-warning',
-            )}
-          >
-            {checking ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : ready ? (
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            {checking
-              ? t('transcode.ffmpegChecking')
-              : ready
-                ? t('transcode.ffmpegOk')
-                : t('transcode.ffmpegMissing')}
-          </span>
-          {ready && ffmpeg?.version ? (
-            <span className="text-[11px] text-muted" data-testid="transcode-ffmpeg-version">
-              v{ffmpeg.version}
+      {/* ── ffmpeg 处置框（BUG-760，仅未就绪时存在）────────────────
+          TG 同款处置逻辑：直出原因 + 动作按钮（打开设置 / 重新检测），阻断入队。
+          就绪态**不渲染任何节点** —— 正常态不制造可见性噪音；DOM 断言
+          `transcode-ffmpeg-status` 不存在即本条的验牙锚点。 */}
+      {!ready && !checking ? (
+        <section
+          data-testid="transcode-remediation"
+          className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning">
+              <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              {t('transcode.ffmpegMissing')}
             </span>
-          ) : null}
-          {ready && ffmpeg?.resolved?.path ? (
-            <span
-              className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted/80"
-              title={ffmpeg.resolved.path}
-              data-testid="transcode-ffmpeg-path"
-            >
-              {ffmpeg.resolved.path}
-            </span>
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant={TONE_VARIANT.subtle}
-            className="ml-auto shrink-0 gap-1"
-            data-testid="transcode-recheck"
-            disabled={checking}
-            onClick={() => void refreshTools()}
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', checking && 'animate-spin')} aria-hidden="true" />
-            {t('transcode.ffmpegRecheck')}
-          </Button>
-        </div>
-        {!ready && !checking ? (
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              {props.onOpenFfmpegSettings ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={TONE_VARIANT.subtle}
+                  data-testid="transcode-open-settings"
+                  onClick={props.onOpenFfmpegSettings}
+                  className="gap-1"
+                >
+                  {t('transcode.openFfmpegSettings')}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant={TONE_VARIANT.subtle}
+                className="gap-1"
+                data-testid="transcode-recheck"
+                disabled={checking}
+                onClick={() => void refreshTools()}
+              >
+                <RefreshCw className={cn('h-3.5 w-3.5', checking && 'animate-spin')} aria-hidden="true" />
+                {t('transcode.ffmpegRecheck')}
+              </Button>
+            </div>
+          </div>
           <p
             className="mt-1.5 text-[11px] leading-relaxed text-warning"
-            data-testid="transcode-ffmpeg-missing"
+            data-testid="transcode-remediation-reason"
           >
             {toolsError ?? readyReason ?? t('transcode.ffmpegHint')}
           </p>
+        </section>
+      ) : null}
+
+      {/* ── 主栏（全宽）＝ 转换任务流（BUG-756：核心是转换，不是设置）──── */}
+      <section className="mt-3 flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-1 p-3" data-testid="transcode-main">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-fg-strong">
+            {t('transcode.queue')}
+            {jobs.length > 0 ? <span className="ml-1 text-muted">({jobs.length})</span> : null}
+          </h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* 并发徽标：auto = 探测推测（硬件×hw / 软件×sw），覆写 = 全局限量。 */}
+            {queueCfg ? (
+              <span
+                data-testid="transcode-concurrency"
+                data-mode={queueCfg.concurrency}
+                className="rounded-md border border-border-subtle bg-surface-0 px-2 py-1 text-[10px] text-muted"
+                title={t('transcode.concurrentHint')}
+              >
+                {queueCfg.concurrency === 'auto'
+                  ? t('transcode.concurrentAuto', { hw: queueCfg.hwLimit, sw: queueCfg.swLimit })
+                  : t('transcode.concurrentFixed', { n: queueCfg.concurrency, hw: queueCfg.hwLimit, sw: queueCfg.swLimit })}
+              </span>
+            ) : null}
+            {hasFinished ? (
+              <Button
+                type="button"
+                size="sm"
+                variant={TONE_VARIANT.subtle}
+                data-testid="transcode-clear-finished"
+                onClick={() => void onClearFinished()}
+                className="gap-1"
+              >
+                {t('transcode.clearFinished')}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant={TONE_VARIANT.primary}
+              data-testid="transcode-pick-source"
+              disabled={!ready || starting}
+              onClick={() => void openPicker()}
+              className="shrink-0 gap-1"
+            >
+              <Film className="h-3.5 w-3.5" aria-hidden="true" />
+              {t('transcode.pickSource')}
+            </Button>
+          </div>
+        </div>
+
+        {actionError ? (
+          <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-danger" data-testid="transcode-error">
+            {actionError}
+          </p>
         ) : null}
+        {jobsError ? (
+          <p className="mt-2 text-[11px] leading-relaxed text-warning">{jobsError}</p>
+        ) : null}
+
+        <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto" data-testid="transcode-queue">
+          {jobs.length === 0 ? (
+            <p className="mt-6 text-center text-[11px] text-muted" data-testid="transcode-queue-empty">
+              {t('transcode.queueEmpty')}
+            </p>
+          ) : (
+            jobs.map((j) => (
+              <JobRow key={j.id} job={j} onCancel={onCancel} onRemove={onRemove} onRetry={onRetry} />
+            ))
+          )}
+        </div>
       </section>
 
-      <div className="mt-3 grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]">
-        {/* ── 左：参数面板 ─────────────────────────────────────── */}
-        <section className="flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-1 p-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-fg-strong">{t('transcode.params')}</h3>
-            <span className="text-[11px] text-muted">{t('transcode.preset')}</span>
-          </div>
-
-          <div className="mt-2 flex flex-wrap gap-1.5" data-testid="transcode-presets">
+      {/* ── 折叠区「参数与预设」（BUG-756：默认只见预设一行）──────────── */}
+      <section className="mt-3 rounded-lg border border-border-subtle bg-surface-1 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5" data-testid="transcode-presets">
             {(['compress', 'compatible', 'quality', 'custom'] as TranscodePresetId[]).map((id) => (
               <button
                 key={id}
@@ -351,178 +430,170 @@ export function TranscodePanel() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            data-testid="transcode-advanced"
+            aria-expanded={advOpen ? 'true' : 'false'}
+            onClick={() => setAdvOpen((o) => !o)}
+            className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted transition-colors hover:text-fg"
+          >
+            {t('transcode.advanced')}
+            <ChevronDown
+              className={cn('h-3.5 w-3.5 transition-transform', advOpen && 'rotate-180')}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
 
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-            <Field label={t('transcode.videoEncoder')} hint={hasHwEncoder ? undefined : t('transcode.hwUnavailable')}>
-              <NativeSelect
-                testId="transcode-encoder"
-                ariaLabel={t('transcode.videoEncoder')}
-                value={params.videoEncoder}
-                disabled={!ready}
-                onChange={(v) => editParams({ videoEncoder: v as TranscodeParams['videoEncoder'] })}
-                options={encoderOptions}
-              />
-            </Field>
-
-            <Field label={t('transcode.scale')}>
-              <NativeSelect
-                testId="transcode-scale"
-                ariaLabel={t('transcode.scale')}
-                value={params.scaleHeight === null ? 'orig' : String(params.scaleHeight)}
-                disabled={!ready}
-                onChange={(v) => editParams({ scaleHeight: v === 'orig' ? null : Number(v) })}
-                options={[
-                  { value: 'orig', label: t('transcode.scaleOriginal') },
-                  ...TRANSCODE_SCALE_HEIGHTS.map((h) => ({ value: String(h), label: `${h}p` })),
-                ]}
-              />
-            </Field>
-
-            <Field label={`${t('transcode.quality')} · ${params.quality}`} hint={t('transcode.qualityHint')}>
-              <Slider
-                value={params.quality}
-                min={14}
-                max={34}
-                step={1}
-                disabled={!ready}
-                onChange={(v) => editParams({ quality: v })}
-                className="mt-1.5"
-              />
-            </Field>
-
-            <Field label={t('transcode.speedPreset')}>
-              <NativeSelect
-                testId="transcode-speed"
-                ariaLabel={t('transcode.speedPreset')}
-                value={params.speedPreset}
-                disabled={!ready || params.videoEncoder.endsWith('_nvenc')}
-                onChange={(v) => editParams({ speedPreset: v })}
-                options={TRANSCODE_PRESETS.map((p) => ({ value: p, label: p }))}
-              />
-            </Field>
-
-            <Field label={t('transcode.container')}>
-              <NativeSelect
-                testId="transcode-container"
-                ariaLabel={t('transcode.container')}
-                value={params.container}
-                disabled={!ready}
-                onChange={(v) => editParams({ container: v as TranscodeParams['container'] })}
-                options={[
-                  { value: 'mp4', label: 'MP4' },
-                  { value: 'mkv', label: 'MKV' },
-                ]}
-              />
-            </Field>
-
-            <Field label={t('transcode.audioEncoder')}>
-              <NativeSelect
-                testId="transcode-audio"
-                ariaLabel={t('transcode.audioEncoder')}
-                value={params.audioEncoder}
-                disabled={!ready}
-                onChange={(v) =>
-                  editParams({ audioEncoder: v as TranscodeParams['audioEncoder'] })
-                }
-                options={[
-                  { value: 'aac', label: t('transcode.audio.aac') },
-                  { value: 'copy', label: t('transcode.audio.copy') },
-                  { value: 'none', label: t('transcode.audio.none') },
-                ]}
-              />
-            </Field>
-
-            {params.audioEncoder === 'aac' ? (
-              <Field label={t('transcode.audioBitrate')}>
+        {advOpen ? (
+          <div className="mt-3 border-t border-border-subtle pt-3">
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <Field label={t('transcode.videoEncoder')} hint={hasHwEncoder ? undefined : t('transcode.hwUnavailable')}>
                 <NativeSelect
-                  testId="transcode-audio-bitrate"
-                  ariaLabel={t('transcode.audioBitrate')}
-                  value={String(params.audioBitrateKbps)}
+                  testId="transcode-encoder"
+                  ariaLabel={t('transcode.videoEncoder')}
+                  value={params.videoEncoder}
                   disabled={!ready}
-                  onChange={(v) => editParams({ audioBitrateKbps: Number(v) })}
-                  options={[64, 96, 128, 192, 256].map((k) => ({
-                    value: String(k),
-                    label: `${k} kbps`,
-                  }))}
+                  onChange={(v) => editParams({ videoEncoder: v as TranscodeParams['videoEncoder'] })}
+                  options={encoderOptions}
                 />
               </Field>
-            ) : null}
-          </div>
 
-          {/* 命令透明（3FUI 的招牌）：这不是另一份参数，是同一组值的展开。 */}
-          <div className="mt-3">
-            <div className="text-[11px] font-medium text-muted">{t('transcode.command')}</div>
-            <pre
-              data-testid="transcode-command"
-              className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-2 px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-muted"
-            >
-              {command}
-            </pre>
-          </div>
+              <Field label={t('transcode.scale')}>
+                <NativeSelect
+                  testId="transcode-scale"
+                  ariaLabel={t('transcode.scale')}
+                  value={params.scaleHeight === null ? 'orig' : String(params.scaleHeight)}
+                  disabled={!ready}
+                  onChange={(v) => editParams({ scaleHeight: v === 'orig' ? null : Number(v) })}
+                  options={[
+                    { value: 'orig', label: t('transcode.scaleOriginal') },
+                    ...TRANSCODE_SCALE_HEIGHTS.map((h) => ({ value: String(h), label: `${h}p` })),
+                  ]}
+                />
+              </Field>
 
-          {/* 底部说明：输出落点与「源文件不动」是同一条不变量，写在参数页尾最容易被读到。 */}
-          <p className="mt-auto pt-3 text-[11px] leading-relaxed text-muted/80">
-            {t('transcode.outputHint')}
-          </p>
-        </section>
+              <Field label={`${t('transcode.quality')} · ${params.quality}`} hint={t('transcode.qualityHint')}>
+                <Slider
+                  value={params.quality}
+                  min={14}
+                  max={34}
+                  step={1}
+                  disabled={!ready}
+                  onChange={(v) => editParams({ quality: v })}
+                  className="mt-1.5"
+                />
+              </Field>
 
-        {/* ── 右：队列 ─────────────────────────────────────────── */}
-        <section className="flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-1 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-fg-strong">
-              {t('transcode.queue')}
-              {jobs.length > 0 ? <span className="ml-1 text-muted">({jobs.length})</span> : null}
-            </h3>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {hasFinished ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={TONE_VARIANT.subtle}
-                  data-testid="transcode-clear-finished"
-                  onClick={() => void onClearFinished()}
-                  className="gap-1"
-                >
-                  {t('transcode.clearFinished')}
-                </Button>
+              <Field label={t('transcode.speedPreset')}>
+                <NativeSelect
+                  testId="transcode-speed"
+                  ariaLabel={t('transcode.speedPreset')}
+                  value={params.speedPreset}
+                  disabled={!ready || params.videoEncoder.endsWith('_nvenc')}
+                  onChange={(v) => editParams({ speedPreset: v })}
+                  options={TRANSCODE_PRESETS.map((p) => ({ value: p, label: p }))}
+                />
+              </Field>
+
+              <Field label={t('transcode.container')}>
+                <NativeSelect
+                  testId="transcode-container"
+                  ariaLabel={t('transcode.container')}
+                  value={params.container}
+                  disabled={!ready}
+                  onChange={(v) => editParams({ container: v as TranscodeParams['container'] })}
+                  options={[
+                    { value: 'mp4', label: 'MP4' },
+                    { value: 'mkv', label: 'MKV' },
+                  ]}
+                />
+              </Field>
+
+              <Field label={t('transcode.audioEncoder')}>
+                <NativeSelect
+                  testId="transcode-audio"
+                  ariaLabel={t('transcode.audioEncoder')}
+                  value={params.audioEncoder}
+                  disabled={!ready}
+                  onChange={(v) =>
+                    editParams({ audioEncoder: v as TranscodeParams['audioEncoder'] })
+                  }
+                  options={[
+                    { value: 'aac', label: t('transcode.audio.aac') },
+                    { value: 'copy', label: t('transcode.audio.copy') },
+                    { value: 'none', label: t('transcode.audio.none') },
+                  ]}
+                />
+              </Field>
+
+              {params.audioEncoder === 'aac' ? (
+                <Field label={t('transcode.audioBitrate')}>
+                  <NativeSelect
+                    testId="transcode-audio-bitrate"
+                    ariaLabel={t('transcode.audioBitrate')}
+                    value={String(params.audioBitrateKbps)}
+                    disabled={!ready}
+                    onChange={(v) => editParams({ audioBitrateKbps: Number(v) })}
+                    options={[64, 96, 128, 192, 256].map((k) => ({
+                      value: String(k),
+                      label: `${k} kbps`,
+                    }))}
+                  />
+                </Field>
               ) : null}
-              <Button
-                type="button"
-                size="sm"
-                variant={TONE_VARIANT.primary}
-                data-testid="transcode-pick-source"
-                disabled={!ready || starting}
-                onClick={() => void openPicker()}
-                className="shrink-0 gap-1"
-              >
-                <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                {t('transcode.pickSource')}
-              </Button>
+
+              {/* BUG-757：解码侧硬解覆写 —— inherit = 设置页 hwaccel 生效配置（播放泵同真源）。 */}
+              <Field label={t('transcode.hwDecode')} hint={t('transcode.hwDecodeHint')}>
+                <NativeSelect
+                  testId="transcode-hw-decode"
+                  ariaLabel={t('transcode.hwDecode')}
+                  value={params.hwDecode}
+                  disabled={!ready}
+                  onChange={(v) => editParams({ hwDecode: v as TranscodeParams['hwDecode'] })}
+                  options={[
+                    { value: 'inherit', label: t('transcode.hwDecodeInherit') },
+                    { value: 'off', label: t('transcode.hwDecodeOff') },
+                  ]}
+                />
+              </Field>
             </div>
-          </div>
 
-          {actionError ? (
-            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-danger" data-testid="transcode-error">
-              {actionError}
+            {/* 命令透明（3FUI 的招牌）：这不是另一份参数，是同一组值的展开。 */}
+            <div className="mt-3">
+              <div className="text-[11px] font-medium text-muted">{t('transcode.command')}</div>
+              <pre
+                data-testid="transcode-command"
+                className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-2 px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-muted"
+              >
+                {command}
+              </pre>
+            </div>
+
+            {/* 版本/路径只在这里出现一行灰字（BUG-760：就绪态不占独立状态卡；
+                监控与配置真源在设置页 ffmpeg 卡）。 */}
+            <p className="mt-2 text-[10px] leading-relaxed text-muted/70">
+              {ready && ffmpeg?.version ? (
+                <span data-testid="transcode-ffmpeg-version">ffmpeg v{ffmpeg.version}</span>
+              ) : null}
+              {ready && ffmpeg?.resolved?.path ? (
+                <span
+                  className="ml-2 font-mono"
+                  title={ffmpeg.resolved.path}
+                  data-testid="transcode-ffmpeg-path"
+                >
+                  {ffmpeg.resolved.path}
+                </span>
+              ) : null}
             </p>
-          ) : null}
-          {jobsError ? (
-            <p className="mt-2 text-[11px] leading-relaxed text-warning">{jobsError}</p>
-          ) : null}
 
-          <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto" data-testid="transcode-queue">
-            {jobs.length === 0 ? (
-              <p className="mt-6 text-center text-[11px] text-muted" data-testid="transcode-queue-empty">
-                {t('transcode.queueEmpty')}
-              </p>
-            ) : (
-              jobs.map((j) => (
-                <JobRow key={j.id} job={j} onCancel={onCancel} onRemove={onRemove} onRetry={onRetry} />
-              ))
-            )}
+            {/* 底部说明：输出落点与「源文件不动」是同一条不变量。 */}
+            <p className="mt-2 text-[11px] leading-relaxed text-muted/80">
+              {t('transcode.outputHint')}
+            </p>
           </div>
-        </section>
-      </div>
+        ) : null}
+      </section>
 
       {/* ── 素材选择（只列已落盘视频）──────────────────────────── */}
       {pickerOpen ? (

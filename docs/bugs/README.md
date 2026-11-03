@@ -778,10 +778,10 @@
 | BUG-753 | 跳过区间按播放来源存 + 时长标尺/分:秒读数（per-(episode,item) 根治） | fixed | shell+engine |
 | BUG-754 | 格式转换插件（原视频转码 + ffmpeg 检查门禁，参考 3FUI，产物为新条目） | fixed | engine+shell |
 | BUG-755 | 导航分组「采集插件」改名「插件」并由单插件状态解绑（分组常显） | fixed | shell |
-| BUG-756 | 格式转换页 IA 颠倒：设置为主、转换被淹没（核心是转换不是设置） | open | shell |
-| BUG-757 | 硬件编/解双头控制：设置开关作用域不透明（仅播放泵）+ 批转码不继承硬解 | open | shell+engine |
+| BUG-756 | 格式转换页 IA 颠倒：设置为主、转换被淹没（核心是转换不是设置） | fixed | shell |
+| BUG-757 | 硬件编/解双头控制：设置开关作用域不透明（仅播放泵）+ 批转码不继承硬解 | fixed | shell+engine |
 | BUG-758 | 转码推导缺失：最佳配置推荐 + 转后体积/码率预估（采样试编码） | open | engine+shell |
 | BUG-759 | 转码队列名不副实：无并发调度、无 ETA、无媒体库直转、选择器简陋 | fixed | engine+shell |
-| BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | open | shell |
+| BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | fixed | shell |
 | BUG-761 | 架构债：转码作业落在 orig-tg 内违反 BUG-600 定稿（越界/命名摇摆/重复治理/易失队列） | open | engine |
 | BUG-762 | 「可直接播放」词越权：芯片只知字节在盘，冒充播放能力（词改「已缓存」） | fixed | shell |

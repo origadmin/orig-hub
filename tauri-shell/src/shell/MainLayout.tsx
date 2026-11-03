@@ -516,9 +516,13 @@ function fmtClock(ts: number): string {
                 <SharePanel />
               </ErrorBoundary>
             ) : view === 'transcode' ? (
-              /* 格式转换插件（BUG-754）：插件域的一员，不是新的一级分组。 */
+              /* 格式转换插件（BUG-754）：插件域的一员，不是新的一级分组。
+                 BUG-760：未就绪处置框的「打开 ffmpeg 设置」出口 —— 域间只走 navigate，
+                 定位到设置页 ffmpeg 卡所在的分区（plugins）。 */
               <ErrorBoundary>
-                <TranscodePanel />
+                <TranscodePanel
+                  onOpenFfmpegSettings={() => handleNavigate('settings', { section: 'plugins' })}
+                />
               </ErrorBoundary>
             ) : view === 'download' ? (
               <ErrorBoundary>

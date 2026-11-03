@@ -312,3 +312,4 @@
 | verify_bug754_transcode_plugin.cjs | plugins（格式转换插件 BUG-754/755：侧栏分组改名「插件」/ffmpeg 检查卡（版本+路径+缺失阻断）/预设→命令预览真绑定（含两预设反向证伪）/素材选择器勾选/引擎端到端转码→done+新条目+夹具自清并删字节） | S2 |
 | accept_q1_viewer_tabs.cjs | playback（播放页右栏 TAB：选集在前/默认选集，含 DOM 顺序 + aria-pressed 反向证伪） | S2 |
 | accept_p0_queue_fav_word.cjs | playback+plugins（P0：收藏筛选/五角星/转码队列并发上限/徽标词「已缓存」，CDP 真实栈 6 断言） | S2 |
+| accept_p1_ia_remediation_hw.cjs | playback+plugins+settings（P1：就绪态零状态卡+未就绪处置框/任务流主栏全宽+高级折叠/并发徽标/硬解继承预览与真命令双向证伪/设置页作用域文案，CDP 真实栈） | S2 |

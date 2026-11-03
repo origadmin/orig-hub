@@ -97,6 +97,12 @@ export interface TranscodeParams {
   container: TranscodeContainer
   audioEncoder: TranscodeAudioEncoder
   audioBitrateKbps: number
+  /**
+   * BUG-757：解码侧硬解覆写。`inherit`（默认）= 继承设置页 `ffmpeg.hwaccel`
+   * 生效配置（与播放泵同一真源）；`off` = 本批强制纯软解。
+   * 编码侧不受它影响 —— NVENC 编码器是面板显式选择，不是设置页 hwencode 开关。
+   */
+  hwDecode: 'inherit' | 'off'
 }
 
 /**
@@ -113,6 +119,7 @@ export const DEFAULT_TRANSCODE_PARAMS: TranscodeParams = {
   container: 'mp4',
   audioEncoder: 'aac',
   audioBitrateKbps: 128,
+  hwDecode: 'inherit',
 }
 
 export const TRANSCODE_PRESETS_PARAMS: Record<
@@ -128,6 +135,7 @@ export const TRANSCODE_PRESETS_PARAMS: Record<
     container: 'mp4',
     audioEncoder: 'aac',
     audioBitrateKbps: 96,
+    hwDecode: 'inherit',
   },
   /** 兼容：CRF 23 + 原分辨率 + faststart，什么都能播。 */
   compatible: { ...DEFAULT_TRANSCODE_PARAMS },
@@ -140,6 +148,7 @@ export const TRANSCODE_PRESETS_PARAMS: Record<
     container: 'mkv',
     audioEncoder: 'copy',
     audioBitrateKbps: 128,
+    hwDecode: 'inherit',
   },
 }
 
@@ -217,6 +226,21 @@ export async function clearFinishedTranscodeJobs(): Promise<number> {
   return d.deleted ?? 0
 }
 
+/** 队列并发配置（GET /api/media/transcode/queue，BUG-756 徽标真源）。 */
+export interface TranscodeQueueConfig {
+  /** `auto` 或 `1..=4`（设置原值）。 */
+  concurrency: string
+  /** 硬件（NVENC 系）并发上限（auto 时由探测推测）。 */
+  hwLimit: number
+  /** 软件并发上限。 */
+  swLimit: number
+}
+
+/** GET /api/media/transcode/queue —— 读端点只读。 */
+export async function fetchTranscodeQueue(): Promise<TranscodeQueueConfig> {
+  return request<TranscodeQueueConfig>('/api/media/transcode/queue')
+}
+
 /** AV1 软件编码器的「速度档」参数（与后端 `software_speed_args` 同源）。 */
 function av1CpuUsed(speed: string): number {
   switch (speed) {
@@ -247,14 +271,22 @@ function svtPreset(speed: string): number {
   }
 }
 
-/** 命令行预览（与后端 `build_args` 同序，仅用于界面展示）。 */
+/** 命令行预览（与后端 `build_args` 同序，仅用于界面展示）。
+ *
+ * `hwInputPre` = 解码侧输入参数（`-hwaccel …`，BUG-757），调用方按
+ * 「覆写 off ⇒ 空；inherit ⇒ 设置页 active_hwaccel」解析后传入，
+ * 与后端 `build_args(input_pre)` 同一放置位置（`-i` 之前）。
+ */
 export function previewCommand(
   ffmpegPath: string | null | undefined,
   params: TranscodeParams,
   sourceName = '<源文件>',
   outputName = '<输出>',
+  hwInputPre: string[] = [],
 ): string {
-  const a: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats', '-i', sourceName, '-c:v', params.videoEncoder]
+  const head: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats']
+  head.push(...hwInputPre)
+  const a: string[] = [...head, '-i', sourceName, '-c:v', params.videoEncoder]
   const hw = params.videoEncoder.endsWith('_nvenc')
   if (hw) {
     a.push('-rc', 'vbr', '-cq', String(params.quality), '-b:v', '0')

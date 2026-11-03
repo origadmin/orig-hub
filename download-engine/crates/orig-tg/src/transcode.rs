@@ -78,7 +78,22 @@ pub struct TranscodeParams {
     pub audio_encoder: String,
     /// AAC 码率（kbps）；`copy` / `none` 时忽略。
     pub audio_bitrate_kbps: u16,
+    /// BUG-757：解码侧硬解覆写。`inherit`（默认）= 继承设置页 `ffmpeg.hwaccel`
+    /// 的生效配置（播放泵同一真源）；`off` = 本作业强制纯软解。
+    /// 编码侧不在此列 —— 编码器在面板显式选择，不吃设置页 `hwencode` 开关。
+    #[serde(default = "default_hw_decode")]
+    pub hw_decode: String,
 }
+
+/// `#[serde(default)]` 的显式默认值（String::default 是空串，不是 `inherit`）。
+fn default_hw_decode() -> String {
+    HW_DECODE_INHERIT.to_string()
+}
+
+/// `hw_decode` 合法值：继承设置页 hwaccel（默认）。
+pub const HW_DECODE_INHERIT: &str = "inherit";
+/// `hw_decode` 合法值：本作业强制纯软解。
+pub const HW_DECODE_OFF: &str = "off";
 
 impl Default for TranscodeParams {
     fn default() -> Self {
@@ -90,6 +105,7 @@ impl Default for TranscodeParams {
             container: "mp4".to_string(),
             audio_encoder: "aac".to_string(),
             audio_bitrate_kbps: 128,
+            hw_decode: HW_DECODE_INHERIT.to_string(),
         }
     }
 }
@@ -130,6 +146,12 @@ pub fn validate(p: &TranscodeParams) -> Result<(), String> {
         return Err(format!(
             "audio bitrate out of range 32-512 kbps: {}",
             p.audio_bitrate_kbps
+        ));
+    }
+    if p.hw_decode != HW_DECODE_INHERIT && p.hw_decode != HW_DECODE_OFF {
+        return Err(format!(
+            "unsupported hw_decode: {} (allowed: {HW_DECODE_INHERIT} / {HW_DECODE_OFF})",
+            p.hw_decode
         ));
     }
     Ok(())
@@ -189,10 +211,15 @@ fn software_speed_args(enc: &str, speed: &str) -> Vec<String> {
 }
 
 /// 构造 ffmpeg argv（**纯函数**：可单测，且与 `TranscodeJob.command` 同源）。
+///
+/// `input_pre` = 解码侧输入参数（`-hwaccel …`，BUG-757），必须落在 `-i` 之前；
+/// 由调用方按「作业覆写 > 设置页生效配置」解析（见
+/// `routes::transcode_hwaccel_input_args`），这里只管放置位置 —— 纯函数不读设置。
 pub fn build_args(
     src: &Path,
     out: &Path,
     p: &TranscodeParams,
+    input_pre: &[String],
 ) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-hide_banner".into(),
@@ -204,11 +231,14 @@ pub fn build_args(
         "-progress".into(),
         "pipe:1".into(),
         "-nostats".into(),
+    ];
+    a.extend(input_pre.iter().cloned());
+    a.extend([
         "-i".into(),
         src.to_string_lossy().into_owned(),
         "-c:v".into(),
         p.video_encoder.clone(),
-    ];
+    ]);
     if is_hw_encoder(&p.video_encoder) {
         // NVENC：CQ 恒定质量模式，必须 `-b:v 0` 才真正按质量而不是按码率。
         a.extend(["-rc".into(), "vbr".into(), "-cq".into(), p.quality.to_string(), "-b:v".into(), "0".into()]);
@@ -534,7 +564,10 @@ pub async fn enqueue(
         .to_string();
     let out = unique_output(&dir, &stem, &params.container);
 
-    let args = build_args(&src, &out, &params);
+    // 入队即按「覆写 > 设置」解析一次输入侧参数，预览命令与 launch 真执行同源；
+    // launch 仍会重算并覆盖（设置可能在排队期间变化）。
+    let input_pre = crate::routes::transcode_hwaccel_input_args(&st, &params.hw_decode).await;
+    let args = build_args(&src, &out, &params, &input_pre);
     let command = format!("{} {}", ffmpeg.to_string_lossy(), args.join(" "));
     // 产物标题：源标题为空时用文件名（否则会得到只有后缀的「（转换）」—— 实测踩到）。
     let base_title = {
@@ -642,6 +675,33 @@ fn is_hw_job(j: &TranscodeJob) -> bool {
     is_hw_encoder(&j.params.video_encoder)
 }
 
+/// `GET /api/media/transcode/queue` 的载荷（BUG-756 并发徽标真源）。
+pub struct QueueConfig {
+    /// `auto` 或 `1..=4`（设置原值，不做美化 —— 界面自己决定显示词）。
+    pub concurrency: String,
+    /// 硬件（NVENC 系）并发上限。
+    pub hw_limit: usize,
+    /// 软件（软编）并发上限。
+    pub sw_limit: usize,
+}
+
+/// 读当前队列并发配置与生效上限（读端点只读：不触发调度、不改设置）。
+pub async fn queue_config(st: &AppState) -> QueueConfig {
+    let raw = st
+        .store
+        .get_setting(SET_CONCURRENCY)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "auto".to_string());
+    let (hw_limit, sw_limit) = concurrency_limits(st).await;
+    QueueConfig {
+        concurrency: raw.trim().to_string(),
+        hw_limit,
+        sw_limit,
+    }
+}
+
 /// 调度一趟：按上限从队首派发（FIFO，各自资源类独立排队），直到没有可派的。
 async fn schedule_pass(st: &Arc<AppState>) {
     loop {
@@ -743,10 +803,13 @@ async fn launch(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> 
         return Ok(()); // 任务已终态，调度继续
     }
     let ffmpeg = crate::routes::resolve_ffmpeg_executable(&st).await?;
+    // BUG-757：解码侧硬解继承设置页 hwaccel（`off` 覆写时为空 ⇒ 纯软解）。
+    let input_pre = crate::routes::transcode_hwaccel_input_args(&st, &job.params.hw_decode).await;
     let args = build_args(
         &src,
         Path::new(&job.output_path),
         &job.params,
+        &input_pre,
     );
     let mut cmd = tokio::process::Command::new(&ffmpeg);
     cmd.args(&args)
@@ -773,6 +836,9 @@ async fn launch(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> 
 
     job.status = "running".to_string();
     job.pid = pid.map(|p| p as i32);
+    // 入队时的 command 是无输入侧参数的预览；这里落库**真执行**的那一份
+    // （含 -hwaccel 输入侧，BUG-757）—— 命令透明以 DB 里这份为准。
+    job.command = format!("{} {}", ffmpeg.to_string_lossy(), args.join(" "));
     {
         let mut g = slots().lock().unwrap_or_else(|e| e.into_inner());
         g.push(Slot {
@@ -1111,6 +1177,7 @@ mod tests {
             Path::new("/in/a.mkv"),
             Path::new("/out/a.mp4"),
             &params,
+            &[],
         );
         let joined = a.join(" ");
         assert!(joined.contains("-i /in/a.mkv"), "{joined}");
@@ -1133,7 +1200,7 @@ mod tests {
         let mut params = p();
         params.video_encoder = "h264_nvenc".to_string();
         params.quality = 26;
-        let a = build_args(Path::new("a.mp4"), Path::new("b.mp4"), &params).join(" ");
+        let a = build_args(Path::new("a.mp4"), Path::new("b.mp4"), &params, &[]).join(" ");
         assert!(a.contains("-rc vbr -cq 26 -b:v 0"), "{a}");
         assert!(!a.contains("-crf"), "{a}");
         assert!(!a.contains("-preset"), "{a}");
@@ -1144,11 +1211,11 @@ mod tests {
     fn build_args_audio_copy_and_none() {
         let mut params = p();
         params.audio_encoder = "copy".to_string();
-        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        let a = build_args(Path::new("a"), Path::new("b"), &params, &[]).join(" ");
         assert!(a.contains("-c:a copy"), "{a}");
 
         params.audio_encoder = "none".to_string();
-        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        let a = build_args(Path::new("a"), Path::new("b"), &params, &[]).join(" ");
         assert!(a.contains("-an"), "{a}");
         assert!(!a.contains("-c:a"), "{a}");
     }
@@ -1158,7 +1225,7 @@ mod tests {
     fn build_args_mkv_has_no_faststart() {
         let mut params = p();
         params.container = "mkv".to_string();
-        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        let a = build_args(Path::new("a"), Path::new("b"), &params, &[]).join(" ");
         assert!(!a.contains("faststart"), "{a}");
     }
 
@@ -1168,7 +1235,7 @@ mod tests {
         let mut params = p();
         params.video_encoder = "libaom-av1".to_string();
         params.speed_preset = "fast".to_string();
-        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        let a = build_args(Path::new("a"), Path::new("b"), &params, &[]).join(" ");
         assert!(a.contains("-c:v libaom-av1"), "{a}");
         assert!(a.contains("-crf 23"), "{a}");
         assert!(a.contains("-cpu-used 4"), "{a}");
@@ -1182,7 +1249,7 @@ mod tests {
         let mut params = p();
         params.video_encoder = "svt-av1".to_string();
         params.speed_preset = "slow".to_string();
-        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        let a = build_args(Path::new("a"), Path::new("b"), &params, &[]).join(" ");
         assert!(a.contains("-c:v svt-av1"), "{a}");
         assert!(a.contains("-crf 23"), "{a}");
         assert!(a.contains("-preset 6"), "{a}");
@@ -1195,7 +1262,7 @@ mod tests {
         let mut params = p();
         params.video_encoder = "av1_nvenc".to_string();
         params.quality = 25;
-        let a = build_args(Path::new("a"), Path::new("b"), &params).join(" ");
+        let a = build_args(Path::new("a"), Path::new("b"), &params, &[]).join(" ");
         assert!(a.contains("-rc vbr -cq 25 -b:v 0"), "{a}");
         assert!(!a.contains("-crf"), "{a}");
         assert!(!a.contains("-preset"), "{a}");
@@ -1269,5 +1336,45 @@ mod tests {
             Some("n7.1".to_string())
         );
         assert_eq!(parse_version("not ffmpeg"), None);
+    }
+
+    /// BUG-757：解码侧输入参数必须落在 `-i` 之前（ffmpeg 语法要求），且
+    /// `input_pre` 为空时 argv 与旧签名逐字一致（不夹带任何 -hwaccel）。
+    #[test]
+    fn build_args_hwaccel_input_lands_before_input() {
+        let params = p();
+        let pre = vec!["-hwaccel".to_string(), "cuda".to_string()];
+        let a = build_args(Path::new("a.mp4"), Path::new("b.mp4"), &params, &pre);
+        let joined = a.join(" ");
+        assert!(
+            joined.contains("-hwaccel cuda -i a.mp4"),
+            "输入侧参数必须紧贴 -i 之前: {joined}"
+        );
+        let i_pos = a.iter().position(|x| x == "-i").expect("-i exists");
+        assert_eq!(&a[i_pos - 2], "-hwaccel");
+        assert_eq!(&a[i_pos - 1], "cuda");
+        // 反向证伪：空 input_pre ⇒ 命令里没有任何 -hwaccel（hw_decode=off 语义）。
+        let b = build_args(Path::new("a.mp4"), Path::new("b.mp4"), &params, &[]);
+        assert!(!b.join(" ").contains("-hwaccel"), "off 不得出现硬解参数");
+    }
+
+    /// BUG-757：旧参数 JSON（无 hwDecode 字段）反序列化必须落 `inherit` ——
+    /// 存量任务/旧客户端不能因为缺字段而悄悄变纯软解。
+    #[test]
+    fn params_without_hw_decode_field_default_to_inherit() {
+        let json = r#"{"videoEncoder":"libx264","quality":23,"speedPreset":"medium","scaleHeight":null,"container":"mp4","audioEncoder":"aac","audioBitrateKbps":128}"#;
+        let params: TranscodeParams = serde_json::from_str(json).expect("legacy params parse");
+        assert_eq!(params.hw_decode, HW_DECODE_INHERIT);
+    }
+
+    /// BUG-757：非法 hw_decode 一律拒绝（端点层转 422），不静默纠正。
+    #[test]
+    fn validate_rejects_illegal_hw_decode() {
+        let mut bad = p();
+        bad.hw_decode = "cuda".to_string();
+        assert!(validate(&bad).is_err(), "hw_decode 只许 inherit/off");
+        let mut ok = p();
+        ok.hw_decode = HW_DECODE_OFF.to_string();
+        assert!(validate(&ok).is_ok());
     }
 }

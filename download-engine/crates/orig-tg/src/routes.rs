@@ -243,7 +243,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         )
         .route(
             "/api/media/transcode/queue",
-            axum::routing::patch(patch_transcode_queue),
+            axum::routing::get(get_transcode_queue).patch(patch_transcode_queue),
         )
         .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
@@ -7362,6 +7362,28 @@ async fn hw_encoder_works(ffmpeg: &std::path::Path, enc: &str) -> Result<(), Str
     }
 }
 
+/// BUG-757：批量转码解码侧输入参数（`-hwaccel …`，落在 `-i` 之前）。
+///
+/// 作业覆写 `off` ⇒ 空（纯软解）；`inherit` ⇒ 与播放泵同一真源：设置页
+/// `ffmpeg.hwaccel` 的生效配置（停用 / `off` / 解析不到 ffmpeg 同样落空 ——
+/// 设置语义优先，绝不硬塞探测不到的后端）。
+pub(crate) async fn transcode_hwaccel_input_args(
+    st: &AppState,
+    hw_decode: &str,
+) -> Vec<String> {
+    if hw_decode == crate::transcode::HW_DECODE_OFF {
+        return Vec::new();
+    }
+    let s = read_ffmpeg_settings(&st.store).await;
+    if !s.enabled || s.hwaccel == "off" {
+        return Vec::new();
+    }
+    match resolve_ffmpeg_executable(st).await {
+        Ok(ffmpeg) => ffmpeg_config(&ffmpeg, &s).await.input_args(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// 解析当前 ffmpeg 的能力配置（epoch 缓存 + 软件兜底）。
 async fn ffmpeg_config(ffmpeg: &std::path::Path, s: &FfmpegRuntimeSettings) -> FfmpegConfig {
     if !s.enabled || s.hwaccel == "off" {
@@ -8149,6 +8171,19 @@ async fn clear_finished_transcode_jobs(
 struct PatchTranscodeQueueReq {
     /// `"auto"`（默认：NVENC 命中 → 硬件 2 并行 + 软件 1）或 `1..=4`（全局限量）。
     concurrency: serde_json::Value,
+}
+
+/// `GET /api/media/transcode/queue` — 队列并发配置读取（BUG-756 徽标真源）。
+///
+/// 读端点只读：不触发调度、不改设置。`concurrency` 是设置原值（`auto` 或 `1..=4`），
+/// `hwLimit`/`swLimit` 是当前生效的资源类上限（auto 时由 NVENC 探测推测）。
+async fn get_transcode_queue(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let c = crate::transcode::queue_config(&st).await;
+    Json(serde_json::json!({
+        "concurrency": c.concurrency,
+        "hwLimit": c.hw_limit,
+        "swLimit": c.sw_limit,
+    }))
 }
 
 /// `PATCH /api/media/transcode/queue` — 队列并发配置（BUG-759/P0，裁定③）。
