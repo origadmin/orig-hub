@@ -52,6 +52,7 @@ import {
   splitMediaSeries,
 } from '../../api/media'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
+import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../../api/transcode'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
 import { cn } from '../../lib/utils'
@@ -406,6 +407,24 @@ export function SeriesDetail(props: {
       props.onError?.(e instanceof Error ? e.message : String(e))
     })
   }, [fav, props.detail.id, props.onError])
+
+  /**
+   * BUG-759：媒体库直转 —— 分集行「转码」用默认预设（compatible）直接入队，
+   * 不弹面板、不离开本页；进度去格式转换页看。失败走 `onError`
+   * （ffmpeg 未就绪时后端 422 带原因，界面如实转述）。
+   */
+  const [directMsg, setDirectMsg] = useState<string | null>(null)
+  const directEnqueue = useCallback(
+    (itemId: number) => {
+      createTranscodeJob(itemId, { ...DEFAULT_TRANSCODE_PARAMS })
+        .then((job) => {
+          setDirectMsg(t('media.episode.transcodeQueued', { id: job.id }))
+          window.setTimeout(() => setDirectMsg(null), 5000)
+        })
+        .catch((e: unknown) => props.onError?.(e instanceof Error ? e.message : String(e)))
+    },
+    [props.onError, t],
+  )
   /**
    * BUG-709：主图选择对话框。
    *
@@ -2254,6 +2273,15 @@ export function SeriesDetail(props: {
               </Button>
             </div>
           ) : null}
+          {/* BUG-759：直转入队成功的瞬时回执（失败走 onError 通道）。 */}
+          {directMsg ? (
+            <div
+              className="fixed bottom-5 right-5 z-50 rounded-md border border-success/40 bg-success/10 px-3 py-1.5 text-[11px] text-success shadow-lg"
+              data-testid="series-transcode-notice"
+            >
+              {directMsg}
+            </div>
+          ) : null}
           <div
             className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1"
             data-testid="episode-picker"
@@ -2461,6 +2489,40 @@ export function SeriesDetail(props: {
                         </span>
                       )
                     })()}
+                    {/*
+                      BUG-759：媒体库直转 —— 本行「转码」把这一集用默认预设直接入队
+                      （不弹面板，进度去格式转换页看）。与 `episode-row-play` 同一
+                      span+role=button 模式（行本身是 button，HTML 不许嵌套 button），
+                      stopPropagation 不触发行聚焦切换；无字节不渲染（BUG-324），
+                      多选态不渲染（本行语义 = 选中，受体唯一）。
+                    */}
+                    {selectMode || photo || !withBytes ? null : (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        title={t('media.episode.transcodeDirect')}
+                        data-testid="episode-row-transcode"
+                        data-episode-id={ep.id}
+                        onClick={(e: ReactMouseEvent) => {
+                          e.stopPropagation()
+                          directEnqueue(ep.itemId)
+                        }}
+                        onKeyDown={(e: ReactKeyboardEvent) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            directEnqueue(ep.itemId)
+                          }
+                        }}
+                        className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded transition-colors ${
+                          on
+                            ? 'bg-accent/15 text-accent'
+                            : 'bg-surface-2 text-accent hover:bg-accent/15'
+                        }`}
+                      >
+                        <Film className="h-3 w-3" />
+                      </span>
+                    )}
                     {withBytes ? null : (
                       (() => {
                         const candidates = episodeRecacheCandidates(ep)

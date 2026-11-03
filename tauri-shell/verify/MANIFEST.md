@@ -313,3 +313,4 @@
 | accept_q1_viewer_tabs.cjs | playback（播放页右栏 TAB：选集在前/默认选集，含 DOM 顺序 + aria-pressed 反向证伪） | S2 |
 | accept_p0_queue_fav_word.cjs | playback+plugins（P0：收藏筛选/五角星/转码队列并发上限/徽标词「已缓存」，CDP 真实栈 6 断言） | S2 |
 | accept_p1_ia_remediation_hw.cjs | playback+plugins+settings（P1：就绪态零状态卡+未就绪处置框/任务流主栏全宽+高级折叠/并发徽标/硬解继承预览与真命令双向证伪/设置页作用域文案，CDP 真实栈） | S2 |
+| accept_p1b_picker_direct.cjs | plugins+media（P1b：素材选择器体积降序+码率列+分辨率/体积筛选+全选结果/剧集分集行「转码」直转入队+成功回执+夹具自清，CDP 真实栈） | S2 |

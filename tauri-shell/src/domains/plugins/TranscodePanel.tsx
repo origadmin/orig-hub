@@ -87,6 +87,9 @@ export function TranscodePanel(props: {
   const [sourcesLoading, setSourcesLoading] = useState(false)
   const [selected, setSelected] = useState<number[]>([])
   const [sourceQuery, setSourceQuery] = useState('')
+  /** BUG-759：选择器筛选（编码维待 ffprobe 字段落库 —— 随 BUG-758，先做分辨率/体积）。 */
+  const [resFilter, setResFilter] = useState<'all' | '1080' | '720'>('all')
+  const [sizeFilter, setSizeFilter] = useState<'all' | '500' | '1024'>('all')
   const [starting, setStarting] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -242,11 +245,21 @@ export function TranscodePanel(props: {
   }
   const hasFinished = jobs.some((j) => j.status === 'done' || j.status === 'failed' || j.status === 'canceled')
 
+  /** BUG-759：默认体积降序（最该转的大文件排前面）+ 分辨率/体积筛选。 */
   const visibleSources = useMemo(() => {
     const q = sourceQuery.trim().toLowerCase()
-    if (!q) return sources
-    return sources.filter((s) => (s.title || '').toLowerCase().includes(q))
-  }, [sources, sourceQuery])
+    let out = sources
+    if (q) out = out.filter((s) => (s.title || '').toLowerCase().includes(q))
+    if (resFilter !== 'all') {
+      const min = resFilter === '1080' ? 1080 : 720
+      out = out.filter((s) => (s.height ?? 0) >= min)
+    }
+    if (sizeFilter !== 'all') {
+      const minBytes = (sizeFilter === '500' ? 500 : 1024) * 1024 * 1024
+      out = out.filter((s) => (s.size ?? 0) >= minBytes)
+    }
+    return [...out].sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+  }, [sources, sourceQuery, resFilter, sizeFilter])
 
   // BUG-757：预览的输入侧参数与后端 launch 同一规则 —— 覆写 off ⇒ 空；
   // inherit ⇒ 设置页生效配置（`active_hwaccel/active_device` 是 /api/tools 直出的真源，
@@ -620,13 +633,50 @@ export function TranscodePanel(props: {
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </div>
-            <div className="px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
               <Input
                 value={sourceQuery}
                 onChange={(e) => setSourceQuery(e.target.value)}
                 placeholder={t('transcode.sourceSearch')}
                 data-testid="transcode-source-search"
+                className="min-w-0 flex-1"
               />
+              {/* BUG-759：筛选条（分辨率/体积；编码维待 ffprobe 字段）+ 全选过滤结果 */}
+              <NativeSelect
+                testId="transcode-source-res-filter"
+                ariaLabel={t('transcode.filterResolution')}
+                value={resFilter}
+                onChange={(v) => setResFilter(v as typeof resFilter)}
+                options={[
+                  { value: 'all', label: t('transcode.resAll') },
+                  { value: '1080', label: '≥ 1080p' },
+                  { value: '720', label: '≥ 720p' },
+                ]}
+                className="w-[124px] shrink-0"
+              />
+              <NativeSelect
+                testId="transcode-source-size-filter"
+                ariaLabel={t('transcode.filterSize')}
+                value={sizeFilter}
+                onChange={(v) => setSizeFilter(v as typeof sizeFilter)}
+                options={[
+                  { value: 'all', label: t('transcode.sizeAll') },
+                  { value: '500', label: '≥ 500 MB' },
+                  { value: '1024', label: '≥ 1 GB' },
+                ]}
+                className="w-[124px] shrink-0"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant={TONE_VARIANT.subtle}
+                data-testid="transcode-source-select-all"
+                disabled={visibleSources.length === 0}
+                onClick={() => setSelected(visibleSources.map((s) => s.id))}
+                className="shrink-0"
+              >
+                {t('transcode.selectAll')}
+              </Button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-1.5">
               {sourcesLoading ? (
@@ -664,7 +714,16 @@ export function TranscodePanel(props: {
                       </span>
                       <span className="min-w-0 flex-1 truncate text-xs">{s.title || `#${s.id}`}</span>
                       <span className="shrink-0 text-[10px] text-muted">
-                        {[fmtDuration(s.duration ?? undefined), fmtSize(s.size)].filter(Boolean).join(' · ')}
+                        {[
+                          fmtDuration(s.duration ?? undefined),
+                          fmtSize(s.size),
+                          // BUG-759：源码率 ≈ size/duration（粗估，选择时足以分档）。
+                          s.size && s.duration
+                            ? `${((s.size * 8) / s.duration / 1e6).toFixed(1)} Mbps`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
                     </button>
                   )
