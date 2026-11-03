@@ -6184,6 +6184,12 @@ async fn ensure_sprite_manifest(
         "-hide_banner",
         "-loglevel",
         "error",
+        // BUG-780：抽帧同样是「解码整片」，默认线程数按核数开到顶。这里只留 2 路，
+        // 因为它是后台任务，慢一点没人察觉，但抢核会直接让用户正在看的画面卡。
+        "-threads",
+        "2",
+        "-filter_threads",
+        "1",
         "-i",
         &src.to_string_lossy(),
         // BUG-784：**不许强制拉伸**（旧 `scale=160:90` 把竖版横向放大 3.16 倍）。
@@ -8065,7 +8071,20 @@ async fn media_item_stream(
 /// 后台 ffmpeg 无限堆积、系统崩溃。现在所有 ffmpeg 派发共享同一上限，锚点流仍会拿到槽位
 /// （只是必要时在补完型任务后排队），但绝不会突破并发上限。
 ///
-/// 上限默认「可用核数 / 2」并夹在 1..=4；`ORIG_TG_TRANSCODE_CONCURRENCY` 可覆盖。
+/// 后台（预烤 / 自愈 / 雪碧图）并发上限：**可用核数 / 8，夹在 1..=2**。
+///
+/// BUG-780 复发（2026-11-04，用户：「播放视频时 ffmpeg 异常调用，占用爆炸系统崩溃」，
+/// 截图 4 个 ffmpeg.exe 各 900MB–1GB）暴露了上一版修复的两个缺口：
+///
+/// 1. **上限 4 本身太大**。本机实测（1080×1920 源，`-hwaccel cuda` + libx264
+///    veryfast）单路 ffmpeg = **937MB RSS / 116 线程**（见
+///    `verify_shots/bug780-regress/measure.ps1`）。4 路并发 = 3.7GB + 464 线程，
+///    20 逻辑核的桌面机直接被压垮 —— 「有上限」不等于「上限安全」。
+/// 2. **前台与后台共用一个槽池**。用户点开一集时，后台自愈（每 tick 2 条）+
+///    详情页预烤 + 播放冷转码会同时抢同一组槽位，谁先谁后完全看运气：
+///    要么后台被饿死，要么播放排队黑屏。
+///
+/// 因此拆成两个池：后台池（本函数，1..=2）与前台直播池（`live_slots`，1..=2）。
 fn transcode_concurrency_limit() -> usize {
     if let Some(v) = std::env::var("ORIG_TG_TRANSCODE_CONCURRENCY")
         .ok()
@@ -8074,14 +8093,65 @@ fn transcode_concurrency_limit() -> usize {
         return v.max(1);
     }
     std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(1, 4))
+        .map(|n| (n.get() / 8).clamp(1, 2))
         .unwrap_or(1)
 }
 
+/// 前台（锚点直播流）并发上限：**上限 2** —— 一路正在放，一路是用户刚 seek 出去的新流。
+///
+/// 为什么前台独立成池：锚点流是**用户正盯着的那一块画面**，它排队 = 黑屏转圈，
+/// 这是用户绝对不接受的状态；而后台预烤晚几十秒没人能察觉。两者抢同一组槽位，
+/// 必然周期性出现「后台把前台挤掉」。
+///
+/// 为什么还是要有上限（而不是回到「锚点流不设限」的旧实现）：每次 seek / 换速都会
+/// 新起一路 ffmpeg，前端 abort 后旧进程靠 `kill_on_drop` 回收，中间必然有重叠窗口；
+/// 无上限时窗口叠加 = 进程爆炸（BUG-780 首次报告的原因）。2 路足够覆盖「旧的一路
+/// 正在退出、新的一路已经起来」，第 3 路排队等前一路退出。
+fn live_concurrency_limit() -> usize {
+    if let Some(v) = std::env::var("ORIG_TG_LIVE_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        return v.max(1);
+    }
+    2
+}
+
+/// 单路 ffmpeg 允许用的线程数：**可用核数 / 4，夹在 2..=4**。
+///
+/// 不设这个值时 libx264 默认 `threads=auto`（≈ 1.5 × 核数）并叠加滤镜线程
+/// （默认 = 核数），本机实测单路 116 线程 —— 多开几路就把调度器打爆。
+/// 实测同源同档（1080×1920 / veryfast / crf23）：
+///
+/// | 配置 | RSS | 线程 |
+/// |---|---|---|
+/// | 默认（现状） | 937MB | 116 |
+/// | `-threads 4 -filter_threads 1` | 451MB | 35 |
+/// | `-threads 2 -filter_threads 1` | 414MB | 33 |
+///
+/// 取 4：转码吞吐几乎不降（veryfast 在此分辨率下 4 线程已接近并行上限收益），
+/// 内存与线程降 50%/70%。
+pub(crate) fn transcode_threads_per_job() -> usize {
+    if let Some(v) = std::env::var("ORIG_TG_TRANSCODE_THREADS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        return v.max(1);
+    }
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 4).clamp(2, 4))
+        .unwrap_or(2)
+}
+
 static TRANSCODE_SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+static LIVE_SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
 
 fn transcode_slots() -> &'static tokio::sync::Semaphore {
     TRANSCODE_SLOTS.get_or_init(|| tokio::sync::Semaphore::new(transcode_concurrency_limit()))
+}
+
+fn live_slots() -> &'static tokio::sync::Semaphore {
+    LIVE_SLOTS.get_or_init(|| tokio::sync::Semaphore::new(live_concurrency_limit()))
 }
 
 // ─────────── 转码自愈（BUG-653） ───────────
@@ -8597,14 +8667,19 @@ async fn transcode_pump(
 ) {
     let id = key.item_id;
     let persist = start_secs.is_none();
+    // BUG-780：单路线程预算（见 `transcode_threads_per_job`）。
+    let job_threads = transcode_threads_per_job();
     // BUG-637：失败留痕的落点与身份（同一条内容多源共享 key ⇒ 标记也共享）。
     let content_key = key.content_key.clone();
     let fail_dir = part_p.parent().map(|p| p.to_path_buf());
-    // BUG-780：所有 ffmpeg 派发（含锚点直播流 persist=false）都必须过全局并发闸门。
-    // 旧实现只对 persist=true 取 permit，锚点流每次 seek/换速都裸 spawn 一路 ffmpeg，
-    // 叠加 BUG-122 那 27.6% 解不动的 MPEG-TS 误命名文件 → 后台 ffmpeg 无限堆积 → 系统崩溃。
+    // BUG-780：所有 ffmpeg 派发（含锚点直播流 persist=false）都必须过并发闸门，
+    // 且**前台直播流与后台预烤分池**（见 `live_slots` / `transcode_slots` 的文档）。
     // permit 活到函数结束，任何 return/drop 都归还；放在 create_dir_all / spawn 之前。
-    let _transcode_permit = transcode_slots().acquire().await.ok();
+    let _transcode_permit = if persist {
+        transcode_slots().acquire().await.ok()
+    } else {
+        live_slots().acquire().await.ok()
+    };
     let mut finish = |completed: bool| {
         // BUG-288：出表交给守卫（`disarm` = 显式出表，之后 `Drop` 不再重复 remove）。
         // 守卫为 `None` ⇒ 锚点流没占过坑，绝不能把（可能属于别人的）同键条目顶掉。
@@ -8614,6 +8689,16 @@ async fn transcode_pump(
         // 唤醒等待者（drop done_tx 兜底：panic 路径也会关闭 watch）。
         let _ = done_tx.send(completed);
     };
+
+    // BUG-780：排队等 permit 期间客户端可能已经走了（连点 seek / 关掉播放页）。
+    // 此时拿到 permit 立刻 spawn 等于白开一路 ffmpeg —— 先问投递通道是否已关。
+    // 只对 `deliver=true`（冷转码推流）生效：`deliver=false`（后台预烤）的接收端
+    // 在 spawn 前就被主动丢弃，`is_closed()` 恒为 true，不能当断连判据。
+    if deliver && resp_tx.is_closed() {
+        tracing::info!(target: "orig_tg::transcode", "item {id}: client gone while queued, skip spawn");
+        finish(false);
+        return;
+    }
 
     if let Some(parent) = part_p.parent() {
         if let Err(e) = tokio::fs::create_dir_all(parent).await {
@@ -8648,6 +8733,12 @@ async fn transcode_pump(
         "-hide_banner",
         "-loglevel",
         "error",
+        // BUG-780：`-filter_threads` 是**全局**选项（必须在第一个 `-i` 之前）。
+        // `-threads` 是**流**选项，必须在输出侧（见下面 `-c:v` 之前）—— 放错位置
+        // 只限到解码线程，编码器照样按核数开到底（实测：放输入侧 59 线程/900MB，
+        // 放输出侧 35 线程/451MB）。
+        "-filter_threads",
+        "1",
         "-i",
         &src.to_string_lossy(),
         // 首条视频轨 + 首条音轨（无音轨不报错）；字幕/封面轨一律丢弃
@@ -8655,6 +8746,10 @@ async fn transcode_pump(
         "0:v:0",
         "-map",
         "0:a:0?",
+        // BUG-780：**单路编码线程上限**（不写时 libx264 按核数开到底，本机实测
+        // 116 线程 / 937MB / 路，多路并发直接把系统压垮）。
+        "-threads",
+        &job_threads.to_string(),
     ]);
     // BUG-291：档位只在一处定义（`encode_profile_for`），代理文件名与下给 ffmpeg
     // 的 `-preset/-crf/-fpsmax` 同源，杜绝「文件名说一套、编码做一套」。
@@ -8727,7 +8822,17 @@ async fn transcode_pump(
         command.creation_flags(0x0800_0000);
     }
     let mut child = match command.spawn() {
-        Ok(c) => c,
+        Ok(c) => {
+            // BUG-780：spawn 必须留痕（pid / 线程预算 / 前台还是后台 / 是否锚点）。
+            // 用户报「ffmpeg 原因不明地爆炸」时，第一现场只能是这行日志。
+            tracing::info!(
+                target: "orig_tg::transcode",
+                "item {id}: ffmpeg spawned pid={:?} threads={job_threads} persist={persist} anchor={:?}",
+                c.id(),
+                start_secs
+            );
+            c
+        }
         Err(e) => {
             tracing::error!(target: "orig_tg::transcode", "item {id}: spawn ffmpeg failed: {e}");
             if let Some(dir) = fail_dir.as_deref() {
@@ -11201,6 +11306,27 @@ mod tests {
     }
 
     use super::sprite_tile_dims;
+
+    /// BUG-780 复发：三个资源闸门的取值范围就是这次修复的全部内容，钉死它们。
+    ///
+    /// 牙齿：旧实现 `transcode_concurrency_limit()` 的夹取区间是 `1..=4`，
+    /// 在本机（20 逻辑核）实测取到 4 ⇒ C1 必 FAIL；旧实现没有单路线程预算这回事，
+    /// C2 由「返回 2..=4」承担 —— 一旦有人把 `-threads` 删掉，C2 仍会过，
+    /// 所以真正的牙齿在黑盒进程计数验收（`accept_ffmpeg_concurrency_cap_bug780.cjs`）。
+    #[test]
+    fn bug780_transcode_limits_are_bounded() {
+        let bg = super::transcode_concurrency_limit();
+        assert!((1..=2).contains(&bg), "后台并发上限必须 ≤2，实测 {bg}");
+
+        let live = super::live_concurrency_limit();
+        assert_eq!(live, 2, "前台直播并发上限固定 2（一路在放 + 一路刚 seek）");
+
+        let threads = super::transcode_threads_per_job();
+        assert!(
+            (2..=4).contains(&threads),
+            "单路线程预算必须在 2..=4，实测 {threads}"
+        );
+    }
 
     /// BUG-784：单格尺寸随源宽高比 —— 竖版 5:9 落到 90×160，横版 16:9 落到 160×90，
     /// 方形 160×160；不可用输入返回 None（调用方退 16:9 常量 + decrease/pad 兜底）。

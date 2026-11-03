@@ -236,6 +236,13 @@ pub fn build_args(
     a.extend([
         "-i".into(),
         src.to_string_lossy().into_owned(),
+        // BUG-780：单路线程上限与播放路径**同一份实现**。转码任务不设上限时
+        // libx264 会按核数开到底（本机实测 116 线程 / 937MB 每路），两条路径
+        // 叠加同样能把系统压垮 —— 「转码队列」不是例外。
+        "-threads".into(),
+        crate::routes::transcode_threads_per_job().to_string(),
+        "-filter_threads".into(),
+        "1".into(),
         "-c:v".into(),
         p.video_encoder.clone(),
     ]);

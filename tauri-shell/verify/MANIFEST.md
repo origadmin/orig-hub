@@ -321,3 +321,4 @@
 | accept_episode_frame_fixed_size_bug782.cjs | series（BUG-782：详情栏本集预览框定尺 9:16（169×300）不随素材方向变 / 底部两角真圆角（角点 elementFromPoint 落到父容器）/ 底部主图条内缩 5px 且自带圆角 / 横版剧集 1019 框尺寸差 0px 且 object-contain；CDP 真实栈，落 verify_shots/bug782） | S2 |
 | accept_sprite_portrait_aspect_bug784.cjs | engine（BUG-784 引擎侧像素验收：竖版源 tile=90×160 且 tileAspect=源 0.563 / 内容包围盒占满格子 / 内容宽高比 0.570±0.10 / 牙齿：tile 宽高比必须≠16:9；ffmpeg 解像素直量产物，不靠命令字符串） | S2 |
 | accept_frame_preview_portrait_bug784.cjs | playback（BUG-784 界面验收：竖版视频进度条悬停预览为竖版 90×160（h/w=1.78）、宽高比 0.563、真实鼠标事件驱动；截图落 verify_shots/bug784） | S2 |
+| accept_ffmpeg_concurrency_cap_bug780.cjs | engine（BUG-780 复发黑盒进程验收：并发 8/20 路锚点流请求后，**真正在干活**的 ffmpeg 数 ≤2 / 每路线程 ≤60 / 总 RSS ≤1400MB / 断开后进程数回落到基线；牙齿：`measure.ps1` 同源 A/B（默认 937MB·116 线程 vs 限线程 451MB·35 线程），旧实现 4 路≈3.7GB；采样落 verify_shots/bug780-regress） | S2 |
