@@ -783,3 +783,4 @@
 | BUG-758 | 转码推导缺失：最佳配置推荐 + 转后体积/码率预估（采样试编码） | open | engine+shell |
 | BUG-759 | 转码队列名不副实：无并发调度、无 ETA、无媒体库直转、选择器简陋 | open | engine+shell |
 | BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | open | shell |
+| BUG-761 | 架构债：转码作业落在 orig-tg 内违反 BUG-600 定稿（越界/命名摇摆/重复治理/易失队列） | open | engine |
