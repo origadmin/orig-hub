@@ -422,6 +422,19 @@ pub struct CacheTask {
     /// 筛选规则的自名。只在 `create_series` 那一刻写一次，之后用户改名不被回滚。
     #[serde(rename = "seriesHint", skip_serializing_if = "Option::is_none")]
     pub series_hint: Option<String>,
+    /// BUG-766：入库**编号方案**（用户在入库弹窗三选一）。
+    /// `append`（缺省，现状 MAX+1 连续）/ `from_start`（从 1 起顺序落位，
+    /// 撞已占集号按当前逻辑并入主源/次源）/ `custom`（从 `ingest_start_no` 起顺序落位，
+    /// 撞上同样并入）。NULL = 存量任务 / 未指定 = append。
+    #[serde(rename = "numberingMode", skip_serializing_if = "Option::is_none")]
+    pub ingest_numbering: Option<String>,
+    /// BUG-766：`custom` 模式的起始集号（`from_start` 恒 1 不存，`append` 不用）。
+    #[serde(rename = "numberingStart", skip_serializing_if = "Option::is_none")]
+    pub ingest_start_no: Option<i64>,
+    /// BUG-766：目标季号（「第二季」场景：同一剧集内的季由用户在弹窗指定；
+    /// 缺省 1 = 现状）。
+    #[serde(rename = "seasonNo", skip_serializing_if = "Option::is_none")]
+    pub ingest_season: Option<i64>,
 }
 
 /// 任务是否处于「活跃」态（活跃态由 `cache_task_active_uniq` 保证同 key 唯一）。
@@ -430,7 +443,7 @@ pub const CACHE_TASK_ACTIVE_STATES: &str = "('queued', 'running')";
 /// 按 `list_cache_tasks`/`get_cache_task` 的 SELECT 列顺序映射一行。
 /// 列顺序：id, chat_id, group_id, item_key, items, total, done, status,
 ///         current_id, error, created_at, updated_at, priority, title_hint,
-///         series_key, series_hint
+///         series_key, series_hint, ingest_numbering, ingest_start_no, ingest_season
 fn cache_task_from_row(r: &Row) -> libsql::Result<CacheTask> {
     let items: String = r.get(4)?;
     Ok(CacheTask {
@@ -454,13 +467,17 @@ fn cache_task_from_row(r: &Row) -> libsql::Result<CacheTask> {
         // BUG-438：`series_key` / `series_hint` 同为新增可空列，同上一行的兜底口径。
         series_key: r.get(14).ok().flatten(),
         series_hint: r.get(15).ok().flatten(),
+        // BUG-766：编号方案三列，同为新增可空列，同一兜底口径。
+        ingest_numbering: r.get(16).ok().flatten(),
+        ingest_start_no: r.get(17).ok().flatten(),
+        ingest_season: r.get(18).ok().flatten(),
     })
 }
 
 /// `cache_task` 的 SELECT 列清单（与 `cache_task_from_row` 严格同序）。
 const CACHE_TASK_COLS: &str = "id, chat_id, group_id, item_key, items, total, done, \
                                status, current_id, error, created_at, updated_at, priority, title_hint, \
-                               series_key, series_hint";
+                               series_key, series_hint, ingest_numbering, ingest_start_no, ingest_season";
 
 /// 队列取序（BUG-277）：**置顶优先，同优先级仍是 FIFO**。
 ///
@@ -642,6 +659,36 @@ async fn migrate_cache_task_series_filing(conn: &Connection) -> libsql::Result<(
         if !have {
             conn.execute(&format!("ALTER TABLE cache_task ADD COLUMN {col} TEXT"), ())
                 .await?;
+        }
+    }
+    Ok(())
+}
+
+/// 迁移：为 `cache_task` 补入库编号方案三列（BUG-766）。
+///
+/// `ingest_numbering` TEXT（append/from_start/custom，NULL=append）、
+/// `ingest_start_no` INTEGER、`ingest_season` INTEGER。可空，存量任务 NULL
+/// = 行为与迁移前逐字一致。幂等：列已存在则跳过 `ALTER`。
+async fn migrate_cache_task_numbering(conn: &Connection) -> libsql::Result<()> {
+    for (col, decl) in [
+        ("ingest_numbering", "TEXT"),
+        ("ingest_start_no", "INTEGER"),
+        ("ingest_season", "INTEGER"),
+    ] {
+        let mut rows = conn.query("PRAGMA table_info(cache_task)", ()).await?;
+        let mut have = false;
+        while let Some(r) = rows.next().await? {
+            let name: String = r.get(1)?;
+            if name == col {
+                have = true;
+            }
+        }
+        if !have {
+            conn.execute(
+                &format!("ALTER TABLE cache_task ADD COLUMN {col} {decl}"),
+                (),
+            )
+            .await?;
         }
     }
     Ok(())
@@ -1167,6 +1214,8 @@ impl Store {
         migrate_cache_task_title_hint(&conn).await?;
         // 旧库的 cache_task 缺归档轴两列：幂等补列（BUG-438，可空）。
         migrate_cache_task_series_filing(&conn).await?;
+        // 旧库的 cache_task 缺编号方案三列：幂等补列（BUG-766，可空）。
+        migrate_cache_task_numbering(&conn).await?;
         // 旧库的 monitored_channel 缺 last_read_message_id：幂等补列 + 存量视为已读。
         migrate_monitored_channel_last_read(&conn).await?;
         migrate_monitored_channel_ingest_target(&conn).await?;
@@ -3623,6 +3672,28 @@ impl Store {
                 "UPDATE cache_task SET series_key = ?1, series_hint = ?2, updated_at = ?3 \
                  WHERE id = ?4",
                 params![key, hint, now(), id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-766：写下本次入队的**编号方案**（编号方式 / 起始集号 / 目标季）。
+    ///
+    /// 与 `set_cache_task_title_hint` 同样的拆法：不动 `enqueue_cache_task` 的签名。
+    /// 只写**新建**任务，复用活跃任务时不覆盖 —— 那条任务已有自己的编号方案，
+    /// 本次入队不该被第二次选择抢走（与归档轴同一语义）。
+    pub async fn set_cache_task_numbering(
+        &self,
+        id: i64,
+        mode: &str,
+        start_no: Option<i64>,
+        season: i64,
+    ) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE cache_task SET ingest_numbering = ?1, ingest_start_no = ?2, \
+                   ingest_season = ?3, updated_at = ?4 WHERE id = ?5",
+                params![mode, start_no, season, now(), id],
             )
             .await?;
         Ok(())

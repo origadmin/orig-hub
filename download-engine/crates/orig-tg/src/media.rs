@@ -8501,6 +8501,24 @@ impl Store {
         .transpose()
     }
 
+    /// 某季**某一集号**的分集行（BUG-766：`from_start`/`custom` 落位时判
+    /// 「这个槽位是否已有主条目」——有 ⇒ 并入那一集，不新开、不报错）。
+    pub async fn episode_id_of_no(
+        &self,
+        series_id: i64,
+        season: i64,
+        episode_no: i64,
+    ) -> libsql::Result<Option<i64>> {
+        self.row_opt(
+            "SELECT id FROM media_episode \
+              WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3 LIMIT 1",
+            params![series_id, season, episode_no],
+        )
+        .await?
+        .map(|r| r.get::<i64>(0))
+        .transpose()
+    }
+
     /// 该剧集**某一季**已收录的条目 id 集合（供追加去重；粒度同
     /// `UNIQUE(series_id, season, episode_no)`）。
     pub async fn season_item_ids(

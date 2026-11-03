@@ -2020,6 +2020,18 @@ pub(crate) struct EnqueueCacheReq {
     /// ——「选了却新建一个」正是 BUG-595 要消灭的形态。
     #[serde(rename = "seriesId", default)]
     pub series_id: Option<i64>,
+    /// BUG-766：入库**编号方式**（用户在弹窗三选一）。
+    /// `append`（缺省）/ `from_start`（从 1 起顺序落位，撞已占集号并入主源/次源）/
+    /// `custom`（从 `numberingStart` 起顺序落位，撞上同样并入）。
+    /// 乱序/倒置由前端顺序区解决：**messageIds 的传入顺序 = 落位顺序**。
+    #[serde(rename = "numberingMode", default)]
+    pub numbering_mode: Option<String>,
+    /// BUG-766：`custom` 的起始集号（≥1）。
+    #[serde(rename = "numberingStart", default)]
+    pub numbering_start: Option<i64>,
+    /// BUG-766：目标季号（「第二季」场景；缺省 1 = 现状）。
+    #[serde(rename = "seasonNo", default)]
+    pub season_no: Option<i64>,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -2173,6 +2185,28 @@ pub(crate) async fn enqueue_cache_task_core(
                 .store
                 .set_cache_task_series_filing(task.id, filing_key.as_deref(), &hint)
                 .await;
+        }
+        // BUG-766：新任务才钉**编号方案**（编号方式 / 起始集号 / 目标季）。
+        // 同为「只有新建才写」：复用活跃任务时不覆盖其方案。前端不传 = append + 季 1
+        // （与既有行为逐字一致）。
+        {
+            let mode = req.numbering_mode.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let mode = match mode {
+                Some("fromStart") => "from_start",
+                Some("custom") => "custom",
+                _ => "append",
+            };
+            let start = match (mode, req.numbering_start) {
+                ("custom", Some(n)) if n >= 1 => Some(n),
+                _ => None,
+            };
+            let season = req.season_no.filter(|s| *s >= 1).unwrap_or(1);
+            if mode != "append" || season != 1 {
+                let _ = st
+                    .store
+                    .set_cache_task_numbering(task.id, mode, start, season)
+                    .await;
+            }
         }
         spawn_cache_task(st.clone(), task.id);
     }
@@ -3305,6 +3339,23 @@ struct IngestCtx {
     /// 上一版把「键」和「名」绑在一个 `series_key` 上，于是筛选入库一条规则命中三部作品
     /// 就把它们并成了一部（series 959 实证 23 集）。
     series_hint: Option<String>,
+    /// BUG-766：入库**编号方式**（用户显式选择）。
+    /// - `Append`：现状 —— caption 集号区间优先，无则 MAX+1 连续；
+    /// - `FromStart`：从 1 起按**传入顺序**顺序落位（撞已占集号 ⇒ 并入那一集的主源/次源）；
+    /// - `Custom(i64)`：从 N 起同上。乱序/倒置由前端顺序区解决（messageIds 传入序 = 落位序）。
+    numbering: IngestNumbering,
+    /// BUG-766：目标季号（缺省 1）。分集落位与占用判定都用它。
+    season_no: i64,
+    /// BUG-766：`from_start`/`custom` 的递增计数（本任务内第几条非照片槽位）。
+    slot_seq: i64,
+}
+
+/// BUG-766：编号方式（`IngestCtx` 内部表示；任务列存字符串）。
+#[derive(Clone, Copy, PartialEq)]
+enum IngestNumbering {
+    Append,
+    FromStart,
+    Custom(i64),
 }
 
 impl IngestCtx {
@@ -3352,6 +3403,13 @@ impl IngestCtx {
             group_desc,
             title_hint: task.title_hint.clone(),
             series_hint: task.series_hint.clone(),
+            numbering: match (task.ingest_numbering.as_deref(), task.ingest_start_no) {
+                (Some("from_start"), _) => IngestNumbering::FromStart,
+                (Some("custom"), Some(n)) if n >= 1 => IngestNumbering::Custom(n),
+                _ => IngestNumbering::Append,
+            },
+            season_no: task.ingest_season.filter(|s| *s >= 1).unwrap_or(1),
+            slot_seq: 0,
         }
     }
 
@@ -3488,15 +3546,84 @@ impl IngestCtx {
         }
     }
 
-    /// 单条槽位追加（自动路径内核 `append_episodes_ranged`，season=1 与旧实现相同）。
+    /// 单条槽位追加。
+    ///
+    /// - `Append`（现状/缺省）：自动路径内核 `append_episodes_ranged`，season=1 与旧实现相同；
+    ///   caption 集号区间（BUG-039）优先。
+    /// - `FromStart` / `Custom`（BUG-766，用户显式编号）：**传入顺序 = 集号顺序**——
+    ///   本任务第 i 条非照片槽位 → 集号 `start + i - 1`；该集号**已有主条目** ⇒
+    ///   按当前逻辑**并入那一集**（挂备用源，BUG-039/292/297：主条目唯一，其余降级
+    ///   为备用源）——不新开一集、不报错、不动已有内容（用户原话「不存在覆盖…
+    ///   并入主或者次源」）。caption 集号在此模式下**忽略**（用户显式编排优先）。
     async fn append_slot(&mut self, st: &Arc<AppState>, item_id: i64, range: Option<(i64, i64)>) {
         let Some(sid) = self.ensure_series(st).await else {
             return;
         };
         let fresh = self.series_fresh;
+        // BUG-766：显式编号路径 —— 顺序落位 + 撞号并入。
+        if self.numbering != IngestNumbering::Append {
+            self.slot_seq += 1;
+            let no = match self.numbering {
+                IngestNumbering::FromStart => self.slot_seq,
+                IngestNumbering::Custom(start) => start + self.slot_seq - 1,
+                IngestNumbering::Append => unreachable!("guarded above"),
+            };
+            let season = self.season_no;
+            match st.store.episode_id_of_no(sid, season, no).await {
+                Ok(Some(ep_id)) => {
+                    // 槽位已有主条目 ⇒ 并入（备用源）。幂等：已是备用源则不动。
+                    match st.store.attach_episode_source(ep_id, item_id).await {
+                        Ok(_) => {
+                            st.push_log(&format!(
+                                "cache task {}: item {item_id} merged into S{season}E{no} (episode {ep_id})",
+                                self.task_id
+                            ));
+                            self.series_fresh = false;
+                        }
+                        Err(e) => {
+                            st.push_log(&format!(
+                                "cache task {}: merge into S{season}E{no}: {e}",
+                                self.task_id
+                            ));
+                        }
+                    }
+                }
+                Ok(None) => match st
+                    .store
+                    .add_episode_ranged(sid, item_id, season, no, None)
+                    .await
+                {
+                    Ok(_) => {
+                        if fresh {
+                            st.push_log(&format!(
+                                "cache task {}: series {sid} S{season}E{no} registered (numbering)",
+                                self.task_id
+                            ));
+                        }
+                        self.series_fresh = false;
+                    }
+                    Err(e) => {
+                        st.push_log(&format!(
+                            "cache task {}: add episode S{season}E{no}: {e}",
+                            self.task_id
+                        ));
+                        if fresh {
+                            self.rollback_series(st, sid, &e.to_string()).await;
+                        }
+                    }
+                },
+                Err(e) => {
+                    st.push_log(&format!(
+                        "cache task {}: find episode S{season}E{no}: {e}",
+                        self.task_id
+                    ));
+                }
+            }
+            return;
+        }
         match st
             .store
-            .append_episodes_ranged(sid, 1, &[(item_id, range)])
+            .append_episodes_ranged(sid, self.season_no, &[(item_id, range)])
             .await
         {
             Ok(0) if fresh => {

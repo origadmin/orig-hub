@@ -53,7 +53,12 @@ interface Props {
   onChooseIngestTitle?: (
     defaultTitle: string,
     count: number,
-  ) => Promise<{ seriesId?: number; title: string } | null>
+  ) => Promise<{
+    seriesId?: number
+    title: string
+    /** BUG-766：编号方案（弹窗编号区三选一），批量对每个单元分别生效 */
+    numbering?: { mode: 'append' | 'fromStart' | 'custom'; startNo?: number; season: number }
+  } | null>
 }
 
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
@@ -393,7 +398,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     const succeededKeys: string[] = []
     for (const u of picked) {
       // 组 = 入库单位：整组缺字节成员一次入队（不是「匹配到的那一条」）。
-      const ids = u.members.filter((m) => !m.downloaded).map((m) => m.messageId)
+      // ★ BUG-766（用户「倒置顺序视频」）：members 是后端返回序（message_id **降序**，
+      //   新→旧）——直接落位会把最新一条编成 EP1（整组倒置）。这里强制排成
+      //   message_id **升序**（发布序，旧→新），与 feed 相册的默认序一致。
+      const ids = u.members
+        .filter((m) => !m.downloaded)
+        .map((m) => m.messageId)
+        .sort((a, b) => a - b)
       if (ids.length === 0) continue
       try {
         const r = await enqueueCacheTask({
@@ -407,6 +418,10 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           // 「剧名 → 组 → 消息号」推导，见 BUG-596）。
           seriesHint: choice.title,
           ...(choice.seriesId ? { seriesId: choice.seriesId } : {}),
+          /* ★ BUG-766：编号方案透传（弹窗编号区三选一 + 目标季）。 */
+          numberingMode: choice.numbering?.mode ?? 'append',
+          numberingStart: choice.numbering?.startNo,
+          seasonNo: choice.numbering?.season ?? 1,
           // BUG-596：**不再传 `seriesKey` / `seriesHint`**。
           //
           // 旧实现把「筛选规则 id」当剧集身份（`tg:filter:{id}`），于是一条规则命中的

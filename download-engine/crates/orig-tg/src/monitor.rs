@@ -188,6 +188,11 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                         series_key: None,
                         series_hint: None,
                         series_id: None,
+                        // 自动归档 = 自动路径（BUG-766）：编号恒 append、季恒 1，
+                        // 三方案只由用户在入库弹窗显式选择。
+                        numbering_mode: None,
+                        numbering_start: None,
+                        season_no: None,
                     };
                     if let Err(e) =
                         crate::routes::enqueue_cache_task_core(state.clone(), req).await

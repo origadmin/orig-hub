@@ -2223,14 +2223,20 @@ export function TgPanel(
           ? {
               chatId: filterCache.item.chatId,
               messageIds:
-                filterCache.item.unitMessageIds && filterCache.item.unitMessageIds.length > 0
-                  ? filterCache.item.unitMessageIds
-                  : [filterCache.item.messageId],
+                /* BUG-766：顺序区排好的顺序优先（传入顺序 = 落位顺序）；
+                   未排序时按内容单元入队（BUG-673）并**升序兜底** —— message_id
+                   单调递增 = 发布序，防「最新一条被编成 EP1」的整组倒置。 */
+                choice.orderedMessageIds ??
+                (filterCache.item.unitMessageIds && filterCache.item.unitMessageIds.length > 0
+                  ? [...filterCache.item.unitMessageIds].sort((a, b) => a - b)
+                  : [filterCache.item.messageId]),
               groupId: filterCache.item.groupId,
             }
           : {
               chatId: filterCache.items[0].chatId,
-              messageIds: filterCache.items.map((it) => it.messageId),
+              messageIds:
+                choice.orderedMessageIds ??
+                filterCache.items.map((it) => it.messageId).sort((a, b) => a - b),
               groupId: filterCache.items[0].groupId,
             }
       const res = await enqueueCacheTask({
@@ -2240,6 +2246,10 @@ export function TgPanel(
         // 命中的多个相册并成一部剧，series 959 实证 23 集/三部作品）。
         seriesHint: label,
         ...(choice.seriesId ? { seriesId: choice.seriesId } : {}),
+        /* BUG-766：编号方案（追加/从 1 起/自定义起始号 + 目标季）。 */
+        numberingMode: choice.numbering?.mode ?? 'append',
+        numberingStart: choice.numbering?.startNo,
+        seasonNo: choice.numbering?.season ?? 1,
       })
       // BUG-595：记住这次的选择，同 chat+组再入库时预选它（二次入库不必重打）。
       writeIngestMemory(target.chatId, target.groupId, label)
@@ -3956,6 +3966,15 @@ export function TgPanel(
             filterCache.kind === 'item' ? filterCache.item.chatId : filterCache.items[0].chatId,
             filterCache.groupId,
           )}
+          /* BUG-766：成员明细（顺序区排序用）。相册 = 组内全部；单条 = 单元成员的 feed 视图
+             （单条任务时 items 可能只有 1 条 ⇒ 不显示顺序区）。 */
+          items={
+            filterCache.kind === 'item'
+              ? filterCache.item.unitMessageIds && filterCache.item.unitMessageIds.length > 1
+                ? undefined /* 单元成员只有消息号，明细缺成员数据 ⇒ 不显示顺序区（BUG-768 待办#2） */
+                : [filterCache.item]
+              : filterCache.items
+          }
           onCancel={() => setFilterCache(null)}
           onSubmit={(choice) => void submitFilterCache(choice)}
         />
@@ -4409,6 +4428,42 @@ interface IngestChoice {
   /** 归入已有剧集时给 id；新建时缺省 */
   seriesId?: number
   title: string
+  /**
+   * BUG-766：入库**编号方案**（弹窗编号区三选一）。
+   * - `append`（缺省）：追加，该季 MAX+1 连续，caption 集号优先；
+   * - `fromStart`：从 1 起按**传入顺序**落位；该集号已有内容 ⇒ 并入那一集（主源/次源）；
+   * - `custom`：从 `startNo` 起同上。`season` = 目标季（「第二季」= 填 2 或新建季）。
+   */
+  numbering?: { mode: 'append' | 'fromStart' | 'custom'; startNo?: number; season: number }
+  /**
+   * BUG-766：**排序后**的成员消息号（乱序/倒置由弹窗顺序区解决）。
+   * undefined = 保持原序（后端按传入顺序落位，二者等价）。
+   */
+  orderedMessageIds?: number[]
+}
+
+/**
+ * BUG-766：从 caption/文件名推断**集号**（顺序区的自动排序依据）。
+ * 认四种形态：`第 N 集/话/期/回`、`EP N` / `E N`（词边界）、`S..E..`、裸「N 集」。
+ * 解析不到返回 null（该条退回时间序，顺序区里显示「-」）。
+ */
+export function parseEpisodeHint(text?: string): number | null {
+  if (!text) return null
+  const compact = text.replace(/\s+/g, '')
+  const patterns: RegExp[] = [
+    /第(\d{1,4})[集话期回]/,
+    /[Ss]\d{1,3}[Ee](\d{1,4})/,
+    /(?:^|[^\dA-Za-z])(?:EP|Ep|ep|E|e)(\d{1,4})(?![\d])/,
+    /(\d{1,4})[集话]/,
+  ]
+  for (const re of patterns) {
+    const m = compact.match(re)
+    if (m) {
+      const n = parseInt(m[1], 10)
+      if (Number.isFinite(n) && n > 0 && n < 10000) return n
+    }
+  }
+  return null
 }
 
 /** 名称归一化（BUG-595 同名近似冲突判据）：去空白、全半角、大小写。 */
@@ -4471,12 +4526,17 @@ function FilterCacheDialog(props: {
   groupId?: string
   /** 上次归入的剧集标题（同 chat+group 的记忆；空 = 没有记录） */
   memoryTitle?: string
+  /**
+   * BUG-766：本批成员明细（顺序区用）。多条时显示可调序的成员列表
+   * （推断集号 + 上移/下移）；单条不显示顺序区（用户「单个视频就算了」）。
+   */
+  items?: FeedItem[]
   onCancel: () => void
   onSubmit: (choice: IngestChoice) => void
 }) {
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
-  const { defaultName, count, channelTitle, groupId, memoryTitle } = props
+  const { defaultName, count, channelTitle, groupId, memoryTitle, items } = props
   const [series, setSeries] = useState<MediaSeries[] | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   /** 输入框 = 过滤已有 + 新建候选（同一个框，见规格「筛选」区） */
@@ -4487,6 +4547,48 @@ function FilterCacheDialog(props: {
   const [renameText, setRenameText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  /*
+   * ★ BUG-766（用户 2026-11-04：「入库3条件…这些都应该是入库的时候可选的,
+   *    单个视频就算了,多个视频必然存在顺序问题」）：**编号区 + 顺序区**。
+   *
+   * - 编号方式三选：追加（现状 MAX+1）/ 从 1 起 / 自定义起始号（补缺号）；
+   * - 目标季：第二季场景（同一剧集 S2 从 1 编）——季号输入，缺省 1；
+   * - 顺序区：多条时显示成员、自动按推断集号排（第N集/EP N/S..E..），
+   *   推断不出退回时间序，用户可 ↑↓ 手动调 —— 传入顺序 = 后端落位顺序。
+   * 落位撞上已有集号：按当前逻辑**并入主源/次源**（不存在「覆盖」——用户裁定）。
+   */
+  const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('append')
+  const [startNo, setStartNo] = useState('1')
+  const [seasonNo, setSeasonNo] = useState('1')
+  /** 顺序区条目（初始化 = 按推断集号自动排；推断不出保持原序） */
+  const [order, setOrder] = useState<FeedItem[]>(() => {
+    const list = items ?? []
+    if (list.some((it) => parseEpisodeHint(it.caption || it.filePath) != null)) {
+      return [...list].sort((a, b) => {
+        const na = parseEpisodeHint(a.caption || a.filePath)
+        const nb = parseEpisodeHint(b.caption || b.filePath)
+        if (na != null && nb != null) return na - nb
+        if (na != null) return -1
+        if (nb != null) return 1
+        return (a.date ?? 0) - (b.date ?? 0)
+      })
+    }
+    return list
+  })
+  const moveItem = (idx: number, dir: -1 | 1) => {
+    setOrder((prev) => {
+      const next = [...prev]
+      const j = idx + dir
+      if (j < 0 || j >= next.length) return prev
+      ;[next[idx], next[j]] = [next[j], next[idx]]
+      return next
+    })
+  }
+  /** 顺序是否被用户改过（未改就不传 orderedMessageIds，与原行为等价） */
+  const orderChanged =
+    items != null &&
+    (order.length !== items.length ||
+      order.some((it, i) => it.messageId !== items[i].messageId))
 
   /*
    * BUG-666：Esc 关闭（`docs/standards/dialog.md` D2）。
@@ -4546,7 +4648,17 @@ function FilterCacheDialog(props: {
         )
         return
       }
-      props.onSubmit({ seriesId: chosen.id, title: chosen.title })
+      props.onSubmit({
+        seriesId: chosen.id,
+        title: chosen.title,
+        numbering: {
+          mode: numberingMode,
+          startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
+          season: Math.max(1, parseInt(seasonNo, 10) || 1),
+        },
+        orderedMessageIds:
+          orderChanged && items && items.length > 1 ? order.map((it) => it.messageId) : undefined,
+      })
       return
     }
     if (!trimmed) {
@@ -4557,7 +4669,16 @@ function FilterCacheDialog(props: {
       )
       return
     }
-    props.onSubmit({ title: trimmed })
+    props.onSubmit({
+      title: trimmed,
+      numbering: {
+        mode: numberingMode,
+        startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
+        season: Math.max(1, parseInt(seasonNo, 10) || 1),
+      },
+      orderedMessageIds:
+        orderChanged && items && items.length > 1 ? order.map((it) => it.messageId) : undefined,
+    })
   }
 
   const doRename = async (id: number) => {
@@ -4725,6 +4846,144 @@ function FilterCacheDialog(props: {
               )
             })
           )}
+        </div>
+
+        {/* ★ BUG-766 顺序区：多条时成员可调序（推断集号自动排 + ↑↓ 手动调）。
+            用户原话「后续怎么处理乱序,缺号,倒置顺序视频? 这些都应该是入库的时候可选的，
+            单个视频就算了,多个视频必然存在顺序问题」。传入顺序 = 后端落位顺序。 */}
+        {items && items.length > 1 ? (
+          <div
+            className="mt-2 rounded-md border border-border-subtle/70"
+            data-testid="tg-filter-cache-order"
+          >
+            <p className="border-b border-border-subtle/40 px-2 py-1 text-[11px] text-muted">
+              {zh
+                ? `顺序（${order.length} 条 · 传入顺序 = 集号顺序，可调）`
+                : `Order (${order.length} · order = episode numbers, adjustable)`}
+            </p>
+            <div className="max-h-40 overflow-y-auto">
+              {order.map((it, i) => {
+                const hint = parseEpisodeHint(it.caption || it.filePath)
+                const title =
+                  (it.caption ?? '').split('\n')[0].trim() ||
+                  it.filePath?.split(/[\\/]/).pop() ||
+                  `#${it.messageId}`
+                return (
+                  <div
+                    key={it.key}
+                    className="flex items-center gap-2 border-b border-border-subtle/30 px-2 py-1 last:border-b-0"
+                    data-testid="tg-filter-cache-order-row"
+                    data-message-id={it.messageId}
+                  >
+                    <span className="w-5 shrink-0 text-center font-mono text-[11px] text-muted">
+                      {i + 1}
+                    </span>
+                    <TgThumb
+                      channelId={it.chatId}
+                      messageId={it.messageId}
+                      type={it.type}
+                      size="row"
+                      alt={title}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid" title={title}>
+                      {title}
+                    </span>
+                    <span
+                      className="shrink-0 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-accent"
+                      title={zh ? '从标题推断的集号' : 'Episode number inferred from title'}
+                    >
+                      {hint != null ? `EP${hint}` : '—'}
+                    </span>
+                    <span className="flex shrink-0 flex-col gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => moveItem(i, -1)}
+                        disabled={i === 0}
+                        aria-label={zh ? '上移' : 'Move up'}
+                        className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                      >
+                        ▲
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveItem(i, 1)}
+                        disabled={i === order.length - 1}
+                        aria-label={zh ? '下移' : 'Move down'}
+                        className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                      >
+                        ▼
+                      </button>
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* ★ BUG-766 编号区：编号方式三选 + 目标季（多选一恒显示，单条也可用
+            「自定义起始号」补缺号）。落位撞上已有集号 ⇒ 并入主源/次源（不存在覆盖）。 */}
+        <div
+          className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5"
+          data-testid="tg-filter-cache-numbering"
+        >
+          <p className="text-[11px] text-muted">
+            {zh ? '编号方式' : 'Numbering'}
+            {items && items.length > 1
+              ? zh
+                ? '（多条按上方顺序依次落位）'
+                : ' (multiple items take the order above)'
+              : ''}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+            {(
+              [
+                ['append', zh ? '追加' : 'Append', zh ? '接在该季最新一集之后' : 'Continue after the latest episode'],
+                ['fromStart', zh ? '从 1 起' : 'From 1', zh ? '新一季 / 重发补源，从第 1 集开始' : 'New season / re-release, starting at EP1'],
+                ['custom', zh ? '自定义起始号' : 'Custom start', zh ? '补缺号、跨包拼接' : 'Fill gaps / join packages'],
+              ] as const
+            ).map(([mode, label, hint]) => (
+              <label key={mode} className="flex cursor-pointer items-center gap-1" title={hint}>
+                <input
+                  type="radio"
+                  name="tg-ingest-numbering"
+                  className="h-3.5 w-3.5"
+                  checked={numberingMode === mode}
+                  onChange={() => setNumberingMode(mode)}
+                  data-testid={`tg-filter-cache-num-${mode}`}
+                />
+                <span className={numberingMode === mode ? 'text-fg-strong' : 'text-muted'}>
+                  {label}
+                </span>
+              </label>
+            ))}
+          </div>
+          {numberingMode === 'custom' ? (
+            <label className="mt-1.5 flex items-center gap-2 text-[12px]">
+              <span className="text-muted">{zh ? '起始集号' : 'Start at episode'}</span>
+              <Input
+                value={startNo}
+                onChange={(e) => setStartNo(e.target.value.replace(/[^\d]/g, ''))}
+                inputMode="numeric"
+                className="h-7 w-20 text-[12px]"
+                data-testid="tg-filter-cache-num-start"
+              />
+            </label>
+          ) : null}
+          <label className="mt-1.5 flex items-center gap-2 text-[12px]">
+            <span className="text-muted">{zh ? '目标季' : 'Season'}</span>
+            <Input
+              value={seasonNo}
+              onChange={(e) => setSeasonNo(e.target.value.replace(/[^\d]/g, ''))}
+              inputMode="numeric"
+              className="h-7 w-20 text-[12px]"
+              data-testid="tg-filter-cache-season"
+              title={zh ? '第二季内容：季填 2，编号从 1 起重新落位' : 'Season 2 content: set 2 here, numbering restarts at 1'}
+            />
+            <span className="text-[11px] text-muted">
+              {zh ? '第二季内容把季改成 2，编号从 1 重新开始' : 'For season 2 content, set 2 — numbering restarts at 1'}
+            </span>
+          </label>
         </div>
 
         {/* 同名近似冲突：不得静默新建（库里出现两条看起来同名的剧集正是它造成的） */}

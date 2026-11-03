@@ -669,6 +669,19 @@ export async function enqueueCacheTask(opts: {
    * 不会静默按 caption 另建一部同名剧。
    */
   seriesId?: number
+  /**
+   * BUG-766：入库**编号方式**（入库弹窗三选一）。
+   * - 缺省/`append`：追加（该季 MAX+1 连续，caption 集号优先）；
+   * - `fromStart`：从 1 起按 `messageIds` 传入顺序落位；该集号已有内容 ⇒
+   *   并入那一集（主源/次源），不新开、不报错；
+   * - `custom`：从 `numberingStart` 起同上。
+   * 乱序/倒置由调用方先把 `messageIds` 排好 —— **传入顺序 = 落位顺序**。
+   */
+  numberingMode?: 'append' | 'fromStart' | 'custom'
+  /** BUG-766：`custom` 的起始集号（≥1）。 */
+  numberingStart?: number
+  /** BUG-766：目标季号（「第二季」场景；缺省 1）。 */
+  seasonNo?: number
 }): Promise<TgCacheTask & { alreadyIngested?: boolean }> {
   return request<TgCacheTask & { alreadyIngested?: boolean }>('/api/tg/cache/tasks', {
     method: 'POST',
@@ -680,6 +693,9 @@ export async function enqueueCacheTask(opts: {
       seriesKey: opts.seriesKey,
       seriesHint: opts.seriesHint,
       seriesId: opts.seriesId,
+      numberingMode: opts.numberingMode,
+      numberingStart: opts.numberingStart,
+      seasonNo: opts.seasonNo,
     }),
   })
 }
