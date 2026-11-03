@@ -794,3 +794,9 @@
 | BUG-769 | 链接卡片第 4 套缩略渲染并入 TgThumb；缺直接入库按钮（待接线） | open | shell |
 | BUG-770 | 底栏流水线三档状态被 BUG-746 连带撤除；恢复三档＋监控频道数/有无更新补充行 | open | shell |
 | BUG-771 | 编排动作违反常识：同一「放进另一部剧」四种落位语义（#3 顺延/#4 409 vs #1/#2/#5 归并）；缺源级移动到指定集；拆分无目的地 | open | engine+shell |
+| BUG-772 | 下载锁只在 Drop 释放：进程被杀 ⇒ 锁残留，24h 内该消息永远 already in progress，中断无法恢复 | open | engine |
+| BUG-773 | 全部暂停/开始只覆盖引擎行：TG 入库行不在 downloads，activeCount 不计 ⇒ 形同虚设 | open | shell |
+| BUG-774 | 清空按钮条件渲染：仅已完成档一处显示、右槽布局跳动、ghost 样式脱离按钮组 | open | shell |
+| BUG-775 | 入库编号实测有效（248 实证 S1E8）：混编组弹窗不标注类型/挂图预期，9 行只编 1 行致「参数无效」观感 | open | shell |
+| BUG-776 | 入库行速度/剩余双横线：progress 读数依赖链脆弱 + 任务级剩余无数据源，恒「—」无原因标注 | open | shell |
+| BUG-777 | TgPanel cacheRev 驱动全量回拉 cache/tasks：活跃期 1 req/s，违反 data-refresh §0.2/§0.3（第五处同型残留） | open | shell |
