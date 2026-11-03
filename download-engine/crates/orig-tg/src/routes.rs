@@ -3339,6 +3339,12 @@ struct IngestCtx {
     /// 上一版把「键」和「名」绑在一个 `series_key` 上，于是筛选入库一条规则命中三部作品
     /// 就把它们并成了一部（series 959 实证 23 集）。
     series_hint: Option<String>,
+    /// BUG-595 复报（2026-11-03）：任务上的**归档轴键** —— 用户在弹窗里「归入已有剧集」
+    /// 选中的那部剧的 `source_key`（`seriesId` 经 `series_filing_key` 换来的，入队侧已钉）。
+    /// `ensure_series` 优先按它反查命中既有剧集；空/未命中才回退 caption 推导。
+    /// 为什么必须有：第二季的 caption 是《…第二季》（甚至来自另一频道），推导键与
+    /// 既有剧必不等 ⇒「选了 958 却新建 1017，两条标题一模一样」（任务 246 实证）。
+    series_key: Option<String>,
     /// BUG-766：入库**编号方式**（用户显式选择）。
     /// - `Append`：现状 —— caption 集号区间优先，无则 MAX+1 连续；
     /// - `FromStart`：从 1 起按**传入顺序**顺序落位（撞已占集号 ⇒ 并入那一集的主源/次源）；
@@ -3403,6 +3409,7 @@ impl IngestCtx {
             group_desc,
             title_hint: task.title_hint.clone(),
             series_hint: task.series_hint.clone(),
+            series_key: task.series_key.clone(),
             numbering: match (task.ingest_numbering.as_deref(), task.ingest_start_no) {
                 (Some("from_start"), _) => IngestNumbering::FromStart,
                 (Some("custom"), Some(n)) if n >= 1 => IngestNumbering::Custom(n),
@@ -3658,6 +3665,54 @@ impl IngestCtx {
         }
         if self.series_blocked {
             return None;
+        }
+        // BUG-595 复报（2026-11-03）：任务钉了**归档轴键**（用户「归入已有剧集」选中）
+        // ⇒ 优先按它反查，命中即用那一部 —— 标题、归属都以既有剧为准，不再碰（BUG-152）。
+        // 之前只入队侧钉键、worker 从不读：第二季 caption 是《…第二季》（键必不同，
+        // 且常来自另一频道）⇒ 推导键反查 miss ⇒ 静默新建同标题剧（任务 246 带 958 的键
+        // 却新建 1017，两条标题逐字节相同）。未命中（剧集可能已被删）才回退下方 caption 推导。
+        if let Some(filing) = self
+            .series_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            match st.store.find_series_by_source_key(filing).await {
+                Ok(Some(sid)) => {
+                    self.series = Some(sid);
+                    self.series_fresh = false;
+                    return Some(sid);
+                }
+                Ok(None) => {
+                    // BUG-475 同判据：归档键指向的剧被用户显式删过 ⇒ 绝不借 caption 推导
+                    // 另建一部（那等于换了身份把刚删的剧建回来）。
+                    if st
+                        .store
+                        .is_series_removed(filing)
+                        .await
+                        .unwrap_or(false)
+                    {
+                        st.push_log(&format!(
+                            "cache task {}: filing series {filing} was explicitly removed by \
+                             user; skip auto-rebuild (BUG-475)",
+                            self.task_id
+                        ));
+                        self.series_blocked = true;
+                        return None;
+                    }
+                    st.push_log(&format!(
+                        "cache task {}: filing key {filing} matches no series; \
+                         fall back to caption-derived key (BUG-595)",
+                        self.task_id
+                    ));
+                }
+                Err(e) => {
+                    st.push_log(&format!(
+                        "cache task {}: find series by filing key: {e} (BUG-595)",
+                        self.task_id
+                    ));
+                }
+            }
         }
         // 剧集标题与介绍来自**组内 caption**：首行标题、其余介绍（split_caption）。
         // BUG-378：来源以 `media_message` 的**权威组**为准 —— 任务行 items 只是
@@ -14220,6 +14275,9 @@ mod tests {
                 series_key: None,
                 series_hint: None,
                 series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
             },
         )
         .await
@@ -14327,6 +14385,9 @@ mod tests {
                 series_key: None,
                 series_hint: None,
                 series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
             },
         )
         .await
@@ -14420,6 +14481,9 @@ mod tests {
                 series_key: None,
                 series_hint: None,
                 series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
             },
         )
         .await
@@ -14466,6 +14530,9 @@ mod tests {
                 series_key: None,
                 series_hint: None,
                 series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
             },
         )
         .await
@@ -14504,6 +14571,9 @@ mod tests {
                 series_key: None,
                 series_hint: None,
                 series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
             },
         )
         .await
@@ -14525,6 +14595,9 @@ mod tests {
                     series_key: None,
                     series_hint: None,
                     series_id: None,
+                    numbering_mode: None,
+                    numbering_start: None,
+                    season_no: None,
                 },
             )
             .await
@@ -14719,6 +14792,9 @@ mod tests {
                 series_key: None,
                 series_hint: None,
                 series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
             },
         )
         .await
@@ -15717,6 +15793,80 @@ mod tests {
             v.get("counts").is_none(),
             "BUG-085: 被 daemon 丢弃的 counts 字段必须消失（否则仍白跑全表 count）"
         );
+    }
+
+    // ── BUG-595 复报（2026-11-03）：归档键钉在任务上，worker 成剧必须优先按它反查 ──
+    //
+    // 缺陷形态：入队侧把「归入已有剧集」选中的 `source_key` 钉到 `cache_task.series_key`，
+    // 但 `IngestCtx::ensure_series` 只按 caption 推导键（`episodic_group_key`）反查，
+    // 从不读任务上的归档键 ⇒ 第二季入库（caption 是《…第二季》、常来自另一频道）
+    // 推导键必不等于既有剧的键 ⇒「选了 958 却新建 1017，两条标题逐字节相同」（任务 246 实证）。
+    //
+    // 反向证伪：把 `ensure_series` 开头的 filing-key 分支删掉 ⇒ 第一条断言变红
+    //（返回的是新建剧集的 id，不是既有剧的 id）。
+    fn cache_task_fixture(
+        id: i64,
+        chat: i64,
+        msg: i64,
+        series_key: Option<String>,
+    ) -> crate::store::CacheTask {
+        crate::store::CacheTask {
+            id,
+            chat_id: chat,
+            group_id: None,
+            item_key: format!("m:{chat}:{msg}"),
+            message_ids: vec![msg],
+            total: 1,
+            done: 0,
+            status: "running".into(),
+            current_id: None,
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+            priority: 0,
+            title_hint: None,
+            series_key,
+            series_hint: Some("第二季入场提示".into()),
+            ingest_numbering: None,
+            ingest_start_no: None,
+            ingest_season: Some(2),
+        }
+    }
+
+    #[tokio::test]
+    async fn bug595_filing_key_pins_worker_series_selection() {
+        let st = std::sync::Arc::new(crate::state::AppState::new(
+            std::sync::Arc::new(crate::unavailable::UnavailableClient::new("bug595")),
+            crate::config::Config::default(),
+            crate::state::Availability::Unavailable("bug595".to_string()),
+            false,
+            crate::store::Store::open(":memory:").await.expect("store"),
+        ));
+
+        // 既有剧集（用户在弹窗里选中的那部；source_key 是它的稳定身份）。
+        let existing = st
+            .store
+            .create_series("有五个姐姐的我", None, "series", None, Some("tg:named:777:某剧"))
+            .await
+            .expect("seed series");
+
+        // 任务钉了归档键（入队侧 `set_cache_task_series_filing` 的产物）。
+        let task = cache_task_fixture(1, 777, 5, Some("tg:named:777:某剧".into()));
+        let mut ing = super::IngestCtx::prepare(&st, &task).await;
+        let sid = ing.ensure_series(&st).await.expect("series must resolve");
+        assert_eq!(
+            sid, existing,
+            "BUG-595 复报: 归档键必须命中既有剧集，绝不允许按 caption 另建一部同标题剧"
+        );
+
+        // 归档键未命中（剧集已被删且无墓碑）⇒ 回退 caption 推导：行为不变（新建）。
+        let task2 = cache_task_fixture(2, 777, 6, Some("tg:named:777:不存在的键".into()));
+        let mut ing2 = super::IngestCtx::prepare(&st, &task2).await;
+        let sid2 = ing2
+            .ensure_series(&st)
+            .await
+            .expect("fallback must still resolve");
+        assert_ne!(sid2, existing, "回退路径不得复用别人的剧集");
     }
 }
 
