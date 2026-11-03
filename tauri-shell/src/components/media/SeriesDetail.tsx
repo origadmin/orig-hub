@@ -19,6 +19,7 @@ import {
   Play,
   Scissors,
   Send,
+  Star,
   Trash2,
   Wand2,
   X,
@@ -53,6 +54,7 @@ import {
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
+import { cn } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
 import type { TranscodeFailMap } from './episodePlayState'
 
@@ -388,6 +390,22 @@ export function SeriesDetail(props: {
     if (epId != null) setFocusedEpisodeId(epId)
   }, [props.initialFocusItemId, props.detail.episodes])
   const [editingSeries, setEditingSeries] = useState(false)
+  /**
+   * BUG-613：收藏标记（标题行五角星）。乐观更新——先翻本地再打 PATCH，
+   * 失败回滚并把原因交给 `onError`；`detail.favorite` 变化（外层刷新/换剧）时跟随。
+   */
+  const [fav, setFav] = useState<boolean>(props.detail.favorite === true)
+  useEffect(() => {
+    setFav(props.detail.favorite === true)
+  }, [props.detail.id, props.detail.favorite])
+  const toggleFav = useCallback(() => {
+    const next = !fav
+    setFav(next)
+    void patchSeries(props.detail.id, { favorite: next }).catch((e) => {
+      setFav(!next)
+      props.onError?.(e instanceof Error ? e.message : String(e))
+    })
+  }, [fav, props.detail.id, props.onError])
   /**
    * BUG-709：主图选择对话框。
    *
@@ -1643,10 +1661,26 @@ export function SeriesDetail(props: {
             >
               {detail.title}
             </h3>
-            {/* BUG-694（用户 2026-11-02 第 2 条）：**多选播放大离开标题行 → Tab 行右端**。
-                用户给了红框位置（与「选集 / 简介」同一行、贴右缘），原话
-                「这个按钮位置应该在红框位置, 注意高度」。
-                同一动作只留一个实例 —— 标题行不再承载任何按钮。 */}
+            {/* BUG-694：多选播放离开标题行后本行不再承载任何按钮 —— 例外是
+                BUG-613 的收藏五角星（用户原话「剧集详情中添加五角星ICON标记收藏」，
+                位置 = 标题行右端）。收藏是标记不是动作入口，与导航/播放不争权重。 */}
+            <button
+              type="button"
+              data-testid="series-fav-toggle"
+              data-fav={fav ? '1' : '0'}
+              onClick={toggleFav}
+              aria-pressed={fav}
+              aria-label={fav ? t('media.series.unfavorite') : t('media.series.favorite')}
+              title={fav ? t('media.series.unfavorite') : t('media.series.favorite')}
+              className={cn(
+                'flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors',
+                fav
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-500'
+                  : 'border-border-subtle text-muted hover:text-fg',
+              )}
+            >
+              <Star className={cn('h-3.5 w-3.5', fav && 'fill-current')} aria-hidden="true" />
+            </button>
           </div>
           {/*
             BUG-605（框 2）：**竖版剧集图放大 + 右侧数据填充**。

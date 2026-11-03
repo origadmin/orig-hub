@@ -193,6 +193,11 @@ export interface MediaSeries {
    * 让引擎按 caption 另建一部同名剧，所以那颗按钮必须禁用并说明原因。
    */
   filingKey?: string
+  /**
+   * BUG-613：用户收藏标记（详情五角星 / 媒体库「收藏」筛选的数据源）。
+   * 老后端不下发时为 `undefined`，按「未收藏」处理（不编造收藏态）。
+   */
+  favorite?: boolean
   tags: MediaTag[]
 }
 
@@ -904,10 +909,19 @@ export async function exportMedia(
   return (await res.json()) as ExportBundleResult
 }
 
-/** 列出剧集。`tagId` 用于按标签筛剧集（TG 自动归档的 #标签 落在剧集上）。 */
-export async function listSeries(tagId?: number | null): Promise<MediaSeries[]> {
-  const qs = tagId == null ? '' : `?tagId=${tagId}`
-  const r = await request<{ items: MediaSeries[] }>(`/api/media/series${qs}`)
+/**
+ * 列出剧集。`tagId` 用于按标签筛剧集（TG 自动归档的 #标签 落在剧集上）；
+ * `favorite=true` 只返回收藏的剧集（BUG-613「媒体库收藏」筛选入口）。
+ */
+export async function listSeries(
+  tagId?: number | null,
+  favorite?: boolean,
+): Promise<MediaSeries[]> {
+  const p = new URLSearchParams()
+  if (tagId != null) p.set('tagId', String(tagId))
+  if (favorite) p.set('favorite', '1')
+  const qs = p.toString()
+  const r = await request<{ items: MediaSeries[] }>(`/api/media/series${qs ? `?${qs}` : ''}`)
   return r.items ?? []
 }
 
@@ -1024,6 +1038,11 @@ export async function patchSeries(
      * 且后端会校验它确实是本剧的分集条目 —— 脏引用进不了列。
      */
     coverItemId?: number | null
+    /**
+     * BUG-613：收藏标记（详情五角星 / 媒体库「收藏」筛选）。布尔没有「清空」态，
+     * 键缺省 = 不改。
+     */
+    favorite?: boolean
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/series/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })

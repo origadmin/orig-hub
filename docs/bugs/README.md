@@ -634,7 +634,7 @@
 | BUG-610 | 右栏详情标题渲染「剧名 + 派生集号」（妈妈我爱你 S1E1），应为入库标题（框 7） | fixed | shell |
 | BUG-611 | 来源主版本行违反 §5.2 三段式：右上角挂两个跳转按钮 + 渲染「最高质量」徽标（框 10） | fixed | shell |
 | BUG-612 | 选集行渲染来源数据（剧名 + 时长），集只应负责排序输出、显示「集」（框 4） | fixed | shell |
-| BUG-613 | 剧集改名媒体库 + 新增收藏入口 + 详情五角星标记收藏（新需求） | open | engine+shell |
+| BUG-613 | 剧集改名媒体库 + 新增收藏入口 + 详情五角星标记收藏（新需求） | fixed | engine+shell |
 | BUG-614 | daemon 配置锁污染：`/api/config` `/api/downloads` `/api/activity` 三端点 5ms 内 panic 断连（`/health`、`/api/fs/dirs` 仍 200） | fixed | engine |
 | BUG-615 | 源失效时把 431 字节错误页当成文件下完（「无限重试」经实证为误判） | fixed | engine |
 | BUG-616 | 「播放全部」h32 与剧名 h24.75 不同高，撑高标题行并压到下方区块（图1-1） | fixed | shell |
@@ -781,6 +781,7 @@
 | BUG-756 | 格式转换页 IA 颠倒：设置为主、转换被淹没（核心是转换不是设置） | open | shell |
 | BUG-757 | 硬件编/解双头控制：设置开关作用域不透明（仅播放泵）+ 批转码不继承硬解 | open | shell+engine |
 | BUG-758 | 转码推导缺失：最佳配置推荐 + 转后体积/码率预估（采样试编码） | open | engine+shell |
-| BUG-759 | 转码队列名不副实：无并发调度、无 ETA、无媒体库直转、选择器简陋 | open | engine+shell |
+| BUG-759 | 转码队列名不副实：无并发调度、无 ETA、无媒体库直转、选择器简陋 | fixed | engine+shell |
 | BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | open | shell |
 | BUG-761 | 架构债：转码作业落在 orig-tg 内违反 BUG-600 定稿（越界/命名摇摆/重复治理/易失队列） | open | engine |
+| BUG-762 | 「可直接播放」词越权：芯片只知字节在盘，冒充播放能力（词改「已缓存」） | fixed | shell |

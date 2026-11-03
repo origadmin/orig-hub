@@ -224,6 +224,11 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/transcode/jobs",
             get(list_transcode_jobs).post(create_transcode_job),
         )
+        // BUG-759/P0：清空已结束任务（字面量段，与 `:id` 不冲突，matchit 静态优先）。
+        .route(
+            "/api/media/transcode/jobs/clear-finished",
+            axum::routing::post(clear_finished_transcode_jobs),
+        )
         .route(
             "/api/media/transcode/jobs/:id",
             axum::routing::delete(delete_transcode_job),
@@ -231,6 +236,14 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route(
             "/api/media/transcode/jobs/:id/cancel",
             axum::routing::post(cancel_transcode_job),
+        )
+        .route(
+            "/api/media/transcode/jobs/:id/retry",
+            axum::routing::post(retry_transcode_job),
+        )
+        .route(
+            "/api/media/transcode/queue",
+            axum::routing::patch(patch_transcode_queue),
         )
         .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
@@ -8055,9 +8068,10 @@ async fn repair_transcode_failures(
     })))
 }
 
-/// `GET /api/media/transcode/jobs` — 格式转换任务列表（前端 1s 轮询）。
-async fn list_transcode_jobs() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "jobs": crate::transcode::list() }))
+/// `GET /api/media/transcode/jobs` — 格式转换任务列表（前端轮询）。
+/// BUG-759/P0：真源 = store.db（持久化，重启存活）；进度镜像取内存 slots。
+async fn list_transcode_jobs(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "jobs": crate::transcode::list(&st).await }))
 }
 
 #[derive(serde::Deserialize)]
@@ -8067,7 +8081,8 @@ struct CreateTranscodeJobReq {
     params: crate::transcode::TranscodeParams,
 }
 
-/// `POST /api/media/transcode/jobs` — 建任务并立即起跑（BUG-754）。
+/// `POST /api/media/transcode/jobs` — 建任务**入队**（BUG-754；BUG-759/P0 起
+/// 不再立即起跑，queued 由调度器按并发上限兑现）。
 ///
 /// 拒绝一律 **422 + 原因**（参数非法 / 源不是视频 / ffmpeg 未就绪）：
 /// 这是「用户点开始前就该知道的事」，不是服务器故障，不能报 500。
@@ -8075,21 +8090,23 @@ async fn create_transcode_job(
     State(st): State<Arc<AppState>>,
     Json(body): Json<CreateTranscodeJobReq>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let job = crate::transcode::start(st.clone(), body.item_id, body.params)
+    let job = crate::transcode::enqueue(st.clone(), body.item_id, body.params)
         .await
         .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
     st.push_log(&format!(
-        "/api/media/transcode/jobs created #{} for item {}",
+        "/api/media/transcode/jobs queued #{} for item {}",
         job.id, job.item_id
     ));
     Ok(Json(serde_json::json!({ "job": job })))
 }
 
-/// `POST /api/media/transcode/jobs/:id/cancel` — 取消（杀进程 + 删半成品）。
+/// `POST /api/media/transcode/jobs/:id/cancel` — 取消（queued 直接终态；
+/// running 杀进程，半成品由监视任务删除）。
 async fn cancel_transcode_job(
+    State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let job = crate::transcode::cancel(id)
+    let job = crate::transcode::cancel(&st, id)
         .await
         .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
     Ok(Json(serde_json::json!({ "job": job })))
@@ -8097,11 +8114,71 @@ async fn cancel_transcode_job(
 
 /// `DELETE /api/media/transcode/jobs/:id` — 清掉已结束任务（运行中拒绝：先取消）。
 async fn delete_transcode_job(
+    State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    crate::transcode::delete(id)
+    crate::transcode::delete(&st, id)
+        .await
         .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
     Ok(Json(serde_json::json!({ "deleted": id })))
+}
+
+/// `POST /api/media/transcode/jobs/:id/retry` — 失败/取消任务重新入队（BUG-759/P0）。
+async fn retry_transcode_job(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let job = crate::transcode::retry(st.clone(), id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    Ok(Json(serde_json::json!({ "job": job })))
+}
+
+/// `POST /api/media/transcode/jobs/clear-finished` — 清空全部已结束任务（BUG-759/P0）。
+async fn clear_finished_transcode_jobs(
+    State(st): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let n = crate::transcode::clear_finished(&st)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    Ok(Json(serde_json::json!({ "deleted": n })))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchTranscodeQueueReq {
+    /// `"auto"`（默认：NVENC 命中 → 硬件 2 并行 + 软件 1）或 `1..=4`（全局限量）。
+    concurrency: serde_json::Value,
+}
+
+/// `PATCH /api/media/transcode/queue` — 队列并发配置（BUG-759/P0，裁定③）。
+async fn patch_transcode_queue(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<PatchTranscodeQueueReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let v = &body.concurrency;
+    let value = if v == "auto" || v.as_str() == Some("auto") {
+        "auto".to_string()
+    } else if let Some(n) = v.as_u64() {
+        if !(1..=4).contains(&n) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "concurrency must be \"auto\" or 1..=4",
+            ));
+        }
+        n.to_string()
+    } else {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "concurrency must be \"auto\" or 1..=4",
+        ));
+    };
+    st.store
+        .set_setting(crate::transcode::SET_CONCURRENCY, &value)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &format!("persist: {e}")))?;
+    st.push_log(&format!("/api/media/transcode/queue concurrency={value}"));
+    Ok(Json(serde_json::json!({ "concurrency": value })))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -8872,11 +8949,13 @@ fn mime_of_ext_opt(path: &str) -> Option<String> {
 
 /// `GET /api/media/series`
 /// `GET /api/media/series` 查询参数：`tagId` 可选，用于按标签筛剧集
-/// （TG 自动归档的 `#标签` 落到剧集上，故筛剧集才有意义）。
+/// （TG 自动归档的 `#标签` 落到剧集上，故筛剧集才有意义）；
+/// `favorite=1` 只返回收藏的剧集（BUG-613「媒体库收藏」筛选入口）。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListSeriesQuery {
     tag_id: Option<i64>,
+    favorite: Option<i64>,
 }
 
 async fn list_media_series(
@@ -8902,10 +8981,14 @@ async fn list_media_series(
     //
     // 正确做法是给 `media_series` 加 `is_auto_series` 布尔列 + 迁移（性能好、逻辑清晰），
     // 但用户明确「当前先进行简单的错误修复,整体需要重新架构设计」，架构重设计时再换。
-    let list: Vec<_> = list
+    let mut list: Vec<_> = list
         .into_iter()
         .filter(|s| s.source_key.as_deref().map_or(true, |k| !k.starts_with("item:")))
         .collect();
+    // BUG-613：`favorite=1` 只留收藏（post-filter 与 BUG-307 同理，不动共享 SQL）。
+    if q.favorite == Some(1) {
+        list.retain(|s| s.favorite);
+    }
     Ok(Json(json!({"items": list})))
 }
 

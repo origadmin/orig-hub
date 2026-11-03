@@ -166,6 +166,8 @@ export interface TranscodeJob {
   finishedAt: number | null
   /** 真执行的 argv（空格连接）—— 界面透明展示，不另拼一份。 */
   command: string
+  /** BUG-759/P0：预计剩余秒数（后端按 speed 推导；queued/终态不给）。 */
+  etaSec?: number | null
 }
 
 /** GET /api/media/transcode/jobs */
@@ -197,6 +199,22 @@ export async function cancelTranscodeJob(id: number): Promise<TranscodeJob> {
 /** DELETE /api/media/transcode/jobs/:id —— 运行中拒绝（先取消）。 */
 export async function deleteTranscodeJob(id: number): Promise<void> {
   await request<{ deleted: number }>(`/api/media/transcode/jobs/${id}`, { method: 'DELETE' })
+}
+
+/** POST /api/media/transcode/jobs/:id/retry —— 失败/取消任务重新入队（BUG-759/P0）。 */
+export async function retryTranscodeJob(id: number): Promise<TranscodeJob> {
+  const d = await request<{ job: TranscodeJob }>(`/api/media/transcode/jobs/${id}/retry`, {
+    method: 'POST',
+  })
+  return d.job
+}
+
+/** POST /api/media/transcode/jobs/clear-finished —— 清空全部已结束任务（BUG-759/P0）。 */
+export async function clearFinishedTranscodeJobs(): Promise<number> {
+  const d = await request<{ deleted: number }>('/api/media/transcode/jobs/clear-finished', {
+    method: 'POST',
+  })
+  return d.deleted ?? 0
 }
 
 /** AV1 软件编码器的「速度档」参数（与后端 `software_speed_args` 同源）。 */

@@ -1122,6 +1122,30 @@ impl Store {
                 started_at INTEGER,
                 PRIMARY KEY (task_id, message_id)
             );
+            -- 格式转换任务（BUG-759/P0）：**任务唯一真源**，持久化、重启存活。
+            -- 此前是进程内 `Mutex<Vec<Slot>>` + 静态自增 id ⇒ daemon 重启队列蒸发、
+            -- 孤儿 ffmpeg 仍在写盘（边界复核 R5）。运行中的实时进度镜像在内存，
+            -- 每次 patch 都落库兜底。
+            CREATE TABLE IF NOT EXISTS transcode_job (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id      INTEGER NOT NULL,
+                source_title TEXT    NOT NULL,
+                source_path  TEXT    NOT NULL,
+                output_path  TEXT    NOT NULL,
+                params       TEXT    NOT NULL,
+                status       TEXT    NOT NULL,
+                progress     REAL    NOT NULL DEFAULT 0,
+                out_time_sec INTEGER NOT NULL DEFAULT 0,
+                duration_sec INTEGER,
+                speed        TEXT,
+                out_bytes    INTEGER,
+                new_item_id  INTEGER,
+                error        TEXT,
+                created_at   INTEGER NOT NULL,
+                finished_at  INTEGER,
+                command      TEXT    NOT NULL DEFAULT '',
+                pid          INTEGER
+            );
             "#,
         )
         .await?;
@@ -2433,6 +2457,195 @@ impl Store {
             *self.download_dir_cache.write().unwrap() = Some(Some(value.to_string()));
         }
         Ok(())
+    }
+
+    // ---- 格式转换任务（BUG-759/P0：持久化队列，重启存活） ----
+    //
+    // 行的 JSON 序列化只落在 `params` 一列；`TranscodeJob`（transcode.rs）与本表
+    // 一一对应。TODO(BUG-600)：媒体库相关存储归位媒体服务时随迁。
+
+    /// 插入新任务；回填 AUTOINCREMENT id 到结构体并返回。
+    pub async fn insert_transcode_job(
+        &self,
+        j: &mut crate::transcode::TranscodeJob,
+    ) -> libsql::Result<()> {
+        let params_json = serde_json::to_string(&j.params).unwrap_or_default();
+        self.conn
+            .execute(
+                "INSERT INTO transcode_job (item_id, source_title, source_path, output_path,
+                     params, status, progress, out_time_sec, duration_sec, speed, out_bytes,
+                     new_item_id, error, created_at, finished_at, command, pid)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                params![
+                    j.item_id,
+                    j.source_title.clone(),
+                    j.source_path.clone(),
+                    j.output_path.clone(),
+                    params_json,
+                    j.status.clone(),
+                    j.progress,
+                    j.out_time_sec,
+                    j.duration_sec,
+                    j.speed.clone(),
+                    j.out_bytes,
+                    j.new_item_id,
+                    j.error.clone(),
+                    j.created_at,
+                    j.finished_at,
+                    j.command.clone(),
+                    j.pid
+                ],
+            )
+            .await?;
+        j.id = self.conn.last_insert_rowid();
+        Ok(())
+    }
+
+    /// 全量更新（状态机每一步都走这里；调用方持有最新快照）。
+    pub async fn update_transcode_job(&self, j: &crate::transcode::TranscodeJob) -> libsql::Result<()> {
+        let params_json = serde_json::to_string(&j.params).unwrap_or_default();
+        self.conn
+            .execute(
+                "UPDATE transcode_job SET item_id=?2, source_title=?3, source_path=?4,
+                     output_path=?5, params=?6, status=?7, progress=?8, out_time_sec=?9,
+                     duration_sec=?10, speed=?11, out_bytes=?12, new_item_id=?13, error=?14,
+                     finished_at=?15, command=?16, pid=?17
+                 WHERE id=?1",
+                params![
+                    j.id,
+                    j.item_id,
+                    j.source_title.clone(),
+                    j.source_path.clone(),
+                    j.output_path.clone(),
+                    params_json,
+                    j.status.clone(),
+                    j.progress,
+                    j.out_time_sec,
+                    j.duration_sec,
+                    j.speed.clone(),
+                    j.out_bytes,
+                    j.new_item_id,
+                    j.error.clone(),
+                    j.finished_at,
+                    j.command.clone(),
+                    j.pid
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    fn transcode_job_from_row(row: &Row) -> libsql::Result<crate::transcode::TranscodeJob> {
+        let params_json: String = row.get(5)?;
+        let params: crate::transcode::TranscodeParams =
+            serde_json::from_str(&params_json).unwrap_or_default();
+        Ok(crate::transcode::TranscodeJob {
+            id: row.get(0)?,
+            item_id: row.get(1)?,
+            source_title: row.get(2)?,
+            source_path: row.get(3)?,
+            output_path: row.get(4)?,
+            params,
+            status: row.get(6)?,
+            progress: row.get(7)?,
+            out_time_sec: row.get(8)?,
+            duration_sec: row.get(9)?,
+            speed: row.get(10)?,
+            out_bytes: row.get(11)?,
+            new_item_id: row.get(12)?,
+            error: row.get(13)?,
+            created_at: row.get(14)?,
+            finished_at: row.get(15)?,
+            command: row.get(16)?,
+            pid: row.get(17)?,
+            eta_sec: None, // 序列化前由 with_eta 现算，不落库
+        })
+    }
+
+    /// 列全部任务（调度器与 `GET /jobs` 共用；排序由调用方定）。
+    pub async fn list_transcode_jobs(
+        &self,
+    ) -> libsql::Result<Vec<crate::transcode::TranscodeJob>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT id, item_id, source_title, source_path, output_path, params,
+                             status, progress, out_time_sec, duration_sec, speed, out_bytes,
+                             new_item_id, error, created_at, finished_at, command, pid
+                      FROM transcode_job")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut v = Vec::new();
+        while let Some(row) = rows.next().await? {
+            v.push(Self::transcode_job_from_row(&row)?);
+        }
+        Ok(v)
+    }
+
+    pub async fn get_transcode_job(
+        &self,
+        id: i64,
+    ) -> libsql::Result<Option<crate::transcode::TranscodeJob>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT id, item_id, source_title, source_path, output_path, params,
+                             status, progress, out_time_sec, duration_sec, speed, out_bytes,
+                             new_item_id, error, created_at, finished_at, command, pid
+                      FROM transcode_job WHERE id = ?1")
+            .await?;
+        let mut rows = stmt.query(params![id]).await?;
+        match rows.next().await? {
+            Some(row) => Ok(Some(Self::transcode_job_from_row(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn delete_transcode_job(&self, id: i64) -> libsql::Result<()> {
+        self.conn
+            .execute("DELETE FROM transcode_job WHERE id = ?1", params![id])
+            .await?;
+        Ok(())
+    }
+
+    /// 清掉全部已结束任务，返回删除数。
+    pub async fn clear_finished_transcode_jobs(&self) -> libsql::Result<u64> {
+        let n = self
+            .conn
+            .execute(
+                "DELETE FROM transcode_job WHERE status IN ('done','failed','canceled')",
+                (),
+            )
+            .await?;
+        Ok(n)
+    }
+
+    /// 启动期孤儿回收（BUG-759/P0 / §D7）：上一进程留下的 `running` 记录——
+    /// ffmpeg 子进程已随旧进程消亡（kill 句柄不跨进程），半成品是垃圾。
+    /// 返回 `[(id, output_path)]` 供调用方删半成品；记录统一置 `failed`。
+    /// `queued` 记录**保留**（调度器启动后照常派发，排队语义跨重启成立）。
+    pub async fn fail_stale_running_transcode_jobs(
+        &self,
+    ) -> libsql::Result<Vec<(i64, String)>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT id, output_path FROM transcode_job WHERE status='running'")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut stale = Vec::new();
+        while let Some(row) = rows.next().await? {
+            stale.push((row.get::<i64>(0)?, row.get::<String>(1)?));
+        }
+        for (id, _) in &stale {
+            self.conn
+                .execute(
+                    "UPDATE transcode_job SET status='failed',
+                         error='daemon 重启，任务中断',
+                         finished_at=strftime('%s','now')
+                     WHERE id=?1 AND status='running'",
+                    params![id],
+                )
+                .await?;
+        }
+        Ok(stale)
     }
 
     // ---- 单一受管根（byte-ownership P2；BUG-323 用户裁定 2026-10-16） ----

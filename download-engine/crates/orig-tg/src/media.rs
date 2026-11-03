@@ -1644,6 +1644,18 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         conn.execute("ALTER TABLE media_series ADD COLUMN source_key TEXT", ())
             .await?;
     }
+    // BUG-613：media_series 补 favorite 列（0/1；收藏 = 用户标记，不是派生量）。
+    let probe = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_series') WHERE name = 'favorite'")
+        .await?;
+    let exists = probe.query(()).await?.next().await?.is_some();
+    if !exists {
+        conn.execute(
+            "ALTER TABLE media_series ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0",
+            (),
+        )
+        .await?;
+    }
     /*
      * BUG-496：旧库补「分段播放窗口」两列（前跳 / 后跳秒数）到 **media_episode**。
      *
@@ -2539,6 +2551,9 @@ pub struct SeriesView {
     /// 为 `None` ⇒ 该剧集不是 TG 入库创建的（手动建的没有键），不可归入。
     #[serde(rename = "filingKey", skip_serializing_if = "Option::is_none")]
     pub filing_key: Option<String>,
+    /// BUG-613：用户收藏标记（详情五角星 / 媒体库「收藏」筛选的数据源）。
+    /// 用户标记不是派生量：不随观看/缓存状态变化，只有显式设置会改它。
+    pub favorite: bool,
     pub tags: Vec<TagRef>,
 }
 
@@ -4713,7 +4728,9 @@ impl Store {
                         -- `item:<N>` 是 D18 自动「单视频=S1E1」便利序列，不是群集。
                         -- SQL 不在这里 WHERE 过滤：会顺带影响 `get_series()`（按 id 查单条），
                         -- 让 D18 自动序列的详情页打不开。改为 HTTP 层 post-filter。
-                        s.source_key
+                        s.source_key,
+                        -- BUG-613：用户收藏标记（五角星 / 「收藏」筛选）。
+                        s.favorite
                    FROM media_series s
                   WHERE (?1 IS NULL
                          OR s.id IN (SELECT series_id FROM media_series_tag WHERE tag_id = ?1))
@@ -4745,6 +4762,7 @@ impl Store {
                 has_bytes: r.get::<i64>(16)? != 0,
                 source_key: r.get(17)?,
                 filing_key: r.get(17)?,
+                favorite: r.get::<i64>(18)? != 0,
                 tags: Vec::new(),
             });
         }
@@ -6257,12 +6275,26 @@ impl Store {
                 }
             }
         };
-        let t = now_secs();
+        // 收藏（BUG-613）：缺省=不改；布尔只有开/关，没有「清空」态。
+        let favorite = match patch.favorite {
+            Some(v) => v,
+            None => s.favorite,
+        };
+        // 纯收藏操作不刷 updated_at：剧集墙按 updated_at 排序，点个星就把剧
+        // 顶到最前是布局噪音（收藏只改标记，不动内容）。
+        let content_patch = patch.title.is_some()
+            || patch.description.is_some()
+            || patch.kind.is_some()
+            || patch.poster.is_some()
+            || patch.year.is_some()
+            || patch.cover_item_id.is_some();
+        let t = if content_patch { now_secs() } else { s.updated_at };
         self.conn
             .execute(
                 "UPDATE media_series SET title = ?1, description = ?2, kind = ?3,
-                        poster = ?4, year = ?5, cover_item_id = ?6, updated_at = ?7 WHERE id = ?8",
-                params![title, description, kind, poster, year, cover_item_id, t, id],
+                        poster = ?4, year = ?5, cover_item_id = ?6, favorite = ?7,
+                        updated_at = ?8 WHERE id = ?9",
+                params![title, description, kind, poster, year, cover_item_id, favorite as i64, t, id],
             )
             .await?;
         Ok(true)
@@ -10137,6 +10169,9 @@ pub struct SeriesPatch {
     /// 否则任意 id 都能挂上来（脏引用比没有更糟）。
     #[serde(default, deserialize_with = "nullable")]
     pub cover_item_id: Option<Option<i64>>,
+    /// BUG-613：收藏标记（缺省=不改）。布尔没有「清空」态——收藏只有开/关，
+    /// 不需要 `Option<Option<_>>` 双层。
+    pub favorite: Option<bool>,
 }
 
 /// 分集局部更新入参：文本字段 + 槽位（season / episode_no）。`None` = 不改该字段。

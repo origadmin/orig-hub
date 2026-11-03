@@ -19,7 +19,11 @@ import { hasMediaBytes } from '../../lib/tgmedia'
  * ★ BUG-732（用户 2026-11-03 第 3 批第 2 条）：「灯负责每个状态,当前缺少部分状态灯.
  *   出问题处理没有提醒和处理方式.」—— 五档，`data-state` 可核：
  *
- * - `playable` **可直接播放**：有字节（**字节优先于任务记录**，见下）；
+ * - `playable` **已缓存**：有字节（**字节优先于任务记录**，见下）；
+ *   ★ BUG-762（用户 2026-11-03）：词从「可直接播放」改「已缓存」——这颗灯只知
+ *   「字节在盘」，**不等于**「流能解/浏览器能播」（播放能力只有播放器在播时才可观测，
+ *   转码流卡住时由播放器的失败遮罩兜底）。让「有字节」冒充「能播」就是把芯片
+ *   代表不了的状态记在它名下（用户原话「他凭什么能代表别人? 别人自己都有自己的状态?」）。
  * - `processing` **处理中**：该集有排队/在跑的缓存任务；
  * - `error` **出问题**：转码失败过，或缓存失败/中断/「完成却无字节」；
  * - `cancelled` **已取消**：任务被用户取消且没有字节 —— 它**不会**自己再跑，
@@ -84,7 +88,7 @@ export function playStateHint(
 ): { state: EpPlayState; word: string; detail: string | null } {
   const state = episodePlayState(ep, transcodeFail, cacheTasks)
   if (state === 'playable')
-    return { state, word: t('media.episode.statePlayable', undefined, '可直接播放'), detail: null }
+    return { state, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
   if (state === 'processing')
     return { state, word: t('media.episode.stateProcessing', undefined, '处理中'), detail: null }
   if (state === 'cancelled')
@@ -125,7 +129,7 @@ export function playStateWord(
   transcodeFailed: boolean,
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
-  if (st === 'playable') return t('media.episode.statePlayable', undefined, '可直接播放')
+  if (st === 'playable') return t('media.episode.statePlayable', undefined, '已缓存')
   if (st === 'processing') return t('media.episode.stateProcessing', undefined, '处理中')
   if (st === 'cancelled') return t('media.episode.stateCancelled', undefined, '已取消')
   if (st === 'error')

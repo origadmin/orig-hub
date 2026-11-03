@@ -1478,7 +1478,7 @@
   "media.episode.transcodeAttempts": "第 {n} 次",
   "media.episode.transcodeExhausted": "已停止自动重试",
   "media.episode.transcodeRetryAt": "{time} 自动重试",
-  "media.episode.statePlayable": "可直接播放",
+  "media.episode.statePlayable": "已缓存",
   "media.episode.stateProcessing": "处理中",
   "media.episode.stateError": "出问题",
   "media.episode.stateMissing": "待处理",
@@ -1512,5 +1512,11 @@
   "media.series.normalizeRenumber": "集号重排 {n} 集（按内容里的集号改回位置）",
   "media.series.normalizeRenumberRow": "第 {before} 集 → 第 {after} 集",
   "common.cancel": "取消",
-  "common.close": "关闭"
+  "common.close": "关闭",
+  "transcode.clearFinished": "清空已完成",
+  "transcode.retry": "重试",
+  "transcode.eta": "剩余 {v}",
+  "media.series.favorite": "收藏",
+  "media.series.unfavorite": "取消收藏",
+  "media.series.favoritesFilter": "收藏"
 }

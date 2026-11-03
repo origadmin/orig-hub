@@ -315,8 +315,19 @@ pub struct TranscodeJob {
     pub finished_at: Option<i64>,
     /// 真执行的那一份 argv（空格连接，仅用于界面透明展示）。
     pub command: String,
+    /// BUG-759/P0：运行中 ffmpeg 进程 pid（孤儿治理与诊断用；非 running 为 None）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<i32>,
+    /// BUG-759/P0：预计剩余秒数（`(duration-out_time)/speed` 推导，序列化时现算）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eta_sec: Option<i64>,
 }
 
+/// 运行中任务的**进程注册表**：只留 kill 句柄与内存镜像。
+///
+/// BUG-759/P0 起**任务真源是 store.db 的 `transcode_job` 表**（持久化，重启存活）；
+/// 这里只解决「DB 记录杀不了进程」的问题——句柄只在本进程生命周期内有效，
+/// 重启后的僵尸任务由 `init_scheduler` 的启动期孤儿回收统一清算。
 struct Slot {
     job: TranscodeJob,
     /// 杀进程句柄（`cancel` 用）。tokio Mutex 因为 kill 在异步路径上。
@@ -326,14 +337,6 @@ struct Slot {
 fn slots() -> &'static Mutex<Vec<Slot>> {
     static JOBS: OnceLock<Mutex<Vec<Slot>>> = OnceLock::new();
     JOBS.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn next_id() -> i64 {
-    static SEQ: OnceLock<Mutex<i64>> = OnceLock::new();
-    let m = SEQ.get_or_init(|| Mutex::new(0));
-    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
-    *g += 1;
-    *g
 }
 
 fn now_secs() -> i64 {
@@ -350,56 +353,116 @@ fn patch<F: FnOnce(&mut TranscodeJob)>(id: i64, f: F) {
     }
 }
 
-/// 列任务（新→旧）。前端 1s 轮询用。
-pub fn list() -> Vec<TranscodeJob> {
-    let g = slots().lock().unwrap_or_else(|e| e.into_inner());
-    let mut v: Vec<TranscodeJob> = g.iter().map(|s| s.job.clone()).collect();
-    v.sort_by(|a, b| b.id.cmp(&a.id));
-    v
+/// ETA 推导（BUG-759/P0）：`(duration − out_time) / speed`。
+/// speed 形如 `"3.42x"`；缺时长 / 非运行态 / 速度解析不出或 ≤0 → `None`（不编数字）。
+fn with_eta(mut j: TranscodeJob) -> TranscodeJob {
+    j.eta_sec = None;
+    if j.status == "running" {
+        if let (Some(d), Some(s)) = (j.duration_sec, j.speed.as_deref()) {
+            let v = s.trim().trim_end_matches('x').parse::<f64>().ok();
+            if let Some(v) = v {
+                if v > 0.0 && d > j.out_time_sec {
+                    j.eta_sec = Some(((d - j.out_time_sec) as f64 / v).ceil() as i64);
+                }
+            }
+        }
+    }
+    j
 }
 
-pub fn get(id: i64) -> Option<TranscodeJob> {
-    let g = slots().lock().unwrap_or_else(|e| e.into_inner());
-    g.iter().find(|s| s.job.id == id).map(|s| s.job.clone())
+/// 列任务（新→旧）。**真源 = store.db 的 `transcode_job` 表**（BUG-759/P0 持久化）；
+/// 运行中任务的进度字段以内存 slots 镜像覆盖（亚秒刷新，DB 每次 patch 都会落库兜底）。
+pub async fn list(st: &AppState) -> Vec<TranscodeJob> {
+    let mut v = st.store.list_transcode_jobs().await.unwrap_or_default();
+    let live = slots().lock().unwrap_or_else(|e| e.into_inner());
+    for j in v.iter_mut() {
+        if let Some(s) = live.iter().find(|s| s.job.id == j.id) {
+            j.progress = s.job.progress;
+            j.out_time_sec = s.job.out_time_sec;
+            j.speed = s.job.speed.clone();
+            j.out_bytes = s.job.out_bytes;
+        }
+    }
+    drop(live);
+    v.sort_by(|a, b| b.id.cmp(&a.id));
+    v.into_iter().map(with_eta).collect()
+}
+
+/// 单任务：内存镜像优先（运行中进度最新），否则读 DB（终态 / 重启后）。
+pub async fn get(st: &AppState, id: i64) -> Option<TranscodeJob> {
+    {
+        let g = slots().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = g.iter().find(|s| s.job.id == id) {
+            return Some(with_eta(s.job.clone()));
+        }
+    }
+    st.store.get_transcode_job(id).await.ok().flatten().map(with_eta)
 }
 
 /// 删已结束任务（运行中拒绝：先取消）。
-pub fn delete(id: i64) -> Result<(), String> {
-    let mut g = slots().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(pos) = g.iter().position(|s| s.job.id == id) else {
-        return Err("job not found".to_string());
-    };
-    if g[pos].job.status == "running" || g[pos].job.status == "queued" {
+pub async fn delete(st: &AppState, id: i64) -> Result<(), String> {
+    let j = st
+        .store
+        .get_transcode_job(id)
+        .await
+        .map_err(|e| format!("load job: {e}"))?
+        .ok_or_else(|| "job not found".to_string())?;
+    if j.status == "running" || j.status == "queued" {
         return Err("job still running; cancel it first".to_string());
     }
-    g.remove(pos);
+    st.store
+        .delete_transcode_job(id)
+        .await
+        .map_err(|e| format!("delete job: {e}"))?;
     Ok(())
 }
 
-/// 取消：置终态 + 杀 ffmpeg（监视任务随后会删半成品）。
-pub async fn cancel(id: i64) -> Result<TranscodeJob, String> {
+/// 取消：queued 直接终态；running 置终态 + 杀 ffmpeg（监视任务随后删半成品并落库）。
+pub async fn cancel(st: &AppState, id: i64) -> Result<TranscodeJob, String> {
     let kill = {
         let g = slots().lock().unwrap_or_else(|e| e.into_inner());
-        let Some(s) = g.iter().find(|s| s.job.id == id) else {
-            return Err("job not found".to_string());
-        };
-        match s.job.status.as_str() {
-            "queued" | "running" => {}
-            _ => return Err("job already finished".to_string()),
-        }
-        s.kill.clone()
+        g.iter().find(|s| s.job.id == id).map(|s| s.kill.clone())
     };
-    patch(id, |j| {
-        j.status = "canceled".to_string();
-        j.finished_at = Some(now_secs());
-    });
-    {
+    let j = st
+        .store
+        .get_transcode_job(id)
+        .await
+        .map_err(|e| format!("load job: {e}"))?
+        .ok_or_else(|| "job not found".to_string())?;
+    match j.status.as_str() {
+        "queued" | "running" => {}
+        _ => return Err("job already finished".to_string()),
+    }
+    // 先置终态（内存镜像 + DB 同步落库）：supervise 靠它区分「取消」与「失败」。
+    let updated = {
+        let mut c = {
+            let g = slots().lock().unwrap_or_else(|e| e.into_inner());
+            g.iter()
+                .find(|s| s.job.id == id)
+                .map(|s| s.job.clone())
+                .unwrap_or(j)
+        };
+        c.status = "canceled".to_string();
+        c.finished_at = Some(now_secs());
+        patch(id, |p| {
+            p.status = c.status.clone();
+            p.finished_at = c.finished_at;
+        });
+        c
+    };
+    st.store
+        .update_transcode_job(&updated)
+        .await
+        .map_err(|e| format!("persist cancel: {e}"))?;
+    if let Some(kill) = kill {
         let mut guard = kill.lock().await;
         if let Some(child) = guard.as_mut() {
             let _ = child.start_kill();
         }
     }
-    get(id).ok_or_else(|| "job not found".to_string())
+    get(st, id)
+        .await
+        .ok_or_else(|| "job not found".to_string())
 }
 
 /// 输出目录：`<下载路径>/transcode`（派生，随下载根走）。
@@ -418,13 +481,16 @@ pub fn unique_output(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     candidate
 }
 
-/// 建任务并立即起跑。
+/// 并发配置的 app_setting 键。`"auto"`（默认）或 `"1".."4"`。
+pub const SET_CONCURRENCY: &str = "transcode_concurrency";
+
+/// 建任务入队（**不再立即起跑**，BUG-759/P0：queued 由调度器兑现）。
 ///
 /// 拒绝条件（都在入队前判定，返回 `Err(原因)` → 端点转 422）：
 /// - 参数非法；
 /// - 源条目不存在 / 不是视频 / 没有本地文件 / 越出下载根；
 /// - ffmpeg 未找到或组件被停用。
-pub async fn start(
+pub async fn enqueue(
     st: Arc<AppState>,
     item_id: i64,
     params: TranscodeParams,
@@ -469,6 +535,219 @@ pub async fn start(
     let out = unique_output(&dir, &stem, &params.container);
 
     let args = build_args(&src, &out, &params);
+    let command = format!("{} {}", ffmpeg.to_string_lossy(), args.join(" "));
+    // 产物标题：源标题为空时用文件名（否则会得到只有后缀的「（转换）」—— 实测踩到）。
+    let base_title = {
+        let t = item.title.trim();
+        if t.is_empty() {
+            stem.clone()
+        } else {
+            t.to_string()
+        }
+    };
+    // 产物标题在 launch 时按同一条规则从 source_title 拼（`<源标题>（转换）`）。
+    let mut job = TranscodeJob {
+        id: 0, // 插库后由 AUTOINCREMENT 回填
+        item_id,
+        // 源标题为空时用文件名（否则队列行只剩一个 `#id`，认不出是哪条）。
+        source_title: base_title.clone(),
+        source_path: src.to_string_lossy().into_owned(),
+        output_path: out.to_string_lossy().into_owned(),
+        params: params.clone(),
+        status: "queued".to_string(),
+        progress: 0.0,
+        out_time_sec: 0,
+        duration_sec: item.duration,
+        speed: None,
+        out_bytes: None,
+        new_item_id: None,
+        error: None,
+        created_at: now_secs(),
+        finished_at: None,
+        command,
+        pid: None,
+        eta_sec: None,
+    };
+    st.store
+        .insert_transcode_job(&mut job)
+        .await
+        .map_err(|e| format!("persist job: {e}"))?;
+    sched_notify();
+    Ok(job)
+}
+
+/// 调度器唤醒器：入队 / 任务结束 / 启动后踢一脚（notify_one 幂等合并唤醒）。
+fn sched_notify() {
+    sched_notify_impl().notify_one()
+}
+
+fn sched_notify_impl() -> &'static tokio::sync::Notify {
+    static N: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    N.get_or_init(tokio::sync::Notify::new)
+}
+
+/// NVENC 可用性缓存（init_scheduler 时探一次；ffmpeg 路径运行期变更属罕见操作，
+/// 重启后自然重探——探测本身要 spawn 两个 ffmpeg，不许每次派发都跑）。
+fn nvenc_cache() -> &'static std::sync::RwLock<Option<bool>> {
+    static C: OnceLock<std::sync::RwLock<Option<bool>>> = OnceLock::new();
+    C.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+async fn nvenc_available(st: &AppState) -> bool {
+    if let Ok(hit) = nvenc_cache().read() {
+        if let Some(v) = *hit {
+            return v;
+        }
+    }
+    let v = match crate::routes::resolve_ffmpeg_executable(st).await {
+        Ok(ffmpeg) => {
+            let probe = crate::ffmpeg_caps::probe_ffmpeg(&ffmpeg).await;
+            let encoders = crate::ffmpeg_caps::parse_encoders(&probe.encoders_out);
+            crate::ffmpeg_caps::hardware_encoders(&encoders)
+                .iter()
+                .any(|e| e.contains("nvenc"))
+        }
+        Err(_) => false,
+    };
+    if let Ok(mut w) = nvenc_cache().write() {
+        *w = Some(v);
+    }
+    v
+}
+
+/// 并发上限（裁定③：自动推测并行）。返回 `(hw 上限, sw 上限)`。
+///
+/// - `auto`：NVENC 探测命中 → hw=2（消费级 GPU 会话 ≥3，**留 1 给播放泵**，播放永远优先），
+///   否则 hw=0；sw=1（软编吃满 CPU，并行只会互相拖慢）。
+/// - 覆写 `1..=4`：全局总量上限（不分资源类；hw 值仍不越过探测硬上限）。
+async fn concurrency_limits(st: &AppState) -> (usize, usize) {
+    let raw = st
+        .store
+        .get_setting(SET_CONCURRENCY)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "auto".to_string());
+    let nvenc = nvenc_available(st).await;
+    match raw.trim() {
+        n if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => {
+            let total = n.parse::<usize>().unwrap_or(1).clamp(1, 4);
+            (if nvenc { total.min(2) } else { 0 }, total)
+        }
+        _ => (if nvenc { 2 } else { 0 }, 1),
+    }
+}
+
+fn is_hw_job(j: &TranscodeJob) -> bool {
+    is_hw_encoder(&j.params.video_encoder)
+}
+
+/// 调度一趟：按上限从队首派发（FIFO，各自资源类独立排队），直到没有可派的。
+async fn schedule_pass(st: &Arc<AppState>) {
+    loop {
+        let jobs = st.store.list_transcode_jobs().await.unwrap_or_default();
+        let (hw_max, sw_max) = concurrency_limits(st).await;
+        let mut used_hw = 0;
+        let mut used_sw = 0;
+        for j in jobs.iter().filter(|j| j.status == "running") {
+            if is_hw_job(j) {
+                used_hw += 1;
+            } else {
+                used_sw += 1;
+            }
+        }
+        let next = jobs
+            .iter()
+            .filter(|j| j.status == "queued")
+            .min_by_key(|j| j.id)
+            .cloned();
+        let Some(job) = next else { return };
+        let fits = if is_hw_job(&job) {
+            used_hw < hw_max
+        } else {
+            used_sw < sw_max
+        };
+        if !fits {
+            // 队首不满足资源类就不跳位（FIFO 公平；hw 满时 sw 任务可继续派——
+            // 只在队首是「资源类已满」时才停止，避免饿死队首）。
+            // 更正：队首不满足时**跳过它找同类可派任务**会让 hw 任务永远饿死在
+            // sw 任务后面；这里按「各自资源类独立排队」实现——跳过不满足的，继续找。
+            let alt = jobs
+                .iter()
+                .filter(|j| j.status == "queued" && j.id != job.id)
+                .filter(|j| {
+                    if is_hw_job(j) {
+                        used_hw < hw_max
+                    } else {
+                        used_sw < sw_max
+                    }
+                })
+                .min_by_key(|j| j.id)
+                .cloned();
+            match alt {
+                Some(j) => {
+                    // 派发即落库（status=running），下一轮 loop 会从 DB 重算占用，
+                    // 无需在此累计（累计值必然死代码）。
+                    if launch(st.clone(), j).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                None => return,
+            }
+        }
+        if launch(st.clone(), job).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// 启动期孤儿回收 + 调度器常驻循环。**整个进程生命周期调一次**（state 装配处）。
+pub async fn init_scheduler(st: Arc<AppState>) {
+    // 孤儿回收：上一进程留下的 running 记录 —— ffmpeg 子进程已死（句柄只在旧进程），
+    // 半成品是垃圾，统一置 failed 并删半成品（§D7：启动期显式恢复）。
+    match st.store.fail_stale_running_transcode_jobs().await {
+        Ok(stale) => {
+            for (id, out_path) in &stale {
+                let _ = tokio::fs::remove_file(out_path).await;
+                st.push_log(&format!(
+                    "transcode orphan recovery: job #{id} marked failed, removed {}",
+                    out_path
+                ));
+            }
+        }
+        Err(e) => st.push_log(&format!("WARN transcode orphan recovery failed: {e}")),
+    }
+    tokio::spawn(async move {
+        let notify = sched_notify_impl();
+        loop {
+            notify.notified().await;
+            // 小退避：批量入队时 notify 可能连发，合并成一次派发。
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            schedule_pass(&st).await;
+        }
+    });
+}
+
+/// 把一个 queued 任务真正起跑（spawn + 注册槽 + supervise）。
+async fn launch(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> {
+    let src = PathBuf::from(&job.source_path);
+    if !src.is_file() {
+        let msg = format!("source file missing: {}", src.display());
+        let mut j = job.clone();
+        j.status = "failed".to_string();
+        j.error = Some(msg.clone());
+        j.finished_at = Some(now_secs());
+        let _ = st.store.update_transcode_job(&j).await;
+        st.push_log(&format!("WARN transcode #{} launch: {msg}", job.id));
+        return Ok(()); // 任务已终态，调度继续
+    }
+    let ffmpeg = crate::routes::resolve_ffmpeg_executable(&st).await?;
+    let args = build_args(
+        &src,
+        Path::new(&job.output_path),
+        &job.params,
+    );
     let mut cmd = tokio::process::Command::new(&ffmpeg);
     cmd.args(&args)
         .stdin(std::process::Stdio::null())
@@ -480,44 +759,8 @@ pub async fn start(
         cmd.creation_flags(0x0800_0000);
     }
 
-    let id = next_id();
-    let command = format!(
-        "{} {}",
-        ffmpeg.to_string_lossy(),
-        args.join(" ")
-    );
-    // 产物标题：源标题为空时用文件名（否则会得到只有后缀的「（转换）」—— 实测踩到）。
-    let base_title = {
-        let t = item.title.trim();
-        if t.is_empty() {
-            stem.clone()
-        } else {
-            t.to_string()
-        }
-    };
-    let out_title = format!("{base_title}（转换）");
-    let job = TranscodeJob {
-        id,
-        item_id,
-        // 源标题为空时用文件名（否则队列行只剩一个 `#id`，认不出是哪条）。
-        source_title: base_title.clone(),
-        source_path: src.to_string_lossy().into_owned(),
-        output_path: out.to_string_lossy().into_owned(),
-        params: params.clone(),
-        status: "running".to_string(),
-        progress: 0.0,
-        out_time_sec: 0,
-        duration_sec: item.duration,
-        speed: None,
-        out_bytes: None,
-        new_item_id: None,
-        error: None,
-        created_at: now_secs(),
-        finished_at: None,
-        command,
-    };
-
     let mut child = cmd.spawn().map_err(|e| format!("spawn ffmpeg: {e}"))?;
+    let pid = child.id();
     let stdout = child
         .stdout
         .take()
@@ -528,6 +771,8 @@ pub async fn start(
         .ok_or_else(|| "ffmpeg stderr unavailable".to_string())?;
     let kill = Arc::new(tokio::sync::Mutex::new(Some(child)));
 
+    job.status = "running".to_string();
+    job.pid = pid.map(|p| p as i32);
     {
         let mut g = slots().lock().unwrap_or_else(|e| e.into_inner());
         g.push(Slot {
@@ -535,17 +780,72 @@ pub async fn start(
             kill: kill.clone(),
         });
     }
+    st.store
+        .update_transcode_job(&job)
+        .await
+        .map_err(|e| format!("persist running: {e}"))?;
 
     let st2 = st.clone();
-    let out2 = out.clone();
-    let dur = item.duration;
-    let title = out_title;
-    let item_id2 = item_id;
+    let out2 = PathBuf::from(&job.output_path);
+    let dur = job.duration_sec;
+    let id = job.id;
+    let item_id2 = job.item_id;
+    // 产物标题：入队时已定（`<源标题>（转换）`），launch 阶段从 command 语境重算会漂移，
+    // 直接用与 enqueue 同一条规则从源标题拼（enqueue 已保证非空）。
+    let title = format!("{}（转换）", job.source_title);
     tokio::spawn(async move {
         supervise(id, st2, stdout, stderr, kill, out2, dur, title, item_id2).await;
     });
+    Ok(())
+}
 
-    Ok(job)
+/// 失败/取消任务重试（BUG-759/P0）：仅 failed/canceled；重算产物名（不覆盖既有成品），
+/// 清空历史进度后重新入队。
+pub async fn retry(st: Arc<AppState>, id: i64) -> Result<TranscodeJob, String> {
+    let mut j = st
+        .store
+        .get_transcode_job(id)
+        .await
+        .map_err(|e| format!("load job: {e}"))?
+        .ok_or_else(|| "job not found".to_string())?;
+    if j.status != "failed" && j.status != "canceled" {
+        return Err("only failed/canceled jobs can be retried".to_string());
+    }
+    let out = PathBuf::from(&j.output_path);
+    let dir = out
+        .parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| "bad output path".to_string())?;
+    let stem = out
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output")
+        .to_string();
+    j.output_path = unique_output(&dir, &stem, &j.params.container).to_string_lossy().into_owned();
+    j.status = "queued".to_string();
+    j.progress = 0.0;
+    j.out_time_sec = 0;
+    j.speed = None;
+    j.out_bytes = None;
+    j.new_item_id = None;
+    j.error = None;
+    j.finished_at = None;
+    j.pid = None;
+    j.eta_sec = None;
+    st.store
+        .update_transcode_job(&j)
+        .await
+        .map_err(|e| format!("persist retry: {e}"))?;
+    sched_notify();
+    Ok(j)
+}
+
+/// 清掉全部已结束任务（done/failed/canceled），返回删除数。
+pub async fn clear_finished(st: &AppState) -> Result<u64, String> {
+    st.store
+        .clear_finished_transcode_jobs()
+        .await
+        .map_err(|e| format!("clear finished: {e}"))
 }
 
 /// 监视一个转码任务：读进度 → 等结束 → 成功注册条目 / 失败清理。
@@ -601,6 +901,11 @@ async fn supervise(
                 j.out_bytes = Some(b);
             }
         });
+        // BUG-759/P0：进度落库（每次进度块 ≈1/s，量级可接受）——
+        // daemon 重启后队列记录仍带最后进度，不再是「重启即蒸发」。
+        if let Some(j) = get(&st, id).await {
+            let _ = st.store.update_transcode_job(&j).await;
+        }
         block = ProgressBlock::default();
     }
 
@@ -612,7 +917,10 @@ async fn supervise(
         }
     };
     let tail = err_tail.await.unwrap_or_default();
-    let canceled = get(id).map(|j| j.status == "canceled").unwrap_or(false);
+    let canceled = get(&st, id)
+        .await
+        .map(|j| j.status == "canceled")
+        .unwrap_or(false);
 
     if status && !canceled {
         let size = tokio::fs::metadata(&out).await.ok().map(|m| m.len() as i64);
@@ -643,10 +951,15 @@ async fn supervise(
             j.finished_at = Some(now_secs());
             j.out_bytes = size;
             j.new_item_id = new_id;
+            j.pid = None;
             if let Some(d) = duration {
                 j.out_time_sec = d;
             }
         });
+        persist_final(&st, id).await;
+        remove_slot(id);
+        // 任务离开 running：踢调度器派下一个（成功/失败都放出了资源位）。
+        sched_notify();
         st.push_log(&format!(
             "transcode #{id}: item {item_id} -> {} (new item {:?})",
             out.display(),
@@ -668,8 +981,28 @@ async fn supervise(
             }
             j.error = Some(msg.clone());
             j.finished_at = Some(now_secs());
+            j.pid = None;
         });
+        persist_final(&st, id).await;
+        remove_slot(id);
+        // 任务离开 running：踢调度器派下一个。
+        sched_notify();
         st.push_log(&format!("transcode #{id}: item {item_id} stopped ({msg})"));
+    }
+}
+
+/// 终态后从进程注册表摘除（kill 句柄已无意义，留着只会让 `list` 的镜像覆盖越盖越多）。
+fn remove_slot(id: i64) {
+    let mut g = slots().lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|s| s.job.id != id);
+}
+
+/// 把内存镜像的当前态落库（终态一次性写入；失败仅记日志，不阻断状态机）。
+async fn persist_final(st: &AppState, id: i64) {
+    if let Some(j) = get(st, id).await {
+        if let Err(e) = st.store.update_transcode_job(&j).await {
+            st.push_log(&format!("WARN transcode #{id} persist failed: {e}"));
+        }
     }
 }
 
@@ -726,6 +1059,46 @@ mod tests {
 
     fn p() -> TranscodeParams {
         TranscodeParams::default()
+    }
+
+    /// ETA 推导（BUG-759/P0）：running + 有时长 + 速度可解析才给值。
+    #[test]
+    fn eta_derived_from_speed_and_remaining() {
+        let mut j = TranscodeJob {
+            id: 1,
+            item_id: 1,
+            source_title: "t".into(),
+            source_path: "a".into(),
+            output_path: "b".into(),
+            params: p(),
+            status: "running".into(),
+            progress: 0.5,
+            out_time_sec: 100,
+            duration_sec: Some(400),
+            speed: Some("2.0x".into()),
+            out_bytes: None,
+            new_item_id: None,
+            error: None,
+            created_at: 0,
+            finished_at: None,
+            command: String::new(),
+            pid: None,
+            eta_sec: None,
+        };
+        let j2 = with_eta(j.clone());
+        assert_eq!(j2.eta_sec, Some(150)); // (400-100)/2.0
+
+        // 终态不给 ETA（done/queued 都不该编数字）。
+        j.status = "done".into();
+        assert_eq!(with_eta(j.clone()).eta_sec, None);
+        // 速度解析不出 → None。
+        j.status = "running".into();
+        j.speed = Some("??".into());
+        assert_eq!(with_eta(j.clone()).eta_sec, None);
+        // 已超时长（负剩余）→ None。
+        j.speed = Some("1.0x".into());
+        j.out_time_sec = 500;
+        assert_eq!(with_eta(j).eta_sec, None);
     }
 
     /// 软件编码 + mp4 + 缩放的完整 argv：位置与取值都钉住。

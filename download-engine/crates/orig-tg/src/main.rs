@@ -219,6 +219,10 @@ async fn main() {
 
     let state = Arc::new(AppState::new(client, config.clone(), availability.clone(), mock, store));
 
+    // BUG-759/P0：转码调度器常驻 + 启动期孤儿回收（上一进程的 running 任务清算）。
+    // 必须在任何入队请求可到达之前就位——排在路由服务启动前的装配区。
+    orig_tg::transcode::init_scheduler(state.clone()).await;
+
     // 2026-10-21 用户裁定「内部文件不入治理」：库根搬进引擎工作区 `.orighub/`，
     // 下载根顶层只留用户内容 —— 这样成品扫描只需排 `.` 开头就是结构性正确，
     // 不再靠 `library`/`.orighub` 名字白名单兜底（白名单必漏）。

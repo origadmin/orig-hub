@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Star } from 'lucide-react'
+import { cn } from '../lib/utils'
 import { Button, TONE_VARIANT } from './ui/button'
 import { NativeSelect } from './ui/select'
 import { SelectAllButtons, SelectionBar } from './ui/selection-bar'
@@ -486,15 +488,22 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const wallQuery = view === 'series' ? search.trim() : ''
   const wallTagQuery = wallQuery.startsWith('#') ? wallQuery.slice(1).trim().toLowerCase() : ''
   const wallTextQuery = wallQuery.startsWith('#') ? '' : wallQuery.toLowerCase()
+  /* BUG-613：媒体库「收藏」筛选 —— 只留五角星标过的剧。
+     本地过滤（与 wallQuery 同策略：数据已在手，不必往返后端）；
+     `favorite` 是用户标记，老后端不下发时为 undefined ⇒ 过滤开着的严格等于 `=== true`。 */
+  const [favOnly, setFavOnly] = useState(false)
   const wallSeries = useMemo(() => {
-    if (!wallQuery) return series
+    let v = favOnly ? series.filter((s) => s.favorite === true) : series
+    if (!wallQuery) return v
     if (wallTagQuery) {
-      return series.filter((s) =>
+      v = v.filter((s) =>
         (s.tags ?? []).some((tag) => tag.name.toLowerCase().includes(wallTagQuery)),
       )
+    } else {
+      v = v.filter((s) => (s.title ?? '').toLowerCase().includes(wallTextQuery))
     }
-    return series.filter((s) => (s.title ?? '').toLowerCase().includes(wallTextQuery))
-  }, [series, wallQuery, wallTagQuery, wallTextQuery])
+    return v
+  }, [series, wallQuery, wallTagQuery, wallTextQuery, favOnly])
   const [sort, setSort] = useState<'recent' | 'oldest' | 'title' | 'duration' | 'size'>('recent')
   /* 左栏标签区（BUG-259）：默认收起 —— 只显示片数最多的 RAIL_TAG_LIMIT 个；
      展开后显示全部并出现过滤框。 */
@@ -1481,6 +1490,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   // ---------- 渲染 ----------
   const clearFilters = useCallback(() => {
     setActiveTagId(null)
+    setFavOnly(false)
     // BUG-400：搜索 state 在 store（标题栏叶子订阅 input、面板订阅 committed），
     // 清筛选必须走 store.clear() —— 两端一起空，不能只清一半。
     useFilesSearch.getState().clear()
@@ -1491,7 +1501,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   // 否则 series 视图会呈现「已过滤」的假象（显示「清除筛选」却没有过滤发生）。
   /* BUG-728：搜索对**所有**列表视图生效（items 走后端 `?q=`，series 走本地过滤），
      故空态里的「清除过滤」判据不再限定 items。 */
-  const filterActive = activeTagId !== null || search.trim() !== ''
+  const filterActive = activeTagId !== null || search.trim() !== '' || favOnly
 
   /**
    * 路径 → 稳定负 id（FNV-1a 取正后取负）。
@@ -2112,6 +2122,27 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
              * 勾选视口外/下方的卡片后向上浏览时就随内容滚出视野，动作不可达。
              * 现在浮在内容区底部（见下方 `series-selection-bar`）。
              */}
+            {/* BUG-613：媒体库「收藏」筛选入口 —— 剧集墙顶部一行切换 chip。
+                只在库里有已收藏剧集时显示（没有收藏时这颗 chip 永远筛出空墙，纯噪音）。 */}
+            {series.some((s) => s.favorite === true) ? (
+              <div className="mb-3 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="series-fav-filter"
+                  data-active={favOnly ? '1' : '0'}
+                  onClick={() => setFavOnly((v) => !v)}
+                  className={cn(
+                    'flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] transition-colors',
+                    favOnly
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-500'
+                      : 'border-border-subtle text-muted hover:text-fg',
+                  )}
+                >
+                  <Star className={cn('h-3 w-3', favOnly && 'fill-current')} aria-hidden="true" />
+                  {t('media.series.favoritesFilter')}
+                </button>
+              </div>
+            ) : null}
             {wallSeries.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 py-20">
                 {filterActive ? (

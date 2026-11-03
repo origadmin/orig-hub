@@ -1475,7 +1475,7 @@
   "media.episode.transcodeAttempts": "attempt {n}",
   "media.episode.transcodeExhausted": "Auto-retry stopped",
   "media.episode.transcodeRetryAt": "retry {time}",
-  "media.episode.statePlayable": "Ready to play",
+  "media.episode.statePlayable": "Cached",
   "media.episode.stateProcessing": "Processing",
   "media.episode.stateError": "Something is wrong",
   "media.episode.stateMissing": "Pending",
@@ -1509,5 +1509,11 @@
   "media.series.normalizeRenumber": "Renumber {n} episode(s) by their real numbers",
   "media.series.normalizeRenumberRow": "Episode {before} → {after}",
   "common.cancel": "Cancel",
-  "common.close": "Close"
+  "common.close": "Close",
+  "transcode.clearFinished": "Clear finished",
+  "transcode.retry": "Retry",
+  "transcode.eta": "{v} left",
+  "media.series.favorite": "Favorite",
+  "media.series.unfavorite": "Unfavorite",
+  "media.series.favoritesFilter": "Favorites"
 }

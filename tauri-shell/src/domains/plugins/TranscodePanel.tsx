@@ -13,11 +13,13 @@ import { listMediaItems, type MediaItem } from '../../api/media'
 import { fetchTgTools, type TgTools } from '../../api/tg'
 import {
   cancelTranscodeJob,
+  clearFinishedTranscodeJobs,
   createTranscodeJob,
   DEFAULT_TRANSCODE_PARAMS,
   deleteTranscodeJob,
   fetchTranscodeJobs,
   previewCommand,
+  retryTranscodeJob,
   TRANSCODE_PRESETS_PARAMS,
   TRANSCODE_SCALE_HEIGHTS,
   TRANSCODE_PRESETS,
@@ -198,6 +200,25 @@ export function TranscodePanel() {
       setActionError(e instanceof Error ? e.message : String(e))
     }
   }
+  /** BUG-759/P0：失败/取消任务重试（重新入队，调度器接手）。 */
+  const onRetry = async (id: number) => {
+    try {
+      await retryTranscodeJob(id)
+      setJobs(await fetchTranscodeJobs())
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    }
+  }
+  /** BUG-759/P0：清空全部已结束任务。 */
+  const onClearFinished = async () => {
+    try {
+      await clearFinishedTranscodeJobs()
+      setJobs((js) => js.filter((j) => j.status === 'queued' || j.status === 'running'))
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    }
+  }
+  const hasFinished = jobs.some((j) => j.status === 'done' || j.status === 'failed' || j.status === 'canceled')
 
   const visibleSources = useMemo(() => {
     const q = sourceQuery.trim().toLowerCase()
@@ -452,18 +473,32 @@ export function TranscodePanel() {
               {t('transcode.queue')}
               {jobs.length > 0 ? <span className="ml-1 text-muted">({jobs.length})</span> : null}
             </h3>
-            <Button
-              type="button"
-              size="sm"
-              variant={TONE_VARIANT.primary}
-              data-testid="transcode-pick-source"
-              disabled={!ready || starting}
-              onClick={() => void openPicker()}
-              className="shrink-0 gap-1"
-            >
-              <Film className="h-3.5 w-3.5" aria-hidden="true" />
-              {t('transcode.pickSource')}
-            </Button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {hasFinished ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={TONE_VARIANT.subtle}
+                  data-testid="transcode-clear-finished"
+                  onClick={() => void onClearFinished()}
+                  className="gap-1"
+                >
+                  {t('transcode.clearFinished')}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant={TONE_VARIANT.primary}
+                data-testid="transcode-pick-source"
+                disabled={!ready || starting}
+                onClick={() => void openPicker()}
+                className="shrink-0 gap-1"
+              >
+                <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('transcode.pickSource')}
+              </Button>
+            </div>
           </div>
 
           {actionError ? (
@@ -481,7 +516,9 @@ export function TranscodePanel() {
                 {t('transcode.queueEmpty')}
               </p>
             ) : (
-              jobs.map((j) => <JobRow key={j.id} job={j} onCancel={onCancel} onRemove={onRemove} />)
+              jobs.map((j) => (
+                <JobRow key={j.id} job={j} onCancel={onCancel} onRemove={onRemove} onRetry={onRetry} />
+              ))
             )}
           </div>
         </section>
@@ -612,9 +649,10 @@ function JobRow(props: {
   job: TranscodeJob
   onCancel: (id: number) => void
   onRemove: (id: number) => void
+  onRetry: (id: number) => void
 }) {
   const { t } = useTranslation()
-  const { job, onCancel, onRemove } = props
+  const { job, onCancel, onRemove, onRetry } = props
   const running = job.status === 'running' || job.status === 'queued'
   const pct = pctOf(job)
   const tone =
@@ -630,7 +668,7 @@ function JobRow(props: {
           {job.sourceTitle || `#${job.itemId}`}
         </span>
         <span className={cn('shrink-0 text-[10px]', tone)}>{t(`transcode.status.${job.status}`)}</span>
-        {running ? (
+        {job.status === 'running' ? (
           <button
             type="button"
             data-testid={`transcode-job-cancel-${job.id}`}
@@ -639,7 +677,18 @@ function JobRow(props: {
           >
             {t('common.cancel')}
           </button>
-        ) : (
+        ) : null}
+        {job.status === 'failed' || job.status === 'canceled' ? (
+          <button
+            type="button"
+            data-testid={`transcode-job-retry-${job.id}`}
+            onClick={() => onRetry(job.id)}
+            className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-accent"
+          >
+            {t('transcode.retry')}
+          </button>
+        ) : null}
+        {!running ? (
           <button
             type="button"
             data-testid={`transcode-job-remove-${job.id}`}
@@ -648,7 +697,7 @@ function JobRow(props: {
           >
             {t('transcode.remove')}
           </button>
-        )}
+        ) : null}
       </div>
       <Progress className="mt-1" value={pct} animated={running} tone={job.status === 'done' ? 'success' : 'accent'} />
       <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted">
@@ -661,6 +710,8 @@ function JobRow(props: {
           <span>{fmtDuration(job.outTimeSec)}</span>
         )}
         {job.speed ? <span>{t('transcode.speed', { v: job.speed })}</span> : null}
+        {/* BUG-759/P0：ETA（后端按 speed 推导；缺时长/速度时不编数字）。 */}
+        {job.etaSec ? <span>{t('transcode.eta', { v: fmtDuration(job.etaSec) })}</span> : null}
         {job.outBytes ? <span className="ml-auto">{fmtSize(job.outBytes)}</span> : null}
       </div>
       {job.status === 'done' && job.newItemId ? (
