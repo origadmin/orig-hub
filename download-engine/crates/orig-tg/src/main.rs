@@ -222,12 +222,20 @@ async fn main() {
     // BUG-772：启动期清理上一进程残留的下载锁（`cache-*.lock`）。单实例 ⇒ 此刻
     // 不可能存在合法持有者；残留锁会拦死断点续传 24h（「中断下载无法恢复」）。
     // 必须在任何下载请求可到达之前执行 —— 排在路由服务启动前的装配区。
+    //
+    // BUG-772 复报（2026-11-04）：首轮清理读的是 `config.download_dir` —— 那是
+    // **env/平台默认**两档，永远不读 DB。而下载根的真实解析链（与运行时同源）
+    // 是 `Store::download_root()`：env → app_setting `download_dir` → 内容根，
+    // 用户的 `D:/OrigDown` 存在 app_setting 里 ⇒ 首轮清理一直在清一个不存在的
+    // 目录，真锁原地活着（实测 6 把 00:34/00:56 的锁穿越了整个「修复」）。
+    // 教训与 BUG-420 同型：**碰字节前先按库侧解析链拿根，不许用 Boot 配置直拼**。
     {
-        let removed = orig_tg::blob::cleanup_download_locks(&config.download_dir);
+        let dl_root = state.store.download_root().await;
+        let removed = orig_tg::blob::cleanup_download_locks(&dl_root);
         if removed > 0 {
             eprintln!(
                 "[tg][boot] removed {removed} stale download lock(s) from {} (BUG-772)",
-                config.download_dir.display()
+                dl_root.display()
             );
         }
         stage("download locks cleaned");
