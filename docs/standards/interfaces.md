@@ -189,6 +189,23 @@ daemon → 插件：请求捕获（pull）——按注册表路由，禁止按�
 BUG-520 地基 → 类型模型+注册表泛化 → ffmpeg binary 型接入 → TG 消硬编码回归验证 →
 script/library 已拍板待真实用例）。
 
+### 1.8 新域落地强制清单（不可违反 · 实现前必过）
+
+> 立项（用户 2026-11-03，入 BUG-764）：「现在都是乱写的，不遵守规则，每次实现都违反，需要绝对避免。」
+> 根因是新域都从零手写、不先对齐本文件 §1.6/§1.7 与 `data-refresh.md` §4.6。本清单是**实现前门禁**：
+> 任一未满足即视为违规，登记 BUG，不得动手写代码。
+
+1. 已在 `PLUGINS` 注册 `{id,label,kind,provides}`，不写任何插件名硬编码键（§1.1）。
+2. 数据供给只走 §1.6：daemon 按注册表 pull 路由，或插件 push 差分进 activity；**不得新增轮询端点**
+   （`data-refresh.md` §4.6「前端零新端点」）。
+3. 任务行经 `activity.rows` 内联差分到达前端 store，**前端读 store 渲染，零新增请求**
+   （`data-refresh.md` §0.1/§0.2/§4.6）。
+4. 渲染复用统一 `ActivityTask` 行模板（按 `kind` 区分），**不得为插件新建独立行卡/面板**
+   （转码 `TranscodePanel` 自建行卡 = 违规样本，BUG-764）。
+5. 队列/并发由 daemon 统一编排（binary 型插件不自管队列，§1.7.1）；控制动作经 daemon 代理
+   （`/api/downloads/:id?action=` 或 `/api/plugin/control`），前端不得直连插件端口（§0/§1.6）。
+6. 确须轮询时仅作 SSE 不可用兜底，且遵守 §0.4 三律 + 5s 上限 + 单一轮询源。
+
 ---
 
 ## 2. TG 插件接口（`orig-tg` `/api/tg/*`）

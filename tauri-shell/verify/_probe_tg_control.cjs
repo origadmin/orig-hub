@@ -100,7 +100,7 @@ async function main() {
   }
   const dom = await page.evaluate(() => {
     const root = document.querySelector('[data-testid="tg-panel-root"]')
-    return { imgs: root ? root.querySelectorAll('img').length : 0, tiles: root ? root.querySelectorAll('[data-testid="tg-photo-preview"],[data-testid^="tg-album-tile-"]').length : 0 }
+    return { imgs: root ? root.querySelectorAll('img').length : 0, tiles: root ? root.querySelectorAll('[data-testid="tg-thumb"][data-thumb-type="photo"],[data-testid^="tg-album-tile-"]').length : 0 }
   })
   console.log(`[control 30s] /api=${win.length}  DOM ${JSON.stringify(dom)}`)
   console.log('[by method]', JSON.stringify(byMethod))

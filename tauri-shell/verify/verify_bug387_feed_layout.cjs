@@ -65,7 +65,7 @@ async function main() {
       for (const b of document.querySelectorAll('[data-message-key]')) {
         const card = b.querySelector('.rounded-2xl') || b
         const img = card.querySelector('img')
-        const mediaBtn = card.querySelector('[data-testid="tg-photo-preview"], [data-testid^="tg-video"], img')
+        const mediaBtn = card.querySelector('[data-testid="tg-thumb"][data-thumb-type="photo"], [data-testid="tg-thumb"][data-thumb-type="video"], img')
         const el2 = img || mediaBtn
         if (!el2) continue
         const r = el2.getBoundingClientRect()

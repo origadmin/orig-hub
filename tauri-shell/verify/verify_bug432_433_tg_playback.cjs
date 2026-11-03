@@ -130,7 +130,7 @@ async function main() {
 
     // ---------- BUG-432 ----------
     const target = await page.evaluate(() => {
-      const blocks = [...document.querySelectorAll('[data-testid="tg-video-block"]')]
+      const blocks = [...document.querySelectorAll('[data-testid="tg-thumb"][data-thumb-type="video"]')]
       const hit = blocks.find((b) => b.getAttribute('data-downloaded') === 'false')
       if (!hit) return null
       const r = hit.getBoundingClientRect()
@@ -160,7 +160,7 @@ async function main() {
         `state=${target.state} hasVideo=${target.hasVideo}`,
       )
       await page.evaluate((i) => {
-        const blocks = [...document.querySelectorAll('[data-testid="tg-video-block"]')]
+        const blocks = [...document.querySelectorAll('[data-testid="tg-thumb"][data-thumb-type="video"]')]
         blocks[i]?.click()
       }, target.idx)
       // 有界等待：在线流要先连上（实测 1~3s），不用固定 sleep 当「等它发生」
@@ -168,7 +168,7 @@ async function main() {
       const deadline = Date.now() + 15000
       while (Date.now() < deadline) {
         after = await page.evaluate((i) => {
-          const blocks = [...document.querySelectorAll('[data-testid="tg-video-block"]')]
+          const blocks = [...document.querySelectorAll('[data-testid="tg-thumb"][data-thumb-type="video"]')]
           const b = blocks[i]
           const v = b ? b.querySelector('video') : null
           return b

@@ -3,7 +3,8 @@
 - 日期：2026-11-03
 - 性质：**可实现标准文档**（接口契约 + 模块归属 + 调度模型 + UI 信息架构 + 样式标准）
 - 输入：`docs/design/transcode-jobs-boundary-review-2026-11-03.md`（边界复核）、
-  BUG-756…761、`docs/standards/style.md` / `page-structure-standard.md` / `module.md`
+  BUG-756…763、`docs/standards/data-refresh.md`（A/B 刷新裁定，绑定约束）、
+  `docs/standards/style.md` / `page-structure-standard.md` / `module.md`
 - 用户裁定（2026-11-03）：① 体积预估 = **采样试编码**（A 案）；
   ② 硬解 = **默认继承设置 + 面板可覆写**；③ 并发 = **希望并行，资源充足时自动推测**。
 
@@ -45,23 +46,43 @@
 ### 1.4 命名收敛（R4）
 - 播放代理自愈 → 移出 `transcode` 词：迁往 `/api/media/stream/transcode/repair`
   命名空间（播放链路）。
-- 格式转换作业 → 保留 `/api/media/transcode/jobs` 族。
+- 格式转换作业的控制端点（建/取消/重试/清队）**必须走插件控制代理**（`/api/downloads/:id?action=` 或 `/api/plugin/control`，§1.6），不得另立 orig-tg 自有 `/api/media/transcode/jobs` 族（BUG-764）。
 - 规范：**一个路径段只承载一个概念**，`transcode` 在 `/stream/` 前缀下只指播放代理。
+
+### 1.5 绑定约束：插件路径 + 共享行渲染（不可违反，BUG-764）
+
+- 格式转换是 `binary` 型插件（已在 `PLUGINS` 注册 `id:"ffmpeg"`，`routes.rs:1214`），**必须走 §1.6 插件路径**：
+  队列/并发由 **daemon 统一编排**，转码任务行经 `activity.rows` 内联差分推到前端 store，
+  前端用统一 `ActivityTask` 行模板（`kind:"ffmpeg"`）渲染。
+- 禁止（当前实现全部命中，即 BUG-764 实证）：
+  ① 在 orig-tg 另立 `/api/media/transcode/jobs` + `/queue` 轮询端点（`data-refresh.md` §4.6「前端零新端点」）；
+  ② `TranscodePanel` 自建行卡（应复用下载行模板 `IngestGroupRow`/`useIngestGroups`）；
+  ③ orig-tg 内 `Mutex<Vec<Slot>>` 自管队列（队列归 daemon，§1.7.1）。
+- 即使逻辑暂寄 orig-tg，数据面也必须经统一 `activity.rows` 出境；落地前必须先补 M-P2 地基：
+  daemon 侧把 ffmpeg 转码行接入 `activity`（pull `GET /api/plugin/tasks` 聚合 或 转码管理器 push 差分），
+  否则前端无第二通路、只能退化轮询（即 BUG-763 根因）。
 
 ---
 
 ## 2. 接口契约（一动词一端点；非法/空 422）
 
+> **绑定约束（覆盖本表，优先级高于下方各行）**：全域数据刷新裁定
+> `docs/standards/data-refresh.md`（2026-10-29 ruling，判定钉死）。转码任务行属**离散事件型**，
+> **经 SSE `activity` B 通道推送、前端读 store，不得新增轮询端点**（§4.6「前端零新端点」）；
+> 配置类（`queue`）**进入域单次拉取 + 用户动作后刷新一次**，禁止 `setInterval` 轮询
+> （§0.1/§0.4，频率上限 5s）。下列 GET 行的「读」语义一律改为「SSE 推送 / 单次拉取」，
+> 不再作为轮询源。违反即回归，登记 BUG-763。
+
 | 端点 | 动词 | 语义 | 变化 |
 |---|---|---|---|
-| `GET /api/media/transcode/jobs` | 读 | 列任务（含历史，持久化） | 持久化后重启存活 |
+| `GET /api/media/transcode/jobs`（**撤销轮询端点**） | — | 任务行经 SSE `activity` 推送（data-refresh §4.6，BUG-763），前端读 store，**零新端点** | 持久化后重启存活 |
 | `POST /api/media/transcode/jobs` | 建 | 校验 → **入队（queued）**，不立即 spawn | 调度器负责起跑 |
 | `POST /api/media/transcode/jobs/:id/cancel` | 取消 | queued 直接终态；running 杀进程+清半成品 | 不变 |
 | `DELETE /api/media/transcode/jobs/:id` | 删 | 清已结束任务 | 不变 |
 | `POST /api/media/transcode/jobs/:id/retry` | 重试 | 仅 failed/canceled 可重试，复用参数快照 | **新增** |
 | `POST /api/media/transcode/jobs/clear-finished` | 清 | 删除全部 done/failed/canceled 记录 | **新增** |
 | `POST /api/media/transcode/estimate` | 推 | 采样试编码 → 预估体积/码率（§4） | **新增** |
-| `PATCH /api/media/transcode/queue` | 配 | `{ concurrency: "auto" \| n }`（1..=4） | **新增** |
+| `PATCH /api/media/transcode/queue` | 配 | `{ concurrency: "auto" \| n }`（1..=4）；其读端 `GET /queue` 仅**进入域单次拉取 / PATCH 后刷新**（data-refresh §0.1/§0.4，BUG-763），禁止轮询 | **新增** |
 
 - 任务状态机：`queued → running → done | failed | canceled`，**queued 由调度器兑现**。
 - `TranscodeJob` 增字段：`eta_sec`（调度器按 speed 推导）、`estimated_bytes`
@@ -143,3 +164,8 @@
 
 - 依据规则：新断言验牙（装回旧实现必败）；UI 改动 CDP 真实截图自看；
   verify 脚本入 MANIFEST；引擎改动 `sync-sidecars.sh` + 先停栈再 build release。
+
+- **BUG-763（2026-11-03）**：P0/P1 落地的 `GET /jobs` + `GET /queue` 轮询端点违反
+  `data-refresh.md` §0.1/§0.4/§4.6，须按本档 §2 绑定约束归位——即时止血：撤 `TranscodePanel`
+  的 `setInterval`（每 1.5s 同拍打两请求）；根因归位：转码任务行经 SSE `activity` B 通道推送
+  （orig-tg → daemon → `rows`），前端读 store，**撤销两个轮询端点**（保留 POST/PATCH/DELETE 动作端点）。

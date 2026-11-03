@@ -293,7 +293,7 @@ const SCAN_FN = () => {
 /** 滚动消息流容器到顶部，触发「加载更早」一页。 */
 const SCROLL_TOP_FN = () => {
   const el = [...document.querySelectorAll('div.overflow-y-auto')].find(
-    (d) => d.querySelector('[data-testid="album-grid"]') || d.querySelector('[data-testid="tg-photo-preview"]'),
+    (d) => d.querySelector('[data-testid="album-grid"]') || d.querySelector('[data-testid="tg-thumb"][data-thumb-type="photo"]'),
   )
   if (!el) return false
   el.scrollTop = 0

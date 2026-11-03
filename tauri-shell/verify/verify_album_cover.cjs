@@ -240,7 +240,7 @@ async function main() {
     )
 
     // ── A6 折叠态点击 = 「展开这一组」，不是「打开大图」
-    // ★ 旧写法数 `[data-testid="tg-photo-preview"]` —— 那是**单图气泡的缩略图按钮**
+    // ★ 旧写法数 `[data-testid="tg-thumb"][data-thumb-type="photo"]` —— 那是**单图气泡的缩略图按钮**
     //   （`PhotoBlock` 里，每条图片消息一个），点之前就有十几个 ⇒ 恒真、恒假都测不出。
     //   改成测可观测的落点：展开的是**被点的那一组**（grid 内含有该组封面的
     //   messageId），且消息流仍在屏（没有被跳到播放器/别的视图）。

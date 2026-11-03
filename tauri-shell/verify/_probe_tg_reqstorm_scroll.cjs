@@ -56,7 +56,7 @@ async function main() {
       await page.evaluate(() => {
         const root = document.querySelector('[data-testid="tg-panel-root"]')
         const el = [...root.querySelectorAll('div')].find(
-          (d) => d.scrollHeight > d.clientHeight + 50 && d.querySelector('[data-testid="tg-photo-preview"],[data-testid^="tg-album-tile-"]'),
+          (d) => d.scrollHeight > d.clientHeight + 50 && d.querySelector('[data-testid="tg-thumb"][data-thumb-type="photo"],[data-testid^="tg-album-tile-"]'),
         )
         if (el) el.scrollTop = 0
       })
@@ -64,7 +64,7 @@ async function main() {
       const pageApi = records.slice(m).filter((r) => isTgApi(r.url))
       const dom = await page.evaluate(() => {
         const root = document.querySelector('[data-testid="tg-panel-root"]')
-        return { imgs: root ? root.querySelectorAll('img').length : 0, bubbles: root ? root.querySelectorAll('[data-testid="tg-photo-preview"],[data-testid^="tg-album-tile-"]').length : 0 }
+        return { imgs: root ? root.querySelectorAll('img').length : 0, bubbles: root ? root.querySelectorAll('[data-testid="tg-thumb"][data-thumb-type="photo"],[data-testid^="tg-album-tile-"]').length : 0 }
       })
       console.log(`[scroll ${i + 1}] 本页新增 /api=${pageApi.length}  DOM imgs=${dom.imgs} tiles/photos=${dom.bubbles}  ${JSON.stringify(famCounts(pageApi))}`)
     }

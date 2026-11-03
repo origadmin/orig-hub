@@ -181,7 +181,7 @@ async function main() {
       const imgs = root ? [...root.querySelectorAll('img')] : []
       const thumbs = imgs.map((i) => i.getAttribute('src') || '').filter((s) => s.includes('/api/tg/thumb/'))
       const tiles = root ? root.querySelectorAll('[data-testid^="tg-album-tile-"]').length : 0
-      const photos = root ? root.querySelectorAll('[data-testid="tg-photo-preview"]').length : 0
+      const photos = root ? root.querySelectorAll('[data-testid="tg-thumb"][data-thumb-type="photo"]').length : 0
       return { imgCount: imgs.length, thumbImgs: thumbs.length, albumTiles: tiles, photoPreviews: photos }
     })
     console.log('[dom]', JSON.stringify(dom))

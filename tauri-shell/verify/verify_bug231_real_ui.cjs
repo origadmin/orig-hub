@@ -3,7 +3,7 @@
  * BUG-231 真实 UI 验收：驱动真实点击链，证明播放器标题 = 内容标题（caption），
  * 绝不是频道名（如「西瓜短剧(AI短剧)」「每日沙雕墙」）。
  * 两个修复点各用一条独立会话的真实路径覆盖：
- *   A. openPlayable（频道消息流 photo 预览 tg-photo-preview / 相册 tile）
+ *   A. openPlayable（频道消息流 photo 预览 tg-thumb(data-thumb-type=photo) / 相册 tile）
  *   B. onGlobalHitPreview（全局搜索命中展开后的 tg-hit-play）
  * 断言：viewer 打开，标题非频道名且非空。
  */
@@ -52,17 +52,17 @@ async function main() {
     for (let i = 0; i < 10 && !target; i++) {
       await delay(1500)
       target = await page.evaluate(() => {
-        const t = document.querySelector('[data-testid="tg-photo-preview"]')
+        const t = document.querySelector('[data-testid="tg-thumb"][data-thumb-type="photo"]')
         if (t) return 'photo'
         const tile = document.querySelector('[data-testid^="tg-album-tile-"]')
         if (tile) return 'album'
         return null
       })
     }
-    if (!target) throw new Error('feed 内无 tg-photo-preview / 相册 tile')
+    if (!target) throw new Error('feed 内无 tg-thumb(photo) / 相册 tile')
     await page.evaluate((t) => {
       const el = t === 'photo'
-        ? document.querySelector('[data-testid="tg-photo-preview"]')
+        ? document.querySelector('[data-testid="tg-thumb"][data-thumb-type="photo"]')
         : document.querySelector('[data-testid^="tg-album-tile-"]')
       el.click()
     }, target)
