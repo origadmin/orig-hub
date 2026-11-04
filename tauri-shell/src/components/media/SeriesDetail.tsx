@@ -226,13 +226,18 @@ const POSTER_OVERLAY_VIS =
   'opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto'
 
 /**
- * BUG-797：两颗「换图」贴片共用同一形态原语，消除
- * `series-cover-pick`（旧的全宽直角黑条）与 `episode-poster-pick` 的样式分叉。
- * 基准取 BUG-782 已裁定的「内缩 4px + 自带圆角」—— 全宽直角黑条会吃掉框下圆角，
- * 用户本次「更换主图更契合样式」即指这类贴片应归到同一形态。
+ * BUG-797（用户 2026-11-04 拍板）：两颗「换图」贴片共用同一形态原语，
+ * 基准 = **`series-cover-pick`（文案「更换主图」）的全宽直角黑条**：
+ * `inset-x-0 bottom-0 h-8`、无圆角、`bg-black/55` + `backdrop-blur-sm`。
+ * 用户原话「797 是更换主图的样式,不是更换本集主图的样式」⇒ 以封面那颗为准，
+ * **不以** `episode-poster-pick`（内缩 4px + 圆角 + h-7）为准。
+ *
+ * 这条 supersede BUG-782 的「底条必须内缩圆角」裁定：预览框自身已带
+ * `overflow-hidden rounded-lg`，全宽贴片由**容器裁切**成圆角，不再靠按钮自己
+ * 内缩避角 —— 形态归一归按钮，避角归容器，两者不再绑在同一组 class 上。
  */
 const POSTER_PICK_BTN_CLASS =
-  `absolute inset-x-1 bottom-1 flex h-7 items-center justify-center gap-1 rounded bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70 ${POSTER_OVERLAY_VIS}`
+  `absolute inset-x-0 bottom-0 flex h-8 items-center justify-center gap-1 bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70 ${POSTER_OVERLAY_VIS}`
 
 /**
  * 本集介绍（右栏）折叠阈值：比剧集介绍宽一档 —— 右栏是阅读位，一屏能读 3 行左右
@@ -1828,7 +1833,8 @@ export function SeriesDetail(props: {
                 挤在 `series-actions` 一行里，读者无法从位置上判断它改的是哪张图。
 
                 形态（BUG-797/798 更新）：与「更换本集主图」共用 `POSTER_PICK_BTN_CLASS`
-                —— 内缩 + 圆角，默认隐藏、光标进入图 / 键盘聚焦才显形。
+                —— 以本颗「更换主图」的全宽直角黑条为基准（用户 2026-11-04 拍板），
+                默认隐藏、光标进入图 / 键盘聚焦才显形。
                 BUG-328 的「常驻」旧裁定由用户 2026-11-04 新裁定 supersede。
               */}
               <button
@@ -2977,10 +2983,11 @@ export function SeriesDetail(props: {
                   <button
                     type="button"
                     onClick={() => openPicker('episode', cur.id)}
-                    /* ★ BUG-782：原先是 `inset-x-0 bottom-0` 的全宽直角黑条 —— 它把框的
-                       下圆角整段吃掉，框底看起来是方的（用户：「底部圆角有问题,可能是
-                       背景色」）。现在内缩 4px 并自带圆角（与右上角「清除主图」同一形态），
-                       框的四个圆角全部可见。 */
+                    /* ★ BUG-797（用户 2026-11-04 拍板）：基准改为封面那颗「更换主图」
+                       的全宽直角黑条（`inset-x-0 bottom-0 h-8`、无圆角）。
+                       BUG-782 曾把本颗改成内缩 4px + 自带圆角来避框角，该裁定由本次
+                       新裁定 supersede：框自带 `overflow-hidden rounded-lg`，
+                       避角归容器裁切，形态归一归按钮，两件事不再互相牵制。 */
                     className={POSTER_PICK_BTN_CLASS}
                     title={t('media.episode.pickPosterHint')}
                     aria-label={t('media.episode.pickPoster')}

@@ -10,7 +10,10 @@
  *   C1  应用挂载，进媒体库 → 剧集 958（竖版素材）
  *   C2  ★ 框定尺：宽高比 ≈ 9/16，宽 ≤ 170px，高 ∈ [290,310]
  *   C3  ★ 框底部两角是**圆角**：沿底边内缩 2px 的点不在框上（被圆角裁掉）
- *   C4  ★ 底部「更换本集主图」不再压住圆角：按钮四边相对框内缩 ≥ 3px，且自带圆角
+ *   C4  ★ 底部贴片 = 用户 2026-11-04 拍板的「更换主图」基准：全宽直角贴底
+ *          （insetLeft/insetBottom ≈ 0、radius=0）。**避角不再靠按钮内缩**：
+ *          框本身 `overflow-hidden rounded-lg`，由 C3 的角点采样证明圆角仍在
+ *          （C3 与 C4 同时成立才算过 ⇒ 全宽贴片吃掉圆角会立刻红，非恒绿）。
  *   C5  ★ 换到横版剧集 1019（1920×1080）⇒ 框 rect 与 C2 完全一致（±1px），
  *          即框不随素材方向变；素材由 object-contain 居中（C6）
  *   C6  横版素材的 img 计算样式 objectFit === 'contain'（居中且不裁切）
@@ -125,9 +128,13 @@ function readFrame(page) {
       p ? `w=${p.w} h=${p.h} aspect=${pAspect.toFixed(3)}` : 'null',
     )
     check('C3 bottom corners are rounded (corner point outside frame)', !!p && p.selfHit === false, p ? `hit=${JSON.stringify(p.cornerHit)}` : '')
+    // BUG-797（用户 2026-11-04 拍板）supersede BUG-782 的「内缩圆角」：
+    // 两颗换图贴片统一为封面「更换主图」的全宽直角黑条。避角交给框的
+    // overflow-hidden，由 C3 的角点采样继续兜底；本条只锁死基准形态。
     check(
-      'C4 pick-poster bar inset from frame edges (corners not covered)',
-      !!p?.btn && p.btn.insetLeft >= 3 && p.btn.insetBottom >= 3 && parseFloat(p.btn.radius) > 0,
+      'C4 pick-poster bar = cover baseline (full-width square, corners clipped by frame)',
+      !!p?.btn && Math.abs(p.btn.insetLeft) <= 1 && Math.abs(p.btn.insetBottom) <= 1 &&
+        parseFloat(p.btn.radius) === 0,
       p?.btn ? JSON.stringify(p.btn) : 'null',
     )
 

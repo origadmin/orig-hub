@@ -17,6 +17,7 @@ Exit: 0 = PASS（产物新鲜）；1 = FAIL（列陈旧产物与领先它的最�
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -64,9 +65,25 @@ def fmt(ts: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
 
 
+def boundary_gate() -> int:
+    """BUG-803：交付链同时守住模块边界 —— 新增越权路由/spawn 一律阻断。"""
+    r = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "check-module-boundary.py")],
+        capture_output=True, text=True,
+    )
+    print(r.stdout.strip())
+    if r.stderr.strip():
+        print(r.stderr.strip())
+    if r.returncode != 0:
+        print("FAIL check-delivery: 模块边界门禁未通过")
+        return 1
+    return 0
+
+
 def main() -> int:
     failures = 0
     missing = 0
+    failures += boundary_gate()
     for artifact, roots, patterns in CHECKS:
         art = REPO / artifact
         if not art.is_file():

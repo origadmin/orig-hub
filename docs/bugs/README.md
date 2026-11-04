@@ -819,10 +819,15 @@
 | BUG-794 | 设置页违规显示状态；「下载引擎 / TG 入库」分列违反统一下载管理 | fixed | shell |
 | BUG-795 | 视频之间多次切换（含待优化）后所有视频无法播放（BUG-789 复发升级） | fixed | shell |
 | BUG-796 | 加载提示「加载+文字+文字」：多余小字违反明确需求的强制禁止项 | fixed | shell |
-| BUG-797 | 「更换本集主图」与「更换主图」两颗按钮样式不一致（统一基准待拍板） | open | shell |
+| BUG-797 | 「更换本集主图」与「更换主图」两颗按钮样式不一致（基准＝「更换主图」全宽黑条） | fixed | shell |
 | BUG-798 | 两颗「更换主图」按钮改为光标进入图才显示（默认不显示） | fixed | shell |
 | BUG-799 | 无播放时后台 ffmpeg 脱管、野线程爆炸，杀掉后自动再启动（系统卡死，止血） | fixed | engine |
 | BUG-800 | 媒体库详情页固定宽度居中，窗口改变时不适配（其余模块均 100% 宽度） | fixed | shell |
 | BUG-801 | 支持第三方 resolver 插件安装 / 制定 OrigHub 自己的插件标准 | open | engine+shell |
-| BUG-802 | 界面/引擎构建号不一致的口径错位（编译期烙印被误读为契约不一致，非插件位置问题） | open | shell+engine |
+| BUG-802 | 界面/引擎构建号不一致的口径错位（编译期烙印被误读为契约不一致，非插件位置问题） | fixed | shell+engine |
 | BUG-803 | 职责越权：媒体库与 ffmpeg 挂在 TG 插件进程下，结构性剥离落地触发器 | open | engine |
+| BUG-804 | 定策项不得只给编号：引用即自带材料（规则违反） | fixed | docs |
+| BUG-805 | 剥离批次 1：媒体库 store 与 /api/media/* 路由归属迁出 orig-tg | open | engine |
+| BUG-806 | GitHub 加速能力：provides=["resolver"] 扩展点（承接 BUG-801 裁定 ②） | open | engine |
+| BUG-807 | 剥离批次 2：ffmpeg 所有权归 daemon 媒体服务 + 前端 apiBase / TgPanel 收口 | open | engine+shell |
+| BUG-808 | 插件标准 P1/P2 实现批次：plugins.toml + .ohplug install/uninstall | open | engine+shell |

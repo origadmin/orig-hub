@@ -4,6 +4,7 @@ import type {
   DownloadStatusValue,
   NetworkInterface,
 } from '../types'
+import { tgBase } from './tg'
 
 /** orig-daemon 起始端口（与 Rust 侧 DAEMON_PORT 一致；仅作**初值**） */
 export const DAEMON_PORT = 19786
@@ -644,9 +645,61 @@ export function restartPlugin(
   })
 }
 
-/** GET /health */
-export function health(): Promise<{ status: string }> {
-  return request('/health')
+/**
+ * GET /health。
+ *
+ * BUG-802：`build` 是**引擎二进制**在编译期由 `orig-daemon/build.rs` 烙进去的 HEAD，
+ * 不是「界面源码提交」。dev 栈的界面跑在 vite 实时源码上，两者并列比较推不出契约一致
+ * 与否；一致性的真凭据是下面的 `contractProbe()`。
+ */
+export type EngineHealth = {
+  status: string
+  build?: string | null
+  version?: string | null
+  startedAt?: number | null
+}
+export function health(): Promise<EngineHealth> {
+  return request<EngineHealth>('/health')
+}
+
+/**
+ * BUG-802：**契约对账唯一真源** —— 回答「界面需要的端点在不在」，而不是两个 hash
+ * 相不相等。端点清单由前端自己声明（新增界面能力时同步加一行），逐个真发 GET；
+ * 缺哪个就直出哪个端点名，用户不用从两个编译烙印里猜契约坏没坏。
+ *
+ * 为什么包含 TG 侧的 `/api/media/series`：媒体库端点当前仍注册在 orig-tg
+ * （BUG-803 剥离批次 1 会迁进 daemon），它是界面真实依赖，必须一起对账。
+ */
+export type ContractProbe = {
+  ok: boolean
+  missing: string[]
+  checked: string[]
+}
+
+const CONTRACT_ENDPOINTS: Array<{ label: string; url: () => string }> = [
+  { label: '/api/config', url: () => `${daemonBase()}/api/config` },
+  { label: '/api/downloads', url: () => `${daemonBase()}/api/downloads` },
+  { label: '/api/activity', url: () => `${daemonBase()}/api/activity` },
+  { label: '/api/files', url: () => `${daemonBase()}/api/files` },
+  { label: '/api/media/series', url: () => `${tgBase()}/api/media/series` },
+]
+
+export async function contractProbe(): Promise<ContractProbe> {
+  const results = await Promise.all(
+    CONTRACT_ENDPOINTS.map(async (e) => {
+      try {
+        const r = await fetch(e.url(), { signal: AbortSignal.timeout(4000) })
+        return { label: e.label, ok: r.ok }
+      } catch {
+        return { label: e.label, ok: false }
+      }
+    }),
+  )
+  return {
+    ok: results.every((r) => r.ok),
+    missing: results.filter((r) => !r.ok).map((r) => r.label),
+    checked: results.map((r) => r.label),
+  }
 }
 
 /**

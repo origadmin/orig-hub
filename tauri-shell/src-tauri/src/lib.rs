@@ -546,8 +546,12 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
 /// **已经在跑的那一份**。它可能是上一版编的、可能早于磁盘上的 exe —— 此时界面
 /// 按新契约调用只会得到一堆看不懂的错误，而界面上没有任何东西提示「引擎是旧的」。
 /// 于是把三件事一次说清：
-/// - `build` / `shellBuild` / `buildMatch`：跑着的引擎 vs 外壳，是不是同一份提交
-///   （任一侧 `unknown` ⇒ `buildMatch=null`「不可判定」，不当成不一致）；
+/// - `build` / `shellBuild` / `buildMatch`：**引擎 exe 烙印** vs **壳 exe 烙印**是不是
+///   同一份提交（任一侧 `unknown` ⇒ `buildMatch=null`「不可判定」，不当成不一致）。
+///   BUG-802：两处 `build.rs` 各自在编译期烙 HEAD，`cp`/`sync-sidecars.sh` 不会改写二进制
+///   内部字符串；烙印相等**推不出**契约一致，不相等也**推不出**契约不一致，且 dev 栈的
+///   UI 是 vite 实时源码，不是壳 exe 里的打包资源。契约一致性由前端
+///   `src/api/daemon.ts::contractProbe()` 逐端点对账，不在这里判定；
 /// - `exeMtime` / `startedAt` / `stale`：进程启动时刻是否早于 exe 的修改时刻
 ///   —— 早于就说明磁盘上已经换成新编译的二进制，而正在跑的还是旧的。
 ///   这条判据与 git 无关，未提交的本地重编译也能抓到；

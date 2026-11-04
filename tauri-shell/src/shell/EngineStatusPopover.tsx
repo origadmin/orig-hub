@@ -1,9 +1,11 @@
 import { memo, useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '../components/ui/button'
-import { getConfig, health } from '../api/daemon'
-import type { DaemonPlugin } from '../api/daemon'
+import { contractProbe, getConfig, health } from '../api/daemon'
+import type { ContractProbe, DaemonPlugin } from '../api/daemon'
+import { daemonStatus } from '../api/tauri'
 import { useTranslation } from '../i18n'
+import { isTauri } from '../lib/env'
 import { cn } from '../lib/utils'
 
 /**
@@ -68,12 +70,28 @@ export const EngineStatusPopover = memo(function EngineStatusPopover(props: {
   const [plugins, setPlugins] = useState<DaemonPlugin[] | null>(null)
   const [daemonOk, setDaemonOk] = useState<boolean | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  // BUG-802：契约对账 + 三类标识。状态监控的家仍是底栏（BUG-794 不禁底栏、只禁设置页）。
+  const [contract, setContract] = useState<ContractProbe | null>(null)
+  const [engineBuild, setEngineBuild] = useState<string | null>(null)
+  const [shellBuild, setShellBuild] = useState<string | null>(null)
 
   const load = () => {
     setErr(null)
     void health()
-      .then((r) => setDaemonOk(r.status === 'ok'))
+      .then((r) => {
+        setDaemonOk(r.status === 'ok')
+        setEngineBuild(r.build || null)
+      })
       .catch(() => setDaemonOk(false))
+    void contractProbe()
+      .then(setContract)
+      .catch(() => setContract({ ok: false, missing: ['/api/config'], checked: [] }))
+    // 壳 exe 烙印只有 Tauri 宿主拿得到；dev 栈（vite）显式显示「不适用」而不是伪装成界面提交。
+    if (isTauri()) {
+      void daemonStatus()
+        .then((s) => setShellBuild(s.shellBuild || null))
+        .catch(() => setShellBuild(null))
+    }
     void getConfig()
       .then((cfg) => setPlugins(cfg.plugins ?? []))
       .catch((e) => {
@@ -150,6 +168,47 @@ export const EngineStatusPopover = memo(function EngineStatusPopover(props: {
                 ? t('tg.loading', undefined, '加载中…')
                 : labelOf(daemonOk ? 'ok' : 'down')}
             </span>
+          </div>
+
+          {/* BUG-802：契约一致性由**端点对账**回答，不再并列两个编译期 hash 让用户猜。
+              缺哪个端点就直出哪个端点名；`unknown` 一律按「不可判定」降级，不阻断启动。 */}
+          <div
+            className="rounded px-1 py-1.5 text-[12px]"
+            data-testid="engine-status-contract"
+            data-missing={(contract?.missing ?? []).join(',')}
+            data-ok={contract ? String(contract.ok) : 'unknown'}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-fg-strong">{t('shell.contractTitle')}</span>
+              <span className={contract?.ok ? LEVEL_TONE.ok : LEVEL_TONE.partial}>
+                {contract === null
+                  ? t('tg.loading', undefined, '加载中…')
+                  : contract.ok
+                    ? t('shell.contractOk', { n: contract.checked.length })
+                    : t('shell.contractMissing', { list: contract.missing.join('、') })}
+              </span>
+            </div>
+            {contract && !contract.ok ? (
+              <p
+                className="mt-1 break-all font-mono text-[11px] text-danger"
+                data-testid="engine-status-contract-missing"
+              >
+                {contract.missing.join(' ')}
+              </p>
+            ) : null}
+          </div>
+
+          {/* BUG-802：三类标识分开说。壳 exe 烙印 / 引擎 exe 烙印 / UI 源码不是同一类东西，
+              dev 栈的 UI 是 vite 实时源码，把它标成「界面构建」是口径错位。 */}
+          <div
+            className="rounded px-1 py-1.5 text-[11px] leading-relaxed text-muted"
+            data-testid="engine-status-identity"
+          >
+            <div>{t('shell.identityShell')}: {shellBuild || t('shell.identityNa')}</div>
+            <div>{t('shell.identityEngine')}: {engineBuild || t('shell.identityUnknown')}</div>
+            <div>
+              {t('shell.identityUi')}: {isTauri() ? t('shell.identityUiShell') : t('shell.identityUiDev')}
+            </div>
           </div>
 
           {plugins === null ? (

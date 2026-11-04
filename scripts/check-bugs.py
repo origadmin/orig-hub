@@ -596,6 +596,46 @@ def main() -> int:
                    f"（入库路径或提交 hash）—— 只有本地证据在 CI 上无法复核")
             err(msg) if n >= RULE_FROM else warn(msg)
 
+        # 10. 定策材料完整性（BUG-804，2026-11-04 用户裁定「让我评估空气?」）。
+        #     「当前就一个ID,没有前因,后果,问题,说明,方案」—— 汇报里只给编号，
+        #     把材料藏在档里让决策人自己找，是规则违反，不是格式瑕疵。
+        #     只对 >= 804 的新档强制：历史档豁免，避免逼着改历史记录（= 伪造）。
+        #     机器牙：装回「只给编号 + 状态挂起 + 待处置」旧写法必须 FAIL。
+        if n >= 804:
+            repo_ref_re = re.compile(
+                r"`((?:docs|tauri-shell|download-engine|scripts|verify_shots)/[^`]+)`"
+            )
+            empty_ref = None
+            for ln in lines:
+                if ln.lstrip().startswith(">"):
+                    continue  # 引用块里的用户原话是证引，不是主张
+                m = re.search(r"保持\s*open\s*[，,]\s*待(?:评估|落地|确认|拍板)", ln)
+                if m:
+                    empty_ref = m.group(0)
+                    break
+            if empty_ref:
+                err(f"{rel}: 空引用句式 `{empty_ref}` —— 只给编号与「待处置」违反 BUG-804"
+                    f"「引用即自带材料」，须改为「已裁定 + 落地动作 + 文件 + 判据」")
+            # 只认**行首章节标题**：正文里引用「`## 待拍板` 段」是说明，不是章节，
+            # 否则 split 会把验收证据误当成待拍板正文（本轮实测的假红）。
+            pending_head = re.search(r"(?m)^## 待拍板\s*$", text)
+            if pending_head:
+                pending = text[pending_head.end():].split("\n## ", 1)[0]
+                paths = [
+                    p for p in set(repo_ref_re.findall(pending))
+                    if os.path.exists(os.path.join(ROOT, p))
+                ]
+                three = all(k in pending for k in ("因果", "处置", "请求"))
+                six = all(k in pending for k in (
+                    "问题", "现状与代价", "选项", "后果", "设计锚点", "请求"
+                ))
+                if not paths:
+                    err(f"{rel}: `## 待拍板` 段没有真实仓内路径引用 —— "
+                        f"决策人无法知道改哪里（BUG-804）")
+                if not (three or six):
+                    err(f"{rel}: `## 待拍板` 段缺三段（因果/处置/请求）或"
+                        f"六段（决策规格）材料（BUG-804）")
+
         if local_missing:
             shown = ", ".join(local_missing[:3]) + (" …" if len(local_missing) > 3 else "")
             warn(f"{rel}: {len(local_missing)} 处本地证据不在本机（verify_shots/ 不入库，CI 属预期）：{shown}")

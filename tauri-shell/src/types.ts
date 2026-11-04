@@ -139,13 +139,21 @@ export interface DaemonStatus {
   pid?: number | null
   /** 引擎自报版本（`/health.version`） */
   version?: string | null
-  /** 引擎构建提交（`/health.build`；`unknown` = 不可判定） */
+  /**
+   * **引擎二进制**的编译期烙印（`orig-daemon/build.rs` 的 `git rev-parse`；`unknown` = 不可判定）。
+   * BUG-802：它不是「界面源码提交」，dev 栈 UI 跑在 vite 实时源码上；两者相等也证明不了
+   * 契约一致，真凭据是 `src/api/daemon.ts::contractProbe()` 的端点级对账。
+   */
   build?: string | null
   /** 引擎进程启动时刻（unix ms） */
   startedAt?: number | null
-  /** 外壳自己的构建提交，用来和 `build` 比 */
+  /** **壳 exe 自己**的编译期烙印（`src-tauri/build.rs`）；dev 栈无 Tauri 宿主时不可得 */
   shellBuild?: string | null
-  /** 是否同一份提交：`null` = 任一侧不可判定（**不是**不一致） */
+  /**
+   * 两个**二进制烙印**是否相等：`null` = 任一侧不可判定（**不是**不一致）。
+   * BUG-802：这只回答「两个 exe 是否同一次编译」，不回答「界面与引擎契约是否一致」；
+   * 别拿它当契约判据，也别为追平它去重编译 / 搬 sidecar 目录。
+   */
   buildMatch?: boolean | null
   /** 磁盘上 daemon exe 的位置 */
   exePath?: string | null

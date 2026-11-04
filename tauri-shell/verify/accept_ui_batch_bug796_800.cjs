@@ -37,6 +37,46 @@ function check(name, ok, extra = '') {
 }
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * D2 需要详情页**真实渲染**正文限宽节点（`max-w-[80ch]`）。实测（2026-11-04）：
+ * 列表里 description 非空的剧集，详情页不一定渲染该节点 —— `series=953` 连
+ * `series-desc-label` 都没有，而 `series=967` 的 `episode-focus-desc` computed
+ * maxWidth=586.426px。所以判据不能靠列表字段猜，必须在真栈逐个点开卡片，
+ * 直到 DOM 里真的存在 computed maxWidth !== none 的 80ch 节点。
+ */
+async function ensureCappedDetail(page, ignoreComputed = false) {
+  // 调用点停在详情页 ⇒ 卡片列表不在 DOM，必须先回列表页再取 ids。
+  await page.evaluate(() => document.querySelector('[data-testid="nav-series"]')?.click())
+  await delay(900)
+  const domIds = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid="series-card"]')]
+      .map((el) => el.getAttribute('data-series-id'))
+      .filter(Boolean))
+  // 967 是实测会渲染 `episode-focus-desc` 的夹具（其它 S2 也钉 958/1019 这类夹具 id）；
+  // 可用环境变量覆盖，且找不到时会自动降级到其余卡片。
+  const preferred = process.env.BUG800_SERIES || '967'
+  const ids = [preferred, ...domIds.filter((x) => x !== preferred)].slice(0, 20)
+  for (const id of ids) {
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]')?.click())
+    await delay(700)
+    const clicked = await page.evaluate((sid) => {
+      const el = document.querySelector(`[data-testid="series-card"][data-series-id="${sid}"]`)
+      if (!el) return false
+      el.click()
+      return true
+    }, id)
+    if (!clicked) continue
+    await delay(900)
+    // CDP evaluate 序列化函数体，闭包变量取不到 ⇒ ignoreComputed 必须显式传参。
+    const has = await page.evaluate((ignore) =>
+      [...document.querySelectorAll('[data-testid="series-detail-layout"] [class*="80ch"]')]
+        .some((el) => (ignore || getComputedStyle(el).maxWidth !== 'none') &&
+          (el.textContent || '').trim().length > 0), ignoreComputed)
+    if (has) return id
+  }
+  return null
+}
+
 async function clickSel(page, sel, timeout = 20000) {
   const started = Date.now()
   while (Date.now() - started < timeout) {
@@ -95,7 +135,8 @@ async function main() {
         const style = document.createElement('style')
         style.id = '__bug796_800_teeth'
         style.textContent = [
-          '[data-testid="episode-poster-pick"]{height:32px!important;border-radius:0!important;left:0!important;right:0!important}',
+          // 装回 BUG-797 被否掉的「更换本集主图」内缩圆角形态 ⇒ C1 必红。
+          '[data-testid="episode-poster-pick"]{height:28px!important;border-radius:4px!important;left:4px!important;right:4px!important;bottom:4px!important}',
           '[data-testid="series-cover-pick"],[data-testid="episode-poster-pick"]{opacity:1!important;pointer-events:auto!important}',
           '[data-testid="series-detail-layout"]{max-width:1240px!important;margin-left:auto!important;margin-right:auto!important}',
           // 旧实现（BUG-639）把限宽只放布局层，内容层没有任何 max-w：两条腿一并装回。
@@ -146,10 +187,17 @@ async function main() {
       const [a, b] = st
       const same = a.radius === b.radius && a.height === b.height &&
         a.bg === b.bg && a.blur === b.blur &&
-        a.cls.includes('inset-x-1') === b.cls.includes('inset-x-1') &&
+        a.cls.includes('inset-x-0') === b.cls.includes('inset-x-0') &&
         a.cls.includes('rounded') === b.cls.includes('rounded')
-      check('C1 ★ 两颗贴片形态一致（圆角/高度/底色/模糊/内缩）', same,
-        `cover=${a.radius}/${a.height} episode=${b.radius}/${b.height}`)
+      // BUG-797 用户拍板：基准 = 「更换主图」(series-cover-pick) 的全宽直角黑条，
+      // 不是「更换本集主图」的内缩圆角。只判「一致」会恒绿（两颗一起改错也一致）。
+      const coverBaseline =
+        a.radius === '0px' && a.height === 32 &&
+        a.cls.includes('inset-x-0') && !a.cls.includes('inset-x-1') &&
+        !a.cls.includes('rounded')
+      check('C1 ★ 两颗一致且以「更换主图」全宽黑条为基准（0px/32px/inset-x-0）',
+        same && coverBaseline,
+        `cover=${a.radius}/${a.height} episode=${b.radius}/${b.height} baseline=${coverBaseline}`)
       check('C2 ★ 默认隐藏（opacity=0 + pointer-events=none）',
         st.every((s) => s.opacity === 0 && s.pointer === 'none'),
         st.map((s) => `${s.id}:${s.opacity}/${s.pointer}`).join(' '))
@@ -195,6 +243,8 @@ async function main() {
     }
 
     // ---- D. BUG-800 多档视口 ----
+    const capSeries = await ensureCappedDetail(page, TEETH)
+    if (!TEETH) check('D0 ★ 夹具详情页真实渲染正文限宽节点', !!capSeries, `series=${capSeries}`)
     const widths = [900, 1280, 1600, 1920]
     const geos = []
     for (const w of widths) {
