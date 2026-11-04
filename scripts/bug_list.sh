@@ -41,11 +41,12 @@ case "$mode" in
       if (match($0, /git-bug 追踪: +`?([0-9a-f]{6,})`?/, arr)) {
         id=arr[1]
       }
-      if (match($0, /状态[:：] *[a-zA-Z_]+/)) {
-        s=substr($0, RSTART, RLENGTH); if (match(s, /[a-zA-Z_]+$/)) st=substr(s, RSTART, RLENGTH)
+      line=$0; gsub(/\*/, "", line)   # 兼容 `- **状态**: fixed` / `**Status**: fixed`（加粗写法）
+      if (match(line, /状态[:：] *[a-zA-Z_]+/)) {
+        s=substr(line, RSTART, RLENGTH); if (match(s, /[a-zA-Z_]+$/)) st=substr(s, RSTART, RLENGTH)
       }
-      if (st=="" && match($0, /\*\*Status\*\* *[:：]? *[a-zA-Z_]+/)) {
-        s=substr($0, RSTART, RLENGTH); if (match(s, /[a-zA-Z_]+$/)) st=substr(s, RSTART, RLENGTH)
+      if (st=="" && match(line, /Status *[:：]? *[a-zA-Z_]+/)) {
+        s=substr(line, RSTART, RLENGTH); if (match(s, /[a-zA-Z_]+$/)) st=substr(s, RSTART, RLENGTH)
       }
       if ($0 ~ /^# BUG-[0-9]+/ && title=="") {
         t=$0; sub(/^# BUG-[0-9]+[:：]? */, "", t); title=t

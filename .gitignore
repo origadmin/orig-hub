@@ -36,6 +36,11 @@ docs/preview/
 docs/prototypes/
 download-engine/acceptance-evidence.txt
 
+# ============ 缺陷图片（脱敏，绝不入库 / 不上 GitHub） ============
+# 缺陷截图/证据图放仓内 .bugs/BUG-NNN/，放入前必须脱敏（见 AGENTS.md §3.2）。
+# 整个目录忽略：与 git-bug 本地管理配合，图片只在本机可见，永不随 push 出门。
+.bugs/
+
 # ============ 日志 ============
 *.log
 logs/

@@ -81,13 +81,25 @@
   - 新建 → `git-bug bug new -t "BUG-NNN <标题>" -m "..." --non-interactive`（打印 `<id> created`）。
   - **⚠️ 关闭命令易错**：`git-bug bug close <id>` 会被解析成「查询」而非动作；**正确是 `git-bug bug status close <id>`**，且 `close` 不带 `-m`（否则报 `no "=" in key=value` 解析错）。
 - **枚举 / 读缺陷（CLI 有坑，务必用可靠方式）**：本仓库 800+ 缺陷下，`git-bug bug ls "*"` / `-s open` / `status:open` 等 **CLI 列举只返回约 10 条**，`git-bug bug show <id>` 对非索引内 id **返回空/卡死**（git-bug CLI 索引在此 Windows 子模块环境只解析了少量实体——是 CLI bug，非缺参数）。**可靠方式**：
-  1. **网页（推荐浏览）**：`git-bug webui`（GraphQL 路径正常，已验证 `totalCount=809`，可看全部 + 单条详情）；
+  1. **网页（推荐浏览）**：`git-bug webui --port <自选端口>`，**必须访问启动日志里实际打印的那个端口**；先 `netstat -ano | grep <端口>` 确认为 `LISTENING` 才是活实例（2026-11-04 曾误访问无人监听的 `12333`，误判成「web UI 打不开 / graphql 无返回」，实际活实例在 `39123`）。未带 `--port` 的实例可能没绑上端口。GraphQL 路径正常，已验证 `totalCount=809`，可看全部 + 单条详情；
   2. **CLI/自动化枚举**：`git for-each-ref refs/bugs`（=809，全量 id）+ 解析 `docs/bugs/BUG-*.md`；辅助脚本 `bash scripts/bug_list.sh [all|open|closed|refs|missing]`（已入库、跨机器可用；已验证全量 809、missing=0）；
   3. **单条详情**：走 webui；`git-bug bug show <id>` 仅对少数索引内 id 可用，**不要依赖**。
 - **会话开始重载上下文**：不要再依赖 `git-bug bug ls "*"`（会漏）；改用 webui 浏览，或 `bash scripts/bug_list.sh open` 看未关闭清单。
 - **身份**：必须用真实 git 身份 `godcong <jumbycc@163.com>`（id `8853869`），曾误建假身份被驳回。无身份报 "No identity is set"。
 - **新建流程**：① `git-bug bug new ...` 取 id；② `python scripts/check-bugs.py` 取下一连续编号；③ 写 `docs/bugs/BUG-NNN.md` 详细档并在顶部加 `> git-bug 追踪: <id>`；④ 复报先查重，**不新开号**。
 - **`fixed`/`closed` 仍需用户按编号确认**（沿用 §3 既有裁定与 `bug-confirm.py`），与 git-bug 状态不冲突：用户确认 OK 后 `git-bug bug status close <id>`。
+- **缺陷图片 / 截图证据的处理**：见 §3.2（仓内 `.bugs/` 本地脱敏目录）。
+
+### 3.2 缺陷图片与脱敏（2026-11-04 用户裁定；所有 AI 必须遵守）
+
+- **图片根恒为仓内 `.bugs/BUG-NNN/`**（如 `.bugs/BUG-801/shot-01.png`）。整个 `.bugs/` 已写入 `.gitignore`，**永不 `git add`、永不进 GitHub**——这是「脱敏」的第一重保障；git-bug 本身也是本地管理（`refs/bugs/*` 默认不随 `git push` 出门），两者一致。
+- **第二重保障＝内容脱敏**：截图/证据图放入前必须擦除敏感信息——账号/邮箱/手机号、token/密钥/Authorization 头、含本机用户名或盘符的绝对路径、内网 IP/端口、聊天/昵称/头像、订单号/证件号等。裁掉无关窗口区域优先于打码；**拿不准是否敏感＝不放**。
+- **引用格式（markdown 与 git-bug 用同一条相对路径）**：
+  - `docs/bugs/BUG-801.md` 内写 `![说明](../../.bugs/BUG-801/shot-01.png)`（`docs/bugs/` 上两级到仓根）；**VS Code Markdown 预览内联显示**。GitHub 上显示为破图是**预期结果**（图片本就不该上 GitHub），不要为修破图把图片入库。
+  - git-bug issue 正文/评论只存**路径文本**做跳转锚点（如 `截图: ../../.bugs/BUG-801/shot-01.png`），纯文本零字节出仓；git-bug 无附件能力，**不得 base64 内嵌**、不得把图片字节写进 issue。
+- **禁止**：① `git add -f .bugs/`；② 把 `.bugs/` 图片写进 `## 验收证据` 充当跨机器可核验证据（`check-bugs.py` 规则 8 要求入库路径或真实提交 hash，本地图片不算，会报「没有跨机器可核验的引用」）；③ 为在 git-bug web UI 内联而改 `http://`/`file://` 外链或起常驻图片服务——看图统一走 VS Code 预览。
+- **⚠️ 门禁注意**：`check-bugs.py` 的 `PATH_RE` 前缀集合不含 `.bugs`，上述相对路径**不会**被误判为缺失路径；但仍禁止把外部仓引用写成 `scripts/xxx.mjs` 这类连续路径，追踪行 `<id>` 禁反引号（见 §3.1）。
+- **提交前自检**：`git status --short` 不得出现 `.bugs/`；`git check-ignore -v .bugs/BUG-NNN/x.png` 必须命中 `.gitignore`。
 
 ## 4. 分支模型
 
