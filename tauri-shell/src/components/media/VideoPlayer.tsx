@@ -24,6 +24,7 @@ import {
 } from '../../lib/decodeHealth'
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
 import { computePlayedSegments, playedAxisToContent, probeMediaStream } from '../../api/media'
+import { displayCurrentSeconds } from '../../lib/playerTime'
 import { fetchTgTools, tgBase } from '../../api/tg'
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
@@ -355,6 +356,9 @@ function useMediaClock(
   timeScale = 1,
   contentOffset = 0,
   contentDuration: number | null = null,
+  playedSegments: { start: number; end: number }[] = [],
+  usePlayedAxis = false,
+  anchor = 0,
 ) {
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -362,7 +366,20 @@ function useMediaClock(
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
-    const onTime = () => setCurrentTime(contentOffset + v.currentTime * timeScale)
+    // BUG-817：合并连播（timeline）模式下 `duration` 是真源总时长（可播轴，跳过已压缩），
+    // 故当前时间也必须走可播轴（`displayCurrentSeconds` 内部把 `<video>.currentTime`
+    // 这一源内容轴位置换算成已播可播秒数），否则带跳过区间的集末尾会算出 当前 > 总时长。
+    const onTime = () =>
+      setCurrentTime(
+        displayCurrentSeconds({
+          currentTime: v.currentTime,
+          timeScale,
+          base: contentOffset,
+          anchor,
+          played: playedSegments,
+          usePlayedAxis,
+        }),
+      )
     const onDur = () => {
       if (contentDuration != null && contentDuration > 0) setDuration(contentDuration)
       else setDuration((Number.isFinite(v.duration) ? v.duration : 0) * timeScale + contentOffset)
@@ -381,7 +398,7 @@ function useMediaClock(
       v.removeEventListener('loadedmetadata', onDur)
       v.removeEventListener('durationchange', onDur)
     }
-  }, [videoRef, timeScale, contentOffset, contentDuration])
+  }, [videoRef, timeScale, contentOffset, contentDuration, playedSegments, usePlayedAxis, anchor])
 
   return { currentTime, duration }
 }
@@ -393,9 +410,13 @@ function PlayerTimeText({
   contentOffset = 0,
   contentDuration = null,
   secondary = null,
+  playedSegments = [],
+  usePlayedAxis = false,
+  anchor = 0,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>
   timeScale?: number
+  /** 段基准：timeline 模式 = `uiTimeline.offset`（可播轴段基准）；否则 = contentOffset。 */
   contentOffset?: number
   contentDuration?: number | null
   /**
@@ -406,8 +427,22 @@ function PlayerTimeText({
    * 整剧位置退成一段次要色的**文字**，保留信息但不构成第二个进度条。
    */
   secondary?: { offset: number; total: number } | null
+  /** BUG-817：timeline 模式下供「可播轴」换算的本集可播区间。 */
+  playedSegments?: { start: number; end: number }[]
+  /** BUG-817：timeline 模式 = true，分子走可播轴（跳过压缩）。 */
+  usePlayedAxis?: boolean
+  /** BUG-817：锚点偏移（contentOffsetRef.current）。 */
+  anchor?: number
 }) {
-  const { currentTime, duration } = useMediaClock(videoRef, timeScale, contentOffset, contentDuration)
+  const { currentTime, duration } = useMediaClock(
+    videoRef,
+    timeScale,
+    contentOffset,
+    contentDuration,
+    playedSegments,
+    usePlayedAxis,
+    anchor,
+  )
   /*
    * BUG-506：读数是「<已播> / <总数>」，轴模式下总数即全局虚拟轴总长
    * （＝ Σ 各段各自裁剪后的长度）。验收脚本把它读回成秒来核对「段长是否逐段
@@ -488,6 +523,8 @@ interface PlayerProgressBarProps {
    * 单集缺口（位置映射会错位，属 A 期范围外，与 BUG-657B 帧图同口径 defer）。
    */
   skipSegments?: { start: number; end: number }[] | null
+  /** BUG-817：timeline 模式下供「可播轴」换算的本集可播区间（绝对内容秒）。 */
+  playedSegments?: { start: number; end: number }[] | null
 }
 
 /**
@@ -516,6 +553,7 @@ function PlayerProgressBar({
   onTimelineSeek,
   spriteUrl = null,
   skipSegments = null,
+  playedSegments = null,
 }: PlayerProgressBarProps) {
   const { t } = useTranslation()
   const barRef = useRef<HTMLDivElement>(null)
@@ -615,10 +653,19 @@ function PlayerProgressBar({
       // BUG-491：全局位置 = 段基准 + 本段源内容位置。未传 timeline 时
       // `timelineOffset` 恒 0，表达式与旧实现逐字一致（C-4）。
       const timelineOffset = timeline?.offset ?? 0
+      // BUG-817：timeline 模式下分母是「可播轴」（跳过压缩），分子也必须走可播轴，
+      // 否则带跳过区间的集末尾分子越过分母（用户实测 `40:36 / 37:22`）。
       const shown =
         ratio !== null && dur > 0
           ? ratio * dur
-          : timelineOffset + contentOffset + v.currentTime * timeScale
+          : displayCurrentSeconds({
+              currentTime: v.currentTime,
+              timeScale,
+              base: timeline ? timelineOffset : contentOffset,
+              anchor: contentOffset,
+              played: playedSegments ?? [],
+              usePlayedAxis: !!timeline,
+            })
 
       // 播放段：墙钟节流 + 只在值变化时写（compact 态无可见条面，跳过）
       if (played && (force || now - lastBarMs.current >= BAR_WRITE_MS)) {
@@ -646,7 +693,16 @@ function PlayerProgressBar({
                 0,
                 Math.min(
                   100,
-                  ((timelineOffset + contentOffset + b.end(b.length - 1) * timeScale) / dur) * 100,
+                  (displayCurrentSeconds({
+                    currentTime: b.end(b.length - 1),
+                    timeScale,
+                    base: timeline ? timelineOffset : contentOffset,
+                    anchor: contentOffset,
+                    played: playedSegments ?? [],
+                    usePlayedAxis: !!timeline,
+                  }) /
+                    dur) *
+                    100,
                 ),
               )
             : 0
@@ -659,7 +715,7 @@ function PlayerProgressBar({
     },
     // `displayDur` 读的是 props 与元素属性，无自身状态；依赖与旧实现一致
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [videoRef, timeScale, contentOffset, contentDuration, contentDurationRef, timeline],
+    [videoRef, timeScale, contentOffset, contentDuration, contentDurationRef, timeline, playedSegments],
   )
 
   useEffect(() => {
@@ -2775,6 +2831,7 @@ export function VideoPlayer({
           spriteUrl={spriteUrl}
           onTimelineSeek={handleTimelineSeek}
           skipSegments={skipSegmentsProp}
+          playedSegments={played}
         />
       )}
 
@@ -2813,6 +2870,7 @@ export function VideoPlayer({
               spriteUrl={spriteUrl}
               onTimelineSeek={handleTimelineSeek}
               skipSegments={skipSegmentsProp}
+              playedSegments={played}
             />
           )}
 
@@ -2891,11 +2949,15 @@ export function VideoPlayer({
               <PlayerTimeText
                 videoRef={videoRef}
                 timeScale={activeContentSpeedRef.current}
-                /* BUG-491：时间轴模式下与条面同分母（BUG-450 判据不破）——
-                   全局位置 = 段基准 + 本段内容位置，总数 = 全局总长。
-                   BUG-731：PiP 期间改读 `uiTimeline`（= null），与小窗原生条同分母；
-                   整剧位置退到 `secondary`，不丢信息也不并排两个分母。 */
-                contentOffset={(uiTimeline?.offset ?? 0) + contentOffsetRef.current}
+                /* BUG-491/817：时间轴模式下与条面同分母（BUG-450 判据不破）——
+                   分母 = `timeline.total`（可播轴，跳过已压缩），分子走同一可播轴
+                   （`displayCurrentSeconds` 把 `<video>.currentTime` 换算成已播可播秒数）。
+                   BUG-731：PiP 期间 `uiTimeline` = null ⇒ 非 timeline 模式，分子走源内容轴、
+                   与小窗原生条同分母；整剧位置退到 `secondary`，不丢信息也不并排两个分母。 */
+                contentOffset={uiTimeline ? uiTimeline.offset : contentOffsetRef.current}
+                anchor={uiTimeline ? contentOffsetRef.current : 0}
+                usePlayedAxis={!!uiTimeline}
+                playedSegments={played}
                 contentDuration={
                   uiTimeline && uiTimeline.total > 0 ? uiTimeline.total : contentDurationRef.current
                 }

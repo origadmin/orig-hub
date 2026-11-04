@@ -537,13 +537,17 @@ export function MediaViewer(props: {
 
   /** 当前条目在时间轴上的段（不在 ⇒ 该条回退单段显示，C-4） */
   const curSeg = timelineBase?.segments.find((s) => s.key === curKey) ?? null
-  /** 传给播放器的时间轴：`offset = B_k − 本段裁掉的片头`（g = offset + 源内容秒） */
+  /**
+   * 传给播放器的时间轴（BUG-817）：`offset` = 本段在**可播轴**上的基准 `curSeg.start`
+   * （跳过已压缩）。播放器据此把 `<video>.currentTime`（源内容轴）换算成可播轴已播秒，
+   * 与 `total`（= Σ 各集可播长度）同分母 ⇒ 末尾不再出现 `当前 > 总时长`。
+   */
   const timeline: PlayerTimeline | null =
     timelineBase && curSeg
       ? {
           total: timelineBase.total,
           marks: timelineBase.marks,
-          offset: curSeg.start - curSeg.skipStart,
+          offset: curSeg.start,
           segmentLen: curSeg.len,
           segments: timelineBase.segments.map(({ start, label }) => ({ start, label })),
         }
