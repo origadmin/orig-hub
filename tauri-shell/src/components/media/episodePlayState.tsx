@@ -3,6 +3,7 @@ import type { TgCacheTask } from '../../types'
 import { useTranslation } from '../../i18n'
 import { episodeCacheStatus, episodeRecacheCandidates } from '../../lib/mediaSources'
 import { hasMediaBytes } from '../../lib/tgmedia'
+import { useStabilizedEpisodeState } from '../../lib/episodeStateStabilizer'
 
 /**
  * 分集播放状态灯 —— **唯一实现**（BUG-697 立项，BUG-721 抽公用，BUG-732 补档）。
@@ -242,7 +243,13 @@ export function EpisodePlayStateDot(props: {
 }) {
   const { t } = useTranslation()
   const { ep, transcodeFail, cacheTasks, anchor, itemId, withLabel, className } = props
-  const hint = playStateHint(ep, transcodeFail, cacheTasks, t)
+  const raw = playStateHint(ep, transcodeFail, cacheTasks, t)
+  // BUG-818：已确认可播的集不被 stream_ready 瞬时 false / 在传 bake 任务这类瞬态信号降级。
+  const stable = useStabilizedEpisodeState(raw.state, hasMediaBytes(ep), ep.itemId)
+  const hint =
+    stable === 'playable' && raw.state !== 'playable'
+      ? { state: 'playable' as const, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
+      : raw
   const cached = hasMediaBytes(ep) ? '1' : '0'
   const tone = toneOf(hint.state)
   const title = hint.detail ? `${hint.word} · ${hint.detail}` : hint.word

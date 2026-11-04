@@ -840,3 +840,4 @@
 | BUG-815 | 缓存不可观测 —— 看不到缓存哪个/多少/是否缓存，待优化播放卡死 | open | shell |
 | BUG-816 | BUG-812 孤儿 ffmpeg 修复仅 Windows 生效 —— 非 Windows 无父死回收 | open | engine |
 | BUG-817 | 合并连播时间显示「当前 > 总时长」—— 时间轴分子/分母轴不一致（跳过区间导致） | fixed | shell |
+| BUG-818 | 已缓存↔待优化无规则乱跳 + 已缓存条目自行「丢失」—— stream_ready 实时 stat 瞬态产物，前端无迟滞 | open | shell |

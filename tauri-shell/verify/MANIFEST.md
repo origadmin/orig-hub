@@ -338,3 +338,4 @@
 | accept_plugins_ohplug_bug801.cjs | plugins（BUG-808/801：`.ohplug` 注册表安装/卸载、默认 `enabled=false`、sha256 不匹配 422、远程 URL 拒收、zip-slip 不逃逸、重装幂等；真栈 daemon 端点 + 牙齿装回「扫盘即发现」必红） | S2 |
 | verify_bug809_ui.cjs | settings+plugins（BUG-809 本地 `.ohplug` 导入 UI：导入卡渲染 + 真栈安装后列表显示「已停用」+ 卸载清除；CDP 真实栈截图落 verify_shots/bug809） | S2 |
 | resolver（orig-daemon/src/resolver.rs `#[cfg(test)]`） | download-resolver（BUG-806：`provides=["resolver"]` 扩展点；真栈集成测试：仅 GitHub 系派生候选、挑最快且支持断点镜像、拒收无断点镜像、全候选失败回退直连不阻断下载；`cargo test -p orig-daemon resolver` 4/4 PASS） | S2 |
+| verify_episode_state_stable.cjs | shell（BUG-818 分集状态迟滞：A 组旧口径 streamReady 翻转必乱跳（playable↔preparing 交替）；B 组瞬态 preparing 被钳在 playable；C 组持久 preparing（>3s 窗口）才接受降级、窗口内保持（牙齿：demotionSince 维护装回 committed 变更块内 ⇒ C 必红=永久钳死，已实证）；D 组 missing/error/cancelled 硬事实立即接受；E 组首次 preparing 不误判；F 组切集基线隔离） | S2 |
