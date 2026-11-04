@@ -31,6 +31,21 @@ const STREAM_PREPARE_POLL_MS = 2000
 const STREAM_PREPARE_MAX_MS = 5 * 60 * 1000
 
 /**
+ * 调试覆盖（BUG-786 验收用）：`localStorage.ORIG_STREAM_PREPARE_MAX_MS` 可缩短
+ * 放行时限。产品语义不变（超时 = 放行给播放器如实呈现，不伪造状态）；
+ * 验收脚本据此在秒级内走到「live 冷流」分支，不必真等 5 分钟。
+ */
+function prepareMaxMs(): number {
+  try {
+    const v = Number(window.localStorage.getItem('ORIG_STREAM_PREPARE_MAX_MS'))
+    if (Number.isFinite(v) && v > 0) return v
+  } catch {
+    // 无 storage（隐私模式）＝用默认上限
+  }
+  return STREAM_PREPARE_MAX_MS
+}
+
+/**
  * `unknown` = 不在门控范围（图片 / TG 条目 / 无 streamSrc）；
  * `preparing` = 代理未就绪，正在预烤；`ready` = 可以挂 video。
  */
@@ -67,7 +82,7 @@ export function useStreamReadiness(itemId: number | null, enabled: boolean): Str
       setState('preparing')
       // 幂等；引擎侧已就绪会直接返回 ready，不会重复 spawn。
       void bakeMediaItem(itemId)
-      if (Date.now() - startedAt > STREAM_PREPARE_MAX_MS) {
+      if (Date.now() - startedAt > prepareMaxMs()) {
         setState('ready')
         return
       }

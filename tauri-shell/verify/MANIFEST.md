@@ -321,6 +321,8 @@
 | accept_episode_frame_fixed_size_bug782.cjs | series（BUG-782：详情栏本集预览框定尺 9:16（169×300）不随素材方向变 / 底部两角真圆角（角点 elementFromPoint 落到父容器）/ 底部主图条内缩 5px 且自带圆角 / 横版剧集 1019 框尺寸差 0px 且 object-contain；CDP 真实栈，落 verify_shots/bug782） | S2 |
 | accept_sprite_portrait_aspect_bug784.cjs | engine（BUG-784 引擎侧像素验收：竖版源 tile=90×160 且 tileAspect=源 0.563 / 内容包围盒占满格子 / 内容宽高比 0.570±0.10 / 牙齿：tile 宽高比必须≠16:9；ffmpeg 解像素直量产物，不靠命令字符串） | S2 |
 | accept_stream_readiness_bug783.cjs | playback（BUG-783：「已缓存」= 可直放。引擎逐集下发 streamReady；未就绪集 data-state=preparing「待优化」、点击播放显「正在优化」且**无可见 video**；预烤完成自动起播并推进；牙齿 --teeth 注入 streamReady=true 时 B1 必红） | S2 |
+| accept_forward_seek_direct_bug786.cjs | playback（BUG-786：合并轴向前落点必须**直跳**正确位置。冷落点走 `?t=` 深位起转（`t≈落点` 上网 + 6.9s 直落 + 无爬坡），热落点秒落；12s 直落上限把旧「卡段头等缓存扫爬」咬红；牙齿 --teeth 网络层剥 `t=` ⇒ B1/B3 必红） | S2 |
+| diag_bug786_repro.cjs | playback 诊断（BUG-786 取证：单集首点路径门控→挂载→落点时间线；只读+播放，不作门禁） | diag |
 | accept_frame_preview_portrait_bug784.cjs | playback（BUG-784 界面验收：竖版视频进度条悬停预览为竖版 90×160（h/w=1.78）、宽高比 0.563、真实鼠标事件驱动；截图落 verify_shots/bug784） | S2 |
 | accept_ffmpeg_concurrency_cap_bug780.cjs | engine（BUG-780 复发黑盒进程验收：并发 8/20 路锚点流请求后，**真正在干活**的 ffmpeg 数 ≤2 / 每路线程 ≤60 / 总 RSS ≤1400MB / 断开后进程数回落到基线；牙齿：`measure.ps1` 同源 A/B（默认 937MB·116 线程 vs 限线程 451MB·35 线程），旧实现 4 路≈3.7GB；采样落 verify_shots/bug780-regress） | S2 |
 | accept_write_retry_on_engine_restart_bug785.cjs | shell+engine（BUG-785：引擎重启窗口（引擎不在监听 ⇒ `fetch` 直接 reject）内保存集号必须自动重试成功并真落库。用 CDP `Fetch.failRequest` errorReason=ConnectionRefused 在网络层打断前 2 次 PATCH ⇒ 引擎侧集号变 10→11 且 PATCH 尝试数=3；牙齿：截断全部 PATCH ⇒ 5 次尝试封顶、界面报「资料库服务不可达」、服务端数据不被写、输入不丢；跑完把集号还原。装回零重试实现（`NET_RETRY_BACKOFF_MS=[]`）本脚本 C2/C3 必 FAIL，已实证） | S2 |

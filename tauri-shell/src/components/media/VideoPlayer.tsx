@@ -1555,9 +1555,13 @@ export function VideoPlayer({
    *
    * 与 BUG-657A 的 `seekToStart` 不冲突：落点恒在段内（`≥ firstPlay`），两者最多相差
    * 0.25s 容差内的两次写 `currentTime`，后写者赢且方向一致。
-   * 已知限制（阶段 1 如实记录）：live 转码流上落点若超出已转码覆盖范围，Chromium 会把
-   * `currentTime` 钳回 seekable 末端 —— 零重建换源（`?t=` 深位起转）属阶段 2。
+   * BUG-786（阶段 2 落地，推翻阶段 1 的「已知限制」）：live 转码流上落点超出已转码
+   * 覆盖范围时，**零重建换源**——撕掉旧 `t` 锚点、从落点深位起转（引擎 `?t=`
+   * live-only 能力，BUG-226）。旧行为是落点被钳回 seekable 末端 = 卡在段头，
+   * 等转码覆盖才跳正确位置；现在点击即直跳落点（用户 2026-11-04 裁定语义）。
+   * 向后拖同理：live 锚点流回不去（seekable 只有前进），也走深位起转。
    */
+  const deepStartSigRef = useRef('')
   useEffect(() => {
     const v = videoRef.current
     if (!v || startAtSec == null) return
@@ -1565,6 +1569,22 @@ export function VideoPlayer({
     let writes = 0
     const targetMediaTime = () =>
       Math.max(0, (startAtSec - contentOffsetRef.current) / (activeContentSpeedRef.current || 1))
+    /** BUG-786：落点不可达 ⇒ 换成带 `t=落点` 的锚点 URL（同一变体，不重建转码任务）。 */
+    const deepStart = () => {
+      if (!activeSrc.includes('/stream')) return
+      const sig = `${Math.floor(startAtSec)}@${activeSrc}`
+      if (deepStartSigRef.current === sig) return
+      deepStartSigRef.current = sig
+      const landed = Math.max(0, Math.floor(startAtSec))
+      contentOffsetRef.current = landed
+      streamSeekableRef.current = false
+      pendingRateSwitchRef.current = {
+        contentTime: startAtSec,
+        wasPlaying: !v.paused || Boolean(autoPlay),
+        offset: landed,
+      }
+      setActiveSrc(withStartParam(activeSrc, landed))
+    }
     /**
      * BUG-592（本处是自激的第二半）：原实现在 `loadedmetadata` **与 `durationchange`**
      * 上都无条件写 `currentTime = 目标`。live 流的 `durationchange` 会随转码持续触发，
@@ -1576,7 +1596,10 @@ export function VideoPlayer({
       if (cancelled || v.readyState < 1) return
       const target = targetMediaTime()
       if (Math.abs(v.currentTime - target) <= 0.25) return
-      if (!seekReachable(v, target)) return
+      if (!seekReachable(v, target)) {
+        deepStart()
+        return
+      }
       if (writes >= SEEK_WRITE_BUDGET) return
       writes += 1
       v.currentTime = target
@@ -1585,8 +1608,17 @@ export function VideoPlayer({
     v.addEventListener('loadedmetadata', apply)
     v.addEventListener('progress', apply)
     v.addEventListener('seeked', apply)
+    // BUG-786（缺口补齐）：冷流被转码队列排队时 readyState 恒 0，元数据事件
+    // 永远不来，上面的 listeners 一次都不会跑 —— 落点只好卡在段头干等（正是
+    // 用户报的症状）。元数据迟迟不至 ⇒ 视为冷流排队，直接深位起转；src 换掉
+    // 会中止排队中的旧请求（引擎侧 `client gone while queued, skip spawn`），
+    // 反而把槽位让给带锚点的那一条。热流元数据 <2.5s 必到，走不到这里。
+    const coldSwapTimer = setTimeout(() => {
+      if (!cancelled && v.readyState < 1) deepStart()
+    }, 2500)
     return () => {
       cancelled = true
+      clearTimeout(coldSwapTimer)
       v.removeEventListener('loadedmetadata', apply)
       v.removeEventListener('progress', apply)
       v.removeEventListener('seeked', apply)
