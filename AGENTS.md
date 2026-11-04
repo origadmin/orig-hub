@@ -71,14 +71,38 @@
 
 - **git-bug 是缺陷管理的唯一事实来源（source of truth）**：缺陷的**状态（open/closed）、负责人、讨论、标签**以 git-bug 为准，不再以 `docs/bugs/BUG-*.md` 的 `- 状态:` 或 `docs/bugs/README.md` 索引为权威。AI 会话内任何「这个 BUG 什么状态」都必须查 git-bug（经 webui 或下方可靠方式），不得只翻 markdown 猜测。
 - **二进制**：`/d/workspace/gopath/bin/git-bug.exe`（v0.11.0 官方 release，自带 web UI，go1.27.1）。命令形如 `git-bug bug <sub>`。
-- **`docs/bugs/BUG-XXX.md` 仍是详细证据档**（现象/根因/复现/修复/验收证据/模块/严重度）—— git-bug 不存储这些富字段，markdown **不是冗余副本**，而是工程档案，与 git-bug 互补。两者**必须互链**：markdown 顶部写 `> git-bug 追踪: <id>`；git-bug 标题/正文写 `详见 docs/bugs/BUG-NNN.md`。
+- **★★★ git-bug 正文必须自包含实际内容（2026-11-05 用户裁定，最高优先级；禁止再犯）**：
+  每条 git-bug issue 的建号评论/正文**必须**直接携带实际工程内容（现象/根因/判据/证据/排期），
+  **禁止只写「详见 docs/bugs/BUG-NNN.md」这类纯指向** —— web UI 上打不开仓内路径，
+  指向等于无内容（2026-11-04 批量迁移只写了 3 行指向 ⇒ 809 条全部空壳，即为反面教材）。
+  `详见` 一类路径行只能作为正文**末尾的补充参考**，不得作为内容载体。执行方式：
+  - **改哪条填哪条**：任何一条 BUG 的 markdown 有实质变更（建号/状态/判据/证据），同一轮必须
+    把内容同步进 git-bug（建号评论用 `bugEditComment` 全文回填，或 `bugAddComment` 追加依据）；
+  - 存量回填：`python scripts/bug_fill_content.py [--only N,NN | --all]`
+    （把 markdown 全文写入建号评论，已验证 BUG-716/810 试点）；
+  - `docs/bugs/BUG-XXX.md` 仍是**仓内跨机器可核验的工程档案**（门禁/提交/图片脱敏都靠它），
+    与 git-bug 正文互为同步目标，**两者都必须有实际内容**，且必须互链：markdown 顶部写
+    `> git-bug 追踪: <id>`（裸 id，见下）。
 - **⚠️ 追踪行 `<id>` 禁止加反引号（pre-push 会挂）**：`check-bugs.py` 的 `HASH_RE` 只匹配**反引号包裹**的 7–40 位 hex，会把 `` `8141a6e` `` 误判成「本仓库不存在的提交」而让 pre-push 失败（2026-11-04 实测 BUG-801 因此被拦两次）。正确写法（裸 id，无反引号）：`> git-bug 追踪: 8141a6e — 实时状态以 git-bug 为准…`。同理 `scripts/外部仓路径` 这类外部仓引用不要写成连续的 `scripts/pack.mjs`，否则 `PATH_RE` 会当成缺失的入库路径报错——改为 `pack.mjs（外部插件仓内 \`scripts/\` 目录）` 这类写法。
 - **状态双向一致（markdown 的 `- 状态:` 是 git-bug 的镜像）**：改状态时必须**先改 git-bug、再同步 markdown 的 `- 状态:`**（以保持 `check-bugs.py` 门禁通过）；markdown 不得单独改状态，冲突以 git-bug 为准。
-- **★★★ 写操作同样不能走 CLI（2026-11-04 实测）**：809 条规模下 `git-bug bug status close <id>` / `bug comment new <id>` 解析 id 会**永久挂起**（200s 无响应），并在 `.git/modules/orig-hub/git-bug/lock` 留下写着**已死亡 PID** 的死锁，之后所有 CLI 命令都卡在等这把锁。**可靠写入通道＝webui GraphQL mutation**：
+- **★★★ 写操作优先走 webui GraphQL（2026-11-05 修正 2026-11-04 的错误结论）**：
+  「809 条规模下 CLI 损坏、只能 GraphQL」**是误判**，实测根因有二：
+  ① 命令用错（`bug ls "*"` 把 `*` 当查询词；正确过滤写法如 `git-bug bug ls "status:open"`、
+  `git-bug bug -f id` 列全量 id——在隔离副本删索引重建后**实测列全 809 / open 180**，
+  CLI 本身能处理 809 条，无规模损坏）；
+  ② **死锁**：CLI 被 timeout 强杀/异常退出时会在 `.git/modules/orig-hub/git-bug/lock`
+  留下写着**已死亡 PID** 的锁文件，之后所有 CLI 命令永久卡在等锁。清锁流程：
+  读 lock 里的 PID → `tasklist` 确认该进程**已死** → `rm` 锁文件（持有者活着不许删）。
+  正因「每次 CLI 写失败/被杀都会重新留死锁」，**写操作（关单/评论/建号/改状态）仍统一走
+  webui GraphQL mutation**（不产生锁残留、可重试）：
   - 关闭并留依据：`bugAddCommentAndClose(input:{prefix:"<7位 id>", message:"<英文依据>", clientMutationId:"orighub-close-sync-NNN"})`，返回 `bug.status=CLOSED` 才算成功；
-  - 只关闭 `bugStatusClose`、重开 `bugStatusOpen`、只评论 `bugAddComment`，入参都是 `prefix` + `clientMutationId`；
-  - 端口以 webui 启动日志／`netstat -ano | grep LISTENING` 为准（本机实例 `127.0.0.1:12120`）；HTTP 请求必须绕过本机代理（`curl --noproxy '*'` 或 Python `ProxyHandler({})`）；
-  - 死锁清理：读 lock 文件里的 PID，`tasklist` 确认该进程**已死**才可 `rm`；持有者仍活着不许删，也不许为解挂起而重启用户已取消的 webui 实例。
+  - 只关闭 `bugStatusClose`、重开 `bugStatusOpen`、只评论 `bugAddComment`、
+    回填正文 `bugEditComment`（入参 `targetPrefix`=评论 id，可用前 7 位）、建号 `bugCreate`；
+  - 端口以 webui 启动日志／`netstat -ano | grep LISTENING` 为准；HTTP 请求必须绕过本机代理
+    （`curl --noproxy '*'` 或 Python `ProxyHandler({})`）；
+  - mutation 返回字段以 `__type` 探查为准（如 `bugEditComment` 的 payload 是
+    `{clientMutationId bug{status} operation{id date}}`，**没有** `success`——乱写返回字段
+    会得到 422）。
 - **★★★ 状态更新是强制动作（用户要求）**：任何状态变更都必须在 git-bug 落账，不得只在 markdown 改字。**一律按上文的 webui GraphQL mutation 执行**（本仓 809 条规模下 CLI 写操作会挂起）：
   - 用户确认 OK 后 → `bugAddCommentAndClose`（带确认依据）或 `bugStatusClose`；
   - 重开 → `bugStatusOpen`；
@@ -87,11 +111,10 @@
   - 下方 CLI 形式**仅作语义对照，不要在本仓直接调用**：`git-bug bug status close|open <id>`、`git-bug bug comment new <id> -m "..." --non-interactive`（`git-bug bug comment <id>` 是**列出**评论，必须带 `new`）、`git-bug bug new -t "BUG-NNN <标题>" -m "..."`。⚠️ `git-bug bug close <id>` 会被解析成查询而非动作；`close` 不带 `-m`（否则报 `no "=" in key=value`）。
 - **★★★ 关闭只能靠「已承接」硬证据，不能靠自动推断（2026-11-04 实测）**：用提交标题 / 结案措辞 / 他档承接做「已过期」自动判定会语义误报（BUG-805 只是承接设计、不是修完）。可关的只有两类：① 用户**按编号确认 OK**；② markdown 已终态且 `## 验收证据` 非空、git-bug 却仍 OPEN 的**迁移遗留对齐**（逐条独立 mutation + 独立依据评论）。档内出现 `保持 open / 未落地 / 待用户 / 未做 / 暂缺 / 修复方向 / 验收要点（草案）` 即「自证未完」，一律不许关。
 - **★★★ 排期跨日过期只能补显式延期**：`check-bugs.py` 规则 9 以 `date.today()` 判过期，会话跨过午夜会让成批 `- 排期:` 变红。只能补 `- 延期至: YYYY-MM-DD（理由：...）`，**不得用关闭、伪造验收或改状态规避**。
-- **枚举 / 读缺陷（CLI 有坑，务必用可靠方式）**：本仓库 800+ 缺陷下，`git-bug bug ls "*"` / `-s open` / `status:open` 等 **CLI 列举只返回约 10 条**，`git-bug bug show <id>` 对非索引内 id **返回空/卡死**（git-bug CLI 索引在此 Windows 子模块环境只解析了少量实体——是 CLI bug，非缺参数）。**可靠方式**：
-  1. **网页（推荐浏览）**：`git-bug webui --port <自选端口>`，**必须访问启动日志里实际打印的那个端口**；先 `netstat -ano | grep <端口>` 确认为 `LISTENING` 才是活实例（2026-11-04 曾误访问无人监听的 `12333`，误判成「web UI 打不开 / graphql 无返回」，实际活实例在 `39123`）。未带 `--port` 的实例可能没绑上端口。GraphQL 路径正常，已验证 `totalCount=809`，可看全部 + 单条详情；
-  2. **CLI/自动化枚举**：`git for-each-ref refs/bugs`（=809，全量 id）+ 解析 `docs/bugs/BUG-*.md`；辅助脚本 `bash scripts/bug_list.sh [all|open|closed|refs|missing]`（已入库、跨机器可用；已验证全量 809、missing=0）；
-  3. **单条详情**：走 webui；`git-bug bug show <id>` 仅对少数索引内 id 可用，**不要依赖**。
-- **会话开始重载上下文**：不要再依赖 `git-bug bug ls "*"`（会漏）；改用 webui 浏览，或 `bash scripts/bug_list.sh open` 看未关闭清单。
+- **枚举 / 读缺陷（2026-11-05 修正：CLI 未损坏，坑在索引与锁）**：「CLI 列举只返回约 10 条、是 CLI bug」**是误判**——根因是本地索引残留半成品（首次 Building cache 被强杀/identity 缺失中断）或 `git-bug/lock` 死锁。隔离副本（fetch `refs/bugs/*` + `refs/identities/*`）删除 `.git/git-bug/indexes` 重建后，`git-bug bug -f id` 列全 809、`ls "status:open"` 180、`bug show` 正常。原仓库若再挂起：先查 `git-bug/lock` 死 PID 并清理，必要时停写方（webui）后重建索引。**可靠方式**：
+  1. **网页（推荐浏览）**：`git-bug webui --port <自选端口>`，**必须访问启动日志里实际打印的那个端口**；先 `netstat -ano | grep <端口>` 确认为 `LISTENING` 才是活实例（2026-11-04 曾误访问无人监听的 `12333`，误判成「web UI 打不开 / graphql 无返回」，实际活实例在 `39123`）。GraphQL 分页（`allBugs(first:100, after:endCursor)`）可看全部 + 单条详情；
+  2. **CLI/自动化枚举**：`git for-each-ref refs/bugs`（全量 id）+ 解析 `docs/bugs/BUG-*.md`；辅助脚本 `bash scripts/bug_list.sh [all|open|closed|refs|missing]`（已入库、跨机器可用）；CLI 直查用**正确语法**：`git-bug bug -f id`（全量）、`git-bug bug ls "status:open"`（不要把 `*` 当查询词）。
+- **会话开始重载上下文**：`bash scripts/bug_list.sh open` 看未关闭清单，或 webui 浏览；不要再用 `git-bug bug ls "*"`（命令语义错误）。
 - **身份**：必须用真实 git 身份 `godcong <jumbycc@163.com>`（id `8853869`），曾误建假身份被驳回。无身份报 "No identity is set"。
 - **新建流程**：① `bugCreate` mutation 取 id；② `python scripts/check-bugs.py` 取下一连续编号；③ 写 `docs/bugs/BUG-NNN.md` 详细档并在顶部加**裸 id** `> git-bug 追踪: <id>`；④ 复报先查重，**不新开号**。
 - **`fixed`/`closed` 仍需用户按编号确认**（沿用 §3 既有裁定与 `bug-confirm.py`），与 git-bug 状态不冲突：用户确认 OK 后走 `bugAddCommentAndClose` / `bugStatusClose`。
