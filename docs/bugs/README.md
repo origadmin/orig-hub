@@ -841,3 +841,4 @@
 | BUG-816 | BUG-812 孤儿 ffmpeg 修复仅 Windows 生效 —— 非 Windows 无父死回收 | open | engine |
 | BUG-817 | 合并连播时间显示「当前 > 总时长」—— 时间轴分子/分母轴不一致（跳过区间导致） | fixed | shell |
 | BUG-818 | 已缓存↔待优化无规则乱跳 + 已缓存条目自行「丢失」—— 引擎判定失败被当事实翻转（stream_ready 二元 stat / Unknown 压成 has_bytes=false），presence oracle（last-known TTL30s）根治 + 前端迟滞防御纵深 | fixed | engine |
+| BUG-819 | orphan ffmpeg 复发 —— orig-tg 三处 spawn 点仍未绑定父进程生命周期（Windows 亦漏；transcode.rs::launch 无 Job Object 无 kill_on_drop，fail_stale 不碰 OS 进程） | open | engine |
