@@ -7385,7 +7385,10 @@ async fn read_ffmpeg_settings(store: &crate::store::Store) -> FfmpegRuntimeSetti
             .flatten()
             .and_then(|v| v.trim().parse::<u64>().ok()),
     }
-    .unwrap_or(2 * 1024 * 1024 * 1024);
+    // BUG-819：默认 2 GiB → 20 GiB。单集代理 100-400 MiB，一部剧的工作集轻松
+    // 超过 2 GiB ⇒ 预算内必然互相挤压、逐出刚烤好的又重烤（生产日志实锤 82%
+    // spawn 浪费）。20 GiB ≈ 50-100 集，典型剧全集可驻留；仍可 env/app_setting 覆盖。
+    .unwrap_or(20 * 1024 * 1024 * 1024);
     FfmpegRuntimeSettings {
         enabled,
         manual_path,
@@ -9073,18 +9076,25 @@ async fn transcode_run_once(
                         // BUG-716（C2）：投递成功 ⇒ 记入 delivered_any，本次响应不再回落重试。
                         Ok(Ok(())) => delivered_any = true,
                         _ => {
-                        // BUG-799 (2026-11-04 user ruling): no consumer => no transcode.
-                        // Supersedes the old "canonical FRC variants keep encoding a
-                        // seekable speed proxy after disconnect" decision: detached
-                        // ffmpeg jobs were observed piling up long after playback ended
-                        // (real evidence: a 2x `setpts/atempo` ffmpeg with no client),
-                        // freezing the box. A killed ffmpeg was then booked as a
-                        // transcode failure and `transcode_repair_tick` spawned it again
-                        // on the backoff ladder — exactly "kill it and it comes back".
-                        // The proxy is rebuilt on the next real play; it must never
-                        // outlive its consumer.
+                        // BUG-819（2026-11-05，对 persist 烤制**接替** BUG-799 的
+                        // 「无消费者 ⇒ 杀」裁定；live-only 锚点流维持原裁定）：
+                        // 消费者断开 ⇒ persist 烤制**继续写完 .part**，仅停止投递。
+                        // 接替原因（生产日志实锤）：BUG-799 的杀 + 播放器对直播流的
+                        // 反复 abort/重开 Range 连接，让每一次烤制都从零重启且 .part
+                        // 被删——单会话 144 次 persist spawn 只有 31 个代理产出，
+                        // item 2065 重烤 50 次、2046 重烤 42 次、0 次完成 ⇒
+                        // 「ffmpeg 启动了无数个、没有一个能播放、待优化永远卡着」。
+                        // BUG-799 担心的堆积不可能复现：persist 泵被 TRANSCODE_SLOTS
+                        // 并发闸（1-2）+ 单飞表（每键唯一）双重有界，且断连后的新
+                        // 请求改由增长中的 .part 服务（serve_from_part）。
                         client_gone = true;
-                        break;
+                        if !persist {
+                            break;
+                        }
+                        tracing::info!(
+                            target: "orig_tg::transcode",
+                            "item {id}: consumer gone; persist bake keeps writing .part to completion"
+                        );
                         }
                     }
                 }
@@ -9097,11 +9107,16 @@ async fn transcode_run_once(
     }
 
     let mut completed = false;
-    // BUG-799: every disconnect breaks the pump above, so kill the child here and do
-    // NOT fall through to `child.wait()`'s failure bookkeeping — a deliberately
-    // cancelled job is not a transcode failure, otherwise `transcode_repair_tick`
-    // respawns it on the backoff ladder ("kill it and it comes back").
-    if client_gone {
+    // BUG-799/BUG-819：只有 **live-only（persist=false）** 在断连时就地收杀——
+    // 锚点流与连接同生共死，没有落盘价值。persist 烤制在循环内已改为断连续写
+    // （见投递分支注释），走到这里意味着 ffmpeg 自然 EOF，走下方正常收尾改名。
+    if client_gone && !persist {
+        // BUG-819：这条路径此前完全静默（kill 无日志）——「后台 ffmpeg 不知道在
+        // 干什么」的直接原因之一。现在留痕：谁被取消、.part 清理与否。
+        tracing::info!(
+            target: "orig_tg::transcode",
+            "item {id}: live-only stream cancelled by consumer disconnect; discarding .part"
+        );
         let _ = child.kill().await;
         let _ = child.wait().await;
         if persist {
@@ -9175,16 +9190,24 @@ async fn transcode_run_once(
 /// 代理缓存磁盘预算（LRU 淘汰）。
 ///
 /// 每次转码完成、正式代理改名落盘后调用一次：扫描 `proxy_dir` 下所有已完成
-/// `*.mp4`，若总占用超 `ORIG_TG_PROXY_MAX_BYTES`（默认 2 GiB），按**文件修改时间
-/// 升序**（最旧先淘汰）删除代理，直到降到阈值的 90%（留余量，避免下一次完成又
-/// 立刻触发）。
+/// `*.mp4`，若总占用超 `ORIG_TG_PROXY_MAX_BYTES`（默认 20 GiB，BUG-819：单集
+/// 代理 100-400 MiB，一部剧的工作集轻松超过旧默认 2 GiB ⇒ 预算内必然互相
+/// 挤压），按**文件修改时间升序**（最旧先淘汰）删除代理，直到降到阈值的 90%
+/// （留余量，避免下一次完成又立刻触发）。
 ///
 /// 不碰 `*.part`（在途转码尚未完成，删了会打断正在生成的代理）；被 serve 命中的
 /// 代理已在读取前 `set_modified` 刷新 mtime，故「正在看 / 刚看过」的代理不会优先
 /// 被淘汰。这是重播缓存（开播即落盘整部代理）的代价回收器。
+///
+/// **BUG-819 最短驻留守卫**：修改时间不足 [`EVICT_MIN_AGE`] 的代理一律不逐——
+/// 生产日志实锤（2026-11-05）：默认 2 GiB 下，逐出的 33 个代理里 19 个随后被
+/// 重烤（重烤又触发逐出）⇒ 无限打转（177 次 ffmpeg spawn / 31 个产出 / 82%
+/// 浪费）。15 分钟内的新代理删除它=保证重烤，纯浪费；预算暂时超额是有界的
+/// （受并发闸 1-2 限制），远比 thrash 便宜。仅当守卫后仍超 **2×预算** 才走
+/// 紧急通道无守卫逐出（防极端场景磁盘无界）。
 fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64, max: u64) {
-    // 预算真源 = 设置链（env > app_setting > 默认 2 GiB），由调用方（pump 参数）注入。
-    let _ = std::env::var("ORIG_TG_PROXY_MAX_BYTES"); // 兼容注记：env 档已在读链生效
+    const EVICT_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+    // 预算真源 = 设置链（env > app_setting > 默认），由调用方（pump 参数）注入。
     let mut files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total: u64 = 0;
     let read = match std::fs::read_dir(proxy_dir) {
@@ -9207,18 +9230,48 @@ fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64, max: u64) {
     if total <= max {
         return;
     }
+    let target = max * 9 / 10;
     // 最旧（修改时间最早）在前优先淘汰。
     files.sort_by_key(|a| a.2);
-    let target = max * 9 / 10;
-    let mut freed: u64 = 0;
-    for (p, sz, _) in files {
-        if total.saturating_sub(freed) <= target {
-            break;
+    let evict_pass = |files: &[(std::path::PathBuf, u64, std::time::SystemTime)],
+                      min_age: Option<std::time::Duration>,
+                      id: i64,
+                      total: u64,
+                      target: u64|
+     -> u64 {
+        let mut freed: u64 = 0;
+        for (p, sz, mt) in files {
+            if total.saturating_sub(freed) <= target {
+                break;
+            }
+            if let Some(age) = min_age {
+                let age_of = mt.elapsed().unwrap_or(std::time::Duration::ZERO);
+                if age_of < age {
+                    continue;
+                }
+                if std::fs::remove_file(p).is_ok() {
+                    tracing::info!(
+                        target: "orig_tg::proxy",
+                        "item {id}: evicted proxy {} ({} bytes, age {:.0} min) to stay under budget",
+                        p.display(),
+                        sz,
+                        age_of.as_secs_f32() / 60.0
+                    );
+                    freed = freed.saturating_add(*sz);
+                }
+            }
         }
-        if std::fs::remove_file(&p).is_ok() {
-            tracing::info!(target: "orig_tg::proxy", "item {id}: evicted proxy {} ({} bytes) to stay under budget", p.display(), sz);
-            freed = freed.saturating_add(sz);
-        }
+        freed
+    };
+    // 第一轮：带最短驻留守卫。
+    let freed = evict_pass(&files, Some(EVICT_MIN_AGE), id, total, target);
+    // 第二轮（紧急）：守卫后仍超 2×预算才无守卫逐出——防磁盘无界，正常不会走到。
+    if total.saturating_sub(freed) > max.saturating_mul(2) {
+        tracing::warn!(
+            target: "orig_tg::proxy",
+            "item {id}: proxy cache exceeds 2x budget even after min-age guard; emergency eviction"
+        );
+        let _ = evict_pass(&files, None, id, total, target);
     }
 }
 

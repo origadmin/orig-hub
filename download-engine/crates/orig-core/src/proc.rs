@@ -175,12 +175,24 @@ mod win_containment {
 
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
     /// `JOBOBJECTINFOCLASS::JobObjectExtendedLimitInformation`。
-    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 7;
+    ///
+    /// BUG-819：真值是 **9**（winnt.h）。首版写 7 —— 类 7 不是 ExtendedLimit，
+    /// `SetInformationJobObject` 对它恒回 ERROR_BAD_LENGTH(24)（与结构体长度
+    /// 无关，两处错叠加时先被长度误判掩盖）。修长度不修常量 ⇒ 依旧 24。
+    pub(super) const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
     const PROCESS_ALL_ACCESS: u32 = 0x1F0FFF;
     const ERROR_ACCESS_DENIED: i32 = 5;
 
     #[repr(C)]
-    struct JobObjectBasicLimitInformation {
+    pub(super) struct JobObjectBasicLimitInformation {
+        /// BUG-819：真实布局的前两个字段是两个 `LARGE_INTEGER` 时间限额，
+        /// **位于 `LimitFlags` 之前**。首版漏掉它们并让 `LimitFlags` 当首字段 ⇒
+        /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` 长度 128 ≠ 真实 144 ⇒
+        /// `SetInformationJobObject` 每次都以 ERROR_BAD_LENGTH(24) 失败 ⇒
+        /// **每一路 ffmpeg 从未进过收容 Job**（日志每条 spawn 后都跟一条
+        /// 「设置收容 Job 限额失败」），BUG-819 的「父死不回收」由此而来。
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
         limit_flags: u32,
         minimum_working_set_size: usize,
         maximum_working_set_size: usize,
@@ -201,7 +213,7 @@ mod win_containment {
     }
 
     #[repr(C)]
-    struct JobObjectExtendedLimitInformation {
+    pub(super) struct JobObjectExtendedLimitInformation {
         basic_limit_information: JobObjectBasicLimitInformation,
         io_info: IoCounters,
         process_memory_limit: usize,
@@ -293,6 +305,35 @@ mod win_containment {
 
     #[cfg(test)]
     mod tests {
+        use crate::proc::win_containment::{
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicLimitInformation,
+            JobObjectExtendedLimitInformation,
+        };
+
+        /// BUG-819 牙齿：限额结构体长度必须与 Win32 真实布局逐字节一致
+        /// （BASIC = 64、EXTENDED = 144，x64），且信息类常量必须是真值 9。
+        /// 首版三处皆错：BASIC 缺两个 LARGE_INTEGER 前置字段（EXTENDED 128）＋
+        /// 类常量误写 7（无效类）⇒ SetInformationJobObject 恒 ERROR_BAD_LENGTH
+        /// ⇒ 收容从未生效（生产日志每条 spawn 一条 os error 24）。
+        /// 只修长度不修常量的中间版依旧 24（06:12 真栈复证）——两处必须同时正确。
+        #[test]
+        fn job_limit_structs_match_win32_layout_bug819() {
+            assert_eq!(
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, 9,
+                "JobObjectExtendedLimitInformation 类常量错误"
+            );
+            assert_eq!(
+                std::mem::size_of::<JobObjectBasicLimitInformation>(),
+                64,
+                "JOBOBJECT_BASIC_LIMIT_INFORMATION x64 布局错误"
+            );
+            assert_eq!(
+                std::mem::size_of::<JobObjectExtendedLimitInformation>(),
+                144,
+                "JOBOBJECT_EXTENDED_LIMIT_INFORMATION x64 布局错误"
+            );
+        }
+
         /// 每路子进程各自独立 Job：首次创建并纳入；二次调用因子进程已在 Job 中
         ///（`ERROR_ACCESS_DENIED`）优雅降级、不 panic；Guard 持有期间不杀进程，
         /// 函数退出 Guard 析构才关句柄。验证「非退出」回收路径不报错。
