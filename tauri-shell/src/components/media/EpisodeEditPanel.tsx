@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button } from '../ui/button'
-import { detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode } from '../../api/media'
+import { computePlayedSegments, detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode } from '../../api/media'
 import type { MediaEpisode, MediaSeriesDetail } from '../../api/media'
 import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
@@ -43,6 +43,18 @@ function parseSkipRows(
     gaps.push({ start: s, end: e })
   }
   return gaps
+}
+
+/** BUG-814：把区间列表格式化成 `0:00–2:30，3:00–结尾` 形式，供「将跳过 / 将播放」预览。 */
+function fmtSegList(segs: { start: number; end: number }[], dur: number | null): string {
+  if (!segs.length) return '—'
+  return segs
+    .map((g) => {
+      const s = fmtDuration(g.start)
+      const e = g.end === Infinity || (dur != null && g.end >= dur) ? '结尾' : fmtDuration(g.end)
+      return `${s}–${e}`
+    })
+    .join('，')
 }
 
 /**
@@ -518,6 +530,31 @@ export function EpisodeEditPanel(props: {
             onChange={setSkipRows}
             onTouch={touchSkip}
           />
+          {/* BUG-814 诊断：把「你标记的跳过区间」与「实际会播放的区间」并排显示。
+              任何反转（例如标记=播放、跳过=保留）都会在这里一眼可见，便于用户当场核对。 */}
+          {(() => {
+            const gaps = parseSkipRows(skipDraft.rows)
+            if (gaps == null)
+              return (
+                <p className="text-[10px] text-danger" data-testid="episode-skip-preview">
+                  跳过区间格式有误，无法预览
+                </p>
+              )
+            const played = computePlayedSegments(gaps, skipDuration)
+            return (
+              <div
+                className="flex flex-col gap-0.5 text-[10px] text-muted"
+                data-testid="episode-skip-preview"
+              >
+                <div>
+                  将跳过：<span className="text-fg-mid">{fmtSegList(gaps, skipDuration)}</span>
+                </div>
+                <div>
+                  将播放：<span className="text-fg-mid">{fmtSegList(played, skipDuration)}</span>
+                </div>
+              </div>
+            )
+          })()}
       </div>
 
       <div className="flex justify-end gap-2">

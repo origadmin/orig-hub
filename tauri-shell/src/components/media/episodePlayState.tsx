@@ -94,6 +94,26 @@ export function episodePlayState(
  * `detail` 是同一状态下的**处置差异**：转码失败还在自动重试 vs 已放弃，是两种处置
  * （等 vs 手点重建）。用户报的「出问题没有提醒和处理方式」，提醒的一半就在这里。
  */
+/** BUG-815：缓存进度文案 —— 从 `TgCacheTask` 的字节心跳派生，给「处理中 / 排队」一颗可见进度。 */
+function cacheProgressText(
+  task: TgCacheTask | null,
+  t: ReturnType<typeof useTranslation>['t'],
+): string | null {
+  if (!task) return null
+  const bytes = task.progressBytes
+  const total = task.progressBytesTotal
+  if (bytes != null && total && total > 0) {
+    const pct = Math.min(100, Math.round((bytes / total) * 100))
+    return t('media.episode.cacheProgressPct', { pct }, `${pct}%`)
+  }
+  if (bytes != null) {
+    const mb = (bytes / 1048576).toFixed(0)
+    return t('media.episode.cacheProgressBytes', { mb }, `已下载 ${mb} MB`)
+  }
+  if (task.status === 'queued') return t('media.episode.cacheQueued', undefined, '排队中')
+  return null
+}
+
 export function playStateHint(
   ep: MediaEpisode,
   transcodeFail: TranscodeFailMap,
@@ -111,8 +131,15 @@ export function playStateHint(
       word: t('media.episode.statePreparing', undefined, '待优化'),
       detail: t('media.episode.statePreparingHint', undefined, '首次播放自动转码'),
     }
-  if (state === 'processing')
-    return { state, word: t('media.episode.stateProcessing', undefined, '处理中'), detail: null }
+  if (state === 'processing') {
+    const ref = episodeRecacheCandidates(ep)[0]?.ref ?? null
+    const task = ref ? (cacheTasks[ref] ?? null) : null
+    return {
+      state,
+      word: t('media.episode.stateProcessing', undefined, '处理中'),
+      detail: cacheProgressText(task, t),
+    }
+  }
   if (state === 'cancelled')
     return { state, word: t('media.episode.stateCancelled', undefined, '已取消'), detail: null }
   if (state === 'missing')

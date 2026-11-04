@@ -404,10 +404,15 @@ export function MediaViewer(props: {
    * 老后端不下发字段时按「就绪」放行（与 MediaEpisode 契约一致）；详情未到
    * （TG 直流 / 异步加载中）给 null，沿用 probe 判定，不伪造状态。
    */
+  // BUG-813：streamReady 必须三态区分。`false` = 待优化（门控预烤）；`true` = 已就绪；
+  // `undefined`/缺失（详情未到 / 老后端 / TG 直流）⇒ null ⇒ 走 probe 判定，绝不默认「就绪」。
+  // 旧逻辑把 undefined 当 true，导致「字段缺失即冒称已缓存 / 直接放那条未必能放流的实时流」。
   const knownReady = focusedEpisode
     ? focusedEpisode.streamReady === false
       ? false
-      : true
+      : focusedEpisode.streamReady === true
+        ? true
+        : null
     : null
   const streamReadiness = useStreamReadiness(curStreamItemId, curStreamItemId != null, knownReady)
 
