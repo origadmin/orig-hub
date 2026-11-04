@@ -363,6 +363,114 @@ pub async fn probe_cached_bytes(path: &str) -> BytesPresence {
     }
 }
 
+/// BUG-818 presence oracle：进程级「last-known 真值」记忆（TTL 内可信）。
+///
+/// 根治「已缓存↔待优化乱跳 / 缓存自行丢失」：这两条症状的引擎侧根因是
+/// **把「判定失败」当成「事实翻转」**——
+/// 1. `getSeries` 分集把 `Unknown`（stat 失败但并非不存在）压成 `has_bytes=false`
+///    （media.rs:4960），违反本文件 `BytesPresence::Unknown` 的契约注释
+///    （「不该为一次瞬态错误让条目重新走一遍下载」）；
+/// 2. `stream_ready` 用二元 `metadata().is_ok()`，`NotFound` 之外的任何 stat 错误
+///    （杀软扫描独占、权限、重命名窗口）都判 `false`（media.rs:4929-4936）。
+///
+/// 原理：**确证事实**（stat 成功 / 确认 NotFound）才翻转状态并记入记忆；
+/// **判定失败**（其他 stat 错误）在 TTL 内回退 last-known，从未见过才如实回
+/// `Unknown`/`false`。列表出口只消费本层，播放/清理闸口仍消费纯 `probe_cached_bytes`
+/// （保持 BUG-101 的「必须实际校验过」语义，不放行未验证项）。
+struct LastKnown {
+    present: bool,
+    at: std::time::Instant,
+}
+
+static PRESENCE_MEMORY: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<PathBuf, LastKnown>>,
+> = std::sync::OnceLock::new();
+
+/// last-known 记忆的可信窗口。窗口内 stat 判定失败时沿用上次确证值；
+/// 过期后如实回 Unknown/false（下次 stat 成功会重建记忆）。
+/// 30s = 前端一个刷新周期（5s 轮询 × 若干），足以吸收单次瞬态错误。
+const PRESENCE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn presence_memory() -> &'static std::sync::Mutex<HashMap<PathBuf, LastKnown>> {
+    PRESENCE_MEMORY.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// 确证事实记入记忆（present = 文件存在且非空）。
+fn presence_remember(path: &Path, present: bool) {
+    if let Ok(mut map) = presence_memory().lock() {
+        map.insert(
+            path.to_path_buf(),
+            LastKnown { present, at: std::time::Instant::now() },
+        );
+    }
+}
+
+/// TTL 内的 last-known 真值；过期或从未见过 → None。
+fn presence_last_known(path: &Path) -> Option<bool> {
+    presence_memory().lock().ok().and_then(|map| {
+        map.get(path).and_then(|e| {
+            if e.at.elapsed() < PRESENCE_TTL {
+                Some(e.present)
+            } else {
+                None
+            }
+        })
+    })
+}
+
+/// 带记忆的字节探测：与 [`probe_cached_bytes`] 同一三态契约，唯一差异是
+/// `Unknown` 分支先查 TTL 内 last-known——确证过 `Present` 的路径不因一次
+/// 瞬态 stat 错误被列表出口压成「没有字节」。确证事实照旧记入记忆。
+pub async fn probe_cached_bytes_stable(path: &str) -> BytesPresence {
+    if path.trim().is_empty() {
+        return BytesPresence::Missing;
+    }
+    let p = Path::new(path);
+    match tokio::fs::metadata(p).await {
+        Ok(m) if m.is_file() && m.len() > 0 => {
+            presence_remember(p, true);
+            BytesPresence::Present
+        }
+        Ok(_) => {
+            presence_remember(p, false);
+            BytesPresence::Missing
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            presence_remember(p, false);
+            BytesPresence::Missing
+        }
+        // 判定失败 ≠ 事实翻转：TTL 内沿用上次确证值，从未见过才回 Unknown。
+        Err(_) => match presence_last_known(p) {
+            Some(true) => BytesPresence::Present,
+            Some(false) => BytesPresence::Missing,
+            None => BytesPresence::Unknown,
+        },
+    }
+}
+
+/// 代理可播判定（BUG-783 真源的稳定版）：
+/// - stat 成功且为非空文件 → `true`（并记入记忆）；
+/// - **确认**不存在（NotFound / 零字节 / 目录）→ `false`（确证事实）；
+/// - 其他 stat 错误（判定失败）→ TTL 内 last-known，从未见过 → `false`
+///   （不声称可播，但也不把瞬态错误当「代理没了」广播给全列表）。
+pub async fn probe_stream_ready(path: &Path) -> bool {
+    match tokio::fs::metadata(path).await {
+        Ok(m) if m.is_file() && m.len() > 0 => {
+            presence_remember(path, true);
+            true
+        }
+        Ok(_) => {
+            presence_remember(path, false);
+            false
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            presence_remember(path, false);
+            false
+        }
+        Err(_) => presence_last_known(path).unwrap_or(false),
+    }
+}
+
 /// `DELETE /api/cache/items/:id` — 清缓存·单条：**只删字节，条目保留**
 /// （回「仅入库」浏览态，可重新缓存）。
 async fn clear_item(
@@ -1829,6 +1937,100 @@ mod tests {
         assert_ne!(BytesPresence::Present, BytesPresence::Missing);
         assert_ne!(BytesPresence::Missing, BytesPresence::Unknown);
         assert_ne!(BytesPresence::Present, BytesPresence::Unknown);
+    }
+
+    // ---- BUG-818：presence oracle —— 判定失败 ≠ 事实翻转 ----
+
+    /// 跨平台基线：确证事实（stat 成功 / NotFound）照旧记入记忆并如实返回。
+    #[tokio::test]
+    async fn probe_stable_confirmed_facts_are_recorded_bug818() {
+        let dir = std::env::temp_dir().join(format!("orig_cache_stable_base_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("bytes.mp4");
+        std::fs::write(&f, b"bytes").unwrap();
+        presence_memory().lock().unwrap().remove(&f);
+
+        assert_eq!(
+            probe_cached_bytes_stable(&f.to_string_lossy()).await,
+            BytesPresence::Present
+        );
+        // 确证事实能翻转：删除后 NotFound ⇒ Missing（不是 last-known Present）。
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(
+            probe_cached_bytes_stable(&f.to_string_lossy()).await,
+            BytesPresence::Missing
+        );
+        presence_memory().lock().unwrap().remove(&f);
+    }
+
+    /// BUG-818 牙齿（Windows）：用非法路径字符（`|` ⇒ ERROR_INVALID_NAME）
+    /// 制造确定性 stat 失败（≠ NotFound ⇒ Unknown 分支）。
+    /// 实证备注：独占锁（share_mode(0)）拦不住 `fs::metadata`（它不走 CreateFileW
+    /// 分享仲裁），不能当判定失败注入器——首版测试在此咬红后改用非法路径。
+    /// 旧口径（无记忆）在第 3 步翻 Unknown → 列表「缓存自己丢失」；新口径持 last-known。
+    #[tokio::test]
+    #[cfg(windows)]
+    async fn probe_stable_holds_last_known_through_stat_failure_bug818() {
+        let dir = std::env::temp_dir().join(format!("orig_cache_stable_lock_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 前置自检：该路径必须真的产生「非 NotFound」的 stat 失败，否则断言无意义。
+        let bad = dir.join("bad|name.mp4");
+        let e = tokio::fs::metadata(&bad).await.unwrap_err();
+        assert_ne!(
+            e.kind(),
+            std::io::ErrorKind::NotFound,
+            "前置条件失效：非法路径未产生非 NotFound 判定失败（kind={:?}）",
+            e.kind()
+        );
+
+        // 1) 从未确证 + stat 判定失败 ⇒ 如实 Unknown（不谎报 Present——BUG-101 不破）。
+        assert_eq!(
+            probe_cached_bytes_stable(&bad.to_string_lossy()).await,
+            BytesPresence::Unknown,
+            "未确证过时判定失败必须回 Unknown（不声称有字节）"
+        );
+        // 2) 白盒预置记忆：模拟此前确证过 Present。
+        presence_remember(&bad, true);
+        // 3) 判定失败 + TTL 内 last-known=Present ⇒ 保持 Present（旧口径在此翻转）。
+        assert_eq!(
+            probe_cached_bytes_stable(&bad.to_string_lossy()).await,
+            BytesPresence::Present,
+            "TTL 内判定失败必须沿用 last-known，不得把瞬态错误当事实翻转"
+        );
+        // 4) last-known=Missing 同理：不因判定失败翻回 Unknown/Present。
+        presence_remember(&bad, false);
+        assert_eq!(
+            probe_cached_bytes_stable(&bad.to_string_lossy()).await,
+            BytesPresence::Missing
+        );
+        presence_memory().lock().unwrap().remove(&bad);
+    }
+
+    /// BUG-818 牙齿（Windows）：`stream_ready` 同一语义 —— 确证 true 后遇
+    /// 瞬态 stat 失败不翻 false；从未确证 ⇒ false；确认不存在（NotFound）⇒ false。
+    #[tokio::test]
+    #[cfg(windows)]
+    async fn probe_stream_ready_holds_last_known_through_stat_failure_bug818() {
+        let dir = std::env::temp_dir().join(format!("orig_cache_stable_proxy_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 真文件走「确证/NotFound」两臂。
+        let f = dir.join("proxy.mp4");
+        std::fs::write(&f, b"proxy-bytes").unwrap();
+        presence_memory().lock().unwrap().remove(&f);
+        assert!(probe_stream_ready(&f).await, "确证存在 ⇒ 可播");
+        std::fs::remove_file(&f).unwrap();
+        assert!(!probe_stream_ready(&f).await, "确认 NotFound ⇒ 不可播（确证事实能翻转）");
+
+        // 非法路径（非 NotFound 判定失败）走「记忆兜底」臂。
+        let bad = dir.join("bad|proxy.mp4");
+        let e = tokio::fs::metadata(&bad).await.unwrap_err();
+        assert_ne!(e.kind(), std::io::ErrorKind::NotFound);
+        assert!(!probe_stream_ready(&bad).await, "未确证过时不得声称可播");
+        presence_remember(&bad, true);
+        assert!(probe_stream_ready(&bad).await, "TTL 内判定失败沿用 last-known（旧口径在此翻 false）");
+        presence_remember(&bad, false);
+        assert!(!probe_stream_ready(&bad).await);
+        presence_memory().lock().unwrap().remove(&bad);
     }
 
     // ---- BUG-109：清理失败必须被如实计入 `failed`，不得再谎报 `removed` ----

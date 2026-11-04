@@ -3608,7 +3608,9 @@ pub async fn attach_bytes_presence(items: &mut [MediaItem], lib_root: &std::path
             // 所以规范化不损失任何能力（`probe_cached_bytes` 照旧吃这个串）。
             .map(|p| orig_core::paths::to_wire(&crate::cache::resolve_item_path(lib_root, p)));
         it.bytes_presence = match it.absolute_path.as_deref() {
-            Some(p) => probe_cached_bytes(p).await,
+            // BUG-818：列表出口走带 last-known 记忆的稳定版 —— 确证过 Present 的
+            // 条目不因一次瞬态 stat 错误被压成 Unknown（进而被前端当「没有字节」）。
+            Some(p) => crate::cache::probe_cached_bytes_stable(p).await,
             None => BytesPresence::Missing,
         };
     }
@@ -4916,7 +4918,9 @@ impl Store {
             let presence = match file_path.as_deref() {
                 Some(p) => {
                     let abs = crate::cache::resolve_item_path(&lib_root, p);
-                    probe_cached_bytes(&abs.to_string_lossy()).await
+                    // BUG-818：分集与条目同走带记忆的稳定版 —— `Unknown`（stat 失败
+                    // 但并非不存在）不再被压成 has_bytes=false 造成「缓存自己丢失」。
+                    crate::cache::probe_cached_bytes_stable(&abs.to_string_lossy()).await
                 }
                 None => BytesPresence::Missing,
             };
@@ -4931,9 +4935,10 @@ impl Store {
                     &crate::routes::proxy_content_key(content_hash.as_deref(), r.get(1)?),
                     None,
                 );
-                tokio::fs::metadata(self.proxy_dir().await.join(variant))
-                    .await
-                    .is_ok()
+                // BUG-818：判定失败（非 NotFound 的 stat 错误）≠「代理没了」——
+                // 走 presence oracle（TTL 内 last-known），不再每请求二元 stat
+                // 把瞬态错误广播成「待优化」。
+                crate::cache::probe_stream_ready(&self.proxy_dir().await.join(variant)).await
             } else {
                 // 图片/音频不经过代理链路：没有「优化」这一步，不能误标成待优化。
                 true
@@ -4955,8 +4960,10 @@ impl Store {
                 episode_no_end: r.get(13)?,
                 // 跳过区间按来源在下方批量读入（BUG-753）——避免逐集 N+1。
                 skip_segments_by_source: Vec::new(),
-                // BUG-132：`Present` 才算有字节。`Unknown`（stat 失败但并非不存在）
-                // 按「不声称可播」处理 —— 与 `cache.rs` 的三态语义一致。
+                // BUG-132：`Present` 才算有字节。BUG-818：`Unknown` 现在只在
+                // 「从未确证过」时出现（TTL 内判定失败沿用 last-known，见
+                // `probe_cached_bytes_stable`）——瞬态 stat 错误不再把已缓存
+                // 条目压成「没有字节」。
                 has_bytes: presence == BytesPresence::Present,
                 // BUG-783：字节在 ≠ 放得动；列表的「已缓存」以本字段为准。
                 stream_ready,
