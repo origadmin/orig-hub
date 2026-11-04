@@ -847,8 +847,9 @@ async fn run_capture<P: AsRef<OsStr>>(program: P, args: &[&str]) -> Result<Strin
         .spawn()
         .map_err(|e| format!("无法启动 {display}（{e}）"))?;
 
-    // 孤儿治理（BUG-811）：探测用的 ffmpeg 也纳入收容 Job，父进程硬死时一并回收。
-    orig_core::proc::attach_to_containment_job(&child);
+    // 孤儿治理（BUG-812）：探测用的 ffmpeg 也纳入独立收容 Job，返回 `JobGuard`
+    // 持有句柄；探测超时取消 / 本函数返回时 Guard drop ⇒ 关句柄回收，不再留孤儿。
+    let _guard = orig_core::proc::attach_to_containment_job(&child);
 
     let output = match timeout(PROBE_TIMEOUT, child.wait_with_output()).await {
         Ok(Ok(output)) => output,

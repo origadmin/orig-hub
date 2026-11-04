@@ -95,48 +95,82 @@ mod tests {
     }
 }
 
-/// 把刚 spawn 的子进程纳入「进程级收容 Job」，使其在**父进程退出时被 OS 一并回收**。
+/// 把刚 spawn 的子进程纳入**独立收容 Job**，返回 `JobGuard`。
 ///
-/// ## 解决什么问题（BUG-811：孤儿 ffmpeg）
+/// ## 解决什么问题（BUG-811 / BUG-812：孤儿 ffmpeg）
 ///
 /// 此前 ffmpeg 子进程**从未绑定父进程生命周期**：`transcode.rs::launch` 的 `cmd.spawn()`
 /// 没开 `kill_on_drop`，而播放泵的 `kill_on_drop(true)` 只在**存活进程内**任务被 drop 时
-/// 生效——一旦 orig-tg / daemon **硬死**（崩溃 / 被 `taskkill` / 重启），ffmpeg 子进程
-/// 逃逸成孤儿，持续占用 CPU/GPU，用户只能手动 `taskkill /IM ffmpeg.exe /F`。
+/// 生效—— orig-tg / daemon **硬死**（崩溃 / 被 `taskkill` / 重启）时 ffmpeg 逃逸成孤儿，
+/// 持续占用 CPU/GPU，用户只能手动 `taskkill /IM ffmpeg.exe /F`。
 /// `init_scheduler` 的孤儿恢复只把数据库记录标 `failed`、删半成品文件，**根本没碰 OS 进程**。
 ///
+/// ## 两种情形统一由 Job Object 回收（用户裁定：退出 / 非退出都要管）
+///
 /// Windows Job Object 的 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 让「Job 句柄关闭」⟹
-/// 「Job 内所有进程被终止」。我们把 Job 句柄保活到进程结束（绝不主动关闭），
-/// 于是**父进程一退出，OS 关句柄⟹孤儿 ffmpeg 被回收**——这是唯一能在硬死场景生效的手段
-/// （`kill_on_drop` / 内存 kill 句柄在硬死时都来不及跑）。
+/// 「Job 内所有进程被终止」。**早期实现用进程级共享 Job 且故意不关句柄**，只能覆盖
+/// 「父进程退出、OS 关句柄」这一种情形；用户明确指出「APP 没退出却照样有野进程」，
+/// 即**非退出时（APP 活着、任务结束 / 被取消）的孤儿漏管**。
+///
+/// 现改为**每路 ffmpeg 一个独立 Job**：`attach_to_containment_job` 每次调用新建一个 Job、
+/// 把该子进程纳入、返回持有句柄的 `JobGuard`。Guard 析构（= 任务作用域结束，无论 APP 是否
+/// 退出）时 `CloseHandle` 触发 `KILL_ON_JOB_CLOSE`，**只杀这一路 ffmpeg**：
+///
+/// - **非退出情形**：任务正常结束 / 被取消 / 播放泵断连 → 该路 `JobGuard` 随任务作用域 drop
+///   → 这一路 ffmpeg 被回收（不再依赖 `kill_on_drop` 是否来得及跑）。
+/// - **退出情形**：APP 进程退出，OS 关闭所有 Job 句柄 → 全部 ffmpeg 被回收。
+///
+/// 两情形同一机制，且各路 Job 互不影响（关一路不误伤其它转码）。
 ///
 /// ## 退化纪律（与全仓降级风格一致）
 ///
-/// - 非 Windows：本函数编译为空操作。
+/// - 非 Windows：本函数编译为空操作（`JobGuard` 为占位结构体）。
 /// - 本进程已身处不兼容的 Job（如被测 runner / 调试器套 Job 且不允许 breakaway）：
 ///   `AssignProcessToJobObject` 返回 `ERROR_ACCESS_DENIED(5)` ⇒ 静默跳过，退回既有的
 ///   `kill_on_drop` / 内存 kill 句柄路径，绝不阻断转码。
-/// - Job 创建/设限额失败 ⇒ 记 warn 并跳过。
-pub fn attach_to_containment_job(child: &tokio::process::Child) {
+/// - Job 创建 / 设限额失败 ⇒ 记 warn 并跳过。
+pub struct JobGuard {
+    #[cfg(windows)]
+    handle: Option<usize>,
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        {
+            if let Some(h) = self.handle {
+                win_containment::close_job(h);
+            }
+        }
+    }
+}
+
+/// 把刚 spawn 的子进程纳入独立收容 Job，返回持有该 Job 句柄的 `JobGuard`。
+///
+/// 调用方须**持有**返回的 `JobGuard` 直到希望该 ffmpeg 可被回收（= 任务作用域结束）：
+/// Guard 析构即触发回收（见模块文档）。**丢弃返回值会立刻关句柄、杀掉该 ffmpeg。**
+pub fn attach_to_containment_job(child: &tokio::process::Child) -> JobGuard {
     #[cfg(windows)]
     {
-        win_containment::attach(child);
+        JobGuard {
+            handle: win_containment::attach(child),
+        }
     }
     #[cfg(not(windows))]
     {
         let _ = child;
+        JobGuard {}
     }
 }
 
 #[cfg(windows)]
 mod win_containment {
     use std::ptr;
-    use std::sync::{Mutex, OnceLock};
 
     /// 自声明 FFI：仅 5 个 kernel32 函数 + 2 个 POD 结构体 + 少量常量，
     /// 避免引入 windows-sys 特性集差异（0.59 下 `CreateJobObjectW` 未随
-    /// `Win32_System_JobObjects` 导出，且 `HANDLE` 为裸指针别名无法直接塞进
-    /// `OnceLock`）。句柄以 `usize` 存于 `Mutex` 规避裸指针的 `!Send/!Sync`。
+    /// `Win32_System_JobObjects` 导出，且 `HANDLE` 为裸指针别名）。Job 句柄以
+    /// `usize` 经 `JobGuard` 持有，规避裸指针的 `!Send/!Sync`。
     type HANDLE = *mut core::ffi::c_void;
 
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
@@ -190,17 +224,17 @@ mod win_containment {
         fn CloseHandle(h_object: HANDLE) -> i32;
     }
 
-    /// 进程生命周期内唯一的收容 Job 句柄（存为 usize）。**故意不关闭**：进程退出时
-    /// OS 关闭它，`KILL_ON_JOB_CLOSE` 随即触发，回收所有已纳入的子进程。`None` = 降级。
-    static CONTAINMENT_JOB: OnceLock<Mutex<Option<usize>>> = OnceLock::new();
-
-    fn job() -> Option<HANDLE> {
-        let lock = CONTAINMENT_JOB.get_or_init(|| Mutex::new(None));
-        let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(h) = *g {
-            return Some(h as HANDLE);
-        }
-        // SAFETY: 无名 Job，两个参数均为 null。
+    /// 为**这一路**子进程新建独立收容 Job 并纳入，返回 Job 句柄（usize）；
+    /// 调用方以 `JobGuard` 持有，Guard 析构时 `CloseHandle` ⇒
+    /// `KILL_ON_JOB_CLOSE` 杀掉这一路 ffmpeg。
+    ///
+    /// 每路各自独立 Job，所以「任务结束（APP 仍存活）」与「APP 退出」都能触发回收，
+    /// 且互不波及：关掉一路 Guard 只杀该路，不误伤其它正在转码的任务。
+    ///
+    /// 退化：Job 创建 / 设限额 / 纳入失败 ⇒ 返回 `None`，退回 `kill_on_drop` / 内存 kill 句柄。
+    pub(super) fn attach(child: &tokio::process::Child) -> Option<usize> {
+        let pid = child.id()?;
+        // SAFETY: 无名 Job，两参数均为 null。
         let h = unsafe { CreateJobObjectW(ptr::null_mut(), ptr::null()) };
         if h.is_null() {
             tracing::warn!(
@@ -228,26 +262,16 @@ mod win_containment {
             unsafe { CloseHandle(h) };
             return None;
         }
-        *g = Some(h as usize);
-        Some(h)
-    }
-
-    pub(super) fn attach(child: &tokio::process::Child) {
-        let Some(job) = job() else {
-            return;
-        };
-        let Some(pid) = child.id() else {
-            return;
-        };
         // SAFETY: pid 来自刚 spawn 的存活子进程；仅需 PROCESS_ALL_ACCESS 以便纳入 Job。
         let ph = unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) };
         if ph.is_null() {
             // 子进程已退出或权限不足：无害，交给既有 kill_on_drop / 内存句柄。
-            return;
+            unsafe { CloseHandle(h) };
+            return None;
         }
-        // SAFETY: ph、job 均有效。失败多为「子进程已在其它 Job 中」（如被测 runner
-        // 套 Job、调试器）—— 预期降级，不阻断转码。
-        let r = unsafe { AssignProcessToJobObject(job, ph) };
+        // SAFETY: ph、h 均有效。失败多为「子进程已在其它 Job 中」（如被测 runner
+        // 套 Job、调试器）—— 预期降级，关掉本路 Job 退回既有路径，不阻断转码。
+        let r = unsafe { AssignProcessToJobObject(h, ph) };
         unsafe { CloseHandle(ph) };
         if r == 0 {
             let e = std::io::Error::last_os_error();
@@ -255,20 +279,33 @@ mod win_containment {
             if e.raw_os_error() != Some(ERROR_ACCESS_DENIED) {
                 tracing::warn!("[proc] 子进程 {pid} 纳入收容 Job 失败（{e}）");
             }
+            unsafe { CloseHandle(h) };
+            return None;
         }
+        Some(h as usize)
+    }
+
+    /// 关掉一路收容 Job 的句柄（Guard 析构调用）。`KILL_ON_JOB_CLOSE` 随即杀掉该路 ffmpeg。
+    /// 句柄由 `CreateJobObject` 创建、本路独有，Drop 时刻唯一所有者。
+    pub(super) fn close_job(handle: usize) {
+        unsafe { CloseHandle(handle as HANDLE) };
     }
 
     #[cfg(test)]
     mod tests {
-        /// 不 panic；无论降级与否都正常返回，且 Job 句柄只创建一次（缓存行为）。
+        /// 每路子进程各自独立 Job：首次创建并纳入；二次调用因子进程已在 Job 中
+        ///（`ERROR_ACCESS_DENIED`）优雅降级、不 panic；Guard 持有期间不杀进程，
+        /// 函数退出 Guard 析构才关句柄。验证「非退出」回收路径不报错。
         #[tokio::test]
-        async fn attach_does_not_panic_and_is_idempotent() {
+        async fn attach_builds_per_child_job_and_degrades_gracefully() {
             let mut cmd = crate::proc::hidden_tokio_command("cmd");
             cmd.args(["/c", "echo", "hi"]);
             let mut child = cmd.spawn().expect("spawn cmd");
-            crate::proc::attach_to_containment_job(&child);
-            // 二次调用不应 panic（Job 已缓存）。
-            crate::proc::attach_to_containment_job(&child);
+            // 首路：创建独立 Job 并纳入，Guard 保活期间进程受收容。
+            let _guard = crate::proc::attach_to_containment_job(&child);
+            // 二次：子进程已在 Job 中，预期降级为 no-op Guard，不 panic。
+            let _guard2 = crate::proc::attach_to_containment_job(&child);
+            // 函数退出前显式结束子进程；Guard 析构关句柄对己退出进程为 no-op。
             let _ = child.kill().await;
         }
     }

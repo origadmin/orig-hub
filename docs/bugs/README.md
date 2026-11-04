@@ -833,3 +833,5 @@
 | BUG-808 | 插件标准 P1/P2 实现批次：plugins.toml + .ohplug install/uninstall | fixed | engine+shell |
 | BUG-809 | 插件管理 UI：本地 .ohplug 导入入口（承接 BUG-808 影响面） | fixed | shell |
 | BUG-810 | 错集多源归并遗漏——同一作品裂成多部剧（转换产物按 `item:{id}` 自建垃圾剧） | partial | engine |
+| BUG-811 | git-bug 正文必须自包含：对策完成须回填对策内容（关闭须用户按编号确认） | fixed | process |
+| BUG-812 | 孤儿 ffmpeg 未被回收（退出 / 非退出两种情形，Job Object 修复） | fixed | engine |

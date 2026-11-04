@@ -8957,9 +8957,9 @@ async fn transcode_run_once(
             return TranscodeRunOutcome { completed: false, delivered_any, hw_failed: false };
         }
     };
-    // 孤儿治理（BUG-811）：把 ffmpeg 纳入进程级收容 Job，父进程硬死时由 OS 回收，
-    // 不再留孤儿 ffmpeg 让用户手动 taskkill。
-    orig_core::proc::attach_to_containment_job(&child);
+    // 孤儿治理（BUG-812）：每路 ffmpeg 纳入独立收容 Job，返回 `JobGuard` 持有句柄。
+    // 播放泵断连 / 任务结束时 Guard 随本函数作用域 drop ⇒ 关句柄回收；APP 退出同理。
+    let _guard = orig_core::proc::attach_to_containment_job(&child);
 
     let mut stdout = child.stdout.take().expect("stdout was piped");
     // stderr 必须持续排干（管道写满会卡死 ffmpeg）。

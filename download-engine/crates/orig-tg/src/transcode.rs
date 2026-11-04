@@ -369,6 +369,10 @@ struct Slot {
     job: TranscodeJob,
     /// 杀进程句柄（`cancel` 用）。tokio Mutex 因为 kill 在异步路径上。
     kill: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
+    /// 收容 Job 的持有者（BUG-812 非退出回收）：`JobGuard` 随 Slot 一起 drop ⇒
+    /// 任务结束（APP 仍存活）时关 Job 句柄 ⇒ `KILL_ON_JOB_CLOSE` 杀掉这一路 ffmpeg。
+    /// APP 退出时 OS 关句柄同样生效，两情形同一机制。
+    _guard: orig_core::proc::JobGuard,
 }
 
 fn slots() -> &'static Mutex<Vec<Slot>> {
@@ -828,12 +832,15 @@ async fn launch(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> 
         // 无窗口（0x0800_0000 = CREATE_NO_WINDOW），与既有 spawn 点一致。
         cmd.creation_flags(0x0800_0000);
     }
+    // drop 兜底杀进程（BUG-812 非退出回收的额外保险）：supervise 任务被异常丢弃、
+    // kill 句柄来不及跑时，Child 析构也会杀掉这一路 ffmpeg。
+    cmd.kill_on_drop(true);
 
     let mut child = cmd.spawn().map_err(|e| format!("spawn ffmpeg: {e}"))?;
     let pid = child.id();
-    // 孤儿治理（BUG-811）：把 ffmpeg 纳入进程级收容 Job，父进程硬死时由 OS 回收，
-    // 不再留孤儿 ffmpeg 让用户手动 taskkill。
-    orig_core::proc::attach_to_containment_job(&child);
+    // 孤儿治理（BUG-812）：每路 ffmpeg 纳入独立收容 Job，返回 `JobGuard` 持有句柄。
+    // 任务结束（APP 仍存活）或 APP 退出都靠 Guard 析构关句柄回收，不再留孤儿。
+    let guard = orig_core::proc::attach_to_containment_job(&child);
     let stdout = child
         .stdout
         .take()
@@ -854,6 +861,7 @@ async fn launch(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> 
         g.push(Slot {
             job: job.clone(),
             kill: kill.clone(),
+            _guard: guard,
         });
     }
     st.store
