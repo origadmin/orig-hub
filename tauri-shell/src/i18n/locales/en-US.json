@@ -1040,6 +1040,7 @@
   "player.exitFullscreen": "Exit fullscreen",
   "player.forward": "Forward {n} seconds",
   "player.fullscreen": "Fullscreen",
+  "player.stats": "Playback stats",
   "player.mixedCount": "{v} videos · {p} photos",
   "player.mute": "Mute",
   "player.nextItem": "Next",

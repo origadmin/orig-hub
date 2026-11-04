@@ -155,6 +155,26 @@ export const TRANSCODE_PRESETS_PARAMS: Record<
 /** 任务状态（后端 `TranscodeJob.status` 的合法枚举）。 */
 export type TranscodeJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'canceled'
 
+/**
+ * BUG-820：播放侧活动 ffmpeg（`GET /api/media/transcode/active`，实时进程注册表）。
+ * 与上面的 TranscodeJob（格式转换插件队列，落库持久）不同源。
+ */
+export interface ActiveTranscodeJob {
+  pid: number
+  item_id: number
+  /** true = persist 烤制（落盘代理，断连续写）；false = live-only（锚点/实时流，断连即杀） */
+  persist: boolean
+  anchor_secs: number | null
+  speed_hundredths: number | null
+  threads: number
+  started_at: number
+}
+
+/** BUG-820：读播放侧活动 ffmpeg 快照（只读）。 */
+export async function fetchActiveTranscodes(): Promise<{ jobs: ActiveTranscodeJob[]; count: number }> {
+  return request<{ jobs: ActiveTranscodeJob[]; count: number }>('/api/media/transcode/active')
+}
+
 export interface TranscodeJob {
   id: number
   itemId: number

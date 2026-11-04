@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CloudOff,
   FastForward,
+  Info,
   Maximize,
   Minimize,
   Pause,
@@ -23,9 +24,10 @@ import {
   useDecodeHealth,
 } from '../../lib/decodeHealth'
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
-import { computePlayedSegments, playedAxisToContent, probeMediaStream } from '../../api/media'
+import { computePlayedSegments, playedAxisToContent, probeMediaStream, getMediaItem } from '../../api/media'
 import { displayCurrentSeconds } from '../../lib/playerTime'
 import { fetchTgTools, tgBase } from '../../api/tg'
+import { fetchActiveTranscodes, type ActiveTranscodeJob } from '../../api/transcode'
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
 import { trace } from '../../lib/appTrace'
@@ -1070,6 +1072,40 @@ function PlayerDebugOverlay({
     lastAt: 0,
     rate: 0,
   })
+  /** BUG-820：播放侧活动 ffmpeg 快照（与流模式探测同拍 2.5s）+ item 标题缓存。 */
+  const [activeJobs, setActiveJobs] = useState<ActiveTranscodeJob[]>([])
+  const [jobTitles, setJobTitles] = useState<Record<number, string>>({})
+  const activeSeenItems = useRef<Set<number>>(new Set())
+
+  useEffect(() => {
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const r = await fetchActiveTranscodes()
+        if (cancelled) return
+        setActiveJobs(r.jobs)
+        for (const j of r.jobs) {
+          if (activeSeenItems.current.has(j.item_id)) continue
+          activeSeenItems.current.add(j.item_id)
+          void getMediaItem(j.item_id)
+            .then((it) => {
+              setJobTitles((prev) => ({ ...prev, [j.item_id]: it.title || `item ${j.item_id}` }))
+            })
+            .catch(() => {
+              setJobTitles((prev) => ({ ...prev, [j.item_id]: `item ${j.item_id}` }))
+            })
+        }
+      } catch {
+        /* 服务不可达时保留上次快照，不闪空 */
+      }
+    }
+    void poll()
+    const id = window.setInterval(() => void poll(), 2500)
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -1156,6 +1192,8 @@ function PlayerDebugOverlay({
   const contentSpeed = contentSpeedRef.current ?? 1
   const ns = v?.networkState ?? 0
   const nsLabel = ['空', '忙', '已缓冲', '无源', '空闲'][ns] ?? String(ns)
+  // BUG-820：当前播放条目 id（从 activeSrc 解析），用于在活动表标注「当前」。
+  const currentItemId = Number((activeSrc.match(/\/items\/(\d+)/)?.[1] ?? '0')) || 0
 
   // 实时 fps 与帧间隔分位（窗口 = 最近 1000 ms；样本不足显示 —）。
   const stamps = frameStamps.current
@@ -1209,6 +1247,31 @@ function PlayerDebugOverlay({
       {row('播放速率', `${((rate * contentSpeed) as number).toFixed(2)}× (元素 ${rate}× 内容 ${contentSpeed}×)`)}
       {row('网络态', nsLabel)}
       {row('流模式', mode)}
+      {/* BUG-820：转码活动 —— 「正在转哪个 / 几路 / 烤制还是实时」的唯一观测面。 */}
+      <div className="mt-1 border-t border-white/10 pt-1" data-testid="debug-active-jobs">
+        <div className="text-white/55">转码活动（{activeJobs.length} 路）</div>
+        {activeJobs.length === 0 ? (
+          <div className="text-white/40">无活动 ffmpeg</div>
+        ) : (
+          activeJobs.map((j) => {
+            const age = Math.max(0, Math.floor(Date.now() / 1000) - j.started_at)
+            const label = jobTitles[j.item_id] ?? `item ${j.item_id}`
+            return (
+              <div className="flex justify-between gap-3" key={j.pid} data-testid={`debug-active-job-${j.pid}`}>
+                <span className="truncate text-white/55" title={label}>
+                  {label}
+                  {currentItemId === j.item_id ? '（当前）' : ''}
+                </span>
+                <span className="whitespace-nowrap font-mono text-white">
+                  {j.persist ? '烤制' : '实时'}
+                  {j.anchor_secs != null ? ` · 锚点 ${Math.round(j.anchor_secs)}s` : ''}
+                  {j.speed_hundredths != null ? ` · ${(j.speed_hundredths / 100).toFixed(2)}x` : ''} · {age}s
+                </span>
+              </div>
+            )
+          })
+        )}
+      </div>
       {dur > 0 && (
         <div className="mt-1">
           <div className="text-white/55">缓冲区间</div>
@@ -3153,6 +3216,27 @@ export function VideoPlayer({
                 data-active={isPiP ? '1' : '0'}
               >
                 <PictureInPicture className="h-5 w-5" />
+              </button>
+
+              {/* BUG-820：调试面板可见入口 —— 此前只有 D 键 / 右键（不可发现），
+                  用户反复要求「入口开关」。同一开关状态（debug），与 D 键等效。 */}
+              <button
+                type="button"
+                data-testid="player-btn-stats"
+                aria-label={t('player.stats')}
+                aria-pressed={debug}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setDebug((d) => !d)
+                  pokeControls()
+                }}
+                className={cn(
+                  'flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15',
+                  debug && 'bg-accent/25 text-accent',
+                )}
+                data-active={debug ? '1' : '0'}
+              >
+                <Info className="h-5 w-5" />
               </button>
 
               {/* 全屏 */}

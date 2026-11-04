@@ -245,6 +245,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/transcode/queue",
             axum::routing::get(get_transcode_queue).patch(patch_transcode_queue),
         )
+        // BUG-820：播放侧活动 ffmpeg 实时注册表（正在转哪个 / live 还是烤制 / 几路）。
+        // 与 `/jobs`（格式转换队列，落库持久）不同源：这是进程注册表，只读。
+        .route("/api/media/transcode/active", get(get_transcode_active))
         .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
         .route("/api/media/items/by-refs", get(media_item_by_refs))
@@ -8815,6 +8818,67 @@ fn is_hw_failure(cfg: &FfmpegConfig, reason: &str) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// BUG-820：播放侧活动 ffmpeg 注册表 —— `/stream` 每一路 spawn 的进程在此留痕
+/// （item / pid / 烤制还是实时 / 锚点 / 倍速 / 线程预算 / 起始时刻），
+/// `GET /api/media/transcode/active` 读出。回答用户反复要的「后台转码在转哪个、
+/// 有几路、在干什么」—— 此前这些进程不进任何表，唯一痕迹是日志行。
+///
+/// 注销是 RAII：`ActiveFfmpegGuard` 随 `transcode_run_once` 的任何退出路径
+/// （自然 EOF / 僵死中止 / live-only 断连收杀 / spawn 后异常）drop 即 retain 移除，
+/// 不依赖每个 return 点手动清理。
+#[derive(Clone, serde::Serialize)]
+struct ActiveFfmpegJob {
+    pid: u32,
+    item_id: i64,
+    /// true = persist 烤制（落盘代理，断连续写）；false = live-only（锚点/实时流，断连即杀）
+    persist: bool,
+    anchor_secs: Option<f64>,
+    speed_hundredths: Option<u16>,
+    threads: usize,
+    started_at: i64,
+}
+
+fn active_ffmpeg_slots() -> &'static std::sync::Mutex<Vec<ActiveFfmpegJob>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<Vec<ActiveFfmpegJob>>> = std::sync::OnceLock::new();
+    S.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn unix_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn active_ffmpeg_register(job: ActiveFfmpegJob) -> ActiveFfmpegGuard {
+    active_ffmpeg_slots()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(job.clone());
+    ActiveFfmpegGuard(job.pid)
+}
+
+struct ActiveFfmpegGuard(u32);
+
+impl Drop for ActiveFfmpegGuard {
+    fn drop(&mut self) {
+        active_ffmpeg_slots()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|j| j.pid != self.0);
+    }
+}
+
+/// BUG-820：`GET /api/media/transcode/active` —— 播放侧活动 ffmpeg 快照（只读实时表）。
+/// 与 `/transcode/jobs`（格式转换插件队列，落库持久）不同源：这是进程注册表。
+async fn get_transcode_active() -> Json<serde_json::Value> {
+    let jobs = active_ffmpeg_slots()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    Json(json!({ "jobs": jobs, "count": jobs.len() }))
+}
+
 async fn transcode_run_once(
     ffmpeg: &std::path::Path,
     src: &std::path::Path,
@@ -8963,6 +9027,18 @@ async fn transcode_run_once(
     // 孤儿治理（BUG-812）：每路 ffmpeg 纳入独立收容 Job，返回 `JobGuard` 持有句柄。
     // 播放泵断连 / 任务结束时 Guard 随本函数作用域 drop ⇒ 关句柄回收；APP 退出同理。
     let _guard = orig_core::proc::attach_to_containment_job(&child);
+    // BUG-820：spawn 成功即登记活动表 —— 本函数任何退出路径 drop 即注销（RAII）。
+    let _active_ffmpeg_guard = child.id().map(|pid| {
+        active_ffmpeg_register(ActiveFfmpegJob {
+            pid,
+            item_id: id,
+            persist,
+            anchor_secs: start_secs,
+            speed_hundredths,
+            threads: job_threads,
+            started_at: unix_secs(),
+        })
+    });
 
     let mut stdout = child.stdout.take().expect("stdout was piped");
     // stderr 必须持续排干（管道写满会卡死 ffmpeg）。

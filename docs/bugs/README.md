@@ -842,3 +842,4 @@
 | BUG-817 | 合并连播时间显示「当前 > 总时长」—— 时间轴分子/分母轴不一致（跳过区间导致） | fixed | shell |
 | BUG-818 | 已缓存↔待优化无规则乱跳 + 已缓存条目自行「丢失」—— 引擎判定失败被当事实翻转（stream_ready 二元 stat / Unknown 压成 has_bytes=false），presence oracle（last-known TTL30s）根治 + 前端迟滞防御纵深 | fixed | engine |
 | BUG-819 | ffmpeg 无限重烤/野进程——断连裁定杀烤制（BUG-799 persist 路径接替）+ 收容 Job 类常量 7≠9 与结构体双错从未生效 + 预算 thrash（2GiB 装不下一部剧）+ 全程静默无日志；断连续烤/Job 双修/15min 驻留守卫/20GiB 预算/留痕 | fixed | engine |
+| BUG-820 | 状态监测无可发现入口（调试面板只有 D 键/右键）+ 播放侧 ffmpeg（预烤/实时流）不进任何注册表无端点——「转码在转哪个」无处可看；工具栏 ⓘ「播放统计」按钮 + 引擎 `GET /api/media/transcode/active`（RAII 注册/注销）+ 面板「转码活动」区块（标题/烤制|实时/锚点/倍速/年龄） | fixed | shell+engine |

@@ -1040,6 +1040,7 @@
   "player.exitFullscreen": "退出全屏",
   "player.forward": "快进 {n} 秒",
   "player.fullscreen": "全屏",
+  "player.stats": "播放统计",
   "player.mixedCount": "视频 {v} · 图片 {p}",
   "player.mute": "静音",
   "player.nextItem": "下一个",
