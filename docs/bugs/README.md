@@ -835,3 +835,7 @@
 | BUG-810 | 错集多源归并遗漏——同一作品裂成多部剧（转换产物按 `item:{id}` 自建垃圾剧） | partial | engine |
 | BUG-811 | git-bug 正文必须自包含：对策完成须回填对策内容（关闭须用户按编号确认） | fixed | process |
 | BUG-812 | 孤儿 ffmpeg 未被回收（退出 / 非退出两种情形，Job Object 修复） | fixed | engine |
+| BUG-813 | 缓存状态误报 —— streamReady 缺失即冒称「已缓存」（门控旁路） | fixed | shell |
+| BUG-814 | 跳过区间「逻辑反转」报障 —— 全链路核验无反转，落「将跳过/将播放」预览诊断 | open | shell |
+| BUG-815 | 缓存不可观测 —— 看不到缓存哪个/多少/是否缓存，待优化播放卡死 | open | shell |
+| BUG-816 | BUG-812 孤儿 ffmpeg 修复仅 Windows 生效 —— 非 Windows 无父死回收 | open | engine |
