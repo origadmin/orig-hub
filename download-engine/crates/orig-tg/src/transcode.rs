@@ -831,6 +831,9 @@ async fn launch(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> 
 
     let mut child = cmd.spawn().map_err(|e| format!("spawn ffmpeg: {e}"))?;
     let pid = child.id();
+    // 孤儿治理（BUG-811）：把 ffmpeg 纳入进程级收容 Job，父进程硬死时由 OS 回收，
+    // 不再留孤儿 ffmpeg 让用户手动 taskkill。
+    orig_core::proc::attach_to_containment_job(&child);
     let stdout = child
         .stdout
         .take()

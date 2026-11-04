@@ -8957,6 +8957,10 @@ async fn transcode_run_once(
             return TranscodeRunOutcome { completed: false, delivered_any, hw_failed: false };
         }
     };
+    // 孤儿治理（BUG-811）：把 ffmpeg 纳入进程级收容 Job，父进程硬死时由 OS 回收，
+    // 不再留孤儿 ffmpeg 让用户手动 taskkill。
+    orig_core::proc::attach_to_containment_job(&child);
+
     let mut stdout = child.stdout.take().expect("stdout was piped");
     // stderr 必须持续排干（管道写满会卡死 ffmpeg）。
     //
