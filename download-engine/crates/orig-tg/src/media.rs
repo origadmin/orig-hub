@@ -8451,6 +8451,55 @@ impl Store {
         }
     }
 
+    /// 全库按**内容身份**（`content_hash`）找归属目标 —— 本剧版
+    /// [`Self::episode_with_same_content_hash`] 的跨剧集形态（BUG-810）。
+    ///
+    /// BUG-810 的实锤：转码产物重新入库时键退化成 `item:{id}`（不在任何任务里）
+    /// ⇒ 自建垃圾剧；随后本剧版 hash 归并**只在新剧内查**，永远查不到正剧里那份
+    /// 同 hash 的集（生产库实例：「为母则淫第7集（转换）」的 hash 与正剧 EP07
+    /// 主条目逐字节相同，却自成一剧）。归并判据是「同一份内容」（BUG-596 P2：
+    /// 与名字、与剧集无关），因此目标必须**全库**找：
+    ///   - 主源（`media_episode`）之外，备用源（`media_episode_source`）也算
+    ///     已归属 —— 与 `claimed_item_ids`（BUG-596 P2）同一口径；
+    ///   - 自动剧（`source_key IS NOT NULL`）优先于 `item:{id}` 退化剧，
+    ///     保证两个转换产物互为同 hash 时目标偏向正常剧集。
+    /// 自身 hash 未算（NULL）⇒ 无匹配，走正常占位（调用方语义）。
+    pub async fn episode_with_same_content_hash_anywhere(
+        &self,
+        item_id: i64,
+    ) -> libsql::Result<Option<i64>> {
+        let row = self
+            .row_opt(
+                "SELECT target FROM (
+                    SELECT e.id AS target, (s.source_key IS NOT NULL) AS auto_src, e.id AS ord
+                      FROM media_episode e
+                      JOIN media_item other ON other.id = e.item_id
+                      JOIN media_series s ON s.id = e.series_id
+                     WHERE e.item_id <> ?1
+                       AND other.content_hash IS NOT NULL
+                       AND other.content_hash = (SELECT content_hash FROM media_item WHERE id = ?1)
+                    UNION ALL
+                    SELECT es.episode_id AS target, (s.source_key IS NOT NULL) AS auto_src,
+                           es.episode_id AS ord
+                      FROM media_episode_source es
+                      JOIN media_item other ON other.id = es.item_id
+                      JOIN media_episode e ON e.id = es.episode_id
+                      JOIN media_series s ON s.id = e.series_id
+                     WHERE es.item_id <> ?1
+                       AND other.content_hash IS NOT NULL
+                       AND other.content_hash = (SELECT content_hash FROM media_item WHERE id = ?1)
+                 )
+                 ORDER BY auto_src DESC, ord ASC
+                 LIMIT 1",
+                params![item_id],
+            )
+            .await?;
+        match row {
+            Some(r) => Ok(Some(r.get(0)?)),
+            None => Ok(None),
+        }
+    }
+
     /// 该条目是否已被**任何**一张认领表收下（分集 / 备用源 / 挂图）。
     ///
     /// 与 `ZERO_CLAIM_SQL` 同一口径 —— BUG-304 的教训：只看 `media_episode` 会把
@@ -8493,12 +8542,30 @@ impl Store {
         let series_id: i64 = r.get(1)?;
         let season: i64 = r.get(2)?;
         let no: i64 = r.get(3)?;
-        let Some(target) = self.episode_with_same_content_hash(series_id, item_id).await? else {
+        // BUG-810：目标**全库**找，不限本剧 —— 典型场景是条目此前被 `item:{id}`
+        // 退化键归进了垃圾剧（转码产物重新入库），正确的那份同 hash 内容在**另一部
+        // 正常剧**里；本剧版永远查不到，垃圾剧里的重复集永不收敛。
+        let Some(target) = self
+            .episode_with_same_content_hash_anywhere(item_id)
+            .await?
+        else {
             return Ok(None);
         };
         if target == own_ep {
             return Ok(None);
         }
+        let cross_series = {
+            let row = self
+                .row_opt(
+                    "SELECT series_id FROM media_episode WHERE id = ?1",
+                    params![target],
+                )
+                .await?;
+            match row {
+                Some(r) => r.get::<i64>(0)? != series_id,
+                None => false,
+            }
+        };
         // 先挂再删：任何时刻这份内容都有归属（删了再挂失败就会凭空消失一条）。
         self.attach_episode_source(target, item_id).await?;
         // 原集上的备用源 / 挂图改挂目标集；搬不动的（目标已有同一 item）留在原集，
@@ -8531,6 +8598,31 @@ impl Store {
                 params![series_id, now_secs()],
             )
             .await?;
+        // BUG-810：跨剧归并后原剧可能被搬空 —— 自动剧（source_key IS NOT NULL）
+        // 且已无分集 ⇒ 删除空壳（与 converge_duplicate_episode_claims 的清理判据
+        // 一致：0 分集即删）；手工剧即便空着也不动。
+        if cross_series {
+            let empty_auto: Option<i64> = {
+                let row = self
+                    .row_opt(
+                        "SELECT s.id FROM media_series s
+                          WHERE s.id = ?1 AND s.source_key IS NOT NULL
+                            AND NOT EXISTS (SELECT 1 FROM media_episode WHERE series_id = s.id)",
+                        params![series_id],
+                    )
+                    .await?;
+                match row {
+                    Some(r) => Some(r.get(0)?),
+                    None => None,
+                }
+            };
+            if let Some(empty_sid) = empty_auto {
+                tracing::info!(
+                    "BUG-810 series {empty_sid} emptied by cross-series hash merge; removing shell"
+                );
+                let _ = self.delete_series(empty_sid).await;
+            }
+        }
         Ok(Some(target))
     }
 
@@ -8898,6 +8990,26 @@ impl Store {
             // 只留 `media_item` 作库内内容），在这里直接跳过，绝不为它建剧集。
             if kind != "video" {
                 continue;
+            }
+            // BUG-810：**在建剧/推导键之前**先按内容身份全库归并。转码产物重新入库
+            // 不在任何任务里 ⇒ 键退化成 `item:{id}` ⇒ 若不先归并就自建垃圾剧，而建剧
+            // 之后的本剧 hash 查询（原 9014 处）永远查不到正剧里那份同 hash 的集
+            // （生产库实锤：转换产物的 hash 与正剧主条目逐字节相同却自成一剧）。
+            // 命中 ⇒ 并为那一集的备用源（BUG-596 P2 语义：不占新集号、不新开剧）。
+            if let Ok(Some(ep)) = self
+                .episode_with_same_content_hash_anywhere(item_id)
+                .await
+            {
+                match self.item_is_claimed(item_id).await {
+                    Ok(false) => {
+                        if self.attach_episode_source(ep, item_id).await.is_ok() {
+                            attached += 1;
+                            continue;
+                        }
+                        // attach 失败（DB 错误）⇒ 落回下方正常占位路径，不静默丢条目。
+                    }
+                    _ => continue, // 已被认领（或查询失败按已认领处理）：绝不为它再建新剧。
+                }
             }
             // D22-A①（BUG-292）：与 `IngestCtx::ensure_series` **同一把**键 —— 规范化剧名
             // 优先，`group_id` / 首条消息号只作退化兜底。两处规则若分叉，同一条内容会在
@@ -18334,6 +18446,124 @@ mod tests {
             .unwrap()
             .map(|r| r.get(0).unwrap());
         assert_eq!(item_title.as_deref(), Some("相册甲"), "入库不得渗透条目标题");
+    }
+
+    /// BUG-810：转码产物重新入库（不在任何任务里 ⇒ 键退化 `item:{id}`）必须按
+    /// **内容身份**（content_hash）并入正剧的集，不得自建垃圾剧；
+    /// 下载完成钩子 `merge_duplicate_episode_by_hash` 的目标同样全库找，
+    /// 跨剧归并后清空自动剧空壳。反向证伪（修复前形态）：b 自建新剧 + 本剧内
+    /// hash 查询永远查不到正剧 ⇒ 每条产物多一部剧。
+    #[tokio::test]
+    async fn bug810_transcode_products_merge_by_hash_anywhere() {
+        let s = Store::open(tmp_db("bug810_hash_anywhere")).await.unwrap();
+        // 正剧：自动剧，EP1 主条目 a（hash H）。
+        let sid = s
+            .create_series("正剧", None, "series", None, Some("tg:named:600:正剧"))
+            .await
+            .unwrap();
+        let a = s
+            .upsert_media_item("tg", "600:101", "正剧 EP01", "video", None, Some(10), None, None)
+            .await
+            .unwrap();
+        s.add_episode(sid, a, 1, 1).await.unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET content_hash = 'H' WHERE id = ?1",
+                params![a],
+            )
+            .await
+            .unwrap();
+
+        // ① 转码产物 b：同 hash、source=local（键退化 `item:{id}`）。
+        let b = s
+            .upsert_media_item(
+                "local",
+                "transcode/b.mp4",
+                "正剧第1集（转换）",
+                "video",
+                None,
+                Some(10),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET content_hash = 'H' WHERE id = ?1",
+                params![b],
+            )
+            .await
+            .unwrap();
+        let (created, attached) = s.file_items_into_series(&[b]).await.unwrap();
+        assert_eq!(created, 0, "同内容产物不得自建新剧（BUG-810）");
+        assert_eq!(attached, 1, "产物应挂为正剧该集的备用源");
+        let secs: i64 = s
+            .count_one(
+                "SELECT COUNT(*) FROM media_episode_source \
+                 WHERE episode_id IN (SELECT id FROM media_episode WHERE series_id = ?1) \
+                   AND item_id = ?2",
+                params![sid, b],
+            )
+            .await
+            .unwrap();
+        assert_eq!(secs, 1, "b 必须成为正剧 EP1 的备用源");
+        let eps: i64 = s
+            .count_one(
+                "SELECT COUNT(*) FROM media_episode WHERE series_id = ?1",
+                params![sid],
+            )
+            .await
+            .unwrap();
+        assert_eq!(eps, 1, "正剧仍只有一集（不占新集号）");
+        let total_series: i64 = s
+            .count_one("SELECT COUNT(*) FROM media_series", ())
+            .await
+            .unwrap();
+        assert_eq!(total_series, 1, "全库不得多出 item:{{id}} 垃圾剧");
+
+        // ② 下载完成钩子的跨剧归并：人为把 b 归进另一部自动剧（修复前的存量形态），
+        //    merge 必须找到正剧集，并把搬空的垃圾剧删掉。
+        let junk = s
+            .create_series("垃圾剧", None, "series", None, Some("item:999"))
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "DELETE FROM media_episode_source WHERE episode_id IN \
+                  (SELECT id FROM media_episode WHERE series_id = ?1) AND item_id = ?2",
+                params![sid, b],
+            )
+            .await
+            .unwrap();
+        s.add_episode(junk, b, 1, 1).await.unwrap();
+        let ep_id: i64 = {
+            let r = s
+                .row_opt(
+                    "SELECT id FROM media_episode WHERE series_id = ?1",
+                    params![sid],
+                )
+                .await
+                .unwrap()
+                .expect("正剧 EP1 必须存在");
+            r.get(0).unwrap()
+        };
+        let merged = s.merge_duplicate_episode_by_hash(b).await.unwrap();
+        assert_eq!(merged, Some(ep_id), "钩子必须把 b 归并到正剧 EP1");
+        let junk_left = s
+            .find_series_by_source_key("item:999")
+            .await
+            .unwrap()
+            .is_some();
+        assert!(!junk_left, "被搬空的自动剧空壳必须删除（BUG-810）");
+        let secs2: i64 = s
+            .count_one(
+                "SELECT COUNT(*) FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
+                params![ep_id, b],
+            )
+            .await
+            .unwrap();
+        assert_eq!(secs2, 1, "归并后 b 是正剧 EP1 的备用源");
     }
 
     /// BUG-595 判据：剧集**名**与剧集**键**分离 —— 名是用户可改的展示文案，

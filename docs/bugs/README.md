@@ -832,3 +832,4 @@
 | BUG-807 | 剥离批次 2：ffmpeg 所有权归 daemon 媒体服务 + 前端 apiBase / TgPanel 收口 | open | engine+shell |
 | BUG-808 | 插件标准 P1/P2 实现批次：plugins.toml + .ohplug install/uninstall | fixed | engine+shell |
 | BUG-809 | 插件管理 UI：本地 .ohplug 导入入口（承接 BUG-808 影响面） | fixed | shell |
+| BUG-810 | 错集多源归并遗漏——同一作品裂成多部剧（转换产物按 `item:{id}` 自建垃圾剧） | partial | engine |
