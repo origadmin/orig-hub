@@ -72,6 +72,7 @@
 - **git-bug 是缺陷管理的唯一事实来源（source of truth）**：缺陷的**状态（open/closed）、负责人、讨论、标签**以 git-bug 为准，不再以 `docs/bugs/BUG-*.md` 的 `- 状态:` 或 `docs/bugs/README.md` 索引为权威。AI 会话内任何「这个 BUG 什么状态」都必须查 git-bug（经 webui 或下方可靠方式），不得只翻 markdown 猜测。
 - **二进制**：`/d/workspace/gopath/bin/git-bug.exe`（v0.11.0 官方 release，自带 web UI，go1.27.1）。命令形如 `git-bug bug <sub>`。
 - **`docs/bugs/BUG-XXX.md` 仍是详细证据档**（现象/根因/复现/修复/验收证据/模块/严重度）—— git-bug 不存储这些富字段，markdown **不是冗余副本**，而是工程档案，与 git-bug 互补。两者**必须互链**：markdown 顶部写 `> git-bug 追踪: <id>`；git-bug 标题/正文写 `详见 docs/bugs/BUG-NNN.md`。
+- **⚠️ 追踪行 `<id>` 禁止加反引号（pre-push 会挂）**：`check-bugs.py` 的 `HASH_RE` 只匹配**反引号包裹**的 7–40 位 hex，会把 `` `8141a6e` `` 误判成「本仓库不存在的提交」而让 pre-push 失败（2026-11-04 实测 BUG-801 因此被拦两次）。正确写法（裸 id，无反引号）：`> git-bug 追踪: 8141a6e — 实时状态以 git-bug 为准…`。同理 `scripts/外部仓路径` 这类外部仓引用不要写成连续的 `scripts/pack.mjs`，否则 `PATH_RE` 会当成缺失的入库路径报错——改为 `pack.mjs（外部插件仓内 \`scripts/\` 目录）` 这类写法。
 - **状态双向一致（markdown 的 `- 状态:` 是 git-bug 的镜像）**：改状态时必须**先改 git-bug、再同步 markdown 的 `- 状态:`**（以保持 `check-bugs.py` 门禁通过）；markdown 不得单独改状态，冲突以 git-bug 为准。
 - **★★★ 状态更新是强制动作（用户要求）**：任何状态变更都必须在 git-bug 落账，不得只在 markdown 改字：
   - 用户确认 OK 后 → `git-bug bug status close <id>`；
