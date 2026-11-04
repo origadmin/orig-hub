@@ -109,6 +109,16 @@ function toCacheTask(t: ActivityTask): TgCacheTask {
      */
     itemBytes: t.itemBytes ?? undefined,
     itemBytesTotal: t.itemBytesTotal ?? undefined,
+    /*
+     * BUG-793：字节心跳三个字段必须同样透传。此前白名单漏了它们，
+     * `IngestDetailSheet` 读到的 `latest.progressAt` 恒 undefined ⇒ `speedFresh`
+     * 恒 false ⇒ `liveSpeed` 恒 0 ⇒ 速度槽永远只有「速度 -」这一个占位，
+     * 再叠加队列原因就成了用户截图的「速度 - 排队中」（两个状态挤一个槽）。
+     * 断链在供给端，不在呈现端；只改样式等于把真速度永远藏起来。
+     */
+    progressAt: t.progressAt ?? undefined,
+    progressBytes: t.progressBytes ?? undefined,
+    progressBytesTotal: t.progressBytesTotal ?? undefined,
   }
 }
 

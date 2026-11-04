@@ -135,7 +135,9 @@ async function scanPages() {
         // 而文件名与 key 的字符形状完全一样 —— 唯一可靠判据是首段 ∈ locale 顶层命名空间。
         const ns = new Set(namespaces)
         const re = /\b[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9]+){1,3}\b/g
-        const skip = /\.(png|jpe?g|svg|css|js|tsx?|json|mp4|html|exe|dll|log)$/i
+        // 媒体文件名（media.mkv 等）恰好以命名空间 `media.` 开头，首段判据挡不住，
+        // 必须按扩展名显式排除；否则真实文件名被当成 i18n key 泄漏（BUG-447 假阳性）。
+        const skip = /\.(png|jpe?g|svg|css|js|tsx?|json|mp4|mkv|mov|avi|m4v|webm|flv|wmv|mpg|mpeg|m2ts|ts|html|exe|dll|log)$/i
         const out = []
         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
         let n

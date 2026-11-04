@@ -6,6 +6,7 @@ import type { TgCacheTask } from '../../types'
 import {
   ingestActionsFor,
   ingestDisplayName,
+  ingestEntryCounts,
   isCacheActive,
   hasPriorityPin,
   type IngestAction,
@@ -140,6 +141,9 @@ export function IngestGroupRow({
     variant: 'secondary' as const,
   }
   const isActive = isCacheActive(latest.status)
+  /** BUG-793：条数与明细 Sheet 走同一个 `ingestEntryCounts`；折叠行没有逐条清单，
+      只报总数，不再用 `latest.done/total` 冒充「已下载几条」（详见该函数注释）。 */
+  const counts = ingestEntryCounts(latest, null)
   const hasByteTotal = (latest.itemBytesTotal ?? 0) > 0
   const byteProgress =
     hasByteTotal && latest.itemBytes != null
@@ -292,10 +296,11 @@ export function IngestGroupRow({
       active={isActive}
       meta={
         <>
-          {/* 读数：条目数为主口径；在传且总量已知时叠加条目内字节进度（会动） */}
+          {/* BUG-793：只报**条目总数**（与明细 Sheet 同一真源）。完成数的唯一出口
+              是明细 Sheet 的逐条清单字节事实；这里不再输出 `done/total` 第二个口径，
+              否则排队中的任务会在行上显示「0/9」而 Sheet 显示「已下载 8」。 */}
           <span className="font-mono text-fg-mid" data-testid="ingest-group-progress">
-            {latest.done} / {latest.total}
-            {t('download.ingest.entriesUnit')}
+            {t('download.ingest.countTotal', { total: counts.total })}
           </span>
           {byteProgress != null && (
             <span className="font-mono text-accent" data-testid="ingest-group-bytes">

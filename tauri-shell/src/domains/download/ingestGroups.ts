@@ -1,4 +1,4 @@
-import type { TgCacheTask } from '../../types'
+import type { GroupManifest, TgCacheTask } from '../../types'
 import type { DlFilter } from '../../nav'
 import { t } from '../../i18n'
 
@@ -165,6 +165,40 @@ export function ingestDisplayName(task: TgCacheTask): string {
   if (title) return title
   // BUG-141：兜底文案同样走 i18n（原「未知内容」是硬编码中文）。
   return describeItemKey(task.itemKey ?? '') || t('download.ingest.unknownContent')
+}
+
+/**
+ * BUG-793：条数的**唯一真源**。
+ *
+ * 用户 2026-11-04 原文「这里显示已下载8条,但是下载总览中显示 0/9」——
+ * 同一个入库对象在两处报出互相矛盾的「条数」：明细 Sheet 用清单条目的
+ * `hasBytes`（字节事实，8/9），折叠行用 `cache_task.done/total`（**本批次
+ * 任务计数**，排队时为 0/9）。两个维度都叫「条数」，界面就把它们读成同一个数。
+ *
+ * 裁定：**「已下载几条」只认字节事实，且只允许一个出口** —— 明细 Sheet 拿到
+ * 逐条清单时才有资格输出 `done/pending`；折叠行没有清单（也不该为每行再发一次
+ * 请求，BUG-241），只报 `total`。这样「完成数」不再有第二个口径，`0/9` 这种
+ * 由任务计数冒充的读数在结构上不可表达。
+ *
+ * 两处都调这一个函数，不许各自再算一遍。
+ */
+/**
+ * 判别联合（不是三个可空的 number）：有清单时 `done/pending` 必然同时是数字，
+ * 无清单时必然同时是 null。让 `counts.done === null` 这一判据在 TS 里真能收窄，
+ * 否则插值传 `number | null` 给 `t()` 会编译失败（或被人随手 `?? 0` 掩盖成假数）。
+ */
+export type IngestEntryCounts =
+  | { total: number; done: null; pending: null }
+  | { total: number; done: number; pending: number }
+
+export function ingestEntryCounts(
+  latest: TgCacheTask,
+  manifest: GroupManifest | null,
+): IngestEntryCounts {
+  if (!manifest) return { total: latest.total, done: null, pending: null }
+  const total = manifest.entries.length
+  const done = manifest.entries.filter((e) => e.hasBytes).length
+  return { total, done, pending: total - done }
 }
 
 /** 概览口径（「笼统的数据」）：一批内容算**一个对象**，不是 N 条记录。 */

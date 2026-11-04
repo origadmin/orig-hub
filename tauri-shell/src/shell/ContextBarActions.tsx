@@ -1,6 +1,5 @@
 import { memo } from 'react'
 import { Button } from '../components/ui/button'
-import { SpeedChip } from './ContextBarStatus'
 import { useStore } from '../store/useStore'
 import {
   selectActiveCount,
@@ -12,7 +11,8 @@ import { useTranslation } from '../i18n'
 import type { OnAction } from './ContextBar'
 
 /**
- * 上下文栏右槽（下载类视图）：聚合速度 + 新建 / 全部暂停 / 全部开始 /（已完成页）清空。
+ * 上下文栏右槽（下载类视图）：新建 / 全部暂停 / 全部开始 /（已完成页）清空。
+ * BUG-794：聚合速度属状态监控，唯一家是底栏，顶部只留按钮。
  *
  * 连接状态点**不在这里**（BUG-169 终裁）：唯一渲染点在 MainLayout 底栏右下角
  * （`statusbar-conn`），底栏根部单次渲染、无按视图分叉漏接风险；
@@ -46,7 +46,6 @@ export const ContextBarActions = memo(function ContextBarActions({
 
   return (
     <>
-      <SpeedChip />
       <Button size="sm" onClick={onNewDownload}>
         <svg
           className="mr-1 h-3.5 w-3.5"

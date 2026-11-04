@@ -20,6 +20,12 @@
   --color-surface-2: var(--surface-2);
   --color-surface-3: var(--surface-3);
   --color-border-subtle: var(--border-subtle);
+  /* BUG-790：此前代码里大量使用 bg-border / text-destructive / border-destructive/40
+     等工具类，但这两个 token 从未定义 ⇒ Tailwind 不产出任何规则 ⇒ 圆点/文字/边框
+     静默变成「无样式」（选集列表 error/missing 档看不到状态点）。这里补别名映射到
+     已有的运行时变量，让全项目这些引用一次性生效，而不是逐个组件打补丁。 */
+  --color-border: var(--border-subtle);
+  --color-destructive: var(--danger);
   --color-foreground: var(--fg);
   --color-muted: var(--muted);
   --color-accent: var(--accent);

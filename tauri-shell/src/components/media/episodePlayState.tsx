@@ -162,14 +162,25 @@ export function playStateWord(
   return t('media.episode.stateMissing', undefined, '待处理')
 }
 
-/** 五档 → 灯色（点与文字共用一份，避免两处各挑颜色） */
+/**
+ * 五档 → 灯色（点与文字共用一份，避免两处各挑颜色）。
+ *
+ * ★ BUG-790（用户 2026-11-04「为什么有一集没有状态点? 这是什么状态?」）：
+ *   `error` 用了 `bg-destructive`、`missing` 用了 `bg-border`，而这两个 token 在
+ *   `styles.css @theme inline` **从未定义** ⇒ Tailwind 不产出规则 ⇒ 圆点没有背景色，
+ *   视觉上整行「没有点」，用户读不出这是「出问题」还是「待处理」。
+ *   现在六档一律只用**已定义**的有效 token；同时 `styles.css` 补了同名别名，
+ *   让别处（提醒条、对话框）引用的 destructive/border 类一并生效。
+ *   `missing` 不用 `bg-border`：那是 `--border-subtle`，在深底上几乎看不出来，
+ *   改用 `--muted` 灰点，语义「中性/未开始」且可判读。
+ */
 function toneOf(st: EpPlayState): { dot: string; text: string } {
   if (st === 'playable') return { dot: 'bg-emerald-500', text: 'text-emerald-500' }
   if (st === 'preparing') return { dot: 'bg-sky-400', text: 'text-sky-400' }
   if (st === 'processing') return { dot: 'bg-blue-400 animate-pulse', text: 'text-blue-400' }
-  if (st === 'error') return { dot: 'bg-destructive', text: 'text-destructive' }
+  if (st === 'error') return { dot: 'bg-danger', text: 'text-danger' }
   if (st === 'cancelled') return { dot: 'bg-amber-500', text: 'text-amber-500' }
-  return { dot: 'bg-border', text: 'text-muted' }
+  return { dot: 'bg-muted', text: 'text-muted' }
 }
 
 /**
@@ -226,7 +237,9 @@ export function EpisodePlayStateDot(props: {
   ) : (
     <span className={dot} />
   )
-  const wrap = `inline-flex items-center gap-1 ${withLabel ? 'text-[11px]' : ''} ${className ?? ''}`
+  /* BUG-790：状态词与圆点共用同一份 tone（上面注释的意图此前只落在 detail 副信息上，
+     词本身继承父级灰色 ⇒ 六档读起来一个样）。现在「● 词」同色，任何一档都能一眼判读。 */
+  const wrap = `inline-flex items-center gap-1 ${withLabel ? `text-[11px] ${tone.text}` : ''} ${className ?? ''}`
   if (anchor === 'detail')
     return (
       <span className={wrap} {...common} data-testid="episode-play-state">

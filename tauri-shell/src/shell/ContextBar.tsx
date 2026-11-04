@@ -6,7 +6,6 @@ import { Button, TONE_VARIANT } from '../components/ui/button'
 import { ContextBarActions } from './ContextBarActions'
 import { ContextBarFilesActions } from './ContextBarFilesActions'
 import { ContextBarSeriesActions } from './ContextBarSeriesActions'
-import { ContextBarStatus } from './ContextBarStatus'
 import { FilesGlobalSearch } from './FilesGlobalSearch'
 import { TgGlobalSearch } from '../components/TgGlobalSearch'
 import { useTranslation } from '../i18n'
@@ -21,15 +20,16 @@ import { cn } from '../lib/utils'
  *   - 下载类视图 → 右槽给连接灯（BUG-164，此前半数视图三角落缺一）+ 聚合速度 + 下载操作；
  *   - 文件域视图 → 右槽给**库级动作组**（BUG-317 四件套①+② / 任务 #9：
  *     导入目录 = `page-primary-action`，新建剧集/导出/标签管理 = 次级）；
- *   - 其余视图   → 右槽给全局状态（连接态 + 聚合速度 + 进行中数量）；
+ *   - 其余视图   → 右槽不放状态（BUG-794 裁定：状态监控只在底栏，顶部只留按钮 / 标题 / 输入框）；
  *   - 左槽始终给当前视图标题（`page-title`，BUG-317 契约）。
  *
  * **不需要占位**：`<header>` 本身恒为 `h-12 shrink-0` 且恒定渲染，切换视图不会有高度跳动，
  * 额外占位只会多一个空 div。
  *
  * 流畅约束（AGENTS.md §5）：本组件**不订阅** `downloads`（SSE 高频），只接收低频 props
- * （`view` / `categoryFilter` / useEvent 恒定回调）；高频值由 `SpeedChip` / `ActiveCount`
- * 等叶子各自订阅 `store/selectors.ts` 的标量切片。
+ * （`view` / `categoryFilter` / useEvent 恒定回调）。BUG-794 起顶栏不再挂载
+ * `SpeedChip` / `ActiveCount`：聚合速度、进行中数量属于状态监控，唯一家是底栏
+ * `<footer data-testid="statusbar">`，不在标题行再留第二份读数。
  */
 
 /**
@@ -94,8 +94,8 @@ export interface ContextBarProps {
  * | `download` | 新建下载 / 全部暂停 / 全部开始 / （已完成）清空 | 下载任务 |
  * | `files` | 导入目录（主）/ 导出 / 标签管理 | 库内条目与剧集集合 |
  * | `series` | 新建剧集 | 被管理的视频（剧集）本身 |
- * | `tg` | **监控频道**（`tg-monitor-menu`，域内右上角）+ 全局状态 | 订阅关系上的那个布尔 |
- * | `share` / `settings` | 无（只有全局状态） | —— |
+ * | `tg` | **监控频道**（`tg-monitor-menu`，域内右上角） | 订阅关系上的那个布尔 |
+ * | `share` / `settings` | 无（BUG-794：不放状态） | —— |
  *
  * ## BUG-708：`tg-monitor-menu` **留在 TG 域右上角**，不要搬进左栏
  *
@@ -330,15 +330,11 @@ export const ContextBar = memo(function ContextBar({
           <ContextBarSeriesActions />
         ) : view === 'tg' ? (
           /* BUG-708：监控入口在 TG 域**自己的**右上角（定案 BUG-507）。
-             与「全局域不挂模块动作」不冲突 —— 这里限定 `view === 'tg'`。 */
-          <span className="flex items-center gap-2">
-            <TgMonitorMenuButton />
-            <ContextBarStatus />
-          </span>
-        ) : (
-          /* share / settings：只有全局状态，不挂模块私有动作。 */
-          <ContextBarStatus />
-        )}
+             与「全局域不挂模块动作」不冲突 —— 这里限定 `view === 'tg'`。
+             BUG-794：右槽只放按钮；聚合速度 / 进行中数量等状态监控归底栏，
+             不再在标题行渲染第二份读数。 */
+          <TgMonitorMenuButton />
+        ) : null}
       </div>
     </div>
   )

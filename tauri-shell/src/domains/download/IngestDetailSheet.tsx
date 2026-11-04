@@ -7,7 +7,7 @@ import { useTranslation } from '../../i18n'
 import {formatBytes, formatBytesPair, formatEta, formatSpeed, formatStamp} from '../../lib/utils'
 import { getCacheTaskItems } from '../../api/tg'
 import type { GroupManifest } from '../../types'
-import { ingestDisplayName, isCacheActive } from './ingestGroups'
+import { ingestDisplayName, ingestEntryCounts, isCacheActive } from './ingestGroups'
 import type { IngestGroup } from './ingestGroups'
 
 /** 入库各状态词 → i18n key + 徽标色调（`status` 是 orig-tg **原生**词，不做跨侧归一化）。 */
@@ -278,17 +278,15 @@ export function IngestDetailSheet({
   const someChecked = markedCount > 0 && !allChecked
 
   /**
-   * 「条数」唯一口径（BUG-524 ④）：**总 / 已下载 / 待下载**，全部取自清单条目。
+   * 「条数」唯一真源（BUG-524 ④ + BUG-793）：走 `ingestEntryCounts`，与折叠行
+   * `IngestGroupRow` **同一个函数**。
    *
-   * 旧实现两处混用不同维度冒充同一个「条数」：元信息行给 `latest.done / latest.total`
-   * （任务的消息计数），入口计数给 `slotted / registeredUnslotted / missing`（**编入**
-   * 状态），两个数字永远对不上 ⇒ 用户报「条数统计错误」。
-   * 现在：条数只说「条」（总/已下/待下）；编入状态是另一个维度，文案里明写「编入状态」，
-   * 不再与条数并排冒充同口径。
+   * BUG-793：此前本 Sheet 用 `manifest.entries.hasBytes`（字节事实）报「已下载 8」，
+   * 折叠行却用 `latest.done/total`（本批次任务计数）报「0/9」—— 两个维度都叫
+   * 「条数」，界面把它们读成同一个数。现在完成数只在拿到逐条清单时输出，
+   * 没有清单就只报总数，**不许拿任务计数冒充完成数**。
    */
-  const entryTotal = manifest ? manifest.entries.length : 0
-  const entryDone = manifest ? manifest.entries.filter((e) => e.hasBytes).length : 0
-  const entryPending = entryTotal - entryDone
+  const counts = ingestEntryCounts(latest, manifest)
 
   /**
    * 任务级 `itemBytes` 的**归属者**（「逐条下载进度」用它，见行内注释）：
@@ -357,16 +355,16 @@ export function IngestDetailSheet({
 
         {/* 元信息行 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2 text-xs text-muted">
-          {/* BUG-524 ④：「条数」只认一个口径 —— 总 / 已下载 / 待下载（清单条目）。
-              清单未加载时退回任务的 `done / total`，并保持同一「条」量词。 */}
+          {/* BUG-793：条数走 `ingestEntryCounts` 唯一真源。没有逐条清单时只报总数，
+              不再退回 `latest.done / latest.total`（那是任务计数，不是「已下载几条」）。 */}
           <span className="font-mono text-fg-mid" data-testid="ingest-sheet-count">
-            {manifest
-              ? t('download.ingest.countSummary', {
-                  total: entryTotal,
-                  done: entryDone,
-                  pending: entryPending,
-                })
-              : `${latest.done} / ${latest.total} ${t('download.ingest.entriesUnit')}`}
+            {counts.done === null
+              ? t('download.ingest.countTotal', { total: counts.total })
+              : t('download.ingest.countSummary', {
+                  total: counts.total,
+                  done: counts.done,
+                  pending: counts.pending,
+                })}
           </span>
           {latest.itemBytes != null && latest.itemBytesTotal != null && (
             <span className="font-mono text-accent">
@@ -374,15 +372,20 @@ export function IngestDetailSheet({
               {formatBytesPair(latest.itemBytes, latest.itemBytesTotal)}
             </span>
           )}
-          {/* BUG-524 ⑤：速度 + 剩余时间。字段**恒在**（在传时），值未知给「—」——
-              绝不用「没有这个字段」冒充「没有速度」（那正是本档要修的缺陷形态）。
-              BUG-776：「—」不许裸着装没事 —— 无读数时标注**原因**（排队中 /
-              条目间隙 / 已停滞 mm:ss），否则用户分不清「没速度」和「坏了」。 */}
+          {/* BUG-524 ⑤ / BUG-793：速度槽**只放一个状态**。
+              旧实现把「速度 -」（无读数占位）与「排队中」（队列状态）塞进同一个
+              span ⇒ 用户读到「-排队中」，一个槽里两个互斥状态（原文「怎么2个状态?」）。
+              现在二者互斥：有真实速度就显示速度，没有速度只显示**原因**（排队中 /
+              已停滞 / 等待读数，BUG-776 的原因标注不丢），槽里永远只有一个可读状态。
+              另见 useIngestGroups.toCacheTask 补透传字节心跳，速度才可能真的算出来。 */}
           {isActive && (
-            <span className="font-mono text-success" data-testid="ingest-sheet-speed">
-              {t('download.ingest.speedLabel', { speed: formatSpeed(liveSpeed) })}
-              {!speedFresh && (
-                <span className="ml-1 text-[10px] text-muted" data-testid="ingest-sheet-speed-stale">
+            <span className="font-mono" data-testid="ingest-sheet-speed">
+              {liveSpeed > 0 ? (
+                <span className="text-success">
+                  {t('download.ingest.speedLabel', { speed: formatSpeed(liveSpeed) })}
+                </span>
+              ) : (
+                <span className="text-muted" data-testid="ingest-sheet-speed-stale">
                   {latest.status === 'queued'
                     ? t('download.ingest.speedStaleQueued')
                     : stallSecs > 0

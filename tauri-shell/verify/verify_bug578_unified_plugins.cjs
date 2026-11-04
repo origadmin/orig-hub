@@ -8,14 +8,20 @@
  *
  * 判据（真实栈，headless Edge + CDP）：
  *   P1 分区列表恰好 6 项，含 settings-tab-plugins，不含 engine/telegram；
- *   P2 插件管理页同屏：TG 服务卡（tg-toggle-status）+ ffmpeg 卡（已安装/绿点）
- *      + ytdlp 卡（读值断言不恒绿）；
+ *   P2 插件管理页同屏：TG 服务开关（**不渲染状态词**，BUG-749 / BUG-794）
+ *      + ffmpeg 卡 + ytdlp 卡（配置区组件登记，读值断言不恒绿）；
  *   P3 账号区随迁（tg-account-card 在插件管理分区 DOM 内）；
- *   P4 TG 服务层 + 链路层分开呈现（BUG-233 语义随迁：服务在跑 ⇒ tg-link-state 在场）；
- *   P5 「关于」不再渲染插件状态（反向证伪：about-tg / about-binary-* 消失）；
+ *   P4 链路层状态不在设置页（BUG-794：状态监控唯一家是底栏）；
+ *   P5 「关于」不再渲染插件状态（反向证伪：about-tg / about-binary-* /
+ *      about-plugins / about-plugins-runtime / about-plugin-list 全部消失，BUG-794）；
  *   P6 旧分区 DOM（div[data-sec=engine|telegram]）不存在（反向证伪）。
  *
- * 反向证伪（验牙）：旧前端分区列表 7 项 ⇒ P1 必败；binary 卡留在关于页 ⇒ P5 必败。
+ * 2026-11-04 同步（BUG-794）：本脚本此前等待 `[data-testid="tg-toggle-status"]`，
+ * 而该状态词已在 BUG-749 从插件管理页移除 ⇒ 脚本恒定超时（验收链整体失效，
+ * 且失效表现为「脚本跑不动」而不是「功能坏了」，BUG-604 同型）。新裁定进一步
+ * 把「设置页禁止状态显示」写成规则，故 P2/P4 改为**反向断言状态词缺席**，
+ * 等待条件改为分区容器本身。反向证伪（验牙）：旧实现挂回 tg-toggle-status /
+ * tg-link-state / about-plugin-* ⇒ P2b/P4/P5 必败。
  *
  * Usage: node verify_bug578_unified_plugins.cjs
  * Exit:  0 = 全通过；1 = 环境/白屏失败；2 = 断言失败
@@ -72,7 +78,8 @@ async function main() {
 
   // 进插件管理页
   await p.evaluate(() => document.querySelector('[data-testid="settings-tab-plugins"]').click())
-  await p.waitForFunction(() => !!document.querySelector('[data-testid="tg-toggle-status"]'), {
+  /* BUG-794：TG 状态词已从插件管理页移除，不能再拿它当「分区已渲染」的锚点。 */
+  await p.waitForFunction(() => !!document.querySelector('div[data-sec="plugins"]'), {
     timeout: 20000,
   })
   await p.waitForFunction(
@@ -111,9 +118,9 @@ async function main() {
 
   ok('P2a data-sec=plugins 区块在场', sec.inSection)
   ok(
-    'P2b TG 服务卡在插件管理分区（状态词非空）',
-    sec.tgIn && Boolean(sec.tgStatus),
-    sec.tgStatus,
+    'P2b 插件管理页只留 TG 开关、不渲染状态词（BUG-749/794）',
+    sec.tgStatus === null && sec.tgLink === null,
+    `status=${sec.tgStatus ?? '(absent)'} link=${sec.tgLink ?? '(absent)'}`,
   )
   ok(
     'P2c ffmpeg 卡在场且状态词=「已安装」+ 绿点',
@@ -135,11 +142,11 @@ async function main() {
   // P3 —— 账号区随迁
   ok('P3 账号区（tg-account-card）在插件管理分区 DOM 内', sec.accountCardIn)
 
-  // P4 —— 服务层 + 链路层（服务在跑时链路状态必须可见；停用时允许缺席）
+  // P4 —— BUG-794：链路层状态属于状态监控，设置页一律不渲染（唯一家是底栏）
   ok(
-    'P4 服务运行中 ⇒ 链路层状态在场（BUG-233 语义随迁）',
-    sec.tgStatus === '运行中' ? Boolean(sec.tgLink) : true,
-    `tg=${sec.tgStatus} link=${sec.tgLink ?? '(absent)'}`,
+    'P4 链路层状态不在设置页（BUG-794：状态监控唯一家是底栏）',
+    sec.tgLink === null,
+    `link=${sec.tgLink ?? '(absent)'}`,
   )
 
   await p.screenshot(path.join(OUT_DIR, 'bug578_plugins_unified.png'))
@@ -153,9 +160,20 @@ async function main() {
   const about = await p.evaluate(() => ({
     tg: Boolean(document.querySelector('[data-testid="about-tg"]')),
     binary: document.querySelectorAll('[data-testid^="about-binary-"]').length,
+    legacyCards: [
+      'about-plugins',
+      'about-plugins-runtime',
+      'about-plugin-list',
+      'about-engine-build',
+      'about-engine-started',
+      'about-engine-stale',
+      'about-engine-build-mismatch',
+    ].filter((id) => !!document.querySelector(`[data-testid="${id}"]`)),
   }))
   ok('P5a 关于页不再渲染 TG 状态卡（about-tg 消失）', !about.tg)
   ok('P5b 关于页不再渲染 binary 卡（about-binary-* 消失）', about.binary === 0)
+  ok('P5c 关于页不再渲染 BUG-794 撤除的状态卡', about.legacyCards.length === 0,
+    `hits=${JSON.stringify(about.legacyCards)}`)
   await p.screenshot(path.join(OUT_DIR, 'bug578_about_clean.png'))
 
   await p.evaluate(() => document.querySelector('[data-testid="settings-tab-downloads"]').click())
