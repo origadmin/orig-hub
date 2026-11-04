@@ -566,7 +566,13 @@ async fn add(
             .proxy
             .clone()
             .or_else(|| Some(st_b.cfg().proxy.clone()));
-        let (proto, parsed, meta) = match probe_url(&st_b, &req.url, proxy.as_ref()).await {
+        // BUG-806：下载前 resolver 改写直链。默认关闭；开启时挑最快且支持断点的加速源，
+        // 任何失败（探测全败/超时）一律回退原直连，**绝不阻断下载**。改写结果写回记录，
+        // 使 requeue/retry 复用同一源（断点续传不换源）。
+        let download_url = crate::resolver::resolve_url(&st_b, &req.url)
+            .await
+            .unwrap_or_else(|| req.url.clone());
+        let (proto, parsed, meta) = match probe_url(&st_b, &download_url, proxy.as_ref()).await {
             Ok(v) => v,
             Err(e) => {
                 // 探测失败：占位行翻 `error`（带原因），**留在列表里可重试** ——
@@ -698,9 +704,19 @@ async fn add(
             return;
         }
 
+        // BUG-806：把改写后的直链写回记录，使 requeue/retry 复用同一源（断点续传不换源）。
+        if download_url != req.url {
+            if let Some(store) = &st_b.task_store {
+                if let Some(mut r) = store.get(&id_b).await {
+                    r.url = download_url.clone();
+                    st_b.persist(&r).await;
+                }
+            }
+        }
+
         let dt = DownloadTask {
             task: task.clone(),
-            url: req.url.clone(),
+            url: download_url.clone(),
             filename: if renamed { output.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| filename.clone()) } else { filename.clone() },
             output: output.clone(),
             added_at,

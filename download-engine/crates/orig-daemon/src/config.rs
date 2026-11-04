@@ -75,6 +75,37 @@ impl ClassifyConfig {
     }
 }
 
+/// 下载前 URL 改写（resolver 扩展点，BUG-806）。
+///
+/// 默认关闭；开启时仅做「候选加速源测速 → 改写直链」，且**任何探测失败都回退直连，
+/// 绝不阻断下载**（BUG-806 验收判据：全候选失败时下载仍走直连成功）。
+#[derive(Debug, Clone)]
+pub struct ResConfig {
+    /// 是否启用候源测速改写。默认 false（零行为变更，零爆炸半径）。
+    pub enabled: bool,
+    /// 单次改写允许的最大探测耗时（毫秒）；超时即回退直连。
+    pub probe_timeout_ms: u64,
+    /// 内置加速源前缀（按 `provides=["resolver"]` 插件优先；无插件时回退内置清单）。
+    ///
+    /// 派生规则：对 GitHub 系直链，改写为 `<prefix>/<原直链>`（对齐 FluxDown
+    /// `github-accel` 的 prefix 形态），其余 host 不派生候选（保守，避免误改写）。
+    pub mirror_prefixes: Vec<String>,
+}
+
+impl Default for ResConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            probe_timeout_ms: 1500,
+            mirror_prefixes: vec![
+                "https://ghfast.top".to_string(),
+                "https://gh-proxy.com".to_string(),
+                "https://mirror.ghproxy.com".to_string(),
+            ],
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// 默认下载目录（来自配置/环境变量）。为空时回退平台默认目录。
@@ -106,6 +137,8 @@ pub struct Config {
     pub tg_api_id: Option<String>,
     /// TG MTProto 应用凭证 api_hash（`[tg]` 段）。
     pub tg_api_hash: Option<String>,
+    /// 下载前 URL 改写（resolver 扩展点，BUG-806）。默认关闭。
+    pub resolver: ResConfig,
 }
 
 impl Default for Config {
@@ -127,6 +160,7 @@ impl Default for Config {
             tg_enabled: true,
             tg_api_id: None,
             tg_api_hash: None,
+            resolver: ResConfig::default(),
         }
     }
 }
@@ -292,6 +326,18 @@ impl Config {
                     }
                 }
             }
+
+            // [resolver] 段（BUG-806 下载前 URL 改写；默认关闭，绝不容许阻断下载）
+            if let Some(sec) = parser.section("resolver") {
+                if let Some(v) = sec.get("enabled") {
+                    cfg.resolver.enabled = v == "true" || v == "1";
+                }
+                if let Some(v) = sec.get("probe_timeout_ms") {
+                    if let Ok(n) = v.parse() {
+                        cfg.resolver.probe_timeout_ms = n;
+                    }
+                }
+            }
         }
 
         // 环境变量覆盖（在 toml 之后）：容器/远程部署用 env 始终优先于挂载的 toml。
@@ -356,6 +402,10 @@ impl Config {
         // TG 可选插件开关（与 toml [tg] enabled 等效，便于容器/无界面部署关闭）。
         if let Ok(v) = std::env::var("ORIG_TG_ENABLED") {
             cfg.tg_enabled = v == "true" || v == "1";
+        }
+        // resolver 开关（BUG-806）：env 覆盖 toml，便于无界面部署开启候选源改写。
+        if let Ok(v) = std::env::var("ORIG_RESOLVER_ENABLED") {
+            cfg.resolver.enabled = v == "true" || v == "1";
         }
         // 代理：容器/无界面部署用 ORIG_PROXY_MODE / ORIG_PROXY_URL 覆盖 toml [proxy]，
         // 无需挂载配置文件即可让 HTTP 下载与 Telegram 走代理。

@@ -305,6 +305,8 @@ pub struct AppState {
     /// 最近一次判定链路不可用时的原因（orig-tg 的 `unavailable_reason`；
     /// HTTP 探不到时记为 `session probe failed`）。
     pub tg_last_link_down_reason: RwLock<Option<String>>,
+    /// 下载前 URL 改写缓存（BUG-806 resolver 扩展点：断点续传不换源）。
+    pub resolver_cache: crate::resolver::ResolverCache,
     /// 当前为 orig-tg 选定的端口（起点 `tg_port()`，不可绑定时顺延）。
     ///
     /// 为什么要在 state 里存（BUG-178）：端口不再是一个常量 —— 本机可能把默认端口
@@ -384,6 +386,7 @@ impl AppState {
             tg_last_link_down_reason: RwLock::new(None),
             tg_port: RwLock::new(tg_port()),
             http: build_http_client(),
+            resolver_cache: crate::resolver::ResolverCache::new(3600, 2048),
             tg_synced_download_root: Mutex::new(None),
             activity_rev: AtomicU64::new(0),
             activity_rows: Mutex::new(HashMap::new()),

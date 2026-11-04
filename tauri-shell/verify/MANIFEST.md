@@ -337,3 +337,4 @@
 | accept_multi_switch_no_deadlock_bug795.cjs | playback（BUG-795「多次切换含待优化后所有视频无法播放」：受控故障窗口把 probe 挂成永不返回并把每集标为待优化，真栈连续切换 6 集后每一集 8s 内挂出目标 `/items/:id/stream` 可见 video 且 preparing 不残留、再切回引擎侧已就绪集后 currentTime 真的推进；slow 窗口下 bake 次数不随 probe tick 累积且 probe 间隔出现 ≥3.5s 退避档；牙齿 --teeth 用 CDP Fetch 在网络层把 vite 的 `useStreamReadiness.ts` 换成反变异旧实现（无超时 / 每 tick bake / 固定 2s），浏览器真跑旧门控 ⇒ B1/B2/C1/C2 必红；证据落 verify_shots/bug795/trace.json） | S2 |
 | accept_plugins_ohplug_bug801.cjs | plugins（BUG-808/801：`.ohplug` 注册表安装/卸载、默认 `enabled=false`、sha256 不匹配 422、远程 URL 拒收、zip-slip 不逃逸、重装幂等；真栈 daemon 端点 + 牙齿装回「扫盘即发现」必红） | S2 |
 | verify_bug809_ui.cjs | settings+plugins（BUG-809 本地 `.ohplug` 导入 UI：导入卡渲染 + 真栈安装后列表显示「已停用」+ 卸载清除；CDP 真实栈截图落 verify_shots/bug809） | S2 |
+| resolver（orig-daemon/src/resolver.rs `#[cfg(test)]`） | download-resolver（BUG-806：`provides=["resolver"]` 扩展点；真栈集成测试：仅 GitHub 系派生候选、挑最快且支持断点镜像、拒收无断点镜像、全候选失败回退直连不阻断下载；`cargo test -p orig-daemon resolver` 4/4 PASS） | S2 |
