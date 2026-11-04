@@ -425,8 +425,19 @@ function PlayerTimeText({
    * 为什么不并排两根条：两根条同时可见时，不同分母必然被读作「有一根是错的」
    * （用户截图实证：APP `1:20 / 5:25` 对 PiP `0:40 / 0:42`）。主文案与小窗逐字一致，
    * 整剧位置退成一段次要色的**文字**，保留信息但不构成第二个进度条。
+   *
+   * BUG-817/后续：PiP 期间主文案走文件轴（内容轴），但「全剧」位置必须落在**可播轴**
+   * （跳过压缩）—— 否则 `secondary.offset`（可播轴段基）会被加到内容轴当前时间上，
+   * 带跳过区间的集整剧位置多算跳过长度（两轴混加）。故 `secondary` 自带可播轴换算
+   * 所需的 `playedSegments/anchor/timeScale`，由独立时钟走 `usePlayedAxis` 算出真位置。
    */
-  secondary?: { offset: number; total: number } | null
+  secondary?: {
+    offset: number
+    total: number
+    playedSegments: { start: number; end: number }[]
+    anchor: number
+    timeScale: number
+  } | null
   /** BUG-817：timeline 模式下供「可播轴」换算的本集可播区间。 */
   playedSegments?: { start: number; end: number }[]
   /** BUG-817：timeline 模式 = true，分子走可播轴（跳过压缩）。 */
@@ -442,6 +453,21 @@ function PlayerTimeText({
     playedSegments,
     usePlayedAxis,
     anchor,
+  )
+  /**
+   * BUG-817/后续：整剧（全剧）位置时钟——恒走可播轴（跳过压缩）。
+   * 与主线时钟独立：主文案在 PiP 下走内容轴、整剧文案永远走可播轴，二者分母不同但
+   * 各自自洽（这正是 BUG-731 要的「不并排两根条」）。`offset`=可播轴段基，
+   * `playedAxisElapsed` 把当前内容位置压成可播秒，故带跳过区间也正确。
+   */
+  const { currentTime: secondaryCurrent } = useMediaClock(
+    videoRef,
+    secondary?.timeScale ?? timeScale,
+    secondary?.offset ?? 0,
+    secondary?.total ?? null,
+    secondary?.playedSegments ?? [],
+    !!secondary,
+    secondary?.anchor ?? 0,
   )
   /*
    * BUG-506：读数是「<已播> / <总数>」，轴模式下总数即全局虚拟轴总长
@@ -460,7 +486,7 @@ function PlayerTimeText({
           data-testid="player-time-text-secondary"
           title={fmtDuration(Math.floor(secondary.total)) || ''}
         >
-          · 全剧 {fmtDuration(Math.floor(secondary.offset + currentTime)) || '0:00'} /{' '}
+          · 全剧 {fmtDuration(Math.floor(secondaryCurrent)) || '0:00'} /{' '}
           {fmtDuration(Math.floor(secondary.total)) || '--:--'}
         </span>
       ) : null}
@@ -2963,7 +2989,13 @@ export function VideoPlayer({
                 }
                 secondary={
                   isPiP && timeline && timeline.total > 0
-                    ? { offset: timeline.offset, total: timeline.total }
+                    ? {
+                        offset: timeline.offset,
+                        total: timeline.total,
+                        playedSegments: played,
+                        anchor: contentOffsetRef.current,
+                        timeScale: activeContentSpeedRef.current,
+                      }
                     : null
                 }
               />

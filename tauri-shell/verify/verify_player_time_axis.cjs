@@ -109,6 +109,40 @@ console.log('D. playedAxisElapsed 单测：')
   check('空区间返回 0', playedAxisElapsed([], 50) === 0)
 }
 
+console.log('E. 精确复现用户截图 40:36 / 37:22（合并连播、末段含 194s 片尾跳过）：')
+{
+  // 用户实测：当前 40:36(2436s) 越过 总 37:22(2242s)
+  // 总时长 = 可播轴 = 本段可播长度 2242s；内容位置在片尾跳过前 = 2436s
+  const durE = 2436 // 40:36（内容轴）
+  const totalE = 2242 // 37:22（可播轴，跳过已压缩）
+  const playedE = [{ start: 0, end: 2242 }] // 跳过 [2242,2436]
+  const oldShown = (c) => c // 旧口径：直接内容轴位置
+  const newShown = (c) =>
+    displayCurrentSeconds({ currentTime: c, timeScale, base: 0, anchor, played: playedE, usePlayedAxis: true })
+  check('旧口径末位 2436 > 2242（即 40:36/37:22 溢出）', oldShown(durE) > totalE,
+    `old=${oldShown(durE)} total=${totalE}`)
+  check('新口径末位恰 = 2242（不再溢出）', Math.abs(newShown(durE) - totalE) < 1e-6,
+    `new=${newShown(durE)} total=${totalE}`)
+  // 跳过区间内：内容 2300 落在 [2242,2436]，可播轴应停在 2242（不计入跳过）
+  check('跳过区间内可播轴停在段末（2300→2242）', Math.abs(newShown(2300) - 2242) < 1e-6,
+    `new=${newShown(2300)}`)
+}
+
+console.log('F. PiP 整剧轴（可播轴）不应多算跳过长度：')
+{
+  // 同 scenario B 的链：seg3 可播区间 [0,2100]，整剧轴末位应 = total(3500)
+  const secNew = (c) =>
+    displayCurrentSeconds({ currentTime: c, timeScale, base: segStart3, anchor, played: played3, usePlayedAxis: true })
+  const secOld = (c) => segStart3 + c // 旧 secondary.offset + contentAxis
+  check('整剧轴末位 = total（新口径）', Math.abs(secNew(dur3) - total) < 1e-6,
+    `new=${secNew(dur3)} total=${total}`)
+  check('旧 secondary 末位 3642 > total（多算整段跳过，证明需修）', secOld(dur3) > total,
+    `old=${secOld(dur3)} total=${total}`)
+  // 带跳过的集：内容 2150（落在 [2100,2242] 跳过区）整剧轴应停在 segStart3+2100=3500
+  check('整剧轴在跳过区内停在段末（2150→3500）', Math.abs(secNew(2150) - total) < 1e-6,
+    `new=${secNew(2150)} total=${total}`)
+}
+
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)
