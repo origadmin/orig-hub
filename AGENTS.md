@@ -55,6 +55,7 @@
 
 - 每个缺陷一个文件：`docs/bugs/BUG-XXX.md`，编号自增。
 - 状态机：`open` → `in_progress` → `fixed` / `wontfix` → `closed`。
+- **git-bug 为缺陷管理唯一事实来源（2026-11-04 起，所有 AI 必须遵守）**：见 §3.1。
 - **登记规格（标准档／轻量档）、索引行规格、门禁行为、建档要点**：
   见 `docs/rules/bug-registry.md`。索引表本身在 `docs/bugs/README.md`。
 - **`fixed` ≠ 完事（2026-10-31 用户裁定）**：`fixed` 只表示「我方认为修好了」，
@@ -65,6 +66,27 @@
   **不手改状态**。规格见 `docs/rules/bug-registry.md` §七。
 - **每轮交付必须附「待确认清单」**（编号 + 现象一句话 + 处置一句话），
   用户按编号回 OK / NG；清单文件由 `bug-confirm.py --write` 生成到 `docs/bugs/CONFIRM.md`。
+
+### 3.1 git-bug 为缺陷管理工具（2026-11-04 起，所有 AI 必须遵守）
+
+- **git-bug 是缺陷管理的唯一事实来源（source of truth）**：缺陷的**状态（open/closed）、负责人、讨论、标签**以 git-bug 为准，不再以 `docs/bugs/BUG-*.md` 的 `- 状态:` 或 `docs/bugs/README.md` 索引为权威。AI 会话内任何「这个 BUG 什么状态」都必须查 git-bug（经 webui 或下方可靠方式），不得只翻 markdown 猜测。
+- **二进制**：`/d/workspace/gopath/bin/git-bug.exe`（v0.11.0 官方 release，自带 web UI，go1.27.1）。命令形如 `git-bug bug <sub>`。
+- **`docs/bugs/BUG-XXX.md` 仍是详细证据档**（现象/根因/复现/修复/验收证据/模块/严重度）—— git-bug 不存储这些富字段，markdown **不是冗余副本**，而是工程档案，与 git-bug 互补。两者**必须互链**：markdown 顶部写 `> git-bug 追踪: <id>`；git-bug 标题/正文写 `详见 docs/bugs/BUG-NNN.md`。
+- **状态双向一致（markdown 的 `- 状态:` 是 git-bug 的镜像）**：改状态时必须**先改 git-bug、再同步 markdown 的 `- 状态:`**（以保持 `check-bugs.py` 门禁通过）；markdown 不得单独改状态，冲突以 git-bug 为准。
+- **★★★ 状态更新是强制动作（用户要求）**：任何状态变更都必须在 git-bug 落账，不得只在 markdown 改字：
+  - 用户确认 OK 后 → `git-bug bug status close <id>`；
+  - 重开 → `git-bug bug status open <id>`；
+  - 进展/回馈 → `git-bug bug comment new <id> -m "..." --non-interactive`（注意：`git-bug bug comment <id>` 是**列出**评论、不加评论，必须带 `new` 子命令）；
+  - 新建 → `git-bug bug new -t "BUG-NNN <标题>" -m "..." --non-interactive`（打印 `<id> created`）。
+  - **⚠️ 关闭命令易错**：`git-bug bug close <id>` 会被解析成「查询」而非动作；**正确是 `git-bug bug status close <id>`**，且 `close` 不带 `-m`（否则报 `no "=" in key=value` 解析错）。
+- **枚举 / 读缺陷（CLI 有坑，务必用可靠方式）**：本仓库 800+ 缺陷下，`git-bug bug ls "*"` / `-s open` / `status:open` 等 **CLI 列举只返回约 10 条**，`git-bug bug show <id>` 对非索引内 id **返回空/卡死**（git-bug CLI 索引在此 Windows 子模块环境只解析了少量实体——是 CLI bug，非缺参数）。**可靠方式**：
+  1. **网页（推荐浏览）**：`git-bug webui`（GraphQL 路径正常，已验证 `totalCount=809`，可看全部 + 单条详情）；
+  2. **CLI/自动化枚举**：`git for-each-ref refs/bugs`（=809，全量 id）+ 解析 `docs/bugs/BUG-*.md`；辅助脚本 `bash scripts/bug_list.sh [all|open|closed|refs|missing]`（已入库、跨机器可用；已验证全量 809、missing=0）；
+  3. **单条详情**：走 webui；`git-bug bug show <id>` 仅对少数索引内 id 可用，**不要依赖**。
+- **会话开始重载上下文**：不要再依赖 `git-bug bug ls "*"`（会漏）；改用 webui 浏览，或 `bash scripts/bug_list.sh open` 看未关闭清单。
+- **身份**：必须用真实 git 身份 `godcong <jumbycc@163.com>`（id `8853869`），曾误建假身份被驳回。无身份报 "No identity is set"。
+- **新建流程**：① `git-bug bug new ...` 取 id；② `python scripts/check-bugs.py` 取下一连续编号；③ 写 `docs/bugs/BUG-NNN.md` 详细档并在顶部加 `> git-bug 追踪: <id>`；④ 复报先查重，**不新开号**。
+- **`fixed`/`closed` 仍需用户按编号确认**（沿用 §3 既有裁定与 `bug-confirm.py`），与 git-bug 状态不冲突：用户确认 OK 后 `git-bug bug status close <id>`。
 
 ## 4. 分支模型
 
