@@ -16,6 +16,15 @@
  * 显示「正在优化」并触发一次后台预烤，轮询到就绪再播。**绝不让 video 去拉那条
  * 必然转圈的实时流**。
  *
+ * BUG-789（2026-11-04）：**唯一真源**收口。列表「已缓存 / 待优化」读的是剧集详情
+ * 下发的 `streamReady`（引擎同一判定），播放门控却又用 `/stream?probe=1` 二次判定。
+ * 两个真源不一致的窗口里（probe 瞬时 false / 网络抖动 / 引擎忙），一个列表明确标
+ * 「已缓存」的集会被锁在 preparing 遮罩 —— 用户「点待优化再切到已缓存，无法播放、
+ * 卡死」的实证即由此产生。现在 `knownReady === true` 直接放行，不再二次 probe；
+ * `knownReady === false` 才走预烤轮询（代理落盘后 probe 说 ready 即放行）；
+ * 无信息（TG 直流）沿用原行为。状态按 itemId 键控，切集瞬间旧集的 preparing
+ * 不会残留到新集渲染。
+ *
  * 边界（不制造新的「永远转圈」）：
  *   - 探针请求本身失败（服务不可达）⇒ 放行，交给播放器如实报错，不伪造「优化中」；
  *   - 转码已终态失败（`exhausted`）⇒ 放行，交给既有失败提示条；
@@ -51,12 +60,30 @@ function prepareMaxMs(): number {
  */
 export type StreamReadiness = 'unknown' | 'preparing' | 'ready'
 
-export function useStreamReadiness(itemId: number | null, enabled: boolean): StreamReadiness {
-  const [state, setState] = useState<StreamReadiness>('unknown')
+/** 状态带 itemId 键：切集后旧集的 in-flight 结论不得渲染到新集上。 */
+type KeyedState = { id: number | null; phase: StreamReadiness }
+
+/**
+ * @param knownReady 剧集详情下发的 `streamReady`（唯一真源）。
+ *   `true` = 列表判「已缓存」⇒ 直接放行；`false` = 列表判「待优化」⇒ 预烤轮询；
+ *   `null` = 无该信息（TG 直流 / 详情未到）⇒ 沿用 probe 判定。
+ */
+export function useStreamReadiness(
+  itemId: number | null,
+  enabled: boolean,
+  knownReady: boolean | null = null,
+): StreamReadiness {
+  const [state, setState] = useState<KeyedState>({ id: null, phase: 'unknown' })
 
   useEffect(() => {
     if (!enabled || itemId == null) {
-      setState('unknown')
+      setState({ id: null, phase: 'unknown' })
+      return
+    }
+    // BUG-789：列表已判定「已缓存」的集不再二次 probe。两个真源不一致时，
+    // 以引擎下发到详情的 `streamReady` 为准（与状态灯同一出口）。
+    if (knownReady === true) {
+      setState({ id: itemId, phase: 'ready' })
       return
     }
     let alive = true
@@ -65,25 +92,25 @@ export function useStreamReadiness(itemId: number | null, enabled: boolean): Str
     // ★ 未确认前先按「未就绪」处理：宁可多显示 100ms 的等待面，也不要在第一次 probe
     //   返回之前就把 `<video>` 挂上去——那一瞬间它会开始拉 /stream，而冷缓存下这条流
     //   没有 moov 索引，正是用户看到的死转圈。probe 命中代理会立刻转 ready，几乎无感。
-    setState('preparing')
+    setState({ id: itemId, phase: 'preparing' })
 
     const tick = async () => {
       const r = await probeMediaStream(mediaItemStreamUrl(itemId))
       if (!alive) return
       if (!r) {
         // 取不到 ≠ 未就绪：服务层故障交给播放器报「不可达」，不在这里无限占位。
-        setState('ready')
+        setState({ id: itemId, phase: 'ready' })
         return
       }
       if (r.ready || (r.failed && r.exhausted)) {
-        setState('ready')
+        setState({ id: itemId, phase: 'ready' })
         return
       }
-      setState('preparing')
+      setState({ id: itemId, phase: 'preparing' })
       // 幂等；引擎侧已就绪会直接返回 ready，不会重复 spawn。
       void bakeMediaItem(itemId)
       if (Date.now() - startedAt > prepareMaxMs()) {
-        setState('ready')
+        setState({ id: itemId, phase: 'ready' })
         return
       }
       timer = setTimeout(() => void tick(), STREAM_PREPARE_POLL_MS)
@@ -94,7 +121,8 @@ export function useStreamReadiness(itemId: number | null, enabled: boolean): Str
       alive = false
       if (timer) clearTimeout(timer)
     }
-  }, [itemId, enabled])
+  }, [itemId, enabled, knownReady])
 
-  return state
+  // 键不匹配 = 上一个集的结论，渲染层按「不在门控范围」处理（不显示遮罩）。
+  return state.id === itemId ? state.phase : 'unknown'
 }

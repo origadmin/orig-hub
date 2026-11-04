@@ -14,7 +14,7 @@ import { EpisodeList } from './media/EpisodeList'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
-import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
+import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, mediaItemSpriteUrl, mediaItemStreamUrl, mediaItemUrl, probeMediaStream } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
@@ -399,7 +399,17 @@ export function MediaViewer(props: {
     const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
     return m ? Number(m[1]) : null
   }, [cur?.streamSrc, cur?.kind, mode])
-  const streamReadiness = useStreamReadiness(curStreamItemId, curStreamItemId != null)
+  /*
+   * BUG-789：门控与状态灯读**同一份** `streamReady`（剧集详情下发，引擎同一判定）。
+   * 老后端不下发字段时按「就绪」放行（与 MediaEpisode 契约一致）；详情未到
+   * （TG 直流 / 异步加载中）给 null，沿用 probe 判定，不伪造状态。
+   */
+  const knownReady = focusedEpisode
+    ? focusedEpisode.streamReady === false
+      ? false
+      : true
+    : null
+  const streamReadiness = useStreamReadiness(curStreamItemId, curStreamItemId != null, knownReady)
 
   // 分集列表点击：在**全量** items 内按 itemId 定位（媒体库里 messageId 即 MediaItem.id）。
   // 定位到另一种类型也没关系 —— 上面的 group 会随之切换模式。
@@ -785,15 +795,29 @@ export function MediaViewer(props: {
              * BUG-783：代理未就绪时**不挂 video**。源文件 moov 在尾部、实时冷转码
              * 又不带索引，硬挂上去只会让用户对着「0:00 / 7:15」原地转圈。这里改成
              * 明确的「正在优化 + 完成后自动播放」，就绪后自动换成播放器。
+             *
+             * BUG-788：等待面不再是一整块纯黑 + 居中带边框的黑框卡片（用户裁定
+             * 「影响观感」）。改为**画面打底**（本集封面/抽帧，与选集行同一图源）
+             * + 轻量压暗渐变 + spinner/文字，边框与卡片一并撤除。
              */
             streamReadiness === 'preparing' ? (
               <div
                 data-testid="viewer-stream-preparing"
-                className="flex max-w-[80%] flex-col items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-6 py-5 text-center"
+                className="absolute inset-0 flex items-center justify-center overflow-hidden"
               >
-                <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
-                <p className="text-sm text-white/90">{t('player.preparingStream')}</p>
-                <p className="text-xs text-white/55">{t('player.preparingStreamHint')}</p>
+                <img
+                  data-testid="viewer-stream-preparing-backdrop"
+                  src={cur.poster || (cur.messageId ? mediaItemUrl(cur.messageId) : '')}
+                  alt=""
+                  className="absolute inset-0 h-full w-full object-contain"
+                />
+                {/* 只服务文字可读性：渐变压暗，不形成任何框 */}
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-black/25" />
+                <div className="relative z-10 flex max-w-[80%] flex-col items-center gap-2 text-center">
+                  <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
+                  <p className="text-sm font-medium text-white/95 drop-shadow">{t('player.preparingStream')}</p>
+                  <p className="text-xs text-white/75 drop-shadow">{t('player.preparingStreamHint')}</p>
+                </div>
               </div>
             ) : (
             <VideoPlayer
