@@ -351,6 +351,8 @@ export interface DaemonPlugin {
   kind?: 'service' | 'binary' | 'library' | 'script'
   /** 数据供给声明（§1.6），subset of {tasks, health, control} */
   provides?: string[]
+  /** 是否来自 daemon 本地注册表（`.ohplug` 安装落地的插件，BUG-808/809）；`tg`/binary 等内置项无此字段 */
+  registry?: boolean
   /** 用户是否开启（持久化在 daemon 配置里）。binary 型 = 「可用（已安装）」的如实值 */
   enabled: boolean
   /** 子服务是否实际在跑（daemon 探活）。binary 型不下发该字段 */

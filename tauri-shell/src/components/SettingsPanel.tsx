@@ -6,17 +6,20 @@ import { Switch } from './ui/switch'
 import { Input } from './ui/input'
 import { SectionCard, SectionTitle, SectionDesc } from './ui/section-card'
 import { DirectoryPicker } from './DirectoryPicker'
+import { open } from '@tauri-apps/plugin-dialog'
 import { NativeSelect } from './ui/select'
 import { InterfacePickerDialog, type InterfaceSelection } from './InterfacePickerDialog'
 import { AccountsPanel } from './AccountsPanel'
 import {
   getConfig,
   getConfigDefaults,
+  installPlugin,
   listInterfaces,
   saveClassifyConfig,
   saveDownloadConfig,
   saveMaxConnections,
   saveProxyConfig,
+  uninstallPlugin,
   verifyProxy,
   type DaemonPlugin,
 } from '../api/daemon'
@@ -590,6 +593,10 @@ export function SettingsPanel({
    * 探测在 daemon 侧带 30s 缓存，前端零成本。
    */
   const [binaryPlugins, setBinaryPlugins] = useState<DaemonPlugin[]>([])
+  // BUG-809：本地 `.ohplug` 注册表插件（registry===true），独立于 binary 型组件卡。
+  const [registryPlugins, setRegistryPlugins] = useState<DaemonPlugin[]>([])
+  const [localImportBusy, setLocalImportBusy] = useState(false)
+  const [localImportErr, setLocalImportErr] = useState<string | null>(null)
   // BUG-579（ELT-T06）：/api/tools 组件设置快照 + 文本输入草稿（null = 未编辑，
   // 提交时机 = blur / Enter —— 逐键 PUT 会在探测往返期间把输入框打回旧值）。
   const [tgTools, setTgTools] = useState<TgTools | null>(null)
@@ -624,6 +631,8 @@ export function SettingsPanel({
         setLibRoot(c.library_root ?? '')
         // binary 插件（ffmpeg/yt-dlp）：同一份 config 快照，零额外请求。
         setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary'))
+        // BUG-809：本地注册表插件（.ohplug 安装落地，registry===true）单独成列表。
+        setRegistryPlugins((c.plugins ?? []).filter((p) => p.registry === true))
         // 下载目录的**唯一真源是引擎**（它决定文件实际落哪，BUG-234）：
         // 引擎值（含「空 = 未配置」）**双向**对齐本地镜像与编辑态。
         //
@@ -708,7 +717,10 @@ export function SettingsPanel({
    */
   const refreshPlugins = useCallback(() => {
     getConfig()
-      .then((c) => setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary')))
+      .then((c) => {
+        setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary'))
+        setRegistryPlugins((c.plugins ?? []).filter((p) => p.registry === true))
+      })
       .catch(() => {})
     if (activeTab === 'plugins') {
       fetchTgTools()
@@ -717,6 +729,42 @@ export function SettingsPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab])
+
+  // BUG-809：本地 .ohplug 导入（Tauri 原生对话框选包 → installPlugin → 刷新注册表）。
+  const importLocalPlugin = async () => {
+    setLocalImportErr(null)
+    try {
+      if (!isTauri()) {
+        setLocalImportErr(t('plugins.importNeedsDesktop'))
+        return
+      }
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: 'OrigHub Plugin', extensions: ['ohplug'] }],
+      })
+      if (typeof selected !== 'string') return
+      setLocalImportBusy(true)
+      try {
+        const r = await installPlugin(selected)
+        if (!r.ok) setLocalImportErr(t('plugins.importError', { msg: selected }))
+        else refreshPlugins()
+      } finally {
+        setLocalImportBusy(false)
+      }
+    } catch (e) {
+      setLocalImportBusy(false)
+      setLocalImportErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const uninstallLocalPlugin = async (id: string) => {
+    try {
+      await uninstallPlugin(id)
+      refreshPlugins()
+    } catch (e) {
+      setLocalImportErr(e instanceof Error ? e.message : String(e))
+    }
+  }
   // 参与列表（始终含主网卡）：name → { isPrimary, pct }
   const primaryName = sel.primary ?? autoPrimary
   const rows = [
@@ -1644,6 +1692,58 @@ export function SettingsPanel({
                   </p>
                 </SectionCard>
               )}
+              {/* BUG-809：本地 .ohplug 导入入口（承接 BUG-808 影响面）。
+                  用 Tauri 原生对话框选包 → installPlugin → 刷新注册表；已装第三方插件
+                  （registry===true）列表 + 卸载。默认 enabled=false（与 daemon 端一致）。 */}
+              <SectionCard data-testid="local-plugin-import">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-fg-strong">{t('plugins.localImport')}</p>
+                    <p className="mt-0.5 text-[11px] text-muted">{t('plugins.localImportHint')}</p>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="shrink-0"
+                    disabled={localImportBusy}
+                    onClick={() => void importLocalPlugin()}
+                    data-testid="import-local-plugin"
+                  >
+                    {localImportBusy ? t('plugins.importing') : t('plugins.importButton')}
+                  </Button>
+                </div>
+
+                {localImportErr && (
+                  <p className="mt-2 text-[11px] text-danger">{localImportErr}</p>
+                )}
+
+                {registryPlugins.length > 0 ? (
+                  <ul className="mt-3 divide-y divide-surface-2">
+                    {registryPlugins.map((p) => (
+                      <li key={p.id} className="flex items-center justify-between gap-3 py-2">
+                        <div className="min-w-0">
+                          <p className="text-[12px] font-medium text-fg-strong">{p.label}</p>
+                          <p className="mt-0.5 text-[10px] text-muted">
+                            {p.enabled ? t('plugins.pluginEnabled') : t('plugins.pluginDisabled')}
+                            {p.provides?.length ? ` · ${p.provides.join(', ')}` : ''}
+                          </p>
+                        </div>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="shrink-0 text-danger"
+                          onClick={() => void uninstallLocalPlugin(p.id)}
+                          data-testid={`uninstall-local-plugin-${p.id}`}
+                        >
+                          {t('plugins.uninstall')}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-3 text-[11px] text-muted">{t('plugins.noLocalPlugins')}</p>
+                )}
+              </SectionCard>
               {/*
                 FFmpeg 组件设置（BUG-579 ELT-T06）：**真实控件**，全部接
                 PUT /api/tools/ffmpeg（写库 + epoch 失效重探，不重启即生效）。

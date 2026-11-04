@@ -38,6 +38,16 @@ async function daemonReq(method, urlPath, body) {
   return { code: res.status, json }
 }
 
+// 把 python 源码写进临时 .py 文件再执行：避免 `python3 -c "..."` 在 shell 里把换行
+// 变成字面 `\n` 导致 python 语法错误（原实现用 JSON.stringify 嵌入 -c 即此坑）。
+// Git-Bash 会改写含 Windows 反斜杠的参数路径，故命令里的 .py 路径统一用正斜杠。
+function runPy(code) {
+  const f = path.join(TMP, `gen-${process.pid}-${Math.random().toString(36).slice(2)}.py`)
+  fs.writeFileSync(f, code)
+  const fcmd = f.replace(/\\/g, '/')
+  return execSync(`python3 ${JSON.stringify(fcmd)}`).toString().trim()
+}
+
 function makePkg(id) {
   const pkg = path.join(TMP, `${id}.ohplug`)
   const py =
@@ -46,14 +56,12 @@ function makePkg(id) {
     `z.writestr('plugin.toml', 'id = "${id}"\\nlabel = "Test ${id}"\\nversion = "1.0"\\nkind = "library"\\nprovides = ["resolver"]\\n')\n` +
     `z.writestr('bin/run', 'x')\n` +
     `z.close()\n`
-  execSync(`python3 -c ${JSON.stringify(py)}`)
+  runPy(py)
   return pkg
 }
 
 function sha256(file) {
-  return execSync(
-    `python3 -c "import hashlib;print(hashlib.sha256(open(r'''${file}''','rb').read()).hexdigest())"`,
-  ).trim()
+  return runPy(`import hashlib;print(hashlib.sha256(open(r'''${file}''','rb').read()).hexdigest())`)
 }
 
 function plugins() {
