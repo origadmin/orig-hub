@@ -13,6 +13,7 @@ mod routes;
 mod state;
 mod status;
 mod task_store;
+mod plugins;
 
 use std::sync::Arc;
 use std::time::Duration;

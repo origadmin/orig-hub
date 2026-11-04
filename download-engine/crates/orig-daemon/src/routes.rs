@@ -1654,6 +1654,20 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
         }
         out.push(entry);
     }
+    // BUG-808：注册表（plugins.toml，不扫盘）里的第三方插件并入下发列表，前端统一渲染。
+    let reg_root = crate::state::tg_data_dir().join("plugins");
+    let reg = crate::plugins::PluginRegistry::open(&reg_root);
+    for e in reg.entries() {
+        out.push(serde_json::json!({
+            "id": e.manifest.id,
+            "label": e.manifest.label,
+            "kind": e.manifest.kind,
+            "provides": e.manifest.provides,
+            "enabled": e.enabled,
+            "registry": true,
+            "installed": true,
+        }));
+    }
     out
 }
 
@@ -2124,6 +2138,72 @@ async fn post_tg_restart(
     post_plugin_restart(State(st), axum::extract::Path(PLUGIN_TG.to_string())).await
 }
 
+/// 插件安装/卸载的全局临界区：低频管理操作串行化，避免注册表写竞态。
+static PLUGIN_OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// `POST /api/plugins/install` 的请求体（BUG-808 / BUG-801 裁定③）。
+#[derive(Deserialize)]
+struct InstallReq {
+    /// 本地 `.ohplug` 包的绝对路径；远程 URL 由 daemon 直接拒收。
+    path: String,
+    /// 可选整包 sha256；非空则必须匹配，否则 422。
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+/// POST /api/plugins/install — 本地安装一个 `.ohplug` 包（BUG-808 / 裁定 B）。
+///
+/// 只接受本地路径（远程默认禁）；整包 sha256 校验；解压到 `<数据目录>/plugins/<id>/`；
+/// 追加注册表且默认 `enabled=false`；已存在则幂等重装。详见 [`crate::plugins`]。
+async fn post_plugin_install(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<InstallReq>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    // 锁只保护同步的文件操作；`plugins_snapshot` 是 await，必须放在锁作用域之外，
+    // 否则 `std::sync::MutexGuard` 跨 await 破坏 Future 的 `Send`（不满足 `Handler`）。
+    let plugin_id = {
+        let _guard = PLUGIN_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = crate::state::tg_data_dir().join("plugins");
+        let mut reg = crate::plugins::PluginRegistry::open(&root);
+        reg.install(std::path::Path::new(&req.path), req.sha256.as_deref())
+            .map_err(|e| {
+                (
+                    StatusCode::from_u16(e.code).unwrap_or(StatusCode::BAD_REQUEST),
+                    e.message,
+                )
+            })?
+            .manifest
+            .id
+    };
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "plugin": plugin_id,
+        "plugins": plugins_snapshot(&st).await,
+    })))
+}
+
+/// DELETE /api/plugins/:id — 卸载一个已装插件（目录 + 注册表双清）。
+async fn delete_plugin(
+    State(st): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    {
+        let _guard = PLUGIN_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = crate::state::tg_data_dir().join("plugins");
+        let mut reg = crate::plugins::PluginRegistry::open(&root);
+        reg.uninstall(&id).map_err(|e| {
+            (
+                StatusCode::from_u16(e.code).unwrap_or(StatusCode::BAD_REQUEST),
+                e.message,
+            )
+        })?;
+    }
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "plugins": plugins_snapshot(&st).await,
+    })))
+}
+
 /// `/api/interfaces` 结果缓存（BUG-092）。
 ///
 /// `orig_net::list_all_adapters()` 走 Windows `GetAdaptersAddresses`，实测单次约 1s；
@@ -2293,6 +2373,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         // BUG-358：插件启停/重启走**插件无关**的路径（前端只认 id）。
         .route("/api/plugins/:id/enabled", axum::routing::put(put_plugin_enabled))
         .route("/api/plugins/:id/restart", axum::routing::post(post_plugin_restart))
+        // BUG-808：本地 `.ohplug` 安装/卸载（只接受本地包路径，远程默认禁）。
+        .route("/api/plugins/install", axum::routing::post(post_plugin_install))
+        .route("/api/plugins/:id", axum::routing::delete(delete_plugin))
         // 旧路径别名（桌面壳仍在调）：内部转调上面两个处理器，语义完全一致。
         .route("/api/config/tg", axum::routing::put(put_config_tg))
         .route("/api/tg/restart", axum::routing::post(post_tg_restart))

@@ -830,4 +830,5 @@
 | BUG-805 | 剥离批次 1：媒体库 store 与 /api/media/* 路由归属迁出 orig-tg | open | engine |
 | BUG-806 | GitHub 加速能力：provides=["resolver"] 扩展点（承接 BUG-801 裁定 ②） | open | engine |
 | BUG-807 | 剥离批次 2：ffmpeg 所有权归 daemon 媒体服务 + 前端 apiBase / TgPanel 收口 | open | engine+shell |
-| BUG-808 | 插件标准 P1/P2 实现批次：plugins.toml + .ohplug install/uninstall | open | engine+shell |
+| BUG-808 | 插件标准 P1/P2 实现批次：plugins.toml + .ohplug install/uninstall | fixed | engine+shell |
+| BUG-809 | 插件管理 UI：本地 .ohplug 导入入口（承接 BUG-808 影响面） | open | shell |

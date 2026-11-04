@@ -646,6 +646,44 @@ export function restartPlugin(
 }
 
 /**
+ * POST /api/plugins/install — 本地安装一个 `.ohplug` 包（BUG-808 / BUG-801 裁定 B）。
+ *
+ * 只接受本地路径（远程 URL 由 daemon 直接拒收，BUG-801 裁定③）；整包 sha256 可选校验；
+ * 默认 `enabled=false`，首启用才授权。装上后 `/api/config` 的 `plugins[]` 即出现该项
+ * （源自 daemon 注册表，不扫盘）。
+ */
+export function installPlugin(
+  localPath: string,
+  sha256?: string,
+): Promise<{ ok: boolean; plugin?: string; plugins?: DaemonPlugin[] }> {
+  return request<{ ok: boolean; plugin?: string; plugins?: DaemonPlugin[] }>(
+    `/api/plugins/install`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ path: localPath, sha256: sha256 ?? null }),
+    },
+  ).then((r) => {
+    invalidateConfig()
+    return r
+  })
+}
+
+/**
+ * DELETE /api/plugins/:id — 卸载（目录 + 注册表双清）。
+ */
+export function uninstallPlugin(
+  id: string,
+): Promise<{ ok: boolean; plugins?: DaemonPlugin[] }> {
+  return request<{ ok: boolean; plugins?: DaemonPlugin[] }>(
+    `/api/plugins/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  ).then((r) => {
+    invalidateConfig()
+    return r
+  })
+}
+
+/**
  * GET /health。
  *
  * BUG-802：`build` 是**引擎二进制**在编译期由 `orig-daemon/build.rs` 烙进去的 HEAD，
