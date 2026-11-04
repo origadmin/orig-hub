@@ -8670,8 +8670,6 @@ async fn transcode_pump(
 ) {
     let id = key.item_id;
     let persist = start_secs.is_none();
-    // BUG-780：单路线程预算（见 `transcode_threads_per_job`）。
-    let job_threads = transcode_threads_per_job();
     // BUG-637：失败留痕的落点与身份（同一条内容多源共享 key ⇒ 标记也共享）。
     let content_key = key.content_key.clone();
     let fail_dir = part_p.parent().map(|p| p.to_path_buf());
@@ -8722,7 +8720,121 @@ async fn transcode_pump(
         }
     }
 
-    let mut command = tokio::process::Command::new(&ffmpeg);
+    // BUG-716：硬解/硬编失败必须**回落软解重试一次**（§2.5.4 硬约束 —— `FfmpegConfig::fallback`
+    // 此前只有定义与单测、零生产调用点）。重试在**同一响应内**进行（等待者还挂在 watch 上，
+    // 重试成功 ⇒ 用户无感）；且只在**尚未向客户端投出任何字节**时发生 —— 已经开播的流不能
+    // 中途换参数，只能如实报错（C2）。只回落一次，不软硬交替（C4）。
+    let mut cfg_cur = cfg;
+    let mut fallback_left = true;
+    let completed = loop {
+        let out = transcode_run_once(
+            &ffmpeg,
+            &src,
+            &part_p,
+            &final_p,
+            &key,
+            speed_hundredths,
+            start_secs,
+            deliver,
+            &cfg_cur,
+            proxy_max_bytes,
+            &resp_tx,
+        )
+        .await;
+        // hw_failed 已在 is_hw_failure 内部确认「确有硬解/硬编配置」，
+        // 此处不再叠加 is_software()（它只看 hwaccel，会漏掉纯硬编配置）。
+        let can_fallback = out.hw_failed && !out.delivered_any && fallback_left;
+        if can_fallback {
+            fallback_left = false;
+            // C3：回落必须留痕（日志）；成功路径随后由 run_once 撤销失败标记，
+            // 用户侧表现为「重试成功、正常出流」。
+            tracing::warn!(
+                target: "orig_tg::transcode",
+                "item {id}: hardware transcode failed before any byte was delivered; retrying once with software fallback"
+            );
+            cfg_cur = cfg_cur.fallback();
+            continue;
+        }
+        if out.hw_failed && !fallback_left {
+            // C3：软解重试也失败 ⇒ 失败标记的 reason 覆盖为明确注明「已回落软解
+            // 重试仍失败」的条目（attempts 同步累加，退避阶梯继续按真实次数走）。
+            if let Some(dir) = fail_dir.as_deref() {
+                record_transcode_failure(
+                    dir,
+                    &content_key,
+                    id,
+                    &format!(
+                        "software fallback retry also failed after hardware attempt (item {id})"
+                    ),
+                )
+                .await;
+            }
+        }
+        break out.completed;
+    };
+    finish(completed);
+}
+
+/// 一次转码尝试的产出（BUG-716：提取自 `transcode_pump` 执行段，便于外层按判据回落重试）。
+struct TranscodeRunOutcome {
+    completed: bool,
+    /// 本次尝试是否已把任何字节投递给客户端（C2：投过字节就不能再回落重试）。
+    delivered_any: bool,
+    /// 失败原因指向硬解/硬编（C1：只有这类失败才值得回落软解）。
+    hw_failed: bool,
+}
+
+/// stderr 尾部是否指向硬解/硬编失败（C1）。
+///
+/// 注意不能用 `FfmpegConfig::is_software()` 作前置：它只看 `hwaccel`，
+/// 「软解 + 硬编（如 nvenc）」的配置会被误判成软 ⇒ 硬编失败永不回落
+/// （BUG-716 单测抓到的正是这个错配）。这里以「既无硬解也无硬编」为软。
+fn is_hw_failure(cfg: &FfmpegConfig, reason: &str) -> bool {
+    if cfg.hwaccel.is_none() && cfg.hw_encoder.is_none() {
+        return false;
+    }
+    const NEEDLES: [&str; 12] = [
+        "hwaccel",
+        "nvenc",
+        "nvidia",
+        "qsv",
+        "amf",
+        "vaapi",
+        "d3d11va",
+        "dxva2",
+        "cuvid",
+        "videotoolbox",
+        "opening encoder",
+        "initializing output stream",
+    ];
+    let low = reason.to_ascii_lowercase();
+    NEEDLES.iter().any(|n| low.contains(n))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn transcode_run_once(
+    ffmpeg: &std::path::Path,
+    src: &std::path::Path,
+    part_p: &std::path::Path,
+    final_p: &std::path::Path,
+    key: &TranscodeKey,
+    speed_hundredths: Option<u16>,
+    start_secs: Option<f64>,
+    deliver: bool,
+    cfg: &FfmpegConfig,
+    proxy_max_bytes: u64,
+    resp_tx: &tokio::sync::mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>,
+) -> TranscodeRunOutcome {
+    let id = key.item_id;
+    let persist = start_secs.is_none();
+    let content_key = key.content_key.clone();
+    let fail_dir = part_p.parent().map(|p| p.to_path_buf());
+    // BUG-780：单路线程预算（见 `transcode_threads_per_job`）。
+    let job_threads = transcode_threads_per_job();
+    // BUG-716（C2）：是否已向客户端投出任何字节 —— 投过 ⇒ 本次响应不能再回落重试。
+    let mut delivered_any = false;
+
+    let mut command = tokio::process::Command::new(ffmpeg);
     // BUG-226：`-ss` 必须放在 `-i` **之前**（输入侧快 seek）；输出时间轴由
     // `setpts=PTS-STARTPTS` 归零，从锚点起算。
     if let Some(t) = start_secs {
@@ -8842,8 +8954,7 @@ async fn transcode_pump(
                 record_transcode_failure(dir, &content_key, id, &format!("spawn ffmpeg failed: {e}"))
                     .await;
             }
-            finish(false);
-            return;
+            return TranscodeRunOutcome { completed: false, delivered_any, hw_failed: false };
         }
     };
     let mut stdout = child.stdout.take().expect("stdout was piped");
@@ -8889,8 +9000,7 @@ async fn transcode_pump(
                     )
                     .await;
                 }
-                finish(false);
-                return;
+                return TranscodeRunOutcome { completed: false, delivered_any, hw_failed: false };
             }
         }
     } else {
@@ -8928,8 +9038,13 @@ async fn transcode_pump(
                     )
                     .await;
                 }
-                finish(false);
-                return;
+                // BUG-716：僵死中止不算硬解失败（可能是源/反压问题），如实返回；
+                // 是否投递过字节如实带出（曾投过则外层不会回落重试）。
+                return TranscodeRunOutcome {
+                    completed: false,
+                    delivered_any,
+                    hw_failed: false,
+                };
             }
         };
         match read {
@@ -8950,7 +9065,10 @@ async fn transcode_pump(
                         resp_tx.send(Ok(axum::body::Bytes::copy_from_slice(&buf[..n]))),
                     )
                     .await;
-                    if !matches!(sent, Ok(Ok(()))) {
+                    match sent {
+                        // BUG-716（C2）：投递成功 ⇒ 记入 delivered_any，本次响应不再回落重试。
+                        Ok(Ok(())) => delivered_any = true,
+                        _ => {
                         // BUG-799 (2026-11-04 user ruling): no consumer => no transcode.
                         // Supersedes the old "canonical FRC variants keep encoding a
                         // seekable speed proxy after disconnect" decision: detached
@@ -8963,6 +9081,7 @@ async fn transcode_pump(
                         // outlive its consumer.
                         client_gone = true;
                         break;
+                        }
                     }
                 }
             }
@@ -8982,18 +9101,20 @@ async fn transcode_pump(
         let _ = child.kill().await;
         let _ = child.wait().await;
         if persist {
-            let _ = tokio::fs::remove_file(&part_p).await;
+            let _ = tokio::fs::remove_file(part_p).await;
         }
-    } else {
-        drop(stdout); // 关闭管道让 ffmpeg 收到 EOF、自然退出
-        match child.wait().await {
+        // BUG-799：主动取消不是转码失败，也不回落重试。
+        return TranscodeRunOutcome { completed: false, delivered_any, hw_failed: false };
+    }
+    drop(stdout); // 关闭管道让 ffmpeg 收到 EOF、自然退出
+    match child.wait().await {
             Ok(s) if s.success() => {
                 if let Some(dir) = fail_dir.as_deref() {
                     // 成功即撤销失败标记：旧标记若不撤，一次偶发失败会把这条内容
                     // 永久钉在「转码失败」，比没有标记更糟（那是假警报）。
                     clear_transcode_failure(dir, &content_key).await;
                 }
-                if persist && tokio::fs::rename(&part_p, &final_p).await.is_ok() {
+                if persist && tokio::fs::rename(part_p, final_p).await.is_ok() {
                     completed = true;
                     tracing::info!(target: "orig_tg::transcode", "item {id}: proxy ready at {}", final_p.display());
                     // 落盘后立刻清算代理缓存磁盘预算（在 blocking 线程跑，不拖慢收尾）。
@@ -9003,6 +9124,7 @@ async fn transcode_pump(
                                 .await;
                     }
                 }
+                TranscodeRunOutcome { completed, delivered_any, hw_failed: false }
             }
             Ok(s) => {
                 tracing::warn!(target: "orig_tg::transcode", "item {id}: transcode failed: {s}");
@@ -9026,20 +9148,24 @@ async fn transcode_pump(
                 if let Some(dir) = fail_dir.as_deref() {
                     record_transcode_failure(dir, &content_key, id, &reason).await;
                 }
+                TranscodeRunOutcome {
+                    completed: false,
+                    delivered_any,
+                    hw_failed: is_hw_failure(cfg, &reason),
+                }
             }
             Err(e) => {
                 tracing::error!(target: "orig_tg::transcode", "item {id}: wait ffmpeg failed: {e}");
                 if persist {
-                    let _ = tokio::fs::remove_file(&part_p).await;
+                    let _ = tokio::fs::remove_file(part_p).await;
                 }
                 if let Some(dir) = fail_dir.as_deref() {
                     record_transcode_failure(dir, &content_key, id, &format!("wait ffmpeg failed: {e}"))
                         .await;
                 }
+                TranscodeRunOutcome { completed: false, delivered_any, hw_failed: false }
             }
         }
-    }
-    finish(completed);
 }
 
 /// 代理缓存磁盘预算（LRU 淘汰）。
@@ -10973,6 +11099,44 @@ mod tests {
         assert!(!orphan3);
 
         let _ = tokio::fs::remove_file(&final_p).await;
+    }
+
+    /// BUG-716（C1）：回落判定只认「硬解/硬编配置 + stderr 指向硬件/编码器」。
+    /// 反向证伪：软解配置恒不回落；源损坏（Invalid data）不回落（软解也解不了，
+    /// 不许把一次回落浪费在必败重试上）。
+    #[test]
+    fn bug716_hw_failure_detection_matches_c1() {
+        use crate::ffmpeg_caps::{FfmpegConfig, HwAccel};
+        // 软解配置：任何失败都不算 hw 失败。
+        assert!(!crate::routes::is_hw_failure(
+            &FfmpegConfig::software(),
+            "Error initializing output stream 0:0 -- Error while opening encoder"
+        ));
+        // 硬编配置（nvenc 探测命中）+ 编码器初始化失败 ⇒ 必须回落。
+        let hw_enc = FfmpegConfig {
+            hwaccel: None,
+            device: None,
+            hw_encode: true,
+            hw_encoder: Some("h264_nvenc".to_string()),
+        };
+        assert!(crate::routes::is_hw_failure(
+            &hw_enc,
+            "Error initializing output stream 0:0 -- Error while opening encoder for output stream #0:0"
+        ));
+        assert!(crate::routes::is_hw_failure(&hw_enc, "Cannot load libnvidia-encode.so.1"));
+        // 硬解配置 + 解码侧硬件错误 ⇒ 必须回落。
+        let hw_dec = FfmpegConfig {
+            hwaccel: Some(HwAccel::D3d11va),
+            device: None,
+            hw_encode: false,
+            hw_encoder: None,
+        };
+        assert!(crate::routes::is_hw_failure(&hw_dec, "Failed to create d3d11va device"));
+        // 硬件配置但错误与硬件无关（源损坏）⇒ 不回落（C1 反向证伪）。
+        assert!(!crate::routes::is_hw_failure(
+            &hw_enc,
+            "Invalid data found when processing input"
+        ));
     }
 
     /// 判据 3（BUG-288）：孤儿键被回收后**必须重新占坑** —— 只 remove 不 insert 会让
