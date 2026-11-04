@@ -128,7 +128,7 @@
 | BUG-419 | 「终态任务取消置顶 422」并非缺陷——单测期望与 BUG-396 裁定冲突，改的是期望与错误文案 | fixed | engine |
 | BUG-439 | 筛选节两套输入框形态打架——检索框常驻占位，新建却在「+」里 | fixed | shell |
 | BUG-442 | 清/删条目不回收平铺布局存量字节——清缓存后文件残留磁盘 | open | engine |
-| BUG-443 | serve_local_file 的 ETag/Last-Modified 全由 mtime 派生——LRU 触摸即失效、跨盘迁移击穿缓存 | open | engine |
+| BUG-443 | serve_local_file 的 ETag/Last-Modified 全由 mtime 派生——LRU 触摸即失效、跨盘迁移击穿缓存 | fixed | engine |
 | BUG-444 | 「播放全部」起点取可播子集但播放序列是全量集序列——自动连播遍历非可播集 | fixed | shell |
 | BUG-453 | dev 与 release 互相干扰、无统一控制脚本，dev 进程每次构建都被杀（dev-stack 副本隔离 + 统一 hub.py） | fixed | shell |
 | BUG-454 | TG 频道行 ICON 未取真实头像，fallback 成标题首字母（types.ts 无 photo 字段） | in_progress | shell |
@@ -738,7 +738,7 @@
 | BUG-713 | 换图必失败 —— 后端只收「本剧分集条目」，候选里的其他剧集/管理路径图全被拒 | fixed | engine+shell |
 | BUG-714 | 硬编码器「探测到」≠「能用」—— nvenc API 版本不够，所有转码 0 字节 | fixed | engine |
 | BUG-715 | 降级绕过唯一真源 —— decodeHealth 预算不重置，转码失败被误报成「浏览器解不了 HEVC」 | fixed | shell |
-| BUG-716 | 设计写着「硬解失败回落软解重试一次」，而 `fallback()` 零生产调用点 | open | engine |
+| BUG-716 | 设计写着「硬解失败回落软解重试一次」，而 `fallback()` 零生产调用点 | fixed | engine |
 | BUG-717 | 换图候选把「其他剧集（不分类）」与「管理路径」拆成两层 —— 二者本是一类 | fixed | shell |
 | BUG-718 | 多选播放按钮与 Tab 不同款（实心绿、高度与基线不齐） | fixed | shell |
 | BUG-719 | 转码失败徽标挤在标题行里 —— ffmpeg 原文一长就把标题行撑成两行 | fixed | shell |
