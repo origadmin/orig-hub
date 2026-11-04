@@ -1074,7 +1074,6 @@
   "player.speed": "播放速度",
   "player.unmute": "取消静音",
   "player.preparingStream": "正在优化视频…",
-  "player.preparingStreamHint": "这一集第一次播放需要先转码生成可直放副本，完成后自动开始，不用再点。",
   "player.unsupported": "此类型不支持在应用内预览",
   "player.untitled": "未命名",
   "player.volume": "音量",

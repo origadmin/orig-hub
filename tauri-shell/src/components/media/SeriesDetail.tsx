@@ -215,6 +215,26 @@ import { useTranslation } from '../../i18n'
 const DESC_CLAMP_PX = 64
 
 /**
+ * BUG-798（2026-11-04 用户裁定）：「这两个更换按钮能不能做成光标进入图再显示?
+ * 一般情况下是不需要显示这个的」—— **supersede BUG-328 的「常驻」旧裁定**。
+ *
+ * 单一可见性原语：默认 `opacity-0 + pointer-events-none`，光标进入图片容器
+ * （`group` 挂在图上）或容器内键盘聚焦时显形。不用 `display:none`，
+ * 隐藏态仍可 Tab 聚焦，`group-focus-within` 保证键盘用户也能看见按钮。
+ */
+const POSTER_OVERLAY_VIS =
+  'opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto'
+
+/**
+ * BUG-797：两颗「换图」贴片共用同一形态原语，消除
+ * `series-cover-pick`（旧的全宽直角黑条）与 `episode-poster-pick` 的样式分叉。
+ * 基准取 BUG-782 已裁定的「内缩 4px + 自带圆角」—— 全宽直角黑条会吃掉框下圆角，
+ * 用户本次「更换主图更契合样式」即指这类贴片应归到同一形态。
+ */
+const POSTER_PICK_BTN_CLASS =
+  `absolute inset-x-1 bottom-1 flex h-7 items-center justify-center gap-1 rounded bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70 ${POSTER_OVERLAY_VIS}`
+
+/**
  * 本集介绍（右栏）折叠阈值：比剧集介绍宽一档 —— 右栏是阅读位，一屏能读 3 行左右
  * 后再折起（96px ≈ 4 行 12.5px/1.6）。超过即给「…展开」（BUG-641）。
  */
@@ -1629,15 +1649,16 @@ export function SeriesDetail(props: {
         `< 1100px` 退化为上下堆叠（壳 minWidth=900 —— 交接文档 §4：900 窗口下
         两左列 + 340 后右栏仅余 ~160px，必须单列退化，v3 已实测）。
 
-        BUG-639（用户 2026-10-31 第 5 条：「最小展开统计有问题,应该导航+主栏+N冗余
-        这个值,当前导致主栏过大了」）：**主栏要有上限，多余宽度留作冗余**。
-        旧实现 `grid-cols-[340px_1fr]` 的 1fr 随窗口无限增长 —— 1603 窗口下右栏
-        实测 1023px，一行文字拉成 1000px 长的「火车轨」，扫读成本与空白同时失控。
-        现在整块 `max-w-[1240px]` + `mx-auto`：超过这个宽度的像素作为**两侧冗余**
-        （居中留白），主栏既不再被拉宽，也不至于在宽屏上贴边。
-        1240 = 340（导航列）+ 900（主栏舒适上限），不随窗口变化。
+        BUG-639（2026-10-31）曾裁定「主栏要有上限」并落地为整块
+        `max-w-[1240px] + mx-auto`（1240 = 340 导航列 + 900 主栏），把多余宽度变成
+        两侧居中留白。**BUG-800（2026-11-04 用户新裁定 supersede）**：其他所有功能
+        模块页面都是 100% 宽度适配，本页不该固定宽度居中；故撤除 `max-w` 与 `mx-auto`，
+        根容器 `w-full` 随窗口铺满。BUG-639 仍然有效的约束是「正文别被拉成火车轨」，
+        已下沉到内容层的文本限宽（见 `episode-desc-zone` 等文本区块），
+        不再靠给整块布局套固定宽度来实现。
+        `minmax(0,1fr)` 必须保留：否则宽屏下右栏会撑破容器。
       */}
-      <div className="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:overflow-hidden">
+      <div data-testid="series-detail-layout" className="grid min-h-0 w-full flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:overflow-hidden">
         {/* ============ 左栏：总览 + 选集器 ============ */}
         <aside className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-3 min-[1100px]:h-full min-[1100px]:min-h-0">
           {/* BUG-476d：返回是**导航**不是动作，但外观必须归队 —— 上一版做成裸文字
@@ -1768,7 +1789,7 @@ export function SeriesDetail(props: {
               - 方向未定时 `useImagePortrait` 默认 `false` ⇒ **横形**（用户「默认应该也是横向」）。
             */}
             <div
-              className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 ${
+              className={`group relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 ${
                 coverPortrait ? 'w-[150px] self-start' : 'w-full'
               }`}
               style={{ aspectRatio: String(coverRatio) }}
@@ -1806,13 +1827,14 @@ export function SeriesDetail(props: {
                 动作与受体同一物，贴在图上才是它的位置。此前它和合并/拆分/编辑/删除
                 挤在 `series-actions` 一行里，读者无法从位置上判断它改的是哪张图。
 
-                形态：图片底部的**常驻**整宽条（`bg-black/55` + 11px 白字 + 图标）。
-                不用 hover 显形（BUG-328：找不到 = 没有），不占外部行高。
+                形态（BUG-797/798 更新）：与「更换本集主图」共用 `POSTER_PICK_BTN_CLASS`
+                —— 内缩 + 圆角，默认隐藏、光标进入图 / 键盘聚焦才显形。
+                BUG-328 的「常驻」旧裁定由用户 2026-11-04 新裁定 supersede。
               */}
               <button
                 type="button"
                 onClick={() => openPicker('cover')}
-                className="absolute inset-x-0 bottom-0 flex h-8 items-center justify-center gap-1 bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                className={POSTER_PICK_BTN_CLASS}
                 title={t('media.series.coverPickHint')}
                 aria-label={t('media.series.coverPick')}
                 data-testid="series-cover-pick"
@@ -2119,7 +2141,7 @@ export function SeriesDetail(props: {
               <p
                 ref={descRef}
                 style={!descExpanded ? { maxHeight: DESC_CLAMP_PX, overflow: 'hidden' } : undefined}
-                className="w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-muted"
+                className="w-full max-w-[80ch] whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-muted"
                 data-testid="series-description"
               >
                 {detail.description}
@@ -2892,7 +2914,7 @@ export function SeriesDetail(props: {
                      原实现 `self-start` 把框钉在列顶，列高由右侧（动作条 + 本集介绍）
                      撑起来 ⇒ 框下方留一大片空卡片底色（实测 1220 宽截图里框占
                      y=55..130、列到 y=290）。判据：框的中心与左列中心相差 ≤ 2px。 */
-                  className="relative shrink-0 self-center overflow-hidden rounded-lg border border-border-subtle bg-black"
+                  className="group relative shrink-0 self-center overflow-hidden rounded-lg border border-border-subtle bg-black"
                   /* BUG-629（用户 2026-10-31 第 3 条）：「视频图太大了,应该占右栏1/3大小
                      就够了」。上一版（BUG-622 修「看不清」）用固定 300px 高度推宽度，
                      在窄窗口下右栏整宽都给了这张图，标题被挤成「为…」——
@@ -2959,7 +2981,7 @@ export function SeriesDetail(props: {
                        下圆角整段吃掉，框底看起来是方的（用户：「底部圆角有问题,可能是
                        背景色」）。现在内缩 4px 并自带圆角（与右上角「清除主图」同一形态），
                        框的四个圆角全部可见。 */
-                    className="absolute inset-x-1 bottom-1 flex h-7 items-center justify-center gap-1 rounded bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                    className={POSTER_PICK_BTN_CLASS}
                     title={t('media.episode.pickPosterHint')}
                     aria-label={t('media.episode.pickPoster')}
                     data-testid="episode-poster-pick"
@@ -2981,7 +3003,7 @@ export function SeriesDetail(props: {
                             onError(e instanceof Error ? e.message : String(e)),
                           )
                       }
-                      className="absolute right-1 top-1 flex h-6 items-center gap-1 rounded bg-black/55 px-1.5 text-[10px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                      className={`absolute right-1 top-1 flex h-6 items-center gap-1 rounded bg-black/55 px-1.5 text-[10px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70 ${POSTER_OVERLAY_VIS}`}
                       title={t('media.episode.clearPosterHint')}
                       aria-label={t('media.episode.clearPoster')}
                       data-testid="episode-poster-clear"
@@ -3222,7 +3244,7 @@ export function SeriesDetail(props: {
                             ? { maxHeight: EP_DESC_CLAMP_PX, overflow: 'hidden' }
                             : undefined
                         }
-                        className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
+                        className="max-w-[80ch] whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]"
                         data-testid="episode-focus-desc"
                       >
                         {cur.description}

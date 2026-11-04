@@ -36,6 +36,16 @@ import { bakeMediaItem, mediaItemStreamUrl, probeMediaStream } from '../../api/m
 /** 轮询间隔：预烤期间每 2s 问一次，够快又不打爆引擎。 */
 const STREAM_PREPARE_POLL_MS = 2000
 
+/** BUG-799：轮询退避上限 —— 引擎忙时不以 2s 高频空转。 */
+const STREAM_PREPARE_POLL_MAX_MS = 10_000
+
+/**
+ * BUG-795 / BUG-799：单次 probe 的等待上限。引擎被脱管转码占满时 probe 会挂住，
+ * 门控就永久锁在 preparing 遮罩（整页 `<VideoPlayer>` 被卸载）⇒ 用户看到的
+ * 「多次切换后所有视频无法播放」。超时按「取不到」放行，不伪造「优化中」。
+ */
+const STREAM_PROBE_TIMEOUT_MS = 4000
+
 /** 等待上限：超时放行，避免「优化中」变成新的死状态。 */
 const STREAM_PREPARE_MAX_MS = 5 * 60 * 1000
 
@@ -89,13 +99,23 @@ export function useStreamReadiness(
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const startedAt = Date.now()
+    /** BUG-799：bake 幂等，一轮门控只触发一次；旧实现每个 2s tick 都重复请求。 */
+    let bakeRequested = false
+    let poll = 0
     // ★ 未确认前先按「未就绪」处理：宁可多显示 100ms 的等待面，也不要在第一次 probe
     //   返回之前就把 `<video>` 挂上去——那一瞬间它会开始拉 /stream，而冷缓存下这条流
     //   没有 moov 索引，正是用户看到的死转圈。probe 命中代理会立刻转 ready，几乎无感。
     setState({ id: itemId, phase: 'preparing' })
 
     const tick = async () => {
-      const r = await probeMediaStream(mediaItemStreamUrl(itemId))
+      // BUG-795/799：probe 必须有界。引擎被脱管转码占满时它会挂住，把整页播放器
+      // 永久锁在 preparing 遮罩；超时按「取不到」放行，交给播放器如实呈现。
+      const r = await Promise.race([
+        probeMediaStream(mediaItemStreamUrl(itemId)),
+        new Promise<null>((resolve) =>
+          setTimeout(() => resolve(null), STREAM_PROBE_TIMEOUT_MS),
+        ),
+      ])
       if (!alive) return
       if (!r) {
         // 取不到 ≠ 未就绪：服务层故障交给播放器报「不可达」，不在这里无限占位。
@@ -107,13 +127,22 @@ export function useStreamReadiness(
         return
       }
       setState({ id: itemId, phase: 'preparing' })
-      // 幂等；引擎侧已就绪会直接返回 ready，不会重复 spawn。
-      void bakeMediaItem(itemId)
+      // BUG-799：只触发一次。旧实现每 2s 无条件 `bakeMediaItem`，即使没有任何
+      // 播放也在持续向引擎补 spawn 请求，是「无消费者仍持续起 ffmpeg」的前端驱动源。
+      if (!bakeRequested) {
+        bakeRequested = true
+        void bakeMediaItem(itemId)
+      }
       if (Date.now() - startedAt > prepareMaxMs()) {
         setState({ id: itemId, phase: 'ready' })
         return
       }
-      timer = setTimeout(() => void tick(), STREAM_PREPARE_POLL_MS)
+      // 退避 2s → 4s → … → 10s 上限：引擎忙时不高频空转。
+      poll += 1
+      timer = setTimeout(
+        () => void tick(),
+        Math.min(STREAM_PREPARE_POLL_MS * poll, STREAM_PREPARE_POLL_MAX_MS),
+      )
     }
 
     void tick()

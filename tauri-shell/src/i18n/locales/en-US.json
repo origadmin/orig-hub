@@ -1074,7 +1074,6 @@
   "player.speed": "Playback speed",
   "player.unmute": "Unmute",
   "player.preparingStream": "Preparing video…",
-  "player.preparingStreamHint": "The first play needs a one-time transcode to a directly playable copy. Playback starts automatically when it is ready.",
   "player.unsupported": "This type cannot be previewed in the app",
   "player.untitled": "Untitled",
   "player.volume": "Volume",

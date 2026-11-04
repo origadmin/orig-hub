@@ -8951,14 +8951,18 @@ async fn transcode_pump(
                     )
                     .await;
                     if !matches!(sent, Ok(Ok(()))) {
-                        // Legacy compatibility requests and anchored live-only streams
-                        // (BUG-226) cancel immediately. Canonical FRC variants keep
-                        // transcoding to a seekable speed-specific proxy after client
-                        // disconnect.
+                        // BUG-799 (2026-11-04 user ruling): no consumer => no transcode.
+                        // Supersedes the old "canonical FRC variants keep encoding a
+                        // seekable speed proxy after disconnect" decision: detached
+                        // ffmpeg jobs were observed piling up long after playback ended
+                        // (real evidence: a 2x `setpts/atempo` ffmpeg with no client),
+                        // freezing the box. A killed ffmpeg was then booked as a
+                        // transcode failure and `transcode_repair_tick` spawned it again
+                        // on the backoff ladder — exactly "kill it and it comes back".
+                        // The proxy is rebuilt on the next real play; it must never
+                        // outlive its consumer.
                         client_gone = true;
-                        if speed_hundredths.is_none() || !persist {
-                            break;
-                        }
+                        break;
                     }
                 }
             }
@@ -8970,7 +8974,11 @@ async fn transcode_pump(
     }
 
     let mut completed = false;
-    if client_gone && (speed_hundredths.is_none() || !persist) {
+    // BUG-799: every disconnect breaks the pump above, so kill the child here and do
+    // NOT fall through to `child.wait()`'s failure bookkeeping — a deliberately
+    // cancelled job is not a transcode failure, otherwise `transcode_repair_tick`
+    // respawns it on the backoff ladder ("kill it and it comes back").
+    if client_gone {
         let _ = child.kill().await;
         let _ = child.wait().await;
         if persist {

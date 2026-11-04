@@ -816,7 +816,6 @@ export function MediaViewer(props: {
                 <div className="relative z-10 flex max-w-[80%] flex-col items-center gap-2 text-center">
                   <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
                   <p className="text-sm font-medium text-white/95 drop-shadow">{t('player.preparingStream')}</p>
-                  <p className="text-xs text-white/75 drop-shadow">{t('player.preparingStreamHint')}</p>
                 </div>
               </div>
             ) : (
