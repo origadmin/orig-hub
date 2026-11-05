@@ -318,7 +318,7 @@
 | BUG-171 | 剧集详情页同一段简介出现两次 + Hero 海报比例被 flex stretch 顶掉 | fixed | shell |
 | BUG-175 | 设置页「默认下载目录」显示 Unix 风格路径（`~/Downloads`），Windows 上完全不可用 | fixed | shell |
 | BUG-177 | 「已开启却未连接」被当成合法产品状态 —— TG 入口门控只认开关不认服务 | fixed | shell |
-| BUG-178 | TG 进程有两个主人、三套「可用性」—— 同一次会话里「插件运行中」与「Telegram 不可用」并存 | fixed | engine |
+| BUG-178 | TG 进程有两个主人、三套「可用性」—— 同一次会话里「插件运行中」与「Telegram 不可用」并存 | open | engine |
 | BUG-179 | 调试模式下 TG 与媒体库服务不正常 —— 数据目录分叉 + 离线短路连本地数据一起拒绝 | fixed | engine |
 | BUG-180 | 缓存单飞队列被停滞下载饿死 —— 无字节超时看门狗缺失，「添加一个后,后续无法添加」 | fixed | engine |
 | BUG-181 | BUG-181 缓存队列「任务1添加，任务2就完全无法添加」——排队任务零呈现 + 条目内进度冻结 | fixed | engine |
