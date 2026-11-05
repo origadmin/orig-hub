@@ -10,10 +10,16 @@
 #   2) download-engine/target/release/orig-tg-<triple>.exe                 ← Tauri 读取源
 #   3) tauri-shell/src-tauri/target/debug/orig-tg.exe                      ← tauri dev 实际启动它
 #   4) tauri-shell/src-tauri/target/release/orig-tg.exe                    ← 打包壳实际启动它
+#   5) bin/orig-tg.exe                                                      ← dev 栈 daemon 实际启动它
 #
 # 只同步 2) 不够：已构建好的壳不会因为源变了就重新复制 3)/4)，用户启动的 app 仍在跑旧引擎，
 # 表现为「代码改了、验收脚本全绿、用户体感不变」。本脚本把 2)3)4) 一并刷新，
 # 并在**源二进制比引擎源码旧**时直接失败（陈旧必须响，不能静默）。
+#
+# 第 5) 处是 BUG-848 实证补入：daemon 的 tg_binary_path() 用 current_exe 同目录，
+# dev_services 起的 daemon 位于 bin/，于是它启动的是 bin/orig-tg.exe。2026-11-05
+# BUG-846 的 build + 四处 sync 全部成功，但真栈 GET /api/cache/parts 仍 404 —— 四处副本
+# 都是新二进制，唯独运行中的那份是旧的。故 5) 必须同步，且 --check 必须逐字节对账。
 #
 # 用法：sh scripts/sync-sidecars.sh [--check]
 #   --check  只校验，不写盘（供门禁调用）
@@ -110,6 +116,21 @@ for name in orig-tg orig-daemon; do
       fi
     done
   done
+
+  # 5) dev 栈 daemon 的运行副本（BUG-848）。tg_binary_path() 取 current_exe 同目录，
+  # dev_services 的 daemon 在 bin/ 下，因此这份才是真栈实际加载的二进制。
+  # Windows 不允许覆盖正在执行的 exe ⇒ 必须先由用户执行 --redeploy-request 停 orig-tg。
+  DEV_DIR="$ROOT/bin"
+  if [ "$name" = "orig-tg" ] && [ -d "$DEV_DIR" ]; then
+    DEV_EXE="$DEV_DIR/orig-tg.exe"
+    if [ -f "$DEV_EXE" ] && cmp -s "$SRC" "$DEV_EXE"; then
+      info "$name: dev 栈 bin/ 副本与 cargo 产物一致"
+    elif [ "$MODE" = "--check" ]; then
+      fail "$name: bin/orig-tg.exe 与 cargo 产物不一致 —— daemon 正在跑旧引擎；先 python scripts/dev_services.py --redeploy-request 再 sync"
+    else
+      cp -f "$SRC" "$DEV_EXE" || fail "$name: 无法写入 bin/orig-tg.exe（进程占用）—— 先 python scripts/dev_services.py --redeploy-request 停 orig-tg 再重试"
+    fi
+  fi
 done
 
 # 对账：externalBin 源与主产物必须逐字节一致。

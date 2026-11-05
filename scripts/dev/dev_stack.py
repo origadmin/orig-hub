@@ -105,7 +105,9 @@ def ensure_dev_bins(force: bool = False) -> list[tuple[str, bool, str | None]]:
             out.append((name, False, str(e)))
     return out
 
-# 四处副本（与 sync-sidecars.sh 的清单一致；这里只用于展示指纹，不做写入）。
+# orig-tg 的五处副本（与 sync-sidecars.sh 的清单一致；这里只用于展示指纹，不做写入）。
+# bin/orig-tg.exe 是 dev 栈 daemon 真正加载的那份（BUG-848）：tg_binary_path() 取
+# current_exe 同目录，daemon 在 bin/ 下。漏了它就会出现「build + sync 全绿、真栈 404」。
 COPIES = (
     "download-engine/target/release/orig-daemon.exe",
     "download-engine/target/release/orig-daemon-x86_64-pc-windows-msvc.exe",
@@ -113,6 +115,7 @@ COPIES = (
     "download-engine/target/release/orig-tg-x86_64-pc-windows-msvc.exe",
     "tauri-shell/src-tauri/target/debug/orig-tg.exe",
     "tauri-shell/src-tauri/target/release/orig-tg.exe",
+    "bin/orig-tg.exe",
 )
 
 

@@ -42,7 +42,7 @@ daemon 才是常驻进程，它自己负责：
     #   a) 只改了 orig-tg（最常见）：
     python scripts/dev_services.py --redeploy-request   # 写信号→daemon 停 orig-tg、回 stopped
     cargo build --release -p orig-tg                    # 构建
-    sh scripts/sync-sidecars.sh                         # 同步四副本
+    sh scripts/sync-sidecars.sh                         # 同步五副本（含 dev 栈 bin/orig-tg.exe，BUG-848）
     python scripts/dev_services.py --redeploy-done       # 写信号→daemon 重启 orig-tg、回 done
     #   b) 改了 daemon 自身：
     python scripts/dev_services.py --stop               # 停 daemon（连 orig-tg 树）

@@ -15,6 +15,10 @@ const DOC = path.join(REPO, 'docs/bugs/BUG-823.md')
 const MANIFEST = path.join(REPO, 'tauri-shell/verify/MANIFEST.md')
 const CARGO_LOG = path.join(REPO, 'verify_shots/part_reclaim_cargo_test.txt')
 const DRYRUN_JSON = path.join(REPO, 'verify_shots/part_reclaim/dry_run.json')
+// BUG-848: dev 栈 daemon 真正加载的是 bin/orig-tg.exe，不是四处 sidecar 副本。
+// 没有这条对账，build + sync 全绿也可能真栈跑旧引擎（2026-11-05 /api/cache/parts 404）。
+const RELEASE_BIN = path.join(REPO, 'download-engine/target/release/orig-tg.exe')
+const DEV_BIN = path.join(REPO, 'bin/orig-tg.exe')
 const LIVE = process.argv.includes('--live')
 const SHOT = path.join(REPO, 'verify_shots/part_reclaim')
 let cachedMain = '' // filled by S2 with the real GraphQL readback
@@ -68,6 +72,13 @@ function dryRunComplete(j) {
 function ledgerProgress(join) {
   return join.includes('BUG-846') && join.includes('开工')
 }
+/** 运行态二进制必须与 cargo 产物逐字节一致，否则任何 HTTP 断言都是对旧代码做的。 */
+function devBinaryMatches(release, dev) {
+  return !!release && !!dev && release.length === dev.length && release.equals(dev)
+}
+function safeJson(s) {
+  try { return JSON.parse(s || '') } catch (_) { return {} }
+}
 
 async function graphql() {
   const ports = [12049, 8642, 5730]
@@ -104,6 +115,11 @@ async function readIssue(port, prefix) {
 
 async function liveProbe() {
   fs.mkdirSync(SHOT, { recursive: true })
+  const rel = exists(RELEASE_BIN) ? fs.readFileSync(RELEASE_BIN) : null
+  const dev = exists(DEV_BIN) ? fs.readFileSync(DEV_BIN) : null
+  check('LIVE dev 栈 bin/orig-tg.exe 与 release 产物逐字节一致（BUG-848 门禁）',
+    devBinaryMatches(rel, dev),
+    `release=${rel && rel.length}B dev=${dev && dev.length}B —— 不一致时先 --redeploy-request → sh scripts/sync-sidecars.sh → --redeploy-done`)
   const out = {}
   for (const [label, url] of [
     ['parts', 'http://127.0.0.1:19787/api/cache/parts'],
@@ -122,9 +138,10 @@ async function liveProbe() {
       check(`LIVE ${label} 可达`, false, String(e))
     }
   }
-  const parts = out.parts ? JSON.parse(out.parts.body) : {}
-  const dry = out.reclaim_dryrun ? JSON.parse(out.reclaim_dryrun.body) : {}
-  const stats = out.stats ? JSON.parse(out.stats.body) : {}
+  // 404 / 空 body 不得让验收到此崩溃 —— 断言应给出明确 FAIL 而不是 JSON.parse 异常。
+  const parts = safeJson(out.parts && out.parts.body)
+  const dry = safeJson(out.reclaim_dryrun && out.reclaim_dryrun.body)
+  const stats = safeJson(out.stats && out.stats.body)
   check('LIVE parts 返回同一分类清单', Array.isArray(parts.items) && parts.items.length > 0,
     `items=${(parts.items || []).length}`)
   check('LIVE dry-run 不删任何文件', dry.apply === false && dry.removed === 0,
@@ -230,6 +247,12 @@ async function main() {
   }
   check('S3 cargo 日志装回失败态 ⇒ 检测必败',
     cargoPassed('test result: FAILED. 0 passed') === false)
+  check('S3 装回陈旧 dev 二进制 ⇒ 逐字节对账必败',
+    devBinaryMatches(Buffer.from('new-build'), Buffer.from('old-build')) === false)
+  check('S3 dev 二进制缺失 ⇒ 逐字节对账必败',
+    devBinaryMatches(Buffer.from('new-build'), null) === false)
+  check('S3 404 空 body ⇒ JSON 容错返回空对象且不抛异常',
+    Object.keys(safeJson('')).length === 0 && Object.keys(safeJson('HTTP/1.1 404')).length === 0)
 
   if (LIVE) {
     console.log('=== LIVE HTTP ===')
