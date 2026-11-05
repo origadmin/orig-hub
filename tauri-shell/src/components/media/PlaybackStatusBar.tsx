@@ -1,0 +1,102 @@
+import { useTranslation } from '../../i18n'
+import type { TgCacheTask, ViewerItem } from '../../types'
+
+/**
+ * 播放页状态底栏（BUG-836）—— **统一渲染模式的底部槽位**。
+ *
+ * 用户 2026-11-05 第 2 条：「播放页需要加状态底栏。显示播放文件位置。缓存进度，缓存文件。」
+ * 依据 BUG-794「状态监控只在底栏」、BUG-400「应在底栏显示状态」、
+ * `docs/standards/ui-regions.md:30,45-47`（底栏 = 状态栏）。
+ *
+ * 设计约束：
+ * - **纯展示组件**：不自己发请求、不轮询。数据由 `MediaViewer` 一次性喂入，
+ *   遵守 `AGENTS.md:180` 轮询三律（有活才轮／等值短路／失败退避）与「同一数据单一轮询源」。
+ * - **不伪造路径**：后端 `<download_dir>/.orighub/proxies/<variant>` 代理文件路径
+ *   从未出现在任何 JSON 响应里（`routes.rs:7795-7810`），因此「转码代理流」只陈述
+ *   流的形态，不编造一个本地路径；落盘字节文件用调用方已下发的 `ViewerItem.localPath`。
+ * - 「取不到 ≠ 没有」：任务态缺失时按「无缓存任务」直出，若字节在盘则说「已缓存」，
+ *   不把「查不到任务」渲染成「未缓存」（BUG-343 口径）。
+ */
+export function PlaybackStatusBar(props: {
+  item: ViewerItem
+  /** 当前条目的缓存任务态（`getCacheTasksForItems([item.ref])` 的单一快照） */
+  cacheTask?: TgCacheTask | null
+  /** 播放器是否起在服务端转码代理流上（由调用方显式声明的 `streamSrc` 决定） */
+  proxy: boolean
+}) {
+  const { language } = useTranslation()
+  const zh = language !== 'en-US'
+  const { item, cacheTask, proxy } = props
+  const path = (item.localPath ?? '').trim()
+  const fileName = path ? String(path).split(/[\\/]/).filter(Boolean).pop() : ''
+
+  const fmtBytes = (n: number): string => {
+    if (!Number.isFinite(n) || n < 0) return '0 B'
+    if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`
+    if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+    return `${Math.floor(n)} B`
+  }
+
+  const progress = (() => {
+    if (!cacheTask) {
+      return item.hasBytes
+        ? zh ? '已缓存（字节在盘）' : 'Cached (bytes on disk)'
+        : zh ? '无缓存任务' : 'No cache task'
+    }
+    const s = cacheTask.status
+    const counter = `${cacheTask.done}/${cacheTask.total}`
+    if (s === 'running') {
+      const b = cacheTask.progressBytes
+      const total = typeof cacheTask.progressBytesTotal === 'number' ? cacheTask.progressBytesTotal : null
+      if (typeof b === 'number' && b >= 0) {
+        if (total && total > 0) {
+          const pct = Math.min(100, Math.floor((b / total) * 100))
+          return `${zh ? '缓存中' : 'Caching'} ${fmtBytes(b)} / ${fmtBytes(total)} · ${pct}%`
+        }
+        return `${zh ? '缓存中' : 'Caching'} ${fmtBytes(b)} · ${zh ? '总量未知' : 'size unknown'}`
+      }
+      return `${zh ? '缓存中' : 'Caching'} ${counter}`
+    }
+    if (s === 'queued') return `${zh ? '排队中' : 'Queued'} ${counter}`
+    if (s === 'done') return `${zh ? '已完成' : 'Done'} ${counter}`
+    if (s === 'failed' || s === 'interrupted') return `${zh ? '失败 / 中断' : 'Failed / interrupted'} ${counter}`
+    if (s === 'cancelled') return zh ? '已取消' : 'Cancelled'
+    return s
+  })()
+
+  const sourceWord = proxy
+    ? zh ? '转码代理流' : 'Transcoded proxy stream'
+    : zh ? '直连流' : 'Direct stream'
+
+  return (
+    <div
+      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-border-subtle/60 bg-surface/40 px-3 py-1.5 text-[10.5px] leading-4 text-muted"
+      data-testid="viewer-status-bar"
+      data-source={proxy ? 'proxy' : 'direct'}
+      data-has-bytes={item.hasBytes ? '1' : '0'}
+      data-task-status={cacheTask?.status ?? 'none'}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-file">
+        <span className="shrink-0 text-fg-mid">{zh ? '播放文件' : 'Source'}</span>
+        <span className="shrink-0 rounded bg-surface-2 px-1 py-0.5 text-[10px]">{sourceWord}</span>
+        <span className="min-w-0 truncate tabular-nums" title={path || undefined}>
+          {path || (zh ? '在线流 · 无本地文件' : 'Online stream · no local file')}
+        </span>
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-progress">
+        <span className="shrink-0 text-fg-mid">{zh ? '缓存进度' : 'Cache'}</span>
+        <span className="min-w-0 truncate tabular-nums">{progress}</span>
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-cache">
+        <span className="shrink-0 text-fg-mid">{zh ? '缓存文件' : 'Cached file'}</span>
+        <span className="min-w-0 truncate tabular-nums" title={path || undefined}>
+          {fileName || '—'}
+        </span>
+        <span className="shrink-0 text-[10px] opacity-75">
+          {item.hasBytes ? (zh ? '字节在盘' : 'bytes present') : (zh ? '未落盘' : 'no bytes')}
+        </span>
+      </div>
+    </div>
+  )
+}

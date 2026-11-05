@@ -11,6 +11,7 @@ import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
 import { useStreamReadiness } from './media/useStreamReadiness'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
+import { PlaybackStatusBar } from './media/PlaybackStatusBar'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
@@ -118,12 +119,20 @@ export function MediaViewer(props: {
 
   const seriesId = cur?.seriesId ?? null
   /**
-   * 有剧集归属就显示侧栏 —— **刻意不按媒体类型过滤**。
-   * 剧集可能是混合内容（实测某剧集 = 3 个视频 + 7 张图片）。若只对视频显示，
-   * 用户点到图片那一集时侧栏会突然消失，此后再也无法切回视频集 ——
-   * 这正是「点了没反应 / 列表没了」的成因。
+   * ★ BUG-835（用户 2026-11-05 裁定）：「介绍，选集在右边这是强制固定样式要求，
+   * 是统一要求」—— 播放页版式必须是**常量**，不许由数据推导。
+   *
+   * 旧实现用 `showEpisodes = Boolean(seriesId)` 同时决定「右栏在不在」和「正文放哪」：
+   * 从媒体库**单条视频**点击进入时 `toViewerItem` 不带 `seriesId` ⇒ 右栏整体消失，
+   * 介绍被压到底部 `viewer-text` 96px 居中窄条。BUG-459 只裁定了「有剧集归属」的
+   * 场景，留下 `!showEpisodes` 豁免分支 ⇒ 同一诉求反复被报「统一化没做完」。
+   *
+   * 现在：`hasSeries` **只**决定右栏「选集」TAB 的数据来源（整部剧集 vs 本次播放序列），
+   * 不再决定右栏是否存在；介绍恒定在右栏「介绍」TAB；底部恒定是状态底栏。
+   * **刻意不按媒体类型过滤**：剧集可能是混合内容（实测 3 视频 + 7 图片），
+   * 若只对视频显示，点到图片那一集时列表会突然消失（「点了没反应」的成因）。
    */
-  const showEpisodes = Boolean(seriesId)
+  const hasSeries = Boolean(seriesId)
   /**
    * ★ BUG-490：右栏收起/展开。
    *
@@ -168,6 +177,11 @@ export function MediaViewer(props: {
   const [cacheTasks, setCacheTasks] = useState<CacheTaskMap>({})
   const [transcodeFail, setTranscodeFail] = useState<TranscodeFailMap>({})
   /**
+   * BUG-836：状态底栏只读这一份「当前条目的任务态」，与右栏逐集状态灯**同一份快照**，
+   * 不另起请求、不另开轮询（AGENTS.md:180「同一数据单一轮询源」）。
+   */
+  const curTask = cur?.ref ? (cacheTasks[cur.ref] ?? null) : null
+  /**
    * ★ BUG-732：「出问题处理没有提醒和处理方式.」
    *
    * 处置动作的唯一入口（列表行内 + 顶栏提醒条都调它）。动作本身在
@@ -210,6 +224,9 @@ export function MediaViewer(props: {
       const r = episodeRecacheCandidates(ep)[0]?.ref
       if (r && !refs.includes(r)) refs.push(r)
     }
+    /* BUG-836：当前条目并入**同一次**批量查询。无剧集归属时 eps 为空，
+       这里保证状态底栏仍有任务态可读，且不会新开一个轮询源。 */
+    if (cur?.ref && !refs.includes(cur.ref)) refs.push(cur.ref)
     if (refs.length === 0) {
       setCacheTasks({})
       return
@@ -224,7 +241,7 @@ export function MediaViewer(props: {
     return () => {
       alive = false
     }
-  }, [detail])
+  }, [detail, cur?.ref])
 
   useEffect(() => {
     const id = cur?.messageId
@@ -251,8 +268,10 @@ export function MediaViewer(props: {
   }, [cur?.messageId])
   /**
    * BUG-459：侧栏两档 —— 「列表」（现状分集列表，含逐集状态灯）/「介绍」（本集/本剧正文）。
-   * 根因：侧栏可见性只由 `showEpisodes && seriesId`（数据结构）决定，与「此刻要不要看列表」
-   * 无关 ⇒ 播放全程 300px 恒被不看的东西占着，而要看的是底部 96px 窄条。
+   * 旧根因（BUG-459）：侧栏可见性只由 `showEpisodes && seriesId`（数据结构）决定，
+   * 与「此刻要不要看列表」无关 ⇒ 播放全程 300px 恒被不看的东西占着，而正文在底部 96px 窄条。
+   * BUG-835 已把「侧栏是否存在」从数据判据里摘出来：现在是固定版式，
+   * 两档 TAB 恒定可用，`hasSeries` 只换「选集」TAB 的数据源。
    * 默认值按模式分：播放 → 「选集」（2026-11-03 反转 BUG-490：首屏即见分集状态灯，
    * 直接回答「这一集能不能播」）；浏览 → 「列表」（图片模式本就看图，列表即导航）。
    * `sessionSideTab` 2026-11-03 起默认 `'list'`，故播放态首屏即停在「选集」。
@@ -280,6 +299,15 @@ export function MediaViewer(props: {
   }
   /** 本集正文（与剧集详情同一段文本的两个来源：条目介绍优先，退回 caption） */
   const episodeText = (cur?.description ?? '').trim() || (cur?.caption ?? '').trim()
+  /**
+   * ★ BUG-835：介绍的**唯一呈现点**是右栏「介绍」TAB。
+   * 有剧集归属时取分集正文（`episodeText`）；无剧集归属时只取条目 `description`，
+   * **不拿 caption 当正文** —— caption 是标题，返回行已显示一遍；旧底部窄条正是
+   * 把标题/正文混在一条 96px 居中窄条里，看起来像「剧情介绍还留了个位」。
+   */
+  const infoText = hasSeries
+    ? episodeText || t('media.descEmptyEp')
+    : (cur?.description ?? '').trim() || t('media.descEmptyEp')
   /**
    * 重缓存坐标（BUG-261）：判据从「当前主源」换成「这一集的任一可用来源」。
    *
@@ -643,7 +671,7 @@ export function MediaViewer(props: {
             cacheTasks={cacheTasks}
           />
         ) : null}
-        {positionText && !showEpisodes && (
+        {positionText && !hasSeries && (
           <span
             className="shrink-0 text-[11px] tabular-nums text-muted"
             data-testid="viewer-position"
@@ -659,28 +687,31 @@ export function MediaViewer(props: {
           而用户想在这里按的是「把右栏收起来」。现在该位置只放这一个开关，
           位置徽标退到「没有右栏时」才显示（那时它是唯一的位置线索，不冲突）。
         */}
-        {showEpisodes && (
-          <button
-            type="button"
-            aria-label={t('player.episodes')}
-            aria-expanded={!sideCollapsed}
-            aria-controls="viewer-side"
-            title={t('player.episodes')}
-            data-testid="viewer-side-toggle"
-            onClick={() => setSideCollapsed((v) => !v)}
-            className={cn(
-              'flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-fg-mid',
-              !sideCollapsed && 'bg-surface-2 text-fg-mid',
-            )}
-          >
-            {/* BUG-636（用户 2026-10-31 第 3 条）：「> ICON 改成菜单 ICON」。
-                这颗按钮的功能是「开合右侧面板」，箭头只表达方向、不表达「有一栏
-                可以拉开」；换成菜单图标后与侧栏/列表语义一致（同一颗图标在左栏也用于
-                展开收起）。折叠与展开**同一个图标**，状态由 `aria-expanded` + 底色表达
-                —— 图标本身就代表「这里有一个面板」。 */}
-            <Menu className="h-4 w-4" />
-          </button>
-        )}
+        {/*
+          BUG-835：右栏现在恒定存在（统一版式）⇒ 收起开关也恒定存在，不再
+          `showEpisodes &&` 门控。位置徽标仍只在「本次播放序列」（无剧集归属）时显示，
+          那时它是唯一的顺序线索。
+        */}
+        <button
+          type="button"
+          aria-label={t('player.episodes')}
+          aria-expanded={!sideCollapsed}
+          aria-controls="viewer-side"
+          title={t('player.episodes')}
+          data-testid="viewer-side-toggle"
+          onClick={() => setSideCollapsed((v) => !v)}
+          className={cn(
+            'flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-fg-mid',
+            !sideCollapsed && 'bg-surface-2 text-fg-mid',
+          )}
+        >
+          {/* BUG-636（用户 2026-10-31 第 3 条）：「> ICON 改成菜单 ICON」。
+              这颗按钮的功能是「开合右侧面板」，箭头只表达方向、不表达「有一栏
+              可以拉开」；换成菜单图标后与侧栏/列表语义一致（同一颗图标在左栏也用于
+              展开收起）。折叠与展开**同一个图标**，状态由 `aria-expanded` + 底色表达
+              —— 图标本身就代表「这里有一个面板」。 */}
+          <Menu className="h-4 w-4" />
+        </button>
       </div>
 
       {/* ★ BUG-732：提醒 + 处置。灯只说「出问题」，既不说是哪种问题，也没有出口。
@@ -913,11 +944,11 @@ export function MediaViewer(props: {
           )}
         </div>
 
-        {showEpisodes && seriesId && !sideCollapsed && (
-          /* BUG-459：右侧由「恒为 300px 列表」改为「300px 两档 TAB」。宽度不变
-             （`EpisodeList` 的 `w-[300px]` 契约保留，这里显式覆盖成容器宽度），
-             面板内部多一条 TAB 行 —— 画面宽度、连播预载挂载位置都不动。
-             BUG-490：TAB 顺序按用户裁定改为「介绍 → 选集」。 */
+        {!sideCollapsed && (
+          /* BUG-835：右栏是播放页**固定版式**，恒定 300px，不许由 `seriesId` 有无决定。
+             `hasSeries` 只换「选集」TAB 的数据源：整部剧集（EpisodeList）或本次播放序列。
+             BUG-459：右侧由「恒为 300px 列表」改为「300px 两档 TAB」（宽度不变）；
+             BUG-490：TAB 顺序「选集 → 介绍」。 */
           <aside
             id="viewer-side"
             className="flex w-[300px] shrink-0 flex-col border-l border-border-subtle/60 bg-surface/30"
@@ -966,44 +997,78 @@ export function MediaViewer(props: {
             </div>
 
             {sideTab === 'list' ? (
-              <EpisodeList
-                title={detail?.title ?? ''}
-                episodes={detail?.episodes ?? []}
-                loading={loading}
-                error={error}
-                notFound={notFound}
-                currentItemId={cur.messageId}
-                onSelect={selectEpisode}
-                isSelectable={isSelectable}
-                /* BUG-721：可播放状态灯的两份事实（与剧集详情同源同实现） */
-                transcodeFail={transcodeFail}
-                cacheTasks={cacheTasks}
-                /* BUG-732：出问题/已取消的行给处置（同一动作入口 `fixEpisode`） */
-                onFix={fixEpisode}
-                /* 宽度交给外层 300px 容器；边框由容器承担，避免双线 */
-                embedded
-              />
+              hasSeries ? (
+                <EpisodeList
+                  title={detail?.title ?? ''}
+                  episodes={detail?.episodes ?? []}
+                  loading={loading}
+                  error={error}
+                  notFound={notFound}
+                  currentItemId={cur.messageId}
+                  onSelect={selectEpisode}
+                  isSelectable={isSelectable}
+                  /* BUG-721：可播放状态灯的两份事实（与剧集详情同源同实现） */
+                  transcodeFail={transcodeFail}
+                  cacheTasks={cacheTasks}
+                  /* BUG-732：出问题/已取消的行给处置（同一动作入口 `fixEpisode`） */
+                  onFix={fixEpisode}
+                  /* 宽度交给外层 300px 容器；边框由容器承担，避免双线 */
+                  embedded
+                />
+              ) : (
+                /* BUG-835：无剧集归属时「选集」= 本次打开的播放序列（`items` 单一真源）。
+                   槽位、TAB、宽度与有剧集时完全一致 —— 不另起一套版式。 */
+                <div
+                  className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5"
+                  data-testid="viewer-sequence"
+                >
+                  {items.map((it, i) => {
+                    const on = i === index
+                    const label = it.caption?.trim() || t('player.untitled')
+                    return (
+                      <button
+                        key={String(it.key)}
+                        type="button"
+                        onClick={() => onIndex(i)}
+                        aria-current={on ? 'true' : undefined}
+                        data-testid="viewer-sequence-item"
+                        title={label}
+                        className={cn(
+                          'mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors',
+                          on
+                            ? 'bg-accent/15 text-accent'
+                            : 'text-muted hover:bg-surface-2 hover:text-fg-mid',
+                        )}
+                      >
+                        <span className="shrink-0 tabular-nums opacity-70">{i + 1}</span>
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )
             ) : (
               <div
                 className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5"
                 data-testid="viewer-info"
               >
-                {detail?.title ? (
-                  <p
-                    className="truncate text-[12px] font-medium text-fg-strong"
-                    title={detail.title}
-                  >
-                    {detail.title}
+                {/* 标题：剧名 / 返回行标题（同一事实，不另造一份） */}
+                <p
+                  className="truncate text-[12px] font-medium text-fg-strong"
+                  title={detail?.title || title || cur.caption?.trim() || t('player.untitled')}
+                >
+                  {detail?.title || title || cur.caption?.trim() || t('player.untitled')}
+                </p>
+                {hasSeries ? (
+                  <p className="mt-0.5 text-[10px] tabular-nums text-muted">
+                    {cur.episodeNo ? t('player.episodeN', { n: cur.episodeNo }) : t('player.browse')}
                   </p>
                 ) : null}
-                <p className="mt-0.5 text-[10px] tabular-nums text-muted">
-                  {cur.episodeNo ? t('player.episodeN', { n: cur.episodeNo }) : t('player.browse')}
-                </p>
-                {/* 正文 = 与剧集详情同一段文字，左对齐、可滚动、字号一致（不是居中窄条） */}
+                {/* 正文 = 唯一呈现点，左对齐、可滚动、字号一致（不是居中窄条） */}
                 <p className="mt-2 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere]">
-                  {episodeText || t('media.descEmptyEp')}
+                  {infoText}
                 </p>
-                {detail?.description && detail.description.trim() !== episodeText ? (
+                {hasSeries && detail?.description && detail.description.trim() !== episodeText ? (
                   <>
                     <p className="mt-3 text-[11px] font-medium text-fg-strong">
                       {t('media.series.editDesc')}
@@ -1020,29 +1085,16 @@ export function MediaViewer(props: {
       </div>
 
       {/*
-       * 底部文案行：媒体库条目**优先显示介绍**。
+       * ★ BUG-835 / BUG-836：底部**恒定**是状态底栏，不再渲染剧情正文。
        *
-       * 条目的 `caption` 在媒体库场景被填成标题（返回行已经显示了一遍），
-       * 若这里再显示 caption，同一个标题会出现两次、而真正的正文无处可看 ——
-       * 这正是「视频内容错误」的观感来源。有 `description` 就显示它。
-       *
-       * `whitespace-pre-wrap` 与剧集详情（`SeriesDetail`）的正文渲染**必须一致**：
-       * 介绍是多段文本，折叠换行会把分段吃掉 —— 同一段正文在剧集页有分段、
-       * 在播放页变成一坨，就是「剧集对、视频错」的又一种形态。
+       * 旧 `viewer-text`（96px 居中窄条）在这里按 `!showEpisodes` 保留了一个
+       * 「豁免」分支：从媒体库单条视频点击进入时右栏消失，正文只能挤在底部 ——
+       * 正是用户反复报的「底部剧情介绍仍然留位 / 统一化没做完」。
+       * BUG-459:102/107-109 裁定「撤销底部条」；现在右栏「介绍」TAB 对所有入口
+       * 恒定可用，删掉它不丢能力（BUG-149 的顾虑已由右栏承接）。
+       * 底部改挂统一状态底栏：播放文件位置 / 缓存进度 / 缓存文件。
        */}
-      {/*
-        BUG-459 裁定：底部 `viewer-text` 条撤销 —— 同一段正文在「介绍」TAB 与底部条
-        两处显示即为重复真源，只能留一个。**仅当没有侧栏「介绍」TAB 时**（无剧集归属的
-        单条内容 / 图片）才保留：那时它是正文的唯一呈现点，删掉等于丢能力（BUG-149）。
-      */}
-      {!showEpisodes && (cur.description?.trim() || cur.caption?.trim()) && (
-        <p
-          className="max-h-24 shrink-0 overflow-y-auto whitespace-pre-wrap break-words border-t border-border-subtle/60 bg-black px-4 py-2 text-center text-xs text-white/80 [overflow-wrap:anywhere]"
-          data-testid="viewer-text"
-        >
-          {cur.description?.trim() || cur.caption}
-        </p>
-      )}
+      <PlaybackStatusBar item={cur} cacheTask={curTask} proxy={Boolean(cur.streamSrc)} />
 
       {/*
        * 图片轮播带（browse 模式且组内多图）。

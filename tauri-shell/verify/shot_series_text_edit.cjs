@@ -16,7 +16,8 @@
  *   ③ 面板里介绍的初值 = 条目的介绍（逐字，此前为空）；
  *   ④ 改标题 + 介绍 → 保存 → 分集行的标题与介绍**立刻**是新值；
  *   ⑤ wire 对照：GET item / GET series 与 UI 逐字一致；
- *   ⑥ 播放页：正文显示新值；**自身不存在任何编辑入口**；
+ *   ⑥ 播放页：正文显示新值（BUG-835：正文唯一出口 = 右栏「介绍」TAB，
+ *      底部 `viewer-text` 已撤销）；**自身不存在任何编辑入口**；
  *   ⑦ 播放页右侧列表行内**没有**图标（装饰性播放图标已去）；
  *   ⑧ 请求计数（按阶段）：开剧集 1 次 / 进播放 0 次增量 / 保存后刷新 1 次；
  *   ⑨ 还原：标题/介绍逐字回到原值。
@@ -193,23 +194,34 @@ function check(name, ok, detail) {
     phase = 'B-play'
     await page.locator('button[title="播放"]').first().click()
     await sleep(3500)
+    // BUG-835 契约迁移（P4）：底部 `viewer-text` 已撤销，正文唯一出口是右栏
+    // 「介绍」TAB。**先**在默认「选集」TAB 取 ⑦ 的行内图标读数，再切 TAB 读正文 ——
+    // 顺序反了的话分集行已不在 DOM，⑦ 会假绿。
     const viewer = await page.evaluate(() => {
       const txt = (el) => (el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : null)
       const root = document.querySelector('[data-testid="media-viewer"]')
       const aside = root?.querySelector('aside[aria-label]')
       return {
         present: !!root,
-        body: txt(root?.querySelector('[data-testid="viewer-text"]')),
         // 只数**播放页自身**的按钮：资料库面板在遮罩下仍挂载，
         // 全文档扫描会把它的卡片「编辑」按钮算进来（上一版就误报了）。
         viewerButtons: root ? [...root.querySelectorAll('button')].map((b) => txt(b)) : null,
         asideRowSvgs: aside ? [...aside.querySelectorAll('button svg')].length : -1,
       }
     })
+    const infoTab = page.locator('[data-testid="viewer-tab-info"]')
+    if (await infoTab.count()) {
+      await infoTab.first().click()
+      await sleep(350)
+    }
+    const infoBody = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="viewer-info"]')
+      return el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : null
+    })
     check(
-      '⑥ 播放页正文显示新介绍（与剧集页同一份）',
-      (viewer.body || '').includes(NEW_D.split('\n')[0]),
-      `body=${JSON.stringify((viewer.body || '').slice(0, 40))}`,
+      '⑥ 播放页正文显示新介绍（右栏「介绍」TAB，与剧集页同一份）',
+      (infoBody || '').includes(NEW_D.split('\n')[0]),
+      `body=${JSON.stringify((infoBody || '').slice(0, 40))}`,
     )
     const editInViewer = (viewer.viewerButtons || []).filter((t) => /编辑/.test(t || ''))
     check(

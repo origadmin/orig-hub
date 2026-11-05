@@ -314,6 +314,7 @@
 | accept_split_to_exact_episode_bug771.cjs | series+split（BUG-771 切片 C 界面验收：拆分对话框「拆到已有剧集（指定集）」开关 / 目标剧集 select + 集号 input / 文案含「指定集」且**不含**「起点」/ 集号输入 3 原样保留不累加；CDP 真实栈 + data-testid，落 verify_shots/bug771） | S2 |
 | verify_bug754_transcode_plugin.cjs | plugins（格式转换插件 BUG-754/755：侧栏分组改名「插件」/ffmpeg 检查卡（版本+路径+缺失阻断）/预设→命令预览真绑定（含两预设反向证伪）/素材选择器勾选/引擎端到端转码→done+新条目+夹具自清并删字节） | S2 |
 | accept_q1_viewer_tabs.cjs | playback（播放页右栏 TAB：选集在前/默认选集，含 DOM 顺序 + aria-pressed 反向证伪） | S2 |
+| verify_bug835_unified_player.cjs | playback（BUG-835/836：播放页统一版式——无剧集视频路径右栏 300px 恒在/介绍+选集两档/底部 `viewer-text` 撤销断言/状态底栏三段同源事实/剧集路径同骨架；含 RF1 旧门控、RF2 撤底栏两组反向证伪 + 字节级还原；CDP 真实栈，落 verify_shots/bug835） | S2 |
 | accept_p0_queue_fav_word.cjs | playback+plugins（P0：收藏筛选/五角星/转码队列并发上限/徽标词「已缓存」，CDP 真实栈 6 断言） | S2 |
 | accept_p1_ia_remediation_hw.cjs | playback+plugins+settings（P1：就绪态零状态卡+未就绪处置框/任务流主栏全宽+高级折叠/并发徽标/硬解继承预览与真命令双向证伪/设置页作用域文案，CDP 真实栈） | S2 |
 | accept_p1b_picker_direct.cjs | plugins+media（P1b：素材选择器体积降序+码率列+分辨率/体积筛选+全选结果/剧集分集行「转码」直转入队+成功回执+夹具自清，CDP 真实栈） | S2 |
