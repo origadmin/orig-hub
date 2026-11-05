@@ -6,8 +6,8 @@
  *   BUG-824  full 76-row media OPEN list + status reconciliation + plan column
  *
  * Three layers, no human clicking required:
- *   S1 static  - archives: wide header in 13 umbrellas, 76 rows with plan/status/
- *                relative links, BUG-172 audit, archive ceiling still 840.
+ *   S1 static  - archives: shortest non-breaking header in 13 umbrellas, 76 rows
+ *                with plan/status/relative links, BUG-172 audit, ceiling 840.
  *   S2 data    - GraphQL readback of 13 umbrella comments, 824 rebuilt list,
  *                08ae869 status + re-report, self-contained BUG-841 entity.
  *   S3 render  - real headless Edge over CDP on the live webui instance: measure
@@ -25,9 +25,13 @@ const REPO = path.resolve(__dirname, '..')
 const BUGS = path.join(REPO, 'docs', 'bugs')
 const cdp = require(path.join(REPO, 'tauri-shell', 'verify', 'lib', 'cdp.cjs'))
 
-const WIDE_HEADER = '| 编号 · BUG‑NNN（可点跳转） |'
-const NARROW_HEADER = '| 编号 | 状态 | 问题内容（git-bug 标题） |'
-const PLAN_HEADER = '| 编号 · BUG‑NNN（可点跳转） | 状态 | 计划 | 问题内容 |'
+// 2026-11-05 用户裁定：表头回归最短不可断编号占位。U+2011 让 BUG-NNN
+// 整体不可断，既把第一列撑到 >=66px（编号链接单行），表头自身也只有一行。
+// 之前那版「编号 · BUG‑NNN（可点跳转）」是我擅自加的说明文字，实测表头
+// 自己折成两行（thH=50px），正是用户复报的「乱加东西」。
+const SHORT_HEADER = '| BUG‑NNN |'
+const VERBOSE_HEADER = '| 编号 · BUG‑NNN（可点跳转） |'
+const PLAN_HEADER = '| BUG‑NNN | 状态 | 计划 | 问题内容 |'
 const LINK_RE = /\]\(https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/_\/issues\//g
 const ROW_RE = /^\| \[BUG-\d{3}\]\(\/\_\/issues\/[0-9a-f]{7}\) \|/
 const UMBRELLA = {
@@ -98,25 +102,25 @@ async function main() {
   console.log(`[verify] live git-bug webui = ${origin}`)
 
   // ------------------------------------------------------------ S1 static
-  let wide = 0
-  let narrow = 0
+  let short = 0
+  let verbose = 0
   let absolute = 0
   for (const n of Object.keys(UMBRELLA)) {
     const t = fs.readFileSync(path.join(BUGS, `BUG-${n}.md`), 'utf8')
-    if (t.includes(WIDE_HEADER)) wide++
-    if (t.includes(NARROW_HEADER)) narrow++
+    if (t.includes(SHORT_HEADER)) short++
+    if (t.includes(VERBOSE_HEADER)) verbose++
     if (LINK_RE.test(t)) absolute++
     LINK_RE.lastIndex = 0
   }
-  check('S1 13 个统合档表头均为宽编号占位', wide === 13, `wide=${wide}`)
-  check('S1 13 个统合档无残留窄表头', narrow === 0, `narrow=${narrow}`)
+  check('S1 13 个统合档表头均为最短不可断编号占位', short === 13, `short=${short}`)
+  check('S1 13 个统合档 0 处残留擅自加长的说明型表头', verbose === 0, `verbose=${verbose}`)
   check('S1 13 个统合档 0 处端口写死链接', absolute === 0, `absolute=${absolute}`)
 
   const t824 = fs.readFileSync(path.join(BUGS, 'BUG-824.md'), 'utf8')
   const rows = t824.split(/\r?\n/).filter((l) => ROW_RE.test(l))
   ROW_RE.lastIndex = 0
   check('S1 BUG-824 清单 76 行（媒体库域全量 open）', rows.length === EXPECTED_ROWS, `rows=${rows.length}`)
-  check('S1 BUG-824 使用带计划列的 4 列宽表头', t824.includes(PLAN_HEADER), 'plan header')
+  check('S1 BUG-824 使用带计划列的 4 列最短表头', t824.includes(PLAN_HEADER), 'plan header')
   const planRows = rows.filter((r) => /\| (?:排|延) \d{4}-\d{2}-\d{2} \|/.test(r) || r.includes('未登记'))
   check('S1 每行都有计划（排期/延期）', planRows.length === EXPECTED_ROWS, `withPlan=${planRows.length}`)
   check('S1 清单 7 个处置组齐全', (t824.match(/^### G\d /gm) || []).length === 7, 'groups')
@@ -137,7 +141,8 @@ async function main() {
     archives === ARCHIVE_CEILING, `count=${archives}`)
 
   // -------------------------------------------------------------- S2 data
-  let wideComments = 0
+  let shortComments = 0
+  let verboseComments = 0
   let absComments = 0
   let cleanFirst = 0
   const STALE_ROW = /^\s*[-*]\s*(?:None|\d{3})\s*$/m
@@ -146,13 +151,15 @@ async function main() {
     if (!b) { check(`S2 BUG-${n} 可读`, false, prefix); continue }
     const msgs = b.comments.edges.map((e) => e.node.message || '')
     const joined = msgs.join('\n')
-    if (joined.includes(WIDE_HEADER)) wideComments++
+    if (joined.includes(SHORT_HEADER)) shortComments++
+    if (joined.includes(VERBOSE_HEADER)) verboseComments++
     if (LINK_RE.test(joined)) absComments++
     LINK_RE.lastIndex = 0
     const first = msgs[0] || ''
     if (!STALE_ROW.test(first) && first.includes('已重整') && first.includes('见本 issue 下方')) cleanFirst++
   }
-  check('S2 GraphQL 回读 13 条统合评论均为宽表头', wideComments === 13, `wide=${wideComments}`)
+  check('S2 GraphQL 回读 13 条统合评论均为最短表头', shortComments === 13, `short=${shortComments}`)
+  check('S2 GraphQL 回读 0 处残留说明型表头', verboseComments === 0, `verbose=${verboseComments}`)
   check('S2 GraphQL 回读 0 处端口写死链接', absComments === 0, `absolute=${absComments}`)
   check('S2 13 条首评已清除裸编号脏清单并指向当前清单', cleanFirst === 13, `clean=${cleanFirst}`)
 
@@ -223,13 +230,31 @@ async function main() {
       }))
     check('S3 7 张处置组表格的编号全部单行', allTables.length === 7 && allTables.every((x) => x.aH <= 20),
       `tables=${allTables.length} maxH=${Math.max(0, ...allTables.map((x) => x.aH))}`)
-    check('S3 7 张表的编号列全部 ≥100px', allTables.length === 7 && allTables.every((x) => x.tdW >= 100),
+    // 60px 是「BUG-NNN 在连字符处不折行」的实测边界；反向证伪 B 的 56px 必折行。
+    check('S3 7 张表的编号列全部 ≥60px', allTables.length === 7 && allTables.every((x) => x.tdW >= 60),
       `minW=${Math.min(...allTables.map((x) => x.tdW))}`)
-    check('S3 表头不再折成 3 行（高度 ≤ 50px）', allTables.every((x) => x.thH <= 50),
+    check('S3 7 张表的表头全部单行（高度 ≤ 30px）', allTables.every((x) => x.thH <= 30),
       `maxThH=${Math.max(0, ...allTables.map((x) => x.thH))}`)
-    check('S3 渲染表头为不可断宽占位', !!m && m.th && m.th.includes('BUG\u2011NNN'), m ? m.th : '-')
+    check('S3 渲染表头严格等于最短不可断编号占位（无擅自加的说明文字）',
+      !!m && m.th === 'BUG\u2011NNN', m ? JSON.stringify(m.th) : '-')
 
-    // Reverse falsification: put the OLD list shape back inside the live DOM —
+    // Falsification A: the verbose header added unilaterally on 2026-11-05 MUST
+    // wrap. Without this mutation the new "header single line" check is toothless.
+    const verboseMutation = await page.evaluate(() => {
+      const tables = [...document.querySelectorAll('table')].filter((t) =>
+        [...t.querySelectorAll('a')].some((x) => (x.getAttribute('href') || '').includes('/_/issues/')))
+      if (!tables.length) return null
+      const saved = tables.map((t) => t.querySelector('th').innerHTML)
+      for (const t of tables) t.querySelector('th').textContent = '编号 · BUG\u2011NNN（可点跳转）'
+      const maxH = Math.max(...tables.map((t) => Math.round(t.querySelector('th').getBoundingClientRect().height)))
+      tables.forEach((t, i) => { t.querySelector('th').innerHTML = saved[i] })
+      return { count: tables.length, maxH }
+    })
+    check('S3 反向证伪 A：7 张表全部装回擅自加长的说明型表头必折行（高度 ≥ 40px）',
+      !!verboseMutation && verboseMutation.count === 7 && verboseMutation.maxH >= 40,
+      verboseMutation ? `tables=${verboseMutation.count} maxThH=${verboseMutation.maxH}` : '-')
+
+    // Reverse falsification B: put the OLD list shape back inside the live DOM —
     // narrow "编号" header, old 3-column shape (no plan column), and the 56px
     // first column measured on the defective build. The same link MUST wrap.
     // Without this mutation the "single line" assertion would be always-green.
