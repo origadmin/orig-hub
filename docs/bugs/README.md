@@ -845,7 +845,7 @@
 | BUG-820 | 状态监测无可发现入口（调试面板只有 D 键/右键）+ 播放侧 ffmpeg（预烤/实时流）不进任何注册表无端点——「转码在转哪个」无处可看；工具栏 ⓘ「播放统计」按钮 + 引擎 `GET /api/media/transcode/active`（RAII 注册/注销）+ 面板「转码活动」区块（标题/烤制|实时/锚点/倍速/年龄） | fixed | shell+engine |
 | BUG-821 | 下载引擎 统合清理（合并 54 个重叠 open 缺陷） | open | engine |
 | BUG-822 | TG 统合清理（合并 27 个重叠 open 缺陷） | open | engine |
-| BUG-823 | 播放 统合清理（合并 17 个重叠 open 缺陷） | open | shell |
+| BUG-823 | 播放 统合清理（合并 18 个重叠 open 缺陷） | open | shell |
 | BUG-824 | 媒体库 统合清理（合并 14 个重叠 open 缺陷） | open | engine |
 | BUG-825 | UI 统合清理（合并 6 个重叠 open 缺陷） | open | shell |
 | BUG-826 | 配置 统合清理（合并 5 个重叠 open 缺陷） | open | engine |
@@ -856,3 +856,4 @@
 | BUG-831 | i18n 统合清理（合并 2 个重叠 open 缺陷） | open | shell |
 | BUG-832 | 搜索 统合清理（合并 3 个重叠 open 缺陷） | open | shell |
 | BUG-833 | (未归类) 统合清理（合并 40 个重叠 open 缺陷） | open | shell |
+| BUG-834 | 进入播放页未起播即刷屏 stream?probe=1（2.5s 无限轮询 + 多真源并发） | open | shell |
