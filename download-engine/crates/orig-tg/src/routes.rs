@@ -248,6 +248,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         // BUG-820：播放侧活动 ffmpeg 实时注册表（正在转哪个 / live 还是烤制 / 几路）。
         // 与 `/jobs`（格式转换队列，落库持久）不同源：这是进程注册表，只读。
         .route("/api/media/transcode/active", get(get_transcode_active))
+        .route("/api/media/proxy/budget", get(get_proxy_budget))
         .route("/api/media/items/:id/format", get(media_item_format))
         .route("/api/media/items/by-ref", get(media_item_by_ref))
         .route("/api/media/items/by-refs", get(media_item_by_refs))
@@ -8242,6 +8243,16 @@ pub(crate) async fn start_compat_bake(
     };
     let ffmpeg = PathBuf::from(&ff_tool.path);
     let cfg = ffmpeg_config(&ffmpeg, &ff_set).await;
+    // BUG-847 准入闸：成品 + 在途已占满预算 ⇒ 不再开新的落盘烤制。
+    // 返回 `budget` 而不是空转 spawn 一个「写完就被逐」的进程。
+    if !proxy_budget_allows_bake(Some(&proxy_dir), ff_set.proxy_max_bytes).await {
+        tracing::warn!(
+            target: "orig_tg::transcode",
+            "item {id}: bake refused, proxy budget exhausted (max {} bytes)",
+            ff_set.proxy_max_bytes
+        );
+        return "budget";
+    }
     // 占单飞坑：已被别人（播放 / 另一次烤）认领 ⇒ 直接返回 baking，不重复 spawn。
     match acquire_transcode_role(key.clone()) {
         Role::Wait(_) => "baking",
@@ -8879,6 +8890,51 @@ async fn get_transcode_active() -> Json<serde_json::Value> {
     Json(json!({ "jobs": jobs, "count": jobs.len() }))
 }
 
+/// BUG-847：`GET /api/media/proxy/budget` —— 代理磁盘预算盘面（只读）。
+///
+/// **成品与在途分开报**：界面「缓存占用」与 `?probe=1` 的「正在生成」必须来自同一
+/// 处，否则又会出现「界面说满了、引擎说还能烤」。`verdict` 直接回答现在能不能再开
+/// 一次落盘烤制（`ok` / `evict` 逐旧后再说 / `deny` 在途已占满）。
+async fn get_proxy_budget(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let dir = st.store.proxy_dir().await;
+    let max = read_ffmpeg_settings(&st.store).await.proxy_max_bytes;
+    let scan_dir = dir.clone();
+    let usage = tokio::task::spawn_blocking(move || scan_proxy_usage(&scan_dir, max))
+        .await
+        .unwrap_or(ProxyUsage {
+            finished_bytes: 0,
+            finished_files: 0,
+            inflight_disk_bytes: 0,
+            inflight_files: 0,
+            evictable_bytes: 0,
+            max_bytes: max,
+        });
+    let live = proxy_inflight_bytes();
+    let inflight = usage.inflight_disk_bytes.max(live);
+    let verdict = budget_verdict(usage.finished_bytes, inflight, usage.max_bytes);
+    let used_pct = if usage.max_bytes == 0 {
+        0.0
+    } else {
+        (usage.total_bytes() as f64) * 100.0 / (usage.max_bytes as f64)
+    };
+    Json(json!({
+        "max_bytes": usage.max_bytes,
+        "finished_bytes": usage.finished_bytes,
+        "finished_files": usage.finished_files,
+        "inflight_disk_bytes": usage.inflight_disk_bytes,
+        "inflight_files": usage.inflight_files,
+        "inflight_live_bytes": live,
+        "evictable_bytes": usage.evictable_bytes,
+        "total_bytes": usage.total_bytes(),
+        "used_pct": used_pct,
+        "verdict": match verdict {
+            BudgetVerdict::Ok => "ok",
+            BudgetVerdict::EvictThenBake => "evict",
+            BudgetVerdict::Deny => "deny",
+        },
+    }))
+}
+
 async fn transcode_run_once(
     ffmpeg: &std::path::Path,
     src: &std::path::Path,
@@ -8893,9 +8949,20 @@ async fn transcode_run_once(
     resp_tx: &tokio::sync::mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>,
 ) -> TranscodeRunOutcome {
     let id = key.item_id;
-    let persist = start_secs.is_none();
+    let mut persist = start_secs.is_none();
     let content_key = key.content_key.clone();
     let fail_dir = part_p.parent().map(|p| p.to_path_buf());
+    // BUG-847 准入闸：成品 + 在途已占满预算 ⇒ 本次**不落盘**，退化为 live-only。
+    // 播放照常出流，被约束的只有 `.part` 写入 —— 这正是「一下就没有缓存空间」的
+    // 直接成因：旧实现只数成品，在途写多少都不设上限。
+    if persist && !proxy_budget_allows_bake(fail_dir.as_deref(), proxy_max_bytes).await {
+        tracing::warn!(
+            target: "orig_tg::transcode",
+            "item {id}: proxy budget exhausted (finished + in-flight >= {} bytes); degrading to live-only, no .part",
+            proxy_max_bytes
+        );
+        persist = false;
+    }
     // BUG-780：单路线程预算（见 `transcode_threads_per_job`）。
     let job_threads = transcode_threads_per_job();
     // BUG-716（C2）：是否已向客户端投出任何字节 —— 投过 ⇒ 本次响应不能再回落重试。
@@ -9092,6 +9159,11 @@ async fn transcode_run_once(
 
     let mut buf = vec![0u8; 256 * 1024];
     let mut client_gone = false;
+    // BUG-847：在途字节记账（RAII，任何退出路径都会扣回）+ 写入期预算检查游标。
+    let mut inflight = InflightGuard::new();
+    let mut written: u64 = 0;
+    let mut next_budget_check: u64 = BUDGET_CHECK_STEP;
+    let mut budget_exceeded = false;
     // C：单飞防饿死（**BUG-293 修正**）。原实现把「无进展」判定挂在**循环顶部**，而循环体
     // 会阻塞在 `stdout.read()` / `resp_tx.send()` 里 ⇒ 守卫**永远轮不到执行**：实测客户端停读后
     // ffmpeg 被反压顶到 **0% CPU**、`.part` 冻结 50 s 仍未触发（阈值 30 s），该 `(item, speed)`
@@ -9138,6 +9210,24 @@ async fn transcode_run_once(
                     if file.write_all(&buf[..n]).await.is_err() {
                         // 落盘失败不影响直播给客户端（例如磁盘满时至少本次能看完）
                         tracing::warn!(target: "orig_tg::transcode", "item {id}: write .part failed; proxy will be skipped");
+                    } else if persist {
+                        inflight.charge(n);
+                        written = written.saturating_add(n as u64);
+                        // BUG-847：写入期预算检查 —— 在途超预算即刻中止本路烤制，
+                        // 不留「写满整片才发现超」的空转（旧实现只在 rename 后清算）。
+                        if written >= next_budget_check {
+                            next_budget_check = written.saturating_add(BUDGET_CHECK_STEP);
+                            let live = proxy_inflight_bytes();
+                            if live > proxy_max_bytes {
+                                tracing::warn!(
+                                    target: "orig_tg::transcode",
+                                    "item {id}: in-flight proxy bytes {live} exceed budget {}; aborting this bake",
+                                    proxy_max_bytes
+                                );
+                                budget_exceeded = true;
+                                break;
+                            }
+                        }
                     }
                 }
                 if deliver && !client_gone {
@@ -9182,6 +9272,24 @@ async fn transcode_run_once(
         }
     }
 
+    // BUG-847：写入期预算硬中止 —— 杀进程、删半成品、**不记转码失败**
+    // （这是主动取消，记失败会把这条内容永久钉成「转码失败」= 假警报）。
+    if budget_exceeded {
+        tracing::info!(
+            target: "orig_tg::transcode",
+            "item {id}: bake cancelled by proxy budget after {written} bytes; discarding .part"
+        );
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        if persist {
+            let _ = tokio::fs::remove_file(&part_p).await;
+        }
+        return TranscodeRunOutcome { completed: false, delivered_any, hw_failed: false };
+    }
+    // 字节已全部写完：从「在途」转为「成品」（下方 rename 成功才算成品），先把账做平，
+    // 免得后续 `enforce_proxy_budget` 把同一批字节既算在途又算成品。
+    inflight.release();
+
     let mut completed = false;
     // BUG-799/BUG-819：只有 **live-only（persist=false）** 在断连时就地收杀——
     // 锚点流与连接同生共死，没有落盘价值。persist 烤制在循环内已改为断连续写
@@ -9214,9 +9322,11 @@ async fn transcode_run_once(
                     tracing::info!(target: "orig_tg::transcode", "item {id}: proxy ready at {}", final_p.display());
                     // 落盘后立刻清算代理缓存磁盘预算（在 blocking 线程跑，不拖慢收尾）。
                     if let Some(dir) = final_p.parent().map(|p| p.to_path_buf()) {
-                        let _ =
-                            tokio::task::spawn_blocking(move || enforce_proxy_budget(&dir, id, proxy_max_bytes))
-                                .await;
+                        let live_inflight = proxy_inflight_bytes();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            enforce_proxy_budget(&dir, id, proxy_max_bytes, live_inflight)
+                        })
+                        .await;
                     }
                 }
                 TranscodeRunOutcome { completed, delivered_any, hw_failed: false }
@@ -9263,29 +9373,209 @@ async fn transcode_run_once(
         }
 }
 
+/// 在途代理字节：本进程所有正在写 `.part` 的烤制之和（BUG-847）。
+///
+/// 预算此前只数成品 `*.mp4`，在途 `.part` 完全无界 —— 生产日志里 144 次 ffmpeg
+/// spawn 只落下 31 个成品时，磁盘上堆的正是这些没人清算的在途字节。
+static PROXY_INFLIGHT_BYTES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// 在途字节当前读数（只读，供端点与准入闸使用）。
+pub(crate) fn proxy_inflight_bytes() -> u64 {
+    PROXY_INFLIGHT_BYTES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// RAII 在途计数器：泵的**任一**退出方式（EOF / 断连被杀 / 停滞超时 / panic）
+/// 都会把自己记入的字节扣回，杜绝「崩一次就把预算永久钉死」。
+struct InflightGuard {
+    charged: u64,
+}
+
+impl InflightGuard {
+    fn new() -> Self {
+        Self { charged: 0 }
+    }
+
+    /// 记入刚写进 `.part` 的字节数。
+    fn charge(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let n = n as u64;
+        self.charged = self.charged.saturating_add(n);
+        PROXY_INFLIGHT_BYTES.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 字节已改名成正式代理（不再是在途），提前把账做平，别让 drop 再扣一次。
+    fn release(&mut self) {
+        if self.charged > 0 {
+            PROXY_INFLIGHT_BYTES.fetch_sub(self.charged, std::sync::atomic::Ordering::Relaxed);
+            self.charged = 0;
+        }
+    }
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// 最短驻留：新代理 15 分钟内不逐。
+///
+/// 生产日志实锤（2026-11-05，BUG-819）：默认 2 GiB 下逐出的 33 个代理里 19 个
+/// 随后被重烤（重烤又触发逐出）⇒ 无限打转（177 次 spawn / 31 个产出 / 82% 浪费）。
+/// 15 分钟内的新代理删掉=保证重烤，预算暂时超额是有界的（受并发闸 1-2 限制），
+/// 远比 thrash 便宜。
+const EVICT_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// 写入期预算检查步长（BUG-847）：每写这么多字节复查一次在途总量。
+///
+/// 过密会把每 chunk 都变成一次原子读+比较（收益递减），过疏则超预算后还要空转
+/// 一大段。8 MiB ≈ 一部 400 MiB 代理的 1/50，够快也够细。
+const BUDGET_CHECK_STEP: u64 = 8 * 1024 * 1024;
+
+/// 代理目录盘面快照（BUG-847）：成品与在途**分开数**。
+///
+/// `.part` 只统计、永不逐出 —— 删掉等于打断正在生成的代理（那正是 BUG-819 的
+/// thrash 成因）。`evictable_bytes` 只数超过最短驻留守卫的成品，供准入闸判断
+/// 「逐旧能不能腾出空间」，避免逐了又被重烤。
+pub(crate) struct ProxyUsage {
+    pub finished_bytes: u64,
+    pub finished_files: usize,
+    pub inflight_disk_bytes: u64,
+    pub inflight_files: usize,
+    pub evictable_bytes: u64,
+    pub max_bytes: u64,
+}
+
+impl ProxyUsage {
+    pub fn total_bytes(&self) -> u64 {
+        self.finished_bytes.saturating_add(self.inflight_disk_bytes)
+    }
+}
+
+/// 扫描代理目录（同步 IO，调用方负责放到 blocking 线程）。
+pub(crate) fn scan_proxy_usage(dir: &std::path::Path, max_bytes: u64) -> ProxyUsage {
+    let mut usage = ProxyUsage {
+        finished_bytes: 0,
+        finished_files: 0,
+        inflight_disk_bytes: 0,
+        inflight_files: 0,
+        evictable_bytes: 0,
+        max_bytes,
+    };
+    let read = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return usage,
+    };
+    for ent in read.flatten() {
+        let p = ent.path();
+        let ext = p.extension().and_then(|e| e.to_str());
+        let Ok(meta) = ent.metadata() else { continue };
+        let sz = meta.len();
+        match ext {
+            Some("mp4") => {
+                usage.finished_bytes = usage.finished_bytes.saturating_add(sz);
+                usage.finished_files += 1;
+                let mt = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                if mt.elapsed().unwrap_or(std::time::Duration::ZERO) >= EVICT_MIN_AGE {
+                    usage.evictable_bytes = usage.evictable_bytes.saturating_add(sz);
+                }
+            }
+            Some("part") => {
+                usage.inflight_disk_bytes = usage.inflight_disk_bytes.saturating_add(sz);
+                usage.inflight_files += 1;
+            }
+            _ => {}
+        }
+    }
+    usage
+}
+
+/// 准入裁决（BUG-847）：只回答「能不能再开一次落盘烤制」。
+///
+/// 成品占大头 ⇒ 先逐旧成品再烤；在途占大头 ⇒ **拒绝** —— 再开只会把在途堆得更高，
+/// 正是用户看到的「一下就没有缓存空间了」。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BudgetVerdict {
+    /// 预算内，直接烤。
+    Ok,
+    /// 超预算但成品可回收：逐出后重判。
+    EvictThenBake,
+    /// 在途已占满：拒绝新的落盘烤制（播放仍可走 live-only）。
+    Deny,
+}
+
+pub(crate) fn budget_verdict(finished: u64, inflight: u64, max: u64) -> BudgetVerdict {
+    if finished.saturating_add(inflight) <= max {
+        return BudgetVerdict::Ok;
+    }
+    // 成品本身已是超预算主因 ⇒ 逐旧有意义；否则（在途占大头）逐成品也腾不出来。
+    if finished > max / 2 {
+        BudgetVerdict::EvictThenBake
+    } else {
+        BudgetVerdict::Deny
+    }
+}
+
+/// 准入闸：能否为 `dir` 再开一次落盘烤制。
+///
+/// 返回 `false` 时调用方必须**降级为 live-only**（照常给客户端出流，只是不落
+/// `.part`）—— 播放体验不受预算约束，被约束的只有磁盘写入。
+async fn proxy_budget_allows_bake(dir: Option<&std::path::Path>, max: u64) -> bool {
+    let Some(dir) = dir else { return true };
+    let dir = dir.to_path_buf();
+    let scan_dir = dir.clone();
+    let usage = match tokio::task::spawn_blocking(move || scan_proxy_usage(&scan_dir, max)).await {
+        Ok(u) => u,
+        // 扫不到目录（首次运行 / 权限）不阻塞播放。
+        Err(_) => return true,
+    };
+    // 在途取「磁盘上的 .part」与「本进程实时计数」的较大者：前者含崩溃残留，
+    // 后者含尚未 flush 的刚写入字节。
+    let inflight = usage.inflight_disk_bytes.max(proxy_inflight_bytes());
+    match budget_verdict(usage.finished_bytes, inflight, max) {
+        BudgetVerdict::Ok => true,
+        BudgetVerdict::Deny => false,
+        BudgetVerdict::EvictThenBake => {
+            let evict_dir = dir.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                enforce_proxy_budget(&evict_dir, 0, max, proxy_inflight_bytes())
+            })
+            .await;
+            let after = scan_proxy_usage(&dir, max);
+            budget_verdict(
+                after.finished_bytes,
+                after.inflight_disk_bytes.max(proxy_inflight_bytes()),
+                max,
+            ) == BudgetVerdict::Ok
+        }
+    }
+}
+
 /// 代理缓存磁盘预算（LRU 淘汰）。
 ///
-/// 每次转码完成、正式代理改名落盘后调用一次：扫描 `proxy_dir` 下所有已完成
-/// `*.mp4`，若总占用超 `ORIG_TG_PROXY_MAX_BYTES`（默认 20 GiB，BUG-819：单集
-/// 代理 100-400 MiB，一部剧的工作集轻松超过旧默认 2 GiB ⇒ 预算内必然互相
-/// 挤压），按**文件修改时间升序**（最旧先淘汰）删除代理，直到降到阈值的 90%
+/// 每次转码完成、正式代理改名落盘后调用一次，也在准入闸判定「逐旧能否腾出空间」
+/// 时调用：扫描 `proxy_dir` 下所有已完成 `*.mp4`，若**成品 + 在途**超
+/// `ORIG_TG_PROXY_MAX_BYTES`（默认 20 GiB，BUG-819：单集代理 100-400 MiB，一部剧
+/// 的工作集轻松超过旧默认 2 GiB ⇒ 预算内必然互相挤压），按**文件修改时间升序**
+/// （最旧先淘汰）删除成品代理，直到成品降到「阈值 90% 减去在途」以下
 /// （留余量，避免下一次完成又立刻触发）。
 ///
-/// 不碰 `*.part`（在途转码尚未完成，删了会打断正在生成的代理）；被 serve 命中的
-/// 代理已在读取前 `set_modified` 刷新 mtime，故「正在看 / 刚看过」的代理不会优先
-/// 被淘汰。这是重播缓存（开播即落盘整部代理）的代价回收器。
+/// **BUG-847 口径修正**：旧实现只数成品、且只在 rename 成功后跑一次 ⇒ 在途
+/// `.part` 完全不受预算约束。现在：
+///   * 触发判定把在途计入（`total = finished + inflight`）；
+///   * 回收目标只针对成品（`goal = max * 0.9 - inflight`），`.part` 永不动；
+///   * 成品已小于目标（超的都是在途）时直接返回 —— 逐了也白逐；
+///   * 写入期的硬中止由泵侧 `BUDGET_CHECK_STEP` 负责，不在这里。
 ///
-/// **BUG-819 最短驻留守卫**：修改时间不足 [`EVICT_MIN_AGE`] 的代理一律不逐——
-/// 生产日志实锤（2026-11-05）：默认 2 GiB 下，逐出的 33 个代理里 19 个随后被
-/// 重烤（重烤又触发逐出）⇒ 无限打转（177 次 ffmpeg spawn / 31 个产出 / 82%
-/// 浪费）。15 分钟内的新代理删除它=保证重烤，纯浪费；预算暂时超额是有界的
-/// （受并发闸 1-2 限制），远比 thrash 便宜。仅当守卫后仍超 **2×预算** 才走
-/// 紧急通道无守卫逐出（防极端场景磁盘无界）。
-fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64, max: u64) {
-    const EVICT_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-    // 预算真源 = 设置链（env > app_setting > 默认），由调用方（pump 参数）注入。
+/// 被 serve 命中的代理已在读取前 `set_modified` 刷新 mtime，故「正在看 / 刚看过」
+/// 的代理不会优先被淘汰。
+fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64, max: u64, inflight_bytes: u64) {
+    // 预算真源 = 设置链（env > app_setting > 默认），由调用方注入。
     let mut files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
-    let mut total: u64 = 0;
+    let mut finished: u64 = 0;
     let read = match std::fs::read_dir(proxy_dir) {
         Ok(r) => r,
         Err(_) => return,
@@ -9298,26 +9588,32 @@ fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64, max: u64) {
         }
         if let Ok(meta) = ent.metadata() {
             let sz = meta.len();
-            total = total.saturating_add(sz);
+            finished = finished.saturating_add(sz);
             let mt = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
             files.push((p, sz, mt));
         }
     }
+    let total = finished.saturating_add(inflight_bytes);
     if total <= max {
         return;
     }
-    let target = max * 9 / 10;
+    // 回收目标：成品必须缩到「阈值 90% - 在途」，剩下的空间留给在途写完。
+    let goal = (max * 9 / 10).saturating_sub(inflight_bytes);
+    if finished <= goal {
+        // 成品已经够小，超的全是在途 —— 逐成品腾不出空间，交给泵侧硬中止。
+        return;
+    }
     // 最旧（修改时间最早）在前优先淘汰。
     files.sort_by_key(|a| a.2);
     let evict_pass = |files: &[(std::path::PathBuf, u64, std::time::SystemTime)],
                       min_age: Option<std::time::Duration>,
                       id: i64,
-                      total: u64,
-                      target: u64|
+                      finished: u64,
+                      goal: u64|
      -> u64 {
         let mut freed: u64 = 0;
         for (p, sz, mt) in files {
-            if total.saturating_sub(freed) <= target {
+            if finished.saturating_sub(freed) <= goal {
                 break;
             }
             if let Some(age) = min_age {
@@ -9335,19 +9631,27 @@ fn enforce_proxy_budget(proxy_dir: &std::path::Path, id: i64, max: u64) {
                     );
                     freed = freed.saturating_add(*sz);
                 }
+            } else if std::fs::remove_file(p).is_ok() {
+                tracing::warn!(
+                    target: "orig_tg::proxy",
+                    "item {id}: emergency-evicted proxy {} ({} bytes, min-age guard bypassed)",
+                    p.display(),
+                    sz
+                );
+                freed = freed.saturating_add(*sz);
             }
         }
         freed
     };
     // 第一轮：带最短驻留守卫。
-    let freed = evict_pass(&files, Some(EVICT_MIN_AGE), id, total, target);
+    let freed = evict_pass(&files, Some(EVICT_MIN_AGE), id, finished, goal);
     // 第二轮（紧急）：守卫后仍超 2×预算才无守卫逐出——防磁盘无界，正常不会走到。
     if total.saturating_sub(freed) > max.saturating_mul(2) {
         tracing::warn!(
             target: "orig_tg::proxy",
             "item {id}: proxy cache exceeds 2x budget even after min-age guard; emergency eviction"
         );
-        let _ = evict_pass(&files, None, id, total, target);
+        let _ = evict_pass(&files, None, id, finished.saturating_sub(freed), goal);
     }
 }
 
@@ -16642,3 +16946,43 @@ refresh();
 </body>
 </html>
 "#;
+/// BUG-847 的预算裁决与盘面分类单测（纯函数 + 临时目录，不触网、不启服务）。
+#[cfg(test)]
+mod proxy_budget_tests {
+    use super::budget_verdict;
+    use super::scan_proxy_usage;
+    use super::BudgetVerdict;
+
+    #[test]
+    fn verdict_prefers_eviction_when_finished_dominates() {
+        // 预算 100：成品 70 + 在途 40 ⇒ 成品占大头，逐旧有意义。
+        assert_eq!(budget_verdict(70, 40, 100), BudgetVerdict::EvictThenBake);
+        // 成品 30 + 在途 80 ⇒ 在途占大头，再开只会把在途堆得更高。
+        assert_eq!(budget_verdict(30, 80, 100), BudgetVerdict::Deny);
+        // 刚好压线不算超。
+        assert_eq!(budget_verdict(60, 40, 100), BudgetVerdict::Ok);
+        // 回归守卫：**在途单独超预算**（旧实现只数成品 ⇒ 这里曾经恒 Ok）。
+        assert_eq!(budget_verdict(0, 101, 100), BudgetVerdict::Deny);
+        // 成品为 0 且正好压线 ⇒ Ok（不是 Deny，避免把正常状态判成不可烤）。
+        assert_eq!(budget_verdict(0, 100, 100), BudgetVerdict::Ok);
+    }
+
+    #[test]
+    fn scan_separates_finished_from_inflight() {
+        let dir = std::env::temp_dir().join(format!("orig847-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.mp4"), vec![0u8; 300]).unwrap();
+        std::fs::write(dir.join("b.mp4.part"), vec![0u8; 500]).unwrap();
+        std::fs::write(dir.join("c.txt"), vec![0u8; 7]).unwrap();
+        let u = scan_proxy_usage(&dir, 1024);
+        assert_eq!(u.finished_bytes, 300, "成品只数 *.mp4");
+        assert_eq!(u.finished_files, 1);
+        assert_eq!(u.inflight_disk_bytes, 500, ".part 必须计入在途");
+        assert_eq!(u.inflight_files, 1);
+        assert_eq!(u.total_bytes(), 800);
+        // 刚写出的成品落在 15 分钟守卫内 ⇒ 可逐出字节为 0（不是 300）。
+        assert_eq!(u.evictable_bytes, 0, "新手护期内不得算作可回收");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
