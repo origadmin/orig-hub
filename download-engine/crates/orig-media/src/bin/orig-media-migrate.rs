@@ -15,6 +15,15 @@
 //! ```
 //! 不传 `--clear-legacy` 时只做「复制 + 剥 TG 表 + 全量断言」，旧库一个字节都不改，
 //! 供先验证新库可用、再决定是否清零。
+//!
+//! # D2-C 之后的口径（BUG-807 批次 2）
+//!
+//! `assert_cutover` 里「新库不得含 TG 域表」是**迁移时刻的剥表判据**，不是运行期
+//! 不变量：daemon 侧 `Store::open` 会 `CREATE TABLE IF NOT EXISTS` 把 7 张 TG 域表
+//! 重建为空表；D2-C 又把 `ORIG_TG_DB` 默认值指向本文件，让 orig-tg 与 daemon 共用
+//! 同一个库，并用 `scripts/merge_tg_into_media_store.py` 把旧库流水合入。
+//! 本二进制是一次性工具，目标库已存在时直接拒绝覆盖，**D2-C 之后不要再跑它**；
+//! 运行期判据改由 `scripts/check_single_media_store.py` 承担。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

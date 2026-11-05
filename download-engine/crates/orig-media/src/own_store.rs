@@ -5,6 +5,11 @@
 //! daemon 这条连接仍然活着 —— 这正是 BUG-600「tg 进程 kill 后媒体库仍可读」的
 //! 结构前提。此前 `orig-tg::Store` 把 TG 流水表与媒体表开在同一个连接上，
 //! 所以「TG 挂了」必然等于「资料库失明」。
+//!
+//! D2-C（BUG-807 批次 2）把 `orig-daemon/src/state.rs::tg_db_path()` 的默认值也指向
+//! 本文件：orig-tg 与 daemon 各自持有一条连接（WAL + busy_timeout 在 `Store::open`
+//! 设置），入库任务与媒体主数据因而同库。**文件仍归 daemon 自有、不在 tg 数据目录内**，
+//! TG 进程被 kill 不会带走 daemon 的连接；「媒体库脱离 TG」的结构判据不变。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

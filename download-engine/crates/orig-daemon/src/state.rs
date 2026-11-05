@@ -1367,11 +1367,21 @@ fn tg_session_path(data_dir: &Path) -> PathBuf {
     data_dir.join("tg/session.session")
 }
 
-/// 媒体条目库路径（默认 `<数据目录>/tg/store.db`）。
+/// 注入给 orig-tg 的库路径（默认 `<数据目录>/media/media_library.db`）。
 ///
-/// 可被 `ORIG_TG_DB` 覆盖。默认不设 ⇒ dev 与 release 指向**同一个** store.db，
-/// 这正是「库共用」想要的：dev 对真实数据调试，不会因为对着空壳库而把
-/// 「数据为空」误判成「功能坏了」。
+/// BUG-807 批次 2 / D2-C：D2-B 把媒体主数据迁进 daemon 自有库并把旧库媒体行清零，
+/// 但 `/api/tg/cache/tasks` 的注册面、缓存任务消费者与 `AppState.store` 仍留在
+/// `<data>/tg/store.db`。同一次「筛选入库」读 daemon 新库、写 orig-tg 旧库 ⇒
+/// `series_filing_key(1021)` 查不到行 ⇒ 404 `series 1021 not found`。
+/// 分项判据（旧库清零 / 新库 4459 行）全绿而组合功能不可用，正是
+/// `docs/standards/dev.md §8` 第 5 条禁止的「归属与注册权不同迁」假绿。
+///
+/// 因此默认值必须与 `orig_media::own_store::db_file()` 指向**同一个库文件**：
+/// daemon 与 orig-tg 各自持有连接（WAL + busy_timeout 已在 `Store::open` 设置），
+/// 入库任务写的 `media_item` / `media_blob` 与媒体库读的 `media_series` 才能真正同库。
+/// `ORIG_TG_DB` 显式覆盖保留给隔离验收实例（它们刻意不碰 daemon 自有库）。
+///
+/// 门禁：`python scripts/check_single_media_store.py`（静态 + 实测 + `--teeth` 验牙）。
 fn tg_db_path(data_dir: &Path) -> PathBuf {
     if let Ok(p) = std::env::var("ORIG_TG_DB") {
         let p = p.trim();
@@ -1379,7 +1389,7 @@ fn tg_db_path(data_dir: &Path) -> PathBuf {
             return PathBuf::from(p);
         }
     }
-    data_dir.join("tg/store.db")
+    data_dir.join("media/media_library.db")
 }
 
 /// 单个日志文件的滚动上限（8 MiB，只留一代 `.1`）。
