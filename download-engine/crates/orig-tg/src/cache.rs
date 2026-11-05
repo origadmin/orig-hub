@@ -45,6 +45,11 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/cache/stats", get(stats))
         .route("/api/cache/clear/preview", get(clear_preview))
         .route("/api/cache/clear", post(clear))
+        // BUG-846：未完成下载载体 `_tmp/*.part` 既不是缓存字节、也不是成品，
+        // 之前被 `scan_cache_files` 整棵剪枝 ⇒ 统计/清理/预算三条链全躲开。
+        // 与 clear/preview 同构：parts 只读，reclaim 才动手，且默认 dry-run。
+        .route("/api/cache/parts", get(parts_preview))
+        .route("/api/cache/parts/reclaim", post(parts_reclaim))
         .route("/api/cache/items/:id", delete(clear_item))
         // —— 记录面（任务时间线）——
         .route("/api/cache/tasks", delete(clear_tasks))
@@ -817,9 +822,11 @@ fn scan_cache_files(dir: &Path, limit: usize) -> (Vec<(PathBuf, u64)>, bool) {
                 continue;
             };
             if meta.is_dir() {
-                // 内容寻址暂存区 `<下载目录>/.blobs/_tmp/` 永不纳入孤儿扫描：
-                // 里面的文件正被 worker 写着，且 blob 无扩展名，靠 `is_in_progress`
-                // 兜不住整棵子树 —— 直接剪枝。
+                // 内容寻址暂存区 `<下载目录>/.blobs/_tmp/` 永不纳入**孤儿扫描**：
+                // 里面可能有正被 worker 写着的续传载体，误删等于打断下载。
+                // 但这不等于「不管它」—— BUG-846 起 `_tmp` 由 `/api/cache/parts`
+                // 单独建模（归属 / TTL / 预算）并由 `/api/cache/stats` 计入占用；
+                // 两处共用 `crate::blob::scan_tmp_parts` 同一真源，不在这里越权删。
                 if p.file_name().and_then(|s| s.to_str()) == Some(crate::blob::TMP_DIR) {
                     continue;
                 }
@@ -1732,12 +1739,86 @@ async fn stats(
             files += 1;
         }
     }
+    // BUG-846：未完成下载载体必须进「缓存占用」口径。它此前被 `_tmp` 剪枝
+    // 完全隐藏（实测 7.61 GiB 界面看不见），统计字段由后端一处派生。
+    let part_policy = crate::blob::PartPolicy::from_env();
+    let part_entries = crate::blob::scan_tmp_parts(&dir, &part_policy);
+    let parts = crate::blob::part_report(&part_entries);
     Ok(Json(json!({
         "ok": true,
         "files": files,
         "bytes": bytes,
         "external": {"count": external, "bytes": external_bytes, "removable": false},
+        "inflightParts": {
+            "count": parts.scanned,
+            "bytes": parts.total_bytes,
+            "reclaimable": parts.reclaimable,
+            "reclaimableBytes": parts.reclaimable_bytes,
+            "keptActive": parts.kept_active,
+        },
     })))
+}
+
+/// `GET /api/cache/parts` — **只读**列出 `_tmp/*.part` 的分类清单与回收预测。
+///
+/// 判据与 `POST /api/cache/parts/reclaim` 完全同源（`crate::blob::scan_tmp_parts`），
+/// 不另起一套口径；「可查」是回收动作的前置条件，禁止客户端自己拼判定。
+async fn parts_preview(
+    State(st): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let dir = download_dir(&st).await;
+    let policy = crate::blob::PartPolicy::from_env();
+    let entries = crate::blob::scan_tmp_parts(&dir, &policy);
+    let report = crate::blob::part_report(&entries);
+    Ok(Json(part_payload(&policy, &entries, &report, false)))
+}
+
+/// `POST /api/cache/parts/reclaim` — 回收判死的 `.part`。
+///
+/// **默认 dry-run**：不带 `?apply=true` 时只读返回清单，一个字节都不删；
+/// 活跃下载（最近仍在写）与 TTL 内的续传载体一律保留。显式 apply 才动手，
+/// 返回值如实报 removed / removedBytes，便于脚本落证据。
+async fn parts_reclaim(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let apply = matches!(q.get("apply").map(String::as_str), Some("true") | Some("1"));
+    let dir = download_dir(&st).await;
+    let policy = crate::blob::PartPolicy::from_env();
+    let (entries, report) = crate::blob::prune_tmp_parts(&dir, &policy, apply);
+    Ok(Json(part_payload(&policy, &entries, &report, apply)))
+}
+
+fn part_payload(
+    policy: &crate::blob::PartPolicy,
+    entries: &[crate::blob::PartEntry],
+    r: &crate::blob::PartReport,
+    apply: bool,
+) -> serde_json::Value {
+    json!({
+        "ok": true,
+        "policy": {
+            "ttlSecs": policy.ttl_secs,
+            "activeSecs": policy.active_secs,
+            "maxBytes": policy.max_bytes,
+        },
+        "count": r.scanned,
+        "bytes": r.total_bytes,
+        "reclaimable": r.reclaimable,
+        "reclaimableBytes": r.reclaimable_bytes,
+        "keptActive": r.kept_active,
+        "apply": apply,
+        "removed": r.removed,
+        "removedBytes": r.removed_bytes,
+        "items": entries.iter().map(|e| json!({
+            "name": e.name,
+            "path": e.path.to_string_lossy(),
+            "bytes": e.bytes,
+            "ageSecs": e.age_secs,
+            "class": e.class.label(),
+            "reclaimable": e.class.reclaimable(),
+        })).collect::<Vec<_>>(),
+    })
 }
 
 #[cfg(test)]

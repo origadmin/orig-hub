@@ -98,6 +98,252 @@ pub fn cleanup_download_locks(download_dir: &Path) -> usize {
     removed
 }
 
+// ---------------------------------------------------------------------------
+// BUG-846：下载 `.part` 的归属 / TTL / 硬预算（可查、可控、**默认不删**）
+//
+// 为什么必须单独建模：`_tmp/*.part` 既不是「缓存字节」（`cache.rs` 的孤儿扫描把整棵
+// 子树剪枝），也不是「已完成文件」，于是它同时躲开了统计、清理与预算三条链 ——
+// 实测 59 个 / 7.61 GiB 永久驻留，界面「清空缓存」完全看不见。
+//
+// 判据只用磁盘事实（命名 + mtime + 字节），不引入跨进程活跃表：
+// - 旧 UUID 命名 ⇒ 永远不可能被续传命中，判 `LegacyOrphan`；
+// - 确定性命名 + 超过 TTL ⇒ 判 `Expired`；
+// - 最近仍在写（≤ active_secs）⇒ `Active`，**任何情况都不删**；
+// - 静止但仍在 TTL 内 ⇒ `Resumable`，保留给下一次重试；
+// - 仅当总字节超 `max_bytes`，才按 mtime 从旧到新把 `Resumable` 标成
+//   `BudgetOverflow`（Active / 已判死的两类先计入，不参与二次淘汰）。
+//
+// 删除必须由调用方显式 `apply=true`（或用户执行回收脚本的 `--apply`）；
+// 启动期只做只读扫描与日志，绝不擅自删用户盘上的字节。
+// ---------------------------------------------------------------------------
+
+/// `_tmp` 区策略。env 覆盖只影响数值，不改变上面的判定优先级。
+#[derive(Clone, Copy, Debug)]
+pub struct PartPolicy {
+    pub ttl_secs: u64,
+    pub active_secs: u64,
+    pub max_bytes: u64,
+}
+
+impl Default for PartPolicy {
+    fn default() -> Self {
+        Self {
+            ttl_secs: 7 * 86_400,
+            active_secs: 30 * 60,
+            // 与代理成品预算（proxy_max_bytes 默认 20 GiB）对齐：默认只让
+            // TTL / 归属判死，预算溢出是超限后的兜底，不主动扩大删除范围。
+            max_bytes: 20 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+impl PartPolicy {
+    pub fn from_env() -> Self {
+        let d = Self::default();
+        let read = |key: &str, fallback: u64| {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|v| *v > 0)
+                .unwrap_or(fallback)
+        };
+        Self {
+            ttl_secs: read("ORIG_PART_TTL_DAYS", d.ttl_secs / 86_400) * 86_400,
+            active_secs: read("ORIG_PART_ACTIVE_SECS", d.active_secs),
+            max_bytes: read("ORIG_PART_MAX_BYTES", d.max_bytes),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartClass {
+    /// 旧 UUID 命名，续传永远命中不了。
+    LegacyOrphan,
+    /// 确定性命名但超过 TTL。
+    Expired,
+    /// 最近仍在写，绝对保留。
+    Active,
+    /// 静止但在 TTL 内，保留给续传。
+    Resumable,
+    /// 超预算后被淘汰的 Resumable。
+    BudgetOverflow,
+}
+
+impl PartClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LegacyOrphan => "legacy_orphan",
+            Self::Expired => "expired",
+            Self::Active => "active",
+            Self::Resumable => "resumable",
+            Self::BudgetOverflow => "budget_overflow",
+        }
+    }
+    pub fn reclaimable(self) -> bool {
+        matches!(self, Self::LegacyOrphan | Self::Expired | Self::BudgetOverflow)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PartEntry {
+    pub path: PathBuf,
+    pub name: String,
+    pub bytes: u64,
+    pub age_secs: u64,
+    pub class: PartClass,
+}
+
+/// 可续传命名：`cache-<chat>_<msg>.part`（chat 允许前导 `-`）。
+/// 生产在 `grammers.rs` 用这个确定性名字；`tmp_path()` 的 UUID 名只留作历史/测试。
+pub fn is_resumable_part_name(name: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix("cache-")
+        .and_then(|s| s.strip_suffix(".part"))
+    else {
+        return false;
+    };
+    let Some((chat, msg)) = rest.split_once('_') else {
+        return false;
+    };
+    let chat = chat.trim_start_matches('-');
+    !chat.is_empty()
+        && chat.chars().all(|c| c.is_ascii_digit())
+        && !msg.is_empty()
+        && msg.chars().all(|c| c.is_ascii_digit())
+}
+
+/// 单个 `.part` 的判定（纯函数，便于夹具与反向证伪）。
+pub fn classify_part(name: &str, age_secs: u64, policy: &PartPolicy) -> PartClass {
+    if !is_resumable_part_name(name) {
+        return PartClass::LegacyOrphan;
+    }
+    if age_secs > policy.ttl_secs {
+        return PartClass::Expired;
+    }
+    if age_secs <= policy.active_secs {
+        return PartClass::Active;
+    }
+    PartClass::Resumable
+}
+
+/// 预算溢出裁决：只把最旧的 `Resumable` 降级为 `BudgetOverflow`，
+/// Active 永不参与；已判死的两类本来就准备删，不再重复淘汰。
+pub fn apply_part_budget(entries: &mut [PartEntry], policy: &PartPolicy) {
+    let total: u64 = entries.iter().map(|e| e.bytes).sum();
+    if total <= policy.max_bytes {
+        return;
+    }
+    let mut excess = total - policy.max_bytes;
+    let mut idx: Vec<usize> = (0..entries.len())
+        .filter(|i| entries[*i].class == PartClass::Resumable)
+        .collect();
+    idx.sort_by(|a, b| {
+        entries[*b]
+            .age_secs
+            .cmp(&entries[*a].age_secs)
+            .then_with(|| entries[*a].name.cmp(&entries[*b].name))
+    });
+    for i in idx {
+        if excess == 0 {
+            break;
+        }
+        entries[i].class = PartClass::BudgetOverflow;
+        excess = excess.saturating_sub(entries[i].bytes);
+    }
+}
+
+/// 只读扫描 `_tmp` 下全部 `.part`，返回带分类的清单（按 age 降序，最旧在前）。
+pub fn scan_tmp_parts(download_dir: &Path, policy: &PartPolicy) -> Vec<PartEntry> {
+    use std::time::SystemTime;
+    let Ok(rd) = std::fs::read_dir(tmp_dir(download_dir)) else {
+        return Vec::new();
+    };
+    let now = SystemTime::now();
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() || p.extension().and_then(|s| s.to_str()) != Some("part") {
+            continue;
+        }
+        let name = p
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let age_secs = m
+            .modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let class = classify_part(&name, age_secs, policy);
+        out.push(PartEntry {
+            path: p,
+            name,
+            bytes: m.len(),
+            age_secs,
+            class,
+        });
+    }
+    apply_part_budget(&mut out, policy);
+    out.sort_by(|a, b| b.age_secs.cmp(&a.age_secs).then_with(|| a.name.cmp(&b.name)));
+    out
+}
+
+/// 回收报告。`apply=false` 时 `removed*` 恒为 0，且不触碰磁盘。
+#[derive(Clone, Debug, Default)]
+pub struct PartReport {
+    pub scanned: usize,
+    pub total_bytes: u64,
+    pub reclaimable: usize,
+    pub reclaimable_bytes: u64,
+    pub kept_active: usize,
+    pub removed: usize,
+    pub removed_bytes: u64,
+    pub apply: bool,
+}
+
+pub fn part_report(entries: &[PartEntry]) -> PartReport {
+    let mut r = PartReport {
+        scanned: entries.len(),
+        ..PartReport::default()
+    };
+    for e in entries {
+        r.total_bytes += e.bytes;
+        if e.class == PartClass::Active {
+            r.kept_active += 1;
+        }
+        if e.class.reclaimable() {
+            r.reclaimable += 1;
+            r.reclaimable_bytes += e.bytes;
+        }
+    }
+    r
+}
+
+/// 回收 `.part`。**必须显式 `apply=true` 才删**；默认只返回同样的清单与统计。
+pub fn prune_tmp_parts(
+    download_dir: &Path,
+    policy: &PartPolicy,
+    apply: bool,
+) -> (Vec<PartEntry>, PartReport) {
+    let entries = scan_tmp_parts(download_dir, policy);
+    let mut report = part_report(&entries);
+    report.apply = apply;
+    if apply {
+        for e in &entries {
+            if !e.class.reclaimable() {
+                continue;
+            }
+            if std::fs::remove_file(&e.path).is_ok() {
+                report.removed += 1;
+                report.removed_bytes += e.bytes;
+            }
+        }
+    }
+    (entries, report)
+}
+
 /// 该路径是否落在 blob 区（`.blobs` 子树）内 —— 用于「是否是受管 blob 字节」的判定。
 pub fn is_blob_path(p: &Path) -> bool {
     p.components().any(|c| c.as_os_str() == BLOB_DIR)
@@ -214,5 +460,113 @@ mod tests {
             "必须小写 hex：{ha}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- BUG-846：下载 `.part` 的归属 / TTL / 预算 ----
+
+    fn policy() -> PartPolicy {
+        PartPolicy {
+            ttl_secs: 7 * 86_400,
+            active_secs: 30 * 60,
+            max_bytes: u64::MAX,
+        }
+    }
+
+    fn entry(name: &str, bytes: u64, age_secs: u64) -> PartEntry {
+        PartEntry {
+            path: PathBuf::from(name),
+            name: name.to_string(),
+            bytes,
+            age_secs,
+            class: classify_part(name, age_secs, &policy()),
+        }
+    }
+
+    /// 反向证伪：旧 UUID 命名即使「刚刚写过」也必须判死。
+    /// 若实现退化成只看 mtime（BUG-846 之前 `is_in_progress` 的行为），
+    /// 这里会判成 Active ⇒ 断言必败，回收清单永远是 0。
+    #[test]
+    fn part_class_legacy_is_dead_even_when_fresh() {
+        let p = policy();
+        assert_eq!(
+            classify_part("8f3c1a2e-7b4d-4c11-9a00-1234567890ab.part", 0, &p),
+            PartClass::LegacyOrphan
+        );
+        assert!(PartClass::LegacyOrphan.reclaimable());
+        assert_eq!(classify_part("cache--1001234_6896.part", 0, &p), PartClass::Active);
+        assert_eq!(classify_part("cache-1_2.part", 60, &p), PartClass::Active);
+        // 名字不合规（缺 msg / 非数字 / 后缀不对）一律按旧残留处理。
+        assert_eq!(classify_part("cache-1.part", 0, &p), PartClass::LegacyOrphan);
+        assert_eq!(classify_part("cache-1_abc.part", 0, &p), PartClass::LegacyOrphan);
+    }
+
+    /// TTL 与活跃窗口各自的边界；把 TTL 放大后 8 天文件必须不再判死（反向证伪）。
+    #[test]
+    fn part_class_ttl_boundary_and_reverse_falsification() {
+        let p = policy();
+        assert_eq!(classify_part("cache-1_2.part", 30 * 60, &p), PartClass::Active);
+        assert_eq!(classify_part("cache-1_2.part", 30 * 60 + 1, &p), PartClass::Resumable);
+        assert_eq!(classify_part("cache-1_2.part", 7 * 86_400, &p), PartClass::Resumable);
+        assert_eq!(classify_part("cache-1_2.part", 7 * 86_400 + 1, &p), PartClass::Expired);
+        let relaxed = PartPolicy { ttl_secs: 30 * 86_400, ..p };
+        assert_ne!(classify_part("cache-1_2.part", 8 * 86_400, &relaxed), PartClass::Expired);
+        assert!(!PartClass::Active.reclaimable());
+        assert!(!PartClass::Resumable.reclaimable());
+    }
+
+    /// 预算只淘汰最旧的 Resumable，Active 与已判死的两类不受影响。
+    /// 预算关闭（u64::MAX）时不得出现任何 BudgetOverflow（反向证伪）。
+    #[test]
+    fn part_budget_demotes_only_oldest_resumable() {
+        let mut open = vec![
+            entry("cache-1_2.part", 50, 10),       // Active（最近仍在写）
+            entry("cache-1_3.part", 100, 3_600),  // Resumable
+            entry("cache-1_4.part", 100, 7_200),  // Resumable（更旧，先被预算淘汰）
+            entry("uuid-a.part", 50, 0),          // LegacyOrphan
+        ];
+        apply_part_budget(&mut open, &PartPolicy { max_bytes: u64::MAX, ..policy() });
+        assert!(open.iter().all(|e| e.class != PartClass::BudgetOverflow));
+        assert_eq!(part_report(&open).total_bytes, 300, "在途 .part 必须计入统计");
+
+        let mut capped = open.clone();
+        apply_part_budget(&mut capped, &PartPolicy { max_bytes: 200, ..policy() });
+        assert_eq!(capped[0].class, PartClass::Active, "活跃下载永不被预算淘汰");
+        assert_eq!(capped[3].class, PartClass::LegacyOrphan);
+        assert_eq!(capped[1].class, PartClass::Resumable);
+        assert_eq!(capped[2].class, PartClass::BudgetOverflow, "最旧的 Resumable 先淘汰");
+        assert_eq!(part_report(&capped).reclaimable_bytes, 150);
+    }
+
+    /// dry-run 绝不碰盘；apply 只删判死的两类，活跃 `.part` / `.lock` 与其它文件全留。
+    #[test]
+    fn prune_tmp_parts_dry_run_is_read_only_and_apply_is_scoped() {
+        let dl = std::env::temp_dir().join(format!("orig_part_prune_{}", std::process::id()));
+        let tmp = tmp_dir(&dl);
+        let _ = std::fs::remove_dir_all(&dl);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let active = tmp.join("cache-1_2.part");
+        let legacy = tmp.join("8f3c1a2e-0000-0000-0000-000000000000.part");
+        let lock = tmp.join("cache-1_2.lock");
+        let mp4 = tmp.join("a.mp4");
+        std::fs::write(&active, b"active").unwrap();
+        std::fs::write(&legacy, b"dead").unwrap();
+        std::fs::write(&lock, b"lock").unwrap();
+        std::fs::write(&mp4, b"mp4").unwrap();
+
+        let (found, report) = prune_tmp_parts(&dl, &policy(), false);
+        assert_eq!(found.len(), 2, "扫描只列 .part，不列 .lock/.mp4");
+        assert_eq!(report.total_bytes, 10, "统计口径含在途 .part，不是只算 mp4(0)");
+        assert_eq!(report.removed, 0);
+        assert!(active.exists() && legacy.exists() && lock.exists() && mp4.exists());
+        assert_eq!(report.reclaimable, 1);
+        assert_eq!(report.kept_active, 1);
+
+        let (_, applied) = prune_tmp_parts(&dl, &policy(), true);
+        assert_eq!(applied.removed, 1);
+        assert_eq!(applied.removed_bytes, 4);
+        assert!(active.exists(), "活跃下载字节必须原样保留");
+        assert!(lock.exists() && mp4.exists());
+        assert!(!legacy.exists());
+        let _ = std::fs::remove_dir_all(&dl);
     }
 }
