@@ -6,6 +6,11 @@ docs/bugs/BUG-NNN.md archive (not a pointer). The 2026-11-04 batch migration
 wrote only 3 lines ("status / see docs/... / migrated"), which made every
 issue contentless on the web. User ruling 2026-11-05: pointers are FORBIDDEN.
 
+STILL IN USE (user ruling 2026-11-05): existing markdown archives keep being
+maintained precisely because many git-bug entities are still empty / poorly
+managed. Keep backfilling those empty bodies from the maintained archives.
+Only NEW defects skip markdown entirely and are created self-contained in git-bug.
+
 Usage:
   python scripts/bug_fill_content.py --dry-run            # preview mapping
   python scripts/bug_fill_content.py --only 716,810       # pilot on a few

@@ -1,10 +1,13 @@
 'use strict'
 /**
- * Acceptance for "git-bug station-relative links survive a port change".
+ * Acceptance for "git-bug station-relative links survive a port change" AND
+ * "existing markdown archives stay maintained; new defects go to git-bug only"
+ * (user ruling 2026-11-05).
  *
  * Three layers, all reproducible without a human clicking anything:
- *   S1 static  - no port-pinned /_/issues/ URL in any tracked bug archive, rule,
- *                or sync script; every BUG-821..838 archive exposes a bare tracking id.
+ *   S1 static  - no port-pinned /_/issues/ URL anywhere; archive count may not
+ *                grow past 840 (reverse-falsified by creating BUG-841.md).
+ *                Editing the 840 existing archives is explicitly still allowed.
  *   S2 data    - GraphQL readback of all 14 affected comments: zero absolute links,
  *                relative links present, umbrella title/list refreshed to 22 rows.
  *   S3 render  - real headless Edge over CDP opens the *live* webui instance on
@@ -27,7 +30,10 @@ const ABS_RE = /https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/_\/issues\//g
 // Archives legitimately *quote* the old URL while describing the defect; only a
 // real markdown link `](http://host:port/_/issues/...)` counts as a violation.
 const LINK_RE = /\]\(https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/_\/issues\//g
-const TRACK_RE = /^> git-bug 追踪:\s*([0-9a-f]{7})/m
+// Existing 840 archives are STILL MAINTAINED, but no new md file may be added:
+// new defects are created self-contained in git-bug only (user ruling 2026-11-05).
+const ARCHIVE_CEILING = 840
+const ARCHIVE_RE = /^BUG-\d+\.md$/
 const UMBRELLAS = [
   '575623a', '977fd3c', '1b25df9', 'ff5976e', '79559dc', '0fc5806', '6036c35',
   'd1b5f0d', '04f9745', '71143c3', '12f7b6d', '13d94ce', '7c9dab6', '9087856',
@@ -109,12 +115,24 @@ async function main() {
   }
   check('S1 仓内 0 处端口写死的 webui 链接', dirty.length === 0, dirty.join(', ') || `scanned ${mdCount} bug archives`)
 
-  const missingTrack = []
-  for (let n = 821; n <= 840; n++) {
-    const f = path.join(BUGS, `BUG-${n}.md`)
-    if (!fs.existsSync(f) || !TRACK_RE.test(fs.readFileSync(f, 'utf8').slice(0, 600))) missingTrack.push(n)
+  const archives = () => fs.readdirSync(BUGS).filter((n) => ARCHIVE_RE.test(n)).length
+  check('S1 存量档不再新增（上限 840 份，新缺陷全走 git-bug）',
+    archives() === ARCHIVE_CEILING, `count=${archives()}`)
+
+  // Reverse falsification: if someone revives the old "write a new md file" flow,
+  // the no-new-archive assertion above MUST fail (no always-green oracle).
+  const intruder = path.join(BUGS, 'BUG-841.md')
+  let restored = false
+  try {
+    fs.writeFileSync(intruder, '# reverse falsification fixture\n', 'utf8')
+    const mutated = archives()
+    check('S1 反向证伪：新建 BUG-841.md 后「不再新增」断言必败',
+      mutated !== ARCHIVE_CEILING, `count=${mutated}`)
+  } finally {
+    if (fs.existsSync(intruder)) fs.unlinkSync(intruder)
+    restored = archives() === ARCHIVE_CEILING
   }
-  check('S1 BUG-821..840 追踪行均为裸 id（同步脚本可映射）', missingTrack.length === 0, missingTrack.join(',') || '20/20')
+  check('S1 反向夹具清干净后断言恢复', restored, `count=${archives()}`)
 
   const umbrellaMd = fs.readFileSync(path.join(BUGS, 'BUG-823.md'), 'utf8')
   const rows = (umbrellaMd.match(/^\| \[BUG-\d+\]\(\/\_\/issues\/[0-9a-f]{7}\) \|/gm) || []).length
