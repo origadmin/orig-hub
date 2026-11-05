@@ -1530,6 +1530,9 @@ export function VideoPlayer({
   const [usingCompat, setUsingCompat] = useState(streamFirst)
   const compatTriedRef = useRef(streamFirst)
   const baseCompatRef = useRef(streamFirst)
+  /** BUG-850：已降级到的原文件 URL。换档 effect 不得把这条「退无可退」的源再拉回
+   *  转码流或原始 src —— 降级是终态，不是一次临时换 URL。 */
+  const fallbackSrcRef = useRef<string | null>(null)
   const originalSrcRef = useRef(src)
   const compatSrcRef = useRef(compatSrc)
   const hasVideoTrackRef = useRef(hasVideoTrack)
@@ -1786,6 +1789,9 @@ export function VideoPlayer({
     const compat = compatSrcRef.current
     const original = originalSrcRef.current
     if (!compat || !hasVideoTrackRef.current) return
+    // BUG-850：降级换源由 `setActiveSrc` 触发本 effect 重跑；此时若再按
+    // 「stream-first」算出 targetSrc，会把刚成功的原文件又换掉（回落弹跳）。
+    if (fallbackSrcRef.current != null && activeSrc === fallbackSrcRef.current) return
     if (decode === 'unsupported' && !compatTriedRef.current) return
     if (baseCompatRef.current && playbackRate === 1 && activeSrc === original) {
       baseCompatRef.current = false
@@ -2358,14 +2364,9 @@ export function VideoPlayer({
       networkState: v.networkState,
       fellBack,
     })
-    // 首选失败 → 回退一次；再失败才认输
-    if (effectiveFallback && !fellBack) {
-      setFellBack(true)
-      v.src = effectiveFallback
-      v.load()
-      void v.play().catch(() => {})
-      return
-    }
+    // BUG-850：首选失败 → 回退一次；再失败才认输。降级换源**只在下方唯一分支**
+    // 处理。这里曾有一份直接写 `v.src` 的旧实现，它先 return 使下方按 BUG-715
+    // 写下的 `setActiveSrc` 分支成为死代码 —— 两份实现并存正是「修了一半」。
     /*
      * BUG-224：浏览器**明确**说「这个源不支持」时，先去服务端兼容流再判终态。
      *
@@ -2407,16 +2408,46 @@ export function VideoPlayer({
      * 而原文件其实是能播的（用户 2026-11-02 报的正是这句假话）。
      *
      * `compatTriedRef = true`：降级后不再回头试转码流，避免 A→B→A 弹跳。
+     *
+     * BUG-850（用户 2026-11-06 报「播到一半卡死后自动跳回片头、进度条没变」）：
+     * 换源不是换个 URL，而是**换了一整条时间轴**。原文件的 0:00 = 内容 0，而刚
+     * 失败的锚点流 0:00 = `contentOffsetRef.current`（冷缓存 `?t=440` 深位起转）。
+     * 旧实现既不改基准、也不换 `activeSrc`：
+     *   ① 画面从头播，条面/时间文案仍按旧 `contentOffset` 叠加 ⇒ 进度条不动；
+     *   ② `activeSrc` 仍是 /stream ⇒ 拖动时 `contentSeek` 又重锚回转码流，落点
+     *      按「开头 + 目标」算，用户拖回 0 再拖回目标位才「好像好了」；
+     *   ③ `streamSeekableRef` 仍为 false ⇒ skip / 前进全按 live 流钳制。
+     * 所以五个轴状态必须与换源**一次原子提交**，并由 `setActiveSrc` 触发重渲染，
+     * 让 `contentOffset=0` 真正传进 BUG-216 的 DOM 直写进度条叶子（ref 改动本身
+     * 不会重渲染）。`pendingRateSwitchRef` 保住内容位置，避免真的从头重看。
      */
     if (effectiveFallback && !fellBack) {
+      const speed = activeContentSpeedRef.current || 1
+      const contentTime = v.currentTime * speed + contentOffsetRef.current
+      const wasPlaying = !v.paused || hasStartedRef.current || Boolean(autoPlay)
+      trace('video.fallback', {
+        item: src,
+        from: activeSrc,
+        to: effectiveFallback,
+        contentTime,
+        previousOffset: contentOffsetRef.current,
+      })
       setFellBack(true)
       compatTriedRef.current = true
+      // 退无可退：后续换档不得再回到这条已经失败的转码流
+      baseCompatRef.current = false
+      setUsingCompat(false)
+      fallbackSrcRef.current = effectiveFallback
+      activeContentSpeedRef.current = 1
+      contentOffsetRef.current = 0
+      streamSeekableRef.current = true
+      pendingRateSwitchRef.current = { contentTime, wasPlaying, offset: 0 }
       setActiveSrc(effectiveFallback)
       return
     }
     setFatal(true)
     onFatal?.()
-  }, [activeSrc, effectiveFallback, fellBack, onFatal, applyPrefs, src])
+  }, [activeSrc, autoPlay, effectiveFallback, fellBack, onFatal, applyPrefs, src])
 
   // ---------- 自动连播 ----------
   /**

@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>BUG-850 fallback timeaxis harness</title>
+<style>
+  html, body { margin: 0; background: #101014; }
+  #root { width: 900px; height: 520px; }
+</style>
+<script>
+/*
+ * BUG-850 受控夹具（真实 React + 真实 DOM + 可控媒体时钟）。
+ *
+ * 1) 把所有 <video> 的 src 写入改道到 data-bug850-src：既能读到 React 真正下发的
+ *    src（= activeSrc 这个唯一真源），又不会让浏览器真的去加载 404 而抢先触发 error。
+ * 2) fetch 不穿透真栈：probe=1 恒回 ready=false（冷缓存锚点流），其余回空集合。
+ *    本夹具不发任何会写库的请求。
+ */
+(function () {
+  var origSetAttribute = Element.prototype.setAttribute
+  Element.prototype.setAttribute = function (name, value) {
+    if (this instanceof HTMLMediaElement && String(name).toLowerCase() === 'src') {
+      return origSetAttribute.call(this, 'data-bug850-src', String(value))
+    }
+    return origSetAttribute.call(this, name, value)
+  }
+  var srcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')
+  Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+    configurable: true,
+    get: function () { return this.getAttribute('data-bug850-src') || '' },
+    set: function (value) { origSetAttribute.call(this, 'data-bug850-src', String(value)) },
+  })
+  void srcDesc
+
+  window.fetch = function (input) {
+    var url = typeof input === 'string' ? input : (input && input.url) || ''
+    var body = url.indexOf('probe=1') >= 0
+      ? JSON.stringify({ ready: false, mode: 'none' })
+      : JSON.stringify({ jobs: [] })
+    return Promise.resolve(new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+  }
+
+  window.__bug850 = {
+    RAW: '/__bug850/raw.mp4',
+    LOCAL: '/__bug850/local.mp4',
+    STREAM: '/__bug850/stream.mp4',
+    ready: false,
+    error: null,
+    results: null,
+  }
+})()
+</script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+
+const B = window.__bug850
+const q = new URLSearchParams(location.search)
+const legacy = q.has('legacy')
+const mod = legacy
+  ? await import('/src/components/media/__bug850_legacy.tsx?v=' + (q.get('v') || '1'))
+  : await import('/src/components/media/VideoPlayer.tsx')
+const { VideoPlayer } = mod
+
+const checks = []
+function check(name, ok, detail) {
+  checks.push({ name: String(name), ok: Boolean(ok), detail: String(detail === undefined ? '' : detail) })
+}
+const delay = (ms) => new Promise((r) => setTimeout(r, ms))
+const near = (a, b, eps) => Math.abs(Number(a) - Number(b)) <= (eps === undefined ? 1 : eps)
+
+function installFakeClock(v) {
+  let currentTime = 0
+  Object.defineProperty(v, 'currentTime', {
+    configurable: true,
+    get() { return currentTime },
+    set(x) { currentTime = Number(x) || 0 },
+  })
+  Object.defineProperty(v, 'duration', { configurable: true, get() { return 760 } })
+  Object.defineProperty(v, 'paused', { configurable: true, get() { return true } })
+  Object.defineProperty(v, 'readyState', { configurable: true, get() { return 1 } })
+  Object.defineProperty(v, 'networkState', { configurable: true, get() { return 3 } })
+  Object.defineProperty(v, 'error', { configurable: true, get() { return null } })
+  Object.defineProperty(v, 'buffered', {
+    configurable: true,
+    get() { return { length: 0, end() { return 0 } } },
+  })
+  Object.defineProperty(v, 'seekable', {
+    configurable: true,
+    get() { return { length: 1, start() { return 0 }, end() { return 760 } } },
+  })
+  Object.defineProperty(v, 'videoWidth', { configurable: true, get() { return 1280 } })
+  Object.defineProperty(v, 'videoHeight', { configurable: true, get() { return 720 } })
+  v.load = () => {}
+  v.play = () => Promise.resolve()
+  v.pause = () => {}
+  v.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0, droppedVideoFrames: 0 })
+  v.requestVideoFrameCallback = () => 0
+  v.cancelVideoFrameCallback = () => {}
+  return v
+}
+
+function slider() {
+  // BUG-217 会同时渲染 compact(sr-only) 与可见条；只有可见条带拖拽 handler。
+  return document.querySelector('[role="slider"]:not(.sr-only)')
+}
+function installPointer(el) {
+  if (!el) return
+  el.style.width = '600px'
+  el.style.height = '20px'
+  el.style.position = 'relative'
+  el.setPointerCapture = () => {}
+  el.releasePointerCapture = () => {}
+  el.hasPointerCapture = () => true
+}
+function dragTo(ratio) {
+  const el = slider()
+  if (!el) return
+  installPointer(el)
+  const rect = el.getBoundingClientRect()
+  const clientX = rect.left + rect.width * ratio
+  const mk = (type) => new PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', clientX, clientY: rect.top + 5,
+  })
+  el.dispatchEvent(mk('pointerdown'))
+  el.dispatchEvent(mk('pointerup'))
+}
+function fire(v, type) {
+  v.dispatchEvent(new Event(type, { bubbles: true }))
+}
+function snap(v) {
+  const s = slider()
+  return {
+    src: v.getAttribute('data-bug850-src') || '',
+    offsetAttr: v.getAttribute('data-content-offset') || '',
+    ariaNow: s ? Number(s.getAttribute('aria-valuenow')) : null,
+    ariaMax: s ? Number(s.getAttribute('aria-valuemax')) : null,
+    playedWidth: (() => {
+      const p = s && s.querySelector('[data-testid="player-played"]')
+      return p ? p.style.width : null
+    })(),
+    currentTime: v.currentTime,
+    sliderCount: document.querySelectorAll('[role="slider"]').length,
+  }
+}
+
+try {
+  createRoot(document.getElementById('root')).render(
+    React.createElement(VideoPlayer, {
+      src: B.RAW,
+      fallbackSrc: B.LOCAL,
+      compatSrc: B.STREAM,
+      duration: 1200,
+      hasVideoTrack: true,
+      autoPlay: false,
+    }),
+  )
+  await delay(600)
+
+  let v = document.querySelector('video')
+  check('H1 播放器真渲染出 video + 进度条', !!v && sliderCountOk(), 'video=' + !!v)
+  if (!v) throw new Error('no <video> rendered')
+  installFakeClock(v)
+
+  // 冷流上拖到 50%：BUG-226 重锚到 ?t=600，使 contentOffsetRef 真的 > 0
+  // （与用户「播到一半」的锚点流同构；没有这个前提就证不出「条面不动」）。
+  dragTo(0.5)
+  await delay(250)
+  fire(v, 'loadedmetadata')
+  await delay(120)
+  const pre = snap(v)
+  check('H2 降级前确实处在锚点流（offset=600 / src 带 t=600）',
+    pre.offsetAttr === '600' && /[?&]t=600/.test(pre.src),
+    'src=' + pre.src + ' offset=' + pre.offsetAttr)
+
+  // 播到锚点后 100 媒体秒 ⇒ 内容位置 700s
+  v.currentTime = 100
+  fire(v, 'seeked')
+  await delay(60)
+  const before = snap(v)
+  check('H3 降级前条面按内容轴显示 700 / 1200',
+    near(before.ariaNow, 700, 2) && near(before.ariaMax, 1200, 2),
+    'aria=' + before.ariaNow + '/' + before.ariaMax)
+
+  // 流中段卡死 ⇒ error（error.code 为空，走「网络/解码失败」而非 codec 分支）
+  fire(v, 'error')
+  await delay(350)
+  v = document.querySelector('video')
+  const after = snap(v)
+  // 注：DOM 直写与 React 下发在本夹具里都会落到同一个 data-bug850-src，
+  // 「唯一真源」由静态 C1/C2 单独把关；本条只验换源确实发生。
+  check('A1 降级后 <video src> 切到 LOCAL 原文件',
+    after.src === B.LOCAL, 'src=' + after.src)
+  check('A2 时间轴基准随换源归零（data-content-offset=0）',
+    after.offsetAttr === '0', 'offset=' + after.offsetAttr)
+
+  // 新源元数据就绪：pendingRateSwitch 把内容位置恢复到 700，且条面分母不变
+  fire(v, 'loadedmetadata')
+  await delay(120)
+  const meta = snap(v)
+  check('A3 换源后不真的从头重看（内容位置恢复到 700s）',
+    near(meta.currentTime, 700, 2) && near(meta.ariaNow, 700, 2),
+    'currentTime=' + meta.currentTime + ' aria=' + meta.ariaNow)
+
+  // 再拖到 50%：落点必须是内容 600s，而不是「从开头算」的 0s / 重锚回旧流
+  dragTo(0.5)
+  await delay(180)
+  const seek = snap(v)
+  check('B1 拖动 50% 落在内容 600s（旧实现会落在 0s）',
+    near(seek.currentTime, 600, 2), 'currentTime=' + seek.currentTime)
+  check('B2 拖动不再重锚回 /stream（src 仍是 LOCAL）',
+    seek.src === B.LOCAL && !/[?&]t=/.test(seek.src), 'src=' + seek.src)
+
+  // 触发一次父组件重渲染，验证换档 effect 不会把降级源弹回原 src（防回落弹跳）
+  fire(v, 'play')
+  await delay(200)
+  const rerender = snap(v)
+  check('B3 重渲染后降级源不被换档 effect 拉回（仍是 LOCAL）',
+    rerender.src === B.LOCAL, 'src=' + rerender.src)
+
+  B.results = { legacy, checks }
+} catch (e) {
+  B.error = String((e && e.stack) || e)
+  B.results = { legacy, checks, harnessError: B.error }
+}
+B.ready = true
+
+function sliderCountOk() {
+  return document.querySelectorAll('[role="slider"]').length >= 1
+}
+</script>
+</body>
+</html>
