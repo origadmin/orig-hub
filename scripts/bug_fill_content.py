@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -23,8 +25,59 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 BUGS_DIR = REPO / "docs" / "bugs"
-GRAPHQL_URL = "http://127.0.0.1:3660/graphql"
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+# The webui port is a runtime parameter (observed 5730 -> 8642 -> 12049).
+# Never bake a port into a stored URL: resolve the live endpoint at call time.
+GRAPHQL_URL = ""
+
+
+def probe(url: str) -> bool:
+    """Only a git-bug GraphQL schema exposes a `repository` root field."""
+    req = urllib.request.Request(
+        url,
+        data=b'{"query":"{__type(name:\\"Query\\"){fields{name}}}"}',
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with OPENER.open(req, timeout=0.6) as r:
+            return b'"repository"' in r.read()
+    except Exception:
+        return False
+
+
+def resolve_graphql_url(explicit: str | None = None) -> str:
+    if explicit:
+        return explicit
+    env = os.environ.get("GITBUG_GRAPHQL_URL")
+    if env:
+        return env
+    ports: set[int] = set()
+    if os.name == "nt":
+        try:
+            # netstat headers are localized (GBK on zh-CN Windows); decode with
+            # replacement so the ASCII LISTENING rows still parse everywhere.
+            out = subprocess.run(
+                ["netstat", "-ano", "-p", "TCP"],
+                capture_output=True, timeout=20,
+            ).stdout.decode("utf-8", errors="replace")
+            for ln in out.splitlines():
+                parts = ln.split()
+                if len(parts) >= 3 and "LISTENING" in parts and ":" in parts[1]:
+                    p = parts[1].rsplit(":", 1)[-1]
+                    if p.isdigit():
+                        ports.add(int(p))
+        except Exception:
+            pass
+    if not ports:
+        ports = {int(os.environ.get("GITBUG_WEBUI_PORT", "3660"))}
+    for p in sorted(ports):
+        u = f"http://127.0.0.1:{p}/graphql"
+        if probe(u):
+            return u
+    raise RuntimeError(
+        "git-bug webui not found: start it, then set GITBUG_GRAPHQL_URL or pass --url"
+    )
 
 TRACK_RE = re.compile(r"^> git-bug 追踪:\s*([0-9a-f]{7})", re.M)
 NUM_RE = re.compile(r"BUG-(\d+)\.md$")
@@ -104,7 +157,12 @@ def main() -> int:
     g.add_argument("--only", help="comma-separated BUG numbers, e.g. 716,810")
     g.add_argument("--all", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--url", help="git-bug GraphQL endpoint; overrides auto-discovery")
     args = ap.parse_args()
+
+    global GRAPHQL_URL
+    GRAPHQL_URL = resolve_graphql_url(args.url)
+    print(f"git-bug GraphQL: {GRAPHQL_URL}")
 
     # 1. md -> short tracking id
     md_map: dict[str, Path] = {}

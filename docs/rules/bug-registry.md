@@ -137,6 +137,14 @@ bash scripts/install-hooks.sh    # 安装 pre-commit 与 commit-msg（钩子不�
 3. **`## 验收证据` 必须一字不差。** 写成 `## 验收判据` 会报「状态 fixed 但没有 `## 验收证据` 节」，
    并连带报「没有跨机器可核验的引用」（因为节没被识别）。
 4. 每次改完索引，用一行 python 回读校验（列数、状态列、模块列），别只靠眼睛。
+5. **git-bug 站内跳转禁止写 host:port**（2026-11-05 用户裁定）：markdown 档与 git-bug
+   正文/评论里指向 issue 的链接**一律用 origin-relative** `/_/issues/<humanId>`；
+   浏览器按当前 webui 的 origin（含端口）解析，实例换端口不需要改数据。
+   webui 端口是运行时参数（实测 5730 → 8642 → 12049 漂移），把 `http://127.0.0.1:<port>`
+   拼进正文/评论/生成脚本，等价于把一次性会话状态写成永久数据 —— 重启即全量失效。
+   仓内档之间的互链仍用 `BUG-NNN.md` 相对路径（跨机器可核）；追踪行用**裸 id**
+   （`> git-bug 追踪: <id>`），`scripts/bug_fill_content.py` 靠它做 md ↔ git-bug 映射，
+   写成 `[id](URL)` 会静默断链。生成清单的脚本不得出现端口常量。
 
 ## 五、批量登记（同一提交关联合并多条时）
 
