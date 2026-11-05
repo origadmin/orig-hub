@@ -1307,7 +1307,7 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     // 逐字搬运，行为不变（含 media_episode 的 UNIQUE(series_id, season, episode_no)）。
     // 后续增量迁移链（BUG-720 重建表 / ALTER 补列 / 触发器）仍留在本函数，
     // 下一批连同 `/api/media/*` 路由一起收口。
-    orig_media::schema::migrate(conn).await?;
+    crate::schema::migrate(conn).await?;
     // ── BUG-720（第三次复报）：把「同季集号唯一」表级约束**补回来** ──
     //
     // 上一版（用户 2026-11-03 第一次复报后）把这条约束**拆掉**，让同号多行并存 ——

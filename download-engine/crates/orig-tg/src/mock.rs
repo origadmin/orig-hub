@@ -8,14 +8,14 @@
 //!
 //! 1. `#[cfg(feature = "mock")]` —— 默认构建**不编译**本模块，生产二进制不含合成数据；
 //! 2. 必须 `ORIG_TG_MOCK=1` 显式选中，且必须显式 `ORIG_TG_DB`（隔离库，见 `main`）；
-//! 3. 失败路径永不回退到它 —— 不可用一律走 [`crate::unavailable::UnavailableClient`]。
+//! 3. 失败路径永不回退到它 —— 不可用一律走 [`orig_media::unavailable::UnavailableClient`]。
 //!
 //! 这里的实现刻意保持"合成但可观察"：下载按 ~2.4s/条分块写入，让「缓存中 n/N」与
 //! 刷新恢复能被真实观察到。
 
 use std::sync::Mutex;
 
-use crate::login::{
+use orig_media::login::{
     Channel, Client, ClientError, DownloadOutcome, Folder, LoginPhase, MediaItem, MediaRange,
     MediaStream, SessionView, Thumbnail,
 };
@@ -177,7 +177,7 @@ impl Client for MockClient {
         chat_id: i64,
         message_id: i64,
         dir: &str,
-        progress: Option<&crate::login::DownloadProgress>,
+        progress: Option<&orig_media::login::DownloadProgress>,
     ) -> Result<DownloadOutcome, ClientError> {
         let dir = std::path::PathBuf::from(dir);
         tokio::fs::create_dir_all(&dir)

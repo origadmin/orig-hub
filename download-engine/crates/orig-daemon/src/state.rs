@@ -284,7 +284,10 @@ pub struct AppState {
     /// 与 `TaskStore` 一样是可选降级项：库打不开不让内核起不来。
     /// 但它的存在本身是结构判据 —— 媒体表从此有了一条不经过 `orig-tg` 进程的连接。
     /// `None` = 未打开；此时 `/api/media/library/status` 必须如实报 `opened=false`。
-    pub media_store: Option<Arc<orig_media::store::MediaStore>>,
+    pub media_store: Option<Arc<orig_media::own_store::MediaStore>>,
+    /// BUG-805 / D2-B：daemon 自己装配的媒体 handler state。
+    /// `None` = 媒体库不可用，此时 `/api/media/*` 不注册，绝不假绿。
+    pub media_state: Option<Arc<orig_media::state::AppState>>,
     pub events: broadcast::Sender<SseEvent>,
     /// daemon 配置（RwLock：设置页可运行时更新自动分类规则）。
     pub config: RwLock<Config>,
@@ -381,6 +384,7 @@ impl AppState {
             tasks: Mutex::new(HashMap::new()),
             task_store,
             media_store: None,
+            media_state: None,
             events,
             config: RwLock::new(config),
             tg_child: Mutex::new(None),
@@ -407,8 +411,14 @@ impl AppState {
     ///
     /// 用 builder 而不是给 `new` 加参数：`new` 有 3 处调用（含 2 处单测），
     /// 加参数会把无关夹具一起拖进改动面。`None` 是合法降级态，端点会如实报。
-    pub fn with_media_store(mut self, store: Option<Arc<orig_media::store::MediaStore>>) -> Self {
+    pub fn with_media_store(mut self, store: Option<Arc<orig_media::own_store::MediaStore>>) -> Self {
         self.media_store = store;
+        self
+    }
+
+    /// 挂接媒体 handler state（BUG-805 / D2-B）。builder 形态，不动 `new` 的 3 处调用。
+    pub fn with_media_state(mut self, state: Option<Arc<orig_media::state::AppState>>) -> Self {
+        self.media_state = state;
         self
     }
 

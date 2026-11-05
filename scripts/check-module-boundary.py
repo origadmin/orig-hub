@@ -67,13 +67,22 @@ def daemon_media_routes(text: str) -> int:
 
 
 def selftest(tg_text: str) -> int:
-    """必中反例：往内存里装回一条越权路由，检测器必须数得出来并且判 FAIL。"""
+    """必中反例：往内存里装回一条越权路由，检测器必须数得出来且 strict 必红。
+
+    BUG-805 / D2-B 之后目标态是 `orig-tg` **零**媒体路由，牙齿判据不能再拿
+    D2-A 时代的基线 17 比大小：注入后只有 1 条，`1 > 17` 恒假 ⇒ 自检永远红、
+    反而失去牙齿。目标态下「出现任何一条」就已经是回归。
+    """
     injected = tg_text + '\n        .route("/api/media/__teeth_probe", get(noop))\n'
     before = tg_media_routes(tg_text)
     after = tg_media_routes(injected)
-    ok = after == before + 1 and after > BASE_TG_MEDIA_ROUTES
+    detected = after == before + 1 and after > 0
+    strict_rejects = after != 0
+    ok = detected and strict_rejects
     print(f"selftest: media routes before={before} after_injection={after} "
-          f"baseline={BASE_TG_MEDIA_ROUTES} detected={'PASS' if ok else 'FAIL'}")
+          f"baseline={BASE_TG_MEDIA_ROUTES} "
+          f"detected={'PASS' if detected else 'FAIL'} "
+          f"strict_would_reject={'PASS' if strict_rejects else 'FAIL'}")
     return 0 if ok else 1
 
 

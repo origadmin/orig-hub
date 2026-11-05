@@ -1,16 +1,17 @@
 /**
- * 媒体资料库 API（orig-tg 9877 `/api/media/*`）。
+ * 媒体资料库 API（orig-daemon `/api/media/*`，BUG-805 / D2-B）。
  *
  * 与 TG 流水（`/api/tg/*`）分离：这里是**用户可管理的资料库**——
  * 内容（item）、剧集（series/episode）、标签（tag）。
+ * 端点注册权已从 orig-tg 迁到 daemon：TG 插件停机不再影响资料库。
  */
 
-import { tgBase } from './tg'
+import { daemonBase } from './daemon'
 import type { GroupManifest } from '../types'
 
-/** 媒体资料库与 TG 服务同进程同端口（orig-tg 9877） */
-/** 媒体库基址：每次现算 —— TG 端口由 daemon 下发，可能在运行期变化（BUG-178） */
-const mediaBase = () => tgBase()
+/** 媒体库基址：与 daemon 同端口，每次现算 —— daemon 端口由真源下发，
+ *  落在动态保留区时会顺延，可能在运行期变化（BUG-178）。 */
+const mediaBase = () => daemonBase()
 
 /** 媒体类型 */
 export type MediaKind = 'video' | 'photo' | 'audio' | 'file'
@@ -372,7 +373,7 @@ export interface EpisodeSourceRef {
  * 条目的 ffprobe 格式摘要（BUG-573）。
  *
  * ffprobe 是**可选**依赖：`available: false` 不是错误（200 下发），界面按
- * 「无数据」静默隐藏——orig-tg 是插件形态，缺 ffprobe 的机器必须同样可用。
+ * 「无数据」静默隐藏——ffprobe 是可选项，缺 ffprobe 的机器必须同样可用。
  */
 export interface ItemFormat {
   available: boolean
@@ -530,7 +531,7 @@ export interface MediaListQuery {
 /**
  * 网络层失败的退避表（BUG-785）。
  *
- * 场景是**实证过的**：引擎（orig-tg）冷启动到 `http serving` 约 3.2s，这段时间端口上
+ * 场景是**实证过的**：引擎（orig-daemon）冷启动到 `http serving` 约 3.2s，这段时间端口上
  * 没有监听者，`fetch` 直接抛 `Failed to fetch` —— 用户的「保存集号」正好落进这个窗口，
  * 一次编辑就白填了。旧实现对网络层失败零重试，等于让每一次引擎重启都能吃掉用户的输入。
  *
@@ -599,7 +600,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     )
   } catch (e) {
     // BUG-487：网络层失败没有状态码。这里必须自带端点，否则界面只剩一句
-    // `Failed to fetch`，分不清是 daemon 没起、orig-tg 没起、还是端口漂了。
+    // `Failed to fetch`，分不清是 daemon 没起、还是端口漂了。
     // BUG-785：走到这里说明**退避重试已耗尽**（约 6.2s 内都没连上），才如实报不可达。
     const reason = e instanceof Error ? e.message : String(e)
     throw new Error(`资料库服务不可达（${reason}）[${method} ${url}]`)
@@ -650,7 +651,7 @@ export function mediaItemStreamUrl(id: number): string {
 
 /**
  * 位置帧雪碧图清单地址（BUG-657B）。**必须绝对地址**：前端所有 API 都直连
- * orig-tg 端口（`tgBase()`），相对路径会打到 vite dev server 被 SPA fallback
+ * daemon 端口（`daemonBase()`），相对路径会打到 vite dev server 被 SPA fallback
  * 成 index.html —— 实证 B4 诊断：200 + HTML body，`r.json()` 解析即失败。
  */
 export function mediaItemSpriteUrl(id: number): string {
@@ -658,7 +659,7 @@ export function mediaItemSpriteUrl(id: number): string {
 }
 
 /**
- * 后台预烤兼容流代理（BUG-580）：触发 orig-tg 把该条目的 H.264 代理**落盘**（不向本连接推流），
+ * 后台预烤兼容流代理（BUG-580）：触发 daemon 媒体服务把该条目的 H.264 代理**落盘**（不向本连接推流），
  * 立即返回状态。条目被打开时即调用，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
  * 返回 `status` ∈ ready（已就绪）/ baking（正在烤）/ disabled（ffmpeg 停用）/ no_ffmpeg（无 ffmpeg）。
  */
@@ -1255,7 +1256,7 @@ export interface SeriesNormalizePlan {
 /**
  * 全库「重复内容清理」计划（BUG-703）。
  *
- * 三类（判据见 `orig-tg/src/media.rs::dedupe_content`）：
+ * 三类（判据见 `orig-media/src/media.rs::dedupe_content`）：
  * - `same_episode`：同一集挂了 ≥2 份同 hash 的内容 ⇒ 留一份、其余解挂；
  * - `orphan`：同 hash 组里没有任何分集引用的条目 ⇒ 删行；
  * - `cross`：同 hash 各自是**不同集**的主源 ⇒ **只报告**（删了等于删集）。

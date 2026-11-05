@@ -1,13 +1,13 @@
 /**
- * 格式转换插件 API（orig-tg 9877 `/api/media/transcode/jobs`，BUG-754）。
+ * 格式转换插件 API（orig-daemon `/api/media/transcode/jobs`，BUG-754 / BUG-805）。
  *
  * 与播放转码（`/api/media/transcode/failures|repair`，那是代理流的自愈）**不是同一件事**：
  * 这里是把整片转成另一个文件，产物注册为**新条目**，源条目与源字节不动。
  */
 
-import { tgBase } from './tg'
+import { daemonBase } from './daemon'
 
-const base = () => tgBase()
+const base = () => daemonBase()
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${base()}${path}`

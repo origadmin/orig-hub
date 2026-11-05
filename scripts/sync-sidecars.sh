@@ -42,8 +42,10 @@ info() { echo "sync-sidecars: $*"; }
 # 依赖照抄 crates/*/Cargo.toml，改了依赖要同步这里。
 deps_of() {
   case "$1" in
-    orig-tg) echo "orig-tg orig-core" ;;
-    orig-daemon) echo "orig-daemon orig-core orig-net orig-protocol-http orig-protocol-virtual" ;;
+    # BUG-805 / D2-B：媒体域整体迁进 orig-media。若这里不把它计入两个宿主的依赖，
+    # 改了媒体 handler 却不会触发「产物比源码旧」，等于门禁对媒体代码永久失明。
+    orig-tg) echo "orig-tg orig-core orig-media" ;;
+    orig-daemon) echo "orig-daemon orig-core orig-media orig-net orig-protocol-http orig-protocol-virtual" ;;
     *) echo "$1" ;;
   esac
 }

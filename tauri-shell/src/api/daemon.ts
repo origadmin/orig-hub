@@ -4,7 +4,6 @@ import type {
   DownloadStatusValue,
   NetworkInterface,
 } from '../types'
-import { tgBase } from './tg'
 
 /** orig-daemon 起始端口（与 Rust 侧 DAEMON_PORT 一致；仅作**初值**） */
 export const DAEMON_PORT = 19786
@@ -707,8 +706,9 @@ export function health(): Promise<EngineHealth> {
  * 相不相等。端点清单由前端自己声明（新增界面能力时同步加一行），逐个真发 GET；
  * 缺哪个就直出哪个端点名，用户不用从两个编译烙印里猜契约坏没坏。
  *
- * 为什么包含 TG 侧的 `/api/media/series`：媒体库端点当前仍注册在 orig-tg
- * （BUG-803 剥离批次 1 会迁进 daemon），它是界面真实依赖，必须一起对账。
+ * 为什么包含 `/api/media/series`：媒体库端点是界面真实依赖，必须一起对账。
+ * BUG-805 / D2-B 后它与其余端点一样注册在 daemon 自己身上；TG 插件停机
+ * 不再让这一项变红，也不该再把对账结果解释成「引擎正常但插件坏了」。
  */
 export type ContractProbe = {
   ok: boolean
@@ -721,7 +721,7 @@ const CONTRACT_ENDPOINTS: Array<{ label: string; url: () => string }> = [
   { label: '/api/downloads', url: () => `${daemonBase()}/api/downloads` },
   { label: '/api/activity', url: () => `${daemonBase()}/api/activity` },
   { label: '/api/files', url: () => `${daemonBase()}/api/files` },
-  { label: '/api/media/series', url: () => `${tgBase()}/api/media/series` },
+  { label: '/api/media/series', url: () => `${daemonBase()}/api/media/series` },
 ]
 
 export async function contractProbe(): Promise<ContractProbe> {

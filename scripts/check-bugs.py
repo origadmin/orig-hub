@@ -147,6 +147,30 @@ PATH_RE = re.compile(
 )
 HASH_RE = re.compile(r"`([0-9a-f]{7,40})`")
 
+# BUG-805 / D2-B（2026-11-06）：媒体域 15 个模块从
+# `download-engine/crates/orig-tg/src/` 整体迁入 `orig-media/src/`。
+# 历史缺陷档/设计档里的证据路径写的是**当时**的位置；全仓 191 份文档、376 处引用，
+# 为了一次迁库去批量改写等于篡改历史证据，而留 15 个空壳文件冒充「代码还在原处」
+# 又是另一种假绿。这里做**显式、有限**的重定向：只映射这 15 个已迁移模块，
+# 其它任何不存在的路径照旧判红 —— 门禁没有放宽，只是承认代码搬过家。
+MIGRATED_MEDIA_MODULES = frozenset({
+    "blob", "cache", "config", "ffmpeg_caps", "hash_backfill", "installer",
+    "login", "lru", "media", "monitor", "organize", "state", "store",
+    "transcode", "unavailable",
+})
+LEGACY_TG_SRC_RE = re.compile(
+    r"^download-engine/crates/orig-tg/src/([A-Za-z0-9_]+)\.rs$"
+)
+
+
+def evidence_path(p: str) -> str:
+    """历史证据路径 → 当前真实位置（仅用于存在性判定，不改文档正文）。"""
+    m = LEGACY_TG_SRC_RE.match(p)
+    if m and m.group(1) in MIGRATED_MEDIA_MODULES:
+        return f"download-engine/crates/orig-media/src/{m.group(1)}.rs"
+    return p
+
+
 errors: list[str] = []
 warnings: list[str] = []
 # `--quiet`：只印结论（供 pre-commit 用——100 条历史告警刷屏会把真正的 ERROR 埋掉）；
@@ -558,8 +582,9 @@ def main() -> int:
         #    `docs/preview/…` 就是漏出来的那一个）。
         local_missing: list[str] = []
         for p in sorted(set(PATH_RE.findall(text))):
-            exists = os.path.exists(os.path.join(ROOT, p))
-            ignored = git_ignores(p)
+            resolved = evidence_path(p)
+            exists = os.path.exists(os.path.join(ROOT, resolved))
+            ignored = git_ignores(resolved)
             if ignored and exists:
                 continue                      # 本地证据，本机已核
             if ignored:
@@ -595,7 +620,8 @@ def main() -> int:
         ev_text = text.split("## 验收证据", 1)[1].split("\n## ", 1)[0] if has_ev else ""
         ev_refs = [
             p for p in set(PATH_RE.findall(ev_text))
-            if os.path.exists(os.path.join(ROOT, p)) and not git_ignores(p)
+            if os.path.exists(os.path.join(ROOT, evidence_path(p)))
+            and not git_ignores(evidence_path(p))
         ]
         ev_commits = [h for h in set(HASH_RE.findall(ev_text)) if h in commits]
         if not ev_refs and not ev_commits:

@@ -8,7 +8,7 @@
 //!
 //! 1. 真实客户端就绪 → 正常提供服务；
 //! 2. 不可用（凭证缺失 / MTProto 连接失败）→ 挂载
-//!    [`orig_tg::unavailable::UnavailableClient`]，所有 TG 能力返回 503 + 原因。
+//!    [`orig_media::unavailable::UnavailableClient`]，所有 TG 能力返回 503 + 原因。
 //!
 //! 曾经存在的第三态是「连不上就换一个**会说谎**的假客户端继续对外服务」：接口照常 200，
 //! 前端只看到「未登录 / 发不出验证码」，一次连接故障被读成登录态丢失。已彻底移除。
@@ -33,13 +33,13 @@
 
 use std::sync::Arc;
 
-use orig_tg::config::Config;
+use orig_media::config::Config;
 use orig_tg::grammers::GrammersClient;
-use orig_tg::login::Client;
+use orig_media::login::Client;
 use orig_tg::routes;
 use orig_tg::routes::configure_delivery_loopback_only;
-use orig_tg::state::{AppState, Availability};
-use orig_tg::unavailable::UnavailableClient;
+use orig_media::state::{AppState, Availability};
+use orig_media::unavailable::UnavailableClient;
 
 /// 端口占用（最常见启动失败）的退出码：显式退出而非 panic，便于脚本/运维判断。
 const EXIT_BIND_FAILED: i32 = 3;
@@ -205,7 +205,7 @@ async fn main() {
     stage(&format!("telegram client built (availability={})", availability.label()));
 
     // 打开存储；失败即致命退出（见 `EXIT_STORE_FAILED` 注释），不做空库兜底。
-    let store = match orig_tg::store::Store::open(&config.db_path).await {
+    let store = match orig_media::store::Store::open(&config.db_path).await {
         Ok(s) => s,
         Err(e) => {
             eprintln!(
@@ -231,7 +231,7 @@ async fn main() {
     // 教训与 BUG-420 同型：**碰字节前先按库侧解析链拿根，不许用 Boot 配置直拼**。
     {
         let dl_root = state.store.download_root().await;
-        let removed = orig_tg::blob::cleanup_download_locks(&dl_root);
+        let removed = orig_media::blob::cleanup_download_locks(&dl_root);
         if removed > 0 {
             eprintln!(
                 "[tg][boot] removed {removed} stale download lock(s) from {} (BUG-772)",
@@ -241,9 +241,10 @@ async fn main() {
         stage("download locks cleaned");
     }
 
-    // BUG-759/P0：转码调度器常驻 + 启动期孤儿回收（上一进程的 running 任务清算）。
-    // 必须在任何入队请求可到达之前就位——排在路由服务启动前的装配区。
-    orig_tg::transcode::init_scheduler(state.clone()).await;
+    // BUG-805 / D2-B：转码任务的注册权与消费者都已归 daemon。
+    // 这里的 `state.store` 是 `tg/store.db`（媒体行已按迁移判据清零），再起一个
+    // scheduler 只会消费前端看不见的影子队列，并让 ffmpeg 仍从 TG 进程名下 spawn。
+    // 对应实现见 `orig-daemon/src/main.rs` 启动链里的 `init_scheduler`。
 
     // 2026-10-21 用户裁定「内部文件不入治理」：库根搬进引擎工作区 `.orighub/`，
     // 下载根顶层只留用户内容 —— 这样成品扫描只需排 `.` 开头就是结构性正确，
@@ -251,7 +252,7 @@ async fn main() {
     // 必须排在下面那次「顶层普通文件 → legacy-downloads」迁移之前。
     {
         let root = state.store.download_root().await;
-        orig_tg::store::Store::migrate_library_into_engine_dir(&root);
+        orig_media::store::Store::migrate_library_into_engine_dir(&root);
     }
 
     // BUG-421：旧库根搬迁的**行级补漏**。上一步只搬目录，行的 `file_path` 由受管根
@@ -444,7 +445,7 @@ async fn main() {
                 bg.config.hash_backfill_delay_secs,
             ))
             .await;
-            let rep = orig_tg::hash_backfill::backfill_content_hashes(&bg, 0).await;
+            let rep = orig_media::hash_backfill::backfill_content_hashes(&bg, 0).await;
             if !rep.is_noop() {
                 println!("[tg] BUG-420 hash backfill: {}", rep.summary());
             }
@@ -478,7 +479,7 @@ async fn main() {
     // mock 构建照常启动（它同样是「可用」态），否则合成夹具的喂数行为会与生产路径分叉，
     // 让验收覆盖不到真实链路。
     if availability.is_ready() {
-        orig_tg::monitor::spawn(state.clone());
+        orig_media::monitor::spawn(state.clone());
     } else {
         state.push_log("monitor not started: telegram unavailable");
     }
@@ -499,7 +500,7 @@ async fn main() {
         let st = state.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            if st.client.view().await.phase == orig_tg::login::LoginPhase::Authorized {
+            if st.client.view().await.phase == orig_media::login::LoginPhase::Authorized {
                 routes::spawn_dialog_scan(st);
             }
         });
@@ -559,10 +560,9 @@ async fn main() {
     );
     stage("http serving");
 
-    // BUG-653：转码自愈循环。用户原话「转码失败的视频一直就失败了,永远不会修复」——
-    // 失败标记此前只有界面在消费，没有任何东西会重试。循环放在 serve 之前启动：
-    // 它自己 sleep 首轮，不会拖慢监听。
-    routes::spawn_transcode_repair_loop(state.clone());
+    // BUG-653 的转码自愈循环已随调度器一起迁到 daemon（BUG-805 / D2-B）：
+    // 失败标记现在写在新库，只有 daemon 侧的 worker 能消费它。此处不再启动，
+    // 否则「重试」会把任务投进一个没有消费者的影子队列。
 
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("[fatal] server error: {e}");

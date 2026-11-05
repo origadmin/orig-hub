@@ -234,25 +234,60 @@ async fn main() {
             "[daemon] engine task store unavailable; download records will NOT survive a restart"
         );
     }
-    // BUG-805 / D2-A：daemon 打开**自己的**媒体库（`<data_dir>/media/media_library.db`），
-    // 不再与 TG 插件共用 `<data_dir>/tg/store.db` 连接。本批只建实体、不迁数据：
-    // 一次性快照迁移需要停机窗口 + A/B 二进制副本（BUG-805 动作 5），故此处绝不调用
-    // `orig_media::transfer::snapshot_into`。库打不开只降级，绝不阻断内核启动
+    // BUG-805 / D2-A + D2-B：daemon 打开**自己的**媒体库
+    // （`<data_dir>/media/media_library.db`），不再与 TG 插件共用
+    // `<data_dir>/tg/store.db` 连接；`/api/media/*` 的注册权也已归 daemon。
+    // 一次性快照迁移在停机窗口里由独立二进制 `orig-media-migrate` 显式执行，
+    // 启动流程**绝不**调用 `orig_media::transfer::snapshot_into`（不可逆数据动作
+    // 不允许隐式触发）。库打不开只降级，绝不阻断内核启动
     // （与 TaskStore 同一容错口径）。
     let data_dir = crate::state::tg_data_dir();
-    let media_store = match orig_media::store::MediaStore::open(&data_dir).await {
+    let media_store = match orig_media::own_store::MediaStore::open(&data_dir).await {
         Ok(s) => {
             eprintln!(
-                "[daemon] media store opened at {} (cutover pending, BUG-805)",
+                "[daemon] media store opened at {} (BUG-805 / D2-B: daemon-owned library, /api/media/* served here)",
                 s.db_path().display()
             );
             Some(Arc::new(s))
         }
         Err(e) => {
-            eprintln!("[daemon] media store unavailable: {e}; media routes stay on orig-tg");
+            eprintln!("[daemon] media store unavailable: {e}; media routes not registered");
             None
         }
     };
+    // BUG-805 / D2-B：daemon 自己装配媒体 handler 的 state。
+    //
+    // 关键点：这里**没有** MTProto 客户端 —— 用诚实空对象 + `Availability::Unavailable`，
+    // 媒体库读端点（stats / series / items…）只吃 `st.store`，不检查 TG 可用性，
+    // 所以 TG 插件进程死亡不会让资料库失明。TG 来源导入仍由 orig-tg 负责。
+    // 库文件与 `MediaStore` 用的是同一个 `<data_dir>/media/media_library.db`。
+    let media_state = match orig_media::store::Store::open(
+        orig_media::own_store::db_file(&data_dir),
+    )
+    .await
+    {
+        Ok(s) => Some(Arc::new(orig_media::state::AppState::new(
+            Arc::new(orig_media::unavailable::UnavailableClient::new(
+                "media library is served by orig-daemon; TG source import lives in orig-tg",
+            )),
+            orig_media::config::Config::default(),
+            orig_media::state::Availability::Unavailable(
+                "no MTProto client in daemon; media library itself is available".to_string(),
+            ),
+            false,
+            s,
+        ))),
+        Err(e) => {
+            eprintln!("[daemon] media handler state unavailable: {e}; media routes not registered");
+            None
+        }
+    };
+    // BUG-805 / D2-B：转码任务的消费者必须跟**注册它的宿主**在同一个进程。
+    // `/api/media/transcode/*` 已归 daemon，若只有 orig-tg 在旧库上跑调度器，
+    // 前端提交到 daemon 的任务会写进新库 `transcode_job` 然后永久排队 ——
+    // 「提交成功却永不执行」是最典型的假绿。这里用 daemon 自己的 media_state
+    // 启动常驻 worker 与自愈循环，二者都指向 `media/media_library.db`。
+    let media_tasks = media_state.clone();
     let state = Arc::new(
         AppState::new(
             port,
@@ -261,8 +296,14 @@ async fn main() {
             config.clone(),
             store.map(Arc::new),
         )
-        .with_media_store(media_store),
+        .with_media_store(media_store)
+        .with_media_state(media_state),
     );
+    if let Some(ms) = media_tasks {
+        orig_media::transcode::init_scheduler(ms.clone()).await;
+        orig_media::routes::spawn_transcode_repair_loop(ms);
+        eprintln!("[daemon] media transcode scheduler + repair loop started on daemon-owned store");
+    }
 
     // TG 可选插件：按配置拉起 orig-tg 子进程（注入主配置代理）。
     //

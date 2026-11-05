@@ -163,12 +163,16 @@ async fn health() -> impl IntoResponse {
     }))
 }
 
-/// `GET /api/media/library/status` —— daemon 自有媒体库**状态**（BUG-805 / D2-A）。
+/// `GET /api/media/library/status` —— daemon 自有媒体库状态（BUG-805，D2-A → D2-B）。
 ///
-/// ⚠️ 这是**诊断端点**，不是资料库消费端点：本批 `mediaBase()` 仍指向 orig-tg，
-/// 前端不会调它。它存在的意义是让「媒体库归谁」可被外部证伪 ——
-/// `cutover=false` / `serving=false` / `trafficOwner="orig-tg"` 三字段恒为真，
-/// 任何人把切流提前宣布成已完成，都会与这个端点对不上。
+/// 这是**诊断端点**，不是资料库消费端点。D2-A 阶段它用一组恒 false 的哨兵防止
+/// 「提前宣布切流完成」；D2-B 之后 `/api/media/*` 已由 daemon 注册、前端基址已切
+/// `daemonBase()`，那些常量就成了**假红**。现在 `serving` / `trafficOwner` 由
+/// `state.media_state` 这一**可证伪的注册事实**决定，`migrated` / `schemaComplete`
+/// 由库自身结构决定；两者都不许靠常量冒充。
+///
+/// 前端基址是否真打到 daemon，不由本端点自证：由构建产物、静态门禁与 S2
+/// 「kill orig-tg 后 `GET /api/media/series` 仍 200」共同守。本端点只报注册权。
 ///
 /// 可用性契约（用户 2026-11-06 裁定）：库没打开就如实 503 + 原因，
 /// 绝不回一个「看起来可用」的空状态。
@@ -182,13 +186,13 @@ async fn media_library_status(State(state): State<Arc<AppState>>) -> Response {
                 "cutover": false,
                 "serving": false,
                 "schemaComplete": false,
-                "trafficOwner": "orig-tg",
-                "reason": "media store not opened; media traffic is still served by orig-tg",
+                "trafficOwner": "none",
+                "reason": "media store not opened; /api/media/* not registered on daemon",
             })),
         )
             .into_response();
     };
-    match store.status().await {
+    match store.status(state.media_state.is_some()).await {
         Ok(s) => axum::Json(serde_json::json!({
             "opened": s.opened,
             "migrated": s.migrated,
@@ -208,6 +212,7 @@ async fn media_library_status(State(state): State<Arc<AppState>>) -> Response {
                 "opened": true,
                 "cutover": false,
                 "serving": false,
+                "trafficOwner": "none",
                 "error": e.to_string(),
             })),
         )
@@ -2398,9 +2403,226 @@ fn compute_interfaces() -> serde_json::Value {
     })
 }
 
+
+/// BUG-805 / D2-B：`/api/media/*` 的**唯一注册表**在 daemon。
+///
+/// handler 实体来自共享 crate `orig-media::routes`（不依赖 orig-tg 进程）。
+/// 媒体库不可用时（`state.media_state == None`）整个子路由不挂载，
+/// 端点直接 404，而不是挂上去再返回 503 假装存在。
+fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
+    axum::Router::new()
+        .route("/api/media/stats", get(orig_media::routes::media_stats))
+        .route(
+            "/api/media/items",
+            get(orig_media::routes::list_media_items).post(orig_media::routes::import_media_items),
+        )
+        .route(
+            "/api/media/items/:id",
+            get(orig_media::routes::get_media_item).patch(orig_media::routes::patch_media_item).delete(orig_media::routes::delete_media_item),
+        )
+        .route("/api/media/items/:id/tags", axum::routing::put(orig_media::routes::set_media_item_tags))
+        .route("/api/media/items/:id/raw", get(orig_media::routes::media_item_raw))
+        // 网格/封面用的**真缩略图**（`?w=`）：原图当缩略图是媒体库卡顿的根因。
+        .route("/api/media/items/:id/thumb", get(orig_media::routes::media_item_thumb))
+        // BUG-657B：进度条位置帧雪碧图（悬停看帧选位）
+        .route("/api/media/items/:id/sprite", get(orig_media::routes::media_item_sprite))
+        .route("/api/media/items/:id/sprite.jpg", get(orig_media::routes::media_item_sprite_jpg))
+        // BUG-208：浏览器无硬件 HEVC 时的兼容流（按需实时转码 H.264 + 代理缓存）。
+        .route("/api/media/items/:id/stream", get(orig_media::routes::media_item_stream))
+        // BUG-637：「重建缓存」动词 —— 删掉这条内容的所有代理产物（含 `.part`）与
+        // 失败标记，让下一次播放从零开始转（而不是接着在坏产物/坏标记上重试）。
+        .route(
+            "/api/media/items/:id/stream/reset",
+            axum::routing::post(orig_media::routes::media_item_stream_reset),
+        )
+        // BUG-653：转码失败不再是终态 —— 清单可读、可立即重试（自愈循环的显式入口）。
+        .route(
+            "/api/media/transcode/failures",
+            get(orig_media::routes::list_transcode_failures),
+        )
+        .route(
+            "/api/media/transcode/repair",
+            axum::routing::post(orig_media::routes::repair_transcode_failures),
+        )
+        /*
+         * BUG-754：格式转换插件（原视频转成目标格式，产物 = 新条目）。
+         *
+         * 与上面的 `/transcode/failures|repair` **不是同一件事**：那两条是「播放代理
+         * 转码失败的自愈」，属播放链路；这里是把整片转成另一个文件，属插件能力。
+         * 路径同族是历史原因（都叫 transcode），语义以 `/jobs` 这一段区分。
+         */
+        .route(
+            "/api/media/transcode/jobs",
+            get(orig_media::routes::list_transcode_jobs).post(orig_media::routes::create_transcode_job),
+        )
+        // BUG-759/P0：清空已结束任务（字面量段，与 `:id` 不冲突，matchit 静态优先）。
+        .route(
+            "/api/media/transcode/jobs/clear-finished",
+            axum::routing::post(orig_media::routes::clear_finished_transcode_jobs),
+        )
+        .route(
+            "/api/media/transcode/jobs/:id",
+            axum::routing::delete(orig_media::routes::delete_transcode_job),
+        )
+        .route(
+            "/api/media/transcode/jobs/:id/cancel",
+            axum::routing::post(orig_media::routes::cancel_transcode_job),
+        )
+        .route(
+            "/api/media/transcode/jobs/:id/retry",
+            axum::routing::post(orig_media::routes::retry_transcode_job),
+        )
+        .route(
+            "/api/media/transcode/queue",
+            axum::routing::get(orig_media::routes::get_transcode_queue).patch(orig_media::routes::patch_transcode_queue),
+        )
+        // BUG-820：播放侧活动 ffmpeg 实时注册表（正在转哪个 / live 还是烤制 / 几路）。
+        // 与 `/jobs`（格式转换队列，落库持久）不同源：这是进程注册表，只读。
+        .route("/api/media/transcode/active", get(orig_media::routes::get_transcode_active))
+        .route("/api/media/proxy/budget", get(orig_media::routes::get_proxy_budget))
+        .route("/api/media/items/:id/format", get(orig_media::routes::media_item_format))
+        .route("/api/media/items/by-ref", get(orig_media::routes::media_item_by_ref))
+        .route("/api/media/items/by-refs", get(orig_media::routes::media_item_by_refs))
+        .route("/api/media/export/preview", get(orig_media::routes::export_preview))
+        .route("/api/media/export", axum::routing::post(orig_media::routes::export_media))
+        // D24-A（BUG-311）：批量整理（mp3tag 式）—— 预览全表 diff 与执行分两端点。
+        // 「一动词一端点」：preview 只读、可随意重复调用；apply 才落盘。
+        .route(
+            "/api/media/organize/preview",
+            axum::routing::post(orig_media::routes::organize_preview),
+        )
+        .route(
+            "/api/media/organize/apply",
+            axum::routing::post(orig_media::routes::organize_apply),
+        )
+        .route("/api/media/organize/presets", get(orig_media::routes::organize_presets))
+        .route(
+            "/api/media/series",
+            get(orig_media::routes::list_media_series).post(orig_media::routes::create_media_series),
+        )
+        .route(
+            "/api/media/series/:id",
+            get(orig_media::routes::get_media_series)
+                .patch(orig_media::routes::patch_media_series)
+                .delete(orig_media::routes::delete_media_series),
+        )
+        .route(
+            "/api/media/series/:id/tags",
+            axum::routing::put(orig_media::routes::set_media_series_tags),
+        )
+        .route(
+            "/api/media/series/:id/episodes",
+            axum::routing::post(orig_media::routes::add_media_episode),
+        )
+        .route(
+            "/api/media/series/:id/episodes/append",
+            axum::routing::post(orig_media::routes::append_media_episodes),
+        )
+        .route(
+            "/api/media/series/:id/merge",
+            axum::routing::post(orig_media::routes::merge_media_series),
+        )
+        // BUG-261：剧集级「补缺」——一次请求把这部剧所有无字节分集的可缓存来源
+        // 入队（本仓规约：批量操作禁止前端循环调单条；判据 2 要求 10 集缺 ⇒ 1 个请求）。
+        // BUG-704：剧集「整理」——归并错编的集、统一集标题、报告路径异常。
+        // `apply=false` 是预览（dry-run），`true` 才真写；两步都要，禁止一键直接改库。
+        .route(
+            "/api/media/series/:id/normalize",
+            axum::routing::post(orig_media::routes::normalize_media_series),
+        )
+        // BUG-703：全库「重复内容」清理 —— 同集多份同内容 / 纯孤儿条目可清，
+        // 跨集同内容只报告（`media_episode.item_id` 全表 UNIQUE，同一份内容进两部剧
+        // 必须两条，删了等于删集）。同样两段式：`apply=false` 预览。
+        .route("/api/media/dedupe", axum::routing::post(orig_media::routes::dedupe_media_content))
+        .route(
+            "/api/media/series/:id/recache-missing",
+            axum::routing::post(orig_media::routes::recache_series_missing),
+        )
+        // D22-A②（BUG-296）：剧集级组清单 —— 序号全集 + 每条状态 + 真缺口（先减挂图）。
+        // 剧集详情的「缺集灰条」与「已登记未编入」列表都由它派生。
+        .route(
+            "/api/media/series/:id/manifest",
+            get(orig_media::routes::get_series_manifest),
+        )
+        // BUG-730：换主图「其他图片」层的候选 —— 只出**图**（photo），带上「这张图在
+        // 别处属于哪部剧」，并排除本剧自己用过的、以及没有字节的（后者永远点不动）。
+        // 不能复用 `/api/media/items?kind=photo`：那里 `seriesId` 只从 `media_episode`
+        // 派生，图片的 `seriesId` 恒为 NULL ⇒ 前端「不是本剧」的过滤形同虚设。
+        .route(
+            "/api/media/series/:id/cover-candidates",
+            get(orig_media::routes::list_cover_candidates),
+        )
+        // D22-A⑥：人工**拆剧** —— 把同一部剧里被误并进来的条目移到新剧集。
+        // 组键统一后「同频道同名幂等同一部」，误并的出口只有这一个（不做自动冲突弹窗）。
+        .route(
+            "/api/media/series/:id/split",
+            axum::routing::post(orig_media::routes::split_media_series),
+        )
+        // BUG-771 切片 B：把某个条目（主条目或备用来源）移动到指定剧集的指定槽位。
+        .route(
+            "/api/media/item/:itemId/move-to-slot",
+            axum::routing::post(orig_media::routes::move_item_to_slot_handler),
+        )
+        // D22-A②（BUG-296）：**按组清单真缺口**补缓存 —— 收「连条目都没有 / 已登记未编入」
+        // 的序号（挂图除外）。与 recache-missing（只收已存在但无字节的分集）互补。
+        .route(
+            "/api/media/series/:id/recache-gap",
+            axum::routing::post(orig_media::routes::recache_series_gap),
+        )
+        .route(
+            "/api/media/episodes/:id",
+            axum::routing::patch(orig_media::routes::patch_media_episode).delete(orig_media::routes::delete_media_episode),
+        )
+        .route(
+            "/api/media/episodes/:id/move",
+            axum::routing::post(orig_media::routes::move_media_episode),
+        )
+        // 备用来源（BUG-039 冲突1）：同一集多缓存来源 —— 挂载 / 切主 / 摘除。
+        .route(
+            "/api/media/episodes/:id/sources",
+            axum::routing::post(orig_media::routes::attach_episode_source),
+        )
+        .route(
+            "/api/media/episodes/:id/sources/primary",
+            axum::routing::post(orig_media::routes::switch_episode_source),
+        )
+        .route(
+            "/api/media/episodes/:id/sources/:item_id",
+            axum::routing::delete(orig_media::routes::detach_episode_source),
+        )
+        // 集级图片挂载（BUG-168）：一集可挂多张图（replace-all），一图也可挂多集。
+        .route(
+            "/api/media/episodes/:id/images",
+            axum::routing::post(orig_media::routes::attach_episode_images),
+        )
+        .route(
+            "/api/media/episodes/:id/images/:item_id",
+            axum::routing::delete(orig_media::routes::detach_episode_image),
+        )
+        // 集的统一挂载读模型（D1=B 第一步）：主条目 / 备用源 / 挂图收敛成一个有序列表。
+        .route(
+            "/api/media/episodes/:id/bindings",
+            get(orig_media::routes::list_episode_bindings),
+        )
+        .route("/api/media/tags", get(orig_media::routes::list_media_tags).post(orig_media::routes::create_media_tag))
+        .route(
+            "/api/media/tags/:id",
+            axum::routing::patch(orig_media::routes::patch_media_tag).delete(orig_media::routes::delete_media_tag),
+        )
+        .route("/api/media/scan", axum::routing::post(orig_media::routes::scan_media_dir))
+        // BUG-420：内容 hash 覆盖率体检 + 存量回填（`hash_file` 的生产入口）。
+        .route("/api/media/hashes", get(orig_media::routes::media_hash_coverage))
+        .route(
+            "/api/media/hashes/backfill",
+            axum::routing::post(orig_media::routes::media_hash_backfill),
+        )
+        // M2 缓存模块独立路由组（BUG-051 §0：缓存不再挂在 TG 端）
+        .with_state(state)
+}
+
 /// 构造路由树（含鉴权中间件）。
 pub fn router(state: Arc<AppState>) -> axum::Router {
-    axum::Router::new()
+    let core = axum::Router::new()
         .route("/health", get(health))
         // BUG-392：GET 是**统一列表**（全来源）；POST（新增任务）语义不变。
         .route("/api/downloads", get(list_unified).post(add))
@@ -2454,7 +2676,13 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             state.clone(),
             auth_middleware,
         ))
-        .with_state(state)
+        .with_state(state.clone());
+
+    // 媒体库子路由用**另一个** state 类型，先各自 with_state 成 Router<()> 再合并。
+    match state.media_state.as_ref() {
+        Some(ms) => core.merge(media_router(ms.clone())),
+        None => core,
+    }
 }
 
 /// 当前 Unix 秒（`pub(crate)`：`activity.rs` 的时间戳同源，避免两套时钟口径）。

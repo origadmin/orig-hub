@@ -1,37 +1,44 @@
-//! orig-media —— 媒体库核心实体（BUG-805 / D2-A 拆库第一批）。
+//! orig-media —— 媒体库服务实体（BUG-805：D2-A 拆库 + D2-B 归入 daemon）。
 //!
-//! # 这一批解决什么
+//! # 归属
 //!
-//! 在 `docs/design/tg-plugin-decoupling-2026-10-30.md` §2.1 A 里，定稿要求
-//! 「媒体库表迁移进 daemon 自有 store（或独立 media 服务），tg 只负责 TG 来源导入」。
-//! 到本批之前，媒体表的建表 DDL 只存在于 `orig-tg/src/media.rs::migrate`，
-//! 而 `Store` 打开的库文件是 `<tg_data_dir>/tg/store.db` —— 于是 TG 进程一停，
-//! 整个媒体库连带失明（BUG-172 / BUG-600 / BUG-803）。
+//! 媒体库的表定义、store、HTTP handler、转码、ffmpeg、缓存与整理逻辑
+//! **全部在本 crate**，不依赖 `orig-tg`，也不依赖 MTProto。
+//! 路由表分属两个宿主：
+//! - `/api/media/*` → `orig-daemon/src/routes.rs`（媒体库唯一所有者）
+//! - `/api/tg/*`     → `orig-tg/src/routes.rs`（TG 来源插件）
 //!
-//! 本批把 **媒体库表定义** 抽成不依赖 TG 的独立 crate，并给 daemon 一个
-//! **自己的**库文件与连接。这是 D2-A 拆库的编译期实体，不是运行期切流：
+//! 因此 kill 掉 orig-tg 进程后，媒体库仍然可读 —— 这是 BUG-172 / BUG-805
+//! 的结构判据，不是靠文档约定。
 //!
-//! - `orig-tg` 改为调用 [`schema::migrate`]，行为逐字不变（增量迁移链原样保留）；
-//! - `orig-daemon` 打开独立 `media/media_library.db`，可独立读写媒体表；
-//! - 一次性数据迁移见 [`transfer::snapshot_from_legacy`]，**本批不接入启动流程** ——
-//!   按 BUG-805 动作 5，它需要停机窗口 + A/B 二进制副本，属于下一批。
+//! # 子模块
 //!
-//! # 明确不做（避免假绿）
-//!
-//! - 不删 `orig-tg/src/routes.rs` 里的 `/api/media/*` 路由；
-//! - 不改前端 `mediaBase()`；
-//! - 不注册任何会被前端当成「媒体库已可用」的消费端点；
-//! - `/api/media/library/status` 只如实报告 `cutover=false`，绝不宣称已切流。
-//!
-//! 判据见 `scripts/verify_media_split.py`；反向证伪必须 FAIL + exit 1。
+//! - [`schema`] / [`own_store`] / [`transfer`]：核心 DDL、daemon 自有库、一次性迁移器
+//! - [`store`] / [`state`] / [`routes`]：媒体 handler 闭包（D2-B 从 orig-tg 迁入）
+//! - [`config`] / [`login`] / [`unavailable`]：来源客户端抽象（TG 实现在 orig-tg crate）
 
+pub mod blob;
+pub mod cache;
+pub mod config;
+pub mod ffmpeg_caps;
+pub mod hash_backfill;
+pub mod installer;
+pub mod login;
+pub mod lru;
+pub mod media;
+pub mod monitor;
+pub mod organize;
+pub mod own_store;
+pub mod routes;
 pub mod schema;
+pub mod state;
 pub mod store;
+pub mod transcode;
 pub mod transfer;
+pub mod unavailable;
 
 use thiserror::Error;
 
-/// 媒体库实体错误。所有失败都带上下文，不吞原因。
 #[derive(Debug, Error)]
 pub enum MediaError {
     #[error("media store io error at {path}: {source}")]
@@ -42,7 +49,6 @@ pub enum MediaError {
     },
     #[error("media store database error: {0}")]
     Db(#[from] libsql::Error),
-    /// 数据完整性 / 归属判据不满足。这类错误**必须**让调用方红，不允许降级成警告。
     #[error("media invariant violated: {0}")]
     Invariant(String),
 }

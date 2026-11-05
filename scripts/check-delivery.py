@@ -66,9 +66,14 @@ def fmt(ts: float) -> str:
 
 
 def boundary_gate() -> int:
-    """BUG-803：交付链同时守住模块边界 —— 新增越权路由/spawn 一律阻断。"""
+    """BUG-803 / BUG-807：交付链守住模块边界目标态。
+
+    `--strict` 曾是人工验证开关；D2-B 之后目标态已达成（orig-tg 媒体路由=0、
+    ffmpeg-spawn=0、daemon 注册媒体端点），继续用宽松模式等于允许把越权代码
+    悄悄装回去。这里切成默认，让「回归」在交付链上直接判红。
+    """
     r = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "check-module-boundary.py")],
+        [sys.executable, str(REPO / "scripts" / "check-module-boundary.py"), "--strict"],
         capture_output=True, text=True,
     )
     print(r.stdout.strip())

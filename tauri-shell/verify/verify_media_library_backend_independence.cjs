@@ -14,7 +14,9 @@
  *   node verify_media_library_backend_independence.cjs
  * 环境变量：
  *   APP_URL     默认 http://127.0.0.1:5180/
- *   TG_BASE     默认 http://127.0.0.1:9877   （资料库后端实际端口）
+ *   MEDIA_BASE  默认 http://127.0.0.1:19786 （资料库后端 = daemon；
+ *               兼容旧名 TG_BASE。BUG-805 / D2-B 后端点注册权已迁出 orig-tg，
+ *               仍打 19787 会把「TG 插件挂了」误判成「资料库后端挂了」）
  *   OUT_DIR     默认 <repo>/verify_shots/media-library/   （证据落盘，ignored）
  *
  * 退出码：0 = 全部断言通过；1 = 存在 FAIL（缺陷存在）。
@@ -24,7 +26,11 @@ const path = require('path')
 const { launch } = require('./lib/cdp.cjs')
 
 const APP_URL = process.env.APP_URL || 'http://127.0.0.1:5180/'
-const TG_BASE = (process.env.TG_BASE || 'http://127.0.0.1:9877').replace(/\/$/, '')
+const MEDIA_BASE = (
+  process.env.MEDIA_BASE ||
+  process.env.TG_BASE ||
+  'http://127.0.0.1:19786'
+).replace(/\/$/, '')
 const OUT_DIR =
   process.env.OUT_DIR ||
   path.join(__dirname, '..', '..', 'verify_shots', 'media-library')
@@ -54,11 +60,11 @@ async function fetchJson(url, timeoutMs = 4000) {
   fs.mkdirSync(OUT_DIR, { recursive: true })
 
   // ---- 1. 资料库后端此刻是否可达，以及它自己报告的真实条目数 ----
-  const stats = await fetchJson(`${TG_BASE}/api/media/stats`)
+  const stats = await fetchJson(`${MEDIA_BASE}/api/media/stats`)
   const backendUp = Boolean(stats.ok)
   const realItems = backendUp ? Number(stats.body.items || 0) : null
   console.log(
-    `[env] library backend ${TG_BASE} : ${backendUp ? 'UP' : 'DOWN'}` +
+    `[env] library backend ${MEDIA_BASE} : ${backendUp ? 'UP' : 'DOWN'}` +
       (backendUp ? `  items=${realItems}` : `  (${stats.error || ('http ' + stats.status)})`),
   )
 
@@ -137,7 +143,7 @@ async function fetchJson(url, timeoutMs = 4000) {
   const summary = {
     at: new Date().toISOString(),
     appUrl: APP_URL,
-    libraryBackend: TG_BASE,
+    libraryBackend: MEDIA_BASE,
     backendUp,
     realItems,
     dom: {

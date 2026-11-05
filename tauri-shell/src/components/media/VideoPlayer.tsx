@@ -26,7 +26,8 @@ import {
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
 import { computePlayedSegments, playedAxisToContent, probeMediaStream, getMediaItem } from '../../api/media'
 import { displayCurrentSeconds } from '../../lib/playerTime'
-import { fetchTgTools, tgBase } from '../../api/tg'
+import { fetchTgTools } from '../../api/tg'
+import { daemonBase } from '../../api/daemon'
 import { fetchActiveTranscodes, type ActiveTranscodeJob } from '../../api/transcode'
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
@@ -628,9 +629,10 @@ function PlayerProgressBar({
         ) {
           setSprite({
             // 清单里的 image 是相对路径（`/api/media/items/:id/sprite.jpg`）——
-            // 必须**归一化成绝对地址**（`tgBase()`），否则 `background-image` 打到
-            // vite 被 SPA fallback 成 index.html，帧图区域渲染成黑块（B4 截图实证）。
-            image: m.image.startsWith('/') ? `${tgBase()}${m.image}` : m.image,
+            // 必须**归一化成绝对地址**（`daemonBase()`，与清单同源），否则
+            // `background-image` 打到 vite 被 SPA fallback 成 index.html，
+            // 帧图区域渲染成黑块（B4 截图实证）。
+            image: m.image.startsWith('/') ? `${daemonBase()}${m.image}` : m.image,
             interval: m.interval,
             cols: m.cols,
             tile_w: m.tile_w,

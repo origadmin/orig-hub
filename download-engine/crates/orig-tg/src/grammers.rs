@@ -33,8 +33,8 @@ use grammers_client::{Client as TgClient, SenderPool, SignInError, tl};
 use sha2::Digest;
 use tokio::sync::Mutex;
 
-use crate::config::Config;
-use crate::login::{
+use orig_media::config::Config;
+use orig_media::login::{
     dialog_display_title, Channel, Client, ClientError, DownloadOutcome, Folder, LinkPreview,
     LoginPhase, MediaItem, MediaRange, MediaStream, SessionView, Thumbnail,
 };
@@ -200,9 +200,9 @@ pub struct GrammersClient {
     /// 媒体元数据缓存（BUG-028）：`(chat_id, message_id) -> MediaMeta`。
     /// 播放器 seek / 续传 Range / 缩略图重渲染都会重新请求同一媒体，
     /// 每次都要付出一次 `get_messages_by_id` RPC（实测 ~1.2s）——命中即零 RPC。
-    media_meta: crate::lru::TtlLru<(i64, i64), MediaMeta>,
+    media_meta: orig_media::lru::TtlLru<(i64, i64), MediaMeta>,
     /// 缩略图字节缓存（BUG-028）：缩略图不可变，字节级缓存让 feed 重渲染零 TG 流量。
-    thumb_cache: crate::lru::TtlLru<(i64, i64), Arc<Vec<u8>>>,
+    thumb_cache: orig_media::lru::TtlLru<(i64, i64), Arc<Vec<u8>>>,
     /// 缩略图**全局并发闸门**（卡顿根治）。
     ///
     /// 一个频道视图一次会发 20+ 张缩略图（实测 22 张/视图）。无上限时它们同时打
@@ -349,8 +349,8 @@ impl GrammersClient {
             api_hash,
             pending: Mutex::new(pending),
             peer_cache: tokio::sync::Mutex::new(HashMap::new()),
-            media_meta: crate::lru::TtlLru::new(MEDIA_META_CAP, MEDIA_META_TTL),
-            thumb_cache: crate::lru::TtlLru::new(THUMB_CACHE_CAP, THUMB_TTL),
+            media_meta: orig_media::lru::TtlLru::new(MEDIA_META_CAP, MEDIA_META_TTL),
+            thumb_cache: orig_media::lru::TtlLru::new(THUMB_CACHE_CAP, THUMB_TTL),
             thumb_gate: tokio::sync::Semaphore::new(THUMB_MAX_CONCURRENCY),
             thumb_locks: tokio::sync::Mutex::new(HashMap::new()),
             thumb_disk: {
@@ -1043,7 +1043,7 @@ impl Client for GrammersClient {
         chat_id: i64,
         message_id: i64,
         dir: &str,
-        progress: Option<&crate::login::DownloadProgress>,
+        progress: Option<&orig_media::login::DownloadProgress>,
     ) -> Result<DownloadOutcome, ClientError> {
         // 无限额调用点（若日后出现）走默认档；缓存条目路径经
         // `download_limited` 携带运行时解析的限额（BUG-271）。
@@ -1052,7 +1052,7 @@ impl Client for GrammersClient {
             message_id,
             dir,
             progress,
-            &crate::login::DownloadLimits::default(),
+            &orig_media::login::DownloadLimits::default(),
         )
         .await
     }
@@ -1067,8 +1067,8 @@ impl Client for GrammersClient {
         chat_id: i64,
         message_id: i64,
         dir: &str,
-        progress: Option<&crate::login::DownloadProgress>,
-        limits: &crate::login::DownloadLimits,
+        progress: Option<&orig_media::login::DownloadProgress>,
+        limits: &orig_media::login::DownloadLimits,
     ) -> Result<DownloadOutcome, ClientError> {
         // PeerRef 走缓存（dialogs 扫描后已填充）。
         let peer = self.resolve_peer(chat_id).await
@@ -1110,8 +1110,8 @@ impl Client for GrammersClient {
 
         let dir = PathBuf::from(dir);
         // 临时文件落在 `<dir>/.blobs/_tmp/`（与正式 blob 同卷 ⇒ rename 原子）。
-        let _tmp_legacy = crate::blob::tmp_path(&dir); // uuid 命名保留给未来非续传用途
-        tokio::fs::create_dir_all(crate::blob::tmp_dir(&dir))
+        let _tmp_legacy = orig_media::blob::tmp_path(&dir); // uuid 命名保留给未来非续传用途
+        tokio::fs::create_dir_all(orig_media::blob::tmp_dir(&dir))
             .await
             .map_err(|e| ClientError::Other(format!("create blob tmp dir: {e}")))?;
 
@@ -1135,9 +1135,9 @@ impl Client for GrammersClient {
         //      —— `parallel_range_stream` 的 boundary/take 语义天然支持，无需新机制。
         //   `file_reference` 时效无需刷新：本函数每次尝试都 `get_messages_by_id`
         //   重新取消息，引用总是新的。
-        let part_path = crate::blob::tmp_dir(&dir).join(format!("cache-{chat_id}_{message_id}.part"));
+        let part_path = orig_media::blob::tmp_dir(&dir).join(format!("cache-{chat_id}_{message_id}.part"));
         let lock_path =
-            crate::blob::tmp_dir(&dir).join(format!("cache-{chat_id}_{message_id}.lock"));
+            orig_media::blob::tmp_dir(&dir).join(format!("cache-{chat_id}_{message_id}.lock"));
         const LOCK_STALE_SECS: u64 = 24 * 3600; // 与墙钟上限（BUG-271 MAX_SECS）对齐
         let lock = match std::fs::OpenOptions::new()
             .write(true)
@@ -1984,7 +1984,7 @@ async fn hash_file(path: &Path) -> io::Result<String> {
         }
         h.update(&buf[..n]);
     }
-    Ok(crate::blob::hex_encode(&h.finalize()))
+    Ok(orig_media::blob::hex_encode(&h.finalize()))
 }
 
 impl PartFile {
@@ -2102,9 +2102,9 @@ impl PartFile {
         let hash = if self.resumed_from > 0 {
             hash_file(&self.part).await?
         } else {
-            crate::blob::hex_encode(&self.hasher.clone().finalize())
+            orig_media::blob::hex_encode(&self.hasher.clone().finalize())
         };
-        let final_path = crate::blob::blob_path(download_dir, &hash);
+        let final_path = orig_media::blob::blob_path(download_dir, &hash);
         if final_path.exists() {
             let _ = tokio::fs::remove_file(&self.part);
             self.persisted = true;
@@ -2540,7 +2540,7 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), content, "blob 字节必须完整");
             // 内容寻址：哈希必须与全文一次性算出的结果逐位一致
             use sha2::Digest;
-            let expect = crate::blob::hex_encode(&sha2::Sha256::digest(&content));
+            let expect = orig_media::blob::hex_encode(&sha2::Sha256::digest(&content));
             assert_eq!(hash, expect, "续传路径的哈希必须等于全文哈希");
         }
     }
@@ -2753,7 +2753,7 @@ mod tests {
     fn link_down_rpc_failure_is_503_not_400() {
         use axum::response::IntoResponse;
         let e = GrammersClient::classify_rpc_err(true, "request error: dropped (cancelled)");
-        let res: axum::response::Response = crate::routes::ApiError::from(e).into_response();
+        let res: axum::response::Response = orig_media::routes::ApiError::from(e).into_response();
         assert_eq!(
             res.status(),
             503,

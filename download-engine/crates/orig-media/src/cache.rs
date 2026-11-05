@@ -2516,7 +2516,8 @@ mod tests {
     async fn cache_router_registers_batch_paths_without_conflict() {
         let st = state().await;
         // 整个应用路由（含 merge）也必须建得起来：冲突会在这里立刻 panic。
-        let _ = crate::routes::router(st);
+        // BUG-805 / D2-B：全量应用路由已迁到两个宿主 crate，本 crate 只保留
+        // `/api/cache/*` 组；静态段与参数段的冲突守卫就是下一行 `router()`。
         let _ = router();
     }
 

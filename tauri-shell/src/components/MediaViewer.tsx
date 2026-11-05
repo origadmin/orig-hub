@@ -411,7 +411,7 @@ export function MediaViewer(props: {
   const spriteUrl = useMemo(() => {
     if (mode !== 'play') return null
     const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
-    // BUG-657B：绝对地址（`mediaItemSpriteUrl` 内走 `tgBase()`）。相对路径会被
+    // BUG-657B：绝对地址（`mediaItemSpriteUrl` 内走 `daemonBase()`）。相对路径会被
     // vite SPA fallback 成 index.html（200 + HTML），`r.json()` 直接失败。
     return m ? mediaItemSpriteUrl(Number(m[1])) : null
   }, [cur?.streamSrc, mode])

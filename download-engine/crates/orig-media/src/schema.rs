@@ -5,8 +5,9 @@
 //! 本批把它搬到不依赖 grammers / `orig_tg::state` 的独立 crate：
 //! `orig-tg` 与 `orig-daemon` 都调用 [`migrate`]，不会再长出第二份定义。
 //!
-//! ⚠️ 增量迁移（ALTER 补列、BUG-720 重建表、触发器）仍留在 `orig-tg/src/media.rs`，
-//! 本批**故意不动**：它们是历史库升级链，改动等于碰用户数据。下一批连同路由一起收口。
+//! ⚠️ 增量迁移（ALTER 补列、BUG-720 重建表、触发器）仍留在 `media.rs::migrate` 的
+//! 994 行历史升级链里，本批**故意不动**：它们是历史库升级链，改动等于碰用户数据。
+//! D2-B 之后该文件已在 `orig-media` crate 内，不再是 `orig-tg/src/media.rs`。
 
 use libsql::Connection;
 
@@ -33,11 +34,21 @@ pub const MEDIA_TABLES: &[&str] = &[
     "media_episode_removed",
 ];
 
+/// 媒体服务**运行所需**的共享表：既不是媒体内容行，也不是 TG 自有数据。
+///
+/// `app_setting` 存 `download_dir` / `last_download_root` / ffmpeg 配置与历史迁移标记；
+/// `Store::download_root()` 与启动期修复链都读它。把它当 TG 表剥掉，新库会重建一张
+/// **空表** ⇒ 下载根回退到默认内容根，几千行媒体数据全在却一条都播不了（与
+/// BUG-420/421/772 同型：不许拿配置默认值直拼字节位置）。`transcode_job` 是格式转换
+/// 任务队列（BUG-754），同样归媒体服务所有。
+/// 这两张表随媒体库一起**全量迁移并逐表校验**，但 `clear_legacy` 不清它们。
+pub const MEDIA_RUNTIME_TABLES: &[&str] = &["app_setting", "transcode_job"];
+
 /// 属于 **TG 插件域**的表。用于反向证伪：迁移后新库里一张都不许出现。
 ///
 /// `media_message` 特意列在这里：它是按前缀最容易误判成媒体表的那一张。
+/// `app_setting` / `transcode_job` **不在此列**（见上），误剥会造成静默的字节失联。
 pub const TG_TABLES: &[&str] = &[
-    "app_setting",
     "cache_task",
     "cache_task_item_wall",
     "dialog_cache",
@@ -45,7 +56,6 @@ pub const TG_TABLES: &[&str] = &[
     "monitor_filter",
     "monitored_channel",
     "sync_cursor",
-    "transcode_job",
 ];
 
 /// 媒体库核心建表批。
@@ -191,7 +201,7 @@ mod tests {
 
     #[tokio::test]
     async fn migrate_is_idempotent_and_creates_all_core_tables() {
-        let dir = crate::store::fixture_dir("schema_migrate");
+        let dir = crate::own_store::fixture_dir("schema_migrate");
         let db = dir.join("media_library.db");
         let conn = libsql::Builder::new_local(&db)
             .build()
