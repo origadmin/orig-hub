@@ -25,6 +25,8 @@ mock = []
 
 [dependencies]
 orig-core = { path = "../orig-core" }
+# BUG-805 / D2-A：媒体库表定义已迁出 TG 插件，此处只消费唯一真源。
+orig-media = { path = "../orig-media" }
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

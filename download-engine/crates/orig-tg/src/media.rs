@@ -1303,94 +1303,11 @@ async fn converge_duplicate_slots(conn: &Connection) -> libsql::Result<usize> {
 
 /// 建表（幂等）。与 TG 流水表同库，表名统一 `media_*` 前缀但语义独立。
 pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
-    conn.execute_batch(
-        r#"
-        CREATE TABLE IF NOT EXISTS media_item (
-            id        INTEGER PRIMARY KEY AUTOINCREMENT,
-            source    TEXT NOT NULL,
-            ref       TEXT NOT NULL,
-            title     TEXT NOT NULL,
-            kind      TEXT NOT NULL,
-            file_path TEXT,
-            poster    TEXT,
-            size      INTEGER,
-            duration  INTEGER,
-            width     INTEGER,
-            height    INTEGER,
-            added_at  INTEGER NOT NULL,
-            UNIQUE(source, ref)
-        );
-        CREATE TABLE IF NOT EXISTS media_series (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            title       TEXT NOT NULL,
-            description TEXT,
-            kind        TEXT NOT NULL DEFAULT 'series',
-            poster      TEXT,
-            year        INTEGER,
-            source_key  TEXT,
-            created_at  INTEGER NOT NULL,
-            updated_at  INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS media_episode (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            series_id  INTEGER NOT NULL,
-            item_id    INTEGER NOT NULL,
-            season     INTEGER NOT NULL DEFAULT 1,
-            episode_no INTEGER NOT NULL DEFAULT 1,
-            title      TEXT,
-            -- BUG-657A：多段跳过（不播区间列表），JSON 数组 `[{start,end}]`（内容绝对秒）。
-            -- 旧 BUG-496 单窗口（skip_start_sec/skip_end_sec）已迁移并入此列后删除（见 migrate）。
-            skip_segments TEXT,
-            -- 选集行**必须唯一**：一集就是一行（用户 2026-11-03：「2 个第一集选集是绝对禁止的」）。
-            -- 「一集多源 / 多视频」是**同一行下面的备用源**（`media_episode_source`），不是多行。
-            UNIQUE(series_id, season, episode_no)
-        );
-        CREATE TABLE IF NOT EXISTS media_tag (
-            id    INTEGER PRIMARY KEY AUTOINCREMENT,
-            name  TEXT NOT NULL UNIQUE,
-            color TEXT
-        );
-        CREATE TABLE IF NOT EXISTS media_item_tag (
-            item_id INTEGER NOT NULL,
-            tag_id  INTEGER NOT NULL,
-            PRIMARY KEY (item_id, tag_id)
-        );
-        CREATE TABLE IF NOT EXISTS media_series_tag (
-            series_id INTEGER NOT NULL,
-            tag_id    INTEGER NOT NULL,
-            PRIMARY KEY (series_id, tag_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_media_item_kind ON media_item(kind);
-        CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id);
-        -- D24-A（BUG-309）：内容寻址 blob 的引用计数表。
-        --
-        -- `refcount` 是**可重算的派生值**（权威算法 = `SELECT COUNT(*) FROM media_item
-        -- WHERE content_hash = media_blob.hash`，见 `Store::recount_blobs`）—— 它是缓存，
-        -- 不是第二份真源。整表对旧库是新表，`CREATE ... IF NOT EXISTS` 安全（BUG-032）。
-        CREATE TABLE IF NOT EXISTS media_blob (
-            hash         TEXT PRIMARY KEY,
-            size         INTEGER NOT NULL,
-            refcount     INTEGER NOT NULL DEFAULT 0,
-            created_at   INTEGER NOT NULL,
-            last_seen_at INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_media_blob_refcount ON media_blob(refcount);
-        -- D24-A / BUG-311：批量整理的**发布层**登记表。
-        --
-        -- 整理产物（用户指定目录下的硬链接 / 副本）登记在这里，作为「外部发布路径」——
-        -- **不是**字节唯一来源：外部删了产物不影响库内播放（播放永远走 blob，
-        -- `media_item.file_path`）。一内容可发布到多处（多目录 / 多次整理），故
-        -- 主键是 (item_id, path)。整表对新旧库都是新表，`CREATE ... IF NOT EXISTS` 安全。
-        CREATE TABLE IF NOT EXISTS media_publish (
-            item_id    INTEGER NOT NULL,
-            path       TEXT NOT NULL,
-            mode       TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            PRIMARY KEY (item_id, path)
-        );
-        "#,
-    )
-    .await?;
+    // BUG-805 / D2-A：媒体库表定义的**唯一真源**已迁到 `orig-media` crate。
+    // 逐字搬运，行为不变（含 media_episode 的 UNIQUE(series_id, season, episode_no)）。
+    // 后续增量迁移链（BUG-720 重建表 / ALTER 补列 / 触发器）仍留在本函数，
+    // 下一批连同 `/api/media/*` 路由一起收口。
+    orig_media::schema::migrate(conn).await?;
     // ── BUG-720（第三次复报）：把「同季集号唯一」表级约束**补回来** ──
     //
     // 上一版（用户 2026-11-03 第一次复报后）把这条约束**拆掉**，让同号多行并存 ——

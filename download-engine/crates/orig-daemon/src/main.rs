@@ -234,13 +234,35 @@ async fn main() {
             "[daemon] engine task store unavailable; download records will NOT survive a restart"
         );
     }
-    let state = Arc::new(AppState::new(
-        port,
-        registry,
-        events_tx,
-        config.clone(),
-        store.map(Arc::new),
-    ));
+    // BUG-805 / D2-A：daemon 打开**自己的**媒体库（`<data_dir>/media/media_library.db`），
+    // 不再与 TG 插件共用 `<data_dir>/tg/store.db` 连接。本批只建实体、不迁数据：
+    // 一次性快照迁移需要停机窗口 + A/B 二进制副本（BUG-805 动作 5），故此处绝不调用
+    // `orig_media::transfer::snapshot_into`。库打不开只降级，绝不阻断内核启动
+    // （与 TaskStore 同一容错口径）。
+    let data_dir = crate::state::tg_data_dir();
+    let media_store = match orig_media::store::MediaStore::open(&data_dir).await {
+        Ok(s) => {
+            eprintln!(
+                "[daemon] media store opened at {} (cutover pending, BUG-805)",
+                s.db_path().display()
+            );
+            Some(Arc::new(s))
+        }
+        Err(e) => {
+            eprintln!("[daemon] media store unavailable: {e}; media routes stay on orig-tg");
+            None
+        }
+    };
+    let state = Arc::new(
+        AppState::new(
+            port,
+            registry,
+            events_tx,
+            config.clone(),
+            store.map(Arc::new),
+        )
+        .with_media_store(media_store),
+    );
 
     // TG 可选插件：按配置拉起 orig-tg 子进程（注入主配置代理）。
     //

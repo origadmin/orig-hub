@@ -9,6 +9,8 @@ path = "src/main.rs"
 
 [dependencies]
 orig-core = { path = "../orig-core" }
+# BUG-805 / D2-A：daemon 自有媒体库实体（不再依附 TG 插件进程）。
+orig-media = { path = "../orig-media" }
 orig-net = { path = "../orig-net" }
 orig-protocol-virtual = { path = "../orig-protocol-virtual" }
 orig-protocol-http = { path = "../orig-protocol-http" }

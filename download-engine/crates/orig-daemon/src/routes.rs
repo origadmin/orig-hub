@@ -163,6 +163,58 @@ async fn health() -> impl IntoResponse {
     }))
 }
 
+/// `GET /api/media/library/status` —— daemon 自有媒体库**状态**（BUG-805 / D2-A）。
+///
+/// ⚠️ 这是**诊断端点**，不是资料库消费端点：本批 `mediaBase()` 仍指向 orig-tg，
+/// 前端不会调它。它存在的意义是让「媒体库归谁」可被外部证伪 ——
+/// `cutover=false` / `serving=false` / `trafficOwner="orig-tg"` 三字段恒为真，
+/// 任何人把切流提前宣布成已完成，都会与这个端点对不上。
+///
+/// 可用性契约（用户 2026-11-06 裁定）：库没打开就如实 503 + 原因，
+/// 绝不回一个「看起来可用」的空状态。
+async fn media_library_status(State(state): State<Arc<AppState>>) -> Response {
+    let Some(store) = state.media_store.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "opened": false,
+                "migrated": false,
+                "cutover": false,
+                "serving": false,
+                "schemaComplete": false,
+                "trafficOwner": "orig-tg",
+                "reason": "media store not opened; media traffic is still served by orig-tg",
+            })),
+        )
+            .into_response();
+    };
+    match store.status().await {
+        Ok(s) => axum::Json(serde_json::json!({
+            "opened": s.opened,
+            "migrated": s.migrated,
+            "cutover": s.cutover,
+            "serving": s.serving,
+            "schemaComplete": s.schema_complete,
+            "dbPath": s.db_path,
+            "tables": s.tables,
+            "missingTables": s.missing_tables,
+            "totalRows": s.total_rows,
+            "trafficOwner": s.traffic_owner,
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({
+                "opened": true,
+                "cutover": false,
+                "serving": false,
+                "error": e.to_string(),
+            })),
+        )
+            .into_response(),
+    }
+}
+
 /// 同名文件自动重命名的候选：`name (1).ext` / `name (2).ext` … 直到磁盘上不存在。
 ///
 /// 只在「原路径**已存在**」时调用（见 [`add`] 的完整度检测分支）；语义是「给冲突文件
@@ -2372,6 +2424,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/fs/dirs", get(fsbrowse::list_dirs))
         .route("/api/interfaces", get(list_interfaces))
         .route("/api/config", get(get_config))
+        // BUG-805 / D2-A：daemon 自有媒体库状态。诊断端点，**不承接**前端媒体流量
+        // （mediaBase 仍指向 orig-tg，直到下一批切流）。
+        .route("/api/media/library/status", get(media_library_status))
         .route("/api/config/classify", axum::routing::put(put_config_classify))
         .route("/api/config/proxy", axum::routing::put(put_config_proxy))
         // BUG-234：download_dir 此前只读（GET /api/config），设置页改了也不生效 ——

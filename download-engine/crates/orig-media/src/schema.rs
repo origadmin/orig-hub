@@ -1,0 +1,231 @@
+//! 媒体库表定义 —— **唯一真源**（BUG-805 / D2-A）。
+//!
+//! 本文件原来整段内联在 `orig-tg/src/media.rs::migrate` 的 `execute_batch` 里。
+//! 只要建表语句住在 TG 插件进程内，「媒体库归谁」就无法在编译期表达。
+//! 本批把它搬到不依赖 grammers / `orig_tg::state` 的独立 crate：
+//! `orig-tg` 与 `orig-daemon` 都调用 [`migrate`]，不会再长出第二份定义。
+//!
+//! ⚠️ 增量迁移（ALTER 补列、BUG-720 重建表、触发器）仍留在 `orig-tg/src/media.rs`，
+//! 本批**故意不动**：它们是历史库升级链，改动等于碰用户数据。下一批连同路由一起收口。
+
+use libsql::Connection;
+
+use crate::Result;
+
+/// 属于**媒体库**的表白名单。
+///
+/// 判据不是「名字以 `media_` 开头」——`media_message` 是 TG 频道消息流水表，
+/// 与资料库无关；而 `media_blob` / `media_publish` 虽不带实体语义却归媒体库。
+/// 白名单是**显式枚举**，新增表必须在这里登记，否则迁移与校验都会漏掉它。
+pub const MEDIA_TABLES: &[&str] = &[
+    "media_item",
+    "media_series",
+    "media_episode",
+    "media_tag",
+    "media_item_tag",
+    "media_series_tag",
+    "media_blob",
+    "media_publish",
+    "media_episode_skip_segment",
+    "media_series_removed",
+    "media_episode_source",
+    "media_episode_image",
+    "media_episode_removed",
+];
+
+/// 属于 **TG 插件域**的表。用于反向证伪：迁移后新库里一张都不许出现。
+///
+/// `media_message` 特意列在这里：它是按前缀最容易误判成媒体表的那一张。
+pub const TG_TABLES: &[&str] = &[
+    "app_setting",
+    "cache_task",
+    "cache_task_item_wall",
+    "dialog_cache",
+    "media_message",
+    "monitor_filter",
+    "monitored_channel",
+    "sync_cursor",
+    "transcode_job",
+];
+
+/// 媒体库核心建表批。
+///
+/// 逐字复制自 `orig-tg/src/media.rs::migrate`（BUG-805 之前的唯一副本），
+/// 包含 `media_episode` 的 `UNIQUE(series_id, season, episode_no)` ——
+/// 「一集恒一行」的结构保证（BUG-720 第三次复报），**不允许**在搬迁中丢失。
+pub const CORE_DDL: &str = r#"
+        CREATE TABLE IF NOT EXISTS media_item (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            source    TEXT NOT NULL,
+            ref       TEXT NOT NULL,
+            title     TEXT NOT NULL,
+            kind      TEXT NOT NULL,
+            file_path TEXT,
+            poster    TEXT,
+            size      INTEGER,
+            duration  INTEGER,
+            width     INTEGER,
+            height    INTEGER,
+            added_at  INTEGER NOT NULL,
+            UNIQUE(source, ref)
+        );
+        CREATE TABLE IF NOT EXISTS media_series (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            title       TEXT NOT NULL,
+            description TEXT,
+            kind        TEXT NOT NULL DEFAULT 'series',
+            poster      TEXT,
+            year        INTEGER,
+            source_key  TEXT,
+            created_at  INTEGER NOT NULL,
+            updated_at  INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS media_episode (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            series_id  INTEGER NOT NULL,
+            item_id    INTEGER NOT NULL,
+            season     INTEGER NOT NULL DEFAULT 1,
+            episode_no INTEGER NOT NULL DEFAULT 1,
+            title      TEXT,
+            -- BUG-657A：多段跳过（不播区间列表），JSON 数组 `[{start,end}]`（内容绝对秒）。
+            -- 旧 BUG-496 单窗口（skip_start_sec/skip_end_sec）已迁移并入此列后删除（见 migrate）。
+            skip_segments TEXT,
+            -- 选集行**必须唯一**：一集就是一行（用户 2026-11-03：「2 个第一集选集是绝对禁止的」）。
+            -- 「一集多源 / 多视频」是**同一行下面的备用源**（`media_episode_source`），不是多行。
+            UNIQUE(series_id, season, episode_no)
+        );
+        CREATE TABLE IF NOT EXISTS media_tag (
+            id    INTEGER PRIMARY KEY AUTOINCREMENT,
+            name  TEXT NOT NULL UNIQUE,
+            color TEXT
+        );
+        CREATE TABLE IF NOT EXISTS media_item_tag (
+            item_id INTEGER NOT NULL,
+            tag_id  INTEGER NOT NULL,
+            PRIMARY KEY (item_id, tag_id)
+        );
+        CREATE TABLE IF NOT EXISTS media_series_tag (
+            series_id INTEGER NOT NULL,
+            tag_id    INTEGER NOT NULL,
+            PRIMARY KEY (series_id, tag_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_item_kind ON media_item(kind);
+        CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id);
+        CREATE TABLE IF NOT EXISTS media_blob (
+            hash         TEXT PRIMARY KEY,
+            size         INTEGER NOT NULL,
+            refcount     INTEGER NOT NULL DEFAULT 0,
+            created_at   INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_blob_refcount ON media_blob(refcount);
+        CREATE TABLE IF NOT EXISTS media_publish (
+            item_id    INTEGER NOT NULL,
+            path       TEXT NOT NULL,
+            mode       TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (item_id, path)
+        );
+        "#;
+
+/// 建表（幂等）。`orig-tg` 与 `orig-daemon` 共用这一份，DDL 不再有第二个所有者。
+///
+/// 返回 `libsql::Result<()>` 是刻意的：`orig-tg::media::migrate` 的签名就是它，
+/// 替换内联建表批时零适配层；`orig-media` 内部仍靠 `From<libsql::Error>` 提升。
+pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
+    // libsql 0.9 的 execute_batch 返回 Result<BatchRows, _>；建表批不需要结果集。
+    conn.execute_batch(CORE_DDL).await.map(|_| ())
+}
+
+/// 反证伪用：白名单不得把 TG 域表收进来，也不得有重复项。
+pub fn assert_table_lists_sane() -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for t in MEDIA_TABLES {
+        if !seen.insert(*t) {
+            return Err(crate::MediaError::Invariant(format!(
+                "MEDIA_TABLES 有重复项: {t}"
+            )));
+        }
+        if TG_TABLES.contains(t) {
+            return Err(crate::MediaError::Invariant(format!(
+                "{t} 同时出现在媒体库与 TG 域白名单"
+            )));
+        }
+    }
+    if !TG_TABLES.contains(&"media_message") {
+        return Err(crate::MediaError::Invariant(
+            "TG_TABLES 必须显式包含 media_message（前缀误判陷阱）".into(),
+        ));
+    }
+    if !MEDIA_TABLES.contains(&"media_episode") {
+        return Err(crate::MediaError::Invariant(
+            "MEDIA_TABLES 必须包含 media_episode（一集恒一行）".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_message_is_not_a_media_table() {
+        assert!(!MEDIA_TABLES.contains(&"media_message"));
+        assert!(TG_TABLES.contains(&"media_message"));
+    }
+
+    #[test]
+    fn table_lists_are_disjoint_and_unique() {
+        assert_table_lists_sane().expect("白名单必须自洽");
+    }
+
+    #[test]
+    fn core_ddl_keeps_episode_slot_unique() {
+        // BUG-720：这条约束丢了就会出现两个「第一集」。
+        assert!(CORE_DDL.contains("UNIQUE(series_id, season, episode_no)"));
+        for t in ["media_item", "media_series", "media_episode", "media_blob"] {
+            assert!(CORE_DDL.contains(&format!("CREATE TABLE IF NOT EXISTS {t}")));
+        }
+    }
+
+    #[tokio::test]
+    async fn migrate_is_idempotent_and_creates_all_core_tables() {
+        let dir = crate::store::fixture_dir("schema_migrate");
+        let db = dir.join("media_library.db");
+        let conn = libsql::Builder::new_local(&db)
+            .build()
+            .await
+            .unwrap()
+            .connect()
+            .unwrap();
+        migrate(&conn).await.unwrap();
+        migrate(&conn).await.unwrap();
+
+        let mut rows = conn
+            .query(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                (),
+            )
+            .await
+            .unwrap();
+        let mut names = Vec::new();
+        while let Some(r) = rows.next().await.unwrap() {
+            names.push(r.get::<String>(0).unwrap());
+        }
+        for t in [
+            "media_item",
+            "media_series",
+            "media_episode",
+            "media_tag",
+            "media_item_tag",
+            "media_series_tag",
+            "media_blob",
+            "media_publish",
+        ] {
+            assert!(names.contains(&t.to_string()), "缺少表 {t}");
+        }
+        assert!(!names.iter().any(|n| TG_TABLES.contains(&n.as_str())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

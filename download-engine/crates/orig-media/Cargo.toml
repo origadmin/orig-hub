@@ -1,0 +1,13 @@
+[package]
+name = "orig-media"
+version.workspace = true
+edition.workspace = true
+description = "orig-hub media library core: schema + own store (BUG-805 / D2-A)"
+
+[dependencies]
+libsql = { version = "0.9.30", features = ["core"], default-features = false }
+thiserror.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

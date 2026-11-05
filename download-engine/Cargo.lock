@@ -2198,6 +2198,7 @@ dependencies = [
  "futures",
  "libsql",
  "orig-core",
+ "orig-media",
  "orig-net",
  "orig-protocol-http",
  "orig-protocol-virtual",
@@ -2214,6 +2215,16 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zip 0.6.6",
+]
+
+[[package]]
+name = "orig-media"
+version = "0.1.0"
+dependencies = [
+ "libsql",
+ "serde",
+ "thiserror 1.0.69",
+ "tokio",
 ]
 
 [[package]]
@@ -2273,6 +2284,7 @@ dependencies = [
  "image",
  "libsql",
  "orig-core",
+ "orig-media",
  "reqwest",
  "serde",
  "serde_json",
