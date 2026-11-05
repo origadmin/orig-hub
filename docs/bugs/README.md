@@ -786,7 +786,7 @@
 | BUG-757 | 硬件编/解双头控制：设置开关作用域不透明（仅播放泵）+ 批转码不继承硬解 | fixed | shell+engine |
 | BUG-758 | 转码推导缺失：最佳配置推荐 + 转后体积/码率预估（采样试编码） | open | engine+shell |
 | BUG-759 | 转码队列名不副实：无并发调度、无 ETA、无媒体库直转、选择器简陋 | fixed | engine+shell |
-| BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | fixed | shell |
+| BUG-760 | ffmpeg 状态卡常驻噪音：就绪不该占卡，未就绪未走 TG 同款处置框 | closed | shell |
 | BUG-761 | 架构债：转码作业落在 orig-tg 内违反 BUG-600 定稿（越界/命名摇摆/重复治理/易失队列） | open | engine |
 | BUG-762 | 「可直接播放」词越权：芯片只知字节在盘，冒充播放能力（词改「已缓存」） | open | shell |
 | BUG-763 | 转码子系统以轮询端点 GET /jobs + GET /queue 违反 data-refresh A/B 裁定（重复请求） | open | engine+shell |
@@ -806,7 +806,7 @@
 | BUG-777 | TgPanel cacheRev 驱动全量回拉 cache/tasks：活跃期 1 req/s，违反 data-refresh §0.2/§0.3（第五处同型残留） | fixed | shell |
 | BUG-778 | 跳过区间编辑器「输入/拖拽不持久」：EpisodeEditPanel 陈旧闭包 clobber，每次键入/拖拽被还原成初始值（形同虚设） | fixed | shell |
 | BUG-779 | 视频播放窗口文本可被鼠标选中（影响观看）：MediaViewer 根容器缺 user-select 约束，加 select-none 级联全窗 | fixed | shell |
-| BUG-780 | ffmpeg 后台无限调起导致系统崩溃：transcode_slots 闸门只覆盖 persist=true 补完型，锚点直播流/雪碧图裸 spawn 无上限，叠加 BUG-122 解不动源反复触发 | fixed | engine |
+| BUG-780 | ffmpeg 后台无限调起导致系统崩溃：transcode_slots 闸门只覆盖 persist=true 补完型，锚点直播流/雪碧图裸 spawn 无上限，叠加 BUG-122 解不动源反复触发 | closed | engine |
 | BUG-781 | 播放页返回行右端常驻「已缓存」标签（红框区域禁止存在项目）：芯片改为仅 processing 渲染 | fixed | shell |
 | BUG-782 | 详情栏本集预览框底部圆角被「更换本集主图」黑条压断＋框尺寸随素材方向变（应定尺、横版居中） | fixed | shell |
 | BUG-783 | 「已缓存」说假话：字节在盘即标已缓存，实际播放卡顿；判据须含可直放性（推翻 BUG-762 结论） | fixed | engine+shell |
@@ -825,7 +825,7 @@
 | BUG-796 | 加载提示「加载+文字+文字」：多余小字违反明确需求的强制禁止项 | fixed | shell |
 | BUG-797 | 「更换本集主图」与「更换主图」两颗按钮样式不一致（基准＝「更换主图」全宽黑条） | fixed | shell |
 | BUG-798 | 两颗「更换主图」按钮改为光标进入图才显示（默认不显示） | fixed | shell |
-| BUG-799 | 无播放时后台 ffmpeg 脱管、野线程爆炸，杀掉后自动再启动（系统卡死，止血） | fixed | engine |
+| BUG-799 | 无播放时后台 ffmpeg 脱管、野线程爆炸，杀掉后自动再启动（系统卡死，止血） | open | engine |
 | BUG-800 | 媒体库详情页固定宽度居中，窗口改变时不适配（其余模块均 100% 宽度） | fixed | shell |
 | BUG-801 | 支持第三方 resolver 插件安装 / 制定 OrigHub 自己的插件标准 | fixed | engine+shell |
 | BUG-802 | 界面/引擎构建号不一致的口径错位（编译期烙印被误读为契约不一致，非插件位置问题） | fixed | shell+engine |
@@ -838,15 +838,15 @@
 | BUG-809 | 插件管理 UI：本地 .ohplug 导入入口（承接 BUG-808 影响面） | fixed | shell |
 | BUG-810 | 错集多源归并遗漏——同一作品裂成多部剧（转换产物按 `item:{id}` 自建垃圾剧） | partial | engine |
 | BUG-811 | git-bug 正文必须自包含：对策完成须回填对策内容（关闭须用户按编号确认） | fixed | process |
-| BUG-812 | 孤儿 ffmpeg 未被回收（退出 / 非退出两种情形，Job Object 修复） | fixed | engine |
+| BUG-812 | 孤儿 ffmpeg 未被回收（退出 / 非退出两种情形，Job Object 修复） | closed | engine |
 | BUG-813 | 缓存状态误报 —— streamReady 缺失即冒称「已缓存」（门控旁路） | fixed | shell |
 | BUG-814 | 跳过区间「逻辑反转」报障 —— 全链路核验无反转，落「将跳过/将播放」预览诊断 | open | shell |
 | BUG-815 | 缓存不可观测 —— 看不到缓存哪个/多少/是否缓存，待优化播放卡死 | open | shell |
 | BUG-816 | BUG-812 孤儿 ffmpeg 修复仅 Windows 生效 —— 非 Windows 无父死回收 | open | engine |
 | BUG-817 | 合并连播时间显示「当前 > 总时长」—— 时间轴分子/分母轴不一致（跳过区间导致） | fixed | shell |
 | BUG-818 | 已缓存↔待优化无规则乱跳 + 已缓存条目自行「丢失」—— 引擎判定失败被当事实翻转（stream_ready 二元 stat / Unknown 压成 has_bytes=false），presence oracle（last-known TTL30s）根治 + 前端迟滞防御纵深 | fixed | engine |
-| BUG-819 | ffmpeg 无限重烤/野进程——断连裁定杀烤制（BUG-799 persist 路径接替）+ 收容 Job 类常量 7≠9 与结构体双错从未生效 + 预算 thrash（2GiB 装不下一部剧）+ 全程静默无日志；断连续烤/Job 双修/15min 驻留守卫/20GiB 预算/留痕 | fixed | engine |
-| BUG-820 | 状态监测无可发现入口（调试面板只有 D 键/右键）+ 播放侧 ffmpeg（预烤/实时流）不进任何注册表无端点——「转码在转哪个」无处可看；工具栏 ⓘ「播放统计」按钮 + 引擎 `GET /api/media/transcode/active`（RAII 注册/注销）+ 面板「转码活动」区块（标题/烤制|实时/锚点/倍速/年龄） | fixed | shell+engine |
+| BUG-819 | ffmpeg 无限重烤/野进程——断连裁定杀烤制（BUG-799 persist 路径接替）+ 收容 Job 类常量 7≠9 与结构体双错从未生效 + 预算 thrash（2GiB 装不下一部剧）+ 全程静默无日志；断连续烤/Job 双修/15min 驻留守卫/20GiB 预算/留痕 | closed | engine |
+| BUG-820 | 状态监测无可发现入口（调试面板只有 D 键/右键）+ 播放侧 ffmpeg（预烤/实时流）不进任何注册表无端点——「转码在转哪个」无处可看；工具栏 ⓘ「播放统计」按钮 + 引擎 `GET /api/media/transcode/active`（RAII 注册/注销）+ 面板「转码活动」区块（标题/烤制|实时/锚点/倍速/年龄） | closed | shell+engine |
 | BUG-821 | 下载引擎 统合清理（合并 54 个重叠 open 缺陷） | open | engine |
 | BUG-822 | TG 统合清理（合并 27 个重叠 open 缺陷） | open | engine |
 | BUG-823 | 播放 统合清理（合并 21 个重叠 open 缺陷） | open | shell |
