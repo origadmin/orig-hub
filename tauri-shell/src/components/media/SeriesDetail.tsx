@@ -198,7 +198,14 @@ import {
   shouldRenderEpisodeDescription,
   showSeasonHeaders,
 } from '../../lib/episodePresentation'
-import { cancelCoverJob, requestVideoPoster } from '../../lib/poster'
+import {
+  cancelCoverJob,
+  isPosterBudgetDropped,
+  markPosterFailed,
+  posterFailed,
+  requestVideoPoster,
+} from '../../lib/poster'
+import { seriesFrameKey, seriesFrameSeek, seriesFrameTarget } from '../../lib/seriesFrame'
 import { Deck, type DeckFrame } from './Deck'
 import { EpisodeEditPanel } from './EpisodeEditPanel'
 import { SeriesEditPanel } from './SeriesEditPanel'
@@ -1579,6 +1586,69 @@ export function SeriesDetail(props: {
   const kindLabel = (k: string): string => t(seriesKindLabelKey(k))
 
   const cover = resolveSeriesCover(detail)
+
+  /**
+   * 用户 2026-11-06 第 3 条：剧集封面没图时**抽视频帧**，不许停在无图 ICON。
+   *
+   * CDP 实测 `series-cover` 渲染的是 `<Film>` ICON，而同一剧集右栏预览已有画面：
+   * `resolveSeriesCover()` 只回「已有图片」，返回 null 时左栏直接落 ICON，没有一处
+   * 为它发起抽帧。抽帧能力一直在 `lib/poster`（卡片墙 / 右栏 focusProbe 都在用）。
+   * 目标条目由 `lib/seriesFrame.ts` 单点选定，避免各消费点再写一遍条件。
+   *
+   * 预算丢弃不是失败（有限重试）；真解码失败才记住并保留 ICON。抽出的帧只作
+   * 本次会话展示、不写库（`docs/design/episode-frame-poster.md` §2.5）。
+   */
+  const [seriesFrame, setSeriesFrame] = useState<string | null>(null)
+  const [seriesFrameFailed, setSeriesFrameFailed] = useState(false)
+  const frameItemId = seriesFrameTarget(detail, cover, (id) => {
+    const ep = detail.episodes.find((e) => e.itemId === id)
+    if (ep) return hasMediaBytes(ep)
+    // 封面条目可能不在分集列表里（独立登记）⇒ 按后端字节标志判定。
+    return detail.coverHasBytes !== false
+  })
+  // 片头 1s 常是黑场（CDP 实测）；取时长 10% 才能得到真正的一帧画面。
+  const seekTo = seriesFrameSeek(
+    detail.episodes.find((e) => e.itemId === frameItemId)?.duration,
+  )
+  useEffect(() => {
+    setSeriesFrame(null)
+    setSeriesFrameFailed(false)
+    if (frameItemId == null) return
+    const key = seriesFrameKey(frameItemId)
+    if (posterFailed(key)) {
+      setSeriesFrameFailed(true)
+      return
+    }
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let drops = 0
+    const attempt = () => {
+      if (!alive) return
+      // BUG-122 同族：抽帧必须走 /stream，不能走 /raw。CDP 实测同一条目
+      // /raw 画面亮度 0（全黑）、/stream 亮度 36.9~41.9，seek 与 duration 两者都正常。
+      void requestVideoPoster(key, mediaItemStreamUrl(frameItemId), seekTo, 640).then(
+        (p) => {
+          if (alive) setSeriesFrame(p.dataUrl)
+        },
+        (err: unknown) => {
+          if (!alive) return
+          if (isPosterBudgetDropped(err)) {
+            if (drops++ < 3) timer = setTimeout(attempt, 1500)
+            return
+          }
+          markPosterFailed(key)
+          setSeriesFrameFailed(true)
+        },
+      )
+    }
+    attempt()
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+      cancelCoverJob(key)
+    }
+  }, [detail.id, frameItemId, cover, seekTo])
+
   /**
    * BUG-593：封面方向决定**概览块**的排法（竖 ⇒ 左右，横 ⇒ 上下），
    * 但**动作行**（合并/拆分/选封面/编辑/删除）的位置不随它变 —— 见 `series-actions`。
@@ -1658,7 +1728,8 @@ export function SeriesDetail(props: {
     if (!cur || !focusCanProbe) return
     const key = `ep-focus-${cur.itemId}`
     let alive = true
-    void requestVideoPoster(key, mediaItemUrl(cur.itemId), 1, 640).then(
+    // 与左栏剧集封面同一条链：/stream（/raw 实测抽全黑帧）+ 避开片头黑场的 seek。
+    void requestVideoPoster(key, mediaItemStreamUrl(cur.itemId), seriesFrameSeek(cur?.duration), 640).then(
       (p) => {
         if (alive) setFocusProbe({ src: p.dataUrl, w: p.width, h: p.height })
       },
@@ -1863,8 +1934,26 @@ export function SeriesDetail(props: {
                   fit="object-contain"
                   className="h-full w-full"
                 />
+              ) : seriesFrame ? (
+                /* 运行时抽帧兜底：dataUrl 不落库，见 docs/design/episode-frame-poster.md §2.5 */
+                <img
+                  src={seriesFrame}
+                  alt={detail.title}
+                  className="h-full w-full object-contain"
+                  data-testid="series-cover-frame"
+                />
               ) : (
-                <span className="flex h-full w-full items-center justify-center text-muted">
+                <span
+                  data-testid="series-cover-fallback"
+                  data-reason={
+                    seriesFrameFailed
+                      ? 'decode-failed'
+                      : frameItemId == null
+                        ? 'no-playable-item'
+                        : 'extracting'
+                  }
+                  className="flex h-full w-full items-center justify-center text-muted"
+                >
                   {detail.kind === 'album' ? (
                     <ImageIcon className="h-8 w-8" />
                   ) : (
