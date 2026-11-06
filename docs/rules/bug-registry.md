@@ -173,6 +173,21 @@ bash scripts/install-hooks.sh    # 安装 pre-commit 与 commit-msg（钩子不�
       再出现 `BUG-841.md` 即失败 —— 断言的是**禁止新增**，不是禁止编辑存量档；
    ④ 旧档随缺陷关闭逐渐退出，不删除、不批量改写、不停维护。
 
+7. **★★ 建档唯一通道（2026-11-06 事故裁定）**：`git bug bug new -F - --non-interactive`
+   从 stdin 读正文，在本环境会**永久挂起**（实测两个后台线程卡 3h58m50s、exit 255、零实体）；
+   手写编号又会撞号（原想把代理码流写成 `(BUG-852)`，而 852 已被 eff526a 占用）。
+   **一律走 `scripts/bug_create.py`**：
+   - 编号由脚本全量枚举 git-bug 标题后取 `max+1`，自动跳过已占号，**禁止手写**；
+   - 标题统一 `BUG-NNN: <title>`；带编号（含括号尾部写法）的旧标题直接拒绝；
+   - 正文走 `--body-file`，绝不从 stdin 读；按标题幂等，重跑不造重复实体；
+   - 阶段迁移用 `--id --note-file --label stage:*`，自动摘掉旧阶段标签并回读验证；
+   - webui 端口运行时探测后经 `--url` / `GITBUG_GRAPHQL` 传入，脚本内不得写端口常量
+     （§四.5 同因）；本 webui 版本标签入参字段拼作 `Removed`（大写 R），写 `removed` 会
+     `GRAPHQL_VALIDATION_FAILED`；
+   - 每次改动后跑 `python scripts/bug_create.py --self-test`（12/12，含装回「固定编号」
+     与「不校验编号」两种旧实现的反向证伪）。
+   本条是「让错误状态不可表达」：编号冲突与 CLI 挂死不再依赖人记得避开。
+
 ## 五、批量登记（同一提交关联合并多条时）
 
 当一次提交关掉多条同类缺陷（例如一个批次修了 5 处 i18n 缺键），

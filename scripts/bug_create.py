@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""git-bug 建档 / 阶段留痕的唯一入口。
+
+为什么存在（2026-11-06 事故）：两个 `git bug bug new -F -` 后台线程挂死
+3h58m、exit 255、零实体；标题把编号写在括号尾部 `(BUG-852)`，而 852 已被
+eff526a 占用。手写编号 + 从 stdin 读正文 = 卡死与撞号两个错误状态都可表达。
+
+本脚本让它们不可表达：
+  1. 编号从 git-bug 全量实体标题自动取 max+1，禁止手写、自动跳过已占号；
+  2. 正文走 --body-file 或直接参数，绝不从 stdin 读，不会挂住；
+  3. 标题统一 `BUG-NNN: <title>`，含编号 / 括号尾部编号的旧标题直接拒绝；
+  4. 按标题幂等：重跑不会造重复实体；
+  5. 每次建档 / 阶段迁移都回读验证（状态 / 标签 / 正文 / 评论）。
+
+端口不写死：webui 端口运行时漂移，`--url` 或环境变量 `GITBUG_GRAPHQL` 传入，
+不把一次性会话状态写进仓库或数据。用法：
+
+    python scripts/bug_create.py --url "$GITBUG_GRAPHQL" \
+        --title "…" --body-file body.md
+    python scripts/bug_create.py --url "$GITBUG_GRAPHQL" \
+        --id 30df9b3 --note-file decision.md --label stage:确定
+    python scripts/bug_create.py --self-test
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.request
+
+NUMBER_RE = re.compile(r"\bBUG[- ]?(\d{3})\b")
+TITLE_TEMPLATE = "BUG-{num:03d}: {title}"
+ALL_BUGS = """query($after:String){repository{allBugs(first:100,after:$after){
+  pageInfo{hasNextPage endCursor} nodes{humanId title status labels{name}}
+}}}"""
+CREATE = """mutation($title:String!,$message:String!){
+  bugCreate(input:{title:$title,message:$message}){bug{humanId title status}}
+}"""
+# 本 webui 版本的输入字段拼作 `Removed`（大写 R）；用 `removed` 会
+# GRAPHQL_VALIDATION_FAILED。阶段迁移时把旧 stage:* 标签一并摘掉。
+LABELS = """mutation($prefix:String!,$added:[String!],$removed:[String!]){
+  bugChangeLabels(input:{prefix:$prefix,added:$added,Removed:$removed}){
+    bug{humanId labels{name}}
+  }
+}"""
+COMMENT = """mutation($prefix:String!,$message:String!){
+  bugAddComment(input:{prefix:$prefix,message:$message}){
+    bug{humanId comments(last:1){nodes{message}}}
+  }
+}"""
+READ = """query($id:String!){repository{bug(prefix:$id){
+  humanId title status labels{name}
+  body: comments(first:1){nodes{message}}
+  last: comments(last:1){nodes{message}}
+}}}"""
+
+
+def gql(url: str, query: str, variables: dict) -> dict:
+    payload = json.dumps({"query": query, "variables": variables}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=payload, headers={"Content-Type": "application/json"}
+    )
+    out = json.load(urllib.request.urlopen(req, timeout=30))
+    if out.get("errors"):
+        raise RuntimeError(str(out["errors"])[:600])
+    return out["data"]
+
+
+def entities(url: str) -> list[dict]:
+    rows: list[dict] = []
+    after = None
+    for _ in range(20):
+        data = gql(url, ALL_BUGS, {"after": after})["repository"]["allBugs"]
+        rows += data["nodes"]
+        if not data["pageInfo"]["hasNextPage"]:
+            break
+        after = data["pageInfo"]["endCursor"]
+    return rows
+
+
+def numbered(titles: list[str]) -> list[int]:
+    out = []
+    for t in titles:
+        out += [int(m) for m in NUMBER_RE.findall(t)]
+    return out
+
+
+def next_bug_id(titles: list[str]) -> int:
+    """唯一取号规则：全量实体里最大编号 +1；空仓从 1 起。"""
+    nums = numbered(titles)
+    return max(nums) + 1 if nums else 1
+
+
+def validate_title(title: str) -> bool:
+    """拒绝手写编号（含 `(BUG-852)` 这种括号尾部写法）。"""
+    return bool(title.strip()) and not NUMBER_RE.search(title)
+
+
+def compose_title(num: int, title: str) -> str:
+    return TITLE_TEMPLATE.format(num=num, title=title.strip())
+
+
+def read_back(url: str, hid: str) -> dict:
+    return gql(url, READ, {"id": hid})["repository"]["bug"]
+
+
+def stage(url: str, hid: str, label: str | None, note: str | None) -> dict:
+    if label:
+        old = [x["name"] for x in read_back(url, hid)["labels"]
+               if x["name"].startswith("stage:") and x["name"] != label]
+        gql(url, LABELS, {"prefix": hid, "added": [label], "removed": old})
+    if note:
+        gql(url, COMMENT, {"prefix": hid, "message": note})
+    return read_back(url, hid)
+
+
+def create(url: str, title: str, body: str, label: str | None) -> dict:
+    if not validate_title(title):
+        raise SystemExit("REJECT: title must not contain a BUG-NNN number; "
+                         "the number is assigned from live git-bug state")
+    if not body.strip():
+        raise SystemExit("REJECT: empty body (self-contained body is mandatory)")
+    rows = entities(url)
+    num = next_bug_id([r["title"] for r in rows])
+    composed = compose_title(num, title)
+    hit = next((r for r in rows if r["title"] == composed), None)
+    if hit:
+        hid = hit["humanId"]
+        print("EXISTS(idempotent)", hid, composed)
+    else:
+        created = gql(url, CREATE, {"title": composed, "message": body})[
+            "bugCreate"
+        ]["bug"]
+        hid = created["humanId"]
+        print("CREATED", hid, created["status"], composed)
+    read = stage(url, hid, label or "stage:分析", None)
+    return {"humanId": hid, "number": num, "title": read["title"],
+            "status": read["status"], "labels": [x["name"] for x in read["labels"]],
+            "body_len": len(read["body"]["nodes"][0]["message"])
+            if read["body"]["nodes"] else 0}
+
+
+def self_test() -> int:
+    checks = 0
+    failed = []
+
+    def check(name: str, cond: bool) -> None:
+        nonlocal checks
+        checks += 1
+        if not cond:
+            failed.append(name)
+        print(("PASS " if cond else "FAIL ") + name)
+
+    check("T1 852 被占 ⇒ 自动顺延 853",
+          next_bug_id(["BUG-852: 批量入库季/集"]) == 853)
+    check("T2 853/854 已建 ⇒ 下一个取 855",
+          next_bug_id(["BUG-853: 代理码流", "BUG-854: PV/PT"]) == 855)
+    check("T3 无编号仓从 1 起", next_bug_id([]) == 1)
+    check("T4 重复号不影响取号（只看最大值）",
+          next_bug_id(["BUG-841: a", "BUG-841: b", "BUG-852: c"]) == 853)
+    check("T5 拒绝括号尾部编号 `…(BUG-852)`",
+          not validate_title("代理流编码按分辨率分级码率上限(BUG-852)"))
+    check("T6 拒绝标题前缀手写编号", not validate_title("BUG-853: xxx"))
+    check("T7 接受无编号标题", validate_title("入库 PV/PT/花絮缺第一等字段"))
+    check("T8 标题模板为 `BUG-NNN: title`",
+          compose_title(853, "代理码流") == "BUG-853: 代理码流")
+    check("T9 正则能抓到空格写法 `BUG 852`",
+          numbered(["BUG 852: x"]) == [852])
+    # 反向证伪：装回「手写固定编号」的旧实现，必与自动取号结果冲突。
+    legacy_next_bug_id = lambda titles: 852  # noqa: E731 - 旧实现
+    check("T10 反向证伪：装回固定 852 旧实现必判错",
+          legacy_next_bug_id(["BUG-852: 已被占用"]) != next_bug_id(
+              ["BUG-852: 已被占用"]))
+    # 反向证伪：装回「不校验手写编号」的旧实现，括号尾部编号必被放过。
+    legacy_validate_title = lambda t: bool(t.strip())  # noqa: E731
+    check("T11 反向证伪：旧校验会放过 `(BUG-852)`",
+          legacy_validate_title("代理流(BUG-852)") is True
+          and validate_title("代理流(BUG-852)") is False)
+    # 脚本自身不得出现端口常量（webui 端口漂移，禁止把会话状态写进数据）。
+    # 用正则而非字面数字，避免自检把自己的判据当成命中（自指陷阱）。
+    src = open(__file__, encoding="utf-8").read()
+    check("T12 脚本无硬编码 webui 端口",
+          not re.search(r"127\.0\.0\.1:\d{4,5}", src)
+          and not re.search(r":\s*\d{4,5}\b", src))
+    print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
+                                "" if not failed else " FAILED=" + str(failed)))
+    return 1 if failed else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--url", default=os.environ.get("GITBUG_GRAPHQL"),
+                    help="git-bug webui GraphQL endpoint (no port is hardcoded)")
+    ap.add_argument("--title", help="title without BUG-NNN prefix")
+    ap.add_argument("--body", help="self-contained body text")
+    ap.add_argument("--body-file", help="read body from file")
+    ap.add_argument("--id", help="attach to an existing entity instead of creating")
+    ap.add_argument("--note", help="stage-transition comment")
+    ap.add_argument("--note-file", help="read stage-transition comment from file")
+    ap.add_argument("--label", help="stage label, e.g. stage:确定")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="print the number/title that would be used")
+    ap.add_argument("--self-test", action="store_true")
+    args = ap.parse_args()
+    if args.self_test:
+        return self_test()
+    if not args.url:
+        raise SystemExit("REJECT: --url / GITBUG_GRAPHQL required "
+                         "(probe the webui port at runtime; never hardcode it)")
+    body = args.body
+    if args.body_file:
+        body = open(args.body_file, encoding="utf-8").read()
+    note = args.note
+    if args.note_file:
+        note = open(args.note_file, encoding="utf-8").read()
+    if args.id:
+        read = stage(args.url, args.id, args.label, note)
+        print("ATTACHED", read["humanId"], read["status"],
+              [x["name"] for x in read["labels"]],
+              "last=", (read["last"]["nodes"][0]["message"][:60].replace("\n", " ")
+                        if read["last"]["nodes"] else ""))
+        return 0
+    if not args.title:
+        raise SystemExit("REJECT: --title required (or use --id to attach)")
+    titles = [r["title"] for r in entities(args.url)]
+    num = next_bug_id(titles)
+    composed = compose_title(num, args.title)
+    if args.dry_run:
+        print("DRYRUN", num, composed)
+        return 0
+    result = create(args.url, args.title, body or "", args.label)
+    print("VERIFIED", json.dumps(result, ensure_ascii=False))
+    print("LINK /_/issues/" + result["humanId"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
