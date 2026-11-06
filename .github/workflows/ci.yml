@@ -112,3 +112,27 @@ jobs:
         # 否则「污染可见但不疼」等于门禁不存在。
         shell: bash
         run: sh scripts/check-pollution.sh
+
+  docs:
+    name: Docs · inheritance + doc-first gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # doc-first.md §3.1 T1–T5：命中门槛却无同行设计/规则文档即 FAIL。
+      # 钩子恒不生效（BUG-158 / E11），CI 是唯一可靠的闸。
+      - name: Resolve base ref for diff gate
+        shell: bash
+        run: git fetch origin main:refs/remotes/origin/main || true
+
+      - name: Doc inheritance + doc-first (C1-C6)
+        run: python3 scripts/check-docs.py --base origin/main
+
+      - name: Doc-first gate falsification (V1-V8)
+        run: python3 scripts/verify_doc_first.py

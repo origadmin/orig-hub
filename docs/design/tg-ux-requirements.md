@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG 面板三项 UX 需求 · 需求评估（未开工）
 
 > 范围：对用户在 Telegram 面板提出的 3 条 BUG/需求做**评估**，不做实现。

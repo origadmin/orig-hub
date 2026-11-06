@@ -1,0 +1,122 @@
+# 细则：连续处理循环（「开始」即启动，不中断）
+
+> 2026-11-06 用户裁定：「比如我们新的对话，我说开始，你的处理流程是什么？我需要能按照解决所有需求和 BUG
+> 的方向能按顺序自动处理的一个流程。中间可能需要我配合，但是不能中断。」
+>
+> **权威链（本文件不新增状态、不新增登记字段）**：入口 `AGENTS.md §0`；阶段机 `bug-lifecycle.md §一`；
+> 前期文档 `doc-first.md §3`；待拍板格式 `AGENTS.md §8` / `decision-spec.md`；
+> 验收 `acceptance-flow.md §4`；门禁范围 `gate-scope.md §1`；
+> 队列台账 `docs/bugs/QUEUE.md`（本地生成物，`AGENTS.md §6.2` 全仓 gitignore，不入库）；
+> 机器判据 `scripts/check-flow.py`。
+
+---
+
+## 一、启动契约
+
+**触发词**：`开始` / `继续` / `全做` / `开工` / `按队列跑`。任一触发词 = 启动循环，
+**不再询问**「先做哪个」「要不要开始」「是否授权」——授权已由本文件一次性给出。
+
+**启动后固定 5 步（顺序不可换）**
+
+| 步 | 动作 | 产物 |
+|---|---|---|
+| ① 环境取证 | 三端口探活（`/api/config` 解析 `tg_port`，禁硬编码）、`git status --short`、`git log -1`、未提交半成品盘点 | 事实，不写文档 |
+| ② 队列同步 | `python scripts/check-flow.py --sync`，合并 5 类来源（§二） | `docs/bugs/QUEUE.md` |
+| ③ 阶段推进 | 取队首 → 按 `bug-lifecycle.md §一` 逐阶段推进至 完成 / 关闭 / 挂起 → 取下一条 | 代码 + 前期文档 + 档内章节 |
+| ④ 交付 | 改完即提交（英文 commit-msg）；按 `gate-scope.md` 只跑命中门禁；`MANIFEST.md` 登记 verify；证据落 `verify_shots/` | commit + 可复现脚本 |
+| ⑤ 队列回写 | 更新 `QUEUE.md`，打印 `已推进 N / 挂起 M / 剩余 K` | 趋势数 |
+
+**循环粒度**：一次循环处理一个队列项，**不是**一次会话只处理一个需求。
+队列里还有可推进项时，禁止以「等确认」「待拍板」「需要你重启服务」为由结束回合（§三）。
+
+---
+
+## 二、队列来源与排序（单一台账）
+
+| 来源 | 取数方式 | 说明 |
+|---|---|---|
+| BUG 分诊 | `python scripts/check-bug-lifecycle.py --triage --write` → `docs/bugs/TRIAGE.md` 的 Z/D/A/U/O | 840 份存量档的缺项补写工单 |
+| git-bug 未关闭 | `bash scripts/bug_list.sh open` | 无 md 档的新缺陷用 `TASK-NNN` 编号 |
+| 需求 / 设计待办 | `docs/design/*.md` 中 `status: draft` 的任务表与 `### D<n>.` | 「待拍板/待办」诉求当场转 BUG 档承接（BUG-604） |
+| **未提交半成品** | `git status --short` | 优先收尾，**防止半成品跨会话堆积** |
+| 回退 / 复报 | 各档 `## 复报记录` | 先退认知再重进分析 |
+
+**优先级（同档内按编号升序）**
+
+| 级 | 内容 | 理由 |
+|---|---|---|
+| P0 | 破坏数据 / 阻塞用户使用 / 安全 | 挡住使用优先（`AGENTS.md §8`） |
+| P1 | 未提交半成品（已编译通过但未收尾） | 先让工作树干净，否则后续每次 diff 都混着旧改动 |
+| P2 | 与旧档冲突但**已确认冲突点**的项 | 确认后即可推进 |
+| P3 | A 有效未修（197 条） | 主战场 |
+| P4 | D 已修待确认 / Z 可作废 / U 状态不可读 / O 存量补写 | 挂起类与补写类 |
+
+**依赖顺序（每项内部）**：前期文档依存 → 根因 → 方案（≥2 选项含「不做」）→ 确定 → 执行 → 验收。
+缺前期文档时**先补文档再动代码**（`doc-first.md §3.1` T1–T5），补文档属前期工作不是中断。
+
+---
+
+## 三、不中断 = **挂起而非等待**（本规则的核心）
+
+用户「中间可能需要我配合」的真实挡板有 4 类。旧行为是停下等回复，新行为是
+**该项挂起、队列继续跑**：
+
+| 挡板 | 旧行为 | 新行为（不中断） |
+|---|---|---|
+| 冲突待确认（`bug-lifecycle.md §二`） | 停下等回复 | 按 `AGENTS.md §8` 三段式提醒发出 → 该项标 `BLOCKED:CONFIRM` → **立即取下一条**。确认前**仍禁止**改旧档/关旧号/按新结论动代码 |
+| dev/bin 验收确认（用户唯一动作，§一阶段机「关闭」） | 停下 | 标 `WAIT:USER`，备好可直接复制的命令 → 继续下一项。`fixed` 与 `closed` 不混 |
+| 常驻服务 start/stop/restart（用户 2026-11-05 裁定） | 停下 | 同上；AI 只做只读探查（netstat / Get-CimInstance / GraphQL query），**不代跑、不查杀** |
+| push 批准（未批准禁 push） | 停下 | 本地提交照做，`push` 挂 `WAIT:USER` |
+
+**硬约束**
+
+1. **挂起项不得静默丢弃**：必须留在 `QUEUE.md`，且 `BLOCKED:` / `WAIT:` 行自带
+   `因果:` `处置:` `请求:` 三段（缺一段 `check-flow.py --check` FAIL）。
+2. **汇报是续跑点，不是终止符**：一次交付的四段式汇报末尾按 §8 列 ≤3 条待拍板；
+   用户回复任意一条即**自动恢复该项**，不需要再说一次「开始」。
+3. **禁止空转**：队列还有 `READY` 项时结束回合 = 流程失效；每次回写必须打印剩余数，
+   趋势不降即判失效（`bug-lifecycle.md §五` 终止条件同款）。
+4. **挂起 ≠ 完成**：挂起项不得标 `fixed` / `closed`，不得计入「已推进 N」。
+
+---
+
+## 四、与既有规则的冲突（先提醒，不静默覆盖）
+
+按 `bug-lifecycle.md §二`，以下冲突**已检出并提醒**；在用户确认冲突点前，
+本规则只采用「不与旧档互斥」的最小口径，不改旧档一个字。
+
+| # | 冲突 | 处置（当前生效口径） |
+|---|---|---|
+| C1 | `docs/README.md §七`「不配门禁脚本、不加 CI job、双向一致性不做强制校验」**vs** `doc-first.md §4` C3 判 FAIL + 新增 CI job | C3 只校验 `check-docs.py --fix` 生成的**机器索引块**，块不存在则 SKIP + TODO；CI 只阻断 C2（先文档后代码），**不**强制双向一致。`README §七` 原文未改。理由：§七 反对的是「全量扫描型门禁拖慢提交」，C2 是 O(变更行数) 的 diff 判据，不违背其理由 |
+| C2 | `doc-first.md §5` 必读集第 3/4 份 = `doc-first.md` / `decision-spec.md` **vs** `docs/README.md §一` 第 3/4 份 = `decision-spec.md` / `bug-registry.md` | 以 `docs/README.md §一` 为准（它是文档地图唯一真源），`AGENTS.md §0` 按它写，C4 逐行校验两处一致 |
+| C3 | `AGENTS.md §3`「fixed/closed 须用户按编号确认」**vs**「不中断」 | **不是冲突**：确认是挂起项，不阻塞后续。AI 仍不得自推 `closed` |
+| C4 | `bug-lifecycle.md §二`「确认前不动代码」**vs**「不中断」 | **不是冲突**：不动的是**该项**的代码，队列其余项照跑 |
+
+---
+
+## 五、机器判据
+
+```
+python scripts/check-flow.py --sync        # 生成 docs/bugs/QUEUE.md（不入库）
+python scripts/check-flow.py --check       # 校验：编号真实 / 禁空引用 / 挂起三段 / 待拍板 ≤3
+python scripts/check-flow.py --self-test   # 反向证伪：4 反例各自必败 + 1 正例零报错
+python scripts/check-docs.py               # C1/C3/C4/C5/C6 全量
+python scripts/check-docs.py --base origin/main   # C2（CI 用）
+python scripts/verify_doc_first.py         # V1–V8 反向证伪
+```
+
+**接入**：`AGENTS.md §7` 门禁表新增「文档可继承」「连续队列」两行；
+CI 新增 job `Docs · inheritance + doc-first gate`（`check-docs.py --base origin/main` + `verify_doc_first.py`），
+与既有 3 个 job 并列，不改其行为。钩子恒不生效（BUG-158 / E11），**强制力来自 CI 与 pre-push**。
+
+---
+
+## 六、终止条件（可验收）
+
+允许停下汇报，当且仅当队列所有项 ∈ `{closed, WAIT:USER, BLOCKED:CONFIRM}` 或队列为空。
+汇报前必须打印：`READY=0 / WAIT=n / BLOCKED=m / 累计推进 k / 剩余 r`；
+连续两轮 `r` 不下降 = 流程失效，须回头查是不是把「挂起」当成了「完成」。
+
+**存量清零口径**沿用 `bug-lifecycle.md §五`：355 条待处理每条落在
+{已关闭（验收签收 + `## 验收证据`） / 已作废（理由） / 有效待修（根因 + 前期文档参照 + 方案 + 排期）}，
+孤儿档 = 0、缺文档依存 = 0。

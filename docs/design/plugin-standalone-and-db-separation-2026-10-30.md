@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-10-30
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 插件独立化 / 安装标准 / 统一模板渲染 / 数据归属 —— 方案与处置（定稿）
 
 - 状态: 已拍板（2026-10-30），交接实施

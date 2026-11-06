@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: media-library
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 存储布局：内容身份与可读目录树
 
 - 状态: 待拍板

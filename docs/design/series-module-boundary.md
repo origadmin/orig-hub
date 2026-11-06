@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: media-episode
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 剧集（Series）模块边界：留在文件管理内，还是独立成一级模块
 
 - 状态: 已裁定 B 方案 · **已落地**（BUG-604 / commit `a78c9ee4`，2026-10-30）

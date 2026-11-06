@@ -14,6 +14,22 @@
 > 改动流程 [`docs/standards/ui-change-protocol.md`](docs/standards/ui-change-protocol.md)。
 > 门禁：`python scripts/verify_dialog_dismiss.py`（遮罩关闭）必须为 0 ERROR。
 
+## 0. 开工前必读（5 份，按序）与连续处理循环（2026-11-06 用户裁定）
+
+开工前必读（与 `docs/README.md` §一 逐行一致；门禁 C4 校验两处不漂移）：
+1. `AGENTS.md`
+2. `docs/README.md`
+3. `docs/rules/decision-spec.md`
+4. `docs/rules/bug-registry.md`
+5. `docs/bugs/README.md`
+
+**「开始」即启动连续处理循环**：触发词 `开始` / `继续` / `全做` / `开工` 一律直接按队列干活，
+**不再询问**「先做哪个 / 是否授权」。队列台账 `docs/bugs/QUEUE.md` 由
+`python scripts/check-flow.py --sync` 生成（`§6.2` 本地生成物，不入库）。
+**等确认、等 dev/bin 验收、等常驻服务重启、等 push 批准都不许中断回合**：
+该项挂 `BLOCKED:CONFIRM` / `WAIT:USER`，队列立即取下一条；只在 `READY=0` 时停下汇报，
+汇报是续跑点，用户回一条即自动恢复该项。规格 `docs/rules/continuous-flow.md`。
+
 ## 1. 仓库结构（双舱）
 
 | 舱 | 路径 | 说明 |
@@ -68,7 +84,8 @@
   前期文档，缺的先补文档；**新 BUG 必有参照** ＝ `## 关联` 指向真实存在的前期文档
   （查重是并列的防重复登记纪律，不是「参照」）。
   **冲突**：新诉求优先进入**讨论**；须先按 §8 三段式提醒与旧档冲突、与用户确认冲突点、再讨论方案，
-  **不得自行判定后直接改**（`bug-lifecycle.md §二`）。
+  **不得自行判定后直接改**（`bug-lifecycle.md §二`）。**但提醒不得中断回合**：该项挂
+  `BLOCKED:CONFIRM` 后队列立即取下一条（`continuous-flow.md §三`），确认前只冻结这一项的代码与旧档。
 - **`fixed` ≠ 完事（2026-10-31 用户裁定）**：`fixed` 只表示「我方认为修好了」，
   必须由用户**按编号逐条确认**才允许 `closed`。三条硬约束（门禁第 10 条强制）：
   ① 生效日后的 `fixed` 档必须有 `- 用户确认:`（默认 `pending`）；
@@ -265,6 +282,8 @@
 | UI 入口登记（P8/P9） | `python scripts/check_ui_entries.py` | 每个 `data-testid` 必须能在 `docs/standards/ui-entries.md` 找到「受体 / 层」，或在 `ui-entry-baseline.txt`（存量豁免）；新增入口未登记即 FAIL。防「毫无逻辑的按钮」一路绿灯合入（BUG-667 / BUG-673） | — | `registry` |
 | JSX 子节点无裸注释 | `node scripts/verify_jsx_text.cjs` | AST 判据：`tauri-shell/src/**/*.tsx` 里不得存在「文本子节点含注释残渣」。JSX 子节点位置的裸块注释是**文本节点**，会被原样渲染到页面上，而 `tsc` / `vite build` 都不报错（语法合法）。防「播放页印出一整段 BUG-656 注释」（BUG-674） | — | `registry` |
 | 验收分母完整 | `python scripts/audit_surfaces.py --check` | 每个 `data-testid` 必须出现在 `docs/audit/module-surfaces.md` 台账里（当前 677 个面）。台账是「全 NG」审计的分母，**分母漏一条 = 漏掉一个用户能点到的面**；状态列只允许 `OK`/`NG`/`待验`，`NG` 必须带 bug 号、`OK` 必须带可重放证据（`docs/rules/acceptance-flow.md` §3） | — | `registry` |
+| 文档可继承 | `python scripts/check-docs.py [--base origin/main]` | C1 状态合法/陈旧未落地/字段自洽/悬空决策、C2 先文档后代码（T1–T5 门槛 + §3.2 免检）、C3 机器索引块双向一致（块缺失 SKIP）、C4 必读集不漂移、C5 待拍板项、C6 证据不得指向零 importer 死代码；`--fix` 刷新索引块、`--backfill` 只插 front-matter、`--strict` 收紧存量 WARN。证伪 `python scripts/verify_doc_first.py`（V1–V8） | pre-push（必需） | **`docs`** |
+| 连续队列 | `python scripts/check-flow.py [--sync\|--check\|--self-test]` | `QUEUE.md` 队列台账：编号真实 / 禁空引用（现象+处置必填）/ 挂起项必带因果·处置·请求三段 / 待拍板 ≤3 / 打印 READY·WAIT·BLOCKED 趋势；`READY>0` 时结束回合 = 流程失效 | pre-push（必需） | — |
 
 - 钩子权威副本在 `scripts/hooks/`（**钩子本身不入库**）：新克隆必须 `bash scripts/install-hooks.sh`。
   钩子分工（2026-10-26 用户裁定）：`pre-commit` = 目录污染（毫秒级，提交要快）；`pre-push` = 缺陷登记 + 决策项（编码完成、交付前）；`commit-msg` = 英文 + LF。
@@ -299,6 +318,9 @@
 
 - 禁止只给编号或甩名词——收件人不知道在讲什么、改哪里、代价是什么。
 - 待拍板项一次**不超过 3 条**，按「挡住用户使用」优先；能自行定案的不许抛回。
+- **汇报是续跑点，不是终止符（2026-11-06 用户裁定）**：待拍板/待验收项一律挂起并留在
+  `QUEUE.md`，用户回一条即自动恢复该项，不需再说「开始」；队列还有 `READY` 项时不得收工
+  （`continuous-flow.md §三`）。挂起项必须在台账里自带三段，不得只在汇报里出现。
 - **界线**：方案/模式选择 = 待拍板；方案内执行细节 = 工程师自决，不得回抛（目的已定 ⇒ 结论已定）。
 - 用户以**问句**提及某事 = 开放待定，显式回抛确认，不得自行记为「已确认」。
 - **引用即自带材料（BUG-804）**：汇报 / 待办 / 文档里提到任何需要定策的编号或事项，必须在正文给出前因、后果、问题、说明、方案、仓内文件链接与处置动作；**只给编号 = 汇报未完成**。链接是补充不是替代。结论已定的项直接写「已裁定 + 落地动作 + 涉及文件 + 验收判据」，不得留「保持 open / 待评估结论落地」这类空引用。细则与机器门禁见 `docs/rules/decision-spec.md` §7、`scripts/check-bugs.py` 第 10 条。

@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG 插件「过滤下载」三项设计问题评估
 
 - **日期**：2026-10-22

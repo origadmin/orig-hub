@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 方案⑤「预览缓存 + 待确认入库」设计与任务分解
 
 > 状态：**设计定稿，待实现**。

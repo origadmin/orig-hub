@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-10-29
+topic: media-episode
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 剧集详情页信息架构改版提案（用户 2026-10-29，评估注记）
 
 > 来源：用户 2026-10-29 截图 + 原话（初步想法，「很多逻辑感觉都需要修改」）。

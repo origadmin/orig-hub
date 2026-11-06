@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG 面板：组级封面 + 点击展开（第 3 点）
 
 - **日期**：2026-10-22

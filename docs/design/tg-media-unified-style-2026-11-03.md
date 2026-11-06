@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-11-03
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG 媒体统一样式设计（BUG-735 复报落地）
 
 - 日期：2026-11-03

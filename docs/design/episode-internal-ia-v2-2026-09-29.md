@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-29
+topic: media-episode
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 剧集内页增量 PRD v2：左栏封面编辑 + 右栏主次重排
 
 > **类型**：增量 PRD（简单档，无竞品分析 / 无市场调研）

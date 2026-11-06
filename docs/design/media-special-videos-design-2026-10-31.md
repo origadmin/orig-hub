@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-10-31
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 媒体库「特别影像」（PV / PT / 花絮）支持：评估与设计
 
 - 状态: 设计稿（doc-first，未落实现；批准后按条拆 BUG / 决策文档再动代码）

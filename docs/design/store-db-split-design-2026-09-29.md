@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-29
+topic: storage
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # store.db 拆库实现方案设计（D2-A）
 
 > **版本：v2.1（2026-09-29，吸收 BUG-173 实测的洞一/洞二）**。

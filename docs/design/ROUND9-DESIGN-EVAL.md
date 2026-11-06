@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 第九轮 · 功能设计方案评估
 
 > 范围：本文件回答用户本轮 6 项诉求的**设计方案**（评估 + 落地路径 + 验收标准）。

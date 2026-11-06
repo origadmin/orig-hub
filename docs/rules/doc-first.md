@@ -1,12 +1,13 @@
 ---
-status: draft
+status: decided
 author: 高见远（架构师）
 date: 2026-09-29
 topic: governance
 module: docs
-decided-by: —（待拍板 D1/D2/D3）
-decided-at: —
-landed-in: 无（scripts/check-docs.py 尚未创建，见 §8）
+decided-by: 用户（2026-11-06 授权，D1/D2/D3 处置见 §10）
+decided-at: 2026-11-06
+landed-in: scripts/check-docs.py + scripts/verify_doc_first.py + CI job `docs`（见 §10）
+superseded-by: —
 ---
 
 # 细则：先文档后代码 + 文档可继承（Doc-First）
@@ -469,3 +470,33 @@ python scripts/check-docs.py --fix                 # 自动生成/刷新 docs/RE
 > **依赖顺序**：**D1 → D2 → D3**。
 > D1 决定门禁是否强制（不强制则 D2/D3 的产出无人使用）；D2 决定存量底数（影响 D3 第一次生成的行数）；
 > D3 决定索引怎么维护。**三者可按 D1 → (D2, D3 并行) 裁定。**
+
+---
+
+## 10. 追加节：2026-11-06 落地记录（不改写上文任何结论）
+
+用户 2026-11-06 授权「按 §4 补建脚本 + 核 54 篇 front-matter + 索引；批量补标只插 front-matter、
+正文一字不改；D1 强制级别按既有门禁口径确定，不再另起选择题」。本轮按 §8 的 S1–S7 一次性落地：
+
+| 项 | 裁定 / 结果 | 证据 |
+|---|---|---|
+| **D1** | **A（CI 阻断）**，按 `AGENTS.md §7` 既有口径「CI 是最后一道闸」定级，不再回抛选择题 | `.github/workflows/ci.yml` 新增 job `Docs · inheritance + doc-first gate`；`check-docs.py --base origin/main` 命中 T1–T5 且无同行设计文档即 FAIL |
+| **D2** | **A（一次性全量补标）**，按 §7.2「疑义一律 `draft`」 | `--backfill`：40 篇插入 front-matter、4 篇非法枚举规范化（active/accepted/自然语言 topic/decided 缺出处退 draft）；**正文 SHA-256 复核 54/54 未变** |
+| **D3** | **A（脚本生成 + 人工章节保留）** | `--fix` 只刷新 `docs/README.md` 的 `INDEX:BEGIN/END` 机器块（54 行），**§3.1–§3.11 与 §七 人工章节一字未改** |
+| S1 | `AGENTS.md §0` 必读集已补齐（以 `docs/README.md §一` 5 份为准，C4 逐行校验） | `check-docs.py` C4 |
+| S3/S4 | `scripts/check-docs.py`（C1–C6、--fix/--backfill/--strict/--base/--root）、`scripts/verify_doc_first.py`（V1–V8） | `verify_doc_first.py` 8/8 PASS，每个反例必须因**自己那条判据** FAIL（断言验牙） |
+| S7 | **未收紧**：存量 C5 仅 WARN（20 条历史 D 块），严格档只作用于 `--changed-only` 本轮变更文档 | 按 `gate-scope.md §1` 按变更范围选择，避免新门禁上线即锁死仓库 |
+
+**C5 严格档收窄说明**：§4.1 原写「RULE_FROM 之后 C5 FAIL」，实测会让 20 条 2026-09/10 的存量 D 块
+一次判红，与 `gate-scope.md §1`「按变更范围选择」冲突。故实现为：严格档只作用于
+`--changed-only` 显式传入的本轮变更文档，其余按 §4.1 宽容策略 WARN。这是实现层收紧，
+不改 §4 的规范文字。
+
+**冲突提醒（按 `bug-lifecycle.md §二`，不静默覆盖）**：`docs/README.md §七` 写「不配门禁脚本、
+不加 CI job、双向一致性不做强制校验」，与本文件 §4 的 C3 判 FAIL + 新增 CI job 互斥。
+当前采用最小不冲突口径：**C3 只校验 `--fix` 机器块、块不存在 SKIP + TODO；CI 只阻断 C2；
+README §七 原文未改**。理由：§七 反对的是「全量扫描型门禁拖慢每次提交」，C2 是 O(变更行数)
+的 diff 判据，不违背其理由。该冲突已登记 `docs/bugs/QUEUE.md §0` 的 `PENDING-001`，
+用户拍板前不收紧 C3、不改旧档。详见 `docs/rules/continuous-flow.md §四`。
+
+§8 落地步骤表的「状态」列是 2026-09-29 的快照，本轮实际状态以本节为准（BUG-082 追加节惯例）。

@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG 面板三项 UX 需求 · 技术评估（架构侧）
 
 > 定位：本文是**技术侧现状定位 + 改动方案评估**，与产品侧《`docs/design/tg-ux-requirements.md`》配套阅读。

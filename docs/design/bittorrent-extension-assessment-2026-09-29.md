@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-29
+topic: download
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # BitTorrent 扩展需求评估（2026-09-29）
 
 > **性质**：需求评估 + 缺陷登记前置文档。**不改任何产品代码**。

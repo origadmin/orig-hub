@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-29
+topic: media-episode
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 挂载模型重估：选 A（继续加独立表）是否在堆债务？
 
 > **建档日期**：2026-09-29

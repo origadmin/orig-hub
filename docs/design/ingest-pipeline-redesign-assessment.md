@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 入库流水线 → 媒体库 重构评估（2026-09-21）
 
 > **状态：评估完成，未实施。** 本文是本次评估的**完整载体**（需求边界 + 技术评估 + 裁定 + 待拍板）。

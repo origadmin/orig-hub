@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-11-03
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 审查：`/api/media/transcode/jobs` 接口边界与设计共识复核
 
 - 日期：2026-11-03

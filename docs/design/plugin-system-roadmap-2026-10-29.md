@@ -1,5 +1,5 @@
 ---
-status: active
+status: draft
 scope: 插件系统四类型（service/binary/library/script）落地里程碑
 date: 2026-10-29
 owner: BUG-238（插件化 epic）+ BUG-521（类型模型）

@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: media-episode
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 剧集内页（单集焦点区）信息架构 PRD
 
 > 类型：简单 PRD（无竞品分析 / 无市场调研）

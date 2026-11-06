@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-28
+topic: media-library
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 媒体库展示重排 · 排版设计与任务分解
 
 - 日期: 2026-09-28

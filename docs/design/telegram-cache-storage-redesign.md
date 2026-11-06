@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # Telegram 缓存 / 存储架构改造设计（问题 4 前瞻性分析）
 
 > 状态：**设计分析，未实现**。触发：用户反馈 TG 缓存功能存在严重问题（无进度、无法清除、是否正确缓存存疑），且剧集缺外链联动、后期需支持网盘 / OSS / S3。

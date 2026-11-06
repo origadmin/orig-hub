@@ -1,11 +1,11 @@
 ---
-status: accepted
+status: draft
 author: 架构分析（AI 协作者）
 date: 2026-10-20
 topic: tg
 module: shell
-decided-by: 用户（2026-10-20「330: OK」批准按 v3 开工）
-decided-at: 2026-10-20
+decided-by: —
+decided-at: —
 landed-in: TGM-01 起分批实施（每批一个 BUG 范围内验收，BUG-331 纪律）
 ---
 

@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 路径出口契约：对外一律 `/`
 
 > 2026-10-22 用户报「windows 和 linux 的路径问题，看到返回的数据 `\` 和 `/` 使用混乱，

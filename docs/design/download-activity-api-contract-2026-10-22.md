@@ -1,10 +1,10 @@
 ---
-status: decided
+status: draft
 author: 架构分析（AI 协作者）
 date: 2026-10-22
 topic: download
 module: engine+shell
-decided-by: 用户（2026-10-22 连报裁定：BUG-380「接口到底干什么的」）
+decided-by: —
 landed-in: docs/design/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复）
 ---
 

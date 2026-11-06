@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-10-30
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG 插件完全剥离 + 插件标准 + 数据库分离（设计）
 
 - 状态: 设计定稿（待实施）

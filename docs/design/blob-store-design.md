@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: storage
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # Blob 存储改造设计（内容寻址 / 引用计数 / 迁移 / 元数据备份）
 
 > 状态：**已拍板，设计定稿，未实现**。本文件不改动任何代码。

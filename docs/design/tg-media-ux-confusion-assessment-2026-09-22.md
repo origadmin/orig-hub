@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-22
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG → 媒体库 · 体验混乱评估（产品视角症状清单与验收口径）
 
 > 日期：2026-09-22 ｜ 作者：许清楚（PM） ｜ 状态：**评估完成，待用户拍板**

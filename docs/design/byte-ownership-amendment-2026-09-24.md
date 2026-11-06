@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-24
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 字节所有权修订（设计补丁 v1，2026-09-24）
 
 > 触发：用户裁定「TG 入库流水线 vs 清除缓存文件已实际冲突，后续更不清楚」；

@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-10-30
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 前端性能与模块化重构设计（含统一通知架构）
 
 - 状态: 已裁定（交接实施）

@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-11-03
+topic: governance
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 格式转换重设计·可实施标准（BUG-756/757/758/759/760/761）
 
 - 日期：2026-11-03

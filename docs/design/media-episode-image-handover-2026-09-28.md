@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-28
+topic: media-episode
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 交接文档：媒体库剧集详情页 · 图片展示与布局（2026-09-28）
 
 > **交接对象**：下一个接手的 AI 会话。

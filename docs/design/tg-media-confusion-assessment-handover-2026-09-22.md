@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-22
+topic: tg
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG→媒体库 混乱评估 · 移交报告（2026-09-22）
 
 > **读者**：接手本任务的下一个 AI 会话。

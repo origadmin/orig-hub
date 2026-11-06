@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-28
+topic: deployment
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 媒体服务部署形态决策（BUG-172 前置）
 
 > 触发：用户 2026-09-28 追问「媒体服务未运行」背后的设计逻辑，并追加要求：

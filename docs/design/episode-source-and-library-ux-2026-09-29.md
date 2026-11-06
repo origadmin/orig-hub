@@ -2,7 +2,7 @@
 status: draft
 author: WorkBuddy（主理人汇编）
 date: 2026-09-29
-topic: 剧集来源区语义收敛 + 媒体库卡片可读性 + 剧集导航分页 + 连播跳过片头
+topic: governance
 module: shell
 decided-by:
 decided-at:

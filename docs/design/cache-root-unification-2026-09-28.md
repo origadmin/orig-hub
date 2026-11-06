@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-09-28
+topic: storage
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # TG 缓存落盘根统一 + 可删区判据多根兼容（施工图）
 
 > 状态：**已定案，待批施工**。本文件不改动任何代码。
