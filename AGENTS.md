@@ -58,13 +58,17 @@
 - **git-bug 为缺陷管理唯一事实来源（2026-11-04 起，所有 AI 必须遵守）**：见 §3.1。
 - **登记规格（标准档／轻量档）、索引行规格、门禁行为、建档要点**：
   见 `docs/rules/bug-registry.md`。索引表本身在 `docs/bugs/README.md`。
-- **生命周期（2026-11-06 用户裁定）**：`status` 回答「修没修完」（git-bug 权威），
-  `stage` 回答「凭什么这么修」（记录→分析→讨论→方案评审→**确定（仅用户）**→执行→完成→关闭；
-  旁路 回退→分析、作废）。规格见 `docs/rules/bug-lifecycle.md`，门禁 `scripts/check-bug-lifecycle.py`。
-  三条铁律：**所改必有所依**（BUG-N ↔ 裁定锚点 ↔ verify 脚本三元组）、
-  **新 BUG 必有参照**（`- 查重:` / `- 关联:` 非空）。
-  冲突裁定口径见 `docs/rules/bug-lifecycle.md` §二（**2026-11-06 待拍板条款**）：
-  确认前沿用 §六.3 同现象不新开号 + §8 三段式提醒，不得自行按新度覆盖旧结论。
+- **生命周期（2026-11-06 用户裁定，同日 6 条纠正修订）**：`status`（git-bug 权威）回答「修没修完」，
+  `stage` 回答「凭什么这么修」＝记录→分析→讨论→方案评审→确定→执行→完成→关闭（旁路 回退→分析、作废）。
+  **阶段一律由 AI 推进，用户只负责 dev/bin 验收确认**；阶段记在 git-bug `stage:*` 标签 + 迁移评论，
+  **不在 md 新增字段**（`check-bugs.py` 的 `NOW_FIELD_NAMES` 不认的字段会静默失效）。
+  产物与退出通道复用既有标准（`bug-registry.md §一`、`acceptance-flow.md §4`、§3 状态机 `wontfix/closed`），不自造。
+  规格 `docs/rules/bug-lifecycle.md`，门禁 `scripts/check-bug-lifecycle.py`。
+  两条铁律（**均属前期文档层，不涉及代码**）：**所改必有所依** ＝ 动工前依式样/设计/架构/原型/流程等
+  前期文档，缺的先补文档；**新 BUG 必有参照** ＝ `## 关联` 指向真实存在的前期文档
+  （查重是并列的防重复登记纪律，不是「参照」）。
+  **冲突**：新诉求优先进入**讨论**；须先按 §8 三段式提醒与旧档冲突、与用户确认冲突点、再讨论方案，
+  **不得自行判定后直接改**（`bug-lifecycle.md §二`）。
 - **`fixed` ≠ 完事（2026-10-31 用户裁定）**：`fixed` 只表示「我方认为修好了」，
   必须由用户**按编号逐条确认**才允许 `closed`。三条硬约束（门禁第 10 条强制）：
   ① 生效日后的 `fixed` 档必须有 `- 用户确认:`（默认 `pending`）；
@@ -250,7 +254,7 @@
 | 门禁 | 脚本（单一真源） | 覆盖 | 本地钩子 | CI |
 |---|---|---|---|---|
 | 缺陷登记一致性 | `python scripts/check-bugs.py` | 编号连续 / 索引↔文件双向一致 / 字段枚举 / `fixed` 须有可核证据 / 登记档位（`standard`｜`light`） | pre-push（必需） | `registry` |
-| 缺陷生命周期 | `python scripts/check-bug-lifecycle.py` | `--triage --write` 存量分诊分类账；`--check` 变更集严格校验（阶段不可跳跃 / 查重与关联非空 / 执行须有裁定锚点 / 回退须有被证伪假设 / 作废须有理由）；`--self-test` 反向证伪。存量只告警，改动档 FAIL | pre-push（必需） | `registry` |
+| 缺陷生命周期 | `python scripts/check-bug-lifecycle.py` | `--triage --write` 存量补写工单清单；`--check` 校验前期文档依存（`## 关联` 须指向真实 `docs/standards\|design\|prototypes\|rules\|review` 文档）/ 初步分析（`## 根因`）/ 完成产物（`## 验收证据`）/ 回退认知（`## 复报记录` 须写被证伪假设）/ 查重结果；`--self-test` 反向证伪。存量只告警，本轮改动且未修完的档严格 FAIL | pre-push（必需） | `registry` |
 | 子进程无窗口 | `python scripts/verify_no_console_spawn.py` | 每个 `Command::new(` 必须走 `orig_core::proc::hidden_*_command` 或显式 `creation_flags(0x0800_0000)`；例外写 `// no-console-ok: <理由>`。防「Terminal 标签刷屏」（BUG-660 / BUG-011） | — | `registry` |
 | 登记档位规则 | `python scripts/verify_light_tier.py` | 反向证伪：轻量档缺证据、轻量档写根因、档位值非法、未知字段名**各自必须 FAIL**；合法轻量档**必须零报错** | — | `registry` |
 | 决策项可拍板性 | `python scripts/check-decisions.py` | 每条 `### D<n>.` 必须有：`请求:` / `设计锚点:`（指向真实 `docs/*.md`）/ **≥2 个实质选项** / **「不做」选项（按 `涉及:` 实质判定，非标签）** / 每选项 `涉及:`+`量化:`+`回归风险:`+`后果:`（空字段=不存在） | pre-push（必需） | `registry` |
