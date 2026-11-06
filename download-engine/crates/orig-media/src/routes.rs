@@ -29,7 +29,8 @@ use crate::login::{ClientError, DownloadOutcome, LoginPhase, MediaRange};
 use crate::monitor;
 use crate::state::{AppState, Availability};
 use crate::ffmpeg_caps::{
-    describe, describe_with_errors, probe_ffmpeg, probe_gpus, FfmpegConfig, HwAccel,
+    describe, describe_with_errors, probe_ffmpeg, probe_gpus, FfmpegConfig, GpuProbe, HwAccel,
+    ProbeOutcome,
 };
 use crate::store::{CacheTask, StoredQuery};
 
@@ -7308,7 +7309,50 @@ pub struct FfmpegToolsSnapshot {
     active_hw_encoder: Option<String>,
 }
 
-/// 从设置构建实际生效的 `FfmpegConfig`（探测 + 显式覆盖 + 硬编选择）。
+/// BUG-866：ffmpeg 能力探测的 single-flight。
+///
+/// 重启后首批并发请求（界面同时拉 `/api/tools` 与播放页解析配置）会**各跑一遍**
+/// `ffmpeg -hwaccels` + `-encoders` + `nvidia-smi`/WMI —— 每次 3–8s，实测客户端
+/// 在并发窗口内直接拿到 HTTP 000。这里把**同时在飞的探测**合并为一次：后来者
+/// 等同一个 watch 通道，不重复 spawn。
+///
+/// 刻意**不做跨请求缓存**：`/api/tools` 的语义是「此刻如实」（装好组件/换驱动
+/// 必须立刻可见）。合并的只是并发，不是时间。
+///
+/// 探测方若异常退出（panic/取消）没写结果 ⇒ 等待者退回自己跑一次，不会挂死。
+async fn probe_shared(ffmpeg: &std::path::Path) -> (ProbeOutcome, GpuProbe) {
+    type Payload = (ProbeOutcome, GpuProbe);
+    type Slots =
+        tokio::sync::Mutex<std::collections::HashMap<std::path::PathBuf, tokio::sync::watch::Receiver<Option<Payload>>>>;
+    static INFLIGHT: std::sync::OnceLock<Slots> = std::sync::OnceLock::new();
+    let slots = INFLIGHT.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
+
+    // 已有在飞探测 ⇒ 订阅它的结果，绝不重复 spawn。
+    let waiter = {
+        let guard = slots.lock().await;
+        guard.get(ffmpeg).map(|rx| rx.clone())
+    };
+    if let Some(mut rx) = waiter {
+        loop {
+            if let Some(v) = rx.borrow().clone() {
+                return v;
+            }
+            if rx.changed().await.is_err() {
+                break; // 探测方没了结果也没写 ⇒ 自己补一次
+            }
+        }
+        return (probe_ffmpeg(ffmpeg).await, probe_gpus().await);
+    }
+
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    slots.lock().await.insert(ffmpeg.to_path_buf(), rx);
+    let out = probe_ffmpeg(ffmpeg).await;
+    // gpus 只在 probe 成功时才有意义（失败时 recommend 已退化到软解，不必多花 1 次 WMI）。
+    let gpus = if out.ok() { probe_gpus().await } else { GpuProbe::default() };
+    let _ = tx.send(Some((out.clone(), gpus.clone())));
+    slots.lock().await.remove(ffmpeg);
+    (out, gpus)
+}
 pub async fn build_ffmpeg_config(
     ffmpeg: &std::path::Path,
     s: &FfmpegRuntimeSettings,
@@ -7328,9 +7372,9 @@ pub async fn build_ffmpeg_config(
         };
         return (cfg, snap);
     }
-    let probe = probe_ffmpeg(ffmpeg).await;
+    // BUG-866：并发首批请求共用一次探测（single-flight），不再各 spawn 一套。
+    let (probe, gpus) = probe_shared(ffmpeg).await;
     let (mut cfg, probe_ok, mut probe_errors, hwaccels, hw_encoders, all_encoders) = if probe.ok() {
-        let gpus = probe_gpus().await;
         let caps = crate::ffmpeg_caps::caps_from_probe(&probe, &gpus);
         let encoders: Vec<String> = caps
             .encoders
@@ -8654,6 +8698,8 @@ pub async fn transcode_pump(
         .await;
         // hw_failed 已在 is_hw_failure 内部确认「确有硬解/硬编配置」，
         // 此处不再叠加 is_software()（它只看 hwaccel，会漏掉纯硬编配置）。
+        // BUG-865：`delivered_any` 现在是「实质媒体字节已投出」，仅发过 init segment
+        // （801B `moov`）不再阻断回落 —— 否则同一集的成败取决于失败与 init 的毫秒级先后。
         let can_fallback = out.hw_failed && !out.delivered_any && fallback_left;
         if can_fallback {
             fallback_left = false;
@@ -8661,7 +8707,7 @@ pub async fn transcode_pump(
             // 用户侧表现为「重试成功、正常出流」。
             tracing::warn!(
                 target: "orig_tg::transcode",
-                "item {id}: hardware transcode failed before any byte was delivered; retrying once with software fallback"
+                "item {id}: hardware transcode failed before any media byte was delivered (an fMP4 init segment may already have been sent, BUG-865); retrying once with software fallback"
             );
             cfg_cur = cfg_cur.fallback();
             continue;
@@ -8693,6 +8739,43 @@ pub struct TranscodeRunOutcome {
     delivered_any: bool,
     /// 失败原因指向硬解/硬编（C1：只有这类失败才值得回落软解）。
     hw_failed: bool,
+}
+
+/// BUG-865：判定「已向客户端投出实质媒体」的字节下限。
+///
+/// fMP4 的 init segment（`moov`）实测 801B，不含任何帧；只有累计到这个量级才
+/// 可能含帧。与 `mdat` 检测互为兜底 —— 大关键帧走字节量，小分片走 box 标记。
+const MEDIA_DELIVERY_MIN_BYTES: usize = 4 * 1024;
+
+/// BUG-865：是否已可判定「客户端真的开播了」。
+///
+/// 取「`mdat` 已出现」或「累计字节达下限」二者之一 —— 任一成立即不可回落。
+fn counts_as_delivered(delivered_bytes: usize, mdat_seen: bool) -> bool {
+    mdat_seen || delivered_bytes >= MEDIA_DELIVERY_MIN_BYTES
+}
+
+/// 当前块（含与上一块末尾 3 字节的边界）里是否出现 fMP4 的 `mdat` box。
+fn chunk_has_mdat(prev_tail: &[u8; 3], chunk: &[u8]) -> bool {
+    const PAT: &[u8] = b"mdat";
+    if chunk.windows(4).any(|w| w == PAT) {
+        return true;
+    }
+    // 跨块：`mdat` 最多跨 3 字节边界 ⇒ 只需 tail 的 3 字节 + 本块前 3 字节。
+    let mut joined = [0u8; 6];
+    joined[..3].copy_from_slice(prev_tail);
+    let n = chunk.len().min(3);
+    joined[3..3 + n].copy_from_slice(&chunk[..n]);
+    joined[..3 + n].windows(4).any(|w| w == PAT)
+}
+
+/// 记住本块末尾 3 字节，供下一块做跨边界 `mdat` 匹配。
+fn note_tail(tail: &mut [u8; 3], chunk: &[u8]) {
+    if chunk.len() >= 3 {
+        tail.copy_from_slice(&chunk[chunk.len() - 3..]);
+    } else {
+        tail.copy_within(chunk.len().., 0);
+        tail[3 - chunk.len()..].copy_from_slice(chunk);
+    }
 }
 
 /// stderr 尾部是否指向硬解/硬编失败（C1）。
@@ -8863,7 +8946,18 @@ pub async fn transcode_run_once(
     }
     // BUG-780：单路线程预算（见 `transcode_threads_per_job`）。
     let job_threads = transcode_threads_per_job();
-    // BUG-716（C2）：是否已向客户端投出任何字节 —— 投过 ⇒ 本次响应不能再回落重试。
+    // BUG-716（C2）：是否已向客户端投出**实质媒体字节** —— 投过 ⇒ 本次响应不能再回落重试。
+    //
+    // BUG-865：判据曾是「投出任意字节」，但 fMP4 的 init segment（`moov`，实测 801B）
+    // 不含任何帧，硬解若在吐出 init 之后立刻失败，就会把「已投出 init」算成「已开播」
+    // ⇒ 拒绝回落软解 ⇒ 客户端拿到一条永远没有画面的流；同一集换个时序（失败早于
+    // init）又能自动重试成功。行为取决于毫秒级时序 = 不确定。
+    // 现判据：累计 >= `MEDIA_DELIVERY_MIN_BYTES` **或** 已见到 `mdat` box（真正的
+    // 媒体样本），才算「已开播」。仅发过 init 仍允许回落重试（重发 init 由客户端
+    // 自行重置，代价远小于永久黑屏）。
+    let mut delivered_bytes: usize = 0;
+    let mut mdat_seen = false;
+    let mut delivered_tail = [0u8; 3];
     let mut delivered_any = false;
 
     let mut command = tokio::process::Command::new(ffmpeg);
@@ -9149,8 +9243,16 @@ pub async fn transcode_run_once(
                     )
                     .await;
                     match sent {
-                        // BUG-716（C2）：投递成功 ⇒ 记入 delivered_any，本次响应不再回落重试。
-                        Ok(Ok(())) => delivered_any = true,
+                        // BUG-716（C2）/BUG-865：投递成功 ⇒ 记账；只有「实质媒体字节」
+                        // 才算已开播（见 `delivered_any` 声明处）。
+                        Ok(Ok(())) => {
+                            delivered_bytes = delivered_bytes.saturating_add(n);
+                            if !mdat_seen {
+                                mdat_seen = chunk_has_mdat(&delivered_tail, &buf[..n]);
+                                note_tail(&mut delivered_tail, &buf[..n]);
+                            }
+                            delivered_any = counts_as_delivered(delivered_bytes, mdat_seen);
+                        }
                         _ => {
                         // BUG-819（2026-11-05，对 persist 烤制**接替** BUG-799 的
                         // 「无消费者 ⇒ 杀」裁定；live-only 锚点流维持原裁定）：
@@ -11589,6 +11691,91 @@ mod tests {
             &hw_enc,
             "Invalid data found when processing input"
         ));
+    }
+
+    /// BUG-865：只有 init segment（`moov`、实测 801B）时**不得**算作「已开播」，
+    /// 否则硬解在 init 之后失败就拒绝回落软解 ⇒ 同一集有时能自动重试、有时永久黑屏。
+    /// 牙：把 `counts_as_delivered` 改回 `bytes > 0` ⇒ 第 1 条断言变红；
+    /// 把 `chunk_has_mdat` 的跨边界分支删掉 ⇒ 第 4 条断言变红。
+    #[test]
+    fn bug865_init_segment_only_is_not_delivered() {
+        // 1) 纯 init segment：801B 的 moov，无任何帧。
+        let mut init = Vec::with_capacity(801);
+        init.extend_from_slice(b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2");
+        init.extend_from_slice(b"\0\0\0\x08moov");
+        init.resize(801, 0);
+        assert_eq!(init.len(), 801);
+        assert!(!crate::routes::chunk_has_mdat(&[0u8; 3], &init));
+        assert!(
+            !crate::routes::counts_as_delivered(init.len(), false),
+            "BUG-865：只发过 init segment 就判定已开播 ⇒ 硬解失败后不再回落，用户永久黑屏"
+        );
+
+        // 2) 累计到下限 ⇒ 必含帧（或足够可疑），判已开播。
+        assert!(crate::routes::counts_as_delivered(
+            crate::routes::MEDIA_DELIVERY_MIN_BYTES,
+            false
+        ));
+        assert!(!crate::routes::counts_as_delivered(
+            crate::routes::MEDIA_DELIVERY_MIN_BYTES - 1,
+            false
+        ));
+
+        // 3) 少量字节但已见 `mdat` ⇒ 真有媒体样本。
+        assert!(crate::routes::chunk_has_mdat(&[0u8; 3], b"...mdat...."));
+        assert!(crate::routes::counts_as_delivered(12, true));
+
+        // 4) 跨块：`mdat` 被切在两块边界上（tail 末 2 + 本块前 2）。旧实现只看单块会漏。
+        let mut tail = [0u8; 3];
+        crate::routes::note_tail(&mut tail, b"xxxxmd");
+        assert_eq!(&tail, b"xmd");
+        assert!(
+            crate::routes::chunk_has_mdat(&tail, b"at\0\0\0\x01"),
+            "BUG-865：跨块边界的 mdat 漏检 ⇒ 已投出媒体却仍回落，同一响应重发 init"
+        );
+        // 反向：不构成 mdat 的边界不得误命中。
+        assert!(!crate::routes::chunk_has_mdat(&tail, b"zzzz"));
+    }
+
+    /// BUG-866：并发首批探测必须合并成一次 spawn。
+    ///
+    /// 牙：把 `probe_shared` 里的 `INFLIGHT` 注册删掉（直接每次 `probe_ffmpeg`）
+    /// ⇒ 4 个并发变成 8 次 spawn，断言变红。
+    #[tokio::test]
+    async fn bug866_concurrent_probes_share_one_spawn() {
+        let dir = std::env::temp_dir().join(format!("orig_probe866_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create tmp dir");
+        let counter = dir.join("spawns.txt");
+        let exe = dir.join("fake_probe.cmd");
+        // 每次被调用追加一行；慢 2s 保证 4 个并发都在 in-flight 窗口内到达；
+        // 退出码 1 ⇒ probe 记 errors ⇒ 跳过 GPU 探测（测试恒定快，不碰 WMI）。
+        let script = format!(
+            "@echo off\r\necho x>>\"{}\"\r\nping -n 3 127.0.0.1 >nul\r\nexit /b 1\r\n",
+            counter.display()
+        );
+        std::fs::write(&exe, script).expect("write fake probe");
+
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let p = exe.clone();
+            tasks.push(tokio::spawn(async move { crate::routes::probe_shared(&p).await }));
+        }
+        for t in tasks {
+            let _ = t.await;
+        }
+
+        let calls = std::fs::read_to_string(&counter)
+            .unwrap_or_default()
+            .lines()
+            .count();
+        // 一次探测 = hwaccels + encoders 两条命令 = 2 次 spawn。
+        assert_eq!(
+            calls, 2,
+            "BUG-866：4 个并发探测应合并为 1 次（2 次 spawn），实际 {calls} 次 —— 后来者没有复用 in-flight"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 判据 3（BUG-288）：孤儿键被回收后**必须重新占坑** —— 只 remove 不 insert 会让
