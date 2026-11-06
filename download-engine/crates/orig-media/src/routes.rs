@@ -4357,23 +4357,39 @@ pub async fn monitor_messages(
 
     let db_err = |e: libsql::Error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
 
-    // 监控内容查找：caption 子串 → 只查本地（搜索是查询语义，不做网络回补）。
-    let tag = q.tag.as_deref().filter(|s| !s.trim().is_empty());
+    let tag = q.tag.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    // 查询语义（关键词查找 / 标签筛选）**只查本地**，不做网络回补。
+    //
+    // BUG-863：标签筛选此前走的是「浏览语义」——过滤结果几乎不可能凑满一页，于是
+    // 每次都跌进下面的回补分支，为一次筛选付一趟 Telegram 往返并顺手把 30–100 条
+    // 消息写库（实测 1.2–10.6s）。筛选的答案在本地库里就有：标签列表本身就是从
+    // 已加载消息的 caption 里点出来的，`#A` 能点必然本地有 `#A`。
+    // `hasMore` 由扫描器如实给出（是否扫到本地尽头），不再用「凑满一页」去猜。
     if let Some(sq) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let items = st
+        let page = st
             .store
             .search_messages(channel_id, sq, anchor, limit, tag)
             .await
             .map_err(db_err)?;
-        let has_more = items.len() >= limit as usize;
-        return Ok(Json(json!({ "items": items, "hasMore": has_more })));
+        return Ok(Json(json!({ "items": page.items, "hasMore": !page.exhausted })));
+    }
+    if tag.is_some() {
+        let page = st
+            .store
+            .list_messages(channel_id, anchor, limit, tag)
+            .await
+            .map_err(db_err)?;
+        return Ok(Json(json!({ "items": page.items, "hasMore": !page.exhausted })));
     }
 
+    // 浏览语义：本地不足一页 ⇒ 向 Telegram 回补一页纯媒体，再重查本地。
     let mut items = st
         .store
-        .list_messages(channel_id, anchor, limit, tag)
+        .list_messages(channel_id, anchor, limit, None)
         .await
-        .map_err(db_err)?;
+        .map_err(db_err)?
+        .items;
 
     // 本地已满页：不请求网络（监控列表永远可读），hasMore 保守 true 留给下次滚动验证。
     let mut has_more = true;
@@ -4405,9 +4421,10 @@ pub async fn monitor_messages(
                 // 回补后用同一游标重查本地，得到统一口径的一页。
                 items = st
                     .store
-                    .list_messages(channel_id, anchor, limit, tag)
+                    .list_messages(channel_id, anchor, limit, None)
                     .await
-                    .map_err(db_err)?;
+                    .map_err(db_err)?
+                    .items;
                 has_more = got >= limit as usize;
             }
             Err(e) => {

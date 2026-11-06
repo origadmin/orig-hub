@@ -1062,6 +1062,16 @@ pub struct ManagedRoot {
     pub locked: bool,
 }
 
+/// 单频道消息的一页扫描结果（`Store::list_messages` / `search_messages`）。
+///
+/// `exhausted` = **本地历史已扫到尽头**。调用方据此给 `hasMore`：此前用
+/// 「本次条数是否等于 limit」猜，标签过滤下几乎永远凑不满一页 ⇒ 猜出
+/// `hasMore=false`，前端一页就停（BUG-863）。
+pub struct MessagePage {
+    pub items: Vec<StoredMessage>,
+    pub exhausted: bool,
+}
+
 impl Store {
     /// 打开（不存在则创建）数据库并建表。`path` 传 `":memory:"` 使用纯内存库。
     pub async fn open(path: impl AsRef<Path>) -> libsql::Result<Self> {
@@ -1816,62 +1826,118 @@ impl Store {
         Ok(out)
     }
 
+    /// 单频道消息扫描结果见 `MessagePage`。
+    ///
+    /// 分块向下扫描单频道消息（新→旧），支持 caption 子串与**精确标签**双过滤。
+    ///
+    /// BUG-863：标签过滤的慢不在扫描（整频道 11.5k 行 ≈ 65ms），而在「凑不满一页」
+    /// 触发了 Telegram 网络回补（每次 1.2–10.6s）。这里把过滤定为**纯本地查询**：
+    /// 分块（500 行）向下扫，凑满一页立即返回；扫到本地尽头就如实报 `exhausted`，
+    /// 绝不用「一页凑不满」去猜「本地没有更旧数据」。
+    ///
+    /// 标签的精确性仍由 Rust 侧 `extract_hash_tags` 判定（`#A` 不命中 `#AB`），
+    /// SQL 只用 `LIKE '%#A%'` 做粗筛——粗筛把行数从 11.5k 降到千级，再分块取。
+    async fn scan_messages(
+        &self,
+        channel_id: i64,
+        q_pattern: Option<&str>,
+        before_id: Option<i64>,
+        limit: u32,
+        tag: Option<&str>,
+    ) -> libsql::Result<MessagePage> {
+        /// 单块行数：够大以摊薄往返，够小以不把整频道一次性反序列化进内存。
+        const SCAN_CHUNK: usize = 500;
+
+        let target = limit.max(1) as usize;
+        let chunk = SCAN_CHUNK.max(target);
+        let tag = tag.map(str::trim).filter(|s| !s.is_empty());
+        let tag_pattern = tag.map(|t| like_pattern(&format!("#{t}")));
+
+        let mut cursor = before_id;
+        let mut items: Vec<StoredMessage> = Vec::new();
+        loop {
+            let mut where_clauses = vec!["channel_id = ?1".to_string()];
+            let mut args: Vec<libsql::Value> = vec![channel_id.into()];
+            if let Some(p) = q_pattern {
+                args.push(p.into());
+                // ESCAPE 必须显式写：`like_pattern` 用反斜杠转义 `%`/`_`，
+                // 而 SQLite 的 LIKE **默认没有**转义字符（旧代码漏了这句）。
+                where_clauses.push(format!("caption LIKE ?{} ESCAPE '\\'", args.len()));
+            }
+            if let Some(p) = tag_pattern.as_deref() {
+                args.push(p.into());
+                where_clauses.push(format!("caption LIKE ?{} ESCAPE '\\'", args.len()));
+            }
+            if let Some(before) = cursor {
+                args.push(before.into());
+                where_clauses.push(format!("message_id < ?{}", args.len()));
+            }
+            args.push(libsql::Value::Integer(chunk as i64));
+            let sql = format!(
+                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
+                 FROM media_message WHERE {}
+                 ORDER BY message_id DESC LIMIT ?{}",
+                where_clauses.join(" AND "),
+                args.len()
+            );
+            let stmt = self.conn.prepare(&sql).await?;
+            let mut rows = stmt.query(args).await?;
+            let mut batch: Vec<StoredMessage> = Vec::new();
+            while let Some(r) = rows.next().await? {
+                batch.push(stored_message_from_row(&r)?);
+            }
+            let got = batch.len();
+            let next_cursor = batch.last().map(|m| m.message_id);
+            for msg in batch {
+                if let Some(want) = tag {
+                    let hit = msg
+                        .caption
+                        .as_deref()
+                        .map(|c| {
+                            crate::media::extract_hash_tags(c)
+                                .iter()
+                                .any(|t| t.eq_ignore_ascii_case(want))
+                        })
+                        .unwrap_or(false);
+                    if !hit {
+                        continue;
+                    }
+                }
+                items.push(msg);
+                if items.len() >= target {
+                    return Ok(MessagePage {
+                        items,
+                        exhausted: false,
+                    });
+                }
+            }
+            // 本块没取满 ⇒ 库里再没有更旧的行；取满 ⇒ 用本块最旧 id 继续向下。
+            match next_cursor {
+                Some(id) if got >= chunk => cursor = Some(id),
+                _ => {
+                    return Ok(MessagePage {
+                        items,
+                        exhausted: true,
+                    })
+                }
+            }
+        }
+    }
+
     /// 列出某频道已入库消息（新→旧）。
     ///
     /// `before_id` 为历史游标（exclusive）：`Some(id)` 只返回 message_id < id 的行，
     /// 用于聊天式滚到顶部加载更早的一页；`None` 从最新开始。
+    /// `tag` 为精确标签过滤（大小写不敏感）；见 `scan_messages`。
     pub async fn list_messages(
         &self,
         channel_id: i64,
         before_id: Option<i64>,
         limit: u32,
         tag: Option<&str>,
-    ) -> libsql::Result<Vec<StoredMessage>> {
-        // BUG-099：tag 精确过滤走「粗筛候选 → Rust 精筛 → 截断」，候选多取以保证凑满一页。
-        let fetch_limit = if tag.is_some() {
-            (limit.max(1) as usize) * 4
-        } else {
-            limit.max(1) as usize
-        };
-        let (sql, args): (&str, Vec<libsql::Value>) = match before_id {
-            None => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
-                 FROM media_message WHERE channel_id = ?1
-                 ORDER BY message_id DESC LIMIT ?2",
-                vec![channel_id.into(), (fetch_limit as i64).into()],
-            ),
-            Some(before) => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
-                 FROM media_message WHERE channel_id = ?1 AND message_id < ?2
-                 ORDER BY message_id DESC LIMIT ?3",
-                vec![channel_id.into(), before.into(), (fetch_limit as i64).into()],
-            ),
-        };
-        let stmt = self.conn.prepare(sql).await?;
-        let mut rows = stmt.query(args).await?;
-        let mut out = Vec::new();
-        while let Some(r) = rows.next().await? {
-            let msg = stored_message_from_row(&r)?;
-            if let Some(target) = tag {
-                let hit = msg
-                    .caption
-                    .as_deref()
-                    .map(|c| {
-                        crate::media::extract_hash_tags(c)
-                            .iter()
-                            .any(|t| t.eq_ignore_ascii_case(target))
-                    })
-                    .unwrap_or(false);
-                if !hit {
-                    continue;
-                }
-            }
-            out.push(msg);
-            if out.len() >= limit.max(1) as usize {
-                break;
-            }
-        }
-        Ok(out)
+    ) -> libsql::Result<MessagePage> {
+        self.scan_messages(channel_id, None, before_id, limit, tag)
+            .await
     }
 
     /// 监控内容查找：按 caption 子串筛**本地已同步**消息（新→旧，`before_id` 游标同 `list_messages`）。
@@ -1886,65 +1952,10 @@ impl Store {
         before_id: Option<i64>,
         limit: u32,
         tag: Option<&str>,
-    ) -> libsql::Result<Vec<StoredMessage>> {
-        let pattern = format!(
-            "%{}%",
-            q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
-        );
-        // BUG-099：tag 精确过滤走「粗筛候选 → Rust 精筛 → 截断」，候选多取以保证凑满一页。
-        let fetch_limit = if tag.is_some() {
-            (limit.max(1) as usize) * 4
-        } else {
-            limit.max(1) as usize
-        };
-        let (sql, args): (&str, Vec<libsql::Value>) = match before_id {
-            None => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
-                 FROM media_message WHERE channel_id = ?1 AND caption LIKE ?2 ESCAPE '\\'
-                 ORDER BY message_id DESC LIMIT ?3",
-                vec![
-                    channel_id.into(),
-                    pattern.into(),
-                    (fetch_limit as i64).into(),
-                ],
-            ),
-            Some(before) => (
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
-                 FROM media_message WHERE channel_id = ?1 AND caption LIKE ?2 ESCAPE '\\' AND message_id < ?3
-                 ORDER BY message_id DESC LIMIT ?4",
-                vec![
-                    channel_id.into(),
-                    pattern.into(),
-                    before.into(),
-                    (fetch_limit as i64).into(),
-                ],
-            ),
-        };
-        let stmt = self.conn.prepare(sql).await?;
-        let mut rows = stmt.query(args).await?;
-        let mut out = Vec::new();
-        while let Some(r) = rows.next().await? {
-            let msg = stored_message_from_row(&r)?;
-            if let Some(target) = tag {
-                let hit = msg
-                    .caption
-                    .as_deref()
-                    .map(|c| {
-                        crate::media::extract_hash_tags(c)
-                            .iter()
-                            .any(|t| t.eq_ignore_ascii_case(target))
-                    })
-                    .unwrap_or(false);
-                if !hit {
-                    continue;
-                }
-            }
-            out.push(msg);
-            if out.len() >= limit.max(1) as usize {
-                break;
-            }
-        }
-        Ok(out)
+    ) -> libsql::Result<MessagePage> {
+        let pattern = like_pattern(q);
+        self.scan_messages(channel_id, Some(&pattern), before_id, limit, tag)
+            .await
     }
 
     /// 监控内容**全局**查找：跨**全部监控频道**按 caption 子串筛本地已同步消息
@@ -6057,7 +6068,8 @@ mod tests {
             .await
             .unwrap();
         let msgs = s.list_messages(1, None, 10, None).await.unwrap();
-        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs.items.len(), 2);
+        let msgs = msgs.items;
         assert_eq!(msgs[0].message_id, 101); // 新→旧
         assert_eq!(msgs[1].media_type.as_deref(), Some("video"));
         assert_eq!(msgs[1].date, Some(1000));
@@ -6065,9 +6077,14 @@ mod tests {
         assert_eq!(msgs[1].duration, Some(95));
         // before_id 游标：只取 id < 101。
         let older = s.list_messages(1, Some(101), 10, None).await.unwrap();
-        assert_eq!(older.len(), 1);
-        assert_eq!(older[0].message_id, 100);
-        assert!(s.list_messages(1, Some(100), 10, None).await.unwrap().is_empty());
+        assert_eq!(older.items.len(), 1);
+        assert_eq!(older.items[0].message_id, 100);
+        assert!(s
+            .list_messages(1, Some(100), 10, None)
+            .await
+            .unwrap()
+            .items
+            .is_empty());
         s.mark_downloaded(1, 100, Some(r#"C:\cache\video.mp4"#)).await.unwrap();
         let m = s.get_message(1, 100).await.unwrap().unwrap();
         assert!(m.downloaded);
@@ -6784,12 +6801,99 @@ mod tests {
             .await
             .unwrap();
 
-        let hit = s
+        let page = s
             .list_messages(1, None, 50, Some("Action"))
             .await
             .unwrap();
-        assert_eq!(hit.len(), 1, "精确标签：不命中 ActionHero，也不命中正文提及");
-        assert_eq!(hit[0].message_id, 10);
+        assert_eq!(page.items.len(), 1, "精确标签：不命中 ActionHero，也不命中正文提及");
+        assert_eq!(page.items[0].message_id, 10);
+        assert!(page.exhausted, "本地只 3 行、已扫到尽头 ⇒ exhausted");
+    }
+
+    /// BUG-863：标签过滤必须**扫穿整条频道历史**去找命中，不能只看最近一批候选。
+    ///
+    /// 构造：600 行无标签填充（超过扫描块 500 行）+ 1 行带标签、位于最旧处。
+    /// 旧实现只取 `limit*4 = 40` 行候选 ⇒ 返回空集；新实现分块向下扫到尽头 ⇒ 命中。
+    #[tokio::test]
+    async fn tag_filter_walks_past_one_scan_chunk_bug863() {
+        let s = store("tag863_walk").await;
+        s.add_channel(1, "Ch1", None).await.unwrap();
+        // 1 条命中放在最旧（消息 id 最小）
+        s.upsert_message(
+            1,
+            1,
+            Some("#目标标签 唯一命中"),
+            None,
+            None,
+            Some("video"),
+            Some(100),
+            Some(60),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        // 600 条填充：id 2..=601，全部无 `#`
+        for id in 2..=601i64 {
+            s.upsert_message(
+                1,
+                id,
+                Some("无标签填充"),
+                None,
+                None,
+                Some("video"),
+                Some(100 + id),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+
+        let page = s
+            .list_messages(1, None, 5, Some("目标标签"))
+            .await
+            .unwrap();
+        assert_eq!(
+            page.items.len(),
+            1,
+            "必须越过第一块（500 行）候选继续向下扫，否则永久返回空集"
+        );
+        assert_eq!(page.items[0].message_id, 1);
+        assert!(page.exhausted, "扫到本地尽头后必须如实报 exhausted=true");
+    }
+
+    /// BUG-863：`hasMore` 的来源必须是「是否扫到尽头」，不是「是否凑满一页」。
+    #[tokio::test]
+    async fn tag_filter_has_more_reflects_exhaustion_bug863() {
+        let s = store("tag863_more").await;
+        s.add_channel(1, "Ch1", None).await.unwrap();
+        for id in 1..=5i64 {
+            s.upsert_message(
+                1,
+                id,
+                Some("#剧 第 N 集"),
+                None,
+                None,
+                Some("video"),
+                Some(100 + id),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let first = s.list_messages(1, None, 3, Some("剧")).await.unwrap();
+        assert_eq!(first.items.len(), 3);
+        assert!(!first.exhausted, "还有 2 条更旧的命中未取 ⇒ 不能说已到尽头");
+        let older = s
+            .list_messages(1, Some(first.items[2].message_id), 3, Some("剧"))
+            .await
+            .unwrap();
+        assert_eq!(older.items.len(), 2);
+        assert!(older.exhausted, "取完剩余全部命中 ⇒ exhausted=true");
     }
 
     #[tokio::test]
