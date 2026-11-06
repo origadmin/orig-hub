@@ -77,6 +77,13 @@ async function apiGet(base, p, timeoutMs = 20000) {
 
 const tagNames = (m) =>
   ((m && m.captionSegments) || []).filter((s) => s && s.isTag && s.tag).map((s) => s.tag)
+// 后端精筛是**大小写不敏感**的（store.rs 把标签名与目标都 to_lowercase 后比较）：
+// 同一频道里 `#AI短剧` 与 `#ai短剧` 属同一标签。断言若按原样比较，会把一条合法命中
+// 判成「泄漏」（2026-11-06 实测 leaked=1 就是这条）。标签身份 = 名字忽略大小写。
+const hasTag = (m, name) => {
+  const want = String(name).toLowerCase()
+  return tagNames(m).some((t) => String(t).toLowerCase() === want)
+}
 
 const msgKey = (chatId, messageId) => `s-${chatId}-${messageId}`
 
@@ -188,12 +195,16 @@ async function main() {
     for (const m of tagged) for (const t of tagNames(m)) freq.set(t, (freq.get(t) || 0) + 1)
     const ranked = [...freq.entries()].sort((a, b) => b[1] - a[1])
     for (const [T] of ranked) {
-      const hasT = items.filter((m) => tagNames(m).includes(T))
+      const hasT = items.filter((m) => hasTag(m, T))
       // 不含 T 的消息：优先非相册（MessageBubble 才有 data-message-key）
-      const noT = items.filter((m) => !tagNames(m).includes(T) && !m.groupId)
+      const noT = items.filter((m) => !hasTag(m, T) && !m.groupId)
       const uncachedT = hasT.find((m) => !m.downloaded && !m.groupId)
-      if (hasT.length === 0 || noT.length === 0) continue
-      target = { ch, T, items, hasT, noT, uncachedT }
+      // 只有**普通消息**（非相册）才渲染 `data-message-key`，相册气泡走另一套容器。
+      // 若带标签的命中全是相册，UI 断言只能看到 0 个 caption-tag（实测 channel
+      // -1004457697592 只挂 1 条普通消息），那是断言无对象，不是产品没做 —— 换目标。
+      const visibleT = hasT.find((m) => !m.groupId)
+      if (hasT.length === 0 || noT.length === 0 || !visibleT) continue
+      target = { ch, T, items, hasT, noT, uncachedT, visibleT }
       break
     }
     if (target) break
@@ -233,11 +244,11 @@ async function main() {
   const filtItems = (filt && filt.items) || []
   check(
     '② API `?tag=` 返回非空且每条都含该标签',
-    filtItems.length > 0 && filtItems.every((m) => tagNames(m).includes(T)),
+    filtItems.length > 0 && filtItems.every((m) => hasTag(m, T)),
     `filtered=${filtItems.length} unfiltered=${target.items.length}`,
   )
   // 精确性：不带该标签的消息必须被 API 排除（哪怕正文含同字串）
-  const leaked = filtItems.filter((m) => !tagNames(m).includes(T))
+  const leaked = filtItems.filter((m) => !hasTag(m, T))
   check('② API 精筛零泄漏（不存在「没这个标签却返回」的行）', leaked.length === 0, `leaked=${leaked.length}`)
 
   // ── ③ UI ──
@@ -245,6 +256,10 @@ async function main() {
   try {
     browser = await cdp.launch()
     const page = await browser.newPage()
+    // 消息流是虚拟化列表：默认视口只有几百像素高，30 条里可能只挂 1 行，
+    // 于是「页面上有没有 caption-tag」断言会因「没渲染到」而假红（实测 count=0 而
+    // 同一页 API 确有 2 条带标签）。把视口拉高，让首屏覆盖整页消息。
+    await page.setViewport({ width: 1440, height: 2200 }).catch(() => {})
     await forceLanguage(page, ep.app, 'zh-CN')
     const lang = await page.evaluate(() => window.__b99.lang())
     check('③ zh-CN 生效（<html lang>）', String(lang).toLowerCase().startsWith('zh'), `lang=${lang}`)
@@ -268,6 +283,21 @@ async function main() {
     await page.waitForFunction(() => !!document.querySelector('[data-testid="tg-panel-root"]'), {
       timeout: 30000,
     })
+    // 频道列表已迁到 context bar 的弹出菜单（`tg-monitor-menu`），面板内那份
+    // `tg-monitor-list` 在当前布局下根本不挂载 ⇒ 直接找行必然「not found」。
+    // 这不是频道坏了，是选择器漂移（BUG-862）：先开菜单，再按 data-channel-id 选行。
+    await page.evaluate(() => {
+      if (!document.querySelector('[data-testid="tg-monitor-row"]')) {
+        const m = document.querySelector('[data-testid="tg-monitor-menu"]')
+        if (m) m.click()
+      }
+    })
+    await waitTrue(
+      page,
+      () => !!document.querySelector('[data-testid="tg-monitor-row"]'),
+      [],
+      15000,
+    )
     // 用稳定的 testid + data-channel-id 选频道（禁模糊文本匹配）
     const picked = await waitTrue(
       page,
@@ -289,17 +319,29 @@ async function main() {
     )
     check('③ 频道已切换为目标频道（tg-channel-header data-channel-id）', headerOk === true, `expected=${chatId}`)
 
-    // 等高亮出现（未缓存消息也必须带标签）
+    // 把「已确认带标签且非相册」的那条滚进视口再断言（列表是虚拟化的，
+    // 不在视口内的行根本不在 DOM，直接全页计数会得到假 0）。
+    const visKey = msgKey(chatId, target.visibleT.messageId)
+    await page.evaluate((k) => {
+      const el = document.querySelector(`[data-message-key="${k}"]`)
+      if (el) el.scrollIntoView({ block: 'center' })
+    }, visKey)
+    await delay(800)
     const highlightCount = await waitTrue(
       page,
-      () => window.__b99.count('[data-testid="caption-tag"]') > 0,
-      [],
+      (k) =>
+        window.__b99.hasKey(k) &&
+        window.__b99.count(`[data-message-key="${k}"] [data-testid="caption-tag"]`) > 0,
+      [visKey],
       40000,
     )
     check(
-      '① caption 高亮出现（[data-testid=caption-tag] > 0）',
+      '① caption 高亮出现（目标消息行内 [data-testid=caption-tag] > 0）',
       highlightCount === true,
-      `count=${await page.evaluate(() => window.__b99.count('[data-testid="caption-tag"]'))}`,
+      `key=${visKey} count=${await page.evaluate(
+        (k) => window.__b99.count(`[data-message-key="${k}"] [data-testid="caption-tag"]`),
+        visKey,
+      )}`,
     )
     await page.screenshot(path.join(OUT, '1_tag_highlight.png'))
 
@@ -317,6 +359,26 @@ async function main() {
     } else {
       check('① 未缓存消息高亮（skipped：首页没有未缓存的带标签消息）', true, 'skipped — no uncached tagged message on page 1')
     }
+
+    // 负控（牙的自证）：把 ④ 的同一条判据跑在**未筛选**的流上，必须能抓到不含 T 的行。
+    // 若这里也是 0，说明 ④ 无论产品对错都恒绿 —— 那就等于没有断言。
+    const negControl = await page.evaluate((t) => {
+      const want = String(t).toLowerCase()
+      const rows = [...document.querySelectorAll('[data-message-key]')]
+      let bad = 0
+      for (const r of rows) {
+        const tags = [...r.querySelectorAll('[data-testid="caption-tag"]')].map((e) =>
+          String(e.getAttribute('data-tag') || '').toLowerCase(),
+        )
+        if (!tags.includes(want)) bad += 1
+      }
+      return { rows: rows.length, bad }
+    }, T)
+    check(
+      '① 负控：未筛选时同一判据必须能抓到不含该标签的行（否则 ④ 恒绿）',
+      negControl.rows > 0 && negControl.bad > 0,
+      `rows=${negControl.rows} bad=${negControl.bad}`,
+    )
 
     // 点标签 → 筛选
     const clicked = await page.evaluate((t) => window.__b99.clickTag(t), T)
@@ -338,11 +400,30 @@ async function main() {
     )
     check('③ 筛选后不含该标签的消息从消息流消失（有牙）', noTGone === true, `absent=${noTKey}`)
 
-    const tagAttrs = await page.evaluate(() => window.__b99.tagAttrs())
+    // 筛选结果要等一次网络往返 + 渲染；紧贴着上一条断言读，会读到「旧列表已清、新列表未挂」
+    // 的空窗（实测 keys=0 / attrs=[]），把加载时序误判成「把流清空了」。
+    await waitTrue(page, () => window.__b99.keyCount() > 0, [], 25000)
+    // 原断言要求「流内所有标签段都等于 T」—— 这是错的：一条消息本来就可以带多个标签，
+    // 按 T 筛只保证**每一行都含 T**，不保证它没有别的标签（实测行内还带「西瓜短剧」）。
+    // 正确的牙：每一可见行都必须含 T；任何一行不含 T 即泄漏（#AB / 正文命中 T 的误命中）。
+    const rowCheck = await page.evaluate((t) => {
+      const want = String(t).toLowerCase()
+      const rows = [...document.querySelectorAll('[data-message-key]')]
+      const bad = []
+      const all = []
+      for (const r of rows) {
+        const tags = [...r.querySelectorAll('[data-testid="caption-tag"]')].map((e) =>
+          String(e.getAttribute('data-tag') || '').toLowerCase(),
+        )
+        tags.forEach((x) => all.push(x))
+        if (!tags.includes(want)) bad.push(r.getAttribute('data-message-key'))
+      }
+      return { rows: rows.length, bad }
+    }, T)
     check(
-      '④ 筛选后流内所有标签段都等于该标签（精确，不误留 #AB / 正文 A）',
-      tagAttrs.length > 0 && tagAttrs.every((x) => x === T),
-      `attrs=${JSON.stringify([...new Set(tagAttrs)])}`,
+      '④ 筛选后每一可见行都含该标签（精确：不误留 #AB 或正文命中）',
+      rowCheck.rows > 0 && rowCheck.bad.length === 0,
+      `rows=${rowCheck.rows} bad=${JSON.stringify(rowCheck.bad.slice(0, 3))}`,
     )
     const keyCount = await page.evaluate(() => window.__b99.keyCount())
     check('③ 筛选后仍有消息（非空结果，不是把流清空当成功）', keyCount > 0, `keys=${keyCount}`)
