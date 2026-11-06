@@ -10915,7 +10915,13 @@ pub fn classify_ext(ext: &str) -> Option<&'static str> {
 ///
 /// 单一真源：后端用与 `extract_hash_tags` 同一套规则派生，`caption_segments`
 /// 直接下发给前端渲染，**前端不再写第二份正则**（BUG-069/087 双真源漂移的教训）。
+///
+/// ★ `rename_all = "camelCase"` 不是风格偏好，是**契约**：本服务 HTTP JSON 一律 camelCase
+/// （media.rs 内 40 处同款）。缺了它 Rust 字段 `is_tag` 会原样序列化成 `is_tag`，而前端
+/// `TgStoredMessage.captionSegments` 按 `isTag` 读 ⇒ 高亮永远不亮、验收脚本的
+/// 「有没有泄漏非命中行」也永远空集（恒绿）。BUG-861 就是这一处缺注引发的假完成。
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CaptionSeg {
     /// 该段的原始文本（标签段含前导 `#`）。
     pub text: String,
@@ -13072,6 +13078,30 @@ mod tests {
         assert_eq!(segs[0].text, "#《剧名》");
         assert_eq!(segs[0].tag.as_deref(), Some("《剧名》"));
         assert!(!segs[1].is_tag && segs[1].text == " 第一集");
+    }
+
+    /// BUG-861 契约牙：`CaptionSeg` 序列化必须是 camelCase 的 `isTag`。
+    ///
+    /// 这条断言存在的唯一理由：前端 `types.ts::CaptionSeg.isTag` 与
+    /// `verify_bug099_tag_highlight_filter.cjs::tagNames` 都按 `isTag` 读；一旦
+    /// 后端退化成 `is_tag`，高亮静默失效、脚本 `leaked` 恒空（恒绿），
+    /// 而所有 UI 断言仍会「通过」。装回缺 `rename_all` 的旧实现必败。
+    #[test]
+    fn caption_seg_serializes_camel_case_is_tag_bug861() {
+        let segs = caption_segments("#a 正文");
+        assert!(segs[0].is_tag);
+        let json = serde_json::to_string(&segs[0]).unwrap();
+        assert!(
+            json.contains("\"isTag\":true"),
+            "契约破坏：应下发 isTag，实际 {json}"
+        );
+        assert!(
+            !json.contains("is_tag"),
+            "契约破坏：蛇形 is_tag 会让前端高亮与验收脚本同时失明，实际 {json}"
+        );
+        // 非标签段不得出现 `tag` 键（避免前端把它当成可点选标签）。
+        let plain = serde_json::to_string(&segs[1]).unwrap();
+        assert!(!plain.contains("\"tag\""), "非标签段不得下发 tag：{plain}");
     }
 
     /// ③b：`#标签` 归档到剧集必须是 **union 自动合并 + 去重**，

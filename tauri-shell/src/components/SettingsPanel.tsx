@@ -1828,7 +1828,7 @@ export function SettingsPanel({
                         </p>
                       </div>
                       <Switch
-                        /* BUG-857：三态 —— 缺键默认 `auto`，此时开关应显示为「开」，
+                        /* BUG-714：三态 —— 缺键默认 `auto`，此时开关应显示为「开」，
                            否则本机明明在硬编、界面却勾不上（假象）。 */
                         checked={tgTools.ffmpeg.hwencode_mode !== 'off'}
                         onChange={(v) => void patchFfmpeg({ hwencode: v })}

@@ -967,7 +967,7 @@ pub async fn put_ffmpeg_settings(
                 st.store.set_setting("ffmpeg.hwaccel_device", &v).await
             }
             "hwencode" => {
-                // BUG-857：三态 —— `true`/`1` 显式开，`false`/`0` 显式关，
+                // BUG-714：三态 —— `true`/`1` 显式开，`false`/`0` 显式关，
                 // `"auto"` 回到「本机有实测可用硬编就用」。
                 let stored: &str = match &value {
                     serde_json::Value::Bool(v) => {
@@ -6358,7 +6358,7 @@ fn reclaim_transcode_slot(
 ///
 /// 修复前这里只判「有没有文件」：无文件即 503，且从不删条目 ⇒ 孤儿键既出不去、
 /// 也没人能再 Start，只能重启进程。
-/// 单飞等待的**四种终局**（BUG-858）。
+/// 单飞等待的**四种终局**（BUG-851）。
 ///
 /// 旧实现只有「就绪 / 孤儿」二元，且最长阻塞 **600 s**：点开一集正在后台预烤的
 /// 内容时，播放器就一直挂到烘焙结束（实测 302 s 源 ≈2–3 分钟黑屏），而此时磁盘上
@@ -7380,7 +7380,7 @@ pub async fn build_ffmpeg_config(
         // 并把原因记进 `probe_errors`（`/api/tools` 直出），不许让「编码器打不开」
         // 变成「所有视频都放不了」。
         if s.hwencode || s.hwencode_auto {
-            // BUG-857：**逐个真跑一帧**，第一个跑通的生效。
+            // BUG-714：**逐个真跑一帧**，第一个跑通的生效。
             //
             // 旧实现只挑「探测到的第一个」就下判决：本机 `h264_nvenc` 出现在
             // `-encoders` 里但驱动只到 NVENC 12.2（要 13.1）⇒ 第一次实测失败即
@@ -7727,7 +7727,7 @@ pub async fn media_item_stream(
     // BUG-288：**先**做孤儿自愈判定。`Role::Wait` 要么直接返回响应 / 503，要么把
     // 「无 pump 认领的孤儿条目」降级为冷启动（重新占坑）⇒ 此后恒为 Start。
     //
-    // BUG-858：等待态再细分——有 `.part` 就投递 `.part`；一个字节都没有（烘焙还在
+    // BUG-851：等待态再细分——有 `.part` 就投递 `.part`；一个字节都没有（烘焙还在
     // 排队抢槽）就自己起一路 live-only 流。**绝不**把播放挂到烘焙结束上。
     let (tx, slot, live_only) = match role {
         Role::Wait(mut rx) => {
@@ -7752,7 +7752,7 @@ pub async fn media_item_stream(
                 }
                 TranscodeWait::Part => {
                     // 烘焙在途，但 `.part` 已可 seek ⇒ 立刻静态投递增长中的文件。
-                    // 这条分支既不起 ffmpeg，也不排烘焙的队（BUG-858）。
+                    // 这条分支既不起 ffmpeg，也不排烘焙的队（BUG-851）。
                     tracing::info!(
                         target: "orig_tg::transcode",
                         "item {id}: serving growing .part instead of waiting for the bake to finish"
@@ -7866,7 +7866,7 @@ pub async fn media_item_stream(
             tx,
             resp_tx,
             true,
-            // BUG-858：`live_only` = 这条连接只在等字节，不承担落盘责任（烘焙那边
+            // BUG-851：`live_only` = 这条连接只在等字节，不承担落盘责任（烘焙那边
             // 已经在写同一个 `.part`）。两个 pump 共写一个 `.part` 会互相截断+抢改名，
             // 所以持久化语义必须显式传，不能再从 `start_secs` 隐式推导。
             !live_only && start_secs.is_none(),
@@ -8514,7 +8514,7 @@ pub async fn transcode_pump(
     // `true` = 把字节同时投递给客户端（播放冷转码）；`false` = 仅落盘（后台预烤
     // BUG-580：无客户端消费，绝不能把 `resp_tx` 发送失败当 `client_gone` 处理）。
     deliver: bool,
-    // BUG-858：是否把产物写成正式代理（`.part` → rename）。此前由 `start_secs.is_none()`
+    // BUG-851：是否把产物写成正式代理（`.part` → rename）。此前由 `start_secs.is_none()`
     // 隐式推导，导致「锚点流」是唯一的 live-only 形态；播放为了不等烘焙而起的
     // live-only 流同样 `start_secs = None`，会去抢同一个 `.part` ⇒ 必须显式区分。
     persist: bool,
@@ -11030,14 +11030,14 @@ mod tests {
     use super::retry_delay_secs;
     use super::RETRY_BACKOFF_SECS;
 
-    // ── BUG-857：`ffmpeg.hwencode` 必须是三态，缺键 = auto ────────────────
+    // ── BUG-714：`ffmpeg.hwencode` 必须是三态，缺键 = auto ────────────────
     //
     // 缺陷形态：缺键被读成「关」⇒ 本机 `h264_qsv` 实测可用却全程 libx264 软编，
     // 一集 300 s / 200 MB 的代理烤 2–3 分钟（用户侧「待转码 >1 分钟」）。
     //
     // 反向证伪：把缺键分支改回 `(false, false)` ⇒ 第一条断言变红。
     #[tokio::test]
-    async fn bug857_hwencode_is_tri_state_with_auto_default() {
+    async fn bug714_hwencode_is_tri_state_with_auto_default() {
         let store = crate::store::Store::open(":memory:")
             .await
             .expect("in-memory store must open");
@@ -11372,7 +11372,7 @@ mod tests {
     /// 判据 1（BUG-288）：等待方必须能**区分**「真·在途」与「孤儿」，
     /// 只把孤儿交给自愈路径——否则要么泄漏照旧，要么在 pump 还在跑时重复起 ffmpeg。
     ///
-    /// BUG-858 起再加两档：`.part` 已有字节 ⇒ `Part`（立刻投递），
+    /// BUG-851 起再加两档：`.part` 已有字节 ⇒ `Part`（立刻投递），
     /// 在途但零字节 ⇒ `InFlight`（调用方自己起 live-only 流，不再 503 / 不再等整片）。
     #[tokio::test]
     async fn bug288_wait_distinguishes_orphan_from_live_transcode() {
@@ -11408,7 +11408,7 @@ mod tests {
         );
         drop(tx2);
 
-        // ③ 烘焙在途、`.part` 已有字节 ⇒ 立刻可投递（BUG-858 的核心诉求）。
+        // ③ 烘焙在途、`.part` 已有字节 ⇒ 立刻可投递（BUG-851 的核心诉求）。
         let _ = tokio::fs::write(&part_p, b"partial-bytes").await;
         let (tx3, mut rx3) = tokio::sync::watch::channel(false);
         assert!(
@@ -11436,10 +11436,10 @@ mod tests {
         let _ = tokio::fs::remove_file(&part_p).await;
     }
 
-    /// BUG-858 判据（防回归的牙）：等待**必须在预算内**收口，且 `.part` 一出现就
+    /// BUG-851 判据（防回归的牙）：等待**必须在预算内**收口，且 `.part` 一出现就
     /// 立刻返回 Part —— 旧实现 `timeout(600s, rx.changed())` 在这里会挂满 600 秒。
     #[tokio::test]
-    async fn bug858_wait_returns_part_within_budget_instead_of_waiting_for_bake() {
+    async fn bug851_wait_returns_part_within_budget_instead_of_waiting_for_bake() {
         use super::{wait_for_transcode, TranscodeWait};
         let dir = std::env::temp_dir().join(format!("orig-tg-bug858-{}", std::process::id()));
         let _ = tokio::fs::create_dir_all(&dir).await;
@@ -11469,11 +11469,11 @@ mod tests {
 
         assert!(
             matches!(outcome, TranscodeWait::Part),
-            "BUG-858 回归：`.part` 已有字节却没返回 Part（播放会继续等烘焙结束）"
+            "BUG-851 回归：`.part` 已有字节却没返回 Part（播放会继续等烘焙结束）"
         );
         assert!(
             elapsed < std::time::Duration::from_millis(1000),
-            "BUG-858 回归：等待耗时 {elapsed:?} —— `.part` 可投递时必须立刻收口，不得等整片烘焙"
+            "BUG-851 回归：等待耗时 {elapsed:?} —— `.part` 可投递时必须立刻收口，不得等整片烘焙"
         );
 
         let _ = tokio::fs::remove_file(&part_p).await;

@@ -1038,7 +1038,7 @@ export interface TgTools {
     hwaccel_device: string | null
     hwencode: boolean
     /**
-     * BUG-857：三态真源。`auto`（缺键时的默认）＝ 本机有**实测跑得通**的
+     * BUG-714：三态真源。`auto`（缺键时的默认）＝ 本机有**实测跑得通**的
      * H.264 硬编就用，全都不行才回退 libx264。`hwencode` 布尔只是 `on`/`off`
      * 的投影，用它当唯一判据会把 `auto` 误显示成「关」。
      */
