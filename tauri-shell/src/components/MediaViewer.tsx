@@ -15,7 +15,8 @@ import { PlaybackStatusBar } from './media/PlaybackStatusBar'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
-import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
+import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
+import type { ItemFormat } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
@@ -395,13 +396,42 @@ export function MediaViewer(props: {
   // BUG-580：打开视频条目即触发后台预烤兼容流代理。用户在看详情/海报的几秒里
   // orig-tg 把 H.264 代理落盘，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
   // 仅对媒体库条目（streamSrc 指向 /api/media/items/<id>/stream）生效；TG 条目不计。
+  // 2026-11-07：同时预烤**下一集**（autoNext），兑现「第一集播、第二集应已预播」——
+  // 切集不再从 0 冷转码。命中同一条 streamSrc 正则取 id。
   useEffect(() => {
-    const url = cur?.streamSrc
-    if (!url || mode !== 'play') return
-    const m = url.match(/\/api\/media\/items\/(\d+)\/stream/)
-    if (!m) return
-    void bakeMediaItem(Number(m[1]))
-  }, [cur?.streamSrc, mode])
+    if (mode !== 'play') return
+    const ids: number[] = []
+    for (const it of [cur, autoNext]) {
+      const m = it?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
+      if (m) ids.push(Number(m[1]))
+    }
+    ids.forEach((id) => void bakeMediaItem(id))
+  }, [cur?.streamSrc, autoNext?.streamSrc, mode])
+
+  /**
+   * 2026-11-07：播放前探测当前集 ffprobe 格式，用于判定 `nativePlayable`（浏览器能否原生直解）。
+   * 仅媒体库视频条目需要（有 `streamSrc`）；TG 直流条目无本地字节、无转码概念，不计。
+   * 判定不确定（ffprobe 缺失/未取到）⇒ `isBrowserNativePlayable` 返回 false ⇒ 退回转码（安全默认）。
+   * `fmt` 在挂载 `<VideoPlayer>` 前必须已定，避免挂载后换源闪烁。
+   */
+  const needsFormat = Boolean(cur?.kind === 'video' && cur?.streamSrc && mode === 'play')
+  const [fmt, setFmt] = useState<ItemFormat | null | undefined>(undefined)
+  useEffect(() => {
+    if (!needsFormat || !cur) {
+      setFmt(undefined)
+      return
+    }
+    let alive = true
+    void fetchItemFormat(Number(cur.messageId)).then((f) => {
+      if (alive) setFmt(f)
+    }).catch(() => {
+      if (alive) setFmt(null)
+    })
+    return () => {
+      alive = false
+    }
+  }, [needsFormat, cur?.messageId, mode])
+  const nativePlayable = useMemo(() => isBrowserNativePlayable(fmt), [fmt])
 
   /**
    * BUG-657B：进度条位置帧雪碧图。与预烤同一条判据 —— 只有媒体库条目
@@ -840,7 +870,7 @@ export function MediaViewer(props: {
              * 后台预烤仍由上方 useEffect（`bakeMediaItem`）触发，角标只是它的进度提示。
              */
             <>
-              {streamReadiness === 'preparing' ? (
+              {streamReadiness === 'preparing' || (needsFormat && fmt === undefined) ? (
                 <div
                   data-testid="viewer-stream-preparing"
                   className="pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1.5 text-white/95 shadow"
@@ -849,6 +879,7 @@ export function MediaViewer(props: {
                   <p className="text-xs font-medium drop-shadow">{t('player.preparingStream')}</p>
                 </div>
               ) : null}
+            {(!needsFormat || fmt !== undefined) && (
             <VideoPlayer
               key={String(cur.key)}
               src={cur.src}
@@ -887,6 +918,9 @@ export function MediaViewer(props: {
                * 现在由调用方用 `streamSrc` 显式声明「我这条有转码流」，TG 不填。
                */
               compatSrc={cur.kind === 'video' ? cur.streamSrc : undefined}
+              /* 2026-11-07：浏览器原生可解（H.264/VP9 的 mp4/mov/m4v/webm）直出 `/raw` 零转码，
+                 平滑且「跳过区间」完整保留；否则维持转码流起步。两者均经 compatSrc 互相回落。 */
+              nativePlayable={nativePlayable}
               // BUG-253：真源总时长（来自 `GET /api/media/items/<id>` 的 duration 字段），
               // 播放器据此显示正确总数，不取 live 转码流的瞬时 `video.duration`。
               duration={cur.duration ?? undefined}
@@ -908,6 +942,7 @@ export function MediaViewer(props: {
               /* Q2：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口 */
               onOpenOriginal={cur.localPath ? openOriginal : undefined}
             />
+            )}
             </>
           ) : (
             <p className="max-w-[80%] rounded-md border border-white/20 bg-white/5 px-3 py-2 text-center text-xs text-white/85">

@@ -461,6 +461,26 @@ export async function fetchItemFormat(itemId: number): Promise<ItemFormat> {
   return request<ItemFormat>(`/api/media/items/${itemId}/format`)
 }
 
+/**
+ * 浏览器能否**原生**播放该格式（无需服务端转码）。
+ *
+ * 用于播放选源：原生可解的（H.264/VP9 的 mp4/mov/m4v/webm）直接 `/raw` 零转码直出，
+ * 平滑且「跳过区间」完整保留（跳过区间是 `<video>` 的 seek 变换，与解码路径无关）；
+ * 否则走 `/stream` 转码（跳过区间照样生效）。判定不确定（ffprobe 缺失/未取到）
+ * 一律返回 false ⇒ 退回转码（当前行为），绝不冒险把解不动的格式当原生直出（避免黑屏）。
+ *
+ * 矩阵依据 Chromium/Edge（Tauri Windows 用的是它）：mp4/mov/m4v 的 H.264/VP9、webm 的
+ * VP8/VP9/MJPEG 可原生；HEVC/H.265、MKV、MPEG-TS、AVI、AV1（软件解易卡）一律转码。
+ */
+export function isBrowserNativePlayable(fmt: ItemFormat | null | undefined): boolean {
+  if (!fmt || !fmt.available || !fmt.format) return false
+  const c = (fmt.format.container ?? '').toLowerCase()
+  const codec = (fmt.format.codec ?? '').toLowerCase()
+  if (!['mp4', 'mov', 'm4v', 'webm'].includes(c)) return false
+  // H.264/AVC、VP9、MJPEG、MPEG-4 Part2 浏览器原生可解且平滑；排除 hevc/av01/vc1/mpeg2 等
+  return /^(h264|avc|vp9|vp09|mjpeg|mpeg4)/.test(codec)
+}
+
 /** 集级挂图元数据（BUG-168）：`media_episode_image` join `media_item` 的读视图 */
 export interface EpisodeImageMeta {
   itemId: number

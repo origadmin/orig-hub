@@ -114,6 +114,12 @@ export interface VideoPlayerProps {
    */
   compatSrc?: string
   /**
+   * 浏览器能否原生直解本文件（由调用方按 ffprobe 容器/编码判定，见 `isBrowserNativePlayable`）。
+   * `true` ⇒ 优先直出 `/raw` 零转码（平滑 + 「跳过区间」完整保留），直解失败再回落兼容流；
+   * `false`/缺省 ⇒ 维持 2026-10-09 裁定：一律从 `/stream` 转码流起步（跳过区间同样生效）。
+   */
+  nativePlayable?: boolean
+  /**
    * 真源总时长（秒，BUG-253）：来自 `GET /api/media/items/<id>` 的 `duration` 字段，
    * 是片长的唯一可靠真值（实测对照 ffprobe 一致，本仓库一条 242s 条目已确认）。
    * `<video>` 元素在 live 转码流上的 `duration` 仍在随转码推进而增长（12s 内抖动 85
@@ -1338,6 +1344,7 @@ export function VideoPlayer({
   onFatal,
   hasVideoTrack = true,
   compatSrc,
+  nativePlayable = false,
   duration,
   hasBytes,
   onRecache,
@@ -1479,11 +1486,14 @@ export function VideoPlayer({
   const [speedOpen, setSpeedOpen] = useState(false)
   const [fatal, setFatal] = useState(false)
   const [fellBack, setFellBack] = useState(false)
-  /** 2026-10-09 用户裁定（推翻 BUG-229 的「可直解源一律 raw」）：播放一律从服务端转码流起步。
-   *  raw 直解在本机实测 1x 卡 / 2x 非常卡 / 4x 无法播放（硬解吞吐不足），stream（H.264 30fps）
-   *  实测流畅 —— raw 退役为下载/导出端点，不再参与播放。有 compatSrc 即 stream-first；
-   *  非 1x 直接起对应 FRC 变体。 */
-  const streamFirst = Boolean(compatSrc && compatSrc !== src)
+  /** 选源裁定（2026-11-07 修正 2026-10-09 的过度推广）：
+   * - `nativePlayable` ⇒ 浏览器原生可解（H.264/VP9 的 mp4/mov/m4v/webm）直接 `/raw` 零转码直出：
+   *   平滑，且「跳过区间」完整保留（跳过区间是 `<video>` 的 seek 变换，与解码路径无关）；
+   *   直解失败仍回落 `compatSrc` 转码流。
+   * - 否则（HEVC/AV1/MKV/MPEG-TS 等浏览器解不动）维持原裁定：从 `/stream` 转码流起步，
+   *   `raw` 作回落。跳过区间在两条路径下都生效。
+   * 关键前提：调用方必须在挂载前就知道 `nativePlayable`（已探测格式），避免挂载后换源闪烁。 */
+  const streamFirst = !nativePlayable && Boolean(compatSrc && compatSrc !== src)
   /**
    * BUG-710：**转码流失败必须能回到原文件播放**（用户原话「转码不是为了转码，是为了播放」）。
    *
@@ -1494,7 +1504,8 @@ export function VideoPlayer({
    *
    * 显式传入的 `fallbackSrc`（TG 本地文件）优先 —— 那条路更短、更稳。
    */
-  const effectiveFallback = fallbackSrc ?? (streamFirst ? src : undefined)
+  // 回落源 = 另一条路：native 优先 raw、失败回兼容流；非 native 优先兼容流、失败回 raw。
+  const effectiveFallback = fallbackSrc ?? (compatSrc && compatSrc !== src ? (nativePlayable ? compatSrc : src) : undefined)
   const initialFrc = streamFirst && playbackRate !== 1
   const activeSrcAtMountRef = useRef(
     initialFrc
