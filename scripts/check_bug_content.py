@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 import re
+from datetime import datetime
 import subprocess
 import sys
 import urllib.request
@@ -428,15 +429,49 @@ def wip(root: Path = ROOT) -> list[str]:
         return []
 
 
+def deferred_until(root: Path, n: int) -> str | None:
+    """读 md 的「延期至: YYYY-MM-DD」；未来日期视为挂起（不阻塞后续项）。"""
+    p = root / "docs" / "bugs" / f"BUG-{n:03d}.md"
+    if not p.exists():
+        return None
+    m = re.search(r"延期至:\s*(\d{4}-\d{2}-\d{2})", p.read_text(encoding="utf-8", errors="replace"))
+    if not m:
+        return None
+    try:
+        due = datetime.strptime(m.group(1), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return m.group(1) if due > datetime.now().date() else None
+
+
 def first_bug(rows: list[dict], root: Path = ROOT) -> dict:
-    """A 类按编号升序的队首，真实标题 / 实体 id 一律从 git-bug 实读。"""
+    """A 类按编号升序的队首，真实标题 / 实体 id 一律从 git-bug 实读。
+    只取 git-bug 仍为 OPEN 的编号（QUEUE 可能陈旧列出已关闭项）；
+    跳过未来延期（挂起）的 BUG，使它们不成为可行动队首（continuous-flow.md §一）。"""
+    open_nums = {number_of(b["title"]) for b in rows if b["status"] == "OPEN"}
     nums: list[int] = []
     q = (root / "docs" / "bugs" / "QUEUE.md")
     if q.exists():
         for line in q.read_text(encoding="utf-8", errors="replace").splitlines():
             m = re.match(r"^- (BUG-(\d{3})) \| 状态:READY", line)
-            if m:
+            if m and int(m.group(2)) in open_nums:
                 nums.append(int(m.group(2)))
+    skipped_deferred: list[str] = []
+    chosen: int | None = None
+    while nums:
+        cand = min(nums)
+        due = deferred_until(root, cand)
+        if due:
+            skipped_deferred.append(f"BUG-{cand:03d}(延期至{due})")
+            nums.remove(cand)
+            continue
+        chosen = cand
+        break
+    if chosen is None:
+        return {"item": "NONE", "phase": "完成",
+                "why": "队列无 READY 项（或均已挂起）",
+                "skipped_deferred": skipped_deferred}
+    n = chosen
     if not nums and TRIAGE.exists():
         t = TRIAGE.read_text(encoding="utf-8", errors="replace")
         sec = re.search(r"^## A\..*?$(.*?)(?=^## |\Z)", t, re.M | re.S)
@@ -474,10 +509,11 @@ def first_bug(rows: list[dict], root: Path = ROOT) -> dict:
         "duplicate_entities": [x["humanId"] for x in matches] if len(matches) > 1 else [],
         "phase": "分析",
         "priority": "P3",
-        "why": "QUEUE.md 中 A 类按编号升序的队首（continuous-flow.md §二）",
+        "why": "QUEUE.md 中 A 类按编号升序的队首（跳过未来延期·continuous-flow.md §二）",
         "action": action,
         "verify": "python scripts/check_bug_content.py --audit && python scripts/check-flow.py --check",
         "start": "触发词「开始 / 继续 / 全做 / 开工 / 按队列跑」即自动推进，无需再确认",
+        "skipped_deferred": skipped_deferred,
     }
 
 
