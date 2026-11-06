@@ -69,22 +69,42 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 DAEMON_EXE = REPO / "download-engine" / "target" / "release" / "orig-daemon.exe"
 DEFAULT_PORT = 19786
-PID_FILE = Path(os.environ.get("TEMP", str(REPO))) / "orighub-dev-daemon.pid"
-LOG_FILE = Path(os.environ.get("TEMP", str(REPO))) / "orighub-dev-daemon.log"
+
+# 实例隔离（2026-11-06 连续流程 + 并行修复）：多对话同时跑 dev 工具链时，PID / 日志
+# 若共用全局文件名，第二个实例会写进第一个实例的文件 —— 表现为「--status 显示别人的
+# daemon」「vite 误判为已在跑」。`ORIG_HUB_INSTANCE` 由 `scripts/dev-sandbox.py` 生成；
+# 未设置时文件名与端口和原版逐字一致，主栈零行为变化。
+# REDEPLOY_* 刻意不隔离：daemon 侧是编译期常量（state.rs:1443），隔离需重编译，而
+# sandbox 默认档不跑 daemon（只做编辑 + cargo check/test），GUI 验收统一回主栈。
+_INSTANCE = os.environ.get("ORIG_HUB_INSTANCE", "").strip()
+_SUFFIX = ("-" + _INSTANCE) if _INSTANCE and len(_INSTANCE) <= 48 and all(
+    c.isalnum() or c in "-_" for c in _INSTANCE) else ""
+RUNTIME_DIR = Path(os.environ.get("TEMP", str(REPO)))
+
+
+def _rt(name: str) -> Path:
+    return RUNTIME_DIR / (name + _SUFFIX)
+
+
+PID_FILE = _rt("orighub-dev-daemon.pid")
+LOG_FILE = _rt("orighub-dev-daemon.log")
 # 重部署握手信号（与 daemon 约定同一临时目录；daemon 才是消费者）：
 #   agent 写 REQUEST → daemon 停 orig-tg、写 STOPPED（可安全构建）→
 #   agent 构建 + sync → 写 BUILT → daemon 重启 orig-tg、写 DONE。
-REDEPLOY_REQUEST = Path(os.environ.get("TEMP", str(REPO))) / "orighub-redeploy-request"
-REDEPLOY_STOPPED = Path(os.environ.get("TEMP", str(REPO))) / "orighub-redeploy-stopped"
-REDEPLOY_BUILT = Path(os.environ.get("TEMP", str(REPO))) / "orighub-redeploy-built"
-REDEPLOY_DONE = Path(os.environ.get("TEMP", str(REPO))) / "orighub-redeploy-done"
+REDEPLOY_REQUEST = RUNTIME_DIR / "orighub-redeploy-request"
+REDEPLOY_STOPPED = RUNTIME_DIR / "orighub-redeploy-stopped"
+REDEPLOY_BUILT = RUNTIME_DIR / "orighub-redeploy-built"
+REDEPLOY_DONE = RUNTIME_DIR / "orighub-redeploy-done"
 REDEPLOY_TIMEOUT_S = 120.0
 HEALTH_TIMEOUT_S = 20.0
 # vite（BUG-481 追记，用户 2026-10-28 裁定：用户只验收，dev 工具链归脚本/AI）。
 VITE_DIR = REPO / "tauri-shell"
-VITE_PORT = 5180
-VITE_PID_FILE = Path(os.environ.get("TEMP", str(REPO))) / "orighub-dev-vite.pid"
-VITE_LOG_FILE = Path(os.environ.get("TEMP", str(REPO))) / "orighub-dev-vite.log"
+try:
+    VITE_PORT = int(os.environ.get("ORIG_VITE_PORT") or "5180")
+except ValueError:
+    VITE_PORT = 5180
+VITE_PID_FILE = _rt("orighub-dev-vite.pid")
+VITE_LOG_FILE = _rt("orighub-dev-vite.log")
 VITE_TIMEOUT_S = 90.0  # 冷启动首次整页可 >30s（见 AGENTS：vite 变更后慢加载），给足余量
 DETACHED = getattr(subprocess, "DETACHED_PROCESS", 0x8)
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)

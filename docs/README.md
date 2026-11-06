@@ -258,6 +258,7 @@
 | `docs/design/blob-store-design.md` | storage | docs | draft | — | 否 | 无 |
 | `docs/design/byte-ownership-amendment-2026-09-24.md` | governance | docs | draft | 2026-09-24 | 否 | 无 |
 | `docs/design/cache-root-unification-2026-09-28.md` | storage | docs | draft | 2026-09-28 | 否 | 无 |
+| `docs/design/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
 | `docs/design/download-activity-api-contract-2026-10-22.md` | download | engine+shell | draft | 2026-10-22 | 否 | docs/design/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复） |
 | `docs/design/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
 | `docs/design/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |

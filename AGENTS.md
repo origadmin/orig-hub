@@ -30,6 +30,18 @@
 该项挂 `BLOCKED:CONFIRM` / `WAIT:USER`，队列立即取下一条；只在 `READY=0` 时停下汇报，
 汇报是续跑点，用户回一条即自动恢复该项。规格 `docs/rules/continuous-flow.md`。
 
+**三条效率边界（2026-11-06 用户裁定，规格 `docs/rules/dev-efficiency.md`）**：
+- **CI 是远程发布闸**，只在 push/PR 跑。本地开发**不跑 CI、不引用 CI、不因 CI 挂起队列项**；
+  本地门禁唯一判据是 `gate-scope.md §1` 变更范围对照表。用户未强制禁止的规范差异
+  **不得升级成待拍板**，按效率优先自行定案并留痕。
+- **dev/bin 更新先提醒**：任何写 `bin/*.exe` 之前先 `python scripts/bin-update.py probe`
+  （只读占用探测），按 §8 三段式提醒「你可能正在用 bin」；同意走 `prepare → apply/watch`、
+  取消走 `cancel`，两条路径不同且**都不杀进程、不重启、不改代码**。该项挂
+  `WAIT:USER:REPLACE` 或 `CANCELLED`，队列立即取下一条（`dev-efficiency.md §二`）。
+- **多对话并行**：每个对话开工第一条命令 `python scripts/dev-sandbox.py create bug-<编号>`，
+  在自己的 worktree + 独立数据根/端口/运行态工作；**主栈（用户的 dev/bin）永不被创建、
+  删除或重启**，GUI 验收统一回主栈（`dev-efficiency.md §三`）。
+
 ## 1. 仓库结构（双舱）
 
 | 舱 | 路径 | 说明 |
@@ -284,6 +296,8 @@
 | 验收分母完整 | `python scripts/audit_surfaces.py --check` | 每个 `data-testid` 必须出现在 `docs/audit/module-surfaces.md` 台账里（当前 677 个面）。台账是「全 NG」审计的分母，**分母漏一条 = 漏掉一个用户能点到的面**；状态列只允许 `OK`/`NG`/`待验`，`NG` 必须带 bug 号、`OK` 必须带可重放证据（`docs/rules/acceptance-flow.md` §3） | — | `registry` |
 | 文档可继承 | `python scripts/check-docs.py [--base origin/main]` | C1 状态合法/陈旧未落地/字段自洽/悬空决策、C2 先文档后代码（T1–T5 门槛 + §3.2 免检）、C3 机器索引块双向一致（块缺失 SKIP）、C4 必读集不漂移、C5 待拍板项、C6 证据不得指向零 importer 死代码；`--fix` 刷新索引块、`--backfill` 只插 front-matter、`--strict` 收紧存量 WARN。证伪 `python scripts/verify_doc_first.py`（V1–V8） | pre-push（必需） | **`docs`** |
 | 连续队列 | `python scripts/check-flow.py [--sync\|--check\|--self-test]` | `QUEUE.md` 队列台账：编号真实 / 禁空引用（现象+处置必填）/ 挂起项必带因果·处置·请求三段 / 待拍板 ≤3 / 打印 READY·WAIT·BLOCKED 趋势；`READY>0` 时结束回合 = 流程失效 | pre-push（必需） | — |
+| dev/bin 更新安全 | `python scripts/bin-update.py [probe\|prepare\|apply\|cancel\|watch\|self-test]` | 处理前只读占用探测（**文件写锁**，非 CIM 的 null-prone 字段）/ 同意与取消两条不同路径 / 占用时拒绝替换 / 替换失败回滚 / 全程不杀进程不重启；`self-test` 10/10 含必中反例与反向变异。本地工具，**不进 CI** | — | — |
+| 并行实例一致 | `python scripts/dev-sandbox.py [create\|list\|drop\|check\|self-test]` | worktree ↔ registry 双向一致 / 端口段不重叠 / 脏树禁止 drop / 主工作树不得注册为实例 / 未设 `ORIG_HUB_INSTANCE` 时主栈行为不变；`self-test` 9/9。本地工具，**不进 CI** | — | — |
 
 - 钩子权威副本在 `scripts/hooks/`（**钩子本身不入库**）：新克隆必须 `bash scripts/install-hooks.sh`。
   钩子分工（2026-10-26 用户裁定）：`pre-commit` = 目录污染（毫秒级，提交要快）；`pre-push` = 缺陷登记 + 决策项（编码完成、交付前）；`commit-msg` = 英文 + LF。
@@ -318,6 +332,9 @@
 
 - 禁止只给编号或甩名词——收件人不知道在讲什么、改哪里、代价是什么。
 - 待拍板项一次**不超过 3 条**，按「挡住用户使用」优先；能自行定案的不许抛回。
+- **用户未强制禁止的规范差异不得升级成待拍板**（2026-11-06 效率裁定）：目的（开发效率）
+  已定时结论唯一，AI 自行定案并在规则档留痕；§8 三段式只留给**真冲突**
+  （`bug-lifecycle.md §二`：检出冲突 → 提醒 → 确认冲突点 → 讨论方案 → 确定）。
 - **汇报是续跑点，不是终止符（2026-11-06 用户裁定）**：待拍板/待验收项一律挂起并留在
   `QUEUE.md`，用户回一条即自动恢复该项，不需再说「开始」；队列还有 `READY` 项时不得收工
   （`continuous-flow.md §三`）。挂起项必须在台账里自带三段，不得只在汇报里出现。

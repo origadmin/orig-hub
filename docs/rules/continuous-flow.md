@@ -65,6 +65,7 @@
 |---|---|---|
 | 冲突待确认（`bug-lifecycle.md §二`） | 停下等回复 | 按 `AGENTS.md §8` 三段式提醒发出 → 该项标 `BLOCKED:CONFIRM` → **立即取下一条**。确认前**仍禁止**改旧档/关旧号/按新结论动代码 |
 | dev/bin 验收确认（用户唯一动作，§一阶段机「关闭」） | 停下 | 标 `WAIT:USER`，备好可直接复制的命令 → 继续下一项。`fixed` 与 `closed` 不混 |
+| **bin 更新时用户正在用**（`dev-efficiency.md §二`） | 停下，或直接覆盖 / 停 orig-tg | 只读 `bin-update.py probe` → §8 三段式提醒 → `prepare` 落同目录 `<exe>.pending` → 标 `WAIT:USER:REPLACE` → **立即取下一条**；同意走 `apply`/`watch`，取消走 `cancel` 标 `CANCELLED`。任一路径**不杀进程、不重启、不改代码** |
 | 常驻服务 start/stop/restart（用户 2026-11-05 裁定） | 停下 | 同上；AI 只做只读探查（netstat / Get-CimInstance / GraphQL query），**不代跑、不查杀** |
 | push 批准（未批准禁 push） | 停下 | 本地提交照做，`push` 挂 `WAIT:USER` |
 
@@ -77,17 +78,18 @@
 3. **禁止空转**：队列还有 `READY` 项时结束回合 = 流程失效；每次回写必须打印剩余数，
    趋势不降即判失效（`bug-lifecycle.md §五` 终止条件同款）。
 4. **挂起 ≠ 完成**：挂起项不得标 `fixed` / `closed`，不得计入「已推进 N」。
+   `CANCELLED` 是显式终点（用户选了「取消」），同样不得标 `fixed`，但允许出队。
 
 ---
 
 ## 四、与既有规则的冲突（先提醒，不静默覆盖）
 
-按 `bug-lifecycle.md §二`，以下冲突**已检出并提醒**；在用户确认冲突点前，
-本规则只采用「不与旧档互斥」的最小口径，不改旧档一个字。
+按 `bug-lifecycle.md §二`，以下冲突**已检出并提醒**。C1 经用户 2026-11-06 效率裁定
+已定案（不再挂起）；其余沿用既有权威档的最小口径，不改旧档一个字。
 
 | # | 冲突 | 处置（当前生效口径） |
 |---|---|---|
-| C1 | `docs/README.md §七`「不配门禁脚本、不加 CI job、双向一致性不做强制校验」**vs** `doc-first.md §4` C3 判 FAIL + 新增 CI job | C3 只校验 `check-docs.py --fix` 生成的**机器索引块**，块不存在则 SKIP + TODO；CI 只阻断 C2（先文档后代码），**不**强制双向一致。`README §七` 原文未改。理由：§七 反对的是「全量扫描型门禁拖慢提交」，C2 是 O(变更行数) 的 diff 判据，不违背其理由 |
+| C1 | `docs/README.md §七`「不配门禁脚本、不加 CI job、双向一致性不做强制校验」**vs** `doc-first.md §4` C3 判 FAIL + 新增 CI job | **已定案（2026-11-06 效率裁定，`PENDING-001` 撤销，不再是待拍板）**：CI 是远程发布闸，只在 push/PR 跑，**不进本地流程**；CI 侧 `docs` job 保留，本地侧 C3 维持宽松（只校验机器块、缺块 SKIP），`README §七` 原文一字不动。用户未强制禁止任一做法 ⇒ 目的（效率）已定、结论唯一，不抛 A/B。详见 `dev-efficiency.md §一` |
 | C2 | `doc-first.md §5` 必读集第 3/4 份 = `doc-first.md` / `decision-spec.md` **vs** `docs/README.md §一` 第 3/4 份 = `decision-spec.md` / `bug-registry.md` | 以 `docs/README.md §一` 为准（它是文档地图唯一真源），`AGENTS.md §0` 按它写，C4 逐行校验两处一致 |
 | C3 | `AGENTS.md §3`「fixed/closed 须用户按编号确认」**vs**「不中断」 | **不是冲突**：确认是挂起项，不阻塞后续。AI 仍不得自推 `closed` |
 | C4 | `bug-lifecycle.md §二`「确认前不动代码」**vs**「不中断」 | **不是冲突**：不动的是**该项**的代码，队列其余项照跑 |
@@ -101,9 +103,16 @@ python scripts/check-flow.py --sync        # 生成 docs/bugs/QUEUE.md（不入�
 python scripts/check-flow.py --check       # 校验：编号真实 / 禁空引用 / 挂起三段 / 待拍板 ≤3
 python scripts/check-flow.py --self-test   # 反向证伪：4 反例各自必败 + 1 正例零报错
 python scripts/check-docs.py               # C1/C3/C4/C5/C6 全量
-python scripts/check-docs.py --base origin/main   # C2（CI 用）
+python scripts/check-docs.py --base origin/main   # C2（CI 用；本地不跑 CI）
 python scripts/verify_doc_first.py         # V1–V8 反向证伪
+python scripts/bin-update.py probe         # dev/bin 占用只读探测（处理前提醒依据）
+python scripts/bin-update.py self-test     # 10/10 反向证伪
+python scripts/dev-sandbox.py self-test    #  9/9 反向证伪
+python scripts/dev-sandbox.py check        # 并行实例台账一致
 ```
+
+**CI 边界**：上表除 `--base origin/main` 一行属远程发布闸外，其余均为本地判据；
+本地流程不因 CI 挂起（`dev-efficiency.md §一`）。
 
 **接入**：`AGENTS.md §7` 门禁表新增「文档可继承」「连续队列」两行；
 CI 新增 job `Docs · inheritance + doc-first gate`（`check-docs.py --base origin/main` + `verify_doc_first.py`），
@@ -113,7 +122,8 @@ CI 新增 job `Docs · inheritance + doc-first gate`（`check-docs.py --base ori
 
 ## 六、终止条件（可验收）
 
-允许停下汇报，当且仅当队列所有项 ∈ `{closed, WAIT:USER, BLOCKED:CONFIRM}` 或队列为空。
+允许停下汇报，当且仅当队列所有项 ∈
+`{closed, WAIT:USER, WAIT:USER:REPLACE, BLOCKED:CONFIRM, CANCELLED}` 或队列为空。
 汇报前必须打印：`READY=0 / WAIT=n / BLOCKED=m / 累计推进 k / 剩余 r`；
 连续两轮 `r` 不下降 = 流程失效，须回头查是不是把「挂起」当成了「完成」。
 

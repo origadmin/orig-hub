@@ -14,11 +14,14 @@ import subprocess
 import sys
 
 DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATES = {"READY", "WAIT:USER", "BLOCKED:CONFIRM", "DONE"}
+STATES = {"READY", "WAIT:USER", "WAIT:USER:REPLACE", "BLOCKED:CONFIRM",
+          "CANCELLED", "DONE"}
 ITEM_RE = re.compile(r"^- ((?:BUG|TASK-WIP|PENDING)-\d+)\s*\|(.*)$")
 BUG_RE = re.compile(r"\bBUG-\d{3}\b")
 SECTION_RE = re.compile(r"^##\s+(.+)$", re.M)
 
+# 反向证伪夹具（T4「待拍板超 3 条」用）。真实队列的 PENDING-001 已于 2026-11-06
+# 按用户「效率优先」裁定定案并撤销，见 RESOLVED_TEXT 与 dev-efficiency.md §一。
 PENDING_TEXT = (
     "- PENDING-001 | 状态:BLOCKED:CONFIRM | 阶段:讨论 | "
     "现象:两份规范对「文档索引是否强制校验」给出互斥结论，队列需明确采用哪一份 | "
@@ -28,6 +31,15 @@ PENDING_TEXT = (
     "处置:选 A 维持 README §七 口径（C3 只校验机器块、块缺失 SKIP、CI 只阻断 C2，已按此落地）；"
     "选 B 收紧 C3 为 FAIL 并重写 README §七 | "
     "请求:拍 A / B；确认前不改 README §七 一个字，队列其余项照跑"
+)
+
+# 2026-11-06 定案留痕：CI 是远程发布闸，不进本地流程；用户未强制禁止任一做法，
+# 目的（效率）已定 ⇒ 结论唯一，不再挂起、不再抛 A/B（dev-efficiency.md §一）。
+RESOLVED_TEXT = (
+    "- PENDING-001 | 状态:DONE | 阶段:完成 | "
+    "现象:README §七 与 doc-first §4 C3 口径差异曾被挂起为待拍板 | "
+    "处置:2026-11-06 效率裁定定案 —— CI 只在 push/PR 跑、本地流程不引用不挂起；"
+    "CI `docs` job 保留，本地 C3 维持宽松，README §七 原文不动；见 docs/rules/dev-efficiency.md §一"
 )
 
 
@@ -102,11 +114,13 @@ def build_queue(root: str) -> str:
         "> 触发词「开始」即按本表顺序推进；**挂起项不阻塞后续项**。本表不入库（§6.2）。",
         "",
         f"READY={len(a) + len(z) + len(u) + (1 if wip else 0)} "
-        f"WAIT={len(d)} BLOCKED=1 remaining={len(a) + len(d) + len(z) + len(u)}",
+        f"WAIT={len(d)} BLOCKED=0 remaining={len(a) + len(d) + len(z) + len(u)}",
         "",
-        "## 0. 待拍板 / 冲突挂起（≤3，不可静默覆盖）",
+        "## 0. 已定案 / 冲突挂起（≤3，不可静默覆盖）",
         "",
-        PENDING_TEXT,
+        RESOLVED_TEXT,
+        "- 说明:bin 更新占用时新增挂起态 `WAIT:USER:REPLACE`（同意）与 `CANCELLED`（取消），"
+        "两者都带三段、都不阻塞后续项；见 docs/rules/dev-efficiency.md §二",
         "",
         "## 1. P1 未提交半成品（先让工作树干净）",
         "",
@@ -154,7 +168,8 @@ def validate(text: str, root: str) -> list[str]:
     errors: list[str] = []
     section = ""
     pending = 0
-    counts = {"READY": 0, "WAIT:USER": 0, "BLOCKED:CONFIRM": 0, "DONE": 0}
+    counts = {"READY": 0, "WAIT:USER": 0, "WAIT:USER:REPLACE": 0,
+              "BLOCKED:CONFIRM": 0, "CANCELLED": 0, "DONE": 0}
     for lineno, raw in enumerate(text.splitlines(), 1):
         m = SECTION_RE.match(raw)
         if m:
@@ -187,17 +202,20 @@ def validate(text: str, root: str) -> list[str]:
         else:
             counts[state] += 1
         # 挂起必须三段
-        if state in ("WAIT:USER", "BLOCKED:CONFIRM"):
+        if state in ("WAIT:USER", "WAIT:USER:REPLACE", "BLOCKED:CONFIRM"):
             for k in ("因果", "处置", "请求"):
                 if not kv.get(k):
                     errors.append(f"L{lineno} {item_id} 挂起项缺「{k}」段")
-        if section.startswith("0.") and state in ("WAIT:USER", "BLOCKED:CONFIRM"):
+        if section.startswith("0.") and state in ("WAIT:USER", "WAIT:USER:REPLACE",
+                                                  "BLOCKED:CONFIRM"):
             pending += 1
     if pending > 3:
         errors.append(f"§0 待拍板 {pending} 条，超过 AGENTS.md §8 的 3 条上限")
+    hold = counts["WAIT:USER"] + counts["WAIT:USER:REPLACE"] + counts["BLOCKED:CONFIRM"]
     print(f"QUEUE READY={counts['READY']} WAIT={counts['WAIT:USER']} "
-          f"BLOCKED={counts['BLOCKED:CONFIRM']} DONE={counts['DONE']} "
-          f"pending={pending} remaining={counts['READY'] + counts['WAIT:USER'] + counts['BLOCKED:CONFIRM']}")
+          f"REPLACE={counts['WAIT:USER:REPLACE']} BLOCKED={counts['BLOCKED:CONFIRM']} "
+          f"CANCELLED={counts['CANCELLED']} DONE={counts['DONE']} "
+          f"pending={pending} remaining={counts['READY'] + hold}")
     return errors
 
 
@@ -212,6 +230,10 @@ def self_test(root: str) -> int:
         ("T3 挂起缺三段", ok_head + f"- {bug} | 状态:WAIT:USER | 现象:x | 处置:y\n", True),
         ("T4 待拍板超 3 条", "## 0. 挂起\n\n" + (PENDING_TEXT + "\n") * 4, True),
         ("T5 正例", ok_head + f"- {bug} | 状态:READY | 现象:有现象 | 处置:有处置\n", False),
+        ("T6 REPLACE 挂起缺三段",
+         ok_head + f"- {bug} | 状态:WAIT:USER:REPLACE | 现象:x | 处置:y\n", True),
+        ("T7 定案项不得伪装成待拍板",
+         "## 0. 已定案\n\n" + RESOLVED_TEXT + "\n", False),
     ]
     passed = 0
     for name, text, expect_fail in cases:

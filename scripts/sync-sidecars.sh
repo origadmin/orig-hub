@@ -77,6 +77,8 @@ STALE=0
 missing=0
 # 壳 target 里「该到位却缺失」的产物数（check 模式下只告警，不阻断 —— 未构建过壳是合法的）。
 MISSING=0
+# 2026-11-06：dev/bin 被占用时改为「待重命名」，不再 fail 中断构建。
+PENDING_N=0
 
 for name in orig-tg orig-daemon; do
   SRC="$REL/$name.exe"
@@ -128,9 +130,21 @@ for name in orig-tg orig-daemon; do
     if [ -f "$DEV_EXE" ] && cmp -s "$SRC" "$DEV_EXE"; then
       info "$name: dev 栈 bin/ 副本与 cargo 产物一致"
     elif [ "$MODE" = "--check" ]; then
-      fail "$name: bin/orig-tg.exe 与 cargo 产物不一致 —— daemon 正在跑旧引擎；先 python scripts/dev_services.py --redeploy-request 再 sync"
+      fail "$name: bin/orig-tg.exe 与 cargo 产物不一致 —— daemon 正在跑旧引擎；按 docs/rules/dev-efficiency.md §二 处理（不中断构建）"
     else
-      cp -f "$SRC" "$DEV_EXE" || fail "$name: 无法写入 bin/orig-tg.exe（进程占用）—— 先 python scripts/dev_services.py --redeploy-request 停 orig-tg 再重试"
+      # 2026-11-06 用户裁定：处理前提醒、同意/取消两条不同路径，绝不杀进程或停 orig-tg。
+      # 旧行为是 cp -f 覆盖运行中的 exe ⇒ 要么 fail 中断构建，要么走 --redeploy-request
+      # 把用户正在用的 bin 任务停掉。现在改成「同目录待重命名文件 + 用户退出后替换」。
+      # MSYS 的 $SRC 是 /d/... ；Windows 原生 Python 认不得，必须转成盘符路径（本仓实证的静默假阴性）。
+      SRC_WIN="$SRC"
+      if command -v cygpath >/dev/null 2>&1; then SRC_WIN="$(cygpath -w "$SRC")"; fi
+      python "$ROOT/scripts/bin-update.py" prepare --target orig-tg.exe --source "$SRC_WIN" --quiet \
+        || fail "$name: 无法落 bin/orig-tg.exe.pending（详见 scripts/bin-update.py）"
+      info "$name: bin/orig-tg.exe 保持原样，新产物已落同目录 orig-tg.exe.pending；**未杀进程、未重启服务**。"
+      info "$name: 处理前提醒（占用探测 + 三段式） → python scripts/bin-update.py prepare --target orig-tg.exe"
+      info "$name: 同意（完成 bin 任务并退出后） → python scripts/bin-update.py apply --target orig-tg.exe"
+      info "$name: 取消（原样不动）           → python scripts/bin-update.py cancel --target orig-tg.exe"
+      PENDING_N=$((PENDING_N + 1))
     fi
   fi
 done
@@ -155,4 +169,7 @@ if [ "$MISSING" -gt 0 ]; then
   info "WARN - $MISSING 个壳 target 产物缺失（sync 模式会自动补齐，未阻断）。"
 fi
 
+if [ "$PENDING_N" -gt 0 ]; then
+  info "PENDING - $PENDING_N 个 dev/bin 副本等待用户退出后替换（不阻断构建；见 docs/rules/dev-efficiency.md §二）"
+fi
 [ "$MODE" = "--check" ] && info "OK - sidecar 产物与源码同步（check only）" || info "OK - sidecar 已同步到 externalBin 源与壳 target（debug/release）"
