@@ -1524,6 +1524,7 @@
   "tools.hwaccelDeviceHint": "多显卡时显式指定（如 0）；留空用推荐设备。",
   "tools.hwencode": "硬件编码",
   "tools.hwencodeHintOn": "已探测到硬编编码器：{enc}。仅作用于播放兼容流（实时转码）；批量转码的编码器在格式转换页显式选择，不受此开关控制。",
+  "tools.hwencodeActive": "当前生效：{enc}（自动选择实测可用的硬编）。仅作用于播放兼容流；批量转码的编码器在格式转换页显式选择。",
   "tools.hwencodeHintOff": "未探测到 H.264 硬件编码器；开启也不会生效（保持 libx264 软编）。仅作用于播放兼容流（实时转码）；批量转码的编码器在格式转换页显式选择。",
   "tools.path": "FFmpeg 路径（手动指定）",
   "tools.pathHint": "留空走解析链：手动 > 应用内 > 系统 PATH。",

@@ -1818,13 +1818,19 @@ export function SettingsPanel({
                       <div className="min-w-0">
                         <p className="text-[12px] font-medium text-fg-strong">{t('tools.hwencode')}</p>
                         <p className="mt-0.5 text-[11px] text-muted">
-                          {tgTools.ffmpeg.probe.hw_encoders.length > 0
-                            ? t('tools.hwencodeHintOn', { enc: tgTools.ffmpeg.probe.hw_encoders.join(', ') })
-                            : t('tools.hwencodeHintOff')}
+                          {tgTools.ffmpeg.probe.active_hw_encoder
+                            ? t('tools.hwencodeActive', {
+                                enc: tgTools.ffmpeg.probe.active_hw_encoder,
+                              })
+                            : tgTools.ffmpeg.probe.hw_encoders.length > 0
+                              ? t('tools.hwencodeHintOn', { enc: tgTools.ffmpeg.probe.hw_encoders.join(', ') })
+                              : t('tools.hwencodeHintOff')}
                         </p>
                       </div>
                       <Switch
-                        checked={tgTools.ffmpeg.hwencode}
+                        /* BUG-857：三态 —— 缺键默认 `auto`，此时开关应显示为「开」，
+                           否则本机明明在硬编、界面却勾不上（假象）。 */
+                        checked={tgTools.ffmpeg.hwencode_mode !== 'off'}
                         onChange={(v) => void patchFfmpeg({ hwencode: v })}
                         data-testid="ffmpeg-hwencode"
                       />

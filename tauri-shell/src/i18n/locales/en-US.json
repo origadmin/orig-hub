@@ -1524,6 +1524,7 @@
   "tools.hwaccelDeviceHint": "Pin explicitly on multi-GPU (e.g. 0); leave empty for the recommended device.",
   "tools.hwencode": "Hardware encode",
   "tools.hwencodeHintOn": "Probed hardware encoders: {enc}. Playback compat stream only; the batch-transcode encoder is chosen explicitly in the conversion panel and ignores this switch.",
+  "tools.hwencodeActive": "Active: {enc} (auto-picked among encoders proven to run). Playback compat stream only; the batch-transcode encoder is chosen explicitly in the conversion panel.",
   "tools.hwencodeHintOff": "No H.264 hardware encoder probed; enabling this has no effect (stays on libx264). Playback compat stream only; the batch-transcode encoder is chosen explicitly in the conversion panel.",
   "tools.path": "FFmpeg path (manual override)",
   "tools.pathHint": "Empty = resolution chain: manual > app-managed > system PATH.",

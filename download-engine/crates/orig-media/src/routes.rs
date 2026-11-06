@@ -863,6 +863,7 @@ pub async fn tools_payload(st: &AppState) -> serde_json::Value {
             "hwaccel": ff.hwaccel,
             "hwaccel_device": ff.hwaccel_device,
             "hwencode": ff.hwencode,
+            "hwencode_mode": if ff.hwencode { "on" } else if ff.hwencode_auto { "auto" } else { "off" },
             "proxy_max_bytes": ff.proxy_max_bytes,
             "manual_path": ff.manual_path,
             "resolved": tool,
@@ -966,10 +967,25 @@ pub async fn put_ffmpeg_settings(
                 st.store.set_setting("ffmpeg.hwaccel_device", &v).await
             }
             "hwencode" => {
-                let v = value.as_bool().ok_or_else(|| {
-                    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "hwencode must be boolean")
-                })?;
-                st.store.set_setting("ffmpeg.hwencode", if v { "1" } else { "0" }).await
+                // BUG-857：三态 —— `true`/`1` 显式开，`false`/`0` 显式关，
+                // `"auto"` 回到「本机有实测可用硬编就用」。
+                let stored: &str = match &value {
+                    serde_json::Value::Bool(v) => {
+                        if *v {
+                            "1"
+                        } else {
+                            "0"
+                        }
+                    }
+                    serde_json::Value::String(s) if s.trim() == "auto" => "auto",
+                    _ => {
+                        return Err(ApiError::new(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "hwencode must be boolean or \"auto\"",
+                        ))
+                    }
+                };
+                st.store.set_setting("ffmpeg.hwencode", stored).await
             }
             "proxy_max_bytes" => {
                 let v = value.as_u64().ok_or_else(|| {
@@ -7044,8 +7060,16 @@ pub struct FfmpegRuntimeSettings {
     hwaccel: String,
     /// `ffmpeg.hwaccel_device`（多显卡显式指定；空 = 用探测推荐）。
     hwaccel_device: Option<String>,
-    /// `ffmpeg.hwencode`（默认 **false**；生效前提 = 探测到 H.264 硬编编码器）。
+    /// `ffmpeg.hwencode` 显式开关（`1` 开 / `0` 关）。
+    ///
+    /// 与 `hwencode_auto` 共同表达三态：显式开、显式关、**未设置自动**
+    /// （2026-11-06 P0：默认软编让代理烤制按分钟计，硬编可用却全程没被尝试）。
     hwencode: bool,
+    /// `ffmpeg.hwencode` 未设置 ⇒ 自动：只要本机有**实测跑得通**的 H.264 硬编就用。
+    ///
+    /// 默认值的语义变更不是"多给一个开关"，而是把「能快却慢」这件事修掉：
+    /// 用户从不需要知道硬件编码器叫什么，他要的是点开就播。
+    hwencode_auto: bool,
     /// 代理缓存磁盘预算（env `ORIG_TG_PROXY_MAX_BYTES` > app_setting > 默认 2 GiB）。
     proxy_max_bytes: u64,
 }
@@ -7084,10 +7108,13 @@ pub async fn read_ffmpeg_settings(store: &crate::store::Store) -> FfmpegRuntimeS
         store.get_setting("ffmpeg.hwaccel_device").await.ok().flatten(),
     );
     let hwencode_raw = store.get_setting("ffmpeg.hwencode").await.ok().flatten();
-    let hwencode = matches!(
-        hwencode_raw.as_deref().map(str::trim),
-        Some("1") | Some("true") | Some("on")
-    );
+    // 三态：`1`/`true`/`on` 显式开；`0`/`false`/`off` 显式关；
+    // 缺键 / 空 / `auto` ⇒ **自动**（本机有实测可用的 H.264 硬编就用）。
+    let (hwencode, hwencode_auto) = match hwencode_raw.as_deref().map(str::trim) {
+        Some("1") | Some("true") | Some("on") => (true, false),
+        Some("0") | Some("false") | Some("off") => (false, false),
+        _ => (false, true),
+    };
     let proxy_max_bytes = match std::env::var("ORIG_TG_PROXY_MAX_BYTES") {
         Ok(v) => v.trim().parse::<u64>().ok(),
         _ => None,
@@ -7111,6 +7138,7 @@ pub async fn read_ffmpeg_settings(store: &crate::store::Store) -> FfmpegRuntimeS
         hwaccel,
         hwaccel_device,
         hwencode,
+        hwencode_auto,
         proxy_max_bytes,
     }
 }
@@ -7306,28 +7334,41 @@ pub async fn build_ffmpeg_config(
         // BUG-714：**探测到 ≠ 能用** —— 选中后必须真跑一帧，跑不起来就回退 libx264
         // 并把原因记进 `probe_errors`（`/api/tools` 直出），不许让「编码器打不开」
         // 变成「所有视频都放不了」。
-        if s.hwencode {
-            let pick = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
-                .iter()
-                .find(|e| hw_encoders.iter().any(|p| p == *e));
-            match pick {
-                Some(enc) => match hw_encoder_works(ffmpeg, enc).await {
+        if s.hwencode || s.hwencode_auto {
+            // BUG-857：**逐个真跑一帧**，第一个跑通的生效。
+            //
+            // 旧实现只挑「探测到的第一个」就下判决：本机 `h264_nvenc` 出现在
+            // `-encoders` 里但驱动只到 NVENC 12.2（要 13.1）⇒ 第一次实测失败即
+            // 回退 libx264，而同一台机器的 `h264_qsv` 实测可用却**从未被尝试**。
+            // 结果：全程软编，一集 300 s / 200 MB 的代理要烤 2–3 分钟
+            // （用户侧「待转码 >1 分钟」）。候选遍历把这台机器应有的硬编拿回来。
+            let candidates: Vec<&str> = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
+                .into_iter()
+                .filter(|e| hw_encoders.iter().any(|p| p == e))
+                .collect();
+            if candidates.is_empty() {
+                tracing::warn!(
+                    target: "orig_tg::transcode",
+                    "ffmpeg.hwencode={} 但未探测到 H.264 硬件编码器；保持 libx264",
+                    if s.hwencode { "on" } else { "auto" }
+                );
+            }
+            for enc in candidates {
+                match hw_encoder_works(ffmpeg, enc).await {
                     Ok(()) => {
                         cfg.hw_encode = true;
-                        cfg.hw_encoder = Some((*enc).to_string());
+                        cfg.hw_encoder = Some(enc.to_string());
+                        break;
                     }
                     Err(reason) => {
                         tracing::warn!(
                             target: "orig_tg::transcode",
-                            "ffmpeg.hwencode=on 但 {enc} 实测不可用（{reason}）⇒ 回退 libx264"
+                            "ffmpeg.hwencode={} 但 {enc} 实测不可用（{reason}）⇒ 试下一个候选",
+                            if s.hwencode { "on" } else { "auto" }
                         );
-                        probe_errors.push(format!("{enc} 实测不可用（{reason}）⇒ 已回退 libx264"));
+                        probe_errors.push(format!("{enc} 实测不可用（{reason}）⇒ 已跳过"));
                     }
-                },
-                None => tracing::warn!(
-                    target: "orig_tg::transcode",
-                    "ffmpeg.hwencode=on 但未探测到 H.264 硬件编码器；保持 libx264"
-                ),
+                }
             }
         }
     }
@@ -10905,6 +10946,43 @@ mod tests {
     use super::record_transcode_failure;
     use super::retry_delay_secs;
     use super::RETRY_BACKOFF_SECS;
+
+    // ── BUG-857：`ffmpeg.hwencode` 必须是三态，缺键 = auto ────────────────
+    //
+    // 缺陷形态：缺键被读成「关」⇒ 本机 `h264_qsv` 实测可用却全程 libx264 软编，
+    // 一集 300 s / 200 MB 的代理烤 2–3 分钟（用户侧「待转码 >1 分钟」）。
+    //
+    // 反向证伪：把缺键分支改回 `(false, false)` ⇒ 第一条断言变红。
+    #[tokio::test]
+    async fn bug857_hwencode_is_tri_state_with_auto_default() {
+        let store = crate::store::Store::open(":memory:")
+            .await
+            .expect("in-memory store must open");
+        let s = super::read_ffmpeg_settings(&store).await;
+        assert!(
+            !s.hwencode && s.hwencode_auto,
+            "缺键必须落 auto（有实测可用的硬编就用），实测 on={} auto={}",
+            s.hwencode,
+            s.hwencode_auto
+        );
+        let cases: [(&str, bool, bool); 6] = [
+            ("1", true, false),
+            ("true", true, false),
+            ("0", false, false),
+            ("off", false, false),
+            ("auto", false, true),
+            ("", false, true),
+        ];
+        for (raw, want_on, want_auto) in cases {
+            store.set_setting("ffmpeg.hwencode", raw).await.unwrap();
+            let s = super::read_ffmpeg_settings(&store).await;
+            assert_eq!(
+                (s.hwencode, s.hwencode_auto),
+                (want_on, want_auto),
+                "raw={raw:?}"
+            );
+        }
+    }
 
     // ── BUG-653：转码失败必须自带重试计划 ────────────────────────────────
     //

@@ -1316,7 +1316,8 @@ function PlayerDebugOverlay({
           <div className="my-1 border-t border-white/10" />
           {row('ffmpeg', server.enabled ? '启用' : '停用')}
           {row('硬解', server.hwaccel || '—')}
-          {row('硬编', server.hwencode ? '开' : '关')}
+          {/* BUG-857：显示**实际生效**的编码器；只看开关会把 auto 下的硬编说成「关」。 */}
+          {row('硬编', server.probe.active_hw_encoder || (server.hwencode ? '开(未生效)' : '关'))}
           {row('生效', server.probe.effective || '—')}
           {row('来源', server.resolved ? `${server.resolved.source}${server.resolved.manual_fallback ? ' (回退!)' : ''}` : '—')}
         </>
