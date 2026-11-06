@@ -6358,24 +6358,69 @@ fn reclaim_transcode_slot(
 ///
 /// 修复前这里只判「有没有文件」：无文件即 503，且从不删条目 ⇒ 孤儿键既出不去、
 /// 也没人能再 Start，只能重启进程。
-pub async fn wait_for_transcode(rx: &mut TranscodeDone, final_p: &std::path::Path) -> (bool, bool) {
-    let sender_gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = sender_gone.clone();
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(600), async {
-        while !*rx.borrow_and_update() {
-            if rx.changed().await.is_err() {
-                // 发送端已关闭：pump 从未启动 / 已被 drop / 已 panic。
-                flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                break;
+/// 单飞等待的**四种终局**（BUG-858）。
+///
+/// 旧实现只有「就绪 / 孤儿」二元，且最长阻塞 **600 s**：点开一集正在后台预烤的
+/// 内容时，播放器就一直挂到烘焙结束（实测 302 s 源 ≈2–3 分钟黑屏），而此时磁盘上
+/// 的 `.part` 早已能按 200/206 静态投递、实时流也能 200–500 ms 出首帧。
+pub enum TranscodeWait {
+    /// 正式代理已落盘 ⇒ 静态投递（可 seek）。
+    Proxy,
+    /// 烘焙在途但 `.part` 已有字节 ⇒ 立刻投递增长中的 `.part`，不等整片。
+    Part,
+    /// 单飞坑仍被活的 pump 占着，但一个字节都还没有 ⇒ 调用方自己起一路 live-only 流。
+    InFlight,
+    /// 坑里没有 pump 会 `finish`（handler 被取消 / pump panic）⇒ 回收重转。
+    Orphan,
+}
+
+/// 等待预算：**只等到「这条连接能立刻开始投递」为止**，绝不等整片烘焙。
+///
+/// 取值依据（本机 live，2026-11-06）：ffmpeg 首片产出 200–500 ms、`.part` 落盘紧随；
+/// 1.2 s 足以覆盖「烘焙正要改名成代理」的收尾窗口，又把最坏黑屏压到秒级。
+pub const PLAY_WAIT_BUDGET: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// `.part` 可投递性的轮询间隔：一次 `metadata` 而已，比 watch 更早发现首片落盘。
+const PART_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// 等到「能立刻投递」为止，返回四种终局之一（见 [`TranscodeWait`]）。
+///
+/// `budget` 是**最多阻塞时长**：期间轮询代理 / `.part` 是否可投递、pump 是否消失。
+pub async fn wait_for_transcode(
+    rx: &mut TranscodeDone,
+    final_p: &std::path::Path,
+    part_p: &std::path::Path,
+    budget: std::time::Duration,
+) -> TranscodeWait {
+    let deadline = tokio::time::Instant::now() + budget;
+    let mut pump_alive = true;
+    loop {
+        if tokio::fs::metadata(final_p).await.is_ok() {
+            return TranscodeWait::Proxy;
+        }
+        if let Ok(meta) = tokio::fs::metadata(part_p).await {
+            if meta.len() > 0 {
+                return TranscodeWait::Part;
             }
         }
-    })
-    .await;
-    let ready = tokio::fs::metadata(final_p).await.is_ok();
-    (
-        ready,
-        !ready && sender_gone.load(std::sync::atomic::Ordering::SeqCst),
-    )
+        if !pump_alive {
+            return TranscodeWait::Orphan;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return TranscodeWait::InFlight;
+        }
+        let tick = deadline.min(now + PART_POLL_INTERVAL);
+        tokio::select! {
+            changed = rx.changed() => {
+                if changed.is_err() {
+                    // 发送端已关闭：pump 从未启动 / 已被 drop / 已 panic。
+                    pump_alive = false;
+                }
+            }
+            _ = tokio::time::sleep_until(tick) => {}
+        }
+    }
 }
 
 /// Only accept declared player rates; never interpolate arbitrary input into FFmpeg filters.
@@ -7681,47 +7726,76 @@ pub async fn media_item_stream(
 
     // BUG-288：**先**做孤儿自愈判定。`Role::Wait` 要么直接返回响应 / 503，要么把
     // 「无 pump 认领的孤儿条目」降级为冷启动（重新占坑）⇒ 此后恒为 Start。
-    let (tx, slot) = match role {
+    //
+    // BUG-858：等待态再细分——有 `.part` 就投递 `.part`；一个字节都没有（烘焙还在
+    // 排队抢槽）就自己起一路 live-only 流。**绝不**把播放挂到烘焙结束上。
+    let (tx, slot, live_only) = match role {
         Role::Wait(mut rx) => {
-            let (ready, orphan) = wait_for_transcode(&mut rx, &final_p).await;
-            if ready {
-                // 命中即「最近使用」：与上面的代理命中分支同一套 LRU 语义。
-                let _ = std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(&final_p)
-                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                let mut res = serve_local_file(
-                    final_p.to_string_lossy().as_ref(),
-                    Some("video"),
-                    stream_duration,
-                    &headers,
-                    None,
-                )
-                .await?;
-                res.headers_mut()
-                    .insert("x-orig-stream", stream_mode_header(speed_hundredths, "proxy"));
-                return Ok(res);
+            match wait_for_transcode(&mut rx, &final_p, &part_p, PLAY_WAIT_BUDGET).await {
+                TranscodeWait::Proxy => {
+                    // 命中即「最近使用」：与上面的代理命中分支同一套 LRU 语义。
+                    let _ = std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&final_p)
+                        .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                    let mut res = serve_local_file(
+                        final_p.to_string_lossy().as_ref(),
+                        Some("video"),
+                        stream_duration,
+                        &headers,
+                        None,
+                    )
+                    .await?;
+                    res.headers_mut()
+                        .insert("x-orig-stream", stream_mode_header(speed_hundredths, "proxy"));
+                    return Ok(res);
+                }
+                TranscodeWait::Part => {
+                    // 烘焙在途，但 `.part` 已可 seek ⇒ 立刻静态投递增长中的文件。
+                    // 这条分支既不起 ffmpeg，也不排烘焙的队（BUG-858）。
+                    tracing::info!(
+                        target: "orig_tg::transcode",
+                        "item {id}: serving growing .part instead of waiting for the bake to finish"
+                    );
+                    let mut res = serve_local_file(
+                        part_p.to_string_lossy().as_ref(),
+                        Some("video"),
+                        None,
+                        &headers,
+                        None,
+                    )
+                    .await?;
+                    res.headers_mut()
+                        .insert("x-orig-stream", stream_mode_header(speed_hundredths, "part"));
+                    return Ok(res);
+                }
+                TranscodeWait::InFlight => {
+                    // 烘焙占着单飞坑却还没产出字节（典型：后台池 2 槽都满了，它在排队）。
+                    // 让它继续排队，本连接改走 live-only：不落盘、不进单飞表 ⇒
+                    // 既不和烘焙抢 `.part`，也不会被后到的请求误当在途。
+                    tracing::info!(
+                        target: "orig_tg::transcode",
+                        "item {id}: bake in flight with no bytes yet; playing a live-only stream instead of queueing behind it"
+                    );
+                    let (tx, _rx) = tokio::sync::watch::channel(false);
+                    (tx, None, true)
+                }
+                TranscodeWait::Orphan => {
+                    // 孤儿条目：表里有键、却没有任何 pump 会为它 `finish`
+                    // （BUG-288 取证补充二「路径 A」：handler 在 insert 之后、spawn 之前被
+                    // 取消）。出表 + **当场重新占坑** ⇒ 该变体立刻可恢复，且后续请求仍走
+                    // Wait（单飞不破，不会各起一条 ffmpeg）。
+                    tracing::warn!(
+                        target: "orig_tg::transcode",
+                        "item {}: orphaned transcode slot (no live pump); reclaiming and restarting",
+                        id
+                    );
+                    let (tx, slot) = reclaim_transcode_slot(key.clone());
+                    (tx, slot, false)
+                }
             }
-            if !orphan {
-                // 真·在途（pump 还活着）：保留既有语义——请客户端稍后重试。
-                // 修复前**孤儿也走这条**，且条目永不出表 ⇒ 该变体被永久钉死在 503。
-                return Err(ApiError::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "transcode in flight but proxy not ready; retry later",
-                ));
-            }
-            // 孤儿条目：表里有键、却没有任何 pump 会为它 `finish`
-            // （BUG-288 取证补充二「路径 A」：handler 在 insert 之后、spawn 之前被
-            // 取消）。出表 + **当场重新占坑** ⇒ 该变体立刻可恢复，且后续请求仍走
-            // Wait（单飞不破，不会各起一条 ffmpeg）。
-            tracing::warn!(
-                target: "orig_tg::transcode",
-                "item {}: orphaned transcode slot (no live pump); reclaiming and restarting",
-                id
-            );
-            reclaim_transcode_slot(key.clone())
         }
-        Role::Start(tx, slot) => (tx, slot),
+        Role::Start(tx, slot) => (tx, slot, false),
     };
 
     {
@@ -7792,6 +7866,10 @@ pub async fn media_item_stream(
             tx,
             resp_tx,
             true,
+            // BUG-858：`live_only` = 这条连接只在等字节，不承担落盘责任（烘焙那边
+            // 已经在写同一个 `.part`）。两个 pump 共写一个 `.part` 会互相截断+抢改名，
+            // 所以持久化语义必须显式传，不能再从 `start_secs` 隐式推导。
+            !live_only && start_secs.is_none(),
             cfg,
             ff_set.proxy_max_bytes,
         ));
@@ -8025,6 +8103,8 @@ pub(crate) async fn start_compat_bake(
                 tx,
                 resp_tx,
                 false,
+                // 预烤的唯一职责就是把 `.part` 写成正式代理。
+                true,
                 cfg,
                 ff_set.proxy_max_bytes,
             ));
@@ -8434,12 +8514,15 @@ pub async fn transcode_pump(
     // `true` = 把字节同时投递给客户端（播放冷转码）；`false` = 仅落盘（后台预烤
     // BUG-580：无客户端消费，绝不能把 `resp_tx` 发送失败当 `client_gone` 处理）。
     deliver: bool,
+    // BUG-858：是否把产物写成正式代理（`.part` → rename）。此前由 `start_secs.is_none()`
+    // 隐式推导，导致「锚点流」是唯一的 live-only 形态；播放为了不等烘焙而起的
+    // live-only 流同样 `start_secs = None`，会去抢同一个 `.part` ⇒ 必须显式区分。
+    persist: bool,
     cfg: FfmpegConfig,
     // 代理缓存磁盘预算（BUG-579 ELT-T05：原为 env 专供，现随设置链快照注入）。
     proxy_max_bytes: u64,
 ) {
     let id = key.item_id;
-    let persist = start_secs.is_none();
     // BUG-637：失败留痕的落点与身份（同一条内容多源共享 key ⇒ 标记也共享）。
     let content_key = key.content_key.clone();
     let fail_dir = part_p.parent().map(|p| p.to_path_buf());
@@ -11288,43 +11371,112 @@ mod tests {
 
     /// 判据 1（BUG-288）：等待方必须能**区分**「真·在途」与「孤儿」，
     /// 只把孤儿交给自愈路径——否则要么泄漏照旧，要么在 pump 还在跑时重复起 ffmpeg。
+    ///
+    /// BUG-858 起再加两档：`.part` 已有字节 ⇒ `Part`（立刻投递），
+    /// 在途但零字节 ⇒ `InFlight`（调用方自己起 live-only 流，不再 503 / 不再等整片）。
     #[tokio::test]
     async fn bug288_wait_distinguishes_orphan_from_live_transcode() {
+        use super::{wait_for_transcode, TranscodeWait};
         let dir = std::env::temp_dir().join(format!("orig-tg-bug288-{}", std::process::id()));
         let _ = tokio::fs::create_dir_all(&dir).await;
         let final_p = dir.join("991288-speed-400-ultrafast-crf28-30fps.mp4");
+        let part_p = dir.join("991288-speed-400-ultrafast-crf28-30fps.mp4.part");
         let _ = tokio::fs::remove_file(&final_p).await;
+        let _ = tokio::fs::remove_file(&part_p).await;
+        let budget = std::time::Duration::from_millis(300);
 
-        // ① 孤儿形态：pump 从未启动（发送端已 drop）+ 代理未落盘。
+        // ① 孤儿形态：pump 从未启动（发送端已 drop）+ 代理未落盘 + `.part` 不存在。
         let (tx, mut rx) = tokio::sync::watch::channel(false);
         drop(tx);
-        let (ready, orphan) = wait_for_transcode(&mut rx, &final_p).await;
-        assert!(!ready, "代理未落盘时不得报告就绪");
         assert!(
-            orphan,
-            "BUG-288 回归：发送端已死 + 无代理 ⇒ 必须判定为孤儿（进而回收重转），而不是恒 503"
+            matches!(
+                wait_for_transcode(&mut rx, &final_p, &part_p, budget).await,
+                TranscodeWait::Orphan
+            ),
+            "BUG-288 回归：发送端已死 + 无代理 ⇒ 必须判定为孤儿（进而回收重转）"
         );
 
-        // ② pump 已完成但代理未落盘：发送端仍活着 ⇒ **不是**孤儿，
-        //    保留既有 503 语义（不得误判成孤儿而在 pump 还在跑时重复起 ffmpeg）。
+        // ② pump 仍活着但一个字节都没有：**不是**孤儿（不得重复起落盘转码），
+        //    也不是「等到整片烤完」——返回 InFlight 让调用方自己起 live-only 流。
         let (tx2, mut rx2) = tokio::sync::watch::channel(false);
-        let _ = tx2.send(true);
-        let (ready2, orphan2) = wait_for_transcode(&mut rx2, &final_p).await;
-        assert!(!ready2);
         assert!(
-            !orphan2,
-            "发送端仍活着 ⇒ 不是孤儿（既有 503 语义必须保留，不得重复起 ffmpeg）"
+            matches!(
+                wait_for_transcode(&mut rx2, &final_p, &part_p, budget).await,
+                TranscodeWait::InFlight
+            ),
+            "发送端仍活着 ⇒ 不是孤儿；且必须在预算内返回，不得阻塞到烘焙结束"
         );
+        drop(tx2);
 
-        // ③ 完成且代理已落盘 ⇒ 就绪可 serve（自愈的终态）。
-        let _ = tokio::fs::write(&final_p, b"fake-proxy-bytes").await;
+        // ③ 烘焙在途、`.part` 已有字节 ⇒ 立刻可投递（BUG-858 的核心诉求）。
+        let _ = tokio::fs::write(&part_p, b"partial-bytes").await;
         let (tx3, mut rx3) = tokio::sync::watch::channel(false);
-        let _ = tx3.send(true);
-        let (ready3, orphan3) = wait_for_transcode(&mut rx3, &final_p).await;
-        assert!(ready3, "代理落盘后必须报告就绪（否则等待方不会去 serve）");
-        assert!(!orphan3);
+        assert!(
+            matches!(
+                wait_for_transcode(&mut rx3, &final_p, &part_p, budget).await,
+                TranscodeWait::Part
+            ),
+            "`.part` 已有字节时必须报 Part（静态投递即可开播），不得继续等整片"
+        );
+        drop(tx3);
+
+        // ④ 完成且代理已落盘 ⇒ 就绪可 serve（自愈的终态）。
+        let _ = tokio::fs::write(&final_p, b"fake-proxy-bytes").await;
+        let (tx4, mut rx4) = tokio::sync::watch::channel(false);
+        assert!(
+            matches!(
+                wait_for_transcode(&mut rx4, &final_p, &part_p, budget).await,
+                TranscodeWait::Proxy
+            ),
+            "代理落盘后必须报告 Proxy（否则等待方不会去 serve）"
+        );
+        drop(tx4);
 
         let _ = tokio::fs::remove_file(&final_p).await;
+        let _ = tokio::fs::remove_file(&part_p).await;
+    }
+
+    /// BUG-858 判据（防回归的牙）：等待**必须在预算内**收口，且 `.part` 一出现就
+    /// 立刻返回 Part —— 旧实现 `timeout(600s, rx.changed())` 在这里会挂满 600 秒。
+    #[tokio::test]
+    async fn bug858_wait_returns_part_within_budget_instead_of_waiting_for_bake() {
+        use super::{wait_for_transcode, TranscodeWait};
+        let dir = std::env::temp_dir().join(format!("orig-tg-bug858-{}", std::process::id()));
+        let _ = tokio::fs::create_dir_all(&dir).await;
+        let final_p = dir.join("991858-veryfast-crf23-30fps.mp4");
+        let part_p = dir.join("991858-veryfast-crf23-30fps.mp4.part");
+        let _ = tokio::fs::remove_file(&final_p).await;
+        let _ = tokio::fs::remove_file(&part_p).await;
+
+        // 模拟烘焙：`.part` 在 150 ms 后才出现第一片字节，代理永不落盘。
+        let part_writer = part_p.clone();
+        let baker = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            let _ = tokio::fs::write(&part_writer, b"first-fragment").await;
+        });
+        let (tx, mut rx) = tokio::sync::watch::channel(false);
+        let t0 = std::time::Instant::now();
+        let outcome = wait_for_transcode(
+            &mut rx,
+            &final_p,
+            &part_p,
+            std::time::Duration::from_millis(1200),
+        )
+        .await;
+        let elapsed = t0.elapsed();
+        drop(tx);
+        let _ = baker.await;
+
+        assert!(
+            matches!(outcome, TranscodeWait::Part),
+            "BUG-858 回归：`.part` 已有字节却没返回 Part（播放会继续等烘焙结束）"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(1000),
+            "BUG-858 回归：等待耗时 {elapsed:?} —— `.part` 可投递时必须立刻收口，不得等整片烘焙"
+        );
+
+        let _ = tokio::fs::remove_file(&part_p).await;
     }
 
     /// BUG-716（C1）：回落判定只认「硬解/硬编配置 + stderr 指向硬件/编码器」。

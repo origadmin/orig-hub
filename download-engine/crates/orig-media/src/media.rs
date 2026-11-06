@@ -13040,13 +13040,16 @@ mod tests {
                 tag: None
             }]
         );
-        // 标签段含前导 `#`，普通文本前后保留
+        // 标签段含前导 `#`，普通文本前后保留；**不产出空段**（标签在串首时没有空前缀）。
         let segs = caption_segments("#《异世界》 第2集 #更新");
-        assert_eq!(segs.len(), 4);
-        assert!(!segs[0].is_tag && segs[0].text.is_empty());
-        assert!(segs[1].is_tag && segs[1].text == "#《异世界》" && segs[1].tag == Some("《异世界》".into()));
-        assert!(!segs[2].is_tag && segs[2].text == " 第2集 ");
-        assert!(segs[3].is_tag && segs[3].tag == Some("更新".into()));
+        assert_eq!(segs.len(), 3);
+        assert!(segs[0].is_tag && segs[0].text == "#《异世界》" && segs[0].tag == Some("《异世界》".into()));
+        assert!(!segs[1].is_tag && segs[1].text == " 第2集 ");
+        assert!(segs[2].is_tag && segs[2].tag == Some("更新".into()));
+        assert!(
+            segs.iter().all(|s| !s.text.is_empty()),
+            "分段不得产出空文本段（前端按段渲染，空段会带出多余节点）"
+        );
     }
 
     /// BUG-099 回归：`end` 必须含 `#` 的字节，否则多字节括号会在字符中间切断。
