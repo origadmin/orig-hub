@@ -45,6 +45,7 @@ import {
   normalizeMediaSeries,
   mediaItemStreamUrl,
   mediaItemUrl,
+  moveItemToSlot,
   patchSeries,
   probeMediaStream,
   recacheSeriesGap,
@@ -1118,24 +1119,74 @@ export function SeriesDetail(props: {
   const [splitSelected, setSplitSelected] = useState<number[]>([])
   const [splitTitle, setSplitTitle] = useState('')
   const [splitting, setSplitting] = useState(false)
-  // BUG-771 切片 C：拆分目的地 —— 默认新建剧集；可改拆到**已有剧集**的指定起点。
-  const [splitToExisting, setSplitToExisting] = useState(false)
-  const [splitTargetSeriesId, setSplitTargetSeriesId] = useState<number | ''>('')
-  const [splitTargetEpisodeNo, setSplitTargetEpisodeNo] = useState<number>(1)
-  const [splitSeriesOptions, setSplitSeriesOptions] = useState<{ id: number; title: string }[]>([])
+  /*
+   * BUG-771 替换（用户 2026-11-07 裁定：「拆到指定集」那个功能是错的，新功能可以包含）。
+   *
+   * 旧实现把「把内容放进某个槽位」挂在**拆分**上（`split_series` + 目标集号），于是同一个
+   * 意图要先经过会重编号的拆剧路径。用户要的是**移动**：内容是身份、集是槽位；指定第 X 集
+   * 就落第 X 集，**不累加、不后移**，该集已有内容则并入其备用来源。
+   *
+   * 所以只保留一个动作「移到指定集」，两个入口共用同一后台引擎（`move_item_to_slot`）：
+   *   ① 备用来源行 → 单源；② 多选态 → 批量（旧「勾选一批 → 全部落到某一集」由此承接）。
+   */
+  const [moveOpen, setMoveOpen] = useState(false)
+  const [moveItemIds, setMoveItemIds] = useState<number[]>([])
+  const [moveTargetSeriesId, setMoveTargetSeriesId] = useState<number | ''>('')
+  const [moveTargetSeason, setMoveTargetSeason] = useState(1)
+  const [moveTargetEpisodeNo, setMoveTargetEpisodeNo] = useState(1)
+  const [moving, setMoving] = useState(false)
+  const [moveSeriesOptions, setMoveSeriesOptions] = useState<{ id: number; title: string }[]>([])
   useEffect(() => {
-    if (splitOpen && splitToExisting && splitSeriesOptions.length === 0) {
+    if (moveOpen && moveSeriesOptions.length === 0) {
+      // 目标可以是**本剧**（把源挪到本剧另一集），所以这里不过滤 `detail.id`。
       listSeries()
         .then((items) =>
-          setSplitSeriesOptions(
-            items
-              .filter((s) => s.id !== detail.id)
-              .map((s) => ({ id: s.id, title: s.title ?? String(s.id) })),
-          ),
+          setMoveSeriesOptions(items.map((s) => ({ id: s.id, title: s.title ?? String(s.id) }))),
         )
-        .catch(() => setSplitSeriesOptions([]))
+        .catch(() => setMoveSeriesOptions([]))
     }
-  }, [splitOpen, splitToExisting, splitSeriesOptions.length, detail.id])
+  }, [moveOpen, moveSeriesOptions.length])
+  const openMove = (itemIds: number[]) => {
+    if (itemIds.length === 0) return
+    setMoveItemIds(itemIds)
+    setMoveTargetSeriesId(detail.id)
+    setMoveTargetSeason(cur?.season ?? 1)
+    setMoveTargetEpisodeNo(1)
+    setMoveOpen(true)
+  }
+  /**
+   * 提交移动。**串行**执行：多个来源落同一集时，第一个成为主条目、其余并入备用来源是
+   * 后端按顺序的判据；并发会让「谁是主源」不确定。
+   */
+  const submitMove = () => {
+    if (moving || moveItemIds.length === 0) return
+    if (moveTargetSeriesId === '') {
+      onError(t('media.series.moveSlotTargetRequired'))
+      return
+    }
+    const targetSeriesId = moveTargetSeriesId
+    setMoving(true)
+    void (async () => {
+      let moved = 0
+      let secondary = 0
+      try {
+        for (const id of moveItemIds) {
+          const r = await moveItemToSlot(id, targetSeriesId, moveTargetEpisodeNo, moveTargetSeason)
+          moved += 1
+          if (r.becameSecondary) secondary += 1
+        }
+        onError(t('media.series.moveSlotDone', { moved, secondary }))
+        setMoveOpen(false)
+        setMoveItemIds([])
+        exitSelectMode()
+        onChanged()
+      } catch (e: unknown) {
+        onError(e instanceof Error ? e.message : String(e))
+      } finally {
+        setMoving(false)
+      }
+    })()
+  }
   /**
    * BUG-704：整理（预览 → 应用两步）。
    *
@@ -1154,33 +1205,19 @@ export function SeriesDetail(props: {
   }
   const submitSplit = () => {
     if (splitting || splitSelected.length === 0) return
-    // BUG-771 切片 C：拆到已有剧集无需新标题；新建剧集才要标题。
-    if (splitToExisting) {
-      if (splitTargetSeriesId === '') {
-        onError(t('media.series.splitTargetRequired'))
-        return
-      }
-    } else {
-      const title = splitTitle.trim()
-      if (title.length === 0) {
-        onError(t('media.series.splitTitleRequired'))
-        return
-      }
+    const title = splitTitle.trim()
+    if (title.length === 0) {
+      onError(t('media.series.splitTitleRequired'))
+      return
     }
     setSplitting(true)
-    const target =
-      splitToExisting && splitTargetSeriesId !== ''
-        ? { seriesId: splitTargetSeriesId as number, episodeNo: splitTargetEpisodeNo }
-        : undefined
-    splitMediaSeries(detail.id, splitSelected, splitTitle.trim(), target)
+    // 「放进已有剧集的指定集」不再是拆分的目的地分支 —— 那是移动（见 submitMove）。
+    splitMediaSeries(detail.id, splitSelected, title)
       .then((r) => {
         onError(t('media.series.splitDone', { moved: r.moved }))
         setSplitOpen(false)
         setSplitSelected([])
         setSplitTitle('')
-        setSplitToExisting(false)
-        setSplitTargetSeriesId('')
-        setSplitTargetEpisodeNo(1)
         onChanged()
       })
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
@@ -2489,6 +2526,21 @@ export function SeriesDetail(props: {
                 {allPicked ? t('media.series.selectNone') : t('media.series.selectAll')}
               </button>
               <span className="min-w-0 flex-1" />
+              {/* BUG-771 替换：批量「移到指定集」—— 旧「勾选一批 → 拆到某一集」由此承接，
+                  走同一个 move 引擎（不重编号、不后移，被占并入备用来源）。 */}
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-7 shrink-0 px-2 text-[11px]"
+                disabled={pickedEp.size === 0}
+                onClick={() =>
+                  openMove(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
+                }
+                title={t('media.series.moveSlotBatchHint')}
+                data-testid="series-move-selected"
+              >
+                {t('media.series.moveSelected', { n: pickedEp.size })}
+              </Button>
               <Button
                 variant={TONE_VARIANT.primary}
                 size="xs"
@@ -3778,6 +3830,17 @@ export function SeriesDetail(props: {
                               >
                                 {t('media.episode.switchPrimary')}
                               </button>
+                              {/* BUG-771 替换：源级「移到指定集」。多源剧集里挂错集的备用源
+                                  （如 EP7 的次源其实是 EP3 的内容）一步归位，不再绕「拆出→合并→改号」。 */}
+                              <button
+                                type="button"
+                                onClick={() => openMove([s.itemId])}
+                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                title={t('media.series.moveSlotHint')}
+                                data-testid="episode-source-move"
+                              >
+                                {t('media.episode.moveToSlot')}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => extractSource(cur.id, s.itemId)}
@@ -4405,60 +4468,18 @@ export function SeriesDetail(props: {
                 )
               })}
             </div>
-            {/* BUG-771 切片 C：拆分目的地 —— 新建剧集 / 拆到已有剧集的指定起点 */}
+            {/* 拆分只有一种目的地：**新建剧集**。要放进已有剧集的某一集 ⇒ 用「移到指定集」
+                （移动动作，不重编号、不后移；见 moveOpen 对话框）。 */}
             <div className="mb-3 flex flex-col gap-2 rounded border border-border-subtle/70 p-2">
-              <label className="flex items-center gap-2 text-[12px] text-fg-mid">
-                <input
-                  type="checkbox"
-                  checked={splitToExisting}
-                  disabled={splitting}
-                  onChange={(e) => setSplitToExisting(e.target.checked)}
-                  data-testid="series-split-to-existing"
-                />
-                {t('media.series.splitToExisting')}
-              </label>
-              {splitToExisting ? (
-                <div className="flex items-center gap-2">
-                  <select
-                    value={splitTargetSeriesId}
-                    disabled={splitting}
-                    onChange={(e) =>
-                      setSplitTargetSeriesId(e.target.value === '' ? '' : Number(e.target.value))
-                    }
-                    className="min-w-0 flex-1 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
-                    data-testid="series-split-target-series"
-                  >
-                    <option value="">{t('media.series.splitTargetSeriesPlaceholder')}</option>
-                    {splitSeriesOptions.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.title}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="shrink-0 text-[11px] text-muted">
-                    {t('media.series.splitTargetEpisode')}
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={splitTargetEpisodeNo}
-                    disabled={splitting}
-                    onChange={(e) => setSplitTargetEpisodeNo(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-16 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
-                    data-testid="series-split-target-episode"
-                  />
-                </div>
-              ) : (
-                <input
-                  type="text"
-                  value={splitTitle}
-                  onChange={(e) => setSplitTitle(e.target.value)}
-                  disabled={splitting}
-                  placeholder={t('media.series.splitTitlePlaceholder')}
-                  className="w-full rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
-                  data-testid="series-split-title"
-                />
-              )}
+              <input
+                type="text"
+                value={splitTitle}
+                onChange={(e) => setSplitTitle(e.target.value)}
+                disabled={splitting}
+                placeholder={t('media.series.splitTitlePlaceholder')}
+                className="w-full rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                data-testid="series-split-title"
+              />
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-muted">
@@ -4482,6 +4503,101 @@ export function SeriesDetail(props: {
                   data-testid="series-split-confirm"
                 >
                   {t('media.series.splitConfirm')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* BUG-771 替换：「移到指定集」—— 单源（备用来源行）与批量（多选态）共用。
+          落位规则只有一条（用户 2026-11-04 裁定，写死）：指定第 X 集就落第 X 集，
+          **不做 +1 / +i 累加、不做原有集后移**；该集已有内容 ⇒ 并入其备用来源。
+          跨剧移动对源剧记摘除墓碑（后端 BUG-126），自动路径不再编回。 */}
+      {moveOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          data-testid="series-move-dialog"
+          onClick={() => !moving && setMoveOpen(false)}
+        >
+          <div
+            className="flex w-full max-w-sm flex-col rounded-lg border border-border bg-surface p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="mb-1 text-sm font-medium text-fg-strong">
+              {t('media.series.moveSlotTitle')}
+            </p>
+            <p className="mb-3 text-[11px] text-muted" data-testid="series-move-hint">
+              {t('media.series.moveSlotHint')}
+            </p>
+            <div className="mb-2 flex items-center gap-2">
+              <span className="shrink-0 text-[11px] text-muted">
+                {t('media.series.moveSlotTargetSeries')}
+              </span>
+              <select
+                value={moveTargetSeriesId}
+                disabled={moving}
+                onChange={(e) => setMoveTargetSeriesId(e.target.value === '' ? '' : Number(e.target.value))}
+                className="min-w-0 flex-1 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                data-testid="series-move-target-series"
+              >
+                {moveSeriesOptions.some((s) => s.id === detail.id) ? null : (
+                  <option value={detail.id}>{detail.title || String(detail.id)}</option>
+                )}
+                {moveSeriesOptions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.id === detail.id ? `${s.title}${t('media.series.moveSlotThisSeries')}` : s.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="mb-3 flex items-center gap-2">
+              <span className="shrink-0 text-[11px] text-muted">
+                {t('media.series.moveSlotSeason')}
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={moveTargetSeason}
+                disabled={moving}
+                onChange={(e) => setMoveTargetSeason(Math.max(1, Number(e.target.value) || 1))}
+                className="w-16 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                data-testid="series-move-target-season"
+              />
+              <span className="shrink-0 text-[11px] text-muted">
+                {t('media.series.moveSlotEpisode')}
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={moveTargetEpisodeNo}
+                disabled={moving}
+                onChange={(e) => setMoveTargetEpisodeNo(Math.max(1, Number(e.target.value) || 1))}
+                className="w-16 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                data-testid="series-move-target-episode"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted" data-testid="series-move-count">
+                {t('media.series.moveSlotCount', { n: moveItemIds.length })}
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  variant={TONE_VARIANT.secondary}
+                  size="sm"
+                  disabled={moving}
+                  onClick={() => setMoveOpen(false)}
+                >
+                  {t('media.cancel')}
+                </Button>
+                <Button
+                  variant={TONE_VARIANT.primary}
+                  size="sm"
+                  disabled={moving || moveItemIds.length === 0}
+                  onClick={submitMove}
+                  data-testid="series-move-confirm"
+                >
+                  {moving ? t('media.series.moveSlotMoving') : t('media.series.moveSlotConfirm')}
                 </Button>
               </div>
             </div>
