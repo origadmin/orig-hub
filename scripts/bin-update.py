@@ -152,17 +152,30 @@ def probe() -> dict:
             "occupied": any(i["occupied"] for i in items), "items": items}
 
 
-def load_state() -> dict:
-    if not STATE.is_file():
+def state_path(target_name: str) -> Path:
+    """★ 每个 target 一份状态。
+
+    旧实现用单个全局 STATE：先 `prepare orig-tg.exe` 再 `prepare orig-daemon.exe` 会
+    覆盖掉前一份状态，`apply orig-tg.exe` 随即被「state/pending target mismatch」拒绝 ——
+    两个宿主无法同时挂起。文件名从 STATE 派生，self-test 把 STATE 指到临时目录时
+    也自动落在同一临时目录，不会污染系统临时目录。
+    """
+    return STATE.with_name(STATE.stem + "-" + target_name.replace(".", "_") + ".json")
+
+
+def load_state(target_name: str) -> dict:
+    p = state_path(target_name)
+    if not p.is_file():
         return {}
     try:
-        return json.loads(STATE.read_text(encoding="utf-8"))
+        return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
-def save_state(st: dict) -> None:
-    STATE.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+def save_state(st: dict, target_name: str) -> None:
+    state_path(target_name).write_text(
+        json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def prepare(target_name: str, source: Path) -> dict:
@@ -184,7 +197,7 @@ def prepare(target_name: str, source: Path) -> dict:
         "target_sha256_before": before, "occupied_at_prepare": busy,
         "holders_at_prepare": who, "state": "STAGED",
     }
-    save_state(st)
+    save_state(st, target_name)
     unchanged = (sha(target) == before) if target.is_file() else True
     if not unchanged:
         raise Fail("INVARIANT BROKEN: prepare changed the running exe")
@@ -212,7 +225,7 @@ def prepare(target_name: str, source: Path) -> dict:
 
 
 def apply(target_name: str) -> dict:
-    st = load_state()
+    st = load_state(target_name)
     target = BIN / target_name
     pending = target.with_suffix(target.suffix + PENDING_SUFFIX)
     if not pending.is_file():
@@ -239,7 +252,7 @@ def apply(target_name: str) -> dict:
         raise Fail(f"apply failed, rolled back: {e}")
     st.update({"state": "APPLIED", "applied_at": now(), "retired": str(retired) if retired else None,
                "target_sha256_after": sha(target)})
-    save_state(st)
+    save_state(st, target_name)
     return {"state": "APPLIED", "target": str(target), "sha256": sha(target),
             "retired": str(retired) if retired else None,
             "matches_source": sha(target) == st.get("source_sha256"),
@@ -253,9 +266,9 @@ def cancel(target_name: str) -> dict:
     removed = pending.is_file()
     if removed:
         pending.unlink()
-    st = load_state()
+    st = load_state(target_name)
     st.update({"state": "CANCELLED", "cancelled_at": now(), "pending_removed": removed})
-    save_state(st)
+    save_state(st, target_name)
     after = sha(target) if target.is_file() else None
     result = {"state": "CANCELLED", "pending_removed": removed,
               "target_unchanged": before == after, "running_processes_killed": 0,
@@ -394,6 +407,33 @@ def self_test() -> int:
                     f"target_exists={target.is_file()} err={str(e)[:100]}")
         finally:
             os.rename = real_rename
+
+        # T7 ★ 两个宿主（orig-tg / orig-daemon）连续 prepare 时状态不得互相覆盖。
+        # sync-sidecars.sh 现在会为两个 exe 各落一份 `.pending`，旧的单全局 STATE
+        # 会让 `apply orig-tg.exe` 被 state/pending target mismatch 拒绝。
+        other = BIN / "orig-daemon.exe"
+        other.write_bytes(old_bytes)
+        source2 = tmp / "orig-daemon.exe"
+        source2.write_bytes(new_bytes)
+        prepare("orig-tg.exe", source)
+        prepare("orig-daemon.exe", source2)
+        s1 = load_state("orig-tg.exe").get("target", "")
+        s2 = load_state("orig-daemon.exe").get("target", "")
+        rec("T7-two-targets-state-isolated",
+            s1.endswith("orig-tg.exe") and s2.endswith("orig-daemon.exe"),
+            f"tg={Path(s1).name} daemon={Path(s2).name}")
+        # 反向变异：装回「单全局 STATE」旧实现，隔离断言必须失败。
+        real_state_path = globals()["state_path"]
+        globals()["state_path"] = lambda _t: STATE
+        try:
+            save_state({"target": "MUTATION-SENTINEL"}, "orig-tg.exe")
+            leaked = load_state("orig-daemon.exe").get("target", "")
+            # 「装回旧实现」后 T7 的隔离判据必然失败：sentinel 会泄漏到另一个 target。
+            # 断言这一失败确实发生，才证明 T7 不是恒绿。
+            rec("T7b-mutation-single-global-state-is-caught",
+                leaked == "MUTATION-SENTINEL", f"leaked={leaked!r}")
+        finally:
+            globals()["state_path"] = real_state_path
     finally:
         BIN, STATE = real_bin, real_state
         shutil.rmtree(tmp, ignore_errors=True)

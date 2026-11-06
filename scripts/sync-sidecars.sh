@@ -121,29 +121,35 @@ for name in orig-tg orig-daemon; do
     done
   done
 
-  # 5) dev 栈 daemon 的运行副本（BUG-848）。tg_binary_path() 取 current_exe 同目录，
+  # 5) dev 栈的运行副本（BUG-848）。tg_binary_path() 取 current_exe 同目录，
   # dev_services 的 daemon 在 bin/ 下，因此这份才是真栈实际加载的二进制。
-  # Windows 不允许覆盖正在执行的 exe ⇒ 必须先由用户执行 --redeploy-request 停 orig-tg。
+  #
+  # ★ 2026-11-06 补：原分支只对 orig-tg 生效，orig-daemon 被跳过。但媒体库端点
+  #   （`/api/media/*`）自 BUG-805 / D2-B 起注册在 **daemon**，而 `orig-media` 是
+  #   两个宿主共用的 crate —— 只换 orig-tg 时 daemon 仍跑旧引擎，新字段永远不下发，
+  #   验收脚本会一直 ENGINE_PENDING。两个宿主必须走同一条 prepare/apply 通道。
+  # Windows 不允许覆盖正在执行的 exe ⇒ 绝不 cp -f，一律落同目录 `.pending`。
   DEV_DIR="$ROOT/bin"
-  if [ "$name" = "orig-tg" ] && [ -d "$DEV_DIR" ]; then
-    DEV_EXE="$DEV_DIR/orig-tg.exe"
+  if [ -d "$DEV_DIR" ]; then
+    EXE_BASENAME="$name.exe"
+    DEV_EXE="$DEV_DIR/$EXE_BASENAME"
     if [ -f "$DEV_EXE" ] && cmp -s "$SRC" "$DEV_EXE"; then
       info "$name: dev 栈 bin/ 副本与 cargo 产物一致"
     elif [ "$MODE" = "--check" ]; then
-      fail "$name: bin/orig-tg.exe 与 cargo 产物不一致 —— daemon 正在跑旧引擎；按 docs/rules/dev-efficiency.md §二 处理（不中断构建）"
+      fail "$name: bin/$EXE_BASENAME 与 cargo 产物不一致 —— 真栈正在跑旧引擎；按 docs/rules/dev-efficiency.md §二 处理（不中断构建）"
     else
-      # 2026-11-06 用户裁定：处理前提醒、同意/取消两条不同路径，绝不杀进程或停 orig-tg。
+      # 2026-11-06 用户裁定：处理前提醒、同意/取消两条不同路径，绝不杀进程或停服务。
       # 旧行为是 cp -f 覆盖运行中的 exe ⇒ 要么 fail 中断构建，要么走 --redeploy-request
       # 把用户正在用的 bin 任务停掉。现在改成「同目录待重命名文件 + 用户退出后替换」。
       # MSYS 的 $SRC 是 /d/... ；Windows 原生 Python 认不得，必须转成盘符路径（本仓实证的静默假阴性）。
       SRC_WIN="$SRC"
       if command -v cygpath >/dev/null 2>&1; then SRC_WIN="$(cygpath -w "$SRC")"; fi
-      python "$ROOT/scripts/bin-update.py" prepare --target orig-tg.exe --source "$SRC_WIN" --quiet \
-        || fail "$name: 无法落 bin/orig-tg.exe.pending（详见 scripts/bin-update.py）"
-      info "$name: bin/orig-tg.exe 保持原样，新产物已落同目录 orig-tg.exe.pending；**未杀进程、未重启服务**。"
-      info "$name: 处理前提醒（占用探测 + 三段式） → python scripts/bin-update.py prepare --target orig-tg.exe"
-      info "$name: 同意（完成 bin 任务并退出后） → python scripts/bin-update.py apply --target orig-tg.exe"
-      info "$name: 取消（原样不动）           → python scripts/bin-update.py cancel --target orig-tg.exe"
+      python "$ROOT/scripts/bin-update.py" prepare --target "$EXE_BASENAME" --source "$SRC_WIN" --quiet \
+        || fail "$name: 无法落 bin/$EXE_BASENAME.pending（详见 scripts/bin-update.py）"
+      info "$name: bin/$EXE_BASENAME 保持原样，新产物已落同目录 $EXE_BASENAME.pending；**未杀进程、未重启服务**。"
+      info "$name: 处理前提醒（占用探测 + 三段式） → python scripts/bin-update.py prepare --target $EXE_BASENAME"
+      info "$name: 同意（完成 bin 任务并退出后） → python scripts/bin-update.py apply --target $EXE_BASENAME"
+      info "$name: 取消（原样不动）           → python scripts/bin-update.py cancel --target $EXE_BASENAME"
       PENDING_N=$((PENDING_N + 1))
     fi
   fi
