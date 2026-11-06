@@ -10911,38 +10911,50 @@ pub fn classify_ext(ext: &str) -> Option<&'static str> {
     None
 }
 
-/// 从 caption 文本中提取 `#标签`（通用 `#` 模式）。
+/// 从 caption 派生「渲染分段」：覆盖整段 caption，标签段 `is_tag=true`。
 ///
-/// 规则：
+/// 单一真源：后端用与 `extract_hash_tags` 同一套规则派生，`caption_segments`
+/// 直接下发给前端渲染，**前端不再写第二份正则**（BUG-069/087 双真源漂移的教训）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CaptionSeg {
+    /// 该段的原始文本（标签段含前导 `#`）。
+    pub text: String,
+    /// 是否标签段（前端据此上色 / 绑定点击）。
+    pub is_tag: bool,
+    /// 仅标签段有值：去 `#` 后的标签名（点选后用于 `?tag=` 精筛）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+/// 扫描 caption 中的 `#标签`，返回 `(字节起点, 字节终点, 标签文本)` 三元组。
+///
+/// BUG-099 拍板（2026-11-06）：**仅 `#` 标识标签**，`《》（）()[]` 一律当普通文字处理，
+/// 不再做「成对闭合 / 不跨行」的特殊解析。规则：
 ///   - `#` 必须是**词首**（行首，或前一字符非字母数字/下划线/`#`），
 ///     避免把 URL 片段（`http://x/a#b`）、`C#` 之类误判为标签；
-///   - 标签体按 **Unicode** 字母数字判定，故 `#短剧` 与 `#abc` 同样成立（中文不生搬 ASCII 判定）；
-///   - 允许词内下划线/连字符/点/间隔号（`#new_ep`、`#a-b`），但**剥掉结尾**这些字符
-///     （`#tag.` / `#tag-` 是句子标点，不是标签的一部分）；
-///   - **括号型标签**：`#《剧名》`、`#（剧名）`、`#(name)`、`#[name]` 取括号内文本为标签。
-///     这是**超出 Telegram 链接器**的扩展：TG 只把 `#` 后紧跟字母数字/下划线视作标签，
-///     `#《…》` 在 TG 里不成链接，但中文频道普遍这样标注剧名（实测 caption 里
-///     `#《异世界男妓-瓦尔哈拉神枪馆》 EP-2` 是常见写法）。不扩展则这类标题**一个都提取不到**。
-///     必须成对闭合才认（只有开括号则退回下面的裸标签规则），且不跨行；
+///   - 标签体由「标签字符」构成：Unicode 字母数字 + 下划线 + 内部连字符/点/间隔号
+///     （`-._·`）+ 括号字形 `《》（）()[]`（视作普通文字，不再成对闭合）；遇空白或
+///     上述之外的字符即结束；
+///   - 末尾的 `-._·` 剥除（`#tag.` / `#tag-` 是句子标点）；纯括号（如 `《》`）无实义内容则丢弃；
 ///   - 按**大小写不敏感**去重，保留首次出现的写法（`#Action` 与 `#action` 视为同标签）；
-///   - 单标签超过 32 字符直接丢弃（超长串多为噪声而非标签）。
-pub fn extract_hash_tags(caption: &str) -> Vec<String> {
-    const MAX_TAG_CHARS: usize = 32;
-    /// 成对括号（开, 闭）——仅这些才触发括号型标签。
-    const PAIRS: [(char, char); 4] = [('《', '》'), ('（', '）'), ('(', ')'), ('[', ']')];
-    /// 允许出现在裸标签内部、但不算标签结尾的字符。
+///   - 单标签超过 `MAX_TAG_CHARS` 直接丢弃（超长串多为噪声而非标签）。
+pub fn scan_tags(caption: &str) -> Vec<(usize, usize, String)> {
+    const MAX_TAG_CHARS: usize = 64;
+    /// 允许出现在标签内部、但不算标签结尾的字符。
     const INNER: &str = "-._·";
+    /// 视作普通文字、不再做「成对闭合」特殊处理的括号字形（BUG-099）。
+    const BRACKET: &str = "《》（）()[]";
 
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<(usize, usize, String)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut prev: Option<char> = None;
-    let mut it = caption.chars().peekable();
-    while let Some(c) = it.next() {
+    let mut it = caption.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
         if c != '#' {
             prev = Some(c);
             continue;
         }
-        // 词首判定：闭合括号**不**阻断（`#《A》#B` 里第二个 `#` 应成标签）。
+        // 词首判定：`#《A》#B` 里第二个 `#` 紧跟 `》`（非字母数字/下划线/`#`）→ 仍成标签。
         let at_word_start = match prev {
             None => true,
             Some(p) => !(p.is_alphanumeric() || p == '_' || p == '#'),
@@ -10952,66 +10964,88 @@ pub fn extract_hash_tags(caption: &str) -> Vec<String> {
             continue;
         }
 
+        let start = i;
         let mut body = String::new();
-        let mut last = c;
-
-        // ① 括号型：先在**副本**上试探，只有成对闭合才真正消费游标，
-        //    否则（只有开括号）不吞掉后续正文，退回裸标签规则。
-        let mut trial = it.clone();
-        let mut bracket_hit = false;
-        if let Some(open) = trial.next() {
-            if let Some((_, close)) = PAIRS.iter().find(|(o, _)| *o == open) {
-                let mut inner = String::new();
-                let mut closed = false;
-                for n in trial.by_ref() {
-                    if n == *close {
-                        closed = true;
-                        break;
-                    }
-                    if n == '\n' {
-                        break;
-                    }
-                    inner.push(n);
-                }
-                if closed {
-                    it = trial;
-                    body = inner;
-                    last = *close;
-                    bracket_hit = true;
-                }
+        // 记录**实际消费到**的最后一个字符（不是 trim 后的 body 末字符）：
+        // `#tag.#next` 里 trim 掉 `.` 之后 prev 仍是 `.`，下一个 `#` 才判为词首。
+        let mut last_consumed: Option<char> = Some(c);
+        while let Some(&(_, n)) = it.peek() {
+            if n.is_alphanumeric() || n == '_' || INNER.contains(n) || BRACKET.contains(n) {
+                body.push(n);
+                last_consumed = Some(n);
+                it.next();
+            } else {
+                break;
             }
         }
-
-        // ② 裸标签：Unicode 字母数字 + 下划线 + 内部连字符/点/间隔号
-        if !bracket_hit {
-            while let Some(&n) = it.peek() {
-                if n.is_alphanumeric() || n == '_' || INNER.contains(n) {
-                    body.push(n);
-                    it.next();
-                } else {
-                    break;
-                }
-            }
-            while body.ends_with(|ch: char| INNER.contains(ch)) {
-                body.pop();
-            }
-            // 标签体末字符即下一个词的边界依据（`#tag#other` 的第二个 `#` 不算词首），
-            // 故在 `body` 被 move 进 out 之前先取出来。
-            if let Some(l) = body.chars().last() {
-                last = l;
-            }
+        while body.ends_with(|ch: char| INNER.contains(ch)) {
+            body.pop();
         }
-
-        let body = body.trim().to_string();
-        let body = body.trim().to_string();
-        if !body.is_empty() && body.chars().count() <= MAX_TAG_CHARS {
+        // 纯括号（无实义内容）丢弃：如 `#《》` 只剩书名号，没有任何字母数字。
+        let has_content = body.chars().any(|ch| ch.is_alphanumeric());
+        // ★ 字节终点必须含 `#` 自身（`start` 指向 `#`，body 从 `start + #len` 开始）。
+        // 漏掉这 1 字节会在多字节字符（`》`/`）`）中间切断 —— `caption[cursor..s]`
+        // 直接 panic（BUG-099 实测：`#《剧名》 第一集` 报 byte index 12 not a char boundary）。
+        let end = start + c.len_utf8() + body.len();
+        if has_content && !body.is_empty() && body.chars().count() <= MAX_TAG_CHARS {
             if seen.insert(body.to_lowercase()) {
-                out.push(body);
+                out.push((start, end, body));
             }
         }
-        prev = Some(last);
+        prev = last_consumed;
     }
     out
+}
+
+/// 从 caption 文本中提取 `#标签`（通用 `#` 模式，BUG-099：仅 `#` 标识，`《》（）()[]` 当普通文字）。
+///
+/// 返回去 `#` 后的标签名列表（大小写不敏感去重、保留首次写法）。
+pub fn extract_hash_tags(caption: &str) -> Vec<String> {
+    scan_tags(caption)
+        .into_iter()
+        .map(|(_, _, t)| t)
+        .collect()
+}
+
+/// 派生整段 caption 的渲染分段（单一真源，前端只渲染）。
+///
+/// 无标签时返回单段 `is_tag=false` 覆盖全文；有标签时按 `#` 切分并保留前后普通文本。
+pub fn caption_segments(caption: &str) -> Vec<CaptionSeg> {
+    let tags = scan_tags(caption);
+    if tags.is_empty() {
+        return vec![CaptionSeg {
+            text: caption.to_string(),
+            is_tag: false,
+            tag: None,
+        }];
+    }
+    let mut segs = Vec::new();
+    let mut cursor = 0usize;
+    for (s, e, t) in tags {
+        if s > cursor {
+            segs.push(CaptionSeg {
+                text: caption[cursor..s].to_string(),
+                is_tag: false,
+                tag: None,
+            });
+        }
+        segs.push(CaptionSeg {
+            // 用原文切片而非 `format!("#{t}")`：标签体可能被 trim 掉尾部 INNER，
+            // 原切片保证渲染文本与 caption 逐字一致（零重建漂移）。
+            text: caption[s..e].to_string(),
+            is_tag: true,
+            tag: Some(t),
+        });
+        cursor = e;
+    }
+    if cursor < caption.len() {
+        segs.push(CaptionSeg {
+            text: caption[cursor..].to_string(),
+            is_tag: false,
+            tag: None,
+        });
+    }
+    segs
 }
 
 /// 递归扫描目录，返回其中可识别的媒体文件（按路径排序，稳定结果）。
@@ -12936,8 +12970,8 @@ mod tests {
         // 裸 `#` 与空串
         assert_eq!(extract_hash_tags("# 只有井号"), Vec::<String>::new());
         assert_eq!(extract_hash_tags(""), Vec::<String>::new());
-        // 超长（>32）丢弃
-        let long = format!("#{}", "a".repeat(40));
+        // 超长（>64）丢弃（BUG-099：上限已从 32 提到 64）
+        let long = format!("#{}", "a".repeat(80));
         assert_eq!(extract_hash_tags(&long), Vec::<String>::new());
         // 行首（前面无字符）也算词首
         assert_eq!(extract_hash_tags("#开播"), vec!["开播".to_string()]);
@@ -12955,12 +12989,13 @@ mod tests {
     /// 若只认 TG 的 `#字母数字` 规则，剧名标签**一个都提不到**。
     #[test]
     fn extract_hash_tags_supports_bracketed_names() {
+        // BUG-099 拍板：仅 `#` 标识，《》（）()[] 当普通文字 —— 括号成为标签名的一部分。
         // 实测原样式：书名号剧名 + 无空格连写的多个标签
         let real = "😀😀 #《异世界男妓-瓦尔哈拉神枪馆》 EP-2\n关键词：#西瓜短剧 #AI短剧 #熟女档案";
         assert_eq!(
             extract_hash_tags(real),
             vec![
-                "异世界男妓-瓦尔哈拉神枪馆".to_string(),
+                "《异世界男妓-瓦尔哈拉神枪馆》".to_string(),
                 "西瓜短剧".to_string(),
                 "AI短剧".to_string(),
                 "熟女档案".to_string(),
@@ -12969,26 +13004,71 @@ mod tests {
         // 相邻括号型标签（无空格连写）也要各自成标签
         assert_eq!(
             extract_hash_tags("#《甲》#《乙》"),
-            vec!["甲".to_string(), "乙".to_string()]
+            vec!["《甲》".to_string(), "《乙》".to_string()]
         );
-        // 其余括号对
-        assert_eq!(extract_hash_tags("#（全角）"), vec!["全角".to_string()]);
-        assert_eq!(extract_hash_tags("#(half)"), vec!["half".to_string()]);
-        assert_eq!(extract_hash_tags("#[brack]"), vec!["brack".to_string()]);
-        // 只有开括号、没闭合 → 不认括号型，且**不吞掉**后续正文（退回裸标签规则）
-        assert_eq!(extract_hash_tags("#《没闭合\n下一行"), Vec::<String>::new());
+        // 其余括号对：整段（含括号）作为标签名
+        assert_eq!(extract_hash_tags("#（全角）"), vec!["（全角）".to_string()]);
+        assert_eq!(extract_hash_tags("#(half)"), vec!["(half)".to_string()]);
+        assert_eq!(extract_hash_tags("#[brack]"), vec!["[brack]".to_string()]);
+        // 只有开括号、没闭合 → 括号即普通文字，整段（含括号）作为标签名
+        assert_eq!(
+            extract_hash_tags("#《没闭合\n下一行"),
+            vec!["《没闭合".to_string()]
+        );
         assert_eq!(
             extract_hash_tags("#《没闭合"),
-            Vec::<String>::new(),
-            "只有开括号时不应产出标签"
+            vec!["《没闭合".to_string()],
+            "开括号无闭合时整段（含括号）作标签名"
         );
-        // 括号内为空 → 无标签
+        // 括号内为空（纯括号）无实义内容 → 丢弃，无标签
         assert_eq!(extract_hash_tags("#《》"), Vec::<String>::new());
         // 括号型与裸标签混排
         assert_eq!(
             extract_hash_tags("#《剧》 与 #裸标"),
-            vec!["剧".to_string(), "裸标".to_string()]
+            vec!["《剧》".to_string(), "裸标".to_string()]
         );
+    }
+
+    #[test]
+    fn caption_segments_derives_render_model() {
+        // 无标签：单段覆盖全文
+        assert_eq!(
+            caption_segments("普通文字没有标签"),
+            vec![CaptionSeg {
+                text: "普通文字没有标签".into(),
+                is_tag: false,
+                tag: None
+            }]
+        );
+        // 标签段含前导 `#`，普通文本前后保留
+        let segs = caption_segments("#《异世界》 第2集 #更新");
+        assert_eq!(segs.len(), 4);
+        assert!(!segs[0].is_tag && segs[0].text.is_empty());
+        assert!(segs[1].is_tag && segs[1].text == "#《异世界》" && segs[1].tag == Some("《异世界》".into()));
+        assert!(!segs[2].is_tag && segs[2].text == " 第2集 ");
+        assert!(segs[3].is_tag && segs[3].tag == Some("更新".into()));
+    }
+
+    /// BUG-099 回归：`end` 必须含 `#` 的字节，否则多字节括号会在字符中间切断。
+    ///
+    /// 实测原缺陷：`caption_segments("#《剧名》 第一集")` panic
+    /// `byte index 12 is not a char boundary; it is inside '》' (bytes 10..13)`。
+    #[test]
+    fn scan_tags_offsets_stay_on_char_boundaries_for_multibyte_brackets_bug099() {
+        let c = "#《剧名》 第一集";
+        let tags = scan_tags(c);
+        assert_eq!(tags.len(), 1);
+        let (s, e, name) = &tags[0];
+        assert_eq!(*s, 0);
+        assert_eq!(name, "《剧名》");
+        assert_eq!(*e, "#《剧名》".len(), "end 必须含 `#` 与整个括号标签体");
+        assert!(c.is_char_boundary(*e), "end={e} 不在字符边界上");
+
+        let segs = caption_segments(c);
+        assert!(segs[0].is_tag);
+        assert_eq!(segs[0].text, "#《剧名》");
+        assert_eq!(segs[0].tag.as_deref(), Some("《剧名》"));
+        assert!(!segs[1].is_tag && segs[1].text == " 第一集");
     }
 
     /// ③b：`#标签` 归档到剧集必须是 **union 自动合并 + 去重**，

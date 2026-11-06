@@ -18,6 +18,7 @@ use serde::Deserializer;
 use serde::Serializer;
 
 use crate::login::Channel;
+use crate::media::CaptionSeg;
 
 /// BUG-345：相册组 id（TG `group_id`，量级 ~1.4e16）**超过** JS
 /// `Number.MAX_SAFE_INTEGER`（2^53-1 ≈ 9.007e15）。
@@ -264,6 +265,10 @@ pub struct StoredMessage {
     /// 的事实，故标题链在「自身 caption 首行」之后、组标题之前读它。
     #[serde(rename = "fileName", skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
+    /// caption 的渲染分段（后端派生，前端只渲染）：含 `#标签` 高亮段。
+    /// 未入库/未缓存消息同样带此字段 ⇒ 高亮覆盖全部消息流（BUG-099 的灵魂）。
+    #[serde(rename = "captionSegments")]
+    pub caption_segments: Vec<CaptionSeg>,
 }
 
 /// 缓存库聚合行：媒体消息 + 所属频道标题（LEFT JOIN monitored_channel）。
@@ -289,6 +294,12 @@ pub struct StoredQuery {
     pub before_id: Option<i64>,
     /// 每页条数（内部 clamp 1..=200）。
     pub limit: u32,
+    /// 精确标签过滤（BUG-099）：caption 经 `extract_hash_tags` 精筛后匹配本标签名
+    /// （大小写不敏感）。`None` = 不限。零 schema 变更、零回填，靠粗筛+精筛实现。
+    pub tag: Option<String>,
+    /// 频道范围过滤（BUG-099）：限定返回的频道 id 子集。`None` = 全部监控频道。
+    /// 与 `tag` 正交——传 1 个 id 即频道内筛选，传多个即任意子集，不传即跨频道。
+    pub channel_ids: Option<Vec<i64>>,
 }
 
 /// 一条存量 `file_path` 撞名记录（BUG-100 检测面）。
@@ -992,10 +1003,12 @@ fn like_pattern(q: &str) -> String {
 }
 
 fn stored_message_from_row(r: &Row) -> libsql::Result<StoredMessage> {
+    let caption: Option<String> = r.get(2)?;
+    let caption_segments = crate::media::caption_segments(caption.as_deref().unwrap_or(""));
     Ok(StoredMessage {
         channel_id: r.get(0)?,
         message_id: r.get(1)?,
-        caption: r.get(2)?,
+        caption: caption.clone(),
         mime_type: r.get(3)?,
         size: r.get(4)?,
         downloaded: r.get::<i64>(5)? != 0,
@@ -1006,6 +1019,7 @@ fn stored_message_from_row(r: &Row) -> libsql::Result<StoredMessage> {
         file_path: r.get(10)?,
         group_id: r.get(11)?,
         file_name: r.get(12)?,
+        caption_segments,
     })
 }
 
@@ -1811,26 +1825,51 @@ impl Store {
         channel_id: i64,
         before_id: Option<i64>,
         limit: u32,
+        tag: Option<&str>,
     ) -> libsql::Result<Vec<StoredMessage>> {
+        // BUG-099：tag 精确过滤走「粗筛候选 → Rust 精筛 → 截断」，候选多取以保证凑满一页。
+        let fetch_limit = if tag.is_some() {
+            (limit.max(1) as usize) * 4
+        } else {
+            limit.max(1) as usize
+        };
         let (sql, args): (&str, Vec<libsql::Value>) = match before_id {
             None => (
                 "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
                  FROM media_message WHERE channel_id = ?1
                  ORDER BY message_id DESC LIMIT ?2",
-                vec![channel_id.into(), (limit.max(1) as i64).into()],
+                vec![channel_id.into(), (fetch_limit as i64).into()],
             ),
             Some(before) => (
                 "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
                  FROM media_message WHERE channel_id = ?1 AND message_id < ?2
                  ORDER BY message_id DESC LIMIT ?3",
-                vec![channel_id.into(), before.into(), (limit.max(1) as i64).into()],
+                vec![channel_id.into(), before.into(), (fetch_limit as i64).into()],
             ),
         };
         let stmt = self.conn.prepare(sql).await?;
         let mut rows = stmt.query(args).await?;
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
-            out.push(stored_message_from_row(&r)?);
+            let msg = stored_message_from_row(&r)?;
+            if let Some(target) = tag {
+                let hit = msg
+                    .caption
+                    .as_deref()
+                    .map(|c| {
+                        crate::media::extract_hash_tags(c)
+                            .iter()
+                            .any(|t| t.eq_ignore_ascii_case(target))
+                    })
+                    .unwrap_or(false);
+                if !hit {
+                    continue;
+                }
+            }
+            out.push(msg);
+            if out.len() >= limit.max(1) as usize {
+                break;
+            }
         }
         Ok(out)
     }
@@ -1846,11 +1885,18 @@ impl Store {
         q: &str,
         before_id: Option<i64>,
         limit: u32,
+        tag: Option<&str>,
     ) -> libsql::Result<Vec<StoredMessage>> {
         let pattern = format!(
             "%{}%",
             q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
         );
+        // BUG-099：tag 精确过滤走「粗筛候选 → Rust 精筛 → 截断」，候选多取以保证凑满一页。
+        let fetch_limit = if tag.is_some() {
+            (limit.max(1) as usize) * 4
+        } else {
+            limit.max(1) as usize
+        };
         let (sql, args): (&str, Vec<libsql::Value>) = match before_id {
             None => (
                 "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
@@ -1859,7 +1905,7 @@ impl Store {
                 vec![
                     channel_id.into(),
                     pattern.into(),
-                    (limit.max(1) as i64).into(),
+                    (fetch_limit as i64).into(),
                 ],
             ),
             Some(before) => (
@@ -1870,7 +1916,7 @@ impl Store {
                     channel_id.into(),
                     pattern.into(),
                     before.into(),
-                    (limit.max(1) as i64).into(),
+                    (fetch_limit as i64).into(),
                 ],
             ),
         };
@@ -1878,7 +1924,25 @@ impl Store {
         let mut rows = stmt.query(args).await?;
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
-            out.push(stored_message_from_row(&r)?);
+            let msg = stored_message_from_row(&r)?;
+            if let Some(target) = tag {
+                let hit = msg
+                    .caption
+                    .as_deref()
+                    .map(|c| {
+                        crate::media::extract_hash_tags(c)
+                            .iter()
+                            .any(|t| t.eq_ignore_ascii_case(target))
+                    })
+                    .unwrap_or(false);
+                if !hit {
+                    continue;
+                }
+            }
+            out.push(msg);
+            if out.len() >= limit.max(1) as usize {
+                break;
+            }
         }
         Ok(out)
     }
@@ -4409,6 +4473,10 @@ impl Store {
     }
 
     /// 跨频道聚合查询已入库媒体（新→旧），供缓存库列表与搜索。
+    ///
+    /// BUG-099 新增：`tag`（精确标签精筛）+ `channel_ids`（频道子集）过滤，零 schema 变更。
+    /// `tag` 走「`caption LIKE` 粗筛候选 → Rust `extract_hash_tags` 精筛 → 截断」，
+    /// 故候选 fetch 上限放宽到 `limit*8` 以保证截断后仍能凑满一页。
     pub async fn list_stored(&self, q: &StoredQuery) -> libsql::Result<Vec<StoredItem>> {
         let mut where_clauses: Vec<String> = Vec::new();
         let mut args: Vec<libsql::Value> = Vec::new();
@@ -4434,11 +4502,46 @@ impl Store {
                 ));
             }
         }
+        if let Some(ids) = q.channel_ids.as_deref() {
+            if !ids.is_empty() {
+                let placeholders: Vec<String> = ids
+                    .iter()
+                    .map(|_| {
+                        args.push(0i64.into());
+                        format!("?{}", args.len())
+                    })
+                    .collect();
+                // 回填真实值（上面占位先推了 0，这里按序覆盖）
+                let base = args.len() - ids.len();
+                for (i, id) in ids.iter().enumerate() {
+                    args[base + i] = (*id).into();
+                }
+                where_clauses.push(format!("m.channel_id IN ({})", placeholders.join(", ")));
+            }
+        }
+        // BUG-099：`tag` 粗筛候选（精确匹配交给 Rust 精筛）
+        let mut tag_filter: Option<String> = None;
+        if let Some(tag) = q.tag.as_deref() {
+            if !tag.trim().is_empty() {
+                // `#` 非 LIKE 特殊字符，直接包 `%#<tag>%`（tag 内部 `%/_/\` 仍需转义）。
+                let pat = like_pattern(&format!("#{}", tag.trim()));
+                args.push(pat.into());
+                let n = args.len();
+                where_clauses.push(format!("m.caption LIKE ?{n}"));
+                tag_filter = Some(tag.trim().to_lowercase());
+            }
+        }
         if let Some(before) = q.before_id {
             args.push(before.into());
             where_clauses.push(format!("m.message_id < ?{}", args.len()));
         }
-        args.push((q.limit.max(1).min(200) as i64).into());
+        // 候选 fetch 上限：tag 精筛会过滤掉一部分，放宽到 limit*8 以保证截断后凑满一页。
+        let fetch_limit = if tag_filter.is_some() {
+            (q.limit.max(1).min(200) as usize) * 8
+        } else {
+            q.limit.max(1).min(200) as usize
+        };
+        args.push(libsql::Value::Integer(fetch_limit as i64));
         let limit_idx = args.len();
         let where_sql = if where_clauses.is_empty() {
             String::new()
@@ -4457,24 +4560,30 @@ impl Store {
         let mut rows = stmt.query(args).await?;
         let mut out = Vec::new();
         while let Some(r) = rows.next().await? {
+            let msg = stored_message_from_row(&r)?;
+            let channel_title: Option<String> = r.get(13)?;
+            // BUG-099 tag 精筛：caption 派生的标签名（小写）需命中目标标签。
+            if let Some(target) = tag_filter.as_ref() {
+                let hit = msg
+                    .caption
+                    .as_deref()
+                    .map(|c| {
+                        crate::media::extract_hash_tags(c)
+                            .iter()
+                            .any(|t| t.to_lowercase() == *target)
+                    })
+                    .unwrap_or(false);
+                if !hit {
+                    continue;
+                }
+            }
             out.push(StoredItem {
-                channel_title: r.get(13)?,
-                msg: StoredMessage {
-                    channel_id: r.get(0)?,
-                    message_id: r.get(1)?,
-                    caption: r.get(2)?,
-                    mime_type: r.get(3)?,
-                    size: r.get(4)?,
-                    downloaded: r.get::<i64>(5)? != 0,
-                    created_at: r.get(6)?,
-                    media_type: r.get(7)?,
-                    date: r.get(8)?,
-                    duration: r.get(9)?,
-                    file_path: r.get(10)?,
-                    group_id: r.get(11)?,
-                    file_name: r.get(12)?,
-                },
+                channel_title,
+                msg,
             });
+            if out.len() >= q.limit.max(1).min(200) as usize {
+                break;
+            }
         }
         Ok(out)
     }
@@ -5947,7 +6056,7 @@ mod tests {
         s.upsert_message(1, 101, None, Some("image/jpeg"), None, Some("photo"), Some(1001), None, None, None)
             .await
             .unwrap();
-        let msgs = s.list_messages(1, None, 10).await.unwrap();
+        let msgs = s.list_messages(1, None, 10, None).await.unwrap();
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].message_id, 101); // 新→旧
         assert_eq!(msgs[1].media_type.as_deref(), Some("video"));
@@ -5955,10 +6064,10 @@ mod tests {
         // duration：首次入库写入；冲突 upsert 传 None 不清掉已有值。
         assert_eq!(msgs[1].duration, Some(95));
         // before_id 游标：只取 id < 101。
-        let older = s.list_messages(1, Some(101), 10).await.unwrap();
+        let older = s.list_messages(1, Some(101), 10, None).await.unwrap();
         assert_eq!(older.len(), 1);
         assert_eq!(older[0].message_id, 100);
-        assert!(s.list_messages(1, Some(100), 10).await.unwrap().is_empty());
+        assert!(s.list_messages(1, Some(100), 10, None).await.unwrap().is_empty());
         s.mark_downloaded(1, 100, Some(r#"C:\cache\video.mp4"#)).await.unwrap();
         let m = s.get_message(1, 100).await.unwrap().unwrap();
         assert!(m.downloaded);
@@ -6595,6 +6704,92 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(page2.len(), 2);
+    }
+
+    /// BUG-099：精确标签过滤（`tag`）不误命中子串，且 `channel_ids` 支持频道子集。
+    #[tokio::test]
+    async fn stored_tag_filter_is_exact_and_channel_scoped() {
+        let s = store("stored_tag").await;
+        s.add_channel(1, "Ch1", None).await.unwrap();
+        s.add_channel(2, "Ch2", None).await.unwrap();
+        // Ch1：一条标 #Action，一条标 #ActionHero（子串包含，必须不被 #Action 误命中）
+        s.upsert_message(1, 10, Some("#Action 短剧"), None, None, Some("video"), Some(900), Some(60), None, None)
+            .await
+            .unwrap();
+        s.upsert_message(1, 11, Some("#ActionHero 电影"), None, None, Some("video"), Some(901), Some(120), None, None)
+            .await
+            .unwrap();
+        // Ch2：一条书名号标签、一条无标签
+        s.upsert_message(2, 20, Some("#《剧名》 第一集"), None, None, Some("video"), Some(902), Some(180), None, None)
+            .await
+            .unwrap();
+        s.upsert_message(2, 21, Some("普通无标签"), None, None, Some("video"), Some(903), Some(10), None, None)
+            .await
+            .unwrap();
+
+        // tag=Action 只命中 10，不命中 ActionHero(11)
+        let action = s
+            .list_stored(&StoredQuery { tag: Some("Action".into()), limit: 50, ..Default::default() })
+            .await
+            .unwrap();
+        assert_eq!(action.len(), 1, "精确标签：不得误命中 #ActionHero");
+        assert_eq!(action[0].msg.message_id, 10);
+
+        // tag=《剧名》命中 20（括号当普通文字）
+        let drama = s
+            .list_stored(&StoredQuery { tag: Some("《剧名》".into()), limit: 50, ..Default::default() })
+            .await
+            .unwrap();
+        assert_eq!(drama.len(), 1);
+        assert_eq!(drama[0].msg.message_id, 20);
+
+        // channel_ids=[1] 只回 Ch1
+        let ch1 = s
+            .list_stored(&StoredQuery {
+                channel_ids: Some(vec![1]),
+                limit: 50,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(ch1.len(), 2);
+        assert!(ch1.iter().all(|i| i.msg.channel_id == 1));
+
+        // channel_ids=[2] + tag=《剧名》 正交组合 → 只 20
+        let combo = s
+            .list_stored(&StoredQuery {
+                tag: Some("《剧名》".into()),
+                channel_ids: Some(vec![2]),
+                limit: 50,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(combo.len(), 1);
+        assert_eq!(combo[0].msg.message_id, 20);
+    }
+
+    /// BUG-099：单频道消息流的 `tag` 精确过滤（list_messages）同样不误命中子串。
+    #[tokio::test]
+    async fn list_messages_tag_filter_is_exact() {
+        let s = store("listmsg_tag").await;
+        s.add_channel(1, "Ch1", None).await.unwrap();
+        s.upsert_message(1, 10, Some("#Action 短剧"), None, None, Some("video"), Some(900), Some(60), None, None)
+            .await
+            .unwrap();
+        s.upsert_message(1, 11, Some("#ActionHero 电影"), None, None, Some("video"), Some(901), Some(120), None, None)
+            .await
+            .unwrap();
+        s.upsert_message(1, 12, Some("正文含 Action 但不是标签"), None, None, Some("video"), Some(902), Some(10), None, None)
+            .await
+            .unwrap();
+
+        let hit = s
+            .list_messages(1, None, 50, Some("Action"))
+            .await
+            .unwrap();
+        assert_eq!(hit.len(), 1, "精确标签：不命中 ActionHero，也不命中正文提及");
+        assert_eq!(hit[0].message_id, 10);
     }
 
     #[tokio::test]

@@ -387,7 +387,7 @@ export async function listTgMonitorFilterMessages(
  *  beforeId 为历史游标（exclusive）：只取 messageId < beforeId 的一页。兼容旧平铺数组。 */
 export async function listTgMonitorMessages(
   channelId: number | string,
-  opts?: { limit?: number; beforeId?: number; q?: string },
+  opts?: { limit?: number; beforeId?: number; q?: string; tag?: string },
 ): Promise<TgMessagePage<TgStoredMessage>> {
   const limit = opts?.limit ?? 30
   const q = new URLSearchParams({
@@ -396,6 +396,8 @@ export async function listTgMonitorMessages(
   })
   if (opts?.beforeId !== undefined) q.set('beforeId', String(opts.beforeId))
   if (opts?.q) q.set('q', opts.q)
+  // BUG-099：精确标签过滤（后端 `extract_hash_tags` 精筛，`#A` 不误命中 `#AB`/正文 `A`）
+  if (opts?.tag) q.set('tag', opts.tag)
   const res = await request<unknown>(`/api/tg/monitor/messages?${q}`)
   if (Array.isArray(res)) {
     return { items: res as TgStoredMessage[], hasMore: res.length >= limit }

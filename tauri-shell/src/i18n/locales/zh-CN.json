@@ -1309,6 +1309,8 @@
   "tg.historyEmpty": "该频道暂无媒体内容",
   "tg.historyLoading": "加载媒体中…",
   "tg.historyNoMore": "没有更多历史了",
+  "tg.tagFilterActive": "标签筛选：#{tag}",
+  "tg.tagFilterClear": "清除筛选",
   "tg.historyOlder": "正在加载更早的内容…",
   "tg.inLibrary": "已入库",
   "tg.ingestActive": "在传",

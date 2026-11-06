@@ -1309,6 +1309,8 @@
   "tg.historyEmpty": "No media in this channel yet",
   "tg.historyLoading": "Loading media…",
   "tg.historyNoMore": "No more history",
+  "tg.tagFilterActive": "Filtered by #{tag}",
+  "tg.tagFilterClear": "Clear filter",
   "tg.historyOlder": "Loading older items…",
   "tg.inLibrary": "In library",
   "tg.ingestActive": "In flight",

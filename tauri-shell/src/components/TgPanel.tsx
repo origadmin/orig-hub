@@ -64,6 +64,7 @@ import type {
   TgMonitorFilter,
   TgQueuedTask,
   TgStoredMessage,
+  CaptionSeg,
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
 import { listSeries, patchSeries } from '../api/media'
@@ -172,6 +173,8 @@ interface FeedItem {
   chatId: number
   messageId: number
   caption?: string
+  /** BUG-099：caption 渲染分段（后端派生，前端只渲染） */
+  captionSegments?: CaptionSeg[]
   mimeType?: string
   size?: number
   type: MediaType
@@ -281,6 +284,7 @@ function fromStored(m: TgStoredMessage): FeedItem {
     chatId: m.channelId,
     messageId: m.messageId,
     caption: m.caption,
+    captionSegments: m.captionSegments,
     mimeType: m.mimeType,
     size: m.size,
     type: resolveMediaType(m.type, m.mimeType, m.filePath, m.size),
@@ -298,6 +302,7 @@ function fromLive(chatId: number, m: TgMediaItem): FeedItem {
     chatId,
     messageId: m.id,
     caption: m.caption,
+    captionSegments: m.captionSegments,
     mimeType: m.mimeType,
     size: m.size,
     // `TgMediaItem` 没有落盘路径列（该端点不返回 filePath），兜底只用 mime ——
@@ -316,6 +321,7 @@ function fromHit(h: TgStoredMessage & { channelTitle?: string }): FeedItem {
     chatId: h.channelId,
     messageId: h.messageId,
     caption: h.caption,
+    captionSegments: h.captionSegments,
     mimeType: h.mimeType,
     size: h.size,
     type: resolveMediaType(h.type, h.mimeType, h.filePath, h.size),
@@ -679,6 +685,15 @@ export function TgPanel(
   const [filterExpanded, setFilterExpanded] = useState(false)
   const [filterAdding, setFilterAdding] = useState(false)
   const [search, setSearch] = useState('')
+  /**
+   * BUG-099：当前生效的标签筛选（`?tag=`），null = 未筛选。
+   *
+   * 语义是**频道内精筛**：点消息流里某个 `#标签` 即只留含该标签的消息（`#A` 不误命中
+   * `#AB` 或正文 `A`，由后端 `extract_hash_tags` 精筛保证）。与关键词搜索互斥 ——
+   * 激活筛选时清空搜索词，反之亦然（见 onChange / onBubbleTagClick）。
+   * 切换频道即清空：上一条频道的标签坐标不该跟到新频道来（判据同 BUG-305 高亮）。
+   */
+  const [activeTag, setActiveTag] = useState<string | null>(null)
   /**
    * TGM-03：主列分流判据从四个独立状态（`activeFilter` / `groupMode` / `detail` /
    * `selectedId`）+ `activeFilter ? … : …` 优先级链，收敛为**单一 `tgMode` 五值**
@@ -1508,6 +1523,7 @@ export function TgPanel(
         if (monitored) {
           const page = await listTgMonitorMessages(chatId, {
             limit: PAGE_SIZE,
+            tag: activeTag ?? undefined,
           })
           if (cancelled) return
           setFeed(page.items.map(fromStored).reverse())
@@ -1534,7 +1550,17 @@ export function TgPanel(
     }
     // monitoredSet 身份随监控列表变化，增删监控后自动重载；
     // feedReloadTick 为提示条点击的显式刷新。
-  }, [selectedId, monitoredSet, feedReloadTick, applyStoredSnapshot])
+  }, [selectedId, monitoredSet, feedReloadTick, applyStoredSnapshot, activeTag])
+
+  /**
+   * BUG-099：标签筛选是**频道内坐标** —— 切频道即清空。
+   *
+   * 与 BUG-305「切频道清定位高亮」同一纪律：跨频道携带的筛选态必然错
+   * （频道 A 的 `#剧名` 在频道 B 里没有意义，留着只会得到一张空流）。
+   */
+  useEffect(() => {
+    setActiveTag(null)
+  }, [selectedId])
 
   // 监控频道内容新鲜度：消息流本地满页即不回网，若没有任何主动同步动作，
   // 停留在面板里永远看不到新内容（BUG-038）。这里补上「内容即监控点」的主动轮：
@@ -1622,6 +1648,7 @@ export function TgPanel(
         const page = await listTgMonitorMessages(src.chatId, {
           limit: PAGE_SIZE,
           beforeId: oldest,
+          tag: activeTag ?? undefined,
         })
         const older = page.items.map(fromStored).reverse()
         setFeed((prev) => mergeFeed(older, prev))
@@ -1647,7 +1674,7 @@ export function TgPanel(
     }
     // 翻页已发起（哪怕后端失败）—— 对定位循环记一次真实预算，防无限重试。
     return true
-  }, [feed, loadingOlder, hasMore, setError, applyStoredSnapshot])
+  }, [feed, loadingOlder, hasMore, setError, applyStoredSnapshot, activeTag])
 
   /*
    * BUG-305：定位循环要读「最新一版」的 hasMore 与 loadOlder —— 它按 interval
@@ -2151,7 +2178,10 @@ export function TgPanel(
       if (selectedId !== null) {
         stickBottomRef.current = true
         if (selectedMonitored) {
-          const page = await listTgMonitorMessages(selectedId, { limit: PAGE_SIZE })
+          const page = await listTgMonitorMessages(selectedId, {
+            limit: PAGE_SIZE,
+            tag: activeTag ?? undefined,
+          })
           setFeed(page.items.map(fromStored).reverse())
           setHasMore(page.hasMore)
         }
@@ -2400,6 +2430,12 @@ export function TgPanel(
     onTgModeChange(`channel:${chatId}`)
     setHighlightKey(null)
     setLocateReq({ chatId, messageId })
+  })
+  /** BUG-099：点 caption 里的 `#标签` → 按该标签精确筛选当前频道消息流；
+   * 同时清空搜索词（互斥：标签筛选与关键词搜索不并存）。 */
+  const onBubbleTagClick = useEvent((tag: string) => {
+    setActiveTag(tag)
+    setSearch('')
   })
   const onAlbumDownload = useEvent((items: FeedItem[]) => void downloadAlbum(items))
   /* BUG-470 → BUG-484：单条 / 整组「缓存入库」的入口回调（恒定引用，保住子气泡的 memo） */
@@ -3849,6 +3885,30 @@ export function TgPanel(
                */}
             </header>
 
+            {/* BUG-099：标签筛选生效条 —— 当前按哪个标签筛必须**可见、可一键清除**。
+                只做「点标签进入筛选」而不给出口，等于把消息流锁死在一个标签上；
+                这是「错误态不可表达」的反面（BUG-099 用户裁定：仅 `#` 标识标签）。 */}
+            {activeTag ? (
+              <div
+                className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2"
+                data-testid="tg-tag-filter-bar"
+                data-active-tag={activeTag}
+              >
+                <span className="min-w-0 flex-1 truncate text-[12px] text-muted">
+                  {t('tg.tagFilterActive', { tag: activeTag })}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="shrink-0"
+                  data-testid="tg-tag-filter-clear"
+                  onClick={() => setActiveTag(null)}
+                >
+                  {t('tg.tagFilterClear')}
+                </Button>
+              </div>
+            ) : null}
+
             {/* 监控内容搜索已上移到顶部上下文栏（跨全部监控频道，BUG-100 方案 A）；
                 单频道过滤是它的子集，此处不再单设一框，也不再与结果视图头部各留一份。 */}
 
@@ -3934,6 +3994,7 @@ export function TgPanel(
                         onCacheIngest={onBubbleCacheIngest}
                         onOpenDownloaded={onBubbleOpen}
                         onOpenLink={onBubbleOpenLink}
+                        onTagClick={onBubbleTagClick}
                         /* 浏览面（频道内容流）：播放是**正常动作** —— 用户在这里
                            看内容，播放符合逻辑和设计（BUG-768 复评）。 */
                         onPreview={onBubblePreview}
@@ -4210,6 +4271,41 @@ const LinkEmbeds = memo(function LinkEmbeds({
  * 回调携带自己的数据（`onDownload(item)`），父级用 useEvent 提供恒定引用，
  * 这样轮询引发的父级重渲染在浅比较时被整体跳过，不再拖累整列气泡。
  */
+/** BUG-099：caption 高亮渲染（后端派生分段，前端只渲染，不写第二份正则）。
+ * 标签段 `isTag` 上色并点选 → 触发按标签精确筛选。 */
+function CaptionText({
+  segments,
+  caption,
+  onTag,
+}: {
+  segments?: CaptionSeg[]
+  caption?: string
+  onTag?: (tag: string) => void
+}) {
+  const segs = segments && segments.length > 0 ? segments : undefined
+  if (!segs) return <>{caption ?? ''}</>
+  return (
+    <>
+      {segs.map((s, i) =>
+        s.isTag && s.tag ? (
+          <button
+            key={i}
+            type="button"
+            className="rounded bg-accent/15 px-0.5 font-medium text-accent transition-colors hover:bg-accent/25"
+            onClick={() => onTag?.(s.tag as string)}
+            data-testid="caption-tag"
+            data-tag={s.tag}
+          >
+            {s.text}
+          </button>
+        ) : (
+          <span key={i}>{s.text}</span>
+        ),
+      )}
+    </>
+  )
+}
+
 const MessageBubble = memo(function MessageBubble(props: {
   item: FeedItem
   /** BUG-170：呈现状态由单源派生（deriveEntryState），本组件不再自行拼接 */
@@ -4240,6 +4336,8 @@ const MessageBubble = memo(function MessageBubble(props: {
   onPreview?: (item: FeedItem) => void
   /** BUG-544-B：链接卡片「在应用内打开」——切频道 + 定位该消息。 */
   onOpenLink?: (chatId: number, messageId: number) => void
+  /** BUG-099：点 caption 里的 `#标签` → 按该标签精确筛选当前频道消息流。 */
+  onTagClick?: (tag: string) => void
   /**
    * BUG-727（用户 2026-11-03 第 5 条）：「查询过滤卡片详情的卡片右边出现空白冗余.」
    *
@@ -4267,6 +4365,7 @@ const MessageBubble = memo(function MessageBubble(props: {
     onOpenDownloaded,
     onOpenLink,
     onPreview,
+    onTagClick,
     full = false,
     sourceLabel,
   } = props
@@ -4471,7 +4570,7 @@ const MessageBubble = memo(function MessageBubble(props: {
             <div className="flex min-w-0 flex-1 flex-col">
               {m.caption && (
                 <p className="whitespace-pre-wrap break-words text-[13px] leading-snug text-fg-strong">
-                  {m.caption}
+                  <CaptionText segments={m.captionSegments} caption={m.caption} onTag={onTagClick} />
                 </p>
               )}
               <LinkEmbeds text={m.caption} onOpen={onOpenLink} />
@@ -4482,7 +4581,7 @@ const MessageBubble = memo(function MessageBubble(props: {
           <>
             {m.caption && m.type !== 'audio' && m.type !== 'file' && (
               <p className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-snug text-fg-strong">
-                {m.caption}
+                <CaptionText segments={m.captionSegments} caption={m.caption} onTag={onTagClick} />
               </p>
             )}
             <LinkEmbeds text={m.caption} onOpen={onOpenLink} />

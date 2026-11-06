@@ -4084,6 +4084,9 @@ pub struct MonitorMsgQuery {
     /// 监控内容查找：caption 子串（非空时只查本地已同步消息，不触发网络回补）。
     #[serde(default)]
     q: Option<String>,
+    /// BUG-099：精确标签过滤（大小写不敏感）。`#A` 不会误命中 `#AB` 或正文里的 `A`。
+    #[serde(default)]
+    tag: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4336,10 +4339,11 @@ pub async fn monitor_messages(
     let db_err = |e: libsql::Error| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
 
     // 监控内容查找：caption 子串 → 只查本地（搜索是查询语义，不做网络回补）。
+    let tag = q.tag.as_deref().filter(|s| !s.trim().is_empty());
     if let Some(sq) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let items = st
             .store
-            .search_messages(channel_id, sq, anchor, limit)
+            .search_messages(channel_id, sq, anchor, limit, tag)
             .await
             .map_err(db_err)?;
         let has_more = items.len() >= limit as usize;
@@ -4348,7 +4352,7 @@ pub async fn monitor_messages(
 
     let mut items = st
         .store
-        .list_messages(channel_id, anchor, limit)
+        .list_messages(channel_id, anchor, limit, tag)
         .await
         .map_err(db_err)?;
 
@@ -4382,7 +4386,7 @@ pub async fn monitor_messages(
                 // 回补后用同一游标重查本地，得到统一口径的一页。
                 items = st
                     .store
-                    .list_messages(channel_id, anchor, limit)
+                    .list_messages(channel_id, anchor, limit, tag)
                     .await
                     .map_err(db_err)?;
                 has_more = got >= limit as usize;
@@ -4435,6 +4439,13 @@ pub struct StoredMsgQuery {
     before_id: Option<i64>,
     #[serde(default = "default_limit")]
     limit: u32,
+    /// BUG-099：精确标签过滤（大小写不敏感）。`#A` 不会误命中 `#AB` 或正文里的 `A`。
+    #[serde(default)]
+    tag: Option<String>,
+    /// BUG-099：频道 id 子集（逗号分隔）。传 1 个 = 频道内筛选，多个 = 任意子集，
+    /// 不传 = 全部监控频道。与 `tag` 正交。
+    #[serde(rename = "channelIds", default)]
+    channel_ids: Option<String>,
 }
 
 /// GET /api/tg/stored?q=&type=&downloaded=1&beforeId=&limit= — 缓存库跨频道聚合视图（新→旧）。
@@ -4446,12 +4457,25 @@ pub async fn stored(
     Query(q): Query<StoredMsgQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let limit = q.limit.clamp(1, 200);
+    // BUG-099：channelIds 解析（逗号分隔的 i64 列表）
+    let channel_ids = q
+        .channel_ids
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.split(',')
+                .filter_map(|p| p.trim().parse::<i64>().ok())
+                .collect::<Vec<_>>()
+        })
+        .filter(|v: &Vec<i64>| !v.is_empty());
     let query = StoredQuery {
         downloaded_only: q.downloaded == Some(1),
         media_type: q.media_type.filter(|s| !s.is_empty()),
         q: q.q,
         before_id: q.before_id,
         limit,
+        tag: q.tag.as_ref().filter(|s| !s.trim().is_empty()).cloned(),
+        channel_ids,
     };
     let items = st
         .store

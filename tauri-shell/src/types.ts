@@ -303,6 +303,12 @@ export interface TgFolder {
 export interface TgMediaItem {
   id: number
   caption?: string
+  /**
+   * BUG-099：caption 的渲染分段（后端派生，前端只渲染）。
+   * 与 `TgStoredMessage.captionSegments` 同源同构 —— 未入库频道走 live 端点时
+   * 同样带分段，否则「高亮只覆盖已缓存消息」。
+   */
+  captionSegments?: CaptionSeg[]
   mimeType?: string
   size?: number
   /** 媒体类型（v0.4.0：后端只返回媒体消息，photo/video/audio/file） */
@@ -421,6 +427,12 @@ export interface TgStoredMessage {
   channelId: number
   messageId: number
   caption?: string
+  /**
+   * BUG-099：caption 的渲染分段（后端派生，前端只渲染）。
+   * 标签段 `isTag=true` 且带 `tag`（去 `#` 后的标签名），前端据此高亮并支持点选筛选。
+   * 未缓存消息同样带此字段 ⇒ 高亮覆盖整条消息流。
+   */
+  captionSegments?: CaptionSeg[]
   mimeType?: string
   size?: number
   downloaded: boolean
@@ -447,6 +459,16 @@ export interface TgStoredMessage {
    * （实测 98 个相册里 79 个同时含 photo 与 video），行首类型列只能由它算。
    */
   unitTypes?: Array<'photo' | 'video' | 'audio' | 'file'>
+}
+
+/** BUG-099：caption 渲染分段（后端派生，前端只渲染，不写第二份正则）。 */
+export interface CaptionSeg {
+  /** 该段原始文本（标签段含前导 `#`） */
+  text: string
+  /** 是否标签段（前端上色 / 绑定点击） */
+  isTag: boolean
+  /** 仅标签段有值：去 `#` 后的标签名（点选后用于 `?tag=` 精筛） */
+  tag?: string
 }
 
 /** 缓存库聚合行（GET /api/tg/stored）：媒体消息 + 所属频道标题 */
