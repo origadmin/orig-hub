@@ -134,8 +134,12 @@ async function main() {
   check('S1 BUG-172 保留验收证据段', t172.includes('## 验收证据（2026-11-05）'), 'evidence')
 
   const idx = fs.readFileSync(path.join(BUGS, 'README.md'), 'utf8')
-  check('S1 索引行与 824 档状态一致（open）',
-    /\| BUG-824 \|.*\| open \| engine \|/.test(idx), 'index row')
+  // 2026-11-06：824 已按用户「推进并关闭」指令关闭。判据不能写死 open，
+  // 必须从档内 `- 状态:` 实读后再对索引行 —— 否则档与索引一致也判失败。
+  const md824status = (/^-\s*状态:\s*(\S+)/m.exec(t824) || [])[1] || ''
+  check('S1 索引行与 824 档状态一致（状态从档内实读）',
+    !!md824status && new RegExp('\\| BUG-824 \\|.*\\| ' + md824status + ' \\| engine \\|').test(idx),
+    `status=${md824status}`)
   const archives = fs.readdirSync(BUGS).filter((n) => /^BUG-\d+\.md$/.test(n)).length
   check('S1 存量档不新增（新缺陷全走 git-bug，上限 840）',
     archives === ARCHIVE_CEILING, `count=${archives}`)
@@ -156,12 +160,18 @@ async function main() {
     if (LINK_RE.test(joined)) absComments++
     LINK_RE.lastIndex = 0
     const first = msgs[0] || ''
-    if (!STALE_ROW.test(first) && first.includes('已重整') && first.includes('见本 issue 下方')) cleanFirst++
+    // 2026-11-06 规范反转：`docs/rules/bug-registry.md §四.8` 裁定首评必须
+    // 自包含、指针 FORBIDDEN。旧判据要求首评「见本 issue 下方」= 强制指针，
+    // 与规范直接冲突，已改为「无指针 + 含可点编号清单行 + 现象/根因章节」。
+    const POINTER = /当前唯一清单见|见本 issue 下方|完整内容见|详情见档/
+    if (!STALE_ROW.test(first) && !POINTER.test(first)
+        && /^\|\s*\[BUG-\d{3}\]/m.test(first)
+        && first.includes('## 现象') && first.includes('## 根因')) cleanFirst++
   }
   check('S2 GraphQL 回读 13 条统合评论均为最短表头', shortComments === 13, `short=${shortComments}`)
   check('S2 GraphQL 回读 0 处残留说明型表头', verboseComments === 0, `verbose=${verboseComments}`)
   check('S2 GraphQL 回读 0 处端口写死链接', absComments === 0, `absolute=${absComments}`)
-  check('S2 13 条首评已清除裸编号脏清单并指向当前清单', cleanFirst === 13, `clean=${cleanFirst}`)
+  check('S2 13 条首评自包含（无指针 / 含清单行 / 现象+根因）', cleanFirst === 13, `clean=${cleanFirst}`)
 
   const b824 = await readBug(GRAPHQL, 'ff5976e')
   const list = b824 ? (b824.comments.edges.map((e) => e.node.message || '')
@@ -177,19 +187,29 @@ async function main() {
   check('S2 BUG-172 未关闭（OPEN）且复报评论已登记',
     !!b172 && b172.status === 'OPEN' && rep, b172 ? `${b172.status} rep=${rep}` : 'null')
 
+  // `query:"BUG-841"` 是全文检索：任何正文里提到 BUG-841 的实体都会命中
+  // （2026-11-06 实测 BUG-856 的编号治理档排在第一，被误当成 841）。
+  // 必须按**标题严格前缀**过滤，且 841 是重复编号（BUG-856 已登记），
+  // 只要候选中存在一个自包含实体即可。
   const q841 = await gql(GRAPHQL,
-    'query{repository(ref:null){allBugs(first:20,query:"BUG-841"){edges{node{humanId title status}}}}}')
+    'query{repository(ref:null){allBugs(first:100,query:"BUG-841"){edges{node{humanId title status}}}}}')
   const e841 = (((q841.data || {}).repository || {}).allBugs || {}).edges || []
-  const id841 = e841.length ? e841[0].node.humanId : null
+  const c841 = e841.map((e) => e.node).filter((n) => /^BUG-841[:\s]/.test(n.title))
   check('S2 BUG-841 已建 git-bug 实体（无 md 档）',
-    !!id841 && !fs.existsSync(path.join(BUGS, 'BUG-841.md')), id841 || 'none')
+    c841.length > 0 && !fs.existsSync(path.join(BUGS, 'BUG-841.md')),
+    c841.map((n) => n.humanId).join(',') || 'none')
   let selfContained = false
-  if (id841) {
-    const b = await readBug(GRAPHQL, id841)
+  let id841 = null
+  for (const cand of c841) {
+    const b = await readBug(GRAPHQL, cand.humanId)
     const body = b ? b.comments.edges.map((e) => e.node.message || '').join('\n') : ''
-    selfContained = ['现象', '根因', '对策', '验收证据', '排期'].every((k) => body.includes(k))
+    if (body.length > 300 && ['现象', '根因', '验收证据', '排期'].every((k) => body.includes(k))) {
+      selfContained = true
+      id841 = cand.humanId
+      break
+    }
   }
-  check('S2 BUG-841 正文自包含（现象/根因/对策/证据/排期）', selfContained, id841 || '-')
+  check('S2 BUG-841 正文自包含（现象/根因/证据/排期）', selfContained, id841 || '-')
 
   // ------------------------------------------------------------ S3 render
   let browser

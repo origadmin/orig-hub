@@ -107,6 +107,45 @@ def build_queue(root: str) -> str:
     d = groups.get("D", [])
     z = groups.get("Z", [])
     u = groups.get("U", [])
+    # 2026-11-06 用户报「完全无法确认，从哪开始，怎么开始，哪个 BUG」：
+    # 212 行同句模板平行排列、没有队首字段 ⇒ 队列有顺序但没有入口。
+    # 这里把唯一入口放在第一屏，并显式说明下方明细不是入口。
+    if wip:
+        entry_id = "TASK-WIP-001"
+        entry_title = "收尾工作树未提交半成品（让 diff 不带旧改动）"
+        entry_action = "按 bug-lifecycle.md §一 收尾并英文 commit"
+        entry_after = a[0] if a else "—"
+    else:
+        entry_id = a[0] if a else "—"
+        entry_title = ""
+        p = os.path.join(root, "docs", "bugs", entry_id + ".md")
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                for ln in f:
+                    if ln.startswith("# "):
+                        entry_title = ln[2:].strip()
+                        break
+        except (OSError, UnicodeDecodeError):
+            pass
+        entry_title = entry_title or "（真实标题由 --next 从 git-bug 实读）"
+        entry_action = ("补 `## 关联` 前期文档依存 → `## 根因`（可证伪假设）"
+                        "→ ≥2 方案 → 执行 → `## 验收证据`")
+        entry_after = "—"
+    entry_block = [
+        "## 本轮唯一入口（第一屏；下方 200+ 行只是分诊明细，不是入口）",
+        "",
+        f"- 队首: **{entry_id}** | 阶段: 分析 → 记录 → 讨论 → 方案评审 → 确定 → 执行 → 完成 → 关闭",
+        f"- 真实问题: {entry_title}",
+        f"- 下一步: {entry_action}",
+        f"- 之后: {entry_after}（按编号升序取下一条；挂起项不阻塞）",
+        "- 怎么开始: 触发词「开始 / 继续 / 全做 / 开工 / 按队列跑」即自动推进，"
+        "无需再确认 `docs/rules/continuous-flow.md §一`",
+        "- 实读入口: `python scripts/check_bug_content.py --next` "
+        "（打印 git-bug 实体 id、站内链接、真实标题、验收命令）",
+        "- 验收: `python scripts/check_bug_content.py --audit && "
+        "python scripts/check-flow.py --check`",
+        "",
+    ]
     out = [
         "# 连续处理队列（机器生成，勿手改）",
         "",
@@ -116,6 +155,7 @@ def build_queue(root: str) -> str:
         f"READY={len(a) + len(z) + len(u) + (1 if wip else 0)} "
         f"WAIT={len(d)} BLOCKED=0 remaining={len(a) + len(d) + len(z) + len(u)}",
         "",
+    ] + entry_block + [
         "## 0. 已定案 / 冲突挂起（≤3，不可静默覆盖）",
         "",
         RESOLVED_TEXT,

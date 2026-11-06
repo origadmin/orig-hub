@@ -29,6 +29,16 @@
 **循环粒度**：一次循环处理一个队列项，**不是**一次会话只处理一个需求。
 队列里还有可推进项时，禁止以「等确认」「待拍板」「需要你重启服务」为由结束回合（§三）。
 
+**单一入口（2026-11-06 用户裁定：「完全无法确认，从哪开始，怎么开始，哪个 BUG」）**：
+上表第 ③ 步「取队首」只认一个机器产物 —— `python scripts/check_bug_content.py --next`。
+它从 git-bug 实读当前队首的**编号 / 实体 id / 站内链接 / 真实标题 / 当前阶段 /
+下一步动作 / 验收命令**；`QUEUE.md` 第一屏「本轮唯一入口」是同一事实的静态镜像。
+下方 200+ 行 READY 明细全部是同一句补写模板，**只是分诊明细，不是入口**。
+任何会话不得从明细里另挑一项当起点，不得用「待拍板」「等确认」替换入口；
+挂起项按 §三 出队但不改变入口的取数规则（A 类按编号升序）。
+工作树脏时入口为 `TASK-WIP-001`，但 `--next` 同屏给出收尾后的具体 BUG 队首，
+不会停在「先让工作树干净」这种没有 BUG 编号的回答上。
+
 ---
 
 ## 二、队列来源与排序（单一台账）
@@ -99,9 +109,12 @@
 ## 五、机器判据
 
 ```
-python scripts/check-flow.py --sync        # 生成 docs/bugs/QUEUE.md（不入库）
+python scripts/check-flow.py --sync        # 生成 docs/bugs/QUEUE.md（不入库，第一屏含唯一入口）
 python scripts/check-flow.py --check       # 校验：编号真实 / 禁空引用 / 挂起三段 / 待拍板 ≤3
 python scripts/check-flow.py --self-test   # 反向证伪：4 反例各自必败 + 1 正例零报错
+python scripts/check_bug_content.py --next  # §一 单一入口：当前队首的实体 / 链接 / 真实标题
+python scripts/check_bug_content.py --audit # 域冲突 / 指针正文 / 新增编号违规，证据落 verify_shots/
+python scripts/check_bug_content.py --self-test  # 19/19 反向证伪
 python scripts/check-docs.py               # C1/C3/C4/C5/C6 全量
 python scripts/check-docs.py --base origin/main   # C2（CI 用；本地不跑 CI）
 python scripts/verify_doc_first.py         # V1–V8 反向证伪

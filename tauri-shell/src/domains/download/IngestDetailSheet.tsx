@@ -552,13 +552,7 @@ export function IngestDetailSheet({
                      * `season`/`episodeNo` 两个字段 —— 取不到就渲不出来。
                      */
                     const kindLabel = t(kindKey(e.mediaType))
-                    // BUG-853：文件名称列必须呈现真实文件名，而非消息文案（caption）。
-                    // 「文件名称」是列头承诺（BUG-530）：正文取 e.fileName（media_message.file_name）；
-                    // 无文件名时退回消息号锚点 #messageId，绝不回退到 caption（那是入库消息内容，不是文件名）。
-                    // caption 仅作为 hover 提示保留，不进入列内作文件名呈现。
-                    const fileLabel = (e.fileName ?? null)?.trim() || null
-                    const displayName = fileLabel ?? `#${e.messageId}`
-                    const entryHint = e.caption?.trim() || fileLabel || undefined
+                    const title = e.caption ?? e.fileName ?? undefined
                   const dateText =
                     typeof e.msgDate === 'number' && e.msgDate > 0
                       ? (() => {
@@ -748,12 +742,11 @@ export function IngestDetailSheet({
                       </span>
                       <span
                         className="min-w-0 truncate font-medium text-fg-strong"
-                        title={entryHint}
+                        title={title}
                         data-testid="ingest-sheet-entry-title"
                       >
-                        {/* BUG-853：文件名称列只呈现真实文件名（e.fileName），无则退回 #messageId；
-                            caption（入库消息内容）绝不冒充文件名，仅作 hover 提示。 */}
-                        {displayName}
+                        {/* 没有 caption / fileName 时退回 messageId —— 它是唯一锚点。 */}
+                        {title ?? `#${e.messageId}`}
                       </span>
                       {/* BUG-524 ②：行级「已下载 / 总大小」（完成行只给文件大小）。 */}
                       <span

@@ -850,7 +850,7 @@
 | BUG-821 | 下载引擎 统合清理（合并 54 个重叠 open 缺陷） | open | engine |
 | BUG-822 | TG 统合清理（合并 27 个重叠 open 缺陷） | open | engine |
 | BUG-823 | 播放 统合清理（合并 21 个重叠 open 缺陷） | open | shell |
-| BUG-824 | 媒体库 统合清理（合并 76 项 open 缺陷，媒体库域唯一入口） | closed | engine |
+| BUG-824 | 全量 open 缺陷统合台账（76 项 · 按域分组 · 唯一索引入口） | closed | engine |
 | BUG-825 | UI 统合清理（合并 6 个重叠 open 缺陷） | open | shell |
 | BUG-826 | 配置 统合清理（合并 5 个重叠 open 缺陷） | open | engine |
 | BUG-827 | 剧集 统合清理（合并 16 个重叠 open 缺陷） | open | shell |

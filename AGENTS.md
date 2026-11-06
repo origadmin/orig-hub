@@ -30,6 +30,14 @@
 该项挂 `BLOCKED:CONFIRM` / `WAIT:USER`，队列立即取下一条；只在 `READY=0` 时停下汇报，
 汇报是续跑点，用户回一条即自动恢复该项。规格 `docs/rules/continuous-flow.md`。
 
+**唯一入口（2026-11-06 用户裁定：「完全无法确认，从哪开始，怎么开始，哪个 BUG」）**：
+`开始` 后「取队首」只认 `python scripts/check_bug_content.py --next` —— 它实读 git-bug，
+打印当前队首的**编号 / 实体 id / 站内链接 / 真实标题 / 当前阶段 / 真实缺项 / 下一步 / 验收命令**；
+`QUEUE.md` 第一屏「本轮唯一入口」是同一事实的静态镜像。下方 200+ 行 READY 明细是同一句
+模板的分诊清单，**不是入口**，不得从中另挑起点、不得用「待拍板 / 等确认」替换入口。
+工作树脏时入口为 `TASK-WIP-001`，但同屏给出收尾后的具体 BUG 队首。
+规格 `docs/rules/continuous-flow.md §一`，机器判据 `scripts/check_bug_content.py`。
+
 **三条效率边界（2026-11-06 用户裁定，规格 `docs/rules/dev-efficiency.md`）**：
 - **CI 是远程发布闸**，只在 push/PR 跑。本地开发**不跑 CI、不引用 CI、不因 CI 挂起队列项**；
   本地门禁唯一判据是 `gate-scope.md §1` 变更范围对照表。用户未强制禁止的规范差异

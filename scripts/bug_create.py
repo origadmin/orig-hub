@@ -107,11 +107,27 @@ def read_back(url: str, hid: str) -> dict:
     return gql(url, READ, {"id": hid})["repository"]["bug"]
 
 
+def label_delta(current: list[str], target: str) -> tuple[list[str], list[str]] | None:
+    """返回 (added, removed)；无需改动时返回 None。
+
+    2026-11-06 实证：目标标签已在、又没有旧标签时仍发 `bugChangeLabels`，
+    本 webui 版本会回 `no label added or removed` 并把整个阶段留痕中断
+    （评论根本没写出去）。让「无变化」这个状态不可表达成一次写操作。
+    """
+    old = [x for x in current if x.startswith("stage:") and x != target]
+    added = [] if target in current else [target]
+    if not added and not old:
+        return None
+    return added, old
+
+
 def stage(url: str, hid: str, label: str | None, note: str | None) -> dict:
     if label:
-        old = [x["name"] for x in read_back(url, hid)["labels"]
-               if x["name"].startswith("stage:") and x["name"] != label]
-        gql(url, LABELS, {"prefix": hid, "added": [label], "removed": old})
+        cur = [x["name"] for x in read_back(url, hid)["labels"]]
+        delta = label_delta(cur, label)
+        if delta:
+            added, old = delta
+            gql(url, LABELS, {"prefix": hid, "added": added, "removed": old})
     if note:
         gql(url, COMMENT, {"prefix": hid, "message": note})
     return read_back(url, hid)
@@ -185,6 +201,13 @@ def self_test() -> int:
     check("T12 脚本无硬编码 webui 端口",
           not re.search(r"127\.0\.0\.1:\d{4,5}", src)
           and not re.search(r":\s*\d{4,5}\b", src))
+    check("T13 目标标签已在且无旧标签 ⇒ 不发写操作",
+          label_delta(["stage:分析", "bug"], "stage:分析") is None)
+    check("T14 有旧阶段标签 ⇒ 必须发 added/removed",
+          label_delta(["stage:记录", "stage:分析"], "stage:确定")
+          == (["stage:确定"], ["stage:记录", "stage:分析"]))
+    check("T15 标签不在但无旧标签 ⇒ 只加不删",
+          label_delta([], "stage:分析") == (["stage:分析"], []))
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0
