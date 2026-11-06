@@ -177,9 +177,11 @@ async function main() {
     fatal('no monitored channels — nothing to verify; a skip here would be a false green')
   }
   let target = null
+  let sawSegmentsField = false
   for (const ch of channels) {
     const page = await apiGet(ep.tg, `/api/tg/monitor/messages?channelId=${ch.channelId}&limit=30`)
     const items = (page && page.items) || []
+    if (items.some((m) => Array.isArray(m.captionSegments))) sawSegmentsField = true
     const tagged = items.filter((m) => tagNames(m).length > 0)
     if (tagged.length === 0) continue
     const freq = new Map()
@@ -195,6 +197,16 @@ async function main() {
       break
     }
     if (target) break
+  }
+  // 先判「运行时契约」再判「目标」：`captionSegments` 整批缺失 = 在跑的 sidecar 陈旧，
+  // 不是「库里没有标签」。混为一谈会把部署问题误诊成需求无对象（取不到 ≠ 没有）。
+  if (!sawSegmentsField) {
+    fatal(
+      'runtime contract missing: no /api/tg/monitor/messages row carries ' +
+        '`captionSegments`. The running orig-tg sidecar is STALE (predates BUG-099) — ' +
+        'redeploy sidecars (dev_services --redeploy-request → sync-sidecars.sh → --redeploy-done) ' +
+        'before judging this bug. This is a deployment gap, not "no tags in the data".',
+    )
   }
   if (!target) {
     fatal(
