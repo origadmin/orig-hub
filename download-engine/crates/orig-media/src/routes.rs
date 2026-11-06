@@ -28,7 +28,9 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::login::{ClientError, DownloadOutcome, LoginPhase, MediaRange};
 use crate::monitor;
 use crate::state::{AppState, Availability};
-use crate::ffmpeg_caps::{describe, probe_ffmpeg, probe_gpus, FfmpegConfig, HwAccel};
+use crate::ffmpeg_caps::{
+    describe, describe_with_errors, probe_ffmpeg, probe_gpus, FfmpegConfig, HwAccel,
+};
 use crate::store::{CacheTask, StoredQuery};
 
 
@@ -6380,6 +6382,14 @@ pub enum TranscodeWait {
 /// 1.2 s 足以覆盖「烘焙正要改名成代理」的收尾窗口，又把最坏黑屏压到秒级。
 pub const PLAY_WAIT_BUDGET: std::time::Duration = std::time::Duration::from_millis(1200);
 
+/// 前台冷播**等后台转码槽**的上限（BUG-851 第二段）。
+///
+/// 转码槽只有 `核数/8` 夹在 1..=2 个；后台自愈/预烤占满时，前台若无限 `acquire().await`
+/// 就是「响应头立刻 200、之后零字节、日志无 spawn」的永久黑屏（实测 25 s 仍未出字节）。
+/// 800 ms 只用来覆盖「烘焙刚好要收尾、槽马上归还」的窗口；超过即降级 live-only
+/// （不落盘、不占后台槽），后台烘焙不受影响，烤好后下次请求自然走 `.part`。
+pub const FRONT_SLOT_BUDGET: std::time::Duration = std::time::Duration::from_millis(800);
+
 /// `.part` 可投递性的轮询间隔：一次 `metadata` 而已，比 watch 更早发现首片落盘。
 const PART_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(120);
 
@@ -7416,14 +7426,30 @@ pub async fn build_ffmpeg_config(
                 }
             }
         }
+        // BUG-864：解/编必须**同厂商栈**。上面两个分支各自独立求值、互不校验，于是
+        // 本机拼出「cuda 解 + qsv 编」：帧在 CUDA 设备上，QSV 拿不到该 surface，
+        // 只能反复 GPU→CPU 下载再上传。实测同一源：跨栈首字节 4266 ms / 8 s 产出 34 KB，
+        // 而软解软编 203 ms / 4.58 MB —— 不是「慢一点」，是「几乎不出货」。
+        // 跨栈时整体回落软件栈，并把原因直出到 `/api/tools`。
+        if let Some(reason) = cfg.reconcile_vendor_stack() {
+            tracing::warn!(target: "orig_tg::transcode", "{reason}");
+            // 放在**最前**：`describe_with_errors` 只取首条原因，而这条是最终裁决
+            // （前面那些是逐候选的尝试记录）。否则界面上读成「本机未探测到可用硬解后端」，
+            // 把「探测到了但被判定跨栈不可用」说成「没有」，又是一次「取不到 ≠ 没有」。
+            probe_errors.insert(0, reason);
+        }
     }
+    // 带原因：软解时 `describe` 只有一句「本机未探测到可用硬解后端」，会把
+    // 「探测到了但被判跨栈不可用」（BUG-864）说成「没有」。首条原因现为最终裁决。
+    // 先算好再 move（`probe_errors` 接下来要整体交给结构体）。
+    let effective = describe_with_errors(&cfg, &probe_errors);
     let snapshot = FfmpegToolsSnapshot {
         probe_ok,
         probe_errors,
         hwaccels,
         hw_encoders,
         encoders: all_encoders,
-        effective: describe(&cfg),
+        effective,
         active_hwaccel: cfg.hwaccel.as_ref().map(|h| h.as_str().to_string()),
         active_device: cfg.device.clone(),
         active_hw_encoder: cfg.hw_encoder.clone(),
@@ -8517,7 +8543,10 @@ pub async fn transcode_pump(
     // BUG-851：是否把产物写成正式代理（`.part` → rename）。此前由 `start_secs.is_none()`
     // 隐式推导，导致「锚点流」是唯一的 live-only 形态；播放为了不等烘焙而起的
     // live-only 流同样 `start_secs = None`，会去抢同一个 `.part` ⇒ 必须显式区分。
-    persist: bool,
+    //
+    // `mut`：拿不到后台槽时前台会**降级为 live-only**（见下方闸门），降级必须让
+    // 本函数内所有 `persist` 判断同步为假（不写 `.part`、不做 rename）。
+    mut persist: bool,
     cfg: FfmpegConfig,
     // 代理缓存磁盘预算（BUG-579 ELT-T05：原为 env 专供，现随设置链快照注入）。
     proxy_max_bytes: u64,
@@ -8529,10 +8558,35 @@ pub async fn transcode_pump(
     // BUG-780：所有 ffmpeg 派发（含锚点直播流 persist=false）都必须过并发闸门，
     // 且**前台直播流与后台预烤分池**（见 `live_slots` / `transcode_slots` 的文档）。
     // permit 活到函数结束，任何 return/drop 都归还；放在 create_dir_all / spawn 之前。
-    let _transcode_permit = if persist {
-        transcode_slots().acquire().await.ok()
-    } else {
+    //
+    // BUG-851（第二段）：**前台播放绝不排队等后台烘焙**。
+    // `transcode_concurrency_limit()` = 核数/8 夹在 1..=2 ⇒ 本机 20 逻辑核也只有 2 槽。
+    // 后台自愈/预烤占满这 2 槽时，`acquire().await` 会**无限期挂住**：实测第三个冷条目
+    // 请求拿到 200 + `x-orig-stream: live` 响应头（41ms），随后 25 s 零字节、日志里连
+    // `ffmpeg spawned` 都没有 —— 用户侧就是「点开一集永远黑屏」，且完全不可诊断。
+    // 现在前台最多等 [`FRONT_SLOT_BUDGET`]（覆盖烘焙刚要收尾的窗口），超时改走
+    // live-only：不落盘、不占后台槽，后台那两条继续烤，烤好后下次请求自然走 `.part`。
+    let _transcode_permit: Option<tokio::sync::SemaphorePermit<'static>> = if !persist {
         live_slots().acquire().await.ok()
+    } else {
+        match tokio::time::timeout(FRONT_SLOT_BUDGET, transcode_slots().acquire()).await {
+            Ok(Ok(p)) => Some(p),
+            _ => {
+                if deliver {
+                    tracing::warn!(
+                        target: "orig_tg::transcode",
+                        "item {id}: all {} transcode slots are held by background bakes; \
+                         playing a live-only stream instead of queueing behind them (BUG-851)",
+                        transcode_concurrency_limit()
+                    );
+                    persist = false;
+                    live_slots().acquire().await.ok()
+                } else {
+                    // 后台烘焙本来就没有人在等，可以无限排队。
+                    transcode_slots().acquire().await.ok()
+                }
+            }
+        }
     };
     let mut finish = |completed: bool| {
         // BUG-288：出表交给守卫（`disarm` = 显式出表，之后 `Drop` 不再重复 remove）。
@@ -8589,6 +8643,10 @@ pub async fn transcode_pump(
             speed_hundredths,
             start_secs,
             deliver,
+            // BUG-851：落盘责任由**上层**决定（前台降级时已置 false），不能再由
+            // run_once 拿 `start_secs.is_none()` 自己推 —— 两者会打架：日志写着
+            // 「live-only」却仍在写 `.part`，与后台烘焙共写同一文件。
+            persist,
             &cfg_cur,
             proxy_max_bytes,
             &resp_tx,
@@ -8780,12 +8838,16 @@ pub async fn transcode_run_once(
     speed_hundredths: Option<u16>,
     start_secs: Option<f64>,
     deliver: bool,
+    // 是否把产物写成正式代理。**由调用方显式给定**（BUG-851）：前台因「后台槽占满」
+    // 降级时上层已置 false，若这里再用 `start_secs.is_none()` 推导，就会一边声称
+    // live-only、一边继续写 `.part`，与后台烘焙同写一个文件（截断 + 抢 rename）。
+    persist: bool,
     cfg: &FfmpegConfig,
     proxy_max_bytes: u64,
     resp_tx: &tokio::sync::mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>,
 ) -> TranscodeRunOutcome {
     let id = key.item_id;
-    let mut persist = start_secs.is_none();
+    let mut persist = persist;
     let content_key = key.content_key.clone();
     let fail_dir = part_p.parent().map(|p| p.to_path_buf());
     // BUG-847 准入闸：成品 + 在途已占满预算 ⇒ 本次**不落盘**，退化为 live-only。
@@ -8995,6 +9057,10 @@ pub async fn transcode_run_once(
 
     let mut buf = vec![0u8; 256 * 1024];
     let mut client_gone = false;
+    // BUG-864 取证仪表：spawn → 首个 stdout 块的耗时。此前只有「spawn 了」和「consumer gone」
+    // 两条日志，中间这 5–6 秒完全无痕，导致「首帧慢」只能在客户端侧猜。
+    let spawn_at = std::time::Instant::now();
+    let mut announced_first_chunk = false;
     // BUG-847：在途字节记账（RAII，任何退出路径都会扣回）+ 写入期预算检查游标。
     let mut inflight = InflightGuard::new();
     let mut written: u64 = 0;
@@ -9041,6 +9107,14 @@ pub async fn transcode_run_once(
         match read {
             Ok(0) => break,
             Ok(n) => {
+                if !announced_first_chunk {
+                    announced_first_chunk = true;
+                    tracing::info!(
+                        target: "orig_tg::transcode",
+                        "item {id}: first ffmpeg chunk {n}B after {}ms since spawn (deliver={deliver} persist={persist} start={start_secs:?})",
+                        spawn_at.elapsed().as_millis()
+                    );
+                }
                 use tokio::io::AsyncWriteExt;
                 if let Some(file) = file.as_mut() {
                     if file.write_all(&buf[..n]).await.is_err() {

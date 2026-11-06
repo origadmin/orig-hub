@@ -458,6 +458,31 @@ impl HwAccel {
             HwAccel::D3d12va => "d3d12va",
         }
     }
+
+    /// 该硬解后端所属的**厂商栈**（BUG-864）：跨栈的「解 A 厂、编 B 厂」必然要
+    /// GPU→CPU→GPU 往返，实测比纯软慢一个数量级以上，且几乎不出货。
+    pub fn vendor_stack(&self) -> &'static str {
+        match self {
+            HwAccel::Cuda => "nvidia",
+            HwAccel::Qsv => "intel",
+            HwAccel::Amf => "amd",
+            HwAccel::D3d11va | HwAccel::Dxva2 | HwAccel::D3d12va => "windows",
+            HwAccel::Vaapi => "linux",
+        }
+    }
+}
+
+/// H.264 硬件编码器所属的厂商栈（与 [`HwAccel::vendor_stack`] 同一套命名）。
+///
+/// `None` ⇒ 不是已知硬编（`libx264` 等软编不算「栈」）。
+pub fn encoder_vendor_stack(encoder: &str) -> Option<&'static str> {
+    match encoder.trim().to_lowercase().as_str() {
+        "h264_nvenc" => Some("nvidia"),
+        "h264_qsv" => Some("intel"),
+        "h264_amf" => Some("amd"),
+        "h264_mf" => Some("windows"),
+        _ => None,
+    }
 }
 
 impl fmt::Display for HwAccel {
@@ -528,6 +553,43 @@ impl FfmpegConfig {
     /// **不得让「硬解失败」表现为「放不了」**（BUG-237「未安装降级」原则在硬解上的同一形态）。
     pub fn fallback(&self) -> Self {
         FfmpegConfig::software()
+    }
+
+    /// 硬解与硬编必须属**同一厂商栈**，否则两项都关掉（BUG-864）。
+    ///
+    /// 为什么不是「关一个留一个」：本机实测（同一源、同一参数、只换配对）
+    ///
+    /// ```text
+    /// cuda 解 + qsv 编（跨栈）  首字节 4266 ms   8 s 产出 34 KB
+    /// soft 解 + libx264（全软）  首字节  203 ms   8 s 产出 4.58 MB
+    /// cuda 解 + libx264          首字节  378 ms   8 s 产出 4.58 MB
+    /// soft 解 + qsv 编           首字节 1413 ms   8 s 产出 5.09 MB
+    /// qsv  解 + qsv 编           首字节 >8000 ms  产出 0（filter 格式转换失败）
+    /// ```
+    ///
+    /// 跨栈时帧在 A 厂商设备上，B 厂商编码器拿不到该 surface ⇒ 只能 GPU→CPU 下载再上传，
+    /// 代价比纯软高一到两个数量级，且**产出几乎为零**（不是「慢」而是「不出货」）。
+    /// 所以跨栈不是调优问题，是配置错误：整体回落软件栈。
+    ///
+    /// 返回被丢弃的原因（写进 `probe_errors`，`/api/tools` 直出）；同栈或只有一项时为 `None`。
+    pub fn reconcile_vendor_stack(&mut self) -> Option<String> {
+        let hwaccel = self.hwaccel?;
+        let encoder = self.hw_encoder.clone()?;
+        let dec_stack = hwaccel.vendor_stack();
+        let enc_stack = encoder_vendor_stack(&encoder)?;
+        if dec_stack == enc_stack {
+            return None;
+        }
+        let reason = format!(
+            "硬解 {}（{dec_stack}）与硬编 {encoder}（{enc_stack}）跨厂商栈，帧需 GPU 下载再上传 \
+             ⇒ 实测首帧 4266 ms / 8 s 仅 34 KB（软解软编 203 ms / 4.58 MB）；已整体回落软件栈",
+            hwaccel.as_str()
+        );
+        self.hwaccel = None;
+        self.device = None;
+        self.hw_encode = false;
+        self.hw_encoder = None;
+        Some(reason)
     }
 
     /// 是否为软解软编。
@@ -893,6 +955,75 @@ fn first_useful_line(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-864：跨厂商栈（cuda 解 + qsv 编）必须**两项都关**。
+    ///
+    /// 牙：装回未校验的旧实现（只有 hwaccel/hw_encode 两个独立分支），本测试必败 ——
+    /// `reconcile_vendor_stack` 返回 None、配置仍是 cuda+qsv，而那正是实测
+    /// 「首帧 4266 ms / 8 s 只出 34 KB」的组合。
+    #[test]
+    fn bug864_cross_vendor_hwaccel_and_encoder_are_both_dropped() {
+        let mut cfg = FfmpegConfig {
+            hwaccel: Some(HwAccel::Cuda),
+            device: Some("0".to_string()),
+            hw_encode: true,
+            hw_encoder: Some("h264_qsv".to_string()),
+        };
+        let reason = cfg.reconcile_vendor_stack().expect("跨栈必须被判为不可用");
+        assert_eq!(cfg, FfmpegConfig::software(), "跨栈必须整体回落软件栈");
+        assert!(
+            reason.contains("cuda") && reason.contains("h264_qsv"),
+            "原因必须点名两侧，否则 /api/tools 上看不出为什么关了：{reason}"
+        );
+        assert!(
+            reason.contains("nvidia") && reason.contains("intel"),
+            "原因必须写明两个厂商栈：{reason}"
+        );
+    }
+
+    /// 同栈组合必须**原样保留**（不能顺手把可用的硬编也关掉）。
+    #[test]
+    fn bug864_same_stack_pairings_are_kept() {
+        let nvidia = FfmpegConfig {
+            hwaccel: Some(HwAccel::Cuda),
+            device: Some("0".to_string()),
+            hw_encode: true,
+            hw_encoder: Some("h264_nvenc".to_string()),
+        };
+        let intel = FfmpegConfig {
+            hwaccel: Some(HwAccel::Qsv),
+            device: None,
+            hw_encode: true,
+            hw_encoder: Some("h264_qsv".to_string()),
+        };
+        for mut cfg in [nvidia, intel] {
+            let before = cfg.clone();
+            assert_eq!(cfg.reconcile_vendor_stack(), None, "同栈不该被关：{before:?}");
+            assert_eq!(cfg, before, "同栈必须逐字保留");
+        }
+    }
+
+    /// 只有一侧启用时不做任何裁决（硬解单独用、或软解+硬编，都合法）。
+    #[test]
+    fn bug864_single_sided_config_is_untouched() {
+        let decode_only = FfmpegConfig {
+            hwaccel: Some(HwAccel::Cuda),
+            device: None,
+            hw_encode: false,
+            hw_encoder: None,
+        };
+        let encode_only = FfmpegConfig {
+            hwaccel: None,
+            device: None,
+            hw_encode: true,
+            hw_encoder: Some("h264_qsv".to_string()),
+        };
+        for mut cfg in [decode_only, encode_only] {
+            let before = cfg.clone();
+            assert_eq!(cfg.reconcile_vendor_stack(), None);
+            assert_eq!(cfg, before);
+        }
+    }
 
     /// 本机 `ffmpeg -hwaccels` 的真实输出形态（含版本 banner，证明 banner 被跳过）。
     const REAL_HWACCELS: &str = "\
