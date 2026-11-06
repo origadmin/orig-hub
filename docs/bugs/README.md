@@ -17,7 +17,7 @@
 |---|---|---|---|
 | BUG-051 | BUG-051 三模块边界失守：展示/缓存/媒体库互相侵入（设计已定稿，P0–P4 实施） | partial | engine+shell |
 | BUG-060 | 图片（分集）没有归属建模，剧集图册只能在一条平铺行里浏览 | fixed | engine+shell |
-| BUG-085 | TG 全量缓存任务端点被轮询时读 SQLite，且每次多算一条无用 count | partial | engine |
+| BUG-085 | TG 全量缓存任务端点被轮询时读 SQLite，且每次多算一条无用 count | fixed | engine |
 | BUG-095 | TG 开关无状态建模（不可用/关闭/开启/连接异常）+ 代理恢复后无重试或重启插件机制 | partial | engine+shell |
 | BUG-098 | TG 入库流水线 → 媒体库端到端流程：媒体库无资产生命周期状态，来源不可跳转、清理不可分层 | open | engine+shell |
 | BUG-099 | TG 消息流内容 `#标签` 不高亮、不支持频道内筛选 | open | engine+shell |

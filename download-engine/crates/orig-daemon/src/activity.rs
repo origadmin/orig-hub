@@ -711,13 +711,15 @@ async fn download_views(st: &AppState) -> Vec<TaskView> {
 
 /// TG 缓存侧：HTTP 读 orig-tg 的全量任务端点；任何失败都降级为 `Err(reason)`。
 ///
-/// **已知豁免（不是疏忽，勿当成 bug 修掉）**：该端点每次调用会读两次 SQLite
-/// （`list_cache_tasks` + `count_cache_tasks`，见 `orig-tg/src/routes.rs`），
-/// 与 AGENTS.md §5「被轮询的读端点不许碰 DB」相悖。之所以仍用它，是因为 TG 侧的内存
-/// 快照端点契约是「只返回一条」（单飞），而本视图的 `is_in_transit` 需要含
-/// failed/interrupted 的**全量**，一条不够。
-/// 缓解：5s 而非 1s、仅 `tg_enabled` 时才调、前端无活即停、`no_proxy` + 短超时。
-/// 正解是让 TG 补一个内存快照版全量端点，见 **BUG-085**（follow-up）。
+/// 读路径**零 SQLite**：orig-tg 的 `/api/tg/cache/tasks/all` 由 `all_cache_tasks_payload`
+/// 驱动，三类数据（任务 / 标题来源 / 清单摘要）全部来自 `AppState` 的内存快照
+/// （`cache_tasks_snapshot` / `cache_task_titles_snapshot` / `cache_task_summaries_snapshot`），
+/// 与 AGENTS.md §5「被轮询的读端点不许碰 DB」一致。该快照由唯一写者在每次 DB 变更后
+/// 经 `refresh_cache_tasks` 重建，读方 clone `Arc` 即返回。
+/// 这版内存快照全量端点即 **BUG-085** 选项 (a) 的正解；其读库行为已被
+/// `all_cache_tasks_payload_reads_snapshot_not_store_bug375` 反向证伪（故意不刷新快照时
+/// 返回 0 条，证明不走库）。
+/// 缓解仍保留：5s 而非 1s、仅 `tg_enabled` 时才调、前端无活即停、`no_proxy` + 短超时。
 async fn fetch_cache_views(st: &AppState) -> Result<Vec<TaskView>, String> {
     // 端口取**运行时实际值**（BUG-318）：orig-tg 绑不上起点（保留区/被占）时 daemon 会
     // 顺延重选并落进 `st.tg_port`（`/api/config` 的 `tg_port` 读它，前端也以它校准 base）。
