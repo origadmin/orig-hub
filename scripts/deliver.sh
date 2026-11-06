@@ -21,25 +21,25 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 
-echo "== [1/4] shell 前端构建（tsc + vite）"
+echo "== [1/5] shell 前端构建（tsc + vite）"
 (cd tauri-shell && npm run build)
 
 if [[ "${1:-}" == "--engine" ]]; then
-  echo "== [2/4] 引擎 release 重建（停栈 → build → sync）"
+  echo "== [2/5] 引擎 release 重建（停栈 → build → sync）"
   python scripts/dev_services.py --stop || true
   # 沙箱 TEMP 被重定向时须由调用方 export 真实 TEMP（坑见 AGENTS §1），脚本不写死机器路径。
   (cd download-engine && cargo build --release -p orig-daemon -p orig-tg)
   bash scripts/sync-sidecars.sh
   python scripts/dev_services.py --start || true
 else
-  echo "== [2/4] 引擎交付跳过（加 --engine 重建引擎）"
+  echo "== [2/5] 引擎交付跳过（加 --engine 重建引擎）"
   bash scripts/sync-sidecars.sh --check || true
 fi
 
-echo "== [3/4] tauri 打壳（内嵌 dist）"
+echo "== [3/5] tauri 打壳（内嵌 dist）"
 (cd tauri-shell && npm run tauri:build)
 
-echo "== [4/4] 产物落 bin/"
+echo "== [4/5] 产物落 bin/"
 SRC_EXE="tauri-shell/src-tauri/target/release/orig-hub.exe"
 [[ -f "$SRC_EXE" ]] && cp -f "$SRC_EXE" bin/orig-hub.exe
 # 独立引擎二进制：dev 栈（dev_services.py）与直接引擎部署都从 bin/ 取，必须同步刷新，
@@ -53,6 +53,11 @@ for f in tauri-shell/src-tauri/target/release/bundle/nsis/*.exe \
   [[ -f "$f" ]] && cp -f "$f" bin/
 done
 ls -la bin/*.exe bin/*.msi 2>/dev/null || true
+
+echo "== [5/5] bin/ 过期副本清理（每 exe 留 1 份 retired 可回退）"
+# 不清理则每次替换都新增一份 retired：2026-11-07 一天内 bin/ 从 65MB 涨到 954MB（46 份）。
+# 清理失败不阻断交付（详情见输出），但必须打印出来，不许静默。
+python scripts/bin-update.py prune --apply || echo "  warn: bin prune 失败，请手工核对 bin/ 体积"
 
 echo "== 交付守门"
 python scripts/check-delivery.py

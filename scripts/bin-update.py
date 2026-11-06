@@ -14,6 +14,8 @@
   watch       同意路径的可选自动化：用户自行启动，检测到目标 PID 退出后自动 apply。
   cancel      取消路径：删 pending + 状态文件，原 exe 与运行态完全不变。
   probe       纯只读占用探查（AI 允许的探查范畴）。
+  prune       清理 bin/ 过期副本（每 exe 留 1 份 retired；历史 locked-by/obsolete/.A 全删）。
+              默认 dry-run，`--apply` 才删。`apply` 成功后与 `deliver.sh` 都会自带这一步。
   self-test   反向证伪；含「必中反例」证明探测器真的能命中，不是没报错就算干净。
 
 用法：`python scripts/bin-update.py <动作> --target orig-tg.exe`（动作是位置参数，无 `--` 前缀）。
@@ -44,6 +46,13 @@ STATE = Path(tempfile.gettempdir()) / (
 SHOTS = ROOT / "verify_shots"
 
 PENDING_SUFFIX = ".pending"
+# 每个 exe 保留几个 `.retired-<ts>` 备份。留 1 个 = 可回退到上一版；
+# 之前无上界，一天之内 bin/ 从 65MB 涨到 954MB（46 份退役 exe），
+# 「提供 bin」时必带一次清理，否则磁盘被历史副本吃掉。
+KEEP_RETIRED = 1
+# 历史残留（2026-11-04 手工改名 / 旧 sync 机制），无任何脚本引用，见 sync-sidecars.sh:107 注释。
+STALE_MARKERS = (".exe.locked-by-", ".exe.obsolete-")
+STALE_SUFFIXES = (".exe.A",)
 
 
 class Fail(Exception):
@@ -224,6 +233,51 @@ def prepare(target_name: str, source: Path) -> dict:
     }
 
 
+def prune(apply_changes: bool = False, keep: int = KEEP_RETIRED) -> dict:
+    """清理 bin/ 的过期副本：每个 exe 只留最近 `keep` 份 `.retired-<ts>`，历史残留全删。
+
+    只碰 **bin/ 第一层的普通文件**，不递归、不碰 `.pending`（待替换产物）、不碰目录
+    （`thumb-cache/`、安装包、`download-engine.toml` 都不受影响）。
+    默认 dry-run；`apply()` 成功后自动以 apply 模式跑一次，`deliver.sh` 也显式调一次。
+    """
+    if not BIN.is_dir():
+        return {"state": "SKIPPED", "reason": "no bin/"}
+    groups: dict[str, list[Path]] = {}
+    stale: list[Path] = []
+    for p in sorted(BIN.iterdir()):
+        if not p.is_file():
+            continue
+        n = p.name
+        if ".retired-" in n:
+            groups.setdefault(n.split(".retired-", 1)[0], []).append(p)
+        elif (any(m in n for m in STALE_MARKERS)
+              or any(n.endswith(s) for s in STALE_SUFFIXES)):
+            stale.append(p)
+    keep_list: list[Path] = []
+    doomed: list[Path] = list(stale)
+    for paths in groups.values():
+        paths.sort(key=lambda p: p.name.rsplit(".retired-", 1)[1], reverse=True)
+        keep_list.extend(paths[:keep])
+        doomed.extend(paths[keep:])
+    freed = sum(p.stat().st_size for p in doomed)
+    report = {
+        "state": "PRUNED" if apply_changes else "DRY-RUN",
+        "kept_retired": [p.name for p in keep_list],
+        "removed": [p.name for p in doomed],
+        "removed_count": len(doomed),
+        "freed_mb": round(freed / 1048576, 1),
+        "skipped": [],
+    }
+    if apply_changes:
+        for p in doomed:
+            try:
+                p.unlink()
+            except OSError as e:                       # 占用中不阻断交付，如实列出
+                report["skipped"].append(f"{p.name}: {e}")
+        report["removed_count"] -= len(report["skipped"])
+    return report
+
+
 def apply(target_name: str) -> dict:
     st = load_state(target_name)
     target = BIN / target_name
@@ -253,9 +307,11 @@ def apply(target_name: str) -> dict:
     st.update({"state": "APPLIED", "applied_at": now(), "retired": str(retired) if retired else None,
                "target_sha256_after": sha(target)})
     save_state(st, target_name)
+    pruned = prune(apply_changes=True)        # 替换成功后才清旧账（失败路径不删任何备份）
     return {"state": "APPLIED", "target": str(target), "sha256": sha(target),
             "retired": str(retired) if retired else None,
             "matches_source": sha(target) == st.get("source_sha256"),
+            "pruned": pruned,
             "running_processes_killed": 0}
 
 
@@ -370,6 +426,36 @@ def self_test() -> int:
         except Fail as e:
             rec("T4-apply-without-pending-fails", "no staged pending" in str(e), str(e))
 
+        # T8 过期副本清理：每个 exe 只留最近 keep 份 retired，历史标记文件全删，
+        # dry-run 一个字节都不动。造 3 份 retired + 旧残留，验的是「真的删」而不是「没报错」。
+        # 先清掉 T3 留下的 retired，否则「最近一份」会被它占住（时间戳是真实当下）。
+        for p in list(BIN.iterdir()):
+            if ".retired-" in p.name:
+                p.unlink()
+        for i, ts in enumerate(("20260101000000", "20260102000000", "20260103000000")):
+            (BIN / f"orig-tg.exe.retired-{ts}").write_bytes(b"x" * (10 + i))
+        (BIN / "orig-tg.exe.locked-by-4242").write_bytes(b"y")
+        (BIN / "orig-tg.exe.A").write_bytes(b"z")
+        before_names = {p.name for p in BIN.iterdir()}
+        dry = prune(apply_changes=False)
+        rec("T8a-prune-dry-run-touches-nothing",
+            dry["removed_count"] == 4 and {p.name for p in BIN.iterdir()} == before_names,
+            f"listed={dry['removed_count']} (expect 4: 2 old retired + locked-by + .A) "
+            f"untouched={ {p.name for p in BIN.iterdir()} == before_names }")
+        wet = prune(apply_changes=True)
+        left = sorted(p.name for p in BIN.iterdir() if ".retired-" in p.name)
+        rec("T8b-prune-keeps-newest-only",
+            len(left) == 1 and left[0] == "orig-tg.exe.retired-20260103000000"
+            and not (BIN / "orig-tg.exe.locked-by-4242").exists()
+            and not (BIN / "orig-tg.exe.A").exists(),
+            f"left={left} removed={wet['removed_count']} freed={wet['freed_mb']}MB")
+        # 反向变异：keep 参数若被忽略成「恒删」或「恒不删」，下面两条必有一败。
+        n_before = len([p for p in BIN.iterdir() if ".retired-" in p.name])
+        noop = prune(apply_changes=True, keep=99)
+        n_after = len([p for p in BIN.iterdir() if ".retired-" in p.name])
+        rec("T8c-prune-keep-param-is-live", noop["removed_count"] == 0 and n_after == n_before,
+            f"keep=99 removed={noop['removed_count']} retired {n_before}->{n_after}")
+
         # T5 占用时 apply 必须拒绝且不改文件（模拟 holders 命中）
         prepare("orig-tg.exe", source)
         before = target.read_bytes()
@@ -452,12 +538,17 @@ def self_test() -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="dev/bin update: remind first, agree/cancel diverge")
-    ap.add_argument("action", choices=("probe", "prepare", "apply", "cancel", "watch", "self-test"))
+    ap.add_argument("action", choices=("probe", "prepare", "apply", "cancel", "watch",
+                                       "prune", "self-test"))
     ap.add_argument("--target", default="orig-tg.exe", choices=TARGETS)
     ap.add_argument("--source", default=str(DEFAULT_SOURCE))
     ap.add_argument("--pid", type=int)
     ap.add_argument("--timeout", type=float, default=1800.0)
     ap.add_argument("--interval", type=float, default=2.0)
+    ap.add_argument("--apply", action="store_true",
+                    help="prune：真删（默认 dry-run，只列清单）")
+    ap.add_argument("--keep", type=int, default=KEEP_RETIRED,
+                    help=f"prune：每个 exe 保留几份 .retired 备份（默认 {KEEP_RETIRED}）")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
     try:
@@ -473,6 +564,8 @@ def main() -> int:
             if a.pid is None:
                 raise Fail("--watch requires --pid <占用中的进程号>")
             out = watch(a.pid, a.target, a.timeout, a.interval)
+        elif a.action == "prune":
+            out = prune(apply_changes=a.apply, keep=a.keep)
         else:
             return self_test()
     except Fail as e:
