@@ -39,6 +39,28 @@ pub mod unavailable;
 
 use thiserror::Error;
 
+/// 两个宿主（`orig-daemon` / `orig-tg`）的 CORS 方法白名单 —— **全局只此一份**。
+///
+/// 缺 `PATCH` 的后果不是「保存不生效」而是**前端报服务不可达**：浏览器对
+/// `PATCH /api/media/episodes/:id`（JSON 体 ⇒ 必然预检）发出的 `OPTIONS` 预检
+/// 拿不到 `Access-Control-Allow-Methods: ...PATCH...`，判定预检失败，
+/// `fetch` 抛 `TypeError: Failed to fetch`；前端 `fetchWithNetRetry` 退避 6.2s 耗尽后
+/// 报「资料库服务不可达（Failed to fetch）」，而服务端日志里**一条请求都没有**
+/// ——请求根本没离开浏览器。BUG-869 就是这条：BUG-805 把媒体库从 orig-tg 迁到
+/// orig-daemon 时，daemon 那份方法列表漏了 PATCH，tg 那份是补过的（注释都还在）。
+/// 现在两处都调本函数，结构上不允许再分叉。
+pub fn cors_methods() -> [axum::http::Method; 6] {
+    use axum::http::Method;
+    [
+        Method::GET,
+        Method::POST,
+        Method::PUT,
+        Method::PATCH,
+        Method::DELETE,
+        Method::OPTIONS,
+    ]
+}
+
 #[derive(Debug, Error)]
 pub enum MediaError {
     #[error("media store io error at {path}: {source}")]

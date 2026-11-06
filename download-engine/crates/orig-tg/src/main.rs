@@ -539,15 +539,9 @@ async fn main() {
         tower_http::cors::CorsLayer::new()
             .allow_origin(origins)
             // 媒体资料库用到 PATCH（改标题/封面/剧集元数据）与 PUT（重设标签集合）；
-            // 缺任一项会让浏览器的 CORS 预检失败，前端表现为「保存静默不生效」。
-            .allow_methods([
-                axum::http::Method::GET,
-                axum::http::Method::POST,
-                axum::http::Method::PUT,
-                axum::http::Method::PATCH,
-                axum::http::Method::DELETE,
-                axum::http::Method::OPTIONS,
-            ])
+            // 缺任一项会让浏览器的 CORS 预检失败。方法列表与 daemon 共用
+            // `orig_media::cors_methods()`（BUG-869：两处各写一份必然分叉）。
+            .allow_methods(orig_media::cors_methods())
             .allow_headers([
                 axum::http::header::HeaderName::from_static("content-type"),
                 axum::http::header::HeaderName::from_static("authorization"),

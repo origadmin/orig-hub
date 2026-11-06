@@ -141,14 +141,10 @@ fn is_non_loopback(host: &str) -> bool {
 /// `ORIG_CORS_ORIGINS` 显式放行管理端源。始终放行 `content-type` 与 `authorization`。
 fn build_cors(cfg: &Config) -> tower_http::cors::CorsLayer {
     use axum::http::{HeaderValue, Method};
+    // 方法白名单只从 `orig_media::cors_methods()` 取 —— 本处此前手写列表漏了 PATCH，
+    // 浏览器预检被拒 ⇒ 前端把 PATCH 报成「服务不可达」（BUG-869）。不要再抄一份。
     let base = tower_http::cors::CorsLayer::new()
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
+        .allow_methods(orig_media::cors_methods())
         .allow_headers([
             axum::http::header::HeaderName::from_static("content-type"),
             axum::http::header::HeaderName::from_static("authorization"),
