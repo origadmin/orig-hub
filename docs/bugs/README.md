@@ -20,7 +20,7 @@
 | BUG-085 | TG 全量缓存任务端点被轮询时读 SQLite，且每次多算一条无用 count | fixed | engine |
 | BUG-095 | TG 开关无状态建模（不可用/关闭/开启/连接异常）+ 代理恢复后无重试或重启插件机制 | partial | engine+shell |
 | BUG-098 | TG 入库流水线 → 媒体库端到端流程：媒体库无资产生命周期状态，来源不可跳转、清理不可分层 | open | engine+shell |
-| BUG-099 | TG 消息流内容 `#标签` 不高亮、不支持频道内筛选 | partial | engine+shell |
+| BUG-099 | TG 消息流内容 `#标签` 不高亮、不支持频道内筛选 | fixed | engine+shell |
 | BUG-101 | 监控列表折叠控件不可辨识且与标题耦合 + 「立即同步」按钮语义冗余 | open | engine+shell |
 | BUG-102 | 增量同步有三个并发触发源而 `sync_once` 全程无单飞（RPC 预算叠加） | open | engine+shell |
 | BUG-113 | 单集多视频**缺「质量」与「主版本」语义** —— 多源结构其实**已经存在**（`media_episode_source`，BUG-039），attach / switch-primary / detach 三个 API 与前端同名函数都在。真正的缺口四条：无质量字段（只有 `size/width/height`，无码率、无 `quality`）；主源仍是**隐式**的 `media_episode.item_id`（无 `is_primary` 列）；备用源按 `created_at ASC` 排序 → **先来的是主**，与质量无关；UI 只有一个「N 源」按钮**盲目把 `sources[0]` 提为主**（`SeriesDetail.tsx:692-709`），用户看不到质量差异也无从选择。**更正**：评审文档 `media-tg-review-2026-09-22.md` 第 20/67-69/204-209 行断言「单集多视频在数据模型上不可能」**是错的** —— 只看了 `episode.item_id` 是 1:1，忽略了已存在的 `media_episode_source`。改造须守住：BUG-044 触发器（备用源只收 video）、`item_id` 全表 UNIQUE、建表批只许新旧库共有列（BUG-032） | fixed | engine+shell |
