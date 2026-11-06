@@ -318,6 +318,7 @@
 | _diag_bug656_anchor.cjs | playback（诊断：换集 wire 抓包——probe/锚定/?bake 请求全记录，BUG-658 取证；夹具已迁 skipSegments head gap） | S2 |
 | verify_bug753_skip_editor.cjs | episode+skip（BUG-753/747 界面验收：集编辑面板跳过区间编辑器存在/多来源切换器/标尺或时长未知回退/整理对话框新增重排区块；CDP 截图落 verify_shots/bug753） | S2 |
 | accept_skip_editor_persist_bug778.cjs | episode+skip（BUG-778 回归：编辑器「输入/拖拽不持久」clobber 反向证伪——键入 "30" 持久化不回弹/C4 读数 0:30/拖拽 25% 值变 63s；CDP 真实栈 + data-testid，落 verify_shots/bug778） | S2 |
+| verify_bug791_play_interval_semantics.cjs | episode+skip（BUG-791 拍板 B 验收：编辑器语义 = **播放区间**——C1 默认一行全段全播+绿带覆盖整轨+预览首行「将播放」；C2 起点改 90 ⇒ 将播放 1:30–结尾 / 将跳过 0:00–1:30（旧语义方向相反必红）；C3 保存 roundtrip；C4 还原全播 ⇒ 将跳过 `—`；测完还原区间不污染库数据；落 verify_shots/bug791） | S2 |
 | accept_player_no_text_select_bug779.cjs | player（BUG-779：播放窗口文本可选中 → 根容器 select-none；CDP 真实栈断言 media-viewer/viewer-title 计算 userSelect=none + 程序化 selectAllChildren 返回空；落 verify_shots/bug779） | S2 |
 | accept_split_to_exact_episode_bug771.cjs | series+split（BUG-771 切片 C 界面验收：拆分对话框「拆到已有剧集（指定集）」开关 / 目标剧集 select + 集号 input / 文案含「指定集」且**不含**「起点」/ 集号输入 3 原样保留不累加；CDP 真实栈 + data-testid，落 verify_shots/bug771） | S2 |
 | verify_bug754_transcode_plugin.cjs | plugins（格式转换插件 BUG-754/755：侧栏分组改名「插件」/ffmpeg 检查卡（版本+路径+缺失阻断）/预设→命令预览真绑定（含两预设反向证伪）/素材选择器勾选/引擎端到端转码→done+新条目+夹具自清并删字节） | S2 |

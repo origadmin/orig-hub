@@ -8,41 +8,84 @@ import { fmtDuration } from '../../lib/tgmedia'
 import { HintBubble } from './HintBubble'
 import { SkipSegmentEditor, parseTimecode } from './SkipSegmentEditor'
 
-/** 不播区间 → 编辑框文本行（空列表 = 一行「0 → 片尾」，让用户有可编辑的落点）。 */
-function skipRows(segs: { start: number; end: number }[]): { start: string; end: string }[] {
-  const list = segs.length ? segs : [{ start: 0, end: Infinity }]
-  return list.map((g) => ({
-    start: g.start > 0 ? String(g.start) : '',
-    end: Number.isFinite(g.end) && g.end < 9_999_999 ? String(g.end) : '',
-  }))
-}
-
 /** 「到片尾」的哨兵秒数（后端按该来源真实 duration 钳制）。 */
 const TO_END = 9_999_999
 
 /**
- * 编辑框文本行 → 数字 gaps。`null` = 有非法输入（调用方拦下并提示）。
- * 空行忽略；空终点 = 到片尾；`end <= start` 视为非法（整段被裁光 = 播放器一进去就到终点）。
+ * BUG-791（2026-11-07 用户拍板选 B）：编辑器语义 = **播放区间**，不是跳过区间。
+ *
+ * - 标记的段落 = **会播放**；没标记的段落 = 播放时自动跳过。
+ * - 「全选」= 全部播放（默认态，一行 `0 → 片尾`）；零行 = 整集跳过（显式危险态，不再是默认）。
+ * - **存储契约不动**：仍写 `skipSegments`（不播区间）—— 播放器 `computePlayedSegments`
+ *   取补集执行。补集是对合运算（补两次回到原值），所以加载/保存各换算一次即可，
+ *   后端表、PATCH 字段、播放器全都不改，不存在两个真源。
+ *
+ * 旧实现（`skipRows`）把「没有任何区间」渲染成一行 `0 → 片尾`，而那一行在跳过语义下
+ * 等于「整集都跳过」——「不跳过」与「跳过整集」因此在界面上不可区分，这正是用户
+ * 反复报的「全选到底是全部跳过还是全部播放」。改成播放区间后两者彻底分开：
+ * 默认一行全段 = 全播；零行 = 全跳过。
  */
-function parseSkipRows(
+
+/** 存储态（不播区间）→ 编辑态（播放区间）文本行。 */
+function playRows(
+  skipSegs: { start: number; end: number }[],
+  duration: number | null,
+): { start: string; end: string }[] {
+  const dur = duration && duration > 0 ? duration : null
+  const plays = computePlayedSegments(skipSegs, dur) // 补集：全集 − 不播
+  if (!plays.length) return [] // 整集无可播 ⇒ 显式零行
+  return plays.map((g) => ({
+    start: g.start > 0 ? String(Math.round(g.start)) : '',
+    // 到片尾 ⇒ 留空，别把真实时长写死进输入框（时长变化时它会变成错误的终点）
+    end: dur != null && g.end >= dur ? '' : Number.isFinite(g.end) ? String(Math.round(g.end)) : '',
+  }))
+}
+
+/**
+ * 编辑框文本行 → 数字播放区间。`null` = 有非法输入（调用方拦下并提示）。
+ *
+ * 与旧 `parseSkipRows` 的关键差别：**完全空行不再被忽略**。播放语义下 `'' → ''`
+ * 读作「0 → 片尾」，是一整段全播；忽略它会把默认态当成「零区间 = 整集跳过」。
+ */
+function parsePlayRows(
   rows: { start: string; end: string }[],
 ): { start: number; end: number }[] | null {
-  const gaps: { start: number; end: number }[] = []
+  const plays: { start: number; end: number }[] = []
   for (const g of rows) {
     const sRaw = g.start.trim()
     const eRaw = g.end.trim()
-    if (sRaw === '' && eRaw === '') continue // 完全空行：忽略
     const sNum = sRaw === '' ? 0 : parseTimecode(sRaw)
     const eNum = eRaw === '' ? TO_END : parseTimecode(eRaw)
     if (sNum == null || eNum == null) return null
     const s = Math.round(sNum)
     const e = Math.round(eNum)
-    if (!Number.isFinite(s) || !Number.isInteger(s) || s < 0) return null
-    if (!Number.isFinite(e) || !Number.isInteger(e) || e < 0) return null
+    if (!Number.isInteger(s) || s < 0) return null
+    if (!Number.isInteger(e) || e < 0) return null
     if (e <= s) return null
-    gaps.push({ start: s, end: e })
+    plays.push({ start: s, end: e })
   }
-  return gaps
+  return plays
+}
+
+/** 编辑态（播放区间）→ 存储态（不播区间）。补集，与 `playRows` 互逆。 */
+function playToSkip(
+  plays: { start: number; end: number }[],
+  duration: number | null,
+): { start: number; end: number }[] {
+  const dur = duration && duration > 0 ? duration : null
+  return computePlayedSegments(plays, dur).map((g) => ({
+    start: Math.round(g.start),
+    end: Number.isFinite(g.end) ? Math.round(g.end) : TO_END,
+  }))
+}
+
+/** 该来源自己的时长（区间按来源存，标尺/钳制都以它为准）。 */
+function sourceDuration(
+  ep: MediaEpisode,
+  itemId: number,
+): number | null {
+  if (itemId === ep.itemId) return ep.duration ?? null
+  return (ep.sources ?? []).find((s) => s.itemId === itemId)?.duration ?? null
 }
 
 /** BUG-814：把区间列表格式化成 `0:00–2:30，3:00–结尾` 形式，供「将跳过 / 将播放」预览。 */
@@ -50,7 +93,8 @@ function fmtSegList(segs: { start: number; end: number }[], dur: number | null):
   if (!segs.length) return '—'
   return segs
     .map((g) => {
-      const s = fmtDuration(g.start)
+      // `fmtDuration(0)` 返回空串 ⇒ 起点 0 会印成「–1:30」，读作歧义。补成 0:00。
+      const s = fmtDuration(g.start) || '0:00'
       const e = g.end === Infinity || (dur != null && g.end >= dur) ? '结尾' : fmtDuration(g.end)
       return `${s}–${e}`
     })
@@ -106,14 +150,20 @@ export function EpisodeEditPanel(props: {
   const [skipDrafts, setSkipDrafts] = useState<Record<number, SkipDraft>>(() => {
     const out: Record<number, SkipDraft> = {}
     for (const id of [ep.itemId, ...(ep.sources ?? []).map((s) => s.itemId)]) {
-      out[id] = { rows: skipRows(episodeSkipSegments(ep, id)), touched: false }
+      out[id] = {
+        rows: playRows(episodeSkipSegments(ep, id), sourceDuration(ep, id)),
+        touched: false,
+      }
     }
     return out
   })
   /** 当前正在编辑的来源（默认主条目） */
   const [skipItemId, setSkipItemId] = useState<number>(ep.itemId)
   const skipDraft: SkipDraft =
-    skipDrafts[skipItemId] ?? { rows: skipRows(episodeSkipSegments(ep, skipItemId)), touched: false }
+    skipDrafts[skipItemId] ?? {
+      rows: playRows(episodeSkipSegments(ep, skipItemId), sourceDuration(ep, skipItemId)),
+      touched: false,
+    }
   /**
    * BUG-778 根因修复：旧的 `setSkipRows`/`touchSkip` 把 `...skipDraft`（**当前渲染闭包里的旧值**）
    * 摊进 updater，而 `update()` 先 `onChange(next)` 再 `onTouch()`，React 18 事件内批量提交时
@@ -226,17 +276,20 @@ export function EpisodeEditPanel(props: {
       }
     }
     /*
-     * BUG-753：多段不播区间（**按来源**）。只处理用户真正碰过的来源；
+     * BUG-753：多段区间（**按来源**）。只处理用户真正碰过的来源；
      * 其余来源原样不动（省键 = 后端不改）。空列表 = 该来源显式清空（`null`）。
+     * BUG-791（拍板选 B）：编辑器里是**播放区间**，这里换算成存储态的**不播区间**（补集），
+     * 契约不变；`gaps` 为空 = 无跳过 ⇒ 发 `null` 清空该来源。
      */
     const touchedSources: { itemId: number; gaps: { start: number; end: number }[] | null }[] = []
     for (const [idStr, draft] of Object.entries(skipDrafts)) {
       if (!draft.touched) continue
-      const gaps = parseSkipRows(draft.rows)
-      if (gaps == null) {
+      const plays = parsePlayRows(draft.rows)
+      if (plays == null) {
         onError(t('media.series.errSkip'))
         return
       }
+      const gaps = playToSkip(plays, sourceDuration(ep, Number(idStr)))
       touchedSources.push({ itemId: Number(idStr), gaps: gaps.length ? gaps : null })
     }
     setBusy(true)
@@ -530,27 +583,30 @@ export function EpisodeEditPanel(props: {
             onChange={setSkipRows}
             onTouch={touchSkip}
           />
-          {/* BUG-814 诊断：把「你标记的跳过区间」与「实际会播放的区间」并排显示。
-              任何反转（例如标记=播放、跳过=保留）都会在这里一眼可见，便于用户当场核对。 */}
+          {/* BUG-791：把「你标记的播放区间」与「实际会被跳过」并排显示（播放在前）。
+              语义已由跳过区间翻转为播放区间，此处任何方向性错误都一眼可见。 */}
           {(() => {
-            const gaps = parseSkipRows(skipDraft.rows)
-            if (gaps == null)
+            const plays = parsePlayRows(skipDraft.rows)
+            if (plays == null)
               return (
                 <p className="text-[10px] text-danger" data-testid="episode-skip-preview">
-                  跳过区间格式有误，无法预览
+                  {t('media.skipRowInvalid', undefined, '区间格式有误，无法预览')}
                 </p>
               )
-            const played = computePlayedSegments(gaps, skipDuration)
+            const gaps = playToSkip(plays, skipDuration)
             return (
               <div
                 className="flex flex-col gap-0.5 text-[10px] text-muted"
                 data-testid="episode-skip-preview"
+                data-range-semantics="play"
               >
                 <div>
-                  将跳过：<span className="text-fg-mid">{fmtSegList(gaps, skipDuration)}</span>
+                  {t('media.skipPreviewPlay', undefined, '将播放')}：
+                  <span className="text-fg-mid">{fmtSegList(plays, skipDuration)}</span>
                 </div>
                 <div>
-                  将播放：<span className="text-fg-mid">{fmtSegList(played, skipDuration)}</span>
+                  {t('media.skipPreviewSkip', undefined, '将跳过')}：
+                  <span className="text-fg-mid">{fmtSegList(gaps, skipDuration)}</span>
                 </div>
               </div>
             )

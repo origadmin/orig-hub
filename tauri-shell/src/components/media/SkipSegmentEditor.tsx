@@ -5,7 +5,14 @@ import { fmtDuration } from '../../lib/tgmedia'
 import { cn } from '../../lib/utils'
 
 /**
- * 跳过区间编辑器（BUG-753）——**时长标尺 + 实时 mm:ss + 拖拽手柄**。
+ * 区间编辑器（BUG-753 的标尺 + BUG-791 的**播放区间语义**）。
+ *
+ * ## 语义（2026-11-07 用户拍板，不得再反转）
+ *
+ * 本组件编辑的是**播放区间**：标记的段落 = 会播放，没标记的段落 = 播放时跳过。
+ * 「全选」= 全部播放（默认一行 `0 → 片尾`）；零行 = 整集跳过（显式危险态）。
+ * 旧版把「没有任何区间」渲染成一行 `0 → 片尾`、而那是「整集都跳过」，于是
+ * 「不跳过」与「跳过整集」在界面不可区分 —— 这是用户反复报的逻辑矛盾。
  *
  * ## 为什么不是「雪碧图铺底」
  *
@@ -70,6 +77,23 @@ export function SkipSegmentEditor(props: {
     return e ?? D ?? 0
   }
 
+  /** 已标记的**播放**区间（合法项，按起点排序）——条带上画绿带的就是它。 */
+  const plays = segments
+    .map((g) => ({ start: secOf(g.start) ?? 0, end: endOf(g) }))
+    .filter((p) => p.end > p.start)
+    .sort((a, b) => a.start - b.start)
+  /** 未标记 = 播放时跳过的段落（暗红），只用于呈现，不落库。 */
+  const gaps: { start: number; end: number }[] = (() => {
+    const out: { start: number; end: number }[] = []
+    let cursor = 0
+    for (const p of plays) {
+      if (p.start > cursor) out.push({ start: cursor, end: p.start })
+      cursor = Math.max(cursor, p.end)
+    }
+    if (D && cursor < D) out.push({ start: cursor, end: D })
+    return out
+  })()
+
   const secFromClientX = (clientX: number): number => {
     const el = trackRef.current
     if (!el || !D) return 0
@@ -93,7 +117,22 @@ export function SkipSegmentEditor(props: {
   }
 
   const add = () => {
-    onChange([...segments, { start: '', end: '' }])
+    // 零行 = 整集不播。新增的第一段取「整集全播」—— 这是正确默认态（全选 = 全部播放）。
+    if (!segments.length) {
+      onChange([{ start: '', end: '' }])
+      onTouch()
+      return
+    }
+    // 已有区间时优先补**第一个空缺**（「这段也要播」是新增的主诉），没有空缺则追加一段。
+    const g = gaps[0]
+    if (g) {
+      onChange([
+        ...segments,
+        { start: String(g.start), end: D != null && g.end >= D ? '' : String(g.end) },
+      ])
+    } else {
+      onChange([...segments, { start: '', end: '' }])
+    }
     onTouch()
   }
 
@@ -195,6 +234,24 @@ export function SkipSegmentEditor(props: {
             onPointerUp={() => setDrag(null)}
             onPointerCancel={() => setDrag(null)}
           >
+            {/* 暗红底贯穿全轨 = 未标记（播放时跳过）；绿带盖在上面 = 会播放的段落。
+                配色方向与语义一致：绿 = 播，暗红 = 跳。 */}
+            <div
+              className="absolute inset-y-2 left-0 right-0 rounded bg-danger/15"
+              aria-hidden="true"
+            />
+            {plays.map((p, i) => (
+              <div
+                key={`play-${i}`}
+                className="absolute top-2 bottom-2 rounded bg-accent/35"
+                style={{
+                  left: `${(p.start / D) * 100}%`,
+                  width: `${Math.max(0, ((Math.min(p.end, D) - p.start) / D) * 100)}%`,
+                }}
+                aria-hidden="true"
+                data-testid={`episode-play-band-${i}`}
+              />
+            ))}
             {segments.map((g, i) => {
               const s = secOf(g.start) ?? 0
               const e = endOf(g)
@@ -202,11 +259,6 @@ export function SkipSegmentEditor(props: {
               const ep = (e / D) * 100
               return (
                 <div key={`seg-${i}`}>
-                  <div
-                    className="absolute top-2 bottom-2 rounded bg-danger/20"
-                    style={{ left: `${sp}%`, width: `${Math.max(0, ep - sp)}%` }}
-                    aria-hidden="true"
-                  />
                   {(['start', 'end'] as const).map((edge) => {
                     const p = edge === 'start' ? sp : ep
                     return (
@@ -259,6 +311,17 @@ export function SkipSegmentEditor(props: {
           {t('media.skipSegmentNoDuration', undefined, '时长未知，无法显示时间轴（可直接输入 秒 或 mm:ss）')}
         </p>
       )}
+
+      {/* 零行是**显式**状态（整集不播），不是默认态；默认态恒为一行「0 → 片尾」= 全播。 */}
+      {segments.length === 0 ? (
+        <p className="text-[10px] text-danger" data-testid="episode-play-empty-warning">
+          {t(
+            'media.playIntervalEmpty',
+            undefined,
+            '没有任何播放区间 —— 整集都会被跳过（要全播请点下方按钮）',
+          )}
+        </p>
+      ) : null}
 
       <Button
         variant="outline"
