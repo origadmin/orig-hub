@@ -8104,7 +8104,7 @@ fn live_concurrency_limit() -> usize {
     2
 }
 
-/// 单路 ffmpeg 允许用的线程数：**可用核数 / 4，夹在 2..=4**。
+/// 单路 ffmpeg 允许用的线程数：**可用核数 / 3，夹在 2..=6**。
 ///
 /// 不设这个值时 libx264 默认 `threads=auto`（≈ 1.5 × 核数）并叠加滤镜线程
 /// （默认 = 核数），本机实测单路 116 线程 —— 多开几路就把调度器打爆。
@@ -8112,12 +8112,28 @@ fn live_concurrency_limit() -> usize {
 ///
 /// | 配置 | RSS | 线程 |
 /// |---|---|---|
-/// | 默认（现状） | 937MB | 116 |
+/// | 默认 | 937MB | 116 |
 /// | `-threads 4 -filter_threads 1` | 451MB | 35 |
 /// | `-threads 2 -filter_threads 1` | 414MB | 33 |
 ///
-/// 取 4：转码吞吐几乎不降（veryfast 在此分辨率下 4 线程已接近并行上限收益），
-/// 内存与线程降 50%/70%。
+/// **下界必须是 6，不能是 4（BUG-853 实测，2026-11-07）**：
+/// 上一版按「4 线程已接近并行上限收益」取 4，但那句话从未测过吞吐，只测了内存/线程数。
+/// 实测同一 1080p30 源（HEVC 10.4 Mbps → H.264 veryfast/crf23，`-filter_threads 1`，
+/// 每次 15 s 片段，重复两轮数值完全一致）：
+///
+/// | `-threads` | 实时倍率 |
+/// |---|---|
+/// | 4 | **1.43x** |
+/// | 5 | 1.26x |
+/// | 6 | **2.17x** |
+/// | 8 | 2.16x |
+/// | 10 | 2.53x |
+///
+/// 4 线程的 1.43x 意味着「待缓存条目」的首播流只比 1.0x 实时快 43%：后台自愈烘焙
+/// 或第二个直播流一并起，编码立刻掉到 1.0x 以下 ⇒ 播放器缓冲永远长不起来 ⇒ 卡顿。
+/// x264 在 6 线程才跨过并行模式的分界（4/5 线程是同一档、6 起跳到另一档，见上表），
+/// 2.17x 才是能兜住抖动的余量。内存代价约 +11%（451MB → ~500MB），
+/// 并发池（后台 ≤2 + 前台 2）不变 ⇒ 最坏 4 × 6 = 24 线程，仍远低于默认值的 116。
 pub(crate) fn transcode_threads_per_job() -> usize {
     if let Some(v) = std::env::var("ORIG_TG_TRANSCODE_THREADS")
         .ok()
@@ -8126,7 +8142,7 @@ pub(crate) fn transcode_threads_per_job() -> usize {
         return v.max(1);
     }
     std::thread::available_parallelism()
-        .map(|n| (n.get() / 4).clamp(2, 4))
+        .map(|n| (n.get() / 3).clamp(2, 6))
         .unwrap_or(2)
 }
 
@@ -12213,9 +12229,21 @@ mod tests {
 
         let threads = super::transcode_threads_per_job();
         assert!(
-            (2..=4).contains(&threads),
-            "单路线程预算必须在 2..=4，实测 {threads}"
+            (2..=6).contains(&threads),
+            "单路线程预算必须在 2..=6，实测 {threads}"
         );
+        // BUG-853：**实时余量的下界**。1080p30 veryfast/crf23 实测 4 线程 1.43x、
+        // 6 线程 2.17x（x264 的并行模式分界在 6）；4 线程的余量兜不住并发抖动 ⇒
+        // 「待缓存条目依然卡顿」。本机（≥18 逻辑核）必须拿到 6，退成 4 即必 FAIL。
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        if cores >= 18 && std::env::var("ORIG_TG_TRANSCODE_THREADS").is_err() {
+            assert!(
+                threads >= 6,
+                "BUG-853：{cores} 逻辑核的单路线程预算不得低于 6（4 线程只有 1.43x 实时），实测 {threads}"
+            );
+        }
     }
 
     /// BUG-784：单格尺寸随源宽高比 —— 竖版 5:9 落到 90×160，横版 16:9 落到 160×90，
