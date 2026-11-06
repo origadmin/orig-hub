@@ -58,6 +58,13 @@
 - **git-bug 为缺陷管理唯一事实来源（2026-11-04 起，所有 AI 必须遵守）**：见 §3.1。
 - **登记规格（标准档／轻量档）、索引行规格、门禁行为、建档要点**：
   见 `docs/rules/bug-registry.md`。索引表本身在 `docs/bugs/README.md`。
+- **生命周期（2026-11-06 用户裁定）**：`status` 回答「修没修完」（git-bug 权威），
+  `stage` 回答「凭什么这么修」（记录→分析→讨论→方案评审→**确定（仅用户）**→执行→完成→关闭；
+  旁路 回退→分析、作废）。规格见 `docs/rules/bug-lifecycle.md`，门禁 `scripts/check-bug-lifecycle.py`。
+  三条铁律：**所改必有所依**（BUG-N ↔ 裁定锚点 ↔ verify 脚本三元组）、
+  **新 BUG 必有参照**（`- 查重:` / `- 关联:` 非空）、
+  **冲突不以新为主**（同现象不新开号；结论互斥时新档标「暂定真源」、旧档 `superseded` 双向互指，
+  用户拍板前不动代码；拍板须写明被证伪的假设与证据）。
 - **`fixed` ≠ 完事（2026-10-31 用户裁定）**：`fixed` 只表示「我方认为修好了」，
   必须由用户**按编号逐条确认**才允许 `closed`。三条硬约束（门禁第 10 条强制）：
   ① 生效日后的 `fixed` 档必须有 `- 用户确认:`（默认 `pending`）；
@@ -243,6 +250,7 @@
 | 门禁 | 脚本（单一真源） | 覆盖 | 本地钩子 | CI |
 |---|---|---|---|---|
 | 缺陷登记一致性 | `python scripts/check-bugs.py` | 编号连续 / 索引↔文件双向一致 / 字段枚举 / `fixed` 须有可核证据 / 登记档位（`standard`｜`light`） | pre-push（必需） | `registry` |
+| 缺陷生命周期 | `python scripts/check-bug-lifecycle.py` | `--triage --write` 存量分诊分类账；`--check` 变更集严格校验（阶段不可跳跃 / 查重与关联非空 / 执行须有裁定锚点 / 回退须有被证伪假设 / 作废须有理由）；`--self-test` 反向证伪。存量只告警，改动档 FAIL | pre-push（必需） | `registry` |
 | 子进程无窗口 | `python scripts/verify_no_console_spawn.py` | 每个 `Command::new(` 必须走 `orig_core::proc::hidden_*_command` 或显式 `creation_flags(0x0800_0000)`；例外写 `// no-console-ok: <理由>`。防「Terminal 标签刷屏」（BUG-660 / BUG-011） | — | `registry` |
 | 登记档位规则 | `python scripts/verify_light_tier.py` | 反向证伪：轻量档缺证据、轻量档写根因、档位值非法、未知字段名**各自必须 FAIL**；合法轻量档**必须零报错** | — | `registry` |
 | 决策项可拍板性 | `python scripts/check-decisions.py` | 每条 `### D<n>.` 必须有：`请求:` / `设计锚点:`（指向真实 `docs/*.md`）/ **≥2 个实质选项** / **「不做」选项（按 `涉及:` 实质判定，非标签）** / 每选项 `涉及:`+`量化:`+`回归风险:`+`后果:`（空字段=不存在） | pre-push（必需） | `registry` |
