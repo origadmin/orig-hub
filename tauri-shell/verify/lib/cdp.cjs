@@ -544,6 +544,30 @@ class Page {
   }
 
   /**
+   * Click the element matched by a CSS selector, through a real in-page `click()`.
+   *
+   * Several acceptance scripts were written against Playwright's `page.click(selector)`
+   * and silently never ran (this lib never had it) - e.g. verify_bug_import_conflict.
+   * `el.click()` dispatches a real MouseEvent that bubbles to React's root listener,
+   * so synthetic-event handlers fire exactly as with a user click.
+   *
+   * @param {string} selector CSS selector (prefer `[data-testid="..."]`, never text regex)
+   * @param {object} options `{ settleMs }`
+   * @returns {Promise<void>}
+   */
+  async click(selector, options = {}) {
+    const hit = await this.evaluate((sel) => {
+      const el = document.querySelector(sel)
+      if (!el) return false
+      el.scrollIntoView({ block: 'center', inline: 'nearest' })
+      el.click()
+      return true
+    }, selector)
+    if (!hit) throw new Error(`CDP: click target not found: ${selector}`)
+    if (options.settleMs) await delay(options.settleMs)
+  }
+
+  /**
    * Full *rendered* HTML (post-JS), equivalent to Playwright's `content()`.
    * @returns {Promise<string>}
    */

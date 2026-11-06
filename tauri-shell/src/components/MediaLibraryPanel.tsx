@@ -968,6 +968,35 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
 )
 
   // ---------- 播放（交给全局播放器页）----------
+  /**
+   * 开发期调试钩子（**仅 dev 构建**）：把面板内的 `openSeries` 挂到 `window.__origPanel`。
+   *
+   * 验收探针必须打开**自己刚播种的**那部剧集，而系列墙分页且非创建序（实测 126 部只渲染
+   * 96 张卡片，新播种的系列不在首屏）⇒ 点卡片无法稳定命中。这里暴露的是卡片点击所执行的
+   * **同一个函数**（含 detail 加载、聚焦集、落点上报），不是旁路状态。
+   * 生产构建 `import.meta.env.DEV === false`，整段被 tree-shake（与 `__origStore` 同约定）。
+   */
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    ;(window as unknown as Record<string, unknown>).__origPanel = { openSeries }
+  }, [openSeries])
+
+  /**
+   * 跨域直达某剧集（`series:<id>`）必须**真的加载详情**。
+   *
+   * 文件域 → 剧集域切换时本面板会被重新挂载（FilesPanel / SeriesPanel 各持一个实例），
+   * 新实例 `view` 默认 `'series'`、`detail` 为 `null`；上面那个 mode effect 只 `setView('seriesDetail')`
+   * 不拉数据 ⇒ 渲染分支 `view === 'seriesDetail' && detail` 不成立，用户看到的是系列墙空态
+   * 「没有匹配的内容」。本 effect 在「mode 指向某剧集但 detail 不是它」时补一次
+   * `openSeries`（与卡片点击同一个函数），detail 到达后 effect 自然收敛，不会循环。
+   */
+  useEffect(() => {
+    if (!mode || !isSeriesMode(mode)) return
+    const sid = seriesIdOf(mode)
+    if (sid === null || detail?.id === sid) return
+    void openSeries(sid)
+  }, [mode, detail?.id, openSeries])
+
   /** 内容条目 → 播放项；带 seriesId 的条目会让播放器挂出分集列表 */
   const toViewerItems = (list: MediaItem[]): ViewerItem[] => list.map(toViewerItem)
 

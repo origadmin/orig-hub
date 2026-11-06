@@ -3825,6 +3825,7 @@ export function SeriesDetail(props: {
                               onClick={() => attachSource(cur, it)}
                               className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                               data-testid="episode-source-attach-pick"
+                              data-item-id={it.id}
                             >
                               {t('media.episode.attachSourcePick')}
                             </button>

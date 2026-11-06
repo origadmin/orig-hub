@@ -21,6 +21,9 @@
  */
 
 const cdp = require('./lib/cdp.cjs')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const APP = 'http://127.0.0.1:5180/'
 // BUG-805 / D2-B：媒体库端点注册在 orig-daemon(19786)，**不是** orig-tg(19787)。
 // 上一版写 19787 时所有 API 播种都吃 404，脚本根本没验到产品。
@@ -42,22 +45,47 @@ async function api(method, path, body) {
 }
 
 async function seedConflict() {
+  // 本地导入**必须带绝对 path**：`import_media_items` 对 source=local 且 path 缺省的行走
+  // `continue` 静默跳过（routes.rs:5064）⇒ 上一版只给 title/size/duration 时 `ids` 恒为空，
+  // 后续 PATCH /api/media/items/undefined 直接 400。size 仍按脚本体量传入（文件本身只需存在，
+  // 内容不同以保证 content hash 不同、不被 BUG-407 归并判据视为同一份）。
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orighub-conflict-'))
+  const mkFile = (name, bytes) => {
+    const p = path.join(tmpDir, name)
+    fs.writeFileSync(p, Buffer.alloc(bytes, name.length))
+    return p
+  }
   // 1) 两条视频条目（size/duration 经 import 落库；width/height/watermark 经 PATCH 补）
   const a = await api('POST', '/api/media/items', {
     items: [
-      { source: 'local', kind: 'video', title: 'Seed-Main', size: 1024 * 1024 * 220, duration: 120 },
-      { source: 'local', kind: 'video', title: 'Seed-Candidate', size: 1024 * 1024 * 85, duration: 120 },
+      { source: 'local', kind: 'video', title: 'Seed-Main', path: mkFile('seed-main.mp4', 4096), size: 1024 * 1024 * 220, duration: 120 },
+      { source: 'local', kind: 'video', title: 'Seed-Candidate', path: mkFile('seed-candidate.mp4', 2048), size: 1024 * 1024 * 85, duration: 120 },
     ],
   })
   const [idA, idB] = a.ids
+  if (!idA || !idB) {
+    throw new Error(`[seed] 导入未返回 ids（body=${JSON.stringify(a)}）—— 本地导入缺 path 会被静默跳过`)
+  }
   // 2) 主版本：1080p + 带水印；候选：720p + 无水印（制造明显可对照差异）
   await api('PATCH', `/api/media/items/${idA}`, { width: 1920, height: 1080, hasWatermark: true, contentType: 'main' })
   await api('PATCH', `/api/media/items/${idB}`, { width: 1280, height: 720, hasWatermark: false, contentType: 'main' })
-  // 3) 建系列 + 把 idA 作为某集主版本
-  const s = await api('POST', '/api/media/series', { title: `ConflictSeed-${Date.now()}`, kind: 'series' })
-  const seriesId = s.id
-  await api('POST', `/api/media/series/${seriesId}/episodes/append`, { itemIds: [idA], season: 1 })
-  return { seriesId, idA, idB }
+  // 3) 主版本所在剧集 = 导入时 BUG-304「导入即成剧」自动建的那一个。
+  //    不能再「新建系列 + append」（旧写法）：条目已被自动归入自己的单集剧集，
+  //    append 到别的剧集返回 `{"added":0}`，详情 episodes 恒空 ⇒ 详情页空态、
+  //    永远等不到 `episode-source-attach`。
+  // 候选列表 = `GET /api/media/items?kind=video&unassigned=1`；而 BUG-304「导入即成剧」
+  // 会给每条本地导入自动建一个单集剧集 ⇒ 候选根本不出现。删掉候选自己的剧集即可解除归属
+  // （`DELETE /api/media/series/:id` 只解绑、保留条目），主版本所在剧集不动。
+  const itemB = await api('GET', `/api/media/items/${idB}`)
+  if (itemB && itemB.seriesId) {
+    await api('DELETE', `/api/media/series/${itemB.seriesId}`)
+  }
+  const itemA = await api('GET', `/api/media/items/${idA}`)
+  const seriesId = itemA && itemA.seriesId
+  if (!seriesId) {
+    throw new Error(`[seed] item ${idA} 未自动归入剧集（BUG-304 自愈未生效），无法构造冲突场景`)
+  }
+  return { seriesId, idA, idB, tmpDir }
 }
 
 async function getPrimaryItemId(seriesId) {
@@ -100,6 +128,7 @@ async function cleanup(seed) {
       console.warn('[cleanup] ' + p + ' -> ' + e.message)
     }
   }
+  if (seed.tmpDir) fs.rmSync(seed.tmpDir, { recursive: true, force: true })
   // 夹具自己清干净 + 「残留=0」断言（验收铁律）。
   for (const id of [seed.idA, seed.idB]) {
     const r = await fetch(`${DAEMON}/api/media/items/${id}`)
@@ -133,8 +162,12 @@ async function main() {
     await page.goto(APP, { waitForRoot: true, settleMs: 1500 })
     await page.waitForFunction(() => !!window.__origStore, { timeout: 20000, intervalMs: 200 })
 
-    // 打开该系列详情
-    await page.evaluate((sid) => window.__origStore.getState().openSeries(sid), seed.seriesId)
+    // 打开该系列详情：系列墙分页且非创建序（实测 126 部只渲染 96 张卡片，刚播种的系列
+    // 不在首屏）⇒ 点卡片无法稳定命中。dev 构建把面板内的 `openSeries` 挂到
+    // `window.__origPanel`，暴露的就是卡片点击执行的同一个函数（含 detail 加载）。
+    // 禁用标题/文案模糊匹配（BUG-394 教训）。
+    await page.waitForFunction(() => Boolean(window.__origPanel), { timeout: 20000, intervalMs: 200 })
+    await page.evaluate(sid => window.__origPanel.openSeries(sid), seed.seriesId)
     await page.waitForFunction(
       () => !!document.querySelector('[data-testid="episode-source-attach"]'),
       { timeout: 15000, intervalMs: 200 },
@@ -152,8 +185,14 @@ async function main() {
       { timeout: 8000, intervalMs: 200 },
     )
 
-    // 点第一个候选的「挂入」→ 应触发冲突对比对话框（而非静默挂备源）
-    await page.click('[data-testid="episode-source-attach-pick"]')
+    // 点**自己播种的那一条**候选的「挂入」→ 应触发冲突对比对话框（而非静默挂备源）。
+    // 不能按顺序点第一个：候选列表最多 50 条，库里别人的条目会排在前面（实测点到 1920×1080
+    // 的另一条，断言才炸）。按 data-item-id 精确定位（禁文案模糊匹配，BUG-394 教训）。
+    await page.waitForFunction(
+      id => !!document.querySelector(`[data-testid="episode-source-attach-pick"][data-item-id="${id}"]`),
+      { timeout: 8000, intervalMs: 200, args: [seed.idB] },
+    )
+    await page.click(`[data-testid="episode-source-attach-pick"][data-item-id="${seed.idB}"]`)
     await page.waitForFunction(
       () => !!document.querySelector('[data-testid="source-compare-dialog"]'),
       { timeout: 8000, intervalMs: 200 },
