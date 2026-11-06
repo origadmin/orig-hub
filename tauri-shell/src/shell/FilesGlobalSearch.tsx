@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from 'react'
 import { useTranslation } from '../i18n'
 import { useFilesSearch } from '../store/filesSearch'
+import { ClearableInput } from '../components/ui/clearable-input'
 
 /**
  * 顶部上下文栏的文件域搜索（BUG-400）。
@@ -41,46 +42,33 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
 
   return (
     <div className="col-start-2 flex min-w-0 items-center justify-center">
-      <div
-        className="flex h-7 w-80 min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2/40 px-2"
-        data-testid="files-global-search"
-      >
-        <svg
-          className="h-3.5 w-3.5 shrink-0 text-muted"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={1.8}
-          aria-hidden="true"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="m21 21-4.3-4.3M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"
-          />
-        </svg>
-        <input
-          type="search"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={t('media.search')}
-          aria-label={t('media.search')}
-          /* testid 沿用面板工具条时代的契约，验收脚本不需追改 */
-          data-testid="media-search-input"
-          className="h-full min-w-0 flex-1 bg-transparent text-[12px] text-fg-strong outline-none placeholder:text-muted"
-        />
-        {input ? (
-          <button
-            type="button"
-            onClick={() => useFilesSearch.getState().clear()}
-            aria-label={t('media.clearFilter')}
-            data-testid="files-global-search-clear"
-            className="shrink-0 rounded px-1 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-strong"
+      <ClearableInput
+        value={input}
+        onChange={setInput}
+        onClear={() => useFilesSearch.getState().clear()}
+        placeholder={t('media.search')}
+        ariaLabel={t('media.clearFilter')}
+        testid="media-search-input"
+        clearTestid="files-global-search-clear"
+        containerClassName="flex h-7 w-80 min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2/40 px-2"
+        inputClassName="h-full text-[12px]"
+        leftAdornment={
+          <svg
+            className="h-3.5 w-3.5 shrink-0 text-muted"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            aria-hidden="true"
           >
-            x
-          </button>
-        ) : null}
-      </div>
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="m21 21-4.3-4.3M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"
+            />
+          </svg>
+        }
+      />
     </div>
   )
 })

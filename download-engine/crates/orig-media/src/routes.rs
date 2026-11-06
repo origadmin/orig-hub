@@ -2880,6 +2880,8 @@ pub async fn strengthen_registered_item(
         width: None,
         height: None,
         kind: patch_kind,
+        content_type: None,
+        has_watermark: None,
     };
     if let Err(e) = st.store.update_media_item(id, &patch).await {
         st.push_log(&format!("cache ingest strengthen #{id} failed: {e}"));
@@ -4674,6 +4676,9 @@ use crate::media::{
 #[derive(Deserialize)]
 pub struct MediaItemsQuery {
     kind: Option<String>,
+    /// ②c：内容类型过滤（空串 = 不过滤）；与 `count_media_items` 逐字同谓词。
+    #[serde(rename = "contentType")]
+    content_type: Option<String>,
     q: Option<String>,
     #[serde(rename = "tagId")]
     tag_id: Option<i64>,
@@ -4694,6 +4699,7 @@ pub async fn list_media_items(
 ) -> Result<impl IntoResponse, ApiError> {
     let query = ItemQuery {
         kind: q.kind.filter(|s| !s.is_empty()),
+        content_type: q.content_type.filter(|s| !s.is_empty()),
         q: q.q.filter(|s| !s.is_empty()),
         tag_id: q.tag_id,
         series_id: q.series_id,
@@ -4951,6 +4957,10 @@ pub struct ImportItem {
     /// 介绍（缺省时由 title/caption 切分推导 —— 见 `import_media_items`）。
     description: Option<String>,
     kind: Option<String>,
+    /// ②c：该条目的内容类型（批量导入时由前端下拉给出该批默认值）。
+    /// camelCase 手动映射 —— 本结构没有 `rename_all`，`contentType` 不会自动落到 snake_case 字段。
+    #[serde(rename = "contentType")]
+    content_type: Option<String>,
     size: Option<i64>,
     duration: Option<i64>,
 }
@@ -4960,6 +4970,18 @@ pub async fn import_media_items(
     State(st): State<Arc<AppState>>,
     Json(body): Json<ImportReq>,
 ) -> Result<impl IntoResponse, ApiError> {
+    // ②c：整批先校验枚举，非法值直接 422 —— 不允许「前几条入库成功、后几条写脏值」的
+    // 半截状态，也不静默兜底（非法状态不可表达，与 PATCH 同一份 `ITEM_CONTENT_TYPES`）。
+    for it in &body.items {
+        if let Some(ct) = it.content_type.as_deref() {
+            if !crate::media::ITEM_CONTENT_TYPES.contains(&ct) {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "contentType must be one of: main, pv, pt, omake, trailer, special, other",
+                ));
+            }
+        }
+    }
     let mut ids = Vec::new();
     for it in body.items {
         let source = it.source.clone().unwrap_or_else(|| "local".to_string());
@@ -5051,6 +5073,20 @@ pub async fn import_media_items(
                     let _ = st.store.set_item_content_hash(id, &h).await;
                 }
             }
+        }
+        // ②c：入库即落内容类型（不写则 DEFAULT 'main'）。走既有 PATCH 写路径，
+        // 其余字段由 `update_media_item` 用 existing 兜底，不会被这步覆盖。
+        if let Some(ct) = it.content_type.clone() {
+            let _ = st
+                .store
+                .update_media_item(
+                    id,
+                    &crate::media::ItemPatch {
+                        content_type: Some(ct),
+                        ..Default::default()
+                    },
+                )
+                .await;
         }
         ids.push(id);
     }
@@ -5161,6 +5197,16 @@ pub async fn patch_media_item(
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "title must not be empty",
+            ));
+        }
+    }
+    // ②c：内容类型枚举强校验（与 TS 侧 `CONTENT_TYPES` 同一份值）。非枚举值直接 422，
+    // 不让脏值进列 —— 「非法状态不可表达」（BUG-258 教训）。
+    if let Some(ct) = body.content_type.as_deref() {
+        if !crate::media::ITEM_CONTENT_TYPES.contains(&ct) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "content_type must be one of: main, pv, pt, omake, trailer, special, other",
             ));
         }
     }
@@ -14406,6 +14452,10 @@ mod tests {
             series_episode_no_end: None,
             series_episode_count: None,
             content_hash: None,
+            // ②c / BUG-845：夹具显式带三列，与 `media_item_from_row` 同口径。
+            content_type: "main".into(),
+            cache_status: "cached".into(),
+            has_watermark: false,
             bytes_presence: crate::cache::BytesPresence::Present,
         };
         // 有本地字节 → 本地。
@@ -14917,6 +14967,8 @@ mod tests {
                     width: None,
                     height: None,
                     kind: None,
+                    content_type: None,
+                    has_watermark: None,
                 },
             )
             .await

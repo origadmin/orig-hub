@@ -17,6 +17,7 @@ import {
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
 import { Input } from './ui/input'
+import { ClearableInput } from './ui/clearable-input'
 import { Switch } from './ui/switch'
 import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
@@ -3670,25 +3671,16 @@ export function TgPanel(
               >
                 {t('tg.channelSearchScope')}
               </span>
-              <div className="relative">
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t('tg.searchPlaceholder')}
-                  className="h-8 pr-7 text-xs"
-                />
-                {search ? (
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    aria-label={t('tg.globalSearchClear')}
-                    data-testid="tg-group-search-clear"
-                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1 text-[12px] text-muted hover:bg-surface-2 hover:text-fg-strong"
-                  >
-                    x
-                  </button>
-                ) : null}
-              </div>
+              <ClearableInput
+                value={search}
+                onChange={setSearch}
+                onClear={() => setSearch('')}
+                placeholder={t('tg.searchPlaceholder')}
+                ariaLabel={t('tg.globalSearchClear')}
+                clearTestid="tg-group-search-clear"
+                containerClassName="relative"
+                inputClassName="h-8 text-xs"
+              />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
               {groupChannels.length === 0 ? (

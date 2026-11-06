@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import { NativeSelect } from '../ui/select'
 import { importMediaItems, scanDirectory } from '../../api/media'
-import type { ScannedFile } from '../../api/media'
+import type { ContentType, ScannedFile } from '../../api/media'
+import { CONTENT_TYPES, contentTypeLabelKey } from '../../api/media'
 import { fmtSize } from '../../lib/mediaSources'
 import { getRecentDirs } from '../../lib/recentDirs'
 import { useTranslation } from '../../i18n'
@@ -33,6 +35,8 @@ export function ImportDialog(props: {
   const [found, setFound] = useState<ScannedFile[] | null>(null)
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
+  /** ②c：本批文件的统一内容类型（入库即落 `media_item.content_type`）。 */
+  const [contentType, setContentType] = useState<ContentType>('main')
 
   const selected = useMemo(
     () => (found ?? []).filter((f) => !excluded.has(f.path)),
@@ -69,6 +73,7 @@ export function ImportDialog(props: {
           source: 'local' as const,
           kind: f.kind,
           size: f.size,
+          contentType,
         })),
       )
       onImported(res.count)
@@ -125,6 +130,25 @@ export function ImportDialog(props: {
               {scanning ? t('media.import.scanning') : t('media.import.scan')}
             </Button>
           </div>
+          {/* ②c：入库前指定本批内容类型 —— 正片 / PV / PT / 花絮 …。
+              用统一 NativeSelect，不在本文件另配尺寸/配色（组件样式统一铁律）。 */}
+          <label className="mt-2 flex items-center gap-2">
+            <span className="shrink-0 text-[11px] text-muted">
+              {t('media.import.contentTypeHint')}
+            </span>
+            <NativeSelect
+              className="w-40"
+              triggerClassName="h-7 text-[11px]"
+              value={contentType}
+              onChange={(v) => setContentType(v as ContentType)}
+              ariaLabel={t('media.contentType.label')}
+              testId="import-content-type"
+              options={CONTENT_TYPES.map((ct) => ({
+                value: ct,
+                label: t(contentTypeLabelKey(ct)),
+              }))}
+            />
+          </label>
           {found ? (
             <p className="mt-2 text-[11px] text-muted">
               {t('media.import.foundCount', { n: found.length })}

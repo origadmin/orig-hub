@@ -15,7 +15,7 @@ import { PlaybackStatusBar } from './media/PlaybackStatusBar'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
-import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, mediaItemSpriteUrl, mediaItemStreamUrl, mediaItemUrl, probeMediaStream } from '../api/media'
+import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
 import { currentPlaybackRate } from '../hooks/usePlayerSettings'
@@ -832,33 +832,23 @@ export function MediaViewer(props: {
             />
           ) : mode === 'play' ? (
             /*
-             * BUG-783：代理未就绪时**不挂 video**。源文件 moov 在尾部、实时冷转码
-             * 又不带索引，硬挂上去只会让用户对着「0:00 / 7:15」原地转圈。这里改成
-             * 明确的「正在优化 + 完成后自动播放」，就绪后自动换成播放器。
-             *
-             * BUG-788：等待面不再是一整块纯黑 + 居中带边框的黑框卡片（用户裁定
-             * 「影响观感」）。改为**画面打底**（本集封面/抽帧，与选集行同一图源）
-             * + 轻量压暗渐变 + spinner/文字，边框与卡片一并撤除。
+             * BUG-783（2026-11-06 修订）：代理未就绪**不再阻断挂载**。
+             * 后端 `/stream` 自 BUG-229 起已从增长中的 `.part` 带索引即时回放（首秒可开播），
+             * 无需等整片 persist 烤完。故此处 `<VideoPlayer>` **恒挂载**、立即播实时/growing 流，
+             * 「等待缓存」降级为右上角**非阻塞角标**（pointer-events-none，不挡操作）；
+             * 代理落盘后自然可拖拽，不重载。原「整片烤完才放行」是 >1 分钟卡顿的根因。
+             * 后台预烤仍由上方 useEffect（`bakeMediaItem`）触发，角标只是它的进度提示。
              */
-            streamReadiness === 'preparing' ? (
-              <div
-                data-testid="viewer-stream-preparing"
-                className="absolute inset-0 flex items-center justify-center overflow-hidden"
-              >
-                <img
-                  data-testid="viewer-stream-preparing-backdrop"
-                  src={cur.poster || (cur.messageId ? mediaItemUrl(cur.messageId) : '')}
-                  alt=""
-                  className="absolute inset-0 h-full w-full object-contain"
-                />
-                {/* 只服务文字可读性：渐变压暗，不形成任何框 */}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-black/25" />
-                <div className="relative z-10 flex max-w-[80%] flex-col items-center gap-2 text-center">
-                  <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
-                  <p className="text-sm font-medium text-white/95 drop-shadow">{t('player.preparingStream')}</p>
+            <>
+              {streamReadiness === 'preparing' ? (
+                <div
+                  data-testid="viewer-stream-preparing"
+                  className="pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1.5 text-white/95 shadow"
+                >
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
+                  <p className="text-xs font-medium drop-shadow">{t('player.preparingStream')}</p>
                 </div>
-              </div>
-            ) : (
+              ) : null}
             <VideoPlayer
               key={String(cur.key)}
               src={cur.src}
@@ -918,7 +908,7 @@ export function MediaViewer(props: {
               /* Q2：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口 */
               onOpenOriginal={cur.localPath ? openOriginal : undefined}
             />
-            )
+            </>
           ) : (
             <p className="max-w-[80%] rounded-md border border-white/20 bg-white/5 px-3 py-2 text-center text-xs text-white/85">
               {t('player.unsupported')}

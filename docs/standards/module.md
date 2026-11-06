@@ -42,6 +42,10 @@ components/ui  ←  components/*  ←  domains/*  ←  shell/*
 - `api/*` **不得** import 组件；`store/*` 不得 import 组件。
 - 领域模块之间禁止循环引用；共享口径上提到 `lib/` 或 `ui/`。
 
+> **横向补充（模块 ↔ 接口调用边界）**：本 §3 是纵向分层约束。每个 UI/domain 模块只允许调
+> 用自身接口模块、共通模块例外，这一横向归属约束见
+> `docs/standards/module-interface-boundary.md`（2026-11-06 新增，入 BUG-842）。
+
 ## 4. 单一真源清单（改动必须改这一处）
 
 | 事实 | 唯一定义处 |

@@ -1,5 +1,6 @@
 import type { MediaEpisode } from '../../api/media'
 import type { TgCacheTask } from '../../types'
+import { resolveCacheStatus, cacheStatusWord } from '../../lib/cacheStatus'
 import { useTranslation } from '../../i18n'
 import { episodeCacheStatus, episodeRecacheCandidates } from '../../lib/mediaSources'
 import { hasMediaBytes } from '../../lib/tgmedia'
@@ -61,6 +62,9 @@ export type TranscodeFailInfo = {
 export type TranscodeFailMap = Record<number, TranscodeFailInfo>
 export type CacheTaskMap = Record<string, TgCacheTask | null>
 
+// ★ BUG-845：缓存状态唯一消费点在 `lib/cacheStatus.ts`（纯函数、无 React 依赖，
+// 可被 verify 脚本直接加载做反向证伪）。本文件只消费，绝不复制第二份实现 ——
+// 「同一符号既本地定义又 re-export」是 esbuild Multiple exports 的全灭类缺陷。
 export function episodePlayState(
   ep: MediaEpisode,
   transcodeFail: TranscodeFailMap,
@@ -69,23 +73,19 @@ export function episodePlayState(
   // ① 内容级失败：转码试过了、失败了 —— 这是最硬的事实，压过一切
   if (transcodeFail[ep.itemId] !== undefined) return 'error'
   const ref = episodeRecacheCandidates(ep)[0]?.ref ?? null
-  const st = episodeCacheStatus(ref ? (cacheTasks[ref] ?? null) : null)
+  const task = ref ? (cacheTasks[ref] ?? null) : null
+  const st = resolveCacheStatus(ep, task)
   // ② 正在排队/在跑：字节还没落地，先说「处理中」
-  if (st.kind === 'queued' || st.kind === 'running') return 'processing'
+  if (st === 'queued' || st === 'caching') return 'processing'
   // ③ **能直放才算「已缓存」**（★ BUG-783，用户 2026-11-04 裁定：
   //    「只有可以直接流畅播放的这才叫已缓存. 违反基础逻辑.」）。
-  //
-  //    上一版（BUG-762）把「字节在盘」直接说成「已缓存」，理由是灯只能观测字节。
-  //    但字节在 ≠ 放得动：实测源 MP4 的 `moov` 在文件**尾部**（未 faststart），
-  //    浏览器必须几乎整段下完才出第一帧 —— 界面标「已缓存」，点开却一直转圈。
-  //
-  //    现在引擎下发 `streamReady`（转码代理已落盘 = 带 +faststart 的静态文件，
-  //    实测秒开）。有字节但代理未落盘 ⇒ `preparing`「待优化」，交给播放页自动预烤；
-  //    老后端不下发该字段（undefined）时按就绪处理，不倒退既有行为。
+  //    字节在 ≠ 放得动：实测源 MP4 的 `moov` 在文件尾部（未 faststart），
+  //    浏览器必须几乎整段下完才出第一帧。有字节但代理未落盘 ⇒ `preparing`
+  //    「待优化」，交给播放页自动预烤；老后端不下发 streamReady 时按就绪处理。
   if (hasMediaBytes(ep)) return ep.streamReady === false ? 'preparing' : 'playable'
-  // ④ 无字节：这时任务记录才是唯一解释
-  if (st.kind === 'failed' || st.kind === 'interrupted' || st.kind === 'done-no-bytes') return 'error'
-  if (st.kind === 'cancelled') return 'cancelled'
+  // ④ 无字节：`cancelled` 不会自己再跑，与 `failed` 必须分开说
+  if (task?.status === 'cancelled') return 'cancelled'
+  if (st === 'failed') return 'error'
   return 'missing'
 }
 
@@ -252,13 +252,19 @@ export function EpisodePlayStateDot(props: {
       : raw
   const cached = hasMediaBytes(ep) ? '1' : '0'
   const tone = toneOf(hint.state)
-  const title = hint.detail ? `${hint.word} · ${hint.detail}` : hint.word
+  // BUG-845：四态单一字段同时给出可核锚点与可见文案（tooltip / aria-label）。
+  // 不再由本组件自己拼状态，全部经 `resolveCacheStatus()` 一处。
+  const csRef = episodeRecacheCandidates(ep)[0]?.ref ?? null
+  const cacheStatus = resolveCacheStatus(ep, csRef ? (cacheTasks[csRef] ?? null) : null)
+  const cacheWord = cacheStatusWord(cacheStatus, t)
+  const title = [hint.word, cacheWord, hint.detail].filter(Boolean).join(' · ')
   const dot = `h-2 w-2 shrink-0 rounded-full ${tone.dot}`
   const common = {
     title,
     'aria-label': title,
     'data-state': hint.state,
     'data-cached': cached,
+    'data-cache-status': cacheStatus,
   }
   const body = withLabel ? (
     <>

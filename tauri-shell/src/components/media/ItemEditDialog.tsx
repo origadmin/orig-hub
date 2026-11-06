@@ -3,8 +3,13 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
 import { patchMediaItem, setItemTags } from '../../api/media'
-import type { MediaItem, MediaTag } from '../../api/media'
-import { kindLabelKey, mediaItemUrl } from '../../api/media'
+import type { ContentType, MediaItem, MediaTag } from '../../api/media'
+import {
+  CONTENT_TYPES,
+  contentTypeLabelKey,
+  kindLabelKey,
+  mediaItemUrl,
+} from '../../api/media'
 import { TagPicker } from './TagManagerDialog'
 // 媒体库不直接碰 TG 模块：清缓存是「库」的动作，来源知识封在 mediaSources 里
 import {
@@ -47,6 +52,9 @@ export function ItemEditDialog(props: {
   const [cleanFellBack, setCleanFellBack] = useState(false)
   const [desc, setDesc] = useState(item.description ?? '')
   const [selected, setSelected] = useState<number[]>(item.tags.map((t) => t.id))
+  /** ②c：内容类型（正片/PV/PT/花絮…）与水印标记 —— 入库冲突对比维度的可编辑入口。 */
+  const [contentType, setContentType] = useState<ContentType>(item.contentType ?? 'main')
+  const [hasWatermark, setHasWatermark] = useState<boolean>(item.hasWatermark === true)
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -78,13 +86,20 @@ export function ItemEditDialog(props: {
     setTitle(item.title)
     setDesc(item.description ?? '')
     setSelected(item.tags.map((t) => t.id))
+    setContentType(item.contentType ?? 'main')
+    setHasWatermark(item.hasWatermark === true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.id, item.title, item.description, item.tags])
+  }, [item.id, item.title, item.description, item.tags, item.contentType, item.hasWatermark])
 
   const save = async () => {
     setBusy(true)
     try {
-      const patch: { title?: string; description?: string | null } = {}
+      const patch: {
+        title?: string
+        description?: string | null
+        contentType?: ContentType
+        hasWatermark?: boolean
+      } = {}
       const nextTitle = title.trim()
       if (nextTitle && nextTitle !== item.title) patch.title = nextTitle
       const prevDesc = (item.description ?? '').trim()
@@ -92,6 +107,14 @@ export function ItemEditDialog(props: {
       if (nextDesc !== prevDesc) {
         // 空 = 显式清空（后端 nullable 契约）；否则写入新值。
         patch.description = nextDesc || null
+      }
+      // ②c：只在真的改了才发 —— 老后端不下发这两个字段时，编辑其它字段不会
+      // 顺手把类型/水印覆写成默认值。
+      if (item.contentType !== undefined && contentType !== item.contentType) {
+        patch.contentType = contentType
+      }
+      if (item.hasWatermark !== undefined && hasWatermark !== (item.hasWatermark === true)) {
+        patch.hasWatermark = hasWatermark
       }
       if (Object.keys(patch).length > 0) await patchMediaItem(item.id, patch)
       await setItemTags(item.id, selected)
@@ -234,6 +257,35 @@ export function ItemEditDialog(props: {
               </span>
             )}
           </span>
+          {/* ②c：内容类型 + 水印。与入库批量下拉共用 `CONTENT_TYPES` / 同一 NativeSelect，
+              编辑态与入库态不允许出现两份不同的类型清单。 */}
+          <label className="flex items-center gap-2">
+            <span className="shrink-0 text-[11px] text-muted">
+              {t('media.contentType.label')}
+            </span>
+            <NativeSelect
+              className="min-w-0 flex-1"
+              triggerClassName="h-7 text-[11px]"
+              value={contentType}
+              onChange={(v) => setContentType(v as ContentType)}
+              ariaLabel={t('media.contentType.label')}
+              testId="item-edit-content-type"
+              options={CONTENT_TYPES.map((ct) => ({
+                value: ct,
+                label: t(contentTypeLabelKey(ct)),
+              }))}
+            />
+          </label>
+          <label className="flex items-center gap-2 text-[11px] text-fg-strong">
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5 shrink-0"
+              checked={hasWatermark}
+              onChange={(e) => setHasWatermark(e.target.checked)}
+              data-testid="item-edit-watermark"
+            />
+            {t('media.contentType.watermark')}
+          </label>
           <label className="block text-[11px] text-muted" htmlFor="item-edit-desc">
             {t('media.item.desc')}
             <span className="ml-1 text-[10px] text-muted/70">

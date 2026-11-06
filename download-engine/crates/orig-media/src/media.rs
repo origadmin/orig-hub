@@ -1542,6 +1542,50 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         )
         .await?;
     }
+    // 旧库兼容：media_item 补 content_type 列（2026-11-06 用户需求②c：入库 PV/PT/花絮/预告/特典 内容分类）。
+    //
+    // 与 source_title 同一纪律：pragma 探查 + ALTER（BUG-032 铁律）。NOT NULL + 默认值 'main'
+    // 保证存量行不报约束错；新数据由整理向导 / PATCH 写入。枚举值 = main/pv/pt/omake/trailer/special/other。
+    let probe_ct = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_item') WHERE name = 'content_type'")
+        .await?;
+    let ct_exists = probe_ct.query(()).await?.next().await?.is_some();
+    if !ct_exists {
+        conn.execute(
+            "ALTER TABLE media_item ADD COLUMN content_type TEXT NOT NULL DEFAULT 'main'",
+            (),
+        )
+        .await?;
+    }
+    // 旧库兼容：media_item 补 cache_status 列（BUG-845：缓存状态机后端一处派生）。
+    //
+    // **派生列、不长期存储真源**：真源是 `cache_task.status`（活跃队列快照）与 `file_path`（字节存在）。
+    // 本列只是「读路径一处派生后落盘」的缓存，避免每次列表都 LEFT JOIN cache_task。
+    // 写入由下面 ITEM_SELECT 的派生子查询 + 状态变更时回填。
+    // pragma 探查 + ALTER（BUG-032 铁律）。
+    let probe_cs = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_item') WHERE name = 'cache_status'")
+        .await?;
+    let cs_exists = probe_cs.query(()).await?.next().await?.is_some();
+    if !cs_exists {
+        conn.execute("ALTER TABLE media_item ADD COLUMN cache_status TEXT", ())
+            .await?;
+    }
+    // 旧库兼容：media_item 补 has_watermark 列（2026-11-06 新需求：入库冲突对比维度之一）。
+    //
+    // 0 = 未标记（默认）；1 = 带水印。ffprobe 难直接判水印，先作人工标记位 + 可选引擎启发式回填。
+    // pragma 探查 + ALTER（BUG-032 铁律）。
+    let probe_hw = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_item') WHERE name = 'has_watermark'")
+        .await?;
+    let hw_exists = probe_hw.query(()).await?.next().await?.is_some();
+    if !hw_exists {
+        conn.execute(
+            "ALTER TABLE media_item ADD COLUMN has_watermark INTEGER NOT NULL DEFAULT 0",
+            (),
+        )
+        .await?;
+    }
     // 旧库兼容：media_episode 补 description 列（SQLite 的 ADD COLUMN 不支持 IF NOT EXISTS，
     // 用 pragma_table_info 判断列是否存在，避免重复 ALTER 报错）。
     let probe = conn
@@ -2400,6 +2444,16 @@ pub struct MediaItem {
     /// 内容身份键 —— 同 hash 多源共享转码产物）。未算时序列化省略。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
+    /// 内容类型（2026-11-06 ②c）：正片/PV/PT/花絮/预告/特典/其他。
+    /// 枚举值 = main/pv/pt/omake/trailer/special/other；缺省 'main'。
+    /// 与后端强校验一致（PATCH 非枚举值 422），非法状态不可表达。
+    pub content_type: String,
+    /// 缓存状态（BUG-845 读路径一处派生）：uncached（无字节）/ cached（已落盘可本地播）。
+    /// 完整 5 态（含 queued/caching/failed 的实时任务态）由缓存写路径回填，属后续增量。
+    pub cache_status: String,
+    /// 是否带水印（2026-11-06 新需求：入库冲突对比维度之一）。0 = 未标记；1 = 带水印。
+    /// ffprobe 难直接判水印，先作人工标记位 + 可选引擎启发式回填。
+    pub has_watermark: bool,
     /// 磁盘字节真值（BUG-132）：**唯一**的「这条内容现在能不能本地播」判据。
     ///
     /// 为什么不能沿用 `file_path IS NOT NULL`：那是数据库里的**承诺**不是字节本身 ——
@@ -2686,6 +2740,18 @@ pub struct EpisodeView {
     /// 「这是哪份内容」。视频没有标题，标题属于剧集，不能拿来标识来源。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
+    /// 主版本是否带水印（2026-11-06 新需求：入库冲突对比维度之一）。0 = 未标记；1 = 带水印。
+    /// 与 `MediaItem::has_watermark` 同一列同一语义；主版本也要能回答「带不带水印」，
+    /// 否则并排对比时主版本缺这一维，用户无法判断「哪个更优」。
+    pub has_watermark: bool,
+    /// 内容类型（②c）：从主版本 `media_item.content_type` 投影，剧集详情按它分桶。
+    /// 分集只表示槽位，不复制该列；老库缺省 'main'。
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    /// 缓存状态单一真源（BUG-845）：与 `MediaItem::cache_status` 同调
+    /// `derive_cache_status()`，前端状态灯与状态栏只读本字段。
+    #[serde(rename = "cacheStatus")]
+    pub cache_status: String,
     /// 该集主条目**自己的相册批次键**（`media_item.album_group`；NULL = 无批次信息）。
     ///
     /// BUG-060 ③：前端要靠它把「同批发布的图片」认到**这个视频**头上 ——
@@ -2808,6 +2874,10 @@ pub struct SourceRef {
     /// 拿 `title` 标识来源既与剧集标题混淆、也答不出「两个源是否同一份内容」。
     /// hash 的语义真源是 BUG-420/421（内容身份，与字节存在哪解耦）。
     pub content_hash: Option<String>,
+    /// 是否带水印（2026-11-06 新需求：入库冲突对比维度之一）。0 = 未标记；1 = 带水印。
+    /// 与 `MediaItem::has_watermark` 同一列同一语义：来源行也要能回答「这个源有没有水印」，
+    /// 否则界面并排对比时主版本有、备用源缺，用户没法判断「哪个更优」。
+    pub has_watermark: bool,
     /// 库内相对路径（`media_item.file_path`；未落盘为 None）—— BUG-549。
     ///
     /// 用户 2026-10-29：「文件信息缺失，无法确认文件位置」。此前来源行只有 hash 与画质，
@@ -3431,11 +3501,20 @@ pub struct SplitReport {
     pub moved: usize,
 }
 
+/// 内容类型合法枚举（②c）—— **后端唯一真源**，与 TS `CONTENT_TYPES` 逐字对应。
+/// PATCH 强校验、导入兜底、列表过滤三处共用，禁止各处内联字面量。
+pub const ITEM_CONTENT_TYPES: [&str; 7] = [
+    "main", "pv", "pt", "omake", "trailer", "special", "other",
+];
+
 /// 列表查询条件。
 #[derive(Debug, Clone, Default)]
 pub struct ItemQuery {
     /// 媒体类型过滤：video / photo / audio / file。
     pub kind: Option<String>,
+    /// 内容类型过滤（②c）：main/pv/pt/omake/trailer/special/other。
+    /// `None` = 不过滤；`list_media_items` 与 `count_media_items` 必须逐字同谓词。
+    pub content_type: Option<String>,
     /// 标题关键词（LIKE 子串，已在外层做 % 包裹）。
     pub q: Option<String>,
     /// 标签 id 过滤。
@@ -3469,14 +3548,33 @@ pub struct ItemQuery {
 
 // ────────────────────────────── 行映射 ──────────────────────────────
 
+/// 缓存状态**唯一派生点**（BUG-845；设计 `docs/design/content-type-and-cache-status.md` §2.3）。
+///
+/// 真源是 `file_path`（字节存在）与转码代理落盘（`stream_ready`），本函数只做投影。
+/// 列表出口与剧集视图出口都必须调它，禁止第二份拼装 —— 旧实现的病症正是
+/// 「一个字段两个答案」：前端拿 `cacheTasks` 现拼 6 档，后端只认 `file_path`，
+/// 播完仍显示「待缓存」。
+///
+/// `queued` / `failed` 是 `cache_task.status` 的实时态，由写路径回填或在前端
+/// `resolveCacheStatus()` 一处合并；这里只回答**后端此刻可证的**三态。
+pub fn derive_cache_status(has_bytes: bool, stream_ready: bool) -> &'static str {
+    if has_bytes {
+        // 有源字节但 faststart 代理未落盘 = 引擎仍在预烤，归「缓存中」而非「已缓存」
+        //（BUG-783：有字节 ≠ 放得动）。
+        return if stream_ready { "cached" } else { "caching" };
+    }
+    "uncached"
+}
+
 fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
+    let file_path: Option<String> = r.get(5)?;
     Ok(MediaItem {
         id: r.get(0)?,
         source: r.get(1)?,
         ref_key: r.get(2)?,
         title: r.get(3)?,
         kind: r.get(4)?,
-        file_path: r.get(5)?,
+        file_path: file_path.clone(),
         // P2：由 `attach_bytes_presence` 统一解析填充（该函数是所有出口的必经点）。
         absolute_path: None,
         poster: r.get(6)?,
@@ -3495,6 +3593,17 @@ fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
         series_episode_no_end: r.get(18)?,
         series_episode_count: r.get(19)?,
         content_hash: r.get(20)?,
+        // ②c：内容类型（缺省由列 DEFAULT 'main' 保证非 NULL）。
+        content_type: r.get(21).unwrap_or_else(|_| "main".to_string()),
+        // 入库冲突对比维度：是否带水印（0/1 → bool）。
+        has_watermark: match r.get::<i64>(22) {
+            Ok(v) => v != 0,
+            Err(_) => false,
+        },
+        // BUG-845 读路径一处派生（最小正确集）：有字节 = cached，否则 uncached。
+        // queued/caching/failed 的实时任务态由缓存写路径回填 cache_status 列，属后续增量，
+        // 不在列表查询里 JOIN cache_task（该表无 item_id，按 chat/group 聚合）。
+        cache_status: derive_cache_status(file_path.is_some(), true).to_string(),
         // 占位值：**必须由调用方** `attach_bytes_presence()` 覆盖。
         // 这里填 `Missing` 而不是 `Unknown` —— `Unknown` 的语义是「stat 失败、别动状态」，
         // 用它当初始值会让「忘了探测」看起来像一次合法判定。填 `Missing` 则方向保守：
@@ -3556,7 +3665,9 @@ const ITEM_SELECT: &str = "
            (SELECT COUNT(*) FROM media_episode e2
              WHERE e2.series_id = (SELECT e.series_id FROM media_episode e WHERE e.item_id = i.id
                                      ORDER BY e.season, e.episode_no LIMIT 1)) AS series_episode_count,
-           i.content_hash
+           i.content_hash,
+           i.content_type,
+           i.has_watermark
       FROM media_item i";
 
 fn order_by(sort: Option<&str>) -> &'static str {
@@ -3777,6 +3888,7 @@ impl Store {
                AND (?4 IS NULL OR i.id IN (SELECT item_id FROM media_episode WHERE series_id = ?4))
                AND (?5 IS NULL OR ({ZERO_CLAIM_SQL}))
                AND (?8 IS NULL OR i.file_path IS NOT NULL)
+               AND (?9 IS NULL OR i.content_type = ?9)
              ORDER BY {}
              LIMIT ?6 OFFSET ?7",
             order_by(q.sort.as_deref())
@@ -3792,6 +3904,7 @@ impl Store {
                 limit,
                 q.offset,
                 has_bytes,
+                q.content_type.clone(),
             ])
             .await?;
         let mut out = Vec::new();
@@ -3824,7 +3937,8 @@ impl Store {
                     AND (?3 IS NULL OR i.id IN (SELECT item_id FROM media_item_tag WHERE tag_id = ?3))
                     AND (?4 IS NULL OR i.id IN (SELECT item_id FROM media_episode WHERE series_id = ?4))
                     AND (?5 IS NULL OR ({ZERO_CLAIM_SQL}))
-                    AND (?6 IS NULL OR i.file_path IS NOT NULL)"
+                    AND (?6 IS NULL OR i.file_path IS NOT NULL)
+                    AND (?7 IS NULL OR i.content_type = ?7)"
             ))
             .await?;
         let mut rows = stmt
@@ -3835,6 +3949,7 @@ impl Store {
                 q.series_id,
                 unassigned,
                 has_bytes,
+                q.content_type.clone(),
             ])
             .await?;
         match rows.next().await? {
@@ -4518,6 +4633,12 @@ impl Store {
         let width = patch.width.or(existing.width);
         let height = patch.height.or(existing.height);
         let kind = patch.kind.clone().unwrap_or(existing.kind);
+        let content_type = patch
+            .content_type
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or(existing.content_type);
+        let has_watermark = patch.has_watermark.unwrap_or(existing.has_watermark);
         self.conn
             .execute(
                 "UPDATE media_item SET title = ?1, poster = ?2, duration = ?3,
@@ -4525,9 +4646,13 @@ impl Store {
                         -- BUG-310：source_title 只认**第一个非空**的标题 —— 入库时标题为空、
                         -- 后续由 caption 补强（strengthen）时把它记为来源事实；此后用户改名
                         -- 只动 title，来源事实不再漂移（已有的非空值永不覆盖）。
-                        source_title = COALESCE(NULLIF(source_title, ''), NULLIF(?1, ''))
-                  WHERE id = ?8",
-                params![title, poster, duration, width, height, kind, description, id],
+                        source_title = COALESCE(NULLIF(source_title, ''), NULLIF(?1, '')),
+                        content_type = ?8, has_watermark = ?9
+                  WHERE id = ?10",
+                params![
+                    title, poster, duration, width, height, kind, description, content_type,
+                    has_watermark as i64, id
+                ],
             )
             .await?;
         Ok(true)
@@ -4816,8 +4941,14 @@ impl Store {
                         i.album_group,
                         -- BUG-528：主版本内容指纹（来源行显示 hash 而非标题）
                         i.content_hash,
+                        -- 2026-11-06 新需求：入库冲突对比维度之一（是否带水印）。
+                        -- 列已随 media_item 迁移补齐（pragma 探查 + ALTER，BUG-032 铁律）。
+                        i.has_watermark,
                         -- BUG-709：这一集用户选定的主图（NULL = 自动推导）
-                        e.poster_item_id
+                        e.poster_item_id,
+                        -- ②c：内容类型（主版本投影，分集不复制该列）。
+                        -- 放在末列，避免挪动上面 0..21 的既有索引（列接线只在 ITEM_SELECT 一处）。
+                        i.content_type
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -4894,7 +5025,19 @@ impl Store {
                 bitrate_kbps: bitrate_kbps(r.get(17)?, r.get(6)?),
                 content_hash: content_hash.clone(),
                 album_group: r.get(18)?,
-                poster_item_id: r.get(20)?,
+                has_watermark: match r.get::<i64>(20) {
+                    Ok(v) => v != 0,
+                    Err(_) => false,
+                },
+                poster_item_id: r.get(21)?,
+                content_type: r.get::<String>(22).unwrap_or_else(|_| "main".to_string()),
+                // BUG-845：与条目视图共用唯一派生点；分集还多一个 stream_ready 事实
+                //（有源字节但代理未落盘 ⇒ 归「缓存中」，不是「已缓存」）。
+                cache_status: derive_cache_status(
+                    presence == BytesPresence::Present,
+                    stream_ready,
+                )
+                .to_string(),
                 // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。
                 file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
             });
@@ -4952,6 +5095,9 @@ impl Store {
                         i.width, i.height,
                         -- BUG-528：备用源的内容指纹（来源行靠 hash 辨识，不靠标题）
                         i.content_hash,
+                        -- 2026-11-06 新需求：入库冲突对比维度之一（是否带水印）。
+                        -- 列已随 media_item 迁移补齐（pragma 探查 + ALTER，BUG-032 铁律）。
+                        i.has_watermark,
                         -- BUG-549：来源所属会话标题。`i.ref` 形如 `<chat>:<msg>`；
                         -- 本地路径 CAST 成 0 后匹配不到任何会话 ⇒ NULL（如实为空）。
                         (SELECT c.title FROM dialog_cache c
@@ -4997,7 +5143,7 @@ impl Store {
                     source: r.get(4)?,
                     ref_key,
                     file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
-                    chat_title: r.get(12)?,
+                    chat_title: r.get(13)?,
                     chat_id,
                     message_id,
                     size,
@@ -5007,6 +5153,10 @@ impl Store {
                     height: r.get(10)?,
                     bitrate_kbps: bitrate_kbps(size, duration),
                     content_hash: r.get(11)?,
+                    has_watermark: match r.get::<i64>(12) {
+                        Ok(v) => v != 0,
+                        Err(_) => false,
+                    },
                     // 占位：补齐后再按全组质量标记。
                     is_best: false,
                 });
@@ -10475,6 +10625,10 @@ pub struct ItemPatch {
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub kind: Option<String>,
+    /// 内容类型（②c）：main/pv/pt/omake/trailer/special/other。非枚举值由 handler 拦截 422。
+    pub content_type: Option<String>,
+    /// 是否带水印（入库冲突对比维度）：0/1。
+    pub has_watermark: Option<bool>,
 }
 
 /// 剧集局部更新入参（id 同样来自路径）。
@@ -17153,7 +17307,8 @@ mod tests {
             source_title: None,
             description: None,
             kind: "video".into(),
-            file_path: path,
+            // clone：下面 `cache_status` 还要用同一个 path 判字节（唯一派生点）。
+            file_path: path.clone(),
             // P2：测试用绝对路径，解析为恒等；统一走 attach_bytes_presence 填充。
             absolute_path: None,
             poster: None,
@@ -17170,6 +17325,10 @@ mod tests {
             series_episode_no_end: None,
             series_episode_count: None,
             content_hash: None,
+            // ②c / BUG-845：测试夹具也要带上三列的显式值，不能靠字段缺省蒙混。
+            content_type: "main".into(),
+            cache_status: derive_cache_status(path.is_some(), true).into(),
+            has_watermark: false,
             // 构造时的占位值（见 `media_item_from_row` 的注释）
             bytes_presence: BytesPresence::Missing,
         }

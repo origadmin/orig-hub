@@ -40,6 +40,7 @@ import type {
 import {
   backfillContentHashes,
   bakeMediaItem,
+  contentTypeLabelKey,
   getSeriesManifest,
   normalizeMediaSeries,
   mediaItemStreamUrl,
@@ -58,6 +59,7 @@ import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
 import { cn } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
+import { SourceCompareDialog } from './SourceCompareDialog'
 import type { TranscodeFailMap } from './episodePlayState'
 
 /**
@@ -734,6 +736,19 @@ export function SeriesDetail(props: {
   const curIdx = cur ? detail.episodes.findIndex((e) => e.id === cur.id) : -1
   const curIsFirst = curIdx <= 0
   const curIsLast = curIdx < 0 || curIdx >= detail.episodes.length - 1
+
+  /**
+   * ②c：按内容类型分桶（设计 `docs/design/content-type-and-cache-status.md` §2.2）。
+   * 正片仍占分集序列（集号/季分组/上下移全部沿用原逻辑）；PV/PT/花絮/预告/特典
+   * 不能挤进正片集号，否则「S1E3」会指向一段预告 —— 它们单独进「附带内容」桶。
+   * 老后端不下发 `contentType` 时一律按 `main` 兜底 ⇒ 存量剧集外观不变。
+   */
+  const mainEps = detail.episodes.filter(
+    (e) => (e.contentType ?? 'main') === 'main',
+  )
+  const extraEps = detail.episodes.filter(
+    (e) => (e.contentType ?? 'main') !== 'main',
+  )
 
   /**
    * BUG-697（用户 2026-11-02 第 4 条）：**分集播放状态灯**。
@@ -1456,9 +1471,43 @@ export function SeriesDetail(props: {
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setAttachBusy(false))
   }
-  const attachSource = (epId: number, itemId: number) => {
+  /**
+   * 挂载候选源到分集（BUG-113 缺口 5 的入口）。
+   *
+   * 冲突检测（2026-11-06 新需求）：若本集**已有主版本视频**，候选与之争同一槽位
+   * （同一集只能有一个主版本），不直接挂，而是弹出并排对比对话框让用户挑「哪个更优」作主源。
+   */
+  const [compare, setCompare] = useState<{ ep: MediaEpisode; candidate: MediaItem } | null>(null)
+
+  const attachSource = (ep: MediaEpisode, candidate: MediaItem) => {
+    const hasMain = ep.kind === 'video' && ep.itemId > 0
+    if (hasMain && ep.itemId !== candidate.id) {
+      setCompare({ ep, candidate })
+      return
+    }
     setAttachOpen(false)
-    applyChange(() => attachEpisodeSource(epId, itemId))
+    applyChange(() => attachEpisodeSource(ep.id, candidate.id))
+  }
+
+  /** 用候选替换当前主源：先挂为备源，再切换为主（复用既有端点，不新造）。 */
+  const confirmUseCandidateAsMain = () => {
+    if (!compare) return
+    const { ep, candidate } = compare
+    setCompare(null)
+    setAttachOpen(false)
+    applyChange(async () => {
+      await attachEpisodeSource(ep.id, candidate.id)
+      await switchEpisodeSource(ep.id, candidate.id)
+    })
+  }
+
+  /** 两者都保留：候选仅作为备源挂上，当前主源不变。 */
+  const confirmKeepBoth = () => {
+    if (!compare) return
+    const { ep, candidate } = compare
+    setCompare(null)
+    setAttachOpen(false)
+    applyChange(() => attachEpisodeSource(ep.id, candidate.id))
   }
 
   /** 切换主版本（显式按钮，不再隐式改数据 —— 设计 §9） */
@@ -2350,7 +2399,7 @@ export function SeriesDetail(props: {
             className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1"
             data-testid="episode-picker"
           >
-            {detail.episodes.map((ep, i) => {
+            {mainEps.map((ep, i) => {
               const on = ep.id === cur?.id
               const photo = isPhotoEpisode(ep)
               // BUG-254：字节态决定这一行尾列是「时长」还是「未缓存」。无字节分集不显示时长
@@ -2360,7 +2409,7 @@ export function SeriesDetail(props: {
               // 只禁用不隐藏（P9 + BUG-327）—— 藏起来等于「这集不存在」。
               const pickable = selectMode && isSelectableEp(ep)
               const picked = pickedEp.has(ep.id)
-              const showGroup = showSeasons && (i === 0 || detail.episodes[i - 1].season !== ep.season)
+              const showGroup = showSeasons && (i === 0 || mainEps[i - 1].season !== ep.season)
               return (
                 <div key={ep.id}>
                   {showGroup ? (
@@ -2726,12 +2775,47 @@ export function SeriesDetail(props: {
                     ) : null}
                     </span>
                   </button>
+                 </div>
+               )
+             })}
+            {/* ②c：附带内容桶 —— PV / PT / 花絮 / 预告 / 特典不占正片集号。
+                每一行都带 `data-content-type`，S2 验收脚本按桶断言。 */}
+            {extraEps.length > 0 ? (
+              <div
+                data-testid="episode-extra-bucket"
+                className="mt-2 border-t border-border-subtle/60 pt-2"
+              >
+                <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+                  {t('media.contentType.bucketExtra')} · {extraEps.length}
                 </div>
-              )
-            })}
-          </div>
-          </>
-          )}
+                {extraEps.map((ep) => (
+                  <button
+                    key={ep.id}
+                    type="button"
+                    data-testid="episode-extra-row"
+                    data-content-type={ep.contentType ?? 'other'}
+                    data-episode-id={ep.id}
+                    onClick={() => {
+                      setFocusedEpisodeId(ep.id)
+                      setEditNonce(0)
+                      useStore.getState().setFilesCrumb(episodeSlotLabel(ep))
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 text-left hover:bg-surface-2"
+                    style={{ height: 30 }}
+                  >
+                    <span className="shrink-0 rounded bg-surface-2 px-1 text-[10px] text-muted">
+                      {t(contentTypeLabelKey(ep.contentType))}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[11.5px] text-fg-strong">
+                      {ep.title || episodeSlotLabel(ep)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+           </div>
+           </>
+           )}
 
         </aside>
 
@@ -3649,7 +3733,7 @@ export function SeriesDetail(props: {
                             ) : null}
                             <button
                               type="button"
-                              onClick={() => attachSource(cur.id, it.id)}
+                              onClick={() => attachSource(cur, it)}
                               className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                               data-testid="episode-source-attach-pick"
                             >
@@ -3662,6 +3746,33 @@ export function SeriesDetail(props: {
                   </div>
                 ) : null}
               </div>
+
+              {compare ? (
+                <SourceCompareDialog
+                  main={{
+                    title: compare.ep.title || `#${compare.ep.itemId}`,
+                    width: compare.ep.width,
+                    height: compare.ep.height,
+                    size: compare.ep.size,
+                    duration: compare.ep.duration,
+                    bitrateKbps: compare.ep.bitrateKbps,
+                    hasWatermark: compare.ep.hasWatermark,
+                    contentHash: compare.ep.contentHash,
+                  }}
+                  candidate={{
+                    title: compare.candidate.title || `#${compare.candidate.id}`,
+                    width: compare.candidate.width,
+                    height: compare.candidate.height,
+                    size: compare.candidate.size,
+                    duration: compare.candidate.duration,
+                    hasWatermark: compare.candidate.hasWatermark,
+                    contentHash: compare.candidate.contentHash,
+                  }}
+                  onUseCandidateAsMain={confirmUseCandidateAsMain}
+                  onKeepBoth={confirmKeepBoth}
+                  onCancel={() => setCompare(null)}
+                />
+              ) : null}
 
               {/* BUG-350：上移/下移/移除与「操作」组（挂图/前往条目/重缓存）已并入
                   主区动作条（episode-primary-zone）—— 此前管理动作散布右栏三处，

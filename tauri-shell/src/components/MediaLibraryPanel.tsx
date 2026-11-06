@@ -22,6 +22,8 @@ import {
   mediaItemStreamUrl,
   mediaItemUrl,
   mediaListParams,
+  CONTENT_TYPES,
+  contentTypeLabelKey,
   patchMediaItem,
   patchSeries,
   setItemTags,
@@ -37,6 +39,7 @@ import { seriesLabel } from '../lib/displayTitle'
 import { resolveDisplayName } from '../lib/displayName'
 import { revealItemPath, openPathInSystem } from '../lib/reveal'
 import type {
+  ContentType,
   LibraryStats,
   MediaItem,
   MediaKind,
@@ -505,6 +508,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     return v
   }, [series, wallQuery, wallTagQuery, wallTextQuery, favOnly])
   const [sort, setSort] = useState<'recent' | 'oldest' | 'title' | 'duration' | 'size'>('recent')
+  /** ②c：内容类型筛选。空串 = 全部（不过滤）；过滤在服务端，与 total 同源。 */
+  const [contentType, setContentType] = useState<ContentType | ''>('')
   /* 左栏标签区（BUG-259）：默认收起 —— 只显示片数最多的 RAIL_TAG_LIMIT 个；
      展开后显示全部并出现过滤框。 */
   const [tagExpanded, setTagExpanded] = useState(false)
@@ -763,6 +768,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const loadItems = useCallback(async () => {
     const query: MediaListQuery = {
       kind: tab === 'all' ? '' : tab,
+      contentType: contentType || undefined,
       q: search.trim() || undefined,
       tagId: activeTagId ?? undefined,
       // BUG-304 / D18：文件域是「真的内容」—— 只列已落盘条目。
@@ -799,7 +805,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     } finally {
       setLoading(false)
     }
-  }, [tab, search, activeTagId, sort, backendDown, noteLibraryOk, noteLibraryError])
+  }, [tab, contentType, search, activeTagId, sort, backendDown, noteLibraryOk, noteLibraryError])
 
   const loadSeries = useCallback(async () => {
     try {
@@ -1816,6 +1822,22 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               { value: 'title', label: t('media.sortTitle') },
               { value: 'duration', label: t('media.sortDuration') },
               { value: 'size', label: t('media.sortSize') },
+            ]}
+          />
+          {/* ②c：内容类型筛选。首个 '' = 全部（不过滤）；与排序共用同一 NativeSelect，
+              不另配尺寸/配色（组件样式统一铁律）。testid 供 S2 验收脚本驱动。 */}
+          <NativeSelect
+            testId="media-content-type-select"
+            triggerClassName="h-7 text-[11px]"
+            value={contentType}
+            onChange={(v) => setContentType(v as ContentType | '')}
+            ariaLabel={t('media.contentType.label')}
+            options={[
+              { value: '', label: t('media.contentType.all') },
+              ...CONTENT_TYPES.map((ct) => ({
+                value: ct,
+                label: t(contentTypeLabelKey(ct)),
+              })),
             ]}
           />
           {/* BUG-304 / D18：原「只看散片（未归入剧集）」勾选框删除 —— 「未归档」状态本身

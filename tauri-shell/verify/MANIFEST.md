@@ -6,6 +6,9 @@
 | 脚本 | 域 | 档位 |
 |---|---|---|
 | smoke.cjs | 通用（三端口+文件域渲染+统一快照） | S1 |
+| verify_bug_import_conflict.cjs | media（入库冲突更优源对比选择） | S2 |
+| verify_content_type.cjs | media（②c 内容类型全链路：vite 模块码 + CDP 截图 + HTTP 契约；旧引擎 ENGINE_PENDING 不假绿） | S2 |
+| verify_cache_status.cjs | media（BUG-845 缓存状态单字段 + 反向证伪；纯逻辑零依赖） | S2 |
 | _b_keepalive.cjs | misc | S2 |
 | _diag_20261022_dl_scroll.cjs | download | S2 |
 | _diag_20261022_report.cjs | engine | S2 |

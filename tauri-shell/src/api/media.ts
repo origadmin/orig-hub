@@ -30,6 +30,45 @@ export type SeriesKind = 'series' | 'collection' | 'album'
 export const SERIES_KINDS: readonly SeriesKind[] = ['series', 'collection', 'album'] as const
 
 /**
+ * 内容类型 —— 与后端 `media_item.content_type` 的合法枚举**逐字对应**
+ * （2026-11-06 用户「2>c 完整版」裁定；设计见
+ * `docs/design/content-type-and-cache-status.md` §2.1）。
+ *
+ * 正片（main）之外还有 PV / PT / 花絮 / 预告 / 特典：这些是**内容**的属性，
+ * 不是剧集槽位的属性，所以列挂在 `media_item` 而不是 `media_episode`。
+ * 后端对枚举外的值 PATCH 一律 422 —— 一份定义两端共用，非法状态不可表达。
+ */
+export type ContentType =
+  | 'main'
+  | 'pv'
+  | 'pt'
+  | 'omake'
+  | 'trailer'
+  | 'special'
+  | 'other'
+
+/** 内容类型可选项（下拉与分桶顺序即此顺序） */
+export const CONTENT_TYPES: readonly ContentType[] = [
+  'main', 'pv', 'pt', 'trailer', 'special', 'omake', 'other',
+] as const
+
+/** 内容类型 → i18n 键；未知值绝不透出原串（同 `kindLabelKey` 的 BUG-258 纪律）。 */
+export function contentTypeLabelKey(ct?: string | null): string {
+  return CONTENT_TYPES.includes(ct as ContentType)
+    ? `media.contentType.${ct}`
+    : 'media.contentType.main'
+}
+
+/**
+ * 缓存状态 —— 后端 `derive_cache_status()` **一处派生**的单一字段（BUG-845）。
+ *
+ * `cached`（字节在且可直放）/ `queued`（已排队）/ `caching`（正在下）/
+ * `failed`（失败或中断）/ `uncached`（尚未入队）。
+ * 前端不得再从 `cacheTasks` 现拼状态；任务记录只用于进度文案。
+ */
+export type CacheStatus = 'cached' | 'queued' | 'caching' | 'failed' | 'uncached'
+
+/**
  * 内容类型 → i18n 键。**存的是键，不是文案** —— 双语应用里硬编码中文会让英文界面
  * 混排「视频 / 图片」（BUG-128），渲染时才用 `t()` 求值。
  *
@@ -130,6 +169,20 @@ export interface MediaItem {
   duration?: number | null
   width?: number | null
   height?: number | null
+  /** 内容指纹（后端 `media_item.content_hash`，未算为 null）—— 来源/内容身份判据 */
+  contentHash?: string | null
+  /**
+   * 是否带水印（2026-11-06 新需求：入库冲突对比维度之一；后端 `media_item.has_watermark`）。
+   * 0 = 未标记；1 = 带水印。并排对比候选源时与主版本同一口径。
+   */
+  hasWatermark?: boolean | null
+  /**
+   * 内容类型（后端 `media_item.content_type`）—— 正片 / PV / PT / 花絮 …
+   * 老后端不下发时按 `main` 兜底，界面不得显示裸枚举；见 `contentTypeLabelKey()`。
+   */
+  contentType?: ContentType | null
+  /** 缓存状态单一真源（后端派生落列，BUG-845）；老后端缺省 = 字段不可用，走 last-known 兜底。 */
+  cacheStatus?: CacheStatus | null
   addedAt: number
   tags: MediaTag[]
   seriesId?: number | null
@@ -263,6 +316,15 @@ export interface MediaEpisode {
    */
   streamReady?: boolean
   /**
+   * 主版本是否带水印（2026-11-06 新需求：入库冲突对比维度之一；后端 `media_item.has_watermark`）。
+   * 与 `EpisodeSourceRef.hasWatermark` 同一口径，并排对比时主版本与备源都需带此字段。
+   */
+  hasWatermark?: boolean | null
+  /** 内容类型（从主版本 `media_item.content_type` 投影，剧集详情按它分桶）。 */
+  contentType?: ContentType | null
+  /** 缓存状态单一真源（BUG-845）；`episodePlayState` 只消费本字段。 */
+  cacheStatus?: CacheStatus | null
+  /**
    * 这一集是否仍有可重取/可切的 TG 来源（BUG-261 下发步）。
    * 主条目 `source === 'tg'` 且 ref 非空，或任一备用源如此 ⇒ true。
    * true ⇒ 该集无论何时都可缓存/切换来源（缓存引擎端点吃来源 ref）；
@@ -345,6 +407,11 @@ export interface EpisodeSourceRef {
    * 又与剧集标题混淆（视频无标题，标题是剧集的内容）。
    */
   contentHash?: string | null
+  /**
+   * 该来源是否带水印（2026-11-06 新需求：入库冲突对比维度之一；后端 `media_item.has_watermark`）。
+   * 并排对比时主版本与备用源都需带此字段，用户才能据此判断「哪个更优」。
+   */
+  hasWatermark?: boolean | null
   /**
    * 该来源的**库内相对路径**（`media_item.file_path`，出口 `/`）—— BUG-549。
    * 「这个文件在哪」的唯一答案；未落盘为 null ⇒ 界面显示「路径未知」。
@@ -512,6 +579,8 @@ export interface MediaListResult {
 
 export interface MediaListQuery {
   kind?: MediaKind | ''
+  /** 内容类型过滤（2026-11-06 ②c）：空串/undefined = 不过滤；服务端过滤，与 total 同源。 */
+  contentType?: ContentType | ''
   q?: string
   tagId?: number
   seriesId?: number
@@ -775,6 +844,7 @@ export async function resetMediaStream(
 export function mediaListParams(q: MediaListQuery = {}): string {
   const sp = new URLSearchParams()
   if (q.kind) sp.set('kind', q.kind)
+  if (q.contentType) sp.set('contentType', q.contentType)
   if (q.q) sp.set('q', q.q)
   if (q.tagId !== undefined) sp.set('tagId', String(q.tagId))
   if (q.seriesId !== undefined) sp.set('seriesId', String(q.seriesId))
@@ -851,6 +921,8 @@ export interface ImportEntry {
   source?: 'local' | 'tg'
   title?: string
   kind?: MediaKind
+  /** 该批条目的内容类型默认值（2026-11-06 ②c）；缺省 = `main`。 */
+  contentType?: ContentType
   size?: number
   duration?: number
 }
@@ -871,6 +943,10 @@ export async function patchMediaItem(
     width?: number
     height?: number
     kind?: MediaKind
+    /** 内容类型（枚举外的值后端 422）。 */
+    contentType?: ContentType
+    /** 是否带水印（入库冲突对比维度）。 */
+    hasWatermark?: boolean
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/items/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
