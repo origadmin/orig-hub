@@ -631,6 +631,29 @@ export function SeriesDetail(props: {
     setPickedEp(new Set())
   }, [detail.id])
 
+  /**
+   * 2026-11-07：打开剧集即预烤「聚焦集 + 后续窗口」的 H.264 代理（HEVC 平滑核心）。
+   * 库里绝大多数是 HEVC·mov，浏览器无法原生解 ⇒ 必须转码；而本机实时转码（软件太慢 /
+   * QSV 编码设备失败 -17，已实测）跟不上 10.4Mbps ⇒ 平滑唯一可靠路径是**预烤代理 + 静态直投**。
+   * 此前预烤只在「开始播放当前集」触发且仅下一集（BUG-580 语义过窄），导致首播冷转码卡顿、
+   * 切到二集仍未预播、冷转码失败即「转码流不可用」。改为打开剧集详情即把聚焦集起的后继窗口
+   * 全部后台烤出（后端 single-flight + ready 早退，幂等安全）；只烤视频集（图片集会触发无害但
+   * 无意义的转码失败记录，污染 BUG-653 失败态）。
+   */
+  const PREBAKE_WINDOW = 5
+  useEffect(() => {
+    const eps = detail.episodes
+    if (!eps.length) return
+    const focusIdx = props.initialFocusItemId
+      ? eps.findIndex((e) => e.itemId === props.initialFocusItemId)
+      : 0
+    const start = focusIdx < 0 ? 0 : focusIdx
+    const window = eps.slice(start, start + PREBAKE_WINDOW)
+    for (const ep of window) {
+      if (ep.kind === 'video' && ep.itemId) void bakeMediaItem(ep.itemId)
+    }
+  }, [detail.id, props.initialFocusItemId])
+
 
   /**
    * BUG-279：每集的缓存任务态（按 ref 索引）。未缓存分集据此展示「排队中 / 下载中 /
