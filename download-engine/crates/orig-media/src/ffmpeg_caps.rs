@@ -800,20 +800,31 @@ pub async fn probe_ffmpeg(ffmpeg: &Path) -> ProbeOutcome {
 /// ★ 两个来源**都可能为 `None`**，且**都不算错误**：GPU 信息缺失的后果只是
 /// 「不知道有独显」⇒ 决策落到核显 / 软解路径（见 [`recommend`]），播放不受影响。
 pub async fn probe_gpus() -> GpuProbe {
-    let nvidia_smi = match run_capture("nvidia-smi", &["-L"]).await {
-        Ok(text) => Some(text),
-        Err(reason) => {
-            // 无 N 卡机器上这是常态，用 debug 级记录即可（不是故障）
-            tracing::debug!("nvidia-smi -L 不可用（{reason}）：按「无 NVIDIA 独显」继续");
-            None
-        }
-    };
+    // 两源**并行**：`nvidia-smi` 与 WMI 互不依赖，串行会白等两次进程启动。
+    // 实测单次各 0.3s / 4–5s，串行总和就是 `/api/tools` 的主要耗时。
+    let (nvidia_smi, wmi) = tokio::join!(
+        async {
+            match run_capture("nvidia-smi", &["-L"]).await {
+                Ok(text) => Some(text),
+                Err(reason) => {
+                    // 无 N 卡机器上这是常态，用 debug 级记录即可（不是故障）
+                    tracing::debug!("nvidia-smi -L 不可用（{reason}）：按「无 NVIDIA 独显」继续");
+                    None
+                }
+            }
+        },
+        probe_wmi()
+    );
 
-    GpuProbe {
-        nvidia_smi,
-        wmi: probe_wmi().await,
-    }
+    GpuProbe { nvidia_smi, wmi }
 }
+
+/// WMI（PowerShell CIM）单次预算。
+///
+/// 实测本机 `Get-CimInstance Win32_VideoController` 需 4–5s，而它只服务于
+/// 「有独显则选 cuda」这一条推荐分支；超时按「无 GPU 信息」降级后，`recommend`
+/// 仍会走 d3d11va / qsv（核显分支），**不会掉到软解**，播放不受影响。
+const WMI_PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
 
 /// Windows：取 `Win32_VideoController` 的 `Name` / `AdapterRAM`（CSV）。
 ///
@@ -822,11 +833,23 @@ pub async fn probe_gpus() -> GpuProbe {
 async fn probe_wmi() -> Option<String> {
     const WMI_COMMAND: &str =
         "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Csv -NoTypeInformation";
-    match run_capture("powershell", &["-NoProfile", "-NoLogo", "-Command", WMI_COMMAND]).await {
-        Ok(text) => Some(text),
-        Err(reason) => {
+    match timeout(
+        WMI_PROBE_TIMEOUT,
+        run_capture("powershell", &["-NoProfile", "-NoLogo", "-Command", WMI_COMMAND]),
+    )
+    .await
+    {
+        Ok(Ok(text)) => Some(text),
+        Ok(Err(reason)) => {
             // Windows 上 WMI 应当可用，失败属于异常 ⇒ warn 级可见
             tracing::warn!("Win32_VideoController 探测失败（{reason}）：按「无 GPU 信息」继续");
+            None
+        }
+        Err(_) => {
+            tracing::warn!(
+                "Win32_VideoController 探测超时（{}ms）：按「无 GPU 信息」继续（仍会走 d3d11va/qsv）",
+                WMI_PROBE_TIMEOUT.as_millis()
+            );
             None
         }
     }
@@ -1216,6 +1239,35 @@ NVIDIA GeForce RTX 3060 Laptop GPU,4293918720,31.0.15.3623
         assert_eq!(cfg.device, None, "无独显时不指定设备");
         assert!(!cfg.is_software());
         assert_eq!(cfg.input_args(), vec!["-hwaccel", "d3d11va"]);
+    }
+
+    /// 8b.（BUG-866）WMI 超时 ⇒ `gpus` 为空，**不得**因此掉到软解。
+    ///
+    /// WMI 只服务于「有独显则选 cuda」这一条分支；它的 1.2s 预算一旦超时，
+    /// 推荐必须落回核显路径（d3d11va），与「只有核显」等价。牙：把
+    /// `recommend` 的核显分支改成 `if !caps.gpus.is_empty() && …` ⇒ 本测试红。
+    #[test]
+    fn recommend_without_gpu_info_still_picks_hwaccel() {
+        let caps = Caps {
+            hwaccels: vec!["d3d11va".to_string(), "qsv".to_string()],
+            encoders: Vec::new(),
+            gpus: Vec::new(), // WMI 超时 / nvidia-smi 不可用
+        };
+        let cfg = recommend(&caps);
+        assert_eq!(
+            cfg.hwaccel,
+            Some(HwAccel::D3d11va),
+            "无 GPU 信息 ≠ 无硬解：WMI 超时后必须仍走核显后端"
+        );
+        assert!(!cfg.is_software());
+
+        // 只有 qsv 时同理会退到 qsv，而不是软解。
+        let qsv_only = Caps {
+            hwaccels: vec!["qsv".to_string()],
+            encoders: Vec::new(),
+            gpus: Vec::new(),
+        };
+        assert_eq!(recommend(&qsv_only).hwaccel, Some(HwAccel::Qsv));
     }
 
     /// 9. recommend(hwaccels 为空) ⇒ is_software() 且 input_args() 为空。

@@ -475,6 +475,10 @@ async fn main() {
         Err(e) => eprintln!("[warn] file path collision audit failed: {e}"),
     }
 
+    // BUG-866：ffmpeg 探测预热放在 **daemon**（19786）而不是这里 —— 播放流由 daemon
+    // 提供（`/api/media/items/:id/stream` 在本进程是 404），而 `ffmpeg_config` 的
+    // epoch 缓存是进程内静态。tg 侧的 `/api/tools` 每次现跑、不读缓存，预热无收益。
+
     // 后台监控只在 TG 可用时启动：不可用时它只会周期性失败刷日志，没有意义。
     // mock 构建照常启动（它同样是「可用」态），否则合成夹具的喂数行为会与生产路径分叉，
     // 让验收覆盖不到真实链路。

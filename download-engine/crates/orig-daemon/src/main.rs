@@ -349,6 +349,27 @@ async fn main() {
         tokio::spawn(async move { routes::recover_engine_tasks(&st).await });
     }
 
+    // BUG-866：启动即预热 ffmpeg 能力探测。
+    //
+    // 播放流走**本进程**（19786）：冷条目实测首帧 4505ms，其中 4.5s 全是一次同步
+    // 探测（`-hwaccels`/`-encoders`/`nvidia-smi`/WMI），发生在用户点播放那一刻。
+    // `ffmpeg_config` 的 epoch 缓存是**本进程内**静态 ⇒ 预热必须在 daemon 侧做；
+    // 放 orig-tg（19787，只有 `/api/tools`）等于没做。
+    {
+        // `media_state` 才是 daemon 侧服务 `/api/media/*` 的那个 state（`None` = 媒体库
+        // 不可用，此时不预热；播放端点本身也没注册）。
+        if let Some(ms) = state.media_state.clone() {
+            tokio::spawn(async move {
+                // 延后 3s：预热本身是 4–5s 的 ffmpeg 探测，与 daemon 启动期的
+                // monitor 首扫 / hash backfill 撞在一起会超过 `PROBE_TIMEOUT`(5s)
+                // ⇒ 实测预热结论会退化成「本机未探测到可用硬解」（假结论）。
+                // 用户点播放通常也在这之后，3s 足够把缓存备好。
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                orig_media::routes::warm_ffmpeg_config(ms.as_ref()).await;
+            });
+        }
+    }
+
     // CORS：桌面端用内置白名单；远程/容器部署经 ORIG_CORS_ORIGINS 显式放行管理端源。
     // 注意：`router` 消费 `Arc<AppState>`，这里传 clone，保留 `state` 给下方优雅停机闭包。
     let app: Router = routes::router(state.clone()).layer(build_cors(&config));

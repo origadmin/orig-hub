@@ -13248,6 +13248,14 @@ mod tests {
     /// tracing 的 dispatcher 是 thread-local 的，事件只有在本线程才有订阅者；
     /// 而在另一个 runtime 的上下文里再起 `block_on` 会被 tokio 拒绝。
     fn sql_statements_during_sync<F: std::future::Future>(fut: F) -> (F::Output, usize) {
+        // 2026-11-07 实测的随机红：`assert!(stmt8 >= 1)` 偶发失败（单跑必过）。
+        // 根因是 tracing 的 **interest cache 是全局的**，而 `with_default` 的
+        // subscriber 是**线程局部**的 —— 并发跑别的测试时任何一方调
+        // `rebuild_interest_cache()`，都可能把本线程的 SQL 事件判成 disabled，
+        // 于是 count 归零。全局锁把「重建 + block_on 统计」串成临界区。
+        static SQL_COUNT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _serial = SQL_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()

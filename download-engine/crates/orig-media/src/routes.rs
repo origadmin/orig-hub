@@ -7594,14 +7594,73 @@ pub async fn ffmpeg_config(ffmpeg: &std::path::Path, s: &FfmpegRuntimeSettings) 
         let guard = FFMPEG_SNAPSHOT.read().await;
         if let Some((ce, cfg, _)) = guard.as_ref() {
             if *ce == e {
+                // BUG-866：命中缓存 ⇒ 播放路径不付探测时间。这条日志是「首帧是否
+                // 还被探测拖慢」的唯一直接判据（冷起 4505ms 时它是缺失的）。
+                tracing::debug!(target: "orig_tg::transcode", "ffmpeg config cache hit (epoch {e})");
                 return cfg.clone();
             }
         }
     }
     let (cfg, snap) = build_ffmpeg_config(ffmpeg, s).await;
     tracing::info!(target: "orig_tg::transcode", "ffmpeg config resolved: {}", snap.effective);
-    *FFMPEG_SNAPSHOT.write().await = Some((e, cfg.clone(), snap));
+    // BUG-866：**探测失败不写缓存**。启动预热与 daemon 启动负载（monitor/hash backfill）
+    // 重叠时，`ffmpeg -encoders`（数万行输出，PROBE_TIMEOUT=5s）会超时 ⇒ 实测
+    // `warm-up finished in 5232ms` 且结论变成「本机未探测到可用硬解后端」。若把这次
+    // 失败写进 epoch 缓存，整个进程生命周期都在用假结论（直到 epoch 变化）。
+    // 失败不缓存 ⇒ 下一个请求重探；成功（含「确实没有硬解」的空 hwaccels）照常缓存。
+    if snap.probe_ok {
+        *FFMPEG_SNAPSHOT.write().await = Some((e, cfg.clone(), snap));
+    } else {
+        tracing::warn!(
+            target: "orig_tg::transcode",
+            "ffmpeg probe failed this round; not caching (next request will retry): {:?}",
+            snap.probe_errors
+        );
+    }
     cfg
+}
+
+/// BUG-866：**启动即预热** ffmpeg 能力探测。
+///
+/// 实测（item 2182，冷条目）：首帧 4505ms，其中 4.5s 全部来自一次同步探测
+/// （`-hwaccels` + `-encoders` + `nvidia-smi` + WMI）。探测发生在**用户点播放那一
+/// 刻**，就是「首次进入卡」的直接成因 —— 与转码本身无关。
+///
+/// 这里在服务起来后立刻跑一次（后台、失败无害），把 `FFMPEG_SNAPSHOT` 的 epoch
+/// 缓存填上；预热未完成时，首个播放请求会挂同一个 single-flight（`probe_shared`），
+/// 不会重复 spawn。**不落盘**：进程重启时 ffmpeg/驱动可能已变，落盘缓存需要额外的
+/// 失效判据，预热已足够消除可观延迟。
+pub async fn warm_ffmpeg_config(st: &AppState) {
+    let ff = read_ffmpeg_settings(&st.store).await;
+    if !ff.enabled {
+        tracing::info!(target: "orig_tg::transcode", "ffmpeg probe warm-up skipped: ffmpeg disabled");
+        return;
+    }
+    let Some(tool) = resolve_ffmpeg_tool_from(ff.manual_path.as_deref(), &st.store.data_dir())
+    else {
+        tracing::warn!(target: "orig_tg::transcode", "ffmpeg probe warm-up skipped: ffmpeg binary not resolved");
+        return;
+    };
+    let path = std::path::PathBuf::from(&tool.path);
+    let started = std::time::Instant::now();
+    // 直接走 `build_ffmpeg_config` 拿完整快照：预热是唯一能确认「探测到底看到了
+    // 什么」的时机（播放路径只看到最终 cfg）。`probe_ok=false` 表示命令失败/超时，
+    // 与「命令成功但确实没有硬解」是两件事，必须分开记录。
+    let (cfg, snap) = build_ffmpeg_config(&path, &ff).await;
+    tracing::info!(
+        target: "orig_tg::transcode",
+        "ffmpeg probe warm-up finished in {}ms path={} probe_ok={} hwaccels={:?} errors={:?} effective={}",
+        started.elapsed().as_millis(),
+        path.display(),
+        snap.probe_ok,
+        snap.hwaccels,
+        snap.probe_errors,
+        snap.effective
+    );
+    if snap.probe_ok {
+        let e = FFMPEG_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+        *FFMPEG_SNAPSHOT.write().await = Some((e, cfg, snap));
+    }
 }
 
 /// `GET /api/media/items/:id/stream[?speed=S]` — H.264 compatibility/FRC stream (BUG-208/223).
