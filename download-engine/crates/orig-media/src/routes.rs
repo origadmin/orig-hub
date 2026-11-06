@@ -8071,7 +8071,16 @@ pub async fn media_item_stream(
 ///    详情页预烤 + 播放冷转码会同时抢同一组槽位，谁先谁后完全看运气：
 ///    要么后台被饿死，要么播放排队黑屏。
 ///
-/// 因此拆成两个池：后台池（本函数，1..=2）与前台直播池（`live_slots`，1..=2）。
+/// 因此拆成两个池：后台池（本函数）与前台直播池（`live_slots`，1..=2）。
+///
+/// 2026-11-07：后台池从 2 提到 3。背景预烤是「下一集等待久」的唯一可调杠杆——
+/// 本机无可用硬件编码器（h264_qsv 编码 `device failed -17`、nvenc 驱动 560.94<610 不可用，
+/// QSV 解码做烤制又帧 0 即 `Invalid argument`），单次 HEVC→H.264 软件烤制恒在 ~2.17x
+/// 实时（5 分钟集约 138s）。2 路并发下 5 集窗口要 ~7 分钟填满，用户连播/翻集节奏一快
+/// 就落到冷转码 → 长等待。提到 3 路把窗口填满快 1.5 倍，下一集更早烤完。
+/// 安全性：每路已受 `transcode_threads_per_job()` 6 线程上限（BUG-853）+ ~500MB RSS 约束，
+/// 3 路 = 18 线程 / ~1.5GB，远轻于 BUG-780 当时「4 路 × 116 线程 / 937MB」的崩溃场景，
+/// 前台 `live_slots` 独立不受影响。
 fn transcode_concurrency_limit() -> usize {
     if let Some(v) = std::env::var("ORIG_TG_TRANSCODE_CONCURRENCY")
         .ok()
@@ -8080,7 +8089,7 @@ fn transcode_concurrency_limit() -> usize {
         return v.max(1);
     }
     std::thread::available_parallelism()
-        .map(|n| (n.get() / 8).clamp(1, 2))
+        .map(|n| (n.get() / 6).clamp(1, 3))
         .unwrap_or(1)
 }
 

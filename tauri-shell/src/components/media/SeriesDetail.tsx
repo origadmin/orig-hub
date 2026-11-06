@@ -640,7 +640,11 @@ export function SeriesDetail(props: {
    * 全部后台烤出（后端 single-flight + ready 早退，幂等安全）；只烤视频集（图片集会触发无害但
    * 无意义的转码失败记录，污染 BUG-653 失败态）。
    */
-  const PREBAKE_WINDOW = 5
+  // 2026-11-07：窗口 5 → 8。背景预烤池仅 3 路并发，单次 HEVC 软件烤制 ~138s，
+  // 5 集窗口填满约 7 分钟；用户打开即跳着看 / 快进时容易超出初始窗口落到冷转码。
+  // 提到 8 集给「打开即浏览」更多提前量，配合 MediaViewer 的 cur+next 滚动预烤，
+  // 连播与跳看两种节奏下下一集都更早烤完。
+  const PREBAKE_WINDOW = 8
   useEffect(() => {
     const eps = detail.episodes
     if (!eps.length) return
