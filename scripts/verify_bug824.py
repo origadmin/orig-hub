@@ -271,6 +271,14 @@ def main() -> int:
                    if facts["gitbug"]["by_num"].get(n, {}).get("status") == s)
             for s in ("OPEN", "CLOSED")
         },
+        # 清单 76 行含本档自身；单独给出「子缺陷」口径，避免把父档关闭
+        # 误读成「76 项都修完了」。
+        "child_status_counts": {
+            s: sum(1 for n, *_ in facts["rows"]
+                   if n != 824
+                   and facts["gitbug"]["by_num"].get(n, {}).get("status") == s)
+            for s in ("OPEN", "CLOSED")
+        },
         "http": {
             "serving": facts["http"]["status"].get("serving"),
             "migrated": facts["http"]["status"].get("migrated"),
