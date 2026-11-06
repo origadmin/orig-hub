@@ -867,3 +867,4 @@
 | BUG-838 | 后端未下发转码代理 / 缓存文件路径，状态底栏无法显示「正在播放的文件」 | open | engine |
 | BUG-839 | git-bug 站内跳转把 host:port 写进数据，端口漂移后 420 条链接全失效 | open | docs |
 | BUG-840 | md ↔ git-bug 迁移未完成——4 档无实体、追踪行断链、同步工具端口写死 | open | docs |
+| BUG-841 | 剧集域 S2 脚本 verify_series_detail_633 7 项红——断言写死 2026-10-31 布局常量，验收链失去判别力 | open | shell |
