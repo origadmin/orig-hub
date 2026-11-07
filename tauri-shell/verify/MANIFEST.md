@@ -79,6 +79,7 @@
 | _probe_mediaflow_runtime.cjs | files | S2 |
 | _probe_pane_order.cjs | misc | S2 |
 | _probe_raw_vs_stream_facts.cjs | playback（**只读事实取证，非门禁**，BUG-846：`/raw` vs `/stream` 的 bounded Range 1 MiB 实测 TTFB/吞吐/`x-orig-stream`；真实库格式与 `isBrowserNativePlayable` 独立复算；真实 Edge 的 `canPlayType`/`MediaSource.isTypeSupported`/`mediaCapabilities.decodingInfo` + `<video>` 挂源首帧与真 play；`RAW_FACTS_MODES=headless,headful` 双模式，headful 再测 1x/2x/4x 持续播放 decoded/dropped 帧；端口取自 `dev_services.py --status`；证据 `verify_shots/raw_facts/result.json`） | S2 |
+| _probe_format_facts.cjs | playback（**只读事实取证，非门禁**，BUG-847：同一段 1080p30 源生成 6 种容器/编码变体 + 现行预烤代理 + 真实 MPEG-TS 条目及其 remux；headful Edge 实测 `canPlayType`/`MediaSource`/`mediaCapabilities.decodingInfo`/`VideoDecoder.isConfigSupported`/WebGPU adapter/WASM SIMD+SAB，9 样本首帧、三轮 seek 中位数、1x/2x/4x 帧统计、Range 实际写出字节；必中反例「TS 伪装必须不可播 + 至少一样本可播」；证据 `verify_shots/format_facts/result.json`） | S2 |
 | _probe_playback_after_fix.cjs | playback | S2 |
 | _probe_rate_switch.cjs | download | S2 |
 | _probe_refresh.cjs | misc | S2 |

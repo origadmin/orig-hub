@@ -873,3 +873,4 @@
 | BUG-844 | 播放下一集等待久——预烤调度下沉引擎：一次播放窗口声明 + 优先级队列 + 播放中预留 1 槽 + 拒绝态可见（28/28 真实栈验收，含 3 条反向变异） | fixed | engine+shell |
 | BUG-845 | 验收脚本把 orig-tg 当媒体域宿主并硬编码端口——端口必须取启动时登记真源（`/api/config.port` + `plugins[tg].port` + `daemon.endpoint`，会顺延）；已修公共库端点解析与 4 条播放域脚本零硬编码（19/19 含 3 条反向变异），余 `/raw` 语义断言与 2 条夹具端点待拍板；不在 GATE，不阻塞交付 | open | shell |
 | BUG-846 | 播放选源用静态 codec 矩阵把 HEVC 一律判死，与本机运行时硬件解码能力相悖（headful Edge 156 实测 item 2198 `/raw` 1920×1080 首帧 429ms、1x/2x/4x 零丢帧；headless `--disable-gpu` 才是假阴性）；引擎对原生可播的 H.264 条目也照烤永不消费的代理；`raw` 与已烤代理静态直投无性能差，冷转码 47× 吞吐差；本档只登记事实，处置待拍板 | open | engine+shell |
+| BUG-847 | 入库后需「可播性归一化」而非统一重编码：headful Edge 实测 9 种格式（1x 全零丢帧、格式不是瓶颈；预烤代理首帧 552ms/4x 丢 50%/IO 892% 最差）；MPEG-TS 条目 488 `-c copy` remux 0.18s 逐帧无损即可播，重编码 41.6× 耗时；全库 403 条有字节/26.17h/45.98GiB，统一 H.264 需 2.2h@3槽 + 画质降 5.6 倍，remux 全库仅 167s；WASM 结论更正为「编译进 WASM 的解码器只能软解，硬解入口是 WebCodecs/`<video>`」 | open | engine+shell |
