@@ -867,4 +867,6 @@
 | BUG-838 | 后端未下发转码代理 / 缓存文件路径，状态底栏无法显示「正在播放的文件」 | open | engine |
 | BUG-839 | git-bug 站内跳转把 host:port 写进数据，端口漂移后 420 条链接全失效 | open | docs |
 | BUG-840 | md ↔ git-bug 迁移未完成——4 档无实体、追踪行断链、同步工具端口写死 | open | docs |
-| BUG-841 | 剧集域 S2 脚本 verify_series_detail_633 7 项红——断言写死 2026-10-31 布局常量，验收链失去判别力 | open | shell |
+| BUG-841 | 剧集域 S2 脚本 verify_series_detail_633 7 项红——断言未跟上 BUG-695/675/710/800 四次裁定（无一是产品回归），已改语义级判据 + 6 条变异自检 + 跑批入口 | fixed | shell |
+| BUG-842 | 剧集域另有 4 个 S2 脚本不可用——失效夹具（series 5）/ 已删 testid（episode-slot）/ 未起隔离栈（18761） | open | shell |
+| BUG-843 | cdp.cjs goto 对首次整页加载有 30s 硬超时——同脚本重跑即过，S2 门禁被环境瞬态污染（判据改为「页面可用」+ 就绪窗口 60s 可配置 + DOM 探针诊断，17/17 含两条反向变异） | fixed | shell |

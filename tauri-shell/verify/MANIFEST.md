@@ -298,7 +298,9 @@
 | verify_series_detail_628.cjs | files（剧集详情：编辑入口不被介绍区门控/预览框 ≤1/3/元信息非一行一个/动作行在 TAB 上/标签在类型说明上） | S2 |
 | verify_playback_592.cjs | files（播放：未转码位置不产生 seek 自激，含 durationchange 反向证伪） | S2 |
 | verify_bug627_crash_trace.cjs | 通用（崩溃留痕：面包屑/心跳/异常结束回放/播放期面包屑） | S2 |
-| verify_series_detail_633.cjs | files（剧集详情 2026-10-31 第三批复核：弹窗不误关/年份无 spinner+默认当年/标签在说明下/横版封面 150 居中/主栏 1240 居中/每源独立展开/无「合并自」/介绍限高展开/转码失败徽标+重建缓存） | S2 |
+| verify_series_detail_633.cjs | files（剧集详情语义级判据，**不写死像素**：弹窗点外部不误关、年份无 spinner 且默认当年、标签在说明下、封面槽形随主图方向且实测比例==声明比例、主栏铺满且无固定宽度上限、每源独立展开、无「合并自」、介绍限高可展开且展开后解除裁切、转码失败原因直出且重建缓存后标记消失；含 C4e/C4f/C5b/C8d/C6d/C9e 六条反向变异自证有牙。契约版本：C4→BUG-695、C5→BUG-800、C6→BUG-675、C9→BUG-710 C2） | S2 |
+| run_series_domain_s2.cjs | files/series（**剧集域 S2 总入口**，BUG-841 处置第 3 条：两级门禁 —— `GATE` 为真实栈可跑且须全绿（阻塞，退出码 2），`WATCH` 为已知不可用、挂 BUG-842（只计数不阻塞）；`--gate-only` 只跑 GATE。把 WATCH 提到 GATE 的唯一方式 = 修好跑绿后改一行，降级必须在 BUG 档留证据） | S2 |
+| verify_bug843_nav_ready.cjs | 通用（**验收资产自证**，BUG-843：导航判据必须是「页面可用」而非「load 事件在 30s 内发生」；自带首屏资源长尾 HTTP 夹具，不依赖 dev 栈；含就绪窗口默认 60s / `ORIG_VERIFY_NAV_TIMEOUT_MS` 可配置、超时后 `readyState`+`rootChildren` 诊断、死端口反向证伪；MUTANT-1 旧判据 / MUTANT-2 恒绿探针均实测被判红） | S2 |
 | verify_player_menu_636.cjs | playback（播放页：侧栏开合用菜单图标、折叠展开同一图标、选集列表头无装饰图标，含 chevron 反向变异） | S2 |
 | verify_playback_642.cjs | playback（播到无缓存进下一集：等待缓存文案 3s/放弃阈值 20s/源只换 1 次/切集后自动续播；附 BUG-643 预烤 `?bake=1` 200） | S2 |
 | verify_cover_picker_645.cjs | files（换主图：候选含每集挂图/图册分组、标签非空、itemId 去重、缩略图 object-contain；含「只列 poster」反向证伪） | S2 |

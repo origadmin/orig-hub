@@ -43,6 +43,39 @@ const DEFAULT_VIEWPORT = Object.freeze({ width: 1440, height: 900 })
 const DEFAULT_READY_TIMEOUT_MS = 30000
 
 /**
+ * BUG-843: navigation is NOT the same thing as "the page is usable".
+ *
+ * A cold full-page load has to finish vite's dep pre-bundle + the module
+ * waterfall + React mount + first-screen data before `load` fires. That has a
+ * long tail which occasionally crossed the old hard-coded 30s, so the very
+ * same script went red on run 1 and 29/29 green on run 2 with zero code change.
+ * A fixed 30s ceiling on `Page.loadEventFired` was therefore a broken oracle:
+ * it measured wall-clock luck, not the product.
+ *
+ * Fixes, all in the acceptance layer (no product code touched):
+ *   1. default window 60s, overridable via ORIG_VERIFY_NAV_TIMEOUT_MS;
+ *   2. on timeout, probe the document itself: if `readyState` is past
+ *      `loading` AND the React root has children, the UI *is* there and the
+ *      load event merely arrived outside the window -> accept, then keep the
+ *      normal `waitForRoot` assertion. Otherwise fail loudly with the probe
+ *      result and the elapsed time (so a real hang is diagnosable);
+ *   3. the CDP *command* timeout stays capped at 30s: only waiting for the
+ *      page gets longer, a wedged browser still fails fast.
+ *
+ * `waitForFunction`'s own default (30s) is deliberately NOT widened: that one
+ * is a real assertion, not a navigation artifact.
+ */
+const NAV_TIMEOUT_DEFAULT_MS = 60000
+const NAV_COMMAND_TIMEOUT_MS = 30000
+
+/** Resolve the navigation-ready window: explicit option > env > default. */
+function navTimeoutMs(options) {
+  if (Number.isFinite(options.timeout) && options.timeout > 0) return options.timeout
+  const fromEnv = Number(process.env.ORIG_VERIFY_NAV_TIMEOUT_MS)
+  return Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : NAV_TIMEOUT_DEFAULT_MS
+}
+
+/**
  * Windows browser candidates, composed from environment variables.
  *
  * Drive letters are deliberately NOT hard-coded: scripts containing
@@ -457,7 +490,8 @@ class Page {
 
   async _gotoOnce(url, options = {}) {
     const waitUntil = options.waitUntil || 'load'
-    const timeout = options.timeout || 30000
+    const timeout = navTimeoutMs(options)
+    const cmdTimeout = Math.min(timeout, NAV_COMMAND_TIMEOUT_MS)
     const settleMs = options.settleMs === undefined ? 1200 : options.settleMs
     const waitForRoot = options.waitForRoot !== false
     const rootSelector = options.rootSelector || '#root'
@@ -477,11 +511,40 @@ class Page {
     // 只约束「等 load 事件」，而 `Page.navigate` 这条命令自身仍按 30s 判死 ——
     // 一个更大的 timeout 形同虚设（实测：vite 侧文件变更后的首次整页加载可达 30s+，
     // 正好卡在默认档上，表现为「导航超时」而不是「加载慢」）。
-    const result = await this.conn.send('Page.navigate', { url }, { sessionId, timeoutMs: timeout })
+    const result = await this.conn.send('Page.navigate', { url }, { sessionId, timeoutMs: cmdTimeout })
     if (result && result.errorText) {
       throw new Error(`CDP: navigation to ${url} failed: ${result.errorText}`)
     }
-    await loadPromise
+    const navStartedAt = Date.now()
+    let loadError = null
+    try {
+      await loadPromise
+    } catch (err) {
+      loadError = err
+    }
+    if (loadError) {
+      // "load event was not observed" is not proof that "the UI never arrived".
+      // Ask the document. Only a genuinely unusable page is a failure.
+      const probe = await this.evaluate(
+        selector => {
+          const root = document.querySelector(selector)
+          return {
+            readyState: document.readyState,
+            rootChildren: root ? root.children.length : 0,
+          }
+        },
+        rootSelector,
+      ).catch(() => null)
+      const usable = probe && probe.readyState !== 'loading' && probe.rootChildren > 0
+      if (!usable) {
+        throw new Error(
+          `CDP: navigation to ${url} not ready after ${Date.now() - navStartedAt}ms ` +
+            `(readyState=${probe ? probe.readyState : 'unavailable'}, ` +
+            `rootChildren=${probe ? probe.rootChildren : 'unavailable'}): ${loadError.message}`,
+        )
+      }
+      // Fall through: the ordinary waitForRoot assertion below still runs.
+    }
     this._url = url
 
     if (waitForRoot) {
@@ -836,4 +899,14 @@ async function launch(options = {}) {
   return new Browser({ proc, conn, port, executable, userDataDir, version })
 }
 
-module.exports = { launch, findBrowser, getFreePort, DEFAULT_VIEWPORT, Browser, Page, CdpConnection }
+module.exports = {
+  launch,
+  findBrowser,
+  getFreePort,
+  DEFAULT_VIEWPORT,
+  NAV_TIMEOUT_DEFAULT_MS,
+  NAV_COMMAND_TIMEOUT_MS,
+  Browser,
+  Page,
+  CdpConnection,
+}

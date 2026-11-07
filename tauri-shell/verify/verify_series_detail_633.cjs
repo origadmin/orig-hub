@@ -21,11 +21,22 @@
  *   · C1b 点遮罩后弹窗仍在 —— 旧实现 `onClick={onClose}` ⇒ 必败；
  *   · C2a `input.type === 'text'` —— 旧实现 `type="number"` ⇒ 必败；
  *   · C3 `tagsTop >= metaBottom` —— 旧实现标签在说明之上 ⇒ 必败；
- *   · C4e/C4f 反向变异：封面写回 `width:100%` 必 > 160、槽换回 16:9 高度必塌 ~100px
- *     —— 证明 C4a/C4b 量的是槽的真几何与真居中，不是恒绿（BUG-647 改写）；
+ *   · C4e/C4f 把槽几何推离声明值（按方向选变异方向，相对比例作阈值）
+ *     —— 证明 C4a/C4a2 量的是槽的真几何与真声明比例，不是恒绿；
+ *   · C5b 把 `max-width:1240px` 装回去，宽度必被压缩 —— 证明 C5 量的是真宽度；
  *   · C6 主版本 toggle 只能改自己那一行（`data-open` 不动）—— 旧实现一颗 state 管全部；
- *   · C8 展开前高度 ≤ 100、展开后 > 100 —— 旧实现无上限 ⇒ 展开前后同高，必败；
- *   · C9 徽标与标记文件同生同灭（先植入标记、点重建、再读盘）。
+ *   · C8b/C8c 折起有限高且被裁、展开后 max-height 变 none 且不再裁
+ *     —— 旧实现无上限 ⇒ 折起态 `max-height` 恒 `none`，必败；
+ *   · C9 徽标与标记文件同生同灭（先植入标记、点重建、再读盘），原因必须**直出**。
+ *
+ * ## 判据的契约版本（改断言前先看这里，别把已推翻的旧裁定当回归）
+ *   · C4 → BUG-695（2026-11-02「默认应该也是横向」）：槽随主图方向换形，
+ *     横素材整宽、竖素材 150 窄栏；**不是** BUG-647 的「槽恒 9:16」。
+ *   · C5 → BUG-800（2026-11-04「本页不该固定宽度居中」）：主栏铺满，
+ *     **不是** BUG-639 的 `max-w-[1240px] + mx-auto`。
+ *   · C6 → BUG-675（2026-11-02「第三栏所有功能都在展开中」）：备用源第三栏
+ *     仅展开态渲染 ⇒ 展开态只能从 `<li data-open>` 读，不能从 actions 元素读。
+ *   · C9 → BUG-710 C2（「原因必须直出，不能只藏在 title 里」）：原因在独立 span。
  *
  * Usage: APP_PORT(5180) DAEMON_PORT(19786) ORIG_VERIFY_OUT
  * Exit:  0 = 全通过；2 = 断言失败
@@ -128,13 +139,23 @@ const MEASURE = () => {
   const meta = q('[data-testid="series-meta"]')
   const tags = q('[data-testid="series-hero-tags"]')
   const desc = q('[data-testid="episode-focus-desc"]')
-  const grid = document.querySelector('[data-testid="series-detail"] .grid') ||
-    [...document.querySelectorAll('.grid')].find((n) => n.className.includes('max-w-[1240px]'))
+  /**
+   * BUG-841：主栏容器 BUG-800 已从 `max-w-[1240px] + mx-auto` 改为
+   * `w-full` 铺满（用户 2026-11-04 裁定：本页不该固定宽度居中）。旧选择器
+   * `[data-testid="series-detail"] .grid` / `.max-w-[1240px]` 已取不到任何元素，
+   * `grid.w` 恒 undefined —— 断言因此在测量一个不存在的容器。
+   */
+  const layout = q('[data-testid="series-detail-layout"]')
   return {
     vw: window.innerWidth,
-    grid: rect(grid),
+    layout: rect(layout),
+    // 「不套固定上限」的唯一直接证据：计算样式里没有 max-width。
+    layoutMaxW: layout ? getComputedStyle(layout).maxWidth : '',
     cover: rect(cover),
     coverOrientation: overview?.getAttribute('data-cover-orientation'),
+    // 槽的声明比例（BUG-695：槽形随主图方向变，比例由组件写在 `data-cover-ratio`）。
+    coverRatioAttr: cover ? Number(cover.getAttribute('data-cover-ratio')) || 0 : 0,
+    coverRatioStyle: cover ? getComputedStyle(cover).aspectRatio : '',
     // BUG-647：封面槽是**恒定纵图几何**，所以要分别量「槽」与「槽里的图」——
     // 只量槽会漏掉「横图贴顶、下方留白」这个用户真正看到的问题。
     coverImg: rect(cover ? cover.querySelector('img') : null),
@@ -145,12 +166,22 @@ const MEASURE = () => {
     tags: rect(tags),
     desc: rect(desc),
     descToggle: Boolean(q('[data-testid="episode-desc-toggle"]')),
+    // BUG-841：展开/折起要量的不是「涨了多少像素」，而是「限高裁切有没有解除」。
+    descClientH: desc ? desc.clientHeight : 0,
+    descScrollH: desc ? desc.scrollHeight : 0,
+    descMaxH: desc ? getComputedStyle(desc).maxHeight : '',
     sourceToggles: document.querySelectorAll('[data-testid="episode-source-toggle"]').length,
     altToggles: document.querySelectorAll('[data-testid="episode-source-alt-toggle"]').length,
     sourceText: (q('[data-testid="episode-source-info"]')?.textContent || '').trim(),
-    altOpenFlags: [...document.querySelectorAll('[data-testid="episode-source-alt-actions"]')].map(
-      (n) => n.closest('li')?.getAttribute('data-open'),
-    ),
+    /**
+     * BUG-841：备用源行的展开态必须从 **toggle（恒渲染）** 所在的 `<li data-open>`
+     * 去读，不能从 `episode-source-alt-actions` 去读 —— BUG-675（用户 2026-11-02
+     * 「第三栏所有功能都在展开中，这是强制要求的」）规定那一栏只在展开态渲染，
+     * 于是折叠态下旧载体恒为空数组，C6a 变成恒红（且测不到任何东西）。
+     */
+    altRowOpenFlags: [
+      ...document.querySelectorAll('[data-testid="episode-source-alt-toggle"]'),
+    ].map((n) => n.closest('li')?.getAttribute('data-open')),
   }
 }
 
@@ -178,11 +209,47 @@ async function main() {
     const wide = await page.evaluate(MEASURE)
     await page.screenshot(path.join(OUT_DIR, 'wide-633.png'))
 
+    /**
+     * C5 的契约在 BUG-800 变了（用户 2026-11-04 裁定 supersede）：
+     * 「其他所有功能模块页面都是 100% 宽度适配，本页不该固定宽度居中」
+     * ⇒ 撤除 BUG-639 的 `max-w-[1240px] + mx-auto`。BUG-639 仍然有效的部分
+     * （「正文别被拉成火车轨」）已下沉到文本层限宽（`episode-desc-zone`），
+     * 不该再用整块布局的固定宽度来守护。
+     *
+     * 所以判据改为量两件与像素无关的事实：① 主栏真的随窗口铺满；
+     * ② 计算样式里**不存在** max-width 上限。旧断言（≤1240 且居中）在当前
+     * 实现下必红，且它量的 `.grid` 容器在 BUG-800 后已不存在（恒 undefined）。
+     */
     add(
-      'C5 主栏宽度 ≤ 1240 且居中（超出部分作为两侧冗余）',
-      Boolean(wide.grid && wide.grid.w <= 1240 + 1 && wide.grid.w < wide.vw - 100),
-      `grid.w=${wide.grid?.w} vw=${wide.vw}`,
+      'C5 主栏随窗口铺满、无固定宽度上限（BUG-800 已撤销居中限宽）',
+      Boolean(wide.layout) && wide.layout.w >= wide.vw * 0.6 && wide.layoutMaxW === 'none',
+      `layout.w=${wide.layout?.w} vw=${wide.vw} max-width=${wide.layoutMaxW}`,
     )
+
+    /* C5 反向证伪：把上限装回去，宽度必须真的被压到 1240 —— 证明 C5 量的是真几何，
+       而不是「容器只要存在就绿」。旧实现本来就有 max-w ⇒ 变异前后同宽 ⇒ 必红。 */
+    const limitMut = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="series-detail-layout"]')
+      if (!el) return null
+      const before = Math.round(el.getBoundingClientRect().width)
+      const keep = el.getAttribute('style') || ''
+      el.style.maxWidth = '1240px'
+      const after = Math.round(el.getBoundingClientRect().width)
+      if (keep) el.setAttribute('style', keep)
+      else el.removeAttribute('style')
+      return { before, after }
+    })
+    if (!limitMut || limitMut.before <= 1241) {
+      notes.push(
+        `C5b 跳过：窗口太窄，装回 1240 上限不会压缩布局（before=${limitMut?.before}）`,
+      )
+    } else {
+      add(
+        'C5b 反向变异：装回 max-w:1240px 必被压到 ≤1241（C5 判据有牙）',
+        limitMut.after <= 1241 && limitMut.after < limitMut.before - 20,
+        `w ${limitMut.before}->${limitMut.after}`,
+      )
+    }
 
     add(
       'C3 标签行在说明之下（两者仍横向排列）',
@@ -190,30 +257,49 @@ async function main() {
       `meta.bottom=${wide.meta?.bottom} tags.y=${wide.tags?.y}`,
     )
 
-    if (wide.coverOrientation !== 'landscape') {
-      notes.push(`C4 跳过：剧集 ${SERIES_ID} 封面不是横版（${wide.coverOrientation}），前提不成立`)
+    if (!wide.cover) {
+      notes.push(`C4 跳过：未找到封面槽（series-cover），剧集 ${SERIES_ID}`)
     } else {
       /**
-       * C4 的契约在 BUG-647 变了（用户 2026-10-31 第 4 条：
-       * 「横图需要上下位置居中，按纵图方式显示。空余地方+背景色」）。
+       * C4 的契约在 BUG-695 又变了一次（用户 2026-11-02 第 3 条原话：
+       * 「主栏横向图片 … 这不符合需求. 是没有识别到还是什么? 默认应该也是横向.」）。
        *
-       * 旧判据（150×84、16:9 缩略图、在总览块内居中）已作废 —— 那正是「贴顶留白」
-       * 的成因：按图片方向写两套几何，横图那套天生比竖图矮，换主图就跳布局。
-       * 新判据是**几何与方向无关**：槽恒定 150 宽 9:16（≈267 高），图在槽内
-       * 双向居中 + `object-contain` + 槽有底色（剩下的空白由底色补，不是白洞）。
+       * BUG-647 曾把槽**恒钉**成 150 宽的 9:16（为「换图不跳」），横图只能
+       * `object-contain` 塞进去 ⇒ 上下两条底色空条，用户判「一张横图被塞进竖相框」。
+       * BUG-695 推翻它，改为**槽随主图方向换形**：
+       *   · 竖素材（h > w）⇒ 槽 150×267 在左、信息在右；
+       *   · 横素材 ⇒ 槽整宽 16:9 在上、信息在下，图铺满无黑边。
+       *
+       * 因此判据不能再写死 150×267（那是 BUG-647 的值，横素材下必红 —— 本轮 7 红之一）。
+       * 现在量的是两件与具体像素无关的事实：
+       *   ① 槽形与该方向应有的形态一致（横 ⇒ 整宽；竖 ⇒ 150 窄栏）；
+       *   ② 槽的实测宽高比 == 组件声明的 `data-cover-ratio`（声明了没生效也会被抓）。
        */
-      const expectH = Math.round(((wide.cover?.w ?? 0) * 16) / 9)
+      const coverW = wide.cover.w
+      const coverH = wide.cover.h
+      const ratio = wide.coverRatioAttr
+      const ratioErr = ratio > 0 && coverH > 0 ? Math.abs(coverW / coverH - ratio) / ratio : 1
+      const isLandscape = wide.coverOrientation === 'landscape'
+
       add(
-        'C4a 封面槽仍是纵图几何：宽 150、高 ≈ 9:16（≈267）',
-        Boolean(wide.cover) && wide.cover.w <= 152 && wide.cover.w >= 148 &&
-          Math.abs((wide.cover.h ?? 0) - expectH) <= 4,
-        `cover=${wide.cover?.w}x${wide.cover?.h} expectH≈${expectH} orientation=${wide.coverOrientation}`,
+        isLandscape
+          ? 'C4a 横素材封面槽整宽（BUG-695：槽随方向换形，不再塞进竖相框）'
+          : 'C4a 竖素材封面槽为 150 窄栏（左侧竖形）',
+        isLandscape
+          ? coverW >= (wide.overview?.w ?? Infinity) - 2
+          : coverW >= 148 && coverW <= 152,
+        `cover=${coverW}x${coverH} overview.w=${wide.overview?.w} orientation=${wide.coverOrientation}`,
+      )
+      add(
+        'C4a2 槽的实测宽高比 == 声明比例 data-cover-ratio（未被内容撑开）',
+        ratio > 0 && ratioErr <= 0.02,
+        `ratioAttr=${ratio} actual=${(coverH > 0 ? coverW / coverH : 0).toFixed(3)} err=${(ratioErr * 100).toFixed(1)}%`,
       )
       // 图在槽内双向居中（横图上下居中、竖图填满）—— 横向与纵向都 ±2px
-      const dx = wide.coverImg && wide.cover
+      const dx = wide.coverImg
         ? Math.abs(wide.coverImg.x + wide.coverImg.w / 2 - (wide.cover.x + wide.cover.w / 2))
         : 999
-      const dy = wide.coverImg && wide.cover
+      const dy = wide.coverImg
         ? Math.abs(wide.coverImg.y + wide.coverImg.h / 2 - (wide.cover.y + wide.cover.h / 2))
         : 999
       add(
@@ -234,39 +320,67 @@ async function main() {
       )
     }
 
-    /* ── C4 反向证伪：① 宽度写 100% 必超 160；② 槽换回 16:9 高度必须塌到 ≈84 ── */
-    const mutated = await page.evaluate(() => {
+    /* ── C4 反向证伪：把槽的几何推离声明值，实测必须跟着变 ──
+       BUG-841：旧的两条变异（width:100% 必超 160 / 换 16:9 必塌到 84）是 BUG-647
+       「槽恒 9:16」时代的判据，槽改随方向换形后它们**变异都不再生效**
+       （横槽本来就整宽、本来就不是 16:9 ⇒ 改前改后同值），于是变成恒红/恒绿。
+       现在按方向挑变异方向，且用**相对比例**而非绝对像素做阈值：
+         · 横槽：宽改 150px ⇒ 必缩到 <70%；比例改 9:16 ⇒ 高必涨 >1.5 倍；
+         · 竖槽：宽改 100% ⇒ 必涨 >1.5 倍；比例改 16:9 ⇒ 高必跌 <80%。
+       旧实现（槽恒 150×267 却报横素材）下两条变异都无变化 ⇒ 必红，牙齿仍在。 */
+    const mutated = await page.evaluate((landscape) => {
       const el = document.querySelector('[data-testid="series-cover"]')
       if (!el) return null
-      const before = el.getBoundingClientRect().width
-      const beforeH = el.getBoundingClientRect().height
       const keep = el.getAttribute('style') || ''
-      el.style.width = '100%'
-      const after = el.getBoundingClientRect().width
-      if (keep) el.setAttribute('style', keep)
-      else el.removeAttribute('style')
-      // 反向变异②：把纵图几何换成横图几何，高度必须跟着塌 —— 证明 C4a 量的是槽的
-      // 真几何，而不是「恰好图有这么高」。
-      el.style.aspectRatio = '16 / 9'
-      const afterH = el.getBoundingClientRect().height
-      if (keep) el.setAttribute('style', keep)
-      else el.removeAttribute('style')
-      return {
-        before: Math.round(before),
-        after: Math.round(after),
-        beforeH: Math.round(beforeH),
-        afterH: Math.round(afterH),
+      const restore = () => {
+        if (keep) el.setAttribute('style', keep)
+        else el.removeAttribute('style')
       }
-    })
+      const r0 = el.getBoundingClientRect()
+      const before = Math.round(r0.width)
+      const beforeH = Math.round(r0.height)
+      let after
+      let afterH
+      if (landscape) {
+        // ① 整宽的横槽改成 150 窄栏 ⇒ 宽度必须缩
+        el.style.width = '150px'
+        after = Math.round(el.getBoundingClientRect().width)
+        restore()
+        // ② 横比例改成 9:16 ⇒ 高度必须涨（314 宽 ⇒ ≈558）
+        el.style.aspectRatio = '9 / 16'
+        afterH = Math.round(el.getBoundingClientRect().height)
+        restore()
+      } else {
+        el.style.width = '100%'
+        after = Math.round(el.getBoundingClientRect().width)
+        restore()
+        el.style.aspectRatio = '16 / 9'
+        afterH = Math.round(el.getBoundingClientRect().height)
+        restore()
+      }
+      return { before, after, beforeH, afterH, landscape }
+    }, wide.coverOrientation === 'landscape')
     add(
-      'C4e 反向变异：宽度写回 width:100% 必超 160（判据有牙）',
-      Boolean(mutated && mutated.after > 160 && mutated.after > mutated.before),
-      `before=${mutated?.before} after=${mutated?.after}`,
+      wide.coverOrientation === 'landscape'
+        ? 'C4e 反向变异：横槽写死 150px 必缩到 <70% 宽（C4a 量的是真几何）'
+        : 'C4e 反向变异：竖槽写回 width:100% 必胀到 >1.5 倍（C4a 量的是真几何）',
+      Boolean(mutated) &&
+        mutated.after > 0 &&
+        (mutated.landscape
+          ? mutated.after < mutated.before * 0.7
+          : mutated.after > mutated.before * 1.5),
+      `w ${mutated?.before}->${mutated?.after}（${mutated?.landscape ? '横槽' : '竖槽'}）`,
     )
     add(
-      'C4f 反向变异：槽换回 16:9 高度必塌到 ≈84（C4a 量的是槽几何）',
-      Boolean(mutated && mutated.afterH < mutated.beforeH - 100),
-      `h ${mutated?.beforeH}->${mutated?.afterH}`,
+      wide.coverOrientation === 'landscape'
+        ? 'C4f 反向变异：横槽比例改 9:16 高度必涨 >1.5 倍（C4a2 量的是声明比例）'
+        : 'C4f 反向变异：竖槽比例改 16:9 高度必跌到 <80%（C4a2 量的是声明比例）',
+      Boolean(mutated) &&
+        mutated.afterH > 0 &&
+        (mutated.landscape
+          ? mutated.afterH > mutated.beforeH * 1.5
+          : mutated.afterH < mutated.beforeH * 0.8),
+      `h ${mutated?.beforeH}->${mutated?.afterH}（${mutated?.landscape ? '横槽' : '竖槽'}）`,
     )
 
     /* ═══ C1 / C2：编辑弹窗 ═══════════════════════════════════════ */
@@ -322,6 +436,11 @@ async function main() {
         ? {
             h: Math.round(el.getBoundingClientRect().height),
             toggle: !!toggle,
+            // BUG-841：判断「真的被限高裁掉了」不能只看高度 —— 要看限高是否生效
+            // （computed max-height 有限值）且内容确实超出（scrollHeight > clientHeight）。
+            clientH: el.clientHeight,
+            scrollH: el.scrollHeight,
+            maxH: getComputedStyle(el).maxHeight,
             // BUG-648：按钮已经在介绍标题右边，文案不该再自带省略号前缀
             // （「…展开」在标题右侧读起来像半句话）。同时必须**非空**：
             // 切成纯文字后若 i18n 键取不到，会退化成空按钮，那是另一种坏。
@@ -347,12 +466,71 @@ async function main() {
     await delay(400)
     const expanded = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="episode-focus-desc"]')
-      return el ? Math.round(el.getBoundingClientRect().height) : null
+      return el
+        ? {
+            h: Math.round(el.getBoundingClientRect().height),
+            clientH: el.clientHeight,
+            scrollH: el.scrollHeight,
+            maxH: getComputedStyle(el).maxHeight,
+          }
+        : null
     })
+    /**
+     * BUG-841：「展开」要断的语义是**限高裁切被解除**，不是「高度涨了 20px」。
+     * 旧断言（`expanded > collapsed.h + 20`）把「介绍必然明显被裁」当成了前提：
+     * 本机实测该集介绍 135 字、scrollHeight 只比 clamp 多 6px（96 → 102），
+     * 于是展开只涨 6px —— 功能完全正确，断言却红。
+     * 现在量三件与文案长度无关的事实：折叠态确实有限高且确实被裁；
+     * 展开后 max-height 变 none、且 clientHeight == scrollHeight（不再裁）。
+     */
+    const clampPx = collapsed ? parseFloat(collapsed.maxH) : NaN
     add(
-      'C8b 点「…展开」后高度必须增长（旧实现无上限 ⇒ 前后同高）',
-      expanded != null && collapsed != null && expanded > collapsed.h + 20,
-      `collapsed=${collapsed?.h} expanded=${expanded}`,
+      'C8b 折起态：限高生效且内容确实被裁（max-height 有限值 + scrollHeight 溢出）',
+      Boolean(collapsed) &&
+        Number.isFinite(clampPx) &&
+        clampPx <= 100 &&
+        collapsed.scrollH > collapsed.clientH,
+      `max-height=${collapsed?.maxH} client=${collapsed?.clientH} scroll=${collapsed?.scrollH}`,
+    )
+    add(
+      'C8c 点「展开」后限高被移除且不再裁切（旧实现无上限 ⇒ max-height 恒 none，必红）',
+      Boolean(expanded) &&
+        expanded.maxH === 'none' &&
+        Math.abs(expanded.scrollH - expanded.clientH) <= 2 &&
+        expanded.h >= (collapsed?.h ?? Infinity) - 1,
+      `max-height=${expanded?.maxH} client=${expanded?.clientH} scroll=${expanded?.scrollH} h=${collapsed?.h}->${expanded?.h}`,
+    )
+
+    /* C8d 判据自检：折回后再把限高摘掉（= 旧实现「介绍无上限」），C8b 必须不再成立。
+       这条让「C8b 有牙」成为每次跑批都自证的事实，而不是写在注释里的说法。 */
+    await page.evaluate(() =>
+      document.querySelector('[data-testid="episode-desc-toggle"]')?.click(),
+    )
+    await delay(250)
+    const noClamp = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="episode-focus-desc"]')
+      if (!el) return null
+      const keep = el.getAttribute('style') || ''
+      el.style.maxHeight = 'none'
+      const out = {
+        maxH: getComputedStyle(el).maxHeight,
+        clientH: el.clientHeight,
+        scrollH: el.scrollHeight,
+      }
+      if (keep) el.setAttribute('style', keep)
+      else el.removeAttribute('style')
+      return out
+    })
+    const noClampPx = noClamp ? parseFloat(noClamp.maxH) : NaN
+    add(
+      'C8d 判据自检：摘掉限高（等于旧实现无上限）后 C8b 必失败（有牙）',
+      !(
+        Boolean(noClamp) &&
+        Number.isFinite(noClampPx) &&
+        noClampPx <= 100 &&
+        noClamp.scrollH > noClamp.clientH
+      ),
+      `max-height=${noClamp?.maxH} client=${noClamp?.clientH} scroll=${noClamp?.scrollH}`,
     )
 
     /* ═══ C6 / C7：来源区块（多源剧集） ═══════════════════════════ */
@@ -375,10 +553,16 @@ async function main() {
       )
       await delay(300)
       const after = await page.evaluate(MEASURE)
+      /**
+       * BUG-841：展开态载体换成 `episode-source-alt-toggle` 所在的 `<li data-open>`。
+       * 旧载体 `episode-source-alt-actions` 受 BUG-675 约束（用户 2026-11-02
+       * 「第三栏所有功能都在展开中，这是强制要求的」）只在展开态渲染，
+       * 于是折叠态下它恒为空数组 ⇒ 这条断言恒红，且根本没在测「连带展开」。
+       */
       add(
         'C6a 展开主版本不会连带展开备用源',
-        after.altOpenFlags.length > 0 && after.altOpenFlags.every((f) => f === '0'),
-        `altOpen=${JSON.stringify(after.altOpenFlags)}`,
+        after.altRowOpenFlags.length > 0 && after.altRowOpenFlags.every((f) => f === '0'),
+        `altOpen=${JSON.stringify(after.altRowOpenFlags)}`,
       )
       const gotPath = await page.evaluate(
         () => !!document.querySelector('[data-testid="episode-source-primary-row"] [data-testid="episode-source-path"]'),
@@ -394,9 +578,29 @@ async function main() {
       const perAlt = await page.evaluate(MEASURE)
       add(
         'C6c 备用源各自展开（只有被点的那条 data-open=1）',
-        perAlt.altOpenFlags[0] === '1' &&
-          perAlt.altOpenFlags.slice(1).every((f) => f === '0'),
-        `altOpen=${JSON.stringify(perAlt.altOpenFlags)}`,
+        perAlt.altRowOpenFlags[0] === '1' &&
+          perAlt.altRowOpenFlags.slice(1).every((f) => f === '0'),
+        `altOpen=${JSON.stringify(perAlt.altRowOpenFlags)}`,
+      )
+
+      /* C6d 判据自检：把一条备用源强置为展开（= 旧实现「一颗 state 管全部」的后果），
+         C6a 必须不再成立 —— 让 C6a 的牙齿每次跑批自证。 */
+      const c6d = await page.evaluate(() => {
+        const li = document.querySelector('[data-testid="episode-source-alt-toggle"]')?.closest('li')
+        if (!li) return null
+        const keep = li.getAttribute('data-open')
+        li.setAttribute('data-open', '1')
+        const flags = [
+          ...document.querySelectorAll('[data-testid="episode-source-alt-toggle"]'),
+        ].map((n) => n.closest('li')?.getAttribute('data-open'))
+        if (keep === null) li.removeAttribute('data-open')
+        else li.setAttribute('data-open', keep)
+        return { flags }
+      })
+      add(
+        'C6d 判据自检：把备用源置为展开后 C6a 必失败（有牙）',
+        Boolean(c6d) && !(c6d.flags.length > 0 && c6d.flags.every((f) => f === '0')),
+        `altOpen=${JSON.stringify(c6d?.flags)}`,
       )
     }
 
@@ -421,17 +625,30 @@ async function main() {
       ).catch(() => {})
       const badge = await page.evaluate(() => {
         const el = document.querySelector('[data-testid="episode-transcode-failed"]')
+        const reason = document.querySelector('[data-testid="episode-transcode-reason"]')
         return {
           present: !!el,
           text: (el?.textContent || '').trim(),
           title: el?.getAttribute('title') || '',
+          // BUG-841：原因在 BUG-710 C2 之后是**独立直出的 span**（`episode-transcode-reason`），
+          // 不再挂在徽标的 `title` 上 —— 用户原话那条要求是「原因必须直出，不能只藏在
+          // title 里」。旧断言查 badge.title 因此恒空，属判据过期，不是功能缺失。
+          reason: (reason?.textContent || '').trim(),
+          reasonTitle: reason?.getAttribute('title') || '',
           rowDot: document.querySelectorAll('[data-testid="episode-play-state"][data-state="error"]').length,
         }
       })
       add(
-        'C9a 转码失败在右栏标出（徽标 + 原因）',
-        badge.present && badge.text.includes('转码失败') && badge.title.includes('exit status'),
-        `text="${badge.text}" title="${badge.title.slice(0, 40)}"`,
+        'C9a 转码失败在右栏标出（徽标 + 原因直出，BUG-710 C2）',
+        badge.present && badge.text.includes('转码失败') && badge.reason.includes('exit status'),
+        `text="${badge.text}" reason="${badge.reason.slice(0, 40)}" title="${badge.title.slice(0, 40)}"`,
+      )
+      /* C9e 判据自检：原因必须**不在** `title` 上（BUG-710 C2 明令「不能只藏在 title 里」）。
+         若哪天有人把原因挪回 title、去掉直出 span，C9a 会红，这条也会红 —— 双向钉死形态。 */
+      add(
+        'C9e 判据自检：原因确实不在徽标 title 上（回退成「只藏 title」必红）',
+        badge.present && badge.title === '' && badge.reason !== '',
+        `title="${badge.title}" reasonLen=${badge.reason.length}`,
       )
       add('C9b 选集行同步出问题状态灯', badge.rowDot >= 1, `dots=${badge.rowDot}`)
 
