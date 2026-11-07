@@ -1,6 +1,6 @@
 ---
 status: draft
-revision: v3
+revision: v4
 author: AI（依据本机实读取证）
 date: 2026-11-08
 topic: media-library
@@ -11,10 +11,10 @@ landed-in: 无（方案待拍板；未改产品代码）
 superseded-by: —
 ---
 
-# 统一格式留存 · 压缩留存 + 原档短期保险（承接 BUG-847）
+# 统一格式留存 · 转码插件内的压缩留存 + 原档短期保险（承接 BUG-847）
 
 > 本档只写**方案与事实**。所有「现状」项带真实文件路径与行号；所有「拟议」项是契约、参数、
-> 判据，不含伪代码。v1/v2/v3 **均未改产品代码**。视觉原型在对话内内联渲染，不往仓库落 HTML。
+> 判据，不含伪代码。v1–v4 **均未改产品代码**。视觉原型在对话内内联渲染，不往仓库落 HTML。
 
 ## 修订记录
 
@@ -24,19 +24,33 @@ superseded-by: —
 多一份、没算稳态占用，故零转码主路推翻，改为压缩留存 + 原档作回滚保险。
 
 **v2 → v3**（用户 2026-11-08 质疑）：「你的抽样基于什么分辨率，不同分辨率不同码流考虑了吗？
-转码时码流不应该放大考虑了吗？」两问都成立，v2 有三个方法缺陷：
+转码时码流不应该放大考虑了吗？」两问都成立：v2 单维码率分层未控分辨率、`max(w,h)` 分带把竖屏
+误归 2160p+、§3.3 宣称 cap 但实测全没带、`≥8 Mbps ⇒ 0.273` 是单样本外推。改按短边 × 码率
+3×3 交叉分层 9 组 × 2（no-cap / capped）实测，引入 bppf 为第一预测因子与产物实测断言。
 
-1. **抽样是单维码率分层**，6 层各取 1 条中位体积样本，未控制分辨率。样本实际混杂
-   `720×1280 / 1080×1922 / 1152×2048 / 1920×1080 / 1280×720`，即同为「≥6 Mbps」层，
-   每像素分到的比特可以差 3 倍。分布统计还用 `max(w,h)` 分带，把竖屏 `1080×1920`
-   误归到 2160p+ 档（真实是短边 1080p）。⇒ 改按**短边** × 码率 3×3 交叉分层，并引入 bppf。
-2. **v2 的 §3.3 宣称要 `-maxrate` cap，但 §1.4/§1.5 所有 CRF22 实测都没带 cap**，
-   数字与方案不一致。⇒ 补 9 组 × 2（no-cap / capped）逐组对照实测。
-3. **「≥8 Mbps 压到 0.273」是单样本外推**。交叉实测同码率层、不同分辨率比率从 0.317 到 0.587，
-   单层内不同内容也能差 1.6×。⇒ 交叉分层只作容量规划，**逐条 20s 预检才是裁决点**。
+**v3 → v4**（用户 2026-11-08 裁定，本轮）：「这属于转码插件的功能吧？进度应该在转码？上面说的
+所有配置参数都按照中文说明配置对应到 FFmpeg 转码时的参数。实现方式按照下载完成 hook 监听注册
+方式，转码完成监听通知，这种方式，保证各个模块间完全独立。然后分辨率对应的码流表等等除了上面
+推荐的，高一点，低一点的都列几条表和自定义保证用户可以自行配置。评估下方案，以及转码显示的
+原型设计，对应的按钮画面调用哪些接口这些设计都需要评估。」
 
-v2 中成立且 v3 保留：压缩留存为主路、原档短期保险与三重校验、provenance 与防重下、
-库根路径标准、派生代理与留存产物分离、后台不抢播放槽。
+v3 有三处判断错误，本轮逐条撤回：
+
+1. **归属错误**：v3 §3.10 把留存配置放「设置页 `retention-settings` 卡片」、§3.11 为此设计一整套
+   设置页 testid、§3.8 写「`TranscodePanel.tsx` 零改动」。事实是 `transcode` 已是 `ViewId` 一级视图
+   （`nav/index.ts:40`）、侧栏「插件」分组（`Sidebar.tsx:426-436`）、`MainLayout.tsx:518-526` 挂载，
+   且面板内已有任务队列 / 进度条 / 预设 / 高级参数 / 命令预览 / 取消重试移除。
+   ⇒ **功能与进度整体归入转码插件，撤销设置页卡片方案**。
+2. **「零改动 = 契约隔离」的推理不成立**：v3 §3.8 以「防止用户改一次预设就改变后台行为」为由把
+   自动留存与转码插件完全隔开。正确的隔离边界是**配置真源**，不是 UI 外壳：共享任务表与页面、
+   策略配置独立落 `app_setting`，手动预设与留存档位互不影响。两者可以同时成立。
+3. **解耦方式缺失**：v3 §3.6 写「下载完成 / 入库时提交」但没定义提交机制；现状全仓**没有**
+   EventBus / hook registry / Tauri `emit` / WebSocket，转码完成零事件（B 节事实）。
+   ⇒ 新增 `orig_core::DomainEvent` 共享契约 + 进程内广播总线，生产者与消费者只依赖契约 crate。
+
+v3 中成立且 v4 完整保留：压缩留存为主路、原档短期保险与三重校验、provenance 与防重下、
+库根路径标准、派生代理与留存产物分离、后台不抢播放槽、bppf 决策链与 cap 三层、9 组交叉实测
+的全部数字、播放链前端零改动。
 
 ## 0. 裁定依据（原话 → 结论）
 
@@ -50,6 +64,11 @@ v2 中成立且 v3 保留：压缩留存为主路、原档短期保险与三重�
 | 5 | 不能 720→1080、2000k→4000k | 分辨率只降不升 + cap 三层约束 + 质量闸门 + 收益闸门 |
 | 6 | 整理下给个方案 / 评估下 | 本档即交付物；施工需单独授权 |
 | 7 | 不同分辨率不同码流 / 码流不应放大 | **bppf 为第一预测因子**，按短边分辨率分档；cap 用 bppf 预算，且以产物实测码率作硬断言 |
+| 8 | 这属于转码插件的功能吧？进度应该在转码？ | **成立**：功能与进度归入 `TranscodePanel`，复用 `transcode_job` 队列与 `JobRow`；不新增页面、不新增一级导航 |
+| 9 | 所有配置参数按中文说明配置对应到 FFmpeg 参数 | §3.11 三组参数表逐项给「中文说明 / 键 / 默认 / FFmpeg argv / 依据」；命令预览实时绑定 |
+| 10 | 下载完成 hook 监听注册 + 转码完成监听通知，模块完全独立 | §3.9 三层：`orig_core::DomainEvent` 契约 + `AppState.domain_events` 广播 + 生产者/消费者零 import |
+| 11 | 分辨率码流表：推荐、高一点、低一点都列几条 + 自定义 | §3.12 短边带 × 3 档 + 每带自定义行，落 `app_setting` 持久化；档位只供参数，逐条预检双闸门仍唯一裁决 |
+| 12 | 评估方案 + 转码显示原型 + 按钮画面调用哪些接口 | §3.8 评估、§3.13 端点与按钮映射、§3.14 UI 契约；原型在对话内内联渲染 |
 
 ## 1. 事实基线（本机实测，可复现）
 
@@ -69,15 +88,15 @@ v2 中成立且 v3 保留：压缩留存为主路、原档短期保险与三重�
 p90=9.77 / max=15.49 Mbps（n=325）；`mov/h264` 263、`mov/hevc` 53、`mpegts/h264` 6、`mkv/webm h264` 3。
 现行预烤代理 19 份 / 1951.6 MiB = 对应源 5851 MiB 的 33.4%，但它是**源之外的第二份**。
 
-### 1.2 分辨率口径纠正（v3 新增）
+### 1.2 分辨率口径纠正（v3）
 
 按**短边** `min(w,h)` 分带（竖屏 `1080×1920` 与横屏 `1920×1080` 同属 1080p 带）：
 
-| 短边带 | 条目 | 体积 | 码率 p50 / p90 | 说明 |
-|---|---|---|---|---|
-| ≤720p | 61 | 8.57 GiB | — | 以 `720×1280` 竖屏为主 |
-| 1080p | 89 | 21.77 GiB | — | 含 `1080×1922` 竖屏、`1920×1080` 横屏 |
-| ≥1150p | 6 | 1.30 GiB | — | `1152×2048` / `2688×2160` |
+| 短边带 | 条目 | 体积 | 说明 |
+|---|---|---|---|
+| ≤720p | 61 | 8.57 GiB | 以 `720×1280` 竖屏为主 |
+| 1080p | 89 | 21.77 GiB | 含 `1080×1922` 竖屏、`1920×1080` 横屏 |
+| ≥1150p | 6 | 1.30 GiB | `1152×2048` / `2688×2160` |
 
 竖屏 118 条 / 20.49 GiB，横屏 38 条 / 11.16 GiB ⇒ **竖屏是主体**。
 v2 用 `max(w,h)` 得出的「2160p+ 95 条 / 23.07 GiB」是分带口径错误，本档作废。
@@ -133,7 +152,7 @@ v2 的 6 层样本实际分辨率（每层仅 1 条，未控制分辨率变量�
 ⇒ **答案：没有按分辨率抽样**，6 条横跨三个短边带，且竖屏/横屏混杂；单一绝对码率层内
 bppf 相差 2–4 倍，因此「≥8 Mbps ⇒ 0.273」不能推广到整个码率层。这是 v2 的方法缺陷，不是数据错。
 
-### 1.7 交叉分层 + cap 对照实测（v3 新增，9 组 × 2）
+### 1.7 交叉分层 + cap 对照实测（v3，9 组 × 2）
 
 口径：短边带 `≤720 / 1080 / ≥1150` × 码率层 `<2.5 / 2.5–6 / ≥6` Mbps，每层取体积中位条目，
 各切 20s `-c copy` 参考片段，用 `libx264 medium crf22` 编码两次：
@@ -171,7 +190,7 @@ bppf 相差 2–4 倍，因此「≥8 Mbps ⇒ 0.273」不能推广到整个码�
    1.016 降到 0.316。`bppf < 0.07` 的 4 组（1.12 GiB）比率 0.720–1.016 全部不该压；
    `bppf ≥ 0.07` 的 5 组（30.52 GiB）比率 0.316–0.585 全部值得压。**分界干净、无交叉**。
 
-### 1.8 按交叉分层重算的稳态账（替换 v2 的 §1.5 结论）
+### 1.8 按交叉分层重算的稳态账
 
 以 capped 比率、逐层施加「≤0.75 且 VMAF ≥93」双闸门，未过闸门的层按 1.0（不压）计：
 
@@ -183,8 +202,6 @@ bppf 相差 2–4 倍，因此「≥8 Mbps ⇒ 0.273」不能推广到整个码�
 | KEEP 层 | 0.81 GiB（2.6%，倒挂或画质不达标） |
 | 全库稳态 | 46.41 GiB → **30.34 GiB（省 34.6%）** |
 
-v2 给的是「省 16.30 GiB / 51.5%」，v3 是「省 16.07 GiB / 50.8%」——**结论数值稳定**，
-因为高码率层估低了而中码率层估高了相互抵消；但依据链已从单维外推换成 9 组交叉实测 + cap 对照。
 该数仍只是容量规划：**同层内不同内容比率可差 1.6×，逐条 20s 预检才是唯一裁决点**（§3.2）。
 
 ## 2. 现状缺陷（代码事实，行号为当前工作树）
@@ -195,14 +212,19 @@ v2 给的是「省 16.30 GiB / 51.5%」，v3 是「省 16.07 GiB / 50.8%」—�
 | D2 | 格式转换产物注册成 `source=local` + `ref=绝对路径` 的**新条目**，丢原 TG 出处 | `orig-media/src/transcode.rs:1011-1037` |
 | D3 | 落点不合规：库根 `<download_root>/.orighub/library`、归仓命名 `<chatSlug>-<chatId>/<messageId>-<titleSlug>.<ext>`、`file_path` 存相对路径；格式转换产物却落 `<download_root>/transcode/`，兼容代理落 `.orighub/proxies/` | `store.rs:2883-2903`、`cache.rs:219-264`、`transcode.rs:28-30,509-523` |
 | D4 | 去重判据只认源字节：`cached_path()` = `downloaded` 标志 + 源文件在盘 | `routes.rs:1304-1324,3658`、`cache.rs:481-527` |
-| D5 | 放大入口真实存在：`compress` 预设 `scaleHeight:720` 无条件缩放；`quality` 预设 CRF18 无码率上限；compat proxy 的 `-fpsmax 30` 抽掉 60fps 源帧 | `tauri-shell/src/api/transcode.ts:129-152`、`transcode.rs:257-259`、`routes.rs:9644-9676` |
+| D5 | 放大入口真实存在：`compress` 预设 `scaleHeight:720` 无条件缩放；`quality` 预设 CRF18 无码率上限；compat proxy 的 `-fpsmax 30` 抽掉 60fps 源帧 | `api/transcode.ts:129-152`、`transcode.rs:257-259`、`routes.rs:9644-9676` |
 | D6 | 预烤无闸门：`set_playback_window` 对窗口内每个 id 无条件 `start_compat_bake` | `routes.rs:8501-8511`（BUG-846） |
 | D7 | **两套建表入口**：`schema.rs::migrate` 的 `CORE_DDL` 与 `store.rs::open` 的 `execute_batch` 各自建表；`transcode_job` 只存在于后者。新增表漏登记任一处 ⇒ 另一进程开库缺表 | `schema.rs:21-35,66-139,145-148`、`store.rs:1090,1200-1219` |
 | D8 | `transcode_pump` 的 ffmpeg 输出到 **`pipe:1` + fMP4 空 moov**（`routes.rs:9671-9676`），是为实时流设计的，**不是可长期留存的文件**；`COMPAT_ENCODE_PROFILE`（`routes.rs:6561`）被实时流与落盘代理共用 | `routes.rs:9539-9555,9587-9683` |
-| D9 | `ItemFormat`（`media.ts:445-457`）没有 fps 字段，DB `format_json` 实测 fps=None；bppf 无法由现有 API 算出，必须现场 `ffprobe` | `tauri-shell/src/api/media.ts:445-482` |
+| D9 | `ItemFormat`（`media.ts:445-457`）没有 fps 字段，DB `format_json` 实测 fps=None；bppf 无法由现有 API 算出，必须现场 `ffprobe` | `api/media.ts:445-482` |
 | D10 | 格式转换插件把产物 `upsert_media_item("local", 绝对路径)` 注册成新条目并 `file_items_into_series`，与「只留一份、绑定原出处」冲突 | `transcode.rs:1009-1037` |
+| D11 | **转码完成零事件**：`supervise()` 成功/失败分支只有 `persist_final` / `remove_slot` / `sched_notify` / `push_log`，无 SSE、无 Tauri emit、无回调；前端靠 1.5s 轮询感知 | `transcode.rs:1009-1075`、`TranscodePanel.tsx:124-150` |
+| D12 | **无事件总线 / hook registry**：全仓无 `EventBus`、`hook`、`on_complete`、Tauri `emit`/`listen`、WebSocket。daemon 有 `SseEvent` + `broadcast::Sender`（`state.rs:291`、`main.rs:211`），但 `orig-media::state::AppState`（`state.rs:97-262`）**没有 events 字段**；TG 缓存下载完成入库（`routes.rs:3594-3907`）后不发事件；HTTP 下载完成发 `SseEvent::Completed`（`engine.rs:443`）却**不入库**（`orig-daemon/src/files.rs:1-13`） | 见本表位置 |
+| D13 | **转码预设不可持久化**：`TRANSCODE_PRESETS_PARAMS` 是前端常量表，面板 `useState` 每次挂载重置，无 localStorage / 后端读写；只有并发数落 `app_setting`。⇒ 用户「自行配置」必须新增持久化 | `api/transcode.ts:125-153`、`TranscodePanel.tsx:75-76`、`store.rs:2557-2583` |
+| D14 | `clear_finished`（清空全部 `done/failed/canceled`）**无 kind 过滤**；若留存任务与手动转换共用 `transcode_job`，点「清空已结束」会一并清掉留存任务历史 | `transcode.rs:927-933`、`TranscodePanel.tsx:375-386` |
+| D15 | 前端 SSE 白名单是 7 个硬编码事件名，新增事件须前后端各改一处 | `api/daemon.ts:971-979`、`orig-core/src/protocol.rs:404-435` |
 
-## 3. 方案 v3
+## 3. 方案 v4
 
 ### 3.1 三类字节与生命周期
 
@@ -212,32 +234,32 @@ v2 给的是「省 16.30 GiB / 51.5%」，v3 是「省 16.07 GiB / 50.8%」—�
 | B 留存产物 | 压缩后的可播 H.264 MP4 | `library_root` 下归仓命名 | **长期唯一留存**，受清理链保护 |
 | C 派生代理 | 预烤/实时转码临时流 | `.orighub/proxies/`（不变） | 20GiB LRU 预算、可再生、不进库 |
 
-### 3.2 决策链：bppf 优先（替换 v2 的纯码率判据）
+### 3.2 决策链：bppf 优先
 
 `bppf = source_bitrate_bps / (width × height × source_fps)`，**三个量一律来自同一次 `ffprobe`
 全片探测**，禁止取 DB `format_json` 缓存（D9：fps 实测为 None）。
 
-1. **KEEP（免转码）**：`bppf < 0.07` ⇒ 实测 4 组全部倒挂或收益 <25%，直接沿用源，
+1. **KEEP（免转码）**：`bppf < bppfKeep`（默认 0.07）⇒ 实测 4 组全部倒挂或收益 <25%，直接沿用源，
    连 20s 预检都不跑。覆盖本库 1.12 GiB。
 2. **REMUX**：编码可解但容器不被接受（mpegts 伪装 mp4、mkv/webm）⇒
    `-c copy -movflags +faststart`，逐帧无损 0.18s/条；全库当前 6+3 条。
-3. **PRECHECK（20s）**：`bppf ≥ 0.07` ⇒ 切 20s 用目标 profile 试压，实测
+3. **PRECHECK（20s）**：`bppf ≥ bppfKeep` ⇒ 切 20s 用目标档位试压，实测
    `产物/源片段` 比率、产物平均码率、SSIM/VMAF；不达 §3.3 三闸门即 KEEP，**零产物字节**。
 4. **COMPRESS（主路）**：预检通过 ⇒ 全片编码，走 §3.7 校验窗口，通过后删源。
 5. **FAILED**：产物校验失败 ⇒ 丢产物、保留源、标 `failed` 留原因，不无限重试。
 
-分辨率带只用于**选 cap 预算与统计展示**，不用于跳过判断——判断只看 bppf 与逐条预检实测。
+分辨率带只用于**选 cap 预算、选档位与统计展示**，不用于跳过判断——判断只看 bppf 与逐条预检实测。
 
-### 3.3 分辨率感知的只降不升 cap（质疑 2 的落地）
+### 3.3 分辨率感知的只降不升 cap
 
 | 维度 | 定案 |
 |---|---|
 | 编码器 | `libx264` / `preset medium` / `crf 22` / `-pix_fmt yuv420p` / MP4 `+faststart` |
 | 分辨率 | **不缩放**；必须限时 `-vf scale=-2:'min(TARGET_H,ih)'`，禁止 `h > ih`（上采样实测 +80%） |
 | 帧率 | `fps_out = source_fps`，**不抽帧**（现行 `fpsmax30` 使 60fps 源 VMAF 掉到 50.5） |
-| **cap 参数层** | `cap = min(source_bitrate, 0.10 × width × height × fps)`；`-maxrate cap -bufsize 2*cap`。`0.10` 的依据：本次 9 组通过质量闸门的产物 bppf 实测 0.040–0.073，0.10 是留余量的保险丝，只拦异常放大、不干预正常压缩（中高 bppf 六组 cap 前后差 ≤0.011 已证） |
+| **cap 参数层** | `cap = min(source_bitrate, capBppf × width × height × fps)`；`-maxrate cap -bufsize 2*cap`。默认 `capBppf=0.10` 的依据：本次 9 组通过质量闸门的产物 bppf 实测 0.040–0.073，0.10 是留余量的保险丝，只拦异常放大、不干预正常压缩（中高 bppf 六组 cap 前后差 ≤0.011 已证） |
 | **cap 断言层** | 产物落盘后 `ffprobe` 实测 `bit_rate ≤ source_bitrate`、`height ≤ source_height`、`fps = source_fps`；超任一即丢弃。**`-maxrate` 是 VBV 局部上限，不能替代产物实测**（1080/lo capped 后仍 3.00 > 源 2.47 已证） |
-| **cap 闸门层** | 产物 ≤ **0.75×源** 且 VMAF ≥ **93** 且 SSIM ≥ **0.99**；三条一起卡。`≥1150/lo` cap 后 VMAF 92.3 即被此层拦下 |
+| **cap 闸门层** | 产物 ≤ **maxRatio×源**（默认 0.75）且 VMAF ≥ **minVmaf**（默认 93）且 SSIM ≥ **minSsim**（默认 0.99）；三条一起卡。`≥1150/lo` cap 后 VMAF 92.3 即被此层拦下 |
 | 音频 | 可 `copy` 则 copy；否则 `-b:a min(128k, source_audio_bitrate)` |
 
 **实时流与后台留存参数分离**：实时 `/stream` 继续 `veryfast` 抢首帧，后台留存用 `medium` 保画质，
@@ -255,7 +277,7 @@ v2 给的是「省 16.30 GiB / 51.5%」，v3 是「省 16.07 GiB / 50.8%」—�
 
 ### 3.5 provenance（对得上、找得到出处、不再重下）
 
-新增 `media_playable_asset`（与 `transcode_job` 分离，后者是用户手动格式转换任务队列）：
+新增 `media_playable_asset`（与 `transcode_job` 分离，后者是**任务队列**，前者是**资产账本**）：
 
 | 字段 | 作用 |
 |---|---|
@@ -265,7 +287,7 @@ v2 给的是「省 16.30 GiB / 51.5%」，v3 是「省 16.07 GiB / 50.8%」—�
 | `asset_path`, `asset_size`, `asset_content_hash` | 产物自校验，防静默位腐 |
 | `asset_bitrate`, `asset_width/height/fps/codec/container` | 完整性对账与 cap 断言留痕 |
 | `source_bppf`, `precheck_ratio`, `precheck_vmaf`, `precheck_ssim` | 决策依据可回放，避免「为什么这条没压」无解 |
-| `profile_fingerprint` | 参数指纹；策略变更 ⇒ 旧产物标 `superseded` |
+| `profile_id`, `profile_fingerprint` | 档位与参数指纹；策略变更 ⇒ 旧产物标 `superseded` |
 | `status` | `pending / baking / verifying / verified / eligible_for_prune / failed / superseded / pruned` |
 | `verified_at`, `last_play_ok_at`, `prune_after` | 校验窗口与删除时点 |
 
@@ -275,7 +297,7 @@ v2 给的是「省 16.30 GiB / 51.5%」，v3 是「省 16.07 GiB / 50.8%」—�
 ### 3.6 后台调度
 
 - **按体积倒序、单条串行「转码 → 校验 → 删源」**，峰值只增加单条产物（最大约 215 MiB）。
-- 触发：下载完成 / 入库时提交（钩子见 §3.8 E3）；存量按体积倒序补跑。
+- 触发：**订阅 `DomainEvent::ItemIngested` 自动入队**（§3.9），存量按 `POST /scan` 补跑。
 - 独立最低优先级槽，只在无播放、无预烤等待时取 `TRANSCODE_SLOTS`，绝不抢前台播放槽（BUG-844）。
 - 幂等键 `(item_id, profile_fingerprint)`；`verified` 早退；`failed` 留原因不无限重试。
 - CPU：`medium` 2.2–3.0× 实时，待压子集保守估 10–13h 单路 / 3.5–4.5h @3 槽（外推，施工按实测回算）。
@@ -297,91 +319,289 @@ VMAF ≥93 / SSIM ≥0.99；⑤ `asset_content_hash` 与落盘字节一致；⑥
 任一不满足 ⇒ **永不删源**。
 
 **D. 删除方式**：先 `rename` 到 `.orighub/quarantine/`（**不做不可逆 unlink**），
-再按 ≤10 条/批逐批复核后清除；隔离区内可一键恢复并回滚到源。设置里「立即保留原档」随时可停。
+再按 ≤10 条/批逐批复核后清除；隔离区内可一键恢复并回滚到源。转码页「立即保留原档」随时可停。
 
 **E. 残余风险（如实）**：窗口关闭并清隔离区后，本地回滚消失，只剩 `source/ref_key` 定向重下；
 原 TG 消息已删则无法回滚 ⇒ provenance 记录永久保留，不随字节删。
 
-### 3.8 后端切入点（当前实现 → 最小改造）
+### 3.8 方案评估：归属、解耦、复用边界（本轮核心）
 
-| # | 切口 | 精确位置 | 动作 |
+**评估 1 — 归属转码插件成立，v3 的设置页卡片撤回。**
+事实：`transcode` 是 `ViewId` 一级视图（`nav/index.ts:40`）、侧栏「插件」分组（`Sidebar.tsx:426-436`），
+`MainLayout.tsx:518-526` 挂载 `TranscodePanel`；面板内已有任务队列与进度（`JobRow` L778-859：
+进度条 / 百分比 / 速度 / ETA / 产物体积 / 新条目）、四预设与高级参数表单（L427-576）、
+命令预览（L579）、取消 / 重试 / 移除（L801-830）、1.5s 轮询（L124-150）。
+⇒ 留存**不新建页面、不新建进度体系、不新增一级导航**（BUG-314），配置与进度全部落在转码页。
+
+**评估 2 — 「共享 UI 外壳」与「契约隔离」不矛盾，v3 的推理错在把隔离绑到 UI 上。**
+v3 拒绝碰转码插件的理由是「用户改一次手动预设就改变后台行为」。正确隔离边界是**配置真源**：
+手动格式转换参数仍是前端常量 + 任务快照（`api/transcode.ts:125-153`、`transcode.rs:600`），
+留存策略独立落 `app_setting`（`store.rs:2557-2583` 唯一写点），两套配置零交叉。
+⇒ 共享 `transcode_job` 任务表与 `TranscodePanel` 页面，但**产物语义与编码链分开**（评估 3）。
+
+**评估 3 — 进度复用必须按 `kind` 分流，不能整条复用完成分支。**
+事实：`transcode.rs:1009-1037` 的 done 分支把产物 `upsert_media_item("local", 绝对路径)` 注册成
+**新条目**并 `file_items_into_series`（D2/D10），而留存要求「绑定原 `item_id`、不新建条目、
+删源后 provenance 可定向重下」。两者语义直接冲突。
+⇒ `transcode_job` 增列 `kind TEXT NOT NULL DEFAULT 'convert'`、`asset_id INTEGER`（迁移走
+`store.rs::open` 增量链 L1224+，遵守 D7 双入口）；`supervise()` 终态按 `kind` 分流：
+`convert` 保持现状、`retention` 写 `media_playable_asset` 并进校验窗口（**不新建条目、不删源**）。
+前端 `TranscodeJob` 加 `kind`，`JobRow` 加徽标与筛选。
+**连带风险 D14**：`clear_finished`（`transcode.rs:927-933`）无条件清全部终态任务 ⇒
+`POST /api/media/transcode/jobs/clear-finished` 必须加 `?kind=` 隔离，否则点一次就把留存历史清光。
+
+**评估 4 — hook 解耦可行，但现状没有事件总线，必须新建共享契约层。**
+事实（D12）：全仓无 `EventBus` / `hook registry` / Tauri `emit` / `listen` / WebSocket；
+`orig-media::state::AppState`（`state.rs:97-262`）无 events 字段；TG 缓存下载完成入库后不发事件；
+转码完成零事件（D11）；前端唯一事件通道是 SSE `subscribeEvents`（`api/daemon.ts:1019-1037`）
++ 7 个白名单事件名（D15）。
+⇒ 三层设计见 §3.9。独立性判据是**编译期依赖方向**：生产者与消费者只允许
+`use orig_core::DomainEvent`，禁止互相 `use`。验收用静态检查验牙（§3.15）。
+
+**评估 5 — 参数中文映射与命令预览已有现成范式，成本最低。**
+`previewCommand()`（`api/transcode.ts:300-331`）是纯函数，与后端 `build_args()`
+（`transcode.rs:218-277`）逐项对应；`Field`（`TranscodePanel.tsx:768-776`）+ `NativeSelect` /
+`Slider` / `Switch` / `Stepper` 可直接复用。
+⇒ 新增 `previewRetentionCommand()` 同款纯函数，参数改动实时刷新命令预览；
+「中文说明 → argv」不是新机制，是既有机制的第二次实例化。
+
+**评估 6 — 用户「自行配置」是相对现状的明确增量。**
+D13：现有预设是前端常量、挂载重置、不可持久化。⇒ 档位表与自定义值必须落 `app_setting`
+（JSON 单键 `retention.config`），由 `GET/PUT /api/media/retention/config` 读写；
+前端不得只写 localStorage（否则换机器 / 重启即丢，与「唯一真相源」冲突）。
+
+### 3.9 解耦架构：事件契约 / 总线 / 生产者-消费者
+
+```
+生产者（只 emit，不 import 消费者）          共享契约                消费者（只 subscribe）
+─────────────────────────────────          ────────────          ────────────────────────────
+run_one_cache_task  ing.finish()  ─┐                        ┌─→ retention::scheduler
+  → ItemIngested{item_id,          │   orig_core::          │    （按策略预检 / 入队）
+     source, ref_key, bytes}       ├── DomainEvent ─────────┤
+                                   │   broadcast::Sender    ├─→ events_bridge（daemon spawn）
+supervise() 终态                  │   in AppState          │    → SseEvent::Retention
+  → RetentionJobFinished{         ─┘                        │    → SSE 名 "retention"
+     job_id, asset_id, status}                             └─→ 未来订阅者（零改动接入）
+```
+
+| 层 | 落地位置 | 动作 |
+|---|---|---|
+| **契约层** | `orig-core/src/protocol.rs`（与 `SseEvent` L404-455 并列） | 新增 `pub enum DomainEvent { ItemIngested {...}, RetentionJobFinished {...}, ... }`。所有 crate 已依赖 `orig-core`，不新增依赖边 |
+| **总线层** | `orig-media/src/state.rs:97` `AppState` 增 `domain_events: broadcast::Sender<DomainEvent>`，**在 `AppState::new`（L238-263）内部** `broadcast::channel(256)` 初始化 | **不改 `new` 签名**，避免波及 `orig-tg/main.rs:220`、`orig-daemon/main.rs:265` 及 20+ 测试构造点 |
+| **生产者 1** | `orig-media/src/routes.rs:3853` `ing.finish(st).await` 之后 | emit `ItemIngested`；下载链不 import retention |
+| **生产者 2** | `orig-media/src/transcode.rs:1009-1075` 成功 / 失败 / 取消三分支终态 | emit `RetentionJobFinished`（仅 `kind=retention`）；转码链不 import retention |
+| **消费者 1** | 新 `orig-media/src/retention.rs::scheduler` | 订阅 `ItemIngested`，按 §3.2 决策链与当前档位入队；不 import 下载链 |
+| **消费者 2** | `orig-daemon/src/main.rs` 启动处 spawn `events_bridge` | 订阅 → 转 `SseEvent::Retention` → `st.events.send(...)`（`state.rs:291` 已有 sender） |
+| **前端** | `api/daemon.ts:971-979` 白名单加 `'retention'`；`orig-core/src/protocol.rs:426-435` `name()` 加变体 | **事件只触发一次即时刷新 + 完成提示，不承载状态**。进度真源仍是 1.5s 轮询 `GET /api/media/transcode/jobs`（已验证、不引入新失败面、避免双真源与「取不到 ≠ 没有」） |
+
+**独立性验收判据**：静态检查 `orig-media/src/{routes,transcode}.rs` 不得出现
+`use crate::retention`、`retention::`；`retention.rs` 不得出现 `run_one_cache_task`、
+`media_item_stream`、`VideoPlayer` 等其它模块符号；唯一共享符号是 `orig_core::DomainEvent`。
+
+### 3.10 任务队列复用（进度在转码页）
+
+| 项 | 定案 |
+|---|---|
+| 表 | 复用 `transcode_job`（`store.rs:1200-1219`），增 `kind` / `asset_id` 两列；**不建第二张任务表** |
+| 状态机 | 保持 `queued → running → done \| failed \| canceled`；留存特有阶段（`precheck / verifying / window / quarantine`）记在 `media_playable_asset.status`，不污染任务状态枚举 |
+| 进度 | `progress / out_time_sec / duration_sec / speed / out_bytes / eta_sec` 原样复用，`JobRow` 零结构改动，只加 `kind` 徽标 |
+| 列表 | `GET /api/media/transcode/jobs?kind=all\|convert\|retention`（差异走参数，一动词一端点）；转码页加三个筛选按钮 |
+| 动作 | 取消 / 重试 / 移除端点原样复用；`clear-finished` 加 `?kind=` 隔离（D14） |
+| 完成分流 | `supervise()` 按 `kind`：`convert` → 现有 `upsert_media_item`；`retention` → 写资产账本 + 发 `RetentionJobFinished` |
+| 编码链 | **独立 `retention.rs`**，不复用 `transcode_pump`（`pipe:1` fMP4 不是可留存文件，D8）；参数拼装思路参照 `build_args()`（`transcode.rs:218-277`） |
+| 明确不改 | `transcode.rs::enqueue` 的手动参数语义、`COMPAT_ENCODE_PROFILE`（实时流首帧）、播放链前端、`purge_item` 清理链 |
+
+### 3.11 配置参数表：中文说明 → FFmpeg 参数
+
+**原则**：每组逐项给「中文说明 / 配置键 / 默认 / FFmpeg argv / 依据」。A 组直接映射 argv；
+B 组是闸门与调度参数，**不是 ffmpeg 参数，不硬凑成 flag**，但在同一配置面板显式列出中文说明；
+C 组是档位表（§3.12）。所有参数改动实时刷新 `previewRetentionCommand()` 命令预览。
+
+#### A 组 · 编码参数（直接映射 FFmpeg argv）
+
+| 中文说明 | 配置键 | 默认 | FFmpeg 参数 | 依据 |
+|---|---|---|---|---|
+| 视频编码器 | `videoEncoder` | `libx264` | `-c:v libx264` | `build_args():246-248`；H.264 跨设备可解 |
+| 画质等级（CRF，越小越清晰、体积越大） | `crf` | `22` | `-crf 22` | §1.5 实测甜点 VMAF 95.7 / SSIM 0.9938 |
+| 编码速度预设（越慢压缩率越高） | `speedPreset` | `medium` | `-preset medium` | §1.4：同 CRF 下 `veryfast` 并不更小；`medium` 2.2–3.0× 实时 |
+| 像素格式（兼容性） | `pixFmt` | `yuv420p` | `-pix_fmt yuv420p` | `build_args():256` |
+| 容器 | `container` | `mp4` | `-f mp4` + `-movflags +faststart` | moov 前置，首帧 278ms→93ms（§1.3） |
+| 分辨率上限（**只降不升**，不得把 720 拉到 1080） | `maxHeight` | 源高（不缩放） | 不缩放时不加 `-vf`；限时 `-vf scale=-2:'min(H,ih)'` 且 `H ≤ ih` | 上采样 `scale=-2:1920` 体积 +80%（§1.4） |
+| 帧率（保持源帧率，不得抽帧） | `fpsMode` | `source` | 不加 `-r` / `-fpsmax`；可选 `cap30` → `-fpsmax 30`（默认关闭） | `fpsmax30` 使 60fps 源 VMAF 掉到 50.5（§1.5） |
+| 码率上限（cap，防止 2000k→4000k） | `capBppf` | `0.10` | `-maxrate {cap}k -bufsize {2cap}k`，`cap = min(源码率, capBppf × w × h × fps)` | §1.7：低 bppf 三组被拉回，中高六组干扰 ≤0.011 |
+| 音频编码（能直通就直通） | `audioEncoder` | `copy`，回退 `aac` | `-c:a copy` 或 `-c:a aac -b:a {min(128k,源音频码率)}k` | `build_args():261-270` |
+| 音频码率上限 | `audioBitrateKbps` | `128` | `-b:a {v}k` | 同上 |
+| 输入流选择 | —（固定） | 首视频 + 可选首音频 | `-map 0:v:0 -map 0:a:0?` | 避免多路音轨 / 字幕流混入 |
+| 线程数 | —（引擎定值） | `transcode_threads_per_job()` | `-threads N -filter_threads 1` | `build_args():242-245`；与播放槽预算一致 |
+| 预检起点 / 时长 | `precheckStartSec` / `precheckSec` | `30` / `20` | `-ss 30 -t 20`（仅预检片段，全片编码不加） | §1.7 全部实测口径 |
+| 无损换容器（REMUX 分支） | —（自动） | 容器不可播时 | `-map 0 -c copy -movflags +faststart` | item 488：0.18s、2440→2440 帧逐帧无损 |
+| 全片解码校验 | —（恒开） | 开 | `ffmpeg -v error -i {out} -f null -`（校验，不产出文件） | §3.7 A① |
+| 质量闸门测量 | —（恒开） | 开 | `-lavfi "[0:v][1:v]libvmaf"` / `"[0:v][1:v]ssim"`（校验） | §3.7 A④ |
+| 输出落点 | —（固定） | 库根 `.play.mp4` | `{out}.part` → 原子 rename | §3.4；禁止写 `transcode/` / `proxies/` |
+
+#### B 组 · 闸门与调度参数（**非 FFmpeg 参数**，中文说明仍逐项可配）
+
+| 中文说明 | 配置键 | 默认 | 作用 / 依据 |
 |---|---|---|---|
-| E1 | **新建独立留存编码链** | 新文件 `orig-media/src/retention.rs` | **不复用 `transcode_pump`**（它输出 `pipe:1` fMP4，不是文件，D8）。复用 `transcode.rs::build_args`（`:218-277`）的参数拼装思路，独立产出 `.part → rename` 的常规 MP4 |
-| E2 | **表登记双入口** | `schema.rs:21-35,66-139,151-176` **与** `store.rs:1090` | 两处都加 `media_playable_asset` 的 `CREATE TABLE IF NOT EXISTS`，并在 `MEDIA_TABLES` / 自检断言登记；漏一处则另一进程缺表（D7） |
-| E3 | 入库钩子 | `routes.rs:3748-3772`（`house_downloaded_bytes` → `backfill_item_bytes` 之后） | 下载完成后提交 retention 预检，异步不阻塞响应 |
-| E4 | 去重判据 | `routes.rs:1308` `cached_path()`、`:3658` 调用 | OR `verified` 产物在盘 |
-| E5 | **播放透明回落（前端零改动的关键）** | `media_item_stream` 路径解析 `:7733-7735`、`serve_local_file` `:10397`、`media_item_format` `:7799` | 新增 `resolve_playable_bytes(item)`：源在盘优先，否则产物；`/format` 返回**有效播放源**的格式并补 `fps/bitrate`。`/raw` 的 URL 与语义不变 |
-| E6 | 预烤闸门 | `routes.rs:8501-8511` | 已有 `verified` 产物的条目跳过 `start_compat_bake`，杜绝「原生可播仍生成第二份」（D6） |
-| E7 | 调度准入 | `routes.rs:8396` `background_bake_admission`、`TRANSCODE_SLOTS` `:8171`、`capacity_for` `:8304` | retention job 最低优先级，仅在 `!playing && 预烤队列空` 时取槽，复用现有预留槽契约 |
-| E8 | 端点注册 | `orig-daemon/src/routes.rs:2430-2490` | 按 §3.9 注册，遵循「一动词一端点」 |
+| 每像素每帧比特阈值（低于此值直接不压，免预检） | `bppfKeep` | `0.07` | §1.7：`<0.07` 四组全不该压，分界无交叉 |
+| 收益闸门（产物/源 上限） | `maxRatio` | `0.75` | §0 #1'：省 ≥25% 才允许压缩 |
+| VMAF 下限 | `minVmaf` | `93` | §1.5：CRF28 为 91.6 可见劣化；`≥1150/lo` capped 92.3 被拦 |
+| SSIM 下限 | `minSsim` | `0.99` | §1.5：CRF22 为 0.9938 |
+| 产物码率硬断言 | `enforceCap` | 开 | §1.7 结论 3：`-maxrate` 是 VBV 局部上限，须实测平均码率 ≤ 源 |
+| 观察窗口天数 | `windowDays` | `7` | §3.7 B：窗口内播放打点，出错自动回滚 |
+| 后台并发 | `concurrency` | `1` | 体积倒序串行，峰值只增单条（§3.6） |
+| 排序策略 | `order` | `size_desc` | 磁盘不先涨 15 GiB（§3.6） |
+| 原档清理总开关 | `pruneEnabled` | **关（默认）** | 用户裁定「可清理但不即时」；可随时关停 |
+| 隔离区保留天数 | `quarantineDays` | `30` | §3.7 D：≤10 条/批复核，可一键恢复 |
+| 策略总开关 | `enabled` | **关（默认）** | 未启用时不自动入队、不生成任何产物 |
 
-**明确不改**：`transcode.rs::enqueue`（用户手动格式转换，参数由用户可见预设驱动）、
-`COMPAT_ENCODE_PROFILE`（实时流首帧）、`proxy_content_key/proxy_variant`（派生代理命名）、
-清理链 `purge_item`。把自动留存策略塞进手动插件会让用户改一次预设就改变后台行为，违反契约隔离。
+#### C 组 · 档位表键
 
-### 3.9 端点契约（新增，全部 `/api/media/retention/...`）
+`profiles: Record<band, { tier, crf, capBppf, maxHeight?, fpsMode? }>` + `custom: Record<band, Params>`，
+落 `app_setting` 的 `retention.config`（JSON），由 `GET/PUT /api/media/retention/config` 读写。
+
+### 3.12 分辨率 × 码流档位表（推荐 / 高一点 / 低一点 / 自定义）
+
+**分带口径**：按**短边** `min(w,h)`（§1.2，竖屏不误判）。`cap` 上限按
+`capBppf × w × h × fps` 现算，**表中 Mbps 只是 30fps 典型分辨率的示例**，实际取现场 `ffprobe` 的 fps，
+且再与源码率取 `min`（§3.3）。
+
+| 短边带 | 典型分辨率 | 档位 | 中文说明 | CRF (`-crf`) | capBppf | cap 上限示例 @30fps |
+|---|---|---|---|---|---|---|
+| ≤480p | 480×854 | **省空间（低一点）** | 体积最小，画质仍过闸门 | 25 | 0.08 | 0.99 Mbps |
+| ≤480p | 480×854 | **推荐** | 视觉无损甜点 | 22 | 0.10 | 1.23 Mbps |
+| ≤480p | 480×854 | **高画质（高一点）** | 更清晰，体积相应更大 | 20 | 0.14 | 1.72 Mbps |
+| 720p | 720×1280 | **省空间（低一点）** | 省得最多，VMAF≈94 | 25 | 0.08 | 2.21 Mbps |
+| 720p | 720×1280 | **推荐** | 实测 cap 2764k、比率 0.316–0.529 | 22 | 0.10 | 2.76 Mbps |
+| 720p | 720×1280 | **高画质（高一点）** | 细节优先 | 20 | 0.14 | 3.87 Mbps |
+| 1080p | 1080×1922 | **省空间（低一点）** | 省得最多，VMAF≈94 | 25 | 0.08 | 4.98 Mbps |
+| 1080p | 1080×1922 | **推荐** | 实测 cap 6227k、比率 0.434–0.585 | 22 | 0.10 | 6.23 Mbps |
+| 1080p | 1080×1922 | **高画质（高一点）** | 细节优先，仍受 `min(源码率)` 约束 | 20 | 0.14 | 8.72 Mbps |
+| ≥1150p | 1152×2048 | **省空间（低一点）** | 大分辨率先验预检 | 24 | 0.09 | 6.37 Mbps |
+| ≥1150p | 1152×2048 | **推荐** | 实测 cap 5440k（该样本 fps 非 30）、比率 0.577 | 22 | 0.10 | 7.08 Mbps |
+| ≥1150p | 1152×2048 | **高画质（高一点）** | 细节优先 | 20 | 0.14 | 9.91 Mbps |
+| 每带 | — | **自定义** | 用户自行配置，见下 | 14–34 | 0.05–0.20 | 现算 |
+
+自定义行可填：`crf`（14–34）、`capBppf`（0.05–0.20）、`maxHeight`（≤ 源高）、
+`fpsMode`、`minVmaf`、`maxRatio`、`speedPreset`；保存前命令预览显示将生成的 argv。
+
+**三条硬约束（防止档位变成「无效但浪费空间」）**：
+
+1. **档位只提供参数，不承诺收益**。CRF25 / CRF20 的「产物/源」在 9 组交叉实测里**没有逐档数据**
+   （§1.5 只有 1080p 单样本的 CRF22/25/28）；任何档位都必须过 §3.2 的逐条 20s 预检 +
+   §3.3 双闸门，不达标即 KEEP、零产物字节。**表里的 Mbps 是 cap 上限，不是目标码率**。
+2. **cap 永远取 `min(源码率, 预算)` ⇒ 低码率源不可能被放大**。这是「2000k 弄成 4000k」的结构性防线，
+   再加上产物实测平均码率硬断言（§1.7 结论 3：`-maxrate` 单独不足以证明）。
+3. **分辨率 / 帧率只降不升**。`maxHeight > 源高` 或 `fpsMode=cap30` 且源为 60fps 时，
+   配置保存即 422 并给出中文原因，不让错误状态可表达。
+
+### 3.13 端点契约与「按钮 / 画面 → 接口」映射
+
+**新增 7 个端点**（全部 `/api/media/retention/...`，注册于 `orig-daemon/src/routes.rs:2430-2490` 媒体路由表）：
 
 | 方法 | 端点 | 语义 |
 |---|---|---|
-| GET | `/settings` | 只读：开关、CRF、cap 预算、观察窗口天数、并发上限 |
-| PUT | `/settings` | 写：只接受白名单字段，非法/空值 422 |
-| GET | `/status` | 只读聚合：各状态条目数、已省字节、待压队列、窗口内条数、磁盘峰值 |
-| GET | `/assets?scope=active\|all\|quarantine` | 只读列表；默认 `active`，带 `limit/offset` |
-| POST | `/scan` | 触发存量按体积倒序补压（幂等） |
-| POST | `/assets/:id/keep` | 立即保留原档，取消该条删除计划 |
-| POST | `/assets/:id/restore` | 隔离区恢复到源并回滚播放源 |
-| POST | `/assets/:id/retry` | `failed` 条目重试（带原因清理） |
+| GET | `/api/media/retention/config` | 只读：总开关、A/B/C 三组参数、档位表（含自定义） |
+| PUT | `/api/media/retention/config` | 写：白名单字段，非法/空/越界 422（附中文原因） |
+| GET | `/api/media/retention/status` | 只读聚合：各状态条目数、已省字节、待压队列、窗口内条数、磁盘峰值 |
+| GET | `/api/media/retention/assets?scope=active\|all\|quarantine` | 只读资产列表；默认 `active`，带 `limit/offset` |
+| POST | `/api/media/retention/scan` | 存量按体积倒序补压（幂等入队） |
+| POST | `/api/media/retention/assets/:id/keep` | 立即保留原档，取消该条删除计划 |
+| POST | `/api/media/retention/assets/:id/restore` | 隔离区恢复到源并回滚播放源 |
 
-一动词一端点；实时读端点只读；非法/空 422；响应不含可执行路径以外的本机绝对路径。
+**复用现有端点 + 按钮映射**（`TranscodePanel.tsx` 现有调用点 L102-274）：
 
-### 3.10 前端方案（**播放链零改动**）
+| 画面 / 按钮 | 接口 | 来源 |
+|---|---|---|
+| 进入转码页 · ffmpeg 就绪检查 | `GET /api/tools/ffmpeg`（`fetchTgTools`，L102） | 现有 |
+| 进入转码页 · 任务列表 / 1.5s 进度轮询 | `GET /api/media/transcode/jobs?kind=all`（`fetchTranscodeJobs`，L128） | 现有 + `kind` 参数 |
+| 进入转码页 · 并发徽标 | `GET /api/media/transcode/queue`（L137） | 现有 |
+| 进入转码页 · 策略条指标 | `GET /api/media/retention/status` | **新增** |
+| 进入转码页 · 档位表 / 参数面板 | `GET /api/media/retention/config` | **新增** |
+| 模式切换「格式转换 / 留存策略」 | 纯前端 state，零 HTTP | — |
+| 选择档位 / 改任一参数 / 自定义 | 纯前端 state + `previewRetentionCommand()` 刷新命令预览，零 HTTP | 仿 `previewCommand()` |
+| 「保存策略」 | `PUT /api/media/retention/config` | **新增** |
+| 「扫描全库」 | `POST /api/media/retention/scan` | **新增** |
+| 「选择素材」弹窗列表 | `GET /api/media/items`（`listMediaItems`，L180） | 现有 |
+| 「加入队列」/「立即压缩这条」 | `POST /api/media/transcode/jobs`，body 带 `kind:'retention'`（`createTranscodeJob`，L197） | 现有 + `kind` |
+| 任务行「取消」 | `POST /api/media/transcode/jobs/:id/cancel`（L215） | 现有 |
+| 任务行「重试」 | `POST /api/media/transcode/jobs/:id/retry`（L231） | 现有 |
+| 任务行「移除」 | `DELETE /api/media/transcode/jobs/:id`（L222） | 现有 |
+| 「清空已结束」 | `POST /api/media/transcode/jobs/clear-finished?kind=<当前筛选>`（L240） | 现有 + **`kind` 必传**（D14） |
+| 任务筛选「全部 / 转换 / 留存」 | `GET /api/media/transcode/jobs?kind=...` | 现有 + `kind` |
+| 资产列表「保留原档」 | `POST /api/media/retention/assets/:id/keep` | **新增** |
+| 资产列表「恢复」 | `POST /api/media/retention/assets/:id/restore` | **新增** |
+| 资产列表「重试」 | `POST /api/media/transcode/jobs/:id/retry` | 现有（复用任务动作，不新增端点） |
+| 完成即时通知 / 状态刷新 | SSE 事件 `retention`（`subscribeEvents`）→ 触发一次 `GET .../jobs` | **新增事件名**，不承载状态真源 |
+| 命令预览 | 纯前端 `previewRetentionCommand()`，零 HTTP | 仿 `previewCommand():300-331` |
 
-| 层 | 改动 |
-|---|---|
-| API | **在 `api/media.ts` 内新增** `RetentionSettings / RetentionStatus / RetentionAsset` 类型与 `fetchRetention*`、`keepRetentionAsset` 等函数，复用该文件已有的 `request<T>` + `fetchWithNetRetry`（`:630-711`）。**不新建第三份 `request`**（`transcode.ts:12-40` 已有一份重复实现，不再加） |
-| 设置页 | `SettingsPanel.tsx` 新增一个 `SectionCard data-testid="retention-settings"`（仿 `:1755-1773` 的 ffmpeg 卡：13px 标题 / 11px hint / `flex justify-between` 行 + `Switch` / `NativeSelect`）。**不新增一级导航**（主 NAVI 数量严格标准化，BUG-314） |
-| 播放链 | `MediaViewer.tsx:445,934` 与 `VideoPlayer.tsx:1489-1517` **零改动**——选源由后端 E5 透明回落完成，`mediaItemUrl()` 仍是 `/raw`，跳过区间 seek 变换、连播、倍速、雪碧图全部不动 |
-| 格式转换页 | `TranscodePanel.tsx` 零改动（手动与自动两条链隔离，见 §3.8） |
-| 状态可见 | 阶段 1–2：状态与 provenance 只显示在设置页卡片内的资产列表（含体积对比、出处、闸门实测值）。阶段 3 再考虑媒体项详情徽标，届时按 `audit_surfaces.py` 登记 |
-| i18n | `tauri-shell/src/i18n/locales/` 新增 `retention.*` 中英键 |
-| 取不到 ≠ 没有 | `/status` `/assets` 失败时保留 last-known + 直出原因 banner + 续轮，不渲染成「0 条」 |
+一动词一端点；实时读端点只读；非法/空 422；差异走 `?kind=` / `?scope=` 参数不靠新增 URL；
+响应不含可执行路径以外的本机绝对路径。
 
-### 3.11 UI 契约与 data-testid（视觉原型在对话内内联渲染）
+### 3.14 UI 契约与 data-testid（视觉原型在对话内内联渲染）
 
-设置页卡片自上而下四块：①总开关 + 策略说明；②四格指标（已省 / 已压条目 / 观察窗口内 / 待压）；
-③参数区（观察窗口天数、后台并发上限、bppf 阈值只读显示、CRF 只读显示）；
-④资产列表（每条：标题、分辨率/码率、源→产物体积与百分比、状态徽标、出处、
-`保留原档` / `恢复` / `重试` 动作），失败/隔离区可展开。
+转码页结构（自上而下，全部在现有 `transcode-panel` 内，**不新增一级导航**）：
+
+1. **策略条**（新增，跨两个模式常驻）：总开关 + 四格指标（已省 / 已压条目 / 观察窗口内 / 待压）
+   + 「扫描全库」按钮 + 不可用 banner。
+2. **模式切换**：`格式转换 | 留存策略` 分段控件。格式转换模式 = 现有界面原样不动；
+   留存策略模式 = 档位表 + 参数面板 + 命令预览。
+3. **档位表**（留存模式）：§3.12 的 4 带 × 3 档 + 每带自定义行；每格显示中文说明、
+   CRF、capBppf、cap 上限；选中态高亮。
+4. **参数面板**（留存模式）：A/B 两组参数逐项中文说明 + 控件 + hint；改动实时刷新命令预览。
+5. **命令预览**：复用现有 `transcode-command` 区，显示 `previewRetentionCommand()` 结果。
+6. **任务队列**（两模式共用）：现有 `JobRow` + `kind` 徽标 + 三种筛选；留存行额外显示
+   源→产物体积比、闸门实测值、资产状态。
+7. **资产 / 出处列表**（可折叠）：标题、原 `item_id`、TG 出处、体积对比、状态徽标、
+   `保留原档` / `恢复` / `重试`。
 
 | testid | 用途 |
 |---|---|
-| `retention-settings` | 卡片根 |
-| `retention-enabled` | 总开关 |
-| `retention-metrics` / `retention-saved` / `retention-count` / `retention-window` / `retention-pending` | 指标区 |
-| `retention-window-days` / `retention-concurrency` / `retention-bppf` / `retention-crf` | 参数区 |
-| `retention-assets` / `retention-asset-${id}` / `retention-asset-status-${id}` | 列表 |
-| `retention-keep-${id}` / `retention-restore-${id}` / `retention-retry-${id}` | 动作 |
-| `retention-banner` / `retention-scan` / `retention-quarantine` | 不可用 banner / 存量补压 / 隔离区展开 |
+| `transcode-retention-strip` / `transcode-retention-enabled` | 策略条根 / 总开关 |
+| `transcode-retention-metrics` / `-saved` / `-count` / `-window` / `-pending` | 四格指标 |
+| `transcode-retention-scan` / `transcode-retention-banner` | 扫描全库 / 不可用 banner |
+| `transcode-mode-convert` / `transcode-mode-retention` | 模式切换 |
+| `transcode-retention-profiles` / `transcode-retention-profile-${band}-${tier}` | 档位表 / 每格 |
+| `transcode-retention-custom-${band}` | 每带自定义行 |
+| `transcode-retention-crf` / `-cap-bppf` / `-bppf-keep` / `-min-vmaf` / `-min-ssim` / `-max-ratio` | 闸门参数 |
+| `transcode-retention-max-height` / `-fps-mode` / `-speed-preset` / `-audio` | 编码参数 |
+| `transcode-retention-window-days` / `-concurrency` / `-prune-enabled` / `-quarantine-days` | 调度参数 |
+| `transcode-retention-command` / `transcode-retention-save` | 命令预览 / 保存策略 |
+| `transcode-queue-filter-all` / `-convert` / `-retention` / `transcode-job-kind-${id}` | 筛选 / 行徽标 |
+| `transcode-retention-assets` / `-asset-${id}` / `-status-${id}` | 资产列表 |
+| `transcode-retention-keep-${id}` / `-restore-${id}` / `-retry-${id}` | 资产动作 |
 
-全部新增 testid 须登记 `docs/audit/module-surfaces.md`（`audit_surfaces.py --check` 门禁）；
-本轮为**新增**，不涉及删改既有 testid，无需扫验脚本迁移。
+全部新增 testid 须登记 `docs/audit/module-surfaces.md`（`audit_surfaces.py --check` 门禁）与
+`docs/standards/ui-entries.md`（`check_ui_entries.py`，P8/P9）；本轮为**新增**，不删改既有 testid，
+无需扫验脚本迁移（BUG-604 规则：删/改才需全量 `grep -rl`）。
+i18n 新增 `transcode.retention.*` 中英键。**取不到 ≠ 没有**：`/status` `/assets` `/config` 失败时
+保留 last-known + 直出原因 banner + 续轮，不渲染成「0 条 / 默认档位」。
 
-### 3.12 验收脚本与反向变异
+### 3.15 验收脚本与反向变异
 
 | 脚本 | 位置 | 断言 |
 |---|---|---|
 | `verify_bug847_retention_encode.py` | `download-engine/verify/` | bppf 计算、cap 参数、产物实测码率/分辨率/帧率、双闸门、库根相对路径、provenance 非空 |
-| `verify_bug847_retention_gates.cjs` | `tauri-shell/verify/` | 真实栈：`/status` `/assets` 渲染、删源后不重下、窗口内损坏自动回滚、隔离区恢复、跳过区间/连播回归 |
+| `verify_bug847_retention_events.py` | `download-engine/verify/` | `ItemIngested` → 自动入队、`RetentionJobFinished` 广播、SSE 名一致、**模块依赖方向静态检查**（§3.9 判据） |
+| `verify_bug847_retention_plugin.cjs` | `tauri-shell/verify/` | 真实栈 CDP：模式切换、档位表渲染、参数→命令预览真绑定、保存后重挂载仍保留（持久化）、`kind` 徽标与筛选、`clear-finished` 不误清跨类、事件即时刷新、不可用 banner、跳过区间/连播/倍速回归 |
+| `verify_bug847_retention_gates.cjs` | `tauri-shell/verify/` | 删源后不重下、窗口内损坏自动回滚、隔离区恢复、资产出处可追 |
 
-两者登记 `tauri-shell/verify/MANIFEST.md`（S2，域 `playback+engine+settings`）；端口一律
-`_lib_endpoints.cjs::resolve()`，禁止硬编码。
+登记 `tauri-shell/verify/MANIFEST.md`（S2，域 `plugins+engine+playback`）；端口一律
+`_lib_endpoints.cjs::resolve()`，禁止硬编码；点击只准 testid。
 
-**反向变异（每条须判红，禁恒绿）**：① 去掉 `-maxrate` ⇒ 1080/lo 产物 3.40 > 源 2.47 必红；
+**反向变异（每条须判红，禁恒绿）**：
+
+编码链（沿用 v3）：① 去掉 `-maxrate` ⇒ 1080/lo 产物 3.40 > 源 2.47 必红；
 ② `scale=-2:1920` ⇒ +80% 体积必红；③ 恢复 `-fpsmax 30` ⇒ 60fps 源帧数不符必红；
 ④ 放宽收益闸门到 0.95 ⇒ 低 bppf 层生成产物必红；⑤ 缺 provenance 仍允许删源必红；
 ⑥ 产物损坏不回滚必红；⑦ 写 `transcode/` 或 `proxies/` 必红。
 
-## 4. 对「10 分钟 500M」的直接回答（v3 修订）
+插件与解耦（本轮新增）：⑧ 改 CRF 但命令预览不变 ⇒ 红；⑨ 配置只写 localStorage、重挂载丢失 ⇒ 红；
+⑩ `clear-finished` 去掉 `kind` 隔离 ⇒ 误清跨类必红；⑪ 事件生产者出现 `use crate::retention` ⇒ 静态检查红；
+⑫ 完成通知承载状态真源（去掉轮询）⇒ SSE 断连后状态丢失必红；⑬ `maxHeight > 源高` 保存返回 200 ⇒ 红；
+⑭ 档位表绕过 20s 预检直接全片编码 ⇒ 红；⑮ `GET /config` 失败渲染成默认档位 ⇒ 红。
+
+## 4. 对「10 分钟 500M」的直接回答
 
 item 2086（590s / 516.2 MiB / 7.35 Mbps / HEVC·mov / 1920×1080 / 30fps）：
 `bppf = 7.35e6 / (2073600 × 30) = 0.118` ⇒ ≥0.07，进 20s 预检。
@@ -391,7 +611,7 @@ item 2086（590s / 516.2 MiB / 7.35 Mbps / HEVC·mov / 1920×1080 / 30fps）：
 |---|---|---|
 | 现状（源 + 预烤代理 137 MiB） | 653 MiB，两份 | 代理 1.80 Mbps / VMAF 92.5 |
 | v1 零转码（方向错误） | 516 MiB，一份 | 等于不省空间 |
-| **v3 COMPRESS** | **约 224 MiB，一份** | VMAF ≈95.6 视觉无损，分辨率/帧率不降 |
+| **v4 COMPRESS（推荐档）** | **约 224 MiB，一份** | VMAF ≈95.6 视觉无损，分辨率/帧率不降 |
 
 - v2 曾写「140–160 MiB」，那是把 720p 单样本比率 0.273 套到 1080p 的结果；**修正为约 224 MiB
   （省约 57%）**。这个修正是用户质疑 1 的直接产物。
@@ -403,32 +623,41 @@ item 2086（590s / 516.2 MiB / 7.35 Mbps / HEVC·mov / 1920×1080 / 30fps）：
 | 阶段 | 后端 | 前端 | 前置 |
 |---|---|---|---|
 | 0 | 真实 WebView2 运行时能力探针落库（**非硬前置**：产物统一 H.264 MP4） | 无 | — |
-| 1 | E1 独立编码链 + bppf 决策 + cap 三层 + 预检 + E3 入库钩子 | 无 | — |
-| 2 | E2 双入口建表 + E4 去重 + E5 透明回落 + E6 预烤闸门 + E8 端点 | `media.ts` 类型/函数、设置页卡片、i18n、testid 台账 | 阶段 1 |
-| 3 | E7 调度准入 + 存量补压 + §3.7 校验窗口 / 隔离区 / 删源 | 资产列表、隔离区恢复、失败重试 | 阶段 2 |
-| 4 | 源隔离区清除 / 保留策略评估（默认关） | 统计展示 | 阶段 3 稳定后 |
+| 1 | `DomainEvent` 契约 + `AppState.domain_events` + 两个生产者 + `events_bridge` | SSE 白名单加 `retention`；`subscribeEvents` 消费（仅触发刷新） | — |
+| 2 | `retention.rs` 编码链 + bppf 决策 + cap 三层 + 预检 + `kind`/`asset_id` 迁移 + `supervise` 分流 | `TranscodePanel` 模式切换 + 档位表 + 参数面板 + 命令预览 + `kind` 徽标/筛选 + `clear-finished` 参数隔离 | 阶段 1 |
+| 3 | 双入口建表（D7）+ 去重（D4）+ `/raw` 透明回落 + 预烤闸门（D6）+ 7 个端点 | 策略条指标、资产列表、保留/恢复/重试、i18n、testid 台账 | 阶段 2 |
+| 4 | §3.7 校验窗口 / 隔离区 / 删源（默认关） | 统计展示、隔离区恢复 | 阶段 3 稳定后 |
 
-验收硬判据除 §3.12 外，还包括：跳过区间 seek 变换、连播、倍速、雪碧图回归全绿；
+**播放链前端零改动**：`MediaViewer.tsx:445,934` 与 `VideoPlayer.tsx:1489-1517` 不动 ——
+选源由后端 `resolve_playable_bytes()` 让 `/raw` 在删源后透明回落到产物，`mediaItemUrl()` 仍是 `/raw`，
+跳过区间 seek 变换、连播、倍速、雪碧图全部不动。
+
+验收硬判据除 §3.15 外，还包括：跳过区间 seek 变换、连播、倍速、雪碧图回归全绿；
 `/raw` 或产物首帧/seek/1x/2x/4x 不劣于 BUG-847 矩阵；「残留 = 0」（临时 `.part`、
-孤儿代理、`superseded` 产物、过期隔离文件全部清理）。
+孤儿代理、`superseded` 产物、过期隔离文件全部清理）；S1 `smoke.cjs` 必跑。
 
 ## 6. 待拍板项（唯一，三段式）
 
-- **因果**：v3 的收益已由 9 组交叉实测确认（全库省 16.07 GiB，压缩层 VMAF 94.3–96.3），
-  且两处方法缺陷已修正；但落地仍引入「有损重编码 + 删源」这个**不可逆动作**。
-  不批准则 46.41 GiB 稳态与每集 138s 软烤的第二份代理都不改善；批准却跳过 §3.7 校验窗口，
-  则产物一旦损坏会永久丢内容。
+- **因果**：v4 的收益已由 9 组交叉实测确认（全库省 16.07 GiB，压缩层 VMAF 94.3–96.3），
+  归属与解耦已按本轮裁定重做、参数与档位表已逐项落到可配置契约；但落地仍引入
+  「有损重编码 + 删源」这个**不可逆动作**。不批准则 46.41 GiB 稳态与每集 138s 软烤的第二份代理
+  都不改善；批准却跳过 §3.7 校验窗口，则产物一旦损坏会永久丢内容。
 - **处置**：批准按 §5 阶段 1→3 施工，且**一并接受 §3.7 的三重校验 + 隔离区删除**。
-  做法：bppf <0.07 直接 KEEP，≥0.07 逐条 20s 预检；`medium`/CRF22 + 0.10 bppf cap +
-  产物实测断言 + 双闸门；按体积倒序串行；「转码→校验→7 天窗口→二次校验→隔离区→删源」；
-  provenance 永久保留；播放链前端零改动；不新增一级导航；源清理开关可随时关。不批准则维持现状。
-- **请求**：请拍板「批准按 v3 施工（含校验窗口与隔离区删源）」或「仅采纳方案、暂不施工」。
+  做法：`DomainEvent` 契约 + 广播总线（模块零 import）；`kind` 分流复用转码任务队列与进度；
+  bppf <0.07 直接 KEEP、≥0.07 逐条 20s 预检；`medium`/CRF22 默认档 + 0.10 bppf cap +
+  产物实测断言 + 双闸门；短边带 × 3 档 + 自定义全部落 `app_setting`；体积倒序串行；
+  「转码→校验→7 天窗口→二次校验→隔离区→删源」；provenance 永久保留；播放链前端零改动；
+  不新增一级导航；源清理开关可随时关。不批准则维持现状。
+- **请求**：请拍板「批准按 v4 施工（含校验窗口与隔离区删源）」或「仅采纳方案、暂不施工」。
 
 ## 7. 影响面（落地时必查）
 
 `content_hash` / `file_path` / `playable_path` / `absolute_path`、库根派生与存量迁移、
-**两套建表入口（D7）**、剧集-条目映射、`media_episode_source`、`bytesPresence` 与缓存清理链、
-导出兼容 orig-studio-ee 上传链、`ItemFormat` 增补 fps/bitrate（D9）、`isBrowserNativePlayable` → 产物优先、
-`playback-window` 预烤闸门（D6）、`transcode_job` 与格式转换插件（产物收编 D10）、
-QUARANTINE 与设置页开关、i18n 键、`docs/audit/module-surfaces.md` testid 台账、
-MANIFEST/S2 验收脚本（新增 verify 必须登记）。
+**两套建表入口（D7）**、`transcode_job` 加列与增量迁移链（`store.rs:1224+`）、
+`clear_finished` 的 `kind` 隔离（D14）、`SseEvent` 变体与前端 7 项白名单（D15）、
+`AppState::new` 内部初始化（不改签名，避免波及 20+ 构造点）、剧集-条目映射、
+`media_episode_source`、`bytesPresence` 与缓存清理链、导出兼容 orig-studio-ee 上传链、
+`ItemFormat` 增补 fps/bitrate（D9）、`isBrowserNativePlayable` → 产物优先、
+`playback-window` 预烤闸门（D6）、`transcode_job` 与格式转换插件产物收编（D10）、
+QUARANTINE 与转码页开关、i18n 键、`docs/audit/module-surfaces.md` 与
+`docs/standards/ui-entries.md` 两份 testid 台账、MANIFEST/S2 验收脚本（新增 verify 必须登记）。
