@@ -306,5 +306,6 @@
 | `docs/design/tg-ux-tech-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/transcode-conversion-redesign-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/transcode-jobs-boundary-review-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
+| `docs/design/unified-format-retention-2026-11-08.md` | media-library | engine+shell | draft | 2026-11-08 | 否 | 无（方案待拍板；未改产品代码） |
 
 <!-- INDEX:END -->
