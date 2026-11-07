@@ -32,8 +32,12 @@ const ROOT = path.resolve(__dirname, '../..')
 const SHOTS = path.join(ROOT, 'verify_shots', 'bug783')
 fs.mkdirSync(SHOTS, { recursive: true })
 
+const { resolve: resolveEndpoints } = require('./_lib_endpoints.cjs')
 const SERIES = process.env.BUG783_SERIES || '958'
-const ENGINE = process.env.BUG783_ENGINE || 'http://127.0.0.1:19787'
+// BUG-845：媒体域自 BUG-805 起托管在 daemon，且 daemon/orig-tg 端口都可能顺延。
+// 端口唯一真源 = 启动时登记的 /api/config.port + plugins[].port + daemon.endpoint，
+// 绝不写死任何规范端口；显式 BUG783_ENGINE 只作人工覆盖。
+let ENGINE = ''
 const UI = process.env.BUG783_UI || 'http://127.0.0.1:5180/'
 const TEETH = process.argv.includes('--teeth')
 const READY_WAIT_MS = Number(process.env.BUG783_READY_WAIT_MS || 300000)
@@ -91,6 +95,8 @@ async function waitFor(page, sel, timeout = 25000) {
 }
 
 ;(async () => {
+  const ep = await resolveEndpoints()
+  ENGINE = process.env.BUG783_ENGINE || ep.daemon
   const r = await httpJson(`/api/media/series/${SERIES}`)
   const eps = (r.json && r.json.episodes) || []
   check('A0 series readable', eps.length > 0, `episodes=${eps.length}`)

@@ -19,7 +19,13 @@
  *
  * RESOLUTION
  * ----------
- *   daemon : env DAEMON_URL / ORIG_DAEMON_API        -> http://127.0.0.1:19786
+ *   daemon : env DAEMON_URL / ORIG_DAEMON_API
+ *            -> ORIG_DAEMON_ENDPOINT_FILE (启动时由 daemon 写出的实际监听地址)
+ *            -> http://127.0.0.1:19786  (仅为「找到注册表」的 bootstrap 锚点，不是端口结论)
+ *               ★ 真正生效的端口一律取 GET /api/config 的 `port`（state.rs:266 与
+ *                 main.rs::bind_with_fallback 明文：daemon 绑不上会顺延，端点文件与
+ *                 config.port 是同一真源）。环回锚点与 config.port 不一致即 FATAL，
+ *                 绝不拿 19786 当答案（BUG-178 / BUG-616 / BUG-845）。
  *   app    : env APP_URL / ORIG_APP_API              -> http://127.0.0.1:5180
  *   tg     : env TG_URL / ORIG_TG_API (explicit, used by the negative control)
  *            -> orig-tg port read from GET <daemon>/api/config   (source of truth)
@@ -39,7 +45,9 @@
  *   const ep = await endpoints.resolve()      // throws/exits on failure
  *   ep.app            // http://127.0.0.1:5180
  *   ep.tg             // http://127.0.0.1:19788  (resolved at runtime)
- *   ep.daemon         // http://127.0.0.1:19786
+ *   ep.daemon         // http://127.0.0.1:19786 (or endpoint-file / DAEMON_URL base)
+ *   ep.daemonPort     // 实际监听端口，取自 /api/config.port（启动时登记真源）
+ *   ep.tgPort         // orig-tg 端口，取自 plugins[tg].port（会漂移）
  *   ep.isTg(url)      // true when a captured URL targets orig-tg
  *   ep.assertTgTraffic(count, label)  // throws when count === 0
  *   await ep.assertTgAlive(label)     // throws when orig-tg stopped answering mid-run
@@ -51,6 +59,7 @@
  */
 
 const http = require('node:http')
+const fs = require('node:fs')
 
 const DEFAULT_DAEMON = 'http://127.0.0.1:19786'
 const DEFAULT_APP = 'http://127.0.0.1:5180'
@@ -92,7 +101,7 @@ function httpGet(url, timeoutMs = 4000) {
   })
 }
 
-/** @type {null | {daemon:string, app:string, tg:string, tgPort:number, config:object, isTg:Function, assertTgTraffic:Function, assertTgAlive:Function}} */
+/** @type {null | {daemon:string, daemonPort:number, app:string, tg:string, tgPort:number, config:object, isTg:Function, assertTgTraffic:Function, assertTgAlive:Function}} */
 let _resolved = null
 
 /**
@@ -102,7 +111,23 @@ let _resolved = null
 async function resolve() {
   if (_resolved) return _resolved
 
-  const daemon = stripSlash(process.env.DAEMON_URL || process.env.ORIG_DAEMON_API || DEFAULT_DAEMON)
+  // 启动时注册的真源：daemon 把 bind_with_fallback 选出的实际端口写成
+  // `127.0.0.1:<port>`（state.rs::write_daemon_endpoint）。显式 URL 优先级最高，
+  // 其次是端点文件，最后才是 bootstrap 锚点 —— 锚点只负责「找到 /api/config」。
+  function endpointFileBase() {
+    const p = (process.env.ORIG_DAEMON_ENDPOINT_FILE || '').trim()
+    if (!p) return ''
+    try {
+      const raw = fs.readFileSync(p, 'utf8').trim()
+      if (!/^[\w.:[\]-]+:\d+$/.test(raw)) return ''
+      return `http://${raw}`
+    } catch {
+      return ''
+    }
+  }
+  const daemon = stripSlash(
+    process.env.DAEMON_URL || process.env.ORIG_DAEMON_API || endpointFileBase() || DEFAULT_DAEMON,
+  )
   const configUrl = `${daemon}/api/config`
 
   let raw
@@ -123,6 +148,28 @@ async function resolve() {
   } catch (e) {
     fatal(`daemon config endpoint ${configUrl} did not return JSON (${e.message}).`)
   }
+  // ★ 端口真源自证（BUG-845）：`/api/config.port` 是 daemon 实际监听端口，
+  // 绑不上会顺延（BUG-178）。环回锚点只用于取到这张注册表，不得被当成端口结论；
+  // 二者不一致说明连到了旧实例/漂移实例（BUG-616 的事故形态），直接 FATAL。
+  // 远程管理（DAEMON_URL 指向远端/反代）不做此校验：URL 端口与监听端口可合法不同。
+  let anchor
+  try {
+    anchor = new URL(daemon)
+  } catch {
+    fatal(`daemon base ${daemon} is not a valid URL.`)
+  }
+  const registeredDaemonPort =
+    Number.isInteger(config.port) && config.port > 0 ? config.port : null
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(anchor.hostname)
+  if (loopback && registeredDaemonPort !== null && Number(anchor.port) !== registeredDaemonPort) {
+    fatal(
+      `daemon ${daemon} reports /api/config.port=${registeredDaemonPort}, ` +
+        `which does not match the bootstrap anchor port ${anchor.port}. ` +
+        `Refusing to probe a drifted/legacy instance (BUG-616); set DAEMON_URL to the registered port.`,
+    )
+  }
+  const daemonPort = registeredDaemonPort ?? Number(anchor.port)
+
   // orig-tg 端口解析：旧契约 `tg_port`（BUG-358 前）→ 新契约 `plugins[]` 的
   // id="tg".port（BUG-358 后，插件化即插即用）。两者皆无才 FATAL —— 绝不猜 19787。
   let tgPort = null
@@ -284,10 +331,11 @@ async function resolve() {
     }
   }
 
-  _resolved = { daemon, app, tg, tgPort, config, isTg, assertTgTraffic, assertTgAlive }
+  _resolved = { daemon, daemonPort, app, tg, tgPort, config, isTg, assertTgTraffic, assertTgAlive }
   console.log(
     `[endpoints] daemon=${daemon} app=${app} tg=${tg} ` +
-      `(tg_port=${tgPort} from ${configUrl}${overrideTg ? `, TG_URL override=${overrideTg}` : ''})`,
+      `(daemon_port=${daemonPort} from config.port, tg_port=${tgPort} from ${configUrl}` +
+      `${overrideTg ? `, TG_URL override=${overrideTg}` : ''})`,
   )
   return _resolved
 }

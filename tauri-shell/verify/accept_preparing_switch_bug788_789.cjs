@@ -36,7 +36,9 @@ const SHOTS = path.join(ROOT, 'verify_shots', 'bug788-789')
 fs.mkdirSync(SHOTS, { recursive: true })
 
 const SERIES = process.env.BUG789_SERIES || '958'
-const ENGINE = process.env.BUG789_ENGINE || 'http://127.0.0.1:19787'
+const { resolve: resolveEndpoints } = require('./_lib_endpoints.cjs')
+// BUG-845：端口取启动时登记的真源（/api/config.port + plugins[].port），不写死。
+let ENGINE = ''
 const UI = process.env.BUG789_UI || 'http://127.0.0.1:5180/'
 const TEETH = process.argv.includes('--teeth')
 
@@ -110,6 +112,8 @@ const videoState = (page) => page.evaluate(() => {
 })
 
 ;(async () => {
+  const ep = await resolveEndpoints()
+  ENGINE = process.env.BUG789_ENGINE || ep.daemon
   const r = await httpJson(`/api/media/series/${SERIES}`)
   const eps = (r.json && r.json.episodes) || []
   check('A0 series readable with mixed readiness',

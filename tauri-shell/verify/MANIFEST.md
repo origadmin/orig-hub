@@ -15,7 +15,8 @@
 | verify_bug_import_conflict.cjs | media（入库冲突更优源对比选择） | S2 |
 | verify_content_type.cjs | media（②c 内容类型全链路：vite 模块码 + CDP 截图 + HTTP 契约；旧引擎 ENGINE_PENDING 不假绿） | S2 |
 | verify_cache_status.cjs | media（缓存状态单字段 + 反向证伪；纯逻辑零依赖） | S2 |
-| accept_stream_readiness_bug783.cjs / accept_preparing_switch_bug788_789.cjs / accept_multi_switch_no_deadlock_bug795.cjs / accept_ffmpeg_no_orphan_bug799.cjs | media/playback（**已知红，挂 BUG-845**：默认引擎端口仍是 19787、断言仍按 `/stream` 直播流写；跑绿前不得进 GATE，也不得降级成 WATCH 换绿） | S2 |
+| accept_stream_readiness_bug783.cjs / accept_preparing_switch_bug788_789.cjs / accept_multi_switch_no_deadlock_bug795.cjs / accept_ffmpeg_no_orphan_bug799.cjs | media/playback（**已知红，挂 BUG-845**：端口已改为运行时登记真源（`_lib_endpoints.resolve()`，零硬编码），但断言仍按 `/stream` 直播流写，未跟上 codec 感知 `/raw` 直出；跑绿前不得进 GATE，也不得降级成 WATCH 换绿） | S2 |
+| verify_bug845_runtime_ports.cjs | 通用（**端口真源自证**，BUG-845：静态禁止 4 条播放域脚本出现规范端口字面量；`listen(0)` 假栈证明 daemonPort=config.port / tgPort=plugins[tg].port、`daemon.endpoint` 优先、锚点与登记不一致即 FATAL；真栈与 `dev_services.py --status` 登记值三方对账；A2 装回硬编码 / C1 tg 端口写死 / C3 去掉登记自证三条反向变异实测判红；19/19） | S2 |
 | _b_keepalive.cjs | misc | S2 |
 | _diag_20261022_dl_scroll.cjs | download | S2 |
 | _diag_20261022_report.cjs | engine | S2 |
@@ -127,7 +128,7 @@
 | verify_bug404_405_415_416_417_live.cjs | files+playback | S2 |
 | verify_bug437_monitor_sync_in_filter.cjs | tg | S2 |
 | verify_bug101_monitor_collapse.cjs | tg | S2 |
-| verify_bug138_media_list_cache.cjs | files | S2 |
+| verify_bug138_media_list_cache.cjs | files（**已知红，挂 BUG-845**：夹具仍 `POST ${tg}/api/media/items`，BUG-805 后媒体域迁 daemon ⇒ 404；装回旧版公共库实测同样 404，非回归） | S2 |
 | verify_bug171_status.cjs | misc | S2 |
 | verify_bug212_rate_notice.cjs | download | S2 |
 | verify_bug216_timeline.cjs | misc | S2 |
@@ -141,7 +142,7 @@
 | verify_bug259_rail_reachability.cjs | misc | S2 |
 | verify_bug282_failure_storm.cjs | misc | S2 |
 | verify_bug283_placeholder_card.cjs | misc | S2 |
-| verify_bug285_tg_source_link.cjs | tg | S2 |
+| verify_bug285_tg_source_link.cjs | tg（**已知红，挂 BUG-845**：同 BUG-138，夹具端点仍指向 orig-tg ⇒ 404；非回归） | S2 |
 | verify_bug286_webmode_guard.cjs | misc | S2 |
 | verify_bug299_files_explorer_list.cjs | files | S2 |
 | verify_bug300_ingest_aggregation.cjs | download | S2 |

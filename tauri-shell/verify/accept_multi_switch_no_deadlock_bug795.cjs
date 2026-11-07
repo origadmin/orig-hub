@@ -35,7 +35,9 @@ const ROOT = path.resolve(__dirname, '../..')
 const SHOTS = path.join(ROOT, 'verify_shots', 'bug795')
 fs.mkdirSync(SHOTS, { recursive: true })
 const UI = process.env.UI || 'http://127.0.0.1:5180/'
-const ENGINE = process.env.BUG795_ENGINE || 'http://127.0.0.1:19787'
+const { resolve: resolveEndpoints } = require('./_lib_endpoints.cjs')
+// BUG-845：端口取启动时登记的真源（/api/config.port + plugins[].port），不写死。
+let ENGINE = ''
 const SERIES = process.env.BUG795_SERIES || '958'
 const TEETH = process.argv.includes('--teeth')
 const MODULE_PATH = '/src/components/media/useStreamReadiness.ts'
@@ -119,6 +121,8 @@ function oldModule(src) {
 }
 
 async function main() {
+  const ep = await resolveEndpoints()
+  ENGINE = process.env.BUG795_ENGINE || ep.daemon
   const detail = await getJson(`/api/media/series/${SERIES}`)
   const eps = (detail && detail.episodes) || []
   const ids = eps.filter((e) => e && e.itemId != null).map((e) => Number(e.itemId))

@@ -30,7 +30,10 @@ const { execFileSync } = require('node:child_process')
 const ROOT = path.resolve(__dirname, '../..')
 const SHOTS = path.join(ROOT, 'verify_shots', 'bug799')
 fs.mkdirSync(SHOTS, { recursive: true })
-const TG = Number(process.env.TG_PORT || 19787)
+const { resolve: resolveEndpoints } = require('./_lib_endpoints.cjs')
+// BUG-845：本脚本请求的是 /api/media/* —— 自 BUG-805 起托管在 **daemon**（不是 orig-tg）。
+// 变量名 TG 是历史误称；端口取启动时登记的 /api/config.port，绝不写死规范端口。
+let MEDIA_PORT = 0
 const TEETH = process.argv.includes('--teeth')
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -61,7 +64,7 @@ const live = (list) => list.filter((p) => /pipe:1/.test(p.cmd))
 
 function getJson(urlPath, timeout = 8000) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port: TG, path: urlPath, timeout }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port: MEDIA_PORT, path: urlPath, timeout }, (res) => {
       let body = ''
       res.setEncoding('utf8')
       res.on('data', (c) => { body += c })
@@ -91,7 +94,7 @@ async function videoItemId() {
 /** 发一次变速流，读一小段后断开客户端（teeth 模式保持连接）。 */
 function streamAndMaybeDisconnect(itemId, keepOpen) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port: TG,
+    const req = http.get({ host: '127.0.0.1', port: MEDIA_PORT,
       path: `/api/media/items/${itemId}/stream?speed=2`, timeout: 15000 }, (res) => {
       let bytes = 0
       res.on('data', (c) => {
@@ -114,6 +117,8 @@ function streamAndMaybeDisconnect(itemId, keepOpen) {
 }
 
 async function main() {
+  const ep = await resolveEndpoints()
+  MEDIA_PORT = Number(process.env.BUG799_PORT || process.env.TG_PORT || ep.daemonPort)
   const trace = { at: new Date().toISOString(), teeth: TEETH, samples: [] }
   const base = ffmpeg()
   trace.samples.push({ label: 'baseline', live: live(base).length, all: base.length })
