@@ -903,6 +903,7 @@
   "boot.failedTitle": "The engine did not start",
   "boot.failedHint": "Usually the port is taken, or a previous instance never exited. Retry to start it again; if it keeps failing, see the reason below.",
   "boot.retry": "Retry",
+  "media.series.bakeRefused": "{count} episode(s) could not be pre-baked ({status}): no transcode will start automatically, so playback may wait or fall back to live transcoding. Check FFmpeg and the proxy cache budget in Settings.",
   "media.series.splitConfirm": "Split",
   "media.series.splitDone": "Moved {moved} episode(s)",
   "media.series.splitHint": "Move wrongly-merged entries out: into a new series, or into an exact episode of an existing series (if that episode is taken, the entries become its secondary sources — nothing is overwritten)",

@@ -2429,6 +2429,13 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route("/api/media/items/:id/sprite.jpg", get(orig_media::routes::media_item_sprite_jpg))
         // BUG-208：浏览器无硬件 HEVC 时的兼容流（按需实时转码 H.264 + 代理缓存）。
         .route("/api/media/items/:id/stream", get(orig_media::routes::media_item_stream))
+        // BUG-844：预烤调度的唯一真源在引擎。前端一次声明「焦点 + 序列」，
+        // 优先级 / 并发 / 预留槽 / 预算状态全由这里决定；GET 是只读诊断口。
+        .route(
+            "/api/media/playback-window",
+            get(orig_media::routes::get_playback_window)
+                .post(orig_media::routes::set_playback_window),
+        )
         // BUG-637：「重建缓存」动词 —— 删掉这条内容的所有代理产物（含 `.part`）与
         // 失败标记，让下一次播放从零开始转（而不是接着在坏产物/坏标记上重试）。
         .route(

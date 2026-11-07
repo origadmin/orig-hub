@@ -767,6 +767,41 @@ export async function bakeMediaItem(id: number): Promise<string> {
   }
 }
 
+/**
+ * BUG-844：**一次声明**播放窗口，取代前端散落各处的逐个预烤。
+ *
+ * 槽位、代理预算、在途 `.part`、前台播放这些状态只存在于引擎，前端拍窗口大小
+ * 就是「看不到仪表盘的人调度车队」。这里只上报「焦点 + 视频序列」，优先级、
+ * 并发度、播放中预留 1 槽全部由 `orig-media` 决定；返回值自带逐条 `status`，
+ * 预算拒绝 / ffmpeg 不可用不再被 `void` 吞成「正在生成缓存」。
+ *
+ * 引擎较旧或服务不可达时返回 null（单向降级）：`useStreamReadiness` 的单项补烤
+ * 仍可工作，播放链路不会因调度声明失败而中断。
+ */
+export interface PlaybackWindowDeclaration {
+  generation: number
+  focus: number | null
+  capacity: number
+  reserved: number
+  /** 被预算闸 / 工具缺失拒绝的条数（0 = 全部在烤或已就绪）。 */
+  refused: number
+  items: Array<{ id: number; status: string; priority: number }>
+}
+
+export async function declarePlaybackWindow(
+  focus: number | null,
+  itemIds: number[],
+): Promise<PlaybackWindowDeclaration | null> {
+  try {
+    return await request<PlaybackWindowDeclaration>('/api/media/playback-window', {
+      method: 'POST',
+      body: JSON.stringify({ focus, items: itemIds }),
+    })
+  } catch {
+    return null
+  }
+}
+
 /** 探测某条流地址的代理就绪状态与流模式（BUG-580 debug 叠层用）。 */
 export interface StreamProbeResult {
   ready: boolean
@@ -794,6 +829,13 @@ export interface StreamProbeResult {
    * 不能再显示一个永远在滚的「N 分钟后自动重试」（那是在骗用户它还活着）。
    */
   exhausted: boolean
+  /**
+   * BUG-844：这条内容最近一次预烤的引擎状态（ready / baking / budget / no_ffmpeg…）。
+   * `budget` = 代理预算闸拒绝，**没有**任何任务在跑；界面不得显示成「正在生成缓存」。
+   */
+  bakeStatus: string | null
+  /** 0=焦点/正在播 1=相邻集 2=窗口内 3=窗口外（自愈）。 */
+  bakePriority: number | null
 }
 
 export async function probeMediaStream(streamUrl: string): Promise<StreamProbeResult | null> {
@@ -821,6 +863,14 @@ export async function probeMediaStream(streamUrl: string): Promise<StreamProbeRe
       attempts: typeof attempts === 'number' && attempts > 0 ? attempts : 0,
       retryAt: typeof retryAt === 'number' && retryAt > 0 ? retryAt : 0,
       exhausted: failed && (data as { exhausted?: unknown }).exhausted === true,
+      bakeStatus:
+        typeof (data as { bakeStatus?: unknown }).bakeStatus === 'string'
+          ? ((data as { bakeStatus: string }).bakeStatus)
+          : null,
+      bakePriority:
+        typeof (data as { bakePriority?: unknown }).bakePriority === 'number'
+          ? ((data as { bakePriority: number }).bakePriority)
+          : null,
     }
   } catch {
     return null

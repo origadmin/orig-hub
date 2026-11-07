@@ -7719,6 +7719,13 @@ pub async fn media_item_stream(
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    // BUG-844：播放事实由真实取流请求打点（不是前端自报）⇒ 播放中预留 1 槽。
+    // 探针与显式 bake 都不是播放，绝不能把「看了一眼状态」当成「正在放」。
+    let is_probe = query.get("probe").map(String::as_str) == Some("1");
+    let is_bake = query.get("bake").map(String::as_str) == Some("1");
+    if !is_probe && !is_bake {
+        mark_playback(id);
+    }
     // 与 /raw 相同的路径闸门（cache::resolve_managed_path：绝对原样 / 相对 join
     // 库根，且**必须落在下载路径之内**，BUG-323）。
     let src = match item.file_path.clone() {
@@ -7760,7 +7767,7 @@ pub async fn media_item_stream(
     //    正式代理转码」从天而降地启动。前端换档前用它决定：代理就绪 → 直接换
     //    src（Range 可拖）；冷缓存 → 带 `t` 从当前内容位置起转，免去转码从 0:00
     //    追上来的分钟级等待。
-    if query.get("probe").map(String::as_str) == Some("1") {
+    if is_probe {
         let ready = tokio::fs::metadata(&final_p).await.is_ok();
         // 流模式：代理已落盘 = proxy（静态投递，平滑）；`.part` 在增长 = part（正在生成）；
         // 两者皆无 = none（播放将走实时冷转码，可能卡顿——debug 叠层据此告警）。
@@ -7787,6 +7794,10 @@ pub async fn media_item_stream(
             // BUG-710：自动重试用尽（终态）⇒ 界面显示「已停止自动重试」+ 手动入口，
             // 不再显示一个永远在滚的「N 分钟后自动重试」。
             "exhausted": failure.as_ref().map(|f| f.exhausted).unwrap_or(false),
+            // BUG-844：预烤是否被预算闸 / 工具缺失拒绝，界面必须能直接读到，
+            // 不能把「没烤」画成「正在生成缓存」。
+            "bakeStatus": last_bake_status(id),
+            "bakePriority": bake_priority(id),
         }))
         .into_response());
     }
@@ -7797,7 +7808,7 @@ pub async fn media_item_stream(
     //
     // BUG-653：实现搬进 `start_compat_bake` —— 自愈循环必须与这里**同一份**代码，
     // 否则「手动能烤、自动烤不出来」这种漂移迟早发生。
-    if query.get("bake").map(String::as_str) == Some("1") {
+    if is_bake {
         let status = start_compat_bake(&st, id, speed_hundredths).await;
         return Ok(Json(json!({ "status": status })).into_response());
     }
@@ -8058,7 +8069,8 @@ pub async fn media_item_stream(
 /// 后台 ffmpeg 无限堆积、系统崩溃。现在所有 ffmpeg 派发共享同一上限，锚点流仍会拿到槽位
 /// （只是必要时在补完型任务后排队），但绝不会突破并发上限。
 ///
-/// 后台（预烤 / 自愈 / 雪碧图）并发上限：**可用核数 / 8，夹在 1..=2**。
+/// 后台（预烤 / 自愈 / 雪碧图）并发上限：**可用核数 / 6，夹在 1..=3**。
+/// 播放中由 `capacity_for` 再预留 1 槽 ⇒ 常态 2 路后台（BUG-844）。
 ///
 /// BUG-780 复发（2026-11-04，用户：「播放视频时 ffmpeg 异常调用，占用爆炸系统崩溃」，
 /// 截图 4 个 ffmpeg.exe 各 900MB–1GB）暴露了上一版修复的两个缺口：
@@ -8142,7 +8154,8 @@ fn live_concurrency_limit() -> usize {
 /// 或第二个直播流一并起，编码立刻掉到 1.0x 以下 ⇒ 播放器缓冲永远长不起来 ⇒ 卡顿。
 /// x264 在 6 线程才跨过并行模式的分界（4/5 线程是同一档、6 起跳到另一档，见上表），
 /// 2.17x 才是能兜住抖动的余量。内存代价约 +11%（451MB → ~500MB），
-/// 并发池（后台 ≤2 + 前台 2）不变 ⇒ 最坏 4 × 6 = 24 线程，仍远低于默认值的 116。
+/// 并发池（后台 ≤3 + 前台 2；播放中后台降到 2）⇒ 最坏 4–5 × 6 = 24–30 线程，
+/// 仍远低于默认值的 116；预留槽由 `capacity_for` 保证播放时不会叠到 5 路。
 pub(crate) fn transcode_threads_per_job() -> usize {
     if let Some(v) = std::env::var("ORIG_TG_TRANSCODE_THREADS")
         .ok()
@@ -8164,6 +8177,495 @@ fn transcode_slots() -> &'static tokio::sync::Semaphore {
 
 fn live_slots() -> &'static tokio::sync::Semaphore {
     LIVE_SLOTS.get_or_init(|| tokio::sync::Semaphore::new(live_concurrency_limit()))
+}
+
+// ─────────── 播放窗口 / 预烤优先级闸门（BUG-844） ───────────
+//
+// 病根（2026-11-07 实读）：「烤什么、谁先烤、留几路」这三类决策散在前端 5 个
+// `bakeMediaItem()` 调用点；前端看不到槽位、`proxy_max_bytes` 预算、在途 `.part`、
+// 前台播放，只能拍 `PREBAKE_WINDOW = 8` 这种参数。引擎侧只有一个 FIFO 信号量：
+// 8 个窗口请求里前 3 个占槽，跳看目标落到队尾（2–3 批 ≈ 4–7 分钟）。
+//
+// 用户 2026-11-07 裁定：「播 1 预 2，最后一个槽预留给性能提速」+「核心逻辑放 Rust」。
+// 于是引擎成为唯一真源：
+//   · 前端一次声明「焦点 + 序列」，引擎按窗口算优先级、按播放态定并发度；
+//   · 播放事实由 `/stream` 请求本身打点（不是前端自报），播放中预留 1 槽；
+//   · 等待中的任务每轮**重新**按当前窗口算优先级 ⇒ 跳看立即插队，无需重发 bake；
+//   · `?probe=1` 回带 `bakeStatus` ⇒ 「预算拒绝」与「正在烤」在界面上可分。
+// 理由不是「Rust 比 JS 快」——ffmpeg 本来就是原生进程；理由是所有调度状态只在引擎里。
+
+/// 播放打点有效期。超时即视为空闲，后台恢复全部槽位（关掉播放器不必显式通知）。
+const PLAYING_TTL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// 等待中的 bake 重算优先级的周期（兼作 `Notify` 丢唤醒的兜底）。
+const BAKE_REEVAL_MS: u64 = 250;
+/// 一次声明最多登记的序列长度，防止整部剧（>100 集）把等待队列撑成轮询风暴。
+const PLAYBACK_SEQUENCE_MAX: usize = 32;
+/// 一次声明实际起烤的窗口（焦点前一集起算）。序列可以长，但同时挂着的
+/// 单飞任务 / 预算扫描不应该跟着整部剧线性增长；队列外的集在切集时由新声明补上。
+const PLAYBACK_BAKE_WINDOW: usize = 8;
+/// 终态拒绝：这类状态在下次声明时允许重新起烤（例如预算腾出 / ffmpeg 装好了）。
+const BAKE_REFUSALS: [&str; 6] = [
+    "budget", "disabled", "no_ffmpeg", "no_file", "no_item", "error",
+];
+
+#[derive(Default)]
+struct PlaybackWindowState {
+    focus: Option<i64>,
+    sequence: Vec<i64>,
+    playing_item: Option<i64>,
+    last_play_at: Option<std::time::Instant>,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct BakeQueue {
+    next_seq: u64,
+    waiting: Vec<(u64, i64)>,
+    active: usize,
+}
+
+static PLAYBACK_WINDOW: std::sync::OnceLock<std::sync::RwLock<PlaybackWindowState>> =
+    std::sync::OnceLock::new();
+static BAKE_GATE: std::sync::OnceLock<(std::sync::Mutex<BakeQueue>, tokio::sync::Notify)> =
+    std::sync::OnceLock::new();
+static LAST_BAKE_STATUS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<i64, &'static str>>,
+> = std::sync::OnceLock::new();
+
+fn playback_window() -> &'static std::sync::RwLock<PlaybackWindowState> {
+    PLAYBACK_WINDOW.get_or_init(|| std::sync::RwLock::new(PlaybackWindowState::default()))
+}
+
+fn bake_gate() -> &'static (std::sync::Mutex<BakeQueue>, tokio::sync::Notify) {
+    BAKE_GATE.get_or_init(|| {
+        (
+            std::sync::Mutex::new(BakeQueue::default()),
+            tokio::sync::Notify::new(),
+        )
+    })
+}
+
+fn bake_status_map(
+) -> &'static std::sync::Mutex<std::collections::HashMap<i64, &'static str>> {
+    LAST_BAKE_STATUS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn record_bake_status(id: i64, status: &'static str) {
+    bake_status_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, status);
+}
+
+fn last_bake_status(id: i64) -> Option<&'static str> {
+    bake_status_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .copied()
+}
+
+fn playback_active(state: &PlaybackWindowState) -> bool {
+    state
+        .last_play_at
+        .map(|t| t.elapsed() < PLAYING_TTL)
+        .unwrap_or(false)
+}
+
+/// 优先级：0 = 正在播 / 焦点集；1 = 焦点前后各一集；2 = 窗口内；3 = 窗口外（自愈 / 显式补烤）。
+/// **纯函数**，可被单元测试钉死；生产路径 `bake_priority` 只是把全局状态喂进来。
+fn priority_for(state: &PlaybackWindowState, item: i64) -> u8 {
+    if playback_active(state) && state.playing_item == Some(item) {
+        return 0;
+    }
+    if state.focus == Some(item) {
+        return 0;
+    }
+    if let Some(pos) = state.sequence.iter().position(|x| *x == item) {
+        let focus_pos = state
+            .focus
+            .and_then(|f| state.sequence.iter().position(|x| *x == f))
+            .unwrap_or(0);
+        return if pos.abs_diff(focus_pos) <= 1 { 1 } else { 2 };
+    }
+    3
+}
+
+fn bake_priority(item: i64) -> u8 {
+    let w = playback_window().read().unwrap_or_else(|e| e.into_inner());
+    priority_for(&w, item)
+}
+
+/// 空闲用满全部槽；播放中留 1 槽给前台冷转码 / seek（用户 2026-11-07 裁定）。
+/// 再与「信号量当前可用数」取小 ⇒ 前台临时占槽时后台不会超额排队。
+/// 单核机器 `limit = 1` 无法再预留，下界钳到 1（宁可少一路后台，也不能让播放没槽）。
+/// **纯函数**，测试可注入 limit / playing / available_permits。
+fn capacity_for(limit: usize, playing: bool, available_permits: usize) -> usize {
+    limit
+        .saturating_sub(usize::from(playing))
+        .max(1)
+        .min(available_permits)
+}
+
+/// 策略层并发度（不含瞬时可用槽），供状态端点如实呈现「播放中预留了几路」。
+fn declared_capacity(limit: usize, playing: bool) -> usize {
+    capacity_for(limit, playing, limit)
+}
+
+fn bake_capacity() -> usize {
+    let playing = {
+        let w = playback_window().read().unwrap_or_else(|e| e.into_inner());
+        playback_active(&w)
+    };
+    capacity_for(
+        transcode_concurrency_limit(),
+        playing,
+        transcode_slots().available_permits(),
+    )
+}
+
+/// 声明播放窗口：更新焦点 / 序列并唤醒等待者重算优先级，返回新代号与登记后的序列。
+pub fn declare_playback_window(focus: Option<i64>, sequence: Vec<i64>) -> (u64, Vec<i64>) {
+    let (generation, kept) = {
+        let mut w = playback_window().write().unwrap_or_else(|e| e.into_inner());
+        w.generation += 1;
+        w.focus = focus;
+        w.sequence = sequence.into_iter().take(PLAYBACK_SEQUENCE_MAX).collect();
+        (w.generation, w.sequence.clone())
+    };
+    bake_admission_notify();
+    (generation, kept)
+}
+
+/// 播放事实由 `/stream` 自己打点；`?probe=1` / `?bake=1` 不算播放。
+pub fn mark_playback(item_id: i64) {
+    {
+        let mut w = playback_window().write().unwrap_or_else(|e| e.into_inner());
+        w.playing_item = Some(item_id);
+        w.last_play_at = Some(std::time::Instant::now());
+        // 直接播放一个尚未声明过窗口的条目时，它自己就是焦点。
+        if w.focus.is_none() {
+            w.focus = Some(item_id);
+        }
+    }
+    bake_admission_notify();
+}
+
+fn bake_admission_notify() {
+    bake_gate().1.notify_waiters();
+}
+
+fn bake_queue_snapshot() -> (usize, Vec<(i64, u8)>) {
+    let (q, _) = bake_gate();
+    let g = q.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ranked: Vec<(u64, i64, u8)> = g
+        .waiting
+        .iter()
+        .map(|(seq, id)| (*seq, *id, bake_priority(*id)))
+        .collect();
+    ranked.sort_by_key(|(seq, _, prio)| (*prio, *seq));
+    (
+        g.active,
+        ranked
+            .into_iter()
+            .map(|(_, id, prio)| (id, prio))
+            .collect(),
+    )
+}
+
+/// 闸门守卫：`Drop` 时归还一个「后台已准入」名额并唤醒等待者。
+struct BakeAdmissionGuard;
+
+impl Drop for BakeAdmissionGuard {
+    fn drop(&mut self) {
+        let (q, notify) = bake_gate();
+        {
+            let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+            g.active = g.active.saturating_sub(1);
+        }
+        notify.notify_waiters();
+    }
+}
+
+/// 后台预烤的唯一准入点。**前台（`deliver=true`）永不调用**：
+/// BUG-851 已裁定「播放绝不排队等后台烘焙」。
+///
+/// 每轮按当前窗口重新排序 ⇒ 用户跳到第 N 集时，已在队列里的那个任务
+/// 会立刻从队尾变成队首，前端不需要重发任何 bake 请求。
+async fn background_bake_admission(item_id: i64) -> BakeAdmissionGuard {
+    let (q, notify) = bake_gate();
+    let seq = {
+        let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+        g.next_seq = g.next_seq.wrapping_add(1);
+        let seq = g.next_seq;
+        g.waiting.push((seq, item_id));
+        seq
+    };
+    notify.notify_waiters();
+    loop {
+        let admitted = {
+            let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+            let take = bake_capacity().saturating_sub(g.active);
+            if take == 0 {
+                false
+            } else {
+                let mut ranked: Vec<(u64, i64, u8)> = g
+                    .waiting
+                    .iter()
+                    .map(|(s, id)| (*s, *id, bake_priority(*id)))
+                    .collect();
+                ranked.sort_by_key(|(s, _, p)| (*p, *s));
+                let eligible: std::collections::HashSet<u64> =
+                    ranked.iter().take(take).map(|(s, _, _)| *s).collect();
+                if eligible.contains(&seq) {
+                    g.waiting.retain(|(s, _)| *s != seq);
+                    g.active += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        if admitted {
+            return BakeAdmissionGuard;
+        }
+        // 双重唤醒：槽位归还 / 窗口变化立即重排；250ms 兜底覆盖 Notify 丢唤醒。
+        tokio::select! {
+            _ = notify.notified() => {}
+            _ = tokio::time::sleep(std::time::Duration::from_millis(BAKE_REEVAL_MS)) => {}
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlaybackWindowReq {
+    #[serde(default)]
+    focus: Option<i64>,
+    #[serde(default)]
+    items: Vec<i64>,
+}
+
+/// `GET /api/media/playback-window` —— 引擎调度态（验收 / 诊断唯一读口，只读）。
+pub async fn get_playback_window() -> Response {
+    let (active, queue) = bake_queue_snapshot();
+    let w = playback_window().read().unwrap_or_else(|e| e.into_inner());
+    let playing = playback_active(&w);
+    let limit = transcode_concurrency_limit();
+    Json(json!({
+        "generation": w.generation,
+        "focus": w.focus,
+        "sequence": w.sequence,
+        "playingItem": w.playing_item,
+        "playing": playing,
+        "limit": limit,
+        "capacity": declared_capacity(limit, playing),
+        "available": transcode_slots().available_permits(),
+        "active": active,
+        "waiting": queue.iter()
+            .map(|(id, p)| json!({ "id": id, "priority": p }))
+            .collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+/// `POST /api/media/playback-window` —— 前端唯一的一次声明，取代 N 处逐个 `?bake=1`。
+///
+/// 返回逐条 `status`：预算拒绝 / ffmpeg 不可用 / 无文件都不再被 `void` 吞掉。
+/// 幂等性由 `start_compat_bake` 保证（成品早退 + 单飞表），重复声明不会重复 spawn。
+pub async fn set_playback_window(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<PlaybackWindowReq>,
+) -> Result<Response, ApiError> {
+    let items: Vec<i64> = {
+        let mut seen = std::collections::HashSet::new();
+        req.items
+            .into_iter()
+            .filter(|id| *id > 0 && seen.insert(*id))
+            .take(PLAYBACK_SEQUENCE_MAX)
+            .collect()
+    };
+    if items.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "items must not be empty",
+        ));
+    }
+    let focus = req.focus;
+    let (generation, sequence) = declare_playback_window(focus, items);
+    // 起烤窗口 = 焦点前一集（快速回切）+ 后继 7 集；序列本身仍完整登记，
+    // 所以跳看时队列里的任务能被重新排序，而不是被丢掉。
+    let focus_pos = focus
+        .and_then(|f| sequence.iter().position(|x| *x == f))
+        .unwrap_or(0);
+    let from = focus_pos.saturating_sub(1);
+    let bake_ids: Vec<i64> = sequence
+        .iter()
+        .copied()
+        .skip(from)
+        .take(PLAYBACK_BAKE_WINDOW)
+        .collect();
+    let mut states = Vec::with_capacity(bake_ids.len());
+    for id in &bake_ids {
+        let status = start_compat_bake(&st, *id, None).await;
+        states.push(json!({ "id": id, "status": status, "priority": bake_priority(*id) }));
+        tokio::task::yield_now().await;
+    }
+    let playing = {
+        let w = playback_window().read().unwrap_or_else(|e| e.into_inner());
+        playback_active(&w)
+    };
+    let limit = transcode_concurrency_limit();
+    let refused = states
+        .iter()
+        .filter(|s| BAKE_REFUSALS.contains(&s["status"].as_str().unwrap_or("")))
+        .count();
+    Ok(Json(json!({
+        "generation": generation,
+        "focus": req.focus,
+        "capacity": declared_capacity(limit, playing),
+        "reserved": usize::from(playing && limit > 1),
+        "refused": refused,
+        "items": states,
+    }))
+    .into_response())
+}
+
+#[cfg(test)]
+mod playback_window_tests {
+    use super::*;
+
+    fn window(focus: Option<i64>, sequence: &[i64], playing: Option<i64>) -> PlaybackWindowState {
+        PlaybackWindowState {
+            focus,
+            sequence: sequence.to_vec(),
+            playing_item: playing,
+            last_play_at: playing.map(|_| std::time::Instant::now()),
+            generation: 1,
+        }
+    }
+
+    #[test]
+    fn priority_follows_the_current_window_not_the_request_order() {
+        let seq = [101, 102, 103, 104, 105];
+        let w = window(Some(101), &seq, None);
+        assert_eq!(priority_for(&w, 101), 0, "焦点集必须最先");
+        assert_eq!(priority_for(&w, 102), 1, "下一集次之");
+        assert_eq!(priority_for(&w, 103), 2, "窗口内其余");
+        assert_eq!(priority_for(&w, 999), 3, "窗口外（自愈）最低");
+
+        // 跳看：只换焦点，队列里既有的 104 立刻插队。
+        let jumped = window(Some(104), &seq, None);
+        assert_eq!(priority_for(&jumped, 104), 0);
+        assert_eq!(priority_for(&jumped, 103), 1);
+        assert_eq!(priority_for(&jumped, 101), 2);
+    }
+
+    #[test]
+    fn playing_reserves_one_slot_without_starving_background() {
+        assert_eq!(capacity_for(3, false, 3), 3, "空闲 3 路全开");
+        assert_eq!(capacity_for(3, true, 3), 2, "播放中只跑 2 路，留 1 槽");
+        assert_eq!(capacity_for(3, true, 1), 1, "前台占槽时不得超额排队");
+        assert_eq!(capacity_for(1, true, 1), 1, "单核不能被预留饿死");
+        assert_eq!(declared_capacity(3, true), 2);
+    }
+
+    #[tokio::test]
+    async fn urgent_item_jumps_the_queue_when_a_slot_frees() {
+        // 用三路「窗口外」任务占满槽位，模拟旧实现的 FIFO 队头。
+        let mut blockers: Vec<BakeAdmissionGuard> = vec![
+            background_bake_admission(8001).await,
+            background_bake_admission(8002).await,
+            background_bake_admission(8003).await,
+        ];
+        let (gen, seq) = declare_playback_window(Some(9004), vec![9001, 9002, 9003, 9004]);
+        assert!(gen > 0);
+        assert_eq!(seq.len(), 4);
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<i64>(8);
+        let (release_tx, _release_rx) = tokio::sync::broadcast::channel::<()>(1);
+        let mut handles = Vec::new();
+        for id in [9001i64, 9002, 9003, 9004] {
+            let tx = tx.clone();
+            let mut rel = release_tx.subscribe();
+            handles.push(tokio::spawn(async move {
+                let _guard = background_bake_admission(id).await;
+                let _ = tx.send(id).await;
+                let _ = rel.recv().await;
+            }));
+        }
+        drop(tx);
+        // 等四个任务都进队列，再检查引擎算出的排队顺序。
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let (_active, queue) = bake_queue_snapshot();
+        assert!(!queue.is_empty(), "四个后台任务应在闸门等待");
+        assert_eq!(queue[0].0, 9004, "焦点集必须排在队首，而不是先到的 9001");
+        assert_eq!(queue[0].1, 0);
+
+        // 只释放**一个**槽位，其余两个仍被占住：下一个被放行的必须唯一。
+        drop(blockers.remove(0));
+        let next = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("槽位释放后必须有任务获准")
+            .expect("通道不应提前关闭");
+        assert_eq!(next, 9004, "跳看目标必须插队，不能等前面的 9001/9002/9003");
+
+        let _ = release_tx.send(());
+        for h in handles {
+            let _ = h.await;
+        }
+        // 同一条用例里再验 HTTP 契约：全局播放窗口是进程级状态，两个 tokio 用例
+        // 并行跑会互相污染（`mark_playback` 会把容量从 3 降到 2，令上面的断言漂移）。
+        declaration_endpoint_facts().await;
+    }
+
+    /// 由唯一的 tokio 用例串行调用，避免全局状态并发污染。
+    async fn declaration_endpoint_facts() {
+        let mut cfg = crate::config::Config::default();
+        cfg.download_dir = std::env::temp_dir().join(format!(
+            "orig-hub-bug844-{}",
+            std::process::id()
+        ));
+        let st = Arc::new(AppState::new(
+            Arc::new(crate::unavailable::UnavailableClient::new("test")),
+            cfg,
+            Availability::Unavailable("test".to_string()),
+            false,
+            crate::store::Store::open(":memory:")
+                .await
+                .expect("in-memory store must open"),
+        ));
+        // 不存在的条目 ⇒ status = no_item，绝不会碰 ffmpeg 或真实媒体库。
+        let req = PlaybackWindowReq { focus: Some(42), items: vec![41, 42, 43, 41] };
+        let res = set_playback_window(State(st), Json(req))
+            .await
+            .expect("declaration must succeed");
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .expect("body must be readable");
+        let v: serde_json::Value = serde_json::from_slice(&body).expect("valid json");
+        assert_eq!(v["focus"], 42);
+        assert_eq!(v["items"].as_array().map(|a| a.len()), Some(3), "重复 id 必须去重");
+        assert_eq!(v["items"][0]["priority"], 1, "41 是焦点前一集");
+        assert_eq!(v["items"][1]["priority"], 0, "42 是焦点");
+        assert_eq!(v["items"][1]["status"], "no_item", "拒绝态必须如实回传");
+        assert_eq!(v["refused"], 3, "三条不存在的条目都必须计入拒绝数");
+        assert_eq!(v["reserved"], 0, "未打点播放时不预留槽");
+
+        mark_playback(42);
+        let status = get_playback_window().await;
+        let body = axum::body::to_bytes(status.into_body(), 1 << 20)
+            .await
+            .expect("status body must be readable");
+        let s: serde_json::Value = serde_json::from_slice(&body).expect("valid json");
+        assert_eq!(s["playing"], true);
+        assert_eq!(s["playingItem"], 42);
+        assert_eq!(
+            s["capacity"],
+            declared_capacity(transcode_concurrency_limit(), true) as u64
+        );
+    }
 }
 
 // ─────────── 转码自愈（BUG-653） ───────────
@@ -8193,8 +8695,21 @@ fn repair_tick_secs() -> u64 {
 }
 
 /// 触发一次「兼容代理」烤制（落盘、不推流），返回状态串 —— 与 `?bake=1` 的
-/// `{"status": ...}` 同源。**手动预烤与自愈循环必须共用这一个入口。**
+/// `{"status": ...}` 同源。**手动预烤、播放窗口声明与自愈循环必须共用这一个入口。**
+///
+/// BUG-844：状态串同时留痕，`?probe=1` 据此把「预算拒绝 / ffmpeg 不可用」与
+/// 「正在烤」区分开，界面不再把「预烤没发生」画成「正在生成缓存」。
 pub(crate) async fn start_compat_bake(
+    st: &Arc<AppState>,
+    id: i64,
+    speed_hundredths: Option<u16>,
+) -> &'static str {
+    let status = start_compat_bake_inner(st, id, speed_hundredths).await;
+    record_bake_status(id, status);
+    status
+}
+
+async fn start_compat_bake_inner(
     st: &Arc<AppState>,
     id: i64,
     speed_hundredths: Option<u16>,
@@ -8700,6 +9215,14 @@ pub async fn transcode_pump(
     // BUG-637：失败留痕的落点与身份（同一条内容多源共享 key ⇒ 标记也共享）。
     let content_key = key.content_key.clone();
     let fail_dir = part_p.parent().map(|p| p.to_path_buf());
+    // BUG-844：后台预烤先过引擎侧优先级闸门；**前台播放（deliver=true）绝不排队**。
+    // 守卫活到函数结束，且声明在 `_transcode_permit` 之前 ⇒ Drop 逆序先归还 permit
+    // 再归还名额，不会出现「名额已还、槽还占着」的超额准入。
+    let _bake_admission: Option<BakeAdmissionGuard> = if !deliver {
+        Some(background_bake_admission(id).await)
+    } else {
+        None
+    };
     // BUG-780：所有 ffmpeg 派发（含锚点直播流 persist=false）都必须过并发闸门，
     // 且**前台直播流与后台预烤分池**（见 `live_slots` / `transcode_slots` 的文档）。
     // permit 活到函数结束，任何 return/drop 都归还；放在 create_dir_all / spawn 之前。

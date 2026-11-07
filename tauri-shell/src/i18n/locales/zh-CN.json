@@ -903,6 +903,7 @@
   "boot.failedTitle": "引擎没有起来",
   "boot.failedHint": "通常是端口被占用、或上一次的进程没退干净。点「重试」会重新拉起；仍失败请看下方原因。",
   "boot.retry": "重试",
+  "media.series.bakeRefused": "有 {count} 集未能预烤缓存（{status}）：不会自动开始转码，播放时可能等待或走实时转码。可在设置里检查 FFmpeg 与代理缓存预算。",
   "media.series.splitConfirm": "确认拆分",
   "media.series.splitDone": "已拆分 {moved} 集",
   "media.series.splitHint": "把误并进本剧集的条目拆出：可拆成新剧集，或直接拆到已有剧集的指定集（目标集已有内容时并入其备用来源，不覆盖）",

@@ -10,10 +10,12 @@
 | verify_bug863_tag_filter_local_only.cjs | tg（BUG-863 标签筛选=本地查询：真实标签 <400ms 且逐条真带标签、不存在的标签 0 命中 <400ms 且 hasMore=false、hasMore 与翻页一致） | S2 |
 | verify_bug864_hw_pairing_first_byte.cjs | media/playback（BUG-864 硬解与硬编同厂商栈；冷条目首帧 <1.5s、3s 产出 >512KB；纯 API 零依赖，自动跳过已烘焙条目） | S2 |
 | verify_bug869_cors_patch_preflight.cjs | api/cors（BUG-869 预检必须放行 PATCH：裸 OPTIONS 的 allow-methods 含 PATCH；:5180 页面里真实跨源 PATCH 不得 Failed to fetch、须回 404；反向证伪 PROPFIND 不在白名单） | S2 |
+| verify_bug844_playback_window.cjs | media/playback（BUG-844 预烤调度唯一真源：HTTP 契约含去重/焦点优先级/跳看重排/逐条拒绝态/状态读口/旧 bake 动词；POST+content-type 预检放行并反向证伪 PROPFIND；CDP 真实打开剧集详情必须 1 次窗口声明 + 0 次 `?bake=1` —— 装回旧前端 C 段必红。需含新端点的引擎） | S2 |
 | verify_bug853_cold_stream_realtime_headroom.cjs | media/playback（BUG-853 待缓存实时流必须真有实时余量：只挑 ≥6 Mbps 高码流条目、锚点 live 流、按 fMP4 `moof/tfdt` 最小二乘求「内容秒/墙钟秒」≥1.8x、分片间隔 ≤6s；旧 4 线程预算实测 1.43x 必 FAIL） | S2 |
 | verify_bug_import_conflict.cjs | media（入库冲突更优源对比选择） | S2 |
 | verify_content_type.cjs | media（②c 内容类型全链路：vite 模块码 + CDP 截图 + HTTP 契约；旧引擎 ENGINE_PENDING 不假绿） | S2 |
-| verify_cache_status.cjs | media（BUG-845 缓存状态单字段 + 反向证伪；纯逻辑零依赖） | S2 |
+| verify_cache_status.cjs | media（缓存状态单字段 + 反向证伪；纯逻辑零依赖） | S2 |
+| accept_stream_readiness_bug783.cjs / accept_preparing_switch_bug788_789.cjs / accept_multi_switch_no_deadlock_bug795.cjs / accept_ffmpeg_no_orphan_bug799.cjs | media/playback（**已知红，挂 BUG-845**：默认引擎端口仍是 19787、断言仍按 `/stream` 直播流写；跑绿前不得进 GATE，也不得降级成 WATCH 换绿） | S2 |
 | _b_keepalive.cjs | misc | S2 |
 | _diag_20261022_dl_scroll.cjs | download | S2 |
 | _diag_20261022_report.cjs | engine | S2 |

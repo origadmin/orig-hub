@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Menu } from 'lucide-react'
 import { Image as ImageIcon } from 'lucide-react'
 import { Button } from './ui/button'
@@ -15,7 +15,7 @@ import { PlaybackStatusBar } from './media/PlaybackStatusBar'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
-import { bakeMediaItem, computePlayedSegments, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
+import { computePlayedSegments, declarePlaybackWindow, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
 import type { ItemFormat } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
@@ -393,20 +393,31 @@ export function MediaViewer(props: {
     el?.blur?.()
   }, [hidden])
 
-  // BUG-580：打开视频条目即触发后台预烤兼容流代理。用户在看详情/海报的几秒里
-  // orig-tg 把 H.264 代理落盘，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
-  // 仅对媒体库条目（streamSrc 指向 /api/media/items/<id>/stream）生效；TG 条目不计。
-  // 2026-11-07：同时预烤**下一集**（autoNext），兑现「第一集播、第二集应已预播」——
-  // 切集不再从 0 冷转码。命中同一条 streamSrc 正则取 id。
-  useEffect(() => {
-    if (mode !== 'play') return
+  // BUG-844：切集只更新**焦点声明**，不重新逐个发 bake。引擎持有唯一播放窗口，
+  // 队列里已存在的那一集会按新焦点重排优先级 ⇒ 跳看立即插队；播放中还会预留 1 槽。
+  // 前端只负责上报「我在哪一集、附近有哪些集」，不再拍窗口大小或并发数。
+  const playbackWindowIds = useMemo(() => {
     const ids: number[] = []
-    for (const it of [cur, autoNext]) {
-      const m = it?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
+    const from = Math.max(0, index - 1)
+    const to = Math.min(items.length, index + 8)
+    for (let i = from; i < to; i += 1) {
+      const m = items[i]?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
       if (m) ids.push(Number(m[1]))
     }
-    ids.forEach((id) => void bakeMediaItem(id))
-  }, [cur?.streamSrc, autoNext?.streamSrc, mode])
+    return ids
+  }, [items, index])
+  const lastDeclaredRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (mode !== 'play') return
+    const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
+    const focus = m ? Number(m[1]) : null
+    if (!focus) return
+    const ids = playbackWindowIds.length ? playbackWindowIds : [focus]
+    const sig = `${focus}|${ids.join(',')}`
+    if (lastDeclaredRef.current === sig) return
+    lastDeclaredRef.current = sig
+    void declarePlaybackWindow(focus, ids)
+  }, [cur?.streamSrc, playbackWindowIds, mode])
 
   /**
    * 2026-11-07：播放前探测当前集 ffprobe 格式，用于判定 `nativePlayable`（浏览器能否原生直解）。

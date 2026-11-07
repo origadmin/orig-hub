@@ -40,6 +40,7 @@ import type {
 import {
   backfillContentHashes,
   bakeMediaItem,
+  declarePlaybackWindow,
   contentTypeLabelKey,
   getSeriesManifest,
   normalizeMediaSeries,
@@ -633,19 +634,18 @@ export function SeriesDetail(props: {
   }, [detail.id])
 
   /**
-   * 2026-11-07：打开剧集即预烤「聚焦集 + 后续窗口」的 H.264 代理（HEVC 平滑核心）。
-   * 库里绝大多数是 HEVC·mov，浏览器无法原生解 ⇒ 必须转码；而本机实时转码（软件太慢 /
-   * QSV 编码设备失败 -17，已实测）跟不上 10.4Mbps ⇒ 平滑唯一可靠路径是**预烤代理 + 静态直投**。
-   * 此前预烤只在「开始播放当前集」触发且仅下一集（BUG-580 语义过窄），导致首播冷转码卡顿、
-   * 切到二集仍未预播、冷转码失败即「转码流不可用」。改为打开剧集详情即把聚焦集起的后继窗口
-   * 全部后台烤出（后端 single-flight + ready 早退，幂等安全）；只烤视频集（图片集会触发无害但
-   * 无意义的转码失败记录，污染 BUG-653 失败态）。
+   * BUG-844：打开剧集只做**一次声明**，不再逐个 `bakeMediaItem()`。
+   *
+   * 旧实现把窗口大小（8）、焦点、谁先烤全写死在前端，而槽位、`proxy_max_bytes`
+   * 预算、在途 `.part`、前台播放这些状态只在引擎里 —— 结果 8 个请求 FIFO 抢 3 槽，
+   * 跳看目标排到队尾。现在把「焦点 + 全部视频集」一次交给 `/api/media/playback-window`：
+   * 优先级、播放中预留 1 槽、预算拒绝状态都由引擎决定；播放器切集时再声明一次焦点，
+   * 队列里已有的那一集会立刻插队，无需重发 bake。
+   * 只声明视频集（图片集会触发无意义的转码失败记录，污染 BUG-653 失败态）。
    */
-  // 2026-11-07：窗口 5 → 8。背景预烤池仅 3 路并发，单次 HEVC 软件烤制 ~138s，
-  // 5 集窗口填满约 7 分钟；用户打开即跳着看 / 快进时容易超出初始窗口落到冷转码。
-  // 提到 8 集给「打开即浏览」更多提前量，配合 MediaViewer 的 cur+next 滚动预烤，
-  // 连播与跳看两种节奏下下一集都更早烤完。
-  const PREBAKE_WINDOW = 8
+  const [bakeNotice, setBakeNotice] = useState<string | null>(null)
+  /** dev StrictMode 会把 effect 跑两遍；同一窗口只声明一次，别让引擎白扫两轮预算。 */
+  const lastDeclaredRef = useRef<string | null>(null)
   useEffect(() => {
     const eps = detail.episodes
     if (!eps.length) return
@@ -653,11 +653,29 @@ export function SeriesDetail(props: {
       ? eps.findIndex((e) => e.itemId === props.initialFocusItemId)
       : 0
     const start = focusIdx < 0 ? 0 : focusIdx
-    const window = eps.slice(start, start + PREBAKE_WINDOW)
-    for (const ep of window) {
-      if (ep.kind === 'video' && ep.itemId) void bakeMediaItem(ep.itemId)
-    }
-  }, [detail.id, props.initialFocusItemId])
+    const videoIds = eps
+      .filter((ep) => ep.kind === 'video' && ep.itemId)
+      .map((ep) => ep.itemId as number)
+    if (!videoIds.length) return
+    const focusId = eps[start]?.itemId ?? videoIds[0]
+    const sig = `${detail.id}|${focusId}|${videoIds.join(',')}`
+    if (lastDeclaredRef.current === sig) return
+    lastDeclaredRef.current = sig
+    // 不留 `alive` 取消：dev StrictMode 会把本 effect 跑第二遍并触发第一次的 cleanup，
+    // 若在这里把结果丢掉，拒绝态横幅就永远不出现（组件其实仍挂载）。
+    void declarePlaybackWindow(focusId, videoIds).then((d) => {
+      // 「取不到」≠「没有」：预算闸 / 工具缺失必须直出原因，不画成「正在生成缓存」。
+      const refused = d?.items.filter((x) => !['ready', 'baking'].includes(x.status)) ?? []
+      setBakeNotice(
+        refused.length
+          ? t('media.series.bakeRefused', {
+              count: refused.length,
+              status: refused[0].status,
+            })
+          : null,
+      )
+    })
+  }, [detail.id, props.initialFocusItemId, t])
 
 
   /**
@@ -1825,6 +1843,16 @@ export function SeriesDetail(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* BUG-844：预烤被预算闸 / 工具缺失拒绝时直出原因，绝不伪装成「正在生成缓存」。 */}
+      {bakeNotice && (
+        <div
+          data-testid="playback-window-refusal"
+          role="status"
+          className="mx-4 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300"
+        >
+          {bakeNotice}
+        </div>
+      )}
       {/* BUG-476e：原「标签编辑条」整块拆除 —— 标签编辑唯一入口 = `SeriesEditPanel`
           （title/description/year/tags 一次提交，R10）。此块是第二入口，且其「保存」
           按钮只做 `setEditingTags(false)` 从未提交过（坏行为 + 重复语义）。 */}
