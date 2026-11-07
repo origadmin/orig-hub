@@ -285,6 +285,7 @@
 | `docs/design/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
 | `docs/design/play-to-ingest-design.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/playback-delivery-optimal-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 无（本文为评估与方案，PBD-T01~PBD-T05 均未开工） |
+| `docs/design/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
 | `docs/design/plugin-standalone-and-db-separation-2026-10-30.md` | governance | docs | draft | 2026-10-30 | 否 | 无 |
 | `docs/design/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |
