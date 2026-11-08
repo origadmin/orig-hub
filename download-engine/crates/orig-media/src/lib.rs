@@ -27,6 +27,7 @@ pub mod login;
 pub mod lru;
 pub mod media;
 pub mod monitor;
+pub mod och;
 pub mod organize;
 pub mod own_store;
 pub mod routes;
