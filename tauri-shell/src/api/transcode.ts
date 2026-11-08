@@ -329,3 +329,59 @@ export function previewCommand(
   a.push(outputName)
   return `${ffmpegPath || 'ffmpeg'} ${a.join(' ')}`
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 切片参数（模式 B 流畅度轴，零转码）—— 用户 2026-11-08 裁定：切片参数 = ffmpeg
+// 可配置对象/格式参数，与模式 A `TranscodeParams` 同款约定（中文说明 → 映射 FFmpeg）。
+// 切片走 `ffmpeg -c copy -f segment`：不重新编码，仅按关键帧切分为多段自包含 mp4；
+// 每段独立可解、开销 ≈0（BUG-850 基线 E）。多段可进一步打包为单文件合集（`.ohc`，BUG-851）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface SliceParams {
+  /** 目标段长上限（秒）。实际切点在源关键帧处，段长 ≤ 此值且关键帧对齐。映射 `-segment_time`。 */
+  segmentTime: number
+  /** 每段是否重置时间戳（默认 true）。映射 `-reset_timestamps 1|0`。 */
+  resetTimestamps: boolean
+  /** 段容器格式（默认 mp4）。映射 `-segment_format`。 */
+  format: 'mp4' | 'mkv' | 'mov'
+  /** 每段 moov 前置（默认 true），段内可边下边播/随机 seek。映射 `-movflags +faststart`。 */
+  faststart: boolean
+}
+
+export const DEFAULT_SLICE_PARAMS: SliceParams = {
+  segmentTime: 10,
+  resetTimestamps: true,
+  format: 'mp4',
+  faststart: true,
+}
+
+/** 切片预设（与 `TRANSCODE_PRESETS_PARAMS` 同款约定）：用户选场景，参数由预设给出。 */
+export interface SlicePreset {
+  id: 'keyframe' | 'fine' | 'coarse' | 'custom'
+  /** 中文说明。 */
+  label: string
+  params: SliceParams
+}
+
+export const SLICE_PRESETS: Record<Exclude<SlicePreset['id'], 'custom'>, SlicePreset> = {
+  keyframe: { id: 'keyframe', label: '关键帧对齐（默认）：零转码，段长 ≤10s', params: { ...DEFAULT_SLICE_PARAMS } },
+  fine: { id: 'fine', label: '细切：≤5s 段，seek 更细', params: { ...DEFAULT_SLICE_PARAMS, segmentTime: 5 } },
+  coarse: { id: 'coarse', label: '粗切：≤30s 段，段数更少', params: { ...DEFAULT_SLICE_PARAMS, segmentTime: 30 } },
+}
+
+/** 切片命令行预览（与后端 `build_slice_args` 同序，仅界面展示）。 */
+export function previewSliceCommand(
+  ffmpegPath: string | null | undefined,
+  params: SliceParams,
+  sourceName = '<源文件>',
+  outPattern = '<段_%03d.mp4>',
+): string {
+  const head = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats']
+  const a: string[] = [...head, '-i', sourceName, '-map', '0', '-c', 'copy', '-f', 'segment']
+  a.push('-segment_time', String(params.segmentTime))
+  a.push('-reset_timestamps', params.resetTimestamps ? '1' : '0')
+  a.push('-segment_format', params.format)
+  if (params.faststart) a.push('-movflags', '+faststart')
+  a.push(outPattern)
+  return `${ffmpegPath || 'ffmpeg'} ${a.join(' ')}`
+}

@@ -276,6 +276,150 @@ pub fn build_args(
     a
 }
 
+/// 切片参数（模式 B 流畅度轴，**零转码**）。用户 2026-11-08 裁定：切片参数 = ffmpeg 可配置
+/// 对象/格式参数，与模式 A `TranscodeParams` 同款约定（中文说明 → 映射 FFmpeg 参数）。
+///
+/// 切片走 `ffmpeg -c copy -f segment`：**不重新编码**，仅按关键帧把单个文件切成多段自包含 mp4；
+/// 每段独立可解、开销 ≈0（BUG-850 基线 E：+0.02%/-0.17%）。多段可进一步打包为单文件合集
+/// （`.ohc`，BUG-851）。
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SliceParams {
+    /// 目标段长上限（秒）。实际切点在「源关键帧」处，故段长 ≤ 此值且关键帧对齐。
+    /// 映射 `-segment_time`。
+    pub segment_time: f64,
+    /// 每段是否重置时间戳（默认 true）。映射 `-reset_timestamps 1|0`。
+    #[serde(default = "default_reset_ts")]
+    pub reset_timestamps: bool,
+    /// 段容器格式（默认 mp4）。映射 `-segment_format`。
+    #[serde(default = "default_segment_format")]
+    pub format: String,
+    /// 每段 moov 前置（默认 true），段内可边下边播/随机 seek。映射 `-movflags +faststart`。
+    #[serde(default = "default_true")]
+    pub faststart: bool,
+}
+
+fn default_reset_ts() -> bool {
+    true
+}
+fn default_segment_format() -> String {
+    "mp4".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+
+impl Default for SliceParams {
+    fn default() -> Self {
+        Self {
+            segment_time: 10.0,
+            reset_timestamps: true,
+            format: String::from("mp4"),
+            faststart: true,
+        }
+    }
+}
+
+/// 切片预设（与模式 A `TRANSCODE_PRESETS_PARAMS` 同款约定）：用户选场景，参数由预设给出。
+pub struct SlicePreset {
+    pub id: &'static str,
+    /// 中文说明。
+    pub label: &'static str,
+    pub params: SliceParams,
+}
+
+/// 切片预设（与模式 A `TRANSCODE_PRESETS_PARAMS` 同款约定）：用户选场景，参数由预设给出。
+/// 返回 `Vec`（preset 含 `String` 字段，无法在 `const` 中构造）。
+pub fn slice_presets() -> Vec<SlicePreset> {
+    vec![
+        SlicePreset {
+            id: "keyframe",
+            label: "关键帧对齐（默认）：零转码，段长≤10s",
+            params: SliceParams {
+                segment_time: 10.0,
+                reset_timestamps: true,
+                format: "mp4".to_string(),
+                faststart: true,
+            },
+        },
+        SlicePreset {
+            id: "fine",
+            label: "细切：≤5s 段，seek 更细",
+            params: SliceParams {
+                segment_time: 5.0,
+                reset_timestamps: true,
+                format: "mp4".to_string(),
+                faststart: true,
+            },
+        },
+        SlicePreset {
+            id: "coarse",
+            label: "粗切：≤30s 段，段数更少",
+            params: SliceParams {
+                segment_time: 30.0,
+                reset_timestamps: true,
+                format: "mp4".to_string(),
+                faststart: true,
+            },
+        },
+    ]
+}
+
+/// 参数校验 —— 非法一律拒绝（端点层转 422），不做「尽力而为」的静默纠正。
+pub fn validate_slice(p: &SliceParams) -> Result<(), String> {
+    if !(0.5..=600.0).contains(&p.segment_time) {
+        return Err(format!(
+            "segment_time out of range 0.5-600s: {}",
+            p.segment_time
+        ));
+    }
+    if !["mp4", "mkv", "mov"].contains(&p.format.as_str()) {
+        return Err(format!(
+            "unsupported segment format: {} (allowed: mp4 / mkv / mov)",
+            p.format
+        ));
+    }
+    Ok(())
+}
+
+/// 构造切片 ffmpeg argv（**纯函数**，可单测，与 `TranscodeJob.command` 同源）。
+///
+/// `out_pattern` 为段文件名模板（segment muxer 要求含 `%d`，如 `out_%03d.mp4`）。
+pub fn build_slice_args(src: &Path, out_pattern: &str, p: &SliceParams) -> Vec<String> {
+    let mut a: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-nostdin".into(),
+        "-y".into(),
+        "-progress".into(),
+        "pipe:1".into(),
+        "-nostats".into(),
+        "-i".into(),
+        src.to_string_lossy().into_owned(),
+        // 复制所有流、零转码。
+        "-map".into(),
+        "0".into(),
+        "-c".into(),
+        "copy".into(),
+        // segment muxer：按关键帧切分为多段自包含文件。
+        "-f".into(),
+        "segment".into(),
+        "-segment_time".into(),
+        format!("{:.3}", p.segment_time),
+        "-reset_timestamps".into(),
+        if p.reset_timestamps { "1" } else { "0" }.into(),
+        "-segment_format".into(),
+        p.format.clone(),
+    ];
+    if p.faststart {
+        // 每段 moov 前置，段内可随机 seek。
+        a.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    a.push(out_pattern.to_string());
+    a
+}
+
 /// `-progress pipe:1` 的一块进度。字段名见 ffmpeg 文档（`key=value` 逐行）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProgressBlock {
@@ -1394,5 +1538,52 @@ mod tests {
         let mut ok = p();
         ok.hw_decode = HW_DECODE_OFF.to_string();
         assert!(validate(&ok).is_ok());
+    }
+
+    /// 切片 argv：零转码（`-c copy`）、`-f segment`、段参数全部就位、绝不重编码。
+    #[test]
+    fn build_slice_args_zero_transcode() {
+        let p = SliceParams::default();
+        let a = build_slice_args(Path::new("/in/a.mp4"), "out_%03d.mp4", &p).join(" ");
+        assert!(a.contains("-i /in/a.mp4"), "{a}");
+        assert!(a.contains("-map 0"), "{a}");
+        assert!(a.contains("-c copy"), "{a}"); // 零转码铁律
+        assert!(a.contains("-f segment"), "{a}");
+        assert!(a.contains("-segment_time 10.000"), "{a}");
+        assert!(a.contains("-reset_timestamps 1"), "{a}");
+        assert!(a.contains("-segment_format mp4"), "{a}");
+        assert!(a.contains("-movflags +faststart"), "{a}");
+        assert!(a.ends_with("out_%03d.mp4"), "{a}");
+        // 绝不能出现重编码痕迹（与模式 A 严格区分）。
+        assert!(!a.contains("-crf"), "{a}");
+        assert!(!a.contains("-c:v"), "{a}");
+        assert!(!a.contains("-preset"), "{a}");
+    }
+
+    /// 切片自定义参数必须真改 argv（不是只改 UI 文案）。
+    #[test]
+    fn build_slice_args_custom_params() {
+        let mut p = SliceParams::default();
+        p.segment_time = 30.0;
+        p.reset_timestamps = false;
+        p.faststart = false;
+        p.format = "mkv".to_string();
+        let a = build_slice_args(Path::new("a"), "seg_%d.mkv", &p).join(" ");
+        assert!(a.contains("-segment_time 30.000"), "{a}");
+        assert!(a.contains("-reset_timestamps 0"), "{a}");
+        assert!(a.contains("-segment_format mkv"), "{a}");
+        assert!(!a.contains("faststart"), "{a}");
+    }
+
+    /// 切片非法入参一律拒绝（端点层转 422）。
+    #[test]
+    fn validate_slice_rejects_bad() {
+        assert!(validate_slice(&SliceParams::default()).is_ok());
+        let mut bad = SliceParams::default();
+        bad.segment_time = 0.0;
+        assert!(validate_slice(&bad).is_err(), "段长必须 >0");
+        let mut bad = SliceParams::default();
+        bad.format = "avi".to_string();
+        assert!(validate_slice(&bad).is_err(), "仅允许 mp4/mkv/mov");
     }
 }
