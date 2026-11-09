@@ -70,8 +70,26 @@ function prepareMaxMs(): number {
  */
 export type StreamReadiness = 'unknown' | 'preparing' | 'ready'
 
+/**
+ * BUG-866：门控结论 + **投递形态**。
+ *
+ * `staticReady` 必须与 `phase === 'ready'` 分开表达 —— 门控是**放行**语义（取不到、
+ * 超时、转码终态失败都放行，避免「优化中」变成死状态），放行不等于「盘上有静态文件」。
+ * 播放器拿它决定「`/stream` 是静态 Range 文件还是 live 分片流」：前者倍速走原生
+ * `playbackRate`，后者必须钳 1 并派生 `?speed=N` 变体（BUG-866）。
+ *
+ * 只有两个**正证**能置 `true`：剧集详情下发 `streamReady === true`（引擎同一判定）、
+ * 或 `probe.ready === true`（引擎说代理已落盘）。其余分支一律 `false`。
+ */
+export interface StreamReadinessState {
+  phase: StreamReadiness
+  staticReady: boolean
+}
+
 /** 状态带 itemId 键：切集后旧集的 in-flight 结论不得渲染到新集上。 */
-type KeyedState = { id: number | null; phase: StreamReadiness }
+type KeyedState = { id: number | null; phase: StreamReadiness; staticReady: boolean }
+
+const IDLE: KeyedState = { id: null, phase: 'unknown', staticReady: false }
 
 /**
  * @param knownReady 剧集详情下发的 `streamReady`（唯一真源）。
@@ -82,18 +100,19 @@ export function useStreamReadiness(
   itemId: number | null,
   enabled: boolean,
   knownReady: boolean | null = null,
-): StreamReadiness {
-  const [state, setState] = useState<KeyedState>({ id: null, phase: 'unknown' })
+): StreamReadinessState {
+  const [state, setState] = useState<KeyedState>(IDLE)
 
   useEffect(() => {
     if (!enabled || itemId == null) {
-      setState({ id: null, phase: 'unknown' })
+      setState(IDLE)
       return
     }
     // BUG-789：列表已判定「已缓存」的集不再二次 probe。两个真源不一致时，
     // 以引擎下发到详情的 `streamReady` 为准（与状态灯同一出口）。
+    // BUG-866：`streamReady === true` 同时是「静态代理在盘上」的正证。
     if (knownReady === true) {
-      setState({ id: itemId, phase: 'ready' })
+      setState({ id: itemId, phase: 'ready', staticReady: true })
       return
     }
     let alive = true
@@ -105,7 +124,7 @@ export function useStreamReadiness(
     // ★ 未确认前先按「未就绪」处理：宁可多显示 100ms 的等待面，也不要在第一次 probe
     //   返回之前就把 `<video>` 挂上去——那一瞬间它会开始拉 /stream，而冷缓存下这条流
     //   没有 moov 索引，正是用户看到的死转圈。probe 命中代理会立刻转 ready，几乎无感。
-    setState({ id: itemId, phase: 'preparing' })
+    setState({ id: itemId, phase: 'preparing', staticReady: false })
 
     /** BUG-834：外部 AbortController —— 切集 / 卸载时真正取消 in-flight probe。 */
     const controller = new AbortController()
@@ -121,14 +140,21 @@ export function useStreamReadiness(
       if (!alive) return
       if (!r) {
         // 取不到 ≠ 未就绪：服务层故障交给播放器报「不可达」，不在这里无限占位。
-        setState({ id: itemId, phase: 'ready' })
+        // BUG-866：放行但**不**声明静态（取不到就没有正证）。
+        setState({ id: itemId, phase: 'ready', staticReady: false })
         return
       }
-      if (r.ready || (r.failed && r.exhausted)) {
-        setState({ id: itemId, phase: 'ready' })
+      if (r.ready) {
+        // BUG-866：引擎说代理已落盘 ⇒ 静态 Range 文件。
+        setState({ id: itemId, phase: 'ready', staticReady: true })
         return
       }
-      setState({ id: itemId, phase: 'preparing' })
+      if (r.failed && r.exhausted) {
+        // 转码终态失败：放行给既有失败提示条，但盘上没有静态文件。
+        setState({ id: itemId, phase: 'ready', staticReady: false })
+        return
+      }
+      setState({ id: itemId, phase: 'preparing', staticReady: false })
       // BUG-799：只触发一次。旧实现每 2s 无条件 `bakeMediaItem`，即使没有任何
       // 播放也在持续向引擎补 spawn 请求，是「无消费者仍持续起 ffmpeg」的前端驱动源。
       if (!bakeRequested) {
@@ -136,7 +162,7 @@ export function useStreamReadiness(
         void bakeMediaItem(itemId)
       }
       if (Date.now() - startedAt > prepareMaxMs()) {
-        setState({ id: itemId, phase: 'ready' })
+        setState({ id: itemId, phase: 'ready', staticReady: false })
         return
       }
       // 退避 2s → 4s → … → 10s 上限：引擎忙时不高频空转。
@@ -156,5 +182,6 @@ export function useStreamReadiness(
   }, [itemId, enabled, knownReady])
 
   // 键不匹配 = 上一个集的结论，渲染层按「不在门控范围」处理（不显示遮罩）。
-  return state.id === itemId ? state.phase : 'unknown'
+  if (state.id !== itemId) return { phase: 'unknown', staticReady: false }
+  return { phase: state.phase, staticReady: state.staticReady }
 }

@@ -126,6 +126,20 @@ export interface VideoPlayerProps {
    */
   nativePlayable?: boolean
   /**
+   * `/stream` 此刻投的是**静态代理文件**（moov 前置的完整 H.264/源编码文件，支持 Range），
+   * 而不是 live 分片冷流（BUG-866）。
+   *
+   * 为什么必须区分：`/stream` 是**一个端点两种物** —— 代理命中时 `routes.rs` 走
+   * `serve_local_file`（Range / ETag / 背压一处定义），代理未命中时才是
+   * `frag_keyframe+empty_moov` 的 live 分片。静态那种有确定 `duration`、`seekable` 覆盖
+   * 全段、原生倍速可靠；live 那种 `duration` 漂移、`seekable=0`、`ended` 不触发。
+   *
+   * `true` ⇒ 倍速交给 `<video>` 原生 `playbackRate`，**不再**构造 `?speed=N` 变体
+   * （FRC 会另起一路 ffmpeg 滤镜编码，是「点 4x 反而更卡」的直接来源）。
+   * `false`/缺省 ⇒ 逐字保持既有行为（锁 1 + FRC 变体 + 按 live 保守判 seekable）。
+   */
+  nativeTimeline?: boolean
+  /**
    * 真源总时长（秒，BUG-253）：来自 `GET /api/media/items/<id>` 的 `duration` 字段，
    * 是片长的唯一可靠真值（实测对照 ffprobe 一致，本仓库一条 242s 条目已确认）。
    * `<video>` 元素在 live 转码流上的 `duration` 仍在随转码推进而增长（12s 内抖动 85
@@ -1447,6 +1461,7 @@ export function VideoPlayer({
   hasVideoTrack = true,
   compatSrc,
   nativePlayable = false,
+  nativeTimeline = false,
   duration,
   hasBytes,
   onRecache,
@@ -1610,6 +1625,15 @@ export function VideoPlayer({
    * 关键前提：调用方必须在挂载前就知道 `nativePlayable`（已探测格式），避免挂载后换源闪烁。 */
   const streamFirst = !nativePlayable && Boolean(compatSrc && compatSrc !== src)
   /**
+   * BUG-866：静态代理 ⇒ **原生时间轴**。
+   *
+   * 代理命中时 `/stream` 投的是 moov 前置的完整文件（Range 直投），`duration` 确定、
+   * `seekable` 覆盖全段、`ended` 可靠 ⇒ 倍速可以交给 `<video>` 原生 `playbackRate`。
+   * 代理未命中（live 冷流）时逐字保持既有裁定：锁 1 + `?speed=N` FRC 变体。
+   * 判据只能用「调用方告知的投递形态」，不能用 URL 特征 —— URL 两种物一模一样。
+   */
+  const nativeRate = nativeTimeline && Boolean(compatSrc && compatSrc !== src)
+  /**
    * BUG-710：**转码流失败必须能回到原文件播放**（用户原话「转码不是为了转码，是为了播放」）。
    *
    * 此前 `fallbackSrc` 只有 TG 面板传（本地文件），媒体库条目一个都没传 ⇒
@@ -1621,7 +1645,7 @@ export function VideoPlayer({
    */
   // 回落源 = 另一条路：native 优先 raw、失败回兼容流；非 native 优先兼容流、失败回 raw。
   const effectiveFallback = fallbackSrc ?? (compatSrc && compatSrc !== src ? (nativePlayable ? compatSrc : src) : undefined)
-  const initialFrc = streamFirst && playbackRate !== 1
+  const initialFrc = streamFirst && !nativeRate && playbackRate !== 1
   const activeSrcAtMountRef = useRef(
     initialFrc
       ? streamUrlAtRate(compatSrc!, playbackRate)
@@ -1700,7 +1724,7 @@ export function VideoPlayer({
    *  初始值按「是否走了 /stream 转码端点」判定：原生 /raw 源 = true（浏览器自己管），
    *  转码流 = false（保守按 live，待 `commit()` 借 `probeStream` 的 `ready` 信号翻转，
    *  沿用 BUG-229 既有的 seekability 信号，不再误判冷流为「可任意 seek」把位置钳回片头）。 */
-  const streamSeekableRef = useRef(!activeSrcAtMountRef.current.includes('/stream'))
+  const streamSeekableRef = useRef(!activeSrcAtMountRef.current.includes('/stream') || nativeRate)
   /** 已停载（退无可退）：渲染 BUG-207 的诚实失败遮罩 */
   const [halted, setHalted] = useState(false)
   /** 播放调试叠层开关：D 键 / 右键切换（YouTube Stats-for-Nerds 式），见 PlayerDebugOverlay */
@@ -1930,7 +1954,9 @@ export function VideoPlayer({
     // 预读 66% 全片）——该问题现由磁盘预算 LRU（ORIG_TG_PROXY_MAX_BYTES）兜底，
     // 且 stream-first 后换档发生在同容器变体之间，不再有 raw↔stream 往返。
     const onCompat = usingCompat || baseCompatRef.current || activeSrc.includes('/stream')
-    const rateSrc = playbackRate === 1 || !onCompat ? null : streamUrlAtRate(compat, playbackRate)
+    // BUG-866：静态代理（`nativeRate`）不派生 FRC 变体 —— 时间轴已经是源内容秒，
+    // 倍速由 `<video>` 原生承担；请求 `?speed=N` 等于另起一路 ffmpeg 滤镜编码。
+    const rateSrc = playbackRate === 1 || !onCompat || nativeRate ? null : streamUrlAtRate(compat, playbackRate)
     const targetSrc = rateSrc ?? (baseCompatRef.current ? compat : original)
     const targetContentSpeed = rateSrc ? playbackRate : 1
     // 锚点 URL（...&t=N）属于同一目标变体：提前返回时不得动 offset/seekable。
@@ -1985,7 +2011,7 @@ export function VideoPlayer({
     return () => {
       cancelled = true
     }
-  }, [activeSrc, autoPlay, decode, playbackRate, usingCompat, firstPlay])
+  }, [activeSrc, autoPlay, decode, playbackRate, usingCompat, firstPlay, nativeRate])
 
   /**
    * BUG-658：挂载期冷/热裁决 —— 换集 = 重挂载（`key=media-<id>`），挂载时
@@ -2085,8 +2111,17 @@ export function VideoPlayer({
     // 分支会把 usingCompat 置 false（BUG-229 修复时引入的回归：FRC 2x 实际
     // 2×2=4 倍速、4x 实际 8 倍速，且持久化倍速污染后续播放）。base 兼容流
     // （unsupported 兜底，URL 无 speed 参数 = 内容速率 1）同样钳 1。
-    v.playbackRate = activeSrc.includes('/stream') && hasVideoTrack ? 1 : playbackRate
-  }, [volume, isMuted, playbackRate, activeSrc, hasVideoTrack])
+    //
+    // BUG-866 修正：钳 1 的**真正理由**是「时间轴被压缩 / 时间轴不可靠」，不是
+    // 「URL 里有 /stream」。静态代理同样在 /stream 上，却是确定时长的 Range 文件，
+    // 锁 1 会把 4x 变成「另起一路 FRC 转码」。故按两条事实分别钳：
+    //   ① URL 带 `speed=` ⇒ 内容时间轴已被服务端压缩，必须钳 1；
+    //   ② `/stream` 且非静态代理（live 分片冷流）⇒ 时间轴不可靠，钳 1。
+    // `nativeRate=false` 时与该实现逐字等价（有 speed= 必含 /stream）。
+    const rateCompressed = activeSrc.includes('speed=')
+    const liveStream = activeSrc.includes('/stream') && !nativeRate
+    v.playbackRate = (rateCompressed || liveStream) && hasVideoTrack ? 1 : playbackRate
+  }, [volume, isMuted, playbackRate, activeSrc, hasVideoTrack, nativeRate])
 
   useEffect(() => {
     applyPrefs()

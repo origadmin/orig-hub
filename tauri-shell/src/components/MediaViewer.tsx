@@ -483,6 +483,8 @@ export function MediaViewer(props: {
         ? true
         : null
     : null
+  /* BUG-866：门控结论里带**投递形态**（`staticReady`）。放行 ≠ 盘上有静态文件，
+     播放器必须分开知道这两件事：静态代理的 `/stream` 能原生 4x，live 冷流必须钳 1。 */
   const streamReadiness = useStreamReadiness(curStreamItemId, curStreamItemId != null, knownReady)
 
   // 分集列表点击：在**全量** items 内按 itemId 定位（媒体库里 messageId 即 MediaItem.id）。
@@ -518,8 +520,13 @@ export function MediaViewer(props: {
     if (!autoNext?.src) return null
     const base = autoNext.streamSrc ?? autoNext.src
     const rate = currentPlaybackRate()
+    // BUG-866：当前集是静态代理 ⇒ 播放器不再派生 `?speed=N`（倍速走原生），
+    // 预载也必须预**基础 URL**，否则会为下一集白起一路 FRC 滤镜编码。
+    // 就绪态是按条目判的：下一集若恰好是冷流，代价只是这次预载白暖一次连接，
+    // 播放器挂载时会自行按自己的就绪态重新裁决，不会拿错源播放。
+    if (streamReadiness.staticReady) return base
     return autoNext.streamSrc && rate !== 1 ? streamUrlAtRate(base, rate) : base
-  }, [autoNext])
+  }, [autoNext, streamReadiness.staticReady])
 
   /**
    * BUG-491：合并连播的**全局虚拟时间轴**（`|---A---|---B---|`）。
@@ -881,7 +888,7 @@ export function MediaViewer(props: {
              * 后台预烤仍由上方 useEffect（`bakeMediaItem`）触发，角标只是它的进度提示。
              */
             <>
-              {streamReadiness === 'preparing' || (needsFormat && fmt === undefined) ? (
+              {streamReadiness.phase === 'preparing' || (needsFormat && fmt === undefined) ? (
                 <div
                   data-testid="viewer-stream-preparing"
                   className="pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1.5 text-white/95 shadow"
@@ -934,6 +941,9 @@ export function MediaViewer(props: {
               /* 2026-11-07：浏览器原生可解（H.264/VP9 的 mp4/mov/m4v/webm）直出 `/raw` 零转码，
                  平滑且「跳过区间」完整保留；否则维持转码流起步。两者均经 compatSrc 互相回落。 */
               nativePlayable={nativePlayable}
+              /* BUG-866：这一集的 `/stream` 此刻是**静态代理文件**（Range 直投）还是 live 冷流。
+                 静态 ⇒ 播放器放开原生倍速、不再派生 `?speed=N` FRC 变体。 */
+              nativeTimeline={streamReadiness.staticReady}
               // BUG-253：真源总时长（来自 `GET /api/media/items/<id>` 的 duration 字段），
               // 播放器据此显示正确总数，不取 live 转码流的瞬时 `video.duration`。
               duration={cur.duration ?? undefined}

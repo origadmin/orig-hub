@@ -892,3 +892,4 @@
 | BUG-861 | TG 收集规则的「+N 条规则 ▾」K 折叠在节内可滚动之后已多余（`FILTER_FOLD_K=8` 的理由「首屏预算」不再成立） | fixed | shell |
 | BUG-862 | 「导入本地目录」弹窗挂着 正片/PV/PT/花絮 内容类型：剧集域维度被塞进库级入库动作（正确落点是条目编辑），三处越权叠加 | fixed | shell |
 | BUG-865 | 边界门禁只数「路由条数 + ffmpeg 行数」，不数媒体库 store 归属 ⇒ `orig-tg/main.rs:208` 仍 `Store::open` 也判 PASS，803/805 因此假绿 | open | engine |
+| BUG-866 | 播放卡顿：代理已就绪的集仍被锁 1x 并请求 `?speed=` 实时转码；HEVC 集（165/510）被白名单强行赶进转码路 | fixed | shell |
