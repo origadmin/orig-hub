@@ -12,6 +12,8 @@ import { enqueueCacheTask } from '../../api/tg'
 import { VirtualList } from '../../components/ui/virtual-list'
 import { Button } from '../../components/ui/button'
 import { SelectAllButtons, SelectionBar } from '../../components/ui/selection-bar'
+// BUG-848：页面壳唯一真源（本页即标准样板，见 shell/PageTemplate.tsx）。
+import { PageEmpty, PageError, PageTemplate } from '../../shell/PageTemplate'
 import { useTranslation } from '../../i18n'
 import type { IngestGroup } from './ingestGroups'
 
@@ -398,22 +400,19 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
       </div>
     )
   }
-
   // 分级（BUG-318 / BUG-355）：`error` = 聚合端点都没通（daemon 挂）⇒ 两侧都不可用；
   // `unavailable` = orig-tg 单侧取不到（重启中/被关闭）⇒ 走黄色 banner + 空态；
   // `downloadUnavailable` = 下载源（引擎）不可用 ⇒ 横幅如实报「均不可用」，不再写死
   // 「普通下载不受影响」。三者都**不清空**已拉到的行（清空即用户观感的「数据丢失」）。
   if (total === 0 && error != null) {
+    // BUG-848：错误态走标准壳（PageError）—— 直出原因 + 重试，绝不渲染成空态。
     return (
-      <div className="flex flex-col items-center justify-center py-24" data-testid="dl-error">
-      <p className="text-sm text-danger">{tgReason}</p>
-          <button
-            onClick={refresh}
-            className="mt-3 text-xs text-accent hover:underline"
-          >
-            {t('download.list.retry')}
-          </button>
-      </div>
+      <PageError
+        testId="dl-error"
+        message={tgReason}
+        retryLabel={t('download.list.retry')}
+        onRetry={() => void refresh()}
+      />
     )
   }
 
@@ -424,7 +423,10 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
      * 概览/来源切片/banner 置顶（shrink-0），页面级滚动（main 的 overflow-y-auto）
      * 因面板 h-full 自然变 no-op。
      */
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <PageTemplate
+      testId="dl-page"
+      selection={
+        <>
       {/* BUG-353：下载域选中控制面。选中任意行后出现，批量「取消选中」。 */}
       {/*
        * BUG-393：下载域选择条改用**全仓标准** `SelectionBar` —— 与剧集墙
@@ -491,7 +493,10 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
           {t('download.panel.cancelSelectedLabel')}
         </Button>
       </SelectionBar>
-
+        </>
+      }
+      toolbar={
+        <>
       {tgUnavailable && (
         <div
           className="shrink-0 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning"
@@ -503,26 +508,27 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
           {unavailable != null && !dlDown && ingestRows.length > 0 && t('download.panel.snapshotNote')}
         </div>
       )}
+        </>
+      }
+    >
 
       {total === 0 ? (
-        <div
-          className="flex flex-1 flex-col items-center justify-center py-24 text-center"
-          data-testid="dl-empty"
-        >
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-2">
-            <svg className="h-8 w-8 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-            </svg>
-          </div>
-          <h3 className="mt-4 text-sm font-medium text-fg-mid">{t('download.panel.emptyTitle')}</h3>
-          <p className="mt-1 text-xs text-muted">
-            {tgUnavailable
+        <PageEmpty
+          testId="dl-empty"
+          title={t('download.panel.emptyTitle')}
+          hint={
+            tgUnavailable
               ? (dlDown
                   ? t('download.panel.emptyRecover')
                   : t('download.panel.emptyTg'))
-              : t('download.panel.emptyHint')}
-          </p>
-        </div>
+              : t('download.panel.emptyHint')
+          }
+          icon={
+            <svg className="h-8 w-8 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+            </svg>
+          }
+        />
       ) : (
         /*
          * BUG-372：engine 行与入库行合并进**同一个** VirtualList —— 一个滚动区
@@ -578,6 +584,6 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
           }}
         />
       )}
-    </div>
+    </PageTemplate>
   )
 }

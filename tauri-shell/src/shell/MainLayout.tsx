@@ -495,8 +495,9 @@ function fmtClock(ts: number): string {
               'flex-1 overflow-hidden',
               // tg / files 两域自带内滚动与分栏，外层不再套滚动（M0 前 media 同理）
               (view === 'tg' || view === 'files') && 'flex',
-              // 只有下载域用外层滚动 + 页面留白（卡片流现状不变）
-              view === 'download' && 'overflow-y-auto p-4',
+              // BUG-848：页面留白与内滚动归 `PageTemplate`（唯一来源 PAGE_GUTTER）——
+              // main 不再为单个视图挂 `overflow-y-auto p-4`，否则「各页各写留白」
+              // 的第二实现会在这里复活（转码页自带 px-4 py-4 正是这么来的）。
             )}
           >
             {view === 'settings' ? (
