@@ -17,6 +17,7 @@ import { fetchTgTools, type TgTools } from '../../api/tg'
 import {
   cancelTranscodeJob,
   clearFinishedTranscodeJobs,
+  createOhc,
   createTranscodeJob,
   DEFAULT_TRANSCODE_PARAMS,
   deleteTranscodeJob,
@@ -35,6 +36,7 @@ import {
   type TranscodeQueueConfig,
 } from '../../api/transcode'
 import { CollectionPlayer } from '../../components/media/CollectionPlayer'
+import { VirtualOhcPlayer } from '../../components/media/VirtualOhcPlayer'
 
 /**
  * 格式转换插件（BUG-754；IA 重排 BUG-756 / 处置框 BUG-760 / 硬解继承 BUG-757）。
@@ -98,6 +100,8 @@ export function TranscodePanel(props: {
   const [actionError, setActionError] = useState<string | null>(null)
   /** BUG-851：合集播放（逐段 byte-range，禁 MSE/HLS）。 */
   const [playJobId, setPlayJobId] = useState<number | null>(null)
+  // BUG-866/ohc：虚拟索引 `.ohc` 合集播放（零转码直投）。由已选条目即时生成 manifest。
+  const [ohcPlayId, setOhcPlayId] = useState<string | null>(null)
 
   const aliveRef = useRef(true)
 
@@ -783,6 +787,25 @@ export function TranscodePanel(props: {
                   ) : null}
                   {t('transcode.addToQueue')}
                 </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={TONE_VARIANT.subtle}
+                  data-testid="transcode-source-virtual-play"
+                  disabled={selected.length === 0 || starting}
+                  onClick={() =>
+                    void (async () => {
+                      try {
+                        const { id } = await createOhc('虚拟合集', selected.map((id) => ({ itemId: id })))
+                        setOhcPlayId(id)
+                      } catch (e) {
+                        console.error('[transcode] createOhc failed', e)
+                      }
+                    })()
+                  }
+                >
+                  虚拟合集播放
+                </Button>
               </div>
             </div>
           </div>
@@ -794,6 +817,12 @@ export function TranscodePanel(props: {
         jobId={playJobId ?? 0}
         open={playJobId !== null}
         onClose={() => setPlayJobId(null)}
+      />
+      {/* ohc 虚拟索引合集播放（零转码直投，A′ 链路）。与 CollectionPlayer 共存。 */}
+      <VirtualOhcPlayer
+        ohcId={ohcPlayId ?? ''}
+        open={ohcPlayId !== null}
+        onClose={() => setOhcPlayId(null)}
       />
     </>
   )

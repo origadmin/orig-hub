@@ -1,0 +1,140 @@
+import { useEffect, useState } from 'react'
+import { Button } from '../../components/ui/button'
+import { daemonBase } from '../../api/daemon'
+import { fetchOhcMeta, type OhcItem, type OhcManifest } from '../../api/transcode'
+
+/**
+ * 虚拟索引 `.ohc` 播放器（OHC schema=2，A′ 直出链路）。
+ *
+ * `.ohc` 是零字节复制的 manifest：每段指向一个已有媒体文件的 `file/base/total`。
+ * 本播放器逐集向 `GET /ohc/segment/:id/:n` 取真实字节区间（后端复用 raw Range 契约，
+ * ffmpeg=0）直接喂给原生 `<video>`；段间由 `ended` 自动续播，单集解码失败由 `error`
+ * 标记并跳过（spec §4.5 / §4.6），不卡死连播。
+ */
+export function VirtualOhcPlayer({
+  ohcId,
+  open,
+  onClose,
+}: {
+  ohcId: string
+  open: boolean
+  onClose: () => void
+}) {
+  const [meta, setMeta] = useState<OhcManifest | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [seg, setSeg] = useState(0)
+  const [failed, setFailed] = useState<Set<number>>(new Set())
+
+  useEffect(() => {
+    if (!open) return
+    setError(null)
+    setMeta(null)
+    setSeg(0)
+    setFailed(new Set())
+    fetchOhcMeta(ohcId)
+      .then(setMeta)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }, [open, ohcId])
+
+  if (!open) return null
+
+  const count = meta?.items.length ?? 0
+  const cur: OhcItem | undefined = meta?.items[seg]
+  const src = meta ? `${daemonBase()}/ohc/segment/${encodeURIComponent(meta.id)}/${seg}` : ''
+
+  const advance = () => {
+    setSeg((s) => Math.min(s + 1, (meta?.items.length ?? 1) - 1))
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+      data-testid="virtual-ohc-player"
+      onClick={onClose}
+    >
+      <div
+        className="flex w-full max-w-2xl flex-col rounded-lg border border-border bg-surface p-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-sm font-medium text-fg-strong">合集播放（虚拟索引 .ohc）</span>
+          {count > 0 ? (
+            <span className="text-[11px] text-muted">
+              第 {seg + 1} / {count} 集
+            </span>
+          ) : null}
+          <span className="ml-auto" />
+          <Button variant="ghost" size="xs" className="h-8 px-3" onClick={onClose} data-testid="virtual-ohc-player-close">
+            关闭
+          </Button>
+        </div>
+
+        {error ? (
+          <div className="rounded bg-danger/10 p-3 text-[12px] text-danger" data-testid="virtual-ohc-player-error">
+            {error}
+          </div>
+        ) : !meta ? (
+          <div className="py-10 text-center text-[12px] text-muted" data-testid="virtual-ohc-player-loading">
+            读取合集索引中…
+          </div>
+        ) : count === 0 ? (
+          <div className="py-10 text-center text-[12px] text-muted" data-testid="virtual-ohc-player-empty">
+            合集没有可播放的集
+          </div>
+        ) : (
+          <>
+            <video
+              key={seg}
+              src={src}
+              controls
+              autoPlay
+              className="w-full rounded bg-black"
+              data-testid="virtual-ohc-player-video"
+              onEnded={() => {
+                if (seg < count - 1) advance()
+              }}
+              onError={() => {
+                // spec §4.6：单集解码失败 → 标记并跳过下一集，避免纯 ended 链卡死。
+                setFailed((f) => new Set(f).add(seg))
+                if (seg < count - 1) advance()
+              }}
+            />
+            <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
+              <span className="truncate" title={cur?.title}>
+                {failed.has(seg) ? '（解码失败，已跳过）' : cur?.title || `第 ${seg + 1} 集`}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1" data-testid="virtual-ohc-player-segments">
+              {meta.items.map((s, i) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSeg(i)}
+                  className={
+                    'rounded px-2 py-0.5 text-[10px] ' +
+                    (i === seg
+                      ? 'bg-accent text-white'
+                      : failed.has(i)
+                        ? 'bg-danger/20 text-danger hover:text-fg'
+                        : 'bg-surface-2 text-muted hover:text-fg')
+                  }
+                  data-testid={`virtual-ohc-player-seg-${i}`}
+                  title={[s.title, s.season != null ? `S${s.season}` : null, s.episode != null ? `E${s.episode}` : null]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+            {failed.size > 0 ? (
+              <div className="mt-2 text-[11px] text-danger" data-testid="virtual-ohc-player-failed-note">
+                {failed.size} 集解码失败（已跳过），可在列表中标红项查看。
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

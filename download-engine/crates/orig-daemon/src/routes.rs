@@ -2738,11 +2738,10 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route("/api/media/items/:id/stream", get(orig_media::routes::media_item_stream))
         // BUG-844：预烤调度的唯一真源在引擎。前端一次声明「焦点 + 序列」，
         // 优先级 / 并发 / 预留槽 / 预算状态全由这里决定；GET 是只读诊断口。
-        .route(
-            "/api/media/playback-window",
-            get(orig_media::routes::get_playback_window)
-                .post(orig_media::routes::set_playback_window),
-        )
+        //
+        // ★ 2026-11-10 已下线（BUG-866 第二轮 A 案：直投是默认，播放路径不许等 ffmpeg）。
+        // 端点不再注册 ⇒ 404；引擎侧 `BAKE_RETIRED` 同时把内部入口全部熄灭，
+        // 旧前端/脚本即便拿到旧地址也烤不动任何东西。
         // BUG-637：「重建缓存」动词 —— 删掉这条内容的所有代理产物（含 `.part`）与
         // 失败标记，让下一次播放从零开始转（而不是接着在坏产物/坏标记上重试）。
         .route(
@@ -2807,6 +2806,20 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route(
             "/api/media/collection/:id/segment/:n",
             axum::routing::get(orig_media::routes::get_collection_segment),
+        )
+        // `.ohc` 虚拟索引（schema=2，零字节复制）：A′ 直出播放链路。
+        // 与 OHC1 二进制容器端点共存、互不替换。
+        .route(
+            "/api/media/ohc",
+            axum::routing::post(orig_media::routes::create_ohc),
+        )
+        .route(
+            "/ohc/meta",
+            axum::routing::get(orig_media::routes::get_ohc_meta),
+        )
+        .route(
+            "/ohc/segment/:id/:n",
+            axum::routing::get(orig_media::routes::get_ohc_segment),
         )
         // BUG-820：播放侧活动 ffmpeg 实时注册表（正在转哪个 / live 还是烤制 / 几路）。
         // 与 `/jobs`（格式转换队列，落库持久）不同源：这是进程注册表，只读。

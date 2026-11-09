@@ -8159,8 +8159,17 @@ pub async fn media_item_stream(
     // BUG-653：实现搬进 `start_compat_bake` —— 自愈循环必须与这里**同一份**代码，
     // 否则「手动能烤、自动烤不出来」这种漂移迟早发生。
     if is_bake {
-        let status = start_compat_bake(&st, id, speed_hundredths).await;
-        return Ok(Json(json!({ "status": status })).into_response());
+        // ★ 2026-11-10 预烤链路下线（BUG-866 第二轮 A 案，用户裁定）：
+        // 「直投是默认，ffmpeg 是兜底」——新集首播直接放源文件，不等任何 ffmpeg 产物，
+        // 也不为「以后可能要看」而提前占盘。按需转码只在源**解不动**时发生（下面的
+        // live 冷流分支），预烤这条「提前烤」的路整体撤除。
+        //
+        // 这里给显式 410 而不是静默忽略：旧前端 / 外部脚本若还在调，必须立刻看到
+        // 「这条路没了」，而不是收到一个像成功一样的 `{"status":"baking"}`。
+        return Err(ApiError::new(
+            StatusCode::GONE,
+            "bake is retired: playback direct-plays the source; ffmpeg runs only when the source cannot be decoded",
+        ));
     }
 
     let start_secs = parse_stream_start(&query, item.duration)?;
@@ -9038,6 +9047,14 @@ mod playback_window_tests {
 /// 每个 tick 最多重试几条。低优先：自愈不该抢用户正在看的那一集的 CPU。
 const MAX_REPAIRS_PER_TICK: usize = 2;
 
+/// 预烤链路是否已下线（BUG-866 第二轮 A 案，2026-11-10 用户裁定）。
+///
+/// 为什么用常量而不是删代码：`?bake=1`、播放窗口声明、自愈循环三个入口共用
+/// `start_compat_bake` 与 `transcode_repair_tick`，删实现会把 `.part` 清扫与失败标记
+/// 的老数据处理一起带走。收敛成一道闸，语义是「不烤」，不是「不知道」。
+/// 恢复预烤时改 false 即可，行为与下线前逐字一致。
+pub(crate) const BAKE_RETIRED: bool = true;
+
 fn repair_enabled() -> bool {
     std::env::var("ORIG_TG_TRANSCODE_REPAIR").map(|v| v != "0").unwrap_or(true)
 }
@@ -9055,11 +9072,20 @@ fn repair_tick_secs() -> u64 {
 ///
 /// BUG-844：状态串同时留痕，`?probe=1` 据此把「预算拒绝 / ffmpeg 不可用」与
 /// 「正在烤」区分开，界面不再把「预烤没发生」画成「正在生成缓存」。
+///
+/// ★ 2026-11-10 下线（BUG-866 第二轮 A 案，用户裁定「直投是默认，ffmpeg 是兜底」）：
+/// 本函数现在是**单点熄灭**——三个入口（`?bake=1` / 播放窗口声明 / 自愈循环）都过它，
+/// 所以在这里返回 `"retired"` 就能保证播放路径与后台都再也拉不起一路 ffmpeg。
+/// 实现体按「只减不增」保留：真要恢复预烤，只需去掉 `BAKE_RETIRED` 这一道闸，
+/// 不必重写调度；平时它连 `record_bake_status` 都不写（不给界面制造假状态）。
 pub(crate) async fn start_compat_bake(
     st: &Arc<AppState>,
     id: i64,
     speed_hundredths: Option<u16>,
 ) -> &'static str {
+    if BAKE_RETIRED {
+        return "retired";
+    }
     let status = start_compat_bake_inner(st, id, speed_hundredths).await;
     record_bake_status(id, status);
     status
@@ -9209,6 +9235,12 @@ pub async fn defer_failure(
 pub async fn transcode_repair_tick(st: &Arc<AppState>) -> (usize, usize) {
     let proxy_dir = st.store.proxy_dir().await;
     let swept = sweep_stale_parts(&proxy_dir).await;
+    // ★ 预烤下线（BUG-866 第二轮）：失败标记的重试同样停掉 —— 它唯一的产物是
+    // 「再起一路 ffmpeg 烤代理」，而代理已不在播放路径上。`.part` 清扫保留（那是清理
+    // 陈旧残留，不是烧烤）。
+    if BAKE_RETIRED {
+        return (0, swept);
+    }
     if !repair_enabled() {
         return (0, swept);
     }
@@ -9573,6 +9605,224 @@ pub async fn get_collection_segment(
         None,
     )
     .await
+}
+
+// ===== `.ohc` 虚拟索引（OHC schema=2）：零字节复制，manifest 指向已有媒体文件 =====
+// 与旧 OHC1 二进制容器（`crate::och` / `/api/media/collection/:id/...`）共存、互不替换。
+// 真实播放链路（A′，见 docs/standards/ohc-format.md）：前端 `GET /ohc/meta` 取 items[]
+// → 每集 `GET /ohc/segment/:id/:n` 由后端按 `file/base/total` 解析真实字节区间，复用
+// `serve_local_subrange` 做 206 Range 直投（ffmpeg=0）。manifest 只存指针，不复制媒体字节。
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateOhcReq {
+    /// 合集标题。
+    title: String,
+    /// 集序 = 播放序；每项指向一个已有 media_item。
+    #[serde(default)]
+    items: Vec<OhcItemInput>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OhcItemInput {
+    item_id: i64,
+    #[serde(default)]
+    season: Option<i64>,
+    #[serde(default)]
+    episode: Option<i64>,
+    /// 可选：该集在 file 内的起始字节（默认 0）。
+    #[serde(default)]
+    base: Option<u64>,
+    /// 可选：该集可播字节长度（默认 = 文件剩余字节）。
+    #[serde(default)]
+    total: Option<u64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OhcManifestItem {
+    id: String,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    season: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    episode: Option<i64>,
+    /// 库内条目路径（media_item.file_path 原值），读取时经 `cache::resolve_item_path` 解析。
+    file: String,
+    base: u64,
+    total: u64,
+    seekable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    codec: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    playable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    segments: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OhcManifest {
+    schema: u8,
+    title: String,
+    created_at: String,
+    items: Vec<OhcManifestItem>,
+}
+
+/// `POST /api/media/ohc` — 由已有 media_item 列表生成虚拟索引 `.ohc`（schema=2，零字节复制）。
+///
+/// 拒绝一律 422 + 原因（空列表 / 含无文件条目 / 文件缺失）。
+pub async fn create_ohc(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<CreateOhcReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.items.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "ohc requires at least one item",
+        ));
+    }
+    let lib_root = st.store.library_root().await;
+    let ohc_dir = st.store.download_root().await.join(".ohc");
+    tokio::fs::create_dir_all(&ohc_dir)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+
+    let mut items = Vec::with_capacity(body.items.len());
+    for (i, inp) in body.items.iter().enumerate() {
+        let it = st
+            .store
+            .get_media_item(inp.item_id)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    &format!("item {} not found", inp.item_id),
+                )
+            })?;
+        let fp = it
+            .file_path
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &format!("item {} has no file_path", inp.item_id),
+                )
+            })?;
+        let abs = crate::cache::resolve_item_path(&lib_root, fp);
+        let meta = tokio::fs::metadata(&abs).await.map_err(|e| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("item {} file unreadable: {e}", inp.item_id),
+            )
+        })?;
+        let base = inp.base.unwrap_or(0);
+        let total = inp.total.unwrap_or(meta.len().saturating_sub(base));
+        items.push(OhcManifestItem {
+            id: format!("ep-{}", i + 1),
+            title: it.title.clone(),
+            season: inp.season,
+            episode: inp.episode,
+            file: fp.to_string(),
+            base,
+            total,
+            seekable: true,
+            codec: None,
+            playable: None,
+            segments: vec![],
+            note: None,
+        });
+    }
+
+    let manifest = OhcManifest {
+        schema: 2,
+        title: body.title,
+        created_at: format!("{}", now_unix_secs()),
+        items,
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = ohc_dir.join(format!("{id}.ohc"));
+    let json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    tokio::fs::write(&path, json)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(serde_json::json!({ "id": id, "path": path.to_string_lossy() })))
+}
+
+/// `GET /ohc/meta?id=<id>` — 读虚拟索引 manifest，返回整张 items[]（含 file/base/total）。
+pub async fn get_ohc_meta(
+    State(st): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<OhcMetaQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let manifest = read_ohc_manifest(&st, &q.id).await?;
+    Ok(Json(serde_json::json!({
+        "id": q.id,
+        "schema": manifest.schema,
+        "title": manifest.title,
+        "createdAt": manifest.created_at,
+        "items": manifest.items,
+    })))
+}
+
+/// `GET /ohc/segment/:id/:n` — 第 n 集真实字节区间 206 Range 直投（复用 `serve_local_subrange`）。
+pub async fn get_ohc_segment(
+    State(st): State<Arc<AppState>>,
+    axum::extract::Path((id, n)): axum::extract::Path<(String, usize)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let manifest = read_ohc_manifest(&st, &id).await?;
+    let item = manifest
+        .items
+        .get(n)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "segment index out of range"))?;
+    let lib_root = st.store.library_root().await;
+    let abs = crate::cache::resolve_item_path(&lib_root, &item.file);
+    let path_str = abs.to_str().unwrap_or(item.file.as_str());
+    serve_local_subrange(
+        path_str,
+        item.base,
+        item.total,
+        Some("video"),
+        None,
+        &headers,
+        None,
+    )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct OhcMetaQuery {
+    id: String,
+}
+
+async fn read_ohc_manifest(st: &Arc<AppState>, id: &str) -> Result<OhcManifest, ApiError> {
+    let ohc_dir = st.store.download_root().await.join(".ohc");
+    let path = ohc_dir.join(format!("{id}.ohc"));
+    let raw = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "ohc not found"))?;
+    let m: OhcManifest = serde_json::from_str(&raw)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if m.schema != 2 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported ohc schema (expected 2)",
+        ));
+    }
+    Ok(m)
+}
+
+/// 不引 chrono：返回 unix 秒字符串。
+fn now_unix_secs() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[derive(serde::Deserialize)]

@@ -261,6 +261,66 @@ export async function fetchCollectionMeta(id: number): Promise<CollectionMeta> {
   return request<CollectionMeta>(`/api/media/collection/${id}/meta`)
 }
 
+// ===== `.ohc` 虚拟索引（schema=2，零字节复制）：A′ 直出播放链路 =====
+// 与 OHC1 二进制容器端点（`/api/media/collection/:id/...`）共存、互不替换。
+// 详见 docs/standards/ohc-format.md。
+
+/** 虚拟索引 `.ohc` 单集条目（`GET /ohc/meta`）。 */
+export interface OhcItem {
+  id: string
+  title: string
+  season?: number | null
+  episode?: number | null
+  /** 库内条目路径（media_item.file_path 原值），后端经 resolve_item_path 解析。 */
+  file: string
+  /** 该集在 file 内的起始字节（serve_local_subrange 的 base）。 */
+  base: number
+  /** 该集可播字节长度（serve_local_subrange 的 total）。 */
+  total: number
+  seekable: boolean
+  codec?: unknown | null
+  playable?: boolean | null
+  segments?: unknown[]
+  note?: string | null
+}
+
+/** 虚拟索引 `.ohc` 元信息（`GET /ohc/meta`）。 */
+export interface OhcManifest {
+  id: string
+  schema: number
+  title: string
+  createdAt: string
+  items: OhcItem[]
+}
+
+/** 创建虚拟索引的输入项。 */
+export interface OhcItemInput {
+  itemId: number
+  season?: number
+  episode?: number
+  /** 可选：该集在 file 内的起始字节（默认 0）。 */
+  base?: number
+  /** 可选：该集可播字节长度（默认 = 文件剩余字节）。 */
+  total?: number
+}
+
+/** POST /api/media/ohc —— 由已有 media_item 生成虚拟索引 `.ohc`（零字节复制）。 */
+export async function createOhc(
+  title: string,
+  items: OhcItemInput[],
+): Promise<{ id: string; path: string }> {
+  const d = await request<{ id: string; path: string }>('/api/media/ohc', {
+    method: 'POST',
+    body: JSON.stringify({ title, items }),
+  })
+  return d
+}
+
+/** GET /ohc/meta?id=<id> —— 读取虚拟索引 `.ohc`。 */
+export async function fetchOhcMeta(id: string): Promise<OhcManifest> {
+  return request<OhcManifest>(`/ohc/meta?id=${encodeURIComponent(id)}`)
+}
+
 /** GET /api/media/transcode/jobs */
 export async function fetchTranscodeJobs(): Promise<TranscodeJob[]> {
   const d = await request<{ jobs: TranscodeJob[] }>('/api/media/transcode/jobs')
