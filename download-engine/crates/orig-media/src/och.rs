@@ -345,7 +345,7 @@ async fn probe_segment(path: &Path, ffprobe: &Path) -> Result<OhcSegmentEntry, S
 }
 
 /// 对单个源：可选先压缩（模式 A），再切片（模式 B `-c copy -f segment`），返回各段文件 + 元数据。
-async fn slice_source_to_segments(
+pub(crate) async fn slice_source_to_segments(
     src: &Path,
     title: &str,
     slice: &SliceParams,

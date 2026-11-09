@@ -502,6 +502,14 @@ pub struct TranscodeJob {
     /// BUG-759/P0：预计剩余秒数（`(duration-out_time)/speed` 推导，序列化时现算）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eta_sec: Option<i64>,
+    /// 作业种类：`transcode`（单条转码，默认） / `collection`（多源打包 .ohc，模式 B 流畅度轴）。
+    pub kind: String,
+    /// 合集源条目 id 列表（模式 B）；单条转码为空。
+    pub item_ids: Vec<i64>,
+    /// 切片参数（模式 B）；单条转码取默认。
+    pub slice: SliceParams,
+    /// 可选模式 A 压缩参数（合集打包前先压缩；None = 直接切片，零转码）。
+    pub compress: Option<TranscodeParams>,
 }
 
 /// 运行中任务的**进程注册表**：只留 kill 句柄与内存镜像。
@@ -755,6 +763,10 @@ pub async fn enqueue(
         command,
         pid: None,
         eta_sec: None,
+        kind: "transcode".to_string(),
+        item_ids: vec![],
+        slice: SliceParams::default(),
+        compress: None,
     };
     st.store
         .insert_transcode_job(&mut job)
@@ -762,6 +774,325 @@ pub async fn enqueue(
         .map_err(|e| format!("persist job: {e}"))?;
     sched_notify();
     Ok(job)
+}
+
+/// 文件名清洗：去掉 NTFS/路径非法字符，空白折叠，过长截断。
+fn sanitize_title(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let collapsed: String = cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        "collection".to_string()
+    } else if collapsed.len() > 80 {
+        collapsed[..80].to_string()
+    } else {
+        collapsed
+    }
+}
+
+/// 建合集打包任务入队（模式 B 流畅度轴）：把 N 个视频源打包为单文件 `.ohc`。
+///
+/// 拒绝（422）：源为空 / 任一源不是视频或缺失本地文件 / ffmpeg 未就绪 / 切片参数非法。
+pub async fn enqueue_collection(
+    st: Arc<AppState>,
+    item_ids: Vec<i64>,
+    slice: SliceParams,
+    compress: Option<TranscodeParams>,
+) -> Result<TranscodeJob, String> {
+    validate_slice(&slice)?;
+    if item_ids.is_empty() {
+        return Err("collection needs at least one source item".to_string());
+    }
+    let mut items = Vec::with_capacity(item_ids.len());
+    let mut first_title = String::new();
+    for id in &item_ids {
+        let item = st
+            .store
+            .get_media_item(*id)
+            .await
+            .map_err(|e| format!("load item {id}: {e}"))?
+            .ok_or_else(|| format!("media item {id} not found"))?;
+        if item.kind != "video" {
+            return Err(format!("item {id} is not a video (kind={})", item.kind));
+        }
+        let raw = item
+            .file_path
+            .clone()
+            .ok_or_else(|| format!("item {id} has no local file"))?;
+        let download_root = st.store.download_root().await;
+        let lib_root = st.store.library_root().await;
+        let src = crate::cache::resolve_managed_path(&download_root, &lib_root, &raw)
+            .ok_or_else(|| format!("item {id} path outside managed root"))?;
+        if !src.is_file() {
+            return Err(format!("source file missing: {}", src.display()));
+        }
+        if first_title.is_empty() {
+            let t = item.title.trim();
+            first_title = if t.is_empty() {
+                format!("合集{id}")
+            } else {
+                t.to_string()
+            };
+        }
+        items.push(crate::och::CollectionItem {
+            source_path: src,
+            title: item.title.clone(),
+        });
+    }
+    let _ffmpeg = crate::routes::resolve_ffmpeg_executable(&st).await?;
+
+    // 输出目录：`<库根>/collections`（派生，随库根走）。
+    let lib_root = st.store.library_root().await;
+    let dir = lib_root.join("collections");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("create collections dir: {e}"))?;
+    let stem = sanitize_title(&first_title);
+    let out = unique_output(&dir, &stem, "ohc");
+
+    let title = format!("{first_title}（合集）");
+    let mut job = TranscodeJob {
+        id: 0,
+        item_id: *item_ids.first().unwrap(),
+        source_title: title.clone(),
+        source_path: items
+            .first()
+            .map(|i| i.source_path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        output_path: out.to_string_lossy().into_owned(),
+        params: TranscodeParams::default(),
+        status: "queued".to_string(),
+        progress: 0.0,
+        out_time_sec: 0,
+        duration_sec: None,
+        speed: None,
+        out_bytes: None,
+        new_item_id: None,
+        error: None,
+        created_at: now_secs(),
+        finished_at: None,
+        command: format!("ohc pack: {} sources -> {}", item_ids.len(), out.display()),
+        pid: None,
+        eta_sec: None,
+        kind: "collection".to_string(),
+        item_ids: item_ids.clone(),
+        slice,
+        compress,
+    };
+    st.store
+        .insert_transcode_job(&mut job)
+        .await
+        .map_err(|e| format!("persist job: {e}"))?;
+    sched_notify();
+    Ok(job)
+}
+
+/// 把 queued 合集任务起跑：置 running（不入 Slot，合集无单一 ffmpeg 进程），派生 work_dir，
+/// spawn 监视任务（逐源切片 + 拼接 + 注册条目）。进度/取消经由 store 真源驱动。
+async fn launch_collection(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> {
+    let ffmpeg = crate::routes::resolve_ffmpeg_executable(&st).await?;
+    let ffprobe = ffmpeg
+        .parent()
+        .map(|p| p.join(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }))
+        .ok_or_else(|| "cannot resolve ffprobe path".to_string())?;
+    if !ffprobe.is_file() {
+        return Err("ffprobe not found next to ffmpeg".to_string());
+    }
+    let out = PathBuf::from(&job.output_path);
+    let work_dir = out
+        .parent()
+        .unwrap_or_else(|| Path::new("/"))
+        .join(format!(".ohc_work_{}", job.id));
+    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    tokio::fs::create_dir_all(&work_dir)
+        .await
+        .map_err(|e| format!("mk work dir: {e}"))?;
+
+    // 解析源（复用 enqueue 的校验路径，此处仅取路径/标题）。
+    let mut items = Vec::with_capacity(job.item_ids.len());
+    for id in &job.item_ids {
+        let item = st
+            .store
+            .get_media_item(*id)
+            .await
+            .map_err(|e| format!("load item {id}: {e}"))?
+            .ok_or_else(|| format!("media item {id} not found"))?;
+        let raw = item
+            .file_path
+            .clone()
+            .ok_or_else(|| format!("item {id} has no local file"))?;
+        let download_root = st.store.download_root().await;
+        let lib_root = st.store.library_root().await;
+        let src = crate::cache::resolve_managed_path(&download_root, &lib_root, &raw)
+            .ok_or_else(|| format!("item {id} path outside managed root"))?;
+        items.push(crate::och::CollectionItem {
+            source_path: src,
+            title: item.title.clone(),
+        });
+    }
+
+    job.status = "running".to_string();
+    job.pid = None;
+    st.store
+        .update_transcode_job(&job)
+        .await
+        .map_err(|e| format!("persist running: {e}"))?;
+
+    let st2 = st.clone();
+    let id = job.id;
+    let slice = job.slice.clone();
+    let compress = job.compress.clone();
+    let out2 = out.clone();
+    let work2 = work_dir.clone();
+    let items2 = items.clone();
+    let title = job.source_title.clone();
+    tokio::spawn(async move {
+        supervise_collection(id, st2, items2, slice, compress, out2, work2, title).await;
+    });
+    Ok(())
+}
+
+/// 监视合集打包：逐源切片（可选先压缩）→ 各段累加 → 末了拼接单文件 `.ohc` → 注册条目。
+///
+/// 进度按「已处理源数 / 总源数」更新（入 DB，列表轮询可见）；取消在每源前检查
+/// `status == "canceled"`（取消 = 不再处理后续源 + 清 work_dir）。
+async fn supervise_collection(
+    id: i64,
+    st: Arc<AppState>,
+    items: Vec<crate::och::CollectionItem>,
+    slice: SliceParams,
+    compress: Option<TranscodeParams>,
+    out: PathBuf,
+    work_dir: PathBuf,
+    title: String,
+) {
+    let ffmpeg = match crate::routes::resolve_ffmpeg_executable(&st).await {
+        Ok(f) => f,
+        Err(e) => {
+            fail_collection(&st, id, &format!("resolve ffmpeg: {e}"), &work_dir).await;
+            return;
+        }
+    };
+    let ffprobe = ffmpeg
+        .parent()
+        .map(|p| p.join(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }))
+        .unwrap_or_else(|| PathBuf::from("ffprobe"));
+    let total = items.len().max(1);
+    let mut job = match st.store.get_transcode_job(id).await {
+        Ok(Some(j)) => j,
+        _ => return,
+    };
+
+    let mut all: Vec<(PathBuf, crate::och::OhcSegmentEntry)> = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        // 取消检查（cancel 已置终态）。
+        if let Ok(Some(cur)) = st.store.get_transcode_job(id).await {
+            if cur.status == "canceled" {
+                let _ = tokio::fs::remove_dir_all(&work_dir).await;
+                remove_slot(id);
+                sched_notify();
+                return;
+            }
+        }
+        match crate::och::slice_source_to_segments(
+            &item.source_path,
+            &item.title,
+            &slice,
+            &compress,
+            &ffmpeg,
+            &ffprobe,
+            &work_dir,
+            i,
+        )
+        .await
+        {
+            Ok(segs) => all.extend(segs),
+            Err(e) => {
+                fail_collection(&st, id, &e, &work_dir).await;
+                return;
+            }
+        }
+        job.progress = (i + 1) as f64 / total as f64;
+        st.store.update_transcode_job(&job).await.ok();
+    }
+
+    let mut entries: Vec<crate::och::OhcSegmentEntry> = all.iter().map(|(_, m)| m.clone()).collect();
+    let files: Vec<PathBuf> = all.iter().map(|(p, _)| p.clone()).collect();
+    if let Err(e) = crate::och::pack_ohc(&out, &mut entries, &files) {
+        fail_collection(&st, id, &e, &work_dir).await;
+        return;
+    }
+    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+
+    let size = tokio::fs::metadata(&out).await.ok().map(|m| m.len() as i64);
+    let total_ms: u64 = entries.iter().map(|e| e.duration_ms as u64).sum();
+    let dur_sec = Some((total_ms / 1000) as i64);
+    let out_str = out.to_string_lossy().into_owned();
+    let new_id = st
+        .store
+        .upsert_media_item(
+            "local",
+            &out_str,
+            &title,
+            "collection",
+            Some(&out_str),
+            size,
+            dur_sec,
+            None,
+        )
+        .await
+        .ok();
+    if let Some(i) = new_id {
+        let _ = st.store.file_items_into_series(&[i]).await;
+    }
+    job.status = "done".to_string();
+    job.progress = 1.0;
+    job.finished_at = Some(now_secs());
+    job.out_bytes = size;
+    job.new_item_id = new_id;
+    job.pid = None;
+    st.store.update_transcode_job(&job).await.ok();
+    remove_slot(id);
+    sched_notify();
+    st.push_log(&format!(
+        "collection #{id}: packed {} sources -> {} (new item {:?})",
+        items.len(),
+        out.display(),
+        new_id
+    ));
+}
+
+/// 合集打包失败/取消后的统一收尾：置失败态、删半成品、清 work_dir。
+async fn fail_collection(st: &AppState, id: i64, msg: &str, work_dir: &Path) {
+    let mut job = match st.store.get_transcode_job(id).await {
+        Ok(Some(j)) => j,
+        _ => return,
+    };
+    if job.status == "canceled" {
+        let _ = tokio::fs::remove_dir_all(work_dir).await;
+        remove_slot(id);
+        sched_notify();
+        return;
+    }
+    let _ = tokio::fs::remove_file(&job.output_path).await;
+    let _ = tokio::fs::remove_dir_all(work_dir).await;
+    job.status = "failed".to_string();
+    job.error = Some(msg.to_string());
+    job.finished_at = Some(now_secs());
+    job.pid = None;
+    st.store.update_transcode_job(&job).await.ok();
+    remove_slot(id);
+    sched_notify();
+    st.push_log(&format!("collection #{id} failed: {msg}"));
 }
 
 /// 调度器唤醒器：入队 / 任务结束 / 启动后踢一脚（notify_one 幂等合并唤醒）。
@@ -946,6 +1277,9 @@ pub async fn init_scheduler(st: Arc<AppState>) {
 
 /// 把一个 queued 任务真正起跑（spawn + 注册槽 + supervise）。
 async fn launch(st: Arc<AppState>, mut job: TranscodeJob) -> Result<(), String> {
+    if job.kind == "collection" {
+        return launch_collection(st, job).await;
+    }
     let src = PathBuf::from(&job.source_path);
     if !src.is_file() {
         let msg = format!("source file missing: {}", src.display());
@@ -1312,6 +1646,10 @@ mod tests {
             command: String::new(),
             pid: None,
             eta_sec: None,
+            kind: "transcode".into(),
+            item_ids: vec![],
+            slice: SliceParams::default(),
+            compress: None,
         };
         let j2 = with_eta(j.clone());
         assert_eq!(j2.eta_sec, Some(150)); // (400-100)/2.0
@@ -1585,5 +1923,20 @@ mod tests {
         let mut bad = SliceParams::default();
         bad.format = "avi".to_string();
         assert!(validate_slice(&bad).is_err(), "仅允许 mp4/mkv/mov");
+    }
+
+    /// sanitize_title：NTFS 非法字符、控制符、空白折叠、空与超长边界。
+    #[test]
+    fn sanitize_title_handles_illegal_and_bounds() {
+        assert_eq!(sanitize_title("a/b:c*"), "a_b_c_", "NTFS 非法字符 → _");
+        assert_eq!(sanitize_title("x\u{0000}y"), "x_y", "控制符 → _");
+        assert_eq!(sanitize_title("  hello   world  "), "hello world", "空白折叠");
+        assert_eq!(sanitize_title("   "), "collection", "纯空白 → 默认名");
+        assert_eq!(sanitize_title(""), "collection", "空串 → 默认名");
+        assert_eq!(sanitize_title("剧集 第一季"), "剧集 第一季", "非 ASCII 合法字符保留");
+        let long = "a".repeat(200);
+        let out = sanitize_title(&long);
+        assert_eq!(out.len(), 80, "超长截到 80");
+        assert!(out.chars().all(|c| c == 'a'), "截断不引入非法字符");
     }
 }

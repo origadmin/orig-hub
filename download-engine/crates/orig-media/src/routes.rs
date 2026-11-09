@@ -9094,6 +9094,81 @@ pub async fn clear_finished_transcode_jobs(
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CreateCollectionJobReq {
+    /// 要打包进单文件 `.ohc` 的源条目 id 列表（≥1，均为视频）。
+    item_ids: Vec<i64>,
+    /// 切片参数（模式 B）。缺省取 keyframe 预设（段长≤10s、零转码）。
+    #[serde(default)]
+    slice: crate::transcode::SliceParams,
+    /// 可选模式 A 压缩参数：打包前先重编码（省空间）；缺省 None = 直接切片（零转码）。
+    #[serde(default)]
+    compress: Option<crate::transcode::TranscodeParams>,
+}
+
+/// `POST /api/media/transcode/collection` — 多源打包为单文件 `.ohc`（模式 B 流畅度轴，BUG-851）。
+///
+/// 拒绝一律 **422 + 原因**（源为空 / 含非视频 / 文件缺失 / 切片参数非法 / ffmpeg 未就绪）。
+pub async fn create_collection_job(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<CreateCollectionJobReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let job = crate::transcode::enqueue_collection(st.clone(), body.item_ids, body.slice, body.compress)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    st.push_log(&format!(
+        "/api/media/transcode/collection queued #{} ({} sources)",
+        job.id,
+        job.item_ids.len()
+    ));
+    Ok(Json(serde_json::json!({ "job": job })))
+}
+
+/// `GET /api/media/collection/:id/meta` — 读 `.ohc` 头部索引（各段 byte-range + 编码/尺寸/时长），
+/// 前端据此对单文件 `.ohc` 做逐段 byte-range 播放（禁 MSE/HLS）。`:id` 为转码作业 id。
+pub async fn get_collection_meta(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let job = crate::transcode::get(&st, id)
+        .await
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "job not found"))?;
+    let out = std::path::Path::new(&job.output_path);
+    if !out.is_file() {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "collection file not found (job may still be running or failed)",
+        ));
+    }
+    let idx = crate::och::read_ohc_index(out)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+    let segments = idx
+        .segments
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "offset": s.offset,
+                "length": s.length,
+                "durationMs": s.duration_ms,
+                "videoCodec": crate::och::video_codec_name(s.video_codec),
+                "audioCodec": crate::och::audio_codec_name(s.audio_codec),
+                "width": s.width,
+                "height": s.height,
+                "title": s.title,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(serde_json::json!({
+        "jobId": job.id,
+        "newItemId": job.new_item_id,
+        "path": job.output_path,
+        "version": idx.version,
+        "flags": idx.flags,
+        "segments": segments,
+    })))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PatchTranscodeQueueReq {
     /// `"auto"`（默认：NVENC 命中 → 硬件 2 并行 + 软件 1）或 `1..=4`（全局限量）。
     concurrency: serde_json::Value,

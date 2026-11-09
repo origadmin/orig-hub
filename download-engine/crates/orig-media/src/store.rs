@@ -771,6 +771,54 @@ async fn migrate_monitored_channel_ingest_target(conn: &Connection) -> libsql::R
     Ok(true)
 }
 
+/// 迁移：为 `transcode_job` 补合集打包字段（BUG-851：kind / item_ids / slice / compress）。
+///
+/// 用 PRAGMA table_info 探测列存在后再 ALTER（SQLite ADD COLUMN 无 IF NOT EXISTS）；
+/// 旧库首次启动只加列、不动数据，避免「整批建表失败 ⇒ 数据全没」。
+/// `kind` 默认 `transcode`（存量单条转码仍是该值）；`slice` 默认 keyframe 预设 JSON；
+/// `item_ids` / `compress` 可空（单条转码不需要）。
+async fn migrate_transcode_job_collection(conn: &Connection) -> libsql::Result<()> {
+    let mut rows = conn.query("PRAGMA table_info(transcode_job)", ()).await?;
+    let mut have_kind = false;
+    let mut have_item_ids = false;
+    let mut have_slice = false;
+    let mut have_compress = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        match name.as_str() {
+            "kind" => have_kind = true,
+            "item_ids" => have_item_ids = true,
+            "slice" => have_slice = true,
+            "compress" => have_compress = true,
+            _ => {}
+        }
+    }
+    if !have_kind {
+        conn.execute(
+            "ALTER TABLE transcode_job ADD COLUMN kind TEXT NOT NULL DEFAULT 'transcode'",
+            (),
+        )
+        .await?;
+    }
+    if !have_item_ids {
+        conn.execute("ALTER TABLE transcode_job ADD COLUMN item_ids TEXT", ())
+            .await?;
+    }
+    if !have_slice {
+        // 默认 keyframe 切片预设（与 SliceParams::default() 同值）。
+        conn.execute(
+            "ALTER TABLE transcode_job ADD COLUMN slice TEXT NOT NULL DEFAULT '{\"segmentTime\":10,\"resetTimestamps\":true,\"format\":\"mp4\",\"faststart\":true}'",
+            (),
+        )
+        .await?;
+    }
+    if !have_compress {
+        conn.execute("ALTER TABLE transcode_job ADD COLUMN compress TEXT", ())
+            .await?;
+    }
+    Ok(())
+}
+
 /// 迁移：为 `monitor_filter` 补「已读游标」列 `last_read_at`（BUG-330 / TGM-06）。
 ///
 /// 与 `migrate_monitored_channel_last_read` 同坑同解：存量行一律初始化为
@@ -1243,6 +1291,9 @@ impl Store {
         // 旧库的 monitored_channel 缺 last_read_message_id：幂等补列 + 存量视为已读。
         migrate_monitored_channel_last_read(&conn).await?;
         migrate_monitored_channel_ingest_target(&conn).await?;
+        // BUG-851：合集打包（模式 B 流畅度轴）需在 `transcode_job` 上挂 kind / item_ids /
+        // slice / compress 四列。PRAGMA 探测后 ALTER，避免旧库二次启动 ALTER 报错。
+        migrate_transcode_job_collection(&conn).await?;
         // 旧库的 monitor_filter 缺 last_read_at（BUG-330 / TGM-06）：幂等补列 +
         // 存量初始化为迁移时刻 now（不初始化则升级后首屏全是假「新命中」）。
         migrate_monitor_filter_last_read(&conn).await?;
@@ -2593,70 +2644,86 @@ impl Store {
         &self,
         j: &mut crate::transcode::TranscodeJob,
     ) -> libsql::Result<()> {
-        let params_json = serde_json::to_string(&j.params).unwrap_or_default();
-        self.conn
-            .execute(
-                "INSERT INTO transcode_job (item_id, source_title, source_path, output_path,
-                     params, status, progress, out_time_sec, duration_sec, speed, out_bytes,
-                     new_item_id, error, created_at, finished_at, command, pid)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
-                params![
-                    j.item_id,
-                    j.source_title.clone(),
-                    j.source_path.clone(),
-                    j.output_path.clone(),
-                    params_json,
-                    j.status.clone(),
-                    j.progress,
-                    j.out_time_sec,
-                    j.duration_sec,
-                    j.speed.clone(),
-                    j.out_bytes,
-                    j.new_item_id,
-                    j.error.clone(),
-                    j.created_at,
-                    j.finished_at,
-                    j.command.clone(),
-                    j.pid
-                ],
-            )
-            .await?;
+    let params_json = serde_json::to_string(&j.params).unwrap_or_default();
+    let slice_json = serde_json::to_string(&j.slice).unwrap_or_default();
+    let compress_json = serde_json::to_string(&j.compress).unwrap_or_default();
+    let item_ids_json = serde_json::to_string(&j.item_ids).unwrap_or_default();
+    self.conn
+        .execute(
+            "INSERT INTO transcode_job (item_id, source_title, source_path, output_path,
+                 params, status, progress, out_time_sec, duration_sec, speed, out_bytes,
+                 new_item_id, error, created_at, finished_at, command, pid,
+                 kind, item_ids, slice, compress)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+            params![
+                j.item_id,
+                j.source_title.clone(),
+                j.source_path.clone(),
+                j.output_path.clone(),
+                params_json,
+                j.status.clone(),
+                j.progress,
+                j.out_time_sec,
+                j.duration_sec,
+                j.speed.clone(),
+                j.out_bytes,
+                j.new_item_id,
+                j.error.clone(),
+                j.created_at,
+                j.finished_at,
+                j.command.clone(),
+                j.pid,
+                j.kind.clone(),
+                item_ids_json,
+                slice_json,
+                compress_json
+            ],
+        )
+        .await?;
         j.id = self.conn.last_insert_rowid();
         Ok(())
     }
 
     /// 全量更新（状态机每一步都走这里；调用方持有最新快照）。
     pub async fn update_transcode_job(&self, j: &crate::transcode::TranscodeJob) -> libsql::Result<()> {
-        let params_json = serde_json::to_string(&j.params).unwrap_or_default();
-        self.conn
-            .execute(
-                "UPDATE transcode_job SET item_id=?2, source_title=?3, source_path=?4,
-                     output_path=?5, params=?6, status=?7, progress=?8, out_time_sec=?9,
-                     duration_sec=?10, speed=?11, out_bytes=?12, new_item_id=?13, error=?14,
-                     finished_at=?15, command=?16, pid=?17
-                 WHERE id=?1",
-                params![
-                    j.id,
-                    j.item_id,
-                    j.source_title.clone(),
-                    j.source_path.clone(),
-                    j.output_path.clone(),
-                    params_json,
-                    j.status.clone(),
-                    j.progress,
-                    j.out_time_sec,
-                    j.duration_sec,
-                    j.speed.clone(),
-                    j.out_bytes,
-                    j.new_item_id,
-                    j.error.clone(),
-                    j.finished_at,
-                    j.command.clone(),
-                    j.pid
-                ],
-            )
-            .await?;
-        Ok(())
+    let params_json = serde_json::to_string(&j.params).unwrap_or_default();
+    let slice_json = serde_json::to_string(&j.slice).unwrap_or_default();
+    let compress_json = serde_json::to_string(&j.compress).unwrap_or_default();
+    let item_ids_json = serde_json::to_string(&j.item_ids).unwrap_or_default();
+    self.conn
+        .execute(
+            "UPDATE transcode_job SET item_id=?2, source_title=?3, source_path=?4,
+                 output_path=?5, params=?6, status=?7, progress=?8, out_time_sec=?9,
+                 duration_sec=?10, speed=?11, out_bytes=?12, new_item_id=?13, error=?14,
+                 finished_at=?15, command=?16, pid=?17,
+                 kind=?18, item_ids=?19, slice=?20, compress=?21
+             WHERE id=?1",
+            params![
+                j.id,
+                j.item_id,
+                j.source_title.clone(),
+                j.source_path.clone(),
+                j.output_path.clone(),
+                params_json,
+                j.status.clone(),
+                j.progress,
+                j.out_time_sec,
+                j.duration_sec,
+                j.speed.clone(),
+                j.out_bytes,
+                j.new_item_id,
+                j.error.clone(),
+                j.finished_at,
+                j.command.clone(),
+                j.pid,
+                j.kind.clone(),
+                item_ids_json,
+                slice_json,
+                compress_json
+            ],
+        )
+        .await?;
+    Ok(())
     }
 
     fn transcode_job_from_row(row: &Row) -> libsql::Result<crate::transcode::TranscodeJob> {
@@ -2682,6 +2749,19 @@ impl Store {
             finished_at: row.get(15)?,
             command: row.get(16)?,
             pid: row.get(17)?,
+            kind: row.get(18).unwrap_or_else(|_| "transcode".to_string()),
+            item_ids: {
+                let s: String = row.get(19).unwrap_or_default();
+                serde_json::from_str(&s).unwrap_or_default()
+            },
+            slice: {
+                let s: String = row.get(20).unwrap_or_default();
+                serde_json::from_str(&s).unwrap_or_else(|_| crate::transcode::SliceParams::default())
+            },
+            compress: {
+                let s: String = row.get(21).unwrap_or_default();
+                serde_json::from_str(&s).unwrap_or(None)
+            },
             eta_sec: None, // 序列化前由 with_eta 现算，不落库
         })
     }
@@ -2694,7 +2774,8 @@ impl Store {
             .conn
             .prepare("SELECT id, item_id, source_title, source_path, output_path, params,
                              status, progress, out_time_sec, duration_sec, speed, out_bytes,
-                             new_item_id, error, created_at, finished_at, command, pid
+                             new_item_id, error, created_at, finished_at, command, pid,
+                             kind, item_ids, slice, compress
                       FROM transcode_job")
             .await?;
         let mut rows = stmt.query(()).await?;
@@ -2713,7 +2794,8 @@ impl Store {
             .conn
             .prepare("SELECT id, item_id, source_title, source_path, output_path, params,
                              status, progress, out_time_sec, duration_sec, speed, out_bytes,
-                             new_item_id, error, created_at, finished_at, command, pid
+                             new_item_id, error, created_at, finished_at, command, pid,
+                             kind, item_ids, slice, compress
                       FROM transcode_job WHERE id = ?1")
             .await?;
         let mut rows = stmt.query(params![id]).await?;
@@ -7710,5 +7792,79 @@ mod tests {
             Some("首行标题"),
             "caption 多行时只取首行（队列标题是单行文本）"
         );
+    }
+
+    /// BUG-851：合集任务新 4 列（kind / item_ids / slice / compress）insert→get 往返无损。
+    #[tokio::test]
+    async fn transcode_job_collection_columns_roundtrip_bug851() {
+        let s = store("bug851_collection_cols").await;
+        let mut sp = crate::transcode::SliceParams::default();
+        sp.segment_time = 20.0;
+        sp.format = "mkv".to_string();
+        let mut j = crate::transcode::TranscodeJob {
+            id: 0,
+            item_id: 0,
+            source_title: "合集".into(),
+            source_path: "a.mp4".into(),
+            output_path: "out.ohc".into(),
+            params: crate::transcode::TranscodeParams::default(),
+            status: "queued".into(),
+            progress: 0.0,
+            out_time_sec: 0,
+            duration_sec: None,
+            speed: None,
+            out_bytes: None,
+            new_item_id: None,
+            error: None,
+            created_at: 0,
+            finished_at: None,
+            command: String::new(),
+            pid: None,
+            eta_sec: None,
+            kind: "collection".into(),
+            item_ids: vec![11, 22, 33],
+            slice: sp,
+            compress: Some(crate::transcode::TranscodeParams::default()),
+        };
+        s.insert_transcode_job(&mut j).await.unwrap();
+        assert!(j.id > 0, "insert 后应有自增 id");
+        let got = s.get_transcode_job(j.id).await.unwrap().expect("应能取回合集任务");
+        assert_eq!(got.kind, "collection", "kind 必须原样往返");
+        assert_eq!(got.item_ids, vec![11, 22, 33], "item_ids 必须原样往返");
+        assert_eq!(got.slice.segment_time, 20.0, "slice 段长必须原样往返");
+        assert_eq!(got.slice.format, "mkv", "slice 格式必须原样往返");
+        assert!(got.compress.is_some(), "compress Option 必须原样往返");
+
+        // 单条转码（默认 kind）读回仍正确，且不破坏旧语义。
+        let mut single = crate::transcode::TranscodeJob {
+            id: 0,
+            item_id: 5,
+            source_title: "单条".into(),
+            source_path: "b.mp4".into(),
+            output_path: "b.mkv".into(),
+            params: crate::transcode::TranscodeParams::default(),
+            status: "queued".into(),
+            progress: 0.0,
+            out_time_sec: 0,
+            duration_sec: None,
+            speed: None,
+            out_bytes: None,
+            new_item_id: None,
+            error: None,
+            created_at: 0,
+            finished_at: None,
+            command: String::new(),
+            pid: None,
+            eta_sec: None,
+            kind: "transcode".into(),
+            item_ids: vec![],
+            slice: crate::transcode::SliceParams::default(),
+            compress: None,
+        };
+        s.insert_transcode_job(&mut single).await.unwrap();
+        let got2 = s.get_transcode_job(single.id).await.unwrap().expect("应能取回单条任务");
+        assert_eq!(got2.kind, "transcode");
+        assert!(got2.item_ids.is_empty());
+        assert!(got2.compress.is_none());
     }
 }
