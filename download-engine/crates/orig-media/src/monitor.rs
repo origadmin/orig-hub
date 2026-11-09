@@ -531,6 +531,7 @@ mod tests {
                 title: "Counting Channel".to_string(),
                 username: Some("counting".to_string()),
                 folder: None,
+                pinned: false,
             }])
         }
         async fn folders(&self) -> Result<Vec<Folder>, ClientError> {

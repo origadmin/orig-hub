@@ -942,6 +942,32 @@ async fn migrate_dialog_cache_blank_titles(conn: &Connection) -> libsql::Result<
     Ok(n)
 }
 
+/// BUG-192 迁移：为 `dialog_cache` 补 `pinned` 列（置顶频道优先排序 + 前端角标）。
+///
+/// 幂等：用 `pragma_table_info` 探测列是否存在，已存在则跳过，避免旧库二次启动
+/// 时 `ALTER TABLE` 报「duplicate column」。`pinned` 默认 0（未置顶），不改动既有行语义。
+async fn migrate_dialog_cache_pinned(conn: &Connection) -> libsql::Result<()> {
+    let mut rows = conn.query("PRAGMA table_info('dialog_cache')", ()).await?;
+    let mut has = false;
+    while let Some(r) = rows.next().await? {
+        if let Ok(name) = r.get::<String>(1) {
+            if name == "pinned" {
+                has = true;
+                break;
+            }
+        }
+    }
+    if !has {
+        conn.execute(
+            "ALTER TABLE dialog_cache ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+            (),
+        )
+        .await?;
+        eprintln!("[store] BUG-192: added pinned column to dialog_cache");
+    }
+    Ok(())
+}
+
 /// BUG-345 迁移：修复 group id 精度损失污染的**存量** `cache_task` 键。
 ///
 /// 前端曾以 JSON number 收发 group_id（~1.4e16 > JS 2^53 ⇒ `JSON.parse` 丢 1），
@@ -1198,6 +1224,7 @@ impl Store {
                 title    TEXT NOT NULL,
                 username TEXT,
                 folder   TEXT,
+                pinned   INTEGER NOT NULL DEFAULT 0,
                 init_at  INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS app_setting (
@@ -1307,6 +1334,8 @@ impl Store {
         if healed > 0 {
             eprintln!("[store] BUG-194: backfilled {healed} blank dialog_cache titles");
         }
+        // BUG-192：dialog_cache 增 pinned 列（置顶频道优先排序 + 前端角标），幂等补列。
+        migrate_dialog_cache_pinned(&conn).await?;
         // BUG-345：修复 group id 精度损失污染的存量 cache_task 键（JS 2^53 舍入，
         // 活库实证 62/70 个组键任务被污染差 1）。幂等；修不了的行跳过不阻断启动。
         let repaired_keys = repair_group_key_precision(&conn).await?;
@@ -4804,11 +4833,11 @@ impl Store {
         let ch = ch.clone().identified();
         self.conn
             .execute(
-                "INSERT INTO dialog_cache (id, title, username, folder, init_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO dialog_cache (id, title, username, folder, pinned, init_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(id) DO UPDATE
-                   SET title = excluded.title, username = excluded.username, folder = excluded.folder",
-                params![ch.id, ch.title, ch.username.as_deref(), ch.folder.as_deref(), t],
+                   SET title = excluded.title, username = excluded.username, folder = excluded.folder, pinned = excluded.pinned",
+                params![ch.id, ch.title, ch.username.as_deref(), ch.folder.as_deref(), ch.pinned, t],
             )
             .await?;
         Ok(())
@@ -4822,13 +4851,14 @@ impl Store {
         Ok(row.map(|r| r.get::<i64>(0).unwrap_or(0)).unwrap_or(0))
     }
 
-    /// 分页读取会话缓存（按 id 正序），返回带分组映射的 Channel。
+    /// 分页读取会话缓存（置顶优先、其余按 id），返回带分组映射的 Channel。
+    /// BUG-192：排序改为 `pinned DESC, id`，使 Telegram 置顶频道回到列表前部。
     pub async fn read_dialogs(&self, offset: i64, limit: u32) -> libsql::Result<Vec<Channel>> {
         let stmt = self
             .conn
             .prepare(
-                "SELECT id, title, username, folder FROM dialog_cache
-                 ORDER BY id LIMIT ?1 OFFSET ?2",
+                "SELECT id, title, username, folder, pinned FROM dialog_cache
+                 ORDER BY pinned DESC, id LIMIT ?1 OFFSET ?2",
             )
             .await?;
         let mut rows = stmt
@@ -4841,6 +4871,7 @@ impl Store {
                 title: r.get(1)?,
                 username: r.get(2)?,
                 folder: r.get(3)?,
+                pinned: r.get::<i64>(4).unwrap_or(0) != 0,
             });
         }
         Ok(out)
@@ -6997,6 +7028,7 @@ mod tests {
             title: title.to_string(),
             username: Some(format!("u{id}")),
             folder: folder.map(str::to_string),
+            pinned: false,
         };
         s.upsert_dialog(&mk(1, "A", Some("News"))).await.unwrap();
         s.upsert_dialog(&mk(2, "B", None)).await.unwrap();
@@ -7030,6 +7062,7 @@ mod tests {
             title: title.to_string(),
             username: None,
             folder: None,
+            pinned: false,
         };
         // 空串、纯空白、知名会话、以及一个频道（负 id）。
         s.upsert_dialog(&raw(100, "")).await.unwrap();
@@ -7136,6 +7169,7 @@ mod tests {
             title: "归档里的频道".to_string(),
             username: Some("archivedchan".to_string()),
             folder: Some("‼️全网分组中心A‼️".to_string()),
+            pinned: false,
         };
         // 主文件夹的一条，用来证明两者共存而不是互相覆盖。
         let primary = Channel {
@@ -7143,6 +7177,7 @@ mod tests {
             title: "Telegram".to_string(),
             username: Some("telegram".to_string()),
             folder: Some("MyTop".to_string()),
+            pinned: false,
         };
         s.upsert_dialog(&archived).await.unwrap();
         s.upsert_dialog(&primary).await.unwrap();

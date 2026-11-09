@@ -52,6 +52,9 @@ pub struct Channel {
     /// 频道归属的分组标题（按 TG 自定义分组划分；未归组则为 None）。
     #[serde(rename = "folder", skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// 是否被用户在 Telegram 中置顶（BUG-192）。落库后驱动列表优先排序 + 前端角标。
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 impl Channel {

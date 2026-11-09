@@ -290,6 +290,8 @@ export interface TgChannel {
   username?: string
   /** 频道归属的 TG 分组标题；未归组则为 undefined */
   folder?: string
+  /** 是否被用户在 Telegram 中置顶（BUG-192） */
+  pinned?: boolean
 }
 
 /** TG 自定义分组摘要（GET /api/tg/folders） */

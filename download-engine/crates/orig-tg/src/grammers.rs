@@ -403,13 +403,13 @@ impl GrammersClient {
     /// 返回的每条同时写入 `peer_cache`，使归档频道的媒体/消息接口可直接命中。
     async fn dialogs_in_folder(
         &self,
-        folder_id: i32,
+        folder_id: Option<i32>,
         folder_of: &HashMap<i64, String>,
     ) -> Result<Vec<Channel>, ClientError> {
         let mut out: Vec<Channel> = Vec::new();
         let mut request = tl::functions::messages::GetDialogs {
             exclude_pinned: false,
-            folder_id: Some(folder_id),
+            folder_id,
             offset_date: 0,
             offset_id: 0,
             offset_peer: tl::enums::InputPeer::Empty,
@@ -464,6 +464,9 @@ impl GrammersClient {
                     ),
                     username: info.and_then(|i| i.username.clone()),
                     folder: folder_of.get(&id).cloned(),
+                    // BUG-192：置顶位来自原始 TL `tl::Dialog.pinned`（高层 `Dialog`
+                    // 不暴露），raw 枚举路径在此直接取到，主文件夹与归档文件夹一致。
+                    pinned: d.pinned(),
                 });
                 let top = d.top_message();
                 let date = messages
@@ -821,30 +824,18 @@ impl Client for GrammersClient {
         let mut seen: HashSet<i64> = HashSet::new();
         let mut skipped_unidentifiable = 0usize;
 
-        // ---- 主文件夹（grammers 高层枚举，folder_id = None）----
-        let mut primary = Vec::new();
-        let mut iter = self.inner.iter_dialogs();
-        while let Some(dialog) = iter
-            .next()
-            .await
-            .map_err(|e| self.rpc_err(e))?
-        {
-            // 枚举时顺便填充 PeerRef 缓存（媒体/消息接口后续直接命中）。
-            let id = dialog.peer().id().bot_api_dialog_id().unwrap_or(0);
-            self.peer_cache.lock().await.insert(id, dialog.peer_ref());
-            // BUG-194：身份不可判定的 Dialog（id 解析失败）不入库，
-            // 否则会以 id=0 撞主键、覆盖出一条假会话。
-            match channel_from_dialog(&dialog, &folder_of) {
-                Some(ch) => primary.push(ch),
-                None => skipped_unidentifiable += 1,
+        // ---- 主文件夹（raw TL 枚举，folder_id = None）----
+        // BUG-192：改用 raw `messages.getDialogs` 统一枚举路径（与归档文件夹同一实现），
+        // 使主文件夹会话也能读到 `tl::Dialog.pinned`——高层 `iter_dialogs()` 的
+        // `Dialog` 不暴露 pinned，会丢置顶位。语义与旧 `iter_dialogs()` 一致：
+        // 仅主文件夹、置顶首屏返回一次（`exclude_pinned` 翻页逻辑见 `dialogs_in_folder`）。
+        let primary = match self.dialogs_in_folder(None, &folder_of).await {
+            Ok(list) => list,
+            Err(e) => {
+                eprintln!("[tg] primary dialog enumeration failed, degraded: {e}");
+                Vec::new()
             }
-        }
-        if skipped_unidentifiable > 0 {
-            // 不静默丢数据：留下可对账的痕迹（BUG-013 实证日志风格）。
-            eprintln!(
-                "[tg] dialog scan: skipped {skipped_unidentifiable} dialogs with unidentifiable peer"
-            );
-        }
+        };
 
         // ---- 归档文件夹（folder_id = 1）----
         // BUG-193 根因修复。grammers 0.10 的 `DialogIter` 把 `folder_id` 写死为
@@ -854,7 +845,7 @@ impl Client for GrammersClient {
         //
         // 失败**不得**连累主文件夹结果：降级为空并留下可对账日志。
         let archived = if ENUMERATED_FOLDER_IDS.contains(&Some(ARCHIVE_FOLDER_ID)) {
-            match self.dialogs_in_folder(ARCHIVE_FOLDER_ID, &folder_of).await {
+            match self.dialogs_in_folder(Some(ARCHIVE_FOLDER_ID), &folder_of).await {
                 Ok(list) => list,
                 Err(e) => {
                     eprintln!("[tg] BUG-193: archive folder enumeration failed, degraded: {e}");
@@ -1636,34 +1627,6 @@ impl GrammersClient {
     }
 }
 
-/// 将一条 Dialog 转换为公共 Channel DTO（含分组标题映射）。
-///
-/// 返回 `None` 表示这条 Dialog **无法确定身份**，调用方应跳过、不入库
-/// （BUG-194 修复项 2：区分「名字为空」与「peer 解析失败」）。
-fn channel_from_dialog(
-    dialog: &grammers_client::peer::Dialog,
-    folder_of: &std::collections::HashMap<i64, String>,
-) -> Option<Channel> {
-    let peer = dialog.peer();
-    // `bot_api_dialog_id()` 仅对 self_user 返回 None。旧代码 `unwrap_or(0)`
-    // 会把这类 Dialog 写成 id=0，而 `dialog_cache.id` 是主键 ⇒ 多条互相覆盖
-    // 成一条假的「会话 0」。身份不可判定 ⇒ 不入库。
-    let id = peer.id().bot_api_dialog_id()?;
-    // BUG-194 根因：原为 `peer.name().unwrap_or_default().to_string()`，
-    // 把「解析不到名字」静默降级成「名字是空字符串」——信息丢失且与
-    // 「真的叫空名字」不可区分，前端 `groupChannels` 只按搜索词过滤、
-    // 不过滤空标题 ⇒ 列表里渲染出 156 个认不出的空白行。
-    // 现在按 doc 修复项 1：给出带 id 的可辨识兜底标识，不直接留空。
-    // 有名会话（实测 363 条）走原样返回，不受任何影响。
-    let title = dialog_display_title(peer.name(), id);
-    Some(Channel {
-        id,
-        title,
-        username: peer.username().map(str::to_string),
-        folder: folder_of.get(&id).cloned(),
-    })
-}
-
 /// 合并主文件夹与归档文件夹的枚举结果，按 id 去重（BUG-193）。
 ///
 /// **主文件夹优先**：同一频道若两处都出现，以主文件夹那条为准 —— 它带 grammers
@@ -1847,6 +1810,7 @@ fn channel_from_chat(
             title: dialog_display_title(title.as_deref(), id),
             username,
             folder: folder_of.get(&id).cloned(),
+            pinned: false,
         },
         peer_ref,
     ))
@@ -1878,6 +1842,7 @@ fn channel_from_user(
             title: dialog_display_title(name.as_deref(), id),
             username: x.username.clone(),
             folder: folder_of.get(&id).cloned(),
+            pinned: false,
         },
         peer_ref,
     ))
@@ -2836,6 +2801,7 @@ mod tests {
             title: title.to_string(),
             username: None,
             folder: folder.map(str::to_string),
+            pinned: false,
         }
     }
 

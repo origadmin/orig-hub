@@ -238,6 +238,8 @@ interface MiddleChannel {
   title: string
   username?: string
   folder?: string
+  /** 是否被用户在 Telegram 中置顶（BUG-192）：列表给可识别角标 */
+  pinned?: boolean
   /** 仅监控行有值：自上次点开以来新增条数（未读徽标） */
   newCount?: number
   /** 仅监控行有值：回溯目标日期（unix 秒，0/缺省 = 没有待回溯） */
@@ -3761,9 +3763,17 @@ export function TgPanel(
                       >
                         <TgAvatar id={ch.id} title={ch.title} />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-[13px] font-medium text-fg-strong">
-                            {ch.title}
-                          </p>
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <p className="truncate text-[13px] font-medium text-fg-strong">{ch.title}</p>
+                            {ch.pinned ? (
+                              <span
+                                className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] font-normal leading-4 text-amber-600"
+                                data-testid="tg-channel-pinned-badge"
+                              >
+                                置顶
+                              </span>
+                            ) : null}
+                          </div>
                           {ch.username && (
                             <p className="truncate text-[12px] text-muted">@{ch.username}</p>
                           )}
