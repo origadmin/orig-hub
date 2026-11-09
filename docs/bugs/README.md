@@ -21,7 +21,7 @@
 | BUG-095 | TG 开关无状态建模（不可用/关闭/开启/连接异常）+ 代理恢复后无重试或重启插件机制 | closed | engine+shell |
 | BUG-098 | TG 入库流水线 → 媒体库端到端流程：媒体库无资产生命周期状态，来源不可跳转、清理不可分层 | closed | engine+shell |
 | BUG-099 | TG 消息流内容 `#标签` 不高亮、不支持频道内筛选 | fixed | engine+shell |
-| BUG-101 | 监控列表折叠控件不可辨识且与标题耦合 + 「立即同步」按钮语义冗余 | closed | engine+shell |
+| BUG-101 | 监控列表折叠控件不可辨识且与标题耦合 + 「立即同步」按钮语义冗余 | fixed | engine+shell |
 | BUG-102 | 增量同步有三个并发触发源而 `sync_once` 全程无单飞（RPC 预算叠加） | closed | engine+shell |
 | BUG-113 | 单集多视频**缺「质量」与「主版本」语义** —— 多源结构其实**已经存在**（`media_episode_source`，BUG-039），attach / switch-primary / detach 三个 API 与前端同名函数都在。真正的缺口四条：无质量字段（只有 `size/width/height`，无码率、无 `quality`）；主源仍是**隐式**的 `media_episode.item_id`（无 `is_primary` 列）；备用源按 `created_at ASC` 排序 → **先来的是主**，与质量无关；UI 只有一个「N 源」按钮**盲目把 `sources[0]` 提为主**（`SeriesDetail.tsx:692-709`），用户看不到质量差异也无从选择。**更正**：评审文档 `media-tg-review-2026-09-22.md` 第 20/67-69/204-209 行断言「单集多视频在数据模型上不可能」**是错的** —— 只看了 `episode.item_id` 是 1:1，忽略了已存在的 `media_episode_source`。改造须守住：BUG-044 触发器（备用源只收 video）、`item_id` 全表 UNIQUE、建表批只许新旧库共有列（BUG-032） | fixed | engine+shell |
 | BUG-114 | 在线流零背压 —— `media_file()` 直透下载流，未缓存内容播放卡顿 | fixed | engine |
@@ -33,7 +33,7 @@
 | BUG-122 | 没有转码 / remux，也没有可播性探测 —— 部分容器下完也播不了（实测 27.6%） | fixed | engine |
 | BUG-125 | 媒体库面板的「占用」是元数据之和，不是磁盘占用 | fixed | engine+shell |
 | BUG-130 | **合集（一个视频含多集）缺时间偏移，且与「单集多源」无法共存** —— 用户 2026-09-22 指出 D1（同集多源归并）隐含了「1 个条目 = 1 集」的假设，对合集不成立。**先说清现状，避免误判成「完全不支持」**：合集链路**是通的** —— `parse_episode_range`（`media.rs:2951`）能解析 `EP01-02`/`第3~4集`/`10-20集合集`，`ranged_items`（`routes.rs:2158`，读 **TG 消息 caption**）已接在自动成剧上，`media_episode.episode_no_end` 存储，占用快照按 `COALESCE(episode_no_end, episode_no)` 展开（注释写明「合集不会被打成单集」），UI 也渲染 `S1E1-2`。**但从未被真实数据走过**：库里 43 个分集**带区间 = 0**，标题含区间的两条（item 355/356）**根本不在任何剧集里** ⇒ 整条链路「通了但空转」，只在单测里走过。**两处真缺口**：① **播放无时间偏移**（全仓零命中 `start_sec`/offset）—— 点合集就是**从头播整个文件**，进度条时间轴是整个文件，想看第 4 集只能手动拖；② **合集与「单独的第 4 集文件」无法共存为多源** —— 合集占着 3、4 槽位，单独的 EP4 会被推到**第 5 集**，而按用户拍板它本该是「第 4 集的另一个源」；更麻烦的是**模型里没有「第 4 集」这一行可挂**（合集是一行 `E3-4`），要支持得展开成 N 行或引入「段」层，且需放宽 `media_episode_source.item_id` 全表 UNIQUE（BUG-039 不变量）。**关键未知：时间区间从哪来** —— 章节元数据最自然但本仓无探测能力（BUG-122 实测无 ffmpeg），手动标注一定能做但要逐条标，按时长等分不可靠；**在拿到时间区间前两条缺口都无法真修**，只能把语义做诚实。取证纪律：我用 `grep` 接 `head` 得出「无生产调用点」是**错的**（`head` 截断 10 行截掉了 `routes.rs:2169`）——**存在性判断不能用 `head`** | closed | engine+shell |
-| BUG-133 | 媒体库「占用空间」展示登记值——清缓存后数字不变，答不出磁盘真值 | closed | engine+shell |
+| BUG-133 | 媒体库「占用空间」展示登记值——清缓存后数字不变，答不出磁盘真值 | fixed | engine+shell |
 | BUG-139 | 「打开已下载」= 系统默认播放器、「预览」= 内置播放器——同一「打开」动词两种行为 | fixed | shell |
 | BUG-141 | i18n 硬编码中文文案 253 行分布 25 文件——en-US 界面混中文（BUG-128 同病新实例） | fixed | shell |
 | BUG-142 | i18n 孤儿 key 42 个——历史收敛的文案残骸误导维护 | fixed | shell |
@@ -707,7 +707,7 @@
 | BUG-678 | 本集标题行 `7:06 · TG · #1587`：时长归播放栏、编号删、来源改徽标 | fixed | shell |
 | BUG-679 | TG 插件挂掉后没有重启入口、也没有常驻状态监控，任务读作「全丢」 | fixed | engine+shell |
 | BUG-680 | 三套「路径」语义重叠：重设计为「下载落点（下载模块）/ 导入目录（媒体库）/ 库根（派生值）」，受管目录概念取消 | closed | engine+shell |
-| BUG-681 | 顶栏按钮没按模块职责重划：归属已裁定（新建剧集归剧集域、导出与标签管理归媒体库、全局顶栏不留模块私有动作） | closed | shell |
+| BUG-681 | 顶栏按钮没按模块职责重划：归属已裁定（新建剧集归剧集域、导出与标签管理归媒体库、全局顶栏不留模块私有动作） | fixed | shell |
 | BUG-682 | 底栏跨模块开弹窗：入库流水线是 TG 面板却挂在全局层；连接状态点不可点、看不到插件与 daemon | fixed | shell |
 | BUG-683 | 媒体库全 NG（总档）：328 个面按区域清零，其中 61 行已判 NG（子档 686/687/690/666） | closed | shell |
 | BUG-684 | 设置全 NG（总档）：55 个面按区域清零，其中 14 行已判 NG（子档 688/690） | closed | shell |
@@ -885,7 +885,9 @@
 | BUG-856 | 插件注册表 `plugins.toml` 解析失败被 `unwrap_or_default()` 吞成空表，界面把「读不出来」呈现成「插件不存在」；需区分缺失/解析失败/读取失败三态并直出原因 | fixed | engine |
 | BUG-857 | `check_ui_entries.py` 存量 109 个未登记 testid ⇒ 门禁长期红形同失效（BUG-604 同型防护失效）；本次只压平自身 delta，存量待一次性清零 | fixed | shell |
 | BUG-858 | 前端改动只验 vite(5180) 未重打壳 ⇒ `bin/orig-hub.exe` 停在 2026-11-07 产物、用户看到「完全没有更新」；`deliver.sh`/`check-delivery.py` 一次未跑（BUG-589 同型再犯） | fixed | shell |
-| BUG-859 | 文件管理域越权：内容区整体是媒体库（`FilesPanel` 只渲染 `MediaLibraryPanel`），标题栏动作是媒体库的（导入目录/导出/标签管理/重复内容，testid 前缀 `media-`），数据源只有 `media_item` ⇒ zip/exe/pdf 不可见；用户裁定「文件管理不应有任何其他模块信息」 | open | shell |
+| BUG-859 | 文件管理域越权：内容区整体是媒体库（`FilesPanel` 只渲染 `MediaLibraryPanel`），标题栏动作是媒体库的（导入目录/导出/标签管理/重复内容，testid 前缀 `media-`），数据源只有 `media_item` ⇒ zip/exe/pdf 不可见；用户裁定「文件管理不应有任何其他模块信息」 | fixed | shell |
+| BUG-863 | 侧栏「媒体库」在代码里叫 `series`：同一域三个名字（label / view id / 目录），新增「媒体库」概念的人找不到它 | open | shell |
+| BUG-864 | 下载域主动读写 TG 域（`getCacheTaskItems` 读明细 / `enqueueCacheTask` 下发缓存）——方向是「下载域→插件」，不在用户允许的「插件回调」内 | open | shell |
 | BUG-860 | 顶部搜索框「叠影」：模板 `Input` 自带 `border + bg-surface`，`ClearableInput` 外层容器又画一层 `border + bg-surface-2/40` ⇒ 框里套框（CDP 实测内层比外层上下各内缩 1px） | fixed | shell |
 | BUG-861 | TG 收集规则的「+N 条规则 ▾」K 折叠在节内可滚动之后已多余（`FILTER_FOLD_K=8` 的理由「首屏预算」不再成立） | fixed | shell |
 | BUG-862 | 「导入本地目录」弹窗挂着 正片/PV/PT/花絮 内容类型：剧集域维度被塞进库级入库动作（正确落点是条目编辑），三处越权叠加 | fixed | shell |
