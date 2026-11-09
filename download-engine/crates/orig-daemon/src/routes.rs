@@ -1369,6 +1369,9 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         )
     };
     let plugins = plugins_snapshot(&st).await;
+    // BUG-856：注册表读/解析失败必须随配置一起下发 —— 否则前端只能看到
+    // 「已装插件列表为空」，把「读不出来」误读成「没装」（BUG-176 同族）。
+    let registry_error = plugins_registry_error();
     let logs_dir = log_dir();
     axum::Json(serde_json::json!({
         // daemon 实际监听端口（可能与配置端口不同：保留区顺延，BUG-178）。
@@ -1405,6 +1408,8 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         // （用户原话：「"tg_enabled"这些都是什么？毫无共通性…我把TG改成BB，这个还能用吗？」）。
         // 前端按 `id` 取自己那一份，不认识就跳过 ⇒ 换插件不需要改前端。
         "plugins": plugins,
+        // BUG-856：`null` = 正常（含尚未创建注册表）；非空 = 读/解析失败的原因。
+        "registryError": registry_error,
         // 调试日志（BUG-243）：把**路径**下发给设置-关于页，用户出错时能直接去查，
         // 不必先问「日志在哪」。目录与文件同源（`state::log_dir()`），前端不拼路径。
         // orig-tg.log = 子进程完整 stdout/stderr（启动失败原因就在里面）；
@@ -1760,6 +1765,14 @@ async fn binary_plugin_statuses() -> std::collections::HashMap<&'static str, Bin
 ///
 /// 字段名用 camelCase：这是给前端消费的契约，与其它 HTTP 边界一致（BUG 族：
 /// snake/camel 混用会让参数被静默忽略）。`health` 只有实现了链路巡检的插件才有。
+/// 插件注册表的读/解析失败原因（BUG-856）。`None` = 正常或文件尚未创建。
+fn plugins_registry_error() -> Option<String> {
+    let root = crate::state::tg_data_dir().join("plugins");
+    crate::plugins::PluginRegistry::open(&root)
+        .load_error()
+        .map(|e| e.to_string())
+}
+
 async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
     // binary 型探测整体一次（带 30s 缓存），循环里只查表。
     let binaries = binary_plugin_statuses().await;
@@ -2375,6 +2388,10 @@ async fn get_plugin_ui(
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
     let root = crate::state::tg_data_dir().join("plugins");
     let reg = crate::plugins::PluginRegistry::open(&root);
+    // BUG-856：注册表读/解析失败时**不许**回 404（那是在说「没这个插件」，结论是错的）。
+    if let Some(err) = reg.load_error() {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string()));
+    }
     let entry = reg
         .find(&id)
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("plugin not registered: {id}")))?;

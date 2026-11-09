@@ -471,6 +471,7 @@
 | 设置 | `managed-roots-error` | components/SettingsPanel.tsx:1272 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
 | 设置 | `network-apply` | components/SettingsPanel.tsx:1943 | 待验 |  |
 | 设置 | `plugins-binary-unavailable` | components/SettingsPanel.tsx:1647 | 待验 |  |
+| 设置 | `plugins-registry-error` | components/SettingsPanel.tsx:1810 | 待验 |  |
 | 设置 | `settings-conn-error` | components/SettingsPanel.tsx:1378 | 待验 |  |
 | 设置 | `settings-lib-hint` | components/SettingsPanel.tsx:1244 | 待验 |  |
 | 设置 | `settings-lib-open` | components/SettingsPanel.tsx:1236 | 待验 |  |

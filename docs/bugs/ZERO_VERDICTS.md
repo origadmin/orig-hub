@@ -212,3 +212,4 @@
 | BUG-849 | DUP | 转码页样式与下载页不同款需按共通模板重设计 | NONE | 与 BUG-848 同题(共通模板消费者)，主档 BUG-848 |
 | BUG-850 | DESIGN | 压缩存储否决关键帧切分零转码为流畅度主轴 | NONE | 待评估构想给确定结论(压缩≤4%)，产出结论 |
 | BUG-851 | DESIGN | 剧集合集专有格式多短视频单文件播放 | NONE | feature；格式/设计规格定稿，产出规格非缺陷 |
+| BUG-856 | IMPLEMENTED | 实修落地 | download-engine/crates/orig-daemon/src/plugins.rs:1 | 实修：注册表三态化 + registryError 下发 + ui 端点失败态 500 + 设置页直出原因；反向证伪用修复前行为复刻服务实测 S1/S2 判红（3/5） [实修] |

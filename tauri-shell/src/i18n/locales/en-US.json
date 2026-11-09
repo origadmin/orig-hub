@@ -1527,6 +1527,7 @@
   "plugins.uninstall": "Uninstall",
   "plugins.install": "Install",
   "plugins.reinstall": "Reinstall",
+  "plugins.registryBroken": "Plugin registry unreadable: {reason} (re-installing any plugin rewrites it and repairs the file)",
   "plugins.installRetry": "Retry install",
   "plugins.installProgress": "Installing {status} · {pct}%",
   "plugins.installStatus.downloading": "downloading",

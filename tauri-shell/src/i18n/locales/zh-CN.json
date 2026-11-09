@@ -1527,6 +1527,7 @@
   "plugins.uninstall": "卸载",
   "plugins.install": "安装",
   "plugins.reinstall": "重新安装",
+  "plugins.registryBroken": "插件注册表读取失败：{reason}（重装任一插件会重写注册表并自动修复）",
   "plugins.installRetry": "重试安装",
   "plugins.installProgress": "安装中 {status} · {pct}%",
   "plugins.installStatus.downloading": "下载",

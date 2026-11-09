@@ -634,6 +634,8 @@ export function SettingsPanel({
   const [binaryPlugins, setBinaryPlugins] = useState<DaemonPlugin[]>([])
   // BUG-809：本地 `.ohplug` 注册表插件（registry===true），独立于 binary 型组件卡。
   const [registryPlugins, setRegistryPlugins] = useState<DaemonPlugin[]>([])
+  /** 注册表读/解析失败原因（BUG-856）：与「已装插件为空」严格分开呈现。 */
+  const [registryError, setRegistryError] = useState<string | null>(null)
   const [localImportBusy, setLocalImportBusy] = useState(false)
   const [localImportErr, setLocalImportErr] = useState<string | null>(null)
   // BUG-579（ELT-T06）：/api/tools 组件设置快照 + 文本输入草稿（null = 未编辑，
@@ -672,6 +674,7 @@ export function SettingsPanel({
         setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary'))
         // BUG-809：本地注册表插件（.ohplug 安装落地，registry===true）单独成列表。
         setRegistryPlugins((c.plugins ?? []).filter((p) => p.registry === true))
+        setRegistryError(c.registryError ?? null)
         // 下载目录的**唯一真源是引擎**（它决定文件实际落哪，BUG-234）：
         // 引擎值（含「空 = 未配置」）**双向**对齐本地镜像与编辑态。
         //
@@ -759,6 +762,7 @@ export function SettingsPanel({
       .then((c) => {
         setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary'))
         setRegistryPlugins((c.plugins ?? []).filter((p) => p.registry === true))
+        setRegistryError(c.registryError ?? null)
       })
       .catch(() => {})
     if (activeTab === 'plugins') {
@@ -1794,6 +1798,20 @@ export function SettingsPanel({
                 {localImportErr && (
                   <p className="mt-2 text-[11px] text-danger">{localImportErr}</p>
                 )}
+
+                {/*
+                  BUG-856：注册表坏了 ≠ 没装插件。旧实现把解析失败吞成空表，
+                  界面于是只说「没有已装插件」—— 用户看到的结论是错的。
+                  这里把引擎报的原因原样直出（不翻译、不概括），并明确它可以被覆盖修复。
+                */}
+                {registryError ? (
+                  <p
+                    className="mt-2 whitespace-pre-wrap break-all text-[11px] text-danger"
+                    data-testid="plugins-registry-error"
+                  >
+                    {t('plugins.registryBroken', { reason: registryError })}
+                  </p>
+                ) : null}
 
                 {registryPlugins.length > 0 ? (
                   <ul className="mt-3 divide-y divide-surface-2">

@@ -80,26 +80,47 @@ struct TomlRegistry {
 pub struct PluginRegistry {
     root: PathBuf,
     entries: Vec<RegistryEntry>,
+    /// 读/解析失败的原因（BUG-856）。`None` = 正常（**含「文件不存在」**：
+    /// 首次冷启动没有注册表是常态，与「文件坏了」是两件事）。
+    ///
+    /// 为什么必须留着而不是直接返回空表：旧实现 `unwrap_or_default()` 把解析失败
+    /// 降级成空表，界面于是把「读不出来」呈现成「插件不存在」（BUG-176 同族）——
+    /// 用户看到的结论是错的，且没有任何可追线索。
+    load_error: Option<String>,
 }
 
 impl PluginRegistry {
     /// 打开（不存在则空表）。只读 `plugins.toml`；磁盘上没有就返回空表。
     pub fn open(root: &Path) -> Self {
         let path = root.join("plugins.toml");
-        let entries = if path.exists() {
-            match std::fs::read_to_string(&path) {
-                Ok(s) => toml::from_str::<TomlRegistry>(&s)
-                    .map(|r| r.plugins)
-                    .unwrap_or_default(),
-                Err(_) => Vec::new(),
-            }
+        // 三态分开（BUG-856）：缺失（正常空表）/ 解析失败 / 读取失败。
+        let (entries, load_error) = if !path.exists() {
+            (Vec::new(), None)
         } else {
-            Vec::new()
+            match std::fs::read_to_string(&path) {
+                Ok(text) => match toml::from_str::<TomlRegistry>(&text) {
+                    Ok(r) => (r.plugins, None),
+                    Err(e) => (
+                        Vec::new(),
+                        Some(format!("parse plugin registry {}: {e}", path.display())),
+                    ),
+                },
+                Err(e) => (
+                    Vec::new(),
+                    Some(format!("read plugin registry {}: {e}", path.display())),
+                ),
+            }
         };
         Self {
             root: root.to_path_buf(),
             entries,
+            load_error,
         }
+    }
+
+    /// 注册表读/解析失败的原因（BUG-856）。`None` = 正常或尚未创建。
+    pub fn load_error(&self) -> Option<&str> {
+        self.load_error.as_deref()
     }
 
     pub fn entries(&self) -> &[RegistryEntry] {
@@ -110,7 +131,7 @@ impl PluginRegistry {
         self.entries.iter().find(|e| e.manifest.id == id)
     }
 
-    fn save(&self) -> Result<(), InstallError> {
+    fn save(&mut self) -> Result<(), InstallError> {
         std::fs::create_dir_all(&self.root)
             .map_err(|e| InstallError::new(500, format!("create plugins dir: {e}")))?;
         let toml = TomlRegistry {
@@ -120,6 +141,8 @@ impl PluginRegistry {
             .map_err(|e| InstallError::new(500, format!("serialize registry: {e}")))?;
         std::fs::write(self.root.join("plugins.toml"), s)
             .map_err(|e| InstallError::new(500, format!("write registry: {e}")))?;
+        // 写成功即证明当前内容可解析（BUG-856）：错误态不能挂在已被覆盖的旧文件上。
+        self.load_error = None;
         Ok(())
     }
 
@@ -654,6 +677,57 @@ mod tests {
         )
         .unwrap();
         assert!(read_ui_template(&root, "demo", "main.json").is_ok());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// BUG-856：注册表解析失败必须被**报告**，不能静默成空表。
+    #[test]
+    fn broken_registry_reports_load_error_bug856() {
+        let tmp = std::env::temp_dir().join(format!("ohplug_broken_{}", now_secs()));
+        let root = tmp.join("plugins");
+        fs::create_dir_all(&root).unwrap();
+        // 同一键既是数组又是表数组 —— TOML 非法（真机撞到过的形态）
+        fs::write(
+            root.join("plugins.toml"),
+            "plugins = []
+
+[[plugins]]
+id = \"x\"
+label = \"X\"
+",
+        )
+        .unwrap();
+        let reg = PluginRegistry::open(&root);
+        assert!(reg.entries().is_empty(), "解析失败时条目不成立");
+        let err = reg.load_error().expect("必须报告解析失败");
+        assert!(err.contains("parse plugin registry"), "{err}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// BUG-856 反向：注册表**不存在**是首次冷启动的常态，不得报错。
+    #[test]
+    fn missing_registry_is_not_an_error_bug856() {
+        let tmp = std::env::temp_dir().join(format!("ohplug_absent_{}", now_secs()));
+        let root = tmp.join("plugins");
+        let reg = PluginRegistry::open(&root);
+        assert!(reg.load_error().is_none(), "文件不存在 != 读不出来");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// BUG-856 反向：写成功后错误态必须清空（否则界面永久红字）。
+    #[test]
+    fn save_clears_load_error_bug856() {
+        let tmp = std::env::temp_dir().join(format!("ohplug_heal_{}", now_secs()));
+        fs::create_dir_all(&tmp).unwrap();
+        let root = tmp.join("plugins");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("plugins.toml"), "plugins = 1
+").unwrap();
+        let mut reg = PluginRegistry::open(&root);
+        assert!(reg.load_error().is_some());
+        let pkg = make_pkg(&tmp, "heal");
+        reg.install(&pkg, None).expect("重写注册表应成功并覆盖坏文件");
+        assert!(reg.load_error().is_none(), "写成功后错误态必须清空");
         let _ = fs::remove_dir_all(&tmp);
     }
 }
