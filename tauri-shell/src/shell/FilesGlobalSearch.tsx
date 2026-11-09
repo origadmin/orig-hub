@@ -79,7 +79,7 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
         ariaLabel={t('media.clearFilter')}
         testid="media-search-input"
         clearTestid="files-global-search-clear"
-        containerClassName="flex h-7 w-80 min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2/40 px-2"
+        containerClassName="flex h-7 w-80 min-w-0 items-center gap-2"
         inputClassName="h-full text-[12px]"
         leftAdornment={
           <svg

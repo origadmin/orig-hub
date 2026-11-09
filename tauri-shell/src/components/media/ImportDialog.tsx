@@ -2,10 +2,8 @@ import { useMemo, useState } from 'react'
 import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-import { NativeSelect } from '../ui/select'
 import { importMediaItems, scanDirectory } from '../../api/media'
-import type { ContentType, ScannedFile } from '../../api/media'
-import { CONTENT_TYPES, contentTypeLabelKey } from '../../api/media'
+import type { ScannedFile } from '../../api/media'
 import { fmtSize } from '../../lib/mediaSources'
 import { getRecentDirs } from '../../lib/recentDirs'
 import { useTranslation } from '../../i18n'
@@ -36,8 +34,6 @@ export function ImportDialog(props: {
   const [found, setFound] = useState<ScannedFile[] | null>(null)
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
-  /** ②c：本批文件的统一内容类型（入库即落 `media_item.content_type`）。 */
-  const [contentType, setContentType] = useState<ContentType>('main')
 
   const selected = useMemo(
     () => (found ?? []).filter((f) => !excluded.has(f.path)),
@@ -74,7 +70,15 @@ export function ImportDialog(props: {
           source: 'local' as const,
           kind: f.kind,
           size: f.size,
-          contentType,
+          /*
+           * BUG-862（用户 2026-11-10 第 4 条：「导入本地目录这个按钮绝对不可能
+           * 出现 PT/PV/花絮相关的设计」）：内容类型是**剧集域**的维度（只为
+           * 「PV/花絮不占集号」而存在），正确落点是 `ItemEditDialog` 的
+           * 「编辑条目」——按条目改。这里曾在入库前加「本批统一类型」下拉，
+           * 让库级导入动作背上剧集语义，是越权叠加。导入即 `main`，要改类型
+           * 去条目编辑里改（单一真源）。
+           */
+          contentType: 'main' as const,
         })),
       )
       onImported(res.count)
@@ -102,7 +106,10 @@ export function ImportDialog(props: {
       overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
       shellClassName="w-full max-w-2xl"
     >
-      <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface shadow-lg">
+      <div
+        className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface shadow-lg"
+        data-testid="import-dialog"
+      >
         <header className="shrink-0 border-b border-border-subtle/60 px-4 py-3">
           <h2 className="text-base font-semibold text-fg-strong">{t('media.import.title')}</h2>
           <p className="mt-0.5 text-[11px] text-muted">
@@ -119,6 +126,7 @@ export function ImportDialog(props: {
                 placeholder={t('media.import.dirPlaceholder')}
                 className="h-8 text-xs"
                 spellCheck={false}
+                data-testid="import-dir"
               />
             </div>
             <Button
@@ -126,29 +134,12 @@ export function ImportDialog(props: {
               className="h-8 shrink-0 px-3 text-xs"
               disabled={scanning || !dir.trim()}
               onClick={() => void runScan()}
+              data-testid="import-scan"
             >
               {scanning ? t('media.import.scanning') : t('media.import.scan')}
             </Button>
           </div>
-          {/* ②c：入库前指定本批内容类型 —— 正片 / PV / PT / 花絮 …。
-              用统一 NativeSelect，不在本文件另配尺寸/配色（组件样式统一铁律）。 */}
-          <label className="mt-2 flex items-center gap-2">
-            <span className="shrink-0 text-[11px] text-muted">
-              {t('media.import.contentTypeHint')}
-            </span>
-            <NativeSelect
-              className="w-40"
-              triggerClassName="h-7 text-[11px]"
-              value={contentType}
-              onChange={(v) => setContentType(v as ContentType)}
-              ariaLabel={t('media.contentType.label')}
-              testId="import-content-type"
-              options={CONTENT_TYPES.map((ct) => ({
-                value: ct,
-                label: t(contentTypeLabelKey(ct)),
-              }))}
-            />
-          </label>
+          {/* BUG-862：入库前的内容类型下拉已删除（剧集域维度，落点是条目编辑）。 */}
           {found ? (
             <p className="mt-2 text-[11px] text-muted">
               {t('media.import.foundCount', { n: found.length })}
@@ -223,6 +214,7 @@ export function ImportDialog(props: {
             className="h-8 px-3 text-xs"
             disabled={importing || selected.length === 0}
             onClick={() => void runImport()}
+            data-testid="import-confirm"
           >
             {importing ? t('media.import.importing') : t('media.import.importN', { n: selected.length })}
           </Button>

@@ -64,7 +64,7 @@ export const TgGlobalSearch = memo(function TgGlobalSearch() {
         ariaLabel={t('tg.globalSearchClear')}
         testid="tg-global-search-input"
         clearTestid="tg-global-search-clear"
-        containerClassName={`flex ${TOOLBAR_FIELD_HEIGHT} w-80 min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2/40 px-2`}
+        containerClassName={`flex ${TOOLBAR_FIELD_HEIGHT} w-80 min-w-0 items-center gap-2`}
         inputClassName="h-full text-[12px]"
         leftAdornment={
           <svg

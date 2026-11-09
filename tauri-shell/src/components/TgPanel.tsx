@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   History,
   Link2,
   Pencil,
@@ -695,8 +694,6 @@ export function TgPanel(
     setFilterSearchOpen(false)
     setFilterQuery('')
   }, [])
-  /** 规则超 K 折叠：false = 只渲染前 K 条 */
-  const [filterExpanded, setFilterExpanded] = useState(false)
   const [filterAdding, setFilterAdding] = useState(false)
   const [search, setSearch] = useState('')
   /**
@@ -1944,11 +1941,11 @@ export function TgPanel(
   /*
    * 筛选节渲染派生（TGM-04）：
    * - `shownRules`：检索框过滤后的规则（纯客户端，量级 ≤ 几百）
-   * - K 折叠：> K 条时默认只渲染前 K，其余收进「+N 条规则 ▾」（真控件）；
-   *   节头计数恒显全量（BUG-125/133：折叠不改计数口径）
-   * K 按最矮受支持窗口 900×600 下的首屏预算取（实现弧量几何后定，先 8）。
+   * - **K 折叠已删除（BUG-861，用户 2026-11-10 裁定）**：节内改成可滚动之后，
+   *   滚动已经承担「看不到的和看得见的」，再叠一层折叠就是第二个冗余层级
+   *   （要看第 9 条得先展开再滚）。原 K=8 的理由是「最矮窗口首屏预算」，
+   *   该理由在可滚动之后不再成立。
    */
-  const FILTER_FOLD_K = 8
   const shownRules = useMemo(() => {
     const q = filterQuery.trim().toLowerCase()
     if (q === '') return filters
@@ -1957,8 +1954,8 @@ export function TgPanel(
         f.label.toLowerCase().includes(q) || f.keyword.toLowerCase().includes(q),
     )
   }, [filters, filterQuery])
-  const rulesFolded = !filterExpanded && shownRules.length > FILTER_FOLD_K
-  const visibleRules = rulesFolded ? shownRules.slice(0, FILTER_FOLD_K) : shownRules
+  // 检索过滤后的全集直接渲染（BUG-861：不再 K 折叠）
+  const visibleRules = shownRules
 
   const removeFilter = async (id: number) => {
     try {
@@ -3454,28 +3451,6 @@ export function TgPanel(
                     })
                   )}
                 </div>
-                {/* 规则超 K 折叠（v3，用户「多个显示超出规则后的折叠和展示」）：
-                    真 button + aria-expanded/aria-controls（BUG-320）；节头计数恒显全量
-                    （折叠不改计数口径，BUG-125/133）。 */}
-                {shownRules.length > FILTER_FOLD_K && (
-                  <button
-                    type="button"
-                    aria-expanded={filterExpanded}
-                    aria-controls="tg-filter-list"
-                    data-testid="tg-filter-fold-toggle"
-                    onClick={() => setFilterExpanded((v) => !v)}
-                    className="mt-1 flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-[12px] text-muted transition-colors hover:bg-surface-2/70"
-                  >
-                    {filterExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {filterExpanded
-                      ? t('tg.filterCollapseRules')
-                      : t('tg.filterMoreRules', { n: shownRules.length - FILTER_FOLD_K })}
-                  </button>
-                )}
               </div>
             )}
           </section>

@@ -53,7 +53,8 @@ async function api(method, p, body) {
 // ---------------------------------------------------------------- A. vite 模块码
 const MODULE_PROBES = [
   ['/src/api/media.ts', 'CONTENT_TYPES'],
-  ['/src/components/media/ImportDialog.tsx', 'import-content-type'],
+  // BUG-862：导入弹窗的「内容类型」下拉已删除（改由条目编辑承担），
+  // 这里不再正断言 `import-content-type`，改为在 checkViteModules 里**负断言**。
   ['/src/components/media/ItemEditDialog.tsx', 'item-edit-content-type'],
   ['/src/components/MediaLibraryPanel.tsx', 'media-content-type-select'],
   ['/src/components/media/SeriesDetail.tsx', 'episode-extra-bucket'],
@@ -67,6 +68,14 @@ async function checkViteModules() {
     const code = r.ok ? await r.text() : ''
     check(`${mod} 含 ${symbol}`, r.ok && code.includes(symbol), `http=${r.status}`)
   }
+  // BUG-862：导入弹窗必须**没有**内容类型下拉，且入库类型钉死 'main'。
+  // 负断言 + 正断言成对，避免「删了但不知道该发什么」的半修复。
+  const rImp = await fetch(`${VITE}/src/components/media/ImportDialog.tsx`)
+  const imp = rImp.ok ? await rImp.text() : ''
+  check('/src/components/media/ImportDialog.tsx 已无 import-content-type',
+    rImp.ok && !imp.includes('import-content-type'), `http=${rImp.status}`)
+  check('/src/components/media/ImportDialog.tsx 入库钉死 main',
+    /contentType:\s*['"]main['"]/.test(imp))
 }
 
 // ---------------------------------------------------------------- B. CDP 真实渲染
@@ -92,14 +101,23 @@ async function checkUi(browser) {
   await page.screenshot(shot)
   check('真实截图已落盘', fs.existsSync(shot) && fs.statSync(shot).size > 1000, shot)
 
-  // 导入对话框（内容类型下拉）—— 通过 store 的既有动作打开，不猜按钮文本。
+  // 导入对话框（BUG-862：内容类型下拉已删除，这里验证「确实没有」）—— 通过
+  // store 的既有动作打开，不猜按钮文本。
   try {
     await page.evaluate(() => window.__origStore?.getState()?.filesActions?.import?.())
     await page.waitForFunction(
-      () => !!document.querySelector('[data-testid="import-content-type"]'),
+      () => !!document.querySelector('[data-testid="import-dialog"]'),
       { timeout: 8000, intervalMs: 250 },
     )
-    check('入库对话框渲染内容类型下拉', true)
+    check('入库对话框已打开', true)
+    const selects = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="import-dialog"] select').length,
+    )
+    check('入库对话框内无任何下拉（内容类型已移除）', selects === 0, `selects=${selects}`)
+    const left = await page.evaluate(
+      () => !!document.querySelector('[data-testid="import-content-type"]'),
+    )
+    check('全页无 import-content-type 入口', left === false)
     const shot2 = path.join(SHOTS, 'content_type_import.png')
     await page.screenshot(shot2)
     check('入库截图已落盘', fs.existsSync(shot2) && fs.statSync(shot2).size > 1000, shot2)

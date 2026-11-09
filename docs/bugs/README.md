@@ -885,3 +885,7 @@
 | BUG-856 | 插件注册表 `plugins.toml` 解析失败被 `unwrap_or_default()` 吞成空表，界面把「读不出来」呈现成「插件不存在」；需区分缺失/解析失败/读取失败三态并直出原因 | fixed | engine |
 | BUG-857 | `check_ui_entries.py` 存量 109 个未登记 testid ⇒ 门禁长期红形同失效（BUG-604 同型防护失效）；本次只压平自身 delta，存量待一次性清零 | fixed | shell |
 | BUG-858 | 前端改动只验 vite(5180) 未重打壳 ⇒ `bin/orig-hub.exe` 停在 2026-11-07 产物、用户看到「完全没有更新」；`deliver.sh`/`check-delivery.py` 一次未跑（BUG-589 同型再犯） | fixed | shell |
+| BUG-859 | 文件管理域越权：内容区整体是媒体库（`FilesPanel` 只渲染 `MediaLibraryPanel`），标题栏动作是媒体库的（导入目录/导出/标签管理/重复内容，testid 前缀 `media-`），数据源只有 `media_item` ⇒ zip/exe/pdf 不可见；用户裁定「文件管理不应有任何其他模块信息」 | open | shell |
+| BUG-860 | 顶部搜索框「叠影」：模板 `Input` 自带 `border + bg-surface`，`ClearableInput` 外层容器又画一层 `border + bg-surface-2/40` ⇒ 框里套框（CDP 实测内层比外层上下各内缩 1px） | fixed | shell |
+| BUG-861 | TG 收集规则的「+N 条规则 ▾」K 折叠在节内可滚动之后已多余（`FILTER_FOLD_K=8` 的理由「首屏预算」不再成立） | fixed | shell |
+| BUG-862 | 「导入本地目录」弹窗挂着 正片/PV/PT/花絮 内容类型：剧集域维度被塞进库级入库动作（正确落点是条目编辑），三处越权叠加 | fixed | shell |

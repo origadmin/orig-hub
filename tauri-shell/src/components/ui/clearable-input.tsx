@@ -59,10 +59,20 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
     },
     ref,
   ) => (
-    <div className={cn('relative flex min-w-0 items-center', containerClassName, className)}>
+    <div
+      className={cn(
+        // BUG-860：容器是**唯一可见框**（边框 / 底色 / 圆角 / 内边距都在这层），
+        // 内层 Input 走 `bare` 不画第二层，否则「框里套框」= 用户说的「叠影」。
+        // 焦点环也归容器（focus-within），不然环会贴在内层文字框上。
+        'relative flex min-w-0 items-center rounded-md border border-border-subtle bg-surface-2/40 px-2 transition-colors focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/40',
+        containerClassName,
+        className,
+      )}
+    >
       {leftAdornment}
       <Input
         ref={ref}
+        bare
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}

@@ -80,7 +80,13 @@ function main() {
   ok('S3 BUG-857 补登记段落存在', at >= 0, at >= 0 ? `offset=${at}` : 'missing')
   let rows = 0
   if (at >= 0) {
-    for (const line of text.slice(at).split('\n')) {
+    // 只数本段：原先 `text.slice(at)` 一直数到 EOF，任何后续批次的登记都会把
+    // 计数顶高、让本断言假红（BUG-862 加 4 行时即命中）。段落边界 = 下一个
+    // 二级标题 `## `（各批 `### ` 小节仍是本段内部）。
+    const tail = text.slice(at)
+    const nextH2 = tail.indexOf('\n## ', 1)
+    const section = nextH2 >= 0 ? tail.slice(0, nextH2) : tail
+    for (const line of section.split('\n')) {
       const m = line.match(/^\|\s*`([^`]+)`\s*\|/)
       if (m) rows += 1
     }
