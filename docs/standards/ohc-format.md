@@ -4,7 +4,7 @@ scope: `.ohc`（OrigHub Collection）单文件容器的二进制格式、字段�
 date: 2026-11-09
 decided-by: 用户（2026-11-08 07:58 裁定「不压缩 / 切片零转码 / 禁 MSE-HLS」；2026-11-09 要求「把 .ohc 设计标准梳理下」）
 superseded-by: docs/design/decisions/ohc-core-ruling-2026-11-09.md
-enforced-by: 已 superseded，不再是 `.ohc` 格式的现行真源；本文只作旧载体（OHC1 自定义容器 + ffmpeg 切片拼包）的历史证据。`.ohc` 技术设计待重新裁定，当前无现行格式规格
+enforced-by: 已 superseded，不再是 `.ohc` 格式的现行真源；本文只作旧载体（OHC1 自定义容器 + ffmpeg 切片拼包）的历史证据。播放投递方案已由两轮实测定案，见 docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′：虚拟索引 + 按集 Range 直投）；容器字节布局与端点字段须依 docs/standards/module-spec.md 另立规格
 ref: docs/design/specs/feature-ohc.md（同样已 superseded 的旧端到端链路）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）；docs/bugs/BUG-850.md（基线 E 零转码实测）；docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）；docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回的重裁裁定）
 ---
 

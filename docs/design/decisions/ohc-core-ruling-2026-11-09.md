@@ -85,6 +85,11 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
   ⇒ 限制在**入口**，不在播放核心；「能力查询为 true」不等于「可用」。
 - 同一 H.264 60fps MP4 完整单文件 4x 掉到 1.5–2.5，改成 `-c copy` fMP4 分片后稳定到 3.77–3.83。
   ⇒ §3.2 的「投递可 seek」判据得到定量支持，且**分片化**是 4x 快速定位的必要条件。
+- **第二轮补测收窄（该档 §7.1 / §7.2）**：上一条「四种 codec 可解」只适用于所测 codec 与本机两内核，
+  **不得读成「codec 不再是约束」**——MPEG-4 Part 2 / MPEG-2 Video / ProRes / FFV1 两内核均 media error 4；
+  AC3 / EAC3 在 Edge 可解、Chrome 静音；DTS 两内核静音，且不触发 `error`、`ended` 照常触发（静默失败）。
+  ⇒ §3.2 的二维判据「codec 可解性 × 投递可 seek」由推论升级为**逐集实测视频与音频字节**的硬约束；
+  不可解集须显式标记 + 降级路径 + `error` 跳过，`canPlayType` 与扩展名白名单不得作准入。
 
 本节 §3.1 / §3.2 的方向性结论（要干掉的是服务端播放关键路径上的重新编码，不是浏览器内部 demux/decode；
 容器不是卡顿的自变量）**由实测确认，不作废**。
@@ -92,9 +97,9 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
 ## 4. 本轮边界
 
 - 本文只确认核心诉求与撤回范围，不定义容器、端点、字段、任务表，也不列待拍板项。
-  **播放投递方案已另行实测定案**：`playback-delivery-choice-2026-11-09.md`（选索引式 `.ohc` + 按集 Range 直投 +
-  原生 `<video src>` + `ended` 连播；备选 MSE / m3u8 连续时间轴；淘汰 `/stream` live 转码）。
-  本档 §3.2 的 codec 推论已由该档实测修正，见下方 §3.3。
+  **播放投递方案已另行经两轮实测定案**：`playback-delivery-choice-2026-11-09.md`（选 **A′：`.ohc` 虚拟索引 +
+  按集 Range 直投 + 原生 `<video src>` + `ended` 连播**，四条强制约束见该档 §4；备选 B 为同一索引派生的
+  MSE / m3u8 连续时间轴；淘汰 `/stream` live 转码）。本档 §3.2 的 codec 推论已由该档两轮实测修正，见下方 §3.3。
 - **未改任何产品代码**：`download-engine/crates/orig-media/src/och.rs`、`transcode.rs`、`routes.rs`，以及 `tauri-shell/src/components/media/CollectionPlayer.tsx`、`VideoPlayer.tsx`、`MediaViewer.tsx` 全部原样。
 - `docs/bugs/BUG-851.md` 正文一字未改，仍作原始裁定与 T1–T5 实现进度证据。
 - 旧 `docs/standards/ohc-format.md` 与 `docs/design/specs/feature-ohc.md` 继续 `superseded`，但 `superseded-by` 改指本档（原指向的裁定档已撤回）。

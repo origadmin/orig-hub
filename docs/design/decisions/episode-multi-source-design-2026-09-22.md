@@ -61,7 +61,7 @@ landed-in: 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/component
 ### 0.2 【实测】四个量化列在真实库中的取值（活体 API）
 
 命令与产物：`verify_shots/multisource-probe/probe_cols.py` → `probe_cols.out.txt`
-（`GET http://127.0.0.1:9877/api/media/items?limit=500`，返回 115 条）
+（`GET <daemon-host>/api/media/items?limit=500`，返回 115 条）
 
 | 列 | non-null | non-zero | video (85) | photo (30) |
 |---|---|---|---|---|
@@ -92,10 +92,10 @@ landed-in: 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/component
 （37 个唯一标题）。而真实 TG 内容**一条都不命中**：
 
 ```
-🌟🔥🔥《洞洞杂货铺》EP6  原档 内群已更至7集 连载中 ⭐⭐⭐
-📱《女友帮我操闺蜜》第5集
-TG 图片 #2478
-🌟⚡️《一个乖乖女》EP1 新剧首更 原档 连载中 ⭐⭐⭐
+<真实 TG 频道内容·已脱敏①>（剧名+EP/第N集+营销词+emoji 形态；原文含真实剧名/来源，依 AGENTS.md §3.2 已脱敏，不入库）
+<真实 TG 频道内容·已脱敏②>
+<真实 TG 图片·已脱敏>
+<真实 TG 频道内容·已脱敏③>
 ```
 
 > **判据（重要，勿再犯）**：「命中」不等于「有信息」。必须用 **CJK** 把真实内容与测试素材分开，
@@ -116,7 +116,7 @@ series 2  《Sintel · 码率阶梯》     episodes=9   sources=0
 series 3  《Jellyfish · 码率阶梯》  episodes=9   sources=0
 series 4  《自然风光合集》          episodes=5   sources=0
 series 5  《城市与科技合集》        episodes=5   sources=0
-series 76 《via Mr.Yan》            episodes=1   sources=0
+series 76 《<真实来源·已脱敏>》            episodes=1   sources=0
 ```
 
 两项结论：
@@ -372,7 +372,7 @@ DELETE FROM media_episode_source WHERE episode_id NOT IN (SELECT id FROM media_e
 | 3 Jellyfish · 码率阶梯 | 9 | **1** | 1 | ✅ |
 | 4 自然风光合集 | 5 | 5 | 5 | ✅ |
 | 5 城市与科技合集 | 5 | 5 | 5 | ✅ |
-| 76 via Mr.Yan | 1 | 1 | 1 | ✅ |
+| 76 <真实来源·已脱敏> | 1 | 1 | 1 | ✅ |
 
 - **真实 CJK 内容：14 条 → 14 个键，零误并。** 中文剧名 + EP 号 + 营销词各自独立。
 - **年份不误剥**（白名单只含规范分辨率）：`2024年新剧 EP1` → `2024年新剧 ep1`；

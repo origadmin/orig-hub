@@ -28,10 +28,15 @@
 > [`docs/design/decisions/ohc-core-ruling-2026-11-09.md`](docs/design/decisions/ohc-core-ruling-2026-11-09.md)。
 > 上一轮 [`ohc-carrier-redesign-2026-11-09.md`](docs/design/decisions/ohc-carrier-redesign-2026-11-09.md)
 > 的「浏览器默认支持 = MP4/WebM 严格字面 / 禁 MSE-HLS」取证与推论**已整体撤回**（`superseded`），
-> 其 §8 任务表与 §12 三项待拍板一并作废。**播放投递方案已由实测定案**：
+> 其 §8 任务表与 §12 三项待拍板一并作废。**播放投递方案已由两轮实测定案**：
 > [`docs/design/decisions/playback-delivery-choice-2026-11-09.md`](docs/design/decisions/playback-delivery-choice-2026-11-09.md)
-> —— 选索引式 `.ohc` + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播（每集片段须可随机定位）；
-> 备选 MSE / m3u8 连续时间轴；`/stream` live 转码淘汰。**改代码前先依 `module-spec.md` 补模块规格。**
+> —— 选 **A′：`.ohc` 虚拟索引**（manifest 指向已有集文件 + 字节偏移，**不复制字节**）+ 按集 Range 直投 +
+> 原生 `<video src>` + `ended` 连播；四条强制约束：每集片段可随机定位、逐集实际探测视频/音频可解性并给不可解集降级、
+> 不建物理字节副本、`error` 兜底跳过。备选 B 为同一索引派生 fMP4 分片视图（MSE / m3u8 连续时间轴，须预先
+> `endOfStream()`）；`/stream` live 转码淘汰。第二轮补测：物理拼接多占 100% 磁盘、虚拟索引仅 +0.0093%；
+> 异 codec 切换 ≈40 ms 且不随 codec 种类增长；MPEG-4 Part 2 / MPEG-2 / ProRes / FFV1 两内核不可解、
+> AC3/EAC3 跨内核分歧、DTS 静默失败 ⇒ `canPlayType` 与扩展名白名单不得作准入判据。
+> **改代码前先依 `module-spec.md` 补模块规格。**
 
 > **「文档该写哪些」**（14 章矩阵 + 四类文档写作标准 + 功能设计书模板）见
 > [`docs/standards/design-doc-standard.md`](docs/standards/design-doc-standard.md)。

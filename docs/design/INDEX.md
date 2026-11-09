@@ -25,10 +25,13 @@
 > [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)
 > —— 核心是**剧集合并播放 / 单集播放这个实现点**（不同格式无法作为一个整体播放 ⇒ 去 ffmpeg 中间转码层、
 > 多个散列文件统一管理成单文件并直接支持多集播放）。
-> **★ 播放投递方案已实测定案**：[`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)
-> —— 选「索引式 `.ohc` + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播」，每集片段须可随机定位；
-> 备选为同一索引派生 fMP4 分片视图（MSE / m3u8 连续时间轴）；`/stream` live 转码淘汰。
-> 依据：Edge / Chrome 双内核 22 组用例 + 三轮复测（§2 六个硬事实、§3 三方案对比、§4 定案理由、§5 代码落点）。
+> **★ 播放投递方案已由两轮实测定案**：[`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)
+> —— 选 **A′「`.ohc` 虚拟索引（manifest 指向已有集文件 + 字节偏移，零字节副本）+ 按集 Range 直投 +
+> 原生 `<video src>` + `ended` 连播」**；四条强制约束见该档 §4：每集片段可随机定位、逐集实际探测视频/音频可解性
+> 并给不可解集降级、不建物理字节副本、`error` 兜底跳过。
+> 备选 B 为同一索引派生 fMP4 分片视图（MSE / m3u8 连续时间轴，须预先 `endOfStream()`）；`/stream` live 转码淘汰。
+> 依据：Edge / Chrome 双内核 22 组用例 + 三轮复测（§2 六个硬事实、§3 三方案对比、§4 定案理由、§5 代码落点）
+> ＋ 第二轮补测（§7 不可解格式、音轨跨内核分歧、解码器切换 ≈40 ms、空间占用 +100% vs +0.0093%）。
 > 上一轮 [`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md)
 > 因「浏览器默认支持 = MP4/WebM 严格字面 / 禁 MSE-HLS」的错误取证与推论**已整体撤回**（`superseded`），
 > 其 §8 T01–T08 与 §12 三项待拍板全部作废。旧 `specs/feature-ohc.md` 与 `standards/ohc-format.md`
@@ -40,7 +43,7 @@
 | 功能域 | 功能设计书（检索主线） | 状态 | 入口 |
 |---|---|---|---|
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
-| **合集容器 / `.ohc`**（**核心 + 投递方案均已裁定**） | [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)（核心）＋ [`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)（方案定案） | ✅ 核心诉求与前端播放方案已定案；⚠️ **容器规格仍待补，补前不动代码** | 核心档 §1 四条诉求 / §2 撤回范围；定案档 §2 六个硬事实 / §3 三方案对比 / §4 定案 / §5 代码落点；旧 [`specs/feature-ohc.md`](specs/feature-ohc.md)、[`standards/ohc-format.md`](../standards/ohc-format.md) 与已撤回的重裁档只作历史证据 |
+| **合集容器 / `.ohc`**（**核心 + 投递方案均已裁定**） | [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)（核心）＋ [`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)（两轮实测方案定案） | ✅ 核心诉求与前端播放方案 **A′（虚拟索引 + 按集 Range 直投）** 已定案；❌ 待补：容器字节布局 / 端点字段 / 状态模型 / 刷新频率，按 14 章矩阵 + `module-spec.md §1–§7` 补齐后再动实现（负责人：`.ohc` 模块规格撰写人） | 核心档 §1 四条诉求 / §2 撤回范围 / §3.3 两轮实测勘误；定案档 §2 六个硬事实 / §3 A′·B·C 对比 / §4 定案与四条约束 / §5 代码落点 / §7 不可解格式·音轨·切换损耗·空间占用；旧 [`specs/feature-ohc.md`](specs/feature-ohc.md)、[`standards/ohc-format.md`](../standards/ohc-format.md) 与已撤回的重裁档只作历史证据 |
 | 全局状态栏（底栏） | [`specs/shell-statusbar.md`](specs/shell-statusbar.md) | ✅ 模块规格 | 9 项状态 / 渲染 / 接口字段 / 频率（**单模块契约，非端到端链路**） |
 | 媒体库 / 文件域 | `specs/feature-media-library.md` | ❌ 待补 | 暂查 `prd/media-library-*.md` + `standards/module.md` |
 | 剧集域 | `specs/feature-media-episode.md` | ❌ 待补 | 暂查 `architecture/series-module-boundary.md` 等 3 份 |
@@ -59,9 +62,12 @@
 §1 看用户确认的核心诉求 → §2 看哪些结论已被撤回 → §3 看两个技术逻辑漏洞的取证；
 再开 [`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md) →
 §2 看实测六个硬事实 → §3 看 A / B / C 三方案对比 → §4 看定案与理由 → §5 看代码落点。
-**容器字节布局 / 端点字段仍未成规格**：旧的 `specs/feature-ohc.md` 与
-`standards/ohc-format.md` 已 `superseded`，已撤回的 `decisions/ohc-carrier-redesign-2026-11-09.md`
-均为历史证据，**只读、不得照做**；`BUG-851.md` 只作原始裁定与实现进度证据。
+**定案只锁「选哪个、凭什么判、改哪里」，不代替容器规格**：新规格要写的是 manifest 字段
+（`path / base / total / codec / 分片边界`）、`/ohc/meta` 请求与响应、逐集可解性探测状态机与刷新频率，
+依据分别见定案档 §4（四条强制约束）/ §5（代码落点）/ §7（不可解格式、音轨、空间占用）。旧的
+`specs/feature-ohc.md` 与 `standards/ohc-format.md` 已 `superseded`，已撤回的
+`decisions/ohc-carrier-redesign-2026-11-09.md` 均为历史证据，**只读、不得照做**；
+`BUG-851.md` 只作原始裁定与实现进度证据。
 **不要**从四桶里按文件名猜，也**不要**拿 `docs/README.md §三` 的旧导读表当检索入口（那是历史快照）。
 
 ---
@@ -77,7 +83,7 @@
 |---|---|---|---|
 | **全局状态栏（底栏）** | `specs/shell-statusbar.md` | 现行规格 | ✅ 有（标杆） |
 | **下载 / 任务列表** | **`specs/feature-download.md`**（检索主线）+ `standards/download-api.md`（接口真源）+ `download-status.md` / `download-progress.md` / `download-row.md` / `data-refresh.md` + `context-actions.md` / `buttons.md` / `ui-entries.md` | 功能设计书 + 8 份横向标准 | ✅ **功能设计书（标杆）**；单模块规格待补。注：`architecture/download-activity-api-contract-2026-10-22.md` 已标 `superseded`，端点口径以 `download-api.md` 为准 |
-| **合集容器 / `.ohc`** | **`decisions/ohc-core-ruling-2026-11-09.md`**（现行唯一裁定；核心诉求 + 撤回记录）+ `specs/feature-ohc.md` / `standards/ohc-format.md` / `decisions/ohc-carrier-redesign-2026-11-09.md`（均 `superseded`，历史证据）+ `bugs/BUG-851.md`（原始裁定/进度）+ `bugs/BUG-850.md`（零转码实测基线） | `decisions` 核心裁定 + 历史档 | ⚠️ 技术设计待重新裁定；在规格重新裁定前**不写新规格、不动代码** |
+| **合集容器 / `.ohc`** | **`decisions/ohc-core-ruling-2026-11-09.md`**（现行核心裁定）＋ **`decisions/playback-delivery-choice-2026-11-09.md`**（两轮实测方案定案 A′/B/C）＋ `specs/feature-ohc.md` / `standards/ohc-format.md` / `decisions/ohc-carrier-redesign-2026-11-09.md`（均 `superseded`，历史证据）+ `bugs/BUG-851.md`（原始裁定/进度）+ `bugs/BUG-850.md`（零转码实测基线） | `decisions` 核心裁定 + 方案定案 + 历史档 | ✅ 方案 **A′** 已定案（虚拟索引 + 按集 Range 直投 + 四条强制约束，见定案档 §4 / §7）；❌ 待补：依 `module-spec.md §1–§7` 写 manifest 字段、`/ohc/meta` 契约、逐集可解性状态机与刷新频率，负责人 `.ohc` 模块规格撰写人，补齐前不写实现 |
 | 数据刷新模型 | `standards/data-refresh.md` | 现行标准 | ❌ 待补 |
 | 媒体库 / 文件域 | `prd/media-library-layout-prd-2026-09-28.md` + `prd/media-library-management-prd-2026-09-22.md` | PRD | ❌ 待补 |
 | 剧集域 | `architecture/series-module-boundary.md` + `architecture/episode-binding-model-decision-2026-09-29.md` + `architecture/episode-segment-model-2026-09-29.md` | 架构 / 模型 | ❌ 待补 |

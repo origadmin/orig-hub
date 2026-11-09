@@ -27,8 +27,11 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）
 > §12 三项待拍板、§13 V11、§14 G8，以及 §1 对目标的复述。§2 的仓内代码路径取证仍可复核。
 >
 > **现行唯一裁定**：[`docs/design/decisions/ohc-core-ruling-2026-11-09.md`](ohc-core-ruling-2026-11-09.md)
-> （核心诉求 + 撤回依据）。`.ohc` **技术设计待重新裁定**；不写新规格、不动产品代码。
-> 仓内 `.ohc` 代码仍是旧载体，本轮**一行未动**；`docs/bugs/BUG-851.md` 正文一字未改。
+> （核心诉求 + 撤回依据）。**播放投递方案已由两轮实测定案**，见
+> [`decisions/playback-delivery-choice-2026-11-09.md`](playback-delivery-choice-2026-11-09.md)
+> —— 选 A′「`.ohc` 虚拟索引 + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播」，备选 B 为
+> fMP4 分片连续时间轴，淘汰 `/stream` live 转码；§7 补测覆盖不可解格式、音轨、解码器切换与空间占用。
+> 仓内 `.ohc` 代码仍是旧载体，撤回轮与两轮实测均**一行未动**；`docs/bugs/BUG-851.md` 正文一字未改。
 
 ---
 

@@ -8,7 +8,7 @@ decided-at: 2026-11-08
 landed-in: download-engine/crates/orig-media/src/och.rs; download-engine/crates/orig-media/src/transcode.rs; download-engine/crates/orig-media/src/routes.rs
 superseded-by: docs/design/decisions/ohc-core-ruling-2026-11-09.md
 scope: 合集专有格式 `.ohc` 端到端链路（剧集详情入口 → 参数对话框 → 打包作业 → 格式转换页 → 逐段播放器 → 接口 / 频率 / 字段）
-enforced-by: 已 superseded，不再是现行真源；本文件只作旧载体（ffmpeg 切片拼包）的历史证据。`.ohc` 技术设计待重新裁定，当前无现行功能规格
+enforced-by: 已 superseded，不再是现行真源；本文件只作旧载体（ffmpeg 切片拼包）的历史证据。播放投递方案已由两轮实测定案，见 docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′：虚拟索引 + 按集 Range 直投）；容器字节布局与端点字段须依 docs/standards/module-spec.md 另立规格
 ref: docs/standards/design-doc-standard.md（14 章模板）；docs/standards/ohc-format.md（同样已 superseded 的旧格式规格）；docs/design/INDEX.md §0（功能导航）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）；docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）；docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回的重裁裁定）
 ---
 
@@ -403,8 +403,12 @@ routes.rs::create_collection_job                       422 边界
 >
 > **现行唯一裁定**：[`docs/design/decisions/ohc-core-ruling-2026-11-09.md`](../decisions/ohc-core-ruling-2026-11-09.md)
 > —— 核心是剧集合并播放 / 单集播放这个实现点；去 ffmpeg 中间转码层；散列文件统一管理成单文件、
-> 直接支持多集播放。**技术设计待重新裁定，当前无现行功能规格**。本档与
-> `docs/standards/ohc-format.md` 均为**历史证据**，不得再作为「改代码前先读的规格」。
+> 直接支持多集播放。**播放投递方案另见两轮实测定案**
+> [`docs/design/decisions/playback-delivery-choice-2026-11-09.md`](../decisions/playback-delivery-choice-2026-11-09.md)
+> —— 选 A′「`.ohc` 虚拟索引（manifest 指向已有集文件 + 偏移，零字节副本）+ 按集 Range 直投 +
+> 原生 `<video src>` + `ended` 连播」，四条强制约束见该档 §4；容器字节布局与端点字段仍须依
+> `docs/standards/module-spec.md` 另立规格。本档与 `docs/standards/ohc-format.md` 均为**历史证据**，
+> 不得再作为「改代码前先读的规格」。
 
 用户原话：「技术载体 有问题. 我们要的是一个前端请求->后端服务能力(单文件,正常多集显示),
 单集,多集播放,每个视频完整的时间,格式. 不再有后端转码状态,ohc通过前端请求,可以直接跳转

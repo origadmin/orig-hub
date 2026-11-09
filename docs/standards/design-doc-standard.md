@@ -145,7 +145,9 @@ front-matter 必须含 `status / topic / module / date / decided-by / decided-at
 > [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md)
 > （核心诉求 + 撤回记录），播放投递方案定案是
 > [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)
-> （双内核实测 + A/B/C 对比 + 定案）。上一轮重裁裁定已整体撤回。
+> （双内核两轮实测 + A′/B/C 对比 + 定案 + §7 未覆盖维度补测）。上一轮重裁裁定已整体撤回。
+> 该档示范了「方案定案 ≠ 容器规格」：定案只锁死选择、判据与代码落点，字节布局 / 端点字段 / 状态模型 /
+> 刷新频率仍须按 14 章矩阵与 `module-spec.md` §1–§7 另立规格，规格齐全前不得写实现。
 > 「格式真源单独成横向标准、功能设计书只做汇编」这条**分工本身仍有效**，不要跟着旧档一起作废。
 
 ```
@@ -196,7 +198,7 @@ scope: <功能域边界>
 | 域 | 文件 | 状态 |
 |---|---|---|
 | 下载 / 任务列表 | `feature-download.md` | ✅ 标杆（2026-11-09） |
-| 合集容器 / `.ohc` | ❌ 待补（依定案写 14 章规格，补前不动代码） | ⚠️ 旧 `feature-ohc.md` + `standards/ohc-format.md` 与已撤回的重裁裁定均 `superseded`；核心裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md) ＋ 方案定案 [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)（**方案已定，容器字节与接口字段未成规格**） |
+| 合集容器 / `.ohc` | ❌ 待补：按 14 章矩阵写 `specs/feature-ohc.md` 新版 + 模块规格，补齐 manifest 字段（`path / base / total / codec / 分片边界`）、`/ohc/meta` 端点契约、可解性探测状态模型与刷新频率；负责人：`.ohc` 模块规格撰写人；补齐前不写实现 | 旧 `feature-ohc.md` + `standards/ohc-format.md` 与已撤回的重裁裁定均 `superseded`；核心裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md) ＋ 两轮实测方案定案 [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)（定案 **A′：虚拟索引 + 按集 Range 直投**；§7 已覆盖不可解格式、音轨、解码器切换、空间占用） |
 | 全局状态栏（底栏） | `shell-statusbar.md` | ✅ 模块规格（非端到端链路） |
 | 媒体库 / 文件域 | `feature-media-library.md` | ❌ 待补 |
 | 剧集域 | `feature-media-episode.md` | ❌ 待补 |
@@ -256,3 +258,11 @@ scope: <功能域边界>
   淘汰 `/stream` live 转码。**实测推翻的旧结论**：HEVC / AV1 在这两个内核可原生解、
   m3u8 可原生播、裸 TS 入口与 MSE 能力查询不等于可用；同一 MP4 分片前后 4x 由 1.5–2.5 恢复到 3.8。
   本文件 §4 / §5 与四处导航同步接入定案，并清掉「待重新裁定 / 不写新规格」这类无实质占位句。
+- 2026-11-09 第二轮补测修正：用户指出第一轮未覆盖「浏览器不支持的格式 / 不统一转码时多格式合并后
+  播放期间切换解码器的损耗 / 空间占用 / 其他相关方面」。双内核补测 8 种音轨、6 类视频编码、6 集季与
+  200 MiB 编辑代价后，定案由 A 收窄为 **A′**：`.ohc` 虚拟索引（manifest 指向已有文件，零字节副本）
+  ＋ 逐集实际探测视频/音频可解性 ＋ `error` 兜底跳过。关键实测：物理拼接在保留原始文件时多占
+  **100%** 磁盘、虚拟索引仅 **+0.0093%**；异 codec 切换 ≈40 ms 且不随 codec 种类增长；
+  MPEG-4 Part 2 / MPEG-2 / ProRes / FFV1 两内核不可解，AC3/EAC3 跨内核分歧，DTS 静音且不触发
+  error ⇒ `canPlayType` 与扩展名白名单不得作准入。本文件 §4 / §5、四处导航与核心裁定档
+  §3.3 / §4 同步更正；仍只提交文档，未改产品代码。

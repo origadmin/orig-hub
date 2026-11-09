@@ -22,10 +22,12 @@
 > **`.ohc` 核心裁定**：[`design/decisions/ohc-core-ruling-2026-11-09.md`](design/decisions/ohc-core-ruling-2026-11-09.md)
 > —— 核心是**剧集合并播放 / 单集播放这个实现点**：去掉 ffmpeg 中间转码层的资源占用，把多个散列文件
 > 统一管理成单文件、直接支持多集播放。
-> **播放投递方案已实测定案**：[`design/decisions/playback-delivery-choice-2026-11-09.md`](design/decisions/playback-delivery-choice-2026-11-09.md)
-> —— 选「索引式 `.ohc` + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播」，每集片段须可随机定位；
-> 备选为同一索引派生 fMP4 分片视图（MSE / m3u8 连续时间轴）；现状 `/stream` live 转码淘汰。
-> 依据：Edge / Chrome 双内核 22 组用例 + 三轮复测，结构判据见该档 §2 / §3。
+> **播放投递方案已由两轮实测定案**：[`design/decisions/playback-delivery-choice-2026-11-09.md`](design/decisions/playback-delivery-choice-2026-11-09.md)
+> —— 选 **A′「`.ohc` 虚拟索引（manifest 指向已有集文件 + 字节偏移，不复制字节）+ 按集 Range 直投 + 原生 `<video src>` + `ended` 连播」**；
+> 四条强制约束：每集片段可随机定位、逐集实际探测视频/音频可解性并给不可解集降级、不建物理字节副本、`error` 兜底跳过。
+> 备选 B 为同一索引派生 fMP4 分片视图（MSE / m3u8 连续时间轴，须预先 `endOfStream()`）；现状 `/stream` live 转码淘汰。
+> 依据：Edge / Chrome 双内核 22 组用例 + 三轮复测（该档 §2 六个硬事实、§3 三方案对比）＋ 第二轮补测
+> （§7 不可解格式 / 音轨跨内核分歧 / 解码器切换损耗 / 空间占用：物理拼接 +100% 磁盘 vs 虚拟索引 +0.0093%）。
 > 上一轮 [`ohc-carrier-redesign-2026-11-09.md`](design/decisions/ohc-carrier-redesign-2026-11-09.md)
 > 因把「`<video src>` 入口限制」误当作「浏览器播放核心能力」、并据此禁 MSE/HLS，**已整体撤回**（`superseded`）；
 > 其 §8 任务表、§12 三项待拍板全部作废。[`standards/ohc-format.md`](standards/ohc-format.md) 与
@@ -332,7 +334,7 @@
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
-| `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
+| `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
 | `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
 | `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |
