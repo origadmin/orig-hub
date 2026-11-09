@@ -21,10 +21,14 @@
 
 ## 〇、我要看一个功能，从哪开始（**先读这里**）
 
-> **★ 2026-11-09 `.ohc` 载体重裁**：旧 `specs/feature-ohc.md` 与 `standards/ohc-format.md`
-> 已标 `superseded`，**只作历史证据、不得照着写代码**。现行是
-> [`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md)（`status: decided`，**已裁定、未实现**；仓内代码仍是旧载体）。
-> 该档 §12 有 **3 项待用户拍板**，裁定前 T01–T08 一律不动。
+> **★ 2026-11-09 `.ohc` 核心裁定**：现行唯一裁定是
+> [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)
+> —— 核心是**剧集合并播放 / 单集播放这个实现点**（不同格式无法作为一个整体播放 ⇒ 去 ffmpeg 中间转码层、
+> 多个散列文件统一管理成单文件并直接支持多集播放）。**技术设计待重新裁定，不写新规格、不动产品代码。**
+> 上一轮 [`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md)
+> 因「浏览器默认支持 = MP4/WebM 严格字面 / 禁 MSE-HLS」的错误取证与推论**已整体撤回**（`superseded`），
+> 其 §8 T01–T08 与 §12 三项待拍板全部作废。旧 `specs/feature-ohc.md` 与 `standards/ohc-format.md`
+> 仍 `superseded`，**只作历史证据、不得照着写代码**。
 
 > 「文档该写哪些」的章节矩阵、四类文档各自的写作标准、功能设计书 14 章模板，见
 > [`docs/standards/design-doc-standard.md`](../standards/design-doc-standard.md)。
@@ -32,7 +36,7 @@
 | 功能域 | 功能设计书（检索主线） | 状态 | 入口 |
 |---|---|---|---|
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
-| **合集容器 / `.ohc`**（**载体已重裁**） | [`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md) | ⚠️ **已裁定、未实现**；旧设计书与格式标准均 `superseded` | 现行裁定 §1 原话 / §3「浏览器默认支持」硬约束 / §4 三选项 / §6 新链路与索引字段 / §8 T01–T08 / **§12 三项待用户拍板**；旧 [`specs/feature-ohc.md`](specs/feature-ohc.md) 与 [`standards/ohc-format.md`](../standards/ohc-format.md) 只作历史证据 |
+| **合集容器 / `.ohc`**（**核心已裁定／技术待裁定**） | [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md) | ✅ 核心诉求已由用户确认；⚠️ **技术设计待重新裁定** | §1 用户原话与确认的四条 / §2 撤回范围 / §3 两个逻辑漏洞的取证；旧 [`specs/feature-ohc.md`](specs/feature-ohc.md)、[`standards/ohc-format.md`](../standards/ohc-format.md) 与已撤回的重裁档只作历史证据 |
 | 全局状态栏（底栏） | [`specs/shell-statusbar.md`](specs/shell-statusbar.md) | ✅ 模块规格 | 9 项状态 / 渲染 / 接口字段 / 频率（**单模块契约，非端到端链路**） |
 | 媒体库 / 文件域 | `specs/feature-media-library.md` | ❌ 待补 | 暂查 `prd/media-library-*.md` + `standards/module.md` |
 | 剧集域 | `specs/feature-media-episode.md` | ❌ 待补 | 暂查 `architecture/series-module-boundary.md` 等 3 份 |
@@ -46,11 +50,12 @@
 按行跳到 `standards/download-api.md`（接口）/ `download-status.md`（状态）/
 `DownloadPanel.tsx`（组件）/ `data-refresh.md`（频率）。
 
-**示范 B：要查「`.ohc` 格式设计在哪」** → 2026-11-09 载体重裁后，先开
-[`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md)（**现行裁定；§12 有 3 项待拍板**）→ §3 看「浏览器默认支持」硬约束
-→ §4 看三个载体选项的取舍 → §6 看新链路与索引字段 → §8 看落地任务表。
-旧的 `specs/feature-ohc.md` 与 `standards/ohc-format.md` 已 `superseded`，**只读历史、不得照做**；
-`BUG-851.md` 只作原始裁定与实现进度证据。
+**示范 B：要查「`.ohc` 格式设计在哪」** → 先开
+[`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)（**现行唯一裁定**）→
+§1 看用户确认的核心诉求 → §2 看哪些结论已被撤回 → §3 看两个技术逻辑漏洞的取证。
+**`.ohc` 技术设计待重新裁定，当前没有可照做的格式规格**：旧的 `specs/feature-ohc.md` 与
+`standards/ohc-format.md` 已 `superseded`，已撤回的 `decisions/ohc-carrier-redesign-2026-11-09.md`
+均为历史证据，**只读、不得照做**；`BUG-851.md` 只作原始裁定与实现进度证据。
 **不要**从四桶里按文件名猜，也**不要**拿 `docs/README.md §三` 的旧导读表当检索入口（那是历史快照）。
 
 ---
@@ -66,7 +71,7 @@
 |---|---|---|---|
 | **全局状态栏（底栏）** | `specs/shell-statusbar.md` | 现行规格 | ✅ 有（标杆） |
 | **下载 / 任务列表** | **`specs/feature-download.md`**（检索主线）+ `standards/download-api.md`（接口真源）+ `download-status.md` / `download-progress.md` / `download-row.md` / `data-refresh.md` + `context-actions.md` / `buttons.md` / `ui-entries.md` | 功能设计书 + 8 份横向标准 | ✅ **功能设计书（标杆）**；单模块规格待补。注：`architecture/download-activity-api-contract-2026-10-22.md` 已标 `superseded`，端点口径以 `download-api.md` 为准 |
-| **合集容器 / `.ohc`** | **`decisions/ohc-carrier-redesign-2026-11-09.md`**（现行裁定）+ `specs/feature-ohc.md` / `standards/ohc-format.md`（均 `superseded`，历史证据）+ `bugs/BUG-851.md`（原始裁定/进度）+ `bugs/BUG-850.md`（零转码实测基线） | `decisions` 重裁裁定 + 历史档 | ⚠️ 载体已推翻：新格式标准（T02）/ 新功能设计书（T03）/ 模块规格（T04）**均待补**；§12 三项未拍板前不动代码 |
+| **合集容器 / `.ohc`** | **`decisions/ohc-core-ruling-2026-11-09.md`**（现行唯一裁定；核心诉求 + 撤回记录）+ `specs/feature-ohc.md` / `standards/ohc-format.md` / `decisions/ohc-carrier-redesign-2026-11-09.md`（均 `superseded`，历史证据）+ `bugs/BUG-851.md`（原始裁定/进度）+ `bugs/BUG-850.md`（零转码实测基线） | `decisions` 核心裁定 + 历史档 | ⚠️ 技术设计待重新裁定；在规格重新裁定前**不写新规格、不动代码** |
 | 数据刷新模型 | `standards/data-refresh.md` | 现行标准 | ❌ 待补 |
 | 媒体库 / 文件域 | `prd/media-library-layout-prd-2026-09-28.md` + `prd/media-library-management-prd-2026-09-22.md` | PRD | ❌ 待补 |
 | 剧集域 | `architecture/series-module-boundary.md` + `architecture/episode-binding-model-decision-2026-09-29.md` + `architecture/episode-segment-model-2026-09-29.md` | 架构 / 模型 | ❌ 待补 |
@@ -100,7 +105,7 @@
 | 标准 | 作用 |
 |---|---|
 | **`design-doc-standard.md`** | **文档写作元标准**：归档/检索双维度、14 章矩阵、四类文档各写什么、功能设计书模板与缺口纪律（**回答「文档该写哪些」**） |
-| ~~`ohc-format.md`~~ | **已 `superseded`（2026-11-09 载体重裁）**：旧 OHC1 容器 / 16B header / 28B+title index / ffmpeg 切片拼接段，只作历史证据。现行裁定 [`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md)；新格式标准待 T02 另立 |
+| ~~`ohc-format.md`~~ | **已 `superseded`**：旧 OHC1 容器 / 16B header / 28B+title index / ffmpeg 切片拼接段，只作历史证据。现行唯一裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)；**新格式规格须待 `.ohc` 技术设计重新裁定后另立**，当前无现行格式标准 |
 | `module-spec.md` | **单模块设计规格模板**（代码前置文档；新增/改动模块先填） |
 | `module.md` | 双舱边界 / 目录归属 / 分层依赖 |
 | `module-interface-boundary.md` | 模块 ↔ 接口调用的横向归属边界 |
@@ -120,7 +125,7 @@
 
 **功能设计书**（依 `standards/design-doc-standard.md` 14 章模板，按功能域一份）：
 - `feature-download.md` — **下载 / 任务列表**：入口→按钮→展示→组件→后端→接口→频率→字段→状态→原型→验收→缺口（标杆，2026-11-09）
-- ~~`feature-ohc.md`~~ — **已 `superseded`（2026-11-09 载体重裁）**：旧链路（打包作业 / 逐段播放器 / ffmpeg 切片）只作历史证据；正文一字未改，仅追加勘误节。现行 [`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md)，新功能设计书待 T03 重写
+- ~~`feature-ohc.md`~~ — **已 `superseded`**：旧链路（打包作业 / 逐段播放器 / ffmpeg 切片）只作历史证据；正文一字未改，仅追加勘误节。现行唯一裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)；**新功能设计书须待技术设计重新裁定后重写**，当前无现行规格
 
 **模块规格**（依 `standards/module-spec.md` §1–§7，按单模块一份）：
 - `shell-statusbar.md` — 全局状态栏：状态显示 / 渲染 / 接口字段 / 更新频率（标杆，已实现）

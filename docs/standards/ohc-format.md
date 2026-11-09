@@ -3,9 +3,9 @@ status: superseded
 scope: `.ohc`（OrigHub Collection）单文件容器的二进制格式、字段语义与读取契约
 date: 2026-11-09
 decided-by: 用户（2026-11-08 07:58 裁定「不压缩 / 切片零转码 / 禁 MSE-HLS」；2026-11-09 要求「把 .ohc 设计标准梳理下」）
-superseded-by: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md
-enforced-by: 已 superseded，不再是 `.ohc` 格式的现行真源；本文只作旧载体（OHC1 自定义容器 + ffmpeg 切片拼包）的历史证据。新格式规格须按重裁裁定 §8-T02 另立
-ref: docs/design/specs/feature-ohc.md（同样已 superseded 的旧端到端链路）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）；docs/bugs/BUG-850.md（基线 E 零转码实测）；docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（现行重裁裁定）
+superseded-by: docs/design/decisions/ohc-core-ruling-2026-11-09.md
+enforced-by: 已 superseded，不再是 `.ohc` 格式的现行真源；本文只作旧载体（OHC1 自定义容器 + ffmpeg 切片拼包）的历史证据。`.ohc` 技术设计待重新裁定，当前无现行格式规格
+ref: docs/design/specs/feature-ohc.md（同样已 superseded 的旧端到端链路）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）；docs/bugs/BUG-850.md（基线 E 零转码实测）；docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）；docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回的重裁裁定）
 ---
 
 # `.ohc` 容器格式规格（OrigHub Collection）
@@ -143,15 +143,22 @@ ref: docs/design/specs/feature-ohc.md（同样已 superseded 的旧端到端链�
   **未改任何代码**；语义待裁定项见 `docs/design/specs/feature-ohc.md §14`。
 - 2026-11-09 追加：用户裁定「技术载体有问题」，本文 `status` 改 `superseded`、
   `enforced-by` 失效。**正文（含字节布局与 10 条铁律）一字未改，只追加本节勘误**。
+- 2026-11-09 撤回：上一轮「载体重裁裁定」因浏览器播放核心取证错误被**整体撤回**，
+  本文 `superseded-by` 改指 `docs/design/decisions/ohc-core-ruling-2026-11-09.md`；
+  下方勘误节中「TS/HLS/MSE 不属于浏览器默认支持」的硬约束结论**随之作废**。
 
 ---
 
-## 勘误：本规格已被 2026-11-09 载体重裁取代（正文保留，不再现行）
+## 勘误：本规格已被 2026-11-09 `.ohc` 核心裁定取代（正文保留，不再现行）
 
-> **现行裁定**：[`docs/design/decisions/ohc-carrier-redesign-2026-11-09.md`](../design/decisions/ohc-carrier-redesign-2026-11-09.md) `§1`（用户原话）、
-> `§3`（浏览器默认支持硬约束）、`§4`（三个载体选项对比）、`§6`（新索引字段最低集）、
-> `§8`（T01–T08 落地任务）、`§12`（3 项待拍板）。
-> **新格式规格须由 T02 另立**，本文不顶替、也不作为其输入之外的现行约束。
+> **★ 撤回说明（2026-11-09 晚）**：本节原指向的「载体重裁裁定」`ohc-carrier-redesign-2026-11-09.md`
+> 因把「`<video src>` 入口限制」误当作「浏览器播放核心能力」、并据此禁 MSE/HLS，**已整体撤回**
+> （`status: superseded`）。其 §3 硬约束、§4 选项、§8 T01–T08、§12 三项待拍板**全部作废**；
+> 本节下方「硬约束更正」一段中关于 TS/HLS/MSE 的判定**随之失效**，不得引用。
+>
+> **现行唯一裁定**：[`docs/design/decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md)
+> —— 核心是剧集合并播放 / 单集播放这个实现点；去 ffmpeg 中间转码层；散列文件统一管理成单文件、
+> 直接支持多集播放。**技术设计待重新裁定，当前无现行格式规格**，本文不顶替。
 
 **被推翻的核心定义**：本文 §1 把 `.ohc` 定义为「自定义二进制媒体容器：
 header(16B) → index → **ffmpeg 切出来的自包含 mp4 段**拼接」。用户新裁定要求：

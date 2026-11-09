@@ -1,28 +1,34 @@
 ---
-status: decided
+status: superseded
 topic: delivery
 module: engine+shell
 date: 2026-11-09
 decided-by: 用户（2026-11-09 裁定「技术载体有问题」：改为 前端请求 → 后端服务能力（解析）→ 文件对应位置 → 前端播放；取消中间 ffmpeg 转码流程与后端转码状态；播放格式须为浏览器默认支持的标准格式）
 decided-at: 2026-11-09
-landed-in: 无（裁定档；待 §8 任务表 T01–T08 落地）
-superseded-by: —
-scope: `.ohc` 技术载体重裁（推翻性，不是补丁）：从「后端 ffmpeg 切片 + 自定义拼接容器 + 转码作业」改为「单文件索引 + 前端请求 + 后端解析定位 + 标准格式字节直投」
-enforced-by: 代码前置规格。实现本裁定前须按 §8 补新 `specs/feature-ohc.md` 与格式标准；§12 待拍板项未裁定前不得选边、不得动产品代码
-ref: docs/standards/ohc-format.md（旧格式规格，已 superseded）；docs/design/specs/feature-ohc.md（旧链路，已 superseded）；docs/bugs/BUG-851.md（历史裁定与实现进度证据）；docs/standards/design-doc-standard.md §3.2（本档模板）；docs/standards/module-spec.md（代码前置纪律）
+landed-in: 无（本档已撤回；未落地、也不得落地）
+superseded-by: docs/design/decisions/ohc-core-ruling-2026-11-09.md
+scope: `.ohc` 技术载体重裁（**已整体撤回**）：从「后端 ffmpeg 切片 + 自定义拼接容器 + 转码作业」改为「单文件索引 + 前端请求 + 后端解析定位 + 标准格式字节直投」
+enforced-by: 本文已整体撤回（用户 2026-11-09 指出核心分析有误）；§3 取证、§4 选项、§8 任务表、§12 待拍板、§13 V11 判据一律作废，全文不得作为写代码依据。现行唯一裁定见 superseded-by
+ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）；docs/standards/ohc-format.md（旧格式规格，已 superseded）；docs/design/specs/feature-ohc.md（旧链路，已 superseded）；docs/bugs/BUG-851.md（历史裁定与实现进度证据）；docs/standards/design-doc-standard.md §3.2（本档模板）；docs/standards/module-spec.md（代码前置纪律）
 ---
 
 # `.ohc` 技术载体重裁（2026-11-09 用户裁定）
 
-> **★ 状态横幅**：本档 `status: decided` —— **已裁定、未实现**。
-> 仓内 `.ohc` 代码仍是旧载体，本轮**一行未动**（清单见 §9.1）。
+> # ⛔ 本档已整体撤回（`status: superseded`）—— 全文不得作为判据或写代码依据
 >
-> 旧 `docs/standards/ohc-format.md` 与 `docs/design/specs/feature-ohc.md` 已标
-> `status: superseded`，**保留为历史证据，不再是现行真源**；`docs/bugs/BUG-851.md`
-> 正文一字未改，只作原始裁定与实现进度证据。
+> 用户 2026-11-09 指出：核心是**剧集合并播放 / 单集播放这个实现点**，不是「换一种浏览器能直解的容器」。
+> 本档把「`<video src>` 不认 m3u8」这一**入口限制**误当作**浏览器播放核心能力限制**，
+> 进而写下「浏览器默认支持 = MP4/WebM 严格字面」「禁 MSE/HLS」「V11 不许 JS 拼装层」，
+> 等于直接否掉了 `.ohc` 要解决的「不同视频 / 不同格式无法作为一个整体播放」这个原始问题；
+> 同时把「MP4 支持」当成流畅度自变量，而仓内 `/stream` 返回的正是 `video/mp4` 却仍卡顿
+> （真变量是 codec 可解性 × 投递可否 seek × 编码器是否在服务端播放关键路径上）。
 >
-> **本档按 `design-doc-standard.md §2` 的 14 章矩阵全章覆盖**：`decisions/` 列中标
-> `○` / `—` 的章节也以取证或「不适用 + 去向」形式保留，不静默省略（§2 缺章纪律）。
+> **作废范围**：§3.2 可播矩阵、§3.3、§4 淘汰 C、§6 / §6.5 mime 约束、§8 T01–T08、
+> §12 三项待拍板、§13 V11、§14 G8，以及 §1 对目标的复述。§2 的仓内代码路径取证仍可复核。
+>
+> **现行唯一裁定**：[`docs/design/decisions/ohc-core-ruling-2026-11-09.md`](ohc-core-ruling-2026-11-09.md)
+> （核心诉求 + 撤回依据）。`.ohc` **技术设计待重新裁定**；不写新规格、不动产品代码。
+> 仓内 `.ohc` 代码仍是旧载体，本轮**一行未动**；`docs/bugs/BUG-851.md` 正文一字未改。
 
 ---
 
@@ -151,6 +157,11 @@ Tauri Windows 使用 **WebView2 = 桌面 Chromium**；仓内 `tauri-shell/src/ap
 因此判据以**桌面 Chromium** 为准，不以 Safari / Android Chrome 为准。
 
 ### 3.2 原生可播矩阵（`<video src>` 直给，无 MSE、无 JS 播放库）
+
+> ⛔ **本节结论已撤回**：下表只在「`<video src>` 直给 URL」这个最窄入口下成立，
+> **不代表浏览器播放核心不能处理 HLS/TS/fMP4**。Chromium 的 media 管线内部本就用 FFmpeg
+> 做 demux/decode；MSE 是浏览器内置 W3C API，hls.js 只是把分片喂进 `SourceBuffer`。
+> 以本表为由排除 MSE/HLS 是错误推论。详见 `ohc-core-ruling-2026-11-09.md §3.1`。
 
 外部依据：MDN *Media container formats (file types)*（2026-11-09 核查，
 `https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Containers`）。
@@ -469,3 +480,4 @@ Tauri Windows 使用 **WebView2 = 桌面 Chromium**；仓内 `tauri-shell/src/ap
 | 日期 | 变更 | 依据 |
 |---|---|---|
 | 2026-11-09 | 建档。记录用户对 `.ohc` 技术载体的推翻性重裁；核准浏览器原生格式硬约束与仓内 `serve_local_subrange` 现成落点；把 `ohc-format.md` / `feature-ohc.md` 标为 `superseded`；列出 3 项待拍板。未改产品代码 | 用户 2026-11-09 原话（§1） |
+| 2026-11-09 | **整体撤回**：用户确认核心是剧集合并播放 / 单集播放这个实现点，指出「HLS 不行／MP4 支持却卡顿」两点分析违反逻辑。`status` 改 `superseded`，`superseded-by` 指向 `ohc-core-ruling-2026-11-09.md`；§3 / §4 / §8 / §12 / V11 / G8 全部作废，四处导航同步更正。未改产品代码 | 用户 2026-11-09 纠正原话与「OK」确认 |

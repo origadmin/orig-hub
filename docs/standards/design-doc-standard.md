@@ -140,9 +140,10 @@ front-matter 必须含 `status / topic / module / date / decided-by / decided-at
 ## 4. 功能设计书模板（`specs/feature-<域>.md`）
 
 > 这是用户描述的「入口 → 按钮 → 展示 → 后端 → 前端 → 组件 → 内容 → 接口 → 频率 → 字段」的固化形式。
-> **标杆实现**：`docs/design/specs/feature-download.md`（下载域）、
-> ~~`docs/design/specs/feature-ohc.md`~~ **已于 2026-11-09 `.ohc` 载体重裁中 `superseded`**
-> （现行裁定 [`decisions/ohc-carrier-redesign-2026-11-09.md`](../design/decisions/ohc-carrier-redesign-2026-11-09.md)）。
+> **标杆实现**：`docs/design/specs/feature-download.md`（下载域）。
+> ~~`docs/design/specs/feature-ohc.md`~~ **已 `superseded`**；`.ohc` 现行唯一裁定是
+> [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md)
+> （核心诉求 + 撤回记录，**技术规格待重新裁定**）。上一轮重裁裁定已整体撤回。
 > 「格式真源单独成横向标准、功能设计书只做汇编」这条**分工本身仍有效**，不要跟着旧档一起作废。
 
 ```
@@ -193,7 +194,7 @@ scope: <功能域边界>
 | 域 | 文件 | 状态 |
 |---|---|---|
 | 下载 / 任务列表 | `feature-download.md` | ✅ 标杆（2026-11-09） |
-| 合集容器 / `.ohc` | ❌ 待重写（重裁裁定 §8-T03） | ⚠️ 旧 `feature-ohc.md` + `standards/ohc-format.md` 均 `superseded`；现行 [`decisions/ohc-carrier-redesign-2026-11-09.md`](../design/decisions/ohc-carrier-redesign-2026-11-09.md)（已裁定未实现；§12 三项待拍板） |
+| 合集容器 / `.ohc` | ❌ 待重写（须先重新裁定技术设计） | ⚠️ 旧 `feature-ohc.md` + `standards/ohc-format.md` 与已撤回的重裁裁定均 `superseded`；现行唯一裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md)（核心诉求已确认，**无现行技术规格**） |
 | 全局状态栏（底栏） | `shell-statusbar.md` | ✅ 模块规格（非端到端链路） |
 | 媒体库 / 文件域 | `feature-media-library.md` | ❌ 待补 |
 | 剧集域 | `feature-media-episode.md` | ❌ 待补 |
@@ -240,3 +241,9 @@ scope: <功能域边界>
   `standards/ohc-format.md` 标 `superseded` —— 依本文 §3.2，**正文一字未改、只加勘误节**。
   §4 标杆、§5 功能域清单、`INDEX.md` / `README.md` / `AGENTS.md` 导航同步标注。
   **本轮未改任何产品代码；§12 三项待拍板前不得选边、不得实现。**
+- 2026-11-09 撤回：用户确认核心是「剧集合并播放 / 单集播放」这个实现点，并指出上一轮把
+  「`<video src>` 入口限制」误当作「浏览器播放核心能力」、以「MP4 支持」解释卡顿，均违反逻辑。
+  据此新建 `decisions/ohc-core-ruling-2026-11-09.md`，**整体撤回**载体重裁裁定（§8 任务表、
+  §12 待拍板、§3.2 可播矩阵、V11 判据全部作废）；本文件 §4 / §5 与四处导航同步更正。
+  **教训**：格式 / 容器不是播放是否可行的自变量；codec 可解性、投递可否 seek、以及编码器是否
+  处在服务端播放关键路径上，才是。撤回轮未写新规格、未改产品代码。

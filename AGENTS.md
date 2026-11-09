@@ -22,10 +22,13 @@
 > 按「入口 → 按钮 → 展示 → 组件 → 后端 → 接口 → 频率 → 字段」逐章下钻；
 > 四桶（`architecture / decisions / prd / specs`）只是**归档维度**（文件放哪），**不是检索入口**。
 > **格式 / 协议类规格**单独放 `docs/standards/` 横向标准，功能设计书只链过去、不复制字节表。
-> **`.ohc` 现行裁定**（2026-11-09 载体重裁，已裁定、**未实现**）：
-> [`docs/design/decisions/ohc-carrier-redesign-2026-11-09.md`](docs/design/decisions/ohc-carrier-redesign-2026-11-09.md)。旧 `docs/standards/ohc-format.md` 与
-> `docs/design/specs/feature-ohc.md` 已 `superseded`，只作历史证据、**不得照着写代码**。
-> 该档 §12 三项待用户拍板、§8 T01–T08 未开始，裁定前**不动产品代码**。
+> **`.ohc` 核心裁定**（2026-11-09 用户确认）：核心是**剧集合并播放 / 单集播放这个实现点**；
+> 原本靠 ffmpeg 是因为不同视频、不同格式无法作为一个整体播放；`.ohc` 要干掉 **ffmpeg 中间转码层**
+> 的资源占用，并把多个散列文件统一管理成**单文件、直接支持多集播放**。见
+> [`docs/design/decisions/ohc-core-ruling-2026-11-09.md`](docs/design/decisions/ohc-core-ruling-2026-11-09.md)。
+> 上一轮 [`ohc-carrier-redesign-2026-11-09.md`](docs/design/decisions/ohc-carrier-redesign-2026-11-09.md)
+> 的「浏览器默认支持 = MP4/WebM 严格字面 / 禁 MSE-HLS」取证与推论**已整体撤回**（`superseded`），
+> 其 §8 任务表与 §12 三项待拍板一并作废。`.ohc` 技术设计**待重新裁定**；**不写新规格、不动产品代码**。
 > **「文档该写哪些」**（14 章矩阵 + 四类文档写作标准 + 功能设计书模板）见
 > [`docs/standards/design-doc-standard.md`](docs/standards/design-doc-standard.md)。
 > **新增 / 改动任何功能或模块前，先查对应功能设计书与 `specs/` 规格；缺则依
