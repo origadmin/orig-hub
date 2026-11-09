@@ -505,20 +505,20 @@
 | 设置 | `ytdlp-probe-status` | components/SettingsPanel.tsx:2026 | 待验 |  |
 | 设置 | `ytdlp-settings` | components/SettingsPanel.tsx:2012 | 待验 |  |
 | 设置 | `ytdlp-settings-unavailable` | components/SettingsPanel.tsx:2071 | 待验 |  |
-| TG 插件 | `album-cache-ingest` | components/TgPanel.tsx:5931 | 待验 |  |
-| TG 插件 | `album-collapse` | components/TgPanel.tsx:5692 | 待验 |  |
-| TG 插件 | `album-cover` | components/TgPanel.tsx:5733 | 待验 |  |
-| TG 插件 | `album-cover-count` | components/TgPanel.tsx:5755 | 待验 |  |
-| TG 插件 | `album-cover-single` | components/TgPanel.tsx:5771 | 待验 |  |
-| TG 插件 | `album-done` | components/TgPanel.tsx:5955 | 待验 |  |
-| TG 插件 | `album-grid` | components/TgPanel.tsx:5824 | 待验 |  |
-| TG 插件 | `album-open` | components/TgPanel.tsx:5963 | 待验 |  |
-| TG 插件 | `album-progress` | components/TgPanel.tsx:5897 | 待验 |  |
-| TG 插件 | `album-queued` | components/TgPanel.tsx:5893 | 待验 |  |
-| TG 插件 | `bubble-cache-ingest` | components/TgPanel.tsx:4537 | 待验 |  |
-| TG 插件 | `bubble-item-bytes` | components/TgPanel.tsx:4434 | 待验 |  |
-| TG 插件 | `bubble-open` | components/TgPanel.tsx:4496 | 待验 |  |
-| TG 插件 | `bubble-open-system` | components/TgPanel.tsx:4485 | 待验 |  |
+| TG 插件 | `album-cache-ingest` | components/TgPanel.tsx:5966 | 待验 |  |
+| TG 插件 | `album-collapse` | components/TgPanel.tsx:5727 | 待验 |  |
+| TG 插件 | `album-cover` | components/TgPanel.tsx:5768 | 待验 |  |
+| TG 插件 | `album-cover-count` | components/TgPanel.tsx:5790 | 待验 |  |
+| TG 插件 | `album-cover-single` | components/TgPanel.tsx:5806 | 待验 |  |
+| TG 插件 | `album-done` | components/TgPanel.tsx:5990 | 待验 |  |
+| TG 插件 | `album-grid` | components/TgPanel.tsx:5859 | 待验 |  |
+| TG 插件 | `album-open` | components/TgPanel.tsx:5998 | 待验 |  |
+| TG 插件 | `album-progress` | components/TgPanel.tsx:5932 | 待验 |  |
+| TG 插件 | `album-queued` | components/TgPanel.tsx:5928 | 待验 |  |
+| TG 插件 | `bubble-cache-ingest` | components/TgPanel.tsx:4536 | 待验 |  |
+| TG 插件 | `bubble-item-bytes` | components/TgPanel.tsx:4433 | 待验 |  |
+| TG 插件 | `bubble-open` | components/TgPanel.tsx:4495 | 待验 |  |
+| TG 插件 | `bubble-open-system` | components/TgPanel.tsx:4484 | 待验 |  |
 | TG 插件 | `cache-batch-bar` | components/CacheManagerDialog.tsx:1057 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-batch-cancel` | components/CacheManagerDialog.tsx:1131 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-batch-counts` | components/CacheManagerDialog.tsx:1061 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
@@ -553,131 +553,131 @@
 | TG 插件 | `cache-task-reason` | components/CacheManagerDialog.tsx:435 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-task-retry` | components/CacheManagerDialog.tsx:386 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `cache-task-row` | components/CacheManagerDialog.tsx:284 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
-| TG 插件 | `caption-tag` | components/TgPanel.tsx:4334 | 待验 |  |
-| TG 插件 | `channel-collapse-toggle` | components/TgPanel.tsx:3480 | 待验 |  |
-| TG 插件 | `filter-collapse-toggle` | components/TgPanel.tsx:3050 | 待验 |  |
+| TG 插件 | `caption-tag` | components/TgPanel.tsx:4333 | 待验 |  |
+| TG 插件 | `channel-collapse-toggle` | components/TgPanel.tsx:3479 | 待验 |  |
+| TG 插件 | `filter-collapse-toggle` | components/TgPanel.tsx:3049 | 待验 |  |
 | TG 插件 | `ingest-summary-active` | components/CacheManagerDialog.tsx:985 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `ingest-summary-done` | components/CacheManagerDialog.tsx:981 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
 | TG 插件 | `ingest-summary-failed` | components/CacheManagerDialog.tsx:989 | NG | BUG-682 · N2 跨模块弹窗：宿主在 MainLayout 根部，被设置页 / TG 面板 / 底栏三处跨域打开（用户判该设计完全错误） |
-| TG 插件 | `monitor-collapse-toggle` | components/TgPanel.tsx:2543 | 待验 |  |
-| TG 插件 | `tg-album-tile-*` | components/TgPanel.tsx:5841 | 待验 |  |
+| TG 插件 | `monitor-collapse-toggle` | components/TgPanel.tsx:2542 | 待验 |  |
+| TG 插件 | `tg-album-tile-*` | components/TgPanel.tsx:5876 | 待验 |  |
 | TG 插件 | `tg-avatar` | components/TgAvatar.tsx:50 | 待验 |  |
 | TG 插件 | `tg-cache-manager-entry` | components/TgCacheEntry.tsx:47 | 待验 |  |
-| TG 插件 | `tg-channel-header` | components/TgPanel.tsx:3821 | 待验 |  |
-| TG 插件 | `tg-channel-monitor-switch-slot` | components/TgPanel.tsx:3801 | 待验 |  |
-| TG 插件 | `tg-channel-pinned-badge` | components/TgPanel.tsx:3781 | 待验 |  |
-| TG 插件 | `tg-filter-add` | components/TgPanel.tsx:3232 | 待验 |  |
+| TG 插件 | `tg-channel-header` | components/TgPanel.tsx:3820 | 待验 |  |
+| TG 插件 | `tg-channel-monitor-switch-slot` | components/TgPanel.tsx:3800 | 待验 |  |
+| TG 插件 | `tg-channel-pinned-badge` | components/TgPanel.tsx:3780 | 待验 |  |
+| TG 插件 | `tg-filter-add` | components/TgPanel.tsx:3231 | 待验 |  |
 | TG 插件 | `tg-filter-back` | components/TgFilterPanel.tsx:467 | 待验 |  |
-| TG 插件 | `tg-filter-cache-add-rule` | components/TgPanel.tsx:5486 | 待验 |  |
-| TG 插件 | `tg-filter-cache-add-rule-row` | components/TgPanel.tsx:5480 | 待验 |  |
-| TG 插件 | `tg-filter-cache-cancel` | components/TgPanel.tsx:5531 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dialog` | components/TgPanel.tsx:5015 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dup` | components/TgPanel.tsx:5418 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dup-new` | components/TgPanel.tsx:5442 | 待验 |  |
-| TG 插件 | `tg-filter-cache-dup-use` | components/TgPanel.tsx:5433 | 待验 |  |
-| TG 插件 | `tg-filter-cache-empty` | components/TgPanel.tsx:5096 | 待验 |  |
-| TG 插件 | `tg-filter-cache-error` | components/TgPanel.tsx:5451 | 待验 |  |
-| TG 插件 | `tg-filter-cache-forecast` | components/TgPanel.tsx:5290 | 待验 |  |
-| TG 插件 | `tg-filter-cache-memory` | components/TgPanel.tsx:5039 | 待验 |  |
-| TG 插件 | `tg-filter-cache-meta` | components/TgPanel.tsx:5024 | 待验 |  |
-| TG 插件 | `tg-filter-cache-name` | components/TgPanel.tsx:5060 | 待验 |  |
-| TG 插件 | `tg-filter-cache-num-*` | components/TgPanel.tsx:5392 | 待验 |  |
-| TG 插件 | `tg-filter-cache-num-start` | components/TgPanel.tsx:5408 | 待验 |  |
-| TG 插件 | `tg-filter-cache-numbering` | components/TgPanel.tsx:5285 | 待验 |  |
-| TG 插件 | `tg-filter-cache-order` | components/TgPanel.tsx:5188 | 待验 |  |
-| TG 插件 | `tg-filter-cache-order-kind` | components/TgPanel.tsx:5234 | 待验 |  |
-| TG 插件 | `tg-filter-cache-order-row` | components/TgPanel.tsx:5215 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rename` | components/TgPanel.tsx:5169 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rename-input` | components/TgPanel.tsx:5147 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rename-save` | components/TgPanel.tsx:5155 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rule-keyword` | components/TgPanel.tsx:5515 | 待验 |  |
-| TG 插件 | `tg-filter-cache-rule-keywords` | components/TgPanel.tsx:5495 | 待验 |  |
-| TG 插件 | `tg-filter-cache-season-*` | components/TgPanel.tsx:5343 | 待验 |  |
-| TG 插件 | `tg-filter-cache-season-custom` | components/TgPanel.tsx:5359 | 待验 |  |
-| TG 插件 | `tg-filter-cache-series` | components/TgPanel.tsx:5118 | 待验 |  |
-| TG 插件 | `tg-filter-cache-submit` | components/TgPanel.tsx:5540 | 待验 |  |
-| TG 插件 | `tg-filter-cache-target` | components/TgPanel.tsx:5465 | 待验 |  |
-| TG 插件 | `tg-filter-cache-token` | components/TgPanel.tsx:5079 | 待验 |  |
-| TG 插件 | `tg-filter-cache-tokens` | components/TgPanel.tsx:5066 | 待验 |  |
-| TG 插件 | `tg-filter-chip` | components/TgPanel.tsx:3325 | 待验 |  |
-| TG 插件 | `tg-filter-dialog` | components/TgPanel.tsx:3186 | 待验 |  |
-| TG 插件 | `tg-filter-done` | components/TgPanel.tsx:3438 | 待验 |  |
-| TG 插件 | `tg-filter-done-badge` | components/TgPanel.tsx:3375 | 待验 |  |
-| TG 插件 | `tg-filter-edit` | components/TgPanel.tsx:3423 | 待验 |  |
-| TG 插件 | `tg-filter-edit-dialog` | components/TgPanel.tsx:3120 | 待验 |  |
-| TG 插件 | `tg-filter-edit-hint` | components/TgPanel.tsx:3156 | 待验 |  |
-| TG 插件 | `tg-filter-edit-keyword` | components/TgPanel.tsx:3152 | 待验 |  |
-| TG 插件 | `tg-filter-edit-label` | components/TgPanel.tsx:3138 | 待验 |  |
-| TG 插件 | `tg-filter-edit-save` | components/TgPanel.tsx:3175 | 待验 |  |
+| TG 插件 | `tg-filter-cache-add-rule` | components/TgPanel.tsx:5520 | 待验 |  |
+| TG 插件 | `tg-filter-cache-add-rule-row` | components/TgPanel.tsx:5514 | 待验 |  |
+| TG 插件 | `tg-filter-cache-cancel` | components/TgPanel.tsx:5566 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dialog` | components/TgPanel.tsx:5069 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dup` | components/TgPanel.tsx:5452 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dup-new` | components/TgPanel.tsx:5476 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dup-use` | components/TgPanel.tsx:5467 | 待验 |  |
+| TG 插件 | `tg-filter-cache-empty` | components/TgPanel.tsx:5150 | 待验 |  |
+| TG 插件 | `tg-filter-cache-error` | components/TgPanel.tsx:5485 | 待验 |  |
+| TG 插件 | `tg-filter-cache-forecast` | components/TgPanel.tsx:5324 | 待验 |  |
+| TG 插件 | `tg-filter-cache-memory` | components/TgPanel.tsx:5093 | 待验 |  |
+| TG 插件 | `tg-filter-cache-meta` | components/TgPanel.tsx:5078 | 待验 |  |
+| TG 插件 | `tg-filter-cache-name` | components/TgPanel.tsx:5114 | 待验 |  |
+| TG 插件 | `tg-filter-cache-num-*` | components/TgPanel.tsx:5426 | 待验 |  |
+| TG 插件 | `tg-filter-cache-num-start` | components/TgPanel.tsx:5442 | 待验 |  |
+| TG 插件 | `tg-filter-cache-numbering` | components/TgPanel.tsx:5319 | 待验 |  |
+| TG 插件 | `tg-filter-cache-order` | components/TgPanel.tsx:5242 | 待验 |  |
+| TG 插件 | `tg-filter-cache-order-row` | components/TgPanel.tsx:5264 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rename` | components/TgPanel.tsx:5223 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rename-input` | components/TgPanel.tsx:5201 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rename-save` | components/TgPanel.tsx:5209 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rule-keyword` | components/TgPanel.tsx:5550 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rule-keyword-input` | components/TgPanel.tsx:5540 | 待验 |  |
+| TG 插件 | `tg-filter-cache-rule-keywords` | components/TgPanel.tsx:5529 | 待验 |  |
+| TG 插件 | `tg-filter-cache-season-*` | components/TgPanel.tsx:5377 | 待验 |  |
+| TG 插件 | `tg-filter-cache-season-custom` | components/TgPanel.tsx:5393 | 待验 |  |
+| TG 插件 | `tg-filter-cache-series` | components/TgPanel.tsx:5172 | 待验 |  |
+| TG 插件 | `tg-filter-cache-submit` | components/TgPanel.tsx:5575 | 待验 |  |
+| TG 插件 | `tg-filter-cache-target` | components/TgPanel.tsx:5499 | 待验 |  |
+| TG 插件 | `tg-filter-cache-token` | components/TgPanel.tsx:5133 | 待验 |  |
+| TG 插件 | `tg-filter-cache-tokens` | components/TgPanel.tsx:5120 | 待验 |  |
+| TG 插件 | `tg-filter-chip` | components/TgPanel.tsx:3324 | 待验 |  |
+| TG 插件 | `tg-filter-dialog` | components/TgPanel.tsx:3185 | 待验 |  |
+| TG 插件 | `tg-filter-done` | components/TgPanel.tsx:3437 | 待验 |  |
+| TG 插件 | `tg-filter-done-badge` | components/TgPanel.tsx:3374 | 待验 |  |
+| TG 插件 | `tg-filter-edit` | components/TgPanel.tsx:3422 | 待验 |  |
+| TG 插件 | `tg-filter-edit-dialog` | components/TgPanel.tsx:3119 | 待验 |  |
+| TG 插件 | `tg-filter-edit-hint` | components/TgPanel.tsx:3155 | 待验 |  |
+| TG 插件 | `tg-filter-edit-keyword` | components/TgPanel.tsx:3151 | 待验 |  |
+| TG 插件 | `tg-filter-edit-label` | components/TgPanel.tsx:3137 | 待验 |  |
+| TG 插件 | `tg-filter-edit-save` | components/TgPanel.tsx:3174 | 待验 |  |
 | TG 插件 | `tg-filter-hits` | components/TgFilterPanel.tsx:487 | 待验 |  |
-| TG 插件 | `tg-filter-hits-count` | components/TgPanel.tsx:3359 | 待验 |  |
+| TG 插件 | `tg-filter-hits-count` | components/TgPanel.tsx:3358 | 待验 |  |
 | TG 插件 | `tg-filter-ingest` | components/TgFilterPanel.tsx:747 | 待验 |  |
-| TG 插件 | `tg-filter-input` | components/TgPanel.tsx:3202 | 待验 |  |
-| TG 插件 | `tg-filter-label-input` | components/TgPanel.tsx:3214 | 待验 |  |
-| TG 插件 | `tg-filter-list` | components/TgPanel.tsx:3272 | 待验 |  |
+| TG 插件 | `tg-filter-input` | components/TgPanel.tsx:3201 | 待验 |  |
+| TG 插件 | `tg-filter-label-input` | components/TgPanel.tsx:3213 | 待验 |  |
+| TG 插件 | `tg-filter-list` | components/TgPanel.tsx:3271 | 待验 |  |
 | TG 插件 | `tg-filter-load-more` | components/TgFilterPanel.tsx:715 | 待验 |  |
 | TG 插件 | `tg-filter-member` | components/TgFilterPanel.tsx:623 | 待验 |  |
 | TG 插件 | `tg-filter-member-link` | components/TgFilterPanel.tsx:660 | 待验 |  |
 | TG 插件 | `tg-filter-members` | components/TgFilterPanel.tsx:605 | 待验 |  |
-| TG 插件 | `tg-filter-new` | components/TgPanel.tsx:3097 | 待验 |  |
-| TG 插件 | `tg-filter-new-badge` | components/TgPanel.tsx:3342 | 待验 |  |
+| TG 插件 | `tg-filter-new` | components/TgPanel.tsx:3096 | 待验 |  |
+| TG 插件 | `tg-filter-new-badge` | components/TgPanel.tsx:3341 | 待验 |  |
 | TG 插件 | `tg-filter-notice` | components/TgFilterPanel.tsx:755 | 待验 |  |
 | TG 插件 | `tg-filter-origin-link` | components/TgFilterPanel.tsx:590 | 待验 |  |
 | TG 插件 | `tg-filter-panel` | components/TgFilterPanel.tsx:460 | 待验 |  |
-| TG 插件 | `tg-filter-remove` | components/TgPanel.tsx:3456 | 待验 |  |
-| TG 插件 | `tg-filter-row` | components/TgPanel.tsx:3292 | 待验 |  |
-| TG 插件 | `tg-filter-row-actions` | components/TgPanel.tsx:3401 | 待验 |  |
-| TG 插件 | `tg-filter-scope-hint` | components/TgPanel.tsx:3264 | 待验 |  |
-| TG 插件 | `tg-filter-search` | components/TgPanel.tsx:3253 | 待验 |  |
-| TG 插件 | `tg-filter-search-toggle` | components/TgPanel.tsx:3074 | 待验 |  |
+| TG 插件 | `tg-filter-remove` | components/TgPanel.tsx:3455 | 待验 |  |
+| TG 插件 | `tg-filter-row` | components/TgPanel.tsx:3291 | 待验 |  |
+| TG 插件 | `tg-filter-row-actions` | components/TgPanel.tsx:3400 | 待验 |  |
+| TG 插件 | `tg-filter-scope-hint` | components/TgPanel.tsx:3263 | 待验 |  |
+| TG 插件 | `tg-filter-search` | components/TgPanel.tsx:3252 | 待验 |  |
+| TG 插件 | `tg-filter-search-toggle` | components/TgPanel.tsx:3073 | 待验 |  |
 | TG 插件 | `tg-filter-select-all` | components/TgFilterPanel.tsx:729 | 待验 |  |
 | TG 插件 | `tg-filter-selected-count` | components/TgFilterPanel.tsx:738 | 待验 |  |
 | TG 插件 | `tg-filter-submitted` | components/TgFilterPanel.tsx:553 | 待验 |  |
 | TG 插件 | `tg-global-search-searching` | components/TgGlobalSearch.tsx:89 | 待验 |  |
-| TG 插件 | `tg-group-channel-open` | components/TgPanel.tsx:3770 | 待验 |  |
-| TG 插件 | `tg-group-row` | components/TgPanel.tsx:3525 | 待验 |  |
-| TG 插件 | `tg-group-search-scope` | components/TgPanel.tsx:3732 | 待验 |  |
-| TG 插件 | `tg-hit-cache-ingest` | components/TgPanel.tsx:3703 | 待验 |  |
-| TG 插件 | `tg-link-embed` | components/TgPanel.tsx:4251 | 待验 |  |
-| TG 插件 | `tg-link-open-app` | components/TgPanel.tsx:4282 | 待验 |  |
-| TG 插件 | `tg-located-pin` | components/TgPanel.tsx:3986 | 待验 |  |
-| TG 插件 | `tg-locating` | components/TgPanel.tsx:3963 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-bar` | components/TgPanel.tsx:2801 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-bounds` | components/TgPanel.tsx:2748 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-cancel` | components/TgPanel.tsx:2735 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-close` | components/TgPanel.tsx:2870 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-date` | components/TgPanel.tsx:2856 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-days` | components/TgPanel.tsx:2769 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-done` | components/TgPanel.tsx:2785 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-form` | components/TgPanel.tsx:2838 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-last` | components/TgPanel.tsx:2825 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-latest` | components/TgPanel.tsx:2793 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-open` | components/TgPanel.tsx:2627 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-progress` | components/TgPanel.tsx:2719 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-reached` | components/TgPanel.tsx:2755 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-reading` | components/TgPanel.tsx:2778 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-remaining` | components/TgPanel.tsx:2761 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-start` | components/TgPanel.tsx:2883 | 待验 |  |
-| TG 插件 | `tg-monitor-backfill-target` | components/TgPanel.tsx:2752 | 待验 |  |
-| TG 插件 | `tg-monitor-list` | components/TgPanel.tsx:2578 | 待验 |  |
-| TG 插件 | `tg-monitor-new-badge` | components/TgPanel.tsx:2613 | 待验 |  |
-| TG 插件 | `tg-monitor-overlay` | components/TgPanel.tsx:3565 | 待验 |  |
-| TG 插件 | `tg-monitor-row` | components/TgPanel.tsx:2598 | 待验 |  |
-| TG 插件 | `tg-monitor-row-switch-slot` | components/TgPanel.tsx:2658 | 待验 |  |
+| TG 插件 | `tg-group-channel-open` | components/TgPanel.tsx:3769 | 待验 |  |
+| TG 插件 | `tg-group-row` | components/TgPanel.tsx:3524 | 待验 |  |
+| TG 插件 | `tg-group-search-scope` | components/TgPanel.tsx:3731 | 待验 |  |
+| TG 插件 | `tg-hit-cache-ingest` | components/TgPanel.tsx:3702 | 待验 |  |
+| TG 插件 | `tg-link-embed` | components/TgPanel.tsx:4250 | 待验 |  |
+| TG 插件 | `tg-link-open-app` | components/TgPanel.tsx:4281 | 待验 |  |
+| TG 插件 | `tg-located-pin` | components/TgPanel.tsx:3985 | 待验 |  |
+| TG 插件 | `tg-locating` | components/TgPanel.tsx:3962 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-bar` | components/TgPanel.tsx:2800 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-bounds` | components/TgPanel.tsx:2747 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-cancel` | components/TgPanel.tsx:2734 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-close` | components/TgPanel.tsx:2869 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-date` | components/TgPanel.tsx:2855 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-days` | components/TgPanel.tsx:2768 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-done` | components/TgPanel.tsx:2784 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-form` | components/TgPanel.tsx:2837 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-last` | components/TgPanel.tsx:2824 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-latest` | components/TgPanel.tsx:2792 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-open` | components/TgPanel.tsx:2626 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-progress` | components/TgPanel.tsx:2718 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-reached` | components/TgPanel.tsx:2754 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-reading` | components/TgPanel.tsx:2777 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-remaining` | components/TgPanel.tsx:2760 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-start` | components/TgPanel.tsx:2882 | 待验 |  |
+| TG 插件 | `tg-monitor-backfill-target` | components/TgPanel.tsx:2751 | 待验 |  |
+| TG 插件 | `tg-monitor-list` | components/TgPanel.tsx:2577 | 待验 |  |
+| TG 插件 | `tg-monitor-new-badge` | components/TgPanel.tsx:2612 | 待验 |  |
+| TG 插件 | `tg-monitor-overlay` | components/TgPanel.tsx:3564 | 待验 |  |
+| TG 插件 | `tg-monitor-row` | components/TgPanel.tsx:2597 | 待验 |  |
+| TG 插件 | `tg-monitor-row-switch-slot` | components/TgPanel.tsx:2657 | 待验 |  |
 | TG 插件 | `tg-onboard-bind` | domains/tg/TgOnboarding.tsx:183 | 待验 |  |
 | TG 插件 | `tg-onboard-diag` | domains/tg/TgOnboarding.tsx:137 | 待验 |  |
 | TG 插件 | `tg-onboard-diag-copy` | domains/tg/TgOnboarding.tsx:142 | 待验 |  |
 | TG 插件 | `tg-onboard-enable` | domains/tg/TgOnboarding.tsx:167 | 待验 |  |
 | TG 插件 | `tg-onboard-last-error` | domains/tg/TgOnboarding.tsx:154 | 待验 |  |
-| TG 插件 | `tg-panel-broken` | components/TgPanel.tsx:2937 | 待验 |  |
-| TG 插件 | `tg-panel-broken-title` | components/TgPanel.tsx:2939 | 待验 |  |
-| TG 插件 | `tg-panel-root` | components/TgPanel.tsx:2905 | 待验 |  |
-| TG 插件 | `tg-retry` | components/TgPanel.tsx:2958 | 待验 |  |
-| TG 插件 | `tg-retry-hint` | components/TgPanel.tsx:2964 | 待验 |  |
-| TG 插件 | `tg-search-result-keyword` | components/TgPanel.tsx:3613 | 待验 |  |
-| TG 插件 | `tg-search-result-title` | components/TgPanel.tsx:3606 | 待验 |  |
-| TG 插件 | `tg-tag-filter-bar` | components/TgPanel.tsx:3932 | 待验 |  |
-| TG 插件 | `tg-tag-filter-clear` | components/TgPanel.tsx:3942 | 待验 |  |
+| TG 插件 | `tg-panel-broken` | components/TgPanel.tsx:2936 | 待验 |  |
+| TG 插件 | `tg-panel-broken-title` | components/TgPanel.tsx:2938 | 待验 |  |
+| TG 插件 | `tg-panel-root` | components/TgPanel.tsx:2904 | 待验 |  |
+| TG 插件 | `tg-retry` | components/TgPanel.tsx:2957 | 待验 |  |
+| TG 插件 | `tg-retry-hint` | components/TgPanel.tsx:2963 | 待验 |  |
+| TG 插件 | `tg-search-result-keyword` | components/TgPanel.tsx:3612 | 待验 |  |
+| TG 插件 | `tg-search-result-title` | components/TgPanel.tsx:3605 | 待验 |  |
+| TG 插件 | `tg-tag-filter-bar` | components/TgPanel.tsx:3931 | 待验 |  |
+| TG 插件 | `tg-tag-filter-clear` | components/TgPanel.tsx:3941 | 待验 |  |
 | 下载 | `dl-batch-cancel` | domains/download/DownloadPanel.tsx:490 | 待验 |  |
 | 下载 | `dl-batch-clear` | domains/download/DownloadPanel.tsx:456 | 待验 |  |
 | 下载 | `dl-batch-retry` | domains/download/DownloadPanel.tsx:471 | 待验 |  |
@@ -907,8 +907,8 @@
 | components/media/EpisodeEditPanel.tsx | `episode-skip-preview` | 592, 600 |
 | components/media/SeriesDialog.tsx | `series-merge-merge-in-list` | 461, 495 |
 | components/media/VideoPlayer.tsx | `player-open-original` | 3023, 3047, 3076 |
-| components/TgPanel.tsx | `bubble-open-system` | 4485, 4506 |
-| components/TgPanel.tsx | `album-cover-count` | 5755, 5790 |
+| components/TgPanel.tsx | `bubble-open-system` | 4484, 4505 |
+| components/TgPanel.tsx | `album-cover-count` | 5790, 5825 |
 | domains/download/IngestDetailSheet.tsx | `ingest-sheet-entry-kind` | 741, 748 |
 | domains/download/IngestGroupRow.tsx | `ingest-group-bytes` | 306, 313 |
 | shell/Sidebar.tsx | `nav-files` | 245, 256 |
