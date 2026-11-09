@@ -4,7 +4,6 @@ import type { NavState, ViewId } from '../nav'
 import { fileCategoryOf, isPluginView, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
 import { ContextBarActions } from './ContextBarActions'
-import { ContextBarFilesActions } from './ContextBarFilesActions'
 import { ContextBarSeriesActions } from './ContextBarSeriesActions'
 import { FilesGlobalSearch } from './FilesGlobalSearch'
 import { TgGlobalSearch } from '../components/TgGlobalSearch'
@@ -92,8 +91,8 @@ export interface ContextBarProps {
  * | 域 | 右槽动作 | 受体 |
  * | --- | --- | --- |
  * | `download` | 新建下载 / 全部暂停 / 全部开始 / （已完成）清空 | 下载任务 |
- * | `files` | 导入目录（主） | 磁盘上的一个目录（把字节纳管进来） |
- * | `series`（媒体库） | 新建剧集 / 导出 / 标签管理 / 重复内容清理 | 剧集本身 + 库内条目与剧集集合 |
+ * | `files`（文件管理） | **无**（2026-11-10 用户裁定「完全清理」） | —— |
+ * | `series`（媒体库） | 导入目录（主）/ 新建剧集 / 导出 / 标签管理 / 重复内容清理 | 库内条目与剧集集合 |
  * | `tg` | **监控频道**（`tg-monitor-menu`，域内右上角） | 订阅关系上的那个布尔 |
  * | `share` / `settings` | 无（BUG-794：不放状态） | —— |
  *
@@ -271,28 +270,18 @@ export const ContextBar = memo(function ContextBar({
    * 断点 1100px 的来历：`1fr` 轨道 ≥ 232px 要求窗口 ≥ 232*2+320+24+192+32 ≈ 1032，
    * 取 1100 留出计数进位（三位数，+22px）的余量。宽窗下形态与改动前**逐像素一致**。
    *
-   * **文件域 + 窄窗的同一类缺陷**（BUG-451，2026-10-27 用户截图）：文件域右槽是
-   * **库级动作组四件套**（导入目录 / 新建剧集 / 导出 / 标签管理），实测宽 **≈358px**，
-   * 比 TG 的 232px 还宽 126px。原 `gridCls` 的窄窗修复**只给了 `view==='tg'`**，
-   * 文件域仍走 `1fr auto 1fr` ⇒ 右槽 `1fr` 轨道在 1200/1100/1000/900px 窗口下被
-   * 358px 的内容撑爆，**向左溢出压住中槽 `w-80` 搜索框**（实测重叠 30/80/130/180px）。
-   *
-   * 修法（与 TG 同族、断点更宽）：窄窗下把右槽改 `auto`、中槽改 `minmax(0,1fr)`
-   * （即 `1fr-1fr-auto`），右槽按内容取宽永不溢出，中槽吸收剩余空间让搜索框
-   * 自动收缩（`min-w-0`）。窄窗候选实测**全宽度无重叠、无右溢出**
-   * （见 `verify/verify_bug451_ctxbar_no_overlap.cjs`）。
-   *
-   * 断点选 1300px（而非 TG 的 1100）：文件域右槽更宽，需窗口更宽才放得下
-   * `1fr auto 1fr` 的居中形态——实测 `1fr auto 1fr` 在内容宽 ≈1036px（窗口≈1260，
-   * 侧栏展开）以下开始重叠，取 1300 留足余量；宽窗仍保持真居中（与改动前一致）。
+   * **文件域不再需要单独的窄窗断点**（2026-11-10）：这里原本有一条
+   * `view === 'files'` 的 1300px 分支，起因是 BUG-451 —— 文件域右槽曾挂
+   * 库级动作组四件套（≈358px），窄窗下撑爆 `1fr` 轨道、向左压住中槽搜索框。
+   * 该动作组已整体迁到媒体库域，文件域右槽**为空** ⇒ 溢出源消失，
+   * 那条断点连同它的注释一起删掉（留着就是一段描述不存在现象的死规则）。
+   * 回归判据仍在：`verify/verify_bug451_ctxbar_no_overlap.cjs`。
    */
   const gridCls = cn(
     'grid min-w-0 flex-1 items-center gap-3',
     view === 'tg'
       ? 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-[1100px]:grid-cols-[auto_minmax(0,1fr)_auto]'
-      : view === 'files'
-        ? 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-[1300px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'
-        : 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]',
+      : 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]',
   )
 
   return (
@@ -330,10 +319,23 @@ export const ContextBar = memo(function ContextBar({
             onClearCompleted={onClearCompleted}
           />
         ) : kind === 'files' ? (
-          /* 媒体库：导入目录（主）+ 导出 + 标签管理。 */
-          <ContextBarFilesActions />
+          /*
+           * 文件域右槽 = **空**（用户 2026-11-10 第 1 条「我说的是完全清理，任何涉及
+           * 其他模块的都要清理」）。
+           *
+           * 上一版这里还挂着「导入目录」——理由是"文件域总得有个入口"。但导入的
+           * 实现是 `/api/media/scan` + `POST /api/media/items`（媒体库接口模块），
+           * 产物是**库内条目**：受体属于媒体库，放在文件域就是越权（BUG-842 原文
+           * 「文件管理应只调 files 接口」）。文件域自己的动作是"目录"层面的浏览/定位，
+           * 不是"把内容纳管进库"。
+           *
+           * 所以本域不呈现任何顶栏动作 —— 不拿一个别的域的动作来填空。
+           * （`page-structure-standard.md` §2 约束的是"有动作时每屏 ≤1 个主操作"，
+           *  不是"每个域都必须造一个"。）
+           */
+          null
         ) : kind === 'series' ? (
-          /* 剧集域：只有「新建剧集」（受体 = 被管理的视频本身）。 */
+          /* 媒体库：导入目录（主）+ 新建剧集 + 导出 + 标签管理 + 重复内容清理。 */
           <ContextBarSeriesActions />
         ) : view === 'tg' ? (
           /* BUG-708：监控入口在 TG 域**自己的**右上角（定案 BUG-507）。

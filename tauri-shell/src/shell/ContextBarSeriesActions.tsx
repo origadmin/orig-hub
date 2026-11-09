@@ -11,16 +11,18 @@ import { useTranslation } from '../i18n'
  *
  * | 动作 | 受体 | 为什么在这一域 |
  * | --- | --- | --- |
- * | 新建剧集（主） | 被管理的视频（剧集）本身 | 用户 2026-11-02：「新建属于管理的视频」 |
+ * | 导入目录（主） | 磁盘上的一个目录 | 导入的实现是 `/api/media/scan` + `POST /api/media/items`，产物是**库内条目** ⇒ 受体在库 |
+ * | 新建剧集 | 被管理的视频（剧集）本身 | 用户 2026-11-02：「新建属于管理的视频」 |
  * | 导出 | 库内条目与剧集集合 | 导出的是「库里的东西」，库的家就在这一域 |
  * | 标签管理 | 库内条目的标签 | 标签挂在条目上，条目属于库 |
  * | 重复内容清理 | 库内同 hash 的冗余条目 | 冗余是**全库**属性（同一份内容会同时出现在频道剧与收藏剧里），不属于任何一部剧 |
  *
- * **后三颗原先摆在文件域**（BUG-859 之前）。理由曾是「文件域是唯一能看见条目的域」
+ * **这几颗原先都摆在文件域**（BUG-859 之前）。理由是「文件域是唯一能看见条目的域」
  * —— 那是 M0 薄包裹（文件域的内容区就是媒体库面板）的**症状**，不是归属依据：
  * 用「谁看得见」反推「谁拥有」，越权就被结构固化了。用户 2026-11-10 裁定
- * 「文件管理不应该有任何其他模块信息，但是实际大量包含媒体库，严重错误」，
- * 据此按**受体归谁就摆在谁的域**重新归位（BUG-681 C1 的原则，落到正确域）。
+ * 「文件管理不应该有任何其他模块信息」+「导入是错误，我说的是完全清理」，
+ * 据此按**受体归谁就摆在谁的域**重新归位（BUG-681 C1 的原则，落到正确域），
+ * 文件域顶栏此后为空 —— 不拿别的域的动作来填空。
  *
  * 目录相关的动作**不得出现在设置里**，也不得在这里 —— 库根是派生值
  * （`context-actions.md` §3）。
@@ -35,8 +37,20 @@ export const ContextBarSeriesActions = memo(function ContextBarSeriesActions() {
 
   return (
     <>
-      <Button size="sm" onClick={filesActions.createSeries} data-testid="media-new-series">
+      {/* 主操作 = 导入目录（本域唯一的写入口）。
+          为什么在媒体库而不在文件域：导入的实现是 `/api/media/scan` +
+          `POST /api/media/items`，产物是**库内条目** —— 受体属于媒体库。
+          文件域 2026-11-10 已清空（用户「完全清理，任何涉及其他模块的都要清理」）。 */}
+      <Button size="sm" onClick={filesActions.import} data-testid="page-primary-action">
         <Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+        {t('media.importDir')}
+      </Button>
+      <Button
+        size="sm"
+        variant={TONE_VARIANT.subtle}
+        onClick={filesActions.createSeries}
+        data-testid="media-new-series"
+      >
         {t('media.newSeries')}
       </Button>
       <Button

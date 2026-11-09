@@ -732,11 +732,11 @@
 | 外壳 | `ingest-popover-open-download` | shell/IngestPopover.tsx:164 | 待验 |  |
 | 外壳 | `ingest-popover-overlay` | shell/IngestPopover.tsx:47 | 待验 |  |
 | 外壳 | `ingest-popover-unavailable` | shell/IngestPopover.tsx:82 | 待验 |  |
-| 外壳 | `media-dedupe` | shell/ContextBarFilesActions.tsx:66 | 待验 |  |
-| 外壳 | `media-export-preview` | shell/ContextBarFilesActions.tsx:48 | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
+| 外壳 | `media-dedupe` | shell/ContextBarSeriesActions.tsx | 待验 |  |
+| 外壳 | `media-export-preview` | shell/ContextBarSeriesActions.tsx | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
 | 外壳 | `media-new-series` | shell/ContextBarSeriesActions.tsx:29 | 待验 |  |
 | 外壳 | `media-search-input` | shell/FilesGlobalSearch.tsx:69 | 待验 |  |
-| 外壳 | `media-tag-manage` | shell/ContextBarFilesActions.tsx:56 | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
+| 外壳 | `media-tag-manage` | shell/ContextBarSeriesActions.tsx | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
 | 外壳 | `nav-child-*` | shell/Sidebar.tsx:297 | 待验 |  |
 | 外壳 | `nav-child-cat-video` | shell/Sidebar.tsx:281 | 待验 |  |
 | 外壳 | `nav-child-dl-*` | shell/Sidebar.tsx:356 | 待验 |  |
@@ -749,7 +749,7 @@
 | 外壳 | `nav-share` | shell/Sidebar.tsx:442 | 待验 |  |
 | 外壳 | `nav-tg` | shell/Sidebar.tsx:419 | 待验 |  |
 | 外壳 | `nav-transcode` | shell/Sidebar.tsx:429 | 待验 |  |
-| 外壳 | `page-primary-action` | shell/ContextBarFilesActions.tsx:40 | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
+| 外壳 | `page-primary-action` | shell/ContextBarSeriesActions.tsx | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
 | 外壳 | `page-secondary-info` | shell/LibraryReadout.tsx:37 | 待验 |  |
 | 外壳 | `page-title` | shell/ContextBar.tsx:204 | 待验 |  |
 | 外壳 | `series-back` | shell/ContextBar.tsx:194 | 待验 |  |
