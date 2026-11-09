@@ -1862,6 +1862,9 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
         if let Some(ui) = e.manifest.ui.as_deref() {
             entry["ui"] = serde_json::json!(ui);
         }
+        // BUG-855：`hasService` = 该插件声明了数据服务地址。界面据此区分
+        // 「插件没提供数据服务」（501，插件的事）与「提供了但连不上」（502，运行时的事）。
+        entry["hasService"] = serde_json::json!(e.manifest.service.is_some());
         out.push(entry);
     }
     out
@@ -2421,6 +2424,144 @@ async fn get_plugin_ui(
     })))
 }
 
+/// 插件代理的请求体上限（BUG-855）。
+///
+/// 插件页的数据请求只该传筛选条件 / 表单字段，不该传文件字节；给个明确上限
+/// 比「静默收下 200MB 再转发」安全，超限直接 413 带原因。
+const PLUGIN_PROXY_MAX_BODY: usize = 8 * 1024 * 1024;
+
+/// 插件代理共用的 HTTP 客户端（超时逐请求设置，客户端本身复用连接池）。
+fn plugin_proxy_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            // 不跟随重定向：插件声明的服务就在本机，跳转只会把请求带出回环。
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+/// ANY `/api/plugin/:id/*rest` — 把插件页声明的数据请求**转发给插件自带服务**（BUG-855）。
+///
+/// 这是设计契约里那条一直被悬空的路由：§3.3 规定 `dataSource.path` / `actions[].path`
+/// 只能落在 `/api/plugin/<id>/`，但 daemon 侧此前一条都没实现，于是插件页能渲染、
+/// 数据永远 404。转发目标由插件 `plugin.toml` 的 `[service] base_url` 声明
+/// （只允许回环，见 [`crate::plugins::validate_service_base_url`]）。
+///
+/// 失败一律**直出原因**，绝不伪装成空数据：
+/// - 注册表读不出来 ⇒ 500（不是在说「没这插件」）
+/// - 未注册 ⇒ 404；已停用 ⇒ 409
+/// - 没声明 `[service]` ⇒ 501（宿主答不了这条路径，原因是插件没提供数据服务）
+/// - 连不上 / 超时 ⇒ 502 / 504，带目标地址与系统错误
+async fn any_plugin_data(
+    axum::extract::Path((id, rest)): axum::extract::Path<(String, String)>,
+    req: axum::extract::Request,
+) -> Result<Response, (StatusCode, String)> {
+    let root = crate::state::tg_data_dir().join("plugins");
+    let reg = crate::plugins::PluginRegistry::open(&root);
+    if let Some(err) = reg.load_error() {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string()));
+    }
+    let entry = reg
+        .find(&id)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("plugin not registered: {id}")))?;
+    if !entry.enabled {
+        return Err((StatusCode::CONFLICT, format!("plugin is disabled: {id}")));
+    }
+    let svc = entry.manifest.service.as_ref().ok_or_else(|| {
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            format!(
+                "plugin declares no data service: {id} \
+                 (plugin.toml has no [service] base_url) — the host cannot answer `{rest}`"
+            ),
+        )
+    })?;
+    let base = crate::plugins::validate_service_base_url(&svc.base_url).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("invalid plugin service config ({id}): {e}"),
+        )
+    })?;
+    let timeout = Duration::from_millis(svc.timeout_ms.clamp(1, 120_000));
+
+    let method = match reqwest::Method::from_bytes(req.method().as_str().as_bytes()) {
+        Ok(m) => m,
+        Err(_) => {
+            return Err((
+                StatusCode::METHOD_NOT_ALLOWED,
+                format!("unsupported method for plugin proxy: {}", req.method()),
+            ))
+        }
+    };
+    let mut target = format!("{}/{}", base, rest.trim_start_matches('/'));
+    if let Some(q) = req.uri().query() {
+        target.push('?');
+        target.push_str(q);
+    }
+    let ctype = req
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let body = axum::body::to_bytes(req.into_body(), PLUGIN_PROXY_MAX_BODY)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("plugin proxy body exceeds {PLUGIN_PROXY_MAX_BODY} bytes: {e}"),
+            )
+        })?;
+
+    let mut rb = plugin_proxy_client().request(method, &target).timeout(timeout);
+    if let Some(ct) = ctype {
+        rb = rb.header(reqwest::header::CONTENT_TYPE, ct);
+    }
+    if !body.is_empty() {
+        rb = rb.body(body.to_vec());
+    }
+    // 超时与连不上分开报：前者是插件太慢（504），后者是插件没起（502）。
+    let resp = rb.send().await.map_err(|e| {
+        if e.is_timeout() {
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                format!(
+                    "plugin service timed out after {}ms at {base}: {e}",
+                    timeout.as_millis()
+                ),
+            )
+        } else {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("plugin service unreachable at {base}: {e}"),
+            )
+        }
+    })?;
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let resp_ctype = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let bytes = resp.bytes().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("read plugin service response from {base}: {e}"),
+        )
+    })?;
+    let mut out = Response::builder().status(status);
+    if let Some(ct) = resp_ctype {
+        out = out.header(axum::http::header::CONTENT_TYPE, ct);
+    }
+    out.body(axum::body::Body::from(bytes)).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("build plugin proxy response: {e}"),
+        )
+    })
+}
+
 /// DELETE /api/plugins/:id — 卸载一个已装插件（目录 + 注册表双清）。
 async fn delete_plugin(
     State(st): State<Arc<AppState>>,
@@ -2867,6 +3008,11 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/plugins/:id/enabled", axum::routing::put(put_plugin_enabled))
         // BUG-848 §3.3：插件声明式页面模板（宿主 TemplateRenderer 消费）。
         .route("/api/plugins/:id/ui", axum::routing::get(get_plugin_ui))
+        // BUG-855：插件页的数据请求转发到插件自带服务（目标由 plugin.toml [service] 声明）。
+        .route(
+            "/api/plugin/:id/*rest",
+            axum::routing::any(any_plugin_data),
+        )
         .route("/api/plugins/:id/restart", axum::routing::post(post_plugin_restart))
         // BUG-808：本地 `.ohplug` 安装/卸载（只接受本地包路径，远程默认禁）。
         .route("/api/plugins/install", axum::routing::post(post_plugin_install))

@@ -36,6 +36,85 @@ pub struct PluginManifest {
     /// 设置 UI 描述符路径。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<String>,
+    /// 插件自带 HTTP 服务的寻址声明（BUG-855）。
+    ///
+    /// `None` = 该插件不提供数据服务（`library` / `binary` 型就是常态）：
+    /// 声明式页面的 `dataSource` 必须由**宿主侧**数据回答，或干脆不声明数据源。
+    /// 缺了它就判定「没实现代理」是错的 —— 缺的是「转发到哪」这条契约，本字段补的就是它。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<PluginService>,
+}
+
+/// 插件自带 HTTP 服务的寻址声明（BUG-855）。
+///
+/// 契约只有两条，多一条都不加：
+/// - **只允许本机回环**：daemon 是用户态进程，代理到外网等于把 SSRF 面开在
+///   一个只该做本地编排的端口上（与 BUG-801 裁定③「远程 URL 默认禁」同族）。
+/// - **超时必须显式**：插件卡死不能拖死 daemon 的请求线程池。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginService {
+    /// 形如 `http://127.0.0.1:19801`（不带路径、不带查询）。
+    pub base_url: String,
+    #[serde(default = "default_service_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_service_timeout_ms() -> u64 {
+    5_000
+}
+
+/// 校验 `[service] base_url`：必须是无路径的 http 回环地址（BUG-855）。
+///
+/// 返回 `Err(原因)` 而不是布尔：原因要能直达用户（安装时 422、代理时 500），
+/// 「不合规」三个字对排查毫无价值。
+pub fn validate_service_base_url(raw: &str) -> Result<String, String> {
+    // 尾斜杠先裁：`http://127.0.0.1:19801/` 与不带斜杠是同一个地址，
+    // 否则「拼路径时多一个 //」会在插件侧变成 404，而原因看不出来。
+    let s = raw.trim().trim_end_matches('/');
+    if s.is_empty() {
+        return Err("service.base_url is empty".to_string());
+    }
+    let rest = match s.strip_prefix("http://") {
+        Some(r) => r,
+        None => {
+            return Err(format!(
+                "service.base_url must be plain http on loopback (got `{s}`): \
+                 https/other schemes are not proxied"
+            ))
+        }
+    };
+    // 只允许 host[:port]，不允许路径 / 查询 / 片段 / userinfo。
+    if rest.contains('/') || rest.contains('?') || rest.contains('#') {
+        return Err(format!(
+            "service.base_url must not carry path/query/fragment (got `{s}`)"
+        ));
+    }
+    if rest.contains('@') {
+        return Err(format!(
+            "service.base_url must not carry userinfo (got `{s}`)"
+        ));
+    }
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+    if host != "127.0.0.1" && host != "localhost" && host != "[::1]" {
+        return Err(format!(
+            "service.base_url must target loopback (127.0.0.1 / localhost / [::1]), \
+             got `{host}` — the daemon does not proxy to non-local hosts"
+        ));
+    }
+    if let Some(p) = port {
+        match p.parse::<u16>() {
+            Ok(0) | Err(_) => {
+                return Err(format!(
+                    "service.base_url port must be 1-65535 (got `{p}`)"
+                ))
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(s.to_string())
 }
 
 fn default_kind() -> String {
@@ -183,6 +262,21 @@ impl PluginRegistry {
         let id = manifest.id.clone();
         if id.is_empty() {
             return Err(InstallError::new(422, "plugin.toml missing id"));
+        }
+        // BUG-855：寻址声明在**装包时**就校验，不留到第一次请求才发现。
+        // 安装是唯一的人工决策点，此处 422 带原因 = 用户当场能改包。
+        if let Some(svc) = manifest.service.as_ref() {
+            validate_service_base_url(&svc.base_url)
+                .map_err(|e| InstallError::new(422, e))?;
+            if svc.timeout_ms == 0 || svc.timeout_ms > 120_000 {
+                return Err(InstallError::new(
+                    422,
+                    format!(
+                        "service.timeout_ms must be 1-120000 (got {})",
+                        svc.timeout_ms
+                    ),
+                ));
+            }
         }
         let dest = self.root.join(&id);
         if dest.exists() {
@@ -466,15 +560,21 @@ mod tests {
 
     /// 造一个合法的 `.ohplug` 包（zip 内含 `plugin.toml` + 一个 bin 文件）。
     fn make_pkg(dir: &Path, id: &str) -> PathBuf {
+        make_pkg_with(
+            dir,
+            id,
+            &format!("id = \"{id}\"\nlabel = \"Test {id}\"\nversion = \"1.0\"\nkind = \"library\"\n"),
+        )
+    }
+
+    /// 同上，但 `plugin.toml` 内容由调用方给（BUG-855 校验用）。
+    fn make_pkg_with(dir: &Path, id: &str, manifest: &str) -> PathBuf {
         let pkg = dir.join(format!("{id}.ohplug"));
         let f = fs::File::create(&pkg).unwrap();
         let mut zip = zip::ZipWriter::new(f);
         let opts = FileOptions::default();
         zip.start_file("plugin.toml", opts).unwrap();
-        zip.write_all(
-            format!("id = \"{id}\"\nlabel = \"Test {id}\"\nversion = \"1.0\"\nkind = \"library\"\n").as_bytes(),
-        )
-        .unwrap();
+        zip.write_all(manifest.as_bytes()).unwrap();
         zip.start_file("bin/run", opts).unwrap();
         zip.write_all(b"x").unwrap();
         zip.finish().unwrap();
@@ -728,6 +828,77 @@ label = \"X\"
         let pkg = make_pkg(&tmp, "heal");
         reg.install(&pkg, None).expect("重写注册表应成功并覆盖坏文件");
         assert!(reg.load_error().is_none(), "写成功后错误态必须清空");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// BUG-855：`[service] base_url` 只接受无路径的 http 回环地址。
+    ///
+    /// 这条契约是代理能存在的前提：daemon 是本地编排进程，代理到外网等于在
+    /// 一个只该做本地服务的端口上开了 SSRF 面（与 BUG-801 裁定③同族）。
+    #[test]
+    fn service_base_url_accepts_loopback_only_bug855() {
+        for ok in [
+            "http://127.0.0.1:19801",
+            "http://localhost:19801",
+            "http://127.0.0.1:19801/", // 尾斜杠会被裁掉
+            "http://[::1]:19801",
+            "http://127.0.0.1", // 省略端口 = 80，合法
+        ] {
+            assert!(
+                validate_service_base_url(ok).is_ok(),
+                "应接受回环地址：{ok} ⇒ {:?}",
+                validate_service_base_url(ok)
+            );
+        }
+        assert_eq!(
+            validate_service_base_url("http://127.0.0.1:19801/").unwrap(),
+            "http://127.0.0.1:19801"
+        );
+
+        // 每一条都必须给出「为什么不行」，不能只说 no。
+        for (bad, want) in [
+            ("https://127.0.0.1:19801", "plain http"),
+            ("http://192.168.1.10:19801", "loopback"),
+            ("http://example.com", "loopback"),
+            ("http://127.0.0.1:19801/api", "path/query/fragment"),
+            ("http://127.0.0.1:19801?x=1", "path/query/fragment"),
+            ("http://user:pw@127.0.0.1:19801", "userinfo"),
+            ("http://127.0.0.1:0", "1-65535"),
+            ("http://127.0.0.1:70000", "1-65535"),
+            ("", "empty"),
+        ] {
+            let err = validate_service_base_url(bad).expect_err(&format!("必须拒收：{bad}"));
+            assert!(err.contains(want), "`{bad}` 的原因应含 `{want}`，实得 `{err}`");
+        }
+    }
+
+    /// BUG-855：装包时就把非回环 / 越界超时挡在门外（422 带原因）。
+    #[test]
+    fn install_rejects_foreign_service_endpoint_bug855() {
+        let tmp = std::env::temp_dir().join(format!("ohplug_svc_{}", now_secs()));
+        fs::create_dir_all(&tmp).unwrap();
+        let root = tmp.join("plugins");
+        fs::create_dir_all(&root).unwrap();
+        let pkg = make_pkg(&tmp, "svc");
+        let mut reg = PluginRegistry::open(&root);
+        // 先正常装一次，拿到可用的夹具形态
+        reg.install(&pkg, None).expect("基线安装应成功");
+
+        // 直接改注册表里的 service 再走一次安装不成立（install 读的是包内清单），
+        // 所以这里改包内 plugin.toml 后重打包验证「装包即拦」。
+        let bad_pkg = make_pkg_with(
+            &tmp,
+            "svcbad",
+            "id = \"svcbad\"
+label = \"SvcBad\"
+kind = \"service\"
+[service]
+base_url = \"http://10.0.0.5:19801\"
+",
+        );
+        let err = reg.install(&bad_pkg, None).expect_err("非回环必须拒收");
+        assert_eq!(err.code, 422, "{err:?}");
+        assert!(err.message.contains("loopback"), "{}", err.message);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

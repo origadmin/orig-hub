@@ -881,6 +881,6 @@
 | BUG-852 | 选中未入传输队的入库任务无法取消——daemon `actions_for` 对 cache `queued`/`running` 错误返回空动作，与引擎 `CANCELLABLE_STATES` 真源冲突；已对齐暴露 Cancel，并修正把错误行为锁成不变量的测试断言 | fixed | engine+shell |
 | BUG-853 | 归零全量单测挂死：`urgent_item_jumps_the_queue_when_a_slot_frees` 硬编码占 3 槽与 BUG-780 容量钳 2 冲突（第三个 blocker 永不获准），且挂死进程锁 exe 致后续编译 LNK1104；测试改按 bake_capacity() 实际容量铺满 | fixed | engine |
 | BUG-854 | 剧集整理默认模板 `{ext}` 缺分隔点——真栈落盘成 `S01E01mp4`（无扩展名）、预设 label 与产物不符；引擎两处默认值 + 三条预设 + 向导 i18n 预填值补 `.` 并加渲染断言 | fixed | engine+shell |
-| BUG-855 | `/api/plugin/:id/*` 数据代理未实现——声明式插件页四布局可渲染但 dataSource 恒 404，daemon 侧该前缀路由数为 0；缺的是「插件服务寻址契约」（plugin.toml 无 port 字段），先定契约再实现代理 | open | engine |
+| BUG-855 | `/api/plugin/:id/*` 数据代理未实现——声明式插件页四布局可渲染但 dataSource 恒 404，daemon 侧该前缀路由数为 0；缺的是「插件服务寻址契约」（plugin.toml 无 port 字段），先定契约再实现代理 | fixed | engine |
 | BUG-856 | 插件注册表 `plugins.toml` 解析失败被 `unwrap_or_default()` 吞成空表，界面把「读不出来」呈现成「插件不存在」；需区分缺失/解析失败/读取失败三态并直出原因 | fixed | engine |
 | BUG-857 | `check_ui_entries.py` 存量 109 个未登记 testid ⇒ 门禁长期红形同失效（BUG-604 同型防护失效）；本次只压平自身 delta，存量待一次性清零 | fixed | shell |

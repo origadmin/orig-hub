@@ -214,3 +214,4 @@
 | BUG-851 | DESIGN | 剧集合集专有格式多短视频单文件播放 | NONE | feature；格式/设计规格定稿，产出规格非缺陷 |
 | BUG-856 | IMPLEMENTED | 实修落地 | download-engine/crates/orig-daemon/src/plugins.rs:1 | 实修：注册表三态化 + registryError 下发 + ui 端点失败态 500 + 设置页直出原因；反向证伪用修复前行为复刻服务实测 S1/S2 判红（3/5） [实修] |
 | BUG-857 | IMPLEMENTED | 实修落地 | docs/standards/ui-entries.md:1 | 实修：109 条存量入口一次性补登记受体/层/判据，基线不再扩张；把「门禁会红」写成断言（删一行必 FAIL） [实修] |
+| BUG-855 | IMPLEMENTED | 实修落地 | download-engine/crates/orig-daemon/src/routes.rs:1 | 实修：补定插件服务寻址契约 [service] base_url（只允许回环，装包即校验）+ ANY /api/plugin/:id/*rest 代理，失败 404/409/500/501/502/504 各自带原因 [实修] |

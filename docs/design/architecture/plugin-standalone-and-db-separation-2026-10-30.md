@@ -129,6 +129,23 @@ superseded-by: —
 - 组件白名单固定（title/badge/progress/callout/table/form/markdown/code/list/link/button），**不接受可执行 JS**；
 - 超出白名单的展示需求 → 走 `markdown`/`code` 兜底，或后续另批 iframe 降级（非本期）。
 
+**寻址契约（BUG-855 补定，2026-11-09）**：上面那条「daemon 代理」原先没写**转发到哪**，
+于是路由一直是空的（插件页能渲染、数据恒 404）。现定为：
+
+```toml
+# plugins/<id>/plugin.toml
+[service]
+base_url = "http://127.0.0.1:19801"   # 只允许回环；不带路径/查询/userinfo
+timeout_ms = 5000                      # 1..120000，默认 5000
+```
+
+- 无 `[service]` = 该插件**不提供数据服务**（`library` / `binary` 型常态）：
+  其声明式页面不得声明 `dataSource`，或由宿主侧数据回答；请求该前缀回 **501 + 原因**。
+- daemon 侧 `ANY /api/plugin/:id/*rest` 透传方法/查询/请求体/content-type；
+  失败一律直出原因：未注册 404 / 停用 409 / 非回环 500 / 连不上 502 / 超时 504。
+- **只允许回环**是硬约束（与 §「远程 URL 默认禁」同族）：daemon 是本地编排进程，
+  代理到外网等于在这个端口上开 SSRF 面；装包时即校验（422 带原因），手改 toml 也拦得住。
+
 ### 3.4 动态导航（前端唯一改动，一次性）
 
 - `nav/index.ts` 的 `ViewId` 放宽为 `string`，内置域保留常量，插件域用 `plugin:<id>`；
