@@ -715,6 +715,7 @@
   "media.imagePickerCancel": "Cancel",
   "media.imagePickerConfirm": "Attach",
   "media.importDir": "Import folder",
+  "media.moreActions": "More",
   "media.item.cacheClear": "Clear cached file",
   "media.item.cacheConfirm": "Clear the cached file? The record is kept and can be cached again.",
   "media.item.cacheKeep": "Keep it",

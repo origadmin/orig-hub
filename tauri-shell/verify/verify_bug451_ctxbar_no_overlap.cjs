@@ -1,12 +1,14 @@
 'use strict'
 /**
- * 验收脚本：BUG-451 文件域上下文栏「搜索框 × 库级动作组」重叠修复。
+ * 验收脚本：上下文栏「搜索框 × 媒体库动作组」重叠回归（原 BUG-451，2026-11-10 起
+ * 动作组已迁到 series/媒体库域，文件域右槽为空 ⇒ 重叠点随之迁到媒体库视图）。
  *
- * 判据（用户诉求：不重叠）：在多个视口宽度下进入 files 视图（cat-all，挂搜索框），
- * 量搜索框右边界 vs 右槽首个按钮左边界：
+ * 判据（用户诉求：不重叠）：在多个视口宽度下进入媒体库视图（series/lib-series，挂
+ * `files-global-search` 搜索框），量搜索框右边界 vs 右槽首个按钮左边界：
  *   - overlap = search.right - firstButton.left 必须 ≤ 0（不相交）；
  *   - spillRight = lastButton.right - bar.right 必须 ≤ 0（按钮不被挤出栏外）。
- * 任一宽度不达标 ⇒ 退出码 1（反向证伪靠「修前 vs 修后」同一脚本对比）。
+ * 右槽常驻仅 2 个元素（导入目录 + 更多），低频动作收进「更多」下拉，故窄窗下也不再
+ * 挤压搜索框。任一宽度不达标 ⇒ 退出码 1（反向证伪靠「修前 vs 修后」同一脚本对比）。
  *
  * 运行：dev 栈（5180）在线时 `node verify_bug451_ctxbar_no_overlap.cjs`。
  */
@@ -22,7 +24,8 @@ const MEASURE = () => {
   if (!bar) return { absent: true }
   const search = document.querySelector('[data-testid="files-global-search"]')
   const first = document.querySelector('[data-testid="page-primary-action"]')
-  const last = document.querySelector('[data-testid="media-tag-manage"]')
+  // 低频动作已收进「更多」下拉，右槽可见最右元素＝「更多」触发器（media-more-actions）。
+  const last = document.querySelector('[data-testid="media-more-actions"]')
   const r = (el) => (el ? (() => { const b = el.getBoundingClientRect(); return { x: Math.round(b.x), right: Math.round(b.right), w: Math.round(b.width) } })() : null)
   const barR = r(bar)
   const s = r(search)
@@ -45,7 +48,7 @@ async function main() {
       await page.setViewport({ width, height: 900 })
       await page.goto(APP, { waitUntil: 'domcontentloaded' })
       await sleep(1000)
-      await page.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
+      await page.evaluate(() => document.querySelector('[data-testid="nav-series"]')?.click())
       await page
         .waitForFunction(() => Boolean(document.querySelector('[data-testid="files-global-search"]')), {
           timeout: 20000,
