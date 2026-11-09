@@ -170,3 +170,171 @@
 | `plugin-loading` | 数据拉取中的占位 | 插件域页面 · 主内容 | 只在「尚无数据且正在拉」时出现；已有数据时静默刷新（不闪白） |
 | `plugins-registry-error` | 插件注册表**读取/解析失败**原因 | 设置 · 插件分区（BUG-856） | 与「已装插件为空」严格分开：注册表坏了必须直出 `parse plugin registry <path>: …`，不得呈现成「没有插件」（取不到 ≠ 没有） |
 | `page-template-header` | 页面壳四件套容器（title/secondary/filter/primary） | 全站页面壳 · 顶部 | BUG-848：内置域由 `ContextBar` 提供、插件域由 `PageTemplate` 提供，同屏 `page-title` 只允许 1 个 |
+
+## 存量补登记（BUG-857，一次性清零）
+
+> 下列入口是基线快照（2026-10-23）之后陆续合入、但当时未登记的。此处按
+> `check_ui_entries.py` 的未登记清单一次性补齐；补齐之后基线不再扩张，
+> **新增入口必须在当次提交里登记**，否则门禁红。
+> 标注「非入口」的是只读观测点 —— 门禁按 `data-testid` 取全集，
+> 而「这个节点为什么该存在」与「这个动作该挂在哪」是同一个判断的两面。
+
+### 转码页（domains/plugins/TranscodePanel.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `transcode-subtitle` | 页面说明（非入口） | 转码页 · 标题下方 | 只陈述本页做什么；唯一标题在 ContextBar，此处出现第二个大标题即层级错误 |
+| `transcode-remediation` | ffmpeg 未就绪的处置块（容器） | 转码页 · 顶部阻断区 | 只在「未就绪且非检测中」渲染；就绪态不得存在（存在即噪音，DOM 不存在才是验牙锚点） |
+| `transcode-open-settings` | ffmpeg 配置本体（在设置页） | 转码页 · 处置块 · 动作 | 跳转到设置页 ffmpeg 卡，不在本页复制第二份配置表单 |
+| `transcode-recheck` | 工具探测结果（只读重测） | 转码页 · 处置块 · 动作 | 只重跑探测，不改配置、不入队；检测中禁用 |
+| `transcode-remediation-reason` | 未就绪的真实原因（非入口） | 转码页 · 处置块 · 文本 | 优先直出 toolsError / readyReason，取不到才降级通用提示；不得泛化成「未知错误」 |
+| `transcode-main` | 转换任务流（容器） | 转码页 · 主栏 | 核心是任务不是设置：主栏全宽，参数区折叠在下方 |
+| `transcode-concurrency` | 并发档位（读数） | 转码页 · 任务栏头 | auto=探测推测、覆写=全局限量，带 data-mode 供断言；改档在设置页，本节点不承载点击 |
+| `transcode-clear-finished` | 已完成/失败的任务记录（一批） | 转码页 · 任务栏头 · 动作 | 只清列表记录，不删任何产物字节；无已完成任务时不渲染 |
+| `transcode-pick-source` | 待转码的源（一批） | 转码页 · 任务栏头 · 主操作 | 打开源选择弹窗；ffmpeg 未就绪时禁用（阻断入队而不是入队后失败） |
+| `transcode-error` | 本次动作的失败原因（非入口） | 转码页 · 任务栏内 | 只报动作级错误（入队/清理）；任务自身失败在行内，两者不得混用同一节点 |
+| `transcode-queue` | 转码任务队列（容器/清单） | 转码页 · 主栏 · 清单 | 空队列渲染 transcode-queue-empty，不伪造行 |
+| `transcode-queue-empty` | 空队列（非入口） | 转码页 · 清单 · 空态 | 只说明还没有任务，不放「立刻开始」类动作（动作统一在栏头） |
+| `transcode-presets` | 转码预设（一组单选） | 转码页 · 参数区 | 点选即换参数模板，不立即入队；只有 custom 才展开高级项 |
+| `transcode-advanced` | 参数区展开态（浏览） | 转码页 · 参数区 | 只切展开态并同步 aria-expanded，不提交任何参数 |
+| `transcode-command` | 当前参数展开出的 ffmpeg 命令（非入口） | 转码页 · 参数区 · 只读 | 同一组值的展开，不是第二份参数源；出现与预设不一致的命令即缺陷 |
+| `transcode-ffmpeg-version` | ffmpeg 版本（读数） | 转码页 · 参数区 · 灰字 | 仅就绪时渲染；版本真源在设置页 ffmpeg 卡，这里不承载配置 |
+| `transcode-ffmpeg-path` | ffmpeg 落盘路径（读数） | 转码页 · 参数区 · 灰字 | 仅就绪时渲染，完整路径进 title；不提供任何修改入口 |
+| `transcode-source-search` | 源候选的过滤条件（浏览） | 源选择弹窗 · 筛选条 | 只过滤候选集合，不改选择集 |
+| `transcode-source-select-all` | 当前过滤结果（一批） | 源选择弹窗 · 筛选条 · 动作 | 只选可见项，不选被过滤掉的；无可选项时禁用 |
+| `transcode-source-confirm` | 选中的源（提交入队） | 源选择弹窗 · 底部 · 主动作 | 入队动作的唯一出口；未选中或正在入队时禁用 |
+
+### 剧集详情（components/media/SeriesDetail.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `playback-window-refusal` | 预烤被拒的原因（非入口） | 剧集详情 · 播放区顶 | 预算闸/工具缺失时必须直出原因，绝不伪装成「正在生成缓存」 |
+| `series-detail-layout` | 详情两栏布局（容器） | 剧集详情 · 主区 | minmax(0,1fr) 必留，缺则宽屏下右栏撑破容器 |
+| `series-fav-toggle` | 这部剧的收藏标记 | 详情 · 标题行右端 | 标记而非内容字节：data-fav 同步，点击不改任何文件与播放状态 |
+| `series-cover-frame` | 剧集主图（展示） | 详情 · 封面框 | 只展示；加载失败必须由 series-cover-fallback 直出原因，不得静默留白 |
+| `series-cover-fallback` | 主图缺失/加载失败的原因（非入口） | 详情 · 封面框 · 空态 | data-reason 区分「没有」与「取不到」，两者不得同文案 |
+| `series-pack-collection` | 整部剧的成员（一批字节） | 详情 · 工具栏 · 动作 | 打包集合固定为整部，不受行选中影响；只生成 .ohc，不动原文件 |
+| `series-organize-open` | 整部剧的落盘结构 | 详情 · 工具栏 · 动作 | 只打开整理向导（先预览后应用），按钮本身不落盘 |
+| `series-move-selected` | 选中的集（位置槽） | 详情 · 选集器 · 批量动作 | 只改 media_episode 位置，不改标题与文件；未选时不渲染 |
+| `series-pack-selected` | 选中的集（一批字节） | 详情 · 选集器 · 批量动作 | 打包集合 = 选中集；与「打包整部」共用弹窗但集合不同 |
+| `series-transcode-notice` | 入队回执（非入口） | 详情 · 右下浮层 | 仅成功时的瞬时回执；失败走 onError，不得复用本节点 |
+| `episode-row-transcode` | 这一集的源字节 | 选集行 · 行内动作 | 直接入转码队列，不改变集选中态；动作属于行而非页面 |
+| `episode-extra-bucket` | 附带内容（PV/花絮）分组（容器） | 选集器 · 分桶 | 桶内成员不占正片集号；空桶不渲染 |
+| `episode-extra-row` | 单个附带内容条目 | 选集器 · 附带桶 · 行 | 带 data-content-type 与 data-episode-id；点开该条内容，不参与正片集号计算 |
+| `episode-poster-clear` | 这一集的挂图 | 选集行 · 封面角标 | 只清挂图引用，不删原图文件；无挂图时不渲染 |
+| `episode-source-browse` | 这一集的备用源（浏览/播放） | 源列表 · 行内 | 多源时先弹选择、单源直接播放；不改主源指针 |
+| `episode-source-move` | 这个源的槽位归属 | 源列表 · 行内 | 只改 media_episode 位置，不复制字节 |
+| `episode-source-extract` | 这个源（独立成集） | 源列表 · 行内 | 为新集建条目并复用同一字节，不得二次下载 |
+| `episode-image-series-filter` | 挂图候选集合（浏览） | 挂图选择弹窗 · 筛选 | 只按系列/归属过滤候选，不改已选 |
+| `episode-source-browse-picker` | 这一集的备用源集合（弹窗） | 弹出确认层 | 只决定「播哪个源」，不改写 detail / sources |
+| `episode-source-browse-option` | 单个备用源 | 选择弹窗 · 行 | 带 data-item-id；选中即播该源，不写库 |
+| `series-normalize-renumber` | 集号重排计划（预览，非入口） | 整理预览 · 分节 | 带 data-count；只陈述将重排多少集，实际重排由 apply 执行 |
+| `series-normalize-renumber-row` | 单集的槽位变更（非入口） | 整理预览 · 行 | 只展示 from→to，不就地编辑 |
+| `series-move-dialog` | 选中的集（跨剧移动，弹窗） | 弹出确认层 | 点遮罩可关（移动中除外）；提交前不改任何槽位 |
+| `series-move-hint` | 移动规则说明（非入口） | 移动弹窗 | 只陈述规则（源剧留墓碑、自动路径不回编），不承载动作 |
+| `series-move-target-series` | 目标剧（单选） | 移动弹窗 · 选择 | 列表排除当前剧自身；移动中禁用 |
+| `series-move-target-season` | 目标季号 | 移动弹窗 · 输入 | 最小 1，非法输入回落到 1；与集号共同决定落点 |
+| `series-move-target-episode` | 目标起始集号 | 移动弹窗 · 输入 | 最小 1；落点越界由后端拒绝，前端不得静默钳制后照常提交 |
+| `series-move-count` | 本次移动条数（读数） | 移动弹窗 · 底部 | 必须与选中集数一致；为 0 时确认按钮禁用 |
+| `series-move-confirm` | 选中集的位置（提交） | 移动弹窗 · 主动作 | 移动的唯一出口；移动中或空选中禁用 |
+
+### 剧集整理向导（components/media/SeriesOrganizeWizard.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `series-organize-wizard` | 整部剧的落盘结构（向导容器） | 弹窗 | 先预览后应用，两步不可合并；关窗不改任何文件 |
+| `series-organize-video-template` | 视频落盘命名模板 | 向导 · 模板 | 只改命名不改内容；{ext} 前必须带点（BUG-854） |
+| `series-organize-image-template` | 图片落盘命名模板 | 向导 · 模板 | 同上，图片扩展名同样带点；缺分隔点即用户可见的坏文件名 |
+| `series-organize-metafile` | 元数据文件名 | 向导 · 模板 | 只决定根 metadata 文件名，不改元数据内容 |
+| `series-organize-target` | 整理目标目录 | 向导 · 落点 | 目标必须是下载根下子目录；越界由后端 403 拒绝，前端不得静默改写路径 |
+| `series-organize-summary` | 本次预览的动作汇总（非入口） | 向导 · 汇总 | link/copy/write/skip/missing/blocked 六态计数只能来自预览结果，不得本地估算 |
+| `series-organize-written` | 已落盘文件数（读数） | 向导 · 汇总 | 只在 apply 返回后出现，数字取自后端 summary.written |
+| `series-organize-preview` | 整部剧（生成计划） | 向导 · 底部 · 次动作 | 只产计划不落盘；不可预览时禁用 |
+| `series-organize-apply` | 预览确认过的文件（落盘） | 向导 · 底部 · 主动作 | 无预览或可动作数为 0 时禁用；重复执行必须幂等（skip 而非重写） |
+
+### 区间编辑（components/media/SkipSegmentEditor.tsx / EpisodeEditPanel.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `skip-segment-editor` | 这一集的播放区间（容器） | 选集编辑 · 区间区 | 零行是显式状态（整集不播），默认态恒为一行「0 → 片尾」 |
+| `episode-skip-track` | 区间时间轴（拖拽） | 区间编辑 · 时间轴 | 点空白把最近手柄移过去；带 data-duration，时长未知则不渲染（改走 episode-skip-no-duration） |
+| `episode-skip-track-duration` | 总时长读数（非入口） | 时间轴 · 刻度 | 与 data-duration 同源，格式化只做展示 |
+| `episode-skip-no-duration` | 时长未知的说明（非入口） | 时间轴 · 空态 | 无时长时替代时间轴出现，并说明可直接输入秒数或 mm:ss |
+| `episode-play-empty-warning` | 零区间（整集不播）警示（非入口） | 区间编辑 · 警示 | 只在零行时出现；把它当默认态即缺陷 |
+| `episode-skip-sources` | 这一集区间的数据来源（多源时） | 编辑面板 · 区间区 | 只在多源时出现；切换只换区间数据源，不改字节 |
+| `episode-skip-preview` | 当前区间行的语义预览（非入口） | 编辑面板 · 区间区 | 带 data-range-semantics=play；行非法时同一 testid 直出「格式有误不可预览」，不得静默不渲染 |
+
+### 合集与对比（CollectionPackDialog / CollectionPlayer / SourceCompareDialog）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `collection-pack-dialog` | 一批内容（打包为 .ohc，弹窗容器） | 弹出确认层 | 点遮罩关闭（提交中除外）；提交前不生成任何文件 |
+| `collection-pack-title` | 合集标题 | 打包弹窗 · 输入 | 只决定合集元数据标题，不改成员文件名 |
+| `collection-pack-segment-time` | 切片时长 | 打包弹窗 · 参数 | 仅切片模式出现；非法输入回落到默认段长 |
+| `collection-pack-compress` | 是否先压缩 | 打包弹窗 · 参数 | 不勾=纯切片零转码；勾选才进入转码队列 |
+| `collection-pack-cancel` | 本次打包（放弃） | 打包弹窗 · 次动作 | 只关弹窗；提交中禁用 |
+| `collection-pack-confirm` | 选中的成员（生成合集） | 打包弹窗 · 主动作 | 成员数为 0 或提交中禁用；文案必须带真实条数 |
+| `collection-player-close` | 合集播放视图（关闭） | 合集播放器 · 头部 | 只关视图，不删合集文件 |
+| `collection-player-error` | 索引错误原因（非入口） | 播放器 · 错误态 | 与 loading/empty 三态互斥；错误必须直出原因 |
+| `collection-player-loading` | 索引导入中（非入口） | 播放器 · 加载态 | 只在 meta 未到时出现，不得与空态混用 |
+| `collection-player-empty` | 零段合集（非入口） | 播放器 · 空态 | 与「加载中」「错误」严格区分 |
+| `collection-player-video` | 当前段字节 | 播放器 · 播放面 | 播完自动进下一段；切段只改 src，不改索引文件 |
+| `collection-player-segments` | 合集段列表（浏览） | 播放器 · 段选择 | 点段只切播放位置，不改合集本身 |
+| `source-compare-dialog` | 同一集的两个源（取舍，弹窗） | 弹出确认层 | 点遮罩=取消，不默认代选任何一方 |
+| `source-compare-keep-both` | 两个源（都留） | 对比弹窗 · 动作 | 保留双方，仅改主源标记 |
+| `source-compare-use-main` | 候选源（升为主源） | 对比弹窗 · 主动作 | 只改主源指针，不复制也不删除字节 |
+
+### Telegram（components/TgPanel.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `tg-tag-filter-bar` | 当前标签筛选态（非入口） | TG 面板 · 内容区顶 | 带 data-active-tag；只在有活动标签时渲染 |
+| `tg-tag-filter-clear` | 标签筛选（清除） | 筛选项 · 动作 | 只清筛选条件，不改缓存与收藏 |
+| `caption-tag` | 该条消息里的标签（跳到同标签筛选） | 内容气泡 · 行内 | 只接受 # 标识的标签（BUG-099 裁定）；点击改筛选不改消息 |
+
+### 设置（components/SettingsPanel.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `plugins-engine` | 引擎/插件体系状态卡（容器） | 设置 · 插件分区 | 插件状态与动作的唯一家；「关于」不再并列同一功能（BUG-688） |
+| `plugins-engine-note` | 引擎与统一下载的关系说明（非入口） | 插件分区 · 引擎卡 | 只陈述关系，不承载动作 |
+| `plugins-engine-restart` | 引擎进程（重启） | 插件分区 · 引擎卡 · 动作 | 唯一重启入口，走 restartEngine；重启中禁用 |
+| `plugins-engine-restart-error` | 重启失败原因（非入口） | 引擎卡 · 错误 | 失败必须直出原文，不得只说「重启失败」 |
+| `local-plugin-import` | 本地 .ohplug 插件包（安装） | 插件分区 · 第三方卡（容器） | 装完刷新注册表；默认 enabled=false，与 daemon 端一致（BUG-809） |
+| `import-local-plugin` | 本地插件包（选择并安装） | 第三方卡 · 主动作 | 走 Tauri 原生文件对话框；导入中禁用 |
+| `ffmpeg-hwaccel-hint` | 硬件加速作用域说明（非入口） | 设置 · ffmpeg 卡 | 只陈述作用域与回退，不改配置（BUG-757 作用域必须显式） |
+| `ytdlp-probe-status` | ytdlp 探测结果（读数） | 设置 · 工具卡 | 无版本时以 warning 呈现「未就绪」，不得显示成就绪 |
+
+### 媒体库（components/MediaLibraryPanel.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `media-backend-retry-banner` | 媒体后端连接（重试） | 媒体库 · 连接失败横幅 · 动作 | 只重探连接，不改任何数据；重试中禁用 |
+| `media-backend-retry-placeholder` | 媒体后端连接（重试，占位内） | 媒体库 · 列表占位 · 动作 | 与横幅同一动作；占位不得假装「没有内容」（取不到 ≠ 没有） |
+| `series-fav-filter` | 剧集列表的浏览条件（只看收藏） | 媒体库 · 筛选 | 只过滤浏览，不改收藏标记；data-active 与之同步 |
+
+### 播放器（components/media/VideoPlayer.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `debug-active-jobs` | 转码活动观测（非入口） | 播放器 · 调试面板 | 唯一观测面：陈述正在转哪个、几路、烤制还是实时（BUG-820） |
+| `player-open-original` | 原始文件（外部打开） | 播放器 · 降级/错误态 · 动作 | 三处降级态复用同一 testid（唯一）；只调外部打开，不在应用内改源 |
+| `player-decode-error-halted` | 解码失败的阻断原因（非入口） | 播放器 · 覆盖层 | 带 data-reason=codec 或 both；出现即播放已停，不得继续伪装播放中 |
+| `player-decode-error-hint` | 解码异常提示（非入口） | 播放器 · 底栏上方 | 只在未 fatal 且未 halted 时出现，与 halted 覆盖层互斥 |
+| `player-btn-stats` | 调试面板开关（浏览） | 播放器 · 控制条 | 与 D 键等效，aria-pressed 同步；只切可见性 |
+
+### 壳层原语与导航（shell / components/ui）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `item-edit-watermark` | 该条内容的类型标记（含/不含水印） | ItemEditDialog · 元数据 | 只改元数据标记，不处理画面 |
+| `dialog-close` | 当前模态弹窗（关闭） | 弹窗原语 · 标题行 | 所有模态必现的唯一关闭按钮（BUG-560）；只关窗，不代替业务提交/回滚 |
+| `page-filter` | 页面级浏览条件（插槽） | 页面壳 · 标题行 | 只放过滤控件，不放页面主操作（主操作走 primaryAction） |
+| `nav-transcode` | 当前视图（切到格式转换） | 侧栏 · 一级导航 | 只切视图，不触发转码；与 plugin 前缀的插件入口分组不混 |
+| `engine-status-contract` | 引擎端点契约一致性（读数） | 引擎状态弹层 | data-ok=unknown 按「不可判定」降级且不阻断启动；不得并列两个编译期 hash 让用户猜（BUG-802） |
+| `engine-status-contract-missing` | 缺失的端点名（非入口） | 契约块 · 错误行 | 缺哪个直出哪个；ok 时该节点不存在 |
+| `engine-status-identity` | 三类标识（壳 exe / 引擎 exe / UI 源码） | 状态弹层 · 标识区 | 三类分开陈述；dev 栈 UI 不得标成「界面构建」 |
+| `plugin-status-pill` | 单个插件服务的状态（读数） | 侧栏/标题栏 · 徽标 | 只读呈现运行态与 lastError，不承载重启（重启在 restart-plugin-action） |
+| `restart-plugin-action` | 该插件服务进程（重启） | 徽标 · 行内动作 | 只重启该插件；busy 时禁用 |
+| `ingest-popover-empty` | 插件状态不可得（非入口） | 入库弹层 · 空态 | 「暂无插件状态」不等于「没有插件」；加载中另有文案，二者不混 |
+
