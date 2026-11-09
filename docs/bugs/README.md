@@ -650,7 +650,7 @@
 | BUG-622 | 右栏预览框偏小且框形 16:9 与竖版素材不符，画面只剩 133px 宽（图2.2） | fixed | shell |
 | BUG-623 | 右栏按钮文案超 6 字规范（「在媒体库中查看该内容」9 字）（图2.3） | fixed | shell |
 | BUG-624 | 分集「入库标题」本身即 TG 相册组数据：10 集 title 全同「妈妈我爱你 EP1-10」（图2.4） | fixed | engine |
-| BUG-625 | 剧集需支持「特别影像」（PV / PT / 花絮）：设计稿已出（`docs/design/media-special-videos-design-2026-10-31.md`），待拍板方案与范围 | open | engine+shell |
+| BUG-625 | 剧集需支持「特别影像」（PV / PT / 花絮）：设计稿已出（`docs/design/decisions/media-special-videos-design-2026-10-31.md`），待拍板方案与范围 | open | engine+shell |
 | BUG-626 | `/api/config` 每 30 秒被二进制插件探测阻塞 ~4s（前端请求堆叠的隐藏一半），改 stale-while-revalidate | fixed | engine |
 | BUG-627 | APP 播放视频时崩溃且全机无痕迹（无 dmp / 无 panic / 无退出日志）⇒ 壳侧 panic+退出留痕 + 前端面包屑与「异常结束」回放 | fixed | shell |
 | BUG-628 | 有的视频右栏「编辑本集」不显示：编辑入口长在条件渲染的 `episode-desc-zone` 里，剧集级介绍时整块消失 | fixed | shell |
@@ -877,3 +877,5 @@
 | BUG-848 | 插件前端「共通页面模板」已拍板两次却零实现——2026-10-30 裁定 P1 的 TemplateRenderer/四布局/动态导航全仓 0 命中，转码页自写样式且引用未定义 token `bg-surface-0/1`；与 BUG-604 同型的任务丢失，承接页面壳 + 渲染器代码实体与首消费者验收 | open | shell |
 | BUG-849 | 转码页样式与下载页不同款（13 处不一致 + 私有 JobRow/Field + 裸 button）、配置与任务流混页——需按 BUG-848 共通模板重设计，设置单独拆到设置页 plugins 分区（不新增一级导航），端点契约不变；v4 §3.14「全部在 transcode-panel 内」已撤回 | open | shell |
 | BUG-850 | 「压缩存储 + 播放时解压传输 + 分片」实测否决：已编码视频二次压缩 ratio 0.9639–1.0043（净荷 0/负，rawvideo 对照 0.0469），解压吞吐 390–768 MB/s 非瓶颈但破坏 `/raw` 的 seek/Range 字节契约；全仓无 HLS/MSE/分片索引，单文件假设与跳过区间时间域语义不可破。采纳有效内核：新增可配置「关键帧间隔 / +faststart」作为可寻址粒度 | open | engine+shell |
+| BUG-851 | 剧集合集专有格式 .ohc（多短视频打包单文件、零转码切片 + 逐段 byte-range 播放）；T1 打包器 / T2 端点 / T4 段直出 / T5 UI 半部均已落地，默认不自动触发、剧集详情手动打包；界面存留待用户 dev/bin 验证 | open | engine+shell |
+| BUG-852 | 选中未入传输队的入库任务无法取消——daemon `actions_for` 对 cache `queued`/`running` 错误返回空动作，与引擎 `CANCELLABLE_STATES` 真源冲突；已对齐暴露 Cancel，并修正把错误行为锁成不变量的测试断言 | fixed | engine+shell |

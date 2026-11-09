@@ -868,7 +868,11 @@ pub fn actions_for(kind: TaskKind, status: &str) -> Vec<Action> {
             _ => vec![],
         },
         TaskKind::Cache => match status {
-            "queued" | "running" => vec![],
+            // BUG-852：引擎侧 `CANCELLABLE_STATES = ["queued","running"]` 且
+            // `POST /api/cache/tasks/cancel` 真源支持取消这两态；闸门此前错误地
+            // 返回空，使「还没开始传 / 正在传」的入库任务无法取消（违反常识）。
+            // 现与引擎口径对齐：这两态暴露 Cancel。
+            "queued" | "running" => vec![Action::Cancel],
             _ => vec![Action::Retry],
         },
     }
@@ -1084,7 +1088,11 @@ mod tests {
         );
         assert!(actions_for(TaskKind::Download, "completed").is_empty());
         assert_eq!(actions_for(TaskKind::Cache, "failed"), vec![Action::Retry]);
-        assert!(actions_for(TaskKind::Cache, "running").is_empty());
+        // BUG-852：`queued`/`running` 是引擎 CANCELLABLE_STATES 的真源口径，闸门
+        // 必须暴露 Cancel。此前这里断言 `running.is_empty()`，把错误行为锁成了
+        // 不变量；现在这条断言在旧实现（vec![]）下必败，可验牙。
+        assert_eq!(actions_for(TaskKind::Cache, "queued"), vec![Action::Cancel]);
+        assert_eq!(actions_for(TaskKind::Cache, "running"), vec![Action::Cancel]);
     }
 
     /// BUG-322：记录留下来了却动不了 = 把结果变成遗迹。
