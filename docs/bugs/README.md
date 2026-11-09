@@ -884,3 +884,4 @@
 | BUG-855 | `/api/plugin/:id/*` 数据代理未实现——声明式插件页四布局可渲染但 dataSource 恒 404，daemon 侧该前缀路由数为 0；缺的是「插件服务寻址契约」（plugin.toml 无 port 字段），先定契约再实现代理 | fixed | engine |
 | BUG-856 | 插件注册表 `plugins.toml` 解析失败被 `unwrap_or_default()` 吞成空表，界面把「读不出来」呈现成「插件不存在」；需区分缺失/解析失败/读取失败三态并直出原因 | fixed | engine |
 | BUG-857 | `check_ui_entries.py` 存量 109 个未登记 testid ⇒ 门禁长期红形同失效（BUG-604 同型防护失效）；本次只压平自身 delta，存量待一次性清零 | fixed | shell |
+| BUG-858 | 前端改动只验 vite(5180) 未重打壳 ⇒ `bin/orig-hub.exe` 停在 2026-11-07 产物、用户看到「完全没有更新」；`deliver.sh`/`check-delivery.py` 一次未跑（BUG-589 同型再犯） | fixed | shell |
