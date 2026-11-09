@@ -46,14 +46,14 @@ function readSourceBlock() {
     rows.push({
       isPrimary,
       itemId: Number(el.getAttribute('data-item-id')),
-      fingerprint: fp(el.querySelector('[data-testid="episode-source-fingerprint"]')),
-      path: fp(el.querySelector('[data-testid="episode-source-path"]')),
+      fingerprint: fp(el.querySelector('[data-testid="episode-source-fingerprint"], [data-testid="episode-source-fingerprint-alt"]')),
+      path: fp(el.querySelector('[data-testid="episode-source-path"], [data-testid="episode-source-path-alt"]')),
       pathTitle: (() => {
-        const p = el.querySelector('[data-testid="episode-source-path"]')
+        const p = el.querySelector('[data-testid="episode-source-path"], [data-testid="episode-source-path-alt"]')
         return p ? p.getAttribute('title') : null
       })(),
-      origin: fp(el.querySelector('[data-testid="episode-source-origin"]')),
-      quality: fp(el.querySelector('[data-testid="episode-source-quality"]')),
+      origin: fp(el.querySelector('[data-testid="episode-source-origin"], [data-testid="episode-source-origin-alt"]')),
+      quality: fp(el.querySelector('[data-testid="episode-source-quality"], [data-testid="episode-source-quality-alt"]')),
     })
   }
   push(primary, true)

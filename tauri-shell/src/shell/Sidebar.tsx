@@ -239,6 +239,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
               data-testid="nav-files"
               className={cn(rowCls(filesActive), 'justify-center px-0')}
             >
+              {/* BUG-691: 互斥分支，保留同名 */}
               {FolderIcon}
             </button>
           ) : (
@@ -249,6 +250,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
                 data-testid="nav-files"
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
+                {/* BUG-691: 互斥分支，保留同名 */}
                 <span className="shrink-0">{FolderIcon}</span>
                 <span className="min-w-0 flex-1 truncate text-left">{t('nav.all')}</span>
                 <Count n={counts.files} />
@@ -320,6 +322,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
               data-testid="nav-download"
               className={cn(rowCls(dlActive), 'justify-center px-0')}
             >
+              {/* BUG-691: 互斥分支，保留同名 */}
               {DownloadIcon}
             </button>
           ) : (
@@ -330,6 +333,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
                 data-testid="nav-download"
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
+                {/* BUG-691: 互斥分支，保留同名 */}
                 <span className="shrink-0">{DownloadIcon}</span>
                 <span className="min-w-0 flex-1 truncate text-left">{t('nav.download')}</span>
                 <Count n={counts.downloading} />

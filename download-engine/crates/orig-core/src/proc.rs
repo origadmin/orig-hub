@@ -63,6 +63,11 @@ pub fn hidden_tokio_command<S: AsRef<std::ffi::OsStr>>(program: S) -> tokio::pro
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    // BUG-816：ffmpeg 等长驻子进程走 tokio 路径，在此（spawn 前）装配非 Windows
+    // 的等价收容；prctl / pre_exec 只能在 Command 构造阶段设置，子进程一旦 spawn
+    // 就无法补挂，因此放在统一入口而不是 spawn 之后的 attach_to_containment_job。
+    #[cfg(unix)]
+    unix_containment::parent_death_guard(&mut cmd);
     cmd
 }
 
@@ -124,7 +129,12 @@ mod tests {
 ///
 /// ## 退化纪律（与全仓降级风格一致）
 ///
-/// - 非 Windows：本函数编译为空操作（`JobGuard` 为占位结构体）。
+/// - 非 Windows（BUG-816）：不再是空操作。`hidden_tokio_command` 在 spawn 前给子进程
+///   装配 `process_group(0)`（独立进程组，可整组回收）与 Linux
+///   `prctl(PR_SET_PDEATHSIG, SIGKILL)`；`JobGuard` 记录 pgid，析构时
+///   `kill(-pgid, SIGKILL)` 整组回收。两情形与 Windows Job 等价：Guard 析构覆盖
+///   「任务结束但 APP 存活」，父死信号覆盖「APP 硬退出 / 崩溃」。macOS 无 prctl，
+///   由进程组 + Guard 析构这一跨平台机制回收。
 /// - 本进程已身处不兼容的 Job（如被测 runner / 调试器套 Job 且不允许 breakaway）：
 ///   `AssignProcessToJobObject` 返回 `ERROR_ACCESS_DENIED(5)` ⇒ 静默跳过，退回既有的
 ///   `kill_on_drop` / 内存 kill 句柄路径，绝不阻断转码。
@@ -132,6 +142,10 @@ mod tests {
 pub struct JobGuard {
     #[cfg(windows)]
     handle: Option<usize>,
+    /// BUG-816：非 Windows 侧持有该路子进程的进程组 id（= `child.id()`，因
+    /// `process_group(0)` 令 pgid 等于 pid）；析构时按 `-pgid` 整组回收。
+    #[cfg(unix)]
+    pgid: Option<u32>,
 }
 
 impl Drop for JobGuard {
@@ -140,6 +154,14 @@ impl Drop for JobGuard {
         {
             if let Some(h) = self.handle {
                 win_containment::close_job(h);
+            }
+        }
+        #[cfg(unix)]
+        {
+            // 任务结束 / 被取消但 APP 仍存活：整组 SIGKILL，对齐 Windows
+            // 「Guard 析构 CloseHandle ⇒ KILL_ON_JOB_CLOSE 杀该路 ffmpeg」。
+            if let Some(pgid) = self.pgid {
+                unix_containment::kill_process_group(pgid);
             }
         }
     }
@@ -156,7 +178,13 @@ pub fn attach_to_containment_job(child: &tokio::process::Child) -> JobGuard {
             handle: win_containment::attach(child),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        // 进程组已在 hidden_tokio_command 里设好（pgid = pid）；Guard 只记住
+        // 组 id，析构时整组回收。子进程已退出时 child.id() 为 None ⇒ no-op。
+        JobGuard { pgid: child.id() }
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = child;
         JobGuard {}
@@ -348,6 +376,105 @@ mod win_containment {
             let _guard2 = crate::proc::attach_to_containment_job(&child);
             // 函数退出前显式结束子进程；Guard 析构关句柄对己退出进程为 no-op。
             let _ = child.kill().await;
+        }
+    }
+}
+
+/// BUG-816：父进程死亡时投递给子进程的信号（Unix `SIGKILL` = 9）。
+///
+/// Windows 由 Job Object 的 `KILL_ON_JOB_CLOSE` 在「APP 退出 / 句柄关闭」时让内核
+/// 终止子进程；Unix 没有 Job Object，改用 `prctl(PR_SET_PDEATHSIG, PARENT_DEATH_SIGNAL)`
+/// （Linux）叠加「独立进程组 + 整组 kill」复刻同一套两情形回收。
+#[cfg(unix)]
+pub const PARENT_DEATH_SIGNAL: std::os::raw::c_int = 9;
+
+/// BUG-816：非 Windows 的等价收容实现（与 `win_containment` 对称）。
+#[cfg(unix)]
+mod unix_containment {
+    use std::os::raw::c_int;
+    #[cfg(target_os = "linux")]
+    use std::os::raw::c_ulong;
+    #[cfg(target_os = "linux")]
+    use std::io;
+    use tokio::process::Command;
+
+    /// `<sys/prctl.h>` 的 `PR_SET_PDEATHSIG` 选项号（仅 Linux）。
+    #[cfg(target_os = "linux")]
+    const PR_SET_PDEATHSIG: c_int = 1;
+
+    // 自声明 FFI：orig-core 不直接依赖 libc crate，沿用 win_containment
+    // 「只声明要用的 syscall」的做法，类型取 std::os::raw，无需新增依赖。
+    extern "C" {
+        /// `prctl(2)`：内核在父进程死亡时把 arg2 信号投递给子进程。声明为定参
+        /// （后 4 个 unsigned long 恒为 0）以避开 C variadic ABI 差异；纯 syscall
+        /// 包装、async-signal-safe，`pre_exec` 内调用是定义良好的 FFI（非 UB）。
+        #[cfg(target_os = "linux")]
+        fn prctl(option: c_int, arg2: c_ulong, arg3: c_ulong, arg4: c_ulong, arg5: c_ulong)
+            -> c_int;
+        /// `kill(2)`：负 pid = 给整个进程组发信号（跨 Unix 平台可用）。
+        fn kill(pid: c_int, sig: c_int) -> c_int;
+        /// `getppid(2)` / `_exit(2)`：竞态兜底用，均 async-signal-safe。
+        #[cfg(target_os = "linux")]
+        fn getppid() -> c_int;
+        #[cfg(target_os = "linux")]
+        fn _exit(status: c_int) -> !;
+    }
+
+    /// BUG-816：在 `Command` 上装配非 Windows 的等价收容，**必须在 spawn 前**调用。
+    ///
+    /// 1. `process_group(0)`：子进程独立成组（pgid = 自身 pid），于是「按 -pgid
+    ///    整组回收」不会误伤父进程所在组 —— 对齐 Windows「每路一个独立 Job」的
+    ///    隔离性；这是 Linux / macOS 等所有 Unix 都具备的跨平台机制。
+    /// 2. Linux 再挂 `pre_exec`：`prctl(PR_SET_PDEATHSIG, PARENT_DEATH_SIGNAL)`，由
+    ///    内核在 APP 硬退出 / 崩溃 / 被 kill 时自动 SIGKILL 子进程，覆盖 Windows
+    ///    「OS 关闭 Job 句柄」那一路（进程崩溃时 `JobGuard::drop` 根本不会执行）。
+    pub(super) fn parent_death_guard(cmd: &mut Command) {
+        cmd.process_group(0);
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            let parent_pid = std::process::id() as c_int;
+            // SAFETY: 闭包只在 fork 后、exec 前运行，仅调用 async-signal-safe 的
+            // prctl / getppid / _exit，不分配、不加锁、不触碰 Rust 运行时（无 UB）。
+            unsafe {
+                cmd.as_std_mut()
+                    .pre_exec(move || set_parent_death_signal(parent_pid));
+            }
+        }
+    }
+
+    /// `pre_exec` 钩子：设父死信号并堵住「设置前父已退出」的竞态窗口。
+    #[cfg(target_os = "linux")]
+    fn set_parent_death_signal(parent_pid: c_int) -> io::Result<()> {
+        // SAFETY: prctl 是 async-signal-safe 的 syscall 包装，参数均为标量。
+        let rc = unsafe {
+            prctl(
+                PR_SET_PDEATHSIG,
+                super::PARENT_DEATH_SIGNAL as c_ulong,
+                0,
+                0,
+                0,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // 竞态：父进程若在本钩子执行前已退出，PDEATHSIG 不会补发 ⇒ 立即退出，
+        // 避免刚 spawn 就成孤儿。SAFETY: getppid / _exit 均 async-signal-safe。
+        if unsafe { getppid() } != parent_pid {
+            unsafe { _exit(127) };
+        }
+        Ok(())
+    }
+
+    /// BUG-816：整组回收一路子进程（`kill(-pgid, SIGKILL)`）。由 `JobGuard::drop`
+    /// 调用，覆盖「任务结束 / 被取消但 APP 仍存活」这一路（对齐 Windows Guard
+    /// 析构关 Job 句柄杀该路 ffmpeg）。SIGKILL 不可捕获；进程已退出时返回 ESRCH，无害。
+    pub(super) fn kill_process_group(pgid: u32) {
+        // SAFETY: kill 是 async-signal-safe 的 syscall 包装；pgid 来自 child.id()。
+        unsafe {
+            kill(-(pgid as c_int), super::PARENT_DEATH_SIGNAL);
         }
     }
 }

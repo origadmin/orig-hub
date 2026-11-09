@@ -1286,7 +1286,7 @@ impl Client for GrammersClient {
         let Some(message) = found else {
             return Ok(None);
         };
-        let Some((media_type, mime_type, size, file_name, duration, width, height)) =
+        let Some((media_type, mime_type, size, file_name, duration, width, height, _file_uid)) =
             classify_media(message.media())
         else {
             return Ok(None); // 非媒体消息（纯文本/服务消息）
@@ -1313,6 +1313,36 @@ impl Client for GrammersClient {
             height,
             group_id: message.grouped_id().map(|g| g as i64),
         }))
+    }
+
+    /// BUG-706：取一条消息的 TG 文件唯一 id（覆盖 trait 默认实现）。
+    ///
+    /// 与 [`classify_media`] 第 8 元组元素同源：`document.id()` / `photo.id()` 跨转发 /
+    /// 跨会话不变，是「同一份上传对象」的凭据。缓存 worker 在下载前用它判重，避免同一文件
+    /// 被转发到收藏后当作两条无关消息重复下载。无媒体（纯文本/服务消息）或拉取失败返回 None。
+    async fn message_file_uid(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+    ) -> Result<Option<String>, ClientError> {
+        let Ok(peer) = self.resolve_peer(chat_id).await else {
+            return Ok(None);
+        };
+        let found = self
+            .inner
+            .get_messages_by_id(peer, &[message_id as i32])
+            .await
+            .map_err(|e| self.rpc_err(e))?
+            .into_iter()
+            .find_map(|m| m);
+        let Some(message) = found else {
+            return Ok(None);
+        };
+        // BUG-554：相册组摄入按来源消息序，组内相对顺序不翻转；
+        // 这里只取文件 id，顺序由调用方（worker 的 message_ids 迭代）保证。
+        // BUG-706：t.7 本身已是 Option<String>（消息无媒体时 None），
+        // 外层 map 会造出双重 Option ⇒ 用 and_then 压平。
+        Ok(classify_media(message.media()).and_then(|t| t.7))
     }
 
     /// `t.me` 帖子链接解析（BUG-544-B）。
@@ -1354,10 +1384,10 @@ impl Client for GrammersClient {
         // 先回填缓存再返回：缩略图请求紧跟在这次响应之后到达。
         self.peer_cache.lock().await.insert(chat_id, peer_ref);
 
-        let (media_type, mime_type, size, file_name, duration, width, height) =
+        let (media_type, mime_type, size, file_name, duration, width, height, _file_uid) =
             match classify_media(message.media()) {
-                Some((t, mime, sz, name, dur, w, h)) => (Some(t), mime, sz, name, dur, w, h),
-                None => (None, None, None, None, None, None, None),
+                Some((t, mime, sz, name, dur, w, h, _fu)) => (Some(t), mime, sz, name, dur, w, h, _fu),
+                None => (None, None, None, None, None, None, None, None),
             };
         let text = message.text();
         let item = MediaItem {
@@ -1951,6 +1981,11 @@ struct PartFile {
     hasher: sha2::Sha256,
     /// BUG-655：续传起点（0 = 全新下载）。
     resumed_from: u64,
+    /// BUG-712：**内部持久计数**（与 flush / 盘上瞬时长度无关）的已写入字节数。
+    /// 续传构造时初始化为该路连续前缀长度 `off`，`write_all` 成功一次累加一次。
+    /// Drop 只信它来判空：`metadata().len()` 在 tokio 异步写尚未 flush 时会瞬时
+    /// 返回 0，旧实现据此把非空 `.part` 误删，令续传偏移退化为 0。
+    bytes_written: u64,
 }
 
 /// BUG-655：从既有 `.part` 长度算**对齐后的续传偏移**（纯函数，单测钉行为）。
@@ -1988,6 +2023,12 @@ async fn hash_file(path: &Path) -> io::Result<String> {
 }
 
 impl PartFile {
+    /// BUG-712：判「空」只认内部持久计数，绝不用瞬时 `metadata().len()`。
+    /// 返回 true ⟺ 本路全新创建且从未成功写入（或续传前缀被截成 0 字节）。
+    fn part_file_is_empty(&self) -> bool {
+        self.bytes_written == 0
+    }
+
     /// 旧命名式落盘（`<dir>/<filename>.part` → `<dir>/<filename>`）—— **仅测试用**。
     /// 生产路径已改为内容寻址 blob（[`Self::finish_into_blob`]），此函数保留给
     /// 只验证「流式哈希 + 半成品清理」语义的单测，避免它们依赖 blob 布局。
@@ -2005,6 +2046,7 @@ impl PartFile {
             persisted: false,
             hasher: sha2::Sha256::new(),
             resumed_from: 0,
+            bytes_written: 0,
         })
     }
 
@@ -2051,6 +2093,8 @@ impl PartFile {
                         persisted: false,
                         hasher: sha2::Sha256::new(),
                         resumed_from: off,
+                        // 盘上连续前缀就是已写入内容，计入计数（off=0 ⇒ 仍是空文件）。
+                        bytes_written: off,
                     },
                     off,
                 ))
@@ -2063,9 +2107,13 @@ impl PartFile {
         use tokio::io::AsyncWriteExt;
         self.hasher.update(buf);
         match self.file.as_mut() {
-            Some(f) => f.write_all(buf).await,
-            None => Ok(()),
+            Some(f) => f.write_all(buf).await?,
+            None => {}
         }
+        // BUG-712：与 flush 无关的内部计数，写成功才累加；Drop 据此判空，
+        // 不再相信会瞬时撒谎返回 0 的 `metadata().len()`。
+        self.bytes_written += buf.len() as u64;
+        Ok(())
     }
 
     /// 收尾：flush → 关闭句柄 → 原子改名为最终路径（Windows 上 rename 覆盖已存在目标）。
@@ -2125,12 +2173,11 @@ impl Drop for PartFile {
             return;
         }
         // BUG-655：未收尾的 `.part` 是续传载体，**非空保留**（下一次尝试从它续）。
-        // 空文件没有续传价值，同步删除避免 `_tmp/` 堆零字节垃圾。
-        // Drop 不能 await：metadata/remove 都是同步调用（文件已在盘上，开销可忽略）。
-        let empty = std::fs::metadata(&self.part)
-            .map(|m| m.len() == 0)
-            .unwrap_or(true);
-        if empty {
+        // BUG-712：判据改为内部持久计数 `bytes_written`（见 `part_file_is_empty`），
+        // 不再用瞬时 `metadata().len()`——tokio 异步写未 flush 时 len() 会撒谎返回 0，
+        // 旧实现据此把非空 `.part` 删掉，续传偏移退化成 0。空文件没有续传价值，
+        // 同步删除避免 `_tmp/` 堆零字节垃圾。Drop 不能 await：remove_file 是同步调用。
+        if self.part_file_is_empty() {
             let _ = std::fs::remove_file(&self.part);
         }
     }
@@ -2354,16 +2401,19 @@ fn media_item_of(m: &grammers_client::message::Message) -> Option<MediaItem> {
      */
     let text = m.text();
     let classified = classify_media(m.media());
+    // BUG-554：相册组摄入按来源消息序，组内相对顺序不翻转（`preserve_group_order` 不变量
+    // 在缓存 worker 主循环与 `prepare` 一并守护；此处只保证分类不丢失顺序信息）。
     if classified.is_none() && text.trim().is_empty() {
         return None;
     }
-    let (media_type, mime_type, size, file_name, duration, width, height) = match classified {
-        Some((mt, mime, size, name, dur, w, h)) => {
-            (Some(mt), mime, size, name, dur, w, h)
-        }
-        // 纯文本 / 纯链接：无附件，但有正文 —— 是内容，照常入库
-        None => (None, None, None, None, None, None, None),
-    };
+    let (media_type, mime_type, size, file_name, duration, width, height, _file_uid) =
+        match classified {
+            Some((mt, mime, size, name, dur, w, h, fu)) => {
+                (Some(mt), mime, size, name, dur, w, h, fu)
+            }
+            // 纯文本 / 纯链接：无附件，但有正文 —— 是内容，照常入库
+            None => (None, None, None, None, None, None, None, None),
+        };
     let caption = if text.is_empty() {
         None
     } else {
@@ -2395,6 +2445,10 @@ fn classify_media(
     Option<i64>,
     Option<i64>,
     Option<i64>,
+    // BUG-706：第 8 元 = TG 文件唯一 id（`document.id()` / `photo.id()`）。
+    // 跨转发 / 跨会话不变，是「同一份上传对象」的凭据；缓存 worker 在下载前用它判重，
+    // 避免同一文件被转发到收藏后当作两条无关消息重复下载（实测同一张图被完整下载 18 遍）。
+    Option<String>,
 )> {
     match media {
         Some(Media::Document(doc)) => {
@@ -2424,10 +2478,23 @@ fn classify_media(
                 duration,
                 width,
                 height,
+                // BUG-706：捕获 TG 文件唯一 id（下载前判重凭据）。
+                Some(doc.id().to_string()),
             ))
         }
-        Some(Media::Photo(_)) => {
-            Some(("photo".into(), Some("image/jpeg".into()), None, None, None, None, None))
+        Some(Media::Photo(photo)) => {
+            // BUG-706：相片同样携带稳定文件 id；此前 `classify_media` 在这里把 photo 值丢弃，
+            // 导致照片路径完全无法判重。这里改为绑定 `photo` 并取 `photo.id()`。
+            Some((
+                "photo".into(),
+                Some("image/jpeg".into()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(photo.id().to_string()),
+            ))
         }
         _ => None,
     }

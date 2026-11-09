@@ -193,8 +193,8 @@ const INSTALL_HELPERS = () => {
       if (!block) return null
       const kids = [...block.children]
       const primaryRow = kids[1] || null
-      const jumps = [...block.querySelectorAll('[data-testid="episode-source-jump-tg"]')]
-      const links = [...block.querySelectorAll('[data-testid="episode-source-view-tg"]')]
+      const jumps = [...block.querySelectorAll('[data-testid="episode-source-jump-tg"], [data-testid="episode-source-jump-tg-alt"]')]
+      const links = [...block.querySelectorAll('[data-testid="episode-source-view-tg"], [data-testid="episode-source-view-tg-alt"]')]
       const backupLis = block.querySelectorAll('ul > li').length
       const l = links[0] || null
       const j = jumps[0] || null

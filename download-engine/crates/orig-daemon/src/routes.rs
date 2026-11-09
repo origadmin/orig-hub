@@ -2442,6 +2442,11 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/items/:id/stream/reset",
             axum::routing::post(orig_media::routes::media_item_stream_reset),
         )
+        // BUG-837：播放完成的状态持久化落点（`media_item.cache_status` 第 5 真源）。
+        .route(
+            "/api/media/items/:id/cache-status",
+            axum::routing::post(orig_media::routes::set_item_cache_status_route),
+        )
         // BUG-653：转码失败不再是终态 —— 清单可读、可立即重试（自愈循环的显式入口）。
         .route(
             "/api/media/transcode/failures",

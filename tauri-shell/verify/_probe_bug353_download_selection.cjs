@@ -8,7 +8,7 @@
  * 可一次性「取消选中」。选中键带前缀 `e:`/`i:` 区分来源。
  *
  * 判据（对新实现必真、旧实现必假）：
- *   F1 下载域行内存在可选中控件（input[data-testid$="-select"]）> 0；
+ *   F1 下载域行内存在可选中控件（button[data-testid$="-select"][role="checkbox"]，BUG-524 的 4 态 RowCheckbox）> 0；
  *   F2 点击某行 checkbox ⇒ `dl-batch-bar` 出现，且 `dl-batch-count` 文案含「已选 1 项」；
  *   F3 该行 `data-selected` 变为 "1"；
  *   F4 点击「清空」(`dl-batch-clear`) ⇒ `dl-batch-bar` 消失；
@@ -63,7 +63,7 @@ async function main() {
 
     const initial = await page.evaluate(() => {
       const checkboxCount = document.querySelectorAll(
-        'input[data-testid="download-item-select"], input[data-testid="ingest-group-select"]',
+        'button[data-testid="download-item-select"], button[data-testid="ingest-group-select"]',
       ).length
       const rows =
         document.querySelectorAll('[data-testid="ingest-group-row"]').length +
@@ -81,7 +81,7 @@ async function main() {
     // F2/F3：点第一个 checkbox，验证批量条出现 + 行选中态
     const afterToggle = await page.evaluate(() => {
       const cb = document.querySelector(
-        'input[data-testid="download-item-select"], input[data-testid="ingest-group-select"]',
+        'button[data-testid="download-item-select"], button[data-testid="ingest-group-select"]',
       )
       const row = cb.closest('[data-testid="download-item"], [data-testid="ingest-group-row"]')
       cb.click()
@@ -128,7 +128,7 @@ async function main() {
       const row = ok || all[0] || null
       if (!row) return null
       const cb = row.querySelector(
-        'input[data-testid="download-item-select"], input[data-testid="ingest-group-select"]',
+        'button[data-testid="download-item-select"], button[data-testid="ingest-group-select"]',
       )
       const key = row.getAttribute('data-key') || row.getAttribute('data-fid')
       const statusBefore = row.getAttribute('data-status')

@@ -317,6 +317,17 @@ async fn run_backfill_pass(state: &Arc<AppState>) -> Result<(u64, u64), String> 
                 )
                 .await
                 .map_err(|e| e.to_string())?;
+            // BUG-515：回溯补库必须走与增量同步**同一条**尺寸点写通道
+            // （`set_message_dims` 只补空、不覆盖，幂等）。否则历史消息的
+            // width/height 永远进不了 `media_message`，启动迁移
+            // `backfill_item_dims_from_messages` 也就无从回填 `media_item`。
+            // 这一段就是「存量条目分辨率缺回填通道」的结构性修复：回溯即回填，
+            // 不引入新的后台任务、不阻塞启动。
+            state
+                .store
+                .set_message_dims(channel_id, it.id, it.width, it.height)
+                .await
+                .map_err(|e| e.to_string())?;
             min_id = min_id.min(it.id);
             if let Some(d) = it.date {
                 min_date = min_date.min(d);

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import {
   previewExport,
@@ -141,13 +142,14 @@ export function ExportPreviewDialog(props: {
   }, [result, t])
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      title={t('media.exportPreview')}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-2xl"
     >
       <div
         className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         data-testid="export-preview-dialog"
       >
         <h2 className="text-base font-semibold text-fg-strong">{t('media.exportPreview')}</h2>
@@ -314,6 +316,6 @@ export function ExportPreviewDialog(props: {
           </Button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }

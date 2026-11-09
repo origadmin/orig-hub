@@ -450,6 +450,23 @@ pub trait Client: Send + Sync {
         message_id: i64,
     ) -> Result<Option<MediaItem>, ClientError>;
 
+    /// BUG-706：取一条消息的 TG 文件唯一 id（`document.id()` / `photo.id()`）。
+    ///
+    /// 跨转发 / 跨会话不变，是「同一份上传对象」的凭据；缓存 worker 在下载前用它判重，
+    /// 避免同一文件被转发到收藏后当作两条无关消息重复下载（实测同一张图被完整下载 18 遍）。
+    /// 非媒体消息 / 拉取失败返回 `Ok(None)`。
+    ///
+    /// 默认返回 `Ok(None)`：mock / 不可用客户端等 8 个实现不该为这条新能力买单；
+    /// 真实实现（`grammers::Client`）覆写，按消息实际媒体取 id。
+    async fn message_file_uid(
+        &self,
+        _chat_id: i64,
+        _message_id: i64,
+    ) -> Result<Option<String>, ClientError> {
+        let _ = (_chat_id, _message_id);
+        Ok(None)
+    }
+
     /// 解析 `t.me` 帖子链接，返回被引用消息的内容（BUG-544-B）。
     ///
     /// **默认返回 `Ok(None)`**：这是刻意的 —— mock / 不可用客户端共 6 个实现不该

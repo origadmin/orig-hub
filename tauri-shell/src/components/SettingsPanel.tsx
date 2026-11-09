@@ -79,6 +79,16 @@ const SECTIONS: { id: SettingsSection; labelKey: string; descKey: string }[] = [
 ]
 
 /**
+ * BUG-583：工具（yt-dlp / ffmpeg）安装进行态的轮询节流（ms）。
+ *
+ * 原先 `setInterval(tick, 1000)` 无条件 1Hz 轮询：后台标签页照跑、安装未进行
+ * 也照跑，叠加下载期 IO 争用拖垮页面响应。改为：仅「文档可见 + 安装进行中」
+ * 才排下一轮，且相邻两轮至少间隔 2s（最多 1 次 / 2s）；`visibilitychange`
+ * 回前台立即补一轮，进度不丢、可见性不降低。
+ */
+const INSTALL_POLL_THROTTLE_MS = 2000
+
+/**
  * binary 型插件卡片（BUG-238 M-P2）：ffmpeg / yt-dlp 从**注册表**渲染
  * （`plugins[]` 里 kind==="binary" 的条目），不逐插件手写 —— 新增 binary
  * 插件 = daemon 注册表加一行，前端零改动。判据（§1.7）：binary 无端口无启停，
@@ -113,25 +123,54 @@ function BinaryPluginCard({
       install.status === 'extracting' ||
       install.status === 'verifying')
 
-  // 安装进行中轮询状态；done/error 停止并据结果刷新父组件。
+  // BUG-583：安装进行中轮询（可见性 + 进行态节流，最多 1 次 / 2s）。
+  // done/error 由 active=false 触发本 effect 卸载，停止轮询并据结果刷新父组件。
   useEffect(() => {
     if (!active || !install) return
     let alive = true
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let lastRunAt = 0
     const tick = async () => {
+      lastRunAt = Date.now()
       try {
         const s = await getToolInstall(plugin.id)
         if (!alive) return
-        setInstall(s)
+        setInstall(s) // 进度照常落状态：节流不降低安装状态可见性
         if (s.status === 'done') onInstalled()
       } catch {
         /* 轮询失败不阻断 UI；下次 tick 重试 */
       }
     }
-    void tick()
-    const h = setInterval(() => void tick(), 1000)
+    /** 只在「可见 + 进行中」排下一轮；相邻两轮至少间隔 INSTALL_POLL_THROTTLE_MS。 */
+    const schedule = (immediate = false) => {
+      if (!alive || document.hidden) return
+      const wait = immediate
+        ? 0
+        : Math.max(0, INSTALL_POLL_THROTTLE_MS - (Date.now() - lastRunAt))
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        void tick().then(() => {
+          if (alive) schedule()
+        })
+      }, wait)
+    }
+    /** 后台标签页挂起轮询；回前台立即补一轮再续排（进度即时可见）。 */
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer) {
+          clearTimeout(timer)
+          timer = null
+        }
+      } else {
+        schedule(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    schedule(true) // 进入进行态立即拉一次（与原 `void tick()` 同语义）
     return () => {
       alive = false
-      clearInterval(h)
+      if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, plugin.id])
@@ -1666,6 +1705,45 @@ export function SettingsPanel({
               </SectionCard>
 
               {/*
+                BUG-688：引擎（daemon）是 `kind === "service"` 插件，与 TG 同属 service 型，
+                其状态与「重启引擎」动作必须和 TG 服务卡同住「插件管理」（BUG-578 收口裁定：
+                全部插件状态与动作唯一家，关于只留版本与日志）。原挂在「关于」（about-engine）
+                已迁走，重启入口唯一、仍走 `restartEngine`。
+                [BUG-688] engineCardInPlugins
+              */}
+              <SectionCard data-testid="plugins-engine">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-fg-strong">{t('about.engine')}</p>
+                    <p
+                      className="mt-0.5 text-[11px] text-muted"
+                      data-testid="plugins-engine-note"
+                    >
+                      {t('about.unifiedDownloads')}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      onClick={restartEngine}
+                      disabled={restarting}
+                      data-testid="plugins-engine-restart"
+                    >
+                      {restarting ? t('about.engineRestarting') : t('about.engineRestart')}
+                    </Button>
+                  </div>
+                </div>
+                {restartErr ? (
+                  <p
+                    className="mt-2 break-all rounded-md bg-danger/10 px-3 py-2 text-[12px] leading-relaxed text-danger"
+                    data-testid="plugins-engine-restart-error"
+                  >
+                    {t('about.engineRestartFailed', { err: restartErr })}
+                  </p>
+                ) : null}
+              </SectionCard>
+
+              {/*
                 账号管理区（TG 账号随 TG 服务插件同住「插件管理」，BUG-578）。
                 `AccountsPanel` 自带布局与横幅，此处只提供容器与分区归属。
                 M7（BUG-238）多账户化时数据契约预留 `account_id`，UI 仍单账户。
@@ -2341,47 +2419,12 @@ export function SettingsPanel({
                 <SectionDesc>{t('about.sub')}</SectionDesc>
               </div>
               {/*
-                BUG-794（用户 2026-11-04 裁定）：设置页「关于」不再渲染任何**状态监控**。
-                旧实现共三张状态卡 —— 引擎卡（运行中·端口 / 构建 / 启动时刻 / 版本不一致）、
-                「插件状态」卡（「下载引擎 可用 / TG 入库 可用」「1/179 在传」）、
-                「运行状态」卡（Telegram / FFmpeg / yt-dlp 版本）—— 既违反「状态监控在底栏，
-                上面只许按钮和标题位置、输入框」，又把下载按来源拆成两套（用户：下载不区分
-                任何，TG 入库下载、普通下载、其他下载统统是下载，统一下载管理）。
-                现在：所有运行态读数一律归底栏 `<footer data-testid="statusbar">`；本页只保留
-                标题、一句统一口径说明、以及「重启引擎」这个**按钮**（动作，不是状态）。
-                唯一保留的就地文本是「重启失败」回执 —— 它是一次动作的失败反馈，不是持续读数。
+                BUG-688：引擎（daemon）是 `kind === "service"` 插件，与 TG 同属 service 型。
+                其状态与「重启引擎」动作已迁往「插件管理」分区（与 TG 服务卡同住，
+                BUG-578 收口裁定：全部插件状态与动作唯一家）。本页只保留「关于」的本分：
+                版本与日志。此处不再渲染任何插件卡（含引擎卡），彻底消除「关于只留版本与日志」
+                注释与实现互相打脸的问题。
               */}
-              <SectionCard data-testid="about-engine">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-medium text-fg-strong">{t('about.engine')}</p>
-                    <p
-                      className="mt-0.5 text-[11px] text-muted"
-                      data-testid="about-unified-downloads"
-                    >
-                      {t('about.unifiedDownloads')}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      onClick={restartEngine}
-                      disabled={restarting}
-                      data-testid="about-engine-restart"
-                    >
-                      {restarting ? t('about.engineRestarting') : t('about.engineRestart')}
-                    </Button>
-                  </div>
-                </div>
-                {restartErr ? (
-                  <p
-                    className="mt-2 break-all rounded-md bg-danger/10 px-3 py-2 text-[12px] leading-relaxed text-danger"
-                    data-testid="about-engine-restart-error"
-                  >
-                    {t('about.engineRestartFailed', { err: restartErr })}
-                  </p>
-                ) : null}
-              </SectionCard>
 
               {/*
                 BUG-794：「插件状态」/「运行状态」两张卡整块撤除 —— 状态监控唯一家是底栏。

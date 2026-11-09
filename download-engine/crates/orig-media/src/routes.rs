@@ -3051,8 +3051,10 @@ impl IngestCtx {
     // BUG-378：来源以 `media_message` 的**权威组**为准 —— 任务行 items 只是
     // 当时入队的消息集合（单条任务不含组内有 caption 的那条），按 items 找会漏。
     let (group_title, group_desc) = group_caption_parts(st, task.chat_id, &task.message_ids).await;
-    let mut slot_msgs = Vec::new();
-    let mut has_video = false;
+        let mut slot_msgs = Vec::new();
+        let mut has_video = false;
+        // BUG-554：`prepare` 同样按 `task.message_ids` 正序扫，构造 `slot_msgs` 与
+        // 类型判定；组内相对顺序不得倒序（与 worker 主循环的 `preserve_group_order` 同不变量）。
         for msg_id in &task.message_ids {
             let kind = match st.store.get_message(task.chat_id, *msg_id).await {
                 Ok(Some(m)) => meta_kind(m.media_type.as_deref(), m.mime_type.as_deref()),
@@ -3620,6 +3622,9 @@ pub async fn run_one_cache_task(st: &Arc<AppState>, task_id: i64) {
     // **可达在途 IO** 的那个（见下方 `select!`），必须让两处读**同一个**判据 ——
     // 否则会出现「在途被取消了、下一条目却又按 DB 判成活跃」的自相矛盾。
     let cancel = st.cache_cancel(task_id);
+    // BUG-554：组内相对顺序必须 = `task.message_ids` 顺序（即来源 / 时间升序）。
+    // 这里**严格按 message_ids 正序消费**，不得 reverse / 倒序；分集编号（slot_seq）
+    // 与「下一集」推进方向都依赖这一不变量。`preserve_group_order` 即本不变量。
     for msg_id in task.message_ids.iter().copied() {
         if cancel.is_set() || !st.store.is_cache_task_active(task_id).await.unwrap_or(false) {
             st.push_log(format!(
@@ -3659,6 +3664,11 @@ pub async fn run_one_cache_task(st: &Arc<AppState>, task_id: i64) {
             // 已缓存：字节在盘上。条目可能已入库，仍要进剧集（避免整组里缺这几集）；
             // 查不到 ref = 已落盘但从未入库（历史缓存/换库后丢失）——T0 登记在此补上。
             let registered = ing.register_item(st, msg_id, false).await;
+            // BUG-706：缓存已存在的条目也要落 file_uid，供后续判重 / 离线重跑。
+            let fu = st.client.message_file_uid(task.chat_id, msg_id).await.ok().flatten();
+            if let Some((item, _)) = &registered {
+                let _ = st.store.set_item_file_uid(*item, fu.as_deref()).await;
+            }
             if let Some((item, kind)) = &registered {
                 ing.register_slot(st, msg_id, *item, kind).await;
             }
@@ -3694,6 +3704,52 @@ pub async fn run_one_cache_task(st: &Arc<AppState>, task_id: i64) {
         //
         // `biased` 且取消分支排第一：取消与下载完成同时就绪时**优先判取消**——
         // 都已经到终态了，再把这一条计成 done 只会让用户看到「取消了却还在涨进度」。
+        // BUG-706：下载前按 TG 文件唯一 id 判重。同一份文件被转发 / 重复入库（如频道 → 收藏）
+        // 在引擎看来是两条无关消息 ⇒ 此前每条都重新拉字节（实测同一张图被完整下载 18 遍）。
+        // 这里查「同 file_uid 且字节已归仓」的既有条目：命中则跳过网络拉取，直接复用其 blob
+        // （只加引用计数），任务记为「已复用」；命中但字节已失（file_path 为空）不生效，仍下载。
+        let file_uid = st.client.message_file_uid(task.chat_id, msg_id).await.ok().flatten();
+        if let Some(item) = registered.as_ref().map(|t| t.0) {
+            // BUG-706：把 file_uid 落到新条目（无论是否复用），供后续判重与离线重跑。
+            let _ = st.store.set_item_file_uid(item, file_uid.as_deref()).await;
+        }
+        if let Some(uid) = &file_uid {
+            if let Ok(Some((existing_item, existing_path, existing_hash, existing_size))) =
+                st.store.find_item_by_file_uid_with_bytes(uid).await
+            {
+                // 命中且确有内容指纹：新条目直接指向已存在的 blob（refcount 只增），省一次网络拉取。
+                if let (Some(item), Some(h)) = (
+                    registered.as_ref().map(|t| t.0),
+                    existing_hash.filter(|s| !s.is_empty()),
+                ) {
+                    let _ = st
+                        .store
+                        .backfill_item_bytes_with_blob(
+                            item,
+                            &existing_path,
+                            None,
+                            &h,
+                            existing_size.unwrap_or(0),
+                        )
+                        .await;
+                    let _ = st
+                        .store
+                        .mark_downloaded(task.chat_id, msg_id, Some(&existing_path))
+                        .await;
+                }
+                st.push_log(&format!(
+                    "cache task {task_id}: msg {msg_id} reused existing blob (file_uid={uid}, existing_item={existing_item})"
+                ));
+                done += 1;
+                let _ = st
+                    .store
+                    .update_cache_task_progress(task_id, done, None)
+                    .await;
+                st.refresh_cache_tasks().await;
+                // BUG-706：跳过本次网络拉取（已达「不重复下载」目标）。
+                continue;
+            }
+        }
         let cancel = st.cache_cancel(task_id);
         let download = cache_one_bytes(st, Some(task_id), task.chat_id, msg_id, &dir);
         tokio::pin!(download);
@@ -7798,6 +7854,16 @@ pub async fn media_item_stream(
             // 不能把「没烤」画成「正在生成缓存」。
             "bakeStatus": last_bake_status(id),
             "bakePriority": bake_priority(id),
+            // BUG-838：下发真实文件路径（不编造）：正在读取的代理/缓存文件 + 源字节路径。
+            // mode=proxy → 成品代理；mode=part → 在途 .part；none → null（前端如实显示无）。
+            "sourcePath": src.display().to_string(),
+            "proxyPath": if ready {
+                serde_json::Value::String(final_p.display().to_string())
+            } else if mode == "part" {
+                serde_json::Value::String(part_p.display().to_string())
+            } else {
+                serde_json::Value::Null
+            },
         }))
         .into_response());
     }
@@ -8100,8 +8166,11 @@ fn transcode_concurrency_limit() -> usize {
     {
         return v.max(1);
     }
+    // BUG-780 复报（2026-11-09 归零全量单测实测 20 核取到 3，断言 ≤2 失败）：
+    // 上界必须钉死 2，不能随核数放宽到 3 —— 后台转码是「不抢前台画面」的资源闸门，
+    // 契约见 `routes::tests::bug780_transcode_limits_are_bounded`。
     std::thread::available_parallelism()
-        .map(|n| (n.get() / 6).clamp(1, 3))
+        .map(|n| (n.get() / 6).clamp(1, 2))
         .unwrap_or(1)
 }
 
@@ -8572,12 +8641,15 @@ mod playback_window_tests {
 
     #[tokio::test]
     async fn urgent_item_jumps_the_queue_when_a_slot_frees() {
-        // 用三路「窗口外」任务占满槽位，模拟旧实现的 FIFO 队头。
-        let mut blockers: Vec<BakeAdmissionGuard> = vec![
-            background_bake_admission(8001).await,
-            background_bake_admission(8002).await,
-            background_bake_admission(8003).await,
-        ];
+        // 槽位容量是机器相关的（BUG-780 上界钳 2 / 单核钳 1，见 transcode_concurrency_limit），
+        // 必须按**实际容量**铺满，不能硬编码 3 —— 否则 limit<3 的机器上第三个 blocker
+        // 永远等不到准入，测试本体挂死（2026-11-09 归零全量单测实证）。
+        let capacity = bake_capacity();
+        assert!(capacity >= 1, "capacity_for 下界钳 1");
+        let mut blockers: Vec<BakeAdmissionGuard> = Vec::with_capacity(capacity);
+        for i in 0..capacity {
+            blockers.push(background_bake_admission(8001 + i as i64).await);
+        }
         let (gen, seq) = declare_playback_window(Some(9004), vec![9001, 9002, 9003, 9004]);
         assert!(gen > 0);
         assert_eq!(seq.len(), 4);
@@ -8602,7 +8674,7 @@ mod playback_window_tests {
         assert_eq!(queue[0].0, 9004, "焦点集必须排在队首，而不是先到的 9001");
         assert_eq!(queue[0].1, 0);
 
-        // 只释放**一个**槽位，其余两个仍被占住：下一个被放行的必须唯一。
+        // 只释放**一个**槽位，其余仍被占住：下一个被放行的必须唯一。
         drop(blockers.remove(0));
         let next = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
             .await
@@ -9270,6 +9342,34 @@ pub async fn patch_transcode_queue(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `POST /api/media/items/:id/cache-status`（BUG-837）：播放路径的状态持久化落点。
+///
+/// 「视频整段放完仍显示未缓存」的根因是播放完成与任何写入**零联动**（媒体表压根
+/// 没有持久状态列）。本端点把播放事实写进 `media_item.cache_status`（派生链的
+/// 第 5 个真源）：body `{ "status": "played" }`（整段播放完成）或 `"cached"`
+/// （字节完整在盘）。非法值 422 —— 一动词一端点，自由文本不进状态列。
+pub async fn set_item_cache_status_route(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let status = body
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("played");
+    if !matches!(status, "played" | "cached") {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "cache status must be 'played' or 'cached'",
+        ));
+    }
+    st.store
+        .set_item_cache_status(id, status)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(serde_json::json!({ "id": id, "cacheStatus": status })))
+}
+
 /// `POST /api/media/items/:id/stream/reset`（BUG-637）：**重建缓存**。
 ///
 /// 语义只有一件事：把这条内容的转码产物清干净，让下一次播放从零开始。
@@ -9575,6 +9675,10 @@ pub struct ActiveFfmpegJob {
     speed_hundredths: Option<u16>,
     threads: usize,
     started_at: i64,
+    /// BUG-838：本路 ffmpeg 正在读写的产物文件（persist=成品代理；live-only=`.part`）。
+    /// `GET /api/media/transcode/active` 随快照下发，状态底栏「正在播放的文件」直接取用；
+    /// 前端只透传不编造路径。
+    file: Option<String>,
 }
 
 fn active_ffmpeg_slots() -> &'static std::sync::Mutex<Vec<ActiveFfmpegJob>> {
@@ -9847,6 +9951,12 @@ pub async fn transcode_run_once(
             speed_hundredths,
             threads: job_threads,
             started_at: unix_secs(),
+            // BUG-838：persist=成品代理 final_p；live-only=在途 part_p。
+            file: Some(if persist {
+                final_p.display().to_string()
+            } else {
+                part_p.display().to_string()
+            }),
         })
     });
 

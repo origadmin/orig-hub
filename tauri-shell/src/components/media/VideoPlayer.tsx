@@ -24,7 +24,7 @@ import {
   useDecodeHealth,
 } from '../../lib/decodeHealth'
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
-import { computePlayedSegments, playedAxisToContent, probeMediaStream, getMediaItem } from '../../api/media'
+import { computePlayedSegments, playedAxisToContent, probeMediaStream, getMediaItem, markMediaCacheStatus } from '../../api/media'
 import { displayCurrentSeconds } from '../../lib/playerTime'
 import { fetchTgTools } from '../../api/tg'
 import { daemonBase } from '../../api/daemon'
@@ -101,6 +101,12 @@ export interface VideoPlayerProps {
   onPlayNext?: () => void
   /** 播完且没有下一集 */
   onEnded?: () => void
+  /**
+   * 媒体库条目 id（BUG-837）。有值时播完调用 `POST /items/:id/cache-status`
+   * 把播放事实写进 `media_item.cache_status`（fire-and-forget，失败不影响播放）；
+   * TG 直流条目不填。
+   */
+  itemId?: number | null
   /** 首选与降级均失败 */
   onFatal?: () => void
   /**
@@ -265,6 +271,44 @@ const SKIP_SEC = 10
 const ANCHOR_MIN_CONTENT_SEC = 10
 /** 控件层淡出时长（与 Tailwind `duration-300` 对齐）：淡出结束后才把控件层移出合成（BUG-217）。 */
 const CONTROLS_FADE_MS = 300
+/**
+ * BUG-218：4x 倍速下控件层可见期（前约 3 秒）上屏节拍劣化 —— 首绘即渲染整条
+ * 控件层（渐变 + 进度条 + 按钮行）的代价全压在第一帧。首绘只挂轻量占位，
+ * 延迟此刻后再按原逻辑挂载整条控件层（交互 / 显示逐字不变，不删任何控件）。
+ */
+const CONTROL_FIRST_PAINT_DEFER_MS = 260
+/**
+ * BUG-834：进入播放页「未起播」时的 probe 门控常量。两处 2500ms 无条件轮询
+ * 共用：准入 + 有界退避（2s→…→10s）+ 请求总数上界。
+ */
+export const PROBE_IDLE_GATE = {
+  /** 准入通过后的起拍间隔（ms） */
+  initialMs: 2000,
+  /** 每拍递增的退避步进（ms） */
+  stepMs: 2000,
+  /** 退避上限（ms）：2s → 4s → 6s → 8s → 10s */
+  maxMs: 10_000,
+  /** 未起播时仅复查准入状态（不发任何 probe 请求）的间隔（ms） */
+  idleCheckMs: 1000,
+  /** 单个 effect 生命周期内允许发出的请求总数上界 */
+  maxRequests: 12,
+} as const
+
+/** BUG-834：probe 准入判据的最小状态。 */
+export interface ProbePlaybackState {
+  /** `<video>` 当前是否正在播放（!paused && !ended）。 */
+  videoPlaying: boolean
+  /** 用户是否已触发播放（点击播放 / autoplay 实际起播；置位后不回退）。 */
+  playbackRequested: boolean
+}
+
+/**
+ * BUG-834：未起播（video 未播放且用户未触发播放）时不发任何 probe 请求。
+ * 导出以便验收直接断言；两处轮询在发请求前都先用它做准入。
+ */
+export function shouldProbePlayback(state: ProbePlaybackState): boolean {
+  return state.videoPlaying || state.playbackRequested
+}
 /** 居中点击反馈图标停留时长 */
 const CENTER_MS = 1500
 /*
@@ -1051,10 +1095,13 @@ function PlayerDebugOverlay({
   videoRef,
   activeSrc,
   contentSpeedRef,
+  startedRef,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>
   activeSrc: string
   contentSpeedRef: React.RefObject<number>
+  /** BUG-834：主组件 `hasStartedRef`，用户是否已触发起播（准入判据之一）。 */
+  startedRef: React.RefObject<boolean>
 }) {
   const [tick, setTick] = useState(0)
   const [mode, setMode] = useState<string>('…')
@@ -1087,7 +1134,25 @@ function PlayerDebugOverlay({
 
   useEffect(() => {
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let attempts = 0
+    /** BUG-834：两处轮询共用同一准入 —— 未起播时不发任何请求。 */
+    const admitted = () =>
+      shouldProbePlayback({
+        videoPlaying: Boolean(
+          videoRef.current && !videoRef.current.paused && !videoRef.current.ended,
+        ),
+        playbackRequested: Boolean(startedRef.current),
+      })
     const poll = async () => {
+      if (cancelled) return
+      // 准入未通过：只按空闲间隔复查状态，不发请求、也不占请求数配额。
+      if (!admitted()) {
+        timer = window.setTimeout(() => void poll(), PROBE_IDLE_GATE.idleCheckMs)
+        return
+      }
+      if (attempts >= PROBE_IDLE_GATE.maxRequests) return
+      attempts += 1
       try {
         const r = await fetchActiveTranscodes()
         if (cancelled) return
@@ -1106,14 +1171,22 @@ function PlayerDebugOverlay({
       } catch {
         /* 服务不可达时保留上次快照，不闪空 */
       }
+      if (cancelled) return
+      // 有界退避 2s → … → 10s，且请求总数有上界
+      timer = window.setTimeout(
+        () => void poll(),
+        Math.min(
+          PROBE_IDLE_GATE.initialMs + PROBE_IDLE_GATE.stepMs * (attempts - 1),
+          PROBE_IDLE_GATE.maxMs,
+        ),
+      )
     }
     void poll()
-    const id = window.setInterval(() => void poll(), 2500)
     return () => {
       cancelled = true
-      window.clearInterval(id)
+      if (timer) window.clearTimeout(timer)
     }
-  }, [])
+  }, [videoRef, startedRef])
 
   useEffect(() => {
     let cancelled = false
@@ -1142,12 +1215,39 @@ function PlayerDebugOverlay({
       }
       setTick((n) => n + 1)
     }, 1000)
+    let probeTimer: ReturnType<typeof setTimeout> | undefined
+    let probeController: AbortController | null = null
+    let probeAttempts = 0
+    const admitted = () =>
+      shouldProbePlayback({
+        videoPlaying: Boolean(
+          videoRef.current && !videoRef.current.paused && !videoRef.current.ended,
+        ),
+        playbackRequested: Boolean(startedRef.current),
+      })
     const probe = async () => {
-      const r = await probeMediaStream(activeSrc)
+      if (cancelled) return
+      // BUG-834：未起播（video 未播放且用户未触发播放）时不发任何 probe 请求。
+      if (!admitted()) {
+        probeTimer = window.setTimeout(() => void probe(), PROBE_IDLE_GATE.idleCheckMs)
+        return
+      }
+      if (probeAttempts >= PROBE_IDLE_GATE.maxRequests) return
+      probeAttempts += 1
+      probeController = new AbortController()
+      const r = await probeMediaStream(activeSrc, probeController.signal)
       if (r && !cancelled) setMode(r.mode)
+      if (cancelled) return
+      // 有界退避 2s → … → 10s，且请求总数有上界
+      probeTimer = window.setTimeout(
+        () => void probe(),
+        Math.min(
+          PROBE_IDLE_GATE.initialMs + PROBE_IDLE_GATE.stepMs * (probeAttempts - 1),
+          PROBE_IDLE_GATE.maxMs,
+        ),
+      )
     }
     void probe()
-    const pid = window.setInterval(() => void probe(), 2500)
     void fetchTgTools()
       .then((tg) => {
         if (!cancelled) setServer(tg.ffmpeg)
@@ -1156,9 +1256,10 @@ function PlayerDebugOverlay({
     return () => {
       cancelled = true
       window.clearInterval(id)
-      window.clearInterval(pid)
+      if (probeTimer) window.clearTimeout(probeTimer)
+      probeController?.abort()
     }
-  }, [activeSrc, videoRef])
+  }, [activeSrc, videoRef, startedRef])
 
   // rVFC 逐帧采样：保留最近 120 帧（≈2 s @60fps），供 fps 与帧间隔分位使用。
   useEffect(() => {
@@ -1341,6 +1442,7 @@ export function VideoPlayer({
   nextUp,
   onPlayNext,
   onEnded,
+  itemId,
   onFatal,
   hasVideoTrack = true,
   compatSrc,
@@ -1434,6 +1536,19 @@ export function VideoPlayer({
    */
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [showControls, setShowControls] = useState(true)
+  /**
+   * BUG-218：首绘期只挂轻量占位，延迟 `CONTROL_FIRST_PAINT_DEFER_MS` 后才挂载
+   * 整条控件层。控件层自身的显示 / 隐藏 / 交互逻辑（`controlsVisible`、
+   * `chromeMounted` / `chromeShown`）完全不变。
+   */
+  const [controlsReady, setControlsReady] = useState(false)
+  useEffect(() => {
+    const id = window.setTimeout(
+      () => setControlsReady(true),
+      CONTROL_FIRST_PAINT_DEFER_MS,
+    )
+    return () => window.clearTimeout(id)
+  }, [])
   /**
    * 控件层是否应可见。
    *
@@ -2474,12 +2589,15 @@ export function VideoPlayer({
    */
   const onVideoEnded = useCallback(() => {
     setIsPlaying(false)
+    // BUG-837：播放完成的唯一持久化落点 —— 此前 onVideoEnded 只做 UI 收尾，
+    // 「整段放完仍显示未缓存」的状态漂移由此打通（fire-and-forget，失败静默）。
+    if (itemId != null) void markMediaCacheStatus(itemId)
     if (nextUp && autoPlayNext) {
       onPlayNext?.()
       return
     }
     onEnded?.()
-  }, [nextUp, autoPlayNext, onPlayNext, onEnded])
+  }, [nextUp, autoPlayNext, onPlayNext, onEnded, itemId])
 
   /**
    * BUG-428：live 转码流上 `ended` 不可靠，用真源总时长兜底判定「真的播完了」。
@@ -2747,6 +2865,7 @@ export function VideoPlayer({
           videoRef={videoRef}
           activeSrc={activeSrc}
           contentSpeedRef={activeContentSpeedRef}
+          startedRef={hasStartedRef}
         />
       )}
 
@@ -2879,6 +2998,7 @@ export function VideoPlayer({
       {fatal && !noContent && (
         <div
           role="alert"
+          // BUG-691: 唯一 testid
           data-testid="player-decode-error"
           className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
         >
@@ -2901,7 +3021,8 @@ export function VideoPlayer({
       {halted && !noContent && (
         <div
           role="alert"
-          data-testid="player-decode-error"
+          // BUG-691: 唯一 testid
+          data-testid="player-decode-error-halted"
           data-reason={fellBack ? 'both' : 'codec'}
           className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
         >
@@ -2932,7 +3053,8 @@ export function VideoPlayer({
       {/* 解码异常提示（onError 抓不到的两类静默失败，BUG-034） */}
       {!fatal && !halted && decode !== 'ok' && !noContent && (
         <p
-          data-testid="player-decode-error"
+          // BUG-691: 唯一 testid
+          data-testid="player-decode-error-hint"
           className="absolute bottom-20 left-1/2 z-20 max-w-[80%] -translate-x-1/2 rounded-md border border-white/20 bg-black/70 px-3 py-1.5 text-center text-xs text-white/90 backdrop-blur-sm"
         >
           {t(decodeStateKey(decode) ?? 'tg.decodeFail')}
@@ -2969,7 +3091,15 @@ export function VideoPlayer({
         />
       )}
 
-      {/* 控件层 */}
+      {/* 控件层（BUG-218：首绘期只渲染轻量占位，整条控件层延迟 CONTROL_FIRST_PAINT_DEFER_MS 再绘） */}
+      {!controlsReady ? (
+        <div
+          id="player-controls-toolbar"
+          role="toolbar"
+          aria-label={t('player.controls')}
+          className="pointer-events-none absolute inset-0 z-10"
+        />
+      ) : (
       <div
         id="player-controls-toolbar"
         role="toolbar"
@@ -3300,6 +3430,7 @@ export function VideoPlayer({
           </div>
         </div>
       </div>
+      )}
     </div>
   )
 }

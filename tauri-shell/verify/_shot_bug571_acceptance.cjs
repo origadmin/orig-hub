@@ -30,7 +30,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms))
   )
   await delay(1500)
   const titles = await page.evaluate(() => {
-    const eps = [...document.querySelectorAll('[data-testid="episode-source-quality"]')]
+    const eps = [...document.querySelectorAll('[data-testid="episode-source-quality"], [data-testid="episode-source-quality-alt"]')]
     return eps.map((e) => e.textContent.trim())
   })
   await page.screenshot(path.join(outDir, 'bug571_series967_clean_titles.png'), { fullPage: false })

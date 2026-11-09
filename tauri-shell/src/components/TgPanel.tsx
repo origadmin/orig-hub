@@ -72,6 +72,8 @@ import type { MediaSeries } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
+// BUG-594：与顶部全局搜索框共用同一行工具栏高度 token（单一真源）
+import { TOOLBAR_FIELD_HEIGHT } from './TgGlobalSearch'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
 import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
@@ -142,6 +144,18 @@ const LOCATE_MAX_PAGES = 20
  * 调定点取不会与「本地已有」重复；命中即渲染定位卡，未命中再翻页确认。
  */
 const LOCATE_BY_ID_AFTER_PAGES = 0
+
+/**
+ * BUG-435：回溯补库「由进行中归零」的一次性判定谓词。
+ *
+ * 服务端到达目标/最旧/游标不动会 `clear_backfill`（`backfillUntil` → 0），但
+ * 前端的筛选/已存列表是进入时拉的一次快照，不会随补库完成自动刷新 —— 用户
+ * 看到的仍是旧内容（原档方案 A）。这里把「聚合 backfillUntil 的 `>0 → 0`
+ * 跃迁」独立成可 grep 的谓词，供下方 `backfillUntilSettledTick` 逻辑复用：
+ * 只在跃迁那一刻抬一次 `feedReloadTick`，稳定态不重复抬升，绝不每帧刷。
+ */
+const BACKFILL_SETTLED_RELOAD = (prevUntil: number, nextUntil: number): boolean =>
+  prevUntil > 0 && nextUntil === 0
 
 /**
  * 相册级缓存进度（BUG-181 扩展）：
@@ -768,6 +782,31 @@ export function TgPanel(
   const [pendingNew, setPendingNew] = useState(0)
   /** 显式刷新信号：提示条点击时触发消息流重载 */
   const [feedReloadTick, setFeedReloadTick] = useState(0)
+  /**
+   * BUG-435：backfillUntilSettledTick —— 回溯补库「由 >0 归零」的一次性刷新信号。
+   *
+   * `monitoredList` 会随同步/增删/手工刷新重取；每次重取把聚合 backfillUntil 与
+   * 上一轮（ref）比对，仅在本轮补库完成（`>0 → 0`）时 +1。用独立计数器而非每帧
+   * 判定：一次跃迁只抬一次，稳定态不重复，绝不每帧重刷。
+   */
+  const [backfillUntilSettledTick, setBackfillUntilSettledTick] = useState(0)
+  const prevBackfillUntilRef = useRef(0)
+  /** 所有监控频道的聚合回溯目标（取最大值）：>0 = 仍有频道在补库，0 = 全部结束 */
+  const backfillUntilAggregate = useMemo(
+    () => monitoredList.reduce((mx, c) => Math.max(mx, c.backfillUntil ?? 0), 0),
+    [monitoredList],
+  )
+  useEffect(() => {
+    if (BACKFILL_SETTLED_RELOAD(prevBackfillUntilRef.current, backfillUntilAggregate)) {
+      setBackfillUntilSettledTick((v) => v + 1)
+    }
+    prevBackfillUntilRef.current = backfillUntilAggregate
+  }, [backfillUntilAggregate])
+  /** 消费一次性信号：抬 feedReloadTick 触发筛选/已存列表重载，仅一次。 */
+  useEffect(() => {
+    if (backfillUntilSettledTick === 0) return
+    setFeedReloadTick((v) => v + 1)
+  }, [backfillUntilSettledTick])
   /**
    * 监控内容查找：跨全部监控频道筛内容，输入非空时第二列切换为结果视图（按频道分组）。
    *
@@ -3790,7 +3829,8 @@ export function TgPanel(
               {cameFromListRef.current !== null && (
                 <Button
                   variant="ghost"
-                  size="xs"
+                  /* BUG-594：与同排工具统一 32px（sm = h-8），不再用 xs = h-7 */
+                  size="sm"
                   className="shrink-0 text-[12px]"
                   onClick={() => {
                     // 回到进来之前的分组列表（TGM-03：瞬态前模式同款语义）
@@ -3802,7 +3842,9 @@ export function TgPanel(
                   ← {t('tg.backToFeed')}
                 </Button>
               )}
-              <TgAvatar id={selectedChannel.id} title={selectedChannel.title} size={9} />
+              {/* BUG-594：头像降到 32px（size=8 即 h-8，TgAvatar 现行合法档中
+                  最接近 h-8 的一档；原 size=9 = 36px 会把 32px 标题行撑破） */}
+              <TgAvatar id={selectedChannel.id} title={selectedChannel.title} size={8} />
               <div className="min-w-0 flex-1">
                 <p className="flex min-w-0 items-baseline gap-1.5 text-sm font-semibold text-fg-strong">
                   <span className="truncate">{selectedChannel.title}</span>
@@ -3836,7 +3878,8 @@ export function TgPanel(
                   id="tg-channel-monitor-select"
                   testId="tg-channel-monitor-select"
                   ariaLabel={t('tg.monitorState')}
-                  className="h-8"
+                  /* BUG-594：与搜索框/返回按钮/头像共用同一行高度 token（32px） */
+                  className={TOOLBAR_FIELD_HEIGHT}
                   disabled={monitorSaving}
                   value={
                     !monitoredSet.has(selectedChannel.id)

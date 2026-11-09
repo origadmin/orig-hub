@@ -191,6 +191,8 @@ function toViewerItem(i: MediaItem): ViewerItem {
      * 一条必然 404 的跨域错位地址。只有库内条目有转码流。
      */
     streamSrc: i.kind === 'video' ? mediaItemStreamUrl(i.id) : undefined,
+    // BUG-837：显式携带媒体条目 id，播放完成打点用它（不走 chatId===0 隐式约定）。
+    mediaItemId: i.id,
     poster: i.poster ?? null,
     // 非 video 一律不挂剧集（与 `useGoLibrary` 同一口径）：图片/音频/文档永远不进
     // 剧集。`series_id` 是历史推导值，须按 kind 压成 null，防止旧照片分集数据把
@@ -2010,13 +2012,14 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               {backendDownText}
               {backendDownReason ? ` · ${backendDownReason}` : ''}
             </span>
+            {/* BUG-691: 唯一 testid —— 两份实现改名加语义后缀：顶部 banner 重试 */}
             <Button
               size="sm"
               variant={TONE_VARIANT.secondary}
               className="h-6 px-2 text-[11px]"
               disabled={libRetrying}
               onClick={() => void probeLibrary(true)}
-              data-testid="media-backend-retry"
+              data-testid="media-backend-retry-banner"
             >
               {libRetrying ? t('media.connecting') : t('media.retryConnect')}
             </Button>
@@ -2080,13 +2083,14 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                 {backendDownReason}
               </p>
             ) : null}
+            {/* BUG-691: 唯一 testid —— 两份实现改名加语义后缀：整页占位重试 */}
             <Button
               size="sm"
               variant={TONE_VARIANT.secondary}
               className="h-7 px-3 text-xs"
               disabled={libRetrying}
               onClick={() => void probeLibrary(true)}
-              data-testid="media-backend-retry"
+              data-testid="media-backend-retry-placeholder"
             >
               {libRetrying ? t('media.connecting') : t('media.retryConnect')}
             </Button>

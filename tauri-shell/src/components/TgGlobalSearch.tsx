@@ -6,6 +6,15 @@ import { useTgSearch } from '../store/tgSearch'
 import { ClearableInput } from './ui/clearable-input'
 
 /**
+ * BUG-594：TG 头部工具栏「同一行控件」的共享高度 token —— 32px（`h-8`）。
+ *
+ * 搜索框容器、频道头部的返回按钮 / 头像 / 监控下拉过去各挑高度（h-7 / 36px /
+ * h-8），同排必然分叉（与 BUG-541 历史坑同型）。统一到这一个常量，不给单个
+ * 控件开例外；`TgPanel.tsx` 的同排下拉直接导入复用，保持单一真源。
+ */
+export const TOOLBAR_FIELD_HEIGHT = 'h-8'
+
+/**
  * 顶部上下文栏的全局监控查找（BUG-100 方案 A）。
  *
  * 位置判定：搜索范围是**全部监控频道**，原先却挂在频道标题栏（单频道语义）或结果视图
@@ -55,7 +64,7 @@ export const TgGlobalSearch = memo(function TgGlobalSearch() {
         ariaLabel={t('tg.globalSearchClear')}
         testid="tg-global-search-input"
         clearTestid="tg-global-search-clear"
-        containerClassName="flex h-7 w-80 min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2/40 px-2"
+        containerClassName={`flex ${TOOLBAR_FIELD_HEIGHT} w-80 min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2/40 px-2`}
         inputClassName="h-full text-[12px]"
         leftAdornment={
           <svg

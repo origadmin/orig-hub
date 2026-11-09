@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DialogShell } from '../../components/ui/dialog'
 import { Check, ChevronDown, Film, Loader2, RefreshCw, TriangleAlert, X } from 'lucide-react'
 
 import { useTranslation } from '../../i18n'
@@ -620,15 +621,15 @@ export function TranscodePanel(props: {
 
       {/* ── 素材选择（只列已落盘视频）──────────────────────────── */}
       {pickerOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          data-testid="transcode-source-dialog"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPickerOpen(false)
-          }}
+        <DialogShell
+          title={t('transcode.sourceTitle')}
+          onClose={() => setPickerOpen(false)}
+          testId="transcode-source-dialog"
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          shellClassName="w-[min(640px,92vw)]"
         >
           <div className="flex h-[min(560px,80vh)] w-[min(640px,92vw)] flex-col rounded-lg border border-border bg-surface shadow-xl">
-            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
+            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2 pr-12">
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-fg-strong">{t('transcode.sourceTitle')}</h3>
                 <p className="text-[11px] text-muted">{t('transcode.sourceHint')}</p>
@@ -769,7 +770,7 @@ export function TranscodePanel(props: {
               </div>
             </div>
           </div>
-        </div>
+        </DialogShell>
       ) : null}
 
       {/* BUG-851：合集播放（逐段 byte-range，禁 MSE/HLS）。 */}

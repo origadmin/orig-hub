@@ -40,6 +40,14 @@ SPECIAL = {
     # 指向现存清单，避免把「还没写的脚本」伪装成已入库的验收物。
     "tauri-shell/verify/verify_bug307_sidebar_split.cjs":
         "tauri-shell/verify/MANIFEST.md",
+    # BUG-686（2026-11-09）：零挂载孤儿组件删除 —— 历史证据里的「旧实现」落点
+    # 改指现行唯一实现（SeriesDetail.tsx）；台账幽灵面清理见 BUG-686 档。
+    "tauri-shell/src/components/media/SeriesHero.tsx":
+        "tauri-shell/src/components/media/SeriesDetail.tsx",
+    "tauri-shell/src/components/media/EpisodeExpanded.tsx":
+        "tauri-shell/src/components/media/SeriesDetail.tsx",
+    "tauri-shell/src/components/media/SeriesAlbum.tsx":
+        "tauri-shell/src/components/media/SeriesDetail.tsx",
 }
 
 

@@ -512,7 +512,9 @@ def main() -> int:
         # 五原则/评估/可核引用），**严于**旧规的 `## 验收证据`，故认作等价验收章节。
         # 反向验牙：不带归零段的档一律走旧规，下面 closed 签收日期检查不放宽 ——
         # 否则「把状态改一改就过」会重新变成恒绿。
-        zeroed = re.search(r"^##\s*归零验收[^\n]*$", text, re.M) is not None
+        # 2026-11-09 追加：实修档的 `## 实施验收（统一管理）` 含真实代码落点、
+        # 自动验收命令/响应体、符号存在性断言，严于旧规，同样认作等价验收章节。
+        zeroed = re.search(r"^##\s*(?:归零验收|实施验收)[^\n]*$", text, re.M) is not None
         inherited = re.search(r"(?m)^- 承接：`", text) is not None
         CONFIRM_FROM = datetime.date(2026, 10, 31)
         confirm_val = field.get("用户确认", "").strip()
@@ -569,7 +571,7 @@ def main() -> int:
         # 归零段 = 验收证据段（见上文 2026-11-09 口径统一）；旧档仍按 `## 验收证据`。
         # 一段档常有**两个**验收章节（历史 `## 验收证据` + 末尾 `## 归零验收`），
         # 只取第一个会把归零段的可核引用漏掉 —— 全部拼接才是「这份档验过什么」。
-        ev_heads = list(re.finditer(r"^##\s*(?:验收证据|归零验收[^\n]*)\s*$", text, re.M))
+        ev_heads = list(re.finditer(r"^##\s*(?:验收证据|归零验收[^\n]*|实施验收[^\n]*)\s*$", text, re.M))
         has_ev = bool(ev_heads)
         ev_body = "".join(
             text[h.end():].split("\n## ", 1)[0] for h in ev_heads

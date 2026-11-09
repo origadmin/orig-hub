@@ -195,7 +195,7 @@ const cmpQ = (a, b) => {
     if (MUTATION) {
       await page.evaluate(() => {
         // 变异①：清空质量串
-        document.querySelectorAll('[data-testid="episode-source-quality"]').forEach((el) => {
+        document.querySelectorAll('[data-testid="episode-source-quality"], [data-testid="episode-source-quality-alt"]').forEach((el) => {
           el.textContent = ''
         })
         // 变异②：拆掉挂载按钮
@@ -219,7 +219,7 @@ const cmpQ = (a, b) => {
 
     // ⑤ 质量串
     const qTexts = await page.evaluate(() =>
-      [...document.querySelectorAll('[data-testid="episode-source-quality"]')].map((el) => el.textContent.trim()),
+      [...document.querySelectorAll('[data-testid="episode-source-quality"], [data-testid="episode-source-quality-alt"]')].map((el) => el.textContent.trim()),
     )
     const qOk =
       qTexts.length >= 1 && qTexts.every((t) => t.length > 0 && /(\d+p|\d+(\.\d+)?\s*(M|k)bps|\d+(\.\d+)?\s*(B|KB|MB|GB))/.test(t))

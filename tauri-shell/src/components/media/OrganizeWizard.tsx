@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import {
@@ -102,13 +103,14 @@ export function OrganizeWizard(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      title={t('media.organize.title', { n: itemIds.length })}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-3xl"
     >
       <div
         className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-lg border border-border-subtle bg-surface shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         data-testid="organize-wizard"
       >
         <h4 className="border-b border-border-subtle/60 px-4 py-3 text-[13px] font-semibold text-fg-strong">
@@ -276,6 +278,6 @@ export function OrganizeWizard(props: {
           </div>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }

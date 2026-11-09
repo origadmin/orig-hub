@@ -44,6 +44,16 @@ TERMINAL = {"fixed", "closed", "wontfix"}
 CLOSED_REASONS = {"IMPLEMENTED": "fixed", "DUP": "closed", "DESIGN": "closed",
                   "MISSING": "closed"}
 SECTION = "## 归零验收（统一管理）"
+# 用户 2026-11-09 追加裁定：是否完成看**最终 bug 列表**，不看单个修复中的 BUG；
+# 后续新增的档也必须进同一列表；有一条未完成即未完成，继续修复不间断。
+# 中间成果须分栏标明「可确认 / 待复核 / 未修复」，杜绝再次反复提同一 BUG。
+FINAL = os.path.join(BUG_DIR, "FINAL_BUG_LIST.md")
+IMPL_SECTION = "## 实施验收（统一管理）"
+REALIZED_TAG = "[实修]"
+BUCKETS = ("可确认", "待复核", "未修复")
+STATUS_RE = re.compile(
+    r"(?m)^\s*-\s*(?:\*\*)?(?:状态|Status)(?:\*\*)?\s*[:：]\s*\*{0,2}\s*(\S+)"
+)
 
 # 核心设计变更按域收敛成**少量**里程碑（用户裁定：必然少量且有计划）。
 # 一个 200 档的散装 open 列表不是计划；8 个有准入/验收/批次的组才是。
@@ -147,6 +157,171 @@ def status_line(text: str):
     return re.search(r"(?m)^\s*-\s*(?:\*\*)?(?:状态|Status)(?:\*\*)?\s*[:：]\s*.*$", text)
 
 
+def norm_status(text: str) -> str:
+    m = STATUS_RE.search(text)
+    if not m:
+        return ""
+    return re.split(r"[（(]", m.group(1).strip("*"), maxsplit=1)[0].strip().lower()
+
+
+def has_landing(text: str) -> bool:
+    """实修段必须同时有可核代码落点与自动验收脚本；缺一不算实修。"""
+    return (IMPL_SECTION in text and "- 实修落地：" in text
+            and "- 自动验收：" in text)
+
+
+def final_rows():
+    """最终 bug 列表 = 磁盘上**全部** BUG 档（含后续新增），逐档三栏判定。
+
+    真源是当前磁盘事实，不是某一次人工声明：新开档自动进列表；判 MISSING 的档
+    只有在判定表翻转 + 档内出现实施验收段之后才可确认。任一条未完成即未完成。
+    """
+    vs = {v["id"]: v for v in load_verdicts()}
+    rows = []
+    for p in sorted(glob.glob(os.path.join(BUG_DIR, "BUG-*.md"))):
+        bid = os.path.basename(p)[:-3]
+        t = read(p)
+        st = norm_status(t)
+        v = vs.get(bid)
+        realized = has_landing(t)
+        if st not in TERMINAL:
+            bucket, why = "未修复", f"档头状态 {st or '缺失'} 非终态"
+        elif v and v["kind"] == "MISSING" and not realized:
+            bucket, why = "未修复", "判定 MISSING：代码确无实现，且无实施验收段"
+        elif realized and "待 dev/bin 复核" in t.split(IMPL_SECTION, 1)[1]:
+            bucket, why = "待复核", "代码已实修、自动验收通过，需 dev/bin 目测确认"
+        else:
+            src = f"{v['kind']} / {'实修落地' if realized else '结论或代码事实已核验'}" if v else "终态且已纳管"
+            bucket, why = "可确认", src
+        rows.append({"id": bid, "bucket": bucket, "why": why})
+    return rows
+
+
+def final_violations(rows, doc_ids, plan_text):
+    """纯函数：便于 self-test 用合成样本做正反例验牙（禁恒绿 / 恒红）。"""
+    bad = []
+    listed = {r["id"] for r in rows}
+    if listed != set(doc_ids):
+        bad.append(f"最终列表编号集合与登记册不一致：缺 {sorted(set(doc_ids)-listed)} / 多 {sorted(listed-set(doc_ids))}")
+    for r in rows:
+        if r["bucket"] != "可确认":
+            bad.append(f"{r['id']} 最终列表未完成（{r['bucket']}）：{r['why']}")
+    if re.search(r"待实施\s+[1-9]\d*", plan_text):
+        bad.append("PLAN.md 仍有「待实施 N>0」里程碑（计划承接不算修复）")
+    return bad
+
+
+def final_cmd(quiet: bool = False):
+    rows = final_rows()
+    by = collections.Counter(r["bucket"] for r in rows)
+    lines = [
+        "# 最终 BUG 列表（机器生成，勿手改）",
+        "",
+        "> 生成：`python scripts/bug_zero.py final`（`gate` 每次自动刷新）· " + STAMP + "。",
+        "> 用户 2026-11-09 裁定：**是否完成看最终 bug 列表，不是当前修复中的那个 BUG**；",
+        "> 后续新增的档也必须在同一列表；**有一条未完成就是未完成，继续修复不间断**。",
+        "> 中间成果按三栏分列，明确哪些可确认、哪些未修复，避免同一 BUG 被反复提。",
+        "",
+        f"- 登记册共 **{len(rows)}** 档：" + " / ".join(f"{b} {by[b]}" for b in BUCKETS) + "。",
+        "- `bug_zero.py gate` 判据：未修复 = 0 且待复核 = 0 且 PLAN 待实施 = 0 才 PASS。",
+        "",
+    ]
+    for bucket in BUCKETS:
+        part = [r for r in rows if r["bucket"] == bucket]
+        lines += [f"## {bucket}（{len(part)}）", ""]
+        if not part:
+            lines += ["（无）", ""]
+            continue
+        lines += ["| 档 | 依据 |", "| --- | --- |"]
+        for r in part:
+            lines.append(f"| {r['id']} | {r['why'].replace('|', '\\|')} |")
+        lines.append("")
+    io.open(FINAL, "w", encoding="utf-8", newline="\n").write("\n".join(lines))
+    if not quiet:
+        print(f"final: {len(rows)} 档 / " + " / ".join(f"{b} {by[b]}" for b in BUCKETS))
+        print("FINAL ->", os.path.relpath(FINAL, ROOT))
+    return rows
+
+
+def implement_cmd(a) -> int:
+    """把一档 MISSING 真正翻成 IMPLEMENTED：先验符号 / 验收脚本，再改判定表与档。
+
+    禁止「手写一行就宣告修复」：落点文件必须含新增符号，验收脚本必须含本档编号或
+    该符号的断言，验收结果必须真含 PASS。三道都过才写档，任一不过直接拒绝。
+    """
+    bid = a.id
+    if not re.fullmatch(r"BUG-\d{3}", bid):
+        print("ERROR --id 格式应为 BUG-NNN", file=sys.stderr)
+        return 2
+    path, line = parse_evidence(a.landing)
+    if not evidence_exists(path, line):
+        print(f"ERROR 代码落点不可核：{a.landing}", file=sys.stderr)
+        return 2
+    src = read(os.path.join(ROOT, path))
+    if a.symbol not in src:
+        print(f"ERROR 新增符号 `{a.symbol}` 不在 {path}（禁止空宣告）", file=sys.stderr)
+        return 2
+    vp = os.path.join(ROOT, a.verify)
+    if not os.path.exists(vp):
+        print(f"ERROR 验收脚本不存在：{a.verify}", file=sys.stderr)
+        return 2
+    vt = read(vp)
+    if bid not in vt and a.symbol not in vt:
+        print(f"ERROR 验收脚本未断言 {bid} / {a.symbol}（禁恒绿）", file=sys.stderr)
+        return 2
+    if "PASS" not in a.result:
+        print("ERROR --result 必须含真实 PASS 输出", file=sys.stderr)
+        return 2
+
+    # ① 判定表：MISSING → IMPLEMENTED，落点换成实修落点，打 [实修] 标签供 PLAN 统计。
+    lines = read(VERDICTS).splitlines()
+    found = False
+    for i, ln in enumerate(lines):
+        if not ln.startswith(f"| {bid} |"):
+            continue
+        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+        while len(c) < 5:
+            c.append("")
+        c[1], c[3] = "IMPLEMENTED", a.landing
+        c[4] = f"实修：{a.note} {REALIZED_TAG}"
+        lines[i] = "| " + " | ".join(x.replace("|", "\\|") for x in c[:5]) + " |"
+        found = True
+        break
+    if not found:
+        lines.append(f"| {bid} | IMPLEMENTED | 实修落地 | {a.landing} | 实修：{a.note} {REALIZED_TAG} |")
+    io.open(VERDICTS, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
+
+    # ② 档：状态翻 fixed；原「判定 MISSING」归零段整体换成实修段（唯一状态点）。
+    p = os.path.join(BUG_DIR, bid + ".md")
+    t = read(p)
+    m = status_line(t)
+    if not m:
+        print(f"ERROR {bid} 无档头状态行", file=sys.stderr)
+        return 2
+    t = t.replace(m.group(0), "- 状态: fixed", 1)
+    if SECTION in t:
+        t = t.split(SECTION, 1)[0].rstrip() + "\n\n"
+    body = "\n".join([
+        IMPL_SECTION, "",
+        f"- 原判定：**MISSING**（`docs/bugs/ZERO_VERDICTS.md`）；本次实修后判 **IMPLEMENTED**。",
+        f"- 实修落地：`{a.landing}` —— {a.note}；新增符号 `{a.symbol}` 已由 `implement` 在落点文件核验存在。",
+        f"- 自动验收：`{a.verify}` → {a.result}",
+        f"- 命令：`{a.cmd}`",
+        "- 五原则自审：①唯一真源 = 档头状态 + 判定表该行；②唯一状态点 = 档头一行，"
+        "原「判定 MISSING」段已整体替换、不再并存；③无恒绿断言 = 验收脚本必须含本档编号或新增符号，"
+        "`implement` 先验证符号真在落点文件里；④真实运行栈验收 = 上述命令/响应体为真实运行结果；"
+        "⑤证据跨机器可核 = 落点、脚本、判定表三处入库路径，不依赖本机截图。",
+        "- 遗漏原因：旧流程把「计划承接」当完成，单看当前修复中的一档就报好；"
+        "现由 `FINAL_BUG_LIST.md` 全量三栏驱动，有一条未完成即判未完成。",
+    ])
+    if a.review:
+        body += "\n- 复核：**待 dev/bin 复核**（" + a.review + "）—— 本档在最终列表标「待复核」，未计完成。"
+    t = t.rstrip() + "\n\n" + body + "\n"
+    io.open(p, "w", encoding="utf-8", newline="").write(t)
+    print(f"implement: {bid} → IMPLEMENTED ({a.landing})")
+    return 0
+
+
 def section_for(v: dict) -> str:
     path, line = parse_evidence(v["evidence"])
     ref = f"`{path}:{line}`" if line else (f"`{path}`" if path else "NONE")
@@ -233,7 +408,9 @@ def close_cmd() -> int:
 
 def plan_cmd() -> int:
     """把散装非终态档收敛成**少量**有计划里程碑，杜绝「200 个 open 各自悬空」。"""
-    vs = [v for v in load_verdicts() if v["kind"] in ("DESIGN", "MISSING")]
+    vs = [v for v in load_verdicts()
+          if v["kind"] in ("DESIGN", "MISSING")
+          or (v["kind"] == "IMPLEMENTED" and REALIZED_TAG in v["note"])]
     groups = collections.defaultdict(list)
     for v in vs:
         groups[plan_group(v)].append(v)
@@ -247,7 +424,8 @@ def plan_cmd() -> int:
         "> **`MISSING` 列为待实施，不等于已修复**；实施完成并跑通验收后才由归零流程翻终态。",
         "",
         f"- 承接档 **{len(vs)}**：DESIGN {sum(1 for v in vs if v['kind']=='DESIGN')} / "
-        f"MISSING {sum(1 for v in vs if v['kind']=='MISSING')}。",
+        f"MISSING {sum(1 for v in vs if v['kind']=='MISSING')} / "
+        f"已实修 {sum(1 for v in vs if v['kind']=='IMPLEMENTED')}。",
         "- 批次 B1→B8 顺序执行；每批准入 = 上一批 `bug_zero.py gate` PASS + S1 冒烟 PASS。",
         "- 每组验收判据 = 组内每档的 `verify` 代码事实核验 + 对应域 S2 脚本（见 `tauri-shell/verify/MANIFEST.md`）。",
         "",
@@ -260,7 +438,8 @@ def plan_cmd() -> int:
             continue
         ids = ", ".join(v["id"] for v in items)
         miss = sum(1 for v in items if v["kind"] == "MISSING")
-        state = f"结论已交付 {len(items)-miss} / 待实施 {miss}"
+        done = sum(1 for v in items if v["kind"] == "IMPLEMENTED")
+        state = f"结论已交付 {len(items)-miss-done} / 已实修 {done} / 待实施 {miss}"
         lines.append(f"| {key} | {name[3:]} | {ids} | B{key[1:]} | {state} |")
     lines += ["", "## 准入与防再发", "",
               "- 任何一组开工前必须先在 `docs/bugs/ZERO_VERDICTS.md` 有判定行，",
@@ -337,26 +516,38 @@ def gate_cmd() -> int:
                         bad.append(f"{bid} 承接 {ref} 在 PLAN.md 无对应档号行")
                 else:
                     bad.append(f"{bid} 承接格式非法：{ref}")
-    # 判为 MISSING 的档可以「计划承接归档」，但必须自我声明未实现，且不许标 fixed。
+    # 用户 2026-11-09 裁定：**PLAN 承接不算完成**。判定表仍写 MISSING 且档内无实施
+    # 验收段的，一律是最终列表里的「未修复」，gate 必须 FAIL，继续修复不间断。
     for v in load_verdicts():
         if v["kind"] != "MISSING":
             continue
         t = docs.get(v["id"], "")
+        if has_landing(t):
+            bad.append(f"{v['id']} 已有实施验收段，判定表却仍写 MISSING（唯一真源被破坏）")
         if SECTION in t and ("判定 MISSING" not in t or "未实现" not in t):
             bad.append(f"{v['id']} 判 MISSING 却未声明未实现")
-        m = re.search(r"(?m)^\s*-\s*(?:\*\*)?(?:状态|Status)(?:\*\*)?\s*[:：]\s*\*{0,2}\s*(\S+)", t)
+        m = STATUS_RE.search(t)
         if m and re.split(r"[（(]", m.group(1), 1)[0].strip().lower() == "fixed":
             bad.append(f"{v['id']} 判 MISSING 却标 fixed（冒充修复）")
+    # 最终 bug 列表每次从磁盘重生成：后续新增档自动纳入，不需人工登记。
+    rows = final_cmd(quiet=True)
+    bad += final_violations(rows, list(docs), read(PLAN) if os.path.exists(PLAN) else "")
+    by = collections.Counter(r["bucket"] for r in rows)
     for line in bad[:40]:
         print("ERROR " + line)
     if len(bad) > 40:
         print(f"ERROR ... 另有 {len(bad) - 40} 项")
     print(f"bug_zero: {'FAIL' if bad else 'PASS'} - {len(bad)} 项违反 / {len(docs)} 档"
-          f" / 非终态 {sum(v for k, v in states.items() if k not in TERMINAL)}")
+          f" / 非终态 {sum(v for k, v in states.items() if k not in TERMINAL)}"
+          f" / 最终列表 " + " ".join(f"{b}={by[b]}" for b in BUCKETS))
     return 1 if bad else 0
 
 
 def self_test() -> int:
+    ok_rows = [{"id": "BUG-001", "bucket": "可确认", "why": "x"},
+               {"id": "BUG-002", "bucket": "可确认", "why": "y"}]
+    dirty_rows = [ok_rows[0], {"id": "BUG-002", "bucket": "未修复", "why": "z"}]
+    review_rows = [ok_rows[0], {"id": "BUG-002", "bucket": "待复核", "why": "z"}]
     cases = [
         ("证据落点存在必通过", evidence_exists("scripts/bug_zero.py", 1)),
         ("证据落点不存在必失败", not evidence_exists("__no_such_file__.rs", 1)),
@@ -364,6 +555,14 @@ def self_test() -> int:
         ("MISSING 不得标 fixed（只能计划承接）", CLOSED_REASONS.get("MISSING") == "closed"),
         ("closed 必须有承接", SECTION in section_for({"kind": "IMPLEMENTED", "symptom": "x",
                                                     "evidence": "scripts/bug_zero.py:1", "note": "y"})),
+        # 最终列表完成判据验牙：全可确认 PASS；任一未修复 / 待复核 / 计划待实施 / 缺档必 FAIL。
+        ("最终列表全可确认必通过", final_violations(ok_rows, ["BUG-001", "BUG-002"], "待实施 0") == []),
+        ("最终列表含未修复必失败", len(final_violations(dirty_rows, ["BUG-001", "BUG-002"], "待实施 0")) == 1),
+        ("最终列表含待复核必失败", len(final_violations(review_rows, ["BUG-001", "BUG-002"], "待实施 0")) == 1),
+        ("PLAN 待实施>0 必失败", any("待实施" in x for x in final_violations(ok_rows, ["BUG-001", "BUG-002"], "待实施 6"))),
+        ("新增档漏进最终列表必失败", any("不一致" in x for x in final_violations(ok_rows, ["BUG-001", "BUG-002", "BUG-003"], "待实施 0"))),
+        ("实修段三要素缺一不算实修", not has_landing(IMPL_SECTION + "\n- 实修落地：`x`\n")
+         and has_landing(IMPL_SECTION + "\n- 实修落地：`x`\n- 自动验收：`y`\n")),
     ]
     for n, ok in cases:
         print(("PASS  " if ok else "FAIL  ") + n)
@@ -372,8 +571,17 @@ def self_test() -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["verdicts", "plan", "close", "verify", "gate", "self-test"])
+    ap.add_argument("mode", choices=["verdicts", "plan", "close", "verify", "gate",
+                                    "final", "implement", "self-test"])
     ap.add_argument("--falsify", action="store_true")
+    ap.add_argument("--id", default="")
+    ap.add_argument("--landing", default="")
+    ap.add_argument("--symbol", default="")
+    ap.add_argument("--verify", default="")
+    ap.add_argument("--cmd", default="")
+    ap.add_argument("--result", default="")
+    ap.add_argument("--note", default="")
+    ap.add_argument("--review", default="")
     a = ap.parse_args()
     if a.mode == "verdicts":
         return verdicts_cmd()
@@ -383,6 +591,11 @@ def main() -> int:
         return close_cmd()
     if a.mode == "verify":
         return verify_cmd(a.falsify)
+    if a.mode == "final":
+        final_cmd()
+        return 0
+    if a.mode == "implement":
+        return implement_cmd(a)
     if a.mode == "gate":
         return gate_cmd()
     return self_test()

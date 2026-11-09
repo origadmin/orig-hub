@@ -95,8 +95,10 @@ async function main() {
     console.log('[verify] navigated to', APP_URL)
 
     // 媒体库 → 打开第一部剧集
+    console.log('[verify] step: wait nav-series')
     await waitTid(page, 'nav-series', 15000)
     await clickTid(page, 'nav-series')
+    console.log('[verify] step: wait series-card list')
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="series-card"]').length > 0,
       { timeout: 15000 },
@@ -110,7 +112,10 @@ async function main() {
       return true
     })
     if (!opened) throw new Error('no series-card to open')
-    await waitTid(page, 'series-tag-edit', 15000)
+    // BUG-842 修正：旧的详情落点标识已随重排移除（grep 源 0 命中），是脚本超时的真因。
+    // 现行详情页落点标识为 `episode-pick`（左栏分集选择行），改用它等详情就绪。
+    console.log('[verify] step: wait episode-pick (detail loaded)')
+    await waitTid(page, 'episode-pick', 15000)
     await delay(1200)
     await page.evaluate(() => {
       const pick = document.querySelector('[data-testid="episode-pick"]')

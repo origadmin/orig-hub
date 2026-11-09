@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DialogShell } from '../../components/ui/dialog'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Stepper } from '../../components/ui/stepper'
@@ -130,14 +131,13 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
+    <DialogShell
+      title={t('download.addDialog.title')}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      shellClassName="w-full max-w-md"
     >
-      <div
-        className="w-full max-w-md animate-spring rounded-xl border border-border-subtle bg-surface p-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-md animate-spring rounded-xl border border-border-subtle bg-surface p-4 shadow-2xl">
         <h2 className="text-base font-semibold text-fg-strong">{t('download.addDialog.title')}</h2>
 
         {formError && (
@@ -312,6 +312,6 @@ export function AddDownloadDialog({ open, onClose }: Props) {
           onConfirm={(sel) => setIfaces(sel)}
         />
       </div>
-    </div>
+    </DialogShell>
   )
 }

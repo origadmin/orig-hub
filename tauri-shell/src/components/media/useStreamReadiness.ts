@@ -107,15 +107,17 @@ export function useStreamReadiness(
     //   没有 moov 索引，正是用户看到的死转圈。probe 命中代理会立刻转 ready，几乎无感。
     setState({ id: itemId, phase: 'preparing' })
 
+    /** BUG-834：外部 AbortController —— 切集 / 卸载时真正取消 in-flight probe。 */
+    const controller = new AbortController()
     const tick = async () => {
-      // BUG-795/799：probe 必须有界。引擎被脱管转码占满时它会挂住，把整页播放器
-      // 永久锁在 preparing 遮罩；超时按「取不到」放行，交给播放器如实呈现。
-      const r = await Promise.race([
-        probeMediaStream(mediaItemStreamUrl(itemId)),
-        new Promise<null>((resolve) =>
-          setTimeout(() => resolve(null), STREAM_PROBE_TIMEOUT_MS),
-        ),
-      ])
+      // BUG-834：等待上限改由 `probeMediaStream` 内置的 AbortController **真取消**
+      // 落实。原来是 `Promise.race` 假取消：超时后那个挂住的 fetch 仍在后台继续跑，
+      // 只是门控不再等它；现在超时 / 切集都会 abort 掉请求本身。
+      const r = await probeMediaStream(
+        mediaItemStreamUrl(itemId),
+        controller.signal,
+        STREAM_PROBE_TIMEOUT_MS,
+      )
       if (!alive) return
       if (!r) {
         // 取不到 ≠ 未就绪：服务层故障交给播放器报「不可达」，不在这里无限占位。
@@ -148,6 +150,7 @@ export function useStreamReadiness(
     void tick()
     return () => {
       alive = false
+      controller.abort()
       if (timer) clearTimeout(timer)
     }
   }, [itemId, enabled, knownReady])

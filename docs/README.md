@@ -30,9 +30,9 @@
 > （§7 不可解格式 / 音轨跨内核分歧 / 解码器切换损耗 / 空间占用：物理拼接 +100% 磁盘 vs 虚拟索引 +0.0093%）。
 > 上一轮 [`ohc-carrier-redesign-2026-11-09.md`](design/decisions/ohc-carrier-redesign-2026-11-09.md)
 > 因把「`<video src>` 入口限制」误当作「浏览器播放核心能力」、并据此禁 MSE/HLS，**已整体撤回**（`superseded`）；
-> 其 §8 任务表、§12 三项待拍板全部作废。[`standards/ohc-format.md`](standards/ohc-format.md) 与
-> [`design/specs/feature-ohc.md`](design/specs/feature-ohc.md) 仍 `superseded`，只作历史证据。
-> 查「`.ohc` 设计在哪」从 `INDEX.md §0` 的功能导航表起。**改代码前先依 `module-spec.md` 补模块规格。**
+> 其 §8 任务表、§12 三项待拍板全部作废。[`standards/ohc-format.md`](standards/ohc-format.md) 是 `.ohc`
+> **实质规格（格式定义 + 读取方式 + 格式）的唯一真源**（已 `decided`）；[`design/specs/feature-ohc.md`](design/specs/feature-ohc.md)
+> 是端到端检索主线（已 `decided`）。查「`.ohc` 设计在哪」从 `INDEX.md §0` 起，**改代码前先对齐 `ohc-format.md`**。
 >
 > **已接入 `AGENTS.md §0`**（2026-11-09 用户授权全量整理）：新会话会自动触达本入口。
 

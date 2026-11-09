@@ -141,14 +141,14 @@ front-matter 必须含 `status / topic / module / date / decided-by / decided-at
 
 > 这是用户描述的「入口 → 按钮 → 展示 → 后端 → 前端 → 组件 → 内容 → 接口 → 频率 → 字段」的固化形式。
 > **标杆实现**：`docs/design/specs/feature-download.md`（下载域）。
-> ~~`docs/design/specs/feature-ohc.md`~~ **已 `superseded`**；`.ohc` 核心裁定是
+> `.ohc` 实质规格已落成 [`standards/ohc-format.md`](../standards/ohc-format.md)（格式定义 + 读取方式 + 格式，
+> `status: decided`），端到端检索主线为 [`specs/feature-ohc.md`](specs/feature-ohc.md)（已 `decided`）；核心裁定是
 > [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md)
 > （核心诉求 + 撤回记录），播放投递方案定案是
 > [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)
 > （双内核两轮实测 + A′/B/C 对比 + 定案 + §7 未覆盖维度补测）。上一轮重裁裁定已整体撤回。
-> 该档示范了「方案定案 ≠ 容器规格」：定案只锁死选择、判据与代码落点，字节布局 / 端点字段 / 状态模型 /
-> 刷新频率仍须按 14 章矩阵与 `module-spec.md` §1–§7 另立规格，规格齐全前不得写实现。
-> 「格式真源单独成横向标准、功能设计书只做汇编」这条**分工本身仍有效**，不要跟着旧档一起作废。
+> 「格式真源单独成横向标准、功能设计书只做汇编」这条**分工有效**：`ohc-format.md` 承载字节/字段/读取契约，
+> `feature-ohc.md` 只做检索编排、不复制字节表；改代码前先对齐 `ohc-format.md`，规格齐全前不得写实现。
 
 ```
 ---
@@ -198,7 +198,7 @@ scope: <功能域边界>
 | 域 | 文件 | 状态 |
 |---|---|---|
 | 下载 / 任务列表 | `feature-download.md` | ✅ 标杆（2026-11-09） |
-| 合集容器 / `.ohc` | ❌ 待补：按 14 章矩阵写 `specs/feature-ohc.md` 新版 + 模块规格，补齐 manifest 字段（`path / base / total / codec / 分片边界`）、`/ohc/meta` 端点契约、可解性探测状态模型与刷新频率；负责人：`.ohc` 模块规格撰写人；补齐前不写实现 | 旧 `feature-ohc.md` + `standards/ohc-format.md` 与已撤回的重裁裁定均 `superseded`；核心裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md) ＋ 两轮实测方案定案 [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)（定案 **A′：虚拟索引 + 按集 Range 直投**；§7 已覆盖不可解格式、音轨、解码器切换、空间占用） |
+| 合集容器 / `.ohc` | ✅ **实质规格已 `decided`**：[`standards/ohc-format.md`](../standards/ohc-format.md)（格式定义 + 读取方式 + 格式）＋ 检索主线 [`specs/feature-ohc.md`](specs/feature-ohc.md)；manifest 字段 / `/ohc/meta` 契约 / 可解性状态机 / 刷新频率见 `ohc-format.md` §2 / §4 / §7；改代码前先对齐该档 | 核心裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md) ＋ 两轮实测方案定案 [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)（定案 **A′：虚拟索引 + 按集 Range 直投**；§7 已覆盖不可解格式、音轨、解码器切换、空间占用）；已撤回的 `ohc-carrier-redesign-2026-11-09.md` 与旧 OHC1 实现仅作历史证据（`BUG-851.md`） |
 | 全局状态栏（底栏） | `shell-statusbar.md` | ✅ 模块规格（非端到端链路） |
 | 媒体库 / 文件域 | `feature-media-library.md` | ❌ 待补 |
 | 剧集域 | `feature-media-episode.md` | ❌ 待补 |
@@ -266,3 +266,7 @@ scope: <功能域边界>
   MPEG-4 Part 2 / MPEG-2 / ProRes / FFV1 两内核不可解，AC3/EAC3 跨内核分歧，DTS 静音且不触发
   error ⇒ `canPlayType` 与扩展名白名单不得作准入。本文件 §4 / §5、四处导航与核心裁定档
   §3.3 / §4 同步更正；仍只提交文档，未改产品代码。
+- 2026-11-09 规格收敛：用户指出前面全是裁定/导航层文档、对 .ohc「格式定义/读取方式/格式」三件事没有实质产出。
+  据此把 `.ohc` 收敛为**一份**实质规格 `standards/ohc-format.md`（`status: decided`，覆盖格式定义 + 读取方式 + 格式），
+  `specs/feature-ohc.md` 转为已 `decided` 检索主线；四处导航、核心裁定档、本文件 §4 / §5 同步把
+  「仍 superseded / 无现行格式规格」更正为指向该规格。仍只提交文档，未改产品代码。

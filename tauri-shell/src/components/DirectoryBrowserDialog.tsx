@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Folder } from 'lucide-react'
+import { DialogShell } from './ui/dialog'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { listDirs } from '../api/daemon'
@@ -78,29 +79,21 @@ export function DirectoryBrowserDialog({ open, initialPath, onClose, onPick }: P
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
-
   if (!open) return null
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
-      data-testid="dir-browser"
+    <DialogShell
+      title={t('dir.browserTitle')}
+      onClose={onClose}
+      testId="dir-browser"
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      shellClassName="w-full max-w-xl"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t('dir.browserTitle')}
         className="w-full max-w-xl animate-spring rounded-xl border border-border-subtle bg-surface p-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
       >
         <h2 className="text-base font-semibold text-fg-strong">{t('dir.browserTitle')}</h2>
 
@@ -215,6 +208,6 @@ export function DirectoryBrowserDialog({ open, initialPath, onClose, onPick }: P
           </Button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }

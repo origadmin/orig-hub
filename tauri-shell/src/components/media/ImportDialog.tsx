@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
@@ -95,14 +96,13 @@ export function ImportDialog(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      title={t('media.import.title')}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-2xl"
     >
-      <div
-        className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface shadow-lg">
         <header className="shrink-0 border-b border-border-subtle/60 px-4 py-3">
           <h2 className="text-base font-semibold text-fg-strong">{t('media.import.title')}</h2>
           <p className="mt-0.5 text-[11px] text-muted">
@@ -228,6 +228,6 @@ export function ImportDialog(props: {
           </Button>
         </footer>
       </div>
-    </div>
+    </DialogShell>
   )
 }

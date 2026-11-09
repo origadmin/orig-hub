@@ -43,10 +43,10 @@
 | BUG-174 | 无 BitTorrent 支持——协议抽象层已预留（`SourceKind::Bittorrent` / `DHT` / `PINNING` 全部未实现），但入口与任务模型未就绪… | closed | engine |
 | BUG-176 | 媒体库整页依赖 TG 服务进程 —— TG 不可达时库「整页失明」，且界面无法区分「没有内容」与「取不到内容」 | fixed | shell |
 | BUG-187 | BUG-187 本地 pre-commit 只跑污染门禁：安装路径写死旧内容，缺陷登记门禁在本地静默不执行 | fixed | build |
-| BUG-190 | `media_item.kind` 可被三条生产路径改写，而挂载表不变量只在 INSERT 侧守护 | closed | engine |
+| BUG-190 | `media_item.kind` 可被三条生产路径改写，而挂载表不变量只在 INSERT 侧守护 | fixed | engine |
 | BUG-192 | BUG-192 Telegram 置顶（pinned）频道在应用频道列表里既排不到前面、也认不出来 | closed | engine+shell |
 | BUG-194 | BUG-194 会话缓存里 156 条 title 为空串：列表渲染成认不出的空白行 | fixed | engine+shell |
-| BUG-218 | 4x 倍速控件层可见期（前约 3 秒）上屏节拍劣化 —— BUG-217 残余 | closed | shell |
+| BUG-218 | 4x 倍速控件层可见期（前约 3 秒）上屏节拍劣化 —— BUG-217 残余 | fixed | shell |
 | BUG-219 | 播放读量爆炸 + 卡顿：no-store 误改把 6× 预读冗余放大到服务端（orig-tg /raw） | fixed | engine |
 | BUG-220 | 入库流水线只显示频道不显示内容，无法知道入库的是什么 | fixed | shell |
 | BUG-222 | 回收临时文件页签选择模型混乱：分档按钮静默丢弃「按频道选定」，且单频道时频道选择整块消失 | fixed | shell |
@@ -108,7 +108,7 @@
 | BUG-339 | 时序用例 `wall_clock_accumulates_across_restarts_instead_of_resetting` 全量并行必然假红（测试基础设施） | fixed | engine |
 | BUG-363 | TG 面板 101 个文字节点 < 12px（70 个 10px、25 个 9px、6 个 11px），低于项目自订可读性阈值 | fixed | shell |
 | BUG-367 | 文件列表同一列里五种命名方式并排，且 `未命名视频 #1574` 在四行上重复 | fixed | shell |
-| BUG-368 | 下载条目「图片无法选择」—— 两个选择面对图片的准入判据不同，缺一个可复现定位点 | closed | shell |
+| BUG-368 | 下载条目「图片无法选择」—— 两个选择面对图片的准入判据不同，缺一个可复现定位点 | fixed | shell |
 | BUG-370 | 过程缺陷 —— 8 份缺陷档 + 13 个验证脚本长期只在工作区，版本控制里查不到；BUG-364 标 fixed 而验收章节为空 | closed | docs |
 | BUG-373 | TG 重启风暴：daemon TG supervisor（BUG-178）每 15s 探 orig-tg session，3 连败即杀重启（BUG-351 抖动期 5 分钟冷却）——实测 `%TEMP%/orighub-dev-daemon.log` 555 次重启 / 643 次探针失败（BUG-351 修时实测 477 次，现更严重且 02:00–03:00 仍在继续）。每次重启=会话重建+在传队列全变「应用重启：传输被中断」+down 窗口内 `/api/activity` cache 源 available=false ⇒ 下载域 ingest 行整片消失（同时是 BUG-372①「不滚」的触发条件）⇒ 用户侧「TG 完全无效」「进度完全不动」「卡顿」。数据安全原理：任务账与文件在 daemon 存储+D:\OrigDown，orig-tg 只是传输通道 ⇒「系统坏了但数据还在」。触发器未定位（两候选）：① 本机企业代理（HrAppStorePac 设 http_proxy=127.0.0.1:6762）对环回间歇抽风（20 连探 10 次 000 vs 直连 15/15）——但 daemon 探针走 no_proxy 直连，解释不了 daemon 侧 3 连败，它打穿的是尊重 env 代理的消费者；② orig-tg 运行时 stall（down 窗口进程活着但 19787 拒连、无 recovered 行）——候选：dialogs 合并 519 对话+67 频道逐个重试的 CPU 占用、store 同步段。未修，待用户点名后抓 down 窗口进程态定案 | closed | engine |
 | BUG-382 | 频道回溯「取消」找不到、回溯点不可见——用户无法确认上次回溯到哪 | fixed | shell |
@@ -488,7 +488,7 @@
 | BUG-432 | TG 视频块「未缓存」分支只开始下载、不进播放态——做了播放动作却没有播放行为 | fixed | shell |
 | BUG-433 | 相册组内首条没有任何预览入口——首条是视频时「整组的视频都无法播放」 | fixed | shell |
 | BUG-434 | TG 视频被拼成库域转码流地址——播放器先起在必然 404 的死链上，白等一轮才回退 | fixed | shell |
-| BUG-435 | 回溯把历史补进库之后，筛选/已存列表不自动刷新——要手动重进才看得到新内容 | closed | shell |
+| BUG-435 | 回溯把历史补进库之后，筛选/已存列表不自动刷新——要手动重进才看得到新内容 | fixed | shell |
 | BUG-436 | 筛选入库后整组只剩一条有标题，其余落成「未命名视频」 | fixed | engine+shell |
 | BUG-437 | 文字筛选不随监控内容更新——停在规则视图里连增量同步都不跑 | fixed | shell |
 | BUG-438 | 入库不随筛选标题归馆——同一批筛选内容散落成「每个相册一部剧」 | fixed | engine+shell |
@@ -516,8 +516,8 @@
 | BUG-494 | UI 组件语法缺失：无框样式禁令 + 按钮变体规范 + 内部槽位码(S1E)禁止泄漏到界面标题/面包屑/选集列表 | fixed | shell |
 | BUG-495 | 主卡/编辑面板控件布局错位：播放全部应在主卡右上角绿色、编辑与剧集介绍平级右上、保存/取消右对齐 | fixed | shell |
 | BUG-496 | 跳帧/剪辑设置放错层：BUG-490 迁到剧集级，用户裁定应属单集级，需反转 | fixed | shell |
-| BUG-497 | 来源区缺浏览/播放入口与单视频确认选择，主版本切换须显式标注当前播放源 | closed | shell |
-| BUG-498 | 图片管理缺系列级视图与过滤：默认应呈现当前剧集全部图片分配并支持按集/未分配过滤 | closed | shell |
+| BUG-497 | 来源区缺浏览/播放入口与单视频确认选择，主版本切换须显式标注当前播放源 | fixed | shell |
+| BUG-498 | 图片管理缺系列级视图与过滤：默认应呈现当前剧集全部图片分配并支持按集/未分配过滤 | fixed | shell |
 | BUG-499 | 季号/集号/结束集号数字控件破坏样式：原生步进器破坏布局，改用带框输入 + `~` 区间记法 | fixed | shell |
 | BUG-500 | 下载面板按「来源」区分任务：批量取消误报「选中的是入库任务 / 请去 Telegram 面板」，且分区标题栏（可重试/已中断/重试 N）属冗余错误设计（已有状态档 + 全部开始 + 选中条） | fixed | shell |
 | BUG-501 | 入库流水线被归属为 TG 域：入口可用性判据错绑 tgService.running（非 TG 即消失），同一件事三套呈现面（TG 面板弹窗/设置弹窗/下载域入库行）+ 两套后端 api/cache/* 与 api/tg/cache/* | closed | shell |
@@ -534,8 +534,8 @@
 | BUG-512 | 剧集页动作按钮无框：`从剧集移除本集`/`删除剧集` 四边 0 + 透明底（只靠红字表危险），`合并到…`/`拆分剧集` 同样无框 —— 违反按钮显式变体禁令与危隖→destructive 映射 | fixed | shell |
 | BUG-513 | 右栏焦点标题「剧名 S1E2」旁再叠一颗 S1E2 徽标：BUG-367 的后缀规则与 BUG-494 允许的 pill 撞在同一行 | fixed | shell |
 | BUG-514 | 「来源」区把主版本再列一遍：`cur.sources` 含当前条目自己，清单语义却是「别的来源」⇒ 同一条来源两行，一行给「切为主版本」一行给「摘除」 | fixed | shell |
-| BUG-515 | 存量条目分辨率仍缺 681/715：分辨率只在同步窗口与下载回填时写入，滚出窗口的旧内容永远补不上 —— 两条通道（历史回溯同步 / 本地 ffprobe 后台探测）见档 | closed | engine |
-| BUG-516 | 语句计数型单测偶发假失败（全量并行下实测一次 351 passed / 1 failed，单跑恒过）：`list_tags_statement_count_constant_and_zero_count_kept_bug259`。已按「`tracing` callsite 兴趣进程级缓存」加防御（`Interest::always` + `rebuild_interest_cache`），但回退态连跑 4 次未复现 ⇒ 根因未证实，不标 fixed | closed | engine |
+| BUG-515 | 存量条目分辨率仍缺 681/715：分辨率只在同步窗口与下载回填时写入，滚出窗口的旧内容永远补不上 —— 两条通道（历史回溯同步 / 本地 ffprobe 后台探测）见档 | fixed | engine |
+| BUG-516 | 语句计数型单测偶发假失败（全量并行下实测一次 351 passed / 1 failed，单跑恒过）：`list_tags_statement_count_constant_and_zero_count_kept_bug259`。已按「`tracing` callsite 兴趣进程级缓存」加防御（`Interest::always` + `rebuild_interest_cache`），但回退态连跑 4 次未复现 ⇒ 根因未证实，不标 fixed | fixed | engine |
 | BUG-517 | 文件管理面包屑回退：标题栏出现超 3 级 + 绝对禁止内容「成人短剧 ai短」外露（三写入点未过 cleanTitle、聚焦集链式拼接成 4 级、PROMO 漏禁止词） | fixed | shell |
 | BUG-518 | 下载行视觉契约反复回退：选择框灰=选/未选分不清、已下载显示成取消态、进度条不绿、大小格式乱、左余白不足（缺书面契约，凭感觉增量改导致来回破坏；接口层 native/sources 横跳同因） | fixed | engine+shell |
 | BUG-519 | 接口契约无统一标准文档：各域端点散落代码注释，无全域真源 ⇒ native/sources 横跳、tg_enabled 写死键、前端直连 TG 控制面等反复回退死循环 | fixed | standards |
@@ -573,13 +573,13 @@
 | BUG-551 | 原生 select 无共享封装（全仓 8 处）：箭头余白不对称、弹出列表不限宽、无法过滤 | fixed | shell |
 | BUG-552 | 合并剧集对话框：源列表缺过滤、大段规则说明应带圈 ?、「(N集)」未右对齐 | fixed | shell |
 | BUG-553 | 全部下载入库后「去媒体库查看」无法跳转到对应内容详情页 | fixed | shell |
-| BUG-554 | 一组入库视频集序颠倒；多条入库合并缺「按集数对位/后补信息手工整理」规则 | closed | engine |
+| BUG-554 | 一组入库视频集序颠倒；多条入库合并缺「按集数对位/后补信息手工整理」规则 | fixed | engine |
 | BUG-555 | 「本集图组」右侧大量空白：Deck 宽度被写死 maxW/peek 封顶 | fixed | shell |
 | BUG-556 | 下载列表动作按钮样式不一致：引擎行带图标前缀、TG 入库行纯文字 | fixed | shell |
 | BUG-557 | 剧集详情「返回」未进标题行：独立一行占位，与标题分居两处 | fixed | shell |
 | BUG-558 | 下载页 TG 入库行无真实频道/消息外链（BUG-550 只落应用内跳转半边） | fixed | shell |
-| BUG-559 | 四条 S2 验收探针与现行实现漂移（恒败）：511-①/514-①/bug350 M2+M6/bug353 F1 | closed | shell |
-| BUG-560 | 弹窗缺可见关闭按钮；遮罩层点击即关闭 ⇒ 大量误触关闭 | closed | shell |
+| BUG-559 | 四条 S2 验收探针与现行实现漂移（恒败）：511-①/514-①/bug350 M2+M6/bug353 F1 | fixed | shell |
+| BUG-560 | 弹窗缺可见关闭按钮；遮罩层点击即关闭 ⇒ 大量误触关闭 | fixed | shell |
 | BUG-561 | 入库明细状态词矛盾：在传/排队条目显示「不下载」且选择面锁死，实际在下载 | fixed | shell |
 | BUG-562 | yt-dlp 组件未实现（ELT-T08 未开工；binary 型插件第二个用例缺失） | closed | engine+shell |
 | BUG-563 | 收集规则命中行无源链接、时长错用「{n} 条」键、组 caption 内容不显示 | fixed | shell |
@@ -609,9 +609,9 @@
 | BUG-581 | ffmpeg / yt-dlp 受管安装缺失（无 fluxdown 式点击安装→自动下载）；落点复用解析链第 4 位 OrigHub/bin | fixed | engine+shell |
 | BUG-585 | TG 行「取消」与「删除」同端点（tg_control 把 cancel 映到 delete_task），取消=删记录→无法重试再开 | fixed | engine |
 | BUG-582 | 播放卡顿复报：投递形态三因（live 簇供给/缓存逐出/高倍速降帧率），D1/D2 未落地；含运行产物过期风险 | closed | engine+shell |
-| BUG-583 | yt-dlp 安装/下载期间页面卡顿（1s 轮询 benign，疑引擎 IPC/IO 争用；渲染机制见 BUG-588） | closed | engine+shell |
+| BUG-583 | yt-dlp 安装/下载期间页面卡顿（1s 轮询 benign，疑引擎 IPC/IO 争用；渲染机制见 BUG-588） | fixed | engine+shell |
 | BUG-584 | 播放调试叠层升级为完整 YouTube Stats for Nerds（实时 fps/缓冲区间/供给速率/丢帧时间线/x-orig-stream 原值） | fixed | shell |
-| BUG-586 | 引擎静默退出：daemon/tg 双端口下线、无错误日志、壳层无提示 | closed | engine |
+| BUG-586 | 引擎静默退出：daemon/tg 双端口下线、无错误日志、壳层无提示 | fixed | engine |
 | BUG-590 | 同 hash 多源不共享转码代理（按条目 id 各存一份）⇒ 一源秒开一源冷转/挂死；代理与单飞键改挂内容 hash | fixed | engine |
 | BUG-587 | shell 接口层无域边界：api/daemon.ts、api/tg.ts 神模块被各页面跨域直调，需按数据域强模块化 | closed | shell |
 | BUG-588 | 裸 useStore() 整店订阅 ×10（含 MainLayout/TgPanel/SettingsPanel）：SSE 每拍差分触发整壳+整面板重渲染，数据无更新也重画全页卡死 | fixed | shell |
@@ -626,7 +626,7 @@
 | BUG-591 | 无可用启动入口：README 与真实入口（hub.py/hub.cmd）脱节，hub.cmd 无参只打 status 就退出，用户无从启动或验证 | fixed | build |
 | BUG-592 | 拖到未缓存位置后画面卡在同一帧循环、进度条不更新（对不可 seek 位置反复写 currentTime 自激） | fixed | shell |
 | BUG-593 | 剧集详情页在 1200×780 基准下排版不成立：竖版图组吃掉半屏，来源/剧集列表被推到折叠线以下 | fixed | shell |
-| BUG-594 | TG 频道头部工具栏控件不统一：搜索框 h-7、返回列表 ghost/xs、频道名撑高行、监控状态多挂说明文字 | closed | shell |
+| BUG-594 | TG 频道头部工具栏控件不统一：搜索框 h-7、返回列表 ghost/xs、频道名撑高行、监控状态多挂说明文字 | fixed | shell |
 | BUG-595 | 批量入库只给自由输入框：列表名不能当标题、无法选已有标题、二次入库要重打（2026-11-02 复报后按规格重做：记忆/筛选/选择/新建/重命名/近似同名拦截） | fixed | shell |
 | BUG-596 | 收集规则批量入库把多部作品并成一个剧集（series 959 实证 9+4+10=23），集号跨作品连续追加 | fixed | engine+shell |
 | BUG-597 | 组内图片未挂到剧集：photoCount 恒为 0，图片入库后无人引用 | fixed | engine |
@@ -689,14 +689,14 @@
 | BUG-660 | sidecar 子进程缺 CREATE_NO_WINDOW ⇒ 每次探测新开一个终端标签，重启后堆满一屏 | fixed | engine |
 | BUG-661 | 竖屏视频左贴边、右侧 676px 纯黑（应左右对称居中）；实测与仓库代码/构建 CSS 不一致 | fixed | shell |
 | BUG-662 | 引擎死了没人管：无运行期自愈、无重启入口、状态与日志路径单点依赖 daemon | closed | engine+shell |
-| BUG-663 | 遗留 OrigHubDaemonWatchdog 计划任务指向错误目录，每分钟报错且构成第二个进程所有者 | closed | engine |
+| BUG-663 | 遗留 OrigHubDaemonWatchdog 计划任务指向错误目录，每分钟报错且构成第二个进程所有者 | fixed | engine |
 | BUG-664 | 本集详情卡四项：标题行未横跨整卡 / 视频图未居中 / 编辑本集独占一行 / 来源跳转折叠态常驻 | fixed | shell |
 | BUG-665 | 搜索结果视图头部无主体（整条空白 + 裸计数 + 清除）、同一计数两处输出、清除入口三颗（原生 ✕ / 11px 文本 x / 头部清除） | fixed | shell |
 | BUG-666 | 弹窗点击遮罩即关闭（缓存入库为报障实例），全仓 21 处，其中 19 处无 Esc | fixed | shell |
 | BUG-667 | 搜索结果气泡下方悬浮「播放」：搜索清单不该承载播放（二报后整颗删除，含专用通路与指向它的失败文案） | fixed | shell |
 | BUG-668 | 收集规则行两颗 36×36 常驻字形钮占行宽 29%，规则名被挤到约 3 个汉字 | fixed | shell |
 | BUG-669 | 跳转落点错在「TG 消息流」而非「库内记录」：已入库旧数据必然跳不过去，且反向无「在库中查看」出口 | fixed | engine+shell |
-| BUG-670 | 过滤视图下顶部搜索框是死的：输入有文字、查询照发、界面无反应（渲染分支与 effect 双重守卫，无任何提示） | closed | shell |
+| BUG-670 | 过滤视图下顶部搜索框是死的：输入有文字、查询照发、界面无反应（渲染分支与 effect 双重守卫，无任何提示） | fixed | shell |
 | BUG-671 | 引擎无法常驻：随壳退出而死、`/health` 无身份、无「重启引擎」入口（常驻后换引擎无路可走） | fixed | engine+shell |
 | BUG-672 | 「应用下载目录（会停止当前任务）」：文案声称的后果从未实现，真实中断是 orig-tg 全量搬库 | fixed | engine+shell |
 | BUG-673 | 搜索结果按消息而非内容单元归类：相册混排图片+视频时左侧只显示单一类型，缓存入库只入队一张 | fixed | engine+shell |
@@ -705,19 +705,19 @@
 | BUG-676 | 多集播放改为「多选播放」：标题行主按钮从「播放全部」换成「选择序列」，只播选中集 | fixed | shell |
 | BUG-677 | 「更换主图」挂在外部动作行：改图的受体是那张图，按钮却在图外 | fixed | shell |
 | BUG-678 | 本集标题行 `7:06 · TG · #1587`：时长归播放栏、编号删、来源改徽标 | fixed | shell |
-| BUG-679 | TG 插件挂掉后没有重启入口、也没有常驻状态监控，任务读作「全丢」 | closed | engine+shell |
+| BUG-679 | TG 插件挂掉后没有重启入口、也没有常驻状态监控，任务读作「全丢」 | fixed | engine+shell |
 | BUG-680 | 三套「路径」语义重叠：重设计为「下载落点（下载模块）/ 导入目录（媒体库）/ 库根（派生值）」，受管目录概念取消 | closed | engine+shell |
 | BUG-681 | 顶栏按钮没按模块职责重划：归属已裁定（新建剧集归剧集域、导出与标签管理归媒体库、全局顶栏不留模块私有动作） | closed | shell |
 | BUG-682 | 底栏跨模块开弹窗：入库流水线是 TG 面板却挂在全局层；连接状态点不可点、看不到插件与 daemon | fixed | shell |
 | BUG-683 | 媒体库全 NG（总档）：328 个面按区域清零，其中 61 行已判 NG（子档 686/687/690/666） | closed | shell |
 | BUG-684 | 设置全 NG（总档）：55 个面按区域清零，其中 14 行已判 NG（子档 688/690） | closed | shell |
 | BUG-685 | TG 插件全 NG（总档）：163 个面按区域清零，其中 38 行已判 NG（子档 682） | closed | shell |
-| BUG-686 | 五个零挂载文件仍占着 43 个入口：台账里的幽灵面（tsc / vite 全绿） | closed | shell |
-| BUG-687 | 主源与备用源共用 7 个 testid：展开后同一身份两个元素，验收只能命中主源 | closed | shell |
-| BUG-688 | 引擎是 service 型插件，状态与重启动作却挂在「关于」而非「插件管理」 | closed | shell |
+| BUG-686 | 五个零挂载文件仍占着 43 个入口：台账里的幽灵面（tsc / vite 全绿） | fixed | shell |
+| BUG-687 | 主源与备用源共用 7 个 testid：展开后同一身份两个元素，验收只能命中主源 | fixed | shell |
+| BUG-688 | 引擎是 service 型插件，状态与重启动作却挂在「关于」而非「插件管理」 | fixed | shell |
 | BUG-689 | 字号标准自相矛盾：10/11px 一处判「一律不合格」、一处允许「微标签」，438 处无法判定 | closed | docs |
 | BUG-690 | 受管目录两份实现：两处入口全删、概念取消（读范围改为自动登记），能力由「导入目录」承接 | closed | shell |
-| BUG-691 | 同文件内重复 testid 19 处：12 处没有裁定是「互斥分支」还是「漂移」 | closed | shell |
+| BUG-691 | 同文件内重复 testid 19 处：12 处没有裁定是「互斥分支」还是「漂移」 | fixed | shell |
 | BUG-692 | 构建不更新 `bin/`：`tauri build` 只写 target/release，用户双击的是 1.5 小时前的 exe ⇒「bin 下没有任何修复」 | fixed | build |
 | BUG-693 | 上移 / 下移 = 集号 ±1（断层落号、有占用才对调），边界置灰 | fixed | shell |
 | BUG-694 | 多选播放移到 Tab 行右端；Tab 另立标准（`docs/standards/tabs.md`），不复用按钮标准 | fixed | shell |
@@ -732,13 +732,13 @@
 | BUG-703 | 入库去重只认「聊天+消息号」⇒ 同一份内容换条消息再入库就重下（已修：同集同内容收敛 + 库级清理入口） | fixed | engine+shell |
 | BUG-704 | 媒体库没有「整理」——标题/图片/信息/路径无统一标准，也不能一键规范化 | fixed | engine+shell |
 | BUG-705 | 收集规则打错字无法修改 —— 行内只有「完成/删除」，后端没有更新端点 | fixed | engine+shell |
-| BUG-706 | 下载前判不了重 ⇒ 同一张图被完整下载 18 次（TG 文件 id 没被用上） | closed | engine |
+| BUG-706 | 下载前判不了重 ⇒ 同一张图被完整下载 18 次（TG 文件 id 没被用上） | fixed | engine |
 | BUG-707 | daemon 启动流程两处错 —— 先扫 64 个死端口白等 20s，且前端在它起来之前就发请求 | fixed | shell |
 | BUG-708 | 监控频道入口回退：定案的「root 标题右槽」被搬回左栏第三节（fd531fb 自己改的） | fixed | shell |
 | BUG-709 | 更换主图把「集」当候选图，且没有「每一集各自的主图」（只有剧集级 cover_item_id） | fixed | engine+shell |
 | BUG-710 | 转码失败无限重试、原因看不见，而播放被 stream-first 绑死无降级 | fixed | engine+shell |
 | BUG-711 | 文件完整性无法确认 —— sha256 只发事件不落库，完成判据只看块写完 | fixed | engine |
-| BUG-712 | 续传单测恒红 —— 非空 `.part` 被 Drop 当空文件删掉，续传偏移恒 0 | closed | engine |
+| BUG-712 | 续传单测恒红 —— 非空 `.part` 被 Drop 当空文件删掉，续传偏移恒 0 | fixed | engine |
 | BUG-713 | 换图必失败 —— 后端只收「本剧分集条目」，候选里的其他剧集/管理路径图全被拒 | fixed | engine+shell |
 | BUG-714 | 硬编码器「探测到」≠「能用」—— nvenc API 版本不够，所有转码 0 字节 | fixed | engine |
 | BUG-715 | 降级绕过唯一真源 —— decodeHealth 预算不重置，转码失败被误报成「浏览器解不了 HEVC」 | fixed | shell |
@@ -842,7 +842,7 @@
 | BUG-813 | 缓存状态误报 —— streamReady 缺失即冒称「已缓存」（门控旁路） | fixed | shell |
 | BUG-814 | 跳过区间「逻辑反转」报障 —— 真因是「跳过区间」与「全选＝全播」两套心智模型同处一控件，已由 BUG-791 拍板改为播放区间语义 | fixed | shell |
 | BUG-815 | 缓存不可观测 —— 看不到缓存哪个/多少/是否缓存，待优化播放卡死 | fixed | shell |
-| BUG-816 | BUG-812 孤儿 ffmpeg 修复仅 Windows 生效 —— 非 Windows 无父死回收 | closed | engine |
+| BUG-816 | BUG-812 孤儿 ffmpeg 修复仅 Windows 生效 —— 非 Windows 无父死回收 | fixed | engine |
 | BUG-817 | 合并连播时间显示「当前 > 总时长」—— 时间轴分子/分母轴不一致（跳过区间导致） | fixed | shell |
 | BUG-818 | 已缓存↔待优化无规则乱跳 + 已缓存条目自行「丢失」—— 引擎判定失败被当事实翻转（stream_ready 二元 stat / Unknown 压成 has_bytes=false），presence oracle（last-known TTL30s）根治 + 前端迟滞防御纵深 | fixed | engine |
 | BUG-819 | ffmpeg 无限重烤/野进程——断连裁定杀烤制（BUG-799 persist 路径接替）+ 收容 Job 类常量 7≠9 与结构体双错从未生效 + 预算 thrash（2GiB 装不下一部剧）+ 全程静默无日志；断连续烤/Job 双修/15min 驻留守卫/20GiB 预算/留痕 | closed | engine |
@@ -860,15 +860,15 @@
 | BUG-831 | i18n 统合清理（合并 2 个重叠 open 缺陷） | closed | shell |
 | BUG-832 | 搜索 统合清理（合并 3 个重叠 open 缺陷） | closed | shell |
 | BUG-833 | (未归类) 统合清理（合并 40 个重叠 open 缺陷） | closed | shell |
-| BUG-834 | 进入播放页未起播即刷屏 stream?probe=1（2.5s 无限轮询 + 多真源并发） | closed | shell |
+| BUG-834 | 进入播放页未起播即刷屏 stream?probe=1（2.5s 无限轮询 + 多真源并发） | fixed | shell |
 | BUG-835 | 播放页统一渲染未完成——从视频点击进入仍在底部留剧情介绍位 | fixed | shell |
 | BUG-836 | 播放页缺状态底栏（播放文件位置 / 缓存进度 / 缓存文件） | fixed | shell |
-| BUG-837 | 视频整段放完仍显示「待缓存/未缓存」——播放路径零痕迹、状态字段从未写入 | closed | engine |
-| BUG-838 | 后端未下发转码代理 / 缓存文件路径，状态底栏无法显示「正在播放的文件」 | closed | engine |
+| BUG-837 | 视频整段放完仍显示「待缓存/未缓存」——播放路径零痕迹、状态字段从未写入 | fixed | engine |
+| BUG-838 | 后端未下发转码代理 / 缓存文件路径，状态底栏无法显示「正在播放的文件」 | fixed | engine |
 | BUG-839 | git-bug 站内跳转把 host:port 写进数据，端口漂移后 420 条链接全失效 | fixed | docs |
 | BUG-840 | md ↔ git-bug 迁移未完成——4 档无实体、追踪行断链、同步工具端口写死 | fixed | docs |
 | BUG-841 | 剧集域 S2 脚本 verify_series_detail_633 7 项红——断言未跟上 BUG-695/675/710/800 四次裁定（无一是产品回归），已改语义级判据 + 6 条变异自检 + 跑批入口 | fixed | shell |
-| BUG-842 | 剧集域另有 4 个 S2 脚本不可用——失效夹具（series 5）/ 已删 testid（episode-slot）/ 未起隔离栈（18761） | closed | shell |
+| BUG-842 | 剧集域另有 4 个 S2 脚本不可用——失效夹具（series 5）/ 已删 testid（episode-slot）/ 未起隔离栈（18761） | fixed | shell |
 | BUG-843 | cdp.cjs goto 对首次整页加载有 30s 硬超时——同脚本重跑即过，S2 门禁被环境瞬态污染（判据改为「页面可用」+ 就绪窗口 60s 可配置 + DOM 探针诊断，17/17 含两条反向变异） | fixed | shell |
 | BUG-844 | 播放下一集等待久——预烤调度下沉引擎：一次播放窗口声明 + 优先级队列 + 播放中预留 1 槽 + 拒绝态可见（28/28 真实栈验收，含 3 条反向变异） | fixed | engine+shell |
 | BUG-845 | 验收脚本把 orig-tg 当媒体域宿主并硬编码端口——端口必须取启动时登记真源（`/api/config.port` + `plugins[tg].port` + `daemon.endpoint`，会顺延）；已修公共库端点解析与 4 条播放域脚本零硬编码（19/19 含 3 条反向变异），余 `/raw` 语义断言与 2 条夹具端点待拍板；不在 GATE，不阻塞交付 | fixed | shell |
@@ -879,3 +879,4 @@
 | BUG-850 | 「压缩存储 + 播放时解压传输 + 分片」实测否决：已编码视频二次压缩 ratio 0.9639–1.0043（净荷 0/负，rawvideo 对照 0.0469），解压吞吐 390–768 MB/s 非瓶颈但破坏 `/raw` 的 seek/Range 字节契约；全仓无 HLS/MSE/分片索引，单文件假设与跳过区间时间域语义不可破。采纳有效内核：新增可配置「关键帧间隔 / +faststart」作为可寻址粒度 | closed | engine+shell |
 | BUG-851 | 剧集合集专有格式 .ohc（多短视频打包单文件、零转码切片 + 逐段 byte-range 播放）；T1 打包器 / T2 端点 / T4 段直出 / T5 UI 半部均已落地，默认不自动触发、剧集详情手动打包；界面存留待用户 dev/bin 验证 | closed | engine+shell |
 | BUG-852 | 选中未入传输队的入库任务无法取消——daemon `actions_for` 对 cache `queued`/`running` 错误返回空动作，与引擎 `CANCELLABLE_STATES` 真源冲突；已对齐暴露 Cancel，并修正把错误行为锁成不变量的测试断言 | fixed | engine+shell |
+| BUG-853 | 归零全量单测挂死：`urgent_item_jumps_the_queue_when_a_slot_frees` 硬编码占 3 槽与 BUG-780 容量钳 2 冲突（第三个 blocker 永不获准），且挂死进程锁 exe 致后续编译 LNK1104；测试改按 bake_capacity() 实际容量铺满 | fixed | engine |

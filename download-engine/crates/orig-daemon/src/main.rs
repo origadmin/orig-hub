@@ -118,6 +118,10 @@ async fn bind_with_fallback(host: &str, preferred: u16) -> (tokio::net::TcpListe
                              Stop the stale instance first (dev_services.py --stop)."
                         );
                     }
+                    // BUG-586：退出前留痕（此前这条路径只有 stderr，不进 daemon 日志文件）。
+                    daemon_exit_logged(
+                        "another orig-daemon owns the preferred port; refusing to drift (BUG-616/614)",
+                    );
                     std::process::exit(0);
                 }
             }
@@ -173,6 +177,14 @@ fn build_cors(cfg: &Config) -> tower_http::cors::CorsLayer {
             base.allow_origin(origins)
         }
     }
+}
+
+/// BUG-586：每个进程终止路径都必须先落一行带原因的退出日志（daemon 日志文件 +
+/// stderr）再退出。BUG-586 的形态正是「daemon/orig-tg 双双下线、零日志、零留痕」，
+/// 事后只能靠猜；「无日志消失」不是可接受状态。
+fn daemon_exit_logged(reason: &str) {
+    crate::state::daemon_log(&format!("daemon exiting: {reason}"));
+    eprintln!("[orig-daemon] exiting: {reason}");
 }
 
 #[tokio::main]
@@ -395,7 +407,12 @@ async fn main() {
         state.tg_stop().await;
     };
     tokio::select! {
-        _ = axum::serve(listener, app) => {}
-        _ = shutdown => {}
+        _ = axum::serve(listener, app) => {
+            // BUG-586：HTTP 服务意外返回（正常应常驻到 Ctrl+C）——留痕再退出。
+            daemon_exit_logged("axum::serve returned unexpectedly — HTTP server stopped");
+        }
+        _ = shutdown => {
+            daemon_exit_logged("shutdown signal (Ctrl+C) — stopping orig-tg child and exiting");
+        }
     }
 }

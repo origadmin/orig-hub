@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { DialogShell } from '../ui/dialog'
 import { useTranslation } from '../../i18n'
 import type { MediaItem } from '../../api/media'
 import { kindLabelKey, mediaItemUrl } from '../../api/media'
@@ -84,34 +84,20 @@ export function ItemDetailDialog(props: {
       }`
     : ''
 
-  /**
-   * Esc 关闭：覆盖层不响应 Esc 会被用户读成「卡住了」（详情是只读视图，
-   * 关闭没有任何副作用，不需要二次确认）。
-   */
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      title={name}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-lg"
     >
       <div
         className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-y-auto rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         data-testid="item-detail-dialog"
         role="dialog"
         aria-modal="true"
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3 pr-12">
           <h2 className="min-w-0 text-base font-semibold text-fg-strong" data-testid="item-detail-name">
             {name}
           </h2>
@@ -222,6 +208,6 @@ export function ItemDetailDialog(props: {
           </button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }

@@ -20,6 +20,7 @@ import { TgCacheEntry } from '../components/TgCacheEntry'
 import { CacheManagerDialog } from '../components/CacheManagerDialog'
 import { IngestPopover } from './IngestPopover'
 import { EngineStatusPopover } from './EngineStatusPopover'
+import { PluginStatusPill } from './PluginStatusPill'
 import { StatusBarDebug } from './StatusBarDebug'
 import { useStore } from '../store/useStore'
 import { selectActiveSpeedLabel, selectHasActiveSpeed } from '../store/selectors'
@@ -617,6 +618,8 @@ function fmtClock(ts: number): string {
                 写入，本叶子自订阅（低频），MainLayout 不订阅、不因读数重渲染。
               */}
               <LibraryReadout />
+              {/* BUG-679：TG 插件常驻状态点 + 一键重启，落底栏（与 EngineStatusPopover 的总览分工） */}
+              <PluginStatusPill />
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {/* D1：入库流水线入口 + 简易状态，从顶栏 ContextBar 迁入底部状态栏 */}

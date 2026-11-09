@@ -836,13 +836,67 @@ export interface StreamProbeResult {
   bakeStatus: string | null
   /** 0=焦点/正在播 1=相邻集 2=窗口内 3=窗口外（自愈）。 */
   bakePriority: number | null
+  /**
+   * BUG-838：播放器此刻真正读取的文件路径（引擎下发，前端不编造）：
+   * mode=proxy → 成品代理文件；part → 在途 `.part`；none → null（如实显示无本地代理）。
+   */
+  proxyPath: string | null
+  /** BUG-838：源字节绝对路径（引擎下发；与 ViewerItem.localPath 同源）。 */
+  sourcePath: string | null
 }
 
-export async function probeMediaStream(streamUrl: string): Promise<StreamProbeResult | null> {
+/**
+ * BUG-834：同 URL 的 in-flight 去重表。轮询 / 门控并发打同一条 `?probe=1` 时
+ * 只发一个真实请求，其余复用同一个 Promise，避免请求风暴。
+ */
+const probeInFlight = new Map<string, Promise<StreamProbeResult | null>>()
+
+/** BUG-834：单次 probe 默认硬超时（ms），由 AbortController 真取消 fetch。 */
+const PROBE_REQUEST_TIMEOUT_MS = 4000
+
+/**
+ * BUG-834：`probeMediaStream` 增加可选 `AbortSignal`，内部用 AbortController 做超时
+ * 取消（外部 signal 一并转发），并对同 URL 的 in-flight 请求去重。原来是无 signal 的
+ * 裸 fetch，轮询一旦挂住就永远占着连接。
+ */
+export function probeMediaStream(
+  streamUrl: string,
+  signal?: AbortSignal,
+  timeoutMs: number = PROBE_REQUEST_TIMEOUT_MS,
+): Promise<StreamProbeResult | null> {
+  let url: string
   try {
-    const url = new URL(streamUrl, window.location.href)
-    url.searchParams.set('probe', '1')
-    const res = await fetch(url.toString())
+    const u = new URL(streamUrl, window.location.href)
+    u.searchParams.set('probe', '1')
+    url = u.toString()
+  } catch {
+    return Promise.resolve(null)
+  }
+  const pending = probeInFlight.get(url)
+  if (pending) return pending
+  const run = doProbeMediaStream(url, signal, timeoutMs).finally(() => {
+    probeInFlight.delete(url)
+  })
+  probeInFlight.set(url, run)
+  return run
+}
+
+async function doProbeMediaStream(
+  url: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<StreamProbeResult | null> {
+  const controller = new AbortController()
+  const onExternalAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  // 真取消：超时直接 abort 掉 fetch 本身，而不是 Promise.race 假装在等（挂住的
+  // 请求仍在后台继续跑）。切集 / 卸载时外部 signal 也会走到这里。
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { signal: controller.signal })
     if (!res.ok) return null
     const data = (await res.json()) as {
       ready?: unknown
@@ -871,9 +925,21 @@ export async function probeMediaStream(streamUrl: string): Promise<StreamProbeRe
         typeof (data as { bakePriority?: unknown }).bakePriority === 'number'
           ? ((data as { bakePriority: number }).bakePriority)
           : null,
+      // BUG-838：只透传引擎下发的真实路径，缺省 null（不编造）。
+      proxyPath:
+        typeof (data as { proxyPath?: unknown }).proxyPath === 'string'
+          ? ((data as { proxyPath: string }).proxyPath)
+          : null,
+      sourcePath:
+        typeof (data as { sourcePath?: unknown }).sourcePath === 'string'
+          ? ((data as { sourcePath: string }).sourcePath)
+          : null,
     }
   } catch {
     return null
+  } finally {
+    window.clearTimeout(timer)
+    signal?.removeEventListener('abort', onExternalAbort)
   }
 }
 
@@ -889,6 +955,28 @@ export async function resetMediaStream(
     return { ok: true, cleared: typeof res.cleared === 'number' ? res.cleared : 0 }
   } catch {
     return { ok: false, cleared: 0 }
+  }
+}
+
+/**
+ * BUG-837：播放完成的状态持久化落点 —— `POST /api/media/items/:id/cache-status`。
+ *
+ * 此前播放完成与任何写入零联动（媒体表压根没有持久状态列），「视频整段放完仍显示
+ * 未缓存」。`onVideoEnded` 消防并忘（fire-and-forget）：打点失败不影响播放，
+ * 引擎不可达时静默（状态由字节落盘路径兜底写 'cached'）。
+ */
+export async function markMediaCacheStatus(
+  id: number,
+  status: 'played' | 'cached' = 'played',
+): Promise<boolean> {
+  try {
+    await request<{ cacheStatus?: string }>(`/api/media/items/${id}/cache-status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    })
+    return true
+  } catch {
+    return false
   }
 }
 

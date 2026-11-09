@@ -8,21 +8,21 @@
  * 该版被否（`episode-focus` 380×214 封面 / `episode-switcher` chip 条 / `desc-section`），
  * 63d7dc4 把分集区改回**左右行式**。本探针在真实浏览器里取证新版渲染：
  *
- *   1. 行列表回来了：`episode-slot` 数 == Hero 元信息行里的「N 集」，且 > 1（系列 1 有 14 集）；
+ *   1. 行列表回来了：`episode-pick` 数 == Hero 元信息行里的「N 集」，且 > 1（系列 1 有 14 集）；
  *   2. 封面放大到 160×90（旧版 80×44）：实测 ≥3 行的封面元素渲染宽高（≥150 / ≥84），
  *      并按 coverFit 规则验 object-fit：非 photo → cover（行内分集恒为非 photo），
  *      photo → contain（行列表里 photo 不进 playEps，故在可达的 photo 渲染位上测：
  *      集级挂图缩略图 `episode-image-open` 与剧集图册 `series-gallery`）；
  *   3. 聚焦模式残留为 0：`episode-switcher` / `episode-focus` / `desc-section` /
- *      `desc-tab-ep` / `desc-tab-series`（含前缀扫描），同时断言 `episode-slot` > 0 自证扫的是活页面；
+ *      `desc-tab-ep` / `desc-tab-series`（含前缀扫描），同时断言 `episode-pick` > 0 自证扫的是活页面；
  *   4. 剧集介绍整页只出现一次且常驻 Hero：正文 innerText 里出现次数 === 1；
  *      至首个分集行（compareDocumentPosition）—— **2026-09-28 重排后改口径**：
  *      `showSeasonHeaders = seasonCount > 1 && episodeCount > 1`，单季剧集不再渲染
  *      「第 N 季」分组头（design §13.2 回归点 1），故「早于第 N 季」不再成立，
- *      改锚 **首个 `episode-slot`**（分集区起点，同样能证明介绍在 Hero 而非分集区）；
+ *      改锚 **首个 `episode-pick`**（分集区起点，同样能证明介绍在 Hero 而非分集区）；
  *   5. 按季分组（**条件断言，2026-09-28 改**）：「第 N 季」分组头只在 `seasonCount > 1`
  *      时渲染。series 1 seasonCount=1 → 这次**断言「无分组头」**；多季剧集才断言
- *      「分组头存在且早于第一个 `episode-slot`」；
+ *      「分组头存在且早于第一个 `episode-pick`」；
  *   6. 集级挂图仍可达：`episode-images` 缩略图 > 0，点 `episode-image-open` 出
  *      `lightbox`（旧名 `episode-image-viewer` 由 layoutCompat 别名兜底），再关掉；
  *   7. 窄视口无横向溢出：主滚动容器 scrollWidth === clientWidth，且行内封面仍 ≥150px 宽。
@@ -40,7 +40,7 @@
  *       壳最小宽度 900 → 720 的裁剪只记 WARNING；900/820 上裁剪数必须为 0；
  *   D2  去重反例：series 101（单集，集介绍与剧集介绍逐字相同 120 字）的这段文案
  *       在整页 innerText 里出现次数 === 1（旧行为是 2），且行内不再渲染介绍 <p>，
- *       但 episode-slot / episode-edit 仍各 1 个（编辑入口不能跟着被折叠掉）；
+ *       但 episode-pick / episode-edit 仍各 1 个（编辑入口不能跟着被折叠掉）；
  *   D3  去重正例：本集介绍 ≠ 剧集介绍时行内必须照常渲染 —— 先取活数据（series 3 的
  *       S1E1 自带 291 字本集介绍 vs 484 字剧集介绍），再**经 UI 现场造一条**
  *       （episode-edit → textarea 写值 → episode-save），断言行内介绍 <p> 存在、
@@ -147,14 +147,14 @@ async function setViewport(page, width, height) {
  * 展开「有挂图的那一集」。
  *
  * 2026-09-28 重排后，集级挂图缩略图只在**展开态**下渲染（PRD R1：手风琴恒 ≤ 1）。
- * 逐集点 `episode-slot`，直到出现 `episode-image-open`；全部点完仍无则如实返回 false。
+ * 逐集点 `episode-pick`，直到出现 `episode-image-open`；全部点完仍无则如实返回 false。
  * 不能假定「第一集就是有图的那集」——photo 分集会先被折成宫格瓦片。
  */
 async function expandEpisodeWithImages(page) {
-  const n = await page.evaluate(() => document.querySelectorAll('[data-testid="episode-slot"]').length)
+  const n = await page.evaluate(() => document.querySelectorAll('[data-testid="episode-pick"]').length)
   for (let i = 0; i < n; i++) {
     await page.evaluate((idx) => {
-      const s = document.querySelectorAll('[data-testid="episode-slot"]')[idx]
+      const s = document.querySelectorAll('[data-testid="episode-pick"]')[idx]
       if (s) s.click()
     }, i)
     await delay(650)
@@ -173,7 +173,7 @@ async function expandEpisodeWithImages(page) {
  * 并回传 `containsRows` 自证命中的是分集列表本身。
  */
 const FIND_LIST_CONTAINER = () => {
-  const slot = document.querySelector('[data-testid="episode-slot"]')
+  const slot = document.querySelector('[data-testid="episode-pick"]')
   if (!slot) return null
   let el = slot.parentElement
   while (el) {
@@ -181,7 +181,7 @@ const FIND_LIST_CONTAINER = () => {
     if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') {
       return {
         found: true,
-        containsRows: el.querySelectorAll('[data-testid="episode-slot"]').length,
+        containsRows: el.querySelectorAll('[data-testid="episode-pick"]').length,
         cls: String(el.className).slice(0, 80),
         scrollW: el.scrollWidth,
         clientW: el.clientWidth,
@@ -195,7 +195,7 @@ const FIND_LIST_CONTAINER = () => {
 
 async function scrollListTop(page) {
   await page.evaluate(() => {
-    const slot = document.querySelector('[data-testid="episode-slot"]')
+    const slot = document.querySelector('[data-testid="episode-pick"]')
     let el = slot ? slot.parentElement : null
     while (el) {
       const cs = getComputedStyle(el)
@@ -219,7 +219,7 @@ async function shot(page, name, testid) {
       return
     }
     // 没给 testid：把分集列表滚回顶部（Hero 在外层，滚内容器不会把它顶走）
-    const slot = document.querySelector('[data-testid="episode-slot"]')
+    const slot = document.querySelector('[data-testid="episode-pick"]')
     let box = slot ? slot.parentElement : null
     while (box) {
       const cs = getComputedStyle(box)
@@ -269,7 +269,7 @@ async function openSeriesById(page, id) {
   if (!clicked) throw new Error(`series-card with data-series-id=${id} not found`)
   await waitTestid(page, 'series-tag-edit', 15000)
   await delay(1000)
-  return waitTestidSoft(page, 'episode-slot', 10000)
+  return waitTestidSoft(page, 'episode-pick', 10000)
 }
 
 /** Hero 元信息行：「剧集 · 14 集 · 1 季」里的集数 */
@@ -336,12 +336,12 @@ const READ_HERO_DESC = () => {
  * 真有独立介绍的集为 1。
  */
 const CLICK_SLOT = (i) => {
-  const s = document.querySelectorAll('[data-testid="episode-slot"]')[i]
+  const s = document.querySelectorAll('[data-testid="episode-pick"]')[i]
   if (s) s.click()
   return !!s
 }
 const READ_EXPANDED_ROW = (i) => {
-  const slot = document.querySelectorAll('[data-testid="episode-slot"]')[i]
+  const slot = document.querySelectorAll('[data-testid="episode-pick"]')[i]
   // 2026-09-28 重排：行容器是 `<div data-testid="episode-row-{id}">`（无 <li>）；
   // 展开块是它的父 wrapper（`<div key={ep.id}>`）里的兄弟节点，故从 wrapper 里找介绍 <p>。
   const rowEl = slot ? slot.closest('[data-testid^="episode-row-"]') : null
@@ -358,7 +358,7 @@ const READ_EXPANDED_ROW = (i) => {
 }
 
 async function readRowDescs(page) {
-  const n = await page.evaluate(() => document.querySelectorAll('[data-testid="episode-slot"]').length)
+  const n = await page.evaluate(() => document.querySelectorAll('[data-testid="episode-pick"]').length)
   const out = []
   for (let i = 0; i < n; i++) {
     await page.evaluate(CLICK_SLOT, i)
@@ -374,7 +374,7 @@ async function readRowDescs(page) {
     await page.evaluate(() => {
       const open = document.querySelector('[data-testid="episode-expanded"]')
       const wrapper = open ? open.parentElement : null
-      const slot = wrapper ? wrapper.querySelector('[data-testid="episode-slot"]') : null
+      const slot = wrapper ? wrapper.querySelector('[data-testid="episode-pick"]') : null
       if (slot) slot.click()
     })
     await delay(350)
@@ -403,19 +403,19 @@ const SET_TEXTAREA_VALUE = (selector, value) => {
  * 点某一行的 episode-edit。
  *
  * 2026-09-28 重排：`episode-edit` 从「行内常驻」移入**展开态操作区**（PRD R1/§13.1）。
- * 故必须先点该行的 `episode-slot` 把它展开，**等 React 重渲染**，再点展开块里的
+ * 故必须先点该行的 `episode-pick` 把它展开，**等 React 重渲染**，再点展开块里的
  * `episode-edit`。展开块渲染在该行 `li` 内（EpisodeBoard.tsx）。
  */
 const CLICK_SLOT_AT = (row) => {
-  const slot = document.querySelectorAll('[data-testid="episode-slot"]')[row]
-  if (!slot) return { ok: false, reason: `no episode-slot at row ${row}` }
+  const slot = document.querySelectorAll('[data-testid="episode-pick"]')[row]
+  if (!slot) return { ok: false, reason: `no episode-pick at row ${row}` }
   slot.click()
   return { ok: true, slot: (slot.textContent || '').trim() }
 }
 const CLICK_EDIT_IN_ROW = (row) => {
   // 2026-09-28 重排：分集行不再是 <li>，而是 `<div data-testid="episode-row-{id}">`；
   // 展开块是该行 wrapper（`<div key={ep.id}>`）的兄弟。故用 `episode-row-*` 定位 wrapper。
-  const slot = document.querySelectorAll('[data-testid="episode-slot"]')[row]
+  const slot = document.querySelectorAll('[data-testid="episode-pick"]')[row]
   const wrapper = slot ? slot.closest('[data-testid^="episode-row-"]')?.parentElement : null
   const btn = wrapper ? wrapper.querySelector('[data-testid="episode-edit"]') : null
   if (!btn) return { ok: false, reason: `no episode-edit inside row ${row} (after expand)` }
@@ -457,9 +457,9 @@ async function main() {
     // ══ 1/2/3/5/7) 多集剧集（series 1，14 集）══════════════════════════════════
     await setViewport(page, 1280, 900)
     const hasSlots = await openSeriesById(page, SERIES_MANY)
-    console.log('[rows] opened series', SERIES_MANY, '| episode-slot rendered:', hasSlots)
+    console.log('[rows] opened series', SERIES_MANY, '| episode-pick rendered:', hasSlots)
     if (!hasSlots) {
-      fails.push(`series ${SERIES_MANY} detail rendered 0 episode-slot`)
+      fails.push(`series ${SERIES_MANY} detail rendered 0 episode-pick`)
       console.log('[rows] FAILS:', JSON.stringify(fails, null, 1))
       process.exitCode = 2
       return
@@ -468,16 +468,16 @@ async function main() {
     // ── 1) 行数 == 元信息里的集数，且 > 1 ────────────────────────────────────
     const meta = await metaEpisodeCount(page)
     const slotCount = await page.evaluate(
-      () => document.querySelectorAll('[data-testid="episode-slot"]').length,
+      () => document.querySelectorAll('[data-testid="episode-pick"]').length,
     )
     console.log('[rows] meta line:', JSON.stringify(meta && meta.text))
-    console.log('[rows] meta episode count:', meta && meta.count, '| episode-slot count:', slotCount)
+    console.log('[rows] meta episode count:', meta && meta.count, '| episode-pick count:', slotCount)
     if (!meta) {
       fails.push('could not read the "N 集" meta line in the hero')
     } else if (slotCount !== meta.count) {
-      fails.push(`episode-slot(${slotCount}) != meta episode count(${meta.count})`)
+      fails.push(`episode-pick(${slotCount}) != meta episode count(${meta.count})`)
     }
-    if (!(slotCount > 1)) fails.push(`episode-slot count is not > 1 (got ${slotCount})`)
+    if (!(slotCount > 1)) fails.push(`episode-pick count is not > 1 (got ${slotCount})`)
 
     // ── 2) 封面 160×90（旧版 80×44）+ coverFit 的 object-fit ───────────────
     const covers = await page.evaluate(() => {
@@ -526,19 +526,19 @@ async function main() {
         prefix[p] = document.querySelectorAll(`[data-testid^="${p}"]`).length
       }
       // 自证：同一次扫描里行列表必须非空，否则「0」只是空页面的必然结果
-      prefix['episode-slot'] = document.querySelectorAll('[data-testid="episode-slot"]').length
+      prefix['episode-pick'] = document.querySelectorAll('[data-testid="episode-pick"]').length
       return { exact, prefix }
     })
     console.log('[rows] focus-mode remnants (exact):', JSON.stringify(remnants.exact))
     console.log('[rows] focus-mode remnants (prefix):', JSON.stringify(remnants.prefix))
-    if (!(remnants.prefix['episode-slot'] > 0)) {
-      fails.push('remnant scan ran on a page with 0 episode-slot (vacuous scan)')
+    if (!(remnants.prefix['episode-pick'] > 0)) {
+      fails.push('remnant scan ran on a page with 0 episode-pick (vacuous scan)')
     }
     for (const [tid, n] of Object.entries(remnants.exact)) {
       if (n !== 0) fails.push(`focus-mode remnant still rendered: ${tid} x${n}`)
     }
     for (const [p, n] of Object.entries(remnants.prefix)) {
-      if (p === 'episode-slot') continue
+      if (p === 'episode-pick') continue
       if (n !== 0) fails.push(`focus-mode remnant prefix still rendered: ${p}* x${n}`)
     }
 
@@ -550,7 +550,7 @@ async function main() {
       const heads = hs
         .map((h) => (h.textContent || '').trim())
         .filter((t) => /第\s*\d+\s*季/.test(t))
-      const firstSlot = document.querySelector('[data-testid="episode-slot"]')
+      const firstSlot = document.querySelector('[data-testid="episode-pick"]')
       const headEl = hs.find((h) => /^第\s*\d+\s*季$/.test((h.textContent || '').trim()))
       const following =
         headEl && firstSlot
@@ -608,7 +608,7 @@ async function main() {
         // （SeriesHero.tsx），按类名找必然 -1 —— 这是任务 A 记录的高危点之一。
         const poster = FIND_POSTER_CONTAINER()[0] || null
         const hr = poster && poster.w > 0 ? { width: poster.w, height: poster.h } : null
-        const cb = document.querySelector('[data-testid="episode-slot"]')
+        const cb = document.querySelector('[data-testid="episode-pick"]')
         let sc = cb ? cb.parentElement : null
         while (sc) {
           const cs = getComputedStyle(sc)
@@ -635,7 +635,7 @@ async function main() {
           coverH: r ? Math.round(r.height * 10) / 10 : -1,
           posterW: hr ? Math.round(hr.width) : -1,
           posterH: hr ? Math.round(hr.height) : -1,
-          rows: document.querySelectorAll('[data-testid="episode-slot"]').length,
+          rows: document.querySelectorAll('[data-testid="episode-pick"]').length,
           clippedCount: clipped.length,
           clippedSample: clipped.slice(0, 3),
           clippedTally,
@@ -691,7 +691,7 @@ async function main() {
     }
     // 先拍 Hero（留证拉伸形态），再滚到分集行拍行列表
     await shot(page, 'rows-narrow-hero.png', 'series-desc-edit')
-    await shot(page, 'rows-narrow.png', 'episode-slot')
+    await shot(page, 'rows-narrow.png', 'episode-pick')
 
     // 900px（壳声明的最小窗口宽度）与 820px：硬断言无横向溢出
     for (const w of [900, 820]) {
@@ -746,7 +746,7 @@ async function main() {
         strips: boxes.length,
         thumbs: document.querySelectorAll('[data-testid="episode-image-open"]').length,
         toggles: document.querySelectorAll('[data-testid="episode-images-toggle"]').length,
-        rows: document.querySelectorAll('[data-testid="episode-slot"]').length,
+        rows: document.querySelectorAll('[data-testid="episode-pick"]').length,
         galleryImgs: document.querySelectorAll('[data-testid="series-gallery"] img').length,
         sizes: Array.from(document.querySelectorAll('[data-testid="episode-image-open"]')).map(
           (b) => {
@@ -837,13 +837,13 @@ async function main() {
         fails.push(`series description rendered ${n} times (expected exactly 1): ${JSON.stringify(desc80.head)}`)
       }
       // 分集行都包在按季 <section> 里；Hero 在任何 section 之外 —— 用这个判定「在不在 Hero」
-      // 2026-09-28：单季剧集不再有「第 N 季」分组头，锚点改为**首个 episode-slot**（分集区起点）。
+      // 2026-09-28：单季剧集不再有「第 N 季」分组头，锚点改为**首个 episode-pick**（分集区起点）。
       // 2026-09-28：Hero 本身现在是 `<section data-testid="series-hero">`（SeriesHero.tsx:66），
       // 故「closest('section') 非空 = 不在 Hero」的旧口径会误判。改为自证：
-      //   ① 介绍在首个 episode-slot **之前**；② 介绍在 `series-hero` 之内。
+      //   ① 介绍在首个 episode-pick **之前**；② 介绍在 `series-hero` 之内。
       const pos = await page.evaluate(() => {
         const p = document.querySelector('[data-testid="series-description"]')
-        const firstSlot = document.querySelector('[data-testid="episode-slot"]')
+        const firstSlot = document.querySelector('[data-testid="episode-pick"]')
         const hero = document.querySelector('[data-testid="series-hero"]')
         if (!p || !firstSlot) return null
         return {
@@ -873,7 +873,7 @@ async function main() {
       console.log('[rows] description occurrences in page innerText (series 101):', n101, '| len:', desc101.text.length)
       const pos101 = await page.evaluate(() => {
         const p = document.querySelector('[data-testid="series-description"]')
-        const firstSlot = document.querySelector('[data-testid="episode-slot"]')
+        const firstSlot = document.querySelector('[data-testid="episode-pick"]')
         if (!p || !firstSlot) return null
         return {
           descBeforeSeason: !!(p.compareDocumentPosition(firstSlot) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -904,20 +904,20 @@ async function main() {
       // 「每种分层入口各存在」：Hero 的 series-edit + 展开态的 episode-edit。
       const clickForEntries = await page.evaluate(() => {
         // 只展开唯一那一集（`readRowDescs` 已收尾收起，这里点开即得确定态）。
-        const slot = document.querySelector('[data-testid="episode-slot"]')
+        const slot = document.querySelector('[data-testid="episode-pick"]')
         if (slot) slot.click()
         return { __clicked: !!slot }
       })
       await delay(700)
       const entries101b = await page.evaluate(() => {
-        const slot = document.querySelector('[data-testid="episode-slot"]')
+        const slot = document.querySelector('[data-testid="episode-pick"]')
         const rowEl = slot ? slot.closest('[data-testid^="episode-row-"]') : null
         const wrapper = rowEl ? rowEl.parentElement : null
         // `episode-edit` 是**恒在**的行内入口（EpisodeRow.tsx:217-226，R3：去重只影响展示，
         // 编辑入口不受门控），展开态操作区里另有一个 —— 故同一 wrapper 内 2 个属正常。
         // 断言「入口存在」即可，不锁死具体个数。
         return {
-          slot: document.querySelectorAll('[data-testid="episode-slot"]').length,
+          slot: document.querySelectorAll('[data-testid="episode-pick"]').length,
           editInRow: rowEl ? rowEl.querySelectorAll('[data-testid="episode-edit"]').length : 0,
           editInExpanded: wrapper ? wrapper.querySelectorAll('[data-testid="episode-edit"]').length : 0,
           expandedCount: document.querySelectorAll('[data-testid="episode-expanded"]').length,
@@ -941,7 +941,7 @@ async function main() {
       }
       if (entries101.slot !== 1 || entries101.editInRow < 1 || entries101.editInExpanded < 1 || entries101.seriesEdit < 1) {
         fails.push(
-          `series 101: edit entry lost — episode-slot=${entries101.slot}, editInRow=${entries101.editInRow}, editInExpanded=${entries101.editInExpanded}, series-edit=${entries101.seriesEdit} (expect 1/>=1/>=1/>=1)`,
+          `series 101: edit entry lost — episode-pick=${entries101.slot}, editInRow=${entries101.editInRow}, editInExpanded=${entries101.editInExpanded}, series-edit=${entries101.seriesEdit} (expect 1/>=1/>=1/>=1)`,
         )
       }
       if (pos101 && !(pos101.heroLines > 1)) {
@@ -1093,7 +1093,7 @@ async function main() {
           fails.push(`the episode description saved through the UI appears ${nStamped}x in innerText (expected 1)`)
         }
       }
-      await shot(page, 'rows-desc-diff.png', 'episode-slot')
+      await shot(page, 'rows-desc-diff.png', 'episode-pick')
 
       // 还原：探针不得在资料库里留下测试文案。原值取面板预填值，改回后再断言一次。
       const original = prefilled.value

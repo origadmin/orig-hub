@@ -103,7 +103,7 @@ async function main() {
         '[data-testid="episode-source-info"] ul',
       )
       if (!ul) return null
-      const el = ul.querySelector('[data-testid="episode-source-quality"]')
+      const el = ul.querySelector('[data-testid="episode-source-quality"], [data-testid="episode-source-quality-alt"]')
       return el ? (el.textContent || '').trim() : ''
     })
     console.log('[bug573] alt badge =', JSON.stringify(altBadge))

@@ -270,7 +270,7 @@ async function readSourceBlock(page) {
     const kids = [...block.children]
     // 结构：[0] 区块标题 span，[1] 主版本行 div，[2] 备用源 ul（无备用源时不进 DOM）
     const primaryRow = kids[1] || null
-    const links = [...block.querySelectorAll('[data-testid="episode-source-view-tg"]')]
+    const links = [...block.querySelectorAll('[data-testid="episode-source-view-tg"], [data-testid="episode-source-view-tg-alt"]')]
     const l = links[0] || null
     const focusTitle = document.querySelector('[data-testid="episode-focus-title"]')
     return {

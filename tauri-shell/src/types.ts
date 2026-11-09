@@ -733,6 +733,11 @@ export interface ViewerItem {
    */
   streamSrc?: string
   /**
+   * 媒体库条目 id（BUG-837：播放完成打点的唯一凭据）。TG 消息流条目不填 ——
+   * 不用 `chatId === 0` 之类的隐式约定判别来源（与本类型其余字段同一纪律）。
+   */
+  mediaItemId?: number | null
+  /**
    * 所属剧集 id（媒体库场景）。有值时播放器展示分集列表，
    * 并支持「自动播下一集」。模块无关：TG 消息流不填即可。
    */

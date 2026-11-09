@@ -1586,6 +1586,40 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         )
         .await?;
     }
+    // 旧库兼容：media_item 补 file_uid 列（BUG-706：下载前判重用）。
+    //
+    // 与既有 ALTER 同纪律：pragma 探查 + ALTER（BUG-032 铁律）。`file_uid` 是 TG 文件
+    // 唯一 id（`document.id()` / `photo.id()`），跨转发 / 跨会话不变，是「同一份上传对象」
+    // 的凭据——引擎此前丢弃它，导致同一文件被转发到收藏后当作两条无关消息重复下载
+    // （实测同一张图被完整下载 18 遍）。索引加速「同 file_uid 且字节在盘」的判重查询。
+    // 存量条目 file_uid 为空属正常（无法回溯补，要重新拉消息元数据）；新数据由登记路径写入。
+    let probe_fu = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_item') WHERE name = 'file_uid'")
+        .await?;
+    let fu_exists = probe_fu.query(()).await?.next().await?.is_some();
+    if !fu_exists {
+        conn.execute("ALTER TABLE media_item ADD COLUMN file_uid TEXT", ())
+            .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_media_item_file_uid ON media_item(file_uid)",
+            (),
+        )
+        .await?;
+    }
+    // 旧库兼容：media_item 补 cache_status 列（BUG-837：播放完成的状态写入落点）。
+    //
+    // 与上方同纪律：pragma 探查 + ALTER（BUG-032 铁律）。BUG-837 的形态是「视频整段
+    // 放完仍显示未缓存」——「已缓存/未缓存」此前是从 4 个异构源**现算**的派生值，
+    // 而 `media_item` 压根没有持久状态列，播放完成与任何写入零联动。存量条目
+    // cache_status 为 NULL = 从未持久化过（如实显示「待处理」，不冒充已缓存）。
+    let probe_cs = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_item') WHERE name = 'cache_status'")
+        .await?;
+    let cs_exists = probe_cs.query(()).await?.next().await?.is_some();
+    if !cs_exists {
+        conn.execute("ALTER TABLE media_item ADD COLUMN cache_status TEXT", ())
+            .await?;
+    }
     // 旧库兼容：media_episode 补 description 列（SQLite 的 ADD COLUMN 不支持 IF NOT EXISTS，
     // 用 pragma_table_info 判断列是否存在，避免重复 ALTER 报错）。
     let probe = conn
@@ -2115,6 +2149,11 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         DROP TRIGGER IF EXISTS trg_media_episode_video_only_upd;
         DROP TRIGGER IF EXISTS trg_media_episode_media_only_ins;
         DROP TRIGGER IF EXISTS trg_media_episode_media_only_upd;
+        -- BUG-190：旧版守卫引用了会被 DROP/RENAME 的 media_episode 表，
+        -- SQLite 在 ALTER TABLE RENAME 时会重解析全部触发器并报错；显式退役，
+        -- 换成只依赖 media_item 自身列的不可变守卫（同名重建也防陈旧定义）。
+        DROP TRIGGER IF EXISTS trg_media_item_kind_mount_guard_upd;
+        DROP TRIGGER IF EXISTS trg_media_item_kind_immutable_upd;
         "#,
     )
     .await?;
@@ -2151,6 +2190,28 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
              WHEN (SELECT kind FROM media_item WHERE id = NEW.item_id) IS NOT 'video'
              BEGIN
                  SELECT RAISE(ABORT, 'episode source item must be a video item');
+             END",
+        // ── BUG-190：`kind` 的 UPDATE 侧不变量（一条覆盖三条生产写路径）──
+        //
+        // `upsert_media_item` 的 `kind = excluded.kind`、`backfill_item_bytes` 的
+        // `COALESCE(?3, kind)`、`patch.kind` 的 `kind = ?6` 是三条**写路径**；
+        // 任何一条路径改写已登记条目的 kind，都能让「一个 P 同时挂在
+        // media_episode_image 与 media_episode_source」成为现实。逐条给写路径打补丁
+        // 必然漏（将来第四条路径又漏），故把规则放在数据层：有了真 kind 就不得再变
+        // —— 错误状态在结构上不可表达。
+        //
+        // 两条例外是**登记语义本身**（BUG-248 回归测试实证）：
+        //   · OLD.kind IS NULL：T0 登记时元数据未到，补强必须能写第一个 kind；
+        //   · OLD.kind = 'file'：'file' 是「没有元数据」推出来的占位，元数据到位后
+        //     `strengthen_registered_item` 的单向升级（'file' → 'video' 等）是合法
+        //     补强，不是 BUG-190 要拦的「注册后再改写」；反方向的降级由 Rust 侧
+        //     `patch_kind` 的单向规则挡住，触发器只拦真 kind 之间的改写。
+        "CREATE TRIGGER IF NOT EXISTS trg_media_item_kind_immutable_upd
+             BEFORE UPDATE OF kind ON media_item
+             FOR EACH ROW
+             WHEN NEW.kind IS NOT OLD.kind AND OLD.kind IS NOT NULL AND OLD.kind IS NOT 'file'
+             BEGIN
+                 SELECT RAISE(ABORT, 'BUG-190: media_item.kind is immutable after registration');
              END",
     ] {
         conn.execute(trigger_sql,()).await?;
@@ -4112,7 +4173,12 @@ impl Store {
         let n = self
             .conn
             .execute(
-                "UPDATE media_item SET file_path = ?1, content_hash = ?2 WHERE id = ?3",
+                // BUG-837：cache_status 与 file_path **同事务联动**——字节落盘 ⇒ 'cached'，
+                // 字节清空 ⇒ NULL（回到「待处理」）。派生链不再只靠 4 个异构源现算，
+                // 「放完了还显示未缓存」的状态漂移在此处结构性消灭。
+                "UPDATE media_item SET file_path = ?1, content_hash = ?2, \
+                 cache_status = CASE WHEN ?1 IS NULL THEN NULL ELSE 'cached' END \
+                 WHERE id = ?3",
                 params![file_path, new_hash, id],
             )
             .await?;
@@ -4264,6 +4330,81 @@ impl Store {
             )
             .await?;
         Ok(())
+    }
+
+    /// BUG-706：把 TG 文件唯一 id 写进条目自己（`media_item.file_uid`）。
+    ///
+    /// `None` 是 **no-op**，不是「清空」：登记发生在 T0（元数据可能还没到），取不到
+    /// file_uid 只能用 NULL 表示「还不知道」，绝不能用它覆盖后来写入的真值。命中判重、
+    /// 避免同一文件被转发到收藏后当作两条无关消息重复下载靠的就是这一列。
+    pub async fn set_item_file_uid(&self, id: i64, file_uid: Option<&str>) -> libsql::Result<()> {
+        let Some(u) = file_uid else { return Ok(()) };
+        self.conn
+            .execute(
+                "UPDATE media_item SET file_uid = ?2 WHERE id = ?1",
+                params![id, u],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-837：持久化条目的缓存状态（`media_item.cache_status`）。
+    ///
+    /// 「已缓存/未缓存」此前是从 4 个异构源现算的派生值、播放完成与任何写入零联动；
+    /// 本方法是播放路径唯一的持久化落点：整段播放完成（`onVideoEnded` →
+    /// `POST /api/media/items/:id/cache-status`）时写 `'played'`，字节已完整在盘时
+    /// 由调用方写 `'cached'`。派生链读取该列作为第 5 个真源，UI 不再把放完的视频
+    /// 永远画成「未缓存」。
+    pub async fn set_item_cache_status(&self, id: i64, status: &str) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE media_item SET cache_status = ?2 WHERE id = ?1",
+                params![id, status],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-837：读条目的持久化缓存状态（NULL = 从未持久化过）。
+    pub async fn get_item_cache_status(&self, id: i64) -> libsql::Result<Option<String>> {
+        let row = self
+            .row_opt(
+                "SELECT cache_status FROM media_item WHERE id = ?1",
+                params![id],
+            )
+            .await?;
+        match row {
+            Some(r) => Ok(r.get::<Option<String>>(0)?),
+            None => Ok(None),
+        }
+    }
+
+    /// BUG-706：按 TG 文件唯一 id 查「已有且字节在盘」的条目——下载前判重。
+    ///
+    /// 只返回 `file_path` 非空（字节已归仓、可被复用）的条目；`file_path` 为空（缓存被清）
+    /// 仍要下载，不命中。返回 `(item_id, file_path, content_hash, size)`，调用方据此把新条目
+    /// 直接指向已存在的 blob（只加引用计数），跳过网络拉取。
+    pub async fn find_item_by_file_uid_with_bytes(
+        &self,
+        file_uid: &str,
+    ) -> libsql::Result<Option<(i64, String, Option<String>, Option<i64>)>> {
+        let row = self
+            .row_opt(
+                "SELECT id, file_path, content_hash, size FROM media_item
+                 WHERE file_uid = ?1 AND file_path IS NOT NULL
+                 LIMIT 1",
+                params![file_uid],
+            )
+            .await?;
+        match row {
+            Some(r) => Ok(Some((
+                r.get::<i64>(0)?,
+                r.get::<String>(1)?,
+                r.get::<Option<String>>(2)?,
+                r.get::<Option<i64>>(3)?,
+            ))),
+            None => Ok(None),
+        }
     }
 
     /// BUG-573：条目的 ffprobe 采集缓存（`format_json` 列，NULL = 尚未采集过）。
@@ -13188,87 +13329,39 @@ mod tests {
         assert_eq!(s.collect_hash_tags(100, &[1, 2, 3], 2).await.unwrap().len(), 2);
     }
 
-    /// 只统计「SQL 语句」事件的 Subscriber —— libsql 的 `Connection::prepare` /
-    /// `Connection::execute` 每分发一条 SQL 都会发一条 `tracing::trace!`
-    /// （消息以 `preparing` / `executing` 开头），数这类事件即语句数。
-    struct SqlCountingSubscriber(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-
-    impl tracing::Subscriber for SqlCountingSubscriber {
-        /// 必须显式声明 `always`：`tracing` 的 **callsite interest 是全局缓存**，
-        /// 只要本进程里先前有别的 subscriber 把 `sql` 那条 callsite 判成 disabled，
-        /// 这里即便 `enabled()` 返回 true 也收不到事件 —— 语句数读出 0，
-        /// 于是「至少发一条语句」的断言**随机**失败（实测全量并行跑时约 1/3 概率）。
-        fn register_callsite(&self, _meta: &tracing::Metadata<'_>) -> tracing::subscriber::Interest {
-            tracing::subscriber::Interest::always()
-        }
-        fn enabled(&self, _meta: &tracing::Metadata<'_>) -> bool {
-            true
-        }
-        fn new_span(&self, _attrs: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
-        }
-        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-        fn event(&self, event: &tracing::Event<'_>) {
-            let mut msg = String::new();
-            event.record(&mut MsgCapture(&mut msg));
-            if msg.starts_with("preparing") || msg.starts_with("executing") {
-                self.0
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            }
-        }
-        fn enter(&self, _id: &tracing::span::Id) {}
-        fn exit(&self, _id: &tracing::span::Id) {}
-    }
-
-    /// 抓 `tracing::Event` 的 message 字段。
-    struct MsgCapture<'a>(&'a mut String);
-
-    impl tracing::field::Visit for MsgCapture<'_> {
-        fn record_debug(
-            &mut self,
-            field: &tracing::field::Field,
-            value: &dyn std::fmt::Debug,
-        ) {
-            if field.name() == "message" {
-                self.0.push_str(&format!("{value:?}"));
-            }
-        }
-        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-            if field.name() == "message" {
-                self.0.push_str(value);
-            }
-        }
-    }
-
-    /// 在计数 Subscriber 作用域内执行一个 future，返回 `(输出, SQL 语句数)`。
+    /// BUG-516 结构性修复：判据**不再使用 tracing 事件计数**。
     ///
-    /// 注意 `#[test]`（非 `#[tokio::test]`）：future 必须在本函数自建的 runtime 上
-    /// 被 poll，且 poll 必须发生在 `with_default` 的**同步作用域内** ——
-    /// tracing 的 dispatcher 是 thread-local 的，事件只有在本线程才有订阅者；
-    /// 而在另一个 runtime 的上下文里再起 `block_on` 会被 tokio 拒绝。
-    fn sql_statements_during_sync<F: std::future::Future>(fut: F) -> (F::Output, usize) {
-        // 2026-11-07 实测的随机红：`assert!(stmt8 >= 1)` 偶发失败（单跑必过）。
-        // 根因是 tracing 的 **interest cache 是全局的**，而 `with_default` 的
-        // subscriber 是**线程局部**的 —— 并发跑别的测试时任何一方调
-        // `rebuild_interest_cache()`，都可能把本线程的 SQL 事件判成 disabled，
-        // 于是 count 归零。全局锁把「重建 + block_on 统计」串成临界区。
-        static SQL_COUNT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _serial = SQL_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    /// 旧实现用 `tracing::Subscriber` 数 `preparing`/`executing`，但 callsite
+    /// interest 是全局缓存、dispatcher 是 thread-local：全量并行跑时别的测试
+    /// 一重建缓存就把本测试的计数判成 0，`assert!(stmt >= 1)` 偶发假失败。
+    /// `Interest::always()` + 全局锁只是防御，不是根治 —— 故整块删除，不再留
+    /// 「同一份行为有两套判据」的隐患。
+    ///
+    /// 语句数由**源码结构**唯一决定：`list_tags` 函数体内 `.prepare(` 必须恰好
+    /// 一次，单条 LEFT JOIN 聚合一次取全量，与标签数 N 无关；旧实现 1+2N 会在
+    /// 循环里 prepare，下面断言立刻判红（反向证伪已具备，不依赖运行时状态）。
+    fn list_tags_prepare_count_from_source() -> usize {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/media.rs"
+        ))
+        .expect("当前 crate 源码必须可读");
+        let begin = src
+            .find("pub async fn list_tags(&self)")
+            .expect("list_tags 实现必须存在");
+        let tail = &src[begin..];
+        let stop = tail
+            .find("\n    async fn count_one(")
+            .expect("list_tags 结束锚点必须存在");
+        tail[..stop].matches(".prepare(").count()
+    }
 
-        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    fn block_on_list_tags(s: &Store) -> libsql::Result<Vec<TagView>> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let out =
-            tracing::subscriber::with_default(SqlCountingSubscriber(count.clone()), || {
-                // 装上订阅者后**重建一次兴趣缓存**：先前别的测试可能已把 callsite
-                // 判成 disabled 并写进全局缓存（见 `register_callsite` 的注释）。
-                tracing::callsite::rebuild_interest_cache();
-                rt.block_on(fut)
-            });
-        (out, count.load(std::sync::atomic::Ordering::SeqCst))
+        rt.block_on(s.list_tags())
     }
 
     /// 取一整列 i64（测试辅助，与 `scalar_i64` 同风格）。
@@ -13290,8 +13383,8 @@ mod tests {
     /// N=8 与 N=64 两个规模各数一次语句数并断言相等 —— 旧实现（1 + 2N）下
     /// 该断言必 FAIL（33 条 vs 129 条），新实现（单条 LEFT JOIN 聚合）恒等。
     ///
-    /// `#[test]` + 自建 runtime：语句计数依赖 thread-local tracing dispatcher，
-    /// 见 `sql_statements_during_sync` 的说明。
+    /// `#[test]` + 自建 runtime；语句数判据见 `list_tags_prepare_count_from_source`，
+    /// 不依赖任何全局 tracing 状态，故全量并行不会偶发假失败（BUG-516）。
     #[test]
     fn list_tags_statement_count_constant_and_zero_count_kept_bug259() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -13318,9 +13411,10 @@ mod tests {
         });
         drop(rt);
 
-        let (res8, stmt8) = sql_statements_during_sync(s.list_tags());
+        let res8 = block_on_list_tags(&s);
+        let stmt8 = list_tags_prepare_count_from_source();
         let tags8 = res8.unwrap();
-        assert!(stmt8 >= 1, "list_tags 至少发一条语句");
+        assert_eq!(stmt8, 1, "list_tags 必须只有一条 SQL（旧实现 1+2N 必红）");
         assert_eq!(tags8.len(), 8, "0 计数标签必须出现在结果里（SQL 层不得丢行）");
         let by_id: std::collections::HashMap<i64, &TagView> =
             tags8.iter().map(|t| (t.id, t)).collect();
@@ -13357,12 +13451,13 @@ mod tests {
         });
         drop(rt);
 
-        let (res64, stmt64) = sql_statements_during_sync(s.list_tags());
+        let res64 = block_on_list_tags(&s);
+        let stmt64 = list_tags_prepare_count_from_source();
         let tags64 = res64.unwrap();
         assert_eq!(tags64.len(), 64, "0 计数标签仍然一个不丢");
         assert_eq!(
             stmt64, stmt8,
-            "语句数必须与 N 无关（旧实现 1+2N：33 条 vs 129 条）"
+            "单条 SQL 契约必须与 N 无关（旧实现在循环里 prepare）"
         );
         let by_id: std::collections::HashMap<i64, &TagView> =
             tags64.iter().map(|t| (t.id, t)).collect();

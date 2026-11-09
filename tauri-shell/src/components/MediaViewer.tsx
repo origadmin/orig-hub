@@ -897,6 +897,8 @@ export function MediaViewer(props: {
               fallbackSrc={cur.fallbackSrc}
               poster={cur.poster}
               autoPlay
+              /* BUG-837：播放完成把事实写进 cache_status（TG 直流条目无 mediaItemId，不打点） */
+              itemId={cur.mediaItemId}
               nextUp={nextUp}
               /* BUG-444：连播推进走 `autoNext`（可播子集）；`›` 按钮与 ←/→ 仍是全量组。 */
               onPlayNext={() => autoNext && goTo(autoNext)}

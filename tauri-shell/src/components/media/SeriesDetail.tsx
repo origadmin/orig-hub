@@ -66,6 +66,27 @@ import { SourceCompareDialog } from './SourceCompareDialog'
 import { CollectionPackDialog } from './CollectionPackDialog'
 import type { TranscodeFailMap } from './episodePlayState'
 
+
+/**
+ * BUG-687：主版本行与备用源行**共用 7 个 `episode-source-*` testid**，展开备用源后
+ * 同一身份在 DOM 里出现 2 个元素，验收脚本无法区分主 / 备。备用源块统一加
+ * `SOURCE_TESTID_SUFFIX_ALT` 后缀；主源保留原名（既有 `querySelector` 取到的仍是
+ * 主版本）。基础名集中在 `SRC_TID` 定义一次，主 / 备两处不再硬编码同名字符串，
+ * 备用源统一用 `altSourceTestId()` 模板拼接。
+ * 「改导航 / 主备源 testid 必扫 verify 验收脚本」——改名后已同步迁移引用脚本。
+ */
+const SOURCE_TESTID_SUFFIX_ALT = '-alt'
+const SRC_TID = {
+  fingerprint: 'episode-source-fingerprint',
+  quality: 'episode-source-quality',
+  origin: 'episode-source-origin',
+  path: 'episode-source-path',
+  originDetail: 'episode-source-origin-detail',
+  jumpTg: 'episode-source-jump-tg',
+  viewTg: 'episode-source-view-tg',
+} as const
+const altSourceTestId = (base: string): string => `${base}${SOURCE_TESTID_SUFFIX_ALT}`
+
 /**
  * BUG-695：封面槽的**成形依据** —— 主图自身比例，不只是「竖 / 横」二分。
  *
@@ -506,6 +527,9 @@ export function SeriesDetail(props: {
    * `cover-candidates` 给候选：只出图、只出能显示的图、并带上「这张图属于哪部剧」。
    */
   const [pickLayer, setPickLayer] = useState<'series' | 'others'>('series')
+  /** BUG-498：系列级图片过滤输入的值。真值驱动 `filteredPickCandidates`，
+   *  不是只摆着看的死输入框（见 ImagePickerDialogShell 内的输入与网格）。 */
+  const [imageSeriesFilter, setImageSeriesFilter] = useState('')
   /** 「其他图片」层的候选（懒加载，切到该层才取一次） */
   const [pickPool, setPickPool] = useState<CoverPickCandidate[] | null>(null)
   const [pickPoolBusy, setPickPoolBusy] = useState(false)
@@ -1049,6 +1073,20 @@ export function SeriesDetail(props: {
   }
 
   /**
+   * BUG-497：来源行「浏览 / 播放」的复用动作。只**查看**、不改写主版本 ——
+   * 复用既有 `onPreviewSource`（查看来源内容），父层未下发时退回 `playEpisode`
+   * （播放本集）。刻意不调用 switchSource / detachSource / attachSource：
+   * 浏览不是「设为主版本」。
+   */
+  const browseSourceItem = (itemId: number) => {
+    if (props.onPreviewSource) props.onPreviewSource(itemId)
+    else if (cur) playEpisode(cur)
+  }
+
+  /** BUG-497：多来源浏览时的「单条确认选择」开关；选中项只用于浏览，不改主版本。 */
+  const [browsePickOpen, setBrowsePickOpen] = useState(false)
+
+  /**
    * 多来源时的**来源选择**（此前是暗箱）：一集有多个可缓存来源时，按钮直接取
    * `episodeRecacheCandidates(ep)[0]` 入队 —— 界面既不显示会走哪个源，也没有别的
    * 选择。现在改为：单来源直接缓存；**多来源先让用户选**，选完再入队。
@@ -1395,6 +1433,11 @@ export function SeriesDetail(props: {
     }))
 
   const pickCandidates = pickLayer === 'series' ? layerSeries : layerOthers
+  /** BUG-498：过滤后的图片候选 —— 网格与空态都只认这一份，输入变化即时生效。 */
+  const filteredPickCandidates = pickCandidates.filter((c) => {
+    const q = imageSeriesFilter.trim().toLowerCase()
+    return q === '' || (c.label + ' ' + (c.hint ?? '')).toLowerCase().includes(q)
+  })
 
   /** 当前受体上「已经生效」的那一张（`episode` 受体在没人定过时是自动解析结果） */
   const pickActiveId =
@@ -3701,7 +3744,7 @@ export function SeriesDetail(props: {
                     <span
                       className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
                       title={fingerprintText(cur, t)}
-                      data-testid="episode-source-fingerprint"
+                      data-testid={SRC_TID.fingerprint}
                     >
                       {fingerprintText(cur, t)}
                     </span>
@@ -3710,7 +3753,7 @@ export function SeriesDetail(props: {
                       <span
                         className="shrink-0 text-[10px] text-muted"
                         title={formatPrefix(cur.itemId) + sourceQualityText(cur)}
-                        data-testid="episode-source-quality"
+                        data-testid={SRC_TID.quality}
                       >
                         {formatPrefix(cur.itemId) + sourceQualityText(cur)}
                       </span>
@@ -3720,7 +3763,7 @@ export function SeriesDetail(props: {
                     <span
                       className="max-w-[45%] shrink-0 truncate text-[10px] text-muted"
                       title={primaryOriginLabel}
-                      data-testid="episode-source-origin"
+                      data-testid={SRC_TID.origin}
                     >
                       {primaryOriginLabel}
                     </span>
@@ -3736,6 +3779,19 @@ export function SeriesDetail(props: {
                           {t('media.episode.previewSource')}
                         </button>
                       ) : null}
+                      {/* BUG-497：来源行「浏览/播放」入口。多来源时先弹单条确认选择，
+                          单来源直接查看主源；两者都只浏览、绝不改写主版本。 */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (altSources.length > 0) setBrowsePickOpen(true)
+                          else browseSourceItem(cur.itemId)
+                        }}
+                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                        data-testid="episode-source-browse"
+                      >
+                        {t('media.episode.browseSource', undefined, '浏览/播放')}
+                      </button>
                       <button
                         type="button"
                         onClick={() => setPrimarySourceOpen((v) => !v)}
@@ -3754,13 +3810,13 @@ export function SeriesDetail(props: {
                       <span
                         className="min-w-0 flex-1 truncate font-mono"
                         title={cur.filePath || t('media.source.pathUnknown')}
-                        data-testid="episode-source-path"
+                        data-testid={SRC_TID.path}
                       >
                         {cur.filePath || t('media.source.pathUnknown')}
                       </span>
                       <span
                         className="max-w-[40%] shrink-0 truncate"
-                        data-testid="episode-source-origin-detail"
+                        data-testid={SRC_TID.originDetail}
                       >
                         {sourceOriginText(cur, t)}
                       </span>
@@ -3781,7 +3837,7 @@ export function SeriesDetail(props: {
                           onClick={() => props.onViewInTg?.(curTgAt)}
                           className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                           title={t('media.viewInTg')}
-                          data-testid="episode-source-jump-tg"
+                          data-testid={SRC_TID.jumpTg}
                         >
                           {t('media.viewInTg')}
                         </button>
@@ -3793,7 +3849,7 @@ export function SeriesDetail(props: {
                           rel="noreferrer"
                           className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
                           title={curTgUrl}
-                          data-testid="episode-source-view-tg"
+                          data-testid={SRC_TID.viewTg}
                         >
                           {t('media.episode.openInBrowser')}
                         </a>
@@ -3826,7 +3882,7 @@ export function SeriesDetail(props: {
                             <span
                               className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
                               title={fingerprintText(s, t)}
-                              data-testid="episode-source-fingerprint"
+                              data-testid={altSourceTestId(SRC_TID.fingerprint)}
                             >
                               {fingerprintText(s, t)}
                             </span>
@@ -3834,7 +3890,7 @@ export function SeriesDetail(props: {
                               <span
                                 className="shrink-0 text-[10px] text-muted"
                                 title={q}
-                                data-testid="episode-source-quality"
+                                data-testid={altSourceTestId(SRC_TID.quality)}
                               >
                                 {q}
                               </span>
@@ -3844,7 +3900,7 @@ export function SeriesDetail(props: {
                             <span
                               className="max-w-[42%] shrink-0 truncate text-[10px] text-muted"
                               title={originLabelOf(s)}
-                              data-testid="episode-source-origin"
+                              data-testid={altSourceTestId(SRC_TID.origin)}
                             >
                               {originLabelOf(s)}
                             </span>
@@ -3879,11 +3935,11 @@ export function SeriesDetail(props: {
                               <span
                                 className="min-w-0 flex-1 truncate font-mono"
                                 title={s.filePath || t('media.source.pathUnknown')}
-                                data-testid="episode-source-path"
+                                data-testid={altSourceTestId(SRC_TID.path)}
                               >
                                 {s.filePath || t('media.source.pathUnknown')}
                               </span>
-                              <span className="shrink-0 truncate" data-testid="episode-source-origin-detail">
+                              <span className="shrink-0 truncate" data-testid={altSourceTestId(SRC_TID.originDetail)}>
                                 {sourceOriginText(s, t)}
                               </span>
                             </div>
@@ -3940,7 +3996,7 @@ export function SeriesDetail(props: {
                                   onClick={() => props.onViewInTg?.(sTgAt)}
                                   className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                                   title={t('media.viewInTg')}
-                                  data-testid="episode-source-jump-tg"
+                                  data-testid={altSourceTestId(SRC_TID.jumpTg)}
                                 >
                                   {t('media.viewInTg')}
                                 </button>
@@ -3952,7 +4008,7 @@ export function SeriesDetail(props: {
                                   rel="noreferrer"
                                   className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
                                   title={sTgUrl}
-                                  data-testid="episode-source-view-tg"
+                                  data-testid={altSourceTestId(SRC_TID.viewTg)}
                                 >
                                   {t('media.episode.openInBrowser')}
                                 </a>
@@ -4191,6 +4247,16 @@ export function SeriesDetail(props: {
               ))}
             </div>
 
+            {/* BUG-498：系列级过滤输入。`value` 由 `imageSeriesFilter` state 驱动，
+                变更即时重算 `filteredPickCandidates` 并送入下方网格 / 空态（非死输入框）。 */}
+            <input
+              type="text"
+              value={imageSeriesFilter}
+              onChange={(e) => setImageSeriesFilter(e.target.value)}
+              placeholder={t('media.series.coverPickFilter', undefined, '按系列 / 归属过滤图片')}
+              data-testid="episode-image-series-filter"
+              className="mb-2 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-[12px] text-fg-mid outline-none focus:border-accent/60"
+            />
             {pickLayer === 'series' ? (
               <div className="flex min-h-[220px] gap-2">
                 {/* 左列选集：用户原话「核心是每一集中选整个的主图」⇒ 先选集，再选这一集的图。 */}
@@ -4223,7 +4289,7 @@ export function SeriesDetail(props: {
                   })}
                 </div>
                 <div className="min-w-0 flex-1">
-                  {pickCandidates.length === 0 ? (
+                  {filteredPickCandidates.length === 0 ? (
                     <div className="flex h-full flex-col items-center justify-center gap-1 rounded border border-dashed border-border-subtle p-3 text-center">
                       <p className="text-[12px] text-muted">
                         {t('media.series.coverPickNoEpisodeImage')}
@@ -4233,7 +4299,7 @@ export function SeriesDetail(props: {
                       </p>
                     </div>
                   ) : (
-                    renderPickGrid(pickCandidates)
+                    renderPickGrid(filteredPickCandidates)
                   )}
                 </div>
               </div>
@@ -4241,12 +4307,12 @@ export function SeriesDetail(props: {
               <p className="py-10 text-center text-[12px] text-muted" data-testid="series-cover-loading">
                 {t('media.series.coverPickLoading')}
               </p>
-            ) : pickCandidates.length === 0 ? (
+            ) : filteredPickCandidates.length === 0 ? (
               <p className="py-10 text-center text-[12px] text-muted" data-testid="series-cover-empty">
                 {t('media.series.coverPickEmptyLayer')}
               </p>
             ) : (
-              renderPickGrid(pickCandidates)
+              renderPickGrid(filteredPickCandidates)
             )}
 
         </ImagePickerDialogShell>
@@ -4292,6 +4358,56 @@ export function SeriesDetail(props: {
             <div className="mt-3 flex justify-end">
               {/* BUG-269：取消 = 次要动作 → secondary（与对话框底部同一形态） */}
               <Button variant={TONE_VARIANT.secondary} size="sm" onClick={() => setSourcePick(null)}>
+                {t('media.cancel')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* BUG-497：多来源时的**单条确认选择**。列出主版本 + 各备用源，
+          点选后只用于浏览（browseSourceItem），不调用任何写主版本的动作，
+          也不改写 detail / cur.sources。 */}
+      {browsePickOpen && cur ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          data-testid="episode-source-browse-picker"
+          onClick={() => setBrowsePickOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-lg border border-border bg-surface p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="mb-3 text-sm font-medium text-fg-strong">
+              {t('media.episode.pickSourceTitle', undefined, '选择要浏览的来源')}
+            </p>
+            <div className="flex flex-col gap-1">
+              {[
+                { itemId: cur.itemId, label: t('media.episode.sourcePrimary'), hash: fingerprintText(cur, t) },
+                ...altSources.map((s) => ({
+                  itemId: s.itemId,
+                  label: originLabelOf(s),
+                  hash: fingerprintText(s, t),
+                })),
+              ].map((c) => (
+                <button
+                  key={c.itemId}
+                  type="button"
+                  data-testid="episode-source-browse-option"
+                  data-item-id={c.itemId}
+                  className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
+                  onClick={() => {
+                    setBrowsePickOpen(false)
+                    browseSourceItem(c.itemId)
+                  }}
+                >
+                  <span className="min-w-0 truncate font-mono text-fg-mid">{c.hash}</span>
+                  <span className="shrink-0 text-[10px] text-muted">{c.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 flex justify-end">
+              <Button variant={TONE_VARIANT.secondary} size="sm" onClick={() => setBrowsePickOpen(false)}>
                 {t('media.cancel')}
               </Button>
             </div>

@@ -465,6 +465,29 @@ async function main() {
   console.log(`[bug182] app=${APP_URL} media-api=${MEDIA_API} db=${TG_DB || '(unset)'}`)
   console.log(`[bug182] revert mode: ${REVERT_TO_PRE_FIX ? 'ON (inject pre-fix form, expect FAIL)' : 'off'}`)
 
+  // BUG-842 修正：本脚本默认指向隔离实例 ${MEDIA_API}（orig-tg 18761）+ 库副本
+  // （lib/sandbox.cjs 拒绝对生产实例写入）。本机若没有那套隔离栈，createTempSeries 会
+  // 反复失败（status=0 body=null）→ 这不是脚本坏，是**前置未满足**（设计如此）。
+  // 两级门禁：先探测该实例是否在线；不在线则打印启动隔离栈的完整命令并 exit 0 跳过
+  // （是 WATCH、不是伪造通过），把「怎么起」写进 MANIFEST 域说明。
+  let sandboxUp = false
+  try {
+    const probe = await sandbox.httpJson('GET', `${MEDIA_API}/api/media/series?limit=1`)
+    sandboxUp = typeof probe.status === 'number' && probe.status >= 200 && probe.status < 500
+  } catch (_e) {
+    sandboxUp = false
+  }
+  if (!sandboxUp) {
+    console.warn(`[bug182] WATCH: isolated media-api not reachable at ${MEDIA_API}`)
+    console.warn('[bug182] This script writes to the library and therefore REQUIRES an isolated orig-tg')
+    console.warn('[bug182] instance (it must NOT touch the production instance). Start one, e.g.:')
+    console.warn('[bug182]   ORIG_TG_OFFLINE=1 ORIG_TG_PORT=18761 ORIG_TG_DB=<copy of store.db> \\')
+    console.warn('[bug182]     ORIG_TG_SESSION=<tmp> ORIG_TG_DOWNLOAD_DIR=<tmp> orig-tg.exe &')
+    console.warn('[bug182]   cd tauri-shell && VITE_TG_PORT=18761 VITE_DAEMON_PORT=1 npm run dev')
+    console.warn('[bug182] Skipping verify_episode_source_actions (WATCH, not GATE).')
+    process.exit(0)
+  }
+
   // 反向证伪：临时把源文件改成修复前形态（跑完在 finally 还原）。
   let originalSource = null
   let sourceHashBefore = null

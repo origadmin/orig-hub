@@ -36,7 +36,8 @@
 > `endOfStream()`）；`/stream` live 转码淘汰。第二轮补测：物理拼接多占 100% 磁盘、虚拟索引仅 +0.0093%；
 > 异 codec 切换 ≈40 ms 且不随 codec 种类增长；MPEG-4 Part 2 / MPEG-2 / ProRes / FFV1 两内核不可解、
 > AC3/EAC3 跨内核分歧、DTS 静默失败 ⇒ `canPlayType` 与扩展名白名单不得作准入判据。
-> **改代码前先依 `module-spec.md` 补模块规格。**
+> **`.ohc` 实质规格（格式定义 + 读取方式 + 格式）已落成 [`docs/standards/ohc-format.md`](docs/standards/ohc-format.md)
+> （`status: decided`），[`docs/design/specs/feature-ohc.md`](docs/design/specs/feature-ohc.md) 为检索主线；改代码前先对齐 `ohc-format.md`。**
 
 > **「文档该写哪些」**（14 章矩阵 + 四类文档写作标准 + 功能设计书模板）见
 > [`docs/standards/design-doc-standard.md`](docs/standards/design-doc-standard.md)。

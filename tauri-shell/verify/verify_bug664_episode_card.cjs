@@ -171,7 +171,7 @@ async function main() {
     const countJumps = () =>
       page.evaluate(() => ({
         primary: document.querySelectorAll(
-          '[data-testid="episode-source-jump-tg"], [data-testid="episode-source-view-tg"]',
+          '[data-testid="episode-source-jump-tg"], [data-testid="episode-source-jump-tg-alt"], [data-testid="episode-source-view-tg"], [data-testid="episode-source-view-tg-alt"]',
         ).length,
         altActions: document.querySelectorAll('[data-testid="episode-source-alt-actions"]').length,
         altManage: document.querySelectorAll(

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { DialogShell } from './ui/dialog'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import { NativeSelect } from './ui/select'
@@ -76,15 +77,14 @@ export function InterfacePickerDialog({ open, onClose, selected, onConfirm }: Pr
   if (!open) return null
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
+    <DialogShell
+      title={t('nic.pickTitle')}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      shellClassName="w-full max-w-lg"
     >
-      <div
-        className="w-full max-w-lg animate-spring rounded-xl border border-border-subtle bg-surface p-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
+      <div className="w-full max-w-lg animate-spring rounded-xl border border-border-subtle bg-surface p-4 shadow-2xl">
+        <div className="flex items-center justify-between pr-12">
           <h2 className="text-base font-semibold text-fg-strong">{t('nic.pickTitle')}</h2>
           <Badge variant="secondary">{t('nic.participateBadge')}</Badge>
         </div>
@@ -175,6 +175,6 @@ export function InterfacePickerDialog({ open, onClose, selected, onConfirm }: Pr
           <Button onClick={handleConfirm}>{t('nic.confirm')}</Button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }

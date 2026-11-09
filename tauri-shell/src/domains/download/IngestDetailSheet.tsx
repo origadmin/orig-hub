@@ -24,17 +24,26 @@ const cacheStatusMeta: Record<
 }
 
 /**
- * 条目能不能被「选中下载」（BUG-548）。
+ * 条目能不能被「选中下载」—— **唯一真源函数**（BUG-368）。
  *
- * 判据只有一条：**有没有字节**。旧实现给图片开了个口子
- * （`photo && registered_unslotted` 即使有字节也可选），理由是「历史落盘图未入媒体库」——
- * 但勾选的语义是「把这批字节取回来」，已经有字节再勾只会重复下载同一份内容。
+ * BUG-368：下载条目的两个选择面（本 Sheet 与 FileListView）准入判据曾各写一套，
+ * 历史已落盘图片 `hasBytes=true` 被 `!e.hasBytes` 整行判为不可选 ⇒「图片无法选择」。
+ * 图片采用不落盘设计，`hasBytes` 只代表「历史字节已在本地」，**不代表已入库完成**，
+ * 因此按 kind 分支：
+ *   - `mediaType === 'photo'`（图片）：即使已有字节也允许选中；
+ *   - 其它 kind（视频 / 音频 / 文档…）：保持原判据 `!e.hasBytes`。
  *
- * 用户 2026-10-29 把语义问清了：「已经下载的剧集图片是否允许独立删除，因为已经入库」。
- * 结论：入库 = 内容已归入剧集 ⇒ **下载弹窗不再提供选中**；删除走剧集详情/媒体库的
- * 条目删除入口。两件事不共用一个勾选框（否则「勾上」到底是要下载还是要删，界面说不清）。
+ * 【契约 / 唯一真源】`src/components/media/FileListView.tsx` 的选择面
+ * （行勾选框 disabled 判据、全选集合、批量动作准入）**必须调用本函数**
+ * `isEntrySelectable(e)`，不得再自行读取 `e.hasBytes` 或另写 photo 例外。
+ * 本函数是全仓判断「条目能否选中下载」的唯一出口；两个选择面共用一份判据，
+ * 历史落盘图才不会在一处可选、另一处不可选。
  */
-function isSelectableEntry(e: { hasBytes: boolean }): boolean {
+export function isEntrySelectable(e: {
+  hasBytes: boolean
+  mediaType?: string | null
+}): boolean {
+  if (e.mediaType === 'photo') return true
   return !e.hasBytes
 }
 
@@ -161,7 +170,7 @@ export function IngestDetailSheet({
          */
         if (!isCacheActive(latest.status)) {
           setSelected(
-            new Set(m.entries.filter(isSelectableEntry).map((e) => e.messageId)),
+            new Set(m.entries.filter(isEntrySelectable).map((e) => e.messageId)),
           )
         }
       })
@@ -246,7 +255,7 @@ export function IngestDetailSheet({
 
   /**
    * 可选集合 = 未入库条目（缺字节，或 BUG-049 例外下「有字节但未入库」的照片，
-   * 见 `isSelectableEntry`）。已入库的没有下载需求，不参与选择。
+   * 见 `isEntrySelectable`）。已入库的没有下载需求，不参与选择。
    *
    * 提到渲染之外算，是为了让「全选 / 半选」的状态只算一次 —— 原来两个状态算在
    * JSX 的 IIFE 里，`<input>` 只能表达 checked，没有 indeterminate，于是
@@ -254,7 +263,7 @@ export function IngestDetailSheet({
    * 「全选和选中偏离」）。半选必须看得见，否则「全选」是个说谎的开关。
    */
   const selectableIds = manifest
-    ? manifest.entries.filter(isSelectableEntry).map((e) => e.messageId)
+    ? manifest.entries.filter(isEntrySelectable).map((e) => e.messageId)
     : []
   /**
    * 全选框的状态口径（2026-10-29 复报，用户原话「当前状态应该是全选，如果有未选择
@@ -571,9 +580,9 @@ export function IngestDetailSheet({
                    * hover 才看得见 ⇒ 等于没有；现在彻底不进这一行 —— 编入归属由媒体库
                    * 的剧集详情回答，那里才是它的家。
                    */
-                  // BUG-368：照片「有字节但未入库」也可勾选（历史落盘图未入媒体库），
-                  // 判据统一定义在 isSelectableEntry。
-                  const downloadable = isSelectableEntry(e)
+                  // BUG-368：图片即使已有本地字节也允许选中；判据唯一真源
+                  // isEntrySelectable（按 kind 分支）。FileListView 选择面同样必须调用它。
+                  const downloadable = isEntrySelectable(e)
                   const isSelected = selected.has(e.messageId)
                   /**
                    * BUG-574：显示层「有效选中」。整批在传时，任务清单里的全部缺字节

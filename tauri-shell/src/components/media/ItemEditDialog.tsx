@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
@@ -142,13 +143,14 @@ export function ItemEditDialog(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      title={t('media.item.editMeta')}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-md"
     >
       <div
         className="flex max-h-[85vh] w-full max-w-md flex-col overflow-y-auto rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         data-testid="item-edit-dialog"
       >
         <h2 className="text-base font-semibold text-fg-strong">{t('media.item.editMeta')}</h2>
@@ -377,6 +379,6 @@ export function ItemEditDialog(props: {
           </div>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }

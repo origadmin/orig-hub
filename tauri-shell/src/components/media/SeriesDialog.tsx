@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { GitMerge } from 'lucide-react'
+import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
@@ -49,13 +50,13 @@ export function CreateSeriesDialog(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-md"
     >
       <div
         className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         data-testid="series-create-dialog"
       >
         <h2 className="text-base font-semibold text-fg-strong">{t('media.series.createTitle')}</h2>
@@ -97,7 +98,7 @@ export function CreateSeriesDialog(props: {
           </Button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }
 
@@ -132,13 +133,13 @@ export function AddToSeriesDialog(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-md"
     >
       <div
         className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
       >
         <h4 className="text-[13px] font-semibold text-fg-strong">
           {t('media.series.addNToSeries', { n: itemIds.length })}
@@ -186,7 +187,7 @@ export function AddToSeriesDialog(props: {
           </Button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }
 
@@ -237,13 +238,13 @@ export function MergeSeriesDialog(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-md"
     >
       <div
         className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
       >
         <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-fg-strong">
           <GitMerge className="h-3.5 w-3.5 shrink-0" />
@@ -332,7 +333,7 @@ export function MergeSeriesDialog(props: {
           )}
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }
 
@@ -384,15 +385,13 @@ export function MergeSeriesMultiDialog(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
-      data-testid="series-merge-multi-dialog"
+    <DialogShell
+      onClose={onClose}
+      testId="series-merge-multi-dialog"
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-md"
     >
-      <div
-        className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg">
         <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-fg-strong">
           <GitMerge className="h-3.5 w-3.5 shrink-0" />
           {t('media.seriesMergeOpen')}
@@ -565,6 +564,6 @@ export function MergeSeriesMultiDialog(props: {
           )}
         </div>
       </div>
-    </div>
+    </DialogShell>
   )
 }

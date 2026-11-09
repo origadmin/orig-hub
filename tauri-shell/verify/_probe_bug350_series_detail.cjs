@@ -100,6 +100,13 @@ async function readRightPane(page) {
     const play = document.querySelector('[data-testid="episode-play"]')
     const pr = play ? play.getBoundingClientRect() : null
     const playBlock = play ? kids.findIndex((k) => k.contains(play)) : -1
+    // BUG-369 裁定后：右栏（单集面）禁止任何全宽 episode-play 播放主按钮。
+    // EpisodeExpanded 已是孤儿组件（全仓无 import），其 episode-play 不进 DOM；
+    // 播放归左栏 series-multi-play / 每行 episode-row-play。故右栏 episode-play 应为 0。
+    const epPlay = section.querySelectorAll('[data-testid="episode-play"]').length
+    const epPlayWide = [...section.querySelectorAll('[data-testid="episode-play"]')].filter(
+      (el) => el.getBoundingClientRect().width > 200,
+    ).length
     // 实心主按钮判定：背景不透明且非 outline（Tailwind: 默认 variant = bg-accent 类）
     const solids = [...section.querySelectorAll('button')].filter((b) => {
       const cs = getComputedStyle(b)
@@ -110,7 +117,7 @@ async function readRightPane(page) {
       const alpha = parts.length > 3 ? parts[3] : 1
       return alpha > 0.85 && !(parts[0] === 0 && parts[1] === 0 && parts[2] === 0)
     })
-    const tgButtons = [...section.querySelectorAll('[data-testid="episode-source-jump-tg"]')]
+    const tgButtons = [...section.querySelectorAll('[data-testid="episode-source-jump-tg"], [data-testid="episode-source-jump-tg-alt"]')]
     const tgInfo = tgButtons.map((b) => {
       const cs = getComputedStyle(b)
       const m = cs.backgroundColor.match(/rgba?\(([^)]+)\)/)
@@ -132,6 +139,8 @@ async function readRightPane(page) {
         : null,
       solidCount: solids.length,
       solidTestIds: solids.map((b) => b.getAttribute('data-testid') || b.textContent.trim().slice(0, 12)),
+      epPlay,
+      epPlayWide,
       tg: tgInfo,
       sectionHeight: Math.round(section.getBoundingClientRect().height),
     }
@@ -169,20 +178,16 @@ async function main() {
       `primary.top=${firstPrimary ? firstPrimary.top : 'n/a'} secondary.top=${firstSecondary ? firstSecondary.top : 'n/a'}`,
     )
 
-    // ---- M2 播放 = 主区第一个子元素，且右栏唯一实心 ----
-    const playZoneEl = pane.blocks.find((b) => b.zone === 'primary')
-    const playFirst = await page.evaluate(() => {
-      const zone = document.querySelector('[data-testid="episode-primary-zone"]')
-      const play = document.querySelector('[data-testid="episode-play"]')
-      if (!zone || !play) return false
-      const firstEl = [...zone.children][0]
-      return firstEl != null && (firstEl === play || firstEl.contains(play))
-    })
-    const m2 = playFirst && pane.solidCount === 1
+    // ---- M2 右栏主区不得含满宽 episode-play 播放主按钮（BUG-369 裁定推翻旧 M2/M6）----
+    // 旧期望（episode-play = 主区首个子元素且唯一实心 / 通栏主尺寸）已被 BUG-369 推翻：
+    // 右栏禁止满宽播放主按钮，播放归左栏 series-multi-play / 每行 episode-row-play；
+    // EpisodeExpanded 已是孤儿组件，其 episode-play 不进 DOM。本断言守卫「右栏又长出满宽
+    // 播放钮」这一回归（BUG-369 复报六次的焦点），属有价值的非恒绿断言。
+    const m2 = pane.epPlay === 0
     assert(
-      'M2 播放=主区首个子元素且是右栏唯一实心按钮',
+      'M2 右栏主区不含满宽 episode-play 播放主按钮（BUG-369 裁定）',
       LEGACY ? !m2 : m2,
-      `playFirst=${playFirst} solidCount=${pane.solidCount}`,
+      `rightPaneEpisodePlay=${pane.epPlay} solidCount=${pane.solidCount}`,
     )
 
     // ---- M3 「在 TG 中查看」不再抢主位（非实心高亮块）----
@@ -204,9 +209,13 @@ async function main() {
     const m5 = zoned.length === pane.blocks.length && pane.blocks.length > 0
     assert('M5 每个区块都有 data-zone 分区标记', LEGACY ? !m5 : m5, `zoned=${zoned.length}/${pane.blocks.length}`)
 
-    // ---- M6 播放按钮不与展示文本交错：次区里没有 data-testid 为 episode-play 的按钮 ----
-    const m6 = pane.play != null && pane.play.w > 200
-    assert('M6 播放按钮保持通栏主尺寸', LEGACY ? !m6 : m6, JSON.stringify(pane.play))
+    // ---- M6 右栏不存在通栏尺寸(w>200)的 episode-play（BUG-369 裁定）----
+    const m6 = pane.epPlayWide === 0
+    assert(
+      'M6 右栏不存在通栏尺寸(w>200)的 episode-play（BUG-369 裁定）',
+      LEGACY ? !m6 : m6,
+      `rightPaneEpisodePlayWide=${pane.epPlayWide}`,
+    )
 
     const shot = path.join(OUT_DIR, 'bug350-right-pane.png')
     const box = await page.evaluate(() => {

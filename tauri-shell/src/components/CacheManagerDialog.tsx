@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DialogShell } from './ui/dialog'
 import { ChevronDown, ChevronRight, X } from 'lucide-react'
 import { Button } from './ui/button'
 import { CacheBytesPanel } from './CacheBytesPanel'
@@ -550,8 +551,6 @@ export function CacheManagerDialog(props: {
       if (aliveRef.current) setErr(msg)
     },
   })
-  // 拖拽误关防护：只有在遮罩上按下**且**抬起时才关闭（面板内拖到遮罩松手会误关）。
-  const downOnOverlay = useRef(false)
 
   /**
    * 频道标题自给自足。
@@ -668,17 +667,6 @@ export function CacheManagerDialog(props: {
     if (!aliveRef.current) return
     void load()
   }, [cacheRev, load])
-
-  // Escape 关闭（键盘可达性，与遮罩点击等价）；有确认条时先撤确认。
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      if (confirm) setConfirm(null)
-      else onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, confirm])
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true)
@@ -908,20 +896,19 @@ export function CacheManagerDialog(props: {
   const onDismissDelete = useEvent(() => setConfirm(null))
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onMouseDown={(e) => {
-        downOnOverlay.current = e.target === e.currentTarget
+    <DialogShell
+      title={t('tg.cacheManager')}
+      onClose={onClose}
+      onEscape={() => {
+        if (confirm) setConfirm(null)
+        else onClose()
       }}
-      onClick={(e) => {
-        if (downOnOverlay.current && e.target === e.currentTarget) onClose()
-        downOnOverlay.current = false
-      }}
-      data-testid="cache-manager-overlay"
+      testId="cache-manager-overlay"
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-2xl"
     >
       <div
         className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         /* BUG-510：补 `role`/`aria-modal` —— 面板现在是根级浮层（任何视图都能开），
            对读屏与自动化都必须是可命名的 dialog，而不是一团 div。 */
         role="dialog"
@@ -929,7 +916,7 @@ export function CacheManagerDialog(props: {
         aria-label={t('tg.cacheManager')}
         data-testid="cache-manager"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 pr-12">
           <h4 className="text-[13px] font-semibold text-fg-strong">{t('tg.cacheManager')}</h4>
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => void load()}>
@@ -1294,6 +1281,6 @@ export function CacheManagerDialog(props: {
           </div>
         )}
       </div>
-    </div>
+    </DialogShell>
   )
 }

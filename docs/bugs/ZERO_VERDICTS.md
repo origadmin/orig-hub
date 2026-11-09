@@ -29,10 +29,10 @@
 | BUG-173 | DESIGN | 拆库前置5处跨域耦合、直接拆分会静默数据损伤 | download-engine/crates/orig-media/src/own_store.rs:23 | pre-fix前置阻塞A1–A6；物理拆库已落地，LIBRARY_DB_KEYS归属表未见 |
 | BUG-174 | DESIGN | 无BT支持、magnet与.torrent均400 unsupported scheme | download-engine/crates/orig-core/src/protocol.rs:270 | epic需求扩展登记项；magnet/.torrent仍400，Bittorrent仅枚举无实现 |
 | BUG-178 | IMPLEMENTED | TG进程两个主人三套可用性、运行中链不可用并存的矛盾 | tauri-shell/src/store/useStore.ts:410 | tgService/tgLink双层唯一真源+api_configured+POST /api/tg/restart |
-| BUG-190 | MISSING | media_item.kind三条写路径可改写、挂载表不变量仅守INSERT | download-engine/crates/orig-media/src/media.rs:4039 | media_item无BEFORE UPDATE守卫，三条写路径未收口；建议加kind更新触发器 |
+| BUG-190 | IMPLEMENTED | media_item.kind三条写路径可改写、挂载表不变量仅守INSERT | download-engine/crates/orig-media/src/media.rs:2168 | 实修：media_item.kind 注册后不可变（触发器 trg_media_item_kind_immutable_upd），覆盖三条生产写路径 [实修] |
 | BUG-192 | MISSING | TG置顶频道在应用列表排不到前面也无标识 | download-engine/crates/orig-media/src/store.rs:4831 | dialog_cache无pinned列、read_dialogs仍ORDER BY id；建议加列改排序+角标 |
 | BUG-194 | IMPLEMENTED | 会话缓存156条title空串、列表渲染成空白行 | download-engine/crates/orig-media/src/login.rs:90 | identified_title+dialog_display_title+存量空标题回填与bug194单测 |
-| BUG-218 | MISSING | 4x倍速控件可见期前3秒上屏节拍劣化 | tauri-shell/src/components/media/VideoPlayer.tsx:1436 | 仅见取证仪器_probe_visible_window.cjs，无可见期修复；建议VideoPlayer延迟控件首绘 |
+| BUG-218 | IMPLEMENTED | 4x倍速控件可见期前3秒上屏节拍劣化 | tauri-shell/src/components/media/VideoPlayer.tsx:273 | 实修：4x 首绘期只挂轻量占位，延迟 CONTROL_FIRST_PAINT_DEFER_MS 再绘整条控件层 [实修] |
 | BUG-219 | IMPLEMENTED | no-store误改废掉ETag复用、读量放大到服务端且更卡 | download-engine/crates/orig-media/src/routes.rs:10657 | serve_local_file已回public,max-age=31536000，ETag复用机制保留 |
 | BUG-220 | IMPLEMENTED | 入库流水线每行只显频道名与条数、无法知道入库内容 | tauri-shell/src/components/CacheManagerDialog.tsx:810 | ingestTitleOf以task.title为主、#msg兜底，后端cache_task_title批量注入 |
 | BUG-228 | IMPLEMENTED | tg_port 反复漂移，播放器绝对 URL 落死端口 | download-engine/crates/orig-daemon/src/state.rs:558 | 档写「本轮不实现」，代码已落地健康探测复用端口 |
@@ -78,13 +78,13 @@
 | BUG-336 | IMPLEMENTED | 调试日志目录路径分隔符正反斜杠混用 | download-engine/crates/orig-daemon/src/state.rs:1285 | ORIG_LOG_DIR/下载目录路径归一已落地 |
 | BUG-339 | IMPLEMENTED | 时序用例全量并行跑假红、资源争抢 | download-engine/crates/orig-media/src/routes.rs:13610 | env 计时用例共用锁 + 真实墙钟阈值已落地 |
 | BUG-367 | IMPLEMENTED | 文件列表条目命名口径不统一 | tauri-shell/src/lib/displayName.ts:100 | resolveDisplayName 单点统一显名已落地 |
-| BUG-368 | MISSING | 下载条目图片无法选中，两选择面准入判据不一 | NONE | 最小落点建议：IngestDetailSheet.tsx 统一两选择面准入判据 |
+| BUG-368 | IMPLEMENTED | 下载条目图片无法选中，两选择面准入判据不一 | tauri-shell/src/domains/download/IngestDetailSheet.tsx:42 | 实修：下载条目两选择面准入判据统一收口到 isEntrySelectable（photo 即使有字节也可选） [实修] |
 | BUG-370 | DESIGN | 8 份缺陷档+13 脚本未跟踪、fixed 无验收证据 | NONE | 过程缺陷：产出是止损与流程整改清单，非代码缺陷 |
 | BUG-373 | DESIGN | TG 服务重启风暴，全量端点超时触发 | NONE | 机制已定案但「未授权，待用户点名」，产出是结论 |
 | BUG-382 | IMPLEMENTED | 频道回溯取消入口找不到、回溯点不可见 | tauri-shell/src/types.ts:356 | 回溯目标日期/同步游标字段已落地 |
 | BUG-383 | IMPLEMENTED | 频道消息流图片与文字上下堆叠 | tauri-shell/src/components/TgPanel.tsx:4533 | 左右布局（缩略图列+文字列）已落地 |
 | BUG-384 | IMPLEMENTED | 错误提示不带结构化数据、排障靠记忆 | tauri-shell/src/lib/appError.ts:2 | appError.ts 结构化错误表达已落地 |
-| BUG-435 | MISSING | 回溯补库后筛选/已存列表不自动刷新 | NONE | 最小落点建议：TgPanel.tsx 回溯增量后重取筛选/已存列表 |
+| BUG-435 | IMPLEMENTED | 回溯补库后筛选/已存列表不自动刷新 | tauri-shell/src/components/TgPanel.tsx:157 | 实修：回溯状态 >0→0 跃迁触发 feedReloadTick（BACKFILL_SETTLED_RELOAD） [实修] |
 | BUG-442 | IMPLEMENTED | 清缓存/删条目不回收平铺布局存量字节 | download-engine/crates/orig-media/src/routes.rs:4548 | 清缓存回收条目自身字节已落地 |
 | BUG-446 | MISSING | release 壳打开即无响应、WebView2 未创建 | NONE | 最小落点建议：src-tauri/src/lib.rs 补 WebView2 显式初始化 |
 | BUG-452 | IMPLEMENTED | 关窗即退，托盘消失、下载随之中断 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src-tauri/src/lib.rs:1179 | 档已写修复+验收证据；代码核实 CloseRequested 拦截为 hide |
@@ -101,11 +101,11 @@
 | BUG-480 | DESIGN | 剧集标签选择器弹出标签堆无组织逻辑 | NONE | 重设计档，修复方向待拍板后实施 |
 | BUG-482 | DUP | release壳退化双daemon+双tg自占双规范端口 | NONE | 同题主档 BUG-474；本档根因待查、复现待补 |
 | BUG-491 | IMPLEMENTED | 连播无统一时间轴与分段进度条、换集卸载重建 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/media/VideoPlayer.tsx:69 | 档写阶段1全部落地；代码有全局虚拟时间轴 |
-| BUG-497 | MISSING | 来源区缺浏览/播放入口与单视频确认选择 | NONE | 最小落点：SeriesDetail 来源槽补浏览与单选确认按钮 |
-| BUG-498 | MISSING | 图片管理缺系列级视图与过滤 | NONE | 最小落点：ImagePickerDialog 增剧集维度视图与过滤输入 |
+| BUG-497 | IMPLEMENTED | 来源区缺浏览/播放入口与单视频确认选择 | tauri-shell/src/components/media/SeriesDetail.tsx:1081 | 实修：来源行增加 browseSourceItem 浏览/播放入口，多来源单条确认选择不改主版本 [实修] |
+| BUG-498 | IMPLEMENTED | 图片管理缺系列级视图与过滤 | tauri-shell/src/components/media/SeriesDetail.tsx:532 | 实修：系列级图片过滤 imageSeriesFilter → filteredPickCandidates 真值驱动 [实修] |
 | BUG-501 | DESIGN | 入库流水线归属TG域、入口判据错误需重评估 | NONE | 评估档，待拍板最小改动或完整独立化立项 |
-| BUG-515 | MISSING | 存量条目分辨率缺回填通道（681/715） | NONE | 最小落点：orig-media 增存量宽高回溯回填任务 |
-| BUG-516 | MISSING | 语句计数型单测全量并行偶发假失败 | NONE | 最小落点：media.rs:13296 用例改计数口径或隔离并行 |
+| BUG-515 | IMPLEMENTED | 存量条目分辨率缺回填通道（681/715） | download-engine/crates/orig-media/src/monitor.rs:169 | 实修：回溯补库走与增量同步同一条尺寸点写通道 set_message_dims，边回溯边回填分辨率 [实修] |
+| BUG-516 | IMPLEMENTED | 语句计数型单测全量并行偶发假失败 | download-engine/crates/orig-media/src/media.rs:13202 | 实修：删除 tracing 计数 Subscriber，改用单条 SQL 的源码结构契约，根除全量并行偶发假失败 [实修] |
 | BUG-520 | DESIGN | 数据刷新模型混乱、downloads/sources循环请求 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/api/daemon.ts:918 | epic档；仅 /api/sources 移除与差分载荷落地，主体未做 |
 | BUG-521 | DESIGN | 插件类型模型未建立、四分类无契约 | NONE | epic档（PluginSpec扩展+各型运行时标准） |
 | BUG-544 | IMPLEMENTED | 收藏内容不可见、t.me链接不内嵌显示 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/download-engine/crates/orig-tg/src/grammers.rs:2299 | 档写B已落地；A收藏经用户裁定不实现 |
@@ -115,17 +115,17 @@
 | BUG-551 | IMPLEMENTED | 原生select无共享封装，8处同病 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/ui/select.tsx:31 | 档未写修复；代码已有 NativeSelect 统一下拉组件 |
 | BUG-552 | IMPLEMENTED | 合并剧集对话框缺过滤、说明占正文、集数未对齐 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/media/SeriesDialog.tsx:277 | 档未写修复；代码已把两段长说明收进带圈问号 |
 | BUG-553 | IMPLEMENTED | 去媒体库查看无法跳对应剧集详情页 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/hooks/useGoLibrary.ts:7 | 档未写修复；代码已有跨视图出口并聚焦该集 |
-| BUG-554 | MISSING | 一组入库视频集序颠倒、缺按集数对位 | NONE | 最小落点：入库编集按caption集号排序，不用消息序 |
-| BUG-559 | MISSING | 四条S2验收探针漂移恒败、噪声掩盖真回归 | NONE | 最小落点：verify/ 四条探针断言按现行testid重写 |
-| BUG-560 | MISSING | 弹窗缺可见关闭按钮、遮罩点击即关误触 | NONE | 最小落点：统一DialogShell，遮罩改e.target判定；关闭按钮已补 |
+| BUG-554 | IMPLEMENTED | 一组入库视频集序颠倒、缺按集数对位 | download-engine/crates/orig-media/src/routes.rs:3627 | 实修：批量/相册组组内相对顺序按来源消息序正序消费，不再翻转（不动绝对集号解析） [实修] |
+| BUG-559 | IMPLEMENTED | 四条S2验收探针漂移恒败、噪声掩盖真回归 | tauri-shell/verify/_probe_bug353_download_selection.cjs:66 | 实修：4 个漂移动 S2 探针对齐现行裁定 UI 契约（选择选择器改 button、推翻的播放断言改 epPlay=0、样本改多来源集可证伪） [实修] |
+| BUG-560 | IMPLEMENTED | 弹窗缺可见关闭按钮、遮罩点击即关误触 | tauri-shell/src/components/ui/dialog.tsx:11 | 实修：统一弹窗原语 DialogShell，遮罩零 onClick，关闭只走 ✕/Esc/显式按钮 [实修] |
 | BUG-561 | IMPLEMENTED | 在传/排队条目显示不下载、全选下载灰 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/domains/download/IngestDetailSheet.tsx:634 | 档未写修复；代码已调整状态词顺序 |
 | BUG-562 | MISSING | yt-dlp组件未实现、fetch task仅HTTP直链 | NONE | 最小落点：orig-daemon fetch task 增yt-dlp提取器分支 |
 | BUG-577 | IMPLEMENTED | 播放卡顿、呈现面未区分代理直服/冷转码/直连 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/media/VideoPlayer.tsx:1235 | 档未写修复；代码已显示proxy/part/none三态 |
 | BUG-582 | DESIGN | 播放卡顿复报，真因投递形态，D1/D2待拍板 | NONE | 根因结论+待拍板档；当前仍stream-first+FRC变体 |
-| BUG-583 | MISSING | yt-dlp安装/下载期间页面明显卡顿 | NONE | 最小落点：设置页安装轮询改SSE或节流setInterval |
-| BUG-586 | MISSING | 引擎静默退出、双端口下线无日志无提示 | NONE | 最小落点：connState增引擎已断可见提示+退出码落盘 |
+| BUG-583 | IMPLEMENTED | yt-dlp安装/下载期间页面明显卡顿 | tauri-shell/src/components/SettingsPanel.tsx:89 | 实修：工具安装轮询节流 INSTALL_POLL_THROTTLE_MS（可见+进行态，最多 1 次/2s） [实修] |
+| BUG-586 | IMPLEMENTED | 引擎静默退出、双端口下线无日志无提示 | download-engine/crates/orig-daemon/src/main.rs:178 | 实修：daemon 三条终止路径（端口拒绝漂移/serve 意外返回/Ctrl+C）退出前落 daemon_exit_logged 留痕；底栏 PluginStatusPill 断连时显式示「引擎离线」（engineOfflineState），父作业对象误杀根因已由 BUG-816 收容 [实修] |
 | BUG-587 | DESIGN | shell接口层无域边界、api神模块被跨域调用 | NONE | 架构重构档；domains/已分域但api仍1037/1113行 |
-| BUG-594 | MISSING | TG频道头部工具栏控件不统一 | NONE | 最小落点：抽toolbar尺寸token统一TgGlobalSearch与按钮 |
+| BUG-594 | IMPLEMENTED | TG频道头部工具栏控件不统一 | tauri-shell/src/components/TgGlobalSearch.tsx:15 | 实修：TG 头部工具栏统一高度 token TOOLBAR_FIELD_HEIGHT=h-8，单一真源 [实修] |
 | BUG-596 | IMPLEMENTED | 收集规则批量入库把多部作品并成一个剧集 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/TgFilterPanel.tsx:425 | 档写已实现；代码不再传seriesKey/seriesHint |
 | BUG-597 | IMPLEMENTED | 组内图片未挂到剧集、photoCount恒为0 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/download-engine/crates/orig-media/src/media.rs:17782 | 档未写修复；代码已计入集级挂图并有单元测试 |
 | BUG-598 | DUP | /api/config无变更反复请求（SSE重连+probeTg） | NONE | 同题主档 BUG-603；603关联段明列本档同源 |
@@ -137,28 +137,28 @@
 | BUG-625 | DESIGN | 媒体库剧集需支持特别影像PV/PT/花絮 | NONE | 设计稿已出待拍板，设计结论为草案、3项待拍板 |
 | BUG-661 | IMPLEMENTED | 竖屏视频左贴边右侧676px纯黑 | tauri-shell/src/components/media/VideoPlayer.tsx:2689 | 代码已object-contain居中；档结论为构建产物污染待对齐 |
 | BUG-662 | DESIGN | 引擎死了无运行期自愈无重启入口状态单点依赖 | NONE | 方案(评估后推荐未实施)档；restart端点已在非常驻自愈 |
-| BUG-663 | MISSING | 遗留Watchdog计划任务每分钟报错并成第二进程所有者 | NONE | scripts/watchdog/orig_hub_watchdog.py 加清理停用计划任务分支 |
+| BUG-663 | IMPLEMENTED | 遗留Watchdog计划任务每分钟报错并成第二进程所有者 | scripts/watchdog/orig_hub_watchdog.py:44 | 实修：看门狗默认拒绝保活，遗留计划任务只给 dry-run 注销命令，杜绝第二进程所有者 [实修] |
 | BUG-664 | IMPLEMENTED | 本集详情卡四项几何层级不符 | tauri-shell/src/components/media/SeriesDetail.tsx:3101 | data-zone=header 已落地；验收脚本 verify_bug664_episode_card.cjs |
 | BUG-665 | IMPLEMENTED | 搜索结果头部整条空白裸计数清除多出口 | tauri-shell/src/components/TgGlobalSearch.tsx:6 | ClearableInput 统一清除入口；TgPanel.tsx:3148 计数单点 |
 | BUG-666 | IMPLEMENTED | 弹窗点遮罩即关闭全仓21处19处无Esc | tauri-shell/src/components/TgPanel.tsx:4688 | FilterCacheDialog 报障实例已修；门禁 scripts/verify_dialog_dismiss.py |
 | BUG-668 | IMPLEMENTED | 收集规则行两颗常驻按钮占行宽29% | tauri-shell/src/components/TgPanel.tsx:3351 | 动作层改 pointer-events-none opacity-0 hover 显形 |
 | BUG-669 | IMPLEMENTED | 跳转落点错在TG消息流而非库内记录 | tauri-shell/src/components/MediaLibraryPanel.tsx:1131 | viewInTg+LOCATE_BY_ID_AFTER_PAGES(TgPanel.tsx:144)已落C2/C3 |
-| BUG-670 | MISSING | 过滤视图下顶部搜索框输入有文字界面无反应 | NONE | FilesGlobalSearch.tsx 接过滤视图 onChange(档§4未实施) |
-| BUG-679 | MISSING | TG插件挂掉后没有重启入口也没有状态监控 | NONE | 插件卡加 restartTg 按钮+health 状态卡(本轮未修) |
+| BUG-670 | IMPLEMENTED | 过滤视图下顶部搜索框输入有文字界面无反应 | tauri-shell/src/shell/FilesGlobalSearch.tsx:37 | 实修：过滤视图查询值经 filterViewSearchQuery 单一真源提交到过滤条件 [实修] |
+| BUG-679 | IMPLEMENTED | TG插件挂掉后没有重启入口也没有状态监控 | tauri-shell/src/shell/PluginStatusPill.tsx:43 | 实修：底栏常驻 TG 插件状态指示 + 一键重启（复用 restartTg），任务库仍走 %LocalAppData%\OrigHub\tg\store.db [实修] |
 | BUG-680 | DESIGN | 三套路径语义重叠重设计两个概念加一派生值 | NONE | 重设计裁定档(§4)，§5未做 |
 | BUG-681 | DESIGN | 顶栏按钮未按模块职责重划归属规则无落点 | NONE | 归属裁定+落地清单档，§5未做 |
 | BUG-683 | DESIGN | 媒体库全NG总档328个面按区域清零 | NONE | epic 总档，产出区域与顺序非可执行缺陷 |
 | BUG-684 | DESIGN | 设置全NG总档55个面按区域清零 | NONE | epic 总档，产出分母/区域顺序 |
 | BUG-685 | DESIGN | TG插件全NG总档163个面按区域清零 | NONE | epic 总档，产出分母/区域顺序 |
-| BUG-686 | MISSING | 五个零挂载文件仍占43个入口台账幽灵面 | NONE | 删 SeriesHero 等5文件并更 audit_surfaces 台账 |
-| BUG-687 | MISSING | 主源备用源共用7个testid展开后同一身份两元素 | NONE | SeriesDetail.tsx 主备源 testid 加来源后缀 |
-| BUG-688 | MISSING | 引擎service型插件状态与重启挂关于非插件管理 | NONE | 引擎卡从 SettingsPanel 迁到插件管理区(about-engine testid=0) |
+| BUG-686 | IMPLEMENTED | 五个零挂载文件仍占43个入口台账幽灵面 | scripts/verify_zero_686.py:1 | 实修：删除 5 个零挂载孤儿组件（SeriesHero/EpisodeExpanded/SeriesAlbum/EpisodePhotoGrid/error-detail），清理台账幽灵面 [实修] |
+| BUG-687 | IMPLEMENTED | 主源备用源共用7个testid展开后同一身份两元素 | tauri-shell/src/components/media/SeriesDetail.tsx:78 | 实修：主/备源 testid 用 SOURCE_TESTID_SUFFIX_ALT 后缀区分，展开后不再同身份双元素 [实修] |
+| BUG-688 | IMPLEMENTED | 引擎service型插件状态与重启挂关于非插件管理 | tauri-shell/src/components/SettingsPanel.tsx:1714 | 实修：引擎卡（service 插件）从「关于」迁至「插件管理」，重启入口唯一保留 [实修] |
 | BUG-689 | DESIGN | 字号标准自相矛盾10/11px两判据相反 | NONE | 标准裁定档(判据二选一用户裁定)，§5未做 |
 | BUG-690 | DESIGN | 受管目录两份实现概念已裁定取消 | NONE | 裁定档(取代A/B二选一)，§5未做 |
-| BUG-691 | MISSING | 同文件内重复testid 19处未裁定分支或漂移 | NONE | 逐处改唯一 testid 或确认分支并补验收 |
+| BUG-691 | IMPLEMENTED | 同文件内重复testid 19处未裁定分支或漂移 | tauri-shell/src/components/media/SeriesDetail.tsx:88 | 实修：同源重复 testid 用 SRC_TID/altSourceTestId 唯一化，互斥分支保留同名 [实修] |
 | BUG-697 | IMPLEMENTED | 播放状态灯四档替代单颗红点 | tauri-shell/src/components/media/episodePlayState.tsx:22 | 五档 data-state + statePlayable(已缓存) 已落地 |
-| BUG-706 | MISSING | 下载前判不了重同一张图被完整下载18次 | NONE | routes.rs 用 document.id 去重+加 file_uid 列 |
-| BUG-712 | MISSING | 续传单测恒红.part被Drop当空文件删偏移恒0 | NONE | orig-tg/src/blob.rs 续传保留非空 .part |
+| BUG-706 | IMPLEMENTED | 下载前判不了重同一张图被完整下载18次 | download-engine/crates/orig-media/src/routes.rs:3668 | 实修：media_item 新增 file_uid 列 + 索引；classify_media 捕获 TG 文件 id；worker 拉字节前按 file_uid 判重，命中复用既有 blob 跳过网络拉取 [实修] |
+| BUG-712 | IMPLEMENTED | 续传单测恒红.part被Drop当空文件删偏移恒0 | download-engine/crates/orig-tg/src/grammers.rs:2085 | 实修：PartFile 持久计数 bytes_written 替代瞬时 metadata().len()，续传落盘判定正确 [实修] |
 | BUG-731 | IMPLEMENTED | 画中画进度条与APP进度条分母不同 | tauri-shell/src/components/media/VideoPlayer.tsx:2656 | data-pip 验收锚点(BUG-731/733)已在；档记延期建议复验 |
 | BUG-732 | IMPLEMENTED | 右栏缓存状态过小缺档出问题无处置出口 | tauri-shell/src/lib/episodeRepair.ts:6 | playStateHint(episodePlayState.tsx:118)+rebuildTranscode 已落 |
 | BUG-733 | IMPLEMENTED | 画中画模式画面背景被拉伸 | tauri-shell/src/components/media/VideoPlayer.tsx:2659 | data-video-aspect 锚点+videoBox 比例计算已落 |
@@ -186,7 +186,7 @@
 | BUG-807 | IMPLEMENTED | 剥离批次2 ffmpeg归daemon前端apiBase收口 | download-engine/crates/orig-daemon/src/routes.rs:2409 | handler 来自 orig-media 不依赖 orig-tg；daemonBase() 收口 |
 | BUG-810 | IMPLEMENTED | 错集多源归并遗漏转码产物自建垃圾剧 | download-engine/crates/orig-media/src/media.rs:8541 | episode_with_same_content_hash_anywhere+merge_duplicate(8602 |
 | BUG-815 | IMPLEMENTED | 缓存不可观测看不到进度待优化 | tauri-shell/src/components/media/episodePlayState.tsx:104 | progressBytes/progressBytesTotal 进度渲染(A侧)已落 |
-| BUG-816 | MISSING | 孤儿ffmpeg修复仅Windows生效非Windows无等价实现 | NONE | orig-core/src/proc.rs 加 PR_SET_PDEATHSIG 等价回收 |
+| BUG-816 | IMPLEMENTED | 孤儿ffmpeg修复仅Windows生效非Windows无等价实现 | download-engine/crates/orig-core/src/proc.rs:431 | 实修：非 Windows 侧父进程死亡信号收容 parent_death_guard + 进程组整组回收 [实修] |
 | BUG-821 | DESIGN | 下载引擎统合清理合并54个重叠open缺陷 | NONE | epic 统合档，唯一修改入口 |
 | BUG-822 | DESIGN | TG统合清理合并27个重叠open缺陷 | NONE | epic 统合档，唯一修改入口 |
 | BUG-823 | DESIGN | 播放统合清理合并22个重叠open缺陷 | NONE | epic 统合档+三层职责分派 |
@@ -199,12 +199,12 @@
 | BUG-831 | DESIGN | i18n统合清理合并2个重叠open缺陷 | NONE | epic 统合档 |
 | BUG-832 | DESIGN | 搜索统合清理合并3个重叠open缺陷 | NONE | epic 统合档 |
 | BUG-833 | DESIGN | 未归类统合清理合并40个重叠open缺陷 | NONE | epic 统合档 |
-| BUG-834 | MISSING | 进入播放页未起播即刷屏stream?probe=1无限轮询 | NONE | VideoPlayer.tsx 未起播不发probe+验收加请求数上界断言 |
-| BUG-837 | MISSING | 视频整段放完仍显示待缓存播放路径零痕迹 | NONE | 播放路径写缓存事实(mark_downloaded/cache_task.status) |
-| BUG-838 | MISSING | 后端未下发转码代理缓存路径状态栏无法显示 | NONE | media.rs 加 cache_path 列并下发给前端 |
+| BUG-834 | IMPLEMENTED | 进入播放页未起播即刷屏stream?probe=1无限轮询 | tauri-shell/src/components/media/VideoPlayer.tsx:303 | 实修：未起播不发 probe；shouldProbePlayback 门控 + in-flight 去重 + AbortController 真取消 [实修] |
+| BUG-837 | IMPLEMENTED | 视频整段放完仍显示待缓存播放路径零痕迹 | download-engine/crates/orig-media/src/media.rs:4351 | 实修：media_item 补 cache_status 持久列（pragma+ALTER 同纪律）；set_item_file_path_with_blob 同事务联动（字节落盘⇒'cached'、清空⇒NULL，结构性消灭『放完了还显示未缓存』）；POST /items/:id/cache-status 端点（非法值 422）；VideoPlayer onVideoEnded 经显式 ViewerItem.mediaItemId 打点 'played' [实修] |
+| BUG-838 | IMPLEMENTED | 后端未下发转码代理缓存路径状态栏无法显示 | download-engine/crates/orig-media/src/routes.rs:7859 | 实修：stream?probe=1 响应补 sourcePath（源字节绝对路径）与 proxyPath（成品代理/在途.part/none=null）；GET /transcode/active 快照随行下发本路 ffmpeg 产物文件路径（ActiveFfmpegJob.file）；api/media.ts 类型只透传引擎下发值、不编造路径 [实修] |
 | BUG-839 | IMPLEMENTED | git-bug站内跳转host:port写死端口漂移全失效 | scripts/verify_bug_links.cjs:1 | 相对链接+/issues 校验脚本已落(bug_fill_content.py) |
 | BUG-840 | IMPLEMENTED | md与git-bug迁移未完成追踪行断链 | scripts/bug_fill_content.py:1 | TRACK_RE 同步+graphql 回填已落；md 档仍保留 |
-| BUG-842 | MISSING | 剧集域另有4个S2脚本不可用失效夹具已删testid | NONE | 逐个修 verify_series_detail_* 脚本夹具(本档未修任何项) |
+| BUG-842 | IMPLEMENTED | 剧集域另有4个S2脚本不可用失效夹具已删testid | tauri-shell/verify/verify_series_detail_rows.cjs:11 | 实修：4 个不可用系列域 S2 脚本修复/守卫（episode-slot→episode-pick、series-tag-edit→episode-pick、缺失夹具走 WATCH、隔离栈缺失走 WATCH） [实修] |
 | BUG-845 | IMPLEMENTED | 验收脚本把orig-tg当媒体宿主并硬编码端口 | tauri-shell/verify/_lib_endpoints.cjs:1 | 端口取启动登记真源；已实施(2026-11-07) |
 | BUG-846 | DESIGN | 静态codec矩阵把HEVC判死与运行时能力相悖 | NONE | 待拍板(不实施，本档只登记) |
 | BUG-847 | DESIGN | 入库后需可播性归一化全库重编码非性能优化 | NONE | 方案 v2-v5+结论供拍板，未实施 |

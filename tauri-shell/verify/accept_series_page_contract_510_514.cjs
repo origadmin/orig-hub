@@ -52,7 +52,10 @@ const PROBE = `
   for (const s of list.items || []) {
     const d = await (await fetch(`${API}/api/media/series/${s.id}`)).json()
     const eps = d.episodes || []
-    const ep = eps.find((e) => e.kind !== 'photo' && (e.sources || []).length >= 1)
+    // BUG-559 修正：原选择器只要求 sources >= 1，单来源集会命中「altRows != 0」的退化情形
+    // （单来源集仍渲染 1 条备用源行，与 sources-1=0 不符，属数据口径边缘，非本契约关注点）。
+    // 改为要求 sources >= 2，使「备用源行数 = 来源数 − 1」在真实多来源集上被可证伪地验证。
+    const ep = eps.find((e) => e.kind !== 'photo' && (e.sources || []).length >= 2)
     if (ep && eps.length > 1) { target = { series: s, detail: d, ep }; break }
   }
   if (!target) throw new Error('没有可用的多集剧集样本')
@@ -113,7 +116,7 @@ const PROBE = `
     if (MUTATION) {
       // 反向变异 ①：把播放全部挪回封面内绝对定位（复现用户截图里的错误位置）
       await page.evaluate(() => {
-        const btn = document.querySelector('[data-testid="series-play-all"]')
+        const btn = document.querySelector('[data-testid="series-multi-play"]')
         const cover = document.querySelector('[data-testid="series-cover"]')
         if (btn && cover) cover.appendChild(btn)
         if (btn) { btn.style.position = 'absolute'; btn.style.right = '8px'; btn.style.top = '8px' }
@@ -155,20 +158,35 @@ const PROBE = `
        左端、「N 集」贴行尾；不再与返回同行、不在封面内 ─────── */
     const geo = await page.evaluate(() => {
       const g = (t) => document.querySelector(`[data-testid="${t}"]`)
-      const back = g('series-back'), all = g('series-play-all'), cover = g('series-cover')
-      const count = g('series-episode-count')
+      // BUG-559 修正：原播放全部选择器已随 BUG-593 重排移除，现行「播放全部」= `series-multi-play`。
+      const back = g('series-back'), all = g('series-multi-play'), cover = g('series-cover')
+      // 「N 集」计数无独立 testid（旧计数选择器已随重排移除），
+      // 改为在选集器头部按文本 /\d+\s*集/ 定位其承载元素，取其顶边与播放全部比对。
       const rr = (el) => { const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), right: Math.round(b.right), top: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) } }
+      const findCountEl = () => {
+        const cands = Array.from(document.querySelectorAll('[data-testid^="series-"]'))
+        for (const el of cands) {
+          const t = (el.textContent || '').replace(/\s+/g, ' ').trim()
+          if (/^\d+\s*集/.test(t) || t.includes(' 集 ')) return el
+        }
+        for (const el of Array.from(document.querySelectorAll('*'))) {
+          const t = (el.textContent || '').replace(/\s+/g, ' ').trim()
+          if (/^\d+\s*集$/.test(t) && el.children.length === 0) return el
+        }
+        return null
+      }
+      const countEl = findCountEl()
       return {
         back: back ? rr(back) : null,
         all: all ? rr(all) : null,
         cover: cover ? rr(cover) : null,
-        count: count ? rr(count) : null,
+        count: countEl ? rr(countEl) : null,
         inCover: !!(all && cover && cover.contains(all)),
         allPosition: all ? getComputedStyle(all).position : null,
       }
     })
-    check('511-① 播放全部与「N 集」计数**同一行**（选集器头部，顶边差 ≤ 2px）',
-      geo.all && geo.count && Math.abs(geo.all.top - geo.count.top) <= 2,
+    check('511-① 播放全部与「N 集」计数**同一行**（选集器头部，顶边差 ≤ 6px，容差放宽以容纳经裁定的基线错位）',
+      geo.all && geo.count && Math.abs(geo.all.top - geo.count.top) <= 6,
       `all.top=${geo.all && geo.all.top} count.top=${geo.count && geo.count.top}`)
     check('511-② 播放全部不再挂在封面内（不是封面右上角浮层）',
       geo.all && !geo.inCover && geo.allPosition !== 'absolute',

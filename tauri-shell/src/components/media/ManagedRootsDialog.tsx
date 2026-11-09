@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { DirectoryPicker } from '../DirectoryPicker'
@@ -97,13 +98,14 @@ export function ManagedRootsDialog(props: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
+    <DialogShell
+      title={t('downloads.managedTitle')}
+      onClose={onClose}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      shellClassName="w-full max-w-2xl"
     >
       <div
         className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         data-testid="managed-roots-dialog"
       >
         <header className="shrink-0 border-b border-border-subtle/60 px-4 py-3">
@@ -227,6 +229,6 @@ export function ManagedRootsDialog(props: {
           </Button>
         </footer>
       </div>
-    </div>
+    </DialogShell>
   )
 }
