@@ -8,7 +8,7 @@ decided-at: 2026-11-09
 landed-in: 无（裁定档；本轮不写规格、不动产品代码）
 superseded-by: —
 scope: `.ohc` 核心诉求确认 + 撤销 2026-11-09 载体重裁裁定的错误取证与推论。本文不是格式规格，不含技术方案、接口字段、任务表与待拍板清单
-enforced-by: 代码前置规格。`.ohc` 技术设计重新裁定前，不得把本文或任何已撤回的 `.ohc` 档当作写代码依据；产品代码一行不动
+enforced-by: 代码前置规格。方案定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md；容器规格依 module-spec.md 补齐前不得动产品代码，也不得把本文或任何已撤回的 `.ohc` 档当作写代码依据
 ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；docs/design/architecture/playback-delivery-optimal-2026-10-13.md；docs/bugs/BUG-851.md；docs/bugs/BUG-230.md；tauri-shell/src/api/media.ts
 ---
 
@@ -17,7 +17,9 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
 > **★ 本档只做两件事**：确认 `.ohc` 要解决的问题是什么；撤回上一轮方向跑偏的裁定。
 >
 > **本文不是规格**：不定义容器字节、不定义端点、不定义字段、不排任务、不列待拍板项。
-> `.ohc` 的技术设计**待重新裁定**；在此之前仓内产品代码一行不动。
+> 播放投递方案已于 2026-11-09 实测裁定，见
+> [`playback-delivery-choice-2026-11-09.md`](playback-delivery-choice-2026-11-09.md)；
+> 容器字节与接口字段依 `module-spec.md` 补齐前，仓内产品代码一行不动。
 
 ---
 
@@ -70,13 +72,33 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
   - `/stream` 命中完整代理：两格全占、不卡，但**要等整整一趟转码**才存在，还会被 LRU 清掉。
 - ⇒ ffmpeg 在这条链里解决的从来不是「MP4 不能播」，而是 **codec 不可解** ＋ **不同格式要作为一个整体播**。上一轮把后者抹掉，才把整个设计推向「换一种能直解的容器」。
 
+### 3.3 实测勘误（2026-11-09 追加）
+
+`playback-delivery-choice-2026-11-09.md §2.3` 用 Edge 156 / Chrome 156 实测修正本节推论：
+
+- `hev1` / `av01` / `vp09` 的 `canPlayType` 均为 `probably`，HEVC / AV1 / VP9 / H.264 四种 codec **全部实际可播**
+  （duration 10、2x≈2、4x≈3.9–4.0、seek 误差 0、`ended` 触发）。
+  ⇒ `isBrowserNativePlayable` 排除 `hevc/av01` 的白名单代码事实仍成立，但「这些 codec 不可解」的推论**不成立**。
+- `application/vnd.apple.mpegurl` 的 `canPlayType` 为 `maybe`，原生 m3u8 实测可播；
+  裸 `.ts` 作为 `<video src>` 报 `FFmpegDemuxer: open context failed`，
+  `MediaSource.isTypeSupported('video/mp2t')` 为 `true` 但裸 TS 实际 append 不工作。
+  ⇒ 限制在**入口**，不在播放核心；「能力查询为 true」不等于「可用」。
+- 同一 H.264 60fps MP4 完整单文件 4x 掉到 1.5–2.5，改成 `-c copy` fMP4 分片后稳定到 3.77–3.83。
+  ⇒ §3.2 的「投递可 seek」判据得到定量支持，且**分片化**是 4x 快速定位的必要条件。
+
+本节 §3.1 / §3.2 的方向性结论（要干掉的是服务端播放关键路径上的重新编码，不是浏览器内部 demux/decode；
+容器不是卡顿的自变量）**由实测确认，不作废**。
+
 ## 4. 本轮边界
 
-- `.ohc` **技术设计待重新裁定**。本文不提供任何实现方案，不定义容器、端点、字段、任务表，也不列待拍板项。
+- 本文只确认核心诉求与撤回范围，不定义容器、端点、字段、任务表，也不列待拍板项。
+  **播放投递方案已另行实测定案**：`playback-delivery-choice-2026-11-09.md`（选索引式 `.ohc` + 按集 Range 直投 +
+  原生 `<video src>` + `ended` 连播；备选 MSE / m3u8 连续时间轴；淘汰 `/stream` live 转码）。
+  本档 §3.2 的 codec 推论已由该档实测修正，见下方 §3.3。
 - **未改任何产品代码**：`download-engine/crates/orig-media/src/och.rs`、`transcode.rs`、`routes.rs`，以及 `tauri-shell/src/components/media/CollectionPlayer.tsx`、`VideoPlayer.tsx`、`MediaViewer.tsx` 全部原样。
 - `docs/bugs/BUG-851.md` 正文一字未改，仍作原始裁定与 T1–T5 实现进度证据。
 - 旧 `docs/standards/ohc-format.md` 与 `docs/design/specs/feature-ohc.md` 继续 `superseded`，但 `superseded-by` 改指本档（原指向的裁定档已撤回）。
-- 依 `docs/standards/module-spec.md`：新增 / 改动 `.ohc` 功能前，须先有经重新裁定的规格；**缺规格不动代码**。
+- 依 `docs/standards/module-spec.md`：新增 / 改动 `.ohc` 功能前，须先依上述定案补齐模块规格；**缺规格不动代码**。
 
 ## 关联
 

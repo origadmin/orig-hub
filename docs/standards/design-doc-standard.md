@@ -141,9 +141,11 @@ front-matter 必须含 `status / topic / module / date / decided-by / decided-at
 
 > 这是用户描述的「入口 → 按钮 → 展示 → 后端 → 前端 → 组件 → 内容 → 接口 → 频率 → 字段」的固化形式。
 > **标杆实现**：`docs/design/specs/feature-download.md`（下载域）。
-> ~~`docs/design/specs/feature-ohc.md`~~ **已 `superseded`**；`.ohc` 现行唯一裁定是
+> ~~`docs/design/specs/feature-ohc.md`~~ **已 `superseded`**；`.ohc` 核心裁定是
 > [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md)
-> （核心诉求 + 撤回记录，**技术规格待重新裁定**）。上一轮重裁裁定已整体撤回。
+> （核心诉求 + 撤回记录），播放投递方案定案是
+> [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)
+> （双内核实测 + A/B/C 对比 + 定案）。上一轮重裁裁定已整体撤回。
 > 「格式真源单独成横向标准、功能设计书只做汇编」这条**分工本身仍有效**，不要跟着旧档一起作废。
 
 ```
@@ -194,7 +196,7 @@ scope: <功能域边界>
 | 域 | 文件 | 状态 |
 |---|---|---|
 | 下载 / 任务列表 | `feature-download.md` | ✅ 标杆（2026-11-09） |
-| 合集容器 / `.ohc` | ❌ 待重写（须先重新裁定技术设计） | ⚠️ 旧 `feature-ohc.md` + `standards/ohc-format.md` 与已撤回的重裁裁定均 `superseded`；现行唯一裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md)（核心诉求已确认，**无现行技术规格**） |
+| 合集容器 / `.ohc` | ❌ 待补（依定案写 14 章规格，补前不动代码） | ⚠️ 旧 `feature-ohc.md` + `standards/ohc-format.md` 与已撤回的重裁裁定均 `superseded`；核心裁定 [`decisions/ohc-core-ruling-2026-11-09.md`](../design/decisions/ohc-core-ruling-2026-11-09.md) ＋ 方案定案 [`decisions/playback-delivery-choice-2026-11-09.md`](../design/decisions/playback-delivery-choice-2026-11-09.md)（**方案已定，容器字节与接口字段未成规格**） |
 | 全局状态栏（底栏） | `shell-statusbar.md` | ✅ 模块规格（非端到端链路） |
 | 媒体库 / 文件域 | `feature-media-library.md` | ❌ 待补 |
 | 剧集域 | `feature-media-episode.md` | ❌ 待补 |
@@ -247,3 +249,10 @@ scope: <功能域边界>
   §12 待拍板、§3.2 可播矩阵、V11 判据全部作废）；本文件 §4 / §5 与四处导航同步更正。
   **教训**：格式 / 容器不是播放是否可行的自变量；codec 可解性、投递可否 seek、以及编码器是否
   处在服务端播放关键路径上，才是。撤回轮未写新规格、未改产品代码。
+- 2026-11-09 实测定案：用户要求「多种情况都试一下，拿出最优与备选对比，然后确认选哪个」。
+  Edge / Chrome 双内核 22 组用例 + 三轮复测 + ffmpeg 资源量化，新建
+  `decisions/playback-delivery-choice-2026-11-09.md`，定案选「索引式 `.ohc` + 按集 Range 直投 +
+  原生 `<video src>` + `ended` 连播」，备选为同一索引派生的 MSE / m3u8 连续时间轴，
+  淘汰 `/stream` live 转码。**实测推翻的旧结论**：HEVC / AV1 在这两个内核可原生解、
+  m3u8 可原生播、裸 TS 入口与 MSE 能力查询不等于可用；同一 MP4 分片前后 4x 由 1.5–2.5 恢复到 3.8。
+  本文件 §4 / §5 与四处导航同步接入定案，并清掉「待重新裁定 / 不写新规格」这类无实质占位句。

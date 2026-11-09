@@ -28,7 +28,11 @@
 > [`docs/design/decisions/ohc-core-ruling-2026-11-09.md`](docs/design/decisions/ohc-core-ruling-2026-11-09.md)。
 > 上一轮 [`ohc-carrier-redesign-2026-11-09.md`](docs/design/decisions/ohc-carrier-redesign-2026-11-09.md)
 > 的「浏览器默认支持 = MP4/WebM 严格字面 / 禁 MSE-HLS」取证与推论**已整体撤回**（`superseded`），
-> 其 §8 任务表与 §12 三项待拍板一并作废。`.ohc` 技术设计**待重新裁定**；**不写新规格、不动产品代码**。
+> 其 §8 任务表与 §12 三项待拍板一并作废。**播放投递方案已由实测定案**：
+> [`docs/design/decisions/playback-delivery-choice-2026-11-09.md`](docs/design/decisions/playback-delivery-choice-2026-11-09.md)
+> —— 选索引式 `.ohc` + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播（每集片段须可随机定位）；
+> 备选 MSE / m3u8 连续时间轴；`/stream` live 转码淘汰。**改代码前先依 `module-spec.md` 补模块规格。**
+
 > **「文档该写哪些」**（14 章矩阵 + 四类文档写作标准 + 功能设计书模板）见
 > [`docs/standards/design-doc-standard.md`](docs/standards/design-doc-standard.md)。
 > **新增 / 改动任何功能或模块前，先查对应功能设计书与 `specs/` 规格；缺则依

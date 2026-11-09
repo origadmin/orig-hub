@@ -19,14 +19,18 @@
 > 下方 §三 的导读表是**历史快照**，不是检索入口；查功能请走 `INDEX.md §0`。
 >
 > **★ 格式 / 协议类规格**由 `docs/standards/` 横向标准承载，功能设计书只链过去、不复制字节表。
-> **`.ohc` 现行唯一裁定**：[`design/decisions/ohc-core-ruling-2026-11-09.md`](design/decisions/ohc-core-ruling-2026-11-09.md)
+> **`.ohc` 核心裁定**：[`design/decisions/ohc-core-ruling-2026-11-09.md`](design/decisions/ohc-core-ruling-2026-11-09.md)
 > —— 核心是**剧集合并播放 / 单集播放这个实现点**：去掉 ffmpeg 中间转码层的资源占用，把多个散列文件
-> 统一管理成单文件、直接支持多集播放；技术设计**待重新裁定**。
+> 统一管理成单文件、直接支持多集播放。
+> **播放投递方案已实测定案**：[`design/decisions/playback-delivery-choice-2026-11-09.md`](design/decisions/playback-delivery-choice-2026-11-09.md)
+> —— 选「索引式 `.ohc` + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播」，每集片段须可随机定位；
+> 备选为同一索引派生 fMP4 分片视图（MSE / m3u8 连续时间轴）；现状 `/stream` live 转码淘汰。
+> 依据：Edge / Chrome 双内核 22 组用例 + 三轮复测，结构判据见该档 §2 / §3。
 > 上一轮 [`ohc-carrier-redesign-2026-11-09.md`](design/decisions/ohc-carrier-redesign-2026-11-09.md)
 > 因把「`<video src>` 入口限制」误当作「浏览器播放核心能力」、并据此禁 MSE/HLS，**已整体撤回**（`superseded`）；
 > 其 §8 任务表、§12 三项待拍板全部作废。[`standards/ohc-format.md`](standards/ohc-format.md) 与
 > [`design/specs/feature-ohc.md`](design/specs/feature-ohc.md) 仍 `superseded`，只作历史证据。
-> 查「`.ohc` 设计在哪」从 `INDEX.md §0` 的功能导航表起。**不写新规格、不动产品代码。**
+> 查「`.ohc` 设计在哪」从 `INDEX.md §0` 的功能导航表起。**改代码前先依 `module-spec.md` 补模块规格。**
 >
 > **已接入 `AGENTS.md §0`**（2026-11-09 用户授权全量整理）：新会话会自动触达本入口。
 
@@ -328,6 +332,7 @@
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
+| `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
 | `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
 | `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |

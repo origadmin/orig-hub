@@ -24,7 +24,11 @@
 > **★ 2026-11-09 `.ohc` 核心裁定**：现行唯一裁定是
 > [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)
 > —— 核心是**剧集合并播放 / 单集播放这个实现点**（不同格式无法作为一个整体播放 ⇒ 去 ffmpeg 中间转码层、
-> 多个散列文件统一管理成单文件并直接支持多集播放）。**技术设计待重新裁定，不写新规格、不动产品代码。**
+> 多个散列文件统一管理成单文件并直接支持多集播放）。
+> **★ 播放投递方案已实测定案**：[`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)
+> —— 选「索引式 `.ohc` + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播」，每集片段须可随机定位；
+> 备选为同一索引派生 fMP4 分片视图（MSE / m3u8 连续时间轴）；`/stream` live 转码淘汰。
+> 依据：Edge / Chrome 双内核 22 组用例 + 三轮复测（§2 六个硬事实、§3 三方案对比、§4 定案理由、§5 代码落点）。
 > 上一轮 [`decisions/ohc-carrier-redesign-2026-11-09.md`](decisions/ohc-carrier-redesign-2026-11-09.md)
 > 因「浏览器默认支持 = MP4/WebM 严格字面 / 禁 MSE-HLS」的错误取证与推论**已整体撤回**（`superseded`），
 > 其 §8 T01–T08 与 §12 三项待拍板全部作废。旧 `specs/feature-ohc.md` 与 `standards/ohc-format.md`
@@ -36,7 +40,7 @@
 | 功能域 | 功能设计书（检索主线） | 状态 | 入口 |
 |---|---|---|---|
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
-| **合集容器 / `.ohc`**（**核心已裁定／技术待裁定**） | [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md) | ✅ 核心诉求已由用户确认；⚠️ **技术设计待重新裁定** | §1 用户原话与确认的四条 / §2 撤回范围 / §3 两个逻辑漏洞的取证；旧 [`specs/feature-ohc.md`](specs/feature-ohc.md)、[`standards/ohc-format.md`](../standards/ohc-format.md) 与已撤回的重裁档只作历史证据 |
+| **合集容器 / `.ohc`**（**核心 + 投递方案均已裁定**） | [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)（核心）＋ [`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)（方案定案） | ✅ 核心诉求与前端播放方案已定案；⚠️ **容器规格仍待补，补前不动代码** | 核心档 §1 四条诉求 / §2 撤回范围；定案档 §2 六个硬事实 / §3 三方案对比 / §4 定案 / §5 代码落点；旧 [`specs/feature-ohc.md`](specs/feature-ohc.md)、[`standards/ohc-format.md`](../standards/ohc-format.md) 与已撤回的重裁档只作历史证据 |
 | 全局状态栏（底栏） | [`specs/shell-statusbar.md`](specs/shell-statusbar.md) | ✅ 模块规格 | 9 项状态 / 渲染 / 接口字段 / 频率（**单模块契约，非端到端链路**） |
 | 媒体库 / 文件域 | `specs/feature-media-library.md` | ❌ 待补 | 暂查 `prd/media-library-*.md` + `standards/module.md` |
 | 剧集域 | `specs/feature-media-episode.md` | ❌ 待补 | 暂查 `architecture/series-module-boundary.md` 等 3 份 |
@@ -51,9 +55,11 @@
 `DownloadPanel.tsx`（组件）/ `data-refresh.md`（频率）。
 
 **示范 B：要查「`.ohc` 格式设计在哪」** → 先开
-[`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)（**现行唯一裁定**）→
-§1 看用户确认的核心诉求 → §2 看哪些结论已被撤回 → §3 看两个技术逻辑漏洞的取证。
-**`.ohc` 技术设计待重新裁定，当前没有可照做的格式规格**：旧的 `specs/feature-ohc.md` 与
+[`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md) →
+§1 看用户确认的核心诉求 → §2 看哪些结论已被撤回 → §3 看两个技术逻辑漏洞的取证；
+再开 [`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md) →
+§2 看实测六个硬事实 → §3 看 A / B / C 三方案对比 → §4 看定案与理由 → §5 看代码落点。
+**容器字节布局 / 端点字段仍未成规格**：旧的 `specs/feature-ohc.md` 与
 `standards/ohc-format.md` 已 `superseded`，已撤回的 `decisions/ohc-carrier-redesign-2026-11-09.md`
 均为历史证据，**只读、不得照做**；`BUG-851.md` 只作原始裁定与实现进度证据。
 **不要**从四桶里按文件名猜，也**不要**拿 `docs/README.md §三` 的旧导读表当检索入口（那是历史快照）。
