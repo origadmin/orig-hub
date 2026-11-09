@@ -113,8 +113,19 @@ def gql(base: str, query: str) -> dict:
 
 
 def load_md_states() -> dict[int, dict]:
-    """md 编号 → {status, title, has_evidence}"""
+    """md 编号 → {status, title, has_evidence}
+
+    `has_evidence` 必须与门禁**同一口径**（`scripts/check-bugs.py` §5 的
+    `ev_heads`）：`## 验收证据` | `## 归零验收…` | `## 实施验收…` 三者等价
+    （2026-11-09 用户裁定「Open 必须为 0 / 修复完成后建立统一管理」；两类统一
+    章节含六段自审与真实代码落点，严于旧规）。
+
+    WHY 不能只认字面 `## 验收证据`：本工具第一版就只认它，结果把 73 份
+    带 `## 归零验收（统一管理）` 的档全判成「缺证据」——同一件事在门禁与
+    对账工具里出现两套真源，工具的结论就是错的。判据只有一个来源：门禁。
+    """
     out: dict[int, dict] = {}
+    ev_head = re.compile(r"^##\s*(?:验收证据|归零验收[^\n]*|实施验收[^\n]*)\s*$", re.M)
     for fn in os.listdir(BUGS_DIR):
         m = re.match(r"BUG-(\d+)\.md$", fn)
         if not m:
@@ -126,13 +137,12 @@ def load_md_states() -> dict[int, dict]:
             if line.startswith("# "):
                 title = re.sub(r"^#\s*BUG-\d+[:：]?\s*", "", line).strip()
                 break
-        has_ev = bool(re.search(r"^##\s*验收证据\s*$", txt, re.M))
-        blocks = re.search(r"^##\s*验收证据\s*$(.*?)(?=^##\s|\Z)", txt, re.M | re.S)
-        evidence = (blocks.group(1) if blocks else "").strip()
+        heads = list(ev_head.finditer(txt))
+        body = "".join(txt[h.end():].split("\n## ", 1)[0] for h in heads).strip()
         out[int(m.group(1))] = {
             "status": (st.group(1) if st else "?"),
             "title": title,
-            "has_evidence": has_ev and len(evidence) > 0,
+            "has_evidence": bool(body),
         }
     return out
 
