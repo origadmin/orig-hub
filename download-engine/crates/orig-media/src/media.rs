@@ -8712,6 +8712,20 @@ impl Store {
             if removed.contains(id) {
                 continue;
             }
+            // BUG-867：单集声明区间（s == e，自动路径经 BUG-205 恒为单集）撞已占号
+            // ⇒ 并入该集备用源（`attach_episode_source`），不再退尾部累加 ——
+            // 「落位撞上已有集号 ⇒ 并入主源/次源，不存在覆盖」（用户裁定，BUG-766 §澄清）。
+            // `episode_id_of_no` 查不到（号落在合集区间内等）或多集区间（s < e，合集
+            // 无法并入单集）⇒ 保持下方尾部回退（保留声明宽度，合集不会被打成单集）。
+            if let Some((s, e)) = range {
+                if s == e && occupied.contains(&s) {
+                    if let Ok(Some(ep_id)) = self.episode_id_of_no(series_id, season, *s).await {
+                        if self.attach_episode_source(ep_id, *id).await.is_ok() {
+                            continue;
+                        }
+                    }
+                }
+            }
             // 声明区间完整空闲才落声明位；否则回退到最大终点之后的下一空闲带
             // （保留声明宽度，合集不会被打成单集）。
             let (no, end_no) = match range {
@@ -12549,6 +12563,53 @@ mod tests {
         assert!(
             episode_item_ids(&s, sid).await.contains(&a),
             "add_episode 是用户显式操作，必须能加回"
+        );
+    }
+
+    /// 回归（BUG-867）：Append 路径**单集声明区间**撞已占集号 ⇒ 并入该集备用源（×2），
+    /// 不得退到尾部累加成新集（旧缺陷：同集号重入库被编成 EP8–EP14）。
+    #[tokio::test]
+    async fn append_single_slot_collision_merges_as_alternate_source_bug867() {
+        let s = Store::open(tmp_db("bug867")).await.unwrap();
+        let a = s
+            .upsert_media_item("tg", "k:1", "a", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let b = s
+            .upsert_media_item("tg", "k:2", "b", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let c = s
+            .upsert_media_item("tg", "k:3", "c", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let sid = s
+            .create_series("S", None, "series", None, Some("tg:msgs:1:1"))
+            .await
+            .unwrap();
+
+        // 先编 EP1、EP2（声明区间空闲，落声明位）。
+        assert_eq!(
+            s.append_episodes_ranged(sid, 1, &[(a, Some((1, 1))), (b, Some((2, 2)))])
+                .await
+                .unwrap(),
+            2
+        );
+
+        // 第三条也声明 EP1（撞已占号）⇒ 并入 EP1 备用源；集数不变、不产生 EP3。
+        let added = s
+            .append_episodes_ranged(sid, 1, &[(c, Some((1, 1)))])
+            .await
+            .unwrap();
+        assert_eq!(added, 0, "撞号并入不新开集（返回 0 与幂等跳过同义）");
+
+        let eps = s.get_series(sid).await.unwrap().unwrap().episodes;
+        assert_eq!(eps.len(), 2, "集数不变（不得累加成 EP3）");
+        let ep1 = eps.iter().find(|e| e.episode_no == 1).expect("EP1 存在");
+        assert_eq!(ep1.item_id, a, "EP1 主条目不动");
+        assert!(
+            ep1.sources.iter().any(|sr| sr.item_id == c),
+            "c 应并入 EP1 备用源（×2）"
         );
     }
 

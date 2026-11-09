@@ -2362,11 +2362,18 @@ export function TgPanel(
     if (!label) return
     try {
       // 缓存入库升级：仅当勾选「添加到收集规则」才写入 TG 监控筛选（BUG-484 标题即筛选的延续）。
+      // 用户 2026-11-10 校准：「收集规则就一条」——关键词 = 拆分词中唯一有用的那个，
+      // 由用户在弹窗点选（ruleKeyword）；标题单段 ⇒ 关键词就是标题本身；
+      // 标题多段且未点选 ⇒ 不建规则（整句噪音当关键词永远匹配不到下一集）。
       if (choice.addToRule !== false) {
-        const picked = filters.find((f) => f.label === label || f.keyword === label)
-        if (!picked) {
-          await addTgMonitorFilter({ keyword: label, label })
-          setFilters(await listTgMonitorFilters())
+        const kw =
+          choice.ruleKeyword?.trim() || (splitTitleSegments(label).length <= 1 ? label : '')
+        if (kw) {
+          const picked = filters.find((f) => f.label === kw || f.keyword === kw)
+          if (!picked) {
+            await addTgMonitorFilter({ keyword: kw, label: kw })
+            setFilters(await listTgMonitorFilters())
+          }
         }
       }
       const target =
@@ -4636,6 +4643,13 @@ interface IngestChoice {
    */
   addToRule?: boolean
   /**
+   * 收集规则关键词（用户 2026-11-10 校准）：**收集规则就一条**，关键词 = 标题拆分词中
+   * 唯一有用的那个 —— 系统不知道是第几个，由用户在弹窗里点选（拆分词 chip 单选）。
+   * 不传 ⇒ 标题单段时用标题本身；标题多段且未点选 ⇒ **不建规则**
+   * （拿整句噪音当关键词永远匹配不到下一集，是垃圾规则）。
+   */
+  ruleKeyword?: string
+  /**
    * BUG-766：入库**编号方案**（弹窗编号区三选一）。
    * - `append`（缺省）：追加，该季 MAX+1 连续，caption 集号优先；
    * - `fromStart`：从 1 起按**传入顺序**落位；该集号已有内容 ⇒ 并入那一集（主源/次源）；
@@ -4785,6 +4799,12 @@ function FilterCacheDialog(props: {
   const [err, setErr] = useState<string | null>(null)
   /** 收集规则：默认勾选（延续 BUG-484 标题即筛选）。取消 ⇒ 只入库不建规则。 */
   const [addToRule, setAddToRule] = useState(true)
+  /**
+   * 收集规则关键词（用户 2026-11-10 校准）：收集规则就一条，关键词 = 拆分词中
+   * 唯一有用的那个 —— 系统不知道是第几个，由用户点选；不选 ⇒ 不建规则。
+   * 仅标题多段时出现点选行（单段标题关键词就是标题本身）。
+   */
+  const [ruleKeyword, setRuleKeyword] = useState<string | null>(null)
   /*
    * ★ BUG-766（用户 2026-11-04：「入库3条件…这些都应该是入库的时候可选的,
    *    单个视频就算了,多个视频必然存在顺序问题」）：**编号区 + 顺序区**。
@@ -4815,14 +4835,26 @@ function FilterCacheDialog(props: {
     }
     return list
   })
+  /** 顺序调整只动**视频**（用户 2026-11-10：「图片不可调」——图片按逻辑自动挂到
+      对应集）：与该方向上最近的一个视频交换位置，途中的图片原地不动。 */
+  const isVideoRow = (x: FeedItem) => (x.type ?? '') !== 'photo'
   const moveItem = (idx: number, dir: -1 | 1) => {
     setOrder((prev) => {
+      if (!isVideoRow(prev[idx])) return prev
       const next = [...prev]
-      const j = idx + dir
+      let j = idx + dir
+      while (j >= 0 && j < next.length && !isVideoRow(next[j])) j += dir
       if (j < 0 || j >= next.length) return prev
       ;[next[idx], next[j]] = [next[j], next[idx]]
       return next
     })
+  }
+  /** 该方向的箭头是否可用（该方向没有别的视频可换位 ⇒ 禁用，含单条视频）。 */
+  const canMove = (idx: number, dir: -1 | 1) => {
+    if (!isVideoRow(order[idx])) return false
+    let j = idx + dir
+    while (j >= 0 && j < order.length && !isVideoRow(order[j])) j += dir
+    return j >= 0 && j < order.length
   }
   /** 顺序是否被用户改过（未改就不传 orderedMessageIds，与原行为等价） */
   const orderChanged =
@@ -4874,6 +4906,9 @@ function FilterCacheDialog(props: {
   const exact = all.find((s) => s.title === trimmed)
   const near = !exact && trimmed ? all.find((s) => normTitle(s.title) === normTitle(trimmed)) : undefined
   const chosen = selectedId != null ? all.find((s) => s.id === selectedId) ?? null : exact ?? null
+  /** 收集规则关键词候选 = 最终标题（选中剧集名或输入标题）的拆分词。 */
+  const finalTitle = chosen?.title ?? trimmed
+  const finalSegments = splitTitleSegments(finalTitle)
   /** 季：自动推导（与集的 追加/最新/自定义 同级）。追加=下一季，最新=当前最末季，自定义=手动。 */
   const effSeason =
     seasonMode === 'latest'
@@ -4912,6 +4947,10 @@ function FilterCacheDialog(props: {
         seriesId: chosen.id,
         title: chosen.title,
         addToRule,
+        ruleKeyword:
+          finalSegments.length > 1 && ruleKeyword && finalSegments.includes(ruleKeyword)
+            ? ruleKeyword
+            : undefined,
         numbering: {
           mode: numberingMode,
           startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
@@ -4933,6 +4972,10 @@ function FilterCacheDialog(props: {
     props.onSubmit({
       title: trimmed,
       addToRule,
+      ruleKeyword:
+        finalSegments.length > 1 && ruleKeyword && finalSegments.includes(ruleKeyword)
+          ? ruleKeyword
+          : undefined,
       numbering: {
         mode: numberingMode,
         startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
@@ -5008,6 +5051,7 @@ function FilterCacheDialog(props: {
             setSelectedId(null)
             setForceNew(false)
             setErr(null)
+            setRuleKeyword(null)
           }}
           placeholder={zh ? '筛选已有剧集，或输入新标题' : 'Filter series, or type a new title'}
           className="mt-3 h-8 text-xs"
@@ -5029,6 +5073,7 @@ function FilterCacheDialog(props: {
                   setSelectedId(null)
                   setForceNew(false)
                   setErr(null)
+                  setRuleKeyword(null)
                 }}
                 className="rounded-full border border-border-subtle bg-surface-2 px-2 py-0.5 text-[11px] text-fg-mid hover:bg-surface-2/70"
                 data-testid="tg-filter-cache-token"
@@ -5133,18 +5178,28 @@ function FilterCacheDialog(props: {
           )}
         </div>
 
-        {/* ★ BUG-766 顺序区：多条时成员可调序（推断集号自动排 + ↑↓ 手动调）。
-            用户原话「后续怎么处理乱序,缺号,倒置顺序视频? 这些都应该是入库的时候可选的，
-            单个视频就算了,多个视频必然存在顺序问题」。传入顺序 = 后端落位顺序。 */}
-        {items && items.length > 1 ? (
+        {/* ★ BUG-766 顺序区：成员可调序（推断集号自动排 + ↑↓ 手动调）。
+            用户 2026-11-10 复报：**单条/批量都要显示**（原来 >1 才显示）；
+            **图片行不可调**（自动挂对应集）——箭头只作用于视频行，与最近视频换位、
+            图片原地不动。传入顺序 = 后端落位顺序。 */}
+        {items && items.length > 0 ? (
           <div
             className="mt-2 rounded-md border border-border-subtle/70"
             data-testid="tg-filter-cache-order"
           >
             <p className="border-b border-border-subtle/40 px-2 py-1 text-[11px] text-muted">
-              {zh
-                ? `顺序（${order.length} 条 · 传入顺序 = 集号顺序，可调）`
-                : `Order (${order.length} · order = episode numbers, adjustable)`}
+              {(() => {
+                const vids = order.filter((x) => isVideoRow(x)).length
+                const pics = order.length - vids
+                if (pics > 0) {
+                  return zh
+                    ? `顺序（视频 ${vids} 条可调 · 图片 ${pics} 张自动挂对应集不可调 · 传入顺序 = 集号顺序）`
+                    : `Order (${vids} video(s) adjustable · ${pics} photo(s) auto-attach, fixed · order = episode numbers)`
+                }
+                return zh
+                  ? `顺序（${order.length} 条 · 传入顺序 = 集号顺序，可调）`
+                  : `Order (${order.length} · order = episode numbers, adjustable)`
+              })()}
             </p>
             <div className="max-h-40 overflow-y-auto">
               {order.map((it, i) => {
@@ -5191,26 +5246,29 @@ function FilterCacheDialog(props: {
                     >
                       {hint != null ? `EP${hint}` : '—'}
                     </span>
-                    <span className="flex shrink-0 flex-col gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => moveItem(i, -1)}
-                        disabled={i === 0}
-                        aria-label={zh ? '上移' : 'Move up'}
-                        className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
-                      >
-                        ▲
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveItem(i, 1)}
-                        disabled={i === order.length - 1}
-                        aria-label={zh ? '下移' : 'Move down'}
-                        className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
-                      >
-                        ▼
-                      </button>
-                    </span>
+                    {/* 图片行不可调（自动挂对应集）：无箭头。视频行与该方向最近的视频换位。 */}
+                    {isVideoRow(it) ? (
+                      <span className="flex shrink-0 flex-col gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => moveItem(i, -1)}
+                          disabled={!canMove(i, -1)}
+                          aria-label={zh ? '上移' : 'Move up'}
+                          className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveItem(i, 1)}
+                          disabled={!canMove(i, 1)}
+                          aria-label={zh ? '下移' : 'Move down'}
+                          className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                        >
+                          ▼
+                        </button>
+                      </span>
+                    ) : null}
                   </div>
                 )
               })}
@@ -5429,6 +5487,40 @@ function FilterCacheDialog(props: {
           />
           <span className="text-fg-mid">{t('tg.addToCollectionRule')}</span>
         </label>
+
+        {/* 用户 2026-11-10 校准：收集规则就一条，关键词 = 拆分词中唯一有用的那个 ——
+            系统不知道是第几个，由用户点选；不选 ⇒ 不建规则（整句噪音当关键词
+            永远匹配不到下一集）。标题单段时不需要选（关键词就是标题本身）。 */}
+        {addToRule && finalSegments.length > 1 ? (
+          <div className="mt-1" data-testid="tg-filter-cache-rule-keywords">
+            <p className="text-[11px] text-muted">
+              {zh
+                ? '收集规则关键词：拆分词里只有一条是有用的，点选它；不选则不建规则'
+                : 'Rule keyword: only one split token is useful — pick it; none picked means no rule'}
+            </p>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {finalSegments.map((seg, i) => {
+                const active = ruleKeyword === seg
+                return (
+                  <button
+                    key={`${i}-${seg}`}
+                    type="button"
+                    onClick={() => setRuleKeyword(active ? null : seg)}
+                    className={cn(
+                      'rounded-full border px-2 py-0.5 text-[11px]',
+                      active
+                        ? 'border-accent bg-accent/10 text-accent'
+                        : 'border-border-subtle bg-surface-2 text-fg-mid hover:bg-surface-2/70',
+                    )}
+                    data-testid="tg-filter-cache-rule-keyword"
+                  >
+                    {seg}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
 
         <div className="mt-3 flex items-center justify-end gap-2">
           <Button

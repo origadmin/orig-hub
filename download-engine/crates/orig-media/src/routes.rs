@@ -3467,6 +3467,14 @@ impl IngestCtx {
                 .caption
                 .as_deref()
                 .and_then(crate::media::parse_episode_range)
+                // BUG-867：caption 无集号时回退 file_name —— 前端顺序区的集号提示取
+                // `caption || filePath`（`parseEpisodeHint`），后端只看 caption 会与 UI
+                // 相悖（文件名带 EP05 时 UI 显示 EP5、落位却走尾部追加）。
+                .or_else(|| {
+                    m.file_name
+                        .as_deref()
+                        .and_then(crate::media::parse_episode_range)
+                })
                 // BUG-205：单集优先。caption 解析出的「合集终点」一律丢弃，只保留起点作为单集集号；
                 // 「合集（多集）」只能由用户在编辑面板里手动设置，自动入库绝不生成范围。
                 .map(|(s, _e)| (s, s)),

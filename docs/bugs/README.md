@@ -893,3 +893,4 @@
 | BUG-862 | 「导入本地目录」弹窗挂着 正片/PV/PT/花絮 内容类型：剧集域维度被塞进库级入库动作（正确落点是条目编辑），三处越权叠加 | fixed | shell |
 | BUG-865 | 边界门禁只数「路由条数 + ffmpeg 行数」，不数媒体库 store 归属 ⇒ `orig-tg/main.rs:208` 仍 `Store::open` 也判 PASS，803/805 因此假绿 | open | engine |
 | BUG-866 | 播放卡顿：代理已就绪的集仍被锁 1x 并请求 `?speed=` 实时转码；HEVC 集（165/510）被白名单强行赶进转码路 | fixed | shell |
+| BUG-867 | 重复入库同集号被排到尾部累加（EP8-14）而非并入主源/次源（×2）：Append 内核撞号只退尾部不并入；caption 无集号时不看 file_name 与前端提示相悖 | fixed | engine+shell |
