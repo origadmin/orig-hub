@@ -6,6 +6,8 @@
 | 脚本 | 域 | 档位 |
 |---|---|---|
 | smoke.cjs | 通用（三端口+文件域渲染+统一快照） | S1 |
+| verify_zero_image_picker_unified.cjs | media-library（用户 2026-11-09 点名「更换主图/详情挂图两套实现」：静态断言两条路径 import 同一 `ImagePickerDialogShell`；真实 CDP 依次打开 `series-cover-picker` 与 `episode-image-picker`，断言二者同渲染 `image-picker-shell` + 可见关闭/确认；两张真实截图；6/6） | S2 |
+| verify_zero_named_features.cjs | media-library（用户 2026-11-09 点名「跳过区间/拆出为新集完全没有修复」：静态契约三+A/B 两端点顺序、真实 HTTP `/api/config` 与 `/api/media/series` 状态码+响应体、真实 CDP 断言 `skip-segment-editor` 挂载；无备用源时 B3 如实标 NO_FIXTURE 不假绿；8/8） | S2 |
 | verify_bug099_tag_highlight_filter.cjs | tg（caption `#标签` 高亮 + 频道内 `?tag=` 精筛；未缓存消息覆盖、精确不误命中、可清除） | S2 |
 | verify_bug863_tag_filter_local_only.cjs | tg（BUG-863 标签筛选=本地查询：真实标签 <400ms 且逐条真带标签、不存在的标签 0 命中 <400ms 且 hasMore=false、hasMore 与翻页一致） | S2 |
 | verify_bug864_hw_pairing_first_byte.cjs | media/playback（BUG-864 硬解与硬编同厂商栈；冷条目首帧 <1.5s、3s 产出 >512KB；纯 API 零依赖，自动跳过已烘焙条目） | S2 |

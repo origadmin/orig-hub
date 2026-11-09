@@ -214,6 +214,7 @@ import { Deck, type DeckFrame } from './Deck'
 import { EpisodeEditPanel } from './EpisodeEditPanel'
 import { SeriesEditPanel } from './SeriesEditPanel'
 import { EpisodeImagePickerDialog } from './EpisodeImagePickerDialog'
+import { ImagePickerDialogShell } from './ImagePickerDialogShell'
 import { Lightbox, type LightboxItem } from './Lightbox'
 import { TagToken } from './TagToken'
 import { CoverImage } from './CoverImage'
@@ -4099,19 +4100,34 @@ export function SeriesDetail(props: {
         受体分「剧集封面」与「本集主图」两个独立槽位。
       */}
       {coverPickOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-          onClick={() => !coverSaving && setCoverPickOpen(false)}
-          data-testid="series-cover-picker"
+        <ImagePickerDialogShell
+          title={t('media.series.coverPick')}
+          hint={t('media.series.coverPickHint')}
+          onClose={() => setCoverPickOpen(false)}
+          overlayClosable={!coverSaving}
+          testId="series-cover-picker"
+          footer={
+            <>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                disabled={coverSaving}
+                onClick={resetPick}
+                data-testid="series-cover-reset"
+              >
+                {t('media.series.coverReset')}
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                disabled={coverSaving}
+                onClick={() => setCoverPickOpen(false)}
+              >
+                {t('media.cancel')}
+              </Button>
+            </>
+          }
         >
-          <div
-            className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-surface p-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="mb-1 text-sm font-medium text-fg-strong">
-              {t('media.series.coverPick')}
-            </p>
-            <p className="mb-2 text-[12px] text-muted">{t('media.series.coverPickHint')}</p>
 
             {/* 受体（C3）：剧集封面 / 本集主图 —— 两次独立的选择，同一个「选一张」动作。 */}
             <div className="mb-2 flex flex-wrap items-center gap-1" data-testid="series-cover-target">
@@ -4233,28 +4249,7 @@ export function SeriesDetail(props: {
               renderPickGrid(pickCandidates)
             )}
 
-            <div className="mt-3 flex items-center justify-between">
-              {/* 「恢复默认」= 把**当前受体**的选择清空，回到自动解析。 */}
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="sm"
-                disabled={coverSaving}
-                onClick={resetPick}
-                data-testid="series-cover-reset"
-              >
-                {t('media.series.coverReset')}
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="sm"
-                disabled={coverSaving}
-                onClick={() => setCoverPickOpen(false)}
-              >
-                {t('media.cancel')}
-              </Button>
-            </div>
-          </div>
-        </div>
+        </ImagePickerDialogShell>
       ) : null}
 
       {sourcePick ? (

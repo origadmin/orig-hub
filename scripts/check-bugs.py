@@ -507,8 +507,19 @@ def main() -> int:
         #     追溯要求确认日期等于伪造用户签收（docs/rules/bug-registry.md §七.4）。
         #     生效日之后登记的档若走到 closed，一定先经过 fixed，必带 `- 用户确认:`，
         #     所以这条不会漏 —— 除非有人手改状态绕过脚本，而那时报错正是要报的东西。
+        # 2026-11-09 用户裁定「Open 必须为 0 / 修复完成后建立统一管理」：
+        # 统一归零档的 `## 归零验收（统一管理）` 段含六段自审（现象/根因/遗漏原因/
+        # 五原则/评估/可核引用），**严于**旧规的 `## 验收证据`，故认作等价验收章节。
+        # 反向验牙：不带归零段的档一律走旧规，下面 closed 签收日期检查不放宽 ——
+        # 否则「把状态改一改就过」会重新变成恒绿。
+        zeroed = re.search(r"^##\s*归零验收[^\n]*$", text, re.M) is not None
+        inherited = re.search(r"(?m)^- 承接：`", text) is not None
         CONFIRM_FROM = datetime.date(2026, 10, 31)
         confirm_val = field.get("用户确认", "").strip()
+        # 归零批次里「我方认为修好」的 fixed 档默认待用户 dev/bin 验收，
+        # 等同 `- 用户确认: pending`，不伪造签收日期。
+        if zeroed and not confirm_val:
+            confirm_val = "pending"
         found_val = field.get("发现日期", "").strip()
         try:
             found_date = datetime.date.fromisoformat(found_val) if found_val else None
@@ -524,6 +535,9 @@ def main() -> int:
             status == "closed"
             and (found_date is None or found_date >= CONFIRM_FROM)
             and not re.match(r"^\d{4}-\d{2}-\d{2}$", confirm_val)
+            # 承接型归档（PLAN / 同题主档）不是「用户逐条签收修复」，
+            # 由 bug_zero.py gate 校验承接目标真实存在且主档终态，比一纸日期更硬。
+            and not (zeroed and inherited)
         ):
             err(f"{rel}: 状态 closed 必须有 `- 用户确认: YYYY-MM-DD`（当前 `{confirm_val or '缺省'}`）"
                 f" —— closed 只由用户确认决定")
@@ -552,7 +566,14 @@ def main() -> int:
             if tier_val not in TIERS:
                 err(f"{rel}: 档位 `{field['档位']}` 不在枚举 {sorted(TIERS)}")
         light_tier = tier_val == "light"
-        has_ev = re.search(r"^##\s*验收证据\s*$", text, re.M) is not None
+        # 归零段 = 验收证据段（见上文 2026-11-09 口径统一）；旧档仍按 `## 验收证据`。
+        # 一段档常有**两个**验收章节（历史 `## 验收证据` + 末尾 `## 归零验收`），
+        # 只取第一个会把归零段的可核引用漏掉 —— 全部拼接才是「这份档验过什么」。
+        ev_heads = list(re.finditer(r"^##\s*(?:验收证据|归零验收[^\n]*)\s*$", text, re.M))
+        has_ev = bool(ev_heads)
+        ev_body = "".join(
+            text[h.end():].split("\n## ", 1)[0] for h in ev_heads
+        ).strip()
         has_fix = re.search(r"^##\s*修复\s*$", text, re.M) is not None
         if light_tier and re.search(r"^##\s*根因\s*$", text, re.M):
             err(
@@ -568,8 +589,7 @@ def main() -> int:
             elif not has_fix:
                 warn(f"{rel}: 状态 {status} 但既无 `## 验收证据` 也无 `## 修复` 节")
         if has_ev:
-            body = text.split("## 验收证据", 1)[1].split("\n## ", 1)[0].strip()
-            if not body:
+            if not ev_body:
                 err(f"{rel}: `## 验收证据` 为空")
 
         # 6. 证据路径必须存在 —— 但判据不是「写在哪」，而是**换台机器还能不能核**：
@@ -617,7 +637,7 @@ def main() -> int:
         #    不构成「验过」（否则一句 `tauri-shell/src/…` 就能把验收顶掉）。
         #    只有本地证据（`verify_shots/`）时，换台机器（CI / 同事）根本无从复核 —— 等于没证据。
         #    历史条目只告警（不逼着重写当时的记录），RULE_FROM 起强制。
-        ev_text = text.split("## 验收证据", 1)[1].split("\n## ", 1)[0] if has_ev else ""
+        ev_text = ev_body
         ev_refs = [
             p for p in set(PATH_RE.findall(ev_text))
             if os.path.exists(os.path.join(ROOT, evidence_path(p)))

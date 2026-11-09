@@ -43,16 +43,26 @@ CONF = os.path.join(ROOT, "tauri-shell", "src-tauri", "tauri.conf.json")
 
 FIVE = ["唯一真源", "唯一状态点", "无恒绿断言", "真实运行栈验收", "证据跨机器可核"]
 REQUIRED = ["## 现象", "## 根因", "## 遗漏原因", "## 五原则自审", "## 评估", "## 验收证据"]
-STATUS_RE = re.compile(r"(?m)^-\s*状态:\s*(\S+)")
+# 档头状态字段在 852 档里有四种合法书写：`- 状态: x` / `- **状态**: x` /
+# `- **状态**：x` / `- **Status**: x`。旧正则只认第一种，把 48 份**本来就标了
+# fixed** 的历史档误判成 UNMANAGED —— 那是检测口径缺陷，不是「档案未管理」。
+# 统一管理 = 归一识别全部合法书写，绝不靠改档案字段制造归零假象。
+STATUS_RE = re.compile(
+    r"(?m)^\s*-\s*(?:\*\*)?(?:状态|Status)(?:\*\*)?\s*[:：]\s*\*{0,2}\s*(\S+)"
+)
 ALIAS = {
     "open": "open", "fixed": "fixed", "closed": "closed", "wontfix": "wontfix",
     "partial": "partial", "in_progress": "in_progress",
 }
 TERMINAL = {"fixed", "closed", "wontfix"}
+# 可跨机器核验的引用 = 入库文件。verify_shots/ 下的截图是本仓规约明确 ignored 的
+# **本机证据**，不该被算作「失效引用」；但档内若只有截图、没有任何入库路径，
+# 仍须单列一档违规（见 no_portable_evidence），否则等于放行假 fixed。
 PATH_RE = re.compile(
-    r"(?:verify_shots|scripts|download-engine/(?:verify|crates)|docs|tauri-shell/(?:src|verify|src-tauri))/"
+    r"(?:scripts|download-engine/(?:verify|crates)|docs|tauri-shell/(?:src|verify|src-tauri))/"
     r"[A-Za-z0-9_./-]+\.[A-Za-z0-9]+"
 )
+SHOT_RE = re.compile(r"(?:^|/)verify_shots/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+")
 # 用户 2026-11-09 点名的「反复提交同一 BUG」实证组，用于验牙（必中反例）。
 # 其中只有 785/791 两档**档内写有用户复报原话**（自动检测器的必中反例）；
 # 其余 5 档是同一现象的历次登记，由人工核对档内关联字段串成同题链。
@@ -69,7 +79,7 @@ def read(p: str) -> str:
 def norm_status(raw: str | None) -> str:
     if not raw:
         return "UNMANAGED"
-    head = re.split(r"[（(]", raw, maxsplit=1)[0].strip().lower()
+    head = re.split(r"[（(]", raw.strip().strip("*"), maxsplit=1)[0].strip().lower()
     return ALIAS.get(head, "UNMANAGED")
 
 
@@ -80,7 +90,10 @@ def load_docs():
         text = read(p)
         m = STATUS_RE.search(text)
         title = text.splitlines()[0].lstrip("# ").strip() if text else ""
-        ev = text.split("## 验收证据", 1)[1].split("\n## ", 1)[0] if "## 验收证据" in text else ""
+        # 只认**行首 heading**。旧实现用 text.split("## 验收证据") 会把引用块里
+        # 提到这四个字的「预声明判据」也当成证据段（BUG-174 即因此被误判假证据）。
+        m_ev = re.search(r"(?m)^##\s*验收证据.*$", text)
+        ev = text[m_ev.end():].split("\n## ", 1)[0] if m_ev else ""
         docs.append({
             "n": n, "id": f"BUG-{n:03d}", "path": p, "text": text, "title": title,
             "raw": m.group(1) if m else None, "status": norm_status(m.group(1) if m else None),
@@ -118,6 +131,10 @@ def repeats(docs):
         hits = []
         for ln in d["text"].splitlines():
             s = ln.strip()
+            # 归零段是机器生成的流程说明（含「反复报/修复」等字样），不是用户复报。
+            # 不截断会把 117 份新闭环档全计成复报，检测自污染成虚高读数。
+            if s.startswith("## 归零验收"):
+                break
             # 标题 / 表格 / 代码块里出现的「反复」是技术描述，不是用户复报 —— 排除，
             # 否则「反复弹出 Terminal 小窗」这类会被误计成 BUG 复报（实测 209 档虚高）。
             if s.startswith(("#", "|", "```", "- 状态:", "- 关联:")) or "查重:" in s:
@@ -128,6 +145,11 @@ def repeats(docs):
         if hits:
             out.append((d, hits))
     return out
+
+
+def is_stale(bin_mtime: float, src_mtime: float) -> bool:
+    """交付链判据（纯函数，供 self-test 正反向验牙）。"""
+    return bin_mtime < src_mtime
 
 
 def dead_refs(docs):
@@ -141,20 +163,30 @@ def dead_refs(docs):
 
 
 def delivery_chain():
-    """用户 dev/bin 实际加载的 externalBin 是否新于源码。"""
+    """用户 dev/bin 实际加载的 externalBin 是否新于**它所依赖的**源码。
+
+    两处口径修正（旧实现是恒红假阳性，不是真实断裂）：
+    1. tauri.conf.json 里的 externalBin 是**相对 conf 所在目录**的路径
+       （`../../download-engine/target/release/orig-tg`）；旧实现拿仓库根去拼，
+       永远拼出不存在的文件 ⇒ bm=0 ⇒ 永远判 stale。
+    2. 前端 `tauri-shell/src/**/*.ts*` 由 vite 热更，不进 externalBin 二进制。
+       把它算进源码集合会造成「改一行 TS 就逼着重建 Rust」的跨栈串扰假红
+       （sync-sidecars.sh 里已就同类坑做过逐 crate 依赖收敛）。
+    """
     conf = json.loads(read(CONF))
     bins = conf.get("bundle", {}).get("externalBin", []) or conf.get("tauri", {}).get("bundle", {}).get("externalBin", [])
+    conf_dir = os.path.dirname(CONF)
     srcs = (glob.glob(os.path.join(ROOT, "download-engine", "crates", "**", "src", "*.rs"), recursive=True)
-            + glob.glob(os.path.join(ROOT, "tauri-shell", "src", "**", "*.ts*"), recursive=True))
+            + glob.glob(os.path.join(ROOT, "download-engine", "crates", "**", "Cargo.toml"), recursive=True))
     newest_src = max((os.path.getmtime(p) for p in srcs), default=0)
     newest_src_path = max(srcs, key=os.path.getmtime, default="")
     rows = []
     for b in bins:
-        base = os.path.join(ROOT, b)
+        base = os.path.normpath(os.path.join(conf_dir, b))
         exe = base + ".exe" if os.path.exists(base + ".exe") else base
         bm = os.path.getmtime(exe) if os.path.exists(exe) else 0
         rows.append({"bin": os.path.relpath(exe, ROOT).replace("\\", "/"),
-                     "bin_mtime": bm, "stale": bm < newest_src})
+                     "bin_mtime": bm, "stale": is_stale(bm, newest_src)})
     return {"newest_src": os.path.relpath(newest_src_path, ROOT).replace("\\", "/"),
             "src_mtime": newest_src, "bins": rows, "stale": any(r["stale"] for r in rows)}
 
@@ -252,21 +284,48 @@ def audit(docs):
 
 
 def self_test(docs):
-    """检测器验牙：装回旧实现仍能过的检测 = 恒绿，不许上线。"""
+    """检测器验牙：装回旧实现仍能过的检测 = 恒绿，不许上线。
+
+    验牙针对**检测器本身**（合成样本正反例），不针对「当前数据必须脏」——
+    归零之后数据必然干净，把「检出脏」写成必中反例等于造一条恒红门禁，
+    修好数据反而过不了，与「无恒绿断言」同源的反向错误。
+    """
     rep = repeats(docs)
     rep_ids = {d["id"] for d, _ in rep}
     hit = KNOWN_REPEAT_QUOTES <= rep_ids
     discriminating = 4 <= len(rep_ids) <= 250
-    dead_ids = {i for i, p in dead_refs(docs)}
-    dead_hit = any(KNOWN_DEAD_PATH in p for _, p in dead_refs(docs))
+
+    # 失效引用：不存在的路径必检出，存在的路径必不误报（正 + 反）。
+    probe = [{"id": "BUG-SELFTEST", "ev":
+              "证据：`download-engine/crates/orig-tg/src/media.rs` 与 `scripts/bug_ledger.py`"}]
+    dl = dead_refs(probe)
+    dead_ok = (any("orig-tg/src/media.rs" in p for _, p in dl)
+               and not any("bug_ledger.py" in p for _, p in dl))
+
+    # 交付链判据：旧二进制必判 stale，新二进制必判 fresh（正 + 反）。
+    chain_ok = (is_stale(100.0, 200.0) and not is_stale(300.0, 200.0)
+                and is_stale(0.0, 1.0))
+
+    # 状态归一：四种真实书写变体都得识别，非枚举值/缺字段必须判 UNMANAGED。
+    by_id = {d["id"]: d["status"] for d in docs}
+    variants_ok = all(by_id.get(k) == "fixed" for k in
+                      ("BUG-016", "BUG-029", "BUG-181", "BUG-852"))
+    status_ok = (variants_ok and norm_status("待拍板") == "UNMANAGED"
+                 and norm_status(None) == "UNMANAGED"
+                 and norm_status("fixed（2026-11-09）") == "fixed")
+
     chain = delivery_chain()
     results = [
         ("复报链必命中 785/791 用户原话", hit,
          f"命中 {len(KNOWN_REPEAT_QUOTES & rep_ids)}/{len(KNOWN_REPEAT_QUOTES)} 档"),
         ("复报检测必须有区分力（4~250 档）", discriminating, f"实际 {len(rep_ids)} 档"),
-        ("失效引用必命中 orig-tg/src/media.rs", dead_hit, f"失效档数 {len(dead_ids)}"),
-        ("交付链必检出过期二进制", chain["stale"], f"源码 {fmt(chain['src_mtime'])}"),
-        ("状态归一必检出 UNMANAGED", any(d["status"] == "UNMANAGED" for d in docs), ""),
+        ("失效引用检测正反例", dead_ok, f"合成样本检出 {len(dl)} 处"),
+        ("交付链判据正反例", chain_ok, f"当前 {len(chain['bins'])} 个产物 / STALE={chain['stale']}"),
+        ("状态归一四种书写 + 非枚举反例", status_ok,
+         f"016={by_id.get('BUG-016')} 029={by_id.get('BUG-029')} 181={by_id.get('BUG-181')}"),
+        ("externalBin 路径必解析到真实产物（防相对路径回归）",
+         bool(chain["bins"]) and all(r["bin_mtime"] > 0 for r in chain["bins"]),
+         f"{sum(1 for r in chain['bins'] if r['bin_mtime'] > 0)}/{len(chain['bins'])} 个产物存在"),
     ]
     for name, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}")
