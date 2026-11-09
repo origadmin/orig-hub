@@ -46,6 +46,16 @@ import urllib.request
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUGS_DIR = os.path.join(REPO, "docs", "bugs")
 
+# BUG-849 方案 A：两条 legacy 实体首个 op 只有 16 字节 nonce，v0.11 校验要求 ≥20
+# ⇒ 任何写操作（含 bugStatusClose）必报 `nonce is too small`。已冻结为只读历史，
+# 真源改为重建实体（77b0336 = BUG-811、4b6a49b = BUG-812）。
+# 这两条**本来就关不掉**，若按 A 类去尝试会产生一条恒定 FAIL，把「93/94 关完」
+# 误读成「还有活没干完」——所以在这里显式剔除，打印为 frozen 而不是 fail。
+FROZEN_LEGACY = {
+    "115717e": "BUG-811 旧实体（BUG-849 方案 A 冻结，真源 77b0336 CLOSED）",
+    "923e9b0": "BUG-812 旧实体（BUG-849 方案 A 冻结，真源 4b6a49b CLOSED）",
+}
+
 
 def sh(cmd: list[str]) -> str:
     # Windows 控制台是 GBK：tasklist/netstat 输出里带非 ASCII 时，默认 utf-8 解码会在
@@ -127,6 +137,25 @@ def load_md_states() -> dict[int, dict]:
     return out
 
 
+def bug_ref_commit_dates() -> dict[str, str]:
+    """humanId（前 7 位）→ `refs/bugs/*` 最新提交时间。
+
+    WHY：BUG-849 记录的 legacy 实体，`bugStatusClose` 会**先改索引后提交 DAG**，
+    DAG 提交因 16 字节 nonce 失败 ⇒ webui/GraphQL 读出 CLOSED，但 ref 没有新提交，
+    重索引后状态回弹 OPEN。据此可把「真关」与「索引漂移」分开：
+    ref 有今日新提交 = 真落盘；ref 停在旧日期 = 漂移。
+    """
+    out: dict[str, str] = {}
+    txt = sh(["git", "for-each-ref", "refs/bugs",
+              "--format=%(refname:short)|%(committerdate:iso)"])
+    for line in txt.splitlines():
+        if "|" not in line:
+            continue
+        ref, _, date = line.partition("|")
+        out[ref.split("/")[-1][:7]] = date.strip()
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", help="git-bug webui base URL（默认自动探测）")
@@ -140,8 +169,20 @@ def main() -> int:
     nodes = data["repository"]["allBugs"]["nodes"]
     md = load_md_states()
 
-    a, b, c = [], [], []
+    a, b, c, frozen = [], [], [], []
+    refdates = bug_ref_commit_dates()
     for n in nodes:
+        # FROZEN 必须先于 status 过滤：两条 legacy 实体在索引里读作 CLOSED，
+        # 但那是「先改索引后提交 DAG」失败留下的漂移（见 bug_ref_commit_dates）。
+        # 先过滤 OPEN 会把它们静默丢掉，让漂移永远不可见。
+        if n["humanId"] in FROZEN_LEGACY:
+            frozen.append({
+                "humanId": n["humanId"],
+                "status": n["status"],
+                "why": FROZEN_LEGACY[n["humanId"]],
+                "ref": refdates.get(n["humanId"], "?"),
+            })
+            continue
         if n["status"] != "OPEN":
             continue
         m = re.match(r"BUG-(\d+)", n["title"])
@@ -164,10 +205,20 @@ def main() -> int:
             rec["md"] = info["status"]
             c.append(rec)
 
-    print("[reconcile] git-bug %s  总实体 %d / OPEN %d" % (base, len(nodes), len(a) + len(b) + len(c)))
+    open_n = len(a) + len(b) + len(c)
+    print("[reconcile] git-bug %s  总实体 %d / OPEN %d" % (base, len(nodes), open_n))
     print("  A 可安全关闭（md=fixed 且有验收证据）      : %d" % len(a))
     print("  B 需人工判断（md=closed，混合真关闭与归档） : %d" % len(b))
     print("  C 真待修 / 无档                            : %d" % len(c))
+    print("  F frozen：BUG-849 方案 A，写不进去          : %d" % len(frozen))
+
+    if frozen:
+        print("\n  F 类（legacy 16B nonce；真源已由重建实体承接且 CLOSED）：")
+        for rec in frozen:
+            drift = ""
+            if rec["status"] == "CLOSED":
+                drift = "  ⇐ 索引 CLOSED 但 ref 停在 %s，无新提交 = 漂移（重索引会回弹 OPEN）" % rec["ref"]
+            print("    %s  索引=%s  %s%s" % (rec["humanId"], rec["status"], rec["why"], drift))
 
     if b:
         print("\n  B 类（**不自动关**：closed 可能只是统合清理归档，关了就是假账）：")
@@ -180,7 +231,7 @@ def main() -> int:
 
     if args.json:
         io.open(args.json, "w", encoding="utf-8").write(
-            json.dumps({"url": base, "total": len(nodes), "A": a, "B": b, "C": c},
+            json.dumps({"url": base, "total": len(nodes), "A": a, "B": b, "C": c, "F": frozen},
                        ensure_ascii=False, indent=2)
         )
         print("\n[reconcile] 清单已写 %s" % args.json)
