@@ -1,10 +1,11 @@
 ---
-status: active
+status: superseded
 scope: `.ohc`（OrigHub Collection）单文件容器的二进制格式、字段语义与读取契约
 date: 2026-11-09
 decided-by: 用户（2026-11-08 07:58 裁定「不压缩 / 切片零转码 / 禁 MSE-HLS」；2026-11-09 要求「把 .ohc 设计标准梳理下」）
-enforced-by: 本文件是 `.ohc` 格式的唯一正式规格真源；改 `och.rs` / `routes.rs` / `transcode.rs` 中任何容器读写逻辑前先改本文件
-ref: docs/design/specs/feature-ohc.md（端到端链路）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）；docs/bugs/BUG-850.md（基线 E 零转码实测）
+superseded-by: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md
+enforced-by: 已 superseded，不再是 `.ohc` 格式的现行真源；本文只作旧载体（OHC1 自定义容器 + ffmpeg 切片拼包）的历史证据。新格式规格须按重裁裁定 §8-T02 另立
+ref: docs/design/specs/feature-ohc.md（同样已 superseded 的旧端到端链路）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）；docs/bugs/BUG-850.md（基线 E 零转码实测）；docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（现行重裁裁定）
 ---
 
 # `.ohc` 容器格式规格（OrigHub Collection）
@@ -140,3 +141,36 @@ ref: docs/design/specs/feature-ohc.md（端到端链路）；docs/bugs/BUG-851.m
 - 2026-11-09 初版：把格式规格从 `docs/bugs/BUG-851.md` 提升为正式横向标准；
   修正 index entry 宽度（28B + title，非 ≈40B）、补 header 保留位与 codec 枚举、10 条铁律、9 条反向证伪判据。
   **未改任何代码**；语义待裁定项见 `docs/design/specs/feature-ohc.md §14`。
+- 2026-11-09 追加：用户裁定「技术载体有问题」，本文 `status` 改 `superseded`、
+  `enforced-by` 失效。**正文（含字节布局与 10 条铁律）一字未改，只追加本节勘误**。
+
+---
+
+## 勘误：本规格已被 2026-11-09 载体重裁取代（正文保留，不再现行）
+
+> **现行裁定**：[`docs/design/decisions/ohc-carrier-redesign-2026-11-09.md`](../design/decisions/ohc-carrier-redesign-2026-11-09.md) `§1`（用户原话）、
+> `§3`（浏览器默认支持硬约束）、`§4`（三个载体选项对比）、`§6`（新索引字段最低集）、
+> `§8`（T01–T08 落地任务）、`§12`（3 项待拍板）。
+> **新格式规格须由 T02 另立**，本文不顶替、也不作为其输入之外的现行约束。
+
+**被推翻的核心定义**：本文 §1 把 `.ohc` 定义为「自定义二进制媒体容器：
+header(16B) → index → **ffmpeg 切出来的自包含 mp4 段**拼接」。用户新裁定要求：
+
+- 目标链路是 **前端请求 → 后端服务能力（解析）→ 文件对应位置 → 前端播放**；
+- **取消中间 ffmpeg 转码流程**、**不再有后端转码状态**；
+- 播放格式必须是 **浏览器默认支持的标准格式**；
+- **每个视频（集）**要有完整时间与格式；单集 / 多集播放、正常多集显示。
+
+因此本文的 `OHC1` magic、`FLAG_SEGMENT_FASTSTART`、`video_codec/audio_codec` 枚举、
+「段 = GOP 切片」、§6「逐段 `segment/:n` 续播」等结论**全部不再是现行规格**，
+仅保留为旧实现 `download-engine/crates/orig-media/src/och.rs` 的字节级历史证据。
+
+**硬约束更正**（新裁定 §3）：桌面 Chromium / WebView2 下，
+TS（`.ts`）、HLS（`.m3u8`）、DASH、fMP4 单独作 `src`、以及 MSE 播放栈
+**都不属于「浏览器默认支持」**；原生可播的是 MP4 / WebM 完整文件 + `<video src>` + Range。
+本文 §1「不是 TS、不是 HLS」这句**描述性结论**恰好与硬约束一致，但它当时是
+「禁 MSE/HLS 重栈」的实现选择，不是格式能力取证，**不得反引为本次裁定的依据**。
+
+**代码状态**：本文所描述的实现仍在仓内，本轮**未改任何产品代码**；
+新裁定 `§12` 三项（Q1 严格字面 vs MSE / Q2 非原生可解集 / Q3 索引式 vs 拼接式）
+未拍板前，T01–T08 一律不动。

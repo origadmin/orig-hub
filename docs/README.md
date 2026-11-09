@@ -18,10 +18,12 @@
 > 「整理之后更乱了」后补上的检索维度，判据见 `design-doc-standard.md §0`。
 > 下方 §三 的导读表是**历史快照**，不是检索入口；查功能请走 `INDEX.md §0`。
 >
-> **★ 格式 / 协议类规格**（例：`.ohc` 容器的字节布局、字段、判据）由 `docs/standards/` 的
-> 横向标准承载，功能设计书只链过去、不复制字节表。当前已立：
-> [`standards/ohc-format.md`](standards/ohc-format.md)（`.ohc` 格式唯一真源）+
-> [`design/specs/feature-ohc.md`](design/specs/feature-ohc.md)（端到端检索主线）。
+> **★ 格式 / 协议类规格**由 `docs/standards/` 横向标准承载，功能设计书只链过去、不复制字节表。
+> **注意**：`.ohc` 已于 2026-11-09 被用户作**推翻性载体重裁**（取消 ffmpeg 转码流程与后端转码状态，
+> 改为 前端请求 → 后端解析 → 文件定位 → 浏览器默认支持格式直投）——
+> [`standards/ohc-format.md`](standards/ohc-format.md) 与
+> [`design/specs/feature-ohc.md`](design/specs/feature-ohc.md) 均标 `superseded`，**只作历史证据**。
+> 现行是 [`design/decisions/ohc-carrier-redesign-2026-11-09.md`](design/decisions/ohc-carrier-redesign-2026-11-09.md)（已裁定、未实现；§12 三项待用户拍板）。
 > 查「`.ohc` 设计在哪」从 `INDEX.md §0` 的功能导航表起。
 >
 > **已接入 `AGENTS.md §0`**（2026-11-09 用户授权全量整理）：新会话会自动触达本入口。
@@ -322,6 +324,7 @@
 | `docs/design/decisions/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
+| `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；待 §8 任务表 T01–T08 落地） |
 | `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
 | `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |
@@ -342,7 +345,7 @@
 | `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
-| `docs/design/specs/feature-ohc.md` | delivery | engine+shell | implemented | 2026-11-09 | 是 | download-engine/crates/orig-media/src/och.rs; download-engine/crates/orig-media/src/transcode.rs; download-engine/crates/orig-media/src/routes.rs |
+| `docs/design/specs/feature-ohc.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | download-engine/crates/orig-media/src/och.rs; download-engine/crates/orig-media/src/transcode.rs; download-engine/crates/orig-media/src/routes.rs |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 
 <!-- INDEX:END -->

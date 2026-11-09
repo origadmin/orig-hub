@@ -1,15 +1,15 @@
 ---
-status: implemented
+status: superseded
 topic: delivery
 module: engine+shell
 date: 2026-11-09
 decided-by: 用户（2026-11-08 07:58 裁定「不压缩 / 切片零转码 / 禁 MSE-HLS」；2026-11-09 质询「.ohc 格式设计在哪，顺便把设计标准梳理下」）
 decided-at: 2026-11-08
 landed-in: download-engine/crates/orig-media/src/och.rs; download-engine/crates/orig-media/src/transcode.rs; download-engine/crates/orig-media/src/routes.rs
-superseded-by: —
+superseded-by: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md
 scope: 合集专有格式 `.ohc` 端到端链路（剧集详情入口 → 参数对话框 → 打包作业 → 格式转换页 → 逐段播放器 → 接口 / 频率 / 字段）
-enforced-by: 本文件是 `.ohc` 域检索主线；改容器格式先改 docs/standards/ohc-format.md，改入口/端点/播放器先改本文件
-ref: docs/standards/design-doc-standard.md（14 章模板）；docs/standards/ohc-format.md（格式唯一真源）；docs/design/INDEX.md §0（功能导航）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）
+enforced-by: 已 superseded，不再是现行真源；本文件只作旧载体（ffmpeg 切片拼包）的历史证据。现行裁定见 superseded-by
+ref: docs/standards/design-doc-standard.md（14 章模板）；docs/standards/ohc-format.md（同样已 superseded 的旧格式规格）；docs/design/INDEX.md §0（功能导航）；docs/bugs/BUG-851.md（原始裁定与实现进度证据）；docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（现行重裁裁定）
 ---
 
 # `.ohc` 合集容器 · 功能设计书
@@ -386,3 +386,37 @@ routes.rs::create_collection_job                       422 边界
 - 2026-11-09 初版：按 `docs/standards/design-doc-standard.md` 14 章模板补 `.ohc` 功能设计书；
   把格式规格提升为 `docs/standards/ohc-format.md`；登记 13 项缺口与 1 项待用户裁定的语义差异。
   **未改任何代码、未改 `BUG-851.md` 正文、未改 git-bug 状态。**
+- 2026-11-09 追加：用户裁定「技术载体有问题」，`status` 改 `superseded`。依
+  `design-doc-standard.md §3.2`，**正文一字未改，只追加本节勘误**。未改任何产品代码。
+
+---
+
+## 勘误：本档已被 2026-11-09 载体重裁取代（正文保留，不再现行）
+
+> **现行真源**：[`docs/design/decisions/ohc-carrier-redesign-2026-11-09.md`](../decisions/ohc-carrier-redesign-2026-11-09.md)
+> （`status: decided`，已裁定、未实现）。本档与 `docs/standards/ohc-format.md` 均为
+> **历史证据**，不得再作为「改代码前先读的规格」。
+
+用户原话：「技术载体 有问题. 我们要的是一个前端请求->后端服务能力(单文件,正常多集显示),
+单集,多集播放,每个视频完整的时间,格式. 不再有后端转码状态,ohc通过前端请求,可以直接跳转
+打开到文件的对应位置来传输给前端播放. 所以前端以什么方式播放的标准格式(浏览器默认支持),
+是前端->后端(解析)->文件 这部分要做的. 取消了中间ffmpeg转码的流程.」
+
+**本档中随之失效的结论**（正文保留供追溯，不得照做）：
+
+| 本档章节 | 旧结论 | 新裁定 |
+|---|---|---|
+| §1.1 / §3 / §4 | ffmpeg `-c copy -f segment` 切片 + 打包作业 | **取消中间 ffmpeg 转码流程** |
+| §2–§4 / §8 | 「打包中 / 已完成」作业状态、进度、1.5s 轮询 | **不再有后端转码状态** |
+| §6 / §9 | 「段」为播放单位，逐段换 `src` | **「集」为单位**，单集 / 多集播放，正常多集显示 |
+| §7 字段 | `durationMs` 是**每段**时长 | **每个视频完整的时间 + 格式** |
+| §1.1 | 「不是 TS / 不是 HLS / 禁 MSE」 | 判据改为**浏览器默认支持的标准格式**（该硬约束的取证见新裁定 §3） |
+| §11 后端 | 后端**生产**新 `.ohc` 物理文件 | 后端只**解析 + 定位 + 投递**（前端 → 后端解析 → 文件） |
+| §14 第 1 项 | 「是否改成 TS/HLS 形态」待裁定 | 已裁定为「取消旧载体」；新的 3 项待拍板见新裁定 §12 |
+
+**仍然有效的部分**：§14 中已登记的**代码事实**（字段断点、注释漂移、UI 台账未登记、
+段 MIME 兜底）不因载体重裁而消失，只是归属改由新裁定的 `§14 G1–G8` 承接。
+`docs/bugs/BUG-851.md` 正文一字未改，仍是原始裁定与 T1–T5 实现进度证据。
+
+**代码状态**：截至本勘误，仓内仍是旧载体实现，新裁定 `§8` 的 T01–T08 **全部未开始**；
+`§12` 三项待拍板未裁定前不得选边、不得动产品代码。

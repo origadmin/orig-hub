@@ -141,7 +141,9 @@ front-matter 必须含 `status / topic / module / date / decided-by / decided-at
 
 > 这是用户描述的「入口 → 按钮 → 展示 → 后端 → 前端 → 组件 → 内容 → 接口 → 频率 → 字段」的固化形式。
 > **标杆实现**：`docs/design/specs/feature-download.md`（下载域）、
-> `docs/design/specs/feature-ohc.md`（`.ohc` 合集域，示范「格式真源单独成横向标准、功能设计书只做汇编」）。
+> ~~`docs/design/specs/feature-ohc.md`~~ **已于 2026-11-09 `.ohc` 载体重裁中 `superseded`**
+> （现行裁定 [`decisions/ohc-carrier-redesign-2026-11-09.md`](../design/decisions/ohc-carrier-redesign-2026-11-09.md)）。
+> 「格式真源单独成横向标准、功能设计书只做汇编」这条**分工本身仍有效**，不要跟着旧档一起作废。
 
 ```
 ---
@@ -191,7 +193,7 @@ scope: <功能域边界>
 | 域 | 文件 | 状态 |
 |---|---|---|
 | 下载 / 任务列表 | `feature-download.md` | ✅ 标杆（2026-11-09） |
-| 合集容器 / `.ohc` | `feature-ohc.md` | ✅ 功能设计书（2026-11-09）；格式真源 `standards/ohc-format.md` |
+| 合集容器 / `.ohc` | ❌ 待重写（重裁裁定 §8-T03） | ⚠️ 旧 `feature-ohc.md` + `standards/ohc-format.md` 均 `superseded`；现行 [`decisions/ohc-carrier-redesign-2026-11-09.md`](../design/decisions/ohc-carrier-redesign-2026-11-09.md)（已裁定未实现；§12 三项待拍板） |
 | 全局状态栏（底栏） | `shell-statusbar.md` | ✅ 模块规格（非端到端链路） |
 | 媒体库 / 文件域 | `feature-media-library.md` | ❌ 待补 |
 | 剧集域 | `feature-media-episode.md` | ❌ 待补 |
@@ -232,3 +234,9 @@ scope: <功能域边界>
   只写在缺陷档 `docs/bugs/BUG-851.md`。据此补 `specs/feature-ohc.md`（14 章）与
   `standards/ohc-format.md`（格式唯一真源），并确立「格式/协议类规格单独成横向标准、
   功能设计书只做汇编链接」的分工；§5 功能域清单同步加行。
+- 2026-11-09 再追加：用户对 `.ohc` **技术载体作推翻性重裁**（取消 ffmpeg 转码流程与后端转码状态，
+  改为 前端请求 → 后端解析 → 文件定位 → 浏览器默认支持的标准格式直投）。据此新建
+  `decisions/ohc-carrier-redesign-2026-11-09.md`，并把 `specs/feature-ohc.md` 与
+  `standards/ohc-format.md` 标 `superseded` —— 依本文 §3.2，**正文一字未改、只加勘误节**。
+  §4 标杆、§5 功能域清单、`INDEX.md` / `README.md` / `AGENTS.md` 导航同步标注。
+  **本轮未改任何产品代码；§12 三项待拍板前不得选边、不得实现。**

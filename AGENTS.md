@@ -21,9 +21,11 @@
 > [`specs/feature-<域>.md`](docs/design/specs/feature-download.md) 的 §0 一屏速查表，
 > 按「入口 → 按钮 → 展示 → 组件 → 后端 → 接口 → 频率 → 字段」逐章下钻；
 > 四桶（`architecture / decisions / prd / specs`）只是**归档维度**（文件放哪），**不是检索入口**。
-> **格式 / 协议类规格**（例：`.ohc` 容器的字节布局与字段）单独放 `docs/standards/` 横向标准，
-> 功能设计书只链过去、不复制字节表；例：[`specs/feature-ohc.md`](docs/design/specs/feature-ohc.md)
-> → [`standards/ohc-format.md`](docs/standards/ohc-format.md)（`.ohc` 唯一真源）。
+> **格式 / 协议类规格**单独放 `docs/standards/` 横向标准，功能设计书只链过去、不复制字节表。
+> **`.ohc` 现行裁定**（2026-11-09 载体重裁，已裁定、**未实现**）：
+> [`docs/design/decisions/ohc-carrier-redesign-2026-11-09.md`](docs/design/decisions/ohc-carrier-redesign-2026-11-09.md)。旧 `docs/standards/ohc-format.md` 与
+> `docs/design/specs/feature-ohc.md` 已 `superseded`，只作历史证据、**不得照着写代码**。
+> 该档 §12 三项待用户拍板、§8 T01–T08 未开始，裁定前**不动产品代码**。
 > **「文档该写哪些」**（14 章矩阵 + 四类文档写作标准 + 功能设计书模板）见
 > [`docs/standards/design-doc-standard.md`](docs/standards/design-doc-standard.md)。
 > **新增 / 改动任何功能或模块前，先查对应功能设计书与 `specs/` 规格；缺则依
