@@ -1,0 +1,563 @@
+/**
+ * `TemplateRenderer` —— 声明式模板 → 既有组件的**唯一映射**（BUG-848 §3.3）。
+ *
+ * 裁定真源：`docs/design/architecture/plugin-standalone-and-db-separation-2026-10-30.md` §3.3
+ * ——「`TemplateRenderer` 只是**类型 → 现有组件**的映射，不新建视觉体系」。
+ *
+ * 因此本文件**不定义任何新视觉**：只把 `layout` 分派到四个内置布局
+ * （`table` / `detail` / `form` / `dashboard`），把 `type` 映射到 `components/ui`
+ * 里已有的原子件（`Badge` / `Progress` / `Button` / `SectionCard`），
+ * 页面留白与四件套 testid 一律交给 `PageTemplate`。
+ *
+ * 安全边界（数据层，不是靠「插件守规矩」）：
+ *   1. 模板里没有任何可执行通道 —— 没有 `js`/`script`/`eval` 的读取，只按 JSON 渲染；
+ *   2. 所有请求路径必须落在 `/api/plugin/<id>/`（`pluginRequest` 直接 reject 越界路径）；
+ *   3. 未知 `type` / 未知 `layout` 一律**报错而不是猜**（猜出来的渲染 = 静默错误）。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type {
+  PluginTemplate,
+  PluginTemplateAction,
+  PluginTemplateColumn,
+  PluginTemplateField,
+  PluginTemplateGroup,
+  PluginTemplateTile,
+} from '../api/daemon'
+import { pluginRequest } from '../api/daemon'
+import { Badge } from '../components/ui/badge'
+import { Button } from '../components/ui/button'
+import { Progress } from '../components/ui/progress'
+import { SectionCard } from '../components/ui/section-card'
+import { PageError } from './PageTemplate'
+
+/** 组件白名单（与服务端 `plugins::UI_COMPONENT_TYPES` 同一份口径）。 */
+const COMPONENT_TYPES = [
+  'title',
+  'text',
+  'badge',
+  'progress',
+  'callout',
+  'table',
+  'form',
+  'markdown',
+  'code',
+  'list',
+  'link',
+  'button',
+  'bytes',
+  'number',
+  'date',
+] as const
+
+type ComponentType = (typeof COMPONENT_TYPES)[number]
+
+function isComponentType(t: string | undefined): t is ComponentType {
+  return !!t && (COMPONENT_TYPES as readonly string[]).includes(t)
+}
+
+const BADGE_VARIANT: Record<string, 'default' | 'secondary' | 'success' | 'warning' | 'danger'> = {
+  running: 'default',
+  active: 'default',
+  queued: 'secondary',
+  idle: 'secondary',
+  done: 'success',
+  complete: 'success',
+  completed: 'success',
+  warning: 'warning',
+  paused: 'warning',
+  error: 'danger',
+  failed: 'danger',
+  cancelled: 'secondary',
+}
+
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  let v = n
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i += 1
+  }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`
+}
+
+function formatDate(v: unknown): string {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n) || n <= 0) return '—'
+  // 秒 / 毫秒都接受：模板作者不该被时间单位绊倒（>1e12 视为毫秒）。
+  const ms = n > 1e12 ? n : n * 1000
+  return new Date(ms).toLocaleString()
+}
+
+function renderValue(type: string | undefined, value: unknown): React.ReactNode {
+  if (value === null || value === undefined || value === '') {
+    return <span className="text-fg-soft">—</span>
+  }
+  switch (type) {
+    case 'badge':
+      return <Badge variant={BADGE_VARIANT[String(value)] ?? 'secondary'}>{String(value)}</Badge>
+    case 'progress': {
+      const p = Number(value)
+      return (
+        <div className="flex min-w-[6rem] items-center gap-2">
+          <Progress value={Number.isFinite(p) ? Math.max(0, Math.min(100, p)) : 0} />
+          <span className="shrink-0 text-xs text-fg-soft">
+            {Number.isFinite(p) ? `${Math.round(p)}%` : '—'}
+          </span>
+        </div>
+      )
+    }
+    case 'bytes':
+      return <span className="tabular-nums">{formatBytes(Number(value))}</span>
+    case 'number':
+      return <span className="tabular-nums">{String(value)}</span>
+    case 'date':
+      return <span className="tabular-nums">{formatDate(value)}</span>
+    case 'code':
+      return <code className="rounded bg-surface-2 px-1 py-0.5 text-xs">{String(value)}</code>
+    case 'link':
+      return (
+        <a className="text-accent underline" href={String(value)} rel="noreferrer" target="_blank">
+          {String(value)}
+        </a>
+      )
+    case 'markdown':
+      // 白名单里明确写了「超出白名单走 markdown/code 兜底」，但**不做 HTML 注入**：
+      // 渲染成等宽文本，宁可少渲染也不给 XSS 开口子。
+      return <pre className="whitespace-pre-wrap break-words text-xs">{String(value)}</pre>
+    default:
+      return <span className="break-words">{String(value)}</span>
+  }
+}
+
+interface RendererProps {
+  /** 插件 id：既是路径命名空间，也是 action 归属。 */
+  pluginId: string
+  template: PluginTemplate
+  /** 页面标签（侧栏名），用于表单提交后的提示等。 */
+  pageTitle?: string
+}
+
+/**
+ * 四布局渲染器。数据源拉取、动作提交、错误呈现都在这一层统一，
+ * 布局之间只差「怎么摆」——这正是「插件只出声明」的落点。
+ */
+export function TemplateRenderer({ pluginId, template, pageTitle }: RendererProps) {
+  const [data, setData] = useState<unknown>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
+  const dataPath = template.dataSource?.path
+
+  const load = useCallback(async () => {
+    if (!dataPath) {
+      setData(null)
+      return
+    }
+    setLoading(true)
+    setError(null)
+    try {
+      const body = await pluginRequest<unknown>(pluginId, dataPath)
+      setData(body)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setData(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [pluginId, dataPath])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const runAction = useCallback(
+    async (a: PluginTemplateAction) => {
+      setBusyAction(a.id)
+      setError(null)
+      try {
+        await pluginRequest(pluginId, a.path, {
+          method: a.method ?? 'POST',
+          body: a.body ? JSON.stringify(a.body) : undefined,
+          headers: a.body ? { 'content-type': 'application/json' } : undefined,
+        })
+        await load()
+      } catch (e) {
+        setError(`${a.label ?? a.id}: ${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setBusyAction(null)
+      }
+    },
+    [pluginId, load],
+  )
+
+  const rows = useMemo(() => {
+    if (Array.isArray(data)) return data as Record<string, unknown>[]
+    const items = (data as { items?: unknown } | null)?.items
+    return Array.isArray(items) ? (items as Record<string, unknown>[]) : []
+  }, [data])
+
+  if (!isLayout(template.layout)) {
+    return (
+      <PageError
+        testId="plugin-render-error"
+        message={`unsupported layout \`${String(template.layout)}\` (allowed: table / detail / form / dashboard)`}
+      />
+    )
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid={`plugin-page-${template.layout}`}>
+      {template.title ? (
+        <h2 className="text-sm font-semibold text-fg-strong" data-testid="plugin-page-title">
+          {template.title}
+        </h2>
+      ) : null}
+      {error ? (
+        <PageError testId="plugin-error" message={error} retryLabel="重试" onRetry={() => void load()} />
+      ) : null}
+      {loading && !data ? (
+        <div className="text-xs text-fg-soft" data-testid="plugin-loading">
+          加载中…
+        </div>
+      ) : null}
+      {template.layout === 'table' ? (
+        <TableLayout
+          rows={rows}
+          columns={template.columns ?? []}
+          actions={template.actions ?? []}
+          busyAction={busyAction}
+          onAction={runAction}
+        />
+      ) : null}
+      {template.layout === 'detail' ? (
+        <DetailLayout data={data} groups={template.groups ?? []} />
+      ) : null}
+      {template.layout === 'form' ? (
+        <FormLayout
+          pluginId={pluginId}
+          fields={template.fields ?? []}
+          data={data}
+          actions={template.actions ?? []}
+          submitPath={dataPath}
+          pageTitle={pageTitle}
+          onDone={load}
+        />
+      ) : null}
+      {template.layout === 'dashboard' ? (
+        <DashboardLayout data={data} tiles={template.tiles ?? []} actions={template.actions ?? []} busyAction={busyAction} onAction={runAction} />
+      ) : null}
+    </div>
+  )
+}
+
+function isLayout(v: string): v is PluginTemplate['layout'] {
+  return v === 'table' || v === 'detail' || v === 'form' || v === 'dashboard'
+}
+
+function TableLayout({
+  rows,
+  columns,
+  actions,
+  busyAction,
+  onAction,
+}: {
+  rows: Record<string, unknown>[]
+  columns: PluginTemplateColumn[]
+  actions: PluginTemplateAction[]
+  busyAction: string | null
+  onAction: (a: PluginTemplateAction) => void
+}) {
+  if (columns.length === 0) {
+    return <PageError testId="plugin-render-error" message="table layout requires `columns`" />
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border-subtle" data-testid="plugin-table">
+      <table className="w-full border-collapse text-xs">
+        <thead className="sticky top-0 bg-surface-2 text-fg-mid">
+          <tr>
+            {columns.map((c) => (
+              <th key={c.key} className="border-b border-border-subtle px-2 py-1.5 text-left font-medium">
+                {c.label ?? c.key}
+              </th>
+            ))}
+            {actions.length > 0 ? <th className="border-b border-border-subtle px-2 py-1.5" /> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td className="px-2 py-3 text-fg-soft" colSpan={columns.length + (actions.length ? 1 : 0)}>
+                暂无数据
+              </td>
+            </tr>
+          ) : (
+            rows.map((row, i) => (
+              <tr key={String(row.id ?? i)} className="border-b border-border-subtle/60" data-testid="plugin-row">
+                {columns.map((c) => {
+                  if (!isComponentType(c.type ?? 'text')) {
+                    return (
+                      <td key={c.key} className="px-2 py-1.5 text-danger">
+                        unsupported type `{String(c.type)}`
+                      </td>
+                    )
+                  }
+                  return (
+                    <td key={c.key} className="px-2 py-1.5" data-testid={`plugin-cell-${c.key}`}>
+                      {renderValue(c.type ?? 'text', row[c.key])}
+                    </td>
+                  )
+                })}
+                {actions.length > 0 ? (
+                  <td className="px-2 py-1.5 text-right">
+                    <div className="flex justify-end gap-1">
+                      {actions.map((a) => (
+                        <Button
+                          key={a.id}
+                          data-testid={`plugin-action-${a.id}`}
+                          disabled={busyAction === a.id}
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => onAction(resolveRowAction(a, row))}
+                        >
+                          {a.label ?? a.id}
+                        </Button>
+                      ))}
+                    </div>
+                  </td>
+                ) : null}
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/**
+ * 行级动作的占位符展开（§3.3 示例里的 `"native_id": "$row.id"`）。
+ *
+ * 只支持 `$row.<key>` 这一种形态 —— 它不是模板语言，是**取值引用**：
+ * 引入条件/表达式就等于把插件代码运行时装回来（本设计明确不做）。
+ */
+function resolveRowAction(a: PluginTemplateAction, row: Record<string, unknown>): PluginTemplateAction {
+  if (!a.body) return a
+  const body: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(a.body)) {
+    body[k] = typeof v === 'string' && v.startsWith('$row.') ? row[v.slice('$row.'.length)] : v
+  }
+  return { ...a, body }
+}
+
+function DetailLayout({
+  data,
+  groups,
+}: {
+  data: unknown
+  groups: PluginTemplateGroup[]
+}) {
+  const src = (data ?? {}) as Record<string, unknown>
+  const effective: PluginTemplateGroup[] =
+    groups.length > 0
+      ? groups
+      : [
+          {
+            title: undefined,
+            items: Object.keys(src).map((k) => ({ key: k, label: k, type: 'text' })),
+          },
+        ]
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto" data-testid="plugin-detail">
+      {effective.map((g, i) => (
+        <SectionCard key={g.title ?? i} title={g.title ?? ''}>
+          <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-3 gap-y-1.5 text-xs">
+            {(g.items ?? []).map((it) => (
+              <div key={it.key} className="contents" data-testid={`plugin-field-${it.key}`}>
+                <dt className="text-fg-soft">{it.label ?? it.key}</dt>
+                <dd className="min-w-0">{renderValue(it.type ?? 'text', src[it.key])}</dd>
+              </div>
+            ))}
+          </dl>
+        </SectionCard>
+      ))}
+    </div>
+  )
+}
+
+function FormLayout({
+  pluginId,
+  fields,
+  data,
+  actions,
+  submitPath,
+  pageTitle,
+  onDone,
+}: {
+  pluginId: string
+  fields: PluginTemplateField[]
+  data: unknown
+  actions: PluginTemplateAction[]
+  submitPath?: string
+  pageTitle?: string
+  onDone: () => Promise<void>
+}) {
+  const [values, setValues] = useState<Record<string, unknown>>({})
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (data && typeof data === 'object') setValues({ ...(data as Record<string, unknown>) })
+  }, [data])
+
+  const submit = async () => {
+    const target = actions[0]?.path ?? submitPath
+    if (!target) {
+      setError('form layout needs `actions[0].path` or `dataSource.path`')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await pluginRequest(pluginId, target, {
+        method: actions[0]?.method ?? 'POST',
+        body: JSON.stringify(values),
+        headers: { 'content-type': 'application/json' },
+      })
+      await onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (fields.length === 0) {
+    return <PageError testId="plugin-render-error" message="form layout requires `fields`" />
+  }
+  return (
+    <form
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto"
+      data-testid="plugin-form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+    >
+      {error ? <PageError testId="plugin-error" message={error} /> : null}
+      <SectionCard title={pageTitle ?? ''}>
+        <div className="flex flex-col gap-2">
+          {fields.map((f) => {
+            if (!isComponentType(f.type ?? 'text')) {
+              return (
+                <div key={f.key} className="text-xs text-danger">
+                  字段 `{f.key}` 的类型 `{String(f.type)}` 不在白名单
+                </div>
+              )
+            }
+            const v = values[f.key]
+            const common =
+              'w-full rounded-md border border-border-subtle bg-surface px-2 py-1.5 text-xs text-fg-strong outline-none focus:border-accent'
+            return (
+              <label key={f.key} className="flex flex-col gap-1" data-testid={`plugin-field-${f.key}`}>
+                <span className="text-xs text-fg-soft">{f.label ?? f.key}</span>
+                {f.type === 'badge' || f.type === 'progress' || f.type === 'bytes' ? (
+                  <span className="text-xs">{renderValue(f.type, v)}</span>
+                ) : f.options && f.options.length > 0 ? (
+                  <select
+                    className={common}
+                    value={String(v ?? '')}
+                    onChange={(e) => setValues((s) => ({ ...s, [f.key]: e.target.value }))}
+                  >
+                    {f.options.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : typeof v === 'boolean' ? (
+                  <input
+                    checked={Boolean(v)}
+                    className="h-4 w-4"
+                    type="checkbox"
+                    onChange={(e) => setValues((s) => ({ ...s, [f.key]: e.target.checked }))}
+                  />
+                ) : f.type === 'number' ? (
+                  <input
+                    className={common}
+                    type="number"
+                    value={String(v ?? '')}
+                    onChange={(e) => setValues((s) => ({ ...s, [f.key]: Number(e.target.value) }))}
+                  />
+                ) : (
+                  <input
+                    className={common}
+                    type="text"
+                    value={String(v ?? '')}
+                    onChange={(e) => setValues((s) => ({ ...s, [f.key]: e.target.value }))}
+                  />
+                )}
+              </label>
+            )
+          })}
+        </div>
+      </SectionCard>
+      <div className="flex justify-end">
+        <Button data-testid="plugin-submit" disabled={saving} size="sm" type="submit">
+          {saving ? '保存中…' : (actions[0]?.label ?? '保存')}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function DashboardLayout({
+  data,
+  tiles,
+  actions,
+  busyAction,
+  onAction,
+}: {
+  data: unknown
+  tiles: PluginTemplateTile[]
+  actions: PluginTemplateAction[]
+  busyAction: string | null
+  onAction: (a: PluginTemplateAction) => void
+}) {
+  const src = (data ?? {}) as Record<string, unknown>
+  if (tiles.length === 0) {
+    return <PageError testId="plugin-render-error" message="dashboard layout requires `tiles`" />
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto" data-testid="plugin-dashboard">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+        {tiles.map((t) => (
+          <div
+            key={t.key}
+            className="rounded-md border border-border-subtle bg-surface p-2.5"
+            data-testid={`plugin-tile-${t.key}`}
+          >
+            <div className="text-[11px] text-fg-soft">{t.label ?? t.key}</div>
+            <div className="mt-1 text-sm text-fg-strong">{renderValue(t.type ?? 'text', src[t.key])}</div>
+          </div>
+        ))}
+      </div>
+      {actions.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {actions.map((a) => (
+            <Button
+              key={a.id}
+              data-testid={`plugin-action-${a.id}`}
+              disabled={busyAction === a.id}
+              size="sm"
+              variant="secondary"
+              onClick={() => onAction(a)}
+            >
+              {a.label ?? a.id}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}

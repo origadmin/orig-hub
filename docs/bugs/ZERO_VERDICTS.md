@@ -208,7 +208,7 @@
 | BUG-845 | IMPLEMENTED | 验收脚本把orig-tg当媒体宿主并硬编码端口 | tauri-shell/verify/_lib_endpoints.cjs:1 | 端口取启动登记真源；已实施(2026-11-07) |
 | BUG-846 | DESIGN | 静态codec矩阵把HEVC判死与运行时能力相悖 | NONE | 待拍板(不实施，本档只登记) |
 | BUG-847 | DESIGN | 入库后需可播性归一化全库重编码非性能优化 | NONE | 方案 v2-v5+结论供拍板，未实施 |
-| BUG-848 | MISSING | 插件前端共通页面模板拍板两次却零实现 | NONE | 新增 PageTemplate 页面壳组件(grep 全仓无匹配) |
+| BUG-848 | IMPLEMENTED | 插件前端共通页面模板拍板两次却零实现 | tauri-shell/src/shell/TemplateRenderer.tsx:146 | 实修：页面壳 PageTemplate/PageEmpty/PageError 为唯一留白与空/错态来源，下载页与转码页同壳；TemplateRenderer 四布局 + 组件白名单 + /api/plugin/:id/ 路径约束；ViewId 放宽为「内置域 ∪ plugin:<id>」，侧栏项与页面落点由 /api/config.plugins[] 数据驱动，新增插件前端零改动（git 状态前后一致）；引擎新增 GET /api/plugins/:id/ui（404/409/422 fail-closed） [实修] |
 | BUG-849 | DUP | 转码页样式与下载页不同款需按共通模板重设计 | NONE | 与 BUG-848 同题(共通模板消费者)，主档 BUG-848 |
 | BUG-850 | DESIGN | 压缩存储否决关键帧切分零转码为流畅度主轴 | NONE | 待评估构想给确定结论(压缩≤4%)，产出结论 |
 | BUG-851 | DESIGN | 剧集合集专有格式多短视频单文件播放 | NONE | feature；格式/设计规格定稿，产出规格非缺陷 |

@@ -296,6 +296,144 @@ fn sanitize(name: &str) -> PathBuf {
     PathBuf::from(cleaned)
 }
 
+// ---- 声明式前端模板（BUG-848 §3.3）----
+
+/// 模板里允许出现的四个内置布局（§3.3「四个内置布局渲染器」）。
+pub const UI_LAYOUTS: [&str; 4] = ["table", "detail", "form", "dashboard"];
+
+/// 组件白名单（§3.3 末条）：超出白名单的展示需求走 `markdown` / `code` 兜底，
+/// **不接受可执行 JS** —— 这里只校验类型名，宿主按类型映射到既有组件，
+/// 于是「插件塞一段脚本」在数据层就不可能表达出来。
+pub const UI_COMPONENT_TYPES: [&str; 15] = [
+    "title",
+    "text",
+    "badge",
+    "progress",
+    "callout",
+    "table",
+    "form",
+    "markdown",
+    "code",
+    "list",
+    "link",
+    "button",
+    "bytes",
+    "number",
+    "date",
+];
+
+/// 读取并校验一个插件声明的 UI 模板。
+///
+/// `rel` 来自 `plugin.toml` 的 `ui = "ui/main.json"`，按 [`sanitize`] 净化后
+/// 拼到 `<root>/<id>/` 下，因此包内写 `../../etc/passwd` 也只会落到插件自己的目录里。
+pub fn read_ui_template(
+    root: &Path,
+    id: &str,
+    rel: &str,
+) -> Result<serde_json::Value, InstallError> {
+    let path = root.join(id).join(sanitize(rel));
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        InstallError::new(
+            404,
+            format!("ui descriptor not readable ({}): {e}", path.display()),
+        )
+    })?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| InstallError::new(422, format!("ui descriptor is not valid JSON: {e}")))?;
+    validate_ui_template(id, &value)?;
+    Ok(value)
+}
+
+/// 校验模板形状（§3.3 最小集 + 两条安全约束）。
+///
+/// 1. `layout` 必须命中 [`UI_LAYOUTS`]；2. 组件 `type` 必须命中 [`UI_COMPONENT_TYPES`]；
+/// 3. 任何 `path` 字段（`dataSource.path` / `actions[].path` / 任意嵌套）都必须以
+///    `/api/plugin/<id>/` 开头 —— 插件不许把宿主变成任意 URL 的代理。
+pub fn validate_ui_template(id: &str, v: &serde_json::Value) -> Result<(), InstallError> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| InstallError::new(422, "ui template must be a JSON object"))?;
+    let layout = obj
+        .get("layout")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| InstallError::new(422, "ui template requires a string `layout`"))?;
+    if !UI_LAYOUTS.contains(&layout) {
+        return Err(InstallError::new(
+            422,
+            format!(
+                "unsupported layout `{layout}` (allowed: {})",
+                UI_LAYOUTS.join(" / ")
+            ),
+        ));
+    }
+    let prefix = format!("/api/plugin/{id}/");
+    let mut paths: Vec<String> = Vec::new();
+    walk_ui(&prefix, v, &mut paths)?;
+    // `dataSource` 存在时至少要有一条可读路径，否则页面永远是空态却看不出为什么。
+    if obj.contains_key("dataSource") && paths.is_empty() {
+        return Err(InstallError::new(
+            422,
+            "ui template declares dataSource but no `/api/plugin/<id>/` path",
+        ));
+    }
+    Ok(())
+}
+
+/// 递归走模板：`path` 必须在插件命名空间内，`type` 必须命中白名单，
+/// 脚本类键（`js` / `script` / `eval`）一律拒收。
+fn walk_ui(
+    prefix: &str,
+    v: &serde_json::Value,
+    paths: &mut Vec<String>,
+) -> Result<(), InstallError> {
+    match v {
+        serde_json::Value::Object(map) => {
+            for (k, child) in map {
+                if k == "js" || k == "script" || k == "eval" {
+                    return Err(InstallError::new(
+                        422,
+                        format!("`{k}` is not allowed: templates are declarative only"),
+                    ));
+                }
+                if k == "path" {
+                    if let Some(s) = child.as_str() {
+                        if !s.starts_with(prefix) {
+                            return Err(InstallError::new(
+                                422,
+                                format!(
+                                    "path `{s}` is outside `{prefix}` (host never proxies arbitrary URLs)"
+                                ),
+                            ));
+                        }
+                        paths.push(s.to_string());
+                    }
+                }
+                if k == "type" {
+                    if let Some(t) = child.as_str() {
+                        if !UI_COMPONENT_TYPES.contains(&t) {
+                            return Err(InstallError::new(
+                                422,
+                                format!(
+                                    "component type `{t}` is not whitelisted (allowed: {})",
+                                    UI_COMPONENT_TYPES.join(" / ")
+                                ),
+                            ));
+                        }
+                    }
+                }
+                walk_ui(prefix, child, paths)?;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for it in items {
+                walk_ui(prefix, it, paths)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +558,102 @@ mod tests {
             .filter(|e| e.manifest.id == "demo5")
             .count();
         assert_eq!(cnt, 1, "重装应幂等，不重复注册");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    // ---- 声明式前端模板（BUG-848）----
+
+    /// 合法模板：四布局之一 + 白名单类型 + 路径在插件命名空间内 ⇒ 通过。
+    #[test]
+    fn ui_template_valid_table_passes_bug848() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"id":"main","title":"Tasks","layout":"table",
+                "dataSource":{"path":"/api/plugin/demo/tasks","pagination":true},
+                "columns":[{"key":"name","label":"名称","type":"text"},
+                           {"key":"status","label":"状态","type":"badge"}],
+                "actions":[{"id":"retry","label":"重试","method":"POST",
+                            "path":"/api/plugin/demo/control"}]}"#,
+        )
+        .unwrap();
+        assert!(validate_ui_template("demo", &v).is_ok());
+    }
+
+    /// 四布局都要能通过 —— 否则「四个内置布局渲染器」只成了一个。
+    #[test]
+    fn ui_template_accepts_all_four_layouts_bug848() {
+        for layout in UI_LAYOUTS {
+            let v = serde_json::json!({"id":"p","title":"t","layout":layout});
+            assert!(
+                validate_ui_template("demo", &v).is_ok(),
+                "layout `{layout}` 应被接受"
+            );
+        }
+    }
+
+    /// 反向证伪①：布局不在四布局内 ⇒ 422。
+    #[test]
+    fn ui_template_rejects_unknown_layout_bug848() {
+        let v = serde_json::json!({"id":"p","layout":"iframe"});
+        let e = validate_ui_template("demo", &v).unwrap_err();
+        assert_eq!(e.code, 422);
+        assert!(e.message.contains("unsupported layout"), "{}", e.message);
+    }
+
+    /// 反向证伪②：`path` 越出 `/api/plugin/<id>/` ⇒ 422（宿主不当任意 URL 代理）。
+    #[test]
+    fn ui_template_rejects_foreign_path_bug848() {
+        let v = serde_json::json!({
+            "id":"p","layout":"table",
+            "dataSource":{"path":"https://example.com/steal"}
+        });
+        let e = validate_ui_template("demo", &v).unwrap_err();
+        assert_eq!(e.code, 422);
+        assert!(e.message.contains("/api/plugin/demo/"), "{}", e.message);
+    }
+
+    /// 反向证伪③：组件类型不在白名单 ⇒ 422。
+    #[test]
+    fn ui_template_rejects_non_whitelisted_component_bug848() {
+        let v = serde_json::json!({
+            "id":"p","layout":"table",
+            "columns":[{"key":"x","label":"X","type":"iframe"}]
+        });
+        let e = validate_ui_template("demo", &v).unwrap_err();
+        assert!(e.message.contains("not whitelisted"), "{}", e.message);
+    }
+
+    /// 反向证伪④：模板里塞脚本键 ⇒ 422（声明式，不接受可执行 JS）。
+    #[test]
+    fn ui_template_rejects_inline_script_bug848() {
+        let v = serde_json::json!({
+            "id":"p","layout":"dashboard","dataSource":{"path":"/api/plugin/demo/s"},
+            "script":"fetch('/etc/passwd')"
+        });
+        let e = validate_ui_template("demo", &v).unwrap_err();
+        assert!(e.message.contains("declarative only"), "{}", e.message);
+    }
+
+    /// 读盘：`ui = "../../escape.json"` 被 sanitize 拉回插件目录（不得读包外文件）。
+    #[test]
+    fn read_ui_template_stays_inside_plugin_dir_bug848() {
+        let tmp = std::env::temp_dir().join(format!("ohplug_ui_{}", now_secs()));
+        let root = tmp.join("plugins");
+        fs::create_dir_all(root.join("demo")).unwrap();
+        // 包外放一个合法的「外部」文件：若发生穿越就会被读到。
+        fs::write(
+            tmp.join("escape.json"),
+            br#"{"id":"p","layout":"table","dataSource":{"path":"/api/plugin/demo/x"}}"#,
+        )
+        .unwrap();
+        let e = read_ui_template(&root, "demo", "../../escape.json").unwrap_err();
+        assert_eq!(e.code, 404, "净化后路径必须落在插件目录内：{}", e.message);
+        // 正常路径可读。
+        fs::write(
+            root.join("demo").join("main.json"),
+            br#"{"id":"p","layout":"detail","dataSource":{"path":"/api/plugin/demo/x"}}"#,
+        )
+        .unwrap();
+        assert!(read_ui_template(&root, "demo", "main.json").is_ok());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -37,7 +37,52 @@
  * 「采集插件 要改名,插件. 把转码支持放进去」—— 组名从「采集插件」改为「插件」，
  * 转码作为新插件放进同一组。分组名从此描述**类别**（插件），不再描述某个插件的能力。
  */
-export type ViewId = 'files' | 'download' | 'series' | 'tg' | 'transcode' | 'share' | 'settings'
+export type BuiltinViewId =
+  | 'files'
+  | 'download'
+  | 'series'
+  | 'tg'
+  | 'transcode'
+  | 'share'
+  | 'settings'
+
+/**
+ * 插件域的一级视图 id：`plugin:<注册表 id>`（BUG-848 §3.4）。
+ *
+ * **为什么不是裸 `string`**：§3.4 的要求是「`ViewId` 放宽，插件域用 `plugin:<id>`」——
+ * 裸 `string` 能达意但让「打错的视图名」重新变成可表达的错误状态（`'settigns'` 会一路
+ * 编译通过、运行期落进兜底页）。模板字面量类型既允许任意**运行期**插件 id（编译期未知），
+ * 又不接受 `plugin:` 之外的杂串 —— 放宽的是「有哪些插件」，不是「能不能乱写」。
+ */
+export type PluginViewId = `plugin:${string}`
+
+export type ViewId = BuiltinViewId | PluginViewId
+
+/** 内置一级域（顺序即侧栏自上而下），插件项按注册表顺序追加在「插件」组内。 */
+export const BUILTIN_VIEWS: readonly BuiltinViewId[] = [
+  'files',
+  'download',
+  'series',
+  'tg',
+  'transcode',
+  'share',
+  'settings',
+]
+
+/** 构造插件域视图 id（`plugin:<id>` 的唯一构造点）。 */
+export function pluginViewOf(id: string): PluginViewId {
+  return `plugin:${id}`
+}
+
+/** 判别：这个导航值是不是插件域（`plugin:<id>`）。 */
+export function isPluginView(v: string): v is PluginViewId {
+  return v.startsWith('plugin:') && v.length > 'plugin:'.length
+}
+
+/** 从 `plugin:<id>` 取插件 id（非插件域返回 null）。 */
+export function pluginIdOf(v: string): string | null {
+  return isPluginView(v) ? v.slice('plugin:'.length) : null
+}
 
 /**
  * 下载树三档 + 父行「全部任务」。`running` 含 downloading | queued | idle（BUG-082 口径）。

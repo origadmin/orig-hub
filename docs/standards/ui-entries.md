@@ -159,3 +159,13 @@
 | `viewer-status-file` | 当前播放源形态 + 字节文件绝对路径 | 播放页 · 状态底栏 · 展示 | 纯展示、无动作；代理路径后端未下发时只陈述「转码代理流」，**不得编造本地路径** |
 | `viewer-status-progress` | 当前条目的缓存任务进度 | 播放页 · 状态底栏 · 展示 | 读 `MediaViewer` 同一份 `cacheTasks` 快照（不另开轮询）；任务缺失 ≠ 未缓存，字节在盘直出「已缓存」 |
 | `viewer-status-cache` | 已落盘的缓存文件名与字节态 | 播放页 · 状态底栏 · 展示 | 纯展示；`hasBytes` 决定「字节在盘 / 未落盘」，不得用 `Boolean(filePath)` 推断 |
+| `nav-plugin-<id>` | 插件域一级入口（id = 注册表 `plugins[]` 的 id） | 侧栏 · 插件分组（BUG-848 §3.4） | 由 `/api/config.plugins[]` 中 `enabled && ui` 的条目**数据驱动**：标签取注册表 `label`，视图 id = `plugin:<id>`。禁止为具体插件写分支（新增插件前端 `git diff = 0` 是硬指标） |
+| `plugin-page-title` | 插件页标题（模板 `title`） | 插件域页面 · 顶部 | 与内置域 `page-title` **互斥**：插件域由本 testid 承担标题，`ContextBar` 不再渲染 `page-title`（同屏只允许 1 个标题，BUG-848 判据③） |
+| `plugin-dashboard` | dashboard 布局根（tiles + 页级动作） | 插件域页面 · 主内容 | 布局容器由 schema `layout` 决定；tile 内容读 `dataSource`，取不到时在 `plugin-error` 直出原因，不伪造 tile 数 |
+| `plugin-detail` | detail 布局根（键值分组） | 插件域页面 · 主内容 | 分组取 schema `groups`；未给 `groups` 时按数据字段平铺（不是「空页面」） |
+| `plugin-form` | form 布局根（设置/提交表单） | 插件域页面 · 主内容 | 字段取 schema `fields`；提交目标 = `actions[0].path` 或 `dataSource.path`，缺失即报错而不是静默无动作 |
+| `plugin-table` | table 布局根（表头 + 行） | 插件域页面 · 主内容 | 表头**只**由 schema `columns` 生成；数据取不到时表头仍在、行数为 0（取不到 ≠ 没有） |
+| `plugin-row` | table 布局中的一行 | 插件域页面 · 表格 · 行 | 行内动作 `plugin-action-<id>` 按 `actions[].body.$row.<key>` 取值引用，宿主不执行表达式 |
+| `plugin-submit` | form 布局的提交按钮 | 插件域页面 · 表单 · 主操作 | 动作语义 → `Button`（TONE_VARIANT.primary），不得用裸 `<button>` |
+| `plugin-loading` | 数据拉取中的占位 | 插件域页面 · 主内容 | 只在「尚无数据且正在拉」时出现；已有数据时静默刷新（不闪白） |
+| `page-template-header` | 页面壳四件套容器（title/secondary/filter/primary） | 全站页面壳 · 顶部 | BUG-848：内置域由 `ContextBar` 提供、插件域由 `PageTemplate` 提供，同屏 `page-title` 只允许 1 个 |

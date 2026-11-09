@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { ArrowLeft, Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
-import { fileCategoryOf, seriesIdOf } from '../nav'
+import { fileCategoryOf, isPluginView, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
 import { ContextBarActions } from './ContextBarActions'
 import { ContextBarFilesActions } from './ContextBarFilesActions'
@@ -198,13 +198,20 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
         </Button>
       ) : null}
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span
-          className="shrink-0 truncate text-sm font-semibold text-fg-strong"
-          title={t(TITLE_KEY[view])}
-          data-testid="page-title"
-        >
-          {t(TITLE_KEY[view])}
-        </span>
+        {/*
+          插件域（`plugin:<id>`）不在这里出标题（BUG-848 §3.4）：页面标题由
+          `PluginPage`/`PageTemplate` 用模板里的 `title` 渲染。同屏两个 `page-title`
+          是判据③明令禁止的（标题归属只能有一个真源）—— 内置域归本组件，插件域归插件页。
+        */}
+        {isPluginView(view) ? null : (
+          <span
+            className="shrink-0 truncate text-sm font-semibold text-fg-strong"
+            title={t(TITLE_KEY[view])}
+            data-testid="page-title"
+          >
+            {t(TITLE_KEY[view])}
+          </span>
+        )}
         {parts.map((part, i) => {
           const last = i === parts.length - 1
           return (

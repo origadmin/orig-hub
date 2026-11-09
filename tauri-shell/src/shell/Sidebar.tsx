@@ -6,6 +6,7 @@ import {
   DL_FILTERS,
   FILE_CATEGORIES,
   isNavChildActive,
+  pluginViewOf,
   type DlFilter,
   type FileCategory,
   type FileMode,
@@ -56,6 +57,11 @@ interface Props {
      */
     byCategory?: Record<string, number>
   }
+  /**
+   * 注册表驱动的插件页（BUG-848 §3.4）：`id` 来自 `/api/config.plugins[]`，
+   * 每项渲染成 `plugin:<id>` 一个一级项。**没有硬编码插件名** —— 新增插件前端零改动。
+   */
+  pluginNav?: { id: string; label: string }[]
 }
 
 const FolderIcon = (
@@ -141,7 +147,7 @@ const DL_KEY: Record<Exclude<DlFilter, 'all'>, string> = {
  * 与「视频」分属两个域 —— 两个入口不但分开，而且不再有父子关系。
  */
 
-export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props) {
+export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNav = [] }: Props) {
   const { t } = useTranslation()
   const [filesOpen, setFilesOpen] = useState(true)
   const [dlOpen, setDlOpen] = useState(true)
@@ -438,6 +444,30 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
             <span className="min-w-0 flex-1 truncate text-left">{t('nav.transcode')}</span>
           )}
         </button>
+
+        {/*
+         * 注册表驱动的插件页（BUG-848 §3.4）：`enabled && ui` 的插件各得一个一级项，
+         * 视图 id = `plugin:<id>`，页面由宿主 `PluginPage` 按声明式模板渲染。
+         *
+         * **这里不许出现插件名**：新增插件的验收指标是「前端 `git diff --stat` = 0」，
+         * 一旦为某个插件补一条分支，那条指标就永久失效（BUG-604 同型任务丢失的起点）。
+         * 图标与标签都来自数据（图标为通用「插件」态，避免为每个插件造一个 svg）。
+         */}
+        {pluginNav.map((p) => {
+          const viewId = pluginViewOf(p.id)
+          return (
+            <button
+              key={p.id}
+              onClick={() => onNavigate(viewId)}
+              title={p.label}
+              data-testid={`nav-plugin-${p.id}`}
+              className={cn(rowCls(view === viewId), 'gap-2.5', collapsed && 'justify-center px-0')}
+            >
+              <span className="shrink-0">{TranscodeIcon}</span>
+              {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{p.label}</span>}
+            </button>
+          )
+        })}
 
         <GroupLabel>{t('nav.group.external')}</GroupLabel>
         <button

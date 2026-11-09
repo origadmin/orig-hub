@@ -12,6 +12,8 @@ import { FilesPanel } from '../domains/files/FilesPanel'
 import { SeriesPanel } from '../domains/series/SeriesPanel'
 import { MediaViewer } from '../components/MediaViewer'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
+import { PluginPage } from './PluginPage'
+import { usePluginNavItems } from './pluginNav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
 import { TitleBar } from './TitleBar'
 import { ContextBar } from './ContextBar'
@@ -31,7 +33,9 @@ import { copyToClipboard } from '../lib/env'
 import {
   DEFAULT_NAV,
   navigate,
+  isPluginView,
   isSeriesMode,
+  pluginIdOf,
   type NavState,
   type PanelMode,
   type SidebarCounts,
@@ -220,6 +224,11 @@ export function MainLayout() {
   )
   /** BUG-746/748：插件状态唯一模型（底栏浮层 + 关于页同源）。 */
   const plugins = usePluginStatuses()
+  /**
+   * 注册表驱动的插件页（BUG-848 §3.4）：侧栏项与渲染落点都由 `pluginNav` 数据决定，
+   * 本组件**不为任何具体插件写分支** —— 这是「新增插件前端 git diff = 0」的前提。
+   */
+  const pluginNav = usePluginNavItems()
   /**
    * BUG-505：**页面级唯一的手动刷新入口**。
    *
@@ -423,6 +432,7 @@ function fmtClock(ts: number): string {
           onNavigate={handleNavigate}
           collapsed={collapsed}
           onToggle={() => setCollapsed((c) => !c)}
+          pluginNav={pluginNav}
           counts={{
             files: filesCounts.files,
             // 下载域各桶 = 引擎任务 + 入库对象（M3/BUG-300，口径见上方 overview 注释）
@@ -550,6 +560,16 @@ function fmtClock(ts: number): string {
                   onModeChange={handleModeChange}
                   onCounts={setFilesCounts}
                   onOpenTg={handleOpenTg}
+                />
+              </ErrorBoundary>
+            ) : isPluginView(view) ? (
+              /* 插件域兜底（BUG-848 §3.4）：`plugin:<id>` 一律由 PluginPage 按
+                 声明式模板渲染。这里**故意不是** `view === '某个插件'` 的分支 ——
+                 新增插件不需要动这个文件。 */
+              <ErrorBoundary>
+                <PluginPage
+                  pluginId={pluginIdOf(view) ?? ''}
+                  title={pluginNav.find((p) => p.id === pluginIdOf(view))?.label}
                 />
               </ErrorBoundary>
             ) : (

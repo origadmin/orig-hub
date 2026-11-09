@@ -882,4 +882,10 @@
 | shell/Sidebar.tsx | `nav-files` | 239, 249 |
 | shell/Sidebar.tsx | `nav-download` | 320, 330 |
 
-合计 **21** 处。
+| shell/PageTemplate.tsx | `page-template` / `page-title` / `page-secondary-info` / `page-filter` / `page-primary-action` / `page-template-header` / `page-empty` / `page-error` | 72-172（BUG-848 页面壳唯一真源） |
+| shell/PluginPage.tsx | `plugin-page` / `plugin-page-error` / `plugin-page-loading` | 44-73（BUG-848 插件域落点） |
+| shell/TemplateRenderer.tsx | `plugin-page-<layout>` / `plugin-page-title` / `plugin-table` / `plugin-row` / `plugin-cell-<key>` / `plugin-action-<id>` / `plugin-detail` / `plugin-field-<key>` / `plugin-form` / `plugin-submit` / `plugin-dashboard` / `plugin-tile-<key>` / `plugin-error` / `plugin-loading` | 146-560（BUG-848 四布局渲染） |
+| shell/pluginNav.ts | （无 testid；数据源 `/api/config.plugins[]`） | — |
+| shell/Sidebar.tsx | `nav-plugin-<id>` | 441-470（BUG-848 注册表驱动一级项） |
+
+合计 **21 + 15** 处（BUG-848 新增 15 个插件页/壳 testid，均为新增，无删改既有 testid）。

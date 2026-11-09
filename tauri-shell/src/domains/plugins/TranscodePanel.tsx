@@ -7,6 +7,8 @@ import { Button, TONE_VARIANT } from '../../components/ui/button'
 import { NativeSelect } from '../../components/ui/select'
 import { Slider } from '../../components/ui/slider'
 import { Progress } from '../../components/ui/progress'
+import { Badge } from '../../components/ui/badge'
+import { PageTemplate } from '../../shell/PageTemplate'
 import { Input } from '../../components/ui/input'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize } from '../../lib/tgmedia'
@@ -297,7 +299,15 @@ export function TranscodePanel(props: {
   const hasHwEncoder = (ffmpeg?.probe.hw_encoders ?? []).some((e) => e.includes('nvenc'))
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-4" data-testid="transcode-panel">
+    <>
+      {/*
+        BUG-848：页面壳归 `PageTemplate`（唯一留白来源 = PAGE_GUTTER）。
+        此前这里是自写的 `h-full overflow-y-auto px-4 py-4` —— 与下载页
+        `MainLayout` 统一给的 `p-4` 是两份实现，间距只能靠眼看对齐。
+        内滚动仍在（任务流可能很长），但只作用于内容区，不含弹窗。
+      */}
+      <PageTemplate testId="transcode-panel">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       {/* ── 标题 ─────────────────────────────────────────────────
           唯一标题在 ContextBar（`TITLE_KEY.transcode`）；这里只留一句说明，
           避免同一视图出现两个「格式转换」大标题（重复标题 = 层级噪音）。 */}
@@ -347,7 +357,7 @@ export function TranscodePanel(props: {
             </div>
           </div>
           <p
-            className="mt-1.5 text-[11px] leading-relaxed text-warning"
+            className="mt-1.5 text-xs leading-relaxed text-warning"
             data-testid="transcode-remediation-reason"
           >
             {toolsError ?? readyReason ?? t('transcode.ffmpegHint')}
@@ -356,7 +366,7 @@ export function TranscodePanel(props: {
       ) : null}
 
       {/* ── 主栏（全宽）＝ 转换任务流（BUG-756：核心是转换，不是设置）──── */}
-      <section className="mt-3 flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-1 p-3" data-testid="transcode-main">
+      <section className="mt-3 flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface p-3" data-testid="transcode-main">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-fg-strong">
             {t('transcode.queue')}
@@ -368,7 +378,7 @@ export function TranscodePanel(props: {
               <span
                 data-testid="transcode-concurrency"
                 data-mode={queueCfg.concurrency}
-                className="rounded-md border border-border-subtle bg-surface-0 px-2 py-1 text-[10px] text-muted"
+                className="rounded-md border border-border-subtle bg-surface-2 px-2 py-1 text-xs text-muted"
                 title={t('transcode.concurrentHint')}
               >
                 {queueCfg.concurrency === 'auto'
@@ -404,17 +414,17 @@ export function TranscodePanel(props: {
         </div>
 
         {actionError ? (
-          <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-danger" data-testid="transcode-error">
+          <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-danger" data-testid="transcode-error">
             {actionError}
           </p>
         ) : null}
         {jobsError ? (
-          <p className="mt-2 text-[11px] leading-relaxed text-warning">{jobsError}</p>
+          <p className="mt-2 text-xs leading-relaxed text-warning">{jobsError}</p>
         ) : null}
 
         <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto" data-testid="transcode-queue">
           {jobs.length === 0 ? (
-            <p className="mt-6 text-center text-[11px] text-muted" data-testid="transcode-queue-empty">
+            <p className="mt-6 text-center text-xs text-muted" data-testid="transcode-queue-empty">
               {t('transcode.queueEmpty')}
             </p>
           ) : (
@@ -433,40 +443,38 @@ export function TranscodePanel(props: {
       </section>
 
       {/* ── 折叠区「参数与预设」（BUG-756：默认只见预设一行）──────────── */}
-      <section className="mt-3 rounded-lg border border-border-subtle bg-surface-1 p-3">
+      <section className="mt-3 rounded-lg border border-border-subtle bg-surface p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5" data-testid="transcode-presets">
             {(['compress', 'compatible', 'quality', 'custom'] as TranscodePresetId[]).map((id) => (
-              <button
+              <Button
                 key={id}
                 type="button"
                 data-testid={`transcode-preset-${id}`}
                 data-active={preset === id ? '1' : '0'}
                 onClick={() => applyPreset(id)}
-                className={cn(
-                  'rounded-md border px-2.5 py-1 text-[11px] transition-colors',
-                  preset === id
-                    ? 'border-accent/50 bg-accent/15 text-accent'
-                    : 'border-border-subtle text-muted hover:text-fg',
-                )}
+                size="xs"
+                variant={preset === id ? TONE_VARIANT.primary : TONE_VARIANT.secondary}
               >
                 {t(`transcode.preset.${id}`)}
-              </button>
+              </Button>
             ))}
           </div>
-          <button
+          <Button
             type="button"
             data-testid="transcode-advanced"
             aria-expanded={advOpen ? 'true' : 'false'}
             onClick={() => setAdvOpen((o) => !o)}
-            className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted transition-colors hover:text-fg"
+            size="xs"
+            variant={TONE_VARIANT.toolbar}
+            className="shrink-0 gap-1"
           >
             {t('transcode.advanced')}
             <ChevronDown
               className={cn('h-3.5 w-3.5 transition-transform', advOpen && 'rotate-180')}
               aria-hidden="true"
             />
-          </button>
+          </Button>
         </div>
 
         {advOpen ? (
@@ -585,10 +593,10 @@ export function TranscodePanel(props: {
 
             {/* 命令透明（3FUI 的招牌）：这不是另一份参数，是同一组值的展开。 */}
             <div className="mt-3">
-              <div className="text-[11px] font-medium text-muted">{t('transcode.command')}</div>
+              <div className="text-xs font-medium text-muted">{t('transcode.command')}</div>
               <pre
                 data-testid="transcode-command"
-                className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-2 px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-muted"
+                className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-md bg-surface-2 px-2 py-1.5 font-mono text-xs leading-relaxed text-muted"
               >
                 {command}
               </pre>
@@ -596,7 +604,7 @@ export function TranscodePanel(props: {
 
             {/* 版本/路径只在这里出现一行灰字（BUG-760：就绪态不占独立状态卡；
                 监控与配置真源在设置页 ffmpeg 卡）。 */}
-            <p className="mt-2 text-[10px] leading-relaxed text-muted/70">
+            <p className="mt-2 text-xs leading-relaxed text-muted/70">
               {ready && ffmpeg?.version ? (
                 <span data-testid="transcode-ffmpeg-version">ffmpeg v{ffmpeg.version}</span>
               ) : null}
@@ -612,12 +620,14 @@ export function TranscodePanel(props: {
             </p>
 
             {/* 底部说明：输出落点与「源文件不动」是同一条不变量。 */}
-            <p className="mt-2 text-[11px] leading-relaxed text-muted/80">
+            <p className="mt-2 text-xs leading-relaxed text-muted/80">
               {t('transcode.outputHint')}
             </p>
           </div>
         ) : null}
       </section>
+        </div>
+      </PageTemplate>
 
       {/* ── 素材选择（只列已落盘视频）──────────────────────────── */}
       {pickerOpen ? (
@@ -632,7 +642,7 @@ export function TranscodePanel(props: {
             <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2 pr-12">
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-fg-strong">{t('transcode.sourceTitle')}</h3>
-                <p className="text-[11px] text-muted">{t('transcode.sourceHint')}</p>
+                <p className="text-xs text-muted">{t('transcode.sourceHint')}</p>
               </div>
               <Button
                 type="button"
@@ -691,15 +701,21 @@ export function TranscodePanel(props: {
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-1.5">
               {sourcesLoading ? (
-                <p className="mt-4 text-center text-[11px] text-muted">
+                <p className="mt-4 text-center text-xs text-muted">
                   <Loader2 className="mx-auto h-4 w-4 animate-spin" aria-hidden="true" />
                 </p>
               ) : visibleSources.length === 0 ? (
-                <p className="mt-4 text-center text-[11px] text-muted">{t('transcode.sourceEmpty')}</p>
+                <p className="mt-4 text-center text-xs text-muted">{t('transcode.sourceEmpty')}</p>
               ) : (
                 visibleSources.map((s) => {
                   const on = selected.includes(s.id)
                   return (
+                    /*
+                      这里是「可选中的列表行」，不是动作按钮 —— `Button` 是动作语义
+                      （点一下触发一次行为），把它套在多选行上会让「选中」长得像「提交」。
+                      BUG-848 的判据是「动作必须走 Button」，行形态归 `TaskRow` / 选择条体系，
+                      本行属后者（弹窗内的源选择），故保留裸 button 并在此说明理由。
+                    */
                     <button
                       key={s.id}
                       type="button"
@@ -724,7 +740,7 @@ export function TranscodePanel(props: {
                         {on ? <Check className="h-3 w-3" aria-hidden="true" /> : null}
                       </span>
                       <span className="min-w-0 flex-1 truncate text-xs">{s.title || `#${s.id}`}</span>
-                      <span className="shrink-0 text-[10px] text-muted">
+                      <span className="shrink-0 text-xs text-muted">
                         {[
                           fmtDuration(s.duration ?? undefined),
                           fmtSize(s.size),
@@ -742,7 +758,7 @@ export function TranscodePanel(props: {
               )}
             </div>
             <div className="flex items-center justify-between border-t border-border-subtle px-3 py-2">
-              <span className="text-[11px] text-muted">
+              <span className="text-xs text-muted">
                 {t('transcode.sourceSelected', { n: selected.length })}
               </span>
               <div className="flex gap-1.5">
@@ -779,16 +795,16 @@ export function TranscodePanel(props: {
         open={playJobId !== null}
         onClose={() => setPlayJobId(null)}
       />
-    </div>
+    </>
   )
 }
 
 function Field(props: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block min-w-0">
-      <span className="mb-1 block text-[11px] text-muted">{props.label}</span>
+      <span className="mb-1 block text-xs text-muted">{props.label}</span>
       {props.children}
-      {props.hint ? <span className="mt-0.5 block text-[10px] text-muted/70">{props.hint}</span> : null}
+      {props.hint ? <span className="mt-0.5 block text-xs text-muted/70">{props.hint}</span> : null}
     </label>
   )
 }
@@ -805,65 +821,81 @@ function JobRow(props: {
   const isCollection = job.kind === 'collection'
   const running = job.status === 'running' || job.status === 'queued'
   const pct = pctOf(job)
-  const tone =
-    job.status === 'done' ? 'text-success' : job.status === 'failed' ? 'text-danger' : 'text-muted'
   return (
     <div
       data-testid={`transcode-job-${job.id}`}
       data-status={job.status}
-      className="rounded-md border border-border-subtle bg-surface-0 px-2 py-1.5"
+      className="rounded-lg border border-border-subtle bg-surface p-2.5"
     >
       <div className="flex items-center gap-1.5">
         {isCollection ? (
-          <span className="shrink-0 rounded bg-accent/15 px-1 text-[10px] text-accent">合集</span>
+          <span className="shrink-0 rounded bg-accent/15 px-1 text-xs text-accent">合集</span>
         ) : null}
-        <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={job.sourceTitle}>
+        <span className="min-w-0 flex-1 truncate text-xs text-fg" title={job.sourceTitle}>
           {job.sourceTitle || `#${job.itemId}`}
         </span>
-        <span className={cn('shrink-0 text-[10px]', tone)}>{t(`transcode.status.${job.status}`)}</span>
+        <Badge
+          className="shrink-0"
+          data-testid={`transcode-job-status-${job.id}`}
+          variant={
+            job.status === 'done'
+              ? 'success'
+              : job.status === 'failed'
+                ? 'danger'
+                : job.status === 'running'
+                  ? 'default'
+                  : 'secondary'
+          }
+        >
+          {t(`transcode.status.${job.status}`)}
+        </Badge>
         {job.status === 'running' ? (
-          <button
+          <Button
             type="button"
             data-testid={`transcode-job-cancel-${job.id}`}
+            size="xs"
+            variant={TONE_VARIANT.toolbar}
             onClick={() => onCancel(job.id)}
-            className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-danger"
           >
             {t('common.cancel')}
-          </button>
+          </Button>
         ) : null}
         {job.status === 'failed' || job.status === 'canceled' ? (
-          <button
+          <Button
             type="button"
             data-testid={`transcode-job-retry-${job.id}`}
+            size="xs"
+            variant={TONE_VARIANT.toolbar}
             onClick={() => onRetry(job.id)}
-            className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-accent"
           >
             {t('transcode.retry')}
-          </button>
+          </Button>
         ) : null}
         {!running ? (
-          <button
+          <Button
             type="button"
             data-testid={`transcode-job-remove-${job.id}`}
+            size="xs"
+            variant={TONE_VARIANT.toolbar}
             onClick={() => onRemove(job.id)}
-            className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-fg"
           >
             {t('transcode.remove')}
-          </button>
+          </Button>
         ) : null}
         {isCollection && job.status === 'done' ? (
-          <button
+          <Button
             type="button"
             data-testid={`transcode-job-play-collection-${job.id}`}
+            size="xs"
+            variant={TONE_VARIANT.toolbar}
             onClick={() => onPlayCollection?.(job.id)}
-            className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-accent"
           >
             播放 .ohc
-          </button>
+          </Button>
         ) : null}
       </div>
       <Progress className="mt-1" value={pct} animated={running} tone={job.status === 'done' ? 'success' : 'accent'} />
-      <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted">
+      <div className="mt-0.5 flex items-center gap-2 text-xs text-muted">
         <span>{pct.toFixed(0)}%</span>
         {job.durationSec ? (
           <span>
@@ -878,17 +910,17 @@ function JobRow(props: {
         {job.outBytes ? <span className="ml-auto">{fmtSize(job.outBytes)}</span> : null}
       </div>
       {isCollection ? (
-        <div className="mt-0.5 text-[10px] text-muted">
+        <div className="mt-0.5 text-xs text-muted">
           {job.itemIds?.length ?? 0} 源合集 · 逐段播放（.ohc）
         </div>
       ) : null}
       {job.status === 'done' && job.newItemId ? (
-        <div className="mt-0.5 text-[10px] text-success">
+        <div className="mt-0.5 text-xs text-success">
           {t('transcode.newItem', { id: job.newItemId })}
         </div>
       ) : null}
       {job.error ? (
-        <div className="mt-0.5 max-h-16 overflow-y-auto whitespace-pre-wrap break-all text-[10px] text-danger">
+        <div className="mt-0.5 max-h-16 overflow-y-auto whitespace-pre-wrap break-all text-xs text-danger">
           {job.error}
         </div>
       ) : null}

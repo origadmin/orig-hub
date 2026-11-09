@@ -1835,7 +1835,7 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
     let reg_root = crate::state::tg_data_dir().join("plugins");
     let reg = crate::plugins::PluginRegistry::open(&reg_root);
     for e in reg.entries() {
-        out.push(serde_json::json!({
+        let mut entry = serde_json::json!({
             "id": e.manifest.id,
             "label": e.manifest.label,
             "kind": e.manifest.kind,
@@ -1843,7 +1843,13 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
             "enabled": e.enabled,
             "registry": true,
             "installed": true,
-        }));
+        });
+        // BUG-848 §3.4：`ui` 存在 = 该插件自带声明式页面 ⇒ 侧栏自动出现一项，
+        // 前端按 `plugin:<id>` 渲染，新增插件前端零改动（不再逐插件加分支）。
+        if let Some(ui) = e.manifest.ui.as_deref() {
+            entry["ui"] = serde_json::json!(ui);
+        }
+        out.push(entry);
     }
     out
 }
@@ -2359,6 +2365,45 @@ async fn post_plugin_install(
     })))
 }
 
+/// GET /api/plugins/:id/ui — 该插件声明的**声明式前端模板**（BUG-848 §3.3）。
+///
+/// 宿主只按 JSON 渲染，不执行任何插件代码：模板里能表达的只有「布局 + 白名单组件 +
+/// 指向 `/api/plugin/<id>/*` 的请求」，超纲一律 422。`ui` 缺失 ⇒ 404（该插件没有页面，
+/// 不是「坏掉了」）；插件被停用 ⇒ 409（停用的插件不该还能被渲染出来）。
+async fn get_plugin_ui(
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    let root = crate::state::tg_data_dir().join("plugins");
+    let reg = crate::plugins::PluginRegistry::open(&root);
+    let entry = reg
+        .find(&id)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("plugin not registered: {id}")))?;
+    let rel = entry.manifest.ui.clone().ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("plugin declares no declarative ui: {id}"),
+        )
+    })?;
+    if !entry.enabled {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("plugin is disabled: {id}"),
+        ));
+    }
+    let template = crate::plugins::read_ui_template(&root, &id, &rel).map_err(|e| {
+        (
+            StatusCode::from_u16(e.code).unwrap_or(StatusCode::BAD_REQUEST),
+            e.message,
+        )
+    })?;
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "id": id,
+        "ui": rel,
+        "template": template,
+    })))
+}
+
 /// DELETE /api/plugins/:id — 卸载一个已装插件（目录 + 注册表双清）。
 async fn delete_plugin(
     State(st): State<Arc<AppState>>,
@@ -2803,6 +2848,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/proxy/verify", axum::routing::post(post_proxy_verify))
         // BUG-358：插件启停/重启走**插件无关**的路径（前端只认 id）。
         .route("/api/plugins/:id/enabled", axum::routing::put(put_plugin_enabled))
+        // BUG-848 §3.3：插件声明式页面模板（宿主 TemplateRenderer 消费）。
+        .route("/api/plugins/:id/ui", axum::routing::get(get_plugin_ui))
         .route("/api/plugins/:id/restart", axum::routing::post(post_plugin_restart))
         // BUG-808：本地 `.ohplug` 安装/卸载（只接受本地包路径，远程默认禁）。
         .route("/api/plugins/install", axum::routing::post(post_plugin_install))

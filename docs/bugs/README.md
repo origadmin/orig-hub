@@ -874,10 +874,13 @@
 | BUG-845 | 验收脚本把 orig-tg 当媒体域宿主并硬编码端口——端口必须取启动时登记真源（`/api/config.port` + `plugins[tg].port` + `daemon.endpoint`，会顺延）；已修公共库端点解析与 4 条播放域脚本零硬编码（19/19 含 3 条反向变异），余 `/raw` 语义断言与 2 条夹具端点待拍板；不在 GATE，不阻塞交付 | fixed | shell |
 | BUG-846 | 播放选源用静态 codec 矩阵把 HEVC 一律判死，与本机运行时硬件解码能力相悖（headful Edge 156 实测 item 2198 `/raw` 1920×1080 首帧 429ms、1x/2x/4x 零丢帧；headless `--disable-gpu` 才是假阴性）；引擎对原生可播的 H.264 条目也照烤永不消费的代理；`raw` 与已烤代理静态直投无性能差，冷转码 47× 吞吐差；本档只登记事实，处置待拍板 | closed | engine+shell |
 | BUG-847 | 入库后需「可播性归一化」而非统一重编码：headful Edge 实测 9 种格式（1x 全零丢帧、格式不是瓶颈；预烤代理首帧 552ms/4x 丢 50%/IO 892% 最差）；MPEG-TS 条目 488 `-c copy` remux 0.18s 逐帧无损即可播，重编码 41.6× 耗时；全库 403 条有字节/26.17h/45.98GiB，统一 H.264 需 2.2h@3槽 + 画质降 5.6 倍，remux 全库仅 167s；WASM 结论更正为「编译进 WASM 的解码器只能软解，硬解入口是 WebCodecs/`<video>`」 | closed | engine+shell |
-| BUG-848 | 插件前端「共通页面模板」已拍板两次却零实现——2026-10-30 裁定 P1 的 TemplateRenderer/四布局/动态导航全仓 0 命中，转码页自写样式且引用未定义 token `bg-surface-0/1`；与 BUG-604 同型的任务丢失，承接页面壳 + 渲染器代码实体与首消费者验收 | closed | shell |
+| BUG-848 | 插件前端「共通页面模板」已拍板两次却零实现——2026-10-30 裁定 P1 的 TemplateRenderer/四布局/动态导航全仓 0 命中，转码页自写样式且引用未定义 token `bg-surface-0/1`；与 BUG-604 同型的任务丢失，承接页面壳 + 渲染器代码实体与首消费者验收 | fixed | shell |
 | BUG-849 | 转码页样式与下载页不同款（13 处不一致 + 私有 JobRow/Field + 裸 button）、配置与任务流混页——需按 BUG-848 共通模板重设计，设置单独拆到设置页 plugins 分区（不新增一级导航），端点契约不变；v4 §3.14「全部在 transcode-panel 内」已撤回 | closed | shell |
 | BUG-850 | 「压缩存储 + 播放时解压传输 + 分片」实测否决：已编码视频二次压缩 ratio 0.9639–1.0043（净荷 0/负，rawvideo 对照 0.0469），解压吞吐 390–768 MB/s 非瓶颈但破坏 `/raw` 的 seek/Range 字节契约；全仓无 HLS/MSE/分片索引，单文件假设与跳过区间时间域语义不可破。采纳有效内核：新增可配置「关键帧间隔 / +faststart」作为可寻址粒度 | closed | engine+shell |
 | BUG-851 | 剧集合集专有格式 .ohc（多短视频打包单文件、零转码切片 + 逐段 byte-range 播放）；T1 打包器 / T2 端点 / T4 段直出 / T5 UI 半部均已落地，默认不自动触发、剧集详情手动打包；界面存留待用户 dev/bin 验证 | closed | engine+shell |
 | BUG-852 | 选中未入传输队的入库任务无法取消——daemon `actions_for` 对 cache `queued`/`running` 错误返回空动作，与引擎 `CANCELLABLE_STATES` 真源冲突；已对齐暴露 Cancel，并修正把错误行为锁成不变量的测试断言 | fixed | engine+shell |
 | BUG-853 | 归零全量单测挂死：`urgent_item_jumps_the_queue_when_a_slot_frees` 硬编码占 3 槽与 BUG-780 容量钳 2 冲突（第三个 blocker 永不获准），且挂死进程锁 exe 致后续编译 LNK1104；测试改按 bake_capacity() 实际容量铺满 | fixed | engine |
 | BUG-854 | 剧集整理默认模板 `{ext}` 缺分隔点——真栈落盘成 `S01E01mp4`（无扩展名）、预设 label 与产物不符；引擎两处默认值 + 三条预设 + 向导 i18n 预填值补 `.` 并加渲染断言 | fixed | engine+shell |
+| BUG-855 | `/api/plugin/:id/*` 数据代理未实现——声明式插件页四布局可渲染但 dataSource 恒 404，daemon 侧该前缀路由数为 0；缺的是「插件服务寻址契约」（plugin.toml 无 port 字段），先定契约再实现代理 | open | engine |
+| BUG-856 | 插件注册表 `plugins.toml` 解析失败被 `unwrap_or_default()` 吞成空表，界面把「读不出来」呈现成「插件不存在」；需区分缺失/解析失败/读取失败三态并直出原因 | open | engine |
+| BUG-857 | `check_ui_entries.py` 存量 109 个未登记 testid ⇒ 门禁长期红形同失效（BUG-604 同型防护失效）；本次只压平自身 delta，存量待一次性清零 | open | shell |

@@ -362,6 +362,14 @@ export interface DaemonPlugin {
   lastError?: string | null
   /** binary 型：是否已在本机解析到可执行文件（三档来源探测，BUG-237 §3.4.1） */
   installed?: boolean
+  /**
+   * 声明式前端模板的描述符相对路径（BUG-848 §3.3/§3.4）。
+   *
+   * 有值 = 该插件自带一个页面：侧栏自动出现 `plugin:<id>` 一项，页面由宿主
+   * `TemplateRenderer` 按 `/api/plugins/:id/ui` 返回的 JSON 渲染。
+   * **没有值的插件不会产生导航位**（不是「有个空页」）。
+   */
+  ui?: string
   /** binary 型：解析来源档 `manual`（env 指定）/ `managed`（应用内 bin）/ `path`（系统 PATH） */
   source?: 'manual' | 'managed' | 'path' | null
   /** binary 型：`--version` 首行 */
@@ -670,9 +678,89 @@ export function installPlugin(
 }
 
 /**
- * DELETE /api/plugins/:id — 卸载（目录 + 注册表双清）。
+ * GET /api/plugins/:id/ui — 插件声明的**声明式页面模板**（BUG-848 §3.3）。
+ *
+ * 宿主不执行插件代码：拿回来的只是 `{ layout, columns, actions … }`，
+ * 由 `shell/TemplateRenderer` 映射到既有组件。失败原样抛出（404 无页面 / 409 已停用 /
+ * 422 模板非法），界面必须把原因显示出来 —— 「渲染不出来」不能表现成「这页是空的」。
  */
-export function uninstallPlugin(
+export interface PluginTemplate {
+  id: string
+  title?: string
+  layout: 'table' | 'detail' | 'form' | 'dashboard'
+  dataSource?: { path: string; pagination?: boolean }
+  columns?: PluginTemplateColumn[]
+  actions?: PluginTemplateAction[]
+  fields?: PluginTemplateField[]
+  groups?: PluginTemplateGroup[]
+  tiles?: PluginTemplateTile[]
+  settings?: { schema: string }
+  [k: string]: unknown
+}
+
+export interface PluginTemplateColumn {
+  key: string
+  label?: string
+  type?: string
+}
+
+export interface PluginTemplateAction {
+  id: string
+  label?: string
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  path: string
+  body?: Record<string, unknown>
+}
+
+export interface PluginTemplateField {
+  key: string
+  label?: string
+  type?: string
+  options?: { value: string; label: string }[]
+  required?: boolean
+}
+
+export interface PluginTemplateGroup {
+  title?: string
+  items?: { key: string; label?: string; type?: string }[]
+}
+
+export interface PluginTemplateTile {
+  key: string
+  label?: string
+  type?: string
+}
+
+export function fetchPluginUi(
+  id: string,
+): Promise<{ ok: boolean; id: string; ui: string; template: PluginTemplate }> {
+  return request<{ ok: boolean; id: string; ui: string; template: PluginTemplate }>(
+    `/api/plugins/${encodeURIComponent(id)}/ui`,
+  )
+}
+
+/**
+ * 插件模板里的数据请求（`dataSource.path` / `actions[].path`）。
+ *
+ * **路径约束在前端也拦一次**（BUG-848 §3.3）：只允许 `/api/plugin/<id>/…`。
+ * 服务端已经拒绝越界模板，这里再拦是为了让「宿主变成任意 URL 代理」这件事在
+ * 客户端也不可表达（模板可以被缓存/伪造，双重校验才叫约束）。
+ */
+export function pluginRequest<T>(
+  pluginId: string,
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const prefix = `/api/plugin/${pluginId}/`
+  if (!path.startsWith(prefix)) {
+    return Promise.reject(new Error(`path outside ${prefix}: ${path}`))
+  }
+  return request<T>(path, init)
+}
+
+/**
+ * DELETE /api/plugins/:id — 卸载（目录 + 注册表双清）。
+ */export function uninstallPlugin(
   id: string,
 ): Promise<{ ok: boolean; plugins?: DaemonPlugin[] }> {
   return request<{ ok: boolean; plugins?: DaemonPlugin[] }>(
