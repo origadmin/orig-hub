@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Menu } from 'lucide-react'
 import { Image as ImageIcon } from 'lucide-react'
 import { Button } from './ui/button'
@@ -15,7 +15,7 @@ import { PlaybackStatusBar } from './media/PlaybackStatusBar'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
-import { computePlayedSegments, declarePlaybackWindow, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
+import { computePlayedSegments, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
 import type { ItemFormat } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
@@ -419,35 +419,10 @@ export function MediaViewer(props: {
   }, [needsFormat, cur?.messageId, mode])
   const nativePlayable = useMemo(() => isBrowserNativePlayable(fmt), [fmt])
 
-  // BUG-844：切集只更新**焦点声明**，不重新逐个发 bake。引擎持有唯一播放窗口，
-  // 队列里已存在的那一集会按新焦点重排优先级 ⇒ 跳看立即插队；播放中还会预留 1 槽。
-  // 前端只负责上报「我在哪一集、附近有哪些集」，不再拍窗口大小或并发数。
-  //
-  // ★ 2026-11-10：**直投可解的集不声明窗口**。窗口声明的唯一产物是「让引擎提前烤
-  // 相邻集」，而直投根本不用代理 ⇒ 声明只会让播放顺手起一堆 ffmpeg（用户明令：
-  // 播放路径不要 ffmpeg）。只有真正会走 `/stream` 的条目才需要预烤相邻集。
-  const playbackWindowIds = useMemo(() => {
-    const ids: number[] = []
-    const from = Math.max(0, index - 1)
-    const to = Math.min(items.length, index + 8)
-    for (let i = from; i < to; i += 1) {
-      const m = items[i]?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
-      if (m) ids.push(Number(m[1]))
-    }
-    return ids
-  }, [items, index])
-  const lastDeclaredRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (mode !== 'play' || nativePlayable) return
-    const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
-    const focus = m ? Number(m[1]) : null
-    if (!focus) return
-    const ids = playbackWindowIds.length ? playbackWindowIds : [focus]
-    const sig = `${focus}|${ids.join(',')}`
-    if (lastDeclaredRef.current === sig) return
-    lastDeclaredRef.current = sig
-    void declarePlaybackWindow(focus, ids)
-  }, [cur?.streamSrc, playbackWindowIds, mode, nativePlayable])
+  /* ★ 2026-11-10：播放窗口声明（`declarePlaybackWindow`）已下线（BUG-866 第二轮 A 案：
+     直投是默认，ffmpeg 是兜底）。它唯一的产物是「让引擎提前烤相邻 8 集」，而直投不读代理
+     ⇒ 声明只会让「打开一集」顺手起一堆 ffmpeg、多占几百 MB。引擎侧同一道闸在
+     `BAKE_RETIRED`，端点也已不再注册（404）。 */
 
   /**
    * BUG-657B：进度条位置帧雪碧图。与预烤同一条判据 —— 只有媒体库条目
@@ -905,7 +880,8 @@ export function MediaViewer(props: {
              * 无需等整片 persist 烤完。故此处 `<VideoPlayer>` **恒挂载**、立即播实时/growing 流，
              * 「等待缓存」降级为右上角**非阻塞角标**（pointer-events-none，不挡操作）；
              * 代理落盘后自然可拖拽，不重载。原「整片烤完才放行」是 >1 分钟卡顿的根因。
-             * 后台预烤仍由上方 useEffect（`bakeMediaItem`）触发，角标只是它的进度提示。
+             * 2026-11-10 更新：预烤链路已下线（BUG-866 第二轮 A 案），角标只反映引擎
+             * 自己是否已有代理；可直解的集不再有「正在生成缓存」这一态。
              */
             <>
               {streamReadiness.phase === 'preparing' || (needsFormat && fmt === undefined) ? (

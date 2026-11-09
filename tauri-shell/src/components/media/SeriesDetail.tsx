@@ -41,8 +41,6 @@ import type {
 } from '../../api/media'
 import {
   backfillContentHashes,
-  bakeMediaItem,
-  declarePlaybackWindow,
   contentTypeLabelKey,
   getSeriesManifest,
   normalizeMediaSeries,
@@ -675,50 +673,10 @@ export function SeriesDetail(props: {
     setPickedEp(new Set())
   }, [detail.id])
 
-  /**
-   * BUG-844：打开剧集只做**一次声明**，不再逐个 `bakeMediaItem()`。
-   *
-   * 旧实现把窗口大小（8）、焦点、谁先烤全写死在前端，而槽位、`proxy_max_bytes`
-   * 预算、在途 `.part`、前台播放这些状态只在引擎里 —— 结果 8 个请求 FIFO 抢 3 槽，
-   * 跳看目标排到队尾。现在把「焦点 + 全部视频集」一次交给 `/api/media/playback-window`：
-   * 优先级、播放中预留 1 槽、预算拒绝状态都由引擎决定；播放器切集时再声明一次焦点，
-   * 队列里已有的那一集会立刻插队，无需重发 bake。
-   * 只声明视频集（图片集会触发无意义的转码失败记录，污染 BUG-653 失败态）。
-   */
-  const [bakeNotice, setBakeNotice] = useState<string | null>(null)
-  /** dev StrictMode 会把 effect 跑两遍；同一窗口只声明一次，别让引擎白扫两轮预算。 */
-  const lastDeclaredRef = useRef<string | null>(null)
-  useEffect(() => {
-    const eps = detail.episodes
-    if (!eps.length) return
-    const focusIdx = props.initialFocusItemId
-      ? eps.findIndex((e) => e.itemId === props.initialFocusItemId)
-      : 0
-    const start = focusIdx < 0 ? 0 : focusIdx
-    const videoIds = eps
-      .filter((ep) => ep.kind === 'video' && ep.itemId)
-      .map((ep) => ep.itemId as number)
-    if (!videoIds.length) return
-    const focusId = eps[start]?.itemId ?? videoIds[0]
-    const sig = `${detail.id}|${focusId}|${videoIds.join(',')}`
-    if (lastDeclaredRef.current === sig) return
-    lastDeclaredRef.current = sig
-    // 不留 `alive` 取消：dev StrictMode 会把本 effect 跑第二遍并触发第一次的 cleanup，
-    // 若在这里把结果丢掉，拒绝态横幅就永远不出现（组件其实仍挂载）。
-    void declarePlaybackWindow(focusId, videoIds).then((d) => {
-      // 「取不到」≠「没有」：预算闸 / 工具缺失必须直出原因，不画成「正在生成缓存」。
-      const refused = d?.items.filter((x) => !['ready', 'baking'].includes(x.status)) ?? []
-      setBakeNotice(
-        refused.length
-          ? t('media.series.bakeRefused', {
-              count: refused.length,
-              status: refused[0].status,
-            })
-          : null,
-      )
-    })
-  }, [detail.id, props.initialFocusItemId, t])
-
+  /* ★ 2026-11-10：打开剧集不再声明「预烤窗口」（BUG-866 第二轮 A 案：直投是默认，
+     ffmpeg 是兜底）。那一声声明唯一的作用是让引擎提前烤相邻集，而播放不读代理 ⇒
+     纯浪费 CPU 与磁盘。引擎侧同一道闸在 `BAKE_RETIRED`，端点已不再注册（404）。
+     随之删掉 `bakeNotice` 横幅：没有声明就不会有「被预算拒绝」这回事。 */
 
   /**
    * BUG-279：每集的缓存任务态（按 ref 索引）。未缓存分集据此展示「排队中 / 下载中 /
@@ -1068,7 +1026,6 @@ export function SeriesDetail(props: {
       delete next[id]
       return next
     })
-    void bakeMediaItem(id)
   }
 
   /** 播放下标必须相对 `detail.episodes`（父层 `episodesToItems` 用的是全量序列） */
@@ -1904,16 +1861,6 @@ export function SeriesDetail(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* BUG-844：预烤被预算闸 / 工具缺失拒绝时直出原因，绝不伪装成「正在生成缓存」。 */}
-      {bakeNotice && (
-        <div
-          data-testid="playback-window-refusal"
-          role="status"
-          className="mx-4 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300"
-        >
-          {bakeNotice}
-        </div>
-      )}
       {/* BUG-476e：原「标签编辑条」整块拆除 —— 标签编辑唯一入口 = `SeriesEditPanel`
           （title/description/year/tags 一次提交，R10）。此块是第二入口，且其「保存」
           按钮只做 `setEditingTags(false)` 从未提交过（坏行为 + 重复语义）。 */}

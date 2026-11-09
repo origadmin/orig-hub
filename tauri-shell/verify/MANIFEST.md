@@ -23,7 +23,7 @@
 | verify_bug869_cors_patch_preflight.cjs | api/cors（BUG-869 预检必须放行 PATCH：裸 OPTIONS 的 allow-methods 含 PATCH；:5180 页面里真实跨源 PATCH 不得 Failed to fetch、须回 404；反向证伪 PROPFIND 不在白名单） | S2 |
 | verify_bug844_playback_window.cjs | media/playback（BUG-844 预烤调度唯一真源：HTTP 契约含去重/焦点优先级/跳看重排/逐条拒绝态/状态读口/旧 bake 动词；POST+content-type 预检放行并反向证伪 PROPFIND；CDP 真实打开剧集详情必须 1 次窗口声明 + 0 次 `?bake=1` —— 装回旧前端 C 段必红。需含新端点的引擎） | S2 |
 | verify_bug853_cold_stream_realtime_headroom.cjs | media/playback（BUG-853 待缓存实时流必须真有实时余量：只挑 ≥6 Mbps 高码流条目、锚点 live 流、按 fMP4 `moof/tfdt` 最小二乘求「内容秒/墙钟秒」≥1.8x、分片间隔 ≤6s；旧 4 线程预算实测 1.43x 必 FAIL） | S2 |
-| verify_bug866_native_rate.cjs | media/playback（BUG-866 首播直投：只挑**旧白名单会判死且代理不存在**的集（如 mov/hevc），断言 C1 走 `/raw`、C2 首帧 ≤2.5s、C3 无 `?speed=`、C4 4x 达成率 ≥0.9、C5 seekable 覆盖+seek 误差 ≤0.6s+`ended`、C6 播完仍无代理且无在途 `.part`（证明播放路径没起 ffmpeg）；把 `isBrowserNativePlayable` 装回旧正向白名单 ⇒ C1/C3/C4/C5c/C6 五红，实测 `?speed=4` + 4x=0.99x + 落代理） | S2 |
+| verify_bug866_native_rate.cjs | media/playback（BUG-866 首播直投 + 预烤下线：只挑**旧白名单会判死且代理不存在**的集（如 mov/hevc），C1 走 `/raw` / C2 首帧 ≤2.5s / C3 无 `?speed=` / C4 4x 达成率 ≥0.9 / C5 seekable 覆盖+seek 误差 ≤0.6s+`ended` / C6 播完仍无代理且无在途 `.part`；D1 `?bake=1` 必须 410 / D2/D3 播放窗口端点必须 404 / D4 试图预烤后仍无代理。牙齿：`isBrowserNativePlayable` 装回旧正向白名单 ⇒ C1/C3/C4/C5c/C6 五红（实测 `?speed=4` + 4x=0.99x + 落 163MiB 代理）；`BAKE_RETIRED` 改 false ⇒ D1/D2/D3 必红。常态 14/14） | S2 |
 | verify_bug_import_conflict.cjs | media（入库冲突更优源对比选择） | S2 |
 | verify_content_type.cjs | media（②c 内容类型全链路：vite 模块码 + CDP 截图 + HTTP 契约；旧引擎 ENGINE_PENDING 不假绿） | S2 |
 | verify_cache_status.cjs | media（缓存状态单字段 + 反向证伪；纯逻辑零依赖） | S2 |
@@ -384,3 +384,21 @@
 | verify_series_frame_poster.cjs | media-library（剧集封面无图 ⇒ 抽视频帧；`lib/seriesFrame.ts` 唯一判据 + 反向变异装回「一律不抽帧」必红；vite 服务模块码断言两处抽帧都走 `mediaItemStreamUrl` 而非 `/raw`、防 BUG-400 陈旧模块；CDP 真实渲染 series 1021 断言 `series-cover-frame` 为 `data:image/*`、ICON 消失、canvas 采样亮度 >8 证明非黑帧（装回 /raw 或 seek 1s 必红）；截图 verify_shots/series_frame_poster.png；26/26；无夹具 → NO_FIXTURE exit 2 不假绿） | S2 |
 | ../../scripts/verify_bug824.py | 缺陷管理（BUG-824 媒体库统合 epic 关闭判据；`--phase pre` 8 项验既有事实：76 行清单 / 编号唯一 / 链接与 live 实体 humanId 一致 / 实体存在 / daemon library-status serving+migrated+schemaComplete / daemon series 200 / orig-tg series 404；`--phase post` 8 项验收口动作：md 状态与用户确认日期 / `## 验收证据` 跨机器引用 / `## 收口对账` / 索引行同步 / 实体 CLOSED / `stage:关闭` / 自包含关闭评论；`--self-test` 用合成全绿正例做 15 个反向变异（删清单行 / 复制编号 / 链接漂移 / 服务未就绪 / 端点指回旧宿主 / 状态回 open / 索引不同步 / 实体仍 OPEN / 缺标签 / 缺评论）各自必败 + 正例零报错；端口从 dev_services 常量与 /api/config 解析，脚本内无端口字面量；证据 verify_shots/bug824_closure.json；pre 8/8、post 16/16、self-test 16/16） | S2 |
 | ../../scripts/check_bug_content.py | 缺陷管理数据层（非 UI 域；BUG-824/856：域归属与自包含正文门禁。`--audit` 实读 git-bug 全量实体，检出指针 opener / 空壳统合档 / 编号重复 / 无编号 OPEN / 清单表格首列跨 epic 引用 / 已涉及却未填充的 md 档；`--next` 给唯一流程入口（编号 / 实体 / 站内链接 / 真实标题 / 阶段 / 下一步 / 验收命令）；`--backfill --apply` 把 13 个统合档首评由指针骨架回填为自包含清单并逐条回读，`--retitle-824` 同步正名；`--self-test` 19/19 含「域冲突必被抓」「正名后不冲突」「新增编号债务必阻断 / 已登记债务不阻断」反向变异。证据 verify_shots/bug_content_audit.json；`fix_gitbug_lamport.py --audit` 回填后 violations=0） | S2 |
+
+## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
+
+用户裁定「直投是默认，ffmpeg 是兜底」后，预烤链路整体撤除：`GET /items/:id/stream?bake=1` 返回 **410**，
+`GET|POST /api/media/playback-window` **不再注册（404）**，引擎侧单点熄火在 `BAKE_RETIRED`。
+下列脚本断言的是**已撤掉的契约**，跑它必然是红 —— 不是回归，是缺了被测对象。**不要再列入 S2 清单**：
+
+| 脚本 | 断言的是 | 现状 |
+|---|---|---|
+| verify_bug580_bake.cjs | `?bake=1` 触发落盘烤制 | 端点 410；预烤已下线 |
+| verify_bug844_playback_window.cjs | 播放窗口声明的调度契约 | 端点 404；前端调用已删 |
+| verify_bug820_transcode_visibility.cjs | 「bake=1 才触发烤制」的活动面板 | 触发源已删；面板语义待重定义 |
+| accept_forward_seek_direct_bug786.cjs | 冷落点 `?t=` 起转（依赖 live 冷流被预烤改变） | 直投后冷流只在不可解格式出现 |
+| accept_multi_switch_no_deadlock_bug795.cjs | 门控每 tick 补烤的退避档 | 门控不再补烤 |
+| verify_playback_642.cjs | 附带的「BUG-643 预烤 `?bake=1` 200」 | 端点 410 |
+
+替代覆盖：`verify_bug866_native_rate.cjs` 的 D1–D4（入口必须已撤）+ C1–C6（首播直投必须流畅）。
+恢复预烤时按 BUG-866 记录的顺序还原（`BAKE_RETIRED=false` + 恢复两处注册 + 前端调用），上述脚本才重新有效。

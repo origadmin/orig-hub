@@ -762,60 +762,14 @@ export function mediaItemSpriteUrl(id: number): string {
 }
 
 /**
- * 后台预烤兼容流代理（BUG-580）：触发 daemon 媒体服务把该条目的 H.264 代理**落盘**（不向本连接推流），
- * 立即返回状态。条目被打开时即调用，首播命中静态代理 ⇒ 不再经历实时冷转码卡顿。
- * 返回 `status` ∈ ready（已就绪）/ baking（正在烤）/ disabled（ffmpeg 停用）/ no_ffmpeg（无 ffmpeg）。
- */
-export async function bakeMediaItem(id: number): Promise<string> {
-  try {
-    // BUG-643：`request()` 内部已经拼好 `${mediaBase()}${path}`。此前这里又写了一遍
-    // `mediaBase()` ⇒ 实际发的是 `http://host:port http://host:port/api/...`，
-    // fetch 直接抛 `Failed to parse URL`，被 `catch` 吞成 'error' ——
-    // 于是「打开条目就后台预烤」这条链路**从来没生效过**，每次播放都是冷转码。
-    const res = await request<{ status?: string }>(
-      `/api/media/items/${id}/stream?bake=1`,
-    )
-    return res.status ?? 'unknown'
-  } catch {
-    return 'error'
-  }
-}
-
-/**
- * BUG-844：**一次声明**播放窗口，取代前端散落各处的逐个预烤。
+ * ★ 2026-11-10 已下线（BUG-866 第二轮 A 案：直投是默认，ffmpeg 是兜底）。
  *
- * 槽位、代理预算、在途 `.part`、前台播放这些状态只存在于引擎，前端拍窗口大小
- * 就是「看不到仪表盘的人调度车队」。这里只上报「焦点 + 视频序列」，优先级、
- * 并发度、播放中预留 1 槽全部由 `orig-media` 决定；返回值自带逐条 `status`，
- * 预算拒绝 / ffmpeg 不可用不再被 `void` 吞成「正在生成缓存」。
- *
- * 引擎较旧或服务不可达时返回 null（单向降级）：`useStreamReadiness` 的单项补烤
- * 仍可工作，播放链路不会因调度声明失败而中断。
+ * 这里原有 `bakeMediaItem`（`GET /stream?bake=1`）与 `declarePlaybackWindow`
+ * （`POST /api/media/playback-window`）两个导出。预烤的唯一产物是「提前落盘的代理」，
+ * 而播放改直投后没有任何消费者：留着它们等于给播放路径留一条把 ffmpeg 拉起来的后门。
+ * 引擎侧对应两道闸：`BAKE_RETIRED`（`?bake=1` 直接 410）与端点不再注册（窗口声明 404）。
+ * 需要恢复时按 BUG-866 记录的顺序还原前端调用 + 把 `BAKE_RETIRED` 改 false。
  */
-export interface PlaybackWindowDeclaration {
-  generation: number
-  focus: number | null
-  capacity: number
-  reserved: number
-  /** 被预算闸 / 工具缺失拒绝的条数（0 = 全部在烤或已就绪）。 */
-  refused: number
-  items: Array<{ id: number; status: string; priority: number }>
-}
-
-export async function declarePlaybackWindow(
-  focus: number | null,
-  itemIds: number[],
-): Promise<PlaybackWindowDeclaration | null> {
-  try {
-    return await request<PlaybackWindowDeclaration>('/api/media/playback-window', {
-      method: 'POST',
-      body: JSON.stringify({ focus, items: itemIds }),
-    })
-  } catch {
-    return null
-  }
-}
-
 /** 探测某条流地址的代理就绪状态与流模式（BUG-580 debug 叠层用）。 */
 export interface StreamProbeResult {
   ready: boolean

@@ -72,6 +72,43 @@ function getJson(path, timeoutMs = 30000) {
   })
 }
 
+/** 带方法与响应体的 HTTP 请求（D 侧验证「预烤入口已下线」用）。 */
+function reqJson(method, path, body, timeoutMs = 20000) {
+  return new Promise((resolve, reject) => {
+    const payload = body == null ? null : Buffer.from(JSON.stringify(body))
+    const req = http.request(
+      {
+        host: DAEMON.host,
+        port: DAEMON.port,
+        path,
+        method,
+        timeout: timeoutMs,
+        headers: payload
+          ? { 'Content-Type': 'application/json', 'Content-Length': payload.length }
+          : undefined,
+      },
+      (res) => {
+        const chunks = []
+        res.on('data', (c) => chunks.push(c))
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8')
+          let json = null
+          try {
+            json = text ? JSON.parse(text) : null
+          } catch (_e) {
+            json = null
+          }
+          resolve({ status: res.statusCode, json, text })
+        })
+      },
+    )
+    req.on('timeout', () => req.destroy(new Error(`${method} ${path} timeout`)))
+    req.on('error', reject)
+    if (payload) req.write(payload)
+    req.end()
+  })
+}
+
 async function listVideoIds() {
   const ids = []
   let page = 1
@@ -281,6 +318,24 @@ const MEASURE = async (id, rate, sampleMs) => {
     process.exit(1)
   }
   const item = picked.cold
+
+  // ---------- D 侧：预烤链路必须已经下线（BUG-866 第二轮 A 案） ----------
+  const bakeRes = await reqJson('GET', `/api/media/items/${item.id}/stream?bake=1`)
+  check(
+    'D1 `?bake=1` 已下线（410）',
+    bakeRes.status === 410,
+    `status=${bakeRes.status} body=${String(bakeRes.text).slice(0, 80)}`,
+  )
+  const winPost = await reqJson('POST', '/api/media/playback-window', { focus: item.id, items: [item.id] })
+  check('D2 播放窗口声明 POST 已下线（404）', winPost.status === 404, `status=${winPost.status}`)
+  const winGet = await reqJson('GET', '/api/media/playback-window')
+  check('D3 播放窗口诊断 GET 已下线（404）', winGet.status === 404, `status=${winGet.status}`)
+  const afterBake = await getJson(`/api/media/items/${item.id}/stream?probe=1`, 20000).catch(() => null)
+  check(
+    'D4 试图预烤后仍无代理、无在途 .part',
+    Boolean(afterBake) && afterBake.ready === false && afterBake.mode !== 'part',
+    afterBake ? `ready=${afterBake.ready} mode=${afterBake.mode ?? '-'}` : 'probe 取不到',
+  )
 
   const browser = await cdp.launch({ headless: false })
   let r

@@ -31,7 +31,7 @@
  *   - 超过 `STREAM_PREPARE_MAX_MS` ⇒ 放行（预烤异常时不把用户锁在遮罩里）。
  */
 import { useEffect, useState } from 'react'
-import { bakeMediaItem, mediaItemStreamUrl, probeMediaStream } from '../../api/media'
+import { mediaItemStreamUrl, probeMediaStream } from '../../api/media'
 
 /** 轮询间隔：预烤期间每 2s 问一次，够快又不打爆引擎。 */
 const STREAM_PREPARE_POLL_MS = 2000
@@ -118,8 +118,6 @@ export function useStreamReadiness(
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const startedAt = Date.now()
-    /** BUG-799：bake 幂等，一轮门控只触发一次；旧实现每个 2s tick 都重复请求。 */
-    let bakeRequested = false
     let poll = 0
     // ★ 未确认前先按「未就绪」处理：宁可多显示 100ms 的等待面，也不要在第一次 probe
     //   返回之前就把 `<video>` 挂上去——那一瞬间它会开始拉 /stream，而冷缓存下这条流
@@ -155,12 +153,9 @@ export function useStreamReadiness(
         return
       }
       setState({ id: itemId, phase: 'preparing', staticReady: false })
-      // BUG-799：只触发一次。旧实现每 2s 无条件 `bakeMediaItem`，即使没有任何
-      // 播放也在持续向引擎补 spawn 请求，是「无消费者仍持续起 ffmpeg」的前端驱动源。
-      if (!bakeRequested) {
-        bakeRequested = true
-        void bakeMediaItem(itemId)
-      }
+      // ★ 2026-11-10：这里原本会 `bakeMediaItem(itemId)` 让引擎落盘代理（BUG-799 的
+      // 「只触发一次」就是在压制它的空转）。预烤链路已下线（BUG-866 第二轮 A 案：
+      // 直投是默认，ffmpeg 是兜底）⇒ 门控只**问**状态，不再驱动任何转码。
       if (Date.now() - startedAt > prepareMaxMs()) {
         setState({ id: itemId, phase: 'ready', staticReady: false })
         return
