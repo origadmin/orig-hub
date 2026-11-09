@@ -2361,10 +2361,13 @@ export function TgPanel(
     const label = choice.title.trim()
     if (!label) return
     try {
-      const picked = filters.find((f) => f.label === label || f.keyword === label)
-      if (!picked) {
-        await addTgMonitorFilter({ keyword: label, label })
-        setFilters(await listTgMonitorFilters())
+      // 缓存入库升级：仅当勾选「添加到收集规则」才写入 TG 监控筛选（BUG-484 标题即筛选的延续）。
+      if (choice.addToRule !== false) {
+        const picked = filters.find((f) => f.label === label || f.keyword === label)
+        if (!picked) {
+          await addTgMonitorFilter({ keyword: label, label })
+          setFilters(await listTgMonitorFilters())
+        }
       }
       const target =
         filterCache.kind === 'item'
@@ -4627,6 +4630,12 @@ interface IngestChoice {
   seriesId?: number
   title: string
   /**
+   * 缓存入库升级：是否同时写入「收集规则」（TG 监控筛选）。
+   * 缺省 = true（延续 BUG-484「标题即筛选」：入库即补一条 keyword=label 的规则，
+   * 否则筛选面板看不到刚入库的这批内容）。取消勾选 ⇒ 只入库、不建规则。
+   */
+  addToRule?: boolean
+  /**
    * BUG-766：入库**编号方案**（弹窗编号区三选一）。
    * - `append`（缺省）：追加，该季 MAX+1 连续，caption 集号优先；
    * - `fromStart`：从 1 起按**传入顺序**落位；该集号已有内容 ⇒ 并入那一集（主源/次源）；
@@ -4667,6 +4676,35 @@ export function parseEpisodeHint(text?: string): number | null {
 /** 名称归一化（BUG-595 同名近似冲突判据）：去空白、全半角、大小写。 */
 function normTitle(s: string): string {
   return s.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+}
+
+/**
+ * 缓存入库升级：标题**自动分割**。
+ *
+ * 空格与 `#` 都作为分隔符，把一句标题拆成若干关键词 —— 例：
+ * 「我的剧集 #EP3 第二季」→ `["我的剧集", "EP3", "第二季"]`。
+ * 拆出的关键词用于「查询已有剧集」匹配（见 `FilterCacheDialog` 的 `visible`）。
+ *
+ * - `splitTitleSegments` 保留原样（展示用）；
+ * - `splitTitleTokens` 归一化（NFKC + 小写 + 去空白）后去重（匹配用）。
+ */
+export function splitTitleSegments(raw: string): string[] {
+  return raw
+    .split(/[\s#]+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0)
+}
+function splitTitleTokens(raw: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const seg of splitTitleSegments(raw)) {
+    const t = normTitle(seg)
+    if (t && !seen.has(t)) {
+      seen.add(t)
+      out.push(t)
+    }
+  }
+  return out
 }
 
 /**
@@ -4745,6 +4783,8 @@ function FilterCacheDialog(props: {
   const [renameText, setRenameText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  /** 收集规则：默认勾选（延续 BUG-484 标题即筛选）。取消 ⇒ 只入库不建规则。 */
+  const [addToRule, setAddToRule] = useState(true)
   /*
    * ★ BUG-766（用户 2026-11-04：「入库3条件…这些都应该是入库的时候可选的,
    *    单个视频就算了,多个视频必然存在顺序问题」）：**编号区 + 顺序区**。
@@ -4830,9 +4870,20 @@ function FilterCacheDialog(props: {
   const exact = all.find((s) => s.title === trimmed)
   const near = !exact && trimmed ? all.find((s) => normTitle(s.title) === normTitle(trimmed)) : undefined
   const chosen = selectedId != null ? all.find((s) => s.id === selectedId) ?? null : exact ?? null
-  const visible = trimmed
-    ? all.filter((s) => normTitle(s.title).includes(normTitle(trimmed)))
-    : all
+  /** 缓存入库升级：标题按空格 / `#` 拆成关键词，任一命中即候选；命中更多者排前。 */
+  const tokens = splitTitleTokens(trimmed)
+  const visible =
+    tokens.length === 0
+      ? all
+      : all
+          .map((s) => {
+            const t = normTitle(s.title)
+            const hit = tokens.reduce((n, tok) => n + (t.includes(tok) ? 1 : 0), 0)
+            return { s, hit }
+          })
+          .filter((x) => x.hit > 0)
+          .sort((a, b) => b.hit - a.hit)
+          .map((x) => x.s)
   /** 同名近似冲突：只在「用户想新建」且与已有仅差空白/大小写/全半角时拦一次。 */
   const dupWarn = !chosen && !forceNew && !!near
 
@@ -4849,6 +4900,7 @@ function FilterCacheDialog(props: {
       props.onSubmit({
         seriesId: chosen.id,
         title: chosen.title,
+        addToRule,
         numbering: {
           mode: numberingMode,
           startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
@@ -4869,6 +4921,7 @@ function FilterCacheDialog(props: {
     }
     props.onSubmit({
       title: trimmed,
+      addToRule,
       numbering: {
         mode: numberingMode,
         startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
@@ -4951,6 +5004,14 @@ function FilterCacheDialog(props: {
           autoFocus
           data-testid="tg-filter-cache-name"
         />
+
+        {/* 缓存入库升级：标题按空格 / # 自动拆关键词，用于匹配已有剧集（可见反馈） */}
+        {trimmed && (/\s/.test(trimmed) || trimmed.includes('#')) ? (
+          <p className="mt-1 text-[11px] text-muted" data-testid="tg-filter-cache-tokens">
+            {zh ? '识别关键词：' : 'Keywords: '}
+            {splitTitleSegments(trimmed).join(' · ')}
+          </p>
+        ) : null}
 
         {/* 选择：已有剧集单选列表（标题 + 集数 + 最近更新） */}
         <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-md border border-border-subtle/70">
@@ -5289,6 +5350,20 @@ function FilterCacheDialog(props: {
                 : `Create “${trimmed}”`}
           </p>
         ) : null}
+
+        {/* 缓存入库升级：可选项「添加到收集规则」（默认勾选，延续标题即筛选）。
+            取消 ⇒ 只入库、不写入 TG 监控筛选规则。 */}
+        <label className="mt-2 flex items-center gap-2 text-[12px]" data-testid="tg-filter-cache-add-rule-row">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={addToRule}
+            onChange={(e) => setAddToRule(e.target.checked)}
+            data-testid="tg-filter-cache-add-rule"
+          />
+          <span className="text-fg-mid">{t('tg.addToCollectionRule')}</span>
+        </label>
+
         <div className="mt-3 flex items-center justify-end gap-2">
           <Button
             variant="outline"

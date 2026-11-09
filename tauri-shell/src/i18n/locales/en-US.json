@@ -1355,6 +1355,7 @@
   "tg.ingestEtaMinSec": "≈{m}m {s}s left",
   "tg.ingestGoLibrary": "View in library",
   "tg.ingestNotInLibrary": "Not in library yet",
+  "tg.addToCollectionRule": "Add to collection rule",
   "tg.ingestPending": "Pending",
   "tg.ingestPreparing": "Preparing",
   "tg.ingestStalled": "No progress for {n}s",

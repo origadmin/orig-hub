@@ -1355,6 +1355,7 @@
   "tg.ingestEtaMinSec": "剩余 ≈{m} 分 {s} 秒",
   "tg.ingestGoLibrary": "去媒体库查看",
   "tg.ingestNotInLibrary": "尚未入库",
+  "tg.addToCollectionRule": "添加到收集规则",
   "tg.ingestPending": "待处理",
   "tg.ingestPreparing": "准备中",
   "tg.ingestStalled": "已 {n} 秒无进展",
