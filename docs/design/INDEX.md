@@ -27,6 +27,7 @@
 | 功能域 | 功能设计书（检索主线） | 状态 | 入口 |
 |---|---|---|---|
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
+| **合集容器 / `.ohc`** | [`specs/feature-ohc.md`](specs/feature-ohc.md) | ✅ 功能设计书（2026-11-09） | **格式字节级真源** [`standards/ohc-format.md`](../standards/ohc-format.md)；入口 → 打包作业 → 逐段播放 → 端点 / 字段；§1.1 有语义对照、§14 有待裁定项 |
 | 全局状态栏（底栏） | [`specs/shell-statusbar.md`](specs/shell-statusbar.md) | ✅ 模块规格 | 9 项状态 / 渲染 / 接口字段 / 频率（**单模块契约，非端到端链路**） |
 | 媒体库 / 文件域 | `specs/feature-media-library.md` | ❌ 待补 | 暂查 `prd/media-library-*.md` + `standards/module.md` |
 | 剧集域 | `specs/feature-media-episode.md` | ❌ 待补 | 暂查 `architecture/series-module-boundary.md` 等 3 份 |
@@ -36,9 +37,13 @@
 | 插件 / 转码 | `specs/feature-plugins.md` | ❌ 待补 | 暂查 `decisions/plugin-*` |
 | 设置 / 存储 | `specs/feature-settings.md` | ❌ 待补 | 暂查 `standards/context-actions.md` |
 
-**示范：要查「下载的设计和实现逻辑」** → 打开 `specs/feature-download.md` → 读 §0 速查表 →
+**示范 A：要查「下载的设计和实现逻辑」** → 打开 `specs/feature-download.md` → 读 §0 速查表 →
 按行跳到 `standards/download-api.md`（接口）/ `download-status.md`（状态）/
 `DownloadPanel.tsx`（组件）/ `data-refresh.md`（频率）。
+
+**示范 B：要查「`.ohc` 格式设计在哪」** → 打开 `specs/feature-ohc.md` →
+字节布局/字段/判据跳 [`standards/ohc-format.md`](../standards/ohc-format.md)（唯一真源）、
+入口/按钮/端点/频率留在功能设计书、`BUG-851.md` 只作原始裁定与实现进度证据。
 **不要**从四桶里按文件名猜，也**不要**拿 `docs/README.md §三` 的旧导读表当检索入口（那是历史快照）。
 
 ---
@@ -54,6 +59,7 @@
 |---|---|---|---|
 | **全局状态栏（底栏）** | `specs/shell-statusbar.md` | 现行规格 | ✅ 有（标杆） |
 | **下载 / 任务列表** | **`specs/feature-download.md`**（检索主线）+ `standards/download-api.md`（接口真源）+ `download-status.md` / `download-progress.md` / `download-row.md` / `data-refresh.md` + `context-actions.md` / `buttons.md` / `ui-entries.md` | 功能设计书 + 8 份横向标准 | ✅ **功能设计书（标杆）**；单模块规格待补。注：`architecture/download-activity-api-contract-2026-10-22.md` 已标 `superseded`，端点口径以 `download-api.md` 为准 |
+| **合集容器 / `.ohc`** | **`specs/feature-ohc.md`**（检索主线）+ **`standards/ohc-format.md`**（格式唯一真源）+ `bugs/BUG-851.md`（裁定/进度证据）+ `bugs/BUG-850.md`（零转码实测） | 功能设计书 + 横向格式标准 | ✅ 功能设计书；单模块规格（播放器/对话框）待补。注：格式此前只写在缺陷档，2026-11-09 已提升为正式标准 |
 | 数据刷新模型 | `standards/data-refresh.md` | 现行标准 | ❌ 待补 |
 | 媒体库 / 文件域 | `prd/media-library-layout-prd-2026-09-28.md` + `prd/media-library-management-prd-2026-09-22.md` | PRD | ❌ 待补 |
 | 剧集域 | `architecture/series-module-boundary.md` + `architecture/episode-binding-model-decision-2026-09-29.md` + `architecture/episode-segment-model-2026-09-29.md` | 架构 / 模型 | ❌ 待补 |
@@ -87,6 +93,7 @@
 | 标准 | 作用 |
 |---|---|
 | **`design-doc-standard.md`** | **文档写作元标准**：归档/检索双维度、14 章矩阵、四类文档各写什么、功能设计书模板与缺口纪律（**回答「文档该写哪些」**） |
+| **`ohc-format.md`** | **`.ohc` 容器格式唯一真源**：16B header / 28B+title index / 拼接段 / 10 条铁律 / 9 条反向证伪判据（2026-11-09 从 `BUG-851.md` 提升） |
 | `module-spec.md` | **单模块设计规格模板**（代码前置文档；新增/改动模块先填） |
 | `module.md` | 双舱边界 / 目录归属 / 分层依赖 |
 | `module-interface-boundary.md` | 模块 ↔ 接口调用的横向归属边界 |
@@ -106,6 +113,7 @@
 
 **功能设计书**（依 `standards/design-doc-standard.md` 14 章模板，按功能域一份）：
 - `feature-download.md` — **下载 / 任务列表**：入口→按钮→展示→组件→后端→接口→频率→字段→状态→原型→验收→缺口（标杆，2026-11-09）
+- `feature-ohc.md` — **合集容器 / `.ohc`**：格式真源链接→入口→打包作业→逐段播放器→端点/频率/字段→语义对照→13 项缺口（2026-11-09）
 
 **模块规格**（依 `standards/module-spec.md` §1–§7，按单模块一份）：
 - `shell-statusbar.md` — 全局状态栏：状态显示 / 渲染 / 接口字段 / 更新频率（标杆，已实现）

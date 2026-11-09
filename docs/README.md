@@ -18,6 +18,12 @@
 > 「整理之后更乱了」后补上的检索维度，判据见 `design-doc-standard.md §0`。
 > 下方 §三 的导读表是**历史快照**，不是检索入口；查功能请走 `INDEX.md §0`。
 >
+> **★ 格式 / 协议类规格**（例：`.ohc` 容器的字节布局、字段、判据）由 `docs/standards/` 的
+> 横向标准承载，功能设计书只链过去、不复制字节表。当前已立：
+> [`standards/ohc-format.md`](standards/ohc-format.md)（`.ohc` 格式唯一真源）+
+> [`design/specs/feature-ohc.md`](design/specs/feature-ohc.md)（端到端检索主线）。
+> 查「`.ohc` 设计在哪」从 `INDEX.md §0` 的功能导航表起。
+>
 > **已接入 `AGENTS.md §0`**（2026-11-09 用户授权全量整理）：新会话会自动触达本入口。
 
 ---
@@ -336,6 +342,7 @@
 | `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
+| `docs/design/specs/feature-ohc.md` | delivery | engine+shell | implemented | 2026-11-09 | 是 | download-engine/crates/orig-media/src/och.rs; download-engine/crates/orig-media/src/transcode.rs; download-engine/crates/orig-media/src/routes.rs |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 
 <!-- INDEX:END -->

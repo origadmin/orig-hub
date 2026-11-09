@@ -140,7 +140,8 @@ front-matter 必须含 `status / topic / module / date / decided-by / decided-at
 ## 4. 功能设计书模板（`specs/feature-<域>.md`）
 
 > 这是用户描述的「入口 → 按钮 → 展示 → 后端 → 前端 → 组件 → 内容 → 接口 → 频率 → 字段」的固化形式。
-> **标杆实现**：`docs/design/specs/feature-download.md`。
+> **标杆实现**：`docs/design/specs/feature-download.md`（下载域）、
+> `docs/design/specs/feature-ohc.md`（`.ohc` 合集域，示范「格式真源单独成横向标准、功能设计书只做汇编」）。
 
 ```
 ---
@@ -190,6 +191,7 @@ scope: <功能域边界>
 | 域 | 文件 | 状态 |
 |---|---|---|
 | 下载 / 任务列表 | `feature-download.md` | ✅ 标杆（2026-11-09） |
+| 合集容器 / `.ohc` | `feature-ohc.md` | ✅ 功能设计书（2026-11-09）；格式真源 `standards/ohc-format.md` |
 | 全局状态栏（底栏） | `shell-statusbar.md` | ✅ 模块规格（非端到端链路） |
 | 媒体库 / 文件域 | `feature-media-library.md` | ❌ 待补 |
 | 剧集域 | `feature-media-episode.md` | ❌ 待补 |
@@ -226,3 +228,7 @@ scope: <功能域边界>
 
 - 2026-11-09 初版：确立归档/检索双维度、14 章矩阵、五类写作标准、功能设计书模板与缺口纪律。
   起因是用户对 2026-11-09 重归档「整理后更乱」的质询；不移动任何已有文件。
+- 2026-11-09 追加：用户质询「`.ohc` 格式设计在哪？顺便把设计标准梳理下」后发现该格式此前
+  只写在缺陷档 `docs/bugs/BUG-851.md`。据此补 `specs/feature-ohc.md`（14 章）与
+  `standards/ohc-format.md`（格式唯一真源），并确立「格式/协议类规格单独成横向标准、
+  功能设计书只做汇编链接」的分工；§5 功能域清单同步加行。
