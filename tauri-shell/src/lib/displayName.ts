@@ -1,7 +1,7 @@
 /**
  * 内容**显名唯一解析函数**（D24-A / BUG-310）。
  *
- * 规则（用户 2026-10-14 拍板，`docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md` §15.1）：
+ * 规则（用户 2026-10-14 拍板，`docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md` §15.1）：
  *
  * ```
  * 用户自定义集名  ＞  剧名 + 集号（单集用剧名）  ＞  来源原文

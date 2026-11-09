@@ -32,7 +32,7 @@ export const SERIES_KINDS: readonly SeriesKind[] = ['series', 'collection', 'alb
 /**
  * 内容类型 —— 与后端 `media_item.content_type` 的合法枚举**逐字对应**
  * （2026-11-06 用户「2>c 完整版」裁定；设计见
- * `docs/design/content-type-and-cache-status.md` §2.1）。
+ * `docs/design/architecture/content-type-and-cache-status.md` §2.1）。
  *
  * 正片（main）之外还有 PV / PT / 花絮 / 预告 / 特典：这些是**内容**的属性，
  * 不是剧集槽位的属性，所以列挂在 `media_item` 而不是 `media_episode`。

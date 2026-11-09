@@ -14,14 +14,14 @@
  * **域间零直接 import**（设计原则 4）：跨域只允许 `navigate()` 与全局 `MediaViewer` 两条通道。
  * 本文件是 `navigate()` 的唯一真源 —— 禁止在组件里散写 `setView('tg')` 之类直改。
  *
- * 界面形态真值：`docs/design/module-restructure-2026-10-13/prototype/index.html`（v3）。
+ * 界面形态真值：`docs/design/decisions/module-restructure-2026-10-13/prototype/index.html`（v3）。
  * 高亮规则见 `prototype/app.js::syncNav()`，本文件的注释逐条对应。
  */
 
 /**
  * 一级域（六项）。顺序即侧栏自上而下。
  *
- * **「剧集」独立成域（2026-10-30 用户裁定，出处 `docs/design/series-module-boundary.md`）**：
+ * **「剧集」独立成域（2026-10-30 用户裁定，出处 `docs/design/architecture/series-module-boundary.md`）**：
  * 用户原话「剧集功能我在考虑是否需要独立出来。因为他属于单独的功能脱离于文件管理」，
  * 结论记在该文档 §推荐「先 B」—— B = 独立为一级导航。
  *
@@ -117,7 +117,7 @@ export const FILE_CATEGORIES: readonly FileCategory[] = [
 export type FileMode = 'cat-all' | `cat:${FileCategory}`
 
 /**
- * 剧集域树选择（2026-10-30 用户裁定 B 方案，出处 `docs/design/series-module-boundary.md`）。
+ * 剧集域树选择（2026-10-30 用户裁定 B 方案，出处 `docs/design/architecture/series-module-boundary.md`）。
  *
  * **从 `FileMode` 里切出来，不是加进去**：`FileMode` 的文件视角（`cat-all` /
  * `cat:<kind>`）与剧集视角（`lib-series` / `series:<id>`）是两套信息架构，
@@ -176,7 +176,7 @@ export interface NavState {
  * - `'channels'`          频道层·全部（分组管理列表）
  * - `` `group:${string}` ``   频道层·某分组（分组管理列表）
  *
- * 设计出处：`docs/design/tg-secondary-menu-2026-10-20.md` §3。
+ * 设计出处：`docs/design/decisions/tg-secondary-menu-2026-10-20.md` §3。
  */
 export type TgMode =
   | 'search'

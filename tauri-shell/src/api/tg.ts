@@ -268,7 +268,7 @@ export function markTgChannelRead(channelId: number | string): Promise<{ ok: boo
  * 所以这里返回的 `kicked=false` **不是失败**：另一路同步正在跑，下一轮会接着翻。
  *
  * `untilDate` 只收 `YYYY-MM-DD`（服务端按 UTC 当日 00:00 解释）。契约见
- * docs/design/PATH-WIRE-CONTRACT.md 同级的第 2 点评估文档。
+ * docs/design/architecture/PATH-WIRE-CONTRACT.md 同级的第 2 点评估文档。
  */
 export function startTgMonitorBackfill(
   channelId: number | string,

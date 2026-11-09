@@ -98,7 +98,7 @@
 > - **现状与代价**: R10 是 PRD 里唯一需新增存储的需求（`media_episode` 加 2 列：
 >   `play_pos_ms`、`last_played_at`）。不定 → PRD P0 边界不明，R10 悬空，
 >   且 implementation-plan 无法收口。
-> - **设计锚点**: `docs/design/media-library-management-prd-2026-09-22.md` R10
+> - **设计锚点**: `docs/design/prd/media-library-management-prd-2026-09-22.md` R10
 > - **请求**: 选 A 还是 B？
 >
 > **A. 与「单集多视频」同期做**

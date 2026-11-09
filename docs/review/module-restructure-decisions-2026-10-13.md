@@ -3,7 +3,7 @@
 - 状态：**IA 相关决策已全部签字（2026-10-13：D2/D7/D10/D12/D13/D14/D15/D16/D17=A）**；
   D3/D4/D6/D8/D9 不阻塞 IA，到对应里程碑前补批。回填方式：条目下「已选：X + 日期」。
 - 上游已拍板决策（2026-10-11，本清单不重议）：文件管理为纲（D1=A）、ffmpeg 应用内受管安装（D2=A）、局域网 HTTP 只读共享 + 认证（D3=A），见 `docs/review/product-direction-decisions-2026-10-09.md`。
-- 背景设计：`docs/design/module-restructure-2026-10-13/spec.md`。
+- 背景设计：`docs/design/decisions/module-restructure-2026-10-13/spec.md`。
 
 ---
 
@@ -11,12 +11,12 @@
 
 - **问题**: 一级导航按「功能域」组织还是继续让「下载状态档」与功能模块平级？
 - **现状与代价**: 现状 `tauri-shell/src/components/Sidebar.tsx` 的 ViewId 为 `all/downloading/paused/completed/media/tg/settings`——7 个一级入口里 4 个是同一任务集合的筛选档；产品已定为「以媒体/文件管理为核心」，导航里却没有「文件」的位置；「共享」已拍板要做，继续平铺只会更乱。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/spec.md`（§3.1 五域 IA）、`docs/design/module-restructure-2026-10-13/01-frontend-architecture.md`（目录与组件处置）、`docs/design/module-restructure-2026-10-13/05-ui-wireframes.md`（线框）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/spec.md`（§3.1 五域 IA）、`docs/design/decisions/module-restructure-2026-10-13/01-frontend-architecture.md`（目录与组件处置）、`docs/design/decisions/module-restructure-2026-10-13/05-ui-wireframes.md`（线框）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 五域导航：下载/文件/TG 采集/共享/设置，状态档内嵌下载模块（推荐）**
 
-- 涉及: `tauri-shell/src/components/Sidebar.tsx`、`tauri-shell/src/components/MainLayout.tsx`、新建 `tauri-shell/src/nav/index.ts` 与 `tauri-shell/src/domains/{download,files,tg,share,settings}/`；M0 任务全量见 `docs/design/module-restructure-2026-10-13/tasks.md`
+- 涉及: `tauri-shell/src/components/Sidebar.tsx`、`tauri-shell/src/components/MainLayout.tsx`、新建 `tauri-shell/src/nav/index.ts` 与 `tauri-shell/src/domains/{download,files,tg,share,settings}/`；M0 任务全量见 `docs/design/decisions/module-restructure-2026-10-13/tasks.md`
 - 量化: ViewId 7→5；新增 2 个面板外壳（Files/Share）+ 5 个域目录；移动约 10 个组件；零后端/零 API/零 DB 变更
 - 回归风险: 低——M0 只搬运与薄包裹，明令禁止改数据流；主要风险是导入路径与 i18n 漏网，由 UI verify 逐域截图拦截
 - 后果: 导航与产品定位一致；后续 M2「文件夹」视图、M5 共享都有现成位置；跨模块跳转统一为 navigate 契约
@@ -45,7 +45,7 @@
 
 - **问题**: 代码层已零 TG 依赖的媒体库（media.rs 6576 行、9 张 media_* 表、整个 /api/media/*）物理上寄宿在需 TG 凭证才启动的 orig-tg 进程里，部署形态选哪条？
 - **现状与代价**: 不用 TG 的用户媒体库永远不可用（`docs/bugs/BUG-172.md` open/critical）；自愈拉错服务（probe 9877 / ensure 9876）；媒体/ TG 14+ 表同住 store.db，代码注释自注临时安排。不定 → BUG-172 无法关闭，文件事实层与 ffmpeg/共享的服务归属全部悬置。
-- **设计锚点**: `docs/design/media-service-deployment-decision-2026-09-28.md`（推荐 D2-A→D1-B，本文档是补拍板）、`docs/design/module-restructure-2026-10-13/02-backend-architecture.md`、`docs/design/module-restructure-2026-10-13/03-data-model-and-migration.md`、`docs/MEDIA-DESIGN.md`
+- **设计锚点**: `docs/design/architecture/media-service-deployment-decision-2026-09-28.md`（推荐 D2-A→D1-B，本文档是补拍板）、`docs/design/decisions/module-restructure-2026-10-13/02-backend-architecture.md`、`docs/design/decisions/module-restructure-2026-10-13/03-data-model-and-migration.md`、`docs/MEDIA-DESIGN.md`
 - **请求**: 选 A、B、C 还是 D（不做）？
 
 **A. 拆库（library.db）+ 媒体迁入 orig-daemon（推荐）**
@@ -82,7 +82,7 @@
 
 - **问题**: 现状硬解自动探测已接线（`routes.rs` 的 FFMPEG_CONFIG OnceCell），但用户覆盖只有环境变量 ORIG_TG_HWACCEL，设置无 UI、无持久化、启动后不可改。可设置能力提前到 M1 还是等 M4 受管安装一起？
 - **现状与代价**: 硬解兼容问题（HEVC 卡顿/花屏）用户无法在应用内自救，只能改环境变量重启；设置·播放引擎区块若 M1 只读，用户看到诊断结果却无操作可做。
-- **设计锚点**: `docs/design/product-direction-and-ffmpeg-2026-10-09.md`（PD-T01 可诊断、PD-T06 硬解默认）、`docs/design/engine-lock-thread-ffmpeg-2026-10-13.md`（ELT-T05/06 可设置缺失）、`docs/design/module-restructure-2026-10-13/04-api-contracts.md`（§1 契约）
+- **设计锚点**: `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md`（PD-T01 可诊断、PD-T06 硬解默认）、`docs/design/architecture/engine-lock-thread-ffmpeg-2026-10-13.md`（ELT-T05/06 可设置缺失）、`docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md`（§1 契约）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. M1 即做：诊断端点 + 持久化配置 + 转码泵即时生效（推荐）**
@@ -112,7 +112,7 @@
 
 - **问题**: 用户已裁定「使用编译二进制、只用接口、使用服务」。落地时二进制从哪来、以什么形态被调用，需要一次定死，避免 M4 实施期反复。
 - **现状与代价**: 现状外部子进程路线已在转码泵验证可行，但二进制靠用户自行安装/PATH 碰运气，501 高发；能力探测与配置散在 routes.rs/OnceCell；不钉版本与哈希则受管安装没有供应链基线。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/06-ffmpeg-integration-analysis.md`（§3 分发对比、§4 调用模型）、`docs/design/product-direction-and-ffmpeg-2026-10-09.md`（PD-T03/D2=A）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/06-ffmpeg-integration-analysis.md`（§3 分发对比、§4 调用模型）、`docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md`（PD-T03/D2=A）
 - **请求**: 分发选 A/B/C，调用形态是否批准「按需子进程 + 宿主 ffmpeg 服务模块（不做常驻 ffmpeg 进程）」随 A 一并确认？
 
 **A. 官方静态构建受管下载（gyan/BtbN，版本+sha256 钉死，在线/手动/离线三路径）+ 按需子进程，daemon 内 ffmpeg 服务模块统一接口（推荐）**
@@ -142,7 +142,7 @@
 
 - **问题**: 未来 TG 之外的采集插件以独立二进制交付已明确；分歧在「插件能带来多少自己的 UI」——完全由宿主标准渲染（稳定但表现力受限），还是允许插件自带前端包（灵活但宿主升级易被第三方改崩）。
 - **现状与代价**: 现状 TgPanel 约 2600 行高度定制，是唯一插件的「特例 UI」；若每个插件照此办理，导航/播放器/缓存/设置会出现 N 套实现，播放性能纪律（07 文档 §6「播放器只有一个」）与 i18n/兼容全部失守。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/08-plugin-architecture.md`（§6 标准描述符、§7 扩展点清单、§9 conformance）、`docs/design/module-restructure-2026-10-13/07-playback-performance-contract.md`
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/08-plugin-architecture.md`（§6 标准描述符、§7 扩展点清单、§9 conformance）、`docs/design/decisions/module-restructure-2026-10-13/07-playback-performance-contract.md`
 - **请求**: 选 A、B 还是 C？
 
 **A. v1 描述符驱动：插件不带 JS，宿主按 manifest 能力 + 标准描述符统一渲染，TG 先改造成参考插件（推荐）**
@@ -172,7 +172,7 @@
 
 - **问题**: 07 文档给出 L0 原生直出 → L1 重封装(-c copy) → L2 GPU 硬解转码 → L3 软解兜底的档级策略；需要拍板是否按此实现，以及在途 draft「预转码优先（playback-delivery-optimal）」是否进入本期。
 - **现状与代价**: 现状 stream-first 按需转码（501 当 ffmpeg 缺失），多版本调优后流畅度勉强合格；不分档则「能直出的也转码」（性能净损失）或「该兜底的没兜底」（卡死）；预转码虽把编码移出播放路径，但占空间、与播放争抢资源，且与拆库同窗口推进会放大回归面。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/07-playback-performance-contract.md`（§2 档级、§5 基线与阈值）、`docs/design/playback-delivery-optimal-2026-10-13.md`、`docs/design/module-restructure-2026-10-13/06-ffmpeg-integration-analysis.md` §5
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/07-playback-performance-contract.md`（§2 档级、§5 基线与阈值）、`docs/design/architecture/playback-delivery-optimal-2026-10-13.md`、`docs/design/decisions/module-restructure-2026-10-13/06-ffmpeg-integration-analysis.md` §5
 - **请求**: 选 A、B 还是 C？
 
 **A. 档级策略：L0 直出优先，L1 -c copy，L2 硬解，L3 软解兜底，L4 引导安装；预转码不进本期（推荐）**
@@ -198,7 +198,7 @@
 
 ---
 
-> 以下 D7-D12 为二轮修订（用户 2026-10-13 反馈，见 `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`）。**D11 取代 D1，D8 细化 D5**；D1-D6 中被取代条目不再执行，其余继续有效。
+> 以下 D7-D12 为二轮修订（用户 2026-10-13 反馈，见 `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`）。**D11 取代 D1，D8 细化 D5**；D1-D6 中被取代条目不再执行，其余继续有效。
 >
 > **同日三轮追加 D13（最高效力）：D13 取代 D11**——五项一级 + 双树、全部文件只显示成品、媒体库并入全部文件树。
 
@@ -208,7 +208,7 @@
 
 - **问题**: 用户要求下载成为全局监控模式，连 TG 缓存任务也纳入。TG 是独立二进制插件，跨进程聚合能否做到、做到什么形态需要拍板。
 - **现状与代价**: daemon `GET /api/activity`（`crates/orig-daemon/src/activity.rs`，BUG-077 方案 a）**已在生产代码中聚合引擎任务与 TG 缓存任务**：只读聚合、控制分流、不造假暂停、插件不可达恒 200 五铁律齐备；前端完全未消费。TG 侧快照端点仍读 SQLite（BUG-085，5s 轮询缓解），插件数放大后不可接受。不决定 → 「下载中/暂停/完成」三档继续只反映引擎，TG 任务在 TG 面板自管，每接一个插件任务管理再做一套。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§1 架构调整/扇出预算/红线）、`download-engine/crates/orig-daemon/src/activity.rs`（既有聚合原型）、`docs/design/module-restructure-2026-10-13/08-plugin-architecture.md`
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§1 架构调整/扇出预算/红线）、`download-engine/crates/orig-daemon/src/activity.rs`（既有聚合原型）、`docs/design/decisions/module-restructure-2026-10-13/08-plugin-architecture.md`
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 泛化为插件级全局监控：注册表聚合 + jobs 内存快照准入 + daemon 控制代理 + 下载模块统一消费（推荐）**
@@ -242,7 +242,7 @@
 
 - **问题**: D5-A 定的「描述符驱动、插件不带 JS」方向不变，但一块万能描述符装不下 TG（2600 行定制 UI）；需要把统一化细化为宿主内置的有限标准屏类型。
 - **现状与代价**: TgPanel 三栏高度定制，若每插件照此办理则导航/播放器/任务/i18n 出现 N 套实现；生态调查（09 §2.1）显示候选插件收敛为 source/fetcher/drive 三型，对应四类屏幕即可覆盖。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§2.2 分型、§2.4 标准屏注册表）、`docs/design/module-restructure-2026-10-13/08-plugin-architecture.md`（§6/§9）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§2.2 分型、§2.4 标准屏注册表）、`docs/design/decisions/module-restructure-2026-10-13/08-plugin-architecture.md`（§6/§9）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 四块标准屏：source-browser / url-task / drive-tree / accounts-login，宿主统一渲染，插件只给 schema+数据，TG 先换壳（推荐）**
@@ -272,7 +272,7 @@
 
 - **问题**: 独立二进制插件如何进系统、何时被拉起需要一次定死。TG 现状是「配置开即常驻」（daemon 拉起 + tg_supervise 看护），但 yt-dlp 类工具不需要常驻，全部常驻会白占内存与进程位。
 - **现状与代价**: daemon 已具备进程托管全套机制（端口顺延/就绪等待/Popen 托管/崩溃自愈，`crates/orig-daemon/src/state.rs`），但写死单个 tg_child；无安装/注册流程，第三方二进制没有落位与校验规则。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§2.5 生命周期）、`docs/design/module-restructure-2026-10-13/06-ffmpeg-integration-analysis.md`（受管安装三路径范式）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§2.5 生命周期）、`docs/design/decisions/module-restructure-2026-10-13/06-ffmpeg-integration-analysis.md`（受管安装三路径范式）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 三路径安装 + manifest 注册门禁 + always/on-demand/manual 三启动模式 + supervisor 泛化（推荐）**
@@ -304,7 +304,7 @@
 
 - **问题**: 用户明确禁止第三级 Navi；账号要求完全在设置内且必须支持多账户；同时既有 TG「设计问题不大（主要渲染卡顿）」，要求保留现有数据模型。
 - **现状与代价**: TgPanel 用 groupMode/detail/selectedId 三套状态形成「分组→组内频道→消息」三级钻取；账号块在面板左上角，AccountsPanel 在设置内已有登录状态机但仅单账户；缓存任务每秒轮询在视图内，是卡顿来源之一。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§3 两级布局/账号/多账户评估/卡顿治理）、`tauri-shell/src/components/TgPanel.tsx`（L330-343、L1484-1820 现状）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§3 两级布局/账号/多账户评估/卡顿治理）、`tauri-shell/src/components/TgPanel.tsx`（L330-343、L1484-1820 现状）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 两级布局 + 账号进设置 + 契约/表预留 account_id，多账户排 M7（推荐）**
@@ -334,7 +334,7 @@
 
 - **问题**: D1 原推荐为五域（媒体库并入文件域内 rail）。用户二轮明确要求以现有 Nav 为基础评估下载/文件/媒体库三者，且媒体库现状独立工作良好；需要拍板最终导航。
 - **现状与代价**: 现状 7 项（全部文件、下载中、暂停、完成、媒体库、TG、设置）中 3 项是同一任务集合的状态档；缺「共享」位。不决定 → IA 在五域/六域间摇摆，M0 无法开工。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§5 演进映射/层级铁律/三层职责）、`tauri-shell/src/components/Sidebar.tsx`（现状 ViewId）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§5 演进映射/层级铁律/三层职责）、`tauri-shell/src/components/Sidebar.tsx`（现状 ViewId）
 - **请求**: 选 A、B 还是 C（维持现状）？
 
 **A. 六项：文件/下载/媒体库/TG 采集/共享/设置，三状态档收为下载模块内 tabs，文件为默认首页（推荐）**
@@ -366,7 +366,7 @@
 
 - **问题**: 用户提问「设置里面开启插件？然后共享里面开启具体功能？」需要拍板交互与职责切分。
 - **现状与代价**: 共享零实现（spec P5）；若只在共享页放一个总开关，则网卡/端口/令牌根等服务配置与目标管理混杂；若只在设置开启，则用户无法管理「共享了什么」。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§4 两级模型/安全口径）、`docs/design/module-restructure-2026-10-13/04-api-contracts.md`（share 令牌面契约）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§4 两级模型/安全口径）、`docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md`（share 令牌面契约）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 两级：设置开服务（网卡/端口/令牌根），共享域管目标（库/剧集/标签/条目集，每目标独立开关令牌二维码有效期）（推荐）**
@@ -400,7 +400,7 @@
 
 - **问题**: 二轮 D11 的六项 IA 被用户指出核心设计错误：没有沿用现状 Sidebar「全部文件 chevron 展开 + 双点击区」的最佳实现，且媒体库平铺「内容」与「文件事实层 / 策划层」职责切分矛盾。用户已逐条拍板四点：①全部文件只显示成品，失败任务归入下载页；②媒体库需要合并（如何合并本文给方案）；③媒体库去内容化、保留剧集详情成员管理、新增未归档口；④下载页即全局监控，TG 无暂停。需要把四点固化为一条可执行的终裁。
 - **现状与代价**: 现状「全部文件」与下载三档共用 `DownloadList`（`MainLayout.tsx:177-189,267-268`），点进分类看到的是下载任务记录（含失败行）而不是内容本身；媒体库 rail 平铺全部条目（`MediaLibraryPanel.tsx`）。不决定 → 文件/任务/策划三套心智继续混叠，M0 无法开工；BUG-082「失败由全部文件兜底」的旧口径也继续与新模型冲突。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§9 终态树/成品边界/合并表/代码处置）、`tauri-shell/src/components/Sidebar.tsx`（L130-149 chevron 双点击原语、L269-293 分类子树）、`tauri-shell/src/components/MainLayout.tsx`（L177-189 现状全部文件即任务表）、`tauri-shell/src/components/MediaLibraryPanel.tsx`（rail/items/series/tags 拆解对象）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§9 终态树/成品边界/合并表/代码处置）、`tauri-shell/src/components/Sidebar.tsx`（L130-149 chevron 双点击原语、L269-293 分类子树）、`tauri-shell/src/components/MainLayout.tsx`（L177-189 现状全部文件即任务表）、`tauri-shell/src/components/MediaLibraryPanel.tsx`（rail/items/series/tags 拆解对象）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 五项一级 + 两棵树 + 全部文件只显示成品 + 媒体库并入（推荐，即用户四点裁定）**
@@ -434,7 +434,7 @@
 
 - **问题**: D13 定了五项 + 双树的结构，但用户追问「全部文件」「下载」两个标题是否合适、「TG 采集」叫法是否合理，需要把文案一并拍死，避免实施期各写各的。
 - **现状与代价**: 现状 i18n（`zh-CN.json:2-8` / `en-US.json:2-8`）为 `nav.all=全部文件/All Files`、三档「下载中/已暂停/已完成」、`nav.tg=Telegram`（中英文现状都不是「TG 采集」）。不决定 → M0 改 ViewId 时命名沿用旧口径，「全部」是与旧三任务档相对的历史遗留，新模型已无对应物；后续改名要再动 i18n/testid/截图基线。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§10.3 命名评估）、`tauri-shell/src/i18n/locales/zh-CN.json`、`en-US.json`、`tauri-shell/src/components/ContextBar.tsx`（TITLE_KEY 标题复用 nav.*）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§10.3 命名评估）、`tauri-shell/src/i18n/locales/zh-CN.json`、`en-US.json`、`tauri-shell/src/components/ContextBar.tsx`（TITLE_KEY 标题复用 nav.*）
 - **请求**: 三处命名选哪套——A（文件 / 下载 / Telegram，推荐）、B（全部保留现状文案）、C（不做改名决策、实施期再定）？
 
 **A. 「文件」「下载」「Telegram」（推荐）**
@@ -464,7 +464,7 @@
 
 - **问题**: 用户问共享（及全局）是否采用「主导航 → 次级菜单 → 内容」三级分布。需要决定三级是概念统一还是连载体也统一；共享的二级内容（共享目标/访问记录）放哪。
 - **现状与代价**: 现状设置已是「一级 → 内容区左分区 → 表单」三级；TG 是「一级 → 模块内两栏主从」；文件/下载将是侧栏树。不决定 → 共享实施时可能把「目标/日志」塞进侧栏变成第三个树，或各模块 L2 形态由实现者随意发挥，侧栏随插件增多再次膨胀（TG 禁三级 Navi 的教训重演）。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§10.5 三型分治表、§3 TG 两级、§4 共享两级）、`tauri-shell/src/components/SettingsPanel.tsx`（现状内容区左分区）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§10.5 三型分治表、§3 TG 两级、§4 共享两级）、`tauri-shell/src/components/SettingsPanel.tsx`（现状内容区左分区）
 - **请求**: L2 分治规则选 A（推荐）、B（一切二级进侧栏树）、C（不做统一规则）？
 
 **A. 三级概念统一、L2 载体按型分治；共享用内容区 segmented（推荐）**
@@ -494,7 +494,7 @@
 
 - **问题（产品语言）**: 用户的明确需求是——**东西一旦「好」了（HTTP 下载完成、TG 缓存完成、本地导入完成），就必须出现在「文件」里**，不需要用户再做一次「加入媒体库」动作。取证发现三条口径缺口需要定死：①TG 缓存路径现状已满足（AGENTS §5「缓存即入库」：缓存成功必写 `media_item(source='tg')`），但**引擎 HTTP 下载完成不写库**——只落磁盘 + 任务记录，所以下载完的视频在文件管理里看不到，这是必须补的缺口（写入随 D2=A 落在 daemon，不经 TG）；②TG 图片可能有条目但本地无字节（hasMediaBytes=false），要不要显示、怎么显示；③v3 原型里的「库根目录 chips」是本轮新发明的物理目录浏览维度，现状没有，本期做不做。
 - **现状与代价**: 引擎完成任务只落磁盘 + 完成记录。在 D2=A（媒体已确定迁入 daemon、脱离 TG）前提下，「谁写库」已明确为 daemon 核心面；本条只决定**完成后何时可见、卡片如何分级、是否引入目录浏览**。不定 → 用户下载/缓存完的东西在文件管理随机消失（「我下的东西在哪」），或 v1 被偷塞目录浏览与自动分类形成两个竞争维度。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§10.2 C1-C4，C1 已定/D2=A，本条覆盖 C2/C3/C4、§5.2 ingest 叙述）、AGENTS.md §5「缓存即入库」（TG 路径现状即此语义）、`docs/design/media-service-deployment-decision-2026-09-28.md`（D2-A→D1-B 已选路径）、`download-engine/crates/orig-tg/src/media.rs`（upsert_media_item 现状唯一实现，L1596，将随 D2 迁入 daemon）、`tauri-shell/src/lib/mediaSources.ts`（source 类型 tg/oss/s3/netdisk/local）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§10.2 C1-C4，C1 已定/D2=A，本条覆盖 C2/C3/C4、§5.2 ingest 叙述）、AGENTS.md §5「缓存即入库」（TG 路径现状即此语义）、`docs/design/architecture/media-service-deployment-decision-2026-09-28.md`（D2-A→D1-B 已选路径）、`download-engine/crates/orig-tg/src/media.rs`（upsert_media_item 现状唯一实现，L1596，将随 D2 迁入 daemon）、`tauri-shell/src/lib/mediaSources.ts`（source 类型 tg/oss/s3/netdisk/local）
 - **请求**: 选 A、B 还是 C？（用户 2026-10-13 已选 A）
 
 **A. 所有来源的成品完成即自动进入文件管理（daemon 完成即入库）+ 无字节条目标「在线」可见 + v1 不做目录浏览（已选）**
@@ -524,7 +524,7 @@
 
 - **问题**: D8 定义了 source/fetcher/drive 三型插件，但 IA 只设计了 TG（source 型）的位置；yt-dlp（fetcher，无浏览面）与未来网盘（drive，有文件树）从哪进、占不占一级位此前没有结论。
 - **现状与代价**: 现状无插件体系，TG 是固定硬编码一级；该入口遗漏在四轮自查中首次登记，尚无代码依赖。不决定 → 第一个非 TG 插件落地时临时加位（fetcher 可能白占一个一级项点进去只有一个 URL 框；drive 可能被塞进 TG 式面板），IA 与 D8 标准屏契约失配再返工。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§2 插件调查、§10.5 L2 分治、§10.6 入口查漏）、D8（标准屏注册表）、D15（主从型 L2）
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§2 插件调查、§10.5 L2 分治、§10.6 入口查漏）、D8（标准屏注册表）、D15（主从型 L2）
 - **请求**: 入口策略选 A（推荐）、B（所有插件统一进「采集」分区）、C（不做，每插件单独评审）？
 
 **A. 固定五项 + 已启用 source/drive 插件按品牌名动态获一级位；fetcher 无一级位、挂新建下载（推荐）**
@@ -577,8 +577,8 @@
   根因是**三条入库路径只有一条建剧**（`ensure_series` 建剧；`register_media_item_t0` 与
   `import_media_items` 不建）。不决定 → 「未归档」口永远有内容、成品墙永远混着不可播条目、
   标签 TAB 永远空转，且 M2-T02/T03 会按错误口径继续施工。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`
-  （§9.1 树、§9.3 合并表）、`docs/design/module-restructure-2026-10-13/tasks.md`
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`
+  （§9.1 树、§9.3 合并表）、`docs/design/decisions/module-restructure-2026-10-13/tasks.md`
   （M2-T02 第 2 条、M2-T03）、`docs/bugs/BUG-304.md`（四点登记与可证伪判据）、
   `tauri-shell/src/nav/index.ts`（`LibraryGroup` / `FileMode`）、
   `tauri-shell/src/components/MediaLibraryPanel.tsx:285/1207/1311`、
@@ -682,8 +682,8 @@
   未认领条目建剧；BUG-307 正在撤回 D19-⑦ 的「单一视频入口」合并。不决定 → 视频/剧集关系
   10 天内第三次摇摆（D13 两轴 → D19-⑦ 合并 → BUG-307 撤回），M2 ingest 与 M0 入口都无法定案；
   且 HTTP 下载一上线（BUG-299/M2-T01）就会为每个独立文件造一个单集剧集，剧集墙被散片淹没。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§11 本条展开）、
-  `docs/design/module-restructure-2026-10-13/tasks.md`（M2-T01/T02/T03、M0-T03）、
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§11 本条展开）、
+  `docs/design/decisions/module-restructure-2026-10-13/tasks.md`（M2-T01/T02/T03、M0-T03）、
   `docs/bugs/BUG-307.md`（撤回合并、恢复两入口）、`docs/bugs/BUG-296.md`（TG 来源 96/438 漏编，全部 source=tg）、
   `docs/bugs/BUG-297.md`（条目不承载来源/组定位）、`download-engine/crates/orig-tg/src/media.rs:3780`（file_items_into_series 现状不区分来源）
 - **请求**: 选 A、B 还是 C（不做）？（用户 2026-10-14 已选 A）
@@ -734,8 +734,8 @@
 - **现状与代价**: 入库索引只活在 TG 弹窗里且只显频道名（BUG-220 open）；下载列表前端零消费
   /api/activity（BUG-300）；TG 任务删除端点已有独立三档语义（api/tg.ts:519 clearCacheTasks）；
   媒体库红线已规定清缓存不删 media_item（AGENTS §5），但任务记录层无此保护。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§13）、
-  `docs/design/module-restructure-2026-10-13/tasks.md`（M3-T03/M4 追加）、
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§13）、
+  `docs/design/decisions/module-restructure-2026-10-13/tasks.md`（M3-T03/M4 追加）、
   `tauri-shell/src/store/useStore.ts:488`（clearCompleted 逐条 DELETE）、
   `tauri-shell/src/api/tg.ts:455-523`（cache_task 删除端点族）、BUG-220/300
 - **请求**: 选 A、B 还是 C？（用户 2026-10-14 已选 A）
@@ -781,8 +781,8 @@
 - **现状与代价**: 相册组（TG grouped_id）已有组键唯一索引与分批归并；频道连续剧（最常见追剧形态）
   分批即分裂（BUG-292 open）；生产库 96/438 条漏编（BUG-296 open，46 条有字节）；
   active_cache_task_covering（store.rs:1155）只覆盖活跃任务；媒体挂给「相邻前一条视频」而非按组清单。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§14）、
-  `docs/design/ingest-fact-layer-2026-10-13.md`（逐条台账修复设计）、
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§14）、
+  `docs/design/architecture/ingest-fact-layer-2026-10-13.md`（逐条台账修复设计）、
   BUG-292/296/297/118/060/112（open/in_progress 群）、
   `download-engine/crates/orig-tg/src/routes.rs:2280-2400`（ensure_series/append_episodes_ranged 现状）
 - **请求**: 选 A、B 还是 C？（用户 2026-10-14 已选 A）
@@ -823,8 +823,8 @@
   纠扩展名）已在；同名冲突已正确处理（不覆盖时 `name (1).ext`，覆盖需显式勾选，routes.rs:250）；
   TG 归仓名 `{msg_id}-{caption_slug}{ext}` 在 `<库根>/<chat_slug>-<chat_id>/`（cache.rs:145）；
   AddDownloadDialog 已有保存目录/分类/覆盖控件（AddDownloadDialog.tsx:77-96）。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§14）、
-  `docs/design/module-restructure-2026-10-13/tasks.md`（M2 追加）、
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§14）、
+  `docs/design/decisions/module-restructure-2026-10-13/tasks.md`（M2 追加）、
   `download-engine/crates/orig-daemon/src/config.rs:537-578`（resolve_output(_classified)）、
   AGENTS.md §5（文件名顺序与扩展名纠正红线）
 - **请求**: 选 A、B 还是 C？（用户 2026-10-14 已选 A）
@@ -866,8 +866,8 @@
   代价是同字节必多份）；media_item 无 hash 列（grep 仅命中 hashtag 标签）；
   `routes.rs:1809` 标题只取 caption 首行、空则空串；三个编辑面板直写三层；
   无任何批量重命名/归位入口。相关缺陷已登记 **BUG-309（hash 去重）/310（显示名）/311（批量整理）**。
-- **设计锚点**: `docs/design/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§15）、
-  `docs/design/module-restructure-2026-10-13/tasks.md`（M2 追加 T09）、
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§15）、
+  `docs/design/decisions/module-restructure-2026-10-13/tasks.md`（M2 追加 T09）、
   BUG-100（共享路径误删字节——CAS 必须引用计数）、BUG-309/310/311、AGENTS.md §5（删除联动红线）
 - **请求**: 选 A、B 还是 C？（用户 2026-10-14 已选 A）
 

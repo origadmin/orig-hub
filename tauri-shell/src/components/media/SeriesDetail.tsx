@@ -341,7 +341,7 @@ interface LightboxState {
 /**
  * 剧集详情**容器** —— 形态 = **左右主从（左选集 / 右单集显示与编辑）**。
  *
- * 规范真源：`docs/design/media-episode-image-handover-2026-09-28.md`
+ * 规范真源：`docs/design/decisions/media-episode-image-handover-2026-09-28.md`
  * （用户 2026-09-29 拍板进产品：「最基础的，左右布局，跑马灯」）：
  *   - **左栏** = 剧集总览（海报/标题/标签/剧集级操作）+ **选集器**（§2.5 原话：
  *     「集选择应该在所有(剧集)的左栏」）。
@@ -804,7 +804,7 @@ export function SeriesDetail(props: {
   const curIsLast = curIdx < 0 || curIdx >= detail.episodes.length - 1
 
   /**
-   * ②c：按内容类型分桶（设计 `docs/design/content-type-and-cache-status.md` §2.2）。
+   * ②c：按内容类型分桶（设计 `docs/design/architecture/content-type-and-cache-status.md` §2.2）。
    * 正片仍占分集序列（集号/季分组/上下移全部沿用原逻辑）；PV/PT/花絮/预告/特典
    * 不能挤进正片集号，否则「S1E3」会指向一段预告 —— 它们单独进「附带内容」桶。
    * 老后端不下发 `contentType` 时一律按 `main` 兜底 ⇒ 存量剧集外观不变。
@@ -1691,7 +1691,7 @@ export function SeriesDetail(props: {
    * 目标条目由 `lib/seriesFrame.ts` 单点选定，避免各消费点再写一遍条件。
    *
    * 预算丢弃不是失败（有限重试）；真解码失败才记住并保留 ICON。抽出的帧只作
-   * 本次会话展示、不写库（`docs/design/episode-frame-poster.md` §2.5）。
+   * 本次会话展示、不写库（`docs/design/decisions/episode-frame-poster.md` §2.5）。
    */
   const [seriesFrame, setSeriesFrame] = useState<string | null>(null)
   const [seriesFrameFailed, setSeriesFrameFailed] = useState(false)
@@ -2040,7 +2040,7 @@ export function SeriesDetail(props: {
                   className="h-full w-full"
                 />
               ) : seriesFrame ? (
-                /* 运行时抽帧兜底：dataUrl 不落库，见 docs/design/episode-frame-poster.md §2.5 */
+                /* 运行时抽帧兜底：dataUrl 不落库，见 docs/design/decisions/episode-frame-poster.md §2.5 */
                 <img
                   src={seriesFrame}
                   alt={detail.title}

@@ -116,11 +116,36 @@ def days_since(date: str) -> int | None:
         return None
 
 
+DESIGN_BUCKETS = ("architecture", "decisions", "prd", "specs")
+
+
 def design_files(root: str) -> list[str]:
-    d = os.path.join(root, "docs", "design")
-    if not os.path.isdir(d):
+    """Return design doc paths relative to docs/design/, including the bucket dir.
+
+    Since 2026-11-09 design/ is grouped into architecture|decisions|prd|specs
+    (see docs/design/INDEX.md), names carry a bucket prefix, e.g.
+    "architecture/blob-store-design.md". This keeps rel_design() and every
+    os.path.join(..., "design", name) below resolving correctly.
+
+    Scope is deliberately limited to the first level of each bucket plus any
+    still-unfiled root .md: nested doc packages (e.g.
+    decisions/module-restructure-2026-10-13/) are self-contained proposal bundles
+    with their own README/spec/tasks and were never part of this gate before the
+    regrouping, so pulling them in would widen the gate's coverage. INDEX.md is
+    navigation, not a design doc, and is excluded from the generated index block.
+    """
+    base = os.path.join(root, "docs", "design")
+    if not os.path.isdir(base):
         return []
-    return sorted(f for f in os.listdir(d) if f.endswith(".md"))
+    out: list[str] = []
+    for bucket in DESIGN_BUCKETS:
+        d = os.path.join(base, bucket)
+        if not os.path.isdir(d):
+            continue
+        out.extend(f"{bucket}/{f}" for f in sorted(os.listdir(d)) if f.endswith(".md"))
+    out.extend(f for f in sorted(os.listdir(base))
+               if f.endswith(".md") and f != "INDEX.md")
+    return sorted(out)
 
 
 def rel_design(name: str) -> str:

@@ -12,7 +12,7 @@ landed-in: D1/D2/D3 全部裁定（各节「裁定解读」）；D3 取证底座
 # 待拍板决策清单（产品方向 · 2026-10-09）
 
 > **格式真源**：`docs/rules/decision-spec.md`。机器门禁 `scripts/check-decisions.py`。
-> **背景文档**：`docs/design/product-direction-and-ffmpeg-2026-10-09.md`（评估、优先度、**任务表 §4.2**）。
+> **背景文档**：`docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md`（评估、优先度、**任务表 §4.2**）。
 >
 > **读法**：每条是「A / B / 不做」三选一，各带 `涉及 / 量化 / 回归风险 / 后果`。
 > **你只需判断取舍，不需要补充信息。**
@@ -25,7 +25,7 @@ landed-in: D1/D2/D3 全部裁定（各节「裁定解读」）；D3 取证底座
 | 待拍板数 | **0**（D1=A / D2=A / D3=A，均 2026-10-11 裁定；留档备追溯） |
 | 裁定人 | 产品负责人 |
 | 裁定方式 | 逐条回「选 A / B / 不做」即可；**不需要补充信息** |
-| 裁定后动作 | ① 该节改标「**已决**」并写明裁定解读（原选项留痕，不删）；② 回填本文 front-matter 的 `decided-by`/`decided-at`；③ 同步 `docs/design/product-direction-and-ffmpeg-2026-10-09.md` 的 §4.2 任务表（D1→`PD-T04`、D2→`PD-T03`、D3→`PD-T05` 解除阻塞）与 front-matter |
+| 裁定后动作 | ① 该节改标「**已决**」并写明裁定解读（原选项留痕，不删）；② 回填本文 front-matter 的 `decided-by`/`decided-at`；③ 同步 `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` 的 §4.2 任务表（D1→`PD-T04`、D2→`PD-T03`、D3→`PD-T05` 解除阻塞）与 front-matter |
 | 阻塞关系 | ~~D1 阻塞 `PD-T04`~~（已决=A，**PD-T04 解除阻塞**；前置：先改写 `MEDIA-DESIGN.md` 唯一事实源）；~~D3 阻塞 `PD-T05`~~（已决=A，**PD-T05 解除阻塞**；前置：认证/绑定/限速复验）；~~D2 阻塞 `PD-T03`~~（已决=A，**PD-T03 解除阻塞**；前置：供应链 sha256/代理/离线）。**三条全部裁定，无待拍板阻塞项** |
 | 逾期规则 | 依 `docs/rules/doc-first.md` §4.1 的 **C1c**：`decided-at` 起 14 天仍无 `landed-in` ⇒ 门禁告警。**本清单尚无 `decided-at`，故不触发** |
 | 全部裁定前 | front-matter 保持 `status: draft`、`decided-by: —` —— 新会话读到本文件**不得**把任一选项当既成事实执行 |
@@ -48,10 +48,10 @@ landed-in: D1/D2/D3 全部裁定（各节「裁定解读」）；D3 取证底座
 - **现状与代价**: 现状**没有任何通用文件管理能力** —— 所有「文件」操作都被媒体域包裹
   （`download-engine/crates/orig-tg/src/routes.rs:168` 的 `/api/media/scan`、`:88-89` 导入、
   `:132-135` 剧集内移动）。而媒体库已被裁定为**独立核心模块、不依赖 TG**
-  （`docs/MEDIA-DESIGN.md:11-16`、`docs/design/media-service-deployment-decision-2026-09-28.md:5-6`）。
+  （`docs/MEDIA-DESIGN.md:11-16`、`docs/design/architecture/media-service-deployment-decision-2026-09-28.md:5-6`）。
   产品负责人的表述是「核心在文件管理（视频为主，其他次之）」——**「其他次之」在当前架构里没有家**。
   不定 → 无法开工 P2；先做后定则很可能做出与媒体库**两套事实**（同一文件在两个模块里各有状态）。
-- **设计锚点**: `docs/design/product-direction-and-ffmpeg-2026-10-09.md` §3.2「张力一」
+- **设计锚点**: `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` §3.2「张力一」
   - 冲突: `docs/MEDIA-DESIGN.md:11-16` 把 M3 媒体库定为「唯一事实源」；
     若文件管理另立事实源，与该条冲突，须先显式改写该条。
 - **请求**: 选 A 还是 B？
@@ -64,7 +64,7 @@ landed-in: D1/D2/D3 全部裁定（各节「裁定解读」）；D3 取证底座
   `download-engine/crates/orig-daemon/src/routes.rs`（**将新建**通用文件端点）
 - 量化: 新增 1 组通用文件端点（浏览/移动/删除，估 4~6 个）+ 1 个一级导航位；
   重排 `Sidebar.tsx` 现有三档下载导航；影响 2 个既有面板
-- 回归风险: 高 —— 触碰已验收的剧集内页信息架构（`docs/design/media-episode-image-handover-2026-09-28.md`
+- 回归风险: 高 —— 触碰已验收的剧集内页信息架构（`docs/design/decisions/media-episode-image-handover-2026-09-28.md`
   是当前形态真源）与「媒体库唯一事实源」裁定
 - 后果: 最贴合你的表述，「其他次之」的文件有家；但需要一次信息架构重写，
   且必须同步改写 `docs/MEDIA-DESIGN.md:11-16` 的「唯一事实源」条款。**部分可逆**（导航可回退，数据模型改动不可逆）
@@ -101,11 +101,11 @@ landed-in: D1/D2/D3 全部裁定（各节「裁定解读」）；D3 取证底座
   离线可用性三项须先拍定。原 A/B/C 选项下方留痕不删。
 - **问题**: ffmpeg 缺失时，是产品自己下载安装，还是检测到并引导用户安装？
 - **现状与代价**: BUG-230 把播放翻转为 stream-first 后，**ffmpeg 是唯一播放路径**，
-  但产品里没有安装、没有版本管理、没有一个设置项（`docs/design/product-direction-and-ffmpeg-2026-10-09.md` §1.1）。
+  但产品里没有安装、没有版本管理、没有一个设置项（`docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` §1.1）。
   缺失时 orig-tg 回 501（`download-engine/crates/orig-tg/src/routes.rs:3438-3443`），
   前端停载遮罩，文案却让用户「确认后台服务正在运行」（`tauri-shell/src/i18n/locales/zh-CN.json:316`）——**指错方向**。
   不定 → 每台新机器第一次播放都失败，且用户无从下手。
-- **设计锚点**: `docs/design/product-direction-and-ffmpeg-2026-10-09.md` §2.2 / §2.3
+- **设计锚点**: `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` §2.2 / §2.3
 - **请求**: 选 A 还是 B？
 
 **A. 应用内自动安装 / 更新（受管理组件）**
@@ -162,7 +162,7 @@ landed-in: D1/D2/D3 全部裁定（各节「裁定解读」）；D3 取证底座
   也就是说：一旦监听非环回，**限速 / 背压 / 并发会立刻从「不存在的问题」变成真问题**，
   还缺认证、绑定策略、防火墙引导、TLS。
   不定 → P3 无法开工；先做后定则可能先上线一个**无认证的局域网服务**，是安全事故而非功能。
-- **设计锚点**: `docs/design/product-direction-and-ffmpeg-2026-10-09.md` §3.2「张力二」
+- **设计锚点**: `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` §3.2「张力二」
 - **请求**: 选 A 还是 B？
 
 **A. 局域网 HTTP 只读共享（本机起服务，链接/扫码观看）** ← **已决（2026-10-11）**

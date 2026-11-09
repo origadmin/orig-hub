@@ -81,8 +81,8 @@ superseded-by: —
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `docs/design/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（`SeriesDetail.tsx:542-593` 仍为裸按钮；`EpisodeExpanded.tsx` 是死代码，不作判据） |
-| `docs/design/episode-segment-model-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/decisions/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（`SeriesDetail.tsx:542-593` 仍为裸按钮；`EpisodeExpanded.tsx` 是死代码，不作判据） |
+| `docs/design/architecture/episode-segment-model-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
 
 ## 顶层文档
 | 文档 | 主题 | 状态 | 日期 | 说明 |
@@ -108,6 +108,20 @@ superseded-by: —
 ---
 
 ## 2. 状态标注规范（强制 front-matter）
+
+> **目录布局（2026-11-09 起，用户授权全量整理）**：`docs/design/` 已按
+> `architecture/`（架构/模型/契约）、`decisions/`（评估/裁定/提案）、`prd/`（需求）、
+> `specs/`（现行模块规格）四类分层，分类规则与「模块 → 权威文档」映射见
+> [`docs/design/INDEX.md`](../design/INDEX.md)。
+>
+> **本文件及 `scripts/check-docs.py` 中出现的 `docs/design/*.md` 一律指这四个分类目录
+> 下的第一层 `*.md`**（枚举口径以 `check-docs.py::design_files()` 为准）。
+> `docs/design/INDEX.md` 是导航文件、`decisions/module-restructure-2026-10-13/` 是自包含的
+> 提案包，两者均**不按单篇设计文档**计入门禁。新模块须先依
+> [`docs/standards/module-spec.md`](../standards/module-spec.md) 写规格再写代码。
+>
+> 下文 E1/E10 等条目中的「24 篇 / `ls docs/design/*.md`」是 **2026-09-29 的历史快照**，
+> 作为立项证据保留，不作为当前枚举口径。
 
 ### 2.1 字段规格
 
@@ -359,7 +373,7 @@ python scripts/check-docs.py --fix                 # 自动生成/刷新 docs/RE
 
 ### 7.3 已完成的示范样板
 
-- `docs/design/episode-multi-source-design-2026-09-22.md` 已补 front-matter：
+- `docs/design/decisions/episode-multi-source-design-2026-09-22.md` 已补 front-matter：
   `status: draft` + `decided-by/decided-at: —` + `landed-in: 无（未落地，活的 `SeriesDetail.tsx:542-593` 仍为裸按钮）`。
   ⇒ **这份 806 行、7 天前写好的设计，从此对新 Session 有确定答案：草稿、未裁定、未落地。**
 

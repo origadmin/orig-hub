@@ -1,11 +1,16 @@
-# docs 索引（唯一入口）
+# docs 索引（全仓文档入口）
 
-> **为什么有这个文件**：本目录有 40+ 篇设计/规则文档 + 182 条缺陷档。此前**没有任何索引**，
+> **为什么有这个文件**：本目录有 60+ 篇设计文档 + 规则 + 850+ 条缺陷档。此前**没有可用索引**，
 > 新会话只能 `ls docs/design/` 靠文件名猜哪份是当前真源、哪份已作废、哪份还在等裁定。
-> 实测代价：`episode-multi-source-design-2026-09-22.md`（806 行、含完整任务分解）
-> 写好 **7 天**无人跟进，期间两次重构都从零重判「剧集内页该怎么改」。
 >
-> **本文件只做一件事：告诉新会话「有哪些文档、讲什么、是否还生效」。**
+> **本文件是入口，不是全量清单**：
+> - 设计文档的**分类清单与模块映射**已抽到 [`docs/design/INDEX.md`](docs/design/INDEX.md)（按
+>   `architecture / decisions / prd / specs` 四类归档，并给出「模块 → 权威文档」映射）。
+> - 强制标准集中在 [`docs/standards/`](standards/)，其中 [`module-spec.md`](standards/module-spec.md)
+>   是**模块设计规格模板**（代码前置文档，新增/改动模块先填）。
+> - 缺陷索引在 [`docs/bugs/README.md`](bugs/README.md)（git-bug 为唯一事实来源）。
+>
+> **已接入 `AGENTS.md §0`**（2026-11-09 用户授权全量整理）：新会话会自动触达本入口。
 
 ---
 
@@ -17,10 +22,9 @@
 | 2 | **`docs/README.md`**（本文件） | 文档地图 —— 不读它就会重判已有结论 |
 | 3 | `docs/rules/decision-spec.md` | 待拍板项的强制结构（六段 + 9 条） |
 | 4 | `docs/rules/bug-registry.md` | 缺陷登记规格 + 索引行规格 + 门禁行为 |
-| 5 | `docs/bugs/README.md` | 缺陷索引（182 条，逐条可查） |
+| 5 | `docs/bugs/README.md` | 缺陷索引（852 条存量档，逐条可查；git-bug 为状态唯一事实来源） |
 
-> ⚠️ **本必读集目前不会自动加载**。要让它被 Agent 自动发现，需要在 `AGENTS.md` 新增
-> 一节 §0 指向本文件（**尚未授权，未改动**）。在授权前，本索引只能靠人工/会话内提示触达。
+> ✅ **本入口已接入 `AGENTS.md §0`**（2026-11-09 授权），新会话会自动加载本索引。
 
 ---
 
@@ -34,14 +38,19 @@
 | `superseded` | 已被后续文档取代（`superseded-by` 指新文档） |
 | **`未标注`** | **该文档没有状态字段** —— 既不能视为生效，也不能视为作废。**用前必须人工核实** |
 
-> 全量扫描实测（2026-09-29）：42 篇非缺陷文档中，**仅 3 篇有 `status:` 字段**
-> （`episode-multi-source-design-2026-09-22.md` / `episode-segment-model-2026-09-29.md` /
-> `doc-first.md`）。其余 39 篇为 `未标注`。
+> 全量扫描实测（2026-09-29 起，2026-11-09 复核）：60+ 篇设计文档中，多数**仍无 `status:` 字段**，
+> 不能视为生效也不能视为作废，用前必须翻正文核实结论是否被后续文档取代（见 `docs/design/INDEX.md` §二）。
 > **这不是本文件的缺陷，是文档缺元数据的现状** —— 补标需逐篇核实，不许猜。
 
 ---
 
-## 三、设计文档（`docs/design/`，35 篇）
+## 三、设计文档（`docs/design/`，59 篇，已按类型重归档）
+
+> **2026-11-09 重归档**：原 `docs/design/` 平铺 59 篇按类型移入
+> `architecture/`（架构/模型/契约）、`decisions/`（评估/裁定/提案）、`prd/`（需求）、
+> `specs/`（现行模块规格）四个子目录，分类规则与完整清单见
+> [`docs/design/INDEX.md`](docs/design/INDEX.md)。下方 §3.1–§3.9 的「一句话说明」保留为
+> 各文档的导读；**权威的模块 → 文档映射也以 INDEX.md 为准**。
 
 ### 3.1 媒体库 · 剧集内页（**改这里之前必读**）
 
@@ -249,64 +258,65 @@
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据 |
 |---|---|---|---|---|---|---|
-| `docs/design/PATH-WIRE-CONTRACT.md` | governance | docs | draft | — | 否 | 无 |
-| `docs/design/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
-| `docs/design/TG-BACKFILL.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
-| `docs/design/blob-store-design.md` | storage | docs | draft | — | 否 | 无 |
-| `docs/design/byte-ownership-amendment-2026-09-24.md` | governance | docs | draft | 2026-09-24 | 否 | 无 |
-| `docs/design/cache-root-unification-2026-09-28.md` | storage | docs | draft | 2026-09-28 | 否 | 无 |
-| `docs/design/content-type-and-cache-status.md` | media-library | engine+shell | decided | 2026-11-06 | 否 | download-engine/crates/orig-media/src/media.rs · routes.rs · tauri-shell/src/api/media.ts · tauri-shell/src/components/media/* |
-| `docs/design/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
-| `docs/design/download-activity-api-contract-2026-10-22.md` | download | engine+shell | draft | 2026-10-22 | 否 | docs/design/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复） |
-| `docs/design/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
-| `docs/design/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |
-| `docs/design/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 部分（**ELT-T01 / ELT-T03 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；ELT-T02 / T04~T07 未开工） |
-| `docs/design/episode-binding-model-decision-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
-| `docs/design/episode-cover-and-layout-2026-09-29.md` | media-episode | shell | draft | 2026-09-29 | 否 | 无（本文不改动任何源码） |
-| `docs/design/episode-frame-poster.md` | media-library | shell | decided | 2026-11-06 | 否 | tauri-shell/src/lib/seriesFrame.ts · tauri-shell/src/components/media/SeriesDetail.tsx |
-| `docs/design/episode-internal-ia-v2-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
-| `docs/design/episode-internal-ia.md` | media-episode | engine+shell | draft | — | 否 | 无 |
-| `docs/design/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/components/media/SeriesDetail.tsx:542-593` 仍是两个裸按钮、无质量信息、无锁定态 —— 与本文 §5.1「改动后」形态完全不符。注：`EpisodeExpanded.tsx:153-196` 同形态，但它是**零 importer 的孤儿代码**，不能作为落地判据） |
-| `docs/design/episode-segment-model-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无（本文不改动任何代码） |
-| `docs/design/episode-source-and-library-ux-2026-09-29.md` | governance | shell | draft | 2026-09-29 | 否 | 无 |
-| `docs/design/frontend-perf-modularization-2026-10-30.md` | governance | docs | draft | 2026-10-30 | 否 | 无 |
-| `docs/design/ingest-fact-layer-2026-10-13.md` | tg | engine+shell | draft | 2026-10-13 | 否 | 无（`IFL-T01`~`IFL-T05` 均未开工；缺陷已登记 `BUG-294` / `BUG-295` / `BUG-296`） |
-| `docs/design/ingest-pipeline-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/ingest-pipeline-boundary-2026-10-17.md` | tg | engine+shell | draft | 2026-10-17 | 否 | 无（IPB-T01~T14 均未开工） |
-| `docs/design/ingest-pipeline-redesign-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
-| `docs/design/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
-| `docs/design/media-library-layout-prd-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
-| `docs/design/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
-| `docs/design/media-service-deployment-decision-2026-09-28.md` | deployment | docs | draft | 2026-09-28 | 否 | 无 |
-| `docs/design/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
-| `docs/design/play-to-ingest-design.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/playback-delivery-optimal-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 无（本文为评估与方案，PBD-T01~PBD-T05 均未开工） |
-| `docs/design/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
-| `docs/design/plugin-standalone-and-db-separation-2026-10-30.md` | governance | docs | draft | 2026-10-30 | 否 | 无 |
-| `docs/design/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
-| `docs/design/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |
-| `docs/design/series-detail-ia-revision-proposal-2026-10-29.md` | media-episode | engine+shell | draft | 2026-10-29 | 否 | 无 |
-| `docs/design/series-module-boundary.md` | media-episode | engine+shell | draft | — | 否 | 无 |
-| `docs/design/storage-layout.md` | media-library | engine+shell | draft | — | 否 | 无 |
-| `docs/design/store-db-split-design-2026-09-29.md` | storage | docs | draft | 2026-09-29 | 否 | 无 |
-| `docs/design/telegram-cache-storage-redesign.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/tg-ingest-surface-unification-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
-| `docs/design/tg-media-confusion-assessment-handover-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
-| `docs/design/tg-media-unified-style-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
-| `docs/design/tg-media-ux-confusion-assessment-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
-| `docs/design/tg-plugin-decoupling-2026-10-30.md` | tg | engine+shell | draft | 2026-10-30 | 否 | 无 |
-| `docs/design/tg-secondary-menu-2026-10-20.md` | tg | shell | draft | 2026-10-20 | 否 | TGM-01 起分批实施（每批一个 BUG 范围内验收，BUG-331 纪律） |
-| `docs/design/tg-source-jump-2026-10-13.md` | tg | shell | draft | 2026-10-13 | 否 | 无（`TGJ-T01`~`TGJ-T04` 均未开工） |
-| `docs/design/tg-ux-assessment-summary.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/tg-ux-implementation-plan.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/tg-ux-tech-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/transcode-conversion-redesign-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
-| `docs/design/transcode-jobs-boundary-review-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
-| `docs/design/unified-format-retention-2026-11-08.md` | media-library | engine+shell | draft | 2026-11-08 | 否 | 无（方案待拍板；未改产品代码） |
+| `docs/design/architecture/PATH-WIRE-CONTRACT.md` | governance | docs | draft | — | 否 | 无 |
+| `docs/design/architecture/TG-BACKFILL.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/architecture/blob-store-design.md` | storage | docs | draft | — | 否 | 无 |
+| `docs/design/architecture/byte-ownership-amendment-2026-09-24.md` | governance | docs | draft | 2026-09-24 | 否 | 无 |
+| `docs/design/architecture/cache-root-unification-2026-09-28.md` | storage | docs | draft | 2026-09-28 | 否 | 无 |
+| `docs/design/architecture/content-type-and-cache-status.md` | media-library | engine+shell | decided | 2026-11-06 | 否 | download-engine/crates/orig-media/src/media.rs · routes.rs · tauri-shell/src/api/media.ts · tauri-shell/src/components/media/* |
+| `docs/design/architecture/download-activity-api-contract-2026-10-22.md` | download | engine+shell | draft | 2026-10-22 | 否 | docs/design/architecture/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复） |
+| `docs/design/architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 部分（**ELT-T01 / ELT-T03 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；ELT-T02 / T04~T07 未开工） |
+| `docs/design/architecture/episode-binding-model-decision-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/architecture/episode-segment-model-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无（本文不改动任何代码） |
+| `docs/design/architecture/frontend-perf-modularization-2026-10-30.md` | governance | docs | draft | 2026-10-30 | 否 | 无 |
+| `docs/design/architecture/ingest-fact-layer-2026-10-13.md` | tg | engine+shell | draft | 2026-10-13 | 否 | 无（`IFL-T01`~`IFL-T05` 均未开工；缺陷已登记 `BUG-294` / `BUG-295` / `BUG-296`） |
+| `docs/design/architecture/media-service-deployment-decision-2026-09-28.md` | deployment | docs | draft | 2026-09-28 | 否 | 无 |
+| `docs/design/architecture/play-to-ingest-design.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/architecture/playback-delivery-optimal-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 无（本文为评估与方案，PBD-T01~PBD-T05 均未开工） |
+| `docs/design/architecture/plugin-standalone-and-db-separation-2026-10-30.md` | governance | docs | draft | 2026-10-30 | 否 | 无 |
+| `docs/design/architecture/series-module-boundary.md` | media-episode | engine+shell | draft | — | 否 | 无 |
+| `docs/design/architecture/storage-layout.md` | media-library | engine+shell | draft | — | 否 | 无 |
+| `docs/design/architecture/store-db-split-design-2026-09-29.md` | storage | docs | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/architecture/telegram-cache-storage-redesign.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/architecture/tg-plugin-decoupling-2026-10-30.md` | tg | engine+shell | draft | 2026-10-30 | 否 | 无 |
+| `docs/design/decisions/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
+| `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/decisions/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
+| `docs/design/decisions/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
+| `docs/design/decisions/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |
+| `docs/design/decisions/episode-cover-and-layout-2026-09-29.md` | media-episode | shell | draft | 2026-09-29 | 否 | 无（本文不改动任何源码） |
+| `docs/design/decisions/episode-frame-poster.md` | media-library | shell | decided | 2026-11-06 | 否 | tauri-shell/src/lib/seriesFrame.ts · tauri-shell/src/components/media/SeriesDetail.tsx |
+| `docs/design/decisions/episode-internal-ia-v2-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/decisions/episode-internal-ia.md` | media-episode | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/components/media/SeriesDetail.tsx:542-593` 仍是两个裸按钮、无质量信息、无锁定态 —— 与本文 §5.1「改动后」形态完全不符。注：`EpisodeExpanded.tsx:153-196` 同形态，但它是**零 importer 的孤儿代码**，不能作为落地判据） |
+| `docs/design/decisions/episode-source-and-library-ux-2026-09-29.md` | governance | shell | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/decisions/ingest-pipeline-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/ingest-pipeline-boundary-2026-10-17.md` | tg | engine+shell | draft | 2026-10-17 | 否 | 无（IPB-T01~T14 均未开工） |
+| `docs/design/decisions/ingest-pipeline-redesign-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
+| `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
+| `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
+| `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
+| `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
+| `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |
+| `docs/design/decisions/series-detail-ia-revision-proposal-2026-10-29.md` | media-episode | engine+shell | draft | 2026-10-29 | 否 | 无 |
+| `docs/design/decisions/tg-ingest-surface-unification-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
+| `docs/design/decisions/tg-media-confusion-assessment-handover-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
+| `docs/design/decisions/tg-media-unified-style-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
+| `docs/design/decisions/tg-media-ux-confusion-assessment-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
+| `docs/design/decisions/tg-secondary-menu-2026-10-20.md` | tg | shell | draft | 2026-10-20 | 否 | TGM-01 起分批实施（每批一个 BUG 范围内验收，BUG-331 纪律） |
+| `docs/design/decisions/tg-source-jump-2026-10-13.md` | tg | shell | draft | 2026-10-13 | 否 | 无（`TGJ-T01`~`TGJ-T04` 均未开工） |
+| `docs/design/decisions/tg-ux-assessment-summary.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/tg-ux-implementation-plan.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/tg-ux-tech-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/transcode-conversion-redesign-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
+| `docs/design/decisions/transcode-jobs-boundary-review-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
+| `docs/design/decisions/unified-format-retention-2026-11-08.md` | media-library | engine+shell | draft | 2026-11-08 | 否 | 无（方案待拍板；未改产品代码） |
+| `docs/design/prd/media-library-layout-prd-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
+| `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
+| `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 
 <!-- INDEX:END -->

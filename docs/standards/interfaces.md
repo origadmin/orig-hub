@@ -185,7 +185,7 @@ daemon → 插件：请求捕获（pull）——按注册表路由，禁止按�
 （缺省 `service` 兼容现状）；`/api/plugins` 快照与 `/api/config.plugins[]` 如实下发 `kind`，
 前端按 kind 渲染不同的启停/诊断形态（binary 无端口无重启，script 无启停子进程）。
 
-**里程碑计划**：见 `docs/design/plugin-system-roadmap-2026-10-29.md`（M-P0～M-P4，
+**里程碑计划**：见 `docs/design/decisions/plugin-system-roadmap-2026-10-29.md`（M-P0～M-P4，
 BUG-520 地基 → 类型模型+注册表泛化 → ffmpeg binary 型接入 → TG 消硬编码回归验证 →
 script/library 已拍板待真实用例）。
 

@@ -1,7 +1,7 @@
 /**
  * 剧集 / 单集两层的**展示判定纯函数**（BUG-171）。
  *
- * 设计约束（`docs/design/media-library-layout-design-2026-09-28.md` §4）：
+ * 设计约束（`docs/design/decisions/media-library-layout-design-2026-09-28.md` §4）：
  *   1. 去重 = **判定归属**，不是隐藏。判定下沉到这里，渲染层只问「该不该渲染这段文本」。
  *   2. **只判 trim 后逐字全等**，绝不做模糊 / 包含 / 相似度匹配 —— 模糊匹配会误杀
  *      真有独立内容的集（PRD §3.2）。

@@ -44,13 +44,13 @@ import type { TgCacheTask, TgChannel } from '../types'
  * ## 为什么必须有「全选 / 删除所选」（BUG-149）
  *
  * 记录只增不减：`cache_task` 没有任何保留策略（无自动 GC），且终态后再次入队是
- * `INSERT` 新行（`docs/design/ingest-pipeline-assessment.md` 3.10）。只有「单条删除」
+ * `INSERT` 新行（`docs/design/decisions/ingest-pipeline-assessment.md` 3.10）。只有「单条删除」
  * 时，清 20 条要 20 次点击加 20 次确认 —— 等于没有清理能力。
  *
  * 曾在 `9bee7b8` 以「清记录是假需求」为由把批量删除整个撤掉：那是**无编号的自主
  * 重构**，且推翻了三天前刚验收的 BUG-054（用户原文「清理需要有全选，部分选择这些吧？
  * 一个一个删？」）。现按 L1 档（多选删除）恢复，依据见
- * `docs/design/ingest-pipeline-redesign-assessment.md` §1.4。
+ * `docs/design/decisions/ingest-pipeline-redesign-assessment.md` §1.4。
  *
  * 清记录**不释放字节**（字节在回收页签）—— 所以记录值得保留，但也不该被当成资产
  * 管理动作：批量删除走原子端点，且必须先确认、如实报出影响面。

@@ -19,7 +19,7 @@ import {
  * 侧栏：六项一级域 + 两棵树（模块重整 M0 · BUG-298 / M0-T01）。
  *
  * **剧集于 2026-10-30 独立成第六个一级域**（用户裁定 B 方案，
- * 出处 `docs/design/series-module-boundary.md`）：此前它是文件树的第一子项
+ * 出处 `docs/design/architecture/series-module-boundary.md`）：此前它是文件树的第一子项
  * （`nav-child-lib-series`），现在是一级项 `nav-series`，位置在「全部下载」与
  * 「采集插件」之间；文件树里不再有剧集视图。
  *
@@ -137,7 +137,7 @@ const DL_KEY: Record<Exclude<DlFilter, 'all'>, string> = {
  * 混入照片剧集、且吃掉独立「剧集」入口（用户报「视频混入了图片 / 视频剧集没分开」）。
  *
  * **2026-10-30 起这里只剩分类子项**：剧集（`nav-child-lib-series`）已升级为一级项
- * `nav-series`（B 方案，出处 `docs/design/series-module-boundary.md`），
+ * `nav-series`（B 方案，出处 `docs/design/architecture/series-module-boundary.md`），
  * 与「视频」分属两个域 —— 两个入口不但分开，而且不再有父子关系。
  */
 
@@ -269,7 +269,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
           {filesOpen && !collapsed && (
             <div className="mt-0.5 space-y-0.5">
               {/* 剧集已于 2026-10-30 独立成一级域（B 方案，出处
-                  `docs/design/series-module-boundary.md`），文件树下不再挂剧集视图 ——
+                  `docs/design/architecture/series-module-boundary.md`），文件树下不再挂剧集视图 ——
                   「文件管理」回到按类型看文件的语义，剧集入口在下方一级项。
                   视频（普通下载）：扁平视频库，落点 cat:video → items 网格（kind=video）。
                   与剧集是两种不同浏览方式，必须分开（2026-10-14 撤回 BUG-306 / D19-⑦ 合并）：
@@ -377,7 +377,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts }: Props)
         {/*
          * ── 剧集域（2026-10-30 用户裁定 B 方案）────────────────────────────
          * 一级项，位置在「全部下载」与「采集插件」之间
-         * （出处 `docs/design/series-module-boundary.md` §B 位置裁定）。
+         * （出处 `docs/design/architecture/series-module-boundary.md` §B 位置裁定）。
          *
          * 为什么是一级项而不是文件树的子项：剧集有独立于文件的实体
          * （`media_series` / `media_episode` / `media_episode_source`）与独立于

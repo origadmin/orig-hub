@@ -1,0 +1,140 @@
+# 设计文档地图（design/ 入口）
+
+> **本文件是 `docs/design/` 的唯一导航入口**。配合 `docs/README.md`（全仓索引）与
+> `docs/standards/`（强制标准）使用。
+>
+> **分类规则（可复现）**：设计文档按"是否现行可照做"分为四类，目录名即类型：
+> - `architecture/` —— 跨模块架构 / 数据模型 / 接口契约 / 引擎机制（偏技术结构，长期有效）。
+> - `decisions/` —— 评估 / 裁定 / PRD 增量 / 路线图 / 提案 / 交接（某一时刻的结论，可能已被取代）。
+> - `prd/` —— 产品需求（用户视角的"要做什么"）。
+> - `specs/` —— **现行模块规格**（代码前置文档，依 `standards/module-spec.md` 模板；
+>   每行代码都要有标准可查）。这是新分类，旧文档未强制；**新模块必须先写 spec 再写代码**。
+>
+> **元规则**：旧文档（`architecture/`、`decisions/`、`prd/`）大多**缺 `status:` 字段**，
+> 不能视为生效也不能视为作废，用前必须翻正文核实结论是否被后续文档取代。
+
+---
+
+## 一、模块 → 权威文档 映射（"这个模块的标准在哪"）
+
+> ✅ = 已有 `specs/` 现行规格；❌ = 仅有评估/架构/PRD，**待补 `specs/`**（即用户质疑的"缺标准"项）。
+
+| 模块 | 权威文档（新路径） | 类型 | 有无 spec |
+|---|---|---|---|
+| **全局状态栏（底栏）** | `specs/shell-statusbar.md` | 现行规格 | ✅ 有（标杆） |
+| 下载域 / 引擎 API | `standards/download-api.md` + `architecture/download-activity-api-contract-2026-10-22.md` | 标准 + 契约 | ❌ 待补 |
+| 数据刷新模型 | `standards/data-refresh.md` | 现行标准 | ❌ 待补 |
+| 媒体库 / 文件域 | `prd/media-library-layout-prd-2026-09-28.md` + `prd/media-library-management-prd-2026-09-22.md` | PRD | ❌ 待补 |
+| 剧集域 | `architecture/series-module-boundary.md` + `architecture/episode-binding-model-decision-2026-09-29.md` + `architecture/episode-segment-model-2026-09-29.md` | 架构 / 模型 | ❌ 待补 |
+| TG / 来源域 | `prd/tg-ux-requirements.md` + `decisions/tg-media-ux-confusion-assessment-2026-09-22.md` + `architecture/tg-plugin-decoupling-2026-10-30.md` | PRD + 评估 + 架构 | ❌ 待补 |
+| 入库流水线 | `architecture/ingest-fact-layer-2026-10-13.md` + `decisions/ingest-pipeline-boundary-2026-10-17.md` | 架构 + 边界 | ❌ 待补 |
+| 播放 / 投递 | `architecture/play-to-ingest-design.md` + `architecture/playback-delivery-optimal-2026-10-13.md` | 架构 | ❌ 待补 |
+| 插件系统（含格式转换） | `architecture/plugin-standalone-and-db-separation-2026-10-30.md` + `decisions/plugin-system-roadmap-2026-10-29.md` + `decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | 架构 + 路线图 | ❌ 待补 |
+| 存储 / 字节 / DB | `architecture/blob-store-design.md` + `architecture/store-db-split-design-2026-09-29.md` + `architecture/storage-layout.md` + `architecture/byte-ownership-amendment-2026-09-24.md` | 架构 | ❌ 待补 |
+| 缓存 | `architecture/cache-root-unification-2026-09-28.md` + `architecture/content-type-and-cache-status.md` + `architecture/telegram-cache-storage-redesign.md` | 架构 | ❌ 待补 |
+| 引擎 / ffmpeg | `architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | 架构 | ❌ 待补 |
+| 路径 / 出网契约 | `architecture/PATH-WIRE-CONTRACT.md` | 契约 | ❌ 待补 |
+| 部署 | `architecture/media-service-deployment-decision-2026-09-28.md` | 决策 | ❌ 待补 |
+| 前端性能 | `architecture/frontend-perf-modularization-2026-10-30.md` | 架构 | ❌ 待补 |
+
+---
+
+## 二、状态图例（旧文档缺 metadata，用前必核）
+
+| 值 | 含义 |
+|---|---|
+| `draft` | 未裁定 / 草案 |
+| `decided` | 已拍板未落地 |
+| `implemented` | 已落地（应有 `landed-in` 证据） |
+| `superseded` | 已被后续文档取代（`superseded-by` 指向新文档） |
+| **`未标注`** | 文档无 `status:` 字段，**既不能视为生效也不能视为作废**，必须翻正文核实 |
+
+---
+
+## 三、现行强制标准（`docs/standards/`，所有模块共守）
+
+| 标准 | 作用 |
+|---|---|
+| `module-spec.md` | **模块设计规格模板**（代码前置文档；新增/改动模块先填） |
+| `module.md` | 双舱边界 / 目录归属 / 分层依赖 |
+| `module-interface-boundary.md` | 模块 ↔ 接口调用的横向归属边界 |
+| `data-refresh.md` | A/B 数据刷新模型（何时请求 / 频率 / 同源纪律） |
+| `interfaces.md` | 全域接口契约 |
+| `download-api.md` / `download-status.md` / `download-progress.md` / `download-row.md` | 下载域端点 / 状态 / 进度 / 行 |
+| `buttons.md` / `style.md` / `tabs.md` / `breadcrumb.md` / `dialog.md` | UI 视觉与交互标准 |
+| `page-structure-standard.md` / `ui-regions.md` / `ui-change-protocol.md` / `ui-entries.md` | 页面结构 / 区域术语 / 改动流程 / 入口台账 |
+| `context-actions.md` | 顶栏上下文动作表（与 `ContextBar.tsx` 逐行对应） |
+| `dev.md` | 开发环境标准 |
+
+---
+
+## 四、完整文件清单
+
+### 4.1 `specs/`（现行模块规格，依 `module-spec.md`）
+- `shell-statusbar.md` — 全局状态栏：状态显示 / 渲染 / 接口字段 / 更新频率（标杆，已实现）
+
+### 4.2 `architecture/`（跨模块架构 / 模型 / 契约）
+- `PATH-WIRE-CONTRACT.md` — 路径出网契约
+- `blob-store-design.md` — blob 存储设计
+- `byte-ownership-amendment-2026-09-24.md` — 字节归属修正
+- `cache-root-unification-2026-09-28.md` — 缓存根统一
+- `content-type-and-cache-status.md` — 内容类型与缓存状态
+- `download-activity-api-contract-2026-10-22.md` — 下载活动 API 契约
+- `engine-lock-thread-ffmpeg-2026-10-13.md` — 引擎锁线程与 ffmpeg
+- `episode-binding-model-decision-2026-09-29.md` — 剧集挂载模型决策
+- `episode-segment-model-2026-09-29.md` — 剧集分片模型
+- `frontend-perf-modularization-2026-10-30.md` — 前端性能模块化
+- `ingest-fact-layer-2026-10-13.md` — 入库事实层
+- `media-service-deployment-decision-2026-09-28.md` — 媒体服务部署决策
+- `play-to-ingest-design.md` — 播放转入库设计
+- `playback-delivery-optimal-2026-10-13.md` — 播放投递最优设计
+- `plugin-standalone-and-db-separation-2026-10-30.md` — 插件独立与 DB 分离
+- `series-module-boundary.md` — 剧集模块边界
+- `storage-layout.md` — 存储布局
+- `store-db-split-design-2026-09-29.md` — store.db 拆分设计
+- `telegram-cache-storage-redesign.md` — TG 缓存存储重设计
+- `tg-plugin-decoupling-2026-10-30.md` — TG 插件解耦
+- `TG-BACKFILL.md` — TG 回填机制
+
+### 4.3 `prd/`（产品需求）
+- `media-library-layout-prd-2026-09-28.md` — 媒体库布局 PRD
+- `media-library-management-prd-2026-09-22.md` — 媒体库管理 PRD
+- `tg-ux-requirements.md` — TG UX 需求
+
+### 4.4 `decisions/`（评估 / 裁定 / 提案 / 交接 / 路线图）
+- `ROUND9-DESIGN-EVAL.md` — 第 9 轮设计评估
+- `TG-FILTER-DOWNLOAD-EVAL.md` — TG 过滤下载评估
+- `TG-GROUP-COVER.md` — TG 群组封面
+- `bittorrent-extension-assessment-2026-09-29.md` — BT 扩展评估
+- `dev-efficiency.md` — 开发效率规则
+- `download-unification-assessment-2026-10-16.md` — 下载统一评估
+- `ee-export-p6-2026-09-25.md` — EE 导出 P6
+- `episode-cover-and-layout-2026-09-29.md` — 剧集封面与布局
+- `episode-frame-poster.md` — 剧集帧海报
+- `episode-internal-ia-v2-2026-09-29.md` — 剧集内页 IA v2
+- `episode-internal-ia.md` — 剧集内页 IA
+- `episode-multi-source-design-2026-09-22.md` — 单集多源设计（未落地）
+- `episode-source-and-library-ux-2026-09-29.md` — 来源与库 UX
+- `ingest-pipeline-assessment.md` — 入库流水线评估
+- `ingest-pipeline-boundary-2026-10-17.md` — 入库流水线边界
+- `ingest-pipeline-redesign-assessment.md` — 入库流水线重设计评估
+- `media-episode-image-handover-2026-09-28.md` — 剧集内页图像交接（曾为规范真源）
+- `media-library-layout-design-2026-09-28.md` — 媒体库布局设计
+- `media-special-videos-design-2026-10-31.md` — 媒体特别视频设计
+- `plugin-page-template-and-transcode-redesign-2026-11-08.md` — 插件页模板与转码重设计
+- `plugin-system-roadmap-2026-10-29.md` — 插件系统路线图
+- `product-direction-and-ffmpeg-2026-10-09.md` — 产品方向与 ffmpeg
+- `series-detail-ia-revision-proposal-2026-10-29.md` — 剧集详情 IA 修订提案
+- `tg-ingest-surface-unification-2026-11-03.md` — TG 入库面统一
+- `tg-media-confusion-assessment-handover-2026-09-22.md` — TG 媒体混乱评估交接
+- `tg-media-unified-style-2026-11-03.md` — TG 媒体统一样式
+- `tg-media-ux-confusion-assessment-2026-09-22.md` — TG 媒体 UX 混乱评估
+- `tg-secondary-menu-2026-10-20.md` — TG 次级菜单
+- `tg-source-jump-2026-10-13.md` — TG 来源跳转
+- `tg-ux-assessment-summary.md` — TG UX 评估汇总
+- `tg-ux-implementation-plan.md` — TG UX 实施计划
+- `tg-ux-tech-assessment.md` — TG UX 技术评估
+- `transcode-conversion-redesign-2026-11-03.md` — 转码转换重设计
+- `transcode-jobs-boundary-review-2026-11-03.md` — 转码任务边界评审
+- `unified-format-retention-2026-11-08.md` — 统一格式保留
+- `module-restructure-2026-10-13/` — 模块重构提案 + 原型（子目录）

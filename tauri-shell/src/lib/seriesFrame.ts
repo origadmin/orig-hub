@@ -3,7 +3,7 @@ import type { MediaSeriesDetail } from '../api/media'
 /**
  * 剧集封面「无图 ⇒ 从视频抽一帧」的**唯一判据**（返回可解码的 itemId）。
  *
- * 设计真源：`docs/design/episode-frame-poster.md` §2。
+ * 设计真源：`docs/design/decisions/episode-frame-poster.md` §2。
  * 用户 2026-11-06 第 3 条：「剧集中,当视频没图的时候应该抽出视频中的某一帧
  * 作为图片.当前显示无图ICON」。CDP 实测（verify_shots/diag_nocover_detail.png）：
  * 剧集详情左栏 `data-testid="series-cover"` 渲染 `<Film>` ICON；同一剧集右栏

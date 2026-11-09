@@ -19,7 +19,7 @@
   **实测已发生**：同一片源的 14 个版本在真实库里被存成 14 集
   （`episode-multi-source-design-2026-09-22.md` §0.4）。
   不定 → BUG-103 的正修与 BUG-113（多源 + 主版本）都无法收口，多源机制永远用不上。
-- **设计锚点**: `docs/design/episode-multi-source-design-2026-09-22.md` §4.5 D1
+- **设计锚点**: `docs/design/decisions/episode-multi-source-design-2026-09-22.md` §4.5 D1
   （该节判定 A 为建议；§6.4 新增 `POST /api/media/episodes/:id/merge-sources` 为其落地接口）
   - 冲突: `docs/bugs/BUG-103.md` 的待拍板与本项是**同一个问题**，拍完须回写该 BUG。
 - **请求**: 选 A 还是 B？
@@ -63,7 +63,7 @@
   「最近播放好像不是我提出的功能需求」，PRD 已将其从 P0 移入 §4.2 提案区
   （`media-library-management-prd-2026-09-22.md` §6 Q1、§4.2）。
   不定 → PRD 提案区边界不清，且若日后要做，`media_episode` 需**再迁一次**。
-- **设计锚点**: `docs/design/media-library-management-prd-2026-09-22.md` §4.2 提案区 R10 +
+- **设计锚点**: `docs/design/prd/media-library-management-prd-2026-09-22.md` §4.2 提案区 R10 +
   §6 Q1（该节要求「若用户认为需要，再单独立项；**不因离线优先默认它该做**」）
   - 冲突: 旧 `pending-decisions` 把它写成「P0 悬空」，与 PRD 现行结论
     （已移出 P0、无证据）**直接矛盾** —— 本项按 PRD 为准。
@@ -137,7 +137,7 @@
      `routes.rs:2678` 双根）——「谁拥有这段字节」没有单一真源。
      ⇒ 无论选哪个根，**判据都必须改造**；这一条比 A/B 之争更根本。
 
-- **落地施工图**：`docs/design/cache-root-unification-2026-09-28.md`
+- **落地施工图**：`docs/design/architecture/cache-root-unification-2026-09-28.md`
   （R1–R5 结论 + C1–C6 施工项 + C1-A…C6-B 判据，每条含反向证伪）。
 - **处置**：本项从「待拍板」**撤下**。若对结论有异议，应按缺陷流程立 BUG 或按决策流程重开，
   不得当决策项重复回抛（`decision-spec.md` §四）。
@@ -182,7 +182,7 @@
 |---|---|
 | **本清单的格式真源（可拍板规格）** | `docs/rules/decision-spec.md` |
 | 架构复盘（含离线优先定案与两处更正） | `docs/review/media-tg-review-2026-09-22.md` |
-| 单集多源 + 主版本增量设计 | `docs/design/episode-multi-source-design-2026-09-22.md` |
-| 媒体库管理 PRD（8 维取证 + 需求池 R1-R14） | `docs/design/media-library-management-prd-2026-09-22.md` |
-| **缓存落盘根统一 + 判据多根兼容施工图（D3 落地）** | `docs/design/cache-root-unification-2026-09-28.md` |
+| 单集多源 + 主版本增量设计 | `docs/design/decisions/episode-multi-source-design-2026-09-22.md` |
+| 媒体库管理 PRD（8 维取证 + 需求池 R1-R14） | `docs/design/prd/media-library-management-prd-2026-09-22.md` |
+| **缓存落盘根统一 + 判据多根兼容施工图（D3 落地）** | `docs/design/architecture/cache-root-unification-2026-09-28.md` |
 | 待拍板决策清单（本文件，含 D3 已决存档） | `docs/review/pending-decisions-2026-09-22.md` |

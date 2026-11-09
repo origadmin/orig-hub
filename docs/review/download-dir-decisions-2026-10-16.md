@@ -18,14 +18,14 @@
   → `config.json` → 内部 AppData）。用户诉求「本地文件夹可读」只能靠设置页「打开文件夹」按钮
   （`settings-lib-open`）绕过去，且**默认值本身**不可读。不定 → 库根默认继续与「用户可读的本地
   文件夹」这条产品定位相悖；后续「导出给 EE 上传」「手动整理」都要先让用户去问路径在哪。
-- **设计锚点**: `docs/design/cache-root-unification-2026-09-28.md`（R5：存量绝对路径不改写、
+- **设计锚点**: `docs/design/architecture/cache-root-unification-2026-09-28.md`（R5：存量绝对路径不改写、
   C3：历史根支持）、`docs/MEDIA-DESIGN.md`、`docs/bugs/BUG-323.md`（缺陷②④与本次验收证据）
 - **请求**: 选 A、B 还是 C（不做）？
 
 **A. 默认库根改为可见路径 `<用户主目录>/OrigHub/library`（新装与未配置时生效，存量不搬）**
 
 - 涉及: `download-engine/crates/orig-tg/src/store.rs::default_library_root()`、
-  `docs/design/cache-root-unification-2026-09-28.md`（C1 补注）、设置页 `downloads.libDirNote` 文案
+  `docs/design/architecture/cache-root-unification-2026-09-28.md`（C1 补注）、设置页 `downloads.libDirNote` 文案
 - 量化: 默认值 1 处改动（约 5 行）+ 文案 2 条；新增 1 个单测（默认根不含 AppData 且可写）；
   存量库根**零迁移**（读 `app_setting.library_dir` 优先，已有值原样生效）
 - 回归风险: 中——归仓落点改变意味着「新用户字节落在主目录下」，与「Downloads 默认下载根」形成两个

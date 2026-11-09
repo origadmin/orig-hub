@@ -77,7 +77,7 @@
   ③ 排序只按 `created_at` → **先来的是主**，与质量无关；
   ④ UI 只有一个「N 源」按钮，**盲目把 `sources[0]` 提为主**，用户看不到质量也无从选择。
 - 用户诉求（2026-09-22）：单集多视频**是需求，必须实现**；多个源有高低质量之分，
-  **必须有且仅有一个主版本**。详见 BUG-113 与 `docs/design/episode-multi-source-design-2026-09-22.md`。
+  **必须有且仅有一个主版本**。详见 BUG-113 与 `docs/design/decisions/episode-multi-source-design-2026-09-22.md`。
 
 **P0-5 点图片进入视频播放器**
 - 根因（重述）：**不是分流缺失**，是"封面（展示物）"与"内容（播放物）"在视觉与层级上未分离 —— 网格里视频条目和图片条目都只呈现一张缩略图，点击前无类型信号。
@@ -332,7 +332,7 @@ media_episode(id, series_id, season, episode_no, title)
 2. ~~是否真的需要单集多视频~~ → **已定案（2026-09-22）：是需求，必须实现**。
    诉求原文：「加入或者合并剧集后，如果遇到多个视频源，总有高质量和低质量的，
    总有一个为主的」。落地方案见 BUG-113 与
-   `docs/design/episode-multi-source-design-2026-09-22.md`。
+   `docs/design/decisions/episode-multi-source-design-2026-09-22.md`。
 3. **photo 的 `ref` 是否总能解析出 chat/msg** —— 影响迁移能否自动判定图片归属。
 4. **grammers 拉取速度是否显著高于播放码率** —— 决定 Remote 有界缓冲的必要性。
 5. **短期是否引入转码** —— 建议先做能力探测，不引入全量转码。

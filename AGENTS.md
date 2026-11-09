@@ -14,6 +14,12 @@
 > 改动流程 [`docs/standards/ui-change-protocol.md`](docs/standards/ui-change-protocol.md)。
 > 门禁：`python scripts/verify_dialog_dismiss.py`（遮罩关闭）必须为 0 ERROR。
 
+> **文档入口（导航根，2026-11-09 接入）**：所有设计/标准/缺陷文档的统一入口是
+> [`docs/README.md`](docs/README.md)，设计文档的分类清单与「模块 → 权威文档」映射见
+> [`docs/design/INDEX.md`](docs/design/INDEX.md)。**新增 / 改动任何模块前，先查这两个入口
+> 是否有对应 `specs/` 规格；没有则依 [`docs/standards/module-spec.md`](docs/standards/module-spec.md)
+> 补一份再动手**（用户裁定：每行代码都要有标准可查）。
+
 ## 0. 开工前必读（5 份，按序）与连续处理循环（2026-11-06 用户裁定）
 
 开工前必读（与 `docs/README.md` §一 逐行一致；门禁 C4 校验两处不漂移）：

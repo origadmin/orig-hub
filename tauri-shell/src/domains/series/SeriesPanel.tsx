@@ -4,7 +4,7 @@ import type { NavState, PanelMode, SidebarCounts } from '../../nav'
 /**
  * 剧集域容器（2026-10-30 用户裁定 B 方案）。
  *
- * 出处与裁定原文见 `docs/design/series-module-boundary.md`：
+ * 出处与裁定原文见 `docs/design/architecture/series-module-boundary.md`：
  * 用户提出「剧集功能我在考虑是否需要独立出来。因为他属于单独的功能脱离于文件管理，
  * 属于带信息和图片加视频的浏览页面」，并于 2026-10-30 裁定 **B = 独立为一级导航**，
  * 位置「文件管理 → 全部下载 → 剧集 → 采集插件 → 对外 → 设置」。

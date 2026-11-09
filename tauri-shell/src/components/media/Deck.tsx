@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 /**
  * `Deck` —— 「书页右侧翻」层叠卡片（stacked deck）跑马灯。
  *
- * 规范真源：`docs/design/media-episode-image-handover-2026-09-28.md`（§2.5 / §5 v3）。
+ * 规范真源：`docs/design/decisions/media-episode-image-handover-2026-09-28.md`（§2.5 / §5 v3）。
  * 用户原话判据：
  *   - 「主图跑马灯要那种折叠效果的」→ stacked deck，**书页是平的**：卡片永不 rotate，
  *     层叠只靠水平偏移 + 亮度衰减表达纵深；翻页 = 最前一张沿水平方向平移到队尾。

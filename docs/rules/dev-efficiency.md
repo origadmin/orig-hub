@@ -16,7 +16,7 @@ superseded-by: —
 > 开发效率」「dev/bin 验收这里应该处理前提醒（因为我可能在用），处置方案，同意和取消要有
 > 不同的方案」「最好代码可以多个 BUG 并发同时并行修复」。
 >
-> **权威链（本文件不新增状态、不新增登记字段）**：设计 `docs/design/dev-efficiency.md`；
+> **权威链（本文件不新增状态、不新增登记字段）**：设计 `docs/design/decisions/dev-efficiency.md`；
 > 启动契约 `AGENTS.md §0`；连续循环 `continuous-flow.md`；阶段机 `bug-lifecycle.md §一`；
 > 门禁范围 `gate-scope.md §1`；待拍板格式 `AGENTS.md §8`；队列 `docs/bugs/QUEUE.md`（本地生成物）。
 

@@ -27,7 +27,7 @@ FULL = """# 待拍板决策清单（2026-09-23）
 
 - **问题**: 选 A 还是 B？
 - **现状与代价**: 现状如此，不定则无法收口。
-- **设计锚点**: `docs/design/media-library-management-prd-2026-09-22.md` R10
+- **设计锚点**: `docs/design/prd/media-library-management-prd-2026-09-22.md` R10
 - **请求**: 选 A 还是 B？
 
 **选项**
@@ -71,9 +71,9 @@ CASES = [
     mutate("规则E 缺 `请求:`", lambda t: t.replace(
         "- **请求**: 选 A 还是 B？\n", "")),
     mutate("规则F 缺 `设计锚点:`", lambda t: t.replace(
-        "- **设计锚点**: `docs/design/media-library-management-prd-2026-09-22.md` R10\n", "")),
+        "- **设计锚点**: `docs/design/prd/media-library-management-prd-2026-09-22.md` R10\n", "")),
     mutate("规则G 锚点指向不存在的文件", lambda t: t.replace(
-        "`docs/design/media-library-management-prd-2026-09-22.md`",
+        "`docs/design/prd/media-library-management-prd-2026-09-22.md`",
         "`docs/design/this-file-does-not-exist.md`")),
     mutate("规则H 选项缺 `后果:`", lambda t: t.replace(
         "- 后果: 立即生效，可逆\n", "")),
@@ -117,12 +117,15 @@ def make_repo(decision_text):
     d = tempfile.mkdtemp(prefix="dgate_")
     os.makedirs(os.path.join(d, "docs", "review"))
     os.makedirs(os.path.join(d, "scripts"))
-    os.makedirs(os.path.join(d, "docs", "design"))
+    # 2026-11-09: design/ regrouped into architecture|decisions|prd|specs;
+    # the anchor in FULL points into prd/, so the fixture must mirror that layout.
+    anchor_dir = os.path.join(d, "docs", "design", "prd")
+    os.makedirs(anchor_dir)
     with open(os.path.join(d, "docs", "review", "pending-decisions-2026-09-23.md"),
               "w", encoding="utf-8") as f:
         f.write(decision_text)
     # 锚点指向的真实文件
-    with open(os.path.join(d, "docs", "design",
+    with open(os.path.join(anchor_dir,
                            "media-library-management-prd-2026-09-22.md"),
               "w", encoding="utf-8") as f:
         f.write("# PRD\n\n## R10\n续播\n")
