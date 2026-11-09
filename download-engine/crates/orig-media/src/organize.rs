@@ -590,9 +590,9 @@ pub struct SeriesOrganizeRequest {
     /// 文字（metadata.json）组；缺省开。
     #[serde(default = "default_true")]
     pub include_text: bool,
-    /// 视频组子模板，默认 `{剧名}/Season {season:02}/{剧名} S{season:02}E{episode:02}{ext}`。
+    /// 视频组子模板，默认 `{剧名}/Season {season:02}/{剧名} S{season:02}E{episode:02}.{ext}`。
     pub video_template: String,
-    /// 图片组子模板，默认 `{剧名}/extras/{集名}{ext}`。
+    /// 图片组子模板，默认 `{剧名}/extras/{集名}.{ext}`。
     pub image_template: String,
     /// 文字产物文件名（单段，逐段清洗；缺省 `metadata.json`）。
     pub metadata_file: Option<String>,
@@ -818,7 +818,7 @@ pub fn series_preset_templates() -> Vec<serde_json::Value> {
     vec![
         json!({
             "id": "series-season",
-            "template": "{剧名}/Season {season:02}/{剧名} S{season:02}E{episode:02}{ext}",
+            "template": "{剧名}/Season {season:02}/{剧名} S{season:02}E{episode:02}.{ext}",
             "label": "剧名/Season 01/剧名 S01E01.mp4",
             "group": "video"
         }),
@@ -830,13 +830,13 @@ pub fn series_preset_templates() -> Vec<serde_json::Value> {
         }),
         json!({
             "id": "series-extras",
-            "template": "{剧名}/extras/{集名}{ext}",
+            "template": "{剧名}/extras/{集名}.{ext}",
             "label": "剧名/extras/集名.jpg",
             "group": "image"
         }),
         json!({
             "id": "series-extras-ep",
-            "template": "{剧名}/extras/S{season:02}E{episode:02} - {集名}{ext}",
+            "template": "{剧名}/extras/S{season:02}E{episode:02} - {集名}.{ext}",
             "label": "剧名/extras/S01E01 - 集名.jpg",
             "group": "image"
         }),
@@ -976,6 +976,48 @@ mod tests {
         assert_eq!(ext_for_kind("audio"), "mp3");
         assert_eq!(ext_for_kind("photo"), "jpg");
         assert_eq!(ext_for_kind("file"), "bin");
+    }
+
+    /// BUG-854：剧集级预设模板必须自带扩展名分隔点。
+    ///
+    /// `{ext}` 的语义是**不带点**的扩展名片段（见上面的 `extension_defaults_by_kind`），
+    /// 因此模板必须写 `.{ext}`。BUG-469 新增的三条剧集级预设曾写成 `{ext}`，
+    /// 真栈产物落成 `有五个姐姐的我 S01E01mp4`（Windows 视为无扩展名，播放器/关联全失效），
+    /// 而预设 label 却写着 `...mp4` —— 自述与产物不一致。
+    #[test]
+    fn series_presets_keep_extension_separator_bug854() {
+        let presets = series_preset_templates();
+        assert!(presets.len() >= 4, "剧集级预设至少四条（视频两条 + 图片两条）");
+        let mut saw_video = false;
+        let mut saw_image = false;
+        for p in &presets {
+            let id = p["id"].as_str().unwrap_or("<no id>");
+            let tpl = p["template"].as_str().unwrap_or_else(|| panic!("预设 {id} 缺 template"));
+            let at = tpl
+                .find("{ext}")
+                .unwrap_or_else(|| panic!("预设 {id} 的模板 `{tpl}` 不含 {{ext}}"));
+            assert_eq!(
+                tpl[..at].chars().last(),
+                Some('.'),
+                "预设 {id} 的模板 `{tpl}` 在 {{ext}} 前必须是 `.`（BUG-854：{{ext}} 不含点）"
+            );
+            let is_image = p["group"].as_str() == Some("image");
+            let mut c = cand();
+            if is_image {
+                c.kind = "photo".into();
+                saw_image = true;
+            } else {
+                saw_video = true;
+            }
+            let out = render_template(tpl, &c, "第三集 夜航");
+            let tail = out.rsplit(['/', '\\']).next().unwrap_or(&out);
+            let want = if is_image { ".jpg" } else { ".mp4" };
+            assert!(
+                tail.ends_with(want),
+                "预设 {id} 渲染结果 `{out}` 文件名段不以 `{want}` 结尾（BUG-854）"
+            );
+        }
+        assert!(saw_video && saw_image, "预设必须同时覆盖 video 与 image 两组");
     }
 
     // ─────────── 端到端（真实 DB + 真实磁盘）── D24-A / BUG-311 ───────────

@@ -880,3 +880,4 @@
 | BUG-851 | 剧集合集专有格式 .ohc（多短视频打包单文件、零转码切片 + 逐段 byte-range 播放）；T1 打包器 / T2 端点 / T4 段直出 / T5 UI 半部均已落地，默认不自动触发、剧集详情手动打包；界面存留待用户 dev/bin 验证 | closed | engine+shell |
 | BUG-852 | 选中未入传输队的入库任务无法取消——daemon `actions_for` 对 cache `queued`/`running` 错误返回空动作，与引擎 `CANCELLABLE_STATES` 真源冲突；已对齐暴露 Cancel，并修正把错误行为锁成不变量的测试断言 | fixed | engine+shell |
 | BUG-853 | 归零全量单测挂死：`urgent_item_jumps_the_queue_when_a_slot_frees` 硬编码占 3 槽与 BUG-780 容量钳 2 冲突（第三个 blocker 永不获准），且挂死进程锁 exe 致后续编译 LNK1104；测试改按 bake_capacity() 实际容量铺满 | fixed | engine |
+| BUG-854 | 剧集整理默认模板 `{ext}` 缺分隔点——真栈落盘成 `S01E01mp4`（无扩展名）、预设 label 与产物不符；引擎两处默认值 + 三条预设 + 向导 i18n 预填值补 `.` 并加渲染断言 | fixed | engine+shell |

@@ -67,6 +67,42 @@ CHECKS = [
 ]
 
 
+def check_ext_separator():
+    """BUG-854：剧集整理模板里 `{ext}` 必须紧邻一个 `.`。
+
+    `{ext}` 的语义是**不带点**的扩展名片段（`organize::ext_for_kind` 返回 mp4/jpg），
+    模板写成 `...{ext}` 会落成 `S01E01mp4`（Windows 视为无扩展名）。
+    这里同时扫引擎预设与前端向导预填值 —— 两处都曾写成 `{ext}`。
+    """
+    fails = []
+    # 只审「模板字面量」行：引擎预设 `"template": "..."`，前端向导预填 `*TemplateDefault`。
+    # 其它含 `{ext}` 的行是说明文案（varsHint），不参与点号判定。
+    targets = [
+        ("download-engine/crates/orig-media/src/organize.rs", ('"template":',)),
+        ("tauri-shell/src/i18n/locales/zh-CN.json", ("TemplateDefault",)),
+        ("tauri-shell/src/i18n/locales/en-US.json", ("TemplateDefault",)),
+    ]
+    for rel, markers in targets:
+        p = os.path.join(ROOT, rel)
+        if not os.path.exists(p):
+            fails.append(f"{rel} 不存在（BUG-854 扩痕扫描）")
+            continue
+        hits = 0
+        for line in io.open(p, encoding="utf-8", errors="replace").read().splitlines():
+            if "{ext}" not in line:
+                continue
+            if not any(m in line for m in markers):
+                continue
+            hits += 1
+            idx = line.find("{ext}")
+            if line[:idx].rstrip().endswith("."):
+                continue
+            fails.append(f"{rel} 的模板行缺少扩展名分隔点：{line.strip()}")
+        if hits == 0:
+            fails.append(f"{rel} 未扫到任何模板行（BUG-854 检测器空转 = 假阴性）")
+    return fails
+
+
 def main():
     fails = []
     for rel, sym, note in CHECKS:
@@ -77,12 +113,14 @@ def main():
         text = io.open(p, encoding="utf-8", errors="replace").read()
         if sym not in text:
             fails.append(f"{rel} 缺少 `{sym}`（{note}，可能已被 revert）")
+    fails.extend(check_ext_separator())
     if fails:
         for f in fails:
             print(f"FAIL {f}")
         return 1
     print(f"PASS BUG-469: 剧集级整理全链 {len(CHECKS)} 处落点符号齐备"
-          "（引擎 plan_series/apply_series + store 三查询 + 双端点注册 + 前端向导/入口/i18n）")
+          "（引擎 plan_series/apply_series + store 三查询 + 双端点注册 + 前端向导/入口/i18n）"
+          " + BUG-854：引擎预设与向导预填值的 `{ext}` 均带前导点")
     return 0
 
 
