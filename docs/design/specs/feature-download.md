@@ -1,0 +1,252 @@
+---
+status: decided
+topic: download
+module: engine+shell
+date: 2026-11-09
+decided-by: 用户（2026-11-09 质询「我要看下载的设计和实现逻辑，文档在哪里」）
+decided-at: 2026-11-09
+landed-in: docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11）
+superseded-by: —
+scope: 下载 / 任务列表功能域（侧栏入口 → 顶栏动作 → 列表展示 → 前后端 → 接口 → 频率 → 字段）
+enforced-by: 本文件是下载域的检索主线；改下载域任何行为前先查本文件 §0，再按 §1–§14 打开对应权威文档
+ref: docs/standards/design-doc-standard.md（14 章模板）；docs/design/INDEX.md §0（功能导航）
+---
+
+# 下载域 · 功能设计书
+
+> **这份文档回答什么**：用户 2026-11-09 的质询——「理论上是入口 → 点击哪个按钮 →
+> 展示方式 → 后端逻辑 → 前端逻辑 → 组件排布 → 展示内容 → 接口请求、频率、字段等等，现在怎么查？」
+>
+> **用法**：本文件是**汇编导航**，不复制各标准的字段表。每一章给「去哪看 + 一句话结论」，
+> 并在 §14 明确登记冲突与缺口。**先看 §0 速查表**，再按编号下钻。
+
+---
+
+## 0. 一屏速查：我要查 X → 去哪
+
+| 我要查… | 第一站 | 状态 |
+|---|---|---|
+| 下载域整体逻辑（就是本页） | **本文件 §1–§14** | ✅ |
+| 从哪点进去、侧栏三档怎么分 | `tauri-shell/src/shell/Sidebar.tsx:317-330`（`data-testid="nav-download"`）+ `tauri-shell/src/nav/index.ts:40,43`；台账 `docs/standards/ui-entries.md` | ✅ |
+| 顶栏有哪些按钮、按钮长什么样 | `docs/standards/context-actions.md:35`（动作集）+ `docs/standards/buttons.md`（通用标准）+ `docs/standards/page-structure-standard.md`（位置） | ✅ |
+| 页面怎么排、空/错/降级显示什么 | `tauri-shell/src/domains/download/DownloadPanel.tsx` + `docs/standards/download-status.md §3` | ✅ |
+| 有哪些组件、谁是真源 | `tauri-shell/src/domains/download/`（10 文件）+ `docs/standards/module.md`（分层） | ✅ |
+| 一行显示哪些列、什么字段 | `docs/standards/download-status.md §3`（列集合）+ `docs/standards/download-row.md`（视觉契约） | ✅ |
+| 状态词有哪些 | `docs/standards/download-status.md §1`（**只允许 6 个词**） | ✅ |
+| 调哪个接口、参数与响应 | **`docs/standards/download-api.md`（唯一真源）** + `tauri-shell/src/api/daemon.ts` | ✅ 但有冲突档，见 §9 / §14 |
+| 多久刷一次、什么时候不请求 | `docs/standards/data-refresh.md`（A/B 模型）+ 本文件 §10 | ✅ |
+| 字段含义（字节 / 条目 / 速度 / ETA） | `docs/standards/download-api.md §2` + `docs/standards/download-progress.md §3.1` | ✅ |
+| 后端怎么归集、写操作怎么分流 | `download-engine/crates/orig-daemon/src/activity.rs` 模块头五铁律 + `docs/design/architecture/download-activity-api-contract-2026-10-22.md §一` | ⚠️ 五铁律有效，端点口径已过时（§14） |
+| 用户主流程 / 异常流程 | **❌ 待补**：全仓无端到端流程文档 | ❌ |
+| 原型 / 视觉稿 | **❌ 待补**：`decisions/module-restructure-2026-10-13/prototype/` 是模块重构原型，非下载原型 | ❌ |
+| 验收怎么判 | `docs/standards/download-status.md §4`、`download-progress.md §5`、`data-refresh.md §9` | ✅ 分散，无汇总 |
+
+> **一句话结论**：下载域**不是没文档，是文档很多但没有目录**——8 份横向标准 + 1 份架构契约
+> + 1 份决策档，散在 `docs/standards/` 与 `docs/design/{architecture,decisions}/`，
+> 且其中一份与现行实现互斥（§14 第 1 项）。本文件就是补上那个目录。
+
+---
+
+## 1. 功能定位与边界
+
+- **做什么**：把**引擎原生下载任务**与 **TG 入库（缓存）任务**合并成一个下载域视图，
+  提供浏览、筛选、批量控制、明细展开、重试与删除。
+- **明确不做什么**（`docs/design/architecture/download-activity-api-contract-2026-10-22.md §一` 五铁律）：
+  ① 聚合面只读，不写任何一侧存储；② 不造统一删除（缓存删副本 vs 下载删用户资产，误删不可逆）；
+  ③ 不造假暂停/继续（TG 无真续传）；④ 两侧存储与引擎**不统一**，只统一**呈现**；
+  ⑤ orig-tg 不可达时端点恒 200，降级为 `sources` 记录，不报整页失败。
+- **相邻域**：媒体库（`feature-media-library.md` ❌ 待补）、TG 来源（`feature-tg.md` ❌ 待补）、
+  入库流水线（`feature-ingest.md` ❌ 待补）。
+
+## 2. 入口与导航
+
+| 项 | 事实 | 证据 |
+|---|---|---|
+| 视图 id | `ViewId` 含 `'download'` | `tauri-shell/src/nav/index.ts:40` |
+| 侧栏入口 | `nav-download` / `nav-download-row`，`onNavigate('download', {dlFilter:'all'})` | `tauri-shell/src/shell/Sidebar.tsx:317-330` |
+| 下载树三档 | `running`（含 downloading\|queued\|idle，BUG-082 口径）/ `paused` / `done` 等，父行「全部任务」 | `tauri-shell/src/nav/index.ts:43`；分桶真源 `tauri-shell/src/domains/download/dlBuckets.ts` |
+| 选中态 | `dlFilter` 相等时点亮，父行排他熄灭 | `tauri-shell/src/nav/index.ts:337-352` |
+| 跨域出口 | 入库浮层底部「查看下载」导航到 `dlFilter=running`，**一颗入口级按钮**，不得改成「在 TG 查看」 | `docs/standards/ui-entries.md:66` |
+| 入口台账 | 两套台账必须同步 | `docs/standards/ui-entries.md`（手写）+ `docs/audit/module-surfaces.md`（`scripts/audit_surfaces.py` 生成） |
+
+## 3. 用户流程
+
+**❌ 待补**：全仓无端到端主流程 / 分支流 / 异常流文档。现有材料只覆盖局部：
+- 任务组统一范式（下载任务 = 任务组 1..N 条目）：`docs/design/decisions/download-unification-assessment-2026-10-16.md`。
+- 状态/完整性相关异常（BUG-711）：校验期间仍是「进行中」，不得造第 7 个状态词。
+- 来源不可用异常：`sources[].available=false` 必须渲染 banner，**不许**渲染成「没有任务」。
+
+> 待补内容：新建下载 → 落点解析 → 任务入列 → 进度更新 → 完成/失败 → 重试/删除 的完整时序，
+> 以及 TG 入库侧的分支。负责人：下载域 owner；原因：历史文档按「报障→裁定」增量写成，从未汇总。
+
+## 4. 动作与按钮清单
+
+| 层 | 动作 | 证据 |
+|---|---|---|
+| 顶栏 | 速度 / 新建下载 / 全部暂停 / 全部开始 /（已完成档）清空；**全是任务级动作** | `docs/standards/context-actions.md:35` |
+| 批量选择 | `SelectionBar` + `SelectAllButtons`；`dl-batch-clear` / `dl-batch-retry`（`dl-batch-retryable` 计数）/ `dl-batch-cancel` | `tauri-shell/src/domains/download/DownloadPanel.tsx:435-488` |
+| 行级 | 选择框 4 态（含半选）、暂停/继续/重试/删除、明细展开（底部 Sheet） | `docs/standards/download-row.md §1`；`docs/design/decisions/download-unification-assessment-2026-10-16.md` |
+| 写操作唯一入口 | `POST /api/downloads/:id?action=pause\|resume\|cancel\|retry\|prefer\|unprefer`，按 id 前缀 `dl:`/`tg:` 由服务端分流；**前端不得直连 orig-tg** | `docs/standards/download-api.md §0.5` |
+
+**通用约束**（不在本功能重述，直接引用）：
+`docs/standards/buttons.md`（按钮必须有可见文字 + 边框、禁纯图标裸按钮、标题行动作组同尺寸同底色 12px 间距）、
+`docs/standards/style.md`、`docs/standards/dialog.md`（浮层禁点框外关闭）、
+`docs/standards/context-actions.md`（顶栏动作归属表）。
+
+## 5. 展示说明
+
+- **容器**：`tauri-shell/src/domains/download/DownloadPanel.tsx` → `VirtualList<DLRow>`（虚拟列表，行型由 `DLRow` 判别）。
+- **分桶**：`active / action / settled` 三段（`tauri-shell/src/domains/download/dlBuckets.ts`），引擎行与入库组行分别渲染
+  `DownloadItem` / `IngestGroupRow`（`tauri-shell/src/domains/download/DownloadPanel.tsx:537-559`）。
+- **状态位**：`dl-empty`（空）/ `dl-error`（错误）/ `dl-tg-unavailable`（来源不可用 banner）/ `dl-empty` 占位（`tauri-shell/src/domains/download/DownloadPanel.tsx:408-510`）。
+- **页面结构**：标题区四件套、节头空间预算、行级动作预算 → `docs/standards/page-structure-standard.md`；
+  区域术语 → `docs/standards/ui-regions.md`；面包屑 → `docs/standards/breadcrumb.md`。
+- **明细展开**：底部 Sheet（`tauri-shell/src/domains/download/DownloadDetailSheet.tsx` / `tauri-shell/src/domains/download/IngestDetailSheet.tsx`），
+  列集合恰为 `文件名称 / 大小 / 进度` 三节（`download-status.md §3`）。
+
+## 6. 组件排布与前端逻辑
+
+```
+tauri-shell/src/domains/download/
+  DownloadPanel.tsx        # 容器 / 分桶 / 批量动作 / 虚拟列表
+  DownloadList.tsx         # 列表组织
+  DownloadItem.tsx         # 引擎任务行
+  IngestGroupRow.tsx       # TG 入库组行
+  DownloadDetailSheet.tsx  # 引擎任务明细
+  IngestDetailSheet.tsx    # 入库明细（BT 式三列）
+  AddDownloadDialog.tsx    # 新建下载
+  dlBuckets.ts             # 分桶真源（单一真源清单成员）
+  ingestGroups.ts          # 归组真源
+  useIngestGroups.ts       # 单一数据源 + 单一轮询点
+tauri-shell/src/shell/IngestPopover.tsx   # 底栏入库浮层（跨域出口）
+tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
+```
+
+- **分层依赖**：`components/ui ← components/* ← domains/* ← shell/*`（`docs/standards/module.md`）。
+- **单一真源纪律**：`tauri-shell/src/domains/download/dlBuckets.ts` / `tauri-shell/src/domains/download/ingestGroups.ts` / `tauri-shell/src/components/ui/selection-bar.tsx` 不得出现第二份实现
+  （`docs/standards/module.md` 单一真源清单）。
+- **前端合并点**：`tauri-shell/src/domains/download/useIngestGroups.ts` 读统一快照，`groupKey` 合并同一内容多次入库为一行；
+  `control` 分流写操作；轮询三律（有活才轮 / 等值短路 / 来源不可用续轮）。
+- **在场门控**：hook 只在下载视图在场时拉起，否则任何视图都会每 3s 读一次全量快照
+  （`tauri-shell/src/shell/MainLayout.tsx:189-199`）。
+
+## 7. 展示内容与字段
+
+**唯一真源：`docs/standards/download-api.md §2`**（本文件不复制字段表）。
+
+| 要查什么 | 去哪 |
+|---|---|
+| `ActivityTask` / `DownloadStatus` / `SourceAdapter` 形状 | `docs/standards/download-api.md §2.1–2.3` |
+| 字段命名铁律（禁同义反复：`size/length/bytes`、`src/origin`） | `docs/standards/download-api.md §4` |
+| 速度 / ETA **必须存在**（未知给 `—`，不得整块不渲染） | `download-progress.md §3.1` |
+| 进度与状态必须 DOM 分离、速度 ETA 独立一行 | `download-progress.md §2`、`docs/standards/download-row.md §4` |
+| 列集合与「不进列」的次级信息 | `download-status.md §3` |
+| 大小格式、完成行只给文件大小 | `docs/standards/download-row.md §3` |
+| 完整性校验结论（只在 completed 行、前 12 位 hash） | `docs/standards/ui-entries.md:130`（`download-integrity`） |
+
+## 8. 状态定义
+
+**唯一真源：`docs/standards/download-status.md §1`——只允许 6 个词**：
+已完成 / 进行中 / 未开始 / 失败 / 已取消 / 不下载（中英各一套 `download.status.*`）。
+
+- 允许复合：`进行中 32%`；禁止第 7 个词（「校验中」「入库中」「在途」一律 FAIL，见 §4 反向证伪）。
+- **事实优先于意图**：已下载的行即使被勾选也是「已完成」。
+- 编入/组织类状态（`已入位 / 缺字节`）**不进状态列**，收进行 `title`。
+- 引擎原生词（`downloading|queued|idle|paused|completed|interrupted|error|cancelled`）
+  是 API 层词，与 UI 6 词是**两层**，映射在 `listDownloads()`；两侧 `status` **刻意不跨侧归一化**。
+
+## 9. 接口请求
+
+> **当前真源：`docs/standards/download-api.md`（2026-10-29, `status: enforced`）+ `tauri-shell/src/api/daemon.ts`。**
+> 历史档 `docs/design/architecture/download-activity-api-contract-2026-10-22.md` 的端点口径**已被取代**，见 §14 第 1 项。
+
+| 路径 | 方法 | 作用 | 响应 |
+|---|---|---|---|
+| `/api/downloads?scope=active\|all` | GET | **统一列表（唯一）**，全来源快照 | `ActivitySnapshot { tasks, sources, counts, generated_at }` |
+| `/api/downloads/:id` | GET | 单任务详情 | `DownloadStatus` |
+| `/api/downloads` | POST | 新增下载 | `{ id }` |
+| `/api/downloads/:id?action=pause\|resume\|cancel` | POST | 状态变更 | `DownloadStatus` |
+| `/api/downloads/:id/retry` | POST | 重试停住的行 | `{ status, id, resume }` |
+| `/api/downloads/:id` | DELETE | 删除任务 | `void` |
+| `/api/events` | SSE | 进度/状态事件流（具名事件） | 差分载荷 |
+| `/api/activity` | GET | **已废弃别名**，仅遗留探针依赖，产品代码不得调用 | 同上 |
+
+**不可违反清单（`docs/standards/download-api.md §0`）**：① 列表只有一个端点，禁 `…/native`、`…/tg` 等分裂端点；
+② `native` 端点已永久删除；③ `sources` 是快照字段不是独立端点；④ `/api/activity` 废弃；
+⑤ 写操作只有一个入口，按 id 前缀服务端分流。
+出网路径一律 `/`（`orig_core::paths::to_wire`，`docs/design/architecture/PATH-WIRE-CONTRACT.md`）。
+
+## 10. 刷新频率
+
+**唯一真源：`docs/standards/data-refresh.md`（A/B 模型）**。
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| A 通道 | 进入域**单次全量拉取**；全量回拉仅三种合法触发（SSE 重连 / needBackfill / 用户显式刷新·跨视图切回） | `data-refresh.md §0/§4` |
+| B 通道 | SSE `/api/events` 差分载荷承载进度；「有人告诉变了」必须同时给「变成了什么」 | `data-refresh.md §0.2` |
+| 服务端唯一节拍 | daemon `activity_watch` **2s**（进度条跟手的人眼阈值 2–3s） | `data-refresh.md §1/§9` |
+| 轮询 | **仅兜底**，上限 5s、失败退避、单一轮询源；旧引擎兼容兜底 `LEGACY_PULL_INTERVAL_MS = 3000` | `data-refresh.md §0.4`；`tauri-shell/src/domains/download/useIngestGroups.ts:202` |
+| 空闲判据 | 无任务无操作 30s：除 SSE 长连接外 **HTTP 请求 = 0** | `data-refresh.md §9` |
+| SSE 断连退避 | 5→10→20→40→60s（`min(5000·2ⁿ, 60000)`） | `docs/design/specs/shell-statusbar.md` |
+
+## 11. 后端逻辑
+
+- **聚合面五铁律**：`download-engine/crates/orig-daemon/src/activity.rs` 模块头
+  （只读聚合不写存储 / 写操作各走原路径按 `control` 分流 / 不造统一删除 / 不造假暂停 / 跨进程容错恒 200）。
+- **快照生成**：`download-engine/crates/orig-daemon/src/state.rs` `activity_watch` 2s 算指纹并广播；`sources[]` 恒含 download / cache 两条，
+  不可达时 `available=false` + `error`，**端点仍 200**。
+- **在途判定跨侧故意不同口径**：`download` = `downloading|queued|idle`；
+  `cache` = `queued|running|failed|interrupted`（停滞的在途必须让用户看见）。
+- **持久化 / 字节位置**：内容身份 `content_hash` 与字节位置解耦；判「有没有文件」用
+  `cache::resolve_item_path`，路径走 `Store::download_root()` 解析链，**不得用 `config.download_dir` 直拼**。
+- **完整性**：落盘后算长度 + sha256 期间任务仍是「进行中」，校验通过才发「已完成」（BUG-711）。
+
+> ⚠️ 本节引用的端点名以 §9 为准；架构档 §一/§三 的端点口径已过时，只保留其**五铁律与在途口径**。
+
+## 12. 原型与视觉稿
+
+**❌ 待补**：无下载域原型。`docs/design/decisions/module-restructure-2026-10-13/prototype/`
+（`index.html` / `app.js` / `styles.css`）是 2026-10-13 **模块重构提案**的原型，不是下载域原型，
+不能作为下载界面依据。可用的替代证据只有截图类 BUG 档与 `docs/standards/download-row.md` 的视觉契约文字。
+待补内容：下载主界面 / 明细 Sheet / 空态与降级态三张视觉稿 + 与现实现的差异清单。
+
+## 13. 验收判据
+
+分散在四份标准，本域汇总索引（**不复制判据原文**）：
+
+| 面 | 判据出处 |
+|---|---|
+| 状态词集合、明细表头三节、未勾选/有字节行文案、反向证伪 | `download-status.md §4` |
+| 子进度、速度在传可见、条数单一口径 | `download-progress.md §5` |
+| 网络面（空闲 0 请求）+ CPU 面（无订阅者无 collect）双断言 | `data-refresh.md §9` |
+| 按钮可见文字/边框、位置、尺寸基线 | `buttons.md §6`；`docs/standards/page-structure-standard.md` |
+| 浮层关闭契约 | `scripts/verify_dialog_dismiss.py`（0 ERROR） |
+
+通用纪律：判据须可反向证伪（FAIL + exit 1）、带被测前提、用有界等待而非固定 sleep。
+
+## 14. 已知缺口与冲突
+
+| # | 类型 | 事实 | 处置 |
+|---|---|---|---|
+| 1 | **文档互斥（最影响查询）** | `docs/design/architecture/download-activity-api-contract-2026-10-22.md`（`status: draft`）写「`/api/downloads` 原生面 + `/api/activity` 聚合面并存分工」；`docs/standards/download-api.md`（2026-10-29, `status: enforced`）写「两端口合流，`/api/activity` 已废弃别名，产品代码不得调用」。`tauri-shell/src/api/daemon.ts:866-874` 实证走后者。 | 旧档 front-matter 已标 `superseded` + `superseded-by`（正文不动）；**以 `docs/standards/download-api.md` 为真源**，旧档仅保留五铁律/在途口径 |
+| 2 | **代码注释漂移** | `tauri-shell/src/domains/download/useIngestGroups.ts:19,58,67,152`、`tauri-shell/src/domains/download/DownloadPanel.tsx:45`、`tauri-shell/src/components/TgCacheEntry.tsx:20`、`tauri-shell/src/shell/MainLayout.tsx:189-199` 注释仍写 `GET /api/activity`；实现 `fetchDownloads()` 走 `/api/downloads`。 | **登记，不在写文档时改代码**（需用户点名授权）。读注释时以 §9 为准 |
+| 3 | 导航误标 | `docs/design/INDEX.md §一` 曾把「下载域」标 `❌ 待补`，实际有 8 份横向标准 + 本功能设计书。 | 已在本轮改为「✅ 有功能设计书」，并区分「模块规格待补」与「文档缺失」 |
+| 4 | 重归档遗留 | `docs/README.md §3.1–3.11` 导读表用裸文件名（如 `docs/design/decisions/download-unification-assessment-2026-10-16.md`），文件已移入分桶目录，按名找不到。 | 已在本轮补分桶前缀 |
+| 5 | 流程 / 原型缺失 | §3 用户流程、§12 原型与视觉稿全仓无档。 | 保持 `❌ 待补`，按 `docs/standards/design-doc-standard.md §5` 顺序补，不用占位文档充数 |
+| 6 | 根级散档身份 | `docs/MEDIA-DESIGN.md`、`docs/TG_MEDIA_LIFECYCLE_DESIGN.md` 等 11 份根级文档不属四桶、无身份标注。 | `docs/README.md §五` 标身份；不移动、不新增根级文档 |
+
+---
+
+## 关联
+
+- 元标准 / 模板：`docs/standards/design-doc-standard.md`（14 章矩阵）、`docs/standards/module-spec.md`。
+- 入口：`docs/README.md` → `docs/design/INDEX.md §0`（功能导航表）。
+- 同域模块规格：`docs/design/specs/shell-statusbar.md`（底栏是下载链路上的状态呈现模块）。
+- 相邻功能设计书：`feature-media-library.md` / `feature-tg.md` / `feature-ingest.md`（均 ❌ 待补）。
+- 决策溯源：`docs/design/decisions/download-unification-assessment-2026-10-16.md`、
+  `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md`、`docs/bugs/BUG-077 / 300 / 318 / 319 / 377 / 379 / 466 / 520 / 524 / 711`。
+
+## 变更记录
+
+- 2026-11-09 初版：按 `docs/standards/design-doc-standard.md` 14 章模板建立下载域检索主线，标注真源与 6 项已知缺口。
+  起因是用户质询「整理之后更乱了 / 我要看下载，文档在哪里」。不改任何产品代码。

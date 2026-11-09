@@ -3,12 +3,20 @@
 > **为什么有这个文件**：本目录有 60+ 篇设计文档 + 规则 + 850+ 条缺陷档。此前**没有可用索引**，
 > 新会话只能 `ls docs/design/` 靠文件名猜哪份是当前真源、哪份已作废、哪份还在等裁定。
 >
-> **本文件是入口，不是全量清单**：
-> - 设计文档的**分类清单与模块映射**已抽到 [`docs/design/INDEX.md`](docs/design/INDEX.md)（按
->   `architecture / decisions / prd / specs` 四类归档，并给出「模块 → 权威文档」映射）。
-> - 强制标准集中在 [`docs/standards/`](standards/)，其中 [`module-spec.md`](standards/module-spec.md)
->   是**模块设计规格模板**（代码前置文档，新增/改动模块先填）。
+> **本文件是入口，不是全量清单**。查东西只走两条路线：
+>
+> | 你要… | 走哪 |
+> |---|---|
+> | **看某个功能怎么实现**（例：下载的设计与实现逻辑） | [`docs/design/INDEX.md §0`](design/INDEX.md) → 该域 [`specs/feature-<域>.md`](design/specs/feature-download.md) → §0 一屏速查表按章下钻 |
+> | 看**文档该写哪些** / 全部文档清单 | [`docs/standards/design-doc-standard.md`](standards/design-doc-standard.md)（写作元标准：14 章矩阵 + 四类模板）→ [`docs/design/INDEX.md`](design/INDEX.md)（分类清单） |
+>
+> - 设计文档的分类清单与模块映射：[`docs/design/INDEX.md`](docs/design/INDEX.md)（`architecture / decisions / prd / specs` 四桶 = **归档维度**）。
+> - 强制标准集中在 [`docs/standards/`](standards/)：[`design-doc-standard.md`](standards/design-doc-standard.md) 管「文档该写哪些」，[`module-spec.md`](standards/module-spec.md) 管单模块规格模板。
 > - 缺陷索引在 [`docs/bugs/README.md`](bugs/README.md)（git-bug 为唯一事实来源）。
+>
+> **★ 四桶是「文件放哪」，功能设计书是「怎么查一个功能」**——2026-11-09 用户质询
+> 「整理之后更乱了」后补上的检索维度，判据见 `design-doc-standard.md §0`。
+> 下方 §三 的导读表是**历史快照**，不是检索入口；查功能请走 `INDEX.md §0`。
 >
 > **已接入 `AGENTS.md §0`**（2026-11-09 用户授权全量整理）：新会话会自动触达本入口。
 
@@ -49,69 +57,73 @@
 > **2026-11-09 重归档**：原 `docs/design/` 平铺 59 篇按类型移入
 > `architecture/`（架构/模型/契约）、`decisions/`（评估/裁定/提案）、`prd/`（需求）、
 > `specs/`（现行模块规格）四个子目录，分类规则与完整清单见
-> [`docs/design/INDEX.md`](docs/design/INDEX.md)。下方 §3.1–§3.9 的「一句话说明」保留为
-> 各文档的导读；**权威的模块 → 文档映射也以 INDEX.md 为准**。
+> [`docs/design/INDEX.md`](docs/design/INDEX.md)。下方 §3.1–§3.11 的「一句话说明」保留为
+> 各文档的导读；**权威的功能/模块 → 文档映射以 `INDEX.md §0 / §一` 为准**。
+>
+> **★ 本节是历史导读表，不是检索入口**（2026-11-09 定位修正）：查一个功能请走
+> [`INDEX.md §0`](design/INDEX.md) → `specs/feature-<域>.md`。本节表格内的**路径相对 `docs/design/`**
+> （已从重归档后的裸文件名补齐分桶前缀，共 44 处）；状态列是历史快照，用前按 `INDEX.md §二` 核实。
 
 ### 3.1 媒体库 · 剧集内页（**改这里之前必读**）
 
 | 文档 | 主题 | 日期 | 状态 |
 |---|---|---|---|
-| `media-episode-image-handover-2026-09-28.md` | **当前剧集内页形态的规范真源**（左右主从 + 跑马灯 + 标题单行） | 09-28 | 未标注 |
-| `media-library-layout-design-2026-09-28.md` | 媒体库整体布局设计 | 09-28 | 未标注 |
-| `media-library-layout-prd-2026-09-28.md` | 媒体库布局 PRD | 09-28 | 未标注 |
-| `media-library-management-prd-2026-09-22.md` | 媒体库管理 PRD | 09-22 | 未标注 |
-| `episode-multi-source-design-2026-09-22.md` | 单集多视频源（多版本/主次/选主/归并）**未落地** | 09-22 | draft |
-| `episode-segment-model-2026-09-29.md` | 一集 = N 个顺序片段（新需求，待裁定） | 09-29 | draft |
-| `episode-internal-ia.md` | 剧集内页信息架构 PRD（问题池 + 分层） | 09-29 | 未标注 |
-| `episode-internal-ia-v2-2026-09-29.md` | 剧集内页增量 PRD v2（左栏封面编辑 + 右栏主次重排；**冲突处以 v2 为准**） | 09-29 | 未标注 |
-| `episode-cover-and-layout-2026-09-29.md` | 剧集封面替换 + 内页布局收敛增量设计（上游 = ia-v2；§6 待明确 X1–X3） | 09-29 | draft |
-| `episode-binding-model-decision-2026-09-29.md` | 挂载模型重估：选「新增独立表」是否在堆债务（回答 segment-model §2.3 的 A） | 09-29 | 未标注 |
-| `episode-source-and-library-ux-2026-09-29.md` | 来源区语义收敛 + 卡片可读性 + 选集器 N+更多 + 跳过片头（含 D1–D3 待拍板） | 09-29 | draft |
+| `decisions/media-episode-image-handover-2026-09-28.md` | **当前剧集内页形态的规范真源**（左右主从 + 跑马灯 + 标题单行） | 09-28 | 未标注 |
+| `decisions/media-library-layout-design-2026-09-28.md` | 媒体库整体布局设计 | 09-28 | 未标注 |
+| `prd/media-library-layout-prd-2026-09-28.md` | 媒体库布局 PRD | 09-28 | 未标注 |
+| `prd/media-library-management-prd-2026-09-22.md` | 媒体库管理 PRD | 09-22 | 未标注 |
+| `decisions/episode-multi-source-design-2026-09-22.md` | 单集多视频源（多版本/主次/选主/归并）**未落地** | 09-22 | draft |
+| `architecture/episode-segment-model-2026-09-29.md` | 一集 = N 个顺序片段（新需求，待裁定） | 09-29 | draft |
+| `decisions/episode-internal-ia.md` | 剧集内页信息架构 PRD（问题池 + 分层） | 09-29 | 未标注 |
+| `decisions/episode-internal-ia-v2-2026-09-29.md` | 剧集内页增量 PRD v2（左栏封面编辑 + 右栏主次重排；**冲突处以 v2 为准**） | 09-29 | 未标注 |
+| `decisions/episode-cover-and-layout-2026-09-29.md` | 剧集封面替换 + 内页布局收敛增量设计（上游 = ia-v2；§6 待明确 X1–X3） | 09-29 | draft |
+| `architecture/episode-binding-model-decision-2026-09-29.md` | 挂载模型重估：选「新增独立表」是否在堆债务（回答 segment-model §2.3 的 A） | 09-29 | 未标注 |
+| `decisions/episode-source-and-library-ux-2026-09-29.md` | 来源区语义收敛 + 卡片可读性 + 选集器 N+更多 + 跳过片头（含 D1–D3 待拍板） | 09-29 | draft |
 
 ### 3.2 TG · 来源域
 
 | 文档 | 主题 | 日期 | 状态 |
 |---|---|---|---|
-| `tg-media-ux-confusion-assessment-2026-09-22.md` | TG 媒体 UX 混乱评估（症状清单） | 09-22 | 未标注 |
-| `tg-media-confusion-assessment-handover-2026-09-22.md` | 同上，交接版 | 09-22 | 未标注 |
-| `tg-ux-assessment-summary.md` | TG UX 评估汇总 | — | 未标注 |
-| `tg-ux-requirements.md` | TG UX 需求 | — | 未标注 |
-| `tg-ux-tech-assessment.md` | TG UX 技术评估 | — | 未标注 |
-| `tg-ux-implementation-plan.md` | TG UX 实施计划 | — | 未标注 |
-| `telegram-cache-storage-redesign.md` | TG 缓存存储重设计 | — | 未标注 |
-| `ingest-pipeline-boundary-2026-10-17.md` | **入库流水线归位 + 插件宿主落地**（模块边界锁定；TG 面板专业划分；IPB-P1~P4 分期） | 10-17 | draft |
+| `decisions/tg-media-ux-confusion-assessment-2026-09-22.md` | TG 媒体 UX 混乱评估（症状清单） | 09-22 | 未标注 |
+| `decisions/tg-media-confusion-assessment-handover-2026-09-22.md` | 同上，交接版 | 09-22 | 未标注 |
+| `decisions/tg-ux-assessment-summary.md` | TG UX 评估汇总 | — | 未标注 |
+| `prd/tg-ux-requirements.md` | TG UX 需求 | — | 未标注 |
+| `decisions/tg-ux-tech-assessment.md` | TG UX 技术评估 | — | 未标注 |
+| `decisions/tg-ux-implementation-plan.md` | TG UX 实施计划 | — | 未标注 |
+| `architecture/telegram-cache-storage-redesign.md` | TG 缓存存储重设计 | — | 未标注 |
+| `decisions/ingest-pipeline-boundary-2026-10-17.md` | **入库流水线归位 + 插件宿主落地**（模块边界锁定；TG 面板专业划分；IPB-P1~P4 分期） | 10-17 | draft |
 
 ### 3.3 存储 · 数据
 
 | 文档 | 主题 | 日期 | 状态 |
 |---|---|---|---|
-| `blob-store-design.md` | blob 存储设计 | — | 未标注 |
-| `store-db-split-design-2026-09-29.md` | store.db 拆分设计 | 09-29 | 未标注 |
-| `byte-ownership-amendment-2026-09-24.md` | 字节归属修正 | 09-24 | 未标注 |
-| `cache-root-unification-2026-09-28.md` | 缓存根统一 | 09-28 | 未标注 |
+| `architecture/blob-store-design.md` | blob 存储设计 | — | 未标注 |
+| `architecture/store-db-split-design-2026-09-29.md` | store.db 拆分设计 | 09-29 | 未标注 |
+| `architecture/byte-ownership-amendment-2026-09-24.md` | 字节归属修正 | 09-24 | 未标注 |
+| `architecture/cache-root-unification-2026-09-28.md` | 缓存根统一 | 09-28 | 未标注 |
 
 ### 3.4 入库 · 播放 · 部署
 
 | 文档 | 主题 | 日期 | 状态 |
 |---|---|---|---|
-| `play-to-ingest-design.md` | 播放转入库设计 | — | 未标注 |
-| `ingest-pipeline-assessment.md` | 入库流水线评估 | — | 未标注 |
-| `ingest-pipeline-redesign-assessment.md` | 入库流水线重设计评估 | — | 未标注 |
-| `media-service-deployment-decision-2026-09-28.md` | 媒体服务部署决策 | 09-28 | 未标注 |
+| `architecture/play-to-ingest-design.md` | 播放转入库设计 | — | 未标注 |
+| `decisions/ingest-pipeline-assessment.md` | 入库流水线评估 | — | 未标注 |
+| `decisions/ingest-pipeline-redesign-assessment.md` | 入库流水线重设计评估 | — | 未标注 |
+| `architecture/media-service-deployment-decision-2026-09-28.md` | 媒体服务部署决策 | 09-28 | 未标注 |
 
 ### 3.5 其他
 
 | 文档 | 主题 | 日期 | 状态 |
 |---|---|---|---|
-| `bittorrent-extension-assessment-2026-09-29.md` | BT 扩展评估（对应 BUG-174） | 09-29 | 未标注 |
-| `ROUND9-DESIGN-EVAL.md` | 第 9 轮设计评估 | — | 未标注 |
-| `ee-export-p6-2026-09-25.md` | EE 导出 P6 | 09-25 | 未标注 |
+| `decisions/bittorrent-extension-assessment-2026-09-29.md` | BT 扩展评估（对应 BUG-174） | 09-29 | 未标注 |
+| `decisions/ROUND9-DESIGN-EVAL.md` | 第 9 轮设计评估 | — | 未标注 |
+| `decisions/ee-export-p6-2026-09-25.md` | EE 导出 P6 | 09-25 | 未标注 |
 
 ### 3.6 产品方向 · 依赖组件（**本节列格式 = `docs/rules/doc-first.md` §1.2 模板**）
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | 无（任务表 `PD-T01`~`PD-T05` 均未开工，见该文 §4.2；`decided-by: —`） |
+| `decisions/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | 无（任务表 `PD-T01`~`PD-T05` 均未开工，见该文 §4.2；`decided-by: —`） |
 
 > **本节与 §3.1~§3.5 的列不同是刻意的**：§3.1~§3.5（30 行）是补标前建的旧表（4 列，`主题` 列写的是自由描述），
 > 尚未授权统一；**自 2026-10-09 起，本文所有新建/新改的表（§3.6、§四、§六）一律用 `doc-first.md` §1.2 的 7 列模板**
@@ -119,15 +131,15 @@
 > （避免一次改动 30 行引发与并行会话的冲突）。
 >
 > 本节现有文档一句话说明：
-> - `product-direction-and-ffmpeg-2026-10-09.md` —— 产品主体重定位评估 + ffmpeg 组件化（安装/设置/提供服务）+ **可执行任务表 §4.2（`PD-T01`~`PD-T05`）** + 里程碑 M0–M4；含 3 条待拍板。
+> - `decisions/product-direction-and-ffmpeg-2026-10-09.md` —— 产品主体重定位评估 + ffmpeg 组件化（安装/设置/提供服务）+ **可执行任务表 §4.2（`PD-T01`~`PD-T05`）** + 里程碑 M0–M4；含 3 条待拍板。
 
 ### 3.7 播放投递 · 性能架构（**改播放路径之前必读**）
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `playback-delivery-optimal-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 无（任务表 `PBD-T01`~`PBD-T05` 均未开工，见该文 §5；`decided-by: —`） |
+| `architecture/playback-delivery-optimal-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 无（任务表 `PBD-T01`~`PBD-T05` 均未开工，见该文 §5；`decided-by: —`） |
 
-> 一句话说明：`playback-delivery-optimal-2026-10-13.md` —— 以本机实测（投递 TTFB/吞吐、编码吞吐、源编码分布、刷新率）
+> 一句话说明：`architecture/playback-delivery-optimal-2026-10-13.md` —— 以本机实测（投递 TTFB/吞吐、编码吞吐、源编码分布、刷新率）
 > 定位「全都卡」的结构性根因：**编码被放在了播放路径上**；提出「直解优先 + 编码类别闸门 + 帧率保真 + 原生倍速」的最优形态，
 > 含可反向证伪的 A/B（PB-P1~P5）与 2 条待拍板。**与 BUG-230 的关系见其 §2.3（补前提，不改写旧结论）。**
 
@@ -135,30 +147,30 @@
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 部分 | 部分（**`ELT-T01` / `ELT-T03` 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；`ELT-T02` / `T04`~`T07` 未开工，见该文 §5） |
+| `architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 部分 | 部分（**`ELT-T01` / `ELT-T03` 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；`ELT-T02` / `T04`~`T07` 未开工，见该文 §5） |
 
-> 一句话说明：`engine-lock-thread-ffmpeg-2026-10-13.md` —— 用户 2026-10-13 点名三条（**锁 / 线程（像 TG 一样不卡线程）/ ffmpeg 插件化设置**）
+> 一句话说明：`architecture/engine-lock-thread-ffmpeg-2026-10-13.md` —— 用户 2026-10-13 点名三条（**锁 / 线程（像 TG 一样不卡线程）/ ffmpeg 插件化设置**）
 > 的现状实测与规格：①两处真实锁缺陷（单飞表 `.expect("poisoned")` ⇒ 一处 panic 让**全部播放**请求 panic；`peer_cache` 锁跨网络 `.await`）；
 > ②**先纠正「我们卡的不是线程」**（转码是子进程，卡的是**任务模型**：编码器在播放路径上 + 消费者阻塞反压死锁生产者，见 `BUG-293`）；
 > ③ffmpeg **能力探测与硬解默认开启已实现**（PD-T06），缺的是**可设置**（UI / 持久化 / 显式后端 / 缓存可失效）。
 > 含判据 `EL-P1`~`EL-P7`；**无新增待拍板** —— 用户已给方向（「插件模式 / 参数经设置 / 硬解可选 / 默认开启」），
 > 依 `decision-spec.md` §四「目的已定 ⇒ 结论已定」不得回抛；§6 记「用户已定 + 工程师自决」，
-> 唯一触及既有裁定（BUG-230 stream-first）的议题**指向** `playback-delivery-optimal-2026-10-13.md` §6，不另开。
+> 唯一触及既有裁定（BUG-230 stream-first）的议题**指向** `architecture/playback-delivery-optimal-2026-10-13.md` §6，不另开。
 
 ### 3.9 入库流水线 · 事实层（**改入库状态/进度/补档之前必读**）
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `ingest-fact-layer-2026-10-13.md` | tg | engine+shell | draft | 2026-10-13 | 否 | 无（任务表 `IFL-T01`~`IFL-T07` 均未开工，见该文 §4；`decided-by: —`） |
+| `architecture/ingest-fact-layer-2026-10-13.md` | tg | engine+shell | draft | 2026-10-13 | 否 | 无（任务表 `IFL-T01`~`IFL-T07` 均未开工，见该文 §4；`decided-by: —`） |
 
-> 一句话说明：`ingest-fact-layer-2026-10-13.md` —— 把用户 2026-10-13 的抱怨
+> 一句话说明：`architecture/ingest-fact-layer-2026-10-13.md` —— 把用户 2026-10-13 的抱怨
 > （**找不到下载中 / 命名 10 个入 2 个说完成 / 后续 N 个丢失状态 / 媒体库和 TG 整体逻辑混乱**）收成**一处**判断：
 > **入库流水线缺的不是「状态」而是「事实」**（`total`/`done`/`error` 三个标量 + 一个裸 id 数组，
 > 混了「缓存命中 / 图片不落盘 / 真下载」三种语义）。给出**一处增量**：**只读派生事实层**
 > （`cache_task_items` + `series_declaration_gap` + 派生排序常量），
 > **不新建表、不改状态机、不改 `CACHE_TASK_ACTIVE_STATES`**；含 `IFL-T01`~`IFL-T07` 任务表、
 > 12 条可反向证伪判据、15 条红线。对应缺陷 `BUG-294` / `BUG-295` / `BUG-296`，
-> 取证工具 `scripts/ingest_forensics.py`（A~I 九节）。**与 `ingest-pipeline-redesign-assessment.md`
+> 取证工具 `scripts/ingest_forensics.py`（A~I 九节）。**与 `decisions/ingest-pipeline-redesign-assessment.md`
 > 的 `asset_state`（资产侧）互补不重叠**（见其 §7）。
 >
 > **同日修正（勘误）**：初版据 `total = 4` 推出「软件没有丢 8 个」，**已被用户纠正并撤回** ——
@@ -171,9 +183,9 @@
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `tg-source-jump-2026-10-13.md` | tg | shell | draft | 2026-10-13 | 否 | 无（任务表 `TGJ-T01`~`TGJ-T04` 均未开工，见该文 §4；`decided-by: —`） |
+| `decisions/tg-source-jump-2026-10-13.md` | tg | shell | draft | 2026-10-13 | 否 | 无（任务表 `TGJ-T01`~`TGJ-T04` 均未开工，见该文 §4；`decided-by: —`） |
 
-> 一句话说明：`tg-source-jump-2026-10-13.md` —— 把用户 2026-10-13 报障
+> 一句话说明：`decisions/tg-source-jump-2026-10-13.md` —— 把用户 2026-10-13 报障
 > （「**在 TG 中查看的实现有严重问题**，应**插件感知**：开启则应用内跳频道定位，未开启则**外部打开**」）
 > 收成一处设计。取证：当前实现是**裸 `<a href target="_blank">`**（全仓仅 2 处，
 > `SeriesDetail.tsx:1011-1022` / `:1052-1063`），而 `lib.rs` **无 `on_navigation`/`on_new_window`**
@@ -187,9 +199,9 @@
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 部分（DLU-T01~T03 随本批改动落地；T04 前端先行、后端另开档；T05/T06 未开工） | 见任务清单 DLU-T01~T06 |
+| `decisions/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 部分（DLU-T01~T03 随本批改动落地；T04 前端先行、后端另开档；T05/T06 未开工） | 见任务清单 DLU-T01~T06 |
 
-> 一句话说明：`download-unification-assessment-2026-10-16.md` —— 把用户 2026-10-16
+> 一句话说明：`decisions/download-unification-assessment-2026-10-16.md` —— 把用户 2026-10-16
 > 报障（「mock 测试和 TG 入库在下载中的显示完全不一样，违反统一设计逻辑；后续 BT
 > 也需要多文件选择下载；TG 无法单独选择哪些我不要下载」）收成统一范式：
 > **下载任务 = 任务组（1..N 条目）**（引擎单文件是 N=1 特例，BT 是 N 文件组），
@@ -210,19 +222,25 @@
 
 ---
 
-## 五、顶层文档（`docs/*.md`）
+## 五、顶层文档（`docs/*.md`，11 份）
 
-| 文档 | 主题 |
-|---|---|
-| `ACCEPTANCE.md` | 验收标准 |
-| `DELIVERY_OVERVIEW.md` | 交付总览 |
-| `DESIGN_BRIEF.md` | 设计简报 |
-| `MEDIA-DESIGN.md` / `MEDIA-RULES.md` | 媒体域设计 / 规则 |
-| `TG_CHANNEL_AGGREGATOR_DESIGN.md` | TG 频道聚合设计 |
-| `TG_MEDIA_LIFECYCLE_DESIGN.md` | TG 媒体生命周期设计 |
-| `EVALUATION-2026-08-26.md` | 早期评估 |
-| `GIT-SAFETY.md` | Git 安全约定 |
-| `overview.md` | ⚠️ **是某一次交付的交付记录，不是文档地图**（历史误用为地图的成因之一） |
+> **身份界定（`design-doc-standard.md §3.6`）**：根级 `.md` **不属于四桶**，不受
+> `check-docs.py::design_files()` 扫描，无 `status:` 元数据。**新文档一律禁止再放根级**；
+> 现有文件只维护不新增，其导航作用逐步由功能设计书取代。
+> 下表「身份」据各文件抬头核出，**未核实现行性的一律标待核实**，不得当成现行真源直接照做。
+
+| 文档 | 主题 | 身份 / 处置 |
+|---|---|---|
+| `ACCEPTANCE.md` | 二进制强制自动化验收规范（2026-08-27 生效） | 现行规则（独立体系，不属四桶） |
+| `GIT-SAFETY.md` | Git 安全铁律（2026-09-24 确立，机制级强制） | 现行规则（与 `AGENTS.md §2` 并行） |
+| `MEDIA-DESIGN.md` | 媒体域最终设计（三模块分离） | ⚠️ **自称「单一真源」但无 `status:`**；与 `architecture/series-module-boundary.md` 等的关系**待核实**，用前勿直接照做 |
+| `MEDIA-RULES.md` | 核心流水线定稿 TG → 缓存 → 媒体库 → 剧集 | ⚠️ 同上，自称「单一真源」，**待核实** |
+| `TG_CHANNEL_AGGREGATOR_DESIGN.md` | TG 频道内容汇总设计草案（v0.1.4 accepted, 2026-09-15） | 历史设计（基线 commit `256e5a1`），**待核实**是否被 `decisions/tg-*` 取代 |
+| `TG_MEDIA_LIFECYCLE_DESIGN.md` | 频道分组拉取 + 在线预览设计（v0.4.0） | 历史设计，**待核实** |
+| `DESIGN_BRIEF.md` | Google Stitch 设计需求文档 | 历史草案：**写于 Wails(Go) 时代**，与现行 Tauri v2 双舱架构不符，不可作实现依据 |
+| `DELIVERY_OVERVIEW.md` | 分类菜单功能交付概述 | 交付记录（单次） |
+| `EVALUATION-2026-08-26.md` | 项目评估与整治方案（对标 orig-cms-ee） | 历史评估 |
+| `overview.md` | 本轮交付：编辑器报错归因 + 门禁失效修复 | ⚠️ **是某一次交付的交付记录，不是文档地图**（历史误用为地图的成因之一） |
 
 ---
 
@@ -264,7 +282,7 @@
 | `docs/design/architecture/byte-ownership-amendment-2026-09-24.md` | governance | docs | draft | 2026-09-24 | 否 | 无 |
 | `docs/design/architecture/cache-root-unification-2026-09-28.md` | storage | docs | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/architecture/content-type-and-cache-status.md` | media-library | engine+shell | decided | 2026-11-06 | 否 | download-engine/crates/orig-media/src/media.rs · routes.rs · tauri-shell/src/api/media.ts · tauri-shell/src/components/media/* |
-| `docs/design/architecture/download-activity-api-contract-2026-10-22.md` | download | engine+shell | draft | 2026-10-22 | 否 | docs/design/architecture/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复） |
+| `docs/design/architecture/download-activity-api-contract-2026-10-22.md` | download | engine+shell | superseded | 2026-10-22 | 否 | docs/design/architecture/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复） |
 | `docs/design/architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 部分（**ELT-T01 / ELT-T03 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；ELT-T02 / T04~T07 未开工） |
 | `docs/design/architecture/episode-binding-model-decision-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/architecture/episode-segment-model-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无（本文不改动任何代码） |
@@ -317,6 +335,7 @@
 | `docs/design/prd/media-library-layout-prd-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 
 <!-- INDEX:END -->

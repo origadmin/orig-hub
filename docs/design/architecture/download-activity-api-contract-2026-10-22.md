@@ -1,11 +1,14 @@
 ---
-status: draft
+status: superseded
 author: 架构分析（AI 协作者）
 date: 2026-10-22
 topic: download
 module: engine+shell
-decided-by: —
+decided-by: 用户（2026-10-29 单一列表端点裁定；实证见 docs/standards/download-api.md §0）
+decided-at: 2026-10-29
+superseded-by: docs/standards/download-api.md
 landed-in: docs/design/architecture/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复）
+note: 端点口径已于 2026-10-29 合流（/api/activity 退为废弃别名，统一走 /api/downloads）；本文档的「两个面分工」章节已过时，仅「五铁律 / 在途判定口径」仍有效。正文保留原样不改，检索主线见 docs/design/specs/feature-download.md §9/§14。
 ---
 
 # 下载域 API 口径契约：`/api/downloads`（原生面）与 `/api/activity`（聚合面）

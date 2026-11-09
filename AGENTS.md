@@ -14,11 +14,18 @@
 > 改动流程 [`docs/standards/ui-change-protocol.md`](docs/standards/ui-change-protocol.md)。
 > 门禁：`python scripts/verify_dialog_dismiss.py`（遮罩关闭）必须为 0 ERROR。
 
-> **文档入口（导航根，2026-11-09 接入）**：所有设计/标准/缺陷文档的统一入口是
-> [`docs/README.md`](docs/README.md)，设计文档的分类清单与「模块 → 权威文档」映射见
-> [`docs/design/INDEX.md`](docs/design/INDEX.md)。**新增 / 改动任何模块前，先查这两个入口
-> 是否有对应 `specs/` 规格；没有则依 [`docs/standards/module-spec.md`](docs/standards/module-spec.md)
-> 补一份再动手**（用户裁定：每行代码都要有标准可查）。
+> **文档入口（导航根，2026-11-09 接入，同日补检索维度）**：所有设计/标准/缺陷文档的统一入口是
+> [`docs/README.md`](docs/README.md)；设计文档分类清单与功能导航见
+> [`docs/design/INDEX.md`](docs/design/INDEX.md)。
+> **查一个功能怎么实现**（例：下载的设计与实现逻辑）→ `INDEX.md §0` → 该域
+> [`specs/feature-<域>.md`](docs/design/specs/feature-download.md) 的 §0 一屏速查表，
+> 按「入口 → 按钮 → 展示 → 组件 → 后端 → 接口 → 频率 → 字段」逐章下钻；
+> 四桶（`architecture / decisions / prd / specs`）只是**归档维度**（文件放哪），**不是检索入口**。
+> **「文档该写哪些」**（14 章矩阵 + 四类文档写作标准 + 功能设计书模板）见
+> [`docs/standards/design-doc-standard.md`](docs/standards/design-doc-standard.md)。
+> **新增 / 改动任何功能或模块前，先查对应功能设计书与 `specs/` 规格；缺则依
+> `design-doc-standard.md` 补功能设计书、依 [`module-spec.md`](docs/standards/module-spec.md)
+> 补模块规格，再动手写代码**（用户裁定：每行代码都要有标准可查、代码必须完全遵守）。
 
 ## 0. 开工前必读（5 份，按序）与连续处理循环（2026-11-06 用户裁定）
 
