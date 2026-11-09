@@ -148,6 +148,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/tools", get(orig_media::routes::get_tools))
         .route("/api/tools/ffmpeg", axum::routing::put(orig_media::routes::put_ffmpeg_settings))
         .route("/api/tools/ytdlp", axum::routing::put(orig_media::routes::put_ytdlp_settings))
+        // BUG-562（ELT-T08）：fetcher 调用点 —— 页面 URL → 直链（daemon 阶段 B 调用）。
+        .route("/api/tools/ytdlp/resolve", axum::routing::post(orig_media::routes::post_ytdlp_resolve))
         // BUG-581：受管安装（点击安装 → 自动下载 → 落位解析链第 4 位）。
         .route(
             "/api/tools/:id/install",

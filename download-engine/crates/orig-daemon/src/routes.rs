@@ -543,6 +543,83 @@ async fn requeue(st: &Arc<AppState>, rec: &EngineTaskRecord) -> Result<(), Strin
     Ok(())
 }
 
+/// tg 侧 yt-dlp 提取结果（BUG-562；与 `orig_media::routes::YtdlpExtracted` wire 同形）。
+#[derive(Debug, serde::Deserialize)]
+struct YtdlpExtracted {
+    url: String,
+    #[serde(default)]
+    filename: Option<String>,
+    #[serde(default)]
+    extractor: Option<String>,
+}
+
+/// BUG-562：经 tg 舱调 yt-dlp 提取器（设置 + 三档解析链 + 子进程都在 tg，
+/// daemon 不另造一套进程管理 —— plugin-system-roadmap M-P2 约定）。
+///
+/// - `Ok(Some)` = 解析成功（换直链 + 嗅探文件名）；
+/// - `Ok(None)` = **不适用**：未启用 / 未安装 / `Unsupported URL`（普通直链），
+///   或 tg 离线 / 旧二进制无此路由 ⇒ 走引擎原生直链流，行为与今天一致；
+/// - `Err(reason)` = 已启用但解析失败 ⇒ **fail-closed**（调用方翻 error 留行可重试，
+///   绝不回退成「把页面当文件下载」，plugin-system-roadmap S2 运行纪律）。
+async fn ytdlp_resolve_via_tg(
+    st: &AppState,
+    url: &str,
+) -> Result<Option<YtdlpExtracted>, String> {
+    let base = format!("http://127.0.0.1:{}", st.tg_port_state());
+    // 提取器在 tg 侧最多跑 90s；请求自身 95s，外层再兜 100s 防连接悬挂。
+    let fut = reqwest::Client::new()
+        .post(format!("{base}/api/tools/ytdlp/resolve"))
+        // reqwest 不启用 json feature（workspace feature 统一纪律）——手写 body。
+        .header("content-type", "application/json")
+        .body(serde_json::json!({ "url": url }).to_string())
+        .timeout(std::time::Duration::from_secs(95))
+        .send();
+    let resp = match tokio::time::timeout(std::time::Duration::from_secs(100), fut).await {
+        Ok(Ok(r)) => r,
+        _ => return Ok(None),
+    };
+    match resp.status() {
+        reqwest::StatusCode::OK => {
+            let body = resp
+                .text()
+                .await
+                .map_err(|e| format!("read resolve body: {e}"))?;
+            classify_ytdlp_resolve_response(200, &body)
+        }
+        // 409 = disabled / unavailable / unsupported（tg 侧契约）⇒ 不适用。
+        reqwest::StatusCode::CONFLICT => {
+            let body = resp.text().await.unwrap_or_default();
+            classify_ytdlp_resolve_response(409, &body)
+        }
+        s => {
+            let body = resp.text().await.unwrap_or_default();
+            classify_ytdlp_resolve_response(s.as_u16(), &body)
+        }
+    }
+}
+
+/// BUG-562：把 tg 侧 resolve 响应折成三态（**纯函数**，拆出来只为可测）：
+/// 200 → `Ok(Some)`（换直链）；409 → `Ok(None)`（不适用，原生流照旧）；
+/// 其余 → `Err(原因)`（fail-closed，任务翻 error 留行可重试）。
+fn classify_ytdlp_resolve_response(
+    status: u16,
+    body: &str,
+) -> Result<Option<YtdlpExtracted>, String> {
+    match status {
+        200 => serde_json::from_str::<YtdlpExtracted>(body)
+            .map(Some)
+            .map_err(|e| format!("resolve body is not valid json: {e}")),
+        409 => Ok(None),
+        _ => {
+            let reason = serde_json::from_str::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+                .unwrap_or_else(|| format!("HTTP {status}"));
+            Err(reason)
+        }
+    }
+}
+
 async fn add(
     State(st): State<Arc<AppState>>,
     Json(req): Json<AddReq>,
@@ -623,12 +700,37 @@ async fn add(
             .proxy
             .clone()
             .or_else(|| Some(st_b.cfg().proxy.clone()));
+        // BUG-562：fetcher 插件调用点 —— 页面 URL（YouTube / B 站 / 播客…）先交
+        // yt-dlp 解析成直链再进引擎（判据 2）。tg 侧响应语义见 `ytdlp_resolve_via_tg`：
+        // 200 换直链；409 不适用 ⇒ 原生直链流；422 已启用但失败 ⇒ **fail-closed**
+        // （判据 3：翻 error 留行可重试，绝不回退成「把页面当文件下载」）。
+        // 进度真源不变：字节进度仍由引擎报（判据 4，§1.6 单一通道）。
+        let mut source_url = req.url.clone();
+        let mut ytdlp_filename: Option<String> = None;
+        match ytdlp_resolve_via_tg(&st_b, &req.url).await {
+            Ok(Some(ext)) => {
+                source_url = ext.url;
+                ytdlp_filename = ext.filename;
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                if let Some(store) = &st_b.task_store {
+                    if let Some(mut r) = store.get(&id_b).await {
+                        r.status = ST_ERROR.to_string();
+                        r.error = Some(format!("yt-dlp: {reason}"));
+                        r.updated_at = now_secs();
+                        st_b.persist(&r).await;
+                    }
+                }
+                return;
+            }
+        }
         // BUG-806：下载前 resolver 改写直链。默认关闭；开启时挑最快且支持断点的加速源，
         // 任何失败（探测全败/超时）一律回退原直连，**绝不阻断下载**。改写结果写回记录，
         // 使 requeue/retry 复用同一源（断点续传不换源）。
-        let download_url = crate::resolver::resolve_url(&st_b, &req.url)
+        let download_url = crate::resolver::resolve_url(&st_b, &source_url)
             .await
-            .unwrap_or_else(|| req.url.clone());
+            .unwrap_or_else(|| source_url.clone());
         let (proto, parsed, meta) = match probe_url(&st_b, &download_url, proxy.as_ref()).await {
             Ok(v) => v,
             Err(e) => {
@@ -651,16 +753,18 @@ async fn add(
             return;
         }
 
-        // 真实文件名优先级（BUG-001）：用户指定 → 嗅探(Content-Disposition) →
-        // URL 路径末段 → 占位临时名。
+        // 真实文件名优先级（BUG-001）：用户指定 → yt-dlp 嗅探（BUG-562：页面 URL
+        // 的 tail 是 `watch` 这类无意义段，直链嗅探失败时它兜不住）→
+        // 嗅探(Content-Disposition) → URL 路径末段 → 占位临时名。
         let temp_name =
             placeholder_filename_of(&st_b, &id_b).await.unwrap_or_else(|| format!("{id_b}.bin"));
         let filename = req
             .filename
             .clone()
             .filter(|s| !s.is_empty())
+            .or_else(|| ytdlp_filename.clone().filter(|s| !s.trim().is_empty()))
             .or_else(|| meta.filename.clone().filter(|s| !s.is_empty()))
-            .or_else(|| url_tail_filename(&req.url))
+            .or_else(|| url_tail_filename(&source_url))
             .unwrap_or(temp_name);
 
         // 用真实文件名重算落盘路径与分类（覆盖阶段 A 的临时推断）。
@@ -2521,6 +2625,15 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             axum::routing::post(orig_media::routes::organize_apply),
         )
         .route("/api/media/organize/presets", get(orig_media::routes::organize_presets))
+        // BUG-469：剧集级整理 —— 以一部剧为单位、按资产类型（视频/图片/文字）分派目录。
+        .route(
+            "/api/media/organize/series/preview",
+            axum::routing::post(orig_media::routes::organize_series_preview),
+        )
+        .route(
+            "/api/media/organize/series/apply",
+            axum::routing::post(orig_media::routes::organize_series_apply),
+        )
         .route(
             "/api/media/series",
             get(orig_media::routes::list_media_series).post(orig_media::routes::create_media_series),
@@ -2720,6 +2833,59 @@ pub(crate) fn now_secs() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// BUG-562 判据 2：解析成功（200）必须换直链 + 带嗅探文件名。
+    #[test]
+    fn ytdlp_response_ok_yields_direct_link_bug562() {
+        let body = r#"{"url":"https://media.example/video.mp4","filename":"Some Video.mp4","extractor":"Youtube"}"#;
+        let ext = classify_ytdlp_resolve_response(200, body).expect("200 must classify as Ok(Some)");
+        let ext = ext.expect("200 must yield Some");
+        assert_eq!(ext.url, "https://media.example/video.mp4");
+        assert_eq!(ext.filename.as_deref(), Some("Some Video.mp4"));
+        assert_eq!(ext.extractor.as_deref(), Some("Youtube"));
+    }
+
+    /// BUG-562 判据 3（fail-closed 边界）：409（未启用/未安装/Unsupported URL）
+    /// = **不适用** ⇒ `Ok(None)`，原生直链流照旧 —— 绝不把「没装」当「失败」。
+    #[test]
+    fn ytdlp_response_conflict_is_not_applicable_bug562() {
+        for body in [
+            r#"{"error":"ytdlp-disabled"}"#,
+            r#"{"error":"ytdlp-unavailable"}"#,
+            r#"{"error":"ytdlp-unsupported"}"#,
+            "",
+        ] {
+            assert!(
+                classify_ytdlp_resolve_response(409, body)
+                    .expect("409 must be Ok")
+                    .is_none(),
+                "409 body={body:?} must classify as not applicable"
+            );
+        }
+    }
+
+    /// BUG-562 判据 3：422（已启用但解析失败）必须携带原因上抛 ——
+    /// daemon 把它写进任务 error 留行可重试，**绝不回退成「把页面当文件下载」**。
+    #[test]
+    fn ytdlp_response_extract_failure_keeps_reason_bug562() {
+        let err = classify_ytdlp_resolve_response(
+            422,
+            r#"{"error":"yt-dlp extract failed: sign in to confirm your age"}"#,
+        )
+        .expect_err("422 must be fail-closed");
+        assert!(
+            err.contains("sign in to confirm your age"),
+            "reason must be preserved, got: {err}"
+        );
+        // 非 200/409 且无 error 字段 ⇒ 至少带状态码，不留空因。
+        assert_eq!(
+            classify_ytdlp_resolve_response(500, "").expect_err("500 must fail"),
+            "HTTP 500"
+        );
+        // 200 但 body 不是契约形状 ⇒ 也按失败处理（不静默吞）。
+        assert!(classify_ytdlp_resolve_response(200, "not json").is_err());
+    }
     use super::next_free_path;
     use std::path::{Path, PathBuf};
 

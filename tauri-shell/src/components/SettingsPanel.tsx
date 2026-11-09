@@ -1986,15 +1986,34 @@ export function SettingsPanel({
               </SectionCard>
 
               {/*
-                yt-dlp 组件登记（BUG-579 ELT-T06，§3.4.3）：本轮只做登记 + 探测 + 配置，
-                **未接入下载流程**（ELT-T08 未开工）——能力边界必须写进 UI，不许含糊：
-                配好也不能下 YouTube，默认关（没有调用点的开关默认开就是假开关）。
+                yt-dlp 组件（BUG-579 ELT-T06 登记 + BUG-562 ELT-T08 接入下载流程）：
+                启用且安装后，提交的页面 URL 先由 yt-dlp 解析成直链再交给引擎下载；
+                解析失败保留原因可重试（fail-closed），普通直链不受影响。
+                未安装时开关旁如实显示「未安装」—— 绝不显示可用。
               */}
               <SectionCard data-testid="ytdlp-settings">
                 <p className="text-[13px] font-medium text-fg-strong">{t('tools.ytdlpTitle')}</p>
                 <p className="mt-0.5 text-[11px] text-muted">{t('tools.ytdlpHint')}</p>
                 {tgTools ? (
                   <div className="mt-3 space-y-3">
+                    {/* BUG-562 判据 1：探测状态如实显示 —— 已就绪带版本与来源三态，
+                        未安装给获取途径；不以「配置了」冒充「可用」。 */}
+                    <p
+                      className={cn(
+                        'rounded-md px-3 py-2 text-[11px] leading-relaxed',
+                        tgTools.ytdlp.version
+                          ? 'bg-surface-2 text-muted'
+                          : 'bg-warning/10 text-warning',
+                      )}
+                      data-testid="ytdlp-probe-status"
+                    >
+                      {tgTools.ytdlp.version
+                        ? t('tools.ytdlpReady', {
+                            version: tgTools.ytdlp.version,
+                            source: t(`about.binarySource.${tgTools.ytdlp.resolved?.source ?? 'path'}`),
+                          })
+                        : t('tools.ytdlpNotInstalled')}
+                    </p>
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0">
                         <p className="text-[12px] font-medium text-fg-strong">{t('tools.ytdlpEnabled')}</p>

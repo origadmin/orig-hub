@@ -93,7 +93,7 @@
 | BUG-459 | IMPLEMENTED | 播放右侧恒300px分集列表，介绍被压底部窄条 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/MediaViewer.tsx:271 | 档有用户裁定；代码已做列表/介绍双TAB |
 | BUG-465 | IMPLEMENTED | 文件管理库级与剧集级动作同屏混排、入口重复 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/shell/ContextBarSeriesActions.tsx:29 | 档写未实施；代码已按域拆分库级/剧集级动作组 |
 | BUG-468 | DESIGN | 文件位置变更与库关联的整链路评估 | NONE | 评估档，交付物为评估文档+裁定表，待拍板 |
-| BUG-469 | MISSING | 缺剧集文件整理：文字/视频/图片按剧集归位 | NONE | 最小落点：OrganizeWizard 增按剧集入口与资产分派 |
+| BUG-469 | IMPLEMENTED | 缺剧集文件整理：文字/视频/图片按剧集归位 | download-engine/crates/orig-media/src/organize.rs:640 | 实修：BUG-469 选项 A：剧集级整理（视频/图片/文字按资产类型分派目录，三组各自子模板可关） [实修] |
 | BUG-471 | DESIGN | 目录管理缺第三个动词迁移，清盘无法搬字节 | NONE | 定稿+待拍板档，产出语义边界结论；非可执行缺陷 |
 | BUG-473 | IMPLEMENTED | 系统播放器打开在网页模式静默降级、点了无反馈 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/SettingsPanel.tsx:961 | 档写未实施；代码已有复制路径提示与失败回调 |
 | BUG-474 | IMPLEMENTED | 多实例抢默认端口19786/19787致TG全断 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src-tauri/src/lib.rs:1104 | 档未写修复；代码已加单实例插件与 owner 护栏 |
@@ -119,7 +119,7 @@
 | BUG-559 | IMPLEMENTED | 四条S2验收探针漂移恒败、噪声掩盖真回归 | tauri-shell/verify/_probe_bug353_download_selection.cjs:66 | 实修：4 个漂移动 S2 探针对齐现行裁定 UI 契约（选择选择器改 button、推翻的播放断言改 epPlay=0、样本改多来源集可证伪） [实修] |
 | BUG-560 | IMPLEMENTED | 弹窗缺可见关闭按钮、遮罩点击即关误触 | tauri-shell/src/components/ui/dialog.tsx:11 | 实修：统一弹窗原语 DialogShell，遮罩零 onClick，关闭只走 ✕/Esc/显式按钮 [实修] |
 | BUG-561 | IMPLEMENTED | 在传/排队条目显示不下载、全选下载灰 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/domains/download/IngestDetailSheet.tsx:634 | 档未写修复；代码已调整状态词顺序 |
-| BUG-562 | MISSING | yt-dlp组件未实现、fetch task仅HTTP直链 | NONE | 最小落点：orig-daemon fetch task 增yt-dlp提取器分支 |
+| BUG-562 | IMPLEMENTED | yt-dlp组件未实现、fetch task仅HTTP直链 | download-engine/crates/orig-media/src/routes.rs:1281 | 实修：ELT-T08：yt-dlp 接入下载流程（tg resolve 端点 + daemon 阶段 B 调用点，fail-closed 三态） [实修] |
 | BUG-577 | IMPLEMENTED | 播放卡顿、呈现面未区分代理直服/冷转码/直连 | d:/workspace/project/golang/origadmin/framework/projects/orig-hub/tauri-shell/src/components/media/VideoPlayer.tsx:1235 | 档未写修复；代码已显示proxy/part/none三态 |
 | BUG-582 | DESIGN | 播放卡顿复报，真因投递形态，D1/D2待拍板 | NONE | 根因结论+待拍板档；当前仍stream-first+FRC变体 |
 | BUG-583 | IMPLEMENTED | yt-dlp安装/下载期间页面明显卡顿 | tauri-shell/src/components/SettingsPanel.tsx:89 | 实修：工具安装轮询节流 INSTALL_POLL_THROTTLE_MS（可见+进行态，最多 1 次/2s） [实修] |

@@ -1246,10 +1246,12 @@ export interface OrganizeRow {
   displayName: string
   sourcePath?: string | null
   targetPath: string
-  /** link（同卷硬链接）/ copy（跨卷副本）/ skip（已就位）/ missing（无字节）/ blocked（失败） */
+  /** link（同卷硬链接）/ copy（跨卷副本）/ skip（已就位）/ missing（无字节）/ blocked（失败）/ write（生成的文字产物） */
   action: string
   conflict: boolean
   note?: string | null
+  /** 剧集级整理（BUG-469）的资产类型：video / image / text；条目级整理无此字段 */
+  assetType?: string
 }
 
 export interface OrganizeSummary {
@@ -1261,6 +1263,8 @@ export interface OrganizeSummary {
   blocked: number
   written: number
   failed: number
+  /** 计划中的文字产物条数（剧集级 metadata 导出） */
+  write?: number
 }
 
 export interface OrganizeReport {
@@ -1298,6 +1302,38 @@ export async function organizeApply(
 export async function listOrganizePresets(): Promise<OrganizePreset[]> {
   const r = await request<{ presets: OrganizePreset[] }>('/api/media/organize/presets')
   return r.presets ?? []
+}
+
+/**
+ * 剧集级整理请求（BUG-469）：以一部剧为单位、按资产类型（视频/图片/文字）分派目录。
+ * 三组各自子模板，可整组关掉（只整视频）。安全边界同条目级整理：
+ * 绝不改 blob / 条目路径；幂等；同名加序号；产物不是唯一字节源。
+ */
+export interface SeriesOrganizeReq {
+  seriesId: number
+  targetDir: string
+  includeVideo: boolean
+  includeImages: boolean
+  includeText: boolean
+  videoTemplate: string
+  imageTemplate: string
+  metadataFile?: string
+}
+
+/** 剧集级整理预览（只读，不碰磁盘）。 */
+export async function organizeSeriesPreview(req: SeriesOrganizeReq): Promise<OrganizeReport> {
+  return request<OrganizeReport>('/api/media/organize/series/preview', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  })
+}
+
+/** 剧集级整理执行（幂等；产物登记为外部发布路径；metadata 为派生数据覆盖写）。 */
+export async function organizeSeriesApply(req: SeriesOrganizeReq): Promise<OrganizeReport> {
+  return request<OrganizeReport>('/api/media/organize/series/apply', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  })
 }
 
 export async function getSeries(id: number): Promise<MediaSeriesDetail> {

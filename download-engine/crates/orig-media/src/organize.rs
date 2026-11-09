@@ -64,13 +64,17 @@ pub struct OrganizeRow {
     /// 目标绝对路径。
     pub target_path: String,
     /// 计划动作：`link`（同卷硬链接）/ `copy`（跨卷副本）/ `skip`（已就位）/
-    /// `missing`（无字节）/ `blocked`（目标非法）。
+    /// `missing`（无字节）/ `blocked`（目标非法）/ `write`（生成的文字产物，BUG-469）。
     pub action: String,
     /// 是否因重名而加了序号（预览可见，不静默）。
     pub conflict: bool,
     /// 说明（冲突来源 / 跳过原因 / 非法字符清洗提示）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// 剧集级整理的资产类型（BUG-469）：`video` / `image` / `text`；
+    /// 条目级整理（BUG-311）恒 `None` —— 前端按本字段分组展示预览表。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_type: Option<String>,
 }
 
 /// 预览 / 执行的结果汇总。
@@ -90,10 +94,13 @@ pub struct OrganizeSummary {
     pub skip: usize,
     pub missing: usize,
     pub blocked: usize,
-    /// 实际执行时成功写入（link+copy）的条数；preview 恒为 0。
+    /// 实际执行时成功写入（link+copy+write）的条数；preview 恒为 0。
     pub written: usize,
     /// 实际执行时的失败条数；preview 恒为 0。
     pub failed: usize,
+    /// 计划中的文字产物条数（`write`，BUG-469 剧集 metadata 导出）。
+    #[serde(default)]
+    pub write: usize,
 }
 
 /// 整理候选（从库里读出的、模板渲染所需的全字段）。
@@ -315,6 +322,71 @@ fn with_ordinal(rel: &str, n: usize) -> String {
     }
 }
 
+/// 从「已规划 (candidate, 显名, 相对路径)」构建预览行（BUG-469 从 `plan()` 抽出，
+/// 剧集级整理复用同一套**去重 / 磁盘事实判定**逻辑）。`asset_type` 打在每行上。
+async fn rows_from_planned(
+    target_root: &Path,
+    lib_root: &Path,
+    planned: Vec<(OrganizeCandidate, String, String)>,
+    asset_type: Option<&str>,
+) -> Result<Vec<OrganizeRow>, String> {
+    // 同批次内去重：重复的相对路径加序号。
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut rows: Vec<OrganizeRow> = Vec::new();
+    for (c, dn, rel0) in planned {
+        let mut rel = rel0.clone();
+        let mut conflict = false;
+        if let Some(count) = seen.get_mut(&rel) {
+            *count += 1;
+            rel = with_ordinal(&rel0, *count);
+            conflict = true;
+        } else {
+            seen.insert(rel.clone(), 1);
+        }
+        let target = target_root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let source_abs = c
+            .file_path
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| crate::cache::resolve_item_path(lib_root, p));
+
+        let (action, note) = match &source_abs {
+            None => ("missing".to_string(), Some("no local bytes".to_string())),
+            Some(src) => {
+                if !src.exists() {
+                    ("missing".to_string(), Some("source file missing on disk".to_string()))
+                } else if target.exists() {
+                    // 幂等：目标已存在且尺寸相同 ⇒ 视为已就位（跳过）。
+                    let same = match (std::fs::metadata(src), std::fs::metadata(&target)) {
+                        (Ok(a), Ok(b)) => a.len() == b.len(),
+                        _ => false,
+                    };
+                    if same {
+                        ("skip".to_string(), Some("already organized".to_string()))
+                    } else {
+                        // 尺寸不同 ⇒ 不覆盖，加序号另存（下一条会因 `seen` 顺延；
+                        // 这里就地再找一个空位，避免每次重跑都撞同一个名字）。
+                        ("link".to_string(), Some("target exists, will use next free name".to_string()))
+                    }
+                } else {
+                    ("link".to_string(), None)
+                }
+            }
+        };
+        rows.push(OrganizeRow {
+            item_id: c.item_id,
+            display_name: dn,
+            source_path: source_abs.map(|p| p.to_string_lossy().into_owned()),
+            target_path: target.to_string_lossy().into_owned(),
+            action,
+            conflict,
+            note,
+            asset_type: asset_type.map(|s| s.to_string()),
+        });
+    }
+    Ok(rows)
+}
+
 /// 生成整理计划（**只读**，不碰磁盘）：逐条渲染目标路径、去重加序号、判动作。
 ///
 /// `dry_run = true` 时 `action` 只是**预测**（link/copy/skip/missing/blocked），
@@ -353,60 +425,7 @@ pub async fn plan(
         planned.push((c, dn, rel));
     }
 
-    // 同批次内去重：重复的相对路径加序号。
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut rows: Vec<OrganizeRow> = Vec::new();
-    for (c, dn, rel0) in planned {
-        let mut rel = rel0.clone();
-        let mut conflict = false;
-        if let Some(count) = seen.get_mut(&rel) {
-            *count += 1;
-            rel = with_ordinal(&rel0, *count);
-            conflict = true;
-        } else {
-            seen.insert(rel.clone(), 1);
-        }
-        let target = target_root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
-        let source_abs = c
-            .file_path
-            .as_deref()
-            .filter(|p| !p.trim().is_empty())
-            .map(|p| crate::cache::resolve_item_path(&lib_root, p));
-
-        let (action, note) = match &source_abs {
-            None => ("missing".to_string(), Some("no local bytes".to_string())),
-            Some(src) => {
-                if !src.exists() {
-                    ("missing".to_string(), Some("source file missing on disk".to_string()))
-                } else if target.exists() {
-                    // 幂等：目标已存在且尺寸相同 ⇒ 视为已就位（跳过）。
-                    let same = match (std::fs::metadata(src), std::fs::metadata(&target)) {
-                        (Ok(a), Ok(b)) => a.len() == b.len(),
-                        _ => false,
-                    };
-                    if same {
-                        ("skip".to_string(), Some("already organized".to_string()))
-                    } else {
-                        // 尺寸不同 ⇒ 不覆盖，加序号另存（下一条会因 `seen` 顺延；
-                        // 这里就地再找一个空位，避免每次重跑都撞同一个名字）。
-                        ("link".to_string(), Some("target exists, will use next free name".to_string()))
-                    }
-                } else {
-                    ("link".to_string(), None)
-                }
-            }
-        };
-        rows.push(OrganizeRow {
-            item_id: c.item_id,
-            display_name: dn,
-            source_path: source_abs.map(|p| p.to_string_lossy().into_owned()),
-            target_path: target.to_string_lossy().into_owned(),
-            action,
-            conflict,
-            note,
-        });
-    }
-
+    let rows = rows_from_planned(&target_root, &lib_root, planned, None).await?;
     let summary = summarize(&rows, 0, 0);
     Ok(OrganizeReport { rows, summary })
 }
@@ -425,21 +444,21 @@ fn summarize(rows: &[OrganizeRow], written: usize, failed: usize) -> OrganizeSum
             "skip" => s.skip += 1,
             "missing" => s.missing += 1,
             "blocked" => s.blocked += 1,
+            "write" => s.write += 1,
             _ => {}
         }
     }
     s
 }
 
-/// 执行整理：按 `plan` 逐条落盘（同卷硬链接 / 跨卷副本），并登记发布路径。
-///
-/// 返回执行后的报告（`action` 回填为实际结果，`summary.written/failed` 为实测计数）。
-pub async fn apply(
+/// 执行 link/copy 行（BUG-469 从 `apply()` 抽出；剧集级整理复用同一套
+/// 硬链接 / 副本 / 幂等 / 加序号红线）。逐条落盘并登记发布路径，
+/// 回填 `written/failed`。
+async fn execute_rows(
     store: &Store,
-    req: &OrganizeRequest,
-) -> Result<OrganizeReport, String> {
-    let mut report = plan(store, req).await?;
-    let target_root = PathBuf::from(req.target_dir.trim());
+    report: &mut OrganizeReport,
+    target_root: &Path,
+) -> (usize, usize) {
     let mut written = 0usize;
     let mut failed = 0usize;
 
@@ -466,7 +485,7 @@ pub async fn apply(
             }
             let mut n = 2usize;
             let rel = target
-                .strip_prefix(&target_root)
+                .strip_prefix(target_root)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|_| row.target_path.clone());
             loop {
@@ -524,10 +543,306 @@ pub async fn apply(
             ));
         }
     }
+    (written, failed)
+}
+
+/// 执行整理：按 `plan` 逐条落盘（同卷硬链接 / 跨卷副本），并登记发布路径。
+///
+/// 返回执行后的报告（`action` 回填为实际结果，`summary.written/failed` 为实测计数）。
+pub async fn apply(
+    store: &Store,
+    req: &OrganizeRequest,
+) -> Result<OrganizeReport, String> {
+    let mut report = plan(store, req).await?;
+    let target_root = PathBuf::from(req.target_dir.trim());
+    let (written, failed) = execute_rows(store, &mut report, &target_root).await;
+    report.summary = summarize(&report.rows, written, failed);
+    Ok(report)
+}
+
+// ─────────── 剧集级整理（BUG-469）───────────
+//
+// 以**一部剧**为单位、按资产类型分派目录：视频（正片分集）/ 图片（挂图）/
+// 文字（metadata.json）。条目级整理（BUG-311）的输入是「条目 id 集合」，
+// 剧集结构（季 / 集 / 图归属 / 文字）在入口处就被摊平 —— 无法表达
+// 「视频进 `Season 01/`、图片进 `extras/`、文字导出成 metadata」。
+//
+// 安全边界**完整继承** BUG-311 四条红线（`organize::tests` 夹具锁死）：
+// 绝不改 blob / `media_item.file_path`；幂等（skip）；同名加序号不覆盖；
+// 产物不是唯一字节源。唯一的差异动作是 `write`（生成的 metadata.json）：
+// 它是**派生数据**，不是用户字节 —— 内容一致 ⇒ skip，不一致 ⇒ 覆盖写
+// （在预览行 note 里如实标注），且**不登记** media_publish（无条目可挂）。
+
+/// 剧集级整理请求（BUG-469；preview 与 apply 共用同一形状，camelCase wire）。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesOrganizeRequest {
+    /// 目标剧集 id。
+    pub series_id: i64,
+    /// 产物根目录（用户指定）。
+    pub target_dir: String,
+    /// 视频（正片分集）组；缺省开。
+    #[serde(default = "default_true")]
+    pub include_video: bool,
+    /// 图片（挂图 / 题图）组；缺省开。
+    #[serde(default = "default_true")]
+    pub include_images: bool,
+    /// 文字（metadata.json）组；缺省开。
+    #[serde(default = "default_true")]
+    pub include_text: bool,
+    /// 视频组子模板，默认 `{剧名}/Season {season:02}/{剧名} S{season:02}E{episode:02}{ext}`。
+    pub video_template: String,
+    /// 图片组子模板，默认 `{剧名}/extras/{集名}{ext}`。
+    pub image_template: String,
+    /// 文字产物文件名（单段，逐段清洗；缺省 `metadata.json`）。
+    pub metadata_file: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// metadata 导出源（BUG-469 文字组）：剧级文字 + 分集位置与标题。
+/// 标题取自**条目**（`media_item.title`）—— 分集只是位置，title 归内容（契约铁律）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesMetaExport {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<i64>,
+    pub kind: String,
+    pub episodes: Vec<SeriesMetaEpisode>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesMetaEpisode {
+    pub season: i64,
+    pub episode_no: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episode_no_end: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// 渲染 metadata.json 的字节（pretty；plan 与 apply 各算一次，同库同刻必一致）。
+fn metadata_json(meta: &SeriesMetaExport) -> String {
+    match serde_json::to_string_pretty(meta) {
+        Ok(s) => s,
+        Err(_) => "{}".to_string(),
+    }
+}
+
+/// 剧集级整理计划（**只读**，不碰磁盘）。三组各自渲染各自的子模板，
+/// 预览行按 `asset_type` 分组返回（video → image → text）。
+pub async fn plan_series(
+    store: &Store,
+    req: &SeriesOrganizeRequest,
+) -> Result<OrganizeReport, String> {
+    if req.target_dir.trim().is_empty() {
+        return Err("targetDir is empty".to_string());
+    }
+    if !req.include_video && !req.include_images && !req.include_text {
+        return Err("no asset group enabled".to_string());
+    }
+    let lib_root: PathBuf = store.library_root().await;
+    let target_root = PathBuf::from(req.target_dir.trim());
+    let mut rows: Vec<OrganizeRow> = Vec::new();
+
+    if req.include_video {
+        let ids = store
+            .series_episode_item_ids(req.series_id)
+            .await
+            .map_err(|e| format!("db error: {e}"))?;
+        let cands = store
+            .organize_candidates(&ids)
+            .await
+            .map_err(|e| format!("db error: {e}"))?;
+        // `organize_candidates` 按 `i.id` 排序 ⇒ 按季/集号重排回用户可读顺序。
+        let mut planned: Vec<(OrganizeCandidate, String, String)> = Vec::new();
+        for id in &ids {
+            if let Some(c) = cands.iter().find(|c| &c.item_id == id) {
+                let dn = crate::media::resolve_display_name(
+                    &c.title,
+                    c.source_title.as_deref(),
+                    c.series_title.as_deref(),
+                    c.season,
+                    c.episode_no,
+                    c.episode_no_end,
+                    c.series_episode_count,
+                );
+                let rel = render_template(&req.video_template, c, &dn);
+                planned.push((c.clone(), dn, rel));
+            }
+        }
+        rows.extend(
+            rows_from_planned(&target_root, &lib_root, planned, Some("video")).await?,
+        );
+    }
+
+    if req.include_images {
+        // 挂图候选已由 store 带（季/集号）上下文返回（同一张图挂多集取最小槽位）。
+        let cands = store
+            .series_image_candidates(req.series_id)
+            .await
+            .map_err(|e| format!("db error: {e}"))?;
+        let mut planned: Vec<(OrganizeCandidate, String, String)> = Vec::new();
+        for c in &cands {
+            // 图片显名 = **图片自身标题**（挂图不是分集，「集名」应是图名）；
+            // 不走 resolve_display_name 的剧集派生（那会把题图改成「剧名 S01E1」，
+            // 图名从此不可见）。模板里仍可用 {season}/{集号} 表达挂接上下文。
+            let t = c.title.trim();
+            let dn = if t.is_empty() {
+                format!("photo-{}", c.item_id)
+            } else {
+                t.to_string()
+            };
+            let rel = render_template(&req.image_template, c, &dn);
+            planned.push((c.clone(), dn, rel));
+        }
+        rows.extend(
+            rows_from_planned(&target_root, &lib_root, planned, Some("image")).await?,
+        );
+    }
+
+    if req.include_text {
+        let meta = store
+            .series_meta_export(req.series_id)
+            .await
+            .map_err(|e| format!("db error: {e}"))?
+            .ok_or_else(|| "series not found".to_string())?;
+        let json = metadata_json(&meta);
+        // 单文件名：逐段清洗后只留最后一段（用户塞路径也不会逃出产物根）。
+        let raw = req
+            .metadata_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("metadata.json");
+        let name = sanitize_segment(raw)
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("metadata.json")
+            .to_string();
+        let target = target_root.join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let (action, note) = if target.exists() {
+            let same = std::fs::read(&target)
+                .map(|b| b == json.as_bytes())
+                .unwrap_or(false);
+            if same {
+                ("skip".to_string(), Some("metadata already up to date".to_string()))
+            } else {
+                // 派生数据：内容不一致 ⇒ 覆盖写（预览如实标注，不静默）。
+                ("write".to_string(), Some("metadata will be overwritten (derived data)".to_string()))
+            }
+        } else {
+            ("write".to_string(), None)
+        };
+        rows.push(OrganizeRow {
+            item_id: req.series_id,
+            display_name: name.clone(),
+            source_path: None,
+            target_path: target.to_string_lossy().into_owned(),
+            action,
+            conflict: false,
+            note,
+            asset_type: Some("text".to_string()),
+        });
+    }
+
+    let summary = summarize(&rows, 0, 0);
+    Ok(OrganizeReport { rows, summary })
+}
+
+/// 执行剧集级整理：link/copy 行走既有 `execute_rows`（红线同条目级），
+/// `write` 行落 metadata.json（内容一致 ⇒ skip；不一致 ⇒ 覆盖，派生数据）。
+pub async fn apply_series(
+    store: &Store,
+    req: &SeriesOrganizeRequest,
+) -> Result<OrganizeReport, String> {
+    let mut report = plan_series(store, req).await?;
+    let target_root = PathBuf::from(req.target_dir.trim());
+    let (mut written, mut failed) = execute_rows(store, &mut report, &target_root).await;
+
+    // 文字组：write 行落盘。JSON 在 apply 里重算一次（同库同刻必与 preview 一致）。
+    for row in report.rows.iter_mut() {
+        if row.action != "write" || row.asset_type.as_deref() != Some("text") {
+            continue;
+        }
+        let Some(target) = PathBuf::from(&row.target_path)
+            .file_name()
+            .map(|n| target_root.join(n))
+        else {
+            continue;
+        };
+        let meta = match store.series_meta_export(req.series_id).await {
+            Ok(Some(m)) => metadata_json(&m),
+            _ => {
+                row.action = "blocked".to_string();
+                row.note = Some("metadata source disappeared".to_string());
+                failed += 1;
+                continue;
+            }
+        };
+        if let Some(parent) = target.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                row.action = "blocked".to_string();
+                row.note = Some(format!("mkdir failed: {e}"));
+                failed += 1;
+                continue;
+            }
+        }
+        match std::fs::write(&target, meta.as_bytes()) {
+            Ok(()) => {
+                row.action = "skip".to_string(); // 已写就位 ⇒ 幂等语义与 link 的 skip 一致
+                row.note = Some("metadata written".to_string());
+                written += 1;
+            }
+            Err(e) => {
+                row.action = "blocked".to_string();
+                row.note = Some(format!("write failed: {e}"));
+                failed += 1;
+            }
+        }
+    }
 
     report.summary = summarize(&report.rows, written, failed);
     Ok(report)
 }
+
+/// 剧集级模板预设（前端「整理剧集」下拉用；形状与 `preset_templates` 一致）。
+pub fn series_preset_templates() -> Vec<serde_json::Value> {
+    use serde_json::json;
+    vec![
+        json!({
+            "id": "series-season",
+            "template": "{剧名}/Season {season:02}/{剧名} S{season:02}E{episode:02}{ext}",
+            "label": "剧名/Season 01/剧名 S01E01.mp4",
+            "group": "video"
+        }),
+        json!({
+            "id": "series-flat-se",
+            "template": "{剧名}/S{season:02}E{episode:02} - {集名}.{ext}",
+            "label": "剧名/S01E01 - 集名.mp4",
+            "group": "video"
+        }),
+        json!({
+            "id": "series-extras",
+            "template": "{剧名}/extras/{集名}{ext}",
+            "label": "剧名/extras/集名.jpg",
+            "group": "image"
+        }),
+        json!({
+            "id": "series-extras-ep",
+            "template": "{剧名}/extras/S{season:02}E{episode:02} - {集名}{ext}",
+            "label": "剧名/extras/S01E01 - 集名.jpg",
+            "group": "image"
+        }),
+    ]
+}
+
 
 /// 模板预设（前端「模板」下拉用；也便于验收脚本断言稳定形状）。
 pub fn preset_templates() -> Vec<serde_json::Value> {
@@ -578,6 +893,7 @@ pub fn target_dir_writable(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libsql::params;
 
     fn cand() -> OrganizeCandidate {
         OrganizeCandidate {
@@ -842,5 +1158,146 @@ mod tests {
         assert_eq!(rep.summary.missing, 1, "无字节 ⇒ missing");
         assert_eq!(rep.summary.written, 0, "无字节绝不能写成空文件");
         assert!(!target.join("无字节.mp4").exists());
+    }
+
+    /// BUG-469：剧集级整理 —— 三类资产按各自子模板分派目录；blob 与
+    /// `media_item.file_path` 不动（红线同条目级）；重跑幂等；metadata.json
+    /// 内容与库内事实一致（标题取自条目，分集只是位置）。
+    #[tokio::test]
+    async fn series_organize_dispatches_assets_by_type_bug469() {
+        let lib = tmp_root("bug469");
+        let s = crate::media::Store::open(lib.join("store.db")).await.unwrap();
+        s.set_setting("download_dir", lib.to_str().unwrap()).await.unwrap();
+        let sid = s
+            .create_series("星际漫游", Some("太空歌剧"), "series", Some(1988), None)
+            .await
+            .unwrap();
+        let e1 = seed_item_with_blob(&s, &lib, "e1", &"11".repeat(32), 10, Some(sid), 1, 1).await;
+        let _e2 = seed_item_with_blob(&s, &lib, "e2", &"22".repeat(32), 20, Some(sid), 1, 2).await;
+        // 挂图：photo 条目（真实字节）挂到第一集（add_episode 返回分集行 id）
+        let phash = "33".repeat(32);
+        let photo_blob = lib.join(".blobs").join("33").join("33").join(&phash);
+        std::fs::create_dir_all(photo_blob.parent().unwrap()).unwrap();
+        std::fs::write(&photo_blob, vec![b'p'; 5]).unwrap();
+        s.upsert_media_item("tg", "-100:pic1", "题图一", "photo", None, Some(5), None, None)
+            .await
+            .unwrap();
+        let pid = s.item_id_by_ref("tg", "-100:pic1").await.unwrap().unwrap();
+        s.backfill_item_bytes_with_blob(pid, photo_blob.to_str().unwrap(), None, &phash, 5)
+            .await
+            .unwrap();
+        let ep1_id = s
+            .conn
+            .prepare("SELECT id FROM media_episode WHERE series_id = ?1 AND episode_no = 1")
+            .await
+            .unwrap()
+            .query(params![sid])
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<i64>(0)
+            .unwrap();
+        s.add_episode_image(ep1_id, pid).await.unwrap();
+
+        let target = tmp_root("bug469_out");
+        let req = SeriesOrganizeRequest {
+            series_id: sid,
+            target_dir: target.to_str().unwrap().into(),
+            include_video: true,
+            include_images: true,
+            include_text: true,
+            video_template: "{剧名}/Season {season:02}/{剧名} S{season:02}E{episode:02}.{ext}".into(),
+            image_template: "{剧名}/extras/{集名}.{ext}".into(),
+            metadata_file: Some("metadata.json".into()),
+        };
+
+        // 预览：4 行（2 视频 + 1 图片 + 1 文字），按 assetType 分组、不落盘
+        let pre = plan_series(&s, &req).await.unwrap();
+        assert_eq!(pre.rows.len(), 4, "2 视频 + 1 图片 + 1 文字 = 4 行");
+        let video_rows: Vec<&OrganizeRow> = pre
+            .rows
+            .iter()
+            .filter(|r| r.asset_type.as_deref() == Some("video"))
+            .collect();
+        assert_eq!(video_rows.len(), 2);
+        assert!(
+            video_rows[0].target_path.contains(&format!("Season 01{}", std::path::MAIN_SEPARATOR)),
+            "视频必须进 Season 01/：{}",
+            video_rows[0].target_path
+        );
+        let img_rows: Vec<&OrganizeRow> = pre
+            .rows
+            .iter()
+            .filter(|r| r.asset_type.as_deref() == Some("image"))
+            .collect();
+        assert_eq!(img_rows.len(), 1, "挂图必须进图片组（挂接关系驱动）");
+        assert!(
+            img_rows[0].target_path.contains("extras"),
+            "图片必须进 extras/：{}",
+            img_rows[0].target_path
+        );
+        assert_eq!(img_rows[0].display_name, "题图一", "图片显名 = 图片自身标题");
+        let text_rows: Vec<&OrganizeRow> = pre
+            .rows
+            .iter()
+            .filter(|r| r.asset_type.as_deref() == Some("text"))
+            .collect();
+        assert_eq!(text_rows.len(), 1);
+        assert_eq!(text_rows[0].action, "write", "metadata 首次整理必是 write");
+        assert!(text_rows[0].target_path.ends_with("metadata.json"));
+        assert!(pre.summary.write == 1 && !target.join("metadata.json").exists(), "预览**不得**落盘");
+
+        // 执行：4 条全落盘，blob 与 file_path 原样
+        let rep = apply_series(&s, &req).await.unwrap();
+        assert_eq!(rep.summary.written, 4, "执行后 written = 4");
+        assert_eq!(rep.summary.failed, 0);
+        let meta_path = target.join("metadata.json");
+        assert!(meta_path.exists(), "metadata.json 已生成");
+        let meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&meta_path).unwrap()).unwrap();
+        assert_eq!(meta["title"], "星际漫游");
+        assert_eq!(meta["description"], "太空歌剧");
+        assert_eq!(meta["year"], 1988);
+        assert_eq!(meta["episodes"].as_array().unwrap().len(), 2);
+        assert_eq!(meta["episodes"][0]["title"], "e1", "分集标题取自条目（分集只是位置）");
+        let blob = lib.join(".blobs").join("11").join("11").join(&"11".repeat(32));
+        assert!(blob.exists(), "整理绝不回收 blob 字节");
+        let item = s.get_media_item(e1).await.unwrap().unwrap();
+        assert_eq!(item.file_path.as_deref(), blob.to_str(), "file_path 仍指向 blob");
+
+        // 幂等重跑：视频/图片目标已就位 ⇒ skip；metadata 内容一致 ⇒ skip
+        let second = apply_series(&s, &req).await.unwrap();
+        assert_eq!(second.summary.skip, 4, "重跑必须全部跳过（含 metadata）");
+        assert_eq!(second.summary.written, 0, "重跑不得重复写");
+    }
+
+    /// BUG-469 反向证伪：三组全关必须被拒（422 语义），绝不能产出空整理。
+    #[tokio::test]
+    async fn series_organize_rejects_empty_group_selection_bug469() {
+        let lib = tmp_root("bug469b");
+        let s = crate::media::Store::open(lib.join("store.db")).await.unwrap();
+        s.set_setting("download_dir", lib.to_str().unwrap()).await.unwrap();
+        let sid = s.create_series("空剧", None, "series", None, None).await.unwrap();
+        let req = SeriesOrganizeRequest {
+            series_id: sid,
+            target_dir: tmp_root("bug469b_out").to_str().unwrap().into(),
+            include_video: false,
+            include_images: false,
+            include_text: false,
+            video_template: "{集名}.{ext}".into(),
+            image_template: "{集名}.{ext}".into(),
+            metadata_file: None,
+        };
+        let err = plan_series(&s, &req).await.expect_err("全关必须报错");
+        assert!(err.contains("no asset group enabled"), "got: {err}");
+        // 剧不存在必须报错（不是空报告装没事）
+        let mut req2 = req.clone();
+        req2.series_id = 999_999;
+        req2.include_text = true;
+        let err2 = plan_series(&s, &req2).await.expect_err("剧不存在必须报错");
+        assert!(err2.contains("series not found"), "got: {err2}");
     }
 }

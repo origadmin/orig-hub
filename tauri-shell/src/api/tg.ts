@@ -1056,6 +1056,13 @@ export interface TgTools {
   ytdlp: {
     enabled: boolean
     path: string | null
+    /**
+     * BUG-562：三档解析链结果（manual/managed/system，含 manual_fallback 标记）。
+     * `null` = 三档都未命中（未安装）⇒ 设置卡如实显示「未安装」，不显示可用。
+     */
+    resolved: FfmpegResolvedTool | null
+    /** `yt-dlp --version` 实测版本；未安装/探测失败为 null。 */
+    version: string | null
   }
 }
 

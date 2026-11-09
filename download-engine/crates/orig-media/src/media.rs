@@ -3893,6 +3893,140 @@ impl Store {
         Ok(out)
     }
 
+    /// BUG-469：剧集正片的分集**条目 id**（按季/集号排序；空槽 `item_id IS NULL` 跳过）。
+    /// 剧集级整理的视频组输入 —— 条目字段（季/集号上下文）由 `organize_candidates` 补全。
+    pub async fn series_episode_item_ids(&self, series_id: i64) -> libsql::Result<Vec<i64>> {
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT item_id FROM media_episode \
+                 WHERE series_id = ?1 AND item_id IS NOT NULL \
+                 ORDER BY season, episode_no",
+            )
+            .await?;
+        let mut rows = stmt.query(params![series_id]).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(r.get::<i64>(0)?);
+        }
+        Ok(out)
+    }
+
+    /// BUG-469：剧集挂图候选 —— photo 条目 + 它所挂那一集的（季/集号）上下文。
+    ///
+    /// 同一张图挂多集时取**最小槽位**（season, episode_no, sort_no）的那一集（确定性）；
+    /// 没有任何挂图的剧集返回空。图片自身不是分集（`organize_candidates` 的子查询
+    /// 对 photo 恒 NULL）⇒ 上下文由本方法按挂接关系补写。
+    pub async fn series_image_candidates(
+        &self,
+        series_id: i64,
+    ) -> libsql::Result<Vec<crate::organize::OrganizeCandidate>> {
+        // 1) 挂接行（已按最小槽位排序；Rust 侧按 item_id 去重保首条）
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT m.item_id, e.season, e.episode_no, m.sort_no \
+                 FROM media_episode_image m \
+                 JOIN media_episode e ON e.id = m.episode_id \
+                 WHERE e.series_id = ?1 \
+                 ORDER BY e.season, e.episode_no, m.sort_no",
+            )
+            .await?;
+        let mut rows = stmt.query(params![series_id]).await?;
+        let mut slot_of: std::collections::HashMap<i64, (i64, i64)> =
+            std::collections::HashMap::new();
+        let mut ids: Vec<i64> = Vec::new();
+        while let Some(r) = rows.next().await? {
+            let item_id: i64 = r.get(0)?;
+            if slot_of.contains_key(&item_id) {
+                continue; // 同图多集：保最小槽位（SQL 已排序，首条即最小）
+            }
+            let season: Option<i64> = r.get(1)?;
+            let ep: Option<i64> = r.get(2)?;
+            slot_of.insert(item_id, (season.unwrap_or(0), ep.unwrap_or(0)));
+            ids.push(item_id);
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // 2) 条目字段（file_path / 标题 / 来源等）复用既有候选查询
+        let mut cands = self.organize_candidates(&ids).await?;
+        // 补写上下文 —— photo 条目在 organize_candidates 里（季/集号/剧名）恒 NULL：
+        // {剧名} 等模板变量对图片同样要有值（否则 `剧名/extras/` 渲染成 `extras/`）。
+        let stmt = self
+            .conn
+            .prepare("SELECT title FROM media_series WHERE id = ?1")
+            .await?;
+        let mut srows = stmt.query(params![series_id]).await?;
+        let series_title: Option<String> = match srows.next().await? {
+            Some(r) => Some(r.get(0)?),
+            None => None,
+        };
+        for c in cands.iter_mut() {
+            if let Some((s, e)) = slot_of.get(&c.item_id) {
+                c.season = Some(*s);
+                c.episode_no = Some(*e);
+                c.series_title = series_title.clone();
+            }
+        }
+        // organize_candidates 按 i.id 排序 ⇒ 按挂接顺序（最小槽位优先）重排
+        cands.sort_by_key(|c| {
+            slot_of
+                .get(&c.item_id)
+                .map(|(s, e)| (*s, *e))
+                .unwrap_or((i64::MAX, i64::MAX))
+        });
+        Ok(cands)
+    }
+
+    /// BUG-469：metadata 导出源（文字组）—— 剧级文字 + 分集位置与标题。
+    /// 标题取自**条目**（`media_item.title`），分集只是位置；剧不存在 ⇒ `None`。
+    pub async fn series_meta_export(
+        &self,
+        series_id: i64,
+    ) -> libsql::Result<Option<crate::organize::SeriesMetaExport>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT title, description, year, kind FROM media_series WHERE id = ?1")
+            .await?;
+        let mut rows = stmt.query(params![series_id]).await?;
+        let Some(series_row) = rows.next().await? else {
+            return Ok(None);
+        };
+        let title: String = series_row.get(0)?;
+        let description: Option<String> = series_row.get(1)?;
+        let year: Option<i64> = series_row.get(2)?;
+        let kind: String = series_row.get(3)?;
+
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT e.season, e.episode_no, e.episode_no_end, i.title \
+                 FROM media_episode e \
+                 LEFT JOIN media_item i ON i.id = e.item_id \
+                 WHERE e.series_id = ?1 \
+                 ORDER BY e.season, e.episode_no",
+            )
+            .await?;
+        let mut rows = stmt.query(params![series_id]).await?;
+        let mut episodes = Vec::new();
+        while let Some(r) = rows.next().await? {
+            episodes.push(crate::organize::SeriesMetaEpisode {
+                season: r.get(0)?,
+                episode_no: r.get(1)?,
+                episode_no_end: r.get(2)?,
+                title: r.get(3)?,
+            });
+        }
+        Ok(Some(crate::organize::SeriesMetaExport {
+            title,
+            description,
+            year,
+            kind,
+            episodes,
+        }))
+    }
+
     /// 登记一条**外部发布路径**（整理产物）—— D24-A / BUG-311。
     ///
     /// 幂等：同 (item_id, path) 覆盖 `mode`/`created_at`（重跑整理不产生重复行）。

@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   Film,
+  FolderTree,
   GitMerge,
   HardDrive,
   Image as ImageIcon,
@@ -234,6 +235,7 @@ import { seriesFrameKey, seriesFrameSeek, seriesFrameTarget } from '../../lib/se
 import { Deck, type DeckFrame } from './Deck'
 import { EpisodeEditPanel } from './EpisodeEditPanel'
 import { SeriesEditPanel } from './SeriesEditPanel'
+import { SeriesOrganizeWizard } from './SeriesOrganizeWizard'
 import { EpisodeImagePickerDialog } from './EpisodeImagePickerDialog'
 import { ImagePickerDialogShell } from './ImagePickerDialogShell'
 import { Lightbox, type LightboxItem } from './Lightbox'
@@ -452,6 +454,8 @@ export function SeriesDetail(props: {
     if (epId != null) setFocusedEpisodeId(epId)
   }, [props.initialFocusItemId, props.detail.episodes])
   const [editingSeries, setEditingSeries] = useState(false)
+  // BUG-469：剧集级整理向导（按资产类型分派：视频 / 图片 / 文字）。
+  const [organizeOpen, setOrganizeOpen] = useState(false)
   /**
    * BUG-613：收藏标记（标题行五角星）。乐观更新——先翻本地再打 PATCH，
    * 失败回滚并把原因交给 `onError`；`detail.favorite` 变化（外层刷新/换剧）时跟随。
@@ -2276,6 +2280,18 @@ export function SeriesDetail(props: {
                 data-testid="series-pack-collection"
               >
                 <Package className="h-4 w-4" />
+              </Button>
+
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={() => setOrganizeOpen(true)}
+                title={t('media.seriesOrganize.openHint')}
+                aria-label={t('media.seriesOrganize.open')}
+                data-testid="series-organize-open"
+              >
+                <FolderTree className="h-4 w-4" />
               </Button>
 
               <Button
@@ -4116,6 +4132,16 @@ export function SeriesDetail(props: {
           }}
           onError={onError}
           onCreateTag={props.onCreateTag}
+        />
+      ) : null}
+
+      {/* 剧集级整理向导（BUG-469：视频/图片/文字按资产类型分派目录） */}
+      {organizeOpen ? (
+        <SeriesOrganizeWizard
+          seriesId={detail.id}
+          seriesTitle={detail.title}
+          onClose={() => setOrganizeOpen(false)}
+          onError={onError}
         />
       ) : null}
 

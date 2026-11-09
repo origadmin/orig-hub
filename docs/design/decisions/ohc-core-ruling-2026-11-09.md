@@ -102,7 +102,7 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
   MSE / m3u8 连续时间轴；淘汰 `/stream` live 转码）。本档 §3.2 的 codec 推论已由该档两轮实测修正，见下方 §3.3。
 - **未改任何产品代码**：`download-engine/crates/orig-media/src/och.rs`、`transcode.rs`、`routes.rs`，以及 `tauri-shell/src/components/media/CollectionPlayer.tsx`、`VideoPlayer.tsx`、`MediaViewer.tsx` 全部原样。
 - `docs/bugs/BUG-851.md` 正文一字未改，仍作原始裁定与 T1–T5 实现进度证据。
-- 旧 `docs/standards/ohc-format.md` 与 `docs/design/specs/feature-ohc.md` 继续 `superseded`，但 `superseded-by` 改指本档（原指向的裁定档已撤回）。
+- `.ohc` 实质规格已落成 [`docs/standards/ohc-format.md`](standards/ohc-format.md)（`status: decided`，覆盖**格式定义 / 读取方式 / 格式**三件事），端到端检索主线为 [`docs/design/specs/feature-ohc.md`](specs/feature-ohc.md)（已 `decided`，不复制字节表）；旧 OHC1 二进制容器实现仅 `docs/bugs/BUG-851.md` 留作裁定与进度证据，不再是格式真源。
 - 依 `docs/standards/module-spec.md`：新增 / 改动 `.ohc` 功能前，须先依上述定案补齐模块规格；**缺规格不动代码**。
 
 ## 关联
@@ -117,3 +117,4 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
 | 日期 | 变更 | 依据 |
 |---|---|---|
 | 2026-11-09 | 建档。确认 `.ohc` 核心诉求；整体撤回 `ohc-carrier-redesign-2026-11-09.md` 的取证与推论；更正四处导航与三份档的 `superseded-by` 链。未写新规格、未改产品代码 | 用户 2026-11-09 纠正原话（§1）与「OK」确认 |
+| 2026-11-09 | 补正引用：`.ohc` 实质规格已落成 `ohc-format.md`（`decided`，覆盖格式定义 / 读取方式 / 格式），`feature-ohc.md` 转 `decided` 检索主线；本档 §关联 不再称二者 `superseded` | 用户质询「文档更乱、.ohc 只有三件事」，据 `playback-delivery-choice-2026-11-09.md` A′ 实测收敛为一份实质规格 |

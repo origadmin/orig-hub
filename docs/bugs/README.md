@@ -150,7 +150,7 @@
 | BUG-465 | 文件管理按钮入口混乱——库级与剧集级动作同屏混排、同义入口重复（标签/导出各 2 个）、播放类落位缺失 | fixed | shell |
 | BUG-467 | 文件管理与正式内容之间有一条空白条（剧集墙态 header 零控件仍渲染）；过滤标签在无内容可筛时仍占位 | fixed | shell |
 | BUG-468 | 文件位置变更是否需要与库关联——下载 / 管理路径 / 库存储 / 位置移动整链路评估 | closed | engine+shell |
-| BUG-469 | 缺「剧集文件整理」——以剧集为单位把内容（文字）/ 视频（多集）/ 图片按需求归位（现只有条目级 OrganizeWizard） | closed | engine+shell |
+| BUG-469 | 缺「剧集文件整理」——以剧集为单位把内容（文字）/ 视频（多集）/ 图片按需求归位；已按选项 A 落地剧集级整理：`/api/media/organize/series/preview|apply`（三资产组各自子模板、可整组关、metadata.json 派生导出）+ `SeriesOrganizeWizard` + 剧集详情入口 | fixed | engine+shell |
 | BUG-470 | 单条 / 整组数据缺「加入筛选 + 缓存入库」合并快捷入口（核心逻辑不变：筛选名 = 标题 = 剧集名；仅壳层加入口，引擎零改动） | fixed | shell |
 | BUG-471 | 目录管理缺第三个动词「迁移」——清盘场景下无法把旧根字节堆入主目录（只能丢库或永不清盘）；含「不写用户磁盘」红线的唯一例外条件 | closed | engine+shell |
 | BUG-472 | 「一条命令起 dev 栈」后前端仍连默认 19786/19787——vite 未下发 VITE_DAEMON_PORT/VITE_TG_PORT，界面显示「媒体服务未运行」而服务正常 | fixed | build |
@@ -581,7 +581,7 @@
 | BUG-559 | 四条 S2 验收探针与现行实现漂移（恒败）：511-①/514-①/bug350 M2+M6/bug353 F1 | fixed | shell |
 | BUG-560 | 弹窗缺可见关闭按钮；遮罩层点击即关闭 ⇒ 大量误触关闭 | fixed | shell |
 | BUG-561 | 入库明细状态词矛盾：在传/排队条目显示「不下载」且选择面锁死，实际在下载 | fixed | shell |
-| BUG-562 | yt-dlp 组件未实现（ELT-T08 未开工；binary 型插件第二个用例缺失） | closed | engine+shell |
+| BUG-562 | yt-dlp 组件已接入下载流程（ELT-T08）：tg `POST /api/tools/ytdlp/resolve`（--dump-json → 直链，Unsupported→409 不适用，失败 422 fail-closed 保留原因）+ daemon 阶段 B fetcher 调用点 + 设置卡已就绪/未安装如实探测 | fixed | engine+shell |
 | BUG-563 | 收集规则命中行无源链接、时长错用「{n} 条」键、组 caption 内容不显示 | fixed | shell |
 | BUG-564 | 全部下载引擎行/TG 行由两次独立请求灌入；scope=all 未成端点缺省、列表被轮询 | fixed | engine+shell |
 | BUG-565 | 全部下载缺「失败」树档（参照 FluxDown 状态组，与已暂停互斥） | fixed | shell |

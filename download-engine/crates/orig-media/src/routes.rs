@@ -860,6 +860,12 @@ pub async fn tools_payload(st: &AppState) -> serde_json::Value {
         Some(t) => crate::transcode::ffmpeg_version(std::path::Path::new(&t.path)).await,
         None => None,
     };
+    // BUG-562：yt-dlp 探测（与 ffmpeg 同款「此刻如实」口径，设置页可接受现跑）。
+    let ytdlp_resolved = resolve_ytdlp_tool_from(ytdlp.path.as_deref(), &st.store.data_dir());
+    let ytdlp_ver = match &ytdlp_resolved {
+        Some(t) => ytdlp_version(std::path::Path::new(&t.path)).await,
+        None => None,
+    };
     json!({
         "ffmpeg": {
             "enabled": ff.enabled,
@@ -886,6 +892,12 @@ pub async fn tools_payload(st: &AppState) -> serde_json::Value {
         "ytdlp": {
             "enabled": ytdlp.enabled,
             "path": ytdlp.path,
+            // BUG-562：状态卡「已就绪 vX.Y / 未安装」的真源 —— resolved = 三档解析
+            // 链结果（含 manual_fallback 标记），version = `yt-dlp --version` 实测。
+            // 未安装 ⇒ resolved/version 双 null，前端如实显示「未安装」，不显示可用。
+            "manual_path": ytdlp.path,
+            "resolved": ytdlp_resolved,
+            "version": ytdlp_ver,
         },
     })
 }
@@ -1062,6 +1074,241 @@ pub async fn put_ytdlp_settings(
     Ok(Json(json!({
         "ytdlp": { "enabled": ytdlp.enabled, "path": ytdlp.path }
     })))
+}
+
+// ─────────── BUG-562（ELT-T08）：fetcher 调用点 ───────────
+//
+// 约定的位置（勿另起一套）：`engine-lock-thread-ffmpeg-2026-10-13.md` §3.4.3
+// （ytdlp.enabled / ytdlp.path 三档）；`plugin-system-roadmap` M-P2（binary 型
+// 第二个用例，与 ffmpeg 共用注册 / 探测 / 调用面）。
+//
+// 运行纪律（plugin-system-roadmap S2，对 binary 型同样适用）：**fail-closed** ——
+// 解析失败直接报错并保留原因，绝不回退成「把页面当文件下载」；字节进度仍由
+// 引擎报（§1.6 pull/push 单一通道，yt-dlp 自己的输出不作为进度真源）。
+
+const YTDLP_EXE: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+/// PyInstaller onefile 启动 ~2.3s + 提取器联网解析；90s 覆盖慢源。
+const YTDLP_RESOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// yt-dlp 提取结果（daemon 阶段 B 消费；camelCase wire）。
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtdlpExtracted {
+    /// 解析出的**直链** —— 交给现有引擎下载，引擎内核不改。
+    pub url: String,
+    /// yt-dlp 嗅探的文件名（含扩展名）；用户显式指定的文件名优先于此。
+    pub filename: Option<String>,
+    /// extractor 名（留痕：哪个站点插件解出来的）。
+    pub extractor: Option<String>,
+}
+
+/// 提取失败两态：`Unsupported` = 「这不是 yt-dlp 语义里的页面」（普通直链，
+/// 引擎原生流处理 ⇒ 不适用）；`Failed` = 「是该处理的但失败了」⇒ fail-closed。
+enum YtdlpResolveFail {
+    Unsupported,
+    Failed(String),
+}
+
+/// yt-dlp 三档解析链（manual > 托管/就近 > 系统 PATH），与 ffmpeg 同一套
+/// `resolve_tool_from_with_source`；manual 无效顺延并带 `manual_fallback` 标记
+/// （静默回退 = 「配了没生效」高发形态，状态卡必须可见）。
+fn resolve_ytdlp_tool_from(
+    manual: Option<&str>,
+    tg_data_dir: &std::path::Path,
+) -> Option<ResolvedToolInfo> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+    let app_bin = app_bin_dir(
+        std::env::var("LOCALAPPDATA").ok().as_deref(),
+        std::env::var("USERPROFILE").ok().as_deref(),
+    );
+    let path_var = std::env::var("PATH").ok();
+    if let Some(m) = manual.map(str::trim).filter(|m| !m.is_empty()) {
+        let p = orig_core::paths::expand_tilde(m);
+        if p.is_file() {
+            return Some(ResolvedToolInfo {
+                path: p.to_string_lossy().into_owned(),
+                source: "manual",
+                manual_fallback: false,
+            });
+        }
+        return resolve_tool_from_with_source(
+            YTDLP_EXE,
+            None,
+            exe_dir.as_deref(),
+            tg_data_dir,
+            app_bin.as_deref(),
+            path_var.as_deref(),
+        )
+        .map(|(path, source)| ResolvedToolInfo {
+            path: path.to_string_lossy().into_owned(),
+            source: source.as_str(),
+            manual_fallback: true,
+        });
+    }
+    resolve_tool_from_with_source(
+        YTDLP_EXE,
+        None,
+        exe_dir.as_deref(),
+        tg_data_dir,
+        app_bin.as_deref(),
+        path_var.as_deref(),
+    )
+    .map(|(path, source)| ResolvedToolInfo {
+        path: path.to_string_lossy().into_owned(),
+        source: source.as_str(),
+        manual_fallback: false,
+    })
+}
+
+/// `yt-dlp --version` 首行（毫秒级、不联网——§3.4.3 探测约定）。
+/// 按可执行文件路径缓存（同 `ffmpeg_version` / BUG-750：不许每次请求都 spawn）。
+pub async fn ytdlp_version(exe: &std::path::Path) -> Option<String> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = exe.to_string_lossy().into_owned();
+    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return hit.clone();
+    }
+    let mut cmd = orig_core::proc::hidden_tokio_command(exe);
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let version = match tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty())
+        }
+        _ => None,
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, version.clone());
+    version
+}
+
+/// 跑一次 `yt-dlp --dump-json --no-playlist` 把页面 URL 解析成直链。
+///
+/// `-f "b[protocol^=http]/b"`：选**单文件**最佳格式且优先 http(s) 直链 ——
+/// 合并型（video+audio 分开下）拿不到单一直链，明确排除。
+async fn run_ytdlp_dump_json(
+    exe: &std::path::Path,
+    url: &str,
+) -> Result<YtdlpExtracted, YtdlpResolveFail> {
+    let mut cmd = orig_core::proc::hidden_tokio_command(exe);
+    cmd.args([
+        "--dump-json",
+        "--no-playlist",
+        "--no-warnings",
+        "-f",
+        "b[protocol^=http]/b",
+    ])
+    .arg(url)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let out = tokio::time::timeout(YTDLP_RESOLVE_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| YtdlpResolveFail::Failed("yt-dlp extract timed out (90s)".to_string()))?
+        .map_err(|e| YtdlpResolveFail::Failed(format!("yt-dlp spawn: {e}")))?;
+    if !out.status.success() {
+        // yt-dlp 的 ERROR 落在 stderr 末行；「Unsupported URL」= 普通 http 直链
+        // （引擎原生流处理），不是失败 —— 两态分流是 fail-closed 的边界。
+        let raw = String::from_utf8_lossy(&out.stderr);
+        let last = raw
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        if last.contains("Unsupported URL") {
+            return Err(YtdlpResolveFail::Unsupported);
+        }
+        return Err(YtdlpResolveFail::Failed(
+            if last.is_empty() {
+                "yt-dlp exited with error".to_string()
+            } else {
+                last.to_string()
+            },
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value = serde_json::from_str(stdout.trim())
+        .map_err(|e| YtdlpResolveFail::Failed(format!("yt-dlp output is not valid json: {e}")))?;
+    let direct = v
+        .get("url")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| YtdlpResolveFail::Failed("yt-dlp output has no direct url".to_string()))?;
+    let filename = v
+        .get("_filename")
+        .and_then(|x| x.as_str())
+        .map(str::to_string)
+        .or_else(|| v.get("title").and_then(|x| x.as_str()).map(str::to_string));
+    let extractor = v
+        .get("extractor_key")
+        .or_else(|| v.get("extractor"))
+        .and_then(|x| x.as_str())
+        .map(str::to_string);
+    Ok(YtdlpExtracted {
+        url: direct,
+        filename,
+        extractor,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct YtdlpResolveReq {
+    pub url: String,
+}
+
+/// `POST /api/tools/ytdlp/resolve` — 页面 URL → 直链（BUG-562 判据 2/3/4）。
+///
+/// 响应语义（daemon 阶段 B 按状态分流）：
+/// - `200`：解析成功 `{url, filename, extractor}`；
+/// - `409 {"error":"ytdlp-disabled"}`：组件未启用 ⇒ **不适用**，走引擎原生直链流；
+/// - `409 {"error":"ytdlp-unavailable"}`：三档解析链都未命中（未安装）⇒ 同样不适用；
+/// - `409 {"error":"ytdlp-unsupported"}`：`Unsupported URL`（普通直链）⇒ 不适用；
+/// - `422`：已启用、二进制在，但提取失败 ⇒ **fail-closed**：daemon 必须把任务翻成
+///   error 并保留原因，绝不回退成「把页面当文件下载」。
+pub async fn post_ytdlp_resolve(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<YtdlpResolveReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let url = req.url.trim().to_string();
+    if url.is_empty() {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "url is empty"));
+    }
+    let settings = read_ytdlp_settings(&st.store).await;
+    if !settings.enabled {
+        return Err(ApiError::new(StatusCode::CONFLICT, "ytdlp-disabled"));
+    }
+    let tool = resolve_ytdlp_tool_from(settings.path.as_deref(), &st.store.data_dir());
+    let Some(t) = tool else {
+        return Err(ApiError::new(StatusCode::CONFLICT, "ytdlp-unavailable"));
+    };
+    let extracted = match run_ytdlp_dump_json(std::path::Path::new(&t.path), &url).await {
+        Ok(v) => v,
+        Err(YtdlpResolveFail::Unsupported) => {
+            return Err(ApiError::new(StatusCode::CONFLICT, "ytdlp-unsupported"));
+        }
+        Err(YtdlpResolveFail::Failed(reason)) => {
+            return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &reason));
+        }
+    };
+    st.push_log(&format!(
+        "/api/tools/ytdlp/resolve: extractor={:?} direct_url_len={}",
+        extracted.extractor.as_deref().unwrap_or("?"),
+        extracted.url.len()
+    ));
+    Ok(Json(json!(extracted)))
 }
 
 /// GET /api/tools/:id/install — 轮询受管安装态（BUG-581）。
@@ -5053,6 +5300,43 @@ pub async fn organize_apply(
 /// `GET /api/media/organize/presets` — 整理模板预设（前端下拉用）。
 pub async fn organize_presets() -> impl IntoResponse {
     Json(json!({ "presets": crate::organize::preset_templates() }))
+}
+
+/// `POST /api/media/organize/series/preview` — **剧集级**整理预览（BUG-469，只读）。
+///
+/// 以一部剧为单位、按资产类型分派（视频 / 图片 / 文字各自子模板）；
+/// 预览行带 `assetType` 供前端分组。不碰磁盘（除 metadata 探测）。
+pub async fn organize_series_preview(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<crate::organize::SeriesOrganizeRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let report = crate::organize::plan_series(&st.store, &req)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, &e))?;
+    st.push_log(&format!(
+        "/api/media/organize/series/preview: series={} rows={} (video/img/text)",
+        req.series_id,
+        report.rows.len()
+    ));
+    Ok(Json(json!(report)))
+}
+
+/// `POST /api/media/organize/series/apply` — **剧集级**整理执行（BUG-469）。
+///
+/// link/copy 行走条目级同一套红线（不改 blob / 幂等 / 同名加序号）；
+/// 文字组落 `metadata.json`（派生数据，内容一致 ⇒ skip，不一致 ⇒ 覆盖）。
+pub async fn organize_series_apply(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<crate::organize::SeriesOrganizeRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let report = crate::organize::apply_series(&st.store, &req)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, &e))?;
+    st.push_log(&format!(
+        "/api/media/organize/series/apply: series={} written={} failed={}",
+        req.series_id, report.summary.written, report.summary.failed
+    ));
+    Ok(Json(json!(report)))
 }
 
 /// 导入请求体：批量条目（本地路径或 TG 引用）。
