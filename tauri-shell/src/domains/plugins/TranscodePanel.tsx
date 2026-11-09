@@ -31,6 +31,7 @@ import {
   type TranscodePresetId,
   type TranscodeQueueConfig,
 } from '../../api/transcode'
+import { CollectionPlayer } from '../../components/media/CollectionPlayer'
 
 /**
  * 格式转换插件（BUG-754；IA 重排 BUG-756 / 处置框 BUG-760 / 硬解继承 BUG-757）。
@@ -92,6 +93,8 @@ export function TranscodePanel(props: {
   const [sizeFilter, setSizeFilter] = useState<'all' | '500' | '1024'>('all')
   const [starting, setStarting] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  /** BUG-851：合集播放（逐段 byte-range，禁 MSE/HLS）。 */
+  const [playJobId, setPlayJobId] = useState<number | null>(null)
 
   const aliveRef = useRef(true)
 
@@ -415,7 +418,14 @@ export function TranscodePanel(props: {
             </p>
           ) : (
             jobs.map((j) => (
-              <JobRow key={j.id} job={j} onCancel={onCancel} onRemove={onRemove} onRetry={onRetry} />
+              <JobRow
+                key={j.id}
+                job={j}
+                onCancel={onCancel}
+                onRemove={onRemove}
+                onRetry={onRetry}
+                onPlayCollection={setPlayJobId}
+              />
             ))
           )}
         </div>
@@ -761,6 +771,13 @@ export function TranscodePanel(props: {
           </div>
         </div>
       ) : null}
+
+      {/* BUG-851：合集播放（逐段 byte-range，禁 MSE/HLS）。 */}
+      <CollectionPlayer
+        jobId={playJobId ?? 0}
+        open={playJobId !== null}
+        onClose={() => setPlayJobId(null)}
+      />
     </div>
   )
 }
@@ -780,9 +797,11 @@ function JobRow(props: {
   onCancel: (id: number) => void
   onRemove: (id: number) => void
   onRetry: (id: number) => void
+  onPlayCollection?: (id: number) => void
 }) {
   const { t } = useTranslation()
-  const { job, onCancel, onRemove, onRetry } = props
+  const { job, onCancel, onRemove, onRetry, onPlayCollection } = props
+  const isCollection = job.kind === 'collection'
   const running = job.status === 'running' || job.status === 'queued'
   const pct = pctOf(job)
   const tone =
@@ -794,6 +813,9 @@ function JobRow(props: {
       className="rounded-md border border-border-subtle bg-surface-0 px-2 py-1.5"
     >
       <div className="flex items-center gap-1.5">
+        {isCollection ? (
+          <span className="shrink-0 rounded bg-accent/15 px-1 text-[10px] text-accent">合集</span>
+        ) : null}
         <span className="min-w-0 flex-1 truncate text-[11px] text-fg" title={job.sourceTitle}>
           {job.sourceTitle || `#${job.itemId}`}
         </span>
@@ -828,6 +850,16 @@ function JobRow(props: {
             {t('transcode.remove')}
           </button>
         ) : null}
+        {isCollection && job.status === 'done' ? (
+          <button
+            type="button"
+            data-testid={`transcode-job-play-collection-${job.id}`}
+            onClick={() => onPlayCollection?.(job.id)}
+            className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-accent"
+          >
+            播放 .ohc
+          </button>
+        ) : null}
       </div>
       <Progress className="mt-1" value={pct} animated={running} tone={job.status === 'done' ? 'success' : 'accent'} />
       <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted">
@@ -844,6 +876,11 @@ function JobRow(props: {
         {job.etaSec ? <span>{t('transcode.eta', { v: fmtDuration(job.etaSec) })}</span> : null}
         {job.outBytes ? <span className="ml-auto">{fmtSize(job.outBytes)}</span> : null}
       </div>
+      {isCollection ? (
+        <div className="mt-0.5 text-[10px] text-muted">
+          {job.itemIds?.length ?? 0} 源合集 · 逐段播放（.ohc）
+        </div>
+      ) : null}
       {job.status === 'done' && job.newItemId ? (
         <div className="mt-0.5 text-[10px] text-success">
           {t('transcode.newItem', { id: job.newItemId })}

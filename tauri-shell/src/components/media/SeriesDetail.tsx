@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   Link2,
   ListChecks,
+  Package,
   Pencil,
   Play,
   Scissors,
@@ -62,6 +63,7 @@ import { cleanTitle } from '../../lib/titleClean'
 import { cn } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
 import { SourceCompareDialog } from './SourceCompareDialog'
+import { CollectionPackDialog } from './CollectionPackDialog'
 import type { TranscodeFailMap } from './episodePlayState'
 
 /**
@@ -462,6 +464,17 @@ export function SeriesDetail(props: {
     },
     [props.onError, t],
   )
+  /**
+   * BUG-851：合集打包（模式 B 流畅度轴）。整部 = 全季视频集 itemId；选中 = 多选勾选集
+   * itemId。弹出参数对话框入队，进度去格式转换页看；失败走 `onError`。
+   */
+  const [packOpen, setPackOpen] = useState(false)
+  const [packIds, setPackIds] = useState<number[]>([])
+  const openPack = useCallback((ids: number[]) => {
+    if (ids.length === 0) return
+    setPackIds(ids)
+    setPackOpen(true)
+  }, [])
   /**
    * BUG-709：主图选择对话框。
    *
@@ -2209,6 +2222,17 @@ export function SeriesDetail(props: {
               >
                 <Pencil className="h-4 w-4" />
               </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-8 w-8 shrink-0 px-0"
+                onClick={() => openPack(detail.episodes.filter(isSelectableEp).map((e) => e.itemId))}
+                title="打包整部为单文件合集（.ohc）"
+                aria-label="打包整部为单文件合集"
+                data-testid="series-pack-collection"
+              >
+                <Package className="h-4 w-4" />
+              </Button>
 
               <Button
                 variant={TONE_VARIANT.danger}
@@ -2580,6 +2604,19 @@ export function SeriesDetail(props: {
               >
                 {t('media.series.playSelected', { n: pickedEp.size })}
               </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="xs"
+                className="h-7 shrink-0 px-2 text-[11px]"
+                disabled={pickedEp.size === 0}
+                onClick={() =>
+                  openPack(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
+                }
+                title="把选中集打包为单文件合集（.ohc）"
+                data-testid="series-pack-selected"
+              >
+                打包选中
+              </Button>
             </div>
           ) : null}
           {/* BUG-759：直转入队成功的瞬时回执（失败走 onError 通道）。 */}
@@ -2591,6 +2628,17 @@ export function SeriesDetail(props: {
               {directMsg}
             </div>
           ) : null}
+          <CollectionPackDialog
+            open={packOpen}
+            onClose={() => setPackOpen(false)}
+            defaultTitle={detail.title}
+            itemIds={packIds}
+            onError={(msg) => props.onError?.(msg)}
+            onQueued={(jobId, count) => {
+              setDirectMsg(`已打包 ${count} 个源（合集任务 #${jobId}），进度去格式转换页看`)
+              window.setTimeout(() => setDirectMsg(null), 5000)
+            }}
+          />
           <div
             className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1"
             data-testid="episode-picker"

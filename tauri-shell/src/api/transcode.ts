@@ -197,6 +197,68 @@ export interface TranscodeJob {
   command: string
   /** BUG-759/P0：预计剩余秒数（后端按 speed 推导；queued/终态不给）。 */
   etaSec?: number | null
+  /** 作业种类：`transcode`（默认单条转码）/`collection`（多源打包 `.ohc`，BUG-851）。 */
+  kind?: string
+  /** 合集源条目 id 列表（模式 B）；单条转码为空。 */
+  itemIds?: number[]
+  /** 切片参数（模式 B）；单条转码取默认。 */
+  slice?: SliceParams
+  /** 可选模式 A 压缩参数（打包前先压缩）；None = 直接切片零转码。 */
+  compress?: TranscodeParams | null
+}
+
+/** 合集作业（模式 B 多源打包 `.ohc`，BUG-851）：`TranscodeJob` 的 `kind === 'collection'` 形态。 */
+export interface CollectionJob extends TranscodeJob {
+  kind: 'collection'
+  itemIds: number[]
+  slice: SliceParams
+  compress: TranscodeParams | null
+}
+
+/** 合集单段元信息（`GET /api/media/collection/:id/meta` 的 `segments[]` 元素）。 */
+export interface CollectionSegment {
+  /** 段在 `.ohc` 容器内的字节偏移（作为 `serve_local_subrange` 的 base）。 */
+  offset: number
+  /** 段字节长度（自包含 mp4 的精确大小）。 */
+  length: number
+  /** 段时长（毫秒）。 */
+  durationMs: number
+  videoCodec: string
+  audioCodec: string
+  width: number
+  height: number
+  title: string
+}
+
+/** 合集元信息（`GET /api/media/collection/:id/meta`）。 */
+export interface CollectionMeta {
+  jobId: number
+  newItemId: number | null
+  path: string
+  version: number
+  flags: number
+  segments: CollectionSegment[]
+}
+
+/** POST /api/media/transcode/collection —— 多源打包为单文件 `.ohc`（BUG-851）。 */
+export async function createCollectionJob(
+  itemIds: number[],
+  slice?: SliceParams,
+  compress?: TranscodeParams | null,
+): Promise<CollectionJob> {
+  const body: Record<string, unknown> = { itemIds }
+  if (slice) body.slice = slice
+  if (compress !== undefined) body.compress = compress
+  const d = await request<{ job: CollectionJob }>('/api/media/transcode/collection', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+  return d.job
+}
+
+/** GET /api/media/collection/:id/meta —— 读取 `.ohc` 段索引（播放前必取）。 */
+export async function fetchCollectionMeta(id: number): Promise<CollectionMeta> {
+  return request<CollectionMeta>(`/api/media/collection/${id}/meta`)
 }
 
 /** GET /api/media/transcode/jobs */

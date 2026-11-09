@@ -9167,6 +9167,58 @@ pub async fn get_collection_meta(
     })))
 }
 
+/// `GET /api/media/collection/:id/segment/:n` — 单段自包含 mp4 直出（BUG-851 §4）。
+///
+/// `.ohc` 是自定义容器，`<video>` 不能直接解；本端点把第 `n` 段作为独立、自包含的
+/// mp4 流直出（复用 raw Range 契约，禁 MSE/HLS），前端逐段 byte-range 拼出整部播放。
+/// 契约真源：`serve_local_subrange` 仅服务 `[base, base+total)` 坐标空间，ETag/MIME/
+/// 背压与常规文件一致，故 segment 是「文件内的子文件」。
+pub async fn get_collection_segment(
+    State(st): State<Arc<AppState>>,
+    Path((id, n)): Path<(i64, i64)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let job = crate::transcode::get(&st, id)
+        .await
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "job not found"))?;
+    if job.kind != "collection" {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "job is not a collection",
+        ));
+    }
+    if job.status != "done" {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "collection not ready: job status is not 'done'",
+        ));
+    }
+    let out = std::path::Path::new(&job.output_path);
+    if !out.is_file() {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "collection file missing",
+        ));
+    }
+    let idx = crate::och::read_ohc_index(out)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+    let seg = idx
+        .segments
+        .get(n as usize)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "segment index out of range"))?;
+    let seg_len = seg.length;
+    serve_local_subrange(
+        &job.output_path,
+        seg.offset,
+        seg_len,
+        Some("video"),
+        Some((seg.duration_ms as i64).max(0) / 1000),
+        &headers,
+        None,
+    )
+    .await
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchTranscodeQueueReq {
@@ -10584,6 +10636,136 @@ pub async fn serve_local_file(
     // 库根跨盘迁移同理。改为：内容 hash 优先；无 hash 退回「大小 + 创建时间」——
     // 创建时间不随 `set_modified` / `rename` 改变，能穿过 LRU 触摸与迁移，
     // 而大小变化仍能反映内容变化。
+    let created_secs = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let etag = match content_identity.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(hash) => format!("\"{:x}-{}\"", total, hash),
+        None => format!("\"{:x}-{:x}\"", total, created_secs),
+    };
+
+    let mut res = axum::response::Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len.to_string())
+        .header(header::ETAG, etag)
+        .header(header::LAST_MODIFIED, http_date(mtime_secs))
+        .header(header::CACHE_CONTROL, "public, max-age=31536000");
+    if status == StatusCode::PARTIAL_CONTENT {
+        res = res.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        );
+    }
+    res.body(axum::body::Body::from_stream(body))
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))
+}
+
+/// 与 [`serve_local_file`] 同一套 Range / ETag / MIME / 背压契约，但把**坐标空间**
+/// 限定在文件的 `[base, base+total)` 子区间（如 `.ohc` 容器里的单段）。客户端 Range
+/// 相对子区间偏移，响应 `Content-Range: bytes <seg_start>-<seg_end>/<total>`。
+/// 复用 `serve_local_file` 的背压/ETag 逻辑，仅把 seek 起点从 `start` 改为 `base + start`。
+async fn serve_local_subrange(
+    path: &str,
+    base: u64,
+    total: u64,
+    kind: Option<&str>,
+    duration_secs: Option<i64>,
+    headers: &HeaderMap,
+    content_identity: Option<&str>,
+) -> Result<Response, ApiError> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let meta = tokio::fs::metadata(path).await.map_err(|e| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            &format!("file unreadable: {e} ({path})"),
+        )
+    })?;
+
+    let mime = match mime_of_ext_opt(path) {
+        Some(m) => m,
+        None => match kind.unwrap_or("") {
+            "photo" => "image/jpeg".to_string(),
+            "audio" => "audio/mpeg".to_string(),
+            "video" => "video/mp4".to_string(),
+            _ => "application/octet-stream".to_string(),
+        },
+    };
+
+    let range_hdr = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    let (status, start, end) = match media_parse_range(range_hdr.as_deref(), total) {
+        Some((s, e, open)) => {
+            let e = if open {
+                (s + OPEN_CHUNK - 1).min(total - 1)
+            } else {
+                e.min(s + MAX_CHUNK - 1).min(total - 1)
+            };
+            (StatusCode::PARTIAL_CONTENT, s, e)
+        }
+        None if range_hdr.is_some() => {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{total}"))],
+            )
+                .into_response());
+        }
+        None => (StatusCode::OK, 0, total.saturating_sub(1)),
+    };
+    let len = end - start + 1;
+
+    let mut f = tokio::fs::File::open(path).await.map_err(|e| {
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &format!("open failed: {e}"))
+    })?;
+    f.seek(std::io::SeekFrom::Start(base + start)).await.map_err(|e| {
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &format!("seek failed: {e}"))
+    })?;
+    const CHUNK: usize = 1024 * 1024;
+    let bps = delivery_bps(total, duration_secs);
+    let burst_secs = std::env::var("ORIG_TG_DELIVERY_BURST_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .unwrap_or(DELIVERY_BURST_SECS);
+    let started = std::time::Instant::now();
+    let body = futures::stream::unfold((f, len, 0u64), move |(mut f, mut remain, sent)| async move {
+        if remain == 0 {
+            return None;
+        }
+        let want = (remain as usize).min(CHUNK);
+        let mut buf = vec![0u8; want];
+        match f.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                remain -= n as u64;
+                let sent_next = sent + n as u64;
+                if bps > 0.0 {
+                    let due = delivery_due_secs(sent_next, bps, burst_secs);
+                    let lag = due - started.elapsed().as_secs_f64();
+                    if lag > 0.0 {
+                        tokio::time::sleep(std::time::Duration::from_secs_f64(lag)).await;
+                    }
+                }
+                Some((Ok::<_, std::io::Error>(buf), (f, remain, sent_next)))
+            }
+            Err(e) => Some((Err(e), (f, 0, sent))),
+        }
+    });
+
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let created_secs = meta
         .created()
         .ok()

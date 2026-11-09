@@ -2492,6 +2492,10 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/collection/:id/meta",
             axum::routing::get(orig_media::routes::get_collection_meta),
         )
+        .route(
+            "/api/media/collection/:id/segment/:n",
+            axum::routing::get(orig_media::routes::get_collection_segment),
+        )
         // BUG-820：播放侧活动 ffmpeg 实时注册表（正在转哪个 / live 还是烤制 / 几路）。
         // 与 `/jobs`（格式转换队列，落库持久）不同源：这是进程注册表，只读。
         .route("/api/media/transcode/active", get(orig_media::routes::get_transcode_active))
