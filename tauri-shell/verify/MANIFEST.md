@@ -23,7 +23,7 @@
 | verify_bug869_cors_patch_preflight.cjs | api/cors（BUG-869 预检必须放行 PATCH：裸 OPTIONS 的 allow-methods 含 PATCH；:5180 页面里真实跨源 PATCH 不得 Failed to fetch、须回 404；反向证伪 PROPFIND 不在白名单） | S2 |
 | verify_bug844_playback_window.cjs | media/playback（BUG-844 预烤调度唯一真源：HTTP 契约含去重/焦点优先级/跳看重排/逐条拒绝态/状态读口/旧 bake 动词；POST+content-type 预检放行并反向证伪 PROPFIND；CDP 真实打开剧集详情必须 1 次窗口声明 + 0 次 `?bake=1` —— 装回旧前端 C 段必红。需含新端点的引擎） | S2 |
 | verify_bug853_cold_stream_realtime_headroom.cjs | media/playback（BUG-853 待缓存实时流必须真有实时余量：只挑 ≥6 Mbps 高码流条目、锚点 live 流、按 fMP4 `moof/tfdt` 最小二乘求「内容秒/墙钟秒」≥1.8x、分片间隔 ≤6s；旧 4 线程预算实测 1.43x 必 FAIL） | S2 |
-| verify_bug866_native_rate.cjs | media/playback（BUG-866 静态代理 ⇒ 原生时间轴：只挑**非原生可播**集（HEVC 等，否则走 `/raw` 测不到），A 侧代理就绪集断言 URL 无 `speed=`、`playbackRate=4`、达成率 ≥0.9（实测 4x=3.97x）、seekable 覆盖、seek 误差 ≤0.6s、`ended` 触发；B 侧冷流集反向断言仍钳 1 且带 `speed=4`（旧行为保持）；把 `nativeTimeline` 写死 false ⇒ A1–A6 全红，即真牙） | S2 |
+| verify_bug866_native_rate.cjs | media/playback（BUG-866 首播直投：只挑**旧白名单会判死且代理不存在**的集（如 mov/hevc），断言 C1 走 `/raw`、C2 首帧 ≤2.5s、C3 无 `?speed=`、C4 4x 达成率 ≥0.9、C5 seekable 覆盖+seek 误差 ≤0.6s+`ended`、C6 播完仍无代理且无在途 `.part`（证明播放路径没起 ffmpeg）；把 `isBrowserNativePlayable` 装回旧正向白名单 ⇒ C1/C3/C4/C5c/C6 五红，实测 `?speed=4` + 4x=0.99x + 落代理） | S2 |
 | verify_bug_import_conflict.cjs | media（入库冲突更优源对比选择） | S2 |
 | verify_content_type.cjs | media（②c 内容类型全链路：vite 模块码 + CDP 截图 + HTTP 契约；旧引擎 ENGINE_PENDING 不假绿） | S2 |
 | verify_cache_status.cjs | media（缓存状态单字段 + 反向证伪；纯逻辑零依赖） | S2 |

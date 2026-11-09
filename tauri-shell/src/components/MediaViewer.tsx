@@ -393,36 +393,11 @@ export function MediaViewer(props: {
     el?.blur?.()
   }, [hidden])
 
-  // BUG-844：切集只更新**焦点声明**，不重新逐个发 bake。引擎持有唯一播放窗口，
-  // 队列里已存在的那一集会按新焦点重排优先级 ⇒ 跳看立即插队；播放中还会预留 1 槽。
-  // 前端只负责上报「我在哪一集、附近有哪些集」，不再拍窗口大小或并发数。
-  const playbackWindowIds = useMemo(() => {
-    const ids: number[] = []
-    const from = Math.max(0, index - 1)
-    const to = Math.min(items.length, index + 8)
-    for (let i = from; i < to; i += 1) {
-      const m = items[i]?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
-      if (m) ids.push(Number(m[1]))
-    }
-    return ids
-  }, [items, index])
-  const lastDeclaredRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (mode !== 'play') return
-    const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
-    const focus = m ? Number(m[1]) : null
-    if (!focus) return
-    const ids = playbackWindowIds.length ? playbackWindowIds : [focus]
-    const sig = `${focus}|${ids.join(',')}`
-    if (lastDeclaredRef.current === sig) return
-    lastDeclaredRef.current = sig
-    void declarePlaybackWindow(focus, ids)
-  }, [cur?.streamSrc, playbackWindowIds, mode])
-
   /**
    * 2026-11-07：播放前探测当前集 ffprobe 格式，用于判定 `nativePlayable`（浏览器能否原生直解）。
    * 仅媒体库视频条目需要（有 `streamSrc`）；TG 直流条目无本地字节、无转码概念，不计。
-   * 判定不确定（ffprobe 缺失/未取到）⇒ `isBrowserNativePlayable` 返回 false ⇒ 退回转码（安全默认）。
+   * 2026-11-10 判据翻转：取不到 ffprobe 也算「可试直投」（`isBrowserNativePlayable` 改为
+   * 反向黑名单 + 默认可试），解不动由 `zeroFrameVerdict` / `error → compatSrc` 兜底。
    * `fmt` 在挂载 `<VideoPlayer>` 前必须已定，避免挂载后换源闪烁。
    */
   const needsFormat = Boolean(cur?.kind === 'video' && cur?.streamSrc && mode === 'play')
@@ -443,6 +418,36 @@ export function MediaViewer(props: {
     }
   }, [needsFormat, cur?.messageId, mode])
   const nativePlayable = useMemo(() => isBrowserNativePlayable(fmt), [fmt])
+
+  // BUG-844：切集只更新**焦点声明**，不重新逐个发 bake。引擎持有唯一播放窗口，
+  // 队列里已存在的那一集会按新焦点重排优先级 ⇒ 跳看立即插队；播放中还会预留 1 槽。
+  // 前端只负责上报「我在哪一集、附近有哪些集」，不再拍窗口大小或并发数。
+  //
+  // ★ 2026-11-10：**直投可解的集不声明窗口**。窗口声明的唯一产物是「让引擎提前烤
+  // 相邻集」，而直投根本不用代理 ⇒ 声明只会让播放顺手起一堆 ffmpeg（用户明令：
+  // 播放路径不要 ffmpeg）。只有真正会走 `/stream` 的条目才需要预烤相邻集。
+  const playbackWindowIds = useMemo(() => {
+    const ids: number[] = []
+    const from = Math.max(0, index - 1)
+    const to = Math.min(items.length, index + 8)
+    for (let i = from; i < to; i += 1) {
+      const m = items[i]?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
+      if (m) ids.push(Number(m[1]))
+    }
+    return ids
+  }, [items, index])
+  const lastDeclaredRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (mode !== 'play' || nativePlayable) return
+    const m = cur?.streamSrc?.match(/\/api\/media\/items\/(\d+)\/stream/)
+    const focus = m ? Number(m[1]) : null
+    if (!focus) return
+    const ids = playbackWindowIds.length ? playbackWindowIds : [focus]
+    const sig = `${focus}|${ids.join(',')}`
+    if (lastDeclaredRef.current === sig) return
+    lastDeclaredRef.current = sig
+    void declarePlaybackWindow(focus, ids)
+  }, [cur?.streamSrc, playbackWindowIds, mode, nativePlayable])
 
   /**
    * BUG-657B：进度条位置帧雪碧图。与预烤同一条判据 —— 只有媒体库条目
@@ -485,7 +490,22 @@ export function MediaViewer(props: {
     : null
   /* BUG-866：门控结论里带**投递形态**（`staticReady`）。放行 ≠ 盘上有静态文件，
      播放器必须分开知道这两件事：静态代理的 `/stream` 能原生 4x，live 冷流必须钳 1。 */
-  const streamReadiness = useStreamReadiness(curStreamItemId, curStreamItemId != null, knownReady)
+  /*
+   * ★ 2026-11-10 判据翻转（用户裁定「我需要一种能放 → 流畅播放的模式，而不是打开要么卡顿、
+   * 要么在线转码很久无法播放」）：**门控只对「原生解不动」的条目生效**。
+   *
+   * 原先门控对所有视频条目生效：原生可解的集也要先问 `?probe=1`、没代理就显示「正在优化」
+   * 并等一路转码落盘 —— 于是「首播」被压在转码上，那正是用户报的卡顿/无法播放。
+   * 门控原本要解决的是 `moov` 在尾部的**转码流**冷启动转圈；直投原文件不成立这条
+   * （实测本机 `/raw` 首帧 0.63–0.92s，见 `decodeHealth.ts:64-68`）。
+   * 真解不动仍有兜底：`zeroFrameVerdict`（12s 零帧预算 / media error 4）→ 播放器切
+   * `compatSrc`（`/stream`）。兜底不是门控，不挡首播。
+   */
+  const streamReadiness = useStreamReadiness(
+    curStreamItemId,
+    curStreamItemId != null && !nativePlayable,
+    knownReady,
+  )
 
   // 分集列表点击：在**全量** items 内按 itemId 定位（媒体库里 messageId 即 MediaItem.id）。
   // 定位到另一种类型也没关系 —— 上面的 group 会随之切换模式。

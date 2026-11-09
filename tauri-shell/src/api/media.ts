@@ -464,21 +464,35 @@ export async function fetchItemFormat(itemId: number): Promise<ItemFormat> {
 /**
  * 浏览器能否**原生**播放该格式（无需服务端转码）。
  *
- * 用于播放选源：原生可解的（H.264/VP9 的 mp4/mov/m4v/webm）直接 `/raw` 零转码直出，
- * 平滑且「跳过区间」完整保留（跳过区间是 `<video>` 的 seek 变换，与解码路径无关）；
- * 否则走 `/stream` 转码（跳过区间照样生效）。判定不确定（ffprobe 缺失/未取到）
- * 一律返回 false ⇒ 退回转码（当前行为），绝不冒险把解不动的格式当原生直出（避免黑屏）。
+ * ★ 2026-11-10 判据翻转（用户裁定「我需要一种能放 → 流畅播放的模式，而不是打开要么卡顿、
+ * 要么在线转码很久无法播放」）：**直投是默认，ffmpeg 是兜底**，不再是「转码是默认」。
  *
- * 矩阵依据 Chromium/Edge（Tauri Windows 用的是它）：mp4/mov/m4v 的 H.264/VP9、webm 的
- * VP8/VP9/MJPEG 可原生；HEVC/H.265、MKV、MPEG-TS、AVI、AV1（软件解易卡）一律转码。
+ * 旧实现是**正向白名单**（只放 h264/vp9/mjpeg 的 mp4/mov/webm），命不中就送 `/stream`
+ * 实时转码 —— 于是「能解但不在名单里」的（HEVC/AV1）每次首播都要等一路转码，
+ * 而 `decodeHealth.ts` 自己记着实测：本机 `items/415/raw`（720p HEVC）首帧 0.63s、
+ * `items/673/raw`（1080p HEVC）0.92s，4x 实测达成率 0.99 —— 名单把能解的判成解不动。
+ * 同时旧名单还把 `mpeg4`（MPEG-4 Part 2）**放了进来**，而它在 Edge/Chrome 都是 media error 4。
+ *
+ * 现在改为**反向黑名单 + 默认可试**：只有「实测确认解不动」的编码与「容器本身打不开」
+ * 才判死；其余一律先直投。判定不再靠 `canPlayType` / 扩展名，靠**实际解码结果**——
+ * 回落由 `zeroFrameVerdict`（12s 零帧预算 / `MEDIA_ERR_SRC_NOT_SUPPORTED`）+ 播放器的
+ * `error → compatSrc` 分支承担。取不到 ffprobe 也直投：那是「没有信息」，不是「解不动」。
+ *
+ * 黑名单只收本轮实测过的条目（定案档 §7.1 / §7.2）：
+ * - 视频：MPEG-4 Part 2、MPEG-2 Video、MPEG-1 Video、ProRes、FFV1、VC-1 —— 两内核均 media error 4；
+ * - 容器：裸 MPEG-TS（`<video src=x.ts>` 实测 `DEMUXER_ERROR_COULD_NOT_OPEN`，与编码无关）。
+ * 换内核/换硬件解码器/换系统解码包后必须重新实测这份清单，不得把它当永久事实。
  */
+const NATIVE_DENY_CODEC = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1)/
+const NATIVE_DENY_CONTAINER = /^(mpegts|m2ts|ts)$/
+
 export function isBrowserNativePlayable(fmt: ItemFormat | null | undefined): boolean {
-  if (!fmt || !fmt.available || !fmt.format) return false
-  const c = (fmt.format.container ?? '').toLowerCase()
-  const codec = (fmt.format.codec ?? '').toLowerCase()
-  if (!['mp4', 'mov', 'm4v', 'webm'].includes(c)) return false
-  // H.264/AVC、VP9、MJPEG、MPEG-4 Part2 浏览器原生可解且平滑；排除 hevc/av01/vc1/mpeg2 等
-  return /^(h264|avc|vp9|vp09|mjpeg|mpeg4)/.test(codec)
+  if (!fmt || !fmt.available || !fmt.format) return true
+  const container = (fmt.format.container ?? '').trim().toLowerCase()
+  const codec = (fmt.format.codec ?? '').trim().toLowerCase()
+  if (NATIVE_DENY_CONTAINER.test(container)) return false
+  if (!codec) return true
+  return !NATIVE_DENY_CODEC.test(codec)
 }
 
 /** 集级挂图元数据（BUG-168）：`media_episode_image` join `media_item` 的读视图 */
