@@ -185,7 +185,6 @@ function SeriesFact(props: { label: string; value: string | number; mono?: boole
 }
 
 import {
-  appendEpisodes,
   attachEpisodeSource,
   fetchItemFormat,
   listCoverCandidates,
@@ -1634,19 +1633,6 @@ export function SeriesDetail(props: {
    */
   const detachSource = (epId: number, itemId: number) =>
     applyChange(() => detachEpisodeSource(epId, itemId))
-
-  /**
-   * 拆出来源为新集（BUG-738）：把某条备用源从当前集**摘除**，再作为**连续集号的新集**
-   * 追加进同一部剧。复用既有端点、不新增后端：
-   *   `detachEpisodeSource`（只摘关联，条目留库）→ `appendEpisodes`（按连续集号追加为独立新集）。
-   * 两步必须顺序执行：先摘后追加，否则条目仍挂在旧集时后端会因「同一 item 已在某集」拒。
-   * 主版本（`cur.itemId`）是集本身、拆出无意义，故该动作只挂在备用源行。
-   */
-  const extractSource = (epId: number, itemId: number) =>
-    applyChange(async () => {
-      await detachEpisodeSource(epId, itemId)
-      await appendEpisodes(detail.id, [itemId], cur?.season ?? 1)
-    })
 
   const gotoItem = (ep: MediaEpisode) => {
     if (props.onGotoItem) props.onGotoItem(ep.itemId)
@@ -3936,14 +3922,6 @@ export function SeriesDetail(props: {
                                 data-testid="episode-source-move"
                               >
                                 {t('media.episode.moveToSlot')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => extractSource(cur.id, s.itemId)}
-                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                data-testid="episode-source-extract"
-                              >
-                                {t('media.episode.extractSource')}
                               </button>
                               <button
                                 type="button"
