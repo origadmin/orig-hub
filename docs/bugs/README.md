@@ -626,7 +626,7 @@
 | BUG-591 | 无可用启动入口：README 与真实入口（hub.py/hub.cmd）脱节，hub.cmd 无参只打 status 就退出，用户无从启动或验证 | fixed | build |
 | BUG-592 | 拖到未缓存位置后画面卡在同一帧循环、进度条不更新（对不可 seek 位置反复写 currentTime 自激） | fixed | shell |
 | BUG-593 | 剧集详情页在 1200×780 基准下排版不成立：竖版图组吃掉半屏，来源/剧集列表被推到折叠线以下 | fixed | shell |
-| BUG-594 | TG 频道头部工具栏控件不统一：搜索框 h-7、返回列表 ghost/xs、频道名撑高行、监控状态多挂说明文字 | transferred | shell |
+| BUG-594 | TG 频道头部工具栏控件不统一：搜索框 h-7、返回列表 ghost/xs、频道名撑高行、监控状态多挂说明文字 | fixed | shell |
 | BUG-595 | 批量入库只给自由输入框：列表名不能当标题、无法选已有标题、二次入库要重打（2026-11-02 复报后按规格重做：记忆/筛选/选择/新建/重命名/近似同名拦截） | fixed | shell |
 | BUG-596 | 收集规则批量入库把多部作品并成一个剧集（series 959 实证 9+4+10=23），集号跨作品连续追加 | fixed | engine+shell |
 | BUG-597 | 组内图片未挂到剧集：photoCount 恒为 0，图片入库后无人引用 | fixed | engine |
