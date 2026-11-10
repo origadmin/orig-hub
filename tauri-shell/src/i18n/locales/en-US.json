@@ -1356,6 +1356,8 @@
   "tg.ingestGoLibrary": "View in library",
   "tg.ingestNotInLibrary": "Not in library yet",
   "tg.addToCollectionRule": "Add to collection rule",
+  "tg.historyRule": "Rule history",
+  "tg.historyRuleHint": "Completed (sealed) collection rules — re-listen from here",
   "tg.ingestPending": "Pending",
   "tg.ingestPreparing": "Preparing",
   "tg.ingestStalled": "No progress for {n}s",

@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { ArrowLeft, Radar } from 'lucide-react'
+import { ArrowLeft, History, Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
 import { fileCategoryOf, isPluginView, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
@@ -45,6 +45,7 @@ const TgMonitorMenuButton = memo(function TgMonitorMenuButton() {
   const { t } = useTranslation()
   const open = useStore((s) => s.tgMonitorMenuOpen)
   const setOpen = useStore((s) => s.setTgMonitorMenuOpen)
+  const setHistoryOpen = useStore((s) => s.setTgHistoryMenuOpen)
   return (
     <Button
       type="button"
@@ -52,13 +53,60 @@ const TgMonitorMenuButton = memo(function TgMonitorMenuButton() {
       aria-expanded={open}
       aria-controls="tg-monitor-list"
       title={t('tg.monitorMenuHint')}
-      onClick={() => setOpen(!open)}
+      onClick={() => {
+        setOpen(!open)
+        setHistoryOpen(false)
+      }}
       variant={TONE_VARIANT.subtle}
       size="sm"
       className={cn('shrink-0 gap-1.5', open && 'text-accent')}
     >
       <Radar className="h-3.5 w-3.5" aria-hidden="true" />
       {t('tg.navMonitor')}
+    </Button>
+  )
+})
+
+/**
+ * 收集规则历史入口（BUG-866 衍生 / 用户 2026-11-10：收集规则完成后要有历史列表、
+ * 可重新监听，入口放右上角）。
+ *
+ * 与 `TgMonitorMenuButton` 同刻度（`sm` + `subtle`），并列排在监控按钮右侧。
+ * 计数徽标 = 已完成（doneAt>0）的收集规则数；为 0 时也显示按钮（点开是空态提示），
+ * 不隐藏入口（隐藏等于把「有没有历史」的可见性也吞了）。面板内容由 `TgPanel`
+ * 用 `tgHistoryMenuOpen` 控制、portal 到 body 渲染。
+ */
+const TgHistoryMenuButton = memo(function TgHistoryMenuButton() {
+  const { t } = useTranslation()
+  const open = useStore((s) => s.tgHistoryMenuOpen)
+  const setOpen = useStore((s) => s.setTgHistoryMenuOpen)
+  const setMonitorOpen = useStore((s) => s.setTgMonitorMenuOpen)
+  const doneCount = useStore((s) => s.tgDoneFilterCount)
+  return (
+    <Button
+      type="button"
+      data-testid="tg-history-menu"
+      aria-expanded={open}
+      aria-controls="tg-history-list"
+      title={t('tg.historyRuleHint')}
+      onClick={() => {
+        setOpen(!open)
+        setMonitorOpen(false)
+      }}
+      variant={TONE_VARIANT.subtle}
+      size="sm"
+      className={cn('relative shrink-0 gap-1.5', open && 'text-accent')}
+    >
+      <History className="h-3.5 w-3.5" aria-hidden="true" />
+      {t('tg.historyRule')}
+      {doneCount > 0 ? (
+        <span
+          className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-white"
+          data-testid="tg-history-count"
+        >
+          {doneCount}
+        </span>
+      ) : null}
     </Button>
   )
 })
@@ -342,7 +390,10 @@ export const ContextBar = memo(function ContextBar({
              与「全局域不挂模块动作」不冲突 —— 这里限定 `view === 'tg'`。
              BUG-794：右槽只放按钮；聚合速度 / 进行中数量等状态监控归底栏，
              不再在标题行渲染第二份读数。 */
-          <TgMonitorMenuButton />
+          <>
+            <TgMonitorMenuButton />
+            <TgHistoryMenuButton />
+          </>
         ) : null}
       </div>
     </div>

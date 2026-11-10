@@ -1404,6 +1404,8 @@ export function TgPanel(
    */
   const monitorMenuOpen = useStore((s) => s.tgMonitorMenuOpen)
   const setMonitorMenuOpen = useStore((s) => s.setTgMonitorMenuOpen)
+  const historyMenuOpen = useStore((s) => s.tgHistoryMenuOpen)
+  const setHistoryMenuOpen = useStore((s) => s.setTgHistoryMenuOpen)
   useEffect(() => {
     if (tgBroken) return
     if (cacheManagerOpen) return
@@ -1958,6 +1960,19 @@ export function TgPanel(
   }, [filters, filterQuery])
   // 检索过滤后的全集直接渲染（BUG-861：不再 K 折叠）
   const visibleRules = shownRules
+
+  /** 已完成（doneAt>0）的收集规则：右上角历史弹层的数据源（用户 2026-11-10 第 5 条）。 */
+  const historyFilters = useMemo(
+    () => filters.filter((f) => f.doneAt && f.doneAt > 0),
+    [filters],
+  )
+
+  /** 同步已完成（doneAt>0）的收集规则数量到 store，供右上角历史入口的计数徽标。 */
+  const setDoneFilterCount = useStore((s) => s.setTgDoneFilterCount)
+  useEffect(() => {
+    const n = filters.filter((f) => f.doneAt && f.doneAt > 0).length
+    setDoneFilterCount(n)
+  }, [filters, setDoneFilterCount])
 
   const removeFilter = async (id: number) => {
     try {
@@ -3574,6 +3589,72 @@ export function TgPanel(
           document.body,
         )}
 
+      {historyMenuOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-40"
+            data-testid="tg-history-overlay"
+            onMouseDown={() => setHistoryMenuOpen(false)}
+          >
+            <div
+              className="absolute right-3 top-[52px] flex max-h-[min(70vh,560px)] w-[360px] flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-2xl"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-2 border-b border-border-subtle/60 px-3 py-2">
+                <History className="h-4 w-4 text-muted" aria-hidden="true" />
+                <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg-strong">
+                  {t('tg.historyRule')}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setHistoryMenuOpen(false)}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                  data-testid="tg-history-close"
+                >
+                  {t('media.done')}
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {historyFilters.length === 0 ? (
+                  <p
+                    className="px-3 py-6 text-center text-[12px] text-muted"
+                    data-testid="tg-history-empty"
+                  >
+                    {language !== 'en-US' ? '没有已完成的收集规则' : 'No completed rules yet'}
+                  </p>
+                ) : (
+                  historyFilters.map((f) => (
+                    <div
+                      key={f.id}
+                      className="flex items-center gap-2 border-b border-border-subtle/40 px-3 py-2 last:border-b-0"
+                      data-testid="tg-history-row"
+                      data-filter-id={f.id}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[12px] text-fg-mid" title={f.label}>
+                          {f.label}
+                        </p>
+                        <p className="truncate text-[11px] text-muted">
+                          {language !== 'en-US' ? '关键词' : 'keyword'}: {f.keyword}
+                          {f.doneAt ? ` · ${language !== 'en-US' ? '完成于' : 'done'} ${fmtTime(f.doneAt * 1000)}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void toggleFilterDone(f)}
+                        className="shrink-0 rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-fg-mid hover:bg-surface-2/70"
+                        data-testid="tg-history-relisten"
+                      >
+                        {language !== 'en-US' ? '重新监听' : 'Re-listen'}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* ===== 第二列：单一 tgMode 五分支（TGM-03：删四态与优先级链） ===== */}
       <section className="relative flex min-w-0 flex-1 flex-col bg-surface/20">
@@ -4830,6 +4911,15 @@ function FilterCacheDialog(props: {
    * 可点选拆分词、也可直接改写；清空 = 不建规则。null = 跟随默认。
    */
   const [ruleKeywordDraft, setRuleKeywordDraft] = useState<string | null>(null)
+  /** 底部「收集规则关键词」是否处于内联编辑态（用户 2026-11-10 第 3·4 条：常驻输入框
+   *  过高破坏样式 ⇒ 平时只显示最终关键词 + 「编辑」按钮，点了才展开输入框）。 */
+  const [editingRule, setEditingRule] = useState(false)
+  /**
+   * 顶部拆分 chips 多选态（用户 2026-11-10 第 1 条）：点 chip = 把该词**追加/移除**
+   * 到标题（空格去重、保留首次点选顺序），不再整段替换；手动输入则退回自由文本
+   * （清空选中态）。`query` 始终是这些词的 `join(' ')`，故筛选/匹配照常工作。
+   */
+  const [pickedSegments, setPickedSegments] = useState<string[]>([])
   /*
    * ★ BUG-766（用户 2026-11-04：「入库3条件…这些都应该是入库的时候可选的,
    *    单个视频就算了,多个视频必然存在顺序问题」）：**编号区 + 顺序区**。
@@ -4843,8 +4933,10 @@ function FilterCacheDialog(props: {
   const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('append')
   const [startNo, setStartNo] = useState('1')
   const [seasonNo, setSeasonNo] = useState('1')
-  /** 季模式：追加（下一季）/ 最新（当前最末季）/ 自定义（手动） */
-  const [seasonMode, setSeasonMode] = useState<'append' | 'latest' | 'custom'>('append')
+  /** 季模式：默认「当前最末季」（用户 2026-11-10 第 2 条：追加默认当前季，不是下一季）；
+   *  显式「新建下一季」/「自定义」保留。effSeason：latest=max(1,seasonCount)、
+   *  append=(seasonCount)+1、custom=手填。 */
+  const [seasonMode, setSeasonMode] = useState<'append' | 'latest' | 'custom'>('latest')
   /**
    * 顺序区条目（用户 2026-11-10：**只含视频**——「图片不应该在顺序切换里面，应该
    * 完全剥离出来。图片是用来展示的,我们做的是媒体库是播放视频的,主次和核心需要
@@ -5102,6 +5194,7 @@ function FilterCacheDialog(props: {
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
+            setPickedSegments([])
             setSelectedId(null)
             setForceNew(false)
             setErr(null)
@@ -5118,23 +5211,38 @@ function FilterCacheDialog(props: {
             点 chip = 以该词作为标题（可在上方输入框继续自编辑）。 */}
         {segments.length > 1 || trimmed.includes('#') ? (
           <div className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="tg-filter-cache-tokens">
-            {segments.map((seg, i) => (
-              <button
-                key={`${i}-${seg}`}
-                type="button"
-                onClick={() => {
-                  setQuery(seg)
-                  setSelectedId(null)
-                  setForceNew(false)
-                  setErr(null)
-                  setRuleKeywordDraft(null)
-                }}
-                className="rounded-full border border-border-subtle bg-surface-2 px-2 py-0.5 text-[11px] text-fg-mid hover:bg-surface-2/70"
-                data-testid="tg-filter-cache-token"
-              >
-                {seg}
-              </button>
-            ))}
+            {segments.map((seg, i) => {
+              const picked = pickedSegments.includes(seg)
+              return (
+                <button
+                  key={`${i}-${seg}`}
+                  type="button"
+                  onClick={() => {
+                    const exists = pickedSegments.includes(seg)
+                    const next = exists
+                      ? pickedSegments.filter((s) => s !== seg)
+                      : [...pickedSegments, seg]
+                    setPickedSegments(next)
+                    setQuery(next.join(' '))
+                    setSelectedId(null)
+                    setForceNew(false)
+                    setErr(null)
+                    setRuleKeywordDraft(null)
+                  }}
+                  className={cn(
+                    'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+                    picked
+                      ? 'border-accent bg-accent/10 text-accent'
+                      : 'border-border-subtle bg-surface-2 text-fg-mid hover:bg-surface-2/70',
+                  )}
+                  data-testid="tg-filter-cache-token"
+                  data-picked={picked ? 'true' : 'false'}
+                  aria-pressed={picked}
+                >
+                  {seg}
+                </button>
+              )
+            })}
           </div>
         ) : null}
 
@@ -5349,8 +5457,9 @@ function FilterCacheDialog(props: {
             </p>
           ) : null}
 
-          {/* 季：与集同级的 下一季（追加）/ 当前最末季（最新）/ 自定义（手动）。
-              自动化推导 effSeason（next = (seasonCount)+1；latest = max(1, seasonCount)；custom = 手填）。 */}
+          {/* 季：与集同级的 当前最末季（默认）/ 新建下一季 / 自定义（手动）。
+              自动化推导 effSeason（latest = max(1, seasonCount)；next = (seasonCount)+1；custom = 手填）。
+              默认「当前最末季」= 把本批追加到正在看的那一季（用户 2026-11-10 第 2 条）。 */}
           <p className="mt-1 text-[11px] text-muted">
             {zh ? '季' : 'Season'}
             {chosen
@@ -5362,8 +5471,8 @@ function FilterCacheDialog(props: {
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
             {(
               [
-                ['append', zh ? '下一季' : 'Next', zh ? '在该剧现有季之后新建一季' : 'Create a new season after existing ones'],
-                ['latest', zh ? '当前最末季' : 'Latest', zh ? '归入已存在的最末一季' : 'File into the latest existing season'],
+                ['latest', zh ? '当前最末季' : 'Latest', zh ? '归入已存在的最末一季（追加到当前季）' : 'File into the latest existing season (append to current)'],
+                ['append', zh ? '新建下一季' : 'Next', zh ? '在该剧现有季之后新建一季' : 'Create a new season after existing ones'],
                 ['custom', zh ? '自定义' : 'Custom', zh ? '手动指定季号' : 'Specify the season number'],
               ] as const
             ).map(([mode, label, hint]) => (
@@ -5527,31 +5636,79 @@ function FilterCacheDialog(props: {
             也可直接改写；清空 = 不建规则（整句噪音当关键词永远匹配不到下一集）。 */}
         {addToRule ? (
           <div className="mt-1" data-testid="tg-filter-cache-rule-keywords">
-            <p className="text-[11px] text-muted">
-              {zh
-                ? '收集规则关键词（就一条）：默认取标题，可点选拆分词或直接改写；清空则不建规则'
-                : 'Rule keyword (exactly one): defaults to the title — pick a split token or edit freely; empty means no rule'}
-            </p>
-            <Input
-              value={ruleKeyword}
-              onChange={(e) => setRuleKeywordDraft(e.target.value)}
-              className="mt-1 h-7 w-full text-[12px]"
-              spellCheck={false}
-              data-testid="tg-filter-cache-rule-keyword-input"
-            />
-            {finalSegments.length > 1 ? (
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                {finalSegments.map((seg, i) => (
-                  <button
-                    key={`${i}-${seg}`}
-                    type="button"
-                    onClick={() => setRuleKeywordDraft(seg)}
-                    className="rounded-full border border-border-subtle bg-surface-2 px-2 py-0.5 text-[11px] text-fg-mid hover:bg-surface-2/70"
-                    data-testid="tg-filter-cache-rule-keyword"
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 flex-1 truncate text-[12px] text-muted" title={zh ? '收集规则关键词' : 'Collection rule keyword'}>
+                {zh ? '收集规则关键词' : 'Rule keyword'}
+                {ruleKeyword ? (
+                  <span className="ml-1 text-fg-mid" data-testid="tg-filter-cache-rule-keyword-display">
+                    ：{ruleKeyword}
+                  </span>
+                ) : (
+                  <span className="ml-1" data-testid="tg-filter-cache-rule-keyword-display">
+                    {zh ? '（空 = 不建规则）' : '(empty = no rule)'}
+                  </span>
+                )}
+              </span>
+              {!editingRule ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRuleKeywordDraft(ruleKeyword)
+                    setEditingRule(true)
+                  }}
+                  className="shrink-0 rounded px-2 py-0.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                  data-testid="tg-filter-cache-rule-edit"
+                >
+                  {zh ? '编辑' : 'Edit'}
+                </button>
+              ) : null}
+            </div>
+            {editingRule ? (
+              <div className="mt-1.5">
+                <Input
+                  value={ruleKeywordDraft ?? ruleKeyword}
+                  onChange={(e) => setRuleKeywordDraft(e.target.value)}
+                  className="h-7 w-full text-[12px]"
+                  spellCheck={false}
+                  autoFocus
+                  data-testid="tg-filter-cache-rule-keyword-input"
+                />
+                {finalSegments.length > 1 ? (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {finalSegments.map((seg, i) => (
+                      <button
+                        key={`${i}-${seg}`}
+                        type="button"
+                        onClick={() => setRuleKeywordDraft(seg)}
+                        className="rounded-full border border-border-subtle bg-surface-2 px-2 py-0.5 text-[11px] text-fg-mid hover:bg-surface-2/70"
+                        data-testid="tg-filter-cache-rule-keyword"
+                      >
+                        {seg}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="mt-1.5 flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    className="h-7 px-2 text-[12px]"
+                    onClick={() => setEditingRule(false)}
+                    data-testid="tg-filter-cache-rule-done"
                   >
-                    {seg}
+                    {zh ? '完成' : 'Done'}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRuleKeywordDraft('')
+                      setEditingRule(false)
+                    }}
+                    className="rounded px-2 py-0.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                    data-testid="tg-filter-cache-rule-clear"
+                  >
+                    {zh ? '清空（不建规则）' : 'Clear (no rule)'}
                   </button>
-                ))}
+                </div>
               </div>
             ) : null}
           </div>

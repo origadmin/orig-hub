@@ -1356,6 +1356,8 @@
   "tg.ingestGoLibrary": "去媒体库查看",
   "tg.ingestNotInLibrary": "尚未入库",
   "tg.addToCollectionRule": "添加到收集规则",
+  "tg.historyRule": "收集规则历史",
+  "tg.historyRuleHint": "已完成（封口）的收集规则列表，可重新监听",
   "tg.ingestPending": "待处理",
   "tg.ingestPreparing": "准备中",
   "tg.ingestStalled": "已 {n} 秒无进展",

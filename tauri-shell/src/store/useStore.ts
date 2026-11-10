@@ -460,6 +460,12 @@ interface DownloadState {
    */
   tgMonitorMenuOpen: boolean
   setTgMonitorMenuOpen: (v: boolean) => void
+  /** 收集规则历史入口（右上角 `tg-history-menu` 打开的弹层，portal 到 body）。 */
+  tgHistoryMenuOpen: boolean
+  setTgHistoryMenuOpen: (v: boolean) => void
+  /** 已完成（doneAt>0）的收集规则数量，用于右上角历史入口的计数徽标。由 TgPanel 同步。 */
+  tgDoneFilterCount: number
+  setTgDoneFilterCount: (n: number) => void
 
   /** 账号绑定中心状态（当前仅 Telegram，后续可扩展其他账号） */
   accounts: AccountsState
@@ -953,6 +959,10 @@ export const useStore = create<DownloadState>((set, get) => ({
   bumpCacheUsageRev: () => set((s) => ({ cacheUsageRev: s.cacheUsageRev + 1 })),
   tgMonitorMenuOpen: false,
   setTgMonitorMenuOpen: (v) => set({ tgMonitorMenuOpen: v }),
+  tgHistoryMenuOpen: false,
+  setTgHistoryMenuOpen: (v) => set({ tgHistoryMenuOpen: v }),
+  tgDoneFilterCount: 0,
+  setTgDoneFilterCount: (n) => set({ tgDoneFilterCount: n }),
 
   /** 启停插件：写 daemon（拉起/终止它托管的子服务），成功同步服务层状态（BUG-358 走 id） */
   setTgEnabled: async (enabled) => {
