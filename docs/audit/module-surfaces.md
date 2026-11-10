@@ -583,8 +583,8 @@
 | TG 插件 | `tg-filter-cache-name` | components/TgPanel.tsx:5114 | 待验 |  |
 | TG 插件 | `tg-filter-cache-num-*` | components/TgPanel.tsx:5426 | 待验 |  |
 | TG 插件 | `tg-filter-cache-num-start` | components/TgPanel.tsx:5442 | 待验 |  |
-| TG 插件 | `tg-filter-cache-numbering` | components/TgPanel.tsx:5319 | 待验 |  |
-| TG 插件 | `tg-filter-cache-order` | components/TgPanel.tsx:5242 | 待验 |  |
+| TG 插件 | `tg-filter-cache-numbering` | components/TgPanel.tsx:5496 | 待验 | 已并入「入库编排」块（`tg-filter-cache-order`）内，为无边框子区；常驻不随视频有无消失（BUG-900 合并顺序区与编号区） |
+| TG 插件 | `tg-filter-cache-order` | components/TgPanel.tsx:5394 | 待验 | BUG-900 起为「入库编排」合并块容器（含顺序列表 + 落位预测 + `tg-filter-cache-numbering` 子区）；无边框内部子区均归入此块 |
 | TG 插件 | `tg-filter-cache-order-row` | components/TgPanel.tsx:5264 | 待验 |  |
 | TG 插件 | `tg-filter-cache-rename` | components/TgPanel.tsx:5223 | 待验 |  |
 | TG 插件 | `tg-filter-cache-rename-input` | components/TgPanel.tsx:5201 | 待验 |  |

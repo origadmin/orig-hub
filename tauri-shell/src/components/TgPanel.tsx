@@ -5365,15 +5365,38 @@ function FilterCacheDialog(props: {
           )}
         </div>
 
-        {/* ★ BUG-766 顺序区：**只列视频**（用户 2026-11-10：「图片不应该在顺序切换里面，
-            应该完全剥离出来。图片是用来展示的,我们做的是媒体库是播放视频的,主次和核心
-            需要弄明白」）。视频可调（推断集号自动排 + ↑↓ 手动调）；图片不进列表不占行，
-            按初始序列锚定自动跟随对应视频挂图。传入顺序 = 后端落位顺序。 */}
-        {order.length > 0 ? (
-          <div
-            className="mt-2 rounded-md border border-border-subtle/70"
-            data-testid="tg-filter-cache-order"
-          >
+        {/* 内容类型（入库这一步的批级选择项，BUG-883）：独立于「编排」块，置于其前。 */}
+        <div
+          className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5"
+          data-testid="tg-filter-cache-content-type"
+        >
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-[11px] text-muted">{t('media.contentType.label')}</span>
+            <NativeSelect
+              value={contentType}
+              onChange={(v) => setContentType(v as ContentType)}
+              options={CONTENT_TYPES.map((ct) => ({
+                value: ct,
+                label: t(contentTypeLabelKey(ct)),
+              }))}
+              ariaLabel={t('media.contentType.label')}
+              testId="tg-filter-cache-content-type-select"
+              className="min-w-0 flex-1"
+              triggerClassName="h-7 border-border bg-surface-2"
+            />
+          </div>
+        </div>
+
+        {/* ★ BUG-766 顺序区 + BUG-766 编号区 合并为「入库编排」单功能块（用户 2026-11-10
+            末轮：顺序区与编号区本就是同一件事——这批怎么落进剧集；合并去掉两块之间的
+            「内容类型」夹心，图片说明只在顺序表头出现一次。功能核心不变：季三选 / 编号方式
+            三选 / 顺序可调 / 落位预测 全部保留。图片不进顺序列表（用户同轮裁定）。 */}
+        <div
+          className="mt-2 rounded-md border border-border-subtle/70"
+          data-testid="tg-filter-cache-order"
+        >
+          {order.length > 0 ? (
+            <>
             {/* BUG-775：落位预测并入顺序区 —— 提交前把视频落点算给用户看
                 （混编组「9 行只编 1 行」的预期差就是这里没说清）。只数视频；
                 图片挂图不占集号，说明见下方顺序表头。 */}
@@ -5462,40 +5485,17 @@ function FilterCacheDialog(props: {
                 )
               })}
             </div>
-          </div>
+          </>
         ) : null}
-
-        {/* ★ BUG-883：内容类型是**入库这一步**的批级选择项（用户「PT PV 花絮等等
-            是作为入库的选择项」）。与编号方案、收集规则并列，不在导入目录里，
-            也不是条目事后编辑才出现的字段；选择随入队请求一次下发。 */}
-        <div
-          className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5"
-          data-testid="tg-filter-cache-content-type"
-        >
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 text-[11px] text-muted">{t('media.contentType.label')}</span>
-            <NativeSelect
-              value={contentType}
-              onChange={(v) => setContentType(v as ContentType)}
-              options={CONTENT_TYPES.map((ct) => ({
-                value: ct,
-                label: t(contentTypeLabelKey(ct)),
-              }))}
-              ariaLabel={t('media.contentType.label')}
-              testId="tg-filter-cache-content-type-select"
-              className="min-w-0 flex-1"
-              triggerClassName="h-7 border-border bg-surface-2"
-            />
-          </div>
-        </div>
 
         {/* ★ BUG-766 编号区：季（与集同级的 追加/最新/自定义）+ 集编号方式三选。
             季排在集之前（用户 2026-11-10：「顺序应该在集之前」）；季号自动推导 effSeason，
             不再靠手填孤立输入框（用户同条：「季最好能自动化一些」「自定义弹出方式看上去很奇怪」）。
-            落位撞上已有集号 ⇒ 并入主源/次源（不存在覆盖）。 */}
+            落位撞上已有集号 ⇒ 并入主源/次源（不存在覆盖）。编号控件常驻（不随顺序区
+            有无视频而消失），现已并入上方「入库编排」单块内。 */}
         <div
-          className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5"
           data-testid="tg-filter-cache-numbering"
+          className="px-2 pb-1.5"
         >
           {/* BUG-775 落位预测已并入「顺序」区（见下方 tg-filter-cache-order 内的
               tg-filter-cache-forecast），不再在编号区单独成段，避免与顺序表头重复描述
@@ -5596,6 +5596,7 @@ function FilterCacheDialog(props: {
               />
             </label>
           ) : null}
+        </div>
         </div>
 
         {/* 同名近似冲突：不得静默新建（库里出现两条看起来同名的剧集正是它造成的） */}
