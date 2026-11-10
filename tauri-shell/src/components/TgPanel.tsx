@@ -5173,9 +5173,12 @@ function FilterCacheDialog(props: {
       /* BUG-666 / dialog.md D1：遮罩只阻挡，不关闭。关闭入口 = 底部「取消」+ Esc。 */
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
         data-testid="tg-filter-cache-dialog"
       >
+        {/* BUG-900：三段式结构 —— header 固定、body 唯一滚动、footer 恒定可达。
+            旧结构里只有剧集列表可收缩，其余区块固定高度，内容一多就把底部按钮裁掉。 */}
+        <div className="shrink-0" data-testid="tg-filter-cache-header">
         {/* 头部：标题 + 本批条数 + 来源频道 + 组号（BUG-595 四区之一） */}
         <h2 className="text-sm font-semibold text-fg-strong">
           {zh ? '缓存入库' : 'Cache & ingest'}
@@ -5222,6 +5225,12 @@ function FilterCacheDialog(props: {
           autoFocus
           data-testid="tg-filter-cache-name"
         />
+        </div>
+
+        {/* BUG-900：唯一滚动体，承载**全部可变内容**（关键词 chips / 列表 / 顺序 /
+            内容类型 / 编号 / 目标 / 收集规则）。只有底部按钮组在它之外，
+            内容再长也不会被裁切 —— header 里不留任何可变高度元素。 */}
+        <div className="mt-2 min-h-0 flex-1 overflow-y-auto" data-testid="tg-filter-cache-body">
 
         {/* 缓存入库升级：标题按空格 / # 拆成关键词，作为「新建」时的快速候选。
             点 chip = 以该词作为标题（可在上方输入框继续自编辑）。 */}
@@ -5263,7 +5272,7 @@ function FilterCacheDialog(props: {
         ) : null}
 
         {/* 选择：已有剧集单选列表（标题 + 集数 + 最近更新） */}
-        <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-md border border-border-subtle/70">
+        <div className="mt-2 rounded-md border border-border-subtle/70">
           {series === null ? (
             <p className="px-3 py-4 text-center text-[12px] text-muted">
               {zh ? '加载已有剧集…' : 'Loading series…'}
@@ -5753,8 +5762,13 @@ function FilterCacheDialog(props: {
             ) : null}
           </div>
         ) : null}
+        </div>
 
-        <div className="mt-3 flex items-center justify-end gap-2">
+        {/* BUG-900：操作区独立于滚动体，shrink-0 保证内容再长也恒定可达。 */}
+        <div
+          className="mt-3 flex shrink-0 items-center justify-end gap-2"
+          data-testid="tg-filter-cache-footer"
+        >
           <Button
             variant="outline"
             size="sm"
