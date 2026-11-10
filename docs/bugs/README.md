@@ -44,7 +44,7 @@
 | BUG-176 | 媒体库整页依赖 TG 服务进程 —— TG 不可达时库「整页失明」，且界面无法区分「没有内容」与「取不到内容」 | fixed | shell |
 | BUG-187 | BUG-187 本地 pre-commit 只跑污染门禁：安装路径写死旧内容，缺陷登记门禁在本地静默不执行 | fixed | build |
 | BUG-190 | `media_item.kind` 可被三条生产路径改写，而挂载表不变量只在 INSERT 侧守护 | fixed | engine |
-| BUG-192 | BUG-192 Telegram 置顶（pinned）频道在应用频道列表里既排不到前面、也认不出来 | transferred | engine+shell |
+| BUG-192 | BUG-192 Telegram 置顶（pinned）频道在应用频道列表里既排不到前面、也认不出来 | fixed | engine+shell |
 | BUG-194 | BUG-194 会话缓存里 156 条 title 为空串：列表渲染成认不出的空白行 | fixed | engine+shell |
 | BUG-218 | 4x 倍速控件层可见期（前约 3 秒）上屏节拍劣化 —— BUG-217 残余 | fixed | shell |
 | BUG-219 | 播放读量爆炸 + 卡顿：no-store 误改把 6× 预读冗余放大到服务端（orig-tg /raw） | fixed | engine |
