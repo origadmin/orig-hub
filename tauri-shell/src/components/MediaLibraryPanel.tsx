@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Star } from 'lucide-react'
-import { cn } from '../lib/utils'
 import { Button, TONE_VARIANT } from './ui/button'
 import { NativeSelect } from './ui/select'
 import { SelectAllButtons, SelectionBar } from './ui/selection-bar'
@@ -561,6 +559,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       setDetail(null)
       setActiveSeriesId(null)
       setView('series')
+      // BUG-905：「收藏」TAB（侧栏 `lib-favorites`）驱动收藏过滤 —— 过滤态的唯一
+      // 真源是导航落点，不再有内容区 chip 的本地开合（双真源必漂移）。点侧栏
+      // 「媒体库」父项（`lib-series`）即复位全量墙。
+      setFavOnly(mode === 'lib-favorites')
       return
     }
     setDetail(null)
@@ -1527,11 +1529,18 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   // ---------- 渲染 ----------
   const clearFilters = useCallback(() => {
     setActiveTagId(null)
-    setFavOnly(false)
     // BUG-400：搜索 state 在 store（标题栏叶子订阅 input、面板订阅 committed），
     // 清筛选必须走 store.clear() —— 两端一起空，不能只清一半。
     useFilesSearch.getState().clear()
-  }, [])
+    // BUG-905：收藏过滤的真源在**导航落点**（`lib-favorites`）。在「收藏」TAB 上
+    // 清筛选 = 回全量墙 ⇒ 必须上报 mode（本地 setFavOnly(false) 会让侧栏「收藏」
+    // 仍点亮而墙已全量，两处各说各话）。
+    if (favOnly) {
+      appliedMode.current = 'lib-series'
+      onModeChange?.('lib-series')
+    }
+    setFavOnly(false)
+  }, [favOnly, onModeChange])
 
   // BUG-131：`activeTagId` 对 series 视图同样生效（`loadSeries` 消费它），故不加视图条件；
   // `search` 只在 items 视图真正参与过滤 ——
@@ -2177,27 +2186,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
              * 勾选视口外/下方的卡片后向上浏览时就随内容滚出视野，动作不可达。
              * 现在浮在内容区底部（见下方 `series-selection-bar`）。
              */}
-            {/* BUG-613：媒体库「收藏」筛选入口 —— 剧集墙顶部一行切换 chip。
-                只在库里有已收藏剧集时显示（没有收藏时这颗 chip 永远筛出空墙，纯噪音）。 */}
-            {series.some((s) => s.favorite === true) ? (
-              <div className="mb-3 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  data-testid="series-fav-filter"
-                  data-active={favOnly ? '1' : '0'}
-                  onClick={() => setFavOnly((v) => !v)}
-                  className={cn(
-                    'flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] transition-colors',
-                    favOnly
-                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-500'
-                      : 'border-border-subtle text-muted hover:text-fg',
-                  )}
-                >
-                  <Star className={cn('h-3 w-3', favOnly && 'fill-current')} aria-hidden="true" />
-                  {t('media.series.favoritesFilter')}
-                </button>
-              </div>
-            ) : null}
+            {/* BUG-905：原「收藏」筛选 chip（`series-fav-filter`）已删除 —— 用户裁定
+                「收藏是TAB」：入口归侧栏「媒体库」下的「收藏」子项
+                （`nav-child-lib-favorites`，落点 `lib-favorites`），过滤态由 mode
+                effect 驱动。内容区不再有第二颗收藏开关（双入口/双真源必漂移）。 */}
             {wallSeries.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 py-20">
                 {filterActive ? (

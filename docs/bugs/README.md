@@ -896,3 +896,5 @@
 | BUG-867 | 重复入库同集号被排到尾部累加（EP8-14）而非并入主源/次源（×2）：Append 内核撞号只退尾部不并入；caption 无集号时不看 file_name 与前端提示相悖 | closed | engine+shell |
 | BUG-868 | 缓存入库对话框精简（顶部 chips 多选拼接、季默认当前季、底部规则词收口）+ 收集规则历史列表与重新监听（右上角入口）；项 b 单独立项 | fixed | shell |
 | BUG-903 | recache-gap/recache-missing 注册在无 MTProto 的 daemon 上结构性 503 —— TG 来源导入能力越权挂在媒体域路由（已按 R1 落地：daemon 算缺口 + 转发 orig-tg 入队，taskKey 契约；真栈终验待用户） | fixed | engine |
+| BUG-904 | 媒体库标题行四颗工具按钮（新建剧集/导出/标签管理/重复内容）被 BUG-882 平铺提交从 subtle 回退成 toolbar(ghost) 裸文字 —— 批量违反 BUG-269/541 语义→variant 映射表（已改回 subtle；真栈样式终验待用户） | fixed | shell |
+| BUG-905 | 收藏入口形态错误：用户裁定「收藏是TAB」（侧栏媒体库下方），实现成剧集墙顶部 chip（series-fav-filter）孤悬标签云下 —— 按裁定改侧栏子项 nav-child-lib-favorites（lib-favorites）并清除 chip（已落地：97 卡→收藏 TAB 激活后剩 2；真栈样式终验待用户） | fixed | shell |

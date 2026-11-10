@@ -402,12 +402,24 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
          * 点「全部文件」同性质 —— 不保留上次的下钻位置。
          * 徽标数与剧集墙同源（BUG-125 / BUG-133：不许侧栏另算一套）；
          * 0 不渲染 —— 0 = 「确认没有」，与「不知道」是两件事。
+         *
+         * BUG-905（用户 2026-11-11「收藏是TAB」+ BUG-613 原话「下面添加收藏」）：
+         * 一级项下方新增**常驻子项「收藏」**（`lib-favorites`）。此前落成的是剧集墙
+         * 顶部一颗筛选 chip（`series-fav-filter`）—— 形态不符用户裁定，且孤悬在
+         * 标签云下方。侧栏项才叫 TAB（用户称谓，BUG-613 ①），故收藏入口归侧栏。
+         * 无 chevron：单子项不值得一个开合状态（「动作被折叠」不可表达，BUG-882
+         * 同判据）；折叠态隐藏子项（与两棵树一致）。
+         * 父子排他选中（BUG-306 / D19-⑤）：父行只在 `lib-series` 时点亮。
          */}
         <button
           onClick={() => onNavigate('series', { smode: 'lib-series' })}
           title={t('nav.library')}
           data-testid="nav-series"
-          className={cn(rowCls(view === 'series'), 'gap-2.5', collapsed && 'justify-center px-0')}
+          className={cn(
+            rowCls(view === 'series' && nav.smode === 'lib-series'),
+            'gap-2.5',
+            collapsed && 'justify-center px-0',
+          )}
         >
           <span className="shrink-0">{SeriesIcon}</span>
           {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.library')}</span>}
@@ -415,6 +427,28 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
             <span className="shrink-0 text-[10px] text-muted">{counts.series}</span>
           ) : null}
         </button>
+        {!collapsed && (
+          <button
+            type="button"
+            data-testid="nav-child-lib-favorites"
+            data-active={
+              isNavChildActive(view, fmode, dlFilter, { smode: 'lib-favorites' }, nav.smode)
+                ? '1'
+                : '0'
+            }
+            onClick={() => onNavigate('series', { smode: 'lib-favorites' })}
+            title={t('media.series.favoritesFilter')}
+            className={childCls(
+              isNavChildActive(view, fmode, dlFilter, { smode: 'lib-favorites' }, nav.smode),
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate text-left">
+              {t('media.series.favoritesFilter')}
+            </span>
+            {/* 不渲染计数：`counts` 无收藏真源（缺键 = 没有数可陈，BUG-456 同判据）。
+                编造一个「侧栏自己数」的徽标违反 BUG-125/133 同源纪律。 */}
+          </button>
+        )}
 
         {/*
          * 插件分组（2026-11-03 用户裁定，BUG-755）：组名「插件」，组内 Telegram（采集）

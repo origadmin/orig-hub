@@ -325,7 +325,7 @@
 |---|---|---|---|
 | `media-backend-retry-banner` | 媒体后端连接（重试） | 媒体库 · 连接失败横幅 · 动作 | 只重探连接，不改任何数据；重试中禁用 |
 | `media-backend-retry-placeholder` | 媒体后端连接（重试，占位内） | 媒体库 · 列表占位 · 动作 | 与横幅同一动作；占位不得假装「没有内容」（取不到 ≠ 没有） |
-| `series-fav-filter` | 剧集列表的浏览条件（只看收藏） | 媒体库 · 筛选 | 只过滤浏览，不改收藏标记；data-active 与之同步 |
+| `nav-child-lib-favorites` | 剧集墙的收藏视图（只看收藏） | 侧栏 · 媒体库下子项（BUG-905） | 只切导航落点 `lib-favorites`（过滤由面板按落点驱动），不改收藏标记；父子排他——点亮时父行「媒体库」熄灭 |
 
 ### 播放器（components/media/VideoPlayer.tsx）
 
@@ -444,6 +444,7 @@
 - `ingest-bucket-*`（底栏 · 浮层内）：在传 / 待处理 / 已完成三档的计数（非入口）。`data-count` 取自 `IngestOverview` 同名字段；三档互斥，`cancelled` 归脚注 ⇒ 并集 = 全部对象 − 已取消。**这是前缀登记**：若该前缀的模板串重新出现，须重新登记。见 BUG-701。
 - `playback-window-refusal`（剧集详情 · 播放区顶）：预烤被拒的原因（非入口）。预算闸 / 工具缺失时必须直出原因，绝不伪装成「正在生成缓存」。见 BUG-844；预烤下线后播放窗口内每条均为 `retired`、拒绝态已不存在，故该横幅不再渲染。
 - `episode-source-extract`（源列表 · 行内）：把这个备用源独立成集。为新集建条目并复用同一字节，不得二次下载。见 BUG-738；当前 `SeriesDetail.tsx` 无此按钮，仅 `tauri-shell/verify/verify_zero_named_features.cjs` 与 BUG 档留有断言文字。
+- `series-fav-filter`（媒体库 · 剧集墙顶部）：剧集列表的浏览条件（只看收藏）。只过滤浏览，不改收藏标记；data-active 与之同步。见 BUG-613；**2026-11-11 BUG-905 用户裁定「收藏是TAB」后下线**——入口改为侧栏「媒体库」下常驻子项 `nav-child-lib-favorites`（落点 `lib-favorites`），过滤态由面板 mode effect 驱动，内容区不再有第二颗收藏开关。验收脚本已随迁（`accept_p0_queue_fav_word.cjs` 改驱动侧栏 TAB）。
 
 ## 存量补登记（2026-11-11：间接 `testId` / `testid` 字面量入口，40 项）
 

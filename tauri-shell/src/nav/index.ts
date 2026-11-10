@@ -169,12 +169,14 @@ export type FileMode = 'cat-all' | `cat:${FileCategory}`
  * 曾共存在同一个联合类型里 —— 于是「文件域里能选中剧集视图」是合法类型，
  * 这正是本次要把剧集独立出去的直接病灶。
  *
- * - `lib-series`   剧集墙（标签云与筛选框同屏，标签是过滤维度不是目的地）
- * - `series:<id>`  剧集下钻（drill-in；返回即回到 `lib-series`）
+ * - `lib-series`      剧集墙（标签云与筛选框同屏，标签是过滤维度不是目的地）
+ * - `lib-favorites`   收藏墙（BUG-905：侧栏「媒体库」下的「收藏」TAB；
+ *                     用户 2026-10-30 原话「下面添加收藏」的落点 —— 不是内容区 chip）
+ * - `series:<id>`     剧集下钻（drill-in；返回即回到 `lib-series`）
  *
  * 与 `fmode` 同构（字符串模板、可当 key/比较值），差别只在**归属域**。
  */
-export type SeriesMode = 'lib-series' | `series:${number}`
+export type SeriesMode = 'lib-series' | 'lib-favorites' | `series:${number}`
 
 /** 剧集域默认落地：剧集墙（与文件域默认 `cat-all` 同性质）。 */
 export const DEFAULT_SERIES_MODE: SeriesMode = 'lib-series'
@@ -359,7 +361,8 @@ export function seriesMode(seriesId: number): SeriesMode {
  * 到 N 个文件里 —— 判据一改就散。这里是唯一真源。
  */
 export function isSeriesMode(m: FileMode | SeriesMode): m is SeriesMode {
-  return m === 'lib-series' || m.startsWith('series:')
+  // BUG-905：`lib-favorites`（侧栏「媒体库」下的「收藏」子项）同为剧集域坐标。
+  return m === 'lib-series' || m === 'lib-favorites' || m.startsWith('series:')
 }
 
 /** 判别：这个导航值是文件域的（全部 / 某分类）。 */
@@ -390,10 +393,15 @@ export function isNavChildActive(
   view: ViewId,
   fmode: FileMode,
   dlFilter: DlFilter,
-  child: { fmode?: FileMode; dlFilter?: DlFilter },
+  child: { fmode?: FileMode; dlFilter?: DlFilter; smode?: SeriesMode },
+  smode?: SeriesMode,
 ): boolean {
   // 剧集下钻的「子项全灭」规则随剧集独立成域而消失：文件域里已没有下钻态。
   if (child.fmode !== undefined) return view === 'files' && child.fmode === fmode
   if (child.dlFilter !== undefined) return view === 'download' && child.dlFilter === dlFilter
+  // BUG-905：剧集域子项（「收藏」）。`smode` 由调用方从 nav 透传 —— 与 fmode/dlFilter
+  // 同构的「域内树选择」比较；父行选中态由 Sidebar 自行按 `smode === 'lib-series'` 判
+  // （父子排他，BUG-306 / D19-⑤ 同一判据）。
+  if (child.smode !== undefined) return view === 'series' && child.smode === smode
   return false
 }

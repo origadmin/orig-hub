@@ -69,12 +69,17 @@ export const ContextBarSeriesActions = memo(function ContextBarSeriesActions() {
         {t('media.importDir')}
       </Button>
 
-      {/* BUG-882：4 个低频动作常驻可见，不再有折叠触发器 / 开合状态。 */}
+      {/* BUG-904：这四颗是**标题行工具**（button.tsx BUG-269/541 语义→variant 映射表
+          「subtle：标题行工具——刷新/导出/标签管理」），必须用 `subtle`（有底+有边框，
+          常驻可见）。BUG-882 平铺提交（5646b319）把「更多」触发器的 `toolbar`(ghost)
+          错用到了四颗平铺按钮上 —— 修复动作本身造成批量样式回退（用户 2026-11-11
+          「为什么定了修复成更大范围违规,批量违规」），现改回 subtle，与 5646b319 之前
+          的合规形态一致。 */}
       {secondary.map((item) => (
         <Button
           key={item.key}
           size="sm"
-          variant={TONE_VARIANT.toolbar}
+          variant={TONE_VARIANT.subtle}
           onClick={item.onClick}
           data-testid={item.testid}
         >

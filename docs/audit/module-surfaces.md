@@ -783,6 +783,7 @@
 | 外壳 | `nav-child-*` | shell/Sidebar.tsx:309 | 待验 |  |
 | 外壳 | `nav-child-cat-video` | shell/Sidebar.tsx:293 | 待验 |  |
 | 外壳 | `nav-child-dl-*` | shell/Sidebar.tsx:370 | 待验 |  |
+| 外壳 | `nav-child-lib-favorites` | shell/Sidebar.tsx:433 | OK | 真栈 CDP：accept_p0_queue_fav_word.cjs C1b/C2 PASS（data-active 翻转、墙 97→2 张收藏卡）；BUG-905 |
 | 外壳 | `nav-download` | shell/Sidebar.tsx:332 | 待验 |  |
 | 外壳 | `nav-download-row` | shell/Sidebar.tsx:339 | 待验 |  |
 | 外壳 | `nav-files` | shell/Sidebar.tsx:249 | 待验 |  |

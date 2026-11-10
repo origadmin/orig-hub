@@ -3,8 +3,9 @@
  * P0 验收（BUG-759/613/762，2026-11-03）—— CDP 真实浏览器，非 mock。
  *
  * 判据（每条都要求「装回旧实现必 FAIL」的反向能力，见各断言旁注）：
- *  C1 媒体库剧集墙出现「收藏」筛选 chip（BUG-613；库里无收藏时旧实现无此节点）
- *  C2 chip 点击后剧集墙只剩已收藏剧（data-active=1 → 数量 1）
+ *  C1 收藏入口 = 侧栏「媒体库」下的「收藏」TAB（BUG-905 用户裁定「收藏是TAB」）；
+ *     内容区不得再有 series-fav-filter chip（反向证伪：恢复 chip 即 FAIL）
+ *  C2 点「收藏」TAB → data-active=1，剧集墙只剩已收藏剧（卡片数 ≤ 全量墙）
  *  C3 剧集详情标题行出现五角星且 data-fav="1"（已收藏态，amber 填充）
  *  C4 转码面板出现「清空已完成」或队列行（调度器语义：running+queued ≤ 上限）
  *  C5 播放页右上角芯片词 = 「已缓存」而不是「可直接播放」（BUG-762）
@@ -31,34 +32,49 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const browser = await cdp.launch()
   const page = await browser.newPage()
   try {
-    // ── C1/C2：剧集墙收藏筛选 ──
+    // ── C1/C2：收藏 = 侧栏 TAB（BUG-905；旧 chip 形态装回必 FAIL）──
     await page.goto(BASE + '/', { timeout: 60000 })
     await sleep(2500)
-    // 点侧栏「媒体库」（nav-series）
+    // 点侧栏「媒体库」父项（nav-series）→ 全量墙
     await page.evaluate(`(function(){
       const el=document.querySelector('[data-testid="nav-series"]');
       if(el) el.click();
     })()`)
-    await sleep(1800)
-    const chip = await page.evaluate(`(function(){
-      const c=document.querySelector('[data-testid="series-fav-filter"]');
-      if(!c) return null;
-      return {active:c.dataset.active, text:c.textContent.trim()};
-    })()`)
-    check('C1 收藏筛选 chip 存在且默认未激活', chip && chip.active === '0', JSON.stringify(chip))
-    await page.evaluate(`(function(){
-      const c=document.querySelector('[data-testid="series-fav-filter"]');
-      if(c) c.click();
-    })()`)
-    await sleep(900)
-    const wall = await page.evaluate(`(function(){
+    await sleep(1500)
+    const full = await page.evaluate(`(function(){
       const scroll=document.querySelector('[data-testid="series-wall-scroll"]');
-      if(!scroll) return null;
-      const cards=scroll.querySelectorAll('[data-testid^="series-card"], [data-testid^="wall-card"], a[class*="group"], [data-fav]');
-      const chip=document.querySelector('[data-testid="series-fav-filter"]');
-      return {chipActive: chip?chip.dataset.active:null, text: scroll.textContent.includes('收藏')};
+      return {
+        cards: scroll ? scroll.querySelectorAll('[data-testid="series-card"]').length : -1,
+        // BUG-905 反向证伪：内容区不得再有收藏 chip（恢复旧 chip 即 FAIL）
+        chipGone: !document.querySelector('[data-testid="series-fav-filter"]'),
+      };
     })()`)
-    check('C2 chip 激活（data-active=1）', wall && wall.chipActive === '1', JSON.stringify(wall))
+    check('C1a 内容区收藏 chip 已清除（恢复即 FAIL）', full.chipGone === true, JSON.stringify(full))
+    const favTab = await page.evaluate(`(function(){
+      const t=document.querySelector('[data-testid="nav-child-lib-favorites"]');
+      if(!t) return null;
+      const r=t.getBoundingClientRect();
+      return {active:t.dataset.active, visible:r.width>0&&r.height>0, text:t.textContent.trim()};
+    })()`)
+    check('C1b 侧栏「媒体库」下「收藏」TAB 存在且未激活',
+      !!favTab && favTab.active === '0' && favTab.visible, JSON.stringify(favTab))
+    // 点「收藏」TAB → 墙只剩收藏剧
+    await page.evaluate(`(function(){
+      const t=document.querySelector('[data-testid="nav-child-lib-favorites"]');
+      if(t) t.click();
+    })()`)
+    await sleep(1200)
+    const fav = await page.evaluate(`(function(){
+      const t=document.querySelector('[data-testid="nav-child-lib-favorites"]');
+      const scroll=document.querySelector('[data-testid="series-wall-scroll"]');
+      return {
+        active: t ? t.dataset.active : null,
+        cards: scroll ? scroll.querySelectorAll('[data-testid="series-card"]').length : -1,
+      };
+    })()`)
+    check('C2 收藏 TAB 激活（data-active=1）且墙卡片数 ≤ 全量',
+      !!fav && fav.active === '1' && fav.cards >= 0 && fav.cards <= full.cards,
+      JSON.stringify({ fav, fullCards: full.cards }))
     await page.screenshot(path.join(shotDir, 'p0-series-wall-fav.png'))
 
     // ── C3：详情五角星（点进第一张收藏剧的详情）──
