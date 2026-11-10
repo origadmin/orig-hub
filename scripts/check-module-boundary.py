@@ -34,9 +34,11 @@ DAEMON_ROUTES = REPO / "download-engine" / "crates" / "orig-daemon" / "src" / "r
 # 2026-11-04 实测基线（不是拍脑袋）：见 docs/bugs/BUG-803.md「实测取证」。
 BASE_TG_MEDIA_ROUTES = 17
 BASE_TG_FFMPEG_SPAWN = 11
+BASE_TG_MEDIA_STORE = 2  # 实测 orig-tg/src 内 orig_media::store 非注释出现次数（正则口径，BUG-865）
 
 MEDIA_ROUTE_RE = re.compile(r'\.route\(\s*"/api/media')
 SPAWN_RE = re.compile(r"hidden_tokio_command|ffmpeg_bin|ff_tool\.path|Command::new")
+STORE_RE = re.compile(r"orig_media::store")
 
 
 def count_code_lines(text: str, pattern: re.Pattern) -> int:
@@ -66,6 +68,17 @@ def daemon_media_routes(text: str) -> int:
     return count_code_lines(text, MEDIA_ROUTE_RE)
 
 
+def count_store_refs(text: str) -> int:
+    return count_code_lines(text, STORE_RE)
+
+
+def tg_store_refs() -> int:
+    return sum(
+        count_store_refs(p.read_text(encoding="utf-8", errors="replace"))
+        for p in sorted(TG_SRC.glob("*.rs"))
+    )
+
+
 def selftest(tg_text: str) -> int:
     """必中反例：往内存里装回一条越权路由，检测器必须数得出来且 strict 必红。
 
@@ -83,6 +96,17 @@ def selftest(tg_text: str) -> int:
           f"baseline={BASE_TG_MEDIA_ROUTES} "
           f"detected={'PASS' if detected else 'FAIL'} "
           f"strict_would_reject={'PASS' if strict_rejects else 'FAIL'}")
+
+    # 第三条判据：orig-tg/src 内 orig_media::store 出现次数必须为 0
+    injected_store = tg_text + '\n    let _s = orig_media::store::Store::open(&db);\n'
+    s_before = count_store_refs(tg_text)
+    s_after = count_store_refs(injected_store)
+    s_detected = s_after == s_before + 1 and s_after > 0
+    s_rejects = s_after != 0
+    ok = ok and s_detected and s_rejects
+    print(f"selftest: store refs before={s_before} after_injection={s_after} "
+          f"detected={'PASS' if s_detected else 'FAIL'} "
+          f"would_reject={'PASS' if s_rejects else 'FAIL'}")
     return 0 if ok else 1
 
 
@@ -97,11 +121,13 @@ def main() -> int:
 
     routes = tg_media_routes(tg_text)
     spawns = tg_ffmpeg_spawn()
+    store_refs = tg_store_refs()
     core_routes = daemon_media_routes(
         DAEMON_ROUTES.read_text(encoding="utf-8", errors="replace")
     )
     print(f"boundary: orig-tg media routes={routes}/{BASE_TG_MEDIA_ROUTES} "
           f"ffmpeg-spawn={spawns}/{BASE_TG_FFMPEG_SPAWN} "
+          f"store-refs={store_refs}/{BASE_TG_MEDIA_STORE} "
           f"daemon media routes={core_routes}")
 
     failures = 0
@@ -112,6 +138,10 @@ def main() -> int:
     if spawns > BASE_TG_FFMPEG_SPAWN:
         print(f"FAIL 新增越权：orig-tg 的 ffmpeg spawn/路径命中从 {BASE_TG_FFMPEG_SPAWN} "
               f"涨到 {spawns} —— ffmpeg 唯一所有者是 daemon 媒体服务（BUG-803）")
+        failures += 1
+    if store_refs > 0:
+        print(f"FAIL 媒体库归属未交出：orig-tg 内仍直接引用 orig_media::store（{store_refs} 处），"
+              f"TG 进程仍持有媒体库数据面；store 必须迁出 orig-tg（BUG-803/805，BUG-865 门禁补强）")
         failures += 1
 
     if strict and (routes != 0 or spawns != 0 or core_routes == 0):
