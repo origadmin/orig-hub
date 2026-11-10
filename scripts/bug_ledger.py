@@ -53,8 +53,13 @@ STATUS_RE = re.compile(
 ALIAS = {
     "open": "open", "fixed": "fixed", "closed": "closed", "wontfix": "wontfix",
     "partial": "partial", "in_progress": "in_progress",
+    "transferred": "transferred",
 }
 TERMINAL = {"fixed", "closed", "wontfix"}
+# 已转交用户（transferred）：明确归属 owner、附 `- 转用户:` 原因，是**有交代**状态，
+# 不是黑洞。门禁口径上视同「已交代」，不计入 Open 达标残留（用户 2026-11-10 裁定：
+# 黑洞的结构性成因是缺 owner 与缺原因，transferred 同时补齐，故出列 Open 计数）。
+ACCEPTED = TERMINAL | {"transferred"}
 # 可跨机器核验的引用 = 入库文件。verify_shots/ 下的截图是本仓规约明确 ignored 的
 # **本机证据**，不该被算作「失效引用」；但档内若只有截图、没有任何入库路径，
 # 仍须单列一档违规（见 no_portable_evidence），否则等于放行假 fixed。
@@ -200,7 +205,7 @@ def audit(docs):
     rep = repeats(docs)
     dead = dead_refs(docs)
     chain = delivery_chain()
-    non_terminal = [d for d in docs if d["status"] not in TERMINAL]
+    non_terminal = [d for d in docs if d["status"] not in ACCEPTED]
     rep_lines = sum(len(h) for _, h in rep)
     lines = [
         "# BUG 统一台账（机器生成，勿手改）",
@@ -312,7 +317,8 @@ def self_test(docs):
                       ("BUG-016", "BUG-029", "BUG-181", "BUG-852"))
     status_ok = (variants_ok and norm_status("待拍板") == "UNMANAGED"
                  and norm_status(None) == "UNMANAGED"
-                 and norm_status("fixed（2026-11-09）") == "fixed")
+                 and norm_status("fixed（2026-11-09）") == "fixed"
+                 and norm_status("transferred") == "transferred")
 
     chain = delivery_chain()
     results = [
@@ -337,7 +343,7 @@ def gate(docs):
     states = collections.Counter(d["status"] for d in docs)
     if states["UNMANAGED"]:
         bad.append(f"{states['UNMANAGED']} 档状态字段未管理")
-    nt = [d for d in docs if d["status"] not in TERMINAL]
+    nt = [d for d in docs if d["status"] not in ACCEPTED]
     if nt:
         bad.append(f"Open != 0：{len(nt)} 档非终态（用户裁定达标线为 0）")
     dead = dead_refs(docs)
