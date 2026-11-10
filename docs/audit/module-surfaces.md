@@ -588,6 +588,8 @@
 | TG 插件 | `tg-filter-cache-numbering` | components/TgPanel.tsx:5496 | 待验 | 已并入「入库编排」块（`tg-filter-cache-order`）内，为无边框子区；常驻不随视频有无消失（BUG-900 合并顺序区与编号区） |
 | TG 插件 | `tg-filter-cache-order` | components/TgPanel.tsx:5394 | 待验 | BUG-900 起为「入库编排」合并块容器（含顺序列表 + 落位预测 + `tg-filter-cache-numbering` 子区）；无边框内部子区均归入此块 |
 | TG 插件 | `tg-filter-cache-order-row` | components/TgPanel.tsx:5264 | 待验 |  |
+| TG 插件 | `tg-filter-cache-order-ep-{messageId}` | components/TgPanel.tsx:5507 | 待验 | BUG-902-B：顺序区每行视频的集号徽标按钮（点击进入内联编辑），显示真实落位号 `EP N` |
+| TG 插件 | `tg-filter-cache-order-ep-input-{messageId}` | components/TgPanel.tsx:5509 | 待验 | BUG-902-B：顺序区每行视频的集号内联输入框（编辑态），写入 `episodeOverrides` 随提交下发 |
 | TG 插件 | `tg-filter-cache-rename` | components/TgPanel.tsx:5223 | 待验 |  |
 | TG 插件 | `tg-filter-cache-rename-input` | components/TgPanel.tsx:5201 | 待验 |  |
 | TG 插件 | `tg-filter-cache-rename-save` | components/TgPanel.tsx:5209 | 待验 |  |

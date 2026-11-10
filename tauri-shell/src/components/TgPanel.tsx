@@ -2422,6 +2422,8 @@ export function TgPanel(
         numberingMode: choice.numbering?.mode ?? 'append',
         numberingStart: choice.numbering?.startNo,
         seasonNo: choice.numbering?.season ?? 1,
+        /* BUG-902-B：每行单独指定的集号覆盖，随入队请求下发到落库。 */
+        episodeOverrides: choice.episodeOverrides,
         /* BUG-883：入库这一刻选定的内容类型，随入队请求一次下发到落库。 */
         contentType: choice.contentType,
       })
@@ -4743,6 +4745,11 @@ interface IngestChoice {
    */
   orderedMessageIds?: number[]
   /**
+   * BUG-902-B：每行单独指定的集号覆盖（key=messageId，value=集号）。
+   * 仅当某行被用户手动改过时才非空；后端在顺序递推基础上，对命中的消息号改落该集。
+   */
+  episodeOverrides?: Record<number, number>
+  /**
    * BUG-883（用户「PT PV 花絮等等是作为入库的选择项」）：**入库这一刻**选定的
    * 内容类型。它是批级选择项，随入队请求一次下发到该批 `media_item.content_type`；
    * 导入目录与条目事后编辑都不是这个字段的产生点（后者只是修正）。
@@ -4944,12 +4951,18 @@ function FilterCacheDialog(props: {
    *   推断不出退回时间序，用户可 ↑↓ 手动调 —— 传入顺序 = 后端落位顺序。
    * 落位撞上已有集号：按当前逻辑**并入主源/次源**（不存在「覆盖」——用户裁定）。
    */
-  const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('append')
+  /** BUG-902-C：默认「从 1 起」而非「追加」——选已有剧集且标题无集号提示时，
+   *  旧默认 append 会被静默续尾（EP23 根因）。改为安全默认，append 需用户显式选。 */
+  const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('fromStart')
   const [startNo, setStartNo] = useState('1')
   const [seasonNo, setSeasonNo] = useState('1')
   /** BUG-900 简化：编号方式默认自动推断并折叠，仅在推断不明确（标题集号与已有分集相撞 /
-   *  跨包不连续）时才展开手动三选。 */
+   *  跨包不连续 / 选了已有剧集但标题无集号提示）时才展开手动三选。 */
   const [showNumberingOverride, setShowNumberingOverride] = useState(false)
+  /** BUG-902-B：每行可单独指定集号（覆盖顺序递推）。key=messageId，value=集号。 */
+  const [rowOverrides, setRowOverrides] = useState<Record<number, number>>({})
+  /** BUG-902-B：当前正在内联编辑集号的行（messageId）；null=未编辑。 */
+  const [editingRow, setEditingRow] = useState<number | null>(null)
   /** 季模式：默认「当前最末季」（用户 2026-11-10 第 2 条：追加默认当前季，不是下一季）；
    *  显式「新建下一季」/「自定义」保留。effSeason：latest=max(1,seasonCount)、
    *  append=(seasonCount)+1、custom=手填。 */
@@ -5097,12 +5110,18 @@ function FilterCacheDialog(props: {
   const contiguous = !hasHints || maxHint - minHint + 1 === epHints.length
   const collidesExisting =
     hasHints && chosen != null && minHint <= (chosen.episodeCount ?? 0)
-  const numberingAmbiguous = collidesExisting || !contiguous
+  /** BUG-902-C：选了已有剧集但标题无任何集号提示 ⇒ 视为歧义，强制展开三选；
+   *  不再静默 append（这正是 EP23 根因：用户以为选了从 1 起，实际被静默续尾）。 */
+  const chosenNoHint = chosen != null && !hasHints
+  const numberingAmbiguous = collidesExisting || !contiguous || chosenNoHint
+  /** BUG-902-C：该场景不再返回 'append'，避免折叠态静默续尾；展开后由用户显式三选。 */
   const inferredNumbering: 'append' | 'fromStart' | 'custom' = hasHints
     ? 'fromStart'
-    : chosen != null
-      ? 'append'
-      : 'fromStart'
+    : chosenNoHint
+      ? 'fromStart'
+      : chosen != null
+        ? 'append'
+        : 'fromStart'
   const numberingExpanded = showNumberingOverride || numberingAmbiguous
   const effNumbering = numberingExpanded ? numberingMode : inferredNumbering
   const effStartNoNum =
@@ -5147,6 +5166,7 @@ function FilterCacheDialog(props: {
           startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
           season: effSeason,
         },
+        episodeOverrides: rowOverrides,
         orderedMessageIds:
           orderChanged && items && items.length > 1
             ? orderedSeq.map((it) => it.messageId)
@@ -5172,6 +5192,7 @@ function FilterCacheDialog(props: {
         startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
         season: effSeason,
       },
+      episodeOverrides: rowOverrides,
       orderedMessageIds:
         orderChanged && items && items.length > 1
           ? orderedSeq.map((it) => it.messageId)
@@ -5461,11 +5482,19 @@ function FilterCacheDialog(props: {
             </p>
             <div className="max-h-40 overflow-y-auto">
               {order.map((it, i) => {
-                const hint = parseEpisodeHint(it.caption || it.filePath)
                 const title =
                   (it.caption ?? '').split('\n')[0].trim() ||
                   it.filePath?.split(/[\\/]/).pop() ||
                   `#${it.messageId}`
+                // BUG-902-A：真实落位号（依编号模式 + 行序递推；override 优先于递推）。
+                const seqNo =
+                  effNumbering === 'append'
+                    ? (chosen?.episodeCount ?? 0) + i + 1
+                    : effNumbering === 'custom'
+                      ? effStartNoNum + i
+                      : i + 1
+                const landNo = rowOverrides[it.messageId] ?? seqNo
+                const isEditing = editingRow === it.messageId
                 return (
                   <div
                     key={it.key}
@@ -5486,12 +5515,37 @@ function FilterCacheDialog(props: {
                     <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid" title={title}>
                       {title}
                     </span>
-                    <span
-                      className="shrink-0 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-accent"
-                      title={zh ? '从标题推断的集号' : 'Episode number inferred from title'}
-                    >
-                      {hint != null ? `EP${hint}` : '—'}
-                    </span>
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={String(landNo)}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value.replace(/[^\d]/g, ''), 10)
+                          setRowOverrides((prev) => ({
+                            ...prev,
+                            [it.messageId]: Number.isFinite(v) && v >= 1 ? v : landNo,
+                          }))
+                        }}
+                        onBlur={() => setEditingRow(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === 'Escape') setEditingRow(null)
+                        }}
+                        autoFocus
+                        className="w-12 rounded border border-accent/60 px-1 text-center font-mono text-[11px] tabular-nums"
+                        data-testid={`tg-filter-cache-order-ep-input-${it.messageId}`}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setEditingRow(it.messageId)}
+                        className="shrink-0 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-accent"
+                        title={zh ? '点击编辑集号' : 'Click to edit episode number'}
+                        data-testid={`tg-filter-cache-order-ep-${it.messageId}`}
+                      >
+                        EP{landNo}
+                      </button>
+                    )}
                     <span className="flex shrink-0 flex-col gap-0.5">
                       <button
                         type="button"
@@ -5639,6 +5693,13 @@ function FilterCacheDialog(props: {
                     data-testid="tg-filter-cache-num-start"
                   />
                 </label>
+              ) : null}
+              {effNumbering === 'append' && chosen != null ? (
+                <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+                  {zh
+                    ? `⚠ 将追加到 EP${(chosen.episodeCount ?? 0) + 1} 起（跨批次会持续累加，重复入库将越编越大）`
+                    : `⚠ Will append from EP${(chosen.episodeCount ?? 0) + 1} (accumulates across batches)`}
+                </p>
               ) : null}
             </>
           ) : (

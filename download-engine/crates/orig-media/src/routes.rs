@@ -1955,6 +1955,10 @@ pub struct EnqueueCacheReq {
     /// 与旧调用方）。导入目录与条目事后编辑都不产生这个字段。
     #[serde(rename = "contentType", default)]
     pub content_type: Option<String>,
+    /// BUG-902-B：每行单独指定的集号覆盖（`{ "messageId": episodeNo }`）。
+    /// 仅当弹窗里某行被手动改过才非空；后端在顺序递推基础上对命中的消息号改落该集。
+    #[serde(rename = "episodeOverrides", default)]
+    pub episode_overrides: Option<std::collections::HashMap<String, i64>>,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -2133,6 +2137,17 @@ pub(crate) async fn enqueue_cache_task_core(
                     .store
                     .set_cache_task_numbering(task.id, mode, start, season)
                     .await;
+            }
+        }
+        // BUG-902-B：每行单独指定的集号覆盖（仅当非空才写，避免无谓 UPDATE）。
+        if let Some(map) = &req.episode_overrides {
+            if !map.is_empty() {
+                if let Ok(json) = serde_json::to_string(map) {
+                    let _ = st
+                        .store
+                        .set_cache_task_episode_overrides(task.id, Some(&json))
+                        .await;
+                }
             }
         }
         spawn_cache_task(st.clone(), task.id);
@@ -3343,6 +3358,9 @@ pub struct IngestCtx {
     season_no: i64,
     /// BUG-766：`from_start`/`custom` 的递增计数（本任务内第几条非照片槽位）。
     slot_seq: i64,
+    /// BUG-902-B：每行单独指定的集号覆盖（message_id → episode_no），由 `prepare` 从任务列解析。
+    /// 非空时，`append_slot` 对该消息号改落指定集，覆盖顺序递推。
+    episode_overrides: HashMap<i64, i64>,
 }
 
 /// BUG-766：编号方式（`IngestCtx` 内部表示；任务列存字符串）。
@@ -3408,6 +3426,17 @@ impl IngestCtx {
             },
             season_no: task.ingest_season.filter(|s| *s >= 1).unwrap_or(1),
             slot_seq: 0,
+            // BUG-902-B：解析每行集号覆盖（JSON `{"messageId": epNo}` → message_id → episode_no）。
+            episode_overrides: task
+                .ingest_episode_overrides
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<std::collections::HashMap<String, i64>>(s).ok())
+                .map(|m| {
+                    m.into_iter()
+                        .filter_map(|(k, v)| k.parse::<i64>().ok().map(|k| (k, v)))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -3454,7 +3483,7 @@ impl IngestCtx {
         }
         // 非照片：一槽一位（混编/纯视频组同规则，旧 media_pairs 同义）。
         let range = self.caption_range(st, msg_id).await;
-        self.append_slot(st, item_id, range).await;
+        self.append_slot(st, msg_id, item_id, range).await;
         // 目标就是我：挂起照片此刻落位（旧实现在任务末尾按消息序统一挂，
         // 每集内 `add_episode_image` 的 sort_no 演进与此一致）。
         let due: Vec<(i64, i64)> = self
@@ -3561,18 +3590,28 @@ impl IngestCtx {
     ///   按当前逻辑**并入那一集**（挂备用源，BUG-039/292/297：主条目唯一，其余降级
     ///   为备用源）——不新开一集、不报错、不动已有内容（用户原话「不存在覆盖…
     ///   并入主或者次源」）。caption 集号在此模式下**忽略**（用户显式编排优先）。
-    async fn append_slot(&mut self, st: &Arc<AppState>, item_id: i64, range: Option<(i64, i64)>) {
+    async fn append_slot(
+        &mut self,
+        st: &Arc<AppState>,
+        msg_id: i64,
+        item_id: i64,
+        range: Option<(i64, i64)>,
+    ) {
         let Some(sid) = self.ensure_series(st).await else {
             return;
         };
         let fresh = self.series_fresh;
+        // BUG-902-B：每行单独指定的集号覆盖优先于顺序递推。
+        let override_no = self.episode_overrides.get(&msg_id).copied();
         // BUG-766：显式编号路径 —— 顺序落位 + 撞号并入。
-        if self.numbering != IngestNumbering::Append {
+        // BUG-902-B：带每行覆盖时也走此路径（override 优先于顺序递推）。
+        if self.numbering != IngestNumbering::Append || override_no.is_some() {
             self.slot_seq += 1;
-            let no = match self.numbering {
-                IngestNumbering::FromStart => self.slot_seq,
-                IngestNumbering::Custom(start) => start + self.slot_seq - 1,
-                IngestNumbering::Append => unreachable!("guarded above"),
+            let no = match (override_no, self.numbering) {
+                (Some(o), _) => o,
+                (None, IngestNumbering::FromStart) => self.slot_seq,
+                (None, IngestNumbering::Custom(start)) => start + self.slot_seq - 1,
+                (None, IngestNumbering::Append) => unreachable!("guarded above"),
             };
             let season = self.season_no;
             match st.store.episode_id_of_no(sid, season, no).await {

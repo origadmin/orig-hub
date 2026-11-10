@@ -446,6 +446,10 @@ pub struct CacheTask {
     /// 缺省 1 = 现状）。
     #[serde(rename = "seasonNo", skip_serializing_if = "Option::is_none")]
     pub ingest_season: Option<i64>,
+    /// BUG-902-B：每行单独指定的集号覆盖（JSON：`{"messageId": episodeNo}`）。
+    /// 可空，存量任务 / 未指定 = None（后端顺序递推）。
+    #[serde(rename = "episodeOverrides", skip_serializing_if = "Option::is_none")]
+    pub ingest_episode_overrides: Option<String>,
 }
 
 /// 任务是否处于「活跃」态（活跃态由 `cache_task_active_uniq` 保证同 key 唯一）。
@@ -454,7 +458,8 @@ pub const CACHE_TASK_ACTIVE_STATES: &str = "('queued', 'running')";
 /// 按 `list_cache_tasks`/`get_cache_task` 的 SELECT 列顺序映射一行。
 /// 列顺序：id, chat_id, group_id, item_key, items, total, done, status,
 ///         current_id, error, created_at, updated_at, priority, title_hint,
-///         series_key, series_hint, ingest_numbering, ingest_start_no, ingest_season
+///         series_key, series_hint, ingest_numbering, ingest_start_no, ingest_season,
+///         ingest_episode_overrides
 fn cache_task_from_row(r: &Row) -> libsql::Result<CacheTask> {
     let items: String = r.get(4)?;
     Ok(CacheTask {
@@ -482,13 +487,16 @@ fn cache_task_from_row(r: &Row) -> libsql::Result<CacheTask> {
         ingest_numbering: r.get(16).ok().flatten(),
         ingest_start_no: r.get(17).ok().flatten(),
         ingest_season: r.get(18).ok().flatten(),
+        // BUG-902-B：每行集号覆盖（JSON 串），新增可空列，同一兜底口径。
+        ingest_episode_overrides: r.get(19).ok().flatten(),
     })
 }
 
 /// `cache_task` 的 SELECT 列清单（与 `cache_task_from_row` 严格同序）。
 const CACHE_TASK_COLS: &str = "id, chat_id, group_id, item_key, items, total, done, \
                                status, current_id, error, created_at, updated_at, priority, title_hint, \
-                               series_key, series_hint, ingest_numbering, ingest_start_no, ingest_season";
+                               series_key, series_hint, ingest_numbering, ingest_start_no, ingest_season, \
+                               ingest_episode_overrides";
 
 /// 队列取序（BUG-277）：**置顶优先，同优先级仍是 FIFO**。
 ///
@@ -701,6 +709,29 @@ async fn migrate_cache_task_numbering(conn: &Connection) -> libsql::Result<()> {
             )
             .await?;
         }
+    }
+    Ok(())
+}
+
+/// 迁移：为 `cache_task` 补 `ingest_episode_overrides` 列（BUG-902-B）。
+///
+/// 可空 TEXT（JSON：`{"messageId": episodeNo}`），无 NOT NULL 约束 —— 未指定覆盖的
+/// 存量任务一律 NULL，不影响任何既有语义。幂等：列已存在则跳过 `ALTER`。
+async fn migrate_cache_task_episode_overrides(conn: &Connection) -> libsql::Result<()> {
+    let mut rows = conn.query("PRAGMA table_info(cache_task)", ()).await?;
+    let mut have = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        if name == "ingest_episode_overrides" {
+            have = true;
+        }
+    }
+    if !have {
+        conn.execute(
+            "ALTER TABLE cache_task ADD COLUMN ingest_episode_overrides TEXT",
+            (),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1315,6 +1346,8 @@ impl Store {
         migrate_cache_task_series_filing(&conn).await?;
         // 旧库的 cache_task 缺编号方案三列：幂等补列（BUG-766，可空）。
         migrate_cache_task_numbering(&conn).await?;
+        // 旧库的 cache_task 缺每行集号覆盖列：幂等补列（BUG-902-B，可空）。
+        migrate_cache_task_episode_overrides(&conn).await?;
         // 旧库的 monitored_channel 缺 last_read_message_id：幂等补列 + 存量视为已读。
         migrate_monitored_channel_last_read(&conn).await?;
         migrate_monitored_channel_ingest_target(&conn).await?;
@@ -3880,6 +3913,24 @@ impl Store {
                 "UPDATE cache_task SET ingest_numbering = ?1, ingest_start_no = ?2, \
                    ingest_season = ?3, updated_at = ?4 WHERE id = ?5",
                 params![mode, start_no, season, now(), id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-902-B：写下本次入队的**每行集号覆盖**（JSON 串；NULL = 未指定）。
+    ///
+    /// 与 `set_cache_task_numbering` 同样拆法：不动 `enqueue_cache_task` 签名，
+    /// 只写**新建**任务，复用活跃任务时不覆盖。
+    pub async fn set_cache_task_episode_overrides(
+        &self,
+        id: i64,
+        overrides: Option<&str>,
+    ) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE cache_task SET ingest_episode_overrides = ?1, updated_at = ?2 WHERE id = ?3",
+                params![overrides, now(), id],
             )
             .await?;
         Ok(())

@@ -686,6 +686,11 @@ export async function enqueueCacheTask(opts: {
   /** BUG-766：目标季号（「第二季」场景；缺省 1）。 */
   seasonNo?: number
   /**
+   * BUG-902-B：每行单独指定的集号覆盖（`{ messageId: episodeNo }`）。
+   * 仅当弹窗里某行被手动改过才非空；后端在顺序递推基础上对命中的消息号改落该集。
+   */
+  episodeOverrides?: Record<number, number>
+  /**
    * BUG-883：入库弹窗里选定的**内容类型**（正片 / PV / PT / 花絮 / 预告 / 特典 / 其它）。
    * 内容类型是入库这一刻的选择项，随入队请求一次下发，由引擎写到该批 `media_item`
    * 的 `content_type`；不传 = 后端缺省 `main`（兼容旧调用方）。
@@ -705,6 +710,7 @@ export async function enqueueCacheTask(opts: {
       numberingMode: opts.numberingMode,
       numberingStart: opts.numberingStart,
       seasonNo: opts.seasonNo,
+      episodeOverrides: opts.episodeOverrides,
       contentType: opts.contentType,
     }),
   })
