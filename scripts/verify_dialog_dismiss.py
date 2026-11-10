@@ -49,6 +49,11 @@ ESC_RE = re.compile(r"""key\s*===\s*['"]Escape['"]""")
 CANCEL_RE = re.compile(r"取消|Cancel|cancel|关闭|Close|✕|aria-label=[\"']关闭")
 
 
+def _is_comment(line: str) -> bool:
+    s = line.lstrip()
+    return s.startswith("*") or s.startswith("//")
+
+
 def scan_file(path: Path) -> tuple[list[tuple[int, str]], list[str]]:
     """返回 (errors, warns)。errors 元素 = (行号, 该行 onClick 内容)。"""
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -58,11 +63,14 @@ def scan_file(path: Path) -> tuple[list[tuple[int, str]], list[str]]:
     has_backdrop = False
 
     for i, line in enumerate(lines):
+        if _is_comment(line):
+            continue  # 跳过注释行：JSDoc / //（避免 dialog.tsx 注释里的示例代码误判）
         if not BACKDROP_RE.search(line):
             continue
         has_backdrop = True
-        # 遮罩容器的属性可能跨行：看本行 + 后面 3 行
-        window = "\n".join(lines[i : i + 4])
+        # 遮罩容器的属性可能跨行：看本行 + 后面 3 行（同样跳过注释行）
+        window_lines = [l for l in lines[i : i + 4] if not _is_comment(l)]
+        window = "\n".join(window_lines)
         for m in ONCLICK_RE.finditer(window):
             body = m.group(1)
             if STOP_ONLY_RE.search(body):

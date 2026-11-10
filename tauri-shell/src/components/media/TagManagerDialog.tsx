@@ -173,7 +173,6 @@ export function BulkTagDialog(props: {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
     >
       <div
         className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
@@ -285,7 +284,6 @@ export function TagManagerDialog(props: {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={onClose}
     >
       <div
         className="flex max-h-[80vh] w-full max-w-md flex-col rounded-lg border border-border-subtle bg-surface shadow-lg"

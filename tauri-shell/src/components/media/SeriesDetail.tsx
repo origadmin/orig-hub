@@ -4287,7 +4287,6 @@ export function SeriesDetail(props: {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           data-testid="episode-source-picker"
-          onClick={() => setSourcePick(null)}
         >
           <div
             className="w-full max-w-sm rounded-lg border border-border bg-surface p-4"
@@ -4337,7 +4336,6 @@ export function SeriesDetail(props: {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           data-testid="episode-source-browse-picker"
-          onClick={() => setBrowsePickOpen(false)}
         >
           <div
             className="w-full max-w-sm rounded-lg border border-border bg-surface p-4"
@@ -4388,7 +4386,6 @@ export function SeriesDetail(props: {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           data-testid="series-normalize-dialog"
-          onClick={() => !normalizing && setNormalizeOpen(false)}
         >
           <div
             className="flex max-h-[80vh] w-full max-w-md flex-col rounded-lg border border-border bg-surface p-4"
@@ -4531,7 +4528,6 @@ export function SeriesDetail(props: {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           data-testid="series-split-dialog"
-          onClick={() => !splitting && setSplitOpen(false)}
         >
           <div
             className="flex max-h-[80vh] w-full max-w-md flex-col rounded-lg border border-border bg-surface p-4"
@@ -4670,7 +4666,6 @@ export function SeriesDetail(props: {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           data-testid="series-move-dialog"
-          onClick={() => !moving && setMoveOpen(false)}
         >
           <div
             className="flex w-full max-w-sm flex-col rounded-lg border border-border bg-surface p-4"

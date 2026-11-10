@@ -579,7 +579,7 @@
 | BUG-557 | 剧集详情「返回」未进标题行：独立一行占位，与标题分居两处 | fixed | shell |
 | BUG-558 | 下载页 TG 入库行无真实频道/消息外链（BUG-550 只落应用内跳转半边） | fixed | shell |
 | BUG-559 | 四条 S2 验收探针与现行实现漂移（恒败）：511-①/514-①/bug350 M2+M6/bug353 F1 | fixed | shell |
-| BUG-560 | 弹窗缺可见关闭按钮；遮罩层点击即关闭 ⇒ 大量误触关闭 | transferred | shell |
+| BUG-560 | 弹窗缺可见关闭按钮；遮罩层点击即关闭 ⇒ 大量误触关闭 | fixed | shell |
 | BUG-561 | 入库明细状态词矛盾：在传/排队条目显示「不下载」且选择面锁死，实际在下载 | fixed | shell |
 | BUG-562 | yt-dlp 组件已接入下载流程（ELT-T08）：tg `POST /api/tools/ytdlp/resolve`（--dump-json → 直链，Unsupported→409 不适用，失败 422 fail-closed 保留原因）+ daemon 阶段 B fetcher 调用点 + 设置卡已就绪/未安装如实探测 | fixed | engine+shell |
 | BUG-563 | 收集规则命中行无源链接、时长错用「{n} 条」键、组 caption 内容不显示 | fixed | shell |
@@ -692,7 +692,7 @@
 | BUG-663 | 遗留 OrigHubDaemonWatchdog 计划任务指向错误目录，每分钟报错且构成第二个进程所有者 | fixed | engine |
 | BUG-664 | 本集详情卡四项：标题行未横跨整卡 / 视频图未居中 / 编辑本集独占一行 / 来源跳转折叠态常驻 | fixed | shell |
 | BUG-665 | 搜索结果视图头部无主体（整条空白 + 裸计数 + 清除）、同一计数两处输出、清除入口三颗（原生 ✕ / 11px 文本 x / 头部清除） | fixed | shell |
-| BUG-666 | 弹窗点击遮罩即关闭（缓存入库为报障实例），全仓 21 处，其中 19 处无 Esc | transferred | shell |
+| BUG-666 | 弹窗点击遮罩即关闭（缓存入库为报障实例），全仓 21 处，其中 19 处无 Esc | fixed | shell |
 | BUG-667 | 搜索结果气泡下方悬浮「播放」：搜索清单不该承载播放（二报后整颗删除，含专用通路与指向它的失败文案） | fixed | shell |
 | BUG-668 | 收集规则行两颗 36×36 常驻字形钮占行宽 29%，规则名被挤到约 3 个汉字 | fixed | shell |
 | BUG-669 | 跳转落点错在「TG 消息流」而非「库内记录」：已入库旧数据必然跳不过去，且反向无「在库中查看」出口 | transferred | engine+shell |

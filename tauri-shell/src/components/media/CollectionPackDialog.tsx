@@ -91,7 +91,6 @@ export function CollectionPackDialog({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
       data-testid="collection-pack-dialog"
-      onClick={() => !submitting && onClose()}
     >
       <div
         className="flex max-h-[85vh] w-full max-w-md flex-col rounded-lg border border-border bg-surface p-4"

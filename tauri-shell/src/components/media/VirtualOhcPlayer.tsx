@@ -50,7 +50,6 @@ export function VirtualOhcPlayer({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
       data-testid="virtual-ohc-player"
-      onClick={onClose}
     >
       <div
         className="flex w-full max-w-2xl flex-col rounded-lg border border-border bg-surface p-4"

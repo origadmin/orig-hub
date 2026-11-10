@@ -2771,7 +2771,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       {confirmDelete ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-          onClick={() => setConfirmDelete(null)}
         >
           <div
             className="w-full max-w-sm rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"

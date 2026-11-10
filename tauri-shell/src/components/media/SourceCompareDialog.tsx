@@ -92,7 +92,6 @@ export function SourceCompareDialog(props: {
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-6"
-      onClick={onCancel}
       data-testid="source-compare-dialog"
     >
       <div
