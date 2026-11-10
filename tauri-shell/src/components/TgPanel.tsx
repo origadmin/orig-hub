@@ -3791,7 +3791,11 @@ export function TgPanel(
                                 progress={singleProgress.get(hit.messageId)}
                                 belowCaption={
                                   /* BUG-544-B：正文里的 t.me 链接卡照常给（应用内定位） */
-                                  <LinkEmbeds text={hit.caption} onOpen={onBubbleOpenLink} />
+                                  <LinkEmbeds
+                                    text={hit.caption}
+                                    onOpen={onBubbleOpenLink}
+                                    onIngest={onBubbleCacheIngest}
+                                  />
                                 }
                                 actions={
                                   state === 'caching' || state === 'queued' || state === 'cached' ? null : (
@@ -4134,6 +4138,7 @@ export function TgPanel(
                         onCacheIngest={onBubbleCacheIngest}
                         onOpenDownloaded={onBubbleOpen}
                         onOpenLink={onBubbleOpenLink}
+                        onLinkIngest={onBubbleCacheIngest}
                         onTagClick={onBubbleTagClick}
                         /* 浏览面（频道内容流）：播放是**正常动作** —— 用户在这里
                            看内容，播放符合逻辑和设计（BUG-768 复评）。 */
@@ -4308,10 +4313,17 @@ function extractTmeLinks(text: string): string[] {
 const LinkEmbeds = memo(function LinkEmbeds({
   text,
   onOpen,
+  onIngest,
 }: {
   text?: string
   /** 应用内跳转：切到该频道并定位这条消息（走既有定位循环，不新造滚动逻辑）。 */
   onOpen?: (chatId: number, messageId: number) => void
+  /**
+   * BUG-769 处置 2：链接卡直接入库。把被引用消息（preview 已带 chatId/messageId/
+   * caption/type/size）转成 FeedItem 后交给**既有的** onBubbleCacheIngest ⇒ 复用同一个
+   * FilterCacheDialog + enqueue 链路，不新造第二套入库（入库面动作集，BUG-768）。
+   */
+  onIngest?: (item: FeedItem) => void
 }) {
   const { t } = useTranslation()
   const links = useMemo(() => (text ? extractTmeLinks(text) : []), [text])
@@ -4355,8 +4367,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
             className="flex gap-2 rounded-lg border border-border-subtle bg-surface-2/60 p-2"
           >
             {/* ★ BUG-769：第 4 套缩略写法（h-16 w-24 裸 img）并入唯一原语 TgThumb
-                （图 1:1 / 视频 16:9 / ▶ 角标），点开即放大。直接入库按钮待
-                BUG-769 评估确认接线方式后补（见该档评估节）。 */}
+                （图 1:1 / 视频 16:9 / ▶ 角标），点开即放大；直接入库入口见下方动作区。 */}
             {p.hasThumb ? (
               <TgThumb
                 channelId={p.chatId}
@@ -4386,6 +4397,25 @@ const LinkEmbeds = memo(function LinkEmbeds({
                     onClick={() => onOpen(p.chatId, p.messageId)}
                   >
                     {t('tg.linkOpenInApp')}
+                  </button>
+                ) : null}
+                {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
+                    转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。
+                    hint 明说「只入当前预览这一条」——组/相册成员尚未展开，不做超出能力的承诺。 */}
+                {onIngest ? (
+                  <button
+                    type="button"
+                    data-testid="tg-link-ingest"
+                    title={t('tg.linkIngestHint')}
+                    className="text-[12px] text-accent hover:underline"
+                    onClick={() =>
+                      onIngest({
+                        ...fromLive(p.chatId, { ...p.item, id: p.messageId }),
+                        channelTitle: p.title || (p.username ? `@${p.username}` : p.url),
+                      })
+                    }
+                  >
+                    {t('tg.linkIngest')}
                   </button>
                 ) : null}
                 <a
@@ -4476,6 +4506,8 @@ const MessageBubble = memo(function MessageBubble(props: {
   onPreview?: (item: FeedItem) => void
   /** BUG-544-B：链接卡片「在应用内打开」——切频道 + 定位该消息。 */
   onOpenLink?: (chatId: number, messageId: number) => void
+  /** BUG-769：链接卡片「缓存入库」——把被引用消息直接送进既有入库面板。 */
+  onLinkIngest?: (item: FeedItem) => void
   /** BUG-099：点 caption 里的 `#标签` → 按该标签精确筛选当前频道消息流。 */
   onTagClick?: (tag: string) => void
   /**
@@ -4504,6 +4536,7 @@ const MessageBubble = memo(function MessageBubble(props: {
     onCacheIngest,
     onOpenDownloaded,
     onOpenLink,
+    onLinkIngest,
     onPreview,
     onTagClick,
     full = false,
@@ -4713,7 +4746,7 @@ const MessageBubble = memo(function MessageBubble(props: {
                   <CaptionText segments={m.captionSegments} caption={m.caption} onTag={onTagClick} />
                 </p>
               )}
-              <LinkEmbeds text={m.caption} onOpen={onOpenLink} />
+              <LinkEmbeds text={m.caption} onOpen={onOpenLink} onIngest={onLinkIngest} />
               {bubbleMeta()}
             </div>
           </div>
@@ -4724,7 +4757,7 @@ const MessageBubble = memo(function MessageBubble(props: {
                 <CaptionText segments={m.captionSegments} caption={m.caption} onTag={onTagClick} />
               </p>
             )}
-            <LinkEmbeds text={m.caption} onOpen={onOpenLink} />
+            <LinkEmbeds text={m.caption} onOpen={onOpenLink} onIngest={onLinkIngest} />
             {bubbleMeta()}
           </>
         )}

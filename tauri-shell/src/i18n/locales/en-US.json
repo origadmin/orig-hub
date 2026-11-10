@@ -1389,6 +1389,8 @@
   "tg.linkTag": "Link",
   "tg.linkOpenInApp": "Open in app",
   "tg.linkOpenOriginal": "Original",
+  "tg.linkIngest": "Cache & ingest",
+  "tg.linkIngestHint": "Ingests only this previewed item (referenced album members are not expanded yet)",
   "tg.monitorToggleHint": "On - track new posts from this channel; off - stop tracking",
   "tg.navAll": "All Subscriptions",
   "tg.navChannels": "Subscription groups",

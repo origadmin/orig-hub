@@ -1389,6 +1389,8 @@
   "tg.linkTag": "链接",
   "tg.linkOpenInApp": "应用内打开",
   "tg.linkOpenOriginal": "原链接",
+  "tg.linkIngest": "缓存入库",
+  "tg.linkIngestHint": "只入库当前预览的这一条（被引用的组/相册成员暂未展开）",
   "tg.monitorToggleHint": "打开＝跟踪这个频道的新内容；关闭＝不再跟踪",
   "tg.navAll": "全部订阅",
   "tg.navChannels": "订阅分组",
