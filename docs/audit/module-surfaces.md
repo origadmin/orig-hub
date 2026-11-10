@@ -756,7 +756,6 @@
 | 外壳 | `ingest-popover-open-download` | shell/IngestPopover.tsx:164 | 待验 |  |
 | 外壳 | `ingest-popover-overlay` | shell/IngestPopover.tsx:47 | 待验 |  |
 | 外壳 | `ingest-popover-unavailable` | shell/IngestPopover.tsx:82 | 待验 |  |
-| 外壳 | `media-more-actions` | shell/ContextBarSeriesActions.tsx:102 | 待验 |  |
 | 外壳 | `nav-child-*` | shell/Sidebar.tsx:305 | 待验 |  |
 | 外壳 | `nav-child-cat-video` | shell/Sidebar.tsx:289 | 待验 |  |
 | 外壳 | `nav-child-dl-*` | shell/Sidebar.tsx:366 | 待验 |  |

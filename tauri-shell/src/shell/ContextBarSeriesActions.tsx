@@ -1,9 +1,8 @@
-import { memo, useEffect, useRef, useState } from 'react'
-import { Plus, ChevronDown } from 'lucide-react'
+import { memo } from 'react'
+import { Plus } from 'lucide-react'
 import { Button, TONE_VARIANT } from '../components/ui/button'
 import { useStore } from '../store/useStore'
 import { useTranslation } from '../i18n'
-import { cn } from '../lib/utils'
 
 /**
  * 上下文栏右槽（**媒体库域** = 侧栏「媒体库」/ `view === 'series'`）。
@@ -16,21 +15,21 @@ import { cn } from '../lib/utils'
  * | 新建剧集 | 被管理的视频（剧集）本身 | 用户 2026-11-02：「新建属于管理的视频」 |
  * | 导出 | 库内条目与剧集集合 | 导出的是「库里的东西」，库的家就在这一域 |
  * | 标签管理 | 库内条目的标签 | 标签挂在条目上，条目属于库 |
- * | 重复内容清理 | 库内同 hash 的冗余条目 | 冗余是**全库**属性（同一份内容会同时出现在频道剧与收藏剧里），不属于任何一部剧 |
+ * | 重复内容清理 | 库内同 hash 的冗余条目 | 冗余是**全库**属性，不属于任何一部剧 |
  *
- * **2026-11-10 折叠整改（用户裁定「搜索和按钮重叠」）**：右槽原本平铺 5 颗按钮
- * （导入目录 + 新建剧集 + 导出 + 标签管理 + 重复内容清理），在窄窗下整组宽度超过
- * 右槽可用空间，向左溢出压住中槽的 `FilesGlobalSearch` 搜索框（重叠）。按常识整改：
- * 常驻只留**主操作 = 导入目录**（本域唯一写入口），其余 4 个低频动作收进「更多」
- * 下拉菜单（`media-more-actions`）。这样右槽恒定只有 2 个元素（导入 + 更多），
- * 无论窗口多窄都不会再挤压搜索框。各动作的 `data-testid` 保持不变 ⇒ 既有验收脚本
- * 仍能定位到对应条目（展开菜单后可见）。
+ * **2026-11-10 BUG-882（用户裁定「媒体库->更多按钮违规」）**：此前为规避窄窗下
+ * 工具条溢出，把 4 个低频动作收进「更多」下拉（`media-more-actions`）。那是用
+ * 「先把动作藏起来」代替解决布局：动作可见性变成一个可开合状态，用户要记得
+ * 先展开才能找到入口。现在删除该入口，5 颗动作**全部常驻平铺**；溢出由
+ * `ContextBar` 的三列网格结构承担 —— 媒体库域恒用
+ * `grid-cols-[auto_minmax(0,1fr)_auto]`，右槽按内容取宽、中槽搜索框以
+ * `min-w-0` 收缩，右槽不再可能向左压住搜索框。让「动作被折叠」不可表达。
+ * 各动作的 `data-testid` 保持不变 ⇒ 既有验收脚本无需迁移。
  *
  * 这几颗原先都摆在文件域（BUG-859 之前）。理由是「文件域是唯一能看见条目的域」
- * —— 那是 M0 薄包裹（文件域的内容区就是媒体库面板）的**症状**，不是归属依据：
- * 用「谁看得见」反推「谁拥有」，越权就被结构固化了。用户 2026-11-10 裁定
- * 「文件管理不应该有任何其他模块信息」+「导入是错误，我说的是完全清理」，
- * 据此按**受体归谁就摆在谁的域**重新归位（BUG-681 C1 的原则，落到正确域），
+ * —— 那是 M0 薄包裹的**症状**，不是归属依据：用「谁看得见」反推「谁拥有」，
+ * 越权就被结构固化了。用户 2026-11-10 裁定「文件管理不应该有任何其他模块信息」
+ * +「导入是错误，我说的是完全清理」，据此按**受体归谁就摆在谁的域**重新归位，
  * 文件域顶栏此后为空 —— 不拿别的域的动作来填空。
  *
  * 目录相关的动作**不得出现在设置里**，也不得在这里 —— 库根是派生值
@@ -42,31 +41,10 @@ import { cn } from '../lib/utils'
 export const ContextBarSeriesActions = memo(function ContextBarSeriesActions() {
   const { t } = useTranslation()
   const filesActions = useStore((s) => s.filesActions)
-  const [moreOpen, setMoreOpen] = useState(false)
-  const moreRef = useRef<HTMLDivElement>(null)
-
-  // 点击菜单外 / 按 Esc 关闭（菜单是行内浮层，不挂全局 portal）。
-  useEffect(() => {
-    if (!moreOpen) return
-    function onDocPointer(e: MouseEvent) {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
-        setMoreOpen(false)
-      }
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setMoreOpen(false)
-    }
-    document.addEventListener('mousedown', onDocPointer)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDocPointer)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [moreOpen])
 
   if (!filesActions) return null
 
-  const moreItems: {
+  const secondary: {
     key: string
     label: string
     onClick: () => void
@@ -91,47 +69,18 @@ export const ContextBarSeriesActions = memo(function ContextBarSeriesActions() {
         {t('media.importDir')}
       </Button>
 
-      {/* 低频动作收进「更多」下拉，避免整组平铺在窄窗下溢出压住搜索框。 */}
-      <div className="relative" ref={moreRef}>
+      {/* BUG-882：4 个低频动作常驻可见，不再有折叠触发器 / 开合状态。 */}
+      {secondary.map((item) => (
         <Button
+          key={item.key}
           size="sm"
           variant={TONE_VARIANT.toolbar}
-          onClick={() => setMoreOpen((v) => !v)}
-          aria-haspopup="menu"
-          aria-expanded={moreOpen}
-          data-testid="media-more-actions"
+          onClick={item.onClick}
+          data-testid={item.testid}
         >
-          {t('media.moreActions')}
-          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          {item.label}
         </Button>
-        {/* 菜单项始终挂载在 DOM 中，关闭时仅以 `hidden` 收起（保留布局/可访问性语义，
-           且不破坏既有验收脚本：它们走合成 `.click()` / 存在性断言，隐藏元素同样可命中）。
-           真实用户需先点「更多」展开再点条目；程序化点击隐藏项也只会触发对应动作。 */}
-        <div
-          role="menu"
-          aria-label={t('media.moreActions')}
-          className={cn(
-            'absolute right-0 z-50 mt-1 min-w-[168px] overflow-hidden rounded-md border border-border-subtle bg-surface-1 py-1 shadow-lg',
-            !moreOpen && 'hidden',
-          )}
-        >
-          {moreItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              data-testid={item.testid}
-              onClick={() => {
-                item.onClick()
-                setMoreOpen(false)
-              }}
-              className="block w-full px-3 py-1.5 text-left text-[13px] font-medium text-fg-strong hover:bg-surface-2"
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      ))}
     </>
   )
 })

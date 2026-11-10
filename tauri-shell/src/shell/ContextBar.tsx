@@ -329,7 +329,13 @@ export const ContextBar = memo(function ContextBar({
     'grid min-w-0 flex-1 items-center gap-3',
     view === 'tg'
       ? 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-[1100px]:grid-cols-[auto_minmax(0,1fr)_auto]'
-      : 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]',
+      : view === 'series'
+        ? /* BUG-882：媒体库域 5 颗动作常驻平铺（≈470px）。若左右仍同为 `1fr`，
+             第三列在 1440 宽窗下也只有约 440px，右槽 `shrink-0` 会向左压住搜索框。
+             恒用 `[auto_minmax(0,1fr)_auto]`：右槽按内容取宽，中槽搜索框 `min-w-0`
+             收缩 —— 溢出由结构承担，不再靠折叠动作来回避。 */
+          'grid-cols-[auto_minmax(0,1fr)_auto]'
+        : 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]',
   )
 
   return (
