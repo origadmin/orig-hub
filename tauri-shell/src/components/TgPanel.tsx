@@ -2462,20 +2462,29 @@ export function TgPanel(
   /** 用系统默认播放器打开已下载文件（Tauri 壳内；网页调试环境降级为复制路径，BUG-286） */
   const openDownloaded = async (item: FeedItem) => {
     const path = downloadedPaths.get(item.key)
-    if (!path) return
+    if (!path) {
+      // BUG-473：无本地路径不得静默（BUG-324 死按钮观感）。给可见说明，让用户知道为何打不开。
+      setToast(t('media.fileList.noPath'))
+      return
+    }
     if (!isTauri()) {
-      // 没有 opener 通道 ⇒ 至少把文件所在路径交到用户手上（失败即静默：这条入口本来就只在壳内有意义）。
-      await copyToClipboard(path)
+      // BUG-473：网页调试模式降级为复制路径，但必须**可见**地告知用户（原 `copyToClipboard`
+      // 的 boolean 返回值被丢弃 ⇒ 用户只看到「点了没反应」）。成功/失败都上屏，不两头静默。
+      const ok = await copyToClipboard(path)
+      setToast(
+        ok
+          ? t('settings.openPathWebCopied', { path })
+          : t('settings.openPathWebOnly', { path }),
+      )
       return
     }
     /* BUG-489：走唯一出口 `openPathInSystem`（壳侧 `open_path_trusted`）。
-       原先裸调插件的 `openPath` 会被 ACL 空 scope 一律拒绝，且这里还只有
-       `console.error` ⇒ 用户点「打开」完全没有任何反馈。保留「不打断浏览」的立场
-       （本面板没有错误条），但把失败原因写进控制台并带上路径。 */
+       保留「不打断浏览」的立场（本面板没有错误条），但失败必须上屏（BUG-473：
+       原 onError 只进 console.error ⇒ 用户点「打开」毫无反馈）。 */
     await openPathInSystem(path, {
       unsupported: '',
       failed: t('common.openPathFailed'),
-      onError: (msg) => console.error(msg),
+      onError: (msg) => setToast(msg),
     })
   }
 

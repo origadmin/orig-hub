@@ -154,7 +154,7 @@
 | BUG-470 | 单条 / 整组数据缺「加入筛选 + 缓存入库」合并快捷入口（核心逻辑不变：筛选名 = 标题 = 剧集名；仅壳层加入口，引擎零改动） | fixed | shell |
 | BUG-471 | 目录管理缺第三个动词「迁移」——清盘场景下无法把旧根字节堆入主目录（只能丢库或永不清盘）；含「不写用户磁盘」红线的唯一例外条件 | closed | engine+shell |
 | BUG-472 | 「一条命令起 dev 栈」后前端仍连默认 19786/19787——vite 未下发 VITE_DAEMON_PORT/VITE_TG_PORT，界面显示「媒体服务未运行」而服务正常 | fixed | build |
-| BUG-473 | 「用系统播放器打开」在网页调试模式静默降级为复制路径——点了没有任何可见反馈（无 toast/无错误），无本地路径时也静默 return | transferred | shell |
+| BUG-473 | 「用系统播放器打开」在网页调试模式静默降级为复制路径——点了没有任何可见反馈（无 toast/无错误），无本地路径时也静默 return | fixed | shell |
 | BUG-474 | TG 服务挂了却显示「未绑定」引导卡——daemon 不可达时 tgService 留 stale running=true，废掉 BUG-094「unreachable 才隐藏」规则，dead 服务被渲染成 unbound | fixed | engine+shell |
 | BUG-479 | 导出流程重设计——「导出预览 + 完备性校验」对话框作用不明、范围不明（导出什么/导到哪/缺什么三问皆答不出）；完备性校验须改为流程内呈现（BUG-478 内容级移交） | closed | shell |
 | BUG-480 | 剧集标签选择器重设计——弹出标签堆无组织逻辑（无分组/无搜索/已选态弱）；对齐 BUG-259/068/405 三条既有标签规则（BUG-478 内容级移交） | closed | shell |
