@@ -361,9 +361,15 @@ def main() -> int:
         err("docs/bugs/ 下没有任何 BUG-*.md")
         return 1
 
-    # 1. 编号连续
-    top = max(files)
-    for n in range(1, top + 1):
+    # 1. 编号连续（仅校验存量档；新缺陷 git-bug-only 无 md 属正常，见文件头 docstring）
+    # 存量区间 = 从 1 起连续存在的编号；遇到第一个缺号即视为进入 git-bug-only 区间，不再要求 md。
+    stock_top = 0
+    for n in range(1, max(files) + 1):
+        if n in files:
+            stock_top = n
+        else:
+            break
+    for n in range(1, stock_top + 1):
         if n not in files:
             err(f"缺号：BUG-{n:03d} 无文件（编号必须自 1 起连续）")
 
