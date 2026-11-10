@@ -59,7 +59,7 @@ README = os.path.join(BUGS, "README.md")
 # 规则升级点：>= 该编号的登记必须带 `## 验收证据` 节，且证据必须可核。
 RULE_FROM = 56
 
-STATUSES = {"open", "in_progress", "partial", "fixed", "wontfix", "closed"}
+STATUSES = {"open", "in_progress", "partial", "fixed", "wontfix", "closed", "transferred"}
 MODULES = {"engine", "shell", "engine+shell", "build", "docs"}
 SEVERITIES = {"low", "mid", "high", "critical"}
 

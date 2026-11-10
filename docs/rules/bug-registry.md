@@ -27,7 +27,7 @@
 ```markdown
 # BUG-<编号>: <一句话标题>
 
-- 状态: open | in_progress | fixed | wontfix | closed
+- 状态: open | in_progress | partial | fixed | wontfix | closed | transferred (转给用户)
 - 发现日期: YYYY-MM-DD
 - 模块: engine | shell
 - 严重程度: low | mid | high | critical
@@ -281,6 +281,7 @@ BUG 一条一条我确认完才 OK（也不一定每一条，如果有我显示�
 | 状态 | 含义 | 谁能写 |
 |---|---|---|
 | `open` / `in_progress` | 已登记、未修 / 在修 | AI |
+| `transferred` (转给用户) | **已移交用户，阻塞于用户决策/范围裁定**；明确交接、非黑洞。AI 不得自行关闭，只有用户判定能推进；需附 `- 转用户: <原因>` | 用户 |
 | `fixed` | **我方认为修好，待用户确认**（默认 `- 用户确认: pending`） | AI |
 | `closed` | 用户确认通过 | **只有用户判定能推进** |
 | `NG` 判定 | 用户认为没修好 / 修错 → 退回 `open` + 追加 `## 复报记录`（存量 md）与 `bugAddComment` | 用户判、AI 执行 |
