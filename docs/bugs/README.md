@@ -28,7 +28,7 @@
 | BUG-116 | 入库与落盘行为不一致 —— 4 条图片入库后没有本地字节 | fixed | engine |
 | BUG-117 | 图片的「大图」实际是 Telegram 缩略图，且内容域越界调用传输域 | fixed | engine |
 | BUG-118 | 封面与内容同级 —— `poster` 与 `file_path` 并列，生命周期无法定义 | transferred | engine |
-| BUG-119 | 图片没有归属层级 —— 只能挂在剧集上，无法表达「某一集下某个视频的图片」 | transferred | engine |
+| BUG-119 | 图片没有归属层级 —— 只能挂在剧集上，无法表达「某一集下某个视频的图片」 | fixed | engine |
 | BUG-120 | 「编辑」与「改名」割裂 —— 实现视角的拆分，改标题要找两个地方 | fixed | shell |
 | BUG-122 | 没有转码 / remux，也没有可播性探测 —— 部分容器下完也播不了（实测 27.6%） | fixed | engine |
 | BUG-125 | 媒体库面板的「占用」是元数据之和，不是磁盘占用 | fixed | engine+shell |
@@ -54,8 +54,8 @@
 | BUG-234 | 下载目录修改完全无效——设置只写 localStorage，引擎无运行时更新链路 | fixed | engine+shell |
 | BUG-235 | 库根目录与下载路径/子目录分类体系脱节——两个互不相干的真实目录树 | closed | engine+shell |
 | BUG-236 | 语言设置仅中英两个语种，i18n 无语种扩展设计 | fixed | shell |
-| BUG-237 | ffmpeg 设置未实现——引擎有解析链、壳层零呈现，参考项目未分析 | transferred | engine+shell |
-| BUG-238 | 插件化管理框架缺失——TG 开关是孤例，ffmpeg/外置播放器/未来功能无统一模型 | transferred | engine+shell |
+| BUG-237 | ffmpeg 设置未实现——引擎有解析链、壳层零呈现，参考项目未分析 | fixed | engine+shell |
+| BUG-238 | 插件化管理框架缺失——TG 开关是孤例，ffmpeg/外置播放器/未来功能无统一模型 | fixed | engine+shell |
 | BUG-240 | 媒体库「大量重复数据」实为不可辨识条目 —— 86/320 条空标题 + 80/320 条无字节，卡片外形一致；**不是**重复行、**不是**重复渲染 | fixed | engine+shell |
 | BUG-241 | TG 面板进入频道即请求爆炸 —— by-ref 逐条 N+1 + 每瓦片一缩略图 + GET 带 `Content-Type` 触发 CORS 预检翻倍；实测 4s 内 90 请求、峰值 78 req/s | transferred | shell |
 | BUG-248 | 入库顺序倒置——「先入信息、再入字节」未兑现：入队只写任务行，媒体库条目要等 worker 轮到才登记 | fixed | engine |
