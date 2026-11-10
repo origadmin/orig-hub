@@ -1,3 +1,8 @@
+/* BUG-691 重复 testid 裁定表（机器核验见 scripts/verify_bug691_dup_testid.py）
+ * 本文件原先 3 处同名 player-open-original 属真冲突：fatal / halted 是两个独立 state，
+ * 两个遮罩可以同时成立 ⇒ 不能按「互斥分支」放行。已按 C1(b) 唯一化为
+ * player-open-original（正常态工具条）/ -fatal（致命错误遮罩）/ -halted（停载遮罩）。
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -3044,7 +3049,7 @@ export function VideoPlayer({
               type="button"
               onClick={onOpenOriginal}
               className="rounded border border-white/25 px-3 py-1.5 text-[12px] font-medium text-white/90 transition-colors hover:bg-white/10"
-              data-testid="player-open-original"
+              data-testid="player-open-original-fatal"
             >
               {t('player.openOriginal')}
             </button>
@@ -3073,7 +3078,7 @@ export function VideoPlayer({
               type="button"
               onClick={onOpenOriginal}
               className="rounded border border-white/25 px-3 py-1.5 text-[12px] font-medium text-white/90 transition-colors hover:bg-white/10"
-              data-testid="player-open-original"
+              data-testid="player-open-original-halted"
             >
               {t('player.openOriginal')}
             </button>

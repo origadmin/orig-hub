@@ -1,3 +1,7 @@
+/* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
+ * - nav-files: 侧栏折叠态（仅图标按钮）/ 展开态（整行内按钮）互斥，同时只渲染一处。
+ * - nav-download: 侧栏折叠态（仅图标按钮）/ 展开态（整行内按钮）互斥，同时只渲染一处。
+ */
 import { useState } from 'react'
 import { cn } from '../lib/utils'
 import { useTranslation } from '../i18n'

@@ -1,3 +1,6 @@
+/* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
+ * - episode-skip-preview: parsePlayRows == null（区间格式有误）/ 有效（跳略预览）两分支互斥，同时只渲染一处。
+ */
 import { useState } from 'react'
 import { Button } from '../ui/button'
 import { computePlayedSegments, detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode } from '../../api/media'

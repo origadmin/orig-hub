@@ -1,3 +1,8 @@
+/* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
+ * - bubble-open-system: 气泡展开态主按钮 / 折叠态 downloadedPath 内联链接两分支互斥，同时只渲染一处。
+ * - tg-filter-cache-rule-keyword-display: ruleKeyword 有值 / 空（「空 = 不建规则」）三元互斥，同时只渲染一处。
+ * - album-cover-count: 相册「多张组封面」/「单张封面」两分支互斥（组内 photo|video 与 audio|file 子分支各自也只出一处）。
+ */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'

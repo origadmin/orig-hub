@@ -1,3 +1,6 @@
+/* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
+ * - series-merge-merge-in-list: 合并确认态「并入清单」/「目标剧集摘要」两分支互斥，同时只渲染一处。
+ */
 import { useState } from 'react'
 import { GitMerge } from 'lucide-react'
 import { DialogShell } from '../ui/dialog'

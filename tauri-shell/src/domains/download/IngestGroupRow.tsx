@@ -1,3 +1,6 @@
+/* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
+ * - ingest-group-bytes: byteProgress != null（进度读数）/ byteProgress == null && itemBytes != null（已接收读数）两分支互斥，同时只渲染一处。
+ */
 import { useState, type ReactNode } from 'react'
 import {formatBytes, formatBytesPair, formatStamp} from '../../lib/utils'
 import { hasLibraryLocator, hasTgLocator } from '../../hooks/useGoLibrary'

@@ -717,7 +717,7 @@
 | BUG-688 | 引擎是 service 型插件，状态与重启动作却挂在「关于」而非「插件管理」 | fixed | shell |
 | BUG-689 | 字号标准自相矛盾：10/11px 一处判「一律不合格」、一处允许「微标签」，438 处无法判定 | closed | docs |
 | BUG-690 | 受管目录两份实现：两处入口全删、概念取消（读范围改为自动登记），能力由「导入目录」承接 | closed | shell |
-| BUG-691 | 同文件内重复 testid 19 处：12 处没有裁定是「互斥分支」还是「漂移」 | transferred | shell |
+| BUG-691 | 同文件内重复 testid 19 处：12 处没有裁定是「互斥分支」还是「漂移」 | fixed | shell |
 | BUG-692 | 构建不更新 `bin/`：`tauri build` 只写 target/release，用户双击的是 1.5 小时前的 exe ⇒「bin 下没有任何修复」 | fixed | build |
 | BUG-693 | 上移 / 下移 = 集号 ±1（断层落号、有占用才对调），边界置灰 | fixed | shell |
 | BUG-694 | 多选播放移到 Tab 行右端；Tab 另立标准（`docs/standards/tabs.md`），不复用按钮标准 | fixed | shell |

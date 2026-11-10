@@ -1,3 +1,6 @@
+/* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
+ * - episode-deck-open: 单帧分支提前 return / 多帧列表分支提前 return，两条 return 互斥，同时只渲染一处。
+ */
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 /**

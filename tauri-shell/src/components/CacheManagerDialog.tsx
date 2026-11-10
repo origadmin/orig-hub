@@ -1,3 +1,6 @@
+/* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
+ * - cache-task-reason: isItemFailureSummary(task.error) 为真（条目失败摘要）/ 为假（describeTgFailure 明细）三元互斥，同时只渲染一处。
+ */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DialogShell } from './ui/dialog'
 import { ChevronDown, ChevronRight, X } from 'lucide-react'
