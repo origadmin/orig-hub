@@ -1140,7 +1140,10 @@ export function TgPanel(
       return
     }
     if (globalSearch) {
-      if (tgMode !== 'search' && tgFilterId === null) enterTransient('search')
+      // BUG-670（选项 B）：过滤态下有词时搜索优先于过滤面板。旧 `tgFilterId === null`
+      // 守卫把过滤态下的搜索词吞掉（输入框有字、列表无反应）。现改为有词即进 search；
+      // 清词回退由本 effect 末支 exitTransient 触发，渲染层降回过滤面板（tgFilterId 仍在）。
+      if (tgMode !== 'search') enterTransient('search')
     } else if (tgMode === 'search') {
       exitTransient()
     }
@@ -3662,9 +3665,10 @@ export function TgPanel(
 
       {/* ===== 第二列：单一 tgMode 五分支（TGM-03：删四态与优先级链） ===== */}
       <section className="relative flex min-w-0 flex-1 flex-col bg-surface/20">
-        {tgFilterId !== null && activeFilter ? (
+        {(tgFilterId !== null && activeFilter && tgMode !== 'search') ? (
           /* `filter:<id>`：这条规则的命中工作台。互斥切换 —— 它在场时其它模式
-             不可表达（老优先级链 `activeFilter ? … : …` 删掉的原因）。 */
+             不可表达（老优先级链 `activeFilter ? … : …` 删掉的原因）；
+             BUG-670 例外：命中 search 瞬态时让位给搜索结果（选项 B：有词搜索优先）。 */
           <TgFilterPanel
             filter={activeFilter}
             onClose={() => exitTransient()}
