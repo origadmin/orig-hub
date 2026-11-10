@@ -886,7 +886,7 @@
 | BUG-857 | `check_ui_entries.py` 存量 109 个未登记 testid ⇒ 门禁长期红形同失效（BUG-604 同型防护失效）；本次只压平自身 delta，存量待一次性清零 | fixed | shell |
 | BUG-858 | 前端改动只验 vite(5180) 未重打壳 ⇒ `bin/orig-hub.exe` 停在 2026-11-07 产物、用户看到「完全没有更新」；`deliver.sh`/`check-delivery.py` 一次未跑（BUG-589 同型再犯） | fixed | shell |
 | BUG-859 | 文件管理域越权：内容区整体是媒体库（`FilesPanel` 只渲染 `MediaLibraryPanel`），标题栏动作是媒体库的（导入目录/导出/标签管理/重复内容，testid 前缀 `media-`），数据源只有 `media_item` ⇒ zip/exe/pdf 不可见；用户裁定「文件管理不应有任何其他模块信息」 | fixed | shell |
-| BUG-863 | 侧栏「媒体库」在代码里叫 `series`：同一域三个名字（label / view id / 目录），新增「媒体库」概念的人找不到它 | open | shell |
+| BUG-863 | 侧栏「媒体库」在代码里叫 `series`：同一域三个名字（label / view id / 目录），新增「媒体库」概念的人找不到它 | transferred | shell |
 | BUG-864 | 下载域主动读写 TG 域（`getCacheTaskItems` 读明细 / `enqueueCacheTask` 下发缓存）——方向是「下载域→插件」，不在用户允许的「插件回调」内 | open | shell |
 | BUG-860 | 顶部搜索框「叠影」：模板 `Input` 自带 `border + bg-surface`，`ClearableInput` 外层容器又画一层 `border + bg-surface-2/40` ⇒ 框里套框（CDP 实测内层比外层上下各内缩 1px） | fixed | shell |
 | BUG-861 | TG 收集规则的「+N 条规则 ▾」K 折叠在节内可滚动之后已多余（`FILTER_FOLD_K=8` 的理由「首屏预算」不再成立） | fixed | shell |
