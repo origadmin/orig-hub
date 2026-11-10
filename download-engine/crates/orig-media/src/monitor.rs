@@ -198,6 +198,8 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                         content_type: None,
                         // BUG-902-B：自动归档无弹窗 ⇒ 不产生每行集号覆盖。
                         episode_overrides: None,
+                        // BUG-903 R1：自动归档不是引擎内部转发，键沿既有推导。
+                        task_key: None,
                     };
                     if let Err(e) =
                         crate::routes::enqueue_cache_task_core(state.clone(), req).await

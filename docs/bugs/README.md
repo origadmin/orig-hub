@@ -895,4 +895,4 @@
 | BUG-866 | 播放卡顿：代理已就绪的集仍被锁 1x 并请求 `?speed=` 实时转码；HEVC 集（165/510）被白名单强行赶进转码路 | fixed | shell |
 | BUG-867 | 重复入库同集号被排到尾部累加（EP8-14）而非并入主源/次源（×2）：Append 内核撞号只退尾部不并入；caption 无集号时不看 file_name 与前端提示相悖 | closed | engine+shell |
 | BUG-868 | 缓存入库对话框精简（顶部 chips 多选拼接、季默认当前季、底部规则词收口）+ 收集规则历史列表与重新监听（右上角入口）；项 b 单独立项 | fixed | shell |
-| BUG-903 | recache-gap/recache-missing 注册在无 MTProto 的 daemon 上结构性 503 —— TG 来源导入能力越权挂在媒体域路由（方案 R1：daemon 算缺口 + 转发 orig-tg 入队，待拍板） | transferred | engine |
+| BUG-903 | recache-gap/recache-missing 注册在无 MTProto 的 daemon 上结构性 503 —— TG 来源导入能力越权挂在媒体域路由（已按 R1 落地：daemon 算缺口 + 转发 orig-tg 入队，taskKey 契约；真栈终验待用户） | fixed | engine |

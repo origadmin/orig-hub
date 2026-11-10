@@ -2711,6 +2711,148 @@ fn compute_interfaces() -> serde_json::Value {
 }
 
 
+// ---- BUG-903 R1：recache-* proxy —— 缺口计算留在 daemon（纯库操作，零 TG 依赖），
+// 下载入队转发 orig-tg 既有 `POST /api/tg/cache/tasks`。daemon 无 MTProto 是 D2-B 的
+// 有意设计（BUG-805），旧实现直接注册 `orig_media::routes::recache_series_{gap,missing}`
+// 被 `ensure_authorized` 恒 503「no MTProto client in daemon」= 结构性故障（BUG-903）；
+// 能力与路由宿主错配正是 BUG-803 的镜像，本 proxy 是归位落地。
+
+type ProxyErr = (StatusCode, axum::Json<serde_json::Value>);
+
+fn proxy_err(code: StatusCode, error: &str) -> ProxyErr {
+    (code, axum::Json(serde_json::json!({ "error": error })))
+}
+
+/// 转发一批入队请求到 orig-tg（端口真源 `st.tg_port_state()`，BUG-318）。
+/// 任务键经 `taskKey` 显式携带（`g:`/`b:` 前缀由 orig-tg 侧校验，BUG-903 R1）；
+/// 失败必须带原因直出（BUG-546），不把上游 401/422/503 折叠成裸 502。
+async fn forward_cache_enqueue(
+    st: &AppState,
+    chat_id: i64,
+    message_ids: &[i64],
+    task_key: &str,
+) -> Result<serde_json::Value, ProxyErr> {
+    let url = format!("http://127.0.0.1:{}/api/tg/cache/tasks", st.tg_port_state());
+    // reqwest 未开 `json` feature（与 tg_control 同一手写 content-type 先例）。
+    let body = serde_json::json!({
+        "chatId": chat_id,
+        "messageIds": message_ids,
+        "taskKey": task_key,
+    });
+    let resp = st
+        .http
+        .post(&url)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| {
+            proxy_err(
+                StatusCode::BAD_GATEWAY,
+                &format!("orig-tg unreachable at {url}: {e}"),
+            )
+        })?;
+    let status = resp.status();
+    let bytes = resp.bytes().await.map_err(|e| {
+        proxy_err(StatusCode::BAD_GATEWAY, &format!("orig-tg response unreadable: {e}"))
+    })?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::json!({}));
+    if !status.is_success() {
+        // 上游错误原样透传（401 未登录 / 422 契约 / 503 不可用），body 带上游原因。
+        return Err((
+            status,
+            axum::Json(serde_json::json!({
+                "error": "orig-tg enqueue rejected",
+                "upstream": v,
+            })),
+        ));
+    }
+    Ok(v)
+}
+
+/// 转发全部缺口批次并汇总。`alreadyIngested` 的批没有建任务，不计入 enqueued/groups。
+async fn forward_gap_batches(
+    st: &AppState,
+    batches: &[orig_media::routes::GapBatch],
+    key_prefix: &str,
+) -> Result<(usize, usize), ProxyErr> {
+    let mut enqueued = 0usize;
+    let mut groups = 0usize;
+    for b in batches {
+        let first = b.message_ids[0];
+        let task_key = format!("{key_prefix}:{}:{}", b.chat_id, first);
+        let v = forward_cache_enqueue(st, b.chat_id, &b.message_ids, &task_key).await?;
+        if v.get("alreadyIngested").is_none() {
+            enqueued += b.message_ids.len();
+            groups += 1;
+        }
+    }
+    Ok((enqueued, groups))
+}
+
+/// T0 登记照旧在 daemon：媒体库 = daemon 持有的 media_library.db（BUG-805/D2-B），
+/// 缺口补下的消息必须登记进**新库**，否则「按组清单」看不到补进来的内容。
+fn spawn_register_enqueued(
+    media: Arc<orig_media::state::AppState>,
+    batches: Vec<orig_media::routes::GapBatch>,
+) {
+    tokio::spawn(async move {
+        for b in batches {
+            orig_media::routes::register_enqueued_items(&media, b.chat_id, &b.message_ids, None)
+                .await;
+        }
+    });
+}
+
+/// `POST /api/media/series/:id/recache-gap`（D22-A② / BUG-296；BUG-903 R1 proxy）。
+async fn recache_gap_proxy(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<axum::response::Response, ProxyErr> {
+    let media = st.media_state.clone().ok_or_else(|| {
+        proxy_err(StatusCode::SERVICE_UNAVAILABLE, "media store unavailable in daemon")
+    })?;
+    let batches = orig_media::routes::compute_series_gaps(&media.store, id)
+        .await
+        .map_err(|e| proxy_err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| proxy_err(StatusCode::NOT_FOUND, "series not found"))?;
+    let (enqueued, groups) = forward_gap_batches(&st, &batches, "g").await?;
+    if groups > 0 {
+        spawn_register_enqueued(media.clone(), batches.clone());
+    }
+    Ok(axum::Json(serde_json::json!({
+        "enqueued": enqueued,
+        "groups": groups,
+    }))
+    .into_response())
+}
+
+/// `POST /api/media/series/:id/recache-missing`（BUG-261；BUG-903 R1 proxy）。
+async fn recache_missing_proxy(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<axum::response::Response, ProxyErr> {
+    let media = st.media_state.clone().ok_or_else(|| {
+        proxy_err(StatusCode::SERVICE_UNAVAILABLE, "media store unavailable in daemon")
+    })?;
+    let (batches, skipped) =
+        orig_media::routes::compute_series_missing(&media.store, id)
+            .await
+            .map_err(|e| proxy_err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+            .ok_or_else(|| proxy_err(StatusCode::NOT_FOUND, "series not found"))?;
+    let (enqueued, groups) = forward_gap_batches(&st, &batches, "b").await?;
+    if groups > 0 {
+        spawn_register_enqueued(media.clone(), batches.clone());
+    }
+    Ok(axum::Json(serde_json::json!({
+        "enqueued": enqueued,
+        "groups": groups,
+        "skipped": skipped,
+    }))
+    .into_response())
+}
+
 /// BUG-805 / D2-B：`/api/media/*` 的**唯一注册表**在 daemon。
 ///
 /// handler 实体来自共享 crate `orig-media::routes`（不依赖 orig-tg 进程）。
@@ -2888,10 +3030,10 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         // 跨集同内容只报告（`media_episode.item_id` 全表 UNIQUE，同一份内容进两部剧
         // 必须两条，删了等于删集）。同样两段式：`apply=false` 预览。
         .route("/api/media/dedupe", axum::routing::post(orig_media::routes::dedupe_media_content))
-        .route(
-            "/api/media/series/:id/recache-missing",
-            axum::routing::post(orig_media::routes::recache_series_missing),
-        )
+        // BUG-903 R1：recache-missing / recache-gap **不再**直接注册 orig-media handler
+        //（daemon 无 MTProto，`ensure_authorized` 在此恒 503 = 结构性故障）；改由
+        // 主 router 的 `recache_missing_proxy` / `recache_gap_proxy` 承载（缺口计算
+        // 读本进程 media_library.db，入队转发 orig-tg）。
         // D22-A②（BUG-296）：剧集级组清单 —— 序号全集 + 每条状态 + 真缺口（先减挂图）。
         // 剧集详情的「缺集灰条」与「已登记未编入」列表都由它派生。
         .route(
@@ -2916,12 +3058,6 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route(
             "/api/media/item/:itemId/move-to-slot",
             axum::routing::post(orig_media::routes::move_item_to_slot_handler),
-        )
-        // D22-A②（BUG-296）：**按组清单真缺口**补缓存 —— 收「连条目都没有 / 已登记未编入」
-        // 的序号（挂图除外）。与 recache-missing（只收已存在但无字节的分集）互补。
-        .route(
-            "/api/media/series/:id/recache-gap",
-            axum::routing::post(orig_media::routes::recache_series_gap),
         )
         .route(
             "/api/media/episodes/:id",
@@ -3033,6 +3169,17 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         // 旧路径别名（桌面壳仍在调）：内部转调上面两个处理器，语义完全一致。
         .route("/api/config/tg", axum::routing::put(put_config_tg))
         .route("/api/tg/restart", axum::routing::post(post_tg_restart))
+        // BUG-903 R1：recache-gap / recache-missing 由 **proxy** 承载 —— 挂主 router
+        // 才能同时拿到 `media_state`（缺口计算）与 `tg_port_state()`（转发 orig-tg）；
+        // media_router 只吃 media_state，挂不了转发。前端 URL 不变（mediaBase 19786）。
+        .route(
+            "/api/media/series/:id/recache-gap",
+            axum::routing::post(recache_gap_proxy),
+        )
+        .route(
+            "/api/media/series/:id/recache-missing",
+            axum::routing::post(recache_missing_proxy),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,

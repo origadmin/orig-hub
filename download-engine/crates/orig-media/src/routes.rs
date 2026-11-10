@@ -1959,6 +1959,12 @@ pub struct EnqueueCacheReq {
     /// 仅当弹窗里某行被手动改过才非空；后端在顺序递推基础上对命中的消息号改落该集。
     #[serde(rename = "episodeOverrides", default)]
     pub episode_overrides: Option<std::collections::HashMap<String, i64>>,
+    /// BUG-903 R1：引擎内部转发时的任务键（`g:{chat}:{first}` / `b:{chat}:{first}`）。
+    /// 只有 daemon 的 recache proxy 会传（缺口计算在 daemon，下载入队转发本进程）；
+    /// 前端不许传 —— 接受域仅 `g:` / `b:` 前缀（组/批键空间），`m:`（单条）等一律 422，
+    /// 防止外部指定键与既有键空间相撞后吞掉别的任务。缺省 None = 沿用下方既有推导。
+    #[serde(rename = "taskKey", default)]
+    pub task_key: Option<String>,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -2083,9 +2089,22 @@ pub(crate) async fn enqueue_cache_task_core(
         }
     }
     // 去重键：整组按 (chat, group)，单条按 (chat, message)。
-    let item_key = match req.group_id {
-        Some(g) => format!("g:{}:{}", req.chat_id, g),
-        None => format!("m:{}:{}", req.chat_id, req.message_ids[0]),
+    // BUG-903 R1：引擎内部转发（daemon 的 recache proxy）显式携带任务键
+    // （`g:`/`b:` 前缀），否则沿用下方既有推导 —— 键空间不许外部越界指定。
+    let item_key = match req.task_key.as_deref() {
+        Some(k) if k.starts_with("g:") || k.starts_with("b:") => k.to_string(),
+        Some(k) => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!(
+                    "taskKey is engine-internal and must start with 'g:' or 'b:' (got {k:?})"
+                ),
+            ))
+        }
+        None => match req.group_id {
+            Some(g) => format!("g:{}:{}", req.chat_id, g),
+            None => format!("m:{}:{}", req.chat_id, req.message_ids[0]),
+        },
     };
     let Some((task, created)) = st
         .store
@@ -12283,41 +12302,37 @@ pub struct MoveItemToSlotReq {
     target_episode_no: i64,
 }
 
-/// `POST /api/media/series/:id/recache-gap` — **按组清单真缺口**补缓存（D22-A② / BUG-296）。
+/// BUG-903 R1 缺口批次：一个 chat 的待缓存消息号（升序、去重）。
+#[derive(Debug, Clone)]
+pub struct GapBatch {
+    pub chat_id: i64,
+    pub message_ids: Vec<i64>,
+}
+
+/// **按组清单真缺口**计算（D22-A② / BUG-296；BUG-903 R1 抽出为纯库函数）。
 ///
 /// 与 BUG-261 的 `recache-missing` 的分工：后者只收**已存在但无字节**的分集（从分集自身
-/// 的来源 ref 出发）；本端点收**组清单里未编入的序号**（含「连条目都没有」的 `missing`
+/// 的来源 ref 出发）；本函数收**组清单里未编入的序号**（含「连条目都没有」的 `missing`
 /// 与「已登记未编入」的 `registered_unslotted`）—— 它们的共同点是**在媒体库里没有分集**，
 /// 只有 `(chat, msg)` 坐标，故必须从组清单反推。
 ///
 /// **挂图必须排除**：图片按 BUG-049 不落盘、作为集级挂图存在（组清单里落
-/// `registered_unslotted`），它们不是缺口。按 `gap` 的口径（未编入 − 挂图）入队。
+/// `registered_unslotted`），它们不是缺口。按 `gap` 的口径（未编入 − 挂图）出批。
 ///
-/// 入队复用 `Store::enqueue_cache_task`，组键 `g:` 前缀（gap），与 `b:`（batch 补缺）、
-/// `m:`（单条）、`g:`（相册）的键空间一致 —— 同批次重复点击命中活跃任务即复用（幂等）。
-pub async fn recache_series_gap(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> Result<impl IntoResponse, ApiError> {
-    ensure_authorized(&st).await?;
-    let ok = st
-        .store
-        .series_exists(id)
-        .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    if !ok {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "series not found"));
+/// 只读媒体库、零 TG 依赖 —— 宿主（daemon）用它算缺口，再把下载入队转发给
+/// orig-tg 既有 `POST /api/tg/cache/tasks`（daemon 无 MTProto，D2-B 有意，BUG-805）。
+/// 返回 `None` = 剧集不存在。
+pub async fn compute_series_gaps(
+    store: &crate::store::Store,
+    id: i64,
+) -> Result<Option<Vec<GapBatch>>, libsql::Error> {
+    if !store.series_exists(id).await? {
+        return Ok(None);
     }
-    let m = st
-        .store
-        .series_group_manifest(id)
-        .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    let image_msgs: std::collections::HashSet<i64> = st
-        .store
+    let m = store.series_group_manifest(id).await?;
+    let image_msgs: std::collections::HashSet<i64> = store
         .series_image_msg_ids(id)
-        .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .await?
         .into_iter()
         .collect();
 
@@ -12329,46 +12344,16 @@ pub async fn recache_series_gap(
         }
         by_chat.entry(m.chat_id).or_default().push(e.message_id);
     }
-
-    let dir = effective_download_dir(&st).await;
-    let mut enqueued = 0usize;
-    let mut groups = 0usize;
-    for (chat_id, mut message_ids) in by_chat {
-        message_ids.sort_unstable();
-        message_ids.dedup();
-        let first = message_ids[0];
-        // 组键用 `g:` 前缀（gap）：与 `b:`（batch）/ `m:`（单条）互不相交。
-        let item_key = format!("g:{}:{}", chat_id, first);
-        let Some((task, created)) = st
-            .store
-            .enqueue_cache_task(chat_id, None, &item_key, &message_ids, &dir)
-            .await
-            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
-        else {
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "enqueue cache task failed",
-            ));
-        };
-        enqueued += message_ids.len();
-        groups += 1;
-        st.refresh_cache_tasks().await;
-        if created {
-            {
-                let st_bg = st.clone();
-                tokio::spawn(async move {
-                    register_enqueued_items(&st_bg, chat_id, &message_ids, None).await;
-                });
-            }
-            spawn_cache_task(st.clone(), task.id);
-        }
-    }
-    if groups > 0 {
-        st.push_log(&format!(
-            "/api/media/series/{id}/recache-gap: 入队 {enqueued} 条（{groups} 组）"
-        ));
-    }
-    Ok(Json(json!({ "enqueued": enqueued, "groups": groups })))
+    Ok(Some(
+        by_chat
+            .into_iter()
+            .map(|(chat_id, mut message_ids)| {
+                message_ids.sort_unstable();
+                message_ids.dedup();
+                GapBatch { chat_id, message_ids }
+            })
+            .collect(),
+    ))
 }
 
 // ---- BUG-261：剧集级「补缺」（缓存与来源绑定） ----
@@ -12408,32 +12393,27 @@ fn episode_recache_ref(ep: &crate::media::EpisodeView) -> Option<&str> {
         .and_then(|s| s.ref_key.as_deref())
 }
 
-/// `POST /api/media/series/:id/recache-missing` — 剧集级「补缺」（BUG-261）。
+/// 剧集级「补缺」的**缺口计算**（BUG-261；BUG-903 R1 抽出为纯库函数）。
 ///
 /// 收集这部剧里 `has_bytes != Present` 的分集，解析各自**可缓存来源**的 ref
-/// （`episode_recache_ref`：主源 tg 优先，其次任一 tg 备用源），按 chat 聚组后
-/// 复用 `Store::enqueue_cache_task` 入队。返回 `{enqueued, groups, skipped}`：
+/// （`episode_recache_ref`：主源 tg 优先，其次任一 tg 备用源），按 chat 聚组。
+/// 返回 `(batches, skipped)`：
 ///
-/// - `enqueued`：入队的消息数（有字节的集不重复入队）；
-/// - `groups`：按 chat 聚的组数（同 chat 的多集合并为**一个**任务）；
+/// - `batches`：按 chat 聚的组（同 chat 的多集合并为**一个**任务）；
 /// - `skipped`：ref 非 tg / 缺失的缺失集，**必须**带原因 ——「不得静默」是
 ///   BUG-261 修复后判据 4 的硬要求，静默跳过等于把「缺来源」伪装成「已处理」。
 ///
-/// 组键用 `b:` 前缀（batch），与单条 `m:` / 相册 `g:` 的键空间互不相交：
+/// 任务键用 `b:` 前缀（batch），与单条 `m:` / 相册 `g:` 的键空间互不相交：
 /// 同一批次重复点击命中活跃任务直接复用（幂等），且**不会**与单条任务的键相撞
 /// —— store 的活跃任务复用按 item_key 整体命中，键相撞会把同组其余消息吞掉。
-pub async fn recache_series_missing(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> Result<impl IntoResponse, ApiError> {
-    ensure_authorized(&st).await?;
-    let Some(d) = st
-        .store
-        .get_series(id)
-        .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
-    else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "series not found"));
+/// 只读媒体库、零 TG 依赖（BUG-903 R1：宿主 daemon 算缺口，入队转发 orig-tg）。
+/// 返回 `None` = 剧集不存在。
+pub async fn compute_series_missing(
+    store: &crate::store::Store,
+    id: i64,
+) -> Result<Option<(Vec<GapBatch>, Vec<serde_json::Value>)>, libsql::Error> {
+    let Some(d) = store.get_series(id).await? else {
+        return Ok(None);
     };
 
     // ── 收集缺失集的可缓存坐标（主源 tg 优先，其次备用源）──
@@ -12453,53 +12433,17 @@ pub async fn recache_series_missing(
             })),
         }
     }
-
-    let dir = effective_download_dir(&st).await;
-    let mut enqueued = 0usize;
-    let mut groups = 0usize;
-    // BTreeMap 遍历序确定（chat 升序）——响应与日志不随 HashMap 序漂移。
-    for (chat_id, mut message_ids) in by_chat {
-        message_ids.sort_unstable();
-        message_ids.dedup();
-        let first = message_ids[0];
-        let item_key = format!("b:{}:{}", chat_id, first);
-        let Some((task, created)) = st
-            .store
-            .enqueue_cache_task(chat_id, None, &item_key, &message_ids, &dir)
-            .await
-            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
-        else {
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "enqueue cache task failed",
-            ));
-        };
-        enqueued += message_ids.len();
-        groups += 1;
-        st.refresh_cache_tasks().await;
-        if created {
-            // 与单条入队同一纪律：T0 登记（BUG-246/248）与 worker 单飞启动都不缺席；
-            // 两者都只在**真正新建**时做（复用活跃任务时已在跑，重复起会双跑同组）。
-            {
-                let st_bg = st.clone();
-                tokio::spawn(async move {
-                    register_enqueued_items(&st_bg, chat_id, &message_ids, None).await;
-                });
-            }
-            spawn_cache_task(st.clone(), task.id);
-        }
-    }
-    if groups > 0 {
-        st.push_log(&format!(
-            "/api/media/series/{id}/recache-missing: 入队 {enqueued} 集（{groups} 组），跳过 {} 集",
-            skipped.len()
-        ));
-    }
-    Ok(Json(json!({
-        "enqueued": enqueued,
-        "groups": groups,
-        "skipped": skipped,
-    })))
+    Ok(Some((
+        by_chat
+            .into_iter()
+            .map(|(chat_id, mut message_ids)| {
+                message_ids.sort_unstable();
+                message_ids.dedup();
+                GapBatch { chat_id, message_ids }
+            })
+            .collect(),
+        skipped,
+    )))
 }
 
 /// `PATCH /api/media/episodes/:id` — 改单集标题 / 介绍 / 集号 / 季号。
@@ -16702,8 +16646,7 @@ mod tests {
 
     // ---- BUG-261：剧集级「补缺」端点（POST /api/media/series/:id/recache-missing）----
 
-    use super::{parse_tg_ref_coords, recache_series_missing};
-    use super::recache_series_gap;
+    use super::{compute_series_gaps, compute_series_missing, parse_tg_ref_coords};
 
     /// 纯解析：`"chat:msg"` → 坐标；脏形态一律 None（路由侧据此进 skipped）。
     #[test]
@@ -16738,34 +16681,12 @@ mod tests {
         ))
     }
 
-    /// 调用 `recache_series_missing` 并解构为 `(状态码, JSON)`（同 `merge_call` 的手写解构：
-    /// `ApiError` / `impl IntoResponse` 都没有 `Debug`，不能 unwrap/expect_err）。
-    async fn recache_missing_call(
-        st: Arc<AppState>,
-        id: i64,
-    ) -> Result<(StatusCode, serde_json::Value), (StatusCode, String)> {
-        match recache_series_missing(State(st), Path(id)).await {
-            Ok(resp) => {
-                let resp = resp.into_response();
-                let status = resp.status();
-                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
-                    .await
-                    .expect("body must be readable");
-                let v: serde_json::Value =
-                    serde_json::from_slice(&bytes).expect("body must be JSON");
-                Ok((status, v))
-            }
-            Err(e) => Err((e.status, e.message().to_string())),
-        }
-    }
-
-    /// 判据主体：2 集缺字节、tg ref 同 chat ⇒ 入队 **1 组**（一个任务含 2 条消息），
-    /// 且任务保持 queued（worker 门禁被测试先占住，不真跑下载）。
+    /// 判据主体（BUG-903 R1 改判缺口计算）：2 集缺字节、tg ref 同 chat ⇒ 缺口 **1 组**
+    /// （一个任务该含 2 条消息）。入队与下载已转发 orig-tg（daemon 无 MTProto），
+    /// 本 crate 只保证「算出的缺口 = 应入队的内容」，batch 即入队契约。
     #[tokio::test]
     async fn recache_missing_groups_missing_episodes_by_chat_bug261() {
         let st = recache_missing_fixture_state().await;
-        // 门禁先占住：路由里 spawn_cache_task 的 claim 会失败，任务保持 queued 可断言。
-        assert!(st.claim_cache_worker(), "门禁初始必须空闲");
         let sid = st
             .store
             .create_series("补缺夹具", None, "series", None, None)
@@ -16784,50 +16705,31 @@ mod tests {
         let _ = st.store.add_episode(sid, i1, 1, 1).await.unwrap();
         let _ = st.store.add_episode(sid, i2, 1, 2).await.unwrap();
 
-        let (status, v) = recache_missing_call(st.clone(), sid)
+        let (batches, skipped) = compute_series_missing(&st.store, sid)
             .await
-            .expect("route must respond");
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["enqueued"], 2, "两集缺字节 ⇒ 2 条消息入队");
-        assert_eq!(v["groups"], 1, "同 chat 聚成 1 组");
-        assert_eq!(
-            v["skipped"].as_array().map(|a| a.len()),
-            Some(0),
-            "没有该跳过的集"
-        );
-
-        let tasks = st.store.list_cache_tasks(10).await.unwrap();
-        assert_eq!(tasks.len(), 1, "同 chat 一次任务（不是逐集 2 个）");
-        assert_eq!(tasks[0].chat_id, 424242);
-        assert_eq!(tasks[0].message_ids, vec![71, 72], "组内消息按序齐全");
-        assert_eq!(tasks[0].status, "queued", "worker 未起，任务保持排队");
+            .expect("store must not fail")
+            .expect("series must exist");
+        assert_eq!(batches.len(), 1, "同 chat 聚成 1 组");
+        assert_eq!(batches[0].chat_id, 424242);
+        assert_eq!(batches[0].message_ids, vec![71, 72], "组内消息按序齐全");
+        assert!(skipped.is_empty(), "没有该跳过的集");
     }
 
-    /// `recache_series_gap` 的调用解构（同 `recache_missing_call`）。
-    async fn recache_gap_call(
-        st: Arc<AppState>,
-        id: i64,
-    ) -> Result<(StatusCode, serde_json::Value), (StatusCode, String)> {
-        match recache_series_gap(State(st), Path(id)).await {
-            Ok(resp) => {
-                let resp = resp.into_response();
-                let status = resp.status();
-                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
-                    .await
-                    .expect("body must be readable");
-                let v: serde_json::Value =
-                    serde_json::from_slice(&bytes).expect("body must be JSON");
-                Ok((status, v))
-            }
-            Err(e) => Err((e.status, e.message().to_string())),
-        }
+    /// 404 语义（BUG-903 R1）：剧集不存在时两个缺口计算都返回 `None`，
+    /// 宿主（daemon proxy）据此回 404，而不是空批假成功。
+    #[tokio::test]
+    async fn compute_gaps_return_none_for_absent_series() {
+        let st = recache_missing_fixture_state().await;
+        assert!(compute_series_missing(&st.store, 999_999).await.unwrap().is_none());
+        assert!(compute_series_gaps(&st.store, 999_999).await.unwrap().is_none());
     }
 
-    /// D22-A②（BUG-296）：**按组清单真缺口**补缓存 —— 收「连条目都没有 / 已登记未编入」
+    /// D22-A②（BUG-296）：**按组清单真缺口** —— 收「连条目都没有 / 已登记未编入」
     /// 的序号（`missing` + `registered_unslotted`），**排除挂图**。
     ///
-    /// 反向证伪：把 `image_msgs` 过滤去掉 ⇒ 图（74）被当缺口，`enqueued` 从 2 变 3 ⇒ FAIL。
-    /// 这正是 BUG-296 §复报补充的红线：不先减挂图会把「1 视频 + 9 图」错报成丢 9 集。
+    /// 反向证伪：把 `image_msgs` 过滤去掉 ⇒ 图（74）被当缺口，batch 从 [72,73] 变
+    /// [72,73,74] ⇒ FAIL。这正是 BUG-296 §复报补充的红线：不先减挂图会把
+    /// 「1 视频 + 9 图」错报成丢 9 集。
     #[tokio::test]
     async fn recache_gap_enqueues_unslotted_but_not_images_bug296() {
         let st = recache_missing_fixture_state().await;
@@ -16886,16 +16788,16 @@ mod tests {
             .await
             .unwrap();
 
-        let (status, v) = recache_gap_call(st.clone(), sid).await.expect("route must respond");
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["enqueued"], 2, "缺口 = 72（已登记未编入）+ 73（无条目），挂图 74 不算");
-        assert_eq!(v["groups"], 1, "同 chat 聚成 1 组");
-
-        let tasks = st.store.list_cache_tasks(10).await.unwrap();
-        // 预插的同键任务（status=done）也在表里，故只数**新建的 queued 任务**。
-        let queued: Vec<_> = tasks.iter().filter(|t| t.status == "queued").collect();
-        assert_eq!(queued.len(), 1, "同 chat 一次任务");
-        assert_eq!(queued[0].message_ids, vec![72, 73], "只入队真缺口，且不含挂图 74");
+        let batches = compute_series_gaps(&st.store, sid)
+            .await
+            .expect("store must not fail")
+            .expect("series must exist");
+        assert_eq!(batches.len(), 1, "同 chat 聚成 1 组");
+        assert_eq!(
+            batches[0].message_ids,
+            vec![72, 73],
+            "缺口 = 72（已登记未编入）+ 73（无条目），挂图 74 不算"
+        );
     }
 
     /// 判据 4 的服务端半边：route 缺失（local 主源 / 脏 ref）的缺失集**必须**进
@@ -16922,13 +16824,11 @@ mod tests {
         let _ = st.store.add_episode(sid, local, 1, 1).await.unwrap();
         let _ = st.store.add_episode(sid, dirty, 1, 2).await.unwrap();
 
-        let (status, v) = recache_missing_call(st.clone(), sid)
+        let (batches, skipped) = compute_series_missing(&st.store, sid)
             .await
-            .expect("route must respond");
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["enqueued"], 0, "无任何可缓存坐标 ⇒ 0 入队");
-        assert_eq!(v["groups"], 0);
-        let skipped = v["skipped"].as_array().expect("skipped array").clone();
+            .expect("store must not fail")
+            .expect("series must exist");
+        assert!(batches.is_empty(), "无任何可缓存坐标 ⇒ 0 组");
         assert_eq!(skipped.len(), 2, "两条缺失集都要如实报缺");
         let ids: Vec<i64> = skipped
             .iter()
@@ -16942,10 +16842,6 @@ mod tests {
                 "每条 skipped 都必须带原因（不得静默）"
             );
         }
-        assert!(
-            st.store.list_cache_tasks(10).await.unwrap().is_empty(),
-            "没有入队就不该有任务行"
-        );
     }
 
     /// 全部有字节 ⇒ 0 入队 0 跳过（补缺是「补缺」，不重复搬运已有字节）。
@@ -16978,26 +16874,23 @@ mod tests {
             .unwrap();
         let _ = st.store.add_episode(sid, item, 1, 1).await.unwrap();
 
-        let (status, v) = recache_missing_call(st.clone(), sid)
+        let (batches, skipped) = compute_series_missing(&st.store, sid)
             .await
-            .expect("route must respond");
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["enqueued"], 0, "全有字节 ⇒ 0 入队");
-        assert_eq!(v["groups"], 0);
-        assert_eq!(v["skipped"].as_array().map(|a| a.len()), Some(0));
-        assert!(st.store.list_cache_tasks(10).await.unwrap().is_empty());
+            .expect("store must not fail")
+            .expect("series must exist");
+        assert!(batches.is_empty(), "全有字节 ⇒ 0 组");
+        assert!(skipped.is_empty());
     }
 
-    /// 不存在的剧集 → 404（与 `GET /api/media/series/:id` 同一语义）。
+    /// 不存在的剧集 → 缺口计算返回 `None`（宿主 proxy 据此回 404，
+    /// 与 `GET /api/media/series/:id` 同一语义；BUG-903 R1）。
     #[tokio::test]
     async fn recache_missing_404_for_unknown_series_bug261() {
         let st = recache_missing_fixture_state().await;
-        assert!(st.claim_cache_worker());
-        let (status, msg) = recache_missing_call(st.clone(), 987_654_321)
+        let r = compute_series_missing(&st.store, 987_654_321)
             .await
-            .expect_err("unknown series must be 404");
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(msg, "series not found");
+            .expect("store must not fail");
+        assert!(r.is_none(), "unknown series must be None, got {r:?}");
     }
 
     // ---- BUG-248：入队即登记条目（「先入信息、再入字节」） ----
@@ -17120,7 +17013,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: None,
-            },
+                    task_key: None,
+                },
         )
         .await
         .expect("元数据迟到不得阻断入队");
@@ -17234,7 +17128,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: None,
-            },
+                                task_key: None,
+                },
         )
         .await
         .expect("入队不得因登记失败而报错");
@@ -17290,7 +17185,7 @@ mod tests {
             video.series_id, None,
             "入队只登记事实，槽位归 worker（本用例 worker 未启动）"
         );
-    }
+}
 
     /// BUG-362：无 caption 的照片兜底标题必须带**频道名**。
     ///
@@ -17332,7 +17227,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: None,
-            },
+                                task_key: None,
+                },
         )
         .await
         .expect("入队不得因登记失败而报错");
@@ -17383,7 +17279,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: None,
-            },
+                                task_key: None,
+                },
         )
         .await
         .expect("入队不得因登记失败而报错");
@@ -17394,7 +17291,7 @@ mod tests {
             item2.title, "另一个频道 · 图片 #41",
             "频道名必须真的进标题（换名即换题）"
         );
-    }
+}
 
     /// BUG-248 判据 2：重复入队 / 已存在条目**不产生第二行**（幂等）。
     /// 元数据标题缺失的行**不**在此伪造：`EnsureItemRows` 跳过无元数据的消息，
@@ -17426,7 +17323,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: None,
-            },
+                                task_key: None,
+                },
         )
         .await
         .expect("首次入队必须成功");
@@ -17452,7 +17350,8 @@ mod tests {
                     numbering_start: None,
                     season_no: None,
                     content_type: None,
-                },
+                                        task_key: None,
+                    },
             )
             .await
             .expect("重复入队必须成功");
@@ -17461,7 +17360,7 @@ mod tests {
                 Some(first_id),
                 "同 key 入队必须复用同一任务"
             );
-        }
+}
         // 直接再打一次登记内核（幂等性的最低层 Likewise 由 `item_id_by_ref` 命中保证）。
         let again_id = register_media_item_t0(&st, CACHE_FIXTURE_CHAT, 21, false, None, None, None)
             .await
@@ -17473,7 +17372,7 @@ mod tests {
         // 入队时刻的批量入口同样幂等（每条消息走一次内核）。
         register_enqueued_items(&st, CACHE_FIXTURE_CHAT, &[21], None).await;
         assert_eq!(count_rows(&st, &ref_key).await, 1, "条目只能有一行");
-    }
+}
 
     /// BUG-436 复报（用户「以文字筛选默认为主」）：无 caption 的视频，T0 登记必须用
     /// 传入的筛选词（`title_hint`）作标题兜底；有 caption 的不被筛选词覆盖；既无
@@ -17651,7 +17550,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: None,
-            },
+                                task_key: None,
+                },
         )
         .await
         .expect("登记失败不得让入队失败");
@@ -17668,7 +17568,7 @@ mod tests {
             "登记失败 ⇒ 条目确实没建成（不得假装登记成功）"
         );
         wait_log(&st, "cache ingest failed", noted_before).await;
-    }
+}
 
     // ── BUG-280：队列标题 = caption 优先（两遍选取），file_name 只兜底 ──────────
 
@@ -18769,7 +18669,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: Some("pv".to_string()),
-            },
+                                task_key: None,
+                },
         )
         .await
         .expect("带 PV 的入库请求必须成功");
@@ -18816,7 +18717,8 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: Some("bogus".to_string()),
-            },
+                                task_key: None,
+                },
         )
         .await
         .expect_err("非法类型必须被拒");
@@ -18830,7 +18732,7 @@ mod tests {
             "被拒的入库不得产生条目"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
+}
 }
 
 // 内联单页（无外部资源）：浏览器打开 http://127.0.0.1:9877 即可完成
