@@ -339,7 +339,7 @@
 | accept_skip_editor_persist_bug778.cjs | episode+skip（BUG-778 回归：编辑器「输入/拖拽不持久」clobber 反向证伪——键入 "30" 持久化不回弹/C4 读数 0:30/拖拽 25% 值变 63s；CDP 真实栈 + data-testid，落 verify_shots/bug778） | S2 |
 | verify_bug791_play_interval_semantics.cjs | episode+skip（BUG-791 拍板 B 验收：编辑器语义 = **播放区间**——C1 默认一行全段全播+绿带覆盖整轨+预览首行「将播放」；C2 起点改 90 ⇒ 将播放 1:30–结尾 / 将跳过 0:00–1:30（旧语义方向相反必红）；C3 保存 roundtrip；C4 还原全播 ⇒ 将跳过 `—`；测完还原区间不污染库数据；落 verify_shots/bug791） | S2 |
 | accept_player_no_text_select_bug779.cjs | player（BUG-779：播放窗口文本可选中 → 根容器 select-none；CDP 真实栈断言 media-viewer/viewer-title 计算 userSelect=none + 程序化 selectAllChildren 返回空；落 verify_shots/bug779） | S2 |
-| accept_move_to_slot_bug771.cjs | series+move（BUG-771 界面验收：源级「移到指定集」——备用来源行入口/对话框文案「指定第 X 集、不累加」且无「起点」/默认目标=本剧/集号输入 3 原样保留/取消不写库/**反向证伪：拆分对话框已无 `series-split-to-existing` 与 `series-split-target-*`**/多选态批量入口/按钮文案无 i18n key 泄漏；CDP 真实栈 + data-testid，落 verify_shots/bug771-move） | S2 |
+| accept_move_to_slot_bug771.cjs | series+move（BUG-771 界面验收：源级「移到指定集」——备用来源行入口/对话框文案「指定第 X 集、不累加」且无「起点」/默认目标=本剧/集号输入 3 原样保留/取消不写库/**反向证伪：拆分对话框已无 `series-split-to-existing` 与 `series-split-target-*`**/多选态批量入口/按钮文案无 i18n key 泄漏；CDP 真实栈 + data-testid，落 verify_shots/bug771-move；并含 BUG-871「移到…」弹层不溢出视口几何断言：popupRight≤innerW、popupW≤triggerW（反向变异内容自适应弹层必红）） | S2 |
 | verify_bug754_transcode_plugin.cjs | plugins（格式转换插件 BUG-754/755：侧栏分组改名「插件」/ffmpeg 检查卡（版本+路径+缺失阻断）/预设→命令预览真绑定（含两预设反向证伪）/素材选择器勾选/引擎端到端转码→done+新条目+夹具自清并删字节） | S2 |
 | accept_q1_viewer_tabs.cjs | playback（播放页右栏 TAB：选集在前/默认选集，含 DOM 顺序 + aria-pressed 反向证伪） | S2 |
 | verify_bug835_unified_player.cjs | playback（BUG-835/836：播放页统一版式——无剧集视频路径右栏 300px 恒在/介绍+选集两档/底部 `viewer-text` 撤销断言/状态底栏三段同源事实/剧集路径同骨架；含 RF1 旧门控、RF2 撤底栏两组反向证伪 + 字节级还原；CDP 真实栈，落 verify_shots/bug835） | S2 |

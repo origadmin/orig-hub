@@ -63,6 +63,7 @@ import { cn } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
 import { SourceCompareDialog } from './SourceCompareDialog'
 import { CollectionPackDialog } from './CollectionPackDialog'
+import { NativeSelect } from '../ui/select'
 import type { TranscodeFailMap } from './episodePlayState'
 
 
@@ -1176,6 +1177,19 @@ export function SeriesDetail(props: {
         .catch(() => setMoveSeriesOptions([]))
     }
   }, [moveOpen, moveSeriesOptions.length])
+  // BUG-871：原生 <select> 的 OS 弹层宽度按内容自定、长标题会横向撑破并溢出视口右缘
+  // （白矩形异常）。改用 NativeSelect：弹层 w-full（= 触发器宽，被弹窗 max-w-sm 约束）+
+  // option truncate，弹层永远不超出弹窗宽度 ⇒ 不再溢出右缘。
+  const moveSelectOptions = (() => {
+    const opts = moveSeriesOptions.map((s) => ({
+      value: String(s.id),
+      label: s.id === detail.id ? `${s.title}${t('media.series.moveSlotThisSeries')}` : s.title,
+    }))
+    if (!moveSeriesOptions.some((s) => s.id === detail.id)) {
+      opts.unshift({ value: String(detail.id), label: detail.title || String(detail.id) })
+    }
+    return opts
+  })()
   const openMove = (itemIds: number[]) => {
     if (itemIds.length === 0) return
     setMoveItemIds(itemIds)
@@ -4672,22 +4686,16 @@ export function SeriesDetail(props: {
               <span className="shrink-0 text-[11px] text-muted">
                 {t('media.series.moveSlotTargetSeries')}
               </span>
-              <select
-                value={moveTargetSeriesId}
+              <NativeSelect
+                value={moveTargetSeriesId === '' ? null : String(moveTargetSeriesId)}
+                onChange={(v) => setMoveTargetSeriesId(v === '' ? '' : Number(v))}
+                options={moveSelectOptions}
                 disabled={moving}
-                onChange={(e) => setMoveTargetSeriesId(e.target.value === '' ? '' : Number(e.target.value))}
-                className="min-w-0 flex-1 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
-                data-testid="series-move-target-series"
-              >
-                {moveSeriesOptions.some((s) => s.id === detail.id) ? null : (
-                  <option value={detail.id}>{detail.title || String(detail.id)}</option>
-                )}
-                {moveSeriesOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.id === detail.id ? `${s.title}${t('media.series.moveSlotThisSeries')}` : s.title}
-                  </option>
-                ))}
-              </select>
+                filterable
+                testId="series-move-target-series"
+                className="min-w-0 flex-1"
+                triggerClassName="border-border bg-surface-2"
+              />
             </div>
             <div className="mb-3 flex items-center gap-2">
               <span className="shrink-0 text-[11px] text-muted">
