@@ -581,8 +581,10 @@
 | TG 插件 | `tg-filter-cache-memory` | components/TgPanel.tsx:5093 | 待验 |  |
 | TG 插件 | `tg-filter-cache-meta` | components/TgPanel.tsx:5078 | 待验 |  |
 | TG 插件 | `tg-filter-cache-name` | components/TgPanel.tsx:5114 | 待验 |  |
-| TG 插件 | `tg-filter-cache-num-*` | components/TgPanel.tsx:5426 | 待验 |  |
-| TG 插件 | `tg-filter-cache-num-start` | components/TgPanel.tsx:5442 | 待验 |  |
+| TG 插件 | `tg-filter-cache-num-*` | components/TgPanel.tsx:5608 | 待验 | 集编号方式三选（展开态）；BUG-900 起默认自动推断并折叠，仅歧义或用户点「自定义 ▾」才展开 |
+| TG 插件 | `tg-filter-cache-num-start` | components/TgPanel.tsx:5628 | 待验 | 自定义起始集号输入（展开且选 custom 时出现） |
+| TG 插件 | `tg-filter-cache-num-advanced` | components/TgPanel.tsx:5669 | 待验 | 编号方式「自定义 ▾」展开按钮（折叠态）；点击填入推断模式并展开 |
+| TG 插件 | `tg-filter-cache-num-collapse` | components/TgPanel.tsx:5602 | 待验 | 编号方式「收起 ▴」按钮（展开且非歧义时）；点击恢复自动推断 |
 | TG 插件 | `tg-filter-cache-numbering` | components/TgPanel.tsx:5496 | 待验 | 已并入「入库编排」块（`tg-filter-cache-order`）内，为无边框子区；常驻不随视频有无消失（BUG-900 合并顺序区与编号区） |
 | TG 插件 | `tg-filter-cache-order` | components/TgPanel.tsx:5394 | 待验 | BUG-900 起为「入库编排」合并块容器（含顺序列表 + 落位预测 + `tg-filter-cache-numbering` 子区）；无边框内部子区均归入此块 |
 | TG 插件 | `tg-filter-cache-order-row` | components/TgPanel.tsx:5264 | 待验 |  |

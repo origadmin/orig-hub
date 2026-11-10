@@ -4947,6 +4947,9 @@ function FilterCacheDialog(props: {
   const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('append')
   const [startNo, setStartNo] = useState('1')
   const [seasonNo, setSeasonNo] = useState('1')
+  /** BUG-900 简化：编号方式默认自动推断并折叠，仅在推断不明确（标题集号与已有分集相撞 /
+   *  跨包不连续）时才展开手动三选。 */
+  const [showNumberingOverride, setShowNumberingOverride] = useState(false)
   /** 季模式：默认「当前最末季」（用户 2026-11-10 第 2 条：追加默认当前季，不是下一季）；
    *  显式「新建下一季」/「自定义」保留。effSeason：latest=max(1,seasonCount)、
    *  append=(seasonCount)+1、custom=手填。 */
@@ -5078,6 +5081,34 @@ function FilterCacheDialog(props: {
       : seasonMode === 'custom'
       ? Math.max(1, parseInt(seasonNo, 10) || 1)
       : (chosen?.seasonCount ?? 0) + 1
+  /**
+   * BUG-900 简化：编号方式自动推断 + 折叠。
+   * - 标题/文件名里能解析出集号（如 EP1-6）⇒ 编号由内容决定，推断为 fromStart（起始=最小提示号）。
+   * - 否则若已选剧集（往现有季追加）⇒ append；全新剧集 ⇒ fromStart。
+   * - 推断不明确（标题集号与已有分集相撞，或跨包/补缺导致不连续）⇒ 强制展开手动三选。
+   */
+  const epHints = (items ?? [])
+    .filter(isIngestVideoRow)
+    .map((it) => parseEpisodeHint(it.caption || it.filePath))
+    .filter((h): h is number => h != null)
+  const hasHints = epHints.length > 0
+  const minHint = hasHints ? Math.min(...epHints) : 1
+  const maxHint = hasHints ? Math.max(...epHints) : 0
+  const contiguous = !hasHints || maxHint - minHint + 1 === epHints.length
+  const collidesExisting =
+    hasHints && chosen != null && minHint <= (chosen.episodeCount ?? 0)
+  const numberingAmbiguous = collidesExisting || !contiguous
+  const inferredNumbering: 'append' | 'fromStart' | 'custom' = hasHints
+    ? 'fromStart'
+    : chosen != null
+      ? 'append'
+      : 'fromStart'
+  const numberingExpanded = showNumberingOverride || numberingAmbiguous
+  const effNumbering = numberingExpanded ? numberingMode : inferredNumbering
+  const effStartNoNum =
+    effNumbering === 'custom'
+      ? Math.max(1, parseInt(numberingExpanded && numberingMode === 'custom' ? startNo : String(minHint), 10) || 1)
+      : 1
   /** 缓存入库升级：标题按空格 / `#` 拆成关键词，任一命中即候选；命中更多者排前。 */
   const tokens = splitTitleTokens(trimmed)
   const visible =
@@ -5112,8 +5143,8 @@ function FilterCacheDialog(props: {
         contentType,
         ruleKeyword: ruleKeyword.trim(),
         numbering: {
-          mode: numberingMode,
-          startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
+          mode: effNumbering,
+          startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
           season: effSeason,
         },
         orderedMessageIds:
@@ -5137,8 +5168,8 @@ function FilterCacheDialog(props: {
       contentType,
       ruleKeyword: ruleKeyword.trim(),
       numbering: {
-        mode: numberingMode,
-        startNo: numberingMode === 'custom' ? Math.max(1, parseInt(startNo, 10) || 1) : undefined,
+        mode: effNumbering,
+        startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
         season: effSeason,
       },
       orderedMessageIds:
@@ -5403,13 +5434,13 @@ function FilterCacheDialog(props: {
             <p className="px-2 pt-1.5 text-[11px] text-muted" data-testid="tg-filter-cache-forecast">
               {(() => {
                 const vids = (items ?? []).filter((x) => (x.type ?? '') !== 'photo').length
-                if (numberingMode === 'fromStart') {
+                if (effNumbering === 'fromStart') {
                   return zh
                     ? `将编号 ${vids} 条视频（季 ${effSeason} · EP1–EP${vids}）`
                     : `Will number ${vids} video(s) (season ${effSeason} · EP1–EP${vids})`
                 }
-                if (numberingMode === 'custom') {
-                  const s = Math.max(1, parseInt(startNo, 10) || 1)
+                if (effNumbering === 'custom') {
+                  const s = effStartNoNum
                   return zh
                     ? `将编号 ${vids} 条视频（季 ${effSeason} · EP${s}–EP${s + vids - 1}）`
                     : `Will number ${vids} video(s) (season ${effSeason} · EP${s}–EP${s + vids - 1})`
@@ -5552,50 +5583,96 @@ function FilterCacheDialog(props: {
             </p>
           )}
 
-          {/* 集：编号方式三选（追加 / 从 1 起 / 自定义起始号）。 */}
-          <p className="mt-2 text-[11px] text-muted">
-            {zh ? '编号方式' : 'Numbering'}
-            {items && items.length > 1
-              ? zh
-                ? '（多条按上方顺序依次落位）'
-                : ' (multiple items take the order above)'
-              : ''}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-            {(
-              [
-                ['append', zh ? '追加' : 'Append', zh ? '接在该季最新一集之后' : 'Continue after the latest episode'],
-                ['fromStart', zh ? '从 1 起' : 'From 1', zh ? '新一季 / 重发补源，从第 1 集开始' : 'New season / re-release, starting at EP1'],
-                ['custom', zh ? '自定义起始号' : 'Custom start', zh ? '补缺号、跨包拼接' : 'Fill gaps / join packages'],
-              ] as const
-            ).map(([mode, label, hint]) => (
-              <label key={mode} className="flex cursor-pointer items-center gap-1" title={hint}>
-                <input
-                  type="radio"
-                  name="tg-ingest-numbering"
-                  className="h-3.5 w-3.5"
-                  checked={numberingMode === mode}
-                  onChange={() => setNumberingMode(mode)}
-                  data-testid={`tg-filter-cache-num-${mode}`}
-                />
-                <span className={numberingMode === mode ? 'text-fg-strong' : 'text-muted'}>
-                  {label}
+          {numberingExpanded ? (
+            <>
+              <p className="mt-2 flex items-center gap-2 text-[11px] text-muted">
+                <span>
+                  {zh ? '编号方式' : 'Numbering'}
+                  {items && items.length > 1
+                    ? zh
+                      ? '（多条按上方顺序依次落位）'
+                      : ' (multiple items take the order above)'
+                    : ''}
                 </span>
-              </label>
-            ))}
-          </div>
-          {numberingMode === 'custom' ? (
-            <label className="mt-1.5 flex items-center gap-2 text-[12px]">
-              <span className="text-muted">{zh ? '起始集号' : 'Start at episode'}</span>
-              <Input
-                value={startNo}
-                onChange={(e) => setStartNo(e.target.value.replace(/[^\d]/g, ''))}
-                inputMode="numeric"
-                className="h-7 w-20 text-[12px]"
-                data-testid="tg-filter-cache-num-start"
-              />
-            </label>
-          ) : null}
+                {!numberingAmbiguous ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowNumberingOverride(false)}
+                    className="ml-auto text-accent hover:underline"
+                    data-testid="tg-filter-cache-num-collapse"
+                  >
+                    {zh ? '收起 ▴' : 'Collapse ▴'}
+                  </button>
+                ) : null}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+                {(
+                  [
+                    ['append', zh ? '追加' : 'Append', zh ? '接在该季最新一集之后' : 'Continue after the latest episode'],
+                    ['fromStart', zh ? '从 1 起' : 'From 1', zh ? '新一季 / 重发补源，从第 1 集开始' : 'New season / re-release, starting at EP1'],
+                    ['custom', zh ? '自定义起始号' : 'Custom start', zh ? '补缺号、跨包拼接' : 'Fill gaps / join packages'],
+                  ] as const
+                ).map(([mode, label, hint]) => (
+                  <label key={mode} className="flex cursor-pointer items-center gap-1" title={hint}>
+                    <input
+                      type="radio"
+                      name="tg-ingest-numbering"
+                      className="h-3.5 w-3.5"
+                      checked={numberingMode === mode}
+                      onChange={() => setNumberingMode(mode)}
+                      data-testid={`tg-filter-cache-num-${mode}`}
+                    />
+                    <span className={numberingMode === mode ? 'text-fg-strong' : 'text-muted'}>
+                      {label}
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {numberingMode === 'custom' ? (
+                <label className="mt-1.5 flex items-center gap-2 text-[12px]">
+                  <span className="text-muted">{zh ? '起始集号' : 'Start at episode'}</span>
+                  <Input
+                    value={startNo}
+                    onChange={(e) => setStartNo(e.target.value.replace(/[^\d]/g, ''))}
+                    inputMode="numeric"
+                    className="h-7 w-20 text-[12px]"
+                    data-testid="tg-filter-cache-num-start"
+                  />
+                </label>
+              ) : null}
+            </>
+          ) : (
+            <div className="mt-2 flex items-center justify-between gap-2 text-[12px]">
+              <span className="text-muted">
+                {zh ? '编号方式' : 'Numbering'}：
+                <span className="text-fg-mid">
+                  {effNumbering === 'append'
+                    ? zh
+                      ? '追加'
+                      : 'Append'
+                    : effNumbering === 'fromStart'
+                      ? zh
+                        ? '从 1 起'
+                        : 'From 1'
+                      : zh
+                        ? '自定义起始号'
+                        : 'Custom'}
+                </span>
+                <span className="text-muted"> {zh ? '（自动推断）' : '(auto)'}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setNumberingMode(inferredNumbering)
+                  setShowNumberingOverride(true)
+                }}
+                className="shrink-0 text-accent hover:underline"
+                data-testid="tg-filter-cache-num-advanced"
+              >
+                {zh ? '自定义 ▾' : 'Customize ▾'}
+              </button>
+            </div>
+          )}
         </div>
         </div>
 
