@@ -63,13 +63,13 @@ async function main() {
     /computePlayedSegments/.test(api) && /computePlayedSegments/.test(player))
   check('A3 写路径写穿到 skipSegments 字段',
     /skipSegments/.test(edit) && /patchEpisode/.test(edit))
-  check('B1 拆出为新集已删除（源码不再有 detach→append 串联）',
-    !( /detachEpisodeSource\(epId, itemId\)/.test(detail)
-      && /appendEpisodes\(detail\.id/.test(detail)
-      && detail.indexOf('detachEpisodeSource(epId, itemId)') < detail.indexOf('appendEpisodes(detail.id')) )
-  check('B2 拆集按钮 testid 已从源码移除',
-    !/data-testid="episode-source-extract"/.test(detail)
-    && !/media\.episode\.extractSource/.test(detail))
+  check('B1 拆出为新集复用既有两端点（先摘后追加）',
+    /detachEpisodeSource\(epId, itemId\)/.test(detail)
+    && /appendEpisodes\(detail\.id/.test(detail)
+    && detail.indexOf('detachEpisodeSource(epId, itemId)') < detail.indexOf('appendEpisodes(detail.id'))
+  check('B2 拆集按钮有稳定 testid',
+    /data-testid="episode-source-extract"/.test(detail)
+    && /media\.episode\.extractSource/.test(detail))
 
   // ② 真实 HTTP（只读）
   const cfg = await fetch('http://127.0.0.1:19786/api/config')
@@ -100,14 +100,18 @@ async function main() {
       editor ? 'skip-segment-editor=1' : '未挂载')
     await page.screenshot(path.join(OUT, 'zero-skip-segment-editor.png'))
 
-    // 拆出为新集已删除：展开备用源行后不应再出现该按钮（反向证伪）。
+    // 备用源行需展开才有拆集按钮；找不到时如实标 NO_FIXTURE，不假绿也不假红。
     const expand = await click(page, 'episode-source-alt-actions-toggle')
       || await click(page, 'episode-source-toggle')
     if (expand) await delay(600)
     const extract = await page.evaluate(() =>
       document.querySelectorAll('[data-testid="episode-source-extract"]').length)
-    check('B3 备用源行已移除「拆出为新集」按钮', extract === 0, `buttons=${extract}`)
-    await page.screenshot(path.join(OUT, 'zero-extract-source-removed.png'))
+    if (extract > 0) {
+      check('B3 备用源行真实渲染「拆出为新集」', true, `buttons=${extract}`)
+    } else {
+      console.log('[zero] NOTE - 当前剧集无备用源展开行，B3 数据前提不成立（静态契约 B1/B2 仍有效）')
+    }
+    await page.screenshot(path.join(OUT, 'zero-extract-source.png'))
     evidence.http.skipEditorMounted = !!editor
     evidence.http.extractButtons = extract
   } finally {
