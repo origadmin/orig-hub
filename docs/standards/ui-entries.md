@@ -63,12 +63,9 @@
 | `ingest-popover` | 入库三档概览（全局） | 底栏 · 上部右侧浮层 | 只给计数与最近几条；**数据只来自状态接口**（daemon `/api/activity` 聚合 → `useIngestGroups`），不得直连 TG 私有列表接口；不得提供取消/删除任务（全局层不改模块状态） |
 | `ingest-popover-overlay` | 关闭浮层（点外面） | 底栏 · 浮层遮罩 | 只关闭，不执行任何动作 |
 | `ingest-popover-close` | 关闭浮层 | 底栏 · 浮层头部 | 与 Esc / 点外面同一语义，只留这两个关闭入口 |
-| `ingest-popover-row` | 一档里的某个入库对象（非入口） | 底栏 · 浮层内 | 只陈述**内容名 + 条目进度**（+ 重复入库次数 `×N`）；不得印 TG 内部坐标（`#messageId`）、不得带行内动作 |
 | `ingest-popover-open-download` | 入库对象所属的域 = **下载域** | 底栏 · 浮层底部 | 跨域出口 = **导航**（`dlFilter=running`），一颗入口级按钮；不得改成「在 TG 查看」——入库对象是下载域的数据 |
 | `ingest-popover-error` | 取不到任务列表的原因（非入口） | 底栏 · 浮层内 | 必须直出原因，不得渲染成「没有任务」 |
 | `ingest-popover-unavailable` | cache 来源不可用的原因（非入口） | 底栏 · 浮层内 | 端点通但来源取不到（orig-tg 不可达/被关闭）时直出；行**不清空**（BUG-318） |
-| `ingest-cancelled-note` | 已取消的项数（非入口） | 底栏 · 浮层内底部 | 只报数；`cancelled` 不占三档（用户主动结束，不冒充待办） |
-| `ingest-bucket-*` | 某一档（在传/待处理/已完成）的计数（非入口） | 底栏 · 浮层内 | `data-count` 取自 `IngestOverview` 同名字段（与下载域徽标同源）；三档互斥，`cancelled` 归脚注 ⇒ 并集 = 全部对象 − 已取消 |
 | `ingest-sheet-speed-stale` | 速度「—」时的**无读数原因**（非入口） | 入库详情单 · 元信息行（BUG-776） | 只在速度无新鲜读数时出现；标注原因（排队中 / 已停滞 mm:ss / 等待读数），不许裸「—」装没事 |
 | `engine-status-popover` | 插件与引擎的此刻状态（非入口） | 底栏 · 连接状态点浮层 | **只陈述状态，不提供任何写动作**：重启的家在设置页（`restartEngine`）与 TG 面板（`restartTg`），底栏再加一颗就是第三个重复入口 |
 | `engine-status-overlay` | 关闭状态浮层（点外面） | 底栏 · 浮层遮罩 | 只关闭 |
@@ -227,7 +224,6 @@
 
 | testid | 受体 | 层 | 判据 |
 |---|---|---|---|
-| `playback-window-refusal` | 预烤被拒的原因（非入口） | 剧集详情 · 播放区顶 | 预算闸/工具缺失时必须直出原因，绝不伪装成「正在生成缓存」 |
 | `series-detail-layout` | 详情两栏布局（容器） | 剧集详情 · 主区 | minmax(0,1fr) 必留，缺则宽屏下右栏撑破容器 |
 | `series-fav-toggle` | 这部剧的收藏标记 | 详情 · 标题行右端 | 标记而非内容字节：data-fav 同步，点击不改任何文件与播放状态 |
 | `series-cover-frame` | 剧集主图（展示） | 详情 · 封面框 | 只展示；加载失败必须由 series-cover-fallback 直出原因，不得静默留白 |
@@ -243,7 +239,6 @@
 | `episode-poster-clear` | 这一集的挂图 | 选集行 · 封面角标 | 只清挂图引用，不删原图文件；无挂图时不渲染 |
 | `episode-source-browse` | 这一集的备用源（浏览/播放） | 源列表 · 行内 | 多源时先弹选择、单源直接播放；不改主源指针 |
 | `episode-source-move` | 这个源的槽位归属 | 源列表 · 行内 | 只改 media_episode 位置，不复制字节 |
-| `episode-source-extract` | 这个源（独立成集） | 源列表 · 行内 | 为新集建条目并复用同一字节，不得二次下载 |
 | `episode-image-series-filter` | 挂图候选集合（浏览） | 挂图选择弹窗 · 筛选 | 只按系列/归属过滤候选，不改已选 |
 | `episode-source-browse-picker` | 这一集的备用源集合（弹窗） | 弹出确认层 | 只决定「播哪个源」，不改写 detail / sources |
 | `episode-source-browse-option` | 单个备用源 | 选择弹窗 · 行 | 带 data-item-id；选中即播该源，不写库 |
@@ -434,3 +429,69 @@
 | `virtual-ohc-player-video` | 当前一集的原生 `<video>` | 播放层 · 主体 | `src` 为按集 Range 直投地址；切源禁 `v.src=` 直改（BUG-715），一律 `setActiveSrc`；`ended` 才连播下一集 |
 | `virtual-ohc-player-segments` | 合集分集按钮组 | 播放层 · 底部 | 一段一按钮、与 `meta.items` 等长；解码失败项标红 |
 | `virtual-ohc-player-failed-note` | 解码失败计数（非入口） | 播放层 · 底部 | 只在 `failed.size > 0` 出现；数字与标红项数一致 |
+
+## 已下线入口（存档；不参与 P8/P9 门禁）
+
+> 2026-11-11 清理 `check_ui_entries.py` 的 stale warn 时逐条核对：以下 5 个登记项在
+> `tauri-shell/src/**/*.tsx|jsx` **零命中**（只留在 BUG 档或验收脚本的历史文字里），
+> 说明对应 UI 已下线或从未落地。按门禁「入口被删就从登记表移除」的要求从上方表格摘除；
+> **判据原文保留在此存档**——它们是当时的设计约束，不是可以丢弃的历史垃圾。
+> 本节用列表而非表格，`load_registry()` 不会解析，因此不再触发 stale warn。
+> 若其中任一入口重新启用，必须重新登记回上方表格并补齐「受体 / 层 / 判据」。
+
+- `ingest-popover-row`（底栏 · 浮层内）：一档里的某个入库对象（非入口）。只陈述内容名 + 条目进度（+ 重复入库次数 `×N`）；不得印 TG 内部坐标（`#messageId`）、不得带行内动作。见 BUG-701。
+- `ingest-cancelled-note`（底栏 · 浮层内底部）：已取消的项数（非入口）。只报数；`cancelled` 不占三档（用户主动结束，不冒充待办）。见 BUG-701。
+- `ingest-bucket-*`（底栏 · 浮层内）：在传 / 待处理 / 已完成三档的计数（非入口）。`data-count` 取自 `IngestOverview` 同名字段；三档互斥，`cancelled` 归脚注 ⇒ 并集 = 全部对象 − 已取消。**这是前缀登记**：若该前缀的模板串重新出现，须重新登记。见 BUG-701。
+- `playback-window-refusal`（剧集详情 · 播放区顶）：预烤被拒的原因（非入口）。预算闸 / 工具缺失时必须直出原因，绝不伪装成「正在生成缓存」。见 BUG-844；预烤下线后播放窗口内每条均为 `retired`、拒绝态已不存在，故该横幅不再渲染。
+- `episode-source-extract`（源列表 · 行内）：把这个备用源独立成集。为新集建条目并复用同一字节，不得二次下载。见 BUG-738；当前 `SeriesDetail.tsx` 无此按钮，仅 `tauri-shell/verify/verify_zero_named_features.cjs` 与 BUG 档留有断言文字。
+
+## 存量补登记（2026-11-11：间接 `testId` / `testid` 字面量入口，40 项）
+
+> `check_ui_entries.py` 原扫描器只认 `data-testid="..."`，漏掉了以组件 prop
+> （`testId="x"`）或配置对象（`testid: 'x'`）传入、由公共组件渲染成 `data-testid` 的入口。
+> 本轮给扫描器加 `INDIRECT_RE` 后，这些入口纳入 P8/P9 强制登记，并顺带消除了
+> `media-dedupe`（`ContextBarSeriesActions.tsx:58`）与 `series-move-target-series`
+> （`SeriesDetail.tsx:4743`）两条「明明存在却被报 stale」的误报。以下逐条写出受体 / 层 / 判据。
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `collection-pack-preset` | 合集打包的切片预设 | 合集打包弹窗 · 预设选择 | 只改打包参数、不启动任务；选项与 `SLICE_PRESETS` 对齐 |
+| `dl-batch-bar` | 选中的这批下载任务 | 下载页 · 批量操作条 | 仅 `selected.size > 0` 出现；`countTestId` 与选择集同源计数 |
+| `dl-group-list` | 下载任务组列表（虚拟滚动容器） | 下载页 · 主区 | `VirtualList` 渲染；滚动不得重建整页，容器自身不带写动作 |
+| `dl-page` | 下载域整页（容器） | 下载页 · 根 | `PageTemplate` 实例；承载选择/批量/列表，自身无写动作 |
+| `download-item` | 单个下载任务行 | 下载页 · 任务行 | `TaskRow` 承载状态/选择/动作；整行可点（BUG-327） |
+| `download-retry` | 停住的任务（错误/已取消/已中断） | 下载页 · 任务行 · 动作 | 重试 = **整任务重跑**（BUG-322），title 必须明说，不冒充单条续传 |
+| `ffmpeg-hwaccel` | ffmpeg 硬解能力选项 | 设置页 · 工具诊断 | 值取自 `tgTools.ffmpeg.probe.hwaccels` 实测，不硬编码；探测到 ≠ 能用（BUG-714） |
+| `file-list-scroll` | 文件域列表（虚拟滚动容器） | 文件域 · 主区 | 只承载滚动、不承载写动作；`scrollbar-gutter:stable` 防宽度抖动 |
+| `file-sort-date` | 文件列表按时间排序 | 文件域 · 表头 | recent ↔ oldest 切换；箭头方向与当前序一致 |
+| `file-sort-size` | 文件列表按体积排序 | 文件域 · 表头 | 单击切到 size；与 title/date 三态互斥 |
+| `file-sort-title` | 文件列表按标题排序 | 文件域 · 表头 | 单击切到 title；与 size/date 三态互斥 |
+| `image-picker-shell` | 图片选择 / 大图查看弹层外壳 | 弹层 · 遮罩与面板 | `panelTestId` 指定内部面板；`overlayClosable` 决定能否点外关闭，遵循 dialog 关闭门禁 |
+| `ingest-group-golibrary` | 该入库组对应的库内内容 | 入库详情单 · 组行 · 动作 | 跨域出口 = 导航到媒体库；不在浮层里复制一份库视图 |
+| `ingest-group-remove` | 该入库组 | 入库详情单 · 组行 · 动作 | 只作用于本组 `latest`，不批量清全部任务 |
+| `ingest-group-row` | 单个入库任务组 | 下载页 · 入库列表行 | `TaskRow` 承载状态/选择/动作；整行可点 |
+| `ingest-sheet-entry-checkbox` | 组内单条入库对象 | 入库详情单 · 条目行 · 复选框 | 活跃中 / 不可下载时禁用；复选框 ≥16px、整行可点（BUG-327） |
+| `ingest-sheet-select-all-box` | 本单内全部可选条目 | 入库详情单 · 表头 · 全选框 | 无可选项或活跃中禁用；只全选「可选」集合，不把已禁用项算进来 |
+| `item-edit-content-type` | 条目的内容类型 | 条目编辑弹窗 · 字段 | 选项来自 `CONTENT_TYPES`；只改类型，不改字节 |
+| `item-edit-kind` | 条目的 kind（只读） | 条目编辑弹窗 · 字段 | 注册后不可变（BUG-190）；下拉只列当前值，`onChange` 为空实现 |
+| `items-selection-bar` | 选中的这批媒体条目 | 媒体库 · 条目视图 · 批量条 | `countTestId` 同源计数；只承载批量动作，不新增重复入口 |
+| `media-content-type-select` | 媒体库内容类型筛选 | 媒体库 · 工具栏 | 只改筛选、不写库；`NativeSelect` 统一样式，不另配尺寸/配色 |
+| `media-sort-select` | 媒体库排序方式 | 媒体库 · 工具栏 | 只改展示顺序；与内容类型筛选同排，不独占一整行 |
+| `page-template` | 通用页面骨架（默认 testId） | 全站 · 页面根 | `PageTemplate` 的 `testId` 默认值，可被各域覆盖；自身无写动作 |
+| `plugin-error` | 插件模板加载失败 | 插件页 · 错误态 | 直出 `error` 原因 + 重试；不得渲染成空页 |
+| `plugin-render-error` | 不支持的模板 layout | 插件页 · 错误态 | 明列允许的 layout（table/detail/form/dashboard），不静默降级 |
+| `series-selection-bar` | 选中的这批剧集 | 媒体库 · 剧集视图 · 批量条 | `countTestId` 同源计数；与条目视图批量条互斥，不同时出现 |
+| `series-split-select` | 拆剧时选中的这一集 | 剧集详情 · 拆分层 · 复选框 | 拆分中禁用；整行可点（BUG-327） |
+| `tg-channel-monitor-select` | 当前频道的监听状态 | TG 面板 · 频道行 · 下拉 | 与搜索框 / 返回按钮 / 头像共用 32px 高度 token（BUG-594） |
+| `tg-filter-cache-content-type-select` | 缓存入库规则的内容类型 | TG 面板 · 缓存入库弹窗 · 规则编辑 | 只改规则条件；与其他筛选同一行，不独占整行 |
+| `transcode-audio` | 转码音频编码器 | 转码面板 · 参数区 | 只改参数，不启动任务 |
+| `transcode-audio-bitrate` | 转码音频码率 | 转码面板 · 参数区 | 值以 kbps 字符串绑定；只改参数 |
+| `transcode-container` | 输出容器 | 转码面板 · 参数区 | 只改参数；容器与编码器组合须可播（BUG-122） |
+| `transcode-encoder` | 转码视频编码器 | 转码面板 · 参数区 | 无硬编码器时给 `hwUnavailable` 提示，不放行不可用选项（BUG-714） |
+| `transcode-hw-decode` | 硬件解码开关 / 档位 | 转码面板 · 参数区 | 能力探测必须真跑；硬解失败回落软解重试一次（BUG-716） |
+| `transcode-panel` | 转码面板整页（容器） | 转码面板 · 根 | 内滚动只作用于内容区、不含弹窗；自身无写动作 |
+| `transcode-scale` | 输出缩放高度 | 转码面板 · 参数区 | `null` = orig；只改参数 |
+| `transcode-source-dialog` | 转码源选择弹层 | 转码面板 · 源选择弹层 | 关闭只收起；遮罩遵循 dialog 关闭门禁 |
+| `transcode-source-res-filter` | 源列表按分辨率筛选 | 转码面板 · 源选择弹层 · 筛选条 | 与「全选过滤结果」联动，全选只作用于过滤后的集合（BUG-759） |
+| `transcode-source-size-filter` | 源列表按体积筛选 | 转码面板 · 源选择弹层 · 筛选条 | 与分辨率筛选并列；编码维待 ffprobe 字段，不假装已支持（BUG-759） |
+| `transcode-speed` | 转码速度预设 | 转码面板 · 参数区 | 只改参数；预设影响 `r_p`，须按内容实测（BUG-273） |

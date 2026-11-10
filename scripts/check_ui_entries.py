@@ -43,6 +43,11 @@ REGISTRY = os.path.join(ROOT, "docs", "standards", "ui-entries.md")
 # 由登记表按前缀登记（登记表里写 `a-*` 也算覆盖），见 `declared_prefix_match`。
 TESTID_RE = re.compile(r'data-testid="([^"]+)"')
 TEMPLATE_RE = re.compile(r"data-testid=\{\s*`([^`]+)`\s*\}")
+# 间接字面量：`testId="x"`（组件 prop）、`testid: 'x'`（配置对象）、`testid="x"`（属性）。
+# 这些字符串最终会由公共组件渲染成 `data-testid`，但旧扫描器只认 `data-testid="..."`，
+# 于是①登记表里明明存在的真实入口被误报 stale ②新增这类入口完全不触发 P8/P9 登记。
+# 负向后顾 `(?<![-\w])` 排除 `data-testid` 里的 `-testid`，避免与 TESTID_RE 混在一起。
+INDIRECT_RE = re.compile(r"(?<![-\w])(?:testId|testid)\s*[:=]\s*['\"]([^'\"]+)['\"]")
 SKIP_DIRS = {"node_modules", "dist", "verify"}
 
 
@@ -55,7 +60,7 @@ def iter_tsx(root: str):
 
 
 def scan_testids(root: str = SRC) -> tuple[set[str], set[str]]:
-    """返回 (字面量 testid 集合, 模板前缀集合)。"""
+    """返回 (字面量 testid 集合〔含间接 prop/对象属性〕, 模板前缀集合)。"""
     literal: set[str] = set()
     prefixes: set[str] = set()
     for path in iter_tsx(root):
@@ -65,6 +70,7 @@ def scan_testids(root: str = SRC) -> tuple[set[str], set[str]]:
         except OSError:
             continue
         literal.update(TESTID_RE.findall(text))
+        literal.update(INDIRECT_RE.findall(text))
         for tpl in TEMPLATE_RE.findall(text):
             # `a-${id}` → 前缀 `a-`
             cut = tpl.find("${")
@@ -177,23 +183,41 @@ def self_test() -> int:
             failed += 1
         else:
             print(f"self-test ok: {label} → {got}")
-    # 扫描器：能识别字面量、忽略模板串
+    # 扫描器：识别字面量 + 间接 prop/对象属性，忽略模板串；并反向证伪「撤掉间接识别会漏」
     import tempfile
 
+    src = (
+        '<div data-testid="lit-one" />\n'
+        '<div data-testid={`dyn-${x}`} />\n'
+        '<Button testId="via-prop" />\n'
+        "{ testid: 'via-object', onClick: noop }\n"
+    )
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "A.tsx"), "w", encoding="utf-8") as fh:
-            fh.write('<div data-testid="lit-one" />\n<div data-testid={`dyn-${x}`} />\n')
+            fh.write(src)
         literal, prefs = scan_testids(tmp)
-        if literal != {"lit-one"}:
-            print(f"self-test FAIL: 字面量扫描得到 {literal}")
+        want = {"lit-one", "via-prop", "via-object"}
+        if literal != want:
+            print(f"self-test FAIL: 字面量扫描得到 {literal}，期望 {want}")
             failed += 1
         else:
-            print("self-test ok: 只收字面量 testid")
+            print("self-test ok: 字面量 + 间接 prop/对象属性都收")
         if prefs != {"dyn-"}:
             print(f"self-test FAIL: 模板前缀得到 {prefs}")
             failed += 1
         else:
             print("self-test ok: 模板串按前缀收")
+        # 反向证伪：旧形态（只扫 data-testid 字面量）必须漏掉两个间接入口，
+        # 否则「加了 INDIRECT_RE」是恒绿装饰、撤掉也不会 FAIL。
+        old_only = set(TESTID_RE.findall(src))
+        if "via-prop" in old_only or "via-object" in old_only:
+            print("self-test FAIL: 旧扫描器不该识别间接 testid（反向证伪前提被破坏）")
+            failed += 1
+        elif not covered("via-prop", set(), {"via-prop": "| `via-prop` | x | y | z |"}, set()):
+            print("self-test FAIL: 间接入口无法由登记表覆盖")
+            failed += 1
+        else:
+            print("self-test ok: 撤掉间接识别 ⇒ 两个真实入口重新成为漏检/stale（反向证伪有效）")
     if failed:
         print(f"self-test: FAIL ({failed})")
         return 1
