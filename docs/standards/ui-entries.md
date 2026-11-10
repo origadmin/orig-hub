@@ -151,16 +151,27 @@
 | `tg-filter-cache-order-ep-{messageId}` | 顺序区某行视频的**集号徽标按钮**（点击进入编辑） | 缓存入库弹窗 · 顺序区 · 每行 | 显示该行真实落位号 `EP N`；点击 ⇒ 切换为 `tg-filter-cache-order-ep-input-{messageId}` 输入框（BUG-902-B） |
 | `tg-filter-cache-order-ep-input-{messageId}` | 顺序区某行视频的**集号内联输入框**（编辑态） | 缓存入库弹窗 · 顺序区 · 每行 | 数字、≥1；失焦/回车确认，写入该行覆盖并随提交下发 `episodeOverrides`（BUG-902-B） |
 | `tg-filter-cache-numbering` | 入库弹窗的**编号区**（季三选 + 集编号三选），已并入「入库编排」单块 | 缓存入库弹窗 · 入库编排块内（与顺序区合并，BUG-900） | **季在集之前**（用户 2026-11-10）：季 = 下一季（`(seasonCount)+1`）/ 当前最末季 / 自定义手填，`effSeason` 自动推导；集 = 追加（缺省）/ 从 1 起 / 自定义起始号；落位撞已占单集区间 ⇒ **并入主源/次源**（BUG-867 后 Append 缺省路径同语义）；该子区无独立边框、常驻显示（不随顺序区有无视频而消失） |
-| `tg-filter-cache-num-append` / `-fromStart` / `-custom` | 集编号方式单选（展开态） | 缓存入库弹窗 · 入库编排块 · 编号子区 | **默认隐藏**：编号方式由系统自动推断（标题能解析集号 ⇒ fromStart；否则已选剧集 ⇒ append；新剧集 ⇒ fromStart），折叠成一行「编号方式：<模式>（自动推断）+ 自定义 ▾」。**仅当推断不明确**（标题集号与已有分集相撞 / 跨包不连续）才自动展开；或用户点「自定义 ▾」手动展开。三选一互斥，选择即生效于本次提交（不记忆） |
+> 2026-11-11 更正：原行 `` `tg-filter-cache-num-append` / `-fromStart` / `-custom` `` 是**合并格式**，
+> `check_ui_entries.py` 把整格当成一个 testid，实际一个都没登记；且这三个字面量在代码中已不存在。
+> 现状是「自动推断 + 自定义 ▾」折叠态：标题能解析集号 ⇒ fromStart；否则已选剧集 ⇒ append；新剧集 ⇒ fromStart；
+> 仅推断不明确（标题集号与已有分集相撞 / 跨包不连续）或点 `tg-filter-cache-num-advanced` 才展开手动三选，
+> 选择只生效于本次提交（不记忆）。语义归 `tg-filter-cache-numbering`，动作归
+> `tg-filter-cache-num-advanced` / `tg-filter-cache-num-collapse`。
 | `tg-filter-cache-num-start` | 自定义**起始集号**输入（展开态） | 缓存入库弹窗 · 编号子区 | 展开且选「自定义起始号」时出现；数字、≥1；补缺号/跨包拼接用 |
 | `tg-filter-cache-num-advanced` | 编号方式「自定义 ▾」展开按钮 | 缓存入库弹窗 · 编号子区（折叠态） | 点击 = 把当前推断模式填入并展开手动三选；让设置更简单的入口 |
 | `tg-filter-cache-num-collapse` | 编号方式「收起 ▴」按钮 | 缓存入库弹窗 · 编号子区（展开态且非歧义时） | 点击 = 收回手动三选，恢复自动推断；歧义场景下不显示（强制展开） |
-| `tg-filter-cache-season-append` / `-latest` / `-custom` | 季三选单选 | 缓存入库弹窗 · 编号区（季区） | 下一季 = 现有季数+1；当前最末季 = 归入已存在的最末季；自定义 = 手填；非自定义显示「→ 将落入季 N」 |
+> 2026-11-11 更正：原行 `` `tg-filter-cache-season-append` / `-latest` / `-custom` `` 同样是合并格式且字面量已不在代码中。
+> 季三选语义（下一季 = 现有季数+1 / 当前最末季 / 自定义手填，非自定义显示「→ 将落入季 N」）归入
+> `tg-filter-cache-numbering`；自定义手填入口是 `tg-filter-cache-season-custom`。
 | `tg-filter-cache-season-custom` | 自定义**季号**输入 | 缓存入库弹窗 · 编号区（季区） | 只在选「自定义」时出现；数字、≥1 |
 | `tg-filter-cache-forecast` | 顺序区的**落位预测行**（已并入顺序区，BUG-900 去重） | 缓存入库弹窗 · 顺序区（BUG-775 / BUG-900） | 按当前编号方式实时算出「季 N · EP 区间」（只数视频成员）；提交前唯一可见的落位依据；图片挂图说明统一由顺序表头给出，避免与表头重复 |
-| `tg-filter-cache-tokens` / `tg-filter-cache-token` | 标题**拆分词** chips（空格 + `#`） | 缓存入库弹窗 · 标题输入下方 | 点选 = 以该段为标题（仍可在输入框自编辑）；用于从带噪音标题里挑出真剧集名 |
-| `tg-filter-cache-add-rule-row` / `tg-filter-cache-add-rule` | 「添加到收集规则」勾选框 | 缓存入库弹窗底部 | 默认勾选（延续 BUG-484 标题即筛选）；取消 ⇒ 只入库不建规则 |
-| `tg-filter-cache-rule-keywords` / `-rule-keyword-input` / `-rule-keyword` | **收集规则关键词**（可编辑 + 拆分词点选） | 缓存入库弹窗底部（勾选后出现） | 收集规则**就一条**；关键词可能只是标题里**部分**文字 —— 默认取标题（单段）/ 空（多段），可点选拆分词、可手动改写；**清空 = 不建规则**（用户 2026-11-10 校准） |
+| `tg-filter-cache-tokens` | 标题**拆分词** chips 容器 | 缓存入库弹窗 · 标题输入下方 | 只在标题含空格/`#` 时出现；本身无动作 |
+| `tg-filter-cache-token` | 拆分词中的一段（点选为剧集名） | 缓存入库弹窗 · 标题输入下方 · chips | 点选 = 以该段为标题（仍可在输入框自编辑）；用于从带噪音标题里挑出真剧集名 |
+| `tg-filter-cache-add-rule-row` | 「添加到收集规则」勾选行（容器） | 缓存入库弹窗底部 · 规则区 | 只在勾选后出现关键词编辑区；本身不写库 |
+| `tg-filter-cache-add-rule` | 「添加到收集规则」勾选框 | 缓存入库弹窗底部 · 规则区 · 行内 | 默认勾选（延续 BUG-484 标题即筛选）；取消 ⇒ 只入库不建规则 |
+| `tg-filter-cache-rule-keywords` | **收集规则关键词**区（容器） | 缓存入库弹窗底部（勾选后出现） | 收集规则**就一条**；不提供「新建第二条」入口 |
+| `tg-filter-cache-rule-keyword-input` | 该条规则的关键词文本（编辑） | 缓存入库弹窗 · 规则区 · 编辑态 | 只在编辑态出现；默认取标题（单段）/ 空（多段）；**清空 = 不建规则**（用户 2026-11-10 校准） |
+| `tg-filter-cache-rule-keyword` | 拆分词候选（点选填入关键词） | 缓存入库弹窗 · 规则区 · 编辑态 | 只在多段标题时出现；点选只改 draft，不直接提交 |
 | `viewer-sequence` | 本次打开的**播放序列**（无剧集归属时「选集」TAB 的内容） | 播放页 · 右栏「选集」TAB | BUG-835：右栏是固定版式，不能因无 `seriesId` 整栏消失；序列取自 `MediaViewer` 的 `items` 单一真源，与有剧集时的 `EpisodeList` 共用同一槽位 |
 | `viewer-sequence-item` | 播放序列中的一集（切到该集） | 播放页 · 右栏「选集」TAB · 清单 | 受体是「看哪一集」而非内容字节 ⇒ 属清单；点击只调 `onIndex`，不改任何字节 |
 | `viewer-status-bar` | 播放页**状态底栏**容器 | 播放页 · 底部（BUG-836） | 依据 BUG-794「状态监控只在底栏」；恒定渲染、不随 TAB/剧集有无变化；三段 = 播放文件位置 / 缓存进度 / 缓存文件；不得出现剧情正文（BUG-835 撤销 `viewer-text`） |
@@ -360,3 +371,66 @@
 | `import-dir` | 待扫描的磁盘目录（输入） | 导入弹窗 · 首行 | 只填路径，不触发扫描；不预填开发期残留路径（BUG-143） |
 | `import-scan` | 该目录的文件清单（读取） | 导入弹窗 · 首行 · 动作 | 只读扫描、不入库；扫描中禁用，空路径禁用 |
 | `import-confirm` | 勾选的这批文件（登记入库） | 导入弹窗 · 底栏 · 主操作 | 只写库不搬字节；类型固定 main，改类型走条目编辑；零勾选时禁用 |
+
+### 存量补登记（2026-11-11：合并格式失效 + 历史漏登，32 行）
+
+> 起因：`python scripts/check_ui_entries.py` 在 HEAD 已红 39 项。其中 7 项是上节三组
+> **合并格式登记行**静默失效（已拆成单行），另 32 项从未登记。这里按「受体 / 层 / 可反驳判据」
+> 补齐，不以 `--update-baseline` 把新入口塞进历史豁免名单（那会让门禁失去意义）。
+
+#### 播放器错误态（components/media/VideoPlayer.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `player-open-original-fatal` | 当前播放条目的原始字节文件 | 播放页 · 致命解码错误遮罩 · 动作 | 只在 fatal 分支出现；点击只打开原文件，不重试播放、不改播放源（BUG-716 软/硬解回落已穷尽） |
+| `player-open-original-halted` | 同上 | 播放页 · 停滞遮罩 · 动作 | 只在 halted 分支出现；同一时刻至多一个「打开原文件」按钮，两个态不得同屏 |
+
+#### 移动对话框落位预览（components/media/SeriesDetail.tsx，BUG-771 切片 D）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `series-move-preview` | 提交前的落位预览（容器，非入口） | 剧集详情 · 移动对话框 · 确认前 | 只读目标剧分集表；不写库、不触发移动 |
+| `series-move-preview-title` | 预览标题（非入口） | 移动对话框 · 预览头 | 固定「落位预览（提交前）」文案，不含集号 |
+| `series-move-preview-slot` | 目标槽位（剧 / 季 / 集） | 移动对话框 · 预览头 | 集号原样取 `moveTargetEpisodeNo`；出现 `+1` / `+i` 累加即 FAIL |
+| `series-move-preview-landing` | 目标槽位占用结论 | 移动对话框 · 预览主体 | 本剧直用 `detail.episodes`、跨剧 `getSeries(moveTargetSeriesId)`；按 `episodeNo..episodeNoEnd` 判占用，只比等号漏合集即 FAIL |
+| `series-move-preview-unknown` | 目标剧分集未读到的未知态 | 移动对话框 · 预览主体 | 与 `landing` 互斥；未读到绝不画成「槽位为空」 |
+| `series-move-preview-rule` | 不累加 / 不后移的规则说明（非入口） | 移动对话框 · 预览底 | 明写不累加集号、不后移原有集；文案消失即 FAIL |
+
+#### TG 频道 / 缓存入库弹窗（components/TgPanel.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `tg-channel-pinned-badge` | 频道置顶标记（读数，非入口） | TG 面板 · 频道行 · 徽标 | 只在置顶频道渲染；不承担置顶/取消置顶动作 |
+| `tg-filter-cache-header` | 缓存入库弹窗固定头（容器） | 弹窗 · 三段式头 | `shrink-0` 不滚动；不含可变高度列表（BUG-900） |
+| `tg-filter-cache-body` | 弹窗唯一滚动区 | 弹窗 · 三段式中段 | `min-h-0 flex-1 overflow-y-auto`；内容再长也不裁切底栏 |
+| `tg-filter-cache-footer` | 弹窗固定底栏（提交动作所在） | 弹窗 · 三段式底 | 恒定可达，不随 body 滚动消失 |
+| `tg-filter-cache-rule-edit` | 该条收集规则关键词（进入编辑） | 缓存入库弹窗 · 规则区 · 展示态 | 只切编辑态，不新建第二条规则；编辑态时自身不渲染 |
+| `tg-filter-cache-rule-keyword-display` | 当前规则关键词读数（非入口） | 缓存入库弹窗 · 规则区 | 有值 / 空两态三元互斥，同时只渲染一处；空 = 不建规则 |
+| `tg-filter-cache-rule-done` | 关键词编辑完成 | 缓存入库弹窗 · 规则区 · 编辑态 | 只收起编辑态、保留 draft，不直接入库 |
+| `tg-filter-cache-rule-clear` | 清空规则关键词 | 缓存入库弹窗 · 规则区 · 编辑态 | 清空 draft 并退出编辑态 = 不建规则；不删除已入库内容 |
+| `tg-link-ingest` | 链接卡片指向的内容（直接入库） | 浏览面 · 链接气泡 · 行内动作 | 复用 `FilterCacheDialog` 走缓存入库、零播放（BUG-769 处置 2）；被引用内容是组/相册时只入当前预览这一条，文案如实告知 |
+
+#### 已完成收集规则历史弹层（components/TgPanel.tsx · shell/ContextBar.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `tg-history-menu` | 已完成规则历史弹层（开关） | 顶栏 ContextBar · 徽标 | 只展开/收起历史，不新建规则、不重新监听；`aria-expanded` 与实际开合一致 |
+| `tg-history-count` | 已完成规则条数（读数） | 顶栏 ContextBar · 徽标 | 数字与历史列表行数一致；无已完成规则时不渲染徽标 |
+| `tg-history-overlay` | 历史弹层遮罩 | 浏览面 · 遮罩 | 点击外部关闭；遮罩本身不承载确认/删除动作 |
+| `tg-history-close` | 关闭历史弹层 | 历史弹层 · 头部 | 只关闭，不改任何规则状态 |
+| `tg-history-empty` | 无已完成规则的空态 | 历史弹层 · 内容区 | 与 `tg-history-row` 列表互斥，不与空态文案并列渲染行 |
+| `tg-history-row` | 一条已完成收集规则 | 历史弹层 · 列表行 | 带 `data-filter-id`；只读展示 + 行内重新监听 |
+| `tg-history-relisten` | 该条规则重新启用监听 | 历史弹层 · 列表行 · 动作 | 只作用于本行的 `data-filter-id`，不批量重启全部规则 |
+
+#### 虚拟合集播放（domains/plugins/TranscodePanel.tsx · components/media/VirtualOhcPlayer.tsx）
+
+| testid | 受体 | 层 | 判据 |
+|---|---|---|---|
+| `transcode-source-virtual-play` | 勾选的这批源（生成虚拟 .ohc 并播放） | 转码面板 · 源列表 · 底部动作 | 零勾选 / 启动中禁用；走 `createOhc` + `VirtualOhcPlayer`，不触发服务端重编码 |
+| `virtual-ohc-player-close` | 关闭虚拟合集播放层 | 播放层 · 头部 | 只关闭，不改 `.ohc` 索引文件 |
+| `virtual-ohc-player-error` | 索引读取 / 播放错误（非入口） | 播放层 · 错误区 | 与 loading / empty / video 互斥 |
+| `virtual-ohc-player-loading` | 读取 `.ohc` 索引中（非入口） | 播放层 · 内容区 | `meta` 未到时显示，不与 `<video>` 同屏 |
+| `virtual-ohc-player-empty` | 合集无可播放集（非入口） | 播放层 · 内容区 | `count === 0` 时显示，不渲染 `<video>` |
+| `virtual-ohc-player-video` | 当前一集的原生 `<video>` | 播放层 · 主体 | `src` 为按集 Range 直投地址；切源禁 `v.src=` 直改（BUG-715），一律 `setActiveSrc`；`ended` 才连播下一集 |
+| `virtual-ohc-player-segments` | 合集分集按钮组 | 播放层 · 底部 | 一段一按钮、与 `meta.items` 等长；解码失败项标红 |
+| `virtual-ohc-player-failed-note` | 解码失败计数（非入口） | 播放层 · 底部 | 只在 `failed.size > 0` 出现；数字与标红项数一致 |
