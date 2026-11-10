@@ -1949,6 +1949,12 @@ pub struct EnqueueCacheReq {
     /// BUG-766：目标季号（「第二季」场景；缺省 1 = 现状）。
     #[serde(rename = "seasonNo", default)]
     pub season_no: Option<i64>,
+    /// BUG-883：入库弹窗里选定的**批级内容类型**（正片 / PV / PT / 花絮 / 预告 /
+    /// 特典 / 其它）。这是内容类型的产生点：随入队请求一次下发，由入队登记协程
+    /// 写到这批 `media_item.content_type`。缺省 = 后端列默认 `main`（兼容自动归档
+    /// 与旧调用方）。导入目录与条目事后编辑都不产生这个字段。
+    #[serde(rename = "contentType", default)]
+    pub content_type: Option<String>,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -1975,6 +1981,10 @@ pub(crate) async fn enqueue_cache_task_core(
     if req.message_ids.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "messageIds is empty"));
     }
+    // BUG-883：整批先校验内容类型枚举，非法值直接 422。与 `import_media_items` 同一把
+    // 尺子（`ITEM_CONTENT_TYPES`），不允许「任务已入队、类型却写不进去」的半截状态，
+    // 也不静默兜底成 main（非法状态不可表达）。
+    validate_ingest_content_type(req.content_type.as_deref())?;
     // BUG-595：`seriesId` → 归档键，**必须在建任务之前**解析。
     // 解析失败就直接 422/404：否则任务会按 caption 另建一部剧，用户看到的是
     // 「我明明选了『X』，结果多出一部同名剧集」——比报错难查得多。
@@ -2144,8 +2154,12 @@ pub(crate) async fn enqueue_cache_task_core(
         let msg_ids = req.message_ids.clone();
         // BUG-436 补强：筛选词贯穿到 T0 登记（enqueue 时即落正确标题，不依赖 worker 轮到）。
         let title_hint = req.title_hint.clone();
+        // BUG-883：入库动作的批级内容类型。登记与写类型串在**同一个协程**里：
+        // T0 先建条目，再按 ref 回写 content_type，二者之间没有客户端可见的竞态窗口。
+        let content_type = req.content_type.clone();
         tokio::spawn(async move {
             register_enqueued_items(&st_bg, chat_id, &msg_ids, title_hint.as_deref()).await;
+            apply_ingest_content_type(&st_bg, chat_id, &msg_ids, content_type.as_deref()).await;
         });
     }
     Ok(json!(task))
@@ -3151,6 +3165,62 @@ pub async fn strengthen_registered_item(
     };
     if let Err(e) = st.store.update_media_item(id, &patch).await {
         st.push_log(&format!("cache ingest strengthen #{id} failed: {e}"));
+    }
+}
+
+/// BUG-883：入库内容类型枚举校验。抽成纯函数是为了可测：HTTP 层与自动归档共用
+/// 同一把尺子，非法值在**任务入队之前**就 422，不产生「任务已建、类型没写」的半截状态。
+pub fn validate_ingest_content_type(content_type: Option<&str>) -> Result<(), ApiError> {
+    if let Some(ct) = content_type {
+        if !crate::media::ITEM_CONTENT_TYPES.contains(&ct) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "contentType must be one of: main, pv, pt, omake, trailer, special, other",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// BUG-883：把入库弹窗选定的批级内容类型写到该批条目。
+///
+/// 由入队登记协程在 `register_enqueued_items` **之后**调用：T0 先把 `media_item`
+/// 建出来（file_path=NULL 的事实行），再按 `(source=tg, ref=chat:msg)` 回写类型。
+/// 两步串在同一协程里，没有客户端可见的竞态窗口；复用 `update_media_item` 的
+/// 既有 PATCH 写路径，其余字段由 existing 兜底，不会被这一步覆盖。
+pub async fn apply_ingest_content_type(
+    st: &Arc<AppState>,
+    chat_id: i64,
+    msg_ids: &[i64],
+    content_type: Option<&str>,
+) {
+    if let Some(ct) = content_type {
+        for msg_id in msg_ids {
+            let ref_key = format!("{chat_id}:{msg_id}");
+            match st.store.item_id_by_ref("tg", &ref_key).await {
+                Ok(Some(id)) => {
+                    if let Err(e) = st
+                        .store
+                        .update_media_item(
+                            id,
+                            &crate::media::ItemPatch {
+                                content_type: Some(ct.to_string()),
+                                ..Default::default()
+                            },
+                        )
+                        .await
+                    {
+                        st.push_log(&format!("cache ingest content type for #{id} failed: {e}"));
+                    }
+                }
+                Ok(None) => {
+                    st.push_log(&format!("cache ingest content type: no item for {ref_key}"))
+                }
+                Err(e) => st.push_log(&format!(
+                    "cache ingest content type lookup {ref_key} failed: {e}"
+                )),
+            }
+        }
     }
 }
 
@@ -16972,6 +17042,7 @@ mod tests {
                 numbering_mode: None,
                 numbering_start: None,
                 season_no: None,
+                content_type: None,
             },
         )
         .await
@@ -17084,6 +17155,7 @@ mod tests {
                 numbering_mode: None,
                 numbering_start: None,
                 season_no: None,
+                content_type: None,
             },
         )
         .await
@@ -17180,6 +17252,7 @@ mod tests {
                 numbering_mode: None,
                 numbering_start: None,
                 season_no: None,
+                content_type: None,
             },
         )
         .await
@@ -17229,6 +17302,7 @@ mod tests {
                 numbering_mode: None,
                 numbering_start: None,
                 season_no: None,
+                content_type: None,
             },
         )
         .await
@@ -17270,6 +17344,7 @@ mod tests {
                 numbering_mode: None,
                 numbering_start: None,
                 season_no: None,
+                content_type: None,
             },
         )
         .await
@@ -17294,6 +17369,7 @@ mod tests {
                     numbering_mode: None,
                     numbering_start: None,
                     season_no: None,
+                    content_type: None,
                 },
             )
             .await
@@ -17491,6 +17567,7 @@ mod tests {
                 numbering_mode: None,
                 numbering_start: None,
                 season_no: None,
+                content_type: None,
             },
         )
         .await
@@ -18564,6 +18641,110 @@ mod tests {
             .expect("fallback must still resolve");
         assert_ne!(sid2, existing, "回退路径不得复用别人的剧集");
     }
+
+    /// BUG-883：内容类型是**入库动作**的选择项，必须一次贯穿到 `media_item.content_type`。
+    /// 牙齿：装回「不写类型」的旧实现必须回读到缺省 `main`，证明回读判据不是恒绿。
+    #[tokio::test]
+    async fn bug883_ingest_content_type_reaches_media_item() {
+        use axum::http::StatusCode;
+        let dir = scratch_dir("bug883_content_type");
+        let st = cache_fixture_state(&dir, vec![], vec![]).await;
+        let chat = CACHE_FIXTURE_CHAT;
+
+        // ① 枚举校验：全合法值放行、非法值 422、缺省放行。
+        for ct in crate::media::ITEM_CONTENT_TYPES {
+            assert!(
+                super::validate_ingest_content_type(Some(ct)).is_ok(),
+                "{ct} 必须是合法入库类型"
+            );
+        }
+        assert_eq!(
+            super::validate_ingest_content_type(Some("bogus"))
+                .unwrap_err()
+                .status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "非法类型必须 422，不静默兜底成 main"
+        );
+        assert!(super::validate_ingest_content_type(None).is_ok());
+
+        // ② 真实走一次入队（选 PV），回读落库值。
+        let msg = 8831;
+        let (status, _) = enqueue_call(
+            st.clone(),
+            super::EnqueueCacheReq {
+                chat_id: chat,
+                message_ids: vec![msg],
+                group_id: None,
+                dir: None,
+                title_hint: None,
+                series_key: None,
+                series_hint: None,
+                series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: Some("pv".to_string()),
+            },
+        )
+        .await
+        .expect("带 PV 的入库请求必须成功");
+        assert_eq!(status, StatusCode::OK);
+        let id = wait_item_id(&st, &format!("{chat}:{msg}")).await;
+        let mut got = String::new();
+        for _ in 0..200 {
+            if let Some(item) = st.store.get_media_item(id).await.unwrap() {
+                got = item.content_type.clone();
+                if got == "pv" {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert_eq!(got, "pv", "入库选 PV ⇒ 落库 content_type 必须是 pv");
+
+        // ③ 反向证伪：旧实现不写类型（apply 传 None）⇒ 回读必须保持缺省 main。
+        let msg2 = 8832;
+        let (id2, _) = super::register_media_item_t0(&st, chat, msg2, false, None, None, None)
+            .await
+            .expect("反向夹具必须登记成功");
+        super::apply_ingest_content_type(&st, chat, &[msg2], None).await;
+        let item2 = st.store.get_media_item(id2).await.unwrap().unwrap();
+        assert_eq!(
+            item2.content_type, "main",
+            "旧实现不写类型时必须保持 main，否则 ② 的回读断言是恒绿"
+        );
+
+        // ④ 非法值必须在入队前被拒，且不留条目。
+        let err = enqueue_call(
+            st.clone(),
+            super::EnqueueCacheReq {
+                chat_id: chat,
+                message_ids: vec![8833],
+                group_id: None,
+                dir: None,
+                title_hint: None,
+                series_key: None,
+                series_hint: None,
+                series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: Some("bogus".to_string()),
+            },
+        )
+        .await
+        .expect_err("非法类型必须被拒");
+        assert_eq!(err.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            st.store
+                .item_id_by_ref("tg", &format!("{chat}:8833"))
+                .await
+                .unwrap()
+                .is_none(),
+            "被拒的入库不得产生条目"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 // 内联单页（无外部资源）：浏览器打开 http://127.0.0.1:9877 即可完成
@@ -18744,4 +18925,5 @@ mod proxy_budget_tests {
         assert_eq!(u.evictable_bytes, 0, "新手护期内不得算作可回收");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
 }

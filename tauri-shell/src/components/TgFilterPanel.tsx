@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
+import type { ContentType } from '../api/media'
 import { TgThumb } from './tg/TgThumb'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { t } from '../i18n'
@@ -58,6 +59,8 @@ interface Props {
     title: string
     /** BUG-766：编号方案（弹窗编号区三选一），批量对每个单元分别生效 */
     numbering?: { mode: 'append' | 'fromStart' | 'custom'; startNo?: number; season: number }
+    /** BUG-883：入库弹窗选定的批级内容类型；无 UI 的纯 API 调用方缺省 `main` */
+    contentType?: ContentType
   } | null>
 }
 
@@ -422,6 +425,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           numberingMode: choice.numbering?.mode ?? 'append',
           numberingStart: choice.numbering?.startNo,
           seasonNo: choice.numbering?.season ?? 1,
+          /* BUG-883：与单条 / 相册入库同一个弹窗选定的内容类型，逐单元下发。 */
+          contentType: choice.contentType ?? 'main',
           // BUG-596：**不再传 `seriesKey` / `seriesHint`**。
           //
           // 旧实现把「筛选规则 id」当剧集身份（`tg:filter:{id}`），于是一条规则命中的

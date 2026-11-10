@@ -259,8 +259,9 @@ export function ItemEditDialog(props: {
               </span>
             )}
           </span>
-          {/* ②c：内容类型 + 水印。与入库批量下拉共用 `CONTENT_TYPES` / 同一 NativeSelect，
-              编辑态与入库态不允许出现两份不同的类型清单。 */}
+          {/* ②c：内容类型 + 水印。BUG-883：这里是**事后修正**，不是类型的产生点 ——
+              产生点是入库动作的批级选择项。两处共用 `CONTENT_TYPES` / 同一 NativeSelect，
+              不允许出现两份不同的类型清单。 */}
           <label className="flex items-center gap-2">
             <span className="shrink-0 text-[11px] text-muted">
               {t('media.contentType.label')}

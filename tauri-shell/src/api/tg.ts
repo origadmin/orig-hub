@@ -16,6 +16,7 @@ import type {
 } from '../types'
 import { t } from '../i18n'
 import { classifyTgReason, logTgReason } from '../lib/tgReason'
+import type { ContentType } from './media'
 
 /** orig-tg 起始端口（与 Rust 侧 orig-tg 默认端口一致；仅作**初值**） */
 export const TG_PORT = 19787
@@ -684,6 +685,12 @@ export async function enqueueCacheTask(opts: {
   numberingStart?: number
   /** BUG-766：目标季号（「第二季」场景；缺省 1）。 */
   seasonNo?: number
+  /**
+   * BUG-883：入库弹窗里选定的**内容类型**（正片 / PV / PT / 花絮 / 预告 / 特典 / 其它）。
+   * 内容类型是入库这一刻的选择项，随入队请求一次下发，由引擎写到该批 `media_item`
+   * 的 `content_type`；不传 = 后端缺省 `main`（兼容旧调用方）。
+   */
+  contentType?: ContentType
 }): Promise<TgCacheTask & { alreadyIngested?: boolean }> {
   return request<TgCacheTask & { alreadyIngested?: boolean }>('/api/tg/cache/tasks', {
     method: 'POST',
@@ -698,6 +705,7 @@ export async function enqueueCacheTask(opts: {
       numberingMode: opts.numberingMode,
       numberingStart: opts.numberingStart,
       seasonNo: opts.seasonNo,
+      contentType: opts.contentType,
     }),
   })
 }

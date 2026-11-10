@@ -193,6 +193,9 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                         numbering_mode: None,
                         numbering_start: None,
                         season_no: None,
+                        // BUG-883：自动归档没有入库弹窗 ⇒ 不产生内容类型，
+                        // 落库走 media_item 列缺省 `main`。
+                        content_type: None,
                     };
                     if let Err(e) =
                         crate::routes::enqueue_cache_task_core(state.clone(), req).await

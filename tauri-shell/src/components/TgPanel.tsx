@@ -66,8 +66,8 @@ import type {
   CaptionSeg,
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
-import { listSeries, patchSeries } from '../api/media'
-import type { MediaSeries } from '../api/media'
+import { listSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
+import type { MediaSeries, ContentType } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -2422,6 +2422,8 @@ export function TgPanel(
         numberingMode: choice.numbering?.mode ?? 'append',
         numberingStart: choice.numbering?.startNo,
         seasonNo: choice.numbering?.season ?? 1,
+        /* BUG-883：入库这一刻选定的内容类型，随入队请求一次下发到落库。 */
+        contentType: choice.contentType,
       })
       // BUG-595：记住这次的选择，同 chat+组再入库时预选它（二次入库不必重打）。
       writeIngestMemory(target.chatId, target.groupId, label)
@@ -4740,6 +4742,12 @@ interface IngestChoice {
    * undefined = 保持原序（后端按传入顺序落位，二者等价）。
    */
   orderedMessageIds?: number[]
+  /**
+   * BUG-883（用户「PT PV 花絮等等是作为入库的选择项」）：**入库这一刻**选定的
+   * 内容类型。它是批级选择项，随入队请求一次下发到该批 `media_item.content_type`；
+   * 导入目录与条目事后编辑都不是这个字段的产生点（后者只是修正）。
+   */
+  contentType: ContentType
 }
 
 /**
@@ -4920,6 +4928,12 @@ function FilterCacheDialog(props: {
    * （清空选中态）。`query` 始终是这些词的 `join(' ')`，故筛选/匹配照常工作。
    */
   const [pickedSegments, setPickedSegments] = useState<string[]>([])
+  /**
+   * BUG-883（用户「PT PV 花絮等等是作为入库的选择项」）：内容类型是**入库这一步**
+   * 的批级选择项。默认 `main` 与后端列缺省一致；选定值随 `IngestChoice.contentType`
+   * 一次下发到该批条目。导入目录不产生这个字段，条目事后编辑只是修正、不是产生点。
+   */
+  const [contentType, setContentType] = useState<ContentType>('main')
   /*
    * ★ BUG-766（用户 2026-11-04：「入库3条件…这些都应该是入库的时候可选的,
    *    单个视频就算了,多个视频必然存在顺序问题」）：**编号区 + 顺序区**。
@@ -5095,6 +5109,7 @@ function FilterCacheDialog(props: {
         seriesId: chosen.id,
         title: chosen.title,
         addToRule,
+        contentType,
         ruleKeyword: ruleKeyword.trim(),
         numbering: {
           mode: numberingMode,
@@ -5119,6 +5134,7 @@ function FilterCacheDialog(props: {
     props.onSubmit({
       title: trimmed,
       addToRule,
+      contentType,
       ruleKeyword: ruleKeyword.trim(),
       numbering: {
         mode: numberingMode,
@@ -5417,6 +5433,30 @@ function FilterCacheDialog(props: {
             </div>
           </div>
         ) : null}
+
+        {/* ★ BUG-883：内容类型是**入库这一步**的批级选择项（用户「PT PV 花絮等等
+            是作为入库的选择项」）。与编号方案、收集规则并列，不在导入目录里，
+            也不是条目事后编辑才出现的字段；选择随入队请求一次下发。 */}
+        <div
+          className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5"
+          data-testid="tg-filter-cache-content-type"
+        >
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-[11px] text-muted">{t('media.contentType.label')}</span>
+            <NativeSelect
+              value={contentType}
+              onChange={(v) => setContentType(v as ContentType)}
+              options={CONTENT_TYPES.map((ct) => ({
+                value: ct,
+                label: t(contentTypeLabelKey(ct)),
+              }))}
+              ariaLabel={t('media.contentType.label')}
+              testId="tg-filter-cache-content-type-select"
+              className="min-w-0 flex-1"
+              triggerClassName="h-7 border-border bg-surface-2"
+            />
+          </div>
+        </div>
 
         {/* ★ BUG-766 编号区：季（与集同级的 追加/最新/自定义）+ 集编号方式三选。
             季排在集之前（用户 2026-11-10：「顺序应该在集之前」）；季号自动推导 effSeason，

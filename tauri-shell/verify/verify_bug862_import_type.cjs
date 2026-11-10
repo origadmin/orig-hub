@@ -8,15 +8,17 @@
  *     因为导入目录这个按钮绝对不可能出现这部分相关的设计.」
  *
  * 判据（缺一不算通过）：
- *   A. vite 服务的 ImportDialog 模块**不再含** `import-content-type`，且入库类型钉死 `main`。
+ *   A. vite 服务的 ImportDialog 模块**不再含** `import-content-type`，且不再写
+ *      `contentType` 字段（BUG-883：导入目录不产生内容类型，缺省由后端列 DEFAULT main 兜底）。
  *   B. 真实渲染：弹窗内 `select` 数 = 0；整页无 `import-content-type`。
  *   C. 真实链路：扫描一个真临时目录 → 点 `import-confirm` → 截获 `POST /api/media/items`
- *      的请求体，断言 `items[0].contentType === 'main'`（不是"源码里看着像 main"）。
+ *      的请求体，断言 `items[0].contentType === undefined`（不是"源码里看着没有"）；
+ *      类型由入库动作的批级选择项产生，见 verify_bug883_ingest_content_type.cjs。
  *   D. 夹具自清：删掉导入的条目 + 删临时目录，残留断言 = 0。
  *
  * 反恒绿：
- *   - C 段的截获器在断言前先自检"截获到了至少一个请求"，否则 `items[0]` 取空会静默
- *     变成 undefined !== 'main' —— 那种红是假红，指示不了根因；
+ *   - C 段的截获器在断言前先自检"截获到了至少一个请求"，且请求体带夹具路径，
+ *     否则 `items[0]` 取空会静默变成 undefined === undefined —— 那种绿是假绿；
  *   - B 段同时断言弹窗**确实打开了**（`import-dialog` 存在），避免"弹窗没开所以没有
  *     select"这种恒绿通过。
  */
@@ -59,7 +61,7 @@ async function checkModule(app) {
   const code = r.ok ? await r.text() : ''
   check('ImportDialog 模块可取', r.ok && code.length > 0, `http=${r.status}`)
   check('已无 import-content-type', !code.includes('import-content-type'))
-  check('入库类型钉死 main', /contentType:\s*['"]main['"]/.test(code))
+  check('导入链路不产生内容类型字段', !/contentType\s*:/.test(code))
   // 反向证伪：同一份模块里必须仍能读到"入库动作"，否则"没有下拉"可能只是文件变空。
   check('模块仍含入库调用（非空壳）', code.includes('importMediaItems(') && code.includes('scanDirectory('))
 }
@@ -143,7 +145,7 @@ async function checkUi(browser, app, daemon, tmpDir, fixtureName) {
   check('请求体可解析', payload !== null && Array.isArray(payload.items), bodies[0].slice(0, 160))
   const item = payload && payload.items ? payload.items[0] : null
   check('请求体带路径', item && String(item.path).indexOf(fixtureName) >= 0, item && item.path)
-  check("入库 contentType === 'main'", item && item.contentType === 'main', item && item.contentType)
+  check("导入请求不携带 contentType（类型由入库动作产生）", item && item.contentType === undefined, item && item.contentType)
   return fixtureName
 }
 

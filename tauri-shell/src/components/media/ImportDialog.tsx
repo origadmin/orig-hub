@@ -71,14 +71,10 @@ export function ImportDialog(props: {
           kind: f.kind,
           size: f.size,
           /*
-           * BUG-862（用户 2026-11-10 第 4 条：「导入本地目录这个按钮绝对不可能
-           * 出现 PT/PV/花絮相关的设计」）：内容类型是**剧集域**的维度（只为
-           * 「PV/花絮不占集号」而存在），正确落点是 `ItemEditDialog` 的
-           * 「编辑条目」——按条目改。这里曾在入库前加「本批统一类型」下拉，
-           * 让库级导入动作背上剧集语义，是越权叠加。导入即 `main`，要改类型
-           * 去条目编辑里改（单一真源）。
+           * BUG-883（用户「PT PV 花絮等等是作为入库的选择项」）：导入目录**不产生**
+           * 内容类型。类型由入库动作里的批级选择项一次下发；本链路省略该字段，
+           * 落库走后端列缺省 `main`。条目事后编辑只是修正，不是产生点。
            */
-          contentType: 'main' as const,
         })),
       )
       onImported(res.count)
@@ -139,7 +135,7 @@ export function ImportDialog(props: {
               {scanning ? t('media.import.scanning') : t('media.import.scan')}
             </Button>
           </div>
-          {/* BUG-862：入库前的内容类型下拉已删除（剧集域维度，落点是条目编辑）。 */}
+          {/* BUG-862 / BUG-883：导入链路不呈现内容类型控件，也不写入该字段。 */}
           {found ? (
             <p className="mt-2 text-[11px] text-muted">
               {t('media.import.foundCount', { n: found.length })}
