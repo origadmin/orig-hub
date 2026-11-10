@@ -42,6 +42,7 @@ import type {
 import {
   backfillContentHashes,
   contentTypeLabelKey,
+  getSeries,
   getSeriesManifest,
   normalizeMediaSeries,
   mediaItemStreamUrl,
@@ -1190,6 +1191,58 @@ export function SeriesDetail(props: {
     }
     return opts
   })()
+  /**
+   * BUG-771 切片 D：落位预览的真值来源是**目标剧的分集表**，不是把 hint 复述一遍。
+   * 本剧直接用父层已下发的 `detail.episodes`（不重复请求）；跨剧才拉 `getSeries`。
+   * `null` = 尚未读到/读取失败，是独立可分辨的未知态 —— 绝不把「不知道」画成「槽位为空」。
+   */
+  const [moveTargetEpisodes, setMoveTargetEpisodes] = useState<MediaEpisode[] | null>(null)
+  const [moveTargetLoading, setMoveTargetLoading] = useState(false)
+  useEffect(() => {
+    if (!moveOpen) return
+    if (moveTargetSeriesId === '') {
+      setMoveTargetEpisodes(null)
+      setMoveTargetLoading(false)
+      return
+    }
+    if (moveTargetSeriesId === detail.id) {
+      setMoveTargetEpisodes(detail.episodes)
+      setMoveTargetLoading(false)
+      return
+    }
+    let cancelled = false
+    setMoveTargetEpisodes(null)
+    setMoveTargetLoading(true)
+    void getSeries(moveTargetSeriesId)
+      .then((d) => {
+        if (!cancelled) setMoveTargetEpisodes(d.episodes)
+      })
+      .catch(() => {
+        if (!cancelled) setMoveTargetEpisodes(null)
+      })
+      .finally(() => {
+        if (!cancelled) setMoveTargetLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [moveOpen, moveTargetSeriesId, detail.id, detail.episodes])
+
+  /**
+   * 目标槽是否被占：按「一集恒一行」的槽位定义，合集（BUG-039）占用
+   * `episodeNo..episodeNoEnd` 整段，点落在区间内就算已占 —— 只比等号会漏判合集。
+   */
+  const moveOccupant: MediaEpisode | null =
+    moveTargetEpisodes?.find(
+      (ep) =>
+        ep.season === moveTargetSeason &&
+        ep.episodeNo <= moveTargetEpisodeNo &&
+        (ep.episodeNoEnd ?? ep.episodeNo) >= moveTargetEpisodeNo,
+    ) ?? null
+  const moveTargetTitle =
+    moveSelectOptions.find((o) => o.value === String(moveTargetSeriesId))?.label ??
+    String(moveTargetSeriesId)
+
   const openMove = (itemIds: number[]) => {
     if (itemIds.length === 0) return
     setMoveItemIds(itemIds)
@@ -4717,6 +4770,54 @@ export function SeriesDetail(props: {
                 className="w-16 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
                 data-testid="series-move-target-episode"
               />
+            </div>
+            {/* BUG-771 切片 D：确认态落位预览。占用结论只从目标剧**真实分集表**得出；
+                读不到就明说「以引擎判定为准」，不把未读到画成「槽位为空」。
+                集号原样取 moveTargetEpisodeNo，绝不 +1 / +i —— 指定第 X 集就落第 X 集。 */}
+            <div
+              className="mb-3 rounded border border-border bg-surface-2 px-2 py-2"
+              data-testid="series-move-preview"
+            >
+              <p
+                className="mb-1 text-[13px] font-medium text-fg-strong"
+                data-testid="series-move-preview-title"
+              >
+                {t('media.series.moveSlotPreviewTitle')}
+              </p>
+              <p className="text-[12px] text-fg" data-testid="series-move-preview-slot">
+                {t('media.series.moveSlotPreviewSlot', {
+                  series: moveTargetTitle,
+                  season: moveTargetSeason,
+                  episode: moveTargetEpisodeNo,
+                })}
+              </p>
+              {moveTargetEpisodes === null ? (
+                <p
+                  className="mt-1 text-[12px] text-muted"
+                  data-testid="series-move-preview-unknown"
+                >
+                  {moveTargetLoading
+                    ? t('media.series.moveSlotPreviewLoading')
+                    : t('media.series.moveSlotPreviewUnknown')}
+                </p>
+              ) : (
+                <p
+                  className="mt-1 text-[12px] text-fg"
+                  data-testid="series-move-preview-landing"
+                >
+                  {moveOccupant
+                    ? t('media.series.moveSlotPreviewTaken', {
+                        n: moveItemIds.length,
+                        title: moveOccupant.title || String(moveOccupant.episodeNo),
+                      })
+                    : moveItemIds.length > 1
+                      ? t('media.series.moveSlotPreviewFree', { n: moveItemIds.length - 1 })
+                      : t('media.series.moveSlotPreviewFreeOne')}
+                </p>
+              )}
+              <p className="mt-1 text-[12px] text-muted" data-testid="series-move-preview-rule">
+                {t('media.series.moveSlotPreviewNoShift')}
+              </p>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-muted" data-testid="series-move-count">
