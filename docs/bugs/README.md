@@ -829,9 +829,9 @@
 | BUG-800 | 媒体库详情页固定宽度居中，窗口改变时不适配（其余模块均 100% 宽度） | fixed | shell |
 | BUG-801 | 支持第三方 resolver 插件安装 / 制定 OrigHub 自己的插件标准 | fixed | engine+shell |
 | BUG-802 | 界面/引擎构建号不一致的口径错位（编译期烙印被误读为契约不一致，非插件位置问题） | fixed | shell+engine |
-| BUG-803 | 职责越权：媒体库与 ffmpeg 挂在 TG 插件进程下，结构性剥离落地触发器 | transferred | engine |
+| BUG-803 | 职责越权：媒体库与 ffmpeg 挂在 TG 插件进程下（结构性剥离的落地触发器） | fixed | engine |
 | BUG-804 | 定策项不得只给编号：引用即自带材料（规则违反） | fixed | docs |
-| BUG-805 | 剥离批次 1：媒体库 store 与 /api/media/* 路由归属迁出 orig-tg | transferred | engine |
+| BUG-805 | 剥离批次 1：媒体库 store 与 /api/media/* 路由归属迁出 orig-tg | fixed | engine |
 | BUG-806 | GitHub 加速能力：provides=["resolver"] 扩展点（承接 BUG-801 裁定 ②） | fixed | engine |
 | BUG-807 | 剥离批次 2：ffmpeg 所有权归 daemon 媒体服务 + 前端 apiBase / TgPanel 收口 | fixed | engine+shell |
 | BUG-808 | 插件标准 P1/P2 实现批次：plugins.toml + .ohplug install/uninstall | fixed | engine+shell |
