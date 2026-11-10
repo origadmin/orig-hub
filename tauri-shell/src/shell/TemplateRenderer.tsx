@@ -28,6 +28,7 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Progress } from '../components/ui/progress'
 import { SectionCard } from '../components/ui/section-card'
+import { NativeSelect } from '../components/ui/select'
 import { PageError } from './PageTemplate'
 
 /** 组件白名单（与服务端 `plugins::UI_COMPONENT_TYPES` 同一份口径）。 */
@@ -464,17 +465,17 @@ function FormLayout({
                 {f.type === 'badge' || f.type === 'progress' || f.type === 'bytes' ? (
                   <span className="text-xs">{renderValue(f.type, v)}</span>
                 ) : f.options && f.options.length > 0 ? (
-                  <select
-                    className={common}
+                  /* BUG-551：最后 1 处原生 <select> 收口到共享 NativeSelect。
+                     原生 select 的箭头余白不对称 / 弹出层按内容撑宽 / 无法过滤三个平台级
+                     缺陷在这处插件表单里同样存在；f.options 已是 {value,label}[]，直接复用。 */
+                  <NativeSelect
+                    className="w-full"
                     value={String(v ?? '')}
-                    onChange={(e) => setValues((s) => ({ ...s, [f.key]: e.target.value }))}
-                  >
-                    {f.options.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setValues((s) => ({ ...s, [f.key]: val }))}
+                    options={f.options}
+                    ariaLabel={f.label ?? f.key}
+                    testId={`plugin-field-${f.key}-select`}
+                  />
                 ) : typeof v === 'boolean' ? (
                   <input
                     checked={Boolean(v)}

@@ -570,7 +570,7 @@
 | BUG-548 | 已入库图片（hasBytes + registered_unslotted）仍可勾选下载；语义应为「入库后不可选，删除走剧集详情」 | fixed | shell |
 | BUG-549 | 来源块缺 hash（存量 content_hash 为空）/ 文件路径 / 文件信息；同 hash 多来源无标注，无法判断一致性 | fixed | engine+shell |
 | BUG-550 | 下载列表行卡两套样式：正常行有链接尾行，TG 入库行缺「TG 入库 + 链接跳转（来源标识）」 | fixed | shell |
-| BUG-551 | 原生 select 无共享封装（全仓 8 处）：箭头余白不对称、弹出列表不限宽、无法过滤 | transferred | shell |
+| BUG-551 | 原生 select 无共享封装（全仓 8 处）：箭头余白不对称、弹出列表不限宽、无法过滤 | fixed | shell |
 | BUG-552 | 合并剧集对话框：源列表缺过滤、大段规则说明应带圈 ?、「(N集)」未右对齐 | fixed | shell |
 | BUG-553 | 全部下载入库后「去媒体库查看」无法跳转到对应内容详情页 | fixed | shell |
 | BUG-554 | 一组入库视频集序颠倒；多条入库合并缺「按集数对位/后补信息手工整理」规则 | fixed | engine |
