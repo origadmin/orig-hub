@@ -1001,6 +1001,7 @@
   "media.tag.done": "Done",
   "media.tag.empty": "No tags yet",
   "media.tag.filterPlaceholder": "Filter tags",
+  "media.tag.nameTooLong": "Tag name is limited to {max} characters (currently {n}); shorten it before saving",
   "media.tag.newPlaceholder": "New tag, e.g. drama",
   "media.tag.noMatch": "No matching tags",
   "media.tag.pickerEmpty": "No tags yet — create one in \"Tag Manager\" first",

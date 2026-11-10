@@ -1001,6 +1001,7 @@
   "media.tag.done": "完成",
   "media.tag.empty": "暂无标签",
   "media.tag.filterPlaceholder": "过滤标签",
+  "media.tag.nameTooLong": "标签名最多 {max} 个字符（当前 {n} 个），请缩短后再保存",
   "media.tag.newPlaceholder": "新标签，如 短剧",
   "media.tag.noMatch": "没有匹配的标签",
   "media.tag.pickerEmpty": "还没有标签，先在「标签管理」里新建",

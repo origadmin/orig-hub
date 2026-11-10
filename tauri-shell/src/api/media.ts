@@ -1872,6 +1872,26 @@ export async function deleteEpisode(id: number): Promise<{ ok: boolean }> {
 
 // ────────────────── 标签 ──────────────────
 
+/**
+ * 单标签名字符数上限（BUG-259）。与后端 `orig-media/src/media.rs::MAX_TAG_CHARS`
+ * 同一取值，跨栈一致性由 `scripts/verify_zero_259_tag_limit.py` 对账。
+ *
+ * 计数口径必须对齐 Rust `chars().count()`：`String.length` 数的是 UTF-16 单元，
+ * 一个 emoji 会算成 2；用 `Array.from` 按 Unicode 码点计数才与后端判据一致。
+ */
+export const MAX_TAG_CHARS = 64
+
+export function tagNameTooLong(name: string): boolean {
+  return Array.from(name.trim()).length > MAX_TAG_CHARS
+}
+
+/** 所有写入口共用的兜底：UI 已禁用时不会走到这里，防止程序化调用绕过。 */
+function assertTagName(name: string): void {
+  if (tagNameTooLong(name)) {
+    throw new Error(`tag name exceeds ${MAX_TAG_CHARS} chars`)
+  }
+}
+
 export async function listTags(): Promise<MediaTag[]> {
   const r = await request<{ items: MediaTag[] }>('/api/media/tags')
   return r.items ?? []
@@ -1879,6 +1899,7 @@ export async function listTags(): Promise<MediaTag[]> {
 
 /** 重名幂等：已存在则返回既有 id */
 export async function createTag(name: string, color?: string): Promise<{ id: number }> {
+  assertTagName(name)
   return request('/api/media/tags', { method: 'POST', body: JSON.stringify({ name, color }) })
 }
 
@@ -1886,6 +1907,7 @@ export async function patchTag(
   id: number,
   patch: { name?: string; color?: string },
 ): Promise<{ ok: boolean }> {
+  if (patch.name !== undefined) assertTagName(patch.name)
   return request(`/api/media/tags/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
 }
 

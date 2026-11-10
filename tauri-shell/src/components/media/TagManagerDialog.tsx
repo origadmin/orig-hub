@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-import { createTag, deleteTag, patchTag } from '../../api/media'
+import { createTag, deleteTag, MAX_TAG_CHARS, patchTag, tagNameTooLong } from '../../api/media'
 import type { MediaTag } from '../../api/media'
 import { useTranslation } from '../../i18n'
 
@@ -43,6 +43,8 @@ export function TagPicker(props: {
   const kw = raw.toLowerCase()
   const visible = kw === '' ? all : all.filter((t) => t.name.toLowerCase().includes(kw))
   const hasExact = all.some((t) => t.name.toLowerCase() === kw)
+  /** BUG-259：与后端 `MAX_TAG_CHARS` 同口径，超长时禁用新建而不是让用户吃一个 400 */
+  const tooLong = tagNameTooLong(raw)
   /** 能建才有「新建」行：查询非空、且已有标签里没有同名 */
   const canCreate = Boolean(onCreate) && raw !== '' && !hasExact
 
@@ -51,7 +53,7 @@ export function TagPicker(props: {
   }
 
   const create = async () => {
-    if (!onCreate || raw === '') return
+    if (!onCreate || raw === '' || tooLong) return
     setBusy(true)
     try {
       const id = await onCreate(raw)
@@ -99,6 +101,11 @@ export function TagPicker(props: {
           data-testid="tag-picker-input"
         />
       </div>
+      {tooLong ? (
+        <p className="text-[11px] text-destructive">
+          {t('media.tag.nameTooLong', { max: MAX_TAG_CHARS, n: Array.from(raw).length })}
+        </p>
+      ) : null}
 
       <div className="max-h-40 overflow-y-auto">
         {all.length === 0 ? (
@@ -133,7 +140,7 @@ export function TagPicker(props: {
           <button
             type="button"
             data-testid="tag-picker-create"
-            disabled={busy}
+            disabled={busy || tooLong}
             onClick={() => void create()}
             className="mt-1 inline-flex max-w-full items-baseline gap-px rounded px-1.5 py-0.5 text-[11px] text-accent transition-colors hover:bg-accent/10 disabled:opacity-50"
           >
@@ -241,7 +248,7 @@ export function TagManagerDialog(props: {
 
   const add = async () => {
     const name = normalizeQuery(newName)
-    if (!name) return
+    if (!name || tagNameTooLong(name)) return
     setBusy(true)
     try {
       await createTag(name)
@@ -256,7 +263,7 @@ export function TagManagerDialog(props: {
 
   const rename = async (id: number) => {
     const name = normalizeQuery(editName)
-    if (!name) return
+    if (!name || tagNameTooLong(name)) return
     setBusy(true)
     try {
       await patchTag(id, { name })
@@ -314,13 +321,21 @@ export function TagManagerDialog(props: {
             <Button
               size="sm"
               className="h-8 shrink-0 px-3 text-xs"
-              disabled={busy || !normalizeQuery(newName)}
+              disabled={busy || !normalizeQuery(newName) || tagNameTooLong(normalizeQuery(newName))}
               onClick={() => void add()}
               data-testid="tag-new-submit"
             >
               {t('media.tag.create')}
             </Button>
           </div>
+          {tagNameTooLong(normalizeQuery(newName)) ? (
+            <p className="mt-1 text-[11px] text-destructive">
+              {t('media.tag.nameTooLong', {
+                max: MAX_TAG_CHARS,
+                n: Array.from(normalizeQuery(newName)).length,
+              })}
+            </p>
+          ) : null}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
@@ -359,10 +374,19 @@ export function TagManagerDialog(props: {
                           }}
                           className="h-7 text-xs"
                         />
+                        {tagNameTooLong(normalizeQuery(editName)) ? (
+                          <p className="mt-0.5 text-[11px] text-destructive">
+                            {t('media.tag.nameTooLong', {
+                              max: MAX_TAG_CHARS,
+                              n: Array.from(normalizeQuery(editName)).length,
+                            })}
+                          </p>
+                        ) : null}
                       </div>
                       <Button
                         size="sm"
                         className="h-7 shrink-0 px-2 text-[11px]"
+                        disabled={busy || tagNameTooLong(normalizeQuery(editName))}
                         onClick={() => void rename(tag.id)}
                       >
                         {t('media.save')}
