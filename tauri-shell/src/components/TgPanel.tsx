@@ -5374,6 +5374,28 @@ function FilterCacheDialog(props: {
             className="mt-2 rounded-md border border-border-subtle/70"
             data-testid="tg-filter-cache-order"
           >
+            {/* BUG-775：落位预测并入顺序区 —— 提交前把视频落点算给用户看
+                （混编组「9 行只编 1 行」的预期差就是这里没说清）。只数视频；
+                图片挂图不占集号，说明见下方顺序表头。 */}
+            <p className="px-2 pt-1.5 text-[11px] text-muted" data-testid="tg-filter-cache-forecast">
+              {(() => {
+                const vids = (items ?? []).filter((x) => (x.type ?? '') !== 'photo').length
+                if (numberingMode === 'fromStart') {
+                  return zh
+                    ? `将编号 ${vids} 条视频（季 ${effSeason} · EP1–EP${vids}）`
+                    : `Will number ${vids} video(s) (season ${effSeason} · EP1–EP${vids})`
+                }
+                if (numberingMode === 'custom') {
+                  const s = Math.max(1, parseInt(startNo, 10) || 1)
+                  return zh
+                    ? `将编号 ${vids} 条视频（季 ${effSeason} · EP${s}–EP${s + vids - 1}）`
+                    : `Will number ${vids} video(s) (season ${effSeason} · EP${s}–EP${s + vids - 1})`
+                }
+                return zh
+                  ? `追加：${vids} 条视频接在季 ${effSeason} 现有分集之后（撞已占集号并入）`
+                  : `Append: ${vids} video(s) after existing episodes of season ${effSeason}`
+              })()}
+            </p>
             <p className="border-b border-border-subtle/40 px-2 py-1 text-[11px] text-muted">
               {photos.length > 0
                 ? zh
@@ -5475,36 +5497,9 @@ function FilterCacheDialog(props: {
           className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5"
           data-testid="tg-filter-cache-numbering"
         >
-          {/* BUG-775：提交前把落位算给用户看 —— 混编组「9 行只编 1 行」的预期差
-              就是这里什么都不说造成的。数字只数**视频**（图片挂图不占集号）。 */}
-          {items && items.length > 0 ? (
-            <p className="mb-1 text-[11px]" data-testid="tg-filter-cache-forecast">
-              {(() => {
-                const vids = items.filter((x) => (x.type ?? '') !== 'photo').length
-                const pics = items.length - vids
-                const picsNote =
-                  pics > 0
-                    ? zh
-                      ? `；${pics} 张图片将挂为对应集的挂图（不占集号）`
-                      : `; ${pics} photo(s) become episode images (no slot)`
-                    : ''
-                if (numberingMode === 'fromStart') {
-                  return zh
-                    ? `将编号 ${vids} 条视频（季 ${effSeason} · EP1–EP${vids}）${picsNote}`
-                    : `Will number ${vids} video(s) (season ${effSeason} · EP1–EP${vids})${picsNote}`
-                }
-                if (numberingMode === 'custom') {
-                  const s = Math.max(1, parseInt(startNo, 10) || 1)
-                  return zh
-                    ? `将编号 ${vids} 条视频（季 ${effSeason} · EP${s}–EP${s + vids - 1}）${picsNote}`
-                    : `Will number ${vids} video(s) (season ${effSeason} · EP${s}–EP${s + vids - 1})${picsNote}`
-                }
-                return zh
-                  ? `追加：${vids} 条视频接在季 ${effSeason} 现有分集之后（撞已占集号并入）${picsNote}`
-                  : `Append: ${vids} video(s) after existing episodes of season ${effSeason}${picsNote}`
-              })()}
-            </p>
-          ) : null}
+          {/* BUG-775 落位预测已并入「顺序」区（见下方 tg-filter-cache-order 内的
+              tg-filter-cache-forecast），不再在编号区单独成段，避免与顺序表头重复描述
+              图片挂图。图片说明统一由顺序表头给出。 */}
 
           {/* 季：与集同级的 当前最末季（默认）/ 新建下一季 / 自定义（手动）。
               自动化推导 effSeason（latest = max(1, seasonCount)；next = (seasonCount)+1；custom = 手填）。

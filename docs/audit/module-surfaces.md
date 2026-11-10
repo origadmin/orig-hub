@@ -577,7 +577,7 @@
 | TG 插件 | `tg-filter-cache-dup-use` | components/TgPanel.tsx:5467 | 待验 |  |
 | TG 插件 | `tg-filter-cache-empty` | components/TgPanel.tsx:5150 | 待验 |  |
 | TG 插件 | `tg-filter-cache-error` | components/TgPanel.tsx:5485 | 待验 |  |
-| TG 插件 | `tg-filter-cache-forecast` | components/TgPanel.tsx:5324 | 待验 |  |
+| TG 插件 | `tg-filter-cache-forecast` | components/TgPanel.tsx:5377 | 待验 | 已并入顺序区（BUG-900 去重），原编号区段落移除 |
 | TG 插件 | `tg-filter-cache-memory` | components/TgPanel.tsx:5093 | 待验 |  |
 | TG 插件 | `tg-filter-cache-meta` | components/TgPanel.tsx:5078 | 待验 |  |
 | TG 插件 | `tg-filter-cache-name` | components/TgPanel.tsx:5114 | 待验 |  |
