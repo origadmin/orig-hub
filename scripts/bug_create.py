@@ -11,7 +11,9 @@ eff526a 占用。手写编号 + 从 stdin 读正文 = 卡死与撞号两个错�
   2. 正文走 --body-file 或直接参数，绝不从 stdin 读，不会挂住；
   3. 标题统一 `BUG-NNN: <title>`，含编号 / 括号尾部编号的旧标题直接拒绝；
   4. 按标题幂等：重跑不会造重复实体；
-  5. 每次建档 / 阶段迁移都回读验证（状态 / 标签 / 正文 / 评论）。
+  5. 每次建档 / 阶段迁移都回读验证（状态 / 标签 / 正文 / 评论）；
+  6. 写操作一律「发送 → 独立回读 → 断言」，mutation 响应（哪怕报错）不是
+     写入结果的判据（BUG-891：`nonce is too small` 但标题已落库）。
 
 端口不写死：webui 端口运行时漂移，`--url` 或环境变量 `GITBUG_GRAPHQL` 传入，
 不把一次性会话状态写进仓库或数据。用法：
@@ -123,6 +125,61 @@ def read_back(url: str, hid: str) -> dict:
     return gql(url, READ, {"id": hid})["repository"]["bug"]
 
 
+class WriteNotVerified(RuntimeError):
+    """An independent read-back contradicts the intended git-bug write."""
+
+
+def assert_write(read: dict, *, title: str | None = None,
+                 label: str | None = None,
+                 note_contains: str | None = None) -> dict:
+    """BUG-891: the ONLY truth about a write is the entity read back.
+
+    `bugSetTitle` on old entities returns `nonce is too small` while the write
+    has actually landed. Asserting against the entity makes "error response but
+    landed" and "success response but not landed" both impossible to misreport.
+    """
+    if title is not None and read.get("title") != title:
+        raise WriteNotVerified("title read-back mismatch: got=%r expected=%r"
+                               % (read.get("title"), title))
+    if label is not None:
+        names = [x["name"] for x in read.get("labels", [])]
+        if label not in names or any(n.startswith("stage:") and n != label
+                                     for n in names):
+            raise WriteNotVerified("label read-back mismatch: got=%r expected=%r"
+                                   % (names, label))
+    if note_contains is not None:
+        nodes = (read.get("last") or {}).get("nodes", [])
+        if not nodes or note_contains not in nodes[0]["message"]:
+            raise WriteNotVerified("comment read-back mismatch: last=%r expected_contains=%r"
+                                   % (nodes[0]["message"][:80] if nodes else None,
+                                      note_contains[:80]))
+    return read
+
+
+def verify_write(mutation_error: str | None, read: dict, *, title: str | None = None,
+                 label: str | None = None,
+                 note_contains: str | None = None) -> dict:
+    """Pure outcome decision: the mutation response is evidence, never the verdict."""
+    try:
+        return assert_write(read, title=title, label=label,
+                            note_contains=note_contains)
+    except WriteNotVerified as exc:
+        raise WriteNotVerified("%s; mutation_error=%s" % (exc, mutation_error)) from exc
+
+
+def write_and_verify(url: str, query: str, variables: dict, hid: str, *,
+                     title: str | None = None, label: str | None = None,
+                     note_contains: str | None = None) -> dict:
+    """Send a git-bug write, then decide the outcome by an independent read-back."""
+    err = None
+    try:
+        gql(url, query, variables)
+    except Exception as exc:  # a reported error may still have landed (BUG-891)
+        err = str(exc)
+    return verify_write(err, read_back(url, hid), title=title, label=label,
+                        note_contains=note_contains)
+
+
 def label_delta(current: list[str], target: str) -> tuple[list[str], list[str]] | None:
     """返回 (added, removed)；无需改动时返回 None。
 
@@ -143,10 +200,14 @@ def stage(url: str, hid: str, label: str | None, note: str | None) -> dict:
         delta = label_delta(cur, label)
         if delta:
             added, old = delta
-            gql(url, LABELS, {"prefix": hid, "added": added, "removed": old})
+            write_and_verify(url, LABELS,
+                             {"prefix": hid, "added": added, "removed": old},
+                             hid, label=label)
+    marker = note[:80] if note else None
     if note:
-        gql(url, COMMENT, {"prefix": hid, "message": note})
-    return read_back(url, hid)
+        write_and_verify(url, COMMENT, {"prefix": hid, "message": note},
+                         hid, note_contains=marker)
+    return assert_write(read_back(url, hid), label=label, note_contains=marker)
 
 
 def create(url: str, title: str, body: str, label: str | None) -> dict:
@@ -193,6 +254,13 @@ def self_test() -> int:
         if not cond:
             failed.append(name)
         print(("PASS " if cond else "FAIL ") + name)
+
+    def raises(fn) -> bool:
+        try:
+            fn()
+            return False
+        except WriteNotVerified:
+            return True
 
     check("T1 852 被占 ⇒ 自动顺延 853",
           next_bug_id(["BUG-852: 批量入库季/集"]) == 853)
@@ -241,6 +309,31 @@ def self_test() -> int:
     legacy_by, _ = legacy_number_owners(["BUG-841: a", "BUG-841: b"])
     check("T18 反向证伪：忽略重复的旧实现必被抓出",
           not legacy_by.get(841) and len(by[841]) == 2)
+    # BUG-891: a mutation error is not the verdict; the read-back entity is.
+    good = {"humanId": "abc1234", "title": "BUG-891: 写后回读", "status": "OPEN",
+            "labels": [{"name": "stage:验证"}],
+            "last": {"nodes": [{"message": "## 处置证据：写入已落库"}]}}
+    check("T19 回读标题不符 ⇒ 写入判定失败",
+          raises(lambda: verify_write(None, dict(good, title="BUG-891: 旧标题"),
+                                      title="BUG-891: 写后回读")))
+    check("T20 mutation 报错但回读已达目标 ⇒ 判定成功",
+          verify_write("nonce is too small", good,
+                       title="BUG-891: 写后回读", label="stage:验证",
+                       note_contains="## 处置证据")["humanId"] == "abc1234")
+    check("T21 mutation 报错且回读未达目标 ⇒ 判定失败（不吞真实失败）",
+          raises(lambda: verify_write("nonce is too small",
+                                      dict(good, title="BUG-891: 旧标题"),
+                                      title="BUG-891: 写后回读")))
+    check("T22 回读标签残留旧 stage ⇒ 判定失败",
+          raises(lambda: verify_write(None,
+                                      dict(good, labels=[{"name": "stage:分析"},
+                                                         {"name": "stage:验证"}]),
+                                      label="stage:验证")))
+    legacy_verify = lambda err, read: None if err else read  # noqa: E731
+    check("T23 反向证伪：只看响应的旧实现把已落库的写入误判为失败",
+          legacy_verify("nonce is too small", good) is None
+          and verify_write("nonce is too small", good,
+                           title="BUG-891: 写后回读")["humanId"] == "abc1234")
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0
@@ -262,6 +355,13 @@ def main() -> int:
                     help="print the number/title that would be used")
     ap.add_argument("--audit-numbers", action="store_true",
                     help="audit live git-bug titles for duplicate leading numbers (BUG-881)")
+    ap.add_argument("--readback", action="store_true",
+                    help="BUG-891: verify an entity by independent read-back (no writes)")
+    ap.add_argument("--expect-title", help="with --readback: assert the exact title")
+    ap.add_argument("--expect-label",
+                    help="with --readback: assert label and no other stage:* label")
+    ap.add_argument("--expect-note-contains",
+                    help="with --readback: assert the last comment contains this text")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -269,6 +369,23 @@ def main() -> int:
     if not args.url:
         raise SystemExit("REJECT: --url / GITBUG_GRAPHQL required "
                          "(probe the webui port at runtime; never hardcode it)")
+    if args.readback:
+        if not args.id:
+            raise SystemExit("REJECT: --readback needs --id")
+        if not any((args.expect_title, args.expect_label,
+                    args.expect_note_contains)):
+            raise SystemExit("REJECT: --readback needs at least one --expect-* "
+                             "(a read with no assertion is always green)")
+        read = read_back(args.url, args.id)
+        try:
+            assert_write(read, title=args.expect_title, label=args.expect_label,
+                         note_contains=args.expect_note_contains)
+        except WriteNotVerified as exc:
+            print("READBACK FAIL", args.id, exc)
+            return 1
+        print("READBACK OK", read["humanId"], read["status"],
+              [x["name"] for x in read["labels"]])
+        return 0
     if args.audit_numbers:
         rows = entities(args.url)
         by_num, no_num = number_owners([r["title"] for r in rows])
