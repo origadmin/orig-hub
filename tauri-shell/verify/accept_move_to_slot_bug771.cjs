@@ -207,26 +207,62 @@ async function clickTestId(page, id, { timeout = 10000, nth = 0 } = {}) {
     )
 
     // C8 默认目标 = 本剧（允许把源挪到本剧另一集，所以本剧必须在候选里且默认选中）
-    const targetValue = await page.evaluate(() => {
-      const sel = document.querySelector('[data-testid="series-move-target-series"]')
-      return sel ? Number(sel.value) : null
+    // 注意：BUG-872 起目标剧集改为 NativeSelect（自定义弹层），触发器是 <button> 而非原生
+    // <select>，故读 textContent（默认选中项文案 = `${title}（本剧）`）而非 .value。
+    const targetText = await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="series-move-target-series"]')
+      return btn ? (btn.textContent || '').trim() : ''
     })
-    check('C8 default target is the current series', targetValue === fixture.id, `value=${targetValue}`)
+    check('C8 default target is the current series', targetText.includes(fixture.title), `text=${targetText}`)
 
-    // C9 目标剧集下拉：剧集清单是异步拉的，先等它填满（只等不写），
-    // 否则「只有本剧一项」会被误判成可用 —— 那实际上等于「移不出本剧」。
+    // C9 目标剧集下拉：BUG-872 起为 NativeSelect 自定义弹层，需先点击触发器展开，
+    // 再数 [role="option"]；同时取弹层几何，做 BUG-872 的「不溢出视口右缘」断言。
+    await clickTestId(page, 'series-move-target-series')
     let options = 0
+    let geo = null
     const optStarted = Date.now()
     while (Date.now() - optStarted < 8000) {
-      options = await page.evaluate(() => {
-        const sel = document.querySelector('[data-testid="series-move-target-series"]')
-        if (!sel) return 0
-        return Array.from(sel.options).filter((o) => o.value !== '').length
+      geo = await page.evaluate(() => {
+        const dlg = document.querySelector('[data-testid="series-move-dialog"]')
+        const trigger = document.querySelector('[data-testid="series-move-target-series"]')
+        const popup = dlg ? dlg.querySelector('[role="listbox"]')?.parentElement : null
+        if (!trigger || !popup) return null
+        const tr = trigger.getBoundingClientRect()
+        const pr = popup.getBoundingClientRect()
+        return {
+          innerW: window.innerWidth,
+          popupRight: pr.right,
+          triggerW: tr.width,
+          popupW: pr.width,
+        }
       })
-      if (options >= 2) break
+      options = await page.evaluate(
+        () => document.querySelectorAll('[data-testid="series-move-dialog"] [role="option"]').length,
+      )
+      if (options >= 2 && geo) break
       await new Promise((r) => setTimeout(r, 400))
     }
     check('C9 target series list loaded (can cross series)', options >= 2, `options=${options}`)
+    // BUG-872 几何断言：弹层右缘不溢出视口；且弹层宽度被触发器宽度约束（w-full，非内容自适应）。
+    // 反向变异（弹层改 w-auto / 内容自适应）⇒ popupW > triggerW 且 popupRight 可能 > innerW ⇒ 两断言必红。
+    check(
+      'BUG-872 popup right edge does not overflow viewport',
+      !!geo && geo.popupRight <= geo.innerW + 1,
+      geo ? `popupRight=${geo.popupRight.toFixed(1)} innerW=${geo.innerW}` : 'no popup',
+    )
+    check(
+      'BUG-872 popup width bounded by trigger (no content-driven overflow)',
+      !!geo && geo.popupW <= geo.triggerW + 1,
+      geo ? `popupW=${geo.popupW.toFixed(1)} triggerW=${geo.triggerW.toFixed(1)}` : 'no popup',
+    )
+    // CDP 页面包装没有 Playwright 的 keyboard 门面，真实按键走 pressKey（cdp.cjs）。
+    await page.pressKey('Escape')
+    await new Promise((r) => setTimeout(r, 300))
+    const popupClosed = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="series-move-dialog"] [role="option"]').length,
+    )
+    check('BUG-872 popup closes on Escape before episode input step',
+      popupClosed === 0, `options=${popupClosed}`)
 
     // C10 集号 3 原样保留（不 +1、不累加）
     const setEp = await page.evaluate(() => {

@@ -63,13 +63,13 @@ async function main() {
     /computePlayedSegments/.test(api) && /computePlayedSegments/.test(player))
   check('A3 写路径写穿到 skipSegments 字段',
     /skipSegments/.test(edit) && /patchEpisode/.test(edit))
-  check('B1 拆出为新集复用既有两端点（先摘后追加）',
-    /detachEpisodeSource\(epId, itemId\)/.test(detail)
-    && /appendEpisodes\(detail\.id/.test(detail)
-    && detail.indexOf('detachEpisodeSource(epId, itemId)') < detail.indexOf('appendEpisodes(detail.id'))
-  check('B2 拆集按钮有稳定 testid',
-    /data-testid="episode-source-extract"/.test(detail)
-    && /media\.episode\.extractSource/.test(detail))
+  check('B1 拆出为新集已删除（源码不再有 detach→append 串联）',
+    !( /detachEpisodeSource\(epId, itemId\)/.test(detail)
+      && /appendEpisodes\(detail\.id/.test(detail)
+      && detail.indexOf('detachEpisodeSource(epId, itemId)') < detail.indexOf('appendEpisodes(detail.id')) )
+  check('B2 拆集按钮 testid 已从源码移除',
+    !/data-testid="episode-source-extract"/.test(detail)
+    && !/media\.episode\.extractSource/.test(detail))
 
   // ② 真实 HTTP（只读）
   const cfg = await fetch('http://127.0.0.1:19786/api/config')
@@ -92,28 +92,67 @@ async function main() {
     await click(page, 'nav-series')
     const cards = await poll(page, () => document.querySelectorAll('[data-testid="series-card"]').length, 20000)
     if (!cards) throw new Error('no series-card（数据前提不成立）')
-    await page.evaluate(() => document.querySelector('[data-testid="series-card"]').click())
-    await poll(page, () => !!document.querySelector('[data-testid="episode-edit"]'), 20000)
+    // B3 先做：必须先把「备用来源行真的渲染了」钉死，否则「extract 按钮数 = 0」
+    // 只是「没渲染到」，是恒绿断言。装回 0cbc646f 旧实现时本组断言必红。
+    // 夹具从引擎只读取一个含多源集的剧集，按 id 打开（标题可重复，禁按标题点卡片）。
+    const engine = 'http://127.0.0.1:19786'
+    const listBody = await fetch(`${engine}/api/media/series?limit=200`)
+      .then((r) => r.json()).catch(() => ({}))
+    const items = Array.isArray(listBody) ? listBody : listBody.items || []
+    let fixture = null
+    for (const s of items) {
+      const d = await fetch(`${engine}/api/media/series/${s.id}`)
+        .then((r) => r.json()).catch(() => null)
+      if (d && (d.episodes || []).some((e) => (e.sources || []).length > 1)) {
+        fixture = { id: s.id, title: s.title || '' }
+        break
+      }
+    }
+    check('B3 多源剧集夹具存在', !!fixture, fixture ? `id=${fixture.id} "${fixture.title}"` : 'none')
+    if (!fixture) throw new Error('no multi-source series: B3 cannot be verified')
+    const opened = await page.evaluate((sid) => {
+      const hook = window.__origPanel
+      if (!hook || typeof hook.openSeries !== 'function') return false
+      hook.openSeries(sid)
+      return true
+    }, fixture.id)
+    check('B3 按 id 打开剧集详情', opened === true, `opened=${opened}`)
+    const picks = await poll(page, () => document.querySelectorAll('[data-testid="episode-pick"]').length, 20000)
+    check('B3 集选择器已渲染', picks > 0, `picks=${picks}`)
+    let multiIdx = -1
+    for (let i = 0; i < (picks || 0); i += 1) {
+      const hit = await page.evaluate((n) => {
+        const els = document.querySelectorAll('[data-testid="episode-pick"]')
+        if (!els[n]) return false
+        els[n].click()
+        return true
+      }, i)
+      if (!hit) break
+      await delay(400)
+      const n = await page.evaluate(() =>
+        document.querySelectorAll('[data-testid="episode-source-alt-toggle"]').length)
+      if (n > 0) { multiIdx = i; break }
+    }
+    check('B3 聚焦到含备用来源的集', multiIdx >= 0, `index=${multiIdx}/${picks}`)
+    if (multiIdx < 0) throw new Error('no episode with extra sources: B3 prerequisite failed')
+    check('B3 展开备用来源行', await click(page, 'episode-source-alt-toggle'))
+    await delay(500)
+    const move = await poll(page, () =>
+      document.querySelectorAll('[data-testid="episode-source-move"]').length, 10000)
+    check('B3 备用来源行前置成立（「移到…」可见）', move > 0, `move=${move}`)
+    const extract = await page.evaluate(() =>
+      document.querySelectorAll('[data-testid="episode-source-extract"]').length)
+    check('B3 备用源行已移除「拆出为新集」按钮', move > 0 && extract === 0, `buttons=${extract}`)
+    await page.screenshot(path.join(OUT, 'zero-extract-source-removed.png'))
+    evidence.http.extractButtons = extract
+
+    // A4 集编辑面板（跳过区间编辑器）
     await click(page, 'episode-edit')
     const editor = await poll(page, () => !!document.querySelector('[data-testid="skip-segment-editor"]'), 15000)
     check('A4 集编辑面板真实渲染跳过区间编辑器', !!editor,
       editor ? 'skip-segment-editor=1' : '未挂载')
     await page.screenshot(path.join(OUT, 'zero-skip-segment-editor.png'))
-
-    // 备用源行需展开才有拆集按钮；找不到时如实标 NO_FIXTURE，不假绿也不假红。
-    const expand = await click(page, 'episode-source-alt-actions-toggle')
-      || await click(page, 'episode-source-toggle')
-    if (expand) await delay(600)
-    const extract = await page.evaluate(() =>
-      document.querySelectorAll('[data-testid="episode-source-extract"]').length)
-    if (extract > 0) {
-      check('B3 备用源行真实渲染「拆出为新集」', true, `buttons=${extract}`)
-    } else {
-      console.log('[zero] NOTE - 当前剧集无备用源展开行，B3 数据前提不成立（静态契约 B1/B2 仍有效）')
-    }
-    await page.screenshot(path.join(OUT, 'zero-extract-source.png'))
     evidence.http.skipEditorMounted = !!editor
-    evidence.http.extractButtons = extract
   } finally {
     await browser.close()
   }
