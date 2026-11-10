@@ -9117,7 +9117,10 @@ mod playback_window_tests {
                 .await
                 .expect("in-memory store must open"),
         ));
-        // 不存在的条目 ⇒ status = no_item，绝不会碰 ffmpeg 或真实媒体库。
+        // 不存在的条目不会碰真实媒体库。2026-11-11 同步 BUG-866 第二轮 A 案
+        // （用户裁定「直投是默认，ffmpeg 是兜底」）：`start_compat_bake` 已单点熄灭，
+        // `BAKE_RETIRED` 让三个入口一律返回 "retired"，因此声明端点逐条状态是
+        // retired 而非旧判据的 no_item；去重 / priority / refused / reserved 契约不变。
         let req = PlaybackWindowReq { focus: Some(42), items: vec![41, 42, 43, 41] };
         let res = set_playback_window(State(st), Json(req))
             .await
@@ -9131,8 +9134,20 @@ mod playback_window_tests {
         assert_eq!(v["items"].as_array().map(|a| a.len()), Some(3), "重复 id 必须去重");
         assert_eq!(v["items"][0]["priority"], 1, "41 是焦点前一集");
         assert_eq!(v["items"][1]["priority"], 0, "42 是焦点");
-        assert_eq!(v["items"][1]["status"], "no_item", "拒绝态必须如实回传");
-        assert_eq!(v["refused"], 3, "三条不存在的条目都必须计入拒绝数");
+        assert_eq!(v["items"][1]["status"], "retired", "拒绝态必须如实回传（BUG-866 预烤已下线）");
+        // 单点熄灭必须覆盖窗口内每一条，而不是只改了焦点那条；判据绑在 BAKE_RETIRED
+        // 这道闸上 —— 将来恢复预烤（常量改 false）本用例会红，提醒同步验收判据。
+        assert_eq!(
+            v["items"]
+                .as_array()
+                .map(|a| a.iter().all(|x| x["status"] == "retired")),
+            Some(true),
+            "单点熄灭必须覆盖声明窗口内每一条"
+        );
+        // `refused` 只统计 BAKE_REFUSALS（budget/disabled/no_ffmpeg/no_file/no_item/error）。
+        // retired 不在其中是对的：它不是「可重试的拒绝」，而是整条预烤链路已下线，
+        // 故恒 0。旧断言 =3 是预烤下线前的语义，不能靠把 retired 塞进拒绝表来凑绿。
+        assert_eq!(v["refused"], 0, "预烤下线后不存在可重试的拒绝态");
         assert_eq!(v["reserved"], 0, "未打点播放时不预留槽");
 
         mark_playback(42);
@@ -12724,6 +12739,12 @@ pub async fn create_media_tag(
     if body.name.trim().is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "tag name required"));
     }
+    if body.name.trim().chars().count() > crate::media::MAX_TAG_CHARS {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            &format!("tag name exceeds {} chars", crate::media::MAX_TAG_CHARS),
+        ));
+    }
     let id = st
         .store
         .create_tag(body.name.trim(), body.color.as_deref())
@@ -12744,6 +12765,14 @@ pub async fn patch_media_tag(
     Path(id): Path<i64>,
     Json(body): Json<UpdateTagReq>,
 ) -> Result<impl IntoResponse, ApiError> {
+    if let Some(n) = body.name.as_deref() {
+        if n.trim().chars().count() > crate::media::MAX_TAG_CHARS {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                &format!("tag name exceeds {} chars", crate::media::MAX_TAG_CHARS),
+            ));
+        }
+    }
     let ok = st
         .store
         .update_tag(id, body.name.as_deref(), body.color.as_deref())
@@ -12806,6 +12835,14 @@ pub async fn scan_media_dir(
 
 #[cfg(test)]
 mod tests {
+    /// BUG-339：进程级 env 与**真实墙钟**都会跨并行测试互相干扰。凡以真实
+    /// `sleep` / `Instant` 作断言阈值、且阈值在秒级的用例共用这一把锁，避免全量并行时
+    /// CPU/磁盘争用把 400ms 掐断拉长、烧穿 2s 累计墙钟 ⇒ 时序用例假红。
+    /// 不纳入：`cancel_aborts_an_in_flight_download_in_seconds_not_ninety` 的阈值是
+    /// 10s/20s（宽松），且它会持锁约 10s，纳入反而把全量测试拖成串行长尾。
+    /// 锁只作用于测试，不触碰任何产品代码。
+    static TIMING_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     use super::delete_media_item;
     use super::MAX_AUTO_ATTEMPTS;
     use super::download_limits;
@@ -13258,6 +13295,7 @@ mod tests {
     /// 立刻返回 Part —— 旧实现 `timeout(600s, rx.changed())` 在这里会挂满 600 秒。
     #[tokio::test]
     async fn bug851_wait_returns_part_within_budget_instead_of_waiting_for_bake() {
+        let _guard = TIMING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use super::{wait_for_transcode, TranscodeWait};
         let dir = std::env::temp_dir().join(format!("orig-tg-bug858-{}", std::process::id()));
         let _ = tokio::fs::create_dir_all(&dir).await;
@@ -14368,9 +14406,6 @@ mod tests {
 
     // ---- TTFB：初始突发信用（每响应以「秒」为额度，随码率自动缩放）----
 
-    /// 进程级 env 会跨并行测试相互影响，所有依赖投递 env 的计时用例共用同一把锁。
-    static DELIVERY_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     /// 纯数学：burst 信用把速率曲线整体右移，稳态斜率仍是 `1 / bps`。
     #[test]
     fn delivery_due_secs_matches_burst_then_ramps() {
@@ -14434,7 +14469,7 @@ mod tests {
     #[tokio::test]
     async fn serve_local_file_first_byte_is_immediate() {
         use futures::StreamExt;
-        let _guard = DELIVERY_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = TIMING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 排除外部 env 干扰：清掉 bps / burst 覆盖，走纯默认路径。
         std::env::remove_var("ORIG_TG_DELIVERY_BPS");
         std::env::remove_var("ORIG_TG_DELIVERY_BURST_SECS");
@@ -14470,7 +14505,7 @@ mod tests {
     /// 4 MiB 读完整体必须 >= 3.0 s（理论上 ~4 s）。守住「环境变量启用节流时 pacing 仍在」。
     #[tokio::test]
     async fn serve_local_file_still_throttles() {
-        let _guard = DELIVERY_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = TIMING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("ORIG_TG_DELIVERY_BPS", "1048576");
         std::env::set_var("ORIG_TG_DELIVERY_BURST_SECS", "0");
 
@@ -14510,7 +14545,7 @@ mod tests {
     /// 确保本地 WEB 投递与本地播放器同速、不再卡顿。
     #[tokio::test]
     async fn serve_local_file_unthrottled_by_default() {
-        let _guard = DELIVERY_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = TIMING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 排除外部 env 干扰：清掉 bps / burst 覆盖，走纯默认路径。
         std::env::remove_var("ORIG_TG_DELIVERY_BPS");
         std::env::remove_var("ORIG_TG_DELIVERY_BURST_SECS");
@@ -15030,6 +15065,7 @@ mod tests {
     /// 原因串为「too slow」而非「no bytes for」——两种病两种话。
     #[tokio::test]
     async fn trickle_stream_hits_the_wall_clock_without_abandoning_the_rest() {
+        let _guard = TIMING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = scratch_dir("bug271_trickle_wall");
         let (st, calls) =
             trickle_fixture_state(&dir, vec![2], std::time::Duration::from_millis(120), 6, trickle_msgs())
@@ -15166,6 +15202,7 @@ mod tests {
     /// `done` 为 3 ⇒ 下面两条断言必 FAIL。
     #[tokio::test]
     async fn wall_clock_accumulates_across_restarts_instead_of_resetting() {
+        let _guard = TIMING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = scratch_dir("bug276_wall_accum");
         // 库必须是**文件库**（跨「重启」共享状态），但落在 `%TEMP%`：D: 上
         // `Store::open` 实测 ~4s（该盘 fsync 慢），而本用例的墙钟判据是「跨重启
@@ -17070,6 +17107,7 @@ mod tests {
         let (status, task) = enqueue_call(
             st.clone(),
             EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: CACHE_FIXTURE_CHAT,
                 message_ids: vec![41],
                 group_id: None,
@@ -17183,6 +17221,7 @@ mod tests {
         let (status, task) = enqueue_call(
             st.clone(),
             EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: CACHE_FIXTURE_CHAT,
                 message_ids: vec![11, 12],
                 group_id: None,
@@ -17280,6 +17319,7 @@ mod tests {
         let (status, _task) = enqueue_call(
             st.clone(),
             EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: CACHE_FIXTURE_CHAT,
                 message_ids: vec![31],
                 group_id: None,
@@ -17330,6 +17370,7 @@ mod tests {
         let (status2, _t2) = enqueue_call(
             st2.clone(),
             EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: CACHE_FIXTURE_CHAT,
                 message_ids: vec![41],
                 group_id: None,
@@ -17372,6 +17413,7 @@ mod tests {
         let first = enqueue_call(
             st.clone(),
             EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: CACHE_FIXTURE_CHAT,
                 message_ids: vec![21],
                 group_id: None,
@@ -17397,6 +17439,7 @@ mod tests {
             let (_, again) = enqueue_call(
                 st.clone(),
                 EnqueueCacheReq {
+                    episode_overrides: None,
                     chat_id: CACHE_FIXTURE_CHAT,
                     message_ids: vec![21],
                     group_id: None,
@@ -17595,6 +17638,7 @@ mod tests {
         let (status, task) = enqueue_call(
             st.clone(),
             EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: CACHE_FIXTURE_CHAT,
                 message_ids: vec![31],
                 group_id: None,
@@ -18623,6 +18667,7 @@ mod tests {
         series_key: Option<String>,
     ) -> crate::store::CacheTask {
         crate::store::CacheTask {
+            ingest_episode_overrides: None,
             id,
             chat_id: chat,
             group_id: None,
@@ -18711,6 +18756,7 @@ mod tests {
         let (status, _) = enqueue_call(
             st.clone(),
             super::EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: chat,
                 message_ids: vec![msg],
                 group_id: None,
@@ -18757,6 +18803,7 @@ mod tests {
         let err = enqueue_call(
             st.clone(),
             super::EnqueueCacheReq {
+                episode_overrides: None,
                 chat_id: chat,
                 message_ids: vec![8833],
                 group_id: None,

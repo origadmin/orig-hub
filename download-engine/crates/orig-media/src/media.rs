@@ -10404,6 +10404,11 @@ impl Store {
     /// 「先 INSERT、再单独 `SELECT last_insert_rowid()`」的连接级竞态（共享连接下并发交错
     /// 会返回他人/他表的 rowid，导致前端把标签挂到错误 id 上）。
     pub async fn create_tag(&self, name: &str, color: Option<&str>) -> libsql::Result<i64> {
+        if name.chars().count() > MAX_TAG_CHARS {
+            return Err(libsql::Error::Misuse(format!(
+                "tag name exceeds {MAX_TAG_CHARS} chars"
+            )));
+        }
         let row = self
             .row_opt(
                 "SELECT id FROM media_tag WHERE name = ?1",
@@ -10427,6 +10432,13 @@ impl Store {
 
     /// 重命名标签 / 改色。
     pub async fn update_tag(&self, id: i64, name: Option<&str>, color: Option<&str>) -> libsql::Result<bool> {
+        if let Some(n) = name {
+            if n.chars().count() > MAX_TAG_CHARS {
+                return Err(libsql::Error::Misuse(format!(
+                    "tag name exceeds {MAX_TAG_CHARS} chars"
+                )));
+            }
+        }
         let row = self
             .row_opt("SELECT name, color FROM media_tag WHERE id = ?1", params![id])
             .await?;
@@ -11233,8 +11245,12 @@ pub struct CaptionSeg {
 ///   - 末尾的 `-._·` 剥除（`#tag.` / `#tag-` 是句子标点）；纯括号（如 `《》`）无实义内容则丢弃；
 ///   - 按**大小写不敏感**去重，保留首次出现的写法（`#Action` 与 `#action` 视为同标签）；
 ///   - 单标签超过 `MAX_TAG_CHARS` 直接丢弃（超长串多为噪声而非标签）。
+/// 单标签字符数上限（BUG-259）：自动提取 `scan_tags`、手动新建 `create_tag`、
+/// 重命名 `update_tag` 与两个 HTTP handler 共用同一个值，不许各写一份。
+/// 取值沿用 `scan_tags` 原有的 64，**不是新裁定**；单条目标签「数量」上限仍待产品定。
+pub(crate) const MAX_TAG_CHARS: usize = 64;
+
 pub fn scan_tags(caption: &str) -> Vec<(usize, usize, String)> {
-    const MAX_TAG_CHARS: usize = 64;
     /// 允许出现在标签内部、但不算标签结尾的字符。
     const INNER: &str = "-._·";
     /// 视作普通文字、不再做「成对闭合」特殊处理的括号字形（BUG-099）。
@@ -17667,6 +17683,30 @@ mod tests {
             store.list_series().await.unwrap().len(),
             n,
             "库中应恰好 N 行（每次调用都真的插入了）"
+        );
+    }
+
+    /// BUG-259：手动新建/重命名与自动提取 `scan_tags` 共用同一个字符数上限。
+    /// 超长名必须显式报错（不得静默截断、不得入库）；边界值本身必须放行，
+    /// 这样把 `>` 误写成 `>=` 也会立刻被抓到。
+    #[tokio::test]
+    async fn create_and_update_tag_reject_overlong_names_bug259() {
+        let path = tmp_db("bug259_tag_length");
+        let store = Store::open(&path).await.unwrap();
+        let too_long = "标".repeat(MAX_TAG_CHARS + 1);
+        assert!(
+            store.create_tag(&too_long, None).await.is_err(),
+            "超长新建必须被拒"
+        );
+        let ok_id = store.create_tag("正常标签", None).await.unwrap();
+        assert!(
+            store.update_tag(ok_id, Some(&too_long), None).await.is_err(),
+            "超长重命名必须被拒"
+        );
+        let edge = "标".repeat(MAX_TAG_CHARS);
+        assert!(
+            store.create_tag(&edge, None).await.is_ok(),
+            "恰好到达上限必须放行"
         );
     }
 

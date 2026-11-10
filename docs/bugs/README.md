@@ -105,7 +105,7 @@
 | BUG-335 | 设置保存模式不清楚——同一页两套提交语义（即时 vs 显式保存）并存且无标识，底部保存键管什么不可见 | fixed | shell |
 | BUG-336 | 调试日志路径分隔符混用——同一条路径里 `/` 与 `\` 并存（ORIG_TG_DATA 原样入 PathBuf，join 后混用，原样下发原样展示） | fixed | engine+shell |
 | BUG-337 | 设置「通用」区块命名两套文案、默认优先级倒挂——点进去是「常规设置」，且「通用」高居「下载」之上 | fixed | shell |
-| BUG-339 | 时序用例 `wall_clock_accumulates_across_restarts_instead_of_resetting` 全量并行必然假红（测试基础设施） | transferred | engine |
+| BUG-339 | 时序用例 `wall_clock_accumulates_across_restarts_instead_of_resetting` 全量并行必然假红（测试基础设施） | fixed | engine |
 | BUG-363 | TG 面板 101 个文字节点 < 12px（70 个 10px、25 个 9px、6 个 11px），低于项目自订可读性阈值 | fixed | shell |
 | BUG-367 | 文件列表同一列里五种命名方式并排，且 `未命名视频 #1574` 在四行上重复 | fixed | shell |
 | BUG-368 | 下载条目「图片无法选择」—— 两个选择面对图片的准入判据不同，缺一个可复现定位点 | fixed | shell |
