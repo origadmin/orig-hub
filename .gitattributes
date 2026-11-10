@@ -1,0 +1,4 @@
+# Linux is the baseline environment (BUG-880, user ruling 2026-11-10).
+# Bytes committed to git must be LF-only. `core.autocrlf` is a local implicit
+# setting and is NOT a compliance guarantee; this rule travels with the repo.
+* text=auto eol=lf

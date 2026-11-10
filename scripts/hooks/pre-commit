@@ -16,5 +16,18 @@ if [ ! -f "$GATE" ]; then
   echo "pre-commit: FAIL - scripts/check-pollution.sh missing (pollution gate is required)" >&2
   exit 1
 fi
-sh "$GATE"
-exit $?
+sh "$GATE" || exit $?
+
+# BUG-880: Linux baseline. CRLF in committed bytes is forbidden. The gate checks
+# BOTH the staged working-tree bytes and the index blob: relying on core.autocrlf
+# to normalise at `git add` time would make an index-only check always green.
+# Millisecond gate: only the staged set is inspected, so commits stay fast.
+PY=""
+if command -v python >/dev/null 2>&1; then PY=python
+elif command -v python3 >/dev/null 2>&1; then PY=python3
+else
+  echo "pre-commit: FAIL - python not found (eol gate is required)" >&2
+  exit 1
+fi
+"$PY" "$ROOT/scripts/check_eol.py" --staged || exit $?
+exit 0

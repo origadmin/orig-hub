@@ -48,7 +48,7 @@ FAIL=0
 bad() { printf '\033[31m[POLLUTION]\033[0m %s\n' "$1"; FAIL=1; }
 
 # Whitelisted files allowed at repository root (must stay in sync with AGENTS.md §6.1).
-ROOT_WHITELIST=".gitignore AGENTS.md README.md download-engine.toml"
+ROOT_WHITELIST=".gitattributes .gitignore AGENTS.md README.md download-engine.toml"
 
 is_root_whitelisted() {
   for w in $ROOT_WHITELIST; do [ "$1" = "$w" ] && return 0; done

@@ -94,6 +94,22 @@ def next_bug_id(titles: list[str]) -> int:
     return max(nums) + 1 if nums else 1
 
 
+def number_owners(titles: list[str]) -> tuple[dict[int, list[int]], int]:
+    """Leading BUG-NNN -> occurrence list, plus the count of unnumbered titles.
+
+    Pure function so the audit assertion can be proven to have teeth (BUG-881).
+    """
+    by: dict[int, list[int]] = {}
+    no_num = 0
+    for idx, title in enumerate(titles):
+        m = re.match(r"\s*BUG[- ]?(\d{3})\b", title or "")
+        if m:
+            by.setdefault(int(m.group(1)), []).append(idx)
+        else:
+            no_num += 1
+    return by, no_num
+
+
 def validate_title(title: str) -> bool:
     """拒绝手写编号（含 `(BUG-852)` 这种括号尾部写法）。"""
     return bool(title.strip()) and not NUMBER_RE.search(title)
@@ -152,6 +168,14 @@ def create(url: str, title: str, body: str, label: str | None) -> dict:
         ]["bug"]
         hid = created["humanId"]
         print("CREATED", hid, created["status"], composed)
+    # BUG-881: a number must resolve to exactly one entity. Read the live state
+    # back after every create / idempotent hit; a collision is a hard failure,
+    # never a silently accepted duplicate number.
+    owners = [r["humanId"] for r in entities(url)
+              if re.match(r"^BUG-%03d\b" % num, r["title"] or "")]
+    if owners != [hid]:
+        raise RuntimeError("BUG-%03d is not unique after create: owners=%s expected=%s"
+                           % (num, owners, hid))
     read = stage(url, hid, label or "stage:分析", None)
     return {"humanId": hid, "number": num, "title": read["title"],
             "status": read["status"], "labels": [x["name"] for x in read["labels"]],
@@ -208,6 +232,15 @@ def self_test() -> int:
           == (["stage:确定"], ["stage:记录", "stage:分析"]))
     check("T15 标签不在但无旧标签 ⇒ 只加不删",
           label_delta([], "stage:分析") == (["stage:分析"], []))
+    # BUG-881: duplicate leading numbers must be detectable, not silently green.
+    by, unnumbered = number_owners(
+        ["BUG-841: a", "BUG-841: b", "BUG-842: c", "no number", "BUG-842: d"])
+    check("T16 重复前缀编号可被检出", len(by[841]) == 2 and len(by[842]) == 2)
+    check("T17 无编号标题单独计数", unnumbered == 1)
+    legacy_number_owners = lambda titles: ({}, 0)
+    legacy_by, _ = legacy_number_owners(["BUG-841: a", "BUG-841: b"])
+    check("T18 反向证伪：忽略重复的旧实现必被抓出",
+          not legacy_by.get(841) and len(by[841]) == 2)
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0
@@ -227,6 +260,8 @@ def main() -> int:
     ap.add_argument("--label", help="stage label, e.g. stage:确定")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the number/title that would be used")
+    ap.add_argument("--audit-numbers", action="store_true",
+                    help="audit live git-bug titles for duplicate leading numbers (BUG-881)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -234,6 +269,16 @@ def main() -> int:
     if not args.url:
         raise SystemExit("REJECT: --url / GITBUG_GRAPHQL required "
                          "(probe the webui port at runtime; never hardcode it)")
+    if args.audit_numbers:
+        rows = entities(args.url)
+        by_num, no_num = number_owners([r["title"] for r in rows])
+        dups = {n: [rows[i]["humanId"] for i in idxs]
+                for n, idxs in by_num.items() if len(idxs) > 1}
+        print("AUDIT numbers=%d max=%d duplicates=%d no_number=%d"
+              % (len(by_num), max(by_num) if by_num else 0, len(dups), no_num))
+        for n in sorted(dups):
+            print("  DUP BUG-%03d -> %s" % (n, dups[n]))
+        return 1 if dups else 0
     body = args.body
     if args.body_file:
         body = open(args.body_file, encoding="utf-8").read()
