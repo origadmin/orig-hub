@@ -37,7 +37,7 @@
 | BUG-915 | OPEN / stage:分析 | 2026-11-13 | 季集各占一行、逐行推断集号、季号=已有季号最大值+1，三组反向变异判红 | OK |
 | BUG-914 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |
 | BUG-913 | OPEN / stage:验证 | 2026-11-11 | 上述断言树 PASS、四组反向变异判红、截图肉眼核对无「第三种形式」 | OK |
-| BUG-912 | OPEN / stage:分析 | 2026-11-12 | 筛选命中集只由用户勾选片段驱动，CDP 断言装回自动全量拆词必判红 | OK |
+| BUG-912 | OPEN / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug912_token_multiselect. | OK |
 | BUG-911 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
 | BUG-910 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
 | BUG-909 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |

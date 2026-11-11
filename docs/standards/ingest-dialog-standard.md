@@ -103,6 +103,12 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 拆分 chips 的受体是**筛选词**，不是标题。用户必须能看到「哪些片段参与匹配」，才能发现并纠正
 错误拆分。标题输入与筛选词解耦（唯一状态点，见 `page-structure-standard.md` P3）。
 
+- 一个都不勾 = **不筛选**（全量列出）。禁止把「标题自动全量拆词」当默认筛选口径 ——
+  那等于替用户决定匹配口径，拆错时用户无从纠正（BUG-912 现象）。
+- 勾多个 = 任一命中即候选，命中更多者排前；可逐个取消，可一键清除。
+- 弹窗里「筛掉」与「没有」必须分开说：筛选未命中提示「清除筛选词可看全部」，
+  无任何剧集才提示「输入标题即可新建」。
+
 ### D6 组件形态标准（引用既有，不另立口径）
 
 | 项 | 标准 | 出处 |
@@ -127,7 +133,7 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 4 | 本批读数 | `tg-filter-cache-meta` | `mt-1` = 4px；12px；单行 `truncate` | `:5290-5301` | 不换行 |
 | 5 | 名称输入 | `tg-filter-cache-name` | `mt-3` = 12px；`h-8` = 32px；12px | `:5315-5330` | 高 32 |
 | 6 | 唯一滚动体 | `tg-filter-cache-body` | `mt-2` = 8px；`min-h-0 flex-1 overflow-y-auto` | `:5336` | body 滚动时 footer 可见 |
-| 7 | 筛选词 chips | `tg-filter-cache-tokens` / `-token` | 一行 28px；`gap-1.5` = 6px；chip `px-2 py-0.5`；**12px**（现 11px 违规） | `:5341-5374` | 字号 ≥12；多选只写筛选词 |
+| 7 | 筛选词 chips | `tg-filter-cache-tokens` / `-token` / `-token-clear` | 一行 `min-h-7` = 28px；`gap-1.5` = 6px；chip `h-6 px-2`；**12px**（`text-xs`） | `:5199`（`pickedTokens`）/ `:5352-5400` | 字号 ≥12；`data-picked-count` 与勾选态同源；多选只写筛选词，标题一字不动 |
 | 8 | 季行 | `tg-filter-cache-numbering` 内季行 | 高 28px；标签 `w-12` = 48px；radio `h-3.5 w-3.5` = 14px；`gap-x-3` = 12px | `:5643-5673` | 单行、`top` 与集行不同 |
 | 9 | 集行 | 同上内集行 | 高 28px；与季行 `gap-y` = 4px | `:5691-5732` | 单行、高度 = 季行 |
 | 10 | 展开态 | `tg-filter-cache-num-advanced` / `-collapse` | 独立第三块，`mt-2` = 8px | `:5693+` | 不计入季/集两行 |

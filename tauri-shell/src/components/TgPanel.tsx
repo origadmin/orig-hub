@@ -4984,9 +4984,16 @@ function FilterCacheDialog(props: {
    *  过高破坏样式 ⇒ 平时只显示最终关键词 + 「编辑」按钮，点了才展开输入框）。 */
   const [editingRule, setEditingRule] = useState(false)
   /**
-   * 顶部拆分 chips 多选态（用户 2026-11-10 第 1 条）：点 chip = 把该词**追加/移除**
-   * 到标题（空格去重、保留首次点选顺序），不再整段替换；手动输入则退回自由文本
-   * （清空选中态）。`query` 始终是这些词的 `join(' ')`，故筛选/匹配照常工作。
+   * ★ BUG-912（用户 2026-11-11：「拆分内容是多选 —— 你无法知道筛选的内容是否被错误拆分」）：
+   * 拆分 chips 的受体是**筛选词**，不是标题。
+   *
+   * 旧实现点 chip 会 `setQuery(next.join(' '))`，把筛选词拼进标题 —— 于是
+   * ① 标题被筛选动作改写（一张表单出现两个写入口 = 状态点分裂）；
+   * ② 匹配口径仍由输入框**自动全量拆词**决定，用户勾掉哪个片段也不影响 `visible`
+   *    （`pickedSegments` 只用于渲染 `data-picked`）⇒ 多选举措完全空转。
+   *
+   * 现在：勾选 = 该片段参与匹配（多选、可任意组合、可清除）；一个都不勾 = 不筛选。
+   * 标题只由上方输入框决定（`ingest-dialog-standard.md` D5 / §3.1 末条）。
    */
   const [pickedSegments, setPickedSegments] = useState<string[]>([])
   /**
@@ -5182,15 +5189,21 @@ function FilterCacheDialog(props: {
     effNumbering === 'custom'
       ? Math.max(1, parseInt(numberingExpanded && numberingMode === 'custom' ? startNo : String(minHint), 10) || 1)
       : 1
-  /** 缓存入库升级：标题按空格 / `#` 拆成关键词，任一命中即候选；命中更多者排前。 */
-  const tokens = splitTitleTokens(trimmed)
+  /**
+   * ★ BUG-912 / `ingest-dialog-standard.md` D5：`visible` **只由勾选的筛选词驱动**。
+   *
+   * 一个都没勾 ⇒ 不筛选（全量列出）。绝不退回「把标题自动全量拆词当筛选词」——
+   * 那等于替用户决定了匹配口径，而拆错时用户无法纠正（这正是本缺陷的现象）。
+   * 勾多个 ⇒ 任一命中即候选，命中更多者排前。
+   */
+  const pickedTokens = splitTitleTokens(pickedSegments.join(' '))
   const visible =
-    tokens.length === 0
+    pickedTokens.length === 0
       ? all
       : all
           .map((s) => {
             const t = normTitle(s.title)
-            const hit = tokens.reduce((n, tok) => n + (t.includes(tok) ? 1 : 0), 0)
+            const hit = pickedTokens.reduce((n, tok) => n + (t.includes(tok) ? 1 : 0), 0)
             return { s, hit }
           })
           .filter((x) => x.hit > 0)
@@ -5338,10 +5351,16 @@ function FilterCacheDialog(props: {
             内容再长也不会被裁切 —— header 里不留任何可变高度元素。 */}
         <div className="mt-2 min-h-0 flex-1 overflow-y-auto" data-testid="tg-filter-cache-body">
 
-        {/* 缓存入库升级：标题按空格 / # 拆成关键词，作为「新建」时的快速候选。
-            点 chip = 以该词作为标题（可在上方输入框继续自编辑）。 */}
+        {/* ★ BUG-912：拆分 chips = **筛选词多选**（受体是 `pickedSegments`，不是标题 `query`）。
+            勾选 ⇒ 该片段参与匹配；全不勾 ⇒ 不筛选。标题只能由上方输入框改。
+            字号 12px（`ingest-dialog-standard.md` §3 第 7 行：11px 不合格）。 */}
         {segments.length > 1 || trimmed.includes('#') ? (
-          <div className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="tg-filter-cache-tokens">
+          <div
+            className="mt-1 flex min-h-7 flex-wrap items-center gap-1.5"
+            data-testid="tg-filter-cache-tokens"
+            data-picked-count={pickedSegments.length}
+          >
+            <span className="shrink-0 text-xs text-muted">{zh ? '筛选词' : 'Filter'}</span>
             {segments.map((seg, i) => {
               const picked = pickedSegments.includes(seg)
               return (
@@ -5349,19 +5368,12 @@ function FilterCacheDialog(props: {
                   key={`${i}-${seg}`}
                   type="button"
                   onClick={() => {
-                    const exists = pickedSegments.includes(seg)
-                    const next = exists
-                      ? pickedSegments.filter((s) => s !== seg)
-                      : [...pickedSegments, seg]
-                    setPickedSegments(next)
-                    setQuery(next.join(' '))
-                    setSelectedId(null)
-                    setForceNew(false)
-                    setErr(null)
-                    setRuleKeywordDraft(null)
+                    setPickedSegments((prev) =>
+                      prev.includes(seg) ? prev.filter((s) => s !== seg) : [...prev, seg],
+                    )
                   }}
                   className={cn(
-                    'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+                    'h-6 rounded-full border px-2 text-xs transition-colors',
                     picked
                       ? 'border-accent bg-accent/10 text-accent'
                       : 'border-border-subtle bg-surface-2 text-fg-mid hover:bg-surface-2/70',
@@ -5374,6 +5386,16 @@ function FilterCacheDialog(props: {
                 </button>
               )
             })}
+            {pickedSegments.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setPickedSegments([])}
+                className="h-6 shrink-0 rounded-full px-2 text-xs text-muted transition-colors hover:bg-surface-2"
+                data-testid="tg-filter-cache-token-clear"
+              >
+                {zh ? '清除' : 'Clear'}
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -5386,8 +5408,15 @@ function FilterCacheDialog(props: {
           ) : loadErr ? (
             <p className="px-3 py-4 text-center text-[12px] text-danger">{loadErr}</p>
           ) : visible.length === 0 ? (
+            /* BUG-912：「筛掉」与「没有」必须分开说 —— 前者可清除筛选再看，后者才需要新建。 */
             <p className="px-3 py-4 text-center text-[12px] text-muted" data-testid="tg-filter-cache-empty">
-              {zh ? '没有匹配的剧集；输入标题即可新建' : 'No matching series; type a title to create one'}
+              {pickedTokens.length > 0
+                ? zh
+                  ? '筛选词未命中任何剧集；清除筛选词可看全部'
+                  : 'No series match the filter; clear it to see all'
+                : zh
+                  ? '还没有剧集；输入标题即可新建'
+                  : 'No series yet; type a title to create one'}
             </p>
           ) : (
             visible.map((s) => {
@@ -5959,7 +5988,7 @@ function FilterCacheDialog(props: {
                         key={`${i}-${seg}`}
                         type="button"
                         onClick={() => setRuleKeywordDraft(seg)}
-                        className="rounded-full border border-border-subtle bg-surface-2 px-2 py-0.5 text-[11px] text-fg-mid hover:bg-surface-2/70"
+                        className="rounded-full border border-border-subtle bg-surface-2 px-2 py-0.5 text-xs text-fg-mid hover:bg-surface-2/70"
                         data-testid="tg-filter-cache-rule-keyword"
                       >
                         {seg}
