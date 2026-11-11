@@ -5597,13 +5597,13 @@ function FilterCacheDialog(props: {
                         EP{landNo}
                       </button>
                     )}
-                    <span className="flex shrink-0 flex-col gap-0.5">
+                    <span className="flex shrink-0 flex-col gap-1">
                       <button
                         type="button"
                         onClick={() => moveItem(i, -1)}
                         disabled={!canMove(i, -1)}
                         aria-label={zh ? '上移' : 'Move up'}
-                        className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                        className="flex h-7 w-7 items-center justify-center rounded p-1 text-xs leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
                       >
                         ▲
                       </button>
@@ -5612,7 +5612,7 @@ function FilterCacheDialog(props: {
                         onClick={() => moveItem(i, 1)}
                         disabled={!canMove(i, 1)}
                         aria-label={zh ? '下移' : 'Move down'}
-                        className="rounded px-1 text-[11px] leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                        className="flex h-7 w-7 items-center justify-center rounded p-1 text-xs leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
                       >
                         ▼
                       </button>
