@@ -49,7 +49,7 @@
 | 媒体库 / 文件域 | `specs/feature-media-library.md` | ❌ 待补 | 暂查 `prd/media-library-*.md` + `standards/module.md` |
 | 剧集域 | `specs/feature-media-episode.md` | ❌ 待补 | 暂查 `architecture/series-module-boundary.md` 等 3 份 |
 | TG / 来源域 | `specs/feature-tg.md` | ❌ 待补 | 暂查 `prd/tg-ux-requirements.md` + `decisions/tg-*` |
-| 入库流水线 | `specs/feature-ingest.md` | ❌ 待补 | 暂查 `architecture/ingest-fact-layer-2026-10-13.md` |
+| 入库流水线 | `specs/feature-ingest.md` | ❌ 待补 | 暂查 `architecture/ingest-fact-layer-2026-10-13.md`；**缓存入库弹窗的原型 / 设计标准 / px 级实现表已定稿** → [`standards/ingest-dialog-standard.md`](../standards/ingest-dialog-standard.md) |
 | 播放 / 投递 | `specs/feature-playback.md` | ❌ 待补 | 暂查 `architecture/play-to-ingest-design.md` |
 | 插件 / 转码 | `specs/feature-plugins.md` | ❌ 待补 | 暂查 `decisions/plugin-*` |
 | 设置 / 存储 | `specs/feature-settings.md` | ❌ 待补 | 暂查 `standards/context-actions.md` |

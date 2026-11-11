@@ -170,14 +170,19 @@ async function main() {
     const mutated = await page.evaluate(() => {
       const btns = Array.from(document.querySelectorAll('button[aria-label="上移"],button[aria-label="下移"]'))
       if (!btns.length) return null
-      const before = btns.map((b) => b.className)
-      btns.forEach((b) => { b.className = 'rounded px-1 text-[11px] leading-none' })
+      // 旧实现 = 旧小尺寸类 + Unicode 字形（BUG-914 之前）。只换 class 而保留 16px
+      // lucide SVG，按钮仍有 24px ⇒ `<20px` 会假绿；必须把字形一并装回才是真实旧形态。
+      const before = btns.map((b) => ({ cls: b.className, html: b.innerHTML }))
+      btns.forEach((b) => {
+        b.className = 'rounded px-1 text-[11px] leading-none'
+        b.innerHTML = b.getAttribute('aria-label') === '上移' ? '▲' : '▼'
+      })
       const rects = btns.map((b) => {
         const r = b.getBoundingClientRect()
         return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }
       })
       // 立即恢复，避免污染后续
-      btns.forEach((b, i) => { b.className = before[i] })
+      btns.forEach((b, i) => { b.className = before[i].cls; b.innerHTML = before[i].html })
       const after = btns.map((b) => {
         const r = b.getBoundingClientRect()
         return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }

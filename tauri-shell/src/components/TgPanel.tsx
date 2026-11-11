@@ -7,6 +7,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -5605,7 +5607,9 @@ function FilterCacheDialog(props: {
                         aria-label={zh ? '上移' : 'Move up'}
                         className="flex h-7 w-7 items-center justify-center rounded p-1 text-xs leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
                       >
-                        ▲
+                        {/* page-structure-standard §4: lucide 16px, never a Unicode glyph.
+                            ArrowUp fills the 16px box; a Chevron's visible stroke is only ~10x5. */}
+                        <ArrowUp className="h-4 w-4" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -5614,7 +5618,9 @@ function FilterCacheDialog(props: {
                         aria-label={zh ? '下移' : 'Move down'}
                         className="flex h-7 w-7 items-center justify-center rounded p-1 text-xs leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
                       >
-                        ▼
+                        {/* page-structure-standard §4: lucide 16px, never a Unicode glyph.
+                            ArrowDown fills the 16px box; a Chevron's visible stroke is only ~10x5. */}
+                        <ArrowDown className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </span>
                   </div>
