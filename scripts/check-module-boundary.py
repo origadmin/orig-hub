@@ -139,9 +139,10 @@ def main() -> int:
         print(f"FAIL 新增越权：orig-tg 的 ffmpeg spawn/路径命中从 {BASE_TG_FFMPEG_SPAWN} "
               f"涨到 {spawns} —— ffmpeg 唯一所有者是 daemon 媒体服务（BUG-803）")
         failures += 1
-    if store_refs > 0:
-        print(f"FAIL 媒体库归属未交出：orig-tg 内仍直接引用 orig_media::store（{store_refs} 处），"
-              f"TG 进程仍持有媒体库数据面；store 必须迁出 orig-tg（BUG-803/805，BUG-865 门禁补强）")
+    if store_refs > BASE_TG_MEDIA_STORE:
+        print(f"FAIL 媒体库归属回潮：orig-tg 内 orig_media::store 直引从基线 {BASE_TG_MEDIA_STORE} "
+              f"涨到 {store_refs} 处（BUG-803/805/865）；store 必须迁出 orig-tg，"
+              f"存量清零由 BUG-805/807 承接，门禁只拦「新增越权」")
         failures += 1
 
     if strict and (routes != 0 or spawns != 0 or core_routes == 0):

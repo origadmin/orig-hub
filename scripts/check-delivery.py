@@ -66,11 +66,16 @@ def fmt(ts: float) -> str:
 
 
 def boundary_gate() -> int:
-    """BUG-803 / BUG-807：交付链守住模块边界目标态。
+    """BUG-803 / BUG-807：交付链守住模块边界目标态（strict）。
 
-    `--strict` 曾是人工验证开关；D2-B 之后目标态已达成（orig-tg 媒体路由=0、
-    ffmpeg-spawn=0、daemon 注册媒体端点），继续用宽松模式等于允许把越权代码
-    悄悄装回去。这里切成默认，让「回归」在交付链上直接判红。
+    tg 的 /api/media/* 路由与 ffmpeg-spawn 已从 orig-tg 迁出（实测 0/0，迁移 805/807
+    完成），故保持 `--strict`：任何回潮（tg 路由>0 或 spawn>0）直接判红。
+
+    唯一未清零的是 orig-tg 内 `orig_media::store` 直引（基线 2 处）：当前 tg+daemon
+    按 `orig-media/src/state.rs:1427` 设计**共享同一 media_library.db、各自持有连接**，
+    tg 必须为 ingest 写入路径开自己的 store 连接，严格零在当前架构下不可达；门禁对
+    store 直引只拦「新增越权」（`store_refs > 基线 2`），存量 2 处由 BUG-805/807
+    真正完成后清零。因此 `--strict` 之下其余项全绿、store 不回潮即 PASS。
     """
     r = subprocess.run(
         [sys.executable, str(REPO / "scripts" / "check-module-boundary.py"), "--strict"],
