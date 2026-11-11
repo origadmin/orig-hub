@@ -1936,7 +1936,107 @@ export function SeriesDetail(props: {
         不再靠给整块布局套固定宽度来实现。
         `minmax(0,1fr)` 必须保留：否则宽屏下右栏会撑破容器。
       */}
-      <div data-testid="series-detail-layout" className="grid min-h-0 w-full flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:overflow-hidden">
+      <div data-testid="series-detail-layout" className="grid min-h-0 w-full flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:grid-rows-[auto_minmax(0,1fr)] min-[1100px]:overflow-hidden">
+        {/* BUG-930（2026-11-12）：剧集级功能键从「左栏主栏」迁出，改置本视图顶部
+            （全局标题栏 ContextBar 正下方、两栏网格之上），全宽一行（`col-span-full`）。
+            用户裁定「主栏里面的功能按钮那一行的功能，移到全局标题下面位置」——
+            不再埋在左栏主栏，作为详情级工具条。testid 保留（`series-actions-row` /
+            `series-actions` / 各按钮），既有验收脚本仍可定位。删除仍是末位 + `danger`。 */}
+        <div
+          data-testid="series-actions-row"
+          className="col-span-full flex shrink-0 items-center justify-end gap-1 border-b border-border-subtle/60 pb-2"
+        >
+          <div
+            className="flex shrink-0 flex-nowrap items-center gap-1"
+            data-testid="series-actions"
+          >
+            {/* BUG-704：整理 —— 归并错编的集 + 统一集标题（预览后才应用）。
+                放在合并/拆分之后、编辑之前：它属于「结构调整」组。 */}
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-8 w-8 shrink-0 px-0"
+              onClick={openNormalize}
+              title={t('media.series.normalizeHint')}
+              aria-label={t('media.series.normalize')}
+              data-testid="series-normalize"
+            >
+              <Wand2 className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-8 w-8 shrink-0 px-0"
+              onClick={props.onMerge}
+              title={t('media.series.mergeHint')}
+              aria-label={t('media.series.merge')}
+              data-testid="series-merge"
+            >
+              <GitMerge className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-8 w-8 shrink-0 px-0"
+              onClick={() => {
+                setSplitSelected([])
+                setSplitTitle('')
+                setSplitOpen(true)
+              }}
+              title={t('media.series.splitHint')}
+              aria-label={t('media.series.split')}
+              data-testid="series-split"
+            >
+              <Scissors className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-8 w-8 shrink-0 px-0"
+              onClick={() => setEditingSeries(true)}
+              title={t('media.series.editMeta')}
+              aria-label={t('media.series.editMeta')}
+              data-testid="series-edit"
+            >
+              <Pencil className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-8 w-8 shrink-0 px-0"
+              onClick={() => openPack(detail.episodes.filter(isSelectableEp).map((e) => e.itemId))}
+              title="打包整部为单文件合集（.ohc）"
+              aria-label="打包整部为单文件合集"
+              data-testid="series-pack-collection"
+            >
+              <Package className="h-4 w-4" />
+            </Button>
+
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-8 w-8 shrink-0 px-0"
+              onClick={() => setOrganizeOpen(true)}
+              title={t('media.seriesOrganize.openHint')}
+              aria-label={t('media.seriesOrganize.open')}
+              data-testid="series-organize-open"
+            >
+              <FolderTree className="h-4 w-4" />
+            </Button>
+
+            <Button
+              variant={TONE_VARIANT.danger}
+              size="xs"
+              className="h-8 w-8 shrink-0 px-0"
+              onClick={props.onDeleteSeries}
+              title={t('media.series.deleteHint')}
+              aria-label={t('media.series.delete')}
+              data-testid="series-delete"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
         {/* ============ 左栏：总览 + 选集器 ============ */}
         {/* BUG-930（2026-11-12）：左栏「上方信息区 / 下方播放列表」比率按 APP 固定窗口
             1200×780 计算，dev WEB 视口可缩放、不作标准。
@@ -2217,110 +2317,9 @@ export function SeriesDetail(props: {
             </div>
           </div>
 
-          {/*
-            BUG-631（用户 2026-10-31 第 5 条）：**剧集级功能键独立成行、放在 TAB 之上**。
-            原话「当前图标太小了。不行就把这些功能按钮放TAB上面,单独一行吧」。
-
-            上一版（BUG-617）为消除「按钮压住 TAB 横线」把 5 颗按钮从 28px 压到 24px
-            （`h-6 w-6` + 14px 图标）——压线的病根是**共用一行**，降尺寸只是把症状压小，
-            代价是图标小到认不出（用户当场判定不可接受）。现在两件事一起解决：
-              ① 按钮**离开** TAB 行 —— 不再与 Tab 的下划线争同一行的垂直空间；
-              ② 尺寸**回升并加大**（32px 键、16px 图标），因为这一行只放它们。
-            位置：TAB 之上（`series-actions` 仍是同一 testid，能力一个不丢）。
-            删除仍是末位 + `danger`（破坏性动作靠右隔离）。
-          */}
-          <div className="flex h-9 items-center justify-end gap-1" data-testid="series-actions-row">
-            <div
-              className="flex shrink-0 flex-nowrap items-center gap-1"
-              data-testid="series-actions"
-            >
-              {/* BUG-704：整理 —— 归并错编的集 + 统一集标题（预览后才应用）。
-                  放在合并/拆分之后、编辑之前：它属于「结构调整」组。 */}
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={openNormalize}
-                title={t('media.series.normalizeHint')}
-                aria-label={t('media.series.normalize')}
-                data-testid="series-normalize"
-              >
-                <Wand2 className="h-4 w-4" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={props.onMerge}
-                title={t('media.series.mergeHint')}
-                aria-label={t('media.series.merge')}
-                data-testid="series-merge"
-              >
-                <GitMerge className="h-4 w-4" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={() => {
-                  setSplitSelected([])
-                  setSplitTitle('')
-                  setSplitOpen(true)
-                }}
-                title={t('media.series.splitHint')}
-                aria-label={t('media.series.split')}
-                data-testid="series-split"
-              >
-                <Scissors className="h-4 w-4" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={() => setEditingSeries(true)}
-                title={t('media.series.editMeta')}
-                aria-label={t('media.series.editMeta')}
-                data-testid="series-edit"
-              >
-                <Pencil className="h-4 w-4" />
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={() => openPack(detail.episodes.filter(isSelectableEp).map((e) => e.itemId))}
-                title="打包整部为单文件合集（.ohc）"
-                aria-label="打包整部为单文件合集"
-                data-testid="series-pack-collection"
-              >
-                <Package className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={() => setOrganizeOpen(true)}
-                title={t('media.seriesOrganize.openHint')}
-                aria-label={t('media.seriesOrganize.open')}
-                data-testid="series-organize-open"
-              >
-                <FolderTree className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant={TONE_VARIANT.danger}
-                size="xs"
-                className="h-8 w-8 shrink-0 px-0"
-                onClick={props.onDeleteSeries}
-                title={t('media.series.deleteHint')}
-                aria-label={t('media.series.delete')}
-                data-testid="series-delete"
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
+          {/* BUG-930（2026-11-12）：本功能键行已迁至本视图顶部（`series-actions-row`），
+              见 `series-detail-layout` 首个全宽子节点。用户裁定「主栏里面的功能按钮那一行的
+              功能，移到全局标题下面位置」—— 不再埋在左栏主栏。此处不再渲染。 */}
 
           {/*
             左视图切换（选集 / 简介）。
