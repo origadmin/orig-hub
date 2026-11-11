@@ -322,11 +322,8 @@ export interface DaemonConfig {
   classify_enabled: boolean
   /** 扩展名（小写，无点）→ 分类目录名（已合并内置默认 + 用户自定义） */
   classify_rules: Record<string, string>
-  /** 代理配置：mode=direct|system|custom；url 仅 custom 模式有值 */
-  proxy: {
-    mode: 'direct' | 'system' | 'custom'
-    url: string | null
-  }
+  /** 代理配置（BUG-876 起由 daemon 一次下发 HTTP + TG 两条通道的有效值与来源） */
+  proxy: ProxyView
   /**
    * **插件清单**（BUG-358）—— `/api/config` 里**不再**出现 `tg_enabled` 这类把插件名
    * 写进契约的键。
@@ -443,10 +440,49 @@ export function findPlugin(
   return cfg?.plugins?.find((p) => p.id === id)
 }
 
-/** 代理配置（HTTP 下载） */
+/**
+ * BUG-876：orig-tg 专属代理档位。
+ * inherit = 沿用 HTTP 代理的既有解析；direct = 强制直连（忽略 tg/config.json）；
+ * custom = 用 tgUrl 专属地址。
+ */
+export type TgProxyMode = 'inherit' | 'direct' | 'custom'
+
+/** 代理出参（GET /api/config 与 PUT /api/config/proxy 同一个 proxy_out 产出） */
+export interface ProxyView {
+  mode: 'direct' | 'system' | 'custom'
+  url: string | null
+  tgMode: TgProxyMode
+  tgUrl: string | null
+  /** daemon 算出的下一次 spawn 真正会注入 ORIG_TG_PROXY 的值，不是「用户填了什么」 */
+  tgEffective: string | null
+  /** 该值来自哪一份配置；直连时为 null */
+  tgSource: string | null
+}
+
+/** 保存后 daemon 回报的「真生效」结果 */
+export interface ProxyApplyResult {
+  effective: string | null
+  source: string | null
+  changed: boolean
+  runningBefore: boolean
+  restarted: boolean
+  /** 仅当 orig-tg 在跑且 /api/tg/diag 回读一致时为 true */
+  applied: boolean
+  expectedMode: string
+  expectedSource: string
+  runningMode: string | null
+  runningSource: string | null
+  applyError: string | null
+}
+
+/** 代理写入请求（HTTP 下载 + TG 专属两条通道一次保存） */
 export interface ProxyConfig {
   mode: 'direct' | 'system' | 'custom'
   url?: string | null
+  /** 缺省/不传 = 不改 TG 档位（兼容旧调用方） */
+  tgMode?: TgProxyMode
+  /** '' = 显式清空；缺省/null = 不改 */
+  tgUrl?: string | null
 }
 
 /** 目录浏览（GET /api/fs/dirs，BUG-323 缺陷③）——只读、只列子目录。 */
@@ -571,17 +607,22 @@ export function getConfigDefaults(): Promise<{
   max_connections: number
   classify_enabled: boolean
   classify_rules: Record<string, string>
-  proxy: { mode: 'direct' | 'system' | 'custom'; url: string | null }
+  proxy: ProxyView
 }> {
   return request('/api/config/defaults')
 }
 
-/** PUT /api/config/proxy — 保存代理配置（运行时生效 + 持久化） */
+/**
+ * PUT /api/config/proxy — 保存代理配置（持久化 + 真生效，BUG-876）。
+ * 响应带 `tg.applied`：daemon 重启 orig-tg 后回读 /api/tg/diag 的实测结论，
+ * 前端不得把「保存成功」直接显示成「已生效」。
+ */
 export function saveProxyConfig(req: ProxyConfig): Promise<{
   ok: boolean
-  proxy: { mode: string; url: string | null }
+  proxy: ProxyView
+  tg: ProxyApplyResult
 }> {
-  return request<{ ok: boolean; proxy: { mode: string; url: string | null } }>('/api/config/proxy', {
+  return request<{ ok: boolean; proxy: ProxyView; tg: ProxyApplyResult }>('/api/config/proxy', {
     method: 'PUT',
     body: JSON.stringify(req),
   }).then((r) => {

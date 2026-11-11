@@ -106,6 +106,60 @@ impl Default for ResConfig {
     }
 }
 
+/// BUG-876：orig-tg（MTProto）专属代理档位。
+///
+/// 为什么不能只复用 HTTP 的 [`orig_core::protocol::ProxyMode`]：那份枚举描述的是
+/// **HTTP 下载**走不走代理，而 TG 另有一份壳侧 `tg/config.json`。此前 `[proxy]`
+/// 选 direct 时 daemon 仍会回落 `tg/config.json` 的 socks5，用户在主 APP 里点
+/// 「保存并生效」后运行中的 orig-tg 又完全不重启 —— 于是「配置代理没有丝毫改动」。
+/// 三档把 TG 的取值来源写死为可枚举、可回读、可验收的单一真源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TgProxyMode {
+    /// 继承 HTTP 下载代理的既有解析（custom → `[proxy].url`；否则回落 `tg/config.json`）。
+    /// 缺省值，保证存量配置升级后行为不变。
+    Inherit,
+    /// 强制直连：忽略 `[proxy]` 与 `tg/config.json`，不注入 `ORIG_TG_PROXY`。
+    Direct,
+    /// 用 `[proxy].tg_url` 专属地址，与 HTTP 下载代理解耦。
+    Custom,
+}
+
+impl TgProxyMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inherit => "inherit",
+            Self::Direct => "direct",
+            Self::Custom => "custom",
+        }
+    }
+
+    /// 未知值一律回落 `Inherit`（存量 toml / 旧前端不会把进程带崩）。
+    pub fn parse(v: &str) -> Self {
+        match v.trim() {
+            "direct" => Self::Direct,
+            "custom" => Self::Custom,
+            _ => Self::Inherit,
+        }
+    }
+}
+
+/// `[proxy]` 段里的 TG 专属代理配置（与 HTTP 的 `mode`/`url` 同段、不同字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TgProxyConfig {
+    pub mode: TgProxyMode,
+    /// 仅 `Custom` 档使用。
+    pub url: Option<String>,
+}
+
+impl Default for TgProxyConfig {
+    fn default() -> Self {
+        Self {
+            mode: TgProxyMode::Inherit,
+            url: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// 默认下载目录（来自配置/环境变量）。为空时回退平台默认目录。
@@ -131,6 +185,8 @@ pub struct Config {
     pub classify: ClassifyConfig,
     /// HTTP 下载代理配置（默认直连）。
     pub proxy: orig_core::protocol::ProxyConfig,
+    /// BUG-876：orig-tg 专属代理（与 HTTP 代理同段持久化为 `tg_mode` / `tg_url`）。
+    pub tg_proxy: TgProxyConfig,
     /// TG 可选插件：true 时 daemon 拉起 orig-tg 子服务（注入主配置代理），false 时终止并隐藏模块。
     pub tg_enabled: bool,
     /// TG MTProto 应用凭证 api_id（`[tg]` 段；orig-tg real 模式，非空才注入）。
@@ -157,6 +213,7 @@ impl Default for Config {
             cors_origins: Vec::new(),
             classify: ClassifyConfig::default(),
             proxy: orig_core::protocol::ProxyConfig::default(),
+            tg_proxy: TgProxyConfig::default(),
             tg_enabled: true,
             tg_api_id: None,
             tg_api_hash: None,
@@ -308,6 +365,18 @@ impl Config {
                         cfg.proxy.url = Some(v.clone());
                     }
                 }
+                // BUG-876：TG 专属档位与地址与 HTTP 代理同段，但互不覆盖。
+                // 缺省（老 toml 无这两个键）= Inherit，存量行为不变。
+                if let Some(v) = sec.get("tg_mode") {
+                    cfg.tg_proxy.mode = TgProxyMode::parse(v);
+                }
+                if let Some(v) = sec.get("tg_url") {
+                    cfg.tg_proxy.url = if v.trim().is_empty() {
+                        None
+                    } else {
+                        Some(v.trim().to_string())
+                    };
+                }
             }
 
             // [tg] 段（TG 可选插件开关 + MTProto 应用凭证）
@@ -420,6 +489,18 @@ impl Config {
             if !u.is_empty() {
                 cfg.proxy.url = Some(u);
             }
+        }
+        // BUG-876：无界面部署同样要能指定 TG 专属通道。名字刻意避开 orig-tg
+        // 自己读的 `ORIG_TG_PROXY`（那是注入值，不是配置项）。
+        if let Ok(m) = std::env::var("ORIG_PROXY_TG_MODE") {
+            cfg.tg_proxy.mode = TgProxyMode::parse(&m);
+        }
+        if let Ok(u) = std::env::var("ORIG_PROXY_TG_URL") {
+            cfg.tg_proxy.url = if u.trim().is_empty() {
+                None
+            } else {
+                Some(u.trim().to_string())
+            };
         }
 
         cfg
@@ -550,6 +631,10 @@ impl Config {
     }
 
     /// 将代理配置持久化到 `download-engine.toml` 的 `[proxy]` 段（保留其它段）。
+    ///
+    /// BUG-876：整段一次重写，HTTP 的 `mode`/`url` 与 TG 的 `tg_mode`/`tg_url`
+    /// 由同一个写点产出。分开两个写函数必然出现「保存 HTTP 代理时把 TG 专属
+    /// 设置抹掉」——那正是「配置代理没有丝毫改动」的另一面。
     /// 返回写出的完整文本。
     pub fn save_proxy(&self, path: &str) -> std::io::Result<String> {
         let existing = std::fs::read_to_string(path).unwrap_or_default();
@@ -593,6 +678,11 @@ impl Config {
         match &self.proxy.url {
             Some(u) => out.push_str(&format!("url = \"{u}\"\n")),
             None => out.push_str("url = \"\"\n"),
+        }
+        out.push_str(&format!("tg_mode = \"{}\"\n", self.tg_proxy.mode.as_str()));
+        match &self.tg_proxy.url {
+            Some(u) => out.push_str(&format!("tg_url = \"{u}\"\n")),
+            None => out.push_str("tg_url = \"\"\n"),
         }
         std::fs::write(path, &out)?;
         Ok(out)
@@ -1294,6 +1384,71 @@ mod tests {
             library_root(&cfg),
             orig_core::paths::library_root_of(Path::new("D:/dl"))
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ BUG-876：TG 专属代理必须与 HTTP 代理**同段、同一写点**往返。
+    /// 牙口：只读 `[proxy]` 的旧实现会把 `tg_mode`/`tg_url` 静默丢弃 ——
+    /// 用户保存一次 HTTP 代理，TG 专属设置就消失。
+    #[test]
+    fn tg_proxy_toml_roundtrip_preserves_both_channels_bug876() {
+        let dir = std::env::temp_dir().join(format!("orig-daemon-tgproxy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("download-engine.toml");
+        std::fs::write(
+            &path,
+            "[classify]\nenabled = false\n\n[proxy]\nmode = \"custom\"\nurl = \"http://127.0.0.1:8080\"\ntg_mode = \"custom\"\ntg_url = \"socks5://127.0.0.1:7897\"\n",
+        )
+        .unwrap();
+
+        let cfg = Config::load_from(path.to_str().unwrap());
+        assert_eq!(cfg.proxy.mode, orig_core::protocol::ProxyMode::Custom);
+        assert_eq!(cfg.proxy.url.as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(cfg.tg_proxy.mode, TgProxyMode::Custom);
+        assert_eq!(cfg.tg_proxy.url.as_deref(), Some("socks5://127.0.0.1:7897"));
+
+        // 保存一次（唯一写点）后重新加载：两条通道都不能丢，其它段也保留。
+        cfg.save_proxy(path.to_str().unwrap()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[classify]"), "保存代理不得抹掉其它段");
+        assert_eq!(text.matches("[proxy]").count(), 1, "不得写出重复的 [proxy] 段");
+        let again = Config::load_from(path.to_str().unwrap());
+        assert_eq!(again.proxy.mode, cfg.proxy.mode);
+        assert_eq!(again.proxy.url, cfg.proxy.url);
+        assert_eq!(again.tg_proxy, cfg.tg_proxy);
+
+        // 改成强制直连并清空专属地址，往返后必须如实为 None。
+        let mut direct = again;
+        direct.tg_proxy.mode = TgProxyMode::Direct;
+        direct.tg_proxy.url = None;
+        direct.save_proxy(path.to_str().unwrap()).unwrap();
+        let back = Config::load_from(path.to_str().unwrap());
+        assert_eq!(back.tg_proxy.mode, TgProxyMode::Direct);
+        assert_eq!(back.tg_proxy.url, None);
+        assert_eq!(
+            back.proxy.url.as_deref(),
+            Some("http://127.0.0.1:8080"),
+            "改 TG 档位不得动 HTTP 代理"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 存量 toml（只有 mode/url）必须回落 Inherit，行为与升级前一致。
+    #[test]
+    fn legacy_proxy_toml_defaults_to_inherit_bug876() {
+        let dir = std::env::temp_dir().join(format!("orig-daemon-tgproxy-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("download-engine.toml");
+        std::fs::write(&path, "[proxy]\nmode = \"direct\"\nurl = \"\"\n").unwrap();
+
+        let cfg = Config::load_from(path.to_str().unwrap());
+        assert_eq!(cfg.tg_proxy.mode, TgProxyMode::Inherit);
+        assert_eq!(cfg.tg_proxy.url, None);
+        assert_eq!(TgProxyMode::parse("something-new"), TgProxyMode::Inherit);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

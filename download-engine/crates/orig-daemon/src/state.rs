@@ -13,7 +13,7 @@ use orig_core::registry::Registry;
 use tokio::process::Child;
 use tokio::sync::{broadcast, Mutex};
 
-use crate::config::Config;
+use crate::config::{Config, TgProxyMode};
 use crate::task_store::{EngineTaskRecord, TaskStore};
 
 /// orig-tg 监听端口。**唯一真源**：拉起子进程时注入、聚合层拉取时引用，
@@ -1255,9 +1255,14 @@ pub fn load_tg_file_credentials(data_dir: &Path) -> TgFileCredentials {
 /// - api_id / api_hash：`[tg]` 段显式配置 〉 `<数据目录>/tg/config.json`
 ///   （BUG-094：`download-engine.toml` 常常没有 `[tg]` 段，而桌面壳把凭据写在
 ///   `app_data_dir()/tg/config.json`，两边不同源会让拉起的实例永远无凭据）。
-/// - proxy：仅 `[proxy]` 段为 custom 时用段内 url；否则回落 config.json 的 `proxy`
-///   —— 语义与既有「非 custom 即不注入」一致，只是把「没有」换成「去壳侧那份里找」。
+/// - proxy（BUG-876 三档，取值与来源标签在**同一个分支**里产生）：
+///   - `Direct`  → 强制不注入，忽略 `[proxy]` 与 `tg/config.json`；
+///   - `Custom`  → 用 `[proxy].tg_url` 专属地址，来源标签指向它；
+///   - `Inherit`（缺省）→ 沿用既有 HTTP 解析：`[proxy]` 为 custom 用段内 url，
+///     否则回落 `tg/config.json` 的 `proxy`（存量行为不变）。
 ///
+/// 为什么必须有 `Direct` 这一档：旧实现里 HTTP 选 direct 仍会回落壳侧
+/// `tg/config.json` 的 socks5，用户在主 APP 点「直连」看到的和实际链路相反。
 /// 纯函数（除了一次尽力而为的文件读取），不产生副作用、不打印内容。
 pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
     let file = load_tg_file_credentials(data_dir);
@@ -1269,23 +1274,46 @@ pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
             .map(str::to_string)
             .or_else(|| from_file.clone())
     };
-    let proxy = match cfg.proxy.mode {
-        orig_core::protocol::ProxyMode::Custom => cfg
-            .proxy
-            .url
-            .as_deref()
+    let non_empty = |v: &Option<String>| -> Option<String> {
+        v.as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string),
-        _ => file.proxy.clone(),
+            .map(str::to_string)
     };
-    // BUG-920：来源标签必须与取值**在同一个 match 分支里**产生 —— 分两处各判一次
-    // 就迟早会出现「值来自 A 文件、标签写着 B 文件」的错配，那种错配比不报更坏。
-    let proxy_source = proxy.as_ref().map(|_| match cfg.proxy.mode {
-        orig_core::protocol::ProxyMode::Custom => "download-engine.toml [proxy].url",
-        orig_core::protocol::ProxyMode::System => "tg/config.json proxy (system mode)",
-        orig_core::protocol::ProxyMode::Direct => "tg/config.json proxy (direct mode)",
-    });
+    // BUG-920 / BUG-876：来源标签必须与取值**在同一个 match 分支里**产生 ——
+    // 分两处各判一次就迟早会出现「值来自 A 文件、标签写着 B 文件」的错配，
+    // 那种错配比不报更坏。值为 None 时标签必须同为 None。
+    let (proxy, proxy_source): (Option<String>, Option<&'static str>) = match cfg.tg_proxy.mode {
+        TgProxyMode::Direct => (None, None),
+        TgProxyMode::Custom => {
+            let url = non_empty(&cfg.tg_proxy.url);
+            let src = url
+                .as_ref()
+                .map(|_| "download-engine.toml [proxy].tg_url");
+            (url, src)
+        }
+        TgProxyMode::Inherit => match cfg.proxy.mode {
+            orig_core::protocol::ProxyMode::Custom => {
+                let url = non_empty(&cfg.proxy.url);
+                let src = url
+                    .as_ref()
+                    .map(|_| "download-engine.toml [proxy].url");
+                (url, src)
+            }
+            orig_core::protocol::ProxyMode::System => (
+                file.proxy.clone(),
+                file.proxy
+                    .as_ref()
+                    .map(|_| "tg/config.json proxy (system mode)"),
+            ),
+            orig_core::protocol::ProxyMode::Direct => (
+                file.proxy.clone(),
+                file.proxy
+                    .as_ref()
+                    .map(|_| "tg/config.json proxy (direct mode)"),
+            ),
+        },
+    };
     TgLaunchEnv {
         api_id: pick(&cfg.tg_api_id, &file.api_id),
         api_hash: pick(&cfg.tg_api_hash, &file.api_hash),
@@ -1943,6 +1971,63 @@ mod tests {
             env.proxy_source.is_none(),
             "直连时不得留下来源标签（否则下游会报出「直连 + 来源=某文件」的矛盾）"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ BUG-876：三档 TG 代理必须真的改变**注入给 orig-tg 的值**，且不改 HTTP 那份。
+    ///
+    /// 牙口：把「配置代理」做成只在 UI 里可见、而 `resolve_tg_env` 仍永远回落
+    /// `tg/config.json` 的实现，会在这里 FAIL。
+    #[test]
+    fn tg_proxy_modes_actually_change_the_injected_value_bug876() {
+        use crate::config::TgProxyMode;
+
+        let dir = std::env::temp_dir().join(format!("orig-daemon-tgproxy-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tg = dir.join("tg");
+        std::fs::create_dir_all(&tg).unwrap();
+        std::fs::write(
+            tg.join("config.json"),
+            r#"{"proxy":"socks5://127.0.0.1:7897"}"#,
+        )
+        .unwrap();
+
+        // ① 缺省 Inherit：存量行为（壳侧 config.json 生效），HTTP 配置原样保留。
+        let mut cfg = Config::default();
+        cfg.proxy.mode = orig_core::protocol::ProxyMode::Custom;
+        cfg.proxy.url = Some("http://127.0.0.1:8080".into());
+        assert_eq!(cfg.tg_proxy.mode, TgProxyMode::Inherit);
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(
+            env.proxy_source.as_deref(),
+            Some("download-engine.toml [proxy].url")
+        );
+
+        // ② Direct：即便两份文件都有代理，也必须彻底不注入。
+        cfg.tg_proxy.mode = TgProxyMode::Direct;
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy, None, "强制直连不得回落任何一份文件");
+        assert_eq!(env.proxy_source, None, "直连不得留下来源标签");
+
+        // ③ Custom：用 TG 专属地址，且标签指向专属字段（不能写成 HTTP 那份）。
+        cfg.tg_proxy.mode = TgProxyMode::Custom;
+        cfg.tg_proxy.url = Some("socks5://127.0.0.1:1080".into());
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy.as_deref(), Some("socks5://127.0.0.1:1080"));
+        assert_eq!(
+            env.proxy_source.as_deref(),
+            Some("download-engine.toml [proxy].tg_url")
+        );
+        // 专属档位不得反向改写 HTTP 代理配置。
+        assert_eq!(cfg.proxy.url.as_deref(), Some("http://127.0.0.1:8080"));
+
+        // ④ Custom 但地址为空：不得注入一个空代理，也不得伪造来源。
+        cfg.tg_proxy.url = Some("   ".into());
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy, None);
+        assert_eq!(env.proxy_source, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

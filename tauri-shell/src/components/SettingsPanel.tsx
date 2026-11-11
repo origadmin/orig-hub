@@ -22,6 +22,8 @@ import {
   uninstallPlugin,
   verifyProxy,
   type DaemonPlugin,
+  type ProxyApplyResult,
+  type TgProxyMode,
 } from '../api/daemon'
 import {
   addManagedRoot,
@@ -580,7 +582,14 @@ export function SettingsPanel({
   const [proxyUrl, setProxyUrl] = useState('')
   const [proxyBusy, setProxyBusy] = useState(false)
   const [proxyErr, setProxyErr] = useState<string | null>(null)
+  const [proxyErrDanger, setProxyErrDanger] = useState(false)
   const [proxyVerifying, setProxyVerifying] = useState(false)
+  // BUG-876：TG 专属代理在主 APP 里是一等公民，编辑态与「实际生效」态分开存。
+  const [tgProxyMode, setTgProxyMode] = useState<TgProxyMode>('inherit')
+  const [tgProxyUrl, setTgProxyUrl] = useState('')
+  const [tgEffective, setTgEffective] = useState<string | null>(null)
+  const [tgSource, setTgSource] = useState<string | null>(null)
+  const [tgApply, setTgApply] = useState<ProxyApplyResult | null>(null)
 
   // 主题选择（直接即时生效，无需点保存）
   const themeOptions: { value: 'dark' | 'light' | 'system'; labelKey: string }[] = [
@@ -630,17 +639,25 @@ export function SettingsPanel({
       .finally(() => setClassifyLoaded(true))
   }
 
-  /** 从 daemon 读取代理配置 */
+  /** 从 daemon 读取代理配置（两条通道 + 有效值/来源，均不自行推断） */
   const loadProxy = () => {
     getConfig()
       .then((cfg) => {
         setProxyMode(cfg.proxy?.mode ?? 'direct')
         setProxyUrl(cfg.proxy?.url ?? '')
+        setTgProxyMode(cfg.proxy?.tgMode ?? 'inherit')
+        setTgProxyUrl(cfg.proxy?.tgUrl ?? '')
+        setTgEffective(cfg.proxy?.tgEffective ?? null)
+        setTgSource(cfg.proxy?.tgSource ?? null)
       })
       .catch(() => {
-        // daemon 不可达：保持默认直连
+        // daemon 不可达：保持默认直连；有效值不得编造，一律置空
         setProxyMode('direct')
         setProxyUrl('')
+        setTgProxyMode('inherit')
+        setTgProxyUrl('')
+        setTgEffective(null)
+        setTgSource(null)
       })
   }
 
@@ -967,19 +984,35 @@ export function SettingsPanel({
     }
   }
 
-  /** 保存代理配置到 daemon（运行时生效 + 持久化） */
-  const persistProxy = async () => {
+  /**
+   * 保存代理配置到 daemon（持久化 + 真生效，BUG-876）。
+   * 一次写两条通道，避免「保存 HTTP 代理把 TG 专属设置抹掉」；
+   * 生效结论只取 daemon 回读 /api/tg/diag 后的 `tg.applied`，不自行宣布成功。
+   */
+  const persistProxy = async (): Promise<ProxyApplyResult | null> => {
     setProxyBusy(true)
     setProxyErr(null)
+    setProxyErrDanger(false)
     const url = proxyUrl.trim()
+    const tgUrl = tgProxyUrl.trim()
     try {
-      await saveProxyConfig({
+      const res = await saveProxyConfig({
         mode: proxyMode,
         ...(proxyMode === 'custom' && url ? { url } : { url: null }),
+        tgMode: tgProxyMode,
+        tgUrl: tgUrl,
       })
       setProxyUrl(url)
+      setTgProxyUrl(res.proxy.tgUrl ?? '')
+      setTgProxyMode(res.proxy.tgMode)
+      setTgEffective(res.proxy.tgEffective)
+      setTgSource(res.proxy.tgSource)
+      setTgApply(res.tg)
+      return res.tg
     } catch (e) {
       setProxyErr(e instanceof Error ? e.message : String(e))
+      setProxyErrDanger(true)
+      return null
     } finally {
       setProxyBusy(false)
     }
@@ -989,6 +1022,7 @@ export function SettingsPanel({
   const verifyCurrentProxy = async () => {
     setProxyVerifying(true)
     setProxyErr(null)
+    setProxyErrDanger(false)
     try {
       const url = proxyUrl.trim()
       const res = await verifyProxy({
@@ -1000,8 +1034,10 @@ export function SettingsPanel({
           ? `${t('proxy.verifyOk')}（${res.status}，${res.latency_ms}ms）`
           : t('proxy.verifyFail'),
       )
+      setProxyErrDanger(!res.ok)
     } catch (e) {
       setProxyErr(`${t('proxy.verifyFail')}：${e instanceof Error ? e.message : String(e)}`)
+      setProxyErrDanger(true)
     } finally {
       setProxyVerifying(false)
     }
@@ -1168,6 +1204,10 @@ export function SettingsPanel({
       const d = await getConfigDefaults()
       setProxyMode(d.proxy.mode)
       setProxyUrl(d.proxy.url ?? '')
+      // BUG-876：重置本区必须连 TG 档位一起回出厂值，否则「重置」留半套状态。
+      setTgProxyMode(d.proxy.tgMode)
+      setTgProxyUrl(d.proxy.tgUrl ?? '')
+      setTgApply(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -2291,6 +2331,111 @@ export function SettingsPanel({
                   </p>
                 </div>
 
+                <div className="h-px bg-border-subtle/60" />
+
+                {/*
+                  BUG-876：TG（orig-tg / MTProto）专属代理是一等公民设置。
+                  旧界面只有 HTTP 一处输入框，且 daemon 保存后不重启 orig-tg ——
+                  用户「配置代理没有丝毫改动」的复报就来自这里。现在档位、专属地址、
+                  有效值/来源、生效回读结论都落在同一个设置卡里。
+                */}
+                <div data-testid="tg-proxy-section">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[13px] font-medium text-fg-strong">
+                      {t('proxy.tg.heading')}
+                    </p>
+                    <Badge variant="outline" className="text-[10px]">
+                      {t('proxy.tg.badge')}
+                    </Badge>
+                  </div>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
+                    {t('proxy.tg.sub')}
+                  </p>
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { value: 'inherit', testId: 'tg-proxy-mode-inherit', labelKey: 'proxy.tg.inherit', descKey: 'proxy.tg.inherit.desc' },
+                        { value: 'direct', testId: 'tg-proxy-mode-direct', labelKey: 'proxy.tg.direct', descKey: 'proxy.tg.direct.desc' },
+                        { value: 'custom', testId: 'tg-proxy-mode-custom', labelKey: 'proxy.tg.custom', descKey: 'proxy.tg.custom.desc' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        data-testid={opt.testId}
+                        data-active={tgProxyMode === opt.value}
+                        onClick={() => setTgProxyMode(opt.value)}
+                        className={cn(
+                          'rounded-lg border px-3 py-2.5 text-left transition-all',
+                          tgProxyMode === opt.value
+                            ? 'border-accent ring-2 ring-accent/30'
+                            : 'border-border-subtle hover:border-fg-soft',
+                        )}
+                      >
+                        <p
+                          className={cn(
+                            'text-[13px] font-medium',
+                            tgProxyMode === opt.value ? 'text-accent' : 'text-fg-strong',
+                          )}
+                        >
+                          {t(opt.labelKey)}
+                        </p>
+                        <p className="mt-0.5 text-[12px] text-muted">{t(opt.descKey)}</p>
+                      </button>
+                    ))}
+                  </div>
+                  <Input
+                    value={tgProxyUrl}
+                    onChange={(e) => setTgProxyUrl(e.target.value)}
+                    placeholder={t('proxy.tg.addrPlaceholder')}
+                    disabled={tgProxyMode !== 'custom'}
+                    data-testid="tg-proxy-url"
+                    className={cn(
+                      'mt-2 w-full font-mono',
+                      tgProxyMode !== 'custom' && 'opacity-50',
+                    )}
+                  />
+                  {/* 有效值/来源是 daemon 算出来的回读，不是把输入框内容再抄一遍 */}
+                  <div
+                    className="mt-2 rounded-lg border border-border-subtle px-3 py-2"
+                    data-testid="tg-proxy-effective"
+                  >
+                    <p className="text-[12px] text-muted">
+                      {t('proxy.tg.effective')}：
+                      <span
+                        className="font-mono text-fg-strong"
+                        data-testid="tg-proxy-effective-value"
+                      >
+                        {tgEffective ?? t('proxy.tg.none')}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-muted">
+                      {t('proxy.tg.source')}：
+                      <span
+                        className="font-mono text-fg-strong"
+                        data-testid="tg-proxy-source-value"
+                      >
+                        {tgSource ?? t('proxy.tg.none')}
+                      </span>
+                    </p>
+                    {tgApply && (
+                      <p
+                        className="mt-1 text-[12px]"
+                        data-testid="tg-proxy-apply-result"
+                        data-applied={tgApply.applied}
+                        data-restarted={tgApply.restarted}
+                        data-running-before={tgApply.runningBefore}
+                      >
+                        {tgApply.applyError ??
+                          (tgApply.applied
+                            ? t('proxy.tg.applied')
+                            : tgApply.runningBefore
+                              ? t('proxy.tg.notApplied')
+                              : t('proxy.tg.nextStart'))}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
                 {/* 测试代理连通性 / 保存 */}
                 <div className="flex flex-wrap items-center gap-3">
                   <Button
@@ -2301,21 +2446,37 @@ export function SettingsPanel({
                   >
                     {proxyVerifying ? t('settings.saving') : t('proxy.verify')}
                   </Button>
+                  {/*
+                    BUG-876：旧按钮只在 HTTP=custom 且填了地址时可用 —— 用户选
+                    「直连 / 系统」或只改 TG 档位时根本点不了保存，这也是
+                    「配置代理没有丝毫改动」的直接成因之一。现在按两条通道各自校验。
+                  */}
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={proxyBusy || proxyMode !== 'custom' || !proxyUrl.trim()}
+                    data-testid="proxy-save-apply"
+                    disabled={
+                      proxyBusy ||
+                      (proxyMode === 'custom' && !proxyUrl.trim()) ||
+                      (tgProxyMode === 'custom' && !tgProxyUrl.trim())
+                    }
                     onClick={async () => {
-                      setProxyBusy(true)
-                      setProxyErr(null)
-                      try {
-                        await persistProxy()
-                        setProxyErr(t('proxy.savedApplied'))
-                      } catch {
-                        /* persistProxy 内部已设置错误 */
-                      } finally {
-                        setProxyBusy(false)
-                      }
+                      const applied = await persistProxy()
+                      // 生效结论只认 daemon 回读 /api/tg/diag 后的 tg.applied，
+                      // 不许把「保存成功」直接显示成「已生效」。
+                      if (!applied) return
+                      setProxyErrDanger(
+                        Boolean(applied.applyError) ||
+                          (applied.runningBefore && !applied.applied),
+                      )
+                      setProxyErr(
+                        applied.applyError ??
+                          (applied.applied
+                            ? t('proxy.tg.applied')
+                            : applied.runningBefore
+                              ? t('proxy.tg.notApplied')
+                              : t('proxy.tg.nextStart')),
+                      )
                     }}
                   >
                     {proxyBusy ? t('settings.saving') : t('proxy.saveApply')}
@@ -2323,8 +2484,10 @@ export function SettingsPanel({
                   {proxyErr && (
                     <p
                       className={cn(
-                        'text-[11px]',
-                        proxyErr.includes(t('proxy.verifyFail')) || proxyErr.includes('requires')
+                        'text-[12px]',
+                        proxyErrDanger ||
+                        proxyErr.includes(t('proxy.verifyFail')) ||
+                        proxyErr.includes('requires')
                           ? 'text-danger'
                           : 'text-success',
                       )}

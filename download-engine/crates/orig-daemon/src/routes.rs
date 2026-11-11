@@ -1350,6 +1350,33 @@ fn tg_control_req(
     }
 }
 
+/// BUG-876：代理出参的**唯一真源**。`GET /api/config`、`PUT /api/config/proxy`、
+/// `GET /api/config/defaults` 三处共用，禁止各自拼一份（拼出来必然漂移）。
+///
+/// `tg_env = None` 只用于「引擎默认值」：默认值不得掺入本机 `tg/config.json`，
+/// 否则「重置本区」会把这台机器当前的代理值当成出厂默认写回去。
+///
+/// `tgEffective` / `tgSource` 是 daemon 用 [`crate::state::resolve_tg_env`] **算出来**
+/// 的下一次 spawn 会注入的值，不是「用户填了什么」——两者分开，界面才能如实回答
+/// 「配了」和「实际走的是哪份」这两个不同的问题。
+fn proxy_out(
+    cfg: &crate::config::Config,
+    tg_env: Option<&crate::state::TgLaunchEnv>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "mode": match cfg.proxy.mode {
+            orig_core::protocol::ProxyMode::Direct => "direct",
+            orig_core::protocol::ProxyMode::System => "system",
+            orig_core::protocol::ProxyMode::Custom => "custom",
+        },
+        "url": cfg.proxy.url,
+        "tgMode": cfg.tg_proxy.mode.as_str(),
+        "tgUrl": cfg.tg_proxy.url,
+        "tgEffective": tg_env.and_then(|e| e.proxy.clone()),
+        "tgSource": tg_env.and_then(|e| e.proxy_source.clone()),
+    })
+}
+
 /// GET /api/config — 当前 daemon 配置（供设置页初始化）。
 ///
 /// **出参纪律（BUG-357）**：所有**路径**字段一律走 [`dir_out`] —— 同一响应里曾同时出现
@@ -1367,8 +1394,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         max_connections,
         classify_enabled,
         classify_rules,
-        proxy_mode,
-        proxy_url,
+        proxy,
     ) = {
         let cfg = st.cfg();
         let map = cfg.classify.merged_map();
@@ -1386,12 +1412,12 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
             cfg.max_connections,
             cfg.classify.enabled,
             rules,
-            match cfg.proxy.mode {
-                orig_core::protocol::ProxyMode::Direct => "direct",
-                orig_core::protocol::ProxyMode::System => "system",
-                orig_core::protocol::ProxyMode::Custom => "custom",
-            },
-            cfg.proxy.url.clone(),
+            // BUG-876：TG 的有效代理与来源一律由 resolve_tg_env 算，不在响应里
+            // 另写一套「大概是这样」的推断。
+            proxy_out(
+                &cfg,
+                Some(&crate::state::resolve_tg_env(&cfg, &crate::state::tg_data_dir())),
+            ),
         )
     };
     let plugins = plugins_snapshot(&st).await;
@@ -1426,10 +1452,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         "max_connections": max_connections,
         "classify_enabled": classify_enabled,
         "classify_rules": classify_rules,
-        "proxy": {
-            "mode": proxy_mode,
-            "url": proxy_url,
-        },
+        "proxy": proxy,
         // 插件清单（BUG-358）：契约里**不得**再出现 `tg_enabled` 这类把插件名写死的键
         // （用户原话：「"tg_enabled"这些都是什么？毫无共通性…我把TG改成BB，这个还能用吗？」）。
         // 前端按 `id` 取自己那一份，不认识就跳过 ⇒ 换插件不需要改前端。
@@ -2127,17 +2150,59 @@ async fn get_config_defaults() -> axum::Json<serde_json::Value> {
         "max_connections": cfg.max_connections,
         "classify_enabled": cfg.classify.enabled,
         "classify_rules": rules,
-        "proxy": {"mode": "direct", "url": null},
+        // BUG-876：默认值同样走 proxy_out（tg_env=None 表示不掺本机文件），
+        // 「重置本区」因此会把 TG 档位一并重置回 inherit。
+        "proxy": proxy_out(&cfg, None),
     }))
 }
 
-/// PUT /api/config/proxy — 保存 HTTP 下载代理配置（运行时生效 + 持久化到 download-engine.toml）。
-/// body: {"mode": "direct"|"system"|"custom", "url": "http://..."|"socks5://..."}
+/// PUT /api/config/proxy — 保存代理配置（持久化 + **真生效**，BUG-876）。
+///
+/// body: `{"mode":"direct|system|custom","url":"...","tgMode":"inherit|direct|custom","tgUrl":"..."}`
+///
+/// 旧前端只发 `mode`/`url` 也能用：TG 字段缺省时**不改动** TG 设置，绝不静默重置。
+/// `tgUrl` 传 `""` 表示清空专属地址；`null`/缺省表示不改。
 #[derive(Deserialize)]
 pub struct ProxyUpdateReq {
     pub mode: String,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default, rename = "tgMode", alias = "tg_mode")]
+    pub tg_mode: Option<String>,
+    #[serde(default, rename = "tgUrl", alias = "tg_url")]
+    pub tg_url: Option<String>,
+}
+
+/// BUG-876：保存后**有界等待**回读 `/api/tg/diag`，拿运行中的 orig-tg 实际
+/// `proxy_mode` / `proxy_source` 与刚算出的注入值比对。
+///
+/// 这是「配置代理有没有丝毫改动」的唯一可接受判据：只比较配置文件、或只看
+/// `save_proxy` 返回值，都证明不了运行进程换了通道。失败返回 None（如实说探测不到），
+/// 不把「没读到」伪装成「一致」。
+async fn tg_diag_readback(st: &AppState) -> Option<serde_json::Value> {
+    let url = format!("http://127.0.0.1:{}/api/tg/diag", st.tg_port_state());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Ok(resp) = st
+            .http
+            .get(&url)
+            .timeout(Duration::from_millis(800))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
 }
 
 async fn put_config_proxy(
@@ -2152,28 +2217,109 @@ async fn put_config_proxy(
     // custom 模式必须给 url
     if mode == orig_core::protocol::ProxyMode::Custom {
         let url = req.url.as_deref().unwrap_or("");
-        if url.is_empty() {
+        if url.trim().is_empty() {
             return Err((StatusCode::BAD_REQUEST, "custom proxy requires url".into()));
         }
     }
-    let url = req.url.filter(|u| !u.is_empty());
-    {
+    let url = req.url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    let tg_mode = req
+        .tg_mode
+        .as_deref()
+        .map(crate::config::TgProxyMode::parse);
+    // "" = 显式清空；Some(非空白) = 设值；None / null = 不改。
+    let tg_url = req.tg_url.map(|u| {
+        let t = u.trim().to_string();
+        if t.is_empty() { None } else { Some(t) }
+    });
+
+    let data_dir = crate::state::tg_data_dir();
+    // 在**同一个写锁**里算出保存前后的有效注入值，再持久化。分两处读配置会
+    // 出现「比的是旧值、写的是新值」，那样 changed 判据本身就是假的。
+    let (before, after, snapshot) = {
         let mut cfg = st.cfg_mut();
+        // BUG-876 真栈 C10/C11d：非法请求必须在**任何字段赋值之前**被拒绝。
+        // 旧形态是「先改 cfg 再校验」，400 时写锁一 drop 就把半改状态留在内存：
+        // 运行进程还在跑旧代理（没重启），内存却已是 custom + 空地址，于是下一次
+        // 不带 TG 字段的保存算出 tgEffective=null，且 changed=false 形成假绿。
+        // 「没重启」证明不了「没改动」——唯一的修法是让拒绝路径零副作用。
+        // 校验与赋值同处一个写锁，避免另开一次读带来并发竞态。
+        let next_tg_mode = tg_mode.unwrap_or(cfg.tg_proxy.mode);
+        let next_tg_url = match &tg_url {
+            Some(u) => u.clone(),
+            None => cfg.tg_proxy.url.clone(),
+        };
+        if next_tg_mode == crate::config::TgProxyMode::Custom && next_tg_url.is_none() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "custom TG proxy requires tgUrl".into(),
+            ));
+        }
+        let before = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.proxy.mode = mode;
         cfg.proxy.url = url;
+        if let Some(m) = tg_mode {
+            cfg.tg_proxy.mode = m;
+        }
+        if let Some(u) = tg_url {
+            cfg.tg_proxy.url = u;
+        }
+        let after = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.save_proxy("download-engine.toml")
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("persist proxy config: {e}")))?;
+        (before, after, cfg.clone())
+    };
+
+    let changed = before.proxy != after.proxy || before.proxy_source != after.proxy_source;
+    let running_before = st.tg_is_running().await;
+    let mut restarted = false;
+    let mut apply_error: Option<String> = None;
+    if changed && snapshot.tg_enabled && running_before {
+        // ORIG_TG_PROXY 只在 orig-tg 启动时读（orig-media::config::Config::load），
+        // 光改 toml 对在跑的进程毫无作用 —— 必须走既有唯一重启入口 tg_restart()。
+        match st.tg_restart().await {
+            Ok(_) => restarted = true,
+            Err(e) => apply_error = Some(format!("orig-tg restart failed: {e}")),
+        }
     }
-    let cfg = st.cfg();
+
+    // 生效回读：running_before 时无论是否重启都读一次，如实回答「当前跑的是不是这份配置」。
+    let diag = if running_before && apply_error.is_none() {
+        tg_diag_readback(&st).await
+    } else {
+        None
+    };
+    let expected_mode = if after.proxy.is_some() { "proxy" } else { "direct" };
+    // 直连时 orig-tg 收不到 ORIG_TG_PROXY_SOURCE，transfer_path_json 会报 "none"。
+    let expected_source = after
+        .proxy_source
+        .clone()
+        .unwrap_or_else(|| "none".to_string());
+    let (running_mode, running_source, applied) = match &diag {
+        Some(d) => {
+            let rm = d["proxy_mode"].as_str().unwrap_or("unknown").to_string();
+            let rs = d["proxy_source"].as_str().unwrap_or("unknown").to_string();
+            let ok = rm == expected_mode && rs == expected_source;
+            (Some(rm), Some(rs), ok)
+        }
+        None => (None, None, false),
+    };
+
     Ok(axum::Json(serde_json::json!({
         "ok": true,
-        "proxy": {
-            "mode": match cfg.proxy.mode {
-                orig_core::protocol::ProxyMode::Direct => "direct",
-                orig_core::protocol::ProxyMode::System => "system",
-                orig_core::protocol::ProxyMode::Custom => "custom",
-            },
-            "url": cfg.proxy.url,
+        "proxy": proxy_out(&snapshot, Some(&after)),
+        "tg": {
+            "effective": after.proxy,
+            "source": after.proxy_source,
+            "changed": changed,
+            "runningBefore": running_before,
+            "restarted": restarted,
+            // 仅当 orig-tg 在跑且回读一致时才为 true；没跑 = 下次启动生效，不谎报。
+            "applied": applied,
+            "expectedMode": expected_mode,
+            "expectedSource": expected_source,
+            "runningMode": running_mode,
+            "runningSource": running_source,
+            "applyError": apply_error,
         },
     })))
 }
