@@ -10409,10 +10409,14 @@ impl Store {
                 "tag name exceeds {MAX_TAG_CHARS} chars"
             )));
         }
+        // BUG-906：标签名大小写不敏感去重。schema 的 `UNIQUE(name)` 走 SQLite 默认
+        // TEXT 比较，大小写敏感，导致 `ai成人短剧` 与 `Ai成人短剧` 被判为两条标签。
+        // 落盘仍保留原始 name（显示不变），仅查重走 `lower(name)`，从根上杜绝新重复。
+        let norm = name.to_lowercase();
         let row = self
             .row_opt(
-                "SELECT id FROM media_tag WHERE name = ?1",
-                params![name.to_string()],
+                "SELECT id FROM media_tag WHERE lower(name) = ?1",
+                params![norm],
             )
             .await?;
         if let Some(r) = row {
@@ -10446,6 +10450,19 @@ impl Store {
         let cur_name: String = r.get(0)?;
         let cur_color: Option<String> = r.get(1)?;
         let new_name = name.map(str::to_string).unwrap_or(cur_name);
+        // BUG-906：重命名不得制造大小写重复标签——目标名归一后若与别的标签冲突则拒绝。
+        if name.is_some() {
+            let norm = new_name.to_lowercase();
+            let clash = self
+                .row_opt(
+                    "SELECT id FROM media_tag WHERE lower(name) = ?1 AND id != ?2",
+                    params![norm, id],
+                )
+                .await?;
+            if clash.is_some() {
+                return Ok(false);
+            }
+        }
         let new_color = color.map(str::to_string).or(cur_color);
         self.conn
             .execute(
