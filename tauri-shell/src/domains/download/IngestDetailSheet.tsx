@@ -196,16 +196,20 @@ export function IngestDetailSheet({
          * 用户只做减法（取消掉不想下的那几条）。旧实现给空集合 ⇒ 10 条全非选中、
          * 「下载选中」还灰着，等于告诉用户「没有要下载的」——与选择语义直接矛盾。
          *
-         * 整批在传时不预选：此时选择无法兑现（条目级停止不存在，传输最小单位是任务，
-         * 见 BUG-320 ③），预选会给出「已选 N 项」却按不动的假象。
-         * （BUG-574：显示层不在此列 —— 在传时行勾选框/状态词走 `shownSelected`，
-         * 如实反映「这批都会被下载」；真实勾选集仍为空，批量动作仍禁用。）
+         * BUG-933 解耦（2026-11-12 裁定）：**不再区分在传/闲置**，一律预选缺字节条目。
+         * 旧逻辑在传时不预选（真实勾选集恒空、靠 `shownSelected` 假显示），导致
+         * 「下载进行中无法勾选/取消勾选」——这正是用户报的缺陷。现在：
+         *  - 在传批次也预选 ⇒ 勾选框事实勾着（BUG-574 的「会被下载」显示仍成立）；
+         *  - 但 `selected` 是**真实**勾选集 ⇒ 用户可在下载进行中自由勾选/取消勾选；
+         *  - 取消勾选只改 UI 选择，**不中止在途下载**（取消下载是另一模块，不在此列）；
+         *  - 底部批量动作在在传时仍由 `isActive` 单独禁用（BUG-574「在传禁用批量」纪律保留，
+         *    只是禁用判据从「selected 空」改为「isActive」，见底部栏）。
+         * 条目级停止不存在、传输最小单位是任务这一事实未变（BUG-320 ③），所以
+         * 在传时「下载选中」按钮仍禁用——但**勾选框本身不再被禁用**。
          */
-        if (!isCacheActive(latest.status)) {
-          setSelected(
-            new Set(m.entries.filter(isEntrySelectable).map((e) => e.messageId)),
-          )
-        }
+        setSelected(
+          new Set(m.entries.filter(isEntrySelectable).map((e) => e.messageId)),
+        )
       })
       .catch((e) => {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e))
@@ -622,13 +626,16 @@ export function IngestDetailSheet({
                   const downloadable = isEntrySelectable(e)
                   const isSelected = selected.has(e.messageId)
                   /**
-                   * BUG-574：显示层「有效选中」。整批在传时，任务清单里的全部缺字节
-                   * 条目都**必然会被下载**（任务 items 就是这份清单，批次由先前勾选
-                   * 产生）——「会被下载」是事实，不由本地勾选集冒充。只影响**显示**
-                   * （勾选框、行高亮、状态词）；真实勾选集与批量动作语义不变
-                   * （在传时禁用，见底部栏）。
+                   * BUG-574 / BUG-933 分工：
+                   *  - `shownSelected = isActive || isSelected` 只服务于**状态词**分支
+                   *    （下方 line 707）：在传批次里尚未起飞的条目，事实是「会被下载」，
+                   *    因此状态词不能落到「不下载」——用 `isActive` 兜底。
+                   *  - 勾选框 / 行高亮 / `data-selected` 走 `uiSelected = isSelected`
+                   *    （BUG-933 解耦）：这是用户**真实**的、可改的勾选集，下载进行中
+                   *    也能勾/取消，且取消只改 UI 选择、不碰在途下载。
                    */
                   const shownSelected = isActive || isSelected
+                  const uiSelected = isSelected
                   /**
                    * 逐条下载进度（BUG-492 ②）：三分支**各自如实**，没有读数就留空槽，
                    * 绝不拿 0 当分母假造百分比。
@@ -730,24 +737,26 @@ export function IngestDetailSheet({
                        * 不可下载的行（已入库）不给指针、不响应点击 —— 点它没有任何
                        * 可兑现的动作，做出来就是死按钮。
                        */
-                      onClick={downloadable && !isActive ? () => toggleOne(e.messageId) : undefined}
+                      onClick={downloadable ? () => toggleOne(e.messageId) : undefined}
                       className={[
                         `${ENTRY_GRID} rounded-md px-1 py-1.5 text-[13px]`,
-                        downloadable && !isActive
+                        downloadable
                           ? 'cursor-pointer select-none hover:bg-border-subtle/50'
                           : '',
                         // BUG-919（用户 2026-11-11：「绿框非常丑、非常难看」）：
                         // 选中态不再是 accent 绿框。BUG-346 要求的「有边界」保留，
                         // 但颜色改中性 —— `bg-surface-2` + 中性描边；绿只留给
                         // 传输进度条与选中复选框。见 `value-slot-standard.md §5`。
-                        // BUG-574：高亮跟显示层「有效选中」走（在传批次全部条目必然会被下载）。
-                        shownSelected ? 'bg-surface-2 ring-1 ring-border-subtle' : '',
+                        // BUG-933：高亮跟**真实**勾选集走（uiSelected），不再被 isActive 强制
+                        // —— 在传批次里用户取消勾选时高亮同步消失，且不影响在途下载。
+                        uiSelected ? 'bg-surface-2 ring-1 ring-border-subtle' : '',
                       ].join(' ')}
                       title={
                         // BUG-547：状态词与日期**已各有独立列**，不再重复塞进 title
                         // （同一属性出现两次正是 BUG-533 判定的「展示内容重复」）。
-                        // 这里只留「点一下会发生什么」。
-                        downloadable && !isActive
+                        // 这里只留「点一下会发生什么」。BUG-933：下载进行中也能点
+                        // （取消勾选只改选择、不中止在途下载），故去掉 `!isActive`。
+                        downloadable
                           ? isSelected
                             ? t('download.ingest.clickToDeselect')
                             : t('download.ingest.clickToSelect')
@@ -760,7 +769,7 @@ export function IngestDetailSheet({
                       data-state={e.state}
                       data-bytes={e.hasBytes ? '1' : '0'}
                       data-inflight={inFlight ? '1' : '0'}
-                      data-selected={shownSelected ? '1' : '0'}
+                      data-selected={uiSelected ? '1' : '0'}
                     >
                       {/*
                         勾选槽**恒占位**（BUG-492 ③）：不可选的行也渲染同一个 20px
@@ -774,9 +783,9 @@ export function IngestDetailSheet({
                         （`checked` 与 `downloaded` 正交，BUG-393/518 契约）。
                       */}
                       <RowCheckbox
-                        checked={shownSelected}
+                        checked={uiSelected}
                         downloaded={e.hasBytes}
-                        disabled={isActive || !downloadable}
+                        disabled={!downloadable}
                         onChange={() => toggleOne(e.messageId)}
                         testId="ingest-sheet-entry-checkbox"
                         ariaLabel={t('download.ingest.selectEntry', { label: kindLabel })}
