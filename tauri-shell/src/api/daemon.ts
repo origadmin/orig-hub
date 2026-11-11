@@ -360,6 +360,10 @@ export interface DaemonPlugin {
   provides?: string[]
   /** 是否来自 daemon 本地注册表（`.ohplug` 安装落地的插件，BUG-808/809）；`tg`/binary 等内置项无此字段 */
   registry?: boolean
+  /** 插件代理出口支持度（BUG-907）：none=不需要(UI 隐藏) / optional=可选 / required=必需。
+   *  wire 键为 camelCase（与 probeError / hasService / lastError 同族），
+   *  不要写成 Rust 清单里的 snake_case `proxy_support` —— 那会让字段永远读不到。 */
+  proxySupport?: 'none' | 'optional' | 'required'
   /** 用户是否开启（持久化在 daemon 配置里）。binary 型 = 「可用（已安装）」的如实值 */
   enabled: boolean
   /** 子服务是否实际在跑（daemon 探活）。binary 型不下发该字段 */

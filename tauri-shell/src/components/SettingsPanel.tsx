@@ -299,6 +299,25 @@ function BinaryPluginCard({
           </button>
         )}
       </div>
+
+      {/*
+        BUG-907：per-plugin 代理开关仅当插件声明支持代理（proxy_support != none）时渲染；
+        ffmpeg 声明 none ⇒ 完全不显示，避免「不需要却可配」的误导态。
+        实际的 per-plugin 代理值（覆盖全局 / 自定义 URL）属待拍板项，先只显式声明支持度。
+      */}
+      {plugin.proxySupport && plugin.proxySupport !== 'none' ? (
+        <div
+          className="mt-3 border-t border-border pt-3"
+          data-testid={`${testPrefix}-${plugin.id}-proxy`}
+        >
+          <p className="text-[12px] font-medium text-fg-strong">{t('plugins.proxySupport')}</p>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {plugin.proxySupport === 'required'
+              ? t('plugins.proxyRequired')
+              : t('plugins.proxyOptional')}
+          </p>
+        </div>
+      ) : null}
     </SectionCard>
   )
 }
@@ -1823,6 +1842,17 @@ export function SettingsPanel({
                             {p.enabled ? t('plugins.pluginEnabled') : t('plugins.pluginDisabled')}
                             {p.provides?.length ? ` · ${p.provides.join(', ')}` : ''}
                           </p>
+                          {/*
+                            BUG-907：per-plugin 代理开关仅当插件声明支持代理时渲染；
+                            none ⇒ 隐藏（与 binary 卡一致，避免「不需要却可配」）。
+                          */}
+                          {p.proxySupport && p.proxySupport !== 'none' ? (
+                            <p className="mt-0.5 text-[10px] text-muted" data-testid={`local-plugin-${p.id}-proxy`}>
+                              {p.proxySupport === 'required'
+                                ? t('plugins.proxyRequired')
+                                : t('plugins.proxyOptional')}
+                            </p>
+                          ) : null}
                         </div>
                         <Button
                           variant="secondary"

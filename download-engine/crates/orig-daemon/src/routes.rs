@@ -1452,6 +1452,8 @@ struct PluginSpec {
     /// 数据供给声明（`interfaces.md` §1.6）：`provides ⊆ {tasks, health, control}`。
     /// binary 型现阶段不供数据面（ffmpeg 转码事件走 push 属 M-P2 任务），空集。
     provides: &'static [&'static str],
+    /// 插件代理出口支持度（BUG-907）。驱动设置页 per-plugin 代理开关的显隐与强制态。
+    proxy_support: crate::plugins::ProxySupport,
 }
 
 const PLUGIN_TG: &str = "tg";
@@ -1462,6 +1464,7 @@ const PLUGINS: &[PluginSpec] = &[
         label: "Telegram",
         kind: "service",
         provides: &["tasks", "health", "control"],
+        proxy_support: crate::plugins::ProxySupport::Optional,
     },
     // BUG-238（用户 2026-10-29 裁定 ffmpeg 插件最高优先级）：binary 型首批两插件。
     // 注册即对前端可见（设置-关于从注册表渲染，不再逐个手写）；ffmpeg 转码
@@ -1471,12 +1474,15 @@ const PLUGINS: &[PluginSpec] = &[
         label: "FFmpeg",
         kind: "binary",
         provides: &[],
+        // BUG-907：ffmpeg 是本地转码，不通过代理出口 ⇒ none ⇒ UI 隐藏代理开关。
+        proxy_support: crate::plugins::ProxySupport::None,
     },
     PluginSpec {
         id: "ytdlp",
         label: "yt-dlp",
         kind: "binary",
         provides: &[],
+        proxy_support: crate::plugins::ProxySupport::Optional,
     },
 ];
 
@@ -1798,6 +1804,7 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
             "kind": spec.kind,
             "provides": spec.provides,
             "enabled": enabled,
+            "proxySupport": spec.proxy_support,
         });
         if spec.kind == "binary" {
             // binary 型：无端口、无启停子进程（§1.7）—— 不发 port/running，
@@ -1856,6 +1863,7 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
             "enabled": e.enabled,
             "registry": true,
             "installed": true,
+            "proxySupport": e.manifest.proxy_support,
         });
         // BUG-848 §3.4：`ui` 存在 = 该插件自带声明式页面 ⇒ 侧栏自动出现一项，
         // 前端按 `plugin:<id>` 渲染，新增插件前端零改动（不再逐插件加分支）。

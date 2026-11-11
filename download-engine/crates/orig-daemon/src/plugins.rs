@@ -15,6 +15,26 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// 插件代理出口支持度（BUG-907）。
+///
+/// - `none`：该插件不通过代理出口（如 ffmpeg 本地转码）→ UI 隐藏其代理开关，避免误配。
+/// - `optional`：可独立开关代理（默认跟随全局）。
+/// - `required`：必须走代理（强制，UI 不可关）。
+/// 缺省 `none`：旧 `.ohplug` 无此字段时按「不需要」处理，UI 不显示代理项（让错误状态不可表达）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxySupport {
+    None,
+    Optional,
+    Required,
+}
+
+impl Default for ProxySupport {
+    fn default() -> Self {
+        ProxySupport::None
+    }
+}
+
 /// 一个插件的 `plugin.toml` 清单（Rust serde 原生，定稿与 FluxDown `.fxplug` 同构）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginManifest {
@@ -43,6 +63,17 @@ pub struct PluginManifest {
     /// 缺了它就判定「没实现代理」是错的 —— 缺的是「转发到哪」这条契约，本字段补的就是它。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<PluginService>,
+    /// 插件代理出口支持度（BUG-907）。缺省 `none`：旧 `.ohplug` 无此字段时，
+    /// 按「不需要代理」处理，UI 不渲染代理开关（ffmpeg 即此例）。
+    #[serde(default)]
+    pub proxy_support: ProxySupport,
+}
+
+impl PluginManifest {
+    /// 该插件是否支持代理出口（UI 据此决定是否渲染 per-plugin 代理开关）。
+    pub fn proxy_supported(&self) -> bool {
+        !matches!(self.proxy_support, ProxySupport::None)
+    }
 }
 
 /// 插件自带 HTTP 服务的寻址声明（BUG-855）。
@@ -900,5 +931,34 @@ base_url = \"http://10.0.0.5:19801\"
         assert_eq!(err.code, 422, "{err:?}");
         assert!(err.message.contains("loopback"), "{}", err.message);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// BUG-907：插件清单的 `proxy_support` 缺省为 `none`，且三态可解析、可序列化。
+    #[test]
+    fn plugin_manifest_proxy_support_defaults_and_parses_bug907() {
+        // 缺省：旧 `.ohplug` 无该字段 ⇒ none（UI 据此隐藏代理开关）。
+        let m: PluginManifest = toml::from_str("id = \"x\"\nlabel = \"X\"\n").unwrap();
+        assert_eq!(m.proxy_support, ProxySupport::None, "缺省必须 none");
+        assert!(!m.proxy_supported(), "none 必须不支持代理");
+
+        // 三态解析。
+        for (raw, want) in [
+            ("none", ProxySupport::None),
+            ("optional", ProxySupport::Optional),
+            ("required", ProxySupport::Required),
+        ] {
+            let m: PluginManifest =
+                toml::from_str(&format!("id=\"x\"\nlabel=\"X\"\nproxy_support=\"{raw}\"\n")).unwrap();
+            assert_eq!(m.proxy_support, want, "proxy_support={raw}");
+        }
+        // 序列化到 JSON 必须是小写串（前端契约）。
+        let v = serde_json::json!({ "proxy_support": ProxySupport::Optional });
+        assert_eq!(v["proxy_support"], "optional");
+
+        // 非法值应拒（不让错误状态沉默通过）。
+        let bad = toml::from_str::<PluginManifest>(
+            "id=\"x\"\nlabel=\"X\"\nproxy_support=\"maybe\"\n",
+        );
+        assert!(bad.is_err(), "非法 proxy_support 必须解析失败");
     }
 }

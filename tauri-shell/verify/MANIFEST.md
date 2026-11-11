@@ -6,6 +6,10 @@
 | 脚本 | 域 | 档位 |
 |---|---|---|
 | smoke.cjs | 通用（三端口+文件域渲染+统一快照） | S1 |
+| verify_bug907_proxy_support.cjs | engine/plugins + shell/settings（BUG-907 `proxy_support` 三态：静态契约 + 三组反向变异、release 与 `bin/*.pending` sha256 对账、真实 `/api/config` 显式分状态；CDP `addScriptToEvaluateOnNewDocument` 注入 `/api/config` 数据夹具驱动真 React —— ffmpeg none 隐藏 / ytdlp optional 显示 / ffmpeg=optional 反向变异出现 / 全 none 消失，三张真截图；引擎未 apply 时 `ENGINE_PENDING` 不假绿，`BUG907_REQUIRE_ENGINE=1` 强制；33/33） | S2 |
+| verify_bug908_recache_gap.cjs | engine/daemon（BUG-908 recache-gap 恒 503：零夹具探针 POST 不存在剧集 id —— 旧二进制任何 id 恒 503 `no MTProto client in daemon`，新 proxy 应 404 `series not found`；静态契约含 proxy 不调 `ensure_authorized` + 装回旧 handler 判红；产物 sha256 对账；未 apply 时 `ENGINE_PENDING`，`BUG908_REQUIRE_ENGINE=1` 强制；12/12） | S2 |
+| verify_bug909_move_button_hitarea.cjs | shell/tg（BUG-909 缓存入库 ▲▼ 命中区：真实弹窗 14 颗按钮 `getBoundingClientRect` 全 28×28 ≥26；反向变异在真 DOM 换回旧类退化为 18.9×11 判红、恢复后再测；vite 模块码反向变异；真截图 2 张；无 TG 夹具 `NO_FIXTURE` exit 2 不假绿；15/15） | S2 |
+| verify_bug911_config_dedupe.cjs | shell/api（BUG-911 `/api/config` 请求爆炸：静态契约剥注释后断言 + 三组反向变异、vite 服务码版本防线；CDP 真实浏览器动态 import 模块，20 轮失败风暴现行实现 1 次 fetch vs 旧算法复刻 20 次（有牙）；宏观窗口 hook 非空壳探针 + 遍历导航后 ≤3 次；真截图 1 张；23/23） | S2 |
 | verify_bug848_page_template.cjs | shell/plugin-page（BUG-848 页面壳唯一真源：CDP 实时 DOM 比对下载页 `dl-page` 与转码页 `transcode-panel` 的留白/背景/卡片圆角与边框、按钮盒模型必须命中 Button 原子档、无未定义 token `bg-surface-0/1`、`bg-surface*` 背景非透明、无 <12px 可见文本、每屏 `page-title` 恰好 1；反向变异 `rounded-md`⇒12px 与 `bg-surface-1` 均实测判红；12/12） | S2 |
 | verify_bug848_renderer.cjs | shell/plugin-page（BUG-848 声明式渲染 + 动态导航：写注册表夹具后四布局 `table/detail/form/dashboard` 逐个 GET `/api/plugins/:id/ui` ⇒ 200 且 layout 回读一致、侧栏出现 `nav-plugin-<id>`、`plugin-page-<layout>` 与唯一 `page-title`；fail-closed 三态 404/409/422 带原因；夹具自清后残留 0；新增插件前端源码零改动（git 状态前后一致）；40/40） | S2 |
 | verify_bug855_plugin_proxy.cjs | engine/plugins（BUG-855 插件数据代理：真实 HTTP 打 `/api/plugin/:id/*rest` —— GET/查询串/POST 体与 content-type 透传由插件侧复述、无 `[service]` ⇒ 501、未注册 ⇒ 404、超时 ⇒ 504、空端口 ⇒ 502、手改 toml 非回环 ⇒ 500、停用 ⇒ 409、`/api/config` 带 hasService；夹具自清且注册表逐字节复原；12/12） | S2 |

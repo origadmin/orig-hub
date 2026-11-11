@@ -5193,6 +5193,138 @@ mod tests {
         Store::open(db).await.unwrap()
     }
 
+    /// BUG-910：重试必须让条目墙钟真正「从 0 开始」，且悬挂的 `started_at`
+    /// 能被早退分支的 `end_item_wall_attempt` 收尾（不再无界累加到 91249.7s）。
+    ///
+    /// 反向证伪（都装回旧实现，确认断言会红）：
+    ///  - 旧 `retry_cache_task` 不清累计 ⇒ 重试后 elapsed 仍 ≥ 90_000_000ms；
+    ///  - 早退分支不调 `end_item_wall_attempt` ⇒ `started_at` 永挂、时长继续涨。
+    #[tokio::test]
+    async fn retry_resets_item_wall_and_early_exit_closes_inflight_bug910() {
+        let s = store("bug910_wall_reset").await;
+        let (task, _created) = s
+            .enqueue_cache_task(-1004418016251, None, "bug910:task", &[9711], "")
+            .await
+            .unwrap()
+            .expect("enqueue must create a task");
+        let id = task.id;
+        let msg = 9711i64;
+
+        // 伪造「崩溃/取消后 started_at 悬挂 25 小时」的运行态（用户实测 91249.7s）。
+        // 直接写 SQL 才能精确构造跨进程遗留态，不依赖真实下载与 tokio 时钟。
+        let old_start = now_ms() - 91_249_700;
+        s.begin_item_wall_attempt(id, msg).await.unwrap();
+        s.conn
+            .execute(
+                "UPDATE cache_task_item_wall SET started_at = ?1 WHERE task_id = ?2 AND message_id = ?3",
+                params![old_start, id, msg],
+            )
+            .await
+            .unwrap();
+        let hung = s.item_wall_elapsed_ms(id, msg).await.unwrap();
+        assert!(
+            hung >= 91_000_000,
+            "悬挂的 started_at 必须让累计 ≥ 25h（实得 {hung}ms）；否则下面的断言是恒绿"
+        );
+
+        // 反向证伪①：不调早退收尾时 started_at 仍在 ⇒ 时长继续涨。
+        let still_hung = s.item_wall_elapsed_ms(id, msg).await.unwrap();
+        assert!(still_hung >= hung, "未收尾的在途尝试必须持续增长");
+
+        // 早退分支修复：`end_item_wall_attempt` 把在途并入累计并清掉时间戳。
+        s.end_item_wall_attempt(id, msg).await.unwrap();
+        let closed = s.item_wall_elapsed_ms(id, msg).await.unwrap();
+        let mut rows = s
+            .conn
+            .query(
+                "SELECT started_at FROM cache_task_item_wall WHERE task_id = ?1 AND message_id = ?2",
+                params![id, msg],
+            )
+            .await
+            .unwrap();
+        let started_after: Option<i64> = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        assert!(started_after.is_none(), "早退收尾后 started_at 必须为 NULL");
+        assert!(
+            (closed - hung).abs() < 5_000,
+            "收尾只是把在途转成累计，不能凭空增减 25h（{hung} → {closed}）"
+        );
+
+        // 任务置终态（重试只对终态生效），模拟用户看到的「失败 → 点重试」。
+        s.conn
+            .execute(
+                "UPDATE cache_task SET status='failed', done=1 WHERE id = ?1",
+                params![id],
+            )
+            .await
+            .unwrap();
+
+        // 反向证伪②：旧实现只复位 status、不清墙钟 ⇒ elapsed 仍是 25h。
+        // 这里用独立的影子任务复刻旧行为，不篡改被测函数。
+        let (shadow, _) = s
+            .enqueue_cache_task(-1004418016251, None, "bug910:shadow", &[9712], "")
+            .await
+            .unwrap()
+            .expect("shadow task must exist");
+        s.begin_item_wall_attempt(shadow.id, 9712).await.unwrap();
+        s.conn
+            .execute(
+                "UPDATE cache_task_item_wall SET accum_ms = ?1, started_at = NULL WHERE task_id = ?2",
+                params![91_249_700i64, shadow.id],
+            )
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE cache_task SET status='failed', done=1 WHERE id = ?1",
+                params![shadow.id],
+            )
+            .await
+            .unwrap();
+        // 旧实现的「重试」：只 UPDATE status（没有 clear_task_item_walls）
+        s.conn
+            .execute(
+                "UPDATE cache_task SET status='queued', done=0, error=NULL WHERE id = ?1",
+                params![shadow.id],
+            )
+            .await
+            .unwrap();
+        let old_elapsed = s.item_wall_elapsed_ms(shadow.id, 9712).await.unwrap();
+        assert!(
+            old_elapsed >= 91_000_000,
+            "旧实现重试后墙钟仍应是 25h（实得 {old_elapsed}ms）——证明「清零」断言有牙"
+        );
+
+        // 现行实现：真实调用 retry_cache_task ⇒ 墙钟清零，进度真正从 0 起。
+        let retried = s
+            .retry_cache_task(id)
+            .await
+            .unwrap()
+            .expect("retry must return the same task");
+        assert_eq!(retried.id, id, "重试复用同一 id（BUG-078）");
+        assert_eq!(retried.status, "queued", "重试复位为 queued");
+        let after = s.item_wall_elapsed_ms(id, msg).await.unwrap();
+        assert_eq!(after, 0, "重试后墙钟必须为 0（旧实现这里是 91_249_700）");
+
+        // 夹具自清：删任务 + 显式回收墙钟行，残留 = 0。
+        // `delete_cache_task` 走「活跃先 cancelled 再删行」，本身不回收 wall 表
+        // （正常流程由 `finish_cache_task` 回收）；测试里两个任务都是直接 SQL 造的
+        // 终态/悬挂态，所以必须自己调 clear_task_item_walls，不能借产品路径偷懒。
+        let _ = s.delete_cache_task(id).await.unwrap();
+        let _ = s.delete_cache_task(shadow.id).await.unwrap();
+        s.clear_task_item_walls(id).await.unwrap();
+        s.clear_task_item_walls(shadow.id).await.unwrap();
+        let mut left = s
+            .conn
+            .query(
+                "SELECT COUNT(*) FROM cache_task_item_wall WHERE task_id IN (?1, ?2)",
+                params![id, shadow.id],
+            )
+            .await
+            .unwrap();
+        let n: i64 = left.next().await.unwrap().unwrap().get(0).unwrap();
+        assert_eq!(n, 0, "夹具自清：墙钟表残留必须为 0");
+    }
+
     /// BUG-595：`series_filing_key` 的**三态必须分开** —— 行不存在 / 手动剧集（无键）/
     /// 可归档。合并成两态（`Option<String>`）就会把「手动剧集」读成「没有键」进而
     /// 按 caption 另建一部同名剧，正是用户报的「选了却新建一个」。
