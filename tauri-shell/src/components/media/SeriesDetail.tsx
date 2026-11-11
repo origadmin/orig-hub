@@ -1942,12 +1942,23 @@ export function SeriesDetail(props: {
             用户裁定「主栏里面的功能按钮那一行的功能，移到全局标题下面位置」——
             不再埋在左栏主栏，作为详情级工具条。testid 保留（`series-actions-row` /
             `series-actions` / 各按钮），既有验收脚本仍可定位。删除仍是末位 + `danger`。 */}
+        {/*
+          BUG-930 垂直居中结构性修复（2026-11-12）：
+          旧写法 `h-9`(固定 36px) + `items-center`，居中依赖「`calc(var(--spacing)*9)`
+          算出的行高」与「align-items:center」在 WebView2 里同时生效；任一不一致就
+          表现为「上方一大段空白、图标贴底」。现改为**对称 py-1**：行高由按钮自身
+          (28px) + 上下各 4px 决定，顶部留空=底部留空是 padding 的结构属性，
+          即使 align-items 退化成 start/end/stretch 也不可能贴底 —— 错误状态不可表达。
+          内层去掉 `flex-nowrap shrink-0` 改 `flex-wrap min-w-0`：窄窗口按钮折行，
+          消除本轮新增 2 颗按钮把 311px 撑进 246px 容器造成的横向溢出/滚动条；
+          ≥700px 仍是一排，不改变设计。
+        */}
         <div
           data-testid="series-actions-row"
-          className="col-span-full flex h-9 shrink-0 items-center justify-end gap-1 border-b border-border-subtle/40 px-1"
+          className="col-span-full flex min-w-0 shrink-0 items-center justify-start gap-1 border-b border-border-subtle/40 px-1 py-1"
         >
           <div
-            className="flex shrink-0 flex-nowrap items-center gap-1"
+            className="flex min-w-0 flex-wrap items-center gap-1"
             data-testid="series-actions"
           >
             {/* BUG-704：整理 —— 归并错编的集 + 统一集标题（预览后才应用）。
@@ -2024,6 +2035,34 @@ export function SeriesDetail(props: {
               data-testid="series-organize-open"
             >
               <FolderTree className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-7 w-7 shrink-0 px-0"
+              disabled={pickedEp.size === 0}
+              onClick={() =>
+                openMove(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
+              }
+              title={t('media.series.moveSlotBatchHint')}
+              aria-label={t('media.series.moveSelected', { n: pickedEp.size })}
+              data-testid="series-move-selected"
+            >
+              <Link2 className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="xs"
+              className="h-7 w-7 shrink-0 px-0"
+              disabled={pickedEp.size === 0}
+              onClick={() =>
+                openPack(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
+              }
+              title="把选中集打包为单文件合集（.ohc）"
+              aria-label={t('media.series.packSelected', { n: pickedEp.size })}
+              data-testid="series-pack-selected"
+            >
+              <Package className="h-4 w-4" />
             </Button>
 
             <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
@@ -2631,18 +2670,16 @@ export function SeriesDetail(props: {
             属 BUG-369 教训里的「判据与诉求方向相反」。最小 diff 优先。
           */}
           {/*
-            多选态动作条（BUG-930 2026-11-12 红线收窄 + 2026-11-12 末次反馈修正）。
-            用户原话「2 行空间不够，结果你给我占 2 行，直接空间归零了」——
-            旧实现把「播放多选条」与「整理条」各占一行（共 2 行 ≈72px），在 1200×780 下
-            把 episode-picker 挤到近零。现**合并为单行**：左=选择（计数+全选/取消），
-            竖分隔后中=整理组（移到指定集 / 打包选中），右=播放选中（primary）。
-            「播放」与「整理」仍为**独立功能、视觉分组**（竖分隔线），只是不再各占一行——
-            既满足用户「打包/移到指定集作为单独功能」的裁定，又消除 2 行挤塌。
-            整条 `shrink-0` 单行（h-8≈32px），picker 仍有 `min-h-[240px]` px 地板兜底，
-            恒定拿到 ≥7–8 行，不被挤塌。testid 全保留（series-select-bar /
-            series-organize-bar / series-select-count / series-select-all /
-            series-play-selected / series-move-selected / series-pack-selected），
-            既有验收脚本仍可定位。
+            多选态动作条（BUG-930，2026-11-12 末次反馈修正）。
+            本轮把上一版的「合并单行」方案**撤销**：用户指出把「整理」强塞进仅播放的多选条
+            破坏了样式（红框 2）。现多选条回归**纯播放**语义——只承载选择态（计数 + 全选/取消）
+            与「播放选中」（primary）。整条 `shrink-0` 单行（h-8≈32px），picker 仍有
+            `min-h-[240px]` px 地板兜底，恒定 ≥7–8 行不被挤塌。
+            批量「整理」类操作（移到指定集 `Link2` / 打包选中 `Package`）已迁回顶部
+            `series-actions-row`，按 `pickedEp.size === 0` 禁用，与既有 9 类动作视觉一致、
+            不破坏样式，且不再依赖多选态才可触达。testid 保留 series-select-bar /
+            series-select-count / series-select-all / series-play-selected；
+            series-move-selected / series-pack-selected 现在归属顶部动作条。
           */}
           {selectMode ? (
             <div
@@ -2665,42 +2702,6 @@ export function SeriesDetail(props: {
               >
                 {allPicked ? t('media.series.selectNone') : t('media.series.selectAll')}
               </button>
-              {/* 竖分隔：播放组 / 整理组 视觉分组（独立功能但不占两行） */}
-              <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
-              <div
-                className="flex shrink-0 items-center gap-1.5"
-                data-testid="series-organize-bar"
-              >
-                <span className="shrink-0 text-[11px] font-medium text-muted">整理</span>
-                {/* BUG-771 替换：批量「移到指定集」—— 旧「勾选一批 → 拆到某一集」由此承接，
-                    走同一个 move 引擎（不重编号、不后移，被占并入备用来源）。 */}
-                <Button
-                  variant={TONE_VARIANT.secondary}
-                  size="xs"
-                  className="h-7 shrink-0 px-2 text-[11px]"
-                  disabled={pickedEp.size === 0}
-                  onClick={() =>
-                    openMove(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
-                  }
-                  title={t('media.series.moveSlotBatchHint')}
-                  data-testid="series-move-selected"
-                >
-                  {t('media.series.moveSelected', { n: pickedEp.size })}
-                </Button>
-                <Button
-                  variant={TONE_VARIANT.secondary}
-                  size="xs"
-                  className="h-7 shrink-0 px-2 text-[11px]"
-                  disabled={pickedEp.size === 0}
-                  onClick={() =>
-                    openPack(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
-                  }
-                  title="把选中集打包为单文件合集（.ohc）"
-                  data-testid="series-pack-selected"
-                >
-                  打包选中
-                </Button>
-              </div>
               <span className="min-w-0 flex-1" />
               <Button
                 variant={TONE_VARIANT.primary}
