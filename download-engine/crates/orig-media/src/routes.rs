@@ -1646,6 +1646,9 @@ pub async fn cache_one_bytes(
     if burned >= limits.wall {
         if task_id.is_some() {
             st.cache_dl_end();
+            // BUG-910：收尾悬挂的在途尝试——把 (now - started_at) 并入累计并清掉时间戳，
+            // 避免崩溃/取消后 started_at 永挂导致该项每次都「下载还没开始就 too slow」。
+            let _ = st.store.end_item_wall_attempt(task_id.unwrap(), message_id).await;
         }
         // 累计已经超 ⇒ 连新尝试都不开：再开一次只是再烧一遍（缺陷原形的形态）。
         // 原因串与「no bytes for 90s」逐字可区分（BUG-271 判据 4 同款纪律）。

@@ -3947,6 +3947,9 @@ impl Store {
                 params![now(), id],
             )
             .await?;
+        // BUG-910：用户显式重试须把该项累计墙钟清零，使其真正「从 0 开始」
+        // （对齐 UI 进度归零、且不再被陈旧累计误判为 too slow）。
+        self.clear_task_item_walls(id).await?;
         self.get_cache_task(id).await
     }
 
