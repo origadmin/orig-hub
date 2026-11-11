@@ -34,7 +34,7 @@
 | BUG-918 | OPEN / stage:分析 | 2026-11-12 | 相册入队 messageIds 数等于组内条数；装回单条兜底必判红 | OK |
 | BUG-917 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
 | BUG-916 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |
-| BUG-915 | OPEN / stage:分析 | 2026-11-13 | 季集各占一行、逐行推断集号、季号=已有季号最大值+1，三组反向变异判红 | OK |
+| BUG-915 | OPEN / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug915_season_episode_row | OK |
 | BUG-914 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |
 | BUG-913 | OPEN / stage:验证 | 2026-11-11 | 上述断言树 PASS、四组反向变异判红、截图肉眼核对无「第三种形式」 | OK |
 | BUG-912 | OPEN / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug912_token_multiselect. | OK |

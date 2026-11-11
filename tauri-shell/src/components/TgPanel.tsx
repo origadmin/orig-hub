@@ -74,7 +74,7 @@ import type {
   CaptionSeg,
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
-import { listSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
+import { listSeries, getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
 import type { MediaSeries, ContentType } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
@@ -5148,13 +5148,68 @@ function FilterCacheDialog(props: {
    */
   const ruleKeywordDefault = finalSegments.length <= 1 ? finalTitle : ''
   const ruleKeyword = ruleKeywordDraft ?? ruleKeywordDefault
-  /** 季：自动推导（与集的 追加/最新/自定义 同级）。追加=下一季，最新=当前最末季，自定义=手动。 */
+  /**
+   * ★ BUG-915（`ingest-dialog-standard.md` D4）：**季号真源 = 已有季号集合的最大值**。
+   *
+   * `seasonCount` 是「有几种季」的计数（引擎 `COUNT(DISTINCT e.season)`），不是「最大季号」：
+   * 季号 {1,3} ⇒ count=2、max=3，用计数推 `+1` 会算出季 3（撞已有季），
+   * 正是用户报的「新建季没法正确计算正确季，显示错误」。
+   *
+   * 季号只在**选中剧集**时才有意义，故按 `chosen.id` 拉一次详情（`getSeries` 带 episodes，
+   * 每条有 `season`），派生 `季号 → 该季最大集号` 表；集号的「追加起点 / 撞位判定」
+   * 也必须按季取（引擎 `append_episodes_ranged` 的槽位分配就是
+   * `WHERE series_id=?1 AND season=?2`，季外集号与本次落位无关）。
+   */
+  const [seasonRows, setSeasonRows] = useState<{ season: number; maxEp: number }[] | null>(null)
+  const [seasonRowsErr, setSeasonRowsErr] = useState<string | null>(null)
+  const chosenId = chosen?.id ?? null
+  useEffect(() => {
+    if (chosenId == null) {
+      setSeasonRows([])
+      setSeasonRowsErr(null)
+      return
+    }
+    let alive = true
+    setSeasonRows(null)
+    setSeasonRowsErr(null)
+    void getSeries(chosenId)
+      .then((d) => {
+        if (!alive) return
+        const bySeason = new Map<number, number>()
+        for (const e of d.episodes ?? []) {
+          const s = typeof e.season === 'number' && e.season > 0 ? e.season : 1
+          const no = Math.max(e.episodeNo ?? 0, e.episodeNoEnd ?? 0)
+          bySeason.set(s, Math.max(bySeason.get(s) ?? 0, no))
+        }
+        setSeasonRows(
+          Array.from(bySeason.entries())
+            .map(([season, maxEp]) => ({ season, maxEp }))
+            .sort((a, b) => a.season - b.season),
+        )
+      })
+      .catch((e) => {
+        if (!alive) return
+        setSeasonRows([])
+        setSeasonRowsErr(e instanceof Error ? e.message : String(e))
+      })
+    return () => {
+      alive = false
+    }
+  }, [chosenId])
+  const seasonNos = seasonRows?.map((r) => r.season) ?? []
+  const maxSeasonNo = seasonNos.length > 0 ? Math.max(...seasonNos) : null
+  /**
+   * 季：自动推导（与集同级）。最新 = 已有最大季号；新建下一季 = 最大季号 + 1；自定义 = 手填。
+   * 未选剧集（全新建）时没有季号集合 ⇒ 季 1。
+   */
   const effSeason =
-    seasonMode === 'latest'
-      ? Math.max(1, chosen?.seasonCount ?? 0)
-      : seasonMode === 'custom'
+    seasonMode === 'custom'
       ? Math.max(1, parseInt(seasonNo, 10) || 1)
-      : (chosen?.seasonCount ?? 0) + 1
+      : seasonMode === 'latest'
+        ? maxSeasonNo ?? 1
+        : (maxSeasonNo ?? 0) + 1
+  /** 目标季内已有的最大集号（0 = 本季还是空的）。集号推断与追加起点都按季取。 */
+  const epMaxInSeason = seasonRows?.find((r) => r.season === effSeason)?.maxEp ?? 0
   /**
    * BUG-900 简化：编号方式自动推断 + 折叠。
    * - 标题/文件名里能解析出集号（如 EP1-6）⇒ 编号由内容决定，推断为 fromStart（起始=最小提示号）。
@@ -5169,8 +5224,11 @@ function FilterCacheDialog(props: {
   const minHint = hasHints ? Math.min(...epHints) : 1
   const maxHint = hasHints ? Math.max(...epHints) : 0
   const contiguous = !hasHints || maxHint - minHint + 1 === epHints.length
-  const collidesExisting =
-    hasHints && chosen != null && minHint <= (chosen.episodeCount ?? 0)
+  /**
+   * BUG-915：撞位判定按**目标季**取（不再用全剧 `episodeCount`）。选了「新建下一季」时
+   * 目标季通常是空的 ⇒ EP1 起不再被误判成「撞已有集」而强行展开手动三选。
+   */
+  const collidesExisting = hasHints && chosen != null && minHint <= epMaxInSeason
   /** BUG-902-C：选了已有剧集但标题无任何集号提示 ⇒ 视为歧义，强制展开三选；
    *  不再静默 append（这正是 EP23 根因：用户以为选了从 1 起，实际被静默续尾）。 */
   const chosenNoHint = chosen != null && !hasHints
@@ -5189,6 +5247,25 @@ function FilterCacheDialog(props: {
     effNumbering === 'custom'
       ? Math.max(1, parseInt(numberingExpanded && numberingMode === 'custom' ? startNo : String(minHint), 10) || 1)
       : 1
+  /** 本批视频条数（图片不占集号）—— 集行读数与落位预测共用同一个数。 */
+  const vidCount = (items ?? []).filter(isIngestVideoRow).length
+  /**
+   * ★ BUG-915 / 标准 D3：集行读数 = **自动推断的结果本身**（不是「请手动选择」）。
+   * 推断优先，手动只是覆盖层：展开三选后读数跟着变，逐行 `EP N` 徽标仍是逐条真值。
+   */
+  const epStart =
+    effNumbering === 'append'
+      ? epMaxInSeason + 1
+      : effNumbering === 'custom'
+        ? effStartNoNum
+        : hasHints
+          ? minHint
+          : 1
+  const epEnd =
+    effNumbering === 'append'
+      ? epMaxInSeason + Math.max(1, vidCount)
+      : epStart + Math.max(1, vidCount) - 1
+  const epText = epStart === epEnd ? `EP${epStart}` : `EP${epStart}–EP${epEnd}`
   /**
    * ★ BUG-912 / `ingest-dialog-standard.md` D5：`visible` **只由勾选的筛选词驱动**。
    *
@@ -5577,7 +5654,8 @@ function FilterCacheDialog(props: {
                 <span className="text-muted">{zh ? '落位' : 'Landing'}</span>
                 <span className="font-mono text-fg-mid">
                   {(() => {
-                    const vids = (items ?? []).filter((x) => (x.type ?? '') !== 'photo').length
+                    /* BUG-915：与集行同一真源（`vidCount`），否则同屏出现 EP1–EP6 与 EP1–EP7 两种口径。 */
+                    const vids = vidCount
                     if (effNumbering === 'fromStart') {
                       return zh
                         ? `季 ${effSeason} · EP1–EP${vids}`
@@ -5590,8 +5668,8 @@ function FilterCacheDialog(props: {
                         : `S${effSeason} · EP${s}–EP${s + vids - 1}`
                     }
                     return zh
-                      ? `季 ${effSeason} · EP${(chosen?.episodeCount ?? 0) + 1} 起追加`
-                      : `S${effSeason} · append from EP${(chosen?.episodeCount ?? 0) + 1}`
+                      ? `季 ${effSeason} · EP${epMaxInSeason + 1} 起追加`
+                      : `S${effSeason} · append from EP${epMaxInSeason + 1}`
                   })()}
                 </span>
               </span>
@@ -5707,84 +5785,203 @@ function FilterCacheDialog(props: {
               tg-filter-cache-forecast），不再在编号区单独成段，避免与顺序表头重复描述
               图片挂图。图片说明统一由顺序表头给出。 */}
 
-          {/* 季：与集同级的 当前最末季（默认）/ 新建下一季 / 自定义（手动）。
-              自动化推导 effSeason（latest = max(1, seasonCount)；next = (seasonCount)+1；custom = 手填）。
-              默认「当前最末季」= 把本批追加到正在看的那一季（用户 2026-11-10 第 2 条）。 */}
-          <p className="mt-1 text-[11px] text-muted">
-            {zh ? '季' : 'Season'}
-            {chosen
-              ? zh
-                ? `（已选『${chosen.title}』，现有 ${chosen.seasonCount ?? 0} 季）`
-                : ` (selected “${chosen.title}”, ${chosen.seasonCount ?? 0} season(s))`
-              : ''}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-            {(
-              [
-                ['latest', zh ? '当前最末季' : 'Latest', zh ? '归入已存在的最末一季（追加到当前季）' : 'File into the latest existing season (append to current)'],
-                ['append', zh ? '新建下一季' : 'Next', zh ? '在该剧现有季之后新建一季' : 'Create a new season after existing ones'],
-                ['custom', zh ? '自定义' : 'Custom', zh ? '手动指定季号' : 'Specify the season number'],
-              ] as const
-            ).map(([mode, label, hint]) => (
-              <label key={mode} className="flex cursor-pointer items-center gap-1" title={hint}>
-                <input
-                  type="radio"
-                  name="tg-ingest-season"
-                  className="h-3.5 w-3.5"
-                  checked={seasonMode === mode}
-                  onChange={() => setSeasonMode(mode)}
-                  data-testid={`tg-filter-cache-season-${mode}`}
+          {/* ★ BUG-915 / 标准 D2：**季一行、集一行**，两行各自独立、互不嵌套；
+              下方展开的手动覆盖区是第三块，不计入这两行。
+              季号真源 = 已有季号集合最大值（D4），不是 `seasonCount` 计数。 */}
+          <div
+            className="mt-1 flex h-7 items-center gap-x-3 text-[12px]"
+            data-testid="tg-filter-cache-season-row"
+            data-season={effSeason}
+            data-season-source={seasonMode}
+          >
+            <span className="w-12 shrink-0 text-[11px] font-medium text-fg-mid">
+              {zh ? '季' : 'Season'}
+            </span>
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {/* BUG-915：模式 radio 用 `-season-mode-*`，与手填框 `-season-custom` 分开 ——
+                  两者同名会让探针/用户脚本把 radio 当成季号输入框。 */}
+              {(
+                [
+                  ['latest', zh ? '当前最末季' : 'Latest', zh ? '归入已存在的最末一季（追加到当前季）' : 'File into the latest existing season (append to current)'],
+                  ['append', zh ? '新建下一季' : 'Next', zh ? '在该剧已有最大季号之后新建一季' : 'Create a season after the highest existing season'],
+                  ['custom', zh ? '自定义' : 'Custom', zh ? '手动指定季号' : 'Specify the season number'],
+                ] as const
+              ).map(([mode, label, hint]) => (
+                <label key={mode} className="flex cursor-pointer items-center gap-1" title={hint}>
+                  <input
+                    type="radio"
+                    name="tg-ingest-season"
+                    className="h-3.5 w-3.5"
+                    checked={seasonMode === mode}
+                    onChange={() => setSeasonMode(mode)}
+                    data-testid={`tg-filter-cache-season-mode-${mode}`}
+                  />
+                  <span className={seasonMode === mode ? 'text-fg-strong' : 'text-muted'}>
+                    {label}
+                  </span>
+                </label>
+              ))}
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              {seasonMode === 'custom' ? (
+                <Input
+                  value={seasonNo}
+                  onChange={(e) => setSeasonNo(e.target.value.replace(/[^\d]/g, ''))}
+                  inputMode="numeric"
+                  className="h-6 w-16 text-[12px]"
+                  data-testid="tg-filter-cache-season-custom"
                 />
-                <span className={seasonMode === mode ? 'text-fg-strong' : 'text-muted'}>
-                  {label}
-                </span>
-              </label>
-            ))}
-          </div>
-          {seasonMode === 'custom' ? (
-            <label className="mt-1.5 flex items-center gap-2 text-[12px]">
-              <span className="text-muted">{zh ? '季号' : 'Season no.'}</span>
-              <Input
-                value={seasonNo}
-                onChange={(e) => setSeasonNo(e.target.value.replace(/[^\d]/g, ''))}
-                inputMode="numeric"
-                className="h-7 w-20 text-[12px]"
-                data-testid="tg-filter-cache-season-custom"
-              />
-            </label>
-          ) : (
-            // BUG-913：`→ 将落入季 N` 是第三种形式（无标题的整句），改成「标题 + 值」。
-            <p
-              className="mt-1 flex items-baseline gap-1 text-[11px]"
-              data-testid="tg-filter-cache-season-target"
-            >
-              <span className="text-muted">{zh ? '季号' : 'Season'}</span>
-              <span className="font-mono text-fg-mid">{effSeason}</span>
-            </p>
-          )}
-
-          {numberingExpanded ? (
-            <>
-              <p className="mt-2 flex items-center gap-2 text-[11px] text-muted">
-                <span>
-                  {zh ? '编号方式' : 'Numbering'}
-                  {items && items.length > 1
+              ) : null}
+              <span
+                className="flex items-baseline gap-1 text-[11px]"
+                data-testid="tg-filter-cache-season-target"
+              >
+                <span className="text-muted">{zh ? '季号' : 'Season'}</span>
+                <span className="font-mono text-fg-mid">{effSeason}</span>
+              </span>
+              <span
+                tabIndex={0}
+                role="note"
+                aria-label={
+                  chosenId == null
                     ? zh
-                      ? '（多条按上方顺序依次落位）'
-                      : ' (multiple items take the order above)'
-                    : ''}
-                </span>
-                {!numberingAmbiguous ? (
+                      ? '未选剧集：这是全新剧集，落在季 1。'
+                      : 'No series selected: this is a new series, filed into season 1.'
+                    : seasonRowsErr
+                      ? zh
+                        ? `取不到该剧集的季号集合（${seasonRowsErr}），季号按 1 兜底。`
+                        : `Could not read the season set (${seasonRowsErr}); falling back to season 1.`
+                      : seasonRows == null
+                        ? zh
+                          ? '正在读取该剧集的季号集合…'
+                          : 'Reading the season set…'
+                        : zh
+                          ? `已有季号 ${seasonNos.join(' / ') || '无'}；「当前最末季」= 最大季号 ${maxSeasonNo ?? 1}，「新建下一季」= 最大季号 + 1。季号是集合的最大值，不是季的个数。`
+                          : `Existing seasons ${seasonNos.join(' / ') || 'none'}; Latest = highest season ${maxSeasonNo ?? 1}, Next = highest + 1. The season number is the maximum of the set, not the count.`
+                }
+                title={
+                  chosenId == null
+                    ? zh
+                      ? '未选剧集：这是全新剧集，落在季 1。'
+                      : 'No series selected: this is a new series, filed into season 1.'
+                    : seasonRowsErr
+                      ? zh
+                        ? `取不到该剧集的季号集合（${seasonRowsErr}），季号按 1 兜底。`
+                        : `Could not read the season set (${seasonRowsErr}); falling back to season 1.`
+                      : seasonRows == null
+                        ? zh
+                          ? '正在读取该剧集的季号集合…'
+                          : 'Reading the season set…'
+                        : zh
+                          ? `已有季号 ${seasonNos.join(' / ') || '无'}；「当前最末季」= 最大季号 ${maxSeasonNo ?? 1}，「新建下一季」= 最大季号 + 1。季号是集合的最大值，不是季的个数。`
+                          : `Existing seasons ${seasonNos.join(' / ') || 'none'}; Latest = highest season ${maxSeasonNo ?? 1}, Next = highest + 1. The season number is the maximum of the set, not the count.`
+                }
+                className="flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted hover:bg-surface-2"
+                data-testid="tg-filter-cache-season-help"
+              >
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </span>
+          </div>
+
+          {/* ★ BUG-915 / 标准 D3：集行 = 标签 + **自动推断结果** + 手动覆盖入口。
+              推断信号：标题/文件名集号 → 传入顺序 → 目标季已有集号；手动三选是覆盖层。 */}
+          <div
+            className="mt-1 flex h-7 items-center gap-x-3 text-[12px]"
+            data-testid="tg-filter-cache-episode-row"
+            data-ep-start={epStart}
+            data-ep-end={epEnd}
+            data-inferred={inferredNumbering}
+            data-expanded={numberingExpanded ? 'true' : 'false'}
+          >
+            <span className="w-12 shrink-0 text-[11px] font-medium text-fg-mid">
+              {zh ? '集' : 'Ep'}
+            </span>
+            <span
+              className="flex items-baseline gap-1 text-[11px]"
+              data-testid="tg-filter-cache-episode-target"
+            >
+              <span className="text-muted">{zh ? '落位' : 'Range'}</span>
+              <span className="font-mono text-fg-mid">{epText}</span>
+            </span>
+            <span
+              tabIndex={0}
+              role="note"
+              aria-label={
+                zh
+                  ? `推断依据：${hasHints ? `标题/文件名集号 EP${minHint}–EP${maxHint}` : '标题无集号'} → ${
+                      effNumbering === 'append'
+                        ? `接在季 ${effSeason} 第 ${epMaxInSeason} 集之后`
+                        : effNumbering === 'custom'
+                          ? `自定义起始号 ${epStart}`
+                          : '从 1 起'
+                    }；${vidCount} 条视频按上方顺序逐条落位，图片不占集号。`
+                  : `Basis: ${hasHints ? `episode numbers in the title EP${minHint}–EP${maxHint}` : 'no episode number in the title'} → ${
+                      effNumbering === 'append'
+                        ? `after episode ${epMaxInSeason} of season ${effSeason}`
+                        : effNumbering === 'custom'
+                          ? `custom start ${epStart}`
+                          : 'from 1'
+                    }; ${vidCount} video(s) take the order above, photos never take an episode number.`
+              }
+              title={
+                zh
+                  ? `推断依据：${hasHints ? `标题/文件名集号 EP${minHint}–EP${maxHint}` : '标题无集号'}；${vidCount} 条视频按上方顺序逐条落位。`
+                  : `Basis: ${hasHints ? `title episode numbers EP${minHint}–EP${maxHint}` : 'no episode number in the title'}; ${vidCount} video(s) follow the order above.`
+              }
+              className="flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted hover:bg-surface-2"
+              data-testid="tg-filter-cache-episode-help"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px]">
+              <span className="text-muted" data-testid="tg-filter-cache-episode-mode">
+                {effNumbering === 'append'
+                  ? zh
+                    ? '追加'
+                    : 'Append'
+                  : effNumbering === 'custom'
+                    ? zh
+                      ? '自定义起始号'
+                      : 'Custom start'
+                    : zh
+                      ? '从 1 起'
+                      : 'From 1'}
+                <span className="text-muted"> {zh ? '（自动推断）' : '(auto)'}</span>
+              </span>
+              {numberingExpanded ? (
+                !numberingAmbiguous ? (
                   <button
                     type="button"
                     onClick={() => setShowNumberingOverride(false)}
-                    className="ml-auto text-accent hover:underline"
+                    className="text-accent hover:underline"
                     data-testid="tg-filter-cache-num-collapse"
                   >
                     {zh ? '收起 ▴' : 'Collapse ▴'}
                   </button>
-                ) : null}
-              </p>
+                ) : (
+                  <span className="text-amber-600 dark:text-amber-400">
+                    {zh ? '需确认' : 'Needs confirm'}
+                  </span>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNumberingMode(inferredNumbering)
+                    setShowNumberingOverride(true)
+                  }}
+                  className="text-accent hover:underline"
+                  data-testid="tg-filter-cache-num-advanced"
+                >
+                  {zh ? '自定义 ▾' : 'Customize ▾'}
+                </button>
+              )}
+            </span>
+          </div>
+
+          {numberingExpanded ? (
+            <div data-testid="tg-filter-cache-num-advanced-block">
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
                 {(
                   [
@@ -5823,43 +6020,12 @@ function FilterCacheDialog(props: {
               {effNumbering === 'append' && chosen != null ? (
                 <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
                   {zh
-                    ? `⚠ 将追加到 EP${(chosen.episodeCount ?? 0) + 1} 起（跨批次会持续累加，重复入库将越编越大）`
-                    : `⚠ Will append from EP${(chosen.episodeCount ?? 0) + 1} (accumulates across batches)`}
+                    ? `⚠ 将追加到 EP${epMaxInSeason + 1} 起（同一季内跨批次会持续累加，重复入库将越编越大）`
+                    : `⚠ Will append from EP${epMaxInSeason + 1} (accumulates within the season across batches)`}
                 </p>
               ) : null}
-            </>
-          ) : (
-            <div className="mt-2 flex items-center justify-between gap-2 text-[12px]">
-              <span className="text-muted">
-                {zh ? '编号方式' : 'Numbering'}：
-                <span className="text-fg-mid">
-                  {effNumbering === 'append'
-                    ? zh
-                      ? '追加'
-                      : 'Append'
-                    : effNumbering === 'fromStart'
-                      ? zh
-                        ? '从 1 起'
-                        : 'From 1'
-                      : zh
-                        ? '自定义起始号'
-                        : 'Custom'}
-                </span>
-                <span className="text-muted"> {zh ? '（自动推断）' : '(auto)'}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setNumberingMode(inferredNumbering)
-                  setShowNumberingOverride(true)
-                }}
-                className="shrink-0 text-accent hover:underline"
-                data-testid="tg-filter-cache-num-advanced"
-              >
-                {zh ? '自定义 ▾' : 'Customize ▾'}
-              </button>
             </div>
-          )}
+          ) : null}
         </div>
         </div>
 

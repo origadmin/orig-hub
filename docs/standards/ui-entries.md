@@ -66,7 +66,12 @@
 | `ingest-popover-open-download` | 入库对象所属的域 = **下载域** | 底栏 · 浮层底部 | 跨域出口 = **导航**（`dlFilter=running`），一颗入口级按钮；不得改成「在 TG 查看」——入库对象是下载域的数据 |
 | `ingest-popover-error` | 取不到任务列表的原因（非入口） | 底栏 · 浮层内 | 必须直出原因，不得渲染成「没有任务」 |
 | `ingest-popover-unavailable` | cache 来源不可用的原因（非入口） | 底栏 · 浮层内 | 端点通但来源取不到（orig-tg 不可达/被关闭）时直出；行**不清空**（BUG-318） |
-| `ingest-sheet-speed-stale` | 速度「—」时的**无读数原因**（非入口） | 入库详情单 · 元信息行（BUG-776） | 只在速度无新鲜读数时出现；标注原因（排队中 / 已停滞 mm:ss / 等待读数），不许裸「—」装没事 |
+| `ingest-sheet-speed` | 入库详情单的**速度**读数（非入口） | 入库详情单 · 元信息行（BUG-922 / `value-slot-standard.md`） | 固定值槽：静态标题 + 动态值恒在；无读数值给 `—` 或原因，不整块消失 |
+| `ingest-sheet-eta` | 入库详情单的**剩余时间**读数（非入口） | 入库详情单 · 元信息行 | 同上：任意状态下槽都在 |
+| `ingest-sheet-proxy` | 入库详情单的 **TG 代理**读数（非入口） | 入库详情单 · 元信息行（BUG-921） | 取 `/api/tg/diag` 真值；取不到写「未知（诊断不可用）」，不写成「直连」 |
+| `download-detail-speed-slot` | 下载明细单的**速度**读数（非入口） | 下载明细单 · 元信息行（BUG-922） | 同上：任意状态下槽都在 |
+| `download-detail-eta-slot` | 下载明细单的**剩余时间**读数（非入口） | 下载明细单 · 元信息行 | 同上 |
+| `download-detail-proxy-slot` | 下载明细单的**代理**读数（非入口） | 下载明细单 · 元信息行（BUG-921） | 取 `/api/config` 的 `proxy`；取不到给原因，不整块消失 |
 | `engine-status-popover` | 插件与引擎的此刻状态（非入口） | 底栏 · 连接状态点浮层 | **只陈述状态，不提供任何写动作**：重启的家在设置页（`restartEngine`）与 TG 面板（`restartTg`），底栏再加一颗就是第三个重复入口 |
 | `engine-status-overlay` | 关闭状态浮层（点外面） | 底栏 · 浮层遮罩 | 只关闭 |
 | `engine-status-close` | 关闭状态浮层 | 底栏 · 浮层头部 | 与 Esc / 点外面同一语义 |
@@ -158,12 +163,23 @@
 | `tg-filter-cache-num-advanced` | 编号方式「自定义 ▾」展开按钮 | 缓存入库弹窗 · 编号子区（折叠态） | 点击 = 把当前推断模式填入并展开手动三选；让设置更简单的入口 |
 | `tg-filter-cache-num-collapse` | 编号方式「收起 ▴」按钮 | 缓存入库弹窗 · 编号子区（展开态且非歧义时） | 点击 = 收回手动三选，恢复自动推断；歧义场景下不显示（强制展开） |
 > 2026-11-11 更正：原行 `` `tg-filter-cache-season-append` / `-latest` / `-custom` `` 同样是合并格式且字面量已不在代码中。
-> 季三选语义（下一季 = 现有季数+1 / 当前最末季 / 自定义手填，非自定义显示「→ 将落入季 N」）归入
-> `tg-filter-cache-numbering`；自定义手填入口是 `tg-filter-cache-season-custom`。
-| `tg-filter-cache-season-custom` | 自定义**季号**输入 | 缓存入库弹窗 · 编号区（季区） | 只在选「自定义」时出现；数字、≥1 |
+> 季三选现由 `tg-filter-cache-season-row` 承载（BUG-915）：模式 radio 是 `-season-mode-latest` /
+> `-season-mode-append` / `-season-mode-custom`，读数在 `-season-target`（「季号 N」两个 span），
+> 说明在 `-season-help`（带圈 ?）。**「下一季 = 现有季数 + 1」与「→ 将落入季 N」两条旧写法均已作废**：
+> 季号真源 = 已有季号集合最大值（`ingest-dialog-standard.md` D4）。
+| `tg-filter-cache-season-custom` | 自定义**季号**输入 | 缓存入库弹窗 · 季行右端 | 只在模式选「自定义」时出现；数字、≥1。**与模式 radio 不同名**（radio 是 `-season-mode-custom`） |
+| `tg-filter-cache-order-help` | 顺序区的带圈 ?（图片挂图与集号规则） | 缓存入库弹窗 · 顺序表头 | 无边框圆形；说明「传入顺序 = 集号顺序；图片跟随视频挂图、不占集号」——**正文里不得再有整句说明**（BUG-913） |
+| `tg-filter-cache-season-row` | **季行**容器（标签 + 三选 + 季号读数） | 缓存入库弹窗 · 编号区 | 恒定一行、高 28px；`data-season` = 当前季号、`data-season-source` = 模式 |
+| `tg-filter-cache-episode-row` | **集行**容器（标签 + 落位区间 + 推断模式 + 展开入口） | 缓存入库弹窗 · 编号区 | 恒定一行、高 28px、在季行下方；`data-ep-start` / `data-ep-end` / `data-inferred` / `data-expanded` |
+| `tg-filter-cache-episode-mode` | 集行的**推断编号方式**读数（非入口） | 缓存入库弹窗 · 集行右端 | 只陈述推断结果（追加 / 从 1 起 / 自定义起始号）+「（自动推断）」；手动三选只覆盖它，不改写它 |
+| `tg-filter-cache-season-target` | 季行的**季号读数**（「季号 N」两个 span） | 缓存入库弹窗 · 季行右端（BUG-915） | 值 = 已有季号集合最大值 / 自定义手填值；与 `data-season` 同源，不得由 `seasonCount` 推导 |
+| `tg-filter-cache-episode-target` | 集行「落位 EP a–EP b」读数 | 缓存入库弹窗 · 集行 | 区间宽度 = 顺序区视频条数；图片不占集号 |
+| `tg-filter-cache-episode-help` | 集行带圈 ?（推断依据） | 缓存入库弹窗 · 集行 | 展开说明：标题集号 → 顺序 → 目标季已有集号 |
+| `tg-filter-cache-season-help` | 季行带圈 ?（季号真源） | 缓存入库弹窗 · 季行 | 展开说明已有季号集合与最大值口径 |
 | `tg-filter-cache-forecast` | 顺序区的**落位预测行**（已并入顺序区，BUG-900 去重） | 缓存入库弹窗 · 顺序区（BUG-775 / BUG-900） | 按当前编号方式实时算出「季 N · EP 区间」（只数视频成员）；提交前唯一可见的落位依据；图片挂图说明统一由顺序表头给出，避免与表头重复 |
 | `tg-filter-cache-tokens` | 标题**拆分词** chips 容器 | 缓存入库弹窗 · 标题输入下方 | 只在标题含空格/`#` 时出现；本身无动作 |
-| `tg-filter-cache-token` | 拆分词中的一段（点选为剧集名） | 缓存入库弹窗 · 标题输入下方 · chips | 点选 = 以该段为标题（仍可在输入框自编辑）；用于从带噪音标题里挑出真剧集名 |
+| `tg-filter-cache-token` | 拆分词中的一段（**多选筛选词**） | 缓存入库弹窗 · 标题输入下方 · chips | 点选 = 该段参与匹配（可多选、可逐个取消）；**不改标题**（受体是筛选词，不是标题 —— BUG-912 / 标准 D5）；一个都不选 = 不筛选 |
+| `tg-filter-cache-token-clear` | 清空全部筛选词 | 缓存入库弹窗 · chips 行尾 | 只在已选 ≥1 时出现；点 = 回到全量列表 |
 | `tg-filter-cache-add-rule-row` | 「添加到收集规则」勾选行（容器） | 缓存入库弹窗底部 · 规则区 | 只在勾选后出现关键词编辑区；本身不写库 |
 | `tg-filter-cache-add-rule` | 「添加到收集规则」勾选框 | 缓存入库弹窗底部 · 规则区 · 行内 | 默认勾选（延续 BUG-484 标题即筛选）；取消 ⇒ 只入库不建规则 |
 | `tg-filter-cache-rule-keywords` | **收集规则关键词**区（容器） | 缓存入库弹窗底部（勾选后出现） | 收集规则**就一条**；不提供「新建第二条」入口 |

@@ -98,6 +98,11 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 `seasonCount` 是「季的计数」，不是「最大季号」。新建季 = `max(existingSeasonNos) + 1`；
 `forecast` / 季行读数 / 提交值同源（唯一状态点）。季号不连续或曾自定义时不得用计数推导。
 
+季号集合取自 `getSeries(id).episodes[].season`（选中剧集时拉一次详情）；**集号同理按季取**：
+撞位判定与「追加起点」都用目标季内已有最大集号（引擎 `append_episodes_ranged` 的槽位分配就是
+`WHERE series_id=?1 AND season=?2`），不得用全剧 `episodeCount`——否则「新建下一季」时 EP1
+会被误判成撞位并强行展开手动三选。
+
 ### D5 筛选词由用户多选决定
 
 拆分 chips 的受体是**筛选词**，不是标题。用户必须能看到「哪些片段参与匹配」，才能发现并纠正
@@ -134,9 +139,9 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 5 | 名称输入 | `tg-filter-cache-name` | `mt-3` = 12px；`h-8` = 32px；12px | `:5315-5330` | 高 32 |
 | 6 | 唯一滚动体 | `tg-filter-cache-body` | `mt-2` = 8px；`min-h-0 flex-1 overflow-y-auto` | `:5336` | body 滚动时 footer 可见 |
 | 7 | 筛选词 chips | `tg-filter-cache-tokens` / `-token` / `-token-clear` | 一行 `min-h-7` = 28px；`gap-1.5` = 6px；chip `h-6 px-2`；**12px**（`text-xs`） | `:5199`（`pickedTokens`）/ `:5352-5400` | 字号 ≥12；`data-picked-count` 与勾选态同源；多选只写筛选词，标题一字不动 |
-| 8 | 季行 | `tg-filter-cache-numbering` 内季行 | 高 28px；标签 `w-12` = 48px；radio `h-3.5 w-3.5` = 14px；`gap-x-3` = 12px | `:5643-5673` | 单行、`top` 与集行不同 |
-| 9 | 集行 | 同上内集行 | 高 28px；与季行 `gap-y` = 4px | `:5691-5732` | 单行、高度 = 季行 |
-| 10 | 展开态 | `tg-filter-cache-num-advanced` / `-collapse` | 独立第三块，`mt-2` = 8px | `:5693+` | 不计入季/集两行 |
+| 8 | 季行 | `tg-filter-cache-season-row`（radio `-season-mode-latest/append/custom`，读数 `-season-target`，说明 `-season-help`） | 高 28px；标签 `w-12` = 48px；radio `h-3.5 w-3.5` = 14px；`gap-x-3` = 12px；季号右对齐 | `:5793-5870` | 单行、`top` 与集行不同；读数 = 已有季号集合最大值 |
+| 9 | 集行 | `tg-filter-cache-episode-row`（读数 `-episode-target`，说明 `-episode-help`，模式 `-episode-mode`，入口 `-num-advanced` / `-num-collapse`） | 高 28px；与季行 `mt-1` = 4px | `:5891-5975` | 单行、高度 = 季行；区间宽度 = 顺序区视频条数 |
+| 10 | 展开态 | `tg-filter-cache-num-advanced-block`（内含 `-num-append/fromStart/custom`、`-num-start`） | 独立第三块，`mt-1` = 4px | `:5984+` | 不计入季/集两行；展开与否不改变两行的存在 |
 | 11 | 顺序区 | `tg-filter-cache-order` | `mt-2` = 8px；`rounded-md`；边框 1px | `:5497-5500` | 只列视频 |
 | 12 | 顺序表头 | 顺序区首行 | `px-2 py-1`；12px；`border-b` | `:5525-5533` | 只含标题 + 内容，无整句说明 |
 | 13 | 顺序行 | `tg-filter-cache-order-row` | 高 32px；`px-2 py-1`；`gap-2` = 8px | `:5550-5555` | 行高 32 |
@@ -153,8 +158,9 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | --- | --- |
 | 把 `▲`/`▼` 字形装回 | 图标为 SVG 16×16、正文无 Unicode 箭头 |
 | 把任一整句说明装回正文 | 正文不含 `将编号` / `顺序（` / `→ 将落入季` / `接在季` |
-| 季行与集行合并成同一行 | 两行 `top` 不同且各占一行 |
-| 季号改回 `seasonCount + 1` | 季号不连续夹具下 = `max(seasonNos)+1` |
+| 季行与集行合并成同一行 | 两行 `top` 不同、等高（±2px）且各占一行 |
+| 集号撞位改回全剧 `episodeCount` | 空季（EP1）下不得判撞位、不得强制展开 |
+| 季号改回 `seasonCount + 1` | 季号不连续夹具下 = `max(seasonNos)+1`（季 {1,3} ⇒ 读数 3 / 新建 4，不是 2 / 3） |
 | 逐行集号改回纯行序 `i+1` | 标题含 `EP3` 的行落位号 = 3 |
 | 筛选词改回自动全量拆词 | `visible` 只由勾选片段驱动 |
 | 删掉带圈 ? | 每区块存在 1 颗且说明可展开 |
