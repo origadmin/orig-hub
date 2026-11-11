@@ -476,13 +476,27 @@ const CONFIG_TTL_MS = 4000
  * 压到 ≤1 次/秒，杜绝把 daemon 打崩后的重试雪崩。
  */
 const CONFIG_MIN_INTERVAL_MS = 1000
-let configCache: { p: Promise<DaemonConfig>; at: number } | null = null
+/**
+ * 缓存条目同时承载「成功（带 TTL 复用）」与「失败（带负 TTL 限频）」两种态。
+ * 关键：失败时**绝不把缓存置空** —— 旧实现 `p.catch(() => configCache = null)` 会让
+ * 并发调用方各自起一次请求，去重瞬间崩塌，形成 失败→重拉→更忙→更多失败 的雪崩
+ * （BUG-911）。现在失败项在 `CONFIG_MIN_INTERVAL_MS` 内复用同一条（被拒）promise，
+ * 到期后才允许下一次真实重拉；且 `startConfigFetch` 先占位，本 tick 内并发调用方
+ * 共享同一次在途请求，杜绝「每个调用方各发一次」的爆发。
+ */
+interface ConfigCache { p: Promise<DaemonConfig>; at: number; ok: boolean }
+let configCache: ConfigCache | null = null
 let configLastAttempt = 0
 
 export function getConfig(): Promise<DaemonConfig> {
   const now = Date.now()
-  if (configCache && now - configCache.at < CONFIG_TTL_MS) return configCache.p
-  // 冷却中且尚有可用缓存（在途或近期成功）：复用之，不发起新请求。
+  if (configCache) {
+    const live = configCache.ok
+      ? now - configCache.at < CONFIG_TTL_MS
+      : now - configCache.at < CONFIG_MIN_INTERVAL_MS
+    if (live) return configCache.p
+  }
+  // 冷却中且仍有可用缓存（在途或近期成功/失败）：复用之，不发起新请求。
   if (now - configLastAttempt < CONFIG_MIN_INTERVAL_MS && configCache) return configCache.p
   return startConfigFetch(now)
 }
@@ -490,10 +504,12 @@ export function getConfig(): Promise<DaemonConfig> {
 function startConfigFetch(now: number): Promise<DaemonConfig> {
   configLastAttempt = now
   const p = request<DaemonConfig>('/api/config')
-  configCache = { p, at: now }
-  // 失败不缓存：下一次调用可重试，但受 CONFIG_MIN_INTERVAL_MS 兜底，不会雪崩。
-  p.catch(() => {
-    if (configCache?.p === p) configCache = null
+  // 先占位（无论成败都置为缓存），并发调用方在本 tick 内读到即复用同一次请求。
+  configCache = { p, at: now, ok: false }
+  p.then(() => {
+    if (configCache?.p === p) configCache = { p, at: Date.now(), ok: true }
+  }).catch(() => {
+    if (configCache?.p === p) configCache = { p, at: Date.now(), ok: false }
   })
   return p
 }
