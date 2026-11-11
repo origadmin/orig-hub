@@ -1198,8 +1198,19 @@ impl Client for GrammersClient {
                 total.map(|t| t.to_string()).unwrap_or_else(|| "?".into()),
             );
         }
-        let take = total.map(|t| t.saturating_sub(resume_from));
-        let mut body = parallel_range_stream(self.inner.clone(), media, resume_from, 0, take);
+        let mut take = total.map(|t| t.saturating_sub(resume_from));
+        // BUG-931：保留一份 media 克隆用于 idle 断点续传重开流（Media 可 Clone，
+        // 各 worker 内部本就 clone）。首次流也用克隆，原 `media` 不再被 move。
+        let media_for_stream = media.clone();
+        // BUG-931：idle 续传起点（首次 = 既有 .part 连续前缀；后续 = 已落盘字节）。
+        let mut resume_from_cur = resume_from;
+        let mut body = parallel_range_stream(
+            self.inner.clone(),
+            media_for_stream.clone(),
+            resume_from_cur,
+            0,
+            take,
+        );
         // BUG-181：总量在开流前就可知 → 先报，让 UI 从第一拍起就有分母。
         if let Some(p) = progress {
             if let Some(t) = total {
@@ -1211,38 +1222,72 @@ impl Client for GrammersClient {
         // range 流的 `next()` 永不返回，缓存 worker 卡死在条目内 ⇒ 单飞队列永久饿死
         // （「添加一个后,后续无法添加」根因），且协作式取消只在条目间隙生效，
         // 卡在条目内时连取消都失灵。判据是「无字节间隔」而非总时长——大文件慢速
-        // 是合法的；任何非空 chunk 都重置计时。超时即报错：任务失败 → worker 接续
-        // 队列，取消也随之恢复有效（循环必然终止）。
+        // 是合法的；任何非空 chunk 都重置计时。
         //
         // BUG-271：时长收编为可配（`limits.idle`，默认仍 90s）。它治的是「死」；
         // 「慢」（chunk 一直来但总量耗时过长）由路由层墙钟另判——本循环对「每
         // 89s 来一小块」的流**故意**不触发，那是墙钟的职责，不是这里的。
+        //
+        // BUG-931（2026-11-12 裁定）：idle 超时**不再整条目 abort+重排**，改为同条目内
+        // 从断点重连续传。旧逻辑每次 idle 超时 `return Err` ⇒ 条目 abort → 重新入队 → 排到队尾，
+        // 每轮只 +512KiB（一个 RANGE_CHUNK）且进度 UI 重置 ⇒ 用户感知「从头开始 / 速度极慢」。
+        // 现在：超时即在同一 `.part` / 同一独占锁 / 同一条目内，以已落盘字节为起点重开
+        // range 流继续 append —— 队列不打断、UI 不重置、吞吐连续。仍保留硬上限
+        // （MAX_IDLE_RESUMES），反复起不来才交回 abort（路由层墙钟 / 失败处理接管）。
         let stall_idle = limits.idle;
+        const MAX_IDLE_RESUMES: u32 = 64; // 64×90s≈96min，远超墙钟 30min 上限，正常不会触顶
+        let mut idle_resumes: u32 = 0;
         loop {
-            match tokio::time::timeout(stall_idle, body.next()).await {
-                Ok(Some(chunk)) => {
-                    let chunk =
-                        chunk.map_err(|e| ClientError::Other(format!("download stream: {e}")))?;
-                    out.write_all(&chunk)
-                        .await
-                        .map_err(|e| ClientError::Other(format!("write file: {e}")))?;
-                    if !chunk.is_empty() {
-                        bytes += chunk.len() as u64;
-                        // BUG-181：按 chunk 报字节（写盘成功才计，保证「UI 字节」≤ 落盘事实）。
-                        if let Some(p) = progress {
-                            p.add_bytes(chunk.len() as u64);
+            let mut stalled = false;
+            loop {
+                match tokio::time::timeout(stall_idle, body.next()).await {
+                    Ok(Some(chunk)) => {
+                        let chunk =
+                            chunk.map_err(|e| ClientError::Other(format!("download stream: {e}")))?;
+                        out.write_all(&chunk)
+                            .await
+                            .map_err(|e| ClientError::Other(format!("write file: {e}")))?;
+                        if !chunk.is_empty() {
+                            bytes += chunk.len() as u64;
+                            // BUG-181：按 chunk 报字节（写盘成功才计，保证「UI 字节」≤ 落盘事实）。
+                            if let Some(p) = progress {
+                                p.add_bytes(chunk.len() as u64);
+                            }
                         }
                     }
-                }
-                Ok(None) => break,
-                Err(_) => {
-                    return Err(ClientError::Other(format!(
-                        "download stalled: no bytes for {}s (chat {chat_id} msg {message_id}); \
-                         connection presumed dead, aborted to unblock the cache queue",
-                        stall_idle.as_secs()
-                    )));
+                    Ok(None) => break,
+                    Err(_) => {
+                        stalled = true;
+                        break;
+                    }
                 }
             }
+            if !stalled {
+                break; // 流正常读完（EOF）
+            }
+            // —— idle 停滞：同条目内从断点续 ——
+            idle_resumes += 1;
+            if idle_resumes > MAX_IDLE_RESUMES {
+                return Err(ClientError::Other(format!(
+                    "download stalled after {} idle resumes (chat {chat_id} msg {message_id}); \
+                     aborted to unblock the cache queue",
+                    idle_resumes
+                )));
+            }
+            // 以已落盘字节为起点重开 range 流继续 append（同一 .part / 锁 / 条目）。
+            // file_reference：单次停滞仅 90s，引用远未过期，复用本次 `media_for_stream` 即可。
+            resume_from_cur = bytes;
+            take = total.map(|t| t.saturating_sub(resume_from_cur));
+            eprintln!(
+                "[tg] download idle-resume: chat {chat_id} msg {message_id} from {resume_from_cur} bytes (attempt {idle_resumes})"
+            );
+            body = parallel_range_stream(
+                self.inner.clone(),
+                media_for_stream.clone(),
+                resume_from_cur,
+                0,
+                take,
+            );
         }
         // 收尾到内容寻址布局：算流式 hash → dedup 命中删临时文件 / 否则 rename 到 blob。
         let (final_path, content_hash, dedup) = out
