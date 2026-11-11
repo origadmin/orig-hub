@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  HelpCircle,
   History,
   Link2,
   Pencil,
@@ -5502,37 +5503,71 @@ function FilterCacheDialog(props: {
         >
           {order.length > 0 ? (
             <>
-            {/* BUG-775：落位预测并入顺序区 —— 提交前把视频落点算给用户看
-                （混编组「9 行只编 1 行」的预期差就是这里没说清）。只数视频；
-                图片挂图不占集号，说明见下方顺序表头。 */}
-            <p className="px-2 pt-1.5 text-[11px] text-muted" data-testid="tg-filter-cache-forecast">
-              {(() => {
-                const vids = (items ?? []).filter((x) => (x.type ?? '') !== 'photo').length
-                if (effNumbering === 'fromStart') {
-                  return zh
-                    ? `将编号 ${vids} 条视频（季 ${effSeason} · EP1–EP${vids}）`
-                    : `Will number ${vids} video(s) (season ${effSeason} · EP1–EP${vids})`
+            {/*
+              BUG-913（用户 2026-11-11）：「内容只有标题 + 内容 + 带圈 ? 说明。不存在
+              第三种形式。」原先这里有两段常驻说明句（`将编号 6 条视频（季 1 · EP1–EP6）`
+              / `顺序（6 条 · 传入顺序 = 集号顺序，可调）`）—— 既不是标题、也不是内容、
+              也不是 ? 说明，属绝对性违规。
+              现在收成合规三件套：区块标题「顺序」+ 带圈 ?（说明挂在 title/aria）+ 一行
+              「落位」标题与值（动态值必与静态标题成对，`value-slot-standard.md`）。
+            */}
+            <div className="flex items-center gap-1 px-2 pt-1.5">
+              <span className="text-[11px] font-medium text-fg-mid">
+                {zh ? '顺序' : 'Order'}
+              </span>
+              <span
+                tabIndex={0}
+                role="note"
+                aria-label={
+                  photos.length > 0
+                    ? zh
+                      ? `共 ${order.length} 条视频可调，传入顺序即集号顺序；${photos.length} 张图片自动跟随对应视频挂图，不占集号、不参与排序。`
+                      : `${order.length} video(s) adjustable; order = episode numbers. ${photos.length} photo(s) follow their video and never take an episode number.`
+                    : zh
+                      ? `共 ${order.length} 条，传入顺序即集号顺序，可用右侧箭头调整。`
+                      : `${order.length} item(s); order = episode numbers, adjustable with the arrows.`
                 }
-                if (effNumbering === 'custom') {
-                  const s = effStartNoNum
-                  return zh
-                    ? `将编号 ${vids} 条视频（季 ${effSeason} · EP${s}–EP${s + vids - 1}）`
-                    : `Will number ${vids} video(s) (season ${effSeason} · EP${s}–EP${s + vids - 1})`
+                title={
+                  photos.length > 0
+                    ? zh
+                      ? `共 ${order.length} 条视频可调，传入顺序即集号顺序；${photos.length} 张图片自动跟随对应视频挂图，不占集号、不参与排序。`
+                      : `${order.length} video(s) adjustable; order = episode numbers. ${photos.length} photo(s) follow their video and never take an episode number.`
+                    : zh
+                      ? `共 ${order.length} 条，传入顺序即集号顺序，可用右侧箭头调整。`
+                      : `${order.length} item(s); order = episode numbers, adjustable with the arrows.`
                 }
-                return zh
-                  ? `追加：${vids} 条视频接在季 ${effSeason} 现有分集之后（撞已占集号并入）`
-                  : `Append: ${vids} video(s) after existing episodes of season ${effSeason}`
-              })()}
-            </p>
-            <p className="border-b border-border-subtle/40 px-2 py-1 text-[11px] text-muted">
-              {photos.length > 0
-                ? zh
-                  ? `顺序（${order.length} 条视频可调 · 图片 ${photos.length} 张自动跟随对应视频挂图，不可调）`
-                  : `Order (${order.length} video(s) adjustable · ${photos.length} photo(s) auto-follow their video, fixed)`
-                : zh
-                  ? `顺序（${order.length} 条 · 传入顺序 = 集号顺序，可调）`
-                  : `Order (${order.length} · order = episode numbers, adjustable)`}
-            </p>
+                className="flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted hover:bg-surface-2"
+                data-testid="tg-filter-cache-order-help"
+              >
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <span
+                className="ml-auto flex items-baseline gap-1 text-[11px]"
+                data-testid="tg-filter-cache-forecast"
+              >
+                <span className="text-muted">{zh ? '落位' : 'Landing'}</span>
+                <span className="font-mono text-fg-mid">
+                  {(() => {
+                    const vids = (items ?? []).filter((x) => (x.type ?? '') !== 'photo').length
+                    if (effNumbering === 'fromStart') {
+                      return zh
+                        ? `季 ${effSeason} · EP1–EP${vids}`
+                        : `S${effSeason} · EP1–EP${vids}`
+                    }
+                    if (effNumbering === 'custom') {
+                      const s = effStartNoNum
+                      return zh
+                        ? `季 ${effSeason} · EP${s}–EP${s + vids - 1}`
+                        : `S${effSeason} · EP${s}–EP${s + vids - 1}`
+                    }
+                    return zh
+                      ? `季 ${effSeason} · EP${(chosen?.episodeCount ?? 0) + 1} 起追加`
+                      : `S${effSeason} · append from EP${(chosen?.episodeCount ?? 0) + 1}`
+                  })()}
+                </span>
+              </span>
+            </div>
+            <div className="border-b border-border-subtle/40" />
             <div className="max-h-40 overflow-y-auto">
               {order.map((it, i) => {
                 const title =
@@ -5689,8 +5724,13 @@ function FilterCacheDialog(props: {
               />
             </label>
           ) : (
-            <p className="mt-1 text-[11px] text-muted">
-              {zh ? `→ 将落入季 ${effSeason}` : `→ will file into season ${effSeason}`}
+            // BUG-913：`→ 将落入季 N` 是第三种形式（无标题的整句），改成「标题 + 值」。
+            <p
+              className="mt-1 flex items-baseline gap-1 text-[11px]"
+              data-testid="tg-filter-cache-season-target"
+            >
+              <span className="text-muted">{zh ? '季号' : 'Season'}</span>
+              <span className="font-mono text-fg-mid">{effSeason}</span>
             </p>
           )}
 
@@ -5843,18 +5883,17 @@ function FilterCacheDialog(props: {
             现在按钮只写**动作**（2 字），目标是**数据** —— 放在按钮上方一行，
             `truncate` + `title` 看全文，长度不再参与布局。 */}
         {chosen || trimmed ? (
+          // BUG-913：`将归入/新建『X』` 是第三种形式；改为「目标 + 动作/值」成对结构。
           <p
-            className="mt-3 truncate text-[12px] text-fg-mid"
+            className="mt-3 flex items-baseline gap-1 truncate text-[12px]"
             data-testid="tg-filter-cache-target"
             title={chosen?.title ?? trimmed}
           >
-            {chosen
-              ? zh
-                ? `将归入『${chosen.title}』`
-                : `File into “${chosen.title}”`
-              : zh
-                ? `将新建『${trimmed}』`
-                : `Create “${trimmed}”`}
+            <span className="shrink-0 text-muted">{zh ? '剧集' : 'Series'}</span>
+            <span className="shrink-0 text-muted">
+              {chosen ? (zh ? '归入' : 'into') : zh ? '新建' : 'create'}
+            </span>
+            <span className="truncate text-fg-mid">{chosen?.title ?? trimmed}</span>
           </p>
         ) : null}
 
