@@ -127,7 +127,6 @@ const PAGE = 120
  *   · 标签行高 20px + gap 4px ⇒ 8 个 ≈ 115px（5 行），默认窗口 780 高下 nav 仍余
  *     ≈100px 不溢出；窗口高降到 ≈680 以下才出现唯一一条大滚动条（用户裁定允许）。
  */
-const RAIL_TAG_LIMIT = 8
 
 /**
  * 合并结果的一句话摘要（BUG-407 / BUG-408）。
@@ -510,9 +509,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [sort, setSort] = useState<'recent' | 'oldest' | 'title' | 'duration' | 'size'>('recent')
   /** ②c：内容类型筛选。空串 = 全部（不过滤）；过滤在服务端，与 total 同源。 */
   const [contentType, setContentType] = useState<ContentType | ''>('')
-  /* 左栏标签区（BUG-259）：默认收起 —— 只显示片数最多的 RAIL_TAG_LIMIT 个；
-     展开后显示全部并出现过滤框。 */
-  const [tagExpanded, setTagExpanded] = useState(false)
 
   /**
    * 侧栏分类（6 类）→ 资料库 kind（4 值）的映射。
@@ -1757,15 +1753,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 左栏标签区（BUG-259）：当前是否「剧集侧」—— 决定标签计数取 `itemCount` 还是
    * `seriesCount`。左栏 chip 与下方展开控件的计数必须同源，故提到组件体只算一次。
    */
-  const railSeriesSide = view === 'series' || view === 'seriesDetail'
-  /**
-   * 非零标签总数（与 chip 渲染同一条 0 计数规则，BUG-068）。收起态只渲染前
-   * `RAIL_TAG_LIMIT` 个，展开控件靠这个数给出「还有 N 个」—— 没有它用户无法
-   * 知道发生过截断。**不含**「选中项例外」（那个例外只服务 chip 的取消入口）。
-   */
-  const railTagTotal = tags.filter((tag) =>
-    railSeriesSide ? (tag.seriesCount ?? 0) > 0 : (tag.itemCount ?? 0) > 0,
-  ).length
 
   /**
    * 后端不可达时的文案与判据（BUG-176）。
@@ -1886,125 +1873,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
 
         </header>
         ) : null}
-        {/*
-         * M0-T03：标签云从左栏搬迁到内容区。
-         * BUG-304 / D18：导航不再有「标签」树项（标签是**过滤维度**不是目的地），
-         * 标签云与筛选框都留在剧集墙顶部；筛选框从「列表下方、仅展开态」改为
-         * **列表上方、常态可见** —— 原位置自相矛盾（要筛就得先滚过全部标签，
-         * 而滚完已经看见了全部）。BUG-259 的截断/展开两条规则保留，testid 不变。
-         */}
-        {/*
-          BUG-467：过滤标签在「没有可筛内容」时仍占位是「恒渲染但恒无效」的控件撒谎
-          （BUG-131 同源判据）。剧集墙为空 ⇒ 标签条与标签云整体不渲染，空态由下方
-          `series.length === 0` 分支承担。testid 定义不删（空态不渲染 ≠ 删能力）。
-        */}
-        {view === "series" && series.length > 0 && (
-          <>
-                    <div className="mt-1 flex flex-wrap gap-1 px-1" data-testid="media-tag-list">
-                      {(() => {
-                        /*
-                         * 标签 chip 的两条规则（BUG-068）：
-                         *
-                         * 1) **0 计数不渲染**。删除条目/剧集只清关联表、不 GC `media_tag` 行，
-                         *    于是每次删除都会留下一批 0/0 孤儿标签，越积越多 —— 界面上表现为
-                         *    「底部一大片全是 0」。孤儿在数据层无害，但**渲染它们等于给出一排
-                         *    点了必空的入口**，所以过滤放在渲染层。例外的只有当前选中项（同上）。
-                         *
-                         * 2) **当前侧的计数必须就是筛选结果的条数**。旧式 `itemCount + seriesCount`
-                         *    在内容侧把剧集挂载也算进去，而内容侧筛选只匹配条目 —— 显示 8、点开
-                         *    6 条。现在两侧各算各的（内容=itemCount，剧集=seriesCount），
-                         *    「显示的数 = 点下去得到的数」。
-                         */
-                        const seriesSide = railSeriesSide
-                        const withCount = tags
-                          .map((tag) => ({
-                            tag,
-                            count: seriesSide ? (tag.seriesCount ?? 0) : (tag.itemCount ?? 0),
-                          }))
-                          /* BUG-259：按片数降序 —— 用户 2026-10-13 裁定「显示应该显示最多片的
-                             标签」。同数按名称定序，避免刷新后顺序抖动。 */
-                          .sort((a, b) => b.count - a.count || a.tag.name.localeCompare(b.tag.name))
-                        const visible = withCount.filter(
-                          ({ tag, count }) => count > 0 || activeTagId === tag.id,
-                        )
-                        if (visible.length === 0) {
-                          return <p className="px-1 text-[10px] text-muted">—</p>
-                        }
-                        /* BUG-728：chips 不再被一个独立的「过滤标签」框二次筛选 ——
-                           那个框已归标题栏，且语义改为过滤**内容**（文字 / #标签）。
-                           这里只需按片数排序后的全集。 */
-                        const searched = visible
-                        /* BUG-259：收起态**截断**（只渲染片数最多的前 RAIL_TAG_LIMIT 个），
-                           不是「限高 + 滚动」—— 左栏不允许出现任何滚动容器。展开态渲染全部；
-                           **过滤生效时也渲染全部匹配**（BUG-304 / D18：筛选框在列表上方，
-                           用户输入后若只看到前 N 个匹配，会以为「就这些」）。选中的标签
-                           **永远渲染**，否则用户看不到自己在筛什么、也没有可点的取消入口
-                           （同 BUG-068 的例外规则）。 */
-                        const shown = tagExpanded
-                          ? searched
-                          : searched
-                              .slice(0, RAIL_TAG_LIMIT)
-                              .concat(
-                                searched.slice(RAIL_TAG_LIMIT).filter(({ tag }) => tag.id === activeTagId),
-                              )
-                        return shown.map(({ tag, count }) => {
-                          const on = activeTagId === tag.id
-                          const title = `${t('media.items')} ${tag.itemCount ?? 0} · ${t('media.series')} ${tag.seriesCount ?? 0}`
-                          return (
-                            <button
-                              key={tag.id}
-                              type="button"
-                              title={title}
-                              data-testid={`media-tag-chip-${tag.id}`}
-                              onClick={() => {
-                                setActiveTagId(on ? null : tag.id)
-                                // BUG-304 / D18：标签云只在 `view === 'series'` 渲染（树里已无
-                                // 「标签」项），故原「内容侧点标签 → 切 items 网格」的分支**不可达**，
-                                // 与 `switchTab` 一并移除。留下的行为与原 else 分支逐字相同。
-                                  setDetail(null)
-                                  clearSelection()
-                              }}
-                              className={[
-                                // 单行原语：`whitespace-nowrap` 禁折行、名称 `truncate`（需 min-w-0）
-                                // 允许截断、计数 `shrink-0` 永不先被压掉、`max-w-full` 封顶不撑破容器。
-                                // 形状 `rounded` 且**不带边框/底色**：标签不再有颜色语义，选中靠
-                                // 实心强调底表达（与 TagToken 的 `active` 同一套视觉）。
-                                'inline-flex max-w-full items-baseline gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] transition-colors',
-                                on
-                                  ? 'bg-accent text-white'
-                                  : 'text-muted hover:bg-surface-2 hover:text-fg-strong',
-                              ].join(' ')}
-                            >
-                              <span className={on ? 'text-white/70' : 'text-accent/80'}>#</span>
-                              <span className="min-w-0 truncate">{tag.name}</span>
-                              <span className="shrink-0 tabular-nums opacity-70">{count}</span>
-                            </button>
-                          )
-                        })
-                      })()}
-                    </div>
-                    {/* BUG-259：收起态是**截断**（不是限高 + 滚动），所以必须给出「还有 N 个」
-                        的可点出口 —— 否则被截掉的标签在界面上无从发现。
-                        BUG-304 / D18：过滤框不再在这里。
-                        BUG-728：左栏那个标签过滤框**整块删掉** —— 标题栏那一个输入框
-                        （`#` 前缀 = 按标签名筛剧集）已覆盖它的全部用途，留着就是同一件事两个入口。 */}
-                    {railTagTotal > RAIL_TAG_LIMIT || tagExpanded ? (
-                      <div className="mt-1 flex items-center gap-1 px-1">
-                        <button
-                          type="button"
-                          data-testid="media-tag-toggle"
-                          aria-expanded={tagExpanded}
-                          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-accent transition-colors hover:bg-accent/10"
-                          onClick={() => setTagExpanded((v) => !v)}
-                        >
-                          {tagExpanded
-                            ? t('media.tag.collapse')
-                            : t('media.tag.showAll', { n: Math.max(0, railTagTotal - RAIL_TAG_LIMIT) })}
-                        </button>
-                      </div>
-                    ) : null}
-          </>
-        )}
 
         {/*
           资料库后端**不可达**（BUG-176）：这是「取不到」，**不是**「没有内容」。

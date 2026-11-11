@@ -140,7 +140,7 @@
 | shot_context_bar.cjs | misc | S2 |
 | shot_item_cache.cjs | misc | S2 |
 | shot_media_delete.cjs | files | S2 |
-| shot_media_tags.cjs | files | S2 |
+| shot_media_tags.cjs | files | S2 | — 已废弃：媒体库标签云整块已移除（S2 不再适用）
 | shot_series_text_edit.cjs | files | S2 |
 | accept_event_driven_505.cjs | tg, download | S2 |
 | accept_left_rail_objects_503.cjs | tg | S2 |
@@ -165,8 +165,8 @@
 | verify_bug233_about_tg.cjs | tg | S2 |
 | verify_bug234_download_dir.cjs | download | S2 |
 | verify_bug243_debug_logs.cjs | misc | S2 |
-| verify_bug259_media_double_scroll.cjs | files | S2 |
-| verify_bug259_rail_collapse.cjs | misc | S2 |
+| verify_bug259_media_double_scroll.cjs | files | S2 | — 已废弃：媒体库标签云整块已移除（S2 不再适用）
+| verify_bug259_rail_collapse.cjs | misc | S2 | — 已废弃：媒体库标签云整块已移除（S2 不再适用）
 | verify_bug259_rail_reachability.cjs | misc | S2 |
 | verify_bug282_failure_storm.cjs | misc | S2 |
 | verify_bug283_placeholder_card.cjs | misc | S2 |
@@ -174,7 +174,7 @@
 | verify_bug286_webmode_guard.cjs | misc | S2 |
 | verify_bug299_files_explorer_list.cjs | files | S2 |
 | verify_bug300_ingest_aggregation.cjs | download | S2 |
-| verify_bug304_files_domain.cjs | files | S2 |
+| verify_bug304_files_domain.cjs | files | S2 | — 已废弃：媒体库标签云整块已移除（S2 不再适用）
 | verify_bug305_tg_jump.cjs | tg | S2 |
 | verify_bug306_sidebar_ia.cjs | misc | S2 |
 | verify_bug313_layout_consistency.cjs | misc | S2 |
@@ -297,7 +297,7 @@
 | verify_series_merge_ui_wall.cjs | files | S2 |
 | verify_series_multi_select_merge.cjs | files | S2 |
 | verify_series_not_found.cjs | files | S2 |
-| verify_tag_hash_mode.cjs | files | S2 |
+| verify_tag_hash_mode.cjs | files | S2 | — 已废弃：媒体库标签云整块已移除（S2 不再适用）
 | verify_tg_album10_tiles.cjs | tg | S2 |
 | verify_tg_error_i18n.cjs | tg | S2 |
 | verify_tg_gating.cjs | tg | S2 |
