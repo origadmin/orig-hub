@@ -1944,7 +1944,7 @@ export function SeriesDetail(props: {
             `series-actions` / 各按钮），既有验收脚本仍可定位。删除仍是末位 + `danger`。 */}
         <div
           data-testid="series-actions-row"
-          className="col-span-full flex shrink-0 items-center justify-end gap-1 border-b border-border-subtle/60 pb-2"
+          className="col-span-full flex h-9 shrink-0 items-center justify-end gap-1 border-b border-border-subtle/40 px-1"
         >
           <div
             className="flex shrink-0 flex-nowrap items-center gap-1"
@@ -1955,7 +1955,7 @@ export function SeriesDetail(props: {
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-7 w-7 shrink-0 px-0"
               onClick={openNormalize}
               title={t('media.series.normalizeHint')}
               aria-label={t('media.series.normalize')}
@@ -1966,7 +1966,7 @@ export function SeriesDetail(props: {
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-7 w-7 shrink-0 px-0"
               onClick={props.onMerge}
               title={t('media.series.mergeHint')}
               aria-label={t('media.series.merge')}
@@ -1977,7 +1977,7 @@ export function SeriesDetail(props: {
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-7 w-7 shrink-0 px-0"
               onClick={() => {
                 setSplitSelected([])
                 setSplitTitle('')
@@ -1989,10 +1989,11 @@ export function SeriesDetail(props: {
             >
               <Scissors className="h-4 w-4" />
             </Button>
+            <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-7 w-7 shrink-0 px-0"
               onClick={() => setEditingSeries(true)}
               title={t('media.series.editMeta')}
               aria-label={t('media.series.editMeta')}
@@ -2000,10 +2001,11 @@ export function SeriesDetail(props: {
             >
               <Pencil className="h-4 w-4" />
             </Button>
+            <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-7 w-7 shrink-0 px-0"
               onClick={() => openPack(detail.episodes.filter(isSelectableEp).map((e) => e.itemId))}
               title="打包整部为单文件合集（.ohc）"
               aria-label="打包整部为单文件合集"
@@ -2015,7 +2017,7 @@ export function SeriesDetail(props: {
             <Button
               variant={TONE_VARIANT.secondary}
               size="xs"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-7 w-7 shrink-0 px-0"
               onClick={() => setOrganizeOpen(true)}
               title={t('media.seriesOrganize.openHint')}
               aria-label={t('media.seriesOrganize.open')}
@@ -2024,10 +2026,11 @@ export function SeriesDetail(props: {
               <FolderTree className="h-4 w-4" />
             </Button>
 
+            <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
             <Button
               variant={TONE_VARIANT.danger}
               size="xs"
-              className="h-8 w-8 shrink-0 px-0"
+              className="h-7 w-7 shrink-0 px-0"
               onClick={props.onDeleteSeries}
               title={t('media.series.deleteHint')}
               aria-label={t('media.series.delete')}
@@ -2041,8 +2044,9 @@ export function SeriesDetail(props: {
         {/* BUG-930（2026-11-12）：左栏「上方信息区 / 下方播放列表」比率按 APP 固定窗口
             1200×780 计算，dev WEB 视口可缩放、不作标准。
             可用高度 ≈ 780 − 顶栏(~40) − 布局 p-4(32) − 卡片 p-3(24) ≈ 684px；
-            上方信息区限制 ≤62%（≈424px），下方 episode-picker 恒定 ≥38%（≈260px，约 8–9 行）
-            并各自独立滚动。信息区包进 `series-info-region`（`min-h-0 + max-h + overflow-y-auto`）：
+            上方信息区不设刚性封顶（空间够时自然高度即可），下方 episode-picker 恒定
+            ≥240px（px 地板，约 7–8 行，不依赖百分比解析，见其 `min-[1100px]:min-h-[240px]`）
+            并各自独立滚动。信息区包进 `series-info-region`（`min-h-0 + overflow-y-auto`，无刚性 max-h）：
             内容超界时自身滚动，而非挤占播放列表；同时解决此前「顶块 min-height:auto 把
             唯一可缩的 picker 压到约 2 行」的塌缩。 */}
         <aside className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-3 min-[1100px]:h-full min-[1100px]:min-h-0 min-[1100px]:overflow-hidden">
@@ -2115,11 +2119,13 @@ export function SeriesDetail(props: {
               `primary` 实心本身就满足，用户问「所有边框样式是否需要调整」的答案是
               —— 不需要，本次只修几何，不改边框语言。 */}
           {/* BUG-930（2026-11-12）：上方信息区容器 —— 把「标题 + 总览 + 动作 + Tab」绑成
-              一个可缩、可独立滚动的块，按 1200×780 计算封顶 ≤62%（见 aside 注释）。
-              这保证下方 episode-picker 恒定拿到剩余高度，不再被顶块挤塌。 */}
+              一个可缩、可独立滚动的块（min-h-0 + overflow-y-auto）。不设刚性封顶：空间够时
+              自然高度即可，不强制滚动；多选态两条操作条（选择/整理）出现、挤压来时本块被
+              强制收缩给下方 episode-picker 让位。picker 自身有 `min-h-[240px]` px 地板（见其注释），
+              保证恒定拿到 ≥240px（≈7–8 行），不依赖百分比解析、不被挤塌。 */}
           <div
             data-testid="series-info-region"
-            className="flex min-h-0 flex-col gap-3 min-[1100px]:max-h-[62%] min-[1100px]:overflow-y-auto"
+            className="flex min-h-0 flex-col gap-3 min-[1100px]:overflow-y-auto"
           >
           <div className="flex h-8 items-center gap-2" data-testid="series-title-row">
             <h3
@@ -2625,16 +2631,22 @@ export function SeriesDetail(props: {
             属 BUG-369 教训里的「判据与诉求方向相反」。最小 diff 优先。
           */}
           {/*
-            多选态的动作条（用户 2026-11-02 第 1 条；BUG-930 2026-11-12 红线收窄）。
-            位置：选集器**上方**（TAB 之下），因为它作用于「下面的这份清单」；
-            不塞进标题行（340px 宽塞不下，且标题行只允许一颗主按钮）。
-            BUG-930：本行**只保留播放相关**（全选 + 播放选中）——「下面的列表专供播放」。
-            「移到指定集 / 打包选中」已迁出到独立的 `series-organize-bar`（见下方），
-            作为单独功能，不再与播放多选混在同一行（用户判定混在一起「逻辑有问题」）。
+            多选态动作条（BUG-930 2026-11-12 红线收窄 + 2026-11-12 末次反馈修正）。
+            用户原话「2 行空间不够，结果你给我占 2 行，直接空间归零了」——
+            旧实现把「播放多选条」与「整理条」各占一行（共 2 行 ≈72px），在 1200×780 下
+            把 episode-picker 挤到近零。现**合并为单行**：左=选择（计数+全选/取消），
+            竖分隔后中=整理组（移到指定集 / 打包选中），右=播放选中（primary）。
+            「播放」与「整理」仍为**独立功能、视觉分组**（竖分隔线），只是不再各占一行——
+            既满足用户「打包/移到指定集作为单独功能」的裁定，又消除 2 行挤塌。
+            整条 `shrink-0` 单行（h-8≈32px），picker 仍有 `min-h-[240px]` px 地板兜底，
+            恒定拿到 ≥7–8 行，不被挤塌。testid 全保留（series-select-bar /
+            series-organize-bar / series-select-count / series-select-all /
+            series-play-selected / series-move-selected / series-pack-selected），
+            既有验收脚本仍可定位。
           */}
           {selectMode ? (
             <div
-              className="flex shrink-0 items-center gap-1.5 rounded-md border border-border-subtle/60 bg-surface-2 px-2 py-1"
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-subtle/60 bg-surface-2 px-2"
               data-testid="series-select-bar"
             >
               <span
@@ -2653,6 +2665,42 @@ export function SeriesDetail(props: {
               >
                 {allPicked ? t('media.series.selectNone') : t('media.series.selectAll')}
               </button>
+              {/* 竖分隔：播放组 / 整理组 视觉分组（独立功能但不占两行） */}
+              <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
+              <div
+                className="flex shrink-0 items-center gap-1.5"
+                data-testid="series-organize-bar"
+              >
+                <span className="shrink-0 text-[11px] font-medium text-muted">整理</span>
+                {/* BUG-771 替换：批量「移到指定集」—— 旧「勾选一批 → 拆到某一集」由此承接，
+                    走同一个 move 引擎（不重编号、不后移，被占并入备用来源）。 */}
+                <Button
+                  variant={TONE_VARIANT.secondary}
+                  size="xs"
+                  className="h-7 shrink-0 px-2 text-[11px]"
+                  disabled={pickedEp.size === 0}
+                  onClick={() =>
+                    openMove(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
+                  }
+                  title={t('media.series.moveSlotBatchHint')}
+                  data-testid="series-move-selected"
+                >
+                  {t('media.series.moveSelected', { n: pickedEp.size })}
+                </Button>
+                <Button
+                  variant={TONE_VARIANT.secondary}
+                  size="xs"
+                  className="h-7 shrink-0 px-2 text-[11px]"
+                  disabled={pickedEp.size === 0}
+                  onClick={() =>
+                    openPack(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
+                  }
+                  title="把选中集打包为单文件合集（.ohc）"
+                  data-testid="series-pack-selected"
+                >
+                  打包选中
+                </Button>
+              </div>
               <span className="min-w-0 flex-1" />
               <Button
                 variant={TONE_VARIANT.primary}
@@ -2664,51 +2712,6 @@ export function SeriesDetail(props: {
                 data-testid="series-play-selected"
               >
                 {t('media.series.playSelected', { n: pickedEp.size })}
-              </Button>
-            </div>
-          ) : null}
-          {/*
-            BUG-930（2026-11-12 红线）：**批量整理 = 单独功能**，与播放多选条分离。
-            旧的「移到指定集 / 打包选中」混在播放多选条里（series-select-bar），
-            既是「列表专供播放」的噪音，逻辑也互相缠绕（用户判定「逻辑有问题」）。
-            现在独立成一条**整理**按钮行：虚线边框 + 「整理」标签，明确与播放区分；
-            列表本身（episode-picker）只承载播放相关多选。testid 保留（series-move-selected /
-            series-pack-selected），既有验收脚本仍可定位，只是归属到整理行。
-          */}
-          {selectMode ? (
-            <div
-              className="flex shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border-subtle bg-surface-2/40 px-2 py-1"
-              data-testid="series-organize-bar"
-            >
-              <span className="shrink-0 text-[11px] font-medium text-muted">整理</span>
-              <span className="min-w-0 flex-1" />
-              {/* BUG-771 替换：批量「移到指定集」—— 旧「勾选一批 → 拆到某一集」由此承接，
-                  走同一个 move 引擎（不重编号、不后移，被占并入备用来源）。 */}
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-7 shrink-0 px-2 text-[11px]"
-                disabled={pickedEp.size === 0}
-                onClick={() =>
-                  openMove(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
-                }
-                title={t('media.series.moveSlotBatchHint')}
-                data-testid="series-move-selected"
-              >
-                {t('media.series.moveSelected', { n: pickedEp.size })}
-              </Button>
-              <Button
-                variant={TONE_VARIANT.secondary}
-                size="xs"
-                className="h-7 shrink-0 px-2 text-[11px]"
-                disabled={pickedEp.size === 0}
-                onClick={() =>
-                  openPack(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
-                }
-                title="把选中集打包为单文件合集（.ohc）"
-                data-testid="series-pack-selected"
-              >
-                打包选中
               </Button>
             </div>
           ) : null}
@@ -2733,7 +2736,7 @@ export function SeriesDetail(props: {
             }}
           />
           <div
-            className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1"
+            className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1 min-[1100px]:min-h-[240px]"
             data-testid="episode-picker"
           >
             {mainEps.map((ep, i) => {
