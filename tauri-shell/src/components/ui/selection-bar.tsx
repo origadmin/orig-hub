@@ -117,6 +117,13 @@ export function SelectAllButtons({
  *
  * 判据：`checked`(选中) 与 `downloaded`(已完成) 是两个**正交维度**；√ 出现 ⇔ 任一为真。
  * `downloaded` 缺省 false ⇒ 仅做选择的场景（剧集拆分 / 入库组）仍维持 2 态、零改动。
+ *
+ * BUG-932 选项 B（2026-11-12 裁定：**换统一 ICON 样式**）：**边框恒一致**。
+ * 旧的 `active → border-transparent` 让「已下载/已选」的填充框**没有边框**，
+ * 而「未选」空框有边框 ⇒ 视频（多为已下载/在传，填充无边框）与图片（多为未选，空框有边框）
+ * 看起来像两种组件（用户原话「视频选中框没有边框、图片框有边框」）。
+ * 现在两种态都带 `border-border-subtle`：边框是统一外框，内部填充 + √ 图标表达状态，
+ * 视频/图片不再有边界差异。
  */
 export function RowCheckbox({
   checked,
@@ -160,8 +167,9 @@ export function RowCheckbox({
       }}
       className={cn(
         'flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors',
+        // BUG-932：边框恒为 border-border-subtle（两种态统一外框），状态只由填充 + √ 图标表达
         active
-          ? `${fill} border-transparent text-white`
+          ? `${fill} border-border-subtle text-white`
           : 'border-border-subtle bg-transparent text-transparent',
         ring,
         'cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
