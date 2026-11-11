@@ -94,6 +94,7 @@ pub async fn diag(State(st): State<Arc<AppState>>) -> impl IntoResponse {
     // 请求的功能时才撞见裸露的 400。链路断了就如实报 degraded。
     let link_alive = st.client.link_alive();
     let health = if link_alive { "ok" } else { "degraded" };
+    let tp = transfer_path_json(st.config.proxy.as_deref(), st.config.proxy_source.as_deref());
     Json(json!({
         "health": health,
         // 与 `health` 同源但更直白，便于调用方直接判真假而不用比对字符串。
@@ -105,7 +106,19 @@ pub async fn diag(State(st): State<Arc<AppState>>) -> impl IntoResponse {
         // 合成数据必须自报家门，避免被当成真实数据（仅 `--features mock` 构建可能为 true）。
         "mock": st.mock,
         "api_configured": st.config.api_id.is_some() && st.config.api_hash.is_some(),
-        "proxy": st.config.proxy,
+        // BUG-920：口径与任务行三件套完全一致（同一个 `transfer_path_json`），
+        // 避免「诊断页说代理 A、任务行说代理 B」的分裂。
+        //
+        // `proxy` 保留键名是为了不破坏既有调用方，但**值已脱敏**：抛掉 `user:pass@`。
+        // 这串会出现在界面上、被截图、被贴到对话里 —— 凭据不该跟着走；而
+        // `scheme://host:port` 足够认出是哪台代理，判定力一点没少。
+        "proxy": match tp["proxyEndpoint"].as_str() {
+            Some(e) => json!(e),
+            None => serde_json::Value::Null,
+        },
+        "proxy_mode": tp["proxyMode"].clone(),
+        "proxy_source": tp["proxySource"].clone(),
+        "proxy_endpoint": tp["proxyEndpoint"].clone(),
         "session_phase": view.phase,
         "log_lines": st.logs.len(),
         "file_path_collisions": collisions,
@@ -1610,6 +1623,107 @@ pub async fn setting_secs(st: &AppState, key: &str, fallback: f64) -> f64 {
     }
 }
 
+/// 脱敏后的代理端点（`scheme://host:port`，**剥掉** `user:pass@`）。
+///
+/// 为什么要脱敏而不是原样输出：这串会进日志、进界面、进用户贴给别人的截图；
+/// 代理凭据一旦跟着走，就是随截图外泄。而「哪个 host:port」才是用户真正要认的东西，
+/// 凭据对判定毫无帮助 —— 所以要留的留、要剥的剥。
+fn mask_proxy_endpoint(proxy: Option<&str>) -> Option<String> {
+    let raw = proxy.map(str::trim).filter(|s| !s.is_empty())?;
+    Some(match raw.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.rsplit('@').next().unwrap_or(rest);
+            format!("{scheme}://{host}")
+        }
+        None => raw.rsplit('@').next().unwrap_or(raw).to_string(),
+    })
+}
+
+/// 代理路径的可读标签：`direct` 或 `proxy <scheme://host:port>`（**脱敏**）。
+///
+/// ★ BUG-920：用户看到「下载超时」时第一个要问的是「走的是直连还是代理」。
+/// 此前这个信息只存在于配置里，错误串里一个字都没有 ⇒ 只能靠猜。
+fn transfer_path_label(proxy: Option<&str>) -> String {
+    match mask_proxy_endpoint(proxy) {
+        None => "direct".to_string(),
+        Some(e) => format!("proxy {e}"),
+    }
+}
+
+/// 任务行下发的通道三件套（BUG-920 的出口条件：`proxy_mode` / `proxy_source`）。
+///
+/// 三者的分工，缺一条用户就还得再问一遍：
+/// - `proxyMode`（= `proxy_mode`）：`direct` / `proxy` —— **走没走代理**，这是一个二值结论；
+/// - `proxySource`（= `proxy_source`）：这个值**来自哪一份配置** —— 两份代理配置并存
+///   （`download-engine.toml [proxy]` 与壳侧 `tg/config.json`），只报「有代理」等于没答；
+/// - `proxyEndpoint`：脱敏后的 `scheme://host:port` —— 认得出是哪台、哪个端口。
+///
+/// 语义边界（必须写清，否则又是一处歧义）：这是**当前进程生效的通道**（进程级常量），
+/// 不是「这个任务当初那次尝试用的通道」。历史尝试的通道在失败原因串的 `path=` 里，
+/// 那是**那一刻**的读数。两者不混用：改配置后老任务行的三件套会跟着变，这是有意的
+/// （它回答的是「现在再下会走什么」），而错误串里的 `path=` 永不改。
+fn transfer_path_json(proxy: Option<&str>, proxy_source: Option<&str>) -> serde_json::Value {
+    let endpoint = mask_proxy_endpoint(proxy);
+    let mode = if endpoint.is_some() { "proxy" } else { "direct" };
+    // 有值但标签缺失 ⇒ `unknown`。绝不猜成某一份配置：猜错比不报更坏。
+    let source = if endpoint.is_none() {
+        "none"
+    } else {
+        proxy_source
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+    };
+    json!({
+        "proxyMode": mode,
+        "proxySource": source,
+        "proxyEndpoint": match endpoint {
+            Some(e) => json!(e),
+            None => serde_json::Value::Null,
+        },
+    })
+}
+
+/// 「为什么超时」的四个可判定读数（BUG-920）。
+///
+/// 原病：错误串只有 `download too slow: 39596.6s spent across attempts`——
+/// **试了几次**（1 次还是 300 次）、**一个字节都没下来还是下了大半卡住**、
+/// **走直连还是代理**，三样全没有。而这三样的处置方向完全不同：
+/// 试 1 次就超 ⇒ 墙钟/带宽；秒失败几百次 ⇒ 消息不可下或凭据问题；
+/// 0 字节 ⇒ 通道不通；下了 90% ⇒ 尾部卡流。
+///
+/// 没有这些读数，用户唯一能做的就是反复点「重试」——正是「同类问题反复复报」的成因。
+fn too_slow_diag(
+    path: &str,
+    attempts: i64,
+    bytes: u64,
+    total: u64,
+    last_progress_ms: u64,
+) -> String {
+    // 「从未推进」与「刚刚推进过」必须可区分（同 BUG-221 的 `last_ms == 0` 口径）。
+    let progress = if last_progress_ms == 0 {
+        "last_progress=never".to_string()
+    } else {
+        let age = (now_ms().max(0) - last_progress_ms as i64).max(0) as f64 / 1000.0;
+        format!("last_progress={age:.1}s ago")
+    };
+    let total_txt = if total == 0 {
+        "?".to_string()
+    } else {
+        total.to_string()
+    };
+    format!(
+        "attempts={attempts}, bytes={bytes}/{total_txt}, {progress}, path={path}"
+    )
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 pub async fn cache_one_bytes(
     st: &AppState,
     task_id: Option<i64>,
@@ -1652,9 +1766,24 @@ pub async fn cache_one_bytes(
         }
         // 累计已经超 ⇒ 连新尝试都不开：再开一次只是再烧一遍（缺陷原形的形态）。
         // 原因串与「no bytes for 90s」逐字可区分（BUG-271 判据 4 同款纪律）。
+        //
+        // ★ BUG-920：末尾必须带上**归因读数**（试了几次 / 下了多少字节 / 多久没推进 /
+        // 走的什么通道），否则「太慢」只是一句无法证伪的断言，用户只能反复点重试。
+        let (attempts, _) = match task_id {
+            Some(id) => st.store.item_wall_stats(id, message_id).await.unwrap_or((0, 0)),
+            None => (0, 0),
+        };
+        let (bytes, total, last_ms) = st.cache_dl.load_with_at();
+        let diag = too_slow_diag(
+            &transfer_path_label(st.config.proxy.as_deref()),
+            attempts,
+            bytes,
+            total,
+            last_ms,
+        );
         let reason = format!(
-            "download too slow: {:.1}s spent across attempts for chat {chat_id} msg {message_id}; \
-             cumulative wall-clock limit {}s exceeded, aborted to keep the cache queue moving",
+            "download too slow: {:.1}s spent across attempts for chat {chat_id} msg {message_id} \
+             ({diag}); cumulative wall-clock limit {}s exceeded, aborted to keep the cache queue moving",
             burned.as_secs_f64(),
             limits.wall.as_secs()
         );
@@ -1702,8 +1831,23 @@ pub async fn cache_one_bytes(
             //
             // BUG-276：报数带上**之前尝试已烧掉的**部分——用户看到的应该是
             // 「这条一共耗了多久」，而不是「最后一次尝试耗了多久」。
+            //
+            // ★ BUG-920：同第一处超时分支，末尾带归因读数（这次真跑过，所以
+            // `bytes` 是「本次尝试收到多少」，与「一次都没跑」有明确区分）。
+            let (attempts, _) = match task_id {
+                Some(id) => st.store.item_wall_stats(id, message_id).await.unwrap_or((0, 0)),
+                None => (0, 0),
+            };
+            let (bytes, total, last_ms) = st.cache_dl.load_with_at();
+            let diag = too_slow_diag(
+                &transfer_path_label(st.config.proxy.as_deref()),
+                attempts,
+                bytes,
+                total,
+                last_ms,
+            );
             let reason = format!(
-                "download too slow: {:.1}s for chat {chat_id} msg {message_id}; \
+                "download too slow: {:.1}s for chat {chat_id} msg {message_id} ({diag}); \
                  wall-clock limit {}s exceeded, aborted to keep the cache queue moving",
                 (burned + started.elapsed()).as_secs_f64(),
                 limits.wall.as_secs()
@@ -1989,7 +2133,7 @@ pub async fn enqueue_cache_task(
 /// 内部不鉴权——自动归档是引擎内部受信任调用，复用路径但跳过 HTTP 鉴权。
 pub(crate) async fn enqueue_cache_task_core(
     st: Arc<AppState>,
-    req: EnqueueCacheReq,
+    mut req: EnqueueCacheReq,
 ) -> Result<serde_json::Value, ApiError> {
     if req.message_ids.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "messageIds is empty"));
@@ -1998,6 +2142,40 @@ pub(crate) async fn enqueue_cache_task_core(
     // 尺子（`ITEM_CONTENT_TYPES`），不允许「任务已入队、类型却写不进去」的半截状态，
     // 也不静默兜底成 main（非法状态不可表达）。
     validate_ingest_content_type(req.content_type.as_deref())?;
+    /*
+     * ★ BUG-918（用户 2026-11-11 复报「批量入库图片只下第一张」）：
+     * **给了 `groupId` 就是整组任务**（`item_key` 也随之变成 `g:`），此时只带组里一条
+     * 消息是自相矛盾的 —— 相册里其余 N-1 张永远不会被下。
+     *
+     * 活库证据：`cache_task` 里 5 条 `item_key = g:*` 的任务 `items` 只有 1 条消息，
+     * 而 `media_message.group_id` 显示同组有 2 / 4 / 7 条 —— 正是「点一个相册只下一张」。
+     *
+     * 组内成员**只有引擎的消息库知道**（调用方手里的 `unitMessageIds` 是兜底猜的，
+     * 兜底分支一旦漏就永久漏），所以补齐必须发生在这里：让「`g:` 任务只含一条」这个
+     * 错误状态不可表达。本地还没同步过该组（查询为空）时按原样入队，不凭空造消息号。
+     */
+    if let Some(gid) = req.group_id {
+        if let Ok(members) = st.store.group_message_ids(req.chat_id, gid).await {
+            if members.len() > req.message_ids.len() {
+                let before = req.message_ids.len();
+                let mut merged: Vec<i64> =
+                    req.message_ids.iter().copied().chain(members).collect();
+                merged.sort_unstable();
+                merged.dedup();
+                if merged.len() > before {
+                    st.push_log(&format!(
+                        "enqueue({},{}): group {} is a whole-group task -> expanded {before} to {} \
+                         message(s) (BUG-918)",
+                        req.chat_id,
+                        req.message_ids.first().copied().unwrap_or(0),
+                        gid,
+                        merged.len()
+                    ));
+                    req.message_ids = merged;
+                }
+            }
+        }
+    }
     // BUG-595：`seriesId` → 归档键，**必须在建任务之前**解析。
     // 解析失败就直接 422/404：否则任务会按 caption 另建一部剧，用户看到的是
     // 「我明明选了『X』，结果多出一部同名剧集」——比报错难查得多。
@@ -2536,7 +2714,15 @@ fn spawn_title_selfheal(
 
 fn task_with_progress(st: &AppState, t: &CacheTask, title: Option<&str>) -> serde_json::Value {
     let mut v = serde_json::to_value(t).unwrap_or(serde_json::Value::Null);
+    let tp = transfer_path_json(st.config.proxy.as_deref(), st.config.proxy_source.as_deref());
     if v.is_object() {
+        // ★ BUG-920：任务行必须自带「走没走代理 / 代理来自哪份配置 / 哪台哪端口」。
+        // 否则用户面对一条超时任务时唯一能问的就是「是不是没走代理」，而此前
+        // 任务行（`/api/tg/cache/tasks`、`/tasks/all`、单任务）**一个字都没有**——
+        // 这就是「反复提及代理」一直无法闭环的机制性原因。纯内存读，不碰 SQLite。
+        v["proxyMode"] = tp["proxyMode"].clone();
+        v["proxySource"] = tp["proxySource"].clone();
+        v["proxyEndpoint"] = tp["proxyEndpoint"].clone();
         // 标题随任务一起下发（BUG-232 v2）：行标题 = 入库内容，频道只是元数据。
         if let Some(ti) = title {
             v["title"] = json!(ti);
@@ -14797,6 +14983,34 @@ mod tests {
         (st, calls)
     }
 
+    /// 同 [`cache_fixture_state`]，但允许指定**代理配置**（BUG-920 需要它：
+    /// 代理是进程级配置，只能在建 `AppState` 时注入，事后改 `st.config` 不可行）。
+    async fn cache_fixture_state_with_proxy(
+        dir: &std::path::Path,
+        proxy: Option<&str>,
+        proxy_source: Option<&str>,
+    ) -> Arc<AppState> {
+        let mut cfg = Config::default();
+        cfg.download_dir = dir.to_path_buf();
+        cfg.proxy = proxy.map(str::to_string);
+        cfg.proxy_source = proxy_source.map(str::to_string);
+        let st = Arc::new(AppState::new(
+            Arc::new(CacheFixtureClient {
+                chat_id: CACHE_FIXTURE_CHAT,
+                msgs: HashMap::new(),
+                fail_downloads: vec![],
+                fail_first_attempt_only: false,
+                download_calls: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            }),
+            cfg,
+            Availability::Ready,
+            false,
+            Store::open(":memory:").await.expect("in-memory store must open"),
+        ));
+        pin_download_dir(&st, dir).await;
+        st
+    }
+
     async fn enqueue_fixture_task(st: &AppState, ids: &[i64], group: Option<i64>) -> CacheTask {
         let key = match group {
             Some(g) => format!("g:{CACHE_FIXTURE_CHAT}:{g}"),
@@ -18124,6 +18338,370 @@ mod tests {
             .unwrap();
         let owner = st.store.get_media_item(owner).await.unwrap().unwrap();
         assert_eq!(owner.title, "组剧标题", "caption 所有者保留自己的标题");
+    }
+
+    /// ★ BUG-918（用户 2026-11-11 复报「批量入库图片只下第一张」）：
+    /// **`groupId` 一给，任务就是整组**；调用方只带组里一条时，引擎必须自己补齐成员。
+    ///
+    /// 为什么补在引擎而不是前端：组内成员只有引擎的消息库（`media_message.group_id`）
+    /// 知道；前端兜底分支（`[item.messageId]` + `groupId`）永远存在，补在前端就永远会漏。
+    /// 活库实证 5 条 `item_key = g:*` 的任务 `items` 只有 1 条，而组内有 2/4/7 条。
+    ///
+    /// 牙口两条：① 补齐到组内全量；② **没给 `groupId` 时不得扩**（单条语义不能被改）。
+    #[tokio::test]
+    async fn enqueue_group_task_expands_to_every_album_member_bug918() {
+        let dir = scratch_dir("bug918_group_expand");
+        let st = cache_fixture_state(
+            &dir,
+            vec![],
+            vec![
+                fixture_msg(301, "image", "image/jpeg", None, Some(CACHE_FIXTURE_GROUP)),
+                fixture_msg(302, "image", "image/jpeg", None, Some(CACHE_FIXTURE_GROUP)),
+                fixture_msg(303, "image", "image/jpeg", None, Some(CACHE_FIXTURE_GROUP)),
+                fixture_msg(304, "image", "image/jpeg", None, Some(CACHE_FIXTURE_GROUP)),
+            ],
+        )
+        .await;
+
+        // 组内成员的真源是**引擎自己的消息库**（`media_message.group_id`），
+        // 不是 mock client 的返回值 —— 所以夹具必须把这几条写进库。
+        for msg in [301i64, 302, 303, 304] {
+            st.store
+                .upsert_message(
+                    CACHE_FIXTURE_CHAT,
+                    msg,
+                    None,
+                    Some("image/jpeg"),
+                    Some(4096),
+                    Some("image"),
+                    Some(1_700_000_000 + msg),
+                    None,
+                    Some(CACHE_FIXTURE_GROUP),
+                    Some(&format!("img{msg}.jpg")),
+                )
+                .await
+                .expect("seed media_message");
+        }
+
+        // ① 整组任务：只带第一条 + groupId ⇒ 必须补成 4 条
+        let (status, task) = enqueue_call(
+            st.clone(),
+            EnqueueCacheReq {
+                episode_overrides: None,
+                chat_id: CACHE_FIXTURE_CHAT,
+                message_ids: vec![301],
+                group_id: Some(CACHE_FIXTURE_GROUP),
+                dir: None,
+                title_hint: None,
+                series_key: None,
+                series_hint: None,
+                series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: None,
+                task_key: None,
+            },
+        )
+        .await
+        .expect("整组入队必须成功");
+        assert_eq!(status, StatusCode::OK);
+        let ids: Vec<i64> = task["messageIds"]
+            .as_array()
+            .expect("messageIds 必须是数组")
+            .iter()
+            .filter_map(|v| v.as_i64())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![301, 302, 303, 304],
+            "BUG-918：组任务必须补齐组内全部成员（原病下只有 301 ⇒ 相册只下一张）"
+        );
+        assert_eq!(
+            task["total"].as_i64(),
+            Some(4),
+            "BUG-918：总条数必须按补齐后的成员数算"
+        );
+
+        // ② 单条任务（无 groupId）不得被扩：同一批消息按单条入队仍是 1 条
+        let dir2 = scratch_dir("bug918_single_no_expand");
+        let st2 = cache_fixture_state(
+            &dir2,
+            vec![],
+            vec![
+                fixture_msg(401, "image", "image/jpeg", None, Some(77)),
+                fixture_msg(402, "image", "image/jpeg", None, Some(77)),
+            ],
+        )
+        .await;
+        for msg in [401i64, 402] {
+            st2.store
+                .upsert_message(
+                    CACHE_FIXTURE_CHAT,
+                    msg,
+                    None,
+                    Some("image/jpeg"),
+                    Some(4096),
+                    Some("image"),
+                    Some(1_700_000_000 + msg),
+                    None,
+                    Some(77),
+                    Some(&format!("img{msg}.jpg")),
+                )
+                .await
+                .expect("seed media_message");
+        }
+        let (status2, single) = enqueue_call(
+            st2,
+            EnqueueCacheReq {
+                episode_overrides: None,
+                chat_id: CACHE_FIXTURE_CHAT,
+                message_ids: vec![401],
+                group_id: None,
+                dir: None,
+                title_hint: None,
+                series_key: None,
+                series_hint: None,
+                series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: None,
+                task_key: None,
+            },
+        )
+        .await
+        .expect("单条入队必须成功");
+        assert_eq!(status2, StatusCode::OK);
+        let ids2: Vec<i64> = single["messageIds"]
+            .as_array()
+            .expect("messageIds 必须是数组")
+            .iter()
+            .filter_map(|v| v.as_i64())
+            .collect();
+        assert_eq!(
+            ids2,
+            vec![401],
+            "BUG-918 反向：没有 groupId 就不是整组语义，不得擅自扩成 2 条"
+        );
+    }
+
+    // ── BUG-920：失败原因必须带「可判定读数」，且代理凭据不得随错误外泄 ──────
+
+    /// ★ BUG-920 牙口一：`path=` 必须能区分直连与代理，但**不得带凭据**。
+    ///
+    /// 原病：失败原因只有 `39596.6s spent across attempts`，用户没法知道走的是
+    /// 直连还是代理；而代理凭据（`user:pass@`）一旦跟着错误串进日志/截图就是外泄。
+    /// 所以「可读」与「不泄密」必须同时成立——只有一边就是没修。
+    #[test]
+    fn bug920_transfer_path_label_never_leaks_credentials() {
+        // 未配置 / 空串 / 全空白 ⇒ 直连（不是「unknown」，直连是可以下的结论）
+        assert_eq!(super::transfer_path_label(None), "direct");
+        assert_eq!(super::transfer_path_label(Some("")), "direct");
+        assert_eq!(super::transfer_path_label(Some("   ")), "direct");
+
+        // 带凭据的代理：保留 scheme + host，剥掉 user:pass@
+        let socks = super::transfer_path_label(Some("socks5://alice:s3cr3t@127.0.0.1:1080"));
+        assert_eq!(
+            socks, "proxy socks5://127.0.0.1:1080",
+            "代理地址必须可读，但凭据必须被剥掉；实测 {socks}"
+        );
+        assert!(
+            !socks.contains('@') && !socks.contains("s3cr3t") && !socks.contains("alice"),
+            "BUG-920：错误串会进日志/界面/截图，代理凭据绝不能跟着走；实测 {socks}"
+        );
+
+        // 只有用户名没有密码，一样要剥
+        let http = super::transfer_path_label(Some("http://bob@proxy.local:8080"));
+        assert_eq!(http, "proxy http://proxy.local:8080", "实测 {http}");
+
+        // 无 scheme 的裸 host:port 也是合法配置，不得因为解析不出 scheme 就丢成直连
+        let bare = super::transfer_path_label(Some("127.0.0.1:7890"));
+        assert_eq!(bare, "proxy 127.0.0.1:7890", "实测 {bare}");
+    }
+
+    /// ★ BUG-920 牙口二：四样读数一个都不能少，且「从未推进」与「刚刚推进」可区分。
+    ///
+    /// 为什么逐项断言而不是只断言含有 `attempts`：这四样各自对应完全不同的处置方向
+    /// （试 1 次就超 = 墙钟/带宽；秒失败几百次 = 消息不可下或凭据错；0 字节 = 通道不通；
+    /// 下了 90% 卡住 = 尾部卡流）。少一样，用户就少一条能自己排查的线索。
+    #[test]
+    fn bug920_too_slow_diag_carries_all_four_readings() {
+        let never = super::too_slow_diag("direct", 7, 0, 0, 0);
+        assert!(never.contains("attempts=7"), "必须报尝试次数；实测 {never}");
+        assert!(
+            never.contains("bytes=0/?"),
+            "总量未知时必须写 `?` 而不是伪造成 0；实测 {never}"
+        );
+        assert!(
+            never.contains("last_progress=never"),
+            "`last_ms == 0` 是「一次都没推进过」，不能写成一个时间；实测 {never}"
+        );
+        assert!(never.contains("path=direct"), "必须报通道；实测 {never}");
+        // 反向：`across attempts` 里的次数从此有据可查（原病正是这句没有次数）
+        assert!(
+            !never.contains("bytes=0/0"),
+            "总量 0 不得渲染成「下到 0/0」，那会被读成「已经下完」；实测 {never}"
+        );
+
+        // 有总量 + 刚推进过 ⇒ 必须给出「多少秒前」，而不是 never
+        let now = super::now_ms().max(0) as u64;
+        let moving = super::too_slow_diag("proxy socks5://127.0.0.1:1080", 2, 900, 1000, now);
+        assert!(
+            moving.contains("bytes=900/1000"),
+            "字节进度必须落地；实测 {moving}"
+        );
+        assert!(
+            moving.contains("last_progress=") && !moving.contains("last_progress=never"),
+            "刚推进过就不能说 never；实测 {moving}"
+        );
+        assert!(
+            moving.contains("path=proxy socks5://127.0.0.1:1080"),
+            "代理路径必须写进读数；实测 {moving}"
+        );
+
+        // 未来时间戳（时钟回拨）不得渲染成负数秒
+        let skew = super::too_slow_diag("direct", 1, 0, 0, now.saturating_add(60_000));
+        assert!(
+            !skew.contains("last_progress=-"),
+            "时钟回拨不得渲染成负秒；实测 {skew}"
+        );
+    }
+
+    /// ★ BUG-920 牙口三：`attempts` 只数**真的开过的尝试**，幂等重入不虚增。
+    ///
+    /// 若把 +1 写在每条 UPDATE 上，同一次在途尝试被 begin 多少次就加多少次
+    /// ⇒「试了 3 次」和「被 begin 了 30 次」分不出来，读数反而骗人。
+    #[tokio::test]
+    async fn bug920_attempts_counts_real_attempts_only() {
+        let store = crate::store::Store::open(":memory:")
+            .await
+            .expect("in-memory store must open");
+        let (task, msg) = (7i64, 11i64);
+
+        // 一次都没开过 ⇒ 0 / 0（不能造出「试过 1 次」）
+        assert_eq!(store.item_wall_stats(task, msg).await.unwrap().0, 0);
+
+        // 第一次 begin ⇒ 1；同一在途尝试重复 begin ⇒ 仍 1
+        store.begin_item_wall_attempt(task, msg).await.unwrap();
+        assert_eq!(store.item_wall_stats(task, msg).await.unwrap().0, 1);
+        store.begin_item_wall_attempt(task, msg).await.unwrap();
+        store.begin_item_wall_attempt(task, msg).await.unwrap();
+        assert_eq!(
+            store.item_wall_stats(task, msg).await.unwrap().0,
+            1,
+            "BUG-920：同一次在途尝试被重复 begin 不得虚增次数"
+        );
+
+        // 结束这次、再开下一次 ⇒ 2（换了一条真实尝试）
+        store.end_item_wall_attempt(task, msg).await.unwrap();
+        store.begin_item_wall_attempt(task, msg).await.unwrap();
+        assert_eq!(
+            store.item_wall_stats(task, msg).await.unwrap().0,
+            2,
+            "BUG-920：结束后再开才是第二次尝试"
+        );
+
+        // 未知行不 panic：返回 0/0 让调用方写 `attempts=0` 而不是崩掉
+        assert_eq!(store.item_wall_stats(999, 999).await.unwrap(), (0, 0));
+    }
+
+    /// ★ BUG-920 牙口四：任务行三件套（`proxyMode` / `proxySource` / `proxyEndpoint`）
+    /// 必须同时成立，且**直连时不留下来源标签**。
+    ///
+    /// 用户原话「仍然不明确 TG 下载是否通过代理，下载弹出中没有任何状态标记」——
+    /// 所以 `mode` 必须是**结论**（direct/proxy），不是「未配置」这种要用户再翻译一遍的措辞。
+    /// `source` 的价值在于两份代理配置并存时能指出谁胜出；直连时它必须说 `none`，
+    /// 而不是留空或继承上一次的标签（否则界面会出现「直连 · 来源=config.json」的矛盾）。
+    #[test]
+    fn bug920_task_row_carries_proxy_trio() {
+        // ① 直连：mode 是结论，endpoint 为 null，source 说 none
+        let d = super::transfer_path_json(None, None);
+        assert_eq!(d["proxyMode"], "direct", "直连必须是明确结论；实测 {d}");
+        assert!(d["proxyEndpoint"].is_null(), "直连没有端点，必须 null；实测 {d}");
+        assert_eq!(d["proxySource"], "none", "直连的来源是 none；实测 {d}");
+
+        // 空白值等同未配置（不能因为存了空格就报「有代理」）
+        let blank = super::transfer_path_json(Some("   "), Some("download-engine.toml [proxy].url"));
+        assert_eq!(blank["proxyMode"], "direct", "空白代理值必须按直连处理；实测 {blank}");
+        assert_eq!(blank["proxySource"], "none", "空白值的标签也必须归 none；实测 {blank}");
+
+        // ② 有代理：mode=proxy，source 原样透传，endpoint 脱敏
+        let p = super::transfer_path_json(
+            Some("socks5://alice:s3cr3t@127.0.0.1:7897"),
+            Some("download-engine.toml [proxy].url"),
+        );
+        assert_eq!(p["proxyMode"], "proxy", "实测 {p}");
+        assert_eq!(
+            p["proxySource"], "download-engine.toml [proxy].url",
+            "来源标签必须原样透传（它就是「哪份配置胜出」的答案）；实测 {p}"
+        );
+        assert_eq!(
+            p["proxyEndpoint"], "socks5://127.0.0.1:7897",
+            "端点必须可认（scheme+host+port）但剥掉凭据；实测 {p}"
+        );
+        let text = p.to_string();
+        assert!(
+            !text.contains('@') && !text.contains("s3cr3t") && !text.contains("alice"),
+            "BUG-920：任务行会进界面/截图，代理凭据绝不可出现；实测 {text}"
+        );
+
+        // ③ 有值但标签缺失 ⇒ unknown（不猜成某一份配置：猜错比不报更坏）
+        let u = super::transfer_path_json(Some("127.0.0.1:7890"), Some("  "));
+        assert_eq!(u["proxyMode"], "proxy", "实测 {u}");
+        assert_eq!(u["proxySource"], "unknown", "标签缺失必须如实说 unknown；实测 {u}");
+        assert_eq!(u["proxyEndpoint"], "127.0.0.1:7890", "无 scheme 的裸地址要保留；实测 {u}");
+    }
+
+    /// ★ BUG-920 牙口五：**行级别**端到端 —— `cache_tasks_payload` 出来的任务行
+    /// 必须真的带上三件套（证明注入点在序列化器里，而不是只存在于一个没人调用的 helper）。
+    ///
+    /// 这条是「helper 测绿了但界面还是看不到」的专门防线：BUG-920 的原始病态就是
+    /// 「代理信息只存在于配置里，任务行一个字都没有」，只测 helper 无法排除这层。
+    #[tokio::test]
+    async fn bug920_task_row_really_carries_proxy_trio_through_payload() {
+        // ① 有代理：mode=proxy / source 透传 / endpoint 脱敏（凭据不得出现）
+        let dir = scratch_dir("bug920_row_proxy");
+        let st = cache_fixture_state_with_proxy(
+            &dir,
+            Some("socks5://bob:hunter2@127.0.0.1:7897"),
+            Some("download-engine.toml [proxy].url"),
+        )
+        .await;
+        enqueue_fixture_task(&st, &[501], None).await;
+        // `cache_tasks_payload` 读的是**内存快照**（1s 轮询端点不许碰 SQLite），
+        // 所以入队后必须显式刷新一次，否则拿到的 task 是 null（与产品行为无关）。
+        st.refresh_cache_tasks().await;
+        let p = super::cache_tasks_payload(&st).await;
+        let row = &p["task"];
+        assert_eq!(row["proxyMode"], "proxy", "任务行必须给结论；实测 {row}");
+        assert_eq!(
+            row["proxySource"], "download-engine.toml [proxy].url",
+            "任务行必须给出「代理来自哪份配置」；实测 {row}"
+        );
+        assert_eq!(
+            row["proxyEndpoint"], "socks5://127.0.0.1:7897",
+            "端点要可认（scheme+host+port）但剥掉凭据；实测 {row}"
+        );
+        let dumped = p.to_string();
+        assert!(
+            !dumped.contains("hunter2") && !dumped.contains('@'),
+            "BUG-920：整个 payload（含 queued/其它字段）都不得带出代理凭据；实测 {dumped}"
+        );
+
+        // ② 直连：mode=direct / source=none / endpoint=null（不留任何伪造标签）
+        let dir2 = scratch_dir("bug920_row_direct");
+        let st2 = cache_fixture_state_with_proxy(&dir2, None, None).await;
+        enqueue_fixture_task(&st2, &[601], None).await;
+        st2.refresh_cache_tasks().await;
+        let p2 = super::cache_tasks_payload(&st2).await;
+        assert_eq!(p2["task"]["proxyMode"], "direct", "实测 {}", p2["task"]);
+        assert_eq!(p2["task"]["proxySource"], "none", "实测 {}", p2["task"]);
+        assert!(
+            p2["task"]["proxyEndpoint"].is_null(),
+            "直连时端点必须 null，不能留空串让前端两边都要判；实测 {}",
+            p2["task"]
+        );
     }
 
     /// BUG-281 判据 2：`strengthen_registered_item` 的组级介绍补填 =

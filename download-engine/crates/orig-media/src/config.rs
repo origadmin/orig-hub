@@ -30,6 +30,13 @@ pub struct Config {
     /// MTProto 出口socks5代理 URL（如 "socks5://127.0.0.1:7897"）；为空走直连。
     /// 国内网络直连 Telegram 常不可达，设置后取码/登录/下载均经该代理。
     pub proxy: Option<String>,
+    /// `proxy` 这个值**是谁给的**（BUG-920，daemon 经 `ORIG_TG_PROXY_SOURCE` 注入）。
+    ///
+    /// 存在两份并存的代理配置（`download-engine.toml [proxy]` 与壳侧
+    /// `tg/config.json`），orig-tg 只收到最终 URL，反推不出来源。用户问的
+    /// 「我的下载到底走的哪份配置的代理」只有 daemon 能回答，所以标签必须随值传下来。
+    /// `proxy` 为 None 时本字段无意义；`proxy` 有值但标签缺失 ⇒ 报 `unknown`（不猜）。
+    pub proxy_source: Option<String>,
     /// 单条目下载**墙钟上限**（秒，BUG-271）：总耗时超过即判该条目失败（治「慢」）。
     /// DB `app_setting: download_item_max_secs` 可运行时覆盖（允许小数秒）。
     pub download_item_max_secs: u64,
@@ -58,6 +65,7 @@ impl Default for Config {
             monitor_interval_secs: 30,
             download_dir: default_download_dir(),
             proxy: None,
+            proxy_source: None,
             download_item_max_secs: 30 * 60,
             download_idle_secs: 90,
             hash_backfill_delay_secs: 8,
@@ -135,6 +143,16 @@ impl Config {
         if let Ok(v) = std::env::var("ORIG_TG_PROXY") {
             if !v.is_empty() {
                 cfg.proxy = Some(v);
+            }
+        }
+        // BUG-920：来源标签只随值一起生效——没有值就没有「来源」可言，
+        // 有值但标签缺失则保持 None（下游报 `unknown`，绝不猜成某一份配置）。
+        if cfg.proxy.is_some() {
+            if let Ok(v) = std::env::var("ORIG_TG_PROXY_SOURCE") {
+                let v = v.trim();
+                if !v.is_empty() {
+                    cfg.proxy_source = Some(v.to_string());
+                }
             }
         }
         cfg

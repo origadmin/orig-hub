@@ -218,7 +218,7 @@ script/library 已拍板待真实用例）。
 | 登录 | `/api/tg/session` | GET | 登录阶段快照（在途去重，BUG-118） | — |
 | | `/api/tg/start` | POST | 发验证码到手机号（E.164） | body `{phone}` |
 | | `/api/tg/code` | POST | 提交验证码或 2FA 密码 | body `{phone, code|password}` |
-| 诊断 | `/api/tg/diag` | GET | 运行诊断（端口/客户端真实度/代理/阶段/凭证） | — |
+| 诊断 | `/api/tg/diag` | GET | 运行诊断（端口/客户端真实度/代理/阶段/凭证） | 见 §2.1 代理三件套 |
 | | `/api/tg/logs?lines=N` | GET | 最近 N 条日志（新→旧） | — |
 | 对话 | `/api/tg/dialogs?limit&offset&refresh` | GET | 订阅频道（缓存优先 + 后台扫描） | `scanning` 真时前端轮询；兼容旧平铺数组 |
 | | `/api/tg/folders` | GET | 用户自定义分组 | — |
@@ -250,6 +250,62 @@ script/library 已拍板待真实用例）。
 
 > 注：缓存任务的**取消/重试/批量清/统计/预览**走 daemon 侧 `/api/cache/*`（§4），不经 orig-tg——
 > 保证端口真源与「一个控制入口」原则（BUG-392）。
+
+### 2.1 代理三件套（通道可判定 · BUG-920）
+
+**任何一条与「下载」有关的读数都必须能回答两个问题：走没走代理、走的哪份配置的代理。**
+此前任务行（`/api/tg/cache/tasks`、`/tasks/all`、`/:id`）与诊断快照**一个字都不下发**，
+用户只能反复问「到底是不是没走代理」——复报的机制性原因。
+
+| 字段 | 取值 | 语义 |
+|---|---|---|
+| `proxy_mode` / `proxyMode` | `direct` \| `proxy` | **结论**，不是「未配置」这类要用户再翻译的措辞 |
+| `proxy_source` / `proxySource` | `none` \| `download-engine.toml [proxy].url` \| `tg/config.json proxy (<mode> mode)` \| `unknown` | 值**来自哪一份配置**（两份并存时指出谁胜出）；直连恒 `none` |
+| `proxy_endpoint` / `proxyEndpoint` | `scheme://host:port` \| `null` | 认得出哪台哪端口；**必须脱敏** |
+
+不可违反：
+
+1. **凭据永不下发**。`socks5://user:pass@host:port` 一律渲染成 `socks5://host:port`。
+   这串会进日志、进界面、被截图、被贴到对话里；`scheme://host:port` 已足够判定，凭据对判定毫无帮助。
+   （兼容键 `/api/tg/diag.proxy` 保留键名，值同样已脱敏。）
+2. **任务行与诊断端点同一真源**（同一个序列化器）。禁止两处各算一次——那必然分裂成
+   「诊断说有代理、任务行说直连」。
+3. **来源标签只能由 daemon 产生**：orig-tg 只收到最终 URL，反推不出它来自 `download-engine.toml`
+   还是壳侧 `tg/config.json`，所以 daemon 用 `ORIG_TG_PROXY_SOURCE` 随值注入（同生同灭）。
+4. **行级字段是「现在生效的通道」**，不是「那次尝试用的通道」。历史尝试的通道在失败原因的
+   `path=` 里（那一刻的读数，永不改写）；改配置后老任务行的三件套会跟着变，这是有意的。
+
+### 2.2 失败原因必须带归因读数（BUG-920）
+
+「下载太慢/超时」这类失败原因**禁止只写一句断言**。必须同时给出四样，否则无法证伪、无法处置：
+
+```
+download too slow: 39596.6s spent across attempts for chat X msg Y
+  (attempts=3, bytes=0/1048576, last_progress=91.2s ago, path=proxy socks5://127.0.0.1:7897);
+  cumulative wall-clock limit 1800s exceeded, ...
+```
+
+| 读数 | 从哪来 | 为什么必须有（处置方向完全不同） |
+|---|---|---|
+| `attempts=N` | `cache_task_item_wall.attempts`（只在真的开了一次尝试时 +1，幂等重入不加） | 试 1 次就超 ⇒ 墙钟/带宽；秒失败几百次 ⇒ 消息不可下或凭据错 |
+| `bytes=x/y` | 条目内字节进度（`total==0` 渲染 `?`，**不得**渲染成 `0/0`） | 0 字节 ⇒ 通道不通；下了 90% ⇒ 尾部卡流 |
+| `last_progress=…` | 字节心跳（`last_ms==0` ⇒ `never`，不许伪造成某个时间） | 区分「从未推进」与「刚推进过」 |
+| `path=direct\|proxy <masked>` | 代理三件套同源 | 直连 vs 代理的排查路径不同 |
+
+> 存量 `cache_task_item_wall` 行的 `attempts` 迁移后一律 0（= 迁移前不知道），**绝不假造成 1**。
+
+### 2.3 `groupId` 一给，任务就是整组（BUG-918）
+
+`POST /api/tg/cache/tasks` 带 `groupId` ⇒ 任务语义是**整组**（`item_key` 随之变 `g:`），
+此时只带组里一条消息是自相矛盾的。**组内成员必须由引擎补齐**：
+
+- 真源是引擎自己的消息库（`media_message.group_id`），只有引擎知道整组有哪几条；
+- 调用方的兜底分支（`[item.messageId]` + `groupId`）永远存在 ⇒ 补在前端就永远会漏；
+- 本地还没同步过该组（查询为空）时按原样入队，**不凭空造消息号**；
+- 不带 `groupId` 时不得扩（单条语义不变）。
+
+活库实证（修复前）：5 条 `item_key = g:*` 的任务 `items` 只有 1 条，而同组有 2/4/7 条
+—— 用户侧表现为「图片永远是第一张，其余显示下载完成」。
 
 ---
 

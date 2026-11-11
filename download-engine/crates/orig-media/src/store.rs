@@ -641,6 +641,35 @@ async fn migrate_cache_task_priority(conn: &Connection) -> libsql::Result<()> {
     Ok(())
 }
 
+/// 迁移：为 `cache_task_item_wall` 补 `attempts` 列（BUG-920）。
+///
+/// 为什么需要它：用户看到的失败原因只有
+/// `download too slow: 39596.6s spent across attempts`——「across attempts」里的次数
+/// 从来没人统计过，等于让用户面对一句无法证伪的断言（是 30min 里只试了 1 次？
+/// 还是 300 次秒失败？两者的处置方向完全相反：前者要调墙钟/查代理，后者要查消息）。
+///
+/// 存量行一律 0（= 迁移前不知道试了几次），绝不假造成 1。
+async fn migrate_item_wall_attempts(conn: &Connection) -> libsql::Result<()> {
+    let mut rows = conn
+        .query("PRAGMA table_info(cache_task_item_wall)", ())
+        .await?;
+    let mut have = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        if name == "attempts" {
+            have = true;
+        }
+    }
+    if !have {
+        conn.execute(
+            "ALTER TABLE cache_task_item_wall ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+            (),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// 迁移：为 `cache_task` 补 `title_hint` 列（BUG-436 补强）。
 ///
 /// 可空 TEXT，无 NOT NULL 约束 —— 非筛选入库的存量任务一律 NULL，不影响任何既有语义。
@@ -1297,6 +1326,9 @@ impl Store {
                 -- 但会因为 started_at 仍在而继续被算作「在途时长」—— 所以「崩掉」
                 -- 不等于「免费重来」。
                 started_at INTEGER,
+                -- BUG-920：**真的开过几次尝试**（只在 started_at 由 NULL 变时间戳时 +1）。
+                -- 失败原因里必须带上它，否则「across attempts」是一句不可证伪的断言。
+                attempts   INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (task_id, message_id)
             );
             -- 格式转换任务（BUG-759/P0）：**任务唯一真源**，持久化、重启存活。
@@ -1348,6 +1380,9 @@ impl Store {
         migrate_cache_task_numbering(&conn).await?;
         // 旧库的 cache_task 缺每行集号覆盖列：幂等补列（BUG-902-B，可空）。
         migrate_cache_task_episode_overrides(&conn).await?;
+        // BUG-920：`cache_task_item_wall` 补 `attempts`（默认 0）——
+        // 「下载超时原因不可判定」的一半原因是错误串里没有「试了几次」。
+        migrate_item_wall_attempts(&conn).await?;
         // 旧库的 monitored_channel 缺 last_read_message_id：幂等补列 + 存量视为已读。
         migrate_monitored_channel_last_read(&conn).await?;
         migrate_monitored_channel_ingest_target(&conn).await?;
@@ -4276,6 +4311,30 @@ impl Store {
         Ok(())
     }
 
+    /// 同一相册（`group_id`）在**本地消息库**里已知的全部成员消息号（升序、去重）。
+    ///
+    /// ★ BUG-918：`g:` 键的任务语义是「整组」，但调用方可能只带组里第一条
+    /// （兜底分支 `[item.messageId]` + `groupId`）⇒ 任务行 `items` 只有 1 条、
+    /// 相册里另外 N-1 张永远不会被下。组内成员**只有引擎的库知道**（TG 侧的
+    /// `media_message.group_id`），所以补齐必须发生在引擎，而不是逐个调用方去猜。
+    ///
+    /// 空结果 = 本地还没同步过这个组，调用方按原样入队（不凭空造消息号）。
+    pub async fn group_message_ids(&self, chat_id: i64, group_id: i64) -> libsql::Result<Vec<i64>> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT DISTINCT message_id FROM media_message \
+                  WHERE channel_id = ?1 AND group_id = ?2 ORDER BY message_id",
+                params![chat_id, group_id],
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(r.get::<i64>(0)?);
+        }
+        Ok(out)
+    }
+
     // ── BUG-276：条目级墙钟累计（跨重启） ───────────────────────────────────
 
     /// 该条目**已经烧掉的墙钟**（毫秒）= 已结束尝试的累计 + 在途尝试的已耗时。
@@ -4311,6 +4370,10 @@ impl Store {
     /// 为什么是幂等而不是覆盖：一次尝试若崩在中途，它的 `started_at` 仍留在库里，
     /// 下一次尝试起点必须**接着上一次的起点**算（而不是重新起算），否则就退回了
     /// 「崩一次白赚一个 `wall`」的缺陷原形。
+    ///
+    /// ★ BUG-920：只在**真的开了一次尝试**（`started_at` 由 NULL 变成时间戳）时才
+    /// `attempts + 1`。幂等重入（同一在途尝试被再次 begin）不加，否则次数会随调用
+    /// 次数虚高，「试了 3 次」和「被 begin 了 30 次」就分不出来了。
     pub async fn begin_item_wall_attempt(
         &self,
         task_id: i64,
@@ -4326,12 +4389,40 @@ impl Store {
             .await?;
         self.conn
             .execute(
-                "UPDATE cache_task_item_wall SET started_at = ?3 \
+                "UPDATE cache_task_item_wall SET started_at = ?3, attempts = attempts + 1 \
                   WHERE task_id = ?1 AND message_id = ?2 AND started_at IS NULL",
                 params![task_id, message_id, now_ms()],
             )
             .await?;
         Ok(())
+    }
+
+    /// 该条目的**尝试次数**与已烧墙钟（毫秒，含在途），BUG-920 归因用。
+    ///
+    /// 与 [`Store::item_wall_elapsed_ms`] 分开是刻意的：后者是**死线判据**（超过即放弃），
+    /// 它只是归因读数（写进失败原因，给人看）。把两者塞进一个返回元组会让
+    /// 「判据」和「解释」耦合 —— 以后改一个必然牵动另一个。
+    pub async fn item_wall_stats(
+        &self,
+        task_id: i64,
+        message_id: i64,
+    ) -> libsql::Result<(i64, i64)> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT attempts, accum_ms, started_at FROM cache_task_item_wall \
+                  WHERE task_id = ?1 AND message_id = ?2",
+                params![task_id, message_id],
+            )
+            .await?;
+        let Some(r) = rows.next().await? else {
+            return Ok((0, 0));
+        };
+        let attempts: i64 = r.get(0).unwrap_or(0);
+        let accum: i64 = r.get(1)?;
+        let started: Option<i64> = r.get(2)?;
+        let inflight = started.map(|s| (now_ms() - s).max(0)).unwrap_or(0);
+        Ok((attempts, accum.saturating_add(inflight)))
     }
 
     /// 结束一次尝试：把在途时长并入累计并清掉时间戳。

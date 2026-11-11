@@ -718,6 +718,11 @@ impl AppState {
         let inject = resolve_tg_env(&cfg, &data_dir);
         if let Some(url) = &inject.proxy {
             cmd.env("ORIG_TG_PROXY", url);
+            // BUG-920：来源标签与值同时注入（同生同灭）—— 只注入值会让 orig-tg
+            // 只能报「有代理」，无法回答「走的哪份配置」。
+            if let Some(src) = &inject.proxy_source {
+                cmd.env("ORIG_TG_PROXY_SOURCE", src);
+            }
         }
         if let Some(id) = &inject.api_id {
             cmd.env("ORIG_TG_API_ID", id);
@@ -1187,6 +1192,13 @@ pub struct TgLaunchEnv {
     pub api_hash: Option<String>,
     /// `ORIG_TG_PROXY`。None = 不注入（直连）。
     pub proxy: Option<String>,
+    /// `ORIG_TG_PROXY_SOURCE`：**代理值是从哪一份配置读来的**（BUG-920）。
+    ///
+    /// 为什么必须由 daemon 传：orig-tg 只收到一个 URL，它无法反推这个 URL 是
+    /// `download-engine.toml [proxy]` 给的，还是壳侧 `tg/config.json` 给的。
+    /// 而用户问的恰好是「我的下载到底走的哪份配置的代理」——两份配置并存时，
+    /// 只报「有代理」等于没回答。None = 与 `proxy` 同为 None（直连）。
+    pub proxy_source: Option<String>,
 }
 
 /// `<数据目录>/tg/config.json` 里的可选凭据（桌面壳 `tg_save_config` 写出的那份）。
@@ -1267,10 +1279,18 @@ pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
             .map(str::to_string),
         _ => file.proxy.clone(),
     };
+    // BUG-920：来源标签必须与取值**在同一个 match 分支里**产生 —— 分两处各判一次
+    // 就迟早会出现「值来自 A 文件、标签写着 B 文件」的错配，那种错配比不报更坏。
+    let proxy_source = proxy.as_ref().map(|_| match cfg.proxy.mode {
+        orig_core::protocol::ProxyMode::Custom => "download-engine.toml [proxy].url",
+        orig_core::protocol::ProxyMode::System => "tg/config.json proxy (system mode)",
+        orig_core::protocol::ProxyMode::Direct => "tg/config.json proxy (direct mode)",
+    });
     TgLaunchEnv {
         api_id: pick(&cfg.tg_api_id, &file.api_id),
         api_hash: pick(&cfg.tg_api_hash, &file.api_hash),
         proxy,
+        proxy_source: proxy_source.map(str::to_string),
     }
 }
 
@@ -1871,6 +1891,58 @@ mod tests {
         assert_eq!(env.api_id.as_deref(), Some("999"));
         assert_eq!(env.api_hash.as_deref(), Some("fff"));
         assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ BUG-920：代理**来源标签**必须与取值同源产生，且直连时不得凭空造标签。
+    ///
+    /// 用户问的从来不是「有没有配代理」，而是「我的下载实际走的哪份配置的代理」——
+    /// 两份代理配置（`download-engine.toml [proxy]` 与壳侧 `tg/config.json`）并存时，
+    /// orig-tg 只收到最终 URL，反推不出来源，只有 daemon 能回答。
+    ///
+    /// 牙口：custom 模式标签指向 toml；非 custom 但壳侧有值 ⇒ 标签指向 config.json；
+    /// 两边都没有 ⇒ 值与标签**同时**为 None（不出现「直连但来源写着某文件」）。
+    #[test]
+    fn proxy_source_label_matches_where_the_value_came_from_bug920() {
+        let dir = std::env::temp_dir().join(format!("orig-daemon-proxysrc-{}", std::process::id()));
+        let tg = dir.join("tg");
+        std::fs::create_dir_all(&tg).unwrap();
+        std::fs::write(
+            tg.join("config.json"),
+            r#"{"proxy":"socks5://127.0.0.1:7897"}"#,
+        )
+        .unwrap();
+
+        // ① 非 custom（默认 direct）⇒ 值来自壳侧 config.json，标签必须也指向它
+        let env = resolve_tg_env(&Config::default(), &dir);
+        assert_eq!(env.proxy.as_deref(), Some("socks5://127.0.0.1:7897"));
+        assert_eq!(
+            env.proxy_source.as_deref(),
+            Some("tg/config.json proxy (direct mode)"),
+            "标签必须指向真正提供该值的文件，而不是写死一句「有代理」"
+        );
+
+        // ② custom ⇒ toml 段内 url 压过 config.json，标签必须跟着换
+        let mut cfg = Config::default();
+        cfg.proxy.mode = orig_core::protocol::ProxyMode::Custom;
+        cfg.proxy.url = Some("http://127.0.0.1:8080".into());
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(
+            env.proxy_source.as_deref(),
+            Some("download-engine.toml [proxy].url"),
+            "custom 模式下值来自 toml，标签必须指向 toml（指向 config.json 就是错报）"
+        );
+
+        // ③ 两边都没有 ⇒ 直连：值与标签必须同时为 None
+        std::fs::remove_file(tg.join("config.json")).unwrap();
+        let env = resolve_tg_env(&Config::default(), &dir);
+        assert!(env.proxy.is_none(), "没有任何代理配置时必须直连");
+        assert!(
+            env.proxy_source.is_none(),
+            "直连时不得留下来源标签（否则下游会报出「直连 + 来源=某文件」的矛盾）"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
