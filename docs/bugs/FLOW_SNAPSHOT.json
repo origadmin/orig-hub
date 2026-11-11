@@ -17,7 +17,7 @@
       "related": "BUG-913, BUG-915",
       "repeats": "1",
       "schedule": "2026-11-11",
-      "stage": "stage:分析",
+      "stage": "stage:验证",
       "status": "OPEN",
       "title": "BUG-928: 带圈问号点击无提示，说明只写在 title 属性上"
     },
@@ -32,7 +32,7 @@
       "related": "BUG-915, BUG-916",
       "repeats": "3",
       "schedule": "2026-11-11",
-      "stage": "stage:分析",
+      "stage": "stage:验证",
       "status": "OPEN",
       "title": "BUG-927: 季号自定义输入框尺寸失控（Input 模板剥离调用方 h-* 类）"
     },
@@ -47,7 +47,7 @@
       "related": "BUG-912, BUG-915",
       "repeats": "1",
       "schedule": "2026-11-11",
-      "stage": "stage:分析",
+      "stage": "stage:验证",
       "status": "OPEN",
       "title": "BUG-926: 缓存入库拆分 chip 多选未写回标题，筛选被错误改成不走标题（复报）"
     },
