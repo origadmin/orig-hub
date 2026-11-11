@@ -2973,7 +2973,7 @@ pub async fn cache_task_by_item(
 /// DELETE /api/tg/cache/tasks/:id — 取消缓存任务（worker 在下一条目间隙退出）。
 ///
 /// BUG-249：状态迁移走 `cache::cancel_task_kernel` —— 批量取消端点
-/// （`POST /api/cache/tasks/cancel?ids=`）调的是同一个内核，单条/批量**同一真源**。
+/// （`POST /api/cache/tasks/cancel` + body `{"ids":[...]}`）调的是同一个内核，单条/批量**同一真源**。
 pub async fn cancel_cache_task_route(
     State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
@@ -5442,37 +5442,34 @@ pub async fn media_hash_coverage(
     })))
 }
 
-#[derive(Deserialize)]
-pub struct HashBackfillQuery {
-    /// 最多处理多少条（缺省/0 = 全量）。
-    #[serde(default)]
-    limit: Option<usize>,
-    /// 逗号分隔的条目 id（BUG-549）：只给这些条目补 hash，缺省/空 = 按 `limit` 扫全库。
-    ///
-    /// 为什么需要它：全量回填要顺序读 20 GB，只能做一次；而「来源块要显示 hash」是
-    /// 打开面板那一刻的需求 —— 引擎不能为了看一眼指纹被重启一次，也不该让一次面板
-    /// 展开去扫全库。给了 `ids` 就只读这几个文件。
-    #[serde(default)]
-    ids: Option<String>,
-}
-
-/// `POST /api/media/hashes/backfill?limit=N&ids=1,2,3` — 给存量条目补内容 hash（BUG-420/549）。
+/// `POST /api/media/hashes/backfill` body `{"ids":[1,2,3],"limit":N}`
+/// — 给存量条目补内容 hash（BUG-420/549/929）。
+///
+/// BUG-929：这是写操作，参数唯一真源是 JSON body；`?limit=N&ids=1,2,3` 仅是
+/// **显式 deprecated 兼容别名**（存量脚本/CLI），不得作为前端或规格里的规范形态。
+/// `ids` 支持数组与逗号串两种 wire 形态（由 `cache::write_params` 统一折叠）。
 ///
 /// **幂等**：扫描集是 `content_hash IS NULL`，补过的自然出集，重复调用只做零事。
 /// 只补 hash 不搬字节、不碰 `media_blob` 引用计数（详见 `hash_backfill` 模块文档）。
 pub async fn media_hash_backfill(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<HashBackfillQuery>,
+    query: Option<Query<HashMap<String, String>>>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ids: Vec<i64> = q
-        .ids
-        .as_deref()
+    let p = crate::cache::write_params(body, query);
+    let ids: Vec<i64> = p
+        .get("ids")
+        .map(String::as_str)
         .unwrap_or_default()
         .split(',')
         .filter_map(|s| s.trim().parse::<i64>().ok())
         .collect();
+    let limit = p
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(0);
     let rep = if ids.is_empty() {
-        crate::hash_backfill::backfill_content_hashes(&st, q.limit.unwrap_or(0)).await
+        crate::hash_backfill::backfill_content_hashes(&st, limit).await
     } else {
         crate::hash_backfill::backfill_ids(&st, &ids).await
     };
@@ -5956,7 +5953,7 @@ pub async fn patch_media_item(
 /// - 清 TG `downloaded` 失败 → **中止**删除并 500。它失败会让条目被下次同步「复活」，
 ///   删除等于没删；「删了又回来」这个错误状态不允许存在，宁可报错也不能假装成功。
 /// - 删字节失败 → **不中止**（用户意图优先；残留字节有兜底回收通道
-///   `POST /api/cache/clear?scope=orphan`），但必须 warn 留痕（含路径与 io::Error）
+///   `POST /api/cache/clear` + body `{"scope":"orphan"}`），但必须 warn 留痕（含路径与 io::Error）
 ///   并在响应里如实带 `bytesRemoved:false` / `bytesError`。
 /// 修 BUG-162：**先判标记、再删字节**。清 TG `downloaded` 标记是**第一个**可能中止的
 /// 检查点，必须排在任何破坏性动作（`remove_file`）之前——否则一旦标记清不掉，函数
@@ -6025,7 +6022,7 @@ pub async fn delete_media_item(
                     let msg = format!(
                         "delete_media_item: remove_file failed for {absolute_str} (item {id}): {e}; \
                          entry deleted anyway, bytes left behind \
-                         (reclaim via POST /api/cache/clear?scope=orphan)"
+                         (reclaim via POST /api/cache/clear with JSON body scope=orphan)"
                     );
                     tracing::warn!("{msg}");
                     st.push_log(&format!("WARN {msg}"));

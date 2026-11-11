@@ -31,7 +31,7 @@ download-engine/
 | GET  | `/api/downloads` | 返回 `[DownloadStatus]` |
 | POST | `/api/downloads` | body `{"url","output_path"?,"filename"?,"mirrors"?,"headers"?}` → `{"id":"..."}` (201) |
 | GET  | `/api/downloads/:id` | `DownloadStatus`（不存在 → 404） |
-| POST | `/api/downloads/:id?action=pause\|resume\|cancel` | `{"status":"paused"\|"resumed"\|"cancelled","id":"..."}` |
+| POST | `/api/downloads/:id` | body `{"action":"pause\|resume\|cancel"}` → `{"status":"paused"\|"resumed"\|"cancelled","id":"..."}`（BUG-929） |
 | DELETE | `/api/downloads/:id` | `{"status":"deleted","id":"..."}` |
 | GET  | `/api/events` | SSE 实时进度（REST+SSE 设计补充；Go 端当前由 Wails 轮询，此处补齐） |
 

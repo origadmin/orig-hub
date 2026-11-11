@@ -27,8 +27,10 @@ ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）�
    经 BUG-520 裁定「绝对没用、不符合接口标准设计」已**移除**——它返回的 `sources` 与
    `/api/downloads` 逐字一致，是纯冗余双请求。把 `sources[]` 当任务列表渲染＝回归。
 4. **`/api/activity` 是已废弃别名**：仅遗留探针依赖，产品代码不得调用。统一列表走 `/api/downloads`。
-5. **写操作只有一个入口**：`/api/downloads/:id?action=…`（pause/resume/cancel/retry/prefer/unprefer），
-   由服务端按 `id` 前缀（`dl:`=引擎 / `tg:`=TG 入库）分流。前端不得再直连 orig-tg 做控制。
+5. **写操作只有一个入口**：`POST /api/downloads/:id` + body
+   `{action:"pause|resume|cancel|retry|prefer|unprefer"}`（BUG-929 起 `action` 入 body，
+   `?action=` 仅 deprecated 兼容别名），由服务端按 `id` 前缀（`dl:`=引擎 / `tg:`=TG 入库）分流。
+   前端不得再直连 orig-tg 做控制，也不得把路径段整体 `encodeURIComponent`（详见 `interfaces.md §0.5`）。
 
 ## 1. 端点清单（api/daemon.ts）
 
@@ -37,7 +39,7 @@ ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）�
 | `/api/downloads?scope=active\|all` | GET | **统一列表**（真源） | `ActivitySnapshot { tasks: ActivityTask[]; sources; counts; generated_at }` |
 | `/api/downloads/:id` | GET | 单任务详情 | `DownloadStatus` |
 | `/api/downloads` | POST | 新增下载 | `{ id }` |
-| `/api/downloads/:id?action=pause\|resume\|cancel` | POST | 状态变更（内存活体） | `DownloadStatus` |
+| `/api/downloads/:id` | POST | 状态变更（内存活体）；body `{action}` | `DownloadStatus` |
 | `/api/downloads/:id/retry` | POST | 重试停住的行（记录级） | `{ status, id, resume }`（`resume:false`=整任务重跑，非续传） |
 | `/api/downloads/:id` | DELETE | 删除任务 | `void` |
 | `/api/activity` | GET | 废弃别名（勿用） | 同 `/api/downloads`（仅探针） |

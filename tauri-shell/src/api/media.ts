@@ -1016,7 +1016,7 @@ export async function getLibraryStats(): Promise<LibraryStats> {
   return request<LibraryStats>('/api/media/stats')
 }
 
-/** `POST /api/media/hashes/backfill?ids=` 的回执（BUG-549）。 */
+/** `POST /api/media/hashes/backfill` 的回执（BUG-549 / BUG-929：ids 入 body）。 */
 export interface HashBackfillReport {
   scanned: number
   hashed: number
@@ -1037,8 +1037,11 @@ export interface HashBackfillReport {
  */
 export async function backfillContentHashes(ids: number[]): Promise<HashBackfillReport | null> {
   if (ids.length === 0) return null
-  const sp = new URLSearchParams({ ids: ids.join(',') })
-  return request<HashBackfillReport>(`/api/media/hashes/backfill?${sp}`, { method: 'POST' })
+  // BUG-929：写操作参数入 body；后端同时兼容数组与逗号串两种形态。
+  return request<HashBackfillReport>('/api/media/hashes/backfill', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  })
 }
 
 export interface ImportEntry {

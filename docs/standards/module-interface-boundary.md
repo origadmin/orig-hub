@@ -64,7 +64,7 @@ supersedes: 旧 `context-actions.md` §2 把 `files` 标为「媒体库」的 `f
 
 1. 一个 UI/domain 模块**只允许调用其 §2 归属接口模块**；调用其它模块接口模块 = 越权，记 BUG。
 2. §2 末行列出的共通模块例外，任何模块可调用。
-3. 共通模块的「可被任意模块调用」不延伸到其**私有**端点：例 `tg` 的私有控制面（取消 / 重试缓存任务）仍须经 daemon 代理（`/api/cache/*`、`/api/downloads/:id?action=`），前端不得直连 orig-tg（BUG-392）—— 这与「模块边界」正交，仍归 `interfaces.md` §0/§8。
+3. 共通模块的「可被任意模块调用」不延伸到其**私有**端点：例 `tg` 的私有控制面（取消 / 重试缓存任务）仍须经 daemon 代理（`/api/cache/*`、`POST /api/downloads/:id` + body `{action}`），前端不得直连 orig-tg（BUG-392）—— 这与「模块边界」正交，仍归 `interfaces.md` §0/§8。
 4. 新增 UI/domain 模块时，必须先在本文件 §2 登记其归属接口模块，再写代码；无人调用的死接口禁止新增（`interfaces.md` §1.5/§1.8）。
 
 ---

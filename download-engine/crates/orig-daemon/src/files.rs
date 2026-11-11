@@ -14,7 +14,7 @@
 //!
 //! 端点（均只读 + 删除；删除有受管根边界守卫，绝不接受根外路径）：
 //!   GET    /api/files            -> {roots, files: [FileFact]}
-//!   DELETE /api/files?path=...   -> {ok, path}（404 不存在 / 403 根外）
+//!   DELETE /api/files            -> body {"path":"<abs>"}（404 不存在 / 403 根外）
 //!
 //! wire 约定与 daemon 其余端点一致（snake_case；camelCase 是 orig-tg 媒体端点的约定）。
 
@@ -70,7 +70,9 @@ pub struct FilesResponse {
     pub files: Vec<FileFact>,
 }
 
-/// `DELETE /api/files` 请求：`?path=<绝对路径>`。
+/// `DELETE /api/files` 请求：`{"path":"<绝对路径>"}`（BUG-929 唯一真源）。
+///
+/// `?path=` 仅作为显式 deprecated 兼容别名由 handler 层兜底，不再是规范形态。
 #[derive(Debug, Deserialize)]
 pub struct DeleteFileReq {
     pub path: Option<String>,
@@ -272,7 +274,10 @@ pub async fn list_files(State(st): State<Arc<AppState>>) -> Json<FilesResponse> 
     })
 }
 
-/// DELETE /api/files?path=<abs> — 删除受管成品（文件本体 + 任务记录）。
+/// DELETE /api/files body `{"path":"<abs>"}` — 删除受管成品（文件本体 + 任务记录）。
+///
+/// BUG-929：写操作参数不进 URL —— Windows 绝对路径含 `:`、`\`、空格，挂在 query 上
+/// 既被转码又进代理/审计日志。旧 `?path=` 保留为 deprecated 兼容别名，仅供存量脚本。
 ///
 /// 守卫（个人文件安全红线，逐条都是必须）：
 /// 1. `path` 必须存在于某个受管根之内（规范化后 starts_with）——根外一律 403；
@@ -280,9 +285,16 @@ pub async fn list_files(State(st): State<Arc<AppState>>) -> Json<FilesResponse> 
 /// 3. 删除后同步清掉内存里指向同一文件的任务记录（否则下载域还挂着它的行）。
 pub async fn delete_file(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<DeleteFileReq>,
+    // BUG-929：body 优先；无 body 才回退 deprecated query 别名。
+    query: Option<Query<DeleteFileReq>>,
+    body: Option<Json<DeleteFileReq>>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let raw = q.path.filter(|p| !p.trim().is_empty()).ok_or(StatusCode::BAD_REQUEST)?;
+    let raw = body
+        .map(|b| b.0)
+        .or_else(|| query.map(|q| q.0))
+        .and_then(|r| r.path)
+        .filter(|p| !p.trim().is_empty())
+        .ok_or(StatusCode::BAD_REQUEST)?;
     let target = PathBuf::from(&raw);
     let meta = std::fs::metadata(&target).map_err(|_| StatusCode::NOT_FOUND)?;
     if !meta.is_file() {

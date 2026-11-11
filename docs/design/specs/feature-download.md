@@ -86,7 +86,7 @@ ref: docs/standards/design-doc-standard.md（14 章模板）；docs/design/INDEX
 | 顶栏 | 速度 / 新建下载 / 全部暂停 / 全部开始 /（已完成档）清空；**全是任务级动作** | `docs/standards/context-actions.md:35` |
 | 批量选择 | `SelectionBar` + `SelectAllButtons`；`dl-batch-clear` / `dl-batch-retry`（`dl-batch-retryable` 计数）/ `dl-batch-cancel` | `tauri-shell/src/domains/download/DownloadPanel.tsx:435-488` |
 | 行级 | 选择框 4 态（含半选）、暂停/继续/重试/删除、明细展开（底部 Sheet） | `docs/standards/download-row.md §1`；`docs/design/decisions/download-unification-assessment-2026-10-16.md` |
-| 写操作唯一入口 | `POST /api/downloads/:id?action=pause\|resume\|cancel\|retry\|prefer\|unprefer`，按 id 前缀 `dl:`/`tg:` 由服务端分流；**前端不得直连 orig-tg** | `docs/standards/download-api.md §0.5` |
+| 写操作唯一入口 | `POST /api/downloads/:id` + body `{action:pause\|resume\|cancel\|retry\|prefer\|unprefer}`，按 id 前缀 `dl:`/`tg:` 由服务端分流；**前端不得直连 orig-tg**，路径段禁止整体转码（BUG-929） | `docs/standards/interfaces.md §0.5`、`download-api.md §0.5` |
 
 **通用约束**（不在本功能重述，直接引用）：
 `docs/standards/buttons.md`（按钮必须有可见文字 + 边框、禁纯图标裸按钮、标题行动作组同尺寸同底色 12px 间距）、
@@ -165,7 +165,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 | `/api/downloads?scope=active\|all` | GET | **统一列表（唯一）**，全来源快照 | `ActivitySnapshot { tasks, sources, counts, generated_at }` |
 | `/api/downloads/:id` | GET | 单任务详情 | `DownloadStatus` |
 | `/api/downloads` | POST | 新增下载 | `{ id }` |
-| `/api/downloads/:id?action=pause\|resume\|cancel` | POST | 状态变更 | `DownloadStatus` |
+| `/api/downloads/:id` | POST | 状态变更；body `{action}` | `DownloadStatus` |
 | `/api/downloads/:id/retry` | POST | 重试停住的行 | `{ status, id, resume }` |
 | `/api/downloads/:id` | DELETE | 删除任务 | `void` |
 | `/api/events` | SSE | 进度/状态事件流（具名事件） | 差分载荷 |

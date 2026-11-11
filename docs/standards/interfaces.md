@@ -27,9 +27,39 @@ supersedes: 散落在 api/tg.ts、api/media.ts、api/daemon.ts、routes.rs 注�
 **铁律**
 - 前端**绝不**硬编码 9876/9877/19786/19787——端口一律从 `/api/config` 现取（BUG-178）。
 - 壳（vite 5180）**只**与 daemon 通信；orig-tg 的控制端点（取消/重试/置顶缓存任务）必须经
-  daemon 代理（`/api/downloads/:id?action=...`，见 §6），**前端不得直连 orig-tg 控制面**（BUG-392）。
+  daemon 代理（`POST /api/downloads/:id` + body `{action}`，见 §6），**前端不得直连 orig-tg 控制面**（BUG-392）。
 - 前端与桌面壳各自只认 daemon 下发的端口；orig-tg 重启顺延端口后，控制动作仍由 daemon 按
   `st.tg_port_state()` 单一真源转发，前端无感知。
+
+---
+
+## 0.5 写操作 wire 契约（BUG-929，用户 2026-11-11 裁定）
+
+> 用户原话：「`/api/downloads/tg%3A264?action=retry` 路径被转码，禁止转码……
+> 都 Post 请求了为什么还使用转码路径和 query 路径? 所有接口都要看一下。」
+
+四条硬约束，**新增端点一律先过这四条**：
+
+1. **路径段禁止整体转码**。`:`、`@` 等 RFC 3986 `pchar` 在 path segment 里合法，
+   内部 id `tg:264` 在 URL / 日志 / DB / 错误文案里必须**同形**。前端路径段统一走
+   `api/daemon.ts::pathSegment()`，只转义会改变路径结构的字符（`/ ? # %`、空白、
+   控制字符、非 ASCII）。**禁止**再用 `encodeURIComponent()` 整体编码路径段，
+   也禁止用 `displayUrl()` 之类展示层还原把 `%3A` 抹回去——那是掩盖，不是修复。
+2. **写操作参数一律进 JSON body**。`POST / PUT / PATCH / DELETE` 已有请求体，
+   `action` / `ids` / `scope` / `path` / `olderThanDays` / `apply` / `limit` 等
+   参数不得再挂 `?query=`。理由不只是洁癖：Windows 绝对路径含 `:`、反斜杠、空格，
+   挂 query 必然被转码；且 URL 会进代理日志/缓存/审计，成为事实上的参数真源。
+3. **GET 只读筛选参数允许 query**（`?scope=`、`?lines=`、`?q=`、`?olderThanDays=` 等），
+   不属于违规；本条只约束写操作。
+4. **旧 query 形态只能是显式 deprecated 兼容别名**。后端以 body 为唯一真源
+   （`orig-media::cache::write_params`）：有 body 就整体忽略 query，不混读、不静默补齐；
+   无 body 才回退 query，仅供存量脚本/CLI。**前端真源、规格表、验收脚本一律不得使用旧形态。**
+
+已整改端点（前后端 + 规格同形）：`POST /api/downloads/:id`、`POST /api/downloads/bulk`、
+`DELETE /api/files`、`POST /api/media/hashes/backfill`、`DELETE /api/cache/tasks`、
+`POST /api/cache/tasks/retry|cancel`、`POST /api/cache/clear`、
+`POST /api/cache/parts/reclaim`；daemon 内部转发 `POST /api/cache/tasks/cancel`
+同样改走 body。全仓静态门禁：`scripts/verify_zero_929_api_contract.py`（带 `--self-test` 反向证伪）。
 
 ---
 
@@ -121,7 +151,7 @@ daemon → 插件：请求捕获（pull）——按注册表路由，禁止按�
      不再单独设 `/api/sources`，BUG-520）；
    - `control`：插件暴露 `POST /api/plugin/control`（body `{native_id, action}`）
      ——daemon 按 id 前缀分流（BUG-392 通道的泛化），前端仍只认
-     `/api/downloads/:id?action=…`。
+     `POST /api/downloads/:id` + body `{action}`。
 2. **服务端禁止按插件名写分支**：`collect()` / 控制分流 / 健康探测一律遍历
    `PLUGINS` 按 `provides` 路由。现存的 `tg:` 硬编码是**待清除的债务**，
    迁移后 `orig-tg` 与其它插件在代码里不可区分（这正是「TG 改成 BB 还能用」判据）。
@@ -203,7 +233,7 @@ script/library 已拍板待真实用例）。
 4. 渲染复用统一 `ActivityTask` 行模板（按 `kind` 区分），**不得为插件新建独立行卡/面板**
    （转码 `TranscodePanel` 自建行卡 = 违规样本，BUG-764）。
 5. 队列/并发由 daemon 统一编排（binary 型插件不自管队列，§1.7.1）；控制动作经 daemon 代理
-   （`/api/downloads/:id?action=` 或 `/api/plugin/control`），前端不得直连插件端口（§0/§1.6）。
+   （`/api/downloads/:id` + body `{action}` 或 `/api/plugin/control`），前端不得直连插件端口（§0/§1.6）。
 6. 确须轮询时仅作 SSE 不可用兜底，且遵守 §0.4 三律 + 5s 上限 + 单一轮询源。
 
 ---
@@ -317,7 +347,7 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
 | 端点 | 方法 | 作用 | 关键契约 |
 |---|---|---|---|
 | `/api/files` | GET | 受管根成品事实（含用户手动放入的文件） | 响应 `{roots:string[], files:FileFact[]}`；`roots=[]` 与「根下无成品」是两件事 |
-| `/api/files?path=<abs>` | DELETE | 删除受管成品（文件本体） | 路径须规范化后落在某受管根内（否则 403），须为普通文件（否则 404） |
+| `/api/files` | DELETE | 删除受管成品（文件本体） | **body `{path}`**；路径须规范化后落在某受管根内（否则 403），须为普通文件（否则 404） |
 | `/api/fs/dirs` | GET | 只读目录浏览（WEB 替代系统对话框，BUG-323③） | 不传 `path` = 列文件系统根（Windows 盘符）；`{path,parent,entries,roots,truncated}` |
 | `/api/fs/dirs?path=` | GET | 列子目录 | 失败带可读原因（404 不存在 / 422 非绝对或非目录 / 403 无权）；**不得把失败渲染成「没有子目录」** |
 | `/api/fs/roots` | GET | 受管根集合（下载根 + 用户根） | 下载根 `locked:true`（不可删） |
@@ -338,13 +368,13 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
 |---|---|---|---|
 | `/api/cache/tasks/:id/retry` | POST | 原任务重试（复位终态为 queued，复用同行） | 与「入队新行」区分 |
 | `/api/cache/tasks/:id` | DELETE | 删除单条任务记录（任何状态） | 活跃任务先置 cancelled 再删 |
-| `/api/cache/tasks?ids=1,2,3` | DELETE | 删除勾选的具体几条 | 空数组 ⇒ 422（防误清空） |
-| `/api/cache/tasks?scope=all|success|failed` | DELETE | 批量清除（范围走参，不造 N 个函数） | 仅 `all` 清活跃（先取消） |
-| `/api/cache/tasks/retry?ids=` | POST | 批量重试终态（只收 failed/cancelled/interrupted；含其它 ⇒ 整请求 422 不部分执行） | 返 `{ok,ids:[生效]}` |
-| `/api/cache/tasks/cancel?ids=` | POST | 批量取消活跃（只收 queued/running；含终态 ⇒ 422） | 同上结构 |
+| `/api/cache/tasks` | DELETE | 删除勾选的具体几条 | body `{ids:[…]}`；空数组 ⇒ 422（防误清空） |
+| `/api/cache/tasks` | DELETE | 批量清除（范围走 body 参数，不造 N 个端点） | body `{scope}`；仅 `all` 清活跃（先取消） |
+| `/api/cache/tasks/retry` | POST | 批量重试终态（只收 failed/cancelled/interrupted；含其它 ⇒ 整请求 422 不部分执行） | body `{ids:[…]}`；返 `{ok,ids:[生效]}` |
+| `/api/cache/tasks/cancel` | POST | 批量取消活跃（只收 queued/running；含终态 ⇒ 422） | body `{ids:[…]}`；同上结构 |
 | `/api/cache/stats` | GET | 缓存磁盘占用（`files/bytes/external`） | `external` 与 `CacheClearPreview` 同形状（BUG-136） |
 | `/api/cache/clear/preview?olderThanDays=` | GET | 清理影响面（只读，不产生删除） | `orphan`/`external`/`stale`/`failed`/`byChat`/`items` |
-| `/api/cache/clear` | POST | 清理缓存字节（条目与记录保留） | 范围 `ids|scope|无参(=all)` 互斥；`olderThanDays` 可选 |
+| `/api/cache/clear` | POST | 清理缓存字节（条目与记录保留） | body：范围 `ids|scope|无参(=all)` 互斥；`olderThanDays` 可选 |
 | `/api/cache/items/:id` | DELETE | 清单条已缓存字节（记录保留） | 无字节可清 ⇒ 422 |
 
 ---
@@ -386,8 +416,9 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
 
 - **唯一列表端点**：`GET /api/downloads?scope=active|all`（`ActivitySnapshot`）。
   `/api/downloads/native` **已删除**（BUG-466，自造的分裂端点）；`/api/activity` 退为废弃别名。
-- **唯一状态变更入口**：`POST /api/downloads/:id?action=pause|resume|cancel|retry|prefer|unprefer`，
-  按 `id` 前缀（`dl:`/`tg:`）由 daemon 服务端分流（BUG-392）；前端只认这一个入口。
+- **唯一状态变更入口**：`POST /api/downloads/:id` + body
+  `{action:"pause|resume|cancel|retry|prefer|unprefer"}`，按 `id` 前缀（`dl:`/`tg:`）
+  由 daemon 服务端分流（BUG-392）；前端只认这一个入口。
 - 任务行：`POST /api/downloads`（新增）· `GET /api/downloads/:id` · `POST /api/downloads/:id/retry`
   （无真续传，`resume:false`）· `DELETE /api/downloads/:id`。
 - 实时：`GET /api/events`（SSE：progress/completed/error/paused/resumed/deleted/activity）。

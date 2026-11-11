@@ -16,6 +16,7 @@ import type {
 } from '../types'
 import { t } from '../i18n'
 import { classifyTgReason, logTgReason } from '../lib/tgReason'
+import { pathSegment } from './daemon'
 import type { ContentType } from './media'
 
 /** orig-tg 起始端口（与 Rust 侧 orig-tg 默认端口一致；仅作**初值**） */
@@ -229,7 +230,7 @@ export function addTgMonitoredChannel(ch: {
 /** DELETE /api/tg/monitor/channels/:id — 移除监控频道（保留已入库消息） */
 export function removeTgMonitoredChannel(channelId: number | string): Promise<{ ok: boolean }> {
   return request(
-    `/api/tg/monitor/channels/${encodeURIComponent(String(channelId))}`,
+    `/api/tg/monitor/channels/${pathSegment(String(channelId))}`,
     { method: 'DELETE' },
   )
 }
@@ -241,7 +242,7 @@ export function setTgMonitorIngestTarget(
   ingestTarget: number,
 ): Promise<{ channelId: number; ingestTarget: number }> {
   return request(
-    `/api/tg/monitor/channels/${encodeURIComponent(String(channelId))}`,
+    `/api/tg/monitor/channels/${pathSegment(String(channelId))}`,
     {
       method: 'PATCH',
       body: JSON.stringify({ ingestTarget }),
@@ -257,7 +258,7 @@ export function setTgMonitorIngestTarget(
  */
 export function markTgChannelRead(channelId: number | string): Promise<{ ok: boolean }> {
   return request(
-    `/api/tg/monitor/channels/${encodeURIComponent(String(channelId))}/read`,
+    `/api/tg/monitor/channels/${pathSegment(String(channelId))}/read`,
     { method: 'POST' },
   )
 }
@@ -289,7 +290,7 @@ export function startTgMonitorBackfill(
  */
 export function cancelTgMonitorBackfill(channelId: number | string): Promise<{ ok: boolean }> {
   return request(
-    `/api/tg/monitor/backfill/${encodeURIComponent(String(channelId))}`,
+    `/api/tg/monitor/backfill/${pathSegment(String(channelId))}`,
     { method: 'DELETE' },
   )
 }
@@ -325,7 +326,7 @@ export function updateTgMonitorFilter(
   id: number | string,
   input: { label?: string; keyword?: string },
 ): Promise<{ ok: boolean; id: number; keywordChanged: boolean }> {
-  return request(`/api/tg/monitor/filters/${encodeURIComponent(String(id))}`, {
+  return request(`/api/tg/monitor/filters/${pathSegment(String(id))}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
   })
@@ -333,7 +334,7 @@ export function updateTgMonitorFilter(
 
 /** DELETE /api/tg/monitor/filters/:id — 删除筛选规则（不动已入库消息） */
 export function removeTgMonitorFilter(id: number | string): Promise<{ ok: boolean }> {
-  return request(`/api/tg/monitor/filters/${encodeURIComponent(String(id))}`, {
+  return request(`/api/tg/monitor/filters/${pathSegment(String(id))}`, {
     method: 'DELETE',
   })
 }
@@ -342,7 +343,7 @@ export function removeTgMonitorFilter(id: number | string): Promise<{ ok: boolea
  *  （BUG-330 / TGM-06；与 `markTgChannelRead` 同构，游标只进不退）。 */
 export function markTgFilterRead(id: number | string): Promise<{ ok: boolean }> {
   return request(
-    `/api/tg/monitor/filters/${encodeURIComponent(String(id))}/read`,
+    `/api/tg/monitor/filters/${pathSegment(String(id))}/read`,
     { method: 'POST' },
   )
 }
@@ -355,7 +356,7 @@ export function setTgFilterDone(
   id: number | string,
   done: boolean,
 ): Promise<{ ok: boolean; done: boolean }> {
-  return request(`/api/tg/monitor/filters/${encodeURIComponent(String(id))}/done`, {
+  return request(`/api/tg/monitor/filters/${pathSegment(String(id))}/done`, {
     method: 'POST',
     body: JSON.stringify({ done }),
   })
@@ -378,7 +379,7 @@ export async function listTgMonitorFilterMessages(
     q.set('beforeMessageId', String(before.messageId))
   }
   const res = await request<{ items?: TgMonitorFilterHit[] }>(
-    `/api/tg/monitor/filters/${encodeURIComponent(String(id))}/messages?${q}`,
+    `/api/tg/monitor/filters/${pathSegment(String(id))}/messages?${q}`,
   )
   return res.items ?? []
 }
@@ -443,7 +444,7 @@ export async function listTgMessages(
   const q = new URLSearchParams({ limit: String(limit) })
   if (opts?.beforeId !== undefined) q.set('beforeId', String(opts.beforeId))
   const res = await request<unknown>(
-    `/api/tg/messages/${encodeURIComponent(String(chatId))}?${q}`,
+    `/api/tg/messages/${pathSegment(String(chatId))}?${q}`,
   )
   if (Array.isArray(res)) {
     return { items: res as TgMediaItem[], hasMore: res.length >= limit }
@@ -470,7 +471,7 @@ export async function getTgMessage(
 ): Promise<{ item: TgMediaItem | null; notFound: boolean }> {
   try {
     const res = await request<{ item?: TgMediaItem }>(
-      `/api/tg/message/${encodeURIComponent(String(chatId))}/${encodeURIComponent(String(messageId))}`,
+      `/api/tg/message/${pathSegment(String(chatId))}/${pathSegment(String(messageId))}`,
     )
     return { item: res.item ?? null, notFound: !res.item }
   } catch (e) {
@@ -487,7 +488,7 @@ export function downloadTgMessage(
   messageId: number | string,
   dir?: string,
 ): Promise<{ messageId: number; path: string; bytes: number }> {
-  return request(`/api/tg/download/${encodeURIComponent(String(chatId))}/${encodeURIComponent(String(messageId))}`, {
+  return request(`/api/tg/download/${pathSegment(String(chatId))}/${pathSegment(String(messageId))}`, {
     method: 'POST',
     body: JSON.stringify(dir ? { dir } : {}),
   })
@@ -496,13 +497,13 @@ export function downloadTgMessage(
 /** GET /api/tg/file/{chat}/{msg} — 媒体在线流（照片→JPEG；视频→Range）。
  * 供 <img>/<video> 直接引用实现点看/点放，不预下载、不过度缓存。 */
 export function tgFileUrl(chatId: number | string, messageId: number | string): string {
-  return `${tgBase()}/api/tg/file/${encodeURIComponent(String(chatId))}/${encodeURIComponent(String(messageId))}`
+  return `${tgBase()}/api/tg/file/${pathSegment(String(chatId))}/${pathSegment(String(messageId))}`
 }
 
 /** GET /api/tg/thumb/{chat}/{msg} — 轻量缩略图（<=480px JPEG，列表海报专用）。
  *  后端优先返回 TL 内嵌 Cached 缩略图（秒回）；无缩略图时该 URL 返回 404。 */
 export function tgThumbUrl(chatId: number | string, messageId: number | string): string {
-  return `${tgBase()}/api/tg/thumb/${encodeURIComponent(String(chatId))}/${encodeURIComponent(String(messageId))}`
+  return `${tgBase()}/api/tg/thumb/${pathSegment(String(chatId))}/${pathSegment(String(messageId))}`
 }
 
 /**
@@ -554,7 +555,7 @@ export async function fetchTgLinkPreview(url: string): Promise<TgLinkPreview | n
 /** GET /api/tg/local/{chat}/{msg} — 已缓存文件的本地流（支持 Range，不回源 TG）。
  *  供 <video> 直接引用；未缓存/文件缺失时返回 404，前端降级在线流。 */
 export function tgLocalFileUrl(chatId: number | string, messageId: number | string): string {
-  return `${tgBase()}/api/tg/local/${encodeURIComponent(String(chatId))}/${encodeURIComponent(String(messageId))}`
+  return `${tgBase()}/api/tg/local/${pathSegment(String(chatId))}/${pathSegment(String(messageId))}`
 }
 
 /** GET /api/tg/stored?q=&type=&downloaded=1&beforeId=&limit= — 缓存库跨频道聚合视图（新→旧） */
@@ -588,7 +589,7 @@ export async function clearTgStored(
   messageId: number | string,
 ): Promise<{ ok: boolean; removed: boolean }> {
   return request(
-    `/api/tg/stored/${encodeURIComponent(String(chatId))}/${encodeURIComponent(String(messageId))}`,
+    `/api/tg/stored/${pathSegment(String(chatId))}/${pathSegment(String(messageId))}`,
     { method: 'DELETE' },
   )
 }
@@ -599,7 +600,7 @@ export async function listTgDownloaded(
   chatId: number | string,
 ): Promise<Record<string, string>> {
   const res = await request<{ downloaded?: Record<string, string> }>(
-    `/api/tg/downloaded/${encodeURIComponent(String(chatId))}`,
+    `/api/tg/downloaded/${pathSegment(String(chatId))}`,
   )
   return res.downloaded ?? {}
 }
@@ -718,7 +719,7 @@ export async function enqueueCacheTask(opts: {
 
 /** DELETE /api/tg/cache/tasks/{id} — 取消任务（worker 在下一条目间隙退出）。 */
 export async function cancelCacheTask(id: number): Promise<{ ok: boolean }> {
-  return request(`/api/tg/cache/tasks/${encodeURIComponent(String(id))}`, { method: 'DELETE' })
+  return request(`/api/tg/cache/tasks/${pathSegment(String(id))}`, { method: 'DELETE' })
 }
 
 /**
@@ -726,7 +727,7 @@ export async function cancelCacheTask(id: number): Promise<{ ok: boolean }> {
  * `queued`，复用同一行，不再新建任务。与 `enqueueCacheTask`（对终态会 INSERT 新行）区分。
  */
 export async function retryCacheTask(id: number): Promise<TgCacheTask> {
-  return request(`/api/cache/tasks/${encodeURIComponent(String(id))}/retry`, { method: 'POST' })
+  return request(`/api/cache/tasks/${pathSegment(String(id))}/retry`, { method: 'POST' })
 }
 
 /**
@@ -734,11 +735,11 @@ export async function retryCacheTask(id: number): Promise<TgCacheTask> {
  * 与「取消」不同：终态记录也要能删掉，活跃任务则先置 cancelled 再删。
  */
 export async function deleteCacheTask(id: number): Promise<{ ok: boolean }> {
-  return request(`/api/cache/tasks/${encodeURIComponent(String(id))}`, { method: 'DELETE' })
+  return request(`/api/cache/tasks/${pathSegment(String(id))}`, { method: 'DELETE' })
 }
 
 /**
- * DELETE /api/cache/tasks?ids=1,2,3 — 删除**勾选的具体几条**任务记录。
+ * DELETE /api/cache/tasks — 删除**勾选的具体几条**任务记录（BUG-929：ids 入 body）。
  *
  * 与 `clearCacheTasks(scope)` 共用同一端点：scope 是「看得见的筛选」整档，
  * ids 是用户勾出来的集合（点全选即等价全部）。选择本身才是诉求 ——
@@ -751,11 +752,14 @@ export async function deleteCacheTasksByIds(
   if (ids.length === 0) {
     throw new Error(t('api.tg.noRecordsSelected'))
   }
-  return request(`/api/cache/tasks?ids=${encodeURIComponent(ids.join(','))}`, { method: 'DELETE' })
+  return request('/api/cache/tasks', {
+    method: 'DELETE',
+    body: JSON.stringify({ ids }),
+  })
 }
 
 /**
- * POST /api/cache/tasks/retry?ids=1,2,3 — 批量重试**终态**任务（BUG-249）。
+ * POST /api/cache/tasks/retry {ids:[…]} — 批量重试**终态**任务（BUG-249 / BUG-929）。
  *
  * 与单条 `retryCacheTask(id)` 共享同一状态机内核（后端 `retry_task_kernel` 循环调用，
  * 见 `cache.rs` 的 `batch_task_action`），但**契约不同**：单条返回复位后的
@@ -770,13 +774,15 @@ export async function retryCacheTasks(
   ids: number[],
 ): Promise<{ ok: boolean; ids: number[] }> {
   if (ids.length === 0) throw new Error(t('api.tg.noRetryable'))
-  return request(`/api/cache/tasks/retry?ids=${encodeURIComponent(ids.join(','))}`, {
+  // BUG-929：ids 入 body（后端兼容数组与逗号串），URL 不再带 `?ids=`。
+  return request('/api/cache/tasks/retry', {
     method: 'POST',
+    body: JSON.stringify({ ids }),
   })
 }
 
 /**
- * POST /api/cache/tasks/cancel?ids=1,2,3 — 批量取消**活跃**任务（BUG-249）。
+ * POST /api/cache/tasks/cancel {ids:[…]} — 批量取消**活跃**任务（BUG-249 / BUG-929）。
  *
  * 契约与 `retryCacheTasks` 同构：只接受 `queued`/`running`，含终态即整请求 422；
  * 成功返回 `{"ok":true,"ids":[…]}`。同样**只发可取消的子集**。
@@ -785,13 +791,15 @@ export async function cancelCacheTasks(
   ids: number[],
 ): Promise<{ ok: boolean; ids: number[] }> {
   if (ids.length === 0) throw new Error(t('api.tg.noCancellable'))
-  return request(`/api/cache/tasks/cancel?ids=${encodeURIComponent(ids.join(','))}`, {
+  // BUG-929：ids 入 body。daemon 内部转发同样改 body，见 routes.rs::tg_control。
+  return request('/api/cache/tasks/cancel', {
     method: 'POST',
+    body: JSON.stringify({ ids }),
   })
 }
 
 /**
- * DELETE /api/cache/tasks?scope=all|success|failed — 批量清除任务记录。
+ * DELETE /api/cache/tasks — 批量清除任务记录（BUG-929：scope 入 body）。
  *
  * 动词只有一个（清除），范围走参数：三档互斥且并集为全集，所以不需要「清空全部」
  * 「清除记录」「清空失败」N 个函数。活跃任务只有 `all` 档会清（先取消再删）。
@@ -800,7 +808,10 @@ export async function cancelCacheTasks(
 export async function clearCacheTasks(
   scope: 'all' | 'success' | 'failed',
 ): Promise<{ ok: boolean; removed: number; scope: string }> {
-  return request(`/api/cache/tasks?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+  return request('/api/cache/tasks', {
+    method: 'DELETE',
+    body: JSON.stringify({ scope }),
+  })
 }
 
 /** `POST /api/tg/cache/tasks[/:id]/priority` 的返回：改了哪几条、各改成了多少。 */
@@ -824,7 +835,7 @@ export async function setCacheTaskPriority(
   id: number,
   opts: { priority?: number; top?: boolean },
 ): Promise<CacheTaskPriorityResult> {
-  return request(`/api/tg/cache/tasks/${encodeURIComponent(String(id))}/priority`, {
+  return request(`/api/tg/cache/tasks/${pathSegment(String(id))}/priority`, {
     method: 'POST',
     body: JSON.stringify(opts),
   })
@@ -869,7 +880,7 @@ export async function listAllCacheTasks(): Promise<{ tasks: TgCacheTask[] }> {
  */
 export async function getCacheTaskItems(taskId: number): Promise<GroupManifest> {
   return request<GroupManifest>(
-    `/api/tg/cache/tasks/${encodeURIComponent(String(taskId))}/items`,
+    `/api/tg/cache/tasks/${pathSegment(String(taskId))}/items`,
   )
 }
 
@@ -951,12 +962,16 @@ export type CacheClearResult = {
 export async function clearCacheBytes(
   opts: { ids?: number[]; scope?: 'all' | 'orphan' | 'stale' | 'failed'; olderThanDays?: number } = {},
 ): Promise<CacheClearResult> {
-  const parts: string[] = []
-  if (opts.ids && opts.ids.length > 0) parts.push(`ids=${encodeURIComponent(opts.ids.join(','))}`)
-  else if (opts.scope) parts.push(`scope=${encodeURIComponent(opts.scope)}`)
-  if (opts.olderThanDays) parts.push(`olderThanDays=${opts.olderThanDays}`)
-  const qs = parts.length > 0 ? `?${parts.join('&')}` : ''
-  return request(`/api/cache/clear${qs}`, { method: 'POST' })
+  // BUG-929：清理范围整体入 body。无参 = 空对象 = 后端按 `scope=all` 兼容处理，
+  // 但绝不再把「清哪些字节」写进 URL。
+  const body: Record<string, unknown> = {}
+  if (opts.ids && opts.ids.length > 0) body.ids = opts.ids
+  else if (opts.scope) body.scope = opts.scope
+  if (opts.olderThanDays) body.olderThanDays = opts.olderThanDays
+  return request('/api/cache/clear', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }
 
 /**

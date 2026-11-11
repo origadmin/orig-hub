@@ -61,17 +61,8 @@ function humanizeErrorBody(body: string): string {
   }
 }
 
-/**
- * 展示用 URL：把 `%3A` 还原成 `:`（BUG-546）。
- *
- * `tg:230` 经 `encodeURIComponent` 变成 `tg%3A230`，用户读成「乱码」——
- * 但这是**传输层**的编码，不该出现在给人看的错误里。只还原这一个转义：
- * 整段 `decodeURIComponent` 会把路径里合法的 `%2F` 也放出来，反而更乱。
- */
-function displayUrl(url: string): string {
-  return url.replace(/%3A/gi, ':')
-}
-
+// BUG-929：删除 BUG-546 的 `displayUrl()` 展示层还原。路径段不再整体转码
+// （统一走 `daemon.ts::pathSegment`），错误文案直接用真实 URL，不再边发边抹。
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${daemonBase()}${path}`
   const method = (init?.method ?? 'GET').toUpperCase()
@@ -89,14 +80,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
      * 是两类事故，但都必须能回答「打的是谁」。故这里补端点，并保留原始 reason。
      */
     const reason = e instanceof Error ? e.message : String(e)
-    throw new Error(`daemon 不可达（${reason}）[${method} ${displayUrl(url)}]`)
+    throw new Error(`daemon 不可达（${reason}）[${method} ${url}]`)
   }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
     // BUG-487：补上端点（method + 完整 URL），见 `api/daemon.ts` 同处说明。
     const detail = humanizeErrorBody(body)
     throw new Error(
-      `${res.status} ${res.statusText}${detail ? `: ${detail}` : ''} [${method} ${displayUrl(url)}]`,
+      `${res.status} ${res.statusText}${detail ? `: ${detail}` : ''} [${method} ${url}]`,
     )
   }
   if (res.status === 204) return undefined as T
@@ -109,11 +100,14 @@ export function listFiles(): Promise<FilesResponse> {
 }
 
 /**
- * DELETE /api/files?path=<abs> — 删除受管成品（文件本体）。
+ * DELETE /api/files — 删除受管成品（文件本体）。
  *
- * daemon 侧守卫：路径必须规范化后落在某个受管根内（否则 403），必须是普通文件
- * （否则 404）。任务记录（内存态）由 daemon 同步清理。
+ * BUG-929：绝对路径改走 **JSON body**，不再挂 `?path=`。Windows 绝对路径里的
+ * `:`、`\`、空格本来就不该出现在 URL 上；后端依旧执行同一套受管根守卫。
  */
 export function deleteFile(path: string): Promise<{ ok: boolean; path: string }> {
-  return request(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' })
+  return request('/api/files', {
+    method: 'DELETE',
+    body: JSON.stringify({ path }),
+  })
 }

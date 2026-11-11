@@ -6,12 +6,12 @@
 //!   POST /api/downloads                 -> {"id":"..."}              (201)
 //!        body: {"url","output_path"?,"filename"?,"mirrors"?,"headers"?}
 //!   GET  /api/downloads/:id             -> DownloadStatus            (404 若不存在)
-//!   POST /api/downloads/:id?action=...  -> {"status":"paused"|"resumed"|"cancelled","id":"..."}
+//!   POST /api/downloads/:id             -> body {"action":"pause|resume|cancel|retry|prefer|unprefer"}（BUG-929）
 //!   DELETE /api/downloads/:id           -> {"status":"deleted","id":"..."}
 //!   GET  /api/events                    -> SSE 实时进度（REST+SSE 设计；原 Go 端由 Wails 轮询，此处补充）
 //!   GET  /api/activity                  -> 传输中聚合视图（只读，见 `activity.rs`）
 //!   GET  /api/files                     -> {roots, files:[FileFact]}（受管下载根成品，BUG-299 M2-T00a）
-//!   DELETE /api/files?path=...          -> {ok, path}（受管根边界守卫；404 不存在 / 403 根外）
+//!   DELETE /api/files                   -> body {"path":"<abs>"}（受管根边界守卫；404 不存在 / 403 根外）
 //!   GET  /api/fs/dirs?path=...          -> {path, parent, entries, roots}（只读目录浏览，BUG-323 缺陷③）
 //!
 //! 下载流程：parse_url → probe(取总大小) → create_sources(一组 Source) →
@@ -258,10 +258,10 @@ async fn next_free_path(output: &std::path::Path) -> std::path::PathBuf {
 /// 来源）注册进 Registry 即自动获得重试能力，本端点零改动。它是 download 侧
 /// 的动作，与 TG 侧的 `/api/cache/tasks/:id/retry` 同构（各侧自持命名空间）。
 ///
-/// 与 `POST .../:id?action=pause|resume|cancel` 分开的理由不是命名洁癖：
+/// 与 `POST .../:id` + body `{"action":"pause|resume|cancel"}` 分开的理由不是命名洁癖：
 /// pause/resume/cancel 作用于**内存里的活体句柄**（句柄没了就没得做），retry
 /// 作用于**记录**（句柄没了才轮到它）。操作对象不同，404 的语义也不同（前者
-/// 「没有活体」、后者「没有记录」），混进同一个 `?action=` 会让调用方分不清
+/// 「没有活体」、后者「没有记录」），混进同一个 `action` 会让调用方分不清
 /// 自己拿到的 404 是哪一种。
 async fn retry_one(
     State(st): State<Arc<AppState>>,
@@ -941,12 +941,25 @@ async fn get_one(
 async fn action(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
-    Query(q): Query<ActionReq>,
+    // BUG-929：写操作参数唯一真源是 JSON body `{"action":"..."}`；
+    // `?action=` 仅作为**显式 deprecated 兼容别名**保留给存量脚本/CLI。
+    query: Option<Query<ActionReq>>,
+    body: Option<Json<ActionReq>>,
 ) -> Result<axum::Json<serde_json::Value>, CtrlErr> {
-    do_action(&st, &id, &q.action).await.map(axum::Json)
+    let req = body
+        .map(|b| b.0)
+        .or_else(|| query.map(|q| q.0))
+        .ok_or_else(|| {
+            ctrl_err(
+                StatusCode::BAD_REQUEST,
+                "missing action: send JSON body {\"action\":\"...\"}",
+                serde_json::json!({"id": id}),
+            )
+        })?;
+    do_action(&st, &id, &req.action).await.map(axum::Json)
 }
 
-/// BUG-773：批量动作的**统一意图入口** —— `POST /api/downloads/bulk?action=pause|resume`。
+/// BUG-773：批量动作的**统一意图入口** —— `POST /api/downloads/bulk` + body `{"action":"pause|resume"}`。
 ///
 /// 用户裁定（2026-11-04）：「下载部分tg,统一接口调用->后端底层处理差分逻辑.
 /// 前端无意图渲染操作.」——批量动作的 targets 挑选、来源判别、能力判别、逐条
@@ -962,14 +975,26 @@ async fn action(
 /// 自身的 404 语义照常生效，聚合结果按行如实回报，不为凑数而谎报成功。
 async fn bulk_action(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<ActionReq>,
+    // BUG-929：同 `action`，body 唯一真源，`?action=` 为 deprecated 兼容别名。
+    query: Option<Query<ActionReq>>,
+    body: Option<Json<ActionReq>>,
 ) -> Result<axum::Json<serde_json::Value>, CtrlErr> {
-    let act = q.action.as_str();
+    let req = body
+        .map(|b| b.0)
+        .or_else(|| query.map(|q| q.0))
+        .ok_or_else(|| {
+            ctrl_err(
+                StatusCode::BAD_REQUEST,
+                "missing action: send JSON body {\"action\":\"pause|resume\"}",
+                serde_json::json!({}),
+            )
+        })?;
+    let act = req.action.as_str();
     if !matches!(act, "pause" | "resume") {
         return Err(ctrl_err(
             StatusCode::BAD_REQUEST,
             "bulk supports only pause|resume",
-            serde_json::json!({"action": q.action}),
+            serde_json::json!({"action": act}),
         ));
     }
     let snap = crate::activity::collect(&st, crate::activity::Scope::All).await;
@@ -1225,7 +1250,7 @@ async fn tg_control(
     let base = format!("http://127.0.0.1:{}", st.tg_port_state());
     // BUG-569：**一律打新路由组 `/api/cache/*`**（`orig-tg/src/cache.rs::router`，
     // record 面的唯一真源）。旧别名 `/api/tg/cache/*` 缺 `tasks/:id/retry` —— 走它
-    // 就是恒 404（用户实测 `/api/downloads/tg:234?action=retry` 404 的根因）。
+    // 就是恒 404（用户实测 TG 任务走 `/api/downloads/tg:234` 重试时 404 的根因）。
     // 唯一例外是 `tasks/all`（全量快照），它只在旧别名里存在，见 `activity.rs`。
     let (method, url, body) = tg_control_req(&base, id, action).map_err(|(code, msg, extra)| {
         let mut payload = serde_json::json!({"id": format!("tg:{id}"), "action": action});
@@ -1281,8 +1306,8 @@ async fn tg_control(
 /// `tg_control` 的**纯映射**（无 IO，可单测）：动作 → (method, url, body)。
 ///
 /// BUG-585：`cancel` 与 `delete` **必须**是两个端点——
-/// - cancel → `POST /api/cache/tasks/cancel?ids=`（`cancel_task_kernel`，BUG-249/257
-///   单飞真源：停传输、记录保留、可重试）；
+/// - cancel → `POST /api/cache/tasks/cancel` + body `{"ids":[id]}`（`cancel_task_kernel`，
+///   BUG-249/257 单飞真源：停传输、记录保留、可重试）；BUG-929 起 `ids` 不再挂 query；
 /// - delete → `DELETE /api/cache/tasks/:id`（`delete_task`，唯一合法删记录路径）。
 /// BUG-569 迁移新路由组时把两者错并成一个 DELETE——「取消」实为删记录，
 /// 取消后任务连同重试入口一起消失（无法再开）。
@@ -1295,8 +1320,9 @@ fn tg_control_req(
     match action {
         "cancel" => Ok((
             "POST",
-            format!("{base}/api/cache/tasks/cancel?ids={id}"),
-            None,
+            format!("{base}/api/cache/tasks/cancel"),
+            // BUG-929：写参数入 body；daemon 转发也不再自己拼 `?ids=`。
+            Some(serde_json::json!({"ids": [id]})),
         )),
         "delete" => Ok(("DELETE", format!("{base}/api/cache/tasks/{id}"), None)),
         "retry" => Ok((
@@ -3131,7 +3157,7 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         // BUG-773：批量动作统一意图入口（全来源，后端差分处置，前端零意图逻辑）。
         .route("/api/downloads/bulk", axum::routing::post(bulk_action))
         // BUG-322：重试与 pause/resume/cancel 操作对象不同（记录 vs 活体句柄），
-        // 故独立成动词端点，不塞进 `?action=`。
+        // 故独立成动词端点，不塞进 body `action`。
         .route("/api/downloads/:id/retry", axum::routing::post(retry_one))
         .route("/api/events", get(events))
         .route("/api/activity", get(activity))
@@ -3272,13 +3298,17 @@ mod tests {
     #[test]
     fn tg_cancel_and_delete_are_distinct_endpoints() {
         let base = "http://127.0.0.1:19787";
-        let (m_c, u_c, _) = super::tg_control_req(base, "42", "cancel").unwrap();
+        let (m_c, u_c, b_c) = super::tg_control_req(base, "42", "cancel").unwrap();
         let (m_d, u_d, _) = super::tg_control_req(base, "42", "delete").unwrap();
         // 取消必须打批量取消内核（记录保留、可重试），删除才删记录。
         assert_eq!(m_c, "POST");
+        assert_eq!(u_c, "http://127.0.0.1:19787/api/cache/tasks/cancel");
+        // BUG-929：ids 必须进 body，URL 不得再带 query。
+        assert!(!u_c.contains('?'), "写操作 URL 禁止 query");
         assert_eq!(
-            u_c,
-            "http://127.0.0.1:19787/api/cache/tasks/cancel?ids=42"
+            b_c.as_ref().and_then(|v| v["ids"][0].as_str()),
+            Some("42"),
+            "取消的 ids 必须由 body 携带"
         );
         assert_eq!(m_d, "DELETE");
         assert_eq!(u_d, "http://127.0.0.1:19787/api/cache/tasks/42");

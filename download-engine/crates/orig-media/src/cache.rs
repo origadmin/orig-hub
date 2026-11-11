@@ -36,7 +36,7 @@ use crate::store::{CacheTask, TaskClearScope};
 ///
 /// `/api/tg/cache/*` 保留为兼容别名（旧前端仍在用），新代码一律走这里。
 ///
-/// **端点收敛原则**：一个动词一个端点，差异走参数（`?scope=`），
+/// **端点收敛原则**：一个动词一个端点，差异走 **JSON body 参数**（BUG-929），
 /// 不靠「再加一个 URL」表达新需求——否则每个想到场景都会长出一个端点。
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -57,7 +57,7 @@ pub fn router() -> Router<Arc<AppState>> {
         // 重试是同一条记录的**状态复位**（不是新动词）：复用既有 handler。
         .route("/api/cache/tasks/:id/retry", post(retry_task))
         // BUG-249：单条之外的**批量**动作（面板上几十条 failed 逐条点不动）。
-        // 仍然遵守「一个动词一个端点，差异走参数」：`?ids=1,2,3` 是参数，
+        // 仍然遵守「一个动词一个端点，差异走 body 参数」：`{"ids":[...]}` 是参数，
         // 不是「又一个场景又一个端点」——批量与单条最终调**同一个状态迁移内核**。
         // 路由顺序：matchit 静态段优先于参数段，故 `/api/cache/tasks/retry` 不会被
         // `/api/cache/tasks/:id`（仅 DELETE）吃掉；两者的方法也不冲突。
@@ -70,6 +70,49 @@ pub fn router() -> Router<Arc<AppState>> {
         // 只为兼容老前端，但不再是转发目标。
         .route("/api/cache/tasks/:id/priority", post(set_task_priority))
         .route("/api/cache/tasks/priority", post(set_tasks_priority))
+}
+
+/// BUG-929：**写操作参数的唯一真源是 JSON body**。
+///
+/// 用户 2026-11-11 裁定：「都 Post 请求了为什么还使用转码路径和 query 路径?」
+/// 既有 `POST/DELETE` 端点把 `ids/scope/action/path/olderThanDays` 挂在 query 上，
+/// 与「写操作已有请求体」自相矛盾，也使 URL 成为参数真源（日志、缓存、审计都只记 URL）。
+///
+/// 契约：
+/// - body 是 JSON object ⇒ **只用 body**，query 完全忽略（不混读、不静默补齐）；
+/// - 无 body ⇒ 回退 `?k=v`，这是**显式 deprecated 兼容别名**，仅服务存量脚本/CLI，
+///   不得作为前端真源，也不得写进 `docs/standards/interfaces.md` 的规范行；
+/// - 数组 / 数值 / 布尔折成既有 kernel 沿用的字符串视图（`ids:[1,2]` → `"1,2"`）。
+///
+/// 所有写 handler 共用这一处解析：避免每个端点各写一套 body/query 优先级而再次分叉。
+pub(crate) fn write_params(
+    body: Option<Json<serde_json::Value>>,
+    query: Option<Query<HashMap<String, String>>>,
+) -> HashMap<String, String> {
+    if let Some(Json(serde_json::Value::Object(map))) = body {
+        let mut out = HashMap::with_capacity(map.len());
+        for (k, v) in map {
+            if let Some(s) = param_scalar(&v) {
+                out.insert(k, s);
+            }
+        }
+        return out;
+    }
+    query.map(|Query(q)| q).unwrap_or_default()
+}
+
+/// JSON 标量 → 旧 kernel 的字符串参数视图；对象与 null 一律丢弃（不猜语义）。
+fn param_scalar(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::Null | serde_json::Value::Object(_) => None,
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Array(items) => {
+            let parts: Vec<String> = items.iter().filter_map(param_scalar).collect();
+            (!parts.is_empty()).then(|| parts.join(","))
+        }
+    }
 }
 
 /// 生效的下载目录（运行期设置覆盖 env 默认值）——缓存字节的**唯一可删区**。
@@ -536,11 +579,11 @@ async fn clear_item(
     Ok(Json(json!({"ok": true, "cleared": true})))
 }
 
-/// 缓存字节的清理范围（`?scope=`）——**动词唯一、差异走参数**。
+/// 缓存字节的清理范围（body `{"scope":...}`）——**动词唯一、差异走参数**。
 ///
 /// 与任务记录侧的 [`TaskClearScope`] 同构：不靠「再加一个 URL」表达新场景，否则
 /// 「清孤儿」「清陈旧的」「清失败残留」会各自长出一个端点（必然无限叠加）。
-/// 用户勾选的**具体集合**是另一维（`?ids=`），两者互斥。
+/// 用户勾选的**具体集合**是另一维（body `{"ids":[...]}`），两者互斥。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClearScope {
     /// 下载目录内**全部**已缓存字节（默认档，兼容无参的 `POST /api/cache/clear`）。
@@ -845,17 +888,20 @@ fn scan_cache_files(dir: &Path, limit: usize) -> (Vec<(PathBuf, u64)>, bool) {
 /// `POST /api/cache/clear` —— 清理**缓存字节**的唯一端点。
 ///
 /// 三种互斥的范围表达（与任务记录侧同构）：
-/// - 无参 / `?scope=all`：下载目录内全部缓存字节（向后兼容）；
-/// - `?scope=orphan|stale|failed`（陈旧档可带 `&olderThanDays=N`）：按档清理；
-/// - `?ids=1,2,3`：按**集合**清理（用户在清理中心勾选的那几条）。
+/// - 无参 / `{"scope":"all"}`：下载目录内全部缓存字节（向后兼容）；
+/// - `{"scope":"orphan|stale|failed"}`（陈旧档可带 `"olderThanDays":N`）：按档清理；
+/// - `{"ids":[1,2,3]}`：按**集合**清理（用户在清理中心勾选的那几条）。
 ///
 /// 不变量：**外部文件永不删**（`inside_dir` 判定，跳过并计数）；返回值如实报
 /// `removed` / `skipped` / `bytesFreed`；**条目本身永不删除** —— 清字节后条目回到
 /// 「仅入库」态、可重新缓存，删条目属媒体库域（BUG-051 的边界）。
 pub async fn clear(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<HashMap<String, String>>,
+    // BUG-929：query 仅为 deprecated 兼容别名；body 是唯一真源（见 write_params）。
+    query: Option<Query<HashMap<String, String>>>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let q = write_params(body, query);
     let dir = download_dir(&st).await;
 
     // —— 集合档：用户勾选的那几条 ——
@@ -1161,7 +1207,7 @@ async fn delete_task(
 
 /// 单条**重试**的状态迁移内核（唯一真源）。
 ///
-/// 单条端点 `POST /api/cache/tasks/:id/retry` 与批量端点 `POST /api/cache/tasks/retry?ids=`
+/// 单条端点 `POST /api/cache/tasks/:id/retry` 与批量端点 `POST /api/cache/tasks/retry`
 /// 都调它——批量循环调用同一个内核，**绝不另写一份状态机**（AGENTS.md §2）。
 pub(crate) async fn retry_task_kernel(
     st: &Arc<AppState>,
@@ -1185,7 +1231,7 @@ pub(crate) async fn retry_task_kernel(
 /// 单条**取消**的状态迁移内核（唯一真源）。
 ///
 /// 调用方：`DELETE /api/tg/cache/tasks/:id`（`routes::cancel_cache_task_route`）与
-/// 批量端点 `POST /api/cache/tasks/cancel?ids=`。
+/// 批量端点 `POST /api/cache/tasks/cancel`（body `{"ids":[...]}`）。
 /// 返回 `false` = 该 id 不存在，或它不是活跃任务（已结束，没有可取消的动作）。
 pub(crate) async fn cancel_task_kernel(st: &Arc<AppState>, id: i64) -> Result<bool, ApiError> {
     // BUG-257：**先置令牌，再落库**。
@@ -1271,19 +1317,25 @@ impl TaskBatchAction {
     }
 }
 
-/// `POST /api/cache/tasks/retry?ids=1,2,3` — 批量重试终态任务（BUG-249）。
+/// `POST /api/cache/tasks/retry` body `{"ids":[1,2,3]}` — 批量重试终态任务（BUG-249/929）。
+///
+/// 旧 `?ids=1,2,3` 保留为 deprecated 兼容别名，仅供存量脚本；前端一律走 body。
 async fn retry_tasks(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<std::collections::HashMap<String, String>>,
+    query: Option<Query<std::collections::HashMap<String, String>>>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let q = write_params(body, query);
     batch_task_action(&st, &q, TaskBatchAction::Retry).await
 }
 
-/// `POST /api/cache/tasks/cancel?ids=1,2,3` — 批量取消活跃任务（BUG-249）。
+/// `POST /api/cache/tasks/cancel` body `{"ids":[1,2,3]}` — 批量取消活跃任务（BUG-249/929）。
 async fn cancel_tasks(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<std::collections::HashMap<String, String>>,
+    query: Option<Query<std::collections::HashMap<String, String>>>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let q = write_params(body, query);
     batch_task_action(&st, &q, TaskBatchAction::Cancel).await
 }
 
@@ -1295,7 +1347,7 @@ async fn cancel_tasks(
 ///     合法的那几条**不得被部分执行**——半执行会让「批量重试」变成薛定谔的操作，
 ///     用户从列表里数不出到底动了几条；
 ///   - 成功 ⇒ `{"ok": true, "ids": [<生效的 id>…]}`，顺序与请求一致；
-///   - 请求里读不到的 id（越界）**不是非法**：沿用批量删除（`clear_tasks?ids=`）的口径，
+///   - 请求里读不到的 id（越界）**不是非法**：沿用批量删除（`DELETE /api/cache/tasks`）的口径，
 ///     它既不动手、也不报错，只是不出现在返回的 `ids` 里。
 ///
 /// 预检只走 `get_cache_task` 逐条读状态（批量 N ≤ 1000，面板勾选量级），
@@ -1345,12 +1397,12 @@ async fn batch_task_action(
     Ok(Json(json!({"ok": true, "ids": targets})))
 }
 
-/// 批量端点的 `?ids=` 取值：缺失/空 ⇒ 422（不得静默 no-op）。
+/// 批量端点的 body `ids` 取值：缺失/空 ⇒ 422（不得静默 no-op）。
 fn batch_ids(q: &std::collections::HashMap<String, String>) -> Result<Vec<i64>, ApiError> {
     let Some(raw) = q.get("ids") else {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "ids is required: expected ?ids=1,2,3",
+            "ids is required: expected JSON body {\"ids\":[1,2,3]}",
         ));
     };
     let ids = parse_id_list(raw)?;
@@ -1590,7 +1642,7 @@ pub async fn set_tasks_priority(
     Ok(Json(json!({"ok": true, "tasks": tasks})))
 }
 
-/// `DELETE /api/cache/tasks?scope=all|success|failed` 或 `?ids=1,2,3`
+/// `DELETE /api/cache/tasks` body `{"scope":"all|success|failed"}` 或 `{"ids":[...]}`
 /// —— 批量清除任务记录的**唯一端点**。
 ///
 /// 此前为「清除终态」和「清空全部」各开一个端点，于是「清空失败」「清空成功」就会顺理成章
@@ -1605,8 +1657,11 @@ pub async fn set_tasks_priority(
 /// 非活跃类记录清的是历史，**不影响任何磁盘字节**。
 pub async fn clear_tasks(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<std::collections::HashMap<String, String>>,
+    // BUG-929：body 优先，query 为 deprecated 兼容别名。
+    query: Option<Query<std::collections::HashMap<String, String>>>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let q = write_params(body, query);
     if let Some(raw) = q.get("ids") {
         let ids = parse_ids(raw)?;
         if ids.is_empty() {
@@ -1650,7 +1705,7 @@ pub async fn clear_tasks(
     }})))
 }
 
-/// 解析 `?ids=1,2,3`（**有序**、去重、空白容忍）。
+/// 解析 body `ids`（数组或逗号串，**有序**、去重、空白容忍）。
 ///
 /// 非法项**直接 422，不静默跳过** —— 默默忽略只会让「删除所选」少删几条，
 /// 而界面显示成功，是最难查的一类不一致。重复项去重（勾选集合天然唯一，
@@ -1775,13 +1830,16 @@ async fn parts_preview(
 
 /// `POST /api/cache/parts/reclaim` — 回收判死的 `.part`。
 ///
-/// **默认 dry-run**：不带 `?apply=true` 时只读返回清单，一个字节都不删；
+/// **默认 dry-run**：body 不带 `"apply":true` 时只读返回清单，一个字节都不删；
 /// 活跃下载（最近仍在写）与 TTL 内的续传载体一律保留。显式 apply 才动手，
 /// 返回值如实报 removed / removedBytes，便于脚本落证据。
 async fn parts_reclaim(
     State(st): State<Arc<AppState>>,
-    Query(q): Query<HashMap<String, String>>,
+    // BUG-929：`apply` 同样入 body；`?apply=true` 仅作 deprecated 兼容别名。
+    query: Option<Query<HashMap<String, String>>>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let q = write_params(body, query);
     let apply = matches!(q.get("apply").map(String::as_str), Some("true") | Some("1"));
     let dir = download_dir(&st).await;
     let policy = crate::blob::PartPolicy::from_env();
@@ -1892,7 +1950,7 @@ mod tests {
         assert_eq!(lexical_normalize(Path::new("/../a")), PathBuf::from("/a"));
     }
 
-    /// `?ids=` 解析：去重排序、空白容忍；非法项必须**报错**而不是被跳过。
+    /// body `ids` 解析：去重排序、空白容忍；非法项必须**报错**而不是被跳过。
     #[test]
     fn parse_ids_rejects_garbage_and_dedups() {
         // 用 `.ok()` 比较（ApiError 未实现 Debug，不影响断言表达力）
@@ -2374,14 +2432,15 @@ mod tests {
         retry: bool,
         ids: Option<&str>,
     ) -> Result<(StatusCode, serde_json::Value), (StatusCode, serde_json::Value)> {
-        let mut q = std::collections::HashMap::new();
-        if let Some(v) = ids {
-            q.insert("ids".to_string(), v.to_string());
-        }
+        // BUG-929：夹具走**规范形态**（body），不再把参数挂 query。
+        let body = match ids {
+            Some(v) => json!({"ids": v}),
+            None => json!({}),
+        };
         let res = if retry {
-            retry_tasks(State(st), Query(q)).await
+            retry_tasks(State(st), None, Some(Json(body))).await
         } else {
-            cancel_tasks(State(st), Query(q)).await
+            cancel_tasks(State(st), None, Some(Json(body))).await
         };
         match res {
             Ok(Json(v)) => Ok((StatusCode::OK, v)),
@@ -2393,6 +2452,43 @@ mod tests {
                 Err((status, serde_json::from_slice(&bytes).expect("body must be JSON")))
             }
         }
+    }
+
+    /// BUG-929：写参数以 body 为**唯一真源**；query 与 body 同时存在时不得混读，
+    /// 数组按既有 kernel 口径折成逗号串。
+    #[test]
+    fn write_params_body_is_the_single_source_of_truth() {
+        let body = Some(Json(json!({
+            "ids": [3, 1, 2],
+            "scope": "failed",
+            "apply": true,
+        })));
+        let mut q = HashMap::new();
+        q.insert("scope".to_string(), "all".to_string());
+        q.insert("olderThanDays".to_string(), "30".to_string());
+        let got = super::write_params(body, Some(Query(q)));
+        assert_eq!(got.get("ids").map(String::as_str), Some("3,1,2"));
+        assert_eq!(got.get("scope").map(String::as_str), Some("failed"));
+        assert_eq!(got.get("apply").map(String::as_str), Some("true"));
+        assert!(
+            got.get("olderThanDays").is_none(),
+            "有 body 时 query 必须整体忽略，不能混读补齐"
+        );
+    }
+
+    /// BUG-929：无 body 时 `?k=v` 仍是**显式 deprecated 兼容别名**，存量脚本/CLI 不破。
+    #[tokio::test]
+    async fn deprecated_query_alias_still_serves_legacy_clients() {
+        let st = state().await;
+        assert!(st.claim_cache_worker());
+        let failed = seeded_task(&st, "m:7:21", "failed").await;
+        let mut q = HashMap::new();
+        q.insert("ids".to_string(), failed.to_string());
+        match retry_tasks(State(st.clone()), Some(Query(q)), None).await {
+            Ok(Json(v)) => assert_eq!(v["ok"], true),
+            Err(_) => panic!("deprecated query alias 必须仍可用"),
+        }
+        assert_eq!(status_of(&st, failed).await, "queued");
     }
 
     /// 批量重试：终态集整体复位为 `queued`，返回的 `ids` 与请求**顺序一致**。

@@ -105,14 +105,28 @@ function humanizeErrorBody(body: string): string {
 }
 
 /**
- * 展示用 URL：把 `%3A` 还原成 `:`（BUG-546）。
+ * 路径段编码（BUG-929，用户裁定「禁止转码」）。
  *
- * `tg:230` 经 `encodeURIComponent` 变成 `tg%3A230`，用户读成「乱码」——
- * 但这是**传输层**的编码，不该出现在给人看的错误里。只还原这一个转义：
- * 整段 `decodeURIComponent` 会把路径里合法的 `%2F` 也放出来，反而更乱。
+ * `encodeURIComponent()` 是给 **query component** 用的：它把 RFC 3986 `pchar` 里
+ * 明文合法的 `:` 也编成 `%3A`，于是内部 id `tg:264` 在 URL、日志、错误文案里
+ * 变成与数据库/媒体库对不上的形态。这里只转义**会改变路径结构**的字符
+ * （`/ ? # %`、空白与控制字符、非 ASCII），其余 pchar 一律保持字面量。
+ *
+ * 与 BUG-546 的 `displayUrl()` 区别：那是在错误文案里把 `%3A` 抹回 `:`，
+ * 属于掩盖；这里根本不产生 `%3A`，因此也不需要任何展示层还原。
+ * 该 helper 是全仓路径段的**唯一真源**，其它 api 模块一律 import 使用。
  */
-function displayUrl(url: string): string {
-  return url.replace(/%3A/gi, ':')
+export function pathSegment(value: string): string {
+  let out = ''
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0
+    if (code < 0x21 || code > 0x7e || '/?#%'.includes(ch)) {
+      out += encodeURIComponent(ch)
+    } else {
+      out += ch
+    }
+  }
+  return out
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -134,7 +148,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // BUG-616：连接层失败顺手做一次端口自愈（单飞 + 5s 冷却，不会形成探测风暴）。
     // 不在这里重放原请求 —— 各调用方自己的重试/退避链会打在新的 base 上。
     void discoverDaemonPort()
-    throw new Error(`daemon 不可达（${reason}）[${method} ${displayUrl(url)}]`)
+    throw new Error(`daemon 不可达（${reason}）[${method} ${url}]`)
   }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
@@ -144,7 +158,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // 分流「业务拒绝 vs 后端不可达」的判据保持不变。
     const detail = humanizeErrorBody(body)
     throw new Error(
-      `${res.status} ${res.statusText}${detail ? `: ${detail}` : ''} [${method} ${displayUrl(url)}]`,
+      `${res.status} ${res.statusText}${detail ? `: ${detail}` : ''} [${method} ${url}]`,
     )
   }
   if (res.status === 204) return undefined as T
@@ -208,7 +222,7 @@ export function listDownloads(): Promise<DownloadStatus[]> {
 
 /** GET /api/downloads/:id */
 export function getDownload(id: string): Promise<DownloadStatus> {
-  return request(`/api/downloads/${encodeURIComponent(id)}`)
+  return request(`/api/downloads/${pathSegment(id)}`)
 }
 
 /** POST /api/downloads — 新增下载任务（返回 {id}，非完整状态） */
@@ -219,15 +233,21 @@ export function addDownload(req: AddDownloadRequest): Promise<{ id: string }> {
   })
 }
 
-/** POST /api/downloads/:id?action=pause|resume|cancel */
+/**
+ * POST /api/downloads/:id — 状态变更（BUG-929）。
+ *
+ * `action` 走 **JSON body**，不再挂 `?action=`：写操作已有请求体，把参数塞进 URL
+ * 会让它进代理日志/缓存键，并使同一动词在 URL 与 body 两处表达。
+ * id 走 [`pathSegment`]，`tg:264` 在 URL 里保持字面量，禁止再出现 `tg%3A264`。
+ */
 export function downloadAction(
   id: string,
   action: 'pause' | 'resume' | 'cancel',
 ): Promise<DownloadStatus> {
-  return request(
-    `/api/downloads/${encodeURIComponent(id)}?action=${action}`,
-    { method: 'POST' },
-  )
+  return request(`/api/downloads/${pathSegment(id)}`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  })
 }
 
 /**
@@ -240,14 +260,14 @@ export function downloadAction(
 export function retryDownload(
   id: string,
 ): Promise<{ status: string; id: string; resume: boolean }> {
-  return request(`/api/downloads/${encodeURIComponent(id)}/retry`, {
+  return request(`/api/downloads/${pathSegment(id)}/retry`, {
     method: 'POST',
   })
 }
 
 /** DELETE /api/downloads/:id — 删除任务（含磁盘文件？由 daemon 决定） */
 export function removeDownload(id: string): Promise<void> {
-  return request(`/api/downloads/${encodeURIComponent(id)}`, {
+  return request(`/api/downloads/${pathSegment(id)}`, {
     method: 'DELETE',
   })
 }
@@ -652,7 +672,7 @@ export function setPluginEnabled(
   req: { enabled: boolean },
 ): Promise<{ ok: boolean; plugins?: DaemonPlugin[] }> {
   return request<{ ok: boolean; plugins?: DaemonPlugin[] }>(
-    `/api/plugins/${encodeURIComponent(id)}/enabled`,
+    `/api/plugins/${pathSegment(id)}/enabled`,
     {
       method: 'PUT',
       body: JSON.stringify(req),
@@ -674,7 +694,7 @@ export function restartPlugin(
   id: string,
 ): Promise<{ ok: boolean; plugins?: DaemonPlugin[] }> {
   return request<{ ok: boolean; plugins?: DaemonPlugin[] }>(
-    `/api/plugins/${encodeURIComponent(id)}/restart`,
+    `/api/plugins/${pathSegment(id)}/restart`,
     { method: 'POST', body: '{}' },
   ).then((r) => {
     invalidateConfig()
@@ -763,7 +783,7 @@ export function fetchPluginUi(
   id: string,
 ): Promise<{ ok: boolean; id: string; ui: string; template: PluginTemplate }> {
   return request<{ ok: boolean; id: string; ui: string; template: PluginTemplate }>(
-    `/api/plugins/${encodeURIComponent(id)}/ui`,
+    `/api/plugins/${pathSegment(id)}/ui`,
   )
 }
 
@@ -792,7 +812,7 @@ export function pluginRequest<T>(
   id: string,
 ): Promise<{ ok: boolean; plugins?: DaemonPlugin[] }> {
   return request<{ ok: boolean; plugins?: DaemonPlugin[] }>(
-    `/api/plugins/${encodeURIComponent(id)}`,
+    `/api/plugins/${pathSegment(id)}`,
     { method: 'DELETE' },
   ).then((r) => {
     invalidateConfig()
@@ -1002,10 +1022,11 @@ export function downloadControl(
   id: string,
   action: 'pause' | 'resume' | 'cancel' | 'retry' | 'prefer' | 'unprefer',
 ): Promise<{ id: string; action: string }> {
-  return request(
-    `/api/downloads/${encodeURIComponent(id)}?action=${action}`,
-    { method: 'POST' },
-  )
+  // BUG-929：action 入 body；id 用 pathSegment 保留 `tg:264` 字面量。
+  return request(`/api/downloads/${pathSegment(id)}`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  })
 }
 
 /**
@@ -1019,7 +1040,11 @@ export function downloadControl(
 export function bulkDownloadAction(
   action: 'pause' | 'resume',
 ): Promise<{ action: string; acted: string[]; skipped: { id: string; kind: string; reason: string }[] }> {
-  return request(`/api/downloads/bulk?action=${action}`, { method: 'POST' })
+  // BUG-929：批量动作同样把 action 放进 body，URL 只表达资源。
+  return request('/api/downloads/bulk', {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  })
 }
 
 /**
