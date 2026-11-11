@@ -1936,20 +1936,22 @@ export function SeriesDetail(props: {
         不再靠给整块布局套固定宽度来实现。
         `minmax(0,1fr)` 必须保留：否则宽屏下右栏会撑破容器。
       */}
-      <div data-testid="series-detail-layout" className="grid min-h-0 w-full flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:grid-rows-[auto_minmax(0,1fr)] min-[1100px]:overflow-hidden">
+      <div data-testid="series-detail-layout" className="grid min-h-0 w-full flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-0 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:grid-rows-[auto_minmax(0,1fr)] min-[1100px]:overflow-hidden">
         {/* BUG-930（2026-11-12）：剧集级功能键从「左栏主栏」迁出，改置本视图顶部
             （全局标题栏 ContextBar 正下方、两栏网格之上），全宽一行（`col-span-full`）。
             用户裁定「主栏里面的功能按钮那一行的功能，移到全局标题下面位置」——
             不再埋在左栏主栏，作为详情级工具条。testid 保留（`series-actions-row` /
             `series-actions` / 各按钮），既有验收脚本仍可定位。删除仍是末位 + `danger`。 */}
         {/*
-          BUG-930 垂直居中结构性修复（2026-11-12）：
-          旧写法 `h-9`(固定 36px) + `items-center`，居中依赖「`calc(var(--spacing)*9)`
-          算出的行高」与「align-items:center」在 WebView2 里同时生效；任一不一致就
-          表现为「上方一大段空白、图标贴底」。现改为**对称 py-1**：行高由按钮自身
-          (28px) + 上下各 4px 决定，顶部留空=底部留空是 padding 的结构属性，
-          即使 align-items 退化成 start/end/stretch 也不可能贴底 —— 错误状态不可表达。
-          内层去掉 `flex-nowrap shrink-0` 改 `flex-wrap min-w-0`：窄窗口按钮折行，
+          BUG-930 垂直居中结构性修复（2026-11-12，用户截图逐像素对账后定案）：
+          真因**不在动作条内部**，而在父级 `series-detail-layout` 的 `p-4 pt-3`：
+          12px 顶部内边距全压在动作条上方，而动作条自身只有 4px 下留白，
+          于是「布局顶边 → 图标按钮」16px、「图标按钮 → 动作条底边」5px，
+          上/下 3.2:1，用户红框（509×52 截图实测 17/28/5）即此。
+          修法：父级改 `pt-0`，把顶部留白的责任完全交给动作条自身的对称
+          `py-1` —— 整块由 49px 缩到 37px（上 4 / 按钮 28 / 下 5），
+          上下留空一致且省出 12px 垂直空间，不再依赖任何 align-items 解析。
+          内层去 `flex-nowrap shrink-0` 改 `flex-wrap min-w-0`：窄窗口按钮折行，
           消除本轮新增 2 颗按钮把 311px 撑进 246px 容器造成的横向溢出/滚动条；
           ≥700px 仍是一排，不改变设计。
         */}
