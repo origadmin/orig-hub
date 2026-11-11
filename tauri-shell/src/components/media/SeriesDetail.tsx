@@ -1938,7 +1938,14 @@ export function SeriesDetail(props: {
       */}
       <div data-testid="series-detail-layout" className="grid min-h-0 w-full flex-1 grid-cols-1 items-start gap-4 overflow-y-auto p-4 pt-3 min-[1100px]:grid-cols-[340px_minmax(0,1fr)] min-[1100px]:overflow-hidden">
         {/* ============ 左栏：总览 + 选集器 ============ */}
-        <aside className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-3 min-[1100px]:h-full min-[1100px]:min-h-0">
+        {/* BUG-930（2026-11-12）：左栏「上方信息区 / 下方播放列表」比率按 APP 固定窗口
+            1200×780 计算，dev WEB 视口可缩放、不作标准。
+            可用高度 ≈ 780 − 顶栏(~40) − 布局 p-4(32) − 卡片 p-3(24) ≈ 684px；
+            上方信息区限制 ≤62%（≈424px），下方 episode-picker 恒定 ≥38%（≈260px，约 8–9 行）
+            并各自独立滚动。信息区包进 `series-info-region`（`min-h-0 + max-h + overflow-y-auto`）：
+            内容超界时自身滚动，而非挤占播放列表；同时解决此前「顶块 min-height:auto 把
+            唯一可缩的 picker 压到约 2 行」的塌缩。 */}
+        <aside className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-3 min-[1100px]:h-full min-[1100px]:min-h-0 min-[1100px]:overflow-hidden">
           {/* BUG-476d：返回是**导航**不是动作，但外观必须归队 —— 上一版做成裸文字
               链接（muted + ‹），悬在卡片顶部与整体按钮语言脱节，用户判「怪怪的、
               和整体样式不一致」。BUG-269 映射表已裁定「返回 → secondary（outline）」，
@@ -2007,6 +2014,13 @@ export function SeriesDetail(props: {
               边框样式**不动**：`buttons.md` §3 要求按钮必须有边框/显式变体底色，
               `primary` 实心本身就满足，用户问「所有边框样式是否需要调整」的答案是
               —— 不需要，本次只修几何，不改边框语言。 */}
+          {/* BUG-930（2026-11-12）：上方信息区容器 —— 把「标题 + 总览 + 动作 + Tab」绑成
+              一个可缩、可独立滚动的块，按 1200×780 计算封顶 ≤62%（见 aside 注释）。
+              这保证下方 episode-picker 恒定拿到剩余高度，不再被顶块挤塌。 */}
+          <div
+            data-testid="series-info-region"
+            className="flex min-h-0 flex-col gap-3 min-[1100px]:max-h-[62%] min-[1100px]:overflow-y-auto"
+          >
           <div className="flex h-8 items-center gap-2" data-testid="series-title-row">
             <h3
               className="min-w-0 flex-1 truncate text-[18px] font-semibold leading-snug text-fg-strong"
@@ -2405,6 +2419,7 @@ export function SeriesDetail(props: {
               </span>
             ) : null}
           </div>
+          </div>{/* /series-info-region */}
 
           {leftTab === 'intro' ? (
           <>
