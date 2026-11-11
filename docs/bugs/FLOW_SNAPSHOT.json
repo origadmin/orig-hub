@@ -137,7 +137,7 @@
       "related": "BUG-897 / BUG-876 / BUG-877",
       "repeats": "3",
       "schedule": "2026-11-13",
-      "stage": "stage:分析",
+      "stage": "stage:验证",
       "status": "OPEN",
       "title": "BUG-920: 下载再次超时且原因不可判定（复报，引擎侧）"
     },
@@ -167,7 +167,7 @@
       "related": "BUG-673",
       "repeats": "2",
       "schedule": "2026-11-12",
-      "stage": "stage:分析",
+      "stage": "stage:验证",
       "status": "OPEN",
       "title": "BUG-918: 批量入库图片只下第一张，兜底分支仍折叠成单条 messageId（复报）"
     },

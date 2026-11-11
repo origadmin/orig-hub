@@ -7,7 +7,7 @@
 
 ## 本轮变化（实体一有更新即检出）
 
-- 新增 0 / 状态或巡检码变化 3 / 从 P0 消解 0 / 新进 P0 0
+- 新增 0 / 状态或巡检码变化 2 / 从 P0 消解 0 / 新进 P0 0
 - 巡检码计数：{"LEGACY_NO_FRAME": 904, "LEGACY_STALLED": 16}
 
 ## P0 待办栈（按复报优先、编号次之）
@@ -32,9 +32,9 @@
 | BUG-923 | OPEN / stage:验证 | 2026-11-11 | 状态栈规格 + 脚本 + 快照入库、pre-push 与 CI 接线、自检 30/30、13 个关键实体 gate OK | OK |
 | BUG-922 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
 | BUG-921 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
-| BUG-920 | OPEN / stage:分析 | 2026-11-13 | 引擎任务行下发 proxy_mode / proxy_source，真 HTTP 回读一致，超时复现日志落 verify | OK |
+| BUG-920 | OPEN / stage:验证 | 2026-11-13 | 引擎任务行下发 proxy_mode / proxy_source，真 HTTP 回读一致，超时复现日志落 verify | OK |
 | BUG-919 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
-| BUG-918 | OPEN / stage:分析 | 2026-11-12 | 相册入队 messageIds 数等于组内条数；装回单条兜底必判红 | OK |
+| BUG-918 | OPEN / stage:验证 | 2026-11-12 | 相册入队 messageIds 数等于组内条数；装回单条兜底必判红 | OK |
 | BUG-917 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
 | BUG-916 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |
 | BUG-915 | OPEN / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug915_season_episode_row | OK |
