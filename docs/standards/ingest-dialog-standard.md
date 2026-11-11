@@ -41,7 +41,7 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 │  │ 筛选已有剧集，或输入新标题                            │  │ h-8 = 32px
 │  └────────────────────────────────────────────────────────┘  │
 ├──────────────────────────────────────────────────────────────┤ body 唯一滚动区
-│ 筛选词（多选）  [我的剧集] [EP3] [第二季]   ↗ 只写筛选词     │ 一行 · 28px
+│ 拆分（多选）    [我的剧集][EP3][第二季]     ↗ 选中即标题 A B │ 一行 · 28px
 │ 已有剧集（单选列表）                                        │ 可变高度列表
 │ ┌── 归属与编排 ──────────────────────────────────── [ ? ] ┐ │ 区块标题 + 说明
 │ │ 季  [当前最末季] [新建下一季] [自定义]      季 1        │ │ ← 季：一行
@@ -103,16 +103,27 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 `WHERE series_id=?1 AND season=?2`），不得用全剧 `episodeCount`——否则「新建下一季」时 EP1
 会被误判成撞位并强行展开手动三选。
 
-### D5 筛选词由用户多选决定
+### D5 拆分片段多选 = 标题；筛选永远按标题
 
-拆分 chips 的受体是**筛选词**，不是标题。用户必须能看到「哪些片段参与匹配」，才能发现并纠正
-错误拆分。标题输入与筛选词解耦（唯一状态点，见 `page-structure-standard.md` P3）。
+> 2026-11-11 二次裁定（BUG-926）：「根据标题筛选是最初规则，从来没有变更过需求」，并且
+> 「选中了 2 个，这时候标题应该是这 2 个 A+B，带空格」。BUG-912 把筛选真源换成「勾选的
+> chip 集合」属于**回退错误**，已撤销。
 
-- 一个都不勾 = **不筛选**（全量列出）。禁止把「标题自动全量拆词」当默认筛选口径 ——
-  那等于替用户决定匹配口径，拆错时用户无从纠正（BUG-912 现象）。
-- 勾多个 = 任一命中即候选，命中更多者排前；可逐个取消，可一键清除。
-- 弹窗里「筛掉」与「没有」必须分开说：筛选未命中提示「清除筛选词可看全部」，
-  无任何剧集才提示「输入标题即可新建」。
+因果链只有一条，任何一段被替换都会让行为跑偏：
+
+```
+勾选片段（多选） → 标题 query = 选中片段 join(' ') → splitTitleTokens(标题) → 命中集
+```
+
+- **勾选写标题**：勾 1 个 ⇒ 标题 = 该片段；勾 2 个 ⇒ 标题 = `A B`（空格连接）；
+  逐个取消即时重算；全取消 ⇒ 标题回到**打开弹窗时**的值。
+- **候选片段不缩水**：候选来自「用户最后一次手写标题」`splitBase`（打开弹窗 = `defaultName`，
+  手写即更新），**不是当前标题**。否则勾第 1 个就把自己以外的片段从候选里抹掉，
+  「选中 2 个」在物理上做不到（用户截图里做不到的正是这一步）。
+- **筛选只由标题派生**：禁止再引入 `pickedTokens` 之类的第二个筛选真源；
+  改标题即改命中集，勾选态与标题不一致时**清空勾选**（手写标题 ⇒ 旧勾选不再描述它）。
+- **「筛掉」与「没有」分开说**：标题没命中提示「改标题或点拆分片段即可新建」；
+  库里一条都没有才提示「输入标题即可新建」。
 
 ### D6 组件形态标准（引用既有，不另立口径）
 
@@ -129,6 +140,12 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 ## 3. 实现标准（px 级布局定义 · 一行一组件）
 
 > 所有数值为 CSS 像素，来自当前 `TgPanel.tsx` 的真实 token；改动必须同步改本表。
+>
+> **行内小控件盒模型只有一个出口**（BUG-927）：`components/ui/input.tsx` 导出的
+> `INLINE_CONTROL_GEOMETRY`（`h-[19px] rounded border px-1.5 py-0 font-mono text-[11px] leading-none tabular-nums`）。
+> `EP n` 徽标、季号输入框、行内集号输入框**必须**消费它；高度取显式值是因为同一串
+> padding/line-height 下 `<input>` 天然 19px、`<button>` 天然 17px（Blink 对文本输入框的
+> 内部行盒另算 2px），不钉死就必然差一头 —— 这正是「季号输入框反复改不对」的根因。
 
 | # | 组件 | testid | 位置 / px | 代码落点 | 验收判据 |
 | --- | --- | --- | --- | --- | --- |
@@ -138,7 +155,7 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 4 | 本批读数 | `tg-filter-cache-meta` | `mt-1` = 4px；12px；单行 `truncate` | `:5290-5301` | 不换行 |
 | 5 | 名称输入 | `tg-filter-cache-name` | `mt-3` = 12px；`h-8` = 32px；12px | `:5315-5330` | 高 32 |
 | 6 | 唯一滚动体 | `tg-filter-cache-body` | `mt-2` = 8px；`min-h-0 flex-1 overflow-y-auto` | `:5336` | body 滚动时 footer 可见 |
-| 7 | 筛选词 chips | `tg-filter-cache-tokens` / `-token` / `-token-clear` | 一行 `min-h-7` = 28px；`gap-1.5` = 6px；chip `h-6 px-2`；**12px**（`text-xs`） | `:5199`（`pickedTokens`）/ `:5352-5400` | 字号 ≥12；`data-picked-count` 与勾选态同源；多选只写筛选词，标题一字不动 |
+| 7 | 拆分片段 chips | `tg-filter-cache-tokens` / `-token` / `-token-clear` | 一行 `min-h-7` = 28px；`gap-1.5` = 6px；chip `h-6 px-2`；**12px**（`text-xs`） | `splitBase` → `segments` / chips 渲染块 | 字号 ≥12；`data-picked-count` / `data-segment-count` 与状态同源；**点选写标题**（`A B`），候选片段不因点选而缩水 |
 | 8 | 季行 | `tg-filter-cache-season-row`（radio `-season-mode-latest/append/custom`，读数 `-season-target`，说明 `-season-help`） | 高 28px；标签 `w-12` = 48px；radio `h-3.5 w-3.5` = 14px；`gap-x-3` = 12px；季号右对齐 | `:5793-5870` | 单行、`top` 与集行不同；读数 = 已有季号集合最大值 |
 | 9 | 集行 | `tg-filter-cache-episode-row`（读数 `-episode-target`，说明 `-episode-help`，模式 `-episode-mode`，入口 `-num-advanced` / `-num-collapse`） | 高 28px；与季行 `mt-1` = 4px | `:5891-5975` | 单行、高度 = 季行；区间宽度 = 顺序区视频条数 |
 | 10 | 展开态 | `tg-filter-cache-num-advanced-block`（内含 `-num-append/fromStart/custom`、`-num-start`） | 独立第三块，`mt-1` = 4px | `:5984+` | 不计入季/集两行；展开与否不改变两行的存在 |
@@ -146,10 +163,10 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 12 | 顺序表头 | 顺序区首行 | `px-2 py-1`；12px；`border-b` | `:5525-5533` | 只含标题 + 内容，无整句说明 |
 | 13 | 顺序行 | `tg-filter-cache-order-row` | 高 32px；`px-2 py-1`；`gap-2` = 8px | `:5550-5555` | 行高 32 |
 | 14 | 序号 | — | `w-5` = 20px；12px 等宽 | `:5556-5558` | 宽 20 |
-| 15 | 集号徽标 | `tg-filter-cache-order-ep-{id}` | `px-1.5 py-0.5`；12px 等宽 | `:5590-5598` | 显示推断结果 |
+| 15 | 集号徽标 | `tg-filter-cache-order-ep-{id}` | `INLINE_CONTROL_GEOMETRY` = **19px 高 / 11px 等宽** / `px-1.5`；`inline-flex items-center` 只做居中 | 顺序区每行 | 显示推断结果；与季号输入框**逐像素同盒模型**（±1px） |
 | 16 | 上移 / 下移 | — | 钮 `h-7 w-7` = 28×28；`gap-1` = 4px | `:5600-5619` | 热区 ≥24×24 |
 | 17 | 上移 / 下移图标 | — | **lucide 16×16**（`h-4 w-4`），`ArrowUp` / `ArrowDown`；**可见笔画高 ≥8px** | 同上 | SVG 16×16、所有 `path` 的**联合 bbox** 换算 ≥8px、无 `▲`/`▼`；Chevron 细笔画（~4px）判红。只量单条 path 会误读（ArrowUp 由竖线 + 箭头两条组成） |
-| 18 | 带圈 ? 说明 | 每区块右端 ≤1 颗 | `rounded-full`；直径 20px；**无 border**；hover 底 | 新增 | 每区块 ≤1；正文无整句说明 |
+| 18 | 带圈 ? 说明 | `tg-filter-cache-{order,season,episode}-help`（浮层 `-tip`） | `rounded-full`；直径 20px；**无 border**；hover 底；浮层 `position: fixed`、288px 宽、视口内夹取 | `components/ui/help-dot.tsx` | 每区块 ≤1；**点击必须出浮层**（`role="tooltip"`、文本非空、Esc/点外面关闭）；只挂 `title` 的原生悬停判红 |
 | 19 | 固定底栏 | `tg-filter-cache-footer` | `shrink-0`；按钮 `h-9` = 36px | `:399-401` 入口表 | 恒定可达 |
 
 ### 3.1 反向证伪清单（判据必须有牙）
@@ -162,8 +179,12 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 集号撞位改回全剧 `episodeCount` | 空季（EP1）下不得判撞位、不得强制展开 |
 | 季号改回 `seasonCount + 1` | 季号不连续夹具下 = `max(seasonNos)+1`（季 {1,3} ⇒ 读数 3 / 新建 4，不是 2 / 3） |
 | 逐行集号改回纯行序 `i+1` | 标题含 `EP3` 的行落位号 = 3 |
-| 筛选词改回自动全量拆词 | `visible` 只由勾选片段驱动 |
-| 删掉带圈 ? | 每区块存在 1 颗且说明可展开 |
+| 筛选真源改回「勾选集合」 | `filterFromTitle` 判红（`visible` 只由标题拆词驱动） |
+| chip 不写标题 / 只写筛选词 | `chipWritesTitle` 判红；勾 2 个时标题必须是 `A B` |
+| 候选片段改回「从当前标题拆词」 | `splitBaseSeparate` 判红；勾第 1 个后候选数不得变少 |
+| 删掉带圈 ? | 每区块存在 1 颗、点击出浮层 |
+| 带圈 ? 改回 `role="note"` + `title` | `isButton` / `hasAriaExpanded` 判红；点击不出浮层 |
+| 季号输入框撑回 32px 或缩到 14px | 与 `EP n` 徽标等高（±1px）判红 |
 
 ---
 

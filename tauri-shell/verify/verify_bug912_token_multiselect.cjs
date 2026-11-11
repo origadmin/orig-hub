@@ -1,27 +1,28 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * verify_bug912_token_multiselect.cjs — 缓存入库弹窗：拆分 chips 的受体是**筛选词**，不是标题。
+ * verify_bug912_token_multiselect.cjs — 缓存入库弹窗：拆分 chip 多选 = 标题（空格连接），
+ * 筛选永远按标题自动拆词。
  *
- * 用户 2026-11-11 原话：
- *   「缓存入库 筛选实现违规,我自己说过拆分内容是多选(你无法知道筛选的内容是否被错误拆分)
- *     这个需求明确提过,仍然实现错误.」
+ * 规则来源（用户两次裁定，第二次为修正）：
+ *   BUG-912（2026-11-11 首判）：「缓存入库 筛选实现违规,我自己说过拆分内容是多选
+ *     (你无法知道筛选的内容是否被错误拆分) 这个需求明确提过,仍然实现错误.」
+ *   BUG-926（2026-11-11 再判）：「这里选中了2个,这时候标题应该是这2个A+B,带空格.
+ *     筛选的实现也完全不对了,根据标题筛选是最初规则,从来没有变更过需求,
+ *     现在属于回退错误,或者说错误修改.」
  *
- * 违规现场（旧实现）：
- *   1. 点 chip ⇒ `setQuery(next.join(' '))` —— 筛选动作改写标题（一张表单两个写入口）；
- *   2. `visible` 由 `splitTitleTokens(trimmed)` **自动全量拆词**决定，`pickedSegments`
- *      只用于渲染 `data-picked` ⇒ 多选完全空转，拆错时用户无从纠正。
+ * 因此本脚本守护两条**同时**成立的规则：
+ *   ① 勾选 chip → 标题 = 选中片段 `A B`（取消即移除，全清 = 回到打开时标题）；
+ *   ② `visible` 只由标题拆词决定 —— 勾选不另立筛选口径。
  *
  * 三段（真实运行栈）：
- *   A vite 服务模块码：chip 不再写标题、`visible` 只由勾选片段驱动、无「自动全量拆词」残留、
- *     字号 12px、有清除入口；两处反向变异（装回 `setQuery(next.join(' '))` /
- *     装回 `splitTitleTokens(trimmed)`）必须判红。
- *   B CDP 真 DOM（受控标题）：0 勾选 = 全量（不是 0 行）、点 chip 输入框值不变、
- *     多选 = 并集、取消勾选 = 收缩、清除 = 回全量。
- *   C 真 DOM 反向变异：隐藏 chips 容器 / 把字号压到 11px / 篡改 data-picked /
- *     改写标题，四组分别让「可见 / 字号 / 勾选同源 / 标题不变」判据判红后恢复复测。
+ *   A vite 服务模块码：chip 写标题、筛选由 `splitTitleTokens(trimmed)` 派生、无 `pickedTokens`；
+ *     两组反向变异（装回勾选当筛选 / 删掉 setQuery）判红。
+ *   B CDP 真弹窗：点第 1 个 chip ⇒ 标题 = 该词；第 2 个 ⇒ `A B`（含空格）；取消 ⇒ `B`；
+ *     清除 ⇒ 回到打开时标题；**勾选 A 但把标题改成无关词 ⇒ 列表 0 命中**（证明筛选跟标题，不跟勾选）。
+ *   C 真 DOM 反向变异：把勾选态与标题改到不一致，证明「标题=勾选拼接」谓词有牙（非恒真）。
  *
- * 无 TG 剧集夹具时 NO_FIXTURE exit 2（绝不假绿）。
+ * 无 TG 夹具 `NO_FIXTURE` exit 2（不假绿）。
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -64,24 +65,22 @@ function get(url) {
 
 function contract(code) {
   return {
-    // ① chip 不得再写标题：这条是本缺陷的直接判据
-    noTitleWriteFromChip: !/setQuery\(\s*next\.join/.test(code),
-    // ② 筛选真源 = 勾选片段
-    pickedDrivesFilter:
-      /const pickedTokens = splitTitleTokens\(pickedSegments\.join/.test(code),
-    // ③ 不得退回「自动全量拆词」当筛选词（标准 §3.1 末条）
-    noAutoSplitFilter:
-      !/splitTitleTokens\(trimmed\)/.test(code) && !/\btokens\.length === 0\b/.test(code),
-    // ④ 勾选可清除（多选必须可归零）
-    chipHasClear: /tg-filter-cache-token-clear/.test(code),
-    // ⑤ 勾选数可探针化
-    chipPickedCount: /"data-picked-count"|data-picked-count/.test(code),
-    // ⑥ 字号 ≥12px（标准 §3 第 7 行：11px 不合格）
-    chipFontAtLeast12:
-      /h-6 rounded-full border px-2 text-xs/.test(code) &&
-      !/px-2 py-0\.5 text-\[11px\]/.test(code),
-    // ⑦ 「筛掉」与「没有」分开说
-    emptyDistinguishesFiltered: /清除筛选词可看全部/.test(code),
+    // ① chip 必须写标题（多选 → join(' ')）
+    // ★ 不咬引号：vite/esbuild 转译会把 ' ' 归一成 " "，咬引号的谓词会假红。
+    chipWritesTitle: /setQuery\(next\.join\(\s*['"]\s['"]\s*\)/.test(code),
+    // ② 全清回到打开时标题
+    clearRestoresTitle: /setQuery\(defaultName\)/.test(code),
+    // ③ 筛选由标题派生
+    filterFromTitle: /const tokens = splitTitleTokens\(trimmed\)/.test(code),
+    // ④ 不得再有「勾选集合当筛选真源」
+    noPickedFilter: !/pickedTokens/.test(code) &&
+      !/splitTitleTokens\(pickedSegments\.join/.test(code),
+    // ⑤ chip 行的静态标签是「拆分」（受体是标题片段，不是筛选词）
+    chipLabelIsSplit: /'拆分'|"拆分"|'Split'/.test(code),
+    // ⑥ 拆分候选来自 splitBase（手写标题），不是当前标题 —— 否则勾一个就抹掉其余候选，
+    //    多选在物理上不成立（用户截图里"选中 2 个"永远做不到）。
+    splitBaseSeparate: /splitTitleSegments\(splitBase\.trim\(\)\)/.test(code),
+    noSplitFromQuery: !/splitTitleSegments\(trimmed\)/.test(code),
   }
 }
 
@@ -93,27 +92,40 @@ async function segmentA() {
   const c = contract(r.body)
   for (const [k, v] of Object.entries(c)) check(`A:${k}`, v)
 
-  // 反向变异 1：装回「chip 写标题」
-  const legacyWrite = r.body + "\nfunction _mut912(){ setQuery(next.join(' ')) }"
-  check('A:reverse:装回 setQuery(next.join(\' \')) 使 noTitleWriteFromChip 判红',
-    contract(legacyWrite).noTitleWriteFromChip === false)
-
-  // 反向变异 2：把筛选真源换回「自动全量拆词」
+  // 反向变异 1：筛选换回「勾选集合」
   const legacyFilter = r.body.replace(
-    /const pickedTokens = splitTitleTokens\(pickedSegments\.join\([^)]*\)\)/,
-    'const pickedTokens = splitTitleTokens(trimmed)')
-  check('A:reverse:筛选词换回 splitTitleTokens(trimmed) 使 pickedDrivesFilter 判红',
-    legacyFilter !== r.body && contract(legacyFilter).pickedDrivesFilter === false)
+    'const tokens = splitTitleTokens(trimmed)',
+    'const tokens = splitTitleTokens(pickedSegments.join(" "))')
+  check('A:reverse:筛选换回勾选集合使 filterFromTitle 判红',
+    legacyFilter !== r.body && contract(legacyFilter).filterFromTitle === false)
 
-  // 反向变异 3：字号退回 11px
-  const legacyFont = r.body.replace('h-6 rounded-full border px-2 text-xs', 'px-2 py-0.5 text-[11px]')
-  check('A:reverse:字号退回 11px 使 chipFontAtLeast12 判红',
-    legacyFont !== r.body && contract(legacyFont).chipFontAtLeast12 === false)
+  // 反向变异 2：删掉「chip 写标题」
+  // ★ 变异锚点只咬 token `next.join`（不含空白/换行），避免 vite 转译形态漂移导致"变异没生效"
+  //   却把断言判成假绿/假红。先证明锚点确实存在，再做变异。
+  const JOIN_TOKEN = 'next.join'
+  check('A:reverse:变异锚点 next.join 存在', r.body.split(JOIN_TOKEN).length > 1,
+    `occurrences=${r.body.split(JOIN_TOKEN).length - 1}`)
+  const legacyNoWrite = r.body.split(JOIN_TOKEN).join('void 0')
+  check('A:reverse:删掉 chip 写标题使 chipWritesTitle 判红',
+    legacyNoWrite !== r.body && contract(legacyNoWrite).chipWritesTitle === false)
+
+  // 反向变异 3：把「勾选当筛选」装回去（模拟 BUG-912 的错误实现）
+  const legacyPicked = r.body + '\nfunction _mut(){ const pickedTokens = splitTitleTokens(pickedSegments.join(" ")) }'
+  check('A:reverse:装回 pickedTokens 使 noPickedFilter 判红',
+    contract(legacyPicked).noPickedFilter === false)
+
+  // 反向变异 4：候选片段退回「从当前标题拆词」——多选会被自身收缩，必须判红
+  const legacyShrink = r.body.split('splitTitleSegments(splitBase.trim())')
+    .join('splitTitleSegments(trimmed)')
+  check('A:reverse:候选退回从当前标题拆词使 splitBaseSeparate 判红',
+    legacyShrink !== r.body &&
+    contract(legacyShrink).splitBaseSeparate === false &&
+    contract(legacyShrink).noSplitFromQuery === false)
 
   evidence('bug912_module_contract.json', { contract: c, bytes: r.body.length })
 }
 
-/* ---------------- 打开真实弹窗（与 BUG-913 同一路径） ---------------- */
+/* ---------------- 打开真实弹窗 ---------------- */
 
 async function openCacheDialog(page) {
   await page.setViewport({ width: 1440, height: 900 })
@@ -152,7 +164,7 @@ async function openCacheDialog(page) {
     { timeout: 20000, intervalMs: 200 }).then(() => true).catch(() => false)
 }
 
-/* ---------------- B. 真 DOM 行为 ---------------- */
+/* ---------------- B. 真 DOM ---------------- */
 
 function measure(page) {
   return page.evaluate(() => {
@@ -166,19 +178,11 @@ function measure(page) {
       chips: chips.map((el) => ({
         text: (el.textContent || '').trim(),
         picked: el.getAttribute('data-picked') === 'true',
-        ariaPressed: el.getAttribute('aria-pressed') === 'true',
         fontSize: parseFloat(getComputedStyle(el).fontSize),
-        h: Math.round(el.getBoundingClientRect().height),
       })),
-      pickedCount: wrap ? wrap.getAttribute('data-picked-count') : null,
-      /* 可见性：容器被隐藏（display:none / 零宽）时「chips 存在」不算通过。 */
-      chipsVisible: !!wrap && getComputedStyle(wrap).display !== 'none' &&
-        wrap.getBoundingClientRect().width > 0,
+      pickedCount: wrap ? Number(wrap.getAttribute('data-picked-count')) : null,
       hasClear: !!document.querySelector('[data-testid="tg-filter-cache-token-clear"]'),
       ids: series.map((el) => el.getAttribute('data-series-id')),
-      titles: series.map((el) => (el.querySelector('.truncate')?.textContent || '').trim()),
-      /* 与 `normTitle` 同构（NFKC + 去空白 + 小写）——匹配判据用的是这个形态，
-         用原样标题比对会把「神女录 》」这类空格差异误判成不命中。 */
       titlesNorm: series.map((el) =>
         (el.querySelector('.truncate')?.textContent || '')
           .normalize('NFKC').replace(/\s+/g, '').toLowerCase()),
@@ -197,6 +201,7 @@ async function setTitle(page, text) {
   await page.waitForFunction(
     (t) => document.querySelector('[data-testid="tg-filter-cache-name"]')?.value === t,
     { timeout: 5000, intervalMs: 100, args: [text] })
+  await new Promise((r) => setTimeout(r, 200))
 }
 
 async function clickChip(page, text) {
@@ -212,169 +217,106 @@ async function clickChip(page, text) {
 }
 
 async function segmentB(page) {
-  console.log('\n[B] CDP 真 DOM：筛选词多选（受控标题）')
-  // 剧集列表是异步拉的（`listSeries`）：必须先等「有行」或「空态/错误」落定，
-  // 否则量到的是 loading 态（`series === null`），会把「还没加载」误判成「没有剧集」。
+  console.log('\n[B] CDP 真弹窗：多选 = 标题（A B），筛选按标题')
   await page.waitForFunction(
     () => !!document.querySelector('[data-testid="tg-filter-cache-series"]') ||
       !!document.querySelector('[data-testid="tg-filter-cache-empty"]'),
     { timeout: 20000, intervalMs: 200 }).catch(() => {})
   const base = await measure(page)
-  if (base.ids.length === 0) {
-    const diag = await page.evaluate(() => {
-      const dlg = document.querySelector('[data-testid="tg-filter-cache-dialog"]')
-      return (dlg ? dlg.innerText : '').slice(0, 300)
-    })
-    console.log('  dialog text -> ' + JSON.stringify(diag))
-  }
-  check('B:剧集列表非空壳（有真实剧集可分筛选）', base.ids.length > 0, `series=${base.ids.length}`)
+  check('B:剧集列表非空壳', base.ids.length > 0, `series=${base.ids.length}`)
+  check('B:标题拆分出 ≥2 个 chip', base.chips.length >= 2,
+    JSON.stringify(base.chips.map((c) => c.text)))
+  check('B:chip 字号 ≥12px', base.chips.every((c) => c.fontSize >= 12),
+    JSON.stringify(base.chips.map((c) => c.fontSize)))
 
-  const first = base.titles[0]
-  const last = base.titles[base.titles.length - 1]
-  const tail = (s) => s.replace(/[\s#]+/g, '').slice(-3)
-  let k1 = tail(first)
-  let k2 = tail(last)
-  if (base.ids.length === 1) k2 = 'ZZQNOISE2'
-  check('B:构造得出两个不同筛选词', k1 && k2 && k1 !== k2, `${k1} / ${k2}`)
+  const title0 = base.title
+  const [a, b] = [base.chips[0].text, base.chips[1].text]
+  check('B:两个片段不同', a !== b, `${a} / ${b}`)
 
-  const typed = `${k1} ${k2} ZZQNOISE`
-  await setTitle(page, typed)
-  await page.waitForFunction(
-    () => document.querySelectorAll('[data-testid="tg-filter-cache-token"]').length >= 3,
-    { timeout: 5000, intervalMs: 100 })
-
-  const m0 = await measure(page)
-  check('B:标题拆分出 3 个 chip', m0.chips.length === 3,
-    JSON.stringify(m0.chips.map((c) => c.text)))
-  check('B:字号 ≥12px（11px 违规）', m0.chips.every((c) => c.fontSize >= 12),
-    JSON.stringify(m0.chips.map((c) => c.fontSize)))
-  check('B:初始 0 勾选', m0.pickedCount === '0', `picked=${m0.pickedCount}`)
-  // ★ 关键牙口：0 勾选 = 不筛选（全量）。旧实现自动全量拆词会把列表筛成 0 行。
-  check('B:★ 0 勾选 = 全量（不再自动全量拆词当筛选词）',
-    m0.ids.length === base.ids.length, `${m0.ids.length}/${base.ids.length}`)
-  check('B:0 勾选时无「清除」按钮', m0.hasClear === false)
-
-  await clickChip(page, k1)
+  await clickChip(page, a)
   const m1 = await measure(page)
-  check('B:★ 点 chip 后标题输入框不变（受体是筛选词，不是标题）',
-    m1.title === typed, `${JSON.stringify(m1.title)}`)
-  check('B:勾选计数 = 1', m1.pickedCount === '1', `picked=${m1.pickedCount}`)
-  check('B:chip 呈勾选态（data-picked / aria-pressed 同源）',
-    m1.chips.find((c) => c.text === k1)?.picked === true &&
-    m1.chips.find((c) => c.text === k1)?.ariaPressed === true)
-  check('B:单筛选词命中 ≥1 行', m1.ids.length >= 1, `rows=${m1.ids.length}`)
-  const k1n = k1.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
-  check('B:命中行都含该筛选词',
-    m1.titlesNorm.every((t) => t.includes(k1n)),
-    JSON.stringify(m1.titles))
-  check('B:出现「清除」按钮', m1.hasClear === true)
-  await page.screenshot(path.join(SHOTS, 'bug912_filtered_rows.png'))
-  console.log(`  screenshot -> ${path.join(SHOTS, 'bug912_filtered_rows.png')}`)
+  check('B:★ 勾第 1 个 ⇒ 标题 = 该片段', m1.title === a, JSON.stringify(m1.title))
+  check('B:勾选计数 = 1', m1.pickedCount === 1, `picked=${m1.pickedCount}`)
+  // ★ 真牙口（用户"选中 2 个"做不到的根因）：勾掉一个不能让其余候选消失。
+  check('B:★ 勾第 1 个后候选片段不缩水（多选才可能）',
+    m1.chips.length === base.chips.length,
+    `chips ${base.chips.length} → ${m1.chips.length}`)
 
-  await clickChip(page, k2)
+  await clickChip(page, b)
   const m2 = await measure(page)
-  check('B:★ 多选 = 并集（勾第二个后 ⊇ 单勾第一个）',
-    m2.ids.length >= m1.ids.length && m1.ids.every((id) => m2.ids.includes(id)),
-    `${m1.ids.length} -> ${m2.ids.length}`)
-  check('B:勾选计数 = 2', m2.pickedCount === '2', `picked=${m2.pickedCount}`)
-  check('B:多选后标题仍不变', m2.title === typed, JSON.stringify(m2.title))
+  check('B:★ 勾第 2 个 ⇒ 标题 = A B（空格连接）', m2.title === `${a} ${b}`, JSON.stringify(m2.title))
+  check('B:勾选计数 = 2', m2.pickedCount === 2, `picked=${m2.pickedCount}`)
+  const an = a.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+  const bn = b.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+  check('B:★ 列表命中 = 按标题拆词（每个命中项含 A 或 B）',
+    m2.titlesNorm.length > 0 && m2.titlesNorm.every((t) => t.includes(an) || t.includes(bn)),
+    JSON.stringify(m2.titlesNorm.slice(0, 4)))
+  // 证据：用户抱怨的现场（勾 2 个 ⇒ 标题 = A B）—— 当场截图，而不是最后状态
+  await page.screenshot(path.join(SHOTS, 'bug912_chip_title_pair.png'))
+  console.log(`  screenshot -> ${path.join(SHOTS, 'bug912_chip_title_pair.png')}`)
 
-  await clickChip(page, k1)
+  await clickChip(page, a)
   const m3 = await measure(page)
-  check('B:★ 取消勾选 = 收缩（⊆ 并集，且不再强制含 k1）',
-    m3.ids.every((id) => m2.ids.includes(id)) && m3.pickedCount === '1',
-    `${m2.ids.length} -> ${m3.ids.length}`)
+  check('B:★ 取消第 1 个 ⇒ 标题 = B', m3.title === b, JSON.stringify(m3.title))
+  check('B:取消后勾选计数 = 1', m3.pickedCount === 1, `picked=${m3.pickedCount}`)
 
   await page.click('[data-testid="tg-filter-cache-token-clear"]')
   await new Promise((r) => setTimeout(r, 250))
   const m4 = await measure(page)
-  check('B:★ 清除 = 回到全量', m4.ids.length === base.ids.length && m4.pickedCount === '0',
-    `${m4.ids.length}/${base.ids.length} picked=${m4.pickedCount}`)
+  check('B:★ 清除 ⇒ 标题回到打开时的标题', m4.title === title0, JSON.stringify(m4.title))
+  check('B:清除后勾选计数 = 0', m4.pickedCount === 0, `picked=${m4.pickedCount}`)
 
-  // 「筛掉」与「没有」分开说：只勾一个必然不命中的词 ⇒ 提示清除筛选，而不是「还没有剧集」
-  await clickChip(page, 'ZZQNOISE')
+  // ★ 关键牙口：勾选 A，却把标题改成无关词 ⇒ 列表必须按标题变空。
+  //   若实现仍是「按勾选集合筛选」（BUG-912 的错误版本），这里仍会有命中 ⇒ 判红。
+  await clickChip(page, a)
+  await setTitle(page, 'ZZQNOISE')
   const m5 = await measure(page)
-  check('B:未命中时区分「筛掉」与「没有」',
-    m5.ids.length === 0 && /清除筛选词/.test(m5.emptyText || ''), m5.emptyText)
+  check('B:★ 勾选 A 但标题改成无关词 ⇒ 0 命中（筛选跟标题，不跟勾选）',
+    m5.ids.length === 0, `rows=${m5.ids.length} picked=${m5.pickedCount}`)
+  check('B:此时空态说明与「没有匹配」一致', /没有匹配|No matching/.test(m5.emptyText || ''),
+    m5.emptyText)
 
-  await page.screenshot(path.join(SHOTS, 'bug912_token_multiselect.png'))
-  console.log(`  screenshot -> ${path.join(SHOTS, 'bug912_token_multiselect.png')}`)
-  return { base, typed, k1, k2, m0, m1, m2, m3, m4, m5 }
+  // 标题改成一个确实存在于库里的片段 ⇒ 又命中（证明就是标题在驱动命中集）
+  // 注：用 `a`（"🌟"）而不是 `b`——`b` 带【】括号，库内标题不含它，天然 0 命中，不是牙口。
+  await setTitle(page, a)
+  const m6 = await measure(page)
+  check('B:★ 标题改成命中片段 ⇒ 重新命中', m6.ids.length >= 1, `rows=${m6.ids.length}`)
+  check('B:命中项都含该片段', m6.titlesNorm.every((t) => t.includes(an)),
+    JSON.stringify(m6.titlesNorm.slice(0, 4)))
+
+  return { base, a, b, title0, m1, m2, m3, m4, m5, m6 }
 }
 
 /* ---------------- C. 真 DOM 反向变异 ---------------- */
 
-/** 三条「必须能被打假」的判据（B 段实际用到的同一批谓词）。 */
-function predicates(m) {
-  return {
-    chipsVisible: m.chips.length === 3 && m.chipsVisible === true,
-    chipFontOk: m.chips.length > 0 && m.chips.every((c) => c.fontSize >= 12),
-    chipPickedMirrors: m.chips.filter((c) => c.picked).length === Number(m.pickedCount),
-  }
-}
-
 async function segmentC(page, snap) {
-  console.log('\n[C] 真 DOM 反向变异：断言必须有牙')
-  const b0 = await measure(page)
-  const p0 = predicates(b0)
-  for (const [k, v] of Object.entries(p0)) check(`C:基线:${k}`, v, JSON.stringify(b0.chips.map((c) => c.fontSize)))
+  console.log('\n[C] 真 DOM 反向变异：谓词必须有牙')
+  const pairPredicate = async () => {
+    const m = await measure(page)
+    const picked = m.chips.filter((c) => c.picked).map((c) => c.text)
+    return { titleEqualsPicked: picked.length > 0 && m.title === picked.join(' '), picked, title: m.title }
+  }
+  await setTitle(page, `${snap.a} ${snap.b}`)
+  await clickChip(page, snap.a)
+  await clickChip(page, snap.b)
+  const ok = await pairPredicate()
+  check('C:基线:标题 = 勾选拼接', ok.titleEqualsPicked, JSON.stringify(ok))
 
-  // 牙 1：隐藏 chips 容器 ⇒ chipsVisible 判红（「存在」必须包含「看得见」）
-  await page.evaluate(() => {
-    document.querySelector('[data-testid="tg-filter-cache-tokens"]').style.display = 'none'
-  })
-  check('C:隐藏容器后 chipsVisible 判红', predicates(await measure(page)).chipsVisible === false)
-  await page.evaluate(() => {
-    document.querySelector('[data-testid="tg-filter-cache-tokens"]').style.display = ''
-  })
-  check('C:恢复可见后 chipsVisible 重新为真', predicates(await measure(page)).chipsVisible === true)
+  // 牙：把标题改成别的值 ⇒ 谓词判红（证明它读的是活值）
+  await setTitle(page, 'TAINT')
+  const bad = await pairPredicate()
+  check('C:改标题后「标题 = 勾选拼接」判红', bad.titleEqualsPicked === false, JSON.stringify(bad))
+  // 规则本身：手写标题 ⇒ 旧勾选不再描述标题，必须清空（否则会出现两个口径）
+  check('C:手写标题 ⇒ 勾选集合清空', bad.picked.length === 0 && bad.title === 'TAINT',
+    JSON.stringify(bad))
 
-  // 牙 2：把 chip 字号压到 11px ⇒ chipFontOk 判红
-  await page.evaluate(() => {
-    document.querySelector('[data-testid="tg-filter-cache-token"]').style.fontSize = '11px'
-  })
-  check('C:字号压到 11px 后 chipFontOk 判红', predicates(await measure(page)).chipFontOk === false)
-  await page.evaluate(() => {
-    document.querySelector('[data-testid="tg-filter-cache-token"]').style.fontSize = ''
-  })
-  check('C:恢复字号后 chipFontOk 重新为真', predicates(await measure(page)).chipFontOk === true)
-
-  // 牙 3：篡改「已勾选」那个 chip 的 data-picked ⇒「勾选态与计数同源」判红
-  const flipped = await page.evaluate(() => {
-    const el = document.querySelector('[data-testid="tg-filter-cache-token"][data-picked="true"]')
-    if (!el) return null
-    el.setAttribute('data-picked', 'false')
-    return (el.textContent || '').trim()
-  })
-  check('C:存在已勾选 chip 可就地篡改', !!flipped, String(flipped))
-  check('C:篡改 data-picked 后 chipPickedMirrors 判红',
-    predicates(await measure(page)).chipPickedMirrors === false)
-  await page.evaluate((text) => {
-    const chip = Array.from(document.querySelectorAll('[data-testid="tg-filter-cache-token"]'))
-      .find((n) => (n.textContent || '').trim() === text)
-    if (chip) chip.setAttribute('data-picked', 'true')
-  }, flipped)
-  check('C:恢复 data-picked 后 chipPickedMirrors 重新为真',
-    predicates(await measure(page)).chipPickedMirrors === true)
-
-  // 牙 4：改标题 ⇒ B 段的 `title === typed` 读的是活值（非恒真常量）
-  const poisoned = await page.evaluate((typed) => {
-    const input = document.querySelector('[data-testid="tg-filter-cache-name"]')
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
-    setter.call(input, typed + ' TAINT')
-    const now = input.value
-    setter.call(input, typed)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    return { now }
-  }, snap.typed)
-  check('C:改标题后 titleUnchanged 谓词判红（非恒真）',
-    poisoned.now !== snap.typed && (poisoned.now || '').endsWith('TAINT'), poisoned.now)
-
-  await new Promise((r) => setTimeout(r, 300))
-  const restored = await measure(page)
-  check('C:恢复后标题与 chips 回到基线',
-    restored.title === snap.typed && restored.chips.length === 3,
-    `${restored.title} / ${restored.chips.length}`)
+  // 恢复：重新手写完整标题 → 再点两个 chip ⇒ 谓词重新为真
+  await setTitle(page, `${snap.a} ${snap.b}`)
+  await clickChip(page, snap.a)
+  await clickChip(page, snap.b)
+  const restored = await pairPredicate()
+  check('C:重新手写 + 重选后谓词重新为真', restored.titleEqualsPicked === true,
+    JSON.stringify(restored))
 }
 
 async function main() {

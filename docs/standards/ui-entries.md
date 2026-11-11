@@ -150,7 +150,7 @@
 | `tg-hit-cache-ingest` | 入库面详情的**缓存入库**动作 | 入库面模板 `TgHitDetail` · 动作行（查询命中展开） | 与浏览面气泡的 `bubble-cache-ingest` 同动作不同面 ⇒ 不同名（BUG-691：选择器不串）；已落盘/缓存中/排队中不渲染；**零播放** —— 本行不得出现任何播放类动作 |
 | `tg-filter-cache-order` | 入库弹窗的**顺序区**（**只列视频**） | 缓存入库弹窗 · 顺序区（BUG-766） | 视频存在即显示（单条/批量都可见）；初始按推断集号（`第N集`/`EP N`/`S..E..`）排序，推断不出退回发布序；**传入顺序 = 后端落位顺序**；图片完全剥离出列表（用户 2026-11-10：「图片是用来展示的…主次和核心需要弄明白」），头部文案标注「图片 N 张自动跟随对应视频挂图」 |
 | `tg-filter-cache-order-row` | 顺序区的一行**视频** | 缓存入库弹窗 · 顺序区 | 带序号 / 缩略图 / 标题 / **真实落位号徽标**（`EP N`，按编号方式+行序递推的真实落点，非标题推断首号，BUG-902-A）/ ▲▼ 调序按钮（端点行禁用对应方向）；徽标点击变输入框可单独编辑该行集号（BUG-902-B，见下两行）；图片不渲染行（锚定 = 初始序列里图片前面最近的视频，视频换位图片跟随） |
-| `tg-filter-cache-order-ep-{messageId}` | 顺序区某行视频的**集号徽标按钮**（点击进入编辑） | 缓存入库弹窗 · 顺序区 · 每行 | 显示该行真实落位号 `EP N`；点击 ⇒ 切换为 `tg-filter-cache-order-ep-input-{messageId}` 输入框（BUG-902-B） |
+| `tg-filter-cache-order-ep-{messageId}` | 顺序区某行视频的**集号徽标按钮**（点击进入编辑） | 缓存入库弹窗 · 顺序区 · 每行 | 显示该行真实落位号 `EP N`；点击 ⇒ 切换为 `tg-filter-cache-order-ep-input-{messageId}` 输入框（BUG-902-B）。**盒模型 = `INLINE_CONTROL_GEOMETRY`**（与季号 / 行内集号输入框共用，BUG-927） |
 | `tg-filter-cache-order-ep-input-{messageId}` | 顺序区某行视频的**集号内联输入框**（编辑态） | 缓存入库弹窗 · 顺序区 · 每行 | 数字、≥1；失焦/回车确认，写入该行覆盖并随提交下发 `episodeOverrides`（BUG-902-B） |
 | `tg-filter-cache-numbering` | 入库弹窗的**编号区**（季三选 + 集编号三选），已并入「入库编排」单块 | 缓存入库弹窗 · 入库编排块内（与顺序区合并，BUG-900） | **季在集之前**（用户 2026-11-10）：季 = 下一季（`(seasonCount)+1`）/ 当前最末季 / 自定义手填，`effSeason` 自动推导；集 = 追加（缺省）/ 从 1 起 / 自定义起始号；落位撞已占单集区间 ⇒ **并入主源/次源**（BUG-867 后 Append 缺省路径同语义）；该子区无独立边框、常驻显示（不随顺序区有无视频而消失） |
 > 2026-11-11 更正：原行 `` `tg-filter-cache-num-append` / `-fromStart` / `-custom` `` 是**合并格式**，
@@ -167,7 +167,7 @@
 > `-season-mode-append` / `-season-mode-custom`，读数在 `-season-target`（「季号 N」两个 span），
 > 说明在 `-season-help`（带圈 ?）。**「下一季 = 现有季数 + 1」与「→ 将落入季 N」两条旧写法均已作废**：
 > 季号真源 = 已有季号集合最大值（`ingest-dialog-standard.md` D4）。
-| `tg-filter-cache-season-custom` | 自定义**季号**输入 | 缓存入库弹窗 · 季行右端 | 只在模式选「自定义」时出现；数字、≥1。**与模式 radio 不同名**（radio 是 `-season-mode-custom`） |
+| `tg-filter-cache-season-custom` | 自定义**季号**输入 | 缓存入库弹窗 · 季行右端 | 只在模式选「自定义」时出现；数字、≥1。**与模式 radio 不同名**（radio 是 `-season-mode-custom`）。尺寸走模板 `Input variant="inline"`（与 `EP n` 徽标同盒模型：19px 高 / 11px 等宽，BUG-927）；**禁止调用方传 `h-*` / `text-*`**（模板会剥离，写了也不生效） |
 | `tg-filter-cache-order-help` | 顺序区的带圈 ?（图片挂图与集号规则） | 缓存入库弹窗 · 顺序表头 | 无边框圆形；说明「传入顺序 = 集号顺序；图片跟随视频挂图、不占集号」——**正文里不得再有整句说明**（BUG-913） |
 | `tg-filter-cache-season-row` | **季行**容器（标签 + 三选 + 季号读数） | 缓存入库弹窗 · 编号区 | 恒定一行、高 28px；`data-season` = 当前季号、`data-season-source` = 模式 |
 | `tg-filter-cache-episode-row` | **集行**容器（标签 + 落位区间 + 推断模式 + 展开入口） | 缓存入库弹窗 · 编号区 | 恒定一行、高 28px、在季行下方；`data-ep-start` / `data-ep-end` / `data-inferred` / `data-expanded` |
@@ -176,10 +176,11 @@
 | `tg-filter-cache-episode-target` | 集行「落位 EP a–EP b」读数 | 缓存入库弹窗 · 集行 | 区间宽度 = 顺序区视频条数；图片不占集号 |
 | `tg-filter-cache-episode-help` | 集行带圈 ?（推断依据） | 缓存入库弹窗 · 集行 | 展开说明：标题集号 → 顺序 → 目标季已有集号 |
 | `tg-filter-cache-season-help` | 季行带圈 ?（季号真源） | 缓存入库弹窗 · 季行 | 展开说明已有季号集合与最大值口径 |
+| `${testId}-tip` | 带圈 ? 的**浮层正文**（派生 testid，统一约定） | 任意带圈 ? 的 `position: fixed` 浮层（`ui/help-dot.tsx`，BUG-928） | 只在展开时存在；`role="tooltip"`、288px 宽、视口内夹取（下方放不下则翻转 / 贴底）。**点击必须出浮层** —— 只挂 `title` 的原生悬停不算入口（用户 2026-11-11 判为「入口承诺不兑现」） |
 | `tg-filter-cache-forecast` | 顺序区的**落位预测行**（已并入顺序区，BUG-900 去重） | 缓存入库弹窗 · 顺序区（BUG-775 / BUG-900） | 按当前编号方式实时算出「季 N · EP 区间」（只数视频成员）；提交前唯一可见的落位依据；图片挂图说明统一由顺序表头给出，避免与表头重复 |
-| `tg-filter-cache-tokens` | 标题**拆分词** chips 容器 | 缓存入库弹窗 · 标题输入下方 | 只在标题含空格/`#` 时出现；本身无动作 |
-| `tg-filter-cache-token` | 拆分词中的一段（**多选筛选词**） | 缓存入库弹窗 · 标题输入下方 · chips | 点选 = 该段参与匹配（可多选、可逐个取消）；**不改标题**（受体是筛选词，不是标题 —— BUG-912 / 标准 D5）；一个都不选 = 不筛选 |
-| `tg-filter-cache-token-clear` | 清空全部筛选词 | 缓存入库弹窗 · chips 行尾 | 只在已选 ≥1 时出现；点 = 回到全量列表 |
+| `tg-filter-cache-tokens` | 标题**拆分片段** chips 容器 | 缓存入库弹窗 · 标题输入下方 | 候选片段来自「最后一次手写标题」（`splitBase`），点选不会让候选缩水；带 `data-picked-count` / `data-segment-count` 供验收读数；本身无动作 |
+| `tg-filter-cache-token` | 拆分片段中的一个（**多选 = 标题**） | 缓存入库弹窗 · 标题输入下方 · chips | 点选 = 该段进入标题，多选即 `A B`（空格连接）；全取消 = 回到打开弹窗时的标题。筛选永远由标题派生，不另立口径（BUG-926 / 标准 D5）；带 `data-picked` |
+| `tg-filter-cache-token-clear` | 清空全部拆分片段 | 缓存入库弹窗 · chips 行尾 | 只在已选 ≥1 时出现；点 = 标题回到打开弹窗时的值 |
 | `tg-filter-cache-add-rule-row` | 「添加到收集规则」勾选行（容器） | 缓存入库弹窗底部 · 规则区 | 只在勾选后出现关键词编辑区；本身不写库 |
 | `tg-filter-cache-add-rule` | 「添加到收集规则」勾选框 | 缓存入库弹窗底部 · 规则区 · 行内 | 默认勾选（延续 BUG-484 标题即筛选）；取消 ⇒ 只入库不建规则 |
 | `tg-filter-cache-rule-keywords` | **收集规则关键词**区（容器） | 缓存入库弹窗底部（勾选后出现） | 收集规则**就一条**；不提供「新建第二条」入口 |

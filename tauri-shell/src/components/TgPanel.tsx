@@ -12,7 +12,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  HelpCircle,
   History,
   Link2,
   Pencil,
@@ -23,7 +22,8 @@ import {
 } from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
-import { Input } from './ui/input'
+import { Input, INLINE_CONTROL_GEOMETRY } from './ui/input'
+import { HelpDot } from './ui/help-dot'
 import { ClearableInput } from './ui/clearable-input'
 import { Switch } from './ui/switch'
 import { NativeSelect } from './ui/select'
@@ -4984,18 +4984,26 @@ function FilterCacheDialog(props: {
    *  过高破坏样式 ⇒ 平时只显示最终关键词 + 「编辑」按钮，点了才展开输入框）。 */
   const [editingRule, setEditingRule] = useState(false)
   /**
-   * ★ BUG-912（用户 2026-11-11：「拆分内容是多选 —— 你无法知道筛选的内容是否被错误拆分」）：
-   * 拆分 chips 的受体是**筛选词**，不是标题。
+   * ★ BUG-926（用户 2026-11-11 再校准）：「拆分内容是多选」= 选中若干片段，**标题就是这些片段**
+   * （空格连接，`A B`）。不是筛选词、不是第二个筛选口径。
    *
-   * 旧实现点 chip 会 `setQuery(next.join(' '))`，把筛选词拼进标题 —— 于是
-   * ① 标题被筛选动作改写（一张表单出现两个写入口 = 状态点分裂）；
-   * ② 匹配口径仍由输入框**自动全量拆词**决定，用户勾掉哪个片段也不影响 `visible`
-   *    （`pickedSegments` 只用于渲染 `data-picked`）⇒ 多选举措完全空转。
-   *
-   * 现在：勾选 = 该片段参与匹配（多选、可任意组合、可清除）；一个都不勾 = 不筛选。
-   * 标题只由上方输入框决定（`ingest-dialog-standard.md` D5 / §3.1 末条）。
+   * 历史教训：BUG-912 把它改成了「只做筛选、不写标题」，等于把最初规则（按标题筛选）
+   * 换掉，用户判为回退错误。因果链只有一条：勾选 → 标题（`query`）→ 拆词 → 命中集。
    */
   const [pickedSegments, setPickedSegments] = useState<string[]>([])
+  /**
+   * ★ BUG-926（用户第二轮反馈「选中了 2 个，标题应该是这 2 个 A+B」暴露的真问题）：
+   * **拆分源必须与标题分离**。
+   *
+   * 若 chip 列表从 `query` 拆词：勾第 1 个 ⇒ 标题变成单片段 ⇒ 列表塌成 1 个 chip ⇒
+   * 第二个片段消失，多选在物理上不可能（用户截图里"选中 2 个"永远做不到）。
+   *
+   * 所以拆分的**候选来源**是「用户最后一次手写的标题」`splitBase`：
+   *   - 打开弹窗 = `defaultName`；手写标题 = 手写值；
+   *   - 点 chip 只改标题结果 `query`，**不动** `splitBase` ⇒ 全量片段始终可点；
+   *   - 手写与勾选结果不再一致 ⇒ 勾选集合清空（勾选只为描述标题，不另立口径）。
+   */
+  const [splitBase, setSplitBase] = useState(defaultName)
   /**
    * BUG-883（用户「PT PV 花絮等等是作为入库的选择项」）：内容类型是**入库这一步**
    * 的批级选择项。默认 `main` 与后端列缺省一致；选定值随 `IngestChoice.contentType`
@@ -5134,8 +5142,13 @@ function FilterCacheDialog(props: {
 
   const all = series ?? []
   const trimmed = query.trim()
-  /** 缓存入库升级：拆出的「原样」关键词（点击 chip 即用其作为标题；输入框继续自编辑）。 */
-  const segments = splitTitleSegments(trimmed)
+  /**
+   * 缓存的「原样」关键词片段 = 拆分**候选**。
+   *
+   * ★ BUG-926：候选来源是 `splitBase`（最后一次手写标题），不是当前标题 ——
+   * 否则勾选会把自己要点的其它片段删掉，多选无法成立。
+   */
+  const segments = splitTitleSegments(splitBase.trim())
   const exact = all.find((s) => s.title === trimmed)
   const near = !exact && trimmed ? all.find((s) => normTitle(s.title) === normTitle(trimmed)) : undefined
   const chosen = selectedId != null ? all.find((s) => s.id === selectedId) ?? null : exact ?? null
@@ -5267,20 +5280,20 @@ function FilterCacheDialog(props: {
       : epStart + Math.max(1, vidCount) - 1
   const epText = epStart === epEnd ? `EP${epStart}` : `EP${epStart}–EP${epEnd}`
   /**
-   * ★ BUG-912 / `ingest-dialog-standard.md` D5：`visible` **只由勾选的筛选词驱动**。
+   * ★ BUG-926（用户 2026-11-11 裁定）：**筛选永远按标题**自动全量拆词 —— 这是最初规则，从未变更。
    *
-   * 一个都没勾 ⇒ 不筛选（全量列出）。绝不退回「把标题自动全量拆词当筛选词」——
-   * 那等于替用户决定了匹配口径，而拆错时用户无法纠正（这正是本缺陷的现象）。
-   * 勾多个 ⇒ 任一命中即候选，命中更多者排前。
+   * BUG-912 修复时把筛选真源换成了「勾选的 chip 集合」，属于错误修改（回退错误）：
+   * 勾选只负责**拼标题**，不该另立一个筛选口径 —— 同屏两个真源会让列表结果与标题不一致。
+   * 现在 `query` 是唯一标题真源，`tokens` 由它派生：勾选改标题 → 标题决定命中集，一条链。
    */
-  const pickedTokens = splitTitleTokens(pickedSegments.join(' '))
+  const tokens = splitTitleTokens(trimmed)
   const visible =
-    pickedTokens.length === 0
+    tokens.length === 0
       ? all
       : all
           .map((s) => {
             const t = normTitle(s.title)
-            const hit = pickedTokens.reduce((n, tok) => n + (t.includes(tok) ? 1 : 0), 0)
+            const hit = tokens.reduce((n, tok) => n + (t.includes(tok) ? 1 : 0), 0)
             return { s, hit }
           })
           .filter((x) => x.hit > 0)
@@ -5409,6 +5422,8 @@ function FilterCacheDialog(props: {
           value={query}
           onChange={(e) => {
             setQuery(e.target.value)
+            /* ★ BUG-926：手写标题 = 新的拆分候选来源；旧勾选不再描述这个标题，一并清空。 */
+            setSplitBase(e.target.value)
             setPickedSegments([])
             setSelectedId(null)
             setForceNew(false)
@@ -5428,16 +5443,17 @@ function FilterCacheDialog(props: {
             内容再长也不会被裁切 —— header 里不留任何可变高度元素。 */}
         <div className="mt-2 min-h-0 flex-1 overflow-y-auto" data-testid="tg-filter-cache-body">
 
-        {/* ★ BUG-912：拆分 chips = **筛选词多选**（受体是 `pickedSegments`，不是标题 `query`）。
-            勾选 ⇒ 该片段参与匹配；全不勾 ⇒ 不筛选。标题只能由上方输入框改。
+        {/* ★ BUG-926：拆分 chips = **标题片段多选**（多选结果 = 标题，空格连接）。
+            候选片段来自 `splitBase`（最后一次手写标题），点选只改结果标题，不缩小候选集。
             字号 12px（`ingest-dialog-standard.md` §3 第 7 行：11px 不合格）。 */}
-        {segments.length > 1 || trimmed.includes('#') ? (
+        {segments.length > 1 || splitBase.includes('#') ? (
           <div
             className="mt-1 flex min-h-7 flex-wrap items-center gap-1.5"
             data-testid="tg-filter-cache-tokens"
             data-picked-count={pickedSegments.length}
+            data-segment-count={segments.length}
           >
-            <span className="shrink-0 text-xs text-muted">{zh ? '筛选词' : 'Filter'}</span>
+            <span className="shrink-0 text-xs text-muted">{zh ? '拆分' : 'Split'}</span>
             {segments.map((seg, i) => {
               const picked = pickedSegments.includes(seg)
               return (
@@ -5445,9 +5461,23 @@ function FilterCacheDialog(props: {
                   key={`${i}-${seg}`}
                   type="button"
                   onClick={() => {
-                    setPickedSegments((prev) =>
-                      prev.includes(seg) ? prev.filter((s) => s !== seg) : [...prev, seg],
-                    )
+                    /* ★ BUG-926（用户原话「选中了2个，这时候标题应该是这2个A+B，带空格」）：
+                       拆分是多选，选中集合**就是标题**（空格连接）；全取消回到打开时的标题。
+                       `splitBase` 保持不变 —— 否则勾一个就把其它片段从候选里抹掉，多选不可能。 */
+                    const next = picked
+                      ? pickedSegments.filter((s) => s !== seg)
+                      : [...pickedSegments, seg]
+                    setPickedSegments(next)
+                    if (next.length > 0) {
+                      setQuery(next.join(' '))
+                    } else {
+                      setQuery(defaultName)
+                      setSplitBase(defaultName)
+                    }
+                    setSelectedId(null)
+                    setForceNew(false)
+                    setErr(null)
+                    setRuleKeywordDraft(null)
                   }}
                   className={cn(
                     'h-6 rounded-full border px-2 text-xs transition-colors',
@@ -5466,7 +5496,15 @@ function FilterCacheDialog(props: {
             {pickedSegments.length > 0 ? (
               <button
                 type="button"
-                onClick={() => setPickedSegments([])}
+                onClick={() => {
+                  setPickedSegments([])
+                  setQuery(defaultName)
+                  setSplitBase(defaultName)
+                  setSelectedId(null)
+                  setForceNew(false)
+                  setErr(null)
+                  setRuleKeywordDraft(null)
+                }}
                 className="h-6 shrink-0 rounded-full px-2 text-xs text-muted transition-colors hover:bg-surface-2"
                 data-testid="tg-filter-cache-token-clear"
               >
@@ -5485,15 +5523,15 @@ function FilterCacheDialog(props: {
           ) : loadErr ? (
             <p className="px-3 py-4 text-center text-[12px] text-danger">{loadErr}</p>
           ) : visible.length === 0 ? (
-            /* BUG-912：「筛掉」与「没有」必须分开说 —— 前者可清除筛选再看，后者才需要新建。 */
+            /* BUG-926：列表为空只有两种解释 —— 标题没命中（改标题即可）或库里还没有内容。 */
             <p className="px-3 py-4 text-center text-[12px] text-muted" data-testid="tg-filter-cache-empty">
-              {pickedTokens.length > 0
+              {all.length === 0
                 ? zh
-                  ? '筛选词未命中任何剧集；清除筛选词可看全部'
-                  : 'No series match the filter; clear it to see all'
-                : zh
                   ? '还没有剧集；输入标题即可新建'
-                  : 'No series yet; type a title to create one'}
+                  : 'No series yet; type a title to create one'
+                : zh
+                  ? '没有匹配的剧集；改标题或点拆分片段即可新建'
+                  : 'No matching series; edit the title or pick a segment to create one'}
             </p>
           ) : (
             visible.map((s) => {
@@ -5614,17 +5652,15 @@ function FilterCacheDialog(props: {
               第三种形式。」原先这里有两段常驻说明句（`将编号 6 条视频（季 1 · EP1–EP6）`
               / `顺序（6 条 · 传入顺序 = 集号顺序，可调）`）—— 既不是标题、也不是内容、
               也不是 ? 说明，属绝对性违规。
-              现在收成合规三件套：区块标题「顺序」+ 带圈 ?（说明挂在 title/aria）+ 一行
+              现在收成合规三件套：区块标题「顺序」+ 带圈 ?（点击展开浮层，见 BUG-928）+ 一行
               「落位」标题与值（动态值必与静态标题成对，`value-slot-standard.md`）。
             */}
             <div className="flex items-center gap-1 px-2 pt-1.5">
               <span className="text-[11px] font-medium text-fg-mid">
                 {zh ? '顺序' : 'Order'}
               </span>
-              <span
-                tabIndex={0}
-                role="note"
-                aria-label={
+              <HelpDot
+                text={
                   photos.length > 0
                     ? zh
                       ? `共 ${order.length} 条视频可调，传入顺序即集号顺序；${photos.length} 张图片自动跟随对应视频挂图，不占集号、不参与排序。`
@@ -5633,20 +5669,8 @@ function FilterCacheDialog(props: {
                       ? `共 ${order.length} 条，传入顺序即集号顺序，可用右侧箭头调整。`
                       : `${order.length} item(s); order = episode numbers, adjustable with the arrows.`
                 }
-                title={
-                  photos.length > 0
-                    ? zh
-                      ? `共 ${order.length} 条视频可调，传入顺序即集号顺序；${photos.length} 张图片自动跟随对应视频挂图，不占集号、不参与排序。`
-                      : `${order.length} video(s) adjustable; order = episode numbers. ${photos.length} photo(s) follow their video and never take an episode number.`
-                    : zh
-                      ? `共 ${order.length} 条，传入顺序即集号顺序，可用右侧箭头调整。`
-                      : `${order.length} item(s); order = episode numbers, adjustable with the arrows.`
-                }
-                className="flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted hover:bg-surface-2"
-                data-testid="tg-filter-cache-order-help"
-              >
-                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
+                testId="tg-filter-cache-order-help"
+              />
               <span
                 className="ml-auto flex items-baseline gap-1 text-[11px]"
                 data-testid="tg-filter-cache-forecast"
@@ -5711,7 +5735,8 @@ function FilterCacheDialog(props: {
                       {title}
                     </span>
                     {isEditing ? (
-                      <input
+                      /* BUG-927：集号行内编辑与旁边的 `EP n` 徽标同尺寸 ⇒ 走 Input 的 inline 变体。 */
+                      <Input
                         type="text"
                         inputMode="numeric"
                         value={String(landNo)}
@@ -5727,14 +5752,23 @@ function FilterCacheDialog(props: {
                           if (e.key === 'Enter' || e.key === 'Escape') setEditingRow(null)
                         }}
                         autoFocus
-                        className="w-12 rounded border border-accent/60 px-1 text-center font-mono text-[11px] tabular-nums"
+                        variant="inline"
+                        className="w-12 border-accent/60 text-center"
                         data-testid={`tg-filter-cache-order-ep-input-${it.messageId}`}
                       />
                     ) : (
                       <button
                         type="button"
                         onClick={() => setEditingRow(it.messageId)}
-                        className="shrink-0 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-accent"
+                        /* ★ BUG-927：`EP n` 徽标是「行内小控件」的**参照盒模型**，
+                           与季号输入框共用 `INLINE_CONTROL_GEOMETRY`（唯一出口），
+                           否则两处手写必然漂移。`inline-flex items-center` 只做居中
+                           （按钮不居中、输入框天然居中，居中方式不该进盒模型常量）。 */
+                        className={cn(
+                          'inline-flex items-center',
+                          INLINE_CONTROL_GEOMETRY,
+                          'shrink-0 border-accent/40 bg-accent/10 font-semibold text-accent',
+                        )}
                         title={zh ? '点击编辑集号' : 'Click to edit episode number'}
                         data-testid={`tg-filter-cache-order-ep-${it.messageId}`}
                       >
@@ -5828,7 +5862,10 @@ function FilterCacheDialog(props: {
                   value={seasonNo}
                   onChange={(e) => setSeasonNo(e.target.value.replace(/[^\d]/g, ''))}
                   inputMode="numeric"
-                  className="h-6 w-16 text-[12px]"
+                  /* ★ BUG-927：小尺寸走模板 `inline` 变体（22px/11px 等宽，与 EP 徽标同盒模型）。
+                     禁止再传 h-* / text-*（模板会静默剥离，写了也不生效 —— 这就是本缺陷反复的原因）。 */
+                  variant="inline"
+                  className="w-10 text-center"
                   data-testid="tg-filter-cache-season-custom"
                 />
               ) : null}
@@ -5839,10 +5876,8 @@ function FilterCacheDialog(props: {
                 <span className="text-muted">{zh ? '季号' : 'Season'}</span>
                 <span className="font-mono text-fg-mid">{effSeason}</span>
               </span>
-              <span
-                tabIndex={0}
-                role="note"
-                aria-label={
+              <HelpDot
+                text={
                   chosenId == null
                     ? zh
                       ? '未选剧集：这是全新剧集，落在季 1。'
@@ -5859,28 +5894,8 @@ function FilterCacheDialog(props: {
                           ? `已有季号 ${seasonNos.join(' / ') || '无'}；「当前最末季」= 最大季号 ${maxSeasonNo ?? 1}，「新建下一季」= 最大季号 + 1。季号是集合的最大值，不是季的个数。`
                           : `Existing seasons ${seasonNos.join(' / ') || 'none'}; Latest = highest season ${maxSeasonNo ?? 1}, Next = highest + 1. The season number is the maximum of the set, not the count.`
                 }
-                title={
-                  chosenId == null
-                    ? zh
-                      ? '未选剧集：这是全新剧集，落在季 1。'
-                      : 'No series selected: this is a new series, filed into season 1.'
-                    : seasonRowsErr
-                      ? zh
-                        ? `取不到该剧集的季号集合（${seasonRowsErr}），季号按 1 兜底。`
-                        : `Could not read the season set (${seasonRowsErr}); falling back to season 1.`
-                      : seasonRows == null
-                        ? zh
-                          ? '正在读取该剧集的季号集合…'
-                          : 'Reading the season set…'
-                        : zh
-                          ? `已有季号 ${seasonNos.join(' / ') || '无'}；「当前最末季」= 最大季号 ${maxSeasonNo ?? 1}，「新建下一季」= 最大季号 + 1。季号是集合的最大值，不是季的个数。`
-                          : `Existing seasons ${seasonNos.join(' / ') || 'none'}; Latest = highest season ${maxSeasonNo ?? 1}, Next = highest + 1. The season number is the maximum of the set, not the count.`
-                }
-                className="flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted hover:bg-surface-2"
-                data-testid="tg-filter-cache-season-help"
-              >
-                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
+                testId="tg-filter-cache-season-help"
+              />
             </span>
           </div>
 
@@ -5904,10 +5919,8 @@ function FilterCacheDialog(props: {
               <span className="text-muted">{zh ? '落位' : 'Range'}</span>
               <span className="font-mono text-fg-mid">{epText}</span>
             </span>
-            <span
-              tabIndex={0}
-              role="note"
-              aria-label={
+            <HelpDot
+              text={
                 zh
                   ? `推断依据：${hasHints ? `标题/文件名集号 EP${minHint}–EP${maxHint}` : '标题无集号'} → ${
                       effNumbering === 'append'
@@ -5924,16 +5937,8 @@ function FilterCacheDialog(props: {
                           : 'from 1'
                     }; ${vidCount} video(s) take the order above, photos never take an episode number.`
               }
-              title={
-                zh
-                  ? `推断依据：${hasHints ? `标题/文件名集号 EP${minHint}–EP${maxHint}` : '标题无集号'}；${vidCount} 条视频按上方顺序逐条落位。`
-                  : `Basis: ${hasHints ? `title episode numbers EP${minHint}–EP${maxHint}` : 'no episode number in the title'}; ${vidCount} video(s) follow the order above.`
-              }
-              className="flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted hover:bg-surface-2"
-              data-testid="tg-filter-cache-episode-help"
-            >
-              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            </span>
+              testId="tg-filter-cache-episode-help"
+            />
             <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px]">
               <span className="text-muted" data-testid="tg-filter-cache-episode-mode">
                 {effNumbering === 'append'

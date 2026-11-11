@@ -8,6 +8,51 @@
   "frames": [
     {
       "codes": [],
+      "exit": "三处 ? 点击后各有可见浮层，且 Esc / 点外面可关",
+      "has_frame": true,
+      "id": "01c76ff",
+      "next": "落 `help-dot.tsx` 并替换三处，补点击断言（含反向变异）",
+      "num": 928,
+      "owner": "ai",
+      "related": "BUG-913, BUG-915",
+      "repeats": "1",
+      "schedule": "2026-11-11",
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-928: 带圈问号点击无提示，说明只写在 title 属性上"
+    },
+    {
+      "codes": [],
+      "exit": "CDP 实测季号输入框与 `EP n` 徽标等高（差 ≤1px）、同字号、同内边距",
+      "has_frame": true,
+      "id": "6335fe5",
+      "next": "给 Input 加 `inline` 变体并替换两处小尺寸输入，补几何断言",
+      "num": 927,
+      "owner": "ai",
+      "related": "BUG-915, BUG-916",
+      "repeats": "3",
+      "schedule": "2026-11-11",
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-927: 季号自定义输入框尺寸失控（Input 模板剥离调用方 h-* 类）"
+    },
+    {
+      "codes": [],
+      "exit": "上述真栈断言全绿（含 4 组反向变异）",
+      "has_frame": true,
+      "id": "8579005",
+      "next": "修复 chip→标题拼装 + 恢复按标题筛选，并重写验收 B 段",
+      "num": 926,
+      "owner": "ai",
+      "related": "BUG-912, BUG-915",
+      "repeats": "1",
+      "schedule": "2026-11-11",
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-926: 缓存入库拆分 chip 多选未写回标题，筛选被错误改成不走标题（复报）"
+    },
+    {
+      "codes": [],
       "exit": "`verify_bug327_sheet_selection.cjs` 迁移后 20/20 全绿，且反向变异（删 indeterminate / 缩字号到 11px）判红",
       "has_frame": true,
       "id": "49b5ea3",
@@ -15646,7 +15691,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 73,
+  "open": 76,
   "p0": 0,
-  "total": 921
+  "total": 924
 }

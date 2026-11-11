@@ -15,10 +15,41 @@ function stripSizing(cls?: string): string {
     .split(/\s+/)
     .filter(
       (t) =>
-        !/^h-\d/.test(t) &&
-        !/^text-(xs|sm|base|lg|xl|2xl|3xl)$/.test(t),
+        // `h-8` 与 `h-[22px]` 都是尺寸，必须一起剥 —— 只剥前者等于给任意值留后门，
+        // 这正是 BUG-927 前几轮「调用方改了 class 但肉眼没变」的原因之一。
+        !/^h-(\d|\[)/.test(t) &&
+        // 字号同理：`text-[12px]` 曾长期绕过模板（stripSizing 只认 text-xs|sm|…）。
+        !/^text-(\[|xs$|sm$|base$|lg$|xl$|2xl$|3xl$)/.test(t),
     )
     .join(' ')
+}
+
+/**
+ * ★ BUG-927（用户 2026-11-11：「季号的自定义输入框大小问题提出很多遍了，仍然错误。
+ * 上面的 EP 的大小为什么是正常的?」）
+ *
+ * 根因在**模板本身**：`stripSizing` 会把调用方传的 `h-6` 静默剥掉，于是
+ * `className="h-6 w-16 text-[12px]"` 实际长成 `h-8 px-3 text-sm`——调用方以为改小了、
+ * 其实一点没变。只要修法仍是「调用方传 h-*」，这个缺陷就会一直复发。
+ *
+ * 因此把「小尺寸」做成**模板自己的变体**，并且与顺序区 `EP n` 徽标**共用同一串盒模型类**
+ * （`INLINE_CONTROL_GEOMETRY`）：两处各自手写一遍必然漂移（上一版输入框 22px、徽标 19px，
+ * 用户一眼就看出「上面的 EP 正常，下面的季号不对」）。共用常量 ⇒ 尺寸只有一个出口。
+ *
+ * 为什么高度必须是**显式值**而不是靠 `py` + `line-height` 自然撑出来：
+ * 同一串 `px-1.5 py-0.5 text-[11px] leading-none` 下 CDP 实测
+ * `<input>` = 19px、`<button>` = 17px —— Blink 给文本输入框的内部行盒留了 2px，
+ * 与按钮不是同一套算法。钉成同一个 `h-[19px]`（且 `py-0`）才可能逐像素相等。
+ */
+export const INLINE_CONTROL_GEOMETRY =
+  'h-[19px] rounded border px-1.5 py-0 font-mono text-[11px] leading-none tabular-nums'
+
+function variantClass(variant: 'sm' | 'inline'): string {
+  if (variant === 'inline') {
+    // 宽度不给 `w-full`（调用方给 `w-10` 这类布局类，两者同属性会互相打架）。
+    return `${INLINE_CONTROL_GEOMETRY} border-border-subtle bg-surface`
+  }
+  return 'flex w-full h-8 px-3 py-1 text-sm'
 }
 
 export const Input = React.forwardRef<
@@ -33,8 +64,15 @@ export const Input = React.forwardRef<
      * 内层必须裸 —— 这是模板的合法变体，不是调用方临时改样式。
      */
     bare?: boolean
+    /**
+     * 尺寸变体（默认 `sm` = 标准表单输入 32px）。
+     *
+     * `inline`：行内小尺寸（22px、11px 等宽数字），用于嵌在读数/徽标同一行的数字输入
+     * （季号、行内集号）。**只有这两个值**：让「随手写个 h-5」在类型层不可表达。
+     */
+    variant?: 'sm' | 'inline'
   }
->(({ className, bare, ...props }, ref) => (
+>(({ className, bare, variant = 'sm', ...props }, ref) => (
   <input
     ref={ref}
     className={cn(
@@ -42,10 +80,11 @@ export const Input = React.forwardRef<
       // `rounded-none` 属于同一属性、CSS 里的先后由主题顺序决定而不是 class 书写
       // 顺序，两个都写的时候 `rounded-md` 恒胜 ⇒ 裸变体会静默留下 12px 圆角
       // （BUG-860 验收 A 段实测 radius=12 才发现的）。
-      'flex h-8 w-full px-3 py-1 text-sm text-fg-strong placeholder:text-muted disabled:opacity-50 transition-colors',
+      'text-fg-strong placeholder:text-muted disabled:opacity-50 transition-colors',
+      variantClass(variant),
       bare
         ? 'rounded-none border-0 bg-transparent px-0 py-0 focus-visible:outline-none'
-        : 'rounded-md border border-border-subtle bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+        : 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
       stripSizing(className),
     )}
     {...props}
