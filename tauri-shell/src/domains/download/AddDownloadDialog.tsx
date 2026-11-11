@@ -11,7 +11,7 @@ import {
 import { Switch } from '../../components/ui/switch'
 import { useStore } from '../../store/useStore'
 import { getConfig } from '../../api/daemon'
-import { filenameFromUrl, cn } from '../../lib/utils'
+import { filenameFromUrl } from '../../lib/utils'
 import { useTranslation } from '../../i18n'
 
 interface Props {
@@ -40,9 +40,8 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   const [classify, setClassify] = useState(settings.autoClassify)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [overwrite, setOverwrite] = useState(false)
-  // 本次下载代理：direct=用全局配置 / custom=指定代理
-  const [proxyMode, setProxyMode] = useState<'global' | 'custom'>('global')
-  const [proxyUrl, setProxyUrl] = useState('')
+  // BUG-935 全局排他：下载没有独立代理配置，一律沿用设置页的全局代理。
+  // 旧的「跟随全局 / 指定代理」二态会产出第二份地址，已从本对话框移除。
   // 内容默认根（用户 2026-10-19 裁定「禁止往C盘写入任何数据,所有内容应该写D盘」
   // ⇒ Windows 恒 `D:\OrigDown`）：未显式指定保存目录时作占位/回退。
   const [defaultDir, setDefaultDir] = useState('')
@@ -95,18 +94,13 @@ export function AddDownloadDialog({ open, onClose }: Props) {
             : undefined,
         classify,
         overwrite,
-        // 代理：global → 不传（用 daemon 配置）；custom → 指定代理
-        ...(proxyMode === 'custom' && proxyUrl.trim()
-          ? { proxy: { mode: 'custom' as const, url: proxyUrl.trim() } }
-          : {}),
+        // 代理：不传 = 沿用 daemon 的全局代理（唯一真源，BUG-935）
       })
       setUrl('')
       setFilename('')
       setOutputPath('')
       setIfaces({ primary: undefined, enabledNames: [] })
       setClassify(settings.autoClassify)
-      setProxyMode('global')
-      setProxyUrl('')
       onClose()
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -231,50 +225,20 @@ export function AddDownloadDialog({ open, onClose }: Props) {
             )}
           </div>
 
-          {/* 代理：本次下载覆盖全局配置 */}
-          <div className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-2/40 p-2.5">
+          {/* BUG-935 全局排他：下载只读沿用全局代理，不再提供单次覆盖入口 */}
+          <div
+            className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-2/40 p-2.5"
+            data-testid="add-dialog-proxy-follows-global"
+          >
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-fg-mid">{t('download.addDialog.proxy')}</p>
               <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
-                {proxyMode === 'global'
-                  ? t('download.addDialog.proxyGlobal')
-                  : t('download.addDialog.proxyCustom')}
+                {t('download.addDialog.proxyGlobal')}
               </p>
-              {proxyMode === 'custom' && (
-                <Input
-                  value={proxyUrl}
-                  onChange={(e) => setProxyUrl(e.target.value)}
-                  placeholder={t('download.addDialog.proxyPlaceholder')}
-                  className="mt-1.5 font-mono"
-                />
-              )}
             </div>
-            <div className="flex shrink-0 flex-col gap-1">
-              <button
-                type="button"
-                onClick={() => setProxyMode('global')}
-                className={cn(
-                  'rounded px-2 py-0.5 text-[11px] transition-colors',
-                  proxyMode === 'global'
-                    ? 'bg-accent/15 text-accent'
-                    : 'text-muted hover:text-fg-mid',
-                )}
-              >
-                {t('download.addDialog.proxyFollowGlobal')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setProxyMode('custom')}
-                className={cn(
-                  'rounded px-2 py-0.5 text-[11px] transition-colors',
-                  proxyMode === 'custom'
-                    ? 'bg-accent/15 text-accent'
-                    : 'text-muted hover:text-fg-mid',
-                )}
-              >
-                {t('download.addDialog.proxySpecify')}
-              </button>
-            </div>
+            <span className="shrink-0 rounded bg-surface px-2 py-0.5 text-[11px] text-muted">
+              {t('download.addDialog.proxyFollowGlobal')}
+            </span>
           </div>
 
           {/* 自动分类（R3） */}

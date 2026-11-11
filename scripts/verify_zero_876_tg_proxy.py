@@ -299,20 +299,22 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         "the UI must be able to read tg.applied, not just 'saved'",
     )
     add(
-        "D2 SettingsPanel renders all three modes + effective/apply readouts",
+        "D2 SettingsPanel renders the two independent switches + effective/apply readouts",
         all(
             s in panel
             for s in (
                 'data-testid="tg-proxy-section"',
-                "tg-proxy-mode-inherit",
-                "tg-proxy-mode-direct",
-                "tg-proxy-mode-custom",
+                "testId: 'download-proxy-on'",
+                "testId: 'download-proxy-off'",
+                "testId: 'tg-proxy-on'",
+                "testId: 'tg-proxy-off'",
                 'data-testid="tg-proxy-effective"',
                 'data-testid="tg-proxy-apply-result"',
                 "data-applied={tgApply.applied}",
             )
         ),
-        "BUG-876 requires a first-class TG proxy setting in the main app",
+        "BUG-935 二次裁定（2026-11-12）取代 BUG-876 的三档 TG UI：一个地址 + "
+        "下载/TG 两个独立开关，但有效值/生效回读仍须是一等公民",
     )
     persist = rust_fn_body(panel, "const persistProxy = async ()")
     # TS brace balancing works here: template literals are absent in this function.
@@ -321,13 +323,14 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         all(
             s in persist
             for s in (
-                "tgMode: tgProxyMode",
-                "tgUrl: tgUrl",
+                "mode: downloadProxyOn ? 'custom' : 'direct'",
+                "tgMode: tgProxyOn ? 'custom' : 'direct'",
+                "tgUrl: tgProxyOn ? url : ''",
                 "setTgApply(res.tg)",
                 "setTgEffective(res.proxy.tgEffective)",
             )
         ),
-        "saving HTTP proxy must not wipe TG settings; UI must show tg.applied",
+        "saving either side must not wipe the other; UI must show tg.applied",
     )
     save_btn = panel[
         max(0, panel.find('data-testid="proxy-save-apply"') - 400) : panel.find(
@@ -338,7 +341,10 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
     add(
         "D4 save is reachable for non-custom HTTP modes",
         'data-testid="proxy-save-apply"' in save_btn
-        and "proxyMode !== 'custom'" not in save_btn,
+        and "proxyMode !== 'custom'" not in save_btn
+        # BUG-935：唯一的禁用条件必须是「开了代理却没地址」；全直连时必须可保存，
+        # 否则用户改不回 direct —— 这正是 BUG-876 的原始病灶。
+        and "proxyBusy || (globalProxyOn && !proxyUrl.trim())" in save_btn,
         "the old disabled rule made 'direct'/'system' impossible to save at all",
     )
     locales_ok = True
@@ -424,8 +430,8 @@ def self_test() -> int:
             "restore the disabled save button",
             {
                 PANEL_TSX: base.text(PANEL_TSX).replace(
-                    "proxyBusy ||\n                      (proxyMode === 'custom' && !proxyUrl.trim())",
-                    "proxyBusy || proxyMode !== 'custom' || !proxyUrl.trim()",
+                    "proxyBusy || (globalProxyOn && !proxyUrl.trim())",
+                    "proxyBusy || !globalProxyOn || !proxyUrl.trim()",
                     1,
                 )
             },
@@ -435,7 +441,7 @@ def self_test() -> int:
             "stop sending the dedicated mode",
             {
                 PANEL_TSX: base.text(PANEL_TSX).replace(
-                    "tgMode: tgProxyMode,", "", 1
+                    "tgMode: tgProxyOn ? 'custom' : 'direct',", "", 1
                 )
             },
             "D3",

@@ -897,7 +897,10 @@ export function TgPanel(
   const [needConfig, setNeedConfig] = useState(false)
   const [cfgId, setCfgId] = useState('')
   const [cfgHash, setCfgHash] = useState('')
-  const [cfgProxy, setCfgProxy] = useState('socks5://127.0.0.1:7897')
+  // BUG-935 全局排他：首启凭证页不再写 tg/config.json 的 proxy。
+  // 那份 socks5 输入框是第三份代理真源，会被 daemon 的 Inherit 分支静默回落读到，
+  // 使「全局代理」根本不排他。代理统一由「设置 → 网络与代理」给出。
+
   const [savingCfg, setSavingCfg] = useState(false)
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -941,7 +944,8 @@ export function TgPanel(
     }
     setSavingCfg(true)
     try {
-      await tgSaveConfig(cfgId.trim(), cfgHash.trim(), cfgProxy.trim())
+      // 第三参传空串 = 清空 tg/config.json 里的历史代理，杜绝 Inherit 回落污染。
+      await tgSaveConfig(cfgId.trim(), cfgHash.trim(), '')
       setNeedConfig(false)
       // 重启后状态由 daemon 重报：走唯一刷新入口，不在这里猜结果。
       await refreshTgState()
@@ -951,7 +955,7 @@ export function TgPanel(
     } finally {
       setSavingCfg(false)
     }
-  }, [cfgId, cfgHash, cfgProxy, setError, refreshTgState])
+  }, [cfgId, cfgHash, setError, refreshTgState])
 
   // ---- 订阅频道：缓存优先；refresh=true 触发后台全量扫描（不清缓存） ----
   const fetchDialogs = useCallback(
@@ -3025,8 +3029,6 @@ export function TgPanel(
             <Input value={cfgId} onChange={(e) => setCfgId(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
             <label className="mt-3 block text-[12px] text-muted">{t('tg.setupApiHash')}</label>
             <Input value={cfgHash} onChange={(e) => setCfgHash(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
-            <label className="mt-3 block text-[12px] text-muted">{t('tg.setupProxy')}</label>
-            <Input value={cfgProxy} onChange={(e) => setCfgProxy(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
             <Button
               size="sm"
               className="mt-5 h-8 w-full text-xs"
