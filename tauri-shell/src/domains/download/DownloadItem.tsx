@@ -12,6 +12,7 @@ import { DownloadDetailSheet } from './DownloadDetailSheet'
 import { isTauri } from '../../lib/env'
 import { useTranslation } from '../../i18n'
 import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
+import { SLOT_UNKNOWN } from '../../components/ui/value-slot'
 
 const statusMeta: Record<
   string,
@@ -161,7 +162,10 @@ export function DownloadItem({
       source={<p className="truncate" title={item.url}>{item.url}</p>}
       progress={item.progress}
       active={isActive}
-      speedText={isActive ? formatSpeed(item.speed) : null}
+      /* BUG-922：速度槽恒在；非活跃给 `—`，不再整段隐藏。 */
+      speedText={isActive ? formatSpeed(item.speed) : SLOT_UNKNOWN}
+      speedLabel={t('download.slot.speed')}
+      speedTestId="download-item-speed-slot"
       meta={
         <>
           <span className="font-mono text-fg-mid">

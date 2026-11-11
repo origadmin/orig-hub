@@ -1,5 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge } from '../../components/ui/badge'
+import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
+import { getConfig } from '../../api/daemon'
 import { useStore } from '../../store/useStore'
 import { cn, formatBytes, formatBytesPair, formatSpeed, formatEta } from '../../lib/utils'
 import type { DownloadStatus } from '../../types'
@@ -56,6 +58,42 @@ export function DownloadDetailSheet({
   const { t } = useTranslation()
   const downloads = useStore((s) => s.downloads)
   const statusLabel = t(STATUS_KEY[item.status] ?? STATUS_KEY.idle)
+  /**
+   * BUG-922 / BUG-921：全局代理状态槽恒在。真源 `GET /api/config`（bug-911 已做
+   * 请求去重 + 失败退避），每个 Sheet 只取一次；取不到显式给原因，不隐藏字段。
+   */
+  const [proxy, setProxy] = useState<{ state: 'loading' | 'ok' | 'error'; value?: string }>({
+    state: 'loading',
+  })
+  useEffect(() => {
+    let cancelled = false
+    setProxy({ state: 'loading' })
+    getConfig()
+      .then((c) => {
+        if (cancelled) return
+        const p = c.proxy
+        const text = !p || p.mode === 'direct'
+          ? t('download.slot.proxyDirect')
+          : p.mode === 'system'
+            ? t('download.slot.proxySystem')
+            : p.url?.trim() || t('download.slot.proxyConfigUnknown')
+        setProxy({ state: 'ok', value: text })
+      })
+      .catch(() => {
+        if (!cancelled) setProxy({ state: 'error' })
+      })
+    return () => {
+      cancelled = true
+    }
+    // `t` 是稳定引用（i18n context），且 `getConfig` 自带去重；依赖只钉任务 id。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id])
+  const proxyText =
+    proxy.state === 'error'
+      ? t('download.slot.proxyConfigUnknown')
+      : proxy.state === 'loading'
+        ? SLOT_UNKNOWN
+        : proxy.value || SLOT_UNKNOWN
 
   // 源下标 → 网卡名 → 颜色
   const srcToIface = new Map<number, string>()
@@ -115,12 +153,29 @@ export function DownloadDetailSheet({
               ? formatBytesPair(item.downloaded, item.total_size)
               : formatBytes(item.downloaded)}
           </span>
-          <span className="font-mono text-accent">
-            {item.status === 'downloading' ? formatSpeed(item.speed) : '—'}
-          </span>
-          {item.status === 'downloading' && item.eta > 0 && (
-            <span className="font-mono">{t('download.detail.remaining', { eta: formatEta(item.eta) })}</span>
-          )}
+          {/* BUG-922：速度 / 剩余 / 代理三个值槽恒在（标题 + 内容），不再条件隐藏。
+              见 docs/standards/value-slot-standard.md。 */}
+          <ValueSlot
+            label={t('download.slot.speed')}
+            testId="download-detail-speed-slot"
+            value={item.status === 'downloading' ? formatSpeed(item.speed) : SLOT_UNKNOWN}
+            tone={item.status === 'downloading' ? 'accent' : 'muted'}
+          />
+          <ValueSlot
+            label={t('download.slot.eta')}
+            testId="download-detail-eta-slot"
+            value={
+              item.status === 'downloading' && item.eta > 0
+                ? formatEta(item.eta)
+                : SLOT_UNKNOWN
+            }
+          />
+          <ValueSlot
+            label={t('download.slot.proxyGlobal')}
+            testId="download-detail-proxy-slot"
+            value={proxyText}
+            title={t('download.slot.proxyGlobal') + ' · GET /api/config'}
+          />
           <span className="font-mono">
             {item.blocks_total ?? 0}
             {t('download.detail.blocksUnit')}

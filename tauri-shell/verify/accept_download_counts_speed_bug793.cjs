@@ -195,22 +195,32 @@ const numbersOf = (s) => (s.match(/\d+/g) || []).map(Number)
         const el = document.querySelector(sel)
         return el ? el.textContent.trim() : null
       }
+      const slot = document.querySelector('[data-testid="ingest-sheet-speed"]')
       return {
         speed: txt('[data-testid="ingest-sheet-speed"]'),
+        /* BUG-922：固定值槽 = 静态标题 + 一个值（data-value）。
+           新的合法形态是「速度 排队中」，标题和值都出现不再是双状态。 */
+        speedLabel: slot?.querySelector('span')?.textContent.trim() ?? null,
+        speedValue: slot?.getAttribute('data-value') ?? null,
         count: txt('[data-testid="ingest-sheet-count"]'),
         group: txt('[data-testid="ingest-group-progress"]'),
         entries: document.querySelectorAll('[data-testid="ingest-sheet-entry"]').length,
       }
     })
 
-    /* B1：槽里只能有一个状态 —— 不许「速度 -」占位与队列状态同时出现。 */
+    /* B1：槽里只能有**一个状态**（标题 + 值）；不许「速度 - 排队中」把
+       `—` 占位与队列原因拼成两个互斥状态（BUG-793 原病机）。
+       2026-11-11 强制标准下「速度 —」是合法单状态，不能再用裸正则禁掉。 */
     const speedBad =
-      !dom.speed ||
-      /速度\s*[-—]/.test(dom.speed) ||
-      (dom.speed.includes('速度') && dom.speed.includes('排队中')) ||
-      /[-—]\s*排队中/.test(dom.speed)
+      !dom.speed || !dom.speedLabel || !dom.speedValue ||
+      /[-—]\s*排队中/.test(dom.speed) ||
+      /排队中\s*[-—]/.test(dom.speed) ||
+      /速度\s*[-—]\s*排队中/.test(dom.speed)
     check('B1 ★ speed slot holds exactly one state (no "- 排队中" double state)',
-      !speedBad, `speed=${JSON.stringify(dom.speed)}`)
+      !speedBad, `speed=${JSON.stringify(dom.speed)} label=${JSON.stringify(dom.speedLabel)} value=${JSON.stringify(dom.speedValue)}`)
+    check('B1b ★ fixed slot keeps static label + value pair',
+      dom.speedLabel === '速度' && !!dom.speedValue,
+      `label=${JSON.stringify(dom.speedLabel)} value=${JSON.stringify(dom.speedValue)}`)
 
     const sheetNums = dom.count ? numbersOf(dom.count) : []
     check('B2 ★ sheet count = total 9 / downloaded 8 / pending 1 (byte truth)',

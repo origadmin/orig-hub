@@ -3,9 +3,10 @@ import { HelpCircle } from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
 import { Progress } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
+import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
 import { useTranslation } from '../../i18n'
 import {formatBytes, formatBytesPair, formatEta, formatSpeed, formatStamp} from '../../lib/utils'
-import { getCacheTaskItems } from '../../api/tg'
+import { getCacheTaskItems, tgDiag } from '../../api/tg'
 import type { GroupManifest } from '../../types'
 import { ingestDisplayName, ingestEntryCounts, isCacheActive } from './ingestGroups'
 import type { IngestGroup } from './ingestGroups'
@@ -131,6 +132,38 @@ export function IngestDetailSheet({
   const [selected, setSelected] = useState<Set<number>>(new Set())
   /** BUG-531：使用说明的展开态（带圈 ? 按钮控制；默认收起）。 */
   const [helpOpen, setHelpOpen] = useState(false)
+  /**
+   * BUG-921：明细里**恒在**的 TG 代理状态槽。真源是 `GET /api/tg/diag` 的 `proxy`
+   * （orig-tg 客户端当前实际使用的代理），不是主 APP 的 `/api/config`。
+   * 每个 Sheet 只拉一次（BUG-911 请求风暴教训）；失败不等于「没有代理」，
+   * 显式给「未知（诊断不可用）」。
+   */
+  const [proxy, setProxy] = useState<{
+    state: 'loading' | 'ok' | 'error'
+    addr?: string | null
+  }>({ state: 'loading' })
+  useEffect(() => {
+    let cancelled = false
+    setProxy({ state: 'loading' })
+    tgDiag()
+      .then((d) => {
+        if (!cancelled) setProxy({ state: 'ok', addr: d.proxy ?? null })
+      })
+      .catch(() => {
+        if (!cancelled) setProxy({ state: 'error' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [latest.id])
+  const proxyText =
+    proxy.state === 'error'
+      ? t('download.slot.proxyUnknown')
+      : proxy.state === 'loading'
+        ? SLOT_UNKNOWN
+        : proxy.addr?.trim()
+          ? proxy.addr.trim()
+          : t('download.slot.proxyDirect')
 
   // Esc 关闭（与 DownloadDetailSheet 同款）
   useEffect(() => {
@@ -381,37 +414,41 @@ export function IngestDetailSheet({
               {formatBytesPair(latest.itemBytes, latest.itemBytesTotal)}
             </span>
           )}
-          {/* BUG-524 ⑤ / BUG-793：速度槽**只放一个状态**。
-              旧实现把「速度 -」（无读数占位）与「排队中」（队列状态）塞进同一个
-              span ⇒ 用户读到「-排队中」，一个槽里两个互斥状态（原文「怎么2个状态?」）。
-              现在二者互斥：有真实速度就显示速度，没有速度只显示**原因**（排队中 /
-              已停滞 / 等待读数，BUG-776 的原因标注不丢），槽里永远只有一个可读状态。
-              另见 useIngestGroups.toCacheTask 补透传字节心跳，速度才可能真的算出来。 */}
-          {isActive && (
-            <span className="font-mono" data-testid="ingest-sheet-speed">
-              {liveSpeed > 0 ? (
-                <span className="text-success">
-                  {t('download.ingest.speedLabel', { speed: formatSpeed(liveSpeed) })}
-                </span>
-              ) : (
-                <span className="text-muted" data-testid="ingest-sheet-speed-stale">
-                  {latest.status === 'queued'
+          {/* BUG-922 强制标准：速度 / 剩余 / 代理三个值槽**恒在**（标题 + 内容）。
+              旧实现 `{isActive && …}` 在不下载时把字段整块删掉，用户既看不到标题
+              也看不到值区 —— 见 `docs/standards/value-slot-standard.md`。
+              槽里永远只有一个可读状态：真值 / 原因 / `—`，绝不把两个状态拼在一起
+              （BUG-524 ⑤ 的「-排队中」），也绝不拿 0 冒充读数。 */}
+          <ValueSlot
+            label={t('download.slot.speed')}
+            testId="ingest-sheet-speed"
+            value={
+              !isActive
+                ? SLOT_UNKNOWN
+                : liveSpeed > 0
+                  ? formatSpeed(liveSpeed)
+                  : latest.status === 'queued'
                     ? t('download.ingest.speedStaleQueued')
                     : stallSecs > 0
                       ? t('download.ingest.speedStall', {
                           m: Math.floor(stallSecs / 60),
                           s: Math.floor(stallSecs % 60),
                         })
-                      : t('download.ingest.speedStaleWaiting')}
-                </span>
-              )}
-            </span>
-          )}
-          {isActive && (
-            <span className="font-mono" data-testid="ingest-sheet-eta">
-              {t('download.ingest.etaLabel', { eta: formatEta(etaSec) })}
-            </span>
-          )}
+                      : t('download.ingest.speedStaleWaiting')
+            }
+            tone={isActive && liveSpeed > 0 ? 'accent' : 'muted'}
+          />
+          <ValueSlot
+            label={t('download.slot.eta')}
+            testId="ingest-sheet-eta"
+            value={isActive ? formatEta(etaSec) : SLOT_UNKNOWN}
+          />
+          <ValueSlot
+            label={t('download.slot.proxy')}
+            testId="ingest-sheet-proxy"
+            value={proxyText}
+            title={t('download.slot.proxy') + ' · GET /api/tg/diag'}
+          />
           <span className="font-mono">{formatStamp(latest.updatedAt)}</span>
           {latest.error && (
             <span className="truncate text-danger" title={latest.error}>
@@ -619,23 +656,32 @@ export function IngestDetailSheet({
                    */
                   const rowPct = e.hasBytes ? 100 : hasProgress ? Math.min(100, (bytesDone / bytesTotal) * 100) : 0
                   /**
-                   * 行级「已下载 / 总大小」（BUG-524 ②）——与 `download-row.md` §3 同口径：
-                   *   - 已下载行：只给文件大小（`X / X` 是重复形式，标准明令禁止）；
-                   *   - 其余行：`已下 / 共`；已下未知（未开始）就是 `0 B / 共`；
-                   *   - 总大小未知 ⇒ `—`（不拿 0 冒充）。
+                   * 行级「已下载 / 总大小」—— 唯一真源 `docs/standards/value-slot-standard.md §4`。
+                   *
+                   * BUG-917 实证：真实清单 `/api/tg/cache/tasks/263/items` 里 `photo` 条目
+                   * **没有 `size` 字段**；任务级 `itemBytes` 只属于唯一 in-flight 条目。
+                   * 旧实现把这两类「没有读数」都写成 `0 B / 总大小`，是把缺失测量
+                   * 冒充成「下载了 0 字节」，用户看到的就是「下载大小永远是 0」。
+                   * 现在：
+                   *   - 已完成且有大小 ⇒ 单值（`X / X` 重复形式仍禁止）；
+                   *   - 在传且有本行读数 ⇒ `已下 / 共` 紧凑形态；
+                   *   - 其余 ⇒ `— / 总大小` 或 `— / 未知`（分母未知也显式写出来）。
                    */
                   const fileSize =
                     typeof e.size === 'number' && e.size > 0 ? e.size : undefined
-                  const rowDoneBytes = hasProgress ? bytesDone : e.hasBytes ? fileSize : 0
                   const rowTotalBytes = hasProgress ? bytesTotal : fileSize
+                  const totalText =
+                    rowTotalBytes != null
+                      ? formatBytes(rowTotalBytes)
+                      : t('download.slot.unknownTotal')
                   const sizeText = e.hasBytes
                     ? fileSize != null
                       ? formatBytes(fileSize)
-                      : '—'
-                    : rowTotalBytes != null
+                      : `${SLOT_UNKNOWN} / ${totalText}`
+                    : hasProgress
                       ? /* BUG-575：共享单位紧凑形态，用户裁定双单位形态「间隔太大」 */
-                        formatBytesPair(rowDoneBytes ?? 0, rowTotalBytes)
-                      : '—'
+                        formatBytesPair(bytesDone!, bytesTotal!)
+                      : `${SLOT_UNKNOWN} / ${totalText}`
                   /**
                    * BUG-530：**标准状态词**（唯一真源 `docs/standards/download-status.md`）。
                    *
@@ -690,11 +736,12 @@ export function IngestDetailSheet({
                         downloadable && !isActive
                           ? 'cursor-pointer select-none hover:bg-border-subtle/50'
                           : '',
-                        // BUG-346：原先只给 `bg-accent/5` —— 在暗底行背景下与未选中
-                        // 行的差异肉眼不可辨，用户勾完看到的仍是「灰色的、没选上」。
-                        // 选中态必须有**边界**（描边）而不仅是底色深浅。
+                        // BUG-919（用户 2026-11-11：「绿框非常丑、非常难看」）：
+                        // 选中态不再是 accent 绿框。BUG-346 要求的「有边界」保留，
+                        // 但颜色改中性 —— `bg-surface-2` + 中性描边；绿只留给
+                        // 传输进度条与选中复选框。见 `value-slot-standard.md §5`。
                         // BUG-574：高亮跟显示层「有效选中」走（在传批次全部条目必然会被下载）。
-                        shownSelected ? 'bg-accent/10 ring-1 ring-accent/50' : '',
+                        shownSelected ? 'bg-surface-2 ring-1 ring-border-subtle' : '',
                       ].join(' ')}
                       title={
                         // BUG-547：状态词与日期**已各有独立列**，不再重复塞进 title

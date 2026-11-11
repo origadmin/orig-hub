@@ -3,11 +3,11 @@
 > 数据源：git-bug GraphQL 全量实体；规格 [`docs/rules/bug-flow-stack.md`](../rules/bug-flow-stack.md)；
 > 生成：`python scripts/bug_flow_stack.py --sync`。本文件与 `FLOW_SNAPSHOT.json` 入库、禁止手改。
 
-生成日期：2026-11-11　实体 919 / OPEN 71 / CLOSED 848　**P0 0**
+生成日期：2026-11-11　实体 921 / OPEN 73 / CLOSED 848　**P0 0**
 
 ## 本轮变化（实体一有更新即检出）
 
-- 新增 0 / 状态或巡检码变化 0 / 从 P0 消解 0 / 新进 P0 0
+- 新增 2 / 状态或巡检码变化 4 / 从 P0 消解 0 / 新进 P0 0
 - 巡检码计数：{"LEGACY_NO_FRAME": 904, "LEGACY_STALLED": 16}
 
 ## P0 待办栈（按复报优先、编号次之）
@@ -24,13 +24,15 @@
 
 | BUG | 状态 | 排期 | 出口条件 | 码 |
 |---|---|---|---|---|
+| BUG-925 | OPEN / stage:分析 | 2026-11-13 | `verify_bug327_sheet_selection.cjs` 迁移后 20/20 全绿，且反向变异（删 ind | OK |
+| BUG-924 | OPEN / stage:执行 | 2026-11-12 | 11 个脚本全部迁移到存活 testid，各自真跑有明确 verdict，MANIFEST 数字与实测一致 | OK |
 | BUG-923 | OPEN / stage:验证 | 2026-11-11 | 状态栈规格 + 脚本 + 快照入库、pre-push 与 CI 接线、自检 30/30、13 个关键实体 gate OK | OK |
-| BUG-922 | OPEN / stage:分析 | 2026-11-11 | 静止态速度/剩余标题与占位恒在，装回 isActive 整块条件渲染必判红 | OK |
-| BUG-921 | OPEN / stage:分析 | 2026-11-12 | 详情「代理」标题恒在、值区非空、取不到显式标原因；装回条件隐藏必判红 | OK |
+| BUG-922 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
+| BUG-921 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
 | BUG-920 | OPEN / stage:分析 | 2026-11-13 | 引擎任务行下发 proxy_mode / proxy_source，真 HTTP 回读一致，超时复现日志落 verify | OK |
-| BUG-919 | OPEN / stage:分析 | 2026-11-11 | 选中行无 ring-accent / border-accent、仍保留 data-selected，真截图核对 | OK |
+| BUG-919 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
 | BUG-918 | OPEN / stage:分析 | 2026-11-12 | 相册入队 messageIds 数等于组内条数；装回单条兜底必判红 | OK |
-| BUG-917 | OPEN / stage:分析 | 2026-11-11 | 未开始行不含 0 B/、含固定占位；装回 0 必判红 | OK |
+| BUG-917 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
 | BUG-916 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |
 | BUG-915 | OPEN / stage:分析 | 2026-11-13 | 季集各占一行、逐行推断集号、季号=已有季号最大值+1，三组反向变异判红 | OK |
 | BUG-914 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |

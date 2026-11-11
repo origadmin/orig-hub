@@ -3,6 +3,7 @@ import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Progress } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
+import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
 
 /**
  * 下载列表的**唯一行骨架**（BUG-570）。
@@ -62,8 +63,15 @@ export interface TaskRowProps {
   sourceTestId?: string
   progress: number
   active: boolean
-  /** 右侧速度读数（仅在途且有意义时给；给不出就不渲染，避免空占位的假读数） */
-  speedText?: string | null
+  /**
+   * 右侧速度读数 —— **固定值槽**（BUG-922，用户 2026-11-11 强制标准）。
+   * 槽位恒在，给不出读数就传 `—` 或原因文案，绝不再整段隐藏。
+   * 见 `docs/standards/value-slot-standard.md`。
+   */
+  speedText: string
+  /** 速度槽的静态标题（i18n；与值恒成对出现）。 */
+  speedLabel: string
+  speedTestId: string
   /** 元信息行读数集合（位置、字号全仓统一；内容由来源自己定） */
   meta: ReactNode
   /**
@@ -98,6 +106,8 @@ export function TaskRow({
   progress,
   active,
   speedText,
+  speedLabel,
+  speedTestId,
   meta,
   actions,
   actionsTestId,
@@ -111,7 +121,8 @@ export function TaskRow({
       {...(attrs ?? {})}
       className={
         'cursor-pointer rounded-lg border bg-surface p-4 transition-all duration-200 hover:border-accent/40 hover:bg-surface/80 ' +
-        (selected ? 'border-accent/60 bg-accent/5' : 'border-border-subtle')
+        /* BUG-919 / value-slot-standard §5：选中态用中性描边，不用 accent 绿框。 */
+        (selected ? 'border-border-subtle bg-surface-2' : 'border-border-subtle')
       }
       onClick={onOpenDetail}
       title={detailTitle}
@@ -164,15 +175,19 @@ export function TaskRow({
         </div>
       </div>
 
-      {/* 进度条 + 速度读数（同一行：条占满，速度独立一列。活跃时显示、非活跃隐藏，
-          绝不以「—」假绿占位 —— 见 docs/standards/download-progress.md §3） */}
+      {/* 进度条 + 速度槽（同一行：条占满，速度独立一列）。
+          BUG-922：槽位**恒在**——非活跃时显示「速度 —」，不再整段隐藏。
+          旧条款「非活跃时整段隐藏」已由 docs/standards/value-slot-standard.md 覆盖。 */}
       <div className="mt-3 flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <Progress value={progress} animated={active} tone="success" />
         </div>
-        {speedText ? (
-          <span className="shrink-0 font-mono text-xs tabular-nums text-accent">{speedText}</span>
-        ) : null}
+        <ValueSlot
+          label={speedLabel}
+          value={speedText || SLOT_UNKNOWN}
+          tone={active && speedText && speedText !== SLOT_UNKNOWN ? 'accent' : 'muted'}
+          testId={speedTestId}
+        />
       </div>
 
       {/* 元信息读数（全仓同一位置、同一字号） */}

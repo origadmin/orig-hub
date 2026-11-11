@@ -1,8 +1,9 @@
 /* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
  * - ingest-group-bytes: byteProgress != null（进度读数）/ byteProgress == null && itemBytes != null（已接收读数）两分支互斥，同时只渲染一处。
  */
-import { useState, type ReactNode } from 'react'
-import {formatBytes, formatBytesPair, formatStamp} from '../../lib/utils'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {formatBytes, formatBytesPair, formatSpeed, formatStamp} from '../../lib/utils'
+import { SLOT_UNKNOWN } from '../../components/ui/value-slot'
 import { hasLibraryLocator, hasTgLocator } from '../../hooks/useGoLibrary'
 import { sourceMessageUrl } from '../../lib/mediaSources'
 import type { TgCacheTask } from '../../types'
@@ -148,6 +149,35 @@ export function IngestGroupRow({
       只报总数，不再用 `latest.done/total` 冒充「已下载几条」（详见该函数注释）。 */
   const counts = ingestEntryCounts(latest, null)
   const hasByteTotal = (latest.itemBytesTotal ?? 0) > 0
+  /**
+   * BUG-922：折叠行的速度槽**恒在**。速度与明细 Sheet 同一真源口径 —— 两次
+   * `itemBytes / progressAt` 采样的差分；算不出就给原因或 `—`，绝不整段隐藏。
+   */
+  const rowSpeedSample = useRef<{ bytes: number; at: number } | null>(null)
+  const [rowSpeedBps, setRowSpeedBps] = useState(0)
+  useEffect(() => {
+    const bytes = latest.itemBytes
+    const at = latest.progressAt
+    if (!isActive || typeof bytes !== 'number' || typeof at !== 'number') {
+      rowSpeedSample.current = null
+      setRowSpeedBps(0)
+      return
+    }
+    const prev = rowSpeedSample.current
+    rowSpeedSample.current = { bytes, at }
+    if (!prev || at <= prev.at) return
+    const dtSec = (at - prev.at) / 1000
+    const dBytes = bytes - prev.bytes
+    if (dtSec <= 0 || dBytes <= 0) return
+    setRowSpeedBps(dBytes / dtSec)
+  }, [latest.itemBytes, latest.progressAt, isActive])
+  const rowSpeedFresh =
+    typeof latest.progressAt === 'number' && Date.now() - latest.progressAt < 15_000
+  const rowSpeedText = !isActive
+    ? SLOT_UNKNOWN
+    : rowSpeedFresh && rowSpeedBps > 0
+      ? formatSpeed(rowSpeedBps)
+      : t('download.ingest.speedStaleWaiting')
   const byteProgress =
     hasByteTotal && latest.itemBytes != null
       ? Math.min(100, (latest.itemBytes / latest.itemBytesTotal!) * 100)
@@ -297,6 +327,9 @@ export function IngestGroupRow({
       source={source}
       progress={progress}
       active={isActive}
+      speedText={rowSpeedText}
+      speedLabel={t('download.slot.speed')}
+      speedTestId="ingest-group-speed-slot"
       meta={
         <>
           {/* BUG-793：只报**条目总数**（与明细 Sheet 同一真源）。完成数的唯一出口

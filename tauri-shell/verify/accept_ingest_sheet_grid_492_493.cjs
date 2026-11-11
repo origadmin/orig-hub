@@ -90,7 +90,7 @@ async function main() {
     await waitCount(page, 'nav-download', 1, 60000)
     await clickTestId(page, 'nav-download')
 
-    await waitCount(page, 'ingest-group-header', 1, 60000)
+    await waitCount(page, 'ingest-group-row', 1, 60000)
 
     /**
      * 先找「确有在传条目」的那一组：条目级字节（BUG-492 ②）只在这一组有读数。
@@ -98,7 +98,7 @@ async function main() {
      * —— 那时进度断言改判「没有在传 = 确实没有读数」，不静默跳过。
      */
     const headerCount = await page.evaluate(
-      () => document.querySelectorAll('[data-testid="ingest-group-header"]').length,
+      () => document.querySelectorAll('[data-testid="ingest-group-row"]').length,
     )
     let inflightProbe = null
     for (let i = 0; i < Math.min(headerCount, 10); i += 1) {
@@ -108,7 +108,7 @@ async function main() {
         return true
       })
       await sleep(350)
-      await clickTestId(page, 'ingest-group-header', i)
+      await clickTestId(page, 'ingest-group-row', i)
       await waitCount(page, 'ingest-detail-sheet', 1, 20000)
       await waitCount(page, 'ingest-sheet-entry', 1, 20000)
       const info = await page.evaluate(() => {
@@ -134,7 +134,7 @@ async function main() {
           return true
         })
         await sleep(350)
-        await clickTestId(page, 'ingest-group-header', 0)
+        await clickTestId(page, 'ingest-group-row', 0)
         await waitCount(page, 'ingest-detail-sheet', 1, 20000)
         await waitCount(page, 'ingest-sheet-entry', 2, 40000)
       }
