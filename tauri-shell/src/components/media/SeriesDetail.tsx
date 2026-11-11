@@ -2611,10 +2611,12 @@ export function SeriesDetail(props: {
             属 BUG-369 教训里的「判据与诉求方向相反」。最小 diff 优先。
           */}
           {/*
-            多选态的动作条（用户 2026-11-02 第 1 条）。
+            多选态的动作条（用户 2026-11-02 第 1 条；BUG-930 2026-11-12 红线收窄）。
             位置：选集器**上方**（TAB 之下），因为它作用于「下面的这份清单」；
             不塞进标题行（340px 宽塞不下，且标题行只允许一颗主按钮）。
-            播放选中 = 唯一实心按钮；全选是清单级动作（`secondary` 文字按钮）。
+            BUG-930：本行**只保留播放相关**（全选 + 播放选中）——「下面的列表专供播放」。
+            「移到指定集 / 打包选中」已迁出到独立的 `series-organize-bar`（见下方），
+            作为单独功能，不再与播放多选混在同一行（用户判定混在一起「逻辑有问题」）。
           */}
           {selectMode ? (
             <div
@@ -2638,6 +2640,34 @@ export function SeriesDetail(props: {
                 {allPicked ? t('media.series.selectNone') : t('media.series.selectAll')}
               </button>
               <span className="min-w-0 flex-1" />
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="xs"
+                className="h-7 shrink-0 px-2 text-[11px]"
+                disabled={pickedEp.size === 0}
+                onClick={playPicked}
+                title={t('media.series.playSelectedHint')}
+                data-testid="series-play-selected"
+              >
+                {t('media.series.playSelected', { n: pickedEp.size })}
+              </Button>
+            </div>
+          ) : null}
+          {/*
+            BUG-930（2026-11-12 红线）：**批量整理 = 单独功能**，与播放多选条分离。
+            旧的「移到指定集 / 打包选中」混在播放多选条里（series-select-bar），
+            既是「列表专供播放」的噪音，逻辑也互相缠绕（用户判定「逻辑有问题」）。
+            现在独立成一条**整理**按钮行：虚线边框 + 「整理」标签，明确与播放区分；
+            列表本身（episode-picker）只承载播放相关多选。testid 保留（series-move-selected /
+            series-pack-selected），既有验收脚本仍可定位，只是归属到整理行。
+          */}
+          {selectMode ? (
+            <div
+              className="flex shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border-subtle bg-surface-2/40 px-2 py-1"
+              data-testid="series-organize-bar"
+            >
+              <span className="shrink-0 text-[11px] font-medium text-muted">整理</span>
+              <span className="min-w-0 flex-1" />
               {/* BUG-771 替换：批量「移到指定集」—— 旧「勾选一批 → 拆到某一集」由此承接，
                   走同一个 move 引擎（不重编号、不后移，被占并入备用来源）。 */}
               <Button
@@ -2652,17 +2682,6 @@ export function SeriesDetail(props: {
                 data-testid="series-move-selected"
               >
                 {t('media.series.moveSelected', { n: pickedEp.size })}
-              </Button>
-              <Button
-                variant={TONE_VARIANT.primary}
-                size="xs"
-                className="h-7 shrink-0 px-2 text-[11px]"
-                disabled={pickedEp.size === 0}
-                onClick={playPicked}
-                title={t('media.series.playSelectedHint')}
-                data-testid="series-play-selected"
-              >
-                {t('media.series.playSelected', { n: pickedEp.size })}
               </Button>
               <Button
                 variant={TONE_VARIANT.secondary}
