@@ -92,6 +92,13 @@ jobs:
       - name: Bug registry consistency
         run: python3 scripts/check-bugs.py
 
+      # BUG-923 / docs/rules/bug-flow-stack.md §7：状态栈门禁。CI runner 没有
+      # git-bug webui，故用 `--sync` 生成并入库的派生快照跑同一份栈帧结构。
+      - name: Defect flow stack (self-test + offline gate)
+        run: |
+          python3 scripts/bug_flow_stack.py --self-test
+          python3 scripts/bug_flow_stack.py --snapshot --check
+
       - name: Commit message policy (English only; fix must cite BUG-<id>)
         shell: bash
         run: |

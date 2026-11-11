@@ -39,4 +39,23 @@ run_gate() {
 run_gate check-bugs.py "bug registry" --quiet
 run_gate check-decisions.py "decision decidability"
 
+# BUG-923 / docs/rules/bug-flow-stack.md §7：缺陷状态栈交付门禁。
+# 没有 webui 的机器用**入库快照**跑同一份栈帧，绝不静默跳过。
+# `--from-log` 从「尚未推送的提交信息」取本轮引用的 BUG 编号。
+FLOW="$ROOT/scripts/bug_flow_stack.py"
+if [ ! -f "$FLOW" ]; then
+  echo "pre-push: FAIL - scripts/bug_flow_stack.py missing (flow-stack gate is required)" >&2
+  rc=1
+else
+  "$PY" "$FLOW" --self-test || rc=1
+  if [ -n "${GITBUG_GRAPHQL:-}" ]; then
+    "$PY" "$FLOW" --url "$GITBUG_GRAPHQL" --check || rc=1
+    "$PY" "$FLOW" --url "$GITBUG_GRAPHQL" --gate --from-log || rc=1
+  else
+    echo "pre-push: GITBUG_GRAPHQL unset -> offline snapshot flow-stack gate"
+    "$PY" "$FLOW" --snapshot --check || rc=1
+    "$PY" "$FLOW" --snapshot --gate --from-log || rc=1
+  fi
+fi
+
 exit $rc
