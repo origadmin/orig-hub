@@ -175,9 +175,9 @@ function SourceGlyph({ source }: { source: string }) {
  * 必须整体参与父容器的 `flex-wrap`：拆开会让「视频」落在上一行、「10」落在下一行，
  * 值失去键就变成孤立的数字。`whitespace-nowrap` 保证键值不被折断。
  */
-function SeriesFact(props: { label: string; value: string | number; mono?: boolean }) {
+function SeriesFact(props: { label: string; value: string | number; mono?: boolean; title?: string }) {
   return (
-    <div className="flex shrink-0 items-baseline gap-1 whitespace-nowrap">
+    <div className="flex shrink-0 items-baseline gap-1 whitespace-nowrap" title={props.title}>
       <dt className="text-muted">{props.label}</dt>
       <dd className={props.mono ? 'font-mono tabular-nums text-fg-mid' : 'text-fg-mid'}>
         {props.value}
@@ -2383,11 +2383,13 @@ export function SeriesDetail(props: {
                 <SeriesFact
                   label={t('media.series.factCached')}
                   value={`${cachedEpCount}/${detail.episodes.length}`}
+                  title={t('media.series.factCachedHint')}
                 />
                 {/* 来源分布：各集主来源的聚合，与「已缓存」是两件事（来源 ≠ 有无字节）。 */}
                 <SeriesFact
                   label={t('media.series.factSource')}
                   value={`${t('source.local')} ${srcLocalCount} · ${t('source.tg')} ${srcTgCount}`}
+                  title={t('media.series.factSourceHint')}
                 />
                 {/* 入库日期：0 / 缺省时 `fmtDate` 返回空串（不显示 1970），故整项不渲染。 */}
                 {fmtDate(detail.createdAt) ? (
