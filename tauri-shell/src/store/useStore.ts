@@ -36,6 +36,7 @@ import { logTgReason } from '../lib/tgReason'
 import { splitClearHistoryRows } from '../domains/download/clearSources'
 import { t } from '../i18n'
 import type { AddDownloadRequest, ViewerItem } from '../types'
+import type { AppNotification, NotificationInput } from './notifications'
 
 const SETTINGS_KEY = 'orig-hub:settings'
 const ACCOUNTS_KEY = 'orig-hub:accounts'
@@ -294,6 +295,8 @@ interface DownloadState {
   error: string | null
   /** 全局瞬时提示（toast）：按钮/操作失败时的用户可见反馈，避免“点击无反应” */
   toast: string | null
+  /** 通知中心（BUG-942）：右下角 toast 弹窗 + 状态栏查看列表的统一数据源。 */
+  notifications: AppNotification[]
   /**
    * 全局媒体播放器（模块无关）：打开时整个内容区切换为播放器页（不带任何模块信息），TG/媒体库共用。
    *
@@ -514,6 +517,12 @@ interface DownloadState {
   clearToast: () => void
   /** 全局瞬时提示（信息/成功类）：失败走 `setError`，信息类不该被染成错误样式。 */
   setToast: (msg: string) => void
+  /** 推一条通知；返回其 id（相同 id 再次 push 会原地替换，不重复堆叠）。 */
+  pushNotification: (n: NotificationInput) => string
+  /** 消除一条通知。 */
+  dismissNotification: (id: string) => void
+  /** 清空所有通知。 */
+  clearNotifications: () => void
 }
 
 /**
@@ -576,6 +585,7 @@ export const useStore = create<DownloadState>((set, get) => ({
   loading: false,
   error: null,
   toast: null,
+  notifications: [],
   categories: [],
   categoryFilter: null,
   pendingMediaFocus: null,
@@ -938,6 +948,19 @@ export const useStore = create<DownloadState>((set, get) => ({
   setError: (e) => set({ error: e, toast: e }),
   clearToast: () => set({ toast: null }),
   setToast: (msg) => set({ toast: msg }),
+
+  pushNotification: (n) => {
+    const id = n.id ?? `n-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    set((s) => {
+      const next = s.notifications.filter((x) => x.id !== id)
+      next.unshift({ ...n, id, createdAt: Date.now() })
+      return { notifications: next }
+    })
+    return id
+  },
+  dismissNotification: (id) =>
+    set((s) => ({ notifications: s.notifications.filter((x) => x.id !== id) })),
+  clearNotifications: () => set({ notifications: [] }),
 
   viewer: null,
   /* BUG-723：开新会话必须复位「隐藏」—— 否则隐藏态下点另一个视频，

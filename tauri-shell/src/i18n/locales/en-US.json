@@ -1707,5 +1707,8 @@
   "proxy.system.desc": "Use the system proxy settings",
   "plugins.proxySupport": "Proxy support",
   "plugins.proxyRequired": "Proxy required",
-  "plugins.proxyOptional": "Proxy optional"
+  "plugins.proxyOptional": "Proxy optional",
+  "notifications.title": "Notifications",
+  "notifications.clear": "Clear",
+  "notifications.empty": "No notifications"
 }

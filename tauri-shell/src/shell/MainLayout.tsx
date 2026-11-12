@@ -24,6 +24,7 @@ import { IngestPopover } from './IngestPopover'
 import { EngineStatusPopover } from './EngineStatusPopover'
 import { PluginStatusPill } from './PluginStatusPill'
 import { StatusBarDebug } from './StatusBarDebug'
+import { NotificationCenter } from './NotificationCenter'
 import { useStore } from '../store/useStore'
 import { selectActiveSpeedLabel, selectHasActiveSpeed } from '../store/selectors'
 import { CONN_DOT, CONN_LABEL, useConnState } from '../store/connState'
@@ -678,6 +679,8 @@ function fmtClock(ts: number): string {
                   <span className="font-mono text-accent">{activeSpeedLabel}</span>
                 )}
               </button>
+              {/* BUG-942：通知中心入口（铃铛 + 查看列表）。纯固定覆盖层，不进布局流。 */}
+              <NotificationCenter />
             </div>
           </footer>
 

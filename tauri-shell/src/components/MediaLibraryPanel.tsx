@@ -1338,6 +1338,29 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const hasDownSource = downSources.length > 0
   const downSourceLabels = downSources.map((s) => t(sourceLabelKey(s))).join('、')
 
+  // BUG-942：来源服务（TG）离线提示从内联横幅迁到右下角通知中心（带重连操作）。
+  // 不进入任何布局流，避免影响视图样式；唯一渲染点即通知中心铃铛 + 右下角 toast。
+  useEffect(() => {
+    const store = useStore.getState()
+    if (!backendDown && hasDownSource) {
+      store.pushNotification({
+        id: 'tg-offline',
+        kind: 'warn',
+        message: t('media.sourceOfflineHint', { sources: downSourceLabels }),
+        actions: [
+          {
+            label: t('media.reconnectSource'),
+            testid: 'tg-reconnect',
+            onClick: () => void reconnectSources(),
+          },
+        ],
+        ttl: 8000,
+      })
+    } else {
+      store.dismissNotification('tg-offline')
+    }
+  }, [backendDown, hasDownSource, downSourceLabels, t, reconnectSources])
+
   // ---------- 选择 ----------
   // `useCallback`：卡片已 `memo` 化（BUG-026），回调每次渲染换新引用会让 memo 全落空。
   const toggleSelect = useCallback((id: number, _shiftKey: boolean) => {
@@ -1919,29 +1942,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           </div>
         ) : null}
 
-        {/*
-          来源后端不可用的**非阻断**提示（S3）：
-          TG 没起只意味着「暂时不能原路取回字节」，库本身照常可浏览可管理。
-          这里写死成整页占位是错的——那是把「一个来源不可用」渲染成「库不可用」。
-        */}
-        {!backendDown && hasDownSource && view !== 'seriesDetail' ? (
-          <div
-            className="flex shrink-0 items-center gap-2 px-3 py-1 text-[11px] text-muted"
-            data-testid="media-source-offline-banner"
-          >
-            <span className="min-w-0 flex-1 truncate">
-              {t('media.sourceOfflineHint', { sources: downSourceLabels })}
-            </span>
-            <Button
-              size="xs"
-              variant={TONE_VARIANT.toolbar}
-              className="h-6 px-2 text-[11px]"
-              onClick={() => void reconnectSources()}
-            >
-              {t('media.reconnectSource')}
-            </Button>
-          </div>
-        ) : null}
+        {/* BUG-942：来源离线提示已迁至右下角通知中心（由下方 useEffect 推送 `tg-offline` 通知，
+            带重连操作），不再内联为顶部横幅，避免影响任何视图的全局样式。 */}
 
         {/* 内容区 */}
         {/*
@@ -2006,8 +2008,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                经 filesActions 注册表接线（见 backFromSeriesRef）。 */
             onChanged={() => void refreshAll()}
             onError={(m) => setError(m)}
-            sourceOffline={hasDownSource ? { labels: downSourceLabels } : undefined}
-            onReconnectSource={reconnectSources}
             onCreateTag={async (name) => {
               try {
                 const r = await createTag(name)

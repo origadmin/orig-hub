@@ -1,0 +1,189 @@
+import { useEffect, useState } from 'react'
+import { Bell } from 'lucide-react'
+import { useStore } from '../store/useStore'
+import { useTranslation } from '../i18n'
+import {
+  NOTIFICATION_KIND_DOT,
+  NOTIFICATION_KIND_STYLE,
+  type AppNotification,
+} from '../store/notifications'
+
+/**
+ * 通知中心（BUG-942）：状态栏右下角的铃铛 + 查看列表，加上右下角 toast 弹窗栈。
+ *
+ * 设计约束（用户裁定「为了不影响样式」）：本组件**不进入任何布局流** —— 铃铛是状态栏里
+ * 一颗 `shrink-0` 按钮，列表与 toast 栈都是 `fixed` 覆盖层，绝不撑高/改形任何现有栏。
+ *
+ * 数据模型：`store.notifications` 是「历史 + 持久状态」的唯一真源 —— 缺口状态 / TG 离线这类
+ * 持久通知会一直留在里面，直到条件解除被 `dismissNotification`。右下角 toast 只是其中的
+ * 「近期弹出」视图（由本地 `toastIds` 管理，带 `ttl` 的到时自动从视图移出，但不删 store，
+ * 因此仍能在列表里回顾）；点 ✕（toast 或列表行）才真正从 store 消除。
+ */
+export function NotificationCenter() {
+  const notifications = useStore((s) => s.notifications)
+  const dismiss = useStore((s) => s.dismissNotification)
+  const clearAll = useStore((s) => s.clearNotifications)
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [toastIds, setToastIds] = useState<string[]>([])
+
+  // 维护「近期弹出」的 toast 视图：新通知进入；带 ttl 的到时移出（仅视图，不删 store）；
+  // 被消除（✕ 或条件解除）的通知同步移出。
+  useEffect(() => {
+    const storeIds = notifications.map((n) => n.id)
+    const added = notifications.filter((n) => !toastIds.includes(n.id))
+    if (added.length > 0) {
+      setToastIds((prev) => [...prev, ...added.map((n) => n.id)])
+      for (const n of added) {
+        if (n.ttl && n.ttl > 0) {
+          window.setTimeout(() => {
+            setToastIds((prev) => prev.filter((id) => id !== n.id))
+          }, n.ttl)
+        }
+      }
+    }
+    if (toastIds.some((id) => !storeIds.includes(id))) {
+      setToastIds((prev) => prev.filter((id) => storeIds.includes(id)))
+    }
+  }, [notifications, toastIds])
+
+  const unread = notifications.length
+  const toastList = notifications.filter((n) => toastIds.includes(n.id))
+
+  return (
+    <>
+      {/* 铃铛：状态栏右下角入口，带未读角标 */}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title={t('notifications.title')}
+        className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-fg-mid"
+        data-testid="notification-bell"
+      >
+        <Bell className="h-4 w-4" />
+        {unread > 0 ? (
+          <span
+            className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-medium leading-none text-white"
+            data-testid="notification-badge"
+          >
+            {unread > 99 ? '99+' : unread}
+          </span>
+        ) : null}
+      </button>
+
+      {/* 查看列表：点击铃铛展开的右下角浮层（固定定位，不进布局流） */}
+      {open ? (
+        <div
+          className="fixed bottom-9 right-3 z-[120] w-80 max-w-[92vw] rounded-lg border border-border bg-surface shadow-xl"
+          data-testid="notification-list"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+            <span className="text-[12px] font-medium text-fg-strong">{t('notifications.title')}</span>
+            <button
+              type="button"
+              onClick={clearAll}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+              data-testid="notification-clear"
+            >
+              {t('notifications.clear')}
+            </button>
+          </div>
+          <div className="max-h-80 overflow-y-auto py-1">
+            {notifications.length === 0 ? (
+              <p
+                className="px-3 py-4 text-center text-[11px] text-muted"
+                data-testid="notification-empty"
+              >
+                {t('notifications.empty')}
+              </p>
+            ) : (
+              notifications.map((n) => (
+                <ListRow key={n.id} n={n} onDismiss={() => dismiss(n.id)} />
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* toast 弹窗栈：右下角（固定定位，不进布局流）。瞬时就绪、常驻留列表。 */}
+      <div className="pointer-events-none fixed bottom-3 right-3 z-[110] flex w-80 max-w-[92vw] flex-col gap-2">
+        {toastList.map((n) => (
+          <ToastCard key={n.id} n={n} onDismiss={() => dismiss(n.id)} />
+        ))}
+      </div>
+    </>
+  )
+}
+
+function ToastCard({ n, onDismiss }: { n: AppNotification; onDismiss: () => void }) {
+  return (
+    <div
+      className={`pointer-events-auto rounded-lg border px-3 py-2 shadow-lg ${NOTIFICATION_KIND_STYLE[n.kind]}`}
+      data-testid="notification-toast"
+    >
+      <div className="flex items-start gap-2">
+        <span className="min-w-0 flex-1 text-[12px] leading-snug">{n.message}</span>
+        {n.actions?.map((a) => (
+          <button
+            key={a.label}
+            type="button"
+            onClick={a.onClick}
+            data-testid={a.testid}
+            className="shrink-0 rounded bg-accent/15 px-2 py-0.5 text-[11px] text-accent hover:bg-accent/25"
+          >
+            {a.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="dismiss"
+          className="shrink-0 rounded px-1 text-[11px] text-muted hover:bg-surface-2"
+          data-testid="notification-toast-close"
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ListRow({ n, onDismiss }: { n: AppNotification; onDismiss: () => void }) {
+  return (
+    <div
+      className="flex items-start gap-2 px-3 py-2 hover:bg-surface-2/50"
+      data-testid="notification-row"
+    >
+      <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${NOTIFICATION_KIND_DOT[n.kind]}`} />
+      <div className="min-w-0 flex-1">
+        <p className="text-[12px] leading-snug text-fg-strong">{n.message}</p>
+        {n.detail ? <p className="mt-0.5 text-[11px] text-muted">{n.detail}</p> : null}
+        {n.actions && n.actions.length > 0 ? (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {n.actions.map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                onClick={a.onClick}
+                data-testid={a.testid}
+                className="shrink-0 rounded bg-accent/15 px-2 py-0.5 text-[11px] text-accent hover:bg-accent/25"
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="dismiss"
+        className="shrink-0 rounded px-1 text-[11px] text-muted hover:bg-surface-2"
+        data-testid="notification-row-dismiss"
+      >
+        ✕
+      </button>
+    </div>
+  )
+}

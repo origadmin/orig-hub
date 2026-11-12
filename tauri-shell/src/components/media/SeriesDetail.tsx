@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../../store/useStore'
+import type { NotificationAction } from '../../store/notifications'
 import {
   AlertTriangle,
   Check,
@@ -434,11 +435,6 @@ export function SeriesDetail(props: {
    * 打开剧集详情并把右栏停在这一集 —— 用户点的是一条内容，停在第一集等于又跳错一次。
    */
   initialFocusItemId?: number | null
-  /** BUG-937：来源离线（非阻断）提示。详情视图内、工具条之下渲染（主次：工具栏在上、
-   *  提示在下）；列表/网格视图由 MediaLibraryPanel 顶部横幅承载，不传此 prop。 */
-  sourceOffline?: { labels: string }
-  /** BUG-937：重连来源后端（同 MediaLibraryPanel 的 reconnectSources）。 */
-  onReconnectSource?: () => void
 }) {
   const { t } = useTranslation()
   const { detail, tags, onError, onChanged } = props
@@ -483,13 +479,17 @@ export function SeriesDetail(props: {
    * 不弹面板、不离开本页；进度去格式转换页看。失败走 `onError`
    * （ffmpeg 未就绪时后端 422 带原因，界面如实转述）。
    */
-  const [directMsg, setDirectMsg] = useState<string | null>(null)
   const directEnqueue = useCallback(
     (itemId: number) => {
       createTranscodeJob(itemId, { ...DEFAULT_TRANSCODE_PARAMS })
         .then((job) => {
-          setDirectMsg(t('media.episode.transcodeQueued', { id: job.id }))
-          window.setTimeout(() => setDirectMsg(null), 5000)
+          // BUG-942：回执迁至右下角通知中心（不再内联 fixed toast）。
+          useStore.getState().pushNotification({
+            id: `transcode-${itemId}`,
+            kind: 'success',
+            message: t('media.episode.transcodeQueued', { id: job.id }),
+            ttl: 5000,
+          })
         })
         .catch((e: unknown) => props.onError?.(e instanceof Error ? e.message : String(e)))
     },
@@ -1152,6 +1152,42 @@ export function SeriesDetail(props: {
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setCachingGap(false))
   }
+
+  // BUG-942：缺口状态（缺字节 / 组清单真缺口）统一收口到右下角通知中心，
+  // 不再内联（修复「文本移走、按钮留下」的半截改动）。文本与操作按钮合并成同一条通知。
+  useEffect(() => {
+    const store = useStore.getState()
+    const gapActive =
+      missingCount > 0 || (manifest != null && manifest.total > 0 && gapCount > 0)
+    if (!gapActive) {
+      store.dismissNotification('series-gap')
+      return
+    }
+    const message =
+      manifest != null && manifest.total > 0 && gapCount > 0
+        ? t('media.series.gapBar', {
+            gap: gapCount,
+            total: manifest.total,
+            slotted: manifest.slotted,
+          })
+        : t('media.series.cacheMissing', { n: missingCount })
+    const actions: NotificationAction[] = []
+    if (missingCount > 0) {
+      actions.push({
+        label: t('media.series.fillMissing', { n: missingCount }),
+        testid: 'series-recache-missing',
+        onClick: () => cacheMissingEpisodes(),
+      })
+    }
+    if (manifest != null && manifest.total > 0 && gapCount > 0) {
+      actions.push({
+        label: t('media.series.cacheGap'),
+        testid: 'series-recache-gap',
+        onClick: () => cacheGap(),
+      })
+    }
+    store.pushNotification({ id: 'series-gap', kind: 'warn', message, actions, ttl: 8000 })
+  }, [missingCount, gapCount, manifest?.total, manifest?.slotted, t])
 
   /**
    * 人工**拆剧**（D22-A⑥ / BUG-292 误并出口）：把选中条目移入新建手工剧集。
@@ -2101,43 +2137,8 @@ export function SeriesDetail(props: {
               {t('media.series.delete')}
             </Button>
           </div>
-          {/* 详情视图顶部静态状态区（BUG-937 + 缺口条文本）：TG 离线提示与「组内缺口」
-              两行常驻、全部可见、不滚动/不轮播（持久状态不能隐藏）。缺口条的两颗动作按钮
-              （补全缺失 / 补缺口）留在选集器上方原位（series-gap-bar），此处只放文本。 */}
-          <div className="flex min-w-0 flex-col gap-1 pt-0.5 text-[11px] text-muted">
-            {props.sourceOffline ? (
-              <div className="flex items-center gap-2" data-testid="media-source-offline-banner">
-                <span className="min-w-0 flex-1 truncate">
-                  {t('media.sourceOfflineHint', { sources: props.sourceOffline.labels })}
-                </span>
-                {props.onReconnectSource ? (
-                  <Button
-                    size="xs"
-                    variant={TONE_VARIANT.toolbar}
-                    className="h-6 px-2 text-[11px]"
-                    onClick={() => void props.onReconnectSource!()}
-                  >
-                    {t('media.reconnectSource')}
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-            {(missingCount > 0 ||
-              (manifest != null && manifest.total > 0 && gapCount > 0)) ? (
-              <div className="flex items-center gap-1.5" data-testid="series-gap-status">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                <span className="min-w-0 flex-1 truncate">
-                  {manifest != null && manifest.total > 0 && gapCount > 0
-                    ? t('media.series.gapBar', {
-                        gap: gapCount,
-                        total: manifest.total,
-                        slotted: manifest.slotted,
-                      })
-                    : t('media.series.cacheMissing', { n: missingCount })}
-                </span>
-              </div>
-            ) : null}
-          </div>
+          {/* BUG-942：TG 离线提示与「组内缺口」已迁至右下角通知中心（铃铛 + toast），
+              此处不再内联任何状态文本，避免改动全局样式。 */}
         </div>
         {/* ============ 左栏：总览 + 选集器 ============ */}
         {/* 左栏硬契约（BUG-936 修复回归）：APP 标准窗口 1200×780；dev WEB 可缩放不作标准。
@@ -2660,53 +2661,8 @@ export function SeriesDetail(props: {
               BUG-269 的双 disclosure 矛盾随之消失，介绍区 `series-desc-toggle` 不受影响）。 */}
           {/* 头部行已并入上方 Tab 行（BUG-593）：「播放全部」在 Tab 行右端，
               「缓存缺失 N 集」并入下方缺口条 —— 这一行不再单独存在。 */}
-          {/*
-            BUG-593（第五次修正）：**缺口条**把两个「缺」指标合并成一条。
-
-            ① `series-recache-missing`（无字节分集数，BUG-261）
-            ② `series-recache-gap` / `series-gap-bar`（组清单真缺口，BUG-296）
-
-            合并理由：它们在说同一件事（这部剧缺了什么），分两行就是两处琥珀色噪音。
-            用户 2026-10-30 否掉「缺字节 N」占着 Tab 行 —— 它原来**恒渲染**（N=0 时禁用态），
-            Tab 行里就永远挂着一条琥珀色。现在：两者都为 0 ⇒ **整条不渲染**。
-            能力一个都没丢 —— 两颗按钮都在这条里（`N` 随数据实时派生）。
-          */}
-          {missingCount > 0 || (manifest != null && manifest.total > 0 && gapCount > 0) ? (
-            <div
-              className="flex items-center gap-2 px-1 py-1"
-              data-testid="series-gap-bar"
-              data-gap={gapCount}
-              data-total={manifest?.total ?? 0}
-              data-missing={missingCount}
-            >
-              {missingCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={cacheMissingEpisodes}
-                  disabled={cachingMissing}
-                  className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-amber-500 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent"
-                  title={t('media.series.cacheMissing', { n: missingCount })}
-                  data-testid="series-recache-missing"
-                >
-                  <CloudOff className="h-3 w-3" />
-                  {t('media.series.fillMissing', { n: missingCount })}
-                </button>
-              ) : null}
-              {manifest != null && manifest.total > 0 && gapCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={cacheGap}
-                  disabled={cachingGap}
-                  className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-amber-500 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent"
-                  title={t('media.series.cacheGapHint')}
-                  data-testid="series-recache-gap"
-                >
-                  <CloudOff className="h-3 w-3" />
-                  {t('media.series.cacheGap')}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          {/* BUG-942：缺口补缓存的两颗操作（补全缺失 / 补缺口）已随缺口通知迁至
+              右下角通知中心（`series-gap` 通知的 action），此处不再内联按钮。 */}
           {/*
             BUG-427（用户第六次报「播放按钮位置拍板错乱」）：行尾是
             `[▶][时长]`，而该列是 `auto` 宽 + 整行右对齐 ⇒
@@ -2766,15 +2722,7 @@ export function SeriesDetail(props: {
               </Button>
             </div>
           ) : null}
-          {/* BUG-759：直转入队成功的瞬时回执（失败走 onError 通道）。 */}
-          {directMsg ? (
-            <div
-              className="fixed bottom-5 right-5 z-50 rounded-md border border-success/40 bg-success/10 px-3 py-1.5 text-[11px] text-success shadow-lg"
-              data-testid="series-transcode-notice"
-            >
-              {directMsg}
-            </div>
-          ) : null}
+          {/* BUG-942：直转 / 打包回执已迁至右下角通知中心（不再内联 fixed toast）。 */}
           <CollectionPackDialog
             open={packOpen}
             onClose={() => setPackOpen(false)}
@@ -2782,8 +2730,13 @@ export function SeriesDetail(props: {
             itemIds={packIds}
             onError={(msg) => props.onError?.(msg)}
             onQueued={(jobId, count) => {
-              setDirectMsg(`已打包 ${count} 个源（合集任务 #${jobId}），进度去格式转换页看`)
-              window.setTimeout(() => setDirectMsg(null), 5000)
+              // BUG-942：回执迁至右下角通知中心。
+              useStore.getState().pushNotification({
+                id: `pack-${jobId}`,
+                kind: 'success',
+                message: `已打包 ${count} 个源（合集任务 #${jobId}），进度去格式转换页看`,
+                ttl: 5000,
+              })
             }}
           />
           <div

@@ -1707,5 +1707,8 @@
   "proxy.dl.sub": "HTTP(S) 下载与探测；决定这类内容是否需要走代理",
   "proxy.dl.effective": "下载当前生效",
   "proxy.system": "系统代理",
-  "proxy.system.desc": "使用系统代理设置"
+  "proxy.system.desc": "使用系统代理设置",
+  "notifications.title": "通知",
+  "notifications.clear": "清空",
+  "notifications.empty": "暂无通知"
 }
