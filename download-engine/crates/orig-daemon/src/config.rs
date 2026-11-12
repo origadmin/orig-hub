@@ -245,6 +245,8 @@ pub struct Config {
     pub download_proxy: ProxyChannelConfig,
     /// Telegram 通道的三档选择；**仅 Independent 生效**。
     pub tg_proxy: ProxyChannelConfig,
+    /// HTTP(S) 出口通道的三档选择；**仅 Independent 生效**（BUG-948：与下载、TG 显式分卡）。
+    pub http_proxy: ProxyChannelConfig,
     /// TG 可选插件：true 时 daemon 拉起 orig-tg 子服务（注入主配置代理），false 时终止并隐藏模块。
     pub tg_enabled: bool,
     /// TG MTProto 应用凭证 api_id（`[tg]` 段；orig-tg real 模式，非空才注入）。
@@ -275,6 +277,7 @@ impl Default for Config {
             proxy_url: None,
             download_proxy: ProxyChannelConfig::default(),
             tg_proxy: ProxyChannelConfig::default(),
+            http_proxy: ProxyChannelConfig::default(),
             tg_enabled: true,
             tg_api_id: None,
             tg_api_hash: None,
@@ -440,6 +443,12 @@ impl Config {
                     }
                     if let Some(v) = sec.get("tg_url") {
                         cfg.tg_proxy.url = opt_url(v);
+                    }
+                    if let Some(v) = sec.get("http_mode") {
+                        cfg.http_proxy.mode = ProxyChannelMode::parse(v);
+                    }
+                    if let Some(v) = sec.get("http_url") {
+                        cfg.http_proxy.url = opt_url(v);
                     }
                 } else {
                     cfg.migrate_legacy_proxy(sec);
@@ -834,6 +843,11 @@ impl Config {
             Some(u) => out.push_str(&format!("tg_url = \"{u}\"\n")),
             None => out.push_str("tg_url = \"\"\n"),
         }
+        out.push_str(&format!("http_mode = \"{}\"\n", self.http_proxy.mode.as_str()));
+        match &self.http_proxy.url {
+            Some(u) => out.push_str(&format!("http_url = \"{u}\"\n")),
+            None => out.push_str("http_url = \"\"\n"),
+        }
         std::fs::write(path, &out)?;
         Ok(out)
     }
@@ -886,6 +900,20 @@ impl Config {
         }
     }
 
+    /// HTTP(S) 出口通道出参档位（BUG-948：与下载、TG 显式分卡）。
+    pub fn http_mode_out(&self) -> ProxyChannelMode {
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.effective_http_url().is_some() {
+                    ProxyChannelMode::Global
+                } else {
+                    ProxyChannelMode::Direct
+                }
+            }
+            ProxyStrategy::Independent => self.http_proxy.mode,
+        }
+    }
+
     /// 下载侧实际地址（唯一真源；`None` = 不走代理）。
     pub fn effective_download_url(&self) -> Option<String> {
         match self.proxy_strategy {
@@ -909,6 +937,22 @@ impl Config {
             ProxyStrategy::Independent => channel_url(
                 self.tg_proxy.mode,
                 &self.tg_proxy.url,
+                &self.proxy_url,
+            ),
+        }
+    }
+
+    /// HTTP(S) 出口侧实际地址（唯一真源；`None` = 不走代理，BUG-948）。
+    /// 与 `effective_tg_url` / `effective_download_url` 互不继承（除「使用统一地址」
+    /// 档位显式指向统一地址外），改一通道不影响其它两条通道的生效结果。
+    pub fn effective_http_url(&self) -> Option<String> {
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.global_enabled { pick_url(&self.proxy_url) } else { None }
+            }
+            ProxyStrategy::Independent => channel_url(
+                self.http_proxy.mode,
+                &self.http_proxy.url,
                 &self.proxy_url,
             ),
         }

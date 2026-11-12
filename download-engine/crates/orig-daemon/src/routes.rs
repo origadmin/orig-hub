@@ -1377,10 +1377,15 @@ fn proxy_out(
         "downloadUrl": cfg.download_proxy.url,
         "tgMode": cfg.tg_mode_out().as_str(),
         "tgUrl": cfg.tg_proxy.url,
+        // BUG-948：HTTP(S) 出口通道显式分卡。
+        "httpMode": cfg.http_mode_out().as_str(),
+        "httpUrl": cfg.http_proxy.url,
         // 实际生效值由引擎算，前端不得自己从输入框推导。
         "downloadEffective": cfg.effective_download_url(),
         "tgEffective": tg_env.and_then(|e| e.proxy.clone()),
         "tgSource": tg_env.and_then(|e| e.proxy_source.clone()),
+        // BUG-948：HTTP(S) 出口实际生效地址（独立模式按本通道三档；全局模式由总开关派生）。
+        "httpEffective": cfg.effective_http_url(),
     })
 }
 
@@ -2195,6 +2200,12 @@ pub struct ProxyUpdateReq {
     /// Telegram 通道独立地址（仅 `custom` 生效）。
     #[serde(default, rename = "tgUrl", alias = "tg_url")]
     pub tg_url: Option<String>,
+    /// HTTP(S) 出口通道档位（仅 independent 可写，BUG-948）。
+    #[serde(default, rename = "httpMode", alias = "http_mode")]
+    pub http_mode: Option<String>,
+    /// HTTP(S) 出口通道独立地址（仅 `custom` 生效，BUG-948）。
+    #[serde(default, rename = "httpUrl", alias = "http_url")]
+    pub http_url: Option<String>,
 }
 
 /// BUG-876：保存后**有界等待**回读 `/api/tg/diag`，拿运行中的 orig-tg 实际
@@ -2244,11 +2255,13 @@ async fn put_config_proxy(
     let next_unified_req = norm(req.proxy_url);
     let next_dl_url_req = norm(req.download_url);
     let next_tg_url_req = norm(req.tg_url);
+    let next_http_url_req = norm(req.http_url);
     let next_dl_mode_req = req
         .download_mode
         .as_deref()
         .map(ProxyChannelMode::parse);
     let next_tg_mode_req = req.tg_mode.as_deref().map(ProxyChannelMode::parse);
+    let next_http_mode_req = req.http_mode.as_deref().map(ProxyChannelMode::parse);
     let next_strategy_req = req.strategy.as_deref().map(ProxyStrategy::parse);
 
     let data_dir = crate::state::tg_data_dir();
@@ -2274,14 +2287,21 @@ async fn put_config_proxy(
             Some(v) => v.clone(),
             None => cfg.tg_proxy.url.clone(),
         };
+        let next_http_mode = next_http_mode_req.unwrap_or(cfg.http_proxy.mode);
+        let next_http_url = match &next_http_url_req {
+            Some(v) => v.clone(),
+            None => cfg.http_proxy.url.clone(),
+        };
 
         // 「全局就是禁止各个插件单独配置」：全局模式下显式携带任何通道字段
         // 都属于非法请求，直接 400，绝不悄悄忽略或让它在切回独立态时冒出来。
         if next_strategy == ProxyStrategy::Global
             && (next_dl_mode_req.is_some()
                 || next_tg_mode_req.is_some()
+                || next_http_mode_req.is_some()
                 || next_dl_url_req.is_some()
-                || next_tg_url_req.is_some())
+                || next_tg_url_req.is_some()
+                || next_http_url_req.is_some())
         {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -2299,7 +2319,8 @@ async fn put_config_proxy(
             // 独立模式：通道要沿用统一地址就必须有那一份地址；
             // 要独立设置就必须有本通道地址。绝不「空了悄悄回落另一份」。
             if (next_dl_mode == ProxyChannelMode::Global
-                || next_tg_mode == ProxyChannelMode::Global)
+                || next_tg_mode == ProxyChannelMode::Global
+                || next_http_mode == ProxyChannelMode::Global)
                 && next_unified.is_none()
             {
                 return Err((
@@ -2319,6 +2340,12 @@ async fn put_config_proxy(
                     "custom TG proxy requires tgUrl".into(),
                 ));
             }
+            if next_http_mode == ProxyChannelMode::Custom && next_http_url.is_none() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "custom HTTP proxy requires httpUrl".into(),
+                ));
+            }
         }
         let before = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.proxy_strategy = next_strategy;
@@ -2328,6 +2355,8 @@ async fn put_config_proxy(
         cfg.download_proxy.url = next_dl_url;
         cfg.tg_proxy.mode = next_tg_mode;
         cfg.tg_proxy.url = next_tg_url;
+        cfg.http_proxy.mode = next_http_mode;
+        cfg.http_proxy.url = next_http_url;
         let after = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.save_proxy("download-engine.toml")
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("persist proxy config: {e}")))?;

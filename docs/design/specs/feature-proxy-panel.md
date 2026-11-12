@@ -1,12 +1,11 @@
 ---
-status: draft
+status: decided
 topic: download
 module: shell
 date: 2026-11-13
-decided-by: —
-decided-at: —
-landed-in: —
-superseded-by: —
+decided-by: 用户（GUI 终验反馈 + 待拍板项裁定「协议明确、渠道明确」）
+decided-at: 2026-11-13
+landed-in: tauri-shell/src/components/SettingsPanel.tsx + src/types.ts + src/api/daemon.ts + download-engine/crates/orig-daemon/src/{config,routes}.rs（BUG-948 实现提交）
 ---
 
 # 代理面板重做规格（feature-proxy-panel）
@@ -57,10 +56,7 @@ superseded-by: —
 | 12 | TG 生效来源 | 该生效地址来自全局/自定义/直连 | `res.proxy.tgSource` | 保存后 | 无 → `proxy.tg.none` |
 | 13 | 连通性验证结果 | 验证 ok/fail + 延迟 | `verifyProxy` 返回 | 点击验证后 | 失败标红 |
 
-> **待拍板项（下载显示粒度）**：第 7 项「下载渠道 · 地址」的展示形态有二选一——
-> - **A「下载」通用标签**：渠道维度只显示「下载 / 直连 / 全局继承」语义词，不暴露具体协议（socks5/http/https），降低认知负担；
-> - **B 具体协议**：展示真实协议（`socks5://` / `http://` / `https://`），便于排查。
-> 当前 `proxy.dl.effective` 直接展示地址字符串（含协议），倾向先保留 B（不丢信息），待用户拍板。
+> **待拍板项（下载显示粒度）— 已裁定 B（2026-11-13）**：用户裁定「协议要明确」，下载渠道生效地址**展示具体协议**（`socks5://` / `http://` / `https://`），不退回通用「下载」语义词。同时裁定「插件/渠道要明确」——TG / 下载 / HTTP 三渠道在面板上**显式分卡、显式标注归属**，不得混为一行或靠上下文暗示。
 
 ---
 
@@ -142,3 +138,4 @@ superseded-by: —
 | 日期 | 变更 | 证据 |
 |---|---|---|
 | 2026-11-13 | 初版规格（draft）—— 按 BUG-948 用户裁定重做：启动/关闭、归属 TG/下载/HTTP、下载显示粒度待拍板 | BUG-948 `6eee58c` |
+| 2026-11-13 | 裁定 → decided：下载显示粒度取 B（协议明确）；三渠道显式分卡、显式标注归属（「插件/渠道要明确」） | 用户裁定（GUI 终验反馈 + 待拍板项回复「按照我说的走.插件要明确,协议要明确」） |

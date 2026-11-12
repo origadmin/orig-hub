@@ -674,6 +674,9 @@ export function SettingsPanel({
   const [downloadProxyUrl, setDownloadProxyUrl] = useState('')
   const [tgProxyMode, setTgProxyMode] = useState<ProxyChannelMode>('direct')
   const [tgProxyUrl, setTgProxyUrl] = useState('')
+  /** BUG-948：HTTP(S) 出口通道显式分卡（与下载、TG 互不继承）。 */
+  const [httpProxyMode, setHttpProxyMode] = useState<ProxyChannelMode>('direct')
+  const [httpProxyUrl, setHttpProxyUrl] = useState('')
   const [proxyBusy, setProxyBusy] = useState(false)
   const [proxyErr, setProxyErr] = useState<string | null>(null)
   const [proxyErrDanger, setProxyErrDanger] = useState(false)
@@ -681,6 +684,7 @@ export function SettingsPanel({
   const [downloadEffective, setDownloadEffective] = useState<string | null>(null)
   const [tgEffective, setTgEffective] = useState<string | null>(null)
   const [tgSource, setTgSource] = useState<string | null>(null)
+  const [httpEffective, setHttpEffective] = useState<string | null>(null)
   const [tgApply, setTgApply] = useState<ProxyApplyResult | null>(null)
   /** 全局模式禁止各插件单独配置：通道区在结构上不可编辑，不是样式隐藏。 */
   const channelsEditable = proxyStrategy === 'independent'
@@ -689,23 +693,23 @@ export function SettingsPanel({
   /** 独立模式下任一通道要沿用统一地址却没有地址 = 错误状态。 */
   const inheritWithoutAddress =
     channelsEditable &&
-    (downloadProxyMode === 'global' || tgProxyMode === 'global') &&
+    (downloadProxyMode === 'global' ||
+      tgProxyMode === 'global' ||
+      httpProxyMode === 'global') &&
     !proxyUrl.trim()
   /** 连通性验证只验当前真正会生效的那份地址：全局看总开关，独立按通道档位。 */
   const effectiveVerifyUrl = (): string => {
     if (!channelsEditable) return globalEnabled ? proxyUrl.trim() : ''
-    const dl =
-      downloadProxyMode === 'global'
-        ? proxyUrl.trim()
-        : downloadProxyMode === 'custom'
-          ? downloadProxyUrl.trim()
-          : ''
+    const pick = (mode: ProxyChannelMode, own: string): string => {
+      if (mode === 'global') return proxyUrl.trim()
+      if (mode === 'custom') return own.trim()
+      return ''
+    }
+    const dl = pick(downloadProxyMode, downloadProxyUrl)
     if (dl) return dl
-    return tgProxyMode === 'global'
-      ? proxyUrl.trim()
-      : tgProxyMode === 'custom'
-        ? tgProxyUrl.trim()
-        : ''
+    const http = pick(httpProxyMode, httpProxyUrl)
+    if (http) return http
+    return pick(tgProxyMode, tgProxyUrl)
   }
 
   // 主题选择（直接即时生效，无需点保存）
@@ -767,8 +771,11 @@ export function SettingsPanel({
         setDownloadProxyUrl((cfg.proxy?.downloadUrl ?? '').trim())
         setTgProxyMode(cfg.proxy?.tgMode ?? 'direct')
         setTgProxyUrl((cfg.proxy?.tgUrl ?? '').trim())
+        setHttpProxyMode(cfg.proxy?.httpMode ?? 'direct')
+        setHttpProxyUrl((cfg.proxy?.httpUrl ?? '').trim())
         setDownloadEffective(cfg.proxy?.downloadEffective ?? null)
         setTgEffective(cfg.proxy?.tgEffective ?? null)
+        setHttpEffective(cfg.proxy?.httpEffective ?? null)
         setTgSource(cfg.proxy?.tgSource ?? null)
       })
       .catch(() => {
@@ -1115,21 +1122,25 @@ export function SettingsPanel({
     const unified = proxyUrl.trim()
     try {
       const payload: ProxyConfig = channelsEditable
-        ? {
+          ? {
             strategy: 'independent',
             proxyUrl: unified || null,
             downloadMode: downloadProxyMode,
             downloadUrl: downloadProxyUrl.trim() || null,
             tgMode: tgProxyMode,
             tgUrl: tgProxyUrl.trim() || null,
+            httpMode: httpProxyMode,
+            httpUrl: httpProxyUrl.trim() || null,
           }
         : { strategy: 'global', globalEnabled, proxyUrl: unified || null }
       const res = await saveProxyConfig(payload)
       setProxyUrl(unified)
       setDownloadProxyUrl(downloadProxyUrl.trim())
       setTgProxyUrl(tgProxyUrl.trim())
+      setHttpProxyUrl(httpProxyUrl.trim())
       setDownloadEffective(res.proxy.downloadEffective)
       setTgEffective(res.proxy.tgEffective)
+      setHttpEffective(res.proxy.httpEffective)
       setTgSource(res.proxy.tgSource)
       setTgApply(res.tg)
       return res.tg
@@ -1334,8 +1345,11 @@ export function SettingsPanel({
       setDownloadProxyUrl((d.proxy.downloadUrl ?? '').trim())
       setTgProxyMode(d.proxy.tgMode ?? 'direct')
       setTgProxyUrl((d.proxy.tgUrl ?? '').trim())
+      setHttpProxyMode(d.proxy.httpMode ?? 'direct')
+      setHttpProxyUrl((d.proxy.httpUrl ?? '').trim())
       setDownloadEffective(d.proxy.downloadEffective ?? null)
       setTgEffective(d.proxy.tgEffective ?? null)
+      setHttpEffective(d.proxy.httpEffective ?? null)
       setTgSource(d.proxy.tgSource ?? null)
       setTgApply(null)
     } catch (e) {
@@ -2552,6 +2566,26 @@ export function SettingsPanel({
                         }}
                       />
                     </div>
+                    <div className="mt-3">
+                      <ChannelProxyPicker
+                        testid="http-proxy"
+                        heading={t('proxy.http.heading')}
+                        sub={t('proxy.http.sub')}
+                        mode={httpProxyMode}
+                        onMode={setHttpProxyMode}
+                        ownUrl={httpProxyUrl}
+                        onOwnUrl={setHttpProxyUrl}
+                        labels={{
+                          direct: t('proxy.direct'),
+                          directDesc: t('proxy.direct.desc'),
+                          global: t('proxy.global'),
+                          globalDesc: t('proxy.global.desc'),
+                          custom: t('proxy.custom'),
+                          customDesc: t('proxy.custom.desc'),
+                          addrPlaceholder: t('proxy.customAddrPlaceholder'),
+                        }}
+                      />
+                    </div>
                   </>
                 ) : (
                   <div
@@ -2591,6 +2625,15 @@ export function SettingsPanel({
                         data-testid="tg-proxy-effective-value"
                       >
                         {tgEffective ?? t('proxy.tg.none')}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-muted">
+                      {t('proxy.http.effective')}：
+                      <span
+                        className="font-mono text-fg-strong"
+                        data-testid="http-proxy-effective-value"
+                      >
+                        {httpEffective ?? t('proxy.tg.none')}
                       </span>
                     </p>
                     <p className="mt-0.5 text-[12px] text-muted">
@@ -2649,7 +2692,10 @@ export function SettingsPanel({
                         !downloadProxyUrl.trim()) ||
                       (channelsEditable &&
                         tgProxyMode === 'custom' &&
-                        !tgProxyUrl.trim())
+                        !tgProxyUrl.trim()) ||
+                      (channelsEditable &&
+                        httpProxyMode === 'custom' &&
+                        !httpProxyUrl.trim())
                     }
                     onClick={async () => {
                       const applied = await persistProxy()

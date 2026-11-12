@@ -471,10 +471,16 @@ export interface ProxyView {
   tgMode: ProxyChannelMode
   /** Telegram 通道独立地址，仅 tgMode=custom 时参与取值 */
   tgUrl: string | null
+  /** HTTP(S) 出口通道档位（仅 independent 可写，BUG-948） */
+  httpMode: ProxyChannelMode
+  /** HTTP(S) 出口通道独立地址，仅 httpMode=custom 时参与取值 */
+  httpUrl: string | null
   /** 引擎按三档算出的实际生效地址，不是「用户填了什么」 */
   downloadEffective: string | null
   /** daemon 算出的下一次 spawn 真正会注入 ORIG_TG_PROXY 的值 */
   tgEffective: string | null
+  /** HTTP(S) 出口实际生效地址（仅 independent 下按本通道三档解析，BUG-948） */
+  httpEffective: string | null
   /** 该值来自哪一份配置；直连时为 null */
   tgSource: string | null
 }
@@ -511,6 +517,10 @@ export interface ProxyConfig {
   tgMode?: ProxyChannelMode
   /** Telegram 通道独立地址；'' / null = 清空（仅 independent 可写） */
   tgUrl?: string | null
+  /** HTTP(S) 出口通道档位（仅 independent 可写，BUG-948） */
+  httpMode?: ProxyChannelMode
+  /** HTTP(S) 出口通道独立地址；'' / null = 清空（仅 independent 可写） */
+  httpUrl?: string | null
 }
 
 /** 目录浏览（GET /api/fs/dirs，BUG-323 缺陷③）——只读、只列子目录。 */
