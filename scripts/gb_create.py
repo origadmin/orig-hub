@@ -28,6 +28,7 @@ replaced with the computed one. The script does NOT append metadata by itself �
 put status/module/severity/due/关联 in the body you supply.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -100,10 +101,53 @@ def create_bug(num, bare_title, body_text):
     return r.get("data", {}).get("bugCreate", {}).get("bug", {})
 
 
+def set_initial_stage(num, human_id, stage):
+    """AGENTS.md §3 / docs/rules/bug-lifecycle.md §一: every new bug enters a stage.
+
+    A newly created bug MUST carry a `stage:*` label plus a migration comment;
+    otherwise it shows up in the web UI as "no status label" and looks unhandled.
+    Label + comment are best-effort: a bridge failure is reported but must not
+    hide the fact that the bug itself was created.
+    """
+    label = f"stage:{stage}"
+    label_result = _gql(
+        "mutation($i:BugChangeLabelInput!){ bugChangeLabels(input:$i){ bug{ humanId labels{ name } } } }",
+        {"i": {
+            "clientMutationId": f"gbcreate-stage-{num}",
+            "prefix": human_id,
+            "added": [label],
+        }},
+    )
+    if label_result.get("errors"):
+        print(f"[warn] stage label failed: {label_result['errors']}", file=sys.stderr)
+        return label, False
+
+    day = datetime.date.today().isoformat()
+    note = (
+        f"阶段留痕（{day}，建档）：进入「{stage}」阶段 —— 用户报障 / 自查发现，查重通过。\n\n"
+        f"标签 `{label}` 由 `scripts/gb_create.py` 建档时自动写入；后续阶段迁移按 "
+        f"`docs/rules/bug-lifecycle.md §一` 由 AI 推进（标签 + 评论留痕），"
+        f"「关闭」仍由用户 dev/bin 验收确认。"
+    )
+    comment_result = _gql(
+        "mutation($i:BugAddCommentInput!){ bugAddComment(input:$i){ bug{ humanId } } }",
+        {"i": {
+            "clientMutationId": f"gbcreate-stage-note-{num}",
+            "prefix": human_id,
+            "message": note,
+        }},
+    )
+    if comment_result.get("errors"):
+        print(f"[warn] stage note failed: {comment_result['errors']}", file=sys.stderr)
+    return label, True
+
+
 def main():
     ap = argparse.ArgumentParser(description="Create a git-bug with BUG-NNN: prefix (auto-numbered).")
     ap.add_argument("--title", required=True, help="bare title WITHOUT the BUG-NNN: prefix")
     ap.add_argument("--body", required=True, help="path to a markdown file with the body")
+    ap.add_argument("--stage", default="记录",
+                    help="initial lifecycle stage (AGENTS.md §3); default 记录")
     ap.add_argument("--dry-run", action="store_true", help="only compute + print the number")
     args = ap.parse_args()
 
@@ -111,12 +155,25 @@ def main():
     if args.dry_run:
         print(f"[dry-run] next free BUG-NNN = {num}")
         print(f"[dry-run] would create title: BUG-{num}: {args.title}")
+        print(f"[dry-run] would set initial stage: stage:{args.stage}")
         return
 
     with open(args.body, "r", encoding="utf-8") as f:
         body_text = f.read()
     bug = create_bug(num, args.title, body_text)
-    print(json.dumps({"assigned": f"BUG-{num}", "shortId": bug.get("humanId"), "title": bug.get("title"), "status": bug.get("status")}, ensure_ascii=False))
+    human_id = bug.get("humanId")
+    label, ok = ("", False)
+    if human_id:
+        label, ok = set_initial_stage(num, human_id, args.stage)
+    else:
+        print("[warn] no humanId returned; skipped stage label", file=sys.stderr)
+    print(json.dumps({
+        "assigned": f"BUG-{num}",
+        "shortId": human_id,
+        "title": bug.get("title"),
+        "status": bug.get("status"),
+        "stage": label if ok else None,
+    }, ensure_ascii=False))
 
 
 if __name__ == "__main__":
