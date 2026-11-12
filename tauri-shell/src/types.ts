@@ -719,6 +719,28 @@ export interface ViewerItem {
   /** 降级地址（首选失败时回退一次，如本地缺失回退在线流） */
   fallbackSrc?: string
   /**
+   * 字节投递形态（BUG-951，2026-11-13）。由**调用方显式声明**，播放器不得靠 URL 特征
+   * 或 `chatId` 猜来源（与 `streamSrc` 同一纪律）。
+   *
+   * - `local`（缺省）：本地静态文件 / 服务端转码流（`serve_local_file`），Range 与
+   *   Content-Length 齐全，首帧 0.6–2.9s。
+   * - `online`：远程在线流（TG `/api/tg/file/...`，MTProto 边拉边投 + `delivery_bps`
+   *   限速）。首字节要等远程取数，moov 在文件尾时还要额外 Range 回跳才能建轴，
+   *   **零帧不等于解不出来**。
+   *
+   * `specs/feature-tg.md §4.3` 定义字段；`specs/feature-playback.md §6` 定义它如何
+   * 改变零帧判定与停载分流。
+   */
+  delivery?: 'local' | 'online'
+  /**
+   * `fallbackSrc` 那条降级地址的投递形态（BUG-951，同样由调用方显式声明）。
+   *
+   * 已缓存的 TG 条目首选是本地文件、降级地址却是 `/api/tg/file/...` 在线流：
+   * 若降级后仍按 `delivery='local'` 判，12s 预算会重新把「等远程字节」误判成
+   * 编码不支持。声明它之后，播放器按**当前生效的源**选声明，不需要解析 URL。
+   */
+  fallbackDelivery?: 'local' | 'online'
+  /**
    * 服务端转码流地址（**仅媒体库条目**填）。
    *
    * BUG-434（用户 2026-10-26）：「TG 中点击视频……后台视频在加载，界面依然是展示界面，

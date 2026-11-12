@@ -73,8 +73,41 @@ const EFF_RATE_MIN = 0.9
  * （真解不了最终仍会判死，只是多等 9 秒）。
  */
 const NO_FRAME_MS = 12000
+/**
+ * BUG-951：远程在线流的零帧预算，从**首个缓冲字节到达**起算（`hasBufferedBytes`）。
+ *
+ * 用户 2026-11-13 实测纠正：媒体库 HEVC 是 `/raw` 直出、不经 ffmpeg 实时转码
+ * （`api/media.ts:774-780` BUG-866 第二轮 A 案「直投默认、ffmpeg 兜底」；
+ * `isBrowserNativePlayable` 黑名单不含 hevc）。本机 Chromium 经 Media Foundation
+ * 能解 HEVC，首帧 0.63–0.92s。因此「TG 缺兼容转码流」不是缺陷，真正的差异是
+ * **投递形态**：`/api/tg/file/...` 是 MTProto 边拉边投 + `delivery_bps` 限速，
+ * 首字节要等远程取数，moov 在文件尾时还要额外 Range 回跳才能建轴。
+ *
+ * 本地静态文件的 12s 预算不能套到这条链路上：等字节不是「解不出来」。
+ * 在线流改为 45s（且 `VideoPlayer` 对 `budget-exhausted` 不停载，见
+ * `specs/feature-playback.md §6`），既给建轴留出时间，也不会无限挂住。
+ */
+export const NO_FRAME_ONLINE_MS = 45000
 /** `HTMLMediaElement.error` 中「源不被支持」的码（HTML 规范 MEDIA_ERR_SRC_NOT_SUPPORTED）。 */
 export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4
+
+/**
+ * BUG-951：零帧裁决理由。`awaiting-bytes` = 事实不足，**不得**判死；
+ * `budget-exhausted` = 计时结论，**不等于**「浏览器不支持这个编码」。
+ */
+export type ZeroFrameReason =
+  | 'playing'
+  | 'metadata-pending'
+  | 'media-error'
+  | 'budget-exhausted'
+  | 'awaiting-bytes'
+/** 只有这两条能把 `DecodeState` 推到 `unsupported`。 */
+export type UnsupportedReason = 'media-error' | 'budget-exhausted'
+/** `useDecodeHealth` 的返回值：状态 + 判死理由（文案与 `data-reason` 都要用它）。 */
+export interface DecodeHealth {
+  state: DecodeState
+  unsupportedReason: UnsupportedReason | null
+}
 
 /**
  * BUG-224：零帧判定的**唯一**裁决点（导出为纯函数以便独立断言）。
@@ -95,16 +128,25 @@ export function zeroFrameVerdict(input: {
   zeroFrameSince: number
   now: number
   budgetMs?: number
-}): { unsupported: boolean; reason: 'playing' | 'metadata-pending' | 'media-error' | 'budget-exhausted' } {
+  /** BUG-951：字节来自远程在线流（TG `/api/tg/file/...`）而非本地静态文件。 */
+  onlineStream?: boolean
+  /** BUG-951：媒体元素是否已缓冲到字节；缺省 true（本地语义）。 */
+  hasBufferedBytes?: boolean
+}): { unsupported: boolean; reason: ZeroFrameReason } {
   const { readyState, videoWidth, mediaErrorCode, zeroFrameSince, now } = input
-  const budgetMs = input.budgetMs ?? NO_FRAME_MS
+  const onlineStream = input.onlineStream === true
+  const hasBufferedBytes = input.hasBufferedBytes !== false
+  const budgetMs = input.budgetMs ?? (onlineStream ? NO_FRAME_ONLINE_MS : NO_FRAME_MS)
   // 已经有画面尺寸 = 解码器在工作（即使只出了 1 帧），永远不判死。
   if (videoWidth > 0) return { unsupported: false, reason: 'playing' }
-  // 浏览器明确说「不支持这个源」—— 这是事实，不是推断。
+  // 浏览器明确说「不支持这个源」—— 这是事实，不是推断，与投递形态无关。
   if (mediaErrorCode === MEDIA_ERR_SRC_NOT_SUPPORTED) return { unsupported: true, reason: 'media-error' }
   // 元数据都没就绪，谈不上解不出来。
   if (readyState < 2) return { unsupported: false, reason: 'metadata-pending' }
-  // 元数据已就绪却零帧：只有在预算耗尽后才认定解不出来。
+  // BUG-951：在线流还在等远程字节 ⇒ 零帧时钟不许起算，更不许判死。
+  // 「等数据」与「解不了」是两件事，旧实现把它们一起塞进 12s 预算。
+  if (onlineStream && !hasBufferedBytes) return { unsupported: false, reason: 'awaiting-bytes' }
+  // 元数据（且在线流已有字节）就绪却零帧：只有在预算耗尽后才认定解不出来。
   if (now - zeroFrameSince > budgetMs) return { unsupported: true, reason: 'budget-exhausted' }
   return { unsupported: false, reason: 'metadata-pending' }
 }
@@ -157,11 +199,13 @@ function qualityOf(el: HTMLVideoElement): VideoPlaybackQuality | null {
 export function useDecodeHealth(
   ref: React.RefObject<HTMLVideoElement | null>,
   resetKey?: string | number,
-): DecodeState {
-  const [state, setState] = useState<DecodeState>('ok')
+  options?: { onlineStream?: boolean },
+): DecodeHealth {
+  const onlineStream = options?.onlineStream === true
+  const [health, setHealth] = useState<DecodeHealth>({ state: 'ok', unsupportedReason: null })
 
   useEffect(() => {
-    setState('ok')
+    setHealth({ state: 'ok', unsupportedReason: null })
     let stopped = false
     let bound: HTMLVideoElement | null = null
     let lastDrop = 0
@@ -219,13 +263,23 @@ export function useDecodeHealth(
       // 于是浏览器对不可建轴的流反复 abort/重取 → 风暴（116 请求）+ 第 3 个 `.mov` 挂死。
       // 这里在 readyState 门槛之前就抓 media-error，立即判死交由上层切兼容流 / 停载。
       if (el.error && el.error.code === MEDIA_ERR_SRC_NOT_SUPPORTED) {
-        setState('unsupported')
+        setHealth({ state: 'unsupported', unsupportedReason: 'media-error' })
         return
       }
-      // 情况 1：元数据已就绪却没有画面尺寸 → 视频轨解不出来。
-      // 裁决全在 `zeroFrameVerdict`（BUG-224）：媒体元素明确报
-      // MEDIA_ERR_SRC_NOT_SUPPORTED 立即判死；否则零帧只扣预算，预算用尽才判死。
+      // 情况 1：元数据已就绪却没有画面尺寸 → 视频轨还没出帧。
+      // 裁决全在 `zeroFrameVerdict`（BUG-224 / BUG-951）：媒体元素明确报
+      // MEDIA_ERR_SRC_NOT_SUPPORTED 立即判死（'media-error'）；在线流还在等远程
+      // 字节时不累计预算（'awaiting-bytes'）；本地文件 / 已收到字节的在线流
+      // 只在预算用尽后判 'budget-exhausted' —— 那是计时结论，不是编码结论。
       if (el.readyState >= 2 && el.videoWidth === 0) {
+        const hasBufferedBytes = el.buffered.length > 0
+        if (onlineStream && !hasBufferedBytes) {
+          zeroFrameSince = 0
+          setHealth((prev) =>
+            prev.state === 'ok' ? prev : { state: 'ok', unsupportedReason: null },
+          )
+          return
+        }
         if (!zeroFrameSince) zeroFrameSince = now
         const verdict = zeroFrameVerdict({
           readyState: el.readyState,
@@ -233,13 +287,22 @@ export function useDecodeHealth(
           mediaErrorCode: el.error ? el.error.code : null,
           zeroFrameSince,
           now,
+          onlineStream,
+          hasBufferedBytes,
         })
-        if (verdict.unsupported) setState('unsupported')
+        if (verdict.unsupported) {
+          setHealth({
+            state: 'unsupported',
+            unsupportedReason: verdict.reason === 'media-error' ? 'media-error' : 'budget-exhausted',
+          })
+        }
         return
       }
-      // 画面尺寸出现（元数据晚到 / 换源）→ 不应停留在 unsupported
+      // 画面尺寸出现（元数据晚到 / 换源 / 在线流终于建轴）→ 不应停留在 unsupported
       zeroFrameSince = 0
-      setState((prev) => (prev === 'unsupported' ? 'ok' : prev))
+      setHealth((prev) =>
+        prev.state === 'unsupported' ? { state: 'ok', unsupportedReason: null } : prev,
+      )
 
       // 情况 2：播放管线是否跟不上（时间轴推进 / 丢帧）。
       // seeking/paused 期间计数与时间轴会跳变，跳过这两态避免误报。
@@ -294,8 +357,8 @@ export function useDecodeHealth(
         calmStreak += 1
         strainStreak = 0
       }
-      if (strainStreak >= STRAIN_STREAK) setState('strained')
-      else if (calmStreak >= CALM_STREAK) setState('ok')
+      if (strainStreak >= STRAIN_STREAK) setHealth({ state: 'strained', unsupportedReason: null })
+      else if (calmStreak >= CALM_STREAK) setHealth({ state: 'ok', unsupportedReason: null })
     }, SAMPLE_MS)
 
     return () => {
@@ -303,14 +366,28 @@ export function useDecodeHealth(
       window.clearInterval(timer)
       unbind()
     }
-  }, [ref, resetKey])
+  }, [ref, resetKey, onlineStream])
 
-  return state
+  return health
 }
 
-/** 解码状态对应的 i18n key（'ok' 无需展示）。 */
-export function decodeStateKey(s: DecodeState): string | null {
-  if (s === 'unsupported') return 'tg.decodeUnsupported'
+/**
+ * 解码状态对应的 i18n key（'ok' 无需展示）。
+ *
+ * BUG-951：在线流的 `budget-exhausted` 走中性「首帧尚未到达」文案，不再复用
+ * `tg.decodeUnsupported`（旧文案点名 HEVC/H.265 并要求打开从未落盘的原文件，
+ * 与 `decodeHealth.ts:62-75` 的实测和 `MediaViewer.tsx:997` 的按钮条件都矛盾）。
+ * 只有浏览器明确 `MEDIA_ERR_SRC_NOT_SUPPORTED` 才配得上「源不被支持」的表述。
+ */
+export function decodeStateKey(
+  s: DecodeState,
+  reason?: UnsupportedReason | null,
+  onlineStream?: boolean,
+): string | null {
+  if (s === 'unsupported') {
+    if (onlineStream && reason === 'budget-exhausted') return 'tg.decodeOnlineStalled'
+    return 'tg.decodeUnsupported'
+  }
   if (s === 'strained') return 'tg.decodeStrained'
   return null
 }

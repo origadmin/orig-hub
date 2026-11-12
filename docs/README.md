@@ -318,6 +318,7 @@
 | `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
+| `docs/design/decisions/download-integrity-verification-2026-11-13.md` | download | engine+shell | decided | 2026-11-13 | 否 | 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手） |
 | `docs/design/decisions/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
 | `docs/design/decisions/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |
 | `docs/design/decisions/episode-cover-and-layout-2026-09-29.md` | media-episode | shell | draft | 2026-09-29 | 否 | 无（本文不改动任何源码） |
@@ -356,6 +357,9 @@
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
 | `docs/design/specs/feature-ohc.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 未实现（规格先行）。落点见 docs/standards/ohc-format.md §6 |
+| `docs/design/specs/feature-playback.md` | delivery | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、i18n/locales/{zh-CN,en-US}.json |
+| `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/components/TgPanel.tsx（playbackSequence / openPlayable）、tauri-shell/src/types.ts（ViewerItem.delivery） |
+| `docs/design/specs/series-detail-layout-standard.md` | — | — | draft | — | 否 | 无 |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 
 <!-- INDEX:END -->

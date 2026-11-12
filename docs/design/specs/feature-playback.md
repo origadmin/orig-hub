@@ -1,0 +1,135 @@
+---
+status: decided
+topic: delivery
+module: engine+shell
+date: 2026-11-13
+decided-by: 用户（2026-11-13「媒体库 hevc 可以直出的，这个之前测试过，没用 ffmpeg 转码。所以分析是不对的」；同日「你继续修复」授权落地）
+decided-at: 2026-11-13
+landed-in: tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、i18n/locales/{zh-CN,en-US}.json
+superseded-by: —
+scope: 全局播放器「解不出来」判定、在线流首帧口径、解码失败归因与文案（BUG-951）
+enforced-by: 改 zeroFrameVerdict / useDecodeHealth / 停载遮罩 / 解码文案前先对齐本文件 §6 / §7
+ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/design/specs/feature-tg.md §4.3；git-bug BUG-951 / BUG-224 / BUG-866 / BUG-434
+---
+
+# 播放 / 投递域 · 解码判定与在线流首帧（模块规格）
+
+> **已确认事实（用户实测 + 代码证据）**：媒体库 HEVC **直出 `/raw`，不经 ffmpeg 实时转码**；
+> 本机 Chromium 经 Media Foundation 能解 HEVC（`decodeHealth.ts:62-75` 记 720p 首帧 0.63s /
+> 1080p 0.92s）；BUG-866 第二轮 A 案「直投默认、ffmpeg 兜底」（`api/media.ts:774-780`），
+> `isBrowserNativePlayable` 黑名单不含 `hevc`。因此「TG 缺兼容转码流」**不是**缺陷，
+> BUG-434「TG 不填 `streamSrc`」仍是正确裁定。本规格只处理**投递形态差异导致的误判**。
+
+## 0. 元数据
+
+| 项 | 值 |
+|---|---|
+| 模块名 | 解码健康判定 / 停载遮罩 |
+| 入口组件 | `tauri-shell/src/components/media/VideoPlayer.tsx` |
+| 关联文件 | `decodeHealth.ts`、`VideoPlayer.tsx`、`MediaViewer.tsx`、`types.ts`、`i18n/locales/*.json`、`download-engine/crates/orig-media/src/routes.rs` |
+| 关联 BUG / 决策档 | BUG-951、BUG-224（零帧预算 3000→12000）、BUG-866（直投默认）、BUG-434、BUG-715、BUG-207/208 |
+
+## 1. 模块定位与边界
+
+- **职责**：把 `<video>` 的两类静默失败（零帧 / 解码吃力）变成可感知状态；在**证据充分**时切兼容流或停载；给出与事实一致的归因文案。
+- **不做什么**：不把「还没出首帧」命名为「浏览器不支持这个编码」；不点名 HEVC/H.265，除非 ffprobe 实测编码 **且** 浏览器明确 `MEDIA_ERR_SRC_NOT_SUPPORTED`；不要求用户「用系统播放器打开原文件」——在线直流条目从未落盘，`onOpenOriginal` 也不渲染（`MediaViewer.tsx:997`）。
+- **单一真源**：`zeroFrameVerdict()` 是零帧裁决唯一入口；`useDecodeHealth()` 返回 `{ state, unsupportedReason }`；停载文案由 `decodeStateKey()` + `unsupportedReason` 共同决定。
+- **分层归属**：`src/lib/decodeHealth.ts`（纯判定）+ `components/media/VideoPlayer.tsx`（呈现 / 停载）+ `i18n/`（文案）。
+
+## 2. 状态显示清单
+
+| # | 显示项 | 含义 | 数据来源 | 显示/隐藏条件 | 空 / 异常态处理 |
+|---|---|---|---|---|---|
+| 1 | `player-decode-error-hint` | 非阻断提示（吃力 / 在线流首帧未到） | `useDecodeHealth` + `decodeStateKey` | `!fatal && !halted && state!=='ok'` | 无 key ⇒ `tg.decodeFail` 兜底 |
+| 2 | `player-decode-error-halted` | 已停载的阻断原因 | 同上 + `fellBack` | `halted && !noContent` | 音频条目 `hasVideoTrack=false` 绝不出现（BUG-207） |
+| 3 | `data-reason` | `codec` / `both` / `online-stalled` | `fellBack` + `unsupportedReason` + `delivery` | 停载遮罩与非阻断提示**都**带 | 缺省 `codec` 为兼容旧断言 |
+| 4 | `player-open-original-halted` | 打开原文件 | `MediaViewer.onOpenOriginal` | **仅** `cur.localPath` 存在时渲染 | 在线直流不渲染（回归判据，不是待修项） |
+
+## 3. 渲染规范
+
+- **容器与布局**：停载遮罩 `absolute inset-0 z-40`，`role="alert"`；非阻断提示 `absolute bottom-20`（`VideoPlayer.tsx:3060-3102`）。本规格不改版式。
+- **视觉密度**：沿用既有 `text-sm` / `text-xs` / `bg-black/85` token。
+- **交互**：在线流零帧态**不阻断**播放，遮罩不出现，控制条与加载态保持可用。
+- **交叉引用**：`docs/standards/ui-entries.md:353`（`player-decode-error-halted`）。
+
+## 4. 数据来源与接口
+
+### 4.1 `zeroFrameVerdict(input)` 纯函数
+
+| 字段 | 类型 | 含义 | 缺失语义 |
+|---|---|---|---|
+| `readyState` | `number` | `HTMLMediaElement.readyState` | 必填 |
+| `videoWidth` | `number` | 0 = 未出帧 | 必填 |
+| `mediaErrorCode` | `number \| null` | `el.error?.code` | `null` = 浏览器没报错 |
+| `zeroFrameSince` / `now` | `number` | 零帧起点 / 当前 `performance.now()` | 必填 |
+| `budgetMs` | `number?` | 显式预算（验收脚本用） | 缺省按 `onlineStream` 选常量 |
+| `onlineStream` | `boolean?` | 字节来自远程在线流而非本地静态文件 | 缺省 `false` |
+| `hasBufferedBytes` | `boolean?` | 媒体元素已缓冲到字节 | 缺省 `true`（本地语义） |
+
+- **返回**：`{ unsupported: boolean; reason: ZeroFrameReason }`。
+- **失败语义**：`awaiting-bytes` = 事实不足，**不得**判死；`budget-exhausted` = 计时结论，**不等于**编码不支持。
+
+### 4.2 `useDecodeHealth(ref, resetKey, opts?)`
+
+- `opts.onlineStream?: boolean`，来源 = `VideoPlayer.delivery === 'online'`（`ViewerItem.delivery`，见 `feature-tg.md §4.3`）。
+- 返回 `{ state: DecodeState; unsupportedReason: 'media-error' | 'budget-exhausted' | null }`。
+- 采样 `SAMPLE_MS=500`；`REBASE_EVENTS` / `WARMUP_MS` / 迟滞逻辑保持 BUG-212/053 裁定不变。
+
+### 4.3 投递形态（事实，不是推断）
+
+| 形态 | 端点 | 首帧约束 |
+|---|---|---|
+| 本地静态直投 | `/raw`、`/api/tg/local/...` | Range / Content-Length 齐全，首帧 0.6–0.9s |
+| 服务端转码 / 代理 | `/api/media/items/<id>/stream` | 冷启动实测 2.67–2.89s（BUG-224 证据） |
+| 远程在线流 | `/api/tg/file/...` | `routes.rs::media_file` → `throttle_remote_body` MTProto 边拉边投、按 `delivery_bps` 限速；首字节需等远程取数，moov 在文件尾时还要 Range 回跳 |
+
+**投递形态的声明链**（禁止靠 URL / `chatId` 猜）：`ViewerItem.delivery` 描述**首选源**；
+`ViewerItem.fallbackDelivery` 描述 `fallbackSrc` 那条降级源。`VideoPlayer` 在 `fellBack` 之后
+改读 `fallbackDelivery`。已缓存 TG 条目首选 `/api/tg/local/...`（`local`）、降级却是
+`/api/tg/file/...`（`online`）—— 少了 `fallbackDelivery` 就会在降级后把等远程字节重新
+算进本地 12s 预算，BUG-951 从后门复发。媒体库条目不填 `fallbackDelivery`，降级读缺省 `local`。
+
+## 5. 更新频率与刷新模型
+
+- **通道**：`setInterval` 500ms 采样（既有），无网络轮询。
+- **节奏**：在线流零帧起点在**首个缓冲字节到达之后**才建立；此前每拍把 `zeroFrameSince` 归零，不累计预算。
+- **门控条件**：`hasVideoTrack=false` 一律不进零帧判定；`videoWidth>0` 立即撤销 `unsupported`。
+- **性能判据**：在线流不因等待字节而触发 `removeAttribute('src')` + `load()` 重载，避免 BUG-207 的请求风暴复发。
+
+## 6. 状态语义与判据
+
+判定顺序（`zeroFrameVerdict`，自上而下短路）：
+
+1. `videoWidth > 0` → `{false, 'playing'}`（已有画面永不判死）。
+2. `mediaErrorCode === MEDIA_ERR_SRC_NOT_SUPPORTED` → `{true, 'media-error'}`（浏览器下的定论，与投递形态无关）。
+3. `readyState < 2` → `{false, 'metadata-pending'}`（元数据未就绪，谈不上解不出来）。
+4. `onlineStream && !hasBufferedBytes` → `{false, 'awaiting-bytes'}`（**BUG-951 新增**：等远程字节不是解码失败）。
+5. 预算耗尽 → `{true, 'budget-exhausted'}`；预算 = `onlineStream ? NO_FRAME_ONLINE_MS(45000) : NO_FRAME_MS(12000)`，且在线流从首字节起算。
+6. 否则 → `{false, 'metadata-pending'}`。
+
+停载分流（`VideoPlayer.tsx`）：
+
+| `unsupportedReason` | `delivery` | 处置 |
+|---|---|---|
+| `media-error` | 任意 | 有 `compatSrc` 且未试过 ⇒ `setActiveSrc(compatSrc)`（BUG-715）；否则停载 + 中性文案 |
+| `budget-exhausted` | `online` | **不停载**，保留 src 继续等待；给非阻断中性提示 `tg.decodeOnlineStalled` |
+| `budget-exhausted` | `local` | 沿用既有停载（BUG-207 风暴终止判据不变） |
+
+**文案口径**：`tg.decodeUnsupported` 改为中性描述（编码/容器或源不可在本机建立播放），**不点名 HEVC、不要求打开原文件**；`tg.decodeOnlineStalled` 明确「在线流首帧尚未到达，仍在等待，可先缓存入库」。
+
+**归因边界**：`decodeStateKey('unsupported')` 不再单点映射；`fellBack` 只表达「是否降级过」，不表达原因。`data-reason` 由 `fellBack` 与 `unsupportedReason` 共同给出：`both` / `online-stalled` / `codec`。
+
+## 7. 验收判据
+
+- **可核验探针**：`player-decode-error-halted[data-reason]`、`player-decode-error-hint` 文案 key、`viewer-sequence` 计数（见 `feature-tg.md §7`）。
+- **反向证伪**（必须 FAIL+exit1）：① 装回「在线流也用 12s 一律判死」⇒ 远程首字节慢的用例被判 unsupported；② 装回 `tg.decodeUnsupported` 旧文案（含 HEVC/H.265）⇒ 归因检查判红。脚本 `tauri-shell/verify/accept_online_zero_frame_bug951.cjs --teeth`（从源码副本剥掉三处补丁重新编译成旧模块，并剥掉产品侧接线）。**实测：常态 17/17 exit 0；teeth 11 红（P2/P3/P7/S1–S6/S8/S10）exit 1**。
+- **回归**：BUG-224 的 6 条判据（`verify_bug_224_decode_verdict.cjs`）全部仍通过；真 `MEDIA_ERR_SRC_NOT_SUPPORTED` 仍立即判死；本地文件零帧预算仍为 12000ms。
+- **门禁归属**：`npx tsc --noEmit`、`scripts/check-i18n-keys.py`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`。
+
+## 8. 变更记录
+
+| 日期 | 变更 | 证据 |
+|---|---|---|
+| 2026-11-13 | 初版：在线流零帧按首字节计时、区分 `media-error` / `budget-exhausted`、文案去 HEVC 归因、`data-reason` 增加 `online-stalled` | BUG-951；用户 2026-11-13 纠正 + 授权 |
+| 2026-11-13 | 新增带牙验收脚本（纯判定 + 产品接线静态链 + 双语文案）并登记 MANIFEST；BUG-224 六条判据回归实测 6/6 | `accept_online_zero_frame_bug951.cjs` 常态 17/17 / teeth 11 红 exit 1；`verify_bug_224_decode_verdict.cjs` exit 0 |
+| 2026-11-13 | 补 `fallbackDelivery`：已缓存 TG 条目降级到在线流后改读在线口径，堵住误判后门 | 验收 S1/S4/S10 三条静态链；`types.ts` → `TgPanel.toViewerItems` → `MediaViewer` → `VideoPlayer.onlineStream` |

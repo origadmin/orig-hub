@@ -97,6 +97,15 @@ export interface VideoPlayerProps {
   src: string
   /** 首选失败时回退一次（如本地文件缺失 → 在线流） */
   fallbackSrc?: string
+  /**
+   * 字节投递形态（BUG-951，由调用方显式声明，禁靠 URL / `chatId` 猜）。
+   * `online` = 远程在线流（TG `/api/tg/file/...`）：零帧只说明远程字节还没到，
+   * 不等于编码不支持；不按本地 12s 预算停载。缺省 `local`。
+   * 契约见 `types.ts::ViewerItem.delivery`，判据见 `specs/feature-playback.md §6`。
+   */
+  delivery?: 'local' | 'online'
+  /** `fallbackSrc` 的投递形态（BUG-951）；降级生效后改由它决定零帧口径。 */
+  fallbackDelivery?: 'local' | 'online'
   poster?: string | null
   autoPlay?: boolean
   className?: string
@@ -1455,6 +1464,8 @@ function PlayerDebugOverlay({
 export function VideoPlayer({
   src,
   fallbackSrc,
+  delivery = 'local',
+  fallbackDelivery,
   poster,
   autoPlay,
   className,
@@ -1621,12 +1632,24 @@ export function VideoPlayer({
   const [speedOpen, setSpeedOpen] = useState(false)
   const [fatal, setFatal] = useState(false)
   const [fellBack, setFellBack] = useState(false)
-  /** 选源裁定（2026-11-07 修正 2026-10-09 的过度推广）：
-   * - `nativePlayable` ⇒ 浏览器原生可解（H.264/VP9 的 mp4/mov/m4v/webm）直接 `/raw` 零转码直出：
-   *   平滑，且「跳过区间」完整保留（跳过区间是 `<video>` 的 seek 变换，与解码路径无关）；
-   *   直解失败仍回落 `compatSrc` 转码流。
-   * - 否则（HEVC/AV1/MKV/MPEG-TS 等浏览器解不动）维持原裁定：从 `/stream` 转码流起步，
-   *   `raw` 作回落。跳过区间在两条路径下都生效。
+  /**
+   * BUG-951：投递形态在组件内只有这一个判定点，零帧预算 / 停载分流 / 文案都读它。
+   *
+   * 降级生效后（`fellBack`）当前字节来自 `fallbackSrc`，改读调用方显式声明的
+   * `fallbackDelivery` —— TG 已缓存条目首选用本地文件、降级却是在线流，若仍按
+   * `delivery='local'` 判，12s 预算会把「等远程字节」重新误判成编码不支持。
+   * 这里只按**调用方的声明**切换，不解析 URL、不猜 `chatId`（与 `streamSrc` 同一纪律）。
+   */
+  const onlineStream = fellBack && fallbackDelivery != null
+    ? fallbackDelivery === 'online'
+    : delivery === 'online'
+  /** 选源裁定（BUG-866 第二轮 A 案 / 2026-11-13 BUG-951 更正）：
+   * - **直投是默认、ffmpeg 是兜底**（`api/media.ts:774-780`）。`nativePlayable` ⇒ 直接
+   *   `/raw` 零转码直出，保留「跳过区间」；直解失败才回落 `compatSrc` 转码流。
+   * - `isBrowserNativePlayable` 的反向黑名单不含 `hevc`：本机 Chromium 经 Media Foundation
+   *   能解 HEVC（`decodeHealth.ts:62-75` 实测首帧 0.63–0.92s）。旧注释把 HEVC/AV1 一律
+   *   归为「浏览器解不动」并说 `/stream` 起步，与实测和 BUG-866 裁定矛盾，已作废。
+   * - 只有容器/编码命中黑名单（mpeg4 / mpeg2video / … / mpegts 等）才从 `/stream` 起步。
    * 关键前提：调用方必须在挂载前就知道 `nativePlayable`（已探测格式），避免挂载后换源闪烁。 */
   const streamFirst = !nativePlayable && Boolean(compatSrc && compatSrc !== src)
   /**
@@ -1932,8 +1955,17 @@ export function VideoPlayer({
   }, [startAtSec, activeSrc])
 
   /** 视频轨解不出来 / 解码吃力 —— 两类 onError 抓不到的静默失败（BUG-034）。
-   *  换源或改倍速都重设基线：倍速变化会改变所需解码吞吐，旧账不能算到新状态上（BUG-053）。 */
-  const decode = useDecodeHealth(videoRef, `${activeSrc}|${playbackRate}`)
+   *  换源或改倍速都重设基线：倍速变化会改变所需解码吞吐，旧账不能算到新状态上（BUG-053）。
+   *  BUG-951：`onlineStream` 让零帧预算从远程首字节起算；`unsupportedReason` 把
+   *  「浏览器明确报错」与「我们等不及了」分开，停载与文案据此分流。 */
+  const decodeHealth = useDecodeHealth(videoRef, `${activeSrc}|${playbackRate}`, { onlineStream })
+  const decode = decodeHealth.state
+  /** `data-reason` 与文案共用同一个判据，避免遮罩说一套、属性说一套。 */
+  const decodeReason = fellBack
+    ? 'both'
+    : onlineStream && decodeHealth.unsupportedReason === 'budget-exhausted'
+      ? 'online-stalled'
+      : 'codec'
 
   // Keep the selected playback rate, but let the server transcode every non-1x rate to
   // a 30fps stream. Preserve source-content position/play state across the URL switch.
@@ -2071,18 +2103,25 @@ export function VideoPlayer({
   /**
    * 视频轨判定「解不出来」→ **先试兼容流，退无可退才停载**（BUG-208 接棒 BUG-207）。
    *
-   * 实测（媒体库 HEVC 条目 472/357，本机无硬件 HEVC）：0 帧可解，但 `preload="auto"`
-   * 的 `<video>` 永远等不到可播数据，Chromium 进入「缓冲 → abort → 重取」循环 ——
-   * 20 秒内 97–137 个请求、GB 级无效 IO，且把整个页面拖卡。
+   * BUG-207 基线（媒体库重量级条目 472/357 的 0 帧 + 请求风暴 97–137 次/20s）仍由
+   * 本地文件的停载兜底终止。音频条目无视频轨属正常（`hasVideoTrack=false`），绝不触发。
    *
-   * 处置顺序：有 `compatSrc`（服务端实时转码 H.264，全平台硬解）→ 换源重试，原始源
-   * 记入 localStorage（下次直开）；没有兼容流、或兼容流同样解不出来 → BUG-207 停载
-   * 遮罩兜底。音频条目无视频轨属正常（`hasVideoTrack=false`），绝不触发。
+   * ★ BUG-951：在线流零帧预算耗尽（`budget-exhausted`）**不停载**。
+   * 媒体库 HEVC 直出 `/raw` 不经转码、本机 Chromium 能解 HEVC（用户 2026-11-13 实测纠正），
+   * 所以「TG 没有 compatSrc」不是缺陷；真正差异是 `/api/tg/file/...` 边拉边投 + 限速，
+   * 首字节与 moov 建轴都可能晚到。旧实现把「等远程字节」算成「解不了 HEVC」，
+   * 随即 `removeAttribute('src') + load()` 停载并弹出点名 HEVC 的文案。
+   * 现在保留 src 继续等，只给一条非阻断的中性提示；首帧出现后 `useDecodeHealth`
+   * 自动回到 `ok`。真 `MEDIA_ERR_SRC_NOT_SUPPORTED`（`media-error`）仍照常停载。
    */
   useEffect(() => {
     if (decode !== 'unsupported' || !hasVideoTrack) return
     const v = videoRef.current
     if (!v) return
+    if (onlineStream && decodeHealth.unsupportedReason === 'budget-exhausted') {
+      // 计时结论不是编码结论：不 pause / 不卸载 src / 不弹阻断遮罩。
+      return
+    }
     if (compatSrc && !compatTriedRef.current) {
       compatTriedRef.current = true
       baseCompatRef.current = true
@@ -2101,7 +2140,7 @@ export function VideoPlayer({
     setIsPlaying(false)
     setIsBuffering(false)
     setHalted(true)
-  }, [decode, hasVideoTrack, compatSrc, src])
+  }, [decode, decodeHealth.unsupportedReason, onlineStream, hasVideoTrack, compatSrc, src])
 
   const effectiveVolume = isMuted ? 0 : volume
 
@@ -3063,15 +3102,18 @@ export function VideoPlayer({
           role="alert"
           // BUG-691: 唯一 testid
           data-testid="player-decode-error-halted"
-          data-reason={fellBack ? 'both' : 'codec'}
+          data-reason={decodeReason}
           className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-black/85 p-8"
         >
           <AlertTriangle className="h-12 w-12 text-danger" />
           {/* BUG-715：降级过就别再说「浏览器解码不了这个编码」—— 那是**转码流**
-              没起来（服务端 ffmpeg 失败），原文件也放不了。把真实链条说清楚，
-              否则用户拿着「HEVC 解不了」去查硬件，而问题在服务端的编码器选择。 */}
+              没起来（服务端 ffmpeg 失败），原文件也放不了。把真实链条说清楚。
+              BUG-951：未降级时也禁止点名 HEVC/H.265。媒体库 HEVC 直出、本机能解，
+              停载原因可能是容器、源或在线流建轴失败，文案只陈述「本机无法建立播放」。 */}
           <p className="max-w-md text-center text-sm text-white/90">
-            {fellBack ? t('tg.playbackFallbackFailed') : t('tg.decodeUnsupported')}
+            {fellBack
+              ? t('tg.playbackFallbackFailed')
+              : t(decodeStateKey(decode, decodeHealth.unsupportedReason, onlineStream) ?? 'tg.decodeFail')}
           </p>
           {onOpenOriginal && (
             <button
@@ -3095,9 +3137,10 @@ export function VideoPlayer({
         <p
           // BUG-691: 唯一 testid
           data-testid="player-decode-error-hint"
+          data-reason={decodeReason}
           className="absolute bottom-20 left-1/2 z-20 max-w-[80%] -translate-x-1/2 rounded-md border border-white/20 bg-black/70 px-3 py-1.5 text-center text-xs text-white/90 backdrop-blur-sm"
         >
-          {t(decodeStateKey(decode) ?? 'tg.decodeFail')}
+          {t(decodeStateKey(decode, decodeHealth.unsupportedReason, onlineStream) ?? 'tg.decodeFail')}
         </p>
       )}
 

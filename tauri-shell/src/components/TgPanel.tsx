@@ -82,6 +82,8 @@ import { TgFilterPanel } from './TgFilterPanel'
 // BUG-594：与顶部全局搜索框共用同一行工具栏高度 token（单一真源）
 import { TOOLBAR_FIELD_HEIGHT } from './TgGlobalSearch'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
+// BUG-950：播放序列判定抽到纯函数模块，验收脚本可对同一份实现做反向证伪。
+import { createPlaybackSequence, groupAlbums, isPlayable } from '../domains/tg/playbackSequence'
 import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
 import { resolveTgFeatureReady } from '../store/selectors'
@@ -360,63 +362,14 @@ function fromHit(h: TgStoredMessage & { channelTitle?: string }): FeedItem {
   }
 }
 
-/**
- * 能否进内置播放器（BUG-137 邻居序列的准入判据）。
+/*
+ * BUG-950：`isPlayable` / `isSameKind` / `groupAlbums` / 序列构造已抽到
+ * `domains/tg/playbackSequence.ts`（无 React / 无 DOM 依赖的纯函数）。
  *
- * `MediaViewer` 内部按 `modeOf(kind)` 分流：photo → 浏览、video/audio → 连播，
- * 而 `file` 是 `none`（没有可呈现形态）。把 `file` 塞进序列，‹ › 就会在两个
- * 「不支持预览」的条目之间空翻 —— 那不是邻居，是噪音。
+ * 抽出的原因：验收脚本必须能用真实 feed 数据做**反向证伪**（装回整份 feed
+ * 的同型序列要判红），而不是靠静态字符串断言。判据唯一真源见
+ * `docs/design/specs/feature-tg.md §4.2 / §6 / §7`。
  */
-function isPlayable(u: FeedItem): boolean {
-  // BUG-726：`text` 同样不可播 —— 它没有可呈现的字节，塞进序列只会空翻。
-  return u.type !== 'file' && u.type !== 'text'
-}
-
-
-/**
- * 同型序列的准入判据（BUG-150）。
- *
- * `isPlayable` 只回答「能不能呈现」，**不回答「是不是同一种呈现」**——而邻居序列要的是
- * 后者：点图片时 ‹ › 应当只在图片间翻，点视频时只在视频间连播。把 photo 与 video 编进
- * 同一个序列，与把 `file` 编进去的后果在性质上完全一样：‹ › 会翻到「不是这个模式」的
- * 东西（播完一段视频，下一"条"是张图），用户感知为「图片被当视频播放」。
- *
- * `MediaViewer.tsx:18-21` 已写明这条设计（「若把图片也编进播放序列，播完第 2 集会
- * 自动连播到第 3 集（图片）」），但它只落在播放器内部的 `modeOf` 分流上 —— 分流发生在
- * 序列构造之后，管不住序列本身。本函数把同一条约束**前移到数据侧**。
- */
-function isSameKind(a: FeedItem, b: FeedItem): boolean {
-  if (!isPlayable(a) || !isPlayable(b)) return false
-  // video 与 audio 共用播放态（`modeOf` 同为 'play'），互为邻居；photo 独立成组。
-  const group = (t: FeedItem['type']) => (t === 'video' || t === 'audio' ? 'play' : 'browse')
-  return group(a.type) === group(b.type)
-}
-
-/**
- * 相册聚合（v0.4.2）：把相邻且同 (chatId, groupId) 的消息合并为一个相册单元。
- * feed 为旧→新顺序；无 groupId 的消息（历史旧行/单条媒体）各自成单元。
- */
-function groupAlbums(feed: FeedItem[]): FeedItem[][] {
-  const units: FeedItem[][] = []
-  let cur: FeedItem[] = []
-  let curKey: string | null = null
-  const flush = () => {
-    if (cur.length) units.push(cur)
-    cur = []
-  }
-  for (const it of feed) {
-    const k = it.groupId != null ? `${it.chatId}:${it.groupId}` : null
-    if (k !== null && k === curKey) {
-      cur.push(it)
-    } else {
-      flush()
-      cur = [it]
-      curKey = k
-    }
-  }
-  flush()
-  return units
-}
 
 /**
  * TG 频道内容（orig-tg 独立服务，v0.4.0 两栏）。
@@ -1762,43 +1715,44 @@ export function TgPanel(
   const albumUnits = useMemo(() => groupAlbums(feed), [feed])
 
   /**
-   * 按点击项的 kind 取**同型**邻居序列（BUG-150）。
+   * BUG-950：播放序列 = **当前这组数据**（相册单元），不是整份频道 feed。
    *
-   * 此前这里是 `playableFeed = feed.filter(isPlayable)` —— 照片与视频混在一个序列里，
-   * 于是点图片后 ‹ › 会翻到视频（用户报的「图片被当视频播放」）。
+   * 旧实现 `feed.filter(isSameKind)` 把「浏览面一次可滚范围」当成「播放面一次播放范围」：
+   * 播放页右栏因此变成整份 TG 视频数据列表（用户截图 `22/31`），且 `loadOlder` 越滚
+   * 条数越多 —— 同一条视频在不同滚动位置打开会得到不同长度的「选集」。用户口径
+   * （2026-11-13）：「播放应该是干净的……进入后应该最多获取当前这组数据视频的播放内容」。
    *
-   * 顺序与 feed 一致：`albumUnits` 是按 feed 顺序切出来的，展平即 feed 本身，
-   * 所以相册的最后一张之后能走到**下一个同型单元**（相邻相册 / 下一条同型单发），
-   * 而不是走到组内末尾就断。
+   * `albumUnits`（`groupAlbums`，`domains/tg/playbackSequence.ts`）已按 `(chatId, groupId)`
+   * 给出当前组边界，此前只接了气泡渲染与入库，未接播放序列。`createPlaybackSequence` 用
+   * `key → unit` 反查把点击项定位回它所属的单元；无 `groupId` 的单条媒体天然自成一单元。
+   *
+   * 保留 BUG-150 的同型约束：单元内也只留与点击项同呈现态的条目（video/audio 一组、
+   * photo 一组），并排除 `file` / `text`（`isPlayable`）。实现体不在本文件内联，
+   * 验收脚本 `verify/accept_tg_playback_sequence_bug950.cjs` 直接加载同一模块做真数据断言。
+   *
+   * ★ 用户 2026-11-13 裁定撤销 BUG-137「跨相邻单元连播」：走到组内最后一张不再
+   * 翻到下一个相册 / 单发。BUG-137 旧实体保持 CLOSED 不改档、不重开，能力变更只记在
+   * BUG-950；`specs/feature-tg.md §4.2 / §6` 是本判据的唯一真源。
    */
-  const sameKindSeq = useMemo(() => {
-    const cache = new Map<string, FeedItem[]>()
-    return (item: FeedItem | undefined): FeedItem[] => {
-      if (!item || !isPlayable(item)) return []
-      const k = item.type
-      let seq = cache.get(k)
-      if (!seq) {
-        seq = feed.filter((u) => isSameKind(u, item))
-        cache.set(k, seq)
-      }
-      return seq
-    }
-  }, [feed])
+  const playbackSequence = useMemo(
+    () => createPlaybackSequence<FeedItem>(albumUnits),
+    [albumUnits],
+  )
 
   /**
-   * 打开内置播放器并带上邻居序列（BUG-137）。
+   * 打开内置播放器并带上**当前组**的播放序列（BUG-950 承接原 BUG-137 的入口统一）。
    *
-   * 三处入口此前各自只传单条或单相册，于是 TG 侧永远没有上一条/下一条，而媒体库侧
-   * 同一个播放器能连播整部剧集 —— 同一播放器两种能力，用户感知为「时好时坏」。
-   * 这里统一按「点击项在**同型**序列中的真实位置」给 `index`（BUG-150：序列必须同型，
-   * `MediaViewer` 内部按 kind 再分流只保证不跨型连播，管不住序列本身混型）。
+   * 三处入口（气泡预览 / 相册预览 / album-open）都汇到这里，统一按「点击项在当前组
+   * 同型序列中的真实位置」给 `index`（BUG-150：序列必须同型，`MediaViewer` 内部按 kind
+   * 再分流只保证不跨型连播，管不住序列本身混型）。播放页右栏只画这份 `items`
+   * （`ui-entries.md:189` 单一真源），不会变成整份频道 feed。
    *
-   * 点击项本身不可播（`file`）时它不在序列里 —— 此时退回调用方给的兜底列表
-   * （单条或本相册），**不拿 0 顶上去**：那会打开另一条，等于谎报位置。
+   * 点击项本身不可播（`file` / `text`）时它不在序列里 —— 此时退回调用方给的兜底列表
+   * （单条或本相册），**不拿 0 顶上去**：那会打开另一条，等于谎报位置（BUG-231）。
    */
   const openPlayable = useEvent(
     (item: FeedItem | undefined, fallback: FeedItem[], fallbackIndex: number) => {
-      const seq = sameKindSeq(item)
+      const seq = playbackSequence(item)
       const idx = item ? seq.findIndex((u) => u.key === item.key) : -1
       // BUG-231：播放器标题必须是**内容标题**（条目 caption），绝不能是频道名 ——
       // 用户裁定「要求是记录标题，不是频道；现在是显示频道，完全不知道内容」。
@@ -1822,7 +1776,11 @@ export function TgPanel(
    *
    * BUG-726：**只放可播项**。`ViewerItem.kind` 不含 `text`（纯文本没有可呈现的字节），
    * 而调用方给的 `fallback` 可能混进它 —— 过滤发生在这里，索引由调用方按过滤后的
-   * 序列重新算（`openPlayable` 已经只用 `sameKindSeq` 的结果，过滤是幂等的）。
+   * 序列重新算（`openPlayable` 已经只用 `playbackSequence` 的结果，过滤是幂等的）。
+   *
+   * BUG-951：显式声明投递形态。未缓存条目走 `/api/tg/file/...`，是 MTProto 边拉边投
+   * 并按 `delivery_bps` 限速的**远程在线流**；首字节 / moov 建轴都可能晚到，播放器
+   * 不得把它当成「本地文件没出帧」。禁止让播放器靠 URL 或 `chatId` 猜来源。
    */
   const toViewerItems = (unit: FeedItem[]) =>
     unit
@@ -1837,6 +1795,9 @@ export function TgPanel(
           caption: u.caption,
           src: local ? tgLocalFileUrl(u.chatId, u.messageId) : tgFileUrl(u.chatId, u.messageId),
           fallbackSrc: local ? tgFileUrl(u.chatId, u.messageId) : undefined,
+          delivery: (local ? 'local' : 'online') as 'local' | 'online',
+          // 本地文件失败时回退到 `/api/tg/file/...`，那条是在线流（BUG-951）。
+          fallbackDelivery: (local ? 'online' : undefined) as 'online' | undefined,
           // BUG-253：真源总时长随条目下发，播放器据此显示正确总数。
           duration: u.duration,
           /* BUG-490：缩略图当海报 —— 统一播放器首帧解析期间显示它，而不是一块纯黑。
@@ -2551,11 +2512,13 @@ export function TgPanel(
     void cancelAlbum(`a-${items[0].chatId}-${items[0].groupId}`),
   )
   /**
-   * 相册预览：`items` 是**一个**相册单元，序列却要覆盖**相邻单元**（BUG-137）。
+   * 相册预览：`items` 是**一个**相册单元，播放序列就是这一组（BUG-950）。
    *
    * 组内位置 `index` 是单元内下标，不能直接拿去当全流下标：换算交给
-   * `openPlayable`（按 key 在可播序列里定位）。走到组内最后一张之后因此还能继续
-   * 翻到下一个单元，而不是像此前那样断在相册边界。
+   * `openPlayable`（按 key 在 `playbackSequence` 的同型子序列里定位）。
+   * 走到组内最后一张即到序列边界，**不再**翻到下一个相册 / 单发 —— BUG-137
+   * 的「跨相邻单元连播」已由用户 2026-11-13 口径撤销，见 BUG-950 与
+   * `specs/feature-tg.md §6`。
    */
   const onAlbumPreview = useEvent((index: number, items: FeedItem[]) =>
     openPlayable(items[index], items, index),
@@ -4599,7 +4562,7 @@ const MessageBubble = memo(function MessageBubble(props: {
           同样落盘（不成「剧集」这一点不变，那是 BUG-044 的规则）。 */}
       {/*
         BUG-139：「打开」这个动词在本面板必须只有**一种**含义 —— 主入口统一走内置
-        播放器（`onPreview` → openViewer，带解码健康提示 BUG-034、倍速与连播 BUG-137）。
+        播放器（`onPreview` → openViewer，带解码健康提示 BUG-034、倍速与当前组内连播 BUG-950）。
         系统播放器**不删除**，但降为显式命名的次要动作（文案写明「用系统播放器打开」），
         且不再是同权重按钮（无边框文字链），用户不点开也知道会走外部程序。
         `file` 类型没有内置呈现（MediaViewer 对 file 返回 none）⇒ 系统打开是它的唯一
@@ -6284,8 +6247,8 @@ const AlbumBubble = memo(function AlbumBubble(props: {
   /**
    * ★ BUG-768（用户 2026-11-03 复评：「浏览也带播放符合逻辑和设计. 全删播放是基础
    * 逻辑混淆的实现.」）：**浏览面**的相册 —— 点封面/瓦片 = 从该格进入组内浏览
-   * （`onPreview(index, items)`，走内置播放器，带解码健康提示 BUG-034、倍速与连播
-   * BUG-137）。相册只在**频道内容流**（浏览面）出现，因此这里带播放是符合逻辑的；
+   * （`onPreview(index, items)`，走内置播放器，带解码健康提示 BUG-034、倍速与当前组内
+   * 连播 BUG-950）。相册只在**频道内容流**（浏览面）出现，因此这里带播放是符合逻辑的；
    * 入库面（查询/收集规则命中）不渲染相册，也就没有这一路。
    */
   onPreview?: (index: number, items: FeedItem[]) => void

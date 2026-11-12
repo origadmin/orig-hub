@@ -186,7 +186,7 @@
 | `tg-filter-cache-rule-keywords` | **收集规则关键词**区（容器） | 缓存入库弹窗底部（勾选后出现） | 收集规则**就一条**；不提供「新建第二条」入口 |
 | `tg-filter-cache-rule-keyword-input` | 该条规则的关键词文本（编辑） | 缓存入库弹窗 · 规则区 · 编辑态 | 只在编辑态出现；默认取标题（单段）/ 空（多段）；**清空 = 不建规则**（用户 2026-11-10 校准） |
 | `tg-filter-cache-rule-keyword` | 拆分词候选（点选填入关键词） | 缓存入库弹窗 · 规则区 · 编辑态 | 只在多段标题时出现；点选只改 draft，不直接提交 |
-| `viewer-sequence` | 本次打开的**播放序列**（无剧集归属时「选集」TAB 的内容） | 播放页 · 右栏「选集」TAB | BUG-835：右栏是固定版式，不能因无 `seriesId` 整栏消失；序列取自 `MediaViewer` 的 `items` 单一真源，与有剧集时的 `EpisodeList` 共用同一槽位 |
+| `viewer-sequence` | 本次打开的**播放序列**（无剧集归属时「选集」TAB 的内容） | 播放页 · 右栏「选集」TAB | BUG-835：右栏是固定版式，不能因无 `seriesId` 整栏消失；序列取自 `MediaViewer` 的 `items` 单一真源，与有剧集时的 `EpisodeList` 共用同一槽位。**BUG-950：边界由入口侧决定，TG 浏览面只给当前相册单元内的同型可播条目**，禁止把整份频道 feed / 浏览面可滚范围当播放序列；`specs/feature-tg.md §4.2 / §7` |
 | `viewer-sequence-item` | 播放序列中的一集（切到该集） | 播放页 · 右栏「选集」TAB · 清单 | 受体是「看哪一集」而非内容字节 ⇒ 属清单；点击只调 `onIndex`，不改任何字节 |
 | `viewer-status-bar` | 播放页**状态底栏**容器 | 播放页 · 底部（BUG-836） | 依据 BUG-794「状态监控只在底栏」；恒定渲染、不随 TAB/剧集有无变化；三段 = 播放文件位置 / 缓存进度 / 缓存文件；不得出现剧情正文（BUG-835 撤销 `viewer-text`） |
 | `viewer-status-file` | 当前播放源形态 + 字节文件绝对路径 | 播放页 · 状态底栏 · 展示 | 纯展示、无动作；代理路径后端未下发时只陈述「转码代理流」，**不得编造本地路径** |
@@ -350,8 +350,8 @@
 |---|---|---|---|
 | `debug-active-jobs` | 转码活动观测（非入口） | 播放器 · 调试面板 | 唯一观测面：陈述正在转哪个、几路、烤制还是实时（BUG-820） |
 | `player-open-original` | 原始文件（外部打开） | 播放器 · 降级/错误态 · 动作 | 三处降级态复用同一 testid（唯一）；只调外部打开，不在应用内改源 |
-| `player-decode-error-halted` | 解码失败的阻断原因（非入口） | 播放器 · 覆盖层 | 带 data-reason=codec 或 both；出现即播放已停，不得继续伪装播放中 |
-| `player-decode-error-hint` | 解码异常提示（非入口） | 播放器 · 底栏上方 | 只在未 fatal 且未 halted 时出现，与 halted 覆盖层互斥 |
+| `player-decode-error-halted` | 解码失败的阻断原因（非入口） | 播放器 · 覆盖层 | 带 `data-reason=codec\|both`；出现即播放已停，不得继续伪装播放中。**BUG-951：在线流零帧预算耗尽（`budget-exhausted`）不停载**，改由 `player-decode-error-hint` 给中性提示；文案不得点名 HEVC/H.265 或要求打开从未落盘的原文件；`specs/feature-playback.md §6 / §7` |
+| `player-decode-error-hint` | 解码异常提示（非入口） | 播放器 · 底栏上方 | 只在未 fatal 且未 halted 时出现，与 halted 覆盖层互斥；`data-reason` 可为 `codec` / `both` / `online-stalled`（BUG-951：在线流首帧等待属**非阻断**提示，不暂停、不卸载 src、不弹 halted 遮罩） |
 | `player-btn-stats` | 调试面板开关（浏览） | 播放器 · 控制条 | 与 D 键等效，aria-pressed 同步；只切可见性 |
 
 ### 壳层原语与导航（shell / components/ui）

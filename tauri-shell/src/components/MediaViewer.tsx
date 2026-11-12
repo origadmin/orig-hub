@@ -969,8 +969,15 @@ export function MediaViewer(props: {
                * 现在由调用方用 `streamSrc` 显式声明「我这条有转码流」，TG 不填。
                */
               compatSrc={cur.kind === 'video' ? cur.streamSrc : undefined}
-              /* 2026-11-07：浏览器原生可解（H.264/VP9 的 mp4/mov/m4v/webm）直出 `/raw` 零转码，
-                 平滑且「跳过区间」完整保留；否则维持转码流起步。两者均经 compatSrc 互相回落。 */
+              /* BUG-951：投递形态由调用方显式声明（TG 未缓存 = `online`），播放器不得
+                 靠 URL 猜。在线流零帧按远程首字节计时，不按本地 12s 预算停载，
+                 也不弹点名 HEVC 的文案。见 specs/feature-playback.md §6。 */
+              delivery={cur.delivery ?? 'local'}
+              fallbackDelivery={cur.fallbackDelivery}
+              /* BUG-866 / BUG-951：**直投是默认、ffmpeg 是兜底**。原生可解（含本机
+                 Media Foundation 能解的 HEVC）直出 `/raw`，平滑且保留「跳过区间」；
+                 只有命中 `isBrowserNativePlayable` 反向黑名单的容器/编码才从 `/stream`
+                 起步。两者均经 compatSrc 互相回落。 */
               nativePlayable={nativePlayable}
               /* BUG-866：这一集的 `/stream` 此刻是**静态代理文件**（Range 直投）还是 live 冷流。
                  静态 ⇒ 播放器放开原生倍速、不再派生 `?speed=N` FRC 变体。 */

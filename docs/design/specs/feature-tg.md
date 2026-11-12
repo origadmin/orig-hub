@@ -1,0 +1,111 @@
+---
+status: decided
+topic: tg
+module: engine+shell
+date: 2026-11-13
+decided-by: 用户（2026-11-13「核心规则，播放应该是干净的……进入后应该最多获取当前这组数据视频的播放内容」；同日「你继续修复」授权落地）
+decided-at: 2026-11-13
+landed-in: tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery）
+superseded-by: —
+scope: TG 内容流进入全局播放器的序列边界与投递形态声明（BUG-950 / BUG-951）
+enforced-by: 改 TG 播放序列构造或 ViewerItem 构造前先对齐本文件 §6 / §7；与 docs/standards/ui-entries.md 的 viewer-sequence 判据同真源
+ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-entries.md:145-147,189-190；git-bug BUG-950 / BUG-951
+---
+
+# TG 来源域 · 播放序列与投递声明（模块规格）
+
+> 本规格只覆盖「TG 浏览面 → 全局播放器」这一段链路，不复制 TG 查询、入库、账号管理等
+> 其它行为。用户 2026-11-13 裁定：**播放页是只读播放面，不得把整份频道 feed 当播放序列**。
+
+## 0. 元数据
+
+| 项 | 值 |
+|---|---|
+| 模块名 | TG 内容流播放序列 |
+| 入口组件 | `tauri-shell/src/components/TgPanel.tsx` |
+| 关联文件 | `domains/tg/playbackSequence.ts`（纯逻辑真源）、`TgPanel.tsx`、`MediaViewer.tsx`、`types.ts`、`api/tg.ts`、`download-engine/crates/orig-media/src/routes.rs` |
+| 关联 BUG / 决策档 | BUG-950（序列边界）、BUG-951（在线流首帧）、BUG-137（已撤销的跨相邻单元连播）、BUG-434（不填库域 streamSrc） |
+
+## 1. 模块定位与边界
+
+- **职责**：把「用户点开的那**一组** TG 数据」归一化成 `ViewerItem[]`，交给全局播放器；为该条目声明投递形态（`local` / `online`）。
+- **不做什么**：不定义播放页怎么画右栏（`MediaViewer.tsx` 的 `items` 单一真源）；不拉整份频道 feed 当选集列表；不拼 `/api/media/items/<tgMsgId>/stream`（BUG-434 已证死链）。
+- **单一真源**：播放序列 = `playbackSequence(item)`，其边界由 `groupAlbums(feed)` 按 `(chatId, groupId)` 切出的**当前相册单元**给出；`items` 由 `openPlayable` 一次性交给 `store.openViewer`。
+- **分层归属**：`components/TgPanel.tsx`（序列构造）+ `types.ts`（契约）+ `api/tg.ts`（URL 构造）。
+
+## 2. 状态显示清单
+
+| # | 显示项 | 含义 | 数据来源 | 显示/隐藏条件 | 空 / 异常态处理 |
+|---|---|---|---|---|---|
+| 1 | 播放页右栏「选集」条目数 | 本次打开的播放序列长度 | `MediaViewer.items`（= `playbackSequence` 结果） | 播放页且无剧集归属 | 序列为空 ⇒ 不打开播放器 |
+| 2 | 播放器顶部 `当前/总数` | 点击项在序列中的位置 | `openViewer.index` | 同上 | 点击项不在序列 ⇒ 回退调用方兜底列表，不拿 0 顶替（BUG-231） |
+| 3 | 底栏「在线流 · 无本地文件」 | 该条目是远程 MTProto 直投 | `PlaybackStatusBar.tsx` / `ViewerItem.delivery` | 无本地落盘路径 | `delivery` 缺失 ⇒ 按 `local` 处理，不许猜 URL |
+| 4 | 停载 / 等待态文案 | 解码判定结果，见 `specs/feature-playback.md` | `VideoPlayer.tsx` | 见播放域规格 §6 | 不得点名 HEVC（BUG-951） |
+
+## 3. 渲染规范
+
+- **容器与布局**：右栏固定版式，`viewer-sequence` 与有剧集时的 `EpisodeList` 共用同一槽位（`ui-entries.md:189`）；不因无 `seriesId` 整栏消失（BUG-835）。
+- **视觉密度**：沿用播放页既有 token，本规格不新增样式。
+- **交互**：`viewer-sequence-item` 点击只调 `onIndex`，不改任何字节（`ui-entries.md:190`）。
+- **交叉引用**：`docs/standards/ui-entries.md:145-147`（`tg-thumb` / `bubble-open` / `bubble-open-system` 的面边界）、`:189-190`（序列槽位）。
+
+## 4. 数据来源与接口
+
+### 4.1 当前组边界
+
+- **端点**：无（纯前端投影）。输入 = `feed: FeedItem[]`（当前频道已加载的消息流，旧→新）。
+- **客户端入口**：`groupAlbums(feed)`（`TgPanel.tsx:399-419`），按 `it.groupId != null ? ${it.chatId}:${it.groupId} : null` 聚合；无 `groupId` 的消息各自成单元。
+- **输出字段**：`FeedItem[][]`（`albumUnits`）。已在气泡渲染（`:4133`）与入库（`:2362` / `:2547`）使用，本规格把它接入播放序列。
+- **失败语义**：`feed` 为空 ⇒ `albumUnits=[]` ⇒ 序列为空，不打开播放器。
+
+### 4.2 播放序列
+
+- **客户端入口**：`createPlaybackSequence(albumUnits)` 返回查询器（替代原 `sameKindSeq`）；
+  纯逻辑真源在 `domains/tg/playbackSequence.ts`，`TgPanel` 只消费，不内联第二份判定。
+- **判据**：`unit = unitByKey.get(item.key) ?? [item]`；`return unit.filter(u => isSameKind(u, item))`。
+  - `isPlayable` 先排除 `file` / `text`；`isSameKind` 保证 video/audio 一组、photo 一组（BUG-150）。
+  - **不跨单元**：`albumUnits` 的边界就是播放序列边界，序列里不得出现其它相册 / 单发的内容。
+- **索引**：`idx = seq.findIndex(u => u.key === item.key)`；`idx < 0` 时回退 `fallback` + `fallbackIndex`。
+
+### 4.3 `ViewerItem` 契约（`types.ts:705+`）
+
+| 字段 | 类型 | 含义 | 缺失语义 |
+|---|---|---|---|
+| `src` | `string` | 首选媒体地址 | 必填 |
+| `fallbackSrc` | `string?` | 本地缺失时回退在线流 | 无 ⇒ 不降级 |
+| `streamSrc` | `string?` | 服务端转码流，**仅媒体库填** | TG 恒不填（BUG-434） |
+| `delivery` | `'local' \| 'online'` | 本条**首选源**的投递形态 | 缺省 = `local`；TG 未缓存条目必须显式填 `online` |
+| `fallbackDelivery` | `'local' \| 'online'?` | `fallbackSrc` 那条降级源的投递形态 | 缺省 = 沿用 `delivery`；TG 已缓存条目必须填 `online`（降级地址是 TG 在线流） |
+
+- **投递 URL**：`tgFileUrl(chatId, messageId)` → `/api/tg/file/<chat>/<msg>`（MTProto 边拉边投，
+  `orig-media/src/routes.rs::media_file` → `media_stream_response` → `throttle_remote_body`，按
+  `delivery_bps` 限速）；`tgLocalFileUrl` → `/api/tg/local/<chat>/<msg>`（已落盘静态文件）。
+- **失败语义**：在线首字节慢 ≠ 无字节 ≠ 编码不支持（`data-refresh.md §0.8` 同型约束）。
+
+## 5. 更新频率与刷新模型
+
+- **通道**：`feed` 由既有列表加载 / `loadOlder` 驱动；播放序列在**打开播放器的那一刻**按当时 `albumUnits` 快照计算，不订阅后续 feed 追加。
+- **节奏**：无轮询；序列不随滚动持续增长 —— 这是 BUG-950 的可反驳判据（旧实现：同一视频在不同滚动位置打开，右栏条数不同）。
+- **门控条件**：只在浏览面（feed 气泡 / 相册）注入播放入口；入库面零播放入口（`ui-entries.md:145-146`，BUG-768 复评）。
+- **同源纪律**：`openPlayable` 是三个入口（气泡预览 `:2510`、相册预览 `:2560`、`album-open`）的唯一汇合点，禁止任一入口绕过它自己构造序列。
+
+## 6. 状态语义与判据
+
+- **序列边界判定式**：`playbackSequence(item) ⊆ 包含 item 的 albumUnit`，且 `∀u ∈ 序列: isSameKind(u, item)`。
+- **与 BUG-137 的关系**：BUG-137 的「序列覆盖相邻单元、走到组内最后一张还能翻到下一个单元」能力**已由用户 2026-11-13 口径撤销**；旧实体保持 CLOSED 不改档、不重开，能力变更只记在 BUG-950。
+- **面判定**：序列长度由「**面**」决定（BUG-768），不是由 feed 累积量决定；浏览面可滚动范围 ≠ 播放面可播放范围。
+- **投递声明**：`delivery` 由构造方显式给出，禁止播放器靠 URL 特征或 `chatId === 0` 猜来源（与 `streamSrc` 同一纪律）。
+
+## 7. 验收判据
+
+- **可核验探针**：`[data-testid="viewer-sequence"]` 子节点数 == 当前相册单元内同型可播条目数；`openViewer.index` == 点击项在该序列中的下标。
+- **反向证伪**：装回 `feed.filter(isSameKind)` ⇒ 右栏出现跨组条目 / 条数随 `loadOlder` 增长 ⇒ FAIL+exit1。验收脚本 `tauri-shell/verify/accept_tg_playback_sequence_bug950.cjs`（esbuild 直接 bundle 产品同款 `playbackSequence.ts`，`--teeth` 把生产查询器换成真代码路径 `legacyWholeFeedSequence`）。**实测：常态 10/10 exit 0；teeth 4 红（B1/B2/B3/B4）exit 1**。
+- **回归**：`BUG-434` TG 条目仍不填 `streamSrc`；`isPlayable` 仍排除 `file` / `text`；photo 与 video 不混编。
+- **门禁归属**：`npx tsc --noEmit`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md` 登记。
+
+## 8. 变更记录
+
+| 日期 | 变更 | 证据 |
+|---|---|---|
+| 2026-11-13 | 初版：播放序列收窄到当前相册单元；新增 `ViewerItem.delivery` 显式声明；撤销 BUG-137 跨相邻单元连播 | BUG-950 / BUG-951；用户 2026-11-13 截图与「你继续修复」授权 |
+| 2026-11-13 | 序列判定抽为 `domains/tg/playbackSequence.ts` 纯函数模块，`TgPanel` 只消费 `createPlaybackSequence(albumUnits)`；新增带牙验收脚本并登记 MANIFEST | 反向证伪需要可执行旧实现而非静态字符串断言；`accept_tg_playback_sequence_bug950.cjs` 常态 10/10 / teeth 4 红 exit 1 |

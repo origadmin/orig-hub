@@ -1,6 +1,6 @@
 ---
 status: decided
-topic: download-integrity
+topic: download
 module: engine+shell
 date: 2026-11-13
 decided-by: 用户 2026-11-13 第 4 条问询「下载可以续传了，现在问题是是否需要下载完成后的完整性检查，以及怎么检查？包括普通下载也需要考虑」。判据部分由仓内既有裁定（BUG-711 / 309 / 420 / 655 / 943 / 945）与现行代码事实直接确定，无需另行选型
