@@ -3,7 +3,7 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DialogShell } from './ui/dialog'
-import { ChevronDown, ChevronRight, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { Button } from './ui/button'
 import { CacheBytesPanel } from './CacheBytesPanel'
 import { cn } from '../lib/utils'
@@ -11,7 +11,7 @@ import { useTranslation } from '../i18n'
 import { describeTgFailure } from '../lib/tgReason'
 import { deriveEntryState } from '../lib/entryState'
 import { useGoLibrary } from '../hooks/useGoLibrary'
-import { hasPriorityPin } from '../domains/download/ingestGroups'
+import { hasPriorityPin, rank } from '../domains/download/ingestGroups'
 import { useEvent } from '../hooks/useEvent'
 import { useStore } from '../store/useStore'
 import {
@@ -124,8 +124,9 @@ const GROUP_OF: Record<TgCacheTask['status'], IngestGroup> = {
   cancelled: 'cancelled',
 }
 
-/** 主视图（统计条 + 分组标签）覆盖的分组；`cancelled` 收进「更多」折叠，不占主视图。 */
-const MAIN_GROUPS: IngestGroup[] = ['ingested', 'ingesting', 'failed']
+/** 主视图（统计条 + 分组标签）覆盖的分组；BUG-944 起 `cancelled` 也进主视图
+ * （按 rank 落进「暂停/失败」档、同档内按 updatedAt 倒序，刚取消的自然在最前）。 */
+const MAIN_GROUPS: IngestGroup[] = ['ingested', 'ingesting', 'failed', 'cancelled']
 
 /** 筛选档：**只筛列表**，与批量动作无关（批量删除已整个撤掉）。 */
 type Scope = 'all' | 'success' | 'failed'
@@ -537,8 +538,7 @@ export function CacheManagerDialog(props: {
   /** 批量选择的记录 id（BUG-149）。只存 id，选中集与列表按 id 求交，故任务被删/列表
    *  刷新后自然收敛，不需要额外的清理 effect。 */
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
-  /** 已取消分组默认折叠（不占主视图），展开才看。 */
-  const [cancelledOpen, setCancelledOpen] = useState(false)
+  // BUG-944：已取消任务已并入主视图 `visible`，「更多」折叠与 cancelledOpen 状态移除。
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -752,19 +752,22 @@ export function CacheManagerDialog(props: {
   const onGoLibrary = useEvent((task: TgCacheTask) => void goLibrary(task))
   const onAskDelete = useEvent((task: TgCacheTask) => setConfirm({ kind: 'one', id: task.id }))
   // 筛选：三档标签**只决定看什么**，同时它也是「全选」的作用范围。
+  // BUG-944：'all' 不再排除 `cancelled`——取消任务进主视图，按 rank 落进「暂停/失败」
+  // 档、同档内按 updatedAt 倒序，刚取消（updatedAt 被 bump 到最新）自然排在非进行中
+  // 任务最前（用户裁定：取消从进行中离开、进暂停最上，因最新动）。
   const visible = useMemo(() => {
-    switch (scope) {
-      case 'all':
-        return tasks.filter((x) => GROUP_OF[x.status] !== 'cancelled')
-      case 'success':
-        return tasks.filter((x) => GROUP_OF[x.status] === 'ingested')
-      case 'failed':
-        return tasks.filter((x) => GROUP_OF[x.status] === 'failed')
-    }
+    let list: TgCacheTask[] = tasks
+    if (scope === 'success') list = tasks.filter((x) => GROUP_OF[x.status] === 'ingested')
+    else if (scope === 'failed') list = tasks.filter((x) => GROUP_OF[x.status] === 'failed')
+    return [...list].sort((a, b) => {
+      const r = rank(a.status) - rank(b.status)
+      if (r !== 0) return r
+      if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
+      return b.id - a.id
+    })
   }, [scope, tasks])
 
-  /** 已取消单独成组：不占主视图（统计条与分组标签都不算它），只留在「更多」里。 */
-  const cancelled = useMemo(() => tasks.filter((x) => GROUP_OF[x.status] === 'cancelled'), [tasks])
+  // BUG-944：已取消任务不再单独成组，已并入主视图 `visible`（见上方 visible 的 rank 排序）。
 
   /**
    * BUG-347：**计数本地派生**，单一真源 = 已加载的全量 `tasks`。
@@ -999,7 +1002,7 @@ export function CacheManagerDialog(props: {
           <>
             {/* —— 入库流水线页签（进度与出口：记录怎么来的、成品在哪）—— */}
             {/* 分组档：只筛列表（批量删除已撤掉，它不再决定任何动作的范围）。
-                映射：全部 = 已入库+入库中+入库失败（已取消不进主视图）；
+                映射：全部 = 已入库+入库中+入库失败+已取消（BUG-944 起已取消也进主视图，按 rank 排序）；
                 已入库 = done；入库失败 = failed + interrupted。 */}
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {SCOPE_TABS.map(({ key, labelKey }) => (
@@ -1218,51 +1221,7 @@ export function CacheManagerDialog(props: {
           ) : null}
         </div>
 
-        {/* 已取消：收进「更多」折叠。它是「用户自己叫停」的历史，既不是进度也不是
-            失败，摆在主视图里只会稀释「还有多少没入库」这个真问题。 */}
-        {cancelled.length > 0 ? (
-          <div className="mt-2 shrink-0 border-t border-border-subtle/60 pt-2">
-            <button
-              type="button"
-              onClick={() => setCancelledOpen((o) => !o)}
-              aria-expanded={cancelledOpen}
-              className="flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-fg-mid hover:bg-surface-2"
-              data-testid="cache-more-toggle"
-            >
-              {cancelledOpen ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
-              {t('tg.ingestStatusCancelled')} · {cancelled.length}
-            </button>
-            {cancelledOpen ? (
-              <div className="mt-2 max-h-40 space-y-2 overflow-y-auto">
-                {cancelled.map((task) => (
-                  <IngestTaskRow
-                    key={task.id}
-                    task={task}
-                    title={ingestTitleOf(task)}
-                    busy={busy}
-                    confirming={confirm?.kind === 'one' && confirm.id === task.id}
-                    missing={false}
-                    selectable={false}
-                    selected={false}
-                    onToggleSelect={onToggleSelect}
-                    onGoLibrary={onGoLibrary}
-                    onRetry={onRetry}
-                    onCancel={onCancelTask}
-                    onPreferDownload={onPreferDownload}
-                    onCancelPrefer={onCancelPrefer}
-                    onAskDelete={onAskDelete}
-                    onDelete={onDelete}
-                    onDismissDelete={onDismissDelete}
-                  />
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {/* BUG-944：已取消任务已并入主视图 `visible`（按 rank 排序，刚取消的自然在最前），不再单独收进「更多」折叠。 */}
           </>
         ) : (
           <div className="mt-3 flex min-h-0 flex-1 flex-col">

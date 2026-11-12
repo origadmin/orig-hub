@@ -103,7 +103,7 @@ export function isCacheStopped(status: string): boolean {
  * `updatedAt` 倒序 ⇒ 最后一次写操作（取消）自然排在非进行中任务的第一位。
  * 「运行中置顶」（BUG-860）与停滞档不受影响。
  */
-function rank(status: string): number {
+export function rank(status: string): number {
   if (isCacheActive(status)) return 0
   if (status === 'paused' || status === 'cancelled') return 1
   if (isCacheStalled(status)) return 2
