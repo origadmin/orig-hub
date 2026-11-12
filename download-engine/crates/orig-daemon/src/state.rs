@@ -1255,15 +1255,17 @@ pub fn load_tg_file_credentials(data_dir: &Path) -> TgFileCredentials {
 /// - api_id / api_hash：`[tg]` 段显式配置 〉 `<数据目录>/tg/config.json`
 ///   （BUG-094：`download-engine.toml` 常常没有 `[tg]` 段，而桌面壳把凭据写在
 ///   `app_data_dir()/tg/config.json`，两边不同源会让拉起的实例永远无凭据）。
-/// - proxy（BUG-876 三档，取值与来源标签在**同一个分支**里产生）：
-///   - `Direct`  → 强制不注入，忽略 `[proxy]` 与 `tg/config.json`；
-///   - `Custom`  → 用 `[proxy].tg_url` 专属地址，来源标签指向它；
-///   - `Inherit`（缺省）→ 沿用既有 HTTP 解析：`[proxy]` 为 custom 用段内 url，
-///     否则回落 `tg/config.json` 的 `proxy`（存量行为不变）。
+/// - proxy（BUG-935 二次裁定，取值与来源标签在**同一个分支**里产生）：
+///   - `Direct`  → 强制不注入；
+///   - `Custom`  → 用 `[proxy].tg_url` 专属地址（空 ⇒ 跟随全局地址）；
+///   - `Inherit`（缺省）→ **跟随全局地址** `[proxy].global_url`（空 ⇒ 直连）。
+///
+/// BUG-935：`tg/config.json` 的 proxy 已退役 —— 那是第四份真源，且让「下载直连、
+/// TG 走代理」无法表达。此处**不再回落该文件**；壳侧首启页也不再写它。
 ///
 /// 为什么必须有 `Direct` 这一档：旧实现里 HTTP 选 direct 仍会回落壳侧
 /// `tg/config.json` 的 socks5，用户在主 APP 点「直连」看到的和实际链路相反。
-/// 纯函数（除了一次尽力而为的文件读取），不产生副作用、不打印内容。
+/// 纯函数（除了一次尽力而为的**凭据**读取），不产生副作用、不打印内容。
 pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
     let file = load_tg_file_credentials(data_dir);
     let pick = |from_cfg: &Option<String>, from_file: &Option<String>| -> Option<String> {
@@ -1286,33 +1288,21 @@ pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
     let (proxy, proxy_source): (Option<String>, Option<&'static str>) = match cfg.tg_proxy.mode {
         TgProxyMode::Direct => (None, None),
         TgProxyMode::Custom => {
-            let url = non_empty(&cfg.tg_proxy.url);
-            let src = url
-                .as_ref()
-                .map(|_| "download-engine.toml [proxy].tg_url");
+            let url = non_empty(&cfg.tg_proxy.url).or_else(|| non_empty(&cfg.global_proxy_url));
+            let src = if non_empty(&cfg.tg_proxy.url).is_some() {
+                Some("download-engine.toml [proxy].tg_url")
+            } else {
+                Some("download-engine.toml [proxy].global_url")
+            };
             (url, src)
         }
-        TgProxyMode::Inherit => match cfg.proxy.mode {
-            orig_core::protocol::ProxyMode::Custom => {
-                let url = non_empty(&cfg.proxy.url);
-                let src = url
-                    .as_ref()
-                    .map(|_| "download-engine.toml [proxy].url");
-                (url, src)
-            }
-            orig_core::protocol::ProxyMode::System => (
-                file.proxy.clone(),
-                file.proxy
-                    .as_ref()
-                    .map(|_| "tg/config.json proxy (system mode)"),
-            ),
-            orig_core::protocol::ProxyMode::Direct => (
-                file.proxy.clone(),
-                file.proxy
-                    .as_ref()
-                    .map(|_| "tg/config.json proxy (direct mode)"),
-            ),
-        },
+        TgProxyMode::Inherit => {
+            let url = non_empty(&cfg.global_proxy_url);
+            let src = url
+                .as_ref()
+                .map(|_| "download-engine.toml [proxy].global_url");
+            (url, src)
+        }
     };
     TgLaunchEnv {
         api_id: pick(&cfg.tg_api_id, &file.api_id),
@@ -1863,11 +1853,14 @@ mod tests {
         let env = resolve_tg_env(&Config::default(), &dir);
         assert_eq!(env.api_id.as_deref(), Some("123456"), "api_id 应从 config.json 回退取得");
         assert_eq!(env.api_hash.as_deref(), Some("deadbeef"), "api_hash 应从 config.json 回退取得");
+        // BUG-935：`tg/config.json` 的 **proxy** 已退役 —— 它是第四份真源，且让
+        // 「下载直连、TG 走代理」无法表达。**凭据**仍可回退，**代理**不再回退。
         assert_eq!(
             env.proxy.as_deref(),
-            Some("socks5://127.0.0.1:7897"),
-            "非 custom 代理模式下应回退 config.json 的 proxy"
+            None,
+            "config.json 的 proxy 不得再被回退采纳（第四真源必须退役）"
         );
+        assert_eq!(env.proxy_source.as_deref(), None, "直连时不得留下来源标签");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1912,8 +1905,8 @@ mod tests {
         let mut cfg = Config::default();
         cfg.tg_api_id = Some("999".into());
         cfg.tg_api_hash = Some("fff".into());
-        cfg.proxy.mode = orig_core::protocol::ProxyMode::Custom;
-        cfg.proxy.url = Some("http://127.0.0.1:8080".into());
+        // BUG-935：显式的**全局地址**（TG 侧跟随它）压过 config.json 的 proxy。
+        cfg.global_proxy_url = Some("http://127.0.0.1:8080".into());
 
         let env = resolve_tg_env(&cfg, &dir);
         assert_eq!(env.api_id.as_deref(), Some("999"));
@@ -1923,14 +1916,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// ★ BUG-920：代理**来源标签**必须与取值同源产生，且直连时不得凭空造标签。
+    /// ★ BUG-920（BUG-935 二次裁定后更新）：代理**来源标签**必须与取值同源产生，
+    /// 且直连时不得凭空造标签。
     ///
     /// 用户问的从来不是「有没有配代理」，而是「我的下载实际走的哪份配置的代理」——
-    /// 两份代理配置（`download-engine.toml [proxy]` 与壳侧 `tg/config.json`）并存时，
-    /// orig-tg 只收到最终 URL，反推不出来源，只有 daemon 能回答。
+    /// 多份代理配置并存时，orig-tg 只收到最终 URL，反推不出来源，只有 daemon 能回答。
     ///
-    /// 牙口：custom 模式标签指向 toml；非 custom 但壳侧有值 ⇒ 标签指向 config.json；
-    /// 两边都没有 ⇒ 值与标签**同时**为 None（不出现「直连但来源写着某文件」）。
+    /// 牙口：标签指向**真正提供该值的字段**（全局地址 / TG 专属地址）；
+    /// 什么配置都没有 ⇒ 值与标签**同时**为 None。
     #[test]
     fn proxy_source_label_matches_where_the_value_came_from_bug920() {
         let dir = std::env::temp_dir().join(format!("orig-daemon-proxysrc-{}", std::process::id()));
@@ -1942,40 +1935,43 @@ mod tests {
         )
         .unwrap();
 
-        // ① 非 custom（默认 direct）⇒ 值来自壳侧 config.json，标签必须也指向它
+        // ① 壳侧 config.json 的 proxy 已退役：没有任何全局/专属地址 ⇒ 直连，
+        //    值与标签同时为 None（**不得**再回落那份文件）。
         let env = resolve_tg_env(&Config::default(), &dir);
-        assert_eq!(env.proxy.as_deref(), Some("socks5://127.0.0.1:7897"));
+        assert_eq!(env.proxy.as_deref(), None);
         assert_eq!(
             env.proxy_source.as_deref(),
-            Some("tg/config.json proxy (direct mode)"),
-            "标签必须指向真正提供该值的文件，而不是写死一句「有代理」"
+            None,
+            "config.json 的 proxy 不得再被回退（BUG-935 第四真源退役）"
         );
 
-        // ② custom ⇒ toml 段内 url 压过 config.json，标签必须跟着换
+        // ② 有全局地址且 TG 跟随它 ⇒ 值来自 global_url，标签必须指向它。
         let mut cfg = Config::default();
-        cfg.proxy.mode = orig_core::protocol::ProxyMode::Custom;
-        cfg.proxy.url = Some("http://127.0.0.1:8080".into());
+        cfg.global_proxy_url = Some("http://127.0.0.1:8080".into());
         let env = resolve_tg_env(&cfg, &dir);
         assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(
             env.proxy_source.as_deref(),
-            Some("download-engine.toml [proxy].url"),
-            "custom 模式下值来自 toml，标签必须指向 toml（指向 config.json 就是错报）"
+            Some("download-engine.toml [proxy].global_url"),
+            "跟随全局时标签必须指向 global_url"
         );
 
-        // ③ 两边都没有 ⇒ 直连：值与标签必须同时为 None
-        std::fs::remove_file(tg.join("config.json")).unwrap();
-        let env = resolve_tg_env(&Config::default(), &dir);
-        assert!(env.proxy.is_none(), "没有任何代理配置时必须直连");
-        assert!(
-            env.proxy_source.is_none(),
-            "直连时不得留下来源标签（否则下游会报出「直连 + 来源=某文件」的矛盾）"
+        // ③ TG 独立地址压过全局地址，标签必须跟着换。
+        cfg.tg_proxy.mode = crate::config::TgProxyMode::Custom;
+        cfg.tg_proxy.url = Some("socks5://127.0.0.1:1080".into());
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy.as_deref(), Some("socks5://127.0.0.1:1080"));
+        assert_eq!(
+            env.proxy_source.as_deref(),
+            Some("download-engine.toml [proxy].tg_url"),
+            "独立地址时标签必须指向 tg_url（指向 global_url 就是错报）"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// ★ BUG-876：三档 TG 代理必须真的改变**注入给 orig-tg 的值**，且不改 HTTP 那份。
+    /// ★ BUG-876（BUG-935 二次裁定后更新）：TG 侧三档必须真的改变**注入给 orig-tg 的值**，
+    /// 且不改下载侧配置。
     ///
     /// 牙口：把「配置代理」做成只在 UI 里可见、而 `resolve_tg_env` 仍永远回落
     /// `tg/config.json` 的实现，会在这里 FAIL。
@@ -1993,8 +1989,9 @@ mod tests {
         )
         .unwrap();
 
-        // ① 缺省 Inherit：存量行为（壳侧 config.json 生效），HTTP 配置原样保留。
+        // ① 缺省 Inherit：**跟随全局地址**（不再回落壳侧 config.json）。
         let mut cfg = Config::default();
+        cfg.global_proxy_url = Some("http://127.0.0.1:8080".into());
         cfg.proxy.mode = orig_core::protocol::ProxyMode::Custom;
         cfg.proxy.url = Some("http://127.0.0.1:8080".into());
         assert_eq!(cfg.tg_proxy.mode, TgProxyMode::Inherit);
@@ -2002,16 +1999,16 @@ mod tests {
         assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(
             env.proxy_source.as_deref(),
-            Some("download-engine.toml [proxy].url")
+            Some("download-engine.toml [proxy].global_url")
         );
 
-        // ② Direct：即便两份文件都有代理，也必须彻底不注入。
+        // ② Direct：即便全局地址在，也必须彻底不注入。
         cfg.tg_proxy.mode = TgProxyMode::Direct;
         let env = resolve_tg_env(&cfg, &dir);
-        assert_eq!(env.proxy, None, "强制直连不得回落任何一份文件");
+        assert_eq!(env.proxy, None, "强制直连不得回落任何一份配置");
         assert_eq!(env.proxy_source, None, "直连不得留下来源标签");
 
-        // ③ Custom：用 TG 专属地址，且标签指向专属字段（不能写成 HTTP 那份）。
+        // ③ Custom：用 TG 独立地址，且标签指向专属字段（不能写成全局那份）。
         cfg.tg_proxy.mode = TgProxyMode::Custom;
         cfg.tg_proxy.url = Some("socks5://127.0.0.1:1080".into());
         let env = resolve_tg_env(&cfg, &dir);
@@ -2020,13 +2017,74 @@ mod tests {
             env.proxy_source.as_deref(),
             Some("download-engine.toml [proxy].tg_url")
         );
-        // 专属档位不得反向改写 HTTP 代理配置。
+        // 独立档位不得反向改写下载侧配置。
         assert_eq!(cfg.proxy.url.as_deref(), Some("http://127.0.0.1:8080"));
 
-        // ④ Custom 但地址为空：不得注入一个空代理，也不得伪造来源。
+        // ④ Custom 但地址为空 ⇒ 跟随全局地址（统一化），而不是注入空代理。
         cfg.tg_proxy.url = Some("   ".into());
         let env = resolve_tg_env(&cfg, &dir);
-        assert_eq!(env.proxy, None);
+        assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(
+            env.proxy_source.as_deref(),
+            Some("download-engine.toml [proxy].global_url")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ★ BUG-935：三段结构 —— 全局地址 + 下载侧 + TG 侧各自独立。
+    ///
+    /// 牙口：把「下载侧 url 为空 = 跟随全局」做成 UI 文案而运行期仍按空地址直连，
+    /// 或把 TG 的「跟随全局」实现成回落 `tg/config.json`，都会在这里 FAIL。
+    #[test]
+    fn global_and_per_consumer_addresses_are_independent_bug935() {
+        use crate::config::TgProxyMode;
+
+        let dir = std::env::temp_dir().join(format!("orig-daemon-proxy3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tg = dir.join("tg");
+        std::fs::create_dir_all(&tg).unwrap();
+        std::fs::write(
+            tg.join("config.json"),
+            r#"{"proxy":"socks5://127.0.0.1:9999"}"#,
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.global_proxy_url = Some("http://global:1080".into());
+        // 下载侧：跟随全局（url 空）
+        cfg.proxy.mode = orig_core::protocol::ProxyMode::Custom;
+        cfg.proxy.url = None;
+        // TG 侧：独立地址
+        cfg.tg_proxy.mode = TgProxyMode::Custom;
+        cfg.tg_proxy.url = Some("http://tg:1080".into());
+
+        // 下载侧实际地址 = 全局地址（跟随），TG 侧 = 自己的独立地址。
+        let eff = cfg.effective_proxy();
+        assert_eq!(eff.mode, orig_core::protocol::ProxyMode::Custom);
+        assert_eq!(eff.url.as_deref(), Some("http://global:1080"));
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy.as_deref(), Some("http://tg:1080"));
+        assert_eq!(
+            env.proxy_source.as_deref(),
+            Some("download-engine.toml [proxy].tg_url")
+        );
+
+        // 下载侧改为独立地址 ⇒ 下载走自己的，TG 不受影响。
+        cfg.proxy.url = Some("http://dl:1080".into());
+        let eff = cfg.effective_proxy();
+        assert_eq!(eff.url.as_deref(), Some("http://dl:1080"));
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy.as_deref(), Some("http://tg:1080"));
+
+        // 全局地址清空 ⇒ 「跟随全局」的一侧无地址可跟 ⇒ 直连（不得回落壳侧文件）。
+        cfg.global_proxy_url = None;
+        cfg.proxy.url = None;
+        cfg.tg_proxy.mode = TgProxyMode::Inherit;
+        let eff = cfg.effective_proxy();
+        assert_eq!(eff.mode, orig_core::protocol::ProxyMode::Direct);
+        let env = resolve_tg_env(&cfg, &dir);
+        assert_eq!(env.proxy, None, "无全局地址时跟随方必须直连，不得回落 config.json");
         assert_eq!(env.proxy_source, None);
 
         let _ = std::fs::remove_dir_all(&dir);

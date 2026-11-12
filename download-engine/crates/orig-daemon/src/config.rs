@@ -187,6 +187,14 @@ pub struct Config {
     pub proxy: orig_core::protocol::ProxyConfig,
     /// BUG-876：orig-tg 专属代理（与 HTTP 代理同段持久化为 `tg_mode` / `tg_url`）。
     pub tg_proxy: TgProxyConfig,
+    /// BUG-935 二次裁定：**全局代理地址**（`[proxy].global_url`）。
+    ///
+    /// 插件与下载默认**放弃自己的地址、统一跟随全局**（简化设置），同时各自仍可
+    /// 「独立设置」自己的地址（覆盖全局）。没有这一份，就无法表达
+    /// 「全局一个地址 + 下载另设一个 + TG 再另设一个」的三段结构。
+    ///
+    /// 空 = 全局代理未启用 ⇒ 任何「跟随全局」的一方都只能直连。
+    pub global_proxy_url: Option<String>,
     /// TG 可选插件：true 时 daemon 拉起 orig-tg 子服务（注入主配置代理），false 时终止并隐藏模块。
     pub tg_enabled: bool,
     /// TG MTProto 应用凭证 api_id（`[tg]` 段；orig-tg real 模式，非空才注入）。
@@ -214,6 +222,7 @@ impl Default for Config {
             classify: ClassifyConfig::default(),
             proxy: orig_core::protocol::ProxyConfig::default(),
             tg_proxy: TgProxyConfig::default(),
+            global_proxy_url: None,
             tg_enabled: true,
             tg_api_id: None,
             tg_api_hash: None,
@@ -377,6 +386,14 @@ impl Config {
                         Some(v.trim().to_string())
                     };
                 }
+                // BUG-935：全局代理地址（插件与下载默认跟随的那一份）。
+                if let Some(v) = sec.get("global_url") {
+                    cfg.global_proxy_url = if v.trim().is_empty() {
+                        None
+                    } else {
+                        Some(v.trim().to_string())
+                    };
+                }
             }
 
             // [tg] 段（TG 可选插件开关 + MTProto 应用凭证）
@@ -490,6 +507,14 @@ impl Config {
                 cfg.proxy.url = Some(u);
             }
         }
+        // BUG-935：全局代理地址同样支持 env 覆盖（无界面部署）。
+        if let Ok(u) = std::env::var("ORIG_PROXY_GLOBAL_URL") {
+            cfg.global_proxy_url = if u.trim().is_empty() {
+                None
+            } else {
+                Some(u.trim().to_string())
+            };
+        }
         // BUG-876：无界面部署同样要能指定 TG 专属通道。名字刻意避开 orig-tg
         // 自己读的 `ORIG_TG_PROXY`（那是注入值，不是配置项）。
         if let Ok(m) = std::env::var("ORIG_PROXY_TG_MODE") {
@@ -501,6 +526,14 @@ impl Config {
             } else {
                 Some(u.trim().to_string())
             };
+        }
+
+        // BUG-935 存量归一：老结构只有一份 `url`（当时算「下载侧地址」），
+        // 且 TG 侧是 `inherit`。迁移到「全局地址 + 两侧各自」结构时，把这份
+        // 地址认定为**全局地址** ⇒ 升级前后 TG 与下载走的仍是同一个地址，
+        // 行为零变化（不做这一步，老配置里 TG 会在 global 为空时突然直连）。
+        if cfg.global_proxy_url.is_none() {
+            cfg.global_proxy_url = cfg.proxy.url.clone().filter(|u| !u.trim().is_empty());
         }
 
         cfg
@@ -684,12 +717,59 @@ impl Config {
             Some(u) => out.push_str(&format!("tg_url = \"{u}\"\n")),
             None => out.push_str("tg_url = \"\"\n"),
         }
+        // BUG-935：全局地址与两侧各自的地址同段持久化，三者互不覆盖。
+        match &self.global_proxy_url {
+            Some(u) => out.push_str(&format!("global_url = \"{u}\"\n")),
+            None => out.push_str("global_url = \"\"\n"),
+        }
         std::fs::write(path, &out)?;
         Ok(out)
     }
 
-    /// 将 TG 插件开关持久化到 `download-engine.toml` 的 `[tg]` 段（保留其它段）。
-    /// 返回写出的完整文本。
+    /// 折叠「跟随全局」之后的**下载侧实际代理**（BUG-935）。
+    ///
+    /// 下载侧三态在存储里是：`mode=custom` + `url` 空 ⇒ 跟随全局；
+    /// `mode=custom` + `url` 非空 ⇒ 独立设置；`mode=direct` ⇒ 直连。
+    /// 运行期必须折叠成**单一实际值**：跟随 ⇒ 用全局地址；全局地址也没有 ⇒
+    /// 直连（跟随一个不存在的代理是错误状态，绝不静默退化成"走系统代理"）。
+    pub fn effective_proxy(&self) -> orig_core::protocol::ProxyConfig {
+        let mut p = self.proxy.clone();
+        if p.mode == orig_core::protocol::ProxyMode::Custom {
+            p.url = p
+                .url
+                .clone()
+                .filter(|u| !u.trim().is_empty())
+                .or_else(|| self.global_proxy_url.clone());
+            if p.url.is_none() {
+                p.mode = orig_core::protocol::ProxyMode::Direct;
+            }
+        }
+        p
+    }
+
+    /// 折叠「跟随全局」之后的 **TG 侧实际地址**（BUG-935）。
+    ///
+    /// `tg_mode=inherit` ⇒ 跟随全局地址（**不再回落 `tg/config.json`**：那份文件
+    /// 已退役为第四真源）；`tg_mode=custom` + `tg_url` 空 ⇒ 同样跟随全局；
+    /// `tg_mode=custom` + `tg_url` 非空 ⇒ 独立地址；`tg_mode=direct` ⇒ 直连。
+    pub fn effective_tg_url(&self) -> Option<String> {
+        match self.tg_proxy.mode {
+            TgProxyMode::Direct => None,
+            TgProxyMode::Custom => self
+                .tg_proxy
+                .url
+                .clone()
+                .filter(|u| !u.trim().is_empty())
+                .or_else(|| self.global_proxy_url.clone()),
+            TgProxyMode::Inherit => self
+                .global_proxy_url
+                .clone()
+                .filter(|u| !u.trim().is_empty())
+                .or_else(|| self.proxy.url.clone().filter(|u| !u.trim().is_empty())),
+        }
+    }
+
+    /// 将 TG 插件开关持久化到 `download-engine.toml` 的 `[tg]` 段（保留其它段）。    /// 返回写出的完整文本。
     pub fn save_tg(&self, path: &str) -> std::io::Result<String> {
         let existing = std::fs::read_to_string(path).unwrap_or_default();
         let mut out = String::new();

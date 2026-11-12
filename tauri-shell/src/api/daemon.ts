@@ -453,6 +453,8 @@ export interface ProxyView {
   url: string | null
   tgMode: TgProxyMode
   tgUrl: string | null
+  /** BUG-935：全局代理地址（插件与下载默认跟随的那一份）；空 = 未配置 */
+  globalUrl: string | null
   /** daemon 算出的下一次 spawn 真正会注入 ORIG_TG_PROXY 的值，不是「用户填了什么」 */
   tgEffective: string | null
   /** 该值来自哪一份配置；直连时为 null */
@@ -478,11 +480,14 @@ export interface ProxyApplyResult {
 /** 代理写入请求（HTTP 下载 + TG 专属两条通道一次保存） */
 export interface ProxyConfig {
   mode: 'direct' | 'system' | 'custom'
+  /** 下载侧地址；'' = 跟随全局地址（custom 模式下） */
   url?: string | null
   /** 缺省/不传 = 不改 TG 档位（兼容旧调用方） */
   tgMode?: TgProxyMode
   /** '' = 显式清空；缺省/null = 不改 */
   tgUrl?: string | null
+  /** BUG-935：全局代理地址；'' = 显式清空；缺省/null = 不改 */
+  globalUrl?: string | null
 }
 
 /** 目录浏览（GET /api/fs/dirs，BUG-323 缺陷③）——只读、只列子目录。 */

@@ -40,13 +40,14 @@ TG_KEYS = [
     "proxy.tg.heading",
     "proxy.tg.badge",
     "proxy.tg.sub",
-    "proxy.tg.inherit",
-    "proxy.tg.inherit.desc",
-    "proxy.tg.direct",
-    "proxy.tg.direct.desc",
-    "proxy.tg.custom",
-    "proxy.tg.custom.desc",
-    "proxy.tg.addrPlaceholder",
+    "proxy.global.heading",
+    "proxy.global.sub",
+    "proxy.follow",
+    "proxy.follow.desc",
+    "proxy.custom",
+    "proxy.custom.desc",
+    "proxy.direct",
+    "proxy.direct.desc",
     "proxy.tg.effective",
     "proxy.tg.source",
     "proxy.tg.none",
@@ -206,10 +207,11 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         "value and source label must come from the same branch",
     )
     add(
-        "B4 inherit preserves legacy HTTP/config.json behaviour",
-        "file.proxy.clone()" in resolve
-        and "download-engine.toml [proxy].url" in resolve,
-        "upgrading an old toml must not silently change behaviour",
+        "B4 inherit follows the global proxy address (no config.json fallback)",
+        "download-engine.toml [proxy].global_url" in resolve
+        and "file.proxy.clone()" not in resolve,
+        "BUG-935: tg/config.json's proxy is retired — falling back to it would "
+        "resurrect a fourth source and make 'download direct, TG proxied' inexpressible",
     )
     add(
         "B5 resolve_tg_env has exactly one definition",
@@ -274,7 +276,7 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         and '"proxy": proxy_out(&cfg, None)' in routes,
         "GET config, PUT proxy and GET defaults must not each build their own view",
     )
-    reject_pos = put.find('"custom TG proxy requires tgUrl"')
+    reject_pos = put.find("custom TG proxy requires tgUrl")
     assign_pos = put.find("cfg.proxy.mode = mode")
     add(
         "C8 a rejected write leaves zero mutation in memory",
@@ -304,17 +306,18 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
             s in panel
             for s in (
                 'data-testid="tg-proxy-section"',
-                "testId: 'download-proxy-on'",
-                "testId: 'download-proxy-off'",
-                "testId: 'tg-proxy-on'",
-                "testId: 'tg-proxy-off'",
+                "testPrefix: 'download-proxy'",
+                "testPrefix: 'tg-proxy'",
+                "value: 'follow'",
+                "value: 'custom'",
+                "value: 'direct'",
                 'data-testid="tg-proxy-effective"',
                 'data-testid="tg-proxy-apply-result"',
                 "data-applied={tgApply.applied}",
             )
         ),
-        "BUG-935 二次裁定（2026-11-12）取代 BUG-876 的三档 TG UI：一个地址 + "
-        "下载/TG 两个独立开关，但有效值/生效回读仍须是一等公民",
+        "BUG-935 二次裁定（2026-11-12）取代 BUG-876 的三档 TG UI：全局代理 + "
+        "下载/插件两侧各自三态，但有效值/生效回读仍须是一等公民",
     )
     persist = rust_fn_body(panel, "const persistProxy = async ()")
     # TS brace balancing works here: template literals are absent in this function.
@@ -323,9 +326,11 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         all(
             s in persist
             for s in (
-                "mode: downloadProxyOn ? 'custom' : 'direct'",
-                "tgMode: tgProxyOn ? 'custom' : 'direct'",
-                "tgUrl: tgProxyOn ? url : ''",
+                "mode: downloadProxyMode === 'direct' ? 'direct' : 'custom'",
+                "url: downloadProxyMode === 'custom' ? downloadProxyUrl.trim() : ''",
+                "tgMode:",
+                "tgUrl: tgProxyMode === 'custom' ? tgProxyUrl.trim() : ''",
+                "globalUrl,",
                 "setTgApply(res.tg)",
                 "setTgEffective(res.proxy.tgEffective)",
             )
@@ -342,9 +347,11 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         "D4 save is reachable for non-custom HTTP modes",
         'data-testid="proxy-save-apply"' in save_btn
         and "proxyMode !== 'custom'" not in save_btn
-        # BUG-935：唯一的禁用条件必须是「开了代理却没地址」；全直连时必须可保存，
-        # 否则用户改不回 direct —— 这正是 BUG-876 的原始病灶。
-        and "proxyBusy || (globalProxyOn && !proxyUrl.trim())" in save_btn,
+        # BUG-935：禁用条件只能是「配置不完整」——跟随全局却无全局地址、独立设置却
+        # 没填自己的地址；全直连时必须可保存，否则用户改不回 direct（BUG-876 病灶）。
+        and "followWithoutAddress ||" in save_btn
+        and "(downloadProxyMode === 'custom' && !downloadProxyUrl.trim())" in save_btn
+        and "(tgProxyMode === 'custom' && !tgProxyUrl.trim())" in save_btn,
         "the old disabled rule made 'direct'/'system' impossible to save at all",
     )
     locales_ok = True
@@ -430,8 +437,8 @@ def self_test() -> int:
             "restore the disabled save button",
             {
                 PANEL_TSX: base.text(PANEL_TSX).replace(
-                    "proxyBusy || (globalProxyOn && !proxyUrl.trim())",
-                    "proxyBusy || !globalProxyOn || !proxyUrl.trim()",
+                    "followWithoutAddress ||",
+                    "",
                     1,
                 )
             },
@@ -441,7 +448,7 @@ def self_test() -> int:
             "stop sending the dedicated mode",
             {
                 PANEL_TSX: base.text(PANEL_TSX).replace(
-                    "tgMode: tgProxyOn ? 'custom' : 'direct',", "", 1
+                    "tgUrl: tgProxyMode === 'custom' ? tgProxyUrl.trim() : '',", "", 1
                 )
             },
             "D3",
@@ -460,17 +467,7 @@ def self_test() -> int:
             {
                 ROUTES_RS: base.text(ROUTES_RS)
                 .replace(
-                    "        let next_tg_mode = tg_mode.unwrap_or(cfg.tg_proxy.mode);\n"
-                    "        let next_tg_url = match &tg_url {\n"
-                    "            Some(u) => u.clone(),\n"
-                    "            None => cfg.tg_proxy.url.clone(),\n"
-                    "        };\n"
-                    "        if next_tg_mode == crate::config::TgProxyMode::Custom && next_tg_url.is_none() {\n"
-                    "            return Err((\n"
-                    "                StatusCode::BAD_REQUEST,\n"
-                    '                "custom TG proxy requires tgUrl".into(),\n'
-                    "            ));\n"
-                    "        }\n",
+                    '"custom TG proxy requires tgUrl or globalUrl".into(),',
                     "",
                     1,
                 )

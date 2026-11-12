@@ -502,7 +502,8 @@ async fn requeue(st: &Arc<AppState>, rec: &EngineTaskRecord) -> Result<(), Strin
             .await
             .map_err(|e| format!("create dir: {e}"))?;
     }
-    let proxy = Some(st.cfg().proxy.clone());
+    // BUG-935：折叠「跟随全局」后的实际下载代理（url 为空 = 用全局地址）。
+    let proxy = Some(st.cfg().effective_proxy());
     let (proto, parsed, meta) = probe_url(st, &rec.url, proxy.as_ref()).await?;
     // 恢复时用记录里存下来的并发数（用户设过的），其余按探测结果重建。
     // 落盘路径**不重新分类、不重命名**：上次已经落到那儿了，再走一遍
@@ -699,7 +700,8 @@ async fn add(
         let proxy = req
             .proxy
             .clone()
-            .or_else(|| Some(st_b.cfg().proxy.clone()));
+            // BUG-935：同 requeue，下载侧实际地址要把「跟随全局」折叠掉。
+            .or_else(|| Some(st_b.cfg().effective_proxy()));
         // BUG-562：fetcher 插件调用点 —— 页面 URL（YouTube / B 站 / 播客…）先交
         // yt-dlp 解析成直链再进引擎（判据 2）。tg 侧响应语义见 `ytdlp_resolve_via_tg`：
         // 200 换直链；409 不适用 ⇒ 原生直链流；422 已启用但失败 ⇒ **fail-closed**
@@ -1372,6 +1374,8 @@ fn proxy_out(
         "url": cfg.proxy.url,
         "tgMode": cfg.tg_proxy.mode.as_str(),
         "tgUrl": cfg.tg_proxy.url,
+        // BUG-935：全局地址（插件与下载默认跟随的那一份）。
+        "globalUrl": cfg.global_proxy_url,
         "tgEffective": tg_env.and_then(|e| e.proxy.clone()),
         "tgSource": tg_env.and_then(|e| e.proxy_source.clone()),
     })
@@ -2158,10 +2162,11 @@ async fn get_config_defaults() -> axum::Json<serde_json::Value> {
 
 /// PUT /api/config/proxy — 保存代理配置（持久化 + **真生效**，BUG-876）。
 ///
-/// body: `{"mode":"direct|system|custom","url":"...","tgMode":"inherit|direct|custom","tgUrl":"..."}`
+/// body: `{"mode":"direct|system|custom","url":"...","tgMode":"inherit|direct|custom","tgUrl":"...","globalUrl":"..."}`
 ///
-/// 旧前端只发 `mode`/`url` 也能用：TG 字段缺省时**不改动** TG 设置，绝不静默重置。
-/// `tgUrl` 传 `""` 表示清空专属地址；`null`/缺省表示不改。
+/// BUG-935 二次裁定：**全局地址 + 两侧各自**。`globalUrl` 是插件与下载默认跟随的
+/// 那一份；`url`（下载侧）空 = 跟随全局；`tgMode=inherit` = 跟随全局。
+/// 空串 = 显式清空；`null`/缺省 = 不改。
 #[derive(Deserialize)]
 pub struct ProxyUpdateReq {
     pub mode: String,
@@ -2171,6 +2176,9 @@ pub struct ProxyUpdateReq {
     pub tg_mode: Option<String>,
     #[serde(default, rename = "tgUrl", alias = "tg_url")]
     pub tg_url: Option<String>,
+    /// BUG-935：全局代理地址（插件与下载默认跟随的那一份）。
+    #[serde(default, rename = "globalUrl", alias = "global_url")]
+    pub global_url: Option<String>,
 }
 
 /// BUG-876：保存后**有界等待**回读 `/api/tg/diag`，拿运行中的 orig-tg 实际
@@ -2214,23 +2222,22 @@ async fn put_config_proxy(
         "custom" => orig_core::protocol::ProxyMode::Custom,
         _ => orig_core::protocol::ProxyMode::Direct,
     };
-    // custom 模式必须给 url
-    if mode == orig_core::protocol::ProxyMode::Custom {
-        let url = req.url.as_deref().unwrap_or("");
-        if url.trim().is_empty() {
-            return Err((StatusCode::BAD_REQUEST, "custom proxy requires url".into()));
-        }
-    }
-    let url = req.url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
     let tg_mode = req
         .tg_mode
         .as_deref()
         .map(crate::config::TgProxyMode::parse);
-    // "" = 显式清空；Some(非空白) = 设值；None / null = 不改。
-    let tg_url = req.tg_url.map(|u| {
-        let t = u.trim().to_string();
-        if t.is_empty() { None } else { Some(t) }
-    });
+    // BUG-935 三份地址：全局 / 下载侧 / TG 侧。
+    // 语义统一为："" = 显式清空；Some(非空白) = 设值；None / null = 不改。
+    // 「下载侧 url 为空」在 `mode=custom` 下 = **跟随全局**（不再是错误状态）。
+    let norm = |v: Option<String>| -> Option<Option<String>> {
+        v.map(|u| {
+            let t = u.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        })
+    };
+    let next_global_url_req = norm(req.global_url);
+    let next_dl_url_req = norm(req.url);
+    let next_tg_url_req = norm(req.tg_url);
 
     let data_dir = crate::state::tg_data_dir();
     // 在**同一个写锁**里算出保存前后的有效注入值，再持久化。分两处读配置会
@@ -2243,26 +2250,47 @@ async fn put_config_proxy(
         // 不带 TG 字段的保存算出 tgEffective=null，且 changed=false 形成假绿。
         // 「没重启」证明不了「没改动」——唯一的修法是让拒绝路径零副作用。
         // 校验与赋值同处一个写锁，避免另开一次读带来并发竞态。
-        let next_tg_mode = tg_mode.unwrap_or(cfg.tg_proxy.mode);
-        let next_tg_url = match &tg_url {
-            Some(u) => u.clone(),
+        let next_global_url = match next_global_url_req {
+            Some(v) => v,
+            None => cfg.global_proxy_url.clone(),
+        };
+        let next_dl_url = match next_dl_url_req {
+            Some(v) => v,
+            None => cfg.proxy.url.clone(),
+        };
+        let next_tg_url = match next_tg_url_req {
+            Some(v) => v,
             None => cfg.tg_proxy.url.clone(),
         };
-        if next_tg_mode == crate::config::TgProxyMode::Custom && next_tg_url.is_none() {
+        let next_tg_mode = tg_mode.unwrap_or(cfg.tg_proxy.mode);
+        // 「跟随全局」是**合法状态**：下载地址为空时回落全局地址；两边都空 ⇒
+        // 无从跟随 ⇒ 直连（错误状态不可表达，别让它挂在配置里假装生效）。
+        if mode == orig_core::protocol::ProxyMode::Custom
+            && next_dl_url.is_none()
+            && next_global_url.is_none()
+        {
             return Err((
                 StatusCode::BAD_REQUEST,
-                "custom TG proxy requires tgUrl".into(),
+                "custom proxy requires url or globalUrl".into(),
+            ));
+        }
+        if next_tg_mode == crate::config::TgProxyMode::Custom
+            && next_tg_url.is_none()
+            && next_global_url.is_none()
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "custom TG proxy requires tgUrl or globalUrl".into(),
             ));
         }
         let before = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.proxy.mode = mode;
-        cfg.proxy.url = url;
+        cfg.proxy.url = next_dl_url;
+        cfg.global_proxy_url = next_global_url;
         if let Some(m) = tg_mode {
             cfg.tg_proxy.mode = m;
         }
-        if let Some(u) = tg_url {
-            cfg.tg_proxy.url = u;
-        }
+        cfg.tg_proxy.url = next_tg_url;
         let after = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.save_proxy("download-engine.toml")
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("persist proxy config: {e}")))?;
