@@ -10,6 +10,13 @@ read once at orig-tg startup, and the old PUT /api/config/proxy only rewrote
 download-engine.toml without restarting anything. This gate asserts the whole
 chain: config -> resolve_tg_env -> save -> restart -> /api/tg/diag readback -> UI.
 
+BUG-935 (2026-11-12) re-shaped the *model* on top of this chain: the proxy is now
+**either Global or Independent, mutually exclusive** (no "follow/inherit" hybrid).
+This gate has been updated to the mutex model:
+  - Global: one `global_url` + one `global_enabled` switch drive download AND TG.
+  - Independent: download (`mode`/`url`) and TG (`tg_mode`/`tg_url`) are separate.
+  - `resolve_tg_env` branches on `cfg.proxy_strategy` then the dedicated TG mode.
+
 Contract: docs/standards/interfaces.md section 2.4.
 
 Usage:
@@ -37,17 +44,23 @@ EN_JSON = "tauri-shell/src/i18n/locales/en-US.json"
 INTERFACES_MD = "docs/standards/interfaces.md"
 
 TG_KEYS = [
-    "proxy.tg.heading",
-    "proxy.tg.badge",
-    "proxy.tg.sub",
+    "proxy.strategy.heading",
+    "proxy.strategy.global",
+    "proxy.strategy.independent",
     "proxy.global.heading",
     "proxy.global.sub",
-    "proxy.follow",
-    "proxy.follow.desc",
+    "proxy.global.on",
+    "proxy.global.off",
+    "proxy.global.noAddress",
+    "proxy.users.heading",
     "proxy.custom",
     "proxy.custom.desc",
     "proxy.direct",
     "proxy.direct.desc",
+    "proxy.system",
+    "proxy.system.desc",
+    "proxy.tg.heading",
+    "proxy.tg.sub",
     "proxy.tg.effective",
     "proxy.tg.source",
     "proxy.tg.none",
@@ -151,83 +164,118 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
     def add(name: str, ok: bool, detail: str) -> None:
         results.append((name, bool(ok), detail))
 
-    # ---- A. Configuration is a single, persistent source of truth ----
+    # ---- A. Configuration carries the mutex model + the dedicated TG channel ----
     add(
-        "A1 TgProxyMode has three explicit modes",
+        "A1 ProxyStrategy has two mutually-exclusive modes",
         all(
             s in cfg
             for s in (
-                "pub enum TgProxyMode",
-                "Inherit",
-                "Direct,",
-                "Custom,",
+                "pub enum ProxyStrategy",
+                "Global,",
+                "Independent,",
                 "fn as_str",
                 "fn parse",
             )
         ),
-        "enum + as_str/parse must enumerate inherit/direct/custom",
+        "enum + as_str/parse must enumerate global/independent",
     )
     add(
-        "A2 Config owns tg_proxy with an explicit default",
-        "pub tg_proxy: TgProxyConfig" in cfg
+        "A2 Config owns global switch + both lazy channels",
+        "pub global_proxy_enabled: bool" in cfg
+        and "pub global_proxy_url: Option<String>" in cfg
+        and "pub tg_proxy: TgProxyConfig" in cfg
         and "tg_proxy: TgProxyConfig::default()" in cfg,
-        "Config.tg_proxy must exist and default to Inherit",
+        "Config.global_proxy_enabled + global_proxy_url + tg_proxy must exist",
     )
     add(
-        "A3 [proxy] load reads tg_mode and tg_url",
-        'sec.get("tg_mode")' in cfg and 'sec.get("tg_url")' in cfg,
-        "both dedicated keys must be parsed from the same [proxy] section",
+        "A3 [proxy] load reads strategy / global_enabled / global_url",
+        all(
+            s in cfg
+            for s in (
+                'sec.get("strategy")',
+                'sec.get("global_enabled")',
+                'sec.get("global_url")',
+            )
+        ),
+        "the mutex fields must be parsed from the same [proxy] section",
     )
     add(
-        "A4 save_proxy persists both dedicated keys",
-        'tg_mode = ' in save_proxy and 'tg_url = ' in save_proxy,
+        "A4 save_proxy persists strategy / global_enabled / global_url",
+        all(
+            s in save_proxy
+            for s in (
+                "strategy = ",
+                "global_enabled = ",
+                "global_url = ",
+                "tg_mode = ",
+                "tg_url = ",
+            )
+        ),
         "one write point must rewrite the whole [proxy] section",
     )
     add(
         "A5 headless env overrides exist",
-        "ORIG_PROXY_TG_MODE" in cfg and "ORIG_PROXY_TG_URL" in cfg,
-        "container deployments must be able to set the TG channel too",
+        all(
+            s in cfg
+            for s in (
+                "ORIG_PROXY_TG_MODE",
+                "ORIG_PROXY_TG_URL",
+                "ORIG_PROXY_GLOBAL_URL",
+            )
+        ),
+        "container deployments must be able to set every channel too",
     )
 
-    # ---- B. Resolution must really change the injected value ----
+    # ---- B. Resolution really changes the injected value (mutex-aware) ----
     add(
-        "B1 resolve_tg_env branches on the dedicated mode",
-        "match cfg.tg_proxy.mode" in resolve and len(resolve) > 0,
-        "the old code branched only on cfg.proxy.mode",
+        "B1 resolve_tg_env branches on the strategy AND the dedicated TG mode",
+        all(
+            s in resolve
+            for s in (
+                "match cfg.proxy_strategy",
+                "ProxyStrategy::Independent => match cfg.tg_proxy.mode",
+                "if cfg.global_proxy_enabled {",
+            )
+        )
+        and len(resolve) > 0,
+        "the resolver must branch on both the strategy and the dedicated TG mode",
     )
     add(
-        "B2 direct is a hard no-proxy branch",
-        re.search(r"TgProxyMode::Direct\s*=>\s*\(None,\s*None\)", resolve) is not None,
-        "direct must ignore both [proxy] and tg/config.json",
-    )
-    add(
-        "B3 custom uses the dedicated url and labels it",
-        "cfg.tg_proxy.url" in resolve
-        and "download-engine.toml [proxy].tg_url" in resolve,
-        "value and source label must come from the same branch",
-    )
-    add(
-        "B4 inherit follows the global proxy address (no config.json fallback)",
-        "download-engine.toml [proxy].global_url" in resolve
+        "B2 direct / custom are hard no-fallback branches",
+        "TgProxyMode::Custom => match non_empty(&cfg.tg_proxy.url)" in resolve
+        and "_ => (None, None)" in resolve
         and "file.proxy.clone()" not in resolve,
-        "BUG-935: tg/config.json's proxy is retired — falling back to it would "
-        "resurrect a fourth source and make 'download direct, TG proxied' inexpressible",
+        "direct/Inherit must ignore both [proxy] and tg/config.json; no fourth source",
     )
     add(
-        "B5 resolve_tg_env has exactly one definition",
+        "B3 global mode injects global_url (single source for download + TG)",
+        "download-engine.toml [proxy].global_url" in resolve
+        and "match non_empty(&cfg.global_proxy_url)" in resolve,
+        "global_enabled + global_url must drive TG in Global mode",
+    )
+    add(
+        "B4 resolve_tg_env has exactly one definition",
         state.count("pub fn resolve_tg_env(") == 1,
         "a second resolver would split the single state point",
     )
 
     # ---- C. Save must restart the process and read the result back ----
     add(
-        "C1 request body has optional TG fields",
+        "C1 request body has strategy + global + optional TG fields",
         all(
             s in routes
-            for s in ('rename = "tgMode"', 'rename = "tgUrl"', "pub tg_mode", "pub tg_url")
+            for s in (
+                'rename = "tgMode"',
+                'rename = "tgUrl"',
+                "pub tg_mode",
+                "pub tg_url",
+                'rename = "strategy"',
+                'rename = "globalUrl"',
+                "pub global_enabled: Option<bool>",
+            )
         )
-        and routes.count("#[serde(default, rename = \"tg") >= 2,
-        "legacy clients that send only mode/url must not reset TG settings",
+        and routes.count('#[serde(default, rename = "tg') >= 2,
+        "legacy clients that send only mode/url must not reset TG/Global settings",
     )
     add(
         "C2 effective proxy is computed before AND after the mutation",
@@ -286,9 +334,9 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         "live stack 59/62 caught a half-written config after a 400: process kept the old proxy while memory lost tg_url",
     )
 
-    # ---- D. Frontend is a first-class, honest control surface ----
+    # ---- D. Frontend is a first-class, honest control surface (mutex-aware) ----
     add(
-        "D1 API types cover the dedicated channel and apply result",
+        "D1 API types cover the mutex strategy + global switch + apply result",
         all(
             s in daemon_ts
             for s in (
@@ -296,41 +344,51 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
                 "export interface ProxyView",
                 "export interface ProxyApplyResult",
                 "tg: ProxyApplyResult",
+                "strategy: 'global' | 'independent'",
+                "globalEnabled: boolean",
             )
         ),
-        "the UI must be able to read tg.applied, not just 'saved'",
+        "the UI must be able to read strategy/globalEnabled, not just 'saved'",
     )
     add(
-        "D2 SettingsPanel renders the two independent switches + effective/apply readouts",
+        "D2 SettingsPanel renders the mutex UI (strategy + global + independent)",
         all(
             s in panel
             for s in (
+                'data-testid="proxy-strategy-section"',
+                'data-testid="proxy-strategy-global"',
+                'data-testid="proxy-strategy-independent"',
+                'data-testid="global-proxy-section"',
+                'data-testid="global-proxy-enabled"',
+                'data-testid="global-proxy-url"',
+                'data-testid="proxy-users-section"',
+                'data-testid="download-proxy-section"',
+                'data-testid="tg-proxy-config-section"',
                 'data-testid="tg-proxy-section"',
-                "testPrefix: 'download-proxy'",
-                "testPrefix: 'tg-proxy'",
-                "value: 'follow'",
-                "value: 'custom'",
-                "value: 'direct'",
                 'data-testid="tg-proxy-effective"',
                 'data-testid="tg-proxy-apply-result"',
                 "data-applied={tgApply.applied}",
+                "data-testid={`download-proxy-${opt.value}`}",
+                "data-testid={`tg-proxy-${opt.value}`}",
             )
         ),
-        "BUG-935 二次裁定（2026-11-12）取代 BUG-876 的三档 TG UI：全局代理 + "
-        "下载/插件两侧各自三态，但有效值/生效回读仍须是一等公民",
+        "BUG-935 mutex model: strategy (two-way) + global switch/url + independent "
+        "download/TG sides; no 'follow' third state",
     )
     persist = rust_fn_body(panel, "const persistProxy = async ()")
     # TS brace balancing works here: template literals are absent in this function.
     add(
-        "D3 persistProxy writes both channels and stores the readback",
+        "D3 persistProxy writes strategy + global + both channels and stores the readback",
         all(
             s in persist
             for s in (
-                "mode: downloadProxyMode === 'direct' ? 'direct' : 'custom'",
-                "url: downloadProxyMode === 'custom' ? downloadProxyUrl.trim() : ''",
-                "tgMode:",
-                "tgUrl: tgProxyMode === 'custom' ? tgProxyUrl.trim() : ''",
+                "strategy: proxyStrategy,",
+                "global_enabled: globalProxyEnabled,",
                 "globalUrl,",
+                "mode: downloadProxyMode,",
+                "url: downloadProxyUrl.trim() || null,",
+                "tgMode: tgProxyMode,",
+                "tgUrl: tgProxyUrl.trim() || null,",
                 "setTgApply(res.tg)",
                 "setTgEffective(res.proxy.tgEffective)",
             )
@@ -344,12 +402,12 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         + 1200
     ]
     add(
-        "D4 save is reachable for non-custom HTTP modes",
+        "D4 save is reachable for a complete config, blocked for an incomplete one",
         'data-testid="proxy-save-apply"' in save_btn
         and "proxyMode !== 'custom'" not in save_btn
-        # BUG-935：禁用条件只能是「配置不完整」——跟随全局却无全局地址、独立设置却
-        # 没填自己的地址；全直连时必须可保存，否则用户改不回 direct（BUG-876 病灶）。
-        and "followWithoutAddress ||" in save_btn
+        # BUG-935：禁用条件只能是「配置不完整」—— 全局开却无地址、独立侧 custom 无地址；
+        # 全直连 / 全关时必须可保存，否则用户改不回 direct（BUG-876 病灶）。
+        and "globalEnabledWithoutAddress" in save_btn
         and "(downloadProxyMode === 'custom' && !downloadProxyUrl.trim())" in save_btn
         and "(tgProxyMode === 'custom' && !tgProxyUrl.trim())" in save_btn,
         "the old disabled rule made 'direct'/'system' impossible to save at all",
@@ -363,7 +421,7 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
             break
         if any(k not in data for k in TG_KEYS):
             locales_ok = False
-    add("D5 both locales carry the dedicated proxy strings", locales_ok, "zh-CN + en-US flat keys")
+    add("D5 both locales carry the mutex proxy strings", locales_ok, "zh-CN + en-US flat keys")
     add(
         "D6 proxy.note no longer claims HTTP-only",
         "仅作用于 HTTP(S) 下载" not in src.text(ZH_JSON)
@@ -377,13 +435,14 @@ def check(src: Sources) -> list[tuple[str, bool, str]]:
         "### 2.4 代理配置必须真生效（BUG-876）" in specs
         and "tg_mode" in specs
         and "tg.applied" in specs
-        and "AppState::tg_restart()" in specs,
-        "three modes, restart, readback and legacy compatibility must be written down",
+        and "AppState::tg_restart()" in specs
+        and "全局与独立互斥" in specs,
+        "two modes, restart, readback and legacy compatibility must be written down",
     )
     add(
-        "E2 the endpoint table documents the new body/response",
-        "body `{mode,url,tgMode,tgUrl}`" in specs,
-        "the config/proxy row must not still describe the old save-only behaviour",
+        "E2 the endpoint table documents the mutex body/response",
+        "body `{strategy,global_enabled,globalUrl,mode,url,tgMode,tgUrl}`" in specs,
+        "the config/proxy row must describe the mutex model, not the old save-only body",
     )
     return results
 
@@ -412,15 +471,15 @@ def self_test() -> int:
             "C4",
         ),
         (
-            "make direct fall back to tg/config.json again",
+            "make global mode ignore the enabled flag (always inject global_url)",
             {
                 STATE_RS: base.text(STATE_RS).replace(
-                    "TgProxyMode::Direct => (None, None),",
-                    "TgProxyMode::Direct => (file.proxy.clone(), None),",
+                    "if cfg.global_proxy_enabled {",
+                    "if true {",
                     1,
                 )
             },
-            "B2",
+            "B1",
         ),
         (
             "stop persisting tg_mode",
@@ -434,21 +493,20 @@ def self_test() -> int:
             "A4",
         ),
         (
-            "restore the disabled save button",
+            "remove the global save-disabled condition",
             {
                 PANEL_TSX: base.text(PANEL_TSX).replace(
-                    "followWithoutAddress ||",
+                    "globalEnabledWithoutAddress",
                     "",
-                    1,
                 )
             },
             "D4",
         ),
         (
-            "stop sending the dedicated mode",
+            "stop sending the dedicated TG url",
             {
                 PANEL_TSX: base.text(PANEL_TSX).replace(
-                    "tgUrl: tgProxyMode === 'custom' ? tgProxyUrl.trim() : '',", "", 1
+                    "tgUrl: tgProxyUrl.trim() || null,", "", 1
                 )
             },
             "D3",
@@ -467,7 +525,7 @@ def self_test() -> int:
             {
                 ROUTES_RS: base.text(ROUTES_RS)
                 .replace(
-                    '"custom TG proxy requires tgUrl or globalUrl".into(),',
+                    '"custom TG proxy requires tgUrl".into(),',
                     "",
                     1,
                 )

@@ -1366,6 +1366,10 @@ fn proxy_out(
     tg_env: Option<&crate::state::TgLaunchEnv>,
 ) -> serde_json::Value {
     serde_json::json!({
+        // BUG-935 三次裁定：全局与独立互斥，二选一。
+        "strategy": cfg.proxy_strategy.as_str(),
+        // BUG-935：全局开关（仅 Global 模式下生效）。
+        "globalEnabled": cfg.global_proxy_enabled,
         "mode": match cfg.proxy.mode {
             orig_core::protocol::ProxyMode::Direct => "direct",
             orig_core::protocol::ProxyMode::System => "system",
@@ -1374,7 +1378,7 @@ fn proxy_out(
         "url": cfg.proxy.url,
         "tgMode": cfg.tg_proxy.mode.as_str(),
         "tgUrl": cfg.tg_proxy.url,
-        // BUG-935：全局地址（插件与下载默认跟随的那一份）。
+        // BUG-935：全局地址（Global 模式下下载与 TG 共用；Independent 下惰性保存）。
         "globalUrl": cfg.global_proxy_url,
         "tgEffective": tg_env.and_then(|e| e.proxy.clone()),
         "tgSource": tg_env.and_then(|e| e.proxy_source.clone()),
@@ -2176,9 +2180,15 @@ pub struct ProxyUpdateReq {
     pub tg_mode: Option<String>,
     #[serde(default, rename = "tgUrl", alias = "tg_url")]
     pub tg_url: Option<String>,
-    /// BUG-935：全局代理地址（插件与下载默认跟随的那一份）。
+    /// BUG-935：全局代理地址（Global 模式下下载与 TG 共用；Independent 下惰性保存）。
     #[serde(default, rename = "globalUrl", alias = "global_url")]
     pub global_url: Option<String>,
+    /// BUG-935 三次裁定：代理方式 —— 全局（`global`）或独立（`independent`）。
+    #[serde(default, rename = "strategy", alias = "proxyStrategy")]
+    pub strategy: Option<String>,
+    /// 全局开关（仅 Global 模式下生效）。
+    #[serde(default)]
+    pub global_enabled: Option<bool>,
 }
 
 /// BUG-876：保存后**有界等待**回读 `/api/tg/diag`，拿运行中的 orig-tg 实际
@@ -2226,9 +2236,11 @@ async fn put_config_proxy(
         .tg_mode
         .as_deref()
         .map(crate::config::TgProxyMode::parse);
-    // BUG-935 三份地址：全局 / 下载侧 / TG 侧。
-    // 语义统一为："" = 显式清空；Some(非空白) = 设值；None / null = 不改。
-    // 「下载侧 url 为空」在 `mode=custom` 下 = **跟随全局**（不再是错误状态）。
+    // BUG-935 三次裁定：全局与独立**互斥**，二选一。
+    // 三份地址语义统一为："" = 显式清空；Some(非空白) = 设值；None / null = 不改。
+    // 互斥含义：Global 模式下 `mode/url/tgMode/tgUrl` 是惰性保存（不生效）；
+    // Independent 模式下 `globalUrl/global_enabled` 是惰性保存（不生效）。
+    // 任何模式下都**没有**「没填的侧重去跟全局」这类混合回落（前几版被否的病根）。
     let norm = |v: Option<String>| -> Option<Option<String>> {
         v.map(|u| {
             let t = u.trim().to_string();
@@ -2245,11 +2257,14 @@ async fn put_config_proxy(
     let (before, after, snapshot) = {
         let mut cfg = st.cfg_mut();
         // BUG-876 真栈 C10/C11d：非法请求必须在**任何字段赋值之前**被拒绝。
-        // 旧形态是「先改 cfg 再校验」，400 时写锁一 drop 就把半改状态留在内存：
-        // 运行进程还在跑旧代理（没重启），内存却已是 custom + 空地址，于是下一次
-        // 不带 TG 字段的保存算出 tgEffective=null，且 changed=false 形成假绿。
-        // 「没重启」证明不了「没改动」——唯一的修法是让拒绝路径零副作用。
-        // 校验与赋值同处一个写锁，避免另开一次读带来并发竞态。
+        // 校验与赋值同处一个写锁，避免另开一次读带来并发竞态；拒绝路径零副作用。
+        // 策略/开关缺省 = 沿用当前（兼容旧调用方）。
+        let next_strategy = req
+            .strategy
+            .as_deref()
+            .map(crate::config::ProxyStrategy::parse)
+            .unwrap_or(cfg.proxy_strategy);
+        let next_global_enabled = req.global_enabled.unwrap_or(cfg.global_proxy_enabled);
         let next_global_url = match next_global_url_req {
             Some(v) => v,
             None => cfg.global_proxy_url.clone(),
@@ -2263,30 +2278,37 @@ async fn put_config_proxy(
             None => cfg.tg_proxy.url.clone(),
         };
         let next_tg_mode = tg_mode.unwrap_or(cfg.tg_proxy.mode);
-        // 「跟随全局」是**合法状态**：下载地址为空时回落全局地址；两边都空 ⇒
-        // 无从跟随 ⇒ 直连（错误状态不可表达，别让它挂在配置里假装生效）。
-        if mode == orig_core::protocol::ProxyMode::Custom
-            && next_dl_url.is_none()
-            && next_global_url.is_none()
-        {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "custom proxy requires url or globalUrl".into(),
-            ));
-        }
-        if next_tg_mode == crate::config::TgProxyMode::Custom
-            && next_tg_url.is_none()
-            && next_global_url.is_none()
-        {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "custom TG proxy requires tgUrl or globalUrl".into(),
-            ));
+        // 互斥校验：只校验**当前策略真正生效**的那一侧；惰性保存的一侧不参与。
+        if next_strategy == crate::config::ProxyStrategy::Global {
+            // 全局模式：唯一生效项是「开关 + 一份地址」。
+            if next_global_enabled && next_global_url.is_none() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "global proxy enabled requires globalUrl".into(),
+                ));
+            }
+        } else {
+            // 独立模式：下载与 TG 各自必填（无「跟随全局」混合态）。
+            if mode == orig_core::protocol::ProxyMode::Custom && next_dl_url.is_none() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "custom download proxy requires url".into(),
+                ));
+            }
+            if next_tg_mode == crate::config::TgProxyMode::Custom && next_tg_url.is_none() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "custom TG proxy requires tgUrl".into(),
+                ));
+            }
         }
         let before = crate::state::resolve_tg_env(&cfg, &data_dir);
+        // 全部落盘：生效侧 + 惰性保存侧都写，保证切换模式不丢值。
+        cfg.proxy_strategy = next_strategy;
+        cfg.global_proxy_enabled = next_global_enabled;
+        cfg.global_proxy_url = next_global_url;
         cfg.proxy.mode = mode;
         cfg.proxy.url = next_dl_url;
-        cfg.global_proxy_url = next_global_url;
         if let Some(m) = tg_mode {
             cfg.tg_proxy.mode = m;
         }

@@ -143,7 +143,40 @@ impl TgProxyMode {
     }
 }
 
+/// BUG-935 三次裁定（用户 2026-11-12：「全局和独立代理互为排他」）：
+/// 代理只有两种**互斥**的方式，不存在混合态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyStrategy {
+    /// 全局代理：一份地址（`global_url`）+ 一个开关（`global_enabled`）。
+    /// 开 ⇒ 下载与 TG **都**走这份地址；关 ⇒ 全部直连。
+    /// 此时 `mode/url`、`tg_mode/tg_url` 保存但**不生效**。
+    Global,
+    /// 独立代理：下载与 TG 各自单独设置（地址 + 开关）。
+    /// 此时 `global_url`/`global_enabled` 保存但**不生效**。
+    Independent,
+}
+
+impl ProxyStrategy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Independent => "independent",
+        }
+    }
+
+    /// 未知值回落 `Global`（缺省 = 统一化，最简形态）。
+    pub fn parse(v: &str) -> Self {
+        match v.trim() {
+            "independent" => Self::Independent,
+            _ => Self::Global,
+        }
+    }
+}
+
 /// `[proxy]` 段里的 TG 专属代理配置（与 HTTP 的 `mode`/`url` 同段、不同字段）。
+///
+/// 仅在 [`ProxyStrategy::Independent`] 下生效：`Custom` = 用自己的 `url`，
+/// 其余（含存量 `Inherit`）= 不用代理。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TgProxyConfig {
     pub mode: TgProxyMode,
@@ -183,17 +216,20 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// 自动分类配置（R3）。
     pub classify: ClassifyConfig,
-    /// HTTP 下载代理配置（默认直连）。
+    /// HTTP 下载代理配置（默认直连）。仅 [`ProxyStrategy::Independent`] 下生效。
     pub proxy: orig_core::protocol::ProxyConfig,
     /// BUG-876：orig-tg 专属代理（与 HTTP 代理同段持久化为 `tg_mode` / `tg_url`）。
+    /// 仅 [`ProxyStrategy::Independent`] 下生效。
     pub tg_proxy: TgProxyConfig,
+    /// BUG-935 三次裁定：代理方式——**全局与独立互为排他**（见 [`ProxyStrategy`]）。
+    pub proxy_strategy: ProxyStrategy,
+    /// BUG-935 三次裁定：全局代理开关（仅 [`ProxyStrategy::Global`] 下生效）。
+    /// 开 ⇒ 下载与 TG 都走 `global_proxy_url`；关 ⇒ 全部直连。
+    pub global_proxy_enabled: bool,
     /// BUG-935 二次裁定：**全局代理地址**（`[proxy].global_url`）。
     ///
-    /// 插件与下载默认**放弃自己的地址、统一跟随全局**（简化设置），同时各自仍可
-    /// 「独立设置」自己的地址（覆盖全局）。没有这一份，就无法表达
-    /// 「全局一个地址 + 下载另设一个 + TG 再另设一个」的三段结构。
-    ///
-    /// 空 = 全局代理未启用 ⇒ 任何「跟随全局」的一方都只能直连。
+    /// 仅 [`ProxyStrategy::Global`] 下生效：下载与 TG 共用这一份地址（统一化）。
+    /// 独立模式下保存但不生效。
     pub global_proxy_url: Option<String>,
     /// TG 可选插件：true 时 daemon 拉起 orig-tg 子服务（注入主配置代理），false 时终止并隐藏模块。
     pub tg_enabled: bool,
@@ -222,6 +258,8 @@ impl Default for Config {
             classify: ClassifyConfig::default(),
             proxy: orig_core::protocol::ProxyConfig::default(),
             tg_proxy: TgProxyConfig::default(),
+            proxy_strategy: ProxyStrategy::Global,
+            global_proxy_enabled: false,
             global_proxy_url: None,
             tg_enabled: true,
             tg_api_id: None,
@@ -304,6 +342,9 @@ impl Config {
     /// 从指定路径加载（测试可注入）。
     pub fn load_from(path: &str) -> Self {
         let mut cfg = Config::default();
+        // BUG-935 迁移判据：toml 里有没有显式写 `strategy` / `global_enabled`。
+        let mut saw_proxy_strategy = false;
+        let mut saw_global_enabled = false;
 
         // 注：环境变量覆盖统一在 toml 解析之后应用（见函数末尾），
         // 保证容器/远程部署的 env 始终优先于挂载的 download-engine.toml。
@@ -386,7 +427,16 @@ impl Config {
                         Some(v.trim().to_string())
                     };
                 }
-                // BUG-935：全局代理地址（插件与下载默认跟随的那一份）。
+                // BUG-935 三次裁定：代理方式——全局 / 独立互斥。
+                if let Some(v) = sec.get("strategy") {
+                    cfg.proxy_strategy = ProxyStrategy::parse(v);
+                    saw_proxy_strategy = true;
+                }
+                if let Some(v) = sec.get("global_enabled") {
+                    cfg.global_proxy_enabled = v.trim() == "true" || v.trim() == "1";
+                    saw_global_enabled = true;
+                }
+                // BUG-935：全局代理地址（全局模式下下载与 TG 共用的那一份）。
                 if let Some(v) = sec.get("global_url") {
                     cfg.global_proxy_url = if v.trim().is_empty() {
                         None
@@ -528,10 +578,39 @@ impl Config {
             };
         }
 
-        // BUG-935 存量归一：老结构只有一份 `url`（当时算「下载侧地址」），
-        // 且 TG 侧是 `inherit`。迁移到「全局地址 + 两侧各自」结构时，把这份
-        // 地址认定为**全局地址** ⇒ 升级前后 TG 与下载走的仍是同一个地址，
-        // 行为零变化（不做这一步，老配置里 TG 会在 global 为空时突然直连）。
+        // BUG-935 三次裁定：存量迁移到「全局 ⇔ 独立 互斥」模型。
+        // 判据是**字段语义**而不是字段是否存在（toml 轻解析不记行号）：
+        // - 有显式 strategy：尊重；仅补齐 global_enabled 缺省（独立模式无全局开关语义，
+        //   全局模式缺省关）。
+        // - 无 strategy 且两侧都有自己的地址/开关在用 ⇒ 独立模式（行为不变）；
+        //   存量 `Inherit` 的 TG 侧当年实际走的是下载侧地址，迁成 custom + 同地址，
+        //   避免「升级后 TG 突然直连」。
+        // - 其余 ⇒ 全局模式：地址沿用 global_url（二次裁定版二进制已把旧 url 迁过去），
+        //   开关 = 之前确实有人在用代理（mode=custom 或 TG 非直连）。
+        if !saw_proxy_strategy {
+            let dl_url_set = cfg.proxy.mode == orig_core::protocol::ProxyMode::Custom
+                && cfg.proxy.url.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+            let tg_url_set = cfg.tg_proxy.mode == TgProxyMode::Custom
+                && cfg.tg_proxy.url.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+            if dl_url_set || tg_url_set {
+                cfg.proxy_strategy = ProxyStrategy::Independent;
+                cfg.global_proxy_enabled = false;
+                // 存量 Inherit 当年 = 跟随下载侧地址；独立模式下没有「跟随」语义，
+                // 落成 custom + 同地址，行为零变化。
+                if cfg.tg_proxy.mode == TgProxyMode::Inherit {
+                    cfg.tg_proxy.mode = TgProxyMode::Custom;
+                    if cfg.tg_proxy.url.is_none() && dl_url_set {
+                        cfg.tg_proxy.url = cfg.proxy.url.clone();
+                    }
+                }
+            } else {
+                cfg.proxy_strategy = ProxyStrategy::Global;
+                cfg.global_proxy_enabled = saw_global_enabled
+                    || cfg.proxy.mode == orig_core::protocol::ProxyMode::Custom
+                    || cfg.tg_proxy.mode != TgProxyMode::Direct;
+            }
+        }
+        // 全局地址缺省：沿用二次裁定版的迁移（旧 url ⇒ 全局地址）。
         if cfg.global_proxy_url.is_none() {
             cfg.global_proxy_url = cfg.proxy.url.clone().filter(|u| !u.trim().is_empty());
         }
@@ -712,6 +791,13 @@ impl Config {
             Some(u) => out.push_str(&format!("url = \"{u}\"\n")),
             None => out.push_str("url = \"\"\n"),
         }
+        // BUG-935 三次裁定：策略与全局开关是互斥模型的真源，必须落盘，否则重启后
+        // 触发迁移再推导会丢失用户显式选择的模式（例如独立模式被误判回全局）。
+        out.push_str(&format!("strategy = \"{}\"\n", self.proxy_strategy.as_str()));
+        out.push_str(&format!(
+            "global_enabled = {}\n",
+            if self.global_proxy_enabled { "true" } else { "false" }
+        ));
         out.push_str(&format!("tg_mode = \"{}\"\n", self.tg_proxy.mode.as_str()));
         match &self.tg_proxy.url {
             Some(u) => out.push_str(&format!("tg_url = \"{u}\"\n")),
@@ -726,46 +812,65 @@ impl Config {
         Ok(out)
     }
 
-    /// 折叠「跟随全局」之后的**下载侧实际代理**（BUG-935）。
+    /// 折叠**下载侧实际代理**（BUG-935 三次裁定：全局与独立互斥）。
     ///
-    /// 下载侧三态在存储里是：`mode=custom` + `url` 空 ⇒ 跟随全局；
-    /// `mode=custom` + `url` 非空 ⇒ 独立设置；`mode=direct` ⇒ 直连。
-    /// 运行期必须折叠成**单一实际值**：跟随 ⇒ 用全局地址；全局地址也没有 ⇒
-    /// 直连（跟随一个不存在的代理是错误状态，绝不静默退化成"走系统代理"）。
+    /// - `Global`：`global_enabled` 开 ⇒ 用 `global_url`；关 ⇒ 直连。
+    ///   `mode/url` 此时是**惰性保存**，不参与取值。
+    /// - `Independent`：`mode=custom` + `url` 非空 ⇒ 用它；否则直连。
+    ///   `global_url` 此时是**惰性保存**，不参与取值。
+    ///
+    /// 互斥的含义：同一时刻只有一种方式参与取值，绝不做「独立空了回落全局」
+    /// 这类混合回退（那正是前两版被推翻的根源）。
     pub fn effective_proxy(&self) -> orig_core::protocol::ProxyConfig {
-        let mut p = self.proxy.clone();
-        if p.mode == orig_core::protocol::ProxyMode::Custom {
-            p.url = p
-                .url
-                .clone()
-                .filter(|u| !u.trim().is_empty())
-                .or_else(|| self.global_proxy_url.clone());
-            if p.url.is_none() {
-                p.mode = orig_core::protocol::ProxyMode::Direct;
+        let (on, url) = match self.proxy_strategy {
+            ProxyStrategy::Global => (
+                self.global_proxy_enabled,
+                self.global_proxy_url.clone(),
+            ),
+            ProxyStrategy::Independent => (
+                self.proxy.mode == orig_core::protocol::ProxyMode::Custom,
+                self.proxy.url.clone(),
+            ),
+        };
+        let url = url.filter(|u| !u.trim().is_empty());
+        if on {
+            if let Some(u) = url {
+                return orig_core::protocol::ProxyConfig {
+                    mode: orig_core::protocol::ProxyMode::Custom,
+                    url: Some(u),
+                };
             }
         }
-        p
+        orig_core::protocol::ProxyConfig {
+            mode: orig_core::protocol::ProxyMode::Direct,
+            url: None,
+        }
     }
 
-    /// 折叠「跟随全局」之后的 **TG 侧实际地址**（BUG-935）。
+    /// 折叠 **TG 侧实际地址**（BUG-935 三次裁定：全局与独立互斥）。
     ///
-    /// `tg_mode=inherit` ⇒ 跟随全局地址（**不再回落 `tg/config.json`**：那份文件
-    /// 已退役为第四真源）；`tg_mode=custom` + `tg_url` 空 ⇒ 同样跟随全局；
-    /// `tg_mode=custom` + `tg_url` 非空 ⇒ 独立地址；`tg_mode=direct` ⇒ 直连。
+    /// - `Global`：`global_enabled` 开 ⇒ 用 `global_url`（下载与 TG 共用）；
+    ///   关 ⇒ 直连。`tg_mode/tg_url` 此时惰性保存。
+    /// - `Independent`：`tg_mode=custom` + `tg_url` 非空 ⇒ 用它；否则直连。
+    ///   （存量 `Inherit` 已在载入时迁移为 `custom`；运行期再遇到按直连处理。）
     pub fn effective_tg_url(&self) -> Option<String> {
-        match self.tg_proxy.mode {
-            TgProxyMode::Direct => None,
-            TgProxyMode::Custom => self
-                .tg_proxy
-                .url
-                .clone()
-                .filter(|u| !u.trim().is_empty())
-                .or_else(|| self.global_proxy_url.clone()),
-            TgProxyMode::Inherit => self
-                .global_proxy_url
-                .clone()
-                .filter(|u| !u.trim().is_empty())
-                .or_else(|| self.proxy.url.clone().filter(|u| !u.trim().is_empty())),
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.global_proxy_enabled {
+                    self.global_proxy_url
+                        .clone()
+                        .filter(|u| !u.trim().is_empty())
+                } else {
+                    None
+                }
+            }
+            ProxyStrategy::Independent => {
+                if self.tg_proxy.mode == TgProxyMode::Custom {
+                    self.tg_proxy.url.clone().filter(|u| !u.trim().is_empty())
+                } else {
+                    None
+                }
+            }
         }
     }
 

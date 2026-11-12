@@ -449,11 +449,15 @@ export type TgProxyMode = 'inherit' | 'direct' | 'custom'
 
 /** 代理出参（GET /api/config 与 PUT /api/config/proxy 同一个 proxy_out 产出） */
 export interface ProxyView {
+  /** BUG-935 三次裁定：代理方式——「全局」与「独立」互斥，二选一 */
+  strategy: 'global' | 'independent'
+  /** BUG-935：全局开关（仅 Global 策略下生效） */
+  globalEnabled: boolean
   mode: 'direct' | 'system' | 'custom'
   url: string | null
   tgMode: TgProxyMode
   tgUrl: string | null
-  /** BUG-935：全局代理地址（插件与下载默认跟随的那一份）；空 = 未配置 */
+  /** BUG-935：全局代理地址（Global 策略下下载与 TG 共用；Independent 下惰性保存） */
   globalUrl: string | null
   /** daemon 算出的下一次 spawn 真正会注入 ORIG_TG_PROXY 的值，不是「用户填了什么」 */
   tgEffective: string | null
@@ -479,15 +483,20 @@ export interface ProxyApplyResult {
 
 /** 代理写入请求（HTTP 下载 + TG 专属两条通道一次保存） */
 export interface ProxyConfig {
+  /** 下载侧模式（始终携带；Global 策略下惰性保存） */
   mode: 'direct' | 'system' | 'custom'
-  /** 下载侧地址；'' = 跟随全局地址（custom 模式下） */
+  /** 下载侧地址；'' / null = 清空或保留（custom 模式时必填） */
   url?: string | null
-  /** 缺省/不传 = 不改 TG 档位（兼容旧调用方） */
+  /** TG 档位（始终携带；Global 策略下惰性保存） */
   tgMode?: TgProxyMode
-  /** '' = 显式清空；缺省/null = 不改 */
+  /** TG 专属地址；'' / null = 清空或保留（custom 模式时必填） */
   tgUrl?: string | null
-  /** BUG-935：全局代理地址；'' = 显式清空；缺省/null = 不改 */
+  /** BUG-935：全局代理地址；'' / null = 清空或保留 */
   globalUrl?: string | null
+  /** BUG-935：代理方式——全局（global）/ 独立（independent） */
+  strategy?: 'global' | 'independent'
+  /** BUG-935：全局开关（仅 Global 策略下生效） */
+  global_enabled?: boolean
 }
 
 /** 目录浏览（GET /api/fs/dirs，BUG-323 缺陷③）——只读、只列子目录。 */
