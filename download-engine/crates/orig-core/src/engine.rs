@@ -524,21 +524,32 @@ impl Task {
             };
             let block = self.block_at(idx).await;
 
-            // 非 Range 模式：单块顺序下载，单独拉起轮询 ticker 实时上报进度。
+            // 进度轮询 ticker：非 Range 模式按文件大小采样；**Range 模式（TG 多块）也走
+            // 同一 ticker**（BUG-945）——`CountingWriter` 已随每次 chunk 落盘连续累加 `downloaded`，
+            // 这里每 500ms 轮询上报一次，让 UI 实时反映连续字节，而不是等到整块（512KiB）完成才跳一次。
             // 复用 Task 的 SpeedTracker（唯一生产者采样），避免与 worker 各自采样抢增量（BUG-003）。
-            let progress_ticker = if !self.supports_range {
+            let progress_ticker = {
                 let ev = self.events.clone();
                 let downloaded = self.downloaded.clone();
                 let total = self.block_map.read().await.total;
                 let output = self.output.clone();
                 let self_arc = Arc::clone(self);
+                let range_mode = self.supports_range;
                 Some(tokio::spawn(async move {
                     let mut iv = tokio::time::interval(Duration::from_millis(500));
                     loop {
                         iv.tick().await;
-                        let len = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
+                        let len = if range_mode {
+                            self_arc.downloaded.load(Ordering::SeqCst).min(total)
+                        } else {
+                            std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0)
+                        };
                         downloaded.store(len, Ordering::SeqCst);
-                        self_arc.speed.sample(len);
+                        // Range 模式的速度采样在每块完成时单独做（见下方 done_bytes 分支），
+                        // ticker 不重复采样以免 EMA 被两份生产者抢增量（BUG-003）。
+                        if !range_mode {
+                            self_arc.speed.sample(len);
+                        }
                         let p = self_arc.progress().await;
                         if ev.send(SseEvent::Progress(p)).is_err() {
                             break;
@@ -546,8 +557,6 @@ impl Task {
                         if len >= total { break; }
                     }
                 }))
-            } else {
-                None
             };
 
             match self.pick_source(&block) {
