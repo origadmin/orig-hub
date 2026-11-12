@@ -1242,8 +1242,13 @@ export function SeriesDetail(props: {
   })()
   /**
    * BUG-771 切片 D：落位预览的真值来源是**目标剧的分集表**，不是把 hint 复述一遍。
-   * 本剧直接用父层已下发的 `detail.episodes`（不重复请求）；跨剧才拉 `getSeries`。
    * `null` = 尚未读到/读取失败，是独立可分辨的未知态 —— 绝不把「不知道」画成「槽位为空」。
+   *
+   * BUG-956（用户 2026-11-13「拆分后视频不见了」实证链 B）：目标=本剧时旧实现直接复用
+   * 父层 `detail.episodes`——后台入库/移动改库后面板不刷新，预览把**已占用**的槽位画成
+   * 「该集当前为空」（活库 EP2 已有内容、截图预览却说为空，实锤）。占用结论驱动的是
+   * 「并入备用来源」这种不可逆落位，必须读**实时分集表**：每次打开/切换目标都重新
+   * `getSeries`，同剧也走同一条取数路径，不留第二真源。
    */
   const [moveTargetEpisodes, setMoveTargetEpisodes] = useState<MediaEpisode[] | null>(null)
   const [moveTargetLoading, setMoveTargetLoading] = useState(false)
@@ -1251,11 +1256,6 @@ export function SeriesDetail(props: {
     if (!moveOpen) return
     if (moveTargetSeriesId === '') {
       setMoveTargetEpisodes(null)
-      setMoveTargetLoading(false)
-      return
-    }
-    if (moveTargetSeriesId === detail.id) {
-      setMoveTargetEpisodes(detail.episodes)
       setMoveTargetLoading(false)
       return
     }
@@ -1275,7 +1275,7 @@ export function SeriesDetail(props: {
     return () => {
       cancelled = true
     }
-  }, [moveOpen, moveTargetSeriesId, detail.id, detail.episodes])
+  }, [moveOpen, moveTargetSeriesId])
 
   /**
    * 目标槽是否被占：按「一集恒一行」的槽位定义，合集（BUG-039）占用

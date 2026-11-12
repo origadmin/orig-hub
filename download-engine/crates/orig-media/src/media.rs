@@ -7611,7 +7611,9 @@ impl Store {
                 self.attach_episode_source(ts_ep, item_id).await?;
                 if let Some((cp_id, _)) = cur {
                     if cp_id != ts_ep {
-                        removed += self.remove_episode_if_orphan(cp_id).await?;
+                        // BUG-956 链 A：原集被清空删除时，其挂图**随迁**到落位集，
+                        // 绝不级联删光（否则整本相册静默消失）。
+                        removed += self.remove_episode_if_orphan(cp_id, Some(ts_ep)).await?;
                     }
                 }
                 for e in &cur_sec {
@@ -7621,7 +7623,7 @@ impl Store {
                             params![*e, item_id],
                         )
                         .await?;
-                    removed += self.remove_episode_if_orphan(*e).await?;
+                    removed += self.remove_episode_if_orphan(*e, Some(ts_ep)).await?;
                 }
                 (ts_ep, true)
             }
@@ -7638,6 +7640,10 @@ impl Store {
                     (cp_id, false)
                 } else {
                     // item 原只是备用来源 → 摘出后在目标槽新建主条目。
+                    // BUG-956 链 A：先建目标集，再清空源集行，挂图才有「随迁」目的地。
+                    let new_ep = self
+                        .add_episode_ranged(target_series_id, item_id, target_season, target_episode_no, None)
+                        .await?;
                     for e in &cur_sec {
                         self.conn
                             .execute(
@@ -7645,11 +7651,8 @@ impl Store {
                                 params![*e, item_id],
                             )
                             .await?;
-                        removed += self.remove_episode_if_orphan(*e).await?;
+                        removed += self.remove_episode_if_orphan(*e, Some(new_ep)).await?;
                     }
-                    let new_ep = self
-                        .add_episode_ranged(target_series_id, item_id, target_season, target_episode_no, None)
-                        .await?;
                     (new_ep, false)
                 }
             }
@@ -7676,9 +7679,21 @@ impl Store {
         })
     }
 
-    /// 若给定集行**仅由 `item_id` 作主条目、且无任何备用来源**，则删除该行（含其来源/挂图）。
+    /// 若给定集行**仅由 `item_id` 作主条目、且无任何备用来源**，则删除该行（含其来源）。
     /// 返回是否删除。用于「某源移走后原集空了」的清理（BUG-771 判据 2）。
-    async fn remove_episode_if_orphan(&self, episode_id: i64) -> libsql::Result<usize> {
+    ///
+    /// BUG-956 链 A（用户 2026-11-13「拆分后视频不见了」实证）：
+    /// 1078 的 S1E1 挂着整本相册 9 张图，唯一视频被移走 ⇒ 旧实现在这里把
+    /// `media_episode_image` **一并删光**——挂图条目还在库里、却从任何剧集不可达，
+    /// 用户视角即「内容没了」，且无墓碑无提示。修法：删行前把挂图**随迁**到
+    /// `rehome_images_to`（本次移动的落位集）——图片视觉上属于被移走的那份内容，
+    /// 跟着内容走是唯一不丢数据的语义；`(episode_id,item_id)` 主键冲突用
+    /// `INSERT OR IGNORE` 幂等跳过（目标集已挂同一张图时以目标集现挂为准）。
+    async fn remove_episode_if_orphan(
+        &self,
+        episode_id: i64,
+        rehome_images_to: Option<i64>,
+    ) -> libsql::Result<usize> {
         // 该集是否还存在（本身已不存在 ⇒ 无需清理，返回 0）。
         let exists = self
             .row_opt(
@@ -7705,7 +7720,17 @@ impl Store {
         if sec > 0 {
             return Ok(0);
         }
-        // 删集行（来源/挂图随 ON DELETE 级联或单独清理）+ 自身。
+        // 挂图随迁到落位集（目的地必存在：移动路径先落位/建集，再清源集行）。
+        if let Some(dest) = rehome_images_to {
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO media_episode_image (episode_id, item_id, sort_no, created_at) \
+                      SELECT ?2, item_id, sort_no, created_at FROM media_episode_image WHERE episode_id = ?1",
+                    params![episode_id, dest],
+                )
+                .await?;
+        }
+        // 删集行（残余挂图行 + 自身）。
         self.conn
             .execute(
                 "DELETE FROM media_episode_image WHERE episode_id = ?1",
@@ -20422,6 +20447,67 @@ mod tests {
             "源集既无主源也无备用源 ⇒ 幽灵集行必须删除"
         );
         assert!(s.series_exists(src).await.unwrap(), "源剧集本身保留，不擅自删剧");
+    }
+
+    /// BUG-956 链 A 回归：唯一视频移走、原集清空删除时，挂图必须**随迁**到落位集，
+    /// 绝不级联删光（1078 实证：整本相册 9 张图随幽灵集行消失，无墓碑无提示）。
+    #[tokio::test]
+    async fn bug956_move_away_rehomes_album_images_to_destination() {
+        let s = Store::open(tmp_db("bug956_rehome")).await.unwrap();
+        let src = s.create_series("源剧", None, "series", None, None).await.unwrap();
+        let dst = s.create_series("目标剧", None, "series", None, None).await.unwrap();
+        let item_a = s
+            .upsert_media_item("local", "D:/x/bug956_a.mp4", "a", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let item_b = s
+            .upsert_media_item("local", "D:/x/bug956_b.mp4", "b", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let photo1 = s
+            .upsert_media_item("local", "D:/x/bug956_p1.jpg", "p1", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        let photo2 = s
+            .upsert_media_item("local", "D:/x/bug956_p2.jpg", "p2", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        let ep_src = s.add_episode_ranged(src, item_a, 1, 1, None).await.unwrap();
+        let ep_dst = s.add_episode_ranged(dst, item_b, 1, 1, None).await.unwrap();
+        s.add_episode_image(ep_src, photo1).await.unwrap();
+        s.add_episode_image(ep_src, photo2).await.unwrap();
+
+        // 目标槽已占 ⇒ item_a 并入 dst EP1 备用源，src EP1 清空删除。
+        let rep = s.move_item_to_slot(item_a, dst, 1, 1).await.unwrap();
+        assert!(rep.became_secondary, "目标槽已占 ⇒ 并入备用来源（既有语义）");
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE series_id = {src}")
+            )
+            .await,
+            0,
+            "源集清空后删除（既有语义不变）"
+        );
+        // BUG-956 关键断言：两张挂图必须出现在落位集上，一张都不许丢。
+        let n_dst = scalar_i64(
+            &s.conn,
+            &format!(
+                "SELECT COUNT(*) FROM media_episode_image WHERE episode_id = {ep_dst} \
+                  AND item_id IN ({photo1},{photo2})"
+            )
+        )
+        .await;
+        assert_eq!(n_dst, 2, "挂图必须随迁到落位集（装回旧实现此值=0 必红）");
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode_image WHERE episode_id = {ep_src}")
+            )
+            .await,
+            0,
+            "源集行已删除，不得残留幽灵挂图行"
+        );
     }
 
     /// 判定 2（BUG-771）：目标槽已被别的条目占用 ⇒ 并入该集**备用来源**，原集清空后删除。
