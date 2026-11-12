@@ -2082,14 +2082,13 @@ export function SeriesDetail(props: {
           </div>
         </div>
         {/* ============ 左栏：总览 + 选集器 ============ */}
-        {/* BUG-930（2026-11-12）：左栏「上方信息区 / 下方播放列表」比率按 APP 固定窗口
-            1200×780 计算，dev WEB 视口可缩放、不作标准。
-            可用高度 ≈ 780 − 顶栏(~40) − 布局 p-4(32) − 卡片 p-3(24) ≈ 684px；
-            上方信息区不设刚性封顶（空间够时自然高度即可），下方 episode-picker 恒定
-            ≥240px（px 地板，约 7–8 行，不依赖百分比解析，见其 `min-[1100px]:min-h-[240px]`）
-            并各自独立滚动。信息区包进 `series-info-region`（`min-h-0 + overflow-y-auto`，无刚性 max-h）：
-            内容超界时自身滚动，而非挤占播放列表；同时解决此前「顶块 min-height:auto 把
-            唯一可缩的 picker 压到约 2 行」的塌缩。 */}
+        {/* 左栏硬契约（BUG-936 修复回归）：APP 标准窗口 1200×780；dev WEB 可缩放不作标准。
+            上方信息区（`series-info-region`）**固定、绝不滚动**（`shrink-0 + overflow-hidden`）：
+            吃多少高度占多少，超界裁剪，但**不出现滚动条**；
+            下方 `episode-picker` 是**唯一可滚**区（`flex-1 + overflow-y-auto + min-h-0`），
+            按需求滚动。本契约消除 BUG-930 引入的 `overflow-y-auto`（上半区错误滚动）与
+            picker `min-h-[240px]` 地板（顶栏较高时反挤 picker）。
+            可用高度 ≈ 780 − 顶栏(~40) − 布局 p-4(32) − 卡片 p-3(24) ≈ 684px，picker 恒定拿到剩余高度。 */}
         <aside className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-3 min-[1100px]:h-full min-[1100px]:min-h-0 min-[1100px]:overflow-hidden">
           {/* BUG-476d：返回是**导航**不是动作，但外观必须归队 —— 上一版做成裸文字
               链接（muted + ‹），悬在卡片顶部与整体按钮语言脱节，用户判「怪怪的、
@@ -2159,14 +2158,13 @@ export function SeriesDetail(props: {
               边框样式**不动**：`buttons.md` §3 要求按钮必须有边框/显式变体底色，
               `primary` 实心本身就满足，用户问「所有边框样式是否需要调整」的答案是
               —— 不需要，本次只修几何，不改边框语言。 */}
-          {/* BUG-930（2026-11-12）：上方信息区容器 —— 把「标题 + 总览 + 动作 + Tab」绑成
-              一个可缩、可独立滚动的块（min-h-0 + overflow-y-auto）。不设刚性封顶：空间够时
-              自然高度即可，不强制滚动；多选态两条操作条（选择/整理）出现、挤压来时本块被
-              强制收缩给下方 episode-picker 让位。picker 自身有 `min-h-[240px]` px 地板（见其注释），
-              保证恒定拿到 ≥240px（≈7–8 行），不依赖百分比解析、不被挤塌。 */}
+          {/* 上方信息区容器（BUG-936 硬契约）：**固定、绝不滚动**（`shrink-0 + overflow-hidden`）。
+              标题 + 总览 + Tab 绑成一块，自然高度即可；超界裁剪，不出现滚动条。
+              多选态出现的选择条 / 缺口条是独立 `shrink-0` 行，与本块并列，不进入本块；
+              下方 `episode-picker` 是唯一可滚区。 */}
           <div
             data-testid="series-info-region"
-            className="flex min-h-0 flex-col gap-3 min-[1100px]:overflow-y-auto"
+            className="flex min-h-0 flex-col gap-3 min-[1100px]:shrink-0 min-[1100px]:overflow-hidden"
           >
           <div className="flex h-8 items-center gap-2" data-testid="series-title-row">
             <h3
@@ -2739,7 +2737,7 @@ export function SeriesDetail(props: {
             }}
           />
           <div
-            className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1 min-[1100px]:min-h-[240px]"
+            className="flex min-h-0 flex-col gap-px overflow-y-auto min-[1100px]:flex-1"
             data-testid="episode-picker"
           >
             {mainEps.map((ep, i) => {
