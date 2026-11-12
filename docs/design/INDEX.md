@@ -149,6 +149,7 @@
 
 **模块规格**（依 `standards/module-spec.md` §1–§7，按单模块一份）：
 - `shell-statusbar.md` — 全局状态栏：状态显示 / 渲染 / 接口字段 / 更新频率（标杆，已实现）
+- `feature-proxy-panel.md` — **代理面板重做（draft，BUG-948）**：启动/关闭、归属 TG/下载/HTTP、下载显示粒度待拍板；确认后转 decided 再改代码
 
 ### 4.2 `architecture/`（跨模块架构 / 模型 / 契约）
 - `PATH-WIRE-CONTRACT.md` — 路径出网契约
