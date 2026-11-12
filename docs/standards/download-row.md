@@ -58,8 +58,11 @@ ref: docs/standards/download-progress.md（总进度按数量、子进度速度�
 
 - 逐行进度槽**恒渲染**：已下载 = 100%、在传 = 真实百分比、未开始 = 空槽 0%。
 - **禁止**「只有唯一在传行有进度、其余行全是 `—`」——那是「进度只显示一条」的缺陷形态。
-- 读数归属仍守「宁缺不假」：任务级 `itemBytes` 只归给**唯一** `startedAt != null` 的那一行，
-  多条标记时不猜（引擎注释已承认崩溃会留 marker）。
+- 读数归属仍守「宁缺不假」：任务级 `itemBytes` 以 daemon 权威 `currentId`（「正在缓存的消息号」，
+  `ActivityTask.currentId` → 投影 `TgCacheTask.currentId`）为**首选归属键**——命中条目即归该行；
+  `currentId` 缺失 / 不命中时回退到**唯一** `startedAt != null` 的那一行。多条 `startedAt` 标记时
+  不猜（引擎注释已承认崩溃会留 marker）。续跑 / 重试起点 `startedAt` 可能过期，故必须以 `currentId`
+  为准（BUG-946）。
 - 累计耗时等次级信息退到 `title`，不占进度列（见 §4）。
 
 ## 4. 状态分离（3 个互不重叠的带）

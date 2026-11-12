@@ -340,6 +340,12 @@ export function IngestDetailSheet({
    */
   const soleInFlightId = (() => {
     if (!isActive || !manifest) return null
+    // BUG-946：daemon 权威在传标记 `currentId` 为首选（续跑起点也准确），命中即归属；
+    // 缺失 / 不命中时回退到条目 `startedAt` 单条推断（保留「多条标记不猜」的宁缺不假纪律）。
+    if (typeof latest.currentId === 'number') {
+      const hit = manifest.entries.find((x) => x.messageId === latest.currentId)
+      if (hit) return hit.messageId
+    }
     const flying = manifest.entries.filter((x) => x.startedAt != null)
     return flying.length === 1 ? flying[0].messageId : null
   })()
@@ -611,7 +617,10 @@ export function IngestDetailSheet({
                           return `${p(d.getMonth() + 1)}/${p(d.getDate())}`
                         })()
                       : '—'
-                  const inFlight = e.startedAt != null
+                  // BUG-946：在途标记以 daemon `currentId` 为权威补充（续跑起点
+                  // `startedAt` 可能过期），命中本行 messageId 即判在途，与状态词 /
+                  // 进度动画 / `data-inflight` 一致，消除与 daemon 的状态矛盾。
+                  const inFlight = e.startedAt != null || latest.currentId === e.messageId
                   const accumSec =
                     typeof e.accumMs === 'number' ? Math.round(e.accumMs / 1000) : 0
                   /**

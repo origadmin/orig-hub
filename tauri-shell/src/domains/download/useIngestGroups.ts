@@ -119,6 +119,15 @@ function toCacheTask(t: ActivityTask): TgCacheTask {
     progressAt: t.progressAt ?? undefined,
     progressBytes: t.progressBytes ?? undefined,
     progressBytesTotal: t.progressBytesTotal ?? undefined,
+    /*
+     * BUG-946：透传 daemon 权威 `currentId`（「正在缓存的消息号」）。
+     *
+     * 此前白名单漏了它 ⇒ `TgCacheTask.currentId` 恒 undefined，下游 `TgPanel` 的
+     * pick / `CacheManagerDialog` 的签名都读不到真值；而 `IngestDetailSheet` 只能退而
+     * 用条目 `startedAt` 推断在途，续跑起点时 `startedAt` 可能过期 ⇒ 与 daemon 的
+     * `currentId` 矛盾（状态矛盾缺陷）。这里补抄，让权威在传标记走到 UI。
+     */
+    currentId: t.currentId ?? undefined,
   }
 }
 
