@@ -72,11 +72,14 @@ export function DownloadDetailSheet({
       .then((c) => {
         if (cancelled) return
         const p = c.proxy
-        const text = !p || p.mode === 'direct'
-          ? t('download.slot.proxyDirect')
-          : p.mode === 'system'
-            ? t('download.slot.proxySystem')
-            : p.url?.trim() || t('download.slot.proxyConfigUnknown')
+        // BUG-935 第四次裁定：下载通道三档，生效值由引擎 proxy 视图下发。
+        const text = !p
+          ? t('download.slot.proxyConfigUnknown')
+          : p.downloadMode === 'direct'
+            ? t('download.slot.proxyDirect')
+            : p.downloadMode === 'global'
+              ? t('download.slot.proxyUnified')
+              : p.downloadEffective?.trim() || t('download.slot.proxyConfigUnknown')
         setProxy({ state: 'ok', value: text })
       })
       .catch(() => {

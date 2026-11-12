@@ -41,9 +41,9 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   const [classify, setClassify] = useState(settings.autoClassify)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [overwrite, setOverwrite] = useState(false)
-  // BUG-935 最终互斥模型：本对话框不提供单次覆盖入口，代理来源由引擎
-  // GET /api/config 的 proxy 视图唯一决定（全局 / 独立二选一）。显示值必须
-  // 从引擎派生，禁止写死「沿用全局」——独立模式下那是假信息。
+  // BUG-935 第四次裁定：本对话框不提供单次覆盖入口；下载通道的三档
+  // （直连 / 使用统一地址 / 独立设置）由引擎 GET /api/config 的 proxy 视图
+  // 唯一决定。显示值必须回读引擎，禁止写死「沿用全局」这类假信息。
   const [proxyView, setProxyView] = useState<ProxyView | null>(null)
   // 内容默认根（用户 2026-10-19 裁定「禁止往C盘写入任何数据,所有内容应该写D盘」
   // ⇒ Windows 恒 `D:\OrigDown`）：未显式指定保存目录时作占位/回退。
@@ -65,22 +65,17 @@ export function AddDownloadDialog({ open, onClose }: Props) {
 
   if (!open) return null
 
-  // 显示值由引擎 proxy 视图派生：全局模式看开关，独立模式看下载侧 mode。
+  // 显示值由引擎 proxy 视图派生：只看下载通道当前选的是哪一档。
   // 引擎不可达时直出原因，绝不把「取不到」渲染成「直连 / 沿用全局」。
   const proxyBadge = (() => {
     if (!proxyView) return t('download.slot.proxyConfigUnknown')
-    if (proxyView.strategy === 'independent') {
-      const dl =
-        proxyView.mode === 'custom'
+    const label =
+      proxyView.downloadMode === 'global'
+        ? t('proxy.global')
+        : proxyView.downloadMode === 'custom'
           ? t('proxy.custom')
-          : proxyView.mode === 'system'
-            ? t('proxy.system')
-            : t('proxy.direct')
-      return `${t('proxy.strategy.independent')} · ${dl}`
-    }
-    return `${t('proxy.strategy.global')} · ${
-      proxyView.globalEnabled ? t('proxy.global.on') : t('proxy.global.off')
-    }`
+          : t('proxy.direct')
+    return `${t('proxy.dl.heading')} · ${label}`
   })()
 
   const handleUrlChange = (v: string) => {

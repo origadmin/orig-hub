@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 # verify_bug935_proxy_split.py
 #
-# BUG-935 验收（**全局 ⇄ 独立互斥模型**，用户 2026-11-12 三次裁定）。
+# BUG-935 验收（**一份统一地址 + 每个通道三档互斥**，用户 2026-11-12 第四次裁定）。
 #
-# 用户最终裁定（原话）：「逻辑不对,是全局和独立代理互为排他……这个逻辑很难吗?」
-#   - 全局模式（Global）：一份地址 `globalUrl` + 一个开关 `globalEnabled` 同时控制
-#     下载与 TG。开关开 + 有地址 ⇒ 两者都走 globalUrl；开关关 ⇒ 两者都直连。
-#     mode/url、tgMode/tgUrl 此时是**惰性保存**（不参与取值，但保留以免切换丢值）。
-#   - 独立模式（Independent）：下载（mode/url）与 TG（tgMode/tgUrl）各自独立。
-#     globalUrl/globalEnabled 此时惰性保存。
-#   - **互斥**：同一时刻只有一种方式参与取值，绝不做「独立空了回落全局」这类混合回退。
+# 用户原话：「独立模式->直连,延用或者继承代理配置,独立设置. 3种方式」
+#           「1个开代理,1个使用统一全局配置,这两个选项相当于代理开关」
+#           「常识是代理地址一般都是一个地址. 决定是下载内容是否需要代理」
+#           「当前逻辑复杂,配置混乱」
+#
+# 模型（唯一）：
+#   - 全应用只有一份代理地址 `proxyUrl`。
+#   - 每条通道（下载与插件 / Telegram）三档互斥：
+#       direct 直连 / global 沿用统一地址（= 开代理）/ custom 独立设置（罕见）。
+#   - 顶层策略二选一、总开关、「跟随全局」第三态全部删除；一个通道同一时刻
+#     只读一个地址来源，绝不「本通道空了悄悄回落统一地址」。
+#   - 最常见需求「TG 有代理才能下、普通下载不走」只填一次地址即可表达。
 #
 # 断言组：
-#   A. 真实运行栈（daemon 19786）：互斥 wire 往返一致 + 400 零副作用 + 夹具自清。
-#   B. 前端接线：策略二选一、全局开关/地址、独立两侧三态 testid 齐备、保存禁用条件正确。
-#   C. --self-test：注入联动/断链后判据必须 FAIL（证明断言有牙）。
+#   A. 真实运行栈（daemon 19786）：wire 往返 + 三档取值 + 400 零副作用 + 夹具自清。
+#   B. 前端/契约静态门：统一地址、两通道三档、旧模型零残留、写全字段、徽标回读引擎。
+#   C. --self-test：把断链/旧实现装回副本，对应判据必须 FAIL（证明断言有牙）。
 
 import json
 import os
@@ -29,6 +34,8 @@ PANEL = os.path.join(REPO_ROOT, "tauri-shell", "src", "components", "SettingsPan
 ADD_DIALOG = os.path.join(
     REPO_ROOT, "tauri-shell", "src", "domains", "download", "AddDownloadDialog.tsx"
 )
+API = os.path.join(REPO_ROOT, "tauri-shell", "src", "api", "daemon.ts")
+CONTRACT = os.path.join(REPO_ROOT, "docs", "standards", "interfaces.md")
 LOCALES = [
     os.path.join(REPO_ROOT, "tauri-shell", "src", "i18n", "locales", name)
     for name in ("zh-CN.json", "en-US.json")
@@ -61,32 +68,34 @@ def proxy_view():
     return cfg["proxy"]
 
 
-# 干净有效基线：全局关、无地址（合法态，全局开才要求地址），下载/TG 均直连。
-# 矩阵开始前重置到此态、结束后还原到此态，消除历史测试/手工残留污染，保证用例幂等自清。
+# 干净有效基线：无统一地址、两条通道都直连。矩阵开始重置、结束还原到同一态，
+# 消除历史测试/手工残留污染，保证用例幂等自清（验收夹具自己清干净）。
 CLEAN_BASELINE = {
-    "strategy": "global",
-    "global_enabled": False,
-    "globalUrl": "",
-    "mode": "direct",
-    "url": "",
+    "proxyUrl": "",
+    "downloadMode": "direct",
+    "downloadUrl": "",
     "tgMode": "direct",
     "tgUrl": "",
 }
 
 
 def put_proxy(**kw):
-    body = {
-        "strategy": "global",
-        "global_enabled": False,
-        "globalUrl": "",
-        "mode": "direct",
-        "url": "",
-        "tgMode": "direct",
-        "tgUrl": "",
-    }
+    body = dict(CLEAN_BASELINE)
     body.update(kw)
     status, resp = http("PUT", "/api/config/proxy", body, timeout=20)
     return status, resp["proxy"]
+
+
+def put_expect_400(body):
+    """返回 (是否 400, 拒绝前后配置是否逐字节一致)。"""
+    before = proxy_view()
+    rejected = False
+    try:
+        http("PUT", "/api/config/proxy", body, timeout=20)
+    except urllib.error.HTTPError as e:
+        rejected = e.code == 400
+    after = proxy_view()
+    return rejected, before == after
 
 
 def read_text(p):
@@ -95,226 +104,273 @@ def read_text(p):
 
 
 def live_matrix():
-    """互斥模型在真实运行栈上的 wire 往返：只有一种方式参与取值。"""
+    """三档互斥模型在真实运行栈上的 wire 往返：同一通道只读一个来源。"""
     try:
-        # 先把 daemon 配置重置为干净有效基线（消除历史测试/手工残留污染），
-        # 再以回读作为 A1 基准。互斥校验要求「全局开必须有地址」，故基线取
-        # 「全局关、无地址」这一合法态，避免还原/默认撞 400。
         _, snap = put_proxy(**CLEAN_BASELINE)
     except Exception as e:  # noqa: BLE001
         check("A0 daemon 19786 可达", False, f"{type(e).__name__}: {e}")
         return False
-    check("A0 daemon 19786 可达", True, f"proxy.strategy={snap.get('strategy')}")
+    ok = True
+    ok &= check(
+        "A0 daemon 19786 可达 + 新契约字段齐备",
+        all(k in snap for k in ("proxyUrl", "downloadMode", "downloadUrl", "tgMode", "tgUrl",
+                                "downloadEffective", "tgEffective", "tgSource")),
+        f"keys={sorted(snap)}",
+    )
 
     # 被测地址：回环占位，不依赖任何外部代理是否存在。
     g = "http://127.0.0.1:7897"
     d = "http://127.0.0.1:7898"
     t = "socks5://127.0.0.1:1080"
-    ok = True
 
     try:
-        # A1 缺省应是全局模式、开关关。
-        check(
-            "A1 缺省 = 全局模式且开关关",
-            snap.get("strategy") == "global" and snap.get("globalEnabled") is False,
-            f"strategy={snap.get('strategy')} globalEnabled={snap.get('globalEnabled')}",
+        # A1 干净基线 = 两通道直连、无地址。
+        ok &= check(
+            "A1 缺省 = 一份地址（空）+ 两条通道都直连",
+            snap.get("proxyUrl") is None
+            and snap.get("downloadMode") == "direct"
+            and snap.get("tgMode") == "direct"
+            and snap.get("downloadEffective") is None
+            and snap.get("tgEffective") is None,
+            f"proxyUrl={snap.get('proxyUrl')} dl={snap.get('downloadMode')} tg={snap.get('tgMode')}",
         )
 
-        # A2 ★全局模式：开关开 + 地址 ⇒ 下载与 TG 都走 globalUrl。
-        # 同时把下载侧写成惰性 custom+D（验证「TG 不读下载侧」）。
-        st, v = put_proxy(
-            strategy="global",
-            global_enabled=True,
-            globalUrl=g,
-            mode="custom",
-            url=d,
-            tgMode="custom",
-            tgUrl=t,
-        )
+        # A2 旧模型字段必须彻底从 wire 消失（顶层策略/总开关不再存在）。
         ok &= check(
-            "A2 全局开 + 地址 ⇒ 下载与 TG 都走 globalUrl（且不读下载侧 D）",
+            "A2 wire 无 strategy/globalEnabled/globalUrl/mode/url 旧字段",
+            all(k not in snap for k in ("strategy", "globalEnabled", "globalUrl", "mode", "url")),
+            "旧字段一旦回潮就等于混合态重新可表达",
+        )
+
+        # A3 ★两通道都「使用统一地址」⇒ 只填一次地址，两条通道都生效。
+        st, v = put_proxy(proxyUrl=g, downloadMode="global", tgMode="global")
+        ok &= check(
+            "A3 两通道 global ⇒ 下载与 TG 都走同一份统一地址",
             st == 200
-            and v.get("strategy") == "global"
-            and v.get("globalEnabled") is True
-            and v.get("globalUrl") == g
+            and v.get("proxyUrl") == g
+            and v.get("downloadEffective") == g
             and v.get("tgEffective") == g
-            and v.get("mode") == "custom"  # 下载侧惰性保存不变
-            and v.get("url") == d,
-            f"status={st} tgEffective={v.get('tgEffective')} globalUrl={v.get('globalUrl')} url={v.get('url')}",
+            and "[proxy].url" in (v.get("tgSource") or ""),
+            f"dl={v.get('downloadEffective')} tg={v.get('tgEffective')} src={v.get('tgSource')}",
         )
 
-        # A3 全局模式：开关关 ⇒ 下载与 TG 全部直连（globalUrl 惰性保留）。
-        st, v = put_proxy(
-            strategy="global",
-            global_enabled=False,
-            globalUrl=g,
-            mode="custom",
-            url=d,
-            tgMode="custom",
-            tgUrl=t,
-        )
+        # A4 ★最常见需求：TG 要代理、普通下载不走；只需上面那一份地址。
+        st, v = put_proxy(proxyUrl=g, downloadMode="direct", tgMode="global")
         ok &= check(
-            "A3 全局关 ⇒ 下载与 TG 全部直连（globalUrl 惰性保留）",
+            "A4 下载直连 / TG 沿用统一地址 ⇒ 一份地址即可，互不牵连",
             st == 200
-            and v.get("globalEnabled") is False
-            and v.get("tgEffective") is None
-            and v.get("globalUrl") == g,  # 惰性保留，不丢
-            f"status={st} tgEffective={v.get('tgEffective')} globalUrl={v.get('globalUrl')}",
+            and v.get("downloadEffective") is None
+            and v.get("tgEffective") == g,
+            f"dl={v.get('downloadEffective')} tg={v.get('tgEffective')}",
         )
 
-        # A4 ★独立模式：下载 custom+D、TG custom+T ⇒ 各自走各自地址。
-        st, v = put_proxy(
-            strategy="independent",
-            global_enabled=False,
-            globalUrl="",
-            mode="custom",
-            url=d,
-            tgMode="custom",
-            tgUrl=t,
-        )
+        # A5 反向：下载沿用统一地址、TG 直连。
+        st, v = put_proxy(proxyUrl=g, downloadMode="global", tgMode="direct")
         ok &= check(
-            "A4 独立模式：下载与 TG 各自走各自地址",
+            "A5 下载 global / TG 直连 ⇒ 只下载走代理",
             st == 200
-            and v.get("strategy") == "independent"
-            and v.get("tgEffective") == t  # TG 走自己的 T
-            and v.get("url") == d,  # 下载走自己的 D
-            f"status={st} tgEffective={v.get('tgEffective')} url={v.get('url')}",
+            and v.get("downloadEffective") == g
+            and v.get("tgEffective") is None,
+            f"dl={v.get('downloadEffective')} tg={v.get('tgEffective')}",
         )
 
-        # A5 独立模式：下载 custom、TG direct ⇒ 下载走 D、TG 直连。
+        # A6 ★两通道各自独立设置：地址必须真的不一样，且统一地址完全不参与取值。
         st, v = put_proxy(
-            strategy="independent",
-            global_enabled=False,
-            globalUrl="",
-            mode="custom",
-            url=d,
-            tgMode="direct",
-            tgUrl=t,
+            proxyUrl=g,
+            downloadMode="custom", downloadUrl=d,
+            tgMode="custom", tgUrl=t,
         )
         ok &= check(
-            "A5 独立模式：下载 custom、TG direct ⇒ 下载走 D、TG 直连",
+            "A6 两通道 custom ⇒ 各走自己的地址，统一地址不参与取值",
             st == 200
-            and v.get("tgEffective") is None
-            and v.get("url") == d,
-            f"status={st} tgEffective={v.get('tgEffective')} url={v.get('url')}",
+            and v.get("downloadEffective") == d
+            and v.get("tgEffective") == t
+            and "[proxy].tg_url" in (v.get("tgSource") or ""),
+            f"dl={v.get('downloadEffective')} tg={v.get('tgEffective')} src={v.get('tgSource')}",
         )
 
-        # A6 ★互斥校验：全局模式开关开却无地址 ⇒ 400 且零副作用。
-        before = proxy_view()
-        try:
-            http(
-                "PUT",
-                "/api/config/proxy",
-                {
-                    "strategy": "global",
-                    "global_enabled": True,
-                    "globalUrl": "",
-                    "mode": "custom",
-                    "url": d,
-                    "tgMode": "custom",
-                    "tgUrl": t,
-                },
-            )
-            rejected = False
-        except urllib.error.HTTPError as e:
-            rejected = e.code == 400
-        after = proxy_view()
+        # A7 ★混合态病根：一侧 custom、另一侧 global 时各读各的，绝不互相回落。
+        st, v = put_proxy(
+            proxyUrl=g,
+            downloadMode="custom", downloadUrl=d,
+            tgMode="global", tgUrl=t,
+        )
         ok &= check(
-            "A6 全局开无地址 ⇒ 400 且内存零副作用",
-            rejected and before == after,
-            f"400={rejected} changed={before != after}",
+            "A7 一侧 custom 一侧 global ⇒ 各读各的，无混合回落",
+            st == 200
+            and v.get("downloadEffective") == d
+            and v.get("tgEffective") == g,
+            f"dl={v.get('downloadEffective')} tg={v.get('tgEffective')}",
         )
 
-        # A7 ★互斥校验：独立模式下载 custom 无 url ⇒ 400。
-        before = proxy_view()
-        try:
-            http(
-                "PUT",
-                "/api/config/proxy",
-                {
-                    "strategy": "independent",
-                    "global_enabled": False,
-                    "globalUrl": "",
-                    "mode": "custom",
-                    "url": "",
-                    "tgMode": "direct",
-                    "tgUrl": "",
-                },
-            )
-            rejected_dl = False
-        except urllib.error.HTTPError as e:
-            rejected_dl = e.code == 400
-        after = proxy_view()
+        # A8 ★非法写：任一通道 global 但无统一地址 ⇒ 400 且内存零副作用。
+        rejected, same = put_expect_400(
+            {"proxyUrl": "", "downloadMode": "global", "downloadUrl": "",
+             "tgMode": "direct", "tgUrl": ""}
+        )
         ok &= check(
-            "A7 独立模式下载 custom 无 url ⇒ 400 且零副作用",
-            rejected_dl and before == after,
-            f"400={rejected_dl} changed={before != after}",
+            "A8 global 无统一地址 ⇒ 400 且零副作用",
+            rejected and same,
+            f"400={rejected} unchanged={same}",
         )
 
-        # A8 ★互斥校验：独立模式 TG custom 无 tgUrl ⇒ 400。
-        before = proxy_view()
-        try:
-            http(
-                "PUT",
-                "/api/config/proxy",
-                {
-                    "strategy": "independent",
-                    "global_enabled": False,
-                    "globalUrl": "",
-                    "mode": "direct",
-                    "url": "",
-                    "tgMode": "custom",
-                    "tgUrl": "",
-                },
-            )
-            rejected_tg = False
-        except urllib.error.HTTPError as e:
-            rejected_tg = e.code == 400
-        after = proxy_view()
+        # A9 非法写：下载 custom 无 downloadUrl ⇒ 400 且零副作用。
+        rejected, same = put_expect_400(
+            {"proxyUrl": g, "downloadMode": "custom", "downloadUrl": "",
+             "tgMode": "direct", "tgUrl": ""}
+        )
         ok &= check(
-            "A8 独立模式 TG custom 无 tgUrl ⇒ 400 且零副作用",
-            rejected_tg and before == after,
-            f"400={rejected_tg} changed={before != after}",
+            "A9 下载 custom 无地址 ⇒ 400 且零副作用",
+            rejected and same,
+            f"400={rejected} unchanged={same}",
+        )
+
+        # A10 非法写：TG custom 无 tgUrl ⇒ 400 且零副作用。
+        rejected, same = put_expect_400(
+            {"proxyUrl": g, "downloadMode": "direct", "downloadUrl": "",
+             "tgMode": "custom", "tgUrl": ""}
+        )
+        ok &= check(
+            "A10 TG custom 无地址 ⇒ 400 且零副作用",
+            rejected and same,
+            f"400={rejected} unchanged={same}",
+        )
+
+        # A11 defaults 端点与 GET 同一序列化器，字段不得分叉。
+        _, defaults = http("GET", "/api/config/defaults")
+        dp = defaults["proxy"]
+        ok &= check(
+            "A11 /api/config/defaults 出参与 GET 同形",
+            all(k in dp for k in ("proxyUrl", "downloadMode", "tgMode", "downloadEffective", "tgEffective"))
+            and "strategy" not in dp,
+            f"keys={sorted(dp)}",
         )
     finally:
-        # A9 验收夹具自清：还原到干净有效基线（与开头一致），逐字段比对回读。
-        # 用 CLEAN_BASELINE 而非测试开头快照：避免还原被污染的「全局开无地址」态撞 400。
+        # A12 验收夹具自清：还原到干净有效基线，逐字段比对回读。
         restore = dict(CLEAN_BASELINE)
         try:
             http("PUT", "/api/config/proxy", restore, timeout=20)
             back = proxy_view()
             expect = {
-                "strategy": restore["strategy"],
-                "globalEnabled": restore["global_enabled"],
-                "globalUrl": restore["globalUrl"],
-                "mode": restore["mode"],
-                "url": restore["url"],
-                "tgMode": restore["tgMode"],
-                "tgUrl": restore["tgUrl"],
+                "proxyUrl": None,
+                "downloadMode": "direct",
+                "downloadUrl": None,
+                "tgMode": "direct",
+                "tgUrl": None,
             }
-            # daemon 契约：空 URL 与 null 等价（均表示「无地址」，与前端 `url: trim() || null` 一致）。
+
+            # daemon 契约：空 URL 与 null 等价（均表示「无地址」，与前端 `trim() || null` 一致）。
             def _norm(v):
                 return None if v in ("", None) else v
+
             same = all(_norm(back.get(k)) == _norm(expect[k]) for k in expect)
             ok &= check(
-                "A9 验收夹具自清：配置已逐字段还原",
+                "A12 验收夹具自清：配置已逐字段还原",
                 same,
                 f"expected={expect} actual={ {k: back.get(k) for k in expect} }",
             )
         except Exception as e:  # noqa: BLE001
-            ok &= check("A9 验收夹具自清：配置已逐字段还原", False, f"restore failed: {e}")
+            ok &= check("A12 验收夹具自清：配置已逐字段还原", False, f"restore failed: {e}")
     return ok
 
 
-def b7_ok(dlg):
-    """新建下载对话框的代理显示值必须由引擎 proxy 视图派生（纯判据，供反向证伪复用）。"""
+# ---------------- B 组：纯判据函数（供 --self-test 反向证伪复用） ----------------
+
+OLD_MODEL_TOKENS = (
+    "proxyStrategy",
+    "globalProxyEnabled",
+    "globalEnabledWithoutAddress",
+    "ProxyStrategy",
+    "globalUrl",
+    "global_enabled",
+    "proxy-strategy-section",
+    "global-proxy-enabled",
+    "data-testid=\"proxy-users-section\"",
+)
+
+
+def b1_ok(src):
+    """统一地址：恰好一份、恒可编辑；顶层策略二选一与总开关已删除。"""
+    return (
+        'data-testid="proxy-address-section"' in src
+        and 'data-testid="proxy-address-url"' in src
+        and "const [proxyUrl, setProxyUrl] = useState('')" in src
+        and all(s not in src for s in OLD_MODEL_TOKENS)
+    )
+
+
+def b2_ok(src):
+    """两条通道共用同一份三档选择器，三个枚举值齐备，custom 才显示地址框。"""
+    return all(
+        s in src
+        for s in (
+            "function ChannelProxyPicker(",
+            "type ProxyChannelMode",
+            "testid=\"download-proxy\"",
+            "testid=\"tg-proxy\"",
+            "data-testid={`${testid}-${opt.value}`}",
+            "data-testid={`${testid}-section`}",
+            "data-testid={`${testid}-custom-url`}",
+            "{ value: 'direct'",
+            "{ value: 'global'",
+            "{ value: 'custom'",
+            "mode === 'custom' && (",
+        )
+    )
+
+
+def b3_ok(src):
+    """保存禁用条件：无统一地址却选 global、或任一 custom 无地址，一律禁止保存。"""
+    return all(
+        s in src
+        for s in (
+            "inheritWithoutAddress",
+            "(downloadProxyMode === 'custom' && !downloadProxyUrl.trim())",
+            "(tgProxyMode === 'custom' && !tgProxyUrl.trim())",
+            "inheritWithoutAddress ||",
+        )
+    )
+
+
+def b4_ok(src):
+    """验证按钮只验当前三档下真正会生效的那份地址。"""
+    return all(
+        s in src
+        for s in (
+            "disabled={proxyVerifying || !effectiveVerifyUrl()}",
+            "downloadProxyMode === 'global'",
+            "tgProxyMode === 'global'",
+            "downloadProxyMode === 'custom'",
+            "tgProxyMode === 'custom'",
+        )
+    )
+
+
+def b5_ok(src):
+    """一次写全 5 个字段；生效值回读引擎，不自行推导。"""
+    return all(
+        s in src
+        for s in (
+            "proxyUrl: unified || null",
+            "downloadMode: downloadProxyMode",
+            "downloadUrl: downloadProxyUrl.trim() || null",
+            "tgMode: tgProxyMode",
+            "tgUrl: tgProxyUrl.trim() || null",
+            "setDownloadEffective(res.proxy.downloadEffective)",
+            "cfg.proxy?.downloadMode",
+        )
+    ) and "strategy: proxyStrategy" not in src
+
+
+def b6_ok(dlg):
+    """新建下载对话框徽标由引擎 downloadMode 派生，无写死「沿用全局」。"""
     return all(
         s in dlg
         for s in (
             'data-testid="add-dialog-proxy-source"',
             'data-testid="add-dialog-proxy-badge"',
             "setProxyView(c.proxy ?? null)",
-            "proxyView.strategy === 'independent'",
+            "proxyView.downloadMode === 'global'",
             "download.addDialog.proxyHint",
             "download.slot.proxyConfigUnknown",
         )
@@ -322,192 +378,148 @@ def b7_ok(dlg):
         s not in dlg
         for s in (
             "add-dialog-proxy-follows-global",
+            "proxyView.strategy",
+            "proxyView.globalEnabled",
             "download.addDialog.proxyFollowGlobal",
-            "download.addDialog.proxyGlobal",
-            "proxyFollowGlobal",
         )
     )
 
 
-def b8_ok(zh, en):
-    """两语种只保留互斥模型文案（纯判据，供反向证伪复用）。"""
+def b7_ok(zh, en):
+    """两语种同步：新三档键齐备，旧顶层策略键清零。"""
+    new_keys = (
+        '"proxy.addr.heading"',
+        '"proxy.addr.sub"',
+        '"proxy.addr.noAddress"',
+        '"proxy.global"',
+        '"proxy.global.desc"',
+        '"proxy.dl.effective"',
+        '"download.addDialog.proxyHint"',
+    )
     stale_keys = (
+        '"proxy.strategy.heading"',
+        '"proxy.strategy.global"',
+        '"proxy.strategy.independent"',
+        '"proxy.global.heading"',
+        '"proxy.users.heading"',
         '"download.addDialog.proxyFollowGlobal"',
         '"download.addDialog.proxyGlobal"',
-        '"download.addDialog.proxyCustom"',
-        '"download.addDialog.proxySpecify"',
     )
     return (
-        '"download.addDialog.proxyHint"' in zh
-        and '"download.addDialog.proxyHint"' in en
-        and all(s not in zh and s not in en for s in stale_keys)
+        all(k in zh and k in en for k in new_keys)
+        and all(k not in zh and k not in en for k in stale_keys)
+    )
+
+
+def b8_ok(api):
+    """TS 契约：ProxyView / ProxyConfig 只有新字段，三档类型唯一真源。"""
+    return (
+        "export type ProxyChannelMode = 'direct' | 'global' | 'custom'" in api
+        and "proxyUrl: string | null" in api
+        and "downloadMode: ProxyChannelMode" in api
+        and "downloadEffective: string | null" in api
+        and "downloadUrl?: string | null" in api
+        and "TgProxyMode" not in api
+        and "globalEnabled" not in api
+        and "strategy" not in api
+    )
+
+
+def b9_ok(contract):
+    """契约文档 §2.4 写死单地址 + 三档，端点 body 为新字段。"""
+    return (
+        "一份统一地址 + 每个通道三档互斥" in contract
+        and "body `{proxyUrl,downloadMode,downloadUrl,tgMode,tgUrl}`" in contract
+        and "`tg/config.json` 的 `proxy` 已退役" in contract
+        and "全局与独立互斥" not in contract
     )
 
 
 def frontend_checks():
     src = read_text(PANEL)
-    ok = True
-
-    # B1 策略二选一的 testid 齐备。
-    ok &= check(
-        "B1 策略二选一 testid 齐备（互斥，无混合态）",
-        all(
-            s in src
-            for s in (
-                'data-testid="proxy-strategy-section"',
-                'data-testid="proxy-strategy-global"',
-                'data-testid="proxy-strategy-independent"',
-            )
-        ),
-        "策略互斥必须由两个互斥按钮承载，不得有「跟随全局」第三态",
-    )
-
-    # B2 全局模式：一个开关 + 一份地址，地址恒可编辑（不依附开关）。
-    ok &= check(
-        "B2 全局模式开关 + 地址 testid 齐备，地址恒可编辑",
-        all(
-            s in src
-            for s in (
-                'data-testid="global-proxy-section"',
-                'data-testid="global-proxy-enabled"',
-                'data-testid="global-proxy-url"',
-            )
-        )
-        and "disabled={!globalProxyEnabled}" in src,
-        "全局地址是配置本身，可编辑性从属于开关但不得被开关禁用掉写入能力",
-    )
-
-    # B3 独立模式：下载与 TG 两侧各自三态（下载 direct/system/custom；TG direct/custom）。
-    ok &= check(
-        "B3 独立模式两侧各自 testid 齐备",
-        'data-testid="proxy-users-section"' in src
-        and 'data-testid="download-proxy-section"' in src
-        and 'data-testid="tg-proxy-config-section"' in src
-        and "data-testid={`download-proxy-${opt.value}`}" in src
-        and "data-testid={`tg-proxy-${opt.value}`}" in src,
-        "独立模式两侧各自独立设置，互不代写",
-    )
-
-    # B4 互斥状态块：无任何 follow / ProxySide / 'follow' 残留。
-    ok &= check(
-        "B4 已无旧的 follow / 第三态模型残留",
-        "followWithoutAddress" not in src
-        and "ProxySide" not in src
-        and "'follow'" not in src
-        and "value: 'follow'" not in src,
-        "follow 是旧三段混合模型的病根，互斥模型里不得存在",
-    )
-
-    # B5 保存禁用条件：全局模式=开关开无地址；独立模式=任一 custom 无地址。
-    ok &= check(
-        "B5 保存禁用条件符合互斥模型",
-        "globalEnabledWithoutAddress" in src
-        and "(downloadProxyMode === 'custom' && !downloadProxyUrl.trim())" in src
-        and "(tgProxyMode === 'custom' && !tgProxyUrl.trim())" in src
-        and "effectiveVerifyUrl()" in src,
-        "禁用条件只能是「配置不完整」；全直连/全关时必须可保存",
-    )
-
-    # B6 verify 按钮禁用基于 effectiveVerifyUrl。
-    ok &= check(
-        "B6 验证按钮禁用基于 effectiveVerifyUrl（策略感知）",
-        "disabled={proxyVerifying || !effectiveVerifyUrl()}" in src,
-        "验证的是当前策略下真正会生效的那份地址",
-    )
-
-    # B7 新建下载对话框：显示值必须来自引擎 proxy 视图，不得写死「沿用全局」。
-    # 独立模式下下载走自己的 mode/url，写死全局是 N4 信息错（上一版迭代残留）。
-    ok &= check(
-        "B7 新建下载对话框代理来源由引擎派生，无「沿用全局」假信息",
-        b7_ok(read_text(ADD_DIALOG)),
-        "取不到 ≠ 没有：引擎不可达时直出原因，不得编造「直连 / 沿用全局」",
-    )
-
-    # B8 两语种同步移除旧 follow / 单次覆盖文案，只留互斥模型的 proxyHint。
+    dlg = read_text(ADD_DIALOG)
+    api = read_text(API)
+    contract = read_text(CONTRACT)
     zh, en = (read_text(p) for p in LOCALES)
-    ok &= check(
-        "B8 两语种只保留互斥模型文案，旧 follow 文案已清除",
-        b8_ok(zh, en),
-        "旧文案会把互斥模型里不存在的第三态重新表达出来",
-    )
+    ok = True
+    ok &= check("B1 统一地址恰好一份，顶层策略/总开关已删除", b1_ok(src),
+                "「开代理」与「使用统一全局配置」是同一件事，只保留一个开关")
+    ok &= check("B2 两通道共用同一份三档选择器（direct/global/custom）", b2_ok(src),
+                "三档互斥，选中 custom 才显示地址框，杜绝「不选不能填」死锁")
+    ok &= check("B3 保存禁用条件覆盖三种非法态", b3_ok(src),
+                "global 无统一地址、任一侧 custom 无地址均不可保存")
+    ok &= check("B4 验证按钮按三档算真正生效的地址", b4_ok(src),
+                "下载优先，其次 TG；直连时禁用")
+    ok &= check("B5 persistProxy 写全 5 字段且生效值回读引擎", b5_ok(src),
+                "引擎是唯一真源，不得从输入框自行推导")
+    ok &= check("B6 新建下载对话框徽标由引擎 downloadMode 派生", b6_ok(dlg),
+                "取不到 ≠ 没有：不可达时直出原因，不得编造「沿用全局」")
+    ok &= check("B7 两语种新三档键齐备、旧策略键清零", b7_ok(zh, en),
+                "旧文案会把互斥模型里不存在的顶层策略重新表达出来")
+    ok &= check("B8 TS 契约只有新字段与三档类型", b8_ok(api),
+                "ProxyView / ProxyConfig 不得残留 strategy/globalEnabled/TgProxyMode")
+    ok &= check("B9 interfaces.md §2.4 契约同步", b9_ok(contract),
+                "doc-first：契约与实现同批落地")
     return ok
 
 
 def self_test():
-    """反向证伪：把互斥/断链写回副本，相关判据必须 FAIL。"""
+    """反向证伪：装回断链/旧实现后，对应判据必须 FAIL（并验证原实现下成立）。"""
     src = read_text(PANEL)
+    dlg = read_text(ADD_DIALOG)
+    api = read_text(API)
+    contract = read_text(CONTRACT)
+    zh, en = (read_text(p) for p in LOCALES)
     ok = True
 
-    # C1 删除 globalEnabledWithoutAddress 禁用条件 ⇒ B5 失效。
-    broken = src.replace("globalEnabledWithoutAddress", "", 1)
-    if broken == src:
-        ok &= check("C1 反向注入点存在（globalEnabledWithoutAddress）", False, "未找到原文")
-    else:
-        ok &= check(
-            "C2 删除全局禁用条件后 B5 必然失败",
-            "globalEnabledWithoutAddress ||" not in broken,
-            "注入生效",
-        )
+    predicates = (
+        ("B1", b1_ok(src)), ("B2", b2_ok(src)), ("B3", b3_ok(src)),
+        ("B4", b4_ok(src)), ("B5", b5_ok(src)), ("B6", b6_ok(dlg)),
+        ("B7", b7_ok(zh, en)), ("B8", b8_ok(api)), ("B9", b9_ok(contract)),
+    )
+    ok &= check("C1 原实现下 B1–B9 全部成立（判据不恒绿）",
+                all(v for _, v in predicates),
+                f"failed={[n for n, v in predicates if not v]}")
 
-    # C2 把 effectiveVerifyUrl 改写回只看全局地址 ⇒ B6 在独立模式下漏判。
-    broken2 = src.replace(
-        "return tgProxyMode === 'custom' ? tgProxyUrl.trim() : ''",
-        "return globalProxyUrl.trim()",
-        1,
-    )
-    if broken2 == src:
-        ok &= check("C3 反向注入点存在（effectiveVerifyUrl TG 分支）", False, "未找到原文")
-    else:
-        ok &= check(
-            "C4 effectiveVerifyUrl 断链后 B6 必然失败",
-            "return tgProxyMode === 'custom' ? tgProxyUrl.trim() : ''" not in broken2,
-            "注入生效",
-        )
+    def mutation(name, old, new, text, pred, count=1):
+        broken = text.replace(old, new, count)
+        if broken == text:
+            return check(f"C {name} 反向注入点存在", False, f"未找到 {old!r}")
+        return check(f"C {name} 装回旧实现后判据必红", not pred(broken), "反向证伪成立")
 
-    # C3 删除独立模式 TG custom 禁用条件 ⇒ 可保存空地址（突破 B5）。
-    broken3 = src.replace(
-        "(tgProxyMode === 'custom' && !tgProxyUrl.trim())", "", 1
-    )
-    if broken3 == src:
-        ok &= check("C5 反向注入点存在（TG custom 禁用条件）", False, "未找到原文")
-    else:
-        ok &= check(
-            "C6 删除 TG custom 禁用条件后 B5 必然失败",
-            "(tgProxyMode === 'custom' && !tgProxyUrl.trim())" not in broken3,
-            "注入生效",
-        )
-
-    # C4 装回被否的旧实现：对话框写死「沿用全局」+ 旧 testid ⇒ B7 必红。
-    dlg = read_text(ADD_DIALOG)
-    ok &= check("C7 原实现下 B7 成立（判据不恒绿）", b7_ok(dlg), "正向基线")
-    legacy_dlg = dlg.replace(
-        'data-testid="add-dialog-proxy-source"',
-        'data-testid="add-dialog-proxy-follows-global"',
-        1,
-    ).replace(
-        "download.addDialog.proxyHint",
-        "download.addDialog.proxyGlobal",
-        1,
-    )
-    ok &= check(
-        "C8 装回写死「沿用全局」的旧实现后 B7 必然失败",
-        not b7_ok(legacy_dlg),
-        "反向证伪：静态假信息不得通过",
-    )
-
-    # C5 装回旧 follow 文案 ⇒ B8 必红。
-    zh, en = (read_text(p) for p in LOCALES)
-    ok &= check("C9 原实现下 B8 成立（判据不恒绿）", b8_ok(zh, en), "正向基线")
-    legacy_zh = zh.replace(
-        '"download.addDialog.proxyHint":',
-        '"download.addDialog.proxyFollowGlobal":',
-        1,
-    )
-    ok &= check(
-        "C10 装回旧 follow 文案后 B8 必然失败",
-        not b8_ok(legacy_zh, en),
-        "反向证伪：第三态文案不得通过",
-    )
+    ok &= mutation("C2 删掉统一地址输入框",
+                   'data-testid="proxy-address-url"', 'data-testid="legacy-global-url"',
+                   src, b1_ok)
+    ok &= mutation("C3 装回顶层策略开关",
+                   "const [proxyUrl, setProxyUrl] = useState('')",
+                   "const [proxyStrategy, setProxyStrategy] = useState('global')",
+                   src, b1_ok)
+    ok &= mutation("C4 去掉 TG 通道三档选择器",
+                   'testid="tg-proxy"', 'testid="legacy-tg"', src, b2_ok)
+    ok &= mutation("C5 删掉三档里的 global",
+                   "{ value: 'global'", "{ value: 'follow'", src, b2_ok)
+    ok &= mutation("C6 删掉 inheritWithoutAddress 禁用条件",
+                   "inheritWithoutAddress", "", src, b3_ok, count=-1)
+    ok &= mutation("C7 验证按钮退回只看输入框",
+                   "downloadProxyMode === 'global'", "false", src, b4_ok, count=-1)
+    ok &= mutation("C8 停止写 downloadMode",
+                   "downloadMode: downloadProxyMode", "mode: downloadProxyMode",
+                   src, b5_ok)
+    ok &= mutation("C9 徽标写死「沿用全局」",
+                   "proxyView.downloadMode === 'global'", "proxyView.strategy === 'global'",
+                   dlg, b6_ok)
+    ok &= mutation("C10 装回旧 follow 文案",
+                   '"download.addDialog.proxyHint":',
+                   '"download.addDialog.proxyFollowGlobal":', zh,
+                   lambda z: b7_ok(z, en))
+    ok &= mutation("C11 TS 契约退回旧 TgProxyMode",
+                   "export type ProxyChannelMode = 'direct' | 'global' | 'custom'",
+                   "export type TgProxyMode = 'inherit' | 'direct' | 'custom'",
+                   api, b8_ok)
+    ok &= mutation("C12 端点 body 退回旧字段",
+                   "body `{proxyUrl,downloadMode,downloadUrl,tgMode,tgUrl}`",
+                   "body `{strategy,global_enabled,globalUrl,mode,url,tgMode,tgUrl}`",
+                   contract, b9_ok)
     return ok
 
 

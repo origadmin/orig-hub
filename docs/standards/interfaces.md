@@ -347,32 +347,37 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
 
 不可违反：
 
-1. **全局与独立互斥（BUG-935 三次裁定，用户 2026-11-12）**。代理只有两种**互斥**的方式，
-   不存在混合态。
-   - **Global**：一份地址 `global_url` + 一个开关 `global_enabled` 同时控制下载与 TG。
-     开关开 + 有地址 ⇒ 两者都走这份地址；开关关 ⇒ 全部直连。`mode`/`url`、
-     `tg_mode`/`tg_url` 此时是**惰性保存**（不参与取值，但保留以免切换模式丢值）。
-   - **Independent**：下载（`mode`/`url`）与 TG（`tg_mode`/`tg_url`）各自独立；同样无
-     「跟随全局」「独立空了回落全局」这类混合回退。此时 `global_url`/`global_enabled` 惰性保存。
-   互斥含义：同一时刻只有一种方式参与取值。`strategy`/`global_enabled`/`global_url` 与
-   `mode`/`url`/`tg_mode`/`tg_url` 同段持久化（`Config::save_proxy`，见 §2.4.1），切换模式不丢值。
-   `ProxyStrategy::parse` 缺省回落 `Global`（最简形态）；`TgProxyMode::parse` 缺省回落 `Inherit`。
-2. **两条通道同段、同一写点**。`[proxy]` 的 `mode`/`url` 属 HTTP 下载，`tg_mode`/`tg_url`
-   属 orig-tg，`strategy`/`global_enabled`/`global_url` 属互斥开关；`Config::save_proxy()`
-   是唯一持久化写点，一次重写整段。分开写必然出现「保存一侧把另一侧设置抹掉」。
-3. **TG 取值与来源标签在 `resolve_tg_env()` 同一个 match 分支产生**：
-   - `Global` 模式：`global_enabled` 开 + `global_url` 非空 ⇒ TG 注入 `global_url`，
-     来源 `download-engine.toml [proxy].global_url`；开关关、或地址空 ⇒ 不注入（`none`）。
-   - `Independent` 模式按 `tg_mode`：
+1. **一份统一地址 + 每个通道三档互斥（BUG-935 第四次裁定，用户 2026-11-12）**。
+   用户原话：「常识是代理地址一般都是一个地址」「决定是下载内容是否需要代理」
+   「当前逻辑复杂,配置混乱」。顶层 `ProxyStrategy(Global|Independent)` 二选一与
+   `global_enabled` 总开关**已删除**：那种模型下「TG 有代理才能下、普通下载不走」
+   必须把同一个地址抄两份。互斥的粒度属于**单个通道内部**：
+   - `direct` 直连：本通道内容不需要代理（代理开关的「关」）。
+   - `global` 沿用统一地址：使用 `[proxy].url` 那**唯一一份**地址（开关的「开」）。
+   - `custom` 独立设置：本通道特立独行、地址可能不一样，一般不会用；用 `[proxy].dl_url`
+     或 `[proxy].tg_url`。选中才在 UI 显示地址输入框。
+   「开代理」与「使用统一全局配置」是同一件事，只保留一个开关（每通道 direct/global）。
+   `ProxyChannelMode::parse` 未知值回落 `direct`；缺省即两条通道都直连。
+2. **两条通道同段、同一写点**。`[proxy]` 的 `url` 是统一地址，`dl_mode`/`dl_url` 属
+   HTTP 下载通道，`tg_mode`/`tg_url` 属 orig-tg 通道；`Config::save_proxy()` 是唯一
+   持久化写点，一次重写整段。分开写必然出现「保存一侧把另一侧设置抹掉」。
+   存量 `strategy`/`global_enabled`/`global_url`/`mode` 只在载入时迁移，不再写回磁盘。
+3. **两条通道取值与来源标签都在各自唯一真源里产生**：
+   下载走 `Config::effective_download_url()`（供 `effective_proxy()`），TG 走
+   `resolve_tg_env()`，二者共用 `channel_url(mode, own, unified)`，同一时刻只读一个来源。
+   `tg/config.json` 的 `proxy` 已退役，**不再回落该文件**。
 
-   | `tg_mode` | 注入 `ORIG_TG_PROXY` | `proxy_source` |
+   | 通道档位 | 实际取值 | `proxy_source`（TG 侧） |
    |---|---|---|
-   | `inherit`（缺省，存量行为；迁移后不应再出现） | HTTP=custom 用 `[proxy].url`；否则回落 `tg/config.json` 的 `proxy` | 对应那份文件 |
-   | `direct` | **不注入**，忽略 `[proxy]` 与 `tg/config.json` | `none` |
-   | `custom` | `[proxy].tg_url` 专属地址 | `download-engine.toml [proxy].tg_url` |
+   | `direct` | 无（不注入 `ORIG_TG_PROXY`） | `none` |
+   | `global` | `[proxy].url`（统一地址） | `download-engine.toml [proxy].url` |
+   | `custom` | `[proxy].dl_url` / `[proxy].tg_url` | `download-engine.toml [proxy].tg_url` |
+
+   来源标签必须与取值在**同一个 match 分支**产生；值为 `None` 时标签必须同为 `None`。
 4. **保存后必须让运行进程换通道**。在同一个写锁里算保存前后的 `resolve_tg_env`；
    值或来源变了且插件在跑 ⇒ 走唯一重启入口 `AppState::tg_restart()`（停 + 重 spawn，
-   新的 `ORIG_TG_PROXY` 才被读到）。没有变更不得无谓重启。
+   新的 `ORIG_TG_PROXY` 才被读到）。没有变更不得无谓重启。下载通道走请求期
+   `effective_proxy()`，改动即时生效，不依赖重启。
 5. **生效结论只能是回读**。`PUT /api/config/proxy` 有界等待回读
    `GET /api/tg/diag` 的 `proxy_mode` / `proxy_source`，与刚算出的注入值比对后才写
    `tg.applied`。只比较配置文件、只看 `save_proxy()` 返回、或把「保存成功」直接
@@ -380,19 +385,21 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
    「下次启动生效」，不得谎报。
 6. **出参唯一真源**。`GET /api/config`、`PUT /api/config/proxy`、
    `GET /api/config/defaults` 三处的 `proxy` 对象都由 `proxy_out()` 产出，字段为
-   `strategy` / `globalEnabled` / `mode` / `url` / `tgMode` / `tgUrl` / `globalUrl` /
-   `tgEffective` / `tgSource`。
-   `tgEffective`/`tgSource` 是 daemon **算出的**下一次注入值，不是「用户填了什么」；
-   「重置本区」取 `/api/config/defaults`（`tg_env=None`，不掺本机 `tg/config.json`）。
-7. **旧调用方兼容**：`PUT /api/config/proxy` 只发 `mode`/`url` 时**不得改动** TG 设置；
-   `tgUrl` 传 `""` 表示显式清空，`tgMode=custom` 却无 `tgUrl` 恒 400；
-   `strategy`/`global_enabled`/`globalUrl` 缺省 = 沿用当前（兼容旧调用方）。
+   `proxyUrl` / `downloadMode` / `downloadUrl` / `tgMode` / `tgUrl` /
+   `downloadEffective` / `tgEffective` / `tgSource`。
+   `downloadEffective`/`tgEffective`/`tgSource` 是 daemon **算出的**实际生效值，
+   不是「用户填了什么」；「重置本区」取 `/api/config/defaults`（`tg_env=None`，
+   不掺本机 `tg/config.json`）。前端显示值一律回读引擎，不得自行从输入框推导。
+7. **写入契约**：`PUT /api/config/proxy` body =
+   `{proxyUrl, downloadMode, downloadUrl, tgMode, tgUrl}`。空串 = 显式清空，
+   `null`/缺省 = 沿用当前。让错误状态不可表达：任一通道为 `global` 而 `proxyUrl` 空
+   ⇒ 400；`downloadMode=custom` 无 `downloadUrl` ⇒ 400；`tgMode=custom` 无 `tgUrl`
+   ⇒ 400。绝不「本通道地址空了悄悄回落统一地址」。
 8. **拒绝路径零副作用**（真栈 `verify_bug876_929_live_stack.cjs` C10/C11d 实证）。
    400 必须在**任何字段赋值之前**判定：先从写锁内现有配置 + 请求里算出
-   `next_tg_mode` / `next_tg_url` / `next_global_url` 再校验，不合法就直接返回。若「先改 `cfg` 再校验」，
-   写锁 drop 时半改状态已留在内存 —— 运行进程还在跑旧代理（没重启，
-   `changed=false` 因此是**假绿**），内存却变成 `custom` + 空地址，下一次不带 TG
-   字段的保存会算出 `tgEffective=null`，再重启就按空代理拉起。
+   `next_dl_mode` / `next_tg_mode` / `next_unified` / `next_dl_url` / `next_tg_url`
+   再校验，不合法就直接返回。若「先改 `cfg` 再校验」，写锁 drop 时半改状态已留在
+   内存 —— 运行进程还在跑旧代理（没重启，`changed=false` 因此是**假绿**）。
    「没重启」证明不了「没改动」；`runningBefore` / `restarted` 不得充当原子性判据。
 
 ---
@@ -490,7 +497,7 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
 | 端点 | 方法 | 作用 | 关键契约 |
 |---|---|---|---|
 | `/api/config` | GET | 读取 daemon 配置（端口/路径/插件/代理/分类） | **端口真源**（`port`）；`plugins[]` 含各插件 `port`；`library_root` 为派生值 |
-| `/api/config/proxy` | PUT | 保存代理配置（**全局 ⇄ 独立互斥** + 持久化 + 重启 orig-tg + 回读生效，BUG-876/BUG-935） | body `{strategy,global_enabled,globalUrl,mode,url,tgMode,tgUrl}`；响应 `proxy`（§2.4 出参，含 `strategy`/`globalEnabled`）+ `tg.{effective,source,changed,runningBefore,restarted,applied,expectedMode,expectedSource,runningMode,runningSource,applyError}`；**互斥校验**：Global 模式 `global_enabled=true` 却无 `globalUrl` 恒 400；Independent 模式 `mode=custom` 缺 `url` 或 `tgMode=custom` 缺 `tgUrl` 恒 400 |
+| `/api/config/proxy` | PUT | 保存代理配置（**一份统一地址 + 每通道三档互斥** + 持久化 + 重启 orig-tg + 回读生效，BUG-876/BUG-935） | body `{proxyUrl,downloadMode,downloadUrl,tgMode,tgUrl}`；响应 `proxy`（§2.4 出参）+ `tg.{effective,source,changed,runningBefore,restarted,applied,expectedMode,expectedSource,runningMode,runningSource,applyError}`；**非法写恒 400**：任一通道 `global` 却无 `proxyUrl`、`downloadMode=custom` 无 `downloadUrl`、`tgMode=custom` 无 `tgUrl` |
 | `/api/config/classify` | PUT | 保存自动分类规则 | — |
 | `/api/config/download` | PUT | 保存下载目录（即时下推 orig-tg，`tg_synced`/`tg_error` 回报） | `dir:""` = 清除设置回退默认；**库根不可独立写** |
 | `/api/config/library` | PUT | **已废** | 库根是 `<下载路径>/library` 派生值，恒 422（编译期即不应有封装） |

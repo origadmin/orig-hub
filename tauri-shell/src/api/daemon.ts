@@ -441,25 +441,25 @@ export function findPlugin(
 }
 
 /**
- * BUG-876：orig-tg 专属代理档位。
- * inherit = 沿用 HTTP 代理的既有解析；direct = 强制直连（忽略 tg/config.json）；
- * custom = 用 tgUrl 专属地址。
+ * BUG-935 第四次裁定：一条通道的三档互斥选择。
+ * direct = 本通道不走代理；global = 沿用全应用唯一一份统一地址；
+ * custom = 本通道特立独行，用自己的地址（罕见）。
  */
-export type TgProxyMode = 'inherit' | 'direct' | 'custom'
+export type ProxyChannelMode = 'direct' | 'global' | 'custom'
 
 /** 代理出参（GET /api/config 与 PUT /api/config/proxy 同一个 proxy_out 产出） */
 export interface ProxyView {
-  /** BUG-935 三次裁定：代理方式——「全局」与「独立」互斥，二选一 */
-  strategy: 'global' | 'independent'
-  /** BUG-935：全局开关（仅 Global 策略下生效） */
-  globalEnabled: boolean
-  mode: 'direct' | 'system' | 'custom'
-  url: string | null
-  tgMode: TgProxyMode
+  /** 全应用唯一一份代理地址 */
+  proxyUrl: string | null
+  downloadMode: ProxyChannelMode
+  /** 下载通道独立地址，仅 downloadMode=custom 时参与取值 */
+  downloadUrl: string | null
+  tgMode: ProxyChannelMode
+  /** Telegram 通道独立地址，仅 tgMode=custom 时参与取值 */
   tgUrl: string | null
-  /** BUG-935：全局代理地址（Global 策略下下载与 TG 共用；Independent 下惰性保存） */
-  globalUrl: string | null
-  /** daemon 算出的下一次 spawn 真正会注入 ORIG_TG_PROXY 的值，不是「用户填了什么」 */
+  /** 引擎按三档算出的实际生效地址，不是「用户填了什么」 */
+  downloadEffective: string | null
+  /** daemon 算出的下一次 spawn 真正会注入 ORIG_TG_PROXY 的值 */
   tgEffective: string | null
   /** 该值来自哪一份配置；直连时为 null */
   tgSource: string | null
@@ -481,22 +481,18 @@ export interface ProxyApplyResult {
   applyError: string | null
 }
 
-/** 代理写入请求（HTTP 下载 + TG 专属两条通道一次保存） */
+/** 代理写入请求：一份统一地址 + 两条通道各自三档，一次保存。 */
 export interface ProxyConfig {
-  /** 下载侧模式（始终携带；Global 策略下惰性保存） */
-  mode: 'direct' | 'system' | 'custom'
-  /** 下载侧地址；'' / null = 清空或保留（custom 模式时必填） */
-  url?: string | null
-  /** TG 档位（始终携带；Global 策略下惰性保存） */
-  tgMode?: TgProxyMode
-  /** TG 专属地址；'' / null = 清空或保留（custom 模式时必填） */
+  /** 唯一一份统一代理地址；'' / null = 显式清空 */
+  proxyUrl?: string | null
+  /** 下载通道档位（缺省 = 沿用引擎当前值） */
+  downloadMode?: ProxyChannelMode
+  /** 下载通道独立地址；'' / null = 清空 */
+  downloadUrl?: string | null
+  /** Telegram 通道档位（缺省 = 沿用引擎当前值） */
+  tgMode?: ProxyChannelMode
+  /** Telegram 通道独立地址；'' / null = 清空 */
   tgUrl?: string | null
-  /** BUG-935：全局代理地址；'' / null = 清空或保留 */
-  globalUrl?: string | null
-  /** BUG-935：代理方式——全局（global）/ 独立（independent） */
-  strategy?: 'global' | 'independent'
-  /** BUG-935：全局开关（仅 Global 策略下生效） */
-  global_enabled?: boolean
 }
 
 /** 目录浏览（GET /api/fs/dirs，BUG-323 缺陷③）——只读、只列子目录。 */
