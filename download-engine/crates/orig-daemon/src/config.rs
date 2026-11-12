@@ -106,17 +106,41 @@ impl Default for ResConfig {
     }
 }
 
-/// BUG-935 第四次裁定（用户 2026-11-12）：**一份统一地址 + 每个通道三档互斥**。
+/// BUG-935 第五次裁定（用户 2026-11-12 20:03）：**顶层全局 ⇄ 独立互斥排他**。
 ///
-/// 常识：代理地址一般只有一个；真正要决定的是「这类下载内容需不需要走代理」。
-/// 因此每个通道只有三种互斥取值，绝不同时生效：
-/// - `Direct` 直连：本通道不需要代理（开关的「关」）。
-/// - `Global` 沿用统一地址：使用 `[proxy].url` 那唯一一份地址（开关的「开」）。
-/// - `Custom` 独立设置：本通道特立独行、地址可能不一样，一般不会用。
+/// 用户原话：「分为全局和独立配置，全局就是禁止各个插件单独配置。两者是排他的」。
+/// - `Global`（缺省）：全应用**只有一份地址** `[proxy].url` 加一个总开关 `enabled`。
+///   下载/插件与 Telegram 两条通道被强制接管，**禁止各自配置**；「开代理」与
+///   「使用统一全局配置」是同一件事，不设第二套选项。
+/// - `Independent`：才允许每条通道各自选 `direct` / `global` / `custom` 三档；
+///   `global` 仍读那唯一一份统一地址，`custom` 是本通道特立独行的地址（罕见）。
 ///
-/// 为什么删掉 `ProxyStrategy`：把「全局/独立互斥」建成顶层二选一策略是错的，
-/// 那种模型下「TG 有代理才能下、普通下载不走」必须把同一个地址抄两份。互斥的
-/// 粒度属于**单个通道内部**（沿用统一地址 ⇔ 独立设置），不是两种顶层策略。
+/// v4 的错误：把「独立模式内部三档」误当成整个模型，删掉了顶层排他，
+/// 于是默认态既不是全局也不是独立，还逼用户给每条通道各选一次「使用统一地址」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyStrategy {
+    Global,
+    Independent,
+}
+
+impl ProxyStrategy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Independent => "independent",
+        }
+    }
+
+    /// 未知/缺失一律回落 `Global`：全局是常识缺省，绝不会因旧 toml 悄悄变成独立态。
+    pub fn parse(v: &str) -> Self {
+        match v.trim() {
+            "independent" => Self::Independent,
+            _ => Self::Global,
+        }
+    }
+}
+
+/// **独立模式下**单个通道的三档互斥取值。全局模式下这些档位不参与取值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyChannelMode {
     Direct,
@@ -159,7 +183,7 @@ impl Default for ProxyChannelConfig {
     }
 }
 
-/// 空串/空白 = 未配置。URL 的唯一归一化入口。
+/// 空串/空白 = 未配置。URL 的唯一归一化入口（读盘、env、运行期取值共用）。
 fn opt_url(v: &str) -> Option<String> {
     let t = v.trim();
     if t.is_empty() {
@@ -169,18 +193,21 @@ fn opt_url(v: &str) -> Option<String> {
     }
 }
 
-/// 每个通道的**唯一取值函数**：三档互斥，不可能同时读两个来源。
+fn pick_url(v: &Option<String>) -> Option<String> {
+    v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// **仅独立模式**下每个通道的唯一取值函数：三档互斥，不可能同时读两个来源。
 /// `Global` → 统一地址；`Custom` → 本通道地址；`Direct` → 无。
 fn channel_url(
     mode: ProxyChannelMode,
     own: &Option<String>,
     unified: &Option<String>,
 ) -> Option<String> {
-    let pick = |v: &Option<String>| v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     match mode {
         ProxyChannelMode::Direct => None,
-        ProxyChannelMode::Global => pick(unified),
-        ProxyChannelMode::Custom => pick(own),
+        ProxyChannelMode::Global => pick_url(unified),
+        ProxyChannelMode::Custom => pick_url(own),
     }
 }
 
@@ -207,11 +234,16 @@ pub struct Config {
     pub cors_origins: Vec<String>,
     /// 自动分类配置（R3）。
     pub classify: ClassifyConfig,
-    /// **统一代理地址**（`[proxy].url`）：全应用唯一一份。通道选 `Global` 时用它。
+    /// **顶层模式真源**（`[proxy].strategy`）：`Global ⇄ Independent` 互斥。
+    pub proxy_strategy: ProxyStrategy,
+    /// **全局模式的代理总开关**（`[proxy].enabled`）：开 = 两条通道统一走
+    /// `[proxy].url`；关 = 两条通道统一直连。独立模式下此位不参与取值。
+    pub global_enabled: bool,
+    /// **统一代理地址**（`[proxy].url`）：全应用唯一一份。
     pub proxy_url: Option<String>,
-    /// 下载与插件（HTTP）通道的三档选择（持久化 `dl_mode` / `dl_url`）。
+    /// 下载与插件（HTTP）通道的三档选择；**仅 Independent 生效**。
     pub download_proxy: ProxyChannelConfig,
-    /// Telegram 通道的三档选择（持久化 `tg_mode` / `tg_url`）。
+    /// Telegram 通道的三档选择；**仅 Independent 生效**。
     pub tg_proxy: ProxyChannelConfig,
     /// TG 可选插件：true 时 daemon 拉起 orig-tg 子服务（注入主配置代理），false 时终止并隐藏模块。
     pub tg_enabled: bool,
@@ -238,6 +270,8 @@ impl Default for Config {
             host: "127.0.0.1".to_string(),
             cors_origins: Vec::new(),
             classify: ClassifyConfig::default(),
+            proxy_strategy: ProxyStrategy::Global,
+            global_enabled: false,
             proxy_url: None,
             download_proxy: ProxyChannelConfig::default(),
             tg_proxy: ProxyChannelConfig::default(),
@@ -378,14 +412,23 @@ impl Config {
                 }
             }
 
-            // [proxy] 段：一份统一地址 + 两条通道的三档选择。
+            // [proxy] 段：顶层模式 + 一份统一地址 +（仅独立模式生效的）两条通道档位。
             if let Some(sec) = parser.section("proxy") {
                 if let Some(v) = sec.get("url") {
                     cfg.proxy_url = opt_url(v);
                 }
-                // `dl_mode` 是本版引入的键：出现即说明已是新格式，不再跑存量迁移。
-                let new_model = sec.contains_key("dl_mode") || sec.contains_key("dl_url");
-                if new_model {
+                // v5 单一写点会同时落 `strategy` 与 `enabled`；只出现 `strategy`
+                // 的是 v3 旧格式（用 global_enabled/global_url/mode），必须走迁移，
+                // 否则会把下载侧的 url 误认成统一地址、丢掉用户的全局地址。
+                let v5 = sec.contains_key("strategy") && sec.contains_key("enabled");
+                if v5 {
+                    cfg.proxy_strategy = ProxyStrategy::parse(
+                        sec.get("strategy").map(String::as_str).unwrap_or(""),
+                    );
+                    cfg.global_enabled = match sec.get("enabled") {
+                        Some(v) => v.trim() == "true" || v.trim() == "1",
+                        None => cfg.proxy_url.is_some(),
+                    };
                     if let Some(v) = sec.get("dl_mode") {
                         cfg.download_proxy.mode = ProxyChannelMode::parse(v);
                     }
@@ -501,6 +544,15 @@ impl Config {
             cfg.resolver.enabled = v == "true" || v == "1";
         }
         // 代理：容器/无界面部署用 env 覆盖 toml [proxy]，无需挂载配置文件。
+        // 顶层模式与总开关；未知模式回落 Global，不会因拼错 env 变成独立态。
+        if let Ok(s) = std::env::var("ORIG_PROXY_STRATEGY") {
+            cfg.proxy_strategy = ProxyStrategy::parse(&s);
+        }
+        if let Ok(v) = std::env::var("ORIG_PROXY_GLOBAL_ENABLED")
+            .or_else(|_| std::env::var("ORIG_PROXY_ENABLED"))
+        {
+            cfg.global_enabled = v.trim() == "true" || v.trim() == "1";
+        }
         // 统一地址；`ORIG_PROXY_GLOBAL_URL` 是前三版留下的别名。
         if let Ok(u) = std::env::var("ORIG_PROXY_URL") {
             cfg.proxy_url = opt_url(&u);
@@ -530,29 +582,42 @@ impl Config {
             cfg.tg_proxy.url = opt_url(&u);
         }
 
-        // 让错误状态不可表达：没有统一地址就不可能存在「沿用统一地址」的通道；
-        // 选了独立设置却没有地址也不可能生效。这两类状态一律归一为直连。
-        let has_unified = cfg.proxy_url.is_some();
-        for ch in [&mut cfg.download_proxy, &mut cfg.tg_proxy] {
-            let valid = match ch.mode {
-                ProxyChannelMode::Direct => true,
-                ProxyChannelMode::Global => has_unified,
-                ProxyChannelMode::Custom => ch.url.is_some(),
-            };
-            if !valid {
-                ch.mode = ProxyChannelMode::Direct;
+        // 让错误状态不可表达：
+        // - 全局模式开着却没有统一地址 ⇒ 关掉总开关（绝不「显示已开启、实际直连」）；
+        // - 独立模式下，通道要沿用统一地址就必须有那一份地址，要独立设置就必须有本通道地址。
+        // 全局模式下 per-channel 档位根本不参与取值，无需也不得据此改动总开关。
+        if cfg.proxy_strategy == ProxyStrategy::Global
+            && cfg.global_enabled
+            && cfg.proxy_url.is_none()
+        {
+            cfg.global_enabled = false;
+        }
+        if cfg.proxy_strategy == ProxyStrategy::Independent {
+            let has_unified = cfg.proxy_url.is_some();
+            for ch in [&mut cfg.download_proxy, &mut cfg.tg_proxy] {
+                let valid = match ch.mode {
+                    ProxyChannelMode::Direct => true,
+                    ProxyChannelMode::Global => has_unified,
+                    ProxyChannelMode::Custom => ch.url.is_some(),
+                };
+                if !valid {
+                    ch.mode = ProxyChannelMode::Direct;
+                }
             }
         }
 
         cfg
     }
 
-    /// 存量 `[proxy]` 段 →「一份统一地址 + 每通道三档」。
+    /// 存量 `[proxy]` 段 → v5「顶层策略 + 一份统一地址 + 独立模式通道档位」。
     ///
-    /// 旧格式可能有：`mode`/`url`（下载侧）、`tg_mode`/`tg_url`（TG 侧）、
-    /// `strategy`/`global_enabled`/`global_url`（BUG-935 前三版）。
-    /// 统一地址取 `global_url` 〉 `url` 〉 `tg_url`；旧总开关拆成两个通道各自档位；
-    /// 旧 `inherit` 语义就是「跟随下载侧那一份地址」，落成 `Global`。
+    /// 旧格式可能是：
+    /// - v3：`strategy` / `global_enabled` / `global_url` / `mode` / `url` / `tg_mode` / `tg_url`；
+    /// - v4：`url` / `dl_mode` / `dl_url` / `tg_mode` / `tg_url`（无顶层策略）；
+    /// - BUG-876 时代：只有 `mode` / `url` / `tg_mode` / `tg_url`，`inherit` 跟随下载侧。
+    ///
+    /// 统一地址取 `global_url` 〉 `url` 〉 `tg_url`；顶层策略缺省 Global（用户没开
+    /// 独立代理就是全局态）；总开关缺省按「有地址即开」推断，避免升级后静默直连。
     fn migrate_legacy_proxy(&mut self, sec: &HashMap<String, String>) {
         let get = |k: &str| sec.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
         let old_dl_url = get("url");
@@ -560,56 +625,32 @@ impl Config {
         let old_global_url = get("global_url");
         self.proxy_url = old_global_url.or(old_dl_url).or(old_tg_url).map(str::to_string);
 
-        let old_global_enabled = sec
-            .get("global_enabled")
-            .is_some_and(|v| v.trim() == "true" || v.trim() == "1");
-        let old_dl_mode = get("mode").unwrap_or("direct");
-        let old_tg_mode = get("tg_mode").unwrap_or("inherit");
+        self.proxy_strategy = match get("strategy") {
+            Some("independent") => ProxyStrategy::Independent,
+            _ => ProxyStrategy::Global,
+        };
+        self.global_enabled = match sec.get("global_enabled").or_else(|| sec.get("enabled")) {
+            Some(v) => v.trim() == "true" || v.trim() == "1",
+            None => self.proxy_url.is_some(),
+        };
 
-        match get("strategy").unwrap_or("") {
-            "global" => {
-                let m = if old_global_enabled {
-                    ProxyChannelMode::Global
-                } else {
-                    ProxyChannelMode::Direct
-                };
-                self.download_proxy.mode = m;
-                self.tg_proxy.mode = m;
-            }
-            "independent" => {
-                self.download_proxy.mode = match old_dl_mode {
-                    "custom" => ProxyChannelMode::Custom,
-                    _ => ProxyChannelMode::Direct,
-                };
-                self.download_proxy.url = old_dl_url.map(str::to_string);
-                self.tg_proxy.mode = match old_tg_mode {
-                    "custom" => ProxyChannelMode::Custom,
-                    _ => ProxyChannelMode::Direct,
-                };
-                self.tg_proxy.url = old_tg_url.map(str::to_string);
-            }
-            _ => {
-                // BUG-876 时代：没有顶层策略，TG 的 inherit = 跟随下载侧地址。
-                self.download_proxy.mode = match old_dl_mode {
-                    "custom" => {
-                        self.download_proxy.url = old_dl_url.map(str::to_string);
-                        ProxyChannelMode::Custom
-                    }
-                    _ => ProxyChannelMode::Direct,
-                };
-                self.tg_proxy.mode = match old_tg_mode {
-                    "custom" => {
-                        self.tg_proxy.url = old_tg_url.map(str::to_string);
-                        ProxyChannelMode::Custom
-                    }
-                    "direct" => ProxyChannelMode::Direct,
-                    _ if self.proxy_url.is_some() && old_dl_mode == "custom" => {
-                        ProxyChannelMode::Global
-                    }
-                    _ => ProxyChannelMode::Direct,
-                };
-            }
-        }
+        // 独立模式下的通道档位：v4 用 dl_mode/tg_mode（direct|global|custom），
+        // v3/更早用 mode/tg_mode（custom|direct|inherit）。
+        let dl_mode = get("dl_mode").or_else(|| get("mode")).unwrap_or("direct");
+        let tg_mode = get("tg_mode").unwrap_or("inherit");
+        self.download_proxy.mode = match dl_mode {
+            "global" => ProxyChannelMode::Global,
+            "custom" => ProxyChannelMode::Custom,
+            _ => ProxyChannelMode::Direct,
+        };
+        self.download_proxy.url = get("dl_url").or(old_dl_url).map(str::to_string);
+        self.tg_proxy.mode = match tg_mode {
+            "global" => ProxyChannelMode::Global,
+            "custom" => ProxyChannelMode::Custom,
+            "direct" => ProxyChannelMode::Direct,
+            _ => ProxyChannelMode::Global, // inherit = 跟随那一份统一地址
+        };
+        self.tg_proxy.url = old_tg_url.map(str::to_string);
     }
 
     /// 将自动分类规则持久化到 `download-engine.toml`（保留既有键值；仅重写 [classify] 段）。
@@ -774,8 +815,11 @@ impl Config {
                 out.push('\n');
             }
         }
-        // 单一写点：一份统一地址 + 两条通道三档，`dl_mode` 同时是新旧格式的判据。
+        // 单一写点：顶层策略 + 总开关 + 唯一地址 +（仅独立模式生效、切回时保留的）
+        // 两通道档位。`strategy`+`enabled` 同时出现才是 v5；v3 只写 strategy 会走迁移。
         out.push_str("[proxy]\n");
+        out.push_str(&format!("strategy = \"{}\"\n", self.proxy_strategy.as_str()));
+        out.push_str(&format!("enabled = {}\n", if self.global_enabled { "true" } else { "false" }));
         match &self.proxy_url {
             Some(u) => out.push_str(&format!("url = \"{u}\"\n")),
             None => out.push_str("url = \"\"\n"),
@@ -794,8 +838,7 @@ impl Config {
         Ok(out)
     }
 
-    /// 折叠**下载侧实际代理**：三档互斥，同一时刻只有一个来源参与取值。
-    /// `Global` 读统一地址，`Custom` 读本通道地址，`Direct` 一律直连。
+    /// 折叠**下载侧实际代理**：全局模式强制统一，独立模式按本通道三档。
     pub fn effective_proxy(&self) -> orig_core::protocol::ProxyConfig {
         let url = self.effective_download_url();
         match url {
@@ -810,14 +853,65 @@ impl Config {
         }
     }
 
+    /// 全局模式下两条通道是否允许单独配置：**不允许**。这是「禁止各插件单独配置」
+    /// 的唯一判据，前端据此禁用/隐藏整个通道区，不得自行按 UI 状态推断。
+    pub fn channels_editable(&self) -> bool {
+        self.proxy_strategy == ProxyStrategy::Independent
+    }
+
+    /// 出参档位：全局模式下由总开关**派生**，不是可编辑的用户选择。
+    pub fn download_mode_out(&self) -> ProxyChannelMode {
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.effective_download_url().is_some() {
+                    ProxyChannelMode::Global
+                } else {
+                    ProxyChannelMode::Direct
+                }
+            }
+            ProxyStrategy::Independent => self.download_proxy.mode,
+        }
+    }
+
+    pub fn tg_mode_out(&self) -> ProxyChannelMode {
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.effective_tg_url().is_some() {
+                    ProxyChannelMode::Global
+                } else {
+                    ProxyChannelMode::Direct
+                }
+            }
+            ProxyStrategy::Independent => self.tg_proxy.mode,
+        }
+    }
+
     /// 下载侧实际地址（唯一真源；`None` = 不走代理）。
     pub fn effective_download_url(&self) -> Option<String> {
-        channel_url(self.download_proxy.mode, &self.download_proxy.url, &self.proxy_url)
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.global_enabled { pick_url(&self.proxy_url) } else { None }
+            }
+            ProxyStrategy::Independent => channel_url(
+                self.download_proxy.mode,
+                &self.download_proxy.url,
+                &self.proxy_url,
+            ),
+        }
     }
 
     /// TG 侧实际地址（唯一真源；`None` = 不注入 `ORIG_TG_PROXY`）。
     pub fn effective_tg_url(&self) -> Option<String> {
-        channel_url(self.tg_proxy.mode, &self.tg_proxy.url, &self.proxy_url)
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.global_enabled { pick_url(&self.proxy_url) } else { None }
+            }
+            ProxyStrategy::Independent => channel_url(
+                self.tg_proxy.mode,
+                &self.tg_proxy.url,
+                &self.proxy_url,
+            ),
+        }
     }
 
     /// 将 TG 插件开关持久化到 `download-engine.toml` 的 `[tg]` 段（保留其它段）。    /// 返回写出的完整文本。
@@ -1519,20 +1613,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// ★ 单一写点往返：统一地址 + 两条通道三档必须同时保真，其它段不得被抹掉。
+    /// ★ 单一写点往返：顶层策略 + 总开关 + 唯一地址 + 两通道档位必须同时保真。
     #[test]
-    fn proxy_toml_roundtrip_preserves_unified_address_and_both_channels() {
+    fn proxy_toml_roundtrip_preserves_strategy_and_channels() {
         let dir = std::env::temp_dir().join(format!("orig-daemon-proxy-rt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("download-engine.toml");
         std::fs::write(
             &path,
-            "[classify]\nenabled = false\n\n[proxy]\nurl = \"http://127.0.0.1:8080\"\ndl_mode = \"direct\"\ndl_url = \"\"\ntg_mode = \"global\"\ntg_url = \"\"\n",
+            "[classify]\nenabled = false\n\n[proxy]\nstrategy = \"independent\"\nenabled = false\nurl = \"http://127.0.0.1:8080\"\ndl_mode = \"direct\"\ndl_url = \"\"\ntg_mode = \"global\"\ntg_url = \"\"\n",
         )
         .unwrap();
 
         let cfg = Config::load_from(path.to_str().unwrap());
+        assert_eq!(cfg.proxy_strategy, ProxyStrategy::Independent);
+        assert!(!cfg.global_enabled);
         assert_eq!(cfg.proxy_url.as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(cfg.download_proxy.mode, ProxyChannelMode::Direct);
         assert_eq!(cfg.tg_proxy.mode, ProxyChannelMode::Global);
@@ -1543,8 +1639,13 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("[classify]"), "保存代理不得抹掉其它段");
         assert_eq!(text.matches("[proxy]").count(), 1, "不得写出重复的 [proxy] 段");
-        assert!(!text.contains("strategy"), "旧策略键不得再写回磁盘");
+        assert!(text.contains("strategy = \"independent\""), "顶层策略必须写回磁盘");
+        assert!(text.contains("enabled = false"), "总开关必须写回磁盘");
+        assert!(!text.contains("global_enabled"), "v3 旧键不得再写回磁盘");
+        assert!(!text.contains("global_url"), "v3 旧键不得再写回磁盘");
         let again = Config::load_from(path.to_str().unwrap());
+        assert_eq!(again.proxy_strategy, cfg.proxy_strategy);
+        assert_eq!(again.global_enabled, cfg.global_enabled);
         assert_eq!(again.proxy_url, cfg.proxy_url);
         assert_eq!(again.download_proxy, cfg.download_proxy);
         assert_eq!(again.tg_proxy, cfg.tg_proxy);
@@ -1563,46 +1664,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 存量 toml（前三版）必须迁到「一份地址 + 每通道三档」，不丢用户已填的地址。
+    /// ★ 全局模式：**禁止各插件单独配置**。per-channel 的任何取值都不得影响生效值。
     #[test]
-    fn legacy_proxy_toml_migrates_to_unified_address_bug935() {
+    fn global_mode_forces_both_channels_and_blocks_per_channel_settings() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.proxy_strategy, ProxyStrategy::Global, "缺省必须是全局态");
+        assert!(!cfg.global_enabled, "缺省总开关关闭");
+        assert!(!cfg.channels_editable(), "全局模式下通道区不可编辑");
+
+        cfg.proxy_url = Some("http://unified:1080".into());
+        cfg.global_enabled = true;
+        // 即使有人往通道里塞了独立地址/档位，全局模式下也一律不生效。
+        cfg.download_proxy.mode = ProxyChannelMode::Custom;
+        cfg.download_proxy.url = Some("http://rogue:1080".into());
+        cfg.tg_proxy.mode = ProxyChannelMode::Direct;
+        assert_eq!(cfg.effective_download_url().as_deref(), Some("http://unified:1080"));
+        assert_eq!(cfg.effective_tg_url().as_deref(), Some("http://unified:1080"));
+        assert_eq!(cfg.download_mode_out(), ProxyChannelMode::Global);
+        assert_eq!(cfg.tg_mode_out(), ProxyChannelMode::Global);
+
+        // 关掉总开关 ⇒ 两条通道统一直连，per-channel 的 Global 档也不得把它打开。
+        cfg.global_enabled = false;
+        cfg.download_proxy.mode = ProxyChannelMode::Global;
+        cfg.tg_proxy.mode = ProxyChannelMode::Global;
+        assert_eq!(cfg.effective_download_url(), None);
+        assert_eq!(cfg.effective_tg_url(), None);
+        assert_eq!(cfg.download_mode_out(), ProxyChannelMode::Direct);
+        assert_eq!(cfg.tg_mode_out(), ProxyChannelMode::Direct);
+    }
+
+    /// 存量 toml（v3 / v4）必须迁到顶层策略模型，不丢用户已填的地址。
+    #[test]
+    fn legacy_proxy_toml_migrates_to_strategy_bug935() {
         let dir = std::env::temp_dir().join(format!("orig-daemon-proxy-legacy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("download-engine.toml");
+        // v3：有 strategy 但没有 enabled ⇒ 必须走迁移，不能把 url 当统一地址。
         std::fs::write(
             &path,
-            "[proxy]\nmode = \"custom\"\nurl = \"http://127.0.0.1:8080\"\ntg_mode = \"inherit\"\ntg_url = \"\"\nstrategy = \"global\"\nglobal_enabled = true\nglobal_url = \"http://127.0.0.1:8080\"\n",
+            "[proxy]\nmode = \"custom\"\nurl = \"http://dl:1080\"\ntg_mode = \"inherit\"\ntg_url = \"\"\nstrategy = \"global\"\nglobal_enabled = true\nglobal_url = \"http://127.0.0.1:8080\"\n",
         )
         .unwrap();
-
         let cfg = Config::load_from(path.to_str().unwrap());
+        assert_eq!(cfg.proxy_strategy, ProxyStrategy::Global);
+        assert!(cfg.global_enabled, "旧总开关开着必须保住");
         assert_eq!(cfg.proxy_url.as_deref(), Some("http://127.0.0.1:8080"));
-        assert_eq!(cfg.download_proxy.mode, ProxyChannelMode::Global);
-        assert_eq!(cfg.tg_proxy.mode, ProxyChannelMode::Global);
         assert_eq!(cfg.effective_download_url().as_deref(), Some("http://127.0.0.1:8080"));
         assert_eq!(cfg.effective_tg_url().as_deref(), Some("http://127.0.0.1:8080"));
-        assert_eq!(ProxyChannelMode::parse("something-new"), ProxyChannelMode::Direct);
 
-        // 旧版 independent：下载专属地址 + TG 专属地址各自保留为 Custom。
+        // v4：只有 url/dl_mode/tg_mode，没有顶层策略 ⇒ 回落 Global，地址保住。
         std::fs::write(
             &path,
-            "[proxy]\nmode = \"custom\"\nurl = \"http://dl:1080\"\ntg_mode = \"custom\"\ntg_url = \"http://tg:1080\"\nstrategy = \"independent\"\nglobal_enabled = false\nglobal_url = \"\"\n",
+            "[proxy]\nurl = \"http://127.0.0.1:7897\"\ndl_mode = \"direct\"\ndl_url = \"\"\ntg_mode = \"global\"\ntg_url = \"\"\n",
         )
         .unwrap();
-        let ind = Config::load_from(path.to_str().unwrap());
-        assert_eq!(ind.download_proxy.mode, ProxyChannelMode::Custom);
-        assert_eq!(ind.effective_download_url().as_deref(), Some("http://dl:1080"));
-        assert_eq!(ind.tg_proxy.mode, ProxyChannelMode::Custom);
-        assert_eq!(ind.effective_tg_url().as_deref(), Some("http://tg:1080"));
+        let v4 = Config::load_from(path.to_str().unwrap());
+        assert_eq!(v4.proxy_strategy, ProxyStrategy::Global);
+        assert!(v4.global_enabled, "有地址即视为开代理，升级后不得静默直连");
+        assert_eq!(v4.proxy_url.as_deref(), Some("http://127.0.0.1:7897"));
+        assert_eq!(v4.effective_download_url().as_deref(), Some("http://127.0.0.1:7897"));
+        assert_eq!(v4.effective_tg_url().as_deref(), Some("http://127.0.0.1:7897"));
+
+        assert_eq!(ProxyStrategy::parse("something-new"), ProxyStrategy::Global);
+        assert_eq!(ProxyChannelMode::parse("something-new"), ProxyChannelMode::Direct);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// ★ 三档互斥：同一通道不可能既读统一地址又读独立地址；直连不读任何地址。
+    /// ★ 独立模式下三档互斥：同一通道不可能既读统一地址又读独立地址。
     #[test]
-    fn channel_modes_are_mutually_exclusive_bug935() {
+    fn independent_channel_modes_are_mutually_exclusive_bug935() {
         let mut cfg = Config::default();
+        cfg.proxy_strategy = ProxyStrategy::Independent;
         cfg.proxy_url = Some("http://unified:1080".into());
         cfg.download_proxy.url = Some("http://own:1080".into());
 
@@ -1613,11 +1747,12 @@ mod tests {
         cfg.download_proxy.mode = ProxyChannelMode::Direct;
         assert_eq!(cfg.effective_download_url(), None);
 
-        // 「TG 有代理才能下、普通下载不走」只填一次地址即可表达。
+        // 独立模式下「TG 有代理才能下、普通下载不走」只填一次地址即可表达。
         cfg.download_proxy.mode = ProxyChannelMode::Direct;
         cfg.tg_proxy.mode = ProxyChannelMode::Global;
         assert_eq!(cfg.effective_download_url(), None);
         assert_eq!(cfg.effective_tg_url().as_deref(), Some("http://unified:1080"));
         assert_eq!(cfg.effective_proxy().mode, orig_core::protocol::ProxyMode::Direct);
+        assert!(cfg.channels_editable());
     }
 }

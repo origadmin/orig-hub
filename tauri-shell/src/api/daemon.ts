@@ -441,16 +441,30 @@ export function findPlugin(
 }
 
 /**
- * BUG-935 第四次裁定：一条通道的三档互斥选择。
- * direct = 本通道不走代理；global = 沿用全应用唯一一份统一地址；
+ * BUG-935 第五次裁定：**顶层全局 / 独立互斥排他**。
+ * - global：一份地址 + 一个总开关统一接管全部通道，禁止各通道单独配置；
+ * - independent：才允许每条通道各自三选一。
+ */
+export type ProxyStrategy = 'global' | 'independent'
+
+/**
+ * **独立模式下**单通道的三档互斥取值：
+ * direct = 本通道不走代理；global = 使用全应用唯一一份统一地址；
  * custom = 本通道特立独行，用自己的地址（罕见）。
  */
 export type ProxyChannelMode = 'direct' | 'global' | 'custom'
 
 /** 代理出参（GET /api/config 与 PUT /api/config/proxy 同一个 proxy_out 产出） */
 export interface ProxyView {
+  /** 顶层模式真源：界面必须显式显示当前是哪一种，不允许出现「都不是」的态 */
+  strategy: ProxyStrategy
+  /** 全局模式的代理总开关 */
+  globalEnabled: boolean
+  /** 引擎判定的「通道区是否可编辑」；全局模式恒 false */
+  channelsEditable: boolean
   /** 全应用唯一一份代理地址 */
   proxyUrl: string | null
+  /** 全局模式下是由总开关派生的档位，不是用户可编辑的选择 */
   downloadMode: ProxyChannelMode
   /** 下载通道独立地址，仅 downloadMode=custom 时参与取值 */
   downloadUrl: string | null
@@ -481,17 +495,21 @@ export interface ProxyApplyResult {
   applyError: string | null
 }
 
-/** 代理写入请求：一份统一地址 + 两条通道各自三档，一次保存。 */
+/** 代理写入请求：顶层模式互斥，global 下不允许携带任何 per-channel 字段。 */
 export interface ProxyConfig {
+  /** global | independent；缺省 = 沿用引擎当前值 */
+  strategy?: ProxyStrategy
+  /** 全局模式总开关；仅 global 生效 */
+  globalEnabled?: boolean
   /** 唯一一份统一代理地址；'' / null = 显式清空 */
   proxyUrl?: string | null
-  /** 下载通道档位（缺省 = 沿用引擎当前值） */
+  /** 下载通道档位（仅 independent 可写） */
   downloadMode?: ProxyChannelMode
-  /** 下载通道独立地址；'' / null = 清空 */
+  /** 下载通道独立地址；'' / null = 清空（仅 independent 可写） */
   downloadUrl?: string | null
-  /** Telegram 通道档位（缺省 = 沿用引擎当前值） */
+  /** Telegram 通道档位（仅 independent 可写） */
   tgMode?: ProxyChannelMode
-  /** Telegram 通道独立地址；'' / null = 清空 */
+  /** Telegram 通道独立地址；'' / null = 清空（仅 independent 可写） */
   tgUrl?: string | null
 }
 

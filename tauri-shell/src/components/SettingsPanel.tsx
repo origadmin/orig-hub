@@ -24,6 +24,8 @@ import {
   type DaemonPlugin,
   type ProxyApplyResult,
   type ProxyChannelMode,
+  type ProxyConfig,
+  type ProxyStrategy,
 } from '../api/daemon'
 import {
   addManagedRoot,
@@ -393,9 +395,10 @@ function sharePct(isPrimary: boolean, cardCount: number): number {
  * 管辖；不加标记时用户只能靠试（改完切走再回来）推断哪套语义生效。
  */
 /**
- * 单通道三档互斥选择器（BUG-935 第四次裁定）：下载与插件 / Telegram 共用这一份实现，
- * 杜绝两条通道的 UI 各自漂移。三档 = 直连 / 沿用统一地址 / 独立设置；
- * 只有「独立设置」才显示地址输入框，避免「不选就不能填、不填又不能选」的死锁。
+ * 单通道三档互斥选择器（BUG-935 第五次裁定）：**只在独立配置模式下渲染**。
+ * 下载与插件 / Telegram 共用这一份实现，杜绝两条通道的 UI 各自漂移。
+ * 三档 = 直连 / 使用统一地址 / 独立设置；只有「独立设置」才显示地址输入框，
+ * 避免「不选就不能填、不填又不能选」的死锁。
  */
 function ChannelProxyPicker({
   testid,
@@ -658,15 +661,14 @@ export function SettingsPanel({
     void refreshCacheUsage()
   }, [cacheUsageRev])
 
-  // 代理配置编辑态（BUG-935 二次裁定：**全局代理 + 两侧各自**）。
-  //
-  // BUG-935 第四次裁定（用户 2026-11-12）：**一份统一地址 + 每个通道三档互斥**。
-  // 常识上代理地址只有一个；真正要决定的是「这类下载内容需不需要走代理」。
-  //   - direct 直连：本通道不走代理（开关的「关」）。
-  //   - global 沿用统一地址：使用 proxyUrl 那唯一一份（开关的「开」）。
-  //   - custom 独立设置：本通道特立独行，地址可能不一样，一般不会用。
-  // 顶层策略二选一与总开关已删除；「开代理」和「使用统一配置」是同一件事。
+  // 代理配置编辑态（BUG-935 第五次裁定）：**顶层 Global ⇄ Independent 互斥排他**。
+  //   - global：一份统一地址 + 一个总开关，两条通道被统一接管，禁止单独配置；
+  //   - independent：才允许每条通道 direct（直连）/ global（使用统一地址）/ custom（独立设置）。
+  // v4 的错：把「独立模式内部三档」误当成整个模型、删掉顶层排他，于是默认态
+  // 既不是全局也不是独立，还逼用户给每条通道各选一次「使用统一地址」。
   // 显示值一律回读引擎（downloadEffective / tgEffective），不自行推断。
+  const [proxyStrategy, setProxyStrategy] = useState<ProxyStrategy>('global')
+  const [globalEnabled, setGlobalEnabled] = useState(false)
   const [proxyUrl, setProxyUrl] = useState('')
   const [downloadProxyMode, setDownloadProxyMode] = useState<ProxyChannelMode>('direct')
   const [downloadProxyUrl, setDownloadProxyUrl] = useState('')
@@ -680,11 +682,18 @@ export function SettingsPanel({
   const [tgEffective, setTgEffective] = useState<string | null>(null)
   const [tgSource, setTgSource] = useState<string | null>(null)
   const [tgApply, setTgApply] = useState<ProxyApplyResult | null>(null)
-  /** 任一通道要沿用统一地址却没有地址 = 错误状态：禁止保存，而不是保存后静默直连。 */
+  /** 全局模式禁止各插件单独配置：通道区在结构上不可编辑，不是样式隐藏。 */
+  const channelsEditable = proxyStrategy === 'independent'
+  /** 全局模式开了代理却没填地址 = 错误状态，禁止保存而不是保存后静默直连。 */
+  const globalNeedsAddress = !channelsEditable && globalEnabled && !proxyUrl.trim()
+  /** 独立模式下任一通道要沿用统一地址却没有地址 = 错误状态。 */
   const inheritWithoutAddress =
-    (downloadProxyMode === 'global' || tgProxyMode === 'global') && !proxyUrl.trim()
-  /** 连通性验证只验当前真正会生效的那份地址：下载优先，其次 TG。 */
+    channelsEditable &&
+    (downloadProxyMode === 'global' || tgProxyMode === 'global') &&
+    !proxyUrl.trim()
+  /** 连通性验证只验当前真正会生效的那份地址：全局看总开关，独立按通道档位。 */
   const effectiveVerifyUrl = (): string => {
+    if (!channelsEditable) return globalEnabled ? proxyUrl.trim() : ''
     const dl =
       downloadProxyMode === 'global'
         ? proxyUrl.trim()
@@ -747,10 +756,12 @@ export function SettingsPanel({
       .finally(() => setClassifyLoaded(true))
   }
 
-  /** 从 daemon 读取代理配置（统一地址 + 两通道三档 + 有效值/来源，均不自行推断） */
+  /** 从 daemon 读取代理配置（顶层模式 + 总开关 + 唯一地址 + 通道档位 + 有效值） */
   const loadProxy = () => {
     getConfig()
       .then((cfg) => {
+        setProxyStrategy(cfg.proxy?.strategy ?? 'global')
+        setGlobalEnabled(cfg.proxy?.globalEnabled ?? false)
         setProxyUrl((cfg.proxy?.proxyUrl ?? '').trim())
         setDownloadProxyMode(cfg.proxy?.downloadMode ?? 'direct')
         setDownloadProxyUrl((cfg.proxy?.downloadUrl ?? '').trim())
@@ -1093,8 +1104,9 @@ export function SettingsPanel({
   /**
    * 保存代理配置到 daemon（持久化 + 真生效，BUG-876 / BUG-935）。
    *
-   * 一次写入：一份统一地址 + 两条通道各自三档；生效值由引擎回读填入，
-   * 生效结论只认 daemon 回读 /api/tg/diag 后的 `tg.applied`。
+   * 顶层互斥决定请求体形状：全局模式只提交 strategy + globalEnabled + proxyUrl，
+   * **绝不携带任何 per-channel 字段**（后端对全局模式下的通道字段一律 400）；
+   * 独立模式才提交两条通道的三档。生效值由引擎回读填入，结论只认 `tg.applied`。
    */
   const persistProxy = async (): Promise<ProxyApplyResult | null> => {
     setProxyBusy(true)
@@ -1102,13 +1114,17 @@ export function SettingsPanel({
     setProxyErrDanger(false)
     const unified = proxyUrl.trim()
     try {
-      const res = await saveProxyConfig({
-        proxyUrl: unified || null,
-        downloadMode: downloadProxyMode,
-        downloadUrl: downloadProxyUrl.trim() || null,
-        tgMode: tgProxyMode,
-        tgUrl: tgProxyUrl.trim() || null,
-      })
+      const payload: ProxyConfig = channelsEditable
+        ? {
+            strategy: 'independent',
+            proxyUrl: unified || null,
+            downloadMode: downloadProxyMode,
+            downloadUrl: downloadProxyUrl.trim() || null,
+            tgMode: tgProxyMode,
+            tgUrl: tgProxyUrl.trim() || null,
+          }
+        : { strategy: 'global', globalEnabled, proxyUrl: unified || null }
+      const res = await saveProxyConfig(payload)
       setProxyUrl(unified)
       setDownloadProxyUrl(downloadProxyUrl.trim())
       setTgProxyUrl(tgProxyUrl.trim())
@@ -1310,7 +1326,9 @@ export function SettingsPanel({
   const resetProxySection = async () => {
     try {
       const d = await getConfigDefaults()
-      // 重置 = 出厂值（无统一地址、两条通道都直连）。真源是引擎的 defaults 端点。
+      // 重置 = 出厂值（全局模式 + 总开关关 + 无地址 + 两通道直连）。真源是引擎 defaults。
+      setProxyStrategy(d.proxy.strategy ?? 'global')
+      setGlobalEnabled(d.proxy.globalEnabled ?? false)
       setProxyUrl((d.proxy.proxyUrl ?? '').trim())
       setDownloadProxyMode(d.proxy.downloadMode ?? 'direct')
       setDownloadProxyUrl((d.proxy.downloadUrl ?? '').trim())
@@ -2382,12 +2400,63 @@ export function SettingsPanel({
                 </SectionTitle>
                 <SectionDesc>{t('proxy.sub')}</SectionDesc>
                 {/*
-                  BUG-935 第四次裁定（用户 2026-11-12）：一份统一地址 + 每个通道三档互斥。
-                  去掉顶层策略二选一与总开关：代理地址只填一次，各通道决定要不要走它。
-                  「开代理」与「使用统一全局配置」是同一件事，只保留一个开关（direct/global）。
+                  BUG-935 第五次裁定（用户 2026-11-12 20:03）：顶层「全局统一 ⇄ 独立配置」
+                  **互斥排他**。全局模式一份地址 + 一个总开关统一接管所有通道，
+                  禁止各插件单独配置；独立模式才显示每条通道的三档选择器。
+                  v4 把顶层排他删掉，逼用户给每条通道各选一次「使用统一地址」，已回退。
                 */}
 
-                {/* ① 统一代理地址：全应用唯一一份 */}
+                {/* ① 顶层模式二选一：当前是哪一种必须一眼可见 */}
+                <div data-testid="proxy-strategy-section">
+                  <p className="text-[13px] font-medium text-fg-strong">{t('proxy.strategy.heading')}</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                    {t('proxy.strategy.sub')}
+                  </p>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid="proxy-strategy-global"
+                      data-active={proxyStrategy === 'global'}
+                      onClick={() => setProxyStrategy('global')}
+                      className={cn(
+                        'rounded-lg border px-3 py-2.5 text-left transition-all',
+                        proxyStrategy === 'global'
+                          ? 'border-accent ring-2 ring-accent/30'
+                          : 'border-border-subtle hover:border-fg-soft',
+                      )}
+                    >
+                      <p className={cn('text-[13px] font-medium', proxyStrategy === 'global' ? 'text-accent' : 'text-fg-strong')}>
+                        {t('proxy.strategy.global')}
+                      </p>
+                      <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+                        {t('proxy.strategy.global.desc')}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="proxy-strategy-independent"
+                      data-active={proxyStrategy === 'independent'}
+                      onClick={() => setProxyStrategy('independent')}
+                      className={cn(
+                        'rounded-lg border px-3 py-2.5 text-left transition-all',
+                        proxyStrategy === 'independent'
+                          ? 'border-accent ring-2 ring-accent/30'
+                          : 'border-border-subtle hover:border-fg-soft',
+                      )}
+                    >
+                      <p className={cn('text-[13px] font-medium', proxyStrategy === 'independent' ? 'text-accent' : 'text-fg-strong')}>
+                        {t('proxy.strategy.independent')}
+                      </p>
+                      <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+                        {t('proxy.strategy.independent.desc')}
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="h-px bg-border-subtle/60" />
+
+                {/* ② 统一代理地址：全应用唯一一份；全局模式下再给一个代理总开关 */}
                 <div data-testid="proxy-address-section">
                   <p className="text-[13px] font-medium text-fg-strong">{t('proxy.addr.heading')}</p>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
@@ -2400,7 +2469,40 @@ export function SettingsPanel({
                     data-testid="proxy-address-url"
                     className="mt-2 w-full font-mono"
                   />
-                  {inheritWithoutAddress && (
+                  {!channelsEditable && (
+                    <div
+                      className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-border-subtle px-3 py-2"
+                      data-testid="global-proxy-section"
+                    >
+                      <div>
+                        <p className="text-[12px] font-medium text-fg-strong">
+                          {t('proxy.globalToggle')}
+                        </p>
+                        <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+                          {globalEnabled
+                            ? t('proxy.globalToggle.on')
+                            : t('proxy.globalToggle.off')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="global-proxy-toggle"
+                        data-active={globalEnabled}
+                        onClick={() => setGlobalEnabled((v) => !v)}
+                        className={cn(
+                          'shrink-0 rounded-md border px-3 py-1.5 text-[12px]',
+                          globalEnabled
+                            ? 'border-accent text-accent'
+                            : 'border-border-subtle text-muted',
+                        )}
+                      >
+                        {globalEnabled
+                          ? t('proxy.globalToggle.onShort')
+                          : t('proxy.globalToggle.offShort')}
+                      </button>
+                    </div>
+                  )}
+                  {(globalNeedsAddress || inheritWithoutAddress) && (
                     <p className="mt-1.5 text-[11px] text-muted" data-testid="proxy-inherit-no-address">
                       {t('proxy.addr.noAddress')}
                     </p>
@@ -2409,52 +2511,66 @@ export function SettingsPanel({
 
                 <div className="h-px bg-border-subtle/60" />
 
-                {/* ② 下载与插件：三档互斥（直连 / 使用统一地址 / 独立设置） */}
-                <ChannelProxyPicker
-                  testid="download-proxy"
-                  heading={t('proxy.dl.heading')}
-                  sub={t('proxy.dl.sub')}
-                  mode={downloadProxyMode}
-                  onMode={setDownloadProxyMode}
-                  ownUrl={downloadProxyUrl}
-                  onOwnUrl={setDownloadProxyUrl}
-                  labels={{
-                    direct: t('proxy.direct'),
-                    directDesc: t('proxy.direct.desc'),
-                    global: t('proxy.global'),
-                    globalDesc: t('proxy.global.desc'),
-                    custom: t('proxy.custom'),
-                    customDesc: t('proxy.custom.desc'),
-                    addrPlaceholder: t('proxy.customAddrPlaceholder'),
-                  }}
-                />
-
-                {/* ③ 插件（Telegram）：同一套三档，与下载互不牵连 */}
-                <div className="mt-3">
-                  <ChannelProxyPicker
-                    testid="tg-proxy"
-                    heading={t('proxy.tg.heading')}
-                    sub={t('proxy.tg.sub')}
-                    mode={tgProxyMode}
-                    onMode={setTgProxyMode}
-                    ownUrl={tgProxyUrl}
-                    onOwnUrl={setTgProxyUrl}
-                    labels={{
-                      direct: t('proxy.direct'),
-                      directDesc: t('proxy.direct.desc'),
-                      global: t('proxy.global'),
-                      globalDesc: t('proxy.global.desc'),
-                      custom: t('proxy.custom'),
-                      customDesc: t('proxy.custom.desc'),
-                      addrPlaceholder: t('proxy.customAddrPlaceholder'),
-                    }}
-                  />
-                </div>
+                {/* ③ 通道区：全局模式结构性锁定，独立模式才显示三档 */}
+                {channelsEditable ? (
+                  <>
+                    <ChannelProxyPicker
+                      testid="download-proxy"
+                      heading={t('proxy.dl.heading')}
+                      sub={t('proxy.dl.sub')}
+                      mode={downloadProxyMode}
+                      onMode={setDownloadProxyMode}
+                      ownUrl={downloadProxyUrl}
+                      onOwnUrl={setDownloadProxyUrl}
+                      labels={{
+                        direct: t('proxy.direct'),
+                        directDesc: t('proxy.direct.desc'),
+                        global: t('proxy.global'),
+                        globalDesc: t('proxy.global.desc'),
+                        custom: t('proxy.custom'),
+                        customDesc: t('proxy.custom.desc'),
+                        addrPlaceholder: t('proxy.customAddrPlaceholder'),
+                      }}
+                    />
+                    <div className="mt-3">
+                      <ChannelProxyPicker
+                        testid="tg-proxy"
+                        heading={t('proxy.tg.heading')}
+                        sub={t('proxy.tg.sub')}
+                        mode={tgProxyMode}
+                        onMode={setTgProxyMode}
+                        ownUrl={tgProxyUrl}
+                        onOwnUrl={setTgProxyUrl}
+                        labels={{
+                          direct: t('proxy.direct'),
+                          directDesc: t('proxy.direct.desc'),
+                          global: t('proxy.global'),
+                          globalDesc: t('proxy.global.desc'),
+                          custom: t('proxy.custom'),
+                          customDesc: t('proxy.custom.desc'),
+                          addrPlaceholder: t('proxy.customAddrPlaceholder'),
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    className="rounded-lg border border-border-subtle px-3 py-2.5"
+                    data-testid="proxy-channels-locked"
+                  >
+                    <p className="text-[12px] font-medium text-fg-strong">
+                      {t('proxy.channels.locked.heading')}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                      {t('proxy.channels.locked')}
+                    </p>
+                  </div>
+                )}
 
                 <div className="h-px bg-border-subtle/60" />
 
                 <div data-testid="proxy-effective-section">
-                  {/* 有效值/来源是 daemon 按三档算出来的回读，不是把输入框内容再抄一遍 */}
+                  {/* 有效值/来源是 daemon 按顶层模式算出来的回读，不是把输入框内容再抄一遍 */}
                   <div
                     className="mt-2 rounded-lg border border-border-subtle px-3 py-2"
                     data-testid="tg-proxy-effective"
@@ -2526,9 +2642,14 @@ export function SettingsPanel({
                     data-testid="proxy-save-apply"
                     disabled={
                       proxyBusy ||
+                      globalNeedsAddress ||
                       inheritWithoutAddress ||
-                      (downloadProxyMode === 'custom' && !downloadProxyUrl.trim()) ||
-                      (tgProxyMode === 'custom' && !tgProxyUrl.trim())
+                      (channelsEditable &&
+                        downloadProxyMode === 'custom' &&
+                        !downloadProxyUrl.trim()) ||
+                      (channelsEditable &&
+                        tgProxyMode === 'custom' &&
+                        !tgProxyUrl.trim())
                     }
                     onClick={async () => {
                       const applied = await persistProxy()

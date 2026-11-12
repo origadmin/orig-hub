@@ -1366,11 +1366,16 @@ fn proxy_out(
     tg_env: Option<&crate::state::TgLaunchEnv>,
 ) -> serde_json::Value {
     serde_json::json!({
-        // BUG-935 第四次裁定：一份统一地址 + 每通道三档互斥（direct|global|custom）。
+        // BUG-935 第五次裁定：顶层 Global ⇄ Independent 互斥排他。
+        // 全局模式下档位是**派生值**，channelsEditable=false 让界面无法表达
+        // 「各插件单独配置」；独立模式下档位才是可编辑的用户选择。
+        "strategy": cfg.proxy_strategy.as_str(),
+        "globalEnabled": cfg.global_enabled,
+        "channelsEditable": cfg.channels_editable(),
         "proxyUrl": cfg.proxy_url,
-        "downloadMode": cfg.download_proxy.mode.as_str(),
+        "downloadMode": cfg.download_mode_out().as_str(),
         "downloadUrl": cfg.download_proxy.url,
-        "tgMode": cfg.tg_proxy.mode.as_str(),
+        "tgMode": cfg.tg_mode_out().as_str(),
         "tgUrl": cfg.tg_proxy.url,
         // 实际生效值由引擎算，前端不得自己从输入框推导。
         "downloadEffective": cfg.effective_download_url(),
@@ -2160,23 +2165,31 @@ async fn get_config_defaults() -> axum::Json<serde_json::Value> {
 
 /// PUT /api/config/proxy — 保存代理配置（持久化 + **真生效**，BUG-876）。
 ///
-/// body: `{"proxyUrl":"...","downloadMode":"direct|global|custom","downloadUrl":"...","tgMode":"direct|global|custom","tgUrl":"..."}`
+/// body: `{"strategy":"global|independent","globalEnabled":bool,"proxyUrl":"...","downloadMode":"direct|global|custom","downloadUrl":"...","tgMode":"direct|global|custom","tgUrl":"..."}`
 ///
-/// BUG-935 第四次裁定：`proxyUrl` 是全应用**唯一一份**代理地址；两条通道各自选
-/// `direct`（不走）/ `global`（沿用这一份）/ `custom`（本通道独立地址，罕见）。
+/// BUG-935 第五次裁定：`strategy` 是**顶层互斥真源**。`global` 模式下只认
+/// `globalEnabled` 与唯一一份 `proxyUrl`：两条通道被强制统一接管，请求里携带任何
+/// per-channel 字段一律 400（禁止各插件单独配置）。只有 `independent` 模式才允许
+/// 每条通道各选 `direct`（不走）/ `global`（沿用这一份）/ `custom`（本通道独立地址，罕见）。
 /// 空串 = 显式清空；`null`/缺省 = 不改。
 #[derive(Deserialize)]
 pub struct ProxyUpdateReq {
-    /// 统一代理地址。
+    /// 顶层模式。
+    #[serde(default, rename = "strategy", alias = "proxy_strategy")]
+    pub strategy: Option<String>,
+    /// 全局模式总开关。
+    #[serde(default, rename = "globalEnabled", alias = "global_enabled")]
+    pub global_enabled: Option<bool>,
+    /// 统一代理地址（全应用唯一一份）。
     #[serde(default, rename = "proxyUrl", alias = "proxy_url")]
     pub proxy_url: Option<String>,
-    /// 下载与插件通道档位。
+    /// 下载与插件通道档位（仅 independent 可写）。
     #[serde(default, rename = "downloadMode", alias = "download_mode")]
     pub download_mode: Option<String>,
     /// 下载通道独立地址（仅 `custom` 生效）。
     #[serde(default, rename = "downloadUrl", alias = "download_url")]
     pub download_url: Option<String>,
-    /// Telegram 通道档位。
+    /// Telegram 通道档位（仅 independent 可写）。
     #[serde(default, rename = "tgMode", alias = "tg_mode")]
     pub tg_mode: Option<String>,
     /// Telegram 通道独立地址（仅 `custom` 生效）。
@@ -2220,7 +2233,7 @@ async fn put_config_proxy(
     State(st): State<Arc<AppState>>,
     Json(req): Json<ProxyUpdateReq>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
-    use crate::config::ProxyChannelMode;
+    use crate::config::{ProxyChannelMode, ProxyStrategy};
     // 三份地址语义统一："" = 显式清空；Some(非空白) = 设值；None / null = 不改。
     let norm = |v: Option<String>| -> Option<Option<String>> {
         v.map(|u| {
@@ -2236,6 +2249,7 @@ async fn put_config_proxy(
         .as_deref()
         .map(ProxyChannelMode::parse);
     let next_tg_mode_req = req.tg_mode.as_deref().map(ProxyChannelMode::parse);
+    let next_strategy_req = req.strategy.as_deref().map(ProxyStrategy::parse);
 
     let data_dir = crate::state::tg_data_dir();
     // 在**同一个写锁**里算出保存前后的有效注入值，再持久化。分两处读配置会
@@ -2244,44 +2258,71 @@ async fn put_config_proxy(
         let mut cfg = st.cfg_mut();
         // BUG-876 真栈 C10/C11d：非法请求必须在**任何字段赋值之前**被拒绝。
         // 校验与赋值同处一个写锁，避免另开一次读带来并发竞态；拒绝路径零副作用。
+        let next_strategy = next_strategy_req.unwrap_or(cfg.proxy_strategy);
+        let next_enabled = req.global_enabled.unwrap_or(cfg.global_enabled);
         let next_dl_mode = next_dl_mode_req.unwrap_or(cfg.download_proxy.mode);
         let next_tg_mode = next_tg_mode_req.unwrap_or(cfg.tg_proxy.mode);
-        let next_unified = match next_unified_req {
-            Some(v) => v,
+        let next_unified = match &next_unified_req {
+            Some(v) => v.clone(),
             None => cfg.proxy_url.clone(),
         };
-        let next_dl_url = match next_dl_url_req {
-            Some(v) => v,
+        let next_dl_url = match &next_dl_url_req {
+            Some(v) => v.clone(),
             None => cfg.download_proxy.url.clone(),
         };
-        let next_tg_url = match next_tg_url_req {
-            Some(v) => v,
+        let next_tg_url = match &next_tg_url_req {
+            Some(v) => v.clone(),
             None => cfg.tg_proxy.url.clone(),
         };
-        // 让错误状态不可表达：任一通道要沿用统一地址就必须有那一份地址；
-        // 任一通道要独立设置就必须有本通道地址。绝不「空了悄悄回落另一份」。
-        if (next_dl_mode == ProxyChannelMode::Global
-            || next_tg_mode == ProxyChannelMode::Global)
-            && next_unified.is_none()
+
+        // 「全局就是禁止各个插件单独配置」：全局模式下显式携带任何通道字段
+        // 都属于非法请求，直接 400，绝不悄悄忽略或让它在切回独立态时冒出来。
+        if next_strategy == ProxyStrategy::Global
+            && (next_dl_mode_req.is_some()
+                || next_tg_mode_req.is_some()
+                || next_dl_url_req.is_some()
+                || next_tg_url_req.is_some())
         {
             return Err((
                 StatusCode::BAD_REQUEST,
-                "unified proxy address required when a channel inherits it".into(),
+                "per-channel proxy settings are disabled in global mode".into(),
             ));
         }
-        if next_dl_mode == ProxyChannelMode::Custom && next_dl_url.is_none() {
+        // 全局模式开代理却没填那唯一一份地址 ⇒ 不可表达。
+        if next_strategy == ProxyStrategy::Global && next_enabled && next_unified.is_none() {
             return Err((
                 StatusCode::BAD_REQUEST,
-                "custom download proxy requires downloadUrl".into(),
+                "unified proxy address required when global proxy is enabled".into(),
             ));
         }
-        if next_tg_mode == ProxyChannelMode::Custom && next_tg_url.is_none() {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "custom TG proxy requires tgUrl".into(),
-            ));
+        if next_strategy == ProxyStrategy::Independent {
+            // 独立模式：通道要沿用统一地址就必须有那一份地址；
+            // 要独立设置就必须有本通道地址。绝不「空了悄悄回落另一份」。
+            if (next_dl_mode == ProxyChannelMode::Global
+                || next_tg_mode == ProxyChannelMode::Global)
+                && next_unified.is_none()
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "unified proxy address required when a channel inherits it".into(),
+                ));
+            }
+            if next_dl_mode == ProxyChannelMode::Custom && next_dl_url.is_none() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "custom download proxy requires downloadUrl".into(),
+                ));
+            }
+            if next_tg_mode == ProxyChannelMode::Custom && next_tg_url.is_none() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "custom TG proxy requires tgUrl".into(),
+                ));
+            }
         }
         let before = crate::state::resolve_tg_env(&cfg, &data_dir);
+        cfg.proxy_strategy = next_strategy;
+        cfg.global_enabled = next_enabled;
         cfg.proxy_url = next_unified;
         cfg.download_proxy.mode = next_dl_mode;
         cfg.download_proxy.url = next_dl_url;

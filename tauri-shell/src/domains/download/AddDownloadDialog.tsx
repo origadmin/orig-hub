@@ -65,13 +65,16 @@ export function AddDownloadDialog({ open, onClose }: Props) {
 
   if (!open) return null
 
-  // 显示值由引擎 proxy 视图派生：只看下载通道当前选的是哪一档。
-  // 引擎不可达时直出原因，绝不把「取不到」渲染成「直连 / 沿用全局」。
+  // 显示值由引擎 proxy 视图派生，界面只读不算：全局模式下 `downloadMode` 是总开关
+  // 的**派生值**（开 ⇒ global、关 ⇒ direct），所以这里必须看档位而不是只看策略 ——
+  // 否则总开关关着也会显示「全局统一」，把「实际直连」谎报成走了代理。
   const proxyBadge = (() => {
     if (!proxyView) return t('download.slot.proxyConfigUnknown')
     const label =
       proxyView.downloadMode === 'global'
-        ? t('proxy.global')
+        ? proxyView.strategy === 'global'
+          ? t('proxy.strategy.global')
+          : t('proxy.global')
         : proxyView.downloadMode === 'custom'
           ? t('proxy.custom')
           : t('proxy.direct')

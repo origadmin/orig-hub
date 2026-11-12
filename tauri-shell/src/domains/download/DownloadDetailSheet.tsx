@@ -72,13 +72,17 @@ export function DownloadDetailSheet({
       .then((c) => {
         if (cancelled) return
         const p = c.proxy
-        // BUG-935 第四次裁定：下载通道三档，生效值由引擎 proxy 视图下发。
+        // BUG-935 第五次裁定：档位由引擎按顶层策略派生 —— 全局模式下 `downloadMode`
+        // 就是总开关的派生值（开 ⇒ global、关 ⇒ direct）。只看 strategy 会在总开关
+        // 关着时显示「全局统一」，把实际直连谎报成走代理。
         const text = !p
           ? t('download.slot.proxyConfigUnknown')
           : p.downloadMode === 'direct'
             ? t('download.slot.proxyDirect')
             : p.downloadMode === 'global'
-              ? t('download.slot.proxyUnified')
+              ? p.strategy === 'global'
+                ? t('proxy.strategy.global')
+                : t('download.slot.proxyUnified')
               : p.downloadEffective?.trim() || t('download.slot.proxyConfigUnknown')
         setProxy({ state: 'ok', value: text })
       })

@@ -459,73 +459,79 @@
 | 媒体库 | `virtual-ohc-player-seg-*` | components/media/VirtualOhcPlayer.tsx:120 | 待验 |  |
 | 媒体库 | `virtual-ohc-player-segments` | components/media/VirtualOhcPlayer.tsx:106 | 待验 |  |
 | 媒体库 | `virtual-ohc-player-video` | components/media/VirtualOhcPlayer.tsx:91 | 待验 |  |
-| 设置 | `${testPrefix}-*` | components/SettingsPanel.tsx:205 | 待验 |  |
-| 设置 | `${testid}-*` | components/SettingsPanel.tsx:441 | 待验 |  |
-| 设置 | `-*` | components/SettingsPanel.tsx:433 | 待验 |  |
-| 设置 | `about-logs` | components/SettingsPanel.tsx:2742 | 待验 |  |
-| 设置 | `about-logs-dir` | components/SettingsPanel.tsx:2759 | 待验 |  |
-| 设置 | `about-logs-hint` | components/SettingsPanel.tsx:2766 | 待验 |  |
-| 设置 | `about-logs-open` | components/SettingsPanel.tsx:2752 | 待验 |  |
-| 设置 | `clear-cache-files` | components/SettingsPanel.tsx:1873 | 待验 |  |
-| 设置 | `clear-cache-orphan-hint` | components/SettingsPanel.tsx:1857 | 待验 |  |
-| 设置 | `clear-cache-usage` | components/SettingsPanel.tsx:1847 | 待验 |  |
-| 设置 | `download-dir-apply` | components/SettingsPanel.tsx:1445 | 待验 |  |
-| 设置 | `download-dir-apply-scope` | components/SettingsPanel.tsx:1452 | 待验 |  |
-| 设置 | `download-dir-effective` | components/SettingsPanel.tsx:1458 | 待验 |  |
-| 设置 | `download-dir-picker` | components/SettingsPanel.tsx:1421 | 待验 |  |
-| 设置 | `download-proxy-effective-value` | components/SettingsPanel.tsx:2466 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `ffmpeg-effective` | components/SettingsPanel.tsx:2177 | 待验 |  |
-| 设置 | `ffmpeg-enabled` | components/SettingsPanel.tsx:2049 | 待验 |  |
-| 设置 | `ffmpeg-hwaccel-device` | components/SettingsPanel.tsx:2090 | 待验 |  |
-| 设置 | `ffmpeg-hwaccel-hint` | components/SettingsPanel.tsx:2057 | 待验 |  |
-| 设置 | `ffmpeg-hwencode` | components/SettingsPanel.tsx:2113 | 待验 |  |
-| 设置 | `ffmpeg-manual-fallback` | components/SettingsPanel.tsx:2140 | 待验 |  |
-| 设置 | `ffmpeg-missing` | components/SettingsPanel.tsx:2151 | 待验 |  |
-| 设置 | `ffmpeg-path` | components/SettingsPanel.tsx:2131 | 待验 |  |
-| 设置 | `ffmpeg-proxy-max` | components/SettingsPanel.tsx:2173 | 待验 |  |
-| 设置 | `ffmpeg-resolved` | components/SettingsPanel.tsx:2145 | 待验 |  |
-| 设置 | `ffmpeg-settings` | components/SettingsPanel.tsx:2033 | 待验 |  |
-| 设置 | `ffmpeg-settings-unavailable` | components/SettingsPanel.tsx:2182 | 待验 |  |
-| 设置 | `import-local-plugin` | components/SettingsPanel.tsx:1963 | 待验 |  |
-| 设置 | `lib-root-readonly` | components/SettingsPanel.tsx:1481 | 待验 |  |
-| 设置 | `local-plugin-*` | components/SettingsPanel.tsx:2002 | 待验 |  |
-| 设置 | `local-plugin-import` | components/SettingsPanel.tsx:1951 | 待验 |  |
-| 设置 | `managed-root-add` | components/SettingsPanel.tsx:1610 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
-| 设置 | `managed-root-new-picker` | components/SettingsPanel.tsx:1591 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
-| 设置 | `managed-root-remove` | components/SettingsPanel.tsx:1581 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
-| 设置 | `managed-root-row` | components/SettingsPanel.tsx:1538 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
-| 设置 | `managed-root-set-primary` | components/SettingsPanel.tsx:1567 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
-| 设置 | `managed-roots` | components/SettingsPanel.tsx:1515 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
-| 设置 | `managed-roots-error` | components/SettingsPanel.tsx:1528 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
-| 设置 | `network-apply` | components/SettingsPanel.tsx:2340 | 待验 |  |
-| 设置 | `plugins-binary-unavailable` | components/SettingsPanel.tsx:1942 | 待验 |  |
-| 设置 | `plugins-engine` | components/SettingsPanel.tsx:1889 | 待验 |  |
-| 设置 | `plugins-engine-note` | components/SettingsPanel.tsx:1895 | 待验 |  |
-| 设置 | `plugins-engine-restart` | components/SettingsPanel.tsx:1905 | 待验 |  |
-| 设置 | `plugins-engine-restart-error` | components/SettingsPanel.tsx:1914 | 待验 |  |
-| 设置 | `plugins-registry-error` | components/SettingsPanel.tsx:1981 | 待验 |  |
-| 设置 | `proxy-address-section` | components/SettingsPanel.tsx:2391 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `proxy-address-url` | components/SettingsPanel.tsx:2400 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `proxy-effective-section` | components/SettingsPanel.tsx:2456 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `proxy-inherit-no-address` | components/SettingsPanel.tsx:2404 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `proxy-save-apply` | components/SettingsPanel.tsx:2526 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `settings-conn-error` | components/SettingsPanel.tsx:1634 | 待验 |  |
-| 设置 | `settings-lib-hint` | components/SettingsPanel.tsx:1500 | 待验 |  |
-| 设置 | `settings-lib-open` | components/SettingsPanel.tsx:1492 | 待验 |  |
-| 设置 | `settings-reset-downloads` | components/SettingsPanel.tsx:1782 | 待验 |  |
-| 设置 | `settings-reset-network` | components/SettingsPanel.tsx:2357 | 待验 |  |
-| 设置 | `settings-tab-*` | components/SettingsPanel.tsx:1378 | 待验 |  |
-| 设置 | `tg-proxy-apply-result` | components/SettingsPanel.tsx:2492 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `tg-proxy-effective` | components/SettingsPanel.tsx:2460 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `tg-proxy-effective-value` | components/SettingsPanel.tsx:2475 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `tg-proxy-source-value` | components/SettingsPanel.tsx:2484 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A组 live + B1-B9; --self-test C1-C12; verify_shots/bug935/01..04.png (CDP struct assertions) |
-| 设置 | `uninstall-local-plugin-*` | components/SettingsPanel.tsx:2014 | 待验 |  |
-| 设置 | `ytdlp-boundary` | components/SettingsPanel.tsx:2247 | 待验 |  |
-| 设置 | `ytdlp-enabled` | components/SettingsPanel.tsx:2225 | 待验 |  |
-| 设置 | `ytdlp-path` | components/SettingsPanel.tsx:2242 | 待验 |  |
-| 设置 | `ytdlp-probe-status` | components/SettingsPanel.tsx:2208 | 待验 |  |
-| 设置 | `ytdlp-settings` | components/SettingsPanel.tsx:2194 | 待验 |  |
-| 设置 | `ytdlp-settings-unavailable` | components/SettingsPanel.tsx:2253 | 待验 |  |
+| 设置 | `${testPrefix}-*` | components/SettingsPanel.tsx:207 | 待验 |  |
+| 设置 | `${testid}-*` | components/SettingsPanel.tsx:444 | 待验 |  |
+| 设置 | `-*` | components/SettingsPanel.tsx:436 | 待验 |  |
+| 设置 | `about-logs` | components/SettingsPanel.tsx:2863 | 待验 |  |
+| 设置 | `about-logs-dir` | components/SettingsPanel.tsx:2880 | 待验 |  |
+| 设置 | `about-logs-hint` | components/SettingsPanel.tsx:2887 | 待验 |  |
+| 设置 | `about-logs-open` | components/SettingsPanel.tsx:2873 | 待验 |  |
+| 设置 | `clear-cache-files` | components/SettingsPanel.tsx:1891 | 待验 |  |
+| 设置 | `clear-cache-orphan-hint` | components/SettingsPanel.tsx:1875 | 待验 |  |
+| 设置 | `clear-cache-usage` | components/SettingsPanel.tsx:1865 | 待验 |  |
+| 设置 | `download-dir-apply` | components/SettingsPanel.tsx:1463 | 待验 |  |
+| 设置 | `download-dir-apply-scope` | components/SettingsPanel.tsx:1470 | 待验 |  |
+| 设置 | `download-dir-effective` | components/SettingsPanel.tsx:1476 | 待验 |  |
+| 设置 | `download-dir-picker` | components/SettingsPanel.tsx:1439 | 待验 |  |
+| 设置 | `download-proxy-effective-value` | components/SettingsPanel.tsx:2582 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `ffmpeg-effective` | components/SettingsPanel.tsx:2195 | 待验 |  |
+| 设置 | `ffmpeg-enabled` | components/SettingsPanel.tsx:2067 | 待验 |  |
+| 设置 | `ffmpeg-hwaccel-device` | components/SettingsPanel.tsx:2108 | 待验 |  |
+| 设置 | `ffmpeg-hwaccel-hint` | components/SettingsPanel.tsx:2075 | 待验 |  |
+| 设置 | `ffmpeg-hwencode` | components/SettingsPanel.tsx:2131 | 待验 |  |
+| 设置 | `ffmpeg-manual-fallback` | components/SettingsPanel.tsx:2158 | 待验 |  |
+| 设置 | `ffmpeg-missing` | components/SettingsPanel.tsx:2169 | 待验 |  |
+| 设置 | `ffmpeg-path` | components/SettingsPanel.tsx:2149 | 待验 |  |
+| 设置 | `ffmpeg-proxy-max` | components/SettingsPanel.tsx:2191 | 待验 |  |
+| 设置 | `ffmpeg-resolved` | components/SettingsPanel.tsx:2163 | 待验 |  |
+| 设置 | `ffmpeg-settings` | components/SettingsPanel.tsx:2051 | 待验 |  |
+| 设置 | `ffmpeg-settings-unavailable` | components/SettingsPanel.tsx:2200 | 待验 |  |
+| 设置 | `global-proxy-section` | components/SettingsPanel.tsx:2475 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
+| 设置 | `global-proxy-toggle` | components/SettingsPanel.tsx:2489 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
+| 设置 | `import-local-plugin` | components/SettingsPanel.tsx:1981 | 待验 |  |
+| 设置 | `lib-root-readonly` | components/SettingsPanel.tsx:1499 | 待验 |  |
+| 设置 | `local-plugin-*` | components/SettingsPanel.tsx:2020 | 待验 |  |
+| 设置 | `local-plugin-import` | components/SettingsPanel.tsx:1969 | 待验 |  |
+| 设置 | `managed-root-add` | components/SettingsPanel.tsx:1628 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
+| 设置 | `managed-root-new-picker` | components/SettingsPanel.tsx:1609 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
+| 设置 | `managed-root-remove` | components/SettingsPanel.tsx:1599 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
+| 设置 | `managed-root-row` | components/SettingsPanel.tsx:1556 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
+| 设置 | `managed-root-set-primary` | components/SettingsPanel.tsx:1585 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
+| 设置 | `managed-roots` | components/SettingsPanel.tsx:1533 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
+| 设置 | `managed-roots-error` | components/SettingsPanel.tsx:1546 | NG | BUG-690 · N2 同一功能两处：与媒体库 ManagedRootsDialog 重复，真源同为 /api/fs/roots |
+| 设置 | `network-apply` | components/SettingsPanel.tsx:2358 | 待验 |  |
+| 设置 | `plugins-binary-unavailable` | components/SettingsPanel.tsx:1960 | 待验 |  |
+| 设置 | `plugins-engine` | components/SettingsPanel.tsx:1907 | 待验 |  |
+| 设置 | `plugins-engine-note` | components/SettingsPanel.tsx:1913 | 待验 |  |
+| 设置 | `plugins-engine-restart` | components/SettingsPanel.tsx:1923 | 待验 |  |
+| 设置 | `plugins-engine-restart-error` | components/SettingsPanel.tsx:1932 | 待验 |  |
+| 设置 | `plugins-registry-error` | components/SettingsPanel.tsx:1999 | 待验 |  |
+| 设置 | `proxy-address-section` | components/SettingsPanel.tsx:2460 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `proxy-address-url` | components/SettingsPanel.tsx:2469 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `proxy-channels-locked` | components/SettingsPanel.tsx:2559 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
+| 设置 | `proxy-effective-section` | components/SettingsPanel.tsx:2572 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `proxy-inherit-no-address` | components/SettingsPanel.tsx:2506 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `proxy-save-apply` | components/SettingsPanel.tsx:2642 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `proxy-strategy-global` | components/SettingsPanel.tsx:2418 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
+| 设置 | `proxy-strategy-independent` | components/SettingsPanel.tsx:2437 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
+| 设置 | `proxy-strategy-section` | components/SettingsPanel.tsx:2410 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
+| 设置 | `settings-conn-error` | components/SettingsPanel.tsx:1652 | 待验 |  |
+| 设置 | `settings-lib-hint` | components/SettingsPanel.tsx:1518 | 待验 |  |
+| 设置 | `settings-lib-open` | components/SettingsPanel.tsx:1510 | 待验 |  |
+| 设置 | `settings-reset-downloads` | components/SettingsPanel.tsx:1800 | 待验 |  |
+| 设置 | `settings-reset-network` | components/SettingsPanel.tsx:2375 | 待验 |  |
+| 设置 | `settings-tab-*` | components/SettingsPanel.tsx:1396 | 待验 |  |
+| 设置 | `tg-proxy-apply-result` | components/SettingsPanel.tsx:2608 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `tg-proxy-effective` | components/SettingsPanel.tsx:2576 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `tg-proxy-effective-value` | components/SettingsPanel.tsx:2591 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `tg-proxy-source-value` | components/SettingsPanel.tsx:2600 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py A0-A14 live + B1-B14; --self-test C1-C14; verify_shots/bug935/01-global-default..06-add-dialog-badge.png (CDP struct assertions) |
+| 设置 | `uninstall-local-plugin-*` | components/SettingsPanel.tsx:2032 | 待验 |  |
+| 设置 | `ytdlp-boundary` | components/SettingsPanel.tsx:2265 | 待验 |  |
+| 设置 | `ytdlp-enabled` | components/SettingsPanel.tsx:2243 | 待验 |  |
+| 设置 | `ytdlp-path` | components/SettingsPanel.tsx:2260 | 待验 |  |
+| 设置 | `ytdlp-probe-status` | components/SettingsPanel.tsx:2226 | 待验 |  |
+| 设置 | `ytdlp-settings` | components/SettingsPanel.tsx:2212 | 待验 |  |
+| 设置 | `ytdlp-settings-unavailable` | components/SettingsPanel.tsx:2271 | 待验 |  |
 | TG 插件 | `album-cache-ingest` | components/TgPanel.tsx:6609 | 待验 |  |
 | TG 插件 | `album-collapse` | components/TgPanel.tsx:6370 | 待验 |  |
 | TG 插件 | `album-cover` | components/TgPanel.tsx:6411 | 待验 |  |
@@ -724,14 +730,14 @@
 | TG 插件 | `tg-search-result-title` | components/TgPanel.tsx:3713 | 待验 |  |
 | TG 插件 | `tg-tag-filter-bar` | components/TgPanel.tsx:4043 | 待验 |  |
 | TG 插件 | `tg-tag-filter-clear` | components/TgPanel.tsx:4053 | 待验 |  |
-| 下载 | `add-dialog-proxy-badge` | domains/download/AddDownloadDialog.tsx:263 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py B6; engine downloadMode derived; 04 CDP shot |
-| 下载 | `add-dialog-proxy-source` | domains/download/AddDownloadDialog.tsx:253 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py B6; engine downloadMode derived; 04 CDP shot |
+| 下载 | `add-dialog-proxy-badge` | domains/download/AddDownloadDialog.tsx:265 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py B11; engine downloadMode derived（总开关关 ⇒ 直连，不谎报全局）; 06-add-dialog-badge.png CDP shot |
+| 下载 | `add-dialog-proxy-source` | domains/download/AddDownloadDialog.tsx:255 | OK | BUG-935 v5 · scripts/verify_bug935_proxy_split.py B11; engine downloadMode derived（总开关关 ⇒ 直连，不谎报全局）; 06-add-dialog-badge.png CDP shot |
 | 下载 | `dl-batch-cancel` | domains/download/DownloadPanel.tsx:490 | 待验 |  |
 | 下载 | `dl-batch-clear` | domains/download/DownloadPanel.tsx:456 | 待验 |  |
 | 下载 | `dl-batch-retry` | domains/download/DownloadPanel.tsx:471 | 待验 |  |
 | 下载 | `dl-batch-retryable` | domains/download/DownloadPanel.tsx:480 | 待验 |  |
 | 下载 | `dl-tg-unavailable` | domains/download/DownloadPanel.tsx:503 | 待验 |  |
-| 下载 | `download-integrity` | domains/download/DownloadDetailSheet.tsx:193 | 待验 |  |
+| 下载 | `download-integrity` | domains/download/DownloadDetailSheet.tsx:195 | 待验 |  |
 | 下载 | `download-item-stamp` | domains/download/DownloadItem.tsx:197 | 待验 |  |
 | 下载 | `ingest-detail-sheet` | domains/download/IngestDetailSheet.tsx:371 | NG | BUG-666 · N1 行为错：点遮罩即关，勾选与批量选择丢失 |
 | 下载 | `ingest-detail-sheet-close` | domains/download/IngestDetailSheet.tsx:396 | 待验 |  |
@@ -775,7 +781,7 @@
 | 外壳 | `context-bar` | shell/ContextBar.tsx:345 | 待验 |  |
 | 外壳 | `context-bar-header` | shell/MainLayout.tsx:461 | 待验 |  |
 | 外壳 | `context-bar-sub` | shell/ContextBar.tsx:273 | 待验 |  |
-| 外壳 | `context-new-download` | shell/ContextBarActions.tsx:49 | OK | BUG-935 · shot_bug935_proxy.cjs 04 shot; nav by testid |
+| 外壳 | `context-new-download` | shell/ContextBarActions.tsx:49 | OK | BUG-935 · shot_bug935_proxy.cjs 06 shot（对话框徽标）; nav by testid |
 | 外壳 | `download-chevron` | shell/Sidebar.tsx:356 | 待验 |  |
 | 外壳 | `engine-status-close` | shell/EngineStatusPopover.tsx:138 | 待验 |  |
 | 外壳 | `engine-status-contract` | shell/EngineStatusPopover.tsx:177 | 待验 |  |
@@ -816,6 +822,15 @@
 | 外壳 | `nav-share` | shell/Sidebar.tsx:514 | 待验 |  |
 | 外壳 | `nav-tg` | shell/Sidebar.tsx:467 | 待验 |  |
 | 外壳 | `nav-transcode` | shell/Sidebar.tsx:477 | 待验 |  |
+| 外壳 | `notification-badge` | shell/NotificationCenter.tsx:44 | 待验 |  |
+| 外壳 | `notification-bell` | shell/NotificationCenter.tsx:38 | 待验 |  |
+| 外壳 | `notification-clear` | shell/NotificationCenter.tsx:63 | 待验 |  |
+| 外壳 | `notification-empty` | shell/NotificationCenter.tsx:70 | 待验 |  |
+| 外壳 | `notification-list` | shell/NotificationCenter.tsx:55 | 待验 |  |
+| 外壳 | `notification-row` | shell/NotificationCenter.tsx:142 | 待验 |  |
+| 外壳 | `notification-row-dismiss` | shell/NotificationCenter.tsx:169 | 待验 |  |
+| 外壳 | `notification-toast` | shell/NotificationCenter.tsx:101 | 待验 |  |
+| 外壳 | `notification-toast-close` | shell/NotificationCenter.tsx:121 | 待验 |  |
 | 外壳 | `page-filter` | shell/PageTemplate.tsx:89 | 待验 |  |
 | 外壳 | `page-primary-action` | shell/ContextBarSeriesActions.tsx:67 | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
 | 外壳 | `page-primary-action` | shell/PageTemplate.tsx:94 | 待验 |  |
@@ -937,12 +952,12 @@
 | 模块 | 入口数 | NG | OK | 待验 |
 | --- | --- | --- | --- | --- |
 | 媒体库 | 434 | 13 | 0 | 421 |
-| 设置 | 67 | 7 | 10 | 50 |
+| 设置 | 73 | 7 | 16 | 50 |
 | TG 插件 | 198 | 37 | 0 | 161 |
 | 下载 | 42 | 1 | 2 | 39 |
-| 外壳 | 87 | 3 | 2 | 82 |
+| 外壳 | 96 | 3 | 2 | 91 |
 | 其它 | 78 | 0 | 0 | 78 |
-| **合计** | **906** | **61** | **14** | **831** |
+| **合计** | **921** | **61** | **20** | **840** |
 
 ## 同一文件内重复的 testid
 

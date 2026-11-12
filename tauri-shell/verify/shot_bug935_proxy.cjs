@@ -2,15 +2,17 @@
 /**
  * BUG-935 截图证据（真实栈 + 真实浏览器，零依赖 CDP）。
  *
- * 第四次裁定模型：**一份统一代理地址 + 每个通道三档互斥**（直连 / 使用统一地址 /
- * 独立设置）。顶层策略二选一与总开关已删除。
+ * 第五次裁定模型：**顶层「全局统一 ⇄ 独立配置」互斥排他**。
+ *   - 全局模式：一份地址 + 一个总开关统一接管，通道区结构性锁定、禁止各插件单独配置；
+ *   - 独立模式：才显示两条通道各自的 direct / global / custom 三档。
  *
  * 导航：nav-settings → settings-tab-network → data-sec="network-proxy"
- * 锚点：proxy-address-section / proxy-address-url
- *       / download-proxy-section / tg-proxy-section / proxy-effective-section
- *       / nav-download → context-new-download → add-dialog-proxy-source
+ * 锚点：proxy-strategy-section / proxy-strategy-global / proxy-strategy-independent
+ *       / global-proxy-section / global-proxy-toggle / proxy-channels-locked
+ *       / download-proxy-section / tg-proxy-section / proxy-address-url
+ *       / nav-download → context-new-download → add-dialog-proxy-badge
  *
- * 数据安全：只读 UI + 点击档位按钮 + 填输入框（仅改本地 UI 状态，不触发保存 PUT），
+ * 数据安全：只读 UI + 点击按钮 + 填输入框（仅改本地编辑态，不触发保存 PUT），
  * 不改库、不改服务端。每张截图都带结构断言，装回旧实现即抛错（不恒绿）。
  */
 const path = require('node:path')
@@ -32,7 +34,7 @@ async function clickSel(page, sel, { timeout = 20000 } = {}) {
   const started = Date.now()
   while (Date.now() - started < timeout) {
     const hit = await page.evaluate((s) => {
-      // 侧栏 nav-* 存在两份（宽/窄态）：只点当前可见的那一份，避免命中隐藏副本。
+      // 侧栏 nav-* 存在两份（宽/窄态）：只点当前可见的那一份。
       const els = Array.from(document.querySelectorAll(s))
       const el = els.find((e) => e.offsetParent !== null) || els[0]
       if (!el) return false
@@ -70,9 +72,10 @@ async function setInput(page, sel, value) {
 async function struct(page) {
   return page.evaluate(() => {
     const ids = [
-      'proxy-address-section', 'proxy-address-url',
-      'download-proxy-section', 'tg-proxy-section', 'proxy-effective-section',
-      'proxy-strategy-section', 'global-proxy-section', 'proxy-users-section',
+      'proxy-strategy-section', 'proxy-strategy-global', 'proxy-strategy-independent',
+      'global-proxy-section', 'global-proxy-toggle', 'proxy-channels-locked',
+      'proxy-address-section', 'proxy-address-url', 'proxy-effective-section',
+      'download-proxy-section', 'tg-proxy-section',
     ]
     const found = {}
     for (const id of ids) found[id] = document.querySelectorAll(`[data-testid="${id}"]`).length
@@ -82,6 +85,9 @@ async function struct(page) {
     }
     return {
       found,
+      strategyGlobal: active('proxy-strategy-global'),
+      strategyIndependent: active('proxy-strategy-independent'),
+      globalToggle: active('global-proxy-toggle'),
       dlDirect: active('download-proxy-direct'),
       dlGlobal: active('download-proxy-global'),
       dlCustom: active('download-proxy-custom'),
@@ -106,56 +112,83 @@ async function struct(page) {
     await waitFor(page, '[data-sec="network-proxy"]', 25000)
     await delay(800)
 
-    // ① 默认：一份统一地址 + 两条通道三档，顶层策略二选一必须已消失。
+    // ① 缺省必须是「全局统一」：模式显式可见、通道区锁定、没有任何 per-channel 选择器。
     let s = await struct(page)
-    assert(s.found['proxy-address-section'] === 1, 'one unified address section')
-    assert(s.found['download-proxy-section'] === 1, 'download channel picker')
-    assert(s.found['tg-proxy-section'] === 1, 'TG channel picker')
-    assert(s.found['proxy-strategy-section'] === 0, 'top-level strategy buttons removed')
-    assert(s.found['global-proxy-section'] === 0, 'master global switch removed')
-    assert(s.found['proxy-users-section'] === 0, 'independent-mode wrapper removed')
-    assert(s.dlDirect === 'true' && s.tgDirect === 'true', 'both channels default to direct')
-    assert(s.customInputs === 0, 'custom address inputs hidden unless custom is selected')
-    await page.screenshot(path.join(SHOTS, '01-one-address-three-modes.png'))
-    console.log('shot: 01-one-address-three-modes.png')
+    assert(s.found['proxy-strategy-section'] === 1, 'exclusive mode picker present')
+    assert(s.found['proxy-strategy-global'] === 1 && s.found['proxy-strategy-independent'] === 1,
+      'both exclusive modes are visible')
+    assert(s.strategyGlobal === 'true' && s.strategyIndependent === 'false',
+      'default is Global, never "neither"')
+    assert(s.found['global-proxy-section'] === 1 && s.globalToggle === 'false',
+      'global switch present and off')
+    assert(s.found['proxy-channels-locked'] === 1, 'channels locked in Global mode')
+    assert(s.found['download-proxy-section'] === 0 && s.found['tg-proxy-section'] === 0,
+      'no per-channel picker in Global mode')
+    assert(s.customInputs === 0, 'no per-channel address input in Global mode')
+    await page.screenshot(path.join(SHOTS, '01-global-default.png'))
+    console.log('shot: 01-global-default.png')
 
-    // ② 最常见需求：TG 有代理才能下、普通下载不走 —— 只填一份地址，TG 选「使用统一地址」。
+    // ② 全局开代理：只填一份地址 + 点总开关，两条通道由全局接管，仍不许单独配置。
     assert(await setInput(page, '[data-testid="proxy-address-url"]', 'http://127.0.0.1:7897'),
       'unified address input present')
-    assert(await clickSel(page, '[data-testid="tg-proxy-global"]'), 'TG global button')
+    assert(await clickSel(page, '[data-testid="global-proxy-toggle"]'), 'global switch clicked')
     await delay(500)
     s = await struct(page)
-    assert(s.addr === 'http://127.0.0.1:7897', 'unified address entered once')
+    assert(s.addr === 'http://127.0.0.1:7897', 'one address entered once')
+    assert(s.globalToggle === 'true' && s.strategyGlobal === 'true', 'proxy on, still Global')
+    assert(s.found['proxy-channels-locked'] === 1 && s.found['download-proxy-section'] === 0,
+      'channels stay locked after turning the switch on')
+    await page.screenshot(path.join(SHOTS, '02-global-enabled.png'))
+    console.log('shot: 02-global-enabled.png')
+
+    // ③ 切到「独立配置」：排他的另一态；通道三档出现，总开关区消失。
+    assert(await clickSel(page, '[data-testid="proxy-strategy-independent"]'),
+      'independent mode button')
+    await delay(500)
+    s = await struct(page)
+    assert(s.strategyIndependent === 'true' && s.strategyGlobal === 'false',
+      'modes are mutually exclusive')
+    assert(s.found['proxy-channels-locked'] === 0, 'lock removed in Independent mode')
+    assert(s.found['download-proxy-section'] === 1 && s.found['tg-proxy-section'] === 1,
+      'both channel pickers appear')
+    assert(s.found['global-proxy-section'] === 0, 'global switch hidden in Independent mode')
+    assert(s.dlDirect === 'true' && s.tgDirect === 'true', 'both channels default to direct')
+    await page.screenshot(path.join(SHOTS, '03-independent-default.png'))
+    console.log('shot: 03-independent-default.png')
+
+    // ④ 常见分流：TG 使用统一地址、普通下载直连 —— 仍只填过一次地址。
+    assert(await clickSel(page, '[data-testid="tg-proxy-global"]'), 'TG uses unified address')
+    await delay(500)
+    s = await struct(page)
     assert(s.tgGlobal === 'true' && s.dlDirect === 'true',
       'TG inherits unified address while downloads stay direct')
-    await page.screenshot(path.join(SHOTS, '02-tg-proxy-download-direct.png'))
-    console.log('shot: 02-tg-proxy-download-direct.png')
+    assert(s.addr === 'http://127.0.0.1:7897', 'address is still the single one')
+    await page.screenshot(path.join(SHOTS, '04-independent-tg-only.png'))
+    console.log('shot: 04-independent-tg-only.png')
 
-    // ③ 下载侧「独立设置」：选中后才出现自己的地址输入框（罕见分支）。
+    // ⑤ 罕见分支：下载选「独立设置」后才出现第二个地址输入框。
     assert(await clickSel(page, '[data-testid="download-proxy-custom"]'), 'download custom button')
     await delay(500)
     s = await struct(page)
-    assert(s.dlCustom === 'true' && s.customInputs === 1, 'custom input appears only when selected')
-    await page.screenshot(path.join(SHOTS, '03-download-custom-address.png'))
-    console.log('shot: 03-download-custom-address.png')
+    assert(s.dlCustom === 'true' && s.customInputs === 1,
+      'custom input appears only when custom is selected')
+    await page.screenshot(path.join(SHOTS, '05-independent-download-custom.png'))
+    console.log('shot: 05-independent-download-custom.png')
 
-    // ④ 新建下载对话框：徽标由引擎 downloadMode 派生，不得写死「沿用全局」。
+    // ⑥ 新建下载对话框徽标由引擎 strategy 派生（截图不改服务端，故是「全局统一」）。
     await clickSel(page, '[data-testid="nav-download"]')
     await waitFor(page, '[data-testid="context-new-download"]', 20000)
     await clickSel(page, '[data-testid="context-new-download"]')
     await waitFor(page, '[data-testid="add-dialog-proxy-source"]', 20000)
     await delay(500)
-    await page.screenshot(path.join(SHOTS, '04-add-dialog-proxy-source.png'))
-    console.log('shot: 04-add-dialog-proxy-source.png')
+    await page.screenshot(path.join(SHOTS, '06-add-dialog-badge.png'))
+    console.log('shot: 06-add-dialog-badge.png')
 
     const badge = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="add-dialog-proxy-badge"]')
       return el ? el.textContent.trim() : null
     })
-    const derived = badge && (
-      /^(下载与插件|Downloads & plugins) · (直连|使用统一地址|独立设置|Direct|Use unified address|Custom)$/.test(badge) ||
-      /配置不可用|config unavailable|Unknown/i.test(badge)
-    )
+    const derived = badge && /^(下载与插件|Downloads & plugins) · (全局统一|独立配置|直连|使用统一地址|独立设置|Global unified|Independent|Direct|Use unified address|Custom)$/.test(badge)
     console.log('badge:', badge, 'derived:', Boolean(derived))
     assert(derived, 'add-dialog proxy badge is not engine-derived: ' + badge)
   } finally {
