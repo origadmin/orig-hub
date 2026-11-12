@@ -6,6 +6,9 @@
 | 脚本 | 域 | 档位 |
 |---|---|---|
 | smoke.cjs | 通用（三端口+文件域渲染+统一快照） | S1 |
+| ../../scripts/verify_bug935_proxy_split.py | engine/daemon + shell/settings（BUG-935 v4「一份统一地址 + 每通道 direct/global/custom 三档互斥」：A0–A12 真栈 live matrix —— 新 wire 八字段齐备 / 旧 strategy·globalEnabled·globalUrl·mode 清零 / 两通道共址 / 下载直连+TG 走统一地址 / 下载走统一地址+TG 直连 / 两通道 custom 各走各的 / 一侧 custom 一侧 global 无混合回落 / 三类非法写 400 且零副作用 / defaults 同形 / 夹具逐字段自清；B1–B9 静态门统一地址唯一、三档选择器、禁用条件、验证按钮、persist 全字段、对话框徽标派生、i18n、TS 契约、interfaces.md §2.4；`--self-test` C1–C12 装回旧实现必红；**run 22/22、self-test 34/34**） | S2 |
+| ../../scripts/verify_zero_876_tg_proxy.py | engine/daemon + shell/settings（BUG-876「配置代理必须真生效」静态链：A1–A6 三档模型/统一地址/五个 TOML 键/env/`channel_url()`；B1–B4 `resolve_tg_env()` 三档 + 来源标签同源 + 无 `tg/config.json` 回落；C1–C8 请求体、前后 `resolve_tg_env()`、同写锁、重启、diag 回读、`proxy_out()`、400 零副作用；D1–D6 前端；E1–E2 契约文档；`--self-test` 7 项反向突变必红；26/26 + 7/7） | S2 |
+| shot_bug935_proxy.cjs | shell/settings + shell/download（BUG-935 v4 CDP 真截图：`nav-settings → settings-tab-network → [data-sec=network-proxy]` 全 testid 导航；结构断言统一地址区 1 个 / 两通道三档各 1 组 / 顶层策略区·总开关·独立模式包裹全 0 / 默认两通道 direct / custom 输入框数为 0；四张图 —— 默认一份地址三档、TG 走统一地址而下载直连、下载 custom 才出现第二地址框、新建下载徽标由引擎 `downloadMode` 派生；证据 `verify_shots/bug935/01-one-address-three-modes.png` … `04-add-dialog-proxy-source.png`） | S2 |
 | verify_bug907_proxy_support.cjs | engine/plugins + shell/settings（BUG-907 `proxy_support` 三态：静态契约 + 三组反向变异、release 与 `bin/*.pending` sha256 对账、真实 `/api/config` 显式分状态；CDP `addScriptToEvaluateOnNewDocument` 注入 `/api/config` 数据夹具驱动真 React —— ffmpeg none 隐藏 / ytdlp optional 显示 / ffmpeg=optional 反向变异出现 / 全 none 消失，三张真截图；引擎未 apply 时 `ENGINE_PENDING` 不假绿，`BUG907_REQUIRE_ENGINE=1` 强制；33/33） | S2 |
 | verify_bug908_recache_gap.cjs | engine/daemon（BUG-908 recache-gap 恒 503：零夹具探针 POST 不存在剧集 id —— 旧二进制任何 id 恒 503 `no MTProto client in daemon`，新 proxy 应 404 `series not found`；静态契约含 proxy 不调 `ensure_authorized` + 装回旧 handler 判红；产物 sha256 对账；未 apply 时 `ENGINE_PENDING`，`BUG908_REQUIRE_ENGINE=1` 强制；12/12） | S2 |
 | verify_bug909_move_button_hitarea.cjs | shell/tg（BUG-909 缓存入库 ▲▼ 命中区：真实弹窗 14 颗按钮 `getBoundingClientRect` 全 28×28 ≥26；反向变异在真 DOM 装回**完整旧实现**（旧类 + Unicode 字形，BUG-914 后只换类会假绿）退化为 <20px 判红、恢复后再测；vite 模块码反向变异；真截图 2 张；无 TG 夹具 `NO_FIXTURE` exit 2 不假绿；15/15） | S2 |
@@ -416,3 +419,18 @@
 
 替代覆盖：`verify_bug866_native_rate.cjs` 的 D1–D4（入口必须已撤）+ C1–C6（首播直投必须流畅）。
 恢复预烤时按 BUG-866 记录的顺序还原（`BAKE_RETIRED=false` + 恢复两处注册 + 前端调用），上述脚本才重新有效。
+
+## 随 BUG-935 v4 代理模型下线（2026-11-12，不得再作门禁）
+
+用户第四次裁定「一份统一代理地址 + 每条通道 direct/global/custom 三档互斥」后，v3 的
+`strategy=global/independent`、`global_enabled`、`global_url`、`mode/url`、
+`tgMode=inherit` 与 `tg/config.json proxy` 第四真源回落全部撤除。
+下列脚本断言的是**已撤掉的 wire**，跑它必然是红 —— 不是回归，是缺了被测对象；
+它也从未进入 S2 清单，只作为 BUG-876/929 历史证据保留，**不要再列入清单**：
+
+| 脚本 | 断言的是 | 现状 |
+|---|---|---|
+| verify_bug876_929_live_stack.cjs | `PUT /api/config/proxy` 的 `mode/url/tgMode`，`inherit` 回落 `tg/config.json proxy` | 端点只收 `{proxyUrl,downloadMode,downloadUrl,tgMode,tgUrl}`；`tg/config.json proxy` 退役 |
+
+替代覆盖：`../../scripts/verify_bug935_proxy_split.py` A0–A12 真栈 live matrix（含 A8–A10 拒绝路径零副作用）+ `--self-test` C1–C12；`../../scripts/verify_zero_876_tg_proxy.py` 26 项静态链；`shot_bug935_proxy.cjs` 四张 CDP 真截图。
+`docs/standards/interfaces.md` §2.4 第 8 条的证据引用已同步从本历史脚本改指 `verify_bug935_proxy_split.py` A8/A9/A10。
