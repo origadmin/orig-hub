@@ -85,11 +85,20 @@ export function isCacheStopped(status: string): boolean {
   return !isCacheActive(status) && status !== 'done'
 }
 
-/** 排行序：在传 → 停滞 → 已结束。 */
+/**
+ * 排行序：在传 → 暂停 → 停滞 → 已结束。
+ *
+ * BUG-944：原实现 `paused` 既不在 `isCacheActive`（仅 queued/running）也不在
+ * `isCacheStalled`（仅 failed/interrupted），落入兜底 `return 2`，与 `done`/
+ * `cancelled` 同档 ⇒ 暂停组在「全部下载」沉底、用户难定位。用户裁定：下载中置顶，
+ * 暂停项紧随其后（属最新）、其余在下。故为 `paused` 单设一档（1），置于在传(0)之下、
+ * 停滞(2)/已结束(3)之上。仅改排序档位，不影响「已暂停」桶与 rep 选取。
+ */
 function rank(status: string): number {
   if (isCacheActive(status)) return 0
-  if (isCacheStalled(status)) return 1
-  return 2
+  if (status === 'paused') return 1
+  if (isCacheStalled(status)) return 2
+  return 3
 }
 
 /**
