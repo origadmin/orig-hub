@@ -46,7 +46,7 @@ export const ContextBarActions = memo(function ContextBarActions({
 
   return (
     <>
-      <Button size="sm" onClick={onNewDownload}>
+      <Button size="sm" onClick={onNewDownload} data-testid="context-new-download">
         <svg
           className="mr-1 h-3.5 w-3.5"
           fill="none"

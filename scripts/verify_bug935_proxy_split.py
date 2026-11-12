@@ -26,6 +26,13 @@ BUG = "BUG-935"
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.environ.get("ORIG_DAEMON_BASE", "http://127.0.0.1:19786")
 PANEL = os.path.join(REPO_ROOT, "tauri-shell", "src", "components", "SettingsPanel.tsx")
+ADD_DIALOG = os.path.join(
+    REPO_ROOT, "tauri-shell", "src", "domains", "download", "AddDownloadDialog.tsx"
+)
+LOCALES = [
+    os.path.join(REPO_ROOT, "tauri-shell", "src", "i18n", "locales", name)
+    for name in ("zh-CN.json", "en-US.json")
+]
 
 results = []
 
@@ -299,6 +306,44 @@ def live_matrix():
     return ok
 
 
+def b7_ok(dlg):
+    """新建下载对话框的代理显示值必须由引擎 proxy 视图派生（纯判据，供反向证伪复用）。"""
+    return all(
+        s in dlg
+        for s in (
+            'data-testid="add-dialog-proxy-source"',
+            'data-testid="add-dialog-proxy-badge"',
+            "setProxyView(c.proxy ?? null)",
+            "proxyView.strategy === 'independent'",
+            "download.addDialog.proxyHint",
+            "download.slot.proxyConfigUnknown",
+        )
+    ) and all(
+        s not in dlg
+        for s in (
+            "add-dialog-proxy-follows-global",
+            "download.addDialog.proxyFollowGlobal",
+            "download.addDialog.proxyGlobal",
+            "proxyFollowGlobal",
+        )
+    )
+
+
+def b8_ok(zh, en):
+    """两语种只保留互斥模型文案（纯判据，供反向证伪复用）。"""
+    stale_keys = (
+        '"download.addDialog.proxyFollowGlobal"',
+        '"download.addDialog.proxyGlobal"',
+        '"download.addDialog.proxyCustom"',
+        '"download.addDialog.proxySpecify"',
+    )
+    return (
+        '"download.addDialog.proxyHint"' in zh
+        and '"download.addDialog.proxyHint"' in en
+        and all(s not in zh and s not in en for s in stale_keys)
+    )
+
+
 def frontend_checks():
     src = read_text(PANEL)
     ok = True
@@ -369,6 +414,22 @@ def frontend_checks():
         "disabled={proxyVerifying || !effectiveVerifyUrl()}" in src,
         "验证的是当前策略下真正会生效的那份地址",
     )
+
+    # B7 新建下载对话框：显示值必须来自引擎 proxy 视图，不得写死「沿用全局」。
+    # 独立模式下下载走自己的 mode/url，写死全局是 N4 信息错（上一版迭代残留）。
+    ok &= check(
+        "B7 新建下载对话框代理来源由引擎派生，无「沿用全局」假信息",
+        b7_ok(read_text(ADD_DIALOG)),
+        "取不到 ≠ 没有：引擎不可达时直出原因，不得编造「直连 / 沿用全局」",
+    )
+
+    # B8 两语种同步移除旧 follow / 单次覆盖文案，只留互斥模型的 proxyHint。
+    zh, en = (read_text(p) for p in LOCALES)
+    ok &= check(
+        "B8 两语种只保留互斥模型文案，旧 follow 文案已清除",
+        b8_ok(zh, en),
+        "旧文案会把互斥模型里不存在的第三态重新表达出来",
+    )
     return ok
 
 
@@ -415,6 +476,38 @@ def self_test():
             "(tgProxyMode === 'custom' && !tgProxyUrl.trim())" not in broken3,
             "注入生效",
         )
+
+    # C4 装回被否的旧实现：对话框写死「沿用全局」+ 旧 testid ⇒ B7 必红。
+    dlg = read_text(ADD_DIALOG)
+    ok &= check("C7 原实现下 B7 成立（判据不恒绿）", b7_ok(dlg), "正向基线")
+    legacy_dlg = dlg.replace(
+        'data-testid="add-dialog-proxy-source"',
+        'data-testid="add-dialog-proxy-follows-global"',
+        1,
+    ).replace(
+        "download.addDialog.proxyHint",
+        "download.addDialog.proxyGlobal",
+        1,
+    )
+    ok &= check(
+        "C8 装回写死「沿用全局」的旧实现后 B7 必然失败",
+        not b7_ok(legacy_dlg),
+        "反向证伪：静态假信息不得通过",
+    )
+
+    # C5 装回旧 follow 文案 ⇒ B8 必红。
+    zh, en = (read_text(p) for p in LOCALES)
+    ok &= check("C9 原实现下 B8 成立（判据不恒绿）", b8_ok(zh, en), "正向基线")
+    legacy_zh = zh.replace(
+        '"download.addDialog.proxyHint":',
+        '"download.addDialog.proxyFollowGlobal":',
+        1,
+    )
+    ok &= check(
+        "C10 装回旧 follow 文案后 B8 必然失败",
+        not b8_ok(legacy_zh, en),
+        "反向证伪：第三态文案不得通过",
+    )
     return ok
 
 

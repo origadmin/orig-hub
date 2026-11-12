@@ -6,6 +6,7 @@
  * 导航：nav-settings → settings-tab-network → data-sec="network-proxy"
  * 锚点：proxy-strategy-section / proxy-strategy-global / proxy-strategy-independent
  *       / global-proxy-section / download-proxy-section / tg-proxy-section
+ *       / nav-download → context-new-download → add-dialog-proxy-source
  *
  * 数据安全：只读 UI + 点击策略单选（仅改本地 UI 状态，不触发保存 PUT），不改库、不改服务端。
  */
@@ -24,7 +25,9 @@ async function clickSel(page, sel, { timeout = 20000 } = {}) {
   const started = Date.now()
   while (Date.now() - started < timeout) {
     const hit = await page.evaluate((s) => {
-      const el = document.querySelector(s)
+      // 侧栏 nav-* 存在两份（宽/窄态）：只点当前可见的那一份，避免命中隐藏副本。
+      const els = Array.from(document.querySelectorAll(s))
+      const el = els.find((e) => e.offsetParent !== null) || els[0]
       if (!el) return false
       el.scrollIntoView({ block: 'center' })
       el.click()
@@ -82,6 +85,27 @@ async function waitFor(page, sel, timeout = 25000) {
       await page.screenshot(path.join(SHOTS, '03-proxy-full-section.png'))
       console.log('shot: 03-proxy-full-section.png')
     }
+
+    // 新建下载对话框：代理显示值由引擎 proxy 视图派生（不再是写死的「沿用全局」）。
+    await clickSel(page, '[data-testid="nav-download"]')
+    await waitFor(page, '[data-testid="context-new-download"]', 20000)
+    await clickSel(page, '[data-testid="context-new-download"]')
+    await waitFor(page, '[data-testid="add-dialog-proxy-source"]', 20000)
+    await delay(500)
+    await page.screenshot(path.join(SHOTS, '04-add-dialog-proxy-source.png'))
+    console.log('shot: 04-add-dialog-proxy-source.png')
+
+    // 证据不只看图：徽标必须由引擎 proxy 视图派生，写死的「沿用全局」必须判 FAIL。
+    const badge = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="add-dialog-proxy-badge"]')
+      return el ? el.textContent.trim() : null
+    })
+    const derived =
+      badge &&
+      /^(全局模式|独立模式|Global mode|Independent mode) · /.test(badge) ||
+      (badge && /配置不可用|config unavailable|Unknown/i.test(badge))
+    console.log('badge:', badge, 'derived:', Boolean(derived))
+    if (!derived) throw new Error('add-dialog proxy badge is not engine-derived: ' + badge)
   } finally {
     await browser.close()
   }

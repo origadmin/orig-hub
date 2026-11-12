@@ -11,6 +11,7 @@ import {
 import { Switch } from '../../components/ui/switch'
 import { useStore } from '../../store/useStore'
 import { getConfig } from '../../api/daemon'
+import type { ProxyView } from '../../api/daemon'
 import { filenameFromUrl } from '../../lib/utils'
 import { useTranslation } from '../../i18n'
 
@@ -40,8 +41,10 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   const [classify, setClassify] = useState(settings.autoClassify)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [overwrite, setOverwrite] = useState(false)
-  // BUG-935 全局排他：下载没有独立代理配置，一律沿用设置页的全局代理。
-  // 旧的「跟随全局 / 指定代理」二态会产出第二份地址，已从本对话框移除。
+  // BUG-935 最终互斥模型：本对话框不提供单次覆盖入口，代理来源由引擎
+  // GET /api/config 的 proxy 视图唯一决定（全局 / 独立二选一）。显示值必须
+  // 从引擎派生，禁止写死「沿用全局」——独立模式下那是假信息。
+  const [proxyView, setProxyView] = useState<ProxyView | null>(null)
   // 内容默认根（用户 2026-10-19 裁定「禁止往C盘写入任何数据,所有内容应该写D盘」
   // ⇒ Windows 恒 `D:\OrigDown`）：未显式指定保存目录时作占位/回退。
   const [defaultDir, setDefaultDir] = useState('')
@@ -50,11 +53,35 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   useEffect(() => {
     if (!open) return
     getConfig()
-      .then((c) => setDefaultDir(c.default_download_dir ?? ''))
-      .catch(() => {})
+      .then((c) => {
+        setDefaultDir(c.default_download_dir ?? '')
+        setProxyView(c.proxy ?? null)
+      })
+      .catch(() => {
+        // 取不到 ≠ 没有：不编造生效值，交给下面的 badge 直出不可用原因。
+        setProxyView(null)
+      })
   }, [open])
 
   if (!open) return null
+
+  // 显示值由引擎 proxy 视图派生：全局模式看开关，独立模式看下载侧 mode。
+  // 引擎不可达时直出原因，绝不把「取不到」渲染成「直连 / 沿用全局」。
+  const proxyBadge = (() => {
+    if (!proxyView) return t('download.slot.proxyConfigUnknown')
+    if (proxyView.strategy === 'independent') {
+      const dl =
+        proxyView.mode === 'custom'
+          ? t('proxy.custom')
+          : proxyView.mode === 'system'
+            ? t('proxy.system')
+            : t('proxy.direct')
+      return `${t('proxy.strategy.independent')} · ${dl}`
+    }
+    return `${t('proxy.strategy.global')} · ${
+      proxyView.globalEnabled ? t('proxy.global.on') : t('proxy.global.off')
+    }`
+  })()
 
   const handleUrlChange = (v: string) => {
     setUrl(v)
@@ -225,19 +252,22 @@ export function AddDownloadDialog({ open, onClose }: Props) {
             )}
           </div>
 
-          {/* BUG-935 全局排他：下载只读沿用全局代理，不再提供单次覆盖入口 */}
+          {/* BUG-935 互斥模型：显示值来自引擎 proxy 视图，不写死「沿用全局」 */}
           <div
             className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-2/40 p-2.5"
-            data-testid="add-dialog-proxy-follows-global"
+            data-testid="add-dialog-proxy-source"
           >
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-fg-mid">{t('download.addDialog.proxy')}</p>
               <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
-                {t('download.addDialog.proxyGlobal')}
+                {t('download.addDialog.proxyHint')}
               </p>
             </div>
-            <span className="shrink-0 rounded bg-surface px-2 py-0.5 text-[11px] text-muted">
-              {t('download.addDialog.proxyFollowGlobal')}
+            <span
+              className="shrink-0 rounded bg-surface px-2 py-0.5 text-[11px] text-muted"
+              data-testid="add-dialog-proxy-badge"
+            >
+              {proxyBadge}
             </span>
           </div>
 
