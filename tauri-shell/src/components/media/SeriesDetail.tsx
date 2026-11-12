@@ -66,6 +66,7 @@ import { EpisodePlayStateDot } from './episodePlayState'
 import { SourceCompareDialog } from './SourceCompareDialog'
 import { CollectionPackDialog } from './CollectionPackDialog'
 import { NativeSelect } from '../ui/select'
+import { Input } from '../ui/input'
 import type { TranscodeFailMap } from './episodePlayState'
 
 
@@ -4789,25 +4790,28 @@ export function SeriesDetail(props: {
               <span className="shrink-0 text-[11px] text-muted">
                 {t('media.series.moveSlotSeason')}
               </span>
-              <input
+              {/* BUG-955：季号/集号必须走统一 Input 模板（BUG-634 同判例——裸
+                  type=number 的原生 spinner 会挤进框内，手写边框与模板割裂）。
+                  宽度 `w-16` 是布局类，模板允许；spinner 抑制由模板统一负责。 */}
+              <Input
                 type="number"
                 min={1}
                 value={moveTargetSeason}
                 disabled={moving}
                 onChange={(e) => setMoveTargetSeason(Math.max(1, Number(e.target.value) || 1))}
-                className="w-16 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                className="w-16"
                 data-testid="series-move-target-season"
               />
               <span className="shrink-0 text-[11px] text-muted">
                 {t('media.series.moveSlotEpisode')}
               </span>
-              <input
+              <Input
                 type="number"
                 min={1}
                 value={moveTargetEpisodeNo}
                 disabled={moving}
                 onChange={(e) => setMoveTargetEpisodeNo(Math.max(1, Number(e.target.value) || 1))}
-                className="w-16 rounded border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-fg-strong"
+                className="w-16"
                 data-testid="series-move-target-episode"
               />
             </div>

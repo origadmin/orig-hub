@@ -29,6 +29,7 @@ import { Button } from '../components/ui/button'
 import { Progress } from '../components/ui/progress'
 import { SectionCard } from '../components/ui/section-card'
 import { NativeSelect } from '../components/ui/select'
+import { Input } from '../components/ui/input'
 import { PageError } from './PageTemplate'
 
 /** 组件白名单（与服务端 `plugins::UI_COMPONENT_TYPES` 同一份口径）。 */
@@ -457,8 +458,6 @@ function FormLayout({
               )
             }
             const v = values[f.key]
-            const common =
-              'w-full rounded-md border border-border-subtle bg-surface px-2 py-1.5 text-xs text-fg-strong outline-none focus:border-accent'
             return (
               <label key={f.key} className="flex flex-col gap-1" data-testid={`plugin-field-${f.key}`}>
                 <span className="text-xs text-fg-soft">{f.label ?? f.key}</span>
@@ -484,18 +483,22 @@ function FormLayout({
                     onChange={(e) => setValues((s) => ({ ...s, [f.key]: e.target.checked }))}
                   />
                 ) : f.type === 'number' ? (
-                  <input
-                    className={common}
+                  /* BUG-955：数字字段收口到统一 Input 模板（裸 type=number 的原生
+                     spinner 与手写边框都是模板违规，与全仓输入框必须出自统一模板裁定相悖）。 */
+                  <Input
                     type="number"
                     value={String(v ?? '')}
                     onChange={(e) => setValues((s) => ({ ...s, [f.key]: Number(e.target.value) }))}
+                    aria-label={f.label ?? f.key}
                   />
                 ) : (
-                  <input
-                    className={common}
+                  /* BUG-955：文本字段同样收口到统一 Input 模板（原手写 common 类
+                     是调用方单独配样式，违反「所有输入框出自统一模板」裁定）。 */
+                  <Input
                     type="text"
                     value={String(v ?? '')}
                     onChange={(e) => setValues((s) => ({ ...s, [f.key]: e.target.value }))}
+                    aria-label={f.label ?? f.key}
                   />
                 )}
               </label>

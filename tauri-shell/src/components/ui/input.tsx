@@ -44,6 +44,19 @@ function stripSizing(cls?: string): string {
 export const INLINE_CONTROL_GEOMETRY =
   'h-[19px] rounded border px-1.5 py-0 font-mono text-[11px] leading-none tabular-nums'
 
+/**
+ * ★ BUG-955（用户 2026-11-13：「上下调整按钮样式不统一.这个连框都不统一了.
+ * 没有统一样式模板吗? 所有组件必须出自统一模板」）
+ *
+ * 原生 number spinner（WebView2 hover/聚焦时挤进框内的上下箭头）是**模板层缺陷**，
+ * 不是调用方缺陷：只要 `type="number"` 存在，裸 input 和模板 Input 都会长箭头。
+ * 修法做在模板唯一出口——所有经模板渲染的输入框一律抑制原生 spinner
+ * （`appearance: textfield` + 去掉 WebKit 内外箭头），调用方无需、也不允许各自处理。
+ * 调用方要步进按钮属于**新组件**（带样式的 stepper），不属于裸 spinner。
+ */
+const NO_NATIVE_SPINNER =
+  '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
+
 function variantClass(variant: 'sm' | 'inline'): string {
   if (variant === 'inline') {
     // 宽度不给 `w-full`（调用方给 `w-10` 这类布局类，两者同属性会互相打架）。
@@ -81,6 +94,7 @@ export const Input = React.forwardRef<
       // 顺序，两个都写的时候 `rounded-md` 恒胜 ⇒ 裸变体会静默留下 12px 圆角
       // （BUG-860 验收 A 段实测 radius=12 才发现的）。
       'text-fg-strong placeholder:text-muted disabled:opacity-50 transition-colors',
+      NO_NATIVE_SPINNER,
       variantClass(variant),
       bare
         ? 'rounded-none border-0 bg-transparent px-0 py-0 focus-visible:outline-none'
