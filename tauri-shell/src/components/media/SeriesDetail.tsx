@@ -433,6 +433,11 @@ export function SeriesDetail(props: {
    * 打开剧集详情并把右栏停在这一集 —— 用户点的是一条内容，停在第一集等于又跳错一次。
    */
   initialFocusItemId?: number | null
+  /** BUG-937：来源离线（非阻断）提示。详情视图内、工具条之下渲染（主次：工具栏在上、
+   *  提示在下）；列表/网格视图由 MediaLibraryPanel 顶部横幅承载，不传此 prop。 */
+  sourceOffline?: { labels: string }
+  /** BUG-937：重连来源后端（同 MediaLibraryPanel 的 reconnectSources）。 */
+  onReconnectSource?: () => void
 }) {
   const { t } = useTranslation()
   const { detail, tags, onError, onChanged } = props
@@ -1957,7 +1962,7 @@ export function SeriesDetail(props: {
         */}
         <div
           data-testid="series-actions-row"
-          className="col-span-full flex min-w-0 shrink-0 items-center justify-start gap-1 border-b border-border-subtle/40 px-1 py-1"
+          className="col-span-full flex min-w-0 shrink-0 flex-col gap-1 border-b border-border-subtle/40 px-1 py-1"
         >
           <div
             className="flex min-w-0 flex-wrap items-center gap-1"
@@ -1966,31 +1971,33 @@ export function SeriesDetail(props: {
             {/* BUG-704：整理 —— 归并错编的集 + 统一集标题（预览后才应用）。
                 放在合并/拆分之后、编辑之前：它属于「结构调整」组。 */}
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               onClick={openNormalize}
               title={t('media.series.normalizeHint')}
               aria-label={t('media.series.normalize')}
               data-testid="series-normalize"
             >
               <Wand2 className="h-4 w-4" />
+              {t('media.series.normalize')}
             </Button>
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               onClick={props.onMerge}
               title={t('media.series.mergeHint')}
               aria-label={t('media.series.merge')}
               data-testid="series-merge"
             >
               <GitMerge className="h-4 w-4" />
+              {t('media.series.merge')}
             </Button>
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               onClick={() => {
                 setSplitSelected([])
                 setSplitTitle('')
@@ -2001,47 +2008,51 @@ export function SeriesDetail(props: {
               data-testid="series-split"
             >
               <Scissors className="h-4 w-4" />
+              {t('media.series.split')}
             </Button>
             <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               onClick={() => setEditingSeries(true)}
               title={t('media.series.editMeta')}
               aria-label={t('media.series.editMeta')}
               data-testid="series-edit"
             >
               <Pencil className="h-4 w-4" />
+              {t('media.series.editMeta')}
             </Button>
             <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               onClick={() => openPack(detail.episodes.filter(isSelectableEp).map((e) => e.itemId))}
-              title="打包整部为单文件合集（.ohc）"
-              aria-label="打包整部为单文件合集"
+              title={t('media.series.packCollection')}
+              aria-label={t('media.series.packCollection')}
               data-testid="series-pack-collection"
             >
               <Package className="h-4 w-4" />
+              {t('media.series.packCollection')}
             </Button>
 
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               onClick={() => setOrganizeOpen(true)}
               title={t('media.seriesOrganize.openHint')}
               aria-label={t('media.seriesOrganize.open')}
               data-testid="series-organize-open"
             >
               <FolderTree className="h-4 w-4" />
+              {t('media.seriesOrganize.open')}
             </Button>
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               disabled={pickedEp.size === 0}
               onClick={() =>
                 openMove(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
@@ -2051,34 +2062,74 @@ export function SeriesDetail(props: {
               data-testid="series-move-selected"
             >
               <Link2 className="h-4 w-4" />
+              {t('media.series.moveToEpisode')}
             </Button>
             <Button
-              variant={TONE_VARIANT.secondary}
+              variant={TONE_VARIANT.subtle}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               disabled={pickedEp.size === 0}
               onClick={() =>
                 openPack(detail.episodes.filter((e) => pickedEp.has(e.id)).map((e) => e.itemId))
               }
-              title="把选中集打包为单文件合集（.ohc）"
-              aria-label={t('media.series.packSelected', { n: pickedEp.size })}
+              title={t('media.series.packChosen')}
+              aria-label={t('media.series.packChosen')}
               data-testid="series-pack-selected"
             >
               <Package className="h-4 w-4" />
+              {t('media.series.packChosen')}
             </Button>
 
             <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle/50" />
             <Button
               variant={TONE_VARIANT.danger}
               size="xs"
-              className="h-7 w-7 shrink-0 px-0"
+              className="h-7 shrink-0 px-2"
               onClick={props.onDeleteSeries}
               title={t('media.series.deleteHint')}
               aria-label={t('media.series.delete')}
               data-testid="series-delete"
             >
               <Trash2 className="h-4 w-4" />
+              {t('media.series.delete')}
             </Button>
+          </div>
+          {/* 详情视图顶部静态状态区（BUG-937 + 缺口条文本）：TG 离线提示与「组内缺口」
+              两行常驻、全部可见、不滚动/不轮播（持久状态不能隐藏）。缺口条的两颗动作按钮
+              （补全缺失 / 补缺口）留在选集器上方原位（series-gap-bar），此处只放文本。 */}
+          <div className="flex min-w-0 flex-col gap-1 pt-0.5 text-[11px] text-muted">
+            {props.sourceOffline ? (
+              <div className="flex items-center gap-2" data-testid="media-source-offline-banner">
+                <span className="min-w-0 flex-1 truncate">
+                  {t('media.sourceOfflineHint', { sources: props.sourceOffline.labels })}
+                </span>
+                {props.onReconnectSource ? (
+                  <Button
+                    size="xs"
+                    variant={TONE_VARIANT.toolbar}
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => void props.onReconnectSource!()}
+                  >
+                    {t('media.reconnectSource')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {(missingCount > 0 ||
+              (manifest != null && manifest.total > 0 && gapCount > 0)) ? (
+              <div className="flex items-center gap-1.5" data-testid="series-gap-status">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <span className="min-w-0 flex-1 truncate">
+                  {manifest != null && manifest.total > 0 && gapCount > 0
+                    ? t('media.series.gapBar', {
+                        gap: gapCount,
+                        total: manifest.total,
+                        slotted: manifest.slotted,
+                      })
+                    : t('media.series.cacheMissing', { n: missingCount })}
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
         {/* ============ 左栏：总览 + 选集器 ============ */}
@@ -2613,22 +2664,12 @@ export function SeriesDetail(props: {
           */}
           {missingCount > 0 || (manifest != null && manifest.total > 0 && gapCount > 0) ? (
             <div
-              className="flex items-center gap-2 rounded-md border border-border-subtle bg-surface-2/60 px-2 py-1.5 text-[11px] text-muted"
+              className="flex items-center gap-2 px-1 py-1"
               data-testid="series-gap-bar"
               data-gap={gapCount}
               data-total={manifest?.total ?? 0}
               data-missing={missingCount}
             >
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-              <span className="min-w-0 flex-1 truncate">
-                {manifest != null && manifest.total > 0 && gapCount > 0
-                  ? t('media.series.gapBar', {
-                      gap: gapCount,
-                      total: manifest.total,
-                      slotted: manifest.slotted,
-                    })
-                  : t('media.series.cacheMissing', { n: missingCount })}
-              </span>
               {missingCount > 0 ? (
                 <button
                   type="button"

@@ -1926,15 +1926,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         */}
         {!backendDown && hasDownSource ? (
           <div
-            className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 bg-surface-2/50 px-3 py-1.5 text-[11px] text-muted"
+            className="flex shrink-0 items-center gap-2 px-3 py-1 text-[11px] text-muted"
             data-testid="media-source-offline-banner"
           >
             <span className="min-w-0 flex-1 truncate">
               {t('media.sourceOfflineHint', { sources: downSourceLabels })}
             </span>
             <Button
-              size="sm"
-              variant={TONE_VARIANT.secondary}
+              size="xs"
+              variant={TONE_VARIANT.toolbar}
               className="h-6 px-2 text-[11px]"
               onClick={() => void reconnectSources()}
             >
