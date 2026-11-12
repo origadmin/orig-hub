@@ -395,7 +395,7 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
    `null`/缺省 = 沿用当前。让错误状态不可表达：任一通道为 `global` 而 `proxyUrl` 空
    ⇒ 400；`downloadMode=custom` 无 `downloadUrl` ⇒ 400；`tgMode=custom` 无 `tgUrl`
    ⇒ 400。绝不「本通道地址空了悄悄回落统一地址」。
-8. **拒绝路径零副作用**（真栈 `verify_bug876_929_live_stack.cjs` C10/C11d 实证）。
+8. **拒绝路径零副作用**（真栈 `scripts/verify_bug935_proxy_split.py` A8/A9/A10 实证）。
    400 必须在**任何字段赋值之前**判定：先从写锁内现有配置 + 请求里算出
    `next_dl_mode` / `next_tg_mode` / `next_unified` / `next_dl_url` / `next_tg_url`
    再校验，不合法就直接返回。若「先改 `cfg` 再校验」，写锁 drop 时半改状态已留在
