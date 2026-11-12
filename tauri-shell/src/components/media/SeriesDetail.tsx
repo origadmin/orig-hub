@@ -60,7 +60,7 @@ import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../../api/transcode'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
-import { cn } from '../../lib/utils'
+import { cn, formatBytes } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
 import { SourceCompareDialog } from './SourceCompareDialog'
 import { CollectionPackDialog } from './CollectionPackDialog'
@@ -241,6 +241,7 @@ import { Lightbox, type LightboxItem } from './Lightbox'
 import { TagToken } from './TagToken'
 import { CoverImage } from './CoverImage'
 import { Button, TONE_VARIANT } from '../ui/button'
+import { DialogShell } from '../ui/dialog'
 import { RowCheckbox } from '../ui/selection-bar'
 import { useTranslation } from '../../i18n'
 
@@ -505,6 +506,12 @@ export function SeriesDetail(props: {
     setPackIds(ids)
     setPackOpen(true)
   }, [])
+  /**
+   * BUG-940：分集行「转码」按钮不再直接入队 —— 改为弹出针对该集的单独处理窗，
+   * 展示视频信息并提供「转码（默认预设）/ 重建缓存」两个入口。按钮外观、位置、
+   * testid 完全不变，仅把点击行为从「直接入队」切换为「开弹窗」。
+   */
+  const [transcodeTarget, setTranscodeTarget] = useState<MediaEpisode | null>(null)
   /**
    * BUG-709：主图选择对话框。
    *
@@ -3002,13 +3009,13 @@ export function SeriesDetail(props: {
                         data-episode-id={ep.id}
                         onClick={(e: ReactMouseEvent) => {
                           e.stopPropagation()
-                          directEnqueue(ep.itemId)
+                          setTranscodeTarget(ep)
                         }}
                         onKeyDown={(e: ReactKeyboardEvent) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.stopPropagation()
                             e.preventDefault()
-                            directEnqueue(ep.itemId)
+                            setTranscodeTarget(ep)
                           }
                         }}
                         className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded transition-colors ${
@@ -4925,6 +4932,111 @@ export function SeriesDetail(props: {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {transcodeTarget ? (
+        <DialogShell
+          title={t('media.episode.transcodeDialogTitle')}
+          onClose={() => setTranscodeTarget(null)}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          shellClassName="w-full max-w-sm"
+          closeTestId="episode-transcode-dialog-close"
+        >
+          <div
+            className="w-full max-w-sm rounded-lg border border-border bg-surface p-4"
+            data-testid="episode-transcode-dialog"
+          >
+            <h2 className="text-base font-semibold text-fg-strong">
+              {t('media.episode.transcodeDialogTitle')}
+            </h2>
+
+            {/* BUG-940：只读展示该集主版本元数据；针对视频的单独功能从这里进入 */}
+            <div className="mt-3 space-y-1.5 text-[12px]">
+              <p className="text-[11px] text-muted">{t('media.episode.transcodeDialogInfo')}</p>
+              {(
+                [
+                  [t('media.episode.videoInfoTitle'), transcodeTarget.title ?? '—'],
+                  [
+                    t('media.episode.videoInfoDuration'),
+                    transcodeTarget.duration ? fmtDuration(transcodeTarget.duration) : '—',
+                  ],
+                  [
+                    t('media.episode.videoInfoSource'),
+                    transcodeTarget.source === 'tg'
+                      ? t('media.episode.sourceTg')
+                      : t('media.episode.sourceLocal'),
+                  ],
+                  [
+                    t('media.episode.videoInfoResolution'),
+                    transcodeTarget.width && transcodeTarget.height
+                      ? `${transcodeTarget.width}×${transcodeTarget.height}`
+                      : '—',
+                  ],
+                  [
+                    t('media.episode.videoInfoSize'),
+                    transcodeTarget.size ? formatBytes(transcodeTarget.size) : '—',
+                  ],
+                  [
+                    t('media.episode.videoInfoBitrate'),
+                    transcodeTarget.bitrateKbps ? `${transcodeTarget.bitrateKbps} kbps` : '—',
+                  ],
+                  [t('media.episode.videoInfoCache'), transcodeTarget.streamReady
+                    ? t('media.episode.cacheReady')
+                    : transcodeTarget.hasBytes
+                      ? t('media.episode.cacheBytesOnly')
+                      : t('media.episode.cacheNone')],
+                  [t('media.episode.videoInfoPath'), transcodeTarget.filePath ?? '—'],
+                ] as [string, string][]
+              ).map(([label, value]) => (
+                <div key={label} className="flex items-center justify-between gap-3">
+                  <span className="shrink-0 text-muted">{label}</span>
+                  <span className="truncate text-right text-fg-mid" title={value}>
+                    {value}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                onClick={() => {
+                  directEnqueue(transcodeTarget.itemId)
+                  setTranscodeTarget(null)
+                }}
+                data-testid="episode-transcode-run"
+              >
+                {t('media.episode.transcodePreset')}
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                onClick={() => {
+                  const id = transcodeTarget.itemId
+                  void (async () => {
+                    const r = await resetMediaStream(id)
+                    if (!r.ok) {
+                      props.onError?.(
+                        t('media.episode.transcodeRebuildFailed', undefined, '重建缓存失败'),
+                      )
+                    } else {
+                      setTranscodeFail((m) => {
+                        const next = { ...m }
+                        delete next[id]
+                        return next
+                      })
+                    }
+                    setTranscodeTarget(null)
+                  })()
+                }}
+                data-testid="episode-transcode-rebuild"
+              >
+                {t('media.episode.transcodeRebuild')}
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
       ) : null}
     </div>
   )
