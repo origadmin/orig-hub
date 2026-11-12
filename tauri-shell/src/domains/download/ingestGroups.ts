@@ -86,17 +86,26 @@ export function isCacheStopped(status: string): boolean {
 }
 
 /**
- * 排行序：在传 → 暂停 → 停滞 → 已结束。
+ * 排行序：在传 → 用户最近主动停止（暂停 / 取消）→ 停滞 → 已结束。
  *
  * BUG-944：原实现 `paused` 既不在 `isCacheActive`（仅 queued/running）也不在
  * `isCacheStalled`（仅 failed/interrupted），落入兜底 `return 2`，与 `done`/
  * `cancelled` 同档 ⇒ 暂停组在「全部下载」沉底、用户难定位。用户裁定：下载中置顶，
  * 暂停项紧随其后（属最新）、其余在下。故为 `paused` 单设一档（1），置于在传(0)之下、
  * 停滞(2)/已结束(3)之上。仅改排序档位，不影响「已暂停」桶与 rep 选取。
+ *
+ * BUG-947（BUG-944 复报，2026-11-13 用户裁定「取消后的顺序问题还是没解决」）：
+ * 用户原话「就像数据库这是作为最后一个更新的数据，理论上应该在非进行中任务的第一个，
+ * 而不是沉底」。已取证 `orig-media/src/store.rs::cancel_cache_task` 的 UPDATE 确实写了
+ * `updated_at = ?`，供给端有「最后更新」这个事实；断链在前端 —— `cancelled` 仍落
+ * 兜底 `return 3`，与 `done` 同档，被压在停滞(2)之下，视觉上就是沉底。
+ * 现把 `cancelled` 与 `paused` 并入同一「最近主动停止」档（1），同档内仍按
+ * `updatedAt` 倒序 ⇒ 最后一次写操作（取消）自然排在非进行中任务的第一位。
+ * 「运行中置顶」（BUG-860）与停滞档不受影响。
  */
 function rank(status: string): number {
   if (isCacheActive(status)) return 0
-  if (status === 'paused') return 1
+  if (status === 'paused' || status === 'cancelled') return 1
   if (isCacheStalled(status)) return 2
   return 3
 }
@@ -208,6 +217,66 @@ export function ingestEntryCounts(
   const total = manifest.entries.length
   const done = manifest.entries.filter((e) => e.hasBytes).length
   return { total, done, pending: total - done }
+}
+
+/**
+ * BUG-947：入库字节读数的**唯一真源**（「全部下载」折叠行 + 明细 Sheet 共用）。
+ *
+ * 后端 `orig-media/src/routes.rs::task_with_progress` 对同一份 `cache_dl_progress`
+ * 下发两把尺子：`progressBytes/progressBytesTotal` 是字节心跳（总量未知也如实下发，
+ * 只是把 total 置 null），`itemBytes/itemBytesTotal` 是条目内进度（要求 total>0）。
+ * 此前列表行只认后者、明细 Sheet 只认前者 ⇒ 两个面对同一任务算出两套读数；
+ * 叠加 `IngestGroupRow` 里 `??` 与 `?:` 混用不加括号的优先级陷阱，列表行的绿条
+ * 实际画的是 `done/total`（**任务计数口径**，BUG-793 已裁定不得冒充字节/条数），
+ * 于是「明细快完成、列表条一小截」。
+ *
+ * 收敛为一个纯函数：字节心跳优先、旧口径回退；`total === null` 表示服务端显式
+ * 「总量未知」，前端据此只报「已接收 X」而不拿 0 当分母（BUG-221 纪律）。
+ */
+export interface IngestByteReading {
+  bytes: number
+  /** `null` = 总量未知；不是 0，不参与百分比计算。 */
+  total: number | null
+}
+
+export function ingestByteReading(task: TgCacheTask): IngestByteReading | null {
+  if (typeof task.progressBytes === 'number') {
+    return {
+      bytes: task.progressBytes,
+      total:
+        typeof task.progressBytesTotal === 'number' && task.progressBytesTotal > 0
+          ? task.progressBytesTotal
+          : null,
+    }
+  }
+  if (typeof task.itemBytes === 'number') {
+    return {
+      bytes: task.itemBytes,
+      total:
+        typeof task.itemBytesTotal === 'number' && task.itemBytesTotal > 0
+          ? task.itemBytesTotal
+          : null,
+    }
+  }
+  return null
+}
+
+/**
+ * BUG-947：入库进度百分比的**唯一真源**，两处进度条都必须调这一个函数。
+ *
+ * 优先级：字节读数（有 total）→ 条目数占比；全程 clamp 到 0..100。
+ * 字节优先的理由见 `download-progress.md §2` / `download-row.md §3.1`：条目数
+ * 只在条目边界跳一次，一条 200MB 视频传几分钟期间条子全程冻结（BUG-181）。
+ * 与 `ingestEntryCounts` 同一手法 —— 两个呈现面共用一份判据，结构上杜绝再分叉。
+ */
+export function ingestProgressPct(task: TgCacheTask): number {
+  const reading = ingestByteReading(task)
+  if (reading?.total != null && reading.total > 0) {
+    return Math.min(100, Math.max(0, (reading.bytes / reading.total) * 100))
+  }
+  return task.total > 0
+    ? Math.min(100, Math.max(0, (task.done / task.total) * 100))
+    : 0
 }
 
 /** 概览口径（「笼统的数据」）：一批内容算**一个对象**，不是 N 条记录。 */

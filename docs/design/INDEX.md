@@ -54,6 +54,14 @@
 | 插件 / 转码 | `specs/feature-plugins.md` | ❌ 待补 | 暂查 `decisions/plugin-*` |
 | 设置 / 存储 | `specs/feature-settings.md` | ❌ 待补 | 暂查 `standards/context-actions.md` |
 
+> **★ 2026-11-13 下载完成后完整性裁定**：
+> [`decisions/download-integrity-verification-2026-11-13.md`](decisions/download-integrity-verification-2026-11-13.md)
+> —— 完整性拆成 **L 长度 / D 本地指纹 / E 源侧期望摘要** 三条正交判据；只有三者全成立才能叫「已校验」，
+> 只有 L∧D 时只能叫「已记录指纹」。普通下载 `orig-core/engine.rs` 已覆盖 L/D 但 UI 措辞越界；
+> TG 侧 `grammers.rs` 在 `finish_into_blob` 前缺 `bytes == total` 完成闸门（续传落地后短文件可能被判完成）。
+> A1–A5 最小改动清单与 10 条可反向证伪判据见该档 §4/§5；实现由 git-bug `BUG-949` 跟踪。
+> 检索入口：`specs/feature-download.md §7 / §13 / §14`；状态侧约束：`standards/download-status.md §1`。
+
 **示范 A：要查「下载的设计和实现逻辑」** → 打开 `specs/feature-download.md` → 读 §0 速查表 →
 按行跳到 `standards/download-api.md`（接口）/ `download-status.md`（状态）/
 `DownloadPanel.tsx`（组件）/ `data-refresh.md`（频率）。

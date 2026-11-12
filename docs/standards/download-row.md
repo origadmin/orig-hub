@@ -44,6 +44,25 @@ ref: docs/standards/download-progress.md（总进度按数量、子进度速度�
   下载行 `<Progress ... tone="success" animated={isActive} />`、入库组同。
 - 进度值仍是 `item.progress`（字节口径 0–100）；绿条只改颜色，不改语义。
 
+### 2.1 入库组进度：两个面必须共用同一个读数（BUG-947，2026-11-13）
+
+> 用户报障：「弹窗进度条已经快完成，全部下载进度条还没动」。同一份字节在两个面上
+> 出现了两个不同的数，等于界面在对账时说谎。
+
+- **唯一真源**：`domains/download/ingestGroups.ts` 的 `ingestByteReading(task)`（字节读数）
+  与 `ingestProgressPct(task)`（0–100 百分比）。「全部下载」折叠行 `IngestGroupRow.tsx`
+  与入库明细 `IngestDetailSheet.tsx` **都必须**直接调用这两个函数，禁止在组件内另写一套算法。
+- **字节口径优先**：有 `progressBytes / progressBytesTotal` 或 `itemBytes` 就用字节比；
+  只有在完全没有字节读数时才允许回退到任务计数口径 `task.done / task.total`。
+  用户裁定「应该统计的是下载的数据大小，而不是错误的大小」——**禁止**把 `done/total`
+  任务计数冒充传输进度。
+- **禁止优先级混写**：缺陷真身是
+  `const progress = byteProgress ?? latest.total > 0 ? … : 0`，`??` 优先级高于 `?:`，
+  实际解析成 `(byteProgress ?? (latest.total > 0)) ? … : 0`，字节读数被丢弃。
+  百分比计算一律走函数，组件里不得出现 `??` 与 `?:` 拼接的进度表达式。
+- **验收**：同一时刻折叠行与明细 Sheet 的 `data-value` 必须相等（真栈 DOM 断言）；
+  反向变异把旧表达式装回必判红。
+
 ## 3. 大小格式
 
 - 在途 / 暂停 / 排队 / 错误 / 取消：`已下载大小 / 文件大小`
@@ -77,3 +96,19 @@ ref: docs/standards/download-progress.md（总进度按数量、子进度速度�
 
 > 铁律：状态用 Badge 表达、进度用绿条表达、大小用文字表达，三者各司其职；
 > 「下载就是下载」，不得为了「看起来更丰富」把状态偷塞进进度条颜色或大小文案。
+
+## 5. 来源标签：链路身份，与状态正交（BUG-948，2026-11-13）
+
+> 用户裁定：「标签应该是用来标识是正常下载还是哪个插件的下载，毕竟逻辑完全不一样」。
+> 标签回答的是**这条任务走的是哪条下载链路**，不是「它现在处于什么状态」。
+
+- **状态 Badge 保持不动**（§4.1）：仍由 `statusMeta` 映射 6 个状态词，
+  `docs/standards/download-status.md` 是唯一状态集。**禁止**把链路身份塞进 Badge，
+  也**禁止**用颜色/文案把状态词改成「普通下载 / TG 入库」。
+- **来源标签在 `source` 区**（`TaskRow.tsx` 的 `badgesExtra` 与 Badge 是不同 DOM 区域）：
+  普通下载固定 `download.item.engineBadge`（中文「普通下载」/ 英文 `Direct download`），
+  TG / 插件下载按实际插件名标识（如「TG 入库」）。两种行形态对称、可一眼分辨。
+- **URL 不消失**：普通下载行仍显示原始 URL，标签在其左侧 `shrink-0`，URL 继续 `truncate`；
+  标签是新增维度，不是替换掉 URL。
+- **代理槽只给布尔结论**：入库明细的代理槽值域 = `使用代理 / 直连 / 未知（诊断不可用）`，
+  结构见 `value-slot-standard.md §1.4 / §3`；**不得**显示代理地址。

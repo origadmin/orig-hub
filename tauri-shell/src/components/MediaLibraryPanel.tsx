@@ -1172,8 +1172,14 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * BUG-539：落点由**媒体库**决定，而不是由流水线起播。
    * 用户点的是「**查看**」，动词决定了落点：
    *   - 条目属于剧集（video + seriesId）⇒ 打开**剧集详情**并聚焦该集（他要看「这批内容在库里的位置」）；
-   *   - 不属于剧集 ⇒ 落在内容列表（没有剧集结构可看，也不该顺手开播放器）。
+   *   - 不属于剧集 ⇒ **打开该条目自己的内容详情**（`ItemDetailDialog`，BUG-403 单击行的同一落地）。
    * 旧实现在 `useGoLibrary` 里先 `openViewer` 再切视图 —— 用户看到的是「点查看却进了播放页」。
+   *
+   * BUG-553 复报（2026-11-13 用户原话「应该跳转到媒体库->对应视频详情，而现在是跳转到媒体库」）：
+   * 此前非剧集分支只 `setView('items')`，连条目都没定位 —— 用户面对的是一整个列表，
+   * 找不到刚下载完的那一条。`ItemDetailDialog` 早已存在且接受裸 `MediaItem`
+   * （`fileFact` 可选），所以焦点消费直接 `setDetailItem(item)` 即可落到「对应详情」，
+   * 不起播、不改列表数据、不新增请求。剧集分支按 BUG-539 裁定保留不动。
    *
    * 播放仍然只能从「播放」入口发起（`openViewer`，BUG-490 唯一入口）。
    * 按 ref 现查而不是在当前页列表里找：列表受分页与筛选限制，**不在当前页不等于
@@ -1196,7 +1202,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           await openSeries(item.seriesId, item.id)
           return
         }
+        // BUG-553 复报：非剧集条目不能只切到列表页，必须落到该 ref 对应的内容详情。
+        // 先切回内容列表作为背景，再开覆盖层；关闭详情后用户正好站在库里。
         setView('items')
+        setDetailItem(item)
       } catch {
         /* 媒体库已在此处，查不到就停在库里，不弹错 */
       }

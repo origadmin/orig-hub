@@ -159,7 +159,20 @@ export function DownloadItem({
       name={item.filename || t('download.detail.unknownFile')}
       nameTitle={item.filename || undefined}
       badge={{ text: t(meta.key), variant: meta.variant }}
-      source={<p className="truncate" title={item.url}>{item.url}</p>}
+      source={
+        <>
+          {/*
+           * BUG-948：链路身份标签。用户裁定「标签应该是用来标识是正常下载还是哪个
+           * 插件的下载，毕竟逻辑完全不一样」—— TG 入库行的 `source` 首段已有
+           * 「TG 入库」（用户说「TG 显示正确」，不动），普通下载行此前只有裸 URL，
+           * 两条链路在行上无从区分。这里补一个同形态的 `shrink-0` 标签，
+           * 差异只落在数据里（BUG-570 唯一行骨架），状态 Badge 位置与语义不变
+           * （download-row.md §4 状态/进度/细节三带分离）。
+           */}
+          <span className="shrink-0">{t('download.item.engineBadge')}</span>
+          <p className="min-w-0 truncate" title={item.url}>{item.url}</p>
+        </>
+      }
       progress={item.progress}
       active={isActive}
       /* BUG-922：速度槽恒在；非活跃给 `—`，不再整段隐藏。 */

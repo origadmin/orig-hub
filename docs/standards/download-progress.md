@@ -72,6 +72,18 @@ ref: docs/standards/style.md（仅规定选择框尺寸与选择条形态，不�
   并排冒充同一个「条数」——两个数字对不上时用户只能报「统计错误」。
 - 编入状态是**另一个维度**，可以展示，但必须自带标签（「已入位 / 已登记未入位 / 缺字节」）。
 
+## 3.3 传输进度不能以任务计数冒充（BUG-947，2026-11-13）
+
+- 本文件 §1 的「总进度条按**数量**」只适用于**全局总进度条**（`MainLayout.tsx` 的
+  `doneTasks/totalTasks`）。**单个入库组的行进度条不是总进度条**，它表达的是该组已传字节 / 总字节。
+- 把组的 `task.done / task.total`（消息条数）画进组进度条 ⇒ 会出现「明细弹窗快完成、
+  全部下载列表行不动」的两个数字（用户 2026-11-13 第 1 条报障）。两个面共用
+  `ingestProgressPct()` 是钉死它的唯一手段，契约见 `download-row.md §2.1`。
+- 取消 / 暂停项的排序档位见 `domains/download/ingestGroups.ts::rank()`：
+  active=0、`paused || cancelled`=1、stalled=2、其余=3，同档按 `updatedAt` 倒序。
+  后端 `store.rs::cancel_cache_task` 会 bump `updated_at`，所以「取消后沉底」是前端分档缺陷，
+  不是数据没更新（BUG-944 复报）。
+
 ## 4. 选择框双态清晰
 
 - 废除原生 checkbox 的默认灰（未选中态与禁用 / 加载灰不可区分，即用户指出的歧义）。
@@ -86,6 +98,11 @@ ref: docs/standards/style.md（仅规定选择框尺寸与选择条形态，不�
 - 总进度：读 DOM 得 `done/total`，与 store 的 completed 计数一致；字节口径变量已删除（无残留）。
 - 子进度：downloading 行存在 `Progress` 且 `value === item.progress`；速度槽在**任意状态**可见（标题 + 值同时存在），downloading 给真值、其余给 `—`/原因。反向变异：装回条件渲染必判红（`verify_bug922_value_slot.cjs`）。
 - 分离：进度条节点与状态 Badge 节点为不同元素（结构断言）。
+- 双面同步（BUG-947）：真栈同时打开「全部下载」折叠行与入库明细 Sheet，
+  断言两者进度 `data-value` 相等且随字节读数增长；反向变异把
+  `byteProgress ?? total > 0 ? … : 0` 装回 `IngestGroupRow.tsx` 必判红。
+- 取消排序（BUG-944 复报）：真栈取消一个进行中组后断言它落在「非进行中任务」的第一位，
+  反向变异把 `cancelled` 从 `rank()` 档位 1 挪回档位 3 必判红。
 - 选择框：未选中 computed background 不含 accent 主色填充；选中含；二者差异显著（像素级断言）。
 
 ## 6. 裁定结论（2026-10-29，用户直接拍板，不再待定）

@@ -50,6 +50,13 @@ const modeOf = (k: ViewerItem['kind'] | undefined): Mode =>
 let sessionSideTab: 'list' | 'info' = 'list'
 
 /**
+ * BUG-795 复报：单次 ffprobe 摘要请求的等待上限，与 `useStreamReadiness` 的
+ * `STREAM_PROBE_TIMEOUT_MS` 同量级。`/format` 挂住时按「取不到」放行（默认可试直投），
+ * 绝不把 `<VideoPlayer>` 永久压在 `fmt === undefined` 的 preparing 上。
+ */
+const FORMAT_PROBE_TIMEOUT_MS = 4000
+
+/**
  * 全局媒体播放器页（模块无关，不带任何模块信息）：打开时独占内容区整页。
  * 返回行（← 返回 + 标题 + 位置/总数）+ 媒体区（‹ › 收在面板内侧，不会出框）+ caption 底部行。
  *
@@ -399,24 +406,52 @@ export function MediaViewer(props: {
    * 2026-11-10 判据翻转：取不到 ffprobe 也算「可试直投」（`isBrowserNativePlayable` 改为
    * 反向黑名单 + 默认可试），解不动由 `zeroFrameVerdict` / `error → compatSrc` 兜底。
    * `fmt` 在挂载 `<VideoPlayer>` 前必须已定，避免挂载后换源闪烁。
+   *
+   * ★ BUG-795 复报（2026-11-13「几个视频之间快速切换跳转，卡死然后一直转圈」）：
+   * 结论必须按**当前集**键控，且探测本身要能真取消 + 有界等待。
+   * 原实现是单个 `useState`：`needsFormat` 恒为 true 的切集路径上不会先把 `fmt` 置回
+   * `undefined`，新集 ffprobe 回来之前渲染层仍拿**上一集**格式算 `nativePlayable`；
+   * 而 `<VideoPlayer key={String(cur.key)}>` 在挂载瞬间把 `streamFirst` /
+   * `activeSrcAtMountRef` 固化（`VideoPlayer.tsx` 选源段）。快速切换于是用错集的判定选源：
+   * 解不动的集被直投 `/raw`，等 `zeroFrameVerdict` 的零帧预算也出不来帧 ⇒ 画面卡死 +
+   * 一直转圈。切得越快，残留窗口越长、越容易复现。
+   *
+   * 修法与 `useStreamReadiness` 的 `KeyedState` 同一形态：状态带 `key`，键不匹配即视为
+   * 「尚未探测」，键取 `cur.key`（正是 `<VideoPlayer>` 的 remount 键，两者恒对齐）。
+   * 切集 / 卸载用 `AbortController` 真取消在途请求，`FORMAT_PROBE_TIMEOUT_MS` 兜底
+   * 避免 `/format` 挂住把播放器永久压在 preparing。超时 / 失败 = 取不到 ⇒ `null`
+   * ⇒ 按默认直投试，解不动仍由既有兜底回落，不伪造状态（BUG-866 / BUG-886 同一判据）。
    */
   const needsFormat = Boolean(cur?.kind === 'video' && cur?.streamSrc && mode === 'play')
-  const [fmt, setFmt] = useState<ItemFormat | null | undefined>(undefined)
+  const fmtKey = cur ? String(cur.key) : ''
+  const [fmtEntry, setFmtEntry] = useState<{
+    key: string
+    value: ItemFormat | null | undefined
+  }>({ key: '', value: undefined })
+  /** 键不匹配 = 上一集的结论，绝不跨集复用；切集瞬间即为 `undefined`。 */
+  const fmt = needsFormat && fmtEntry.key === fmtKey ? fmtEntry.value : undefined
   useEffect(() => {
-    if (!needsFormat || !cur) {
-      setFmt(undefined)
-      return
-    }
+    if (!needsFormat || !cur) return
+    const key = String(cur.key)
+    setFmtEntry({ key, value: undefined })
     let alive = true
-    void fetchItemFormat(Number(cur.messageId)).then((f) => {
-      if (alive) setFmt(f)
-    }).catch(() => {
-      if (alive) setFmt(null)
-    })
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), FORMAT_PROBE_TIMEOUT_MS)
+    void fetchItemFormat(Number(cur.messageId), controller.signal)
+      .then((f) => {
+        if (alive) setFmtEntry({ key, value: f })
+      })
+      .catch(() => {
+        // 取不到（含超时 abort / 切集取消）＝ 默认可试直投；切集取消时 alive 已 false，不写。
+        if (alive) setFmtEntry({ key, value: null })
+      })
+      .finally(() => window.clearTimeout(timer))
     return () => {
       alive = false
+      controller.abort()
+      window.clearTimeout(timer)
     }
-  }, [needsFormat, cur?.messageId, mode])
+  }, [needsFormat, cur?.key, cur?.messageId, cur?.streamSrc, mode])
   const nativePlayable = useMemo(() => isBrowserNativePlayable(fmt), [fmt])
 
   /* ★ 2026-11-10：播放窗口声明（`declarePlaybackWindow`）已下线（BUG-866 第二轮 A 案：

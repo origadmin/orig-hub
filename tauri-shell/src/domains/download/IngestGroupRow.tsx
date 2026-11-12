@@ -1,5 +1,7 @@
 /* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
- * - ingest-group-bytes: byteProgress != null（进度读数）/ byteProgress == null && itemBytes != null（已接收读数）两分支互斥，同时只渲染一处。
+ * - ingest-group-bytes: byteReading.total != null（已 / 共 读数）/ byteReading.total == null
+ *   （总量未知，只报「已接收」）两分支互斥，同时只渲染一处。BUG-947 起读数走唯一真源
+ *   `ingestByteReading`，不再在本行另算 `itemBytes` 口径。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {formatBytes, formatBytesPair, formatSpeed, formatStamp} from '../../lib/utils'
@@ -9,8 +11,10 @@ import { sourceMessageUrl } from '../../lib/mediaSources'
 import type { TgCacheTask } from '../../types'
 import {
   ingestActionsFor,
+  ingestByteReading,
   ingestDisplayName,
   ingestEntryCounts,
+  ingestProgressPct,
   isCacheActive,
   hasPriorityPin,
   type IngestAction,
@@ -148,7 +152,6 @@ export function IngestGroupRow({
   /** BUG-793：条数与明细 Sheet 走同一个 `ingestEntryCounts`；折叠行没有逐条清单，
       只报总数，不再用 `latest.done/total` 冒充「已下载几条」（详见该函数注释）。 */
   const counts = ingestEntryCounts(latest, null)
-  const hasByteTotal = (latest.itemBytesTotal ?? 0) > 0
   /**
    * BUG-922：折叠行的速度槽**恒在**。速度与明细 Sheet 同一真源口径 —— 两次
    * `itemBytes / progressAt` 采样的差分；算不出就给原因或 `—`，绝不整段隐藏。
@@ -178,14 +181,18 @@ export function IngestGroupRow({
     : rowSpeedFresh && rowSpeedBps > 0
       ? formatSpeed(rowSpeedBps)
       : t('download.ingest.speedStaleWaiting')
-  const byteProgress =
-    hasByteTotal && latest.itemBytes != null
-      ? Math.min(100, (latest.itemBytes / latest.itemBytesTotal!) * 100)
-      : null
-  /** 长传窗口内的真实动进度：优先条目内字节，否则退回条目数占比。 */
-  const progress = byteProgress ?? latest.total > 0
-    ? (latest.done / latest.total) * 100
-    : 0
+  /**
+   * BUG-947：绿条与字节文字读数都走 `ingestGroups.ts` 的唯一真源，本行不再另算一遍。
+   *
+   * 原表达式 `byteProgress ?? latest.total > 0 ? (done/total)*100 : 0` 因 `??` 优先级
+   * 高于 `?:`，实际被解析成 `(byteProgress ?? (total > 0)) ? (done/total)*100 : 0` ——
+   * `byteProgress` 只要有值（正值 truthy）条件就恒真，字节百分比被整个丢弃，
+   * 条子改画 `done/total`（任务计数口径，排队时常 0/9）⇒ 用户看到的「明细快完成、
+   * 全部下载列表条一小截且不动」。明细 Sheet 另有自己的 `progressBytes` 表达式，
+   * 两处各算一遍也是分叉来源，现统一到 `ingestProgressPct`。
+   */
+  const byteReading = ingestByteReading(latest)
+  const progress = ingestProgressPct(latest)
 
   /**
    * 动作集合：传输动词（cancel/retry）的唯一决定权在 daemon 的 `actions`
@@ -338,17 +345,17 @@ export function IngestGroupRow({
           <span className="font-mono text-fg-mid" data-testid="ingest-group-progress">
             {t('download.ingest.countTotal', { total: counts.total })}
           </span>
-          {byteProgress != null && (
+          {byteReading?.total != null && (
             <span className="font-mono text-accent" data-testid="ingest-group-bytes">
               {/* BUG-691: 互斥分支，保留同名 */}
-              {/* BUG-575：共享单位紧凑形态，与明细 Sheet 同一读数契约 */}
-              {formatBytesPair(latest.itemBytes!, latest.itemBytesTotal!)}
+              {/* BUG-575 / BUG-947：共享单位紧凑形态，与明细 Sheet 同一读数契约 */}
+              {formatBytesPair(byteReading.bytes, byteReading.total)}
             </span>
           )}
-          {latest.itemBytes != null && byteProgress == null && (
+          {byteReading != null && byteReading.total == null && (
             <span className="font-mono text-accent" data-testid="ingest-group-bytes">
               {/* BUG-691: 互斥分支，保留同名 */}
-              {t('download.ingest.bytesReceived', { size: formatBytes(latest.itemBytes!) })}
+              {t('download.ingest.bytesReceived', { size: formatBytes(byteReading.bytes) })}
             </span>
           )}
           <span className="font-mono">{formatStamp(latest.updatedAt)}</span>

@@ -143,6 +143,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 | 列集合与「不进列」的次级信息 | `download-status.md §3` |
 | 大小格式、完成行只给文件大小 | `docs/standards/download-row.md §3` |
 | 完整性校验结论（只在 completed 行、前 12 位 hash） | `docs/standards/ui-entries.md:130`（`download-integrity`） |
+| **完整性三态判据（L 长度 / D 本地指纹 / E 源侧期望摘要）与两条链路现状、缺口** | [`docs/design/decisions/download-integrity-verification-2026-11-13.md`](../decisions/download-integrity-verification-2026-11-13.md)（2026-11-13 裁定）+ `download-status.md §1`；实现缺口 git-bug `BUG-949` |
 
 ## 8. 状态定义
 
@@ -221,6 +222,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 | 网络面（空闲 0 请求）+ CPU 面（无订阅者无 collect）双断言 | `data-refresh.md §9` |
 | 按钮可见文字/边框、位置、尺寸基线 | `buttons.md §6`；`docs/standards/page-structure-standard.md` |
 | 浮层关闭契约 | `scripts/verify_dialog_dismiss.py`（0 ERROR） |
+| **下载完成后完整性（普通下载短读 / TG 提前 EOF / 三态文案 / 反向证伪共 10 条）** | [`docs/design/decisions/download-integrity-verification-2026-11-13.md §5`](../decisions/download-integrity-verification-2026-11-13.md)（**规格已定，实现由 git-bug `BUG-949` 跟踪**） |
 
 通用纪律：判据须可反向证伪（FAIL + exit 1）、带被测前提、用有界等待而非固定 sleep。
 
@@ -234,6 +236,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 | 4 | 重归档遗留 | `docs/README.md §3.1–3.11` 导读表用裸文件名（如 `docs/design/decisions/download-unification-assessment-2026-10-16.md`），文件已移入分桶目录，按名找不到。 | 已在本轮补分桶前缀 |
 | 5 | 流程 / 原型缺失 | §3 用户流程、§12 原型与视觉稿全仓无档。 | 保持 `❌ 待补`，按 `docs/standards/design-doc-standard.md §5` 顺序补，不用占位文档充数 |
 | 6 | 根级散档身份 | `docs/MEDIA-DESIGN.md`、`docs/TG_MEDIA_LIFECYCLE_DESIGN.md` 等 11 份根级文档不属四桶、无身份标注。 | `docs/README.md §五` 标身份；不移动、不新增根级文档 |
+| 7 | **完整性判据缺口（2026-11-13 新增）** | 普通下载 `orig-core/engine.rs` 已有长度闸门 + sha256 落库，但 `download-integrity` 把「算出了本地指纹」写成「已校验」，全仓无源侧期望摘要概念；TG 侧 `grammers.rs:1299` 在 `finish_into_blob` 前**没有** `bytes == total` 断言，流提前 EOF 会把短 `.part` rename 成正式 blob 并判 `downloaded`（续传落地后风险升级）。 | 判据与 A1–A5 最小改动清单见 [`decisions/download-integrity-verification-2026-11-13.md`](../decisions/download-integrity-verification-2026-11-13.md)；`download-status.md §1` 已写三态规格；**实现由 git-bug `BUG-949` 跟踪，本轮不改产品代码**（规格＝代码前置） |
 
 ---
 
@@ -250,3 +253,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 
 - 2026-11-09 初版：按 `docs/standards/design-doc-standard.md` 14 章模板建立下载域检索主线，标注真源与 6 项已知缺口。
   起因是用户质询「整理之后更乱了 / 我要看下载，文档在哪里」。不改任何产品代码。
+- 2026-11-13：用户第 4 条问询「下载完成后是否需要完整性检查、怎么检查（含普通下载）」。
+  在 §7 / §13 挂接 [`decisions/download-integrity-verification-2026-11-13.md`](../decisions/download-integrity-verification-2026-11-13.md)
+  （L/D/E 三判据 + 两条链路现状 + A1–A5 改动清单 + 10 条可反向证伪判据），§14 增缺口 #7，
+  `download-status.md §1` 补三态规格。实现登记为 git-bug `BUG-949`，**本轮不改产品代码**。

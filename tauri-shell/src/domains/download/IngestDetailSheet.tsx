@@ -8,7 +8,13 @@ import { useTranslation } from '../../i18n'
 import {formatBytes, formatBytesPair, formatEta, formatSpeed, formatStamp} from '../../lib/utils'
 import { getCacheTaskItems, tgDiag } from '../../api/tg'
 import type { GroupManifest } from '../../types'
-import { ingestDisplayName, ingestEntryCounts, isCacheActive } from './ingestGroups'
+import {
+  ingestByteReading,
+  ingestDisplayName,
+  ingestEntryCounts,
+  ingestProgressPct,
+  isCacheActive,
+} from './ingestGroups'
 import type { IngestGroup } from './ingestGroups'
 
 /** 入库各状态词 → i18n key + 徽标色调（`status` 是 orig-tg **原生**词，不做跨侧归一化）。 */
@@ -156,13 +162,22 @@ export function IngestDetailSheet({
       cancelled = true
     }
   }, [latest.id])
+  /**
+   * BUG-948：代理状态槽只回答**布尔问题**（当前是否开启 / 正在使用代理）。
+   *
+   * 用户 2026-11-13 原话「下载的代理状态不需要详情，只需要知道当前是否开启了代理，
+   * 使用代理」。旧实现在 `state === 'ok'` 时直出 `proxy.addr.trim()`
+   * （如 `socks5://127.0.0.1:7897`），把配置详情塞进状态槽 —— 协议/主机/端口属于
+   * BUG-920 任务行的 `proxyMode/proxySource/proxyEndpoint`，不是「状态」。
+   * 诊断失败仍显式报「未知」，绝不读成「直连」（失败 ≠ 没有代理）。
+   */
   const proxyText =
     proxy.state === 'error'
       ? t('download.slot.proxyUnknown')
       : proxy.state === 'loading'
         ? SLOT_UNKNOWN
         : proxy.addr?.trim()
-          ? proxy.addr.trim()
+          ? t('download.slot.proxyOn')
           : t('download.slot.proxyDirect')
 
   // Esc 关闭（与 DownloadDetailSheet 同款）
@@ -230,17 +245,16 @@ export function IngestDetailSheet({
   /**
    * 顶部进度条（BUG-524 ③）：**字节优先**。
    * 条目数口径（`done/total`）只在条目边界跳一次 —— 一条 200MB 视频下 5 分钟，
-   * 数字全程不动；`progressBytes/progressBytesTotal` 是条目内的连续读数（BUG-181/221），
-   * 有它就用它。总量未知（服务端显式 `null`）时退回条目数，绝不拿 0 当分母假造百分比。
+   * 数字全程不动；字节心跳是条目内的连续读数（BUG-181/221），有它就用它。
+   * 总量未知（服务端显式 `null`）时退回条目数，绝不拿 0 当分母假造百分比。
+   *
+   * BUG-947：与「全部下载」折叠行共用 `ingestProgressPct` **唯一真源**。此前两个面
+   * 各写一遍百分比表达式（本 Sheet 读 `progressBytes`、行读 `itemBytes`），叠加行侧
+   * `??`/`?:` 优先级陷阱，同一任务出现「明细快完成、列表条一小截」。
+   * 速度 / ETA 仍用原始 `latest.progressBytes` 差分（那是另一维度，不并入百分比函数）。
    */
-  const bytePct =
-    typeof latest.progressBytes === 'number' &&
-    typeof latest.progressBytesTotal === 'number' &&
-    latest.progressBytesTotal > 0
-      ? Math.min(100, (latest.progressBytes / latest.progressBytesTotal) * 100)
-      : null
-  const progress =
-    bytePct ?? (latest.total > 0 ? Math.min(100, (latest.done / latest.total) * 100) : 0)
+  const progress = ingestProgressPct(latest)
+  const byteReading = ingestByteReading(latest)
 
   /**
    * 速度 / ETA（BUG-524 ⑤）。
@@ -418,10 +432,16 @@ export function IngestDetailSheet({
                   pending: counts.pending,
                 })}
           </span>
-          {latest.itemBytes != null && latest.itemBytesTotal != null && (
+          {byteReading?.total != null && (
             <span className="font-mono text-accent">
-              {/* BUG-575：共享单位紧凑形态（`165.3 / 296.6 MB`），与条目大小列同口径 */}
-              {formatBytesPair(latest.itemBytes, latest.itemBytesTotal)}
+              {/* BUG-575 / BUG-947：共享单位紧凑形态（`165.3 / 296.6 MB`），与折叠行同一读数契约 */}
+              {formatBytesPair(byteReading.bytes, byteReading.total)}
+            </span>
+          )}
+          {byteReading != null && byteReading.total == null && (
+            <span className="font-mono text-accent">
+              {/* BUG-221：总量未知只报已接收字节，不拿 0 当分母 */}
+              {t('download.ingest.bytesReceived', { size: formatBytes(byteReading.bytes) })}
             </span>
           )}
           {/* BUG-922 强制标准：速度 / 剩余 / 代理三个值槽**恒在**（标题 + 内容）。

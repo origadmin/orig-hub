@@ -456,9 +456,19 @@ export interface ItemFormat {
   } | null
 }
 
-/** 拉取条目的视频格式摘要（引擎侧 ffprobe 采集 + 缓存；ffprobe 缺失降级 available:false） */
-export async function fetchItemFormat(itemId: number): Promise<ItemFormat> {
-  return request<ItemFormat>(`/api/media/items/${itemId}/format`)
+/**
+ * 拉取条目的视频格式摘要（引擎侧 ffprobe 采集 + 缓存；ffprobe 缺失降级 available:false）。
+ *
+ * BUG-795 复报：可选的 `signal` 让播放页在切集 / 卸载时**真取消**在途请求。
+ * `request` 把 `init` 原样透给 `fetch`，`fetchWithNetRetry` 认得 AbortError 且不重试
+ * （`isAbortError`）——取消不会被误当成「服务不可达」再退避 6.2s。
+ * 批量探测调用方（`SeriesDetail`）不传 signal，行为不变。
+ */
+export async function fetchItemFormat(itemId: number, signal?: AbortSignal): Promise<ItemFormat> {
+  return request<ItemFormat>(
+    `/api/media/items/${itemId}/format`,
+    signal ? { signal } : undefined,
+  )
 }
 
 /**
