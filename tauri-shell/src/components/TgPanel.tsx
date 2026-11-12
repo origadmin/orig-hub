@@ -84,6 +84,8 @@ import { TOOLBAR_FIELD_HEIGHT } from './TgGlobalSearch'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
 // BUG-950：播放序列判定抽到纯函数模块，验收脚本可对同一份实现做反向证伪。
 import { createPlaybackSequence, groupAlbums, isPlayable } from '../domains/tg/playbackSequence'
+// BUG-952：逐行落位号抽到纯函数，徽标与提交共用，验收脚本可做反向证伪。
+import { ingestRowLanding } from '../domains/tg/ingestLanding'
 import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
 import { resolveTgFeatureReady } from '../store/selectors'
@@ -5268,6 +5270,22 @@ function FilterCacheDialog(props: {
   const dupWarn = !chosen && !forceNew && !!near
 
   const submit = () => {
+    /**
+     * BUG-952：fromStart 模式下，后端 `append_slot` 无覆盖时落点 = 行序 `i+1`（忽略标题集号提示），
+     * 与弹窗徽标/集行预测（= minHint 起递推）口径不一。这里在提交时按行下发逐行
+     * `episodeOverrides = minHint + i`，让后端落到与徽标/集行一致的真值。
+     * 用户手动改过的行（rowOverrides 已存在）优先，不覆盖。
+     */
+    const mergedOverrides: Record<number, number> =
+      effNumbering === 'fromStart'
+        ? (() => {
+            const m = { ...rowOverrides }
+            order.forEach((it, i) => {
+              if (m[it.messageId] == null) m[it.messageId] = (hasHints ? minHint : 1) + i
+            })
+            return m
+          })()
+        : rowOverrides
     if (chosen) {
       if (!chosen.filingKey) {
         setErr(
@@ -5288,7 +5306,7 @@ function FilterCacheDialog(props: {
           startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
           season: effSeason,
         },
-        episodeOverrides: rowOverrides,
+        episodeOverrides: mergedOverrides,
         orderedMessageIds:
           orderChanged && items && items.length > 1
             ? orderedSeq.map((it) => it.messageId)
@@ -5314,7 +5332,7 @@ function FilterCacheDialog(props: {
         startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
         season: effSeason,
       },
-      episodeOverrides: rowOverrides,
+      episodeOverrides: mergedOverrides,
       orderedMessageIds:
         orderChanged && items && items.length > 1
           ? orderedSeq.map((it) => it.messageId)
@@ -5671,12 +5689,17 @@ function FilterCacheDialog(props: {
                   it.filePath?.split(/[\\/]/).pop() ||
                   `#${it.messageId}`
                 // BUG-902-A：真实落位号（依编号模式 + 行序递推；override 优先于递推）。
-                const seqNo =
-                  effNumbering === 'append'
-                    ? (chosen?.episodeCount ?? 0) + i + 1
-                    : effNumbering === 'custom'
-                      ? effStartNoNum + i
-                      : i + 1
+                // BUG-952：fromStart 起点取 minHint（标题集号最小提示），不再硬编码 i+1，
+                // 与集行 epText 同源，且匹配后端 override 落点（提交时下发逐行 episodeOverrides）。
+                const seqNo = ingestRowLanding({
+                  numbering: effNumbering,
+                  index: i,
+                  hasHints,
+                  minHint,
+                  effStartNoNum,
+                  epMaxInSeason,
+                  chosenEpisodeCount: chosen?.episodeCount ?? 0,
+                })
                 const landNo = rowOverrides[it.messageId] ?? seqNo
                 const isEditing = editingRow === it.messageId
                 return (
