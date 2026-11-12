@@ -107,7 +107,11 @@ export function NotificationCenter() {
       ) : null}
 
       {/* toast 弹窗栈：右下角（固定定位，不进布局流）。瞬时就绪、常驻留列表。 */}
-      <div className="pointer-events-none fixed bottom-3 right-3 z-[110] flex w-80 max-w-[92vw] flex-col gap-2">
+      {/*
+        BUG-953：锚点必须与上方查看列表同为 `bottom-9` —— 底栏是 `h-8`（32px）状态栏，
+        之前 toast 用 `bottom-3`（12px）整摞压在状态栏上，盖住下载读数与连接状态。
+      */}
+      <div className="pointer-events-none fixed bottom-9 right-3 z-[110] flex w-80 max-w-[92vw] flex-col gap-2">
         {toastList.map((n) => (
           <ToastCard key={n.id} n={n} onDismiss={() => dismiss(n.id)} />
         ))}
@@ -123,6 +127,8 @@ function ToastCard({ n, onDismiss }: { n: AppNotification; onDismiss: () => void
       data-testid="notification-toast"
     >
       <div className="flex items-start gap-2">
+        {/* BUG-953：实底后类型信号由圆点承担（此前靠 10% 透明底着色，浮层上不可读）。 */}
+        <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${NOTIFICATION_KIND_DOT[n.kind]}`} />
         <span className="min-w-0 flex-1 text-[12px] leading-snug">{n.message}</span>
         {n.actions?.map((a) => (
           <button

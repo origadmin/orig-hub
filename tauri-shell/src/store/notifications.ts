@@ -42,12 +42,18 @@ export interface NotificationInput {
   ttl?: number
 }
 
-/** 各类型对应的外观（仅用主题 token，不引入新全局样式）。 */
+/**
+ * 各类型对应的外观（仅用主题 token，不引入新全局样式）。
+ *
+ * BUG-953（用户 2026-11-13「透明状态影响了观看」）：toast 是浮层，底下内容会透过
+ * 10% 透明底混进文字 —— 一律改**实底** `bg-surface`，
+ * 类型信号交给边框色 + 圆点，不再用 10% 透明底承担可读性。
+ */
 export const NOTIFICATION_KIND_STYLE: Record<NotificationKind, string> = {
-  info: 'border-border bg-surface text-fg-mid',
-  success: 'border-success/40 bg-success/10 text-success',
-  warn: 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400',
-  error: 'border-danger/40 bg-danger/10 text-danger',
+  info: 'border-border bg-surface text-fg-strong',
+  success: 'border-success/60 bg-surface text-fg-strong',
+  warn: 'border-amber-500/60 bg-surface text-fg-strong',
+  error: 'border-danger/60 bg-surface text-fg-strong',
 }
 
 /** 各类型对应的小圆点色（列表/角标用）。 */
