@@ -3880,9 +3880,30 @@ impl IngestCtx {
             .await
         {
             Ok(0) if fresh => {
-                // 旧语义：新建剧集一条都没挂上 = 归档失败，回滚空壳并封锁重建
-                //（墓碑拦截的条目不会被自动路径复活——旧整批路径同一分支）。
-                self.rollback_series(st, sid, "0 episodes attached").await;
+                // BUG-957（用户 2026-11-13「视频拆分后视频不见了」实证链 C）：
+                // `Ok(0)` 有两种完全不同的含义，旧实现一律当「归档失败」处理——
+                // 任务 155（东京牛头人 EP1-10 重试）的第一个条目 EP1 已被既有剧集
+                // 认领（`claimed_item_ids`）⇒ Ok(0) ⇒ 回滚刚建的空壳剧 + **封锁重建**，
+                // `series_blocked` 让本任务**后续 9 条全新视频永不落位**（字节在盘、
+                // 剧集视图失明）。区分两种含义：
+                // - 条目已被任一剧集认领 / 已被本剧墓碑 ⇒ 合法跳过：不回滚、不封锁，
+                //   保持 fresh 让后续条目继续落位（整批全跳过时由 finish() 收尾回滚）；
+                // - 其余（真写失败 / 被拒绝）⇒ 维持既有回滚语义。
+                let claimed = st
+                    .store
+                    .claimed_item_ids(std::slice::from_ref(&item_id))
+                    .await
+                    .unwrap_or_default();
+                let removed = st.store.removed_item_ids(sid).await.unwrap_or_default();
+                if claimed.contains(&item_id) || removed.contains(&item_id) {
+                    st.push_log(&format!(
+                        "cache task {}: item {item_id} already claimed/tombstoned; keep fresh series {sid} open for remaining items (BUG-957)",
+                        self.task_id
+                    ));
+                    // series_fresh 保持 true：后续条目继续落位。
+                } else {
+                    self.rollback_series(st, sid, "0 episodes attached").await;
+                }
             }
             // Ok(0) 非新建 = 已在季内（重复登记/墓碑），幂等，与旧批量去重同义。
             Ok(_) => {
@@ -4112,7 +4133,20 @@ impl IngestCtx {
 
     /// 任务收尾：残留挂起照片如实留痕。只有目标条目 T0 登记失败才会走到这里
     ///（正常路径目标先于照片登记并即时落位）；重试任务的登记幂等会补齐归属。
-    async fn finish(&self, st: &Arc<AppState>) {
+    ///
+    /// BUG-957：整批条目都被「已认领/墓碑」跳过时，fresh 剧集一条都没挂上——
+    /// 留空壳正是回滚要防的形态；收尾在这里补一次既有语义的回滚
+    /// （append_slot 的跳过分支刻意不回滚，就是为了不影响后续条目落位）。
+    async fn finish(&mut self, st: &Arc<AppState>) {
+        // BUG-957：整批条目都被「已认领/墓碑」跳过 ⇒ fresh 剧集一条都没挂上，
+        // 收尾在这里补既有语义的回滚（append_slot 的跳过分支刻意不回滚，
+        // 就是为了不影响后续条目落位）。
+        if self.series_fresh {
+            if let Some(sid) = self.series {
+                self.rollback_series(st, sid, "0 episodes attached (all items claimed/skipped)")
+                    .await;
+            }
+        }
         for (vm, pm, _) in &self.pending {
             st.push_log(&format!(
                 "cache task {}: photo {pm} pending on unregistered target {vm} (retry will re-attach)",
@@ -15212,6 +15246,98 @@ mod tests {
             fixture_msg(2, "video", "video/mp4", Some("某剧 EP02"), None),
             fixture_msg(3, "video", "video/mp4", Some("某剧 EP03"), None),
         ]
+    }
+
+    async fn count_series(s: &Store) -> i64 {
+        s.row_opt("SELECT COUNT(*) FROM media_series", ())
+            .await
+            .unwrap()
+            .map(|r| r.get::<i64>(0).unwrap())
+            .unwrap_or(0)
+    }
+
+    // ── BUG-957：Ok(0) 的两种语义必须分流（旧实现把「条目已在别处」也当归档失败）──
+
+    /// 把 ref `tg:424242:<msg>` 的条目预先挂进一个既有剧集（模拟 task 155 场景：
+    /// 旧任务重试时 EP1 的条目早已被既有剧认领）。
+    async fn preclaim_item_in_series(s: &Store, msg_id: i64, title: &str) -> i64 {
+        let item = s
+            .upsert_media_item("tg", &format!("424242:{msg_id}"), title, "video", None, None, None, None)
+            .await
+            .unwrap();
+        let sid = s.create_series("既有剧", None, "series", None, None).await.unwrap();
+        s.add_episode_ranged(sid, item, 1, 1, None).await.unwrap();
+        sid
+    }
+
+    /// BUG-957 判据 1（部分跳过）：整批的首条已被别的剧集认领 ⇒ 合法跳过，
+    /// **不得**回滚新建剧集 + 封锁重建——否则后续全部条目永不落位
+    /// （task 155 实证：EP1 已在 327 ⇒ 9 条新 EP 字节在盘、剧集视图失明）。
+    #[tokio::test]
+    async fn bug957_first_item_claimed_elsewhere_must_not_block_the_rest() {
+        let dir = scratch_dir("bug957_partial_claim");
+        let st = cache_fixture_state(
+            &dir,
+            vec![],
+            vec![
+                fixture_msg(1, "video", "video/mp4", Some("某剧 EP01"), Some(7)),
+                fixture_msg(2, "video", "video/mp4", Some("某剧 EP02"), Some(7)),
+                fixture_msg(3, "video", "video/mp4", Some("某剧 EP03"), Some(7)),
+            ],
+        )
+        .await;
+        // msg 1 的条目预先挂进既有剧（与 task 155 的 EP1/1442 同构）。
+        preclaim_item_in_series(&st.store, 1, "某剧 EP01").await;
+        let task = enqueue_fixture_task(&st, &[1, 2, 3], Some(7)).await;
+
+        run_one_cache_task(&st, task.id).await;
+
+        // msg 2/3 必须落位成新剧的两集（旧实现：series_blocked ⇒ 0 集）。
+        let item2 = st.store.item_id_by_ref("tg", "424242:2").await.unwrap().expect("item2 registered");
+        let item3 = st.store.item_id_by_ref("tg", "424242:3").await.unwrap().expect("item3 registered");
+        let ep2 = st
+            .store
+            .claimed_item_ids(&[item2])
+            .await
+            .unwrap()
+            .contains(&item2);
+        let ep3 = st
+            .store
+            .claimed_item_ids(&[item3])
+            .await
+            .unwrap()
+            .contains(&item3);
+        assert!(ep2 && ep3, "后续条目必须落位（装回旧实现 series_blocked ⇒ 全部失明必红）");
+        // 空壳剧集不得残留：落位后 fresh 翻 false，无回滚；全库剧集数 = 既有剧 + 新剧。
+        assert_eq!(count_series(&st.store).await, 2, "恰好既有剧 + 新剧两部，无空壳");
+    }
+
+    /// BUG-957 判据 2（整批跳过）：全部条目都已被认领 ⇒ 收尾回滚空壳，
+    /// 不留 0 分集的幽灵剧（与「归档失败」同终态，但不许把跳过当失败）。
+    #[tokio::test]
+    async fn bug957_all_items_claimed_rolls_back_empty_fresh_series_at_finish() {
+        let dir = scratch_dir("bug957_all_claimed");
+        let st = cache_fixture_state(
+            &dir,
+            vec![],
+            vec![
+                fixture_msg(1, "video", "video/mp4", Some("某剧 EP01"), Some(7)),
+                fixture_msg(2, "video", "video/mp4", Some("某剧 EP02"), Some(7)),
+            ],
+        )
+        .await;
+        preclaim_item_in_series(&st.store, 1, "某剧 EP01").await;
+        preclaim_item_in_series(&st.store, 2, "某剧 EP02").await;
+        let baseline = count_series(&st.store).await;
+        let task = enqueue_fixture_task(&st, &[1, 2], Some(7)).await;
+
+        run_one_cache_task(&st, task.id).await;
+
+        let after = count_series(&st.store).await;
+        assert_eq!(after, baseline, "整批被认领 ⇒ 新建空壳必须在收尾回滚，不得残留");
+        // 既有认领不受影响（幂等跳过，不报错）。
+        let t = st.store.get_cache_task(task.id).await.unwrap().unwrap();
+        assert_eq!(t.status, "done", "整批跳过是合法终态，不是失败");
     }
 
     /// BUG-271 判据 1：慢流（chunk 间隔 ≪ 空闲阈值）在**墙钟内**判失败，且**不弃单**。

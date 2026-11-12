@@ -8656,7 +8656,7 @@ impl Store {
     /// BUG-596 P2：**备用源也算已归属**。同一份内容被并成一集多源后，那个条目不在
     /// `media_episode` 里；只看这一张表会让「重新缓存同一批消息」把它当成新条目再追加
     /// 一集（实测表现为「重跑一次多一集」），正是 BUG-304 那个教训的同型错误。
-    async fn claimed_item_ids(&self, item_ids: &[i64]) -> libsql::Result<HashSet<i64>> {
+    pub(crate) async fn claimed_item_ids(&self, item_ids: &[i64]) -> libsql::Result<HashSet<i64>> {
         if item_ids.is_empty() {
             return Ok(HashSet::new());
         }
