@@ -54,6 +54,19 @@ def proxy_view():
     return cfg["proxy"]
 
 
+# 干净有效基线：全局关、无地址（合法态，全局开才要求地址），下载/TG 均直连。
+# 矩阵开始前重置到此态、结束后还原到此态，消除历史测试/手工残留污染，保证用例幂等自清。
+CLEAN_BASELINE = {
+    "strategy": "global",
+    "global_enabled": False,
+    "globalUrl": "",
+    "mode": "direct",
+    "url": "",
+    "tgMode": "direct",
+    "tgUrl": "",
+}
+
+
 def put_proxy(**kw):
     body = {
         "strategy": "global",
@@ -77,7 +90,10 @@ def read_text(p):
 def live_matrix():
     """互斥模型在真实运行栈上的 wire 往返：只有一种方式参与取值。"""
     try:
-        snap = proxy_view()
+        # 先把 daemon 配置重置为干净有效基线（消除历史测试/手工残留污染），
+        # 再以回读作为 A1 基准。互斥校验要求「全局开必须有地址」，故基线取
+        # 「全局关、无地址」这一合法态，避免还原/默认撞 400。
+        _, snap = put_proxy(**CLEAN_BASELINE)
     except Exception as e:  # noqa: BLE001
         check("A0 daemon 19786 可达", False, f"{type(e).__name__}: {e}")
         return False
@@ -254,29 +270,29 @@ def live_matrix():
             f"400={rejected_tg} changed={before != after}",
         )
     finally:
-        # A9 还原：逐字段比对原快照。
-        restore = {
-            "strategy": snap.get("strategy") or "global",
-            "global_enabled": bool(snap.get("globalEnabled")),
-            "globalUrl": snap.get("globalUrl") or "",
-            "mode": snap.get("mode") or "direct",
-            "url": snap.get("url") or "",
-            "tgMode": snap.get("tgMode") or "direct",
-            "tgUrl": snap.get("tgUrl") or "",
-        }
+        # A9 验收夹具自清：还原到干净有效基线（与开头一致），逐字段比对回读。
+        # 用 CLEAN_BASELINE 而非测试开头快照：避免还原被污染的「全局开无地址」态撞 400。
+        restore = dict(CLEAN_BASELINE)
         try:
             http("PUT", "/api/config/proxy", restore, timeout=20)
             back = proxy_view()
-            keys = ("strategy", "globalEnabled", "globalUrl", "mode", "url", "tgMode", "tgUrl")
-            same = all(
-                back.get(k) == (restore.get(k.lower()) if k != "globalEnabled" else restore["global_enabled"])
-                for k in keys
-            )
+            expect = {
+                "strategy": restore["strategy"],
+                "globalEnabled": restore["global_enabled"],
+                "globalUrl": restore["globalUrl"],
+                "mode": restore["mode"],
+                "url": restore["url"],
+                "tgMode": restore["tgMode"],
+                "tgUrl": restore["tgUrl"],
+            }
+            # daemon 契约：空 URL 与 null 等价（均表示「无地址」，与前端 `url: trim() || null` 一致）。
+            def _norm(v):
+                return None if v in ("", None) else v
+            same = all(_norm(back.get(k)) == _norm(expect[k]) for k in expect)
             ok &= check(
                 "A9 验收夹具自清：配置已逐字段还原",
                 same,
-                f"expected=strategy={restore['strategy']} globalEnabled={restore['global_enabled']} "
-                f"actual=strategy={back.get('strategy')} globalEnabled={back.get('globalEnabled')}",
+                f"expected={expect} actual={ {k: back.get(k) for k in expect} }",
             )
         except Exception as e:  # noqa: BLE001
             ok &= check("A9 验收夹具自清：配置已逐字段还原", False, f"restore failed: {e}")
