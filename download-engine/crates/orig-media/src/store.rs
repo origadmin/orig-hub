@@ -3977,13 +3977,16 @@ impl Store {
     pub async fn retry_cache_task(&self, id: i64) -> libsql::Result<Option<CacheTask>> {
         self.conn
             .execute(
-                "UPDATE cache_task SET status='queued', done=0, error=NULL, updated_at=?1 \
+                "UPDATE cache_task SET status='queued', error=NULL, updated_at=?1 \
                  WHERE id=?2 AND status NOT IN ('running','queued')",
                 params![now(), id],
             )
             .await?;
-        // BUG-910：用户显式重试须把该项累计墙钟清零，使其真正「从 0 开始」
-        // （对齐 UI 进度归零、且不再被陈旧累计误判为 too slow）。
+        // BUG-910：用户显式重试须把该项累计墙钟清零（对齐 too-slow 判据），但**不**清零
+        // `done`——`done` 是已落盘字节（进度），重试走断点续传（`.part` 仍保留非空前缀、
+        // 下载从 `resume_from` 续），清零会让 UI 进度从 0 重计、与盘上已有数据自相矛盾
+        // （BUG-943：用户观感「续传无效、从头再来」）。下载层会把 `DownloadProgress.bytes`
+        // 预置为 `resume_from`，`done` 此处保留即与之一致。
         self.clear_task_item_walls(id).await?;
         self.get_cache_task(id).await
     }

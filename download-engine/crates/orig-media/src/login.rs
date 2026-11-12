@@ -277,6 +277,19 @@ impl DownloadProgress {
         self.total
             .store(total, std::sync::atomic::Ordering::Relaxed);
     }
+    /// 以「已落盘字节」为起点重置进度计数（BUG-943）。
+    ///
+    /// 断点续传/重试时 `.part` 已含 `resume_from` 字节，下载只拉取剩余区间；
+    /// 若不把 `bytes` 预置为 `resume_from`，UI 进度会从 0 重新计数，
+    /// 与「盘上已有数据」自相矛盾（用户观感即「续传无效、从头再来」）。
+    pub fn set_bytes(&self, n: u64) {
+        self.bytes.store(n, std::sync::atomic::Ordering::Relaxed);
+        // 预置也算一次有效推进：避免重试瞬间被停滞判据误判为「卡住」。
+        if n > 0 {
+            self.last_ms
+                .store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     pub fn add_bytes(&self, n: u64) {
         self.bytes
             .fetch_add(n, std::sync::atomic::Ordering::Relaxed);

@@ -1216,6 +1216,9 @@ impl Client for GrammersClient {
             if let Some(t) = total {
                 p.set_total(t);
             }
+            // BUG-943：从断点续传时把已落盘的 `resume_from` 预置为进度起点，
+            // 否则 retry/续传的 UI 进度会从 0 重新计数（实际字节已在 .part 中）。
+            p.set_bytes(resume_from);
         }
         let mut bytes: u64 = resume_from;
         // 空闲停滞看门狗（单飞 worker 的生死线）：TCP 半死（代理断流/DC 停滞）时
@@ -1244,15 +1247,22 @@ impl Client for GrammersClient {
                     Ok(Some(chunk)) => {
                         let chunk =
                             chunk.map_err(|e| ClientError::Other(format!("download stream: {e}")))?;
-                        out.write_all(&chunk)
-                            .await
-                            .map_err(|e| ClientError::Other(format!("write file: {e}")))?;
                         if !chunk.is_empty() {
-                            bytes += chunk.len() as u64;
-                            // BUG-181：按 chunk 报字节（写盘成功才计，保证「UI 字节」≤ 落盘事实）。
-                            if let Some(p) = progress {
-                                p.add_bytes(chunk.len() as u64);
+                            // BUG-945：按 64KiB 子片落盘并逐片上报，使进度随实际字节
+                            // 连续增长（而非整 512KiB chunk 一跳），对齐标准下载工具。
+                            const SLICE: usize = 64 * 1024;
+                            let mut off = 0;
+                            while off < chunk.len() {
+                                let end = (off + SLICE).min(chunk.len());
+                                out.write_all(&chunk[off..end])
+                                    .await
+                                    .map_err(|e| ClientError::Other(format!("write file: {e}")))?;
+                                if let Some(p) = progress {
+                                    p.add_bytes((end - off) as u64);
+                                }
+                                off = end;
                             }
+                            bytes += chunk.len() as u64;
                         }
                     }
                     Ok(None) => break,

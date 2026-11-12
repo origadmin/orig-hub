@@ -21,11 +21,13 @@ use crate::protocol::*;
 use sha2::{Digest, Sha256};
 use std::io::SeekFrom;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 use tokio::fs::OpenOptions;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -214,6 +216,46 @@ impl SpeedTracker {
     }
 }
 
+/// 透传写代理：每写入 n 字节就把 n 累加到共享计数器。
+///
+/// 用于修复 BUG-945：原实现 `progress().downloaded` 只在整块标 `Done` 后按
+/// `block.len`（默认 1MB）跳变；标准下载工具应随实际落盘字节连续增长。
+/// 这里让 worker 把 `file` 包一层 CountingWriter 再交给 `Source::fetch_block`，
+/// 每个 chunk 写盘即累加，进度即为连续 MB。
+struct CountingWriter<W> {
+    inner: W,
+    counter: Arc<AtomicU64>,
+}
+
+impl<W: AsyncWrite + Unpin + Send> AsyncWrite for CountingWriter<W> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        match Pin::new(&mut this.inner).poll_write(cx, buf) {
+            Poll::Ready(Ok(n)) => {
+                this.counter.fetch_add(n as u64, Ordering::SeqCst);
+                Poll::Ready(Ok(n))
+            }
+            other => other,
+        }
+    }
+    fn poll_flush(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+    fn poll_shutdown(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
 /// 一次下载任务：块映射 + 源集合 + 输出文件 + 控制句柄。
 pub struct Task {
     pub id: String,
@@ -278,14 +320,19 @@ impl Task {
 
     pub async fn progress(&self) -> Progress {
         let bm = self.block_map.read().await;
+        let total = bm.total;
         // 单块顺序模式（不支持 Range）：直接从文件读大小作为下载进度源，
         // 保证 SSE/轮询实时反映实际写入字节（不要等待块完成）。
+        // Range/分块模式：进度来自 CountingWriter 累计的实际落盘字节（BUG-945），
+        // 随数据流连续增长，而非只在整块完成时按 block.len 跳变；上限钳到 total，
+        // 避免重试重写下同区块时瞬时超读。
         let downloaded = if !self.supports_range {
-            std::fs::metadata(&self.output).map(|m| m.len()).unwrap_or(0)
+            let len = std::fs::metadata(&self.output).map(|m| m.len()).unwrap_or(0);
+            self.downloaded.store(len, Ordering::SeqCst);
+            len
         } else {
-            self.downloaded.load(Ordering::SeqCst)
+            self.downloaded.load(Ordering::SeqCst).min(total)
         };
-        self.downloaded.store(downloaded, Ordering::SeqCst);
         let (status, eta) = if self.control.cancel.is_cancelled() {
             (DownloadStatus::Cancelled, -1i64)
         } else if self.control.paused.load(Ordering::SeqCst) {
@@ -507,9 +554,15 @@ impl Task {
                 Some(si) => {
                     // 记录该块负责源（前端按网卡着色用）；重试会覆盖为新源。
                     self.block_map.write().await.set_source(idx, si as u8);
-                    file.seek(SeekFrom::Start(block.offset)).await?;
-                    let started = Instant::now();
-                    let r = self.sources[si].fetch_block(&block, &token, &mut file).await;
+            file.seek(SeekFrom::Start(block.offset)).await?;
+            // BUG-945：包一层 CountingWriter，把每个 chunk 的实际落盘字节累加进
+            // `downloaded`，使进度随数据流连续增长（而非整块完成时跳 block.len）。
+            let mut cw = CountingWriter {
+                inner: &mut file,
+                counter: self.downloaded.clone(),
+            };
+            let started = Instant::now();
+            let r = self.sources[si].fetch_block(&block, &token, &mut cw).await;
                     match r {
                         Ok(()) => {
                             // 停掉进度轮询 ticker（如果是单块顺序模式）。
@@ -523,7 +576,8 @@ impl Task {
                                 .await
                                 .set_state(idx, BlockState::Done);
                             let done = self.block_map.read().await.done_bytes();
-                            self.downloaded.store(done, Ordering::SeqCst);
+                            // 进度由 CountingWriter 连续累加（BUG-945），此处不再回写
+                            // downloaded，避免把连续计数拉回到「块完成」的离散值。
                             // 唯一速度采样点（Range 模式）：每块完成后推进 EMA。
                             // 非 Range 模式由 progress_ticker 单独采样，这里不重复采样（BUG-003）。
                             if self.supports_range {
