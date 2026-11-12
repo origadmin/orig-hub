@@ -1924,7 +1924,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           TG 没起只意味着「暂时不能原路取回字节」，库本身照常可浏览可管理。
           这里写死成整页占位是错的——那是把「一个来源不可用」渲染成「库不可用」。
         */}
-        {!backendDown && hasDownSource ? (
+        {!backendDown && hasDownSource && view !== 'seriesDetail' ? (
           <div
             className="flex shrink-0 items-center gap-2 px-3 py-1 text-[11px] text-muted"
             data-testid="media-source-offline-banner"
@@ -2006,6 +2006,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                经 filesActions 注册表接线（见 backFromSeriesRef）。 */
             onChanged={() => void refreshAll()}
             onError={(m) => setError(m)}
+            sourceOffline={hasDownSource ? { labels: downSourceLabels } : undefined}
+            onReconnectSource={reconnectSources}
             onCreateTag={async (name) => {
               try {
                 const r = await createTag(name)
