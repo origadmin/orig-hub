@@ -291,6 +291,11 @@ pub struct AppState {
     pub events: broadcast::Sender<SseEvent>,
     /// daemon 配置（RwLock：设置页可运行时更新自动分类规则）。
     pub config: RwLock<Config>,
+    /// 配置变更提交号（BUG-985）：每次写配置成功 +1，随 `config` 事件下发。
+    ///
+    /// 它只服务两件事：验收脚本核对「一次写入 = 一次事件」，以及诊断面判断事件是否
+    /// 成对。**不**作为前端判断「要不要重读」的依据（那个判据是「有没有收到事件」）。
+    pub config_rev: AtomicU64,
     /// orig-tg 子进程句柄（TG 可选插件）。None = 未启动 / 已退出。
     pub tg_child: Mutex<Option<Child>>,
     /// TG 最近一次拉起/自愈失败的原因（BUG-177）。
@@ -371,6 +376,24 @@ impl AppState {
         })
     }
 
+    /// 广播「配置已变更」（BUG-985）。
+    ///
+    /// 这是 `/api/config` 从「被轮询」转成「事件驱动」的唯一开关：所有写入口在
+    /// **持久化成功之后**调它一次，前端收到即作废缓存并重读。没有接收者时 `send`
+    /// 返回 `Err`（无人订阅），属正常态，不记日志也不吞别的错误。
+    ///
+    /// 递增的 `rev` 让验收脚本能核对「一次写入 = 一次事件」，也让诊断面能看出
+    /// 事件是否成对（写入两次却只收到一次 = 丢事件）。
+    pub fn notify_config_changed(&self, reason: &str) {
+        let rev = self
+            .config_rev
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let _ = self.events.send(SseEvent::ConfigChanged(
+            serde_json::json!({ "reason": reason, "rev": rev }),
+        ));
+    }
+
     pub fn new(
         port: u16,
         registry: Registry,
@@ -387,6 +410,7 @@ impl AppState {
             media_state: None,
             events,
             config: RwLock::new(config),
+            config_rev: AtomicU64::new(0),
             tg_child: Mutex::new(None),
             tg_last_error: RwLock::new(None),
             tg_last_spawn: Mutex::new(None),

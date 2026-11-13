@@ -625,6 +625,16 @@ export const useStore = create<DownloadState>((set, get) => ({
          *   - `sources` ⇒ 缺失即「健康没变」，**什么都不做**（连等值比较都省）；
          *   - 本函数**不发任何请求**。任何「收到就回拉」的写法都是回归（§0.2）。
          */
+        /*
+         * BUG-985：`config` 是「配置已变更」的信号，与任务行**无关** —— 必须在这里
+         * 直接返回。否则它会掉进下面的「引擎任务事件」分支，`{reason,rev}` 被当成一条
+         * 只有 id=undefined 的任务塞进 `downloads`（BUG-372 的同型事故：事件载荷形状
+         * 不匹配时，收窄断言不会在运行期保护你）。
+         *
+         * 缓存作废与订阅者通知已由总线在分发前完成（`api/daemon.ts` 的 busConnect），
+         * store 不需要为它做任何事。
+         */
+        if (evt.event === 'config') return
         if (evt.event === 'activity') {
           const delta = evt.data as ActivityDelta
           // 兼容：daemon 若是旧版（空载荷 `{}`）就退化成旧行为 —— 让「前端已升级、

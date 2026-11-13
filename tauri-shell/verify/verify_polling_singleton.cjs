@@ -15,12 +15,15 @@
  *   S3 转码页只注册一条 lane，且 key = `transcode-jobs`；
  *   S4 转码页不复用 `fetchTranscodeQueue` 做轮询（配置不进更新循环）；
  *   S5 全仓 `addPollLane({ key: '…' })` 的 key 无重复字面量（同一数据两个源 = 缺陷）。
+ *   S6 任何 lane 的定义体内都不许调 `getConfig()`（BUG-985：配置变更走事件，不走轮询）；
+ *   S7 插件导航（`shell/pluginNav.ts`）不注册 lane，且订阅 `onConfigChanged`。
  *
  * 运行时断言（`--runtime`，连 dev 服务）：
  *   R1 `window.__origPoller.heartbeat === true`（心跳真的在跑，且只有一个）；
  *   R2 `lanes` 的 key 唯一；
  *   R3 每条 lane 的 `periodMs >= 5000`（频率上限）；
- *   R4 空任务流 12s 内 `transcode-jobs.lastRunAt` 不增长（有活才轮 / 终态即停）。
+ *   R4 空任务流 12s 内 `transcode-jobs.lastRunAt` 不增长（有活才轮 / 终态即停）；
+ *   R5 稳态 12s 内 `/api/config` 请求数不增长（BUG-985）。
  */
 
 const fs = require('node:fs')
@@ -142,6 +145,51 @@ function staticChecks() {
       ? `lanes=${[...keyFiles.keys()].join(',')}`
       : dups.map(([k, v]) => `${k}@${v.join('+')}`).join('; '),
   )
+
+  /*
+   * ── S6 配置永不进更新循环（BUG-985）──
+   *
+   * 「获取 → 缓存 → 读取；没有变更就一直读缓存」要求变更由**事件**告知。
+   * 只要有一条 lane 的 tick 调 `getConfig()`，那就等于「用轮询代替通知」：
+   * `getConfig()` 的 TTL 是 4s，而 lane 最短 5s ⇒ 每一拍必然穿透缓存发真实请求，
+   * 稳态下就是「config 一直在请求」（实测 30s 一拍、永不停）。
+   *
+   * 判据是**结构**的（lane 定义体内不得出现 `getConfig(`），不看它写在哪个文件 ——
+   * 换文件、换组件都逃不掉。
+   */
+  const cfgInLane = []
+  for (const abs of files) {
+    const rel = path.relative(ROOT, abs).split(path.sep).join('/')
+    const text = fs.readFileSync(abs, 'utf8')
+    LANE_CALL.lastIndex = 0
+    let m
+    while ((m = LANE_CALL.exec(text)) !== null) {
+      // lane 定义体取 1200 字符窗口（现有最长 lane ≈ 900 字符，留余量）
+      const seg = text.slice(m.index, m.index + 1200)
+      if (/getConfig\s*\(/.test(seg)) {
+        const km = seg.match(/key:\s*'([^']+)'/)
+        cfgInLane.push(`${rel}#${km ? km[1] : '?'}`)
+      }
+    }
+  }
+  check(
+    'S6 没有 lane 在轮询 /api/config（变更必须走 config 事件）',
+    cfgInLane.length === 0,
+    cfgInLane.length === 0 ? 'no lane touches getConfig()' : `违规: ${cfgInLane.join(', ')}`,
+  )
+
+  /*
+   * ── S7 插件导航零轮询（BUG-985）──
+   *
+   * 侧栏插件项是 config 的消费者，它曾经是唯一的 config 轮询来源。现在只允许：
+   * 挂载读一次 + `onConfigChanged` 订阅。两者缺一都会退回「读不到变更」或「靠轮询发现」。
+   */
+  const navPath = path.join(SRC, 'shell/pluginNav.ts')
+  const nav = fs.readFileSync(navPath, 'utf8')
+  const navLanes = (nav.match(/addPollLane\s*\(/g) || []).length
+  const navSub = (nav.match(/onConfigChanged\s*\(/g) || []).length
+  check('S7 插件导航不注册轮询 lane', navLanes === 0, `addPollLane=${navLanes}`)
+  check('S7b 插件导航订阅 config 事件', navSub >= 1, `onConfigChanged=${navSub}`)
 }
 
 async function runtimeChecks(url) {
@@ -183,8 +231,18 @@ async function runtimeChecks(url) {
     )
 
     const before = (s1.lanes.find((l) => l.key === 'transcode-jobs') || {}).lastRunAt || 0
+    // BUG-985：`/api/config` 的请求数在观察窗内不得增长（旧实现 30s 一拍，永远在请求）。
+    const cfgCount = () =>
+      page.evaluate(
+        () =>
+          performance
+            .getEntriesByType('resource')
+            .filter((e) => e.name.includes('/api/config')).length,
+      )
+    const cfgBefore = await cfgCount()
     await new Promise((r) => setTimeout(r, 12000))
     const s2 = await snap()
+    const cfgAfter = await cfgCount()
     const after = (s2.lanes.find((l) => l.key === 'transcode-jobs') || {}).lastRunAt || 0
     /*
      * 空任务流下这条 lane 走 30s 兜底（发现外部入队），因此 12s 观察窗内**允许 0 次**，
@@ -195,6 +253,17 @@ async function runtimeChecks(url) {
       'R4 空任务流下不进入 5s 节奏（≥25s 兜底）',
       after === before || after - before >= 25000,
       `lastRunAt ${before} → ${after}`,
+    )
+
+    /*
+     * R5（BUG-985）：稳态下 `/api/config` 一次都不该被拉。
+     * 12s 观察窗内多出一次就说明有东西在轮询它（旧实现是 plugin-nav 的 30s lane，
+     * 窗口拉长到 45s 实测间隔恰为 30607ms）。
+     */
+    check(
+      'R5 稳态 12s 内零 /api/config 请求',
+      cfgAfter === cfgBefore,
+      `config requests ${cfgBefore} → ${cfgAfter}`,
     )
 
     await page.screenshot(path.join(ROOT, '..', 'verify_shots', 'bug973_poller.png'))

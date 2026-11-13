@@ -420,6 +420,17 @@ pub enum SseEvent {
     /// 类型用 `serde_json::Value` 而不是具体结构：`TaskView` 属 daemon 的聚合层，
     /// 拉进 protocol crate 会把呈现需求倒灌进协议层（activity.rs 铁律 1 同一纪律）。
     ActivityChanged(serde_json::Value),
+    /// 配置变更（BUG-985，2026-11-13）。
+    ///
+    /// 为什么必须有这条事件：`/api/config` 是**低频、几乎不变**的数据，
+    /// 但此前前端只能靠 `plugin-nav` lane 每 30s 重拉一次来发现变更 ——
+    /// 「没有变更就一直用缓存」在轮询面前不成立（TTL 4s < 30s，缓存形同不存在），
+    /// 表现为「config 一直在请求」。轮询三律（§D1）要求「有变更才重取」，
+    /// 那么变更就必须由服务端**主动告知**，这是这条事件的唯一职责。
+    ///
+    /// 载荷：`{"reason":"<写入口>","rev":<提交号>}` —— 前端不解析内容，只把它当
+    /// 「缓存作废，重新读一次」的信号（载荷字段留给诊断面与验收脚本）。
+    ConfigChanged(serde_json::Value),
 }
 
 impl SseEvent {
@@ -432,6 +443,7 @@ impl SseEvent {
             SseEvent::Resumed { .. } => "resumed",
             SseEvent::Deleted { .. } => "deleted",
             SseEvent::ActivityChanged(_) => "activity",
+            SseEvent::ConfigChanged(_) => "config",
         }
     }
 
@@ -450,6 +462,7 @@ impl SseEvent {
             // 差分载荷原样下发。`Value::Null` 只可能来自上游构造失误，
             // 仍保证是合法 JSON 对象形态的兜底：消费方 `JSON.parse` 不会抛错。
             SseEvent::ActivityChanged(payload) => payload.to_string(),
+            SseEvent::ConfigChanged(payload) => payload.to_string(),
         }
     }
 }

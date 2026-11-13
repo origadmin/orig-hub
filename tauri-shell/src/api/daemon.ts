@@ -1188,6 +1188,26 @@ interface EventBus {
 let eventBus: EventBus | null = null
 let busSeq = 0
 
+/**
+ * 配置变更订阅者（BUG-985）。
+ *
+ * 与 `subscribeEvents` 的区别：那个把每条 SSE 事件原样扇出给组件，组件自己判断
+ * 「这条与我有关系吗」；这里只关心一件事 —— **配置被改过**。带「先作废缓存再通知」
+ * 的固定顺序（见 `busConnect` 内的分发），所以回调里直接 `getConfig()` 一定拿到新值。
+ *
+ * 依赖总线已被打开（store 的 `init()` 会开）；没有监听者时 EventSource 不开，
+ * 本订阅者也收不到 —— 这与「配置只在界面活着时需要知道变化」一致。
+ */
+const configSubs = new Set<() => void>()
+
+/** 订阅「配置已变更」。返回注销函数。 */
+export function onConfigChanged(cb: () => void): () => void {
+  configSubs.add(cb)
+  return () => {
+    configSubs.delete(cb)
+  }
+}
+
 const SSE_EVENT_NAMES = [
   'progress',
   'completed',
@@ -1196,6 +1216,15 @@ const SSE_EVENT_NAMES = [
   'resumed',
   'deleted',
   'activity',
+  /*
+   * BUG-985：`config` = 服务端「配置写成功」的主动告知。
+   *
+   * 在这之前，发现配置变化**只有轮询**一条路（`plugin-nav` lane 30s 一拍），
+   * 而 `getConfig()` 的 TTL 是 4s ⇒ 每拍必然穿透缓存打一次真实请求，
+   * 表现为「config 一直在请求」，与「没有变更就一直读缓存」的裁定直接冲突。
+   * 现在变更由服务端广播，前端收到即作废缓存并按需重读：稳态下 config 请求数为 0。
+   */
+  'config',
 ] as const
 
 function busConnect(bus: EventBus) {
@@ -1213,6 +1242,19 @@ function busConnect(bus: EventBus) {
         data = JSON.parse((msg as MessageEvent).data as string) as DownloadEventPayload
       } catch {
         return // 忽略无法解析的消息
+      }
+      // BUG-985：配置事件先作废缓存，再通知订阅者 —— 顺序不能反。
+      // 订阅者收到回调后立刻 `getConfig()`，若这里还没失效就会拿到**旧值**并把它
+      // 当成「变更后的配置」，界面停在旧设置上（比不发事件更糟）。
+      if (name === 'config') {
+        invalidateConfig()
+        for (const cb of configSubs) {
+          try {
+            cb()
+          } catch {
+            // 单个订阅者抛错不影响其它订阅者与总线本身
+          }
+        }
       }
       for (const l of bus.listeners.values()) l.onEvent({ event: name, data })
     })

@@ -2009,6 +2009,9 @@ async fn put_config_download(
         )
     };
     let (tg_synced, tg_error) = sync_tg_download_dir(&st, &eff).await;
+    // BUG-985：持久化成功即广播配置变更 —— 前端凭事件作废缓存并重读，
+    // 不再靠 30s 轮询 `/api/config` 发现变化。
+    st.notify_config_changed("download_dir");
     let cfg = st.cfg();
     Ok(axum::Json(serde_json::json!({
         "ok": true,
@@ -2100,6 +2103,8 @@ async fn put_config_classify(
         })?;
     }
     let merged = st.cfg().classify.merged_map();
+    // BUG-985：配置写成功即广播，前端据事件重读（不再轮询 config）。
+    st.notify_config_changed("classify");
     let mut sorted: Vec<(String, String)> = merged.into_iter().collect();
     sorted.sort();
     let rules: serde_json::Map<String, serde_json::Value> = sorted
@@ -2148,6 +2153,8 @@ async fn put_config_connections(
             )
         })?;
     }
+    // BUG-985：配置写成功即广播（前端据事件重读，不再轮询 config）。
+    st.notify_config_changed("connections");
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "max_connections": st.cfg().max_connections,
@@ -2374,6 +2381,9 @@ async fn put_config_proxy(
     };
 
     let changed = before.proxy != after.proxy || before.proxy_source != after.proxy_source;
+    // BUG-985：代理是 `/api/config` 的一部分，写成功即广播（含「没变化也写了一次」——
+    // 事件只表达「配置可能变了」，前端重读一次由缓存/等值短路兜底，成本一次 3ms 的 GET）。
+    st.notify_config_changed("proxy");
     let running_before = st.tg_is_running().await;
     let mut restarted = false;
     let mut apply_error: Option<String> = None;
@@ -2555,6 +2565,9 @@ async fn put_plugin_enabled(
         }
         st.tg_stop().await;
     }
+    // BUG-985：插件启停写入 `download-engine.toml`，`/api/config` 的 `plugins[]` 随之变化
+    // ⇒ 写成功即广播，前端凭事件重读（侧栏插件项不再靠 30s 轮询发现）。
+    st.notify_config_changed("plugin_enabled");
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "plugins": plugins_snapshot(&st).await,
@@ -2658,6 +2671,8 @@ async fn post_plugin_install(
             .manifest
             .id
     };
+    // BUG-985：注册表变了 ⇒ `/api/config` 的 `plugins[]` 变了，广播通知（前端不再轮询）。
+    st.notify_config_changed("plugin_install");
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "plugin": plugin_id,
