@@ -20,7 +20,7 @@
 
 | 项目 | 核心语言 | 形态 | 引擎来源 | 协议广度 | 扩展性 | 许可 | 热度(约) |
 |---|---|---|---|---|---|---|---|
-| **orig-hub (我们)** | Rust | 桌面(Tauri v2) | 自研 `orig-core` | HTTP ✅ / BT FTP ❌(接口预留) / TG源 ✅ | 插件`.ohplug` / REST+SSE | 私有 | — |
+| **orig-hub (我们)** | Rust | 桌面(Tauri v2) | Surge 系参考实现（`orig-core`，内核前身 `surge-*`，2026-10 全量改名；引擎无公开基准） | HTTP ✅ / BT FTP ❌(接口预留) / TG源 ✅ | 插件`.ohplug` / REST+SSE | 私有 | — |
 | Ghost-Downloader-3 | Python + PySide6(Qt) | 桌面(Win/Mac/Linux/Android) | 自研(Python) | HTTP 为主 / 浏览器捕获 | 浏览器扩展 | 私有 | v4.5.2 |
 | FluxDown | Rust(Tokio) | 桌面(GPUI)+Web+移动+CLI+扩展+Headless | 自研 Rust 引擎 | HTTP/FTP/BT/eD2K/HLS/DASH/RSS | MCP / REST / aria2 兼容 / 插件 | AGPL-3.0 | ~5.6k★ |
 | Rayburst (Motrix Next) | Rust + Tauri2 + Vue3 | 桌面 | **外挂 aria2-next 侧车** | HTTP/SFTP/ED2K/BT/Magnet/HLS/DASH | 浏览器扩展 / 原生消息 | MIT | ~11.5k★ |
@@ -121,7 +121,7 @@
 6. **CLI 强化** —— `orig-ctl` 现状弱；补到可脚本化创建/查询/暂停任务（FluxDown `fluxdown add --local` 思路）。
 
 ### 7.3 应坚持的护城河（不要动摇）
-- **自研协议无关引擎**（不要退化成外挂 aria2 —— Rayburst 的坑）。
+- **自研/受控引擎**（不要退化成外挂 aria2 —— Rayburst 的坑）。**修正（2026-11-13 R8）：「自研」实为 Surge 系参考实现（内核前身 `surge-*`），且无公开基准——aria2 有实测背书而我没有，见 `docs/design/decisions/download-landing-decoupling-2026-11-13.md` R8；基准对比升 P0 前置。**
 - **多网卡分流**（7 家里独有，且对国内多线环境价值高）。
 - **媒体库 + 播放 + TG 采集一体化**（7 家里独有定位，是 orig-hub 存在的理由）。
 - **差分 SSE + 单 EventSource 总线**（已领先，进度推送带宽降约 350×）。
