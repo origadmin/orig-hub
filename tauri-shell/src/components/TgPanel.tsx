@@ -4987,9 +4987,12 @@ function FilterCacheDialog(props: {
    *   推断不出退回时间序，用户可 ↑↓ 手动调 —— 传入顺序 = 后端落位顺序。
    * 落位撞上已有集号：按当前逻辑**并入主源/次源**（不存在「覆盖」——用户裁定）。
    */
-  /** BUG-902-C：默认「从 1 起」而非「追加」——选已有剧集且标题无集号提示时，
-   *  旧默认 append 会被静默续尾（EP23 根因）。改为安全默认，append 需用户显式选。 */
-  const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('fromStart')
+  /** BUG-958（用户 2026-11-13 裁定）：默认「追加」而非「从 1 起」。
+   *  用户明确：缓存入库的默认处理应选择追加（接在目标季已有集号之后），不是从 1 起。
+   *  此前 BUG-902-C 把安全默认设为 `fromStart`（防选已有剧集被静默续尾）；现按用户裁定反转。
+   *  注：`inferredNumbering` 在折叠态仍按内容推断（新剧集无提示⇒从 1 起，与 append 在空季等价）；
+   *  选已有剧集且标题无集号提示 ⇒ 仍强制展开手动三选（编号歧义保护保留），展开后默认选中即此处 'append'。 */
+  const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('append')
   const [startNo, setStartNo] = useState('1')
   const [seasonNo, setSeasonNo] = useState('1')
   /** BUG-900 简化：编号方式默认自动推断并折叠，仅在推断不明确（标题集号与已有分集相撞 /
