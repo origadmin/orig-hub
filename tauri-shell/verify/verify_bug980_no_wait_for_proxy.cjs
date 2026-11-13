@@ -157,10 +157,12 @@ async function runtime() {
     const early = await page.evaluate(() => ({
       hold: !!document.querySelector('[data-testid="viewer-stream-preparing"]'),
       videos: document.querySelectorAll('video').length,
-      text: /正在优化视频/.test(document.body.innerText || ''),
+      // BUG-982 把措辞从「正在优化视频…」改成「正在准备播放…」—— 判据按**行为**
+      // 收口：两种说法都算占位遮罩，改文案不能让这条断言失去牙口。
+      text: /正在优化视频|正在准备播放/.test(document.body.innerText || ''),
     }))
     console.log('  early:', JSON.stringify(early))
-    check('R2 2.5s 内不再挂「正在优化视频…」等待面', !early.hold && !early.text, JSON.stringify(early))
+    check('R2 2.5s 内不再挂等待面（「正在优化/准备…」）', !early.hold && !early.text, JSON.stringify(early))
 
     // R3：10s 内出画
     let firstFrame = null

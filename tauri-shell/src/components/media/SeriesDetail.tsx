@@ -193,6 +193,7 @@ function SeriesFact(props: { label: string; value: string | number; mono?: boole
 import {
   attachEpisodeSource,
   fetchItemFormat,
+  isBrowserNativePlayable,
   listCoverCandidates,
   listMediaItems,
   mediaThumbUrl,
@@ -899,6 +900,114 @@ export function SeriesDetail(props: {
     if (f?.container) parts.push(f.container)
     return parts.length > 0 ? `${parts.join(' · ')} · ` : ''
   }
+
+  /**
+   * BUG-982：弹窗的「视频信息」是主内容 —— 它不能只在点开时才有数据。
+   * 上面那轮只覆盖当前主版本与备选来源，弹窗指向的若是没有数据的条目就补探一次
+   * （引擎侧命中 `format_json` 缓存则秒回，不重复跑 ffprobe）。
+   */
+  const targetFormat = transcodeTarget ? itemFormats[transcodeTarget.itemId] : undefined
+  useEffect(() => {
+    if (!transcodeTarget) return
+    const id = transcodeTarget.itemId
+    if (itemFormats[id]) return
+    let alive = true
+    fetchItemFormat(id)
+      .then((f) => {
+        if (!alive || !f.available || !f.format) return
+        setItemFormats((m) => (m[id] ? m : { ...m, [id]: f.format! }))
+      })
+      .catch(() => {
+        /* 降级契约：探不到就是「无数据」，不打扰用户 */
+      })
+    return () => {
+      alive = false
+    }
+  }, [transcodeTarget, itemFormats])
+
+  /**
+   * BUG-982：弹窗的信息行。
+   *
+   * 这里回答的是「这一集是什么」，不是「要不要转码」：容器、视频编码、音频编码、
+   * 位深四项凑齐才能说清「本机能不能直解」—— 只报视频编码会漏掉「mp4 里装 AC3」
+   * 「10bit HEVC」这类视频编码正常但解不动的组合。数据缺失一律 `—`，不编造。
+   */
+  const videoInfoRows: ({ group: string } | { key: string; label: string; value: string })[] =
+    (() => {
+      const tgt = transcodeTarget
+      if (!tgt) return []
+      const f = targetFormat ?? null
+      const dash = '—'
+      const codecText =
+        [f?.codec ? String(f.codec).toUpperCase() : '', f?.profile ?? '']
+          .filter(Boolean)
+          .join(' · ') || dash
+      const audioText = !f
+        ? dash
+        : f.audioCodec
+          ? [
+              String(f.audioCodec).toUpperCase(),
+              f.audioChannels ? t('media.episode.channelCount', { n: f.audioChannels }) : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : t('media.episode.noAudioTrack')
+      const playable = targetFormat
+        ? isBrowserNativePlayable({ available: true, format: targetFormat })
+        : null
+      const playbackText =
+        playable === null
+          ? dash
+          : playable
+            ? t('media.episode.playbackDirect')
+            : t('media.episode.playbackViaStream', {
+                codec: (f?.codec ?? '').toUpperCase() || dash,
+              })
+      return [
+        { group: t('media.episode.videoInfoGroupMedia') },
+        { key: 'container', label: t('media.episode.videoInfoContainer'), value: f?.container ?? dash },
+        { key: 'codec', label: t('media.episode.videoInfoVideoCodec'), value: codecText },
+        { key: 'audio', label: t('media.episode.videoInfoAudio'), value: audioText },
+        {
+          key: 'bitdepth',
+          label: t('media.episode.videoInfoBitDepth'),
+          value: f?.bitDepth ? `${f.bitDepth}-bit` : dash,
+        },
+        {
+          key: 'resolution',
+          label: t('media.episode.videoInfoResolution'),
+          value: tgt.width && tgt.height ? `${tgt.width}×${tgt.height}` : dash,
+        },
+        {
+          key: 'duration',
+          label: t('media.episode.videoInfoDuration'),
+          value: tgt.duration ? fmtDuration(tgt.duration) : dash,
+        },
+        {
+          key: 'bitrate',
+          label: t('media.episode.videoInfoBitrate'),
+          value: tgt.bitrateKbps ? `${tgt.bitrateKbps} kbps` : dash,
+        },
+        {
+          key: 'size',
+          label: t('media.episode.videoInfoSize'),
+          value: tgt.size ? formatBytes(tgt.size) : dash,
+        },
+        { group: t('media.episode.videoInfoGroupFile') },
+        { key: 'title', label: t('media.episode.videoInfoTitle'), value: tgt.title ?? dash },
+        {
+          key: 'source',
+          label: t('media.episode.videoInfoSource'),
+          value:
+            tgt.source === 'tg'
+              ? t('media.episode.sourceTg')
+              : t('media.episode.sourceLocal'),
+        },
+        { key: 'path', label: t('media.episode.videoInfoPath'), value: tgt.filePath ?? dash },
+        { group: t('media.episode.videoInfoGroupPlay') },
+        { key: 'playback', label: t('media.episode.videoInfoPlayback'), value: playbackText },
+      ]
+    })()
 
   /**
    * BUG-549 判据⑥：本集「这些来源是不是同一份内容」。
@@ -4930,54 +5039,41 @@ export function SeriesDetail(props: {
               {t('media.episode.transcodeDialogTitle')}
             </h2>
 
-            {/* BUG-940：只读展示该集主版本元数据；针对视频的单独功能从这里进入 */}
-            <div className="mt-3 space-y-1.5 text-[12px]">
-              <p className="text-[11px] text-muted">{t('media.episode.transcodeDialogInfo')}</p>
-              {(
-                [
-                  [t('media.episode.videoInfoTitle'), transcodeTarget.title ?? '—'],
-                  [
-                    t('media.episode.videoInfoDuration'),
-                    transcodeTarget.duration ? fmtDuration(transcodeTarget.duration) : '—',
-                  ],
-                  [
-                    t('media.episode.videoInfoSource'),
-                    transcodeTarget.source === 'tg'
-                      ? t('media.episode.sourceTg')
-                      : t('media.episode.sourceLocal'),
-                  ],
-                  [
-                    t('media.episode.videoInfoResolution'),
-                    transcodeTarget.width && transcodeTarget.height
-                      ? `${transcodeTarget.width}×${transcodeTarget.height}`
-                      : '—',
-                  ],
-                  [
-                    t('media.episode.videoInfoSize'),
-                    transcodeTarget.size ? formatBytes(transcodeTarget.size) : '—',
-                  ],
-                  [
-                    t('media.episode.videoInfoBitrate'),
-                    transcodeTarget.bitrateKbps ? `${transcodeTarget.bitrateKbps} kbps` : '—',
-                  ],
-                  [t('media.episode.videoInfoCache'), transcodeTarget.streamReady
-                    ? t('media.episode.cacheReady')
-                    : transcodeTarget.hasBytes
-                      ? t('media.episode.cacheBytesOnly')
-                      : t('media.episode.cacheNone')],
-                  [t('media.episode.videoInfoPath'), transcodeTarget.filePath ?? '—'],
-                ] as [string, string][]
-              ).map(([label, value]) => (
-                <div key={label} className="flex items-center justify-between gap-3">
-                  <span className="shrink-0 text-muted">{label}</span>
-                  <span className="truncate text-right text-fg-mid" title={value}>
-                    {value}
-                  </span>
-                </div>
-              ))}
+            {/* BUG-982：先说完「这一集是什么」，再谈处理；处理动作在底部，不占这块语义 */}
+            <div className="mt-3 space-y-1.5 text-[12px]" data-testid="episode-video-info">
+              {videoInfoRows.map((row) =>
+                'group' in row ? (
+                  <p key={row.group} className="pt-1 text-[11px] font-medium text-muted">
+                    {row.group}
+                  </p>
+                ) : (
+                  <div
+                    key={row.key}
+                    className="flex items-center justify-between gap-3"
+                    data-testid={`episode-video-info-${row.key}`}
+                  >
+                    <span className="shrink-0 text-muted">{row.label}</span>
+                    <span className="truncate text-right text-fg-mid" title={row.value}>
+                      {row.value}
+                    </span>
+                  </div>
+                ),
+              )}
             </div>
 
-            <div className="mt-4 flex items-center justify-end gap-2">
+            {/*
+              BUG-982：「转码」这个词一直是错的 —— 它产出的是**另存的新条目**，原条目
+              播放路径不变；真正让这一集能播的是播放时的流层转码（自动）。所以这里
+              只说清动作的后果，不承诺「点它就修好」。
+            */}
+            <p
+              className="mt-3 border-t border-border pt-3 text-[11px] leading-relaxed text-muted"
+              data-testid="episode-video-info-handling"
+            >
+              {t('media.episode.transcodeCopyHint')}
+            </p>
+
+            <div className="mt-2 flex items-center justify-end gap-2">
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="sm"

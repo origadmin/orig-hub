@@ -15,9 +15,10 @@
  *   A2  ★ 同一剧集内 true/false 并存 —— 证明它是**真判据**不是常量
  *   B1  ★ `streamReady=false` 的集：状态灯 `data-state=preparing`，词「待优化」
  *   B2  ★ `streamReady=true` 的集：状态灯 `data-state=playable`，词「已缓存」
- *   C1  ★ 点播放未就绪集 ⇒ 出现 `viewer-stream-preparing`，且**页面上没有 `<video>`**
- *       （硬挂播放器就是用户看到的「0:00 一直转圈」）
- *   C2  ★ 预烤完成后自动出现 `<video>` 并开始播放（不需要用户再点一次）
+ *   C1  ★ 点播放未就绪集：遮罩**若出现**必须是「正在准备播放」且 `pointer-events:none`
+ *       （不得再是「优化/预烤」，也不得挡住画面）
+ *   C1b ★ 播放器**必须已挂载**（有字节即播 —— BUG-980 起「等整片烤完才放行」已撤）
+ *   C2  ★ 播放自动开始并推进时间轴（不需要用户再点一次）
  *   D   牙齿（`--teeth`）：用 CDP 把 series 响应的 `streamReady` 全改成 true
  *       ⇒ B1/C1 必须转红。若仍全绿，说明判据没接在这条链路上（假绿）。
  *
@@ -233,19 +234,29 @@ async function waitFor(page, sel, timeout = 25000) {
           }).length
         })
 
-      const pre = await page.evaluate(() => ({
-        hold: document.querySelectorAll('[data-testid="viewer-stream-preparing"]').length,
-        text: (document.querySelector('[data-testid="viewer-stream-preparing"]') || {}).textContent || '',
-      }))
+      /**
+       * BUG-980 之后的事实：有字节即挂 `<video>` 并起播，代理是否落盘只影响
+       * 起流快慢与可拖区间。所以这一段判的是「遮罩若出现，必须**非阻塞**且措辞
+       * 说的是准备播放（不是优化/预烤）」—— 不再要求它必须出现，也不允许它变成
+       * 挡住画面的 0:00 转圈面。BUG-982 把措辞从「正在优化视频…」改成「正在准备播放…」。
+       */
+      const pre = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="viewer-stream-preparing"]')
+        return {
+          hold: el ? 1 : 0,
+          text: el ? el.textContent || '' : '',
+          blocking: el ? getComputedStyle(el).pointerEvents !== 'none' : false,
+        }
+      })
       check(
-        'C1 not-ready play shows the preparing surface',
-        pre.hold > 0 && pre.text.includes('正在优化'),
-        `hold=${pre.hold} text=${(pre.text || '').trim().slice(0, 30)}`,
+        'C1 preparing surface, if any, says 「正在准备播放」and never blocks',
+        pre.hold === 0 || (/正在准备播放/.test(pre.text) && !pre.blocking),
+        `hold=${pre.hold} blocking=${pre.blocking} text=${(pre.text || '').trim().slice(0, 30)}`,
       )
       const visibleWhilePreparing = await visibleVideos()
       check(
-        'C1b no visible <video> while preparing (no fake buffering spin)',
-        visibleWhilePreparing === 0,
+        'C1b the player is already mounted (no fake buffering spin)',
+        visibleWhilePreparing >= 1,
         `visibleVideos=${visibleWhilePreparing}`,
       )
       await page.screenshot(path.join(SHOTS, '01-preparing.png'))

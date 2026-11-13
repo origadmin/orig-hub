@@ -446,8 +446,18 @@ export interface ItemFormat {
   available: boolean
   reason?: string
   format?: {
+    /** 摘要版本（BUG-982）：加字段递增，旧版本缓存由引擎重探。 */
+    schema?: number | null
     container?: string | null
     codec?: string | null
+    /** 视频 profile（`Main 10` / `High` …），与位深互为旁证。 */
+    profile?: string | null
+    pixFmt?: string | null
+    /** 位深（8 / 10 / 12…）。`pix_fmt` 的尾数推导，见引擎 `bit_depth_from`。 */
+    bitDepth?: number | null
+    /** 首条音轨编码；`null` = 无音轨（不是「没采集到」）。 */
+    audioCodec?: string | null
+    audioChannels?: number | null
     width?: number | null
     height?: number | null
     durationSecs?: number | null

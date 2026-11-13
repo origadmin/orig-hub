@@ -7680,6 +7680,11 @@ fn extract_format(probe: &serde_json::Value) -> Option<serde_json::Value> {
     let v = streams
         .iter()
         .find(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("video"))?;
+    // BUG-982：音频轨与位深同样决定「本机能不能直解」（mp4 里装 AC3、10bit HEVC
+    // 都是解不动但视频编码看起来正常的组合）。缺它们，信息弹窗只能报一半事实。
+    let a = streams
+        .iter()
+        .find(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("audio"));
     let fmt = probe.get("format")?;
     // `format_name` 是逗号串（如 `mov,mp4,m4a,3gp,3g2,mj2`），取首个短名；
     // matroska/webm 特例成用户认识的容器名。
@@ -7719,15 +7724,78 @@ fn extract_format(probe: &serde_json::Value) -> Option<serde_json::Value> {
     if container.is_empty() && codec.is_empty() {
         return None;
     }
+    let audio_codec = a
+        .and_then(|s| s.get("codec_name"))
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string());
+    let audio_channels = a.and_then(|s| s.get("channels")).and_then(|x| x.as_i64());
+    let pix_fmt = v
+        .get("pix_fmt")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let profile = v
+        .get("profile")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     Some(json!({
+        "schema": FORMAT_SCHEMA,
         "container": container,
         "codec": codec,
+        "profile": profile,
+        "pixFmt": pix_fmt,
+        "bitDepth": bit_depth_from(
+            &pix_fmt,
+            &profile,
+            v.get("bits_per_raw_sample")
+                .and_then(|x| x.as_str())
+                .and_then(|s| s.trim().parse::<i64>().ok()),
+        ),
+        "audioCodec": audio_codec,
+        "audioChannels": audio_channels,
         "width": width,
         "height": height,
         "durationSecs": duration_secs,
         "sizeBytes": size_bytes,
         "bitrate": bitrate,
     }))
+}
+
+/// 摘要版本。**加字段必须递增**：缓存里存的是整份 JSON，不会自己长出新键 ——
+/// 旧版本缓存读到就重探，否则老条目永远没有音频编码/位深（BUG-982）。
+const FORMAT_SCHEMA: i64 = 2;
+
+/// 由 ffprobe 的 `bits_per_raw_sample` / `pix_fmt` 判位深。
+///
+/// `nv12` / `p010le` 这类名字里的数字**不是位深**（NV12 是 8bit 的 4:2:0），
+/// 所以不能取「尾部数字」—— 只认明确的后缀（`10le`/`12be`/`16le`…），
+/// 并按 `bits_per_raw_sample` 优先。都没有就按 8（H.264 的绝大多数）。
+fn bit_depth_from(pix_fmt: &str, profile: &str, bits_per_raw: Option<i64>) -> i64 {
+    if let Some(b) = bits_per_raw {
+        if (8..=16).contains(&b) {
+            return b;
+        }
+    }
+    let lower = pix_fmt.to_ascii_lowercase();
+    for (suffix, depth) in [
+        ("16le", 16),
+        ("16be", 16),
+        ("14le", 14),
+        ("14be", 14),
+        ("12le", 12),
+        ("12be", 12),
+        ("10le", 10),
+        ("10be", 10),
+    ] {
+        if lower.ends_with(suffix) {
+            return depth;
+        }
+    }
+    if profile.to_ascii_lowercase().contains("10") {
+        return 10;
+    }
+    8
 }
 
 /// BUG-573：跑一次 ffprobe（10s 超时），成功返回格式摘要 JSON。
@@ -7767,7 +7835,11 @@ pub async fn media_item_format(
     // 命中缓存直接回（缓存里就是摘要本体，不含 available 包装）。
     if let Ok(Some(cached)) = st.store.get_item_format_json(id).await {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&cached) {
-            return Ok(Json(json!({ "available": true, "format": v })).into_response());
+            // BUG-982：旧 schema 的缓存缺音频编码/位深 —— 当作没采集过，落到下面重探覆盖。
+            let schema = v.get("schema").and_then(|x| x.as_i64()).unwrap_or(0);
+            if schema >= FORMAT_SCHEMA {
+                return Ok(Json(json!({ "available": true, "format": v })).into_response());
+            }
         }
     }
     let unavailable = |reason: &str| json!({ "available": false, "reason": reason });
@@ -14024,9 +14096,9 @@ mod tests {
         use super::extract_format;
         let probe = json!({
             "streams": [
-                { "codec_type": "audio", "codec_name": "aac" },
-                { "codec_type": "video", "codec_name": "hevc",
-                  "width": 1920, "height": 1080 }
+                { "codec_type": "audio", "codec_name": "ac3", "channels": 6 },
+                { "codec_type": "video", "codec_name": "hevc", "profile": "Main 10",
+                  "pix_fmt": "yuv420p10le", "width": 1920, "height": 1080 }
             ],
             "format": {
                 "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
@@ -14043,6 +14115,13 @@ mod tests {
         assert_eq!(f["durationSecs"], 304);
         assert_eq!(f["sizeBytes"], 230555725u64);
         assert_eq!(f["bitrate"], 6066629u64);
+        // BUG-982：音频编码与位深是「本机能不能直解」的另一半事实，必须一并抽出。
+        assert_eq!(f["audioCodec"], "ac3");
+        assert_eq!(f["audioChannels"], 6);
+        assert_eq!(f["pixFmt"], "yuv420p10le");
+        assert_eq!(f["bitDepth"], 10);
+        assert_eq!(f["profile"], "Main 10");
+        assert_eq!(f["schema"], 2);
 
         // matroska 容器名归并成用户认识的写法（BUG-122 的 TS/MKV 误命名据此可见）。
         let mkv = json!({
@@ -14057,6 +14136,38 @@ mod tests {
             "format": { "format_name": "mp3", "duration": "10", "size": "1", "bit_rate": "1" }
         });
         assert_eq!(extract_format(&audio_only), None);
+
+        // 无音轨 = 有声音这件事不成立，字段必须是 null 而不是空串（UI 要能区分
+        // 「没有音轨」与「没采集到」）。
+        let no_audio = json!({
+            "streams": [{ "codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p",
+                          "width": 1280, "height": 720 }],
+            "format": { "format_name": "mp4", "duration": "10", "size": "1", "bit_rate": "1" }
+        });
+        let na = extract_format(&no_audio).unwrap();
+        assert!(na["audioCodec"].is_null(), "无音轨必须 null：{na}");
+        assert_eq!(na["bitDepth"], 8);
+    }
+
+    /// BUG-982：位深只认明确的后缀，不能取「尾部数字」——
+    /// `nv12` 的 12 是色度格式，判成 12bit 会让「本机解不了」的判断凭空多出一类。
+    #[test]
+    fn bit_depth_ignores_names_that_merely_contain_digits() {
+        use super::bit_depth_from;
+        assert_eq!(bit_depth_from("yuv420p", "", None), 8);
+        assert_eq!(bit_depth_from("yuvj420p", "", None), 8);
+        assert_eq!(bit_depth_from("nv12", "", None), 8);
+        assert_eq!(bit_depth_from("rgb24", "", None), 8);
+        assert_eq!(bit_depth_from("yuv420p10le", "", None), 10);
+        assert_eq!(bit_depth_from("p010le", "", None), 10);
+        assert_eq!(bit_depth_from("yuv422p12le", "", None), 12);
+        assert_eq!(bit_depth_from("yuv444p16be", "", None), 16);
+        // `bits_per_raw_sample` 优先于名字（ffprobe 对高位深内容会给它）。
+        assert_eq!(bit_depth_from("", "", Some(10)), 10);
+        assert_eq!(bit_depth_from("yuv420p10le", "", Some(8)), 8);
+        // pix_fmt 缺失时用 profile 旁证（"Main 10"），都没有就按 8。
+        assert_eq!(bit_depth_from("", "Main 10", None), 10);
+        assert_eq!(bit_depth_from("", "", None), 8);
     }
 
     use serde_json::json;
