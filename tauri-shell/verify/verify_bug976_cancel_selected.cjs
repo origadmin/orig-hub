@@ -134,15 +134,20 @@ async function runtimeChecks() {
     const pickRow = (status, action) =>
       page.evaluate(
         (s, act) => {
+          // `clear` 不依赖某行存在（清空选择是全局动作），必须先于行查找执行 ——
+          // 否则「先清空再选下一行」会因为当前档里没有目标状态的行而静默跳过清空，
+          // 选择集累积成「已选 2」，把 R2 判成假红（本脚本第一版就这么错过）。
+          if (act === 'clear') {
+            const b = document.querySelector('[data-testid="dl-batch-clear"]')
+            if (b) b.click()
+            return { ok: true, key: null }
+          }
           const row = document.querySelector(`[data-testid="ingest-group-row"][data-status="${s}"]`)
           if (!row) return { ok: false, why: `no ${s} row` }
           if (act === 'select') {
             const cb = row.querySelector('[data-testid="ingest-group-select"]')
             if (!cb) return { ok: false, why: 'no checkbox' }
             cb.click()
-          } else if (act === 'clear') {
-            const b = document.querySelector('[data-testid="dl-batch-clear"]')
-            if (b) b.click()
           }
           return { ok: true, key: row.getAttribute('data-key') }
         },
@@ -171,6 +176,10 @@ async function runtimeChecks() {
     await delay(500)
     const r1 = await readBar()
     console.log('R1 bar:', JSON.stringify(r1), 'pick:', JSON.stringify(r1pick))
+    // 证据留档：选中失败行时的选中条读数（「可取消 1 / 已选 1」+ 按钮可点）
+    const shots = path.join(ROOT, 'verify_shots', 'bug976')
+    fs.mkdirSync(shots, { recursive: true })
+    await page.screenshot(path.join(shots, '01-failed-row-selected.png'))
     check('R1a 失败行勾选后出现可取消计数', r1.cancelable != null, r1.cancelable)
     check(
       'R1b 可取消 ≥ 1 且按钮可点',
@@ -193,6 +202,7 @@ async function runtimeChecks() {
     await delay(500)
     const r2 = await readBar()
     console.log('R2 bar:', JSON.stringify(r2), 'pick:', JSON.stringify(r2pick))
+    await page.screenshot(path.join(shots, '02-terminal-row-disabled.png'))
     check(
       'R2 终态行可取消 0 且按钮 disabled',
       r2pick.ok === true &&
@@ -223,6 +233,7 @@ async function runtimeChecks() {
       )
       check('R3a 目标行落到 cancelled', after === 'cancelled', `data-status=${after}`)
       check('R3b 取消后选中条消失', barGone, `bar gone=${barGone}`)
+      await page.screenshot(path.join(shots, '03-after-cancel.png'))
     } else {
       console.log('[SKIP] R3（破坏性，需 --destructive 且在隔离实例跑）')
     }
