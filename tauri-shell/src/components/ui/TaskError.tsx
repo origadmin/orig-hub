@@ -20,14 +20,21 @@ export function TaskError(props: {
   testId?: string
   /** 颜色语义：`danger`（失败/出错，红）｜ `warn`（可恢复，如中断，琥珀） */
   tone?: 'danger' | 'warn'
+  /**
+   * 调用方自带的**有界人类摘要**（如转码页的「3 项未能加入队列」）。
+   *
+   * 不给时走 `describeCacheTaskError`（缓存任务语义）；给了就完全用它 ——
+   * 其它域的失败串（转码、采集）不是「N/M item(s) failed」形状，套缓存摘要会误读。
+   */
+  summary?: string
 }) {
-  const { error, variant = 'inline', testId, tone = 'danger' } = props
+  const { error, variant = 'inline', testId, tone = 'danger', summary: summaryOverride } = props
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   if (!error) return null
   const toneCls = tone === 'warn' ? 'text-amber-600 dark:text-amber-400' : 'text-danger'
-  const summary = describeCacheTaskError(error, t)
+  const summary = summaryOverride ?? describeCacheTaskError(error, t)
   const copy = async () => {
     const ok = await copyToClipboard(error)
     if (ok) {

@@ -216,23 +216,28 @@
 
 | testid | 受体 | 层 | 判据 |
 |---|---|---|---|
-| `transcode-subtitle` | 页面说明（非入口） | 转码页 · 标题下方 | 只陈述本页做什么；唯一标题在 ContextBar，此处出现第二个大标题即层级错误 |
+| `transcode-actions-row` | 整页动作（容器） | 转码页 · 首行 | 媒体详情 `series-actions-row` 同款：`h-7` icon+文字、竖线分组、`border-b`；页面动作只在这里出现（BUG-972） |
 | `transcode-remediation` | ffmpeg 未就绪的处置块（容器） | 转码页 · 顶部阻断区 | 只在「未就绪且非检测中」渲染；就绪态不得存在（存在即噪音，DOM 不存在才是验牙锚点） |
 | `transcode-open-settings` | ffmpeg 配置本体（在设置页） | 转码页 · 处置块 · 动作 | 跳转到设置页 ffmpeg 卡，不在本页复制第二份配置表单 |
 | `transcode-recheck` | 工具探测结果（只读重测） | 转码页 · 处置块 · 动作 | 只重跑探测，不改配置、不入队；检测中禁用 |
 | `transcode-remediation-reason` | 未就绪的真实原因（非入口） | 转码页 · 处置块 · 文本 | 优先直出 toolsError / readyReason，取不到才降级通用提示；不得泛化成「未知错误」 |
-| `transcode-main` | 转换任务流（容器） | 转码页 · 主栏 | 核心是任务不是设置：主栏全宽，参数区折叠在下方 |
-| `transcode-concurrency` | 并发档位（读数） | 转码页 · 任务栏头 | auto=探测推测、覆写=全局限量，带 data-mode 供断言；改档在设置页，本节点不承载点击 |
-| `transcode-clear-finished` | 已完成/失败的任务记录（一批） | 转码页 · 任务栏头 · 动作 | 只清列表记录，不删任何产物字节；无已完成任务时不渲染 |
-| `transcode-pick-source` | 待转码的源（一批） | 转码页 · 任务栏头 · 主操作 | 打开源选择弹窗；ffmpeg 未就绪时禁用（阻断入队而不是入队后失败） |
+| `transcode-subbar` | 任务状态分段（一组 Tab） | 转码页 · 次栏 | 媒体详情 `series-view-tabs` 同款：`h-8`、下划线选中、`role=tablist`；只切筛选，不触发任何动作 |
+| `transcode-concurrency` | 并发档位（读数） | 转码页 · 次栏 · 右端 | auto=探测推测、覆写=全局限量，带 data-mode 供断言；改档在设置页，本节点不承载点击 |
+| `transcode-refresh` | 任务清单（手动重取一次） | 转码页 · 次栏 · 右端 | 页面级唯一手动刷新入口（BUG-505 口径）：触发同一条 poll lane，不新建定时器、不改任何配置 |
+| `transcode-job-error-*` | 该任务的失败原因（非入口） | 任务行 · 行内 | 走 `TaskError`：行内只显示有界人类摘要，原始技术串只在「复制错误报告」里（BUG-971/973） |
+| `transcode-clear-finished` | 已完成/失败的任务记录（一批） | 转码页 · 动作行 · 动作 | 只清列表记录，不删任何产物字节；无已完成任务时不渲染 |
+| `transcode-pick-source` | 待转码的源（一批） | 转码页 · 动作行 · 主操作 | 打开源选择弹窗；ffmpeg 未就绪时禁用（阻断入队而不是入队后失败） |
 | `transcode-error` | 本次动作的失败原因（非入口） | 转码页 · 任务栏内 | 只报动作级错误（入队/清理）；任务自身失败在行内，两者不得混用同一节点 |
 | `transcode-queue` | 转码任务队列（容器/清单） | 转码页 · 主栏 · 清单 | 空队列渲染 transcode-queue-empty，不伪造行 |
 | `transcode-queue-empty` | 空队列（非入口） | 转码页 · 清单 · 空态 | 只说明还没有任务，不放「立刻开始」类动作（动作统一在栏头） |
-| `transcode-presets` | 转码预设（一组单选） | 转码页 · 参数区 | 点选即换参数模板，不立即入队；只有 custom 才展开高级项 |
-| `transcode-advanced` | 参数区展开态（浏览） | 转码页 · 参数区 | 只切展开态并同步 aria-expanded，不提交任何参数 |
-| `transcode-command` | 当前参数展开出的 ffmpeg 命令（非入口） | 转码页 · 参数区 · 只读 | 同一组值的展开，不是第二份参数源；出现与预设不一致的命令即缺陷 |
-| `transcode-ffmpeg-version` | ffmpeg 版本（读数） | 转码页 · 参数区 · 灰字 | 仅就绪时渲染；版本真源在设置页 ffmpeg 卡，这里不承载配置 |
-| `transcode-ffmpeg-path` | ffmpeg 落盘路径（读数） | 转码页 · 参数区 · 灰字 | 仅就绪时渲染，完整路径进 title；不提供任何修改入口 |
+| `transcode-presets` | 转码预设（一组单选） | 设置项弹窗 · 首行 | 点选即换参数模板，不立即入队；只有 custom 才展开高级项。**页面内不存在**（BUG-972：配置收进单个设置项） |
+| `transcode-settings-open` | 全部转换配置（单个入口） | 转码页 · 动作行 · 末位 | 打开设置弹窗；页面不再常驻任何参数控件 —— 弹窗内才有 preset/编码器/命令预览 |
+| `transcode-settings-dialog` | 设置弹窗（遮罩根） | 全局 · 模态 | `DialogShell` 统一外壳；关闭三条路（✕ / Esc / 显式按钮） |
+| `transcode-settings-close` | 关闭设置（动作） | 设置弹窗 · 底部 | 只关闭，不提交、不入队（参数即时生效语义见 settingsHint） |
+| `transcode-filter-*` | 任务清单的筛选器（三档：all / active / finished） | 转码页 · 次栏 · Tab | 只改变列表视图；计数来自同一份 jobs 快照（`counts`），不另发请求 |
+| `transcode-command` | 当前参数展开出的 ffmpeg 命令（非入口） | 设置项弹窗 · 只读 | 同一组值的展开，不是第二份参数源；出现与预设不一致的命令即缺陷 |
+| `transcode-ffmpeg-version` | ffmpeg 版本（读数） | 设置项弹窗 · 灰字 | 仅就绪时渲染；版本真源在设置页 ffmpeg 卡，这里不承载配置 |
+| `transcode-ffmpeg-path` | ffmpeg 落盘路径（读数） | 设置项弹窗 · 灰字 | 仅就绪时渲染，完整路径进 title；不提供任何修改入口 |
 | `transcode-source-search` | 源候选的过滤条件（浏览） | 源选择弹窗 · 筛选条 | 只过滤候选集合，不改选择集 |
 | `transcode-source-select-all` | 当前过滤结果（一批） | 源选择弹窗 · 筛选条 · 动作 | 只选可见项，不选被过滤掉的；无可选项时禁用 |
 | `transcode-source-confirm` | 选中的源（提交入队） | 源选择弹窗 · 底部 · 主动作 | 入队动作的唯一出口；未选中或正在入队时禁用 |

@@ -247,6 +247,7 @@ import { CoverImage } from './CoverImage'
 import { Button, TONE_VARIANT } from '../ui/button'
 import { DialogShell } from '../ui/dialog'
 import { RowCheckbox } from '../ui/selection-bar'
+import { addPollLane } from '../../lib/poller'
 import { useTranslation } from '../../i18n'
 
 /**
@@ -736,13 +737,30 @@ export function SeriesDetail(props: {
    * BUG-574：剧集详情的任务态必须与在传下载同拍。下载面板/状态弹窗走事件链是活的，
    * 本页原先是一次性快照 ⇒「详情说失败/未缓存、下载面板进度在走」的矛盾源。
    * 有活跃任务在场时 5s 轮询（与 TgPanel 同节拍），批次到终态自动停；
-   * `hasActiveCacheTask` 同值 setState 被 React 短路，effect 不会每拍重建。
+   *
+   * BUG-973（2026-11-13）：这条轮询**不再自带定时器**，注册到全局唯一更新循环
+   * （`lib/poller.ts`）—— 全应用只有一个 `setInterval` 心跳，lane key 唯一。
+   * `refreshCacheTasks` 会随详情变化重建，用 ref 转发避免 lane 重注册（同 key 重注册
+   * 会被判成「两个轮询源」）；gate 读 ref，终态即停由全局循环统一执行。
    */
+  const cacheTasksTickRef = useRef(refreshCacheTasks)
   useEffect(() => {
-    if (!hasActiveCacheTask) return
-    const timer = window.setInterval(() => refreshCacheTasks(), 5000)
-    return () => window.clearInterval(timer)
-  }, [hasActiveCacheTask, refreshCacheTasks])
+    cacheTasksTickRef.current = refreshCacheTasks
+  }, [refreshCacheTasks])
+  const activeCacheRef = useRef(hasActiveCacheTask)
+  useEffect(() => {
+    activeCacheRef.current = hasActiveCacheTask
+  }, [hasActiveCacheTask])
+  useEffect(
+    () =>
+      addPollLane({
+        key: 'series-cache-tasks',
+        intervalMs: 5000,
+        gate: () => activeCacheRef.current,
+        tick: () => cacheTasksTickRef.current(),
+      }),
+    [],
+  )
 
   /**
    * 组清单（D22-A② / BUG-296）：剧集详情的「缺集灰条」数据源。

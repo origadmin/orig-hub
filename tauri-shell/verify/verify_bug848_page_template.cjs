@@ -70,6 +70,7 @@ async function main() {
         const bs = getComputedStyle(b)
         return {
           testid: b.getAttribute('data-testid') || '',
+          role: b.getAttribute('role') || '',
           cls: (b.className || '').toString().slice(0, 40),
           h: Math.round(parseFloat(bs.getPropertyValue('height'))),
           fs: Math.round(parseFloat(bs.getPropertyValue('font-size'))),
@@ -94,7 +95,18 @@ async function main() {
     for (const k of ['padding-top', 'padding-right', 'padding-bottom', 'padding-left']) {
       pad[k] = s.getPropertyValue(k)
     }
-    const card = document.querySelector('[data-testid="transcode-main"]')
+    /*
+     * BUG-972（2026-11-13）：转码页不再有 `transcode-main` 卡片壳（它改成主次工具栏
+     * 布局，内容区只剩任务行）。这里审的仍是「圆角落在自定义刻度档」，取样改为
+     * 内容区的**第一个卡片元素**：有任务 ⇒ 任务行（rounded-lg 16px）；
+     * 无任务 ⇒ 空态图标方块（rounded-2xl 24px）。两者都在刻度上，且都比 0 可验。
+     */
+    const queue = document.querySelector('[data-testid="transcode-queue"]')
+    const row = queue ? queue.querySelector('[data-testid^="transcode-job-"]') : null
+    const emptyIcon = queue
+      ? queue.querySelector('[data-testid="transcode-queue-empty"] > div')
+      : null
+    const card = row || emptyIcon
     const cs = card ? getComputedStyle(card) : null
     const cardStyle = cs ? {} : null
     if (cs) for (const k of cardKeys) cardStyle[k] = cs.getPropertyValue(k)
@@ -146,6 +158,7 @@ async function main() {
         const bs = getComputedStyle(b)
         return {
           testid: b.getAttribute('data-testid') || '',
+          role: b.getAttribute('role') || '',
           cls: (b.className || '').toString().slice(0, 40),
           h: Math.round(parseFloat(bs.getPropertyValue('height'))),
           fs: Math.round(parseFloat(bs.getPropertyValue('font-size'))),
@@ -171,7 +184,14 @@ async function main() {
     // 阈值随数据变化 ⇒ 那是数据断言不是形态断言。改为断言「盒模型 ∈ 原子档集合」，
     // 裸 `<button>` 会立刻越档（历史实测：裸按钮 20px/16px，正是本条的判红证据）。
     const ATOM_BOXES = ['28|12', '32|12', '32|14', '36|14', '44|16']
-    const strayButtons = (tc.buttons || []).filter((b) => !ATOM_BOXES.includes(`${b.h}|${b.fs}`))
+    /*
+     * `docs/standards/tabs.md`：Tab **不走按钮标准**（它表达「我在看哪一屏」，
+     * 不是「点一下提交一个动作」）。媒体详情页的 `series-view-tabs` 同样是裸 button
+     * + 下划线选中，BUG-972 的次栏状态分段与它同款 ⇒ 按 `role="tab"` 豁免。
+     */
+    const strayButtons = (tc.buttons || [])
+      .filter((b) => b.role !== 'tab')
+      .filter((b) => !ATOM_BOXES.includes(`${b.h}|${b.fs}`))
     ok(
       'S4 转码页按钮盒模型全部命中 Button 原子档',
       strayButtons.length === 0,
@@ -187,8 +207,8 @@ async function main() {
     // （`styles.css`：`--radius-lg: 16px` / `md: 12px` / `sm: 8px`），
     // 所以这里断 16px 而不是框架默认的 8px —— 改了刻度这条会红，正是要的效果。
     ok(
-      'S5 转码主卡圆角 = rounded-lg 档（16px）',
-      !!tc.cardStyle && tc.cardStyle['border-radius'] === '16px',
+      'S5 转码内容卡片圆角落在刻度档（行 16px / 空态方块 24px）',
+      !!tc.cardStyle && ['16px', '24px'].includes(tc.cardStyle['border-radius']),
       tc.cardStyle ? tc.cardStyle['border-radius'] : 'no card',
     )
 

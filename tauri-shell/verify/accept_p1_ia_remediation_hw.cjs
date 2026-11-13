@@ -40,6 +40,17 @@ async function resolveTgBase() {
   return 'http://127.0.0.1:19787'
 }
 
+/**
+ * `/api/media/*` 与 `/api/tools/*` 的宿主是 **daemon（19786）**，不是 orig-tg（BUG-805）。
+ * 本脚本曾用 `resolveTgBase()` 打这两族端点 ⇒ 媒体库列表吃 404，C5 被误判成
+ * 「无 ≤40s 短素材」而不是「基址错了」。
+ */
+async function resolveDaemonBase() {
+  const env = process.env.ORIG_DAEMON_URL
+  if (env) return env.replace(/\/$/, '')
+  return 'http://127.0.0.1:19786'
+}
+
 async function api(base, p, method = 'GET', body = null) {
   const res = await fetch(base + p, {
     method,
@@ -82,7 +93,9 @@ async function pickOption(page, testid, labelNeedle) {
 ;(async () => {
   const browser = await cdp.launch()
   const page = await browser.newPage()
+  // 两族端点的宿主不同：`/api/tools/*` 在 orig-tg，`/api/media/*` 在 daemon（BUG-805）。
   const TG = await resolveTgBase()
+  const DAEMON = await resolveDaemonBase()
   try {
     await page.goto(BASE + '/', { timeout: 60000 })
     await sleep(2500)
@@ -167,38 +180,39 @@ async function pickOption(page, testid, labelNeedle) {
     }
     check('C1e 恢复就绪后处置框消失', ready2)
 
-    // ── C2（BUG-756）：主栏全宽 + 高级默认收起 ──
+    // ── C2（BUG-972）：主次工具栏布局 + 配置收进单个设置项 ──
     const ia = await page.evaluate(`(function(){
       const panel = document.querySelector('[data-testid="transcode-panel"]')
-      const main = document.querySelector('[data-testid="transcode-main"]')
-      const adv = document.querySelector('[data-testid="transcode-advanced"]')
-      const encoderInDom = !!document.querySelector('[data-testid="transcode-encoder"]')
-      if (!panel || !main || !adv) return null
+      const acts = document.querySelector('[data-testid="transcode-actions-row"]')
+      const queue = document.querySelector('[data-testid="transcode-queue"]')
+      const encoderInDom = !!panel && !!panel.querySelector('[data-testid="transcode-encoder"]')
+      if (!panel || !acts || !queue) return null
       const pr = panel.getBoundingClientRect()
-      const mr = main.getBoundingClientRect()
+      const ar = acts.getBoundingClientRect()
       // 视口相对教训（BUG-321）：直接量两元素 rect，不做父容器换算。
-      return {
-        ratio: mr.width / pr.width,
-        advExpanded: adv.getAttribute('aria-expanded'),
-        encoderInDom,
-      }
+      return { ratio: ar.width / pr.width, encoderInDom }
     })()`)
-    check('C2a 任务流主栏全宽（宽度 ≈ 面板宽）', !!ia && ia.ratio > 0.95, ia && `ratio=${ia.ratio.toFixed(3)}`)
-    check('C2b 「高级」默认收起（旧实现参数平铺必 FAIL）',
-      !!ia && ia.advExpanded === 'false' && !ia.encoderInDom,
-      ia && `aria-expanded=${ia.advExpanded}`)
-    await page.evaluate(`document.querySelector('[data-testid="transcode-advanced"]').click()`)
+    check('C2a 主工具栏全宽（宽度 ≈ 面板宽）', !!ia && ia.ratio > 0.95, ia && `ratio=${ia.ratio.toFixed(3)}`)
+    check('C2b 参数不在页面上（旧实现参数常驻/平铺必 FAIL）', !!ia && !ia.encoderInDom)
+    check('C2b2 打开设置项', await page.evaluate(`(function(){
+      const el = document.querySelector('[data-testid="transcode-settings-open"]')
+      if (!el) return false
+      el.click()
+      return true
+    })()`))
     await sleep(400)
     const advOpen = await page.evaluate(`(function(){
+      const dlg = document.querySelector('[data-testid="transcode-settings-panel"]')
+      const q = (id) => !!dlg && !!dlg.querySelector('[data-testid="'+id+'"]')
       return {
-        expanded: document.querySelector('[data-testid="transcode-advanced"]')?.getAttribute('aria-expanded') === 'true',
-        hasEncoder: !!document.querySelector('[data-testid="transcode-encoder"]'),
-        hasCommand: !!document.querySelector('[data-testid="transcode-command"]'),
-        hasHwDecode: !!document.querySelector('[data-testid="transcode-hw-decode"]'),
+        open: !!dlg,
+        hasEncoder: q('transcode-encoder'),
+        hasCommand: q('transcode-command'),
+        hasHwDecode: q('transcode-hw-decode'),
       }
     })()`)
-    check('C2c 展开后参数/命令/硬解覆写出现',
-      advOpen.expanded && advOpen.hasEncoder && advOpen.hasCommand && advOpen.hasHwDecode,
+    check('C2c 设置项内参数/命令/硬解覆写齐备',
+      advOpen.open && advOpen.hasEncoder && advOpen.hasCommand && advOpen.hasHwDecode,
       JSON.stringify(advOpen))
 
     // ── C3（BUG-756）：并发徽标 ──
@@ -231,11 +245,22 @@ async function pickOption(page, testid, labelNeedle) {
     check('C4c 切回 inherit 后 -hwaccel 恢复出现',
       cmdBack.includes('-hwaccel') && cmdBack !== cmdOff)
     await page.screenshot(path.join(shotDir, 'p1-advanced-open.png'))
+    // BUG-972：设置是模态弹窗 —— C6 要去设置页，必须先关掉它（否则点击落在遮罩上）。
+    check('C4d 关闭设置项', await page.evaluate(`(function(){
+      const el = document.querySelector('[data-testid="transcode-settings-close"]')
+      if (!el) return false
+      el.click()
+      return true
+    })()`))
+    await sleep(300)
 
     // ── C5（BUG-757）：真实任务 job.command 同规则，夹具自清 ──
-    const list = await api(TG, '/api/media/items?kind=video&hasBytes=true&limit=200')
+    const list = await api(DAEMON, '/api/media/items?kind=video&hasBytes=true&limit=200')
     const cand = (list.data?.items || [])
-      .filter((it) => (it.duration || 0) > 0 && (it.duration || 0) <= 40 && it.size > 0)
+      // ≤60s（与 BUG-754 的端到端夹具同档：库里 40–60s 的短素材更常见）；
+      // `hasBytes` 只是 DB 字段，字节可能已不在盘上（BUG-961 同源），按磁盘存在过滤。
+      .filter((it) => (it.duration || 0) > 0 && (it.duration || 0) <= 60 && it.size > 0)
+      .filter((it) => it.filePath && fs.existsSync(it.filePath))
       .sort((a, b) => a.size - b.size)[0]
     if (cand) {
       const mk = (hw) => ({
@@ -246,10 +271,10 @@ async function pickOption(page, testid, labelNeedle) {
           audioBitrateKbps: 128, hwDecode: hw,
         },
       })
-      const j1 = await api(TG, '/api/media/transcode/jobs', 'POST', mk('off'))
+      const j1 = await api(DAEMON, '/api/media/transcode/jobs', 'POST', mk('off'))
       check('C5a 前置：off 作业入队', j1.status === 200 && j1.data?.job?.id, `status=${j1.status}`)
       await sleep(2500) // 调度器 50ms 合并 + launch 覆写 command
-      const g1 = j1.data?.job?.id ? await api(TG, `/api/media/transcode/jobs`) : null
+      const g1 = j1.data?.job?.id ? await api(DAEMON, `/api/media/transcode/jobs`) : null
       const row1 = g1?.data?.jobs?.find((x) => x.id === j1.data.job.id)
       const cmd1 = row1?.command || ''
       const noHw = !cmd1.includes('-hwaccel')
@@ -257,23 +282,23 @@ async function pickOption(page, testid, labelNeedle) {
         noHw ? '' : cmd1.slice(0, 140))
       // 终结 + 清理夹具（验收夹具自己清干净）
       if (row1 && (row1.status === 'running' || row1.status === 'queued')) {
-        await api(TG, `/api/media/transcode/jobs/${row1.id}/cancel`, 'POST')
+        await api(DAEMON, `/api/media/transcode/jobs/${row1.id}/cancel`, 'POST')
       }
-      await api(TG, `/api/media/transcode/jobs/${row1?.id}`, 'DELETE')
+      await api(DAEMON, `/api/media/transcode/jobs/${row1?.id}`, 'DELETE')
 
-      const j2 = await api(TG, '/api/media/transcode/jobs', 'POST', mk('inherit'))
+      const j2 = await api(DAEMON, '/api/media/transcode/jobs', 'POST', mk('inherit'))
       check('C5b 前置：inherit 作业入队', j2.status === 200 && j2.data?.job?.id, `status=${j2.status}`)
       await sleep(2500)
-      const g2 = j2.data?.job?.id ? await api(TG, `/api/media/transcode/jobs`) : null
+      const g2 = j2.data?.job?.id ? await api(DAEMON, `/api/media/transcode/jobs`) : null
       const row2 = g2?.data?.jobs?.find((x) => x.id === j2.data.job.id)
       const cmd2 = row2?.command || ''
       check('C5b inherit 作业真命令含 -hwaccel（设置页生效配置穿透到批量转码）',
         cmd2.includes('-hwaccel'), cmd2.includes('-hwaccel') ? '' : cmd2.slice(0, 140))
       if (row2 && (row2.status === 'running' || row2.status === 'queued')) {
-        await api(TG, `/api/media/transcode/jobs/${row2.id}/cancel`, 'POST')
+        await api(DAEMON, `/api/media/transcode/jobs/${row2.id}/cancel`, 'POST')
       }
-      await api(TG, `/api/media/transcode/jobs/${row2?.id}`, 'DELETE')
-      const after = await api(TG, '/api/media/transcode/jobs')
+      await api(DAEMON, `/api/media/transcode/jobs/${row2?.id}`, 'DELETE')
+      const after = await api(DAEMON, '/api/media/transcode/jobs')
       const residue = (after.data?.jobs || []).filter((x) => x.itemId === cand.id && x.status !== 'running')
       check('C5c 夹具清理：无本脚本遗留任务', residue.length === 0, `residue=${residue.length}`)
     } else {

@@ -72,6 +72,18 @@ async function resolveTgBase() {
   return 'http://127.0.0.1:19787'
 }
 
+/**
+ * 媒体库端点的宿主是 **daemon（19786）**，不是 orig-tg（BUG-805 定案）。
+ *
+ * 本脚本第 5 步曾复用 `resolveTgBase()`（orig-tg 的 tg_port）去拉 `/api/media/*`，
+ * 于是每次都在 404 上把整条端到端链路判成「异常」—— 假红。两个基址分开解析。
+ */
+async function resolveDaemonBase() {
+  const env = process.env.ORIG_DAEMON_URL
+  if (env) return env.replace(/\/$/, '')
+  return 'http://127.0.0.1:19786'
+}
+
 async function api(base, p, method = 'GET', body = null) {
   const res = await fetch(base + p, {
     method,
@@ -144,15 +156,13 @@ async function api(base, p, method = 'GET', body = null) {
     )
     check('no ffmpeg status card in ready state', !statusCard)
 
-    // BUG-756：版本/路径收进「高级」折叠区 —— 先展开再读。
-    check('expand advanced', await clickTestId(page, 'transcode-advanced'))
-    await sleep(300)
+    // BUG-972（2026-11-13）：版本/路径/预设/命令全部收进**单个设置项** —— 先打开弹窗再读。
+    check('open settings dialog', await clickTestId(page, 'transcode-settings-open'))
+    await sleep(400)
     const advOpen = await page.evaluate(
-      () =>
-        document.querySelector('[data-testid="transcode-advanced"]')?.getAttribute('aria-expanded') ===
-        'true',
+      () => !!document.querySelector('[data-testid="transcode-settings-panel"]'),
     )
-    check('advanced expanded', advOpen)
+    check('settings dialog open', advOpen)
     const ffmpegInfo = await page.evaluate(() => ({
       version: document.querySelector('[data-testid="transcode-ffmpeg-version"]')?.textContent || '',
       path: document.querySelector('[data-testid="transcode-ffmpeg-path"]')?.textContent || '',
@@ -190,6 +200,11 @@ async function api(base, p, method = 'GET', body = null) {
     check('two presets produce different commands', cmdCompress !== cmdQuality)
     await page.screenshot(path.join(SHOTS, '02-transcode-panel.png'))
 
+    // BUG-972：弹窗是模态的（遮罩 fixed z-50）—— 后续素材选择器必须先关掉它，
+    // 否则点击落在遮罩上，脚本会红在「dialog 打不开」这种假因上。
+    check('close settings dialog', await clickTestId(page, 'transcode-settings-close'))
+    await sleep(300)
+
     // 4) 素材选择器
     check('open source picker', await clickTestId(page, 'transcode-pick-source'))
     const dialog = await waitFor(page, '[data-testid="transcode-source-dialog"]', 15000)
@@ -220,10 +235,16 @@ async function api(base, p, method = 'GET', body = null) {
     await sleep(300)
 
     // 5) 引擎端到端：挑 ≤60s 的条目真跑一次，然后清理。
-    const base = await resolveTgBase()
+    const base = await resolveDaemonBase()
     const list = await api(base, '/api/media/items?kind=video&hasBytes=true&limit=200')
     const candidates = (list.items || [])
       .filter((it) => (it.duration || 0) > 0 && (it.duration || 0) <= 60 && it.size > 0)
+      /*
+       * `hasBytes=true` 是 DB 字段，不等于字节还在盘上（BUG-961 同源：历史条目
+       * 仍被引用、file_path 指向的文件已不存在）。不过滤就会挑到这种条目，
+       * 入队被引擎 422 `source file missing` 拒掉，把整条端到端链路误判成异常。
+       */
+      .filter((it) => it.filePath && fs.existsSync(it.filePath))
       .sort((a, b) => a.size - b.size)
     check('short video candidate found', candidates.length > 0, `n=${candidates.length}`)
     if (candidates.length > 0) {
@@ -271,8 +292,17 @@ async function api(base, p, method = 'GET', body = null) {
         check('source item untouched', src.id === item.id && src.bytesPresence === 'present')
       }
 
-      // 队列里要能看到这条任务（界面与引擎同一真源）
-      await sleep(1800)
+      // 队列里要能看到这条任务（界面与引擎同一真源）。
+      /*
+       * BUG-973：这条任务是**脚本直连 API** 建的，不是本页动作 ⇒ 页面没有
+       * `runPollLaneNow` 的离散事件；空任务流下 lane 走 30s 兜底。所以这里点一次
+       * 页面级「刷新」（`transcode-refresh`）—— 既让断言在秒级内成立，又顺带
+       * 验这个唯一手动刷新入口真的接到了同一条 lane。
+       */
+      await page.evaluate(() => {
+        document.querySelector('[data-testid="transcode-refresh"]')?.click()
+      })
+      await sleep(1500)
       const shown = await page.evaluate(
         (jid) => !!document.querySelector(`[data-testid="transcode-job-${jid}"]`),
         job.id,
@@ -288,7 +318,7 @@ async function api(base, p, method = 'GET', body = null) {
   } finally {
     // 夹具清理：删任务 → 删新条目（连带删字节）→ 删自动创建的剧集。
     try {
-      const base = await resolveTgBase()
+      const base = await resolveDaemonBase()
       for (const id of cleanup.jobIds) {
         await api(base, `/api/media/transcode/jobs/${id}`, 'DELETE').catch(() => {})
       }

@@ -98,8 +98,9 @@ async function waitFor(page, sel, timeout = 15000) {
       await sleep(500)
     }
     console.log('ffmpeg ready:', ready)
-    await page.evaluate(() => document.querySelector('[data-testid="transcode-advanced"]')?.click())
-    await sleep(300)
+    // BUG-972：配置收进「设置」弹窗 —— 先打开它，参数控件才在 DOM 里。
+    await page.evaluate(() => document.querySelector('[data-testid="transcode-settings-open"]')?.click())
+    await sleep(400)
     const disabled = await page.evaluate(
       () => document.querySelector('[data-testid="transcode-encoder"]')?.disabled === true,
     )

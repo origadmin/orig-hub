@@ -10,9 +10,13 @@
  * 刷新策略：`getConfig()` 自带 TTL 缓存与 `invalidateConfig()`，装卸/启停插件后会被写路径
  * 立即失效；这里只在挂载时拉一次 + 低频轮询兜底（外部 `.ohplug` 安装、daemon 重启等
  * 非本端发起的变更），不额外造真相。
+ *
+ * BUG-973（2026-11-13）：兜底轮询**不再自带 `setInterval`** —— 注册到全局唯一更新循环
+ * （`lib/poller.ts`），它与其它数据轮询共用同一个心跳，全应用定时器数量恒为 1。
  */
 import { useEffect, useState } from 'react'
 import { getConfig } from '../api/daemon'
+import { addPollLane } from '../lib/poller'
 
 export interface PluginNavItem {
   /** 注册表 id —— 侧栏视图 id = `plugin:<id>`。 */
@@ -48,10 +52,11 @@ export function usePluginNavItems(): PluginNavItem[] {
         })
     }
     tick()
-    const h = window.setInterval(tick, REFRESH_MS)
+    // BUG-973：兜底轮询交给全局更新循环（30s 一拍；配置是低频数据，不抢 5s 档）。
+    const un = addPollLane({ key: 'plugin-nav', intervalMs: REFRESH_MS, tick })
     return () => {
       alive = false
-      window.clearInterval(h)
+      un()
     }
   }, [])
 
