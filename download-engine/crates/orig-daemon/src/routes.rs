@@ -1505,6 +1505,48 @@ fn dir_out(p: &std::path::Path) -> String {
     orig_core::paths::to_wire(p)
 }
 
+/// `GET /api/config/resolver` 的出参构造（纯函数，便于单测）。
+///
+/// 只读暴露 resolver/加速点配置：开关 + 探测超时 + 内置镜像前缀，并以 `sources`
+/// 形态暴露给前端（BUG-992 弹窗选择块）与 installer（短超时探测，失败回退直连）。
+/// 本端点**不带写操作**——开关/前缀的配置走既有 toml，这里只读数。
+///
+/// `sources[].from` 当前只有 `builtin`（内置镜像清单）；插件供给源（BUG-991 ② 后续）
+/// 接入后追加 `from: "plugin"` 条目，前端零硬编码、按条目渲染。
+pub fn resolver_config_value(cfg: &crate::config::ResConfig) -> serde_json::Value {
+    let sources: Vec<serde_json::Value> = cfg
+        .mirror_prefixes
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "id": p,
+                "label": p,
+                "prefix": p,
+                "from": "builtin",
+                "healthy": null,
+                "reason": null,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "enabled": cfg.enabled,
+        "probe_timeout_ms": cfg.probe_timeout_ms,
+        "mirror_prefixes": cfg.mirror_prefixes,
+        "sources": sources,
+    })
+}
+
+/// GET /api/config/resolver — 只读加速点/能力端点（BUG-991 ②）。
+///
+/// 不加写操作：配置走 toml。installer 与前端只读这里，installer 探测失败即回退直连，
+/// 绝不阻断装工具（BUG-806 牙齿）。
+async fn get_config_resolver(
+    State(st): State<Arc<AppState>>,
+) -> axum::Json<serde_json::Value> {
+    let cfg = st.cfg().resolver.clone();
+    axum::Json(resolver_config_value(&cfg))
+}
+
 /// 插件注册表 —— **契约的唯一声明点**（BUG-358）。
 ///
 /// 用户 2026-10-21 裁定：「最初定义就是以共通插件化来做…我把TG改成BB，这个还能用吗？
@@ -3449,6 +3491,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             axum::routing::put(put_config_connections),
         )
         .route("/api/config/defaults", axum::routing::get(get_config_defaults))
+        // BUG-991 ②：只读加速点/能力端点（installer 探测 + 前端选择块共用，失败回退直连）。
+        .route("/api/config/resolver", axum::routing::get(get_config_resolver))
         // D23-A⑥：设置页「库根目录」同步写 daemon（与 TG 共用同一受管根）。
         .route("/api/config/library", axum::routing::put(put_config_library))
         .route("/api/proxy/verify", axum::routing::post(post_proxy_verify))
@@ -3503,6 +3547,26 @@ pub(crate) fn now_secs() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-991 ②：只读加速点端点出参结构——enabled / probe_timeout_ms /
+    /// mirror_prefixes / sources（每前缀一条 builtin 源）。
+    #[test]
+    fn resolver_config_value_shape_bug991() {
+        let cfg = crate::config::ResConfig {
+            enabled: true,
+            probe_timeout_ms: 2000,
+            mirror_prefixes: vec!["http://m1/fast".to_string()],
+        };
+        let v = resolver_config_value(&cfg);
+        assert_eq!(v["enabled"], true);
+        assert_eq!(v["probe_timeout_ms"], 2000);
+        assert_eq!(v["mirror_prefixes"][0], "http://m1/fast");
+        let sources = v["sources"].as_array().expect("sources 必须是数组");
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0]["from"], "builtin");
+        assert_eq!(sources[0]["prefix"], "http://m1/fast");
+        assert!(sources[0]["healthy"].is_null());
+    }
 
     /// BUG-562 判据 2：解析成功（200）必须换直链 + 带嗅探文件名。
     #[test]

@@ -293,3 +293,13 @@ P0 与 P3 可并行开工（P3 不依赖 aria2）；这正是用户「同时进�
 - 2026-11-14（后裁定 ③）：用户提出三项 UI/规范问题，分别由 BUG-993（次工具栏
   tabs.md T6/T7/T8 违规）、BUG-994（媒体库侧栏 chevron 缺失）、BUG-995（格式转换
   是否迁移为侧栏 TAB 模式，待拍板）承接。前两项本轮修复，第三项挂 `WAIT:USER`。
+- 2026-11-14（施工 ①，BUG-991）：共享 HTTP 下载策略已从 `resolver.rs` 抽到
+  `orig-core::http_resolve`（`MirrorSource` + `derive_candidates` + `probe_candidates`
+  + `build_http_client`），resolver 改为委托调用（4 测试保持绿）；installer 去掉裸
+  `client.get`，改为候选短超时探测 + 回退直连 + 分段重试（900s 单超时拆为 5s 探测 +
+  3×300s），镜像源暂由 env `ORIG_INSTALLER_MIRRORS` 提供。**更正 §7.4 措辞**：文档称
+  「抽 orig-net」是概念误用——`orig-net` 实为网卡枚举/多网卡分流 crate，与 HTTP 策略
+  无关，故不混入，独立成 `http_resolve`。cargo check + 457 单测全绿，提交 `ced89a48`。
+  BUG-995 裁定为 A（保持页内 TAB，布局范式对齐 tabs.md，已由 BUG-993 落地；不升为侧栏
+  第 7 个一级 TAB——违反 BUG-314 主 NAVI 数量标准化）。BUG-991 ②（daemon 只读加速点
+  端点 + installer 探测）与 BUG-992（弹窗 CDN 选择块 + AddReq 字段）待续，需运行栈集成验收。

@@ -127,8 +127,9 @@ async fn run_install(
 
     let part = bin.join(format!(".{id}.part"));
 
-    // 1) 解析加速直链（短超时探测 + 回退直连，绝不阻断装工具，BUG-806 牙齿）
-    let mirrors = installer_mirror_source();
+    // 1) 解析加速直链（daemon 只读端点 + env 回退 + 短超时探测 + 回退直连，
+    //    绝不阻断装工具，BUG-806 牙齿；约束 §7.2 #2）
+    let mirrors = resolve_install_mirrors(proxy).await;
     let effective_url = resolve_install_url(proxy, &mirrors, url).await?;
 
     // 2) 主下载（分段重试；单段超时 INSTALL_MAIN_SEGMENT_TIMEOUT_SECS，
@@ -269,9 +270,9 @@ const INSTALL_MAIN_SEGMENT_TIMEOUT_SECS: u64 = 300;
 /// 主下载最大尝试次数（每次独立超时，非累加）。
 const INSTALL_MAIN_MAX_ATTEMPTS: u32 = 3;
 
-/// 受管组件安装的镜像源（暂由 env `ORIG_INSTALLER_MIRRORS` 提供，逗号分隔；
-/// 后续 slice② 由 daemon 只读加速点端点接管——BUG-991 约束 #2，跨进程不得直调）。
-fn installer_mirror_source() -> MirrorSource {
+/// 受管组件安装的镜像源（env `ORIG_INSTALLER_MIRRORS` 逗号分隔）—— 作为 daemon
+/// 端点不可达时的回退（BUG-991 ②：daemon 端点是权威单源，env 仅为过渡/兜底）。
+fn installer_mirror_source_env() -> MirrorSource {
     match std::env::var("ORIG_INSTALLER_MIRRORS") {
         Ok(v) if !v.trim().is_empty() => {
             let prefixes = v
@@ -283,6 +284,56 @@ fn installer_mirror_source() -> MirrorSource {
         }
         _ => MirrorSource::default(),
     }
+}
+
+/// 从 daemon 只读端点拉取加速配置（短超时）；任何失败返回 None（installer 回退
+/// env / 直连，绝不阻断装工具，BUG-806 牙齿，约束 §7.2 #2）。
+///
+/// 发现机制复用 `ORIG_DAEMON_URL`（缺省 `http://127.0.0.1:19786`），与 orig-ctl
+/// 访问 daemon 同款——installer 跑在 orig-tg :19787 进程，跨进程不得直调，只能走
+/// 这个只读 HTTP 端点。
+async fn fetch_daemon_resolver(proxy: Option<&str>) -> Option<MirrorSource> {
+    let base = std::env::var("ORIG_DAEMON_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:19786".to_string());
+    fetch_daemon_resolver_from(proxy, &base).await
+}
+
+/// 同 [`fetch_daemon_resolver`]，但 base URL 显式传入（便于单测，不污染全局 env）。
+async fn fetch_daemon_resolver_from(proxy: Option<&str>, base: &str) -> Option<MirrorSource> {
+    let url = format!("{}/api/config/resolver", base.trim_end_matches('/'));
+    let client = build_http_client(proxy, Duration::from_millis(INSTALL_PROBE_TIMEOUT_MS)).ok()?;
+    let resp = client
+        .get(&url)
+        .timeout(Duration::from_millis(INSTALL_PROBE_TIMEOUT_MS))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    // 不依赖 reqwest 的 json 特性（orig-media 未启用）：读字节后用 serde_json 解析。
+    let v: serde_json::Value = serde_json::from_slice(&resp.bytes().await.ok()?).ok()?;
+    let enabled = v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false);
+    let prefixes = v
+        .get("mirror_prefixes")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(MirrorSource::new(enabled, prefixes))
+}
+
+/// 解析受管组件安装的镜像源：**优先 daemon 只读端点（权威单源），不可达 / 关闭 /
+/// 空 ⇒ 回退 env，再回退空（直连）**。
+async fn resolve_install_mirrors(proxy: Option<&str>) -> MirrorSource {
+    if let Some(daemon) = fetch_daemon_resolver(proxy).await {
+        if daemon.enabled && !daemon.mirror_prefixes.is_empty() {
+            return daemon;
+        }
+    }
+    installer_mirror_source_env()
 }
 
 /// 解析受管组件下载直链：有镜像配置时短超时探测候选、挑最快改写直链；
@@ -372,5 +423,66 @@ mod tests {
         let v = start_install("no-such-tool", None).await;
         assert_eq!(v["status"], "error");
         assert!(v["error"].as_str().unwrap().contains("unknown tool"));
+    }
+
+    /// BUG-991 ②：daemon 只读端点返回有效加速配置时，必须解析出 enabled + 前缀。
+    #[tokio::test]
+    async fn fetch_daemon_resolver_parses_enabled_and_prefixes() {
+        use axum::http::{StatusCode, header};
+        use axum::routing::get;
+        use axum::Router;
+
+        let app = Router::new().route(
+            "/api/config/resolver",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json".to_string())],
+                    r#"{"enabled":true,"probe_timeout_ms":2000,"mirror_prefixes":["http://m1/fast","http://m2/fast"],"sources":[]}"#,
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let got = fetch_daemon_resolver_from(None, &format!("http://127.0.0.1:{port}")).await;
+        let src = got.expect("应解析出镜像源");
+        assert!(src.enabled);
+        assert_eq!(src.mirror_prefixes.len(), 2);
+        assert!(src.mirror_prefixes[0].contains("m1/fast"));
+    }
+
+    /// BUG-991 ②：daemon 不可达 ⇒ 返回 None（installer 据此回退 env / 直连，不阻断装工具）。
+    #[tokio::test]
+    async fn fetch_daemon_resolver_unreachable_is_none() {
+        // 指向一个无人监听的端口
+        let got = fetch_daemon_resolver_from(None, "http://127.0.0.1:1").await;
+        assert!(got.is_none(), "daemon 不可达必须回退（绝不阻断装工具）");
+    }
+
+    /// BUG-991 ②：resolve_install_mirrors 在 daemon 不可达时回退到 env 镜像源。
+    #[tokio::test]
+    async fn resolve_install_mirrors_falls_back_to_env_when_daemon_down() {
+        let prev = std::env::var("ORIG_INSTALLER_MIRRORS").ok();
+        std::env::set_var("ORIG_INSTALLER_MIRRORS", "http://env-mirror/fast");
+        // daemon 指向死端口 ⇒ 走 env 回退
+        let saved = std::env::var("ORIG_DAEMON_URL").ok();
+        std::env::set_var("ORIG_DAEMON_URL", "http://127.0.0.1:1");
+        let src = resolve_install_mirrors(None).await;
+        if let Some(p) = saved {
+            std::env::set_var("ORIG_DAEMON_URL", p);
+        } else {
+            std::env::remove_var("ORIG_DAEMON_URL");
+        }
+        if let Some(p) = prev {
+            std::env::set_var("ORIG_INSTALLER_MIRRORS", p);
+        } else {
+            std::env::remove_var("ORIG_INSTALLER_MIRRORS");
+        }
+        assert!(src.enabled);
+        assert_eq!(src.mirror_prefixes, vec!["http://env-mirror/fast".to_string()]);
     }
 }
