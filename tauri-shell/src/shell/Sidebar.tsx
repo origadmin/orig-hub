@@ -155,6 +155,9 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
   const { t } = useTranslation()
   const [filesOpen, setFilesOpen] = useState(true)
   const [dlOpen, setDlOpen] = useState(true)
+  // BUG-994（用户 2026-11-14）：媒体库一级项补 chevron，与文件树 / 下载树同款开合原语。
+  // 旧裁定 BUG-882「单子项不值得一个开合状态」被本次用户诉求覆盖（见下方注释）。
+  const [seriesOpen, setSeriesOpen] = useState(true)
   // BUG-474 / BUG-094：daemon 不可达（!known）时隐藏 TG 入口，对齐「不可达才隐藏」。
   // 注意：仅按 `known` 隐藏，known 但没起来（!running）仍常驻（M0-T05，面板内空态分流）。
   const tgService = useStore((s) => s.tgService)
@@ -409,45 +412,79 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
          * 标签云下方。侧栏项才叫 TAB（用户称谓，BUG-613 ①），故收藏入口归侧栏。
          * 无 chevron：单子项不值得一个开合状态（「动作被折叠」不可表达，BUG-882
          * 同判据）；折叠态隐藏子项（与两棵树一致）。
+         * 〔2026-11-14 后裁定覆盖 / BUG-994〕用户指出相邻两棵树都有 `>` 而本项没有、
+         * 「看着怎么那么奇怪」—— 属视觉结构不对称，非功能缺失。本行补上
+         * `series-chevron`，与 `files-chevron` / `download-chevron` 同款；旧裁定留痕不删。
          * 父子排他选中（BUG-306 / D19-⑤）：父行只在 `lib-series` 时点亮。
          */}
-        <button
-          onClick={() => onNavigate('series', { smode: 'lib-series' })}
-          title={t('nav.library')}
-          data-testid="nav-series"
-          className={cn(
-            rowCls(view === 'series' && nav.smode === 'lib-series'),
-            'gap-2.5',
-            collapsed && 'justify-center px-0',
-          )}
-        >
-          <span className="shrink-0">{SeriesIcon}</span>
-          {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.library')}</span>}
-          {!collapsed && counts.series > 0 ? (
-            <span className="shrink-0 text-[10px] text-muted">{counts.series}</span>
-          ) : null}
-        </button>
-        {!collapsed && (
+        {collapsed ? (
           <button
-            type="button"
-            data-testid="nav-child-lib-favorites"
-            data-active={
-              isNavChildActive(view, fmode, dlFilter, { smode: 'lib-favorites' }, nav.smode)
-                ? '1'
-                : '0'
-            }
-            onClick={() => onNavigate('series', { smode: 'lib-favorites' })}
-            title={t('media.series.favoritesFilter')}
-            className={childCls(
-              isNavChildActive(view, fmode, dlFilter, { smode: 'lib-favorites' }, nav.smode),
+            onClick={() => onNavigate('series', { smode: 'lib-series' })}
+            title={t('nav.library')}
+            aria-label={t('nav.library')}
+            data-testid="nav-series"
+            className={cn(
+              rowCls(view === 'series' && nav.smode === 'lib-series'),
+              'justify-center px-0',
             )}
           >
-            <span className="min-w-0 flex-1 truncate text-left">
-              {t('media.series.favoritesFilter')}
-            </span>
-            {/* 不渲染计数：`counts` 无收藏真源（缺键 = 没有数可陈，BUG-456 同判据）。
-                编造一个「侧栏自己数」的徽标违反 BUG-125/133 同源纪律。 */}
+            {SeriesIcon}
           </button>
+        ) : (
+          <div
+            data-testid="nav-series-row"
+            className={rowCls(view === 'series' && nav.smode === 'lib-series')}
+          >
+            <button
+              onClick={() => onNavigate('series', { smode: 'lib-series' })}
+              title={t('nav.library')}
+              data-testid="nav-series"
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <span className="shrink-0">{SeriesIcon}</span>
+              <span className="min-w-0 flex-1 truncate text-left">{t('nav.library')}</span>
+              {counts.series > 0 ? (
+                <span className="shrink-0 text-[10px] text-muted">{counts.series}</span>
+              ) : null}
+            </button>
+            <button
+              onClick={() => setSeriesOpen((o) => !o)}
+              title={t('sidebar.toggleLibrary')}
+              aria-label={t('sidebar.toggleLibrary')}
+              aria-expanded={seriesOpen}
+              data-testid="series-chevron"
+              className="ml-1.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-current opacity-60 transition-all duration-200 hover:opacity-100"
+            >
+              <span className={cn('transition-transform duration-200', seriesOpen && 'rotate-90')}>
+                {ChevronIcon}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {seriesOpen && !collapsed && (
+          <div className="mt-0.5 space-y-0.5">
+            <button
+              type="button"
+              data-testid="nav-child-lib-favorites"
+              data-active={
+                isNavChildActive(view, fmode, dlFilter, { smode: 'lib-favorites' }, nav.smode)
+                  ? '1'
+                  : '0'
+              }
+              onClick={() => onNavigate('series', { smode: 'lib-favorites' })}
+              title={t('media.series.favoritesFilter')}
+              className={childCls(
+                isNavChildActive(view, fmode, dlFilter, { smode: 'lib-favorites' }, nav.smode),
+              )}
+            >
+              <span className="min-w-0 flex-1 truncate text-left">
+                {t('media.series.favoritesFilter')}
+              </span>
+              {/* 不渲染计数：`counts` 无收藏真源（缺键 = 没有数可陈，BUG-456 同判据）。
+                  编造一个「侧栏自己数」的徽标违反 BUG-125/133 同源纪律。 */}
+            </button>
+          </div>
         )}
 
         {/*

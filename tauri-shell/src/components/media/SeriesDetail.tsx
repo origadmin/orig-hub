@@ -979,16 +979,11 @@ export function SeriesDetail(props: {
         ? isBrowserNativePlayable({ available: true, format: targetFormat })
         : null
       /**
-       * 视频编码判得了「画面」，判不了「声音」：mp4 里装 AC3 / E-AC3 / DTS 时
-       * 视频是 H.264、容器是 mp4，`isBrowserNativePlayable` 会说可直放，
-       * 而多数 Chromium 内核根本解不了这条音轨（画面能出、声音没有或直接 error）。
-       *
-       * 这里**只改措辞、不改播放选路**：路径仍由 `isBrowserNativePlayable` 决定，
-       * 因为把音频并进黑名单会改变 raw/stream 走向，那需要真样本实测
-       * （本机 40 个视频样本全是 aac，见 BUG-986）。说清楚比默默说错好。
+       * BUG-986 实测裁定：音频编码不参与可播性判据。本机 Chromium/Edge 157
+       * + Windows Media Foundation 能解 mp4 里的 AC-3（webkitAudioDecodedByteCount
+       * 持续增长证明音轨真在解码）。「能播就播」—— 这里只按容器 + 视频编码
+       * 判选路，音频一律不作为降级理由，也不再输出音频专属告警措辞。
        */
-      const AUDIO_NOT_DECODABLE = /^(ac3|eac3|dts|truehd|mlp|wmav1|wmav2|pcm_)/i
-      const audioUnsupported = !!f?.audioCodec && AUDIO_NOT_DECODABLE.test(f.audioCodec)
       const playbackText =
         playable === null
           ? dash
@@ -996,11 +991,7 @@ export function SeriesDetail(props: {
             ? t('media.episode.playbackViaStream', {
                 codec: (f?.codec ?? '').toUpperCase() || dash,
               })
-            : audioUnsupported
-              ? t('media.episode.playbackAudioOnly', {
-                  codec: String(f?.audioCodec).toUpperCase(),
-                })
-              : t('media.episode.playbackDirect')
+            : t('media.episode.playbackDirect')
       return [
         { group: t('media.episode.videoInfoGroupMedia') },
         { key: 'container', label: t('media.episode.videoInfoContainer'), value: f?.container ?? dash },

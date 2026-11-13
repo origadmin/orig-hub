@@ -455,23 +455,44 @@ export function TranscodePanel(props: {
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             {t('transcode.clearFinished')}
           </Button>
-          {/* 「其余收起到单个设置项」= 这一颗。页面上不再有预设/参数/命令预览常驻。 */}
-          <Button
-            type="button"
-            size="xs"
-            variant={TONE_VARIANT.subtle}
-            data-testid="transcode-settings-open"
-            onClick={() => {
-              setSettingsOpen(true)
-              void refreshQueueCfg()
-            }}
-            aria-haspopup="dialog"
-            className="ml-auto h-7 shrink-0 gap-1 px-2"
-            title={t('transcode.settingsHint')}
-          >
-            <Settings2 className="h-4 w-4" aria-hidden="true" />
-            {t('transcode.settings')}
-          </Button>
+          {/* BUG-993：并发读数原在 Tab 行内（实心徽标 + 约 20px 高），违反 tabs.md
+              T7（行内元素数 ≤ Tab 数 + 1）与 T8（动作不得有底色）。Tab 行只承载
+              「视图切换 + 本视图主操作」，读数归主工具栏（按钮标准允许底色）。 */}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {queueCfg ? (
+              <span
+                data-testid="transcode-concurrency"
+                data-mode={queueCfg.concurrency}
+                className="rounded-md bg-surface-2 px-2 py-0.5 text-xs text-muted"
+                title={t('transcode.concurrentHint')}
+              >
+                {queueCfg.concurrency === 'auto'
+                  ? t('transcode.concurrentAuto', { hw: queueCfg.hwLimit, sw: queueCfg.swLimit })
+                  : t('transcode.concurrentFixed', {
+                      n: queueCfg.concurrency,
+                      hw: queueCfg.hwLimit,
+                      sw: queueCfg.swLimit,
+                    })}
+              </span>
+            ) : null}
+            {/* 「其余收起到单个设置项」= 这一颗。页面上不再有预设/参数/命令预览常驻。 */}
+            <Button
+              type="button"
+              size="xs"
+              variant={TONE_VARIANT.subtle}
+              data-testid="transcode-settings-open"
+              onClick={() => {
+                setSettingsOpen(true)
+                void refreshQueueCfg()
+              }}
+              aria-haspopup="dialog"
+              className="h-7 shrink-0 gap-1 px-2"
+              title={t('transcode.settingsHint')}
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+              {t('transcode.settings')}
+            </Button>
+          </div>
         </div>
 
         {/* ── ffmpeg 处置框（BUG-760，仅未就绪时存在）──────────────
@@ -550,37 +571,20 @@ export function TranscodePanel(props: {
               {tab.n > 0 ? <span className="ml-1 text-muted">{tab.n}</span> : null}
             </button>
           ))}
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            {/* 并发徽标：auto = 探测推测（硬件×hw / 软件×sw），覆写 = 全局限量。 */}
-            {queueCfg ? (
-              <span
-                data-testid="transcode-concurrency"
-                data-mode={queueCfg.concurrency}
-                className="rounded-md bg-surface-2 px-2 py-0.5 text-xs text-muted"
-                title={t('transcode.concurrentHint')}
-              >
-                {queueCfg.concurrency === 'auto'
-                  ? t('transcode.concurrentAuto', { hw: queueCfg.hwLimit, sw: queueCfg.swLimit })
-                  : t('transcode.concurrentFixed', {
-                      n: queueCfg.concurrency,
-                      hw: queueCfg.hwLimit,
-                      sw: queueCfg.swLimit,
-                    })}
-              </span>
-            ) : null}
-            <Button
-              type="button"
-              size="xs"
-              variant={TONE_VARIANT.toolbar}
-              data-testid="transcode-refresh"
-              onClick={() => void onManualRefresh()}
-              aria-label={t('transcode.refresh')}
-              title={t('transcode.refresh')}
-              className="h-7 w-7 p-0"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          </div>
+          {/* BUG-993 / tabs.md T6+T8：行内动作与 Tab 同款 —— 原生 <button>、h-full、
+              无底色、12px、hover 只改文字色（对齐 `series-multi-play`）。旧实现是
+              `Button` 组件 `h-7 w-7`（28px 实心块），与 32px 下划线 Tab、20px 实心徽标
+              三种基线混在一行，视觉高度对不上媒体详情 Tab 行。 */}
+          <button
+            type="button"
+            data-testid="transcode-refresh"
+            onClick={() => void onManualRefresh()}
+            aria-label={t('transcode.refresh')}
+            title={t('transcode.refresh')}
+            className="ml-auto flex h-full items-center gap-1 border-b-2 border-transparent text-[12px] text-muted hover:text-fg-mid"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
 
         {/* 错误：摘要 + 复制报告（BUG-971 —— 原始技术串不进布局流）。 */}

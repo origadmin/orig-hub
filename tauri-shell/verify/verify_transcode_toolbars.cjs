@@ -98,20 +98,66 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
       const pick = document.querySelector('[data-testid="transcode-pick-source"]')
       const tabs = sub ? sub.querySelectorAll('[data-testid^="transcode-filter-"]') : []
       const r = (el) => (el ? el.getBoundingClientRect() : null)
+      /* BUG-993：门禁盲区就在这里 —— 旧版只量容器 `subH === 32`，从不量行内控件。
+         现在把 Tab + 行内动作逐个量高/底色/字号，对齐 `docs/standards/tabs.md` T4/T6/T8。 */
+      const measure = () => {
+        const els = sub
+          ? [...sub.querySelectorAll('[role="tab"], [data-testid="transcode-refresh"], [data-testid="mutant-control"]')]
+          : []
+        return els.map((el) => {
+          const cs = getComputedStyle(el)
+          return {
+            id: el.getAttribute('data-testid') || el.getAttribute('role'),
+            h: Math.round(el.getBoundingClientRect().height),
+            bg: cs.backgroundColor,
+            fs: cs.fontSize,
+          }
+        })
+      }
       return {
         actRowH: r(acts) ? Math.round(r(acts).height) : 0,
         pickH: r(pick) ? Math.round(r(pick).height) : 0,
         subH: r(sub) ? Math.round(r(sub).height) : 0,
         tabCount: tabs.length,
         role: sub ? sub.getAttribute('role') : null,
+        controls: measure(),
+        subChildCount: sub ? sub.children.length : 0,
+        badgeInSub: !!(sub && sub.querySelector('[data-testid="transcode-concurrency"]')),
+        badgeInActs: !!(acts && acts.querySelector('[data-testid="transcode-concurrency"]')),
+        badgeAnywhere: !!document.querySelector('[data-testid="transcode-concurrency"]'),
       }
     })
+
+    /** T4/T6/T8 的合并判据：4 个控件、彼此同高、与行高同线（容器有 1px 下边框，
+     *  实测 `h-full` 控件 = 31px 而容器 = 32px，公差 2px）、全透明、全 12px。
+     *  不写死 `=== 32`：那会把「有边框」这一正常事实误判成缺陷（旧门禁恒绿的反面）。 */
+    const ctlPass = (list, subH) =>
+      list.length === 4 &&
+      list.every(
+        (c) =>
+          c.h === list[0].h &&
+          Math.abs(c.h - subH) <= 2 &&
+          (c.bg === 'rgba(0, 0, 0, 0)' || c.bg === 'transparent') &&
+          c.fs === '12px',
+      )
+
     check('T2 动作行按钮高度 = 28px', geo.pickH === 28, `pick=${geo.pickH}px row=${geo.actRowH}px`)
     check(
       'T3 次栏 = tablist + 3 段',
       geo.role === 'tablist' && geo.tabCount === 3 && geo.subH === 32,
       `role=${geo.role} tabs=${geo.tabCount} h=${geo.subH}px`,
     )
+    check(
+      'T8 Tab 行控件同高/无底色/12px（tabs.md T4+T6+T8）',
+      ctlPass(geo.controls, geo.subH),
+      `subH=${geo.subH} ${JSON.stringify(geo.controls)}`,
+    )
+    check(
+      'T9 并发读数不进 Tab 行（检出后须归主工具栏，tabs.md T7+T8）',
+      !geo.badgeInSub && (geo.badgeAnywhere ? geo.badgeInActs : true),
+      `inSub=${geo.badgeInSub} inActs=${geo.badgeInActs} anywhere=${geo.badgeAnywhere}`,
+    )
+    check('T10 Tab 行元素数 = Tab 数 + 1（tabs.md T7）', geo.subChildCount === 4, `n=${geo.subChildCount}`)
 
     // ── T4 参数不在页面上 ──────────────────────────────────
     const inPage = await page.evaluate(() => {
@@ -127,6 +173,40 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     )
 
     await page.screenshot(path.join(SHOTS, 'bug972_transcode_page.png'))
+
+    // ── TEETH：把违规控件装回 Tab 行，T8/T10 判据必须转红 ──────
+    if (process.argv.includes('--teeth')) {
+      const mutated = await page.evaluate(() => {
+        const sub = document.querySelector('[data-testid="transcode-subbar"]')
+        const m = document.createElement('button')
+        m.setAttribute('data-testid', 'mutant-control')
+        m.style.cssText = 'height:28px;background:#123456;font-size:11px'
+        m.textContent = 'mutant'
+        sub.appendChild(m)
+        const els = [
+          ...sub.querySelectorAll(
+            '[role="tab"], [data-testid="transcode-refresh"], [data-testid="mutant-control"]',
+          ),
+        ]
+        const rows = els.map((el) => {
+          const cs = getComputedStyle(el)
+          return {
+            id: el.getAttribute('data-testid') || el.getAttribute('role'),
+            h: Math.round(el.getBoundingClientRect().height),
+            bg: cs.backgroundColor,
+            fs: cs.fontSize,
+          }
+        })
+        const n = sub.children.length
+        m.remove()
+        return { rows, n }
+      })
+      check(
+        'TEETH 装回 28px 实心控件后 T8/T10 必红（禁恒绿）',
+        !ctlPass(mutated.rows, geo.subH) && mutated.n === 5,
+        JSON.stringify(mutated),
+      )
+    }
 
     // ── T5 设置 = 唯一配置入口 ─────────────────────────────
     await page.evaluate(() => {
