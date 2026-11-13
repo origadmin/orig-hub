@@ -316,8 +316,9 @@
 | `docs/design/decisions/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` | delivery | engine+shell | decided | 2026-11-14 | 否 | 无（本轮为评估与施工契约，产品代码未动） |
+| `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` | delivery | engine+shell | decided | 2026-11-14 | 否 | 引擎与后端产品代码未动（评估/施工契约）；前端 UI 缺陷由 BUG-993 / BUG-994 单独落地 |
 | `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/decisions/cdn-accel-plugin-2026-11-14.md` | governance | engine+shell | decided | 2026-11-14 | 否 | projects/orig-hub-cdn-accel 脚手架对齐（capabilities/resolver.json + plugin.toml + package.cjs + README，本轮）；hub 通用消费层 PluginRegistry::capabilities() 未落地（T02） |
 | `docs/design/decisions/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
 | `docs/design/decisions/download-integrity-verification-2026-11-13.md` | download | engine+shell | decided | 2026-11-13 | 否 | 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手） |
 | `docs/design/decisions/download-landing-decoupling-2026-11-13.md` | — | — | draft | 2026-11-13 | 否 | 无 |
@@ -362,6 +363,7 @@
 | `docs/design/specs/feature-playback.md` | delivery | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-proxy-panel.md` | download | shell | decided | 2026-11-13 | 否 | tauri-shell/src/components/SettingsPanel.tsx + src/types.ts + src/api/daemon.ts + download-engine/crates/orig-daemon/src/{config,routes}.rs（BUG-948 实现提交） |
 | `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery） |
+| `docs/design/specs/feature-transcode-budget.md` | delivery | engine | decided | 2026-11-14 | 否 | download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit 默认值；本轮只改源码，未编译、未生效） |
 | `docs/design/specs/series-detail-layout-standard.md` | — | — | draft | — | 否 | 无 |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 

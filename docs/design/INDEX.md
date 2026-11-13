@@ -51,7 +51,8 @@
 | TG / 来源域 | [`specs/feature-tg.md`](specs/feature-tg.md) | ✅ **播放序列与投递声明**（2026-11-13 已裁定并落地） | §4.2 序列 = 当前相册单元（BUG-950）/ §4.3 `ViewerItem.delivery` / §6 撤销 BUG-137 跨相邻单元连播 / §7 反向证伪；其余 TG 行为仍暂查 `prd/tg-ux-requirements.md` + `decisions/tg-*` |
 | 入库流水线 | `specs/feature-ingest.md` | ❌ 待补 | 暂查 `architecture/ingest-fact-layer-2026-10-13.md`；**缓存入库弹窗的原型 / 设计标准 / px 级实现表已定稿** → [`standards/ingest-dialog-standard.md`](../standards/ingest-dialog-standard.md) |
 | 播放 / 投递 | [`specs/feature-playback.md`](specs/feature-playback.md) | ✅ **解码判定与在线流首帧**（2026-11-13 已裁定并落地） | §4.3 三种投递形态 / §6 零帧判定顺序与停载分流 / §7 反向证伪；**媒体库 HEVC 直出、不靠 ffmpeg 转码**（用户实测，`decodeHealth.ts:62-75`、`api/media.ts:774-780`）；其余投递链路仍暂查 `architecture/play-to-ingest-design.md` |
-| 插件 / 转码 | `specs/feature-plugins.md` | ❌ 待补 | 暂查 `decisions/plugin-*` |
+| 转码资源预算 | [`specs/feature-transcode-budget.md`](specs/feature-transcode-budget.md) | ✅ **播放侧 ffmpeg 总量 ≤ 2**（2026-11-14 已裁定；源码已改、按用户要求未编译未生效） | §4 三条 spawn 通路 + 三个未过闸门的独立子系统（待办）/ §6 总量判据与显式取舍 / §7 进程数采样与反向证伪；触发 BUG-997，依据 `07-playback-performance-contract.md §4.3` |
+| 插件 / 转码 | `specs/feature-plugins.md` | ❌ 待补 | 暂查 `decisions/plugin-*`；**通用能力 / Hook 契约见 `decisions/cdn-accel-plugin-2026-11-14.md` §5**（CDN 加速是首个实例，非模型本身） |
 | 设置 / 存储 | `specs/feature-settings.md` | ❌ 待补 | 暂查 `standards/context-actions.md` |
 
 > **★ 2026-11-13 下载完成后完整性裁定**：
@@ -185,6 +186,7 @@
 - `TG-GROUP-COVER.md` — TG 群组封面
 - `aria2-backend-and-cdn-accel-2026-11-14.md` — 下载后端双轨（aria2/原生 BT）与 CDN 加速评估 + 施工契约
 - `bittorrent-extension-assessment-2026-09-29.md` — BT 扩展评估
+- `cdn-accel-plugin-2026-11-14.md` — **通用插件能力 / Hook 模型 + CDN 加速插件（BUG-988）**（v1 resolver 专用聚合已否定；裁定 hub 一次性建通用消费层，同类插件零 hub 改动）
 - `dev-efficiency.md` — 开发效率规则
 - `download-unification-assessment-2026-10-16.md` — 下载统一评估
 - `ee-export-p6-2026-09-25.md` — EE 导出 P6

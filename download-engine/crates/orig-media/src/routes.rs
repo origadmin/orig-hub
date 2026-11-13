@@ -8890,8 +8890,15 @@ fn transcode_concurrency_limit() -> usize {
     // BUG-780 复报（2026-11-09 归零全量单测实测 20 核取到 3，断言 ≤2 失败）：
     // 上界必须钉死 2，不能随核数放宽到 3 —— 后台转码是「不抢前台画面」的资源闸门，
     // 契约见 `routes::tests::bug780_transcode_limits_are_bounded`。
+    //
+    // BUG-997（2026-11-14 用户实测「后台 3 个 ffmpeg 一出现就卡了」）：上界进一步收到 1。
+    // 上方 2026-11-07「后台池从 2 提到 3」的注释与 clamp(1,2) 的实现本就漂移，此处一并勘误：
+    // 现行真值一直 ≤2，不是 3。播放侧总量 = 后台池 + live 池（见 live_concurrency_limit），
+    // 两者各 1 ⇒ 恒 ≤2，规格见 `docs/design/specs/feature-transcode-budget.md §6`。
+    // 代价是下一集代理窗口填满变慢；取舍理由与 env 调回方式见该规格 §6.5。
+    // 单测 `bug780_transcode_limits_are_bounded` 断言 ≤2，收到 1 仍满足。
     std::thread::available_parallelism()
-        .map(|n| (n.get() / 6).clamp(1, 2))
+        .map(|n| (n.get() / 6).clamp(1, 1))
         .unwrap_or(1)
 }
 
@@ -8903,8 +8910,14 @@ fn transcode_concurrency_limit() -> usize {
 ///
 /// 为什么还是要有上限（而不是回到「锚点流不设限」的旧实现）：每次 seek / 换速都会
 /// 新起一路 ffmpeg，前端 abort 后旧进程靠 `kill_on_drop` 回收，中间必然有重叠窗口；
-/// 无上限时窗口叠加 = 进程爆炸（BUG-780 首次报告的原因）。2 路足够覆盖「旧的一路
-/// 正在退出、新的一路已经起来」，第 3 路排队等前一路退出。
+/// 无上限时窗口叠加 = 进程爆炸（BUG-780 首次报告的原因）。
+///
+/// BUG-997（2026-11-14 用户实测「后台 3 个 ffmpeg 一出现就卡了」）：从 2 收到 1。
+/// 旧实现用 2 路覆盖「旧流正在退出、新流已经起来」的重叠窗口；收到 1 后该窗口需等
+/// 旧流 `kill_on_drop` 回收。这是按用户判据做的显式取舍（宁可 seek 等一下，不让 3 路并存），
+/// 调回用 `ORIG_TG_LIVE_CONCURRENCY=2`；取舍与验收见
+/// `docs/design/specs/feature-transcode-budget.md §6.5 / §7`。
+/// 播放侧总量 = 后台池 1 + 本池 1 ⇒ 恒 ≤2。
 fn live_concurrency_limit() -> usize {
     if let Some(v) = std::env::var("ORIG_TG_LIVE_CONCURRENCY")
         .ok()
@@ -8912,7 +8925,7 @@ fn live_concurrency_limit() -> usize {
     {
         return v.max(1);
     }
-    2
+    1
 }
 
 /// 单路 ffmpeg 允许用的线程数：**可用核数 / 3，夹在 2..=6**。
