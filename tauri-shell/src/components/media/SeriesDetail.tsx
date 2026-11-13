@@ -867,27 +867,50 @@ export function SeriesDetail(props: {
   const [itemFormats, setItemFormats] = useState<
     Record<number, NonNullable<ItemFormat['format']>>
   >({})
-  const formatIdsKey = cur
-    ? [cur.itemId, ...altSources.map((s) => s.itemId)].join(',')
-    : ''
+  /**
+   * BUG-981：进详情页就把**本剧所有有字节的集**探一遍，结论由引擎写进 `format_json`，
+   * 之后弹窗/徽标/播放选路都读缓存，不再「谁点谁现探」。
+   *
+   * 为什么放在详情页而不是入库：探的是文件头，文件得先在盘（入库时可能还没下完）；
+   * 为什么不是全库回填：那是 459 次 ffprobe，成本与收益都不对等。
+   * 只探有字节的集；无字节的没有文件可探，硬探只会得到 `available:false`。
+   */
+  const probeIds = (() => {
+    const ids = new Set<number>()
+    for (const e of props.detail.episodes) if (hasMediaBytes(e)) ids.add(e.itemId)
+    if (cur) {
+      ids.add(cur.itemId)
+      for (const s of cur.sources ?? []) ids.add(s.itemId)
+    }
+    return [...ids]
+  })()
+  const formatIdsKey = probeIds.join(',')
   useEffect(() => {
     if (!formatIdsKey) return
     let alive = true
-    Promise.all(
-      formatIdsKey
-        .split(',')
-        .map(Number)
-        .map(async (id) => [id, await fetchItemFormat(id)] as const),
-    )
-      .then((entries) => {
-        if (!alive) return
-        const next: Record<number, NonNullable<ItemFormat['format']>> = {}
-        for (const [id, f] of entries) if (f.available && f.format) next[id] = f.format
-        setItemFormats(next)
-      })
-      .catch(() => {
-        /* 降级契约：拉不到就没有徽标 */
-      })
+    const ids = formatIdsKey.split(',').map(Number)
+    /**
+     * 并发 3：每个 ffprobe 是一个子进程，一屏 40 集同时探会把 CPU 顶满
+     * （用户此刻正在看这一页）。串完即止，不重试 —— 引擎侧命中缓存时是毫秒级。
+     */
+    const CONCURRENCY = 3
+    let next = 0
+    const worker = async () => {
+      while (alive) {
+        const id = ids[next++]
+        if (id == null) return
+        try {
+          const f = await fetchItemFormat(id)
+          if (!alive) return
+          if (f.available && f.format) {
+            setItemFormats((m) => (m[id] ? m : { ...m, [id]: f.format! }))
+          }
+        } catch {
+          /* 降级契约：拉不到就没有徽标/信息，绝不报错打扰 */
+        }
+      }
+    }
+    void Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker))
     return () => {
       alive = false
     }
