@@ -2400,6 +2400,60 @@ export function VideoPlayer({
   )
 
   /**
+   * BUG-980：**边转边看的末尾续播**。
+   *
+   * 背景：`useStreamReadiness` 不再等整集烤完（那会把 1.5 秒能看的事锁到 86 秒后），
+   * 有字节就挂 `<video>` 直接拉 `/stream`。烤制进行中服务端返回
+   * `x-orig-stream: part` —— 一个 `accept-ranges` + `content-length` 的 mp4，
+   * 但**只覆盖已转完的那一段**（实测 item 2212：`duration=147` 而片长 187）。
+   *
+   * 播到那一段末尾时，part 流不会自己长（浏览器已按旧的 content-length 建好缓冲），
+   * live/part 流也不触发 `ended` ⇒ 没有这个 effect 就是「看到一半黑掉」。
+   *
+   * 做法：接近已缓冲末尾、且内容明显还没播完时，用 `contentSeek` 按当前时间重建
+   * 锚点流（`?t=<sec>`）接着播。`contentSeek` 自带「目标仍在 buffer 内就返回 false」
+   * 的判断，所以这里只在真的到头时才走重锚；`RELOAD_GUARD_MS` 防抖，避免重锚瞬间
+   * 新流 buffered 还没建立时被再次触发。
+   */
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    /** 重锚防抖：一次重锚后给新流 8s 建缓冲，期间不再判。 */
+    const RELOAD_GUARD_MS = 8000
+    /** 距内容终点还有这么多秒以上，才值得重锚（否则就是正常播完）。 */
+    const TAIL_SLACK_SEC = 3
+    /** 离已缓冲末尾这么近就提前重锚，避免真的卡在最后一帧。 */
+    const NEAR_END_SEC = 1.5
+    let lastReloadAt = 0
+    const maybeContinue = () => {
+      if (streamSeekableRef.current) return // 完整静态代理 / 原生源：浏览器自己会续
+      if (!activeSrc.includes('/stream')) return
+      const contentDur = contentDurationRef.current
+      if (!contentDur || contentDur <= 0) return
+      let bEnd = 0
+      try {
+        if (v.buffered.length > 0) bEnd = v.buffered.end(v.buffered.length - 1)
+      } catch {
+        return // detached 元素，下一拍再说
+      }
+      if (bEnd <= 0) return
+      // 已转码段已覆盖到片尾 ⇒ 不需要续播
+      if (contentDur - bEnd <= TAIL_SLACK_SEC) return
+      if (v.currentTime < bEnd - NEAR_END_SEC) return
+      const now = Date.now()
+      if (now - lastReloadAt < RELOAD_GUARD_MS) return
+      lastReloadAt = now
+      contentSeek(contentOffsetRef.current + bEnd + 0.3)
+    }
+    v.addEventListener('timeupdate', maybeContinue)
+    v.addEventListener('progress', maybeContinue)
+    return () => {
+      v.removeEventListener('timeupdate', maybeContinue)
+      v.removeEventListener('progress', maybeContinue)
+    }
+  }, [activeSrc, contentSeek])
+
+  /**
    * BUG-491：时间轴拖动的分流裁决（进度条上抛的是**全局秒**）。
    *
    * 段内（含 ±0.25s 边界容差）→ 走既有 `contentSeek`（BUG-226：live 流超出已转码

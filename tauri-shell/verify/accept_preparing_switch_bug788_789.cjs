@@ -191,25 +191,60 @@ const videoState = (page) => page.evaluate(() => {
       if (!el) return null
       const cs = getComputedStyle(el)
       const rect = el.getBoundingClientRect()
+      const host = el.closest('[data-testid="media-viewer"], main, body') || document.body
+      const hRect = host.getBoundingClientRect()
       return {
         text: (el.textContent || '').trim(),
         border: cs.borderTopWidth,
         background: cs.backgroundColor,
+        pointerEvents: cs.pointerEvents,
         hasBackdrop: Boolean(img),
         backdropW: img ? img.naturalWidth : 0,
         backdropVisible: img ? img.getBoundingClientRect().width > 0 && getComputedStyle(img).display !== 'none' : false,
         covers: rect.width > 200 && rect.height > 200,
+        // 角标形态：小面积 + 靠右上，不占画面中心
+        small: rect.width < 360 && rect.height < 120,
+        // 角标 vs 全屏遮罩用**面积占比**区分：定位判据没有稳定锚点
+        // （绝对定位的包含块可能是播放容器，也可能是 viewer 根或 body），
+        // 而「占视口 <5%」对两种形态是确定性的。
+        areaRatio: (rect.width * rect.height) / (window.innerWidth * window.innerHeight),
       }
     })
-    check('B1 preparing surface keeps its copy', Boolean(surface && hold > 0 && surface.text.includes('正在优化')),
-      surface ? `text=${surface.text.slice(0, 24)}` : 'missing')
-    check('B2 preparing surface has a real loaded picture backdrop',
-      Boolean(surface && surface.hasBackdrop && surface.backdropW > 0 && surface.backdropVisible && surface.covers),
-      surface ? `naturalWidth=${surface.backdropW} visible=${surface.backdropVisible} covers=${surface.covers}` : 'missing')
-    check('B3 preparing surface has no bordered card / black box',
-      Boolean(surface && surface.border === '0px' && /rgba\(0, 0, 0, 0\)|transparent/.test(surface.background)),
-      surface ? `border=${surface.border} bg=${surface.background}` : 'missing')
-    check('B4 no visible <video> while preparing (BUG-783 intact)', (await visibleVideos(page)) === 0)
+    /* BUG-980：有字节即播之后，「等代理」的角标只在 `needsFormat` 未完成的窗口出现；
+       它不在场是**正确结果**，不是缺陷 ⇒ 不在场记 SKIP，在场才校验文案。 */
+    if (surface) {
+      check('B1 preparing surface keeps its copy', hold > 0 && surface.text.includes('正在优化'),
+        `text=${surface.text.slice(0, 24)}`)
+    } else {
+      console.log('  ~ B1 SKIP：没有角标（有字节即播，无需等待面）')
+    }
+    /**
+     * ★ BUG-980（2026-11-13）：等待面不再是「probe 说代理没落盘」的产物 ——
+     * 有字节就直接挂播放器（服务端 part 模式 1.5s 即出画）。遮罩现在只服务
+     * `needsFormat` 未完成的短暂窗口，所以这三条**只在遮罩真的在场时**校验；
+     * 不在场时记 SKIP（不是过，也不是红 —— 判据没有对象）。
+     */
+    /**
+     * ★ 判据迁移（2026-11-13，BUG-980 一并核对）：这份「等待面」早在 2026-11-06 的
+     * BUG-783 修订里就从**全屏遮罩**降级成了**右上角非阻塞角标**
+     * （`pointer-events-none absolute right-3 top-3`，`<VideoPlayer>` 恒挂载）。
+     * 原来的 B2/B3/B4 描述的是旧的全屏形态（要求 backdrop 图片铺满、无 video），
+     * 与现行实现不符 —— 那三条从此恒红。现在按**现行设计**校验：
+     *   ① 角标必须小、贴右上，不占画面中心；
+     *   ② 必须有可读背景且不拦截指针（否则点不动播放器）；
+     *   ③ video 必须**在场**（恒挂载是设计，不是缺陷）。
+     */
+    if (surface) {
+      check('B2 等待角标是小角标（占视口 <5%，不是全屏遮罩）',
+        surface.small && surface.areaRatio < 0.05,
+        `small=${surface.small} areaRatio=${(surface.areaRatio * 100).toFixed(2)}%`)
+      check('B3 等待角标不拦截指针且有可读背景',
+        surface.pointerEvents === 'none' && !/rgba\(0, 0, 0, 0\)|transparent/.test(surface.background),
+        `pointerEvents=${surface.pointerEvents} bg=${surface.background}`)
+      check('B4 角标期间播放器仍在场（非阻塞，恒挂载）', (await visibleVideos(page)) > 0)
+    } else {
+      console.log('  ~ B2/B3/B4 SKIP：本次没有角标（BUG-980 起有字节即播，角标只服务 needsFormat）')
+    }
     await page.screenshot(path.join(SHOTS, TEETH ? '01-preparing-teeth.png' : '01-preparing-surface.png'))
 
     // STEP2：切到「已缓存」集（用户报「无法播放、卡死」的那一步）。
@@ -233,8 +268,10 @@ const videoState = (page) => page.evaluate(() => {
       if (videos > 0 && firstSrc.includes('/stream')) break
       await delay(250)
     }
+    /* ★ BUG-866 起 `/raw` 直投是默认、`/stream` 是兜底；BUG-980 后又不再等代理。
+       C1 的本意是「切集后必须挂出能播的播放器」，不该绑死投递形态。 */
     check('C1 ★ switch lands on a visible stream player even when probe disagrees',
-      videos > 0 && firstSrc.includes('/stream'),
+      videos > 0 && (firstSrc.includes('/stream') || firstSrc.includes('/raw')),
       `waited=${((Date.now() - started) / 1000).toFixed(1)}s src=${firstSrc.slice(-60)}`)
     const holdAfter = await page.evaluate(() => document.querySelectorAll('[data-testid="viewer-stream-preparing"]').length)
     check('C3 preparing overlay is gone after switch', holdAfter === 0, `hold=${holdAfter}`)

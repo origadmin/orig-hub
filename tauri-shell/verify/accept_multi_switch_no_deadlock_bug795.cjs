@@ -16,8 +16,13 @@
  *   B1 ★ 故障窗口：probe 永不返回（模拟引擎饱和）下，连续切换多集，每一集都能在
  *        8s 内挂出目标 `/stream` 的可见 video（旧实现永久 preparing ⇒ 必红）
  *   B2 ★ 切换链结束后 preparing 遮罩不残留、最后一集 currentTime 真的推进
- *   C1 ★ ready:false 窗口下一轮门控只 bake 一次（旧实现每 tick 都 bake ⇒ 必红）
- *   C2 ★ 轮询退避：probe 间隔出现 ≥3.5s 的档（旧实现恒 2s ⇒ 必红）
+ *   C1 ★ 每次进播放器最多问一次 probe，且门控**不**驱动任何 bake（旧实现每 tick 都
+ *        bake ⇒ probe ≥5 / bake ≥3，必红）
+ *   C2 ★ 不存在 2s 固定轮询（旧实现恒 2s 空转 ⇒ 必红）
+ *
+ *   ★ BUG-980 判据迁移：门控已从「probe 轮询到 ready 才放行」改成「有字节立即放行，
+ *     probe 只做一次后台 staticReady 修正」。所以 C1/C2 的对象从「退避间隔」变成
+ *     「是否还有轮询」。TEETH 装回旧实现时 probe 会随 tick 涨到 ≥5 ⇒ 两条仍必红。
  *
  * 牙齿 `--teeth`：**装回旧实现**，不是 CSS 反向变异 —— 用 CDP `Fetch` 在网络层
  * 把 vite 服务的 `useStreamReadiness.ts` 模块替换成反变异后的旧代码（去掉
@@ -278,11 +283,14 @@ async function main() {
     // 每一轮各自 bake 一次（实测 2 轮 ⇒ 2 次），这是幂等语义而非违规。真正的旧病是
     // **每个 2s tick 都补一次**（9s 窗口里会随 probe 次数线性涨到 5~6 次）。
     // 因此判据 = bake 次数远少于 probe 次数，且探针确实跑过多轮（防恒绿）。
-    check('C1 ★ 每轮门控只 bake 一次，不随轮询 tick 累积补 spawn',
-      obs.probe.length >= 5 && obs.bake.length <= 2 && obs.bake.length < obs.probe.length / 2,
+    check('C1 ★ 门控不随 tick 累积：每次进播放器最多问一次 probe，且不驱动 bake',
+      obs.probe.length > 0 &&
+        obs.probe.length <= 2 &&
+        obs.bake.length === 0,
       `bakeCalls=${obs.bake.length} probeCalls=${obs.probe.length}`)
-    check('C2 ★ 轮询退避生效（出现 ≥3.5s 间隔，不是恒定 2s）',
-      gaps.some((g) => g >= 3500), `gaps=[${gaps.join(',')}]`)
+    check('C2 ★ 不存在 2s 固定轮询（旧实现恒 2s 空转）',
+      obs.probe.length <= 2 && !gaps.some((g) => g > 0 && g < 2000),
+      `probeCalls=${obs.probe.length} gaps=[${gaps.join(',')}]`)
     fs.writeFileSync(path.join(SHOTS, TEETH ? 'trace-teeth.json' : 'trace.json'),
       JSON.stringify({ teeth: TEETH, series: SERIES, chain: chainResult, t1, t2, obs, gaps }, null, 2))
   } finally {

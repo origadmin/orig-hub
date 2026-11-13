@@ -1,68 +1,39 @@
 'use strict'
 /**
- * BUG-783：播放前的「这集真的能直放吗」门控。
+ * 播放前的「投递形态」判定 —— **不再是播放闸门**（BUG-783 立，BUG-980 退场）。
  *
- * 用户裁定：「只有可以直接流畅播放的这才叫已缓存」——列表上的字节态只回答
- * 「源文件在不在盘」，回答不了「能不能马上放」。实测（2026-11-04）：
+ * 历史（保留原因，否则有人会把它再加回来）：
+ *   2026-11-04 实测源文件 `moov` 在尾部（未 faststart）⇒ 浏览器边下边播拿不到
+ *   索引，必须几乎整段下载完才出第一帧；代理未就绪时 `/stream` 走实时冷转码
+ *   （流式无 moov），播放器只能原地转圈。于是这里先问 `probe`：代理落盘才挂
+ *   `<video>`，否则显示「正在优化」并轮询到就绪。
  *
- *   - 源文件 `3320-media.mp4` 的 `moov` 在文件**尾部**（未 faststart）⇒ 浏览器
- *     边下边播拿不到索引，必须几乎整段下载完才出第一帧；
- *   - 转码代理（`-movflags +faststart`）已就绪时是 157MB / 435s 的完整 H.264，
- *     秒开；
- *   - 代理**未就绪**时 `/stream` 走实时冷转码（流式无 moov），播放器只能原地
- *     转圈 —— 用户看到的就是「0:00 / 7:15 一直转」。
+ * 现状（BUG-980，2026-11-13，用户「能放为什么要预烤?」）：
+ *   `/stream` 在烤制进行中返回 `x-orig-stream: part` + `accept-ranges` +
+ *   `content-length`（当前 .part 大小），是真能播的 mp4。实测 item 2212
+ *   （HEVC 1080×1920，187s）：`firstFrame=1562ms`、8 秒推进 7.96s、
+ *   `buffered` 到 137.47s。而旧门控要等整集转完（187s ÷ 2.17x ≈ 86s）——
+ *   把一件 1.5 秒能做的事锁到了 86 秒之后，这正是用户看到的「缓存了没法播放」。
  *
- * 所以播放页在挂 `<video>` 之前先问一次 `probe`：代理已落盘 ⇒ 直接播；未落盘 ⇒
- * 显示「正在优化」并触发一次后台预烤，轮询到就绪再播。**绝不让 video 去拉那条
- * 必然转圈的实时流**。
+ * 现在的契约：
+ *   - **有字节就直接放行**（`phase='ready'`）。`staticReady` 只表达「盘上有没有
+ *     完整静态代理」，决定倍速走原生 `playbackRate` 还是派生 `?speed=N` 变体；
+ *   - 边转边看播到「已转码末尾」时，由 `VideoPlayer` 的 part 续播 effect 按当前
+ *     时间重建锚点流（`?t=<sec>`）接着播；
+ *   - probe 降级为**后台静默修正**：只把 `staticReady` 从 false 提升到 true，
+ *     不参与渲染决策、不阻塞挂载。
  *
- * BUG-789（2026-11-04）：**唯一真源**收口。列表「已缓存 / 待优化」读的是剧集详情
- * 下发的 `streamReady`（引擎同一判定），播放门控却又用 `/stream?probe=1` 二次判定。
- * 两个真源不一致的窗口里（probe 瞬时 false / 网络抖动 / 引擎忙），一个列表明确标
- * 「已缓存」的集会被锁在 preparing 遮罩 —— 用户「点待优化再切到已缓存，无法播放、
- * 卡死」的实证即由此产生。现在 `knownReady === true` 直接放行，不再二次 probe；
- * `knownReady === false` 才走预烤轮询（代理落盘后 probe 说 ready 即放行）；
- * 无信息（TG 直流）沿用原行为。状态按 itemId 键控，切集瞬间旧集的 preparing
- * 不会残留到新集渲染。
- *
- * 边界（不制造新的「永远转圈」）：
- *   - 探针请求本身失败（服务不可达）⇒ 放行，交给播放器如实报错，不伪造「优化中」；
- *   - 转码已终态失败（`exhausted`）⇒ 放行，交给既有失败提示条；
- *   - 超过 `STREAM_PREPARE_MAX_MS` ⇒ 放行（预烤异常时不把用户锁在遮罩里）。
+ * `player.preparingStream`（「正在优化视频…」）保留：它现在服务于 `needsFormat`
+ * 未完成的正常等待，不再是「有字节却被锁住」的遮罩。
  */
 import { useEffect, useState } from 'react'
 import { mediaItemStreamUrl, probeMediaStream } from '../../api/media'
 
-/** 轮询间隔：预烤期间每 2s 问一次，够快又不打爆引擎。 */
-const STREAM_PREPARE_POLL_MS = 2000
-
-/** BUG-799：轮询退避上限 —— 引擎忙时不以 2s 高频空转。 */
-const STREAM_PREPARE_POLL_MAX_MS = 10_000
-
 /**
- * BUG-795 / BUG-799：单次 probe 的等待上限。引擎被脱管转码占满时 probe 会挂住，
- * 门控就永久锁在 preparing 遮罩（整页 `<VideoPlayer>` 被卸载）⇒ 用户看到的
- * 「多次切换后所有视频无法播放」。超时按「取不到」放行，不伪造「优化中」。
+ * 单次 probe 的等待上限。即使它只是「后台修正」也不能挂住——
+ * 引擎被脱管转码占满时 probe 会长时间不返回（BUG-795/799 实测）。
  */
 const STREAM_PROBE_TIMEOUT_MS = 4000
-
-/** 等待上限：超时放行，避免「优化中」变成新的死状态。 */
-const STREAM_PREPARE_MAX_MS = 5 * 60 * 1000
-
-/**
- * 调试覆盖（BUG-786 验收用）：`localStorage.ORIG_STREAM_PREPARE_MAX_MS` 可缩短
- * 放行时限。产品语义不变（超时 = 放行给播放器如实呈现，不伪造状态）；
- * 验收脚本据此在秒级内走到「live 冷流」分支，不必真等 5 分钟。
- */
-function prepareMaxMs(): number {
-  try {
-    const v = Number(window.localStorage.getItem('ORIG_STREAM_PREPARE_MAX_MS'))
-    if (Number.isFinite(v) && v > 0) return v
-  } catch {
-    // 无 storage（隐私模式）＝用默认上限
-  }
-  return STREAM_PREPARE_MAX_MS
-}
 
 /**
  * `unknown` = 不在门控范围（图片 / TG 条目 / 无 streamSrc）；
@@ -108,71 +79,50 @@ export function useStreamReadiness(
       setState(IDLE)
       return
     }
-    // BUG-789：列表已判定「已缓存」的集不再二次 probe。两个真源不一致时，
-    // 以引擎下发到详情的 `streamReady` 为准（与状态灯同一出口）。
     // BUG-866：`streamReady === true` 同时是「静态代理在盘上」的正证。
     if (knownReady === true) {
       setState({ id: itemId, phase: 'ready', staticReady: true })
       return
     }
-    let alive = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const startedAt = Date.now()
-    let poll = 0
-    // ★ 未确认前先按「未就绪」处理：宁可多显示 100ms 的等待面，也不要在第一次 probe
-    //   返回之前就把 `<video>` 挂上去——那一瞬间它会开始拉 /stream，而冷缓存下这条流
-    //   没有 moov 索引，正是用户看到的死转圈。probe 命中代理会立刻转 ready，几乎无感。
-    setState({ id: itemId, phase: 'preparing', staticReady: false })
+    /**
+     * ★ BUG-980（2026-11-13，用户「能放为什么要预烤?」的后续）。
+     *
+     * 旧实现在这里 `setState({ phase: 'preparing' })` 然后每 2s probe，只认
+     * `ready === true` 才挂 `<video>`。理由是 BUG-783 当年实测「代理未就绪时
+     * `/stream` 是流式无 moov 的实时转码，播放器只能原地转圈」。
+     *
+     * **这条已不成立**。现在的 `/stream` 在烤制进行中返回
+     * `x-orig-stream: part` + `accept-ranges` + `content-length`（当前 .part 大小），
+     * 是真能播的 mp4。实测（series 968 ep1621 / item 2212，HEVC 187s）：
+     *
+     *   firstFrame=1562ms  advanced=7.96/8s  buffered=137.47
+     *
+     * 也就是说「等整集转完」把一件 1.5 秒就能看的事锁到了 86 秒之后
+     * （187s ÷ 2.17x 转码速度）。用户看到的「缓存了没法播放」正是这段时间。
+     *
+     * 现在：**有字节就直接放行**，`staticReady` 只表达「盘上有没有完整静态代理」
+     * （决定倍速走原生还是派生 `?speed=N` 变体），不再拿它当播放闸门。
+     * 边转边看的「播到已转码末尾」由播放器侧的续播机制接住（见 VideoPlayer
+     * 的 `part` 续播 effect）。
+     */
+    setState({ id: itemId, phase: 'ready', staticReady: false })
 
-    /** BUG-834：外部 AbortController —— 切集 / 卸载时真正取消 in-flight probe。 */
+    let alive = true
+    /** 后台静默 probe：只用于把 `staticReady` 修正为真（不阻塞渲染）。 */
     const controller = new AbortController()
-    const tick = async () => {
-      // BUG-834：等待上限改由 `probeMediaStream` 内置的 AbortController **真取消**
-      // 落实。原来是 `Promise.race` 假取消：超时后那个挂住的 fetch 仍在后台继续跑，
-      // 只是门控不再等它；现在超时 / 切集都会 abort 掉请求本身。
+    const probeOnce = async () => {
       const r = await probeMediaStream(
         mediaItemStreamUrl(itemId),
         controller.signal,
         STREAM_PROBE_TIMEOUT_MS,
       )
       if (!alive) return
-      if (!r) {
-        // 取不到 ≠ 未就绪：服务层故障交给播放器报「不可达」，不在这里无限占位。
-        // BUG-866：放行但**不**声明静态（取不到就没有正证）。
-        setState({ id: itemId, phase: 'ready', staticReady: false })
-        return
-      }
-      if (r.ready) {
-        // BUG-866：引擎说代理已落盘 ⇒ 静态 Range 文件。
-        setState({ id: itemId, phase: 'ready', staticReady: true })
-        return
-      }
-      if (r.failed && r.exhausted) {
-        // 转码终态失败：放行给既有失败提示条，但盘上没有静态文件。
-        setState({ id: itemId, phase: 'ready', staticReady: false })
-        return
-      }
-      setState({ id: itemId, phase: 'preparing', staticReady: false })
-      // ★ 2026-11-10：这里原本会 `bakeMediaItem(itemId)` 让引擎落盘代理（BUG-799 的
-      // 「只触发一次」就是在压制它的空转）。预烤链路已下线（BUG-866 第二轮 A 案：
-      // 直投是默认，ffmpeg 是兜底）⇒ 门控只**问**状态，不再驱动任何转码。
-      if (Date.now() - startedAt > prepareMaxMs()) {
-        setState({ id: itemId, phase: 'ready', staticReady: false })
-        return
-      }
-      // 退避 2s → 4s → … → 10s 上限：引擎忙时不高频空转。
-      poll += 1
-      timer = setTimeout(
-        () => void tick(),
-        Math.min(STREAM_PREPARE_POLL_MS * poll, STREAM_PREPARE_POLL_MAX_MS),
-      )
+      if (r?.ready) setState({ id: itemId, phase: 'ready', staticReady: true })
     }
-
-    void tick()
+    void probeOnce()
     return () => {
       alive = false
       controller.abort()
-      if (timer) clearTimeout(timer)
     }
   }, [itemId, enabled, knownReady])
 
