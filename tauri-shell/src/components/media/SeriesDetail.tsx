@@ -21,6 +21,7 @@ import {
   Pencil,
   Play,
   Scissors,
+  Search,
   Send,
   Star,
   Trash2,
@@ -67,6 +68,7 @@ import { SourceCompareDialog } from './SourceCompareDialog'
 import { CollectionPackDialog } from './CollectionPackDialog'
 import { NativeSelect } from '../ui/select'
 import { Input } from '../ui/input'
+import { ClearableInput } from '../ui/clearable-input'
 import type { TranscodeFailMap } from './episodePlayState'
 
 
@@ -4306,15 +4308,19 @@ export function SeriesDetail(props: {
               ))}
             </div>
 
-            {/* BUG-498：系列级过滤输入。`value` 由 `imageSeriesFilter` state 驱动，
-                变更即时重算 `filteredPickCandidates` 并送入下方网格 / 空态（非死输入框）。 */}
-            <input
-              type="text"
+            {/* BUG-959（用户 2026-11-13 裁定）：系列级过滤输入**必须使用统一模板**，
+                此前是裸 `<input type="text">` —— 与统一 Input/ClearableInput 铁律冲突。
+                改用 `ClearableInput`（清除按钮样式锁死在模板内）；`value` 由 `imageSeriesFilter`
+                state 驱动，变更即时重算 `filteredPickCandidates`，非死输入框。 */}
+            <ClearableInput
               value={imageSeriesFilter}
-              onChange={(e) => setImageSeriesFilter(e.target.value)}
+              onChange={(v) => setImageSeriesFilter(v)}
+              onClear={() => setImageSeriesFilter('')}
               placeholder={t('media.series.coverPickFilter', undefined, '按系列 / 归属过滤图片')}
-              data-testid="episode-image-series-filter"
-              className="mb-2 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-[12px] text-fg-mid outline-none focus:border-accent/60"
+              ariaLabel={t('media.series.coverPickFilter', undefined, '按系列 / 归属过滤图片')}
+              testid="episode-image-series-filter"
+              containerClassName="mb-2 w-full"
+              leftAdornment={<Search className="h-3.5 w-3.5 shrink-0 text-muted" />}
             />
             {pickLayer === 'series' ? (
               <div className="flex min-h-[220px] gap-2">
