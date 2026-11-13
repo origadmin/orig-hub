@@ -1173,6 +1173,7 @@
   "player.photoEp": "图片 {n}",
   "player.photoLabel": "图片",
   "player.photoPos": "第 {n} / {total} 张",
+  "player.loop": "循环播放",
   "player.pip": "画中画",
   "player.play": "播放",
   "player.playNow": "立即播放",

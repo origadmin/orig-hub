@@ -26,6 +26,8 @@ export function CollectionPlayer({
   const [meta, setMeta] = useState<CollectionMeta | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [seg, setSeg] = useState(0)
+  /** BUG-996：循环模式（本视图自持、默认关）。单段走原生 loop，多段只在末尾回绕。 */
+  const [loopMode, setLoopMode] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -61,6 +63,21 @@ export function CollectionPlayer({
             </span>
           ) : null}
           <span className="ml-auto" />
+          {/* BUG-996：循环开关。`aria-pressed` / `data-active` 恒等于真实模式，
+              不靠「点过按钮」推断；关循环时 ended 段间推进一字不改。 */}
+          <Button
+            variant="ghost"
+            size="xs"
+            className={'h-8 px-3 ' + (loopMode ? 'bg-accent/15 text-accent' : '')}
+            aria-pressed={loopMode}
+            aria-label={t('player.loop')}
+            title={t('player.loop')}
+            onClick={() => setLoopMode((v) => !v)}
+            data-testid="collection-player-loop"
+            data-active={loopMode ? '1' : '0'}
+          >
+            {t('player.loop')}
+          </Button>
           <Button variant="ghost" size="xs" className="h-8 px-3" onClick={onClose} data-testid="collection-player-close">
             关闭
           </Button>
@@ -86,10 +103,14 @@ export function CollectionPlayer({
               src={src}
               controls
               autoPlay
+              /* BUG-996：单段交给原生 `<video loop>`（ended 不触发）；多段只在末尾回绕。 */
+              loop={count === 1 && loopMode}
               className="w-full rounded bg-black"
               data-testid="collection-player-video"
               onEnded={() => {
                 if (seg < count - 1) setSeg(seg + 1)
+                // BUG-996：序列末尾 ⇒ 回到第 1 段。key={seg} 变化重挂载 + autoPlay 从头播。
+                else if (loopMode) setSeg(0)
               }}
             />
             <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">

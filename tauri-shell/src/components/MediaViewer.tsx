@@ -342,6 +342,22 @@ export function MediaViewer(props: {
     () => (cur ? items.filter((i) => modeOf(i.kind) === mode) : []),
     [items, cur, mode],
   )
+  /**
+   * BUG-996：本次**真正会播放**的序列（同类可播链）。
+   *
+   * `items` 是调用方给的浏览范围，各入口含义不同（媒体库「查看」是单条、剧集页
+   * `playItems` 是整部可播项、TG `openPlayable` 是相册单元），且可能混入图片
+   * （`modeOf` 分流）与无字节项（BUG-540 / BUG-444）。拿 `items.length` 当循环粒度
+   * 会把「单独进入」误判成多选，把 `items[0]` 当回绕目标会指向一个根本不会播放的条目。
+   * 这里与 `autoNext` 用同一条过滤 ⇒ 段间推进和序列末尾回绕读的是同一份序列。
+   * 见 `specs/feature-playback-loop.md §1`。
+   */
+  const playChain = useMemo(
+    () => group.filter((i) => i.hasBytes !== false),
+    [group],
+  )
+  /** BUG-996：循环模式（播放页自持、默认关；关时 `ended` 链与改动前逐字一致）。 */
+  const [loopMode, setLoopMode] = useState(false)
   const curKey = cur ? String(cur.key) : ''
   const posInGroup = group.findIndex((i) => String(i.key) === curKey)
   const prevItem = posInGroup > 0 ? group[posInGroup - 1] : null
@@ -367,6 +383,20 @@ export function MediaViewer(props: {
   const goTo = (it: ViewerItem) => {
     const idx = items.findIndex((x) => String(x.key) === String(it.key))
     if (idx >= 0 && idx !== index) onIndex(idx)
+  }
+
+  /**
+   * BUG-996：序列末尾的边界行为 —— 循环整段。
+   *
+   * 单条循环由 `VideoPlayer` 内部完成（`sequenceLength <= 1` 分支直接 return，
+   * 根本不会调用 `onEnded`）。多条时只有 `autoNext === null` 才会走到这里，
+   * 而链长 > 1 时当前项必不是链首 ⇒ `goTo` 必然产生真实切集（`onIndex` 必被调用），
+   * 不会出现「已经在第 1 条、回绕变成空操作」的死角。
+   */
+  const onSequenceEnd = () => {
+    if (!loopMode || playChain.length <= 1) return
+    const first = playChain[0]
+    if (first) goTo(first)
   }
 
   const many = group.length > 1
@@ -940,6 +970,12 @@ export function MediaViewer(props: {
               nextUp={nextUp}
               /* BUG-444：连播推进走 `autoNext`（可播子集）；`›` 按钮与 ←/→ 仍是全量组。 */
               onPlayNext={() => autoNext && goTo(autoNext)}
+              /* BUG-996：循环模式。粒度 = 同类可播链长度，末尾回链首；
+                 默认关 ⇒ 现行 `ended` 链一字不改。见 specs/feature-playback-loop.md §6。 */
+              loopMode={loopMode}
+              sequenceLength={playChain.length}
+              onToggleLoop={() => setLoopMode((v) => !v)}
+              onEnded={onSequenceEnd}
               /* BUG-490：跨集切换进控制条（与播放/暂停同级）。判据仍是**全量组**
                  （与 ←/→ 键位、侧栏 `isSelectable` 同一口径）—— 用户手动点一条
                  无字节集去看原因，这条通路必须留着。 */

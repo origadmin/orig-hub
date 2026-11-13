@@ -25,6 +25,8 @@ export function VirtualOhcPlayer({
   const [meta, setMeta] = useState<OhcManifest | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [seg, setSeg] = useState(0)
+  /** BUG-996：循环模式（本视图自持、默认关）。单集走原生 loop，多集只在末尾回绕。 */
+  const [loopMode, setLoopMode] = useState(false)
   const [failed, setFailed] = useState<Set<number>>(new Set())
 
   useEffect(() => {
@@ -65,6 +67,21 @@ export function VirtualOhcPlayer({
             </span>
           ) : null}
           <span className="ml-auto" />
+          {/* BUG-996：循环开关。`aria-pressed` / `data-active` 恒等于真实模式；
+              末尾解码失败不回绕（否则失败集被无限重播）。 */}
+          <Button
+            variant="ghost"
+            size="xs"
+            className={'h-8 px-3 ' + (loopMode ? 'bg-accent/15 text-accent' : '')}
+            aria-pressed={loopMode}
+            aria-label={t('player.loop')}
+            title={t('player.loop')}
+            onClick={() => setLoopMode((v) => !v)}
+            data-testid="virtual-ohc-player-loop"
+            data-active={loopMode ? '1' : '0'}
+          >
+            {t('player.loop')}
+          </Button>
           <Button variant="ghost" size="xs" className="h-8 px-3" onClick={onClose} data-testid="virtual-ohc-player-close">
             关闭
           </Button>
@@ -89,13 +106,18 @@ export function VirtualOhcPlayer({
               src={src}
               controls
               autoPlay
+              /* BUG-996：单集交给原生 `<video loop>`；多集只在序列末尾回绕。 */
+              loop={count === 1 && loopMode}
               className="w-full rounded bg-black"
               data-testid="virtual-ohc-player-video"
               onEnded={() => {
                 if (seg < count - 1) advance()
+                // BUG-996：序列末尾 ⇒ 回到第 1 集。key={seg} 变化重挂载 + autoPlay 从头播。
+                else if (loopMode) setSeg(0)
               }}
               onError={() => {
                 // spec §4.6：单集解码失败 → 标记并跳过下一集，避免纯 ended 链卡死。
+                // BUG-996：末尾失败**不回绕** —— 否则失败集会被无限重播。
                 setFailed((f) => new Set(f).add(seg))
                 if (seg < count - 1) advance()
               }}

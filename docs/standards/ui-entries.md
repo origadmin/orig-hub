@@ -55,6 +55,7 @@
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
 | `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 四档 `data-state=playable|processing|error|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现 |
+| `player-loop` | 本次播放序列是否循环（非入口） | 播放器 · 控制条 | BUG-996：`data-active` / `aria-pressed` 必须恒等于调用方持有的 `loopMode`，不得靠「点过按钮」推断；默认 `0`。单独进入（`sequenceLength=1`）`ended` 必须回本条 `currentTime=0` 且不推进下一集；多选进入段间照旧连播、只把**序列末尾**改为回可播链首。关循环时 `ended` 链一字不改 |
 | `player-pip` | 这次播放是否进入画中画（非入口） | 播放器 · 控制条 | `data-active` 必须由 `enter/leavepictureinpicture` 事件驱动，不得靠「点过按钮」推断。**BUG-723 改判**：离开播放页**不得**结束会话 —— 小窗的用途就是播放不被打断，关页面只隐藏（`viewer-host` 的 `data-hidden=1`）；只有「不在小窗」时关闭才真结束 |
 | `viewer-host` | 播放页这一次会话（隐藏 ≠ 结束） | 播放器 · 页面宿主 | BUG-723：`data-hidden=1` 表示**页面隐藏、元素仍在文档里**（`opacity-0 + pointer-events-none + inert`，不是 `display:none` —— 后者会让 WebView2 结束画中画）。判据：隐藏态下 `<video>` 仍在 DOM、PiP 会话存活；点小窗「返回标签页」后 `data-hidden` 回到 `0` |
 | `viewer-play-state` | 此刻正在播的这一条**正在处理/转码中**（非入口） | 播放器 · 返回行 | BUG-724：状态必须**看得见**（点 + 状态词），不得只给一颗 6px 圆点靠 `title` 说明。判据与词走 `components/media/episodePlayState.tsx::playStateHint` 的唯一实现，与选集行内的灯同源。**BUG-781 收窄渲染面**：只有 `data-state=processing` 渲染；`playable`（已缓存）/`missing`（待处理）是稳态、`error`/`cancelled` 已有 `viewer-play-alert` 提醒条 ⇒ 一律不渲染（返回行右端禁止常驻状态标签，`已缓存` 出现在该行即 FAIL） |
@@ -314,6 +315,7 @@
 | `collection-pack-cancel` | 本次打包（放弃） | 打包弹窗 · 次动作 | 只关弹窗；提交中禁用 |
 | `collection-pack-confirm` | 选中的成员（生成合集） | 打包弹窗 · 主动作 | 成员数为 0 或提交中禁用；文案必须带真实条数 |
 | `collection-player-close` | 合集播放视图（关闭） | 合集播放器 · 头部 | 只关视图，不删合集文件 |
+| `collection-player-loop` | 合集段序列是否循环 | 合集播放器 · 头部 | BUG-996：`aria-pressed` 恒等于 `loopMode`；单段（`count===1`）交原生 `<video loop>`、不触发 `ended`；多段仅在**末尾** `onEnded` 时 `setSeg(0)`（重挂载 + `autoPlay` 从头播）。关循环时段间推进与改动前逐字一致 |
 | `collection-player-error` | 索引错误原因（非入口） | 播放器 · 错误态 | 与 loading/empty 三态互斥；错误必须直出原因 |
 | `collection-player-loading` | 索引导入中（非入口） | 播放器 · 加载态 | 只在 meta 未到时出现，不得与空态混用 |
 | `collection-player-empty` | 零段合集（非入口） | 播放器 · 空态 | 与「加载中」「错误」严格区分 |
@@ -448,6 +450,7 @@
 |---|---|---|---|
 | `transcode-source-virtual-play` | 勾选的这批源（生成虚拟 .ohc 并播放） | 转码面板 · 源列表 · 底部动作 | 零勾选 / 启动中禁用；走 `createOhc` + `VirtualOhcPlayer`，不触发服务端重编码 |
 | `virtual-ohc-player-close` | 关闭虚拟合集播放层 | 播放层 · 头部 | 只关闭，不改 `.ohc` 索引文件 |
+| `virtual-ohc-player-loop` | 虚拟合集集序列是否循环 | 播放层 · 头部 | BUG-996：`aria-pressed` 恒等于 `loopMode`；单集交原生 `loop`、多集仅末尾 `onEnded` 回 `seg=0`；`onError` 跳集兜底（spec §4.6）不变且**末尾解码失败不回绕** —— 否则失败集会被无限重播 |
 | `virtual-ohc-player-error` | 索引读取 / 播放错误（非入口） | 播放层 · 错误区 | 与 loading / empty / video 互斥 |
 | `virtual-ohc-player-loading` | 读取 `.ohc` 索引中（非入口） | 播放层 · 内容区 | `meta` 未到时显示，不与 `<video>` 同屏 |
 | `virtual-ohc-player-empty` | 合集无可播放集（非入口） | 播放层 · 内容区 | `count === 0` 时显示，不渲染 `<video>` |

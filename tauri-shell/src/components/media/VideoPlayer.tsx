@@ -14,6 +14,7 @@ import {
   Pause,
   PictureInPicture,
   Play,
+  Repeat,
   Rewind,
   SkipBack,
   SkipForward,
@@ -115,6 +116,15 @@ export interface VideoPlayerProps {
   onPlayNext?: () => void
   /** 播完且没有下一集 */
   onEnded?: () => void
+  /**
+   * BUG-996：循环模式（由调用方持有）。`false`/缺省 ⇒ 现行 `ended` 链一字不改。
+   * 粒度由 `sequenceLength` 决定，见 `specs/feature-playback-loop.md §6`。
+   */
+  loopMode?: boolean
+  /** 本次打开的播放序列长度：1 = 单独进入（回本条开头），>1 = 多选进入（末尾回第 1 条）。 */
+  sequenceLength?: number
+  /** 控制条循环开关回调；未传则不渲染开关。 */
+  onToggleLoop?: () => void
   /**
    * 媒体库条目 id（BUG-837）。有值时播完调用 `POST /items/:id/cache-status`
    * 把播放事实写进 `media_item.cache_status`（fire-and-forget，失败不影响播放）；
@@ -1472,6 +1482,9 @@ export function VideoPlayer({
   nextUp,
   onPlayNext,
   onEnded,
+  loopMode = false,
+  sequenceLength = 1,
+  onToggleLoop,
   itemId,
   onFatal,
   hasVideoTrack = true,
@@ -2726,12 +2739,24 @@ export function VideoPlayer({
     // BUG-837：播放完成的唯一持久化落点 —— 此前 onVideoEnded 只做 UI 收尾，
     // 「整段放完仍显示未缓存」的状态漂移由此打通（fire-and-forget，失败静默）。
     if (itemId != null) void markMediaCacheStatus(itemId)
-    if (nextUp && autoPlayNext) {
+    // BUG-996：单独进入（序列长度 1）时循环 = 本条从头重播。放在 BUG-837 落点之后、
+    // nextUp 分支之前，保证「播完写回」照常发生，且不误触发下一集 / 序列回绕。
+    if (loopMode && sequenceLength <= 1) {
+      const v = videoRef.current
+      if (v) {
+        v.currentTime = 0
+        void v.play()
+      }
+      return
+    }
+    // BUG-996：循环开启时优先于 autoPlayNext —— 多选序列段间仍照旧连播。
+    // 序列末尾（nextUp 为 null）落到 onEnded，由 MediaViewer 回到同类可播链首。
+    if (nextUp && (autoPlayNext || loopMode)) {
       onPlayNext?.()
       return
     }
     onEnded?.()
-  }, [nextUp, autoPlayNext, onPlayNext, onEnded, itemId])
+  }, [nextUp, autoPlayNext, onPlayNext, onEnded, itemId, loopMode, sequenceLength])
 
   /**
    * BUG-428：live 转码流上 `ended` 不可靠，用真源总时长兜底判定「真的播完了」。
@@ -3510,6 +3535,29 @@ export function VideoPlayer({
                   </div>
                 )}
               </div>
+
+              {/* BUG-996：循环模式开关。单独进入回本条开头，多选进入序列末尾回第 1 条；
+                  粒度由 sequenceLength 决定，规格见 specs/feature-playback-loop.md §6。 */}
+              {onToggleLoop ? (
+                <button
+                  type="button"
+                  aria-label={t('player.loop')}
+                  aria-pressed={loopMode}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onToggleLoop()
+                    pokeControls()
+                  }}
+                  className={cn(
+                    'flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15',
+                    loopMode && 'bg-accent/25 text-accent',
+                  )}
+                  data-testid="player-loop"
+                  data-active={loopMode ? '1' : '0'}
+                >
+                  <Repeat className="h-5 w-5" />
+                </button>
+              ) : null}
 
               {/* 画中画。BUG-722：`aria-pressed` + 高亮反映**真实** PiP 状态
                   （由 `enter/leavepictureinpicture` 事件同步），而不是「点过按钮」。 */}

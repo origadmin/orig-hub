@@ -1,0 +1,136 @@
+---
+status: decided
+topic: delivery
+module: shell
+date: 2026-11-14
+decided-by: 用户（2026-11-14「这不冲突,循环播放按照模式如果是单独进入,循环当前单个视频,如果是多选进入,那就是整个多选段循环」）
+decided-at: 2026-11-14
+landed-in: tauri-shell/src/components/media/VideoPlayer.tsx、MediaViewer.tsx、CollectionPlayer.tsx、VirtualOhcPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md
+superseded-by: —
+scope: 播放器循环模式（BUG-996）；不改 `ui-entries.md 的段间契约两行（collection-player-video / virtual-ohc-player-video）` 的段间推进契约
+enforced-by: 改任何 `ended` 链路 / 循环开关前先对齐本文件 §6 / §7
+ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3 / §6；docs/design/specs/feature-tg.md §4.2 / §6；docs/standards/ui-entries.md（段间契约两行：collection-player-video / virtual-ohc-player-video）；git-bug BUG-996 / BUG-488 / BUG-837 / BUG-428 / BUG-768
+---
+
+# 播放循环模式（模块规格）
+
+> **用户裁定（2026-11-14）**：循环是**播放序列末尾的边界行为**，不是 `ended` 的替代语义。
+> 单独进入 ⇒ 循环当前单个视频；多选进入 ⇒ 段间照旧连播、序列末尾回到第 1 条循环整段。
+> 与 `ui-entries.md 的段间契约两行（collection-player-video / virtual-ohc-player-video）`（「播完自动进下一段」「`ended` 才连播下一集」）**不冲突**：
+> 那两行描述的是**段间**推进，本规格只定义**序列末尾**行为，作用在不同事件边界上。
+> 建档时的「冲突 / A-B 待拍板」判定已由用户撤销，见 BUG-996 阶段评论。
+
+## 0. 元数据
+
+| 项 | 值 |
+|---|---|
+| 模块名 | 播放循环模式 |
+| 入口组件 | `tauri-shell/src/components/media/VideoPlayer.tsx`（主播放器控制条） |
+| 关联文件 | `MediaViewer.tsx`、`CollectionPlayer.tsx`、`VirtualOhcPlayer.tsx`、`i18n/locales/{zh-CN,en-US}.json`、`ui-entries.md` |
+| 关联 BUG / 决策档 | BUG-996、BUG-488（播完立即推进）、BUG-837（播完写 `cache_status`）、BUG-428（`ended` 兜底）、BUG-768（动作集由面决定） |
+
+## 1. 模块定位与边界
+
+- **职责**：给「本次打开的播放序列」加一个可切换的循环模式，按序列长度决定粒度。
+- **不做什么**：不改投递形态（`/raw` 仍默认）、不改 `setActiveSrc` 切源链（BUG-715）、
+  不新增播放入口、不改写 `ui-entries.md 的段间契约两行（collection-player-video / virtual-ohc-player-video）` 的段间契约、不引入第二个序列真源。
+- **单一真源**：序列长度 = `MediaViewer` 派生的**同类可播链** `group.filter(hasBytes !== false)`
+  （与 `autoNext` 同源，见 `MediaViewer.tsx:341-364`）；两个合集播放器各自以 `count`（段/集数）
+  为同源等价物。粒度**不靠开关类型、不靠 URL、不靠 `chatId` 猜**。
+  **为什么不取 `items.length`**（2026-11-14 实现前复核）：`items` 是调用方给的浏览范围，各入口含义不同 ——
+  媒体库「查看」是 `[item]`、剧集页 `playItems` 是整部剧集可播项、TG `openPlayable` 是
+  `playbackSequence` 的相册单元；且可能混入图片（`modeOf` 分流）与无字节项（BUG-540/444）。
+  拿它当序列长度会把「单独进入」误判成多选、把循环回绕目标指向一个根本不会播放的条目。
+- **分层归属**：shell 表现层，无 engine 改动、无新增端点、无持久化。
+
+## 2. 状态显示清单（四要件之一）
+
+| # | 显示项 | 数据来源 | 显示 / 隐藏条件 | 空 / 异常态 |
+|---|---|---|---|---|
+| 1 | `player-loop` 控制条按钮 | `loopMode` prop | 主播放器控制条常显；`onToggleLoop` 未传则不渲染 | 不可用时禁用而非隐藏 |
+| 2 | `data-active` / `aria-pressed` | 同一 `loopMode` | 恒与真实模式同步，不得靠「点过按钮」推断 | — |
+| 3 | `collection-player-loop` / `virtual-ohc-player-loop` | 各组件自持 `loopMode` | 合集视图头部常显 | — |
+| 4 | 循环模式无文字读数 | — | 不新增角标 / 徽标 / 第二根进度条 | — |
+
+## 3. 渲染规范（四要件之一）
+
+- 主播放器按钮沿用控制条既有 token：`h-10 w-10`（40px ≥ 36px 按钮下限）、
+  `rounded-full`、激活态 `bg-accent/25 text-accent`，与 `player-pip` / `player-btn-stats` 同级同式。
+- 图标 `Repeat`（lucide）；`aria-label` 取 `t('player.loop')`，双语键齐备。
+- 两个合集播放器用既有 `Button variant="ghost" size="xs"`，放在「关闭」左侧，不新增浮层。
+- **禁止点击框外关闭**契约（`docs/standards/dialog.md`）不变；本改动不触碰遮罩。
+
+## 4. 数据来源与接口（四要件之一）
+
+### 4.1 `VideoPlayer` 新增 props
+
+| 字段 | 类型 | 含义 | 缺省语义 |
+|---|---|---|---|
+| `loopMode?` | `boolean` | 循环模式是否开启 | `false` ⇒ **现行 `ended` 链一字不改** |
+| `sequenceLength?` | `number` | 本次打开的序列长度 | `1` ⇒ 单独进入 |
+| `onToggleLoop?` | `() => void` | 控制条开关回调 | 未传 ⇒ 不渲染开关 |
+
+### 4.2 `ended` 判定顺序（`onVideoEnded`，`VideoPlayer.tsx:2724-2734`）
+
+1. `setIsPlaying(false)` + `markMediaCacheStatus(itemId)`（BUG-837 落点**保持不变**）。
+2. `loopMode && sequenceLength <= 1` ⇒ `currentTime = 0` + `play()`，**直接 return**（不进 `nextUp` / `onEnded`）。
+3. `nextUp && (autoPlayNext || loopMode)` ⇒ `onPlayNext()`（循环开启时优先于 `autoPlayNext`）。
+4. 否则 `onEnded()`：由 `MediaViewer` 在 `loopMode` 且 `playChain.length > 1` 时
+   `goTo(playChain[0])` ⇒ 整段循环。`autoNext` 必为 `null` 才会走到这里，
+   而链长 > 1 时当前项不可能是链首 ⇒ `goTo` 必然产生真实切集（`onIndex` 必被调用）。
+
+### 4.3 两个合集播放器
+
+- `count === 1`：`loop={loopMode}` 交给原生 `<video loop>`，`ended` 不触发，天然单段循环。
+- `count > 1`：`onEnded` 仍是「`seg < count-1` 就推进」，仅在**末尾**追加 `loopMode ⇒ setSeg(0)`
+  （`key={seg}` 变化 ⇒ 重挂载 + `autoPlay` 从头播）。`onError` 跳集兜底（`.ohc` §4.6）不变。
+- **失败不回绕**：`VirtualOhcPlayer.onError` 在末尾保持原样（只标记、不推进、不回绕）。
+  若末尾解码失败也 `setSeg(0)`，会重播一遍失败集并再次失败 ⇒ 无限循环；循环只在正常
+  `ended` 边界生效，解码失败即停，符合「探到 ≠ 能用」（BUG-714）。
+
+## 5. 更新频率与刷新模型（四要件之一）
+
+- 无轮询、无定时器、无订阅：纯事件驱动（`ended`）+ 组件本地 state。
+- 不改 `useStreamReadiness` 的 4s probe 预算，不改任何网络请求频率。
+
+## 6. 状态语义与判据
+
+1. **粒度判据**：`sequenceLength === 1`（= 同类可播链长度）⇒ 回本条 `currentTime=0`；
+   `> 1` ⇒ 段间照旧推进、末尾回 `playChain[0]`。
+2. **优先级**：循环开启 > `autoPlayNext`（显式用户选择优先）；循环关闭时 `autoPlayNext` 语义完全不变。
+3. **默认关闭**：不开启时所有 `ended` 分支与改动前逐字等价 ⇒ BUG-488 / 837 / 428 零回归。
+4. **不变量**：播放唯一入口 `store.openViewer` → `MediaViewer` → `media/VideoPlayer`；
+   切源禁 `v.src=...`（BUG-715），一律 `setActiveSrc` + `compatTriedRef`；
+   动作集由「面」决定并带显式 `surface`（BUG-768）。
+5. **不冲突再确认**：`ui-entries.md 的段间契约两行（collection-player-video / virtual-ohc-player-video）` 只描述段间推进，本规格只定义序列末尾行为；
+   实现时**不改写这两行**，只新增循环开关条目。
+
+## 7. 验收判据
+
+- **正向 1（单独）**：只打开 1 个视频、开启循环、播到 `ended` ⇒ `currentTime ≈ 0` 且继续播放，
+  不触发 `onPlayNext`，`markMediaCacheStatus` 仍被调用。
+- **正向 2（多选）**：打开 N>1 条可播项、开启循环 ⇒ 第 1..N-1 条播完照旧进下一条，
+  第 N 条播完回到**可播链第 1 条**从头播；混入的图片 / 无字节项不进循环序列。
+- **正向 3（默认关）**：不开循环时 `ended` 行为与改动前逐项一致。
+- **反向证伪**（必须 FAIL + exit 1）：① 把 `loopMode && sequenceLength<=1` 分支删除 ⇒ 正向 1 必红；
+  ② 把末尾 `goTo(playChain[0])` 改回空 ⇒ 正向 2 必红；③ 把 `autoPlayNext || loopMode` 改回
+  `autoPlayNext` ⇒ 「关连播、开循环」的多选用例必红。
+- **回归**：BUG-488 立即连播、BUG-837 播完写 `cache_status`、BUG-428 `ended` 兜底、
+  BUG-715 切源链、`npx tsc --noEmit`、`scripts/check-i18n-keys.py`（不得新增违规）、
+  `scripts/check-docs.py`、`scripts/check_ui_entries.py`、`tauri-shell/verify/MANIFEST.md`。
+- **静态验收脚本**：`tauri-shell/verify/verify_bug996_loop.cjs` —— 常态 C1–C10 全绿；
+  `--teeth` 六组变异各起真实子进程实测 `FAIL + exit 1`（含上述 ①②③），
+  任何一组仍全绿即脚本自身 exit 1。已登记 `MANIFEST.md`（S2）。
+- **本轮门禁实测**：`npx tsc --noEmit` exit 0；`check-docs.py --fix` `design=75 fail=0`；
+  `check-ui-entries` 未登记集合与 HEAD 逐项相等（存量 45 / 新增 0，三个新入口均已登记）；
+  `check-i18n-keys.py` 存量 14 项不变、新增 `player.loop` 双 locale 齐备且无 dangling；
+  `check_i18n_hardcoded.py` 四个改动文件硬编码计数未增加（新增中文全在注释里）。
+- **GUI 终验**：release 产物由用户双击 `bin/orig-hub.exe` 复核（沙箱跑不起 WebView2 GUI）。
+
+## 8. 变更记录
+
+| 日期 | 变更 | 证据 |
+|---|---|---|
+| 2026-11-14 | 初版：按用户裁定把循环定义为序列末尾边界行为；默认关、循环优先于 `autoPlayNext` | BUG-996 阶段评论（撤销冲突判定）；`VideoPlayer.tsx:2724-2734`、`CollectionPlayer.tsx:91-93`、`VirtualOhcPlayer.tsx:94-96` |
+| 2026-11-14 | **判据勘误**：粒度真源由 `items.length` 改为 `MediaViewer` 派生的同类可播链（与 `autoNext` 同源），回绕目标由 `items[0]` 改为 `playChain[0]`；补「失败不回绕」边界 | 实现前复核各 `openViewer` 调用：`MediaLibraryPanel.tsx:1077/:1083/:1265/:2051`、`TgPanel.tsx:1770/:1777` —— `items` 是浏览范围，含图片与无字节项（BUG-540 / BUG-444） |
+| 2026-11-14 | 落地：主播放器 / `MediaViewer` / 两个合集播放器接线、双语文案、三个 UI 入口登记、静态验收脚本入 `MANIFEST.md` | `verify_bug996_loop.cjs` 常态 10/10、`--teeth` 6/6 真实子进程 FAIL + exit 1；`npx tsc --noEmit` exit 0 |
