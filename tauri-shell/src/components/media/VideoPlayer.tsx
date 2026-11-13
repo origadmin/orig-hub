@@ -1646,10 +1646,11 @@ export function VideoPlayer({
   /** 选源裁定（BUG-866 第二轮 A 案 / 2026-11-13 BUG-951 更正）：
    * - **直投是默认、ffmpeg 是兜底**（`api/media.ts:774-780`）。`nativePlayable` ⇒ 直接
    *   `/raw` 零转码直出，保留「跳过区间」；直解失败才回落 `compatSrc` 转码流。
-   * - `isBrowserNativePlayable` 的反向黑名单不含 `hevc`：本机 Chromium 经 Media Foundation
-   *   能解 HEVC（`decodeHealth.ts:62-75` 实测首帧 0.63–0.92s）。旧注释把 HEVC/AV1 一律
-   *   归为「浏览器解不动」并说 `/stream` 起步，与实测和 BUG-866 裁定矛盾，已作废。
-   * - 只有容器/编码命中黑名单（mpeg4 / mpeg2video / … / mpegts 等）才从 `/stream` 起步。
+   * - ★ BUG-978（2026-11-13）：反向黑名单**已收 hevc/hev1/hvc1**。原注释「本机 Chromium
+   *   经 Media Foundation 能解 HEVC」被实测推翻 —— 1080p HEVC/mov 直投 `/raw` 时
+   *   `videoWidth` 恒 0（有声音无画面）持续 8–12s。现在 HEVC 从 `/stream` 起步：
+   *   代理已落盘 = Range 直投，未落盘 = live 冷转码（实测首帧 1.3s）。
+   * - 只有容器/编码命中黑名单（mpeg4 / mpeg2video / … / mpegts / hevc 等）才从 `/stream` 起步。
    * 关键前提：调用方必须在挂载前就知道 `nativePlayable`（已探测格式），避免挂载后换源闪烁。 */
   const streamFirst = !nativePlayable && Boolean(compatSrc && compatSrc !== src)
   /**

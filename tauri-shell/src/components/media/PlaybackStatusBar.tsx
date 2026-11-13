@@ -81,7 +81,17 @@ export function PlaybackStatusBar(props: {
         <span className="shrink-0 text-fg-mid">{zh ? '播放文件' : 'Source'}</span>
         <span className="shrink-0 rounded bg-surface-2 px-1 py-0.5 text-[10px]">{sourceWord}</span>
         <span className="min-w-0 truncate tabular-nums" title={path || undefined}>
-          {path || (zh ? '在线流 · 无本地文件' : 'Online stream · no local file')}
+          {/* BUG-978：没有路径 ≠ 没有字节。旧文案在这里恒说「无本地文件」，而右列同一行
+              写着「字节在盘」—— 同一行两个答案，用户读到的是「缓存了却没有文件」。
+              字节事实只由 `hasBytes` 回答，本格只说「当前投递的是哪条流」。 */}
+          {path ||
+            (item.hasBytes
+              ? zh
+                ? '在线流 · 字节在盘'
+                : 'Online stream · bytes on disk'
+              : zh
+                ? '在线流 · 无本地文件'
+                : 'Online stream · no local file')}
         </span>
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-progress">

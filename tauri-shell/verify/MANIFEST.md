@@ -198,6 +198,8 @@
 | verify_bug320_expand_toggle.cjs | misc | S2 |
 | verify_bug322_retry_ui.cjs | download | S2 |
 | verify_bug976_cancel_selected.cjs | download + engine | （BUG-976「选中内容必须真的能取消」：S1 可取消状态集 `CACHE_TASK_CANCELLABLE_STATES` 含 `failed`/`interrupted` 且 `cancel_cache_task` 用它；S2/S3 daemon `actions_for` 两来源停住态都给 `Retry + Cancel`；S4 `CacheManagerDialog` 的 `CANCELLABLE` 四态同源；S5a/S5b 取消按钮 `disabled` 绑 `cancellableSelected.length` 并直出「可取消 N / 已选 M」；S5c 可取消子集查全量 `items`（切档不丢）；S6 推责文案 `cancelNothing` 从代码与双语包删除。R 段（`--runtime`）真栈勾选 `failed` 行 ⇒ 可取消 1 / 按钮可点 / 行内出现取消按钮，终态行 ⇒ 可取消 0 / `disabled`；`--destructive` 才点真取消并断言落到 `cancelled` + 选中条消失。反向变异：常量改回两态 ⇒ S1b 红） | S2 |
+| verify_bug977_cache_state_truth.cjs | media（剧集详情状态灯） | （BUG-977「缓存了没法播放」：S1 任务态枚举无 `done-no-bytes`；S2 `done` 归 `no-task`；S3 `processing` 只由在途任务驱动；S4 选集行不再渲染该档；S5 双语键删除。R 段（`--runtime`）真栈打开剧集详情：R1 每行有灯；R2 行内零「缓存完成但无内容」；R3 自造静止态样本（临时挪走某集代理，`finally` 还原）必须是 `preparing`；R4 无字节行不冒充 playable；R5 `caching` 行不得显示 playable。反向变异：装回 `done-no-bytes` ⇒ S1/S2 红；装回 `caching→processing` ⇒ S3/R3 红） | S2 |
+| verify_bug978_playable_first_frame.cjs | media（播放取流） | （BUG-978「有字节却播不了」：S1 `NATIVE_DENY_CODEC` 收录 `hevc/hev1/hvc1`；R 段（`--runtime`）点开 HEVC 集，R1 首帧 ≤3500ms 出画、R2 出画时 `currentSrc` 必须是 `/stream`（不得 `/raw`）、R3 底栏 `data-has-bytes=1` 时不得自称「无本地文件」。反向变异：黑名单去掉 hevc ⇒ 15s 无首帧 ⇒ R1/R2 红） | S2 |
 | verify_bug323_single_root.cjs | misc | S2 |
 | verify_bug323_web_dir_browse.cjs | misc | S2 |
 | verify_bug324_cache_entry_simplified.cjs | misc | S2 |

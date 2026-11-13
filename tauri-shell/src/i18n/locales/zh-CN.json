@@ -562,7 +562,6 @@
   "media.episode.untitled": "未命名",
   "media.episode.actions": "操作",
   "media.episode.cacheCancelled": "缓存已取消",
-  "media.episode.cacheDoneNoBytes": "缓存完成但无内容",
   "media.episode.cacheFailed": "缓存失败",
   "media.episode.cacheInterrupted": "缓存中断",
   "media.episode.cacheQueued": "排队缓存中",

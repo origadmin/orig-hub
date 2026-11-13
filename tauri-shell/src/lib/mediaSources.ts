@@ -168,7 +168,13 @@ export function episodeRecacheCandidates(
  * 已完成但无字节」，不答「有没有字节」**。
  *
  * - `task === null` ⇒ `no-task`：这条视频从未入队 / 记录已删（与「失败 / 取消」严格区分）。
- * - `done` 但调用方已确认无字节 ⇒ `done-no-bytes`（异常，不掩盖）；
+ * - `done` ⇒ `no-task`：**任务已经结束，没有「任务态」可说了**。
+ *   ★ BUG-977（用户 2026-11-13「逻辑完全不对. 缓存了没法播放.」）：旧实现在这里
+ *   无条件返回 `done-no-bytes`（「缓存完成但无内容」），函数签名根本不接收字节事实 ——
+ *   把「记录说完成」硬编码成「现在没有内容」，于是常驻选集行直出一句自相矛盾的
+ *   红字，而字节真值另有出处。按 BUG-132 的裁定，**字节真值只有一个**
+ *   （`hasMediaBytes` / 后端 `probe_cached_bytes`），任务记录只解释「为什么还没有字节」，
+ *   不能反过来断言「没有字节」。`done` + 无字节 ⇒ 事实就是「未缓存」，由字节判据直说。
  *   `interrupted` 并入失败类提示并带原因。
  * 字节态真源始终是 `hasMediaBytes`；本函数只管「任务态」这一面。
  */
@@ -178,7 +184,6 @@ export type EpisodeCacheStatus =
   | { kind: 'running'; task: TgCacheTask }
   | { kind: 'failed'; task: TgCacheTask }
   | { kind: 'cancelled'; task: TgCacheTask }
-  | { kind: 'done-no-bytes'; task: TgCacheTask }
   | { kind: 'interrupted'; task: TgCacheTask }
 
 export function episodeCacheStatus(task: TgCacheTask | null): EpisodeCacheStatus {
@@ -198,7 +203,8 @@ export function episodeCacheStatus(task: TgCacheTask | null): EpisodeCacheStatus
     case 'cancelled':
       return { kind: 'cancelled', task }
     case 'done':
-      return { kind: 'done-no-bytes', task }
+      // BUG-977：任务结束就没有任务态可说 —— 字节事实由 `hasMediaBytes` 回答。
+      return { kind: 'no-task' }
     default:
       return { kind: 'no-task' }
   }

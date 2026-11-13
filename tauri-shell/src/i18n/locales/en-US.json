@@ -562,7 +562,6 @@
   "media.episode.untitled": "Untitled",
   "media.episode.actions": "Actions",
   "media.episode.cacheCancelled": "Caching cancelled",
-  "media.episode.cacheDoneNoBytes": "Cached but empty",
   "media.episode.cacheFailed": "Cache failed",
   "media.episode.cacheInterrupted": "Cache interrupted",
   "media.episode.cacheQueued": "Queued for caching",

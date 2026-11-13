@@ -72,8 +72,9 @@ ref: api/daemon.ts（端点真源）；lib/mediaSources.ts（来源抽象层）�
   TG 是当前唯一实装（`tgAdapter`）。
 - `canRecacheEpisode / episodeRecacheCandidates`：集级「可缓存」判据，优先信引擎 `hasRecacheableSource`，
   回退时收集主源+备用源中「适配器支持重取且 ref 非空」的来源——**不再绑死当前主源**（BUG-261）。
-- `episodeCacheStatus`：任务态（no-task/queued/running/failed/cancelled/done-no-bytes/interrupted）
-  与字节态（`hasMediaBytes`）**分别判定**。
+- `episodeCacheStatus`：任务态（no-task/queued/running/failed/cancelled/interrupted）
+  与字节态（`hasMediaBytes`）**分别判定**。★ BUG-977：`done` 归 `no-task` ——
+  任务结束就没有任务态可说，「记录说完成」不构成「现在没有内容」的证据（字节真值只有一个）。
 - `probeLibraryBackend`：**只**探资料库 API，TG 挂掉不报整库不可用（BUG-176）；来源探活（`probeSourceBackend`）
   只决定「重新缓存」入口可用，绝不参与库存活性。
 

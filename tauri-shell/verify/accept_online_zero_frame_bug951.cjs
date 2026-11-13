@@ -269,13 +269,20 @@ const at = (ms, extra) => zeroFrameVerdict({
 }
 
 // --- S9: 兜底链路未被这次修复破坏 ----------------------------------------
+/*
+ * ★ 2026-11-13（BUG-978）判据迁移：本条原先还断言「NATIVE_DENY_CODEC 未新增 hevc」，
+ *   那是 BUG-951 当日的裁定（本机 Media Foundation 能解 HEVC 首帧 0.63–0.92s）。
+ *   该前提被实测推翻：1080p HEVC/mov 直投 `/raw` 时 `videoWidth` 恒 0（有声音无画面）
+ *   持续 8–12s，直到零帧预算耗尽切 `/stream` 才出画 —— 用户读作「缓存了却不能播」。
+ *   现 hevc/hev1/hvc1 已进黑名单（BUG-978），断言随之翻转：**必须**收录，
+ *   而「compatSrc 兜底仍在」这条不受影响、继续钉住。
+ */
 {
   const mv = S['src/components/MediaViewer.tsx']
   const media = read('src/api/media.ts')
-  check('S9', 'compatSrc 兜底仍在；媒体库 HEVC 直投黑名单未新增 hevc',
+  check('S9', 'compatSrc 兜底仍在；hevc 直投已拉黑（BUG-978）',
     mv.includes('compatSrc={cur.kind === \'video\' ? cur.streamSrc : undefined}') &&
-    media.includes('const NATIVE_DENY_CODEC = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1)/') &&
-    !/NATIVE_DENY_CODEC\s*=\s*\/[^\n]*(hevc|h265|hvc1)/i.test(media),
+    /NATIVE_DENY_CODEC\s*=\s*\/[^\n]*hevc/i.test(media),
     'MediaViewer compatSrc + api/media.ts isBrowserNativePlayable')
 }
 

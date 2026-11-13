@@ -491,9 +491,15 @@ export async function fetchItemFormat(itemId: number, signal?: AbortSignal): Pro
  * 黑名单只收本轮实测过的条目（定案档 §7.1 / §7.2）：
  * - 视频：MPEG-4 Part 2、MPEG-2 Video、MPEG-1 Video、ProRes、FFV1、VC-1 —— 两内核均 media error 4；
  * - 容器：裸 MPEG-TS（`<video src=x.ts>` 实测 `DEMUXER_ERROR_COULD_NOT_OPEN`，与编码无关）。
- * 换内核/换硬件解码器/换系统解码包后必须重新实测这份清单，不得把它当永久事实。
+ * - **HEVC（`hevc`/`hev1`/`hvc1`）** —— ★ BUG-978（2026-11-13 实测，本机 CDP + 真栈）：
+ *   1080p HEVC/mov 条目（item 2374 / 2342 / 2187）直投 `/raw` 时 `readyState=4`、
+ *   `currentTime` 在走、`videoWidth` 恒 `0`，持续 8–12 秒无画面（只剩声音），
+ *   直到零帧预算耗尽切 `/stream` 才出画。旧注释依据的「Media Foundation 能解 HEVC、
+ *   首帧 0.63–0.92s」对本机这批文件不成立，故不能再把它当作可直投。
+ *   走 `/stream` 后实测首帧 1.3s（代理已落盘则为 Range 直投，更快）。
+ *   换内核/换硬件解码器/换系统解码包后必须重新实测这份清单，不得把它当永久事实。
  */
-const NATIVE_DENY_CODEC = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1)/
+const NATIVE_DENY_CODEC = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1|hevc|hev1|hvc1)/
 const NATIVE_DENY_CONTAINER = /^(mpegts|m2ts|ts)$/
 
 export function isBrowserNativePlayable(fmt: ItemFormat | null | undefined): boolean {

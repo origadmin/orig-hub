@@ -27,13 +27,16 @@ import { useStabilizedEpisodeState } from '../../lib/episodeStateStabilizer'
  *   转码流卡住时由播放器的失败遮罩兜底）。让「有字节」冒充「能播」就是把芯片
  *   代表不了的状态记在它名下（用户原话「他凭什么能代表别人? 别人自己都有自己的状态?」）。
  * - `processing` **处理中**：该集有排队/在跑的缓存任务；
- * - `error` **出问题**：转码失败过，或缓存失败/中断/「完成却无字节」；
+ * - `error` **出问题**：转码失败过，或缓存失败/中断（★ BUG-977 起不再有
+ *   「完成却无字节」这一档：任务记录说完成不等于没有字节，字节事实只由
+ *   `hasMediaBytes` 回答）；
  * - `cancelled` **已取消**：任务被用户取消且没有字节 —— 它**不会**自己再跑，
  *   说成「待处理」就是骗人（活库 19 条）；
  * - `missing` **待处理**：无字节、无任务、无失败 —— 还没轮到它。
  *
  * ★ 判定顺序是判据的一部分（BUG-697 第 5 次复报的根因就是顺序）：
- *   `转码失败 → 排队/在跑 → **有字节即 playable** → 无字节才看失败/取消 → 待处理`。
+ *   `转码失败 → **在途任务**（queued/running）→ 有字节即 playable/preparing →
+ *   无字节才看失败/取消 → 待处理`。
  *   旧顺序先判 `cacheBad` 再看字节，而 `done` 又被无条件映射成 `done-no-bytes`
  *   ⇒ 活库 459 集里 198 集「有字节且缓存完成」被点亮成「出问题」（48.6% 红灯是假的）。
  *   **字节态的真源只有一个：`hasMediaBytes`**；任务记录只解释「为什么还没有字节」。
@@ -75,8 +78,21 @@ export function episodePlayState(
   const ref = episodeRecacheCandidates(ep)[0]?.ref ?? null
   const task = ref ? (cacheTasks[ref] ?? null) : null
   const st = resolveCacheStatus(ep, task)
-  // ② 正在排队/在跑：字节还没落地，先说「处理中」
-  if (st === 'queued' || st === 'caching') return 'processing'
+  /**
+   * ★ BUG-977（用户 2026-11-13「逻辑完全不对. 缓存了没法播放.」）：
+   * 「处理中」只由**在途任务**驱动。
+   *
+   * 旧实现 `if (st === 'queued' || st === 'caching') return 'processing'` 把后端
+   * `caching` 直接当成进行态。但后端 `derive_cache_status()` 的 `caching` 含义是
+   * 「**有字节、H.264 兼容代理未落盘**」—— 代理只在播放 / 播放窗口声明 / 显式
+   * `?bake=1` 时才生成，没有后台推进者，这一档常常是**没人推进的静止态**。
+   * 把它渲染成「处理中 · 缓存中」= 界面在声称一件没有人在做的事，用户永远等不到头。
+   *
+   * 正确判据：有 `queued` / `running` 任务 ⇒ 真在处理；否则交给下面的字节判定
+   * （有字节 = `preparing` 待优化 / `playable`，这也正是 BUG-783 的裁定）。
+   */
+  const taskActive = task?.status === 'queued' || task?.status === 'running'
+  if (taskActive) return 'processing'
   // ③ **能直放才算「已缓存」**（★ BUG-783，用户 2026-11-04 裁定：
   //    「只有可以直接流畅播放的这才叫已缓存. 违反基础逻辑.」）。
   //    字节在 ≠ 放得动：实测源 MP4 的 `moov` 在文件尾部（未 faststart），
@@ -168,8 +184,8 @@ export function playStateHint(
   const kind = episodeCacheStatus(ref ? (cacheTasks[ref] ?? null) : null).kind
   if (kind === 'interrupted')
     return { state, word: t('media.episode.cacheInterrupted', undefined, '缓存中断'), detail: null }
-  if (kind === 'done-no-bytes')
-    return { state, word: t('media.episode.cacheDoneNoBytes', undefined, '缓存完成但无内容'), detail: null }
+  // BUG-977：不再有 `done-no-bytes` —— 「任务记录说完成」不是「现在没有内容」的证据，
+  // 那句自相矛盾的「缓存完成但无内容」已随判据一起删除。
   return { state, word: t('media.episode.cacheFailed', undefined, '缓存失败'), detail: null }
 }
 

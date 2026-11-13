@@ -22,6 +22,10 @@
  * 条目经应用自己的 `openViewer` 入口注入（媒体库面板同款），走完整
  * `MediaViewer → useStreamReadiness → VideoPlayer` 链路；选片规则见 `pickColdItem`。
  *
+ * ★ 2026-11-13（BUG-978）：样本编码从「旧白名单判死的 hevc/mkv」改为「**原生可解**的 h264」。
+ *   hevc 直投实测零帧（8–12s 黑屏）已进黑名单，不能再作为「直投架构」的样本 ——
+ *   否则脚本在要求产品做它做不到的事。断言本体（C1–C6）一条没变。
+ *
  * 用法：
  *   node tauri-shell/verify/verify_bug866_native_rate.cjs
  *   node ... --rate 4 --seconds 6
@@ -142,9 +146,28 @@ async function pickColdItem(ids, limit) {
     if (!fm) continue
     const codec = String(fm.codec || '').toLowerCase()
     const container = String(fm.container || '').toLowerCase()
-    // 旧白名单会判 false 的编码才是有意义的样本（h264 新旧都直投，测不出翻转）
-    const oldWhitelistPass = /^(h264|avc|vp9|vp09|mjpeg)/.test(codec) && ['mp4', 'mov', 'm4v', 'webm'].includes(container)
-    if (oldWhitelistPass) continue
+    /**
+     * 样本时长必须够采样窗消耗掉：C4 量的是「4x 下时间轴推进 / 期望推进」，
+     * 样本若在采样窗内播完（`ended`），时间轴停住甚至回绕 ⇒ realRate 变负，
+     * 判据把「样本太短」误报成「播放不流畅」（2026-11-13 实测 item=2373
+     * 只有 7.77s，4x 下 1.9s 就播完，realRate=-0.12 恒红）。
+     * 4x × 6s 采样 ≈ 24s 内容，留 25% 余量 ⇒ 时长门槛 30s。
+     */
+    if ((fm.durationSecs || 0) < 30) continue
+    /**
+     * ★ BUG-978（2026-11-13）判据迁移：本脚本量的是「**原生可解**的集直接投、不等 ffmpeg」，
+     * 样本必须是 `isBrowserNativePlayable` 为真的编码（h264 等），且代理不存在。
+     *
+     * 旧实现挑的是「旧白名单判 false」的编码（hevc/mkv…），那是 BUG-866 当时的裁定：
+     * HEVC 直投也能放。**该前提已被实测推翻** —— 1080p HEVC/mov 直投 `/raw` 时
+     * `videoWidth` 恒 0（有声音无画面）8–12s，`hevc` 已进反向黑名单走 `/stream`。
+     * 继续拿 HEVC 当「直投样本」就等于要求产品做一件它做不到的事（C1/C2/C3 必红）。
+     * 因此样本换成真正可直投的编码：断言内容（直投、首帧、无 FRC、4x、seek、无代理）不变。
+     */
+    const nativeDenyCodec = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1|hevc|hev1|hvc1)/
+    const nativeDenyContainer = /^(mpegts|m2ts|ts)$/
+    const nativePlayableSample = !nativeDenyCodec.test(codec) && !nativeDenyContainer.test(container)
+    if (!nativePlayableSample) continue
     nonNative.push({ id, codec, container, size: fm.sizeBytes || 0, duration: fm.durationSecs || 0 })
   }
   // 小文件优先：大文件首帧受磁盘顺序读影响，会把「架构」误测成「磁盘慢」

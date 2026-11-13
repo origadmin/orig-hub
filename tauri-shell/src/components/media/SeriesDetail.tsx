@@ -3009,10 +3009,11 @@ export function SeriesDetail(props: {
                         const ref = candidates[0]?.ref ?? null
                         const task = ref ? (cacheTasks[ref] ?? null) : null
                         const st = episodeCacheStatus(task)
+                        // BUG-977：不再有 done-no-bytes 档 —— 任务记录说完成不是
+                        // 「现在没有内容」的证据；无字节就是「未缓存」，红字与
+                        // 「缓存完成但无内容」这句自相矛盾的话一并删除。
                         const tone =
-                          st.kind === 'failed' ||
-                          st.kind === 'interrupted' ||
-                          st.kind === 'done-no-bytes'
+                          st.kind === 'failed' || st.kind === 'interrupted'
                             ? 'text-red-500'
                             : st.kind === 'queued' || st.kind === 'running'
                               ? 'text-blue-400'
@@ -3035,17 +3036,14 @@ export function SeriesDetail(props: {
                               return t('media.episode.cacheInterrupted')
                             case 'cancelled':
                               return t('media.episode.cacheCancelled')
-                            case 'done-no-bytes':
-                              return t('media.episode.cacheDoneNoBytes')
                           }
                         })()
-                        // 可重试态（失败 / 中断 / 取消 / 完成无字节）且仍可缓存 ⇒ 点击重缓存
+                        // 可重试态（失败 / 中断 / 取消）且仍可缓存 ⇒ 点击重缓存
                         const retryable =
                           cacheable &&
                           (st.kind === 'failed' ||
                             st.kind === 'interrupted' ||
-                            st.kind === 'cancelled' ||
-                            st.kind === 'done-no-bytes')
+                            st.kind === 'cancelled')
                         const clickable = cacheable || retryable
                         const prioritized = (task?.priority ?? 0) > 0
                         return (
