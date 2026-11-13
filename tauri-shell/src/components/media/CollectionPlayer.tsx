@@ -3,6 +3,8 @@ import { Button } from '../../components/ui/button'
 import { daemonBase } from '../../api/daemon'
 import { fetchCollectionMeta, type CollectionMeta } from '../../api/transcode'
 import { fmtDuration } from '../../lib/tgmedia'
+import { describeUiError } from '../../lib/tgReason'
+import { t } from '../../i18n'
 
 /**
  * 合集播放器（BUG-851 §4，模式 B 流畅度轴）。
@@ -66,7 +68,7 @@ export function CollectionPlayer({
 
         {error ? (
           <div className="rounded bg-danger/10 p-3 text-[12px] text-danger" data-testid="collection-player-error">
-            {error}
+            {describeUiError(error, t)}
           </div>
         ) : !meta ? (
           <div className="py-10 text-center text-[12px] text-muted" data-testid="collection-player-loading">

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, TONE_VARIANT } from '../ui/button'
 import { dedupeMediaContent, type MediaDedupePlan } from '../../api/media'
 import { useTranslation } from '../../i18n'
+import { describeUiError } from '../../lib/tgReason'
 
 /**
  * 全库「重复内容」清理（BUG-703）。
@@ -96,7 +97,7 @@ export function DedupeDialog({
             </p>
           ) : error ? (
             <p className="text-danger" data-testid="media-dedupe-error">
-              {error}
+              {describeUiError(error, t)}
             </p>
           ) : actions.length === 0 && cross.length === 0 ? (
             <p className="text-muted" data-testid="media-dedupe-empty">

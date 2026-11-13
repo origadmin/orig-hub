@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { ArrowUpRight, X } from 'lucide-react'
 import { Button } from '../components/ui/button'
+import { TaskError } from '../components/ui/TaskError'
 import { useTranslation } from '../i18n'
 import { cn } from '../lib/utils'
 import type { PluginStatus } from '../domains/plugins/pluginStatus'
@@ -72,9 +73,9 @@ export const IngestPopover = memo(function IngestPopover(props: {
           {/* 「取不到」≠「没有」（BUG-318）：端点通了但来源不可用时如实报原因，
               行**不清空**（清空就是用户观感的「数据丢失」）。 */}
           {props.error ? (
-            <p className="px-2 py-3 text-[12px] text-danger" data-testid="ingest-popover-error">
-              {props.error}
-            </p>
+            <div className="px-2 py-3">
+              <TaskError error={props.error} variant="inline" testId="ingest-popover-error" />
+            </div>
           ) : null}
           {props.unavailable ? (
             <p
@@ -141,9 +142,9 @@ export const IngestPopover = memo(function IngestPopover(props: {
                       ) : null}
                     </div>
                     {p.error ? (
-                      <p className="mt-0.5 break-all text-[11px] text-danger" data-testid={`ingest-plugin-error-${p.id}`}>
-                        {p.error}
-                      </p>
+                      <div className="mt-0.5">
+                        <TaskError error={p.error} variant="inline" testId={`ingest-plugin-error-${p.id}`} />
+                      </div>
                     ) : null}
                   </div>
                 </div>

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 import { cn } from '../lib/utils'
+import { TaskError } from '../components/ui/TaskError'
+import { useTranslation } from '../i18n'
 
 /**
  * **插件共通页面模板 · 页面壳**（BUG-848 / 2026-10-30 裁定 §「模板 = 两半合并」）。
@@ -139,10 +141,14 @@ export function PageEmpty(props: {
 }
 
 /**
- * **标准错误态**（与下载页 `dl-error` 一致：原因直出 + 重试入口）。
+ * **标准错误态**（与下载页 `dl-error` 一致：有界原因摘要 + 重试入口）。
  *
- * 「取不到」≠「没有」：错误态必须直出原因，不得渲染成空态（否则用户看到
+ * 「取不到」≠「没有」：错误态必须说出原因，不得渲染成空态（否则用户看到
  * 「什么都没有」而不是「服务没连上」，这正是 BUG-176 的教训）。
+ *
+ * 但「说出原因」**不等于**「原文直出」（2026-11-13 裁定）：`message` 常是接口原文
+ * （`HTTP 500 …` / 传输层英文 / 栈片段），界面只给 `describeUiError` 折出的摘要，
+ * 原文进「复制错误报告」。渲染统一走 `TaskError`，与下载列表行同一原语。
  */
 export function PageError(props: {
   /** 失败原因（可为空：来源确实没给原因时给兜底文案，不渲染空态）。 */
@@ -152,20 +158,21 @@ export function PageError(props: {
   testId?: string
 }) {
   const { message, retryLabel, onRetry, testId } = props
-  const text = (message ?? '').trim()
+  const { t } = useTranslation()
+  const text = (message ?? '').trim() || t('common.actionFailed')
   return (
     <div
       className="flex flex-col items-center justify-center py-24"
       data-testid={testId ?? 'page-error'}
     >
-      <p className="text-sm text-danger">{text === '' ? 'Request failed (no reason given)' : text}</p>
+      <TaskError error={text} variant="inline" tone="danger" />
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
           className="mt-3 text-xs text-accent hover:underline"
         >
-          {retryLabel ?? 'Retry'}
+          {retryLabel ?? t('download.list.retry')}
         </button>
       ) : null}
     </div>

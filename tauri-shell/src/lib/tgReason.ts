@@ -122,8 +122,9 @@ export function logTgReason(reason: string | null | undefined, tag = 'tg'): void
  * - `tg.protectedMedia`：受保护内容的领域特例，**优先于**通用分类。
  *   它原本只在 TgPanel 里手写了一份，CacheManagerDialog 完全没有 ——
  *   同一语义两处实现，改需求时会齐刷刷错成一样（BUG-087 的教训）。
- * - 分类不出的一律保留原文：与 `api/tg.ts::tgFailureMessage` 同一条理由 ——
- *   把「没有这个任务」说成「暂时不可用」是谎报，还会给出错误的可行动指引。
+ * - 分类不出的**不再回显原文**（2026-11-13 用户裁定，推翻旧条款）：把原始技术串
+ *   抛到界面上违反 BUG-088/094/111「系统错误不反应给用户」铁律；原文由调用方
+ *   经 `logTgReason` 留日志、经「复制错误报告」进专门报告方案。
  *
  * **本函数不负责打日志**（保持纯函数）：留痕由持有原文的调用方自行
  * `logTgReason`，否则同一条原因在两处渲染点会被记两遍。
@@ -140,9 +141,7 @@ export function describeTgFailure(
   const s = (raw ?? '').trim()
   if (!s) return t(fallbackKey)
   if (/os error 5|拒绝访问|access denied/i.test(s)) return t('tg.protectedMedia')
-  const key = classifyTgReason(s)
-  if (key === 'tg.reasonUnknown') return s
-  return t(key)
+  return t(classifyTgReason(s))
 }
 
 /**
@@ -239,4 +238,71 @@ export function describeCacheTaskError(
     }
   }
   return describeTgFailure(s, t)
+}
+
+/**
+ * **任意**任务/接口失败串 → 可渲染的有界人类摘要（全应用错误显示的唯一出口）。
+ *
+ * 为什么需要它而不是让每处自己决定：2026-11-13 用户再次指出「红色原文仍然违规、
+ * 核心问题没有任何修复」—— 上次只修了 `CacheManagerDialog` 一个渲染点，而同一批
+ * `N/M item(s) failed: …` 原文还从下载列表行（`IngestGroupRow` / `DownloadItem`）、
+ * 明细 Sheet、浮层、筛选面板直出。**逐点打补丁必然漏点**，所以把判定收进一个
+ * 纯函数，界面侧只允许经过它（渲染原语 `TaskError` 默认走这里）。
+ *
+ * 判定顺序：
+ * 1. 条目级汇总 → 缓存语义摘要（`本批 N/M 项下载失败 · 主导原因`）
+ * 2. HTTP 状态码 → 「服务返回错误（5xx）」（状态码本身就是给人读的，可保留数字）
+ * 3. TG/传输层 → 既有分类文案（停滞 / 限流 / 认证 / 网络 …）
+ * 4. 其余 → 通用「操作未完成，请重试」，**绝不回显原文**
+ */
+export function describeUiError(
+  raw: string | null | undefined,
+  t: (key: string, opts?: Record<string, string | number>) => string,
+): string {
+  const s = (raw ?? '').trim()
+  if (!s) return t('common.actionFailed')
+  if (isItemFailureSummary(s)) return describeCacheTaskError(s, t)
+  /* 领域特例优先于通用分类（与 `describeTgFailure` 同序，避免受保护内容被说成「网络错误」）。 */
+  if (/os error 5|拒绝访问|access denied/i.test(s)) return t('tg.protectedMedia')
+  /*
+   * 已经是给人读的文案（中文 + 无技术标记）→ **原样保留**。
+   * 没有这一条，摘要器会把 `t('media.dedupe.xxx')` 这类本就可读的本地化文案也压成
+   * 「操作未完成」，等于用「不直出」换来了「没信息」——那不是修复，是另一种违规。
+   */
+  if (looksLikeHumanCopy(s)) return s
+  /*
+   * 只在**显式 HTTP 语境**里认状态码：`503 Service Unavailable` / `HTTP 500 …` /
+   * `status: 502`。裸三位数会在别处误伤（如 `msg 552` 是消息号，不是状态码）。
+   */
+  const http = s.match(/\b(?:HTTP\s+|status[:\s]+)([45]\d{2})\b|^([45]\d{2})\b/i)
+  if (http) return t('common.serviceError', { status: http[1] ?? http[2] })
+  const key = classifyTgReason(s)
+  if (key !== 'tg.reasonUnknown') {
+    /*
+     * 列表行只放**短标签**（`传输停滞` / `重启中断`），不放完整诊断句
+     * （`传输中途停滞：连接已建立，但字节流停止推进…` 是 60+ 字的段落，
+     * 塞进读数行必然截断，用户 2026-11-13 明确「换行超过最大行限制」属违规）。
+     * 完整诊断句的出口是失败行的「重试/删除」与「复制错误报告」。
+     */
+    const short = SHORT_REASON_KEY[key]
+    return short ? t(short) : t(key)
+  }
+  return t('common.actionFailed')
+}
+
+/** 技术串的签名（命中任一即判为「不可直出」）。 */
+const TECH_MARKERS =
+  /\b(errno|os error|ECONN\w*|EAI_\w*|ETIMEDOUT|HTTP|mtproto|rpc error|panic|traceback|stack backtrace|TypeError|ReferenceError|internal error|500|502|503)\b/i
+
+/**
+ * `s` 是否已经是**给人读**的文案（可原样渲染）。
+ *
+ * 判据刻意保守：必须有中文、长度有界、且不含技术签名。英文人工文案会落到摘要分支
+ * （宁可少信息，也不把传输层原文铺到界面上）。
+ */
+function looksLikeHumanCopy(s: string): boolean {
+  if (!/[\u4e00-\u9fff]/.test(s)) return false
+  if (s.length > 160) return false
+  if (TECH_MARKERS.test(s)) return false
+  return true
 }

@@ -1,5 +1,6 @@
 import { DownloadItem } from './DownloadItem'
 import type { DownloadStatus } from '../../types'
+import { TaskError } from '../../components/ui/TaskError'
 import { useTranslation } from '../../i18n'
 
 interface Props {
@@ -26,7 +27,8 @@ export function DownloadList({ items, loading, error, onRetry, selectedIds, onTo
   if (error && items.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24">
-        <p className="text-sm text-danger">{error}</p>
+        {/* 列表加载失败同样不直出接口原文（BUG-088/094/111 + 2026-11-13 裁定）。 */}
+        <TaskError error={error} variant="inline" testId="download-list-error" />
         {onRetry && (
           <button
             onClick={onRetry}

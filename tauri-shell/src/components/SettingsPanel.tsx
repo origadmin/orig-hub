@@ -49,6 +49,7 @@ import { openPathInSystem } from '../lib/reveal'
 import { restartDaemon } from '../api/tauri'
 import { useStore } from '../store/useStore'
 import { useTranslation, t } from '../i18n'
+import { describeUiError } from '../lib/tgReason'
 import { displayPath } from '../lib/pathDisplay'
 import { fmtSize } from '../lib/tgmedia'
 import { cn } from '../lib/utils'
@@ -278,7 +279,7 @@ function BinaryPluginCard({
               {t('plugins.installRetry')}
             </button>
             <p className="mt-1 break-all text-[10px] text-danger" data-testid={`${testPrefix}-${plugin.id}-install-error`}>
-              {install.error}
+              {describeUiError(install.error, t)}
             </p>
           </div>
         ) : !plugin.installed ? (

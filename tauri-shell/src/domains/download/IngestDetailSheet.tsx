@@ -498,7 +498,7 @@ export function IngestDetailSheet({
         <div className="min-h-0 flex-1 space-y-4 overflow-auto border-t border-border-subtle px-4 py-3">
           <div>
             {loading && <p className="text-[12px] text-muted">{t('download.list.loading')}</p>}
-            {err && <p className="text-[12px] text-danger">{err}</p>}
+            {err && <TaskError error={err} variant="inline" testId="ingest-sheet-error" />}
             {!loading && !err && !manifest && (
               <p className="text-[12px] text-muted">{t('download.ingest.noDetail')}</p>
             )}

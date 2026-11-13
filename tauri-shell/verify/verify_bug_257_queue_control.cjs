@@ -203,24 +203,38 @@ function main() {
     '原因节点带 data-testid="cache-task-reason"（可被验收脚本定位）',
   )
 
-  // —— B2（方向 3）：条目级失败汇总必须**原样**展示，不得被折叠成通用文案 ——
+  // —— B2（2026-11-13 裁定后重写：识别保留，原文退场）——
   //
-  // 引擎汇总 `N/M item(s) failed: chat:msg 原因; …` 本身就是「哪几条失败了」的答案；
-  // 若它被 describeTgFailure 吞掉，用户又回到「只知道失败了、不知道哪条」。
-  section('B2 条目级失败汇总原样展示（方向 3）')
+  // 旧方向 3 要求「条目级汇总**原样**展示（title=原文）」。用户在 2026-11-13 明确裁定
+  // 该做法违规：界面上那串 `4/9 item(s) failed: -1004418016251:5526 download failed:
+  // download stalled: no bytes for 90s (chat … msg …)` 既不可读、又暴露内部 chat/msg 号，
+  // 且红色原文把行宽撑爆（「违反规定换行超过最大行限制」）。
+  //
+  // 因此要守的**不再是原文可见**，而是「识别不丢 + 摘要可读 + 原文有专门出口」：
+  section('B2 条目级失败汇总：识别保留、摘要可读、原文进报告')
   check(
-    /isItemFailureSummary/.test(dialog) && /item\\\(s\\\) failed/.test(dialog),
-    'CacheManagerDialog 识别汇总标记（isItemFailureSummary + item(s) failed: 前缀）',
+    /<TaskError/.test(dialog),
+    'CacheManagerDialog 的错误渲染统一走 TaskError（不再自己拼串/拼 title）',
+    '退回自写渲染 ⇒ 下一个渲染点就会再漂一次（本次事故的成因）',
+  )
+  check(
+    !/title=\{task\.error\}/.test(dialog),
+    '不再把原文塞进 title（悬停也是界面）',
+  )
+  const tgReasonSrc = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'tgReason.ts'), 'utf8')
+  check(
+    /isItemFailureSummary/.test(tgReasonSrc) && /item\\\(s\\\) failed:/.test(tgReasonSrc),
+    '摘要器仍识别引擎汇总标记（isItemFailureSummary + `item(s) failed:` 前缀）',
     '识别被移除 ⇒ 汇总退回通用文案，「哪几条失败了」再次不可见',
   )
   check(
-    /isItemFailureSummary\(task\.error\) \?/.test(dialog) && /title=\{task\.error\}/.test(dialog),
-    '带标记的汇总原样渲染（title=原文，不走 describeTgFailure）',
+    /isItemFailureSummary\(s\)\)\s*return\s+describeCacheTaskError/.test(tgReasonSrc),
+    '汇总串走缓存语义摘要（本批 N/M 项下载失败 · 主导原因）',
   )
-  // 两侧约定的一致性：引擎前缀与前端标记必须是同一个形状（都含 "item(s) failed:"）。
+  const taskErrorSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'ui', 'TaskError.tsx'), 'utf8')
   check(
-    /item\(s\) failed:/.test(dialog),
-    '前端标记与引擎前缀（N/M item(s) failed:）形状一致 —— 改一侧必须同步另一侧',
+    /copyToClipboard/.test(taskErrorSrc) && /errorDetail/.test(taskErrorSrc),
+    '原文有专门出口：复制错误报告 + 错误详情展开',
   )
 
   // —— C：无回归 ——

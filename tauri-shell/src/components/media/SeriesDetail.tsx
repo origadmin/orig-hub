@@ -248,6 +248,7 @@ import { Button, TONE_VARIANT } from '../ui/button'
 import { DialogShell } from '../ui/dialog'
 import { RowCheckbox } from '../ui/selection-bar'
 import { addPollLane } from '../../lib/poller'
+import { describeUiError } from '../../lib/tgReason'
 import { useTranslation } from '../../i18n'
 
 /**
@@ -4520,7 +4521,7 @@ export function SeriesDetail(props: {
                 </p>
               ) : normalizeError ? (
                 <p className="text-danger" data-testid="series-normalize-error">
-                  {normalizeError}
+                  {describeUiError(normalizeError, t)}
                 </p>
               ) : normalizePlan &&
                 normalizePlan.titles.length === 0 &&

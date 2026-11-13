@@ -90,7 +90,12 @@ import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
 import { resolveTgFeatureReady } from '../store/selectors'
 import { useTgSearch } from '../store/tgSearch'
-import { classifyTgReason, describeTgFailure, logTgReason } from '../lib/tgReason'
+import {
+  classifyTgReason,
+  describeTgFailure,
+  describeUiError,
+  logTgReason,
+} from '../lib/tgReason'
 import { deriveEntryState } from '../lib/entryState'
 import type { EntryState } from '../lib/entryState'
 // BUG-095：开关/入口的四态由单一 resolver 派生（不在本文件再拼一份 enabled/running）
@@ -5507,7 +5512,7 @@ function FilterCacheDialog(props: {
               {zh ? '加载已有剧集…' : 'Loading series…'}
             </p>
           ) : loadErr ? (
-            <p className="px-3 py-4 text-center text-[12px] text-danger">{loadErr}</p>
+            <p className="px-3 py-4 text-center text-[12px] text-danger">{describeUiError(loadErr, t)}</p>
           ) : visible.length === 0 ? (
             /* BUG-926：列表为空只有两种解释 —— 标题没命中（改标题即可）或库里还没有内容。 */
             <p className="px-3 py-4 text-center text-[12px] text-muted" data-testid="tg-filter-cache-empty">
@@ -6063,7 +6068,7 @@ function FilterCacheDialog(props: {
 
         {err ? (
           <p className="mt-2 text-[12px] text-danger" data-testid="tg-filter-cache-error">
-            {err}
+            {describeUiError(err, t)}
           </p>
         ) : null}
 

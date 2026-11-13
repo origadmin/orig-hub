@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '../components/ui/button'
+import { TaskError } from '../components/ui/TaskError'
 import { contractProbe, getConfig, health } from '../api/daemon'
 import type { ContractProbe, DaemonPlugin } from '../api/daemon'
 import { daemonStatus } from '../api/tauri'
@@ -143,9 +144,9 @@ export const EngineStatusPopover = memo(function EngineStatusPopover(props: {
 
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {err ? (
-            <p className="px-2 py-2 text-[12px] text-danger" data-testid="engine-status-error">
-              {err}
-            </p>
+            <div className="px-2 py-2" data-testid="engine-status-error">
+              <TaskError error={err} variant="inline" />
+            </div>
           ) : null}
 
           {/* 引擎（daemon）自己也是「一个进程」—— 它挂了，下面所有插件都不可信。 */}

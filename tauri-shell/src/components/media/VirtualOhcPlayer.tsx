@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Button } from '../../components/ui/button'
 import { daemonBase } from '../../api/daemon'
 import { fetchOhcMeta, type OhcItem, type OhcManifest } from '../../api/transcode'
+import { describeUiError } from '../../lib/tgReason'
+import { t } from '../../i18n'
 
 /**
  * 虚拟索引 `.ohc` 播放器（OHC schema=2，A′ 直出链路）。
@@ -70,7 +72,7 @@ export function VirtualOhcPlayer({
 
         {error ? (
           <div className="rounded bg-danger/10 p-3 text-[12px] text-danger" data-testid="virtual-ohc-player-error">
-            {error}
+            {describeUiError(error, t)}
           </div>
         ) : !meta ? (
           <div className="py-10 text-center text-[12px] text-muted" data-testid="virtual-ohc-player-loading">

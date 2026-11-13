@@ -1701,6 +1701,8 @@
   "media.series.normalizeRenumberRow": "第 {before} 集 → 第 {after} 集",
   "common.cancel": "取消",
   "common.copied": "已复制",
+  "common.actionFailed": "操作未完成，请重试",
+  "common.serviceError": "服务返回错误（{status}），请稍后重试",
   "common.close": "关闭",
   "transcode.clearFinished": "清空已完成",
   "transcode.retry": "重试",

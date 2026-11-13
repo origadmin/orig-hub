@@ -37,6 +37,7 @@ import { fmtSize } from '../lib/tgmedia'
 // BUG-563：源链接唯一出口（t.me/c/... 深链只允许 lib/mediaSources 产出）；
 // fmtDuration 从同一文件 re-export 取（媒体库同款口径 mm:ss / h:mm:ss）。
 import { fmtDuration, sourceMessageUrl } from '../lib/mediaSources'
+import { describeUiError } from '../lib/tgReason'
 import { Button } from './ui/button'
 
 interface Props {
@@ -493,7 +494,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         {loading ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">{t('tg.filterLoading')}</p>
         ) : error ? (
-          <p className="px-2 py-6 text-center text-[13px] text-danger">{error}</p>
+          /*
+           * 失败串不直出（BUG-088/094/111 + 2026-11-13 裁定）：接口原文（含 chat/msg 号、
+           * 传输层英文）由 `describeUiError` 折成一句人类摘要；原文留在控制台日志。
+           */
+          <p className="px-2 py-6 text-center text-[13px] text-danger" data-testid="tg-filter-error">
+            {describeUiError(error, t)}
+          </p>
         ) : units.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">{t('tg.filterNoHits')}</p>
         ) : (

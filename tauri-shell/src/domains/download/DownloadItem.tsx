@@ -11,6 +11,7 @@ import { useStore } from '../../store/useStore'
 import { DownloadDetailSheet } from './DownloadDetailSheet'
 import { isTauri } from '../../lib/env'
 import { useTranslation } from '../../i18n'
+import { TaskError } from '../../components/ui/TaskError'
 import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
 import { SLOT_UNKNOWN } from '../../components/ui/value-slot'
 
@@ -210,10 +211,14 @@ export function DownloadItem({
           <span className="font-mono" data-testid="download-item-stamp">
             {formatStamp(item.updated_at ?? item.added_at)}
           </span>
+          {/*
+            错误**不直出**（BUG-088/094/111 + 2026-11-13 裁定）：与 TG 入库行同一骨架、
+            同一规则 —— 行上只给有界人类摘要，原始技术串走「复制错误报告」。
+          */}
           {item.error && (
-            <span className="truncate text-danger" title={item.error}>
-              {item.error}
-            </span>
+            <div className="w-full">
+              <TaskError error={item.error} variant="inline" testId="download-item-error" />
+            </div>
           )}
         </>
       }

@@ -1698,6 +1698,8 @@
   "media.series.normalizeRenumberRow": "Episode {before} → {after}",
   "common.cancel": "Cancel",
   "common.copied": "Copied",
+  "common.actionFailed": "Action failed, please retry",
+  "common.serviceError": "Service error ({status}), please retry later",
   "common.close": "Close",
   "transcode.clearFinished": "Clear finished",
   "transcode.retry": "Retry",
