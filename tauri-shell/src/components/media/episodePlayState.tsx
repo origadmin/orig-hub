@@ -227,12 +227,36 @@ export function playStateWord(
  *   `missing` 不用 `bg-border`：那是 `--border-subtle`，在深底上几乎看不出来，
  *   改用 `--muted` 灰点，语义「中性/未开始」且可判读。
  */
-function toneOf(st: EpPlayState): { dot: string; text: string } {
+function toneOf(st: EpPlayState, alive: boolean): { dot: string; text: string } {
   if (st === 'playable') return { dot: 'bg-emerald-500', text: 'text-emerald-500' }
-  if (st === 'processing') return { dot: 'bg-blue-400 animate-pulse', text: 'text-blue-400' }
+  // BUG-983：脉冲只属于「真的在推进」的处理中。没有近期字节心跳时保持蓝色
+  // （状态没变，还是处理中）但停止脉冲 —— 不然就是在替一件没人做的事作证。
+  if (st === 'processing')
+    return {
+      dot: `bg-blue-400${alive ? ' animate-pulse' : ''}`,
+      text: 'text-blue-400',
+    }
   if (st === 'error') return { dot: 'bg-danger', text: 'text-danger' }
   if (st === 'cancelled') return { dot: 'bg-amber-500', text: 'text-amber-500' }
   return { dot: 'bg-muted', text: 'text-muted' }
+}
+
+/**
+ * 脉冲的**前提**是「真的在推进」（BUG-983）。
+ *
+ * 用户原话：「只有正在处理的才是动态效果,其他没有处理的都应该是静态的吧?」
+ * 反方向同样成立：**声称在处理、却已经不动了**，脉冲就是在骗人。
+ * `TgCacheTask.progressAt` 是字节最后一次推进的墙钟（见 `types.ts` 注释）——
+ * 它是前端区分「在下载 / 已停滞」的唯一依据；`updatedAt` 兜住「排队 / 刚起跑
+ * 还没有字节」的边界。超过 `PULSE_STALE_MS` 无心跳 ⇒ 停在静态。
+ */
+const PULSE_STALE_MS = 120_000
+
+function hasRecentBeat(task: TgCacheTask | null): boolean {
+  if (!task) return false
+  const beat = task.progressAt ?? task.updatedAt
+  if (!beat) return false
+  return Date.now() - beat < PULSE_STALE_MS
 }
 
 /**
@@ -275,10 +299,10 @@ export function EpisodePlayStateDot(props: {
       ? { state: 'playable' as const, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
       : raw
   const cached = hasMediaBytes(ep) ? '1' : '0'
-  const tone = toneOf(hint.state)
   // BUG-845：四态单一字段同时给出可核锚点与可见文案（tooltip / aria-label）。
   // 不再由本组件自己拼状态，全部经 `resolveCacheStatus()` 一处。
   const csRef = episodeRecacheCandidates(ep)[0]?.ref ?? null
+  const tone = toneOf(hint.state, hasRecentBeat(csRef ? (cacheTasks[csRef] ?? null) : null))
   const cacheStatus = resolveCacheStatus(ep, csRef ? (cacheTasks[csRef] ?? null) : null)
   const cacheWord = cacheStatusWord(cacheStatus, t)
   /**
@@ -356,7 +380,9 @@ export function EpisodePlayStateChip(props: {
   const hint = playStateHint(ep, transcodeFail, cacheTasks, t)
   // ★ BUG-781：稳态不占角，异常态归提醒条，只留即时进行态（见上方判据注释）。
   if (hint.state !== 'processing') return null
-  const tone = toneOf(hint.state)
+  // BUG-983：角上这颗也守同一条纪律 —— 无字节心跳就不脉冲。
+  const csRef = episodeRecacheCandidates(ep)[0]?.ref ?? null
+  const tone = toneOf(hint.state, hasRecentBeat(csRef ? (cacheTasks[csRef] ?? null) : null))
   const title = hint.detail ? `${hint.word} · ${hint.detail}` : hint.word
   return (
     <span
