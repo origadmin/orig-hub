@@ -1,5 +1,5 @@
 /* BUG-691 重复 testid 裁定表（互斥分支，保留同名；机器核验见 scripts/verify_bug691_dup_testid.py）
- * - cache-task-reason: isItemFailureSummary(task.error) 为真（条目失败摘要）/ 为假（describeTgFailure 明细）三元互斥，同时只渲染一处。
+ * - cache-task-reason: 由 TaskError 渲染（有界人类摘要 + 复制错误报告），不再直出原始技术串。
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DialogShell } from './ui/dialog'
@@ -8,7 +8,7 @@ import { Button } from './ui/button'
 import { CacheBytesPanel } from './CacheBytesPanel'
 import { cn } from '../lib/utils'
 import { useTranslation } from '../i18n'
-import { describeTgFailure } from '../lib/tgReason'
+import { TaskError } from './ui/TaskError'
 import { deriveEntryState } from '../lib/entryState'
 import { useGoLibrary } from '../hooks/useGoLibrary'
 import { hasPriorityPin, rank } from '../domains/download/ingestGroups'
@@ -171,18 +171,10 @@ function fmtWhen(sec: number): string {
 }
 
 /**
- * 条目级失败汇总的识别标记（BUG-257 方向 3，与引擎 `summarize_item_failures` 约定）。
- *
- * 引擎把「哪几条失败了」写进任务 `error`：`N/M item(s) failed: chat:msg 原因; …`。
- * 这类文本**原样展示**——它本身就是答案；其余错误仍走 `describeTgFailure` 折叠
- *（BUG-111 的保护：内部报文不得直出界面）。
- *
- * 引擎侧若改这个前缀的形状，这里必须同步 —— 两侧都要改才生效，属于有意的
- * 双侧约定（不引入共享模块是为了不把引擎的错误格式泄进 shell 的通用层）。
+ * 条目级失败汇总的识别与渲染已统一收敛到 `lib/tgReason`（parseItemFailureSummary /
+ * describeCacheTaskError）与 `components/ui/TaskError`：原始技术串不再直出界面，
+ * 只在「复制错误报告」里暴露（用户 2026-11-13 裁定：系统错误不应反应给用户）。
  */
-function isItemFailureSummary(error: string): boolean {
-  return /^\d+\/\d+ item\(s\) failed:/.test(error.trim())
-}
 
 
 /**
@@ -421,39 +413,12 @@ const IngestTaskRow = memo(function IngestTaskRow(props: {
           不知道是自己重启造成的，也不知道它可重试（它确实在 RETRYABLE 里）。
           语义分级而非一律红色：中断是「可恢复」，不是「出错」。*/}
       {(task.status === 'failed' || task.status === 'interrupted') && task.error ? (
-        // 与 TgPanel 共用同一映射（BUG-111）：此前这里连「受保护内容」的特例都没有，
-        // 任务失败原因一律原样渲染（`request error: dropped (cancelled)` 直接进界面）。
-        //
-        // BUG-257 方向 3 的例外：条目级失败汇总是引擎为「哪几条失败了」专门生成的
-        //（`N/M item(s) failed: chat:msg 原因; …`，前缀由引擎与这里**约定**），
-        // 它本身就是答案——再走 `describeTgFailure` 折叠只会把它压成一句通用文案，
-        // 用户又看不到是哪几条了。只对带该标记的文本原样展示；其余照旧折叠
-        //（BUG-111 的保护对非汇总错误仍然有效）。
-        isItemFailureSummary(task.error) ? (
-          <p
-            className={
-              task.status === 'interrupted'
-                ? 'mt-1 truncate text-[11px] text-amber-600 dark:text-amber-400'
-                : 'mt-1 truncate text-[11px] text-red-500'
-            }
-            data-testid="cache-task-reason"
-            title={task.error}
-          >
-            {task.error}
-          </p>
-        ) : (
-          <p
-            className={
-              task.status === 'interrupted'
-                ? 'mt-1 truncate text-[11px] text-amber-600 dark:text-amber-400'
-                : 'mt-1 truncate text-[11px] text-red-500'
-            }
-            data-testid="cache-task-reason"
-            title={describeTgFailure(task.error, t)}
-          >
-            {describeTgFailure(task.error, t)}
-          </p>
-        )
+        <TaskError
+          error={task.error}
+          variant="block"
+          testId="cache-task-reason"
+          tone={task.status === 'interrupted' ? 'warn' : 'danger'}
+        />
       ) : null}
       {missing ? (
         <p className="mt-1 text-[11px] text-fg-muted" data-testid="cache-task-notinlib">

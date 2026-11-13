@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { HelpCircle } from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
 import { Progress } from '../../components/ui/progress'
+import { TaskError } from '../../components/ui/TaskError'
 import { RowCheckbox } from '../../components/ui/selection-bar'
 import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
 import { useTranslation } from '../../i18n'
@@ -480,11 +481,7 @@ export function IngestDetailSheet({
             title={t('download.slot.proxy') + ' · GET /api/tg/diag'}
           />
           <span className="font-mono">{formatStamp(latest.updatedAt)}</span>
-          {latest.error && (
-            <span className="truncate text-danger" title={latest.error}>
-              {latest.error}
-            </span>
-          )}
+          {latest.error && <TaskError error={latest.error} variant="inline" />}
         </div>
 
         {/* 进度条 */}
@@ -918,11 +915,7 @@ export function IngestDetailSheet({
                     <span className="w-16 shrink-0 font-mono">#{h.id}</span>
                     <span>{t(cacheStatusMeta[h.status]?.key ?? h.status)}</span>
                     <span className="font-mono">{formatStamp(h.updatedAt)}</span>
-                    {h.error && (
-                      <span className="truncate text-danger" title={h.error}>
-                        {h.error}
-                      </span>
-                    )}
+                    {h.error && <TaskError error={h.error} variant="inline" />}
                   </li>
                 ))}
               </ul>

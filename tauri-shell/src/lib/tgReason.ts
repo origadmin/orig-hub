@@ -144,3 +144,99 @@ export function describeTgFailure(
   if (key === 'tg.reasonUnknown') return s
   return t(key)
 }
+
+/**
+ * 条目级失败汇总（`N/M item(s) failed: …`，与引擎 `summarize_item_failures` 约定）。
+ *
+ * BUG-088 / BUG-094 / BUG-111 铁律的延伸：这类文本**也不得原样直出界面**——
+ * 它夹着 chat/msg 号与传输层原文（`download stalled: no bytes for 90s …`），
+ * 既不是给人读的，也带内部细节。此前 `CacheManagerDialog` 以「它本身就是答案」为由
+ * 原样展示，违反「系统错误不应反应给用户、需有专门报告方案」的用户裁定（2026-11-13）。
+ *
+ * 因此：界面只渲染**有界的人类摘要**（N/M 失败 + 主导原因类别），原始技术串只进
+ * 「复制错误报告」（clipboard）这类专门报告方案，不进布局流。
+ */
+export function isItemFailureSummary(error: string): boolean {
+  return /^\d+\/\d+ item\(s\) failed:/.test(error.trim())
+}
+
+export interface ItemFailureSummary {
+  failed: number
+  total: number
+  /** 每条失败原因的原文段（以 `;` 分隔），仅用于分类与「复制报告」 */
+  segments: string[]
+}
+
+export function parseItemFailureSummary(error: string): ItemFailureSummary | null {
+  const m = error.trim().match(/^(\d+)\/(\d+) item\(s\) failed:\s*([\s\S]*)$/)
+  if (!m) return null
+  const failed = parseInt(m[1], 10)
+  const total = parseInt(m[2], 10)
+  const segments = m[3]
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return { failed, total, segments }
+}
+
+/** 各类原因对应的**短**标签 i18n 键（用于有界摘要，不用整句诊断文案）。 */
+const SHORT_REASON_KEY: Partial<Record<TgReasonKey, string>> = {
+  'tg.reasonOfflineDebug': 'download.ingest.failOffline',
+  'tg.reasonFlood': 'download.ingest.failFlood',
+  'tg.reasonConfig': 'download.ingest.failConfig',
+  'tg.reasonAuth': 'download.ingest.failAuth',
+  'tg.reasonStalled': 'download.ingest.failStalled',
+  'tg.reasonTooSlow': 'download.ingest.failSlow',
+  'tg.reasonRestarted': 'download.ingest.failRestarted',
+  'tg.reasonNetwork': 'download.ingest.failNetwork',
+  'tg.reasonUnknown': 'download.ingest.failUnknown',
+}
+
+/**
+ * 取出现最多的原因类别（忽略无法分类的段）：用于一句话摘要里的「主导原因」。
+ * 若绝大多数段都分类不出，则回退 `tg.reasonUnknown`。
+ */
+function dominantReasonCategory(segments: string[]): TgReasonKey {
+  const counts = new Map<TgReasonKey, number>()
+  let unknown = 0
+  for (const seg of segments) {
+    const k = classifyTgReason(seg)
+    if (k === 'tg.reasonUnknown') unknown++
+    else counts.set(k, (counts.get(k) ?? 0) + 1)
+  }
+  let best: TgReasonKey = 'tg.reasonUnknown'
+  let bestN = 0
+  for (const [k, n] of counts) {
+    if (n > bestN) {
+      best = k
+      bestN = n
+    }
+  }
+  if (unknown > bestN) return 'tg.reasonUnknown'
+  return best
+}
+
+/**
+ * 任务失败 error → **可渲染**的有界人类文案（BUG-088/094/111 同款铁律）。
+ *
+ * - 条目级汇总：渲染 `本批 N/M 项下载失败 · 主导原因短标签`，绝不直出原始技术串。
+ * - 其余：交给 `describeTgFailure`（同样只给分类后的双语文案）。
+ * 原始技术串的暴露由调用方的「复制错误报告」按钮负责（专门的报告方案）。
+ */
+export function describeCacheTaskError(
+  raw: string | null | undefined,
+  t: (key: string, opts?: Record<string, string | number>) => string,
+): string {
+  const s = (raw ?? '').trim()
+  if (!s) return t('download.ingest.status.failed')
+  if (isItemFailureSummary(s)) {
+    const p = parseItemFailureSummary(s)
+    if (p) {
+      const base = t('download.ingest.itemsFailedSummary', { failed: p.failed, total: p.total })
+      const key = dominantReasonCategory(p.segments)
+      const labelKey = SHORT_REASON_KEY[key]
+      return labelKey ? `${base} · ${t(labelKey)}` : base
+    }
+  }
+  return describeTgFailure(s, t)
+}
