@@ -312,10 +312,13 @@ export function summarizeGroups(groups: IngestGroup[]): IngestOverview {
 }
 
 /**
- * 该入库对象**真实具备**的动作（与缓存管理面板 `RETRYABLE`/`ACTIVE_STATUS` 同口径）。
+ * 该入库对象**真实具备**的动作（与 daemon `actions_for` / 缓存管理面板同口径）。
  *
  * - 活跃（queued/running）→ 取消（orig-tg `DELETE /api/tg/cache/tasks/:id`）；
- * - 终态（failed/interrupted/cancelled）→ 重试（按 id 复位整行，无真续传）；
+ * - 停住（failed/interrupted）→ **重试 + 取消**（BUG-976）：它们不是终点，一次重试
+ *   就能复活；取消把它们推到 `cancelled` 终态（记录保留、仍可重试），与「删除」严格
+ *   区分 —— 用户选中失败行点取消是合法诉求，不该被一句「未在传输队列中」挡回；
+ * - `cancelled` → 重试（取消对终态无可观察变化）；
  * - **永不返回 pause/resume**（TG 无真续传，给了就是假按钮）。
  *
  * 优先下载（BUG-277）的两条判定与后端 `cache::prioritizable` 逐字同源：
@@ -327,7 +330,11 @@ export function summarizeGroups(groups: IngestGroup[]): IngestOverview {
 export function ingestActionsFor(status: string, priority = 0): IngestAction[] {
   const acts: IngestAction[] = []
   if (isCacheActive(status)) acts.push('cancel')
-  if (isCacheStalled(status) || status === 'cancelled') acts.push('retry')
+  if (isCacheStalled(status)) {
+    acts.push('retry')
+    acts.push('cancel')
+  }
+  if (status === 'cancelled') acts.push('retry')
   // BUG-396：pin 是否成立走唯一判据 `hasPriorityPin`（离开队列即无优先状态）。
   // 终态任务即使残留 priority>0，也不给「取消优先」钮 —— 优先是队列里的排序
   // 状态，任务都已经跑完了，「取消」没有任何可观察效果。

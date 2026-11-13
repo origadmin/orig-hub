@@ -1282,9 +1282,12 @@ async fn retry_task(
 ///   **历史**判据、允许 `done`，但 UI 路径不可达；不要据此把 `done` 放进来。）
 ///   `done` 要重下走「重新入队」（`enqueue_cache_task`）：worker 对「已缓存且文件
 ///   存在」的条目本就幂等跳过，复位 `done` 只会让队列空转一圈再回到 `done`。
-/// - `Cancel`：只有活跃态可取消；终态没有可取消的动作，含终态的整请求 422。
+/// - `Cancel`：**可取消态**才可取消 —— 活跃态（`queued`/`running`）+ 停住态
+///   （`failed`/`interrupted`）。后者不是终点：一次 retry 就能让它重新跑，用户选中
+///   它要求取消是合法诉求（BUG-976）。取消只推到 `cancelled` 终态、保留记录、仍可
+///   retry；`done`/`cancelled` 没有可观察变化，仍 422。
 const RETRYABLE_STATES: [&str; 3] = ["failed", "cancelled", "interrupted"];
-const CANCELLABLE_STATES: [&str; 2] = ["queued", "running"];
+const CANCELLABLE_STATES: [&str; 4] = ["queued", "running", "failed", "interrupted"];
 
 /// 批量动作的种类（决定状态门与内核，避免把校验写成两遍）。
 #[derive(Clone, Copy)]
@@ -2590,6 +2593,20 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(v["ids"], json!([queued]), "越界 id 不生效也不报错（沿用批量删除口径）");
         assert_eq!(status_of(&st, queued).await, "cancelled");
+
+        // BUG-976：停住态（failed / interrupted）同样可取消 —— 它们不是终点，一次
+        // retry 就能复活，用户选中它们要求「别再跑了」是合法诉求。旧实现（只认
+        // queued/running）在这两行上必败。
+        let failed = seeded_task(&st, "m:7:41", "failed").await;
+        let interrupted = seeded_task(&st, "m:7:42", "interrupted").await;
+        let (status, _) = batch_call(st.clone(), false, Some(&format!("{failed},{interrupted}")))
+            .await
+            .expect("停住态批量取消必须成功");
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status_of(&st, failed).await, "cancelled");
+        assert_eq!(status_of(&st, interrupted).await, "cancelled");
+        // 记录仍在（取消≠删除），且 cancelled 可 retry ⇒ 能力零损失。
+        assert_eq!(st.store.get_cache_task(failed).await.unwrap().unwrap().status, "cancelled");
     }
 
     /// 单条端点与批量端点共用同一内核：单条 retry 也把终态复位成 `queued`。

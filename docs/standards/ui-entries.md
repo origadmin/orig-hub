@@ -483,6 +483,7 @@
 |---|---|---|---|
 | `collection-pack-preset` | 合集打包的切片预设 | 合集打包弹窗 · 预设选择 | 只改打包参数、不启动任务；选项与 `SLICE_PRESETS` 对齐 |
 | `dl-batch-bar` | 选中的这批下载任务 | 下载页 · 批量操作条 | 仅 `selected.size > 0` 出现；`countTestId` 与选择集同源计数 |
+| `dl-batch-cancelable` | 选中集里**可取消**的条数 | 下载页 · 批量操作条 | 「可取消 N / 已选 M」读数；N 与 `dl-batch-cancel` 的 `disabled` 同源（N=0 不可点，BUG-976）。可取消集 = 后端 `actions` 含 `cancel`（活跃 + `failed`/`interrupted`），终态不可取消 |
 | `dl-group-list` | 下载任务组列表（虚拟滚动容器） | 下载页 · 主区 | `VirtualList` 渲染；滚动不得重建整页，容器自身不带写动作 |
 | `dl-page` | 下载域整页（容器） | 下载页 · 根 | `PageTemplate` 实例；承载选择/批量/列表，自身无写动作 |
 | `download-item` | 单个下载任务行 | 下载页 · 任务行 | `TaskRow` 承载状态/选择/动作；整行可点（BUG-327） |

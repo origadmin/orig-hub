@@ -837,9 +837,12 @@ fn cache_view(t: &TgCacheTask) -> TaskView {
 
 /// 该任务**真实具备**的控制动词（铁律 3/4 的唯一判定点，两侧共用）。
 ///
-/// - download：运行/排队/空闲 → 暂停 + 取消；已暂停 → 继续 + 取消；终态 → 无。
-/// - cache：活跃（queued/running）→ 无（TG 无真续传，暂停/继续会是假能力）；
-///   其余 → 重试（按 id 复位终态行，见 orig-tg `store::retry_cache_task`）。
+/// - download：运行/排队/空闲 → 暂停 + 取消；已暂停 → 继续 + 取消；
+///   `error`/`interrupted` → 重试 + 取消（BUG-976）；`completed`/`cancelled` → 终态无动作
+///   （`cancelled` 给重试）。
+/// - cache：活跃（queued/running）→ 取消（TG 无真续传，暂停/继续会是假能力）；
+///   `failed`/`interrupted` → 重试 + 取消（BUG-976：它们不是终点，一次 retry 就复活，
+///   取消只是推到 `cancelled`，记录保留仍可 retry）；`done`/`cancelled` → 仅重试。
 /// - **两侧都永不返回删除类动词。**
 /// 动词的线上传名（与 `#[serde(rename_all = "lowercase")]` 同源，避免前端再猜一次）。
 pub fn action_word(a: Action) -> &'static str {
@@ -864,7 +867,12 @@ pub fn actions_for(kind: TaskKind, status: &str) -> Vec<Action> {
             // 等于把结果变成遗迹，用户只能删掉重加。
             // `completed` 不给 Retry：落盘路径不重命名（见 `requeue` 的注释），
             // 重试一个已完成的文件只会覆盖它自己，那是噪音不是能力。
-            "interrupted" | "error" | "cancelled" => vec![Action::Retry],
+            //
+            // BUG-976：`error`/`interrupted` 同时给 Cancel —— 它们不是终点（一次 retry
+            // 就复活），用户选中它们点「取消」是真实诉求；取消 = 落库 `cancelled`
+            // （记录保留、仍可 retry），见 `routes.rs::action` 的无句柄分支。
+            "interrupted" | "error" => vec![Action::Retry, Action::Cancel],
+            "cancelled" => vec![Action::Retry],
             _ => vec![],
         },
         TaskKind::Cache => match status {
@@ -873,6 +881,9 @@ pub fn actions_for(kind: TaskKind, status: &str) -> Vec<Action> {
             // 返回空，使「还没开始传 / 正在传」的入库任务无法取消（违反常识）。
             // 现与引擎口径对齐：这两态暴露 Cancel。
             "queued" | "running" => vec![Action::Cancel],
+            // BUG-976：停住态给「重试 + 取消」两枚。取消推到 `cancelled` 终态，
+            // 与 `store::CACHE_TASK_CANCELLABLE_STATES` 逐字同源。
+            "failed" | "interrupted" => vec![Action::Retry, Action::Cancel],
             _ => vec![Action::Retry],
         },
     }
@@ -1087,7 +1098,16 @@ mod tests {
             vec![Action::Resume, Action::Cancel]
         );
         assert!(actions_for(TaskKind::Download, "completed").is_empty());
-        assert_eq!(actions_for(TaskKind::Cache, "failed"), vec![Action::Retry]);
+        // BUG-976：停住态 = 重试 + 取消（取消推到 cancelled，记录保留）。
+        assert_eq!(
+            actions_for(TaskKind::Cache, "failed"),
+            vec![Action::Retry, Action::Cancel]
+        );
+        assert_eq!(
+            actions_for(TaskKind::Cache, "interrupted"),
+            vec![Action::Retry, Action::Cancel]
+        );
+        assert_eq!(actions_for(TaskKind::Cache, "done"), vec![Action::Retry]);
         // BUG-852：`queued`/`running` 是引擎 CANCELLABLE_STATES 的真源口径，闸门
         // 必须暴露 Cancel。此前这里断言 `running.is_empty()`，把错误行为锁成了
         // 不变量；现在这条断言在旧实现（vec![]）下必败，可验牙。
@@ -1097,15 +1117,26 @@ mod tests {
 
     /// BUG-322：记录留下来了却动不了 = 把结果变成遗迹。
     /// 停在那儿的行（中断/失败/被取消）必须能重试。
+    ///
+    /// BUG-976：`interrupted`/`error` 额外给取消 —— 它们不是终点，取消 = 落库
+    /// `cancelled`（记录保留、仍可 retry）。`cancelled` 再取消没有可观察变化，故不给。
     #[test]
     fn stalled_download_rows_expose_retry() {
-        for s in ["interrupted", "error", "cancelled"] {
-            assert_eq!(
-                actions_for(TaskKind::Download, s),
-                vec![Action::Retry],
-                "{s} 必须可重试"
-            );
-        }
+        assert_eq!(
+            actions_for(TaskKind::Download, "interrupted"),
+            vec![Action::Retry, Action::Cancel],
+            "interrupted 必须可重试、可取消"
+        );
+        assert_eq!(
+            actions_for(TaskKind::Download, "error"),
+            vec![Action::Retry, Action::Cancel],
+            "error 必须可重试、可取消"
+        );
+        assert_eq!(
+            actions_for(TaskKind::Download, "cancelled"),
+            vec![Action::Retry],
+            "cancelled 只能重试（取消对终态无可观察变化）"
+        );
         // 已完成不重试：落盘路径不重命名，重试已完成的文件只会覆盖它自己。
         assert!(
             actions_for(TaskKind::Download, "completed").is_empty(),

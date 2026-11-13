@@ -84,6 +84,22 @@ const ACTIVE_STATUS = new Set<TgCacheTask['status']>(['queued', 'running'])
 const RETRYABLE = new Set<TgCacheTask['status']>(['failed', 'cancelled', 'interrupted'])
 
 /**
+ * 可「取消」的状态集（BUG-976）——与后端 `store::CACHE_TASK_CANCELLABLE_STATES`
+ * 逐字同源：活跃态可中止，`failed`/`interrupted` 是「放弃重试」（它们不是终点，
+ * 一次 retry 就能复活）。取消只推到 `cancelled` 终态，记录保留、仍可 retry；
+ * `done`/`cancelled` 取消没有任何可观察变化，不给按钮。
+ *
+ * **不得与 [`ACTIVE_STATUS`] 合并**：活跃态表达「worker 该不该跑它」，
+ * 可取消态表达「用户能不能让它别再跑」。
+ */
+const CANCELLABLE = new Set<TgCacheTask['status']>([
+  'queued',
+  'running',
+  'failed',
+  'interrupted',
+])
+
+/**
  * 「优先下载」对哪条记录有意义（BUG-277）。
  *
  * 只有**排队中**的任务才谈得上「下一个跑它」；已经跑完/失败的任务改顺序没有任何
@@ -244,6 +260,7 @@ const IngestTaskRow = memo(function IngestTaskRow(props: {
    * 那些读数在下载域继续保留，它们在那里是答案；搬到入库行里只是噪声。
    */
   const active = ACTIVE_STATUS.has(task.status)
+  const cancellable = CANCELLABLE.has(task.status)
   const ingested = task.status === 'done'
   const retryable = RETRYABLE.has(task.status)
   const single = task.groupId == null
@@ -384,7 +401,7 @@ const IngestTaskRow = memo(function IngestTaskRow(props: {
               {t('tg.cacheRetry')}
             </Button>
           ) : null}
-          {active ? (
+          {cancellable ? (
             <Button
               variant="ghost"
               size="xs"
@@ -809,7 +826,7 @@ export function CacheManagerDialog(props: {
     [selectedTasks],
   )
   const cancellableSelected = useMemo(
-    () => selectedTasks.filter((x) => ACTIVE_STATUS.has(x.status)).map((x) => x.id),
+    () => selectedTasks.filter((x) => CANCELLABLE.has(x.status)).map((x) => x.id),
     [selectedTasks],
   )
   /** 可优先下载的子集：排队中**且**尚未优先下载（已优先下载的那批归 `unpreferSelected`）。 */

@@ -197,6 +197,7 @@
 | verify_bug318_unavailable_window.cjs | misc | S2 |
 | verify_bug320_expand_toggle.cjs | misc | S2 |
 | verify_bug322_retry_ui.cjs | download | S2 |
+| verify_bug976_cancel_selected.cjs | download + engine | （BUG-976「选中内容必须真的能取消」：S1 可取消状态集 `CACHE_TASK_CANCELLABLE_STATES` 含 `failed`/`interrupted` 且 `cancel_cache_task` 用它；S2/S3 daemon `actions_for` 两来源停住态都给 `Retry + Cancel`；S4 `CacheManagerDialog` 的 `CANCELLABLE` 四态同源；S5a/S5b 取消按钮 `disabled` 绑 `cancellableSelected.length` 并直出「可取消 N / 已选 M」；S5c 可取消子集查全量 `items`（切档不丢）；S6 推责文案 `cancelNothing` 从代码与双语包删除。R 段（`--runtime`）真栈勾选 `failed` 行 ⇒ 可取消 1 / 按钮可点 / 行内出现取消按钮，终态行 ⇒ 可取消 0 / `disabled`；`--destructive` 才点真取消并断言落到 `cancelled` + 选中条消失。反向变异：常量改回两态 ⇒ S1b 红） | S2 |
 | verify_bug323_single_root.cjs | misc | S2 |
 | verify_bug323_web_dir_browse.cjs | misc | S2 |
 | verify_bug324_cache_entry_simplified.cjs | misc | S2 |

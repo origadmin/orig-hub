@@ -279,60 +279,71 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
    * 批量取消选中的下载（BUG-353）：把选中集合映射到各自来源的取消动作。
    *
    * 只有后端判据允许取消的才进队列（引擎 `actions` 含 `cancel` / 入库
-   * `ingestActionsFor` 含 `cancel`），不可取消的选中项计入 skipped 并提示 ——
+   * `latest.actions` 含 `cancel`），不可取消的选中项计入 skipped ——
    * 不要让「点了没反应」冒充成功。
    *
-   * BUG-500：**提示不再按来源归因**。跳过与否的唯一判据是**状态**（队列里的行
-   * 可取消、已终态的行不可取消），与它走 TG 入库还是引擎下载无关。旧文案写死
+   * BUG-500：**提示不再按来源归因**。跳过与否的唯一判据是**状态**（还能被 worker
+   * 捡起的行可取消、已终态的行不可取消），与它走 TG 入库还是引擎下载无关。旧文案写死
    * 「选中的是入库任务 / 请在 Telegram 面板取消」是凭空断言：引擎行被跳过时也
    * 照样这么报，且把用户推出本视图 —— 而下载任务只有一种，区别仅是实现方式。
+   *
+   * BUG-976：可取消集由后端 `actions_for` 决定，含 `failed`/`interrupted`（它们不是
+   * 终点，一次重试就复活）。真正的终态（已完成/已取消）在前端就不该可点 ——
+   * 见 `cancellableSelected` 与选中条上的「可取消 N / 已选 M」读数，**不再用
+   * 「点了才回一句不可取消」承载判据**。
    *
    * `e:`/`i:` 前缀保留作**内部行键**（两来源 id 命名空间不同，防撞名），不进
    * 任何用户可见字符串。
    */
   const cancelSelected = async () => {
-    const ops: Array<() => Promise<unknown>> = []
-    let skipped = 0
-    for (const k of selected) {
-      if (k.startsWith('e:')) {
-        const id = k.slice(2)
-        const it = engineRows.find((d) => d.id === id)
-        if (it && (it.actions ?? []).includes('cancel')) {
-          ops.push(() => cancel(id))
-        } else {
-          skipped += 1
-        }
-      } else if (k.startsWith('i:')) {
-        const gk = k.slice(2)
-        const g = groups.find((x) => x.key === gk)
-        // BUG-744：TG 取消闸信任 daemon `actions`（与引擎行同口径），不再用 status 重算。
-        if (g && (g.latest.actions ?? []).includes('cancel')) {
-          ops.push(() => run(g.latest, 'cancel'))
-        } else {
-          skipped += 1
-        }
-      }
-    }
-    if (ops.length === 0) {
-      if (skipped > 0) setError(t('download.panel.cancelNothing'))
-      return
-    }
+    if (cancellableSelected.length === 0) return
     try {
-      await Promise.all(ops.map((o) => o()))
+      await Promise.all(cancellableSelected.map((k) => cancelOne(k)))
       setSelected(new Set())
       refresh()
-      if (skipped > 0) setError(t('download.panel.cancelSkipped', { n: skipped }))
+      if (cancellableSelected.length < selected.size) {
+        setError(t('download.panel.cancelSkipped', { n: selected.size - cancellableSelected.length }))
+      }
     } catch (e) {
       fail(e)
     }
   }
+
+  /**
+   * 单个选中键 → 取消动作。
+   *
+   * 行查找用**全量** `items` 而不是当前档过滤后的 `engineRows`：切档后选中集可能
+   * 残留上一档的行，用档内集合查会查不到 ⇒ 明明能取消的行被判成不可取消（这正是
+   * 「选中内容无法取消」的一种成因）。
+   */
+  const cancelOne = (k: string) => {
+    if (k.startsWith('e:')) return cancel(k.slice(2))
+    const g = groups.find((x) => x.key === k.slice(2))
+    return g ? run(g.latest, 'cancel') : Promise.resolve()
+  }
+
+  /** 选中集里**真实可取消**的子集（判据与后端 actions 同源，见 `cancelSelected`）。 */
+  const cancellableSelected = useMemo(() => {
+    const keys: string[] = []
+    for (const k of selected) {
+      if (k.startsWith('e:')) {
+        const it = items.find((d) => d.id === k.slice(2))
+        if (it && (it.actions ?? []).includes('cancel')) keys.push(k)
+      } else if (k.startsWith('i:')) {
+        const g = groups.find((x) => x.key === k.slice(2))
+        if (g && (g.latest.actions ?? []).includes('cancel')) keys.push(k)
+      }
+    }
+    return keys
+  }, [selected, items, groups])
 
   /** 选中集里**真实可重试**的子集（BUG-249：判据与行内按钮同源，不另写一套）。 */
   const retryableSelected = useMemo(() => {
     const keys: string[] = []
     for (const k of selected) {
       if (k.startsWith('e:')) {
-        const it = engineRows.find((d) => d.id === k.slice(2))
+        // 同 `cancellableSelected`：查全量 `items`，不因当前档过滤而把已选行判成不可重试。
+        const it = items.find((d) => d.id === k.slice(2))
         if (it && (it.actions ?? []).includes('retry')) keys.push(k)
       } else if (k.startsWith('i:')) {
         const g = groups.find((x) => x.key === k.slice(2))
@@ -482,16 +493,31 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
             ? `可重试 ${retryableSelected.length} / 已选 ${selected.size}`
             : `${retryableSelected.length} retryable / ${selected.size} selected`}
         </span>
+        {/*
+          BUG-976：取消按钮必须**前置表达可作用集** —— 数字 = 实际会被取消的条数，
+          0 条时 `disabled`。旧实现无条件可点、点了才回一句「未在传输队列中」，
+          把能力边界做成一次失败反馈（用户 2026-11-13：「选中内容无法被取消」）。
+        */}
         <Button
           size="sm"
           variant="default"
           className="h-7 px-2 text-[11px]"
           onClick={() => void cancelSelected()}
+          disabled={cancellableSelected.length === 0}
           data-testid="dl-batch-cancel"
-          title={t('download.panel.cancelSelectedTitle')}
+          title={
+            zh
+              ? `取消选中的可取消任务（将影响 ${cancellableSelected.length} 条）`
+              : `Cancel the selected cancellable tasks (${cancellableSelected.length} affected)`
+          }
         >
-          {t('download.panel.cancelSelectedLabel')}
+          {t('download.panel.cancelSelectedLabel')} {cancellableSelected.length}
         </Button>
+        <span className="text-[10px] text-muted" data-testid="dl-batch-cancelable">
+          {zh
+            ? `可取消 ${cancellableSelected.length} / 已选 ${selected.size}`
+            : `${cancellableSelected.length} cancellable / ${selected.size} selected`}
+        </span>
       </SelectionBar>
         </>
       }

@@ -44,8 +44,8 @@ use crate::files;
 use crate::state::{log_dir, AppState, DownloadTask};
 use crate::status::DownloadStatus;
 use crate::task_store::{
-    EngineTaskRecord, ST_CANCELLED, ST_COMPLETED, ST_DOWNLOADING, ST_ERROR, ST_PAUSED,
-    ST_RESOLVING,
+    EngineTaskRecord, ST_CANCELLED, ST_COMPLETED, ST_DOWNLOADING, ST_ERROR, ST_INTERRUPTED,
+    ST_PAUSED, ST_RESOLVING,
 };
 
 // ---- 请求结构 ----
@@ -1060,6 +1060,16 @@ async fn do_action(
             if let Some(r) = store.get(&id).await {
                 if r.status == ST_RESOLVING {
                     st.forget(&id).await;
+                    return Ok(
+                        serde_json::json!({"status": "cancelled", "id": id}),
+                    );
+                }
+                // BUG-976：停住的行（`error` / `interrupted`）没有活体句柄，此前 cancel
+                // 直接 404「no such task」—— 用户选中它们要求取消就必然失败。语义是
+                // 「放弃」：推库状态到 `cancelled`（记录保留、仍可 retry，删除仍是唯一
+                // 让记录消失的路径），不碰任何在途 IO（本来就没有）。
+                if r.status == ST_ERROR || r.status == ST_INTERRUPTED {
+                    st.set_task_status(&id, ST_CANCELLED).await;
                     return Ok(
                         serde_json::json!({"status": "cancelled", "id": id}),
                     );

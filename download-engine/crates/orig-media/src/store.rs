@@ -455,6 +455,19 @@ pub struct CacheTask {
 /// 任务是否处于「活跃」态（活跃态由 `cache_task_active_uniq` 保证同 key 唯一）。
 pub const CACHE_TASK_ACTIVE_STATES: &str = "('queued', 'running')";
 
+/// 可被「取消」推到 `cancelled` 终态的状态集（BUG-976）。
+///
+/// 与 [`CACHE_TASK_ACTIVE_STATES`] **刻意分开**，不得合并：活跃态决定 worker 该不该
+/// 跑它、能不能同 key 再入队；可取消态表达的是「用户能不能让这条不再跑」。
+///
+/// 为什么含 `failed` / `interrupted`：它们**不是终点**——一次 retry 就能让它们重新
+/// 进入队列。用户视角里它们仍是「没结束的东西」，选中后点取消却被回一句「未在传输
+/// 队列中」，等于用文案推掉一个真实能力。取消只是把它们推到 `cancelled`（记录保留、
+/// 仍可 retry），与删除（唯一让记录消失的路径）严格区分，能力零损失。
+///
+/// `done` / `cancelled` 不在内：取消对它们没有任何可观察的状态变化。
+pub const CACHE_TASK_CANCELLABLE_STATES: &str = "('queued', 'running', 'failed', 'interrupted')";
+
 /// 按 `list_cache_tasks`/`get_cache_task` 的 SELECT 列顺序映射一行。
 /// 列顺序：id, chat_id, group_id, item_key, items, total, done, status,
 ///         current_id, error, created_at, updated_at, priority, title_hint,
@@ -4509,14 +4522,17 @@ impl Store {
     }
 
     /// 请求取消：置终态 `cancelled`，worker 在下一条目间隙自行退出。
-    /// 返回是否命中活跃任务（false = 任务已结束，无需取消）。
+    ///
+    /// BUG-976：状态门用 [`CACHE_TASK_CANCELLABLE_STATES`]（活跃 + 停住），不再只看
+    /// 活跃态 —— `failed`/`interrupted` 仍能被 retry 重新跑，用户选中它们要求取消是
+    /// 合法诉求。返回是否命中可取消态（false = 已是 `done`/`cancelled` 终态）。
     pub async fn cancel_cache_task(&self, id: i64) -> libsql::Result<bool> {
         let n = self
             .conn
             .execute(
                 &format!(
                     "UPDATE cache_task SET status = 'cancelled', current_id = NULL, priority = 0, updated_at = ?2 \
-                     WHERE id = ?1 AND status IN {CACHE_TASK_ACTIVE_STATES}"
+                     WHERE id = ?1 AND status IN {CACHE_TASK_CANCELLABLE_STATES}"
                 ),
                 params![id, now()],
             )
