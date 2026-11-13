@@ -225,7 +225,9 @@
 | `transcode-subbar` | 任务状态分段（一组 Tab） | 转码页 · 次栏 | 媒体详情 `series-view-tabs` 同款：`h-8`、下划线选中、`role=tablist`；只切筛选，不触发任何动作 |
 | `transcode-concurrency` | 并发档位（读数） | 转码页 · 次栏 · 右端 | auto=探测推测、覆写=全局限量，带 data-mode 供断言；改档在设置页，本节点不承载点击 |
 | `transcode-refresh` | 任务清单（手动重取一次） | 转码页 · 次栏 · 右端 | 页面级唯一手动刷新入口（BUG-505 口径）：触发同一条 poll lane，不新建定时器、不改任何配置 |
-| `transcode-job-error-*` | 该任务的失败原因（非入口） | 任务行 · 行内 | 走 `TaskError`：行内只显示有界人类摘要，原始技术串只在「复制错误报告」里（BUG-971/973） |
+| `transcode-job-error-report-*` | 该任务的错误报告（复制入口，非阅读位） | 任务行 · 行尾图标 | 点一下把原始报告写进剪贴板，零文字；行内不陈述错误内容（BUG-975） |
+| `ingest-group-error-report` | 该批次入库的错误报告（复制入口） | 入库行 · 行尾图标 | 仅 `failed`/`interrupted` 态出现；行内不陈述错误内容，要读原因走明细 Sheet（BUG-975） |
+| `download-item-error-report` | 该下载的错误报告（复制入口） | 引擎行 · 行尾图标 | 同上：仅 `error`/`interrupted` 态出现，历史残留 error 不给入口（BUG-975） |
 | `transcode-clear-finished` | 已完成/失败的任务记录（一批） | 转码页 · 动作行 · 动作 | 只清列表记录，不删任何产物字节；无已完成任务时不渲染 |
 | `transcode-pick-source` | 待转码的源（一批） | 转码页 · 动作行 · 主操作 | 打开源选择弹窗；ffmpeg 未就绪时禁用（阻断入队而不是入队后失败） |
 | `transcode-error` | 本次动作的失败原因（非入口） | 转码页 · 任务栏内 | 只报动作级错误（入队/清理）；任务自身失败在行内，两者不得混用同一节点 |

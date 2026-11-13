@@ -22,7 +22,6 @@ import {
 } from './ingestGroups'
 import { IngestDetailSheet } from './IngestDetailSheet'
 import { useTranslation } from '../../i18n'
-import { TaskError } from '../../components/ui/TaskError'
 import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
 
 /**
@@ -361,18 +360,11 @@ export function IngestGroupRow({
           )}
           <span className="font-mono">{formatStamp(latest.updatedAt)}</span>
           {/*
-            错误**不直出**（BUG-088/094/111 + 用户 2026-11-13 二次裁定）。
-            此前这行把 `latest.error` 原文当红字铺在读数行上，界面上就是
-            `4/9 item(s) failed: -1004418016251:5526 download failed: download stalled:
-            no bytes for 90s (chat -1004418016251 msg 552…` —— 不可读、带内部 chat/msg
-            号、还把行宽撑爆。现在只渲染有界人类摘要（`TaskError`），原文进「复制错误报告」。
-            `w-full` 让它独占一行（借用 meta 行的 flex-wrap，不再挤在读数中间）。
+            BUG-975：**行内不陈述错误内容**（原文和摘要都不行）。
+            上一版在这里铺了 `w-full` 的摘要行 ⇒ 每一条失败任务都多一行文字，
+            用户裁定「5 行变成了常规，把部分问题改成全部出问题」。
+            现在错误只走行尾一枚图标（`errorReport` = 复制报告）与明细 Sheet（主动索取）。
           */}
-          {latest.error && (
-            <div className="w-full">
-              <TaskError error={latest.error} variant="inline" testId="ingest-group-error" />
-            </div>
-          )}
           {/*
             BUG-295：重启把 running 降级成 interrupted 这件事必须说出来。后端大多数
             情况已把原因写进 error（上面那条），但老记录 / 迁移前的中断行可能是空的
@@ -387,6 +379,20 @@ export function IngestGroupRow({
       }
       actions={actions}
       actionsTestId="ingest-group-actions"
+      /*
+        BUG-975：只给**当前确实是失败/中断**的任务报告入口。
+        历史残留 `error`（比如取消后 error 字段没清）不再让行看起来在报错 ——
+        「失败过」不是「现在失败」，把两者混起来正是上一版「全部行都出问题」的来源。
+      */
+      errorReport={
+        latest.error && (latest.status === 'failed' || latest.status === 'interrupted')
+          ? {
+              raw: latest.error,
+              title: t('download.ingest.copyErrorReport'),
+              testId: 'ingest-group-error-report',
+            }
+          : undefined
+      }
       sheet={
         sheetOpen ? (
           <IngestDetailSheet

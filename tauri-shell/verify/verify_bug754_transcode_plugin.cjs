@@ -302,11 +302,20 @@ async function api(base, p, method = 'GET', body = null) {
       await page.evaluate(() => {
         document.querySelector('[data-testid="transcode-refresh"]')?.click()
       })
-      await sleep(1500)
-      const shown = await page.evaluate(
-        (jid) => !!document.querySelector(`[data-testid="transcode-job-${jid}"]`),
-        job.id,
-      )
+      /*
+       * 刷新走 lane（异步 fetch + 签名比对 + 渲染），固定 1500ms 在机器繁忙时会假红
+       * （2026-11-13 实测：同一代码两次跑，一次 FAIL 一次 PASS —— 判据没错，等待点错）。
+       * 改成轮询等待（上限 10s）：判据仍是「任务行必须在 DOM」，只是等在正确的时间点上。
+       */
+      let shown = false
+      for (let k = 0; k < 20; k++) {
+        shown = await page.evaluate(
+          (jid) => !!document.querySelector(`[data-testid="transcode-job-${jid}"]`),
+          job.id,
+        )
+        if (shown) break
+        await sleep(500)
+      }
       check('queue renders the finished job', shown, `job=${job.id}`)
       await page.screenshot(path.join(SHOTS, '04-queue-done.png'))
     }

@@ -1,9 +1,11 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, FileWarning } from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Progress } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
 import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
+import { copyToClipboard } from '../../lib/env'
 
 /**
  * 下载列表的**唯一行骨架**（BUG-570）。
@@ -80,6 +82,17 @@ export interface TaskRowProps {
    */
   actions: TaskRowAction[]
   actionsTestId?: string
+  /**
+   * 失败行的**唯一报告出口**（BUG-975）。
+   *
+   * 行是常驻视图，**不陈述错误内容** —— 原文不行，换成中文摘要也不行：
+   * 那仍然是把系统内部失败原因推给用户，还会把单行任务行撑成两行（用户
+   * 2026-11-13「5 行变成了常规，把部分问题改成全部出问题」）。
+   *
+   * 这里只渲染一枚图标按钮（零文字）：点一下把完整报告写进剪贴板，
+   * 要**读**原因就打开明细（`onOpenDetail`，用户主动索取）。
+   */
+  errorReport?: { raw: string; title: string; testId?: string }
   /** 明细 Sheet（来源各自的明细；关闭由调用方控制） */
   sheet?: ReactNode
 }
@@ -111,6 +124,7 @@ export function TaskRow({
   meta,
   actions,
   actionsTestId,
+  errorReport,
   sheet,
 }: TaskRowProps) {
   return (
@@ -167,6 +181,8 @@ export function TaskRow({
           onClick={(e) => e.stopPropagation()}
           data-testid={actionsTestId}
         >
+          {/* BUG-975：失败行只此一枚图标（零文字）；错误内容不进布局流。 */}
+          {errorReport ? <ErrorReportButton {...errorReport} /> : null}
           {actions.map((a) => (
             <Button key={a.key} size="sm" variant="ghost" onClick={a.onClick} title={a.title} data-testid={a.testId}>
               {a.label}
@@ -197,5 +213,45 @@ export function TaskRow({
 
       {sheet}
     </div>
+  )
+}
+
+/**
+ * 错误报告的**唯一**行内入口（BUG-975）。
+ *
+ * 刻意只做「复制」不做「显示」：错误内容属系统内部信息，界面不陈述。
+ * 复制成功用图标切换（`FileWarning` → `Check`）反馈，不新增任何文字节点 ——
+ * 一旦这里出现文案，列表行就又变回「每行一段错误说明」。
+ */
+function ErrorReportButton({ raw, title, testId }: { raw: string; title: string; testId?: string }) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (timer.current) window.clearTimeout(timer.current)
+    },
+    [],
+  )
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="h-7 w-7 p-0 text-muted hover:text-fg-mid"
+      title={title}
+      aria-label={title}
+      data-testid={testId}
+      onClick={async () => {
+        if (!(await copyToClipboard(raw))) return
+        setCopied(true)
+        if (timer.current) window.clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setCopied(false), 1600)
+      }}
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+      ) : (
+        <FileWarning className="h-3.5 w-3.5" aria-hidden="true" />
+      )}
+    </Button>
   )
 }

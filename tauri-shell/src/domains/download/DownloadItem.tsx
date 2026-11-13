@@ -11,7 +11,6 @@ import { useStore } from '../../store/useStore'
 import { DownloadDetailSheet } from './DownloadDetailSheet'
 import { isTauri } from '../../lib/env'
 import { useTranslation } from '../../i18n'
-import { TaskError } from '../../components/ui/TaskError'
 import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
 import { SLOT_UNKNOWN } from '../../components/ui/value-slot'
 
@@ -212,17 +211,27 @@ export function DownloadItem({
             {formatStamp(item.updated_at ?? item.added_at)}
           </span>
           {/*
-            错误**不直出**（BUG-088/094/111 + 2026-11-13 裁定）：与 TG 入库行同一骨架、
-            同一规则 —— 行上只给有界人类摘要，原始技术串走「复制错误报告」。
+            BUG-975：这里原先铺了一行 `w-full` 摘要（BUG-974）—— 每一条失败下载都多一行
+            错误文字，用户裁定违规被「常态化」。行内不陈述错误内容，错误只在
+            `errorReport` 图标（复制报告）与明细 Sheet（主动打开）里出现。
           */}
-          {item.error && (
-            <div className="w-full">
-              <TaskError error={item.error} variant="inline" testId="download-item-error" />
-            </div>
-          )}
         </>
       }
       actions={actions}
+      /*
+        BUG-975：与入库行同一规则 —— 行内不陈述错误内容，只在当前确实失败/中断时
+        给一枚复制报告图标。历史残留 error 挂在 cancelled/completed 行上不再呈现，
+        否则整张列表看起来「每一行都出问题」。
+      */
+      errorReport={
+        item.error && (item.status === 'error' || item.status === 'interrupted')
+          ? {
+              raw: item.error,
+              title: t('download.ingest.copyErrorReport'),
+              testId: 'download-item-error-report',
+            }
+          : undefined
+      }
       sheet={sheetOpen ? <DownloadDetailSheet item={item} onClose={() => setSheetOpen(false)} /> : undefined}
     />
   )

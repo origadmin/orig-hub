@@ -21,6 +21,7 @@ import { PageEmpty, PageTemplate } from '../../shell/PageTemplate'
 import { Input } from '../../components/ui/input'
 import { TaskError } from '../../components/ui/TaskError'
 import { addPollLane, runPollLaneNow } from '../../lib/poller'
+import { copyToClipboard } from '../../lib/env'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize } from '../../lib/tgmedia'
 import { listMediaItems, type MediaItem } from '../../api/media'
@@ -1034,6 +1035,8 @@ function JobRow(props: {
 }) {
   const { t } = useTranslation()
   const { job, onCancel, onRemove, onRetry, onPlayCollection } = props
+  // BUG-975：错误报告按钮的「已复制」反馈（图标切换，不新增文字节点）。
+  const [copied, setCopied] = useState(false)
   const isCollection = job.kind === 'collection'
   const running = job.status === 'running' || job.status === 'queued'
   const pct = pctOf(job)
@@ -1142,9 +1145,33 @@ function JobRow(props: {
           {t('transcode.newItem', { id: job.newItemId })}
         </div>
       ) : null}
-      {job.error ? (
-        <div className="mt-1">
-          <TaskError variant="inline" error={job.error} testId={`transcode-job-error-${job.id}`} />
+      {/*
+        BUG-975：行内不陈述错误内容 —— 摘要同样不行（用户裁定「5 行变成了常规，
+        把部分问题改成全部出问题」）。失败/取消行只给一枚复制报告图标，
+        错误原文只进剪贴板，不占布局。
+      */}
+      {job.error && (job.status === 'failed' || job.status === 'canceled') ? (
+        <div className="mt-1 flex justify-end">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="h-7 w-7 p-0 text-muted hover:text-fg-mid"
+            title={t('download.ingest.copyErrorReport')}
+            aria-label={t('download.ingest.copyErrorReport')}
+            data-testid={`transcode-job-error-report-${job.id}`}
+            onClick={async () => {
+              if (!(await copyToClipboard(job.error ?? ''))) return
+              setCopied(true)
+              window.setTimeout(() => setCopied(false), 1600)
+            }}
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </Button>
         </div>
       ) : null}
     </div>
