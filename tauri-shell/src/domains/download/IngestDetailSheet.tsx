@@ -978,7 +978,13 @@ export function IngestDetailSheet({
               onClick={() => {
                 if (selected.size === 0 || isActive) return
                 onDownloadSelected(manifest.chatId, [...selected])
-                setSelected(new Set())
+                /*
+                 * BUG-962（用户 2026-11-13）：**不再清空选择**。
+                 * 旧实现在点击「下载选中」后立即 `setSelected(new Set())`，
+                 * 用户刚勾选的一批条目瞬间消失，无法核对「刚对哪些条目发起了下载」、
+                 * 也无法对剩余/重试项继续操作。选择是用户的临时上下文，下载动作不应销毁它。
+                 * 保留选择：勾选框仍反映用户意图，按钮是否可点由 `selected.size` 决定。
+                 */
               }}
             >
               {selected.size > 0 ? t('download.ingest.downloadSelectedN', { n: selected.size }) : t('download.ingest.downloadSelected')}

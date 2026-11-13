@@ -129,6 +129,8 @@ function MediaCardBase(props: {
    * 也不给一个点了必然报错的活按钮。
    */
   recacheBlockedReason?: string | null
+  /** BUG-963：点击卡片上的标签 ⇒ 按该标签筛选（调用点决定目标）。 */
+  onTagClick?: (tagId: number) => void
   /**
    * 「在 TG 中查看」（BUG-305）：应用内跳到 TG 插件面板并定位这条内容的来源消息。
    *
@@ -152,6 +154,7 @@ function MediaCardBase(props: {
     recacheBlockedReason = null,
     onViewInTg,
     selectionMode = false,
+    onTagClick,
   } = props
   const [poster, setPoster] = useState<string | null>(item.poster ?? null)
   const [genFailed, setGenFailed] = useState(false)
@@ -566,7 +569,11 @@ function MediaCardBase(props: {
           <p className="flex flex-wrap gap-x-1 gap-y-0.5 pt-0.5" data-testid="item-tags">
             {/* 全量展示：省略成「+N」会让标签看起来像没归档（>3 个时尤其明显）。 */}
             {item.tags.map((tag) => (
-              <TagToken key={tag.id} name={tag.name} />
+              <TagToken
+                key={tag.id}
+                name={tag.name}
+                onClick={onTagClick ? () => onTagClick(tag.id) : undefined}
+              />
             ))}
           </p>
         ) : null}

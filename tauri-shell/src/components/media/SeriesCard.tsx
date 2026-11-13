@@ -32,9 +32,11 @@ export function SeriesCard(props: {
   onSelectToggle?: (seriesId: number) => void
   /** 抽帧得到的封面回写成功（持久化到剧集，下次直接复用） */
   onCoverReady?: (seriesId: number, poster: string) => void
+  /** BUG-963：点击卡片上的标签 ⇒ 按该标签筛选（调用点决定目标）。 */
+  onTagClick?: (tagId: number) => void
 }) {
   const { t } = useTranslation()
-  const { series, tags, onOpen, onDelete, onCoverReady, selected, onSelectToggle } = props
+  const { series, tags, onOpen, onDelete, onCoverReady, selected, onSelectToggle, onTagClick } = props
   const [poster, setPoster] = useState<string | null>(series.poster ?? null)
   /** BUG-734：这个 poster 是**本地抽帧**算出来的（而不是后端派生列的原样） */
   const [posterLocal, setPosterLocal] = useState(false)
@@ -264,7 +266,11 @@ export function SeriesCard(props: {
         {series.tags.length > 0 ? (
           <p className="flex flex-wrap gap-x-1 gap-y-0.5 pt-0.5">
             {series.tags.map((tag) => (
-              <TagToken key={tag.id} name={tags.find((x) => x.id === tag.id)?.name ?? tag.name} />
+              <TagToken
+                key={tag.id}
+                name={tags.find((x) => x.id === tag.id)?.name ?? tag.name}
+                onClick={onTagClick ? () => onTagClick(tag.id) : undefined}
+              />
             ))}
           </p>
         ) : null}
