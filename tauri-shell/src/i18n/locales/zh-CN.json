@@ -1648,8 +1648,6 @@
   "media.episode.transcodeExhausted": "已停止自动重试",
   "media.episode.transcodeRetryAt": "{time} 自动重试",
   "media.episode.statePlayable": "已缓存",
-  "media.episode.statePreparing": "待优化",
-  "media.episode.statePreparingHint": "首次播放自动转码",
   "media.episode.stateProcessing": "处理中",
   "media.episode.stateError": "出问题",
   "media.episode.stateMissing": "待处理",

@@ -173,9 +173,23 @@ async function waitFor(page, sel, timeout = 25000) {
 
     if (notReadyIdx >= 0) {
       const s = states[notReadyIdx]
+      /**
+       * ★ BUG-979 判据翻转（2026-11-13，用户「能放为什么要预烤?」）。
+       *
+       * 本段注入 `streamReady: false`（模拟「H.264 代理未落盘」）。旧断言要求这一行
+       * 显示 `preparing` + 「待优化」，理由是「没代理 ⇒ 放不动」。
+       *
+       * 实测推翻了这个理由：无代理时 `/stream` 走 `x-orig-stream: live`，
+       * 首帧 1.7–4.7s、15 秒内时间轴推进 14.96s，和有代理一样流畅；真实 UI 里
+       * 拖到已转码区间也能跳转。既然用户点开就能看，把这一集标成「待优化」就是
+       * 在声称一件用户不需要做的事，而且会和眼前正在播放的画面直接矛盾。
+       *
+       * 现在的契约：**代理是否落盘不构成状态** —— 有字节即「已缓存」，
+       * 起流那几秒的等待由播放器内的瞬时提示负责（`player.preparingStream`）。
+       */
       check(
-        'B1 not-ready episode is NOT labelled cached',
-        s && s.state === 'preparing' && s.label.includes('待优化'),
+        'B1 not-ready episode (no proxy) is still labelled cached',
+        s && s.state === 'playable' && s.label.includes('已缓存'),
         s ? `state=${s.state} label=${s.label} cached=${s.cached}` : 'row missing',
       )
       // 同一行必须仍然承认「字节在盘」—— 说成「待处理」会让人以为要重新下载

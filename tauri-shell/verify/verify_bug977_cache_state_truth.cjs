@@ -179,32 +179,42 @@ async function runtime() {
   const bad = rows.filter((r) => /缓存完成但无内容|Cached but empty/.test(r.text + (r.noBytesText || '')))
   check('R2 行内无「缓存完成但无内容」', bad.length === 0, bad.map((b) => b.text).join(' | ') || 'none')
 
-  // R3 有字节 + 代理未落盘 + 无在途烤制 ⇒ 必须是「待优化(preparing)」，不得是 processing
+  // R3 有字节 + 代理未落盘 + 无在途烤制 ⇒ 就是「已缓存」。
+  //
+  // ★ BUG-979 判据迁移（2026-11-13）：这里原本要求渲染成 `preparing`（待优化），
+  //   前提是「无代理 ⇒ 放不动」。实测推翻：无代理走 `x-orig-stream: live`，
+  //   首帧 1.7–4.7s、15 秒内时间轴推进 14.96s，与有代理一样流畅。
+  //   既然用户点开就能看，`preparing` 就是界面在声称一件用户不用做的事
+  //   （用户原话「能放为什么要预烤?」），该档已删除。
   const stagnant = rows.filter((r) => {
     const ep = byId.get(r.episodeId)
     const p = probe.get(r.episodeId)
     return !!ep && ep.hasBytes === true && p && p.ready === false && (p.bakeStatus ?? null) === null
   })
   check(
-    'R3 静止态（有字节/无代理/无任务）渲染为 preparing',
-    stagnant.length > 0 && stagnant.every((r) => r.state === 'preparing'),
+    'R3 静止态（有字节/无代理/无任务）渲染为 playable',
+    stagnant.length > 0 && stagnant.every((r) => r.state === 'playable'),
     stagnant.map((s) => `ep${s.episodeId}:${s.state}`).join(', ') || 'no stagnant row',
   )
 
-  // R4 无字节的行不得声称已完成/待优化
+  // R4 无字节的行不得声称已缓存
   const noBytes = rows.filter((r) => {
     const ep = byId.get(r.episodeId)
     return !!ep && ep.hasBytes !== true
   })
   check(
-    'R4 无字节行不冒充 playable/preparing',
-    noBytes.every((r) => r.state !== 'playable' && r.state !== 'preparing'),
+    'R4 无字节行不冒充 playable',
+    noBytes.every((r) => r.state !== 'playable'),
     noBytes.map((r) => `ep${r.episodeId}:${r.state}`).join(', ') || 'none',
   )
 
-  // R5 状态词与缓存态不打架：cacheStatus=caching 的行不得说自己「已缓存」
-  const conflict = rows.filter((r) => r.cacheStatus === 'caching' && r.state === 'playable')
-  check('R5 caching 行不得显示 playable', conflict.length === 0, conflict.length ? 'conflict' : 'none')
+  // R5 `preparing` 档必须彻底退场（换任何形式渲染都算违规）
+  const ghost = rows.filter((r) => r.state === 'preparing')
+  check(
+    'R5 不再出现 preparing（待优化）',
+    ghost.length === 0,
+    ghost.map((r) => `ep${r.episodeId}`).join(', ') || 'none',
+  )
 }
 
 ;(async () => {

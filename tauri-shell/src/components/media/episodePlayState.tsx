@@ -35,7 +35,7 @@ import { useStabilizedEpisodeState } from '../../lib/episodeStateStabilizer'
  * - `missing` **待处理**：无字节、无任务、无失败 —— 还没轮到它。
  *
  * ★ 判定顺序是判据的一部分（BUG-697 第 5 次复报的根因就是顺序）：
- *   `转码失败 → **在途任务**（queued/running）→ 有字节即 playable/preparing →
+ *   `转码失败 → **在途任务**（queued/running）→ 有字节即 playable →
  *   无字节才看失败/取消 → 待处理`。
  *   旧顺序先判 `cacheBad` 再看字节，而 `done` 又被无条件映射成 `done-no-bytes`
  *   ⇒ 活库 459 集里 198 集「有字节且缓存完成」被点亮成「出问题」（48.6% 红灯是假的）。
@@ -47,7 +47,6 @@ import { useStabilizedEpisodeState } from '../../lib/episodeStateStabilizer'
  */
 export type EpPlayState =
   | 'playable'
-  | 'preparing'
   | 'processing'
   | 'error'
   | 'cancelled'
@@ -89,16 +88,35 @@ export function episodePlayState(
    * 把它渲染成「处理中 · 缓存中」= 界面在声称一件没有人在做的事，用户永远等不到头。
    *
    * 正确判据：有 `queued` / `running` 任务 ⇒ 真在处理；否则交给下面的字节判定
-   * （有字节 = `preparing` 待优化 / `playable`，这也正是 BUG-783 的裁定）。
+   * （有字节 = `playable`，见 BUG-979）。
    */
   const taskActive = task?.status === 'queued' || task?.status === 'running'
   if (taskActive) return 'processing'
-  // ③ **能直放才算「已缓存」**（★ BUG-783，用户 2026-11-04 裁定：
-  //    「只有可以直接流畅播放的这才叫已缓存. 违反基础逻辑.」）。
-  //    字节在 ≠ 放得动：实测源 MP4 的 `moov` 在文件尾部（未 faststart），
-  //    浏览器必须几乎整段下完才出第一帧。有字节但代理未落盘 ⇒ `preparing`
-  //    「待优化」，交给播放页自动预烤；老后端不下发 streamReady 时按就绪处理。
-  if (hasMediaBytes(ep)) return ep.streamReady === false ? 'preparing' : 'playable'
+  /**
+   * ★ BUG-979（用户 2026-11-13「核心是视频到底能不能放? 能放为什么要预烤?」）：
+   * **有字节就是已缓存，不再有「待优化」这一档。**
+   *
+   * 上一版在这里写 `hasMediaBytes(ep) ? (ep.streamReady === false ? 'preparing' : 'playable')`，
+   * 把「H.264 兼容代理是否落盘」这个**实现细节**升格成了用户可见状态。实测推翻了这个前提：
+   *
+   * | 场景 | 首帧 | 15s 内时间轴推进 |
+   * |---|---|---|
+   * | 有代理（`x-orig-stream: proxy`） | 1.4s | 14.96s |
+   * | 无代理（`x-orig-stream: live`） | 1.7–4.7s | 14.96s |
+   *
+   * 也就是说「没有代理」照样出画、照样不卡 —— 用户点开就能看。既然如此，
+   * 给它挂一个「待优化 · 首次播放自动转码」就是在**声称一件用户不需要做的事**
+   * （用户原话：「能放为什么要预烤? 这个逻辑不对啊」）。更糟的是它把正在流畅
+   * 播放的那一集也标成「待优化」，用户读到的信息与眼前画面直接矛盾。
+   *
+   * 代理缺席只影响**起流要等几秒**，那是播放器里的瞬时反馈（`player.preparingStream`），
+   * 不是列表行的常驻状态。行只回答一个问题：**这一集有没有内容**。
+   *
+   * 与 BUG-783 裁定的关系：那条裁定（「只有可以直接流畅播放的才叫已缓存」）的事实前提
+   * 是「源 mp4 的 moov 在尾部、浏览器要几乎整段下完才出第一帧」。现在这条路径由
+   * 服务端转码解决，有字节即可播 —— 判据随事实更新，不是推翻裁定。
+   */
+  if (hasMediaBytes(ep)) return 'playable'
   // ④ 无字节：`cancelled` 不会自己再跑，与 `failed` 必须分开说
   if (task?.status === 'cancelled') return 'cancelled'
   if (st === 'failed') return 'error'
@@ -140,14 +158,6 @@ export function playStateHint(
   const state = episodePlayState(ep, transcodeFail, cacheTasks)
   if (state === 'playable')
     return { state, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
-  // ★ BUG-783：字节已经在盘，但还不能直放 —— 不冒称「已缓存」，也不说成「待处理」
-  //（那会让人以为还要重新下载）。说清楚「点开会自动优化一次」。
-  if (state === 'preparing')
-    return {
-      state,
-      word: t('media.episode.statePreparing', undefined, '待优化'),
-      detail: t('media.episode.statePreparingHint', undefined, '首次播放自动转码'),
-    }
   if (state === 'processing') {
     const ref = episodeRecacheCandidates(ep)[0]?.ref ?? null
     const task = ref ? (cacheTasks[ref] ?? null) : null
@@ -196,7 +206,6 @@ export function playStateWord(
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
   if (st === 'playable') return t('media.episode.statePlayable', undefined, '已缓存')
-  if (st === 'preparing') return t('media.episode.statePreparing', undefined, '待优化')
   if (st === 'processing') return t('media.episode.stateProcessing', undefined, '处理中')
   if (st === 'cancelled') return t('media.episode.stateCancelled', undefined, '已取消')
   if (st === 'error')
@@ -220,7 +229,6 @@ export function playStateWord(
  */
 function toneOf(st: EpPlayState): { dot: string; text: string } {
   if (st === 'playable') return { dot: 'bg-emerald-500', text: 'text-emerald-500' }
-  if (st === 'preparing') return { dot: 'bg-sky-400', text: 'text-sky-400' }
   if (st === 'processing') return { dot: 'bg-blue-400 animate-pulse', text: 'text-blue-400' }
   if (st === 'error') return { dot: 'bg-danger', text: 'text-danger' }
   if (st === 'cancelled') return { dot: 'bg-amber-500', text: 'text-amber-500' }
@@ -273,7 +281,12 @@ export function EpisodePlayStateDot(props: {
   const csRef = episodeRecacheCandidates(ep)[0]?.ref ?? null
   const cacheStatus = resolveCacheStatus(ep, csRef ? (cacheTasks[csRef] ?? null) : null)
   const cacheWord = cacheStatusWord(cacheStatus, t)
-  const title = [hint.word, cacheWord, hint.detail].filter(Boolean).join(' · ')
+  /**
+   * BUG-533：同一属性不得两处输出。BUG-979 之前 `caching` 的词是「缓存中」，与
+   * 「已缓存」不撞；现在两条判定合流（有字节即已缓存），二者会拼成
+   * 「已缓存 · 已缓存」—— 读起来像强调，实际是重复。按内容去重，保留首次出现。
+   */
+  const title = [...new Set([hint.word, cacheWord, hint.detail].filter(Boolean))].join(' · ')
   const dot = `h-2 w-2 shrink-0 rounded-full ${tone.dot}`
   const common = {
     title,

@@ -1,5 +1,5 @@
 /**
- * BUG-818：分集播放状态在「已缓存 ↔ 待优化 / 处理中」间无规则乱跳，已缓存条目还会
+ * BUG-818：分集播放状态在「已缓存 ↔ 处理中」间无规则乱跳，已缓存条目还会
  * 自行「消失」。
  *
  * 根因（引擎侧，`download-engine/crates/orig-tg/src/media.rs:4929`）：`stream_ready` 在
@@ -8,9 +8,12 @@
  * 每次重取的瞬时磁盘态直接当真理、无任何迟滞。
  *
  * 本模块在前端加一层 last-known-wins 迟滞：已确认可播（playable）的集，只要字节仍在盘
- * （`hasBytes` 真），**不**被「stream_ready 瞬时 false」或「在传 bake 任务」这类瞬态信号
- * 降级；只有硬事实（转码失败 / 任务失败 / 取消 / 字节真的没了）才立即降级。降级信号若只是
- * 瞬态，保留上一稳定态一个短窗口，窗口内持续同一降级才接受（避免把「正在优化」误判成已回退）。
+ * （`hasBytes` 真），**不**被「在传 bake 任务」这类瞬态信号降级；只有硬事实（转码失败 /
+ * 任务失败 / 取消 / 字节真的没了）才立即降级。降级信号若只是瞬态，保留上一稳定态一个短窗口，
+ * 窗口内持续同一降级才接受。
+ *
+ * ★ BUG-979（2026-11-13）：「有字节但无代理」不再是状态（它现在就是 playable），
+ *   所以瞬态降级只剩 `processing` 一种。
  */
 import { useEffect, useRef, useState } from 'react'
 import type { EpPlayState } from '../components/media/episodePlayState'
@@ -39,9 +42,9 @@ export function decideStabilized(
   if (raw === 'error' || raw === 'cancelled') return raw
   // 升到 playable：新的稳定基线。
   if (raw === 'playable') return raw
-  // 之前就是稳定 playable，且字节仍在盘：stream_ready=false / 在传任务 属瞬态，
+  // 之前就是稳定 playable，且字节仍在盘：在传任务 属瞬态，
   // 不构成真实降级，保留 playable，除非持续超过窗口。
-  const transient = prev === 'playable' && hasBytes && (raw === 'preparing' || raw === 'processing')
+  const transient = prev === 'playable' && hasBytes && raw === 'processing'
   if (transient) {
     const since = demotionSinceMs ?? 0
     return since < holdMs ? prev : raw
@@ -50,9 +53,9 @@ export function decideStabilized(
   return raw
 }
 
-/** 降级态（会被迟滞钳住的）：preparing / processing。 */
+/** 降级态（会被迟滞钳住的）：只剩在途任务这一种。 */
 function isTransientDemotion(s: EpPlayState): boolean {
-  return s === 'preparing' || s === 'processing'
+  return s === 'processing'
 }
 
 /**

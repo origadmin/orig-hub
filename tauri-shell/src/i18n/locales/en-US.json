@@ -1645,8 +1645,6 @@
   "media.episode.transcodeExhausted": "Auto-retry stopped",
   "media.episode.transcodeRetryAt": "retry {time}",
   "media.episode.statePlayable": "Cached",
-  "media.episode.statePreparing": "Needs optimize",
-  "media.episode.statePreparingHint": "transcodes on first play",
   "media.episode.stateProcessing": "Processing",
   "media.episode.stateError": "Something is wrong",
   "media.episode.stateMissing": "Pending",
