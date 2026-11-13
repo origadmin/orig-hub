@@ -10,8 +10,8 @@ import {
 } from '../../components/InterfacePickerDialog'
 import { Switch } from '../../components/ui/switch'
 import { useStore } from '../../store/useStore'
-import { getConfig } from '../../api/daemon'
-import type { ProxyView } from '../../api/daemon'
+import { getConfig, getResolverConfig } from '../../api/daemon'
+import type { ProxyView, ResolverView } from '../../api/daemon'
 import { filenameFromUrl } from '../../lib/utils'
 import { useTranslation } from '../../i18n'
 
@@ -41,6 +41,12 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   const [classify, setClassify] = useState(settings.autoClassify)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [overwrite, setOverwrite] = useState(false)
+  // BUG-992：CDN 加速单任务覆盖。三态：跟随全局 / 强制开 / 强制关。
+  const [accelOverride, setAccelOverride] = useState<'global' | 'on' | 'off'>('global')
+  // 选中的加速源子集 id；空 = 不限定（跟随全局全部候选）。
+  const [accelSourceIds, setAccelSourceIds] = useState<string[]>([])
+  // 引擎下发的加速点清单 + 全局开关（零硬编码，按条目渲染）。
+  const [resolverView, setResolverView] = useState<ResolverView | null>(null)
   // BUG-935 第四次裁定：本对话框不提供单次覆盖入口；下载通道的三档
   // （直连 / 使用统一地址 / 独立设置）由引擎 GET /api/config 的 proxy 视图
   // 唯一决定。显示值必须回读引擎，禁止写死「沿用全局」这类假信息。
@@ -60,6 +66,13 @@ export function AddDownloadDialog({ open, onClose }: Props) {
       .catch(() => {
         // 取不到 ≠ 没有：不编造生效值，交给下面的 badge 直出不可用原因。
         setProxyView(null)
+      })
+    // BUG-992：拉加速点清单 + 全局开关（只读端点，失败不阻断弹窗）。
+    getResolverConfig()
+      .then((r) => setResolverView(r))
+      .catch(() => {
+        // 取不到 ≠ 没有：保留 null，选择块据此常显但禁用 + 直出原因。
+        setResolverView(null)
       })
   }, [open])
 
@@ -120,12 +133,19 @@ export function AddDownloadDialog({ open, onClose }: Props) {
         classify,
         overwrite,
         // 代理：不传 = 沿用 daemon 的全局代理（唯一真源，BUG-935）
+        // BUG-992：加速单任务覆盖 —— 跟随全局时不传字段，强制开/关才显式覆盖；
+        // 未勾选任何加速源时不传子集（= 候选全开）。
+        accel:
+          accelOverride === 'global' ? undefined : accelOverride === 'on',
+        accel_sources: accelSourceIds.length > 0 ? accelSourceIds : undefined,
       })
       setUrl('')
       setFilename('')
       setOutputPath('')
       setIfaces({ primary: undefined, enabledNames: [] })
       setClassify(settings.autoClassify)
+      setAccelOverride('global')
+      setAccelSourceIds([])
       onClose()
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -286,13 +306,113 @@ export function AddDownloadDialog({ open, onClose }: Props) {
             </div>
             <Switch checked={overwrite} onChange={setOverwrite} />
           </div>
+
+          {/* BUG-992 CDN 加速选择块：常显；无源时禁用 + 直出原因（取不到 ≠ 没有） */}
+          <div
+            className="rounded-md border border-border-subtle bg-surface-2/40 p-2.5"
+            data-testid="add-dialog-cdn-accel"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-fg-mid">{t('download.addDialog.cdnAccel')}</p>
+                <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+                  {t('download.addDialog.cdnAccelHint', {
+                    global: resolverView
+                      ? resolverView.enabled
+                        ? t('download.addDialog.cdnGlobalOn')
+                        : t('download.addDialog.cdnGlobalOff')
+                      : '—',
+                  })}
+                </p>
+              </div>
+              {/* 三态：跟随全局 / 强制开 / 强制关 */}
+              <div className="flex shrink-0 overflow-hidden rounded-md border border-border-subtle">
+                {(
+                  [
+                    { k: 'global', label: t('download.addDialog.cdnFollowGlobal') },
+                    { k: 'on', label: t('download.addDialog.cdnForceOn') },
+                    { k: 'off', label: t('download.addDialog.cdnForceOff') },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.k}
+                    type="button"
+                    onClick={() => setAccelOverride(opt.k)}
+                    className={`px-2 py-1 text-[11px] ${
+                      accelOverride === opt.k
+                        ? 'bg-accent text-accent-fg'
+                        : 'bg-surface text-muted hover:text-fg-mid'
+                    }`}
+                    data-testid={`add-dialog-cdn-mode-${opt.k}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 加速源多选（限定候选集） */}
+            {resolverView && resolverView.sources.length > 0 ? (
+              <div className="mt-2 space-y-1.5">
+                <p className="text-[10px] leading-relaxed text-muted">
+                  {t('download.addDialog.cdnSourcesHint')}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {resolverView.sources.map((s) => {
+                    const checked = accelSourceIds.includes(s.id)
+                    return (
+                      <label
+                        key={s.id}
+                        className={`flex cursor-pointer items-center gap-1.5 rounded border px-2 py-1 text-[11px] ${
+                          checked
+                            ? 'border-accent/60 bg-accent/10 text-fg-mid'
+                            : 'border-border-subtle bg-surface text-muted'
+                        }`}
+                        data-testid="add-dialog-cdn-source"
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-3 w-3"
+                          checked={checked}
+                          onChange={(e) =>
+                            setAccelSourceIds((prev) =>
+                              e.target.checked
+                                ? [...prev, s.id]
+                                : prev.filter((id) => id !== s.id),
+                            )
+                          }
+                        />
+                        <span className="break-all">{s.label}</span>
+                        {s.from === 'plugin' && (
+                          <span className="rounded bg-surface px-1 text-[9px] text-muted">
+                            {t('download.addDialog.cdnPluginBadge')}
+                          </span>
+                        )}
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : (
+              /* 无可用加速源：常显但禁用 + 直出原因（取不到 ≠ 没有） */
+              <div
+                className="mt-2 rounded border border-danger/30 bg-danger/10 px-2.5 py-2 text-[10px] leading-relaxed text-danger"
+                data-testid="add-dialog-cdn-empty"
+              >
+                {resolverView === null
+                  ? t('download.addDialog.cdnUnreachable')
+                  : t('download.addDialog.cdnNoSource')}
+                <p className="mt-0.5 text-muted">{t('download.addDialog.cdnNoSourceHint')}</p>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             {t('download.addDialog.cancel')}
           </Button>
-          <Button onClick={handleSubmit} disabled={submitting}>
+          <Button onClick={handleSubmit} disabled={submitting} data-testid="add-dialog-start">
             {submitting ? t('download.addDialog.submitting') : t('download.addDialog.start')}
           </Button>
         </div>

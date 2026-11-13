@@ -128,6 +128,17 @@ export interface AddDownloadRequest {
   overwrite?: boolean
   /** 本次下载代理：缺省用 daemon 配置；{mode:'direct'} 强制直连；{mode:'custom',url} 指定 */
   proxy?: { mode: 'direct' | 'system' | 'custom'; url?: string | null }
+  /**
+   * CDN 加速覆盖（BUG-992）：单任务对全局加速开关的覆盖。
+   * `undefined` = 跟随全局、`true` = 强制开启（即便全局关）、`false` = 强制关闭。
+   */
+  accel?: boolean
+  /**
+   * 加速源子集（BUG-992）：非 `undefined` 时把加速前缀限定到所选 id 列表
+   * （多选 = **限定候选集**，不是并发 N 路）。id 即 `GET /api/config/resolver`
+   * 的 `sources[].id`（= 前缀本身）。
+   */
+  accel_sources?: string[]
 }
 
 export interface DaemonStatus {

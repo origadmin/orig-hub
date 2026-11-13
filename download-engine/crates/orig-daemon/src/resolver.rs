@@ -78,19 +78,40 @@ fn mirror_source_of(cfg: &ResConfig) -> MirrorSource {
     MirrorSource::new(cfg.enabled, cfg.mirror_prefixes.clone())
 }
 
+/// 单任务加速源（BUG-992）：把全局 `ResConfig` 与弹窗的覆盖字段折叠成真正生效的
+/// `MirrorSource`。
+///
+/// - `accel`：`None` = 跟随全局、`Some(true)` = 强制开（即便全局关）、`Some(false)` = 强制关。
+/// - `accel_sources`：非 `None` 时把前缀限定到所选子集（多选 = **限定候选集**，非并发 N 路）。
+pub fn effective_mirror_source(
+    global: &ResConfig,
+    accel: Option<bool>,
+    accel_sources: Option<&[String]>,
+) -> MirrorSource {
+    let enabled = match accel {
+        Some(v) => v,
+        None => global.enabled,
+    };
+    let mut prefixes = global.mirror_prefixes.clone();
+    if let Some(subset) = accel_sources {
+        prefixes.retain(|p| subset.contains(p));
+    }
+    MirrorSource::new(enabled, prefixes)
+}
+
 /// 下载前改写直链（BUG-806 入口）。
 ///
-/// - 禁用 → None（调用方走原直连，零行为变更）。
+/// - `mirrors` 不生效（关闭 / 空）→ None（调用方走原直连，零行为变更）。
 /// - 缓存命中 → 直接返回已选直链（断点续传不换源）。
 /// - 否则派生候选 → 测速挑最快 → 命中写缓存；全败 → None（回退直连）。
-pub async fn resolve_url(st: &AppState, url: &str) -> Option<String> {
-    if !st.cfg().resolver.enabled {
+pub async fn resolve_url(st: &AppState, url: &str, mirrors: &MirrorSource) -> Option<String> {
+    if !mirrors.enabled || mirrors.mirror_prefixes.is_empty() {
         return None;
     }
     if let Some(cached) = st.resolver_cache.get(url) {
         return Some(cached);
     }
-    let candidates = derive_candidates(&mirror_source_of(&st.cfg().resolver), url);
+    let candidates = derive_candidates(mirrors, url);
     if candidates.is_empty() {
         return None;
     }
@@ -197,5 +218,32 @@ mod tests {
         let dead = vec!["http://127.0.0.1:1/https://github.com/x".to_string()];
         let none = probe_candidates(&client, &dead, 1000).await;
         assert!(none.is_none(), "全候选失败必须回退直连（BUG-806 牙齿）");
+    }
+
+    /// BUG-992：单任务覆盖折叠。
+    #[test]
+    fn effective_mirror_source_folds_override() {
+        let global = ResConfig {
+            enabled: true,
+            probe_timeout_ms: 1500,
+            mirror_prefixes: vec!["a".to_string(), "b".to_string(), "c".to_string()],
+        };
+        // 跟随全局：沿用全局 enabled + 全部前缀
+        let follow = effective_mirror_source(&global, None, None);
+        assert!(follow.enabled);
+        assert_eq!(follow.mirror_prefixes.len(), 3);
+        // 强制关：即便全局开也关闭
+        let off = effective_mirror_source(&global, Some(false), None);
+        assert!(!off.enabled);
+        // 强制开：即便全局关也开启
+        let on = effective_mirror_source(
+            &ResConfig { enabled: false, ..global.clone() },
+            Some(true),
+            None,
+        );
+        assert!(on.enabled);
+        // 限定候选集：只保留所选子集（多选=限定，非并发）
+        let subset = effective_mirror_source(&global, None, Some(&["a".to_string(), "c".to_string()]));
+        assert_eq!(subset.mirror_prefixes, vec!["a".to_string(), "c".to_string()]);
     }
 }

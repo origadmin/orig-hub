@@ -74,6 +74,15 @@ pub struct AddReq {
     /// 传 {mode:"direct"} 强制直连，{mode:"custom",url:"http://..."} 指定代理。
     #[serde(default)]
     pub proxy: Option<orig_core::protocol::ProxyConfig>,
+    /// 加速源覆盖（BUG-992）：单任务对全局加速开关的覆盖。
+    /// `None`=跟随全局、`Some(true)`=强制开（即便全局关）、`Some(false)`=强制关。
+    #[serde(default)]
+    pub accel: Option<bool>,
+    /// 加速源子集（BUG-992）：非 `None` 时把加速前缀限定到所选 id 列表
+    /// （多选 = **限定候选集**，不是并发 N 路）。id 即 `/api/config/resolver`
+    /// 的 `sources[].id`（= 前缀本身）。
+    #[serde(default)]
+    pub accel_sources: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -727,10 +736,13 @@ async fn add(
                 return;
             }
         }
-        // BUG-806：下载前 resolver 改写直链。默认关闭；开启时挑最快且支持断点的加速源，
-        // 任何失败（探测全败/超时）一律回退原直连，**绝不阻断下载**。改写结果写回记录，
-        // 使 requeue/retry 复用同一源（断点续传不换源）。
-        let download_url = crate::resolver::resolve_url(&st_b, &source_url)
+        // BUG-806 / BUG-992：下载前 resolver 改写直链。先按全局 + 弹窗覆盖折叠出
+        // 真正生效的加速源（强制开/关 + 候选集限定），任何失败（探测全败/超时）一律
+        // 回退原直连，**绝不阻断下载**。改写结果写回记录，使 requeue/retry 复用同一源
+        // （断点续传不换源）。
+        let eff_resolver =
+            crate::resolver::effective_mirror_source(&st_b.cfg().resolver, req.accel, req.accel_sources.as_deref());
+        let download_url = crate::resolver::resolve_url(&st_b, &source_url, &eff_resolver)
             .await
             .unwrap_or_else(|| source_url.clone());
         let (proto, parsed, meta) = match probe_url(&st_b, &download_url, proxy.as_ref()).await {

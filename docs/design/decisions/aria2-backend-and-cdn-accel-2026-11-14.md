@@ -301,5 +301,20 @@ P0 与 P3 可并行开工（P3 不依赖 aria2）；这正是用户「同时进�
   「抽 orig-net」是概念误用——`orig-net` 实为网卡枚举/多网卡分流 crate，与 HTTP 策略
   无关，故不混入，独立成 `http_resolve`。cargo check + 457 单测全绿，提交 `ced89a48`。
   BUG-995 裁定为 A（保持页内 TAB，布局范式对齐 tabs.md，已由 BUG-993 落地；不升为侧栏
-  第 7 个一级 TAB——违反 BUG-314 主 NAVI 数量标准化）。BUG-991 ②（daemon 只读加速点
-  端点 + installer 探测）与 BUG-992（弹窗 CDN 选择块 + AddReq 字段）待续，需运行栈集成验收。
+  第 7 个一级 TAB——违反 BUG-314 主 NAVI 数量标准化）。BUG-991 ② 已落地（daemon
+  `GET /api/config/resolver` 只读端点 + installer 经 `ORIG_DAEMON_URL` 探测接管 env、
+  失败回退直连；提交 `ee00bfc6`，460 单测绿）；插件供给源延至 BUG-988（当前仅 builtin）。
+  BUG-992（弹窗 CDN 选择块 + `AddReq` 单任务字段）待续，含前端，需运行栈集成验收。
+- 2026-11-14（施工 ②，BUG-992）：弹窗 CDN 加速选择块 + `AddReq` 单任务覆盖字段全链路落地。
+  后端：`AddReq` 增 `accel: Option<bool>`（`None`=跟随全局 / `Some(true)`=强制开 / `Some(false)`=强制关）
+  与 `accel_sources: Option<Vec<String>>`（多选=限定候选集，非并发 N 路）；`resolver.rs` 新增
+  `effective_mirror_source()` 折叠三态与候选子集，`resolve_url` 签名改为收 `&MirrorSource`；`routes.rs`
+  调用点折叠出生效加速源。`orig-daemon` 单测 110 绿（含 `effective_mirror_source_folds_override` 覆盖
+  跟随/强制关/强制开/子集限定）。前端：`AddDownloadDialog` 新增常显 CDN 块（三态档位 + 加速源多选，
+  无源时禁用+直出原因，关闭时列表保留可读），`types.ts`/`daemon.ts` 增 `accel?`/`accel_sources?` 与
+  `getResolverConfig()`，`/api/config/resolver` 纳入契约对账；双语 i18n 齐备。验收：`tauri-shell/verify/
+  verify_bug992_cdn_accel.cjs` 零依赖 CDP 真实浏览器跑通（块常显 / 三态 / 多选 / 跟随全局不传字段 /
+  强制开 `accel:true` / 强制关 `accel:false` / 子集 `accel_sources:[id]`，含装回旧实现必败反向变异），
+  截图留证 `verify_shots/bug992/`。「真实端点不可达」已在脚本内只读探测留痕（运行栈为旧 debug 构建，
+  尚未注册 991② 端点；端点形状已由 `resolver_config_value_shape_bug991` 单测覆盖）。插件供给源与选择块
+  的「安装入口」仍属 BUG-988（当前仅 builtin，无 CDN 插件可装，故选择块在空源时仅直出原因+提示，不渲染死按钮）。

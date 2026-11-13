@@ -272,6 +272,46 @@ export function removeDownload(id: string): Promise<void> {
   })
 }
 
+/**
+ * BUG-991 ② / BUG-992：只读加速点/能力端点（`GET /api/config/resolver`）。
+ *
+ * 前端零硬编码：加速源清单（`sources[]`）、全局开关（`enabled`）、探测超时都从
+ * 这里取。插件供给源（BUG-988）接入后 `sources[].from` 出现 `plugin` 条目，
+ * 前端按条目渲染、不写死来源。`healthy`/`reason` 让「取不到」与「没有」分开显示
+ * （取不到 ≠ 没有）—— 不可达时 `healthy:null` 且带 `reason`，前端不得渲染成空列表。
+ */
+export interface ResolverSource {
+  /** 稳定标识（= 加速前缀本身；`effective_mirror_source` 的 `accel_sources` 比对它）。 */
+  id: string
+  /** 展示名（界面文案真源，前端不自己写镜像站名）。 */
+  label: string
+  /** 加速前缀（改写直链时拼接在原直链前的根）。 */
+  prefix: string
+  /** 来源：`builtin` = 内置清单；`plugin` = CDN 加速插件供给（BUG-988）。 */
+  from: 'builtin' | 'plugin'
+  /** 健康度：`true` 可用 / `false` 不可用 / `null` 尚未探测或不可达（不得当 false 渲染）。 */
+  healthy: boolean | null
+  /** 不可用时原因（`healthy === false/ null` 时非空，直出界面，不编造）。 */
+  reason: string | null
+}
+
+/** `GET /api/config/resolver` 出参（纯只读，无写）。 */
+export interface ResolverView {
+  /** 全局加速开关（弹窗「跟随全局」档位的真值来源）。 */
+  enabled: boolean
+  /** 探测超时（ms）：候选源小范围 Range 测速的上限。 */
+  probe_timeout_ms: number
+  /** 内置镜像前缀（与 `sources` 同源；前端优先消费结构化的 `sources`）。 */
+  mirror_prefixes: string[]
+  /** 加速源清单（结构化；前端按条目渲染，零硬编码）。 */
+  sources: ResolverSource[]
+}
+
+/** GET /api/config/resolver — 只读加速点配置。 */
+export function getResolverConfig(): Promise<ResolverView> {
+  return request<ResolverView>('/api/config/resolver')
+}
+
 /** GET /api/interfaces — 网卡列表（{primary, secondaries}，均已含 enabled/weight） */export async function listInterfaces(): Promise<{
   primary: NetworkInterface
   secondaries: NetworkInterface[]
@@ -933,6 +973,7 @@ export type ContractProbe = {
 
 const CONTRACT_ENDPOINTS: Array<{ label: string; url: () => string }> = [
   { label: '/api/config', url: () => `${daemonBase()}/api/config` },
+  { label: '/api/config/resolver', url: () => `${daemonBase()}/api/config/resolver` },
   { label: '/api/downloads', url: () => `${daemonBase()}/api/downloads` },
   { label: '/api/activity', url: () => `${daemonBase()}/api/activity` },
   { label: '/api/files', url: () => `${daemonBase()}/api/files` },
