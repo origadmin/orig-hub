@@ -1559,6 +1559,7 @@
   "media.episode.channelCount": "{n} 声道",
   "media.episode.noAudioTrack": "无音轨",
   "media.episode.playbackDirect": "可直接播放",
+  "media.episode.playbackAudioOnly": "画面可直接解码，音频 {codec} 多数浏览器不支持 —— 播放时自动转码",
   "media.episode.playbackViaStream": "无法直接解码（{codec}），播放时自动实时转码，可边下边播",
   "media.episode.sourceLocal": "本地",
   "media.episode.sourceTg": "TG",

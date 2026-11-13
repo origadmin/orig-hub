@@ -151,6 +151,27 @@ check(
   'ItemFormat 未同步',
 )
 
+/**
+ * S11：音频编码会改变**措辞**，但不得改变**播放选路**。
+ *
+ * mp4 装 AC3 时视频是 H.264、容器是 mp4 ⇒ `isBrowserNativePlayable` 说可直放，
+ * 而多数 Chromium 内核解不了这条音轨。本轮只在信息区如实说明；把它并进
+ * `isBrowserNativePlayable` 会改变 raw/stream 走向，需要真样本实测（本机 40/40 全 aac）。
+ * 这条断言就是防止「顺手把路径也改了」—— 路径变必须有实测与单独验收。
+ */
+check(
+  'S11 音频只影响措辞（playbackAudioOnly），不改 isBrowserNativePlayable 的选路',
+  /AUDIO_NOT_DECODABLE/.test(series) &&
+    /playbackAudioOnly/.test(series) &&
+    !/audioCodec/.test(
+      mediaTs.slice(
+        mediaTs.indexOf('export function isBrowserNativePlayable'),
+        mediaTs.indexOf('export function isBrowserNativePlayable') + 600,
+      ),
+    ),
+  '音频判据渗进了 isBrowserNativePlayable',
+)
+
 // ───────────────────────── 运行时段 ─────────────────────────
 async function runtime() {
   console.log('\n[运行时] 真栈：开弹窗看这一集是什么')

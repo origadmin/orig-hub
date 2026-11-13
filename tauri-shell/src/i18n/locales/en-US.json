@@ -1559,6 +1559,7 @@
   "media.episode.channelCount": "{n} ch",
   "media.episode.noAudioTrack": "No audio track",
   "media.episode.playbackDirect": "Plays directly",
+  "media.episode.playbackAudioOnly": "Video decodes natively, but {codec} audio is not supported by most browsers — playback transcodes it",
   "media.episode.playbackViaStream": "Cannot decode natively ({codec}); playback transcodes live and starts while downloading",
   "media.episode.sourceLocal": "Local",
   "media.episode.sourceTg": "TG",
