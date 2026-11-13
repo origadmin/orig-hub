@@ -150,3 +150,12 @@
 - 守护进程路由：`download-engine/crates/orig-daemon/src/routes.rs`
 - 后端架构决策：`docs/design/decisions/module-restructure-2026-10-13/02-backend-architecture.md`
 - 媒体库 schema：`download-engine/crates/orig-media/src/schema.rs`
+
+---
+
+## 变更记录
+
+- **2026-11-14（后裁定覆盖，仅追加、不改写上文）**：§7.3 的「不要退化成外挂 aria2」与 `:133` 的「BT 也应走自研封装 librqbit 而非外挂完整客户端」，已被用户两天内的连续裁定**覆盖** —— ① `docs/design/decisions/download-landing-decoupling-2026-11-13.md` R9（2026-11-13 晚）：「aria2 只留给未实现协议 BT/磁力等，HTTP 永不走 Mode B」；② 2026-11-14 用户立项：aria2 作底层插件先撑起 BT，原生 BT 并行开发、稳定前不切换。
+  - **不变的**：§7.3 的实质约束（自研/受控引擎不能变成永久外部依赖、HTTP 内核不动）继续有效。
+  - **已变更的**：BT 的过渡后端明确为 aria2（可切换、有回退），原生 BT 为终局；施工图与冲突核对见 `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` §2.2/§2.3/§4。
+  - 上文 §7.3 / §7.4 / `:133` 原文按 BUG-082 追加节惯例保留作历史锚点，**执行时以本条为准**。

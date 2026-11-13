@@ -316,9 +316,11 @@
 | `docs/design/decisions/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` | delivery | engine+shell | decided | 2026-11-14 | 否 | 无（本轮为评估与施工契约，产品代码未动） |
 | `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
 | `docs/design/decisions/download-integrity-verification-2026-11-13.md` | download | engine+shell | decided | 2026-11-13 | 否 | 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手） |
+| `docs/design/decisions/download-landing-decoupling-2026-11-13.md` | — | — | draft | 2026-11-13 | 否 | 无 |
 | `docs/design/decisions/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
 | `docs/design/decisions/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |
 | `docs/design/decisions/episode-cover-and-layout-2026-09-29.md` | media-episode | shell | draft | 2026-09-29 | 否 | 无（本文不改动任何源码） |

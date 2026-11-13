@@ -183,6 +183,7 @@
 - `ROUND9-DESIGN-EVAL.md` — 第 9 轮设计评估
 - `TG-FILTER-DOWNLOAD-EVAL.md` — TG 过滤下载评估
 - `TG-GROUP-COVER.md` — TG 群组封面
+- `aria2-backend-and-cdn-accel-2026-11-14.md` — 下载后端双轨（aria2/原生 BT）与 CDN 加速评估 + 施工契约
 - `bittorrent-extension-assessment-2026-09-29.md` — BT 扩展评估
 - `dev-efficiency.md` — 开发效率规则
 - `download-unification-assessment-2026-10-16.md` — 下载统一评估
