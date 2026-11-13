@@ -8,10 +8,15 @@
 //! 扩展点：`provides=["resolver"]` 的插件（BUG-801/808 注册表）已被数据模型识别；
 //! 首个交付以内置等价能力为主，不为单个插件引入 JS 运行时。daemon 侧改写逻辑
 //! 保持纯 Rust，插件只作「候选源清单/优先级」的来源扩展，不改写执行路径。
+//!
+//! 候选派生 / 测速 / 客户端构建已抽到 `orig_core::http_resolve`（BUG-991），
+//! 与 installer 共用单一真源。
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use orig_core::http_resolve::{derive_candidates, probe_candidates, MirrorSource};
 
 use crate::config::ResConfig;
 use crate::state::AppState;
@@ -68,70 +73,9 @@ impl ResolverCache {
     }
 }
 
-/// 候选源派生（纯函数，便于单测）：仅对 GitHub 系直链改写为 `<prefix>/<原直链>`。
-///
-/// 对齐 FluxDown `github-accel` 的 prefix 形态；其余 host 不派生候选（保守，
-/// 避免把任意直链误送进加速源造成内容错乱）。
-pub fn derive_candidates(cfg: &ResConfig, url: &str) -> Vec<String> {
-    if !cfg.enabled || cfg.mirror_prefixes.is_empty() {
-        return Vec::new();
-    }
-    let lower = url.to_lowercase();
-    let is_target = lower.contains("github.com")
-        || lower.contains("raw.githubusercontent.com")
-        || lower.contains("githubusercontent.com")
-        || lower.contains("objects.githubusercontent.com");
-    if !is_target {
-        return Vec::new();
-    }
-    cfg.mirror_prefixes
-        .iter()
-        .map(|p| format!("{}/{}", p.trim_end_matches('/'), url))
-        .collect()
-}
-
-/// 候选源测速（纯函数，便于单测）：对每个候选发 `Range: bytes=0-1023` 探测，
-/// 挑「最快且支持断点（Accept-Ranges: bytes 或 Content-Range）」的改写直链。
-///
-/// 任一候选连接失败 / 超时 / 非 2xx / 不支持断点 → 跳过。全部失败返回 None
-/// （调用方据此走原直连）。这是 BUG-806 的「不阻断下载」牙齿所在。
-pub async fn probe_candidates(
-    client: &reqwest::Client,
-    candidates: &[String],
-    timeout_ms: u64,
-) -> Option<String> {
-    let timeout = Duration::from_millis(timeout_ms.max(200));
-    let mut best: Option<(u128, String)> = None;
-    for c in candidates {
-        let start = Instant::now();
-        let resp = client
-            .get(c)
-            .header("Range", "bytes=0-1023")
-            .timeout(timeout)
-            .send()
-            .await;
-        let elapsed = start.elapsed().as_millis();
-        let Ok(resp) = resp else {
-            continue; // 连接/超时失败：跳过该候选
-        };
-        if !resp.status().is_success() {
-            continue;
-        }
-        let supports_range = resp
-            .headers()
-            .get("accept-ranges")
-            .map(|v| v.to_str().unwrap_or("").to_ascii_lowercase().contains("bytes"))
-            .unwrap_or(false)
-            || resp.headers().get("content-range").is_some();
-        if !supports_range {
-            continue; // 不支持断点：改写会破坏断点续传，拒收
-        }
-        match &best {
-            Some((best_ms, _)) if *best_ms <= elapsed => {}
-            _ => best = Some((elapsed, c.clone())),
-        }
-    }
-    best.map(|(_, u)| u)
+/// 把 daemon 的 `ResConfig` 投影为共享 `MirrorSource`（BUG-991：跨进程各自读同一份配置）。
+fn mirror_source_of(cfg: &ResConfig) -> MirrorSource {
+    MirrorSource::new(cfg.enabled, cfg.mirror_prefixes.clone())
 }
 
 /// 下载前改写直链（BUG-806 入口）。
@@ -146,7 +90,7 @@ pub async fn resolve_url(st: &AppState, url: &str) -> Option<String> {
     if let Some(cached) = st.resolver_cache.get(url) {
         return Some(cached);
     }
-    let candidates = derive_candidates(&st.cfg().resolver, url);
+    let candidates = derive_candidates(&mirror_source_of(&st.cfg().resolver), url);
     if candidates.is_empty() {
         return None;
     }
@@ -201,29 +145,28 @@ mod tests {
         port
     }
 
-    fn cfg_with(port: u16, enabled: bool) -> ResConfig {
-        ResConfig {
+    fn src_with(port: u16, enabled: bool) -> MirrorSource {
+        MirrorSource::new(
             enabled,
-            probe_timeout_ms: 2000,
             // 测试镜像服务器把有效源挂在 `/fast` 路由下，故前缀带该段（与生产
             // `ghfast.top/<直链>` 形态同构：镜像根 + 原直链作为路径）。
-            mirror_prefixes: vec![format!("http://127.0.0.1:{port}/fast")],
-        }
+            vec![format!("http://127.0.0.1:{port}/fast")],
+        )
     }
 
     #[tokio::test]
     async fn derive_only_for_github_hosts() {
-        let cfg = cfg_with(1, true);
-        assert!(derive_candidates(&cfg, "https://github.com/o/r/releases/x.zip").len() == 1);
-        assert!(derive_candidates(&cfg, "https://example.com/x.zip").is_empty());
+        let src = src_with(1, true);
+        assert!(derive_candidates(&src, "https://github.com/o/r/releases/x.zip").len() == 1);
+        assert!(derive_candidates(&src, "https://example.com/x.zip").is_empty());
     }
 
     #[tokio::test]
     async fn picks_fast_mirror() {
         let port = spawn_mirror().await;
-        let cfg = cfg_with(port, true);
+        let src = src_with(port, true);
         let target = "https://github.com/owner/repo/releases/download/v1/file.zip";
-        let candidates = derive_candidates(&cfg, target);
+        let candidates = derive_candidates(&src, target);
         assert_eq!(candidates.len(), 1);
         let client = reqwest::Client::new();
         let chosen = probe_candidates(&client, &candidates, 2000).await;

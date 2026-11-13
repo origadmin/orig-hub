@@ -13,6 +13,11 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use orig_core::http_resolve::{
+    build_http_client, derive_candidates, probe_candidates, MirrorSource,
+};
 
 use serde_json::json;
 
@@ -122,21 +127,31 @@ async fn run_install(
 
     let part = bin.join(format!(".{id}.part"));
 
-    // 1) 下载（流式 + 进度）
-    let client = build_client(proxy)?;
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("发起下载请求失败：{e}"))?
-        .error_for_status()
-        .map_err(|e| format!("下载响应错误：{e}"))?;
-    let total = resp.content_length().unwrap_or(0);
-    {
-        let mut g = st.lock().unwrap();
-        g.total = total;
+    // 1) 解析加速直链（短超时探测 + 回退直连，绝不阻断装工具，BUG-806 牙齿）
+    let mirrors = installer_mirror_source();
+    let effective_url = resolve_install_url(proxy, &mirrors, url).await?;
+
+    // 2) 主下载（分段重试；单段超时 INSTALL_MAIN_SEGMENT_TIMEOUT_SECS，
+    //    替代原 900s 单超时，约束 §7.2 #3：候选短探测 + 主体分段重试）
+    let main_client =
+        build_http_client(proxy, Duration::from_secs(INSTALL_MAIN_SEGMENT_TIMEOUT_SECS))?;
+    let mut result: Option<(Vec<u8>, u64)> = None;
+    let mut last_err = String::new();
+    for attempt in 0..INSTALL_MAIN_MAX_ATTEMPTS {
+        match download_once(&main_client, &effective_url, &part, st).await {
+            Ok(pair) => {
+                result = Some(pair);
+                break;
+            }
+            Err(e) => {
+                last_err = format!("下载失败（第 {} 次）：{}", attempt + 1, e);
+            }
+        }
     }
-    let bytes = download_with_progress(resp, &part, st).await?;
+    let (bytes, total) = match result {
+        Some(p) => p,
+        None => return Err(last_err),
+    };
 
     // 2) 落位（ffmpeg=解 zip；yt-dlp=单 exe 改名）
     {
@@ -247,19 +262,72 @@ async fn verify_tool(id: &str, bin: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-fn build_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(900));
-    // 代理优先级：引擎配置（与 TG 链路同源）> ORIG_DOWNLOAD_PROXY env > 系统代理 env
-    // （HTTPS_PROXY/ALL_PROXY/SOCKS_PROXY 由 reqwest 默认读取）。socks5/http 皆支持。
-    let explicit = proxy
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .or_else(|| std::env::var("ORIG_DOWNLOAD_PROXY").ok().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()));
-    if let Some(p) = explicit {
-        b = b.proxy(reqwest::Proxy::all(&p).map_err(|e| format!("代理配置错误：{e}"))?);
+/// 受管组件安装的镜像探测超时（毫秒）：短超时，避免装工具被慢镜像拖死。
+const INSTALL_PROBE_TIMEOUT_MS: u64 = 5000;
+/// 主下载单段超时（秒）：替代原 900s 单超时，配合分段重试（§7.2 约束 #3）。
+const INSTALL_MAIN_SEGMENT_TIMEOUT_SECS: u64 = 300;
+/// 主下载最大尝试次数（每次独立超时，非累加）。
+const INSTALL_MAIN_MAX_ATTEMPTS: u32 = 3;
+
+/// 受管组件安装的镜像源（暂由 env `ORIG_INSTALLER_MIRRORS` 提供，逗号分隔；
+/// 后续 slice② 由 daemon 只读加速点端点接管——BUG-991 约束 #2，跨进程不得直调）。
+fn installer_mirror_source() -> MirrorSource {
+    match std::env::var("ORIG_INSTALLER_MIRRORS") {
+        Ok(v) if !v.trim().is_empty() => {
+            let prefixes = v
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            MirrorSource::new(true, prefixes)
+        }
+        _ => MirrorSource::default(),
     }
-    b.build().map_err(|e| format!("HTTP 客户端构建失败：{e}"))
+}
+
+/// 解析受管组件下载直链：有镜像配置时短超时探测候选、挑最快改写直链；
+/// 任何失败（无候选 / 探测败 / 不支持断点）一律回退原直连——绝不阻断装工具。
+async fn resolve_install_url(
+    proxy: Option<&str>,
+    mirrors: &MirrorSource,
+    url: &str,
+) -> Result<String, String> {
+    if !mirrors.enabled || mirrors.mirror_prefixes.is_empty() {
+        return Ok(url.to_string());
+    }
+    let candidates = derive_candidates(mirrors, url);
+    if candidates.is_empty() {
+        return Ok(url.to_string());
+    }
+    let probe_client =
+        build_http_client(proxy, Duration::from_millis(INSTALL_PROBE_TIMEOUT_MS))?;
+    match probe_candidates(&probe_client, &candidates, INSTALL_PROBE_TIMEOUT_MS).await {
+        Some(u) => Ok(u),
+        None => Ok(url.to_string()),
+    }
+}
+
+/// 单次下载（流式 + 进度 + 落临时文件），返回（字节, 总长度）。
+async fn download_once(
+    client: &reqwest::Client,
+    url: &str,
+    part: &std::path::Path,
+    st: &Arc<Mutex<InstallProgress>>,
+) -> Result<(Vec<u8>, u64), String> {
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("发起下载请求失败：{e}"))?
+        .error_for_status()
+        .map_err(|e| format!("下载响应错误：{e}"))?;
+    let total = resp.content_length().unwrap_or(0);
+    {
+        let mut g = st.lock().unwrap();
+        g.total = total;
+    }
+    let bytes = download_with_progress(resp, part, st).await?;
+    Ok((bytes, total))
 }
 
 #[cfg(test)]
