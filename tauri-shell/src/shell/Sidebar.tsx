@@ -56,10 +56,13 @@ interface Props {
     series: number
     tags: number
     /**
-     * 各分类子项计数（BUG-456）。键 = `FILE_CATEGORIES` 的值；**缺键 = 该分类无真源**，
-     * 渲染侧不渲染数字（0 是「确认没有」的断言，缺键是「没有数可陈」）。
+     * 各分类子项计数（BUG-456 / BUG-999）。键 = `FILE_CATEGORIES` 的**全部六类**；
+     * 六类都已有同源真源（doc/archive/other 共用 `LibraryStats.files`），
+     * 不再允许「库里有数据、侧栏却缺键」。缺键只可能是老后端没下发 ⇒ 无数据可陈。
      */
     byCategory?: Record<string, number>
+    /** 收藏剧集数（BUG-999）：引擎 `LibraryStats.favorites`，与收藏 TAB 同源。 */
+    favorites?: number
   }
   /**
    * 注册表驱动的插件页（BUG-848 §3.4）：`id` 来自 `/api/config.plugins[]`，
@@ -192,8 +195,16 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
     <p className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-muted">{children}</p>
   )
 
-  const Count = ({ n }: { n: number }) =>
-    n > 0 ? (
+  /**
+   * 一级行的计数徽标（BUG-999 口径）：**只要真源存在就渲染，含 0**。
+   *
+   * 旧口径是 `n > 0` 才渲染，与相邻子项「无条件渲染 0」并存，导致同一列里
+   * 「有的有数字、有的没有」——用户 2026-11-14 明确：问题不是 0 该不该显示，
+   * 而是**有数据的 TAB 拿不到数字**，不一致本身才是缺陷。
+   * 现在真假值统一成 `undefined = 无真源（不渲染）/ number = 有真源（必渲染）`。
+   */
+  const Count = ({ n }: { n?: number }) =>
+    typeof n === 'number' ? (
       <span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-soft">
         {n}
       </span>
@@ -299,8 +310,9 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
                 className={childCls(isNavChildActive(view, fmode, dlFilter, { fmode: 'cat:video' }))}
               >
                 <span className="min-w-0 flex-1 truncate text-left">{t('files.cat.video')}</span>
-                {/* 数字与分类视图同源（BUG-456）：有真源才渲染，缺键/0 不渲染。 */}
-                {counts.byCategory?.video ? (
+                {/* 数字与分类视图同源（BUG-456）：真源存在就渲染（含 0），
+                    只有 `undefined`（老后端未下发）才不渲染（BUG-999 口径）。 */}
+                {typeof counts.byCategory?.video === 'number' ? (
                   <span className="shrink-0 text-[10px] text-muted">{counts.byCategory.video}</span>
                 ) : null}
               </button>
@@ -315,8 +327,8 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
                   className={childCls(isNavChildActive(view, fmode, dlFilter, { fmode: `cat:${cat}` }))}
                 >
                   <span className="min-w-0 flex-1 truncate text-left">{t(CATEGORY_KEY[cat])}</span>
-                  {/* 同上：仅在该分类有真源计数时渲染（BUG-456）。 */}
-                  {counts.byCategory?.[cat] ? (
+                  {/* 同上（BUG-999）：六类都有同源真源，存在即渲染（含 0）。 */}
+                  {typeof counts.byCategory?.[cat] === 'number' ? (
                     <span className="shrink-0 text-[10px] text-muted">{counts.byCategory[cat]}</span>
                   ) : null}
                 </button>
@@ -443,9 +455,8 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
             >
               <span className="shrink-0">{SeriesIcon}</span>
               <span className="min-w-0 flex-1 truncate text-left">{t('nav.library')}</span>
-              {counts.series > 0 ? (
-                <span className="shrink-0 text-[10px] text-muted">{counts.series}</span>
-              ) : null}
+              {/* BUG-999：真源存在就渲染（含 0），与下方子项同一口径。 */}
+              <Count n={counts.series} />
             </button>
             <button
               onClick={() => setSeriesOpen((o) => !o)}
@@ -481,8 +492,12 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
               <span className="min-w-0 flex-1 truncate text-left">
                 {t('media.series.favoritesFilter')}
               </span>
-              {/* 不渲染计数：`counts` 无收藏真源（缺键 = 没有数可陈，BUG-456 同判据）。
-                  编造一个「侧栏自己数」的徽标违反 BUG-125/133 同源纪律。 */}
+              {/* BUG-999：收藏计数由引擎 `LibraryStats.favorites` 给出，与
+                  `GET /api/media/series?favorite=1` 同一真源（不许侧栏自己数一遍）。
+                  真源存在就渲染（含 0），与其余分类子项一致。 */}
+              {typeof counts.favorites === 'number' ? (
+                <span className="shrink-0 text-[10px] text-muted">{counts.favorites}</span>
+              ) : null}
             </button>
           </div>
         )}

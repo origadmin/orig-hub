@@ -10820,7 +10820,22 @@ impl Store {
             audios: self
                 .count_one("SELECT COUNT(*) FROM media_item WHERE kind = 'audio'", ())
                 .await?,
+            // BUG-999：侧栏 doc/archive/other 三个分类视图共用 `kind='file'` 这一份
+            // 列表（`CATEGORY_TO_KIND` 三落 file），此处给它们一个**同源计数真源**。
+            // 三者显示同一个数不是编造 —— 点进去本来就是同一份内容。
+            files: self
+                .count_one("SELECT COUNT(*) FROM media_item WHERE kind = 'file'", ())
+                .await?,
             series: self.count_one("SELECT COUNT(*) FROM media_series", ()).await?,
+            // BUG-999：收藏侧栏 TAB 的计数与 `GET /api/media/series?favorite=1`
+            // 同一真源（该端点的 post-filter 就是 `s.favorite`）。不许侧栏自己
+            // 拿分页剧集列表 filter 一遍当总数（BUG-125/133 同源纪律）。
+            favorites: self
+                .count_one(
+                    "SELECT COUNT(*) FROM media_series WHERE favorite = 1",
+                    (),
+                )
+                .await?,
             tags: self.count_one("SELECT COUNT(*) FROM media_tag", ()).await?,
             total_size: self
                 .count_one("SELECT COALESCE(SUM(size), 0) FROM media_item", ())
@@ -10912,7 +10927,18 @@ pub struct LibraryStats {
     pub videos: i64,
     pub photos: i64,
     pub audios: i64,
+    /// `kind='file'` 的条目数（BUG-999）。侧栏 `doc`/`archive`/`other` 三个分类
+    /// 落的是同一份 `kind='file'` 列表，故三者共用这一个真值。
+    ///
+    /// 为什么必须补：此前 `LibraryStats` 只有 videos/photos/audios，这三个分类
+    /// 「库里有数据、侧栏却没有数字可陈」—— 缺键被渲染侧当成「无数据」而不显示，
+    /// 与相邻有数字的 TAB 形成不一致。0 是「确认没有」，缺键是「没有数可陈」，
+    /// 两者都不该被用来掩盖一份真实存在的数据。
+    pub files: i64,
     pub series: i64,
+    /// 收藏剧集数（`media_series.favorite = 1`，BUG-999）。与收藏 TAB 的
+    /// `?favorite=1` 过滤同源；收藏是用户标记、不是派生量（BUG-613）。
+    pub favorites: i64,
     pub tags: i64,
     /// **登记值**（次口径）：`SUM(media_item.size)`，内容在源头的大小之和。
     ///
@@ -11934,6 +11960,54 @@ mod tests {
         assert_eq!(st.disk_bytes, 0, "字节没了就不得继续占用");
         assert_eq!(st.total_size, 300, "登记值不受文件系统影响");
         assert_eq!(st.on_disk_items, 0);
+    }
+
+    /// BUG-999：`library_stats()` 必须给「有数据的侧栏 TAB」提供**同源计数真源**。
+    ///
+    /// 缺陷不是「0 显不显」，而是 `doc/archive/other` 与「收藏」库里有数据、
+    /// `LibraryStats` 却没有对应字段 ⇒ 侧栏缺键 ⇒ 相邻 TAB 一个有数字一个没有。
+    ///
+    /// **反向证伪**：装回旧 struct（无 files/favorites）编译不过；把
+    /// `WHERE kind = 'file'` 换成 `'video'` ⇒ 断言①必败；把 `favorite = 1` 换成
+    /// `favorite = 0` ⇒ 断言③必败；计数若被写成常量 1，第二组断言必败。
+    #[tokio::test]
+    async fn library_stats_reports_file_kind_and_favorite_counts_bug999() {
+        let s = Store::open(tmp_db("bug999_counts")).await.unwrap();
+
+        s.upsert_media_item("local", "doc-1", "a.pdf", "file", None, None, None, None)
+            .await
+            .unwrap();
+        s.upsert_media_item("local", "vid-1", "a.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO media_series (id, title, kind, favorite, created_at, updated_at)
+                 VALUES (1, '收藏剧', 'series', 1, 1, 1),
+                        (2, '普通剧', 'series', 0, 1, 1)",
+                (),
+            )
+            .await
+            .unwrap();
+
+        let st = s.library_stats().await.unwrap();
+        assert_eq!(st.files, 1, "kind='file' 的条目必须有计数真源");
+        assert_eq!(st.videos, 1, "file 不得混进 video 计数");
+        assert_eq!(st.favorites, 1, "收藏 TAB 计数必须来自 favorite 列");
+        assert_eq!(st.series, 2, "收藏数不得替代剧集总数");
+
+        // 计数必须跟着数据变（不是写死的常量）。
+        s.upsert_media_item("local", "doc-2", "b.pdf", "file", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute("UPDATE media_series SET favorite = 0 WHERE id = 1", ())
+            .await
+            .unwrap();
+        let st2 = s.library_stats().await.unwrap();
+        assert_eq!(st2.files, 2, "多一条 file 条目，计数必须 +1");
+        assert_eq!(st2.favorites, 0, "取消收藏后计数必须归零");
+        assert_eq!(st2.series, 2, "取消收藏不删剧集");
     }
 
     /// BUG-241 Priority 2：批量 `item_ids_by_refs`——一次覆盖多个 ref，返回

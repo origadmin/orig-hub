@@ -250,6 +250,13 @@ export interface SidebarCounts {
   /** 标签数（资料库组） */
   tags: number
   /**
+   * 收藏剧集数（BUG-999）：与 `GET /api/media/series?favorite=1` 同源，
+   * 由引擎 `LibraryStats.favorites` 产出。侧栏「收藏」TAB 与相邻分类 TAB
+   * 用同一套「有真源才显」口径 —— 缺真源不渲染，不许侧栏另数一遍。
+   * **可选**：老后端不下发时按「无数据可陈」处理。
+   */
+  favorites?: number
+  /**
    * 各分类子项的**事实计数**（BUG-456）。键取 `FILE_CATEGORIES` 的值
    * （`video/music/image/doc/archive/other`），由域面板与分类视图**同一真源**上报。
    *

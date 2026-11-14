@@ -585,24 +585,35 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    */
   // BUG-456：分类计数与分类视图（`cat:<x>`）**同一真源** —— 后者按 `kind` 过滤
   // 媒体条目，故这里的数只能来自同一份按 kind 的统计（`LibraryStats`）。
-  // 无真源的分类（doc/archive/other：媒体库不登记非媒体 kind）**不填键**，
-  // 由渲染侧按「缺失 = 无数据」处理，不填 0 冒充（0 是「确认没有」的断言）。
-  const countsKey = `${stats?.items ?? ''}|${seriesTotal}|${stats?.tags ?? ''}|${stats?.videos ?? ''}|${stats?.photos ?? ''}|${stats?.audios ?? ''}`
+  // BUG-999（2026-11-14 用户裁定）：缺陷不是「0 显不显」，而是**有数据的 TAB
+  // 拿不到数**。此前只填 video/image/music，doc/archive/other 与收藏缺真源 ⇒
+  // 相邻 TAB 一个有数字一个没有。现在六类都由引擎 `LibraryStats` 给出：
+  // doc/archive/other 三落 `kind='file'`（见 CATEGORY_TO_KIND），共用 `stats.files`
+  // 这一个真值 —— 三者数字相同不是编造，点进去本来就是同一份列表。
+  // 老后端不下发新字段时缺键 = 无数据可陈 ⇒ 不渲染、不伪造 0。
+  const countsKey = `${stats?.items ?? ''}|${seriesTotal}|${stats?.tags ?? ''}|${stats?.videos ?? ''}|${stats?.photos ?? ''}|${stats?.audios ?? ''}|${stats?.files ?? ''}|${stats?.favorites ?? ''}`
   useEffect(() => {
     if (!onCounts) return
     const byCategory: Record<string, number> = {}
     if (stats) {
-      if (stats.videos > 0) byCategory.video = stats.videos
-      if (stats.photos > 0) byCategory.image = stats.photos
-      if (stats.audios > 0) byCategory.music = stats.audios
+      byCategory.video = stats.videos
+      byCategory.image = stats.photos
+      byCategory.music = stats.audios
+      if (stats.files !== undefined) {
+        byCategory.doc = stats.files
+        byCategory.archive = stats.files
+        byCategory.other = stats.files
+      }
     }
     onCounts({
       files: stats?.items ?? 0,
       series: seriesTotal,
       tags: stats?.tags ?? 0,
+      // BUG-999：收藏 TAB 的计数与 `?favorite=1` 同源，不许侧栏另数一遍。
+      favorites: stats?.favorites ?? 0,
       byCategory,
     })
-    // countsKey 是上面三个值的组合：变了的才推（eslint 需要显式依赖）
+    // countsKey 是上面各真值的组合：变了的才推（eslint 需要显式依赖）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onCounts, countsKey])
 

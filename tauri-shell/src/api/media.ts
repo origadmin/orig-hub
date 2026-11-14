@@ -618,6 +618,14 @@ export interface LibraryStats {
   videos: number
   photos: number
   audios: number
+  /**
+   * `kind='file'` 条目数（BUG-999）：侧栏 `doc`/`archive`/`other` 三个分类
+   * 共用这同一份列表，故三者共用一个真值。**可选**：老后端不下发时按
+   * 「无真源」处理 —— 不渲染、不伪造 0。
+   */
+  files?: number
+  /** 收藏剧集数（`media_series.favorite=1`，BUG-999）；同样可选，老后端缺省。 */
+  favorites?: number
   series: number
   tags: number
   totalSize: number
