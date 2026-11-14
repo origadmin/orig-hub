@@ -28,6 +28,14 @@ export function CollectionPlayer({
   const [seg, setSeg] = useState(0)
   /** BUG-996：循环模式（本视图自持、默认关）。单段走原生 loop，多段只在末尾回绕。 */
   const [loopMode, setLoopMode] = useState(false)
+  /**
+   * BUG-996 复报兜底：与 `VideoPlayer.tsx` 的 `tryAutoplay` 同源 —— WebView2 上原生
+   * `autoPlay` 在 `key={seg}` 重挂载（段间推进 / 末尾回绕）后不总自愈，会卡在
+   * 「数据到了但不起播」（用户「播完停止」的真因之一）。`canplay` 时若仍 paused
+   * 主动补播一次（消费后关掉，避免缓冲恢复时抢占用户意图）。
+   */
+  const replayPendingRef = useRef(true)
+  useEffect(() => { replayPendingRef.current = true }, [seg])
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -112,6 +120,15 @@ export function CollectionPlayer({
                 // BUG-996：序列末尾 ⇒ 回到第 1 段。key={seg} 变化重挂载 + autoPlay 从头播。
                 else if (loopMode) setSeg(0)
               }}
+              onCanPlay={(e) => {
+                // BUG-996 复报：见 `replayPendingRef` 注释。原生 autoPlay 在 WebView2 换源后
+                // 不自愈时，此处补一次起播，确保「段间连播 / 末尾回绕」真的在播而不是停在 0:00。
+                if (!replayPendingRef.current) return
+                const v = e.currentTarget
+                if (v.paused) void v.play().catch(() => {})
+                replayPendingRef.current = false
+              }}
+              onPause={() => { replayPendingRef.current = false }}
             />
             <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
               <span className="truncate" title={cur?.title}>

@@ -95,6 +95,13 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 - **失败不回绕**：`VirtualOhcPlayer.onError` 在末尾保持原样（只标记、不推进、不回绕）。
   若末尾解码失败也 `setSeg(0)`，会重播一遍失败集并再次失败 ⇒ 无限循环；循环只在正常
   `ended` 边界生效，解码失败即停，符合「探到 ≠ 能用」（BUG-714）。
+- **换源自愈兜底（2026-11-14 复报）**：两个合集播放器原本只有原生 `<video autoPlay>` +
+  `key={seg}`，**没有** `VideoPlayer.tsx` 里那套 `tryAutoplay` 补播。`VideoPlayer.tsx:1728`
+  的注释已明确「`autoPlay` 属性在 WebView2 上并不总能在换源后自愈（实测换集后 canplay）」。
+  故二者各加 `onCanPlay` 补播：`replayPendingRef` + `canplay` 时若仍 `paused` 主动
+  `play().catch`，消费后关掉；用户 `onPause` 时不抢占（不抢用户意图）；
+  `useEffect(..., [seg])` 在每次换段 / 回绕时重置 pending。该兜底是 UA 行为差异防御，
+  本机 Chromium 因 autoPlay 宽松看不出差异，靠 GUI 终验（WebView2）确认（见 §7）。
 
 ## 5. 更新频率与刷新模型（四要件之一）
 
@@ -124,21 +131,37 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 - **正向 2（多选）**：打开 N>1 条可播项、开启循环 ⇒ 第 1..N-1 条播完照旧进下一条，
   第 N 条播完回到**可播链第 1 条**从头播；混入的图片 / 无字节项不进循环序列。
 - **正向 3（默认关）**：不开循环时 `ended` 行为与改动前逐项一致。
-- **反向证伪**（必须 FAIL + exit 1）：① 把 `loopMode && sequenceLength<=1` 分支删除 ⇒ 正向 1 必红；
-  ② 把末尾 `goTo(playChain[0])` 改回空 ⇒ 正向 2 必红；③ 把 `autoPlayNext || loopMode` 改回
-  `autoPlayNext` ⇒ 「关连播、开循环」的多选用例必红。
+- **反向证伪（必须 FAIL + exit 1）**：
+  - 静态（有牙，见 `verify_bug996_loop.cjs --teeth`）：① 删 `loopMode && sequenceLength<=1`
+    分支 ⇒ 正向 1 必红；② 末尾 `goTo(playChain[0])` 改回空 ⇒ 正向 2 必红；③
+    `autoPlayNext || loopMode` 改回 `autoPlayNext` ⇒ 「关连播、开循环」多选必红；
+    ④ 撤销 `NO_PLAYED_SEGMENTS` ⇒ 渲染风暴回归必红（见下）；⑤ 撤销两合集播放器的
+    `onCanPlay` 补播 ⇒ 该契约判据必红；⑥ 撤销单条 `play().catch(() => onReplaySelf?.())`
+    ⇒ 该判据必红。
+  - **CDP 真栈反证（已实测，诚实结论）**：把生产源码还原到 HEAD（首轮实现，去掉本轮
+    `replayNonce` / `.catch` / `NO_PLAYED_SEGMENTS` / 两合集 `onCanPlay`）后，在 dev 5180
+    真实 `<video>` 上跑同一三场景探针 —— **三场景都 `resumed=true`**（Chromium 上
+    `autoPlay` 宽松，首轮实现也能续播）。即「停住」现象**在 Chromium 上不可复现**，
+    故无法在沙箱真栈把「停住」证伪。唯一**真栈可证实**的差异是渲染风暴：HEAD 控制台报
+    `Maximum update depth exceeded` 为 **A 2 次 / B 28 次 / C 54 次**，修复版归零（0/0/0）。
+    本轮在 Chromium 上能确认的是「消除渲染风暴」；`play().catch` + `replayNonce` +
+    两合集 `onCanPlay` 属针对 **WebView2 行为差异**的防御性加固，效果**交 GUI 终验确认**
+    （沙箱跑不起 WebView2）。
 - **回归**：BUG-488 立即连播、BUG-837 播完写 `cache_status`、BUG-428 `ended` 兜底、
   BUG-715 切源链、`npx tsc --noEmit`、`scripts/check-i18n-keys.py`（不得新增违规）、
   `scripts/check-docs.py`、`scripts/check_ui_entries.py`、`tauri-shell/verify/MANIFEST.md`。
-- **静态验收脚本**：`tauri-shell/verify/verify_bug996_loop.cjs` —— 常态 C1–C10 全绿；
-  `--teeth` 六组变异各起真实子进程实测 `FAIL + exit 1`（含上述 ①②③），
+- **静态验收脚本**：`tauri-shell/verify/verify_bug996_loop.cjs` —— 常态 C1–C13 全绿；
+  `--teeth` 八组变异各起真实子进程实测 `FAIL + exit 1`（含上述 ①②③④⑤⑥），
   任何一组仍全绿即脚本自身 exit 1。已登记 `MANIFEST.md`（S2）。
 - **CDP 真栈判据（2026-11-14 复报后新增，必须真跑）**：dev 5180 + 真实 `<video>` +
-  **自然 `ended`**（把 `currentTime` 推到 `duration-0.6`，有界等待），三场景各自断言：
+  **自然 `ended`**（把 `currentTime` 推到 `duration-0.6`，有界等待「等它发生」而非固定
+  sleep），三场景各自断言：**排除**隐藏的下一集预载 `<video data-testid="next-episode-preload">`
+  （它排在真实播放器前，选错元素会把「回绕后正在播」误判成「停住」）：
   A `items=1` 开循环 ⇒ `currentTime<0.5` 且 `paused=false`；
-  B `items=2, index=1` 开循环 ⇒ 回绕后 `<video>` 的 `src` 变为链首条目、`paused=false`
+  B `items=2, index=1` 开循环 ⇒ 回绕后真实 `<video>` 的 `src` 变为链首条目、`paused=false`
   （**不是**只看 `viewer.index`）；C 默认关 ⇒ 停在末尾，零回归。
-  反向证伪：去掉 `replayNonce` / 去掉 `.catch(() => onReplaySelf())` ⇒ B 或 A 必红。
+  本判据已抽成 `tauri-shell/verify/verify_bug996_loop_runtime.cjs`（常态三场景 PASS + exit 0；
+  `--teeth` 不开循环 ⇒ `resumed=false` ⇒ FAIL + exit 1），已登记 `MANIFEST.md`。
 - **本轮门禁实测**：`npx tsc --noEmit` exit 0；`check-docs.py --fix` `design=75 fail=0`；
   `check-ui-entries` 未登记集合与 HEAD 逐项相等（存量 45 / 新增 0，三个新入口均已登记）；
   `check-i18n-keys.py` 存量 14 项不变、新增 `player.loop` 双 locale 齐备且无 dangling；
@@ -152,4 +175,4 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 | 2026-11-14 | 初版：按用户裁定把循环定义为序列末尾边界行为；默认关、循环优先于 `autoPlayNext` | BUG-996 阶段评论（撤销冲突判定）；`VideoPlayer.tsx:2724-2734`、`CollectionPlayer.tsx:91-93`、`VirtualOhcPlayer.tsx:94-96` |
 | 2026-11-14 | **判据勘误**：粒度真源由 `items.length` 改为 `MediaViewer` 派生的同类可播链（与 `autoNext` 同源），回绕目标由 `items[0]` 改为 `playChain[0]`；补「失败不回绕」边界 | 实现前复核各 `openViewer` 调用：`MediaLibraryPanel.tsx:1077/:1083/:1265/:2051`、`TgPanel.tsx:1770/:1777` —— `items` 是浏览范围，含图片与无字节项（BUG-540 / BUG-444） |
 | 2026-11-14 | 落地：主播放器 / `MediaViewer` / 两个合集播放器接线、双语文案、三个 UI 入口登记、静态验收脚本入 `MANIFEST.md` | `verify_bug996_loop.cjs` 常态 10/10、`--teeth` 6/6 真实子进程 FAIL + exit 1；`npx tsc --noEmit` exit 0 |
-| 2026-11-14 | **复报修复**：回绕改为 `replayNonce` 强制重挂载（不再只写 `index`）；单条 `play()` 接 `.catch` 并回退重挂载；新增 CDP 真栈三场景判据 | 用户「开循环,播放完成后停止了」；CDP 真栈 B 场景 `viewer.index` 1→0 但 `<video>` 旧源 + `paused=true`；`Maximum update depth exceeded` 随场景 12/120/234 |
+| 2026-11-14 | **复报修复（收尾）**：① MediaViewer 回绕 `replayNonce` 强制重挂载 + `key` 变化；② 单条 `play()` 接 `.catch` → `onReplaySelf` 重挂载兜底；③ `NO_PLAYED_SEGMENTS` 稳定空数组消除 `Maximum update depth exceeded` 渲染风暴（HEAD 实测 A2/B28/C54 → 修复 0/0/0）；④ 两合集播放器补 `onCanPlay` 换源自愈兜底（`VideoPlayer.tryAutoplay` 同源）；⑤ 抽 CDP 真栈判据为 `verify_bug996_loop_runtime.cjs`，静态脚本扩 C1–C13 + 八组 teeth | 用户「开循环,播放完成后停止了」；CDP 真栈三场景在「等它发生」判据下 resumed=true（含排除预载 `<video>` 误判）；**诚实结论**：HEAD 在 Chromium 三场景亦 resumed=true，「停住」不可在 Chromium 复现，真栈唯一可证差异为渲染风暴；WebView2 兜底层交 GUI 终验 |

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../components/ui/button'
 import { daemonBase } from '../../api/daemon'
 import { fetchOhcMeta, type OhcItem, type OhcManifest } from '../../api/transcode'
@@ -27,6 +27,13 @@ export function VirtualOhcPlayer({
   const [seg, setSeg] = useState(0)
   /** BUG-996：循环模式（本视图自持、默认关）。单集走原生 loop，多集只在末尾回绕。 */
   const [loopMode, setLoopMode] = useState(false)
+  /**
+   * BUG-996 复报兜底：与 `CollectionPlayer` / `VideoPlayer.tryAutoplay` 同源。
+   * WebView2 上原生 `autoPlay` 在 `key={seg}` 重挂载后不总自愈，`canplay` 时若仍
+   * paused 主动补播一次（消费后关掉，用户主动暂停则不抢占）。
+   */
+  const replayPendingRef = useRef(true)
+  useEffect(() => { replayPendingRef.current = true }, [seg])
   const [failed, setFailed] = useState<Set<number>>(new Set())
 
   useEffect(() => {
@@ -115,6 +122,14 @@ export function VirtualOhcPlayer({
                 // BUG-996：序列末尾 ⇒ 回到第 1 集。key={seg} 变化重挂载 + autoPlay 从头播。
                 else if (loopMode) setSeg(0)
               }}
+              onCanPlay={(e) => {
+                // BUG-996 复报：见 `replayPendingRef` 注释。补一次起播确保末尾回绕真的在播。
+                if (!replayPendingRef.current) return
+                const v = e.currentTarget
+                if (v.paused) void v.play().catch(() => {})
+                replayPendingRef.current = false
+              }}
+              onPause={() => { replayPendingRef.current = false }}
               onError={() => {
                 // spec §4.6：单集解码失败 → 标记并跳过下一集，避免纯 ended 链卡死。
                 // BUG-996：末尾失败**不回绕** —— 否则失败集会被无限重播。

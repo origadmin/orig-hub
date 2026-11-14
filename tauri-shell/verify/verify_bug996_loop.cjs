@@ -29,6 +29,7 @@ const REL = {
   zh: 'tauri-shell/src/i18n/locales/zh-CN.json',
   en: 'tauri-shell/src/i18n/locales/en-US.json',
   ui: 'docs/standards/ui-entries.md',
+  doc: 'docs/design/specs/feature-playback-loop.md',
 }
 
 function read(rel) {
@@ -54,14 +55,18 @@ function loadFiles() {
 const CHECKS = [
   {
     id: 'C1',
-    name: '单条循环：ended 回本条 currentTime=0 并 play()，且在 BUG-837 写回之后',
+    name: '单条循环：ended 回本条 currentTime=0 并 play()，play() 需接 .catch → onReplaySelf 兜底，且在 BUG-837 写回之后',
     test: (f) => {
       const s = code(REL.vp, f)
       const mark = s.indexOf('void markMediaCacheStatus(itemId)')
       const branch = s.indexOf('if (loopMode && sequenceLength <= 1)')
       if (mark < 0 || branch < 0 || branch < mark) return false
-      const body = s.slice(branch, branch + 400)
-      return /v\.currentTime = 0/.test(body) && /void v\.play\(\)/.test(body) && /return/.test(body)
+      const body = s.slice(branch, branch + 500)
+      return /v\.currentTime = 0/.test(body)
+        && /v\.play\(\)/.test(body)
+        && /onReplaySelf\?\.\(\)/.test(body)
+        && /return/.test(body)
+        && !/void v\.play\(\)/.test(body)
     },
   },
   {
@@ -79,14 +84,16 @@ const CHECKS = [
   },
   {
     id: 'C4',
-    name: '序列真源 = 同类可播链，长度传给播放器；末尾 onEnded 回链首',
+    name: '序列真源 = 同类可播链，长度传给播放器；replayNonce 强制重挂载；末尾 onEnded 回链首',
     test: (f) => {
       const s = code(REL.mv, f)
       return /group\.filter\(\(i\) => i\.hasBytes !== false\)/.test(s)
         && /sequenceLength=\{playChain\.length\}/.test(s)
         && /onEnded=\{onSequenceEnd\}/.test(s)
-        && /if \(first\) goTo\(first\)/.test(s)
+        && /if \(first && String\(first\.key\) !== curKey\) goTo\(first\)/.test(s)
         && /playChain\.length <= 1\) return/.test(s)
+        && /setReplayNonce/.test(s)
+        && /:\$\{replayNonce\}/.test(s)
     },
   },
   {
@@ -159,6 +166,39 @@ const CHECKS = [
       return /h-10 w-10/.test(block) && /aria-pressed=\{loopMode\}/.test(block)
     },
   },
+  {
+    id: 'C11',
+    name: '渲染风暴防护：模块级稳定空数组 NO_PLAYED_SEGMENTS（替代每次 render 的 []）',
+    test: (f) => {
+      const s = code(REL.vp, f)
+      if (!/const NO_PLAYED_SEGMENTS/.test(s)) return false
+      return /playedSegments: \{ start: number; end: number \}\[\] = NO_PLAYED_SEGMENTS/.test(s)
+        && /playedSegments \?\? NO_PLAYED_SEGMENTS/.test(s)
+    },
+  },
+  {
+    id: 'C12',
+    name: '两合集播放器 onCanPlay 换源自愈兜底（VideoPlayer.tryAutoplay 同源）',
+    test: (f) => {
+      for (const rel of [REL.cp, REL.vo]) {
+        const s = code(rel, f)
+        if (!/replayPendingRef = useRef\(true\)/.test(s)) return false
+        if (!/onCanPlay=\{\(e\) =>/.test(s)) return false
+        if (!/replayPendingRef\.current = false/.test(s)) return false
+      }
+      return true
+    },
+  },
+  {
+    id: 'C13',
+    name: '规格 §7 反向证伪登记 onCanPlay / NO_PLAYED_SEGMENTS 两条变异',
+    test: (f) => {
+      const s = f[REL.doc]
+      return /撤销 `NO_PLAYED_SEGMENTS`/.test(s)
+        && /撤销两合集播放器的/.test(s)
+        && /`onCanPlay`/.test(s)
+    },
+  },
 ]
 
 function runChecks(files) {
@@ -183,9 +223,37 @@ const MUTATIONS = [
   {
     name: 'M2 末尾回绕改回空操作（规格 §7 ②）',
     rel: REL.mv,
-    from: 'if (first) goTo(first)',
+    from: 'if (first && String(first.key) !== curKey) goTo(first)',
     to: 'if (false) goTo(first)',
     mustRed: ['C4'],
+  },
+  {
+    name: 'M7 撤销 NO_PLAYED_SEGMENTS 声明（渲染风暴回归，规格 §7 ④）',
+    rel: REL.vp,
+    from: 'const NO_PLAYED_SEGMENTS: { start: number; end: number }[] = []',
+    to: '',
+    mustRed: ['C11'],
+  },
+  {
+    name: 'M8 合集播放器取消换源自愈兜底（规格 §7 ⑤）',
+    rel: REL.cp,
+    from: 'replayPendingRef = useRef(true)',
+    to: 'replayPendingRef = useRef(false)',
+    mustRed: ['C12'],
+  },
+  {
+    name: 'M9 虚拟合集取消换源自愈兜底（规格 §7 ⑤）',
+    rel: REL.vo,
+    from: 'replayPendingRef = useRef(true)',
+    to: 'replayPendingRef = useRef(false)',
+    mustRed: ['C12'],
+  },
+  {
+    name: 'M10 单条循环回退为裸 play()（规格 §7 ⑥）',
+    rel: REL.vp,
+    from: "if (p && typeof p.catch === 'function') p.catch(() => onReplaySelf?.())",
+    to: 'void v.play()',
+    mustRed: ['C1'],
   },
   {
     name: 'M3 循环不再优先于 autoPlayNext（规格 §7 ③）',

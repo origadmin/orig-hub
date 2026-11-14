@@ -309,7 +309,7 @@
 | `docs/design/architecture/playback-delivery-optimal-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 无（本文为评估与方案，PBD-T01~PBD-T05 均未开工） |
 | `docs/design/architecture/plugin-standalone-and-db-separation-2026-10-30.md` | governance | docs | draft | 2026-10-30 | 否 | 无 |
 | `docs/design/architecture/series-module-boundary.md` | media-episode | engine+shell | draft | — | 否 | 无 |
-| `docs/design/architecture/storage-layout.md` | media-library | engine+shell | draft | — | 否 | 无 |
+| `docs/design/architecture/storage-layout.md` | media-library | engine+shell | superseded | 2026-10-30 | 否 | organize.rs（BUG-311，已落地）；house_downloaded_bytes（方案 A 自动归仓，默认） |
 | `docs/design/architecture/store-db-split-design-2026-09-29.md` | storage | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/architecture/telegram-cache-storage-redesign.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/architecture/tg-plugin-decoupling-2026-10-30.md` | tg | engine+shell | draft | 2026-10-30 | 否 | 无 |
