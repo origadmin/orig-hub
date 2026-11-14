@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { Film, Image as ImageIcon, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Film, Image as ImageIcon, Star, Trash2 } from 'lucide-react'
 import type { MediaSeries, MediaTag } from '../../api/media'
-import { mediaItemUrl, seriesKindLabelKey } from '../../api/media'
+import { mediaItemUrl, patchSeries, seriesKindLabelKey } from '../../api/media'
+import { cn } from '../../lib/utils'
 import { coverFit } from '../../lib/mediaSources'
 import { resolveSeriesCover } from '../../lib/episodePresentation'
 import {
@@ -41,6 +42,23 @@ export function SeriesCard(props: {
   /** BUG-734：这个 poster 是**本地抽帧**算出来的（而不是后端派生列的原样） */
   const [posterLocal, setPosterLocal] = useState(false)
   const [coverFailed, setCoverFailed] = useState(false)
+  /**
+   * BUG-new：剧集墙收藏标识 + 按钮（与详情页 `SeriesDetail` 同一模型 `media_series.favorite`）。
+   * 乐观更新——先翻本地再打 PATCH，失败回滚；`series.favorite` 变化（外层刷新/换剧）时跟随。
+   * 卡片级触点此前缺失（只有详情页有星），侧栏「收藏」TAB 在墙上无从进入。
+   */
+  const [fav, setFav] = useState<boolean>(series.favorite === true)
+  useEffect(() => {
+    setFav(series.favorite === true)
+  }, [series.id, series.favorite])
+  const toggleFav = useCallback(() => {
+    const next = !fav
+    setFav(next)
+    void patchSeries(series.id, { favorite: next }).catch((e) => {
+      setFav(!next)
+      console.error('[SeriesCard] toggle favorite failed', e)
+    })
+  }, [fav, series.id])
   const cardRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -275,6 +293,24 @@ export function SeriesCard(props: {
           </p>
         ) : null}
       </div>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          toggleFav()
+        }}
+        title={fav ? t('media.series.unfavorite') : t('media.series.favorite')}
+        aria-label={fav ? t('media.series.unfavorite') : t('media.series.favorite')}
+        data-testid="series-card-favorite"
+        data-fav={fav ? 'true' : 'false'}
+        className={cn(
+          'absolute bottom-1 left-1 flex h-8 w-8 items-center justify-center rounded-md bg-black/60 text-white transition-opacity hover:bg-black/80',
+          fav ? 'opacity-100 text-amber-400' : 'opacity-0 group-hover:opacity-100',
+        )}
+      >
+        <Star className={cn('h-4 w-4', fav && 'fill-current')} aria-hidden="true" />
+      </button>
       <button
         type="button"
         onClick={onDelete}

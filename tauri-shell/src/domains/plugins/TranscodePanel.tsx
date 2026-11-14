@@ -421,14 +421,14 @@ export function TranscodePanel(props: {
 
   return (
     <>
-      <PageTemplate testId="transcode-panel">
+      <PageTemplate testId="transcode-panel" gutter={false}>
         {/*
           主工具栏 = 媒体详情同款动作行（`series-actions-row`）：
           `h-7` icon+文字、竖线分组、`border-b`。页面动作只在这里出现一次。
         */}
         <div
           data-testid="transcode-actions-row"
-          className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle/40 pb-1"
+          className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle/40 px-3 pt-2 pb-1"
         >
           <Button
             type="button"
@@ -548,7 +548,7 @@ export function TranscodePanel(props: {
         {/* ── 次工具栏：状态分段 + 并发读数（媒体详情 Tab 行同款）───────── */}
         <div
           data-testid="transcode-subbar"
-          className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-b border-border-subtle/60"
+          className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-b border-border-subtle/60 px-3"
           role="tablist"
           aria-label={t('transcode.queue')}
         >
@@ -589,7 +589,7 @@ export function TranscodePanel(props: {
 
         {/* 错误：摘要 + 复制报告（BUG-971 —— 原始技术串不进布局流）。 */}
         {actionError ? (
-          <div className="shrink-0" data-testid="transcode-error">
+          <div className="shrink-0 px-3" data-testid="transcode-error">
             <TaskError
               variant="inline"
               error={actionError}
@@ -598,7 +598,7 @@ export function TranscodePanel(props: {
           </div>
         ) : null}
         {jobsError ? (
-          <div className="shrink-0">
+          <div className="shrink-0 px-3">
             <TaskError variant="inline" tone="warn" error={jobsError} summary={t('transcode.refreshFailed')} />
           </div>
         ) : null}
@@ -606,7 +606,7 @@ export function TranscodePanel(props: {
         {/* ── 内容区：全部是转码任务（占满剩余高度 + 内滚动）────────────── */}
         <div
           data-testid="transcode-queue"
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto"
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-3"
         >
           {visibleJobs.length === 0 ? (
             <PageEmpty

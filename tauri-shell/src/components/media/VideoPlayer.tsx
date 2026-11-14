@@ -126,6 +126,12 @@ export interface VideoPlayerProps {
   /** 控制条循环开关回调；未传则不渲染开关。 */
   onToggleLoop?: () => void
   /**
+   * BUG-996 复报：`ended` 里 `play()` 被拒时的重挂载兜底。
+   * 调用方据此改 `<VideoPlayer>` 的 key，让 `autoPlay` 从头重新起播，
+   * 避免 WebView2 上「播完停在 0:00 不动」。
+   */
+  onReplaySelf?: () => void
+  /**
    * 媒体库条目 id（BUG-837）。有值时播完调用 `POST /items/:id/cache-status`
    * 把播放事实写进 `media_item.cache_status`（fire-and-forget，失败不影响播放）；
    * TG 直流条目不填。
@@ -442,12 +448,25 @@ function rememberCompatSrc(_src: string): void {
  * React 的 characterData 写入本就与之等频（1 次/秒），无需再降到 DOM 层。
  * 进度条（更高频、需要条宽）走 `PlayerProgressBar` 的 ref + 直接写 DOM。
  */
+/**
+ * BUG-996 复报：**稳定**的空可播区间。
+ *
+ * 原来 `useMediaClock` / `PlayerTimeText` 的默认参数写作 `= []`，且 PiP 关闭时
+ * `secondary?.playedSegments ?? []` 也会现造一个 —— 每次渲染都是新数组引用。
+ * 该数组在 effect 依赖表里，于是 effect 每次重跑 ⇒ 立即 `onTime()` / `onDur()`
+ * ⇒ `setCurrentTime` / `setDuration` ⇒ 再渲染 ⇒ 再新数组 ⇒ React
+ * `Maximum update depth exceeded`，并**中止更新提交**。CDP 真栈实测多选序列末尾
+ * 回绕时 `viewer.index` 已写回 0、`<video>` 却仍是旧源且 `paused=true`
+ * （用户「开循环播完停住」）。共享一个模块级空数组即可让依赖稳定。
+ */
+const NO_PLAYED_SEGMENTS: { start: number; end: number }[] = []
+
 function useMediaClock(
   videoRef: React.RefObject<HTMLVideoElement | null>,
   timeScale = 1,
   contentOffset = 0,
   contentDuration: number | null = null,
-  playedSegments: { start: number; end: number }[] = [],
+  playedSegments: { start: number; end: number }[] = NO_PLAYED_SEGMENTS,
   usePlayedAxis = false,
   anchor = 0,
 ) {
@@ -501,7 +520,7 @@ function PlayerTimeText({
   contentOffset = 0,
   contentDuration = null,
   secondary = null,
-  playedSegments = [],
+  playedSegments = NO_PLAYED_SEGMENTS,
   usePlayedAxis = false,
   anchor = 0,
 }: {
@@ -556,7 +575,7 @@ function PlayerTimeText({
     secondary?.timeScale ?? timeScale,
     secondary?.offset ?? 0,
     secondary?.total ?? null,
-    secondary?.playedSegments ?? [],
+    secondary?.playedSegments ?? NO_PLAYED_SEGMENTS,
     !!secondary,
     secondary?.anchor ?? 0,
   )
@@ -1485,6 +1504,7 @@ export function VideoPlayer({
   loopMode = false,
   sequenceLength = 1,
   onToggleLoop,
+  onReplaySelf,
   itemId,
   onFatal,
   hasVideoTrack = true,
@@ -2745,7 +2765,15 @@ export function VideoPlayer({
       const v = videoRef.current
       if (v) {
         v.currentTime = 0
-        void v.play()
+        // BUG-996 复报：裸 `void v.play()` 在 WebView2 的 ended 处理器里被拒时会
+        // 静默停在 0:00（用户「播完停止、没回开头继续播」）。Promise 必须接住，
+        // 失败就交给调用方改 key 重挂载，由 autoPlay 从头重新起播。
+        try {
+          const p = v.play()
+          if (p && typeof p.catch === 'function') p.catch(() => onReplaySelf?.())
+        } catch {
+          onReplaySelf?.()
+        }
       }
       return
     }
@@ -2756,7 +2784,7 @@ export function VideoPlayer({
       return
     }
     onEnded?.()
-  }, [nextUp, autoPlayNext, onPlayNext, onEnded, itemId, loopMode, sequenceLength])
+  }, [nextUp, autoPlayNext, onPlayNext, onEnded, itemId, loopMode, sequenceLength, onReplaySelf])
 
   /**
    * BUG-428：live 转码流上 `ended` 不可靠，用真源总时长兜底判定「真的播完了」。

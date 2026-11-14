@@ -1448,6 +1448,7 @@
   "tg.monitorOff": "Not monitored",
   "tg.monitorArchive": "Auto-archive",
   "tg.linkTag": "Link",
+  "tg.linkAlbumGroup": "Album group",
   "tg.linkOpenInApp": "Open in app",
   "tg.linkOpenOriginal": "Original",
   "tg.linkIngest": "Cache & ingest",

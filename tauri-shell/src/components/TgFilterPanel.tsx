@@ -63,6 +63,11 @@ interface Props {
     /** BUG-883：入库弹窗选定的批级内容类型；无 UI 的纯 API 调用方缺省 `main` */
     contentType?: ContentType
   } | null>
+  /**
+   * BUG-994-b：命中 → 应用内定位（切频道 + 定位消息），复用宿主的 `onBubbleOpenLink`。
+   * 收集规则命中此前只有外链、缺这条回源通道（搜索态同理已接）。
+   */
+  onOpenContent?: (channelId: number, messageId: number) => void
 }
 
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
@@ -138,7 +143,7 @@ function unitTitle(u: HitUnit): string {
   return t('tg.albumN', { n: u.members.length })
 }
 
-export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle }: Props) {
+export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle, onOpenContent }: Props) {
   const [hits, setHits] = useState<TgMonitorFilterHit[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -700,6 +705,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                         date: u.members[0].date,
                         downloaded: u.members[0].downloaded,
                       }}
+                      onOpenContent={onOpenContent}
                       caption={u.members[0].caption}
                       status={
                         u.members[0].downloaded ? (

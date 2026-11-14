@@ -103,6 +103,8 @@ import { resolveTgSwitch } from '../lib/tgState'
 // BUG-457：回溯进度按天切片（复用既有 backfillUntil / oldestMessageDate，不新增端点）
 import { backfillDays } from '../lib/tgBackfill'
 import { TgThumb } from './tg/TgThumb'
+/* BUG-1003 P0：卡片外壳 / 缩略图 / meta 次序的单一真源（两面共用）。 */
+import { TgThumbImage, TG_CARD_RADIUS, tgCardClass } from './tg/TgCard'
 import { TgHitDetail, TgHitRow, hitTitleOf } from './tg/TgHitUnit'
 import {
   ALBUM_MAX_TILES,
@@ -3665,6 +3667,11 @@ export function TgPanel(
               void refreshFilters()
             }}
             onChooseIngestTitle={chooseIngestTitle}
+            /* BUG-994-b：收集规则命中的「在 TG 中查看」此前是死按钮 —— 面板已声明
+               onOpenContent 并下传给 TgHitDetail，但宿主没接，prop 恒 undefined ⇒
+               `{onOpenContent ? … : null}` 把按钮整块摘掉。复用与链接卡/查询命中
+               同一个 onBubbleOpenLink（setLocateReq + channel:<id>），不新造跳转链。 */
+            onOpenContent={onBubbleOpenLink}
           />
         ) : tgMode === 'search' ? (
           <>
@@ -3764,6 +3771,7 @@ export function TgPanel(
                                 caption={hit.caption}
                                 status={stateChip}
                                 progress={singleProgress.get(hit.messageId)}
+                                onOpenContent={onBubbleOpenLink}
                                 belowCaption={
                                   /* BUG-544-B：正文里的 t.me 链接卡照常给（应用内定位） */
                                   <LinkEmbeds
@@ -4059,7 +4067,8 @@ export function TgPanel(
                 {locatedMsg && locatedMsg.chatId === selectedChannel.id ? (
                   <div
                     className={cn(
-                      'mx-1.5 mt-1.5 rounded-lg border p-2 transition-colors',
+                      TG_CARD_RADIUS,
+                      'mx-1.5 mt-1.5 border p-2 transition-colors',
                       highlightKey === locatedMsg.key
                         ? 'border-accent bg-accent/10'
                         : 'border-accent/40 bg-accent/5',
@@ -4071,10 +4080,10 @@ export function TgPanel(
                     <p className="text-[11px] text-accent">{t('tg.locatedFromTg')}</p>
                     <div className="mt-1 flex gap-2">
                       <span className="flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded bg-surface-2">
-                        <img
-                          src={tgThumbUrl(locatedMsg.chatId, locatedMsg.messageId)}
-                          alt=""
-                          className="h-full w-full object-contain"
+                        <TgThumbImage
+                          channelId={locatedMsg.chatId}
+                          messageId={locatedMsg.messageId}
+                          className="h-full w-full"
                         />
                       </span>
                       <div className="min-w-0 flex-1">
@@ -4339,7 +4348,15 @@ const LinkEmbeds = memo(function LinkEmbeds({
             key={url}
             data-testid="tg-link-embed"
             data-origin="link"
-            className="flex gap-2 rounded-lg border border-border-subtle bg-surface-2/60 p-2"
+            /* BUG-994-a：被引用帖子属于相册时带上组主键（后端 link_preview 已填
+               group_id）。此前前端拿到的一直是 undefined，链接卡无法表达
+               「这条属于一个相册组」，整组入库链也就无从触发。可断言。 */
+            data-group-id={p.item.groupId ?? undefined}
+            className={cn(
+              'flex gap-2 border border-border-subtle bg-surface-2/60 p-2',
+              /* BUG-1003 P0：嵌套卡只统一圆角（背景/内距的层级差异是有意的） */
+              TG_CARD_RADIUS,
+            )}
           >
             {/* ★ BUG-769：第 4 套缩略写法（h-16 w-24 裸 img）并入唯一原语 TgThumb
                 （图 1:1 / 视频 16:9 / ▶ 角标），点开即放大；直接入库入口见下方动作区。 */}
@@ -4356,6 +4373,15 @@ const LinkEmbeds = memo(function LinkEmbeds({
               <span className="flex items-center gap-1 text-[12px] text-muted">
                 <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span className="shrink-0">{t('tg.linkTag')}</span>
+                {p.item.groupId ? (
+                  <span
+                    className="shrink-0 rounded bg-accent/10 px-1 text-[11px] text-accent"
+                    data-testid="tg-link-group-tag"
+                    title={p.item.groupId}
+                  >
+                    {t('tg.linkAlbumGroup')}
+                  </span>
+                ) : null}
                 <span className="truncate">· {title}</span>
               </span>
               {body ? (
@@ -4669,12 +4695,14 @@ const MessageBubble = memo(function MessageBubble(props: {
       data-tg-highlight={highlighted ? 'true' : undefined}
     >
       <div
-        className={cn(
-          'rounded-2xl rounded-tl-md border bg-surface p-2.5 shadow-sm',
-          /* BUG-727：展开详情独占一行，不需要聊天流那 12% 的呼吸位 */
-          full ? 'w-fit max-w-full' : 'max-w-[88%]',
-          // BUG-305：定位高亮只做「描边」一层 —— 不改布局、不抢内容的戏
-          highlighted ? 'border-accent ring-2 ring-accent/70' : 'border-border-subtle',
+        /* BUG-1003 P0：外壳改吃单一契约 TG_CARD_SHELL（圆角/边框/背景/内距与入库面一致）。
+           data-testid 是气泡外壳的稳定锚点 —— 此前验收脚本靠 `.rounded-2xl` 样式类
+           定位，统一圆角后会静默全灭（BUG-604 同型：样式类不是契约）。 */
+        data-testid="tg-bubble-shell"
+        className={tgCardClass(
+          /* 聊天流形状语言保留：对侧呼吸位（BUG-727 展开详情用 full 取消） */
+          cn('shadow-sm', full ? 'w-fit max-w-full' : 'max-w-[88%]'),
+          highlighted,
         )}
       >
         {sideLayout ? (
@@ -6013,7 +6041,11 @@ function FilterCacheDialog(props: {
                     value={startNo}
                     onChange={(e) => setStartNo(e.target.value.replace(/[^\d]/g, ''))}
                     inputMode="numeric"
-                    className="h-7 w-20 text-[12px]"
+                    /* ★ 与「季号」自定义框同源（BUG-927/955 模板出口）：小尺寸走 `inline`
+                       变体（h-[19px]/11px 等宽）。漏写则回落默认 `sm`（32px/14px），在 11–12px
+                       紧凑行里明显过高 —— 用户 2026-11-14 指出的「起始集号输入框脱离」。 */
+                    variant="inline"
+                    className="w-12 text-center"
                     data-testid="tg-filter-cache-num-start"
                   />
                 </label>
@@ -6335,11 +6367,9 @@ const AlbumBubble = memo(function AlbumBubble(props: {
       data-message-keys={items.map((it) => it.key).join(' ')}
     >
       <div
-        className={cn(
-          'max-w-[88%] rounded-2xl rounded-tl-md border bg-surface p-2.5 shadow-sm',
-          // BUG-305：定位高亮只做「描边」一层（同 MessageBubble）
-          highlighted ? 'border-accent ring-2 ring-accent/70' : 'border-border-subtle',
-        )}
+        /* BUG-1003 P0：与 MessageBubble 同一个外壳契约 + 同一个稳定锚点。 */
+        data-testid="tg-bubble-shell"
+        className={tgCardClass('max-w-[88%] shadow-sm', highlighted)}
       >
         {/* 状态行：相册计数 + 缓存进度（纯文本弱化，文字归文字、按钮归按钮） */}
         <div className="mb-1.5 flex items-center gap-2 text-[12px]">
@@ -6411,11 +6441,11 @@ const AlbumBubble = memo(function AlbumBubble(props: {
                 className="relative block min-h-32 w-full overflow-hidden rounded-lg bg-surface-2"
               >
                 {coverTyp === 'photo' || coverTyp === 'video' ? (
-                  <img
-                    src={tgThumbUrl(cover.chatId, cover.messageId)}
+                  <TgThumbImage
+                    channelId={cover.chatId}
+                    messageId={cover.messageId}
                     alt={cover.caption || ''}
-                    loading="lazy"
-                    className="h-auto max-h-72 w-full object-contain"
+                    className="h-auto max-h-72 w-full"
                   />
                 ) : (
                   <span className="flex h-full w-full items-center justify-center text-2xl">
@@ -6447,11 +6477,11 @@ const AlbumBubble = memo(function AlbumBubble(props: {
                 className="relative block min-h-32 w-full overflow-hidden rounded-lg bg-surface-2"
               >
                 {coverTyp === 'photo' || coverTyp === 'video' ? (
-                  <img
-                    src={tgThumbUrl(cover.chatId, cover.messageId)}
+                  <TgThumbImage
+                    channelId={cover.chatId}
+                    messageId={cover.messageId}
                     alt={cover.caption || ''}
-                    loading="lazy"
-                    className="h-auto max-h-72 w-full object-contain"
+                    className="h-auto max-h-72 w-full"
                   />
                 ) : (
                   <span className="flex h-full w-full items-center justify-center text-2xl">
@@ -6520,11 +6550,11 @@ const AlbumBubble = memo(function AlbumBubble(props: {
                   )}
                 >
                   {typ === 'photo' || typ === 'video' ? (
-                    <img
-                      src={tgThumbUrl(it.chatId, it.messageId)}
+                    <TgThumbImage
+                      channelId={it.chatId}
+                      messageId={it.messageId}
                       alt={it.caption || ''}
-                      loading="lazy"
-                      className="h-full w-full object-contain"
+                      className="h-full w-full"
                     />
                   ) : (
                     <span className="flex h-full w-full items-center justify-center text-lg">

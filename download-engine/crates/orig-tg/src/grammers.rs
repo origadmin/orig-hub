@@ -1451,7 +1451,13 @@ impl Client for GrammersClient {
             duration,
             width,
             height,
-            group_id: None,
+            // BUG-994-a：被引用帖子属于相册时带上**组主键**（与 `messages` /
+            // `point_message` 同源，见本文件 group_albums 段）。此前硬编码 None
+            // ⇒ 链接卡拿到的 `groupId` 恒空，前端 fromLive → filterCache →
+            // enqueue 整条组链虽有实现却永不生效（「链接渲染缺少组主键支持」）。
+            // BUG-345：group_id ~1.4e16，过界由 MediaItem 的
+            // serialize_group_id_opt 串界序列化，前端不会丢精度。
+            group_id: message.grouped_id().map(|g| g as i64),
             has_media: media_type.is_some(),
         };
         Ok(Some(LinkPreview {

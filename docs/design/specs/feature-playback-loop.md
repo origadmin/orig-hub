@@ -69,15 +69,23 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 | `loopMode?` | `boolean` | 循环模式是否开启 | `false` ⇒ **现行 `ended` 链一字不改** |
 | `sequenceLength?` | `number` | 本次打开的序列长度 | `1` ⇒ 单独进入 |
 | `onToggleLoop?` | `() => void` | 控制条开关回调 | 未传 ⇒ 不渲染开关 |
+| `onReplaySelf?` | `() => void` | `play()` 被拒时的重挂载兜底 | 未传 ⇒ 只记失败，不强制重挂载 |
 
 ### 4.2 `ended` 判定顺序（`onVideoEnded`，`VideoPlayer.tsx:2724-2734`）
 
 1. `setIsPlaying(false)` + `markMediaCacheStatus(itemId)`（BUG-837 落点**保持不变**）。
-2. `loopMode && sequenceLength <= 1` ⇒ `currentTime = 0` + `play()`，**直接 return**（不进 `nextUp` / `onEnded`）。
+2. `loopMode && sequenceLength <= 1` ⇒ `currentTime = 0` + `play()`，**直接 return**（不进
+   `nextUp` / `onEnded`）。`play()` 的 Promise **必须接 `.catch`**：拒绝或抛错时调
+   `onReplaySelf()` 让父组件改 `key` 重挂载（`autoPlay` 起播）。裸 `void v.play()` 在
+   WebView2 的 `ended` 处理器里被拒会静默停在 0:00，即用户复报的「停止了」。
 3. `nextUp && (autoPlayNext || loopMode)` ⇒ `onPlayNext()`（循环开启时优先于 `autoPlayNext`）。
-4. 否则 `onEnded()`：由 `MediaViewer` 在 `loopMode` 且 `playChain.length > 1` 时
-   `goTo(playChain[0])` ⇒ 整段循环。`autoNext` 必为 `null` 才会走到这里，
-   而链长 > 1 时当前项不可能是链首 ⇒ `goTo` 必然产生真实切集（`onIndex` 必被调用）。
+4. 否则 `onEnded()`：`MediaViewer` 在 `loopMode` 时**先递增 `replayNonce` 强制重挂载**，
+   再按需 `goTo(playChain[0])`。
+   **为什么不能只 `goTo`**（2026-11-14 复报实测）：`goTo` 只写 store 的 `index`，
+   换源 / 起播依赖整棵子树提交；CDP 真栈 B 场景实测 `viewer.index` 1→0 成功，
+   但 `<video>` 仍是旧源、`currentTime=0`、`paused=true` ⇒ 用户看到「停止」。
+   `key={`${cur.key}:${replayNonce}`}` 变化 ⇒ 全新 `<video>` + `autoPlay`，
+   不依赖父组件切集是否提交成功；即便当前已是链首（`goTo` 空操作）也能重播。
 
 ### 4.3 两个合集播放器
 
@@ -104,6 +112,10 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
    动作集由「面」决定并带显式 `surface`（BUG-768）。
 5. **不冲突再确认**：`ui-entries.md 的段间契约两行（collection-player-video / virtual-ohc-player-video）` 只描述段间推进，本规格只定义序列末尾行为；
    实现时**不改写这两行**，只新增循环开关条目。
+6. **存在 ≠ 可用（BUG-327 同型）**：循环回绕的验收判据是「`<video>` 换源 / `currentTime≈0`
+   且 `paused=false`」，**不是**「`viewer.index` 变回 0」。只写 index 不算修好。
+7. **默认零回归**：`loopMode=false` 时 `replayNonce` 不递增、`<VideoPlayer>` 的 `key`
+   恒为 `${cur.key}:0`，所有 `ended` 分支与改动前逐字等价。
 
 ## 7. 验收判据
 
@@ -121,6 +133,12 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 - **静态验收脚本**：`tauri-shell/verify/verify_bug996_loop.cjs` —— 常态 C1–C10 全绿；
   `--teeth` 六组变异各起真实子进程实测 `FAIL + exit 1`（含上述 ①②③），
   任何一组仍全绿即脚本自身 exit 1。已登记 `MANIFEST.md`（S2）。
+- **CDP 真栈判据（2026-11-14 复报后新增，必须真跑）**：dev 5180 + 真实 `<video>` +
+  **自然 `ended`**（把 `currentTime` 推到 `duration-0.6`，有界等待），三场景各自断言：
+  A `items=1` 开循环 ⇒ `currentTime<0.5` 且 `paused=false`；
+  B `items=2, index=1` 开循环 ⇒ 回绕后 `<video>` 的 `src` 变为链首条目、`paused=false`
+  （**不是**只看 `viewer.index`）；C 默认关 ⇒ 停在末尾，零回归。
+  反向证伪：去掉 `replayNonce` / 去掉 `.catch(() => onReplaySelf())` ⇒ B 或 A 必红。
 - **本轮门禁实测**：`npx tsc --noEmit` exit 0；`check-docs.py --fix` `design=75 fail=0`；
   `check-ui-entries` 未登记集合与 HEAD 逐项相等（存量 45 / 新增 0，三个新入口均已登记）；
   `check-i18n-keys.py` 存量 14 项不变、新增 `player.loop` 双 locale 齐备且无 dangling；
@@ -134,3 +152,4 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 | 2026-11-14 | 初版：按用户裁定把循环定义为序列末尾边界行为；默认关、循环优先于 `autoPlayNext` | BUG-996 阶段评论（撤销冲突判定）；`VideoPlayer.tsx:2724-2734`、`CollectionPlayer.tsx:91-93`、`VirtualOhcPlayer.tsx:94-96` |
 | 2026-11-14 | **判据勘误**：粒度真源由 `items.length` 改为 `MediaViewer` 派生的同类可播链（与 `autoNext` 同源），回绕目标由 `items[0]` 改为 `playChain[0]`；补「失败不回绕」边界 | 实现前复核各 `openViewer` 调用：`MediaLibraryPanel.tsx:1077/:1083/:1265/:2051`、`TgPanel.tsx:1770/:1777` —— `items` 是浏览范围，含图片与无字节项（BUG-540 / BUG-444） |
 | 2026-11-14 | 落地：主播放器 / `MediaViewer` / 两个合集播放器接线、双语文案、三个 UI 入口登记、静态验收脚本入 `MANIFEST.md` | `verify_bug996_loop.cjs` 常态 10/10、`--teeth` 6/6 真实子进程 FAIL + exit 1；`npx tsc --noEmit` exit 0 |
+| 2026-11-14 | **复报修复**：回绕改为 `replayNonce` 强制重挂载（不再只写 `index`）；单条 `play()` 接 `.catch` 并回退重挂载；新增 CDP 真栈三场景判据 | 用户「开循环,播放完成后停止了」；CDP 真栈 B 场景 `viewer.index` 1→0 但 `<video>` 旧源 + `paused=true`；`Maximum update depth exceeded` 随场景 12/120/234 |

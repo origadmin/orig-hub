@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Menu } from 'lucide-react'
 import { Image as ImageIcon } from 'lucide-react'
 import { Button } from './ui/button'
@@ -358,6 +358,15 @@ export function MediaViewer(props: {
   )
   /** BUG-996：循环模式（播放页自持、默认关；关时 `ended` 链与改动前逐字一致）。 */
   const [loopMode, setLoopMode] = useState(false)
+  /**
+   * BUG-996 复报：循环回绕的**重挂载令牌**。
+   * 只调 `onIndex(0)` 会写 store，但不保证 `<video>` 换源 / 起播 —— CDP 真栈实测
+   * `viewer.index` 1→0 成功而播放器仍是旧源且 `paused=true`（用户「播完停止」）。
+   * 改 key 才一定挂出全新 `<video>` + `autoPlay`，也不怕 `goTo` 空操作。
+   */
+  const [replayNonce, setReplayNonce] = useState(0)
+  const replaySelf = useCallback(() => setReplayNonce((n) => n + 1), [])
+  const toggleLoop = useCallback(() => setLoopMode((v) => !v), [])
   const curKey = cur ? String(cur.key) : ''
   const posInGroup = group.findIndex((i) => String(i.key) === curKey)
   const prevItem = posInGroup > 0 ? group[posInGroup - 1] : null
@@ -389,14 +398,18 @@ export function MediaViewer(props: {
    * BUG-996：序列末尾的边界行为 —— 循环整段。
    *
    * 单条循环由 `VideoPlayer` 内部完成（`sequenceLength <= 1` 分支直接 return，
-   * 根本不会调用 `onEnded`）。多条时只有 `autoNext === null` 才会走到这里，
-   * 而链长 > 1 时当前项必不是链首 ⇒ `goTo` 必然产生真实切集（`onIndex` 必被调用），
-   * 不会出现「已经在第 1 条、回绕变成空操作」的死角。
+   * 根本不会调用 `onEnded`），`play()` 被拒时才经 `onReplaySelf` 走重挂载。
+   *
+   * 复报修复：**先递增 `replayNonce` 强制重挂载，再按需把 index 指回链首**。
+   * 只做 `goTo(first)` 曾实测失败（store index 已变、`<video>` 旧源且 paused），
+   * 所以「回开头继续播」不依赖父组件切集是否提交成功。
    */
   const onSequenceEnd = () => {
-    if (!loopMode || playChain.length <= 1) return
+    if (!loopMode) return
+    setReplayNonce((n) => n + 1)
+    if (playChain.length <= 1) return
     const first = playChain[0]
-    if (first) goTo(first)
+    if (first && String(first.key) !== curKey) goTo(first)
   }
 
   const many = group.length > 1
@@ -960,7 +973,9 @@ export function MediaViewer(props: {
               ) : null}
             {(!needsFormat || fmt !== undefined) && (
             <VideoPlayer
-              key={String(cur.key)}
+              /* BUG-996 复报：循环回绕递增 replayNonce ⇒ 挂出全新 <video> + autoPlay。
+                 loopMode 关闭时恒为 :0，与改动前逐字等价。 */
+              key={`${String(cur.key)}:${replayNonce}`}
               src={cur.src}
               fallbackSrc={cur.fallbackSrc}
               poster={cur.poster}
@@ -974,7 +989,8 @@ export function MediaViewer(props: {
                  默认关 ⇒ 现行 `ended` 链一字不改。见 specs/feature-playback-loop.md §6。 */
               loopMode={loopMode}
               sequenceLength={playChain.length}
-              onToggleLoop={() => setLoopMode((v) => !v)}
+              onToggleLoop={toggleLoop}
+              onReplaySelf={replaySelf}
               onEnded={onSequenceEnd}
               /* BUG-490：跨集切换进控制条（与播放/暂停同级）。判据仍是**全量组**
                  （与 ←/→ 键位、侧栏 `isSelectable` 同一口径）—— 用户手动点一条

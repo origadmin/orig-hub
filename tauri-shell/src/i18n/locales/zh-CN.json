@@ -1448,6 +1448,7 @@
   "tg.monitorOff": "不监控",
   "tg.monitorArchive": "自动归档",
   "tg.linkTag": "链接",
+  "tg.linkAlbumGroup": "相册组",
   "tg.linkOpenInApp": "应用内打开",
   "tg.linkOpenOriginal": "原链接",
   "tg.linkIngest": "缓存入库",

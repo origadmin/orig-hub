@@ -1,9 +1,11 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize, fmtTime } from '../../lib/tgmedia'
 import { TgThumb } from './TgThumb'
+/* BUG-1003 P0：外壳圆角与 meta 次序改吃单一真源，与浏览面同源。 */
+import { TG_CARD_RADIUS, tgMetaOrderOf, type TgMetaField } from './TgCard'
 
 /*
  * ★ BUG-768（用户 2026-11-03 三报：「我说的是一套模板的样式,现在完全不一样.
@@ -92,10 +94,36 @@ export function TgHitRow(props: {
 }) {
   const { t } = useTranslation()
   const { item, open, onToggle, albumN, status, lead, tail, active = false, testId } = props
+  /* BUG-1003 P0：meta 字段次序由 TG_META_ORDER 单一真源驱动 —— 改契约即改两面，
+     不再靠两处 JSX 手写顺序「碰巧一致」。BUG-340 的「缺失段不渲染」口径不变。 */
+  const metaNodes: Partial<Record<TgMetaField, ReactNode>> = {
+    channel: item.channelTitle ? (
+      <span className="max-w-[45%] truncate">{item.channelTitle}</span>
+    ) : undefined,
+    type:
+      albumN != null ? (
+        <span className="font-medium text-accent">{t('tg.albumN', { n: albumN })}</span>
+      ) : (
+        <span>{hitTypeWord(item.type)}</span>
+      ),
+    size:
+      item.size && item.size > 0 ? (
+        <span className="tabular-nums">{fmtSize(item.size)}</span>
+      ) : undefined,
+    duration:
+      item.duration && item.duration > 0 ? (
+        <span className="tabular-nums">{fmtDuration(item.duration)}</span>
+      ) : undefined,
+    date: item.date != null ? <span className="tabular-nums">{fmtTime(item.date)}</span> : undefined,
+    status:
+      status ??
+      (item.downloaded ? <span className="text-success">{t('tg.downloaded')}</span> : undefined),
+  }
   return (
     <div
       className={cn(
-        'rounded-md transition-colors',
+        TG_CARD_RADIUS,
+        'transition-colors',
         active ? 'bg-surface-2/70' : 'hover:bg-surface-2/60',
       )}
     >
@@ -126,27 +154,10 @@ export function TgHitRow(props: {
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium text-fg-strong">{item.title}</p>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted">
-              {/* BUG-340：缺失段不渲染，不给 `—` 占位 */}
-              {item.channelTitle ? (
-                <span className="max-w-[45%] truncate">{item.channelTitle}</span>
-              ) : null}
-              {albumN != null ? (
-                <span className="font-medium text-accent">{t('tg.albumN', { n: albumN })}</span>
-              ) : (
-                <span>{hitTypeWord(item.type)}</span>
-              )}
-              {item.size && item.size > 0 ? (
-                <span className="tabular-nums">{fmtSize(item.size)}</span>
-              ) : null}
-              {item.duration && item.duration > 0 ? (
-                <span className="tabular-nums">{fmtDuration(item.duration)}</span>
-              ) : null}
-              {item.date != null ? (
-                <span className="tabular-nums">{fmtTime(item.date)}</span>
-              ) : null}
-              {status ?? (item.downloaded ? (
-                <span className="text-success">{t('tg.downloaded')}</span>
-              ) : null)}
+              {/* BUG-340：缺失段不渲染，不给 `—` 占位（tgMetaOrderOf 过滤 undefined）。 */}
+              {tgMetaOrderOf(metaNodes).map((k) => (
+                <Fragment key={k}>{metaNodes[k]}</Fragment>
+              ))}
             </p>
           </div>
         </button>
@@ -175,12 +186,20 @@ export function TgHitDetail(props: {
   belowCaption?: ReactNode
   /** 详情尾部附加块（收集相册 = 成员核对区） */
   children?: ReactNode
+  /** 应用内定位：切到该频道并定位这条消息（命中 → 回到源内容，BUG-994-b）。 */
+  onOpenContent?: (channelId: number, messageId: number) => void
   testId?: string
 }) {
-  const { item, caption, status, progress, actions, belowCaption, children, testId } = props
+  const { item, caption, status, progress, actions, belowCaption, children, onOpenContent, testId } = props
+  /* BUG-994-b：`tg-hit-view-in-tg` 按钮要用 t('media.viewInTg')；此前本组件没取
+     `t`（只有 TgHitRow 取了）⇒ tsc TS2304，收集/查询命中的跳源按钮整体编译失败。 */
+  const { t } = useTranslation()
   return (
     <div
-      className="mx-2 mb-2 rounded-md border border-border-subtle/60 bg-surface/40 p-2"
+      className={cn(
+        TG_CARD_RADIUS,
+        'mx-2 mb-2 border border-border-subtle/60 bg-surface/40 p-2',
+      )}
       data-testid={testId}
     >
       {caption?.trim() ? (
@@ -231,7 +250,21 @@ export function TgHitDetail(props: {
             ) : null}
           </p>
           {belowCaption}
-          {actions ? <div className="mt-1.5 flex flex-wrap items-center gap-2">{actions}</div> : null}
+          {(actions || onOpenContent) ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              {onOpenContent ? (
+                <button
+                  type="button"
+                  data-testid="tg-hit-view-in-tg"
+                  className="text-[12px] text-accent hover:underline"
+                  onClick={() => onOpenContent(item.channelId, item.messageId)}
+                >
+                  {t('media.viewInTg')}
+                </button>
+              ) : null}
+              {actions}
+            </div>
+          ) : null}
         </div>
       </div>
       {children}

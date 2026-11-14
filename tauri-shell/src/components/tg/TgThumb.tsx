@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { tgThumbUrl } from '../../api/tg'
 import { Lightbox } from '../media/Lightbox'
+import { TgThumbImage } from './TgCard'
 
 /**
  * ★ BUG-735（用户 2026-11-03 第 2 批第 2 条）：
@@ -75,7 +76,14 @@ export function TgThumb(props: {
       >
         {/* 固定框 + 内容居中（BUG-768）：`object-contain` 让 16:9 视频在方框里留边居中，
             与方图同框 —— 图/视频外观一致，类型只由 ▶ 角标区分。 */}
-        <img src={src} alt={alt ?? ''} loading="lazy" className="h-full w-full object-contain" />
+        {/* BUG-1003 P0：缩略图字节并入唯一原语 TgThumbImage（与相册封面/瓦片 /
+            定位卡同源）；此处只给尺寸，端点与贴合方式由原语决定。 */}
+        <TgThumbImage
+          channelId={channelId}
+          messageId={messageId}
+          alt={alt ?? ''}
+          className="h-full w-full"
+        />
         {isVideo ? (
           <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[10px] text-white">
             ▶
