@@ -10,6 +10,7 @@ import { SettingsPanel } from '../components/SettingsPanel'
 import { TgPanel } from '../components/TgPanel'
 import { FilesPanel } from '../domains/files/FilesPanel'
 import { SeriesPanel } from '../domains/series/SeriesPanel'
+import { getLibraryStats, listSeries } from '../api/media'
 import { MediaViewer } from '../components/MediaViewer'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
 import { PluginPage } from './PluginPage'
@@ -59,14 +60,54 @@ export function MainLayout() {
   const { view } = nav
   const [collapsed, setCollapsed] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
-  /** 侧栏徽标的事实计数（各域面板上报，不在此处另算） */
-  const [filesCounts, setFilesCounts] = useState<SidebarCounts>({
-    files: 0,
-    series: 0,
-    tags: 0,
-    favorites: 0,
-    byCategory: {},
-  })
+  /**
+   * 侧栏徽标的事实计数（各域面板上报，不在此处另算）。
+   *
+   * **按键合并**（2026-11-14 域界限裁定）：文件域只写 `files`/`byCategory`、
+   * 剧集域只写 `series`/`favorites`/`tags`；旧写法 `onCounts={setFilesCounts}`
+   * 是整对象替换 ⇒ 切域后另一棵树的数字被清零，那是不一致的另一种形态。
+   * 初始只给 `files`：其余键「无真源」= 不渲染，由对应域（或下方壳层补位）填。
+   */
+  const [filesCounts, setFilesCounts] = useState<Partial<SidebarCounts>>({ files: 0 })
+  /**
+   * 计数上报**按键合并**。
+   */
+  const mergeCounts = useCallback((c: Partial<SidebarCounts>) => {
+    setFilesCounts((prev) => ({ ...prev, ...c }))
+  }, [])
+  /**
+   * 媒体库树计数补位（`series` / `favorites` / `tags`）。
+   *
+   * 为什么壳层要管：侧栏的**媒体库树**在文件域下同样可见（媒体库父行 + 收藏子项），
+   * 但它的数只由剧集面板上报 —— 剧集域没挂载过就永远是「无真源」，用户看到的是
+   * 「这棵树没数字」。壳层补位取**同一份端点的同一口径**（`listSeries` 过滤
+   * `hasBytes` 的行数 / `LibraryStats.favorites`），不是另算一套。
+   *
+   * 只填**尚未被任何域写过**的键（`??`）：域内上报永远优先，壳层只是兜底，
+   * 不会在切域时把面板的精确值冲掉。
+   */
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const [seriesRows, s] = await Promise.all([listSeries(), getLibraryStats()])
+        if (!alive) return
+        // 与剧集面板同一判据：`hasBytes !== false`（缺字段按可见处理）。
+        const visible = seriesRows.filter((x) => x.hasBytes !== false).length
+        setFilesCounts((prev) => ({
+          ...prev,
+          series: prev.series ?? visible,
+          favorites: prev.favorites ?? s.favorites,
+          tags: prev.tags ?? s.tags,
+        }))
+      } catch {
+        // 媒体库不可用：不写任何键（「取不到」≠「没有」），侧栏保持无数字。
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [])
   const { t } = useTranslation()
   /** 连接状态点唯一渲染点（BUG-169 终裁=右下角）：真源 `store/connState.ts`。 */
   const connState = useConnState()
@@ -436,7 +477,9 @@ function fmtClock(ts: number): string {
           onToggle={() => setCollapsed((c) => !c)}
           pluginNav={pluginNav}
           counts={{
-            files: filesCounts.files,
+            // 「无真源」用 `undefined` 表达（不是 0）：侧栏按 `typeof === 'number'`
+            // 判定渲染，0 与「不知道」必须可区分（BUG-999 口径）。
+            files: filesCounts.files ?? 0,
             // 下载域各桶 = 引擎任务 + 入库对象（M3/BUG-300，口径见上方 overview 注释）
             // BUG-377：「已暂停」档 = 所有停止项 ⇒ 徽标必须把入库侧的停止项
             // （stalled + cancelled）也数进来，否则徽标 0 而列表 5 行。
@@ -563,7 +606,7 @@ function fmtClock(ts: number): string {
                 <SeriesPanel
                   nav={nav}
                   onModeChange={handleModeChange}
-                  onCounts={setFilesCounts}
+                  onCounts={mergeCounts}
                   onOpenTg={handleOpenTg}
                 />
               </ErrorBoundary>
@@ -582,7 +625,7 @@ function fmtClock(ts: number): string {
                 <FilesPanel
                   nav={nav}
                   onModeChange={handleModeChange}
-                  onCounts={setFilesCounts}
+                  onCounts={mergeCounts}
                   onOpenTg={handleOpenTg}
                 />
               </ErrorBoundary>

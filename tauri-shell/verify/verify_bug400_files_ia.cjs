@@ -151,15 +151,41 @@ async function main() {
     check('B4_date_toggle_direction', /↓/.test(arrowDesc) && /↑/.test(arrowAsc),
       `date header "${arrowDesc}" -> "${arrowAsc}"`)
 
-    // ── B5：cat:video 仍保留排序下拉 ──
-    await page.evaluate(() => {
+    // ── B5：cat:video 的行集口径 ──
+    /*
+     * 2026-11-14 域界限裁定后，文件域的分类子项**也是列表**（行集 = 受管成品按
+     * `kind` 过滤），不再回落到媒体库海报墙 —— 所以这里断言的是「列表行数 ==
+     * 该分类的侧栏计数」，那正是用户要的一致性：数字与点进去看到的内容同一份。
+     * 旧断言（等 `media-sort-select` 出现）是海报墙时代的产物，已随行为演进作废。
+     */
+    const b5 = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="nav-child-cat-video"]')
       if (el) el.click()
+      return true
     })
-    await page.waitForFunction(() => document.querySelectorAll('[data-testid="media-sort-select"]').length > 0, {
-      timeout: 15000,
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="file-list"]').length > 0,
+      { timeout: 15000 },
+    )
+    await delay(600)
+    const b5rows = await page.evaluate(() => {
+      /*
+       * 行集用**窗口化容器的 `data-total`**，不是 DOM 里的行数：FileListView 走
+       * VirtualList（BUG-316 段②），DOM 里只有可见窗口 + overscan ≈ 30 余行，
+       * 拿它当总数会得到「行数 < 徽标」的假红。
+       */
+      const scroll = document.querySelector('[data-testid="file-list-scroll"]')
+      const total = scroll ? Number(scroll.getAttribute('data-total')) : null
+      const badge = document.querySelector('[data-testid="nav-child-cat-video"]')
+      const spans = badge ? Array.from(badge.querySelectorAll('span')) : []
+      const txt = spans.length ? (spans[spans.length - 1].textContent || '').trim() : ''
+      return { total, badge: /^\d+$/.test(txt) ? Number(txt) : null }
     })
-    check('B5_grid_keeps_sort_select', true)
+    check(
+      'B5_cat_video_list_total_matches_badge',
+      b5 === true && b5rows.total > 0 && b5rows.total === b5rows.badge,
+      `total=${b5rows.total} badge=${b5rows.badge}`,
+    )
 
     // ── 验牙 T1：把读数节点移出 footer ⇒ B3「在 footer 内」必红 ──
     const t1 = await page.evaluate(() => {

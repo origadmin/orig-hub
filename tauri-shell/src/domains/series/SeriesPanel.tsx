@@ -31,8 +31,13 @@ interface Props {
    * 剧集坐标落剧集域、文件坐标落文件域（用户在剧集内点「查看文件」时反向跨域）。
    */
   onModeChange: (m: PanelMode) => void
-  /** 侧栏徽标的事实计数上报（同源纪律：徽标数与剧集墙是同一个数） */
-  onCounts: (c: SidebarCounts) => void
+  /**
+   * 侧栏徽标的事实计数上报（同源纪律：徽标数与剧集墙是同一个数）。
+   *
+   * 剧集域只报 `series` / `favorites` / `tags`（真源 = 媒体库），
+   * 不报文件域的 `files` / `byCategory` —— 域界限（2026-11-14 用户裁定）。
+   */
+  onCounts: (c: Partial<SidebarCounts>) => void
   /** 「在 TG 中查看」（BUG-305）：切到 TG 域的应用内出口 */
   onOpenTg: () => void
 }

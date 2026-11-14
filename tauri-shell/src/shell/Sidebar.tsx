@@ -43,8 +43,18 @@ interface Props {
   ) => void
   collapsed: boolean
   onToggle: () => void
+  /**
+   * 侧栏计数（**按域各报各的键**，2026-11-14 域界限裁定）。
+   *
+   * `files` / `byCategory` 只由文件域上报（真源 `/api/files` 受管成品），
+   * `series` / `favorites` / `tags` 只由媒体库域或壳层补位 —— 任何一个域都
+   * 不许拿另一域的统计冒充自己的入口数字。
+   *
+   * `series`/`tags` 可选：壳层在媒体库域尚未挂载时也允许「暂无真源」，
+   * 渲染侧按 `typeof === 'number'` 判定（无真源不渲染，0 照常渲染）。
+   */
   counts: {
-    /** 成品总数（文件父行徽标） */
+    /** 受管成品数（文件管理父行徽标）—— 文件域自己的数，不是媒体条目数 */
     files: number
     /** 下载中档（含 queued | idle） */
     downloading: number
@@ -53,8 +63,9 @@ interface Props {
     failed: number
     /** 已完成档 */
     completed: number
-    series: number
-    tags: number
+    /** 剧集数（媒体库父行徽标）—— 媒体库自己的数 */
+    series?: number
+    tags?: number
     /**
      * 各分类子项计数（BUG-456 / BUG-999）。键 = `FILE_CATEGORIES` 的**全部六类**；
      * 六类都已有同源真源（doc/archive/other 共用 `LibraryStats.files`），

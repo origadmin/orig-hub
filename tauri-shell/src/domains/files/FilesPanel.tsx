@@ -38,8 +38,13 @@ interface Props {
   nav: NavState
   /** 树选择变化 → 上报给 nav 单一真源（值决定落在哪个域，见上） */
   onModeChange: (m: PanelMode) => void
-  /** 侧栏徽标的事实计数上报（同源纪律，见 nav/index.ts） */
-  onCounts: (c: SidebarCounts) => void
+  /**
+   * 侧栏徽标的事实计数上报（同源纪律，见 nav/index.ts）。
+   *
+   * 文件域只报 `files` / `byCategory`（真源 = `/api/files` 受管成品），
+   * 不报媒体库的 `series` / `favorites` —— 域界限（2026-11-14 用户裁定）。
+   */
+  onCounts: (c: Partial<SidebarCounts>) => void
   /**
    * 「在 TG 中查看」（BUG-305）：切到 TG 域的应用内出口。
    * MainLayout 的 `navigate('tg')` 通道；域间零直接 import，故由宿主接线。

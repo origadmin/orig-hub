@@ -82,6 +82,7 @@ import {
   seriesMode,
   isSeriesMode,
   isFileMode,
+  type FileCategory,
   type PanelMode,
   type SidebarCounts,
 } from '../nav'
@@ -105,8 +106,14 @@ type View = 'items' | 'series' | 'seriesDetail'
 interface Props {
   mode?: PanelMode
   onModeChange?: (m: PanelMode) => void
-  /** 侧栏树的事实计数上报（M0-T01）：徽标数必须与面板里的数是同一个数 */
-  onCounts?: (c: SidebarCounts) => void
+  /**
+   * 侧栏树的事实计数上报（M0-T01）。
+   *
+   * **按域上报**：文件域只报 `files` / `byCategory`，剧集域只报 `series` /
+   * `favorites` / `tags`（2026-11-14 域界限裁定，见下方上报 effect）。
+   * 故签名是 `Partial<SidebarCounts>` —— 宿主按键合并，不会把另一域的键清零。
+   */
+  onCounts?: (c: Partial<SidebarCounts>) => void
   /**
    * 「在 TG 中查看」（BUG-305）：切到 TG 域的应用内出口。
    * 由 MainLayout 经 FilesPanel 接线（域间只走 `navigate()`，组件不直改 view）。
@@ -227,6 +234,16 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const setPendingTgFocus = useStore((s) => s.setPendingTgFocus)
   const setFilesActions = useStore((s) => s.setFilesActions)
   const setFilesCrumb = useStore((s) => s.setFilesCrumb)
+
+  /**
+   * 当前是否文件域（`mode` 缺省 = 非受控调用，默认落地就是文件管理 ⇒ 按文件域算）。
+   *
+   * 域界限（用户 2026-11-14 裁定）让这个布尔成为**取数口径的分水岭**：
+   * 文件域的行集/计数只来自 `/api/files`（受管成品），剧集域只来自媒体库。
+   * 定义必须早于所有依赖它的 effect —— 放后面会让 `useEffect` 的依赖数组
+   * 在初始化前求值（TDZ 崩溃）。
+   */
+  const fileDomain = !mode || isFileMode(mode)
 
   // ---- 资料库后端探活（**不探 TG**：TG 只是来源之一，挂了不影响库）----
   /**
@@ -467,6 +484,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [focusEpisodeItemId, setFocusEpisodeItemId] = useState<number | null>(null)
   const [activeTagId, setActiveTagId] = useState<number | null>(null)
   /**
+   * 文件域当前分类（`cat:video` … `cat:other`）；`null` = 父行「全部文件」。
+   *
+   * **为什么不能只靠 `tab`**：`tab` 是媒体库的 `MediaKind`（video/photo/audio/file
+   * 四值），三个文件分类 doc/archive/other 在它上面会被压成同一个 `file` ——
+   * 这正是「三个分类同一个数」的结构成因。域界限裁定后，文件域改用成品侧
+   * 六值 `FileFact.kind`，故需要独立保存原始分类，不再经 `tab` 中转。
+   */
+  const [fileCat, setFileCat] = useState<FileCategory | null>(null)
+  /**
    * 搜索关键词（BUG-400）：输入框在标题栏（`FilesGlobalSearch`），本面板只订阅
    * 防抖后的 `committed`（store/filesSearch.ts，与 tgSearch 同一模式）。
    * 本地 `search` state 已删 —— 两棵子树各存一份必漂移。
@@ -511,23 +537,42 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [contentType, setContentType] = useState<ContentType | ''>('')
 
   /**
-   * 侧栏分类（6 类）→ 资料库 kind（4 值）的映射。
+   * 文件域分类（侧栏六个子项）→ **受管成品** `FileFact.kind` 的一一映射。
    *
-   * ⚠ **`doc`/`archive`/`other` 三落 `file` 是设计基础违反的症状，不是可接受
-   * 过渡态**（2026-10-15 用户裁定，BUG-299 critical）：侧栏六分类来自文件世界的
-   * 分类法（`nav::FILE_CATEGORIES`），而当前唯一数据源 `media_item` 的 `MediaKind`
-   * 只有 4 值 ⇒ 这三个树子项显示**同一份内容**，而共识（D1/D13 + README §FileFact
-   * 「受管字节的通用记录」）要求文件域对全部类型共通兼容。区分靠文件事实层给出
-   * 非媒体文件行（BUG-299 / M2-T02），**不是**「M0 期先这样」。
-   * 本映射只保证「点了不报错」，任何人不得把它读作既定正确态。
+   * ⚠ **域界限铁律**（用户 2026-11-14 裁定，本文件最高优先级）：
+   * 「文件管理和媒体库没有任何关系，每一个模块的界限限制在自己，不要侵权了。」
+   *
+   * 文件管理树的六个分类只能过滤 `/api/files` 枚举的**受管成品**，
+   * **禁止**借用媒体库 `media_item` 的 kind 统计 —— 两份数据本来就不是一个集合
+   * （本机实测：受管成品 53 条 vs 媒体条目 1194 条）。拿一边的数去标另一边的
+   * 入口，怎么调都对不上，这正是用户复报的「文档 压缩 其他 还是和整体不一样」。
+   *
+   * 旧映射 `CATEGORY_TO_KIND`（doc/archive/other 三落媒体库 `tab: 'file'`）就是
+   * 越界根源 —— 它让三个分类共用媒体库一份 `kind='file'` 列表，数字只能靠
+   * 「三条同数」自圆其说。删除，不再保留。
    */
-  const CATEGORY_TO_KIND: Record<string, Tab> = {
+  const FILE_CAT_KIND: Record<FileCategory, string> = {
     video: 'video',
     music: 'audio',
     image: 'photo',
-    doc: 'file',
-    archive: 'file',
-    other: 'file',
+    doc: 'doc',
+    archive: 'archive',
+    other: 'other',
+  }
+  /**
+   * `FileFact.kind` → 六分类（`FILE_CAT_KIND` 的反查）。
+   *
+   * 用来把受管成品逐条分组出侧栏分类计数。**没有**在反查表里的 kind 一律计入
+   * `other`：宁可承认「说不清的那类归其他」，也不许漏计 —— 六类之和必须严格
+   * 等于父行「全部文件」，差一条就是用户说的「不一样」。
+   */
+  const KIND_TO_CAT: Record<string, FileCategory> = {
+    video: 'video',
+    audio: 'music',
+    photo: 'image',
+    doc: 'doc',
+    archive: 'archive',
+    other: 'other',
   }
 
   /**
@@ -570,7 +615,14 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
      */
     const cat = isFileMode(mode) ? fileCategoryOf(mode) : null
     setView('items')
-    setTab(cat ? CATEGORY_TO_KIND[cat] : 'all')
+    /*
+     * 域界限（用户 2026-11-14 裁定）：文件域的分类**不进** `tab`。
+     * `tab` 是媒体库的 MediaKind 四值维度，六个文件分类压进去就有三落 `file`
+     * 的塌缩；文件域的行集改由 `fileCat`（六值，与 `FileFact.kind` 一一对应）
+     * 过滤 `/api/files`，与媒体库彻底解耦。
+     */
+    setFileCat(cat)
+    setTab('all')
   }, [mode])
 
   /**
@@ -583,39 +635,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * （`LibraryStats` 无该字段，拿分页列表长度当总数属于编造），现在连侧栏那一项都不存在了，
    * BUG-298 残余②「未归档计数缺位」由此关闭。
    */
-  // BUG-456：分类计数与分类视图（`cat:<x>`）**同一真源** —— 后者按 `kind` 过滤
-  // 媒体条目，故这里的数只能来自同一份按 kind 的统计（`LibraryStats`）。
-  // BUG-999（2026-11-14 用户裁定）：缺陷不是「0 显不显」，而是**有数据的 TAB
-  // 拿不到数**。此前只填 video/image/music，doc/archive/other 与收藏缺真源 ⇒
-  // 相邻 TAB 一个有数字一个没有。现在六类都由引擎 `LibraryStats` 给出：
-  // doc/archive/other 三落 `kind='file'`（见 CATEGORY_TO_KIND），共用 `stats.files`
-  // 这一个真值 —— 三者数字相同不是编造，点进去本来就是同一份列表。
-  // 老后端不下发新字段时缺键 = 无数据可陈 ⇒ 不渲染、不伪造 0。
-  const countsKey = `${stats?.items ?? ''}|${seriesTotal}|${stats?.tags ?? ''}|${stats?.videos ?? ''}|${stats?.photos ?? ''}|${stats?.audios ?? ''}|${stats?.files ?? ''}|${stats?.favorites ?? ''}`
-  useEffect(() => {
-    if (!onCounts) return
-    const byCategory: Record<string, number> = {}
-    if (stats) {
-      byCategory.video = stats.videos
-      byCategory.image = stats.photos
-      byCategory.music = stats.audios
-      if (stats.files !== undefined) {
-        byCategory.doc = stats.files
-        byCategory.archive = stats.files
-        byCategory.other = stats.files
-      }
-    }
-    onCounts({
-      files: stats?.items ?? 0,
-      series: seriesTotal,
-      tags: stats?.tags ?? 0,
-      // BUG-999：收藏 TAB 的计数与 `?favorite=1` 同源，不许侧栏另数一遍。
-      favorites: stats?.favorites ?? 0,
-      byCategory,
-    })
-    // countsKey 是上面各真值的组合：变了的才推（eslint 需要显式依赖）
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCounts, countsKey])
+  /*
+   * 计数上报 effect **已移到 `catAllRows` 之后**（旧位置在 `downloadFiles` 声明
+   * 之前，而文件域的数必须由那份受管成品派生）。见「侧栏树事实计数」段。
+   */
 
   /**
    * 页面级读数上报（BUG-400）：渲染点在**全局状态栏**（MainLayout 的
@@ -732,7 +755,11 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       setTags(tg)
       // `series` 是**当前显示**的（可能被标签筛过），故这里只取无条件总数当徽标，
       // 不覆盖列表 —— 否则「按标签筛剧集」会被无条件结果冲掉。
-      setSeriesTotal(sr.length)
+      //
+      // 2026-11-14 徽标口径修正（BUG-999 同族）：必须与**剧集墙实际渲染的行**同谓词
+      // `hasBytes !== false`（见下方 `visible`）。旧写法 `sr.length` 把 29 部「无字节」
+      // 剧集也算进徽标，于是徽标 133、墙 104 —— 正是用户说的「不一样」。
+      setSeriesTotal(sr.filter((x) => x.hasBytes !== false).length)
       // BUG-176：拿到数据就是「取得到」的最强证据（探活缓存可能已过期）。
       noteLibraryOk()
     } catch (e) {
@@ -1624,8 +1651,12 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 成品行带 `fileFact` 标记：打开走系统默认程序、删除删文件本体，
    * 见 `openItem` / `deleteItem` / `doDeleteItems`。
    */
+  /**
+   * 文件域分类行集：**只由受管成品（`/api/files`）派生**。
+   */
   const catAllRows = useMemo<(MediaItem & { fileFact?: FileFact; kindLabel?: string })[]>(() => {
-    if (tab !== 'all') return items
+    // 剧集域不用成品行（它渲染剧集墙 / 剧集详情），原样返回媒体条目。
+    if (!fileDomain) return items
     /*
      * BUG-386：同一列表的**过滤/排序口径必须一致** —— 搜索、标签、排序列都要作用于
      * 本列表的**全部行**，不能只有媒体侧（服务端 `q`/`tagId`/`sort`）生效，
@@ -1639,6 +1670,11 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
      */
     const facts = (activeTagId === null ? downloadFiles : [])
       .filter((f) => !needle || f.name.toLowerCase().includes(needle))
+      /*
+       * 域界限（用户裁定）：分类过滤走**成品自己的六值 kind**，与媒体库的
+       * `MediaKind` 无关。`fileCat === null` = 父行「全部文件」。
+       */
+      .filter((f) => fileCat === null || f.kind === FILE_CAT_KIND[fileCat])
       .map((f): MediaItem & { fileFact: FileFact; kindLabel: string } => ({
         id: factId(f.path),
         source: 'download',
@@ -1671,7 +1707,58 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       default:
         return facts.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
     }
-  }, [tab, items, downloadFiles, search, sort, activeTagId])
+  }, [fileDomain, fileCat, items, downloadFiles, search, sort, activeTagId])
+
+  /* ── 侧栏树事实计数（M0-T01 / BUG-999 / 2026-11-14 域界限裁定）──────────
+   *
+   * 用户原话：「文件管理和媒体库没有任何关系，每一个模块的界限限制在自己，
+   * 不要侵权了。」据此，两个域**各报各的键**，谁也不许拿另一域的统计冒充自己：
+   *
+   * | 上报方 | 键 | 真源 |
+   * |---|---|---|
+   * | 文件域 | `files` + `byCategory` 六类 | `/api/files` 受管成品（逐条 `kind` 分组） |
+   * | 剧集域 | `series` + `favorites` + `tags` | 媒体库（剧集列表 + `LibraryStats`） |
+   *
+   * 旧实现两域都报全套：文件域的 `files` 填 `LibraryStats.items`（媒体条目 1194），
+   * 而它自己的列表只渲染受管成品 53 条 —— 数字与列表天生对不上；三分类又共用
+   * 一份 `kind='file'` 统计，只能靠「三条同数」自圆其说。这就是用户复报的
+   * 「文档 压缩 其他 还是和整体不一样」的结构根因。
+   *
+   * 上报类型是 `Partial<SidebarCounts>`：宿主按键合并，另一个域已写入的键不清零。
+   */
+  const byCategory = useMemo<Record<string, number> | undefined>(() => {
+    if (!fileDomain) return undefined
+    // 六类全部预置 0：0 = 确认这一类在本域没有成品，是事实，不是「不知道」。
+    const acc: Record<string, number> = { video: 0, music: 0, image: 0, doc: 0, archive: 0, other: 0 }
+    for (const f of downloadFiles) {
+      // 后端 `FileFact.kind` 与六分类同构；未知值归 `other`（宁可少一类，不许漏计
+      // 导致「六类之和 ≠ 父行数字」—— 那正是本次要消灭的不一致）。
+      const cat = KIND_TO_CAT[f.kind]
+      if (cat) acc[cat] += 1
+      else acc.other += 1
+    }
+    return acc
+  }, [fileDomain, downloadFiles])
+
+  const countsKey = fileDomain
+    ? `file|${downloadFiles.length}|${byCategory ? Object.values(byCategory).join(',') : ''}`
+    : `series|${seriesTotal}|${stats?.tags ?? ''}|${stats?.favorites ?? ''}`
+  useEffect(() => {
+    if (!onCounts) return
+    if (fileDomain) {
+      // 文件域只报文件自己的数：「全部文件」= 受管成品条数，六类 = 逐条 kind 分组。
+      onCounts({ files: downloadFiles.length, byCategory })
+      return
+    }
+    // 剧集域只报媒体库自己的数（收藏与 `?favorite=1` 同源，不另数一遍）。
+    onCounts({
+      series: seriesTotal,
+      tags: stats?.tags ?? 0,
+      favorites: stats?.favorites ?? 0,
+    })
+    // countsKey 是上面各真值的组合：变了的才推（eslint 需要显式依赖）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onCounts, countsKey])
 
   /**
    * 页面提示串（BUG-403：单击看详情、勾选框选中 + 文件域范围说明）。

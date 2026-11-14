@@ -59,27 +59,45 @@ async function main() {
   // ---- 结构：上报链路三处接线 ----
   const panel = read('components/MediaLibraryPanel.tsx')
   check(
-    'U3 域面板上报 byCategory（video←videos / image←photos / music←audios）',
-    /byCategory\.video\s*=\s*stats\.videos/.test(panel) &&
-      /byCategory\.image\s*=\s*stats\.photos/.test(panel) &&
-      /byCategory\.music\s*=\s*stats\.audios/.test(panel),
+    'U3 文件域 byCategory 由受管成品逐条 kind 分组（不是媒体库统计）',
+    /for \(const f of downloadFiles\)/.test(panel) && /KIND_TO_CAT\[f\.kind\]/.test(panel),
     'MediaLibraryPanel.tsx',
   )
   check(
-    'U3b BUG-999：doc/archive/other 三分类共用 stats.files 这一份真源',
-    /byCategory\.doc\s*=\s*stats\.files/.test(panel) &&
-      /byCategory\.archive\s*=\s*stats\.files/.test(panel) &&
-      /byCategory\.other\s*=\s*stats\.files/.test(panel),
+    'U3b 文件域 files == 受管成品条数（downloadFiles.length）',
+    /files: downloadFiles\.length/.test(panel),
+    'MediaLibraryPanel.tsx',
+  )
+  /**
+   * 域界限反例（2026-11-14 用户裁定「文件管理和媒体库没有任何关系…不要侵权了」）：
+   * 旧实现用 `byCategory.doc = stats.files` 等把媒体库统计冒充文件域分类，
+   * 一旦卷土重来必须红。
+   */
+  check(
+    'U3c 旧跨域冒充写法（byCategory.* = stats.* / files: stats.items）不得残留',
+    !/byCategory\.(doc|archive|other)\s*=\s*stats\./.test(panel) && !/files:\s*stats\?\.items/.test(panel),
     'MediaLibraryPanel.tsx',
   )
   check(
-    'U4 计数随真源变化才推（countsKey 含 kind 计数 + files + favorites）',
-    /countsKey[\s\S]{0,400}photos[\s\S]{0,400}files[\s\S]{0,400}favorites/.test(panel),
+    'U4 计数只在真值变化时上报（文件域看成品条数+分布，剧集域看剧集数+收藏）',
+    /countsKey[\s\S]{0,200}downloadFiles\.length/.test(panel) &&
+      /series\|/.test(panel) &&
+      /favorites/.test(panel),
   )
 
   const layout = read('shell/MainLayout.tsx')
   check('U5 MainLayout 中转 byCategory（不另算）', /byCategory:\s*filesCounts\.byCategory/.test(layout))
-  check('U5b MainLayout 中转 favorites（不另算）', /favorites:\s*filesCounts\.favorites/.test(layout))
+  /**
+   * 域界限：两棵树各自上报自己的键，宿主必须**按键合并**。
+   * 旧写法 `onCounts={setFilesCounts}` 是整对象替换 ⇒ 切域后另一棵树的数字清零。
+   */
+  check(
+    'U5b MainLayout 计数按键合并（mergeCounts），不是整对象替换',
+    /const mergeCounts = useCallback/.test(layout) &&
+      /onCounts=\{mergeCounts\}/.test(layout) &&
+      !/\n\s+onCounts=\{setFilesCounts\}/.test(layout),
+    'MainLayout.tsx',
+  )
 
   const sidebar = read('shell/Sidebar.tsx')
   const renders = (sidebar.match(/counts\.byCategory/g) || []).length
