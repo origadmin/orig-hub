@@ -1192,6 +1192,10 @@ async fn delete_task(
     State(st): State<Arc<AppState>>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    // BUG-1005：删除**活跃**任务（queued/running）前先置取消令牌，让在途 worker 在
+    // 下一条目间隙退出，而不是继续搬运一条已被删除的行、或在落库时撞缺失行后 panic
+    // 导致单飞门禁永久焊死（见 `spawn_cache_task` 的 RAII 守卫）。
+    st.request_cache_cancel(id);
     let hit = st
         .store
         .delete_cache_task(id)

@@ -3002,6 +3002,9 @@ pub fn spawn_cache_task(st: Arc<AppState>, task_id: i64) {
         return;
     }
     tokio::spawn(async move {
+        // 单飞守卫：协程任何出口（含 panic）都释放门禁，杜绝「删在途下载 → worker panic
+        // → 门禁焊死 → 队列永久空转」的死锁（BUG-1005）。
+        let _guard = crate::state::CacheWorkerGuard { owner: st.clone() };
         let mut current = task_id;
         loop {
             run_one_cache_task(&st, current).await;
@@ -3011,7 +3014,6 @@ pub fn spawn_cache_task(st: Arc<AppState>, task_id: i64) {
                 _ => break,
             }
         }
-        st.release_cache_worker();
     });
 }
 
@@ -14061,8 +14063,11 @@ mod tests {
         let bg = super::transcode_concurrency_limit();
         assert!((1..=2).contains(&bg), "后台并发上限必须 ≤2，实测 {bg}");
 
+        // BUG-997（2026-11-14 裁定，见 docs/design/specs/feature-transcode-budget.md
+        // §6.5 / §7）：播放侧总量收到恒 ≤2 ⇒ 后台池 1 + 前台 live 池 1。
+        // 装回旧值 2 即代表旧裁定复活，本断言必须判红（反向证伪）。
         let live = super::live_concurrency_limit();
-        assert_eq!(live, 2, "前台直播并发上限固定 2（一路在放 + 一路刚 seek）");
+        assert_eq!(live, 1, "前台直播并发上限固定 1（BUG-997：后台 1 + 前台 1 恒 ≤2）");
 
         let threads = super::transcode_threads_per_job();
         assert!(

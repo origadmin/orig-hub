@@ -234,6 +234,22 @@ impl Drop for SyncGuard<'_> {
     }
 }
 
+/// 缓存 worker 单飞守卫（BUG-1005）：持有即占住名额，**Drop 即释放**。
+///
+/// 为什么必须 RAII 而非在 `spawn_cache_task` 末尾手写 `release_cache_worker()`：
+/// worker 协程内若 panic（例如正在下载的任务被直接删除、行已不存在导致落库/读行失败），
+/// 末尾的释放语句永远不会执行 —— 于是 `cache_worker_alive` 永久停在 true，后续所有
+/// `queued` 任务永远等不到 worker（「3 个下载没有一个开始 / 等待就绪」的真因）。
+/// `Drop` 覆盖所有出口：正常返回、早返回、panic（unwind 时析构照常运行）、future 被丢弃。
+pub struct CacheWorkerGuard {
+    pub owner: std::sync::Arc<AppState>,
+}
+impl Drop for CacheWorkerGuard {
+    fn drop(&mut self) {
+        self.owner.release_cache_worker();
+    }
+}
+
 impl AppState {
     pub fn new(
         client: Arc<dyn Client>,
