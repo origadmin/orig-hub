@@ -1,20 +1,32 @@
-# TG 内容卡片统一标准（BUG-1003，2026-11-15 第四次裁定）
+# TG 内容卡片统一标准（BUG-1003，2026-11-15 第五次裁定 · 终局）
 
-> 用户裁定原文：「要求先设定规则统一模板,标准,大小,按钮,再实现. 两者必须都严格遵守指定标准。」
-> 本文件是**规则本体**；`tauri-shell/src/components/tg/TgCardSpec.tsx` 是它的可机读真源；
+> 用户裁定原文：「要绝对一致,不能有任何区别!」
+> 前四次裁定（统一 token / 统一芯片 / 统一链接卡 / 先立规则）都因**留下例外**而失败。
+> 本文件是**规则本体**；`tauri-shell/src/components/tg/TgCardSpec.tsx` 是可机读真源；
 > `tauri-shell/verify/verify_tg_card_standard.cjs` 是强制门禁（含反向变异验牙）。
 > 规则与实现冲突时以本文件为准，实现必须改，规则不得降格。
 
-## 1. 适用域（两面）
+## 0. 最高条款：零差异
+
+**任何一条 TG 内容卡片，在任何界面、任何状态下，必须由同一模板、同一模型、
+同一组子组件、同一组动作、同一组尺寸渲染。不允许「某面可以例外」的运行时开关，
+也不允许「形状语言」「上下文差异」「功能需要」等任何豁免措辞。**
+
+判据是逐字比对而非肉眼近似：同一条消息在 A/B/C 三面渲染出的折叠行，其外壳
+className、缩略图尺寸与 data 属性、标题 className、标签芯片 className、meta 行
+className、动作按钮的 `data-card-action` 序列与 className 必须**完全相同**。
+
+## 1. 适用域（三面，零例外）
 
 | 面 | 组件 | 场景 |
 | --- | --- | --- |
 | A 入库面 | `TgFilterPanel` / `TgHitUnit`（`TgHitRow` / `TgHitDetail`） | 收集规则命中、全局搜索命中、相册成员 |
-| B 浏览面 | `TgPanel` 的 `LinkEmbeds` 链接卡、`MessageBubble` 媒体块 | 频道内容流内嵌卡片 |
+| B 链接卡 | `TgPanel` 的 `LinkEmbeds` | 频道正文里的 t.me 帖链接 |
+| C 频道流 | `TgPanel` 的 `MessageBubble`（单条）、`AlbumBubble`（相册） | 频道内容流 |
 
-**两面必须逐字遵守本文件全部条款**，不存在「某面可以例外」的运行时开关。
-聊天流气泡的**形状语言**（`max-w-[88%]` / `w-fit` / 头像位）允许保留，但卡片本身的外壳、
-尺寸、标题、meta、按钮、行为不得另立标准。
+**删除前版 §1 的例外条款**：`max-w-[88%]` / `w-fit` / 头像位 /「聊天流形状语言」
+一律废除。卡片外壳由 `tgCardShell()` 唯一产出，外层 wrapper 只能是无样式的定位锚点
+容器（`data-message-key` / `data-tg-highlight`），不得带圆角、边框、底色、宽度上限。
 
 ## 2. 唯一模板与唯一模型
 
@@ -23,72 +35,97 @@
 | 折叠行 | `TgCardRow` | `tg/TgMediaCard.tsx` |
 | 展开详情 | `TgCardDetail` | `tg/TgMediaCard.tsx` |
 | 数据模型 | `TgCardView` | `tg/TgCard.tsx` |
-| 外壳 | `tgCardShell()`：`rounded-md` + `border border-border-subtle` + `p-2.5`；仅 `primary` / `nested` 两种底色，圆角/边框/内距**完全相同** | `tg/TgCard.tsx` |
+| A/B 面模型入口 | `TgHitView` → `TgCardView` | `tg/TgHitUnit.tsx` |
+| C 面模型入口 | `FeedItem` → `TgCardView`（唯一映射函数） | `tg/TgCardViewAdapter.ts` |
+| 外壳 | `tgCardShell()`：`rounded-md` + `border border-border-subtle` + `p-2.5`；`primary` / `nested` 仅换底色，圆角/边框/内距完全相同 | `tg/TgCard.tsx` |
 | 标签/相册芯片 | `TgTagChips` / `TgAlbumChip` | `tg/TgCard.tsx` |
 | meta | `TgMetaLine`（字段次序 `TG_META_ORDER`） | `tg/TgCard.tsx` |
-| 缩略图字节 | `TgThumbImage` | `tg/TgCard.tsx` |
-| 缩略图交互 | `TgThumb` | `tg/TgThumb.tsx` |
+| 缩略图 | `TgThumb`（尺寸只能取 `TG_CARD_SPEC.thumb.*`） | `tg/TgThumb.tsx` |
+| 文字按钮 | `TgCardActionButton` / `TgCardOpenInAppButton` | `tg/TgCardSpec.tsx` |
 
-**禁止**任何面再写第二套 JSX 卡片（手写 `div + img + p + a` 的行即违规）。
+**禁止**任何面再写第二套 JSX 卡片。A/B/C 三面的组件文件里不得出现
+`div + img + p + button` 自行拼装的行结构；只能构造 `TgCardView` 并委托模板。
 
 ## 3. 尺寸标准（px 级唯一值）
 
-| 部位 | 标准 | 说明 |
-| --- | --- | --- |
-| 折叠行缩略图 | `TG_CARD_SPEC.thumb.row` = `row` = **72×72** | 所有折叠行、相册成员行一律用这一档 |
-| 展开详情缩略图 | `TG_CARD_SPEC.thumb.detail` = `detail` = **160×160** | 只允许在 `TgCardDetail` 使用 |
-| `tile`（96×96） | **废除** | 曾只用于相册成员行，造成「大小不一致」 |
-| 标题 | `text-[13px] font-medium text-fg-strong` | `TG_CARD_SPEC.titleClass` |
-| meta 行 | `TG_META_LINE_CLASS` = `text-[12px] text-muted` | `TgMetaLine` |
-| 正文 | `text-[12px] leading-relaxed text-fg-mid` | `TG_CARD_SPEC.bodyClass` |
-| 按钮 | `text-[12px] text-accent hover:underline` | `TG_CARD_SPEC.actionClass` |
+| 部位 | 标准 |
+| --- | --- |
+| 折叠行缩略图 | `TG_CARD_SPEC.thumb.row` = **72×72**（所有面、所有行，含相册成员行与相册封面行） |
+| 展开详情缩略图 | `TG_CARD_SPEC.thumb.detail` = **160×160** |
+| `tile`（96×96）/ `w-40` 封面 / `min-h-32` / `aspect-square` 宫格 | **废除** |
+| 标题 | `TG_CARD_SPEC.titleClass` = `min-w-0 truncate text-[13px] font-medium text-fg-strong`，一律单行截断 |
+| 标签 | `TG_TAG_CHIP_CLASS`，一律彩色芯片；**禁止 `标签： #xxx` 纯文本** |
+| meta 行 | `TG_META_LINE_CLASS` = `text-[12px] text-muted`，字段由 `cardMetaFields()` 构造 |
+| 正文 | `TG_CARD_SPEC.bodyClass`，**只在展开详情出现**，折叠行不显示 caption 全文 |
+| 按钮 | `TG_CARD_SPEC.actionClass` |
 
-**禁止**在适用域内出现 `text-[12.5px]`、`text-[14px]`、`h-24 w-24` 等散写字号/尺寸。
+**禁止**适用域内出现 `text-[12.5px]`、`text-[14px]`、`text-[13px] leading-snug`
+（caption 直出）、`h-24 w-24`、`h-40 w-40`、`w-40`、`min-h-32` 等散写字号/尺寸。
 
-## 4. 按钮标准（白名单 + 固定顺序）
+## 4. 动作标准（白名单 + 固定顺序 + 三面同集）
 
-唯一允许的动作集，顺序固定：
+唯一允许的动作集，顺序固定，**三面渲染的 `data-card-action` 序列必须相同**：
 
-| # | action | 形态 | testid |
+| # | action | 形态 | 位置 |
 | --- | --- | --- | --- |
-| 1 | `expand` | chevron（折叠行/详情固有，不另造按钮） | — |
-| 2 | `openInApp` | 文字按钮「在 TG 中查看 / 在应用内打开」 | `tg-card-open-in-app`（兼容别名 `tg-link-open-app` / `tg-hit-view-in-tg`） |
-| 3 | `ingest` | 文字按钮「缓存入库」 | `tg-hit-cache-ingest` / `tg-link-ingest` |
-| 4 | `ingestGroup` | 文字按钮「整组入库」 | `tg-link-ingest-group` |
+| 1 | `expand` | chevron（模板固有） | 折叠行首 |
+| 2 | `openInApp` | 文字按钮「在 TG 中查看」 | 折叠行尾 + 展开详情动作区首 |
+| 3 | `ingest` | 文字按钮「缓存入库」 | 展开详情动作区（三面都有） |
+| 4 | `ingestGroup` | 文字按钮「整组入库」 | 仅相册单元，展开详情动作区末 |
 
 - 所有文字按钮**只能**由 `TgCardActionButton` 渲染，外观从 `TG_CARD_SPEC.actionClass` 取。
-- **禁止动作**：`external` / `openInBrowser` / 任何 `<a target="_blank">` / `ExternalLink` 图标 /
-  `sourceMessageUrl()` / `tg.linkOpenOriginal`。**适用域内零网页外跳**。
-- 两面都**必须**渲染 `openInApp`（折叠行右侧或展开详情动作区），且必须真实可调
-  `onOpenContent`；不允许因宿主未接 prop 而整块消失。
+- **禁止动作**：`external` / `openInBrowser` / `<a target="_blank">` / `ExternalLink` 图标 /
+  `sourceMessageUrl()` / `tg.linkOpenOriginal` / 卡片内 `play` / 卡片内 `openWithSystem` /
+  卡片内 `cancel` / 卡片内 `download`。**适用域内零网页外跳、零第二套按钮形态。**
+- 完成态、下载中、排队中、失败态一律以 `status` 节点进 `TgCardRow` / `TgCardDetail` 的
+  状态槽，不新增按钮、不新增独立操作行。
+- `lead` 槽三面同宽：A 面是真实勾选框，B/C 面是同尺寸占位元素（不渲染死控件，
+  也不因缺少 lead 而让列错位）。
 
 ## 5. 行为标准
 
 | 交互 | 唯一行为 |
 | --- | --- |
-| 点卡片文本 / chevron | 展开 / 收起详情（两面都有，展开态结构同模板） |
-| 点缩略图 / 视频 | **APP 内定位 `onOpenContent`**（两面同行为；不得一面灯箱、一面播放器） |
-| 播放 | 只由浏览面**显式「播放」文字按钮**承担，不绑在缩略图点击上 |
+| 点卡片文本 / chevron | 展开 / 收起详情（三面都有，详情结构同模板） |
+| 点任意缩略图（含相册成员行、链接卡） | **APP 内定位 `onOpenContent`** |
+| 播放 | 卡片内不提供；由媒体库/全局播放器等卡片外入口承担（消除面间差异） |
 | 跳转出口 | 唯一 `onOpenContent`（切频道 + 定位消息） |
 
-`TgThumb.onActivate` 在适用域内只能由 `TgCardRow` / `TgCardDetail` / `MessageBubble`
-统一接到 `onOpenContent` / `onOpenLink`，禁止注入第二种行为。
-`LinkEmbeds` 的 `onOpen`、`TgFilterPanel` 的 `onOpenContent` 均为**必填 prop**，
-从类型层消除「APP 内跳不存在」这个状态。
+`onOpenContent` / `onOpen` / `onOpenLink` 在全部宿主为**必填 prop**，从类型层消除
+「APP 内跳不存在」这个状态。`LinkEmbeds` 的 `onOpen`、`TgFilterPanel` 的
+`onOpenContent`、`MessageBubble` / `AlbumBubble` 的 `onOpenLink` 均不得省略。
 
-## 6. 强制机制
+## 6. 禁用结构清单（C 面旧实现，逐项废除）
 
-1. 结构门禁 `verify_tg_card_standard.cjs`：逐条断言 §2–§5，扫适用域全部文件；
-   注入旧实现（外链 `<a>` / `size="tile"` / 散写按钮 class / 删 `openInApp`）必须判红。
-2. 真实运行态 `verify_bug1003_unified_card.cjs`：CDP 在活栈上断言零
-   `a[target=_blank]` / 零 `ExternalLink`、两面 `openInApp` 存在且可点、
-   外壳/标题/meta/缩略图尺寸逐字一致，并出截图。
+| 旧结构 | 处置 |
+| --- | --- |
+| `w-40 min-h-32` 大横封面 + `album-cover` 按钮 | 改 `TgCardRow` 72×72 缩略图 |
+| `album-cover-count` 数字角标、`albumExpandHint` 通栏底条 | 相册数量只由 `TgAlbumChip` 表达 |
+| `album-grid` 宫格 + `tg-album-tile-*` 方片 + ▶/⬇ 覆盖角标 | 成员改为逐条 `TgCardRow`（保留容器/行 testid 作锚点） |
+| 折叠行直出 caption 全文 `whitespace-pre-wrap text-[13px] leading-snug` | 全文只在 `TgCardDetail` |
+| `CaptionText` 在气泡内直接渲染纯 `#` 文本 | 标签统一由 `TgTagChips` 产出 |
+| `bubbleMeta()` / 底部 `#消息号 体积` 自定义操作行 | 统一 `TgMetaLine` + 动作区 |
+| `max-w-[88%]` / `shadow-sm` / `tgCardClass()` 第二套外壳 | 统一 `tgCardShell()` |
+| `onPreview` 播放器、`onOpenDownloaded` 系统打开、`onCancel` | 卡片内全部移除 |
+
+## 7. 强制机制
+
+1. 结构门禁 `verify_tg_card_standard.cjs`：逐条断言 §0–§6，扫 A/B/C 全部文件；
+   注入旧实现（大封面 / 宫格 / caption 直出 / 纯 # 文本 / 第二套按钮 / 删 openInApp）
+   必须判红。
+2. 真实运行态 `verify_bug1003_face_identity.cjs`：CDP 在活栈上同屏取 A 面行与
+   C 面行，逐字比对 §0 的全部字段并出并排截图；`verify_bug1003_card_standard.cjs`
+   断言三面动作集与零外跳。
 3. 交付链 `deliver.sh --engine` + `check-delivery.py PASS`。
 
-## 7. 与前序裁定的关系
+## 8. 与前序裁定的关系
 
-- 推翻 `52f63d56` / `2a2b308f` 的「只统一 token / 只统一芯片」方向：那两轮未触碰
-  `TgFilterPanel` 的手写第二套渲染，属无效修复。
-- 推翻 BUG-768「浏览面带播放 / 入库面零播放 = 两套模板」中**关于缩略图点击行为**的部分：
-  点击行为按 §5 统一，播放改为显式按钮。
-- 保留 BUG-735「缩略图要看得清」：尺寸按 §3 固定，不再用 40×40 方片。
+- 推翻前版 §1 的气泡形状例外：**这是第五次复报的直接成因** —— C 面
+  `MessageBubble` / `AlbumBubble` 借此继续保留整套手写渲染。
+- 推翻 `52f63d56`（token）/`2a2b308f`（芯片）/`1f841c06`（链接卡）/
+  `61016ed1`（A+B 面规则）中**任何允许 C 面另立标准**的部分；四轮均未触碰 C 面。
+- 推翻 BUG-768「浏览面带播放、入库面零播放 = 两套模板」的全部内容：按 §4/§5，
+  两面动作集与点击行为相同，播放移出卡片。
+- 保留 BUG-735「缩略图要看得清」：尺寸按 §3 固定 72×72 / 160×160。
+- 保留 BUG-305 / BUG-385 的**定位锚点契约**（`data-message-key` /
+  `data-message-keys` / `data-tg-highlight`）：它们挂在无样式 wrapper 上，不产生视觉差异。

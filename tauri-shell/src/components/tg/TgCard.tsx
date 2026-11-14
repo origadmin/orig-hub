@@ -67,10 +67,10 @@ export function tgCardShell(opts?: {
   )
 }
 
-/** 浏览面气泡兼容入口（primary tone + 高亮描边），语义等同 `tgCardShell({tone:'primary'})`。 */
-export function tgCardClass(extra?: string, highlighted = false): string {
-  return tgCardShell({ tone: 'primary', extra, highlighted })
-}
+/**
+ * §6：第二套气泡外壳入口已删除 —— 它曾让频道流拥有独立的圆角、宽度上限与阴影，
+ * 是「绝对一致」的结构性障碍。现在三面只能走 tgCardShell()。
+ */
 
 /**
  * 缩略图 `<img>` **唯一真源**（P0：4 处裸 img 与 `TgThumb` 内部共用）。
@@ -159,9 +159,14 @@ export function TgMetaLine({ fields }: { fields: Partial<Record<TgMetaField, Rea
 /** 标签 / hashtag 芯片**唯一外观**（尺寸 / 配色 / 圆角从一处取）。 */
 export const TG_TAG_CHIP_CLASS = 'rounded bg-accent/15 px-1 py-0.5 text-[11px] font-medium text-accent'
 
-/** 标签 / hashtag 芯片**唯一组件**：浏览面 caption 段、入库面 caption 派生标签、链接卡组标签全走它。 */
-export function TgTagChips(props: { tags?: string[]; onTag?: (tag: string) => void }) {
-  const { tags, onTag } = props
+/** 标签 / hashtag 芯片**唯一组件**：三面 caption 段 / 派生标签 / 组标签全走它。 */
+export function TgTagChips(props: {
+  tags?: string[]
+  onTag?: (tag: string) => void
+  /** 兼容锚点：频道流沿用历史 `caption-tag`（BUG-099 精筛入口），其余面用默认值。 */
+  testId?: string
+}) {
+  const { tags, onTag, testId = 'tg-tag-chip' } = props
   if (!tags || tags.length === 0) return null
   return (
     <span className="flex flex-wrap items-center gap-1">
@@ -172,13 +177,13 @@ export function TgTagChips(props: { tags?: string[]; onTag?: (tag: string) => vo
             type="button"
             className={TG_TAG_CHIP_CLASS}
             onClick={() => onTag(tag)}
-            data-testid="tg-tag-chip"
+            data-testid={testId}
             data-tag={tag}
           >
             {tag}
           </button>
         ) : (
-          <span key={i} className={TG_TAG_CHIP_CLASS} data-testid="tg-tag-chip" data-tag={tag}>
+          <span key={i} className={TG_TAG_CHIP_CLASS} data-testid={testId} data-tag={tag}>
             {tag}
           </span>
         ),
@@ -191,12 +196,12 @@ export function TgTagChips(props: { tags?: string[]; onTag?: (tag: string) => vo
 export const TG_ALBUM_CHIP_CLASS = 'shrink-0 rounded bg-accent/10 px-1 text-[11px] font-medium text-accent'
 
 /** 相册引用芯片**唯一组件**：入库面 `相册 · N`、浏览面相册计数、链接卡组标签同源。 */
-export function TgAlbumChip(props: { n?: number; label?: string }) {
+export function TgAlbumChip(props: { n?: number; label?: string; testId?: string }) {
   const { t } = useTranslation()
-  const { n, label } = props
+  const { n, label, testId = 'tg-album-chip' } = props
   if (n == null || n <= 0) return null
   return (
-    <span className={TG_ALBUM_CHIP_CLASS} data-testid="tg-album-chip">
+    <span className={TG_ALBUM_CHIP_CLASS} data-testid={testId}>
       {label ?? t('tg.albumN', { n })}
     </span>
   )
@@ -205,11 +210,12 @@ export function TgAlbumChip(props: { n?: number; label?: string }) {
 /**
  * ★ BUG-1003：`TgCardView` —— TG 卡片的**统一内容视图模型**。
  *
- * 入库面（`TgHitView`）与浏览面（`FeedItem`）是两条数据链；同一份 TG 内容在两面
- * 渲染，字段口径却漂移（标签、相册、类型、时间各取各的）。本类型把两面都映射进同一
+ * 入库面（`TgHitView`）与频道流（`FeedItem`）是两条数据链；同一份 TG 内容在三面
+ * 渲染，字段口径却漂移（标签、相册、类型、时间各取各的）。本类型把各面都映射进同一
  * 个内容形状，**渲染原语（TgTagChips / TgAlbumChip / TgMetaLine / TgThumb）只吃它**，
- * 于是「同一内容在两面长得不一样」在结构上不可表达。两面各自的布局（列表行 / 聊天气泡）
- * 保留（BUG-768 裁定），但内容原语完全单一真源。
+ * 于是「同一内容在两面长得不一样」在结构上不可表达。
+ * 第五次裁定（零差异）：连布局也由 `TgCardRow` / `TgCardDetail` 唯一产出，
+ * 不再保留任何面的形状语言（推翻 BUG-768 的两套模板裁定）。
  */
 export interface TgCardView {
   channelId: number

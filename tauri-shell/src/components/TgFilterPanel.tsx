@@ -658,6 +658,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                 ) : undefined
                               }
                               testId="tg-filter-member-row"
+                              /* §0/§4：成员行与组行、频道流卡片同槽同集。 */
+                              lead={<span className={TG_CARD_SPEC.leadPlaceholderClass} aria-hidden="true" />}
                               tail={
                                 <TgCardOpenInAppButton
                                   label={t('media.viewInTg')}

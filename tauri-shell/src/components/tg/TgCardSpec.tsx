@@ -1,22 +1,28 @@
 import type { ReactNode } from 'react'
 
 /**
- * ★ BUG-1003 终局**规格的可机读真源**（用户 2026-11-15 第四次裁定：
- * 「要求先设定规则统一模板,标准,大小,按钮,再实现. 两者必须都严格遵守指定标准」）。
+ * ★ BUG-1003 终局**规格的可机读真源**（2026-11-15 第五次裁定：
+ * 「要绝对一致,不能有任何区别!」）。
  *
  * 规则全文：`docs/rules/tg-card-standard.md`。本文件不是「建议值」，而是规则本身：
- * 入库面（TgFilterPanel / TgHitUnit）与浏览面（TgPanel LinkEmbeds / MessageBubble）
- * 只能 import 这里的常量与组件，禁止再手写任何尺寸、字号、按钮外观或跳转出口。
+ * A 入库面、B 链接卡、C 频道流三面只能 import 这里的常量与组件，禁止再手写任何
+ * 尺寸、字号、按钮外观、外壳或跳转出口；**不存在任何面的豁免**。
  * `verify/verify_tg_card_standard.cjs` 逐条断言并做反向变异验牙。
  */
 export const TG_CARD_SPEC = {
+  /** §0：零差异。三面适用域，不允许例外 */
+  zeroDifference: true,
+  faces: ['ingest', 'link', 'feed'],
+
   /** 唯一模板 + 唯一数据模型（§2） */
   template: 'tg/TgMediaCard.tsx :: TgCardRow + TgCardDetail',
   model: 'TgCardView',
+  /** C 面唯一映射入口（§2） */
+  feedAdapter: 'tg/TgCardViewAdapter.ts :: feedItemToCardView',
 
-  /** 缩略图档位（§3）：只允许两档、按位置固定；`tile` 已废除。 */
+  /** 缩略图档位（§3）：只允许两档、按位置固定；`tile` / 大封面 / 宫格已废除。 */
   thumb: {
-    /** 折叠行 / 相册成员行：72×72 */
+    /** 折叠行 / 相册成员行 / 相册封面行：72×72 */
     row: 'row',
     /** 展开详情：160×160 */
     detail: 'detail',
@@ -27,16 +33,28 @@ export const TG_CARD_SPEC = {
   bodyClass: 'mb-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid',
   actionClass: 'text-[12px] text-accent hover:underline',
   actionRowClass: 'mt-1.5 flex flex-wrap items-center gap-2',
+  /** §4 lead 槽三面同宽：A 面真实勾选框，B/C 面同尺寸占位（不产生死控件） */
+  leadPlaceholderClass: 'h-4 w-4 shrink-0',
 
-  /** 动作白名单（§4），顺序固定。`expand` 是 chevron，不是文字按钮但同属动作集。 */
+  /** 动作白名单（§4），顺序固定；三面 data-card-action 序列必须相同。 */
   actions: ['expand', 'openInApp', 'ingest', 'ingestGroup'],
-  /** 禁止动作：任何外部浏览器出口（§4） */
-  forbiddenActions: ['external', 'openInBrowser'],
+  /** 禁止动作（§4）：任何外部浏览器出口、卡片内播放/系统打开/取消/下载 */
+  forbiddenActions: [
+    'external', 'openInBrowser', 'play', 'openWithSystem', 'cancel', 'download',
+  ],
 
-  /** 媒体点击统一语义（§5）：APP 内定位，两面同行为 */
+  /** 媒体点击统一语义（§5）：APP 内定位，三面同行为 */
   mediaActivation: 'inApp',
   /** 跳转唯一出口 */
   jumpExit: 'onOpenContent',
+
+  /** §6 禁用结构（C 面旧实现），门禁按此清单扫描真实代码 */
+  forbiddenStructures: [
+    'w-40', 'min-h-32', 'aspect-square', 'albumGridClass',
+    'whitespace-pre-wrap break-words text-[13px] leading-snug',
+    'max-w-[88%]', 'tgCardClass(', 'album-cover-count', 'albumExpandHint',
+    'target="_blank"', 'ExternalLink', 'sourceMessageUrl(',
+  ],
 } as const
 
 export type TgCardAction = (typeof TG_CARD_SPEC.actions)[number]

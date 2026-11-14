@@ -99,16 +99,30 @@ export function TgCardRow(props: {
   withThumb?: boolean
   active?: boolean
   testId?: string
+  /**
+   * 定位锚点透传（BUG-305/385 契约）：`data-message-key` / `data-tg-highlight` /
+   * `data-testid="tg-bubble-shell"` 等挂在**模板自己的外壳 div** 上，而不是再包一层
+   * 带样式的容器 —— 三面因此逐字同构，锚点不产生任何视觉差异。
+   */
+  dataAttrs?: Record<string, string | undefined>
+  /** 兼容锚点：相册旧契约 `album-cover` 语义 = 展开/收起。 */
+  expandTestId?: string
+  /** 标签可点（频道流沿用 BUG-099 精筛入口），外观与三面完全相同。 */
+  onTag?: (tag: string) => void
+  tagTestId?: string
   /** §5：媒体点击唯一行为 = APP 内定位。必填，从类型层消灭「这一面没有 APP 内跳」。 */
   onOpenContent: (channelId: number, messageId: number) => void
 }) {
   const { t } = useTranslation()
   const {
     view, open, onToggle, tone = 'primary', albumN, status, lead, tail,
-    originLabel, withThumb = true, active = false, testId, onOpenContent,
+    originLabel, withThumb = true, active = false, testId, dataAttrs, expandTestId,
+    onTag, tagTestId, onOpenContent,
   } = props
   return (
     <div
+      {...dataAttrs}
+      data-card-shell="row"
       className={cn(
         tgCardShell({ tone }),
         'transition-colors',
@@ -125,6 +139,7 @@ export function TgCardRow(props: {
           onClick={onToggle}
           aria-expanded={open}
           aria-label={open ? t('media.episode.collapse') : t('media.episode.expand')}
+          data-testid={expandTestId}
           className="mt-0.5 shrink-0 text-muted"
         >
           {open ? (
@@ -158,7 +173,7 @@ export function TgCardRow(props: {
               {view.title}
             </p>
           </div>
-          <TgTagChips tags={tagsOf(view)} />
+          <TgTagChips tags={tagsOf(view)} onTag={onTag} testId={tagTestId} />
           <TgMetaLine fields={cardMetaFields(view, { t, status, albumN })} />
         </button>
         {tail}
@@ -183,15 +198,17 @@ export function TgCardDetail(props: {
   openLabel?: string
   openTestId?: string
   testId?: string
+  /** 定位锚点透传（同 TgCardRow，挂外壳 div，不产生第二套容器）。 */
+  dataAttrs?: Record<string, string | undefined>
   children?: ReactNode
 }) {
   const { t } = useTranslation()
   const {
     view, tone = 'nested', caption, status, progress, actions, belowCaption,
-    onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg', testId, children,
+    onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg', testId, dataAttrs, children,
   } = props
   return (
-    <div className={cn('mx-2 mb-2', tgCardShell({ tone }))} data-testid={testId}>
+    <div className={cn('mx-2 mb-2', tgCardShell({ tone }))} data-testid={testId} {...dataAttrs} data-card-shell="detail">
       {caption?.trim() ? (
         <p className={TG_CARD_SPEC.bodyClass}>
           {caption}

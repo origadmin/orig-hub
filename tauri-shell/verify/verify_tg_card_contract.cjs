@@ -51,7 +51,10 @@ const REQUIRED = [
   { id: 'TgHitUnit.delegatesDetail', file: 'tgHitUnit', re: /<TgCardDetail/ },
   { id: 'LinkEmbeds.delegatesRow', file: 'tgPanel', link: true, re: /<TgCardRow/ },
   { id: 'LinkEmbeds.delegatesDetail', file: 'tgPanel', link: true, re: /<TgCardDetail/ },
-  { id: 'MessageBubble.cardClass', file: 'tgPanel', re: /className=\{tgCardClass\(/ },
+  /* 第五次裁定：频道流两个气泡也必须委托唯一模板，不再有第二套气泡外壳。 */
+  { id: 'MessageBubble.delegatesRow', file: 'tgPanel', re: /const MessageBubble[\s\S]*?<TgCardRow/ },
+  { id: 'AlbumBubble.delegatesRow', file: 'tgPanel', re: /const AlbumBubble[\s\S]*?<TgCardRow/ },
+  { id: 'FeedViewAdapter', file: 'tgPanel', re: /from '\.\/tg\/TgCardViewAdapter'/ },
 ]
 
 function textFor(file, override) {
@@ -122,6 +125,12 @@ function teeth() {
       inject: (t) => t.replace('<TgCardDetail', '<span'),
       caught: (res) => res.some((r) => r.name === 'R:LinkEmbeds.delegatesDetail' && !r.pass),
     },
+    {
+      label: 'T5 drop C-face model adapter import',
+      file: 'tgPanel',
+      inject: (t) => t.replace("import { feedItemToCardView, feedAlbumToCardView } from './tg/TgCardViewAdapter'", ''),
+      caught: (res) => res.some((r) => r.name === 'R:FeedViewAdapter' && !r.pass),
+    },
   ]
   let fail = 0
   for (const c of cases) {
@@ -143,7 +152,7 @@ function teeth() {
 function main() {
   if (process.argv.includes('--teeth')) {
     const f = teeth()
-    console.log(`\nteeth: ${4 - f}/4 reverse mutations correctly caught.`)
+    console.log(`\nteeth: ${5 - f}/5 reverse mutations correctly caught.`)
     process.exit(f === 0 ? 0 : 1)
   }
   process.exit(print(runChecks()) === 0 ? 0 : 1)
