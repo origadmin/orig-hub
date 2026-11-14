@@ -195,6 +195,11 @@ pub struct LinkPreview {
     pub has_thumb: bool,
     /// 规范化后的原链接（`https://t.me/<user>/<id>`），供「打开原链接」使用。
     pub url: String,
+    /// BUG-1003 P1-①：被引用帖子所属相册的**全体成员**（含被引用这条本身）。
+    /// 仅当被引用消息带 `group_id` 且窗口内确有 ≥2 条同组时才填；否则 `None`，
+    /// 前端据此只给单条入库（不假装有组）。解不出时同样是 `None`（`link_preview` 已降级）。
+    #[serde(rename = "album", skip_serializing_if = "Option::is_none")]
+    pub album: Option<Vec<MediaItem>>,
 }
 
 /// 一次媒体下载的落盘结果。

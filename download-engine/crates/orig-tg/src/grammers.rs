@@ -1419,7 +1419,7 @@ impl Client for GrammersClient {
         };
         let found = self
             .inner
-            .get_messages_by_id(peer_ref, &[link.message_id as i32])
+            .get_messages_by_id(peer_ref.clone(), &[link.message_id as i32])
             .await
             .map_err(|e| self.rpc_err(e))?
             .into_iter()
@@ -1460,6 +1460,37 @@ impl Client for GrammersClient {
             group_id: message.grouped_id().map(|g| g as i64),
             has_media: media_type.is_some(),
         };
+        // BUG-1003 P1-①：被引用帖子属于相册时，顺带解出**整组成员**，让前端链接卡支持
+        // 「整组入库」（此前链接卡只能入单条，组语义在非直接访问路径丢失）。相册成员在
+        // Telegram 中是连续 message_id 且共享同一 `grouped_id`，故以目标为中心取一个窗口，
+        // 按 grouped_id 同值过滤。解不出（RPC 失败 / 窗口内不足 2 条同组）⇒ 不致命，
+        // 保持单条入库语义（下游 onIngest 仍在）。
+        let album = if let Some(gid) = item.group_id {
+            let target = message.id();
+            let lo = (target as i64).saturating_sub(12).max(1) as i32;
+            let hi = (target as i64) + 12;
+            let window: Vec<i32> = (lo..=hi as i32).collect();
+            match self.inner.get_messages_by_id(peer_ref.clone(), &window).await {
+                Ok(msgs) => {
+                    let mut members: Vec<MediaItem> = msgs
+                        .into_iter()
+                        .flatten()
+                        .filter(|m| m.grouped_id() == Some(gid))
+                        .filter_map(|m| media_item_of(&m))
+                        .collect();
+                    members.sort_by_key(|m| m.id);
+                    // 仅 1 条（噪声 / 单发误标 grouped_id）不算「组」。
+                    if members.len() > 1 {
+                        Some(members)
+                    } else {
+                        None
+                    }
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
         Ok(Some(LinkPreview {
             chat_id,
             message_id: message.id() as i64,
@@ -1467,6 +1498,7 @@ impl Client for GrammersClient {
             username: Some(link.username.clone()),
             has_thumb: item.has_media,
             item,
+            album,
             url: format!("https://t.me/{}/{}", link.username, link.message_id),
         }))
     }

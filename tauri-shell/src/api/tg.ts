@@ -524,6 +524,9 @@ export interface TgLinkPreview {
   /** 规范化原链接（`https://t.me/<user>/<id>`）。 */
   url: string
   item: TgMediaItem
+  /** BUG-1003 P1-①：被引用帖子所属相册的全体成员（含本帖自身）。
+   *  非相册 / 窗口内不足 2 条同组 / 解不出时为 undefined，前端据此只给单条入库。 */
+  album?: TgMediaItem[]
 }
 
 /**
