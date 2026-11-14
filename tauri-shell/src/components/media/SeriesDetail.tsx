@@ -69,6 +69,7 @@ import { CollectionPackDialog } from './CollectionPackDialog'
 import { NativeSelect } from '../ui/select'
 import { Input } from '../ui/input'
 import { ClearableInput } from '../ui/clearable-input'
+import { TAB_ROW_ACTION_CLASS, TabRow } from '../ui/TabRow'
 import type { TranscodeFailMap } from './episodePlayState'
 
 
@@ -2589,65 +2590,39 @@ export function SeriesDetail(props: {
 
           {/*
             左视图切换（选集 / 简介）。
-            BUG-631：动作组已迁到上一行 ⇒ 本行只剩 Tab，`flex-1` 占位也不需要了。
-            Tab 仍 `h-full + border-b-2`（下划线贴行底），行高 32 保持视觉节奏不变。
+            BUG-631：动作组已迁到上一行 ⇒ 本行只剩 Tab + 行内主操作。
+
+            BUG-1010（用户 2026-11-14「标准订制有问题！导致违反！重新规范。px 级别
+            对齐。」）：本行改用 `ui/TabRow` 原语。旧实现把 px 模型抄在文档里、class
+            串抄在本行，抄出 1px 悬空的双层线（2px 绿 + 1px 灰）与 18px 行高；
+            格式转换页另抄一遍又是 16px 行高与 8/4 内边距。现在原语里只定义一次，
+            两页共用 ⇒ 不可能再漂移。
           */}
-          <div
-            className="flex h-8 items-center gap-3 border-b border-border-subtle/60"
-            data-testid="series-view-tabs"
-            role="tablist"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={leftTab === 'episodes'}
-              onClick={() => setLeftTab('episodes')}
-              data-testid="series-tab-episodes"
-              className={`flex h-full items-center border-b-2 text-[12px] ${
-                leftTab === 'episodes'
-                  ? 'border-accent font-semibold text-fg-strong'
-                  : 'border-transparent text-muted hover:text-fg-mid'
-              }`}
-            >
-              {t('media.series.tabEpisodes', { n: detail.episodes.length })}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={leftTab === 'intro'}
-              onClick={() => setLeftTab('intro')}
-              data-testid="series-tab-intro"
-              className={`flex h-full items-center border-b-2 text-[12px] ${
-                leftTab === 'intro'
-                  ? 'border-accent font-semibold text-fg-strong'
-                  : 'border-transparent text-muted hover:text-fg-mid'
-              }`}
-            >
-              {t('media.series.tabIntro')}
-            </button>
-            {/* BUG-694（用户 2026-11-02 第 2 条）：**多选播放移到 Tab 行右端**（用户红框位置）。
-                BUG-718（用户 2026-11-02 第 2 条复报）：「多选播放 样式导致高度和左边不一致,
-                要求和 TAB 采用相同样式高度,位置. 是否需要背景(绿),需要评估.」
-
-                上一版用 `Button variant=primary`（实心绿 + `size=sm`）—— 实测高度与 Tab 不等、
-                左边界也与 Tab 不在同一基线，整行读成「Tab 后面跟了一颗按钮」。
-                **评估结论：不要绿底。** 三条理由：
-                  ① Tab 行表达的是「我在看哪一屏」，行内出现实心主按钮会让同一行有两种控件外观
-                     （`tabs.md` T1/T2 禁止）；
-                  ② 多选播放不是这一屏唯一的主动作 —— 左栏 `series-play-all` 才是播放主入口，
-                     这里再用 `primary` 等于一屏两颗主按钮（`buttons.md` §4）；
-                  ③ 用户明确要求「和 Tab 相同样式」⇒ 同款式 = 无底色无边框。
-
-                现在它与 Tab 共用同一套外观（原生 button、`h-full`、`border-b-2` 透明、
-                12px、hover 只改文字色），差别只有「右侧贴边 + 带图标」。
-                多选态换成「退出多选」，同一位置同一尺寸，不新增第二颗主按钮。
-                Tab 本身**不走按钮标准**，见 `docs/standards/tabs.md`。 */}
-            {playEps.length > 0 ? (
-              <span className="ml-auto flex h-full items-center">
-                {selectMode ? (
+          <TabRow
+            testId="series-view-tabs"
+            ariaLabel={t('media.series.viewTabs')}
+            items={[
+              {
+                id: 'episodes',
+                testId: 'series-tab-episodes',
+                active: leftTab === 'episodes',
+                onSelect: () => setLeftTab('episodes'),
+                label: t('media.series.tabEpisodes', { n: detail.episodes.length }),
+              },
+              {
+                id: 'intro',
+                testId: 'series-tab-intro',
+                active: leftTab === 'intro',
+                onSelect: () => setLeftTab('intro'),
+                label: t('media.series.tabIntro'),
+              },
+            ]}
+            action={
+              playEps.length > 0 ? (
+                selectMode ? (
                   <button
                     type="button"
-                    className="flex h-full items-center gap-1 border-b-2 border-transparent text-[12px] text-muted hover:text-fg-mid"
+                    className={TAB_ROW_ACTION_CLASS}
                     onClick={exitSelectMode}
                     title={t('media.series.selectExitHint')}
                     data-testid="series-multi-exit"
@@ -2658,7 +2633,7 @@ export function SeriesDetail(props: {
                 ) : (
                   <button
                     type="button"
-                    className="flex h-full items-center gap-1 border-b-2 border-transparent text-[12px] text-muted hover:text-fg-mid"
+                    className={TAB_ROW_ACTION_CLASS}
                     onClick={() => {
                       /*
                        * BUG-725（用户 2026-11-03 第 3 条）：「多选播放 点击默认应该是全选」。
@@ -2680,10 +2655,10 @@ export function SeriesDetail(props: {
                     <ListChecks className="h-3.5 w-3.5" />
                     {t('media.series.multiPlay')}
                   </button>
-                )}
-              </span>
-            ) : null}
-          </div>
+                )
+              ) : undefined
+            }
+          />
           </div>{/* /series-info-region */}
 
           {leftTab === 'intro' ? (

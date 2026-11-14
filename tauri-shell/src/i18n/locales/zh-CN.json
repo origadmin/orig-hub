@@ -914,6 +914,7 @@
   "media.series.pickPhotoNotPlayable": "图片集不参与播放，点行内图标可看图",
   "media.series.tabEpisodes": "选集 {n}",
   "media.series.tabIntro": "简介",
+  "media.series.viewTabs": "选集与简介",
   "media.series.fillMissing": "补字节 {n}",
   "media.series.seasonCount": "{n} 季",
   "media.series.split": "拆分剧集",

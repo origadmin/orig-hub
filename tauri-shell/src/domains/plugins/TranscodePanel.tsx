@@ -13,6 +13,7 @@ import {
 
 import { useTranslation } from '../../i18n'
 import { Button, TONE_VARIANT } from '../../components/ui/button'
+import { TAB_ROW_ACTION_CLASS, TabRow } from '../../components/ui/TabRow'
 import { NativeSelect } from '../../components/ui/select'
 import { Slider } from '../../components/ui/slider'
 import { Progress } from '../../components/ui/progress'
@@ -426,9 +427,13 @@ export function TranscodePanel(props: {
           主工具栏 = 媒体详情同款动作行（`series-actions-row`）：
           `h-7` icon+文字、竖线分组、`border-b`。页面动作只在这里出现一次。
         */}
+        {/* BUG-1010：垂直内边距必须是 `py-1`（4/4 对称，行高 37px），与参考
+            `series-actions-row` 逐 px 一致。旧值 `pt-2 pb-1`（8/4）让 28px 按钮
+            在行内偏上 2px，且行高 41px 与参考 37px 对不上 —— 用户「上下位置和
+            参考不一样，px 级别错误」即此。 */}
         <div
           data-testid="transcode-actions-row"
-          className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle/40 px-3 pt-2 pb-1"
+          className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle/40 px-3 py-1"
         >
           <Button
             type="button"
@@ -545,47 +550,41 @@ export function TranscodePanel(props: {
           </section>
         ) : null}
 
-        {/* ── 次工具栏：状态分段 + 并发读数（媒体详情 Tab 行同款）───────── */}
-        <div
-          data-testid="transcode-subbar"
-          className="flex h-8 min-w-0 shrink-0 items-center gap-3 border-b border-border-subtle/60 px-3"
-          role="tablist"
-          aria-label={t('transcode.queue')}
-        >
-          {statusTabs.map((tab) => (
+        {/* ── 次工具栏：状态分段（BUG-1010 → 统一走 `ui/TabRow` 原语）──────────
+            px 模型只在 `ui/TabRow.tsx` 定义一次：行 32px、Tab 盒 32px、2px 下划线
+            **覆盖**1px 分隔线（单线，不再是「2px 绿 + 1px 灰」双层）、12px/18px。
+            媒体详情 `series-view-tabs` 与本行共用同一原语 ⇒ 两页不可能再漂移。 */}
+        <TabRow
+          testId="transcode-subbar"
+          ariaLabel={t('transcode.queue')}
+          className="px-3"
+          items={statusTabs.map((tab) => ({
+            id: tab.id,
+            testId: `transcode-filter-${tab.id}`,
+            active: statusFilter === tab.id,
+            onSelect: () => setStatusFilter(tab.id),
+            label: (
+              <>
+                {tab.label}
+                {tab.n > 0 ? <span className="ml-1 text-muted">{tab.n}</span> : null}
+              </>
+            ),
+          }))}
+          action={
+            /* BUG-993 / tabs.md T6+T8：行内动作与 Tab 同款 —— 原生 <button>、
+               无底色、12px、hover 只改文字色（不用 `Button` 组件）。 */
             <button
-              key={tab.id}
               type="button"
-              role="tab"
-              aria-selected={statusFilter === tab.id}
-              data-testid={`transcode-filter-${tab.id}`}
-              onClick={() => setStatusFilter(tab.id)}
-              className={cn(
-                'flex h-full items-center border-b-2 text-xs transition-colors',
-                statusFilter === tab.id
-                  ? 'border-accent font-semibold text-fg-strong'
-                  : 'border-transparent text-muted hover:text-fg-mid',
-              )}
+              data-testid="transcode-refresh"
+              onClick={() => void onManualRefresh()}
+              aria-label={t('transcode.refresh')}
+              title={t('transcode.refresh')}
+              className={TAB_ROW_ACTION_CLASS}
             >
-              {tab.label}
-              {tab.n > 0 ? <span className="ml-1 text-muted">{tab.n}</span> : null}
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
-          ))}
-          {/* BUG-993 / tabs.md T6+T8：行内动作与 Tab 同款 —— 原生 <button>、h-full、
-              无底色、12px、hover 只改文字色（对齐 `series-multi-play`）。旧实现是
-              `Button` 组件 `h-7 w-7`（28px 实心块），与 32px 下划线 Tab、20px 实心徽标
-              三种基线混在一行，视觉高度对不上媒体详情 Tab 行。 */}
-          <button
-            type="button"
-            data-testid="transcode-refresh"
-            onClick={() => void onManualRefresh()}
-            aria-label={t('transcode.refresh')}
-            title={t('transcode.refresh')}
-            className="ml-auto flex h-full items-center gap-1 border-b-2 border-transparent text-[12px] text-muted hover:text-fg-mid"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
+          }
+        />
 
         {/* 错误：摘要 + 复制报告（BUG-971 —— 原始技术串不进布局流）。 */}
         {actionError ? (

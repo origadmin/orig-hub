@@ -117,6 +117,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
       return {
         actRowH: r(acts) ? Math.round(r(acts).height) : 0,
         pickH: r(pick) ? Math.round(r(pick).height) : 0,
+        actPadT: acts ? getComputedStyle(acts).paddingTop : null,
+        actPadB: acts ? getComputedStyle(acts).paddingBottom : null,
         subH: r(sub) ? Math.round(r(sub).height) : 0,
         tabCount: tabs.length,
         role: sub ? sub.getAttribute('role') : null,
@@ -125,6 +127,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
         badgeInSub: !!(sub && sub.querySelector('[data-testid="transcode-concurrency"]')),
         badgeInActs: !!(acts && acts.querySelector('[data-testid="transcode-concurrency"]')),
         badgeAnywhere: !!document.querySelector('[data-testid="transcode-concurrency"]'),
+        /* BUG-1010：下划线是否**压住**分隔线（不是「紧挨着」）。三件事一起量：
+           ① Tab 盒高必须 32（`-mb-px` 生效）；② Tab 底边与行底边严格相等；
+           ③ 行底那一像素在 Tab 横向范围内命中的元素仍是 Tab（绿线盖住了灰线）。 */
+        tab: (() => {
+          const t = sub ? sub.querySelector('[role="tab"]') : null
+          if (!t || !sub) return null
+          const tb = t.getBoundingClientRect()
+          const sb = sub.getBoundingClientRect()
+          const cs = getComputedStyle(t)
+          const hit = document.elementFromPoint(tb.left + tb.width / 2, sb.bottom - 0.5)
+          return {
+            h: Math.round(tb.height),
+            bottom: tb.bottom,
+            rowBottom: sb.bottom,
+            bottomDelta: +(sb.bottom - tb.bottom).toFixed(2),
+            lh: cs.lineHeight,
+            fs: cs.fontSize,
+            mb: cs.marginBottom,
+            coversRowBottom: !!(hit && (hit === t || t.contains(hit))),
+          }
+        })(),
       }
     })
 
@@ -143,6 +166,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
     check('T2 动作行按钮高度 = 28px', geo.pickH === 28, `pick=${geo.pickH}px row=${geo.actRowH}px`)
     check(
+      'T2b 动作行垂直内边距对称且行高 37px（与 series-actions-row 同款）',
+      geo.actPadT === geo.actPadB && geo.actRowH === 37,
+      `padT=${geo.actPadT} padB=${geo.actPadB} row=${geo.actRowH}px`,
+    )
+    check(
       'T3 次栏 = tablist + 3 段',
       geo.role === 'tablist' && geo.tabCount === 3 && geo.subH === 32,
       `role=${geo.role} tabs=${geo.tabCount} h=${geo.subH}px`,
@@ -158,6 +186,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
       `inSub=${geo.badgeInSub} inActs=${geo.badgeInActs} anywhere=${geo.badgeAnywhere}`,
     )
     check('T10 Tab 行元素数 = Tab 数 + 1（tabs.md T7）', geo.subChildCount === 4, `n=${geo.subChildCount}`)
+    /*
+     * T11（BUG-1010，零公差）：旧 T8 允许 `|h - subH| <= 2`，于是「Tab 31px + 下划线
+     * 悬空 1px + 分隔线露出 1px 灰」这种错位永远是绿的。用户裁定「上下位置和参考
+     * 不一样 px 级别错误。标准订制有问题！导致违反！重新规范。px 级别对齐。」
+     * ⇒ 这里只认三条硬相等：Tab 盒 32、Tab 底 == 行底、行底那一像素命中 Tab。
+     */
+    check(
+      'T11 Tab 下划线覆盖分隔线（零公差，tabs.md T4 重订）',
+      !!geo.tab &&
+        geo.tab.h === 32 &&
+        geo.tab.bottomDelta === 0 &&
+        geo.tab.coversRowBottom &&
+        geo.tab.lh === '18px' &&
+        geo.tab.fs === '12px',
+      JSON.stringify(geo.tab),
+    )
 
     // ── T4 参数不在页面上 ──────────────────────────────────
     const inPage = await page.evaluate(() => {
@@ -205,6 +249,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
         'TEETH 装回 28px 实心控件后 T8/T10 必红（禁恒绿）',
         !ctlPass(mutated.rows, geo.subH) && mutated.n === 5,
         JSON.stringify(mutated),
+      )
+
+      /* T11 的牙：把 `-mb-px` 去掉（回到旧 `h-full` 写法）⇒ Tab 31px、下划线悬空
+         1px、行底那一像素被行自身命中 ⇒ 判据必须转红。 */
+      const t11mut = await page.evaluate(() => {
+        const sub = document.querySelector('[data-testid="transcode-subbar"]')
+        const tab = sub ? sub.querySelector('[role="tab"]') : null
+        if (!tab || !sub) return null
+        const back = tab.style.marginBottom
+        tab.style.marginBottom = '0px'
+        const tb = tab.getBoundingClientRect()
+        const sb = sub.getBoundingClientRect()
+        const hit = document.elementFromPoint(tb.left + tb.width / 2, sb.bottom - 0.5)
+        const out = {
+          h: Math.round(tb.height),
+          bottomDelta: +(sb.bottom - tb.bottom).toFixed(2),
+          coversRowBottom: !!(hit && (hit === tab || tab.contains(hit))),
+        }
+        tab.style.marginBottom = back
+        return out
+      })
+      check(
+        'TEETH 去掉 -mb-px 后 T11 必红（下划线回退为悬空）',
+        !!t11mut && !(t11mut.h === 32 && t11mut.bottomDelta === 0),
+        JSON.stringify(t11mut),
       )
     }
 
@@ -262,6 +331,65 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
       JSON.stringify(fill),
     )
     check('T7 面板自身无整页滚动', fill.pageScroll <= 1, `overflow=${fill.pageScroll}px`)
+
+    /*
+     * ── T12 跨页 px 对账（BUG-1010）──────────────────────────────
+     * 用户要求的是「和参考一样」。参考 = 媒体详情 `series-view-tabs`。
+     * 两页若各写一遍 class 串就必然会漂（旧实现：行高 18 vs 16、内边距 4/4 vs 8/4）。
+     * 这里把两页都量一遍，逐项**严格相等**（0 公差）—— 任何一侧改动都会被这条拦住。
+     */
+    const transcodePx = geo.tab
+      ? { rowH: geo.subH, tabH: geo.tab.h, delta: geo.tab.bottomDelta, lh: geo.tab.lh }
+      : null
+
+    await page.evaluate(() => document.querySelector('[data-testid="nav-series"]')?.click())
+    await sleep(1600)
+    await page.evaluate(() => {
+      const card = document.querySelector('[data-testid="series-card-root"]')
+      const btn =
+        card &&
+        [...card.querySelectorAll('button')].find(
+          (b) => b.getAttribute('data-testid') !== 'series-card-select',
+        )
+      if (btn) btn.click()
+    })
+    let seriesPx = null
+    for (let k = 0; k < 40; k++) {
+      const got = await page.evaluate(() => {
+        const row = document.querySelector('[data-testid="series-view-tabs"]')
+        const tab = row ? row.querySelector('[role="tab"]') : null
+        if (!row || !tab) return null
+        const rb = row.getBoundingClientRect()
+        const tb = tab.getBoundingClientRect()
+        const cs = getComputedStyle(tab)
+        const hit = document.elementFromPoint(tb.left + tb.width / 2, rb.bottom - 0.5)
+        return {
+          rowH: Math.round(rb.height),
+          tabH: Math.round(tb.height),
+          delta: +(rb.bottom - tb.bottom).toFixed(2),
+          lh: cs.lineHeight,
+          coversRowBottom: !!(hit && (hit === tab || tab.contains(hit))),
+        }
+      })
+      if (got) {
+        seriesPx = got
+        break
+      }
+      await sleep(400)
+    }
+    await page.screenshot(path.join(SHOTS, 'bug1010_series_tabrow.png'))
+    check(
+      'T12 跨页 px 对账：格式转换次栏 == 媒体详情 Tab 行（0 公差）',
+      !!seriesPx &&
+        !!transcodePx &&
+        seriesPx.rowH === transcodePx.rowH &&
+        seriesPx.tabH === transcodePx.tabH &&
+        seriesPx.delta === transcodePx.delta &&
+        seriesPx.lh === transcodePx.lh &&
+        seriesPx.coversRowBottom,
+      `transcode=${JSON.stringify(transcodePx)} series=${JSON.stringify(seriesPx)}`,
+    )
+
   } finally {
     await browser.close()
   }

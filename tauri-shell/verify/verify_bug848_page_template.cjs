@@ -8,7 +8,10 @@
  *
  * 断言（每条都有可判红的反向变异，见档内）：
  *   S1  两页根容器都存在（`dl-page` / `transcode-panel`）
- *   S2  页面留白相等（padding-top/right/bottom/left 计算值逐项相等）—— 留白唯一来源 PAGE_GUTTER
+ *   S2  转码页垂直起点 = 面板顶 + 动作行 `py-1`（与参考页 `pt-0` 等价；BUG-1010 重订，
+ *      不再用「两页 root padding 相等」——转码页的留白由行动作行自带）
+ *   S2b 动作行横向 inset == 内容区 inset（页内左缘一致）
+ *   S2c 下载页仍走 PAGE_GUTTER（证明判据没空转）
  *   S3  页面根背景一致（都是透明；页面底是 `<main>` 的 surface，不许某一页自己刷底色）
  *   S4  卡片圆角同档（下载行 `download-item` 与转码卡 `transcode-main` 计算值相等）
  *   S5  卡片边框同档（border-width / border-color 相等）
@@ -152,6 +155,31 @@ async function main() {
       cardStyle,
       undefinedTokens,
       transparentSurface,
+      /* BUG-1010：转码页的留白不再走 PAGE_GUTTER（用户 2026-11-14 要求与媒体详情
+         px 级对齐 ⇒ 垂直起点 = 面板顶 + 动作行 py-1，等同参考页 `pt-0`）。
+         留白的真源改为「行自带」：这里量出来供 S2 断言，避免拿 root padding 当判据。 */
+      bars: (() => {
+        const panel = document.querySelector('[data-testid="transcode-panel"]')
+        const acts = document.querySelector('[data-testid="transcode-actions-row"]')
+        const pick = document.querySelector('[data-testid="transcode-pick-source"]')
+        const q = document.querySelector('[data-testid="transcode-queue"]')
+        if (!panel || !acts || !pick || !q) return null
+        const pb = panel.getBoundingClientRect()
+        const ab = acts.getBoundingClientRect()
+        const kb = pick.getBoundingClientRect()
+        const qb = q.getBoundingClientRect()
+        return {
+          panelTop: +pb.top.toFixed(2),
+          actsTop: +ab.top.toFixed(2),
+          pickTop: +kb.top.toFixed(2),
+          pickLeft: +kb.left.toFixed(2),
+          actsPadL: getComputedStyle(acts).paddingLeft,
+          queuePadL: getComputedStyle(q).paddingLeft,
+          actsPadT: getComputedStyle(acts).paddingTop,
+          actsPadB: getComputedStyle(acts).paddingBottom,
+          actsH: Math.round(ab.height),
+        }
+      })(),
       tinyText,
       pageTitles: document.querySelectorAll('[data-testid="page-title"]').length,
       buttons: [...root.querySelectorAll('button')].map((b) => {
@@ -171,11 +199,36 @@ async function main() {
   ok('S1d 转码页 page-title 恰好 1 个', tc && tc.pageTitles === 1, tc ? `count=${tc.pageTitles}` : '')
 
   if (dl && tc) {
-    const padDiffs = PAD_KEYS.filter((k) => dl.pad[k] !== tc.pad[k])
+    /*
+     * S2 重订（BUG-1010，2026-11-14 用户裁定「上下位置和参考不一样 px 级别错误。
+     * 标准订制有问题！导致违反！重新规范。px 级别对齐。」）。
+     *
+     * 旧判据 = 「两页 root padding 逐项相等（唯一来源 PAGE_GUTTER）」。它在
+     * `TranscodePanel` 去掉 gutter、把留白下沉到各行动作行之后就不成立了 ——
+     * 那是为了与**媒体详情**的垂直起点对齐（参考页 `series-detail-layout` 也是
+     * `pt-0`，顶部留白由 `series-actions-row` 的 `py-1` 提供）。继续拿 root
+     * padding 相等当判据，只会逼着页面把留白加回去、重新和参考错位。
+     *
+     * 现在断的是**参考页真正的几何约定**（三条都可判红）：
+     *   ① 转码页动作行与面板顶齐平（无页面级顶部留白）；
+     *   ② 动作行内边距上下对称 `py-1`（4/4）⇒ 行高 37px、28px 按钮垂直居中；
+     *   ③ 行自带横向 inset 与内容区同值（页内左缘一致）。
+     */
+    const b = tc.bars
     ok(
-      'S2 两页留白相等（唯一来源 PAGE_GUTTER）',
-      padDiffs.length === 0,
-      padDiffs.length ? JSON.stringify(padDiffs.map((k) => [k, dl.pad[k], tc.pad[k]])) : '',
+      'S2 转码页垂直起点 = 面板顶 + 动作行 py-1（与参考 pt-0 等价）',
+      !!b && b.actsTop === b.panelTop && b.actsPadT === '4px' && b.actsPadB === '4px',
+      b ? `panelTop=${b.panelTop} actsTop=${b.actsTop} padT=${b.actsPadT} padB=${b.actsPadB}` : 'no bars',
+    )
+    ok(
+      'S2b 动作行横向 inset == 内容区 inset（页内左缘一致）',
+      !!b && b.actsPadL === b.queuePadL,
+      b ? `acts=${b.actsPadL} queue=${b.queuePadL}` : 'no bars',
+    )
+    ok(
+      'S2c 下载页仍走 PAGE_GUTTER（检测器未空转）',
+      dl.pad['padding-top'] === '16px' && dl.pad['padding-left'] === '16px',
+      `${dl.pad['padding-top']} / ${dl.pad['padding-left']}`,
     )
     ok('S3 两页根背景一致', dl.bg === tc.bg, `${dl.bg} vs ${tc.bg}`)
 
