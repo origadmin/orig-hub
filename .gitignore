@@ -41,6 +41,10 @@ download-engine/acceptance-evidence.txt
 # 整个目录忽略：与 git-bug 本地管理配合，图片只在本机可见，永不随 push 出门。
 .bugs/
 
+# verify 证据目录：真实运行栈 CDP 截图 / JSON（含真实 Telegram 内容），绝不入库 / 不上 GitHub。
+# 与上方「缺陷图片（脱敏，绝不入库）」政策一致；.cjs 验证脚本仍按 MANIFEST 跟踪，仅证据不入库。
+tauri-shell/verify/evidence/
+
 # ============ 日志 ============
 *.log
 logs/
