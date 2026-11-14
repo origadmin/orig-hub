@@ -366,6 +366,8 @@
 | verify_filter_done_649.cjs | tg（筛选完成：doneAt 落库、命中数归零、历史命中仍可查、重复点不后推、置 0 重新开始） | S2 |
 | verify_tg_card_unify.cjs | tg（BUG-1003 统一模型/行为契约门禁：两面共用 `TgCardView`+`TgCardRow`/`TgCardDetail`；禁 `target="_blank"`/`linkOpenOriginal`/`line-clamp-3`/散写芯片字面量；`--selftest` 注入外跳、删展开、去统一模型、散写芯片四例必红） | S2 |
 | verify_bug1003_unified_card.cjs | tg（BUG-1003 真实运行态 CDP 验收：活库搜索命中行与详情内嵌链接卡同屏；断言外壳 token/标题/meta 逐字一致、链接卡可展开且出 caption 全文、唯一跳转出口 = APP 内定位、零网页外跳、无 button 嵌套警告；12/12，截图落 `evidence/BUG-1003/`） | S2 |
+| verify_tg_card_standard.cjs | tg（BUG-1003 **规格门禁**：以 `docs/rules/tg-card-standard.md` §2–§5 为规则本体、`tg/TgCardSpec.tsx` 为可机读真源，断言两面零 `target="_blank"`/`ExternalLink`/`sourceMessageUrl`、缩略图只允许 row/detail（tile 废除）、按钮只走 `TgCardActionButton`、`onOpenContent`/`onOpen`/`onOpenLink` 必填、媒体点击统一 APP 内定位；`--teeth` 6 例反向变异必红） | S2 |
+| verify_bug1003_card_standard.cjs | tg（BUG-1003 **规格真实运行态验收**：活栈收集规则命中面板 = 用户报障界面；断言零外链图标/零外跳、50 行右端均为 `openInApp` 且点击真的定位、相册成员行收进唯一模板后三面外壳/标题/meta 逐字一致、缩略图统一 72×72/详情 160×160、媒体点击零外部导航零灯箱；22/22，截图 `evidence/BUG-1003/4_*.png`–`6_*.png`） | S2 |
 | verify_tg_nav_650.cjs | tg（订阅分组默认展开 + 「监控状态」文字不再出现；含 aria-label 保留断言） | S2 |
 | verify_bug652_binary_probe.cjs | engine（二进制探针：装了就有版本/不许静默 null/probeError 与 lastError 分离/跨 60s TTL 不重新 spawn⇒延迟 <1500ms） | S2 |
 | verify_bug653_transcode_repair.cjs | engine（转码失败自愈：注入失败→循环消费+代理落盘→probe 恢复 / 退避不被提前消费 / 陈旧 .part 清扫而新鲜保留 / itemId=0 反向证伪 / failures+repair 两入口） | S2 |

@@ -24,19 +24,17 @@
  *     组内已有字节的成员不下发（worker 侧 BUG-308 幂等兜底），只补缺的。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
 import type { ContentType } from '../api/media'
-import { TgThumb } from './tg/TgThumb'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
+import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
 import { cn } from '../lib/utils'
-// fmtTime 只剩共用模板内部在用（折叠行/详情的 meta 行），本文件不再直取
-import { fmtSize } from '../lib/tgmedia'
-// BUG-563：源链接唯一出口（t.me/c/... 深链只允许 lib/mediaSources 产出）；
-// fmtDuration 从同一文件 re-export 取（媒体库同款口径 mm:ss / h:mm:ss）。
-import { fmtDuration, sourceMessageUrl } from '../lib/mediaSources'
+/* ★ BUG-1003 终局（docs/rules/tg-card-standard.md §4）：本面板此前手写了
+   `<a target="_blank">` + ExternalLink 的「在浏览器打开」两处出口，以及相册成员行
+   的第二套 JSX（96px tile + 12.5px 标题 + 手写 meta）。两者都是被禁止的规格外实现：
+   外跳全部删除，成员行收进唯一模板 TgHitRow/TgHitDetail，尺寸/按钮一律走 TgCardSpec。 */
 import { describeUiError } from '../lib/tgReason'
 import { Button } from './ui/button'
 
@@ -64,10 +62,10 @@ interface Props {
     contentType?: ContentType
   } | null>
   /**
-   * BUG-994-b：命中 → 应用内定位（切频道 + 定位消息），复用宿主的 `onBubbleOpenLink`。
-   * 收集规则命中此前只有外链、缺这条回源通道（搜索态同理已接）。
+   * §5 跳转唯一出口：命中 → 应用内定位（切频道 + 定位消息）。
+   * **必填**：此前是可选 prop，宿主没接时「APP 内跳」整块消失，用户实测报障。
    */
-  onOpenContent?: (channelId: number, messageId: number) => void
+  onOpenContent: (channelId: number, messageId: number) => void
 }
 
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
@@ -88,15 +86,7 @@ function hitTitle(h: TgMonitorFilterHit): string {
   return `#${h.messageId}`
 }
 
-function typeLabel(type?: string): string {
-  return type === 'photo'
-    ? t('media.kindPhoto')
-    : type === 'video'
-      ? t('media.kindVideo')
-      : type === 'audio'
-        ? t('media.kindAudio')
-        : t('tg.kindFile')
-}
+/* §2：类型词由唯一模板 `cardTypeWord` / `TgMetaLine` 产出，此处不再保留第二份词表。 */
 
 /** 每页**单元**数（BUG-341：limit 数相册/单条，不数消息——组永不被页边界切开）。
  *  旧版 200 是消息数口径；组级分页后 200 个相册一页渲染过重，取 50。 */
@@ -156,6 +146,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const [notice, setNotice] = useState<string | null>(null)
   /** 已展开（就地预览）的单元（BUG-151 范式：点行 = 展开，勾选/入库是各自独立的动作） */
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  /** §2/§5：相册成员行也吃唯一模板，因此每条成员都有独立展开态（含 APP 内定位）。 */
+  const [memberExpanded, setMemberExpanded] = useState<Set<string>>(new Set())
   /** 首屏默认全选是否已执行（翻页增量勾选不得重跑它，否则用户的减法被还原） */
   const didInitSelect = useRef(false)
   /** 用户显式改过勾选的单元（BUG-341：翻页把同一相册的后续成员带回来时，
@@ -563,6 +555,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                   }}
                   open={open}
                   onToggle={() => toggleExpand(k)}
+                  onOpenContent={onOpenContent}
                   albumN={isAlbum ? u.members.length : undefined}
                   status={
                     /* BUG-485：不可勾有两种语义，不混成一个「已下载」——
@@ -595,21 +588,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     </label>
                   }
                   tail={
-                    /* BUG-563：源链接跳转（单元行锚定组内最新一条消息）。
-                        <a> 在展开开关 <button> **外面** —— 无效 HTML 与误触发展开都不发生。 */
-                    newest != null &&
-                    sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ? (
-                      <a
-                        href={sourceMessageUrl('tg', `${newest.channelId}:${newest.messageId}`) ?? undefined}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={t('download.ingest.openInBrowser')}
-                        title={t('download.ingest.openInBrowser')}
-                        data-testid="tg-filter-origin-link"
-                        className="shrink-0 rounded p-0.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
+                    /* §4/§5：右端动作 = 应用内打开（单元锚定组内最新一条），
+                       取代此前被禁止的 `<a target="_blank">` 浏览器外跳。 */
+                    newest != null ? (
+                      <TgCardOpenInAppButton
+                        label={t('media.viewInTg')}
+                        testId="tg-filter-origin-link"
+                        onClick={() => onOpenContent(newest.channelId, newest.messageId)}
+                      />
                     ) : null
                   }
                 />
@@ -628,58 +614,65 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                       {(() => {
                         const cap = u.members.find((m) => (m.caption ?? '').trim())
                         return cap?.caption ? (
-                          <p className="mb-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid">
-                            {cap.caption}
-                          </p>
+                          /* §3 正文字号走规格，不再手写。 */
+                          <p className={TG_CARD_SPEC.bodyClass}>{cap.caption}</p>
                         ) : null
                       })()}
+                      {/* §2：成员行收进唯一模板 —— 72×72 缩略图、13px 标题、
+                          结构化 meta、标签芯片、可展开详情、应用内定位，与另一面逐字一致。
+                          此前这里是手写的 96px tile + 12.5px 标题 + 外链图标（第二套渲染）。 */}
                       {u.members.map((m) => {
-                        const thumbable = m.type === 'photo' || m.type === 'video'
+                        const mk = keyOf(m)
+                        const mOpen = memberExpanded.has(mk)
+                        const mView = {
+                          channelId: m.channelId,
+                          messageId: m.messageId,
+                          type: m.type,
+                          title: hitTitle(m),
+                          fileName: m.fileName,
+                          caption: m.caption,
+                          mimeType: m.mimeType,
+                          channelTitle: m.channelTitle,
+                          size: m.size,
+                          duration: m.duration,
+                          date: m.date,
+                          downloaded: m.downloaded,
+                        }
                         return (
-                          <div
-                            key={keyOf(m)}
-                            data-testid="tg-filter-member"
-                            className="flex items-center gap-2 py-1"
-                          >
-                            {/* ★ BUG-735：40×40 的方片把 16:9 视频压成中间一条，
-                                用户原话「筛选图片,视频框过小,无法观看」。
-                                改用统一缩略件：图片方片、视频 16:9，点开即放大。 */}
-                            {thumbable ? (
-                              <TgThumb
-                                channelId={m.channelId}
-                                messageId={m.messageId}
-                                type={m.type ?? ''}
-                                size="tile"
-                                alt={hitTitle(m)}
+                          <div key={mk} data-testid="tg-filter-member">
+                            <TgHitRow
+                              item={mView}
+                              open={mOpen}
+                              onToggle={() =>
+                                setMemberExpanded((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(mk)) next.delete(mk)
+                                  else next.add(mk)
+                                  return next
+                                })
+                              }
+                              onOpenContent={onOpenContent}
+                              status={
+                                m.downloaded ? (
+                                  <span className="text-success">{t('tg.downloaded')}</span>
+                                ) : undefined
+                              }
+                              testId="tg-filter-member-row"
+                              tail={
+                                <TgCardOpenInAppButton
+                                  label={t('media.viewInTg')}
+                                  testId="tg-filter-member-link"
+                                  onClick={() => onOpenContent(m.channelId, m.messageId)}
+                                />
+                              }
+                            />
+                            {mOpen ? (
+                              <TgHitDetail
+                                item={mView}
+                                caption={m.caption}
+                                onOpenContent={onOpenContent}
+                                testId="tg-filter-member-detail"
                               />
-                            ) : null}
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-[12.5px] text-fg-strong">
-                                {hitTitle(m)}
-                              </p>
-                              <p className="truncate text-[12px] text-muted">
-                                {typeLabel(m.type)}
-                                {m.size ? ` · ${fmtSize(m.size)}` : ''}
-                                {/* BUG-563：成员级时长（视频长度此前只在单条详情有一处，
-                                    且用错键渲染成「N 条」）。 */}
-                                {m.duration ? ` · ${fmtDuration(m.duration)}` : ''}
-                                {m.downloaded ? ` · ${t('tg.downloaded')}` : ''}
-                              </p>
-                            </div>
-                            {/* BUG-563：成员级源链接 —— 逐条可跳 t.me（组行链接只锚定
-                                最新一条，核对单条成员必须有自己的坐标）。 */}
-                            {sourceMessageUrl('tg', `${m.channelId}:${m.messageId}`) ? (
-                              <a
-                                href={sourceMessageUrl('tg', `${m.channelId}:${m.messageId}`) ?? undefined}
-                                target="_blank"
-                                rel="noreferrer"
-                                aria-label={t('download.ingest.openInBrowser')}
-                                title={t('download.ingest.openInBrowser')}
-                                data-testid="tg-filter-member-link"
-                                className="shrink-0 rounded p-0.5 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                              </a>
                             ) : null}
                           </div>
                         )

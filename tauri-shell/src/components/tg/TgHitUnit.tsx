@@ -73,8 +73,12 @@ export function TgHitRow(props: {
   tail?: ReactNode
   active?: boolean
   testId?: string
+  /** §5：入库面必填，宿主不得省略（否则「APP 内跳不存在」又会长回来）。 */
+  onOpenContent: (channelId: number, messageId: number) => void
 }) {
-  const { item, open, onToggle, albumN, status, lead, tail, active = false, testId } = props
+  const {
+    item, open, onToggle, albumN, status, lead, tail, active = false, testId, onOpenContent,
+  } = props
   return (
     <TgCardRow
       view={item}
@@ -87,6 +91,7 @@ export function TgHitRow(props: {
       tail={tail}
       active={active}
       testId={testId}
+      onOpenContent={onOpenContent}
     />
   )
 }
@@ -103,7 +108,8 @@ export function TgHitDetail(props: {
   progress?: { itemBytes?: number; itemBytesTotal?: number }
   actions?: ReactNode
   belowCaption?: ReactNode
-  onOpenContent?: (channelId: number, messageId: number) => void
+  /** §5：入库面必填。 */
+  onOpenContent: (channelId: number, messageId: number) => void
   testId?: string
   children?: ReactNode
 }) {

@@ -4,6 +4,7 @@ import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize, fmtTime } from '../../lib/tgmedia'
 import { TgThumb } from './TgThumb'
+import { TG_CARD_SPEC, TgCardOpenInAppButton } from './TgCardSpec'
 import {
   tgCardShell,
   TgMetaLine,
@@ -98,11 +99,13 @@ export function TgCardRow(props: {
   withThumb?: boolean
   active?: boolean
   testId?: string
+  /** §5：媒体点击唯一行为 = APP 内定位。必填，从类型层消灭「这一面没有 APP 内跳」。 */
+  onOpenContent: (channelId: number, messageId: number) => void
 }) {
   const { t } = useTranslation()
   const {
     view, open, onToggle, tone = 'primary', albumN, status, lead, tail,
-    originLabel, withThumb = true, active = false, testId,
+    originLabel, withThumb = true, active = false, testId, onOpenContent,
   } = props
   return (
     <div
@@ -131,12 +134,14 @@ export function TgCardRow(props: {
           )}
         </button>
         {withThumb ? (
+          /* §3 尺寸一律 72×72；§5 点击一律 APP 内定位（不再一面灯箱、一面播放器）。 */
           <TgThumb
             channelId={view.channelId}
             messageId={view.messageId}
             type={view.type ?? ''}
-            size="row"
+            size={TG_CARD_SPEC.thumb.row}
             alt={view.title}
+            onActivate={() => onOpenContent(view.channelId, view.messageId)}
           />
         ) : null}
         <button
@@ -149,7 +154,7 @@ export function TgCardRow(props: {
         >
           <div className="flex min-w-0 items-center gap-1">
             {originLabel}
-            <p className="min-w-0 truncate text-[13px] font-medium text-fg-strong">
+            <p className={TG_CARD_SPEC.titleClass}>
               {view.title}
             </p>
           </div>
@@ -173,8 +178,8 @@ export function TgCardDetail(props: {
   /** 面专属动作（入库面 = 缓存入库；链接卡 = 单条/整组入库） */
   actions?: ReactNode
   belowCaption?: ReactNode
-  /** 跳转唯一出口：APP 内定位到该消息。模板内不存在网页外跳。 */
-  onOpenContent?: (channelId: number, messageId: number) => void
+  /** §5 跳转唯一出口：APP 内定位到该消息。必填（两面都必须有）。模板内不存在网页外跳。 */
+  onOpenContent: (channelId: number, messageId: number) => void
   openLabel?: string
   openTestId?: string
   testId?: string
@@ -188,17 +193,19 @@ export function TgCardDetail(props: {
   return (
     <div className={cn('mx-2 mb-2', tgCardShell({ tone }))} data-testid={testId}>
       {caption?.trim() ? (
-        <p className="mb-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid">
+        <p className={TG_CARD_SPEC.bodyClass}>
           {caption}
         </p>
       ) : null}
       <div className="flex gap-2.5">
+        {/* §3 详情固定 160×160；§5 点击与折叠行同一行为。 */}
         <TgThumb
           channelId={view.channelId}
           messageId={view.messageId}
           type={view.type ?? ''}
-          size="detail"
+          size={TG_CARD_SPEC.thumb.detail}
           alt={view.title}
+          onActivate={() => onOpenContent(view.channelId, view.messageId)}
         />
         <div className="min-w-0 flex-1">
           {view.fileName?.trim() ? (
@@ -230,21 +237,15 @@ export function TgCardDetail(props: {
             ) : null}
           </p>
           {belowCaption}
-          {(actions || onOpenContent) ? (
-            <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              {onOpenContent ? (
-                <button
-                  type="button"
-                  data-testid={openTestId}
-                  className="text-[12px] text-accent hover:underline"
-                  onClick={() => onOpenContent(view.channelId, view.messageId)}
-                >
-                  {openLabel ?? t('media.viewInTg')}
-                </button>
-              ) : null}
-              {actions}
-            </div>
-          ) : null}
+          {/* §4 动作行：openInApp 恒在，且必须真实可调；其余动作按白名单顺序追加。 */}
+          <div className={TG_CARD_SPEC.actionRowClass}>
+            <TgCardOpenInAppButton
+              label={openLabel ?? t('media.viewInTg')}
+              testId={openTestId}
+              onClick={() => onOpenContent(view.channelId, view.messageId)}
+            />
+            {actions}
+          </div>
         </div>
       </div>
       {children}

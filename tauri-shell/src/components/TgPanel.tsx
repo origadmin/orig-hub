@@ -118,6 +118,8 @@ import {
   TgLinkGroupChip,
 } from './tg/TgMediaCard'
 import { TgHitDetail, TgHitRow, hitTitleOf } from './tg/TgHitUnit'
+/* §2–§5：尺寸 / 按钮 / 行为的唯一规格，浏览面不得另写一套。 */
+import { TG_CARD_SPEC, TgCardActionButton } from './tg/TgCardSpec'
 import {
   ALBUM_MAX_TILES,
   albumGridClass,
@@ -3766,6 +3768,7 @@ export function TgPanel(
                             item={hitView}
                             open={open}
                             onToggle={() => toggleHit(rk)}
+                            onOpenContent={onBubbleOpenLink}
                             active={open}
                             status={stateChip}
                             testId="tg-hit-row"
@@ -3794,18 +3797,14 @@ export function TgPanel(
                                   />
                                 }
                                 actions={
+                                  /* §4：入库动作也走规格按钮（此前是第三种 Button 外观）。 */
                                   state === 'caching' || state === 'queued' || state === 'cached' ? null : (
-                                    <Button
-                                      variant="secondary"
-                                      size="sm"
-                                      className="h-6 px-2 text-[12px]"
+                                    <TgCardActionButton
+                                      action="ingest"
+                                      label={zh ? '缓存入库' : 'Cache & ingest'}
+                                      testId="tg-hit-cache-ingest"
                                       onClick={() => onBubbleCacheIngest(item)}
-                                      /* BUG-691 纪律：与浏览面气泡的 `bubble-cache-ingest`
-                                         同动作不同面 ⇒ 不同名，选择器不串。 */
-                                      data-testid="tg-hit-cache-ingest"
-                                    >
-                                      {zh ? '缓存入库' : 'Cache & ingest'}
-                                    </Button>
+                                    />
                                   )
                                 }
                               />
@@ -4315,8 +4314,8 @@ const LinkEmbeds = memo(function LinkEmbeds({
   onIngestGroup,
 }: {
   text?: string
-  /** 应用内跳转：切到该频道并定位这条消息（走既有定位循环，不新造滚动逻辑）。 */
-  onOpen?: (chatId: number, messageId: number) => void
+  /** §5 应用内跳转：切到该频道并定位这条消息。必填，杜绝「APP 内跳整块消失」。 */
+  onOpen: (chatId: number, messageId: number) => void
   /**
    * BUG-769 处置 2：链接卡直接入库。把被引用消息（preview 已带 chatId/messageId/
    * caption/type/size）转成 FeedItem 后交给**既有的** onBubbleCacheIngest ⇒ 复用同一个
@@ -4408,6 +4407,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
               view={view}
               open={open}
               onToggle={() => setOpenKeys((prev) => ({ ...prev, [url]: !prev[url] }))}
+              onOpenContent={onOpen}
               tone="nested"
               withThumb={p.hasThumb}
               active={open}
@@ -4439,37 +4439,33 @@ const LinkEmbeds = memo(function LinkEmbeds({
                     {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
                         转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。 */}
                     {onIngest ? (
-                      <button
-                        type="button"
-                        data-testid="tg-link-ingest"
+                      <TgCardActionButton
+                        action="ingest"
+                        label={t('tg.linkIngest')}
+                        testId="tg-link-ingest"
                         title={t('tg.linkIngestHint')}
-                        className="text-[12px] text-accent hover:underline"
                         onClick={() =>
                           onIngest({
                             ...fromLive(p.chatId, { ...p.item, id: p.messageId }),
                             channelTitle,
                           })
                         }
-                      >
-                        {t('tg.linkIngest')}
-                      </button>
+                      />
                     ) : null}
                     {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
                         走 album 入队链路；成员以 preview.chatId 为归属，channelTitle 用被引用会话标题。 */}
                     {onIngestGroup && album ? (
-                      <button
-                        type="button"
-                        data-testid="tg-link-ingest-group"
-                        className="text-[12px] text-accent hover:underline"
+                      <TgCardActionButton
+                        action="ingestGroup"
+                        label={t('tg.linkIngestGroup', { n: album.length })}
+                        testId="tg-link-ingest-group"
                         onClick={() => {
                           const items = album.map((m) =>
                             Object.assign(fromLive(p.chatId, m), { channelTitle }),
                           )
                           onIngestGroup(items)
                         }}
-                      >
-                        {t('tg.linkIngestGroup', { n: album.length })}
-                      </button>
+                      />
                     ) : null}
                   </>
                 }
@@ -4551,8 +4547,8 @@ const MessageBubble = memo(function MessageBubble(props: {
    * 「一套模板」指入库面内部（查询 + 收集）绝对一致。
    */
   onPreview?: (item: FeedItem) => void
-  /** BUG-544-B：链接卡片「在应用内打开」——切频道 + 定位该消息。 */
-  onOpenLink?: (chatId: number, messageId: number) => void
+  /** §5 跳转唯一出口：切频道 + 定位该消息。必填（链接卡与媒体点击共用同一出口）。 */
+  onOpenLink: (chatId: number, messageId: number) => void
   /** BUG-769：链接卡片「缓存入库」——把被引用消息直接送进既有入库面板。 */
   onLinkIngest?: (item: FeedItem) => void
   /** BUG-1003 P1-①：链接卡片「整组入库」——被引用消息属于相册时，把整组成员送进既有 album 入库面板。 */
@@ -4765,25 +4761,26 @@ const MessageBubble = memo(function MessageBubble(props: {
           <div className="flex gap-2.5">
             <div className="flex shrink-0 flex-col self-stretch justify-center">
               {m.type === 'photo' && (
-                /* 浏览面：点缩略图 = 进播放器看图（播放符合逻辑，BUG-768 复评） */
+                /* §3 尺寸走规格；§5 媒体点击 = APP 内定位（与另一面同一行为）。
+                   播放改由显式「播放」按钮承担，不再绑在缩略图点击上。 */
                 <TgThumb
                   channelId={m.chatId}
                   messageId={m.messageId}
                   type="photo"
-                  size="detail"
+                  size={TG_CARD_SPEC.thumb.detail}
                   alt={m.caption || undefined}
-                  onActivate={() => onPreview?.(m)}
+                  onActivate={() => onOpenLink?.(m.chatId, m.messageId)}
                 />
               )}
               {m.type === 'video' && (
-                /* 同上：浏览面视频点缩略图 = 进播放器 */
+                /* 同上：视频与图片同尺寸、同点击行为。 */
                 <TgThumb
                   channelId={m.chatId}
                   messageId={m.messageId}
                   type="video"
-                  size="detail"
+                  size={TG_CARD_SPEC.thumb.detail}
                   alt={m.caption || undefined}
-                  onActivate={() => onPreview?.(m)}
+                  onActivate={() => onOpenLink?.(m.chatId, m.messageId)}
                 />
               )}
               {(m.type === 'audio' || m.type === 'file') && (
