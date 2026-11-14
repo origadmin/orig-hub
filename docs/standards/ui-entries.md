@@ -525,3 +525,7 @@
 | `transcode-source-res-filter` | 源列表按分辨率筛选 | 转码面板 · 源选择弹层 · 筛选条 | 与「全选过滤结果」联动，全选只作用于过滤后的集合（BUG-759） |
 | `transcode-source-size-filter` | 源列表按体积筛选 | 转码面板 · 源选择弹层 · 筛选条 | 与分辨率筛选并列；编码维待 ffprobe 字段，不假装已支持（BUG-759） |
 | `transcode-speed` | 转码速度预设 | 转码面板 · 参数区 | 只改参数；预设影响 `r_p`，须按内容实测（BUG-273） |
+| `series-card-favorite` | 这一部剧的收藏态 | 媒体库 · 剧集墙 · 卡片角标/动作 | 唯一真源 `media_series.favorite`；已收藏常显琥珀实心星、未收藏 hover 显形；`data-fav` 与库内真值一致，点击乐观更新失败必须回滚（BUG-998） |
+| `tg-bubble-shell` | 浏览面聊天气泡外壳（容器，非入口） | TG 面板 · 浏览面 · 气泡根 | 验收脚本只准按此 testid 定位气泡，不得以 `rounded-2xl` 等样式类判定；`MessageBubble` / `AlbumBubble` 两处都必须带（BUG-1003 P0） |
+| `tg-hit-view-in-tg` | 这一条命中消息在 TG 内的定位 | 入库面 · 命中详情 · 行内动作 | 复用宿主 `onBubbleOpenLink` 切频道 + 定位消息；收集规则命中未接 `onOpenContent` 时按钮不渲染即 FAIL（BUG-1002） |
+| `tg-link-group-tag` | 被引用帖子所属相册组（读数，非入口） | 浏览面 · 链接卡 · 头部 | 仅当 `item.groupId` 非空才渲染，且链接卡必须带同值 `data-group-id`；后端 `group_id: None` 时不得伪造（BUG-1001） |

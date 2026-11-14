@@ -328,7 +328,8 @@ async function main() {
     const clickedDownload = await page.evaluate(() => {
       const grids = document.querySelectorAll('[data-testid="album-grid"]')
       if (grids.length === 0) return false
-      const bubble = grids[0].closest('div.rounded-2xl') || grids[0].parentElement
+      /* BUG-1003 P0：按 testid 取气泡外壳，不再依赖圆角样式类。 */
+      const bubble = grids[0].closest('[data-testid="tg-bubble-shell"]') || grids[0].parentElement
       if (!bubble) return false
       const btn = Array.from(bubble.querySelectorAll('button')).find(
         (b) => (b.textContent || '').trim() === '缓存',
@@ -373,7 +374,8 @@ async function main() {
       page.evaluate(() => {
         const grids = document.querySelectorAll('[data-testid="album-grid"]')
         if (grids.length === 0) return { present: false }
-        const bubble = grids[0].closest('div.rounded-2xl') || grids[0].parentElement
+        /* BUG-1003 P0：按 testid 取气泡外壳，不再依赖圆角样式类。 */
+      const bubble = grids[0].closest('[data-testid="tg-bubble-shell"]') || grids[0].parentElement
         const text = bubble ? bubble.textContent || '' : ''
         // 计数正则必须 `\s+`（albumPartial 模板「已缓存 {n}/{total}」渲染自带空格）：
         // 终态状态行「已缓存」与日期 span 在 textContent 里无分隔拼接成

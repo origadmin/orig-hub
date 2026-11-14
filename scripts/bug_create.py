@@ -33,7 +33,10 @@ import re
 import sys
 import urllib.request
 
-NUMBER_RE = re.compile(r"\bBUG[- ]?(\d{3})\b")
+# BUG-1000 事故（2026-11-14）：编号突破 999 后 `\d{3}` 认不出 4 位编号，
+# max+1 永远停在 1000 ⇒ 连续建单全部撞成 `BUG-1000`（唯一性断言拦下，但实体
+# 已被创建）。放宽为 3 位及以上，取号与审计对 4/5 位编号同源。
+NUMBER_RE = re.compile(r"\bBUG[- ]?(\d{3,})\b")
 TITLE_TEMPLATE = "BUG-{num:03d}: {title}"
 ALL_BUGS = """query($after:String){repository{allBugs(first:100,after:$after){
   pageInfo{hasNextPage endCursor} nodes{humanId title status labels{name}}
@@ -104,7 +107,7 @@ def number_owners(titles: list[str]) -> tuple[dict[int, list[int]], int]:
     by: dict[int, list[int]] = {}
     no_num = 0
     for idx, title in enumerate(titles):
-        m = re.match(r"\s*BUG[- ]?(\d{3})\b", title or "")
+        m = re.match(r"\s*BUG[- ]?(\d{3,})\b", title or "")
         if m:
             by.setdefault(int(m.group(1)), []).append(idx)
         else:
@@ -334,6 +337,15 @@ def self_test() -> int:
           legacy_verify("nonce is too small", good) is None
           and verify_write("nonce is too small", good,
                            title="BUG-891: 写后回读")["humanId"] == "abc1234")
+    # BUG-1000 事故：编号突破 999 后旧 `\d{3}` 认不出 4 位，max+1 恒为 1000。
+    check("T24 4 位编号可继续取号",
+          next_bug_id(["BUG-999: a", "BUG-1000: b"]) == 1001)
+    check("T25 number_owners 能识别 4 位编号",
+          number_owners(["BUG-999: a", "BUG-1000: b"])[0].get(1000) == [1])
+    legacy_numbered = lambda titles: [int(x) for x in re.findall(r"\bBUG[- ]?(\d{3})\b", " ".join(titles))]
+    check("T26 反向证伪：旧 3 位正则漏掉 1000 会停滞在 1000",
+          max(legacy_numbered(["BUG-999: a", "BUG-1000: b"])) + 1 == 1000
+          and next_bug_id(["BUG-999: a", "BUG-1000: b"]) == 1001)
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0

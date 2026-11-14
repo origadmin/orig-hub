@@ -63,7 +63,9 @@ async function main() {
     const rows = await page.evaluate(() => {
       const out = []
       for (const b of document.querySelectorAll('[data-message-key]')) {
-        const card = b.querySelector('.rounded-2xl') || b
+        /* BUG-1003 P0：气泡外壳改吃统一卡片契约（rounded-md），`.rounded-2xl`
+           样式类不再存在。改用稳定 testid 锚点，不让「样式调整」悄悄打挂断言。 */
+        const card = b.querySelector('[data-testid="tg-bubble-shell"]') || b
         const img = card.querySelector('img')
         const mediaBtn = card.querySelector('[data-testid="tg-thumb"][data-thumb-type="photo"], [data-testid="tg-thumb"][data-thumb-type="video"], img')
         const el2 = img || mediaBtn

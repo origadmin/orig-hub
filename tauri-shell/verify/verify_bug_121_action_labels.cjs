@@ -122,7 +122,8 @@ async function collectWording(page, videoMessageIds = [], maxScroll = 30) {
     const b = await page.evaluate(
       ({ addLib, cache }) => {
         const shells = [
-          ...document.querySelectorAll('[data-testid="tg-panel-root"] .rounded-2xl'),
+          /* BUG-1003 P0：按 testid 取气泡外壳，不再依赖圆角样式类。 */
+          ...document.querySelectorAll('[data-testid="tg-panel-root"] [data-testid="tg-bubble-shell"]'),
         ]
         const add = []
         const cac = []
@@ -162,7 +163,7 @@ async function collectWording(page, videoMessageIds = [], maxScroll = 30) {
           (s) => (s.textContent || '').trim() === needle,
         )
         if (!hit) return false
-        const bubble = hit.closest('.rounded-2xl') || hit.parentElement
+        const bubble = hit.closest('[data-testid="tg-bubble-shell"]') || hit.parentElement
         if (bubble) bubble.scrollIntoView({ block: 'center' })
         return true
       }, String(id))
@@ -219,7 +220,8 @@ async function main() {
     // 把「缓存」按钮滚到视口中央再取证，确保截图里能直接看见第二种措辞
     const focused = await page.evaluate((cacheLabels) => {
       const shells = [
-        ...document.querySelectorAll('[data-testid="tg-panel-root"] .rounded-2xl'),
+        /* BUG-1003 P0：按 testid 取气泡外壳，不再依赖圆角样式类。 */
+        ...document.querySelectorAll('[data-testid="tg-panel-root"] [data-testid="tg-bubble-shell"]'),
       ]
       for (const s of shells) {
         for (const btn of s.querySelectorAll('button')) {
