@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { tgThumbUrl } from '../../api/tg'
 import { cn } from '../../lib/utils'
 
@@ -22,22 +22,52 @@ import { cn } from '../../lib/utils'
  */
 
 /**
- * 卡片外壳：圆角 / 边框 / 背景 / 内距**唯一真源**。
+ * ★ BUG-1003（2026-11-15 用户裁定「px 级别对齐，重新规范」）：卡片外壳的
+ * **单一真源 = 四个命名 token**，任何表面（浏览面气泡 / 入库面行 / 链接卡 / 详情卡）
+ * 都只能从这四件取，禁止再手写 `p-2` / `bg-surface-2/60` / `border-border-subtle/60`
+ * 之类的「差不多」值 —— 上一轮 P0 只定了圆角 + 一个半截 `TG_CARD_SHELL`，padding /
+ * 底色 / 边框仍各自手抄，于是 `p-2`(8px) 与 `p-2.5`(10px)、`bg-surface` 与
+ * `bg-surface-2/60` 漂移，「筛选 / 频道 / 卡片 / 链接卡片」四种外观各不相同。
  *
- * 基准取入库面（`rounded-md`）—— BUG-735 用户定稿「整体样式采用查询方案」。
- * 浏览面气泡的 `rounded-tl-md`（聊天气泡尾巴）与 `max-w-[88%]`（对侧呼吸位）
- * 属**聊天流形状语言**，由调用方以 extra 追加，不进本契约。
+ * 唯一允许的**两种调性**（语义差异，不是漂移）：
+ *   - `primary`：顶层卡片（频道气泡、筛选行）—— `bg-surface` 实心；
+ *   - `nested`：嵌套卡片（链接卡、入库详情）—— `bg-surface-2/60` 次级底，提示
+ *     「我是嵌在别处的」。
+ * 圆角 / 边框 / 内距两件值在两种调性下**完全相同**（px 级一致）。
  */
 export const TG_CARD_RADIUS = 'rounded-md'
-export const TG_CARD_SHELL = `${TG_CARD_RADIUS} border bg-surface p-2.5`
+export const TG_CARD_BORDER = 'border border-border-subtle'
+export const TG_CARD_BG = 'bg-surface'
+export const TG_CARD_BG_NESTED = 'bg-surface-2/60'
+export const TG_CARD_PADDING = 'p-2.5'
 
-/** 组合外壳类：契约 + 高亮描边（BUG-305：高亮只加描边，不改布局）+ 调用方附加形状。 */
-export function tgCardClass(extra?: string, highlighted = false): string {
+export type TgCardTone = 'primary' | 'nested'
+
+/**
+ * 卡片外壳：圆角 / 边框 / 背景 / 内距**唯一出口**。
+ * `tone` 决定底色（`primary` 实心 / `nested` 次级）；`extra` 只承接**聊天流形状语言**
+ * （`max-w-[88%]` / `w-fit`）这类与「卡片本身」无关的调用方附加，不承接任何
+ * padding / bg / border 变体。
+ */
+export function tgCardShell(opts?: {
+  tone?: TgCardTone
+  extra?: string
+  highlighted?: boolean
+}): string {
+  const { tone = 'primary', extra, highlighted = false } = opts ?? {}
   return cn(
-    TG_CARD_SHELL,
-    highlighted ? 'border-accent ring-2 ring-accent/70' : 'border-border-subtle',
+    TG_CARD_RADIUS,
+    TG_CARD_BORDER,
+    tone === 'nested' ? TG_CARD_BG_NESTED : TG_CARD_BG,
+    TG_CARD_PADDING,
+    highlighted ? 'ring-2 ring-accent/70' : '',
     extra,
   )
+}
+
+/** 浏览面气泡兼容入口（primary tone + 高亮描边），语义等同 `tgCardShell({tone:'primary'})`。 */
+export function tgCardClass(extra?: string, highlighted = false): string {
+  return tgCardShell({ tone: 'primary', extra, highlighted })
 }
 
 /**
@@ -89,4 +119,24 @@ export type TgMetaField = (typeof TG_META_ORDER)[number]
 /** 供验收脚本/单测断言的契约占位（防止契约常量被删后仍恒绿）。 */
 export function tgMetaOrderOf(fields: Partial<Record<TgMetaField, ReactNode>>): TgMetaField[] {
   return TG_META_ORDER.filter((k) => fields[k] !== undefined && fields[k] !== null)
+}
+
+/**
+ * meta 行**唯一外观**：字号 / 颜色 / 间距三件从一处取，字段相对次序由 `TG_META_ORDER`
+ * 驱动（缺失段不渲染，不给 `—` 占位）。浏览面把「来源 + 时间」贴右端的布局分组裁定
+ * 不在此处 —— 那是 `messageId/channel/type/size/duration/progress/date/status` 之外的
+ * 附加簇，调用方在 `<TgMetaLine>` 之后另行追加，不破坏簇内次序。
+ */
+export const TG_META_LINE_CLASS = 'mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted'
+
+export function TgMetaLine({ fields }: { fields: Partial<Record<TgMetaField, ReactNode>> }) {
+  const order = tgMetaOrderOf(fields)
+  if (order.length === 0) return null
+  return (
+    <p className={TG_META_LINE_CLASS}>
+      {order.map((k) => (
+        <Fragment key={k}>{fields[k]}</Fragment>
+      ))}
+    </p>
+  )
 }

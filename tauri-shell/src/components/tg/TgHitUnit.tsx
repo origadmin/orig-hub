@@ -1,11 +1,11 @@
-import { Fragment, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize, fmtTime } from '../../lib/tgmedia'
 import { TgThumb } from './TgThumb'
-/* BUG-1003 P0：外壳圆角与 meta 次序改吃单一真源，与浏览面同源。 */
-import { TG_CARD_RADIUS, tgMetaOrderOf, type TgMetaField } from './TgCard'
+/* BUG-1003：外壳与 meta 行改吃单一真源（tgCardShell / TgMetaLine / TG_META_LINE_CLASS），与浏览面同源。 */
+import { tgCardShell, TgMetaLine, TG_META_LINE_CLASS, type TgMetaField } from './TgCard'
 
 /*
  * ★ BUG-768（用户 2026-11-03 三报：「我说的是一套模板的样式,现在完全不一样.
@@ -122,12 +122,12 @@ export function TgHitRow(props: {
   return (
     <div
       className={cn(
-        TG_CARD_RADIUS,
+        tgCardShell({ tone: 'primary' }),
         'transition-colors',
         active ? 'bg-surface-2/70' : 'hover:bg-surface-2/60',
       )}
     >
-      <div className="flex items-start gap-2 px-2 py-2">
+      <div className="flex items-start gap-2">
         {lead}
         {/* 行主体 = 展开开关（BUG-151 范式：先看清这是不是我要的，动作是显式按钮） */}
         <button
@@ -153,12 +153,9 @@ export function TgHitRow(props: {
           />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium text-fg-strong">{item.title}</p>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted">
-              {/* BUG-340：缺失段不渲染，不给 `—` 占位（tgMetaOrderOf 过滤 undefined）。 */}
-              {tgMetaOrderOf(metaNodes).map((k) => (
-                <Fragment key={k}>{metaNodes[k]}</Fragment>
-              ))}
-            </p>
+            {/* BUG-1003：meta 行改吃单一真源 TgMetaLine（字号/间距/次序同源）； */}
+            {/* BUG-340：缺失段不渲染，不给 `—` 占位。 */}
+            <TgMetaLine fields={metaNodes} />
           </div>
         </button>
         {tail}
@@ -196,10 +193,7 @@ export function TgHitDetail(props: {
   const { t } = useTranslation()
   return (
     <div
-      className={cn(
-        TG_CARD_RADIUS,
-        'mx-2 mb-2 border border-border-subtle/60 bg-surface/40 p-2',
-      )}
+      className={cn('mx-2 mb-2', tgCardShell({ tone: 'nested' }))}
       data-testid={testId}
     >
       {caption?.trim() ? (
@@ -223,7 +217,7 @@ export function TgHitDetail(props: {
               {item.mimeType ? ` · ${item.mimeType}` : ''}
             </p>
           ) : null}
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted">
+          <p className={cn('mt-0.5', TG_META_LINE_CLASS)}>
             <span className="font-mono">#{item.messageId}</span>
             <span>{hitTypeWord(item.type)}</span>
             {item.size && item.size > 0 ? (
@@ -232,12 +226,12 @@ export function TgHitDetail(props: {
             {item.duration && item.duration > 0 ? (
               <span className="tabular-nums">{fmtDuration(item.duration)}</span>
             ) : null}
-            {status}
             {progress?.itemBytesTotal ? (
               <span className="text-accent" data-testid="tg-hit-item-bytes">
                 {fmtSize(progress.itemBytes ?? 0)}/{fmtSize(progress.itemBytesTotal)}
               </span>
             ) : null}
+            {status}
             {item.channelTitle ? (
               <span className="ml-auto min-w-0 max-w-[45%] truncate" title={item.channelTitle}>
                 {item.channelTitle}

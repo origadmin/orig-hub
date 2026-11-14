@@ -362,7 +362,7 @@
 | verify_playback_642.cjs | playback（播到无缓存进下一集：等待缓存文案 3s/放弃阈值 20s/源只换 1 次/切集后自动续播；附 BUG-643 预烤 `?bake=1` 200） | S2 |
 | verify_cover_picker_645.cjs | files（换主图：候选含每集挂图/图册分组、标签非空、itemId 去重、缩略图 object-contain；含「只列 poster」反向证伪） | S2 |
 | verify_locate_by_id_646.cjs | tg（TG 定点回源：message id 200 且 id 相等/不存在 404/UI 的 located-pin 与高亮/不出现「未能在 TG 面板定位」toast） | S2 |
-| verify_filter_done_649.cjs | tg（筛选完成：doneAt 落库、命中数归零、历史命中仍可查、重复点不后推、置 0 重新开始） | S2 |
+| verify_tg_card_contract.cjs | tg（BUG-1003 卡片契约门禁：四类卡片外壳单一真源——`TgCard` 导出 `tgCardShell`/`TgMetaLine`/`TG_META_LINE_CLASS` 五件 shell token；`TgHitRow`=primary、`TgHitDetail`+`LinkEmbeds`=nested 均经 token 产出，不得手写 `p-2`/`bg-surface/40`/`bg-surface-2/60`；`TgHitRow` meta 走 `TgMetaLine`；结构断言无需运行栈，`--teeth` 注入 p-2 / 手写 nested bg / 删 primary shell 三例必红；12/12 + 4 牙齿） | S2 || verify_filter_done_649.cjs | tg（筛选完成：doneAt 落库、命中数归零、历史命中仍可查、重复点不后推、置 0 重新开始） | S2 |
 | verify_tg_nav_650.cjs | tg（订阅分组默认展开 + 「监控状态」文字不再出现；含 aria-label 保留断言） | S2 |
 | verify_bug652_binary_probe.cjs | engine（二进制探针：装了就有版本/不许静默 null/probeError 与 lastError 分离/跨 60s TTL 不重新 spawn⇒延迟 <1500ms） | S2 |
 | verify_bug653_transcode_repair.cjs | engine（转码失败自愈：注入失败→循环消费+代理落盘→probe 恢复 / 退避不被提前消费 / 陈旧 .part 清扫而新鲜保留 / itemId=0 反向证伪 / failures+repair 两入口） | S2 |

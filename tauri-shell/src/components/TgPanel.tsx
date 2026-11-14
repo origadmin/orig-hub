@@ -104,7 +104,7 @@ import { resolveTgSwitch } from '../lib/tgState'
 import { backfillDays } from '../lib/tgBackfill'
 import { TgThumb } from './tg/TgThumb'
 /* BUG-1003 P0：卡片外壳 / 缩略图 / meta 次序的单一真源（两面共用）。 */
-import { TgThumbImage, TG_CARD_RADIUS, tgCardClass } from './tg/TgCard'
+import { TgThumbImage, TG_CARD_RADIUS, tgCardClass, tgCardShell } from './tg/TgCard'
 import { TgHitDetail, TgHitRow, hitTitleOf } from './tg/TgHitUnit'
 import {
   ALBUM_MAX_TILES,
@@ -3778,6 +3778,7 @@ export function TgPanel(
                                     text={hit.caption}
                                     onOpen={onBubbleOpenLink}
                                     onIngest={onBubbleCacheIngest}
+                                    onIngestGroup={onAlbumCacheIngest}
                                   />
                                 }
                                 actions={
@@ -4123,6 +4124,7 @@ export function TgPanel(
                         onOpenDownloaded={onBubbleOpen}
                         onOpenLink={onBubbleOpenLink}
                         onLinkIngest={onBubbleCacheIngest}
+                        onLinkIngestGroup={onAlbumCacheIngest}
                         onTagClick={onBubbleTagClick}
                         /* 浏览面（频道内容流）：播放是**正常动作** —— 用户在这里
                            看内容，播放符合逻辑和设计（BUG-768 复评）。 */
@@ -4298,6 +4300,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
   text,
   onOpen,
   onIngest,
+  onIngestGroup,
 }: {
   text?: string
   /** 应用内跳转：切到该频道并定位这条消息（走既有定位循环，不新造滚动逻辑）。 */
@@ -4308,6 +4311,12 @@ const LinkEmbeds = memo(function LinkEmbeds({
    * FilterCacheDialog + enqueue 链路，不新造第二套入库（入库面动作集，BUG-768）。
    */
   onIngest?: (item: FeedItem) => void
+  /**
+   * BUG-1003 P1-①：整组入库。当 preview 带 `album`（≥2 条同组）时，把整组成员
+   * 转成 FeedItem[] 交给**既有的** onAlbumCacheIngest ⇒ 复用 album 入库链路
+   * （FilterCacheDialog kind:'album' + enqueue），不新造第二套（BUG-768 动作集仍有效）。
+   */
+  onIngestGroup?: (items: FeedItem[]) => void
 }) {
   const { t } = useTranslation()
   const links = useMemo(() => (text ? extractTmeLinks(text) : []), [text])
@@ -4343,6 +4352,9 @@ const LinkEmbeds = memo(function LinkEmbeds({
         if (!p) return null // 未回 / 解不出 ⇒ 正文里的链接就是唯一呈现
         const title = p.title || (p.username ? `@${p.username}` : url)
         const body = p.item.caption?.trim() || p.item.fileName || ''
+        /* BUG-1003 P1-①：preview 后端顺带解出的相册整组成员（含本帖）。仅当 ≥2 条时才算
+           「组」，否则退化为单条入库（与后端 album 字段的口径一致，不假装有组）。 */
+        const album = p.album && p.album.length > 1 ? p.album : undefined
         return (
           <div
             key={url}
@@ -4353,9 +4365,10 @@ const LinkEmbeds = memo(function LinkEmbeds({
                「这条属于一个相册组」，整组入库链也就无从触发。可断言。 */
             data-group-id={p.item.groupId ?? undefined}
             className={cn(
-              'flex gap-2 border border-border-subtle bg-surface-2/60 p-2',
-              /* BUG-1003 P0：嵌套卡只统一圆角（背景/内距的层级差异是有意的） */
-              TG_CARD_RADIUS,
+              'flex gap-2',
+              /* BUG-1003：链接卡是卡片的 nested 调性变体（同源圆角/边框/内距），
+                 不是第二套实现 —— 背景用次级底提示「嵌在别处」。 */
+              tgCardShell({ tone: 'nested' }),
             )}
           >
             {/* ★ BUG-769：第 4 套缩略写法（h-16 w-24 裸 img）并入唯一原语 TgThumb
@@ -4379,7 +4392,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
                     data-testid="tg-link-group-tag"
                     title={p.item.groupId}
                   >
-                    {t('tg.linkAlbumGroup')}
+                    {album ? t('tg.linkAlbumGroupCount', { n: album.length }) : t('tg.linkAlbumGroup')}
                   </span>
                 ) : null}
                 <span className="truncate">· {title}</span>
@@ -4417,6 +4430,26 @@ const LinkEmbeds = memo(function LinkEmbeds({
                     }
                   >
                     {t('tg.linkIngest')}
+                  </button>
+                ) : null}
+                {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
+                    走 album 入队链路；成员以 preview.chatId 为归属（被引用的是外频道相册），
+                    channelTitle 用被引用会话标题，避免误标成当前频道。 */}
+                {onIngestGroup && album ? (
+                  <button
+                    type="button"
+                    data-testid="tg-link-ingest-group"
+                    className="text-[12px] text-accent hover:underline"
+                    onClick={() => {
+                      const items = album.map((m) =>
+                        Object.assign(fromLive(p.chatId, m), {
+                          channelTitle: p.title || (p.username ? `@${p.username}` : p.url),
+                        }),
+                      )
+                      onIngestGroup(items)
+                    }}
+                  >
+                    {t('tg.linkIngestGroup', { n: album.length })}
                   </button>
                 ) : null}
                 <a
@@ -4509,6 +4542,8 @@ const MessageBubble = memo(function MessageBubble(props: {
   onOpenLink?: (chatId: number, messageId: number) => void
   /** BUG-769：链接卡片「缓存入库」——把被引用消息直接送进既有入库面板。 */
   onLinkIngest?: (item: FeedItem) => void
+  /** BUG-1003 P1-①：链接卡片「整组入库」——被引用消息属于相册时，把整组成员送进既有 album 入库面板。 */
+  onLinkIngestGroup?: (items: FeedItem[]) => void
   /** BUG-099：点 caption 里的 `#标签` → 按该标签精确筛选当前频道消息流。 */
   onTagClick?: (tag: string) => void
   /**
@@ -4538,6 +4573,7 @@ const MessageBubble = memo(function MessageBubble(props: {
     onOpenDownloaded,
     onOpenLink,
     onLinkIngest,
+    onLinkIngestGroup,
     onPreview,
     onTagClick,
     full = false,
@@ -4749,7 +4785,7 @@ const MessageBubble = memo(function MessageBubble(props: {
                   <CaptionText segments={m.captionSegments} caption={m.caption} onTag={onTagClick} />
                 </p>
               )}
-              <LinkEmbeds text={m.caption} onOpen={onOpenLink} onIngest={onLinkIngest} />
+              <LinkEmbeds text={m.caption} onOpen={onOpenLink} onIngest={onLinkIngest} onIngestGroup={onLinkIngestGroup} />
               {bubbleMeta()}
             </div>
           </div>
