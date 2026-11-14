@@ -188,6 +188,15 @@ bash scripts/install-hooks.sh    # 安装 pre-commit 与 commit-msg（钩子不�
      与「不校验编号」两种旧实现的反向证伪）。
    本条是「让错误状态不可表达」：编号冲突与 CLI 挂死不再依赖人记得避开。
 
+8. **★★ webui 常驻时禁止跑 CLI 子命令（2026-11-14 BUG-1009 实测）**：git-bug 的缓存是
+   **单进程独占锁**（`~/.cache/git-bug/lock`），`git bug webui` 在**整个生命周期**内持有它。
+   此时任何 `git bug <cmd>`（含 `bug` / `bug show`）会**无限阻塞**：零输出、无提示、
+   CPU 空闲（实测 `git bug bug show 12292b6` 阻塞 4 分钟仅耗 0.3s CPU，300s/120s 两次
+   都 exit 124）；一旦停掉 webui，同一命令 20 秒内正常输出完整正文。
+   ⇒ **读写一律走 GraphQL**（`--url http://127.0.0.1:<port>/graphql`，端口运行时探测）；
+   `scripts/check_bug_content.py`、`scripts/bug_create.py` 已全部走 GraphQL，不要改成 CLI。
+   看到「git-bug 挂了 / 没反应」第一件事不是重建索引，而是先看有没有 webui 在跑。
+
 8. **★★ 域归属与自包含正文（2026-11-06 名实冲突事故裁定）**：
    - **关键词命中不等于域归属**。统合档标题宣称的域必须与清单表格**首列**编号的
      真实归属一致；标题未标「全量 / 总索引 / 全域」时，清单表格首列不得出现任何
