@@ -228,6 +228,7 @@
 | verify_bug447_i18n_keys.cjs | misc(i18n) | S2 |
 | verify_bug454_avatar_initial.cjs | tg | S2 |
 | verify_bug456_category_counts.cjs | files | S2 |
+| verify_bug999_sidebar_counts_live.cjs | files+shell（BUG-999 运行时对拍：八条计数槽逐一 vs `/api/media/stats`，缺 `files`/`favorites` 即判引擎产物陈旧；`--teeth` 反向变异必红；截图 verify_shots/bug999_sidebar_counts_live.png） | S2 |
 | verify_bug400_files_ia.cjs | files | S2 |
 | verify_bug_121_action_labels.cjs | misc | S2 |
 | verify_bug_133_disk_occupancy.cjs | misc | S2 |
@@ -269,6 +270,7 @@
 | verify_bug451_ctxbar_no_overlap.cjs | shell/media-library（BUG-451 搜索框×动作组不重叠 + BUG-882 删除「更多」按钮：7 个视口宽度下量 `media-search-input` 的 w-80 容器右边界 vs 右槽首按钮左边界 overlap≤0、末按钮 `media-dedupe` 右边界 vs 栏右 spillRight≤0；`media-more-actions` 计数=0、5 颗动作全常驻且有非零几何（flat=5/5）；反向变异装回折叠版实测 7 宽度全红（more=1、flat=1/5），还原后 7/7 全绿；截图 verify_shots/bug882_media_toolbar_1200.png） | S2 |
 | verify_bug454_avatar_initial.cjs | tg | S2 |
 | verify_bug456_category_counts.cjs | files | S2 |
+| verify_bug999_sidebar_counts_live.cjs | files+shell | S2 |
 | verify_bug573_format_badge.cjs | files | S2 |
 | verify_bug574_state_consistency.cjs | download+files | S2 |
 | verify_bug575_576.cjs | files+download | S2 |

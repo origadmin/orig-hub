@@ -12,12 +12,17 @@
  *     且侧栏渲染点读的是上报值而不是另算；**所有计数槽 presence 判据必须是
  *     `typeof x === 'number'`**（BUG-999：0 也渲染，缺键才不渲染），并带反向变异验牙。
  *
- *   TG_URL=http://127.0.0.1:29787 node tauri-shell/verify/verify_bug456_category_counts.cjs
+ *   node tauri-shell/verify/verify_bug456_category_counts.cjs   （默认打 19786）
  */
 const fs = require('fs')
 const path = require('path')
 
-const TG = process.env.TG_URL || 'http://127.0.0.1:19787'
+/**
+ * 基址必须是 **orig-daemon（19786）**，不是 orig-tg（19787）—— BUG-805 铁律：
+ * 媒体库端点在 daemon 侧。此前默认 `19787` 会让 U1/U2 全部吃 404 ⇒ 运行时断言
+ * 只剩「脚本自己 FAIL」，真栈跑绿了也是假绿（或恒红到被忽略）。
+ */
+const DAEMON = process.env.DAEMON_URL || 'http://127.0.0.1:19786'
 const REPO = path.resolve(__dirname, '..', '..')
 const read = (p) => fs.readFileSync(path.join(REPO, 'tauri-shell', 'src', p), 'utf8')
 
@@ -31,12 +36,12 @@ async function main() {
   // ---- 运行时：分类计数真源存在 ----
   let stats = null
   try {
-    const r = await fetch(`${TG}/api/media/stats`)
+    const r = await fetch(`${DAEMON}/api/media/stats`)
     stats = r.ok ? await r.json() : null
   } catch {
     stats = null
   }
-  check('U1 /api/media/stats 可达', !!stats, stats ? JSON.stringify({ items: stats.items }) : `TG_URL=${TG}`)
+  check('U1 /api/media/stats 可达', !!stats, stats ? JSON.stringify({ items: stats.items }) : `DAEMON_URL=${DAEMON}`)
   if (stats) {
     const hasAll = ['videos', 'photos', 'audios'].every((k) => typeof stats[k] === 'number')
     check(
