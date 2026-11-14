@@ -15,7 +15,7 @@ superseded-by: —
 > 上游决策：`docs/review/pending-decisions-2026-09-22.md` **D3**（本轮拍板：**A + 多根兼容前置**）。
 > 上游设计：`docs/design/architecture/telegram-cache-storage-redesign.md` §3.5 / §9 D3；
 > `docs/design/architecture/blob-store-design.md` C1。
-> 前置缺陷档：`docs/bugs/BUG-173.md`（`download_dir` 归**下载引擎域**；本图即其 T04 落地形态）。
+> 前置缺陷档：`BUG-173`（`download_dir` 归**下载引擎域**；本图即其 T04 落地形态）。
 > 约束来源：`AGENTS.md` §5（投递契约、缓存即入库、单向删除联动）、`docs/design/architecture/byte-ownership-amendment-2026-09-24.md` I1–I6。
 
 ---

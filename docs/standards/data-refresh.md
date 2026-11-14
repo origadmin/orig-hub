@@ -3,7 +3,7 @@ status: ruling（模型已按用户 2026-10-29 认知裁定钉死；代码落地
 scope: 全域数据获取与刷新（下载 / TG / 文件管理）——前端拉取纪律 + 引擎事件契约
 date: 2026-10-29
 enforced-by: useStore.ts（SSE 合并）、useIngestGroups.ts（域拉取）、state.rs activity_watch（服务端节拍）+ verify/ 探针
-ref: docs/standards/download-api.md（端点真源）；docs/standards/interfaces.md（全域契约）；docs/bugs/BUG-520.md（立项档）
+ref: docs/standards/download-api.md（端点真源）；docs/standards/interfaces.md（全域契约）；BUG-520（立项档）
 ---
 
 # 数据刷新模型标准（A/B 模型）

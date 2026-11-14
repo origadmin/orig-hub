@@ -9,7 +9,7 @@ landed-in: 未实现（规格先行）。落点见 docs/standards/ohc-format.md 
 superseded-by: —
 scope: 合集专有格式 `.ohc` 端到端链路（入口 → 剧集列表 → 单集/多集播放 → 接口 / 频率 / 字段）。本文是**检索主线**；格式字节/字段/读取契约的唯一真源是 docs/standards/ohc-format.md，本文不复制。
 enforced-by: 代码前置。改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链前，须先对齐 docs/standards/ohc-format.md，再回看本文检索路径。
-ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 + 格式）；docs/standards/design-doc-standard.md（14 章模板）；docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求）；docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′ 定案）；docs/bugs/BUG-851.md（旧 OHC1 实现证据）
+ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 + 格式）；docs/standards/design-doc-standard.md（14 章模板）；docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求）；docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′ 定案）；BUG-851（旧 OHC1 实现证据）
 ---
 
 # `.ohc` 合集容器 · 功能设计书（检索主线）
@@ -27,7 +27,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 | 格式定义（manifest 字段） / 格式（虚拟索引结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源，覆盖你说的三件事） |
 | 核心需求为什么这么定 | `ohc-core-ruling-2026-11-09.md` |
 | 播放投递为什么选 A′、四条强制约束是什么 | `playback-delivery-choice-2026-11-09.md` |
-| 旧 OHC1 二进制容器实现证据 | `docs/bugs/BUG-851.md` |
+| 旧 OHC1 二进制容器实现证据 | `BUG-851` |
 
 ---
 

@@ -65,7 +65,7 @@ useEffect(() => {
 
 - `fixed inset-0` 容器上出现触发关闭的 `onClick` ⇒ **ERROR**（含文件:行）；
 - 同文件无 `Escape` 处理 ⇒ **WARN**（提示补 D2）；
-- 退出码非 0 即不合格。存量 21 处按 `docs/bugs/BUG-666.md` §5.2 分批清零，
+- 退出码非 0 即不合格。存量 21 处按 `BUG-666` §5.2 分批清零，
   每批 ≤ 5 文件（`ui-change-protocol.md` P2）。
 
 ## D7 与其它标准的关系

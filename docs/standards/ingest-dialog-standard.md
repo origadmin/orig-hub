@@ -78,8 +78,8 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 
 **第三种形式不存在**：常驻正文的解释性整句（「将编号 6 条视频…」「顺序（6 条 · 传入顺序 =
 集号顺序，可调）」「→ 将落入季 1」「追加：N 条视频接在…」）一律违规，收进带圈 ? 或改写为
-结构化读数（② 内容）。依据：`docs/standards/buttons.md` §3、`docs/bugs/BUG-531.md`、
-`docs/bugs/BUG-552.md`。
+结构化读数（② 内容）。依据：`docs/standards/buttons.md` §3、`BUG-531`、
+`BUG-552`。
 
 ### D2 季 / 集各自占一行
 

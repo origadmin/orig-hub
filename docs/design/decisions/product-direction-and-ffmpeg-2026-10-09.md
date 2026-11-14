@@ -63,7 +63,7 @@ landed-in: D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文
 | 设置面 | 前端**无任何** ffmpeg / 转码 / 清晰度设置项 | `tauri-shell/src/components/SettingsPanel.tsx` 无匹配；`tauri-shell/src/hooks/usePlayerSettings.ts:11` 注释明写「无多档转码，不存在清晰度概念」 |
 | 可调项 | 仅 3 个 env；编码档位**硬编码在代码里** | `ORIG_FFMPEG_PATH` `download-engine/crates/orig-tg/src/routes.rs:3330`；`ORIG_TG_PROXY_MAX_BYTES` `download-engine/crates/orig-tg/src/routes.rs:3861`；`ORIG_TG_DELIVERY_BPS` `download-engine/crates/orig-tg/src/routes.rs:3974`；`encode_profile` `download-engine/crates/orig-tg/src/routes.rs:3281-3287` |
 | 产物落盘 | `<TG 数据目录>/proxies/`，命名 `<id>.mp4` / `<id>-speed-<百分之一倍速>.mp4` | `download-engine/crates/orig-tg/src/store.rs:750-761`、`download-engine/crates/orig-tg/src/routes.rs:3439-3441` |
-| 本机现状 | 唯一「落地」是人工记录：ffmpeg 9.0.2 手工放在 `%LocalAppData%\OrigHub\bin\ffmpeg.exe` | `docs/bugs/BUG-208.md:48-49` |
+| 本机现状 | 唯一「落地」是人工记录：ffmpeg 9.0.2 手工放在 `%LocalAppData%\OrigHub\bin\ffmpeg.exe` | `BUG-208:48-49` |
 
 > **一句话**：ffmpeg 是「用户看不见、装不了、查不到、也关不掉」的组件，而它现在承载着**全部播放**。
 
@@ -101,7 +101,7 @@ landed-in: D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文
 ### 2.1 为什么它现在必须先做
 
 BUG-230 之前，raw 直解是主路径，ffmpeg 只是「浏览器解不了时的兜底」——缺失只影响少数源。
-BUG-230 之后（`docs/bugs/BUG-230.md`，用户裁定），**播放一律 stream-first**，raw 退役为下载/导出端点。于是：
+BUG-230 之后（`BUG-230`，用户裁定），**播放一律 stream-first**，raw 退役为下载/导出端点。于是：
 
 - ffmpeg 缺失 = **什么视频都放不了**，而不是「个别格式放不了」；
 - 而用户看到的文案是「请确认 OrigHub 后台服务（orig-tg）正在运行」（`tauri-shell/src/i18n/locales/zh-CN.json:323`）——
@@ -477,9 +477,9 @@ C 需要第二个后端才有意义，现在做就是过度设计。
 
 | 缺陷 | 归属域 | 与本计划的关系 |
 |---|---|---|
-| `docs/bugs/BUG-239.md` 媒体库请求成倍放大 | `shell` | **不进本任务表**（缺陷走缺陷流程）。但它直接影响 M0「播放主线冻结」的体验基线 —— 若 P0 期间用户报「媒体库卡」，应先按 BUG-239 处置，再回本计划 |
-| `docs/bugs/BUG-240.md` 媒体库「大量重复数据」实为不可辨识条目 | `engine+shell` | 同上。与 PD-T04（文件管理）**不同域**：BUG-240 治的是「卡片不可辨识」，PD-T04 治的是「文件没有家」，**不得混为一次改动** |
-| `docs/bugs/BUG-241.md` TG 面板挂载即请求爆炸 | `shell` | 同上。它是 `tg` 域的结构性缺陷（内容量 × 每项 N+1），**不由 D1/D2/D3 任一条裁定解除** |
+| `BUG-239` 媒体库请求成倍放大 | `shell` | **不进本任务表**（缺陷走缺陷流程）。但它直接影响 M0「播放主线冻结」的体验基线 —— 若 P0 期间用户报「媒体库卡」，应先按 BUG-239 处置，再回本计划 |
+| `BUG-240` 媒体库「大量重复数据」实为不可辨识条目 | `engine+shell` | 同上。与 PD-T04（文件管理）**不同域**：BUG-240 治的是「卡片不可辨识」，PD-T04 治的是「文件没有家」，**不得混为一次改动** |
+| `BUG-241` TG 面板挂载即请求爆炸 | `shell` | 同上。它是 `tg` 域的结构性缺陷（内容量 × 每项 N+1），**不由 D1/D2/D3 任一条裁定解除** |
 
 > **边界声明**：本计划（PD-T01~PD-T05）**只含产品方向与依赖组件化**，不含缺陷修复。
 > 缺陷一律在 `docs/bugs/` 登记、按 `docs/rules/bug-registry.md` 走状态机。
@@ -511,9 +511,9 @@ C 需要第二个后端才有意义，现在做就是过度设计。
 
 ## 6. 关联
 
-- `docs/bugs/BUG-230.md`（播放主路径 stream-first 翻转 —— 本文结论 #1 的前提）
-- `docs/bugs/BUG-208.md`（ffmpeg 本机手工安装的唯一记录）
-- `docs/bugs/BUG-239.md` / `BUG-240.md` / `BUG-241.md`（本文成稿后同日登记的 3 条缺陷 —— 与本文的接口见 §4.4）
+- `BUG-230`（播放主路径 stream-first 翻转 —— 本文结论 #1 的前提）
+- `BUG-208`（ffmpeg 本机手工安装的唯一记录）
+- `BUG-239` / `BUG-240.md` / `BUG-241.md`（本文成稿后同日登记的 3 条缺陷 —— 与本文的接口见 §4.4）
 - `docs/MEDIA-DESIGN.md`（M1/M2/M3 模块边界，既有地基）
 - `docs/design/architecture/media-service-deployment-decision-2026-09-28.md`（媒体库独立核心模块裁定）
 - `docs/design/decisions/ee-export-p6-2026-09-25.md`（EE 导出包形态 —— 上传的前身）

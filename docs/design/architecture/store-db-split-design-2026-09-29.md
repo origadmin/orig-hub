@@ -16,7 +16,7 @@ superseded-by: —
 > v2 吸收：新增 **Part C**（A–E）、§2.1 改判 & 白名单常量、§5.2 D1 解耦、§7/§9 任务重排（T02 前置）。
 > **v2.1 补两洞**：**洞一**——`media.rs` 对 `app_setting` 走**裸 SQL**，v2 白名单够不着 → **§2.1.3/§C-F 签名级切断**（`media::migrate` 收 `&LibraryStore`）；**洞二**——`media.rs:209` 清的是 `title` **与** `description` 两列 → 已补入 R3b/A11/T-M9。
 > 决策出处：`docs/design/architecture/media-service-deployment-decision-2026-09-28.md` D2 选项 **A**（用户 2026-09-28 拍板）。
-> 关联缺陷：`docs/bugs/BUG-172.md`（部署形态）、**`docs/bugs/BUG-173.md`**（拆库前置阻塞，本档 v2/v2.1 的直接输入）。
+> 关联缺陷：`BUG-172`（部署形态）、**`BUG-173`**（拆库前置阻塞，本档 v2/v2.1 的直接输入）。
 > 定位：本档是**施工图**——给出目标形态、迁移算法、跨域读改造、env 链、验收判据与风险清单。
 > **不含实现代码**，只给接口签名、SQL 与伪代码。
 > 证据行号基线：`download-engine/crates/orig-tg/src/*`、`download-engine/crates/orig-daemon/src/*`、
@@ -787,7 +787,7 @@ graph TD
 
 ## Part C — BUG-173 五处跨域耦合的改造方案（对 team-lead 问题 A–E 的回答）
 
-> 本章是对 `docs/bugs/BUG-173.md` 的技术应答。**只做设计，不改生产代码。**
+> 本章是对 `BUG-173` 的技术应答。**只做设计，不改生产代码。**
 > 关键更正：BUG-173 指出 v1 把拆库当纯搬迁、漏了「单连接跨两域」的 5 处代码路径——**确认成立**，v2 全面吸收。
 
 ### C-A. `purge_item`（`cache.rs:414-477`）改造方案 —— **拆库开工的第一道门**

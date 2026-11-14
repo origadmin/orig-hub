@@ -12,7 +12,7 @@ landed-in: 无（本文不改动任何代码）
 # 一集多片段（Part1 / Part2…）数据模型设计
 
 > **上游**：`docs/design/decisions/episode-multi-source-design-2026-09-22.md`（单集多**版本**，本设计的正交兄弟）。
-> **上游**：`docs/bugs/BUG-130.md`（合集：一个视频含多集，**open**）、`docs/bugs/BUG-153.md`（区间终点可编辑，fixed）。
+> **上游**：`BUG-130`（合集：一个视频含多集，**open**）、`BUG-153`（区间终点可编辑，fixed）。
 > **用户原话（2026-09-29）**：「剧集内设计缺乏，比如一集分为 2 个视频，那对应的 2 个片段，当前完全无法处置。」
 > **标记约定**：**【现状】**= 已复核事实（附 file:line）；**【改动】**= 本设计提出；**【待拍板】**= 需裁定。
 > **口径**：判据宁看实质不看措辞 —— 下文所有结论以**表列与端点**为准，不看表名/函数名。
@@ -559,7 +559,7 @@ sequenceDiagram
 | **T02** | Store 层：`attach/detach/list/segments_or_synthetic` + `get_series` 读模型扩 `segments` + 单测 | `media.rs` | T01 | **P0** |
 | **T03** | REST API + 前端类型 | `orig-tg/src/routes.rs`、`tauri-shell/src/api/media.ts` | T02 | **P0** |
 | **T04** | 前端：片段区 + 连播 + 附带修 F13 | `SeriesDetail.tsx`（**唯一活落点**，F12）、`VideoPlayer.tsx`、`api/media.ts`、i18n | T03 | **P0** |
-| **T05** | 统一绑定视图 `bindings` + 回写 BUG-130/153 | `media.rs`、`routes.rs`、`api/media.ts`、`docs/bugs/BUG-130.md` | T02（**不依赖 T03/T04**） | **P1** |
+| **T05** | 统一绑定视图 `bindings` + 回写 BUG-130/153 | `media.rs`、`routes.rs`、`api/media.ts`、`BUG-130` | T02（**不依赖 T03/T04**） | **P1** |
 
 ### T01 明细 —— 数据层（P0）
 1. §4.1 建表（**单独 `execute`，不进 `execute_batch` 建表批**，BUG-032）。
@@ -595,7 +595,7 @@ sequenceDiagram
 ### T05 明细 —— 统一绑定视图（P1）
 1. `list_episode_bindings(ep)`：合成 M1/M2/M3/M5（§6.3），`startSec/endSec` 恒 null（M4 占位）。
 2. `GET /api/media/episodes/:id/bindings`。
-3. 回写 `docs/bugs/BUG-130.md`：缺口 1 的落点已预留（填 `startSec/endSec` 即可，不必再改表）。
+3. 回写 `BUG-130`：缺口 1 的落点已预留（填 `startSec/endSec` 即可，不必再改表）。
 
 ### 任务依赖图
 

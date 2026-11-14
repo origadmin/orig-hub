@@ -169,5 +169,5 @@ kill $SRV 2>/dev/null
 
 ## 12. 仓库杂项（背景，不阻塞）
 
-- `docs/design/*.md` 与 `docs/bugs/BUG-172/173/174.md` 未跟踪待入库；BUG-158（钩子不执行）open。
+- `docs/design/*.md` 与 `BUG-172/173/174.md` 未跟踪待入库；BUG-158（钩子不执行）open。
 - 记忆文件：`.workbuddy-ai/memory/2026-09-28.md`（当日全过程）、`MEMORY.md` §十一/十二/十三（图片数据模型、外壳几何、后台服务与验收铁律）。

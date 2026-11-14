@@ -13,7 +13,7 @@ superseded-by: —
 
 > 范围：对用户在 Telegram 面板提出的 3 条 BUG/需求做**评估**，不做实现。
 > 三条需求建议登记为 BUG-099（标签高亮与筛选）、BUG-100（搜索框层级）、BUG-101（监控列表折叠控件与「立即同步」）
-> （编号接续 `docs/bugs/README.md`，当前最大 098）。
+> （编号接续 `git-bug（缺陷唯一事实来源）`，当前最大 098）。
 >
 > 本文所有"现状"均已逐条读码取证（附 `file:line`）；**未验证的假设一律标注「推断」**。
 > 第 6 节显式区分「用户说的需求」与「本文的推断」，不要把后者当前者。
@@ -39,7 +39,7 @@ superseded-by: —
 | 10 | caption 目前**纯文本渲染，零解析**：单条 `:1681-1684`、相册组 `:1901-1904`、搜索结果 `:1366`，都是直接 `{m.caption}` | 同上 |
 | 11 | **后端已有一套完整的 `#标签` 解析器**：`extract_hash_tags`（`media.rs:2682-2768`），且已支持括号型 `#《》（）()[]`、Unicode 字母数字、内部 `-._·`、结尾剥离、大小写不敏感去重、32 字符上限、不跨行、未闭合退回裸规则。有 30+ 条单测（`:3015-3093`） | `media.rs:2682-2768`、`:3058-3093` |
 | 12 | 该解析器**只在入库/缓存时**被调用（`routes.rs:1179` `collect_hash_tags` → `add_series_tags_by_name` / `add_item_tags_by_name`），写入 `media_tag` / `media_item_tag` / `media_series_tag`（媒体库 item/series 级）。**未入库的消息一条标签都没有** | `routes.rs:1179`、`:1308`、`:1319`；`media.rs:2248-2279`、`:2311`、`:2343` |
-| 13 | 媒体库侧已有标签管理 UI（`TagManagerDialog`）与左栏标签 chip 筛选（BUG-068 修过计数与截断） | `components/media/TagManagerDialog.tsx`；`docs/bugs/README.md:100` |
+| 13 | 媒体库侧已有标签管理 UI（`TagManagerDialog`）与左栏标签 chip 筛选（BUG-068 修过计数与截断） | `components/media/TagManagerDialog.tsx`；`git-bug（缺陷唯一事实来源）:100` |
 | 14 | **单频道 caption 子串搜索后端已存在**：`GET /api/tg/monitor/messages?channelId=&q=` → `Store::search_messages`（`caption LIKE`，只查本地、不回补网络） | `routes.rs:1475-1483`；`store.rs:513-554`；`api/tg.ts:150-158`（前端已支持传 `q`，但 UI 未使用） |
 | 15 | 非监控频道的内容走**在线流** `GET /api/tg/messages/:chat_id`，该端点**无**任何文本过滤参数 | `routes.rs:59`、`:11`；`api/tg.ts:191` |
 | 16 | **TG 面板的可用性门控全在 `TgPanel` 组件内部**（`tgServiceUp` / `alive` / `needConfig` / `tgDebugOffline`），`MainLayout` 侧不可见。故若把搜索框放进 `ContextBar`（方案 A），会出现"顶部能搜、面板显示配置卡/离线卡"的**边界态** | `TgPanel.tsx:1045`（`tgServiceUp`）、`:1076-1190`（离线/未绑定/故障/配置卡分支）（architect 补充，已复核） |
@@ -346,7 +346,7 @@ superseded-by: —
 ## 8. 建议的后续动作（待主理人/用户拍板后再动）
 
 1. 拍板 A-1 / A-2 / A-3（阻塞项），B 组可一并或延后。注意 B-3 建议**打包**（单飞 + 只读计数 + 摘前端同步），不要只做一半。
-2. 拍板后按 `docs/bugs/README.md` 模板立 BUG-099 / BUG-100 / BUG-101 三个文件（编号自增、索引双向一致，`python scripts/check-bugs.py` 会校验）。
+2. 拍板后按 `git-bug（缺陷唯一事实来源）` 模板立 BUG-099 / BUG-100 / BUG-101 三个文件（编号自增、索引双向一致，`python scripts/check-bugs.py` 会校验）。
 3. 需求一若走"TS + Rust 双实现"，**先写对拍脚本再写实现**（AC3），否则规则漂移无从发现。
 4. 实现前请一并读 `docs/design/decisions/tg-ux-tech-assessment.md`（architect）确认改动面与代价。
 5. 本文只做评估，**未改动任何源文件**。

@@ -13,7 +13,7 @@ landed-in: 无（本文不改动任何源码）
 
 > **上游 PRD**：`docs/design/decisions/episode-internal-ia-v2-2026-09-29.md`（许清楚；P0 = V1–V6，P1 = V7–V11，P2 = V12–V14，验收 AC-1–AC-5）。
 > **上游设计**：`docs/design/prd/media-library-layout-prd-2026-09-28.md`（封面回退链裁定）、`docs/design/decisions/media-library-layout-design-2026-09-28.md`（§3.1.3 封面归属单点）。
-> **同批缺陷档**：`docs/bugs/BUG-182.md`（摘除接错端点）、**`docs/bugs/BUG-183.md`**（剧集介绍展示位缺失，本文同批新建）。
+> **同批缺陷档**：`BUG-182`（摘除接错端点）、**`BUG-183`**（剧集介绍展示位缺失，本文同批新建）。
 > **范围**：`tauri-shell/src`（前端）+ `orig-tg/src/media.rs` 的 **DTO 序列化**（1 个字段，无 schema 变更）。
 > **标记约定**：**【现状】**= 已复核事实（附 file:line）；**【改动】**= 本设计提出；**【待明确】**= §6。
 
@@ -75,7 +75,7 @@ landed-in: 无（本文不改动任何源码）
 | `media-library-layout-design-2026-09-28.md:275`（同节**正文**） | 「`poster` 列已被后端改写为 `explicit.or(cover_poster)`——即**显式封面优先**，否则回退首集 poster」 |
 | 同上 `:281-284`（**紧接的代码块**） | `coverKind==='photo' && coverItemId ? mediaItemUrl(coverItemId) ?? detail.poster ?? playEps[0]?.poster` —— **把 photo 首集排到了 `poster` 之前** |
 
-⇒ **同一节里正文与代码块自相矛盾**，实现照抄了代码块（F7）。`episodePresentation.ts:112-113` 的「黑帧」理由是**事后补的解释**（`grep 封面|poster|cover docs/bugs/BUG-171.md` **零命中**，无裁定记录）。
+⇒ **同一节里正文与代码块自相矛盾**，实现照抄了代码块（F7）。`episodePresentation.ts:112-113` 的「黑帧」理由是**事后补的解释**（`grep 封面|poster|cover BUG-171` **零命中**，无裁定记录）。
 
 ### 1.2 ★ 但「把 ①② 对调」不是正确修法 —— 因为 `detail.poster` **不是「显式」**
 

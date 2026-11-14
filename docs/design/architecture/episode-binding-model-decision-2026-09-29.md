@@ -318,5 +318,5 @@ source 就可能长出真实数据，届时第二步的迁移面会增大。**�
 | `episode-segment-model-2026-09-29.md` §4.2（4 触发器） | 若采纳 B，触发器改为 §2.1 的 role 分支形制（数量 4→1~2）。 |
 | `episode-segment-model-2026-09-29.md` §5.1（读模型 `bindings`） | **保留并前移为第一步**：无论 A/B，读模型统一都独立成立。 |
 | `episode-multi-source-design-2026-09-22.md` | 其「source = 备用版本」语义被本文档 §2.1 的 `role='alternate'` 吸收；其 `PrimaryPicker` 若 B 落地则改为 `WHERE role='alternate'` 单条件。 |
-| `docs/bugs/BUG-032.md`（纪律） | 第二步建表必须单独 `execute`，不进建表批。 |
-| `docs/bugs/BUG-044.md`（纪律） | 第二步退役旧触发器必须**显式 DROP**。 |
+| `BUG-032`（纪律） | 第二步建表必须单独 `execute`，不进建表批。 |
+| `BUG-044`（纪律） | 第二步退役旧触发器必须**显式 DROP**。 |

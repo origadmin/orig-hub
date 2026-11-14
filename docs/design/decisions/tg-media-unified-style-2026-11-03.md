@@ -12,7 +12,7 @@ superseded-by: —
 # TG 媒体统一样式设计（BUG-735 复报落地）
 
 - 日期：2026-11-03
-- 关联：`docs/bugs/BUG-735.md`（复报已并入）、`docs/standards/style.md`、`docs/standards/ui-regions.md`
+- 关联：`BUG-735`（复报已并入）、`docs/standards/style.md`、`docs/standards/ui-regions.md`
 - 性质：样式设计稿（先静态评审，确认后再改组件）
 
 ---
@@ -117,7 +117,7 @@ superseded-by: —
 | `components/tg/TgThumb.tsx` | 尺寸档重定（row 72 / tile 96）、`object-cover`、加 `onActivate` |
 | `components/TgPanel.tsx` | `MessageBubble` 用 `TgThumb` 替 `PhotoBlock`/`VideoBlock`；删查询行 `unitTypeLabel`；修展开态布局去余白 |
 | `components/TgFilterPanel.tsx` | 单条详情裸 `<img>` 改 `TgThumb` |
-| `docs/bugs/BUG-735.md` | 复报 + 判据已并入 |
+| `BUG-735` | 复报 + 判据已并入 |
 
 > 实施顺序：先 TgThumb（原语）→ MessageBubble（feed+搜索详情）→ 搜索行（去文本列）→ 筛选详情 →
 > tsc → 交你双击终验（沙箱无 WebView2，GUI 我跑不了）。

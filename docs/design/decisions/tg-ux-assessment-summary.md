@@ -188,7 +188,7 @@ superseded-by: —
 | **待定** | **同步三源并发无单飞（FLOOD_WAIT 风险）** | **建议 P1，独立于上述三条** |
 | 待定 | 摘前端 60s 催同步（需先有只读端点） | 可并入 BUG-098 |
 
-> 当前最大编号为 BUG-098，立号后需同步 `docs/bugs/README.md` 索引行，否则 `check-bugs.py` 会 FAIL（AGENTS.md §3）。
+> 当前最大编号为 BUG-098，立号后需同步 `git-bug（缺陷唯一事实来源）` 索引行，否则 `check-bugs.py` 会 FAIL（AGENTS.md §3）。
 
 ---
 

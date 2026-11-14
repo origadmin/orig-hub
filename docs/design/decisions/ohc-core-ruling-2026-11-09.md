@@ -9,7 +9,7 @@ landed-in: 无（裁定档；本轮不写规格、不动产品代码）
 superseded-by: —
 scope: `.ohc` 核心诉求确认 + 撤销 2026-11-09 载体重裁裁定的错误取证与推论。本文不是格式规格，不含技术方案、接口字段、任务表与待拍板清单
 enforced-by: 代码前置规格。方案定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md；容器规格依 module-spec.md 补齐前不得动产品代码，也不得把本文或任何已撤回的 `.ohc` 档当作写代码依据
-ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；docs/design/architecture/playback-delivery-optimal-2026-10-13.md；docs/bugs/BUG-851.md；docs/bugs/BUG-230.md；tauri-shell/src/api/media.ts
+ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；docs/design/architecture/playback-delivery-optimal-2026-10-13.md；BUG-851；BUG-230；tauri-shell/src/api/media.ts
 ---
 
 # `.ohc` 核心裁定与上一轮裁定的撤回（2026-11-09）
@@ -101,14 +101,14 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
   按集 Range 直投 + 原生 `<video src>` + `ended` 连播**，四条强制约束见该档 §4；备选 B 为同一索引派生的
   MSE / m3u8 连续时间轴；淘汰 `/stream` live 转码）。本档 §3.2 的 codec 推论已由该档两轮实测修正，见下方 §3.3。
 - **未改任何产品代码**：`download-engine/crates/orig-media/src/och.rs`、`transcode.rs`、`routes.rs`，以及 `tauri-shell/src/components/media/CollectionPlayer.tsx`、`VideoPlayer.tsx`、`MediaViewer.tsx` 全部原样。
-- `docs/bugs/BUG-851.md` 正文一字未改，仍作原始裁定与 T1–T5 实现进度证据。
-- `.ohc` 实质规格已落成 [`docs/standards/ohc-format.md`](standards/ohc-format.md)（`status: decided`，覆盖**格式定义 / 读取方式 / 格式**三件事），端到端检索主线为 [`docs/design/specs/feature-ohc.md`](specs/feature-ohc.md)（已 `decided`，不复制字节表）；旧 OHC1 二进制容器实现仅 `docs/bugs/BUG-851.md` 留作裁定与进度证据，不再是格式真源。
+- `BUG-851` 正文一字未改，仍作原始裁定与 T1–T5 实现进度证据。
+- `.ohc` 实质规格已落成 [`docs/standards/ohc-format.md`](standards/ohc-format.md)（`status: decided`，覆盖**格式定义 / 读取方式 / 格式**三件事），端到端检索主线为 [`docs/design/specs/feature-ohc.md`](specs/feature-ohc.md)（已 `decided`，不复制字节表）；旧 OHC1 二进制容器实现仅 `BUG-851` 留作裁定与进度证据，不再是格式真源。
 - 依 `docs/standards/module-spec.md`：新增 / 改动 `.ohc` 功能前，须先依上述定案补齐模块规格；**缺规格不动代码**。
 
 ## 关联
 
 - 上位：`docs/README.md`、`docs/design/INDEX.md §0`、`AGENTS.md §0`。
-- 取证：`docs/design/architecture/playback-delivery-optimal-2026-10-13.md`、`tauri-shell/src/api/media.ts`、`docs/bugs/BUG-230.md`、`docs/bugs/BUG-851.md`、`docs/bugs/BUG-850.md`。
+- 取证：`docs/design/architecture/playback-delivery-optimal-2026-10-13.md`、`tauri-shell/src/api/media.ts`、`BUG-230`、`BUG-851`、`BUG-850`。
 - 被撤回：`docs/design/decisions/ohc-carrier-redesign-2026-11-09.md`。
 - 元标准：`docs/standards/design-doc-standard.md`、`docs/standards/module-spec.md`。
 

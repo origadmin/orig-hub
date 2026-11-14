@@ -12,7 +12,7 @@ superseded-by: —
 # BitTorrent 扩展需求评估（2026-09-29）
 
 > **性质**：需求评估 + 缺陷登记前置文档。**不改任何产品代码**。
-> **登记**：`docs/bugs/BUG-174.md`（本文件是其根因/复现/范围依据）。
+> **登记**：`BUG-174`（本文件是其根因/复现/范围依据）。
 > **用户口径**（2026-09-29）："新的需求 BT 支持，种子，磁链，DHT，等等，评估下需求，添加 BUG。
 > **这是下载的功能扩展。**"
 >
@@ -33,7 +33,7 @@ superseded-by: —
 | **B3** | **引擎主循环可原样复用**：BT 只需实现 `Source::fetch_block`（把 block 映射到 piece 并向 swarm 请求）。`engine.rs:17` 原文承诺「引擎只跟 `Source`/`BlockMap` 对话，不感知具体协议——**加 BT 不改这里**」。该承诺对**单文件种子**成立，对多文件种子**不成立**（见 B2）。 | `engine.rs:17` vs `engine.rs:220-238` |
 | **B4** | **`magnet:` 是 URI scheme，`.torrent` 是本地文件**，二者入口语义不同。当前 `Registry::find_by_scheme`（`registry.rs:23`）只支持 URL scheme 分派，**无「本地文件 → 协议」入口**。 | `registry.rs` / `routes.rs:140-149` |
 | **B5** | **DHT 是进程级长生命周期组件，不是 per-task 资源**。当前引擎每任务建 `Source`（`routes.rs:292`），无跨任务共享的 swarm/DHT 状态。DHT 节点表、peer 发现、端口监听都需要**单例 + 启动期初始化**，与「任务即 Source 集合」的当前结构不同构。 | 见 §2.4 |
-| **B6** | **做种（seed）是产品能力而非技术能力**：`CapabilitySet::PINNING` 注释写明「Orig 产品特性」，而 `docs/bugs/BUG-082.md:121` 曾裁定「已做种/种子 → 不做」。**该裁定已由用户 2026-09-29 变更为「立为能力」**（见 §5 D1），须修订 BUG-082。注：BT 规约**不要求**客户端做种，纯 leech 亦合规——做种是**策略选择**，非合规必需。 | `docs/bugs/BUG-082.md:121` vs `protocol.rs:48`；§5 D1 |
+| **B6** | **做种（seed）是产品能力而非技术能力**：`CapabilitySet::PINNING` 注释写明「Orig 产品特性」，而 `BUG-082:121` 曾裁定「已做种/种子 → 不做」。**该裁定已由用户 2026-09-29 变更为「立为能力」**（见 §5 D1），须修订 BUG-082。注：BT 规约**不要求**客户端做种，纯 leech 亦合规——做种是**策略选择**，非合规必需。 | `BUG-082:121` vs `protocol.rs:48`；§5 D1 |
 | **B7** | **零新增依赖的现状**：`download-engine/Cargo.lock` 中**无任何** torrent/magnet/DHT/bencode 相关 crate（实测 grep 全空）。BT 实现需引入 crate（`librqbit` 或 `cratetorrent` 等），**这是本仓首个非 HTTP 网络栈依赖**，须走依赖评审。 | Cargo.lock 实测 |
 | **B8** | **前端零改动基础**：`tauri-shell/src/types.ts` 与全部 `.tsx` **无 `protocol` 字段**（实测 grep 全空）——daemon 已下发 `Progress.protocol`（`protocol.rs:358`，`routes.rs:309` 传 `proto.name()`）但前端**从未消费**。`DESIGN_BRIEF.md:41/220` 设计要求「协议徽章（HTTP/BT/IPFS/Video）」。即：**BT 的 UI 展示位是设计要求已定、实现未做**。 | 见 §2.3 |
 
@@ -191,7 +191,7 @@ DHT 需要**新增一个进程级组件**（不是 `Protocol` 实现的内部字
 | **`download_dir` 归下载引擎域**（BUG-173 第 ④ 条，用户已裁定） | BT 落盘根 = `download_dir`，**归属已定，无需再议**。多文件种子的目录结构 = `<download_dir>/<种子名>/<相对路径>` | 直接沿用 |
 | **`cache-root-unification` C1–C6**（施工图） | BT 新增**写盘路径**（含种子库目录），须纳入同一「可删区判据」。若 C2 的 `ByteOwner` 三态先落地，BT 直接复用 `classify_bytes` | **依赖**（仅判据，不阻塞开工）：BT 落盘须与之对齐 |
 | **BUG-173 A1–A6（归属判据）** | BT 新增 `download_dir` 下的子目录层级（`torrents/` 与种子名目录），**不新增 setting key**，故不扩大 BUG-173 范围 | **无冲突**（D2 裁定后确认） |
-| **`BUG-082`（`docs/bugs/BUG-082.md:121`）「已做种/种子 → 不做」** | 该裁定说「本引擎无做种能力」，与用户 D1 裁定「立为做种能力」**直接冲突** | **已处置**：BUG-082 追加「后续变更」节（2026-09-29，历史锚定，不改写正文），变更载体 = 本 BUG-174 |
+| **`BUG-082`（`BUG-082:121`）「已做种/种子 → 不做」** | 该裁定说「本引擎无做种能力」，与用户 D1 裁定「立为做种能力」**直接冲突** | **已处置**：BUG-082 追加「后续变更」节（2026-09-29，历史锚定，不改写正文），变更载体 = 本 BUG-174 |
 | **`blob-store-design.md`（C1–C6）** | blob 寻址按 `sha256` 分桶（`<download_dir>/blobs/ab/cd/<64hex>`），是 D2 种子库目录的**范式先例**。BT 的天然校验是 **piece hash（SHA-1/SHA-256）**，与整文件 sha256 **不同源**。多文件种子的存储若走 blob store 需明确「blob = 文件级还是种子级」 | 设计层须对齐（`torrents/` 与 `blobs/` 平级，**不混用**） |
 | **`media_item` 入库（TG 侧）** | **D3 已裁定：不入库**。BT 属基础下载管理，不写 `media_item`/`media_episode`、不新增 `source` 枚举值 | **已决**（§5-D3）：不入库，且消除与拆库在途的冲突 |
 | DHT 端口 vs WinNAT 保留段 | 本机实测保留 `9757-9856`（见项目记忆）。BT 监听端口须**实测可绑** | 开工前实测 |
@@ -253,10 +253,10 @@ DHT 需要**新增一个进程级组件**（不是 `Protocol` 实现的内部字
 ### D1. 做种（seed / 长效保活）—— **已决：立为能力（原 A）**
 
 `涉及:`：`orig-core/src/protocol.rs:48`（`PINNING` bit 语义落地）；`orig-tg` 无涉；
-新增 `orig-daemon` 上传带宽调度；`docs/bugs/BUG-082.md:121`（现状裁定的修订）
+新增 `orig-daemon` 上传带宽调度；`BUG-082:121`（现状裁定的修订）
 
 `现状与代价`：`protocol.rs:48` 写着「BT 做种 / 长效保活（**Orig 产品特性**）」——
-即设计时预留为产品特性。但 `docs/bugs/BUG-082.md:121` 实测裁定「已做种/种子 → **不做**：
+即设计时预留为产品特性。但 `BUG-082:121` 实测裁定「已做种/种子 → **不做**：
 本引擎无做种能力，无对应数据源，不臆造」，并按此结论删除了对应 UI 档位。
 当前**无上传能力、无上传限速、无做种状态字段**。
 
@@ -284,7 +284,7 @@ DHT 需要**新增一个进程级组件**（不是 `Protocol` 实现的内部字
 
 `请求:` 已裁定 **A**（用户 2026-09-29）。
 `设计锚点:` `download-engine/crates/orig-core/src/protocol.rs:48`；
-`docs/bugs/BUG-082.md:121`
+`BUG-082:121`
 
 > ⚠️ **合规提示（不因裁定而取消）**：P2P 做种意味着**向他人上传内容**。
 > 在中国大陆法域下，BT 做种常被用于侵权作品分发，**做种功能本身可能使用户处于法律风险中**。
@@ -377,7 +377,7 @@ DHT 需要**新增一个进程级组件**（不是 `Protocol` 实现的内部字
   但保留了「日后新立 BUG 可重启」的路径，故非「关闭讨论线」
 
 `请求:` 已裁定（用户 2026-09-29）。
-`设计锚点:` AGENTS.md §5（编目与落盘正交）；`docs/bugs/BUG-173.md`（拆库 A1–A6）
+`设计锚点:` AGENTS.md §5（编目与落盘正交）；`BUG-173`（拆库 A1–A6）
 
 ---
 
@@ -426,11 +426,11 @@ L0 依赖评审（引入 BT crate）
 | `AGENTS.md` §5 缓存即入库 | 该规则限于 TG 缓存（ref = chat:msg） | **D3 裁定不入库 ⇒ 不扩用** |
 | `AGENTS.md` §5 删除联动 | 清缓存只回收字节，条目永不删 | BT 不入库 ⇒ 本条不适用；但**种子库文件与下载产物**的删除须守同精神（删来源连带清字节） |
 | `AGENTS.md` §5 编目与落盘正交 | 下载（传输域）与编目（内容域）两模块 | **D3 裁定吻合**：BT 只做传输域，不越界编目 |
-| `docs/bugs/BUG-082.md:121` | 「已做种/种子 → 不做」 | **须修订**（D1 裁定为立做种能力，须写明变更依据与日期） |
+| `BUG-082:121` | 「已做种/种子 → 不做」 | **须修订**（D1 裁定为立做种能力，须写明变更依据与日期） |
 | `DESIGN_BRIEF.md:41/220` | 协议徽章 HTTP/BT/IPFS/Video | 设计要求已有，实现缺口（B8）；**纳入 L4** |
 | `protocol.rs:3/48/101/124` | BT 设计预留 | 一致，本扩展即落地（D1 使 `:48` 的 `PINNING` 注释兑现） |
 | `docs/design/architecture/cache-root-unification-2026-09-28.md` | 可删区判据多根 | BT 落盘须纳入（依赖 C2 `ByteOwner`） |
-| `docs/bugs/BUG-173.md` | download_dir 归引擎域 | BT 沿用；**D2 不新增 setting key ⇒ 不扩 A1–A6 范围** |
+| `BUG-173` | download_dir 归引擎域 | BT 沿用；**D2 不新增 setting key ⇒ 不扩 A1–A6 范围** |
 | `docs/design/architecture/blob-store-design.md` | `<download_dir>/blobs/` 内容寻址 | **D2-1 的范式先例**（`<download_dir>/torrents/` 与之平级）；piece hash ≠ 文件 sha256 仍须对齐 |
 
 ---
@@ -444,7 +444,7 @@ L0 依赖评审（引入 BT crate）
 | B3 引擎不改承诺 | `sed -n '17p' download-engine/crates/orig-core/src/engine.rs` |
 | B4 无本地文件入口 | `grep -n "find_by_scheme\|split(\"://\")" download-engine/crates/orig-daemon/src/routes.rs` |
 | B5 DHT 无生命周期钩子 | `grep -n "pub trait Protocol\|fn name\|fn schemes" download-engine/crates/orig-core/src/protocol.rs` |
-| B6 做种裁定 | `grep -n "已做种\|做种" docs/bugs/BUG-082.md` |
+| B6 做种裁定 | `grep -n "已做种\|做种" BUG-082` |
 | B7 零 BT 依赖 | `grep -iE "torrent\|magnet\|dht\|bencode" download-engine/Cargo.lock`（应空） |
 | B8 前端无 protocol 字段 | `grep -rn "protocol" tauri-shell/src/`（应空） |
 | D2 范式先例（`blobs/` 平级） | `grep -n "download_dir>/blobs\|_tmp" docs/design/architecture/blob-store-design.md` |

@@ -15,7 +15,7 @@ superseded-by: —
 > **基础**：`docs/design/decisions/episode-internal-ia.md`（上一轮，**正文不改**；本文只做增量与复核，冲突处以本文为准并显式标注）
 > **输入**：用户 2026-09-29 两张真实界面截图 + 两条原话
 > **边界**：只写产品需求与期望形态，**不改任何源码**；后端能力**不臆断**，开放点一律标注「待架构勘察确认」
-> **约束**：遵守 `docs/bugs/BUG-148.md`（实现约束 ≠ 产品信息；能力边界只在用户正因此受阻时出现；绝不做常驻 UI 构件）与「无选择即无控件」
+> **约束**：遵守 `BUG-148`（实现约束 ≠ 产品信息；能力边界只在用户正因此受阻时出现；绝不做常驻 UI 构件）与「无选择即无控件」
 
 > ⚠️ **取证说明**：本轮两张截图的**图片文件我未持有**，下文对截图的引用均以主理人转述的**逐元素文字清单**为据（封面 / 标题 / 剧集 1 集 / 标签行 / 内容行 / 剧情简介 / 按钮行一「编辑 标签」/ 按钮行二「合并到… 导出预览 删除」；右栏 7 项同）。凡我据此在**代码里复核出不一致**的，均在 §1 标注；凡只能靠截图才能判定的视觉细节，我不下结论。
 
@@ -33,7 +33,7 @@ superseded-by: —
 | # | 发现 | 证据 | 产品含义 |
 |---|---|---|---|
 | **N1** | **「封面替换」不是后端不支持，而是前端没有入口** | 后端写路径**完整存在**：`SeriesPatch.poster: Option<Option<String>>`（`download-engine/crates/orig-tg/src/media.rs:3688-3690`，注释明确「缺省=不改；`null`=清空（回退到自动推导的首集封面）」）；`PATCH /api/media/series/:id` 直接把 body 反序列化为 `SeriesPatch`（`orig-tg/src/routes.rs:3443-3458`）；`update_series` 写 `media_series.poster`（`media.rs:2163-2166`）。前端类型**已声明** `poster?: string`（`tauri-shell/src/api/media.ts:407`），但**无任何调用方下发**：`SeriesEditPanel.tsx:76-82` 只发 `title/description/kind/year` | 本轮核心需求可能比预期便宜得多 —— 但**值域与清除语义仍待架构确认**（见 §2.4），不得据此直接宣布"只差一个 UI" |
-| **N2** | **封面有"设了也看不见"的陷阱 —— 且实现背离了既有产品裁定**（架构勘察复核后升级定性） | **裁定要求"显式封面优先"**：`docs/design/prd/media-library-layout-prd-2026-09-28.md:78`「剧集封面：`poster` ?? `coverItemId`+`coverKind` ?? 首集封面 —— **回退只发生在剧集自己没设封面时**」；同文 `:118`「剧集**未设封面时**，回退到首集封面」。**实现却把 photo 首集排在 `poster` 之前**：`episodePresentation.ts:117-128` 优先级为 `coverKind==='photo' && coverItemId` → `mediaItemUrl(coverItemId)` ＞ `detail.poster` ＞ 首集 poster。**根源是设计文档同节自相矛盾**：`media-library-layout-design-2026-09-28.md:275` 正文写「`poster` 列…已被后端改写为 `explicit.or(cover_poster)` —— 即**显式封面优先**」，紧接 `:281-284` 的代码块却把 photo 首集放在最前，**实现照抄了代码块**；`episodePresentation.ts:112-113` 那句"黑帧"理由是**事后补的解释，无裁定记录**（`docs/bugs/BUG-171.md` 全文无封面/poster 相关裁定） | 若剧集里有图片分集，用户设了封面**看不到变化** —— "我改了但它没反应"的最坏体验。**处置不是"改裁定"，而是"修实现对齐裁定"**：V9 直接写「让显式封面优先」（交换 `:117-128` 的 ①② 顺序），不需要退到"提前告知" |
+| **N2** | **封面有"设了也看不见"的陷阱 —— 且实现背离了既有产品裁定**（架构勘察复核后升级定性） | **裁定要求"显式封面优先"**：`docs/design/prd/media-library-layout-prd-2026-09-28.md:78`「剧集封面：`poster` ?? `coverItemId`+`coverKind` ?? 首集封面 —— **回退只发生在剧集自己没设封面时**」；同文 `:118`「剧集**未设封面时**，回退到首集封面」。**实现却把 photo 首集排在 `poster` 之前**：`episodePresentation.ts:117-128` 优先级为 `coverKind==='photo' && coverItemId` → `mediaItemUrl(coverItemId)` ＞ `detail.poster` ＞ 首集 poster。**根源是设计文档同节自相矛盾**：`media-library-layout-design-2026-09-28.md:275` 正文写「`poster` 列…已被后端改写为 `explicit.or(cover_poster)` —— 即**显式封面优先**」，紧接 `:281-284` 的代码块却把 photo 首集放在最前，**实现照抄了代码块**；`episodePresentation.ts:112-113` 那句"黑帧"理由是**事后补的解释，无裁定记录**（`BUG-171` 全文无封面/poster 相关裁定） | 若剧集里有图片分集，用户设了封面**看不到变化** —— "我改了但它没反应"的最坏体验。**处置不是"改裁定"，而是"修实现对齐裁定"**：V9 直接写「让显式封面优先」（交换 `:117-128` 的 ①② 顺序），不需要退到"提前告知" |
 | **N3** | **剧集介绍在剧集内页没有任何展示位 —— 确认为真实缺口**（架构独立复核后收敛） | `SeriesDetail.tsx` 全文 grep `detail.description` **零命中**；活左栏 `:303-467` 渲染海报(305-325)/标题(328-334)/元信息(335-340)/标签(342-348)/**一行 5 个按钮**(353-408)/选集器(411-466)，**无剧集介绍**。活左栏唯一的 description 是 `:523 {cur.description}` —— 那是**分集**介绍（`cur` = 当前集），不是剧集介绍。全仓唯一渲染剧集介绍的是 `SeriesHero.tsx:202-245`（`series-description` / `series-desc-toggle` / `series-desc-edit`），而 `SeriesHero.tsx` **零 importer**（死代码） | **不是"截图对不上"，是重构换「左右主从」形态时漏搬了剧集介绍展示位**。⇒ 用户在编辑面板里改完简介，回到页面看不到结果（上一轮 §2.3 C6 已认定为问题）。P1 **V7** 按"补缺失的信息位"执行，D3 相应收敛 |
 | **N4** | **分集「移出资料库」文案与真实动作相反** | 后端语义 = **内容条目保留**，仅解除归属：`remove_episode` 文档注释（`media.rs:2924`）「移除分集（内容条目保留）」。按钮文案取自 `media.remove` = **"移出资料库"**（`zh-CN.json:438`）；而正确表述已存在于 i18n：`media.episode.removeFromSeries` = **"从剧集中移除（内容保留在资料库）"**（`zh-CN.json:574`），当前只用作 `title` 悬浮（`SeriesDetail.tsx:666`） | 截图 2 底部那颗按钮就是这个。用户读"移出资料库"会以为条目被移出/删除，实际条目还在 —— 文案说谎，且方向是危险的那一侧（P0 **V6**） |
 
@@ -252,7 +252,7 @@ superseded-by: —
 
 - **问题**: 「编辑本集」点开后的表单放在哪里 —— 就地展开（默认不渲染）、弹层对话框、还是右侧抽屉？
 - **现状与代价**: 现状是**恒显**（`SeriesDetail.tsx:612-619`），用户判定"强制进入编辑功能，原因不明，基础设计逻辑有问题"（原话 2）。不定 → V2/V3 无法开工，且"就地展开"与"弹层"两种形态对右栏布局的影响完全不同。
-- **设计锚点**: `docs/design/decisions/episode-internal-ia.md` §4.2（主次层级方案：编辑收进次区）、`docs/bugs/BUG-148.md`（常驻 UI 构件禁令）
+- **设计锚点**: `docs/design/decisions/episode-internal-ia.md` §4.2（主次层级方案：编辑收进次区）、`BUG-148`（常驻 UI 构件禁令）
   - 冲突: 与 `docs/design/decisions/media-library-layout-design-2026-09-28.md` §3.2「块序固定写死、工程师不得调序」存在张力 —— 若选就地展开，编辑表单的插入位置需明确写入块序，否则又会出现"块序漂移，用户每次都要重新找"
 - **请求**: 选 A、B 还是 C？
 

@@ -44,7 +44,7 @@
 > 详见 09 §10.2 C1。落地按 09-28 推荐路径 D2-A（拆 library.db）→ D1-B（媒体迁入 orig-daemon）。
 
 - **问题**: 代码层已零 TG 依赖的媒体库（media.rs 6576 行、9 张 media_* 表、整个 /api/media/*）物理上寄宿在需 TG 凭证才启动的 orig-tg 进程里，部署形态选哪条？
-- **现状与代价**: 不用 TG 的用户媒体库永远不可用（`docs/bugs/BUG-172.md` open/critical）；自愈拉错服务（probe 9877 / ensure 9876）；媒体/ TG 14+ 表同住 store.db，代码注释自注临时安排。不定 → BUG-172 无法关闭，文件事实层与 ffmpeg/共享的服务归属全部悬置。
+- **现状与代价**: 不用 TG 的用户媒体库永远不可用（`BUG-172` open/critical）；自愈拉错服务（probe 9877 / ensure 9876）；媒体/ TG 14+ 表同住 store.db，代码注释自注临时安排。不定 → BUG-172 无法关闭，文件事实层与 ffmpeg/共享的服务归属全部悬置。
 - **设计锚点**: `docs/design/architecture/media-service-deployment-decision-2026-09-28.md`（推荐 D2-A→D1-B，本文档是补拍板）、`docs/design/decisions/module-restructure-2026-10-13/02-backend-architecture.md`、`docs/design/decisions/module-restructure-2026-10-13/03-data-model-and-migration.md`、`docs/MEDIA-DESIGN.md`
 - **请求**: 选 A、B、C 还是 D（不做）？
 
@@ -552,7 +552,7 @@
 
 > 以下 D18 为**次日修订**（用户 2026-10-14 审 M0 落地界面后四点裁定）。**D18 修订 D13-③
 > 与 D16-②**；D13 的其余各项（五项一级 + 两棵树 + 全部文件只显示成品 + 下载树可缩起）不变。
-> 登记见 `docs/bugs/BUG-304.md`。
+> 登记见 `BUG-304`。
 
 ### D18. 「未归档」状态与标签 TAB 是否保留、无字节条目是否进入成品列表、标签筛选框放哪（修订 D13-③ 与 D16-②）？
 
@@ -579,7 +579,7 @@
   标签 TAB 永远空转，且 M2-T02/T03 会按错误口径继续施工。
 - **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`
   （§9.1 树、§9.3 合并表）、`docs/design/decisions/module-restructure-2026-10-13/tasks.md`
-  （M2-T02 第 2 条、M2-T03）、`docs/bugs/BUG-304.md`（四点登记与可证伪判据）、
+  （M2-T02 第 2 条、M2-T03）、`BUG-304`（四点登记与可证伪判据）、
   `tauri-shell/src/nav/index.ts`（`LibraryGroup` / `FileMode`）、
   `tauri-shell/src/components/MediaLibraryPanel.tsx:285/1207/1311`、
   `download-engine/crates/orig-tg/src/routes.rs:1823/2290/3354`、
@@ -630,7 +630,7 @@
   父子应排他；剧集与视频应整合（置顶或合并）。
 - **现状与代价**: 两个冗余组标签（各包 0~1 个有意义子项，违反「组标签须包多个同类项」原则）；
   父子同亮违反常规导航心智（父=容器、子=当前位置，二者同亮语义冲突）；与「文件管理为纲」（D1=A）一致化不足。
-- **设计锚点**: `docs/bugs/BUG-306.md`（判据真源）、`docs/bugs/BUG-298.md`（M0 IA 母档）；
+- **设计锚点**: `BUG-306`（判据真源）、`BUG-298`（M0 IA 母档）；
   `tauri-shell/src/shell/Sidebar.tsx:181,238-239,111`、`tauri-shell/src/nav/index.ts`、
   `tauri-shell/src/i18n/locales/{zh-CN,en-US}.json`。
 - **请求**: 选 A、B 还是 C（不做）？
@@ -684,8 +684,8 @@
   且 HTTP 下载一上线（BUG-299/M2-T01）就会为每个独立文件造一个单集剧集，剧集墙被散片淹没。
 - **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/09-revision-2026-10-13-v2.md`（§11 本条展开）、
   `docs/design/decisions/module-restructure-2026-10-13/tasks.md`（M2-T01/T02/T03、M0-T03）、
-  `docs/bugs/BUG-307.md`（撤回合并、恢复两入口）、`docs/bugs/BUG-296.md`（TG 来源 96/438 漏编，全部 source=tg）、
-  `docs/bugs/BUG-297.md`（条目不承载来源/组定位）、`download-engine/crates/orig-tg/src/media.rs:3780`（file_items_into_series 现状不区分来源）
+  `BUG-307`（撤回合并、恢复两入口）、`BUG-296`（TG 来源 96/438 漏编，全部 source=tg）、
+  `BUG-297`（条目不承载来源/组定位）、`download-engine/crates/orig-tg/src/media.rs:3780`（file_items_into_series 现状不区分来源）
 - **请求**: 选 A、B 还是 C（不做）？（用户 2026-10-14 已选 A）
 
 **A. 两入口分离 + 自动成剧是「来源 episodic 能力」而非全局规则（已选）**

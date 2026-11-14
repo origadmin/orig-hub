@@ -7,9 +7,9 @@ decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-
 decided-at: 2026-11-09
 landed-in: 未实现（规格先行）。落点：download-engine/crates/orig-media/src/routes.rs::serve_local_subrange（复用 [base,base+total) 语义，路径解析走 cache::resolve_item_path / Store::download_root()）；tauri-shell/src/components/MediaViewer.tsx（索引选源，去 stream-first）；tauri-shell/src/components/media/VideoPlayer.tsx（恢复原生 playbackRate/seek/ended，删 FRC+epsilon）；tauri-shell/src/api/media.ts::isBrowserNativePlayable（改逐集实测）；orig-media/src/transcode.rs::enqueue_collection（离线 -c copy 与播放解耦）
 superseded-by: —
-scope: `.ohc`（OrigHub Collection）的**实质规格**——格式定义（manifest 字段）、格式（虚拟索引的磁盘/逻辑结构）、读取方式（后端索引解析 + Range 投递、前端 /ohc/meta 消费、ended 连播、逐集探测、error 兜底）。本文是改代码前必须对齐的唯一真源；旧 OHC1 二进制容器（`och.rs` 历史实现）仅作 `docs/bugs/BUG-851.md` 证据，不再是规格。
+scope: `.ohc`（OrigHub Collection）的**实质规格**——格式定义（manifest 字段）、格式（虚拟索引的磁盘/逻辑结构）、读取方式（后端索引解析 + Range 投递、前端 /ohc/meta 消费、ended 连播、逐集探测、error 兜底）。本文是改代码前必须对齐的唯一真源；旧 OHC1 二进制容器（`och.rs` 历史实现）仅作 `BUG-851` 证据，不再是规格。
 enforced-by: 代码前置。任何改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链之前，须先与本文逐字段对齐；本文未定义的字段/端点不得臆测实现。
-ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集合并/单集播放、去 ffmpeg 中间转码层、散列文件统管成单文件多集播）；docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′ 实测定案 + §7 不可解格式/音轨/切换损耗/空间占用）；docs/design/specs/feature-ohc.md（检索主线，链本文）；docs/bugs/BUG-851.md（旧 OHC1 实现与裁定证据）；docs/bugs/BUG-230.md（stream-first 来源，待撤除）
+ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集合并/单集播放、去 ffmpeg 中间转码层、散列文件统管成单文件多集播）；docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′ 实测定案 + §7 不可解格式/音轨/切换损耗/空间占用）；docs/design/specs/feature-ohc.md（检索主线，链本文）；BUG-851（旧 OHC1 实现与裁定证据）；BUG-230（stream-first 来源，待撤除）
 ---
 
 # `.ohc` 格式规格（OrigHub Collection · 虚拟索引）
@@ -189,7 +189,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集
 ## 8. 与决策档的关系
 
 - 本文是**实质规格（WHAT / HOW）**；`docs/design/decisions/ohc-core-ruling-2026-11-09.md` 是**核心需求裁定（WHY）**，`docs/design/decisions/playback-delivery-choice-2026-11-09.md` 是**播放投递实测定案（A′ 选哪个 + 四条约束 + 代码落点）**。改代码前先对齐本文，再参考两份决策档。
-- 旧 OHC1 二进制容器（`och.rs` 历史实现、`feature-ohc.md` 旧端到端）已作废，仅 `docs/bugs/BUG-851.md` 留作实现与裁定证据，不得当作格式真源。
+- 旧 OHC1 二进制容器（`och.rs` 历史实现、`feature-ohc.md` 旧端到端）已作废，仅 `BUG-851` 留作实现与裁定证据，不得当作格式真源。
 
 ## 变更记录
 

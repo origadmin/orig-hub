@@ -75,7 +75,7 @@ superseded-by: —
 2. `docs/README.md` — 本文件
 3. `docs/rules/doc-first.md` — 文档状态与先文档后代码
 4. `docs/rules/decision-spec.md` — 待拍板项怎么写
-5. `docs/bugs/README.md` — 缺陷索引速览
+5. `git-bug（缺陷唯一事实来源）` — 缺陷索引速览
 
 ## 设计文档
 
@@ -291,7 +291,7 @@ python scripts/check-docs.py --fix                 # 自动生成/刷新 docs/RE
 | 2 | `docs/README.md` | 文档地图：现在有哪些设计、各自什么状态、哪份是真源 |
 | 3 | `docs/rules/doc-first.md` | 本文件：状态怎么读、什么改动必须先写文档 |
 | 4 | `docs/rules/decision-spec.md` | 待拍板项怎么写（六段九条），以及什么该自决 |
-| 5 | `docs/bugs/README.md` | 缺陷索引速览：哪些坑已经踩过并修了 |
+| 5 | `git-bug（缺陷唯一事实来源）` | 缺陷索引速览：哪些坑已经踩过并修了 |
 
 **放在哪里才能被自动发现（不依赖钩子）**：
 

@@ -68,12 +68,12 @@
 - **修复内置分类未翻译（BUG-009）**：编辑器内分类名用裸 `<input value={c.category}>`，归档提示 `catDir` 直接插值英文 key。修复：内置分类名以只读翻译标签展示（`t('category.'+key)`），`catDir` 插值也经 `t()` 翻译；自定义分类仍可编辑。
 - **对齐 daemon 规范 key（BUG-010）**：前端 `BUILTIN_CLASSIFY` 自造了 `Audio/Programs/Discs/Torrents/Data/Web`，与 daemon `ClassifyConfig::defaults()`（Videos/Music/Images/Documents/Archives）不一致，会导致音频被拆、出现 daemon 不会创建的幽灵分类。修复：前端 `BUILTIN_CLASSIFY` 完全对齐 daemon，音频统一为 `Music`，`csv→Documents`，`iso→Archives`，删除幽灵分类。
 - **新增 `BUILTIN_CATEGORY_KEYS`**：用于判定哪些分类是规范 key（只读 + 翻译展示），防止用户重命名规范 key 后与 daemon 脱节产生双重目录。
-- **登记 BUG**：按 `docs/bugs/README.md` 模板新增 BUG-008/009/010，更新追踪表。
+- **登记 BUG**：按 `git-bug（缺陷唯一事实来源）` 模板新增 BUG-008/009/010，更新追踪表。
 
 ## 改动文件
 - `tauri-shell/src/components/SettingsPanel.tsx`（BUILTIN_CLASSIFY 对齐、BUILTIN_CATEGORY_KEYS、内置分类只读翻译标签、catDir 翻译、新增行布局）
 - `verify_shots/verify_auto_classify.py`（Playwright 验证脚本）
-- `docs/bugs/BUG-008.md`、`docs/bugs/BUG-009.md`、`docs/bugs/BUG-010.md`、`docs/bugs/README.md`
+- `BUG-008`、`BUG-009`、`BUG-010`、`git-bug（缺陷唯一事实来源）`
 - `.workbuddy/memory/2026-08-27.md`、`.workbuddy/memory/MEMORY.md`
 
 ## 验证结果

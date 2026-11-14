@@ -9,7 +9,7 @@ landed-in: 无（本档已撤回；未落地、也不得落地）
 superseded-by: docs/design/decisions/ohc-core-ruling-2026-11-09.md
 scope: `.ohc` 技术载体重裁（**已整体撤回**）：从「后端 ffmpeg 切片 + 自定义拼接容器 + 转码作业」改为「单文件索引 + 前端请求 + 后端解析定位 + 标准格式字节直投」
 enforced-by: 本文已整体撤回（用户 2026-11-09 指出核心分析有误）；§3 取证、§4 选项、§8 任务表、§12 待拍板、§13 V11 判据一律作废，全文不得作为写代码依据。现行唯一裁定见 superseded-by
-ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）；docs/standards/ohc-format.md（旧格式规格，已 superseded）；docs/design/specs/feature-ohc.md（旧链路，已 superseded）；docs/bugs/BUG-851.md（历史裁定与实现进度证据）；docs/standards/design-doc-standard.md §3.2（本档模板）；docs/standards/module-spec.md（代码前置纪律）
+ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）；docs/standards/ohc-format.md（旧格式规格，已 superseded）；docs/design/specs/feature-ohc.md（旧链路，已 superseded）；BUG-851（历史裁定与实现进度证据）；docs/standards/design-doc-standard.md §3.2（本档模板）；docs/standards/module-spec.md（代码前置纪律）
 ---
 
 # `.ohc` 技术载体重裁（2026-11-09 用户裁定）
@@ -31,7 +31,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）
 > [`decisions/playback-delivery-choice-2026-11-09.md`](playback-delivery-choice-2026-11-09.md)
 > —— 选 A′「`.ohc` 虚拟索引 + 按集 Range 直投 + 原生 `<video src>` + `ended` 连播」，备选 B 为
 > fMP4 分片连续时间轴，淘汰 `/stream` live 转码；§7 补测覆盖不可解格式、音轨、解码器切换与空间占用。
-> 仓内 `.ohc` 代码仍是旧载体，撤回轮与两轮实测均**一行未动**；`docs/bugs/BUG-851.md` 正文一字未改。
+> 仓内 `.ohc` 代码仍是旧载体，撤回轮与两轮实测均**一行未动**；`BUG-851` 正文一字未改。
 
 ---
 
@@ -60,7 +60,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）
 
 | 缩写 | 完整路径（仓根） |
 |---|---|
-| `BUG-851.md` | `docs/bugs/BUG-851.md` |
+| `BUG-851.md` | `BUG-851` |
 | `CollectionPackDialog.tsx` | `tauri-shell/src/components/media/CollectionPackDialog.tsx` |
 | `CollectionPlayer.tsx` | `tauri-shell/src/components/media/CollectionPlayer.tsx` |
 | `MediaViewer.tsx` | `tauri-shell/src/components/MediaViewer.tsx` |
@@ -97,7 +97,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（现行唯一裁定）
 | **I** | 「前端 → 后端（解析）→ 文件 这部分要做的」 | §6 目标链路；§8 任务表 |
 | **J** | 「取消了中间 ffmpeg 转码的流程」 | §5 红线；§9.1 未改代码清单 |
 
-**定性**：这是对 `docs/bugs/BUG-851.md`（2026-11-08 裁定）技术载体的**推翻性重裁**，不是对
+**定性**：这是对 `BUG-851`（2026-11-08 裁定）技术载体的**推翻性重裁**，不是对
 `docs/standards/ohc-format.md` 的补充或勘误。按 `design-doc-standard.md §3.2`，被取代的档
 只改 front-matter + 加勘误节，**正文一字不改**。
 
@@ -377,7 +377,7 @@ Tauri Windows 使用 **WebView2 = 桌面 Chromium**；仓内 `tauri-shell/src/ap
 ### 9.2 文档纪律
 
 - 被取代档只改 front-matter + 追加勘误节，**正文一字不改**（`design-doc-standard.md §3.2`）。
-- `docs/bugs/BUG-851.md` 正文不动；它仍是历史裁定与 T1–T5 实现进度的证据。
+- `BUG-851` 正文不动；它仍是历史裁定与 T1–T5 实现进度的证据。
 - 缺陷档状态 / git-bug 状态本轮**一律不动**（`fixed` ≠ `closed`，须用户按编号确认）。
 - 本轮本地提交**不推送**（`git push origin main` / `git-bug push` 都不做）。
 - 内部分析 / 竞品对标文档不提交 git。
@@ -475,8 +475,8 @@ Tauri Windows 使用 **WebView2 = 桌面 Chromium**；仓内 `tauri-shell/src/ap
 - 播放长期约定：`docs/design/architecture/playback-delivery-optimal-2026-10-13.md §1`、
   `tauri-shell/src/components/MediaViewer.tsx`、`VideoPlayer.tsx`。
 - 被取代：`docs/standards/ohc-format.md`、`docs/design/specs/feature-ohc.md`。
-- 历史证据：`docs/bugs/BUG-851.md`（旧裁定 + T1–T5）、
-  `docs/bugs/BUG-850.md`（`-c copy -f segment` 零转码实测基线）。
+- 历史证据：`BUG-851`（旧裁定 + T1–T5）、
+  `BUG-850`（`-c copy -f segment` 零转码实测基线）。
 
 ## 变更记录
 

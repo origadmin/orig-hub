@@ -15,7 +15,7 @@ superseded-by: —
 - 对象：`download-engine/crates/orig-tg/src/transcode.rs` + `routes.rs:223-234` 注册 +
   `tauri-shell/src/api/transcode.ts`
 - 关联：`docs/design/architecture/tg-plugin-decoupling-2026-10-30.md`（设计定稿/待实施，BUG-600/601/602）、
-  `docs/bugs/BUG-754.md`、`docs/standards/module.md`
+  `BUG-754`、`docs/standards/module.md`
 - 性质：设计/架构复核（文档，不改代码）
 
 ---

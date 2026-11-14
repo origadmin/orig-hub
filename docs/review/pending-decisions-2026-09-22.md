@@ -21,7 +21,7 @@
   不定 → BUG-103 的正修与 BUG-113（多源 + 主版本）都无法收口，多源机制永远用不上。
 - **设计锚点**: `docs/design/decisions/episode-multi-source-design-2026-09-22.md` §4.5 D1
   （该节判定 A 为建议；§6.4 新增 `POST /api/media/episodes/:id/merge-sources` 为其落地接口）
-  - 冲突: `docs/bugs/BUG-103.md` 的待拍板与本项是**同一个问题**，拍完须回写该 BUG。
+  - 冲突: `BUG-103` 的待拍板与本项是**同一个问题**，拍完须回写该 BUG。
 - **请求**: 选 A 还是 B？
 
 **A. 同槽归并为多源**

@@ -12,7 +12,7 @@
 >
 > - 设计文档的分类清单与模块映射：[`docs/design/INDEX.md`](docs/design/INDEX.md)（`architecture / decisions / prd / specs` 四桶 = **归档维度**）。
 > - 强制标准集中在 [`docs/standards/`](standards/)：[`design-doc-standard.md`](standards/design-doc-standard.md) 管「文档该写哪些」，[`module-spec.md`](standards/module-spec.md) 管单模块规格模板。
-> - 缺陷索引在 [`docs/bugs/README.md`](bugs/README.md)（git-bug 为唯一事实来源）。
+> - 缺陷索引在 git-bug（缺陷唯一事实来源）。
 >
 > **★ 四桶是「文件放哪」，功能设计书是「怎么查一个功能」**——2026-11-09 用户质询
 > 「整理之后更乱了」后补上的检索维度，判据见 `design-doc-standard.md §0`。
@@ -46,7 +46,7 @@
 | 2 | **`docs/README.md`**（本文件） | 文档地图 —— 不读它就会重判已有结论 |
 | 3 | `docs/rules/decision-spec.md` | 待拍板项的强制结构（六段 + 9 条） |
 | 4 | `docs/rules/bug-registry.md` | 缺陷登记规格 + 索引行规格 + 门禁行为 |
-| 5 | `docs/bugs/README.md` | 缺陷索引（852 条存量档，逐条可查；git-bug 为状态唯一事实来源） |
+| 5 | `git-bug（缺陷唯一事实来源）` | 缺陷索引（852 条存量档，逐条可查；git-bug 为状态唯一事实来源） |
 
 > ✅ **本入口已接入 `AGENTS.md §0`**（2026-11-09 授权），新会话会自动加载本索引。
 
@@ -163,7 +163,7 @@
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
-| `architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 部分 | 部分（**`ELT-T01` / `ELT-T03` 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；`ELT-T02` / `T04`~`T07` 未开工，见该文 §5） |
+| `architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 部分 | 部分（**`ELT-T01` / `ELT-T03` 已于 2026-10-13 实施并实测**，见 `BUG-293`；`ELT-T02` / `T04`~`T07` 未开工，见该文 §5） |
 
 > 一句话说明：`architecture/engine-lock-thread-ffmpeg-2026-10-13.md` —— 用户 2026-10-13 点名三条（**锁 / 线程（像 TG 一样不卡线程）/ ffmpeg 插件化设置**）
 > 的现状实测与规格：①两处真实锁缺陷（单飞表 `.expect("poisoned")` ⇒ 一处 panic 让**全部播放**请求 panic；`peer_cache` 锁跨网络 `.await`）；
@@ -299,7 +299,7 @@
 | `docs/design/architecture/cache-root-unification-2026-09-28.md` | storage | docs | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/architecture/content-type-and-cache-status.md` | media-library | engine+shell | decided | 2026-11-06 | 否 | download-engine/crates/orig-media/src/media.rs · routes.rs · tauri-shell/src/api/media.ts · tauri-shell/src/components/media/* |
 | `docs/design/architecture/download-activity-api-contract-2026-10-22.md` | download | engine+shell | superseded | 2026-10-22 | 否 | docs/design/architecture/download-activity-api-contract-2026-10-22.md（本文档）；产品代码无改动（口径澄清，非缺陷修复） |
-| `docs/design/architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 部分（**ELT-T01 / ELT-T03 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；ELT-T02 / T04~T07 未开工） |
+| `docs/design/architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | delivery | engine+shell | draft | 2026-10-13 | 否 | 部分（**ELT-T01 / ELT-T03 已于 2026-10-13 实施并实测**，见 `BUG-293`；ELT-T02 / T04~T07 未开工） |
 | `docs/design/architecture/episode-binding-model-decision-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/architecture/episode-segment-model-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无（本文不改动任何代码） |
 | `docs/design/architecture/frontend-perf-modularization-2026-10-30.md` | governance | docs | draft | 2026-10-30 | 否 | 无 |

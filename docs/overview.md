@@ -85,9 +85,9 @@ API 首条: id=404  ...\Roaming\com.origadmin.orighub\tg\downloads\9月21日(11)
 | `294a2788` | 门禁修复 `check-pollution.sh`（+181 行） | `cat-file -t` → `commit` ✅ |
 | `72db24fa` | BUG-156 修正 + BUG-157 建档 + 索引更新 | `cat-file -t` → `commit` ✅ |
 
-- `docs/bugs/BUG-157.md` — 新建（门禁缺陷，`fixed`）
-- `docs/bugs/BUG-156.md` — 现象/结论/P4 三处数字修正，状态 `fixed`
-- `docs/bugs/README.md` — BUG-156 索引行 `open`→`fixed`，新增 BUG-157 行
+- `BUG-157` — 新建（门禁缺陷，`fixed`）
+- `BUG-156` — 现象/结论/P4 三处数字修正，状态 `fixed`
+- `git-bug（缺陷唯一事实来源）` — BUG-156 索引行 `open`→`fixed`，新增 BUG-157 行
 - 索引回读校验：两行均 4 列，状态 `fixed`、模块 `engine`/`build` 合法
 - 门禁自检：`## 验收证据` 非空（BUG-156 7949 字符 / BUG-157 871+ 字符）✅
 

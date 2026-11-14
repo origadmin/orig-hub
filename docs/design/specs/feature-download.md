@@ -247,7 +247,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 - 同域模块规格：`docs/design/specs/shell-statusbar.md`（底栏是下载链路上的状态呈现模块）。
 - 相邻功能设计书：`feature-media-library.md` / `feature-tg.md` / `feature-ingest.md`（均 ❌ 待补）。
 - 决策溯源：`docs/design/decisions/download-unification-assessment-2026-10-16.md`、
-  `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md`、`docs/bugs/BUG-077 / 300 / 318 / 319 / 377 / 379 / 466 / 520 / 524 / 711`。
+  `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md`、`BUG-077 / 300 / 318 / 319 / 377 / 379 / 466 / 520 / 524 / 711`。
 
 ## 变更记录
 

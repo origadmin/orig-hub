@@ -6,7 +6,7 @@ topic: delivery
 module: engine+shell
 decided-by: —
 decided-at: —
-landed-in: 部分（**ELT-T01 / ELT-T03 已于 2026-10-13 实施并实测**，见 `docs/bugs/BUG-293.md`；ELT-T02 / T04~T07 未开工）
+landed-in: 部分（**ELT-T01 / ELT-T03 已于 2026-10-13 实施并实测**，见 `BUG-293`；ELT-T02 / T04~T07 未开工）
 ---
 
 # 引擎三问题：锁 / 线程 / ffmpeg 插件化设置
@@ -212,11 +212,11 @@ if !input_channels.is_empty() {
 | ELT-T06 | 设置 UI（ffmpeg 段）+ 缓存失效重探 | `tauri-shell/src/components/SettingsPanel.tsx`、`routes.rs:4395-4424` | ELT-T05 | P1 | 未开工 | 待指派 |
 | ELT-T07 | 播放路径零 SQL（`library_root()` 进程内缓存） | `download-engine/crates/orig-tg/src/store.rs:723-738` | 无 | P1 | 未开工 | 待指派 |
 
-**状态**：ELT-T01 / ELT-T03 已实施并经三段可复现测试验证（`docs/bugs/BUG-293.md` → `## 验收证据`）；
+**状态**：ELT-T01 / ELT-T03 已实施并经三段可复现测试验证（`BUG-293` → `## 验收证据`）；
 其余 `未开工`。**负责**：已完成项由本组实施（用户 2026-10-13「我只看结果」授权改代码），其余待指派。
 
 **计划外追加（同轮，用户「我只看结果」期间发现）**：`encode_profile` 的 `speed_hundredths >= 300` 档
-`fps: 24` → **`fps: 30`**（执行 `docs/bugs/BUG-289.md` 已登记的修法②「输出 fps 取整除刷新率的值」）。
+`fps: 24` → **`fps: 30`**（执行 `BUG-289` 已登记的修法②「输出 fps 取整除刷新率的值」）。
 不属原 ELT 任务表，登记在 BUG-289 的「后续复核」节。
 
 ---
@@ -255,9 +255,9 @@ if !input_channels.is_empty() {
 
 ## 7. 关联
 
-- `docs/bugs/BUG-293.md` —— 回压死锁（本文 §2.2 / §4 EL-P3 的直接对象）
-- `docs/bugs/BUG-288.md` —— 其「待查」候选 = 本文 §1.2 的具体落点
-- `docs/bugs/BUG-273.md` / `BUG-274.md` / `BUG-290.md` / `BUG-289.md` / `BUG-291.md`
+- `BUG-293` —— 回压死锁（本文 §2.2 / §4 EL-P3 的直接对象）
+- `BUG-288` —— 其「待查」候选 = 本文 §1.2 的具体落点
+- `BUG-273` / `BUG-274.md` / `BUG-290.md` / `BUG-289.md` / `BUG-291.md`
 - `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` §2.5（PD-T06；本文 §3 建在其上）
 - `docs/design/architecture/playback-delivery-optimal-2026-10-13.md`（本文 §2.3 S-T1 与 §6 D1 指向该文）
 - `AGENTS.md` §5「投递契约」「投递背压」
@@ -271,7 +271,7 @@ if !input_channels.is_empty() {
 | 日期 | 谁 | 改了哪节的结论 | 为什么 |
 |---|---|---|---|
 | 2026-10-13 | 架构分析（AI 协作者） | **建立本文**：§0 三问结论摘要、§1 锁（清单 + L1 `.expect` 毒化 panic + L2 `peer_cache` 跨 await + 规格）、§2 线程（先纠正「不卡线程」+ TG 对照 + 规格）、§3 ffmpeg（**已实现 vs 缺口** + 设置 schema + 插件模式定义）、§4 判据 EL-P1~P7、§5 任务表 ELT-T01~T07、§6 **已定与自决**（用户原话照录 + 工程师自决，**无新增待拍板**） | 用户 2026-10-13 明示三条待办（锁 / 线程 / ffmpeg 插件化设置）。本文把三条**逐条落成可核验规格**；不改写既有两份设计的结论。**§6 依 `decision-spec.md` §四「目的已定 ⇒ 结论已定」处理**：用户已给方向（尤其第③条已直接指定「插件模式 / 参数经设置 / 硬解可选 / 默认开启」），**不得再把已定的回抛成待拍板**；唯一触及既有裁定的议题（是否改 BUG-230 的 stream-first）指向既有文档，不另开 |
-| 2026-10-13 | 架构分析（AI 协作者） | **追加实施记录**：§5 任务表补 `状态`/`负责` 两列，ELT-T01（毒化不再 panic）与 ELT-T03（泵两处阻塞点各加 30 s `tokio::time::timeout`）标 **已实施**；`landed-in` 由「无」改为「部分」；追加「计划外追加」条目（`encode_profile` ≥3x 档 `fps 24 → 30`） | 用户当日追加指令「**我只看结果**」⇒ 授权直接改代码。三段可复现测试（1x 立即取消 / FRC 续写落盘 / 同键快速 200）+ 反向证伪全部 PASS，详见 `docs/bugs/BUG-293.md` → `## 验收证据`。**本文不改写 §0~§4、§6 的任何既有结论**，只登记实施状态 |
+| 2026-10-13 | 架构分析（AI 协作者） | **追加实施记录**：§5 任务表补 `状态`/`负责` 两列，ELT-T01（毒化不再 panic）与 ELT-T03（泵两处阻塞点各加 30 s `tokio::time::timeout`）标 **已实施**；`landed-in` 由「无」改为「部分」；追加「计划外追加」条目（`encode_profile` ≥3x 档 `fps 24 → 30`） | 用户当日追加指令「**我只看结果**」⇒ 授权直接改代码。三段可复现测试（1x 立即取消 / FRC 续写落盘 / 同键快速 200）+ 反向证伪全部 PASS，详见 `BUG-293` → `## 验收证据`。**本文不改写 §0~§4、§6 的任何既有结论**，只登记实施状态 |
 
 ## 3.4 追加（2026-10-28）：组件化落地细则 + yt-dlp 第二个组件
 

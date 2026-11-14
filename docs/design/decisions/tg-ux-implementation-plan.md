@@ -12,7 +12,7 @@ superseded-by: —
 # TG 面板 UX 四项 · 实施方案（可照做）
 
 > 日期：2026-09-21 ｜ 状态：**方案就绪，未实施**
-> 前置：`docs/design/decisions/tg-ux-assessment-summary.md`（评估汇总）、`docs/bugs/BUG-099/100/101/102.md`
+> 前置：`docs/design/decisions/tg-ux-assessment-summary.md`（评估汇总）、`BUG-099/100/101/102.md`
 > 已拍板：① `#《A》《B》` 本期维持现状；② 搜索框 = 顶部上下文栏那一行居中（方案 A）；
 > ③ 标签筛选必须跨频道 + 频道内都要；④ **本轮不改代码**。
 > 本文**只描述改动，不含实际修改**。

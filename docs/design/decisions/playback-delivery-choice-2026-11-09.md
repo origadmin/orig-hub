@@ -9,7 +9,7 @@ landed-in: 无（裁定档；两轮均未改产品代码。实测脚本与原始
 superseded-by: —
 scope: 前端播放投递方案的实测对比与定案。含两轮可复现判据、方案对比表、选择结论、代码落点，以及第二轮补测的不可解格式 / 音轨 / 解码器切换 / 空间占用等维度。本文不是容器规格，不定义 .ohc 字节布局、端点字段与任务表
 enforced-by: 代码前置规格。改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层之前，须依 docs/standards/module-spec.md 补对应模块规格；本文只给出定案与判据
-ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md；docs/design/architecture/playback-delivery-optimal-2026-10-13.md；docs/bugs/BUG-230.md；docs/bugs/BUG-851.md；.workbuddy-ai/probe-ohc/probe.cjs；probe2.cjs；space.cjs；results_summary.md；results2_summary.md
+ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md；docs/design/architecture/playback-delivery-optimal-2026-10-13.md；BUG-230；BUG-851；.workbuddy-ai/probe-ohc/probe.cjs；probe2.cjs；space.cjs；results_summary.md；results2_summary.md
 ---
 
 # 前端播放投递方案：实测对比与定案（2026-11-09）
@@ -259,7 +259,7 @@ B 另外多一条硬约束：整季分片时间轴须预先已知并 `endOfStrea
 
 - 上位：`docs/README.md`、`docs/design/INDEX.md §0`、`AGENTS.md §0`。
 - 核心裁定：`docs/design/decisions/ohc-core-ruling-2026-11-09.md`（本文以其 §1 四条核心为判据来源，并以 §2.3 实测修正其 §3.2 的 codec 推论）。
-- 背景取证：`docs/design/architecture/playback-delivery-optimal-2026-10-13.md`、`docs/bugs/BUG-230.md`、`docs/bugs/BUG-851.md`。
+- 背景取证：`docs/design/architecture/playback-delivery-optimal-2026-10-13.md`、`BUG-230`、`BUG-851`。
 - 元标准：`docs/standards/design-doc-standard.md`、`docs/standards/module-spec.md`。
 
 ## 变更记录
