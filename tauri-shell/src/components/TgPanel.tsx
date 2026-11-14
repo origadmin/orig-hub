@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronRight,
   History,
-  Link2,
   Pencil,
   Plus,
   RotateCcw,
@@ -108,11 +107,16 @@ import {
   TgThumbImage,
   TG_CARD_RADIUS,
   tgCardClass,
-  tgCardShell,
   TgAlbumChip,
   TG_TAG_CHIP_CLASS,
-  TG_ALBUM_CHIP_CLASS,
+  type TgCardView,
 } from './tg/TgCard'
+import {
+  TgCardRow,
+  TgCardDetail,
+  TgLinkOriginChip,
+  TgLinkGroupChip,
+} from './tg/TgMediaCard'
 import { TgHitDetail, TgHitRow, hitTitleOf } from './tg/TgHitUnit'
 import {
   ALBUM_MAX_TILES,
@@ -4329,27 +4333,33 @@ const LinkEmbeds = memo(function LinkEmbeds({
   const { t } = useTranslation()
   const links = useMemo(() => (text ? extractTmeLinks(text) : []), [text])
   const [previews, setPreviews] = useState<Record<string, TgLinkPreview | null>>({})
-  /** 已发起过请求的 URL：`previews` 变化不该重发同一条（幂等，不是性能优化）。 */
-  const asked = useRef<Set<string>>(new Set())
+  /* BUG-1003：链接卡与入库面共用「可展开」能力 —— 展开态由模板 TgCardDetail 渲染，
+     不再是「只有截断正文、点不进去」的第二套形态。 */
+  const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({})
+  /**
+   * ★ BUG-1003 附带真缺陷（活库实证）：此前用 `cancelled` + `asked` 双保险，
+   *   在 React StrictMode 双挂载下必然**永久空白** —— 首次 effect 发出请求后
+   *   cleanup 把 `cancelled` 置真，响应到达时 `setPreviews` 被拦掉；二次挂载
+   *   `asked` 里已有该 URL ⇒ 不再重发。实测 CDP：7 个 `/api/tg/link` 全部 200，
+   *   页面里 `[data-testid=tg-link-embed]` 仍为 0，链接卡整块看不见。
+   *
+   *   现改为「在飞集合 + 结果落盘」：响应**无条件**写入 previews（React 18 卸载后
+   *   setState 是 no-op，不警告），由 `url in previews` 与 inFlight 共同幂等。
+   *   硬失败同样按「解不出」处理，降级为纯链接，不弹错。
+   */
+  const inFlight = useRef<Set<string>>(new Set())
 
   useEffect(() => {
-    let cancelled = false
     for (const url of links) {
-      if (asked.current.has(url)) continue
-      asked.current.add(url)
-      void fetchTgLinkPreview(url)
-        .then((p) => {
-          if (!cancelled) setPreviews((prev) => ({ ...prev, [url]: p }))
-        })
-        .catch(() => {
-          // 链路不可用等硬失败：同样按「解不出」处理 —— 降级为纯链接，不弹错。
-          if (!cancelled) setPreviews((prev) => ({ ...prev, [url]: null }))
-        })
+      if (url in previews || inFlight.current.has(url)) continue
+      inFlight.current.add(url)
+      const settle = (p: TgLinkPreview | null) => {
+        inFlight.current.delete(url)
+        setPreviews((prev) => (url in prev ? prev : { ...prev, [url]: p }))
+      }
+      void fetchTgLinkPreview(url).then(settle, () => settle(null))
     }
-    return () => {
-      cancelled = true
-    }
-  }, [links])
+  }, [links, previews])
 
   if (links.length === 0) return null
 
@@ -4358,118 +4368,113 @@ const LinkEmbeds = memo(function LinkEmbeds({
       {links.map((url) => {
         const p = previews[url]
         if (!p) return null // 未回 / 解不出 ⇒ 正文里的链接就是唯一呈现
-        const title = p.title || (p.username ? `@${p.username}` : url)
-        const body = p.item.caption?.trim() || p.item.fileName || ''
         /* BUG-1003 P1-①：preview 后端顺带解出的相册整组成员（含本帖）。仅当 ≥2 条时才算
            「组」，否则退化为单条入库（与后端 album 字段的口径一致，不假装有组）。 */
         const album = p.album && p.album.length > 1 ? p.album : undefined
+        const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
+        /* ★ BUG-1003 终局：链接卡与入库面**同一个视图模型 + 同一套模板**。
+           此前这里把「@会话名」当标题、正文 line-clamp-3 截断、meta 全无，
+           与入库面的「标题 + 标签 + 结构化 meta」是两套展示标准；现在统一。 */
+        const view: TgCardView = {
+          channelId: p.chatId,
+          messageId: p.messageId,
+          type: p.item.type,
+          title: hitTitleOf({
+            caption: p.item.caption,
+            fileName: p.item.fileName,
+            messageId: p.messageId,
+          }),
+          fileName: p.item.fileName,
+          caption: p.item.caption,
+          captionSegments: p.item.captionSegments,
+          mimeType: p.item.mimeType,
+          channelTitle,
+          size: p.item.size,
+          duration: p.item.duration,
+          date: p.item.date,
+          albumCount: album?.length,
+          groupId: p.item.groupId,
+        }
+        const open = !!openKeys[url]
         return (
           <div
             key={url}
             data-testid="tg-link-embed"
             data-origin="link"
-            /* BUG-994-a：被引用帖子属于相册时带上组主键（后端 link_preview 已填
-               group_id）。此前前端拿到的一直是 undefined，链接卡无法表达
-               「这条属于一个相册组」，整组入库链也就无从触发。可断言。 */
+            /* BUG-994-a：被引用帖子属于相册时带上组主键（后端 link_preview 已填 group_id）。 */
             data-group-id={p.item.groupId ?? undefined}
-            className={cn(
-              'flex gap-2',
-              /* BUG-1003：链接卡是卡片的 nested 调性变体（同源圆角/边框/内距），
-                 不是第二套实现 —— 背景用次级底提示「嵌在别处」。 */
-              tgCardShell({ tone: 'nested' }),
-            )}
           >
-            {/* ★ BUG-769：第 4 套缩略写法（h-16 w-24 裸 img）并入唯一原语 TgThumb
-                （图 1:1 / 视频 16:9 / ▶ 角标），点开即放大；直接入库入口见下方动作区。 */}
-            {p.hasThumb ? (
-              <TgThumb
-                channelId={p.chatId}
-                messageId={p.messageId}
-                type={p.item.type ?? ''}
-                size="row"
-                alt={title}
+            <TgCardRow
+              view={view}
+              open={open}
+              onToggle={() => setOpenKeys((prev) => ({ ...prev, [url]: !prev[url] }))}
+              tone="nested"
+              withThumb={p.hasThumb}
+              active={open}
+              testId="tg-link-row"
+              originLabel={
+                <>
+                  <TgLinkOriginChip />
+                  <TgLinkGroupChip
+                    groupId={p.item.groupId}
+                    label={album ? t('tg.linkAlbumGroupCount', { n: album.length }) : t('tg.linkAlbumGroup')}
+                  />
+                </>
+              }
+            />
+            {open ? (
+              <TgCardDetail
+                view={view}
+                tone="nested"
+                caption={p.item.caption}
+                testId="tg-link-detail"
+                /* 跳转唯一出口 = APP 内定位。此前链接卡另有一个
+                   `<a target="_blank">` 网页外跳（tg.linkOpenOriginal），
+                   是用户明确点名的「禁止的网页外跳」，已删除。 */
+                onOpenContent={onOpen}
+                openLabel={t('tg.linkOpenInApp')}
+                openTestId="tg-link-open-app"
+                actions={
+                  <>
+                    {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
+                        转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。 */}
+                    {onIngest ? (
+                      <button
+                        type="button"
+                        data-testid="tg-link-ingest"
+                        title={t('tg.linkIngestHint')}
+                        className="text-[12px] text-accent hover:underline"
+                        onClick={() =>
+                          onIngest({
+                            ...fromLive(p.chatId, { ...p.item, id: p.messageId }),
+                            channelTitle,
+                          })
+                        }
+                      >
+                        {t('tg.linkIngest')}
+                      </button>
+                    ) : null}
+                    {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
+                        走 album 入队链路；成员以 preview.chatId 为归属，channelTitle 用被引用会话标题。 */}
+                    {onIngestGroup && album ? (
+                      <button
+                        type="button"
+                        data-testid="tg-link-ingest-group"
+                        className="text-[12px] text-accent hover:underline"
+                        onClick={() => {
+                          const items = album.map((m) =>
+                            Object.assign(fromLive(p.chatId, m), { channelTitle }),
+                          )
+                          onIngestGroup(items)
+                        }}
+                      >
+                        {t('tg.linkIngestGroup', { n: album.length })}
+                      </button>
+                    ) : null}
+                  </>
+                }
               />
             ) : null}
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="flex items-center gap-1 text-[12px] text-muted">
-                <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="shrink-0">{t('tg.linkTag')}</span>
-                {p.item.groupId ? (
-                  <span
-                    className={TG_ALBUM_CHIP_CLASS}
-                    data-testid="tg-link-group-tag"
-                    title={p.item.groupId}
-                  >
-                    {album ? t('tg.linkAlbumGroupCount', { n: album.length }) : t('tg.linkAlbumGroup')}
-                  </span>
-                ) : null}
-                <span className="truncate">· {title}</span>
-              </span>
-              {body ? (
-                <p className="line-clamp-3 break-words text-[12px] leading-snug text-fg-strong">
-                  {body}
-                </p>
-              ) : null}
-              <div className="mt-auto flex items-center gap-3 pt-0.5">
-                {onOpen ? (
-                  <button
-                    type="button"
-                    data-testid="tg-link-open-app"
-                    className="text-[12px] text-accent hover:underline"
-                    onClick={() => onOpen(p.chatId, p.messageId)}
-                  >
-                    {t('tg.linkOpenInApp')}
-                  </button>
-                ) : null}
-                {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
-                    转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。
-                    hint 明说「只入当前预览这一条」——组/相册成员尚未展开，不做超出能力的承诺。 */}
-                {onIngest ? (
-                  <button
-                    type="button"
-                    data-testid="tg-link-ingest"
-                    title={t('tg.linkIngestHint')}
-                    className="text-[12px] text-accent hover:underline"
-                    onClick={() =>
-                      onIngest({
-                        ...fromLive(p.chatId, { ...p.item, id: p.messageId }),
-                        channelTitle: p.title || (p.username ? `@${p.username}` : p.url),
-                      })
-                    }
-                  >
-                    {t('tg.linkIngest')}
-                  </button>
-                ) : null}
-                {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
-                    走 album 入队链路；成员以 preview.chatId 为归属（被引用的是外频道相册），
-                    channelTitle 用被引用会话标题，避免误标成当前频道。 */}
-                {onIngestGroup && album ? (
-                  <button
-                    type="button"
-                    data-testid="tg-link-ingest-group"
-                    className="text-[12px] text-accent hover:underline"
-                    onClick={() => {
-                      const items = album.map((m) =>
-                        Object.assign(fromLive(p.chatId, m), {
-                          channelTitle: p.title || (p.username ? `@${p.username}` : p.url),
-                        }),
-                      )
-                      onIngestGroup(items)
-                    }}
-                  >
-                    {t('tg.linkIngestGroup', { n: album.length })}
-                  </button>
-                ) : null}
-                <a
-                  href={p.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[12px] text-muted hover:text-fg-strong"
-                >
-                  {t('tg.linkOpenOriginal')}
-                </a>
-              </div>
-            </div>
           </div>
         )
       })}

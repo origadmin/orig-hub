@@ -1,0 +1,279 @@
+import { type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, Link2 } from 'lucide-react'
+import { useTranslation } from '../../i18n'
+import { cn } from '../../lib/utils'
+import { fmtDuration, fmtSize, fmtTime } from '../../lib/tgmedia'
+import { TgThumb } from './TgThumb'
+import {
+  tgCardShell,
+  TgMetaLine,
+  TG_META_LINE_CLASS,
+  TgTagChips,
+  TgAlbumChip,
+  TG_ALBUM_CHIP_CLASS,
+  tagsOf,
+  type TgCardTone,
+  type TgCardView,
+  type TgMetaField,
+} from './TgCard'
+
+/**
+ * ★ BUG-1003 终局（用户 2026-11-15 第三次裁定）：**TG 内容卡片的唯一模板**。
+ *
+ * 此前「筛选 / 频道 / 卡片 / 链接卡片」是两套独立渲染系统，用户实测的差异：
+ *   ① 一个有展开详情，一个没有（链接卡只有 line-clamp-3 截断正文）；
+ *   ② 一个走 APP 内定位，一个带被禁止的网页外跳（`<a target="_blank">` 打开 t.me）；
+ *   ③ 布局 / 展示 / 内容标准完全不一样（结构化 meta 行 vs 链接头 + 截断正文）。
+ *
+ * 本文件把「折叠行 + 展开详情 + 动作区」收成**一份**组件，两面（入库面 TgHitUnit、
+ * 浏览面内嵌的链接卡 LinkEmbeds）都只吃 `TgCardView` 这一个模型：
+ *   - 外壳 `tgCardShell`、缩略图 `TgThumb`、标题、标签 `TgTagChips`、
+ *     相册 `TgAlbumChip`、meta `TgMetaLine` 全部同源；
+ *   - 展开是模板固有能力（不是某一面独有）；
+ *   - 跳转唯一出口 = `onOpenContent`（APP 内定位），模板内**不存在**网页外跳。
+ *
+ * `tone` 只承载「嵌在别处」的底色语义（primary / nested），不产生第二套布局。
+ * 放在独立文件而非 `TgCard.tsx`，是因为 `TgThumb` 反向依赖 `TgCard` 的
+ * `TgThumbImage` —— 同文件会成环。
+ */
+
+/** 类型词单一真源（两面共用，替代此前各写一份的词表）。 */
+export function cardTypeWord(type: string | undefined, t: (k: string) => string): string {
+  return type === 'photo'
+    ? t('media.kindPhoto')
+    : type === 'video'
+      ? t('media.kindVideo')
+      : type === 'audio'
+        ? t('media.kindAudio')
+        : t('tg.kindFile')
+}
+
+/** meta 字段构造单一真源：两面同一套字段口径与相对次序（TG_META_ORDER 驱动）。 */
+export function cardMetaFields(
+  view: TgCardView,
+  opts: { t: (k: string) => string; status?: ReactNode; albumN?: number },
+): Partial<Record<TgMetaField, ReactNode>> {
+  const { t, status, albumN } = opts
+  return {
+    channel: view.channelTitle ? (
+      <span className="max-w-[45%] truncate" title={view.channelTitle}>
+        {view.channelTitle}
+      </span>
+    ) : undefined,
+    type:
+      albumN != null ? (
+        <TgAlbumChip n={albumN} />
+      ) : (
+        <span>{cardTypeWord(view.type, t)}</span>
+      ),
+    size:
+      view.size && view.size > 0 ? (
+        <span className="tabular-nums">{fmtSize(view.size)}</span>
+      ) : undefined,
+    duration:
+      view.duration && view.duration > 0 ? (
+        <span className="tabular-nums">{fmtDuration(view.duration)}</span>
+      ) : undefined,
+    date: view.date != null ? <span className="tabular-nums">{fmtTime(view.date)}</span> : undefined,
+    status:
+      status ??
+      (view.downloaded ? <span className="text-success">{t('tg.downloaded')}</span> : undefined),
+  }
+}
+
+/** 折叠行：唯一模板。lead/tail 只承接「面」的差异（勾选框 / 源链接），不是第二套布局。 */
+export function TgCardRow(props: {
+  view: TgCardView
+  open: boolean
+  onToggle: () => void
+  tone?: TgCardTone
+  /** 相册单元：meta 类型段显示「相册 · N」 */
+  albumN?: number
+  status?: ReactNode
+  lead?: ReactNode
+  tail?: ReactNode
+  /** 来源标识（链接卡 = 「链接」芯片）；不改变标题/meta 的展示标准 */
+  originLabel?: ReactNode
+  /** 无缩略图时（preview.hasThumb=false）不渲染图位，其余结构不变 */
+  withThumb?: boolean
+  active?: boolean
+  testId?: string
+}) {
+  const { t } = useTranslation()
+  const {
+    view, open, onToggle, tone = 'primary', albumN, status, lead, tail,
+    originLabel, withThumb = true, active = false, testId,
+  } = props
+  return (
+    <div
+      className={cn(
+        tgCardShell({ tone }),
+        'transition-colors',
+        active ? 'bg-surface-2/70' : 'hover:bg-surface-2/60',
+      )}
+    >
+      <div className="flex items-start gap-2">
+        {lead}
+        {/* 展开开关与缩略图是**兄弟**而非父子：TgThumb 自身是 button，
+            包进展开 button 会造成 `<button>` 嵌套（React 无效结构警告 + 点击语义歧义）。
+            chevron 与文本区各是一颗触发同一次 onToggle 的按钮，视觉顺序不变。 */}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          aria-label={open ? t('media.episode.collapse') : t('media.episode.expand')}
+          className="mt-0.5 shrink-0 text-muted"
+        >
+          {open ? (
+            <ChevronDown className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
+        {withThumb ? (
+          <TgThumb
+            channelId={view.channelId}
+            messageId={view.messageId}
+            type={view.type ?? ''}
+            size="row"
+            alt={view.title}
+          />
+        ) : null}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          data-testid={testId}
+          data-message-id={view.messageId}
+          className="min-w-0 flex-1 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-1">
+            {originLabel}
+            <p className="min-w-0 truncate text-[13px] font-medium text-fg-strong">
+              {view.title}
+            </p>
+          </div>
+          <TgTagChips tags={tagsOf(view)} />
+          <TgMetaLine fields={cardMetaFields(view, { t, status, albumN })} />
+        </button>
+        {tail}
+      </div>
+    </div>
+  )
+}
+
+/** 展开详情：唯一模板。caption 全文 + 文件名 + meta + 动作行，两面同一结构。 */
+export function TgCardDetail(props: {
+  view: TgCardView
+  tone?: TgCardTone
+  caption?: string
+  status?: ReactNode
+  /** 字节进度节点（下载期间唯一活着的证据） */
+  progress?: ReactNode
+  /** 面专属动作（入库面 = 缓存入库；链接卡 = 单条/整组入库） */
+  actions?: ReactNode
+  belowCaption?: ReactNode
+  /** 跳转唯一出口：APP 内定位到该消息。模板内不存在网页外跳。 */
+  onOpenContent?: (channelId: number, messageId: number) => void
+  openLabel?: string
+  openTestId?: string
+  testId?: string
+  children?: ReactNode
+}) {
+  const { t } = useTranslation()
+  const {
+    view, tone = 'nested', caption, status, progress, actions, belowCaption,
+    onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg', testId, children,
+  } = props
+  return (
+    <div className={cn('mx-2 mb-2', tgCardShell({ tone }))} data-testid={testId}>
+      {caption?.trim() ? (
+        <p className="mb-1.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-fg-mid">
+          {caption}
+        </p>
+      ) : null}
+      <div className="flex gap-2.5">
+        <TgThumb
+          channelId={view.channelId}
+          messageId={view.messageId}
+          type={view.type ?? ''}
+          size="detail"
+          alt={view.title}
+        />
+        <div className="min-w-0 flex-1">
+          {view.fileName?.trim() ? (
+            <p className="break-all text-[12px] text-muted" title={view.fileName}>
+              {view.fileName}
+              {view.mimeType ? ` · ${view.mimeType}` : ''}
+            </p>
+          ) : null}
+          <p className={cn('mt-0.5', TG_META_LINE_CLASS)}>
+            <span className="font-mono">#{view.messageId}</span>
+            <span>{cardTypeWord(view.type, t)}</span>
+            {view.size && view.size > 0 ? (
+              <span className="tabular-nums">{fmtSize(view.size)}</span>
+            ) : null}
+            {view.duration && view.duration > 0 ? (
+              <span className="tabular-nums">{fmtDuration(view.duration)}</span>
+            ) : null}
+            {progress}
+            {status}
+            {view.channelTitle ? (
+              <span className="ml-auto min-w-0 max-w-[45%] truncate" title={view.channelTitle}>
+                {view.channelTitle}
+              </span>
+            ) : null}
+            {view.date != null ? (
+              <span className={cn('tabular-nums', view.channelTitle ? 'shrink-0' : 'ml-auto')}>
+                {fmtTime(view.date)}
+              </span>
+            ) : null}
+          </p>
+          {belowCaption}
+          {(actions || onOpenContent) ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              {onOpenContent ? (
+                <button
+                  type="button"
+                  data-testid={openTestId}
+                  className="text-[12px] text-accent hover:underline"
+                  onClick={() => onOpenContent(view.channelId, view.messageId)}
+                >
+                  {openLabel ?? t('media.viewInTg')}
+                </button>
+              ) : null}
+              {actions}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** 链接卡来源标识：与入库面共享芯片外观，只多一个「链接」语义，不新建布局。 */
+export function TgLinkOriginChip() {
+  const { t } = useTranslation()
+  return (
+    <span className={cn(TG_ALBUM_CHIP_CLASS, 'inline-flex items-center gap-1')}>
+      <Link2 className="h-3 w-3" aria-hidden="true" />
+      {t('tg.linkTag')}
+    </span>
+  )
+}
+
+/** 相册组标识（链接卡专属，保留既有 testid；外观仍走 TG_ALBUM_CHIP_CLASS）。 */
+export function TgLinkGroupChip(props: { groupId?: string; label?: string }) {
+  const { groupId, label } = props
+  if (!groupId) return null
+  return (
+    <span
+      className={TG_ALBUM_CHIP_CLASS}
+      data-testid="tg-link-group-tag"
+      title={groupId}
+    >
+      {label}
+    </span>
+  )
+}
