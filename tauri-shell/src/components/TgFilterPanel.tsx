@@ -554,6 +554,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     messageId: thumbM?.messageId ?? u.members[0].messageId,
                     type: thumbM?.type ?? u.members[0].type,
                     title: unitTitle(u),
+                    caption: thumbM?.caption ?? u.members[0]?.caption,
                     channelTitle: u.members[0]?.channelTitle,
                     size: totalSize,
                     duration: totalDuration,

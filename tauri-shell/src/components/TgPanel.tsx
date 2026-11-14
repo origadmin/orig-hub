@@ -103,8 +103,16 @@ import { resolveTgSwitch } from '../lib/tgState'
 // BUG-457：回溯进度按天切片（复用既有 backfillUntil / oldestMessageDate，不新增端点）
 import { backfillDays } from '../lib/tgBackfill'
 import { TgThumb } from './tg/TgThumb'
-/* BUG-1003 P0：卡片外壳 / 缩略图 / meta 次序的单一真源（两面共用）。 */
-import { TgThumbImage, TG_CARD_RADIUS, tgCardClass, tgCardShell } from './tg/TgCard'
+/* BUG-1003 P0：卡片外壳 / 缩略图 / meta 次序 / 标签·相册芯片的单一真源（两面共用）。 */
+import {
+  TgThumbImage,
+  TG_CARD_RADIUS,
+  tgCardClass,
+  tgCardShell,
+  TgAlbumChip,
+  TG_TAG_CHIP_CLASS,
+  TG_ALBUM_CHIP_CLASS,
+} from './tg/TgCard'
 import { TgHitDetail, TgHitRow, hitTitleOf } from './tg/TgHitUnit'
 import {
   ALBUM_MAX_TILES,
@@ -4388,7 +4396,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
                 <span className="shrink-0">{t('tg.linkTag')}</span>
                 {p.item.groupId ? (
                   <span
-                    className="shrink-0 rounded bg-accent/10 px-1 text-[11px] text-accent"
+                    className={TG_ALBUM_CHIP_CLASS}
                     data-testid="tg-link-group-tag"
                     title={p.item.groupId}
                   >
@@ -4495,7 +4503,7 @@ function CaptionText({
           <button
             key={i}
             type="button"
-            className="rounded bg-accent/15 px-0.5 font-medium text-accent transition-colors hover:bg-accent/25"
+            className={cn(TG_TAG_CHIP_CLASS, 'transition-colors hover:bg-accent/25')}
             onClick={() => onTag?.(s.tag as string)}
             data-testid="caption-tag"
             data-tag={s.tag}
@@ -6409,7 +6417,7 @@ const AlbumBubble = memo(function AlbumBubble(props: {
       >
         {/* 状态行：相册计数 + 缓存进度（纯文本弱化，文字归文字、按钮归按钮） */}
         <div className="mb-1.5 flex items-center gap-2 text-[12px]">
-          <span className="font-medium text-accent">{t('tg.albumN', { n: items.length })}</span>
+          <TgAlbumChip n={items.length} />
           {allDone ? (
             <span className="text-success">{t('tg.downloaded')}</span>
           ) : cachedTargets > 0 ? (

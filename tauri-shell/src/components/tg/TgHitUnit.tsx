@@ -4,8 +4,17 @@ import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize, fmtTime } from '../../lib/tgmedia'
 import { TgThumb } from './TgThumb'
-/* BUG-1003：外壳与 meta 行改吃单一真源（tgCardShell / TgMetaLine / TG_META_LINE_CLASS），与浏览面同源。 */
-import { tgCardShell, TgMetaLine, TG_META_LINE_CLASS, type TgMetaField } from './TgCard'
+import type { CaptionSeg } from '../../types'
+/* BUG-1003：外壳 / meta 行 / 标签芯片 / 相册芯片改吃单一真源（tgCardShell / TgMetaLine /
+   TgTagChips / TgAlbumChip），与浏览面同源 —— 同一内容在两面视觉一致。 */
+import {
+  tgCardShell,
+  TgMetaLine,
+  TG_META_LINE_CLASS,
+  TgTagChips,
+  tagsOf,
+  type TgMetaField,
+} from './TgCard'
 
 /*
  * ★ BUG-768（用户 2026-11-03 三报：「我说的是一套模板的样式,现在完全不一样.
@@ -33,6 +42,8 @@ export interface TgHitView {
   title: string
   fileName?: string
   caption?: string
+  /** 后端派生的标签段（已入库消息带；收集命中只有原始 caption）。`tagsOf` 统一取标签。 */
+  captionSegments?: CaptionSeg[]
   /** MIME（BUG-330：展开预览的数据基础，文件名行尾随显示） */
   mimeType?: string
   channelTitle?: string
@@ -153,6 +164,9 @@ export function TgHitRow(props: {
           />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium text-fg-strong">{item.title}</p>
+            {/* BUG-1003：标签芯片改吃单一真源 TgTagChips（与浏览面 caption 标签同源）；
+               captionSegments 优先，缺则 regex 兜底抽 caption 的 #tag。 */}
+            <TgTagChips tags={tagsOf(item)} />
             {/* BUG-1003：meta 行改吃单一真源 TgMetaLine（字号/间距/次序同源）； */}
             {/* BUG-340：缺失段不渲染，不给 `—` 占位。 */}
             <TgMetaLine fields={metaNodes} />

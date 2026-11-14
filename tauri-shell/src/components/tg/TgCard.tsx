@@ -1,6 +1,8 @@
 import { Fragment, type ReactNode } from 'react'
+import { useTranslation } from '../../i18n'
 import { tgThumbUrl } from '../../api/tg'
 import { cn } from '../../lib/utils'
+import type { CaptionSeg } from '../../types'
 
 /**
  * ★ BUG-1003 P0（2026-11-14 用户裁定「重新评估 TG 插件整体逻辑，重新设计」）：
@@ -139,4 +141,119 @@ export function TgMetaLine({ fields }: { fields: Partial<Record<TgMetaField, Rea
       ))}
     </p>
   )
+}
+
+/**
+ * ★ BUG-1003（用户 2026-11-15 裁定「重新设计规范、统一逻辑」）：TG 卡片**内容原语**
+ * 的单一真源。
+ *
+ * 此前标签 / 相册引用在两面各写一套：
+ *   · 浏览面 `CaptionText` 标签段 = `bg-accent/15 px-0.5 font-medium text-accent`；
+ *   · 浏览面相册计数 / 链接卡组标签 = `font-medium text-accent` / `bg-accent/10`；
+ *   · 入库面相册 = `font-medium text-accent`，标签**完全不渲染**（数据有但没画）。
+ *
+ * 现收口到两个芯片组件 + 两个 class 常量：凡标签 / 相册引用，三面（浏览 caption /
+ * 入库 / 链接卡）只能从这儿取，禁止再手写 `bg-accent/15` 之类「差不多」值。
+ */
+
+/** 标签 / hashtag 芯片**唯一外观**（尺寸 / 配色 / 圆角从一处取）。 */
+export const TG_TAG_CHIP_CLASS = 'rounded bg-accent/15 px-1 py-0.5 text-[11px] font-medium text-accent'
+
+/** 标签 / hashtag 芯片**唯一组件**：浏览面 caption 段、入库面 caption 派生标签、链接卡组标签全走它。 */
+export function TgTagChips(props: { tags?: string[]; onTag?: (tag: string) => void }) {
+  const { tags, onTag } = props
+  if (!tags || tags.length === 0) return null
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {tags.map((tag, i) =>
+        onTag ? (
+          <button
+            key={i}
+            type="button"
+            className={TG_TAG_CHIP_CLASS}
+            onClick={() => onTag(tag)}
+            data-testid="tg-tag-chip"
+            data-tag={tag}
+          >
+            {tag}
+          </button>
+        ) : (
+          <span key={i} className={TG_TAG_CHIP_CLASS} data-testid="tg-tag-chip" data-tag={tag}>
+            {tag}
+          </span>
+        ),
+      )}
+    </span>
+  )
+}
+
+/** 相册引用芯片**唯一外观**。 */
+export const TG_ALBUM_CHIP_CLASS = 'shrink-0 rounded bg-accent/10 px-1 text-[11px] font-medium text-accent'
+
+/** 相册引用芯片**唯一组件**：入库面 `相册 · N`、浏览面相册计数、链接卡组标签同源。 */
+export function TgAlbumChip(props: { n?: number; label?: string }) {
+  const { t } = useTranslation()
+  const { n, label } = props
+  if (n == null || n <= 0) return null
+  return (
+    <span className={TG_ALBUM_CHIP_CLASS} data-testid="tg-album-chip">
+      {label ?? t('tg.albumN', { n })}
+    </span>
+  )
+}
+
+/**
+ * ★ BUG-1003：`TgCardView` —— TG 卡片的**统一内容视图模型**。
+ *
+ * 入库面（`TgHitView`）与浏览面（`FeedItem`）是两条数据链；同一份 TG 内容在两面
+ * 渲染，字段口径却漂移（标签、相册、类型、时间各取各的）。本类型把两面都映射进同一
+ * 个内容形状，**渲染原语（TgTagChips / TgAlbumChip / TgMetaLine / TgThumb）只吃它**，
+ * 于是「同一内容在两面长得不一样」在结构上不可表达。两面各自的布局（列表行 / 聊天气泡）
+ * 保留（BUG-768 裁定），但内容原语完全单一真源。
+ */
+export interface TgCardView {
+  channelId: number
+  messageId: number
+  type?: string
+  title: string
+  fileName?: string
+  caption?: string
+  /** 后端派生的标签段（浏览面 / 已入库消息带；收集命中只有原始 caption）。 */
+  captionSegments?: CaptionSeg[]
+  mimeType?: string
+  channelTitle?: string
+  size?: number
+  duration?: number
+  date?: number
+  downloaded?: boolean
+  /** 相册成员数（≥2 = 相册；1 或 0 = 单条）。 */
+  albumCount?: number
+  groupId?: string
+}
+
+/** 从任意一面数据派生标签数组（去 `#`、去重、保序），两面共用。 */
+export function tagsOf(view: Pick<TgCardView, 'captionSegments' | 'caption'>): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  if (view.captionSegments && view.captionSegments.length > 0) {
+    for (const s of view.captionSegments) {
+      if (s.isTag && s.tag && !seen.has(s.tag)) {
+        seen.add(s.tag)
+        out.push(s.tag)
+      }
+    }
+    if (out.length > 0) return out
+  }
+  // 兜底：从原始 caption 抽 `#tag`（收集命中无 segments 时）。
+  const cap = view.caption ?? ''
+  const re = /#([^\s#@]+)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(cap)) != null) {
+    const tag = m[1]
+    if (!seen.has(tag)) {
+      seen.add(tag)
+      out.push(tag)
+    }
+  }
+  return out
 }
