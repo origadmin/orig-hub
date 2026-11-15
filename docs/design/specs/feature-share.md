@@ -103,13 +103,25 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | `GET /s/browse?view=items&series=<id>&q=&page=&page_size=` | 该剧的**分集**（按季/集号正序，SQL 排序），返回 `{...,series_title,entries[]}` |
 | `GET /s/browse?view=items&kind=video\|photo\|audio\|file&q=&page=&page_size=` | **散片**按文件分类分列（BUG-1029）：只含未归入任何剧集的内容；`file` = 「其他」= `kind NOT IN (video,photo,audio)`，历史脏 kind 也落这里，不丢 |
 | ⚠ 分类不重叠 | 剧集是**独立分类**（进去看分集）；四个文件分类只收 `unassigned` 内容，同一份内容只出现在一处。`series` 与 `kind` 同给 → 422；未知 `kind` → 422（静默忽略会变成「选了视频却看到全部」） |
-| ⚠ `counts` 同源 | 两种视图都回 `{series,video,photo,audio,file}`，恒为**全集**口径（不随 `q` 变）。`counts.<cat>` 必须等于该分类列表的 `total`（同一 `ZERO_CLAIM_SQL` + `file_path IS NOT NULL` 谓词），四类之和 = 散片总数 || `GET /s/series/:id/zip` | 整部剧**一个文件**下载：流式 ZIP（store，无压缩、不落临时文件），只打包磁盘上真有字节的分集 |
-| `GET` / `HEAD` `/s/items/:id/raw` | 文件投递，复用 `serve_local_file` 同一函数 |
+| ⚠ `counts` 同源 | 两种视图都回 `{series,video,photo,audio,file}`，恒为**全集**口径（不随 `q` 变）。`counts.<cat>` 必须等于该分类列表的 `total`（同一 `ZERO_CLAIM_SQL` + `file_path IS NOT NULL` 谓词），四类之和 = 散片总数 |
+| `GET /s/series/:id/zip` | 整部剧**一个文件**下载：流式 ZIP（store，无压缩、不落临时文件），只打包磁盘上真有字节的分集 |
+| `GET` / `HEAD` `/s/items/:id/raw` | 文件投递，复用 `serve_local_file` 同一函数（Range / ETag / MIME 与主站一致） |
 | 其它方法 | 405；越出 `allowed_roots` → 404 |
 
-**访客站的四件能力（BUG-1025）**：分页（服务端 `total`/`pages`，不是「取 500 条再糊」）、
-搜索（剧名 / 条目标题）、按剧集浏览（剧集墙 → 分集）、打包下载（整部剧一个 zip）。
-页面里不得再出现「前 N 项」这类自我免责文案 —— 那是分页缺失的产物。
+**访客站的五件能力（BUG-1025 / BUG-1031）**：分页（服务端 `total`/`pages`，不是「取 500 条再糊」）、
+搜索（剧名 / 条目标题）、按剧集浏览（剧集墙 → 分集）、打包下载（整部剧一个 zip）、
+**就地浏览**（点条目就地播放/放大，不离开列表）。页面里不得再出现「前 N 项」这类自我免责文案 ——
+那是分页缺失的产物。
+
+**就地浏览的判据（BUG-1031）**：条目名的元素类型本身就是契约 ——
+能预览的（`video` / `photo` / `audio`）渲染成 `<button>`，点开在浮层里用对应的
+`<video>` / `<img>` / `<audio>` 播放，浮层里另有「下载」与上一个/下一个（范围 = 当前页可预览的那些，
+Esc / ← / → 生效）；不能预览的（`file`）仍是 `<a download>`，点它就是下载。
+把名字一律写成 `<a href=raw>` 是错的：点一下整页导航到原始字节，列表、分类、页码、搜索词
+全部丢失 —— 那不是「浏览」，是「离开」。
+浮层依赖 `raw` 的 Range 语义（`206` + `Accept-Ranges: bytes` + `Content-Range`），
+否则视频只能从头放、拖不动进度条。换分类 / 翻页 / 改搜索词时浮层必须收起，
+不允许出现「浮层是上一页的内容、列表已经换了页」。
 
 **打包下载为什么是 ZIP 不是 `.ohc`**：`.ohc` 是零字节复制的**虚拟索引**（`docs/standards/ohc-format.md`
 铁律③：禁止物理拼接），落到访客机器上是一份不能播的 JSON。要让对方拿到一个能解开的单文件，
@@ -181,6 +193,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
     剧集分集不出现在任何文件分类里；`series` 与 `kind` 同给、未知 `kind` → 422。
     真实页面：五枚分类（剧集/视频/图片/音频/其他）可切换、计数与接口同源、0 计数禁用、
     切到文件分类后是文件列表（无剧集面包屑/打包入口）且搜索占位随分类变化。
+7e. 就地浏览（BUG-1031）：`/s/items/:id/raw` 对 `Range` 回 `206` + `Accept-Ranges` + `Content-Range`；
+    能预览的条目名是 `<button>`，点开浮层里出现对应媒体且 `src` 指向该条目 raw，
+    视频 `readyState ≥ 2` 且 `videoWidth > 0`、图片 `naturalWidth > 0`（不是破图）；
+    浮层里的「下载」指向同一条目；`Esc` 关闭并清空舞台（不留后台播放）；
+    上一个/下一个切换标题与 `src`；换分类后浮层不残留；不能预览的 `file` 条目仍是 `<a download>`。
 8. 浏览器（`Accept: text/html`）打开 `status.url`：**无令牌也有画面**（令牌输入框 + 可读文案），
    带令牌直接进列表，错令牌退回表单并提示——空白 401 即为 FAIL（BUG-1023）。
    浏览器式访问 `/s/browse` → 302 到 `/s/`；接口式（`Accept: application/json`）无令牌仍 401。
@@ -193,6 +210,13 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 ## 8. 变更记录
 
+- 2026-11-15（第四轮）：访客站从「只能下载」改为「能浏览」——点条目就地打开浮层
+  （图片放大、视频/音频播放），带上一个/下一个与 `Esc`，下载是浮层内另一个入口；
+  能预览的三类渲染成 `<button>`，`file` 仍走下载链接（名字的元素类型就是契约）。
+  依赖 `raw` 的 Range 语义（`206`/`Accept-Ranges`/`Content-Range`），否则进度条拖不动。
+  剧集卡封面**未做**：访客侧只有 `photo` 类型的封面条目能直接当 `<img>` 用，
+  视频封面是抽帧缓存路径（访客拿不到），当前库 197 部里仅 4 部是图片封面 ——
+  做出来会是 193 个占位方块，故不做，保持文字卡（BUG-1031）。
 - 2026-11-15（第三轮）：共享的语义收敛为「**剧集是第一等公民，其余按文件分类**」——
   分类导航 = 剧集 + 视频/图片/音频/其他，文件分类只收未归入剧集的内容，`/s/browse` 增 `kind`
   与 `counts`（与列表同谓词，四类之和 = 散片总数），`ItemQuery` 增 `other_kinds`（「其他」=
