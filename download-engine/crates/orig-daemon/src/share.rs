@@ -101,10 +101,12 @@ pub struct AccessEvent {
 pub struct ShareState {
     pub cfg: RwLock<ShareConfig>,
     pub events: Mutex<VecDeque<AccessEvent>>,
-    server: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    server: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     lan_url: RwLock<Option<String>>,
-    /// 当前真正 bind 成功的地址（BUG-1016）。判据是「socket 在监听」而不是
-    /// 「配置里写了哪个 IP」——配置可以只改了一半、bind 也可能失败。
+    /// 回环地址（127.0.0.1），供本机浏览器直接验证共享是否可访问；不暴露到局域网。
+    local_url: RwLock<Option<String>>,
+    /// 当前真正 bind 成功的**主地址**（用户选定网卡 IP，BUG-1016）。判据是「socket 在监听」
+    /// 而不是「配置里写了哪个 IP」——配置可以只改了一半、bind 也可能失败。
     bound_addr: RwLock<Option<SocketAddr>>,
     last_enabled_at: AtomicU64,
     token_last_rotated_at: AtomicU64,
@@ -124,8 +126,9 @@ impl ShareState {
         Self {
             cfg: RwLock::new(cfg),
             events: Mutex::new(VecDeque::with_capacity(MAX_EVENTS)),
-            server: Mutex::new(None),
+            server: Mutex::new(Vec::new()),
             lan_url: RwLock::new(None),
+            local_url: RwLock::new(None),
             bound_addr: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(rotated),
@@ -133,11 +136,11 @@ impl ShareState {
         }
     }
 
-    /// 判据是「服务 task 还活着」，不是「配置里写了 enabled」。
+    /// 判据是「任一服务 task 还活着」，不是「配置里写了 enabled」。
     pub fn is_listening(&self) -> bool {
         self.server
             .lock()
-            .map(|g| g.as_ref().map(|h| !h.is_finished()).unwrap_or(false))
+            .map(|g| g.iter().any(|h| !h.is_finished()))
             .unwrap_or(false)
     }
 
@@ -181,6 +184,11 @@ impl ShareState {
             .read()
             .map(|g| g.clone())
             .unwrap_or(None);
+        let local = self
+            .local_url
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or(None);
         let listener = if listening {
             Some(json!({
                 "ip": cfg.bind_interface.clone().unwrap_or_default(),
@@ -195,6 +203,7 @@ impl ShareState {
             "enabled": listening,
             "listener": listener,
             "lan_url": if listening { lan } else { None::<String> },
+            "local_url": if listening { local } else { None::<String> },
             "last_enabled_at": if last_enabled > 0 { Some(last_enabled) } else { None::<u64> },
             "token_last_rotated_at": if rotated > 0 { Some(rotated) } else { None::<u64> },
             "token_mask": mask_token(&cfg.token),
@@ -311,9 +320,29 @@ impl ShareState {
         Ok(self.status_json())
     }
 
+    /// 起一个只读 server（绑定给定 listener），返回其 JoinHandle。
+    fn spawn_server(
+        &self,
+        st: Arc<AppState>,
+        listener: tokio::net::TcpListener,
+    ) -> tokio::task::JoinHandle<()> {
+        // ConnectInfo 必须靠 into_make_service_with_connect_info 注入；
+        // 少了这一层，share_auth 里的 peer IP 会恒为 "unknown"。
+        let make_service =
+            readonly_router(st).into_make_service_with_connect_info::<SocketAddr>();
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, make_service).await {
+                eprintln!("[daemon] share readonly listener stopped: {e}");
+            }
+        })
+    }
+
     /// 绑定指定网卡 IP 并启动只读面。失败时保持「未监听」，由调用方回滚 enabled。
     /// 入口先 `stop_listener().await`：await 旧任务真正结束 ⇒ 独占的 TcpListener
     /// 完成 drop ⇒ 端口立即释放，避免 rebind 命中 WSAEADDRINUSE(10048)。
+    ///
+    /// 主监听绑用户选定网卡 IP（供局域网）；另绑 `127.0.0.1`（回环，供本机浏览器直接验证，
+    /// 不暴露到局域网）。回环绑定是尽力而为：失败只记录、不阻断局域网共享。
     async fn start_listener(
         &self,
         st: Arc<AppState>,
@@ -321,23 +350,29 @@ impl ShareState {
         port: u16,
     ) -> Result<(), String> {
         self.stop_listener().await;
-        let addr = SocketAddr::new(ip, port);
-        let listener = tokio::net::TcpListener::bind(addr)
+        let mut handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+
+        // 主监听：用户选定网卡 IP（必成，失败即整体失败）。
+        let primary_addr = SocketAddr::new(ip, port);
+        let primary_listener = tokio::net::TcpListener::bind(primary_addr)
             .await
-            .map_err(|e| format!("bind {addr} failed: {e}"))?;
-        // ConnectInfo 必须靠 into_make_service_with_connect_info 注入；
-        // 少了这一层，share_auth 里的 peer IP 会恒为 "unknown"。
-        let make_service =
-            readonly_router(st).into_make_service_with_connect_info::<SocketAddr>();
-        let handle = tokio::spawn(async move {
-            if let Err(e) = axum::serve(listener, make_service).await {
-                eprintln!("[daemon] share readonly listener stopped: {e}");
+            .map_err(|e| format!("bind {primary_addr} failed: {e}"))?;
+        handles.push(self.spawn_server(st.clone(), primary_listener));
+
+        // 回环监听：本机验证用；与主监听同端口不同 IP，互不冲突。
+        let lo_addr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port);
+        if lo_addr != primary_addr {
+            match tokio::net::TcpListener::bind(lo_addr).await {
+                Ok(lo_listener) => handles.push(self.spawn_server(st.clone(), lo_listener)),
+                Err(e) => eprintln!("[daemon] share loopback bind {lo_addr} skipped: {e}"),
             }
-        });
+        }
+
         *self
             .server
             .lock()
-            .map_err(|_| "share server lock poisoned".to_string())? = Some(handle);
+            .map_err(|_| "share server lock poisoned".to_string())? = handles;
+
         let display_ip = match ip {
             IpAddr::V4(v4) => v4.to_string(),
             IpAddr::V6(v6) => format!("[{v6}]"),
@@ -350,25 +385,33 @@ impl ShareState {
             .map_err(|_| "share lan_url lock poisoned".to_string())? =
             Some(format!("http://{display_ip}:{port}/s/browse"));
         *self
+            .local_url
+            .write()
+            .map_err(|_| "share local_url lock poisoned".to_string())? =
+            Some(format!("http://127.0.0.1:{port}/s/browse"));
+        *self
             .bound_addr
             .write()
-            .map_err(|_| "share bound_addr lock poisoned".to_string())? = Some(addr);
+            .map_err(|_| "share bound_addr lock poisoned".to_string())? = Some(primary_addr);
         Ok(())
     }
 
-    /// 关闭只读面：abort 旧任务并 **await** 其结束，让独占的 TcpListener 完成
+    /// 关闭只读面：abort 全部任务并 **await** 其结束，让独占的 TcpListener 完成
     /// drop、端口立即释放（BUG-1016：光 abort 不 await ⇒ Windows rebind 10048）。
     async fn stop_listener(&self) {
-        let handle = if let Ok(mut guard) = self.server.lock() {
-            guard.take()
+        let handles = if let Ok(mut guard) = self.server.lock() {
+            std::mem::take(&mut *guard)
         } else {
-            None
+            Vec::new()
         };
-        if let Some(h) = handle {
+        for h in handles {
             h.abort();
             let _ = h.await;
         }
         if let Ok(mut url) = self.lan_url.write() {
+            *url = None;
+        }
+        if let Ok(mut url) = self.local_url.write() {
             *url = None;
         }
         if let Ok(mut a) = self.bound_addr.write() {
@@ -771,8 +814,9 @@ impl ShareState {
         Self {
             cfg: RwLock::new(cfg),
             events: Mutex::new(VecDeque::new()),
-            server: Mutex::new(None),
+            server: Mutex::new(Vec::new()),
             lan_url: RwLock::new(None),
+            local_url: RwLock::new(None),
             bound_addr: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(0),
@@ -796,6 +840,8 @@ mod tests {
         assert_eq!(s["enabled"], false);
         assert!(s["listener"].is_null());
         assert!(s["lan_url"].is_null());
+        // BUG-1016：回环地址同样只在真正监听时才有值——「配置里写着端口」不算。
+        assert!(s["local_url"].is_null());
         assert_eq!(s["token_mask"], "••••••••cdef");
         assert!(s.get("token").is_none());
         assert!(!s.to_string().contains("0123456789abcdef"));
