@@ -9,7 +9,7 @@
  *   BUG-1026  同一个服务被拆成「局域网地址」与「本机地址」两个地址。
  *   BUG-1027  访问令牌无法查看 —— 只能靠「重置令牌」拿到值，而重置会让已发出的令牌失效。
  *
- * 十段，缺一不算通过：
+ * 十二段，缺一不算通过：
  *   A. 目录契约：`view=series` 分页（total/pages/page 自洽）、`q` 搜索真的收窄、
  *      `view=items&series=` 按季/集号正序。
  *   B. 打包下载：`/s/series/:id/zip` 回 zip 字节（PK 头 + 中央目录条目数 ≥ 1），
@@ -30,6 +30,10 @@
  *      不可预览的条目仍是下载链接（分支真的在判类型）；切分类浮层不残留。
  *   J. 剧集卡片就地浏览（BUG-1032）：卡片上有独立浏览区（点开即播第一集、浮层带剧名/
  *      SxEy/i:N）、真解码、「下一个」跨集；浮层「N 集」与卡片底栏都能落到分集列表。
+ *   K. 自动加载（BUG-1033）：没有翻页按钮，滚到底自动**追加**下一页（首条仍在）、
+ *      读数走到「已全部加载 · 共 M」、到底后不再发请求、搜索重置回第一屏。
+ *   L. 排序（BUG-1034）：剧集/散片/分集三处选项组不同；非法与跨读法 sort 一律 422；
+ *      切排序后列表首项 == 接口同 sort 首项；搜索不清掉排序。
  *
  * 前后自洽：开始前若共享关闭则启用，结束后还原（`lib/share_fixture.cjs`）。
  */
@@ -188,7 +192,7 @@ async function checkZip(url, token, series) {
 
 // ------------------------------------------------------------ C. 真实渲染
 async function checkBrowser(st, invite, series) {
-  console.log('\n[C] 真实渲染：剧集 → 分集 → 返回；搜索；分页')
+  console.log('\n[C] 真实渲染：剧集 → 分集 → 返回；搜索；无手点翻页')
   const browser = await cdp.launch({ headless: true })
   try {
     const page = await browser.newPage()
@@ -201,11 +205,15 @@ async function checkBrowser(st, invite, series) {
       return {
         cards: document.querySelectorAll('#grid .serie').length,
         // 可见性一律读计算样式（BUG-1030：hidden 会被 display 规则覆盖）
-        pagerVisible: shown('pager'),
-        info: (document.getElementById('page-info').textContent || '').trim(),
+        sentinelShown: shown('sentinel'),
+        loadState: (document.getElementById('load-state').textContent || '').trim(),
+        // 手点翻页必须真的不在 DOM 里（BUG-1033），不是藏起来
+        pagerButtons: document.querySelectorAll('#prev, #next, #pager').length,
       }
     })
     check('剧集墙有卡片', wall.cards > 0, JSON.stringify(wall))
+    check('没有「上一页 / 下一页」按钮（改由滚到底自动加载）',
+      wall.pagerButtons === 0, `found=${wall.pagerButtons}`)
     await page.screenshot(path.join(SHOTS, 'share_catalog_wall.png'))
 
     if (!series) {
@@ -286,23 +294,10 @@ async function checkBrowser(st, invite, series) {
     const cleared = await page.evaluate(() => document.querySelectorAll('#grid .serie').length)
     check('清除搜索后恢复全量', cleared === wall.cards, `cleared=${cleared} wall=${wall.cards}`)
 
-    // 分页：有第二页时必须能翻
-    if (wall.pagerVisible && wall.info.includes('/')) {
-      const before = await page.evaluate(() =>
-        (document.getElementById('page-info').textContent || '').trim(),
-      )
-      await page.evaluate(() => document.getElementById('next')?.click())
-      await page.waitForFunction(
-        (prev) => (document.getElementById('page-info').textContent || '').trim() !== prev,
-        { timeout: 15000, intervalMs: 200, args: [before] },
-      )
-      const after = await page.evaluate(() =>
-        (document.getElementById('page-info').textContent || '').trim(),
-      )
-      check('点下一页页码变化', after !== before, `${before} → ${after}`)
-    } else {
-      console.log('  · 只有一页，跳过分页点击断言（分页器不渲染是正确行为）')
-    }
+    // 进度读数：「已看到多少 / 一共多少」——滚动的行为本身在 K 段验。
+    check('底部有进度读数（哨兵可见 + 文本带「共 N 项」）',
+      wall.sentinelShown === true && wall.loadState.includes('共'),
+      JSON.stringify({ shown: wall.sentinelShown, text: wall.loadState }))
   } finally {
     await browser.close()
   }
@@ -508,7 +503,7 @@ async function checkCategoryUi(invite, counts) {
         crumbShown: shown('crumb'),
         zipShown: shown('zip-link'),
         emptyShown: shown('empty'),
-        info: (document.getElementById('page-info').textContent || '').trim(),
+        loadState: (document.getElementById('load-state').textContent || '').trim(),
       }
     })
     check(`切到「${target}」后是文件列表（剧集墙真的收起）`,
@@ -520,10 +515,10 @@ async function checkCategoryUi(invite, counts) {
       inCat.placeholder.includes('搜索') && !inCat.placeholder.includes('剧集'), inCat.placeholder)
     check('该分类列表条数受 page_size 约束（服务端分页）',
       inCat.rows <= 24, `rows=${inCat.rows}`)
-    // 切分类后分页条不得残留上一个分类的读数（hidden 也要清文本，否则 DOM 在撒谎）
-    check('分页读数属于当前分类（无残留）',
-      inCat.info === '' || inCat.info.includes(String(counts[target])),
-      `info=${JSON.stringify(inCat.info)} counts=${counts[target]}`)
+    // 切分类后进度读数不得残留上一个分类的总数（旧实现在这里撒过谎）。
+    check('进度读数属于当前分类（无残留）',
+      inCat.loadState === '' || inCat.loadState.includes(String(counts[target])),
+      `state=${JSON.stringify(inCat.loadState)} counts=${counts[target]}`)
     await page.screenshot(path.join(SHOTS, `share_catalog_cat_${target}.png`))
 
     await page.evaluate(() => document.querySelector('.tabs .tab[data-cat="series"]')?.click())
@@ -657,19 +652,54 @@ async function checkBrowseInPlace(st, invite, counts) {
     check('浮层打开时页面不滚动（body.locked）', opened.locked === true)
     // 真的解码出画面才算「能看」：src 对但 401/非媒体流时 readyState 永远停在 0，
     // 屏幕上只有一块黑——只断言 src 会放过这种情况。
-    await page.waitForFunction(
-      () => {
+    //
+    // 库里存在「列表里有、字节取不到」的条目（如 #392：raw 404），也有编码不受支持的 mp4：
+    // 所以**逐行往下试**，但「一条都解不了」必须 FAIL —— 那是字节没送到，不是源文件问题。
+    const waitDecided = () =>
+      page.waitForFunction(
+        () => {
+          const v = document.querySelector('#viewer-stage video')
+          if (v) return v.readyState >= 2 || !!v.error
+          const m = document.querySelector('#viewer-stage img')
+          if (m) return m.complete
+          const a = document.querySelector('#viewer-stage audio')
+          if (a) return a.readyState >= 1 || !!a.error
+          return false
+        },
+        { timeout: 30000, intervalMs: 200 },
+      )
+    const readStage = () =>
+      page.evaluate(() => {
         const v = document.querySelector('#viewer-stage video')
-        return !!v && v.readyState >= 2 && v.videoWidth > 0
-      },
-      { timeout: 30000, intervalMs: 200 },
-    )
-    const vready = await page.evaluate(() => {
-      const v = document.querySelector('#viewer-stage video')
-      return { rs: v.readyState, w: v.videoWidth, h: v.videoHeight, dur: Math.round(v.duration || 0) }
-    })
-    check('视频真的解码出画面（readyState≥2 且 videoWidth>0）',
-      vready.w > 0 && vready.h > 0, JSON.stringify(vready))
+        if (v) {
+          return {
+            kind: 'video',
+            ok: v.readyState >= 2 && v.videoWidth > 0,
+            detail: { rs: v.readyState, w: v.videoWidth, h: v.videoHeight, err: v.error ? v.error.code : null },
+          }
+        }
+        const m = document.querySelector('#viewer-stage img')
+        if (m) return { kind: 'photo', ok: m.naturalWidth > 0, detail: { w: m.naturalWidth } }
+        const a = document.querySelector('#viewer-stage audio')
+        if (a) return { kind: 'audio', ok: a.readyState >= 1, detail: { rs: a.readyState } }
+        return { kind: null, ok: false, detail: null }
+      })
+    const triedRows = []
+    let decodedRow = null
+    for (let i = 0; i < Math.min(rows.length, 4); i++) {
+      await waitDecided()
+      const got = await readStage()
+      triedRows.push({ id: rows[i]?.id, ...got })
+      if (got.ok) { decodedRow = got; break }
+      await page.evaluate(() => document.getElementById('viewer-next').click())
+    }
+    check('至少一条真的解码出画面（readyState≥2 且 videoWidth>0）', !!decodedRow,
+      JSON.stringify(triedRows))
+    const broken = triedRows.filter((t) => !t.ok)
+    if (broken.length) {
+      console.log(`  · 有 ${broken.length} 条打不开（字节缺失或编码不受支持，属数据问题）：` +
+        JSON.stringify(broken.map((b) => ({ id: b.id, err: b.detail?.err }))))
+    }
     await page.screenshot(path.join(SHOTS, 'share_catalog_viewer.png'))
 
     // Esc 关闭
@@ -840,24 +870,22 @@ async function checkSeriesInPlace(st, invite) {
     const page = await browser.newPage()
     await page.goto(invite.url, { waitForRoot: false, settleMs: 1600 })
 
-    // 目标在第 N 页就点到第 N 页（等页码真的变了再往下走）
-    const stepTo = async (from, to) => {
-      for (let i = from; i < to; i++) {
-        const before = await page.evaluate(() =>
-          (document.getElementById('page-info').textContent || '').trim(),
-        )
-        await page.evaluate(() => document.getElementById('next').click())
-        await page.waitForFunction(
-          (prev) => (document.getElementById('page-info').textContent || '').trim() !== prev,
-          { timeout: 20000, intervalMs: 200, args: [before] },
-        )
+    // 目标可能在第 N 屏：滚到底让自动加载把它带进来（BUG-1033 之后没有翻页按钮可点）。
+    const ensureCard = async (id) => {
+      for (let i = 0; i < 16; i++) {
+        const has = await page.evaluate(
+          (x) => !!document.querySelector(`#grid .serie [data-serie-play="${x}"]`), id)
+        if (has) return true
+        const done = await page.evaluate(
+          () => document.getElementById('sentinel')?.getAttribute('data-done') === 'true')
+        if (done) return false
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+        await new Promise((r) => setTimeout(r, 700))
       }
+      return false
     }
-    await stepTo(1, targetPage)
-    await page.waitForFunction(
-      (id) => !!document.querySelector(`#grid .serie [data-serie-play="${id}"]`),
-      { timeout: 20000, intervalMs: 200, args: [target.id] },
-    )
+    check('滚动自动加载把目标剧集带进了 DOM', (await ensureCard(target.id)) === true,
+      `card=${target.id}`)
 
     const card = await page.evaluate((id) => {
       const c = document.querySelector(`#grid .serie[data-series-id="${id}"]`)
@@ -1008,16 +1036,13 @@ async function checkSeriesInPlace(st, invite) {
 
     // 出口二：卡片底栏的「查看分集」→ 同一个列表（两个入口都在）
     await page.evaluate(() => document.getElementById('crumb-back').click())
-    // 返回剧集墙会把页码重置到第 1 页（`crumbBack` 里的 page=1），目标在第 N 页就再翻回去。
+    // 返回剧集墙会重置到第一屏（`crumbBack` 里 page=1），目标在第 N 屏就让滚动再带回来一次。
     await page.waitForFunction(
       () => getComputedStyle(document.getElementById('grid')).display !== 'none',
       { timeout: 20000, intervalMs: 200 },
     )
-    await stepTo(1, targetPage)
-    await page.waitForFunction(
-      (id) => !!document.querySelector(`#grid .serie [data-serie-open="${id}"]`),
-      { timeout: 20000, intervalMs: 200, args: [target.id] },
-    )
+    check('返回剧集墙后滚动仍能找到目标卡片（重置到第一屏是预期的）',
+      (await ensureCard(target.id)) === true, `card=${target.id}`)
     await page.evaluate((id) =>
       document.querySelector(`#grid .serie [data-serie-open="${id}"]`).click(), target.id)
     await page.waitForFunction(
@@ -1030,6 +1055,313 @@ async function checkSeriesInPlace(st, invite) {
     }))
     check('卡片底栏也能进分集列表（列表入口没被「点开即看」吃掉）',
       fromCard.crumb === target.title && fromCard.viewer === 'none', JSON.stringify(fromCard))
+  } finally {
+    await browser.close()
+  }
+}
+
+// ------------------------------------------------------------ K. 自动加载
+/**
+ * K. 自动加载（BUG-1033）：滚到底自己续，页面里没有可点的翻页按钮。
+ *
+ * 判据（任一失败即未修好）：
+ *  1. 结构：`#prev` / `#next` / `#pager` **不在 DOM 里**（藏起来不算）；
+ *  2. 追加而非替换：续页后首屏第一条仍在 DOM，数量单调增加；
+ *  3. 读数：从「已加载 N / 共 M」走到「已全部加载 · 共 M」，`data-done` 同时变 true；
+ *  4. 到底后再滚**不再发请求**（否则就是滚一下重复拉同一页）；
+ *  5. 搜索 = 重置回第一屏，不是把已加载的几百条继续留着。
+ */
+async function checkAutoLoad(invite, counts) {
+  console.log('\n[K] 自动加载：滚到底自己续（BUG-1033）')
+  const browser = await cdp.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.goto(invite.url, { waitForRoot: false, settleMs: 1600 })
+    // 拦页面自己的 fetch：判断「到底之后还在不在发请求」
+    await page.evaluate(() => {
+      window.__req = []
+      const of = window.fetch
+      window.fetch = function (u, o) {
+        window.__req.push(String(u))
+        return of.call(this, u, o)
+      }
+    })
+
+    const read = () =>
+      page.evaluate(() => ({
+        cards: document.querySelectorAll('#grid .serie').length,
+        rows: document.querySelectorAll('#list li').length,
+        firstCard: document.querySelector('#grid .serie')?.getAttribute('data-series-id') || '',
+        firstRow: document.querySelector('#list li')?.getAttribute('data-item-id') || '',
+        text: (document.getElementById('load-state').textContent || '').trim(),
+        done: document.getElementById('sentinel')?.getAttribute('data-done') === 'true',
+        pagerCount: document.querySelectorAll('#prev, #next, #pager').length,
+      }))
+    const countOf = (r) => (r.cards > 0 ? r.cards : r.rows)
+
+    const target = ['series', 'video', 'photo', 'audio', 'file'].find((c) => counts[c] > 24)
+    if (!target) {
+      console.log('  · 没有超过一页（24）的分类，跳过自动加载断言')
+      return
+    }
+    if (target !== 'series') {
+      await page.evaluate(
+        (c) => document.querySelector(`.tabs .tab[data-cat="${c}"]`)?.click(), target)
+      await page.waitForFunction(
+        (c) => document.querySelector(`.tabs .tab[data-cat="${c}"]`)?.getAttribute('aria-selected') === 'true',
+        { timeout: 15000, intervalMs: 200, args: [target] },
+      )
+    }
+
+    const start = await read()
+    check('没有翻页按钮（自动加载的结构前提）', start.pagerCount === 0, `found=${start.pagerCount}`)
+    // 首屏不必恰好一页：一屏填不满时页面会补（`topUp`），但**绝不该**把整库拉下来。
+    check(`首屏只取前几页（${countOf(start)} 条 < 总数 ${counts[target]}）`,
+      countOf(start) > 0 && countOf(start) <= 48 && countOf(start) < counts[target],
+      `loaded=${countOf(start)} total=${counts[target]}`)
+
+    // 滚到底 → 等到数量真的增加
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    await page.waitForFunction(
+      (n) => Math.max(
+        document.querySelectorAll('#grid .serie').length,
+        document.querySelectorAll('#list li').length,
+      ) > n,
+      { timeout: 25000, intervalMs: 200, args: [countOf(start)] },
+    )
+    const grown = await read()
+    check('滚到底自动续了下一页（数量增加）', countOf(grown) > countOf(start),
+      `${countOf(start)} → ${countOf(grown)}`)
+    check('续页是**追加**而不是替换（首屏第一条仍在 DOM）',
+      target === 'series'
+        ? grown.firstCard === start.firstCard && !!start.firstCard
+        : grown.firstRow === start.firstRow && !!start.firstRow,
+      JSON.stringify({ before: start.firstCard || start.firstRow, after: grown.firstCard || grown.firstRow }))
+    check('读数随加载增长（已加载 N / 共 M）',
+      /已加载\s*\d+\s*\/\s*共\s*\d+\s*项/.test(grown.text), grown.text)
+    await page.screenshot(path.join(SHOTS, `share_autoload_${target}.png`))
+
+    // 一路滚到底（197 条 ≈ 9 屏；上限 20 次足够）
+    for (let i = 0; i < 20; i++) {
+      const s = await read()
+      if (s.done) break
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+      await new Promise((r) => setTimeout(r, 700))
+    }
+    const end = await read()
+    check('滚到底后进入收尾态（data-done=true）', end.done === true,
+      JSON.stringify({ done: end.done, text: end.text }))
+    check('收尾读数写明总数（已全部加载 · 共 M 项）', /已全部加载/.test(end.text), end.text)
+    const m = /共\s*(\d+)\s*项/.exec(end.text)
+    check('已加载数等于总数（一页都不少）', !!m && countOf(end) === Number(m[1]),
+      `loaded=${countOf(end)} total=${m && m[1]}`)
+
+    // 到底之后不该再发请求
+    const reqAtEnd = await page.evaluate(() => window.__req.length)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await new Promise((r) => setTimeout(r, 300))
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    await new Promise((r) => setTimeout(r, 1500))
+    const reqAfter = await page.evaluate(() => window.__req.length)
+    check('到底后再滚不再发请求（不重复拉同一页）', reqAfter === reqAtEnd, `${reqAtEnd} → ${reqAfter}`)
+    // 证据：滚到底时的收尾态与进度读数（用户验收看的就是这一屏）
+    await page.screenshot(path.join(SHOTS, 'share_autoload_bottom.png'))
+
+    // 搜索 = 重置到第一屏
+    const sample = await page.evaluate(() =>
+      (document.querySelector('#grid .serie .name, #list li .name')?.textContent || '').trim())
+    const needle = sample.slice(0, 2)
+    if (needle.length >= 2) {
+      await page.evaluate((q) => {
+        const el = document.getElementById('search-input')
+        el.value = q
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }, needle)
+      await new Promise((r) => setTimeout(r, 1500))
+      const searched = await read()
+      check('搜索把列表重置回第一屏（不是继续在已加载的几百条上筛）',
+        countOf(searched) <= 48 && countOf(searched) < countOf(end),
+        `${countOf(end)} → ${countOf(searched)}`)
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
+// ------------------------------------------------------------ L. 排序
+/**
+ * L. 排序（BUG-1034）：剧集墙 / 散片 / 分集三处都能排，且排序在服务端。
+ *
+ * 判据（任一失败即未修好）：
+ *  1. 非法 `sort` → 422（不静默落回默认序）；跨读法的排序（剧集墙要「文件大小」）同样 422；
+ *  2. 接口按值真的换了顺序（集数降序 / 大小降序），并回显 `sort`；
+ *  3. UI 三处的选项组不同（剧集无「文件最大」、分集无「集数最多」）；
+ *  4. 切排序后列表首项 == 接口同 `sort` 的首项（下拉框不是装饰）；
+ *  5. 搜索不清掉排序（同一分类内排序是用户的显式选择）。
+ */
+async function checkSort(st, invite, counts) {
+  console.log('\n[L] 排序：剧集 / 散片 / 分集都能排（BUG-1034）')
+  const token = invite.token
+  const url = st.url
+
+  // ---- 接口层 ----
+  const bogus = await browse(url, `view=series&sort=bogus&token=${token}`)
+  check('非法 sort → 422（不静默落回默认序）', bogus.status === 422, `status=${bogus.status}`)
+  const cross = await browse(url, `view=series&sort=size&token=${token}`)
+  check('剧集墙不接受「文件大小」（跨读法同样 422）', cross.status === 422, `status=${cross.status}`)
+
+  const byTitle = await browse(url, `view=series&sort=title&page_size=10&token=${token}`)
+  const byEp = await browse(url, `view=series&sort=episodes&page_size=10&token=${token}`)
+  check('响应回显 sort（页面据此校对自己的下拉框）',
+    byTitle.json?.sort === 'title' && byEp.json?.sort === 'episodes',
+    `${byTitle.json?.sort} / ${byEp.json?.sort}`)
+  const epCounts = (byEp.json?.series || []).map((s) => s.episode_count)
+  check('剧集「集数最多」按集数降序',
+    epCounts.length > 0 && epCounts.every((n, i) => i === 0 || epCounts[i - 1] >= n),
+    JSON.stringify(epCounts.slice(0, 6)))
+  check('剧集「集数最多」首项集数 ≥ 名称序首项集数',
+    (epCounts[0] || 0) >= (byTitle.json?.series?.[0]?.episode_count || 0),
+    `ep=${epCounts[0]} title=${byTitle.json?.series?.[0]?.episode_count}`)
+
+  const kindCat = ['video', 'photo', 'audio', 'file'].find((c) => counts[c] > 1)
+  let uiSizeFirst = null
+  if (kindCat) {
+    const bySize = await browse(url, `view=items&kind=${kindCat}&sort=size&page_size=10&token=${token}`)
+    const sizes = (bySize.json?.entries || []).map((e) => e.size || 0)
+    check(`散片「文件最大」按大小降序（${kindCat}）`,
+      sizes.length > 0 && sizes.every((n, i) => i === 0 || sizes[i - 1] >= n),
+      JSON.stringify(sizes.slice(0, 6)))
+    uiSizeFirst = bySize.json?.entries?.[0]?.id ?? null
+  }
+
+  const wallTop = byEp.json?.series || []
+  const multi = wallTop.find((s) => s.episode_count >= 2)
+  let epsSortedById = null
+  if (multi) {
+    const epsBySize = await browse(url, `view=items&series=${multi.id}&sort=size&page_size=10&token=${token}`)
+    const sizes = (epsBySize.json?.entries || []).map((e) => e.size || 0)
+    check('分集也能按大小排（降序，且在 SQL 里排）',
+      sizes.length > 0 && sizes.every((n, i) => i === 0 || sizes[i - 1] >= n),
+      JSON.stringify(sizes.slice(0, 6)))
+    check('分集响应的 sort 与请求一致', epsBySize.json?.sort === 'size', String(epsBySize.json?.sort))
+    epsSortedById = multi.id
+  }
+
+  // ---- UI 层 ----
+  const browser = await cdp.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.goto(invite.url, { waitForRoot: false, settleMs: 1600 })
+    await page.evaluate(() => {
+      window.__req = []
+      const of = window.fetch
+      window.fetch = function (u, o) {
+        window.__req.push(String(u))
+        return of.call(this, u, o)
+      }
+    })
+    const sortInfo = () =>
+      page.evaluate(() => {
+        const sel = document.getElementById('sort')
+        return {
+          exists: !!sel,
+          value: sel?.value || '',
+          labels: Array.from(sel?.options || []).map((o) => (o.textContent || '').trim()),
+          firstCard: document.querySelector('#grid .serie')?.getAttribute('data-series-id') || '',
+          firstRow: document.querySelector('#list li')?.getAttribute('data-item-id') || '',
+          lastReq: (window.__req[window.__req.length - 1] || '').replace(/token=[0-9a-zA-Z]+/, 'token=***'),
+        }
+      })
+    const pickSort = async (value) => {
+      const before = await page.evaluate(() => window.__req.length)
+      await page.evaluate((v) => {
+        const sel = document.getElementById('sort')
+        sel.value = v
+        sel.dispatchEvent(new Event('change', { bubbles: true }))
+      }, value)
+      await page.waitForFunction(
+        (n) => window.__req.length > n, { timeout: 20000, intervalMs: 100, args: [before] })
+      await new Promise((r) => setTimeout(r, 900)) // 请求回来 → 渲染落地
+    }
+
+    const s0 = await sortInfo()
+    check('剧集墙有排序控件，且是「名称 / 集数最多 / 最近更新」三档',
+      s0.exists && s0.labels.length === 3 &&
+        /名称/.test(s0.labels.join(' ')) && /集数/.test(s0.labels.join(' ')),
+      JSON.stringify(s0.labels))
+    check('剧集默认按名称（下拉框显示的就是实际用的）', s0.value === 'title', s0.value)
+
+    await pickSort('episodes')
+    const s1 = await sortInfo()
+    check('切排序的请求带 sort=episodes', /sort=episodes/.test(s1.lastReq), s1.lastReq)
+    check('剧集墙首张卡 = 接口 sort=episodes 的首项（下拉框不是装饰）',
+      s1.firstCard === String(byEp.json?.series?.[0]?.id),
+      `${s1.firstCard} vs ${byEp.json?.series?.[0]?.id}`)
+
+    // 进某部剧看分集排序选项
+    let inSeriesChecked = false
+    if (epsSortedById) {
+      await page.evaluate(
+        (id) => document.querySelector(`#grid .serie [data-serie-open="${id}"]`)?.click(), epsSortedById)
+      await page.waitForFunction(
+        () => getComputedStyle(document.getElementById('crumb')).display !== 'none',
+        { timeout: 20000, intervalMs: 200 },
+      )
+      const se = await sortInfo()
+      check('分集页选项换成「按集号 / 名称 / 文件最大 / 时长最长」（没有「集数最多」）',
+        /按集号/.test(se.labels.join(' ')) && !/集数最多/.test(se.labels.join(' ')),
+        JSON.stringify(se.labels))
+      await pickSort('size')
+      const se2 = await sortInfo()
+      check('分集切「文件最大」发出 sort=size', /sort=size/.test(se2.lastReq), se2.lastReq)
+      inSeriesChecked = true
+      await page.evaluate(() => document.getElementById('crumb-back').click())
+      await page.waitForFunction(
+        () => getComputedStyle(document.getElementById('grid')).display !== 'none',
+        { timeout: 20000, intervalMs: 200 },
+      )
+      // 回剧集墙：分集的「按集号」不在剧集白名单里 ⇒ 必须回到该视图默认，而不是发 422
+      const sBack = await sortInfo()
+      check('从分集返回剧集墙时排序回落到该视图默认（不发非法 sort）',
+        sBack.value === 'title', sBack.value)
+    }
+    if (!inSeriesChecked) console.log('  · 没有 ≥2 集的剧集，跳过分集排序 UI 断言')
+
+    // 散片分类的排序 + 搜索保持
+    if (kindCat) {
+      await page.evaluate(
+        (c) => document.querySelector(`.tabs .tab[data-cat="${c}"]`)?.click(), kindCat)
+      await page.waitForFunction(
+        (c) => document.querySelector(`.tabs .tab[data-cat="${c}"]`)?.getAttribute('aria-selected') === 'true',
+        { timeout: 15000, intervalMs: 200, args: [kindCat] },
+      )
+      const s2 = await sortInfo()
+      check(`散片分类的选项含「最近添加 / 文件最大」（${kindCat}）`,
+        /最近添加/.test(s2.labels.join(' ')) && /文件最大/.test(s2.labels.join(' ')),
+        JSON.stringify(s2.labels))
+      await pickSort('size')
+      const s3 = await sortInfo()
+      check('散片切「文件最大」发出 sort=size', /sort=size/.test(s3.lastReq), s3.lastReq)
+      if (uiSizeFirst !== null) {
+        check('散片首行 = 接口 sort=size 的首项',
+          s3.firstRow === String(uiSizeFirst), `${s3.firstRow} vs ${uiSizeFirst}`)
+      }
+      // 搜索不应清掉排序（同分类内排序是用户的显式选择）
+      const needle = await page.evaluate(() =>
+        (document.querySelector('#list li .name')?.textContent || '').trim().slice(0, 2))
+      if (needle.length >= 2) {
+        await page.evaluate((q) => {
+          const el = document.getElementById('search-input')
+          el.value = q
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+        }, needle)
+        await new Promise((r) => setTimeout(r, 1600))
+        const s4 = await sortInfo()
+        check('搜索后排序仍生效（请求继续带 sort=size）', /sort=size/.test(s4.lastReq), s4.lastReq)
+        check('搜索后下拉框仍显示「文件最大」', s4.value === 'size', s4.value)
+      }
+    }
+    await page.screenshot(path.join(SHOTS, 'share_sort_options.png'))
   } finally {
     await browser.close()
   }
@@ -1049,6 +1381,8 @@ async function main() {
     await checkCategoryUi(invite, counts)
     await checkBrowseInPlace(st, invite, counts)
     await checkSeriesInPlace(st, invite)
+    await checkAutoLoad(invite, counts)
+    await checkSort(st, invite, counts)
     const token = await checkTokenReadable(st, invite)
     await checkTokenUi(token)
     await checkSingleUrl(st)

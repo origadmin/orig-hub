@@ -147,8 +147,11 @@ async function checkBrowser(st, invite) {
     })
     check('带令牌进入剧集墙（门禁隐藏、站点可见）',
       listed.gateHidden && listed.appVisible, JSON.stringify(listed))
-    check('剧集墙卡片数与接口一致',
-      listed.empty || listed.cards === invite.series.length,
+    // 自动加载（BUG-1033）后首屏不再固定一页：一屏填不满时页面会提前续一页，
+    // 所以判据是「至少覆盖接口那一页，且不会一口气把整库拉下来」。
+    check('剧集墙卡片来自接口（≥ 接口一页，且不超过两页）',
+      listed.empty ||
+        (listed.cards >= invite.series.length && listed.cards <= 48),
       `cards=${listed.cards} api=${invite.series.length}`)
     check('页面带搜索框（不是一屏静态列表）', listed.searchable === true)
     await page.screenshot(path.join(SHOTS, 'share_open_list.png'))
