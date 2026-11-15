@@ -564,7 +564,8 @@
 | `share-settings-copy-invite` | 带令牌的直达访问链接 | 设置 · 共享 · 服务卡 | 点击才取 `POST /api/share/invite`；链接形如 `http://<网卡IP>:<port>/s/?token=<32 位>`，是「发给手机/另一台电脑」的唯一正确地址 |
 | `share-settings-firewall` | Windows 入站放行读数（读数，非入口） | 设置 · 共享 · 服务卡 | 只投影 `status.firewall.state/rule/port`：`not_needed`（防火墙全关）/`allowed`/`denied`/`failed`/`unsupported`；原始失败原因折叠在「详情」里，常驻行只留结论 |
 | `share-settings-firewall-allow` | 入站放行（重试） | 设置 · 共享 · 服务卡 | 只在 `denied`/`failed` 时渲染；点击会让 daemon 提权跑一次 `netsh advfirewall firewall add rule`（用户会看到一次 UAC），被拒后不得显示成已放行 |
-| `share-settings-interface` | 共享绑定的网卡 | 设置 · 共享 · 网卡/端口卡 | 候选只来自 `/api/interfaces` 的「已连接且有 IPv4」项；不得出现 `0.0.0.0` / 全网卡选项 |
+| `share-settings-interface` | 共享绑定的网卡 | 设置 · 共享 · 网卡/端口卡 | 候选只来自 `/api/interfaces` 的「已连接且有 IPv4」项；不得出现 `0.0.0.0` / 全网卡选项。读取失败必须显示「读取失败 + 重试」，**不许**画成「没有可用的网卡」（取不到 ≠ 没有） |
+| `share-settings-iface-retry` | 网卡列表这次读数 | 设置 · 共享 · 网卡/端口卡 | 只在读取失败时渲染；重读 `/api/interfaces`，不改任何配置 |
 | `share-settings-port` | 共享监听端口 | 设置 · 共享 · 网卡/端口卡 | 1–65535 整数；越界就地报错，不发请求 |
 | `share-settings-save` | 待生效的网卡 / 端口配置 | 设置 · 共享 · 网卡/端口卡 | `PUT` 不带 `enabled` ⇒ 保存不自动启用；写后回读 status，不做本地乐观更新 |
 | `share-settings-rotate` | 服务级访问令牌（重置） | 设置 · 共享 · 令牌卡 | 必须二次确认；与共享页同一端点、同一「只回显一次」契约 |

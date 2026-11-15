@@ -1266,6 +1266,8 @@
   "share.firewall.notNeeded": "System firewall is off, nothing to allow",
   "share.firewall.unsupported": "Automatic allow is not supported on this system",
   "share.goSettings": "Open settings to enable sharing",
+  "share.ifaceFailed": "Failed to read the network interface list",
+  "share.ifaceFailed.hint": "The engine may be restarting; retry to read it again.",
   "share.invalidPort": "Port must be an integer between 1 and 65535.",
   "share.lanUrl": "Service address",
   "share.lastEnabledAt": "Last enabled",

@@ -1266,6 +1266,8 @@
   "share.firewall.notNeeded": "系统防火墙已关闭，无需放行",
   "share.firewall.unsupported": "当前系统不支持自动放行",
   "share.goSettings": "去设置开启共享服务",
+  "share.ifaceFailed": "网卡列表读取失败",
+  "share.ifaceFailed.hint": "引擎可能正在重启，点重试再读一次。",
   "share.invalidPort": "端口必须是 1 到 65535 之间的整数。",
   "share.lanUrl": "服务地址",
   "share.lastEnabledAt": "最近开启时间",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Copy } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useShare } from '../domains/share/useShare'
@@ -30,6 +30,7 @@ export function ShareSettings() {
   const { t } = useTranslation()
   const share = useShare()
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([])
+  const [ifaceFailed, setIfaceFailed] = useState(false)
   const [iface, setIface] = useState<string | null>(null)
   const [port, setPort] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
@@ -38,9 +39,25 @@ export function ShareSettings() {
   const [copiedLocal, setCopiedLocal] = useState(false)
   const [copiedInvite, setCopiedInvite] = useState(false)
 
-  useEffect(() => {
-    void listShareInterfaces().then(setInterfaces).catch(() => setInterfaces([]))
+  /**
+   * 网卡候选的真源是 `/api/interfaces`。**取不到 ≠ 没有**：daemon 正在重启时这里
+   * 会失败一次，若把它画成「没有可用的网卡」，用户会以为机器没网卡、也就无法启用共享。
+   * 所以失败单独留一个可重试的错误位，不落进「空列表」那一种表达。
+   */
+  const loadInterfaces = useCallback(async () => {
+    try {
+      const list = await listShareInterfaces()
+      setInterfaces(list)
+      setIfaceFailed(false)
+    } catch (_e) {
+      setInterfaces([])
+      setIfaceFailed(true)
+    }
   }, [])
+
+  useEffect(() => {
+    void loadInterfaces()
+  }, [loadInterfaces])
 
   // 配置只在挂载 / 写后回读时变化；这两处才把本地表单对齐到后端真值。
   // 后端未显式选过网卡（bind_interface 为空）时，默认落到「主网卡」，
@@ -141,11 +158,30 @@ export function ShareSettings() {
             label: `${n.name} · ${n.ip}`,
             rightLabel: n.is_default ? t('share.primaryNic') : undefined,
           }))}
-          placeholder={interfaces.length ? t('share.noInterface') : t('share.noInterfaceOption')}
+          placeholder={
+            ifaceFailed
+              ? t('share.ifaceFailed')
+              : interfaces.length
+                ? t('share.noInterface')
+                : t('share.noInterfaceOption')
+          }
           disabled={!interfaces.length || share.busy}
           testId="share-settings-interface"
           ariaLabel={t('share.bindInterface')}
         />
+        {ifaceFailed ? (
+          <div className="flex items-center gap-2">
+            <Button
+              variant={TONE_VARIANT.subtle}
+              size="sm"
+              onClick={() => void loadInterfaces()}
+              data-testid="share-settings-iface-retry"
+            >
+              {t('share.retry')}
+            </Button>
+            <span className="text-[12px] text-muted">{t('share.ifaceFailed.hint')}</span>
+          </div>
+        ) : null}
         <div className="flex items-end gap-2">
           <label className="min-w-0 flex-1">
             <span className="block text-[12px] text-muted">{t('share.port')}</span>
