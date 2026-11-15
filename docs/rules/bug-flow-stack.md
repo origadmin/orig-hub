@@ -35,6 +35,14 @@ enforced-by: `scripts/bug_flow_stack.py` + `scripts/hooks/pre-push` + CI `regist
 | 机器生成物 | `docs/bugs/FLOW_STACK.md`（人看，入库）、`docs/bugs/FLOW_SNAPSHOT.json`（机读快照，入库）。**禁止手改** |
 | 状态迁移 | 只经 `scripts/bug_create.py --id ... --label ... --note-file ...`，写后回读断言 |
 
+> **2026-11-15 界定（勿再误删）**：`FLOW_STACK.md` / `FLOW_SNAPSHOT.json` 是门禁派生产物，
+> **不是** `docs/bugs/BUG-*.md` 缺陷镜像。`c4b2a6f1` 清理镜像时把两者一并删除，
+> 使 pre-push 的 `--snapshot --check` / `--gate` 与 CI `registry` 的 `--snapshot --check`
+> 直接 `FileNotFoundError`。今后清理 `docs/bugs/` 只允许删 `BUG-*.md` 及其索引档；
+> 这两个生成物必须保留，并在每次交付时由 `--url <live> --sync` 刷新入库。
+> `check-bugs.py` 在存量 `BUG-*.md` 集合为空时显式 SKIP（0），由本状态栈门禁读
+> git-bug 实体承担缺陷校验；**不得**把「镜像已迁出」判成违规，也不得静默跳过。
+
 ## 2. 状态栈：一个 BUG = 一个栈帧
 
 帧字段（全部写在 git-bug 正文，机器可解析，格式见 §3）：

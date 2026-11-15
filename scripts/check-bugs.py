@@ -346,9 +346,18 @@ def main() -> int:
     if (CHANGED or BASE) and out_of_scope():
         return 0
 
-    if not os.path.isdir(BUGS):
-        err("docs/bugs/ 不存在")
-        return 1
+    # 2026-11-15：存量 BUG-*.md 镜像已整体迁出仓库，缺陷唯一事实来源改为 git-bug。
+    # 本门禁按文件头立规**只校验存量 md 档**；「新缺陷没有 md 属正常、不得报错」。
+    # 存量集合为空 ⇒ 没有校验对象，应显式 SKIP，而不是把「按规约清空」判成违规。
+    # 且必须打印（--quiet 也打印）：旧实现 `err(); return 1` 在函数尾部打印循环
+    # 之前就返回，产生「零输出 exit 1」，pre-push 挂了却查不到原因 —— 无声失败
+    # 会让门禁被 --no-verify 绕过，与 BUG-187 同源。
+    stock = ([f for f in os.listdir(BUGS) if FILE_RE.match(f)]
+             if os.path.isdir(BUGS) else [])
+    if not stock:
+        print("check-bugs: SKIP - legacy BUG-*.md registry absent "
+              "(git-bug is the single source of truth; flow-stack gate reads live entities)")
+        return 0
 
     _prefetch_git()   # 916 次子进程 → 2 次（见上方「git 批量预取」）
 
@@ -362,7 +371,8 @@ def main() -> int:
             files[n] = os.path.join(BUGS, fn)
 
     if not files:
-        err("docs/bugs/ 下没有任何 BUG-*.md")
+        # stock 非空 ⇒ files 必非空（同一 FILE_RE）。保留显式报错，防止无声失败。
+        print("check-bugs: FAIL - stock BUG-*.md files vanished during scan")
         return 1
 
     # 1. 编号连续（仅校验存量档；新缺陷 git-bug-only 无 md 属正常，见文件头 docstring）

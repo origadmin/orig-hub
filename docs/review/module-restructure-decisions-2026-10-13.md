@@ -630,8 +630,8 @@
   父子应排他；剧集与视频应整合（置顶或合并）。
 - **现状与代价**: 两个冗余组标签（各包 0~1 个有意义子项，违反「组标签须包多个同类项」原则）；
   父子同亮违反常规导航心智（父=容器、子=当前位置，二者同亮语义冲突）；与「文件管理为纲」（D1=A）一致化不足。
-- **设计锚点**: `BUG-306`（判据真源）、`BUG-298`（M0 IA 母档）；
-  `tauri-shell/src/shell/Sidebar.tsx:181,238-239,111`、`tauri-shell/src/nav/index.ts`、
+- **设计锚点**: `docs/design/decisions/module-restructure-2026-10-13/05-ui-wireframes.md`（侧栏五域 + 分隔线 + 设置置底）、`docs/design/decisions/module-restructure-2026-10-13/tasks.md`（M0-T01 导航类型与双树 Sidebar）、`docs/design/decisions/tg-secondary-menu-2026-10-20.md`（父子排他同规则）；判据实体 BUG-306、M0 IA 母档 BUG-298（git-bug 唯一事实来源，不落仓内镜像）；
+  实现落点 `tauri-shell/src/shell/Sidebar.tsx:181,238-239,111`、`tauri-shell/src/nav/index.ts`、
   `tauri-shell/src/i18n/locales/{zh-CN,en-US}.json`。
 - **请求**: 选 A、B 还是 C（不做）？
 
