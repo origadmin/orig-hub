@@ -17,6 +17,7 @@ mod task_store;
 mod plugins;
 mod resolver;
 mod share;
+mod zip_stream;
 
 use std::sync::Arc;
 use std::time::Duration;

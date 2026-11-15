@@ -3737,6 +3737,14 @@ fn order_by(sort: Option<&str>) -> &'static str {
         Some("duration") => "COALESCE(i.duration, 0) DESC",
         Some("size") => "COALESCE(i.size, 0) DESC",
         Some("oldest") => "i.added_at ASC, i.id ASC",
+        // 剧集内分集序（BUG-1025 访客站）：按季/集号正序。
+        // 必须落在 SQL 里而不是取回后本地排序 —— 否则分页每页内部有序、页间乱序。
+        Some("episode") => {
+            "COALESCE((SELECT e.season FROM media_episode e WHERE e.item_id = i.id \
+              ORDER BY e.season, e.episode_no, e.id LIMIT 1), 0) ASC, \
+             COALESCE((SELECT e.episode_no FROM media_episode e WHERE e.item_id = i.id \
+              ORDER BY e.season, e.episode_no, e.id LIMIT 1), 0) ASC, i.id ASC"
+        }
         _ => "i.added_at DESC, i.id DESC",
     }
 }

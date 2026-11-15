@@ -8,62 +8,106 @@
   :root {
     --bg: #f6f7f9; --panel: #ffffff; --fg: #16181d; --fg-mid: #4a515b;
     --muted: #767f8b; --line: #e2e5ea; --accent: #2f6fed; --accent-fg: #fff;
-    --danger: #c0392b;
+    --danger: #c0392b; --chip: #eef2fb;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #15171b; --panel: #1d2026; --fg: #f2f4f7; --fg-mid: #b9c0ca;
       --muted: #8b94a1; --line: #2b3038; --accent: #4d86ff; --danger: #ff7a6b;
+      --chip: #232a35;
     }
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--bg); color: var(--fg);
     font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    -webkit-text-size-adjust: 100%;
   }
   header {
     display: flex; align-items: baseline; gap: 8px;
-    padding: 18px 20px 12px; border-bottom: 1px solid var(--line);
+    padding: 16px 20px 12px; border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; background: var(--bg); z-index: 2;
   }
   header b { font-size: 17px; letter-spacing: .2px; }
   header span { color: var(--muted); font-size: 13px; }
-  main { max-width: 860px; margin: 0 auto; padding: 20px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--line);
-    border-radius: 12px; padding: 20px;
-  }
+  main { max-width: 1040px; margin: 0 auto; padding: 18px 16px 40px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
   h1 { margin: 0 0 6px; font-size: 18px; }
   p.hint { margin: 0 0 16px; color: var(--fg-mid); font-size: 13.5px; }
   form { display: flex; gap: 8px; flex-wrap: wrap; }
-  input[type="password"], input[type="text"] {
+  input[type="password"], input[type="text"], input[type="search"] {
     flex: 1 1 220px; min-width: 0; padding: 10px 12px; font-size: 15px;
     color: var(--fg); background: var(--bg);
     border: 1px solid var(--line); border-radius: 8px;
   }
   input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   button {
-    padding: 10px 18px; font-size: 15px; font-weight: 500; cursor: pointer;
+    padding: 9px 16px; font-size: 14px; font-weight: 500; cursor: pointer;
     color: var(--accent-fg); background: var(--accent);
-    border: 0; border-radius: 8px;
+    border: 0; border-radius: 8px; font-family: inherit;
   }
-  button:disabled { opacity: .55; cursor: default; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost {
+    color: var(--fg-mid); background: transparent; border: 1px solid var(--line);
+  }
+  button.ghost:hover:not(:disabled) { color: var(--fg); border-color: var(--muted); }
   .err { margin: 12px 0 0; color: var(--danger); font-size: 13.5px; }
-  .meta { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: 13px; margin: 0 0 14px; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { border-top: 1px solid var(--line); }
-  li:first-child { border-top: 0; }
-  a.item {
-    display: flex; align-items: center; gap: 10px; padding: 12px 2px;
-    color: var(--fg); text-decoration: none;
+
+  /* 工具栏：搜索 + 视图切换 */
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .search { position: relative; flex: 1 1 260px; min-width: 0; display: flex; align-items: center; }
+  .search svg { position: absolute; left: 10px; width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
+  .search input { width: 100%; padding-left: 32px; padding-right: 32px; height: 38px; }
+  .search .clear {
+    position: absolute; right: 4px; width: 28px; height: 28px; padding: 0;
+    display: none; align-items: center; justify-content: center;
+    color: var(--muted); background: transparent; border: 0; font-size: 18px; line-height: 1;
   }
-  a.item:hover { color: var(--accent); }
+  .search .clear:hover { color: var(--fg); }
+  .search.has-value .clear { display: flex; }
+  .tabs { display: flex; gap: 4px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .tabs button { padding: 6px 12px; font-size: 13px; color: var(--fg-mid); background: transparent; border: 0; border-radius: 7px; }
+  .tabs button[aria-selected="true"] { color: var(--fg); background: var(--chip); font-weight: 600; }
+
+  /* 面包屑（剧集详情） */
+  .crumb { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .crumb .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+  /* 剧集卡片 */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .serie {
+    display: flex; flex-direction: column; gap: 6px; padding: 14px;
+    text-align: left; width: 100%; cursor: pointer;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    color: var(--fg); font: inherit;
+  }
+  .serie:hover { border-color: var(--accent); }
+  .serie .name { font-weight: 600; font-size: 14.5px; line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .serie .meta { color: var(--muted); font-size: 12.5px; }
+
+  /* 列表（条目 / 分集） */
+  ul.rows { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  ul.rows li { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-top: 1px solid var(--line); }
+  ul.rows li:first-child { border-top: 0; }
+  ul.rows li:hover { background: var(--chip); }
   .kind {
     flex: 0 0 auto; padding: 1px 7px; border-radius: 999px; font-size: 11.5px;
     color: var(--fg-mid); background: var(--bg); border: 1px solid var(--line);
   }
-  .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .size { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-  .foot { margin-top: 14px; color: var(--muted); font-size: 12px; }
+  .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); text-decoration: none; }
+  .name:hover { color: var(--accent); }
+  .num { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .size { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 62px; text-align: right; }
+  .dl { flex: 0 0 auto; color: var(--accent); text-decoration: none; font-size: 13px; padding: 4px 6px; border-radius: 6px; }
+  .dl:hover { background: var(--chip); }
+
+  /* 分页 */
+  .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 18px 0 0; }
+  .pager .info { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .foot { margin-top: 18px; color: var(--muted); font-size: 12px; }
+  a { color: var(--accent); }
+  .loading { color: var(--muted); font-size: 13px; padding: 14px 0; }
 </style>
 </head>
 <body>
@@ -78,36 +122,85 @@
       <button id="gate-submit" type="submit">进入</button>
     </form>
     <p id="gate-error" class="err" hidden>令牌不正确，请重新输入。</p>
-    <p class="foot">本页只提供媒体库的只读浏览，不涉及任何设置或任务操作。</p>
+    <p class="foot">本页只提供媒体库的只读浏览与下载，不涉及任何设置或任务操作。</p>
   </section>
 
-  <section id="list" class="card" hidden>
-    <div class="meta">
-      <span id="meta-root">媒体库</span>
-      <span id="meta-count"></span>
+  <section id="app" hidden>
+    <div class="toolbar">
+      <label class="search" id="search-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-4.3-4.3M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"/>
+        </svg>
+        <input id="search-input" type="search" placeholder="搜索剧集或内容" aria-label="搜索" autocomplete="off">
+        <button id="search-clear" class="clear" type="button" aria-label="清除搜索">×</button>
+      </label>
+      <div class="tabs" role="tablist">
+        <button id="tab-series" role="tab" type="button" aria-selected="true">剧集</button>
+        <button id="tab-items" role="tab" type="button" aria-selected="false">全部内容</button>
+      </div>
     </div>
-    <ul id="entries"></ul>
-    <p id="empty" class="hint" hidden>媒体库里还没有可浏览的内容。</p>
-    <p class="foot"><a id="switch-token" href="#" style="color:var(--accent)">换一个令牌</a></p>
+
+    <div id="crumb" class="crumb" hidden>
+      <button id="crumb-back" class="ghost" type="button">← 返回剧集</button>
+      <span id="crumb-title" class="title"></span>
+      <a id="zip-link" class="dl" href="#" download>打包下载整部</a>
+    </div>
+
+    <div id="grid" class="grid" hidden></div>
+    <ul id="list" class="rows" hidden></ul>
+    <p id="empty" class="hint" hidden>这里还没有可浏览的内容。</p>
+    <p id="loading" class="loading" hidden>正在读取…</p>
+    <p id="load-error" class="err" hidden></p>
+
+    <nav id="pager" class="pager" hidden>
+      <button id="prev" class="ghost" type="button">上一页</button>
+      <span id="page-info" class="info"></span>
+      <button id="next" class="ghost" type="button">下一页</button>
+    </nav>
+
+    <p class="foot"><a id="switch-token" href="#">换一个令牌</a></p>
   </section>
 </main>
 <script>
 (function () {
+  var KEY = 'orighub-share-token';
+  var PAGE_SIZE = 24;
+  var params = new URLSearchParams(location.search);
+  var token = params.get('token') || '';
+  if (!token) {
+    try { token = localStorage.getItem(KEY) || ''; } catch (e) {}
+  }
+
   var gate = document.getElementById('gate');
-  var list = document.getElementById('list');
+  var app = document.getElementById('app');
   var form = document.getElementById('gate-form');
   var input = document.getElementById('token-input');
   var submit = document.getElementById('gate-submit');
   var gateError = document.getElementById('gate-error');
-  var entries = document.getElementById('entries');
+  var grid = document.getElementById('grid');
+  var list = document.getElementById('list');
   var empty = document.getElementById('empty');
-  var metaCount = document.getElementById('meta-count');
-  var params = new URLSearchParams(location.search);
-  var token = params.get('token') || '';
-  var KEY = 'orighub-share-token';
+  var loading = document.getElementById('loading');
+  var loadError = document.getElementById('load-error');
+  var pager = document.getElementById('pager');
+  var pageInfo = document.getElementById('page-info');
+  var prev = document.getElementById('prev');
+  var next = document.getElementById('next');
+  var crumb = document.getElementById('crumb');
+  var crumbTitle = document.getElementById('crumb-title');
+  var crumbBack = document.getElementById('crumb-back');
+  var zipLink = document.getElementById('zip-link');
+  var searchWrap = document.getElementById('search-wrap');
+  var searchInput = document.getElementById('search-input');
+  var searchClear = document.getElementById('search-clear');
+  var tabSeries = document.getElementById('tab-series');
+  var tabItems = document.getElementById('tab-items');
+
+  // 页面状态：view/series/q/page 四件套，别处不再另立一份。
+  var state = { view: 'series', seriesId: null, seriesTitle: '', q: '', page: 1 };
 
   function showGate(withError) {
-    list.hidden = true;
+    app.hidden = true;
     gate.hidden = false;
     gateError.hidden = !withError;
     input.value = '';
@@ -122,66 +215,185 @@
     return (i === 0 ? n : n.toFixed(n >= 10 ? 0 : 1)) + ' ' + u[i];
   }
 
-  var KIND_LABEL = { video: '视频', photo: '图片', audio: '音频' };
-  var PAGE_LIMIT = 500;
+  function humanDuration(ms) {
+    if (typeof ms !== 'number' || ms <= 0) return '';
+    var s = Math.round(ms / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    function p2(v) { return v < 10 ? '0' + v : '' + v; }
+    return h > 0 ? h + ':' + p2(m) + ':' + p2(sec) : m + ':' + p2(sec);
+  }
 
-  function render(data) {
-    var items = (data && data.entries) || [];
-    entries.textContent = '';
-    // 接口一次最多给 500 条；到顶就说「前 500 项」，不谎报成总数。
-    metaCount.textContent = items.length >= PAGE_LIMIT
-      ? '前 ' + PAGE_LIMIT + ' 项'
-      : items.length + ' 项';
-    empty.hidden = items.length > 0;
-    items.forEach(function (it) {
-      var li = document.createElement('li');
-      var a = document.createElement('a');
-      a.className = 'item';
-      a.href = '/s/items/' + encodeURIComponent(it.id) + '/raw?token=' + encodeURIComponent(token);
-      var kind = document.createElement('span');
-      kind.className = 'kind';
-      kind.textContent = KIND_LABEL[it.kind] || '文件';
+  var KIND_LABEL = { video: '视频', photo: '图片', audio: '音频', file: '文件' };
+
+  function itemHref(it) {
+    return '/s/items/' + encodeURIComponent(it.id) + '/raw?token=' + encodeURIComponent(token);
+  }
+
+  function qs(extra) {
+    var parts = ['token=' + encodeURIComponent(token)];
+    if (state.q) parts.push('q=' + encodeURIComponent(state.q));
+    parts.push('page=' + state.page);
+    parts.push('page_size=' + PAGE_SIZE);
+    for (var k in extra) parts.push(k + '=' + encodeURIComponent(extra[k]));
+    return parts.join('&');
+  }
+
+  function setBusy(busy) {
+    loading.hidden = !busy;
+    if (busy) { loadError.hidden = true; }
+  }
+
+  function badge(text) {
+    var s = document.createElement('span');
+    s.className = 'kind';
+    s.textContent = text;
+    return s;
+  }
+
+  function renderSeries(data) {
+    grid.textContent = '';
+    crumb.hidden = true;
+    list.hidden = true;
+    grid.hidden = data.series.length === 0;
+    empty.hidden = data.series.length !== 0;
+    empty.textContent = state.q ? '没有匹配的剧集。' : '媒体库里还没有可浏览的剧集。';
+    data.series.forEach(function (s) {
+      var card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'serie';
       var name = document.createElement('span');
       name.className = 'name';
-      name.textContent = it.title || it.path || ('#' + it.id);
-      a.appendChild(kind);
-      a.appendChild(name);
-      var sizeText = humanSize(it.size);
-      if (sizeText) {
-        var size = document.createElement('span');
-        size.className = 'size';
-        size.textContent = sizeText;
-        a.appendChild(size);
-      }
-      li.appendChild(a);
-      entries.appendChild(li);
+      name.textContent = s.title || ('#' + s.id);
+      var meta = document.createElement('span');
+      meta.className = 'meta';
+      var bits = [];
+      if (s.episode_count) bits.push(s.episode_count + ' 集');
+      if (s.year) bits.push(s.year + ' 年');
+      if (s.video_count && s.video_count !== s.episode_count) bits.push(s.video_count + ' 视频');
+      if (s.photo_count) bits.push(s.photo_count + ' 图片');
+      meta.textContent = bits.join(' · ') || '空';
+      card.appendChild(name);
+      card.appendChild(meta);
+      card.addEventListener('click', function () {
+        state.view = 'items';
+        state.seriesId = s.id;
+        state.seriesTitle = s.title || ('#' + s.id);
+        state.page = 1;
+        load();
+      });
+      grid.appendChild(card);
     });
-    gate.hidden = true;
-    list.hidden = false;
+    syncTabs();
+  }
+
+  function renderItems(data) {
+    grid.hidden = true;
+    list.textContent = '';
+    list.hidden = data.entries.length === 0;
+    empty.hidden = data.entries.length !== 0;
+    empty.textContent = state.q ? '没有匹配的内容。' : '这里还没有可浏览的内容。';
+    if (state.seriesId) {
+      crumb.hidden = false;
+      crumbTitle.textContent = data.series_title || state.seriesTitle || ('#' + state.seriesId);
+      zipLink.href = '/s/series/' + encodeURIComponent(state.seriesId) + '/zip?token=' + encodeURIComponent(token);
+      zipLink.hidden = false;
+    } else {
+      crumb.hidden = true;
+      zipLink.hidden = true;
+    }
+    data.entries.forEach(function (it) {
+      var li = document.createElement('li');
+      if (state.seriesId && (it.season || it.episode_no)) {
+        var num = document.createElement('span');
+        num.className = 'num';
+        num.textContent = 'S' + (it.season || 1) + 'E' + (it.episode_no || 0);
+        li.appendChild(num);
+      }
+      li.appendChild(badge(KIND_LABEL[it.kind] || '文件'));
+      var a = document.createElement('a');
+      a.className = 'name';
+      a.href = itemHref(it);
+      a.textContent = it.title || ('#' + it.id);
+      li.appendChild(a);
+      var extra = [];
+      var dur = humanDuration(it.duration);
+      if (dur) extra.push(dur);
+      var size = humanSize(it.size);
+      if (size) extra.push(size);
+      var sz = document.createElement('span');
+      sz.className = 'size';
+      sz.textContent = extra.join(' · ');
+      li.appendChild(sz);
+      var dl = document.createElement('a');
+      dl.className = 'dl';
+      dl.href = itemHref(it);
+      dl.setAttribute('download', '');
+      dl.textContent = '下载';
+      li.appendChild(dl);
+      list.appendChild(li);
+    });
+    syncTabs();
+  }
+
+  function renderPager(data) {
+    var pages = data.pages || 0;
+    if (pages <= 1) { pager.hidden = true; return; }
+    pager.hidden = false;
+    pageInfo.textContent = '第 ' + data.page + ' / ' + pages + ' 页 · 共 ' + data.total + ' 项';
+    prev.disabled = data.page <= 1;
+    next.disabled = data.page >= pages;
+  }
+
+  function syncTabs() {
+    var seriesActive = state.view === 'series';
+    tabSeries.setAttribute('aria-selected', seriesActive ? 'true' : 'false');
+    tabItems.setAttribute('aria-selected', seriesActive ? 'false' : 'true');
+    searchWrap.classList.toggle('has-value', !!searchInput.value);
   }
 
   function load() {
-    var url = '/s/browse?token=' + encodeURIComponent(token);
+    // 端点唯一：view=series / view=items（+ series 限定即该剧分集）。
+    var base = state.view === 'series' ? '/s/browse?view=series' : '/s/browse?view=items';
+    var extra = state.view === 'items' && state.seriesId ? { series: state.seriesId } : {};
+    var url = base + '&' + qs(extra);
+    setBusy(true);
     return fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' })
       .then(function (res) {
         if (res.status === 401) { throw new Error('unauthorized'); }
+        if (res.status === 404) { throw new Error('gone'); }
         if (!res.ok) { throw new Error('http ' + res.status); }
         return res.json();
       })
       .then(function (data) {
         try { localStorage.setItem(KEY, token); } catch (e) {}
-        render(data);
+        gate.hidden = true;
+        app.hidden = false;
+        if (data.view === 'series') renderSeries(data); else renderItems(data);
+        renderPager(data);
+        setBusy(false);
       })
       .catch(function (err) {
-        if (err && err.message === 'unauthorized') {
+        setBusy(false);
+        var msg = err && err.message;
+        if (msg === 'unauthorized') {
           token = '';
           try { localStorage.removeItem(KEY); } catch (e) {}
           showGate(true);
           return;
         }
-        showGate(false);
-        gateError.hidden = false;
-        gateError.textContent = '暂时读不到内容，请稍后重试。';
+        if (msg === 'gone') {
+          // 剧集被删/内容消失：退回剧集视图，而不是卡在一个不存在的详情页。
+          state.view = 'series';
+          state.seriesId = null;
+          state.page = 1;
+          loadError.textContent = '这一项已经不存在了，已返回剧集列表。';
+          loadError.hidden = false;
+          return;
+        }
+        gate.hidden = true;
+        app.hidden = false;
+        loadError.textContent = '暂时读不到内容，请稍后重试。';
+        loadError.hidden = false;
       });
   }
 
@@ -191,6 +403,7 @@
     if (!v) { showGate(true); return; }
     token = v;
     submit.disabled = true;
+    state.page = 1;
     load().finally(function () { submit.disabled = false; });
   });
 
@@ -199,6 +412,63 @@
     token = '';
     try { localStorage.removeItem(KEY); } catch (err) {}
     showGate(false);
+  });
+
+  var timer = null;
+  function scheduleSearch() {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(function () {
+      state.q = searchInput.value.trim();
+      state.page = 1;
+      load();
+    }, 300);
+  }
+  searchInput.addEventListener('input', function () {
+    searchWrap.classList.toggle('has-value', !!searchInput.value);
+    scheduleSearch();
+  });
+  searchInput.addEventListener('search', function () {
+    // 浏览器原生清除（type=search 的 esc/×）：同步清状态，避免「框空了但列表还筛着」。
+    state.q = '';
+    state.page = 1;
+    searchWrap.classList.remove('has-value');
+    load();
+  });
+  searchClear.addEventListener('click', function () {
+    searchInput.value = '';
+    state.q = '';
+    state.page = 1;
+    searchWrap.classList.remove('has-value');
+    load();
+  });
+
+  tabSeries.addEventListener('click', function () {
+    if (state.view === 'series' && !state.seriesId) return;
+    state.view = 'series';
+    state.seriesId = null;
+    state.page = 1;
+    load();
+  });
+  tabItems.addEventListener('click', function () {
+    if (state.view === 'items' && !state.seriesId) return;
+    state.view = 'items';
+    state.seriesId = null;
+    state.page = 1;
+    load();
+  });
+  crumbBack.addEventListener('click', function () {
+    state.view = 'series';
+    state.seriesId = null;
+    state.page = 1;
+    load();
+  });
+  prev.addEventListener('click', function () {
+    if (state.page > 1) { state.page -= 1; load(); window.scrollTo(0, 0); }
+  });
+  next.addEventListener('click', function () {
+    state.page += 1;
+    load();
+    window.scrollTo(0, 0);
   });
 
   if (token) {

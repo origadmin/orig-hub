@@ -25,9 +25,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{
-    header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION},
+    header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION},
     HeaderMap, StatusCode,
 };
 use axum::middleware::{self, Next};
@@ -38,10 +39,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::firewall::{self, FirewallStatus};
+use crate::zip_stream::{zip_stream, ZipEntry};
 use crate::state::AppState;
 
 const DEFAULT_PORT: u16 = 8080;
 const MAX_EVENTS: usize = 500;
+/// 访客页默认每页条数 / 上限（BUG-1025：分页取代「前 500 项」的自我免责）。
+const DEFAULT_PAGE_SIZE: u32 = 24;
+const MAX_PAGE_SIZE: u32 = 100;
+/// 打包下载一次最多打多少集：防止一次请求把整库拖进来（剧集真实集数远小于此）。
+const MAX_ZIP_ENTRIES: u32 = 2000;
 
 /// 局域网访客真正能看的页面（自包含，无外链）。`/s/` 与 `/s/browse`（浏览器访问）
 /// 都落到它：先给令牌输入框，令牌正确后由页面自己拉 `/s/browse` 的 JSON 渲染列表。
@@ -110,10 +117,12 @@ pub struct ShareState {
     pub cfg: RwLock<ShareConfig>,
     pub events: Mutex<VecDeque<AccessEvent>>,
     server: Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    lan_url: RwLock<Option<String>>,
-    /// 回环地址（127.0.0.1），供本机浏览器直接验证共享是否可访问；不暴露到局域网。
-    local_url: RwLock<Option<String>>,
-    /// 当前真正 bind 成功的**主地址**（用户选定网卡 IP，BUG-1016）。判据是「socket 在监听」
+    /// **唯一**对外地址 `http://<网卡IP>:<port>/s/`（BUG-1026）。
+    ///
+    /// 曾经额外给一个 `127.0.0.1` 地址并标成「本机地址」，但 192.168.x.x 对本机
+    /// 同样可达 —— 两个地址不带来任何可达性，只制造「到底该把哪个发给别人」的歧义。
+    url: RwLock<Option<String>>,
+    /// 当前真正 bind 成功的地址（用户选定网卡 IP，BUG-1016）。判据是「socket 在监听」
     /// 而不是「配置里写了哪个 IP」——配置可以只改了一半、bind 也可能失败。
     bound_addr: RwLock<Option<SocketAddr>>,
     /// Windows 入站放行的真实结局（BUG-1023）。只在监听期间有值：没监听就没有端口可放行。
@@ -137,8 +146,7 @@ impl ShareState {
             cfg: RwLock::new(cfg),
             events: Mutex::new(VecDeque::with_capacity(MAX_EVENTS)),
             server: Mutex::new(Vec::new()),
-            lan_url: RwLock::new(None),
-            local_url: RwLock::new(None),
+            url: RwLock::new(None),
             bound_addr: RwLock::new(None),
             firewall: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
@@ -190,16 +198,7 @@ impl ShareState {
     pub fn status_json(&self) -> Value {
         let cfg = self.cfg_snapshot();
         let listening = self.is_listening();
-        let lan = self
-            .lan_url
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or(None);
-        let local = self
-            .local_url
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or(None);
+        let url = self.url.read().map(|g| g.clone()).unwrap_or(None);
         let listener = if listening {
             Some(json!({
                 "ip": cfg.bind_interface.clone().unwrap_or_default(),
@@ -214,8 +213,8 @@ impl ShareState {
         json!({
             "enabled": listening,
             "listener": listener,
-            "lan_url": if listening { lan } else { None::<String> },
-            "local_url": if listening { local } else { None::<String> },
+            // BUG-1026：只出**一个**地址。本机与局域网用同一个 URL。
+            "url": if listening { url } else { None::<String> },
             "firewall": firewall,
             "last_enabled_at": if last_enabled > 0 { Some(last_enabled) } else { None::<u64> },
             "token_last_rotated_at": if rotated > 0 { Some(rotated) } else { None::<u64> },
@@ -361,8 +360,8 @@ impl ShareState {
     /// 入口先 `stop_listener().await`：await 旧任务真正结束 ⇒ 独占的 TcpListener
     /// 完成 drop ⇒ 端口立即释放，避免 rebind 命中 WSAEADDRINUSE(10048)。
     ///
-    /// 主监听绑用户选定网卡 IP（供局域网）；另绑 `127.0.0.1`（回环，供本机浏览器直接验证，
-    /// 不暴露到局域网）。回环绑定是尽力而为：失败只记录、不阻断局域网共享。
+    /// **只绑一个地址**（BUG-1026）：用户选定的网卡 IP。192.168.x.x 对本机同样可达，
+    /// 再绑一个 `127.0.0.1` 只会让「发哪个地址」变成一个必须回答的问题。
     async fn start_listener(
         &self,
         st: Arc<AppState>,
@@ -370,28 +369,15 @@ impl ShareState {
         port: u16,
     ) -> Result<(), String> {
         self.stop_listener().await;
-        let mut handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-
-        // 主监听：用户选定网卡 IP（必成，失败即整体失败）。
-        let primary_addr = SocketAddr::new(ip, port);
-        let primary_listener = tokio::net::TcpListener::bind(primary_addr)
+        let addr = SocketAddr::new(ip, port);
+        let listener = tokio::net::TcpListener::bind(addr)
             .await
-            .map_err(|e| format!("bind {primary_addr} failed: {e}"))?;
-        handles.push(self.spawn_server(st.clone(), primary_listener));
-
-        // 回环监听：本机验证用；与主监听同端口不同 IP，互不冲突。
-        let lo_addr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port);
-        if lo_addr != primary_addr {
-            match tokio::net::TcpListener::bind(lo_addr).await {
-                Ok(lo_listener) => handles.push(self.spawn_server(st.clone(), lo_listener)),
-                Err(e) => eprintln!("[daemon] share loopback bind {lo_addr} skipped: {e}"),
-            }
-        }
-
+            .map_err(|e| format!("bind {addr} failed: {e}"))?;
+        let handle = self.spawn_server(st, listener);
         *self
             .server
             .lock()
-            .map_err(|_| "share server lock poisoned".to_string())? = handles;
+            .map_err(|_| "share server lock poisoned".to_string())? = vec![handle];
 
         let display_ip = match ip {
             IpAddr::V4(v4) => v4.to_string(),
@@ -401,19 +387,14 @@ impl ShareState {
         // 未带令牌只会拿到空 401 的空白页 —— 用户看到的就是「打不开、没有任何验证窗口」，
         // BUG-1023）。`/s/` 自带令牌输入框，未授权也有画面。
         *self
-            .lan_url
+            .url
             .write()
-            .map_err(|_| "share lan_url lock poisoned".to_string())? =
+            .map_err(|_| "share url lock poisoned".to_string())? =
             Some(format!("http://{display_ip}:{port}/s/"));
-        *self
-            .local_url
-            .write()
-            .map_err(|_| "share local_url lock poisoned".to_string())? =
-            Some(format!("http://127.0.0.1:{port}/s/"));
         *self
             .bound_addr
             .write()
-            .map_err(|_| "share bound_addr lock poisoned".to_string())? = Some(primary_addr);
+            .map_err(|_| "share bound_addr lock poisoned".to_string())? = Some(addr);
         Ok(())
     }
 
@@ -444,8 +425,8 @@ impl ShareState {
 
     /// 带令牌的直达链接：用户点一次就能把地址发给手机，访客不用手抄 32 位令牌。
     pub fn invite_url(&self) -> Option<String> {
-        let lan = self.lan_url.read().ok().and_then(|g| g.clone())?;
-        Some(format!("{lan}?token={}", self.token()))
+        let url = self.url.read().ok().and_then(|g| g.clone())?;
+        Some(format!("{url}?token={}", self.token()))
     }
 
     /// 关闭只读面：abort 全部任务并 **await** 其结束，让独占的 TcpListener 完成
@@ -460,10 +441,7 @@ impl ShareState {
             h.abort();
             let _ = h.await;
         }
-        if let Ok(mut url) = self.lan_url.write() {
-            *url = None;
-        }
-        if let Ok(mut url) = self.local_url.write() {
+        if let Ok(mut url) = self.url.write() {
             *url = None;
         }
         if let Ok(mut a) = self.bound_addr.write() {
@@ -712,6 +690,15 @@ pub async fn share_invite(
     }
 }
 
+/// `GET /api/share/token` —— 显式读取**完整**令牌（BUG-1027）。
+///
+/// `status` 永远只有掩码（防误渲染/误打日志），但「持有者看不到自己的令牌」不是安全，
+/// 是缺失：用户给 A 用完、自己忘了，唯一能拿到值的手段是 rotate —— 而 rotate 会顺手
+/// 让 A 立刻失效。读本端点**不改变**令牌；换新仍是 `POST /api/share/token/rotate` 的职责。
+pub async fn share_read_token(State(st): State<Arc<AppState>>) -> axum::Json<Value> {
+    axum::Json(json!({ "token": st.share.token() }))
+}
+
 /// `POST /api/share/firewall/allow` —— 主动放行（必要时弹一次 UAC），返回写后 status。
 pub async fn share_firewall_allow(
     State(st): State<Arc<AppState>>,
@@ -734,6 +721,8 @@ pub fn management_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>>
             get(share_get_config).put(share_put_config),
         )
         .route("/api/share/token/rotate", post(share_rotate_token))
+        // 显式读取完整令牌（只读，不换新）。BUG-1027。
+        .route("/api/share/token", get(share_read_token))
         .route("/api/share/access-events", get(share_access_events))
         // 带令牌的直达链接（用户主动索取才回显，status 里永远只有掩码）。
         .route("/api/share/invite", post(share_invite))
@@ -751,6 +740,7 @@ fn readonly_router(st: Arc<AppState>) -> Router {
         .route("/s", get(share_page))
         .route("/s/", get(share_page))
         .route("/s/browse", get(share_browse))
+        .route("/s/series/:id/zip", get(share_series_zip))
         .route(
             "/s/items/:id/raw",
             get(share_item_raw).head(share_item_raw),
@@ -895,11 +885,25 @@ impl ShareState {
 
 #[derive(Debug, Deserialize)]
 pub struct BrowseQuery {
-    pub path: Option<String>,
+    /// `series`（默认）= 按剧集浏览；`items` = 条目列表（可限定某剧集的分集）。
+    pub view: Option<String>,
+    /// 搜索词：标题子串，大小写不敏感。
+    pub q: Option<String>,
+    /// 1-based 页码。
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+    /// `view=items` 时只看该剧集的分集。
+    pub series: Option<i64>,
 }
 
-/// `GET /s/browse?path=` —— 浏览允许根内的可播条目。
-/// 只回 JSON（条目 id/标题/类型/大小），不含设置/任务/TG 信息。
+/// `GET /s/browse` —— 访客站的**唯一**数据出口（BUG-1025）。
+///
+/// 三种读法（同一端点，用 `view` / `series` 区分）：
+///  - `view=series`（默认）：剧集分页 + 搜索剧名；
+///  - `view=items&series=<id>`：某部剧的分集（按季/集号正序）；
+///  - `view=items`：全库条目分页 + 搜索标题。
+///
+/// 分页是**服务端**的（`total`/`pages` 由同一谓词 count 得出），不是「取 500 条再糊」。
 async fn share_browse(
     State(st): State<Arc<AppState>>,
     Query(q): Query<BrowseQuery>,
@@ -908,57 +912,241 @@ async fn share_browse(
     if !cfg.allowed_roots.iter().any(|r| r == "library") {
         return Err(StatusCode::NOT_FOUND);
     }
-    // path 只作为展示/筛选提示，**绝不**用于拼绝对路径（BUG-420/421/772：
-    // 磁盘路径一律由 store 的受管根派生）。越界检查在这里做，避免路径穿越。
-    let raw = q.path.unwrap_or_default();
-    if raw.contains("..") || raw.contains('\\') || raw.starts_with('/') {
-        return Err(StatusCode::NOT_FOUND);
-    }
     let ms = st
         .media_state
         .as_ref()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
 
-    let query = orig_media::media::ItemQuery {
+    let page = q.page.unwrap_or(1).max(1);
+    let page_size = q
+        .page_size
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+        .clamp(1, MAX_PAGE_SIZE);
+    let needle = q.q.unwrap_or_default().trim().to_string();
+
+    if q.view.as_deref() == Some("items") {
+        let iq = orig_media::media::ItemQuery {
+            has_bytes: true,
+            q: if needle.is_empty() {
+                None
+            } else {
+                Some(needle.clone())
+            },
+            series_id: q.series,
+            limit: page_size,
+            offset: (page - 1) * page_size,
+            sort: Some(if q.series.is_some() {
+                "episode".to_string()
+            } else {
+                "recent".to_string()
+            }),
+            ..Default::default()
+        };
+        let total = ms
+            .store
+            .count_media_items(&iq)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let items = ms
+            .store
+            .list_media_items(&iq)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let entries: Vec<Value> = items
+            .into_iter()
+            .map(|it| {
+                json!({
+                    "id": it.id,
+                    "title": it.title,
+                    "kind": it.kind,
+                    "size": it.size,
+                    "duration": it.duration,
+                    "series_id": it.series_id,
+                    "season": it.series_season,
+                    "episode_no": it.series_episode_no,
+                })
+            })
+            .collect();
+        // 剧集标题只在「进了某部剧」时给（列表顶部要显示「← 返回 · 剧名」）。
+        let series_title = match q.series {
+            Some(id) => ms
+                .store
+                .get_series(id)
+                .await
+                .ok()
+                .flatten()
+                .map(|d| d.series.title),
+            None => None,
+        };
+        return Ok(axum::Json(json!({
+            "view": "items",
+            "q": needle,
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "pages": pages_of(total, page_size),
+            "series_id": q.series,
+            "series_title": series_title,
+            "entries": entries,
+        })));
+    }
+
+    // 默认：剧集视图。剧集表不大（数百部），内存过滤 + 切片足够，且能一次拿全集计数。
+    let all = ms
+        .store
+        .list_series()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let needle_lc = needle.to_lowercase();
+    let mut rows: Vec<_> = all
+        .into_iter()
+        // 只列**库里有内容**的剧集：0 集剧集在访客侧点了也是空页，属于假入口。
+        .filter(|s| s.video_count + s.photo_count > 0)
+        .filter(|s| needle_lc.is_empty() || s.title.to_lowercase().contains(&needle_lc))
+        .collect();
+    rows.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    let total = rows.len() as i64;
+    let start = ((page - 1) * page_size) as usize;
+    let series: Vec<Value> = rows
+        .into_iter()
+        .skip(start)
+        .take(page_size as usize)
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "title": s.title,
+                "year": s.year,
+                "episode_count": s.episode_count,
+                "video_count": s.video_count,
+                "photo_count": s.photo_count,
+            })
+        })
+        .collect();
+    Ok(axum::Json(json!({
+        "view": "series",
+        "q": needle,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "pages": pages_of(total, page_size),
+        "series": series,
+    })))
+}
+
+fn pages_of(total: i64, page_size: u32) -> i64 {
+    if total <= 0 {
+        0
+    } else {
+        (total + page_size as i64 - 1) / page_size as i64
+    }
+}
+
+/// `GET /s/series/:id/zip` —— 整部剧**一个文件**下载（BUG-1025）。
+///
+/// 流式 ZIP（store，无压缩）：不落临时文件、不重编码，边读边发。
+/// 这里只打包**磁盘上真有字节**的分集；`file_path` 为空（未缓存）的集不参与，
+/// 避免下载到一个 0 字节的假文件。
+async fn share_series_zip(
+    State(st): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Response, StatusCode> {
+    let ms = st
+        .media_state
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let detail = ms
+        .store
+        .get_series(id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let title = detail.series.title.clone();
+
+    let iq = orig_media::media::ItemQuery {
         has_bytes: true,
-        limit: 500,
+        series_id: Some(id),
+        limit: MAX_ZIP_ENTRIES,
+        offset: 0,
+        sort: Some("episode".to_string()),
         ..Default::default()
     };
     let items = ms
         .store
-        .list_media_items(&query)
+        .list_media_items(&iq)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let prefix = raw.trim_matches('/');
-    let mut entries: Vec<Value> = Vec::new();
+    let lib_root = ms.store.library_root().await;
+    let download_root = ms.store.download_root().await;
+    let mut entries: Vec<ZipEntry> = Vec::new();
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
     for it in items {
-        // 只暴露有本地字节的条目（共享的是「库里的内容」，不是 TG 来源引用）。
         let Some(fp) = it.file_path.as_deref() else {
             continue;
         };
-        let rel = fp.replace('\\', "/");
-        if !prefix.is_empty() && !rel.starts_with(prefix) {
+        let Some(path) = orig_media::cache::resolve_managed_path(&download_root, &lib_root, fp)
+        else {
+            continue;
+        };
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if size == 0 {
             continue;
         }
-        entries.push(json!({
-            "id": it.id,
-            "title": it.title,
-            "kind": it.kind,
-            "size": it.size,
-            "path": rel,
-        }));
+        let ext = std::path::Path::new(fp)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("bin")
+            .to_string();
+        let stem = match (it.series_season, it.series_episode_no) {
+            (Some(s), Some(e)) => format!("S{s:02}E{e:02} - {}", it.title),
+            (_, Some(e)) => format!("E{e:02} - {}", it.title),
+            _ => it.title.clone(),
+        };
+        // zip 内同名会互相覆盖：标题重复时补 id 后缀（不去重就会「下载完少一集」）。
+        let mut name = format!("{stem}.{ext}");
+        let mut n = 2;
+        while !used.insert(name.clone()) {
+            name = format!("{stem} ({n}).{ext}");
+            n += 1;
+        }
+        entries.push(ZipEntry { name, path, size });
     }
-    entries.sort_by(|a, b| {
-        a.get("path")
-            .and_then(|v| v.as_str())
-            .cmp(&b.get("path").and_then(|v| v.as_str()))
-    });
-    Ok(axum::Json(json!({
-        "root": "library",
-        "path": prefix,
-        "entries": entries,
-    })))
+    if entries.is_empty() {
+        // 一部剧一条字节都没有 = 下不了。给 404 而不是一个空 zip（空包会让用户以为下成功了）。
+        return Err(StatusCode::NOT_FOUND);
+    }
+
+    let filename = format!("{title}.zip");
+    let stream = zip_stream(entries);
+    let body = Body::from_stream(stream);
+    Ok((
+        StatusCode::OK,
+        [
+            (CONTENT_TYPE, "application/zip".to_string()),
+            (
+                CONTENT_DISPOSITION,
+                format!("attachment; filename*=UTF-8''{}", pct_encode(&filename)),
+            ),
+            (CACHE_CONTROL, "no-store".to_string()),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+/// RFC 3986 的路径段百分号编码（只保留 unreserved）：中文剧名进
+/// `Content-Disposition` 的 `filename*=UTF-8''` 必须编码，否则头会变成乱码/被截断。
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -969,8 +1157,7 @@ impl ShareState {
             cfg: RwLock::new(cfg),
             events: Mutex::new(VecDeque::new()),
             server: Mutex::new(Vec::new()),
-            lan_url: RwLock::new(None),
-            local_url: RwLock::new(None),
+            url: RwLock::new(None),
             bound_addr: RwLock::new(None),
             firewall: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
@@ -984,7 +1171,7 @@ impl ShareState {
 mod tests {
     use super::*;
 
-    /// 规格 §7 判据 2：默认必须关闭，且不泄露 listener / lan_url / 完整令牌。
+    /// 规格 §7 判据 2：默认必须关闭，且不泄露 listener / 地址 / 完整令牌。
     #[test]
     fn default_status_is_off_and_never_leaks_token() {
         let st = ShareState::for_test(ShareConfig {
@@ -994,9 +1181,8 @@ mod tests {
         let s = st.status_json();
         assert_eq!(s["enabled"], false);
         assert!(s["listener"].is_null());
-        assert!(s["lan_url"].is_null());
-        // BUG-1016：回环地址同样只在真正监听时才有值——「配置里写着端口」不算。
-        assert!(s["local_url"].is_null());
+        // BUG-1026：地址同样只在真正监听时才有值——「配置里写着端口」不算。
+        assert!(s["url"].is_null());
         assert_eq!(s["token_mask"], "••••••••cdef");
         assert!(s.get("token").is_none());
         assert!(!s.to_string().contains("0123456789abcdef"));
@@ -1122,14 +1308,14 @@ mod tests {
         assert!(SHARE_PAGE.contains("id=\"gate-form\""), "page must render a token form");
         assert!(SHARE_PAGE.contains("id=\"token-input\""), "page must have a token input");
         assert!(
-            SHARE_PAGE.contains("/s/browse?token="),
-            "page must call the JSON endpoint with the token"
+            SHARE_PAGE.contains("/s/browse?view="),
+            "page must call the JSON browse endpoint (with token in qs)"
         );
         // 页面不许把令牌写死在 HTML 里（它是公开资源）。
         assert!(!SHARE_PAGE.contains("__TOKEN__"));
     }
 
-    /// 只有真正在监听时才有「可用的地址」：未监听时 lan/local/invite/
+    /// 只有真正在监听时才有「可用的地址」：未监听时 url / invite /
     /// firewall 一律为空，绝不返回一个打开是空白的链接。
     #[test]
     fn invite_and_firewall_only_exist_while_listening() {
@@ -1140,22 +1326,52 @@ mod tests {
         assert!(st.invite_url().is_none());
         let s = st.status_json();
         assert!(s["firewall"].is_null());
-        assert!(s["lan_url"].is_null());
+        assert!(s["url"].is_null());
     }
 
-    /// 地址必须指向**页面**（`/s/`），不是 JSON 接口 `/s/browse`。
-    /// 这条断言防的是「把接口地址当页面发给用户」的复发。
+    /// 地址必须指向**页面**（`/s/`），不是 JSON 接口 `/s/browse`；
+    /// 且只有**一个**地址（BUG-1026：不再区分「局域网 / 本机」）。
     #[test]
     fn public_urls_point_at_the_page_not_the_json_api() {
         let st = ShareState::for_test(ShareConfig::default());
-        *st.lan_url.write().unwrap() = Some("http://192.0.2.10:18088/s/".into());
-        *st.local_url.write().unwrap() = Some("http://127.0.0.1:18088/s/".into());
+        *st.url.write().unwrap() = Some("http://192.0.2.10:18088/s/".into());
         let s = st.status_json();
         // status 未监听时被屏蔽，这里直接看 invite_url 拼装是否基于页面地址。
         let invite = st.invite_url().expect("invite");
         assert!(invite.starts_with("http://192.0.2.10:18088/s/?token="), "{invite}");
         assert!(!invite.contains("/s/browse"), "{invite}");
-        assert!(s["lan_url"].is_null(), "未监听不得回显地址");
+        assert!(s["url"].is_null(), "未监听不得回显地址");
+        // 反向证伪：状态里不得再出现第二地址字段（旧 local_url 的残留就是回归）。
+        assert!(s.get("local_url").is_none(), "不得再有本机/局域网双地址");
+        assert!(s.get("lan_url").is_none(), "地址字段已统一为 url");
+    }
+
+    /// BUG-1025 结构判据：访客页必须是**分页 + 搜索 + 剧集浏览 + 打包下载**的站点，
+    /// 不是「一屏平铺列表」。断言钉在页面真实用到的端点与控件 id 上。
+    #[test]
+    fn share_page_has_paging_search_series_and_zip() {
+        for needle in [
+            "id=\"search-input\"",
+            "id=\"pager\"",
+            "/s/browse?view=series",
+            "/s/browse?view=items",
+            "/s/series/",
+            "/zip",
+        ] {
+            assert!(SHARE_PAGE.contains(needle), "page must contain {needle}");
+        }
+        // 旧的「前 500 项」自我免责文案不得复活。
+        assert!(!SHARE_PAGE.contains("前 500"));
+    }
+
+    /// BUG-1026 反向证伪：`start_listener` 只绑一个 socket。
+    /// 判据是源码结构（不能靠跑网络单测）：出现第二个 bind 即回归。
+    /// 用 `concat!` 拼出待查串，避免断言自身把计数撑到 2（恒红 = 无牙）。
+    #[test]
+    fn single_listener_only() {
+        let src = include_str!("share.rs");
+        let binds = src.matches(concat!("TcpListener", "::bind")).count();
+        assert_eq!(binds, 1, "share must bind exactly one listener, got {binds}");
     }
 }
 
