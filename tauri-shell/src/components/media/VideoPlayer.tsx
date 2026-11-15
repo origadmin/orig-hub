@@ -121,7 +121,15 @@ export interface VideoPlayerProps {
    * 粒度由 `sequenceLength` 决定，见 `specs/feature-playback-loop.md §6`。
    */
   loopMode?: boolean
-  /** 本次打开的播放序列长度：1 = 单独进入（回本条开头），>1 = 多选进入（末尾回第 1 条）。 */
+  /**
+   * 本次**播放队列**长度：1 = 非多选进入（循环 = 回本条开头），
+   * `>1` = 多选进入（循环 = 段间推进 + 末尾回队列首）。
+   *
+   * **不是**调用方给的浏览范围长度（BUG-1036）：媒体库点单个剧集卡片会把序列扩容成整部
+   * 可播链，拿浏览链长度当「多选」会让单条播放被判成序列播放 ⇒ 点循环播完跳下一集。
+   * 调用方读「本次是否多选进入」（`viewer.continuous`）来给值，规格见
+   * `specs/feature-playback-loop.md §6`。
+   */
   sequenceLength?: number
   /** 控制条循环开关回调；未传则不渲染开关。 */
   onToggleLoop?: () => void
@@ -2759,8 +2767,10 @@ export function VideoPlayer({
     // BUG-837：播放完成的唯一持久化落点 —— 此前 onVideoEnded 只做 UI 收尾，
     // 「整段放完仍显示未缓存」的状态漂移由此打通（fire-and-forget，失败静默）。
     if (itemId != null) void markMediaCacheStatus(itemId)
-    // BUG-996：单独进入（序列长度 1）时循环 = 本条从头重播。放在 BUG-837 落点之后、
+    // BUG-996：非多选进入（播放队列长度 1）时循环 = 本条从头重播。放在 BUG-837 落点之后、
     // nextUp 分支之前，保证「播完写回」照常发生，且不误触发下一集 / 序列回绕。
+    // BUG-1036：队列长度由调用方按 `viewer.continuous` 给，不是浏览链长度 —— 否则
+    // 「点单个剧集卡片开循环」会被判成序列播放，播完跳下一集。
     if (loopMode && sequenceLength <= 1) {
       const v = videoRef.current
       if (v) {
@@ -2777,8 +2787,9 @@ export function VideoPlayer({
       }
       return
     }
-    // BUG-996：循环开启时优先于 autoPlayNext —— 多选序列段间仍照旧连播。
-    // 序列末尾（nextUp 为 null）落到 onEnded，由 MediaViewer 回到同类可播链首。
+    // BUG-1036：走到这里只可能是**多选序列**（非多选已在上面 loopMode 分支 return）。
+    // `|| loopMode` = 多选开循环时段间照旧推进（循环优先于 autoPlayNext）；
+    // 序列末尾（nextUp 为 null）落到 onEnded，由 MediaViewer 回到可播链首。
     if (nextUp && (autoPlayNext || loopMode)) {
       onPlayNext?.()
       return
@@ -3564,8 +3575,9 @@ export function VideoPlayer({
                 )}
               </div>
 
-              {/* BUG-996：循环模式开关。单独进入回本条开头，多选进入序列末尾回第 1 条；
-                  粒度由 sequenceLength 决定，规格见 specs/feature-playback-loop.md §6。 */}
+              {/* BUG-996：循环模式开关。非多选 = 回本条开头；多选 = 段间推进、末尾回队列首。
+                  BUG-1036：粒度由 `sequenceLength`（**播放队列**长度，非浏览链长度）决定，
+                  规格见 specs/feature-playback-loop.md §6。 */}
               {onToggleLoop ? (
                 <button
                   type="button"

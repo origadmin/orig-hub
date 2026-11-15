@@ -395,10 +395,12 @@ export function MediaViewer(props: {
   }
 
   /**
-   * BUG-996：序列末尾的边界行为 —— 循环整段。
+   * BUG-996：**多选序列**末尾的边界行为 —— 循环整段。
    *
-   * 单条循环由 `VideoPlayer` 内部完成（`sequenceLength <= 1` 分支直接 return，
-   * 根本不会调用 `onEnded`），`play()` 被拒时才经 `onReplaySelf` 走重挂载。
+   * 非多选（`continuous` 缺省）的循环由 `VideoPlayer` 内部完成（`sequenceLength === 1`
+   * 分支直接 return，根本不会调用 `onEnded`），`play()` 被拒时才经 `onReplaySelf` 走重挂载。
+   * BUG-1036：这里能被执行的前提就是「多选进入」—— 队列长度由 `continuous` 决定，
+   * 所以 `playChain.length` 只在这个分支里当回绕目标用，不再冒充「是否多选」的判据。
    *
    * 复报修复：**先递增 `replayNonce` 强制重挂载，再按需把 index 指回链首**。
    * 只做 `goTo(first)` 曾实测失败（store index 已变、`<video>` 旧源且 paused），
@@ -985,10 +987,17 @@ export function MediaViewer(props: {
               nextUp={nextUp}
               /* BUG-444：连播推进走 `autoNext`（可播子集）；`›` 按钮与 ←/→ 仍是全量组。 */
               onPlayNext={() => autoNext && goTo(autoNext)}
-              /* BUG-996：循环模式。粒度 = 同类可播链长度，末尾回链首；
-                 默认关 ⇒ 现行 `ended` 链一字不改。见 specs/feature-playback-loop.md §6。 */
+              /* BUG-996：循环模式。默认关 ⇒ 现行 `ended` 链一字不改。
+                 BUG-1036（用户 2026-11-15 报「非多选播放点循环，播完跳到下一个视频」）：
+                 粒度必须是**本次是否多选进入**（`continuous`），不是浏览链长度。
+                 媒体库点**单个**剧集卡片时 `playItems` 会把播放序列扩容成整部可播链
+                 （`MediaLibraryPanel.tsx` 的 `openViewer({items: playable})`），若拿
+                 `playChain.length` 当「多选」，单条播放就被判成序列播放 ⇒ 开循环后
+                 播完走 `onPlayNext` 跳下一集 —— 「循环」被实现成了「连播」。
+                 非多选 ⇒ 1（回本条）；多选 ⇒ 链长（段间推进 + 末尾回链首）。
+                 见 specs/feature-playback-loop.md §6。 */
               loopMode={loopMode}
-              sequenceLength={playChain.length}
+              sequenceLength={continuous ? playChain.length : 1}
               onToggleLoop={toggleLoop}
               onReplaySelf={replaySelf}
               onEnded={onSequenceEnd}
