@@ -31,16 +31,26 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 
 ## 1. 模块定位与边界
 
-- **职责**：给「本次打开的播放序列」加一个可切换的循环模式，按序列长度决定粒度。
+- **职责**：给「本次打开的播放」加一个可切换的循环模式，按**本次是否多选进入**决定粒度：
+  非多选 = 当前这一条重复；多选 = 队列推进 + 末尾回队列首。
 - **不做什么**：不改投递形态（`/raw` 仍默认）、不改 `setActiveSrc` 切源链（BUG-715）、
   不新增播放入口、不改写 `ui-entries.md 的段间契约两行（collection-player-video / virtual-ohc-player-video）` 的段间契约、不引入第二个序列真源。
-- **单一真源**：序列长度 = `MediaViewer` 派生的**同类可播链** `group.filter(hasBytes !== false)`
-  （与 `autoNext` 同源，见 `MediaViewer.tsx:341-364`）；两个合集播放器各自以 `count`（段/集数）
-  为同源等价物。粒度**不靠开关类型、不靠 URL、不靠 `chatId` 猜**。
-  **为什么不取 `items.length`**（2026-11-14 实现前复核）：`items` 是调用方给的浏览范围，各入口含义不同 ——
-  媒体库「查看」是 `[item]`、剧集页 `playItems` 是整部剧集可播项、TG `openPlayable` 是
-  `playbackSequence` 的相册单元；且可能混入图片（`modeOf` 分流）与无字节项（BUG-540/444）。
-  拿它当序列长度会把「单独进入」误判成多选、把循环回绕目标指向一个根本不会播放的条目。
+- **单一真源**：
+  - **粒度**（是否序列循环）= `viewer.continuous`（`store.openViewer` 字段）。它是产品里
+    **唯一**的「多选播放」信号：只有 `MediaLibraryPanel.playSelectedEpisodes`（勾选多集后播放）
+    传 `true`，且该函数注释明确「这里传进来的 `itemIds` 就是播放序列，不再经 `playItems` 扩容」。
+  - **回绕目标**（多选时才用到）= `MediaViewer` 派生的**同类可播链**
+    `group.filter(hasBytes !== false)`（与 `autoNext` 同源，见 `MediaViewer.tsx:341-364`）；
+    两个合集播放器各自以 `count`（段/集数）为同源等价物。
+  - 粒度**不靠开关类型、不靠 URL、不靠 `chatId` 猜、不靠范围长度推断**。
+  - **为什么不取 `items.length`**（2026-11-14 实现前复核）：`items` 是调用方给的浏览范围，各入口含义不同 ——
+    媒体库「查看」是 `[item]`、剧集页 `playItems` 是整部剧集可播项、TG `openPlayable` 是
+    `playbackSequence` 的相册单元；且可能混入图片（`modeOf` 分流）与无字节项（BUG-540/444）。
+    拿它当序列长度会把「单独进入」误判成多选、把循环回绕目标指向一个根本不会播放的条目。
+  - **为什么也不能取「同类可播链长度」**（BUG-1036，2026-11-15 用户实证）：`playItems`
+    点**单个**剧集卡片时会把播放序列**扩容成整部剧集**的可播项，于是「单条播放」的链长 = N（几十集）。
+    用链长当「是否多选」⇒ 非多选点循环被判成序列循环 ⇒ 播完 `onPlayNext()` 跳下一集，
+    「循环」被实现成「连播」。**判据必须读「本次怎么进来的」，不能读「范围有多大」。**
 - **分层归属**：shell 表现层，无 engine 改动、无新增端点、无持久化。
 
 ## 2. 状态显示清单（四要件之一）
@@ -67,7 +77,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 | 字段 | 类型 | 含义 | 缺省语义 |
 |---|---|---|---|
 | `loopMode?` | `boolean` | 循环模式是否开启 | `false` ⇒ **现行 `ended` 链一字不改** |
-| `sequenceLength?` | `number` | 本次打开的序列长度 | `1` ⇒ 单独进入 |
+| `sequenceLength?` | `number` | 本次**播放队列**长度（多选 = 所选条数；非多选 = 1） | `1` ⇒ 非多选进入（循环 = 回本条） |
 | `onToggleLoop?` | `() => void` | 控制条开关回调 | 未传 ⇒ 不渲染开关 |
 | `onReplaySelf?` | `() => void` | `play()` 被拒时的重挂载兜底 | 未传 ⇒ 只记失败，不强制重挂载 |
 
@@ -75,12 +85,15 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 
 1. `setIsPlaying(false)` + `markMediaCacheStatus(itemId)`（BUG-837 落点**保持不变**）。
 2. `loopMode && sequenceLength <= 1` ⇒ `currentTime = 0` + `play()`，**直接 return**（不进
-   `nextUp` / `onEnded`）。`play()` 的 Promise **必须接 `.catch`**：拒绝或抛错时调
+   `nextUp` / `onEnded`）。这里的 `sequenceLength === 1` 语义是「**非多选进入**」
+   （含「点单个剧集卡片被 `playItems` 扩容成整部可播链」这种范围很长但仍是单条进入的场景，BUG-1036），
+   不是「浏览链只有一条」。`play()` 的 Promise **必须接 `.catch`**：拒绝或抛错时调
    `onReplaySelf()` 让父组件改 `key` 重挂载（`autoPlay` 起播）。裸 `void v.play()` 在
    WebView2 的 `ended` 处理器里被拒会静默停在 0:00，即用户复报的「停止了」。
-3. `nextUp && (autoPlayNext || loopMode)` ⇒ `onPlayNext()`（循环开启时优先于 `autoPlayNext`）。
-4. 否则 `onEnded()`：`MediaViewer` 在 `loopMode` 时**先递增 `replayNonce` 强制重挂载**，
-   再按需 `goTo(playChain[0])`。
+3. `nextUp && (autoPlayNext || loopMode)` ⇒ `onPlayNext()`。**只在多选序列可达**
+   （非多选已在第 2 步 return）：多选开循环 = 段间照旧推进，循环优先于 `autoPlayNext`。
+4. 否则 `onEnded()`：只属多选序列末尾，`MediaViewer` 在 `loopMode` 时**先递增 `replayNonce`
+   强制重挂载**，再按需 `goTo(playChain[0])`。
    **为什么不能只 `goTo`**（2026-11-14 复报实测）：`goTo` 只写 store 的 `index`，
    换源 / 起播依赖整棵子树提交；CDP 真栈 B 场景实测 `viewer.index` 1→0 成功，
    但 `<video>` 仍是旧源、`currentTime=0`、`paused=true` ⇒ 用户看到「停止」。
@@ -110,8 +123,9 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 
 ## 6. 状态语义与判据
 
-1. **粒度判据**：`sequenceLength === 1`（= 同类可播链长度）⇒ 回本条 `currentTime=0`；
-   `> 1` ⇒ 段间照旧推进、末尾回 `playChain[0]`。
+1. **粒度判据**：`MediaViewer` 传 `sequenceLength = continuous ? playChain.length : 1`。
+   `continuous`（多选播放）是**唯一**判据；非多选 ⇒ `1` ⇒ 回本条 `currentTime=0`，
+   **永不 `onPlayNext`**（浏览范围多长都一样）；多选 ⇒ 段间照旧推进、末尾回 `playChain[0]`。
 2. **优先级**：循环开启 > `autoPlayNext`（显式用户选择优先）；循环关闭时 `autoPlayNext` 语义完全不变。
 3. **默认关闭**：不开启时所有 `ended` 分支与改动前逐字等价 ⇒ BUG-488 / 837 / 428 零回归。
 4. **不变量**：播放唯一入口 `store.openViewer` → `MediaViewer` → `media/VideoPlayer`；
@@ -126,9 +140,12 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 
 ## 7. 验收判据
 
-- **正向 1（单独）**：只打开 1 个视频、开启循环、播到 `ended` ⇒ `currentTime ≈ 0` 且继续播放，
-  不触发 `onPlayNext`，`markMediaCacheStatus` 仍被调用。
-- **正向 2（多选）**：打开 N>1 条可播项、开启循环 ⇒ 第 1..N-1 条播完照旧进下一条，
+- **正向 1（非多选）**：打开 1 个视频（`continuous` 缺省）、开启循环、播到 `ended` ⇒
+  `currentTime ≈ 0` 且继续播放，不触发 `onPlayNext`，`markMediaCacheStatus` 仍被调用。
+  **同类必须一起算**（BUG-1036）：从媒体库点**单个**剧集卡片（`playItems` 把序列扩容成整部
+  N 集可播链、但不传 `continuous`）也是非多选 ⇒ 播完必须留在本条，`viewer.index` 不变、
+  `<video>` 的 `currentSrc` 不变、不换集。
+- **正向 2（多选，`continuous: true`）**：打开 N>1 条可播项、开启循环 ⇒ 第 1..N-1 条播完照旧进下一条，
   第 N 条播完回到**可播链第 1 条**从头播；混入的图片 / 无字节项不进循环序列。
 - **正向 3（默认关）**：不开循环时 `ended` 行为与改动前逐项一致。
 - **反向证伪（必须 FAIL + exit 1）**：
@@ -155,11 +172,15 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
   任何一组仍全绿即脚本自身 exit 1。已登记 `MANIFEST.md`（S2）。
 - **CDP 真栈判据（2026-11-14 复报后新增，必须真跑）**：dev 5180 + 真实 `<video>` +
   **自然 `ended`**（把 `currentTime` 推到 `duration-0.6`，有界等待「等它发生」而非固定
-  sleep），三场景各自断言：**排除**隐藏的下一集预载 `<video data-testid="next-episode-preload">`
+  sleep），四场景各自断言：**排除**隐藏的下一集预载 `<video data-testid="next-episode-preload">`
   （它排在真实播放器前，选错元素会把「回绕后正在播」误判成「停住」）：
-  A `items=1` 开循环 ⇒ `currentTime<0.5` 且 `paused=false`；
-  B `items=2, index=1` 开循环 ⇒ 回绕后真实 `<video>` 的 `src` 变为链首条目、`paused=false`
-  （**不是**只看 `viewer.index`）；C 默认关 ⇒ 停在末尾，零回归。
+  A `items=1, continuous 缺省` ⇒ `currentTime<0.5` 且 `paused=false`、`index` 不变；
+  B `items=2, index=1, continuous: true` ⇒ 回绕后真实 `<video>` 的 `src` 变为链首条目、
+  `paused=false`、`index` 回 0（**不是**只看 `viewer.index`）；
+  C `items=2, index=0, continuous: true` ⇒ 段间推进到 `index=1` 且 `paused=false`；
+  D `items=2, index=0, **continuous 缺省**` ⇒ **留在本条**：`index` 仍 0、`currentSrc` 不变、
+  `paused=false` 且 `currentTime>0`（BUG-1036 的判据 —— 这一条在旧判据下必红）。
+  多选场景必须**显式传 `continuous: true`**：用 `items.length` 冒充「多选」正是 BUG-1036 的成因。
   本判据已抽成 `tauri-shell/verify/verify_bug996_loop_runtime.cjs`（常态三场景 PASS + exit 0；
   `--teeth` 不开循环 ⇒ `resumed=false` ⇒ FAIL + exit 1），已登记 `MANIFEST.md`。
 - **本轮门禁实测**：`npx tsc --noEmit` exit 0；`check-docs.py --fix` `design=75 fail=0`；
@@ -174,5 +195,6 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 |---|---|---|
 | 2026-11-14 | 初版：按用户裁定把循环定义为序列末尾边界行为；默认关、循环优先于 `autoPlayNext` | BUG-996 阶段评论（撤销冲突判定）；`VideoPlayer.tsx:2724-2734`、`CollectionPlayer.tsx:91-93`、`VirtualOhcPlayer.tsx:94-96` |
 | 2026-11-14 | **判据勘误**：粒度真源由 `items.length` 改为 `MediaViewer` 派生的同类可播链（与 `autoNext` 同源），回绕目标由 `items[0]` 改为 `playChain[0]`；补「失败不回绕」边界 | 实现前复核各 `openViewer` 调用：`MediaLibraryPanel.tsx:1077/:1083/:1265/:2051`、`TgPanel.tsx:1770/:1777` —— `items` 是浏览范围，含图片与无字节项（BUG-540 / BUG-444） |
+| 2026-11-15 | **判据二次勘误（BUG-1036）**：粒度真源由「同类可播链长度」改为 `viewer.continuous`（多选播放的唯一信号）；`MediaViewer` 传 `sequenceLength={continuous ? playChain.length : 1}`。旧判据会把「点单个剧集卡片（`playItems` 扩容成整部）」误判成多选 ⇒ 点循环播完跳下一集 = 把循环实现成连播。运行期验收扩为四场景（新增 D：`items=2` 但 `continuous` 缺省 ⇒ 必须留在本条），B/C 显式传 `continuous: true` 并补 `index` 断言 | 用户 2026-11-15「非多选播放情况下,点击循环播放,播完后跳到了下一步视频,这个讨论的规范需求完全不同」；`verify_bug996_loop_runtime.cjs` 四场景、`verify_bug996_loop.cjs` 静态断言同步 |
 | 2026-11-14 | 落地：主播放器 / `MediaViewer` / 两个合集播放器接线、双语文案、三个 UI 入口登记、静态验收脚本入 `MANIFEST.md` | `verify_bug996_loop.cjs` 常态 10/10、`--teeth` 6/6 真实子进程 FAIL + exit 1；`npx tsc --noEmit` exit 0 |
 | 2026-11-14 | **复报修复（收尾）**：① MediaViewer 回绕 `replayNonce` 强制重挂载 + `key` 变化；② 单条 `play()` 接 `.catch` → `onReplaySelf` 重挂载兜底；③ `NO_PLAYED_SEGMENTS` 稳定空数组消除 `Maximum update depth exceeded` 渲染风暴（HEAD 实测 A2/B28/C54 → 修复 0/0/0）；④ 两合集播放器补 `onCanPlay` 换源自愈兜底（`VideoPlayer.tryAutoplay` 同源）；⑤ 抽 CDP 真栈判据为 `verify_bug996_loop_runtime.cjs`，静态脚本扩 C1–C13 + 八组 teeth | 用户「开循环,播放完成后停止了」；CDP 真栈三场景在「等它发生」判据下 resumed=true（含排除预载 `<video>` 误判）；**诚实结论**：HEAD 在 Chromium 三场景亦 resumed=true，「停住」不可在 Chromium 复现，真栈唯一可证差异为渲染风暴；WebView2 兜底层交 GUI 终验 |
