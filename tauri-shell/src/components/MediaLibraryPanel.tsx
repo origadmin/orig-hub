@@ -4,7 +4,7 @@ import { NativeSelect } from './ui/select'
 import { SelectAllButtons, SelectionBar } from './ui/selection-bar'
 import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
-import { useFilesSearch } from '../store/filesSearch'
+import { useFilesSearch, type FilterChip } from '../store/filesSearch'
 import { useLibraryReadout } from '../store/libraryReadout'
 import {
   deleteMediaItem,
@@ -1611,6 +1611,42 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     setFavOnly(false)
   }, [favOnly, onModeChange, setContentType])
 
+  /**
+   * BUG-1028：把当前筛选推给标题栏输入框（`FilesGlobalSearch` 渲染成 chips），
+   * 并把「移除某一枚」「清空全部」两个动作委托回去。
+   *
+   * 为什么要有这一段：筛选态真源在本面板（`activeTagId` / `contentType` / `favOnly`），
+   * 输入框远在 `ContextBar` 子树里、只订阅 `committed` —— 于是「点了标签、列表被筛了、
+   * 输入框毫无体现」，且没有 X 可点（X 的可见条件只看搜索词），最后长出一颗独立的
+   * 「清除筛选」按钮代偿。这里让筛选**可见**，清除入口就能收回输入框自己的 X。
+   */
+  useEffect(() => {
+    const chips: FilterChip[] = []
+    if (activeTagId != null) {
+      const name = tags.find((x) => x.id === activeTagId)?.name
+      chips.push({ key: 'tag', label: `#${name ?? activeTagId}` })
+    }
+    if (contentType) chips.push({ key: 'type', label: t(contentTypeLabelKey(contentType)) })
+    if (favOnly) chips.push({ key: 'favorites', label: t('media.series.favoritesFilter') })
+    useFilesSearch.getState().setChips(chips, {
+      removeChip: (key) => {
+        if (key === 'tag') {
+          setActiveTagId(null)
+        } else if (key === 'type') {
+          setContentType('')
+        } else if (key === 'favorites') {
+          // 与 clearFilters 同一口径：收藏的真源在导航落点（BUG-905），不能只本地翻布尔。
+          appliedMode.current = 'lib-series'
+          onModeChange?.('lib-series')
+          setFavOnly(false)
+        }
+      },
+      clearAllFilters: clearFilters,
+    })
+    // 卸载（切域/切视图）时把 chips 与回调一起撤掉，标题栏不会显示上一个视图的筛选。
+    return () => useFilesSearch.getState().setChips([], null)
+  }, [activeTagId, contentType, favOnly, tags, t, clearFilters, onModeChange])
+
   // BUG-131：`activeTagId` 对 series 视图同样生效（`loadSeries` 消费它），故不加视图条件；
   // `search` 只在 items 视图真正参与过滤 ——
   // 否则 series 视图会呈现「已过滤」的假象（显示「清除筛选」却没有过滤发生）。
@@ -1942,7 +1978,13 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         <>
           <p className="text-sm text-muted">{t('media.noMatch')}</p>
           {filterActive && (
-            <Button size="sm" variant={TONE_VARIANT.secondary} className="h-8 px-3 text-xs" onClick={clearFilters}>
+            <Button
+              size="sm"
+              variant={TONE_VARIANT.secondary}
+              className="h-8 px-3 text-xs"
+              onClick={clearFilters}
+              data-testid="media-no-match-clear-filter"
+            >
               {t('media.clearFilter')}
             </Button>
           )}
@@ -2001,19 +2043,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               })),
             ]}
           />
-          {/* 只要有任一筛选生效（标签 / 收藏 / 内容类型 / 搜索），工具条即常驻「清除筛选」
-              —— 否则有结果时用户找不到清筛选入口（用户复报：筛选后无法清除筛选）。 */}
-          {filterActive ? (
-            <Button
-              size="sm"
-              variant={TONE_VARIANT.secondary}
-              className="h-7 px-2 text-[11px]"
-              onClick={clearFilters}
-              data-testid="media-clear-filter"
-            >
-              {t('media.clearFilter')}
-            </Button>
-          ) : null}
+          {/* BUG-1028：这里的独立「清除筛选」按钮已删除 —— 清除入口是标题栏输入框自己的 X，
+              有筛选时它就出现（含「只有标签、没有搜索词」的情形）。同一语义两个入口必漂移。 */}
           {/* BUG-304 / D18：原「只看散片（未归入剧集）」勾选框删除 —— 「未归档」状态本身
               取消（视频=剧集 ⇒ 单集即单集剧集），该筛选永远只会返回空集。
               后端 `?unassigned=` 参数保留（BUG-138 缓存键判据仍在用），只是前端不再有入口。 */}
@@ -2194,6 +2225,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                       variant={TONE_VARIANT.secondary}
                       className="h-8 px-3 text-xs"
                       onClick={clearFilters}
+                      data-testid="media-empty-clear-filter"
                     >
                       {t('media.clearFilter')}
                     </Button>
@@ -2209,19 +2241,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               </div>
             ) : (
               <>
-                {filterActive ? (
-                  <div className="mb-3 flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant={TONE_VARIANT.secondary}
-                      className="h-8 px-3 text-xs"
-                      onClick={clearFilters}
-                      data-testid="media-clear-filter"
-                    >
-                      {t('media.clearFilter')}
-                    </Button>
-                  </div>
-                ) : null}
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
                 {wallSeries.map((s) => (
                   <SeriesCard

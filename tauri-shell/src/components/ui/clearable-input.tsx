@@ -12,6 +12,8 @@ export interface ClearableInputProps
   placeholder?: string
   /** 无障碍标签（同时作为清除按钮 aria-label 前缀） */
   ariaLabel?: string
+  /** 清除钮自己的 aria/title（默认 = `清除${ariaLabel}`）。 */
+  clearLabel?: string
   /** 输入框 testid；清除按钮为 `${testid}-clear`，可用 clearTestid 覆盖（保验收脚本契约） */
   testid?: string
   clearTestid?: string
@@ -19,6 +21,14 @@ export interface ClearableInputProps
   leftAdornment?: React.ReactNode
   /** 右侧装饰（如「搜索中…」）：渲染在清除按钮之前 */
   rightAdornment?: React.ReactNode
+  /**
+   * 强制显示清除钮（BUG-1028）。
+   *
+   * 清除钮的默认可见条件是「值非空」，但「有筛选」并不必然等于「有搜索词」：
+   * 只点了标签、没输文字时，清除钮本该出现（它是唯一的清除入口）。
+   * 调用方据真实条件传 `true`，样式与热区仍由本组件锁死。
+   */
+  showClear?: boolean
   /** 容器 class（同一需求内的布局差异，如 h-7 w-80 / relative） */
   containerClassName?: string
   /** 输入框 class（同一需求内的布局差异，如 h-8 text-xs） */
@@ -48,10 +58,12 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
       onClear,
       placeholder,
       ariaLabel,
+      clearLabel,
       testid,
       clearTestid,
       leftAdornment,
       rightAdornment,
+      showClear,
       containerClassName,
       inputClassName,
       className,
@@ -83,12 +95,12 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
         {...rest}
       />
       {rightAdornment}
-      {value ? (
+      {value || showClear ? (
         <button
           type="button"
           onClick={onClear}
-          aria-label={ariaLabel ? `清除${ariaLabel}` : '清除'}
-          title={ariaLabel ? `清除${ariaLabel}` : '清除'}
+          aria-label={clearLabel ?? (ariaLabel ? `清除${ariaLabel}` : '清除')}
+          title={clearLabel ?? (ariaLabel ? `清除${ariaLabel}` : '清除')}
           data-testid={clearTestid ?? (testid ? `${testid}-clear` : 'clearable-input-clear')}
           className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
         >

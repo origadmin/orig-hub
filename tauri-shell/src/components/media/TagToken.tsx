@@ -38,7 +38,14 @@ export function TagToken(props: {
   )
   if (onClick) {
     return (
-      <button type="button" className={cls} onClick={() => onClick(name)} title={`#${name}`}>
+      <button
+        type="button"
+        className={cls}
+        onClick={() => onClick(name)}
+        title={`#${name}`}
+        /* 可点击的标签才算筛选入口；验收要能稳定点到它（BUG-394 禁模糊文本定位）。 */
+        data-testid="tag-token"
+      >
         {inner}
       </button>
     )

@@ -1,28 +1,39 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useFilesSearch } from '../store/filesSearch'
 import { ClearableInput } from '../components/ui/clearable-input'
 
 /**
- * 顶部上下文栏的文件域搜索（BUG-400 / BUG-670）。
+ * 顶部上下文栏的文件域搜索（BUG-400 / BUG-670 / BUG-1028）。
  *
  * 用户裁定：搜索属于**标题栏**，不属于内容区工具条 —— 与 TG 域
  * `TgGlobalSearch`（BUG-100）同一位置、同一形态（中槽居中搜索框）。
  *
  * 约束（与 TgGlobalSearch 同三条，违反即回归）：
  *  1. **唯一实例** —— 文件 items 视图恒为 1（挂载门控在 ContextBar：
- *     `fmode === 'cat-all' || fileCategoryOf(fmode) !== null`；剧集视图
- *     `lib-series` 不挂 —— 搜索对剧集墙无效，恒渲染但恒无效等于撒谎，BUG-131）。
+ *     `fmode === 'cat-all' || fileCategoryOf(fmode) !== null`；剧集墙 `lib-series` 同样挂）。
  *  2. **不进 ContextBar 本体订阅** —— `input` 是高频值，只有本叶子订阅；
  *     提交给面板的只有防抖后的 `committed`（AGENTS.md §5）。
- *  3. **切离即清空** —— unmount 清 store（input+committed），关键词不跨视图遗留
- *     （与 TgGlobalSearch 同一拍板口径）。
+ *  3. **切离即清空** —— unmount 清 store（input+committed+chips），关键词与筛选不跨视图遗留。
+ *
+ * **BUG-1028（筛选必须在框里有体现，清除只认框里的 X）**：
+ *  - 面板把当前筛选（标签 / 内容类型 / 收藏）推成 `chips`，这里内联渲染成一枚枚可移除的标记 ——
+ *    「列表被筛了、输入框毫无体现」不成立；
+ *  - 只要**有任何筛选**（含 chips），框尾的 X 就出现；点它清空全部筛选。
+ *    旧实现 X 只看 `value`（搜索词），只点标签时根本没有 X，于是长出一颗独立的
+ *    「清除筛选」按钮代偿 —— 那颗按钮已随本缺陷删除（一个语义一个入口）。
  */
+const MAX_VISIBLE_CHIPS = 2
+
 export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
   const { t } = useTranslation()
   const input = useFilesSearch((s) => s.input)
   const setInput = useFilesSearch((s) => s.setInput)
   const clear = useFilesSearch((s) => s.clear)
+  const chips = useFilesSearch((s) => s.chips)
+  const removeChip = useFilesSearch((s) => s.removeChip)
+  const clearAllFilters = useFilesSearch((s) => s.clearAllFilters)
 
   /**
    * BUG-670：filterViewSearchQuery —— 过滤视图下真正传给「过滤列表过滤条件」
@@ -36,7 +47,7 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
    */
   const [filterViewSearchQuery, setFilterViewSearchQuery] = useState('')
 
-  /** 外部（如面板「清除筛选」）清 store.input 时同步本地值，避免输入框残留文字。 */
+  /** 外部（如面板「清除筛选」/ 切换筛选 chip）清 store.input 时同步本地值，避免输入框残留文字。 */
   useEffect(() => {
     if (input !== filterViewSearchQuery) setFilterViewSearchQuery(input)
   }, [input, filterViewSearchQuery])
@@ -60,42 +71,92 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
     setFilterViewSearchQuery(v)
     setInput(v) // 与 store.input 同步，保证 clear / 外部读者口径一致
   }
-  /** 清空：本地值 + store(input/committed) 全部归零，不留残留过滤条件。 */
-  const onFilterViewSearchClear = () => {
+
+  /**
+   * 清除钮 = **清空全部筛选**（关键词 + 标签 + 内容类型 + 收藏）。
+   *
+   * 这是本视图唯一的清除入口：只要有任何筛选，X 就存在；不存在「清了一半」的中间态。
+   */
+  const onClearAll = () => {
     setFilterViewSearchQuery('')
     clear()
+    clearAllFilters?.()
   }
 
-  /** 切离 items 视图即清空（关键词不过滤视图遗留），committed 一并归零。 */
-  useEffect(() => () => useFilesSearch.getState().clear(), [])
+  /** 切离 items 视图即清空（关键词与筛选 chips 都不跨视图遗留）。 */
+  useEffect(
+    () => () => {
+      useFilesSearch.getState().clear()
+      useFilesSearch.getState().setChips([], null)
+    },
+    [],
+  )
+
+  const shown = chips.slice(0, MAX_VISIBLE_CHIPS)
+  const hidden = chips.length - shown.length
 
   return (
     <div className="col-start-2 flex min-w-0 items-center justify-center">
       <ClearableInput
         value={filterViewSearchQuery}
         onChange={onFilterViewSearchChange}
-        onClear={onFilterViewSearchClear}
+        onClear={onClearAll}
+        /* 有筛选（哪怕没有搜索词）就必须有清除入口，BUG-1028。 */
+        showClear={chips.length > 0}
+        clearLabel={t('media.clearFilter')}
         placeholder={t('media.search')}
-        ariaLabel={t('media.clearFilter')}
+        ariaLabel={t('media.search')}
         testid="media-search-input"
         clearTestid="files-global-search-clear"
-        containerClassName="flex h-7 w-80 min-w-0 items-center gap-2"
+        containerClassName="flex h-7 w-full max-w-[30rem] min-w-[15rem] items-center gap-1.5"
         inputClassName="h-full text-[12px]"
         leftAdornment={
-          <svg
-            className="h-3.5 w-3.5 shrink-0 text-muted"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={1.8}
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="m21 21-4.3-4.3M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"
-            />
-          </svg>
+          <>
+            <svg
+              className="h-3.5 w-3.5 shrink-0 text-muted"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="m21 21-4.3-4.3M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"
+              />
+            </svg>
+            {chips.length > 0 ? (
+              <span
+                className="flex min-w-0 shrink items-center gap-1"
+                data-testid="files-search-chips"
+              >
+                {shown.map((c) => (
+                  <span
+                    key={c.key}
+                    data-chip={c.key}
+                    className="inline-flex max-w-[7.5rem] shrink items-center gap-0.5 rounded bg-accent/15 px-1.5 text-[11px] leading-[18px] text-accent"
+                  >
+                    <span className="min-w-0 truncate" title={c.label}>
+                      {c.label}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`${t('media.clearFilter')} ${c.label}`}
+                      onClick={() => removeChip?.(c.key)}
+                      data-testid={`files-filter-chip-remove-${c.key}`}
+                      className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded text-accent/70 hover:bg-accent/20 hover:text-accent"
+                    >
+                      <X className="h-2.5 w-2.5" aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+                {hidden > 0 ? (
+                  <span className="shrink-0 text-[11px] text-muted">{`+${hidden}`}</span>
+                ) : null}
+              </span>
+            ) : null}
+          </>
         }
       />
     </div>
