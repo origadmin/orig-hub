@@ -236,7 +236,7 @@ export function SeriesCard(props: {
             {t('media.series.open')}
           </span>
         </span>
-        <span className="absolute left-1 top-1 rounded bg-accent/90 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+        <span className="absolute bottom-1 left-1 rounded bg-accent/90 px-1.5 py-0.5 text-[11px] font-semibold text-white">
           {kindLabel(series.kind)}
         </span>
         {/* BUG-304 / D18（修订 BUG-254 的呈现）：剧集卡**不再**出现「未缓存」标。
@@ -305,7 +305,7 @@ export function SeriesCard(props: {
         data-testid="series-card-favorite"
         data-fav={fav ? 'true' : 'false'}
         className={cn(
-          'absolute bottom-1 left-1 flex h-8 w-8 items-center justify-center rounded-md bg-black/60 text-white transition-opacity hover:bg-black/80',
+          'absolute left-1 top-1 flex h-8 w-8 items-center justify-center rounded-md bg-black/60 text-white transition-opacity hover:bg-black/80',
           fav ? 'opacity-100 text-amber-400' : 'opacity-0 group-hover:opacity-100',
         )}
       >
