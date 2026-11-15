@@ -8,6 +8,7 @@
 mod activity;
 mod config;
 mod files;
+mod firewall;
 mod fsbrowse;
 mod routes;
 mod state;

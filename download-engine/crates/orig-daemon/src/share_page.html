@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrigHub 局域网共享</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --fg: #16181d; --fg-mid: #4a515b;
+    --muted: #767f8b; --line: #e2e5ea; --accent: #2f6fed; --accent-fg: #fff;
+    --danger: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171b; --panel: #1d2026; --fg: #f2f4f7; --fg-mid: #b9c0ca;
+      --muted: #8b94a1; --line: #2b3038; --accent: #4d86ff; --danger: #ff7a6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 18px 20px 12px; border-bottom: 1px solid var(--line);
+  }
+  header b { font-size: 17px; letter-spacing: .2px; }
+  header span { color: var(--muted); font-size: 13px; }
+  main { max-width: 860px; margin: 0 auto; padding: 20px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 20px;
+  }
+  h1 { margin: 0 0 6px; font-size: 18px; }
+  p.hint { margin: 0 0 16px; color: var(--fg-mid); font-size: 13.5px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  input[type="password"], input[type="text"] {
+    flex: 1 1 220px; min-width: 0; padding: 10px 12px; font-size: 15px;
+    color: var(--fg); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    padding: 10px 18px; font-size: 15px; font-weight: 500; cursor: pointer;
+    color: var(--accent-fg); background: var(--accent);
+    border: 0; border-radius: 8px;
+  }
+  button:disabled { opacity: .55; cursor: default; }
+  .err { margin: 12px 0 0; color: var(--danger); font-size: 13.5px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  a.item {
+    display: flex; align-items: center; gap: 10px; padding: 12px 2px;
+    color: var(--fg); text-decoration: none;
+  }
+  a.item:hover { color: var(--accent); }
+  .kind {
+    flex: 0 0 auto; padding: 1px 7px; border-radius: 999px; font-size: 11.5px;
+    color: var(--fg-mid); background: var(--bg); border: 1px solid var(--line);
+  }
+  .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .size { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .foot { margin-top: 14px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header><b>OrigHub</b><span>局域网共享 · 只读</span></header>
+<main>
+  <section id="gate" class="card" hidden>
+    <h1>请输入访问令牌</h1>
+    <p class="hint">在 OrigHub 的「设置 → 共享」里可以看到访问令牌，粘贴到下面即可浏览。</p>
+    <form id="gate-form" autocomplete="off">
+      <input id="token-input" type="password" inputmode="text" autocomplete="off"
+             spellcheck="false" placeholder="访问令牌" aria-label="访问令牌">
+      <button id="gate-submit" type="submit">进入</button>
+    </form>
+    <p id="gate-error" class="err" hidden>令牌不正确，请重新输入。</p>
+    <p class="foot">本页只提供媒体库的只读浏览，不涉及任何设置或任务操作。</p>
+  </section>
+
+  <section id="list" class="card" hidden>
+    <div class="meta">
+      <span id="meta-root">媒体库</span>
+      <span id="meta-count"></span>
+    </div>
+    <ul id="entries"></ul>
+    <p id="empty" class="hint" hidden>媒体库里还没有可浏览的内容。</p>
+    <p class="foot"><a id="switch-token" href="#" style="color:var(--accent)">换一个令牌</a></p>
+  </section>
+</main>
+<script>
+(function () {
+  var gate = document.getElementById('gate');
+  var list = document.getElementById('list');
+  var form = document.getElementById('gate-form');
+  var input = document.getElementById('token-input');
+  var submit = document.getElementById('gate-submit');
+  var gateError = document.getElementById('gate-error');
+  var entries = document.getElementById('entries');
+  var empty = document.getElementById('empty');
+  var metaCount = document.getElementById('meta-count');
+  var params = new URLSearchParams(location.search);
+  var token = params.get('token') || '';
+  var KEY = 'orighub-share-token';
+
+  function showGate(withError) {
+    list.hidden = true;
+    gate.hidden = false;
+    gateError.hidden = !withError;
+    input.value = '';
+    input.focus();
+  }
+
+  function humanSize(n) {
+    if (typeof n !== 'number' || n <= 0) return '';
+    var u = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? n : n.toFixed(n >= 10 ? 0 : 1)) + ' ' + u[i];
+  }
+
+  var KIND_LABEL = { video: '视频', photo: '图片', audio: '音频' };
+  var PAGE_LIMIT = 500;
+
+  function render(data) {
+    var items = (data && data.entries) || [];
+    entries.textContent = '';
+    // 接口一次最多给 500 条；到顶就说「前 500 项」，不谎报成总数。
+    metaCount.textContent = items.length >= PAGE_LIMIT
+      ? '前 ' + PAGE_LIMIT + ' 项'
+      : items.length + ' 项';
+    empty.hidden = items.length > 0;
+    items.forEach(function (it) {
+      var li = document.createElement('li');
+      var a = document.createElement('a');
+      a.className = 'item';
+      a.href = '/s/items/' + encodeURIComponent(it.id) + '/raw?token=' + encodeURIComponent(token);
+      var kind = document.createElement('span');
+      kind.className = 'kind';
+      kind.textContent = KIND_LABEL[it.kind] || '文件';
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = it.title || it.path || ('#' + it.id);
+      a.appendChild(kind);
+      a.appendChild(name);
+      var sizeText = humanSize(it.size);
+      if (sizeText) {
+        var size = document.createElement('span');
+        size.className = 'size';
+        size.textContent = sizeText;
+        a.appendChild(size);
+      }
+      li.appendChild(a);
+      entries.appendChild(li);
+    });
+    gate.hidden = true;
+    list.hidden = false;
+  }
+
+  function load() {
+    var url = '/s/browse?token=' + encodeURIComponent(token);
+    return fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 401) { throw new Error('unauthorized'); }
+        if (!res.ok) { throw new Error('http ' + res.status); }
+        return res.json();
+      })
+      .then(function (data) {
+        try { localStorage.setItem(KEY, token); } catch (e) {}
+        render(data);
+      })
+      .catch(function (err) {
+        if (err && err.message === 'unauthorized') {
+          token = '';
+          try { localStorage.removeItem(KEY); } catch (e) {}
+          showGate(true);
+          return;
+        }
+        showGate(false);
+        gateError.hidden = false;
+        gateError.textContent = '暂时读不到内容，请稍后重试。';
+      });
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = input.value.trim();
+    if (!v) { showGate(true); return; }
+    token = v;
+    submit.disabled = true;
+    load().finally(function () { submit.disabled = false; });
+  });
+
+  document.getElementById('switch-token').addEventListener('click', function (e) {
+    e.preventDefault();
+    token = '';
+    try { localStorage.removeItem(KEY); } catch (err) {}
+    showGate(false);
+  });
+
+  if (token) {
+    load();
+  } else {
+    showGate(false);
+  }
+})();
+</script>
+</body>
+</html>

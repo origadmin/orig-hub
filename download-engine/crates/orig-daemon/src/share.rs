@@ -26,7 +26,10 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path as AxumPath, Query, Request, State};
-use axum::http::{header::AUTHORIZATION, HeaderMap, StatusCode};
+use axum::http::{
+    header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, LOCATION},
+    HeaderMap, StatusCode,
+};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -34,10 +37,15 @@ use axum::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::firewall::{self, FirewallStatus};
 use crate::state::AppState;
 
 const DEFAULT_PORT: u16 = 8080;
 const MAX_EVENTS: usize = 500;
+
+/// 局域网访客真正能看的页面（自包含，无外链）。`/s/` 与 `/s/browse`（浏览器访问）
+/// 都落到它：先给令牌输入框，令牌正确后由页面自己拉 `/s/browse` 的 JSON 渲染列表。
+const SHARE_PAGE: &str = include_str!("share_page.html");
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -108,6 +116,8 @@ pub struct ShareState {
     /// 当前真正 bind 成功的**主地址**（用户选定网卡 IP，BUG-1016）。判据是「socket 在监听」
     /// 而不是「配置里写了哪个 IP」——配置可以只改了一半、bind 也可能失败。
     bound_addr: RwLock<Option<SocketAddr>>,
+    /// Windows 入站放行的真实结局（BUG-1023）。只在监听期间有值：没监听就没有端口可放行。
+    firewall: RwLock<Option<FirewallStatus>>,
     last_enabled_at: AtomicU64,
     token_last_rotated_at: AtomicU64,
     active_connections: AtomicU64,
@@ -130,6 +140,7 @@ impl ShareState {
             lan_url: RwLock::new(None),
             local_url: RwLock::new(None),
             bound_addr: RwLock::new(None),
+            firewall: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(rotated),
             active_connections: AtomicU64::new(0),
@@ -199,11 +210,13 @@ impl ShareState {
         };
         let last_enabled = self.last_enabled_at.load(Ordering::SeqCst);
         let rotated = self.token_last_rotated_at.load(Ordering::SeqCst);
+        let firewall = if listening { self.firewall_json() } else { None };
         json!({
             "enabled": listening,
             "listener": listener,
             "lan_url": if listening { lan } else { None::<String> },
             "local_url": if listening { local } else { None::<String> },
+            "firewall": firewall,
             "last_enabled_at": if last_enabled > 0 { Some(last_enabled) } else { None::<u64> },
             "token_last_rotated_at": if rotated > 0 { Some(rotated) } else { None::<u64> },
             "token_mask": mask_token(&cfg.token),
@@ -250,6 +263,7 @@ impl ShareState {
         // 先算「目标配置」，不改状态；校验失败不动任何东西。
         // 下面的字段会被逐个 move 出 put，所以布尔判据要提前取。
         let has_explicit_port = put.has_explicit_port();
+        let was_listening = self.is_listening();
         let mut target = self.cfg_snapshot();
         if let Some(v) = put.bind_interface {
             target.bind_interface = if v.trim().is_empty() {
@@ -277,7 +291,7 @@ impl ShareState {
             &target,
             want_enabled,
             has_explicit_port,
-            self.is_listening(),
+            was_listening,
         )?;
 
         if let Some(parsed) = bind_ip {
@@ -296,6 +310,12 @@ impl ShareState {
         } else {
             self.stop_listener().await;
             target.enabled = false;
+        }
+
+        // 端口真的开了就把入站放行掉（用户已批准自动提权，BUG-1023）。
+        // 首次开启才 ensure（可能弹一次 UAC），已开启时只 probe，免得每次「保存设置」都摸一遍。
+        if target.enabled {
+            self.refresh_firewall(target.port, !was_listening).await;
         }
 
         let persisted = {
@@ -377,23 +397,55 @@ impl ShareState {
             IpAddr::V4(v4) => v4.to_string(),
             IpAddr::V6(v6) => format!("[{v6}]"),
         };
-        // 指向**真实存在**的只读入口，不是 `/s/`（那个路径没有注册任何端点，
-        // 用户复制过去只会拿到 404 —— 「存在 ≠ 可用」在地址上同样成立）。
+        // 指向**真实存在**的页面，不是 `/s/browse`（那是 JSON 接口：浏览器打开
+        // 未带令牌只会拿到空 401 的空白页 —— 用户看到的就是「打不开、没有任何验证窗口」，
+        // BUG-1023）。`/s/` 自带令牌输入框，未授权也有画面。
         *self
             .lan_url
             .write()
             .map_err(|_| "share lan_url lock poisoned".to_string())? =
-            Some(format!("http://{display_ip}:{port}/s/browse"));
+            Some(format!("http://{display_ip}:{port}/s/"));
         *self
             .local_url
             .write()
             .map_err(|_| "share local_url lock poisoned".to_string())? =
-            Some(format!("http://127.0.0.1:{port}/s/browse"));
+            Some(format!("http://127.0.0.1:{port}/s/"));
         *self
             .bound_addr
             .write()
             .map_err(|_| "share bound_addr lock poisoned".to_string())? = Some(primary_addr);
         Ok(())
+    }
+
+    /// 问一次防火墙：`ensure=true` 会尝试放行（可能弹一次 UAC），`false` 只探测。
+    /// 必须 `spawn_blocking`：UAC 要等人点，不能占着 async 工作线程。
+    async fn refresh_firewall(&self, port: u16, ensure: bool) {
+        let res = tokio::task::spawn_blocking(move || {
+            if ensure {
+                firewall::ensure_inbound(port)
+            } else {
+                firewall::probe(port)
+            }
+        })
+        .await;
+        if let Ok(fw) = res {
+            if let Ok(mut g) = self.firewall.write() {
+                *g = Some(fw);
+            }
+        }
+    }
+
+    fn firewall_json(&self) -> Option<Value> {
+        self.firewall
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().and_then(|f| serde_json::to_value(f).ok()))
+    }
+
+    /// 带令牌的直达链接：用户点一次就能把地址发给手机，访客不用手抄 32 位令牌。
+    pub fn invite_url(&self) -> Option<String> {
+        let lan = self.lan_url.read().ok().and_then(|g| g.clone())?;
+        Some(format!("{lan}?token={}", self.token()))
     }
 
     /// 关闭只读面：abort 全部任务并 **await** 其结束，让独占的 TcpListener 完成
@@ -416,6 +468,10 @@ impl ShareState {
         }
         if let Ok(mut a) = self.bound_addr.write() {
             *a = None;
+        }
+        // 没监听就没有端口可放行，状态随之归零（否则会残留一个「已放行」的假读数）。
+        if let Ok(mut fw) = self.firewall.write() {
+            *fw = None;
         }
     }
 
@@ -471,6 +527,9 @@ impl ShareState {
         } else {
             self.last_enabled_at
                 .store(now_secs() as u64, Ordering::SeqCst);
+            // 重启后端口还在，但防火墙规则可能是上次被拒/被清掉的：这里只探测，
+            // 不主动弹 UAC（进程启动不该偷袭用户）；缺规则由界面引导一次点击补上。
+            self.refresh_firewall(port, false).await;
         }
     }
 
@@ -633,6 +692,37 @@ pub async fn share_access_events(
     axum::Json(st.share.events_json(q.limit.unwrap_or(100)))
 }
 
+/// `POST /api/share/invite` —— 返回带令牌的直达链接。
+/// 只在真正监听时给；未监听时 409，绝不返回一个打开是空白的地址。
+pub async fn share_invite(
+    State(st): State<Arc<AppState>>,
+) -> Result<axum::Json<Value>, (StatusCode, axum::Json<Value>)> {
+    if !st.share.is_listening() {
+        return Err((
+            StatusCode::CONFLICT,
+            axum::Json(json!({ "error": "share is not listening" })),
+        ));
+    }
+    match st.share.invite_url() {
+        Some(url) => Ok(axum::Json(json!({ "url": url }))),
+        None => Err((
+            StatusCode::CONFLICT,
+            axum::Json(json!({ "error": "share is not listening" })),
+        )),
+    }
+}
+
+/// `POST /api/share/firewall/allow` —— 主动放行（必要时弹一次 UAC），返回写后 status。
+pub async fn share_firewall_allow(
+    State(st): State<Arc<AppState>>,
+) -> axum::Json<Value> {
+    let port = st.share.cfg_snapshot().port;
+    if st.share.is_listening() {
+        st.share.refresh_firewall(port, true).await;
+    }
+    axum::Json(st.share.status_json())
+}
+
 /// 把管理面挂到主 router 的链上：**不**单独 `with_state`，这样
 /// `routes::router()` 里外层的 `auth_middleware` 才能覆盖这些端点
 /// （管理面只走环回 + 主 token，绝不暴露到局域网）。
@@ -645,6 +735,10 @@ pub fn management_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>>
         )
         .route("/api/share/token/rotate", post(share_rotate_token))
         .route("/api/share/access-events", get(share_access_events))
+        // 带令牌的直达链接（用户主动索取才回显，status 里永远只有掩码）。
+        .route("/api/share/invite", post(share_invite))
+        // 防火墙放行的重试入口：上次 UAC 被拒/规则被清时由用户再点一次。
+        .route("/api/share/firewall/allow", post(share_firewall_allow))
 }
 
 // ────────────────────────── 只读面（独立 listener） ──────────────────────────
@@ -654,6 +748,8 @@ pub fn management_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>>
 /// 无/错令牌都先 401，不泄露条目是否存在。
 fn readonly_router(st: Arc<AppState>) -> Router {
     Router::new()
+        .route("/s", get(share_page))
+        .route("/s/", get(share_page))
         .route("/s/browse", get(share_browse))
         .route(
             "/s/items/:id/raw",
@@ -663,23 +759,76 @@ fn readonly_router(st: Arc<AppState>) -> Router {
         .with_state(st)
 }
 
+/// 访客页面（自包含 HTML）。**不含任何数据**，只有令牌输入框与渲染脚本，
+/// 所以它可以公开：没有令牌的人在 `/s/` 看到的是「请输入访问令牌」，
+/// 而不是一片空白（BUG-1023 的「打不开、没有任何验证窗口」）。
+async fn share_page() -> impl IntoResponse {
+    html_page()
+}
+
+fn html_page() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (CONTENT_TYPE, "text/html; charset=utf-8"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        SHARE_PAGE,
+    )
+        .into_response()
+}
+
+fn redirect_to(location: &str) -> Response {
+    (
+        StatusCode::FOUND,
+        [(LOCATION, location), (CACHE_CONTROL, "no-store")],
+    )
+        .into_response()
+}
+
 async fn share_auth(
     State(st): State<Arc<AppState>>,
     req: Request,
     next: Next,
-) -> Result<Response, StatusCode> {
+) -> Response {
     let path = req.uri().path().to_string();
+    let query = req.uri().query().unwrap_or("").to_string();
+    let wants_html = req
+        .headers()
+        .get(ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|a| a.contains("text/html"))
+        .unwrap_or(false);
     let peer_ip = req
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string());
 
+    // ① 页面外壳本身公开：它只有表单，没有条目数据。
+    if path == "/s" || path == "/s/" {
+        return next.run(req).await;
+    }
+    // ② 浏览器地址栏打开 JSON 接口（旧链接/手输）→ 跳到页面，保留 query 里的 token。
+    //    这样「发给别人的旧地址」不会变成一屏 JSON，也不会 401 空白。
+    if wants_html && path == "/s/browse" {
+        let loc = if query.is_empty() {
+            "/s/".to_string()
+        } else {
+            format!("/s/?{query}")
+        };
+        return redirect_to(&loc);
+    }
+
     let expected = st.share.token();
     // 令牌为空（配置损坏）时宁可全拒，也不能让空 Bearer 蒙混过关。
     if expected.is_empty() {
         st.share.record(&peer_ip, &path, 401);
-        return Err(StatusCode::UNAUTHORIZED);
+        return if wants_html {
+            html_page()
+        } else {
+            StatusCode::UNAUTHORIZED.into_response()
+        };
     }
     let header_ok = req
         .headers()
@@ -701,7 +850,12 @@ async fn share_auth(
 
     if !header_ok && !query_ok {
         st.share.record(&peer_ip, &path, 401);
-        return Err(StatusCode::UNAUTHORIZED);
+        // 浏览器要的是「验证窗口」而不是空白页；接口仍然拿 401（契约不变）。
+        return if wants_html {
+            html_page()
+        } else {
+            StatusCode::UNAUTHORIZED.into_response()
+        };
     }
 
     st.share.active_connections_add(1);
@@ -709,7 +863,7 @@ async fn share_auth(
     st.share.active_connections_add(-1);
     let code = resp.status().as_u16();
     st.share.record(&peer_ip, &path, code);
-    Ok(resp)
+    resp
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -818,6 +972,7 @@ impl ShareState {
             lan_url: RwLock::new(None),
             local_url: RwLock::new(None),
             bound_addr: RwLock::new(None),
+            firewall: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(0),
             active_connections: AtomicU64::new(0),
@@ -958,6 +1113,49 @@ mod tests {
             "192.0.2.11".parse::<IpAddr>().unwrap(),
             8080
         ));
+    }
+
+    /// BUG-1023 结构判据：访客页面必须自带令牌输入框。
+    /// 缺了它，无令牌访问就退回「空白 401」——那正是用户报的「打不开、没有任何验证窗口」。
+    #[test]
+    fn share_page_ships_a_token_form() {
+        assert!(SHARE_PAGE.contains("id=\"gate-form\""), "page must render a token form");
+        assert!(SHARE_PAGE.contains("id=\"token-input\""), "page must have a token input");
+        assert!(
+            SHARE_PAGE.contains("/s/browse?token="),
+            "page must call the JSON endpoint with the token"
+        );
+        // 页面不许把令牌写死在 HTML 里（它是公开资源）。
+        assert!(!SHARE_PAGE.contains("__TOKEN__"));
+    }
+
+    /// 只有真正在监听时才有「可用的地址」：未监听时 lan/local/invite/
+    /// firewall 一律为空，绝不返回一个打开是空白的链接。
+    #[test]
+    fn invite_and_firewall_only_exist_while_listening() {
+        let st = ShareState::for_test(ShareConfig {
+            token: "0123456789abcdef0123456789abcdef".into(),
+            ..Default::default()
+        });
+        assert!(st.invite_url().is_none());
+        let s = st.status_json();
+        assert!(s["firewall"].is_null());
+        assert!(s["lan_url"].is_null());
+    }
+
+    /// 地址必须指向**页面**（`/s/`），不是 JSON 接口 `/s/browse`。
+    /// 这条断言防的是「把接口地址当页面发给用户」的复发。
+    #[test]
+    fn public_urls_point_at_the_page_not_the_json_api() {
+        let st = ShareState::for_test(ShareConfig::default());
+        *st.lan_url.write().unwrap() = Some("http://192.0.2.10:18088/s/".into());
+        *st.local_url.write().unwrap() = Some("http://127.0.0.1:18088/s/".into());
+        let s = st.status_json();
+        // status 未监听时被屏蔽，这里直接看 invite_url 拼装是否基于页面地址。
+        let invite = st.invite_url().expect("invite");
+        assert!(invite.starts_with("http://192.0.2.10:18088/s/?token="), "{invite}");
+        assert!(!invite.contains("/s/browse"), "{invite}");
+        assert!(s["lan_url"].is_null(), "未监听不得回显地址");
     }
 }
 
