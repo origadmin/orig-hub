@@ -150,7 +150,7 @@
 ### 3.1 git-bug 为缺陷管理工具（2026-11-04 起，所有 AI 必须遵守）
 
 - **git-bug 是缺陷管理的唯一事实来源（source of truth）**：缺陷的**状态（open/closed）、负责人、讨论、标签**以 git-bug 为准，不再以 `docs/bugs/BUG-*.md` 的 `- 状态:` 或 `docs/bugs/README.md` 索引为权威。AI 会话内任何「这个 BUG 什么状态」都必须查 git-bug（经 webui 或下方可靠方式），不得只翻 markdown 猜测。
-- **二进制**：`/d/workspace/gopath/bin/git-bug.exe`（v0.11.0 官方 release，自带 web UI，go1.27.1）。命令形如 `git-bug bug <sub>`。
+- **二进制**：`/d/workspace/gopath/bin/git-bug.exe`（v0.12.0 官方 release，自带 web UI，go1.27.3；2026-11-15 由 v0.11.0 升级）。命令形如 `git-bug bug <sub>`。
 - **★★★ git-bug 正文必须自包含实际内容（2026-11-05 用户裁定，最高优先级；禁止再犯）**：
   每条 git-bug issue 的建号评论/正文**必须**直接携带实际工程内容（现象/根因/判据/证据/排期），
   **禁止只写「详见 docs/bugs/BUG-NNN.md」这类纯指向** —— web UI 上打不开仓内路径，
@@ -182,6 +182,18 @@
   ② **死锁**：CLI 被 timeout 强杀/异常退出时会在 `.git/modules/orig-hub/git-bug/lock`
   留下写着**已死亡 PID** 的锁文件，之后所有 CLI 命令永久卡在等锁。清锁流程：
   读 lock 里的 PID → `tasklist` 确认该进程**已死** → `rm` 锁文件（持有者活着不许删）。
+  ③ **⚠️ 禁止 `kill -9` / 强杀 git-bug 本体（2026-11-15 实测教训，最高优先级）**：
+  git-bug 是 go-git 进程，本仓有 **1000+** 缺陷实体，列/建操作**本就慢**（不是卡死，是
+  go-git 在 Windows 上慢加载，只读 `bug ls` 也可能耗数十秒~数分钟）。若误判成「挂了」而
+  `kill -9` 杀掉父 shell，**`git-bug.exe` 真身不会死**（成了孤儿），它仍独占 `refs/bugs`
+  的锁；之后每次 `git-bug bug *` 都卡在等这把锁 ⇒ 表象就是 RC=124 永久 hang。
+  **根因在 AI 误杀留孤儿，不在工具**（曾两度甩锅「git-bug 沙箱坏了」均错）。处置铁律：
+  - 任何 git-bug 操作**给足时间**，绝不因「慢」而 `kill -9`；慢 ≠ 死。
+  - 若真需终止，用 `taskkill /PID <git-bug.exe 真身> /F` **精准杀真身**，绝不杀父 shell。
+  - 发现 hang，先 `tasklist | findstr git-bug` 看是否有残留真身；有则精准杀净再干净重跑，
+    **不要反复强杀叠加孤儿**（曾有一个病态到 211 线程 / 1484 句柄的孤儿持锁，把全仓调用堵死）。
+  - **本条覆盖所有长耗时工具进程**（cargo/tauri build、vite、`git bug` 等）：同理不得
+    `kill -9` 父 shell 留孤儿；超时只 `timeout` 包裹，终止务必打到真身 PID。
   正因「每次 CLI 写失败/被杀都会重新留死锁」，**写操作（关单/评论/建号/改状态）仍统一走
   webui GraphQL mutation**（不产生锁残留、可重试）：
   - 关闭并留依据：`bugAddCommentAndClose(input:{prefix:"<7位 id>", message:"<英文依据>", clientMutationId:"orighub-close-sync-NNN"})`，返回 `bug.status=CLOSED` 才算成功；
