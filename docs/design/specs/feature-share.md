@@ -28,12 +28,12 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 层 | 落点 | 真源 / 判据 |
 |---|---|---|
 | 入口 | 侧栏「对外 → 共享」`nav-share`（`Sidebar.tsx:573-582`） | 一级域常驻；`view === 'share'` 点亮 |
-| 一级（服务） | 设置 → 共享区块（`SettingsPanel.tsx` `data-sec="share"`） | 总开关 / 网卡 / 端口 / 主令牌；**与共享页开关同源** |
+| 一级（服务） | 设置 → 共享区块（`SettingsPanel.tsx` `data-sec="share"`） | **唯一控制面**：总开关 / 网卡 / 端口 / 主令牌；共享页仅只读展示启用态，不渲染开关/停用/刷新 |
 | 二级（本轮范围） | 共享页关闭态 onboarding 卡 →「去设置开启共享服务」 | 同 TG 未启用态范式（`09-revision §4`） |
-| 二级（启用态） | 服务地址 + 复制、网卡/端口、令牌显隐 + 重置、访问记录、停用 | `05-ui-wireframes.md §5` 启用态线框 |
+| 二级（启用态） | 服务地址 + 复制、网卡/端口、令牌显隐 + 重置、访问记录 | `05-ui-wireframes.md §5` 启用态线框（只读展示，无停用/刷新控件） |
 | 前端 api | `tauri-shell/src/api/share.ts` | 唯一出口，经 `daemonBase()`；不硬编码端口 |
 | 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`POST /api/share/token/rotate`、`GET /api/share/access-events` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
-| 后端只读面 | `GET /s/browse?path=`、`GET/HEAD /s/items/:id/raw` | **独立 listener**，仅绑用户显式选择的网卡 IP |
+| 后端只读面 | `GET /s/browse?path=`、`GET/HEAD /s/items/:id/raw` | **独立 listener**：绑用户显式选择的网卡 IP（供局域网）+ 另绑 `127.0.0.1`（回环，仅本机可达，非网卡暴露） |
 | 鉴权 | `Authorization: Bearer <share_token>` 或 `?token=` | 无/错令牌一律 401，且不泄露条目是否存在 |
 | 投递 | 复用 `orig_media::routes::serve_local_file` | Range/206/ETag/MIME/背压全部同源（§5 代码层约束 D5） |
 | 刷新 | 无轮询；进入页面读一次 + 写操作后读一次 | `data-refresh.md`：有变更才重取 |
@@ -57,13 +57,15 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 | # | 显示项 | 数据来源 | 显示 / 隐藏条件 | 空 / 异常态 |
 |---|---|---|---|---|
-| 1 | 服务总开关 | `/api/share/status.enabled` | 设置·共享 与 共享页启用态**同源同值** | daemon 不可达 → 禁用开关 + 明确错误提示，不假装「关」 |
+| 1 | 服务总开关 | `/api/share/status.enabled` | **唯一控制面在设置·共享**（Switch）；共享页仅只读展示启用态徽标，不渲染开关/停用/刷新 | daemon 不可达 → 禁用开关 + 明确错误提示，不假装「关」 |
 | 2 | 服务地址 `lan_url` | `status.lan_url` | 仅 `enabled=true` 时显示 | `null` 时不渲染空串 |
+| 2b | 本机地址 `local_url` | `status.local_url` | 仅 `enabled=true` 时显示（回环 127.0.0.1） | `null` 时不渲染空串；与 `lan_url` 并列，附「只绑回环、不对局域网暴露」说明 |
 | 3 | 网卡 / 端口 | `status.listener` + `config.bind_interface/port` | 常显（未启用时显示待生效值） | 无网卡 → 显示「未选择」，不许默认 0.0.0.0 |
 | 4 | 访问令牌 | `/api/share/token/rotate` 回显一次；`status` 只给掩码 | 掩码常显；完整令牌**仅在 rotate 当次**显示 | 绝不把完整令牌写进 status/日志 |
 | 5 | 访问记录 | `GET /api/share/access-events?limit=100` | 启用态表格；无记录显示空态文案 | 空数组 ≠ 报错 |
 | 6 | 关闭态 onboarding | `enabled=false` | 共享域整页一张卡 + 「去设置开启」跳转 | 不渲染任何假开关 |
-| 7 | 停用二次确认 | 用户点击 | 弹窗，遵循 `dialog.md`（禁止点击遮罩关闭） | 取消不改变状态 |
+| 7 | 停用二次确认 | 用户在**设置·共享**关闭总开关 | 弹窗，遵循 `dialog.md`（禁止点击遮罩关闭） | 取消不改变状态；共享页不再提供停用入口（避免与设置开关重复控制同一布尔态） |
+| 8 | 可达性指引 | `status.enabled` + 本机网卡 IP | 启用态展示：若客户端设备无法访问，提示「确认与本机同子网 + Windows 防火墙放行 orig-hub 入站 TCP <port>」 | — |
 
 ## 3. 渲染规范（四要件之一）
 
@@ -98,8 +100,9 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 - 认证 middleware：`Bearer` 或 `?token=`；失败 401 + 记一条 access event，**不泄露条目是否存在**。
 - `allowed_roots` 默认 `["library"]`，路径解析走 `cache::resolve_managed_path`（BUG-323 边界守卫），
   绝不接收调用方传来的绝对路径。
-- `status.lan_url` 必须指向**注册的**只读入口 `http://<选定网卡IP>:<port>/s/browse`，
-  不得指向 `/s/`（无端点的空地址，复制过去只会 404；存在 ≠ 可用）。
+- `status.lan_url` 必须指向**注册的**只读入口 `http://<选定网卡IP>:<port>/s/browse`（供局域网设备访问），
+  不得指向 `/s/`（无端点的空地址，复制过去只会 404；存在 ≠ 可用）。另返回
+  `status.local_url = http://127.0.0.1:<port>/s/browse`（回环，供本机浏览器直接验证，不暴露到局域网）。
 - 首次启动时 `ShareState::new()` 会在内存里生成令牌但不回显；用户通过
   `POST /api/share/token/rotate` 获取**唯一一次**完整值。UI 必须把这一条讲清楚，
   否则「服务开着却拿不到令牌」是不可用的假完成态。
@@ -135,11 +138,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 1. `cargo check --workspace`（engine）与 `npx tsc --noEmit`（shell）零错误。
 2. 默认 `GET /api/share/status` → `enabled=false`、`listener=null`、`lan_url=null`。
 3. `PUT /api/share/config {"enabled":true}` 缺 interface/port → 400，且不产生监听。
-4. 完整配置启用 → `netstat` 可见 LISTENING 于所选网卡 IP；停用 → 立即消失。
+4. 完整配置启用 → `netstat` 可见 LISTENING 于所选网卡 IP **且** `127.0.0.1`（回环）；停用 → 立即全部消失。
 5. 无/错令牌访问 `/s/browse` 与 `/s/items/1/raw` → 401；正确令牌 → 200 且 Range 206 语义正确。
 6. `POST` 到 `/s/*` → 405；`path` 越出 allowed_roots → 404。
 7. rotate 后旧令牌 401、新令牌 200；`status` 永不含完整令牌。
-8. 共享页 / 设置·共享开关同值；关闭态无假控件；停用/重置走二次确认。
+8. 开/关控制**唯一**在设置·共享（Switch）；共享页仅只读展示（状态徽标 + 地址 + 令牌 + 记录），无开关/停用/刷新；关闭态无假控件；停用/重置走二次确认（设置内）。
 9. dev 5180 真渲染：把窗口压短，激活「共享」仍完整可见（§6.3 反向证伪必须 FAIL+exit1）。
 10. 门禁按 `gate-scope.md §1` 变更范围选择；新增 `data-testid` 已登记 `ui-entries.md`。
 

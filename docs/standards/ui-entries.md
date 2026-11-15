@@ -537,14 +537,13 @@
 > 因此这一组里**不得**出现任何目标级开关、二维码或有效期入口。
 
 | `sidebar-nav` | 侧栏导航滚动容器（容器，非入口） | 外壳 · 侧栏 · 导航区 | 承载激活行滚入视口（`block:'nearest'`）与 `pb-2` 底部留白；压短窗口时激活的「共享」仍须完整可见，被底栏 `border-t` 拦腰裁切即 FAIL（BUG-1012 复报 / feature-share.md §6.3） |
-| `share-status-badge` | 共享服务当前开关态（读数，非入口） | 共享页 · 标题行 | 只投影 `GET /api/share/status.enabled`；读数失败时不渲染徽标并走错误态，绝不把「读不到」画成「已关闭」 |
-| `share-refresh` | 共享状态这一次读数 | 共享页 · 标题行 | 用户触发才重取；全页零轮询，不得挂任何定时器（feature-share.md §5） |
-| `share-stop` | 共享服务（停用） | 共享页 · 标题行 · 危险动作 | 只在 `enabled=true` 渲染；必须走二次确认，确认后 `PUT {enabled:false}` 且端口立即不监听 |
+| `share-status-badge` | 共享服务当前开关态（**唯一**读数，非入口） | 共享页 · 标题行 | 只投影 `GET /api/share/status.enabled`；读数失败时不渲染徽标并走错误态，绝不把「读不到」画成「已关闭」。共享页是只读仪表盘，**不渲染**开关/停用/手动刷新（开/关唯一控制面在设置·共享） |
 | `share-error` | 共享状态读取失败（读数，非入口） | 共享页 · 错误态 | daemon 不可达 ≠ 已关闭；此块与关闭态 onboarding 互斥，同时出现即 FAIL |
 | `share-retry` | 同上这一次重取 | 共享页 · 错误态 | 只重试读数，不改任何配置 |
 | `share-action-error` | 某次写操作失败的原因（读数，非入口） | 共享页 · 错误条 | 写失败保留当前读数、就地报错；不得清空界面或回滚显示成「已关闭」 |
 | `share-go-settings` | 去「设置 → 共享」开启服务 | 共享页 · 关闭态 onboarding | 服务开关只有一个家（设置页）；关闭态不得渲染任何本地假开关或目标级假控件 |
 | `share-copy-url` | 服务地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.lan_url`，不改配置；`lan_url=null` 时按钮不渲染 |
+| `share-copy-local-url` | 本机（回环）地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.local_url`（`http://127.0.0.1:<port>/s/browse`）；该地址只绑回环、不对局域网暴露，`null` 时按钮不渲染 |
 | `share-rotate-token` | 服务级访问令牌（重置） | 共享页 · 令牌区 | 必须二次确认；旧令牌立即失效，完整新令牌只在本次响应回显一次 |
 | `share-token-reveal` | rotate 当次回显的完整令牌（读数，非入口） | 共享页 · 令牌区 · 一次性披露块 | 只在 `revealedToken` 非空时渲染；`GET /api/share/status` 永不含完整令牌 |
 | `share-copy-token` | 同上这串文本 | 共享页 · 一次性披露块 | 只复制本次回显值；不得把令牌写进日志或 status |
@@ -552,11 +551,13 @@
 | `share-refresh-events` | 访问记录这一次读数 | 共享页 · 访问记录区 | 用户触发才取；无轮询；空数组走空态而非报错 |
 | `share-empty-events` | 访问记录为空（读数，非入口） | 共享页 · 访问记录区 | 「没有记录」与「读取失败」必须分开表达；仅在启用态渲染 |
 | `share-confirm` | 停用 / 重置这一危险动作的确认层 | 弹窗 · 共享域 | 遮罩不可点关闭（DialogShell 统一契约）；取消与 ✕ 都不改变任何状态 |
+| `share-confirm-panel` | 同上这张面板（容器，非入口） | 弹窗 · 共享域 | 标题、正文与两个按钮必须**同在这一个**背景不透明的面板内；任何动作按钮落在面板外（如旧 `DialogShell.footer` 造成的悬空按钮行）即 FAIL（BUG-1022） |
 | `share-confirm-accept` | 同上（提交） | 弹窗 · 底栏 · 主操作 | 只有这里真正下发写请求；失败时弹层不关闭、原因就地可见 |
 | `share-confirm-cancel` | 同上（放弃） | 弹窗 · 底栏 | 只收起弹层，零请求、零状态变化 |
-| `share-settings-switch` | 共享服务总开关 | 设置 · 共享 · 服务卡 | 与共享页开关同源同值（都读 `/api/share/status`）；启用必须同时带显式网卡 IP + 端口，缺失不发请求且就地报错 |
+| `share-settings-switch` | 共享服务总开关（**唯一**控制面） | 设置 · 共享 · 服务卡 | 与共享页状态徽标同源（都读 `/api/share/status`）；启用必须同时带显式网卡 IP + 端口，缺失不发请求且就地报错 |
 | `share-settings-status` | 同上开关态（读数，非入口） | 设置 · 共享 · 服务卡 | 只投影 `status.enabled`；读数失败时禁用开关而非显示「关」 |
 | `share-settings-copy-url` | 服务地址这串文本 | 设置 · 共享 · 服务卡 | 只在 `enabled=true` 且 `lan_url` 非空时渲染；只复制不改配置 |
+| `share-settings-copy-local-url` | 本机（回环）地址这串文本 | 设置 · 共享 · 服务卡 | 只在 `enabled=true` 且 `local_url` 非空时渲染；只复制不改配置 |
 | `share-settings-interface` | 共享绑定的网卡 | 设置 · 共享 · 网卡/端口卡 | 候选只来自 `/api/interfaces` 的「已连接且有 IPv4」项；不得出现 `0.0.0.0` / 全网卡选项 |
 | `share-settings-port` | 共享监听端口 | 设置 · 共享 · 网卡/端口卡 | 1–65535 整数；越界就地报错，不发请求 |
 | `share-settings-save` | 待生效的网卡 / 端口配置 | 设置 · 共享 · 网卡/端口卡 | `PUT` 不带 `enabled` ⇒ 保存不自动启用；写后回读 status，不做本地乐观更新 |
