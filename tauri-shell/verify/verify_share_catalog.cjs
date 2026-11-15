@@ -9,7 +9,7 @@
  *   BUG-1026  同一个服务被拆成「局域网地址」与「本机地址」两个地址。
  *   BUG-1027  访问令牌无法查看 —— 只能靠「重置令牌」拿到值，而重置会让已发出的令牌失效。
  *
- * 八段，缺一不算通过：
+ * 九段，缺一不算通过：
  *   A. 目录契约：`view=series` 分页（total/pages/page 自洽）、`q` 搜索真的收窄、
  *      `view=items&series=` 按季/集号正序。
  *   B. 打包下载：`/s/series/:id/zip` 回 zip 字节（PK 头 + 中央目录条目数 ≥ 1），
@@ -25,6 +25,9 @@
  *      非法/互斥参数 422。
  *   H. 分类导航渲染：五枚分类都在、计数与接口同源、0 计数禁用、切换后是文件列表
  *      而不是剧集墙、搜索占位随分类变化。
+ *   I. 就地浏览（BUG-1031）：raw 支持 Range（206）；可预览条目名字是按钮、点开浮层里
+ *      出现对应媒体且 src 指向该条目；Esc 关闭并清空舞台；「下一个」跟随；
+ *      不可预览的条目仍是下载链接（分支真的在判类型）；切分类浮层不残留。
  *
  * 前后自洽：开始前若共享关闭则启用，结束后还原（`lib/share_fixture.cjs`）。
  */
@@ -557,6 +560,228 @@ async function checkCategoryUi(invite, counts) {
   }
 }
 
+// ------------------------------------------- I. 就地浏览（BUG-1031）
+/**
+ * 访客站的「浏览」必须是真的浏览：点条目就地打开（图片放大 / 视频播放 / 音频播放），
+ * 不离开列表；下载是另一个入口。旧实现把名字写成 `<a href=raw>`，点一下整页跳走。
+ *
+ * 判据分三层，缺一不可：
+ *  1. 字节端点层：`Range` → 206 + `Accept-Ranges` + `Content-Range`（`<video>` 拖进度条的前提，
+ *     没有它「能播」只是「能开始播」）；
+ *  2. 结构层：可预览条目的名字是 `<button>`，不可预览的仍是 `<a download>` ——
+ *     证明分支真的在判类型，而不是「全都做成了按钮」；
+ *  3. 行为层：点开 → 浮层里出现对应媒体且 `src` 指向该条目 raw；Esc 关闭；
+ *     翻下一个标题跟着变；切分类浮层自动收起。
+ */
+async function checkBrowseInPlace(st, invite, counts) {
+  console.log('\n[I] 就地浏览：点内容就地播放/放大，下载另走一条（BUG-1031）')
+  const token = invite.token
+  // `invite.url` 是带 `?token=` 的**落地链接**（给浏览器用）；接口基址必须用 `st.url`，
+  // 拿落地链接去拼 `…/s/?token=xxxbrowse?…` 只会取回页面 HTML（json 为 null）。
+  const url = st.url
+
+  const kind = ['video', 'photo', 'audio'].find((c) => counts[c] > 0)
+  check('库里有可预览的内容（视频/图片/音频至少一类非空）', !!kind, JSON.stringify(counts))
+  const list = await browse(url, `view=items&kind=${kind}&page_size=24&token=${token}`)
+  const entry = (list.json?.entries || [])[0]
+  check('该分类第一页有条目', !!entry, `kind=${kind} total=${list.json?.total}`)
+
+  // ① 字节端点层
+  const rawUrl = `${url}items/${entry.id}/raw?token=${token}`
+  const r206 = await fetch(rawUrl, { headers: { Range: 'bytes=0-99' } })
+  check('raw 支持 Range → 206（视频能拖进度条的前提）', r206.status === 206, `status=${r206.status}`)
+  check('raw 回 Accept-Ranges: bytes',
+    r206.headers.get('accept-ranges') === 'bytes', String(r206.headers.get('accept-ranges')))
+  const cr = r206.headers.get('content-range') || ''
+  check('raw 回自洽的 Content-Range', /^bytes 0-99\/\d+$/.test(cr), cr)
+  await r206.arrayBuffer()
+
+  const browser = await cdp.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.goto(invite.url, { waitForRoot: false, settleMs: 1600 })
+
+    await page.evaluate((c) => document.querySelector(`.tabs .tab[data-cat="${c}"]`)?.click(), kind)
+    // 等的是「这一类的行」而不是「有行」：切分类的瞬间旧列表还在 DOM 里，
+    // 只看 rows>0 会立刻为真 ⇒ 点到上一类的行，后面的断言全在验错对象。
+    await page.waitForFunction(
+      (label) => {
+        const b = document.querySelector('#list li .kind')
+        return !!b && (b.textContent || '').trim() === label
+      },
+      { timeout: 20000, intervalMs: 200, args: ['视频'] },
+    )
+
+    // ② 结构层：可预览 → 按钮
+    const rows = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('#list li')).map((li) => {
+        const n = li.querySelector('.name')
+        return {
+          id: Number(li.getAttribute('data-item-id')),
+          title: (n?.textContent || '').trim(),
+          tag: n?.tagName || '',
+          download: n?.hasAttribute('download') || false,
+        }
+      }),
+    )
+    check('可预览条目的名字是 <button>（点了就地打开，不是整页跳走）',
+      rows[0]?.tag === 'BUTTON', `${rows[0]?.tag} / rows=${rows.length}`)
+    check('列表里每条都带 data-item-id（浮层与列表同一身份）',
+      rows.every((r) => Number.isFinite(r.id) && r.id > 0), `${rows.length} rows`)
+
+    // ③ 行为层：点开 → 浮层里是对应媒体
+    const wantTag = kind === 'video' ? 'VIDEO' : kind === 'photo' ? 'IMG' : 'AUDIO'
+    await page.evaluate(() => document.querySelector('#list li .name').click())
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('viewer')).display !== 'none',
+      { timeout: 15000, intervalMs: 100 },
+    )
+    const opened = await page.evaluate(() => {
+      const media = document.querySelector('#viewer-stage video, #viewer-stage img, #viewer-stage audio')
+      return {
+        tag: media ? media.tagName : null,
+        src: media?.getAttribute('src') || '',
+        title: (document.getElementById('viewer-title').textContent || '').trim(),
+        dl: document.getElementById('viewer-download').getAttribute('href') || '',
+        locked: document.body.classList.contains('locked'),
+      }
+    })
+    check(`浮层里是 ${wantTag}（按类型选媒体元素）`, opened.tag === wantTag, String(opened.tag))
+    check('浮层媒体 src 指向该条目 raw',
+      opened.src.includes(`/s/items/${rows[0].id}/raw`), opened.src)
+    check('浮层标题 == 列表行标题', opened.title === rows[0].title, `${opened.title} vs ${rows[0].title}`)
+    check('浮层「下载」指向同一条目（浏览与下载同一字节）',
+      opened.dl.includes(`/s/items/${rows[0].id}/raw`), opened.dl)
+    check('浮层打开时页面不滚动（body.locked）', opened.locked === true)
+    // 真的解码出画面才算「能看」：src 对但 401/非媒体流时 readyState 永远停在 0，
+    // 屏幕上只有一块黑——只断言 src 会放过这种情况。
+    await page.waitForFunction(
+      () => {
+        const v = document.querySelector('#viewer-stage video')
+        return !!v && v.readyState >= 2 && v.videoWidth > 0
+      },
+      { timeout: 30000, intervalMs: 200 },
+    )
+    const vready = await page.evaluate(() => {
+      const v = document.querySelector('#viewer-stage video')
+      return { rs: v.readyState, w: v.videoWidth, h: v.videoHeight, dur: Math.round(v.duration || 0) }
+    })
+    check('视频真的解码出画面（readyState≥2 且 videoWidth>0）',
+      vready.w > 0 && vready.h > 0, JSON.stringify(vready))
+    await page.screenshot(path.join(SHOTS, 'share_catalog_viewer.png'))
+
+    // Esc 关闭
+    await page.pressKey('Escape')
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('viewer')).display === 'none',
+      { timeout: 10000, intervalMs: 100 },
+    )
+    const afterEsc = await page.evaluate(() => ({
+      display: getComputedStyle(document.getElementById('viewer')).display,
+      locked: document.body.classList.contains('locked'),
+      stageEmpty: document.querySelectorAll('#viewer-stage *').length === 0,
+    }))
+    check('Esc 关闭浮层', afterEsc.display === 'none', afterEsc.display)
+    check('关闭后解除滚动锁并清空舞台（不留后台播放）',
+      afterEsc.locked === false && afterEsc.stageEmpty === true, JSON.stringify(afterEsc))
+
+    // 翻下一个：标题与 src 必须跟随
+    const names = rows.map((r) => r.title)
+    if (rows.length > 1) {
+      await page.evaluate(() => document.querySelector('#list li .name').click())
+      await page.waitForFunction(
+        () => getComputedStyle(document.getElementById('viewer')).display !== 'none',
+        { timeout: 15000, intervalMs: 100 },
+      )
+      await page.evaluate(() => document.getElementById('viewer-next').click())
+      const stepped = await page.evaluate(() => ({
+        title: (document.getElementById('viewer-title').textContent || '').trim(),
+        src: document.querySelector('#viewer-stage video, #viewer-stage img, #viewer-stage audio')
+          ?.getAttribute('src') || '',
+      }))
+      check('「下一个」换成下一行（标题变了）', stepped.title !== names[0], stepped.title)
+      check('「下一个」的 src 指向下一行条目', stepped.src.includes(`/s/items/${rows[1].id}/raw`), stepped.src)
+      await page.pressKey('Escape')
+      await page.waitForFunction(
+        () => getComputedStyle(document.getElementById('viewer')).display === 'none',
+        { timeout: 10000, intervalMs: 100 },
+      )
+    } else {
+      console.log('  · 该分类本页只有 1 条，跳过「下一个」断言')
+    }
+
+    // 图片分类：打开的是 <img>，而且真的解码出来了（src 对但 401/404 时是破图，
+    // 只看 src 断言不出来 —— 必须等 naturalWidth）
+    if (counts.photo > 0) {
+      await page.evaluate(() => document.querySelector('.tabs .tab[data-cat="photo"]')?.click())
+      await page.waitForFunction(
+        () => {
+          const b = document.querySelector('#list li .kind')
+          return !!b && (b.textContent || '').trim() === '图片'
+        },
+        { timeout: 20000, intervalMs: 200 },
+      )
+      await page.evaluate(() => document.querySelector('#list li .name').click())
+      await page.waitForFunction(
+        () => getComputedStyle(document.getElementById('viewer')).display !== 'none',
+        { timeout: 15000, intervalMs: 100 },
+      )
+      const photoTag = await page.evaluate(() => {
+        const m = document.querySelector('#viewer-stage img')
+        return { tag: m ? m.tagName : null, src: m?.getAttribute('src') || '' }
+      })
+      check('图片条目打开的是 <img>（就地放大）', photoTag.tag === 'IMG', String(photoTag.tag))
+      check('图片 src 指向 raw 端点', photoTag.src.includes('/s/items/'), photoTag.src)
+      await page.waitForFunction(
+        () => {
+          const m = document.querySelector('#viewer-stage img')
+          return !!m && m.complete && m.naturalWidth > 0
+        },
+        { timeout: 20000, intervalMs: 200 },
+      )
+      const decoded = await page.evaluate(() => {
+        const m = document.querySelector('#viewer-stage img')
+        return { w: m.naturalWidth, h: m.naturalHeight }
+      })
+      check('图片真的解码出来（naturalWidth > 0，不是破图）', decoded.w > 0, JSON.stringify(decoded))
+      await page.screenshot(path.join(SHOTS, 'share_catalog_viewer_photo.png'))
+      await page.pressKey('Escape')
+      await page.waitForFunction(
+        () => getComputedStyle(document.getElementById('viewer')).display === 'none',
+        { timeout: 10000, intervalMs: 100 },
+      )
+    } else {
+      console.log('  · 图片分类为空，跳过图片预览断言')
+    }
+
+    // 结构层反证：不可预览的分类仍是下载链接（分支真的在判类型）
+    if (counts.file > 0) {
+      await page.evaluate(() => document.querySelector('.tabs .tab[data-cat="file"]')?.click())
+      await page.waitForFunction(
+        () => {
+          const b = document.querySelector('#list li .kind')
+          return !!b && (b.textContent || '').trim() === '文件'
+        },
+        { timeout: 20000, intervalMs: 200 },
+      )
+      const fileRow = await page.evaluate(() => {
+        const n = document.querySelector('#list li .name')
+        return { tag: n?.tagName || '', download: n?.hasAttribute('download') || false }
+      })
+      check('不可预览的条目仍是下载链接（不是空按钮）',
+        fileRow.tag === 'A' && fileRow.download === true, JSON.stringify(fileRow))
+      const viewerAfterSwitch = await page.evaluate(
+        () => getComputedStyle(document.getElementById('viewer')).display,
+      )
+      check('切分类后浮层不残留', viewerAfterSwitch === 'none', viewerAfterSwitch)
+    } else {
+      console.log('  · 「其他」分类为空，跳过不可预览分支断言')
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function main() {
   fs.mkdirSync(SHOTS, { recursive: true })
   const snap = await fx.begin()
@@ -569,6 +794,7 @@ async function main() {
     await checkBrowser(st, invite, series)
     const counts = await checkCategories(st.url, invite.token, series)
     await checkCategoryUi(invite, counts)
+    await checkBrowseInPlace(st, invite, counts)
     const token = await checkTokenReadable(st, invite)
     await checkTokenUi(token)
     await checkSingleUrl(st)
