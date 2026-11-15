@@ -1598,6 +1598,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     // BUG-400：搜索 state 在 store（标题栏叶子订阅 input、面板订阅 committed），
     // 清筛选必须走 store.clear() —— 两端一起空，不能只清一半。
     useFilesSearch.getState().clear()
+    // 内容类型筛选（media-content-type-select）同样属「筛选态」真源，漏清会让
+    // 「清除筛选」按了却仍按类型卡着（用户复报：筛选后无法清除筛选）。
+    setContentType('')
     // BUG-905：收藏过滤的真源在**导航落点**（`lib-favorites`）。在「收藏」TAB 上
     // 清筛选 = 回全量墙 ⇒ 必须上报 mode（本地 setFavOnly(false) 会让侧栏「收藏」
     // 仍点亮而墙已全量，两处各说各话）。
@@ -1606,14 +1609,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       onModeChange?.('lib-series')
     }
     setFavOnly(false)
-  }, [favOnly, onModeChange])
+  }, [favOnly, onModeChange, setContentType])
 
   // BUG-131：`activeTagId` 对 series 视图同样生效（`loadSeries` 消费它），故不加视图条件；
   // `search` 只在 items 视图真正参与过滤 ——
   // 否则 series 视图会呈现「已过滤」的假象（显示「清除筛选」却没有过滤发生）。
   /* BUG-728：搜索对**所有**列表视图生效（items 走后端 `?q=`，series 走本地过滤），
      故空态里的「清除过滤」判据不再限定 items。 */
-  const filterActive = activeTagId !== null || search.trim() !== '' || favOnly
+  const filterActive =
+    activeTagId !== null || search.trim() !== '' || favOnly || contentType !== ''
 
   /**
    * 路径 → 稳定负 id（FNV-1a 取正后取负）。
@@ -1997,6 +2001,19 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               })),
             ]}
           />
+          {/* 只要有任一筛选生效（标签 / 收藏 / 内容类型 / 搜索），工具条即常驻「清除筛选」
+              —— 否则有结果时用户找不到清筛选入口（用户复报：筛选后无法清除筛选）。 */}
+          {filterActive ? (
+            <Button
+              size="sm"
+              variant={TONE_VARIANT.secondary}
+              className="h-7 px-2 text-[11px]"
+              onClick={clearFilters}
+              data-testid="media-clear-filter"
+            >
+              {t('media.clearFilter')}
+            </Button>
+          ) : null}
           {/* BUG-304 / D18：原「只看散片（未归入剧集）」勾选框删除 —— 「未归档」状态本身
               取消（视频=剧集 ⇒ 单集即单集剧集），该筛选永远只会返回空集。
               后端 `?unassigned=` 参数保留（BUG-138 缓存键判据仍在用），只是前端不再有入口。 */}
@@ -2191,7 +2208,21 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
+              <>
+                {filterActive ? (
+                  <div className="mb-3 flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant={TONE_VARIANT.secondary}
+                      className="h-8 px-3 text-xs"
+                      onClick={clearFilters}
+                      data-testid="media-clear-filter"
+                    >
+                      {t('media.clearFilter')}
+                    </Button>
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
                 {wallSeries.map((s) => (
                   <SeriesCard
                     key={s.id}
@@ -2211,6 +2242,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                   />
                 ))}
               </div>
+              </>
             )}
           </div>
         ) : view === 'items' && tab === 'all' && catAllRows.length > 0 ? (
