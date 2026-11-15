@@ -103,6 +103,9 @@ pub struct ShareState {
     pub events: Mutex<VecDeque<AccessEvent>>,
     server: Mutex<Option<tokio::task::JoinHandle<()>>>,
     lan_url: RwLock<Option<String>>,
+    /// 当前真正 bind 成功的地址（BUG-1016）。判据是「socket 在监听」而不是
+    /// 「配置里写了哪个 IP」——配置可以只改了一半、bind 也可能失败。
+    bound_addr: RwLock<Option<SocketAddr>>,
     last_enabled_at: AtomicU64,
     token_last_rotated_at: AtomicU64,
     active_connections: AtomicU64,
@@ -123,6 +126,7 @@ impl ShareState {
             events: Mutex::new(VecDeque::with_capacity(MAX_EVENTS)),
             server: Mutex::new(None),
             lan_url: RwLock::new(None),
+            bound_addr: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(rotated),
             active_connections: AtomicU64::new(0),
@@ -135,6 +139,29 @@ impl ShareState {
             .lock()
             .map(|g| g.as_ref().map(|h| !h.is_finished()).unwrap_or(false))
             .unwrap_or(false)
+    }
+
+    /// 目标地址与当前监听地址一致时无需 rebind（BUG-1016）。
+    /// `onSave` 只改配置、不改启用状态，旧实现仍会 stop+bind 同一地址，
+    /// 而 abort 未 await 的旧 socket 尚未释放 ⇒ WSAEADDRINUSE(10048)。
+    fn listening_on(&self, ip: IpAddr, port: u16) -> bool {
+        if !self.is_listening() {
+            return false;
+        }
+        let bound = self.bound_addr.read().map(|g| *g).unwrap_or(None);
+        !Self::needs_rebind(bound, true, ip, port)
+    }
+
+    /// 是否需要重新 bind（BUG-1016）。`listening` 为 false 必 rebind；
+    /// `bound` 为当前已监听地址，与目标 (ip,port) 任一不同即需 rebind。
+    fn needs_rebind(bound: Option<SocketAddr>, listening: bool, ip: IpAddr, port: u16) -> bool {
+        if !listening {
+            return true;
+        }
+        match bound {
+            Some(a) => a.ip() != ip || a.port() != port,
+            None => true,
+        }
     }
 
     /// 配置快照（poison 容忍，同 `AppState::cfg()` 的理由：读路径不该因一次
@@ -245,12 +272,20 @@ impl ShareState {
         )?;
 
         if let Some(parsed) = bind_ip {
-            self.start_listener(st.clone(), parsed, target.port).await?;
-            target.enabled = true;
-            self.last_enabled_at
-                .store(now_secs() as u64, Ordering::SeqCst);
+            if self.listening_on(parsed, target.port) {
+                // 已在完全相同地址监听，无需 stop+bind —— 否则 abort 未 await 的旧
+                // socket 尚未释放，Windows 上紧接的 rebind 命中 WSAEADDRINUSE(10048)。
+                target.enabled = true;
+                self.last_enabled_at
+                    .store(now_secs() as u64, Ordering::SeqCst);
+            } else {
+                self.start_listener(st.clone(), parsed, target.port).await?;
+                target.enabled = true;
+                self.last_enabled_at
+                    .store(now_secs() as u64, Ordering::SeqCst);
+            }
         } else {
-            self.stop_listener();
+            self.stop_listener().await;
             target.enabled = false;
         }
 
@@ -265,7 +300,7 @@ impl ShareState {
         if let Err(e) = persisted {
             // 落盘失败却已经开监听 = 重启后状态分叉，必须当场回滚。
             if want_enabled {
-                self.stop_listener();
+                self.stop_listener().await;
                 if let Ok(mut cfg) = self.cfg.write() {
                     cfg.enabled = false;
                     let _ = save_config(&cfg);
@@ -277,13 +312,15 @@ impl ShareState {
     }
 
     /// 绑定指定网卡 IP 并启动只读面。失败时保持「未监听」，由调用方回滚 enabled。
+    /// 入口先 `stop_listener().await`：await 旧任务真正结束 ⇒ 独占的 TcpListener
+    /// 完成 drop ⇒ 端口立即释放，避免 rebind 命中 WSAEADDRINUSE(10048)。
     async fn start_listener(
         &self,
         st: Arc<AppState>,
         ip: IpAddr,
         port: u16,
     ) -> Result<(), String> {
-        self.stop_listener();
+        self.stop_listener().await;
         let addr = SocketAddr::new(ip, port);
         let listener = tokio::net::TcpListener::bind(addr)
             .await
@@ -312,17 +349,30 @@ impl ShareState {
             .write()
             .map_err(|_| "share lan_url lock poisoned".to_string())? =
             Some(format!("http://{display_ip}:{port}/s/browse"));
+        *self
+            .bound_addr
+            .write()
+            .map_err(|_| "share bound_addr lock poisoned".to_string())? = Some(addr);
         Ok(())
     }
 
-    fn stop_listener(&self) {
-        if let Ok(mut guard) = self.server.lock() {
-            if let Some(handle) = guard.take() {
-                handle.abort();
-            }
+    /// 关闭只读面：abort 旧任务并 **await** 其结束，让独占的 TcpListener 完成
+    /// drop、端口立即释放（BUG-1016：光 abort 不 await ⇒ Windows rebind 10048）。
+    async fn stop_listener(&self) {
+        let handle = if let Ok(mut guard) = self.server.lock() {
+            guard.take()
+        } else {
+            None
+        };
+        if let Some(h) = handle {
+            h.abort();
+            let _ = h.await;
         }
         if let Ok(mut url) = self.lan_url.write() {
             *url = None;
+        }
+        if let Ok(mut a) = self.bound_addr.write() {
+            *a = None;
         }
     }
 
@@ -723,6 +773,7 @@ impl ShareState {
             events: Mutex::new(VecDeque::new()),
             server: Mutex::new(None),
             lan_url: RwLock::new(None),
+            bound_addr: RwLock::new(None),
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(0),
             active_connections: AtomicU64::new(0),
@@ -839,6 +890,28 @@ mod tests {
         assert!(constant_time_eq("abcd", "abcd"));
         assert!(!constant_time_eq("abcd", "abce"));
         assert!(!constant_time_eq("abc", "abcd"));
+    }
+
+    /// BUG-1016 纯逻辑判据：已在同地址监听则不需 rebind（避免 Windows 10048 竞态）。
+    #[test]
+    fn needs_rebind_logic() {
+        let ip: IpAddr = "192.0.2.10".parse().unwrap();
+        let same = SocketAddr::new(ip, 8080);
+        // 未监听 → 必 rebind
+        assert!(ShareState::needs_rebind(None, false, ip, 8080));
+        // 监听中、bound 缺失 → rebind
+        assert!(ShareState::needs_rebind(None, true, ip, 8080));
+        // 监听中、同地址 → 不 rebind
+        assert!(!ShareState::needs_rebind(Some(same), true, ip, 8080));
+        // 监听中、端口不同 → rebind
+        assert!(ShareState::needs_rebind(Some(same), true, ip, 9090));
+        // 监听中、IP 不同 → rebind
+        assert!(ShareState::needs_rebind(
+            Some(same),
+            true,
+            "192.0.2.11".parse::<IpAddr>().unwrap(),
+            8080
+        ));
     }
 }
 

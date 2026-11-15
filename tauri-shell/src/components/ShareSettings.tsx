@@ -41,11 +41,19 @@ export function ShareSettings() {
   }, [])
 
   // 配置只在挂载 / 写后回读时变化；这两处才把本地表单对齐到后端真值。
+  // 后端未显式选过网卡（bind_interface 为空）时，默认落到「主网卡」，
+  // 否则启用会卡在「网卡未绑定」且用户毫无头绪（BUG-1016 衍生 UX）。
   useEffect(() => {
     if (!share.config) return
-    setIface(share.config.bind_interface)
+    const cfgIface = share.config.bind_interface
+    if (cfgIface) {
+      setIface(cfgIface)
+    } else if (interfaces.length) {
+      const def = interfaces.find((n) => n.is_default) ?? interfaces[0]
+      setIface(def.ip ?? null)
+    }
     setPort(String(share.config.port))
-  }, [share.config])
+  }, [share.config, interfaces])
 
   const status = share.status
   const enabled = status?.enabled === true
@@ -119,6 +127,50 @@ export function ShareSettings() {
         </p>
       ) : null}
 
+      {/* 网卡 / 端口：先配网络，再开服务（操作习惯：配置在开关之上） */}
+      <SectionCard gap="sm">
+        <SectionTitle>{t('share.bindInterface')}</SectionTitle>
+        <SectionDesc>{t('share.bindInterface.hint')}</SectionDesc>
+        <NativeSelect
+          value={iface}
+          onChange={setIface}
+          options={interfaces.map((n) => ({
+            value: n.ip ?? '',
+            label: `${n.name} · ${n.ip}`,
+            rightLabel: n.is_default ? t('share.primaryNic') : undefined,
+          }))}
+          placeholder={interfaces.length ? t('share.noInterface') : t('share.noInterfaceOption')}
+          disabled={!interfaces.length || share.busy}
+          testId="share-settings-interface"
+          ariaLabel={t('share.bindInterface')}
+        />
+        <div className="flex items-end gap-2">
+          <label className="min-w-0 flex-1">
+            <span className="block text-[12px] text-muted">{t('share.port')}</span>
+            <Input
+              className="mt-1 w-32"
+              type="number"
+              min={1}
+              max={65535}
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+              disabled={share.busy}
+              data-testid="share-settings-port"
+            />
+          </label>
+          <Button
+            variant={TONE_VARIANT.subtle}
+            size="sm"
+            onClick={onSave}
+            disabled={share.busy || !share.config}
+            data-testid="share-settings-save"
+          >
+            {t('share.save')}
+          </Button>
+        </div>
+        <SectionDesc>{t('share.saveHint')}</SectionDesc>
+      </SectionCard>
+
       {/* 服务总开关 —— 与共享页启用态同源同值 */}
       <SectionCard gap="sm">
         <div className="flex items-center justify-between gap-3">
@@ -161,50 +213,6 @@ export function ShareSettings() {
             </Button>
           </div>
         ) : null}
-      </SectionCard>
-
-      {/* 网卡 / 端口：保存不自动启用 */}
-      <SectionCard gap="sm">
-        <SectionTitle>{t('share.bindInterface')}</SectionTitle>
-        <SectionDesc>{t('share.bindInterface.hint')}</SectionDesc>
-        <NativeSelect
-          value={iface}
-          onChange={setIface}
-          options={interfaces.map((n) => ({
-            value: n.ip ?? '',
-            label: `${n.name} · ${n.ip}`,
-            rightLabel: n.is_default ? t('share.primaryNic') : undefined,
-          }))}
-          placeholder={interfaces.length ? t('share.noInterface') : t('share.noInterfaceOption')}
-          disabled={!interfaces.length || share.busy}
-          testId="share-settings-interface"
-          ariaLabel={t('share.bindInterface')}
-        />
-        <div className="flex items-end gap-2">
-          <label className="min-w-0 flex-1">
-            <span className="block text-[12px] text-muted">{t('share.port')}</span>
-            <Input
-              className="mt-1 w-32"
-              type="number"
-              min={1}
-              max={65535}
-              value={port}
-              onChange={(e) => setPort(e.target.value)}
-              disabled={share.busy}
-              data-testid="share-settings-port"
-            />
-          </label>
-          <Button
-            variant={TONE_VARIANT.subtle}
-            size="sm"
-            onClick={onSave}
-            disabled={share.busy || !share.config}
-            data-testid="share-settings-save"
-          >
-            {t('share.save')}
-          </Button>
-        </div>
-        <SectionDesc>{t('share.saveHint')}</SectionDesc>
       </SectionCard>
 
       {/* 访问令牌：掩码常显；完整值只在重置当次回显一次 */}
