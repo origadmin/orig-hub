@@ -30,11 +30,12 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 入口 | 侧栏「对外 → 共享」`nav-share`（`Sidebar.tsx:573-582`） | 一级域常驻；`view === 'share'` 点亮 |
 | 一级（服务） | 设置 → 共享区块（`SettingsPanel.tsx` `data-sec="share"`） | **唯一控制面**：总开关 / 网卡 / 端口 / 主令牌；共享页仅只读展示启用态，不渲染开关/停用/刷新 |
 | 二级（本轮范围） | 共享页关闭态 onboarding 卡 →「去设置开启共享服务」 | 同 TG 未启用态范式（`09-revision §4`） |
-| 二级（启用态） | 服务地址 + 复制、网卡/端口、令牌显隐 + 重置、访问记录 | `05-ui-wireframes.md §5` 启用态线框（只读展示，无停用/刷新控件） |
+| 二级（启用态） | 服务地址 + 复制、访问链接（含令牌）+ 复制、网卡/端口、入站放行读数、令牌显隐 + 重置、访问记录 | `05-ui-wireframes.md §5` 启用态线框（只读展示，无停用/刷新控件） |
 | 前端 api | `tauri-shell/src/api/share.ts` | 唯一出口，经 `daemonBase()`；不硬编码端口 |
-| 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`POST /api/share/token/rotate`、`GET /api/share/access-events` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
-| 后端只读面 | `GET /s/browse?path=`、`GET/HEAD /s/items/:id/raw` | **独立 listener**：绑用户显式选择的网卡 IP（供局域网）+ 另绑 `127.0.0.1`（回环，仅本机可达，非网卡暴露） |
-| 鉴权 | `Authorization: Bearer <share_token>` 或 `?token=` | 无/错令牌一律 401，且不泄露条目是否存在 |
+| 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`POST /api/share/token/rotate`、`GET /api/share/access-events`、`POST /api/share/invite`、`POST /api/share/firewall/allow` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
+| 后端只读面 | `GET /s/`（访客页面）、`GET /s/browse?path=`（JSON）、`GET/HEAD /s/items/:id/raw` | **独立 listener**：绑用户显式选择的网卡 IP（供局域网）+ 另绑 `127.0.0.1`（回环，仅本机可达，非网卡暴露） |
+| 鉴权 | `Authorization: Bearer <share_token>` 或 `?token=` | 无/错令牌：**接口**一律 401，**浏览器**拿到令牌输入页（不是空白 401，BUG-1023）；均不泄露条目是否存在 |
+| 局域网可达 | 端口监听 **且** Windows 入站放行 | 判决真源 `status.firewall`（`not_needed`/`allowed`/`denied`/`failed`/`unsupported`），不看「配置里写了什么」 |
 | 投递 | 复用 `orig_media::routes::serve_local_file` | Range/206/ETag/MIME/背压全部同源（§5 代码层约束 D5） |
 | 刷新 | 无轮询；进入页面读一次 + 写操作后读一次 | `data-refresh.md`：有变更才重取 |
 | 验收 | `cargo check`（engine）+ `tsc --noEmit`（shell）+ dev 5180 真渲染 | 见 §7 |
@@ -58,14 +59,16 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | # | 显示项 | 数据来源 | 显示 / 隐藏条件 | 空 / 异常态 |
 |---|---|---|---|---|
 | 1 | 服务总开关 | `/api/share/status.enabled` | **唯一控制面在设置·共享**（Switch）；共享页仅只读展示启用态徽标，不渲染开关/停用/刷新 | daemon 不可达 → 禁用开关 + 明确错误提示，不假装「关」 |
-| 2 | 服务地址 `lan_url` | `status.lan_url` | 仅 `enabled=true` 时显示 | `null` 时不渲染空串 |
+| 2 | 服务地址 `lan_url` | `status.lan_url` | 仅 `enabled=true` 时显示 | `null` 时不渲染空串；指向**访客页面** `/s/`（打开即有画面，不是 JSON 接口） |
 | 2b | 本机地址 `local_url` | `status.local_url` | 仅 `enabled=true` 时显示（回环 127.0.0.1） | `null` 时不渲染空串；与 `lan_url` 并列，附「只绑回环、不对局域网暴露」说明 |
+| 2c | 访问链接（含令牌） | `POST /api/share/invite` | 仅 `enabled=true` 时渲染「复制访问链接」；点击才取一次 | 未监听 → 409，按钮不得复制出空白地址 |
+| 2d | 入站放行读数 | `status.firewall.state/rule/port` | 仅 `enabled=true` 时显示一行结论 | `denied`/`failed` 才给「放行入站」动作（会弹一次 UAC）；原始原因折叠在「详情」里 |
 | 3 | 网卡 / 端口 | `status.listener` + `config.bind_interface/port` | 常显（未启用时显示待生效值） | 无网卡 → 显示「未选择」，不许默认 0.0.0.0 |
 | 4 | 访问令牌 | `/api/share/token/rotate` 回显一次；`status` 只给掩码 | 掩码常显；完整令牌**仅在 rotate 当次**显示 | 绝不把完整令牌写进 status/日志 |
 | 5 | 访问记录 | `GET /api/share/access-events?limit=100` | 启用态表格；无记录显示空态文案 | 空数组 ≠ 报错 |
 | 6 | 关闭态 onboarding | `enabled=false` | 共享域整页一张卡 + 「去设置开启」跳转 | 不渲染任何假开关 |
 | 7 | 停用二次确认 | 用户在**设置·共享**关闭总开关 | 弹窗，遵循 `dialog.md`（禁止点击遮罩关闭） | 取消不改变状态；共享页不再提供停用入口（避免与设置开关重复控制同一布尔态） |
-| 8 | 可达性指引 | `status.enabled` + 本机网卡 IP | 启用态展示：若客户端设备无法访问，提示「确认与本机同子网 + Windows 防火墙放行 orig-hub 入站 TCP <port>」 | — |
+| 8 | 可达性结论 | `status.firewall` + `status.listener` | 启用态由**读数**给出结论：`not_needed`=系统防火墙已关；`allowed`=已放行；`denied`/`failed`=其他设备会连不上，附「放行入站」动作 | 不许只写一句「请检查防火墙」而不给动作（那是把问题丢回用户） |
 
 ## 3. 渲染规范（四要件之一）
 
@@ -83,28 +86,36 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 | 方法 / 路径 | 响应 / 语义 |
 |---|---|
-| `GET /api/share/status` | `{enabled, listener, lan_url, last_enabled_at, token_last_rotated_at, active_connections}`（`04-api-contracts §6.1`） |
+| `GET /api/share/status` | `{enabled, listener, lan_url, local_url, firewall, last_enabled_at, token_last_rotated_at, active_connections}`（`04-api-contracts §6.1`）；`firewall` 仅监听时有值 |
 | `GET /api/share/config` | `{bind_interface, port, allowed_roots}` |
 | `PUT /api/share/config` | 写入后不自动启用；`enabled:true` **必须同时**带 interface 与 port，缺失 → 400（杜绝默认 0.0.0.0）。停用 → 立即关闭监听 |
 | `POST /api/share/token/rotate` | `{token}` 仅完整回显一次；旧令牌立即失效 |
 | `GET /api/share/access-events?limit=100` | 时间 / IP / 路径 / 结果（200 或 401） |
+| `POST /api/share/invite` | `{url}` = `http://<网卡IP>:<port>/s/?token=<令牌>`；未监听 → 409。**唯一**回显完整令牌的只读出口（status 永远只有掩码），且必须由用户主动索取 |
+| `POST /api/share/firewall/allow` | 主动放行 Windows 入站（必要时提权执行 `netsh advfirewall firewall add rule`），返回写后 status；被拒/失败如实回 `denied`/`failed` |
 
 ### 4.2 只读面（独立 listener，绑定显式网卡 IP）
 
 | 方法 / 路径 | 语义 |
 |---|---|
+| `GET /s`、`GET /s/` | **访客页面**（自包含 HTML，无外链、无数据）：未授权时是令牌输入框，授权后由页面自己拉 `/s/browse` 渲染列表 |
 | `GET /s/browse?path=` | 浏览允许根内的目录与可播条目（JSON，不含设置/任务/TG 信息） |
 | `GET` / `HEAD` `/s/items/:id/raw` | 文件投递，复用 `serve_local_file` 同一函数 |
 | 其它方法 | 405；越出 `allowed_roots` → 404 |
 
-- 认证 middleware：`Bearer` 或 `?token=`；失败 401 + 记一条 access event，**不泄露条目是否存在**。
+- 认证 middleware：`Bearer` 或 `?token=`；失败时**按请求方类型分流**——
+  `Accept: text/html` 的浏览器拿到页面（令牌输入框，状态 200），
+  其它（接口/脚本）仍是 401。两者都记一条 access event，**不泄露条目是否存在**。
+- 浏览器地址栏访问 `/s/browse` → 302 到 `/s/`（保留 query 里的 token），
+  避免「旧链接/手输地址」变成一屏 JSON 或空白 401（BUG-1023）。
 - `allowed_roots` 默认 `["library"]`，路径解析走 `cache::resolve_managed_path`（BUG-323 边界守卫），
   绝不接收调用方传来的绝对路径。
-- `status.lan_url` 必须指向**注册的**只读入口 `http://<选定网卡IP>:<port>/s/browse`（供局域网设备访问），
-  不得指向 `/s/`（无端点的空地址，复制过去只会 404；存在 ≠ 可用）。另返回
-  `status.local_url = http://127.0.0.1:<port>/s/browse`（回环，供本机浏览器直接验证，不暴露到局域网）。
+- `status.lan_url = http://<选定网卡IP>:<port>/s/`（访客页面，供局域网设备访问），
+  `status.local_url = http://127.0.0.1:<port>/s/`（回环，供本机验证）。
+  **两者都必须指向页面**：指向 JSON 接口等于发给对方一个打开就报错的地址（BUG-1023 的成因）。
 - 首次启动时 `ShareState::new()` 会在内存里生成令牌但不回显；用户通过
-  `POST /api/share/token/rotate` 获取**唯一一次**完整值。UI 必须把这一条讲清楚，
+  `POST /api/share/token/rotate` 获取**唯一一次**完整值，或点「复制访问链接」由
+  `POST /api/share/invite` 现场拼出带令牌地址。UI 必须把这一条讲清楚，
   否则「服务开着却拿不到令牌」是不可用的假完成态。
 
 ### 4.3 持久化
@@ -128,6 +139,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 - **无令牌 401**：`/s/*` 任意路径（含不存在的 id）无/错令牌一律 401，
   且响应不区分「不存在」与「无权限」，避免探测。
 - **只读**：`/s/*` 只注册 GET / HEAD；POST/PUT/DELETE/PATCH → 405。
+- **局域网可达 = 监听 ∧ 放行**：端口在网卡上 LISTENING 只是必要条件；Windows 防火墙没有
+  该 TCP 端口的入站放行规则时，别的设备连握手都做不到。判决真源是 `status.firewall.state`：
+  `not_needed`=三个 profile 的 `EnableFirewall` 全 0（防火墙没工作，加规则无意义）；
+  `allowed`=同名规则存在；`denied`=需要提权而用户拒绝/超时；`failed`=命令跑完规则仍未落地。
+  **没规则一律不许报 allowed**（判据 `firewall::decide`，单测钉死）。
 - **6.3 侧栏溢出（BUG-1012 复报）**：侧栏新增「共享」一级项后导航总高超出可视区，
   最后一项被设置区 `border-t` 拦腰裁断。判据不是「可滚动」而是**当前激活项必须完整可见**：
   `Sidebar.tsx` 的 `nav` 在视图/展开态变化时把激活行滚入视口（`block:'nearest'`），
@@ -142,6 +158,12 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 5. 无/错令牌访问 `/s/browse` 与 `/s/items/1/raw` → 401；正确令牌 → 200 且 Range 206 语义正确。
 6. `POST` 到 `/s/*` → 405；`path` 越出 allowed_roots → 404。
 7. rotate 后旧令牌 401、新令牌 200；`status` 永不含完整令牌。
+8. 浏览器（`Accept: text/html`）打开 `lan_url`：**无令牌也有画面**（令牌输入框 + 可读文案），
+   带令牌直接进列表，错令牌退回表单并提示——空白 401 即为 FAIL（BUG-1023）。
+   浏览器式访问 `/s/browse` → 302 到 `/s/`；接口式（`Accept: application/json`）无令牌仍 401。
+9. `POST /api/share/invite` 回的链接能直接打开条目列表；令牌为 32 位且与 `share.json` 同源。
+10. `status.firewall.state` 必在受控集合内，且 `not_needed`/`allowed` 之外必须带可执行修复动作
+    （`share-settings-firewall-allow`）；门禁 `verify/verify_share_open.cjs` 全绿。
 8. 开/关控制**唯一**在设置·共享（Switch）；共享页仅只读展示（状态徽标 + 地址 + 令牌 + 记录），无开关/停用/刷新；关闭态无假控件；停用/重置走二次确认（设置内）。
 9. dev 5180 真渲染：把窗口压短，激活「共享」仍完整可见（§6.3 反向证伪必须 FAIL+exit1）。
 10. 门禁按 `gate-scope.md §1` 变更范围选择；新增 `data-testid` 已登记 `ui-entries.md`。

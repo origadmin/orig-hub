@@ -899,34 +899,39 @@
 | 其它 | `dir-browser-root-*` | components/DirectoryBrowserDialog.tsx:109 | 待验 |  |
 | 其它 | `dir-browser-up` | components/DirectoryBrowserDialog.tsx:127 | 待验 |  |
 | 其它 | `dir-picker-browse` | components/DirectoryPicker.tsx:159 | 待验 |  |
-| 其它 | `share-action-error` | domains/share/SharePanel.tsx:87 | 待验 |  |
+| 其它 | `share-action-error` | domains/share/SharePanel.tsx:88 | 待验 |  |
 | 其它 | `share-confirm-accept` | domains/share/ShareConfirmDialog.tsx:55 | 待验 |  |
 | 其它 | `share-confirm-cancel` | domains/share/ShareConfirmDialog.tsx:46 | 待验 |  |
 | 其它 | `share-confirm-panel` | domains/share/ShareConfirmDialog.tsx:32 | 待验 |  |
-| 其它 | `share-copy-local-url` | domains/share/SharePanel.tsx:153 | 待验 |  |
-| 其它 | `share-copy-token` | domains/share/SharePanel.tsx:215 | 待验 |  |
-| 其它 | `share-copy-url` | domains/share/SharePanel.tsx:134 | 待验 |  |
-| 其它 | `share-empty-events` | domains/share/SharePanel.tsx:249 | 待验 |  |
-| 其它 | `share-error` | domains/share/SharePanel.tsx:68 | 待验 |  |
-| 其它 | `share-go-settings` | domains/share/SharePanel.tsx:111 | 待验 |  |
-| 其它 | `share-refresh-events` | domains/share/SharePanel.tsx:242 | 待验 |  |
-| 其它 | `share-retry` | domains/share/SharePanel.tsx:77 | 待验 |  |
-| 其它 | `share-rotate-token` | domains/share/SharePanel.tsx:195 | 待验 |  |
-| 其它 | `share-settings-action-error` | components/ShareSettings.tsx:126 | 待验 |  |
-| 其它 | `share-settings-copy-local-url` | components/ShareSettings.tsx:234 | 待验 |  |
-| 其它 | `share-settings-copy-url` | components/ShareSettings.tsx:210 | 待验 |  |
-| 其它 | `share-settings-error` | components/ShareSettings.tsx:110 | 待验 |  |
-| 其它 | `share-settings-port` | components/ShareSettings.tsx:159 | 待验 |  |
-| 其它 | `share-settings-retry` | components/ShareSettings.tsx:118 | 待验 |  |
-| 其它 | `share-settings-rotate` | components/ShareSettings.tsx:253 | 待验 |  |
-| 其它 | `share-settings-save` | components/ShareSettings.tsx:167 | 待验 |  |
-| 其它 | `share-settings-status` | components/ShareSettings.tsx:184 | 待验 |  |
-| 其它 | `share-settings-switch` | components/ShareSettings.tsx:192 | 待验 |  |
-| 其它 | `share-settings-token-dismiss` | components/ShareSettings.tsx:273 | 待验 |  |
-| 其它 | `share-settings-token-reveal` | components/ShareSettings.tsx:262 | 待验 |  |
-| 其它 | `share-status-badge` | domains/share/SharePanel.tsx:59 | 待验 |  |
-| 其它 | `share-token-dismiss` | domains/share/SharePanel.tsx:226 | 待验 |  |
-| 其它 | `share-token-reveal` | domains/share/SharePanel.tsx:204 | 待验 |  |
+| 其它 | `share-copy-invite` | domains/share/SharePanel.tsx:170 | 待验 |  |
+| 其它 | `share-copy-local-url` | domains/share/SharePanel.tsx:154 | 待验 |  |
+| 其它 | `share-copy-token` | domains/share/SharePanel.tsx:249 | 待验 |  |
+| 其它 | `share-copy-url` | domains/share/SharePanel.tsx:135 | 待验 |  |
+| 其它 | `share-empty-events` | domains/share/SharePanel.tsx:283 | 待验 |  |
+| 其它 | `share-error` | domains/share/SharePanel.tsx:69 | 待验 |  |
+| 其它 | `share-firewall-go-settings` | domains/share/SharePanel.tsx:209 | 待验 |  |
+| 其它 | `share-go-settings` | domains/share/SharePanel.tsx:112 | 待验 |  |
+| 其它 | `share-refresh-events` | domains/share/SharePanel.tsx:276 | 待验 |  |
+| 其它 | `share-retry` | domains/share/SharePanel.tsx:78 | 待验 |  |
+| 其它 | `share-rotate-token` | domains/share/SharePanel.tsx:229 | 待验 |  |
+| 其它 | `share-settings-action-error` | components/ShareSettings.tsx:127 | 待验 |  |
+| 其它 | `share-settings-copy-invite` | components/ShareSettings.tsx:254 | 待验 |  |
+| 其它 | `share-settings-copy-local-url` | components/ShareSettings.tsx:235 | 待验 |  |
+| 其它 | `share-settings-copy-url` | components/ShareSettings.tsx:211 | 待验 |  |
+| 其它 | `share-settings-error` | components/ShareSettings.tsx:111 | 待验 |  |
+| 其它 | `share-settings-firewall` | components/ShareSettings.tsx:353 | 待验 |  |
+| 其它 | `share-settings-firewall-allow` | components/ShareSettings.tsx:369 | 待验 |  |
+| 其它 | `share-settings-port` | components/ShareSettings.tsx:160 | 待验 |  |
+| 其它 | `share-settings-retry` | components/ShareSettings.tsx:119 | 待验 |  |
+| 其它 | `share-settings-rotate` | components/ShareSettings.tsx:275 | 待验 |  |
+| 其它 | `share-settings-save` | components/ShareSettings.tsx:168 | 待验 |  |
+| 其它 | `share-settings-status` | components/ShareSettings.tsx:185 | 待验 |  |
+| 其它 | `share-settings-switch` | components/ShareSettings.tsx:193 | 待验 |  |
+| 其它 | `share-settings-token-dismiss` | components/ShareSettings.tsx:295 | 待验 |  |
+| 其它 | `share-settings-token-reveal` | components/ShareSettings.tsx:284 | 待验 |  |
+| 其它 | `share-status-badge` | domains/share/SharePanel.tsx:60 | 待验 |  |
+| 其它 | `share-token-dismiss` | domains/share/SharePanel.tsx:260 | 待验 |  |
+| 其它 | `share-token-reveal` | domains/share/SharePanel.tsx:238 | 待验 |  |
 | 其它 | `tg-account-card` | components/AccountsPanel.tsx:184 | 待验 |  |
 | 其它 | `tg-accounts-banner` | components/AccountsPanel.tsx:219 | 待验 |  |
 | 其它 | `tg-accounts-banner-title` | components/AccountsPanel.tsx:221 | 待验 |  |
@@ -975,8 +980,8 @@
 | TG 插件 | 182 | 35 | 0 | 147 |
 | 下载 | 48 | 1 | 2 | 45 |
 | 外壳 | 97 | 3 | 2 | 92 |
-| 其它 | 108 | 0 | 0 | 108 |
-| **合计** | **940** | **59** | **21** | **860** |
+| 其它 | 113 | 0 | 0 | 113 |
+| **合计** | **945** | **59** | **21** | **865** |
 
 ## 同一文件内重复的 testid
 

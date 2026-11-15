@@ -506,6 +506,7 @@
 | `item-edit-kind` | 条目的 kind（只读） | 条目编辑弹窗 · 字段 | 注册后不可变（BUG-190）；下拉只列当前值，`onChange` 为空实现 |
 | `items-selection-bar` | 选中的这批媒体条目 | 媒体库 · 条目视图 · 批量条 | `countTestId` 同源计数；只承载批量动作，不新增重复入口 |
 | `media-content-type-select` | 媒体库内容类型筛选 | 媒体库 · 工具栏 | 只改筛选、不写库；`NativeSelect` 统一样式，不另配尺寸/配色 |
+| `media-clear-filter` | 清除当前所有筛选（标签 / 搜索 / 收藏 / 内容类型） | 媒体库 · 条目头部 + 剧集墙 | 只在任一筛选生效时渲染；一次清空四类筛选（含内容类型），清完即回到全集视图 |
 | `media-sort-select` | 媒体库排序方式 | 媒体库 · 工具栏 | 只改展示顺序；与内容类型筛选同排，不独占一整行 |
 | `page-template` | 通用页面骨架（默认 testId） | 全站 · 页面根 | `PageTemplate` 的 `testId` 默认值，可被各域覆盖；自身无写动作 |
 | `plugin-error` | 插件模板加载失败 | 插件页 · 错误态 | 直出 `error` 原因 + 重试；不得渲染成空页 |
@@ -542,8 +543,10 @@
 | `share-retry` | 同上这一次重取 | 共享页 · 错误态 | 只重试读数，不改任何配置 |
 | `share-action-error` | 某次写操作失败的原因（读数，非入口） | 共享页 · 错误条 | 写失败保留当前读数、就地报错；不得清空界面或回滚显示成「已关闭」 |
 | `share-go-settings` | 去「设置 → 共享」开启服务 | 共享页 · 关闭态 onboarding | 服务开关只有一个家（设置页）；关闭态不得渲染任何本地假开关或目标级假控件 |
-| `share-copy-url` | 服务地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.lan_url`，不改配置；`lan_url=null` 时按钮不渲染 |
-| `share-copy-local-url` | 本机（回环）地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.local_url`（`http://127.0.0.1:<port>/s/browse`）；该地址只绑回环、不对局域网暴露，`null` 时按钮不渲染 |
+| `share-copy-url` | 服务地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.lan_url`（指向**访客页面** `/s/`，不是 JSON 接口），不改配置；`lan_url=null` 时按钮不渲染 |
+| `share-copy-local-url` | 本机（回环）地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.local_url`（`http://127.0.0.1:<port>/s/`）；该地址只绑回环、不对局域网暴露，`null` 时按钮不渲染 |
+| `share-copy-invite` | 带令牌的直达访问链接 | 共享页 · 服务地址行 | 点击才向 `POST /api/share/invite` 取一次（status 里只有掩码）；未监听时不得复制出空白地址 |
+| `share-firewall-go-settings` | 入站未放行 → 去设置放行 | 共享页 · 服务地址行 | 共享页是只读仪表盘：这里只指路，真正的 `netsh` 放行动作在设置·共享（需要一次 UAC）；`allowed`/`not_needed` 时不渲染 |
 | `share-rotate-token` | 服务级访问令牌（重置） | 共享页 · 令牌区 | 必须二次确认；旧令牌立即失效，完整新令牌只在本次响应回显一次 |
 | `share-token-reveal` | rotate 当次回显的完整令牌（读数，非入口） | 共享页 · 令牌区 · 一次性披露块 | 只在 `revealedToken` 非空时渲染；`GET /api/share/status` 永不含完整令牌 |
 | `share-copy-token` | 同上这串文本 | 共享页 · 一次性披露块 | 只复制本次回显值；不得把令牌写进日志或 status |
@@ -558,6 +561,9 @@
 | `share-settings-status` | 同上开关态（读数，非入口） | 设置 · 共享 · 服务卡 | 只投影 `status.enabled`；读数失败时禁用开关而非显示「关」 |
 | `share-settings-copy-url` | 服务地址这串文本 | 设置 · 共享 · 服务卡 | 只在 `enabled=true` 且 `lan_url` 非空时渲染；只复制不改配置 |
 | `share-settings-copy-local-url` | 本机（回环）地址这串文本 | 设置 · 共享 · 服务卡 | 只在 `enabled=true` 且 `local_url` 非空时渲染；只复制不改配置 |
+| `share-settings-copy-invite` | 带令牌的直达访问链接 | 设置 · 共享 · 服务卡 | 点击才取 `POST /api/share/invite`；链接形如 `http://<网卡IP>:<port>/s/?token=<32 位>`，是「发给手机/另一台电脑」的唯一正确地址 |
+| `share-settings-firewall` | Windows 入站放行读数（读数，非入口） | 设置 · 共享 · 服务卡 | 只投影 `status.firewall.state/rule/port`：`not_needed`（防火墙全关）/`allowed`/`denied`/`failed`/`unsupported`；原始失败原因折叠在「详情」里，常驻行只留结论 |
+| `share-settings-firewall-allow` | 入站放行（重试） | 设置 · 共享 · 服务卡 | 只在 `denied`/`failed` 时渲染；点击会让 daemon 提权跑一次 `netsh advfirewall firewall add rule`（用户会看到一次 UAC），被拒后不得显示成已放行 |
 | `share-settings-interface` | 共享绑定的网卡 | 设置 · 共享 · 网卡/端口卡 | 候选只来自 `/api/interfaces` 的「已连接且有 IPv4」项；不得出现 `0.0.0.0` / 全网卡选项 |
 | `share-settings-port` | 共享监听端口 | 设置 · 共享 · 网卡/端口卡 | 1–65535 整数；越界就地报错，不发请求 |
 | `share-settings-save` | 待生效的网卡 / 端口配置 | 设置 · 共享 · 网卡/端口卡 | `PUT` 不带 `enabled` ⇒ 保存不自动启用；写后回读 status，不做本地乐观更新 |
