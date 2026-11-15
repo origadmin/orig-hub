@@ -33,7 +33,7 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 二级（启用态） | 服务地址 + 复制、访问链接（含令牌）+ 复制、网卡/端口、入站放行读数、令牌显隐 + 重置、访问记录 | `05-ui-wireframes.md §5` 启用态线框（只读展示，无停用/刷新控件） |
 | 前端 api | `tauri-shell/src/api/share.ts` | 唯一出口，经 `daemonBase()`；不硬编码端口 |
 | 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`GET /api/share/token`、`POST /api/share/token/rotate`、`GET /api/share/access-events`、`POST /api/share/invite`、`POST /api/share/firewall/allow` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
-| 后端只读面 | `GET /s/`（访客站点）、`GET /s/browse?view=&q=&page=&page_size=&series=`（JSON）、`GET /s/series/:id/zip`（整部剧打包）、`GET/HEAD /s/items/:id/raw` | **独立 listener**：只绑用户显式选择的网卡 IP —— **一个服务一个地址**（BUG-1026） |
+| 后端只读面 | `GET /s/`（访客站点）、`GET /s/browse?view=&q=&page=&page_size=&series=&kind=`（JSON，剧集/散片分类 + `counts`）、`GET /s/series/:id/zip`（整部剧打包）、`GET/HEAD /s/items/:id/raw` | **独立 listener**：只绑用户显式选择的网卡 IP —— **一个服务一个地址**（BUG-1026）；共享的对象是**剧集**，其余按文件类型分类（BUG-1029） |
 | 鉴权 | `Authorization: Bearer <share_token>` 或 `?token=` | 无/错令牌：**接口**一律 401，**浏览器**拿到令牌输入页（不是空白 401，BUG-1023）；均不泄露条目是否存在 |
 | 局域网可达 | 端口监听 **且** Windows 入站放行 | 判决真源 `status.firewall`（`not_needed`/`allowed`/`denied`/`failed`/`unsupported`），不看「配置里写了什么」 |
 | 投递 | 复用 `orig_media::routes::serve_local_file` | Range/206/ETag/MIME/背压全部同源（§5 代码层约束 D5） |
@@ -99,9 +99,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 方法 / 路径 | 语义 |
 |---|---|
 | `GET /s`、`GET /s/` | **访客站点**（自包含 HTML，无外链、无数据）：未授权时是令牌输入框，授权后由页面自己拉 `/s/browse` 渲染 |
-| `GET /s/browse?view=series&q=&page=&page_size=` | 剧集分页 + 按剧名搜索（默认视图）。返回 `{view,total,pages,page,page_size,series[]}` |
-| `GET /s/browse?view=items&series=<id>&q=&page=&page_size=` | 条目分页；带 `series` 时是该剧的**分集**（按季/集号正序，SQL 排序），返回 `{...,entries[]}` |
-| `GET /s/series/:id/zip` | 整部剧**一个文件**下载：流式 ZIP（store，无压缩、不落临时文件），只打包磁盘上真有字节的分集 |
+| `GET /s/browse?view=series&q=&page=&page_size=` | 剧集分页 + 按剧名搜索（默认分类）。返回 `{view,category,counts,total,pages,page,page_size,series[]}` |
+| `GET /s/browse?view=items&series=<id>&q=&page=&page_size=` | 该剧的**分集**（按季/集号正序，SQL 排序），返回 `{...,series_title,entries[]}` |
+| `GET /s/browse?view=items&kind=video\|photo\|audio\|file&q=&page=&page_size=` | **散片**按文件分类分列（BUG-1029）：只含未归入任何剧集的内容；`file` = 「其他」= `kind NOT IN (video,photo,audio)`，历史脏 kind 也落这里，不丢 |
+| ⚠ 分类不重叠 | 剧集是**独立分类**（进去看分集）；四个文件分类只收 `unassigned` 内容，同一份内容只出现在一处。`series` 与 `kind` 同给 → 422；未知 `kind` → 422（静默忽略会变成「选了视频却看到全部」） |
+| ⚠ `counts` 同源 | 两种视图都回 `{series,video,photo,audio,file}`，恒为**全集**口径（不随 `q` 变）。`counts.<cat>` 必须等于该分类列表的 `total`（同一 `ZERO_CLAIM_SQL` + `file_path IS NOT NULL` 谓词），四类之和 = 散片总数 || `GET /s/series/:id/zip` | 整部剧**一个文件**下载：流式 ZIP（store，无压缩、不落临时文件），只打包磁盘上真有字节的分集 |
 | `GET` / `HEAD` `/s/items/:id/raw` | 文件投递，复用 `serve_local_file` 同一函数 |
 | 其它方法 | 405；越出 `allowed_roots` → 404 |
 
@@ -174,6 +176,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 7c. `/s/browse?view=series&page=2&page_size=10` 的 `total`/`pages` 与实际条目数一致；
     `view=items&series=<id>` 按集号正序且分页正确；`/s/series/<id>/zip` 产出可被标准库读回的 zip，
     条目数 = 该剧有字节的分集数（BUG-1025）。
+7d. 分类（BUG-1029）：`view=series` 与 `view=items&kind=<cat>` 都回 `counts`，且
+    `counts.<cat>` == 该分类列表的 `total`；`video+photo+audio+file` == 散片总数（不重不漏）；
+    剧集分集不出现在任何文件分类里；`series` 与 `kind` 同给、未知 `kind` → 422。
+    真实页面：五枚分类（剧集/视频/图片/音频/其他）可切换、计数与接口同源、0 计数禁用、
+    切到文件分类后是文件列表（无剧集面包屑/打包入口）且搜索占位随分类变化。
 8. 浏览器（`Accept: text/html`）打开 `status.url`：**无令牌也有画面**（令牌输入框 + 可读文案），
    带令牌直接进列表，错令牌退回表单并提示——空白 401 即为 FAIL（BUG-1023）。
    浏览器式访问 `/s/browse` → 302 到 `/s/`；接口式（`Accept: application/json`）无令牌仍 401。
@@ -186,6 +193,10 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 ## 8. 变更记录
 
+- 2026-11-15（第三轮）：共享的语义收敛为「**剧集是第一等公民，其余按文件分类**」——
+  分类导航 = 剧集 + 视频/图片/音频/其他，文件分类只收未归入剧集的内容，`/s/browse` 增 `kind`
+  与 `counts`（与列表同谓词，四类之和 = 散片总数），`ItemQuery` 增 `other_kinds`（「其他」=
+  `kind NOT IN (video,photo,audio)`，脏 kind 也有入口）。删除「全部内容」这个混装视图（BUG-1029）。
 - 2026-11-15（第二轮）：访客页从「一屏平铺列表」升级为可用站点 —— 分页 / 搜索 / 按剧集浏览 /
   整部剧打包下载（流式 ZIP，`zip_stream.rs`）；地址收敛为**一个** `url`（删 `lan_url`/`local_url`
   双地址与回环监听）；新增 `GET /api/share/token` 只读读取完整令牌（BUG-1025/1026/1027）。
