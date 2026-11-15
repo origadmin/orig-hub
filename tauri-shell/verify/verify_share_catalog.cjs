@@ -9,7 +9,7 @@
  *   BUG-1026  同一个服务被拆成「局域网地址」与「本机地址」两个地址。
  *   BUG-1027  访问令牌无法查看 —— 只能靠「重置令牌」拿到值，而重置会让已发出的令牌失效。
  *
- * 六段，缺一不算通过：
+ * 八段，缺一不算通过：
  *   A. 目录契约：`view=series` 分页（total/pages/page 自洽）、`q` 搜索真的收窄、
  *      `view=items&series=` 按季/集号正序。
  *   B. 打包下载：`/s/series/:id/zip` 回 zip 字节（PK 头 + 中央目录条目数 ≥ 1），
@@ -20,6 +20,11 @@
  *      读它不换新（读后旧令牌仍 200）、`status` 仍只有掩码。
  *   E. UI 令牌显示：共享页「显示令牌」把掩码换成完整值，再点回掩码。
  *   F. 单一地址（BUG-1026）：`status.url` 只有一个字段，且本机用**这个地址**能打开。
+ *   G. 分类（BUG-1029）：剧集独立一类，其余按文件类型（视频/图片/音频/其他）分列；
+ *      `counts` 与列表 `total` 同源、四类之和 == 散片总数、分集不漏进文件分类、
+ *      非法/互斥参数 422。
+ *   H. 分类导航渲染：五枚分类都在、计数与接口同源、0 计数禁用、切换后是文件列表
+ *      而不是剧集墙、搜索占位随分类变化。
  *
  * 前后自洽：开始前若共享关闭则启用，结束后还原（`lib/share_fixture.cjs`）。
  */
@@ -183,11 +188,18 @@ async function checkBrowser(st, invite, series) {
   try {
     const page = await browser.newPage()
     await page.goto(invite.url, { waitForRoot: false, settleMs: 1400 })
-    const wall = await page.evaluate(() => ({
-      cards: document.querySelectorAll('#grid .serie').length,
-      pagerVisible: !document.getElementById('pager').hidden,
-      info: (document.getElementById('page-info').textContent || '').trim(),
-    }))
+    const wall = await page.evaluate(() => {
+      const shown = (id) => {
+        const el = document.getElementById(id)
+        return !!el && getComputedStyle(el).display !== 'none'
+      }
+      return {
+        cards: document.querySelectorAll('#grid .serie').length,
+        // 可见性一律读计算样式（BUG-1030：hidden 会被 display 规则覆盖）
+        pagerVisible: shown('pager'),
+        info: (document.getElementById('page-info').textContent || '').trim(),
+      }
+    })
     check('剧集墙有卡片', wall.cards > 0, JSON.stringify(wall))
     await page.screenshot(path.join(SHOTS, 'share_catalog_wall.png'))
 
@@ -198,28 +210,50 @@ async function checkBrowser(st, invite, series) {
 
     // 点第一张卡 → 分集视图（crumb + 打包下载入口）
     await page.evaluate(() => document.querySelector('#grid .serie')?.click())
-    await page.waitForFunction(() => !document.getElementById('crumb').hidden, { timeout: 15000, intervalMs: 200 })
-    const detail = await page.evaluate(() => ({
-      crumbTitle: (document.getElementById('crumb-title').textContent || '').trim(),
-      zipHref: document.getElementById('zip-link').getAttribute('href') || '',
-      zipVisible: !document.getElementById('zip-link').hidden,
-      rows: document.querySelectorAll('#list li').length,
-      wallHidden: document.getElementById('grid').hidden,
-    }))
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('crumb')).display !== 'none',
+      { timeout: 15000, intervalMs: 200 },
+    )
+    const detail = await page.evaluate(() => {
+      const shown = (id) => {
+        const el = document.getElementById(id)
+        return !!el && getComputedStyle(el).display !== 'none'
+      }
+      return {
+        crumbTitle: (document.getElementById('crumb-title').textContent || '').trim(),
+        zipHref: document.getElementById('zip-link').getAttribute('href') || '',
+        zipVisible: shown('zip-link'),
+        rows: document.querySelectorAll('#list li').length,
+        // 判据必须读**计算样式**：`hidden` 属性会被 `display:grid` 覆盖（BUG-1030）
+        wallShown: shown('grid'),
+      }
+    })
     check('进入剧集详情（crumb 显示剧名）', detail.crumbTitle.length > 0, detail.crumbTitle)
-    check('详情列出分集行', detail.rows > 0 && detail.wallHidden, JSON.stringify(detail))
+    check('详情列出分集行，且剧集墙真的不显示',
+      detail.rows > 0 && detail.wallShown === false, JSON.stringify(detail))
     check('打包下载入口指向 /s/series/:id/zip',
       detail.zipVisible && /\/s\/series\/\d+\/zip\?token=/.test(detail.zipHref), detail.zipHref)
     await page.screenshot(path.join(SHOTS, 'share_catalog_detail.png'))
 
     // 返回剧集墙
     await page.evaluate(() => document.getElementById('crumb-back')?.click())
-    await page.waitForFunction(() => !document.getElementById('grid').hidden, { timeout: 15000, intervalMs: 200 })
-    const back = await page.evaluate(() => ({
-      cards: document.querySelectorAll('#grid .serie').length,
-      crumbHidden: document.getElementById('crumb').hidden,
-    }))
-    check('返回后回到剧集墙', back.cards > 0 && back.crumbHidden, JSON.stringify(back))
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('grid')).display !== 'none',
+      { timeout: 15000, intervalMs: 200 },
+    )
+    const back = await page.evaluate(() => {
+      const shown = (id) => {
+        const el = document.getElementById(id)
+        return !!el && getComputedStyle(el).display !== 'none'
+      }
+      return {
+        cards: document.querySelectorAll('#grid .serie').length,
+        wallShown: shown('grid'),
+        crumbShown: shown('crumb'),
+      }
+    })
+    check('返回后回到剧集墙', back.cards > 0 && back.wallShown === true && back.crumbShown === false,
+      JSON.stringify(back))
 
     // 搜索：输入剧名片段，卡片数应收窄
     const needle = series.title.slice(0, 2)
@@ -351,6 +385,178 @@ async function checkSingleUrl(st) {
     `status=${res.status}`)
 }
 
+// ------------------------------------------------------------ G. 分类（BUG-1029）
+/**
+ * 共享的对象是**剧集**（第一等公民），其余内容按**文件类型**分类全部列出。
+ *
+ * 判据全部是可重放的接口相等关系：
+ *   - 每个视图都带 `counts`；
+ *   - `counts.<cat>` == 该分类列表的 `total`（同源，不是两套算法）；
+ *   - 四类之和 == 散片总数（不重不漏）；
+ *   - 剧集分集不出现在任何文件分类里（分类不重叠）；
+ *   - 非法/互斥参数 422（静默忽略会变成「选了视频却看到全部」）。
+ */
+async function checkCategories(url, token, series) {
+  console.log('\n[G] 分类：剧集独立 + 其余按文件类型（BUG-1029）')
+  const wall = await browse(url, `view=series&page_size=100&token=${token}`)
+  check('剧集视图带 counts', !!wall.json?.counts, JSON.stringify(wall.json?.counts))
+  const counts = wall.json.counts
+  check('counts.series == 剧集墙 total（同源，不是两套算法）',
+    counts.series === wall.json.total, `counts=${counts.series} total=${wall.json.total}`)
+
+  const cats = ['video', 'photo', 'audio', 'file']
+  const got = {}
+  for (const c of cats) {
+    const r = await browse(url, `view=items&kind=${c}&page_size=1&token=${token}`)
+    check(`view=items&kind=${c} 200`, r.status === 200, `status=${r.status}`)
+    check(`kind=${c}: 列表 total == counts.${c}`,
+      r.json.total === counts[c], `total=${r.json.total} counts=${counts[c]}`)
+    got[c] = r.json.total
+  }
+
+  const loose = await browse(url, `view=items&page_size=1&token=${token}`)
+  const sum = cats.reduce((n, c) => n + got[c], 0)
+  check('四类之和 == 散片总数（不重不漏）', sum === loose.json.total,
+    `sum=${sum} loose=${loose.json.total}`)
+  check('items 视图（无 series/kind）就是散片口径，不含剧集分集',
+    loose.json.total === sum, `loose=${loose.json.total} sum=${sum}`)
+
+  // 剧集分集不得漏进文件分类
+  if (series) {
+    const eps = await browse(url, `view=items&series=${series.id}&page_size=100&token=${token}`)
+    const entries = eps.json?.entries || []
+    check('该剧有分集', entries.length > 0, `eps=${entries.length}`)
+    check('每集都回带 series_id（证明它们属于剧集分类）',
+      entries.every((e) => e.series_id === series.id))
+    const epIds = entries.map((e) => e.id)
+    const allLoose = await browse(url, `view=items&page_size=100&token=${token}`)
+    const leak = (allLoose.json?.entries || []).filter((e) => epIds.includes(e.id))
+    check('分集不出现在散片列表里（分类不重叠）', leak.length === 0, `leak=${leak.length}`)
+    const k = entries[0].kind
+    if (cats.includes(k)) {
+      const inCat = await browse(url, `view=items&kind=${k}&page_size=100&token=${token}`)
+      check(`分集也不在 kind=${k} 分类里`,
+        !(inCat.json?.entries || []).some((e) => epIds.includes(e.id)))
+    }
+  }
+
+  const bad = await browse(url, `view=items&kind=movie&token=${token}`)
+  check('未知 kind → 422（不静默忽略）', bad.status === 422, `status=${bad.status}`)
+  const clash = await browse(url, `view=items&kind=video&series=1&token=${token}`)
+  check('kind 与 series 同给 → 422（两者互斥）', clash.status === 422, `status=${clash.status}`)
+  return counts
+}
+
+// ------------------------------------------------------------ H. 分类导航渲染
+async function checkCategoryUi(invite, counts) {
+  console.log('\n[H] 真实渲染：五个分类可切换、计数可见（BUG-1029）')
+  const browser = await cdp.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.goto(invite.url, { waitForRoot: false, settleMs: 1600 })
+    const nav = await page.evaluate(() => {
+      const tabs = Array.from(document.querySelectorAll('.tabs .tab'))
+      return {
+        cats: tabs.map((b) => b.getAttribute('data-cat')),
+        counts: tabs.map((b) => (b.querySelector('.n')?.textContent || '').trim()),
+        disabled: tabs.map((b) => b.disabled),
+        active: tabs.filter((b) => b.getAttribute('aria-selected') === 'true').map((b) => b.getAttribute('data-cat')),
+      }
+    })
+    check('五个分类都在（剧集 + 视频/图片/音频/其他）',
+      nav.cats.join(',') === 'series,video,photo,audio,file', nav.cats.join(','))
+    check('同时只有一个分类被选中', nav.active.length === 1, JSON.stringify(nav.active))
+    check('剧集计数与接口 counts 同源',
+      Number(nav.counts[0] || 0) === counts.series, `ui=${nav.counts[0]} api=${counts.series}`)
+
+    // 0 计数的分类不是入口（点了必然是空页）
+    const zeroIdx = nav.cats.findIndex((c) => counts[c] === 0)
+    if (zeroIdx >= 0 && nav.active[0] !== nav.cats[zeroIdx]) {
+      check(`0 计数的分类被禁用（${nav.cats[zeroIdx]}）`, nav.disabled[zeroIdx] === true,
+        JSON.stringify(nav.disabled))
+    } else {
+      console.log('  · 所有分类都有内容，跳过「0 计数禁用」断言')
+    }
+
+    const target = ['video', 'photo', 'audio', 'file'].find((c) => counts[c] > 0)
+    if (!target) {
+      console.log('  · 没有散片，跳过分类切换断言（剧集分类已验）')
+      await page.screenshot(path.join(SHOTS, 'share_catalog_categories.png'))
+      return
+    }
+    await page.evaluate((c) => document.querySelector(`.tabs .tab[data-cat="${c}"]`)?.click(), target)
+    await page.waitForFunction(
+      (c) => document.querySelector(`.tabs .tab[data-cat="${c}"]`)?.getAttribute('aria-selected') === 'true',
+      { timeout: 15000, intervalMs: 200, args: [target] },
+    )
+    const inCat = await page.evaluate(() => {
+      const shown = (id) => {
+        const el = document.getElementById(id)
+        return !!el && getComputedStyle(el).display !== 'none'
+      }
+      return {
+        rows: document.querySelectorAll('#list li').length,
+        // 计算样式而非 `hidden` 属性：`display:grid` 会覆盖 hidden（BUG-1030）
+        gridShown: shown('grid'),
+        listShown: shown('list'),
+        placeholder: document.getElementById('search-input').placeholder,
+        crumbShown: shown('crumb'),
+        zipShown: shown('zip-link'),
+        emptyShown: shown('empty'),
+        info: (document.getElementById('page-info').textContent || '').trim(),
+      }
+    })
+    check(`切到「${target}」后是文件列表（剧集墙真的收起）`,
+      inCat.gridShown === false && inCat.listShown === true && (inCat.rows > 0 || inCat.emptyShown),
+      JSON.stringify(inCat))
+    check('文件分类里没有剧集面包屑 / 打包入口',
+      inCat.crumbShown === false && inCat.zipShown === false)
+    check('搜索占位随分类变化（不再是「搜索剧集」）',
+      inCat.placeholder.includes('搜索') && !inCat.placeholder.includes('剧集'), inCat.placeholder)
+    check('该分类列表条数受 page_size 约束（服务端分页）',
+      inCat.rows <= 24, `rows=${inCat.rows}`)
+    // 切分类后分页条不得残留上一个分类的读数（hidden 也要清文本，否则 DOM 在撒谎）
+    check('分页读数属于当前分类（无残留）',
+      inCat.info === '' || inCat.info.includes(String(counts[target])),
+      `info=${JSON.stringify(inCat.info)} counts=${counts[target]}`)
+    await page.screenshot(path.join(SHOTS, `share_catalog_cat_${target}.png`))
+
+    await page.evaluate(() => document.querySelector('.tabs .tab[data-cat="series"]')?.click())
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(document.getElementById('grid')).display !== 'none' ||
+        getComputedStyle(document.getElementById('empty')).display !== 'none',
+      { timeout: 15000, intervalMs: 200 },
+    )
+    const backWall = await page.evaluate(() => document.querySelectorAll('#grid .serie').length)
+    if (counts.series > 0) {
+      check('切回剧集分类后剧集墙回来', backWall > 0, `cards=${backWall}`)
+    }
+
+    // 反向验牙（BUG-1030）：可见性判据若只是读 DOM 属性，下面这步改不掉它。
+    if (counts.series > 0 && backWall > 0) {
+      await page.evaluate(() => document.querySelector('#grid .serie')?.click())
+      await page.waitForFunction(
+        () => getComputedStyle(document.getElementById('grid')).display === 'none',
+        { timeout: 15000, intervalMs: 200 },
+      )
+      console.log('  · 分集页：剧集墙计算样式为 none')
+      await page.evaluate(() => {
+        const st = document.createElement('style')
+        // 顶掉兜底规则：判据若真的读计算样式，这里必须读到非 none。
+        st.textContent = '[hidden]{display:grid !important}'
+        document.head.appendChild(st)
+      })
+      const spoiled = await page.evaluate(() =>
+        getComputedStyle(document.getElementById('grid')).display,
+      )
+      check('反向验牙：顶掉 [hidden] 兜底后同一判据不再为 none', spoiled !== 'none', spoiled)
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
 async function main() {
   fs.mkdirSync(SHOTS, { recursive: true })
   const snap = await fx.begin()
@@ -361,6 +567,8 @@ async function main() {
     const series = await checkCatalog(st.url, invite.token)
     await checkZip(st.url, invite.token, series)
     await checkBrowser(st, invite, series)
+    const counts = await checkCategories(st.url, invite.token, series)
+    await checkCategoryUi(invite, counts)
     const token = await checkTokenReadable(st, invite)
     await checkTokenUi(token)
     await checkSingleUrl(st)
