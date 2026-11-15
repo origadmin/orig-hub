@@ -1496,6 +1496,31 @@ mod tests {
         assert!(SHARE_PAGE.contains("closeViewer();\n    var url = buildUrl();"));
     }
 
+    /// BUG-1032 结构判据：剧集卡片本身就是浏览入口 —— 点开就地浏览（第一集就播），
+    /// 不必先绕进分集列表；分集列表仍是独立入口（卡片底栏 + 浮层里的「N 集」）。
+    ///
+    /// 只断言「浮层存在」不够（BUG-1031 已有）：必须证明**剧集墙**也能进浮层。
+    #[test]
+    fn share_page_opens_a_series_in_place() {
+        for needle in [
+            "data-serie-play",
+            "data-serie-open",
+            "function openSeriesViewer(s)",
+            "function fetchEpisodes(id)",
+            "function enterSeries(id, title)",
+            "id=\"viewer-series\"",
+            // 分集取全仍由后端排序/分页负责，页面只负责拼这一条读法。
+            "view=items&series=",
+        ] {
+            assert!(SHARE_PAGE.contains(needle), "page must contain {needle}");
+        }
+        // 卡片点击必须落在「浏览」上，不能退回「点一下就进列表」的旧行为。
+        assert!(
+            SHARE_PAGE.contains("go.addEventListener('click', function () { openSeriesViewer(s); })"),
+            "series card must open the viewer, not the episode list"
+        );
+    }
+
     /// BUG-1029 计数不变量：四类之和 == 散片总数（不重、不漏）。
     ///
     /// 「其他」不是 `kind = 'file'` 的字面量，而是「总数减前三类」——

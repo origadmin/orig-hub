@@ -9,7 +9,7 @@
  *   BUG-1026  同一个服务被拆成「局域网地址」与「本机地址」两个地址。
  *   BUG-1027  访问令牌无法查看 —— 只能靠「重置令牌」拿到值，而重置会让已发出的令牌失效。
  *
- * 九段，缺一不算通过：
+ * 十段，缺一不算通过：
  *   A. 目录契约：`view=series` 分页（total/pages/page 自洽）、`q` 搜索真的收窄、
  *      `view=items&series=` 按季/集号正序。
  *   B. 打包下载：`/s/series/:id/zip` 回 zip 字节（PK 头 + 中央目录条目数 ≥ 1），
@@ -28,6 +28,8 @@
  *   I. 就地浏览（BUG-1031）：raw 支持 Range（206）；可预览条目名字是按钮、点开浮层里
  *      出现对应媒体且 src 指向该条目；Esc 关闭并清空舞台；「下一个」跟随；
  *      不可预览的条目仍是下载链接（分支真的在判类型）；切分类浮层不残留。
+ *   J. 剧集卡片就地浏览（BUG-1032）：卡片上有独立浏览区（点开即播第一集、浮层带剧名/
+ *      SxEy/i:N）、真解码、「下一个」跨集；浮层「N 集」与卡片底栏都能落到分集列表。
  *
  * 前后自洽：开始前若共享关闭则启用，结束后还原（`lib/share_fixture.cjs`）。
  */
@@ -211,8 +213,8 @@ async function checkBrowser(st, invite, series) {
       return
     }
 
-    // 点第一张卡 → 分集视图（crumb + 打包下载入口）
-    await page.evaluate(() => document.querySelector('#grid .serie')?.click())
+    // 点第一张卡的「查看分集」→ 分集视图（crumb + 打包下载入口）
+    await page.evaluate(() => document.querySelector('#grid .serie [data-serie-open]')?.click())
     await page.waitForFunction(
       () => getComputedStyle(document.getElementById('crumb')).display !== 'none',
       { timeout: 15000, intervalMs: 200 },
@@ -538,7 +540,7 @@ async function checkCategoryUi(invite, counts) {
 
     // 反向验牙（BUG-1030）：可见性判据若只是读 DOM 属性，下面这步改不掉它。
     if (counts.series > 0 && backWall > 0) {
-      await page.evaluate(() => document.querySelector('#grid .serie')?.click())
+      await page.evaluate(() => document.querySelector('#grid .serie [data-serie-open]')?.click())
       await page.waitForFunction(
         () => getComputedStyle(document.getElementById('grid')).display === 'none',
         { timeout: 15000, intervalMs: 200 },
@@ -782,6 +784,257 @@ async function checkBrowseInPlace(st, invite, counts) {
   }
 }
 
+// ------------------------------------------- J. 剧集卡片就地浏览（BUG-1032）
+/**
+ * 剧集卡片本身就是浏览入口：点开就地打开浮层、第一集直接播，左右翻集不离开这一页；
+ * 分集列表仍是独立入口（卡片底栏 + 浮层里的「N 集」）。
+ *
+ * 旧实现的卡片只有「进分集列表」一个动作，而 `openViewer` 只吃 `state.entries`
+ * （剧集墙没有 entries）⇒ 剧集在结构上无法就地浏览，点一次只能到列表、再点一次才播。
+ *
+ * 判据（任一失败即未修好）：
+ *  1. 结构：卡片里有独立浏览区（`data-serie-play`）与独立列表区（`data-serie-open`）；
+ *  2. 行为：点浏览区 → 浮层出现，而 `#list` / `#crumb` 仍隐藏（没有先跳进列表）；
+ *  3. 上下文：标题以剧名开头、meta 带 `SxEy` 与 `i/N`、栏里有「N 集」；
+ *  4. 真解码：`readyState>=2 && videoWidth>0`（浮层开了但一片黑不算能看）；
+ *  5. 翻集：「下一个」的 src 与标题都跟随第二集；
+ *  6. 出口：浮层「N 集」与卡片底栏都能落到同一部剧的分集列表。
+ */
+async function checkSeriesInPlace(st, invite) {
+  console.log('\n[J] 剧集卡片就地浏览：点开即看第一集（BUG-1032）')
+  const token = invite.token
+  const url = st.url
+
+  // 挑一部「可预览分集 ≥ 2」的剧集：跨集翻页断言需要第二集。
+  // 只在前几页里找（页内定位，不用搜索框）—— 搜索是 300ms 防抖触发的另一次 load，
+  // 若在浮层打开期间才落地会把浮层收起；那是脚本自己的竞态，不该拿来当页面缺陷。
+  let target = null
+  let entries = []
+  let targetPage = 1
+  for (let p = 1; p <= 3 && !target; p++) {
+    const wall = await browse(url, `view=series&page_size=24&page=${p}&token=${token}`)
+    const candidates = (wall.json?.series || [])
+      .filter((s) => s.episode_count >= 2)
+      .sort((a, b) => a.episode_count - b.episode_count)
+      .slice(0, 5)
+    for (const s of candidates) {
+      const d = await browse(url, `view=items&series=${s.id}&page_size=100&token=${token}`)
+      const list = d.json?.entries || []
+      if (list.filter((e) => ['video', 'photo', 'audio'].includes(e.kind)).length >= 2) {
+        target = s
+        entries = list
+        targetPage = p
+        break
+      }
+    }
+  }
+  if (!target) {
+    console.log('  · 前三页里没有「≥2 集可预览」的剧集，跳过剧集就地浏览断言')
+    return
+  }
+  const playable = entries.filter((e) => ['video', 'photo', 'audio'].includes(e.kind))
+  console.log(`  · 目标剧集 #${target.id}「${target.title}」${target.episode_count} 集 / 可预览 ${playable.length}（第 ${targetPage} 页）`)
+
+  const browser = await cdp.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    await page.goto(invite.url, { waitForRoot: false, settleMs: 1600 })
+
+    // 目标在第 N 页就点到第 N 页（等页码真的变了再往下走）
+    const stepTo = async (from, to) => {
+      for (let i = from; i < to; i++) {
+        const before = await page.evaluate(() =>
+          (document.getElementById('page-info').textContent || '').trim(),
+        )
+        await page.evaluate(() => document.getElementById('next').click())
+        await page.waitForFunction(
+          (prev) => (document.getElementById('page-info').textContent || '').trim() !== prev,
+          { timeout: 20000, intervalMs: 200, args: [before] },
+        )
+      }
+    }
+    await stepTo(1, targetPage)
+    await page.waitForFunction(
+      (id) => !!document.querySelector(`#grid .serie [data-serie-play="${id}"]`),
+      { timeout: 20000, intervalMs: 200, args: [target.id] },
+    )
+
+    const card = await page.evaluate((id) => {
+      const c = document.querySelector(`#grid .serie[data-series-id="${id}"]`)
+      const play = c?.querySelector('[data-serie-play]')
+      const open = c?.querySelector('[data-serie-open]')
+      return {
+        tag: c?.tagName || '',
+        playTag: play?.tagName || '',
+        openTag: open?.tagName || '',
+        playText: (play?.textContent || '').trim(),
+        openText: (open?.textContent || '').trim(),
+      }
+    }, target.id)
+    check('剧集卡片有独立浏览区（`data-serie-play` 是按钮）',
+      card.playTag === 'BUTTON', JSON.stringify(card))
+    check('剧集卡片同时保留分集列表入口（`data-serie-open` 带集数）',
+      card.openTag === 'BUTTON' && /\d+\s*集/.test(card.openText), card.openText)
+    check('卡片上写明「点开即看」（浏览不是隐藏动作）', /看|播/.test(card.playText), card.playText)
+
+    // 点浏览区 → 浮层，且**没有**先渲染分集列表
+    await page.evaluate((id) =>
+      document.querySelector(`#grid .serie [data-serie-play="${id}"]`).click(), target.id)
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('viewer')).display !== 'none',
+      { timeout: 20000, intervalMs: 100 },
+    )
+    const opened = await page.evaluate(() => {
+      const shown = (id) => {
+        const el = document.getElementById(id)
+        return !!el && getComputedStyle(el).display !== 'none'
+      }
+      const media = document.querySelector('#viewer-stage video, #viewer-stage img, #viewer-stage audio')
+      return {
+        title: (document.getElementById('viewer-title').textContent || '').trim(),
+        meta: (document.getElementById('viewer-meta').textContent || '').trim(),
+        seriesBtn: (document.getElementById('viewer-series').textContent || '').trim(),
+        seriesShown: shown('viewer-series'),
+        stage: media ? media.tagName : '',
+        src: media?.getAttribute('src') || '',
+        listShown: shown('list'),
+        crumbShown: shown('crumb'),
+        locked: document.body.classList.contains('locked'),
+      }
+    })
+    check('点卡片就地打开浮层，没有先跳进分集列表',
+      opened.listShown === false && opened.crumbShown === false, JSON.stringify(opened))
+    check('浮层标题以剧名开头（有剧集上下文，不是裸条目名）',
+      opened.title.startsWith(target.title), `${opened.title} vs ${target.title}`)
+    check('浮层 meta 带季/集号（SxEy）', /S\d+E\d+/.test(opened.meta), opened.meta)
+    check('浮层 meta 带「i/N」集序', /\d+\/\d+/.test(opened.meta), opened.meta)
+    check('浮层栏有「N 集」出口（落到分集列表）',
+      opened.seriesShown && /\d+\s*集/.test(opened.seriesBtn), opened.seriesBtn)
+    check('浮层里是第一集（src 指向接口第一条）',
+      opened.src.includes(`/s/items/${playable[0].id}/raw`), opened.src)
+    check('浮层打开时页面不滚动（body.locked）', opened.locked === true)
+
+    // 翻集：「下一个」必须换到第二集（src / 标题 / 集序三者一起跟随）
+    await page.evaluate(() => document.getElementById('viewer-next').click())
+    const stepped = await page.evaluate(() => ({
+      title: (document.getElementById('viewer-title').textContent || '').trim(),
+      meta: (document.getElementById('viewer-meta').textContent || '').trim(),
+      src: document.querySelector('#viewer-stage video, #viewer-stage img, #viewer-stage audio')
+        ?.getAttribute('src') || '',
+    }))
+    check('「下一个」翻到第二集（src 跟随）',
+      stepped.src.includes(`/s/items/${playable[1].id}/raw`), stepped.src)
+    check('翻集后标题跟着变（不是第一集的标题）',
+      stepped.title !== opened.title, stepped.title)
+    check('翻集后集序变成 2/N', /2\/\d+/.test(stepped.meta), stepped.meta)
+    await page.screenshot(path.join(SHOTS, 'share_series_viewer.png'))
+
+    // 真解码：只看 src 会放过「浮层开了但一片黑」。
+    //
+    // 为什么允许「换一项再验」：库里有编码不受浏览器支持的 mp4（`error.code=4`，
+    // 例如 HEVC/AV1 变体），那是源文件问题，不该让「这一集解不了」冒充
+    // 「页面没把字节送到」。但如果**一项都解不了**，就是字节没到 —— 必须 FAIL。
+    const waitDecided = () =>
+      page.waitForFunction(
+        () => {
+          const v = document.querySelector('#viewer-stage video')
+          if (v) return v.readyState >= 2 || !!v.error
+          const m = document.querySelector('#viewer-stage img')
+          if (m) return m.complete
+          const a = document.querySelector('#viewer-stage audio')
+          if (a) return a.readyState >= 1 || !!a.error
+          return false
+        },
+        { timeout: 30000, intervalMs: 200 },
+      )
+    const readDecode = () =>
+      page.evaluate(() => {
+        const v = document.querySelector('#viewer-stage video')
+        if (v) {
+          return {
+            kind: 'video',
+            ok: v.readyState >= 2 && v.videoWidth > 0,
+            detail: { rs: v.readyState, w: v.videoWidth, h: v.videoHeight, err: v.error ? v.error.code : null },
+          }
+        }
+        const m = document.querySelector('#viewer-stage img')
+        if (m) return { kind: 'photo', ok: m.naturalWidth > 0, detail: { w: m.naturalWidth } }
+        const a = document.querySelector('#viewer-stage audio')
+        if (a) return { kind: 'audio', ok: a.readyState >= 1, detail: { rs: a.readyState } }
+        return { kind: null, ok: false, detail: null }
+      })
+    const tried = []
+    let decoded = null
+    for (let i = 0; i < Math.min(playable.length, 4); i++) {
+      await waitDecided()
+      const got = await readDecode()
+      tried.push(got)
+      if (got.ok) { decoded = got; break }
+      // 这一项解不了：换下一项（最后一集则回绕到第一集）
+      await page.evaluate(() => document.getElementById('viewer-next').click())
+    }
+    check('至少一项在浏览器里真的解码（视频出画面 / 图片出像素）', !!decoded,
+      JSON.stringify(tried))
+    if (decoded) console.log(`  · 真解码项：${decoded.kind} ${JSON.stringify(decoded.detail)}`)
+    const brokenVideos = tried.filter((t) => t.kind === 'video' && !t.ok)
+    if (brokenVideos.length) {
+      console.log(`  · 有 ${brokenVideos.length} 集视频编码不受浏览器支持（源文件问题，非本页缺陷）：` +
+        JSON.stringify(brokenVideos.map((t) => t.detail)))
+    }
+
+    // 出口一：浮层里的「N 集」→ 分集列表
+    await page.evaluate(() => document.getElementById('viewer-series').click())
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('crumb')).display !== 'none',
+      { timeout: 20000, intervalMs: 200 },
+    )
+    const fromViewer = await page.evaluate(() => {
+      const shown = (id) => {
+        const el = document.getElementById(id)
+        return !!el && getComputedStyle(el).display !== 'none'
+      }
+      return {
+        crumb: (document.getElementById('crumb-title').textContent || '').trim(),
+        rows: document.querySelectorAll('#list li').length,
+        viewerShown: shown('viewer'),
+        zipShown: shown('zip-link'),
+      }
+    })
+    check('浮层「N 集」落到这一部的分集列表（crumb 是剧名、条目 > 0）',
+      fromViewer.crumb === target.title && fromViewer.rows > 0, JSON.stringify(fromViewer))
+    check('跳列表时浮层已收起（不留遮挡）', fromViewer.viewerShown === false)
+    check('分集列表仍有打包下载入口', fromViewer.zipShown === true)
+    await page.screenshot(path.join(SHOTS, 'share_series_from_viewer.png'))
+
+    // 出口二：卡片底栏的「查看分集」→ 同一个列表（两个入口都在）
+    await page.evaluate(() => document.getElementById('crumb-back').click())
+    // 返回剧集墙会把页码重置到第 1 页（`crumbBack` 里的 page=1），目标在第 N 页就再翻回去。
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('grid')).display !== 'none',
+      { timeout: 20000, intervalMs: 200 },
+    )
+    await stepTo(1, targetPage)
+    await page.waitForFunction(
+      (id) => !!document.querySelector(`#grid .serie [data-serie-open="${id}"]`),
+      { timeout: 20000, intervalMs: 200, args: [target.id] },
+    )
+    await page.evaluate((id) =>
+      document.querySelector(`#grid .serie [data-serie-open="${id}"]`).click(), target.id)
+    await page.waitForFunction(
+      () => getComputedStyle(document.getElementById('crumb')).display !== 'none',
+      { timeout: 20000, intervalMs: 200 },
+    )
+    const fromCard = await page.evaluate(() => ({
+      crumb: (document.getElementById('crumb-title').textContent || '').trim(),
+      viewer: getComputedStyle(document.getElementById('viewer')).display,
+    }))
+    check('卡片底栏也能进分集列表（列表入口没被「点开即看」吃掉）',
+      fromCard.crumb === target.title && fromCard.viewer === 'none', JSON.stringify(fromCard))
+  } finally {
+    await browser.close()
+  }
+}
+
 async function main() {
   fs.mkdirSync(SHOTS, { recursive: true })
   const snap = await fx.begin()
@@ -795,6 +1048,7 @@ async function main() {
     const counts = await checkCategories(st.url, invite.token, series)
     await checkCategoryUi(invite, counts)
     await checkBrowseInPlace(st, invite, counts)
+    await checkSeriesInPlace(st, invite)
     const token = await checkTokenReadable(st, invite)
     await checkTokenUi(token)
     await checkSingleUrl(st)
