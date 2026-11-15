@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  allowShareFirewall,
   getShareAccessEvents,
   getShareConfig,
+  getShareInvite,
   getShareStatus,
   putShareConfig,
   rotateShareToken,
@@ -15,7 +17,7 @@ import {
  * 共享状态的**唯一读写入口**（规格 §5：零轮询）。
  *
  * 触发重取只有三处：挂载（进入共享域 / 进入设置·共享区块）、任何写操作成功后、
- * 用户显式点「刷新」。共享页与设置区块各挂一份，但都读同一组后端端点 ——
+ * 用户显式重试失败读数。共享页与设置区块各挂一份，但都读同一组后端端点 ——
  * enabled 的真源永远是 `GET /api/share/status`，前端不自行推导。
  *
  * 错误分两档：`error` = 读数整体失败（页面必须显示「读不到」，绝不假装成「已关闭」）；
@@ -114,6 +116,37 @@ export function useShare() {
     setEvents(e.events)
   }, [status?.enabled])
 
+  /**
+   * 取一次带令牌的直达链接（只在用户点击「复制访问链接」时调）。
+   * 失败返回 null 并就地报错 —— 绝不返回一个「打开是空白」的地址。
+   */
+  const inviteLink = useCallback(async (): Promise<string | null> => {
+    setActionError(null)
+    try {
+      const { url } = await getShareInvite()
+      return url
+    } catch (e) {
+      setActionError(briefError(e))
+      return null
+    }
+  }, [])
+
+  /** 主动放行入站（可能弹一次 UAC），成功后用返回值刷新读数。 */
+  const allowFirewall = useCallback(async (): Promise<boolean> => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      const s = await allowShareFirewall()
+      setStatus(s)
+      return true
+    } catch (e) {
+      setActionError(briefError(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
   return {
     status,
     config,
@@ -128,6 +161,8 @@ export function useShare() {
     refreshEvents,
     apply,
     rotate,
+    inviteLink,
+    allowFirewall,
   }
 }
 

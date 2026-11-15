@@ -11,6 +11,16 @@
 import { request as daemonRequest, listInterfaces } from './daemon'
 import type { NetworkInterface } from '../types'
 
+/** Windows 入站放行的真实结局（BUG-1023）；null = 未监听时的「无可放行」。 */
+export interface ShareFirewall {
+  /** `not_needed`（防火墙全关）/ `allowed` / `denied`（UAC 被拒或未提权）/ `failed` / `unsupported` */
+  state: 'not_needed' | 'allowed' | 'denied' | 'failed' | 'unsupported'
+  rule: string
+  port: number
+  /** 失败原因，只进诊断容器，不进常驻读数。 */
+  detail?: string
+}
+
 /** `GET /api/share/status`。`listener == null` 与 `enabled === false` 必须同时成立。 */
 export interface ShareStatus {
   enabled: boolean
@@ -18,6 +28,8 @@ export interface ShareStatus {
   lan_url: string | null
   /** 回环地址（127.0.0.1）；本机验证用，不暴露到局域网。监听成功才有值。 */
   local_url: string | null
+  /** 局域网可达性的另一半：端口开在网卡上，但防火墙没放行就等于没开。 */
+  firewall: ShareFirewall | null
   last_enabled_at: number | null
   token_last_rotated_at: number | null
   /** 掩码；完整令牌永不出现在 status 里。 */
@@ -67,6 +79,25 @@ export function putShareConfig(patch: ShareConfigPatch): Promise<ShareStatus> {
 /** 完整令牌只在本次响应里回显一次；旧令牌立即失效。 */
 export function rotateShareToken(): Promise<{ token: string }> {
   return daemonRequest<{ token: string }>('/api/share/token/rotate', {
+    method: 'POST',
+    body: '{}',
+  })
+}
+
+/**
+ * 带令牌的直达链接（用户主动索取才回显；status 里永远只有掩码）。
+ * 未监听时后端回 409 —— 绝不返回一个打开是空白的地址。
+ */
+export function getShareInvite(): Promise<{ url: string }> {
+  return daemonRequest<{ url: string }>('/api/share/invite', {
+    method: 'POST',
+    body: '{}',
+  })
+}
+
+/** 主动放行入站（必要时弹一次 UAC）；返回写后 status。 */
+export function allowShareFirewall(): Promise<ShareStatus> {
+  return daemonRequest<ShareStatus>('/api/share/firewall/allow', {
     method: 'POST',
     body: '{}',
   })

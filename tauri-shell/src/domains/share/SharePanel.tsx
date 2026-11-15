@@ -9,6 +9,7 @@ import { Button, TONE_VARIANT } from '../../components/ui/button'
 import { SectionCard, SectionDesc, SectionTitle } from '../../components/ui/section-card'
 import { PageTemplate } from '../../shell/PageTemplate'
 import { copyToClipboard } from '../../lib/env'
+import type { ShareFirewall } from '../../api/share'
 
 /**
  * 共享域（M5 服务级，规格 `docs/design/specs/feature-share.md`）。
@@ -158,6 +159,21 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                   </div>
                 ) : null}
                 <SectionDesc>{t('share.localUrlHint')}</SectionDesc>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant={TONE_VARIANT.toolbar}
+                    size="sm"
+                    onClick={async () => {
+                      const url = await share.inviteLink()
+                      if (url) await copy('invite', url)
+                    }}
+                    data-testid="share-copy-invite"
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden />
+                    {copied === 'invite' ? t('share.copied') : t('share.copyInvite')}
+                  </Button>
+                  <span className="text-[12px] text-muted">{t('share.copyInvite.hint')}</span>
+                </div>
                 <div className="grid grid-cols-2 gap-3 pt-1 text-[12px]">
                   <div>
                     <p className="text-muted">{t('share.listener')}</p>
@@ -170,6 +186,10 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                     <p className="mt-0.5 text-fg-mid">{status.active_connections}</p>
                   </div>
                   <div>
+                    <p className="text-muted">{t('share.firewall.label')}</p>
+                    <p className="mt-0.5 text-fg-mid">{firewallLabel(t, status.firewall)}</p>
+                  </div>
+                  <div>
                     <p className="text-muted">{t('share.lastEnabledAt')}</p>
                     <p className="mt-0.5 text-fg-mid">{fmtTime(status.last_enabled_at)}</p>
                   </div>
@@ -178,6 +198,20 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                     <p className="mt-0.5 text-fg-mid">{fmtTime(status.token_last_rotated_at)}</p>
                   </div>
                 </div>
+                {status.firewall && status.firewall.state !== 'allowed' && status.firewall.state !== 'not_needed' ? (
+                  // 本页只读：这里只指路，真正放行在设置·共享（需要一次 UAC）。
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] text-muted">{t('share.firewall.needAllow.hint')}</span>
+                    <Button
+                      variant={TONE_VARIANT.toolbar}
+                      size="sm"
+                      onClick={onOpenSettings}
+                      data-testid="share-firewall-go-settings"
+                    >
+                      {t('share.goSettings')}
+                    </Button>
+                  </div>
+                ) : null}
               </SectionCard>
 
               {/* 令牌：掩码常显；完整值只在 rotate 当次回显一次 */}
@@ -299,4 +333,25 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
 function fmtTime(sec: number | null | undefined): string {
   if (!sec || sec <= 0) return '—'
   return new Date(sec * 1000).toLocaleString()
+}
+
+/** 入站放行读数的人话（只读展示；控制动作在设置·共享）。 */
+function firewallLabel(
+  t: (k: string) => string,
+  fw: ShareFirewall | null | undefined,
+): string {
+  switch (fw?.state) {
+    case 'allowed':
+      return t('share.firewall.allowed')
+    case 'not_needed':
+      return t('share.firewall.notNeeded')
+    case 'denied':
+      return t('share.firewall.denied')
+    case 'failed':
+      return t('share.firewall.failed')
+    case 'unsupported':
+      return t('share.firewall.unsupported')
+    default:
+      return '—'
+  }
 }

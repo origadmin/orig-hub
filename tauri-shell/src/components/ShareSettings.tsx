@@ -3,7 +3,7 @@ import { Copy } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useShare } from '../domains/share/useShare'
 import { ShareConfirmDialog } from '../domains/share/ShareConfirmDialog'
-import { listShareInterfaces } from '../api/share'
+import { listShareInterfaces, type ShareStatus } from '../api/share'
 import type { NetworkInterface } from '../types'
 import { Badge } from './ui/badge'
 import { Button, TONE_VARIANT } from './ui/button'
@@ -36,6 +36,7 @@ export function ShareSettings() {
   const [confirm, setConfirm] = useState<'stop' | 'rotate' | null>(null)
   const [copied, setCopied] = useState(false)
   const [copiedLocal, setCopiedLocal] = useState(false)
+  const [copiedInvite, setCopiedInvite] = useState(false)
 
   useEffect(() => {
     void listShareInterfaces().then(setInterfaces).catch(() => setInterfaces([]))
@@ -238,6 +239,27 @@ export function ShareSettings() {
             </Button>
           </div>
         ) : null}
+        {enabled ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant={TONE_VARIANT.toolbar}
+              size="sm"
+              onClick={async () => {
+                const url = await share.inviteLink()
+                if (url && (await copyToClipboard(url))) {
+                  setCopiedInvite(true)
+                  window.setTimeout(() => setCopiedInvite(false), 1600)
+                }
+              }}
+              data-testid="share-settings-copy-invite"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+              {copiedInvite ? t('share.copied') : t('share.copyInvite')}
+            </Button>
+            <span className="text-[12px] text-muted">{t('share.copyInvite.hint')}</span>
+          </div>
+        ) : null}
+        {enabled ? <FirewallRow status={status} share={share} /> : null}
       </SectionCard>
       <SectionCard gap="sm">
         <div className="flex items-center justify-between gap-2">
@@ -291,6 +313,71 @@ export function ShareSettings() {
             })
           }}
         />
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * 入站放行读数（BUG-1023）。
+ *
+ * 局域网可达 = 端口监听 **且** 防火墙放行；只显示前者会让「别的设备打不开」
+ * 变成无法解释的谜。这里只给状态 + 一个动作：**未放行时**才有「放行入站」按钮，
+ * 点击会触发一次 UAC（daemon 侧提权执行 netsh）。原始失败原因折叠在「详情」里，
+ * 常驻行只有状态与动作。
+ */
+function FirewallRow({
+  status,
+  share,
+}: {
+  status: ShareStatus | null
+  share: ReturnType<typeof useShare>
+}) {
+  const { t } = useTranslation()
+  const fw = status?.firewall
+  if (!status?.enabled || !fw) return null
+
+  const ok = fw.state === 'allowed' || fw.state === 'not_needed'
+  const label =
+    fw.state === 'allowed'
+      ? t('share.firewall.allowed')
+      : fw.state === 'not_needed'
+        ? t('share.firewall.notNeeded')
+        : fw.state === 'denied'
+          ? t('share.firewall.denied')
+          : fw.state === 'failed'
+            ? t('share.firewall.failed')
+            : t('share.firewall.unsupported')
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3" data-testid="share-settings-firewall">
+      <span
+        className={
+          ok
+            ? 'h-1.5 w-1.5 shrink-0 rounded-full bg-success'
+            : 'h-1.5 w-1.5 shrink-0 rounded-full bg-warning'
+        }
+        aria-hidden
+      />
+      <span className="text-[12.5px] text-fg-mid">{label}</span>
+      {!ok && fw.state !== 'unsupported' ? (
+        <Button
+          variant={TONE_VARIANT.toolbar}
+          size="sm"
+          onClick={() => void share.allowFirewall()}
+          disabled={share.busy}
+          data-testid="share-settings-firewall-allow"
+        >
+          {t('share.firewall.allow')}
+        </Button>
+      ) : null}
+      {!ok && fw.detail ? (
+        <details className="w-full">
+          <summary className="cursor-pointer text-[12px] text-muted">{t('share.details')}</summary>
+          <code className="mt-1 block break-all rounded-md bg-surface-2 px-2 py-1.5 text-[11.5px] text-fg-mid">
+            {fw.rule} · {fw.detail}
+          </code>
+        </details>
       ) : null}
     </div>
   )
