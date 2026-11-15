@@ -905,7 +905,20 @@ pub struct BrowseQuery {
     /// 与 `series` **互斥**：分集属于剧集分类，不能再叠加一层文件分类。
     /// 取值不在 [`FILE_KINDS`] 内一律 422（不静默忽略）。
     pub kind: Option<String>,
+    /// 排序（BUG-1034）：取值随读法而变，白名单见 [`SERIES_SORTS`] /
+    /// [`EPISODE_SORTS`] / [`ITEM_SORTS`]；不在白名单内一律 422。
+    ///
+    /// 为什么必须 422 而不落回默认序：下拉框显示「文件最大」、接口却按时间排，
+    /// 用户看到的顺序和他的选择不一致，且**没有任何提示** —— 那是最难查的一类谎报。
+    pub sort: Option<String>,
 }
+
+/// 剧集墙的排序：剧名（默认）/ 集数最多 / 最近更新。
+const SERIES_SORTS: [&str; 3] = ["title", "episodes", "recent"];
+/// 某部剧内部的分集排序：季/集号（默认）/ 剧名 / 文件大小 / 时长。
+const EPISODE_SORTS: [&str; 4] = ["episode", "title", "size", "duration"];
+/// 散片（文件分类）排序：最近添加（默认）/ 剧名 / 大小 / 时长 / 最早添加。
+const ITEM_SORTS: [&str; 5] = ["recent", "title", "size", "duration", "oldest"];
 
 /// `GET /s/browse` —— 访客站的**唯一**数据出口（BUG-1025 / BUG-1029）。
 ///
@@ -949,6 +962,31 @@ async fn share_browse(
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
     }
+    // 排序白名单**按读法**取：剧集墙没有「文件大小」，分集没有「集数最多」——
+    // 接受一个本读法下无意义的排序等于承诺一个做不到的事。
+    let items_view = q.view.as_deref() == Some("items");
+    let allowed_sorts: &[&str] = if items_view {
+        if q.series.is_some() {
+            &EPISODE_SORTS
+        } else {
+            &ITEM_SORTS
+        }
+    } else {
+        &SERIES_SORTS
+    };
+    let asked_sort = q
+        .sort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(s) = asked_sort.as_deref() {
+        if !allowed_sorts.contains(&s) {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
+    // 默认序与白名单首项一致：页面不传 `sort` 与传默认值必须是同一个结果。
+    let sort_used = asked_sort.unwrap_or_else(|| allowed_sorts[0].to_string());
 
     // 分类计数：**全集**口径（不随搜索变），一次 list_series + 一次 group by，
     // 两种视图共用。搜索时若把其他分类的数字清零，看起来像「没有内容」，
@@ -989,11 +1027,8 @@ async fn share_browse(
             series_id: q.series,
             limit: page_size,
             offset: (page - 1) * page_size,
-            sort: Some(if in_series {
-                "episode".to_string()
-            } else {
-                "recent".to_string()
-            }),
+            // 排序下推到 SQL：只排「当前页」会变成页内有序、页间乱序（BUG-1034）。
+            sort: Some(sort_used.clone()),
             ..Default::default()
         };
         let total = ms
@@ -1048,6 +1083,7 @@ async fn share_browse(
             "pages": pages_of(total, page_size),
             "series_id": q.series,
             "series_title": series_title,
+            "sort": sort_used,
             "entries": entries,
             "counts": counts,
         })));
@@ -1061,7 +1097,19 @@ async fn share_browse(
         .filter(|s| s.video_count + s.photo_count > 0)
         .filter(|s| needle_lc.is_empty() || s.title.to_lowercase().contains(&needle_lc))
         .collect();
-    rows.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    rows.sort_by(|a, b| match sort_used.as_str() {
+        // 集数多的先看：找「值得整部下的」时，集数比剧名更有信息量。
+        "episodes" => b
+            .episode_count
+            .cmp(&a.episode_count)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+        // 最近更新：刚补完的剧排在前面（`updated_at` 是剧集自己的时间，不是条目的）。
+        "recent" => b
+            .updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+        _ => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+    });
     let total = rows.len() as i64;
     let start = ((page - 1) * page_size) as usize;
     let series: Vec<Value> = rows
@@ -1087,6 +1135,7 @@ async fn share_browse(
         "page_size": page_size,
         "total": total,
         "pages": pages_of(total, page_size),
+        "sort": sort_used,
         "series": series,
         "counts": counts,
     })))
@@ -1433,19 +1482,34 @@ mod tests {
         assert!(s.get("lan_url").is_none(), "地址字段已统一为 url");
     }
 
-    /// BUG-1025 结构判据：访客页必须是**分页 + 搜索 + 剧集浏览 + 打包下载**的站点，
+    /// BUG-1025 结构判据：访客页必须是**搜索 + 剧集浏览 + 打包下载**的站点，
     /// 不是「一屏平铺列表」。断言钉在页面真实用到的端点与控件 id 上。
+    ///
+    /// BUG-1033 起「分页」的含义变了：不再是手点上一页/下一页，而是滚到底自动续，
+    /// 所以这里锁的是**哨兵 + 读数**这两个结构，以及「翻页按钮必须真的不存在」。
     #[test]
-    fn share_page_has_paging_search_series_and_zip() {
+    fn share_page_searches_series_and_loads_more_automatically() {
         for needle in [
             "id=\"search-input\"",
-            "id=\"pager\"",
+            // 自动加载（BUG-1033）：哨兵进入视口即续页；读数说明「已看多少 / 一共多少」。
+            "id=\"sentinel\"",
+            "id=\"load-state\"",
+            "new IntersectionObserver",
+            "function loadMore()",
+            "function topUp()",
+            // 排序（BUG-1034）：下拉框的值直接进 `sort=`，且排序随每次请求发出。
+            "id=\"sort\"",
+            "'sort=' + encodeURIComponent(state.sort)",
             "/s/browse?view=series",
             "/s/browse?view=items",
             "/s/series/",
             "/zip",
         ] {
             assert!(SHARE_PAGE.contains(needle), "page must contain {needle}");
+        }
+        // 手点翻页必须**从 DOM 里消失**，不是藏起来：留着按钮就等于留着「翻页」这条交互。
+        for gone in ["id=\"pager\"", "id=\"next\"", "id=\"prev\"", "id=\"page-info\""] {
+            assert!(!SHARE_PAGE.contains(gone), "pager control must be gone: {gone}");
         }
         // 旧的「前 500 项」自我免责文案不得复活。
         assert!(!SHARE_PAGE.contains("前 500"));
@@ -1492,8 +1556,17 @@ mod tests {
         assert!(SHARE_PAGE.contains("'Escape'"));
         assert!(SHARE_PAGE.contains("'ArrowLeft'"));
         assert!(SHARE_PAGE.contains("'ArrowRight'"));
-        // 换分类/翻页/改搜索词必须收起浮层：否则浮层里是旧页的内容。
-        assert!(SHARE_PAGE.contains("closeViewer();\n    var url = buildUrl();"));
+        // 换分类/改搜索/切排序/进剧（= `load(true)` 这一条重置路径）必须收起浮层，
+        // 否则浮层里是上一屏的内容。BUG-1033 后 reset 分支独立出来，
+        // 断言钉在「reset 分支里第一件事是 closeViewer()」。
+        assert!(
+            SHARE_PAGE.contains("if (reset !== false) {\n      // 换分类 / 搜索 / 排序 / 进剧"),
+            "load(true) 必须是需要收浮层的那条路径"
+        );
+        assert!(
+            SHARE_PAGE.contains("closeViewer();\n      // 排序先归一化"),
+            "load(true) 的第一件事必须是 closeViewer()"
+        );
     }
 
     /// BUG-1032 结构判据：剧集卡片本身就是浏览入口 —— 点开就地浏览（第一集就播），
@@ -1519,6 +1592,32 @@ mod tests {
             SHARE_PAGE.contains("go.addEventListener('click', function () { openSeriesViewer(s); })"),
             "series card must open the viewer, not the episode list"
         );
+    }
+
+    /// BUG-1034 契约：排序白名单**按读法**分流，且默认序恒等于白名单首项。
+    ///
+    /// 两件事都必须是可断言的常数关系，不能靠「记得同步」：
+    ///  - 跨读法混用（剧集墙给「文件大小」、分集给「集数最多」）会让接口承诺
+    ///    一个它排不出来的顺序；
+    ///  - 默认序若另写一处，`sort` 缺省与 `sort=默认值` 会走出两种顺序。
+    #[test]
+    fn share_sort_whitelists_are_view_scoped() {
+        // 剧集墙：只有剧集自己的维度（集数是剧集属性，大小/时长不是）。
+        assert!(SERIES_SORTS.contains(&"episodes"));
+        assert!(SERIES_SORTS.contains(&"recent"));
+        assert!(!SERIES_SORTS.contains(&"size"));
+        assert!(!SERIES_SORTS.contains(&"duration"));
+        // 分集：集号是唯一的「剧集内」维度，没有「集数最多」这种东西。
+        assert!(EPISODE_SORTS.contains(&"episode"));
+        assert!(EPISODE_SORTS.contains(&"size"));
+        assert!(!EPISODE_SORTS.contains(&"episodes"));
+        // 散片：没有集号（散片本来就不属于任何剧集）。
+        assert!(ITEM_SORTS.contains(&"recent"));
+        assert!(!ITEM_SORTS.contains(&"episode"));
+        // 默认序 = 首项：`share_browse` 里就是 `allowed_sorts[0]`，改顺序即改默认。
+        assert_eq!(SERIES_SORTS[0], "title");
+        assert_eq!(EPISODE_SORTS[0], "episode");
+        assert_eq!(ITEM_SORTS[0], "recent");
     }
 
     /// BUG-1029 计数不变量：四类之和 == 散片总数（不重、不漏）。

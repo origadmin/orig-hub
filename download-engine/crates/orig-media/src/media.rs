@@ -3760,6 +3760,9 @@ fn order_by(sort: Option<&str>) -> &'static str {
         Some("duration") => "COALESCE(i.duration, 0) DESC",
         Some("size") => "COALESCE(i.size, 0) DESC",
         Some("oldest") => "i.added_at ASC, i.id ASC",
+        // 显式写出「最近添加」而不是靠 `_` 兜底：访客站把它当前默认序（BUG-1034），
+        // 若将来改默认分支，默认序会跟着变，那是一次**静默**的行为变更。
+        Some("recent") => "i.added_at DESC, i.id DESC",
         // 剧集内分集序（BUG-1025 访客站）：按季/集号正序。
         // 必须落在 SQL 里而不是取回后本地排序 —— 否则分页每页内部有序、页间乱序。
         Some("episode") => {
