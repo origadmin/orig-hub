@@ -3535,6 +3535,11 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/media/series/:id/recache-missing",
             axum::routing::post(recache_missing_proxy),
         )
+        // M5 局域网只读共享的**管理面**（feature-share.md §4.1）。
+        // 必须挂在主 router 的链上、且位于 auth_middleware 之内：只读面另有独立
+        // listener，只绑用户显式选的网卡；管理面永远只走环回 + 主 token。
+        // 这里不单独 with_state， merger 与 core 同为 Router<Arc<AppState>>。
+        .merge(crate::share::management_routes(axum::Router::new()))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,

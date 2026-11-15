@@ -129,7 +129,12 @@ export function pathSegment(value: string): string {
   return out
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * daemon 请求的**唯一实现**：所有 `/api/*` 模块都从这里派生 base / 端口自愈 /
+ * 错误人话化，禁止再各自复制一份 `fetch`（`api/files.ts` 是遗留副本，新模块不跟）。
+ * `api/share.ts` 以 `daemonRequest` 别名导入使用。
+ */
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Content-Type 只在**真有请求体**时设置（BUG-241，与 api/tg.ts、api/media.ts 同模式）：
   // 它是非 CORS 安全头，GET（/health、/api/config、/api/downloads…）带上会触发跨源
   // OPTIONS 预检。由 body 派生而非 method，未来调用方不可能写错。

@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  getShareAccessEvents,
+  getShareConfig,
+  getShareStatus,
+  putShareConfig,
+  rotateShareToken,
+  type ShareAccessEvent,
+  type ShareConfig,
+  type ShareConfigPatch,
+  type ShareStatus,
+} from '../../api/share'
+
+/**
+ * 共享状态的**唯一读写入口**（规格 §5：零轮询）。
+ *
+ * 触发重取只有三处：挂载（进入共享域 / 进入设置·共享区块）、任何写操作成功后、
+ * 用户显式点「刷新」。共享页与设置区块各挂一份，但都读同一组后端端点 ——
+ * enabled 的真源永远是 `GET /api/share/status`，前端不自行推导。
+ *
+ * 错误分两档：`error` = 读数整体失败（页面必须显示「读不到」，绝不假装成「已关闭」）；
+ * `actionError` = 某次写操作失败（保留当前读数，就地报错，不清空界面）。
+ */
+export function useShare() {
+  const [status, setStatus] = useState<ShareStatus | null>(null)
+  const [config, setConfig] = useState<ShareConfig | null>(null)
+  const [events, setEvents] = useState<ShareAccessEvent[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  /** rotate 当次回显的完整令牌；离开本次操作后不再保留。 */
+  const [revealedToken, setRevealedToken] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [s, c] = await Promise.all([getShareStatus(), getShareConfig()])
+      setStatus(s)
+      setConfig(c)
+      if (s.enabled) {
+        const e = await getShareAccessEvents().catch(() => ({ events: [] }))
+        setEvents(e.events)
+      } else {
+        setEvents([])
+      }
+    } catch (e) {
+      // daemon 不可达 ≠ 共享已关闭：清空读数，让页面走错误态而不是 onboarding。
+      setStatus(null)
+      setConfig(null)
+      setEvents([])
+      setError(briefError(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  /** 写操作成功后立刻回读 status（+ 启用态的访问记录），不靠本地乐观更新。 */
+  const reloadAfterWrite = useCallback(async (s: ShareStatus) => {
+    setStatus(s)
+    const c = await getShareConfig().catch(() => null)
+    if (c) setConfig(c)
+    if (s.enabled) {
+      const e = await getShareAccessEvents().catch(() => ({ events: [] }))
+      setEvents(e.events)
+    } else {
+      setEvents([])
+    }
+  }, [])
+
+  const apply = useCallback(
+    async (patch: ShareConfigPatch): Promise<boolean> => {
+      setBusy(true)
+      setActionError(null)
+      try {
+        const s = await putShareConfig(patch)
+        await reloadAfterWrite(s)
+        return true
+      } catch (e) {
+        setActionError(briefError(e))
+        return false
+      } finally {
+        setBusy(false)
+      }
+    },
+    [reloadAfterWrite],
+  )
+
+  const rotate = useCallback(async (): Promise<boolean> => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      const { token } = await rotateShareToken()
+      setRevealedToken(token)
+      const s = await getShareStatus()
+      setStatus(s)
+      return true
+    } catch (e) {
+      setActionError(briefError(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  const refreshEvents = useCallback(async () => {
+    if (!status?.enabled) return
+    const e = await getShareAccessEvents().catch(() => ({ events: [] }))
+    setEvents(e.events)
+  }, [status?.enabled])
+
+  return {
+    status,
+    config,
+    events,
+    loading,
+    error,
+    busy,
+    actionError,
+    revealedToken,
+    clearRevealedToken: () => setRevealedToken(null),
+    reload: load,
+    refreshEvents,
+    apply,
+    rotate,
+  }
+}
+
+/** 有界错误摘要：剥掉 `[GET http://…]` 这类内部定位串并限长，界面不直出原始报文。 */
+function briefError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  return raw.replace(/\s*\[[A-Z]+\s+http[^\]]*\]/g, '').trim().slice(0, 160) || 'unknown error'
+}

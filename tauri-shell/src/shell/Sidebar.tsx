@@ -2,7 +2,7 @@
  * - nav-files: 侧栏折叠态（仅图标按钮）/ 展开态（整行内按钮）互斥，同时只渲染一处。
  * - nav-download: 侧栏折叠态（仅图标按钮）/ 展开态（整行内按钮）互斥，同时只渲染一处。
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
 import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
@@ -177,6 +177,28 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
   const tgService = useStore((s) => s.tgService)
 
   const { view, fmode, dlFilter } = nav
+
+  /**
+   * BUG-1012 复报（2026-11-15）：新增「共享」一级项后导航总高超出侧栏可视区，
+   * 最后一项 / 当前激活项会卡在滚动区底边，被设置区 `border-t` 拦腰裁断，
+   * 用户看到的就是「共享项显示一半、溢出显示框」。
+   *
+   * 处置：`nav` 保持可滚动（BUG-1012 首修已把 `overflow-hidden` 换成 `overflow-y-auto`），
+   * 但只「可滚」不够 —— 必须让**当前位置**自动完整可见。每次视图 / 展开态变化，
+   * 把激活行滚进视口（`block:'nearest'`：已可见时不动，不抢用户手动滚动位置）。
+   * 激活行统一带 `bg-accent/15`（`rowCls` / `childCls` 同款），无需给每一行补标记。
+   * 再加 `pb-2` 底部留白，滚到底时最后一项不贴着分隔线。
+   */
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const navEl = navRef.current
+    if (!navEl) return
+    // 父行与子行可能同时点亮（如「文件管理」+ 其下分类）；取 DOM 顺序里最后一个，
+    // 即最具体的那条激活项，避免把视图滚回树顶而把真正选中的子项留在视口外。
+    const activeRows = navEl.querySelectorAll<HTMLElement>('[class*="bg-accent/15"]')
+    activeRows.item(activeRows.length - 1)?.scrollIntoView({ block: 'nearest' })
+  }, [view, fmode, dlFilter, nav.smode, collapsed, filesOpen, dlOpen, seriesOpen])
+
   /**
    * 父子排他选中（BUG-306 / D19-⑤）。
    *
@@ -263,7 +285,11 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
         </button>
       )}
 
-      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-2">
+      <nav
+        ref={navRef}
+        data-testid="sidebar-nav"
+        className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-2 pb-2"
+      >
         {/* ── 文件树（BUG-306 / D19-②：「管理」组标签删除 —— 文件就是管理顶层）─── */}
         <div>
           {collapsed ? (

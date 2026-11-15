@@ -1,0 +1,266 @@
+import { useEffect, useState } from 'react'
+import { Copy } from 'lucide-react'
+import { useTranslation } from '../i18n'
+import { useShare } from '../domains/share/useShare'
+import { ShareConfirmDialog } from '../domains/share/ShareConfirmDialog'
+import { listShareInterfaces } from '../api/share'
+import type { NetworkInterface } from '../types'
+import { Badge } from './ui/badge'
+import { Button, TONE_VARIANT } from './ui/button'
+import { Input } from './ui/input'
+import { NativeSelect } from './ui/select'
+import { Switch } from './ui/switch'
+import { SectionCard, SectionDesc, SectionTitle } from './ui/section-card'
+import { copyToClipboard } from '../lib/env'
+
+/**
+ * 设置 → 共享（M5 服务级，规格 `docs/design/specs/feature-share.md` §0 / §2 / §4）。
+ *
+ * 这里是**第一级「服务」生命周期**：总开关、网卡、端口、令牌。
+ * 与共享页的开关同源同值（都读 `GET /api/share/status`），前端不各存一份 enabled。
+ *
+ * 硬约束：
+ *  - 启用必须同时带**显式选中的网卡 IP** + 端口；没有选中就不发请求，就地报错，
+ *    绝不替用户默认绑 0.0.0.0（§6）。
+ *  - 「保存设置」只写待生效配置，不自动启用（`PUT` 不带 enabled）。
+ *  - 停用 / 重置令牌走二次确认；取消不改状态。
+ *  - 不画第二级「共享目标」的任何可点控件（M6 / BUG-303 不在本轮）。
+ */
+export function ShareSettings() {
+  const { t } = useTranslation()
+  const share = useShare()
+  const [interfaces, setInterfaces] = useState<NetworkInterface[]>([])
+  const [iface, setIface] = useState<string | null>(null)
+  const [port, setPort] = useState('')
+  const [localError, setLocalError] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<'stop' | 'rotate' | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    void listShareInterfaces().then(setInterfaces).catch(() => setInterfaces([]))
+  }, [])
+
+  // 配置只在挂载 / 写后回读时变化；这两处才把本地表单对齐到后端真值。
+  useEffect(() => {
+    if (!share.config) return
+    setIface(share.config.bind_interface)
+    setPort(String(share.config.port))
+  }, [share.config])
+
+  const status = share.status
+  const enabled = status?.enabled === true
+
+  const validPort = (): number | null => {
+    const n = Number(port)
+    if (!Number.isInteger(n) || n < 1 || n > 65535) return null
+    return n
+  }
+
+  const requireParams = (): { ip: string; port: number } | null => {
+    if (!iface) {
+      setLocalError(t('share.requireInterface'))
+      return null
+    }
+    const p = validPort()
+    if (p === null) {
+      setLocalError(t('share.invalidPort'))
+      return null
+    }
+    setLocalError(null)
+    return { ip: iface, port: p }
+  }
+
+  const onToggle = (next: boolean) => {
+    if (next) {
+      const p = requireParams()
+      if (!p) return
+      void share.apply({
+        enabled: true,
+        bind_interface: p.ip,
+        port: p.port,
+      })
+    } else {
+      setConfirm('stop')
+    }
+  }
+
+  const onSave = () => {
+    const p = requireParams()
+    if (!p) return
+    void share.apply({ bind_interface: p.ip, port: p.port })
+  }
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-6" data-sec="share">
+      <div>
+        <h3 className="text-lg font-semibold text-fg-strong">{t('share.title')}</h3>
+        <SectionDesc>{t('share.readOnlyHint')}</SectionDesc>
+      </div>
+
+      {share.error ? (
+        <div className="rounded-lg border border-danger/30 bg-danger/10 p-4" data-testid="share-settings-error">
+          <p className="text-[13px] font-medium text-danger">{t('share.error')}</p>
+          <p className="mt-1 break-all text-[12px] text-danger/90">{share.error}</p>
+          <Button
+            className="mt-3"
+            variant={TONE_VARIANT.secondary}
+            size="sm"
+            onClick={() => void share.reload()}
+            data-testid="share-settings-retry"
+          >
+            {t('share.retry')}
+          </Button>
+        </div>
+      ) : null}
+
+      {(share.actionError || localError) ? (
+        <p className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger" data-testid="share-settings-action-error">
+          {localError ?? share.actionError}
+        </p>
+      ) : null}
+
+      {/* 服务总开关 —— 与共享页启用态同源同值 */}
+      <SectionCard gap="sm">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <SectionTitle>{t('share.service')}</SectionTitle>
+            <SectionDesc>{t('share.service.hint')}</SectionDesc>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {status ? (
+              <Badge variant={enabled ? 'success' : 'secondary'} data-testid="share-settings-status">
+                {enabled ? t('share.on') : t('share.off')}
+              </Badge>
+            ) : null}
+            <Switch
+              checked={enabled}
+              onChange={onToggle}
+              disabled={!status || share.busy || share.loading}
+              data-testid="share-settings-switch"
+            />
+          </div>
+        </div>
+        {enabled && status?.lan_url ? (
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
+              {status.lan_url}
+            </code>
+            <Button
+              variant={TONE_VARIANT.subtle}
+              size="sm"
+              onClick={async () => {
+                if (await copyToClipboard(status.lan_url ?? '')) {
+                  setCopied(true)
+                  window.setTimeout(() => setCopied(false), 1600)
+                }
+              }}
+              data-testid="share-settings-copy-url"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+              {copied ? t('share.copied') : t('share.copy')}
+            </Button>
+          </div>
+        ) : null}
+      </SectionCard>
+
+      {/* 网卡 / 端口：保存不自动启用 */}
+      <SectionCard gap="sm">
+        <SectionTitle>{t('share.bindInterface')}</SectionTitle>
+        <SectionDesc>{t('share.bindInterface.hint')}</SectionDesc>
+        <NativeSelect
+          value={iface}
+          onChange={setIface}
+          options={interfaces.map((n) => ({
+            value: n.ip ?? '',
+            label: `${n.name} · ${n.ip}`,
+            rightLabel: n.is_default ? t('share.primaryNic') : undefined,
+          }))}
+          placeholder={interfaces.length ? t('share.noInterface') : t('share.noInterfaceOption')}
+          disabled={!interfaces.length || share.busy}
+          testId="share-settings-interface"
+          ariaLabel={t('share.bindInterface')}
+        />
+        <div className="flex items-end gap-2">
+          <label className="min-w-0 flex-1">
+            <span className="block text-[12px] text-muted">{t('share.port')}</span>
+            <Input
+              className="mt-1 w-32"
+              type="number"
+              min={1}
+              max={65535}
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+              disabled={share.busy}
+              data-testid="share-settings-port"
+            />
+          </label>
+          <Button
+            variant={TONE_VARIANT.subtle}
+            size="sm"
+            onClick={onSave}
+            disabled={share.busy || !share.config}
+            data-testid="share-settings-save"
+          >
+            {t('share.save')}
+          </Button>
+        </div>
+        <SectionDesc>{t('share.saveHint')}</SectionDesc>
+      </SectionCard>
+
+      {/* 访问令牌：掩码常显；完整值只在重置当次回显一次 */}
+      <SectionCard gap="sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <SectionTitle>{t('share.token')}</SectionTitle>
+            <SectionDesc>{t('share.token.hint')}</SectionDesc>
+          </div>
+          <Button
+            variant={TONE_VARIANT.danger}
+            size="sm"
+            onClick={() => setConfirm('rotate')}
+            disabled={share.busy || !status}
+            data-testid="share-settings-rotate"
+          >
+            {t('share.resetToken')}
+          </Button>
+        </div>
+        <code className="block rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
+          {status?.token_mask ?? '—'}
+        </code>
+        {share.revealedToken ? (
+          <div className="rounded-md border border-warning/40 bg-warning/10 p-3" data-testid="share-settings-token-reveal">
+            <p className="text-[12px] font-medium text-fg-strong">{t('share.revealedToken')}</p>
+            <SectionDesc>{t('share.revealedToken.hint')}</SectionDesc>
+            <code className="mt-2 block break-all rounded-md bg-surface px-3 py-2 text-[13px] text-fg-strong">
+              {share.revealedToken}
+            </code>
+            <Button
+              className="mt-2"
+              variant={TONE_VARIANT.toolbar}
+              size="sm"
+              onClick={share.clearRevealedToken}
+              data-testid="share-settings-token-dismiss"
+            >
+              {t('share.tokenDismiss')}
+            </Button>
+          </div>
+        ) : null}
+      </SectionCard>
+
+      {confirm ? (
+        <ShareConfirmDialog
+          kind={confirm}
+          busy={share.busy}
+          onCancel={() => setConfirm(null)}
+          onAccept={() => {
+            const task =
+              confirm === 'stop' ? share.apply({ enabled: false }) : share.rotate()
+            void task.then((ok) => {
+              if (ok) setConfirm(null)
+            })
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}

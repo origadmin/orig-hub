@@ -348,6 +348,10 @@ pub struct AppState {
     pub activity_rows: Mutex<HashMap<String, u64>>,
     /// 上一拍的来源健康指纹（§0.6：健康与任务分离，各自判变）。
     pub activity_sources_fp: AtomicU64,
+    /// M5 局域网只读共享（规格 `docs/design/specs/feature-share.md`）。
+    /// 管理面挂主 router，只读面由它自己持有独立 listener 的生命周期；
+    /// 默认关闭，`main()` 启动时按持久化配置调 `share.restore()`。
+    pub share: Arc<crate::share::ShareState>,
 }
 
 impl AppState {
@@ -428,6 +432,7 @@ impl AppState {
             // 0 = 「还没算过任何一拍」的哨兵：与「健康恰好哈希为 0」的碰撞概率 2^-64，
             // 且首拍一定广播（`last_sources_fp == 0` 时视作未初始化），故不影响正确性。
             activity_sources_fp: AtomicU64::new(0),
+            share: Arc::new(crate::share::ShareState::new()),
         }
     }
 

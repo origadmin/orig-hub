@@ -55,6 +55,7 @@
 | 播放循环模式 | [`specs/feature-playback-loop.md`](specs/feature-playback-loop.md) | ✅ **循环 = 播放序列末尾的边界行为**（2026-11-14 裁定并落地） | §1 序列真源 = `MediaViewer` 同类可播链（非 `items.length`）/ §4.2 `ended` 判定顺序 / §6 粒度与优先级 / §7 验收与反向证伪；触发 BUG-996，不改写 `ui-entries.md` 段间契约两行 |
 | 插件 / 转码 | `specs/feature-plugins.md` | ❌ 待补 | 暂查 `decisions/plugin-*`；**通用能力 / Hook 契约见 `decisions/cdn-accel-plugin-2026-11-14.md` §5**（CDN 加速是首个实例，非模型本身） |
 | 设置 / 存储 | `specs/feature-settings.md` | ❌ 待补 | 暂查 `standards/context-actions.md` |
+| **局域网共享**（M5 服务级） | [`specs/feature-share.md`](specs/feature-share.md) | ✅ **两级启用 + 只读面契约**（2026-11-15 裁定并落地） | §0 一屏速查：入口 → 两级 → 组件 → `/api/share/*` + `/s/*` → 频率 → 验收；§6 enabled 真判据（netstat LISTENING）/ 无令牌 401 / 关即不监听 / §6.3 侧栏溢出 BUG-1012 复报；**M6「共享目标」独立令牌归 BUG-303，不在本轮**；依据 `04-api-contracts.md §6` / `05-ui-wireframes.md §5` / `09-revision §4` / D12=A |
 
 > **★ 2026-11-13 下载完成后完整性裁定**：
 > [`decisions/download-integrity-verification-2026-11-13.md`](decisions/download-integrity-verification-2026-11-13.md)

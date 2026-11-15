@@ -363,6 +363,10 @@ function fmtClock(ts: number): string {
    * 不在此处另起一套登录流程 —— 登录表单归 `AccountsPanel`，只有一份实现。
    */
   const handleGoAccounts = useEvent(() => handleNavigate('settings', { section: 'plugins' }))
+  /** 共享域关闭态的出口：服务开关归「设置 → 共享」，不在此页另起一套启用流程。 */
+  const handleGoShareSettings = useEvent(() =>
+    handleNavigate('settings', { section: 'share' }),
+  )
   /**
    * 入库流水线 → 媒体库的跨视图出口。
    *
@@ -573,7 +577,7 @@ function fmtClock(ts: number): string {
               </ErrorBoundary>
             ) : view === 'share' ? (
               <ErrorBoundary>
-                <SharePanel />
+                <SharePanel onOpenSettings={handleGoShareSettings} />
               </ErrorBoundary>
             ) : view === 'transcode' ? (
               /* 格式转换插件（BUG-754）：插件域的一员，不是新的一级分组。

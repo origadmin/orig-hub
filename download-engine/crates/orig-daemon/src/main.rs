@@ -15,6 +15,7 @@ mod status;
 mod task_store;
 mod plugins;
 mod resolver;
+mod share;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -144,7 +145,7 @@ fn is_non_loopback(host: &str) -> bool {
 /// 构造 CORS 层：未显式配置源时回退桌面端默认白名单（vite/tauri）；远程部署用
 /// `ORIG_CORS_ORIGINS` 显式放行管理端源。始终放行 `content-type` 与 `authorization`。
 fn build_cors(cfg: &Config) -> tower_http::cors::CorsLayer {
-    use axum::http::{HeaderValue, Method};
+    use axum::http::HeaderValue;
     // 方法白名单只从 `orig_media::cors_methods()` 取 —— 本处此前手写列表漏了 PATCH，
     // 浏览器预检被拒 ⇒ 前端把 PATCH 报成「服务不可达」（BUG-869）。不要再抄一份。
     let base = tower_http::cors::CorsLayer::new()
@@ -307,6 +308,12 @@ async fn main() {
         .with_media_store(media_store)
         .with_media_state(media_state),
     );
+
+    // M5 共享：上次显式开启过就按持久化配置恢复独立 listener。网卡已消失 / 端口被占
+    // 时 restore() 会如实把 enabled 置回 false（feature-share.md §6，不假绿）。
+    // 放在所有其它 spawn 之前：它只 bind 一次，失败也不影响下载内核可用性。
+    state.share.restore(state.clone()).await;
+
     if let Some(ms) = media_tasks {
         orig_media::transcode::init_scheduler(ms.clone()).await;
         orig_media::routes::spawn_transcode_repair_loop(ms);

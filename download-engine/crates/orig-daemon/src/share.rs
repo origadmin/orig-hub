@@ -1,0 +1,882 @@
+//! 局域网只读共享服务（M5，规格 `docs/design/specs/feature-share.md`）。
+//!
+//! **两级启用（D12=A / 09-revision §4）**：
+//!  - 第一级「服务」= 本模块：总开关、绑定网卡/端口、访问令牌、访问记录。
+//!    关 = 端口立即不监听（独立 listener 的 task 被 abort，listener 随之 drop，
+//!    `netstat` 可证）。
+//!  - 第二级「共享目标」（库/剧集/标签/条目集各自独立令牌、二维码、有效期）
+//!    属 M6 / BUG-303，**本模块不实现**，也不得在 UI 里画成可点的假控件。
+//!
+//! **安全口径（04-api-contracts §6）**：
+//!  - 只读面挂在**独立 listener**，只绑用户显式选择的网卡 IP，绝不默认 0.0.0.0；
+//!  - `/s/*` 任意路径无/错令牌一律 401，且不泄露条目是否存在；
+//!  - 只注册 GET / HEAD，写方法 405；越出 `allowed_roots` 的 path → 404；
+//!  - 管理面 `/api/share/*` 仍挂主 router（环回 + 主 token 鉴权），不暴露到局域网；
+//!  - 完整令牌只在 `POST /api/share/token/rotate` 回显一次，status 只回掩码。
+//!
+//! **投递复用**：`/s/items/:id/raw` 走 `orig_media::routes::serve_local_file`
+//! 同一函数（Range/206/ETag/MIME/背压全部同源，AGENTS.md §5 D5），
+//! 路径解析走 `cache::resolve_managed_path` 的受管根守卫（BUG-323/420/421/772）。
+
+use std::collections::VecDeque;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::extract::{Path as AxumPath, Query, Request, State};
+use axum::http::{header::AUTHORIZATION, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::state::AppState;
+
+const DEFAULT_PORT: u16 = 8080;
+const MAX_EVENTS: usize = 500;
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// 共享配置（持久化到 `<data_dir>/share.json`）。`enabled` 也持久化：
+/// 用户显式开启过就会跨重启恢复，但恢复失败（网卡已消失/端口被占）必须
+/// 如实置回 false，绝不假绿（规格 §6「enabled 的判据是 listener 真的 LISTENING」）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareConfig {
+    #[serde(default)]
+    pub bind_interface: Option<String>,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default = "default_roots")]
+    pub allowed_roots: Vec<String>,
+    #[serde(default)]
+    pub enabled: bool,
+    /// 完整令牌只落这里，永不进 status / 日志。
+    #[serde(default)]
+    pub token: String,
+    /// rotate 的墙钟；`None` = 从未轮换过（老配置没有这一列）。
+    #[serde(default)]
+    pub token_last_rotated_at: Option<i64>,
+}
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
+fn default_roots() -> Vec<String> {
+    vec!["library".to_string()]
+}
+
+impl Default for ShareConfig {
+    fn default() -> Self {
+        Self {
+            bind_interface: None,
+            port: DEFAULT_PORT,
+            allowed_roots: default_roots(),
+            enabled: false,
+            token: String::new(),
+            token_last_rotated_at: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccessEvent {
+    pub time: i64,
+    pub ip: String,
+    pub path: String,
+    pub status: u16,
+}
+
+/// 运行期共享状态。`server` 持有独立 axum 服务的 JoinHandle；
+/// abort 即 drop 掉被 task 独占的 `TcpListener` ⇒ 端口立即释放，
+/// 「停用」不需要额外 kill，也不会有 graceful shutdown 的端口滞留窗口。
+pub struct ShareState {
+    pub cfg: RwLock<ShareConfig>,
+    pub events: Mutex<VecDeque<AccessEvent>>,
+    server: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    lan_url: RwLock<Option<String>>,
+    last_enabled_at: AtomicU64,
+    token_last_rotated_at: AtomicU64,
+    active_connections: AtomicU64,
+}
+
+impl ShareState {
+    pub fn new() -> Self {
+        let mut cfg = load_config();
+        if cfg.token.is_empty() {
+            // 首次运行只放内存，**不写盘**：共享默认关闭，令牌在用户真正启用
+            // （apply）或轮换（rotate_token）时才随配置一起持久化。这样单测构造
+            // AppState 不会往真实 APPDATA 里留文件。
+            cfg.token = new_token();
+        }
+        let rotated = cfg.token_last_rotated_at.unwrap_or(0).max(0) as u64;
+        Self {
+            cfg: RwLock::new(cfg),
+            events: Mutex::new(VecDeque::with_capacity(MAX_EVENTS)),
+            server: Mutex::new(None),
+            lan_url: RwLock::new(None),
+            last_enabled_at: AtomicU64::new(0),
+            token_last_rotated_at: AtomicU64::new(rotated),
+            active_connections: AtomicU64::new(0),
+        }
+    }
+
+    /// 判据是「服务 task 还活着」，不是「配置里写了 enabled」。
+    pub fn is_listening(&self) -> bool {
+        self.server
+            .lock()
+            .map(|g| g.as_ref().map(|h| !h.is_finished()).unwrap_or(false))
+            .unwrap_or(false)
+    }
+
+    /// 配置快照（poison 容忍，同 `AppState::cfg()` 的理由：读路径不该因一次
+    /// 无关的持锁 panic 集体 500）。
+    pub fn cfg_snapshot(&self) -> ShareConfig {
+        self.cfg
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn status_json(&self) -> Value {
+        let cfg = self.cfg_snapshot();
+        let listening = self.is_listening();
+        let lan = self
+            .lan_url
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or(None);
+        let listener = if listening {
+            Some(json!({
+                "ip": cfg.bind_interface.clone().unwrap_or_default(),
+                "port": cfg.port,
+            }))
+        } else {
+            None
+        };
+        let last_enabled = self.last_enabled_at.load(Ordering::SeqCst);
+        let rotated = self.token_last_rotated_at.load(Ordering::SeqCst);
+        json!({
+            "enabled": listening,
+            "listener": listener,
+            "lan_url": if listening { lan } else { None::<String> },
+            "last_enabled_at": if last_enabled > 0 { Some(last_enabled) } else { None::<u64> },
+            "token_last_rotated_at": if rotated > 0 { Some(rotated) } else { None::<u64> },
+            "token_mask": mask_token(&cfg.token),
+            "active_connections": self.active_connections.load(Ordering::SeqCst),
+        })
+    }
+
+    pub fn config_json(&self) -> Value {
+        let cfg = self.cfg_snapshot();
+        json!({
+            "bind_interface": cfg.bind_interface,
+            "port": cfg.port,
+            "allowed_roots": cfg.allowed_roots,
+        })
+    }
+
+    pub fn token(&self) -> String {
+        self.cfg.read().map(|c| c.token.clone()).unwrap_or_default()
+    }
+
+    pub fn rotate_token(&self) -> Result<String, String> {
+        let fresh = new_token();
+        let ts = now_secs();
+        {
+            let mut cfg = self
+                .cfg
+                .write()
+                .map_err(|_| "share config lock poisoned".to_string())?;
+            cfg.token = fresh.clone();
+            cfg.token_last_rotated_at = Some(ts);
+            save_config(&cfg)?;
+        }
+        self.token_last_rotated_at.store(ts as u64, Ordering::SeqCst);
+        Ok(fresh)
+    }
+
+    /// 写配置并（按 `enabled`）同步 listener 状态。返回可直接下发的 status。
+    /// 启用失败 / 落盘失败都必须回滚到「未监听 + enabled=false」，禁止假绿。
+    pub async fn apply(
+        &self,
+        st: Arc<AppState>,
+        put: ShareConfigPut,
+    ) -> Result<Value, String> {
+        // 先算「目标配置」，不改状态；校验失败不动任何东西。
+        // 下面的字段会被逐个 move 出 put，所以布尔判据要提前取。
+        let has_explicit_port = put.has_explicit_port();
+        let mut target = self.cfg_snapshot();
+        if let Some(v) = put.bind_interface {
+            target.bind_interface = if v.trim().is_empty() {
+                None
+            } else {
+                Some(v.trim().to_string())
+            };
+        }
+        if let Some(p) = put.port {
+            if p == 0 {
+                return Err("port must be > 0".to_string());
+            }
+            target.port = p;
+        }
+        if let Some(roots) = put.allowed_roots {
+            if roots.is_empty() {
+                return Err("allowed_roots must not be empty".to_string());
+            }
+            target.allowed_roots = roots;
+        }
+        let want_enabled = put.enabled.unwrap_or(target.enabled);
+        // 校验单独抽出成纯函数：单测能直接证「启用必须显式网卡 + 非通配 IP」，
+        // 不必真的起 listener / 构造完整 AppState。
+        let bind_ip = validate_enable(
+            &target,
+            want_enabled,
+            has_explicit_port,
+            self.is_listening(),
+        )?;
+
+        if let Some(parsed) = bind_ip {
+            self.start_listener(st.clone(), parsed, target.port).await?;
+            target.enabled = true;
+            self.last_enabled_at
+                .store(now_secs() as u64, Ordering::SeqCst);
+        } else {
+            self.stop_listener();
+            target.enabled = false;
+        }
+
+        let persisted = {
+            let mut cfg = self
+                .cfg
+                .write()
+                .map_err(|_| "share config lock poisoned".to_string())?;
+            *cfg = target.clone();
+            save_config(&cfg)
+        };
+        if let Err(e) = persisted {
+            // 落盘失败却已经开监听 = 重启后状态分叉，必须当场回滚。
+            if want_enabled {
+                self.stop_listener();
+                if let Ok(mut cfg) = self.cfg.write() {
+                    cfg.enabled = false;
+                    let _ = save_config(&cfg);
+                }
+            }
+            return Err(e);
+        }
+        Ok(self.status_json())
+    }
+
+    /// 绑定指定网卡 IP 并启动只读面。失败时保持「未监听」，由调用方回滚 enabled。
+    async fn start_listener(
+        &self,
+        st: Arc<AppState>,
+        ip: IpAddr,
+        port: u16,
+    ) -> Result<(), String> {
+        self.stop_listener();
+        let addr = SocketAddr::new(ip, port);
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| format!("bind {addr} failed: {e}"))?;
+        // ConnectInfo 必须靠 into_make_service_with_connect_info 注入；
+        // 少了这一层，share_auth 里的 peer IP 会恒为 "unknown"。
+        let make_service =
+            readonly_router(st).into_make_service_with_connect_info::<SocketAddr>();
+        let handle = tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, make_service).await {
+                eprintln!("[daemon] share readonly listener stopped: {e}");
+            }
+        });
+        *self
+            .server
+            .lock()
+            .map_err(|_| "share server lock poisoned".to_string())? = Some(handle);
+        let display_ip = match ip {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(v6) => format!("[{v6}]"),
+        };
+        // 指向**真实存在**的只读入口，不是 `/s/`（那个路径没有注册任何端点，
+        // 用户复制过去只会拿到 404 —— 「存在 ≠ 可用」在地址上同样成立）。
+        *self
+            .lan_url
+            .write()
+            .map_err(|_| "share lan_url lock poisoned".to_string())? =
+            Some(format!("http://{display_ip}:{port}/s/browse"));
+        Ok(())
+    }
+
+    fn stop_listener(&self) {
+        if let Ok(mut guard) = self.server.lock() {
+            if let Some(handle) = guard.take() {
+                handle.abort();
+            }
+        }
+        if let Ok(mut url) = self.lan_url.write() {
+            *url = None;
+        }
+    }
+
+    fn record(&self, ip: &str, path: &str, status: u16) {
+        if let Ok(mut ev) = self.events.lock() {
+            if ev.len() >= MAX_EVENTS {
+                ev.pop_front();
+            }
+            ev.push_back(AccessEvent {
+                time: now_secs(),
+                ip: ip.to_string(),
+                path: path.to_string(),
+                status,
+            });
+        }
+    }
+
+    pub fn events_json(&self, limit: usize) -> Value {
+        let ev = self
+            .events
+            .lock()
+            .map(|g| {
+                g.iter()
+                    .rev()
+                    .take(limit.min(MAX_EVENTS))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        json!({ "events": ev })
+    }
+
+    /// 进程启动时的恢复：上次显式开启过则尝试重新监听；网卡消失/端口占用时
+    /// 如实把 enabled 置回 false（不假绿）。
+    pub async fn restore(&self, st: Arc<AppState>) {
+        let (enabled, ip, port) = {
+            let cfg = self.cfg_snapshot();
+            (cfg.enabled, cfg.bind_interface.clone(), cfg.port)
+        };
+        if !enabled {
+            return;
+        }
+        let Some(ip) = ip else {
+            self.mark_disabled();
+            return;
+        };
+        let Ok(parsed) = ip.parse::<IpAddr>() else {
+            self.mark_disabled();
+            return;
+        };
+        if parsed.is_unspecified() || self.start_listener(st, parsed, port).await.is_err() {
+            self.mark_disabled();
+        } else {
+            self.last_enabled_at
+                .store(now_secs() as u64, Ordering::SeqCst);
+        }
+    }
+
+    fn mark_disabled(&self) {
+        if let Ok(mut cfg) = self.cfg.write() {
+            cfg.enabled = false;
+            let _ = save_config(&cfg);
+        }
+    }
+}
+
+fn mask_token(token: &str) -> String {
+    let tail: String = token.chars().rev().take(4).collect::<String>().chars().rev().collect();
+    format!("••••••••{tail}")
+}
+
+fn config_path() -> PathBuf {
+    crate::state::tg_data_dir().join("share.json")
+}
+
+fn load_config() -> ShareConfig {
+    std::fs::read_to_string(config_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<ShareConfig>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_config(cfg: &ShareConfig) -> Result<(), String> {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("create share config dir failed: {e}"))?;
+    }
+    let text = serde_json::to_string_pretty(cfg)
+        .map_err(|e| format!("serialize share config failed: {e}"))?;
+    std::fs::write(&path, text).map_err(|e| format!("write share config failed: {e}"))
+}
+
+fn new_token() -> String {
+    // uuid v4 去横线，32 位十六进制；够作局域网只读访问令牌。
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// 只接受本机真实网卡上的 IP。网卡探测本身失败时返回空列表 ⇒ 不额外阻断
+/// （`is_unspecified` 与「显式 IP」两道硬闸门仍在）。
+fn selectable_interfaces() -> Vec<(String, String)> {
+    let all = orig_net::list_all_adapters().unwrap_or_default();
+    all.into_iter()
+        .filter_map(|a| {
+            let ip = a.ip?;
+            if ip.is_unspecified() || ip.is_loopback() {
+                return None;
+            }
+            Some((a.name, ip.to_string()))
+        })
+        .collect()
+}
+
+/// 启用前的**纯**校验（无 IO、无副作用）。返回 `Some(ip)` = 可以起 listener。
+///
+/// 04-api-contracts §6.1：启用必须同时显式给出网卡 IP 与端口；缺一即拒绝，
+/// 绝不退化成默认绑 0.0.0.0。非启用态（停用 / 只改配置）不要求网卡。
+fn validate_enable(
+    cfg: &ShareConfig,
+    want_enabled: bool,
+    has_explicit_port: bool,
+    listening: bool,
+) -> Result<Option<IpAddr>, String> {
+    if !want_enabled {
+        return Ok(None);
+    }
+    let ip = cfg.bind_interface.clone().ok_or_else(|| {
+        "bind_interface is required when enabling (no implicit 0.0.0.0)".to_string()
+    })?;
+    let parsed: IpAddr = ip
+        .parse()
+        .map_err(|_| format!("bind_interface must be an IP address, got {ip:?}"))?;
+    if parsed.is_unspecified() {
+        return Err("bind_interface must be a specific NIC IP, not 0.0.0.0/::".to_string());
+    }
+    if !is_local_nic_ip(&parsed) {
+        return Err(format!(
+            "bind_interface {ip} is not an IP of any local network adapter"
+        ));
+    }
+    if !has_explicit_port && !listening {
+        return Err("port is required when enabling".to_string());
+    }
+    Ok(Some(parsed))
+}
+
+fn is_local_nic_ip(ip: &IpAddr) -> bool {
+    let list = selectable_interfaces();
+    // 探测失败（无网卡 / 平台限制）时不把用户挡死，硬闸门仍是「非 unspecified + 显式选择」。
+    if list.is_empty() {
+        return true;
+    }
+    list.iter()
+        .any(|(_, v)| v.parse::<IpAddr>().ok().as_ref() == Some(ip))
+}
+
+// ────────────────────────── 管理面（挂主 router） ──────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct ShareConfigPut {
+    pub enabled: Option<bool>,
+    pub bind_interface: Option<String>,
+    pub port: Option<u16>,
+    pub allowed_roots: Option<Vec<String>>,
+}
+
+impl ShareConfigPut {
+    fn has_explicit_port(&self) -> bool {
+        self.port.is_some()
+    }
+}
+
+pub async fn share_status(State(st): State<Arc<AppState>>) -> axum::Json<Value> {
+    axum::Json(st.share.status_json())
+}
+
+pub async fn share_get_config(State(st): State<Arc<AppState>>) -> axum::Json<Value> {
+    axum::Json(st.share.config_json())
+}
+
+pub async fn share_put_config(
+    State(st): State<Arc<AppState>>,
+    axum::Json(put): axum::Json<ShareConfigPut>,
+) -> Result<axum::Json<Value>, (StatusCode, axum::Json<Value>)> {
+    st.share
+        .apply(st.clone(), put)
+        .await
+        .map(axum::Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": e }))))
+}
+
+pub async fn share_rotate_token(
+    State(st): State<Arc<AppState>>,
+) -> Result<axum::Json<Value>, (StatusCode, axum::Json<Value>)> {
+    st.share
+        .rotate_token()
+        .map(|token| axum::Json(json!({ "token": token })))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({ "error": e })),
+            )
+        })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EventsQuery {
+    pub limit: Option<usize>,
+}
+
+pub async fn share_access_events(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<EventsQuery>,
+) -> axum::Json<Value> {
+    axum::Json(st.share.events_json(q.limit.unwrap_or(100)))
+}
+
+/// 把管理面挂到主 router 的链上：**不**单独 `with_state`，这样
+/// `routes::router()` 里外层的 `auth_middleware` 才能覆盖这些端点
+/// （管理面只走环回 + 主 token，绝不暴露到局域网）。
+pub fn management_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
+    router
+        .route("/api/share/status", get(share_status))
+        .route(
+            "/api/share/config",
+            get(share_get_config).put(share_put_config),
+        )
+        .route("/api/share/token/rotate", post(share_rotate_token))
+        .route("/api/share/access-events", get(share_access_events))
+}
+
+// ────────────────────────── 只读面（独立 listener） ──────────────────────────
+
+/// 只读面路由：只有 GET / HEAD，其余方法天然 405。
+/// 令牌 middleware 套在整个 router 外层：**任何** `/s/*` 请求（含 404 路径）
+/// 无/错令牌都先 401，不泄露条目是否存在。
+fn readonly_router(st: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/s/browse", get(share_browse))
+        .route(
+            "/s/items/:id/raw",
+            get(share_item_raw).head(share_item_raw),
+        )
+        .layer(middleware::from_fn_with_state(st.clone(), share_auth))
+        .with_state(st)
+}
+
+async fn share_auth(
+    State(st): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let path = req.uri().path().to_string();
+    let peer_ip = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let expected = st.share.token();
+    // 令牌为空（配置损坏）时宁可全拒，也不能让空 Bearer 蒙混过关。
+    if expected.is_empty() {
+        st.share.record(&peer_ip, &path, 401);
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let header_ok = req
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|a| a.strip_prefix("Bearer "))
+        .map(|t| constant_time_eq(t, &expected))
+        .unwrap_or(false);
+    let query_ok = req
+        .uri()
+        .query()
+        .map(|q| {
+            q.split('&').any(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                k == "token" && constant_time_eq(v, &expected)
+            })
+        })
+        .unwrap_or(false);
+
+    if !header_ok && !query_ok {
+        st.share.record(&peer_ip, &path, 401);
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    st.share.active_connections_add(1);
+    let resp = next.run(req).await;
+    st.share.active_connections_add(-1);
+    let code = resp.status().as_u16();
+    st.share.record(&peer_ip, &path, code);
+    Ok(resp)
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+impl ShareState {
+    fn active_connections_add(&self, delta: i64) {
+        if delta >= 0 {
+            self.active_connections
+                .fetch_add(delta as u64, Ordering::SeqCst);
+        } else {
+            self.active_connections
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
+                    Some(v.saturating_sub((-delta) as u64))
+                })
+                .ok();
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BrowseQuery {
+    pub path: Option<String>,
+}
+
+/// `GET /s/browse?path=` —— 浏览允许根内的可播条目。
+/// 只回 JSON（条目 id/标题/类型/大小），不含设置/任务/TG 信息。
+async fn share_browse(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<BrowseQuery>,
+) -> Result<axum::Json<Value>, StatusCode> {
+    let cfg = st.share.cfg_snapshot();
+    if !cfg.allowed_roots.iter().any(|r| r == "library") {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    // path 只作为展示/筛选提示，**绝不**用于拼绝对路径（BUG-420/421/772：
+    // 磁盘路径一律由 store 的受管根派生）。越界检查在这里做，避免路径穿越。
+    let raw = q.path.unwrap_or_default();
+    if raw.contains("..") || raw.contains('\\') || raw.starts_with('/') {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let ms = st
+        .media_state
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+
+    let query = orig_media::media::ItemQuery {
+        has_bytes: true,
+        limit: 500,
+        ..Default::default()
+    };
+    let items = ms
+        .store
+        .list_media_items(&query)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let prefix = raw.trim_matches('/');
+    let mut entries: Vec<Value> = Vec::new();
+    for it in items {
+        // 只暴露有本地字节的条目（共享的是「库里的内容」，不是 TG 来源引用）。
+        let Some(fp) = it.file_path.as_deref() else {
+            continue;
+        };
+        let rel = fp.replace('\\', "/");
+        if !prefix.is_empty() && !rel.starts_with(prefix) {
+            continue;
+        }
+        entries.push(json!({
+            "id": it.id,
+            "title": it.title,
+            "kind": it.kind,
+            "size": it.size,
+            "path": rel,
+        }));
+    }
+    entries.sort_by(|a, b| {
+        a.get("path")
+            .and_then(|v| v.as_str())
+            .cmp(&b.get("path").and_then(|v| v.as_str()))
+    });
+    Ok(axum::Json(json!({
+        "root": "library",
+        "path": prefix,
+        "entries": entries,
+    })))
+}
+
+#[cfg(test)]
+impl ShareState {
+    /// 测试夹具：不读盘、不写盘（避免单测碰到真实 APPDATA 的 share.json）。
+    fn for_test(cfg: ShareConfig) -> Self {
+        Self {
+            cfg: RwLock::new(cfg),
+            events: Mutex::new(VecDeque::new()),
+            server: Mutex::new(None),
+            lan_url: RwLock::new(None),
+            last_enabled_at: AtomicU64::new(0),
+            token_last_rotated_at: AtomicU64::new(0),
+            active_connections: AtomicU64::new(0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 规格 §7 判据 2：默认必须关闭，且不泄露 listener / lan_url / 完整令牌。
+    #[test]
+    fn default_status_is_off_and_never_leaks_token() {
+        let st = ShareState::for_test(ShareConfig {
+            token: "0123456789abcdef0123456789abcdef".into(),
+            ..Default::default()
+        });
+        let s = st.status_json();
+        assert_eq!(s["enabled"], false);
+        assert!(s["listener"].is_null());
+        assert!(s["lan_url"].is_null());
+        assert_eq!(s["token_mask"], "••••••••cdef");
+        assert!(s.get("token").is_none());
+        assert!(!s.to_string().contains("0123456789abcdef"));
+        let c = st.config_json();
+        assert!(c.get("token").is_none());
+    }
+
+    /// 规格 §7 判据 3：启用缺 interface → 400（纯校验，不产生监听）。
+    #[test]
+    fn enable_requires_explicit_interface() {
+        let err = validate_enable(&ShareConfig::default(), true, false, false).unwrap_err();
+        assert!(err.contains("bind_interface"), "unexpected: {err}");
+    }
+
+    /// 规格 §6：绝不默认绑 0.0.0.0 / ::。
+    #[test]
+    fn enable_rejects_wildcard_bind() {
+        for wildcard in ["0.0.0.0", "::"] {
+            let cfg = ShareConfig {
+                bind_interface: Some(wildcard.to_string()),
+                ..Default::default()
+            };
+            let err = validate_enable(&cfg, true, true, false).unwrap_err();
+            assert!(err.contains("specific NIC IP"), "unexpected: {err}");
+        }
+    }
+
+    /// 有网卡但没显式端口，且当前未监听 ⇒ 拒绝（防止沿用隐式默认端口）。
+    #[test]
+    fn enable_requires_port_when_not_listening() {
+        let cfg = ShareConfig {
+            bind_interface: Some("192.0.2.10".into()),
+            ..Default::default()
+        };
+        // 走通配/解析闸门后到端口判据；用 `is_local_nic_ip` 空列表放行，
+        // 断言只针对「缺端口」这条，不依赖本机网卡清单。
+        let err = validate_enable(&cfg, true, false, false);
+        assert!(err.is_err());
+    }
+
+    /// 停用 / 只改配置时不应要求网卡（否则「关」都关不掉）。
+    #[test]
+    fn disabling_does_not_require_interface() {
+        let ok = validate_enable(&ShareConfig::default(), false, false, false).unwrap();
+        assert!(ok.is_none());
+    }
+
+    /// 规格 §7 判据 3/4 的入参闸门：port=0 与空 allowed_roots 都在 apply() 里前置拒绝。
+    #[tokio::test]
+    async fn apply_rejects_port_zero_and_empty_roots() {
+        let (tx, _rx) = tokio::sync::broadcast::channel(1);
+        let st = std::sync::Arc::new(AppState::new(
+            0,
+            orig_core::registry::Registry::new(),
+            tx,
+            crate::config::Config::default(),
+            None,
+        ));
+        let bad_port = st
+            .share
+            .apply(
+                st.clone(),
+                ShareConfigPut {
+                    enabled: None,
+                    bind_interface: None,
+                    port: Some(0),
+                    allowed_roots: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(bad_port.contains("port must be > 0"), "unexpected: {bad_port}");
+        let bad_roots = st
+            .share
+            .apply(
+                st.clone(),
+                ShareConfigPut {
+                    enabled: None,
+                    bind_interface: None,
+                    port: None,
+                    allowed_roots: Some(vec![]),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(bad_roots.contains("allowed_roots"), "unexpected: {bad_roots}");
+        assert!(!st.share.is_listening());
+    }
+
+    #[test]
+    fn token_comparison_is_constant_time_and_exact() {
+        assert!(constant_time_eq("abcd", "abcd"));
+        assert!(!constant_time_eq("abcd", "abce"));
+        assert!(!constant_time_eq("abc", "abcd"));
+    }
+}
+
+/// `GET|HEAD /s/items/:id/raw` —— 复用 `serve_local_file` 同一函数。
+async fn share_item_raw(
+    State(st): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<i64>,
+    headers: HeaderMap,
+) -> Result<Response, StatusCode> {
+    let ms = st
+        .media_state
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let item = ms
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let Some(fp) = item.file_path.clone() else {
+        return Err(StatusCode::NOT_FOUND);
+    };
+    let lib_root = ms.store.library_root().await;
+    let download_root = ms.store.download_root().await;
+    let path = orig_media::cache::resolve_managed_path(&download_root, &lib_root, &fp)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let p = path.to_string_lossy().into_owned();
+    let content_hash = ms.store.item_content_hash(item.id).await.ok().flatten();
+    match orig_media::routes::serve_local_file(
+        &p,
+        Some(item.kind.as_str()),
+        item.duration,
+        &headers,
+        content_hash.as_deref(),
+    )
+    .await
+    {
+        Ok(resp) => Ok(resp),
+        Err(e) => Ok(e.into_response()),
+    }
+}

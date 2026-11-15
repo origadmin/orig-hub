@@ -1,27 +1,302 @@
+import { useState } from 'react'
+import { Copy, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { ShareIcon } from './ShareIcon'
+import { ShareConfirmDialog } from './ShareConfirmDialog'
+import { useShare } from './useShare'
 import { useTranslation } from '../../i18n'
+import { Badge } from '../../components/ui/badge'
+import { Button, TONE_VARIANT } from '../../components/ui/button'
+import { SectionCard, SectionDesc, SectionTitle } from '../../components/ui/section-card'
+import { PageTemplate } from '../../shell/PageTemplate'
+import { copyToClipboard } from '../../lib/env'
 
 /**
- * 共享域占位页（模块重整 M0 · BUG-298 / M0-T06）。
+ * 共享域（M5 服务级，规格 `docs/design/specs/feature-share.md`）。
  *
- * **M0 只放一张说明卡**：D12=A（两级：服务开关 / 共享目标）与 D15=A（内容区
- * segmented）的完整实现在 M6（BUG-303）——受管绑定面、`/s/*` 只读路由、令牌鉴权
- * 都要先在 daemon 侧成立，前端提前做只会得到一个假界面。
+ * 与 M0 占位页的三处硬差异：
+ *  1. **不再是「即将推出」**：关闭态是 onboarding（说明 + 去设置开启），
+ *     启用态是真实读数（服务地址 / 网卡端口 / 令牌掩码 / 访问记录 / 停用）。
+ *  2. 关闭态**零假控件**：没有「开启」开关、没有目标级的假列表 —— 目标级
+ *     （库/剧集/标签各自令牌、二维码、有效期）属 M6 / BUG-303，未实现就不渲染。
+ *  3. 读数失败 ≠ 已关闭：daemon 不可达走明确错误态 + 重试，绝不落到 onboarding。
  *
- * 硬约束（tasks.md 原文）：**无控件、无请求** —— 不放「开启」按钮（那会让用户以为
- * 点了有用），也不探测任何端点（M0 零后端改动）。
+ * 刷新模型（§5）：挂载读一次；停用 / 重置 / 刷新记录这些写或用户动作后再读；
+ * 不设任何定时器。enabled 只认 `GET /api/share/status`。
  */
-
-export function SharePanel() {
+export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
   const { t } = useTranslation()
+  const share = useShare()
+  const [confirm, setConfirm] = useState<'stop' | 'rotate' | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+
+  const copy = async (key: string, text: string) => {
+    if (await copyToClipboard(text)) {
+      setCopied(key)
+      window.setTimeout(() => setCopied((c) => (c === key ? null : c)), 1600)
+    }
+  }
+
+  const status = share.status
+  const enabled = status?.enabled === true
+
   return (
-    <div className="flex h-full flex-col items-center justify-center px-6 text-center" data-testid="share-panel">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15 text-accent">
-        <ShareIcon />
+    <PageTemplate testId="share-panel">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-3xl space-y-4 pb-4">
+          {/* 页内标题行（内置域的 page-title 由 ContextBar 提供，这里不重复） */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+              <ShareIcon />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-medium text-fg-strong">{t('share.title')}</p>
+              <SectionDesc>{t('share.readOnlyHint')}</SectionDesc>
+            </div>
+            {status ? (
+              <Badge variant={enabled ? 'success' : 'secondary'} data-testid="share-status-badge">
+                {enabled ? t('share.on') : t('share.off')}
+              </Badge>
+            ) : null}
+            <Button
+              variant={TONE_VARIANT.subtle}
+              size="sm"
+              onClick={() => void share.reload()}
+              disabled={share.loading || share.busy}
+              data-testid="share-refresh"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              {t('share.refresh')}
+            </Button>
+            {enabled ? (
+              <Button
+                variant={TONE_VARIANT.danger}
+                size="sm"
+                onClick={() => setConfirm('stop')}
+                disabled={share.busy}
+                data-testid="share-stop"
+              >
+                {t('share.stop')}
+              </Button>
+            ) : null}
+          </div>
+
+          {share.error ? (
+            <div
+              className="rounded-lg border border-danger/30 bg-danger/10 p-4"
+              data-testid="share-error"
+            >
+              <p className="text-[13px] font-medium text-danger">{t('share.error')}</p>
+              <p className="mt-1 break-all text-[12px] leading-relaxed text-danger/90">{share.error}</p>
+              <Button
+                className="mt-3"
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                onClick={() => void share.reload()}
+                data-testid="share-retry"
+              >
+                {t('share.retry')}
+              </Button>
+            </div>
+          ) : null}
+
+          {share.actionError ? (
+            <div
+              className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-[12px] text-danger"
+              data-testid="share-action-error"
+            >
+              {share.actionError}
+            </div>
+          ) : null}
+
+          {share.loading && !status ? (
+            <p className="py-10 text-center text-[13px] text-muted">{t('share.loading')}</p>
+          ) : null}
+
+          {/* 关闭态：一张 onboarding 卡，没有任何可点的假开关 */}
+          {!share.loading && status && !enabled ? (
+            <SectionCard gap="sm">
+              <div className="flex items-start gap-3">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden />
+                <div className="min-w-0">
+                  <SectionTitle>{t('share.disabled.title')}</SectionTitle>
+                  <SectionDesc>{t('share.disabled.desc')}</SectionDesc>
+                </div>
+              </div>
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="default"
+                onClick={onOpenSettings}
+                data-testid="share-go-settings"
+              >
+                <Settings2 className="h-4 w-4" aria-hidden />
+                {t('share.goSettings')}
+              </Button>
+            </SectionCard>
+          ) : null}
+
+          {enabled && status ? (
+            <>
+              {/* 服务地址 + 监听事实 */}
+              <SectionCard gap="sm">
+                <SectionTitle>{t('share.lanUrl')}</SectionTitle>
+                <SectionDesc>{t('share.urlHint')}</SectionDesc>
+                {status.lan_url ? (
+                  <div className="flex items-center gap-2">
+                    <code className="min-w-0 flex-1 truncate rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
+                      {status.lan_url}
+                    </code>
+                    <Button
+                      variant={TONE_VARIANT.subtle}
+                      size="sm"
+                      onClick={() => void copy('url', status.lan_url ?? '')}
+                      data-testid="share-copy-url"
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden />
+                      {copied === 'url' ? t('share.copied') : t('share.copy')}
+                    </Button>
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-2 gap-3 pt-1 text-[12px]">
+                  <div>
+                    <p className="text-muted">{t('share.listener')}</p>
+                    <p className="mt-0.5 text-fg-mid">
+                      {status.listener ? `${status.listener.ip}:${status.listener.port}` : '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-muted">{t('share.activeConnections')}</p>
+                    <p className="mt-0.5 text-fg-mid">{status.active_connections}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted">{t('share.lastEnabledAt')}</p>
+                    <p className="mt-0.5 text-fg-mid">{fmtTime(status.last_enabled_at)}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted">{t('share.tokenRotatedAt')}</p>
+                    <p className="mt-0.5 text-fg-mid">{fmtTime(status.token_last_rotated_at)}</p>
+                  </div>
+                </div>
+              </SectionCard>
+
+              {/* 令牌：掩码常显；完整值只在 rotate 当次回显一次 */}
+              <SectionCard gap="sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <SectionTitle>{t('share.token')}</SectionTitle>
+                    <SectionDesc>{t('share.token.hint')}</SectionDesc>
+                  </div>
+                  <Button
+                    variant={TONE_VARIANT.danger}
+                    size="sm"
+                    onClick={() => setConfirm('rotate')}
+                    disabled={share.busy}
+                    data-testid="share-rotate-token"
+                  >
+                    {t('share.resetToken')}
+                  </Button>
+                </div>
+                <code className="block rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
+                  {status.token_mask ?? '—'}
+                </code>
+                {share.revealedToken ? (
+                  <div className="rounded-md border border-warning/40 bg-warning/10 p-3" data-testid="share-token-reveal">
+                    <p className="text-[12px] font-medium text-fg-strong">{t('share.revealedToken')}</p>
+                    <SectionDesc>{t('share.revealedToken.hint')}</SectionDesc>
+                    <div className="mt-2 flex items-center gap-2">
+                      <code className="min-w-0 flex-1 break-all rounded-md bg-surface px-3 py-2 text-[13px] text-fg-strong">
+                        {share.revealedToken}
+                      </code>
+                      <Button
+                        variant={TONE_VARIANT.subtle}
+                        size="sm"
+                        onClick={() => void copy('token', share.revealedToken ?? '')}
+                        data-testid="share-copy-token"
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden />
+                        {copied === 'token' ? t('share.copied') : t('share.copy')}
+                      </Button>
+                    </div>
+                    <Button
+                      className="mt-2"
+                      variant={TONE_VARIANT.toolbar}
+                      size="sm"
+                      onClick={share.clearRevealedToken}
+                      data-testid="share-token-dismiss"
+                    >
+                      {t('share.tokenDismiss')}
+                    </Button>
+                  </div>
+                ) : null}
+              </SectionCard>
+
+              {/* 访问记录（启用态才有；无记录显示空态，不报错） */}
+              <SectionCard gap="sm">
+                <div className="flex items-center justify-between gap-2">
+                  <SectionTitle>{t('share.events')}</SectionTitle>
+                  <Button
+                    variant={TONE_VARIANT.subtle}
+                    size="sm"
+                    onClick={() => void share.refreshEvents()}
+                    data-testid="share-refresh-events"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                    {t('share.refresh')}
+                  </Button>
+                </div>
+                {share.events.length === 0 ? (
+                  <p className="py-4 text-center text-[12px] text-muted" data-testid="share-empty-events">
+                    {t('share.emptyEvents')}
+                  </p>
+                ) : (
+                  <div className="max-h-64 overflow-y-auto">
+                    <table className="w-full text-left text-[12px]">
+                      <thead className="sticky top-0 bg-surface text-muted">
+                        <tr>
+                          <th className="py-1.5 pr-2 font-medium">{t('share.colTime')}</th>
+                          <th className="py-1.5 pr-2 font-medium">{t('share.colIp')}</th>
+                          <th className="py-1.5 pr-2 font-medium">{t('share.colPath')}</th>
+                          <th className="py-1.5 font-medium">{t('share.colResult')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-fg-mid">
+                        {share.events.map((e, i) => (
+                          <tr key={`${e.time}-${e.ip}-${e.path}-${i}`} className="border-t border-border-subtle/60">
+                            <td className="py-1.5 pr-2 whitespace-nowrap">{fmtTime(e.time)}</td>
+                            <td className="py-1.5 pr-2 whitespace-nowrap">{e.ip}</td>
+                            <td className="max-w-[14rem] truncate py-1.5 pr-2" title={e.path}>{e.path}</td>
+                            <td className={`py-1.5 ${e.status === 401 ? 'text-danger' : ''}`}>{e.status}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </SectionCard>
+            </>
+          ) : null}
+        </div>
       </div>
-      <h2 className="mt-4 text-base font-semibold text-fg-strong">{t('share.title')}</h2>
-      <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">{t('share.comingSoon')}</p>
-      <p className="mt-1 max-w-md text-xs leading-relaxed text-muted/80">{t('share.scopeHint')}</p>
-    </div>
+
+      {confirm ? (
+        <ShareConfirmDialog
+          kind={confirm}
+          busy={share.busy}
+          onCancel={() => setConfirm(null)}
+          onAccept={() => {
+            const task =
+              confirm === 'stop' ? share.apply({ enabled: false }) : share.rotate()
+            void task.then((ok) => {
+              if (ok) setConfirm(null)
+            })
+          }}
+        />
+      ) : null}
+    </PageTemplate>
   )
+}
+
+/** epoch 秒 → 本地可读时间；`null` = 「从未」，不显示 1970。 */
+function fmtTime(sec: number | null | undefined): string {
+  if (!sec || sec <= 0) return '—'
+  return new Date(sec * 1000).toLocaleString()
 }

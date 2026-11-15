@@ -10,6 +10,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { NativeSelect } from './ui/select'
 import { InterfacePickerDialog, type InterfaceSelection } from './InterfacePickerDialog'
 import { AccountsPanel } from './AccountsPanel'
+import { ShareSettings } from './ShareSettings'
 import {
   getConfig,
   getConfigDefaults,
@@ -2864,21 +2865,11 @@ export function SettingsPanel({
           */}
 
           {/*
-            共享区块占位（M0-T07；M6 = BUG-303 填充）。
-            与侧栏「共享」域的 SharePanel 同一口径：**无控件、无请求** ——
-            受管绑定面与 `/s/*` 未在 daemon 侧成立前，前端提前做只会得到一个假界面。
+            M5 共享服务（feature-share.md §0）：第一级「服务」生命周期归设置页，
+            与共享域页读同一份 /api/share/status。目标级（M6 / BUG-303）不在本轮，
+            未实现即不渲染，不再放「即将推出」占位文案（AGENTS.md §5 禁止）。
           */}
-          {activeTab === 'share' && (
-            <div className="mx-auto max-w-2xl space-y-6" data-sec="share">
-              <div>
-                <h3 className="text-lg font-semibold text-fg-strong">{t('share.title')}</h3>
-                <SectionDesc>{t('share.comingSoon')}</SectionDesc>
-              </div>
-              <SectionCard gap="none">
-                <p className="text-[11px] leading-relaxed text-muted">{t('share.scopeHint')}</p>
-              </SectionCard>
-            </div>
-          )}
+          {activeTab === 'share' && <ShareSettings />}
 
           {activeTab === 'about' && (
             <div className="mx-auto max-w-2xl space-y-6" data-sec="about">

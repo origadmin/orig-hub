@@ -529,3 +529,53 @@
 | `tg-bubble-shell` | 浏览面聊天气泡外壳（容器，非入口） | TG 面板 · 浏览面 · 气泡根 | 验收脚本只准按此 testid 定位气泡，不得以 `rounded-2xl` 等样式类判定；`MessageBubble` / `AlbumBubble` 两处都必须带（BUG-1003 P0） |
 | `tg-hit-view-in-tg` | 这一条命中消息在 TG 内的定位 | 入库面 · 命中详情 · 行内动作 | 复用宿主 `onBubbleOpenLink` 切频道 + 定位消息；收集规则命中未接 `onOpenContent` 时按钮不渲染即 FAIL（BUG-1002） |
 | `tg-link-group-tag` | 被引用帖子所属相册组（读数，非入口） | 浏览面 · 链接卡 · 头部 | 仅当 `item.groupId` 非空才渲染，且链接卡必须带同值 `data-group-id`；后端 `group_id: None` 时不得伪造（BUG-1001） |
+
+### 局域网共享 M5（2026-11-15，feature-share.md）
+
+> 全部是「服务级」动作的受体：共享服务本身 / 它的配置与令牌 / 访问记录，
+> 不是某条媒体内容的字节。第二级「共享目标」（M6 / BUG-303）未实现，
+> 因此这一组里**不得**出现任何目标级开关、二维码或有效期入口。
+
+| `sidebar-nav` | 侧栏导航滚动容器（容器，非入口） | 外壳 · 侧栏 · 导航区 | 承载激活行滚入视口（`block:'nearest'`）与 `pb-2` 底部留白；压短窗口时激活的「共享」仍须完整可见，被底栏 `border-t` 拦腰裁切即 FAIL（BUG-1012 复报 / feature-share.md §6.3） |
+| `share-status-badge` | 共享服务当前开关态（读数，非入口） | 共享页 · 标题行 | 只投影 `GET /api/share/status.enabled`；读数失败时不渲染徽标并走错误态，绝不把「读不到」画成「已关闭」 |
+| `share-refresh` | 共享状态这一次读数 | 共享页 · 标题行 | 用户触发才重取；全页零轮询，不得挂任何定时器（feature-share.md §5） |
+| `share-stop` | 共享服务（停用） | 共享页 · 标题行 · 危险动作 | 只在 `enabled=true` 渲染；必须走二次确认，确认后 `PUT {enabled:false}` 且端口立即不监听 |
+| `share-error` | 共享状态读取失败（读数，非入口） | 共享页 · 错误态 | daemon 不可达 ≠ 已关闭；此块与关闭态 onboarding 互斥，同时出现即 FAIL |
+| `share-retry` | 同上这一次重取 | 共享页 · 错误态 | 只重试读数，不改任何配置 |
+| `share-action-error` | 某次写操作失败的原因（读数，非入口） | 共享页 · 错误条 | 写失败保留当前读数、就地报错；不得清空界面或回滚显示成「已关闭」 |
+| `share-go-settings` | 去「设置 → 共享」开启服务 | 共享页 · 关闭态 onboarding | 服务开关只有一个家（设置页）；关闭态不得渲染任何本地假开关或目标级假控件 |
+| `share-copy-url` | 服务地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.lan_url`，不改配置；`lan_url=null` 时按钮不渲染 |
+| `share-rotate-token` | 服务级访问令牌（重置） | 共享页 · 令牌区 | 必须二次确认；旧令牌立即失效，完整新令牌只在本次响应回显一次 |
+| `share-token-reveal` | rotate 当次回显的完整令牌（读数，非入口） | 共享页 · 令牌区 · 一次性披露块 | 只在 `revealedToken` 非空时渲染；`GET /api/share/status` 永不含完整令牌 |
+| `share-copy-token` | 同上这串文本 | 共享页 · 一次性披露块 | 只复制本次回显值；不得把令牌写进日志或 status |
+| `share-token-dismiss` | 一次性披露态本身 | 共享页 · 一次性披露块 | 只收起显示，不触发任何写请求、不再生成令牌 |
+| `share-refresh-events` | 访问记录这一次读数 | 共享页 · 访问记录区 | 用户触发才取；无轮询；空数组走空态而非报错 |
+| `share-empty-events` | 访问记录为空（读数，非入口） | 共享页 · 访问记录区 | 「没有记录」与「读取失败」必须分开表达；仅在启用态渲染 |
+| `share-confirm` | 停用 / 重置这一危险动作的确认层 | 弹窗 · 共享域 | 遮罩不可点关闭（DialogShell 统一契约）；取消与 ✕ 都不改变任何状态 |
+| `share-confirm-accept` | 同上（提交） | 弹窗 · 底栏 · 主操作 | 只有这里真正下发写请求；失败时弹层不关闭、原因就地可见 |
+| `share-confirm-cancel` | 同上（放弃） | 弹窗 · 底栏 | 只收起弹层，零请求、零状态变化 |
+| `share-settings-switch` | 共享服务总开关 | 设置 · 共享 · 服务卡 | 与共享页开关同源同值（都读 `/api/share/status`）；启用必须同时带显式网卡 IP + 端口，缺失不发请求且就地报错 |
+| `share-settings-status` | 同上开关态（读数，非入口） | 设置 · 共享 · 服务卡 | 只投影 `status.enabled`；读数失败时禁用开关而非显示「关」 |
+| `share-settings-copy-url` | 服务地址这串文本 | 设置 · 共享 · 服务卡 | 只在 `enabled=true` 且 `lan_url` 非空时渲染；只复制不改配置 |
+| `share-settings-interface` | 共享绑定的网卡 | 设置 · 共享 · 网卡/端口卡 | 候选只来自 `/api/interfaces` 的「已连接且有 IPv4」项；不得出现 `0.0.0.0` / 全网卡选项 |
+| `share-settings-port` | 共享监听端口 | 设置 · 共享 · 网卡/端口卡 | 1–65535 整数；越界就地报错，不发请求 |
+| `share-settings-save` | 待生效的网卡 / 端口配置 | 设置 · 共享 · 网卡/端口卡 | `PUT` 不带 `enabled` ⇒ 保存不自动启用；写后回读 status，不做本地乐观更新 |
+| `share-settings-rotate` | 服务级访问令牌（重置） | 设置 · 共享 · 令牌卡 | 必须二次确认；与共享页同一端点、同一「只回显一次」契约 |
+| `share-settings-token-reveal` | rotate 当次回显的完整令牌（读数，非入口） | 设置 · 共享 · 令牌卡 | 只在本次操作内存里存在；离开本次操作后不再完整显示 |
+| `share-settings-token-dismiss` | 一次性披露态本身 | 设置 · 共享 · 令牌卡 | 只收起显示，零写请求 |
+| `share-settings-error` | 共享状态读取失败（读数，非入口） | 设置 · 共享 · 错误态 | 读数失败时不得把「读不到」渲染成「已关闭」；与表单共存但开关禁用 |
+| `share-settings-retry` | 同上这一次重取 | 设置 · 共享 · 错误态 | 只重试读数，不改配置 |
+| `share-settings-action-error` | 写操作失败 / 本地校验失败（读数，非入口） | 设置 · 共享 · 错误条 | 就地陈述原因，保留当前读数；不得静默吞掉 |
+
+### 存量补登记（2026-11-15：门禁已红的 7 个 TG 入口，与共享改动无因果关系）
+
+> `check_ui_entries.py` 在本次改动**之前**就因这 7 项 FAIL；这里只补「受体 / 层」陈述，
+> 不改任何组件行为，也不用 `--update-baseline` 把它们塞进历史豁免名单。
+
+| `tg-tag-chip` | 消息标签 / 话题这一个筛选词 | TG · 内容卡 · 芯片（可点时是筛选入口） | 三面 caption 段 / 派生标签 / 组标签共用 `TgTagChips` 唯一组件；`onTag` 存在才是按钮，否则只是读数标签；点击只改筛选，不改内容字节 |
+| `tg-album-chip` | 这条消息所属相册的条数（读数，非入口） | TG · 内容卡 · 芯片 | `n` 为空或 ≤0 时不渲染；入库面 / 浏览面计数 / 链接卡组标签同源，不得各自手写一份芯片 |
+| `tg-filter-member-row` | 相册组里的这一条命中消息 | 收集规则 · 命中详情 · 成员行 | 与组行、频道流卡片同槽同集（`TgCardRow`）；热区是整行，点击只展开详情 |
+| `tg-filter-member-detail` | 同上这条消息的详情（读数，非入口） | 收集规则 · 命中详情 · 展开区 | 只在成员行展开时渲染；APP 内定位走行尾按钮，详情本身不另开网页外跳 |
+| `tg-link-row` | 被引用帖子的折叠行 | TG · 链接卡 · 折叠行 | 与三面折叠行逐字同构；来源芯片不进折叠行，只开合详情 |
+| `tg-link-detail` | 被引用帖子的详情（读数，非入口） | TG · 链接卡 · 展开区 | 来源标识只进详情；跳转唯一出口是 APP 内定位，不得复活 `<a target="_blank">` 网页外跳 |
+| `tg-link-ingest-group` | 这一整个相册组（整组入库） | TG · 链接卡 · 详情 · 动作区 | 仅当后端解出 `album` 才渲染；走 `onIngestGroup` 的 album 入队链路，成员归属取 `preview.chatId` |
