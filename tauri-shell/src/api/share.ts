@@ -25,9 +25,11 @@ export interface ShareFirewall {
 export interface ShareStatus {
   enabled: boolean
   listener: { ip: string; port: number } | null
-  lan_url: string | null
-  /** 回环地址（127.0.0.1）；本机验证用，不暴露到局域网。监听成功才有值。 */
-  local_url: string | null
+  /**
+   * **唯一**对外地址（BUG-1026）：`http://<网卡IP>:<端口>/s/`。
+   * 本机也用这一个地址（192.168.x.x 对本机同样可达），不再有「局域网 / 本机」两份。
+   */
+  url: string | null
   /** 局域网可达性的另一半：端口开在网卡上，但防火墙没放行就等于没开。 */
   firewall: ShareFirewall | null
   last_enabled_at: number | null
@@ -74,6 +76,16 @@ export function putShareConfig(patch: ShareConfigPatch): Promise<ShareStatus> {
     method: 'PUT',
     body: JSON.stringify(patch),
   })
+}
+
+/**
+ * 显式读取**完整**令牌（BUG-1027）：只读，不换新。
+ *
+ * `status` 只有掩码是防误渲染，不是「持有者也不许看」—— 看不到就只能靠 rotate，
+ * 而 rotate 会让已经发出去的令牌立即失效。
+ */
+export function getShareToken(): Promise<{ token: string }> {
+  return daemonRequest<{ token: string }>('/api/share/token')
 }
 
 /** 完整令牌只在本次响应里回显一次；旧令牌立即失效。 */

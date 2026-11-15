@@ -5,6 +5,7 @@ import {
   getShareConfig,
   getShareInvite,
   getShareStatus,
+  getShareToken,
   putShareConfig,
   rotateShareToken,
   type ShareAccessEvent,
@@ -31,8 +32,16 @@ export function useShare() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
-  /** rotate 当次回显的完整令牌；离开本次操作后不再保留。 */
-  const [revealedToken, setRevealedToken] = useState<string | null>(null)
+  /**
+   * 当前展示的完整令牌 + 它的来源（BUG-1027）。
+   *
+   * `read` = 用户点「显示令牌」读出来的（**不换新**，已发出的链接照旧有效）；
+   * `rotate` = 刚重置出来的新令牌（旧令牌已失效）。两者文案不同，因为「要不要紧」不同。
+   */
+  const [revealed, setRevealed] = useState<{
+    token: string
+    source: 'rotate' | 'read'
+  } | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -98,7 +107,7 @@ export function useShare() {
     setActionError(null)
     try {
       const { token } = await rotateShareToken()
-      setRevealedToken(token)
+      setRevealed({ token, source: 'rotate' })
       const s = await getShareStatus()
       setStatus(s)
       return true
@@ -107,6 +116,22 @@ export function useShare() {
       return false
     } finally {
       setBusy(false)
+    }
+  }, [])
+
+  /**
+   * 读取完整令牌（只读，不换新）。失败就地报错并保持掩码 ——
+   * 绝不把「读失败」渲染成「令牌是空的」。
+   */
+  const reveal = useCallback(async (): Promise<boolean> => {
+    setActionError(null)
+    try {
+      const { token } = await getShareToken()
+      setRevealed({ token, source: 'read' })
+      return true
+    } catch (e) {
+      setActionError(briefError(e))
+      return false
     }
   }, [])
 
@@ -155,8 +180,9 @@ export function useShare() {
     error,
     busy,
     actionError,
-    revealedToken,
-    clearRevealedToken: () => setRevealedToken(null),
+    revealed,
+    reveal,
+    hideRevealed: () => setRevealed(null),
     reload: load,
     refreshEvents,
     apply,

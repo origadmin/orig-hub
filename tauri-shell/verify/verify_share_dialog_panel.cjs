@@ -12,9 +12,10 @@
  *   A. vite 实际服务的模块码：确认层含面板 testid；DialogShell 已无 footer 插槽。
  *   B. CDP 真实渲染 + 截图 + **反向变异验牙**：面板不透明、标题与两个按钮都在
  *      同一面板矩形内；把取消按钮强行挪出面板后同一测量必须判定为「在外」。
- *   C. HTTP 契约：`status.local_url` 存在；启用后回环 127.0.0.1 与网卡 IP 的**页面**
- *      都返回 200（不是空白 401，BUG-1023），同一地址下的 JSON 接口无令牌仍 401
- *      （鉴权网关在工作），停用后两者同时消失。
+ *   C. HTTP 契约（BUG-1026 单地址）：`status` 只暴露唯一 `url`，`lan_url`/`local_url`
+ *      两个键必须**不存在**；启用后该地址的**页面**返回 200（不是空白 401，BUG-1023），
+ *      同一地址下的 JSON 接口无令牌仍 401（鉴权网关在工作）；只绑选定网卡，
+ *      回环端口不再监听（单一监听 socket）；停用后地址归 null 且端口释放。
  */
 
 const fs = require('fs')
@@ -233,11 +234,15 @@ async function httpStatus(url) {
 
 async function checkHttp() {
   console.log('')
-  console.log('[C] HTTP 契约（local_url + 双绑定可达）')
+  console.log('[C] HTTP 契约（单地址 + 只绑选定网卡）')
   const st = await apiRaw('GET', '/api/share/status')
   check('GET /api/share/status 200', st.status === 200, `status=${st.status}`)
-  check('status 暴露 local_url 字段（键存在，未启用为 null）',
-    st.json && Object.prototype.hasOwnProperty.call(st.json, 'local_url'),
+  check('status 暴露唯一 url 字段（键存在，未启用为 null）',
+    st.json && Object.prototype.hasOwnProperty.call(st.json, 'url'),
+    JSON.stringify(Object.keys(st.json || {})))
+  check('双地址 legacy 键已彻底消失（lan_url / local_url）',
+    st.json && !Object.prototype.hasOwnProperty.call(st.json, 'lan_url')
+      && !Object.prototype.hasOwnProperty.call(st.json, 'local_url'),
     JSON.stringify(Object.keys(st.json || {})))
 
   // 目标配置：已启用就沿用用户自己的 ip/port，未启用则临时用主网卡 + 探针端口。
@@ -250,6 +255,7 @@ async function checkHttp() {
     port = PROBE_PORT
     check('取到主网卡 IPv4', typeof ip === 'string' && ip.length > 0, String(ip))
   }
+  const isLoopback = ip === '127.0.0.1' || ip === '::1'
 
   try {
     const on = await apiRaw('PUT', '/api/share/config', {
@@ -257,32 +263,32 @@ async function checkHttp() {
     })
     check('启用成功（200）', on.status === 200 && on.json?.enabled === true,
       `status=${on.status} body=${on.text.slice(0, 200)}`)
-    check('启用后 lan_url 指向网卡 IP',
-      typeof on.json?.lan_url === 'string' && on.json.lan_url.includes(ip), String(on.json?.lan_url))
-    check('启用后 local_url 指向 127.0.0.1',
-      typeof on.json?.local_url === 'string' && on.json.local_url.includes('127.0.0.1'),
-      String(on.json?.local_url))
+    check('启用后唯一 url 指向选定网卡 IP',
+      typeof on.json?.url === 'string' && on.json.url.includes(ip), String(on.json?.url))
+    check('启用后 url 不再含 127.0.0.1（没有第二个回环地址）',
+      typeof on.json?.url === 'string' && !on.json.url.includes('127.0.0.1'), String(on.json?.url))
 
     // 双重判据：页面可达（200 HTML）+ 鉴权网关在工作（JSON 接口 401）
     //             + TCP 新连接（socket 真在监听）。
     // 注意：`/s/` 是**公开的访客页面**（登录页必须公开），所以对它只能断言「有画面」；
     // 「令牌在把关」由 `/s/browse` 的 401 证明（BUG-1023 把地址从接口改成了页面）。
-    check('启用后回环页面 200（不是空白 401）', (await httpStatus(on.json.local_url)) === 200)
-    check('启用后网卡页面 200（不是空白 401）', (await httpStatus(on.json.lan_url)) === 200)
-    check('启用后回环 JSON 接口 401（鉴权网关在工作）',
-      (await httpStatus(on.json.local_url + 'browse')) === 401)
-    check('启用后网卡 JSON 接口 401（鉴权网关在工作）',
-      (await httpStatus(on.json.lan_url + 'browse')) === 401)
-    check('启用后回环 TCP 可连', await tcpOpen('127.0.0.1', port))
-    check('启用后网卡 TCP 可连', await tcpOpen(ip, port))
+    check('启用后页面 200（不是空白 401）', (await httpStatus(on.json.url)) === 200)
+    check('启用后 JSON 接口 401（鉴权网关在工作）',
+      (await httpStatus(on.json.url + 'browse')) === 401)
+    check('启用后选定网卡 TCP 可连', await tcpOpen(ip, port))
+    // 单一监听 socket：绑的是具体网卡 IP，回环上不该再有一个门。
+    if (!isLoopback) {
+      check('启用后回环端口无监听（只绑了选定网卡，没多开一门）',
+        !(await tcpOpen('127.0.0.1', port)))
+    }
 
     const off = await apiRaw('PUT', '/api/share/config', {
       enabled: false, bind_interface: ip, port,
     })
     check('停用成功', off.status === 200 && off.json?.enabled === false, `status=${off.status}`)
-    check('停用后 local_url 归 null', off.json?.local_url === null, String(off.json?.local_url))
-    check('停用后回环不再监听', await waitClosed('127.0.0.1', port))
-    check('停用后网卡不再监听', await waitClosed(ip, port))
+    check('停用后 url 归 null', off.json?.url === null, String(off.json?.url))
+    check('停用后选定网卡不再监听', await waitClosed(ip, port))
+    check('停用后回环仍无监听', !(await tcpOpen('127.0.0.1', port)))
   } finally {
     // 无论断言成败都复原到「进入脚本时的状态」，绝不把用户的共享留在半开半关。
     if (wasEnabled) {
@@ -313,7 +319,7 @@ async function main() {
     path.join(SHOTS, 'share_dialog_panel_verify.json'),
     JSON.stringify({ at: new Date().toISOString(), checks, results }, null, 2),
   )
-  console.log(`\n[verify] PASS — 面板边界 + 回环可达 ${checks}/${checks}`)
+  console.log(`\n[verify] PASS — 面板边界 + 单地址可达 ${checks}/${checks}`)
 }
 
 main().catch((e) => {

@@ -123,15 +123,18 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
               <SectionCard gap="sm">
                 <SectionTitle>{t('share.lanUrl')}</SectionTitle>
                 <SectionDesc>{t('share.urlHint')}</SectionDesc>
-                {status.lan_url ? (
+                {status.url ? (
                   <div className="flex items-center gap-2">
-                    <code className="min-w-0 flex-1 truncate rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
-                      {status.lan_url}
+                    <code
+                      className="min-w-0 flex-1 truncate rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong"
+                      data-testid="share-url"
+                    >
+                      {status.url}
                     </code>
                     <Button
                       variant={TONE_VARIANT.subtle}
                       size="sm"
-                      onClick={() => void copy('url', status.lan_url ?? '')}
+                      onClick={() => void copy('url', status.url ?? '')}
                       data-testid="share-copy-url"
                     >
                       <Copy className="h-3.5 w-3.5" aria-hidden />
@@ -139,26 +142,6 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                     </Button>
                   </div>
                 ) : null}
-                {status.local_url ? (
-                  <div className="flex items-center gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[12px] text-muted">{t('share.localUrl')}</p>
-                      <code className="mt-0.5 block truncate text-[13px] text-fg-mid">
-                        {status.local_url}
-                      </code>
-                    </div>
-                    <Button
-                      variant={TONE_VARIANT.subtle}
-                      size="sm"
-                      onClick={() => void copy('local', status.local_url ?? '')}
-                      data-testid="share-copy-local-url"
-                    >
-                      <Copy className="h-3.5 w-3.5" aria-hidden />
-                      {copied === 'local' ? t('share.copied') : t('share.copy')}
-                    </Button>
-                  </div>
-                ) : null}
-                <SectionDesc>{t('share.localUrlHint')}</SectionDesc>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant={TONE_VARIANT.toolbar}
@@ -231,37 +214,49 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                     {t('share.resetToken')}
                   </Button>
                 </div>
-                <code className="block rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
-                  {status.token_mask ?? '—'}
-                </code>
-                {share.revealedToken ? (
-                  <div className="rounded-md border border-warning/40 bg-warning/10 p-3" data-testid="share-token-reveal">
-                    <p className="text-[12px] font-medium text-fg-strong">{t('share.revealedToken')}</p>
-                    <SectionDesc>{t('share.revealedToken.hint')}</SectionDesc>
-                    <div className="mt-2 flex items-center gap-2">
-                      <code className="min-w-0 flex-1 break-all rounded-md bg-surface px-3 py-2 text-[13px] text-fg-strong">
-                        {share.revealedToken}
-                      </code>
-                      <Button
-                        variant={TONE_VARIANT.subtle}
-                        size="sm"
-                        onClick={() => void copy('token', share.revealedToken ?? '')}
-                        data-testid="share-copy-token"
-                      >
-                        <Copy className="h-3.5 w-3.5" aria-hidden />
-                        {copied === 'token' ? t('share.copied') : t('share.copy')}
-                      </Button>
-                    </div>
+                {/* 令牌：默认掩码，「显示令牌」把它换成完整值（只读，不换新，BUG-1027）。
+                    显示态与掩码态是**同一个元素**的两种内容，不并列两行 —— 并列会让用户
+                    以为「掩码那个」和「完整那个」是两个不同的令牌。 */}
+                <div className="flex items-center gap-2">
+                  <code
+                    className="min-w-0 flex-1 break-all rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong"
+                    data-testid="share-token-value"
+                  >
+                    {share.revealed ? share.revealed.token : (status.token_mask ?? '—')}
+                  </code>
+                  <Button
+                    variant={TONE_VARIANT.subtle}
+                    size="sm"
+                    onClick={share.revealed ? share.hideRevealed : () => void share.reveal()}
+                    data-testid="share-reveal-token"
+                  >
+                    {share.revealed ? t('share.hideToken') : t('share.revealToken')}
+                  </Button>
+                  {share.revealed ? (
                     <Button
-                      className="mt-2"
-                      variant={TONE_VARIANT.toolbar}
+                      variant={TONE_VARIANT.subtle}
                       size="sm"
-                      onClick={share.clearRevealedToken}
-                      data-testid="share-token-dismiss"
+                      onClick={() => void copy('token', share.revealed?.token ?? '')}
+                      data-testid="share-copy-token"
                     >
-                      {t('share.tokenDismiss')}
+                      <Copy className="h-3.5 w-3.5" aria-hidden />
+                      {copied === 'token' ? t('share.copied') : t('share.copy')}
                     </Button>
-                  </div>
+                  ) : null}
+                </div>
+                {share.revealed ? (
+                  <p
+                    className={
+                      share.revealed.source === 'rotate'
+                        ? 'rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-fg-mid'
+                        : 'rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-[12px] text-fg-mid'
+                    }
+                    data-testid="share-token-note"
+                  >
+                    {share.revealed.source === 'rotate'
+                      ? t('share.revealedToken.hint')
+                      : t('share.tokenRead.hint')}
+                  </p>
                 ) : null}
               </SectionCard>
 

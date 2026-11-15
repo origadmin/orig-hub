@@ -36,8 +36,8 @@ export function ShareSettings() {
   const [localError, setLocalError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<'stop' | 'rotate' | null>(null)
   const [copied, setCopied] = useState(false)
-  const [copiedLocal, setCopiedLocal] = useState(false)
   const [copiedInvite, setCopiedInvite] = useState(false)
+  const [copiedToken, setCopiedToken] = useState(false)
 
   /**
    * 网卡候选的真源是 `/api/interfaces`。**取不到 ≠ 没有**：daemon 正在重启时这里
@@ -230,16 +230,20 @@ export function ShareSettings() {
             />
           </div>
         </div>
-        {enabled && status?.lan_url ? (
+        {enabled && status?.url ? (
           <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
-              {status.lan_url}
+            {/* BUG-1026：只有一个地址（本机也用这个），不再并列「本机地址」。 */}
+            <code
+              className="min-w-0 flex-1 truncate rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong"
+              data-testid="share-settings-url"
+            >
+              {status.url}
             </code>
             <Button
               variant={TONE_VARIANT.subtle}
               size="sm"
               onClick={async () => {
-                if (await copyToClipboard(status.lan_url ?? '')) {
+                if (await copyToClipboard(status.url ?? '')) {
                   setCopied(true)
                   window.setTimeout(() => setCopied(false), 1600)
                 }
@@ -248,30 +252,6 @@ export function ShareSettings() {
             >
               <Copy className="h-3.5 w-3.5" aria-hidden />
               {copied ? t('share.copied') : t('share.copy')}
-            </Button>
-          </div>
-        ) : null}
-        {enabled && status?.local_url ? (
-          <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="text-[12px] text-muted">{t('share.localUrl')}</p>
-              <code className="mt-0.5 block truncate text-[13px] text-fg-mid">
-                {status.local_url}
-              </code>
-            </div>
-            <Button
-              variant={TONE_VARIANT.subtle}
-              size="sm"
-              onClick={async () => {
-                if (await copyToClipboard(status.local_url ?? '')) {
-                  setCopiedLocal(true)
-                  window.setTimeout(() => setCopiedLocal(false), 1600)
-                }
-              }}
-              data-testid="share-settings-copy-local-url"
-            >
-              <Copy className="h-3.5 w-3.5" aria-hidden />
-              {copiedLocal ? t('share.copied') : t('share.copy')}
             </Button>
           </div>
         ) : null}
@@ -303,36 +283,66 @@ export function ShareSettings() {
             <SectionTitle>{t('share.token')}</SectionTitle>
             <SectionDesc>{t('share.token.hint')}</SectionDesc>
           </div>
-          <Button
-            variant={TONE_VARIANT.danger}
-            size="sm"
-            onClick={() => setConfirm('rotate')}
-            disabled={share.busy || !status}
-            data-testid="share-settings-rotate"
-          >
-            {t('share.resetToken')}
-          </Button>
-        </div>
-        <code className="block rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong">
-          {status?.token_mask ?? '—'}
-        </code>
-        {share.revealedToken ? (
-          <div className="rounded-md border border-warning/40 bg-warning/10 p-3" data-testid="share-settings-token-reveal">
-            <p className="text-[12px] font-medium text-fg-strong">{t('share.revealedToken')}</p>
-            <SectionDesc>{t('share.revealedToken.hint')}</SectionDesc>
-            <code className="mt-2 block break-all rounded-md bg-surface px-3 py-2 text-[13px] text-fg-strong">
-              {share.revealedToken}
-            </code>
+          <div className="flex shrink-0 items-center gap-2">
+            {/* BUG-1027：看一眼令牌不该付「让所有人失效」的代价。
+                「显示」是只读，与「重置」是两件事，故两颗按钮各自独立。 */}
             <Button
-              className="mt-2"
               variant={TONE_VARIANT.toolbar}
               size="sm"
-              onClick={share.clearRevealedToken}
-              data-testid="share-settings-token-dismiss"
+              onClick={share.revealed ? share.hideRevealed : () => void share.reveal()}
+              disabled={!status}
+              data-testid="share-settings-reveal-token"
             >
-              {t('share.tokenDismiss')}
+              {share.revealed ? t('share.hideToken') : t('share.revealToken')}
+            </Button>
+            <Button
+              variant={TONE_VARIANT.danger}
+              size="sm"
+              onClick={() => setConfirm('rotate')}
+              disabled={share.busy || !status}
+              data-testid="share-settings-rotate"
+            >
+              {t('share.resetToken')}
             </Button>
           </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <code
+            className="min-w-0 flex-1 break-all rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong"
+            data-testid="share-settings-token-value"
+          >
+            {share.revealed ? share.revealed.token : (status?.token_mask ?? '—')}
+          </code>
+          {share.revealed ? (
+            <Button
+              variant={TONE_VARIANT.subtle}
+              size="sm"
+              onClick={async () => {
+                if (await copyToClipboard(share.revealed?.token ?? '')) {
+                  setCopiedToken(true)
+                  window.setTimeout(() => setCopiedToken(false), 1600)
+                }
+              }}
+              data-testid="share-settings-copy-token"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+              {copiedToken ? t('share.copied') : t('share.copy')}
+            </Button>
+          ) : null}
+        </div>
+        {share.revealed ? (
+          <p
+            className={
+              share.revealed.source === 'rotate'
+                ? 'rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-fg-mid'
+                : 'rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-[12px] text-fg-mid'
+            }
+            data-testid="share-settings-token-note"
+          >
+            {share.revealed.source === 'rotate'
+              ? t('share.revealedToken.hint')
+              : t('share.tokenRead.hint')}
+          </p>
         ) : null}
       </SectionCard>
 

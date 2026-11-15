@@ -1,23 +1,24 @@
 'use strict'
 
 /**
- * verify_share_open.cjs — BUG-1023 共享地址「打开是空白」+ BUG-1024 入站未放行 验收。
+ * verify_share_open.cjs — 共享地址「打开就能用」+ 令牌门 + 入站放行 验收。
  *
- * 起因（用户报障）：
- *   1. 局域网共享「目标地址无法访问」——不是网络不通，是**那个地址根本没有页面**：
- *      未带令牌的 `GET /s/browse` 返回 `401` + `content-length: 0`，浏览器只会显示
- *      「当前无法使用此页面 / HTTP ERROR 401」，没有任何验证窗口。
- *   2. 启用后其他设备仍连不上：端口开在网卡上，但 Windows 防火墙没有该端口的入站
- *      放行规则时，TCP 都握不上手。
+ * 覆盖的缺陷（保留历史编号，防复发）：
+ *   BUG-1023  局域网共享「目标地址无法访问」—— 不是网络不通，是那个地址**没有页面**
+ *             （未带令牌的 `/s/browse` 回 401 + content-length 0，浏览器只显示错误码）。
+ *   BUG-1024  启用后其他设备仍连不上：端口在听，但 Windows 没放行入站。
+ *   BUG-1026  地址只有一个：`status.url`，本机与局域网共用（旧的 lan_url/local_url 双地址已删）。
  *
  * 四段，缺一不算通过：
- *   A. HTTP 契约：`/s/` 是 HTML 页面（含令牌表单）；浏览器式访问 `/s/browse` 302 到
- *      `/s/`；接口式访问（Accept: application/json）无令牌仍 401 —— 两条路都不许空白。
- *   B. 邀请链接：`POST /api/share/invite` 回 `/s/?token=<32 位>`，并能直接打开条目列表。
- *   C. CDP 真实渲染 + 截图 + **反向变异**：无令牌看到表单；带令牌看到列表；
+ *   A. HTTP 契约：`/s/` 是 HTML 站点（含令牌表单）；浏览器式访问 `/s/browse` 302 到 `/s/`；
+ *      接口式（Accept: application/json）无令牌仍 401 —— 两条路都不许空白。
+ *   B. 邀请链接：`POST /api/share/invite` 回 `/s/?token=<32 位>`，带它能取到剧集列表。
+ *   C. CDP 真实渲染 + 截图 + **反向变异**：无令牌看到表单；带令牌看到剧集墙；
  *      换错令牌必须退回表单并提示（证明令牌真在把关，不是恒定展示）。
  *   D. 入站放行读数：`status.firewall` 存在且取值受控；设置·共享区块渲染
  *      `share-settings-firewall` 与 `share-settings-copy-invite`。
+ *
+ * 分页 / 搜索 / 按剧集浏览 / 打包下载 / 令牌可读 在 `verify_share_catalog.cjs`。
  */
 
 const fs = require('fs')
@@ -70,22 +71,25 @@ async function getHtml(url, { follow = false } = {}) {
 // ---------------------------------------------------------------- A. HTTP 契约
 async function checkHttp(st) {
   console.log('\n[A] HTTP 契约：页面存在、接口不被浏览器撞成空白')
-  const lan = st.lan_url
-  const local = st.local_url
-  check('status 暴露 lan_url / local_url', typeof lan === 'string' && typeof local === 'string', `${lan} | ${local}`)
-  check('地址指向页面 /s/，不是 JSON 接口 /s/browse', lan.endsWith('/s/') && !lan.includes('/s/browse'), lan)
+  const url = st.url
+  check('status 只暴露一个 url（BUG-1026）', typeof url === 'string', String(url))
+  check('不再有 lan_url / local_url 双地址',
+    !Object.prototype.hasOwnProperty.call(st, 'lan_url') &&
+      !Object.prototype.hasOwnProperty.call(st, 'local_url'),
+    Object.keys(st).join(','))
+  check('地址指向页面 /s/，不是 JSON 接口 /s/browse', url.endsWith('/s/') && !url.includes('/s/browse'), url)
 
-  const pageNoToken = await getHtml(lan)
+  const pageNoToken = await getHtml(url)
   check('无令牌打开地址 = 200 HTML（不再是空白 401）',
     pageNoToken.status === 200 && pageNoToken.type.includes('text/html'), `status=${pageNoToken.status} type=${pageNoToken.type}`)
   check('页面自带令牌输入框（验证窗口存在）',
     pageNoToken.body.includes('id="gate-form"') && pageNoToken.body.includes('id="token-input"'))
 
-  const browseHtml = await getHtml(`${lan}browse?token=zzz`)
+  const browseHtml = await getHtml(`${url}browse?token=zzz`)
   check('浏览器式 /s/browse → 302 到页面（旧链接不会变成一屏 JSON/空白）',
     browseHtml.status === 302 && browseHtml.location.includes('/s/?token='), `status=${browseHtml.status} loc=${browseHtml.location}`)
 
-  const browseJson = await fetch(`${lan}browse`, { headers: { Accept: 'application/json' } })
+  const browseJson = await fetch(`${url}browse`, { headers: { Accept: 'application/json' } })
   check('接口式 /s/browse 无令牌仍 401（契约未被页面改写）', browseJson.status === 401, `status=${browseJson.status}`)
 }
 
@@ -99,9 +103,11 @@ async function checkInvite(st) {
   const token = url.split('token=')[1] || ''
   check('令牌是 32 位（与 share.json 同源）', /^[0-9a-f]{32}$/.test(token), `len=${token.length}`)
 
-  const list = await (await fetch(`${st.lan_url}browse?token=${token}`, { headers: { Accept: 'application/json' } })).json()
-  check('带令牌可取到条目列表（entries 数组）', Array.isArray(list?.entries), `entries=${list?.entries?.length}`)
-  return { url, token, entries: list?.entries || [] }
+  const series = await (
+    await fetch(`${st.url}browse?view=series&token=${token}`, { headers: { Accept: 'application/json' } })
+  ).json()
+  check('带令牌可取到剧集列表（series 数组）', Array.isArray(series?.series), `series=${series?.series?.length}`)
+  return { url, token, series: series?.series || [] }
 }
 
 // ---------------------------------------------------------------- C. CDP 真实渲染
@@ -111,7 +117,7 @@ async function checkBrowser(st, invite) {
   try {
     const page = await browser.newPage()
     // 1) 无令牌：必须有画面、有表单。
-    await page.goto(st.lan_url, { waitForRoot: false, settleMs: 600 })
+    await page.goto(st.url, { waitForRoot: false, settleMs: 600 })
     const gate = await page.evaluate(() => {
       const input = document.querySelector('#token-input')
       const form = document.querySelector('#gate-form')
@@ -127,30 +133,37 @@ async function checkBrowser(st, invite) {
     check('页面有可读文案（不是空白页）', gate.textLen > 10, `textLen=${gate.textLen}`)
     await page.screenshot(path.join(SHOTS, 'share_open_gate.png'))
 
-    // 2) 带令牌：直接进列表。
+    // 2) 带令牌：直接进剧集墙。
     await page.goto(invite.url, { waitForRoot: false, settleMs: 1200 })
-    const listed = await page.evaluate(() => ({
-      rows: document.querySelectorAll('#entries li').length,
-      gateHidden: document.getElementById('gate').hidden,
-      meta: (document.getElementById('meta-count').textContent || '').trim(),
-      empty: !document.getElementById('empty').hidden,
-    }))
-    check('带令牌进入列表（门禁隐藏）', listed.gateHidden && (listed.rows > 0 || listed.empty), JSON.stringify(listed))
-    check('列表条数与接口一致', listed.empty || listed.rows === invite.entries.length,
-      `rows=${listed.rows} api=${invite.entries.length}`)
+    const listed = await page.evaluate(() => {
+      const cards = document.querySelectorAll('#grid .serie')
+      return {
+        cards: cards.length,
+        gateHidden: document.getElementById('gate').hidden,
+        appVisible: !document.getElementById('app').hidden,
+        searchable: !!document.getElementById('search-input'),
+        empty: !document.getElementById('empty').hidden,
+      }
+    })
+    check('带令牌进入剧集墙（门禁隐藏、站点可见）',
+      listed.gateHidden && listed.appVisible, JSON.stringify(listed))
+    check('剧集墙卡片数与接口一致',
+      listed.empty || listed.cards === invite.series.length,
+      `cards=${listed.cards} api=${invite.series.length}`)
+    check('页面带搜索框（不是一屏静态列表）', listed.searchable === true)
     await page.screenshot(path.join(SHOTS, 'share_open_list.png'))
 
     // 3) 反向变异：把令牌换成错的 —— 必须退回表单，说明令牌真的在把关。
-    const bad = st.lan_url + '?token=deadbeefdeadbeefdeadbeefdeadbeef'
+    const bad = st.url + '?token=deadbeefdeadbeefdeadbeefdeadbeef'
     await page.goto(bad, { waitForRoot: false, settleMs: 1500 })
     const afterBad = await page.evaluate(() => ({
       gateVisible: !document.getElementById('gate').hidden,
-      listHidden: document.getElementById('list').hidden,
+      appHidden: document.getElementById('app').hidden,
       errVisible: !document.getElementById('gate-error').hidden,
-      rows: document.querySelectorAll('#entries li').length,
+      cards: document.querySelectorAll('#grid .serie').length,
     }))
     check('错误令牌被挡回表单（不是恒定展示列表）',
-      afterBad.gateVisible && afterBad.listHidden && afterBad.rows === 0, JSON.stringify(afterBad))
+      afterBad.gateVisible && afterBad.appHidden && afterBad.cards === 0, JSON.stringify(afterBad))
     check('错误令牌有明确提示', afterBad.errVisible === true, JSON.stringify(afterBad))
   } finally {
     await browser.close()
@@ -169,6 +182,8 @@ async function checkFirewallAndUi(st) {
   const code = mod.ok ? await mod.text() : ''
   check('设置区块渲染放行读数', code.includes('share-settings-firewall'), `http=${mod.status}`)
   check('设置区块提供「复制访问链接」', code.includes('share-settings-copy-invite'))
+  check('设置区块只有一个地址入口（BUG-1026）',
+    code.includes('share-settings-url') && !code.includes('local_url'))
 
   const browser = await cdp.launch({ headless: true })
   try {
@@ -192,11 +207,13 @@ async function checkFirewallAndUi(st) {
         visible: !!r && r.width > 100 && r.height > 8,
         text: el ? el.innerText.replace(/\s+/g, ' ').trim() : '',
         inviteBtn: !!document.querySelector('[data-testid="share-settings-copy-invite"]'),
+        urlRow: !!document.querySelector('[data-testid="share-settings-url"]'),
       }
     })
     check('设置区块出现入站状态行（可见）', ui.firewallRow && ui.visible, JSON.stringify(ui))
     check('入站状态行给出人话结论', ui.text.length > 0, ui.text)
     check('设置区块出现「复制访问链接」按钮', ui.inviteBtn === true)
+    check('设置区块只有一个地址行（无本机地址行）', ui.urlRow === true)
     await page.screenshot(path.join(SHOTS, 'share_settings_firewall.png'))
   } finally {
     await browser.close()
