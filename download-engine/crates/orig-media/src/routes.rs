@@ -5423,6 +5423,8 @@ pub async fn list_media_items(
 ) -> Result<impl IntoResponse, ApiError> {
     let query = ItemQuery {
         kind: q.kind.filter(|s| !s.is_empty()),
+        // 管理面按 `kind` 精确过滤；「其他」这个合并口径只属于访客站（BUG-1029）。
+        other_kinds: false,
         content_type: q.content_type.filter(|s| !s.is_empty()),
         q: q.q.filter(|s| !s.is_empty()),
         tag_id: q.tag_id,

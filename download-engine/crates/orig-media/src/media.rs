@@ -3568,11 +3568,34 @@ pub const ITEM_CONTENT_TYPES: [&str; 7] = [
     "main", "pv", "pt", "omake", "trailer", "special", "other",
 ];
 
+/// 「其他」分类的边界（BUG-1029）：不属于视频 / 图片 / 音频的 kind。
+///
+/// 与 [`ITEM_CONTENT_TYPES`] 同性质 —— **唯一真源**：列表与计数的 SQL 谓词
+/// 都由它拼出，禁止各处内联 `('video','photo','audio')`。
+/// 「其他」比 `kind = 'file'` 更宽：历史脏 kind 也必须落进某一类，
+/// 否则它既不属于任何分类、又没有入口可查（内容凭空消失）。
+pub const PRIMARY_KINDS: [&str; 3] = ["video", "photo", "audio"];
+
+/// `PRIMARY_KINDS` 的 SQL IN 列表。值全部来自编译期常量，无注入面。
+fn primary_kinds_sql() -> String {
+    PRIMARY_KINDS
+        .iter()
+        .map(|k| format!("'{k}'"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// 列表查询条件。
 #[derive(Debug, Clone, Default)]
 pub struct ItemQuery {
     /// 媒体类型过滤：video / photo / audio / file。
     pub kind: Option<String>,
+    /// true = 「其他」分类：`kind` **不在** [`PRIMARY_KINDS`] 里的内容（BUG-1029）。
+    ///
+    /// 与 `kind` 互斥（同时给出时 `kind` 优先，由调用方保证不叠加）。
+    /// 比 `kind = "file"` 宽一档，专为「按文件分类全部列出」准备：
+    /// 分类之间不重不漏，历史脏 kind 也归「其他」而不是无处可查。
+    pub other_kinds: bool,
     /// 内容类型过滤（②c）：main/pv/pt/omake/trailer/special/other。
     /// `None` = 不过滤；`list_media_items` 与 `count_media_items` 必须逐字同谓词。
     pub content_type: Option<String>,
@@ -4083,6 +4106,7 @@ impl Store {
         };
         // BUG-304 / D18：`has_bytes` ⇒ 只列已落盘条目（成品列表不列无字节）。
         let has_bytes = if q.has_bytes { Some(1i64) } else { None };
+        let other_kinds = if q.other_kinds { Some(1i64) } else { None };
         let sql = format!(
             "{ITEM_SELECT}
              WHERE (?1 IS NULL OR i.kind = ?1)
@@ -4092,8 +4116,10 @@ impl Store {
                AND (?5 IS NULL OR ({ZERO_CLAIM_SQL}))
                AND (?8 IS NULL OR i.file_path IS NOT NULL)
                AND (?9 IS NULL OR i.content_type = ?9)
+               AND (?10 IS NULL OR i.kind NOT IN ({}))
              ORDER BY {}
              LIMIT ?6 OFFSET ?7",
+            primary_kinds_sql(),
             order_by(q.sort.as_deref())
         );
         let stmt = self.conn.prepare(&sql).await?;
@@ -4108,6 +4134,7 @@ impl Store {
                 q.offset,
                 has_bytes,
                 q.content_type.clone(),
+                other_kinds,
             ])
             .await?;
         let mut out = Vec::new();
@@ -4131,6 +4158,7 @@ impl Store {
             None
         };
         let has_bytes = if q.has_bytes { Some(1i64) } else { None };
+        let other_kinds = if q.other_kinds { Some(1i64) } else { None };
         let stmt = self
             .conn
             .prepare(&format!(
@@ -4141,7 +4169,9 @@ impl Store {
                     AND (?4 IS NULL OR i.id IN (SELECT item_id FROM media_episode WHERE series_id = ?4))
                     AND (?5 IS NULL OR ({ZERO_CLAIM_SQL}))
                     AND (?6 IS NULL OR i.file_path IS NOT NULL)
-                    AND (?7 IS NULL OR i.content_type = ?7)"
+                    AND (?7 IS NULL OR i.content_type = ?7)
+                    AND (?8 IS NULL OR i.kind NOT IN ({}))",
+                primary_kinds_sql()
             ))
             .await?;
         let mut rows = stmt
@@ -4153,12 +4183,39 @@ impl Store {
                 unassigned,
                 has_bytes,
                 q.content_type.clone(),
+                other_kinds,
             ])
             .await?;
         match rows.next().await? {
             Some(r) => r.get(0),
             None => Ok(0),
         }
+    }
+
+    /// 散片按 `kind` 分组计数（访客站分类导航，BUG-1029）。
+    ///
+    /// 口径与 `ItemQuery { unassigned: true, has_bytes: true }` **逐字一致**
+    /// （`ZERO_CLAIM_SQL` + `file_path IS NOT NULL`）：导航上的数字与点进去以后
+    /// 列表的 `total` 必须同源，否则又会出现「显示 12，点进去 0 条」。
+    ///
+    /// 只统计**未归入任何剧集**的内容 —— 剧集内部分集属于「剧集」这个分类，
+    /// 不能让同一份内容同时出现在「视频」里（那是重复计数，也是本轮诉求的根因）。
+    pub async fn count_unassigned_by_kind(&self) -> libsql::Result<Vec<(String, i64)>> {
+        let stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT i.kind, COUNT(*) FROM media_item i
+                  WHERE i.file_path IS NOT NULL
+                    AND ({ZERO_CLAIM_SQL})
+                  GROUP BY i.kind"
+            ))
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push((r.get::<String>(0)?, r.get::<i64>(1)?));
+        }
+        Ok(out)
     }
 
     /// 批量回填条目标签（一次 IN 查询，避免 N+1）。

@@ -49,6 +49,12 @@ const DEFAULT_PAGE_SIZE: u32 = 24;
 const MAX_PAGE_SIZE: u32 = 100;
 /// 打包下载一次最多打多少集：防止一次请求把整库拖进来（剧集真实集数远小于此）。
 const MAX_ZIP_ENTRIES: u32 = 2000;
+/// 访客站「文件分类」的合法取值 —— 顺序即页面导航顺序，与
+/// `orig_media::media::ItemQuery.kind` 的域逐字一致（BUG-1029）。
+///
+/// 分类之间**互斥且不重叠**：剧集内的分集归「剧集」这一个分类，
+/// 只有**未归入任何剧集**的内容才会出现在这四个分类里。
+const FILE_KINDS: [&str; 4] = ["video", "photo", "audio", "file"];
 
 /// 局域网访客真正能看的页面（自包含，无外链）。`/s/` 与 `/s/browse`（浏览器访问）
 /// 都落到它：先给令牌输入框，令牌正确后由页面自己拉 `/s/browse` 的 JSON 渲染列表。
@@ -894,14 +900,24 @@ pub struct BrowseQuery {
     pub page_size: Option<u32>,
     /// `view=items` 时只看该剧集的分集。
     pub series: Option<i64>,
+    /// 文件分类（`view=items` 且未限定剧集）：`video` / `photo` / `audio` / `file`。
+    ///
+    /// 与 `series` **互斥**：分集属于剧集分类，不能再叠加一层文件分类。
+    /// 取值不在 [`FILE_KINDS`] 内一律 422（不静默忽略）。
+    pub kind: Option<String>,
 }
 
-/// `GET /s/browse` —— 访客站的**唯一**数据出口（BUG-1025）。
+/// `GET /s/browse` —— 访客站的**唯一**数据出口（BUG-1025 / BUG-1029）。
 ///
-/// 三种读法（同一端点，用 `view` / `series` 区分）：
+/// 三种读法（同一端点，用 `view` / `series` / `kind` 区分）：
 ///  - `view=series`（默认）：剧集分页 + 搜索剧名；
-///  - `view=items&series=<id>`：某部剧的分集（按季/集号正序）；
-///  - `view=items`：全库条目分页 + 搜索标题。
+///  - `view=items&series=<id>`：某部剧的分集（按季/集号正序），可整部打包；
+///  - `view=items&kind=video|photo|audio|file`：**散片**按文件分类分页 + 搜索标题。
+///
+/// 分类不重叠是硬约束：剧集是独立分类（进去看分集），其余四个分类只收
+/// 「未归入任何剧集」的内容（`unassigned` = `ZERO_CLAIM_SQL`），
+/// 同一份内容因此只会在一个分类里出现。两种响应都带 `counts`，导航上的数字
+/// 与列表 `total` 用**同一谓词**，否则就是「显示 12 条、点进去 0 条」。
 ///
 /// 分页是**服务端**的（`total`/`pages` 由同一谓词 count 得出），不是「取 500 条再糊」。
 async fn share_browse(
@@ -924,9 +940,47 @@ async fn share_browse(
         .clamp(1, MAX_PAGE_SIZE);
     let needle = q.q.unwrap_or_default().trim().to_string();
 
+    // 参数校验放在查询之前：静默忽略会变成「选了视频却看到全部」，那是谎报。
+    if q.series.is_some() && q.kind.is_some() {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if let Some(k) = q.kind.as_deref() {
+        if !FILE_KINDS.contains(&k) {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
+
+    // 分类计数：**全集**口径（不随搜索变），一次 list_series + 一次 group by，
+    // 两种视图共用。搜索时若把其他分类的数字清零，看起来像「没有内容」，
+    // 实际只是「没有命中」。
+    let series_all = ms
+        .store
+        .list_series()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let by_kind = ms
+        .store
+        .count_unassigned_by_kind()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // 剧集口径与剧集墙一致：0 集的剧集在访客侧点了是空页，不算入口。
+    let series_total = series_all
+        .iter()
+        .filter(|s| s.video_count + s.photo_count > 0)
+        .count() as i64;
+    let counts = browse_counts(series_total, &by_kind);
+
     if q.view.as_deref() == Some("items") {
+        let in_series = q.series.is_some();
+        // 「其他」比 `kind = 'file'` 宽一档：不在 video/photo/audio 里的全算其他，
+        // 与 `browse_counts` 里 `file` 的算法（总数减前三类）逐字对应。
+        let other_kinds = q.kind.as_deref() == Some("file");
         let iq = orig_media::media::ItemQuery {
             has_bytes: true,
+            // 一切「不在剧集里」的读法都是散片口径 —— 分类不重叠的落点在这里。
+            unassigned: !in_series,
+            kind: if other_kinds { None } else { q.kind.clone() },
+            other_kinds,
             q: if needle.is_empty() {
                 None
             } else {
@@ -935,7 +989,7 @@ async fn share_browse(
             series_id: q.series,
             limit: page_size,
             offset: (page - 1) * page_size,
-            sort: Some(if q.series.is_some() {
+            sort: Some(if in_series {
                 "episode".to_string()
             } else {
                 "recent".to_string()
@@ -978,8 +1032,15 @@ async fn share_browse(
                 .map(|d| d.series.title),
             None => None,
         };
+        // `category` 让页面知道自己当前在哪个分类里（分集 / 某个文件分类）。
+        let category = if in_series {
+            "series".to_string()
+        } else {
+            q.kind.clone().unwrap_or_default()
+        };
         return Ok(axum::Json(json!({
             "view": "items",
+            "category": category,
             "q": needle,
             "page": page,
             "page_size": page_size,
@@ -988,17 +1049,13 @@ async fn share_browse(
             "series_id": q.series,
             "series_title": series_title,
             "entries": entries,
+            "counts": counts,
         })));
     }
 
     // 默认：剧集视图。剧集表不大（数百部），内存过滤 + 切片足够，且能一次拿全集计数。
-    let all = ms
-        .store
-        .list_series()
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let needle_lc = needle.to_lowercase();
-    let mut rows: Vec<_> = all
+    let mut rows: Vec<_> = series_all
         .into_iter()
         // 只列**库里有内容**的剧集：0 集剧集在访客侧点了也是空页，属于假入口。
         .filter(|s| s.video_count + s.photo_count > 0)
@@ -1024,13 +1081,43 @@ async fn share_browse(
         .collect();
     Ok(axum::Json(json!({
         "view": "series",
+        "category": "series",
         "q": needle,
         "page": page,
         "page_size": page_size,
         "total": total,
         "pages": pages_of(total, page_size),
         "series": series,
+        "counts": counts,
     })))
+}
+
+/// 分类计数（BUG-1029）：导航上的每个数字都必须与点进去以后的 `total` 同源。
+///
+/// - `series`：库里有内容的剧集数（0 集的剧集在访客侧点了是空页，不算入口）；
+/// - `video` / `photo` / `audio`：未归入任何剧集的已落盘条目，按 `kind` 精确计数；
+/// - `file`（「其他」）：散片总数减去前三类 —— 与 `ItemQuery::other_kinds`
+///   的 `kind NOT IN (PRIMARY_KINDS)` 逐字一致。
+///
+/// 四类之和恒等于散片总数：不重、不漏。
+fn browse_counts(series_total: i64, by_kind: &[(String, i64)]) -> Value {
+    let pick = |k: &str| -> i64 {
+        by_kind
+            .iter()
+            .find(|(kind, _)| kind == k)
+            .map(|(_, n)| *n)
+            .unwrap_or(0)
+    };
+    let all: i64 = by_kind.iter().map(|(_, n)| *n).sum();
+    let primary = pick("video") + pick("photo") + pick("audio");
+    json!({
+        "series": series_total,
+        "video": pick("video"),
+        "photo": pick("photo"),
+        "audio": pick("audio"),
+        // 含历史脏 kind：它们没有别的入口，只能落在「其他」。
+        "file": all - primary,
+    })
 }
 
 fn pages_of(total: i64, page_size: u32) -> i64 {
@@ -1362,6 +1449,50 @@ mod tests {
         }
         // 旧的「前 500 项」自我免责文案不得复活。
         assert!(!SHARE_PAGE.contains("前 500"));
+    }
+
+    /// BUG-1029 结构判据：访客站是「剧集 + 按文件分类」的分类站，
+    /// 不是把剧集与散片混在一个「全部内容」里的平铺列表。
+    #[test]
+    fn share_page_offers_series_and_file_categories() {
+        for cat in FILE_KINDS.iter().copied().chain(["series"]) {
+            let needle = format!("data-cat=\"{cat}\"");
+            assert!(SHARE_PAGE.contains(&needle), "page must offer {cat}");
+        }
+        // 混装视图的文案不得复活：剧集单独一类，其余按文件类型。
+        assert!(!SHARE_PAGE.contains("全部内容"));
+        // 计数必须由后端 `counts` 驱动（页面自己数不出「点进去有多少」）。
+        assert!(SHARE_PAGE.contains("renderCounts"));
+        // 「其他」分类走 `kind`，分集走 `series`，二者不叠加。
+        assert!(SHARE_PAGE.contains("extra.kind = state.cat"));
+        assert!(SHARE_PAGE.contains("extra.series = state.seriesId"));
+    }
+
+    /// BUG-1029 计数不变量：四类之和 == 散片总数（不重、不漏）。
+    ///
+    /// 「其他」不是 `kind = 'file'` 的字面量，而是「总数减前三类」——
+    /// 历史脏 kind 因此也有入口，不会既不在任何分类、又无处可查。
+    #[test]
+    fn browse_counts_are_disjoint_and_complete() {
+        let by_kind = vec![
+            ("video".to_string(), 3i64),
+            ("photo".to_string(), 2i64),
+            ("audio".to_string(), 1i64),
+            ("file".to_string(), 4i64),
+            ("legacy".to_string(), 5i64),
+        ];
+        let c = browse_counts(7, &by_kind);
+        assert_eq!(c["series"], 7);
+        assert_eq!(c["video"], 3);
+        assert_eq!(c["photo"], 2);
+        assert_eq!(c["audio"], 1);
+        assert_eq!(c["file"], 9, "其他 = 总数 - 前三类（含脏 kind）");
+        let sum = c["video"].as_i64().unwrap()
+            + c["photo"].as_i64().unwrap()
+            + c["audio"].as_i64().unwrap()
+            + c["file"].as_i64().unwrap();
+        let total: i64 = by_kind.iter().map(|(_, n)| *n).sum();
+        assert_eq!(sum, total, "四类之和必须等于散片总数");
     }
 
     /// BUG-1026 反向证伪：`start_listener` 只绑一个 socket。
