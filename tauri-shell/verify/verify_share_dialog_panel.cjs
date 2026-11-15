@@ -12,8 +12,9 @@
  *   A. vite 实际服务的模块码：确认层含面板 testid；DialogShell 已无 footer 插槽。
  *   B. CDP 真实渲染 + 截图 + **反向变异验牙**：面板不透明、标题与两个按钮都在
  *      同一面板矩形内；把取消按钮强行挪出面板后同一测量必须判定为「在外」。
- *   C. HTTP 契约：`status.local_url` 存在；启用后回环 127.0.0.1 与网卡 IP 都能
- *      建立连接（返回 401 = 鉴权网关在工作），停用后两者同时消失。
+ *   C. HTTP 契约：`status.local_url` 存在；启用后回环 127.0.0.1 与网卡 IP 的**页面**
+ *      都返回 200（不是空白 401，BUG-1023），同一地址下的 JSON 接口无令牌仍 401
+ *      （鉴权网关在工作），停用后两者同时消失。
  */
 
 const fs = require('fs')
@@ -262,9 +263,16 @@ async function checkHttp() {
       typeof on.json?.local_url === 'string' && on.json.local_url.includes('127.0.0.1'),
       String(on.json?.local_url))
 
-    // 双重判据：HTTP 401（鉴权网关在工作）+ TCP 新连接（socket 真在监听）。
-    check('启用后回环 HTTP 401（鉴权网关在工作）', (await httpStatus(on.json.local_url)) === 401)
-    check('启用后网卡 HTTP 401（鉴权网关在工作）', (await httpStatus(on.json.lan_url)) === 401)
+    // 双重判据：页面可达（200 HTML）+ 鉴权网关在工作（JSON 接口 401）
+    //             + TCP 新连接（socket 真在监听）。
+    // 注意：`/s/` 是**公开的访客页面**（登录页必须公开），所以对它只能断言「有画面」；
+    // 「令牌在把关」由 `/s/browse` 的 401 证明（BUG-1023 把地址从接口改成了页面）。
+    check('启用后回环页面 200（不是空白 401）', (await httpStatus(on.json.local_url)) === 200)
+    check('启用后网卡页面 200（不是空白 401）', (await httpStatus(on.json.lan_url)) === 200)
+    check('启用后回环 JSON 接口 401（鉴权网关在工作）',
+      (await httpStatus(on.json.local_url + 'browse')) === 401)
+    check('启用后网卡 JSON 接口 401（鉴权网关在工作）',
+      (await httpStatus(on.json.lan_url + 'browse')) === 401)
     check('启用后回环 TCP 可连', await tcpOpen('127.0.0.1', port))
     check('启用后网卡 TCP 可连', await tcpOpen(ip, port))
 
