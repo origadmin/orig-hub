@@ -40,7 +40,7 @@
 | 媒体库 | `collection-player-seg-*` | components/media/CollectionPlayer.tsx:151 | 待验 |  |
 | 媒体库 | `collection-player-segments` | components/media/CollectionPlayer.tsx:139 | 待验 |  |
 | 媒体库 | `collection-player-video` | components/media/CollectionPlayer.tsx:117 | 待验 |  |
-| 媒体库 | `confirm-grouped-warn` | components/MediaLibraryPanel.tsx:2839 | 待验 |  |
+| 媒体库 | `confirm-grouped-warn` | components/MediaLibraryPanel.tsx:2852 | 待验 |  |
 | 媒体库 | `debug-active-job-*` | components/media/VideoPlayer.tsx:1426 | 待验 |  |
 | 媒体库 | `debug-active-jobs` | components/media/VideoPlayer.tsx:1417 | 待验 |  |
 | 媒体库 | `dir-manage-add` | components/media/ManagedRootsDialog.tsx:191 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
@@ -169,7 +169,7 @@
 | 媒体库 | `file-list` | components/media/FileListView.tsx:333 | 待验 |  |
 | 媒体库 | `file-list-check-*` | components/media/FileListView.tsx:182 | 待验 |  |
 | 媒体库 | `file-list-delete-*` | components/media/FileListView.tsx:248 | 待验 |  |
-| 媒体库 | `file-list-empty` | components/MediaLibraryPanel.tsx:2309 | 待验 |  |
+| 媒体库 | `file-list-empty` | components/MediaLibraryPanel.tsx:2322 | 待验 |  |
 | 媒体库 | `file-list-header` | components/media/FileListView.tsx:345 | 待验 |  |
 | 媒体库 | `file-list-open-*` | components/media/FileListView.tsx:210 | 待验 |  |
 | 媒体库 | `file-list-reveal-*` | components/media/FileListView.tsx:220 | 待验 |  |
@@ -212,10 +212,10 @@
 | 媒体库 | `item-title-clean` | components/media/ItemEditDialog.tsx:252 | 待验 |  |
 | 媒体库 | `item-title-clean-empty` | components/media/ItemEditDialog.tsx:257 | 待验 |  |
 | 媒体库 | `item-view-tg` | components/media/MediaCard.tsx:604 | 待验 |  |
-| 媒体库 | `items-add-to-series` | components/MediaLibraryPanel.tsx:2499 | 待验 |  |
-| 媒体库 | `items-bulk-remove` | components/MediaLibraryPanel.tsx:2529 | 待验 |  |
-| 媒体库 | `items-bulk-tag` | components/MediaLibraryPanel.tsx:2510 | 待验 |  |
-| 媒体库 | `items-selection-clear` | components/MediaLibraryPanel.tsx:2539 | 待验 |  |
+| 媒体库 | `items-add-to-series` | components/MediaLibraryPanel.tsx:2512 | 待验 |  |
+| 媒体库 | `items-bulk-remove` | components/MediaLibraryPanel.tsx:2542 | 待验 |  |
+| 媒体库 | `items-bulk-tag` | components/MediaLibraryPanel.tsx:2523 | 待验 |  |
+| 媒体库 | `items-selection-clear` | components/MediaLibraryPanel.tsx:2552 | 待验 |  |
 | 媒体库 | `lightbox` | components/media/Lightbox.tsx:61 | 待验 |  |
 | 媒体库 | `lightbox-close` | components/media/Lightbox.tsx:71 | 待验 |  |
 | 媒体库 | `lightbox-detach` | components/media/Lightbox.tsx:114 | 待验 |  |
@@ -223,16 +223,15 @@
 | 媒体库 | `lightbox-position` | components/media/Lightbox.tsx:129 | 待验 |  |
 | 媒体库 | `lightbox-prev` | components/media/Lightbox.tsx:86 | 待验 |  |
 | 媒体库 | `managed-roots-dialog` | components/media/ManagedRootsDialog.tsx:109 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
-| 媒体库 | `media-backend-down-banner` | components/MediaLibraryPanel.tsx:2033 | 待验 |  |
-| 媒体库 | `media-backend-retry-banner` | components/MediaLibraryPanel.tsx:2046 | 待验 |  |
-| 媒体库 | `media-backend-retry-placeholder` | components/MediaLibraryPanel.tsx:2096 | 待验 |  |
+| 媒体库 | `media-backend-down-banner` | components/MediaLibraryPanel.tsx:2058 | 待验 |  |
+| 媒体库 | `media-backend-retry-banner` | components/MediaLibraryPanel.tsx:2071 | 待验 |  |
+| 媒体库 | `media-backend-retry-placeholder` | components/MediaLibraryPanel.tsx:2121 | 待验 |  |
 | 媒体库 | `media-card` | components/media/MediaCard.tsx:381 | 待验 |  |
 | 媒体库 | `media-card-cover` | components/media/MediaCard.tsx:411 | 待验 |  |
 | 媒体库 | `media-card-select` | components/media/MediaCard.tsx:518 | 待验 |  |
 | 媒体库 | `media-card-title` | components/media/MediaCard.tsx:542 | 待验 |  |
-| 媒体库 | `media-clear-filter` | components/MediaLibraryPanel.tsx:2012 | 待验 |  |
-| 媒体库 | `media-confirm-no` | components/MediaLibraryPanel.tsx:2850 | 待验 |  |
-| 媒体库 | `media-confirm-yes` | components/MediaLibraryPanel.tsx:2866 | 待验 |  |
+| 媒体库 | `media-confirm-no` | components/MediaLibraryPanel.tsx:2863 | 待验 |  |
+| 媒体库 | `media-confirm-yes` | components/MediaLibraryPanel.tsx:2879 | 待验 |  |
 | 媒体库 | `media-dedupe-action-row` | components/media/DedupeDialog.tsx:127 | 待验 |  |
 | 媒体库 | `media-dedupe-actions` | components/media/DedupeDialog.tsx:109 | 待验 |  |
 | 媒体库 | `media-dedupe-applied` | components/media/DedupeDialog.tsx:168 | 待验 |  |
@@ -244,12 +243,13 @@
 | 媒体库 | `media-dedupe-empty` | components/media/DedupeDialog.tsx:103 | 待验 |  |
 | 媒体库 | `media-dedupe-error` | components/media/DedupeDialog.tsx:99 | 待验 |  |
 | 媒体库 | `media-dedupe-loading` | components/media/DedupeDialog.tsx:95 | 待验 |  |
-| 媒体库 | `media-empty-dir-manage` | components/MediaLibraryPanel.tsx:1931 | 待验 |  |
-| 媒体库 | `media-files-down-banner` | components/MediaLibraryPanel.tsx:2060 | 待验 |  |
-| 媒体库 | `media-grid` | components/MediaLibraryPanel.tsx:2339 | 待验 |  |
-| 媒体库 | `media-loading` | components/MediaLibraryPanel.tsx:2294 | 待验 |  |
-| 媒体库 | `media-organize` | components/MediaLibraryPanel.tsx:2520 | 待验 |  |
-| 媒体库 | `media-service-down` | components/MediaLibraryPanel.tsx:2081 | 待验 |  |
+| 媒体库 | `media-empty-clear-filter` | components/MediaLibraryPanel.tsx:2222 | 待验 |  |
+| 媒体库 | `media-empty-dir-manage` | components/MediaLibraryPanel.tsx:1967 | 待验 |  |
+| 媒体库 | `media-files-down-banner` | components/MediaLibraryPanel.tsx:2085 | 待验 |  |
+| 媒体库 | `media-grid` | components/MediaLibraryPanel.tsx:2352 | 待验 |  |
+| 媒体库 | `media-loading` | components/MediaLibraryPanel.tsx:2307 | 待验 |  |
+| 媒体库 | `media-organize` | components/MediaLibraryPanel.tsx:2533 | 待验 |  |
+| 媒体库 | `media-service-down` | components/MediaLibraryPanel.tsx:2106 | 待验 |  |
 | 媒体库 | `media-viewer` | components/MediaViewer.tsx:760 | 待验 |  |
 | 媒体库 | `next-episode-preload` | components/MediaViewer.tsx:912 | 待验 |  |
 | 媒体库 | `organize-apply` | components/media/OrganizeWizard.tsx:272 | 待验 |  |
@@ -289,17 +289,17 @@
 | 媒体库 | `player-timeline-mark` | components/media/VideoPlayer.tsx:1137 | 待验 |  |
 | 媒体库 | `series-actions` | components/media/SeriesDetail.tsx:2173 | 待验 |  |
 | 媒体库 | `series-actions-row` | components/media/SeriesDetail.tsx:2168 | 待验 |  |
-| 媒体库 | `series-bulk-export` | components/MediaLibraryPanel.tsx:2424 | 待验 |  |
-| 媒体库 | `series-bulk-remove` | components/MediaLibraryPanel.tsx:2437 | 待验 |  |
-| 媒体库 | `series-bulk-tag` | components/MediaLibraryPanel.tsx:2415 | 待验 |  |
+| 媒体库 | `series-bulk-export` | components/MediaLibraryPanel.tsx:2437 | 待验 |  |
+| 媒体库 | `series-bulk-remove` | components/MediaLibraryPanel.tsx:2450 | 待验 |  |
+| 媒体库 | `series-bulk-tag` | components/MediaLibraryPanel.tsx:2428 | 待验 |  |
 | 媒体库 | `series-card` | components/media/SeriesCard.tsx:213 | 待验 |  |
 | 媒体库 | `series-card-delete` | components/media/SeriesCard.tsx:320 | 待验 |  |
 | 媒体库 | `series-card-favorite` | components/media/SeriesCard.tsx:305 | 待验 |  |
 | 媒体库 | `series-card-root` | components/media/SeriesCard.tsx:164 | 待验 |  |
 | 媒体库 | `series-card-select` | components/media/SeriesCard.tsx:183 | 待验 |  |
-| 媒体库 | `series-confirm-delete-item` | components/MediaLibraryPanel.tsx:2817 | 待验 |  |
-| 媒体库 | `series-confirm-delete-list` | components/MediaLibraryPanel.tsx:2811 | 待验 |  |
-| 媒体库 | `series-confirm-keep-items` | components/MediaLibraryPanel.tsx:2828 | 待验 |  |
+| 媒体库 | `series-confirm-delete-item` | components/MediaLibraryPanel.tsx:2830 | 待验 |  |
+| 媒体库 | `series-confirm-delete-list` | components/MediaLibraryPanel.tsx:2824 | 待验 |  |
+| 媒体库 | `series-confirm-keep-items` | components/MediaLibraryPanel.tsx:2841 | 待验 |  |
 | 媒体库 | `series-content-kinds` | components/media/SeriesCard.tsx:279 | 待验 |  |
 | 媒体库 | `series-cover` | components/media/SeriesDetail.tsx:2453 | 待验 |  |
 | 媒体库 | `series-cover-empty` | components/media/SeriesDetail.tsx:4506 | 待验 |  |
@@ -342,7 +342,7 @@
 | 媒体库 | `series-merge-multi-next` | components/media/SeriesDialog.tsx:563 | 待验 |  |
 | 媒体库 | `series-merge-result` | components/media/SeriesDialog.tsx:509 | 待验 |  |
 | 媒体库 | `series-merge-target-badge` | components/media/SeriesDialog.tsx:441 | 待验 |  |
-| 媒体库 | `series-merge-wall` | components/MediaLibraryPanel.tsx:2404 | 待验 |  |
+| 媒体库 | `series-merge-wall` | components/MediaLibraryPanel.tsx:2417 | 待验 |  |
 | 媒体库 | `series-meta` | components/media/SeriesDetail.tsx:2536 | 待验 |  |
 | 媒体库 | `series-move-confirm` | components/media/SeriesDetail.tsx:5020 | 待验 |  |
 | 媒体库 | `series-move-count` | components/media/SeriesDetail.tsx:5003 | 待验 |  |
@@ -393,7 +393,7 @@
 | 媒体库 | `series-select-all` | components/media/SeriesDetail.tsx:2842 | 待验 |  |
 | 媒体库 | `series-select-bar` | components/media/SeriesDetail.tsx:2828 | 待验 |  |
 | 媒体库 | `series-select-count` | components/media/SeriesDetail.tsx:2832 | 待验 |  |
-| 媒体库 | `series-selection-clear` | components/MediaLibraryPanel.tsx:2450 | 待验 |  |
+| 媒体库 | `series-selection-clear` | components/MediaLibraryPanel.tsx:2463 | 待验 |  |
 | 媒体库 | `series-split` | components/media/SeriesDetail.tsx:2212 | 待验 |  |
 | 媒体库 | `series-split-confirm` | components/media/SeriesDetail.tsx:4881 | 待验 |  |
 | 媒体库 | `series-split-dialog` | components/media/SeriesDetail.tsx:4760 | 待验 |  |
@@ -407,7 +407,7 @@
 | 媒体库 | `series-title-input` | components/media/SeriesEditPanel.tsx:131 | 待验 |  |
 | 媒体库 | `series-title-row` | components/media/SeriesDetail.tsx:2389 | 待验 |  |
 | 媒体库 | `series-video-count` | components/media/SeriesCard.tsx:253 | 待验 |  |
-| 媒体库 | `series-wall-scroll` | components/MediaLibraryPanel.tsx:2175 | 待验 |  |
+| 媒体库 | `series-wall-scroll` | components/MediaLibraryPanel.tsx:2200 | 待验 |  |
 | 媒体库 | `series-year-input` | components/media/SeriesEditPanel.tsx:190 | 待验 |  |
 | 媒体库 | `skip-segment-editor` | components/media/SkipSegmentEditor.tsx:140 | 待验 |  |
 | 媒体库 | `source-compare-dialog` | components/media/SourceCompareDialog.tsx:95 | 待验 |  |
@@ -781,6 +781,8 @@
 | 外壳 | `engine-status-plugin` | shell/EngineStatusPopover.tsx:228 | 待验 |  |
 | 外壳 | `engine-status-popover` | shell/EngineStatusPopover.tsx:127 | 待验 |  |
 | 外壳 | `files-chevron` | shell/Sidebar.tsx:324 | 待验 |  |
+| 外壳 | `files-filter-chip-remove-*` | shell/FilesGlobalSearch.tsx:147 | 待验 |  |
+| 外壳 | `files-search-chips` | shell/FilesGlobalSearch.tsx:132 | 待验 |  |
 | 外壳 | `files-status-bar` | shell/LibraryReadout.tsx:34 | 待验 |  |
 | 外壳 | `global-refresh` | shell/MainLayout.tsx:538 | 待验 |  |
 | 外壳 | `global-toast` | shell/MainLayout.tsx:782 | 待验 |  |
@@ -903,35 +905,39 @@
 | 其它 | `share-confirm-accept` | domains/share/ShareConfirmDialog.tsx:55 | 待验 |  |
 | 其它 | `share-confirm-cancel` | domains/share/ShareConfirmDialog.tsx:46 | 待验 |  |
 | 其它 | `share-confirm-panel` | domains/share/ShareConfirmDialog.tsx:32 | 待验 |  |
-| 其它 | `share-copy-invite` | domains/share/SharePanel.tsx:170 | 待验 |  |
-| 其它 | `share-copy-local-url` | domains/share/SharePanel.tsx:154 | 待验 |  |
-| 其它 | `share-copy-token` | domains/share/SharePanel.tsx:249 | 待验 |  |
-| 其它 | `share-copy-url` | domains/share/SharePanel.tsx:135 | 待验 |  |
-| 其它 | `share-empty-events` | domains/share/SharePanel.tsx:283 | 待验 |  |
+| 其它 | `share-copy-invite` | domains/share/SharePanel.tsx:153 | 待验 |  |
+| 其它 | `share-copy-token` | domains/share/SharePanel.tsx:240 | 待验 |  |
+| 其它 | `share-copy-url` | domains/share/SharePanel.tsx:138 | 待验 |  |
+| 其它 | `share-empty-events` | domains/share/SharePanel.tsx:278 | 待验 |  |
 | 其它 | `share-error` | domains/share/SharePanel.tsx:69 | 待验 |  |
-| 其它 | `share-firewall-go-settings` | domains/share/SharePanel.tsx:209 | 待验 |  |
+| 其它 | `share-firewall-go-settings` | domains/share/SharePanel.tsx:192 | 待验 |  |
 | 其它 | `share-go-settings` | domains/share/SharePanel.tsx:112 | 待验 |  |
-| 其它 | `share-refresh-events` | domains/share/SharePanel.tsx:276 | 待验 |  |
+| 其它 | `share-refresh-events` | domains/share/SharePanel.tsx:271 | 待验 |  |
 | 其它 | `share-retry` | domains/share/SharePanel.tsx:78 | 待验 |  |
-| 其它 | `share-rotate-token` | domains/share/SharePanel.tsx:229 | 待验 |  |
-| 其它 | `share-settings-action-error` | components/ShareSettings.tsx:127 | 待验 |  |
-| 其它 | `share-settings-copy-invite` | components/ShareSettings.tsx:254 | 待验 |  |
-| 其它 | `share-settings-copy-local-url` | components/ShareSettings.tsx:235 | 待验 |  |
-| 其它 | `share-settings-copy-url` | components/ShareSettings.tsx:211 | 待验 |  |
-| 其它 | `share-settings-error` | components/ShareSettings.tsx:111 | 待验 |  |
-| 其它 | `share-settings-firewall` | components/ShareSettings.tsx:353 | 待验 |  |
-| 其它 | `share-settings-firewall-allow` | components/ShareSettings.tsx:369 | 待验 |  |
-| 其它 | `share-settings-port` | components/ShareSettings.tsx:160 | 待验 |  |
-| 其它 | `share-settings-retry` | components/ShareSettings.tsx:119 | 待验 |  |
-| 其它 | `share-settings-rotate` | components/ShareSettings.tsx:275 | 待验 |  |
-| 其它 | `share-settings-save` | components/ShareSettings.tsx:168 | 待验 |  |
-| 其它 | `share-settings-status` | components/ShareSettings.tsx:185 | 待验 |  |
-| 其它 | `share-settings-switch` | components/ShareSettings.tsx:193 | 待验 |  |
-| 其它 | `share-settings-token-dismiss` | components/ShareSettings.tsx:295 | 待验 |  |
-| 其它 | `share-settings-token-reveal` | components/ShareSettings.tsx:284 | 待验 |  |
+| 其它 | `share-reveal-token` | domains/share/SharePanel.tsx:231 | 待验 |  |
+| 其它 | `share-rotate-token` | domains/share/SharePanel.tsx:212 | 待验 |  |
+| 其它 | `share-settings-action-error` | components/ShareSettings.tsx:144 | 待验 |  |
+| 其它 | `share-settings-copy-invite` | components/ShareSettings.tsx:270 | 待验 |  |
+| 其它 | `share-settings-copy-token` | components/ShareSettings.tsx:326 | 待验 |  |
+| 其它 | `share-settings-copy-url` | components/ShareSettings.tsx:251 | 待验 |  |
+| 其它 | `share-settings-error` | components/ShareSettings.tsx:128 | 待验 |  |
+| 其它 | `share-settings-firewall` | components/ShareSettings.tsx:399 | 待验 |  |
+| 其它 | `share-settings-firewall-allow` | components/ShareSettings.tsx:415 | 待验 |  |
+| 其它 | `share-settings-iface-retry` | components/ShareSettings.tsx:178 | 待验 |  |
+| 其它 | `share-settings-port` | components/ShareSettings.tsx:196 | 待验 |  |
+| 其它 | `share-settings-retry` | components/ShareSettings.tsx:136 | 待验 |  |
+| 其它 | `share-settings-reveal-token` | components/ShareSettings.tsx:294 | 待验 |  |
+| 其它 | `share-settings-rotate` | components/ShareSettings.tsx:303 | 待验 |  |
+| 其它 | `share-settings-save` | components/ShareSettings.tsx:204 | 待验 |  |
+| 其它 | `share-settings-status` | components/ShareSettings.tsx:221 | 待验 |  |
+| 其它 | `share-settings-switch` | components/ShareSettings.tsx:229 | 待验 |  |
+| 其它 | `share-settings-token-note` | components/ShareSettings.tsx:340 | 待验 |  |
+| 其它 | `share-settings-token-value` | components/ShareSettings.tsx:312 | 待验 |  |
+| 其它 | `share-settings-url` | components/ShareSettings.tsx:238 | 待验 |  |
 | 其它 | `share-status-badge` | domains/share/SharePanel.tsx:60 | 待验 |  |
-| 其它 | `share-token-dismiss` | domains/share/SharePanel.tsx:260 | 待验 |  |
-| 其它 | `share-token-reveal` | domains/share/SharePanel.tsx:238 | 待验 |  |
+| 其它 | `share-token-note` | domains/share/SharePanel.tsx:254 | 待验 |  |
+| 其它 | `share-token-value` | domains/share/SharePanel.tsx:223 | 待验 |  |
+| 其它 | `share-url` | domains/share/SharePanel.tsx:130 | 待验 |  |
 | 其它 | `tg-account-card` | components/AccountsPanel.tsx:184 | 待验 |  |
 | 其它 | `tg-accounts-banner` | components/AccountsPanel.tsx:219 | 待验 |  |
 | 其它 | `tg-accounts-banner-title` | components/AccountsPanel.tsx:221 | 待验 |  |
@@ -979,9 +985,9 @@
 | 设置 | 74 | 7 | 17 | 50 |
 | TG 插件 | 182 | 35 | 0 | 147 |
 | 下载 | 48 | 1 | 2 | 45 |
-| 外壳 | 97 | 3 | 2 | 92 |
-| 其它 | 113 | 0 | 0 | 113 |
-| **合计** | **945** | **59** | **21** | **865** |
+| 外壳 | 99 | 3 | 2 | 94 |
+| 其它 | 117 | 0 | 0 | 117 |
+| **合计** | **951** | **59** | **21** | **871** |
 
 ## 同一文件内重复的 testid
 
@@ -994,7 +1000,6 @@
 | components/media/Deck.tsx | `episode-deck-open` | 231, 300 |
 | components/media/EpisodeEditPanel.tsx | `episode-skip-preview` | 595, 603 |
 | components/media/SeriesDialog.tsx | `series-merge-merge-in-list` | 464, 498 |
-| components/MediaLibraryPanel.tsx | `media-clear-filter` | 2012, 2219 |
 | components/TgPanel.tsx | `tg-filter-cache-rule-keyword-display` | 5984, 5988 |
 | domains/download/IngestDetailSheet.tsx | `ingest-sheet-entry-kind` | 823, 830 |
 | domains/download/IngestGroupRow.tsx | `ingest-group-bytes` | 349, 356 |
@@ -1002,4 +1007,4 @@
 | shell/Sidebar.tsx | `nav-download` | 384, 395 |
 | shell/Sidebar.tsx | `nav-series` | 474, 490 |
 
-合计 **10** 处。
+合计 **9** 处。

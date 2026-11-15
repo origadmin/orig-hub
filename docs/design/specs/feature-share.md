@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-15
 decided-by: 用户（2026-11-15「1. 把共享模块做了 2. 共享的 NAVI 溢出了显示框」）
 decided-at: 2026-11-15
-landed-in: download-engine/crates/orig-daemon/src/{share,routes,state,main}.rs；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md
+landed-in: download-engine/crates/orig-daemon/src/{share,zip_stream,share_page.html,routes,state,main}.rs；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md
 superseded-by: —
 scope: M5 局域网只读共享服务（服务级两级启用）；不含 M6/BUG-303「共享目标」粒度（库/剧集/标签/条目集各自独立开关·令牌·二维码·有效期）
 enforced-by: 改任何 /api/share/* 或 /s/* 端点前先对齐本文件 §4 / §6 / §7
@@ -32,8 +32,8 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 二级（本轮范围） | 共享页关闭态 onboarding 卡 →「去设置开启共享服务」 | 同 TG 未启用态范式（`09-revision §4`） |
 | 二级（启用态） | 服务地址 + 复制、访问链接（含令牌）+ 复制、网卡/端口、入站放行读数、令牌显隐 + 重置、访问记录 | `05-ui-wireframes.md §5` 启用态线框（只读展示，无停用/刷新控件） |
 | 前端 api | `tauri-shell/src/api/share.ts` | 唯一出口，经 `daemonBase()`；不硬编码端口 |
-| 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`POST /api/share/token/rotate`、`GET /api/share/access-events`、`POST /api/share/invite`、`POST /api/share/firewall/allow` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
-| 后端只读面 | `GET /s/`（访客页面）、`GET /s/browse?path=`（JSON）、`GET/HEAD /s/items/:id/raw` | **独立 listener**：绑用户显式选择的网卡 IP（供局域网）+ 另绑 `127.0.0.1`（回环，仅本机可达，非网卡暴露） |
+| 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`GET /api/share/token`、`POST /api/share/token/rotate`、`GET /api/share/access-events`、`POST /api/share/invite`、`POST /api/share/firewall/allow` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
+| 后端只读面 | `GET /s/`（访客站点）、`GET /s/browse?view=&q=&page=&page_size=&series=`（JSON）、`GET /s/series/:id/zip`（整部剧打包）、`GET/HEAD /s/items/:id/raw` | **独立 listener**：只绑用户显式选择的网卡 IP —— **一个服务一个地址**（BUG-1026） |
 | 鉴权 | `Authorization: Bearer <share_token>` 或 `?token=` | 无/错令牌：**接口**一律 401，**浏览器**拿到令牌输入页（不是空白 401，BUG-1023）；均不泄露条目是否存在 |
 | 局域网可达 | 端口监听 **且** Windows 入站放行 | 判决真源 `status.firewall`（`not_needed`/`allowed`/`denied`/`failed`/`unsupported`），不看「配置里写了什么」 |
 | 投递 | 复用 `orig_media::routes::serve_local_file` | Range/206/ETag/MIME/背压全部同源（§5 代码层约束 D5） |
@@ -59,12 +59,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | # | 显示项 | 数据来源 | 显示 / 隐藏条件 | 空 / 异常态 |
 |---|---|---|---|---|
 | 1 | 服务总开关 | `/api/share/status.enabled` | **唯一控制面在设置·共享**（Switch）；共享页仅只读展示启用态徽标，不渲染开关/停用/刷新 | daemon 不可达 → 禁用开关 + 明确错误提示，不假装「关」 |
-| 2 | 服务地址 `lan_url` | `status.lan_url` | 仅 `enabled=true` 时显示 | `null` 时不渲染空串；指向**访客页面** `/s/`（打开即有画面，不是 JSON 接口） |
-| 2b | 本机地址 `local_url` | `status.local_url` | 仅 `enabled=true` 时显示（回环 127.0.0.1） | `null` 时不渲染空串；与 `lan_url` 并列，附「只绑回环、不对局域网暴露」说明 |
+| 2 | 服务地址 `url` | `status.url` | 仅 `enabled=true` 时显示 | `null` 时不渲染空串；指向**访客页面** `/s/`（打开即有画面，不是 JSON 接口）。**只有一个地址**：本机与局域网用同一个（BUG-1026） |
 | 2c | 访问链接（含令牌） | `POST /api/share/invite` | 仅 `enabled=true` 时渲染「复制访问链接」；点击才取一次 | 未监听 → 409，按钮不得复制出空白地址 |
 | 2d | 入站放行读数 | `status.firewall.state/rule/port` | 仅 `enabled=true` 时显示一行结论 | `denied`/`failed` 才给「放行入站」动作（会弹一次 UAC）；原始原因折叠在「详情」里 |
 | 3 | 网卡 / 端口 | `status.listener` + `config.bind_interface/port` | 常显（未启用时显示待生效值） | 无网卡 → 显示「未选择」，不许默认 0.0.0.0 |
-| 4 | 访问令牌 | `/api/share/token/rotate` 回显一次；`status` 只给掩码 | 掩码常显；完整令牌**仅在 rotate 当次**显示 | 绝不把完整令牌写进 status/日志 |
+| 4 | 访问令牌 | `GET /api/share/token`（只读）+ `POST /api/share/token/rotate`（换新）；`status` 只给掩码 | 掩码常显；点「显示令牌」在同一元素里换成完整值，再点收起 | 读令牌**不改变**令牌；`status` 永不含完整值（防误渲染/误写日志）。BUG-1027：看不见自己的令牌只能靠重置，而重置会让已发出的令牌全部失效 |
 | 5 | 访问记录 | `GET /api/share/access-events?limit=100` | 启用态表格；无记录显示空态文案 | 空数组 ≠ 报错 |
 | 6 | 关闭态 onboarding | `enabled=false` | 共享域整页一张卡 + 「去设置开启」跳转 | 不渲染任何假开关 |
 | 7 | 停用二次确认 | 用户在**设置·共享**关闭总开关 | 弹窗，遵循 `dialog.md`（禁止点击遮罩关闭） | 取消不改变状态；共享页不再提供停用入口（避免与设置开关重复控制同一布尔态） |
@@ -86,9 +85,10 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 | 方法 / 路径 | 响应 / 语义 |
 |---|---|
-| `GET /api/share/status` | `{enabled, listener, lan_url, local_url, firewall, last_enabled_at, token_last_rotated_at, active_connections}`（`04-api-contracts §6.1`）；`firewall` 仅监听时有值 |
+| `GET /api/share/status` | `{enabled, listener, url, firewall, last_enabled_at, token_last_rotated_at, token_mask, active_connections}`（`04-api-contracts §6.1`）；`firewall` 仅监听时有值；**只有一个 `url`**（BUG-1026） |
 | `GET /api/share/config` | `{bind_interface, port, allowed_roots}` |
 | `PUT /api/share/config` | 写入后不自动启用；`enabled:true` **必须同时**带 interface 与 port，缺失 → 400（杜绝默认 0.0.0.0）。停用 → 立即关闭监听 |
+| `GET /api/share/token` | `{token}`：**只读**读取完整令牌（BUG-1027）。读它不改变令牌；管理面已在环回 + 主 token 鉴权之后 |
 | `POST /api/share/token/rotate` | `{token}` 仅完整回显一次；旧令牌立即失效 |
 | `GET /api/share/access-events?limit=100` | 时间 / IP / 路径 / 结果（200 或 401） |
 | `POST /api/share/invite` | `{url}` = `http://<网卡IP>:<port>/s/?token=<令牌>`；未监听 → 409。**唯一**回显完整令牌的只读出口（status 永远只有掩码），且必须由用户主动索取 |
@@ -98,10 +98,20 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 | 方法 / 路径 | 语义 |
 |---|---|
-| `GET /s`、`GET /s/` | **访客页面**（自包含 HTML，无外链、无数据）：未授权时是令牌输入框，授权后由页面自己拉 `/s/browse` 渲染列表 |
-| `GET /s/browse?path=` | 浏览允许根内的目录与可播条目（JSON，不含设置/任务/TG 信息） |
+| `GET /s`、`GET /s/` | **访客站点**（自包含 HTML，无外链、无数据）：未授权时是令牌输入框，授权后由页面自己拉 `/s/browse` 渲染 |
+| `GET /s/browse?view=series&q=&page=&page_size=` | 剧集分页 + 按剧名搜索（默认视图）。返回 `{view,total,pages,page,page_size,series[]}` |
+| `GET /s/browse?view=items&series=<id>&q=&page=&page_size=` | 条目分页；带 `series` 时是该剧的**分集**（按季/集号正序，SQL 排序），返回 `{...,entries[]}` |
+| `GET /s/series/:id/zip` | 整部剧**一个文件**下载：流式 ZIP（store，无压缩、不落临时文件），只打包磁盘上真有字节的分集 |
 | `GET` / `HEAD` `/s/items/:id/raw` | 文件投递，复用 `serve_local_file` 同一函数 |
 | 其它方法 | 405；越出 `allowed_roots` → 404 |
+
+**访客站的四件能力（BUG-1025）**：分页（服务端 `total`/`pages`，不是「取 500 条再糊」）、
+搜索（剧名 / 条目标题）、按剧集浏览（剧集墙 → 分集）、打包下载（整部剧一个 zip）。
+页面里不得再出现「前 N 项」这类自我免责文案 —— 那是分页缺失的产物。
+
+**打包下载为什么是 ZIP 不是 `.ohc`**：`.ohc` 是零字节复制的**虚拟索引**（`docs/standards/ohc-format.md`
+铁律③：禁止物理拼接），落到访客机器上是一份不能播的 JSON。要让对方拿到一个能解开的单文件，
+只有容器化打包一条路；媒体字节已压缩，故用 store 模式（不 deflate，不烧 CPU）。
 
 - 认证 middleware：`Bearer` 或 `?token=`；失败时**按请求方类型分流**——
   `Accept: text/html` 的浏览器拿到页面（令牌输入框，状态 200），
@@ -110,13 +120,14 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
   避免「旧链接/手输地址」变成一屏 JSON 或空白 401（BUG-1023）。
 - `allowed_roots` 默认 `["library"]`，路径解析走 `cache::resolve_managed_path`（BUG-323 边界守卫），
   绝不接收调用方传来的绝对路径。
-- `status.lan_url = http://<选定网卡IP>:<port>/s/`（访客页面，供局域网设备访问），
-  `status.local_url = http://127.0.0.1:<port>/s/`（回环，供本机验证）。
-  **两者都必须指向页面**：指向 JSON 接口等于发给对方一个打开就报错的地址（BUG-1023 的成因）。
-- 首次启动时 `ShareState::new()` 会在内存里生成令牌但不回显；用户通过
-  `POST /api/share/token/rotate` 获取**唯一一次**完整值，或点「复制访问链接」由
-  `POST /api/share/invite` 现场拼出带令牌地址。UI 必须把这一条讲清楚，
-  否则「服务开着却拿不到令牌」是不可用的假完成态。
+- `status.url = http://<选定网卡IP>:<port>/s/`（**唯一**地址，本机与局域网共用）。
+  它必须指向**页面**：指向 JSON 接口等于发给对方一个打开就报错的地址（BUG-1023 的成因）。
+  BUG-1026：不再额外绑 `127.0.0.1` 并对外给第二地址 —— 192.168.x.x 对本机同样可达，
+  两个地址不带来任何可达性，只制造「到底该把哪个发给别人」的歧义。
+- 首次启动时 `ShareState::new()` 会在内存里生成令牌但不回显；用户随时可通过
+  `GET /api/share/token` 读取完整值（BUG-1027，只读不换新），或点「复制访问链接」由
+  `POST /api/share/invite` 现场拼出带令牌地址。「重置令牌」是另一件事：换新 + 旧值立即失效。
+  UI 必须把「看」与「换」讲成两件事，否则用户只能在「看不见」和「让所有人失效」之间选。
 
 ### 4.3 持久化
 
@@ -152,24 +163,32 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 ## 7. 验收判据
 
 1. `cargo check --workspace`（engine）与 `npx tsc --noEmit`（shell）零错误。
-2. 默认 `GET /api/share/status` → `enabled=false`、`listener=null`、`lan_url=null`。
+2. 默认 `GET /api/share/status` → `enabled=false`、`listener=null`、`url=null`。
 3. `PUT /api/share/config {"enabled":true}` 缺 interface/port → 400，且不产生监听。
-4. 完整配置启用 → `netstat` 可见 LISTENING 于所选网卡 IP **且** `127.0.0.1`（回环）；停用 → 立即全部消失。
+4. 完整配置启用 → `netstat` 可见 LISTENING 于所选网卡 IP（且**只有**这一个绑定）；停用 → 立即消失。`status` 只有一个 `url`，不含 `lan_url`/`local_url`（BUG-1026）。
 5. 无/错令牌访问 `/s/browse` 与 `/s/items/1/raw` → 401；正确令牌 → 200 且 Range 206 语义正确。
 6. `POST` 到 `/s/*` → 405；`path` 越出 allowed_roots → 404。
 7. rotate 后旧令牌 401、新令牌 200；`status` 永不含完整令牌。
-8. 浏览器（`Accept: text/html`）打开 `lan_url`：**无令牌也有画面**（令牌输入框 + 可读文案），
+7b. `GET /api/share/token` 返回的完整值与 `share.json` 同源，且**读它不改变**令牌（读两次值相同、
+    读前发出的链接仍然 200）；`status.token_mask` 仍是掩码（BUG-1027）。
+7c. `/s/browse?view=series&page=2&page_size=10` 的 `total`/`pages` 与实际条目数一致；
+    `view=items&series=<id>` 按集号正序且分页正确；`/s/series/<id>/zip` 产出可被标准库读回的 zip，
+    条目数 = 该剧有字节的分集数（BUG-1025）。
+8. 浏览器（`Accept: text/html`）打开 `status.url`：**无令牌也有画面**（令牌输入框 + 可读文案），
    带令牌直接进列表，错令牌退回表单并提示——空白 401 即为 FAIL（BUG-1023）。
    浏览器式访问 `/s/browse` → 302 到 `/s/`；接口式（`Accept: application/json`）无令牌仍 401。
 9. `POST /api/share/invite` 回的链接能直接打开条目列表；令牌为 32 位且与 `share.json` 同源。
 10. `status.firewall.state` 必在受控集合内，且 `not_needed`/`allowed` 之外必须带可执行修复动作
     （`share-settings-firewall-allow`）；门禁 `verify/verify_share_open.cjs` 全绿。
-8. 开/关控制**唯一**在设置·共享（Switch）；共享页仅只读展示（状态徽标 + 地址 + 令牌 + 记录），无开关/停用/刷新；关闭态无假控件；停用/重置走二次确认（设置内）。
-9. dev 5180 真渲染：把窗口压短，激活「共享」仍完整可见（§6.3 反向证伪必须 FAIL+exit1）。
-10. 门禁按 `gate-scope.md §1` 变更范围选择；新增 `data-testid` 已登记 `ui-entries.md`。
+11. 开/关控制**唯一**在设置·共享（Switch）；共享页仅只读展示（状态徽标 + 地址 + 令牌 + 记录），无开关/停用/刷新；关闭态无假控件；停用/重置走二次确认（设置内）。
+12. dev 5180 真渲染：把窗口压短，激活「共享」仍完整可见（§6.3 反向证伪必须 FAIL+exit1）。
+13. 门禁按 `gate-scope.md §1` 变更范围选择；新增 `data-testid` 已登记 `ui-entries.md`。
 
 ## 8. 变更记录
 
+- 2026-11-15（第二轮）：访客页从「一屏平铺列表」升级为可用站点 —— 分页 / 搜索 / 按剧集浏览 /
+  整部剧打包下载（流式 ZIP，`zip_stream.rs`）；地址收敛为**一个** `url`（删 `lan_url`/`local_url`
+  双地址与回环监听）；新增 `GET /api/share/token` 只读读取完整令牌（BUG-1025/1026/1027）。
 - 2026-11-15：建档并落地 M5 服务级共享（规格前置）。依据 `04-api-contracts.md §6` /
   `05-ui-wireframes.md §5` / `09-revision §4` / D12=A。同批修 BUG-1012 侧栏复报（§6.3）。
   M6 目标级（每个目标独立令牌/二维码/有效期）仍归 BUG-303，不在本轮。
