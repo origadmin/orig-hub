@@ -8492,8 +8492,29 @@ impl Store {
     /// 墓碑（见 `migrate` 触发器注释），**带键墓碑必须活过剪枝** —— 否则「删了又回来」。
     /// 这条走**用户显式**路径，把带键墓碑一并清掉才是对的。
     pub async fn delete_series_explicit(&self, id: i64) -> libsql::Result<()> {
-        // 必须在删行**之前**读 `source_key`：删完就查不到了。
+        // 必须在删行**之前**读 `source_key` 与分集条目 id：删完就查不到了。
         let key = self.series_source_key(id).await?;
+        // BUG-475 / BUG-1019：无论剧集自身有无 source_key，都按「每个分集条目的内容键」
+        // `item:{item_id}` 写剧集级封禁。本地 / 导入 / 手工剧集（`source_key = NULL`）
+        // 此前**无封禁**：进程重启后 monitor 重跑归档（`reconcile_unfiled_items` →
+        // `file_items_into_series`）会把孤儿条目按 `item:{item_id}` 重新归集回一部剧
+        // （「删了又回来，像病毒」；用户复报：删除后重开 APP 仍出现）。
+        // `file_items_into_series` 的本地分支（key = `item:{item_id}`）落库前已查
+        // `is_series_removed`，命中即放弃重建，底层 `media_item` 保持未归档态
+        // （用户删剧语义优先）。带 source_key 的剧集（TG 自动成剧等）按原键封禁，
+        // 这里额外按 `item:{id}` 补一道同样无害——其条目走非 item 键，永不命中。
+        let item_ids = {
+            let stmt = self
+                .conn
+                .prepare("SELECT item_id FROM media_episode WHERE series_id = ?1")
+                .await?;
+            let mut rows = stmt.query(params![id]).await?;
+            let mut v = Vec::new();
+            while let Some(r) = rows.next().await? {
+                v.push(r.get::<i64>(0)?);
+            }
+            v
+        };
         self.delete_series(id).await?;
         self.conn
             .execute(
@@ -8501,11 +8522,11 @@ impl Store {
                 params![id],
             )
             .await?;
+        for iid in &item_ids {
+            self.mark_series_removed(&format!("item:{iid}")).await?;
+        }
         if let Some(k) = key {
-            // BUG-475：先写**剧集级**删除封禁（借 `&k`，不移动），压住自动路径按此键重建
-            //（「删了又回来，像病毒」的根因）。剧集级封禁与分集墓碑分属两表，必须**留下**
-            // 才压得住 monitor 重启后的自动重建。下面清掉的是分集墓碑（用户删的是整部剧，
-            // 负向记录完成使命）。
+            // 带 source_key 的剧集（TG 自动成剧等）按原键封禁，保持既有语义。
             self.mark_series_removed(&k).await?;
             self.conn
                 .execute(
@@ -13377,6 +13398,43 @@ mod tests {
             s.find_series_by_source_key(&key).await.unwrap(),
             None,
             "BUG-475：封禁后反查仍应为空（剧集未复活）"
+        );
+    }
+
+    /// 回归（BUG-1019）：手工 / 本地 / 导入剧集（`source_key = NULL`）被用户显式删除后，
+    /// 进程重启 + monitor 重跑归档必须**不复活** —— 旧实现只在 `source_key` 非空时才写封禁，
+    /// `item:{item_id}` 退化键无人封禁，孤儿条目被重新归集回一部剧
+    /// （「删了又回来，像病毒」；用户复报：删除后重开 APP 仍出现）。
+    #[tokio::test]
+    async fn null_source_key_series_stays_deleted_after_reconcile() {
+        let s = Store::open(tmp_db("null_key_series_ban")).await.unwrap();
+        // 手工剧集：无 source_key（create_series 第 5 参传 None）。
+        let id = s
+            .upsert_media_item("local", "D:/y/b.mp4", "b", "video", Some("D:/y/b.mp4"), None, None, None)
+            .await
+            .unwrap();
+        let sid = s
+            .create_series("Manual", None, "series", None, None)
+            .await
+            .unwrap();
+        s.add_episode(sid, id, 1, 1).await.unwrap();
+
+        // 前置：手工剧集无 source_key。
+        assert!(
+            s.series_source_key(sid).await.unwrap().is_none(),
+            "前置：手工剧集 source_key 应为 NULL"
+        );
+
+        s.delete_series_explicit(sid).await.unwrap();
+        assert!(!series_exists(&s, sid).await, "剧集应已被删");
+
+        // 重启后 reconcile 孤儿条目：必须不重建（BUG-1019 修复点）。
+        let (created, attached) = s.file_items_into_series(&[id]).await.unwrap();
+        assert_eq!(created, 0, "BUG-1019：NULL 源键剧集删除后不得被自动重建");
+        assert_eq!(attached, 0);
+        assert!(
+            s.is_series_removed(&format!("item:{id}")).await.unwrap(),
+            "BUG-1019：删剧必须按 item:{id} 写封禁"
         );
     }
 
