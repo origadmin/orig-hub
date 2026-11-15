@@ -263,7 +263,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
         </button>
       )}
 
-      <nav className="min-h-0 flex-1 space-y-0.5 overflow-hidden px-2">
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-2">
         {/* ── 文件树（BUG-306 / D19-②：「管理」组标签删除 —— 文件就是管理顶层）─── */}
         <div>
           {collapsed ? (
@@ -586,7 +586,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
       {/* 设置：沉底（BUG-306 / D19-⑧）—— 常驻侧栏底部、与上方导航分区，
           不随导航内容滚动。`mt-auto` 保证即使上方导航很短也贴底；
           `gap-2.5` 与「文件 / 下载」父行图标—标题间距一致（修复原 TG/分享/设置缺 gap 的不一致）。 */}
-      <div className="mt-auto border-t border-border-subtle px-2 py-2">
+      <div className="mt-auto shrink-0 border-t border-border-subtle px-2 py-2">
         <button
           onClick={() => onNavigate('settings', { section: 'downloads' })}
           title={t('nav.settings')}
