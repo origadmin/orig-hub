@@ -71,7 +71,7 @@ const CHECKS = [
   },
   {
     id: 'C2',
-    name: '循环优先于 autoPlayNext：段间 nextUp 分支为 (autoPlayNext || loopMode)',
+    name: '多选段间推进：nextUp 分支为 (autoPlayNext || loopMode)（非多选已在 sequenceLength<=1 分支 return）',
     test: (f) => /if \(nextUp && \(autoPlayNext \|\| loopMode\)\)/.test(code(REL.vp, f)),
   },
   {
@@ -84,17 +84,22 @@ const CHECKS = [
   },
   {
     id: 'C4',
-    name: '序列真源 = 同类可播链，长度传给播放器；replayNonce 强制重挂载；末尾 onEnded 回链首',
+    name: '循环粒度 = 多选播放信号 continuous（非浏览链长度）；回绕目标 = 同类可播链；replayNonce 强制重挂载',
     test: (f) => {
       const s = code(REL.mv, f)
       return /group\.filter\(\(i\) => i\.hasBytes !== false\)/.test(s)
-        && /sequenceLength=\{playChain\.length\}/.test(s)
+        && /sequenceLength=\{continuous \? playChain\.length : 1\}/.test(s)
         && /onEnded=\{onSequenceEnd\}/.test(s)
         && /if \(first && String\(first\.key\) !== curKey\) goTo\(first\)/.test(s)
         && /playChain\.length <= 1\) return/.test(s)
         && /setReplayNonce/.test(s)
         && /:\$\{replayNonce\}/.test(s)
     },
+  },
+  {
+    id: 'C14',
+    name: '不得拿范围长度冒充「多选播放」（BUG-1036：点单个剧集卡片会扩容成整部可播链）',
+    test: (f) => !/sequenceLength=\{playChain\.length\}/.test(code(REL.mv, f)),
   },
   {
     id: 'C5',
@@ -263,11 +268,11 @@ const MUTATIONS = [
     mustRed: ['C2'],
   },
   {
-    name: 'M4 序列真源退回 items.length',
+    name: 'M4 循环粒度判据退回「同类可播链长度」（BUG-1036 复现：非多选播完跳下一集）',
     rel: REL.mv,
-    from: 'sequenceLength={playChain.length}',
-    to: 'sequenceLength={items.length}',
-    mustRed: ['C4'],
+    from: 'sequenceLength={continuous ? playChain.length : 1}',
+    to: 'sequenceLength={playChain.length}',
+    mustRed: ['C4', 'C14'],
   },
   {
     name: 'M5 合集单段不再原生循环',

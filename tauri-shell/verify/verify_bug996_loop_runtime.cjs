@@ -12,9 +12,14 @@
  * 不在 dev 栈时打印 SKIP 并 exit 0（GUI 终验交用户双击 `bin/orig-hub.exe`）。
  *
  * 场景：
- *   A `items=1, index=0`          单条开循环 ⇒ 回本条 currentTime≈0 且 paused=false
- *   B `items=2, index=1`          多选末尾开循环 ⇒ 回绕后真实 <video> src 变链首、paused=false
- *   C `items=2, index=0`          多选首条开循环 ⇒ 段间推进到 index=1 且 paused=false
+ *   A `items=1, index=0, continuous 缺省`          非多选开循环 ⇒ 回本条 currentTime≈0 且 paused=false、index 不变
+ *   B `items=2, index=1, continuous: true`          多选末尾开循环 ⇒ 回绕后真实 <video> src 变链首、index 回 0、paused=false
+ *   C `items=2, index=0, continuous: true`          多选首条开循环 ⇒ 段间推进到 index=1 且 paused=false
+ *   D `items=2, index=0, continuous 缺省`           非多选（但浏览范围 2 条）开循环 ⇒ **留在本条**：
+ *                                                   index 仍 0、src 不变、paused=false（BUG-1036 判据）
+ *
+ * BUG-1036：多选必须**显式**传 `continuous: true`。旧脚本用 `items.length` 冒充「多选」，
+ * 正是本次事故的同一类错误（判据读「范围多大」而不是「本次怎么进来的」）。
  *
  * 关键：选择器必须排除隐藏的下一集预载 `<video data-testid="next-episode-preload">`，
  * 否则会选错元素把「回绕后正在播」误判成「停住」。
@@ -47,10 +52,13 @@ const item = (id) => ({
   seriesId: null,
 })
 
-async function openScenario(page, ids, index, openLoop) {
+async function openScenario(page, ids, index, openLoop, continuous) {
   await page.evaluate(
-    ({ items, idx }) => window.__origStore.getState().openViewer({ items, index: idx, title: 'loop probe' }),
-    { items: ids.map(item), idx: index },
+    ({ items, idx, cont }) => window.__origStore.getState().openViewer({
+      items, index: idx, title: 'loop probe',
+      ...(cont ? { continuous: true } : {}),
+    }),
+    { items: ids.map(item), idx: index, cont: Boolean(continuous) },
   )
   await page.waitForFunction(
     (sel) => {
@@ -166,9 +174,11 @@ function run() {
       process.exit(0)
     }
     const scenarios = [
-      { label: 'A single (items=1, index=0)', ids: [IDS[0]], index: 0 },
-      { label: 'B multi last (items=2, index=1)', ids: IDS, index: 1 },
-      { label: 'C multi first (items=2, index=0)', ids: IDS, index: 0 },
+      // BUG-1036：多选 = `continuous: true`（真信号）；`items.length` 不是判据。
+      { label: 'A single (items=1, index=0)', ids: [IDS[0]], index: 0, continuous: false, expectIndex: 0, expectSrcChange: false },
+      { label: 'B multi last (items=2, index=1, continuous)', ids: IDS, index: 1, continuous: true, expectIndex: 0, expectSrcChange: true },
+      { label: 'C multi first (items=2, index=0, continuous)', ids: IDS, index: 0, continuous: true, expectIndex: 1, expectSrcChange: true },
+      { label: 'D non-multi with wide range (items=2, index=0, no continuous)', ids: IDS, index: 0, continuous: false, expectIndex: 0, expectSrcChange: false },
     ]
     const failed = []
     try {
@@ -177,14 +187,22 @@ function run() {
         const page = await browser.newPage()
         await page.goto(APP)
         await page.waitForFunction(() => !!window.__origStore, { timeout: 30000, intervalMs: 200 })
-        const opened = await openScenario(page, sc.ids, sc.index, openLoop)
+        const opened = await openScenario(page, sc.ids, sc.index, openLoop, sc.continuous)
         console.log('opened:', JSON.stringify(opened))
         const res = await playToEnd(page)
         console.log('playToEnd:', JSON.stringify(res))
         const errs = (await page.consoleErrors()).filter((x) => !x.includes('favicon'))
         console.log('consoleErrors:', errs.length, JSON.stringify([...new Set(errs)].slice(0, 2)))
+        // BUG-1036：判据不止「续播了」——非多选还必须**留在本条**（index 不变、src 不变），
+        // 否则「循环」等于「连播」，用户看到的正是播完跳下一个视频。
+        const srcChanged = res.after.src !== res.before.src
         const okScenario = res.ended && res.resumed && errs.length === 0
-        console.log(`${okScenario ? 'ok  ' : 'FAIL'} ${sc.label} — ended=${res.ended} resumed=${res.resumed} errs=${errs.length}`)
+          && res.after.index === sc.expectIndex
+          && srcChanged === sc.expectSrcChange
+        console.log(
+          `${okScenario ? 'ok  ' : 'FAIL'} ${sc.label} — ended=${res.ended} resumed=${res.resumed} ` +
+          `index=${res.after.index}(want ${sc.expectIndex}) srcChanged=${srcChanged}(want ${sc.expectSrcChange}) errs=${errs.length}`,
+        )
         if (!okScenario) failed.push(sc.label)
       }
     } finally {
