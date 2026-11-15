@@ -16,6 +16,8 @@ export interface ShareStatus {
   enabled: boolean
   listener: { ip: string; port: number } | null
   lan_url: string | null
+  /** 回环地址（127.0.0.1）；本机验证用，不暴露到局域网。监听成功才有值。 */
+  local_url: string | null
   last_enabled_at: number | null
   token_last_rotated_at: number | null
   /** 掩码；完整令牌永不出现在 status 里。 */

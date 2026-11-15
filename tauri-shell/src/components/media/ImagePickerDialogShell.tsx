@@ -45,8 +45,7 @@ export function ImagePickerDialogShell(props: {
       closeAriaLabel={t('media.lightbox.close')}
       closeAliases={['image-picker-close']}
       overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
-      shellClassName="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface p-4"
-      footer={footer}
+      shellClassName="relative flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface p-4 shadow-2xl"
     >
       <div className="mb-2 flex items-center justify-between pr-10">
         <div className="min-w-0">
@@ -55,6 +54,8 @@ export function ImagePickerDialogShell(props: {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      {/* 动作区必须画在面板内（DialogShell 不再提供面板外的 footer 插槽）。 */}
+      <div className="mt-3 flex items-center justify-between gap-2">{footer}</div>
     </DialogShell>
   )
 }

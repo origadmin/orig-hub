@@ -1260,6 +1260,8 @@
   "share.lastEnabledAt": "Last enabled",
   "share.listener": "Listener",
   "share.loading": "Reading sharing status…",
+  "share.localUrl": "Local address",
+  "share.localUrlHint": "Open this address on this same computer to verify sharing works; it binds loopback only and is not exposed to the LAN.",
   "share.noInterface": "No interface selected",
   "share.noInterfaceOption": "No usable network interface",
   "share.off": "Off",

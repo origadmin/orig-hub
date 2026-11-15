@@ -35,6 +35,7 @@ export function ShareSettings() {
   const [localError, setLocalError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<'stop' | 'rotate' | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copiedLocal, setCopiedLocal] = useState(false)
 
   useEffect(() => {
     void listShareInterfaces().then(setInterfaces).catch(() => setInterfaces([]))
@@ -213,9 +214,31 @@ export function ShareSettings() {
             </Button>
           </div>
         ) : null}
+        {enabled && status?.local_url ? (
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] text-muted">{t('share.localUrl')}</p>
+              <code className="mt-0.5 block truncate text-[13px] text-fg-mid">
+                {status.local_url}
+              </code>
+            </div>
+            <Button
+              variant={TONE_VARIANT.subtle}
+              size="sm"
+              onClick={async () => {
+                if (await copyToClipboard(status.local_url ?? '')) {
+                  setCopiedLocal(true)
+                  window.setTimeout(() => setCopiedLocal(false), 1600)
+                }
+              }}
+              data-testid="share-settings-copy-local-url"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+              {copiedLocal ? t('share.copied') : t('share.copy')}
+            </Button>
+          </div>
+        ) : null}
       </SectionCard>
-
-      {/* 访问令牌：掩码常显；完整值只在重置当次回显一次 */}
       <SectionCard gap="sm">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">

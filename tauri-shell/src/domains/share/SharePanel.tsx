@@ -15,18 +15,21 @@ import { copyToClipboard } from '../../lib/env'
  *
  * 与 M0 占位页的三处硬差异：
  *  1. **不再是「即将推出」**：关闭态是 onboarding（说明 + 去设置开启），
- *     启用态是真实读数（服务地址 / 网卡端口 / 令牌掩码 / 访问记录 / 停用）。
+ *     启用态是真实读数（服务地址 / 网卡端口 / 令牌掩码 / 访问记录）。
+ *     本页**只读展示**，开/关控制统一收口到设置·共享的 Switch（单一控制面，
+ *     避免与设置开关重复控制同一个 enabled 布尔态）。
  *  2. 关闭态**零假控件**：没有「开启」开关、没有目标级的假列表 —— 目标级
  *     （库/剧集/标签各自令牌、二维码、有效期）属 M6 / BUG-303，未实现就不渲染。
  *  3. 读数失败 ≠ 已关闭：daemon 不可达走明确错误态 + 重试，绝不落到 onboarding。
  *
- * 刷新模型（§5）：挂载读一次；停用 / 重置 / 刷新记录这些写或用户动作后再读；
- * 不设任何定时器。enabled 只认 `GET /api/share/status`。
+ * 刷新模型（§5）：挂载读一次；写操作（启停/改配置/rotate）成功后由
+ * `reloadAfterWrite` 自动回读，不提供手动刷新按钮（状态徽标即唯一真源）。
+ * enabled 只认 `GET /api/share/status`。
  */
 export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
   const { t } = useTranslation()
   const share = useShare()
-  const [confirm, setConfirm] = useState<'stop' | 'rotate' | null>(null)
+  const [confirm, setConfirm] = useState<'rotate' | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
 
   const copy = async (key: string, text: string) => {
@@ -56,27 +59,6 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
               <Badge variant={enabled ? 'success' : 'secondary'} data-testid="share-status-badge">
                 {enabled ? t('share.on') : t('share.off')}
               </Badge>
-            ) : null}
-            <Button
-              variant={TONE_VARIANT.subtle}
-              size="sm"
-              onClick={() => void share.reload()}
-              disabled={share.loading || share.busy}
-              data-testid="share-refresh"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-              {t('share.refresh')}
-            </Button>
-            {enabled ? (
-              <Button
-                variant={TONE_VARIANT.danger}
-                size="sm"
-                onClick={() => setConfirm('stop')}
-                disabled={share.busy}
-                data-testid="share-stop"
-              >
-                {t('share.stop')}
-              </Button>
             ) : null}
           </div>
 
@@ -156,6 +138,26 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                     </Button>
                   </div>
                 ) : null}
+                {status.local_url ? (
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[12px] text-muted">{t('share.localUrl')}</p>
+                      <code className="mt-0.5 block truncate text-[13px] text-fg-mid">
+                        {status.local_url}
+                      </code>
+                    </div>
+                    <Button
+                      variant={TONE_VARIANT.subtle}
+                      size="sm"
+                      onClick={() => void copy('local', status.local_url ?? '')}
+                      data-testid="share-copy-local-url"
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden />
+                      {copied === 'local' ? t('share.copied') : t('share.copy')}
+                    </Button>
+                  </div>
+                ) : null}
+                <SectionDesc>{t('share.localUrlHint')}</SectionDesc>
                 <div className="grid grid-cols-2 gap-3 pt-1 text-[12px]">
                   <div>
                     <p className="text-muted">{t('share.listener')}</p>
@@ -283,9 +285,7 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
           busy={share.busy}
           onCancel={() => setConfirm(null)}
           onAccept={() => {
-            const task =
-              confirm === 'stop' ? share.apply({ enabled: false }) : share.rotate()
-            void task.then((ok) => {
+            void share.rotate().then((ok) => {
               if (ok) setConfirm(null)
             })
           }}

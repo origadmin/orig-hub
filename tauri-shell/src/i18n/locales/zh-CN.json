@@ -1260,6 +1260,8 @@
   "share.lastEnabledAt": "最近开启时间",
   "share.listener": "监听地址",
   "share.loading": "正在读取共享状态…",
+  "share.localUrl": "本机地址",
+  "share.localUrlHint": "在同一台电脑上打开这个地址即可验证共享是否可用；它只绑回环，不对局域网暴露。",
   "share.noInterface": "未选择网卡",
   "share.noInterfaceOption": "没有可用的网卡",
   "share.off": "已关闭",
