@@ -1468,6 +1468,34 @@ mod tests {
         assert!(SHARE_PAGE.contains("extra.series = state.seriesId"));
     }
 
+    /// BUG-1031 结构判据：访客站里「内容」必须是**点开就能看/能播**的，
+    /// 不是只能下载的名字（旧实现把名字写成 `<a href=raw>`，点一下整页跳走，
+    /// 访客失去列表，等于「只能下载、不能浏览」）。
+    #[test]
+    fn share_page_browses_items_in_place() {
+        for needle in [
+            "id=\"viewer\"",
+            "id=\"viewer-stage\"",
+            "id=\"viewer-prev\"",
+            "id=\"viewer-next\"",
+            "id=\"viewer-download\"",
+            // 三类可预览的判据只有一个真源；其余（文档/压缩包）走下载。
+            "var PREVIEW_KINDS = { video: true, photo: true, audio: true }",
+            "function canPreview(it)",
+            "function openViewer(it)",
+            "function stepViewer(delta)",
+            "function closeViewer()",
+        ] {
+            assert!(SHARE_PAGE.contains(needle), "page must contain {needle}");
+        }
+        // 键盘翻页与关闭（对齐 APP 灯箱：Esc / ← / →）。
+        assert!(SHARE_PAGE.contains("'Escape'"));
+        assert!(SHARE_PAGE.contains("'ArrowLeft'"));
+        assert!(SHARE_PAGE.contains("'ArrowRight'"));
+        // 换分类/翻页/改搜索词必须收起浮层：否则浮层里是旧页的内容。
+        assert!(SHARE_PAGE.contains("closeViewer();\n    var url = buildUrl();"));
+    }
+
     /// BUG-1029 计数不变量：四类之和 == 散片总数（不重、不漏）。
     ///
     /// 「其他」不是 `kind = 'file'` 的字面量，而是「总数减前三类」——

@@ -112,6 +112,59 @@
   .size { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 62px; text-align: right; }
   .dl { flex: 0 0 auto; color: var(--accent); text-decoration: none; font-size: 13px; padding: 4px 6px; border-radius: 6px; }
   .dl:hover { background: var(--chip); }
+  /* 名字在可预览时是按钮（点了就地播放/放大），不可预览时仍是下载链接 —— 两者外观一致 */
+  button.name {
+    padding: 0; text-align: left; font: inherit; color: var(--fg);
+    background: transparent; border: 0; border-radius: 4px; cursor: pointer;
+  }
+  button.name:hover { color: var(--accent); text-decoration: underline; }
+  ul.rows li > button.name::after { content: '▶'; font-size: 9px; margin-left: 6px; color: var(--muted); vertical-align: 1px; }
+
+  /* 浏览浮层：能播的就地播、能看的就地放大（对齐 APP 的播放器 / 灯箱） */
+  .viewer {
+    position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .96); backdrop-filter: blur(3px);
+  }
+  .viewer .vbar {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 2;
+    display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: #fff;
+    background: linear-gradient(rgba(0, 0, 0, .72), rgba(0, 0, 0, 0));
+  }
+  .viewer .vtitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  .viewer .vmeta { flex: 0 0 auto; color: #c9cdd4; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .viewer .kind { color: #d8dce3; background: rgba(255, 255, 255, .12); border-color: transparent; }
+  .viewer .vbar .dl { color: #fff; }
+  .viewer .vbar .dl:hover { background: rgba(255, 255, 255, .16); }
+  .viewer .vclose {
+    flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border-radius: 999px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; background: rgba(255, 255, 255, .14); border: 0; font-size: 17px; line-height: 1;
+  }
+  .viewer .vclose:hover { background: rgba(255, 255, 255, .28); }
+  .viewer .stage { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 58px 64px; }
+  /* 用 object-fit 撑满可视区：不按文件原始像素显示（4K 与 480p 的观感要一致），
+     也不拉伸变形（contain 保比例，黑边可接受）。 */
+  .viewer .stage img, .viewer .stage video {
+    width: 100%; height: 100%; object-fit: contain; border-radius: 8px; background: transparent;
+  }
+  .viewer .audio-card { text-align: center; color: #fff; }
+  .viewer .audio-card .big { font-size: 42px; margin-bottom: 16px; opacity: .8; }
+  .viewer .audio-card audio { width: min(520px, 86vw); }
+  .viewer .arrow {
+    position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+    width: 44px; height: 44px; padding: 0; border-radius: 999px; border: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; background: rgba(255, 255, 255, .14); font-size: 22px; line-height: 1;
+  }
+  .viewer .arrow:hover { background: rgba(255, 255, 255, .28); }
+  .viewer .arrow.left { left: 10px; }
+  .viewer .arrow.right { right: 10px; }
+  body.locked { overflow: hidden; }
+  @media (max-width: 560px) {
+    .viewer .stage { padding: 52px 12px; }
+    .viewer .arrow { width: 36px; height: 36px; font-size: 18px; }
+    .viewer .vmeta { display: none; }
+  }
 
   /* 分页 */
   .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 18px 0 0; }
@@ -175,6 +228,20 @@
     <p class="foot"><a id="switch-token" href="#">换一个令牌</a></p>
   </section>
 </main>
+
+<!-- 浏览浮层：点条目就地打开，翻上一个 / 下一个，Esc 关 -->
+<div id="viewer" class="viewer" hidden>
+  <div class="vbar">
+    <span id="viewer-kind" class="kind"></span>
+    <span id="viewer-title" class="vtitle"></span>
+    <span id="viewer-meta" class="vmeta"></span>
+    <a id="viewer-download" class="dl" href="#" download>下载</a>
+    <button id="viewer-close" class="vclose" type="button" aria-label="关闭">✕</button>
+  </div>
+  <button id="viewer-prev" class="arrow left" type="button" aria-label="上一个">‹</button>
+  <div id="viewer-stage" class="stage"></div>
+  <button id="viewer-next" class="arrow right" type="button" aria-label="下一个">›</button>
+</div>
 <script>
 (function () {
   var KEY = 'orighub-share-token';
@@ -208,12 +275,22 @@
   var searchInput = document.getElementById('search-input');
   var searchClear = document.getElementById('search-clear');
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.tabs .tab'));
+  var viewer = document.getElementById('viewer');
+  var viewerKind = document.getElementById('viewer-kind');
+  var viewerTitle = document.getElementById('viewer-title');
+  var viewerMeta = document.getElementById('viewer-meta');
+  var viewerDownload = document.getElementById('viewer-download');
+  var viewerClose = document.getElementById('viewer-close');
+  var viewerPrev = document.getElementById('viewer-prev');
+  var viewerNext = document.getElementById('viewer-next');
+  var viewerStage = document.getElementById('viewer-stage');
 
   // 页面状态：分类 + 剧集 + 搜索 + 页码，别处不再另立一份。
   // `cat` = 哪个分类（series / video / photo / audio / file）；
   // `seriesId` 非空 = 正在某部剧里看分集 —— 分集属于「剧集」这一个分类，
   // 不与文件分类叠加，所以同一份内容只会出现在一个分类里（BUG-1029）。
-  var state = { cat: 'series', seriesId: null, seriesTitle: '', q: '', page: 1, settled: false };
+  // `entries` = 当前页的条目（浮层翻上一个/下一个要用，不能只靠 DOM）。
+  var state = { cat: 'series', seriesId: null, seriesTitle: '', q: '', page: 1, settled: false, entries: [] };
 
   function showGate(withError) {
     app.hidden = true;
@@ -257,6 +334,118 @@
     return parts.join('&');
   }
 
+  // ---- 浏览浮层（对齐 APP：图片是灯箱、视频/音频就地播）----
+  // 只有浏览器能直接渲染的三类可预览；其余（文档 / 压缩包等）点了就是下载。
+  var PREVIEW_KINDS = { video: true, photo: true, audio: true };
+  var viewing = { list: [], index: 0 };
+
+  function canPreview(it) {
+    return !!(it && PREVIEW_KINDS[it.kind]);
+  }
+
+  /** 翻页范围 = **当前页里能预览的那些**（与 APP 灯箱一致：只在可播/可看的集合里走）。 */
+  function openViewer(it) {
+    if (!canPreview(it)) return;
+    var list = (state.entries || []).filter(canPreview);
+    var idx = list.indexOf(it);
+    if (idx < 0) { list = [it]; idx = 0; }
+    viewing.list = list;
+    viewing.index = idx;
+    viewer.hidden = false;
+    document.body.classList.add('locked');
+    paintViewer();
+  }
+
+  function stopStage() {
+    var media = viewerStage.querySelector('video, audio');
+    if (media) {
+      try { media.pause(); } catch (e) {}
+      // 清 src 才能真的停止缓冲：只 pause 会让后台继续拉字节。
+      media.removeAttribute('src');
+      if (media.load) { try { media.load(); } catch (e) {} }
+    }
+    viewerStage.textContent = '';
+  }
+
+  function paintViewer() {
+    var it = viewing.list[viewing.index];
+    if (!it) { closeViewer(); return; }
+    viewerKind.textContent = KIND_LABEL[it.kind] || '文件';
+    viewerTitle.textContent = it.title || ('#' + it.id);
+    var bits = [];
+    var dur = humanDuration(it.duration);
+    if (dur) bits.push(dur);
+    var size = humanSize(it.size);
+    if (size) bits.push(size);
+    viewerMeta.textContent = bits.join(' · ');
+    viewerDownload.href = itemHref(it);
+    viewerDownload.setAttribute('download', '');
+    var many = viewing.list.length > 1;
+    viewerPrev.hidden = !many;
+    viewerNext.hidden = !many;
+    stopStage();
+    var src = itemHref(it);
+    if (it.kind === 'photo') {
+      var img = document.createElement('img');
+      img.alt = it.title || '';
+      img.src = src;
+      viewerStage.appendChild(img);
+      return;
+    }
+    if (it.kind === 'video') {
+      var v = document.createElement('video');
+      v.controls = true;
+      v.autoplay = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      v.src = src;
+      viewerStage.appendChild(v);
+      return;
+    }
+    var card = document.createElement('div');
+    card.className = 'audio-card';
+    var big = document.createElement('div');
+    big.className = 'big';
+    big.textContent = '♪';
+    var a = document.createElement('audio');
+    a.controls = true;
+    a.autoplay = true;
+    a.src = src;
+    card.appendChild(big);
+    card.appendChild(a);
+    viewerStage.appendChild(card);
+  }
+
+  function stepViewer(delta) {
+    if (viewing.list.length < 2) return;
+    var n = viewing.list.length;
+    viewing.index = (viewing.index + delta + n) % n;
+    paintViewer();
+  }
+
+  function closeViewer() {
+    if (viewer.hidden) return;
+    stopStage();
+    viewer.hidden = true;
+    document.body.classList.remove('locked');
+    viewing.list = [];
+    viewing.index = 0;
+  }
+
+  viewerClose.addEventListener('click', closeViewer);
+  viewerPrev.addEventListener('click', function (e) { e.stopPropagation(); stepViewer(-1); });
+  viewerNext.addEventListener('click', function (e) { e.stopPropagation(); stepViewer(1); });
+  // 点空白处关闭（点媒体本体不关）。
+  viewer.addEventListener('click', function (e) {
+    if (e.target === viewer || e.target === viewerStage) { closeViewer(); }
+  });
+  window.addEventListener('keydown', function (e) {
+    if (viewer.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeViewer(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); stepViewer(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); stepViewer(1); }
+  });
+
   function setBusy(busy) {
     loading.hidden = !busy;
     if (busy) { loadError.hidden = true; }
@@ -271,6 +460,7 @@
 
   function renderSeries(data) {
     grid.textContent = '';
+    state.entries = [];
     crumb.hidden = true;
     list.hidden = true;
     grid.hidden = data.series.length === 0;
@@ -282,6 +472,7 @@
       var card = document.createElement('button');
       card.type = 'button';
       card.className = 'serie';
+      card.setAttribute('data-series-id', s.id);
       var name = document.createElement('span');
       name.className = 'name';
       name.textContent = s.title || ('#' + s.id);
@@ -311,6 +502,7 @@
   function renderItems(data) {
     grid.hidden = true;
     list.textContent = '';
+    state.entries = data.entries || [];
     list.hidden = data.entries.length === 0;
     empty.hidden = data.entries.length !== 0;
     empty.textContent = state.q
@@ -329,6 +521,7 @@
     }
     data.entries.forEach(function (it) {
       var li = document.createElement('li');
+      li.setAttribute('data-item-id', it.id);
       if (state.seriesId && (it.season || it.episode_no)) {
         var num = document.createElement('span');
         num.className = 'num';
@@ -336,11 +529,23 @@
         li.appendChild(num);
       }
       li.appendChild(badge(KIND_LABEL[it.kind] || '文件'));
-      var a = document.createElement('a');
-      a.className = 'name';
-      a.href = itemHref(it);
-      a.textContent = it.title || ('#' + it.id);
-      li.appendChild(a);
+      // 能预览的（视频 / 图片 / 音频）名字是按钮 —— 点了就地打开，不离开这一页；
+      // 不能预览的（其他）名字仍是下载链接，点了就是下载（不给死胡同）。
+      var title;
+      if (canPreview(it)) {
+        title = document.createElement('button');
+        title.type = 'button';
+        title.className = 'name';
+        title.textContent = it.title || ('#' + it.id);
+        title.addEventListener('click', function () { openViewer(it); });
+      } else {
+        title = document.createElement('a');
+        title.className = 'name';
+        title.href = itemHref(it);
+        title.setAttribute('download', '');
+        title.textContent = it.title || ('#' + it.id);
+      }
+      li.appendChild(title);
       var extra = [];
       var dur = humanDuration(it.duration);
       if (dur) extra.push(dur);
@@ -415,6 +620,9 @@
   }
 
   function load() {
+    // 换分类 / 翻页 / 改搜索词 ⇒ 当前浏览的那一条已不在新列表里，浮层必须收起，
+    // 否则会出现「浮层里是第一页的视频、列表已经是第二页」的错误搭配。
+    closeViewer();
     var url = buildUrl();
     setBusy(true);
     return fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' })
