@@ -198,6 +198,8 @@
 | verify_bug306_sidebar_ia.cjs | misc | S2 |
 | verify_bug313_layout_consistency.cjs | misc | S2 |
 | verify_bug314_sidebar_tree.cjs | misc | S2 |
+| verify_bug1038_settings_slim.cjs | shell（BUG-1038 设置·共享瘦身 DOM 门：enabled 控件恰 1 可见开关 + 唯一「前往共享」出口 + 无双状态徽标 + 无配置控件残留；反向证伪注入假「已开启」徽标 ⇒ 双状态判据必 FAIL；截图 bug1038-settings-slim.png） | S2 |
+| verify_bug1012_sidebar_scroll.cjs | shell（BUG-1012 侧栏溢出可滚动几何门：overflowY=auto + 压缩视口 scrollHeight>clientHeight + 可 scrollTop + 滚到底 nav-settings 全在 viewport；反向证伪强制 hidden ⇒ 判据必 FAIL；截图 bug1012-sidebar-scroll.png） | S2 |
 | verify_bug316_activity_gate.cjs | misc | S2 |
 | verify_bug316_segment2_render.cjs | misc | S2 |
 | verify_bug318_unavailable_window.cjs | misc | S2 |
