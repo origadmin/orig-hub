@@ -14,6 +14,8 @@ import {
   type ShareStatus,
 } from '../../api/share'
 
+import { broadcastShareRefresh, subscribeShareRefresh } from './shareRefreshBus'
+
 /**
  * 共享状态的**唯一读写入口**（规格 §5：零轮询）。
  *
@@ -71,17 +73,17 @@ export function useShare() {
     void load()
   }, [load])
 
-  /** 写操作成功后立刻回读 status（+ 启用态的访问记录），不靠本地乐观更新。 */
-  const reloadAfterWrite = useCallback(async (s: ShareStatus) => {
-    setStatus(s)
-    const c = await getShareConfig().catch(() => null)
-    if (c) setConfig(c)
-    if (s.enabled) {
-      const e = await getShareAccessEvents().catch(() => ({ events: [] }))
-      setEvents(e.events)
-    } else {
-      setEvents([])
-    }
+  // 任一实例写成功后，本实例也重取真源（BUG-1018）。退订在卸载时执行，
+  // 避免路由切走后仍回调已卸载组件。
+  useEffect(() => subscribeShareRefresh(load), [load])
+
+  /**
+   * 写操作成功后：通知全体实例重取真源（含自己），不再用写入端点返回的 status
+   * 当自家读数 —— enabled 只允许来自 GET /api/share/status（规格 §6 / BUG-1018）。
+   * 广播是同步触发，各实例的 load 各自异步 GET，互不等待。
+   */
+  const afterWrite = useCallback(() => {
+    broadcastShareRefresh()
   }, [])
 
   const apply = useCallback(
@@ -89,8 +91,8 @@ export function useShare() {
       setBusy(true)
       setActionError(null)
       try {
-        const s = await putShareConfig(patch)
-        await reloadAfterWrite(s)
+        await putShareConfig(patch)
+        afterWrite()
         return true
       } catch (e) {
         setActionError(briefError(e))
@@ -99,7 +101,7 @@ export function useShare() {
         setBusy(false)
       }
     },
-    [reloadAfterWrite],
+    [afterWrite],
   )
 
   const rotate = useCallback(async (): Promise<boolean> => {
@@ -108,8 +110,7 @@ export function useShare() {
     try {
       const { token } = await rotateShareToken()
       setRevealed({ token, source: 'rotate' })
-      const s = await getShareStatus()
-      setStatus(s)
+      afterWrite()
       return true
     } catch (e) {
       setActionError(briefError(e))
@@ -161,8 +162,8 @@ export function useShare() {
     setBusy(true)
     setActionError(null)
     try {
-      const s = await allowShareFirewall()
-      setStatus(s)
+      await allowShareFirewall()
+      afterWrite()
       return true
     } catch (e) {
       setActionError(briefError(e))

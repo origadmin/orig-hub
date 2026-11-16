@@ -68,7 +68,7 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 2 | 服务地址 `url` | `status.url` | 仅 `enabled=true` 时显示 | `null` 时不渲染空串；指向**访客页面** `/s/`（打开即有画面，不是 JSON 接口）。**只有一个地址**：本机与局域网用同一个（BUG-1026） |
 | 2c | 访问链接（含令牌） | `POST /api/share/invite` | 仅 `enabled=true` 时渲染「复制访问链接」；点击才取一次 | 未监听 → 409，按钮不得复制出空白地址 |
 | 2d | 入站放行读数 | `status.firewall.state/rule/port` | 仅 `enabled=true` 时显示一行结论 | `denied`/`failed` 才给「放行入站」动作（会弹一次 UAC）；原始原因折叠在「详情」里 |
-| 3 | 网卡 / 端口 | `status.listener` + `config.bind_interface/port` | 常显（未启用时显示待生效值） | 无网卡 → 显示「未选择」，不许默认 0.0.0.0 |
+| 3 | 网卡 / 端口 | `status.listener` + `config.bind_interface/port` | 常显（未启用时显示待生效值）；未绑定时**默认选中 `is_default` 网卡**（无默认则第一张可用网卡），保证首次进入即可直接开启（BUG-1017） | 无网卡 → 显示「未选择」，不许默认 0.0.0.0；默认选中的是具体网卡 IP，不是通配地址 |
 | 4 | 访问令牌 | `GET /api/share/token`（只读）+ `POST /api/share/token/rotate`（换新）；`status` 只给掩码 | 掩码常显；点「显示令牌」在同一元素里换成完整值，再点收起 | 读令牌**不改变**令牌；`status` 永不含完整值（防误渲染/误写日志）。BUG-1027：看不见自己的令牌只能靠重置，而重置会让已发出的令牌全部失效 |
 | 5 | 访问记录 | `GET /api/share/access-events?limit=100` | 启用态表格；无记录显示空态文案 | 空数组 ≠ 报错 |
 | 6 | 关闭态 onboarding | `enabled=false` | 共享域整页一张卡 + 「去设置开启」跳转 | 不渲染任何假开关 |
@@ -200,6 +200,7 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 - **零轮询**：共享状态是低频离散变更，不进 1s 轮询链（`data-refresh.md` 轮询三律）。
 - 触发重取仅三处：进入共享域 / 进入设置·共享区块 / 任何写操作（启停、改配置、rotate）成功后。
+- **跨实例同步（BUG-1018）**：共享页与设置·共享区块各挂一份 `useShare`，二者必须经模块级广播在任一写操作成功后**同时重取 `GET /api/share/status` 真源**；写操作自身不得把写入端点的返回值当作自家 status（enabled 只认 status 真源，规格 §6）。任一实例卸载即退订，无定时器、仍属零轮询。
 - 访问记录仅在启用态且进入页面时取一次；写操作后按需补取。
 - 被轮询的读端点不碰 DB（内存快照优先）；`status` 只读 `ShareState` 内存态。
 
