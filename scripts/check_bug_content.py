@@ -41,7 +41,7 @@ QUEUE = ROOT / "docs" / "bugs" / "QUEUE.md"
 TRIAGE = ROOT / "docs" / "bugs" / "TRIAGE.md"
 BUGS_DIR = ROOT / "docs" / "bugs"
 
-NUMBER_RE = re.compile(r"\bBUG[- ]?(\d{3})\b")
+NUMBER_RE = re.compile(r"\bBUG[- ]?(\d{3,})\b")
 EPIC_RE = re.compile(r"统合清理|统合台账|总索引")
 
 # 存量编号债务已由 BUG-856 / da4e5b7 逐条登记并排期（改标题会打断 13 个
@@ -49,7 +49,10 @@ EPIC_RE = re.compile(r"统合清理|统合台账|总索引")
 # 存量只列出不阻断 —— 既不假绿，也不把历史事实藏起来。
 KNOWN_DEBT = {
     "dup_numbers": {811, 841, 842, 843},
-    "unnumbered_ids": {"ea4e153", "8e48182", "b4530e2", "745f5a8"},
+    # 115717e / 923e9b0 是 FROZEN legacy（16B nonce，任何写操作失败，见
+    # bug_close_one.py），标题天然无编号且无法重命名 ⇒ 只能登记为存量债务。
+    "unnumbered_ids": {"ea4e153", "8e48182", "b4530e2", "745f5a8",
+                       "115717e", "923e9b0"},
     "ticket": "BUG-856",
     "entity": "da4e5b7",
 }
@@ -620,6 +623,19 @@ def self_test() -> int:
                     Path("/nonexistent"))
     ck("T19 未登记重复编号必阻断",
        "NEW_DUP_NUMBER" in gate_failures(new_dup))
+
+    # 四位编号（BUG-1000+）：旧 \d{3} 正则会把 1040 误判成无编号 OPEN，
+    # 导致 audit 恒红。必须识别四位，且不得因此误报 V4。
+    ck("T20 四位编号被正确识别", number_of("BUG-1040: WEB 流畅度") == 1040)
+    four_digit = audit([bug("g1", "BUG-1040: 新诉求", "OPEN", ["## 现象\nx"])],
+                       Path("/nonexistent"))
+    ck("T21 四位编号不误报无编号 OPEN",
+       four_digit["counts"].get("V4_UNNUMBERED_OPEN", 0) == 0)
+    frozen = audit([bug("115717e", "无编号 legacy 正文", "OPEN", ["## 现象\nx"])],
+                   Path("/nonexistent"))
+    ck("T22 FROZEN 无编号被登记为存量债务",
+       frozen["counts"].get("V4_UNNUMBERED_OPEN", 0) == 1
+       and frozen["unregistered"]["unnumbered"] == 0)
 
     for name, ok in checks:
         print(("PASS " if ok else "FAIL ") + name)
