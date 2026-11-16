@@ -504,11 +504,14 @@ interface CategoryRow {
 export function SettingsPanel({
   section,
   onSectionChange,
+  onOpenShare,
 }: {
   /** 当前分区锚点（单一真源在 MainLayout 的 `nav.section`） */
   section?: SettingsSection
   /** 用户在面板内切换分区时回写真源，避免两处各存一份 */
   onSectionChange?: (s: SettingsSection) => void
+  /** BUG-1038：设置·共享「打开共享设置」跳到共享域 */
+  onOpenShare?: () => void
 } = {}) {
   const { t, language, setLanguage, supported } = useTranslation()
   const settings = useStore((s) => s.settings)
@@ -2869,7 +2872,7 @@ export function SettingsPanel({
             与共享域页读同一份 /api/share/status。目标级（M6 / BUG-303）不在本轮，
             未实现即不渲染，不再放「即将推出」占位文案（AGENTS.md §5 禁止）。
           */}
-          {activeTab === 'share' && <ShareSettings />}
+          {activeTab === 'share' && <ShareSettings onOpenShare={onOpenShare} />}
 
           {activeTab === 'about' && (
             <div className="mx-auto max-w-2xl space-y-6" data-sec="about">

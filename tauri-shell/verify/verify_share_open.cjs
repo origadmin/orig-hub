@@ -15,8 +15,8 @@
  *   B. 邀请链接：`POST /api/share/invite` 回 `/s/?token=<32 位>`，带它能取到剧集列表。
  *   C. CDP 真实渲染 + 截图 + **反向变异**：无令牌看到表单；带令牌看到剧集墙；
  *      换错令牌必须退回表单并提示（证明令牌真在把关，不是恒定展示）。
- *   D. 入站放行读数：`status.firewall` 存在且取值受控；设置·共享区块渲染
- *      `share-settings-firewall` 与 `share-settings-copy-invite`。
+ *   D. 入站放行读数：`status.firewall` 存在且取值受控；共享页（BUG-1038 配置迁入）渲染
+ *      `share-firewall` 与 `share-copy-invite`。
  *
  * 分页 / 搜索 / 按剧集浏览 / 打包下载 / 令牌可读 在 `verify_share_catalog.cjs`。
  */
@@ -181,42 +181,39 @@ async function checkFirewallAndUi(st) {
   check('firewall.state 取值受控', FIREWALL_STATES.includes(fw?.state), String(fw?.state))
   check('firewall 带规则名与端口', typeof fw?.rule === 'string' && fw.rule.includes(String(fw?.port)), `${fw?.rule}`)
 
-  const mod = await fetch(`${VITE}/src/components/ShareSettings.tsx`)
+  // BUG-1038：配置从设置页迁到共享页；入口在 SharePanel.tsx，testid 去掉 settings 前缀。
+  const mod = await fetch(`${VITE}/src/domains/share/SharePanel.tsx`)
   const code = mod.ok ? await mod.text() : ''
-  check('设置区块渲染放行读数', code.includes('share-settings-firewall'), `http=${mod.status}`)
-  check('设置区块提供「复制访问链接」', code.includes('share-settings-copy-invite'))
-  check('设置区块只有一个地址入口（BUG-1026）',
-    code.includes('share-settings-url') && !code.includes('local_url'))
+  check('共享页渲染放行读数', code.includes('"share-firewall"'), `http=${mod.status}`)
+  check('共享页提供「复制访问链接」', code.includes('"share-copy-invite"'))
+  check('共享页只有一个地址入口（BUG-1026）',
+    code.includes('"share-url"') && !code.includes('local_url'))
 
   const browser = await cdp.launch({ headless: true })
   try {
     const page = await browser.newPage()
     await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-settings"]')?.click())
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="settings-tab-share"]'), {
-      timeout: 20000,
-      intervalMs: 250,
-    })
-    await page.evaluate(() => document.querySelector('[data-testid="settings-tab-share"]')?.click())
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="share-settings-copy-invite"]'), {
+    // BUG-1038：直接进共享域（nav-share），配置全在这里。
+    await page.evaluate(() => document.querySelector('[data-testid="nav-share"]')?.click())
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="share-copy-invite"]'), {
       timeout: 20000,
       intervalMs: 250,
     })
     const ui = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="share-settings-firewall"]')
+      const el = document.querySelector('[data-testid="share-firewall"]')
       const r = el ? el.getBoundingClientRect() : null
       return {
         firewallRow: !!el,
         visible: !!r && r.width > 100 && r.height > 8,
         text: el ? el.innerText.replace(/\s+/g, ' ').trim() : '',
-        inviteBtn: !!document.querySelector('[data-testid="share-settings-copy-invite"]'),
-        urlRow: !!document.querySelector('[data-testid="share-settings-url"]'),
+        inviteBtn: !!document.querySelector('[data-testid="share-copy-invite"]'),
+        urlRow: !!document.querySelector('[data-testid="share-url"]'),
       }
     })
-    check('设置区块出现入站状态行（可见）', ui.firewallRow && ui.visible, JSON.stringify(ui))
+    check('共享页出现入站状态行（可见）', ui.firewallRow && ui.visible, JSON.stringify(ui))
     check('入站状态行给出人话结论', ui.text.length > 0, ui.text)
-    check('设置区块出现「复制访问链接」按钮', ui.inviteBtn === true)
-    check('设置区块只有一个地址行（无本机地址行）', ui.urlRow === true)
+    check('共享页出现「复制访问链接」按钮', ui.inviteBtn === true)
+    check('共享页只有一个地址行（无本机地址行）', ui.urlRow === true)
     await page.screenshot(path.join(SHOTS, 'share_settings_firewall.png'))
   } finally {
     await browser.close()

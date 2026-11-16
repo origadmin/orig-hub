@@ -114,23 +114,19 @@ const MEASURE = () => {
 
 async function openConfirm(page) {
   await page.goto(APP, { waitForRoot: true, settleMs: 1500 })
-  await page.evaluate(() => document.querySelector('[data-testid="nav-settings"]')?.click())
-  await page.waitForFunction(
-    () => !!document.querySelector('[data-testid="settings-tab-share"]'),
-    { timeout: 20000, intervalMs: 250 },
-  )
-  await page.evaluate(() => document.querySelector('[data-testid="settings-tab-share"]')?.click())
+  // BUG-1038：令牌配置（含重置）迁到共享页，testid 为 share-rotate-token。
+  await page.evaluate(() => document.querySelector('[data-testid="nav-share"]')?.click())
   // 按钮存在 ≠ 可用：`disabled={busy || !status}`，状态未读回时点了也是空操作。
   await page.waitForFunction(
     () => {
-      const b = document.querySelector('[data-testid="share-settings-rotate"]')
+      const b = document.querySelector('[data-testid="share-rotate-token"]')
       return !!b && !b.disabled
     },
     { timeout: 20000, intervalMs: 200 },
   )
   // 允许一次重试：首次点击可能落在 React 提交前的窗口里。
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    await page.evaluate(() => document.querySelector('[data-testid="share-settings-rotate"]')?.click())
+    await page.evaluate(() => document.querySelector('[data-testid="share-rotate-token"]')?.click())
     const opened = await page
       .waitForFunction(
         () => !!document.querySelector('[data-testid="share-confirm-panel"]'),

@@ -9,7 +9,7 @@ landed-in: download-engine/crates/orig-daemon/src/{share,zip_stream,share_page.h
 superseded-by: —
 scope: M5 局域网只读共享服务（服务级两级启用）；不含 M6/BUG-303「共享目标」粒度（库/剧集/标签/条目集各自独立开关·令牌·二维码·有效期）
 enforced-by: 改任何 /api/share/* 或 /s/* 端点前先对齐本文件 §4 / §6 / §7
-ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6；05-ui-wireframes.md §5 / §6；09-revision-2026-10-13-v2.md §4（两级启用）；review/module-restructure-decisions-2026-10-13.md D12=A / D15=A；docs/standards/module-spec.md；docs/standards/data-refresh.md；docs/standards/dialog.md；docs/standards/page-structure-standard.md
+ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6；05-ui-wireframes.md §5 / §6；09-revision-2026-10-13-v2.md §4（两级启用）；review/module-restructure-decisions-2026-10-13.md D12=A / D15=A；docs/standards/module-spec.md；docs/standards/data-refresh.md；docs/standards/dialog.md；docs/standards/page-structure-standard.md；docs/design/decisions/share-core-boundary-2026-11-16.md（架构边界：不插件化）
 ---
 
 # 局域网只读共享（M5 模块规格）
@@ -28,9 +28,9 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 层 | 落点 | 真源 / 判据 |
 |---|---|---|
 | 入口 | 侧栏「对外 → 共享」`nav-share`（`Sidebar.tsx:573-582`） | 一级域常驻；`view === 'share'` 点亮 |
-| 一级（服务） | 设置 → 共享区块（`SettingsPanel.tsx` `data-sec="share"`） | **唯一控制面**：总开关 / 网卡 / 端口 / 主令牌；共享页仅只读展示启用态，不渲染开关/停用/刷新 |
-| 二级（本轮范围） | 共享页关闭态 onboarding 卡 →「去设置开启共享服务」 | 同 TG 未启用态范式（`09-revision §4`） |
-| 二级（启用态） | 服务地址 + 复制、访问链接（含令牌）+ 复制、网卡/端口、入站放行读数、令牌显隐 + 重置、访问记录 | `05-ui-wireframes.md §5` 启用态线框（只读展示，无停用/刷新控件） |
+| 一级（服务开关） | 设置 → 共享区块（`SettingsPanel.tsx` `data-sec="share"`） | **唯一控制面 = 一枚总开关 + 一个跳转出口**（BUG-1038）：开关本身即状态，禁止第二处状态徽标；不在此处放任何配置项 |
+| 二级（全部配置） | 共享页（`domains/share/SharePanel.tsx`） | 除开关外的一切：网卡 / 端口 / 地址 / 访问链接 / 入站放行 / 令牌显隐与重置 / 访问记录都在这里设置与展示 |
+| 二级（关闭态） | 共享页关闭态 onboarding 卡 →「去设置开启共享服务」 | 同 TG 未启用态范式（`09-revision §4`）；开关在设置页，本页不放假开关 |
 | 前端 api | `tauri-shell/src/api/share.ts` | 唯一出口，经 `daemonBase()`；不硬编码端口 |
 | 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`GET /api/share/token`、`POST /api/share/token/rotate`、`GET /api/share/access-events`、`POST /api/share/invite`、`POST /api/share/firewall/allow` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
 | 后端只读面 | `GET /s/`（访客站点）、`GET /s/browse?view=&q=&page=&page_size=&series=&kind=`（JSON，剧集/散片分类 + `counts`）、`GET /s/series/:id/zip`（整部剧打包）、`GET/HEAD /s/items/:id/raw` | **独立 listener**：只绑用户显式选择的网卡 IP —— **一个服务一个地址**（BUG-1026）；共享的对象是**剧集**，其余按文件类型分类（BUG-1029） |
@@ -51,6 +51,12 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
      不在本规格内，也不得在 UI 里画成可点的假控件。
 - **不做什么**：不改播放器、不改下载/投递主链、不新增第二份媒体库真源、
   不写任何方法到 `/s/*`、不默认绑 `0.0.0.0`、不把管理面暴露到局域网。
+- **架构边界（2026-11-16 用户拍板，BUG-1039，裁定档 `decisions/share-core-boundary-2026-11-16.md`）**：
+  共享是 `orig-daemon` **内部核心能力，永不插件化**——不进 `plugins.toml`、不实现
+  `PluginManifest`、不经 `PluginRegistry` 装载。**防火墙 UAC 放行 / 令牌签发轮换 /
+  独立 listener 只绑显式网卡 / `allowed_roots` 守卫**四项禁止下沉到插件层或暴露给插件 API；
+  插件层只可提供「被共享的内容来源」，不得接管共享的启停、监听、鉴权、放行。
+  违反即为「模块侵占」，评审须回退并引用该裁定档。
 - **单一真源**：共享配置的持久化真源是 `<data_dir>/share.json`；运行期真源是
   `ShareState`。`/api/share/status` 是二者合并后的唯一对外读数，前端不自行推导 enabled。
 
@@ -58,7 +64,7 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 | # | 显示项 | 数据来源 | 显示 / 隐藏条件 | 空 / 异常态 |
 |---|---|---|---|---|
-| 1 | 服务总开关 | `/api/share/status.enabled` | **唯一控制面在设置·共享**（Switch）；共享页仅只读展示启用态徽标，不渲染开关/停用/刷新 | daemon 不可达 → 禁用开关 + 明确错误提示，不假装「关」 |
+| 1 | 服务总开关 | `/api/share/status.enabled` | **唯一控制面在设置·共享**（Switch），开关本身即状态；**同区块禁止第二处状态徽标/文字**（BUG-1038：双状态即 FAIL）；共享页只展示启用态徽标，不渲染开关/停用/刷新 | daemon 不可达 → 禁用开关 + 明确错误提示，不假装「关」 |
 | 2 | 服务地址 `url` | `status.url` | 仅 `enabled=true` 时显示 | `null` 时不渲染空串；指向**访客页面** `/s/`（打开即有画面，不是 JSON 接口）。**只有一个地址**：本机与局域网用同一个（BUG-1026） |
 | 2c | 访问链接（含令牌） | `POST /api/share/invite` | 仅 `enabled=true` 时渲染「复制访问链接」；点击才取一次 | 未监听 → 409，按钮不得复制出空白地址 |
 | 2d | 入站放行读数 | `status.firewall.state/rule/port` | 仅 `enabled=true` 时显示一行结论 | `denied`/`failed` 才给「放行入站」动作（会弹一次 UAC）；原始原因折叠在「详情」里 |
@@ -261,12 +267,18 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 9. `POST /api/share/invite` 回的链接能直接打开条目列表；令牌为 32 位且与 `share.json` 同源。
 10. `status.firewall.state` 必在受控集合内，且 `not_needed`/`allowed` 之外必须带可执行修复动作
     （`share-settings-firewall-allow`）；门禁 `verify/verify_share_open.cjs` 全绿。
-11. 开/关控制**唯一**在设置·共享（Switch）；共享页仅只读展示（状态徽标 + 地址 + 令牌 + 记录），无开关/停用/刷新；关闭态无假控件；停用/重置走二次确认（设置内）。
+11. 开/关控制**唯一**在设置·共享（Switch），且设置·共享区块内代表 enabled 的可见元素恰好一个（开关本身），无第二处状态徽标（BUG-1038）；除开关外的全部配置（网卡/端口/地址/访问链接/防火墙/令牌/记录）在共享页；共享页无开关/停用/刷新；关闭态无假控件；停用/令牌重置走二次确认。
 12. dev 5180 真渲染：把窗口压短，激活「共享」仍完整可见（§6.3 反向证伪必须 FAIL+exit1）。
 13. 门禁按 `gate-scope.md §1` 变更范围选择；新增 `data-testid` 已登记 `ui-entries.md`。
 
 ## 8. 变更记录
 
+- 2026-11-16：信息层级重构（BUG-1038）——设置·共享收敛为「一枚开关 + 跳转出口」，
+  删除双状态徽标（`share-settings-status`）；网卡/端口/地址/访问链接/防火墙/令牌/访问记录
+  全部从设置页迁入共享页。验收判据：设置·共享内代表 enabled 的可见元素恰好一个。
+- 2026-11-16：架构边界写死（BUG-1039）——共享为 daemon 内部核心能力、永不插件化，
+  防火墙/令牌/独立 listener/allowed_roots 四项禁止下沉插件层；新增裁定档
+  `decisions/share-core-boundary-2026-11-16.md`，§1「不做什么」同步硬约束。
 - 2026-11-15（第六轮）：列表交互从「手点翻页」改为「滚到底自动续」，并给三处列表加排序。
   - **自动加载**（BUG-1033）：删掉 `#prev`/`#next`/`#pager`，换成哨兵 + 读数；续页**追加**
     （旧实现整块重建 DOM，翻页会闪、会丢滚动位置、会强制关浮层）；哨兵读数是

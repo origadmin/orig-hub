@@ -8,8 +8,8 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
-use std::time::Duration;
-use tauri::Manager;
+use std::time::{Duration, Instant};
+use tauri::{Emitter, Manager};
 
 /// 侧边进程名（与 tauri.conf.json externalBin 对应）。
 const DAEMON_BIN: &str = "orig-daemon";
@@ -63,7 +63,24 @@ struct DaemonState {
     /// `/api/media/*` 全 404、链路巡检拿到 `unparsable body`。用户看到的就是
     /// 「文件管理 404 / Failed to fetch」。锁必须在**判定之前**拿，整段串行。
     spawn: Mutex<()>,
+    /// 保活看门狗的暂停截止时刻（BUG-1037）。
+    ///
+    /// 用户显式 `stop_daemon` / `restart_daemon` 时设一个短暂停窗口：这段时间内
+    /// watchdog 不动作，避免「用户刚停就被自动拉起」这种与显式意图对着干的情况。
+    /// 崩溃（非显式动作）不受此影响，照常保活。
+    watchdog_pause_until: Mutex<Option<Instant>>,
 }
+
+/// 保活巡检间隔（BUG-1037）。5s：够快（用户无感窗口 <15s），又不会把 5s 一次
+/// 的 `/health` 变成噪音。
+const WATCHDOG_POLL: Duration = Duration::from_secs(5);
+/// 连续失败阈值：3 次 × 5s ≈ 15s 持续不可达才判定「真的挂了」。
+///
+/// 为什么不是 1 次：daemon 重启 / 端口漂移 / 杀软扫描时会有秒级空洞，1 次失败
+/// 就拉起会与显式重启打架（roadmap §5 缺口 2 的教训）。必须「连续」失败才动。
+const WATCHDOG_FAIL_THRESHOLD: u32 = 3;
+/// 显式停止后的暂停窗口（BUG-1037）：给 30s，覆盖重启耗时 + 一点缓冲。
+const WATCHDOG_PAUSE_AFTER_EXPLICIT: Duration = Duration::from_secs(30);
 
 /// daemon 端点文件（daemon 把自己实际监听地址写在这里）。
 ///
@@ -684,6 +701,96 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
     Ok(v)
 }
 
+/// 保活看门狗（BUG-1037）：APP 存活期间持续确保 daemon 可用。
+///
+/// 为什么必须有（用户 2026-11-16 裁定）：「保活是 APP 的基础，不能应用开着好好地，
+/// 但是服务挂了」。此前 daemon 常驻但**无运行期监管**——崩了壳不知道、前端每个请求
+/// `Failed to fetch`，用户只能重开 APP。本看门狗补上这一环。
+///
+/// 幂等退让（对齐 roadmap §5 缺口 2 的警示，绝不复犯误杀）：
+/// 1. 只探活、不直接杀/起：连续 `WATCHDOG_FAIL_THRESHOLD` 次 `/health` 不通才动作；
+/// 2. 恢复走 `ensure_daemon`（复用 spawn 锁 + 健康判定 + 已活就复用），不自己 spawn，
+///    因此不会起第二份、不会误杀健康实例、不与显式重启打架；
+/// 3. 显式 stop/restart 会设 `watchdog_pause_until`，暂停窗口内不动作（尊重用户意图）；
+/// 4. 只在壳进程存活期间运行——线程随壳退出而终止，daemon 本身仍按 BUG-671 常驻。
+/// 保活恢复决策（纯函数，便于单测钉死判据）。
+///
+/// 仅在「未被显式暂停」且「连续失败达到阈值」时才允许恢复。两者缺一不可：
+/// - 暂停窗口内不许动（尊重显式 stop/restart）；
+/// - 连续失败不足阈值不许动（抗抖动，避免与 daemon 自己重启打架）。
+fn watchdog_should_recover(consecutive_failures: u32, paused: bool) -> bool {
+    !paused && consecutive_failures >= WATCHDOG_FAIL_THRESHOLD
+}
+
+fn spawn_daemon_watchdog(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        shell_trace("[watchdog] started (interval=5s threshold=3)");
+        let mut consecutive_failures: u32 = 0;
+        loop {
+            std::thread::sleep(WATCHDOG_POLL);
+            let st = app.state::<DaemonState>();
+
+            // 显式动作后的暂停窗口：不和用户意图对着干。
+            let paused = {
+                let until = st
+                    .watchdog_pause_until
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                match *until {
+                    Some(t) if Instant::now() < t => true,
+                    _ => false,
+                }
+            };
+            if paused {
+                if consecutive_failures > 0 {
+                    shell_trace("[watchdog] paused after explicit stop/restart, reset failures");
+                    consecutive_failures = 0;
+                }
+                continue;
+            }
+
+            let port = resolve_daemon_port(&app);
+            if daemon_alive_on(port) {
+                if consecutive_failures > 0 {
+                    shell_trace("[watchdog] daemon healthy again, reset failures");
+                    consecutive_failures = 0;
+                }
+                continue;
+            }
+
+            consecutive_failures = consecutive_failures.saturating_add(1);
+            shell_trace(&format!(
+                "[watchdog] daemon NOT alive on {port} ({consecutive_failures}/{WATCHDOG_FAIL_THRESHOLD})"
+            ));
+            if !watchdog_should_recover(consecutive_failures, paused) {
+                continue;
+            }
+
+            // 连续失败达阈值且未被暂停：走 ensure_daemon 统一恢复（幂等 + spawn 锁 + 健康判定）。
+            shell_trace("[watchdog] threshold reached, recovering via ensure_daemon");
+            match ensure_daemon(app.clone(), st) {
+                Ok(v) => {
+                    shell_trace(&format!("[watchdog] recovery OK: {v}"));
+                    // 通知前端：引擎曾被自动拉起（可 observability / toast）。
+                    let _ = app.emit("daemon-watchdog-recovered", serde_json::json!({
+                        "at": std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0),
+                        "reason": "consecutive health-check failures",
+                    }));
+                }
+                Err(e) => {
+                    shell_trace(&format!("[watchdog] recovery FAILED: {e}"));
+                }
+            }
+            // 无论成败都重置计数：失败了不连续骚扰（下一轮再从头累计），
+            // 成功了更是清零。避免 daemon 真起不来时每 5s 狂拉一次。
+            consecutive_failures = 0;
+        }
+    });
+}
+
 /// 前端探针：把消息写进壳侧 trace（`%TEMP%/orighub-shell-trace.log`）。
 ///
 /// 存在理由：release 的 GUI 子系统丢弃 stderr，webview 内的 JS 报错也不外溢，
@@ -871,6 +978,12 @@ fn stop_daemon(state: tauri::State<'_, DaemonState>) -> Result<(), String> {
         kill_pid(pid);
         shell_trace(&format!("[stop_daemon] killed pid={pid}"));
     }
+    // BUG-1037：显式停止后暂停看门狗，避免刚停就被自动拉起（尊重用户意图）。
+    *state
+        .watchdog_pause_until
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + WATCHDOG_PAUSE_AFTER_EXPLICIT);
+    shell_trace("[stop_daemon] watchdog paused for 30s");
     Ok(())
 }
 
@@ -898,7 +1011,13 @@ fn restart_daemon(
     *state.pid.lock().unwrap() = None;
     let (pid, actual) = spawn_daemon_detached(&app)?;
     *state.pid.lock().unwrap() = Some(pid);
-    shell_trace(&format!("[restart_daemon] restarted on {actual} pid={pid}"));
+    // BUG-1037：显式重启同样暂停看门狗，避免重启窗口内 daemon 短暂不可达时
+    // watchdog 误判为崩溃又拉一次（虽然 spawn 锁会挡住重复 spawn，但语义上更干净）。
+    *state
+        .watchdog_pause_until
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + WATCHDOG_PAUSE_AFTER_EXPLICIT);
+    shell_trace(&format!("[restart_daemon] restarted on {actual} pid={pid}; watchdog paused 30s"));
     Ok(daemon_report(&app, actual, true, Some(pid)))
 }
 
@@ -1112,6 +1231,7 @@ pub fn run() {
         .manage(DaemonState {
             pid: Mutex::new(None),
             spawn: Mutex::new(()),
+            watchdog_pause_until: Mutex::new(None),
         })
         .setup(|app| {
             // BUG-446：能走到这里 = webview 已创建成功（tauri 先建窗口再跑 setup）。
@@ -1174,6 +1294,15 @@ pub fn run() {
                 });
             }
 
+            // BUG-1037：常驻看门狗，APP 存活期持续保活 daemon（用户裁定「保活是 APP 的基础」）。
+            // 与 early ensure_daemon 并行启动：后者负责首发拉起，watchdog 负责运行期自愈。
+            // watchdog 首轮要等 WATCHDOG_POLL（5s），天然不与冷启动抢 spawn 锁。
+            spawn_daemon_watchdog(app.handle().clone());
+            shell_trace(&format!(
+                "[shell] daemon watchdog spawned at +{}ms",
+                since_run_ms()
+            ));
+
             Ok(())
         })
         .on_window_event(|app, event| {
@@ -1233,6 +1362,44 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod watchdog_tests {
+    use super::*;
+
+    /// BUG-1037 判据：连续失败达到阈值才恢复；不足阈值不动。
+    #[test]
+    fn recover_only_after_consecutive_threshold() {
+        for n in 0..WATCHDOG_FAIL_THRESHOLD {
+            assert!(
+                !watchdog_should_recover(n, false),
+                "连续失败 {n} 次未达阈值 {WATCHDOG_FAIL_THRESHOLD}，不得恢复（抗抖动）"
+            );
+        }
+        assert!(
+            watchdog_should_recover(WATCHDOG_FAIL_THRESHOLD, false),
+            "连续失败达到阈值、且未被暂停，必须恢复"
+        );
+        assert!(
+            watchdog_should_recover(WATCHDOG_FAIL_THRESHOLD + 2, false),
+            "超过阈值仍须恢复"
+        );
+    }
+
+    /// 反向证伪：显式 stop/restart 的暂停窗口内，即便连续失败也不许恢复
+    /// （否则与用户意图对着干）。这条若不成立 = 会误拉起刚被用户停掉的服务。
+    #[test]
+    fn paused_never_recovers_even_at_threshold() {
+        assert!(
+            !watchdog_should_recover(WATCHDOG_FAIL_THRESHOLD, true),
+            "暂停窗口内不得恢复（反向证伪：改成 true 即 FAIL）"
+        );
+        assert!(
+            !watchdog_should_recover(WATCHDOG_FAIL_THRESHOLD + 10, true),
+            "暂停窗口内、失败再多也不得恢复"
+        );
+    }
 }
 
 #[cfg(test)]

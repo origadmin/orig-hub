@@ -45,6 +45,7 @@ import {
 } from '../nav'
 import { SharePanel } from '../domains/share/SharePanel'
 import { TranscodePanel } from '../domains/plugins/TranscodePanel'
+import { useDaemonWatchdogEvents } from '../api/useDaemonWatchdog'
 import { cn } from '../lib/utils'
 
 export function MainLayout() {
@@ -58,6 +59,8 @@ export function MainLayout() {
   const [nav, setNav] = useState<NavState>(DEFAULT_NAV)
   /** 当前域（`nav` 的五个值之一）：渲染分配额与 CSS 分支都只读它 */
   const { view } = nav
+  // BUG-1037：壳侧保活看门狗恢复引擎后，给用户一条可见提示并刷新引擎身份。
+  useDaemonWatchdogEvents()
   const [collapsed, setCollapsed] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   /**
@@ -566,6 +569,7 @@ function fmtClock(ts: number): string {
               <SettingsPanel
                 section={nav.section}
                 onSectionChange={(s) => setNav((prev) => navigate(prev, 'settings', { section: s }))}
+                onOpenShare={() => setNav((prev) => navigate(prev, 'share'))}
               />
             ) : view === 'tg' ? (
               <ErrorBoundary>

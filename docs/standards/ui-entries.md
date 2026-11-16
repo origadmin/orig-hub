@@ -535,52 +535,49 @@
 | `tg-hit-view-in-tg` | 这一条命中消息在 TG 内的定位 | 入库面 · 命中详情 · 行内动作 | 复用宿主 `onBubbleOpenLink` 切频道 + 定位消息；收集规则命中未接 `onOpenContent` 时按钮不渲染即 FAIL（BUG-1002） |
 | `tg-link-group-tag` | 被引用帖子所属相册组（读数，非入口） | 浏览面 · 链接卡 · 头部 | 仅当 `item.groupId` 非空才渲染，且链接卡必须带同值 `data-group-id`；后端 `group_id: None` 时不得伪造（BUG-1001） |
 
-### 局域网共享 M5（2026-11-15，feature-share.md）
+### 局域网共享 M5（2026-11-15，feature-share.md；2026-11-16 BUG-1038 信息层级重构）
 
 > 全部是「服务级」动作的受体：共享服务本身 / 它的配置与令牌 / 访问记录，
 > 不是某条媒体内容的字节。第二级「共享目标」（M6 / BUG-303）未实现，
 > 因此这一组里**不得**出现任何目标级开关、二维码或有效期入口。
+>
+> **BUG-1038（用户裁定 2026-11-16）信息层级**：开/关唯一控制面在**设置·共享的一枚开关**
+> （开关本身即状态，不再渲染第二处状态徽标）；除开关外的一切配置——网卡/端口/地址/
+> 访问链接/防火墙/令牌/访问记录——全部收拢到**共享页**。设置·共享只保留开关 + 跳转出口。
+> 判据：设置·共享区块内代表 enabled 的可见元素恰好一个（开关）。
 
 | `sidebar-nav` | 侧栏导航滚动容器（容器，非入口） | 外壳 · 侧栏 · 导航区 | 承载激活行滚入视口（`block:'nearest'`）与 `pb-2` 底部留白；压短窗口时激活的「共享」仍须完整可见，被底栏 `border-t` 拦腰裁切即 FAIL（BUG-1012 复报 / feature-share.md §6.3） |
-| `share-status-badge` | 共享服务当前开关态（**唯一**读数，非入口） | 共享页 · 标题行 | 只投影 `GET /api/share/status.enabled`；读数失败时不渲染徽标并走错误态，绝不把「读不到」画成「已关闭」。共享页是只读仪表盘，**不渲染**开关/停用/手动刷新（开/关唯一控制面在设置·共享） |
+| `share-status-badge` | 共享服务当前开关态（读数，非入口） | 共享页 · 标题行 | 只投影 `GET /api/share/status.enabled`；读数失败时不渲染徽标并走错误态，绝不把「读不到」画成「已关闭」。共享页不再自称「只读仪表盘」——它承载配置，但开/关仍只在设置 |
 | `share-error` | 共享状态读取失败（读数，非入口） | 共享页 · 错误态 | daemon 不可达 ≠ 已关闭；此块与关闭态 onboarding 互斥，同时出现即 FAIL |
 | `share-retry` | 同上这一次重取 | 共享页 · 错误态 | 只重试读数，不改任何配置 |
 | `share-action-error` | 某次写操作失败的原因（读数，非入口） | 共享页 · 错误条 | 写失败保留当前读数、就地报错；不得清空界面或回滚显示成「已关闭」 |
 | `share-go-settings` | 去「设置 → 共享」开启服务 | 共享页 · 关闭态 onboarding | 服务开关只有一个家（设置页）；关闭态不得渲染任何本地假开关或目标级假控件 |
+| `share-interface` | 共享绑定的网卡 | 共享页 · 网卡/端口卡 | 候选只来自 `/api/interfaces` 的「已连接且有 IPv4」项；不得出现 `0.0.0.0` / 全网卡选项。读取失败必须显示「读取失败 + 重试」，**不许**画成「没有可用的网卡」（取不到 ≠ 没有） |
+| `share-iface-retry` | 网卡列表这次读数 | 共享页 · 网卡/端口卡 | 只在读取失败时渲染；重读 `/api/interfaces`，不改任何配置 |
+| `share-port` | 共享监听端口 | 共享页 · 网卡/端口卡 | 1–65535 整数；越界就地报错，不发请求 |
+| `share-save` | 待生效的网卡 / 端口配置 | 共享页 · 网卡/端口卡 | `PUT` 不带 `enabled` ⇒ 保存不自动启用；写后回读 status，不做本地乐观更新。启用前必须在此选中网卡并保存 |
 | `share-copy-url` | 唯一服务地址这串文本 | 共享页 · 服务地址行 | 只复制 `status.url`（指向**访客页面** `/s/`，不是 JSON 接口），不改配置；`url=null` 时按钮不渲染（BUG-1026） |
 | `share-copy-invite` | 带令牌的直达访问链接 | 共享页 · 服务地址行 | 点击才向 `POST /api/share/invite` 取一次（status 里只有掩码）；未监听时不得复制出空白地址 |
-| `share-url` | 唯一对外地址（读数，非入口） | 共享页 · 服务地址行 | 只投影 `status.url`（`http://<网卡IP>:<端口>/s/`）；**只有一个地址**，本机与局域网共用同一个（BUG-1026：192.168.x.x 对本机同样可达，第二地址只制造「该发哪个」的歧义） |
-| `share-token-value` | 当前令牌：掩码 / 完整值是**同一个元素**的两种内容（读数） | 共享页 · 令牌区 | 未展开渲染 `status.token_mask`；展开后换成完整值。不并列两行 —— 并列会让用户以为这是两个不同的令牌 |
-| `share-reveal-token` | 显示 / 隐藏完整令牌 | 共享页 · 令牌区 | `GET /api/share/token` 是**只读**读取，不换新；与「重置令牌」是两个独立动作（BUG-1027：看一眼不该付「让所有人失效」的代价） |
-| `share-token-note` | 当前展示的令牌属于哪种情形（读数，非入口） | 共享页 · 令牌区 | 来源 `rotate` ⇒ 提示旧令牌已立即失效；来源 `read` ⇒ 提示已发出的链接照旧可用，要作废请点重置 |
-| `share-firewall-go-settings` | 入站未放行 → 去设置放行 | 共享页 · 服务地址行 | 共享页是只读仪表盘：这里只指路，真正的 `netsh` 放行动作在设置·共享（需要一次 UAC）；`allowed`/`not_needed` 时不渲染 |
+| `share-url` | 唯一对外地址（读数，非入口） | 共享页 · 服务地址行 | 只投影 `status.url`（`http://<网卡IP>:<端口>/s/`）；**只有一个地址**，本机与局域网共用同一个（BUG-1026） |
+| `share-token-value` | 当前令牌：掩码 / 完整值是**同一个元素**的两种内容（读数） | 共享页 · 令牌区 | 未展开渲染 `status.token_mask`；展开后换成完整值。不并列两行 |
+| `share-reveal-token` | 显示 / 隐藏完整令牌 | 共享页 · 令牌区 | `GET /api/share/token` 是**只读**读取，不换新；与「重置令牌」是两个独立动作（BUG-1027） |
+| `share-token-note` | 当前展示的令牌属于哪种情形（读数，非入口） | 共享页 · 令牌区 | 来源 `rotate` ⇒ 旧令牌已立即失效；来源 `read` ⇒ 已发出链接照旧可用，要作废请点重置 |
+| `share-firewall` | Windows 入站放行读数 + 动作（必要时 UAC） | 共享页 · 服务地址行 | 只投影 `status.firewall.state/rule/port`：`not_needed`/`allowed`/`denied`/`failed`/`unsupported`；`denied`/`failed` 才渲染放行按钮，被拒不得显示成已放行（BUG-1023） |
+| `share-firewall-allow` | 入站放行（重试） | 共享页 · 服务地址行 | 只在 `denied`/`failed` 时渲染；点击让 daemon 提权跑一次 `netsh advfirewall firewall add rule`（一次 UAC） |
 | `share-rotate-token` | 服务级访问令牌（重置） | 共享页 · 令牌区 | 必须二次确认；旧令牌立即失效，完整新令牌只在本次响应回显一次 |
-| `share-copy-token` | 同上这串文本 | 共享页 · 一次性披露块 | 只复制本次回显值；不得把令牌写进日志或 status |
+| `share-copy-token` | 同上这串文本 | 共享页 · 令牌区 | 只复制本次回显值；不得把令牌写进日志或 status |
 | `share-refresh-events` | 访问记录这一次读数 | 共享页 · 访问记录区 | 用户触发才取；无轮询；空数组走空态而非报错 |
 | `share-empty-events` | 访问记录为空（读数，非入口） | 共享页 · 访问记录区 | 「没有记录」与「读取失败」必须分开表达；仅在启用态渲染 |
 | `share-confirm` | 停用 / 重置这一危险动作的确认层 | 弹窗 · 共享域 | 遮罩不可点关闭（DialogShell 统一契约）；取消与 ✕ 都不改变任何状态 |
-| `share-confirm-panel` | 同上这张面板（容器，非入口） | 弹窗 · 共享域 | 标题、正文与两个按钮必须**同在这一个**背景不透明的面板内；任何动作按钮落在面板外（如旧 `DialogShell.footer` 造成的悬空按钮行）即 FAIL（BUG-1022） |
+| `share-confirm-panel` | 同上这张面板（容器，非入口） | 弹窗 · 共享域 | 标题、正文与两个按钮必须**同在这一个**背景不透明的面板内；按钮悬在面板外即 FAIL（BUG-1022） |
 | `share-confirm-accept` | 同上（提交） | 弹窗 · 底栏 · 主操作 | 只有这里真正下发写请求；失败时弹层不关闭、原因就地可见 |
 | `share-confirm-cancel` | 同上（放弃） | 弹窗 · 底栏 | 只收起弹层，零请求、零状态变化 |
-| `share-settings-switch` | 共享服务总开关（**唯一**控制面） | 设置 · 共享 · 服务卡 | 与共享页状态徽标同源（都读 `/api/share/status`）；启用必须同时带显式网卡 IP + 端口，缺失不发请求且就地报错 |
-| `share-settings-status` | 同上开关态（读数，非入口） | 设置 · 共享 · 服务卡 | 只投影 `status.enabled`；读数失败时禁用开关而非显示「关」 |
-| `share-settings-copy-url` | 唯一服务地址这串文本 | 设置 · 共享 · 服务卡 | 只在 `enabled=true` 且 `url` 非空时渲染；只复制不改配置（BUG-1026） |
-| `share-settings-copy-invite` | 带令牌的直达访问链接 | 设置 · 共享 · 服务卡 | 点击才取 `POST /api/share/invite`；链接形如 `http://<网卡IP>:<port>/s/?token=<32 位>`，是「发给手机/另一台电脑」的唯一正确地址 |
-| `share-settings-url` | 唯一对外地址（读数，非入口） | 设置 · 共享 · 服务卡 | 同 `share-url`；不再并列「本机地址」（BUG-1026） |
-| `share-settings-reveal-token` | 显示 / 隐藏完整令牌 | 设置 · 共享 · 令牌卡 | 同 `share-reveal-token`：读令牌不改变令牌，重置才换新（BUG-1027） |
-| `share-settings-token-value` | 当前令牌（掩码 / 完整值同一元素，读数） | 设置 · 共享 · 令牌卡 | 同 `share-token-value` |
-| `share-settings-copy-token` | 复制当前展示的完整令牌 | 设置 · 共享 · 令牌卡 | 只在显示态渲染；不得写日志、不得进 `status` |
-| `share-settings-token-note` | 令牌来源提示（读数，非入口） | 设置 · 共享 · 令牌卡 | 同 `share-token-note` |
-| `share-settings-firewall` | Windows 入站放行读数（读数，非入口） | 设置 · 共享 · 服务卡 | 只投影 `status.firewall.state/rule/port`：`not_needed`（防火墙全关）/`allowed`/`denied`/`failed`/`unsupported`；原始失败原因折叠在「详情」里，常驻行只留结论 |
-| `share-settings-firewall-allow` | 入站放行（重试） | 设置 · 共享 · 服务卡 | 只在 `denied`/`failed` 时渲染；点击会让 daemon 提权跑一次 `netsh advfirewall firewall add rule`（用户会看到一次 UAC），被拒后不得显示成已放行 |
-| `share-settings-interface` | 共享绑定的网卡 | 设置 · 共享 · 网卡/端口卡 | 候选只来自 `/api/interfaces` 的「已连接且有 IPv4」项；不得出现 `0.0.0.0` / 全网卡选项。读取失败必须显示「读取失败 + 重试」，**不许**画成「没有可用的网卡」（取不到 ≠ 没有） |
-| `share-settings-iface-retry` | 网卡列表这次读数 | 设置 · 共享 · 网卡/端口卡 | 只在读取失败时渲染；重读 `/api/interfaces`，不改任何配置 |
-| `share-settings-port` | 共享监听端口 | 设置 · 共享 · 网卡/端口卡 | 1–65535 整数；越界就地报错，不发请求 |
-| `share-settings-save` | 待生效的网卡 / 端口配置 | 设置 · 共享 · 网卡/端口卡 | `PUT` 不带 `enabled` ⇒ 保存不自动启用；写后回读 status，不做本地乐观更新 |
-| `share-settings-rotate` | 服务级访问令牌（重置） | 设置 · 共享 · 令牌卡 | 必须二次确认；与共享页同一端点、同一「只回显一次」契约 |
-| `share-settings-error` | 共享状态读取失败（读数，非入口） | 设置 · 共享 · 错误态 | 读数失败时不得把「读不到」渲染成「已关闭」；与表单共存但开关禁用 |
+| `share-settings-switch` | 共享服务总开关（**唯一**控制面；开关本身即状态） | 设置 · 共享 · 唯一控制行 | 与共享页状态徽标同源（都读 `/api/share/status`）；写 `{enabled}` 用后端已存网卡/端口，缺配置时后端回错并就地提示去共享页配置。**同区块禁止第二处状态徽标/文字**（BUG-1038：双状态即 FAIL） |
+| `share-settings-go-share` | 打开共享设置（跳转共享域） | 设置 · 共享 · 唯一控制行下方 | 唯一出口：去共享页配置网卡/端口/地址/令牌/防火墙/记录；设置页不放任何配置项 |
+| `share-settings-row` | 开关所在控制行（容器，非入口） | 设置 · 共享 | 承载标题+描述+开关；代表 enabled 的可见元素恰好一个 |
+| `share-settings-error` | 共享状态读取失败（读数，非入口） | 设置 · 共享 · 错误态 | 读数失败时不得把「读不到」渲染成「已关闭」；与开关共存但开关禁用 |
 | `share-settings-retry` | 同上这一次重取 | 设置 · 共享 · 错误态 | 只重试读数，不改配置 |
-| `share-settings-action-error` | 写操作失败 / 本地校验失败（读数，非入口） | 设置 · 共享 · 错误条 | 就地陈述原因，保留当前读数；不得静默吞掉 |
+| `share-settings-action-error` | 写操作失败（读数，非入口） | 设置 · 共享 · 错误条 | 就地陈述原因 + 指路共享页配置；不得静默吞掉 |
 
 ### 存量补登记（2026-11-15：门禁已红的 7 个 TG 入口，与共享改动无因果关系）
 

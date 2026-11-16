@@ -3,11 +3,11 @@
 > 数据源：git-bug GraphQL 全量实体；规格 [`docs/rules/bug-flow-stack.md`](../rules/bug-flow-stack.md)；
 > 生成：`python scripts/bug_flow_stack.py --sync`。本文件与 `FLOW_SNAPSHOT.json` 入库、禁止手改。
 
-生成日期：2026-11-15　实体 993 / OPEN 113 / CLOSED 880　**P0 21**
+生成日期：2026-11-16　实体 993 / OPEN 113 / CLOSED 880　**P0 21**
 
 ## 本轮变化（实体一有更新即检出）
 
-- 新增 993 / 状态或巡检码变化 0 / 从 P0 消解 0 / 新进 P0 21
+- 新增 0 / 状态或巡检码变化 0 / 从 P0 消解 0 / 新进 P0 0
 - 巡检码计数：{"LEGACY_NO_FRAME": 972, "STALLED": 21, "LEGACY_STALLED": 15}
 
 ## P0 待办栈（按复报优先、编号次之）

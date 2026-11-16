@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Copy, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
 import { ShareIcon } from './ShareIcon'
 import { ShareConfirmDialog } from './ShareConfirmDialog'
@@ -6,25 +6,26 @@ import { useShare } from './useShare'
 import { useTranslation } from '../../i18n'
 import { Badge } from '../../components/ui/badge'
 import { Button, TONE_VARIANT } from '../../components/ui/button'
+import { Input } from '../../components/ui/input'
+import { NativeSelect } from '../../components/ui/select'
 import { SectionCard, SectionDesc, SectionTitle } from '../../components/ui/section-card'
 import { PageTemplate } from '../../shell/PageTemplate'
 import { copyToClipboard } from '../../lib/env'
-import type { ShareFirewall } from '../../api/share'
+import { listShareInterfaces, type ShareFirewall, type ShareStatus } from '../../api/share'
+import type { NetworkInterface } from '../../types'
 
 /**
  * 共享域（M5 服务级，规格 `docs/design/specs/feature-share.md`）。
  *
- * 与 M0 占位页的三处硬差异：
- *  1. **不再是「即将推出」**：关闭态是 onboarding（说明 + 去设置开启），
- *     启用态是真实读数（服务地址 / 网卡端口 / 令牌掩码 / 访问记录）。
- *     本页**只读展示**，开/关控制统一收口到设置·共享的 Switch（单一控制面，
- *     避免与设置开关重复控制同一个 enabled 布尔态）。
- *  2. 关闭态**零假控件**：没有「开启」开关、没有目标级的假列表 —— 目标级
- *     （库/剧集/标签各自令牌、二维码、有效期）属 M6 / BUG-303，未实现就不渲染。
- *  3. 读数失败 ≠ 已关闭：daemon 不可达走明确错误态 + 重试，绝不落到 onboarding。
+ * BUG-1038 重构（用户裁定 2026-11-16）：共享页从「只读展示」升级为**除总开关外的
+ * 唯一配置面** —— 网卡 / 端口 / 地址 / 访问链接 / 防火墙 / 令牌 / 访问记录全部在这里；
+ * 设置·共享只保留一枚总开关 + 跳转出口。开关本身即状态，本页只读展示启用态徽标。
  *
- * 刷新模型（§5）：挂载读一次；写操作（启停/改配置/rotate）成功后由
- * `reloadAfterWrite` 自动回读，不提供手动刷新按钮（状态徽标即唯一真源）。
+ * 单一控制面：开/关只在设置·共享的 Switch；本页不发 `{enabled}` 写，只写待生效配置
+ * （网卡/端口）。后端 `validate_enable` 要求启用时 bind_interface 已在配置中 ⇒ 在本页
+ * 先「保存设置」写网卡/端口，再去设置开开关即可启用。
+ *
+ * 刷新模型（§5）：挂载读一次；写操作成功后由 `reloadAfterWrite` 自动回读，无手动刷新按钮。
  * enabled 只认 `GET /api/share/status`。
  */
 export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
@@ -47,7 +48,7 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
     <PageTemplate testId="share-panel">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-4 pb-4">
-          {/* 页内标题行（内置域的 page-title 由 ContextBar 提供，这里不重复） */}
+          {/* 页内标题行 */}
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
               <ShareIcon />
@@ -95,7 +96,12 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
             <p className="py-10 text-center text-[13px] text-muted">{t('share.loading')}</p>
           ) : null}
 
-          {/* 关闭态：一张 onboarding 卡，没有任何可点的假开关 */}
+          {/* 网卡 / 端口配置（从设置迁入，BUG-1038）：任何状态都可配置 */}
+          {status ? (
+            <BindConfigCard share={share} />
+          ) : null}
+
+          {/* 关闭态：onboarding 卡 + 去设置开启（开关在设置里） */}
           {!share.loading && status && !enabled ? (
             <SectionCard gap="sm">
               <div className="flex items-start gap-3">
@@ -181,42 +187,37 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                     <p className="mt-0.5 text-fg-mid">{fmtTime(status.token_last_rotated_at)}</p>
                   </div>
                 </div>
-                {status.firewall && status.firewall.state !== 'allowed' && status.firewall.state !== 'not_needed' ? (
-                  // 本页只读：这里只指路，真正放行在设置·共享（需要一次 UAC）。
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[12px] text-muted">{t('share.firewall.needAllow.hint')}</span>
-                    <Button
-                      variant={TONE_VARIANT.toolbar}
-                      size="sm"
-                      onClick={onOpenSettings}
-                      data-testid="share-firewall-go-settings"
-                    >
-                      {t('share.goSettings')}
-                    </Button>
-                  </div>
-                ) : null}
+                <FirewallRow status={status} share={share} />
               </SectionCard>
 
-              {/* 令牌：掩码常显；完整值只在 rotate 当次回显一次 */}
+              {/* 令牌：掩码常显；完整值只在用户点「显示令牌」时读出（BUG-1027） */}
               <SectionCard gap="sm">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <SectionTitle>{t('share.token')}</SectionTitle>
                     <SectionDesc>{t('share.token.hint')}</SectionDesc>
                   </div>
-                  <Button
-                    variant={TONE_VARIANT.danger}
-                    size="sm"
-                    onClick={() => setConfirm('rotate')}
-                    disabled={share.busy}
-                    data-testid="share-rotate-token"
-                  >
-                    {t('share.resetToken')}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      variant={TONE_VARIANT.toolbar}
+                      size="sm"
+                      onClick={share.revealed ? share.hideRevealed : () => void share.reveal()}
+                      disabled={!status}
+                      data-testid="share-reveal-token"
+                    >
+                      {share.revealed ? t('share.hideToken') : t('share.revealToken')}
+                    </Button>
+                    <Button
+                      variant={TONE_VARIANT.danger}
+                      size="sm"
+                      onClick={() => setConfirm('rotate')}
+                      disabled={share.busy || !status}
+                      data-testid="share-rotate-token"
+                    >
+                      {t('share.resetToken')}
+                    </Button>
+                  </div>
                 </div>
-                {/* 令牌：默认掩码，「显示令牌」把它换成完整值（只读，不换新，BUG-1027）。
-                    显示态与掩码态是**同一个元素**的两种内容，不并列两行 —— 并列会让用户
-                    以为「掩码那个」和「完整那个」是两个不同的令牌。 */}
                 <div className="flex items-center gap-2">
                   <code
                     className="min-w-0 flex-1 break-all rounded-md bg-surface-2 px-3 py-2 text-[13px] text-fg-strong"
@@ -224,14 +225,6 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                   >
                     {share.revealed ? share.revealed.token : (status.token_mask ?? '—')}
                   </code>
-                  <Button
-                    variant={TONE_VARIANT.subtle}
-                    size="sm"
-                    onClick={share.revealed ? share.hideRevealed : () => void share.reveal()}
-                    data-testid="share-reveal-token"
-                  >
-                    {share.revealed ? t('share.hideToken') : t('share.revealToken')}
-                  </Button>
                   {share.revealed ? (
                     <Button
                       variant={TONE_VARIANT.subtle}
@@ -330,11 +323,8 @@ function fmtTime(sec: number | null | undefined): string {
   return new Date(sec * 1000).toLocaleString()
 }
 
-/** 入站放行读数的人话（只读展示；控制动作在设置·共享）。 */
-function firewallLabel(
-  t: (k: string) => string,
-  fw: ShareFirewall | null | undefined,
-): string {
+/** 入站放行读数的人话（只读展示；放行动作在 FirewallRow 里就地提供）。 */
+function firewallLabel(t: (k: string) => string, fw: ShareFirewall | null | undefined): string {
   switch (fw?.state) {
     case 'allowed':
       return t('share.firewall.allowed')
@@ -349,4 +339,175 @@ function firewallLabel(
     default:
       return '—'
   }
+}
+
+/**
+ * 网卡 / 端口配置卡（从设置迁入，BUG-1038）。只写待生效配置（`PUT` 不带 enabled），
+ * 不启停服务 —— 总开关在设置页。启用前必须在此选中网卡并保存。
+ */
+function BindConfigCard({ share }: { share: ReturnType<typeof useShare> }) {
+  const { t } = useTranslation()
+  const [interfaces, setInterfaces] = useState<NetworkInterface[]>([])
+  const [ifaceFailed, setIfaceFailed] = useState(false)
+  const [iface, setIface] = useState<string | null>(null)
+  const [port, setPort] = useState('')
+  const [localError, setLocalError] = useState<string | null>(null)
+
+  const loadInterfaces = useCallback(async () => {
+    try {
+      const list = await listShareInterfaces()
+      setInterfaces(list)
+      setIfaceFailed(false)
+    } catch (_e) {
+      setInterfaces([])
+      setIfaceFailed(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadInterfaces()
+  }, [loadInterfaces])
+
+  useEffect(() => {
+    if (!share.config) return
+    const cfgIface = share.config.bind_interface
+    if (cfgIface) {
+      setIface(cfgIface)
+    } else if (interfaces.length) {
+      const def = interfaces.find((n) => n.is_default) ?? interfaces[0]
+      setIface(def.ip ?? null)
+    }
+    setPort(String(share.config.port))
+  }, [share.config, interfaces])
+
+  const onSave = () => {
+    const n = Number(port)
+    if (!Number.isInteger(n) || n < 1 || n > 65535) {
+      setLocalError(t('share.invalidPort'))
+      return
+    }
+    if (!iface) {
+      setLocalError(t('share.requireInterface'))
+      return
+    }
+    setLocalError(null)
+    void share.apply({ bind_interface: iface, port: n })
+  }
+
+  return (
+    <SectionCard gap="sm">
+      <SectionTitle>{t('share.bindInterface')}</SectionTitle>
+      <SectionDesc>{t('share.bindInterface.hint')}</SectionDesc>
+      <NativeSelect
+        value={iface}
+        onChange={setIface}
+        options={interfaces.map((n) => ({
+          value: n.ip ?? '',
+          label: `${n.name} · ${n.ip}`,
+          rightLabel: n.is_default ? t('share.primaryNic') : undefined,
+        }))}
+        placeholder={
+          ifaceFailed
+            ? t('share.ifaceFailed')
+            : interfaces.length
+              ? t('share.noInterface')
+              : t('share.noInterfaceOption')
+        }
+        disabled={!interfaces.length || share.busy}
+        testId="share-interface"
+        ariaLabel={t('share.bindInterface')}
+      />
+      {ifaceFailed ? (
+        <div className="flex items-center gap-2">
+          <Button
+            variant={TONE_VARIANT.subtle}
+            size="sm"
+            onClick={() => void loadInterfaces()}
+            data-testid="share-iface-retry"
+          >
+            {t('share.retry')}
+          </Button>
+          <span className="text-[12px] text-muted">{t('share.ifaceFailed.hint')}</span>
+        </div>
+      ) : null}
+      <div className="flex items-end gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="block text-[12px] text-muted">{t('share.port')}</span>
+          <Input
+            className="mt-1 w-32"
+            type="number"
+            min={1}
+            max={65535}
+            value={port}
+            onChange={(e) => setPort(e.target.value)}
+            disabled={share.busy}
+            data-testid="share-port"
+          />
+        </label>
+        <Button
+          variant={TONE_VARIANT.subtle}
+          size="sm"
+          onClick={onSave}
+          disabled={share.busy || !share.config}
+          data-testid="share-save"
+        >
+          {t('share.save')}
+        </Button>
+      </div>
+      {localError ? <p className="text-[12px] text-danger">{localError}</p> : null}
+      <SectionDesc>{t('share.saveHint')}</SectionDesc>
+    </SectionCard>
+  )
+}
+
+/** 入站放行：未放行时给「放行入站」动作（必要时弹一次 UAC），已放行只给结论。 */
+function FirewallRow({ status, share }: { status: ShareStatus | null; share: ReturnType<typeof useShare> }) {
+  const { t } = useTranslation()
+  const fw = status?.firewall
+  if (!status?.enabled || !fw) return null
+
+  const ok = fw.state === 'allowed' || fw.state === 'not_needed'
+  const label =
+    fw.state === 'allowed'
+      ? t('share.firewall.allowed')
+      : fw.state === 'not_needed'
+        ? t('share.firewall.notNeeded')
+        : fw.state === 'denied'
+          ? t('share.firewall.denied')
+          : fw.state === 'failed'
+            ? t('share.firewall.failed')
+            : t('share.firewall.unsupported')
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3" data-testid="share-firewall">
+      <span
+        className={
+          ok
+            ? 'h-1.5 w-1.5 shrink-0 rounded-full bg-success'
+            : 'h-1.5 w-1.5 shrink-0 rounded-full bg-warning'
+        }
+        aria-hidden
+      />
+      <span className="text-[12.5px] text-fg-mid">{label}</span>
+      {!ok && fw.state !== 'unsupported' ? (
+        <Button
+          variant={TONE_VARIANT.toolbar}
+          size="sm"
+          onClick={() => void share.allowFirewall()}
+          disabled={share.busy}
+          data-testid="share-firewall-allow"
+        >
+          {t('share.firewall.allow')}
+        </Button>
+      ) : null}
+      {!ok && fw.detail ? (
+        <details className="w-full">
+          <summary className="cursor-pointer text-[12px] text-muted">{t('share.details')}</summary>
+          <code className="mt-1 block break-all rounded-md bg-surface-2 px-2 py-1.5 text-[11.5px] text-fg-mid">
+            {fw.rule} · {fw.detail}
+          </code>
+        </details>
+      ) : null}
+    </div>
+  )
 }

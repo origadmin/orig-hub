@@ -98,6 +98,11 @@
 > （设置 → 关于 → 引擎 → 重启引擎）。判「跑的是不是磁盘上那一版」用两条独立判据：
 > `/health.build` vs 壳自己的 `ORIG_BUILD_COMMIT`、`/health.startedAt` vs `orig-daemon.exe`
 > 的 mtime（后者与 git 无关，未提交的本地重编译也能抓到）。
+>
+> **APP 存活期保活（2026-11-16，BUG-1037，用户裁定「保活是 APP 的基础」）**：壳内
+> `spawn_daemon_watchdog` 每 5s 探活，连续 3 次不可达（≈15s）走 `ensure_daemon` 自动恢复，
+> 写 trace + emit `daemon-watchdog-recovered` 提示；显式 stop/restart 暂停 30s（不与用户意图对着干）。
+> 仍守单主人纪律：不恢复外部计划任务看门狗（BUG-663）。规格见 `docs/design/specs/daemon-keepalive.md`。
 
 ## 2. 提交约定（强制）
 
