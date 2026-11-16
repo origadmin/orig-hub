@@ -132,6 +132,16 @@ CONCRETE_RE = re.compile(
 UNRESOLVED_RE = re.compile(
     r"具体控件(?:未知|未暴露|待定位|不清楚)|无法(?:看到|确定|定位|从档内)"
     r"|截图裁剪未暴露", re.I)
+# BUG-964（2026-11-16）：范围词空壳（「规则加强」）无具体控件状态 = 死BUG源头。
+# 若用户当下确实只给范围词，必须写 `## 待补资料清单` 安排补充，否则建号即拒。
+SCOPE_WORD_RE = re.compile(
+    r"(?:规则)?加强|(?:规则)?优化|改进|完善|增强|梳理"
+    r"|处理一下|看看|研究一下|待定|再说", re.I)
+CONCRETE_PHEN_RE = re.compile(
+    r"搜索框|按钮|下拉|输入|控件|菜单|标签|弹窗|列表|卡片|图标|侧栏|面板|窗口"
+    r"|无反应|报错|错位|缺失|不显示|消失|重叠|截断|失败|异常|卡死"
+    r"|BUG-\d+|历史编号|placeholder|[:：]\s*\S|\d+\s*(?:秒|ms|条|个|次)", re.I)
+PENDING_LIST_RE = re.compile(r"^##\s*待补资料清单", re.M)
 PHEN_MIN_CHARS = 40
 
 
@@ -146,7 +156,9 @@ def validate_body(body: str) -> tuple[bool, str]:
     if not m:
         return False, "missing '## 现象' section"
     phen = m.group(1).strip()
-    if len(phen) < PHEN_MIN_CHARS:
+    # BUG-964: 用户当下只给范围词时，写全 `## 待补资料清单` 是合法索取流程，
+    # 不受现象字数门槛约束（清单本身就是「已知信息不全、待补」的显式声明）。
+    if len(phen) < PHEN_MIN_CHARS and not PENDING_LIST_RE.search(body):
         return False, f"'## 现象' too thin ({len(phen)} < {PHEN_MIN_CHARS} chars)"
     if UNRESOLVED_RE.search(phen):
         return False, "'## 现象' declares key info unresolved (dead-BUG precursor)"
@@ -155,6 +167,12 @@ def validate_body(body: str) -> tuple[bool, str]:
         if len(stripped) < PHEN_MIN_CHARS or not CONCRETE_RE.search(stripped):
             return False, ("image placeholder without concrete text transcription "
                            "(control name + state + BUG number required)")
+    # BUG-964: range-word-only phenomenon (e.g. "规则加强") with no concrete
+    # control/state and no `## 待补资料清单` = dead-BUG precursor; reject at creation.
+    if SCOPE_WORD_RE.search(phen) and not CONCRETE_PHEN_RE.search(phen):
+        if not PENDING_LIST_RE.search(body):
+            return False, ("range-word-only phenomenon without concrete control/state "
+                           "and without '## 待补资料清单' (dead-BUG precursor, BUG-964)")
     return True, ""
 
 
@@ -365,6 +383,16 @@ def self_test() -> int:
     check("T22 反向证伪：旧校验会放过 873 空壳现象",
           legacy_validate_body(shell_873) is True
           and validate_body(shell_873)[0] is False)
+    # BUG-964: 范围词空壳必须建不了号；写了待补清单的放行。
+    shell_964 = ("## 现象\n用户要求「缓存入库 规则加强」。\n"
+                 "## 诊断\n加强项需用户拍板。")
+    with_list_964 = ("## 现象\n用户要求「缓存入库 规则加强」。\n"
+                     "## 待补资料清单\n1. 具体到哪个控件；2. 异常态；3. 历史编号。")
+    check("T23 拒绝范围词空壳（964 原型）", validate_body(shell_964)[0] is False)
+    check("T24 接受范围词+待补资料清单", validate_body(with_list_964)[0] is True)
+    check("T25 反向证伪：旧校验会放过 964 范围词空壳",
+          legacy_validate_body(shell_964) is True
+          and validate_body(shell_964)[0] is False)
     # BUG-891: a mutation error is not the verdict; the read-back entity is.
     good = {"humanId": "abc1234", "title": "BUG-891: 写后回读", "status": "OPEN",
             "labels": [{"name": "stage:验证"}],

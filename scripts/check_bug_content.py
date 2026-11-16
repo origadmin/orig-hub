@@ -66,6 +66,18 @@ PHEN_RE = re.compile(r"^##\s*现象\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
 DEAD_PHEN_RE = re.compile(
     r"\[image\d+\]|截图裁剪未暴露|具体控件(?:未知|未暴露|待定位|不清楚)"
     r"|无法(?:看到|确定|定位|从档内)", re.I)
+
+# BUG-964 根因（2026-11-16 用户裁定）：现象只有范围词（加强/优化/改进/完善/
+# 处理一下/看看），既无具体控件状态，也无 `## 待补资料清单` 安排补充 ⇒ 死BUG。
+# 与 V7 互补：V7 抓图片占位/自认未转述，V8 抓范围词空壳。
+SCOPE_WORD_RE = re.compile(
+    r"(?:规则)?加强|(?:规则)?优化|改进|完善|增强|梳理"
+    r"|处理一下|看看|研究一下|待定|再说", re.I)
+CONCRETE_PHEN_RE = re.compile(
+    r"搜索框|按钮|下拉|输入|控件|菜单|标签|弹窗|列表|卡片|图标|侧栏|面板|窗口"
+    r"|无反应|报错|错位|缺失|不显示|消失|重叠|截断|失败|异常|卡死"
+    r"|BUG-\d+|历史编号|placeholder|[:：]\s*\S|\d+\s*(?:秒|ms|条|个|次)", re.I)
+PENDING_LIST_RE = re.compile(r"^##\s*待补资料清单", re.M)
 # 只抓「把正文整体指向别处」的指针句。章节内的 `详见 docs/design/...` 是
 # 前期文档依存（规范要求，不能禁），`见下方「修复」` 是同一篇正文内的交叉引用，
 # 二者都不是「正文不自包含」。2026-11-06 实读 24 个命中后按此收敛。
@@ -220,6 +232,21 @@ def audit(rows: list[dict], root: Path = ROOT) -> dict:
         if m and DEAD_PHEN_RE.search(m.group(1)):
             add("V7_DEAD_PHENOMENON", b,
                 "OPEN 现象含图片占位/自认未转述（死BUG）；须回填控件名+状态+编号")
+
+    # BUG-964（2026-11-16）：范围词空壳且无 `## 待补资料清单` = 两个断点同时成立
+    # （没记具体信息 + 没安排补充）⇒ 死BUG。写了待补清单的放行，走正常索取流程。
+    for b in rows:
+        if b["status"] != "OPEN" or b["humanId"] in KNOWN_DEBT["dead_phenomenon_ids"]:
+            continue
+        op = opener_of(b)
+        m = PHEN_RE.search(op)
+        if not m or not SCOPE_WORD_RE.search(m.group(1)):
+            continue
+        if CONCRETE_PHEN_RE.search(m.group(1)) or PENDING_LIST_RE.search(op):
+            continue
+        add("V8_SCOPE_SHELL", b,
+            "OPEN 现象仅范围词、无具体控件状态且无待补资料清单（死BUG）；"
+            "须回填现象或写待补清单+可执行索取句")
 
     for b in epics:
         # 清单可能在首评（已回填）或历史评论，判据看整个 issue，不绑死某一层。
@@ -434,7 +461,7 @@ def collapse_history(url: str, rows: list[dict], only: set[int] | None,
 def gate_failures(rep: dict) -> list[str]:
     """只让「未登记的新增违规」和自包含/域冲突判据阻断交付。"""
     bad = [c for c in ("V1_POINTER_OPENER", "V2_EPIC_NO_LIST",
-                       "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON")
+                       "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON", "V8_SCOPE_SHELL")
            if rep["counts"].get(c, 0)]
     u = rep.get("unregistered", {})
     if u.get("dup"):
@@ -681,6 +708,31 @@ def self_test() -> int:
                         Path("/nonexistent"))
     ck("T27 已关闭条目不报 V7",
        closed_dead["counts"].get("V7_DEAD_PHENOMENON", 0) == 0)
+
+    # BUG-964（2026-11-16）：范围词空壳 + 无待补清单 = 死BUG，V8 必抓且阻断。
+    scope_shell = audit([bug("w1", "BUG-1044: 缓存入库规则加强", "OPEN",
+                             ["## 现象\n用户要求「缓存入库 规则加强」。\n## 诊断\n需用户拍板加强项。"])],
+                        Path("/nonexistent"))
+    ck("T28 OPEN 范围词空壳被 V8 抓出",
+       scope_shell["counts"].get("V8_SCOPE_SHELL", 0) == 1)
+    ck("T29 V8 阻断交付门禁",
+       "V8_SCOPE_SHELL" in gate_failures(scope_shell))
+    with_list = audit([bug("w2", "BUG-1045: 规则加强", "OPEN",
+                           ["## 现象\n用户要求「规则加强」。\n## 待补资料清单\n"
+                            "1. 具体到哪个控件；2. 异常态；3. 历史编号。"])],
+                      Path("/nonexistent"))
+    ck("T30 写了待补清单不误报 V8",
+       with_list["counts"].get("V8_SCOPE_SHELL", 0) == 0)
+    concrete_scope = audit([bug("w3", "BUG-1046: 规则加强", "OPEN",
+                                ["## 现象\n缓存入库勾选后搜索框无反应，"
+                                 "按钮点击报错 500（BUG-958）。"])],
+                           Path("/nonexistent"))
+    ck("T31 含具体控件状态的范围词不误报 V8",
+       concrete_scope["counts"].get("V8_SCOPE_SHELL", 0) == 0)
+    ck("T32 反向证伪：旧门只查 V7 会放过 964 范围词空壳",
+       "V8_SCOPE_SHELL" not in
+       ("V1_POINTER_OPENER", "V2_EPIC_NO_LIST", "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON")
+       and scope_shell["counts"].get("V8_SCOPE_SHELL", 0) == 1)
 
     for name, ok in checks:
         print(("PASS " if ok else "FAIL ") + name)
