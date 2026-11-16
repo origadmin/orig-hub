@@ -27,7 +27,21 @@ SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 MARK = "## 分析复核结论（2026-11-16 AI 全量复核）"
 FROZEN = {"115717e", "923e9b0"}
 
-Q_STATE = 'query{repository{bug(prefix:"%s"){humanId status labels{name} comments(last:30){nodes{message}}}}}'
+# 防认知倒退 guard（bug-lifecycle.md §一·补.1 第 3 条）：
+# 迁移前读全量评论，出现这些信号之一，禁止把阶段向后迁到 分析/方案评审。
+RE_PROGRESS = {
+    "用户拍板": r"用户.{0,4}(?:\d{1,2}:?\d{0,2})?.{0,3}拍板|用户原话|拍板[:：]|##\s*方案确认|批准来源|根据[A-Da-d一二三四]方案执行|按.{0,8}方案执行|用户.{0,4}(?:回复|答复|裁定|确定)",
+    "已执行": r"##\s*执行完成|执行完毕|已重建|\.pending|ENGINE_PENDING|修复已提交|已编入新二进制",
+    "有验收": r"##\s*验收证据|\d+/\d+\s*PASS|\d+\s*passed|反向.{0,10}判红",
+}
+
+
+def progress_signals(messages: list[str]) -> list[str]:
+    import re
+    text = "\n".join(messages)
+    return [k for k, pat in RE_PROGRESS.items() if re.search(pat, text)]
+
+Q_STATE = 'query{repository{bug(prefix:"%s"){humanId status labels{name} comments(last:50){nodes{message}}}}}'
 ADD_COMMENT = ('mutation{bugAddComment(input:{prefix:"%s",message:%s})'
                '{bug{humanId comments(first:1){nodes{message}}}}}')
 ADD_LABEL = 'mutation{bugChangeLabels(input:{prefix:"%s",added:["stage:%s"],Removed:[]}){bug{humanId labels{name}}}}'
@@ -70,11 +84,20 @@ def main() -> int:
         stages = [l["name"] for l in d["labels"] if l["name"].startswith("stage:")]
         cur = stages[0][6:] if stages else None
         has_comment = any(MARK in m["message"] for m in d["comments"]["nodes"])
+
+        # guard：目标停点是「分析/方案评审」时，若历史已有拍板/执行/验收信号，禁止倒退迁移。
+        sig = progress_signals([m["message"] for m in d["comments"]["nodes"]])
+        if stage in ("分析", "方案评审") and sig and cur not in (None, "分析", "方案评审"):
+            print(f"BUG-{n} GUARD_BLOCK 历史已有 {sig}，禁止倒退 {cur}→{stage} skip")
+            skip += 1
+            continue
+
         if dry:
             act = []
             if not has_comment: act.append("写评论")
             if cur != stage: act.append(f"stage:{cur}→{stage}")
-            print(f"BUG-{n} {hid} {x['cls']}: {' + '.join(act) if act else '无动作'}")
+            sig_s = ("信号=" + ",".join(sig)) if sig else "无进展信号"
+            print(f"BUG-{n} {hid} {x['cls']}: {sig_s} | {' + '.join(act) if act else '无动作'}")
             continue
         # 写评论（幂等）
         if not has_comment:
