@@ -120,6 +120,44 @@ def validate_title(title: str) -> bool:
     return bool(title.strip()) and not NUMBER_RE.search(title)
 
 
+# BUG-873 死BUG根因（2026-11-16 用户裁定）：git-bug 里图片只是 [imageN] 占位符，
+# 消息原文一丢就永久不可追溯。建档时必须把图片内容转成文字写进现象。
+PHEN_RE = re.compile(r"^##\s*现象\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
+IMG_PLACEHOLDER_RE = re.compile(
+    r"\[image\d+\]|见截图|见图|截图见|\[图片\]|见附件", re.I)
+CONCRETE_RE = re.compile(
+    r"搜索框|按钮|下拉|输入|控件|菜单|标签|弹窗|列表|卡片|图标|侧栏|面板"
+    r"|无反应|报错|错位|缺失|不显示|消失|重叠|截断"
+    r"|BUG-\d+|历史编号|编号未提供|placeholder", re.I)
+UNRESOLVED_RE = re.compile(
+    r"具体控件(?:未知|未暴露|待定位|不清楚)|无法(?:看到|确定|定位|从档内)"
+    r"|截图裁剪未暴露", re.I)
+PHEN_MIN_CHARS = 40
+
+
+def validate_body(body: str) -> tuple[bool, str]:
+    """拒绝空壳现象：无 ## 现象 / 图片占位无文字转述 / 自认关键信息未转述。
+
+    返回 (ok, reason)。只校验建号正文；阶段追加 note 不走此校验。
+    """
+    if not body.strip():
+        return False, "empty body (self-contained body is mandatory)"
+    m = PHEN_RE.search(body)
+    if not m:
+        return False, "missing '## 现象' section"
+    phen = m.group(1).strip()
+    if len(phen) < PHEN_MIN_CHARS:
+        return False, f"'## 现象' too thin ({len(phen)} < {PHEN_MIN_CHARS} chars)"
+    if UNRESOLVED_RE.search(phen):
+        return False, "'## 现象' declares key info unresolved (dead-BUG precursor)"
+    if IMG_PLACEHOLDER_RE.search(phen):
+        stripped = IMG_PLACEHOLDER_RE.sub("", phen).strip()
+        if len(stripped) < PHEN_MIN_CHARS or not CONCRETE_RE.search(stripped):
+            return False, ("image placeholder without concrete text transcription "
+                           "(control name + state + BUG number required)")
+    return True, ""
+
+
 def compose_title(num: int, title: str) -> str:
     return TITLE_TEMPLATE.format(num=num, title=title.strip())
 
@@ -217,8 +255,9 @@ def create(url: str, title: str, body: str, label: str | None) -> dict:
     if not validate_title(title):
         raise SystemExit("REJECT: title must not contain a BUG-NNN number; "
                          "the number is assigned from live git-bug state")
-    if not body.strip():
-        raise SystemExit("REJECT: empty body (self-contained body is mandatory)")
+    ok, why = validate_body(body)
+    if not ok:
+        raise SystemExit("REJECT: " + why)
     rows = entities(url)
     num = next_bug_id([r["title"] for r in rows])
     composed = compose_title(num, title)
@@ -312,6 +351,20 @@ def self_test() -> int:
     legacy_by, _ = legacy_number_owners(["BUG-841: a", "BUG-841: b"])
     check("T18 反向证伪：忽略重复的旧实现必被抓出",
           not legacy_by.get(841) and len(by[841]) == 2)
+    # BUG-873: 空壳现象必须建不了号（图片占位无文字转述 = 死BUG源头）。
+    shell_873 = ("## 现象\n用户原话：「3.[image2] 问题严重提过BUG，未修复。」"
+                 "截图裁剪未暴露具体控件，无法从档内定位。\n## 根因\n待定。")
+    good = ("## 现象\n用户报告：媒体库工具条搜索框「搜索标题...」输入后无反应，"
+            "排序按钮点击不生效；用户称此前提过严重BUG（编号未提供）。"
+            "复现：打开媒体库→输入关键词→界面无结果。\n## 根因\n待查。")
+    check("T19 拒绝无 ## 现象", validate_body("只有正文无章节")[0] is False)
+    check("T20 拒绝图片占位+自认未转述（873 原型）",
+          validate_body(shell_873)[0] is False)
+    check("T21 接受含控件/状态/编号的完整现象", validate_body(good)[0] is True)
+    legacy_validate_body = lambda b: bool(b.strip())  # noqa: E731 - 旧实现只查非空
+    check("T22 反向证伪：旧校验会放过 873 空壳现象",
+          legacy_validate_body(shell_873) is True
+          and validate_body(shell_873)[0] is False)
     # BUG-891: a mutation error is not the verdict; the read-back entity is.
     good = {"humanId": "abc1234", "title": "BUG-891: 写后回读", "status": "OPEN",
             "labels": [{"name": "stage:验证"}],

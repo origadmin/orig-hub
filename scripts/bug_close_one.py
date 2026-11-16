@@ -28,7 +28,11 @@ import urllib.request
 
 URL = os.environ.get("GITBUG_GRAPHQL", "http://127.0.0.1:12049/graphql")
 FROZEN = {"115717e", "923e9b0"}
-VALID_STAGE = {"分析", "记录", "讨论", "方案评审", "确定", "执行", "完成", "验证", "关闭"}
+# 作废 = bug-lifecycle.md §一 明定的关闭态旁路（重复/废弃/前提不成立）。
+# 批量作废脚本 bug_obsolete_batch.py 早已写入 stage:作废，但本工具白名单
+# 漏掉它 ⇒ 单条作废无法写标签（BUG-873 2026-11-16 实证）。补上。
+VALID_STAGE = {"分析", "记录", "讨论", "方案评审", "确定", "执行", "完成",
+               "验证", "关闭", "作废"}
 
 STAGES_Q = """query($after:String){repository{allBugs(first:100,after:$after){
   pageInfo{hasNextPage endCursor} nodes{humanId title status labels{name}}}}}"""

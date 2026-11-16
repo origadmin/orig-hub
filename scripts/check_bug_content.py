@@ -53,9 +53,19 @@ KNOWN_DEBT = {
     # bug_close_one.py），标题天然无编号且无法重命名 ⇒ 只能登记为存量债务。
     "unnumbered_ids": {"ea4e153", "8e48182", "b4530e2", "745f5a8",
                        "115717e", "923e9b0"},
+    # BUG-873 是图片→文字规则缺失（2026-11-16 裁定）前建的死BUG样本，
+    # 已回填可恢复信息并标注永久丢失项 ⇒ 登记豁免，不再重复报红。
+    "dead_phenomenon_ids": {"da8a6f9"},
     "ticket": "BUG-856",
     "entity": "da4e5b7",
 }
+
+# BUG-873 根因（2026-11-16）：图片占位 + 自认关键信息未转述 = 死BUG。
+# OPEN 条目首评现象命中即违规（存量债务豁免）；判据与 bug_create.py 同源。
+PHEN_RE = re.compile(r"^##\s*现象\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
+DEAD_PHEN_RE = re.compile(
+    r"\[image\d+\]|截图裁剪未暴露|具体控件(?:未知|未暴露|待定位|不清楚)"
+    r"|无法(?:看到|确定|定位|从档内)", re.I)
 # 只抓「把正文整体指向别处」的指针句。章节内的 `详见 docs/design/...` 是
 # 前期文档依存（规范要求，不能禁），`见下方「修复」` 是同一篇正文内的交叉引用，
 # 二者都不是「正文不自包含」。2026-11-06 实读 24 个命中后按此收敛。
@@ -200,6 +210,16 @@ def audit(rows: list[dict], root: Path = ROOT) -> dict:
         op = opener_of(b)
         if POINTER_RE.search(op):
             add("V1_POINTER_OPENER", b, "首条评论指向别处，正文不自包含")
+
+    # BUG-873（2026-11-16）：OPEN 条目现象只有图片占位/自认未转述 = 死BUG，
+    # 无法追溯、无法解析、无前因无后续。存量债务（已回填+标注）豁免。
+    for b in rows:
+        if b["status"] != "OPEN" or b["humanId"] in KNOWN_DEBT["dead_phenomenon_ids"]:
+            continue
+        m = PHEN_RE.search(opener_of(b))
+        if m and DEAD_PHEN_RE.search(m.group(1)):
+            add("V7_DEAD_PHENOMENON", b,
+                "OPEN 现象含图片占位/自认未转述（死BUG）；须回填控件名+状态+编号")
 
     for b in epics:
         # 清单可能在首评（已回填）或历史评论，判据看整个 issue，不绑死某一层。
@@ -414,7 +434,8 @@ def collapse_history(url: str, rows: list[dict], only: set[int] | None,
 def gate_failures(rep: dict) -> list[str]:
     """只让「未登记的新增违规」和自包含/域冲突判据阻断交付。"""
     bad = [c for c in ("V1_POINTER_OPENER", "V2_EPIC_NO_LIST",
-                       "V5_SCOPE_CONFLICT") if rep["counts"].get(c, 0)]
+                       "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON")
+           if rep["counts"].get(c, 0)]
     u = rep.get("unregistered", {})
     if u.get("dup"):
         bad.append("NEW_DUP_NUMBER")
@@ -636,6 +657,30 @@ def self_test() -> int:
     ck("T22 FROZEN 无编号被登记为存量债务",
        frozen["counts"].get("V4_UNNUMBERED_OPEN", 0) == 1
        and frozen["unregistered"]["unnumbered"] == 0)
+    # BUG-873: 死BUG现象必须被审计抓出且阻断；873 自身登记豁免不误报。
+    dead = audit([bug("z1", "BUG-1041: 工具条问题", "OPEN",
+                      ["## 现象\n用户原话：[image2] 严重提过BUG未修复，"
+                       "截图裁剪未暴露具体控件，无法从档内定位。\n## 根因\n待定。"])],
+                 Path("/nonexistent"))
+    ck("T23 OPEN 空壳现象被 V7 抓出",
+       dead["counts"].get("V7_DEAD_PHENOMENON", 0) == 1)
+    ck("T24 V7 阻断交付门禁",
+       "V7_DEAD_PHENOMENON" in gate_failures(dead))
+    good = audit([bug("z2", "BUG-1042: 搜索无反应", "OPEN",
+                      ["## 现象\n搜索框「搜索标题...」输入后无反应，"
+                       "排序按钮点击不生效；用户称提过严重BUG（编号未提供）。"
+                       "\n## 根因\n待查。"])], Path("/nonexistent"))
+    ck("T25 完整现象不误报 V7", good["counts"].get("V7_DEAD_PHENOMENON", 0) == 0)
+    debt873 = audit([bug("da8a6f9", "BUG-873: 工具条缺陷", "OPEN",
+                         ["## 现象\n[image2] 截图裁剪未暴露具体控件。"])],
+                    Path("/nonexistent"))
+    ck("T26 873 存量债务豁免 V7",
+       debt873["counts"].get("V7_DEAD_PHENOMENON", 0) == 0)
+    closed_dead = audit([bug("z3", "BUG-1043: 已关", "CLOSED",
+                             ["## 现象\n[image2] 截图裁剪未暴露具体控件。"])],
+                        Path("/nonexistent"))
+    ck("T27 已关闭条目不报 V7",
+       closed_dead["counts"].get("V7_DEAD_PHENOMENON", 0) == 0)
 
     for name, ok in checks:
         print(("PASS " if ok else "FAIL ") + name)
