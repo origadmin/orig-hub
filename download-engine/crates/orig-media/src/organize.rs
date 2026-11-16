@@ -549,6 +549,68 @@ async fn execute_rows(
 /// 执行整理：按 `plan` 逐条落盘（同卷硬链接 / 跨卷副本），并登记发布路径。
 ///
 /// 返回执行后的报告（`action` 回填为实际结果，`summary.written/failed` 为实测计数）。
+/// 退发布旧产物（BUG-896 重新整理去重）：把该条目**不在本次新目标集里**的旧
+/// `media_publish` 路径清掉，使「重新整理后每条目只剩当前一份发布产物」。
+///
+/// 安全边界（用户拍板 A + 两轴分离）：
+/// - **只认登记过的路径**：候选只来自 `media_publish` 表（organizer 唯一写入口），
+///   用户手动放到目录里的文件没有登记行 ⇒ 永不进入清理集合。
+/// - **物理删除需同源**：旧文件存在且 `hash_file(old) == hash_file(blob_src)` 才删物理
+///   （硬链接/同源副本）。hash 不等、读不到 ⇒ 只清登记、留文件，绝不误删用户改动。
+/// - **身份轴不动**：只删发布层物理链接 + 登记行；blob 本体、`media_item.file_path`、
+///   `media_blob.refcount` 全程不碰。产物是可重建视图，删了不影响库内播放。
+///
+/// 返回被清理的旧路径数（含仅清登记的情形），供报告留痕。
+async fn retire_old_publishes(
+    store: &Store,
+    report: &OrganizeReport,
+    lib_root: &Path,
+) -> usize {
+    // 本次成功落位的新目标路径（skip/link/copy 都算已就位；missing/blocked 不算）。
+    let mut keep: std::collections::HashMap<i64, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    for row in &report.rows {
+        if matches!(row.action.as_str(), "link" | "copy" | "skip") {
+            keep.entry(row.item_id)
+                .or_default()
+                .insert(row.target_path.clone());
+        }
+    }
+    let mut retired = 0usize;
+    for (item_id, new_paths) in keep {
+        let old_paths = match store.list_publish(item_id).await {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        for old in old_paths {
+            if new_paths.contains(&old) {
+                continue;
+            }
+            // 清理 DB 行（登记层）—— 无论物理文件是否还在。
+            if let Err(e) = store.delete_publish(item_id, &old).await {
+                eprintln!("[organize] delete_publish({item_id},{old}) failed: {e}");
+                continue;
+            }
+            retired += 1;
+
+            // 物理删除前必须证明同源：旧文件 hash == blob 源 hash。
+            let old_abs = crate::cache::resolve_item_path(lib_root, &old);
+            let blob_hash = report
+                .rows
+                .iter()
+                .find(|r| r.item_id == item_id)
+                .and_then(|r| r.source_path.as_deref())
+                .and_then(|s| crate::blob::hash_file(&crate::cache::resolve_item_path(lib_root, s)).ok());
+            if let (Some(bh), true) = (blob_hash, old_abs.exists()) {
+                if crate::blob::hash_file(&old_abs).ok().as_deref() == Some(bh.as_str()) {
+                    let _ = std::fs::remove_file(&old_abs);
+                }
+            }
+        }
+    }
+    retired
+}
+
 pub async fn apply(
     store: &Store,
     req: &OrganizeRequest,
@@ -556,6 +618,11 @@ pub async fn apply(
     let mut report = plan(store, req).await?;
     let target_root = PathBuf::from(req.target_dir.trim());
     let (written, failed) = execute_rows(store, &mut report, &target_root).await;
+    let lib_root: PathBuf = store.library_root().await;
+    let retired = retire_old_publishes(store, &report, &lib_root).await;
+    if retired > 0 {
+        eprintln!("[organize] retired {retired} stale publish path(s)");
+    }
     report.summary = summarize(&report.rows, written, failed);
     Ok(report)
 }
@@ -765,6 +832,12 @@ pub async fn apply_series(
     let mut report = plan_series(store, req).await?;
     let target_root = PathBuf::from(req.target_dir.trim());
     let (mut written, mut failed) = execute_rows(store, &mut report, &target_root).await;
+    // BUG-896：剧集级重新整理同样退发布旧产物（身份轴不动，见 retire_old_publishes）。
+    let lib_root: PathBuf = store.library_root().await;
+    let retired = retire_old_publishes(store, &report, &lib_root).await;
+    if retired > 0 {
+        eprintln!("[organize] series retired {retired} stale publish path(s)");
+    }
 
     // 文字组：write 行落盘。JSON 在 apply 里重算一次（同库同刻必与 preview 一致）。
     for row in report.rows.iter_mut() {
@@ -1135,6 +1208,57 @@ mod tests {
         assert_eq!(second.summary.skip, 1, "重跑必须全部跳过");
         assert_eq!(second.summary.written, 0, "重跑不得重复写");
         assert_eq!(std::fs::read_dir(&target).unwrap().count(), 1, "不得留下第二个副本");
+    }
+
+    /// BUG-896 重新整理退发布：换模板/换目录后，旧产物物理文件与旧 publish 行
+    /// 必须清掉，每条目只剩当前一份发布产物；身份轴（blob / file_path / refcount）不动。
+    ///
+    /// 反向证伪：装回旧实现（apply 不调 retire_old_publishes）⇒ 旧产物与旧行残留，
+    /// 下面两条断言当场 FAIL。
+    #[tokio::test]
+    async fn reorganize_retires_old_publish_not_blob_bug896() {
+        let lib = tmp_root("reorg896");
+        let s = crate::media::Store::open(lib.join("store.db")).await.unwrap();
+        s.set_setting("download_dir", lib.to_str().unwrap()).await.unwrap();
+        let hash = "ee".repeat(32);
+        let id = seed_item_with_blob(&s, &lib, "剧集A", &hash, 64, None, 1, 1).await;
+        let t1 = tmp_root("reorg896_t1");
+        let t2 = tmp_root("reorg896_t2");
+
+        // 第一次整理 → t1/剧集A.mp4
+        let req1 = OrganizeRequest {
+            item_ids: vec![id],
+            template: "{集名}.{ext}".into(),
+            target_dir: t1.to_str().unwrap().into(),
+        };
+        let r1 = apply(&s, &req1).await.unwrap();
+        assert_eq!(r1.summary.written, 1);
+        let old_out = t1.join("剧集A.mp4");
+        assert!(old_out.exists(), "第一次产物在 t1");
+        assert_eq!(s.list_publish(id).await.unwrap().len(), 1, "第一次登记一条");
+
+        // 第二次整理（换目标目录）→ t2/剧集A.mp4
+        let req2 = OrganizeRequest {
+            item_ids: vec![id],
+            template: "{集名}.{ext}".into(),
+            target_dir: t2.to_str().unwrap().into(),
+        };
+        let r2 = apply(&s, &req2).await.unwrap();
+        assert_eq!(r2.summary.written, 1);
+        let new_out = t2.join("剧集A.mp4");
+        assert!(new_out.exists(), "第二次产物在 t2");
+
+        // 退发布：旧物理文件删、publish 表只剩新路径
+        assert!(!old_out.exists(), "旧产物物理文件必须被退发布清理");
+        let pubs = s.list_publish(id).await.unwrap();
+        assert_eq!(pubs, vec![new_out.to_str().unwrap().to_string()],
+                   "publish 表只剩当前一份路径，不残留旧行: {pubs:?}");
+
+        // 身份轴不动：blob 本体 + file_path 都不变
+        let blob = lib.join(".blobs").join("ee").join("ee").join(&hash);
+        assert!(blob.exists(), "blob 本体不得被回收");
+        let item = s.get_media_item(id).await.unwrap().unwrap();
+        assert_eq!(item.file_path.as_deref(), blob.to_str(), "file_path 仍指向 blob");
     }
 
     /// 同批次内两条落到同一相对路径 ⇒ 第二条加序号，**绝不静默覆盖**第一条。

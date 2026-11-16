@@ -4093,6 +4093,20 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// 退发布：删除某条目一条指定的发布登记（BUG-896 重新整理去重）。
+    ///
+    /// 只删 `media_publish` 行、不碰字节/登记/引用计数 —— 发布层产物是可重建的视图，
+    /// blob 本体与 `media_item.file_path` 才是身份轴（`storage-layout.md` 两轴分离）。
+    pub async fn delete_publish(&self, item_id: i64, path: &str) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM media_publish WHERE item_id = ?1 AND path = ?2",
+                params![item_id, path],
+            )
+            .await?;
+        Ok(())
+    }
 }
 
 // ────────────────────────────── Store 扩展 ──────────────────────────────
