@@ -55,7 +55,9 @@
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
 | `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 四档 `data-state=playable|processing|error|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现 |
+| `player-generate-playable-copy` | 播放页「生成可播放副本」手动入口 | 播放器 · 失败态 | BUG-1044 A：播放会话内 ffmpeg 恒 0，解不动的片源不再自动切 compatSrc；本按钮是**唯一**允许起转码的用户显式出口，产物落盘后回放 0 ffmpeg。仅在播放失败/不可直解态出现，不得常驻误导 |
 | `player-loop` | 本次播放序列是否循环（非入口） | 播放器 · 控制条 | BUG-996：`data-active` / `aria-pressed` 必须恒等于调用方持有的 `loopMode`，不得靠「点过按钮」推断；默认 `0`。单独进入（`sequenceLength=1`）`ended` 必须回本条 `currentTime=0` 且不推进下一集；多选进入段间照旧连播、只把**序列末尾**改为回可播链首。关循环时 `ended` 链一字不改 |
+| `player-play-interval` | 是否应用播放区间（只看高潮 / 整集全播）（非入口） | 播放器 · 控制条 | feature-play-interval-toggle.md：`data-active` / `aria-pressed` 恒等于 `playIntervalApplied`，默认 `1`（应用区间，零回归）。本次播放整体一个值、无持久化。`data-disabled=1` 表示当前条目无播放区间（无分集 / 空区间）⇒ 按钮始终显示但禁用置灰、点击无效。**关时播放器 `skipSegments` 与连播 `timeline` 必须同源传 null**（整集全播 + 时间轴按整集长度拼接），否则进度条与画面对不齐 |
 | `player-pip` | 这次播放是否进入画中画（非入口） | 播放器 · 控制条 | `data-active` 必须由 `enter/leavepictureinpicture` 事件驱动，不得靠「点过按钮」推断。**BUG-723 改判**：离开播放页**不得**结束会话 —— 小窗的用途就是播放不被打断，关页面只隐藏（`viewer-host` 的 `data-hidden=1`）；只有「不在小窗」时关闭才真结束 |
 | `viewer-host` | 播放页这一次会话（隐藏 ≠ 结束） | 播放器 · 页面宿主 | BUG-723：`data-hidden=1` 表示**页面隐藏、元素仍在文档里**（`opacity-0 + pointer-events-none + inert`，不是 `display:none` —— 后者会让 WebView2 结束画中画）。判据：隐藏态下 `<video>` 仍在 DOM、PiP 会话存活；点小窗「返回标签页」后 `data-hidden` 回到 `0` |
 | `viewer-play-state` | 此刻正在播的这一条**正在处理/转码中**（非入口） | 播放器 · 返回行 | BUG-724：状态必须**看得见**（点 + 状态词），不得只给一颗 6px 圆点靠 `title` 说明。判据与词走 `components/media/episodePlayState.tsx::playStateHint` 的唯一实现，与选集行内的灯同源。**BUG-781 收窄渲染面**：只有 `data-state=processing` 渲染；`playable`（已缓存）/`missing`（待处理）是稳态、`error`/`cancelled` 已有 `viewer-play-alert` 提醒条 ⇒ 一律不渲染（返回行右端禁止常驻状态标签，`已缓存` 出现在该行即 FAIL） |
@@ -124,6 +126,7 @@
 | `series-cover-layers` | 候选的三个来源层 | 弹窗 · 层选择 | 层序固定：本剧每集图 → 其他剧集（不分类）→ 管理路径；同一层混入另一层条目即 FAIL（C2） |
 | `series-cover-episodes` | 本剧的集列表（左列） | 弹窗 · 选集 | 先选集再选图；列出**全部**集，不因「有没有图」隐藏（BUG-645 的教训） |
 | `series-cover-episode` | 单集的槽位号 | 弹窗 · 选集行 | `data-custom=1` = 这一集的主图是人定的；只切当前集，不写库 |
+| `series-cover-option-sprite` | 换图器里视频候选的抽帧格 | 弹窗 · 候选格 | BUG-960 A：视频候选走 `GET /api/media/items/:id/sprite` manifest 触发生成、CSS 裁中间帧；抽帧失败则格子禁用，不得把视频本体塞 `<img>`（黑块）。与 `series-cover-option` 同一可点/不可点契约（`data-ready=0` 不可点） |
 | `series-cover-option-pending` | 缩略图未就绪的占位 | 弹窗 · 候选格 | 未就绪的格子**不可点**（`data-ready=0`）；「黑框但可点」即 FAIL（C5，BUG-709 原始形态） |
 | `series-cover-loading` | 候选池加载中（文字） | 弹窗 | 只陈述状态；不得用空态冒充「没有图」 |
 | `series-cover-empty` | 某一层没有可用图片 | 弹窗 | 只在加载完成后出现，与 `series-cover-loading` 互斥 |

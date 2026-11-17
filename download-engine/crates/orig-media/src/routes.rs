@@ -8627,6 +8627,38 @@ pub async fn media_item_stream(
         return Ok(res);
     }
 
+    // ★ BUG-1044 A（2026-11-17 用户拍板）：播放会话内 ffmpeg 恒 0。
+    // 完整代理与已落盘的 `.part` 是「用户已显式生成过可播放副本」的产物，仍可直投；
+    // 没有任何产物时不再 spawn live ffmpeg，也不再为深位 / 倍速 / 雪碧图派生新转码。
+    // 用户要播放这类条目，必须显式点「生成可播放副本」走 transcode jobs；产物落盘后回放 0 ffmpeg。
+    if let Ok(meta) = tokio::fs::metadata(&part_p).await {
+        if meta.len() > 0 {
+            tracing::info!(target: "orig_tg::transcode", "item {id}: serving existing .part (BUG-1044 playback zero-ffmpeg)");
+            let mut res = serve_local_file(
+                part_p.to_string_lossy().as_ref(),
+                Some("video"),
+                None,
+                &headers,
+                None,
+            )
+            .await?;
+            res.headers_mut()
+                .insert("x-orig-stream", stream_mode_header(speed_hundredths, "part"));
+            return Ok(res);
+        }
+    }
+    {
+        let mut res = Response::new(axum::body::Body::from(
+            "no playable copy is available; generate a playable copy explicitly before playback (BUG-1044)",
+        ));
+        *res.status_mut() = StatusCode::GONE;
+        res.headers_mut().insert(
+            "x-orig-stream",
+            HeaderValue::from_static("unavailable"),
+        );
+        return Ok(res);
+    }
+
     // ffmpeg 不存在应在占坑**之前**判定——否则 501 早退会把在途表弄脏（占坑无 pump）。
     // BUG-278：探测落点必须是**真实数据目录本体**（`data_dir()`），而非派生的
     // `proxy_dir`（`<数据目录>/proxies`）——否则 `<数据目录>/bin` 这一受支持落点会
@@ -12106,7 +12138,7 @@ pub async fn patch_media_series(
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 &format!(
-                    "cover item {item_id} is neither an episode of series {id} nor an existing photo item"
+                    "cover item {item_id} is neither an episode of series {id} nor an existing photo/video item"
                 ),
             ));
         }
@@ -14477,7 +14509,11 @@ mod tests {
     /// 判据三条：
     /// ① 本剧分集条目 ⇒ 通过（BUG-537 原语义）；
     /// ② **任意存在的图片条目** ⇒ 通过（图片当封面就是封面的语义）；
-    /// ③ 不存在的 id / 他人剧的**视频**条目 ⇒ 422（不是 500），且列值原封不动。
+    /// ③ 不存在的 id / **非图非视频**（audio/file）⇒ 422（不是 500），且列值原封不动。
+    ///
+    /// BUG-960 A（2026-11-16 用户拍板）：他人剧的**视频**条目现在必须通过 —— 「选视频 =
+    /// 取它的帧作封面」，`cover_kind` 派生列自动变 video，前端据此抽帧。旧断言「视频必须
+    /// 被拒」由本次裁定 supersede，已改为通过。
     #[tokio::test]
     async fn patch_series_accepts_photo_covers_from_other_sources_and_422s_on_dirty_ids() {
         let dir = scratch_dir("cover_713");
@@ -14534,19 +14570,38 @@ mod tests {
         .expect("不存在的条目必须被拒绝");
         assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
 
-        // ③ 他人剧的视频条目 ⇒ 422（视频进封面槽只能靠抽帧，那是另一条路）
-        let err = patch_media_series(
+        // ③ BUG-960 A：他人剧的视频条目 ⇒ 通过（取帧作封面，cover_kind 自动变 video）
+        patch_media_series(
             State(st.clone()),
             Path(sid),
             Json(patch(json!({ "coverItemId": other_video }))),
         )
         .await
+        .expect("他人剧的视频条目必须能作封面（BUG-960 方案 A：取帧作封面）");
+        assert_eq!(
+            st.store.get_series(sid).await.unwrap().unwrap().series.cover_item_id,
+            Some(other_video),
+            "视频封面必须真的写进 cover_item_id"
+        );
+
+        // ③b 非图非视频（audio）⇒ 422，且列值原封不动（拒收分支仍有牙）。
+        let other_audio = st
+            .store
+            .upsert_media_item("local", "a1", "别处的音频", "audio", None, None, None, None)
+            .await
+            .unwrap();
+        let err = patch_media_series(
+            State(st.clone()),
+            Path(sid),
+            Json(patch(json!({ "coverItemId": other_audio }))),
+        )
+        .await
         .err()
-        .expect("他人剧的视频条目必须被拒绝");
+        .expect("audio 不得当封面");
         assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
             st.store.get_series(sid).await.unwrap().unwrap().series.cover_item_id,
-            Some(other_photo),
+            Some(other_video),
             "被拒后列值必须原封不动（不得部分写入）"
         );
 

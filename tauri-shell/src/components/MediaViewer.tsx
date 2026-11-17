@@ -356,6 +356,25 @@ export function MediaViewer(props: {
     () => group.filter((i) => i.hasBytes !== false),
     [group],
   )
+  /**
+   * 播放区间应用开关（feature-play-interval-toggle.md）：本次播放整体一个值、默认应用。
+   * `true` = 应用区间（只看高潮，现状）；`false` = 整集全播（无视 skipSegments）。
+   * 与循环开关同构：播放页自持、无持久化、切集不逐集变化。
+   */
+  const [playIntervalApplied, setPlayIntervalApplied] = useState(true)
+  /**
+   * 区间同源派生（规格 §3）：播放器与连播时间轴必须都读这一个函数，否则关了全播时
+   * 进度条仍按高潮拼接 ⇒ 时间轴与画面对不上。关时返回 null ⇒ computePlayedSegments
+   * 得到 [{0,dur}] ⇒ 全集可播。纯渲染期计算，无请求/轮询/异步重算。
+   */
+  const skipFor = useCallback(
+    (ep: Parameters<typeof episodeSkipSegments>[0], itemId: number | null | undefined) =>
+      playIntervalApplied ? episodeSkipSegments(ep, itemId) : null,
+    [playIntervalApplied],
+  )
+  /** 当前条目是否配了播放区间（无分集 / 空区间 ⇒ 无，按钮禁用）。 */
+  const hasPlayInterval = episodeSkipSegments(focusedEpisode, cur?.messageId).length > 0
+
   /** BUG-996：循环模式（播放页自持、默认关；关时 `ended` 链与改动前逐字一致）。 */
   const [loopMode, setLoopMode] = useState(false)
   /**
@@ -366,6 +385,15 @@ export function MediaViewer(props: {
    */
   const [replayNonce, setReplayNonce] = useState(0)
   const replaySelf = useCallback(() => setReplayNonce((n) => n + 1), [])
+  /**
+   * 播放区间切换 = 本次整体状态翻转 + 递增 replayNonce 立即重挂载当前集：
+   * 关 ⇒ 新 `<video>` 从 0 全播；开 ⇒ 落到区间起点。若只翻状态不重挂载，用户点了
+   * 会「没反应」（当前已跳过片头、仍停在原位），正是要避免的复报（feature-play-interval-toggle.md §6）。
+   */
+  const togglePlayInterval = useCallback(() => {
+    setPlayIntervalApplied((v) => !v)
+    replaySelf()
+  }, [replaySelf])
   const toggleLoop = useCallback(() => setLoopMode((v) => !v), [])
   const curKey = cur ? String(cur.key) : ''
   const posInGroup = group.findIndex((i) => String(i.key) === curKey)
@@ -402,13 +430,13 @@ export function MediaViewer(props: {
    * BUG-1036：这里能被执行的前提就是「多选进入」—— 队列长度由 `continuous` 决定，
    * 所以 `playChain.length` 只在这个分支里当回绕目标用，不再冒充「是否多选」的判据。
    *
-   * 复报修复：**先递增 `replayNonce` 强制重挂载，再按需把 index 指回链首**。
-   * 只做 `goTo(first)` 曾实测失败（store index 已变、`<video>` 旧源且 paused），
-   * 所以「回开头继续播」不依赖父组件切集是否提交成功。
+   * 复报修复（BUG-996）：旧实现先递增 `replayNonce` 强制重挂载，再按需把 index 指回链首。
+   * BUG-1042 更正：重挂载会把 A/B 两槽的缓冲一起丢掉，回绕必然冷启动（实测 readyState=0）。
+   * 现在播放器跨集存活，回绕只做 `goTo(first)`，由"末集预载目标 = 链首"命中已缓冲槽；
+   * `play()` 被拒时仍由 VideoPlayer 内部 `onReplaySelf` 兜底重挂载。
    */
   const onSequenceEnd = () => {
     if (!loopMode) return
-    setReplayNonce((n) => n + 1)
     if (playChain.length <= 1) return
     const first = playChain[0]
     if (first && String(first.key) !== curKey) goTo(first)
@@ -591,17 +619,27 @@ export function MediaViewer(props: {
    * 倍速读 `currentPlaybackRate()`（非 hook）：hook 实例之间不同步，
    * 在这里拿到的会是挂载那一刻的旧值。
    */
+  /**
+   * BUG-1042 回绕预载：末集没有 `autoNext`，但循环开启时下一站就是**链首**。
+   * 预载目标按"实际下一步"取，不写死 autoNext，否则回绕永远冷启动。
+   */
+  const preloadTarget = useMemo(() => {
+    if (autoNext) return autoNext
+    if (!loopMode || playChain.length <= 1 || posInGroup < 0) return null
+    return posInGroup === playChain.length - 1 ? playChain[0] : null
+  }, [autoNext, loopMode, playChain, posInGroup])
+
   const preloadSrc = useMemo(() => {
-    if (!autoNext?.src) return null
-    const base = autoNext.streamSrc ?? autoNext.src
+    if (!preloadTarget?.src) return null
+    const base = preloadTarget.streamSrc ?? preloadTarget.src
     const rate = currentPlaybackRate()
     // BUG-866：当前集是静态代理 ⇒ 播放器不再派生 `?speed=N`（倍速走原生），
     // 预载也必须预**基础 URL**，否则会为下一集白起一路 FRC 滤镜编码。
     // 就绪态是按条目判的：下一集若恰好是冷流，代价只是这次预载白暖一次连接，
     // 播放器挂载时会自行按自己的就绪态重新裁决，不会拿错源播放。
     if (streamReadiness.staticReady) return base
-    return autoNext.streamSrc && rate !== 1 ? streamUrlAtRate(base, rate) : base
-  }, [autoNext, streamReadiness.staticReady])
+    return preloadTarget.streamSrc && rate !== 1 ? streamUrlAtRate(base, rate) : base
+  }, [preloadTarget, streamReadiness.staticReady])
 
   /**
    * BUG-491：合并连播的**全局虚拟时间轴**（`|---A---|---B---|`）。
@@ -666,7 +704,8 @@ export function MediaViewer(props: {
        * 多段跳过时 len = Σ(可播段长)，合并连播全局轴自动按「可播总长」拼接（跳过区间被压缩掉）。
        */
       // BUG-753：区间按**播放来源**取 —— 这一段播的是 `it.messageId` 那个文件。
-      const played = computePlayedSegments(episodeSkipSegments(ep, it.messageId), dur)
+      // 播放区间开关关闭时 skipFor 返回 null ⇒ 本段按整集长度拼接（与播放器全播对齐）。
+      const played = computePlayedSegments(skipFor(ep, it.messageId), dur)
       const segStart = played.length ? played[0].start : 0
       if (segStart >= dur || played.length === 0) continue // 可播被吞光：该集在时间轴上无长度
       const len = played.reduce((a, p) => a + (Math.min(p.end, dur) - p.start), 0)
@@ -684,7 +723,7 @@ export function MediaViewer(props: {
     }
     if (segments.length <= 1) return null
     return { total, marks: segments.slice(1).map((s) => s.start), segments }
-  }, [group, mode, detail, cur, continuous, t])
+  }, [group, mode, detail, cur, continuous, t, skipFor])
 
   /** 当前条目在时间轴上的段（不在 ⇒ 该条回退单段显示，C-4） */
   const curSeg = timelineBase?.segments.find((s) => s.key === curKey) ?? null
@@ -887,33 +926,13 @@ export function MediaViewer(props: {
       {/* 主体：媒体区 + 分集侧栏 */}
       <div className="flex min-h-0 flex-1">
         {/*
-          BUG-416 合并播放（连播不断档）：切到下一集前先**预载字节**。
-          这个隐藏 video 以预载地址为 key，跨集切换时 MediaViewer 不卸载，
-          故预载不被打断；下一集 `<VideoPlayer>` 挂载时字节已在 HTTP 缓存中，
-          切换如同单视频续播，不再「重新加载」。
-          BUG-444：预载目标与连播目标必须同一份（`autoNext`）—— 预载全量组的下一集、
-          却连播可播子集的下一集，等于每次都预载错的那条。
-
-          ★ BUG-488：**预载的地址必须与播放器真正会请求的那条逐字符一致**。
-          原来预载的是 `autoNext.src`（= `/api/media/items/<id>`，原文件），
-          而 `VideoPlayer` 是 stream-first（2026-10-09 裁定）：只要给了 `streamSrc`
-          就一定播 `/stream` 转码流，非 1x 还要换成 `?speed=N` 的 FRC 变体。
-          于是「预载了一条、播放另一条」—— 预载等于白做，下一集仍然冷启动一次
-          服务端转码，用户看到的就是「还是一集一集地重新加载」。
-          这里按播放器的选源规则算同一个地址：`streamSrc ?? src`，非 1x 拼 FRC。
+          BUG-416 / BUG-444 / BUG-488：预载目标 = 连播目标 = 播放器真正会请求的 URL，
+          由下方 `preloadSrc` 传给 `<VideoPlayer preloadSrc>`。
+          ★ BUG-1042：预载不再由本层渲染成"没人接管的隐藏 video"。
+          MediaViewer 不卸载但播放器旧实现按 cur.key 重挂载，预载元素与主播放器是两个
+          元素，换集时主元素仍 readyState=0/buffered=0（实测冷启动约 2.9s）。
+          现在地址传给跨集存活的播放器，由它内部 A/B 槽位直接接管已缓冲元素。
         */}
-        {preloadSrc ? (
-          <video
-            key={preloadSrc}
-            src={preloadSrc}
-            preload="auto"
-            muted
-            playsInline
-            aria-hidden="true"
-            style={{ display: 'none' }}
-            data-testid="next-episode-preload"
-          />
-        ) : null}
 
         {/* 媒体区：黑底居中；‹ › 组内切换收在面板两侧，不再出框 */}
         <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center bg-black">
@@ -975,10 +994,12 @@ export function MediaViewer(props: {
               ) : null}
             {(!needsFormat || fmt !== undefined) && (
             <VideoPlayer
-              /* BUG-996 复报：循环回绕递增 replayNonce ⇒ 挂出全新 <video> + autoPlay。
-                 loopMode 关闭时恒为 :0，与改动前逐字等价。 */
-              key={`${String(cur.key)}:${replayNonce}`}
+              /* BUG-1042：播放器跨集存活，A/B 槽位才能接管下一集已缓冲元素。
+                 key 只跟重播 nonce（onReplaySelf 兜底）走，不再按 cur.key 重挂载。 */
+              key={`viewer-player:${replayNonce}`}
               src={cur.src}
+              /* BUG-488 选源规则不变；BUG-1042 交给播放器空闲槽预热。 */
+              preloadSrc={preloadSrc}
               fallbackSrc={cur.fallbackSrc}
               poster={cur.poster}
               autoPlay
@@ -1008,8 +1029,13 @@ export function MediaViewer(props: {
               onNext={() => nextItem && goTo(nextItem)}
               canPrev={Boolean(prevItem)}
               canNext={Boolean(nextItem)}
-              /* BUG-657A：多段不播区间由**单集**定义（单集编辑里设），播放器只执行。 */
-              skipSegments={episodeSkipSegments(focusedEpisode, cur.messageId)}
+              /* BUG-657A：多段不播区间由**单集**定义（单集编辑里设），播放器只执行。
+                 feature-play-interval-toggle.md：开关关时 skipFor 返回 null ⇒ 全播。 */
+              skipSegments={skipFor(focusedEpisode, cur.messageId)}
+              /* 播放区间应用开关：本次整体一个值；无区间的条目按钮禁用。 */
+              playIntervalApplied={playIntervalApplied}
+              hasPlayInterval={hasPlayInterval}
+              onTogglePlayInterval={togglePlayInterval}
               /* BUG-491：合并连播的全局虚拟时间轴 + 跨段落点。
                  当前条目不在已知前缀内（缺 duration / 无字节）时 timeline 为 null，
                  播放器回退单段行为（C-4/C-5）。 */

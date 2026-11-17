@@ -7,7 +7,7 @@ module: engine+shell
 decided-by: 代码实质裁定（organize.rs / BUG-311 显式整理模型）；2026-11-14 复核
 decided-at: 2026-11-14
 landed-in: organize.rs（BUG-311，已落地）；house_downloaded_bytes（方案 A 自动归仓，默认）
-superseded-by: organize.rs 显式模板整理（BUG-311）；B 树形作为"整理默认起始模板"见未决项
+superseded-by: download-engine/crates/orig-media/src/organize.rs
 ---
 # 存储布局：内容身份与可读目录树
 

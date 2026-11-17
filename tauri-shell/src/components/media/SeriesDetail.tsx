@@ -175,6 +175,96 @@ function SourceGlyph({ source }: { source: string }) {
 }
 
 /**
+ * BUG-960 方案 A：换图器里**视频候选**的帧缩略图。
+ *
+ * 视频本体塞 `<img>` 只会得到黑块且 `onError` 后不可点（首评根因）；正确做法是从
+ * 服务端位置帧雪碧图裁一帧：`GET /sprite` 首调**按需触发** ffmpeg 拼图并回 manifest，
+ * 再用 `background-position` 指向中间帧格（`idx = floor(count/2)`）。全程 CSS 裁切，
+ * 不占前端解码预算（换图器一次可列上百视频，逐个 `requestVideoPoster` 会被预算丢弃）。
+ *
+ * 三态回调：就绪 → `onReady`（可点）；生成失败/不适用 → `onFail`（禁用，文案说明原因）。
+ * manifest 的 `image` 是相对路径，必须按 `daemonBase()` 绝对化，否则被 vite SPA fallback
+ * 成 index.html 渲染成黑块（VideoPlayer.tsx 同源实证）。
+ */
+function SpriteThumb(props: {
+  itemId: number
+  onReady: () => void
+  onFail: () => void
+  className?: string
+}) {
+  const { itemId, onReady, onFail, className = '' } = props
+  const [frame, setFrame] = useState<{
+    image: string
+    pos: string
+    w: number
+    h: number
+  } | null>(null)
+  useEffect(() => {
+    let alive = true
+    setFrame(null)
+    void fetch(mediaItemSpriteUrl(itemId))
+      .then((r) => {
+        if (!r.ok) throw new Error('sprite unavailable')
+        return r.json()
+      })
+      .then((m: {
+        image?: string
+        cols?: number
+        count?: number
+        interval?: number
+        tile_w?: number
+        tile_h?: number
+      }) => {
+        if (!alive) return
+        if (!m.image || !m.cols || !m.count || !m.tile_w || !m.tile_h) {
+          onFail()
+          return
+        }
+        const idx = Math.max(0, Math.floor(m.count / 2))
+        const col = idx % m.cols
+        const row = Math.floor(idx / m.cols)
+        const image = m.image.startsWith('/') ? `${daemonBase()}${m.image}` : m.image
+        setFrame({
+          image,
+          pos: `-${col * m.tile_w}px -${row * m.tile_h}px`,
+          w: m.tile_w,
+          h: m.tile_h,
+        })
+        onReady()
+      })
+      .catch(() => {
+        if (alive) onFail()
+      })
+    return () => {
+      alive = false
+    }
+  }, [itemId, onReady, onFail])
+  return (
+    <span
+      className={`relative flex h-16 w-full items-center justify-center bg-surface-2 ${className}`}
+      data-testid="series-cover-option-sprite"
+      data-item-id={itemId}
+      data-ready={frame ? '1' : '0'}
+    >
+      {frame ? (
+        <span
+          className="block max-h-full max-w-full"
+          style={{
+            width: frame.w,
+            height: frame.h,
+            backgroundImage: `url(${frame.image})`,
+            backgroundPosition: frame.pos,
+            backgroundRepeat: 'no-repeat',
+          }}
+        />
+      ) : (
+        <Film className="h-5 w-5 text-muted" aria-hidden="true" />
+      )}
+    </span>
+  )
+}
+
+/**
  * 单条组数据（键 + 值），**不可拆分的最小单元**（BUG-630）。
  *
  * 必须整体参与父容器的 `flex-wrap`：拆开会让「视频」落在上一行、「10」落在下一行，
@@ -197,6 +287,7 @@ import {
   isBrowserNativePlayable,
   listCoverCandidates,
   listMediaItems,
+  mediaItemSpriteUrl,
   mediaThumbUrl,
   patchEpisode,
   switchEpisodeSource,
@@ -205,6 +296,7 @@ import {
   moveEpisode,
   seriesKindLabelKey,
 } from '../../api/media'
+import { daemonBase } from '../../api/daemon'
 import {
   episodeCacheStatus,
   episodeRecacheCandidates,
@@ -1642,6 +1734,7 @@ export function SeriesDetail(props: {
   /** ① 本剧 → 这一集的图。只有**挂图**是真图；`ep.itemId` 是内容，不是图（C5）。 */
   const layerSeries = (pickEp?.images ?? []).map((img, i) => ({
     itemId: img.itemId,
+    kind: 'photo' as const, // 本剧层只有挂图是真图（C5）
     label: `${episodeSlotLabel(pickEp!)} · ${t('media.series.coverImageNo', { n: i + 1 })}`,
     hint: null as string | null,
   }))
@@ -1659,12 +1752,16 @@ export function SeriesDetail(props: {
     .filter((it) => !ownImageIds.has(it.itemId))
     .map((it) => ({
       itemId: it.itemId,
+      /** BUG-960 A：透传类型，video 候选走 sprite 中间帧而非 `/thumb`（对视频恒 404）。 */
+      kind: it.kind,
       label: it.ownerSeriesTitle
         ? t('media.series.coverOtherFrom', {
             series: it.ownerSeriesTitle,
             ep: it.ownerEpisodeNo == null ? '' : ` E${it.ownerEpisodeNo}`,
           })
-        : t('media.series.coverOtherLoose'),
+        : (it.kind === 'video'
+            ? t('media.series.coverOtherVideo')
+            : t('media.series.coverOtherLoose')),
       hint: it.title || null,
     }))
 
@@ -1766,7 +1863,9 @@ export function SeriesDetail(props: {
    * 不让『没有缩略图』变成『图没了』」），两次都失败才禁用。没有这条回落，一张解码
    * 失败的图就是一张**永远点不动的卡** —— 用户报的「点击无效」。
    */
-  const renderPickGrid = (list: { itemId: number; label: string; hint: string | null }[]) => (
+  const renderPickGrid = (
+    list: { itemId: number; kind: string; label: string; hint: string | null }[],
+  ) => (
     <div
       className="grid max-h-[46vh] grid-cols-4 gap-2 overflow-auto"
       data-testid="series-cover-options"
@@ -1776,6 +1875,11 @@ export function SeriesDetail(props: {
         const useRaw = pickRaw[c.itemId] === true
         const ready = pickLoaded[c.itemId] === true
         const failed = pickLoaded[c.itemId] === false
+        const isVideo = c.kind === 'video'
+        // BUG-960 A：video 的就绪回调必须稳定引用，否则 SpriteThumb effect 每次 render 重跑。
+        const onFrameReady = () =>
+          setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
+        const onFrameFail = () => setPickLoaded((s) => ({ ...s, [c.itemId]: false }))
         return (
           <button
             key={c.itemId}
@@ -1783,45 +1887,50 @@ export function SeriesDetail(props: {
             disabled={coverSaving || !ready}
             onClick={() => pickImage(c.itemId)}
             title={c.hint ?? c.label}
-            className={`overflow-hidden rounded border text-left transition-colors disabled:cursor-not-allowed ${
+            className={`relative overflow-hidden rounded border text-left transition-colors disabled:cursor-not-allowed ${
               active
                 ? 'border-accent ring-1 ring-accent/60'
                 : 'border-border-subtle enabled:hover:border-accent/60'
             }`}
             data-testid="series-cover-option"
             data-item-id={c.itemId}
+            data-kind={isVideo ? 'video' : 'photo'}
             data-active={active ? '1' : '0'}
             data-ready={ready ? '1' : '0'}
           >
-            <span className="relative flex h-16 w-full items-center justify-center bg-surface-2">
-              <img
-                src={useRaw ? mediaItemUrl(c.itemId) : mediaThumbUrl(c.itemId, 160)}
-                alt=""
-                className="h-16 w-full object-contain"
-                onLoad={() =>
-                  setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
-                }
-                onError={() => {
-                  // 第一跳：缩略图生成失败（HEIC / 未落盘缓存）⇒ 回落原图。
-                  if (!useRaw) {
-                    setPickRaw((s) => ({ ...s, [c.itemId]: true }))
-                    return
+            {isVideo ? (
+              <SpriteThumb itemId={c.itemId} onReady={onFrameReady} onFail={onFrameFail} />
+            ) : (
+              <span className="relative flex h-16 w-full items-center justify-center bg-surface-2">
+                <img
+                  src={useRaw ? mediaItemUrl(c.itemId) : mediaThumbUrl(c.itemId, 160)}
+                  alt=""
+                  className="h-16 w-full object-contain"
+                  onLoad={() =>
+                    setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
                   }
-                  // 第二跳也失败 ⇒ 这张图真的显示不出来，才禁用。
-                  setPickLoaded((s) => ({ ...s, [c.itemId]: false }))
-                }}
-              />
-              {!ready ? (
-                <span
-                  className="absolute inset-0 flex items-center justify-center bg-black/45 px-1 text-center text-[10px] leading-tight text-white"
-                  data-testid="series-cover-option-pending"
-                >
-                  {failed
-                    ? t('media.series.coverPickNoThumb')
-                    : t('media.series.coverPickThumbPending')}
-                </span>
-              ) : null}
-            </span>
+                  onError={() => {
+                    // 第一跳：缩略图生成失败（HEIC / 未落盘缓存）⇒ 回落原图。
+                    if (!useRaw) {
+                      setPickRaw((s) => ({ ...s, [c.itemId]: true }))
+                      return
+                    }
+                    // 第二跳也失败 ⇒ 这张图真的显示不出来，才禁用。
+                    setPickLoaded((s) => ({ ...s, [c.itemId]: false }))
+                  }}
+                />
+              </span>
+            )}
+            {!ready ? (
+              <span
+                className="absolute inset-x-0 top-0 flex h-16 items-center justify-center bg-black/45 px-1 text-center text-[10px] leading-tight text-white"
+                data-testid="series-cover-option-pending"
+              >
+                {failed
+                  ? t('media.series.coverPickNoThumb')
+                  : t('media.series.coverPickThumbPending')}
+              </span>
+            ) : null}
             <span className="block truncate px-1 py-0.5 text-[11px] text-muted">{c.label}</span>
           </button>
         )
@@ -2115,7 +2224,34 @@ export function SeriesDetail(props: {
    * 挂了图，主图就该是他挂的那张；只有一集连图都没有时，才拿视频原始画面顶。
    */
   const focusPosterItem = cur ? episodePosterItem(cur) : null
-  const focusPosterSrc = focusPosterItem != null ? mediaItemUrl(focusPosterItem) : null
+  /** BUG-960 A：人定主图指向 video 时，`/raw` 投递视频本体给 `<img>` 只会黑块 ⇒ 抽帧。 */
+  const focusPosterIsVideo = cur?.posterItemKind === 'video'
+  const focusPosterSrc =
+    focusPosterItem != null && !focusPosterIsVideo ? mediaItemUrl(focusPosterItem) : null
+  const [posterVideoProbe, setPosterVideoProbe] = useState<string | null>(null)
+  useEffect(() => {
+    setPosterVideoProbe(null)
+    if (!focusPosterIsVideo || focusPosterItem == null) return
+    const key = `poster-video-${focusPosterItem}`
+    let alive = true
+    void requestVideoPoster(
+      key,
+      mediaItemStreamUrl(focusPosterItem),
+      seriesFrameSeek(cur?.duration),
+      640,
+    ).then(
+      (p) => {
+        if (alive) setPosterVideoProbe(p.dataUrl)
+      },
+      () => {
+        /* 抽不到（预算/解码失败）⇒ 保持 null，回退到 focusProbe / 海报占位。 */
+      },
+    )
+    return () => {
+      alive = false
+      cancelCoverJob(key)
+    }
+  }, [focusPosterIsVideo, focusPosterItem, cur?.duration])
 
   /* ★ BUG-782：预览框尺寸不再由素材方向推导 —— 框按竖版（9:16）定尺，横版在框内
      居中留边（判据见 JSX 处）。原先的 `focusAspect`（海报/抽帧/方向三路推导）随之
@@ -3507,12 +3643,22 @@ export function SeriesDetail(props: {
                   {/* BUG-709 C4：**有图先用图**（人定 → 挂图首张），都没有才用 raw 抽帧。
                       这条推翻 BUG-608 的「抽帧优先」—— 抽帧是兜底画面，不是主图。
                       照片集没有可抽的帧 ⇒ 落到海报 / 原图（与图组同一路）。 */}
-                  {focusPosterSrc ? (
+                  {posterVideoProbe ? (
+                    <img
+                      src={posterVideoProbe}
+                      alt={`${detail.title} ${episodeSlotLabel(cur)}`}
+                      className="h-full w-full object-contain"
+                      data-testid="episode-preview-poster"
+                      data-poster-kind="video-frame"
+                      data-user-set={cur && episodePosterIsUserSet(cur) ? '1' : '0'}
+                    />
+                  ) : focusPosterSrc ? (
                     <img
                       src={focusPosterSrc}
                       alt={`${detail.title} ${episodeSlotLabel(cur)}`}
                       className="h-full w-full object-contain"
                       data-testid="episode-preview-poster"
+                      data-poster-kind={focusPosterIsVideo ? 'video-pending' : 'photo'}
                       data-user-set={cur && episodePosterIsUserSet(cur) ? '1' : '0'}
                     />
                   ) : focusProbe ? (

@@ -2725,6 +2725,9 @@ pub struct EpisodeView {
     /// `None` = 未设置 ⇒ 走自动推导：本集有挂图取第一张，否则取本集视频的 raw 原始帧。
     /// 与 `poster` 的区别是**定义权**：`poster` 是引擎算的缓存，这个是用户定的。
     pub poster_item_id: Option<i64>,
+    /// BUG-960 A：`poster_item_id` 指向条目的内容类型（派生列，非存储）。前端据此决定
+    /// 右栏主图渲染走 `/raw`（photo）还是抽帧（video），避免把视频本体塞 `<img>` 出黑块。
+    pub poster_item_kind: Option<String>,
     pub duration: Option<i64>,
     pub kind: Option<String>,
     /// ★ BUG-783：这一集**此刻就能直放**吗 —— 转码代理（faststart 静态文件）是否已落盘。
@@ -3452,6 +3455,10 @@ pub struct CoverPickCandidate {
     /// 图片条目自己的标题（只作悬浮提示，**不当卡片主文案** —— 它常是消息正文或
     /// 集名，直接显示就会被读成「其他集」，正是 BUG-730 的观感来源）。
     pub title: String,
+    /// BUG-960 方案 A：候选项的内容类型（`photo` / `video`）。前端据此决定缩略图
+    /// —— photo 走 `/thumb` 原图，video 走 `/sprite.jpg` 中间帧（视频本体塞 `<img>`
+    /// 只会得到黑块且不可点）。落封面时统一存条目 id，`cover_kind` 派生列自动变 `video`。
+    pub kind: String,
     pub owner_series_id: Option<i64>,
     pub owner_series_title: Option<String>,
     pub owner_episode_no: Option<i64>,
@@ -5305,7 +5312,9 @@ impl Store {
                         e.poster_item_id,
                         -- ②c：内容类型（主版本投影，分集不复制该列）。
                         -- 放在末列，避免挪动上面 0..21 的既有索引（列接线只在 ITEM_SELECT 一处）。
-                        i.content_type
+                        i.content_type,
+                        -- BUG-960 A：人定主图指向条目的 kind（派生），供前端决定 /raw 还是抽帧。
+                        (SELECT pi.kind FROM media_item pi WHERE pi.id = e.poster_item_id)
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -5387,6 +5396,7 @@ impl Store {
                     Err(_) => false,
                 },
                 poster_item_id: r.get(21)?,
+                poster_item_kind: r.get(23)?,
                 content_type: r.get::<String>(22).unwrap_or_else(|_| "main".to_string()),
                 // BUG-845：与条目视图共用唯一派生点；分集还多一个 stream_ready 事实
                 //（有源字节但代理未落盘 ⇒ 归「缓存中」，不是「已缓存」）。
@@ -6577,8 +6587,10 @@ impl Store {
     /// 每一次从这两层选图都 500（用户 2026-11-02 实测：`cover item 2057 is not an
     /// episode of series 967`）。图片当封面本来就是封面的语义，没有理由拒绝。
     ///
-    /// 仍然拒绝：**不存在的 id**，以及**他人剧里的非图片条目**（拿别人剧的一段视频
-    /// 当封面只能靠抽帧，那是另一条路，不能从封面槽位偷偷塞进来）。
+    /// BUG-960 方案 A（用户 2026-11-16 拍板）：放行**他人剧/散落在库里的 video 条目**
+    /// 作封面 —— 「选视频 = 取它的帧作封面」，`cover_kind` 派生列会自动变 `video`，
+    /// 前端封面渲染链（`resolveSeriesCover` / `seriesFrameTarget`）据此抽帧而非塞视频本体。
+    /// 仍然拒绝：**不存在的 id** 与**其它非图非视频类型**（audio / file）。
     pub async fn cover_item_allowed(&self, series_id: i64, item_id: i64) -> libsql::Result<bool> {
         let stmt = self
             .conn
@@ -6589,7 +6601,7 @@ impl Store {
             return Ok(true);
         }
         match self.get_media_item(item_id).await? {
-            Some(it) => Ok(it.kind == "photo"),
+            Some(it) => Ok(it.kind == "photo" || it.kind == "video"),
             None => Ok(false),
         }
     }
@@ -6624,7 +6636,7 @@ impl Store {
         let stmt = self
             .conn
             .prepare(
-                "SELECT i.id, COALESCE(i.title, ''), i.file_path,
+                "SELECT i.id, COALESCE(i.title, ''), i.file_path, i.kind,
                         (SELECT s.id FROM media_episode_image im
                            JOIN media_episode e ON e.id = im.episode_id
                            JOIN media_series s ON s.id = e.series_id
@@ -6640,7 +6652,7 @@ impl Store {
                           WHERE im.item_id = i.id
                           ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1) AS owner_no
                    FROM media_item i
-                  WHERE i.kind = 'photo'
+                  WHERE i.kind IN ('photo', 'video')   -- BUG-960 A: video 可取帧作封面
                     AND NOT EXISTS (SELECT 1 FROM media_episode_image im2
                                       JOIN media_episode e2 ON e2.id = im2.episode_id
                                      WHERE im2.item_id = i.id AND e2.series_id = ?1)
@@ -6651,17 +6663,32 @@ impl Store {
             )
             .await?;
         let mut rows = stmt.query(params![series_id, limit]).await?;
-        let mut raw: Vec<(i64, String, Option<String>, Option<i64>, Option<String>, Option<i64>)> =
-            Vec::new();
+        let mut raw: Vec<(
+            i64,
+            String,
+            Option<String>,
+            String,
+            Option<i64>,
+            Option<String>,
+            Option<i64>,
+        )> = Vec::new();
         while let Some(r) = rows.next().await? {
-            raw.push((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?));
+            raw.push((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ));
         }
         drop(rows);
 
         let lib_root = self.library_root().await;
         let mut out = Vec::new();
-        for (item_id, title, file_path, owner_sid, owner_title, owner_no) in raw {
-            // 约束③：没有字节的图不能当封面（选了是一片空白，卡片也永远点不动）。
+        for (item_id, title, file_path, kind, owner_sid, owner_title, owner_no) in raw {
+            // 约束③：没有字节的条目不能当封面（选了是一片空白，卡片也永远点不动）。
             let Some(p) = file_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) else {
                 continue;
             };
@@ -6672,6 +6699,7 @@ impl Store {
             out.push(CoverPickCandidate {
                 item_id,
                 title,
+                kind,
                 owner_series_id: owner_sid,
                 owner_series_title: owner_title,
                 owner_episode_no: owner_no,
@@ -17117,6 +17145,80 @@ mod tests {
         let got_l = cands.iter().find(|c| c.item_id == loose).unwrap();
         assert_eq!(got_l.owner_series_id, None, "散图没有归属（界面写「散图」）");
         assert_eq!(got_l.title, "散图标题", "条目标题只作悬浮提示，不当卡片主文案");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **BUG-960 方案 A（用户 2026-11-16 拍板）**：换图器候选纳入 video，且可写进封面槽位。
+    ///
+    /// 「选视频 = 取它的帧作封面」：`cover-candidates` 必须返回 video（带 `kind`），
+    /// `cover_item_allowed` 必须放行 video（否则写封面 422，`cover_kind` 派生列自动变 video，
+    /// 前端据此抽帧而非把视频本体塞 `<img>`）。
+    ///
+    /// 反向证伪：候选 SQL 若仍是 `kind='photo'`，video 不进候选 ⇒ `ids.contains(&v)` FAIL；
+    /// 校验若仍是 `kind=="photo"`，`cover_item_allowed` 对 video 返回 false ⇒ FAIL。
+    #[tokio::test]
+    async fn cover_candidates_include_video_and_allow_video_cover_bug960() {
+        let path = tmp_db("bug960_video_cover");
+        let s = Store::open(&path).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("orig_bug960_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let blob = dir.join("clip.mp4");
+        std::fs::write(&blob, b"fake-video-bytes").unwrap();
+        let blob_path = blob.to_string_lossy().to_string();
+
+        let cur = s.create_series("本剧", None, "series", None, None).await.unwrap();
+        // 散落的视频条目：有字节、不属于任何分集 ⇒ 必须进候选池，kind='video'。
+        let v = s
+            .upsert_media_item("tg", "bug960:v", "可作封面的视频", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET file_path = ?1 WHERE id = ?2",
+                params![blob_path, v],
+            )
+            .await
+            .unwrap();
+
+        let cands = s.cover_pick_candidates(cur, 300).await.unwrap();
+        let got = cands.iter().find(|c| c.item_id == v);
+        assert!(got.is_some(), "video 必须进换图器候选池（BUG-960 方案 A）");
+        assert_eq!(got.unwrap().kind, "video", "候选必须带 kind=video 供前端选帧图渲染");
+
+        assert!(
+            s.cover_item_allowed(cur, v).await.unwrap(),
+            "video 必须可写进封面槽位（否则 422，方案 A 无法落地）"
+        );
+
+        // 写进集级主图后，详情必须派生 poster_item_kind=video，前端据此抽帧而非 /raw 黑块。
+        let cur_video = s
+            .upsert_media_item("tg", "bug960:cur", "本剧内容", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let ep = s.add_episode(cur, cur_video, 1, 1).await.unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_episode SET poster_item_id = ?1 WHERE id = ?2",
+                params![v, ep],
+            )
+            .await
+            .unwrap();
+        let detail = s.get_series(cur).await.unwrap().unwrap();
+        let got_ep = detail.episodes.iter().find(|e| e.id == ep).unwrap();
+        assert_eq!(
+            got_ep.poster_item_kind.as_deref(),
+            Some("video"),
+            "poster_item_kind 必须派生自主图指向条目的 kind（前端渲染判据）"
+        );
+
+        // 不存在 / 非图非视频仍拒绝（不放宽到任意类型）。
+        assert!(!s.cover_item_allowed(cur, 9_999_999).await.unwrap(), "不存在的 id 仍拒绝");
+        let audio = s
+            .upsert_media_item("tg", "bug960:a", "音频", "audio", None, None, None, None)
+            .await
+            .unwrap();
+        assert!(!s.cover_item_allowed(cur, audio).await.unwrap(), "audio 不得当封面");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

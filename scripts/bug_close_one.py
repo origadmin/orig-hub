@@ -27,7 +27,10 @@ import sys
 import urllib.request
 
 URL = os.environ.get("GITBUG_GRAPHQL", "http://127.0.0.1:12049/graphql")
-FROZEN = {"115717e", "923e9b0"}
+# 2026-11-17：115717e / 923e9b0 的坏 nonce 已在底层 refs 修复，两条实体已
+# 改为带 BUG 号的作废标题并 CLOSED + stage:作废，不再是冻结实体。保留空集合
+# 以便 CLI 行为兼容（普通 7 位 humanId 仍走 numbered_prefix 的十六进制分支）。
+FROZEN: set[str] = set()
 # 作废 = bug-lifecycle.md §一 明定的关闭态旁路（重复/废弃/前提不成立）。
 # 批量作废脚本 bug_obsolete_batch.py 早已写入 stage:作废，但本工具白名单
 # 漏掉它 ⇒ 单条作废无法写标签（BUG-873 2026-11-16 实证）。补上。

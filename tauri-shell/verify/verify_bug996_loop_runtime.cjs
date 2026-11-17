@@ -39,6 +39,11 @@ const ROOT = path.resolve(__dirname, '..', '..')
 // 选错元素会把「回绕后正在播」误判成「停住」。
 const VIDEO = '[data-testid="media-viewer"] video:not([data-testid="next-episode-preload"])'
 
+// BUG-1041：真实条目都带 `duration`。旧脚本用裸数据（无 duration）⇒ VideoPlayer 的
+// `computePlayedSegments(null, null)` 得到 `played=[{0,Infinity}]` ⇒ 到末尾走"跨段推进"
+// seek 回 0（假续播，与循环开关无关），把 onTime 末端绕过循环判定的真 bug 掩盖成全绿。
+// 这里必须带真实 duration，让 played 成为有限区间、真正走到 onTime 的末端分支。
+const DURATION = { 2356: 574, 2374: 1023 }
 const item = (id) => ({
   key: `media-${id}`,
   chatId: 0,
@@ -50,6 +55,7 @@ const item = (id) => ({
   poster: null,
   episodeNo: null,
   seriesId: null,
+  duration: DURATION[id],
 })
 
 async function openScenario(page, ids, index, openLoop, continuous) {

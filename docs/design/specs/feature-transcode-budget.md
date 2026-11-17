@@ -3,13 +3,13 @@ status: decided
 topic: delivery
 module: engine
 date: 2026-11-14
-decided-by: 用户（2026-11-14「后台3个ffmpeg一出现就卡了. 先修复,不动编译,工具正在使用」）
-decided-at: 2026-11-14
-landed-in: download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit 默认值；本轮只改源码，未编译、未生效）
+decided-by: 用户（2026-11-14「后台3个ffmpeg一出现就卡了. 先修复,不动编译,工具正在使用」；2026-11-17 19:25「推荐 BUG-1044 方案 A」升级为播放期恒 0）
+decided-at: 2026-11-17
+landed-in: download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit；播放期 spawn 停用见 feature-playback.md §6.1）；tauri-shell/src/components/media/VideoPlayer.tsx
 superseded-by: —
-scope: 播放侧 ffmpeg 总量预算（BUG-997 止血）
-enforced-by: 改播放侧任何 ffmpeg spawn / 并发预算前先对齐本文件 §6 / §7
-ref: docs/design/decisions/module-restructure-2026-10-13/07-playback-performance-contract.md §4.3；docs/design/specs/feature-playback.md §4.3；docs/standards/module-spec.md；git-bug BUG-997 / BUG-780 / BUG-799 / BUG-851 / BUG-853 / BUG-290
+scope: 播放侧 ffmpeg 总量预算（BUG-997 止血 ≤2；BUG-1044 A 升级为播放期恒 0，手动转码期仍受 ≤2）
+enforced-by: 改播放侧任何 ffmpeg spawn / 并发预算前先对齐本文件 §6 / §7 与 feature-playback.md §6.1
+ref: docs/design/decisions/module-restructure-2026-10-13/07-playback-performance-contract.md §4.3；docs/design/specs/feature-playback.md §4.3 / §6.1；docs/standards/module-spec.md；git-bug BUG-997 / BUG-1044 / BUG-780 / BUG-799 / BUG-851 / BUG-853 / BUG-290
 ---
 
 # 转码资源预算 · 播放侧 ffmpeg 总量（模块规格）
@@ -78,32 +78,26 @@ ref: docs/design/decisions/module-restructure-2026-10-13/07-playback-performance
 
 ## 6. 状态语义与判据
 
-1. **总量判据（硬）**：播放侧同时存活的 ffmpeg **≤ 2**。
-   实现为后台池上限 1 + 前台 live 池上限 1 ⇒ 两个 `Semaphore` 的 permit 之和恒 ≤ 2。
-2. **用户判据**：3 路同时出现即卡顿（2026-11-14 实测确认，BUG-997 用户裁定），故上界取 2，
-   不取现行 `clamp(1,2) + 2 = 4`。
-3. **前台优先**：`live_slots()` 与 `transcode_slots()` 仍分池（BUG-851），前台请求绝不排队等后台烘焙。
-4. **既有裁定不回退**：BUG-780 全局闸门、BUG-799 断连 `child.kill()`、BUG-853 单路 6 线程上限、
-   BUG-866 `/raw` 直投默认，均不改。
-5. **显式取舍（留痕）**：
-   - 后台预烤从 2 路收到 1 路 ⇒ 下一集代理窗口填满变慢（原注释 2026-11-07 记「2 路约 7 分钟填满 5 集窗口」）。
-   - 前台 live 从 2 路收到 1 路 ⇒ seek / 换速时「旧流退出、新流起来」的重叠窗口需等旧流 `kill_on_drop` 回收；
-     若实测出现可见等待，用 `ORIG_TG_LIVE_CONCURRENCY=2` 回调，并在 BUG-997 追加复报。
-   - 取舍理由：用户已确认「3 个就卡」，优先保证播放流畅，其次才是预烤吞吐。
-6. **规格依据**：`07-playback-performance-contract.md §4.3`「检测到本机有播放会话时，后台作业保持
-   现有让行策略」「预转码若立项必须硬隔离信号量」——本规格把「硬隔离」落到播放侧总量；
+1. **播放期总量判据（硬，BUG-1044 A，2026-11-17 用户拍板）**：播放会话存活期 ffmpeg **恒 0**。
+   这不是把 BUG-997 的 ≤2 再收紧一档，而是取消播放期自动 spawn：无产物的 `/stream` 直接失败 +
+   明确提示，自动 compatSrc / 深位 `?t=` / 非 1x FRC / 播放期雪碧图抽帧全部停用。
+2. **手动转码期总量判据**：用户显式点击「生成可播放副本」后进入手动转码期，此时仍受 BUG-997 止血上界
+   **≤ 2**（后台池 1 + 前台 live 池 1）；产物落盘后回到播放会话，ffmpeg 归 0。
+3. **用户判据**：3 路同时出现即卡顿（2026-11-14 实测确认，BUG-997 用户裁定），所以播放期不再允许任何自动 spawn；手动转码期的上界仍取 2，不取 `clamp(1,2)+2=4`。
+4. **前台优先**：`live_slots()` 与 `transcode_slots()` 仍分池（BUG-851）；但播放会话中前台 live 不再被自动请求，只服务显式手动转码动作。
+5. **既有裁定不回退**：BUG-780 全局闸门、BUG-799 断连 `child.kill()`、BUG-853 单路 6 线程上限保持不变；BUG-866 `/raw` 直投默认保留，但其「ffmpeg 兜底」半句被 BUG-1044 A 明确推翻，不再自动触发。
+6. **显式取舍（留痕）**：
+   - 播放期不再用 CPU/磁盘换首帧：解不动的片源首播会明确失败，须手动生成副本；这是 BUG-1044 A 的既定代价。
+   - 手动转码期仍保留 BUG-997 ≤2 止血，不把手动动作也放宽到 4 路。
+7. **规格依据**：`07-playback-performance-contract.md §4.3`「检测到本机有播放会话时，后台作业保持
+   现有让行策略」「预转码若立项必须硬隔离信号量」——BUG-1044 A 把「让行」升级为播放期 0；
    跨子系统全局闸门（覆盖 §4 中三个 ❌ 通路）列为下一批。
 
 ## 7. 验收判据
 
-- **正向**：热换后连续切换 N 个不同视频，`Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'"`
-  的播放侧进程数恒 ≤ 2；`GET /api/media/transcode/active` 的 `count ≤ 1`；同一 `/raw` 条目
-  回播不出现先前流畅、后来严重卡顿。
-- **反向证伪**（必须 FAIL + exit 1）：把两处默认值装回 `clamp(1,2)` / `2`，在同样切换序列下
-  应能复现 ≥3 路并存与卡顿；若装回旧值仍不卡，则「数量致卡」假设被推翻，须转查 GPU / SQLite / 投递。
-- **回归**：BUG-851 前台 800ms 降级、BUG-799 断连回收、BUG-837 播完写 `cache_status`、
-  BUG-428 `ended` 兜底、BUG-488 立即连播均须仍通过；`/api/media/proxy/budget` 与
-  `/api/media/transcode/active` 形状不变。
+- **正向（BUG-1044 A）**：播放会话内连续切换 N 个不同视频，含解不动样本、倍速、悬停进度条与深位拖动，`Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'"` 的播放侧进程数恒 **0**；`GET /api/media/transcode/active` 的 `count` 恒 0。用户显式点击「生成可播放副本」期间才允许 ffmpeg，且 ≤2；产物落盘后回放仍 0。
+- **反向证伪**（必须 FAIL + exit 1）：装回自动 compatSrc 或 `/stream` 无产物 live spawn，在解不动样本上应能复现 ffmpeg ≥1 并判红；装回手动转码期 `clamp(1,2)+2` 上限亦应判红。若装回后仍无 ffmpeg，则「自动通路致卡」假设被推翻，须转查 GPU / SQLite / 投递。
+- **回归**：BUG-851 前台 800ms 降级、BUG-799 断连回收、BUG-837 播完写 `cache_status`、BUG-428 `ended` 兜底、BUG-488 立即连播均须仍通过；`/api/media/proxy/budget` 与 `/api/media/transcode/active` 形状不变。
 - **门禁归属**：`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`；编译与 GUI 终验由用户在
   dev/bin 栈执行（本轮用户明确「不动编译，工具正在使用」）。
 
@@ -112,3 +106,4 @@ ref: docs/design/decisions/module-restructure-2026-10-13/07-playback-performance
 | 日期 | 变更 | 证据 |
 |---|---|---|
 | 2026-11-14 | 初版：按 BUG-997 用户实测「3 路即卡」把播放侧总量收到 ≤2；登记三个未过闸门的独立子系统为下一批 | BUG-997 进程/端点取证；`routes.rs:6665/10441-10458/8961-8969`；`07-playback-performance-contract.md §4.3` |
+| 2026-11-17 | BUG-1044 A 升级：播放会话 ffmpeg 恒 0；手动转码期仍 ≤2；§6/§7 判据与反向证伪同步 | 用户 19:25 拍板；`BUG-1044`（448f10c）；`feature-playback.md §6.1` |

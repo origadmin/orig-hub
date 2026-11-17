@@ -102,6 +102,22 @@ const CHECKS = [
     test: (f) => !/sequenceLength=\{playChain\.length\}/.test(code(REL.mv, f)),
   },
   {
+    id: 'C15',
+    name: 'BUG-1041：带 duration 的真实条目在 onTime 可播区间末端必须接回循环判定（否则开循环仍停住）',
+    test: (f) => {
+      const s = code(REL.vp, f)
+      // 末端分支（越过全部可播区间 / 最后区间到达末端）两处都必须：loopMode ⇒ onContentEndRef.current()，关时仍 onPlayNext。
+      const loopCalls = (s.match(/if \(loopMode\) onContentEndRef\.current\(\)/g) || []).length
+      if (loopCalls < 2) return false
+      // else 分支保留原 onPlayNext（关循环零回归）。
+      if (!/else if \(onPlayNext\) onPlayNext\(\)/.test(s)) return false
+      // ref 桥接存在并在 onVideoEnded 定义后填入最新闭包。
+      if (!/const onContentEndRef = useRef/.test(s)) return false
+      if (!/onContentEndRef\.current = onVideoEnded/.test(s)) return false
+      return true
+    },
+  },
+  {
     id: 'C5',
     name: '两个合集播放器：单段原生 loop + 多段仅末尾回 seg=0',
     test: (f) => {
@@ -273,6 +289,13 @@ const MUTATIONS = [
     from: 'sequenceLength={continuous ? playChain.length : 1}',
     to: 'sequenceLength={playChain.length}',
     mustRed: ['C4', 'C14'],
+  },
+  {
+    name: 'M11 onTime 末端分支撤销循环判定（BUG-1041 复现：带 duration 的真实条目开循环仍停住）',
+    rel: REL.vp,
+    from: 'if (loopMode) onContentEndRef.current()\n        else if (onPlayNext) onPlayNext()',
+    to: 'if (onPlayNext) onPlayNext()',
+    mustRed: ['C15'],
   },
   {
     name: 'M5 合集单段不再原生循环',

@@ -16,6 +16,7 @@ import {
   Play,
   Repeat,
   Rewind,
+  Scissors,
   SkipBack,
   SkipForward,
   Volume2,
@@ -38,6 +39,12 @@ import { fetchActiveTranscodes, type ActiveTranscodeJob } from '../../api/transc
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
 import { trace } from '../../lib/appTrace'
+
+/**
+ * BUG-1044 A（用户 2026-11-17 拍板）：播放会话存活期 ffmpeg 恒 0。
+ * 所有「为了播得下去而自动起 ffmpeg」的分支都必须读这道闸；显式手动生成副本不受它管。
+ */
+const PLAYBACK_ZERO_FFMPEG = true
 
 /**
  * 自绘控件视频播放器（移植自 orig-studio-web 的 VideoPlayer，按 orig-hub 裁剪）。
@@ -96,6 +103,11 @@ export interface PlayerTimeline {
 
 export interface VideoPlayerProps {
   src: string
+  /**
+   * BUG-1042：下一集"播放器真正会请求"的 URL。空闲 A/B 槽用它预热，
+   * 换集时直接接管已缓冲的 `<video>`，消除冷启动空窗。缺省 = 不预载。
+   */
+  preloadSrc?: string | null
   /** 首选失败时回退一次（如本地文件缺失 → 在线流） */
   fallbackSrc?: string
   /**
@@ -153,10 +165,13 @@ export interface VideoPlayerProps {
    */
   hasVideoTrack?: boolean
   /**
-   * 兼容流地址（BUG-208）：视频轨判「解不出来」时自动换源到这里（服务端实时转码
-   * H.264）。缺省或兼容流也失败时回退 BUG-207 停载遮罩。
+   * 兼容流地址（BUG-208）：仅表示**已存在的可播放副本**（静态代理 / 已落盘 `.part`）。
+   * ★ BUG-1044 A（2026-11-17 用户拍板）：不再因为解码失败自动切到这里起新的 ffmpeg；
+   * 需要新副本时走 `onNeedPlayableCopy` 手动生成。
    */
   compatSrc?: string
+  /** BUG-1044 A：播放期零 ffmpeg；无法播放时由调用方显式生成可播放副本。 */
+  onNeedPlayableCopy?: () => void
   /**
    * 浏览器能否原生直解本文件（由调用方按 ffprobe 容器/编码判定，见 `isBrowserNativePlayable`）。
    * `true` ⇒ 优先直出 `/raw` 零转码（平滑 + 「跳过区间」完整保留），直解失败再回落兼容流；
@@ -207,6 +222,16 @@ export interface VideoPlayerProps {
    * 可播区间进行。定义权归单集（剧集编辑 UI），播放器不定义。
    */
   skipSegments?: { start: number; end: number }[] | null
+  /**
+   * 播放区间应用开关（feature-play-interval-toggle.md）：`true`=应用区间（只看高潮），
+   * `false`=整集全播。缺省 `true` 保持零回归。真正生效的区间由调用方通过 `skipSegments`
+   * 传入（关时为 null）—— 本字段只驱动控制条按钮的显示态与高亮。
+   */
+  playIntervalApplied?: boolean
+  /** 当前条目是否配了播放区间；false ⇒ 开关按钮禁用置灰（无区间可切）。 */
+  hasPlayInterval?: boolean
+  /** 切换播放区间应用回调；未传则不渲染该按钮。 */
+  onTogglePlayInterval?: () => void
   /**
    * BUG-491：合并连播的全局虚拟时间轴（含段边界、当前段基准与段长）。
    * 未传 = 单段行为与现状逐字一致（判据 C-4，零回归）。
@@ -431,11 +456,8 @@ function seekReachable(v: HTMLVideoElement, target: number): boolean {
 // BUG-224 曾把记忆机制停用（读即清空），前提是「这些源本机解得动」。2026-10-09
 // 用户实测推翻：raw 直解 1x 卡 / 2x 非常卡 / 4x 无法播放，stream 转码流流畅
 // —— 播放不再选择源：有 compatSrc 一律 stream-first（见组件内 streamFirst），
-// 「记忆哪些源要转码」这个问题本身不再存在。
-
-function rememberCompatSrc(_src: string): void {
-  // stream-first 后不再需要任何记忆。
-}
+// 「记忆哪些源要转码」这个问题本身不再存在。BUG-1044 A 后连自动 compatSrc
+// 兜底也一并停掉，残留的空壳函数已删除。
 
 /**
  * 播放时钟（仅**时间文案**用，BUG-216）：把「随时间推进」的状态隔离在叶子组件里。
@@ -730,6 +752,9 @@ function PlayerProgressBar({
   const spriteTriedRef = useRef(false)
   const [hoverPct, setHoverPct] = useState<number | null>(null)
   const ensureSprite = useCallback(() => {
+    // BUG-1044 A：播放期零 ffmpeg。雪碧图首次请求会触发服务端抽帧，属于播放期自动 spawn，
+    // 一律停掉；悬停进度条回落纯时间提示，不生成新产物。
+    if (PLAYBACK_ZERO_FFMPEG) return
     if (!spriteUrl || spriteTriedRef.current) return
     spriteTriedRef.current = true
     void fetch(spriteUrl)
@@ -1500,6 +1525,7 @@ function PlayerDebugOverlay({
 
 export function VideoPlayer({
   src,
+  preloadSrc = null,
   fallbackSrc,
   delivery = 'local',
   fallbackDelivery,
@@ -1517,6 +1543,7 @@ export function VideoPlayer({
   onFatal,
   hasVideoTrack = true,
   compatSrc,
+  onNeedPlayableCopy,
   nativePlayable = false,
   nativeTimeline = false,
   duration,
@@ -1525,6 +1552,9 @@ export function VideoPlayer({
   /** Q2（2026-11-03）：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口。 */
   onOpenOriginal,
   skipSegments: skipSegmentsProp = null,
+  playIntervalApplied = true,
+  hasPlayInterval = false,
+  onTogglePlayInterval,
   timeline = null,
   onTimelineSeek,
   startAtSec = null,
@@ -1715,15 +1745,45 @@ export function VideoPlayer({
    */
   // 回落源 = 另一条路：native 优先 raw、失败回兼容流；非 native 优先兼容流、失败回 raw。
   const effectiveFallback = fallbackSrc ?? (compatSrc && compatSrc !== src ? (nativePlayable ? compatSrc : src) : undefined)
-  const initialFrc = streamFirst && !nativeRate && playbackRate !== 1
-  const activeSrcAtMountRef = useRef(
-    initialFrc
-      ? streamUrlAtRate(compatSrc!, playbackRate)
-      : streamFirst
-        ? compatSrc!
-        : src,
-  )
+  // BUG-1044 A：不再派生 `?speed=N` FRC 变体，倍速交给 <video> 原生 playbackRate。
+  const initialFrc = false
+  const activeSrcAtMountRef = useRef(streamFirst ? compatSrc! : src)
   const [activeSrc, setActiveSrc] = useState(activeSrcAtMountRef.current)
+  /**
+   * BUG-1042：A/B 双槽。播放器跨集存活（MediaViewer 不再按 cur.key 重挂载），
+   * 空闲槽按 preloadSrc 预热；换集命中槽位时只翻 activeSlot，缓冲原地续播。
+   * 所有既有 `videoRef.current` 逻辑仍指当前活动槽，零改动。
+   */
+  const [slots, setSlots] = useState<{ a: string | null; b: string | null }>(() => ({
+    a: activeSrcAtMountRef.current,
+    b: preloadSrc && preloadSrc !== activeSrcAtMountRef.current ? preloadSrc : null,
+  }))
+  /**
+   * 换集那一帧 `activeSrc` 还是上一集（state 在下方 effect 才同步）。若槽位 effect
+   * 此刻用旧值，会把已缓冲的空闲槽误改成"下下集" ⇒ 又变冷启动（BUG-1042 实测）。
+   * 因此渲染期先按 props.src 判定本次目标，同步 ref 后不再改判。
+   */
+  const lastSrcRef = useRef(src)
+  const pendingSlotSrcRef = useRef<string | null>(null)
+  if (lastSrcRef.current !== src) {
+    lastSrcRef.current = src
+    pendingSlotSrcRef.current = src
+  }
+  if (pendingSlotSrcRef.current === activeSrc) pendingSlotSrcRef.current = null
+  // 中间帧 src prop 已等于新集、activeSrc 尚未追上时仍必须用新集，否则槽位被改回去。
+  const slotTarget = pendingSlotSrcRef.current ?? activeSrc
+  const activeSlot: 'a' | 'b' = slots.a === slotTarget ? 'a' : slots.b === slotTarget ? 'b' : 'a'
+  const attachActiveVideo = useCallback((el: HTMLVideoElement | null) => {
+    if (el) videoRef.current = el
+  }, [])
+  useEffect(() => {
+    setSlots((prev) => {
+      const idle = activeSlot === 'a' ? 'b' : 'a'
+      const nextPreload = preloadSrc && preloadSrc !== slotTarget ? preloadSrc : null
+      if (prev[activeSlot] === slotTarget && prev[idle] === nextPreload) return prev
+      return { ...prev, [activeSlot]: slotTarget, [idle]: nextPreload }
+    })
+  }, [slotTarget, preloadSrc, activeSlot])
   // BUG-656：换 src（换集/换档/重锚）= 回到「从未起播」；降级标志一并复位
   useEffect(() => {
     hasStartedRef.current = false
@@ -1795,6 +1855,16 @@ export function VideoPlayer({
    *  转码流 = false（保守按 live，待 `commit()` 借 `probeStream` 的 `ready` 信号翻转，
    *  沿用 BUG-229 既有的 seekability 信号，不再误判冷流为「可任意 seek」把位置钳回片头）。 */
   const streamSeekableRef = useRef(!activeSrcAtMountRef.current.includes('/stream') || nativeRate)
+  /**
+   * BUG-1041：把"内容播完"收敛到 `onVideoEnded` 统一出口的桥接 ref。
+   *
+   * `onTime`（下方 BUG-657A 跳过区间推进）定义在 `onVideoEnded` 之前，直接引用会 TDZ；
+   * 而带 `duration`/`skipSegments` 的真实条目在可播区间末端走的是 `onTime` 的末端分支，
+   * 原本直接 `pause()+onPlayNext()`，绕过了循环判定（验收裸数据无 duration 故未暴露）。
+   * 这里用 ref 在 `onVideoEnded` 定义后填入最新闭包，`onTime` 末端在循环开启时经它调用，
+   * 复用单集回本条 / 连播末尾回链首 / BUG-837 写回的全部判定。
+   */
+  const onContentEndRef = useRef<() => void>(() => {})
   /** 已停载（退无可退）：渲染 BUG-207 的诚实失败遮罩 */
   const [halted, setHalted] = useState(false)
   /** 播放调试叠层开关：D 键 / 右键切换（YouTube Stats-for-Nerds 式），见 PlayerDebugOverlay */
@@ -1868,9 +1938,13 @@ export function VideoPlayer({
       const t = contentTime()
       const start = playedStartFor(t)
       if (start == null) {
-        // 越过全部可播区间末端：当作播完，进下一集/结束
+        // BUG-1041：越过全部可播区间末端 = 内容播完。此前无条件 pause()+onPlayNext()
+        // 绕过了 onVideoEnded 里的循环判定 —— 带 duration 的真实条目（played 为有限
+        // 区间）到末尾就走这里，于是开循环也停住。循环开启时改走统一出口 onVideoEnded
+        // （单集回本条 / 连播推进 / 末尾回链首 / BUG-837 写回）；关闭时行为逐字不变。
         v.pause()
-        if (onPlayNext) onPlayNext()
+        if (loopMode) onContentEndRef.current()
+        else if (onPlayNext) onPlayNext()
         return
       }
       clampBack()
@@ -1881,8 +1955,10 @@ export function VideoPlayer({
       if (t >= effectiveEnd - 0.1) {
         const nextStart = playedStartFor(effectiveEnd)
         if (nextStart == null) {
+          // BUG-1041：同上的末端分支（最后一个可播区间到达末端）。
           v.pause()
-          if (onPlayNext) onPlayNext()
+          if (loopMode) onContentEndRef.current()
+          else if (onPlayNext) onPlayNext()
         } else {
           const target = mediaTimeOf(nextStart)
           if (seekReachable(v, target)) {
@@ -1901,7 +1977,8 @@ export function VideoPlayer({
       v.removeEventListener('timeupdate', onTime)
       v.removeEventListener('progress', clampBack)
     }
-  }, [played, playedStartFor, onPlayNext])
+    // BUG-1041：loopMode 参与末端分支裁决（开=走 onVideoEnded 循环，关=原 onPlayNext）。
+  }, [played, playedStartFor, onPlayNext, loopMode])
 
   /** BUG-657A：元数据就绪后若首个可播区间不是 0，直接落到起点（不播片头）。 */
   useEffect(() => {
@@ -1942,6 +2019,12 @@ export function VideoPlayer({
       Math.max(0, (startAtSec - contentOffsetRef.current) / (activeContentSpeedRef.current || 1))
     /** BUG-786：落点不可达 ⇒ 换成带 `t=落点` 的锚点 URL（同一变体，不重建转码任务）。 */
     const deepStart = () => {
+      // BUG-1044 A：深位 `?t=` 锚点会要求服务端另起一路 live ffmpeg，播放期禁止。
+      // 落点不可达时停在当前可达位置，并暴露手动生成可播放副本的出口。
+      if (PLAYBACK_ZERO_FFMPEG) {
+        onNeedPlayableCopy?.()
+        return
+      }
       if (!activeSrc.includes('/stream')) return
       const sig = `${Math.floor(startAtSec)}@${activeSrc}`
       if (deepStartSigRef.current === sig) return
@@ -1994,7 +2077,7 @@ export function VideoPlayer({
       v.removeEventListener('progress', apply)
       v.removeEventListener('seeked', apply)
     }
-  }, [startAtSec, activeSrc])
+  }, [startAtSec, activeSrc, onNeedPlayableCopy])
 
   /** 视频轨解不出来 / 解码吃力 —— 两类 onError 抓不到的静默失败（BUG-034）。
    *  换源或改倍速都重设基线：倍速变化会改变所需解码吞吐，旧账不能算到新状态上（BUG-053）。
@@ -2035,7 +2118,10 @@ export function VideoPlayer({
     const onCompat = usingCompat || baseCompatRef.current || activeSrc.includes('/stream')
     // BUG-866：静态代理（`nativeRate`）不派生 FRC 变体 —— 时间轴已经是源内容秒，
     // 倍速由 `<video>` 原生承担；请求 `?speed=N` 等于另起一路 ffmpeg 滤镜编码。
-    const rateSrc = playbackRate === 1 || !onCompat || nativeRate ? null : streamUrlAtRate(compat, playbackRate)
+    // BUG-1044 A：播放期不派生 `?speed=N` FRC 变体，倍速一律由原生 playbackRate 承担。
+    const rateSrc = PLAYBACK_ZERO_FFMPEG || playbackRate === 1 || !onCompat || nativeRate
+      ? null
+      : streamUrlAtRate(compat, playbackRate)
     const targetSrc = rateSrc ?? (baseCompatRef.current ? compat : original)
     const targetContentSpeed = rateSrc ? playbackRate : 1
     // 锚点 URL（...&t=N）属于同一目标变体：提前返回时不得动 offset/seekable。
@@ -2123,6 +2209,12 @@ export function VideoPlayer({
         return
       }
       // 冷缓存：设了跳过区间且首个可播起点 ≥ 锚定阈值 → 从首个可播起点起转（BUG-657A 意图）
+      // BUG-1044 A：冷缓存 + 跳过窗口的深位锚点会另起 live ffmpeg，播放期禁止；
+      // 只能停在已有产物可达的位置，并给出手动生成副本出口。
+      if (PLAYBACK_ZERO_FFMPEG) {
+        onNeedPlayableCopy?.()
+        return
+      }
       const segAnchor = firstPlay > 0 ? firstPlay : 0
       const offset = segAnchor >= ANCHOR_MIN_CONTENT_SEC ? Math.floor(segAnchor) : 0
       if (offset <= 0) return
@@ -2140,7 +2232,7 @@ export function VideoPlayer({
     }
     // 挂载一次；`firstPlay`（聚焦分集的跳过区间）晚到时补裁一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firstPlay])
+  }, [firstPlay, onNeedPlayableCopy])
 
   /**
    * 视频轨判定「解不出来」→ **先试兼容流，退无可退才停载**（BUG-208 接棒 BUG-207）。
@@ -2164,25 +2256,16 @@ export function VideoPlayer({
       // 计时结论不是编码结论：不 pause / 不卸载 src / 不弹阻断遮罩。
       return
     }
-    if (compatSrc && !compatTriedRef.current) {
-      compatTriedRef.current = true
-      baseCompatRef.current = true
-      rememberCompatSrc(src)
-      setActiveSrc(compatSrc)
-      setUsingCompat(true)
-      // 兼容流不带 speed 参数 = 内容速率 1（播放速率由 applyPrefs 钳回 1）。
-      // 直解高倍速中切兼容流时必须同步归位，否则 contentTime 换算全错。
-      activeContentSpeedRef.current = 1
-      contentOffsetRef.current = 0
-      return
-    }
+    // BUG-1044 A：解不动不再自动切 compatSrc 起新 ffmpeg；静态代理/已落盘 `.part`
+    // 只能在调用方选源阶段命中，运行期判死后只停载 + 给「生成可播放副本」出口。
+    onNeedPlayableCopy?.()
     v.pause()
     v.removeAttribute('src')
     v.load()
     setIsPlaying(false)
     setIsBuffering(false)
     setHalted(true)
-  }, [decode, decodeHealth.unsupportedReason, onlineStream, hasVideoTrack, compatSrc, src])
+  }, [decode, decodeHealth.unsupportedReason, onlineStream, hasVideoTrack, compatSrc, src, onNeedPlayableCopy])
 
   const effectiveVolume = isMuted ? 0 : volume
 
@@ -2192,22 +2275,10 @@ export function VideoPlayer({
     if (!v) return
     v.volume = volume
     v.muted = isMuted
-    // 唯一真相源是 activeSrc：FRC 流（URL 带 speed 参数，内容时间轴已被服务端
-    // 压缩 N 倍）播放速率必须钳 1 —— 不得用 usingCompat 判定，commit 的 rateSrc
-    // 分支会把 usingCompat 置 false（BUG-229 修复时引入的回归：FRC 2x 实际
-    // 2×2=4 倍速、4x 实际 8 倍速，且持久化倍速污染后续播放）。base 兼容流
-    // （unsupported 兜底，URL 无 speed 参数 = 内容速率 1）同样钳 1。
-    //
-    // BUG-866 修正：钳 1 的**真正理由**是「时间轴被压缩 / 时间轴不可靠」，不是
-    // 「URL 里有 /stream」。静态代理同样在 /stream 上，却是确定时长的 Range 文件，
-    // 锁 1 会把 4x 变成「另起一路 FRC 转码」。故按两条事实分别钳：
-    //   ① URL 带 `speed=` ⇒ 内容时间轴已被服务端压缩，必须钳 1；
-    //   ② `/stream` 且非静态代理（live 分片冷流）⇒ 时间轴不可靠，钳 1。
-    // `nativeRate=false` 时与该实现逐字等价（有 speed= 必含 /stream）。
-    const rateCompressed = activeSrc.includes('speed=')
-    const liveStream = activeSrc.includes('/stream') && !nativeRate
-    v.playbackRate = (rateCompressed || liveStream) && hasVideoTrack ? 1 : playbackRate
-  }, [volume, isMuted, playbackRate, activeSrc, hasVideoTrack, nativeRate])
+    // BUG-1044 A：播放期不派生 FRC 变体，也不再因为 `/stream` 时间轴不可靠把倍速钳 1；
+    // 倍速统一交给 <video> 原生 playbackRate。要更高质量/更稳的倍速，由用户手动生成副本。
+    v.playbackRate = hasVideoTrack ? playbackRate : 1
+  }, [volume, isMuted, playbackRate, hasVideoTrack])
 
   useEffect(() => {
     applyPrefs()
@@ -2409,6 +2480,11 @@ export function VideoPlayer({
     (contentSec: number): boolean => {
       const v = videoRef.current
       if (!v) return false
+      // BUG-1044 A：part 末尾续播的 `?t=` 重锚会另起 ffmpeg，播放期禁止。
+      if (PLAYBACK_ZERO_FFMPEG) {
+        onNeedPlayableCopy?.()
+        return false
+      }
       if (!activeSrc.includes('/stream')) return false
       if (streamSeekableRef.current) return false
       let bEnd = 0
@@ -2437,7 +2513,7 @@ export function VideoPlayer({
       setActiveSrc(anchor > 0 ? withStartParam(url, anchor) : url)
       return true
     },
-    [activeSrc, playbackRate],
+    [activeSrc, playbackRate, onNeedPlayableCopy],
   )
 
   /**
@@ -2797,6 +2873,35 @@ export function VideoPlayer({
     onEnded?.()
   }, [nextUp, autoPlayNext, onPlayNext, onEnded, itemId, loopMode, sequenceLength, onReplaySelf])
 
+  /* BUG-1041：`onTime` 末端分支经此 ref 调用最新的 onVideoEnded（TDZ-safe，见声明处）。 */
+  onContentEndRef.current = onVideoEnded
+
+  /**
+   * BUG-1042：接管的预载槽可能已 readyState>=4，`canplay` 早已发生过，
+   * `tryAutoplay()` 不会再被调用 ⇒ 画面切过去却停在 paused。换槽后显式补一次
+   * 起播意图；被策略拒绝仍走既有 onReplaySelf 兜底。
+   */
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || !autoPlay || pendingRateSwitchRef.current || v.paused === false) return
+    let cancelled = false
+    const start = () => {
+      if (cancelled || v.paused === false) return
+      try {
+        const p = v.play()
+        if (p && typeof p.catch === 'function') p.catch(() => onReplaySelf?.())
+      } catch {
+        onReplaySelf?.()
+      }
+    }
+    if (v.readyState >= 2) start()
+    else v.addEventListener('canplay', start, { once: true })
+    return () => {
+      cancelled = true
+      v.removeEventListener('canplay', start)
+    }
+  }, [activeSlot, activeSrc, autoPlay, onReplaySelf])
+
   /**
    * BUG-428：live 转码流上 `ended` 不可靠，用真源总时长兜底判定「真的播完了」。
    *
@@ -2811,6 +2916,24 @@ export function VideoPlayer({
    * （`speed` 倍），锚点流的 0:00 也不是内容 0:00（`offset`）。
    */
   const endGuardRef = useRef(false)
+  /**
+   * BUG-1042：播放器跨集复用后，换集必须显式复位选源/首帧标志（原先靠 remount）。
+   * 只依赖 src：换档 / 降级 / 重锚改的是 activeSrc，不得在这里重置。
+   */
+  useEffect(() => {
+    const initial = streamFirst ? compatSrc! : src
+    setActiveSrc(initial)
+    compatTriedRef.current = streamFirst
+    baseCompatRef.current = streamFirst
+    setUsingCompat(streamFirst)
+    streamSeekableRef.current = !initial.includes('/stream') || nativeRate
+    hasStartedRef.current = false
+    setHasStarted(false)
+    setAutoplayBlocked(false)
+    endGuardRef.current = false
+    setHalted(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [src])
   const onTimeUpdateEnd = useCallback(() => {
     const v = videoRef.current
     if (!v || endGuardRef.current) return
@@ -2988,75 +3111,89 @@ export function VideoPlayer({
       }}
       onPointerDown={pokeControls}
     >
-      <video
-        ref={videoRef}
-        src={activeSrc}
-        poster={poster ?? undefined}
-        autoPlay={autoPlay && (!pendingRateSwitchRef.current || pendingRateSwitchRef.current.wasPlaying)}
-        data-playback-mode={activeContentSpeedRef.current === 1 ? 'native' : 'frc'}
-        data-content-speed={activeContentSpeedRef.current}
-        data-content-offset={contentOffsetRef.current}
-        playsInline
-        preload="auto"
-        /* BUG-733：盒子恒等于画面比例（按 `min(容器/画面)` 算出的 px 尺寸），
-           不再由容器比例决定 ⇒ PiP 态任何绘制路径都拉不歪。
-           留黑边的观感与修复前一致（容器本来就是 `bg-black` + 居中）。 */
-        style={videoBox ? { width: videoBox.w, height: videoBox.h } : undefined}
-        className={cn('bg-black object-contain', videoBox ? '' : 'h-full w-full')}
-        onClick={togglePlay}
-        onLoadedMetadata={onLoadedMetadata}
-        onDurationChange={onDurationChange}
-        onPlay={() => {
-          setIsPlaying(true)
-          setIsBuffering(false)
-          // BUG-656：本 src 第一次真正起播 ⇒ 加载态退位
-          hasStartedRef.current = true
-          setHasStarted(true)
-          // BUG-428：每次重新开始播放都复位播完兜底闸门，否则「重播」后不再触发连播
-          endGuardRef.current = false
-          pokeControls()
-        }}
-        onPause={() => {
-          setIsPlaying(false)
-          setShowControls(true)
-        }}
-        onPlaying={() => {
-          setIsBuffering(false)
-          hasStartedRef.current = true
-          setHasStarted(true)
-        }}
-        onCanPlay={() => {
-          setIsBuffering(false)
-          // BUG-656：数据到位就补一次起播意图（autoPlay 属性在换源后不总自愈）
-          tryAutoplay()
-        }}
-        onWaiting={() => {
-          setIsBuffering(true)
-          // BUG-627：卡顿是崩溃/循环故障的共同前兆，留一条带位置的痕迹（1s 节流）
-          const now = Date.now()
-          if (now - lastWaitTraceRef.current > 1000) {
-            lastWaitTraceRef.current = now
-            const el = videoRef.current
-            trace('video.waiting', {
-              item: src,
-              t: el ? Math.round(el.currentTime * 10) / 10 : null,
-              readyState: el?.readyState ?? null,
-              seekableEnd: el && el.seekable.length > 0
-                ? Math.round(el.seekable.end(el.seekable.length - 1) * 10) / 10
-                : null,
-              live: !streamSeekableRef.current,
-            })
-          }
-        }}
-        onEnded={onEndedSafe}
-        onTimeUpdate={onTimeUpdateEnd}
-        onError={onError}
-        onDoubleClick={() => void toggleFullscreen()}
-        onContextMenu={(e) => {
-          e.preventDefault()
-          setDebug((d) => !d)
-        }}
-      />
+      {(['a', 'b'] as const).map((slotKey) => {
+        const isActive = slotKey === activeSlot
+        const slotSrc = slots[slotKey]
+        if (!slotSrc) return null
+        return (
+          <video
+            key={slotKey}
+            ref={isActive ? attachActiveVideo : undefined}
+            src={slotSrc}
+            poster={isActive ? poster ?? undefined : undefined}
+            autoPlay={isActive && autoPlay && (!pendingRateSwitchRef.current || pendingRateSwitchRef.current.wasPlaying)}
+            /* BUG-1042：非活动槽继承旧预载元素的 testid ⇒ 既有
+               `video:not([data-testid="next-episode-preload"])` 选择器仍只命中主播放器。 */
+            data-testid={isActive ? undefined : 'next-episode-preload'}
+            data-slot={slotKey}
+            data-slot-src={slotSrc}
+            data-playback-mode={activeContentSpeedRef.current === 1 ? 'native' : 'frc'}
+            data-content-speed={activeContentSpeedRef.current}
+            data-content-offset={contentOffsetRef.current}
+            playsInline
+            preload="auto"
+            style={
+              isActive
+                ? videoBox ? { width: videoBox.w, height: videoBox.h } : undefined
+                : { display: 'none' }
+            }
+            className={cn('bg-black object-contain', isActive && !videoBox && 'h-full w-full')}
+            {...(isActive
+              ? {
+                  onClick: togglePlay,
+                  onLoadedMetadata: onLoadedMetadata,
+                  onDurationChange: onDurationChange,
+                  onPlay: () => {
+                    setIsPlaying(true)
+                    setIsBuffering(false)
+                    hasStartedRef.current = true
+                    setHasStarted(true)
+                    endGuardRef.current = false
+                    pokeControls()
+                  },
+                  onPause: () => {
+                    setIsPlaying(false)
+                    setShowControls(true)
+                  },
+                  onPlaying: () => {
+                    setIsBuffering(false)
+                    hasStartedRef.current = true
+                    setHasStarted(true)
+                  },
+                  onCanPlay: () => {
+                    setIsBuffering(false)
+                    tryAutoplay()
+                  },
+                  onWaiting: () => {
+                    setIsBuffering(true)
+                    const now = Date.now()
+                    if (now - lastWaitTraceRef.current > 1000) {
+                      lastWaitTraceRef.current = now
+                      const el = videoRef.current
+                      trace('video.waiting', {
+                        item: src,
+                        t: el ? Math.round(el.currentTime * 10) / 10 : null,
+                        readyState: el?.readyState ?? null,
+                        seekableEnd: el && el.seekable.length > 0
+                          ? Math.round(el.seekable.end(el.seekable.length - 1) * 10) / 10
+                          : null,
+                        live: !streamSeekableRef.current,
+                      })
+                    }
+                  },
+                  onEnded: onEndedSafe,
+                  onTimeUpdate: onTimeUpdateEnd,
+                  onError: onError,
+                  onDoubleClick: () => void toggleFullscreen(),
+                  onContextMenu: (e: React.MouseEvent) => {
+                    e.preventDefault()
+                    setDebug((d) => !d)
+                  },
+                }
+              : {})}
+          />
+        )
+      })}
 
       {debug && (
         <PlayerDebugOverlay
@@ -3234,11 +3371,21 @@ export function VideoPlayer({
               ? t('tg.playbackFallbackFailed')
               : t(decodeStateKey(decode, decodeHealth.unsupportedReason, onlineStream) ?? 'tg.decodeFail')}
           </p>
+          {onNeedPlayableCopy && (
+            <button
+              type="button"
+              onClick={onNeedPlayableCopy}
+              className="min-h-9 rounded bg-white/90 px-3 py-1.5 text-[12px] font-medium text-black transition-colors hover:bg-white"
+              data-testid="player-generate-playable-copy"
+            >
+              {t('player.generatePlayableCopy')}
+            </button>
+          )}
           {onOpenOriginal && (
             <button
               type="button"
               onClick={onOpenOriginal}
-              className="rounded border border-white/25 px-3 py-1.5 text-[12px] font-medium text-white/90 transition-colors hover:bg-white/10"
+              className="min-h-9 rounded border border-white/25 px-3 py-1.5 text-[12px] font-medium text-white/90 transition-colors hover:bg-white/10"
               data-testid="player-open-original-halted"
             >
               {t('player.openOriginal')}
@@ -3596,6 +3743,33 @@ export function VideoPlayer({
                   data-active={loopMode ? '1' : '0'}
                 >
                   <Repeat className="h-5 w-5" />
+                </button>
+              ) : null}
+
+              {/* 播放区间应用开关（feature-play-interval-toggle.md）：开=应用区间只看高潮，
+                  关=整集全播。本次播放整体一个值；无区间的条目禁用置灰（始终显示）。 */}
+              {onTogglePlayInterval ? (
+                <button
+                  type="button"
+                  aria-label={t('player.playInterval')}
+                  aria-pressed={playIntervalApplied}
+                  disabled={!hasPlayInterval}
+                  title={t('player.playInterval')}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onTogglePlayInterval()
+                    pokeControls()
+                  }}
+                  className={cn(
+                    'flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors',
+                    hasPlayInterval ? 'hover:bg-white/15' : 'cursor-not-allowed opacity-40',
+                    playIntervalApplied && hasPlayInterval && 'bg-accent/25 text-accent',
+                  )}
+                  data-testid="player-play-interval"
+                  data-active={playIntervalApplied ? '1' : '0'}
+                  data-disabled={hasPlayInterval ? '0' : '1'}
+                >
+                  <Scissors className="h-5 w-5" />
                 </button>
               ) : null}
 

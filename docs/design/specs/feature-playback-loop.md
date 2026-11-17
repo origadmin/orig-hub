@@ -94,6 +94,13 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
    （非多选已在第 2 步 return）：多选开循环 = 段间照旧推进，循环优先于 `autoPlayNext`。
 4. 否则 `onEnded()`：只属多选序列末尾，`MediaViewer` 在 `loopMode` 时**先递增 `replayNonce`
    强制重挂载**，再按需 `goTo(playChain[0])`。
+   **★ BUG-1041（2026-11-17 复报，第二条 `ended` 出口）**：带 `duration` / `skipSegments`
+   的真实条目，`played` 是有限区间，`VideoPlayer` 的 `onTime`（BUG-657A 可播区间推进）
+   会在越过末端时先于原生 `ended` 触发。该分支**必须同样接回上述判定**：`loopMode` 为真
+   时经 `onContentEndRef.current()`（TDZ-safe 桥，指向最新 `onVideoEnded`）走单集回本条 /
+   连播末尾回链首；为假时保留原 `pause()+onPlayNext()` 逐字不变。**根因**：旧实现这条分支
+   无条件 `pause()+onPlayNext()`，绕过循环判定；验收脚本用裸数据（无 `duration`）使
+   `played=[{0,Infinity}]`，末端走"跨段推进 seek 回 0"的假续播，把真 bug 掩盖成全绿。
    **为什么不能只 `goTo`**（2026-11-14 复报实测）：`goTo` 只写 store 的 `index`，
    换源 / 起播依赖整棵子树提交；CDP 真栈 B 场景实测 `viewer.index` 1→0 成功，
    但 `<video>` 仍是旧源、`currentTime=0`、`paused=true` ⇒ 用户看到「停止」。
@@ -193,6 +200,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §4.3
 
 | 日期 | 变更 | 证据 |
 |---|---|---|
+| 2026-11-17 | **复报修复（BUG-1041）**：带 `duration`/`skipSegments` 的真实条目播到可播区间末端走 `onTime` 分支，旧实现直接 `pause()+onPlayNext()` 绕过循环判定 ⇒ 开循环仍停住；改为循环开启时经 `onContentEndRef` 桥（TDZ-safe）走 `onVideoEnded` 统一出口，关闭时逐字原行为。验收裸数据补齐真实 `duration`，新增静态 C15 + 变异 M11 | git-bug BUG-1041（id `b511d3b`）；CDP 真栈诊断三场景（单集回本条 / 连播末条回链首 / 关循环停住）；`verify_bug996_loop.cjs` 15/15 + teeth 11/11；`verify_bug996_loop_runtime.cjs` 4/4 + teeth OK |
 | 2026-11-14 | 初版：按用户裁定把循环定义为序列末尾边界行为；默认关、循环优先于 `autoPlayNext` | BUG-996 阶段评论（撤销冲突判定）；`VideoPlayer.tsx:2724-2734`、`CollectionPlayer.tsx:91-93`、`VirtualOhcPlayer.tsx:94-96` |
 | 2026-11-14 | **判据勘误**：粒度真源由 `items.length` 改为 `MediaViewer` 派生的同类可播链（与 `autoNext` 同源），回绕目标由 `items[0]` 改为 `playChain[0]`；补「失败不回绕」边界 | 实现前复核各 `openViewer` 调用：`MediaLibraryPanel.tsx:1077/:1083/:1265/:2051`、`TgPanel.tsx:1770/:1777` —— `items` 是浏览范围，含图片与无字节项（BUG-540 / BUG-444） |
 | 2026-11-15 | **判据二次勘误（BUG-1036）**：粒度真源由「同类可播链长度」改为 `viewer.continuous`（多选播放的唯一信号）；`MediaViewer` 传 `sequenceLength={continuous ? playChain.length : 1}`。旧判据会把「点单个剧集卡片（`playItems` 扩容成整部）」误判成多选 ⇒ 点循环播完跳下一集 = 把循环实现成连播。运行期验收扩为四场景（新增 D：`items=2` 但 `continuous` 缺省 ⇒ 必须留在本条），B/C 显式传 `continuous: true` 并补 `index` 断言 | 用户 2026-11-15「非多选播放情况下,点击循环播放,播完后跳到了下一步视频,这个讨论的规范需求完全不同」；`verify_bug996_loop_runtime.cjs` 四场景、`verify_bug996_loop.cjs` 静态断言同步 |

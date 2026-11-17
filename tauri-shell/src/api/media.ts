@@ -300,6 +300,11 @@ export interface MediaEpisode {
    */
   posterItemId?: number | null
   /**
+   * BUG-960 A：人定主图指向条目的内容类型（后端派生列）。`video` ⇒ 右栏主图必须抽帧，
+   * 不得把视频本体塞 `<img>`（黑块）。`null`/`photo` ⇒ 走 `/raw` 原图。
+   */
+  posterItemKind?: string | null
+  /**
    * 这一集当前有没有字节（BUG-080；后端 `file_path IS NOT NULL`）。
    * 清缓存只删字节留条目，没有它前端无从分辨「点开能播」与「点了 404」。
    */
@@ -1600,8 +1605,10 @@ export function normalizeMediaSeries(
  */
 export interface CoverPickCandidate {
   itemId: number
-  /** 图片条目自己的标题 —— 只作悬浮提示，**不当卡片主文案**（常是消息正文/集名） */
+  /** 条目自己的标题 —— 只作悬浮提示，**不当卡片主文案**（常是消息正文/集名） */
   title: string
+  /** 内容类型（BUG-960 A）：`photo` 走 `/thumb` 原图，`video` 走 sprite 中间帧。 */
+  kind: 'photo' | 'video' | string
   ownerSeriesId: number | null
   ownerSeriesTitle: string | null
   ownerEpisodeNo: number | null

@@ -36,7 +36,7 @@ import sys
 import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WEBUI = "http://127.0.0.1:12049/graphql"
+WEBUI = os.environ.get("GITBUG_GRAPHQL", "http://127.0.0.1:12049/graphql")
 
 
 def _gql(query, variables=None):

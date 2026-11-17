@@ -16,7 +16,10 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 
 > **已确认事实（用户实测 + 代码证据）**：媒体库 HEVC **直出 `/raw`，不经 ffmpeg 实时转码**；
 > 本机 Chromium 经 Media Foundation 能解 HEVC（`decodeHealth.ts:62-75` 记 720p 首帧 0.63s /
-> 1080p 0.92s）；BUG-866 第二轮 A 案「直投默认、ffmpeg 兜底」（`api/media.ts:774-780`），
+> 1080p 0.92s）；BUG-866 第二轮 A 案原定「直投默认、ffmpeg 兜底」（`api/media.ts:774-780`），
+> **2026-11-17 用户拍板 BUG-1044 A 后升级**：播放会话存活期 ffmpeg 恒 0，自动 compatSrc / live /
+> 深位锚点 / FRC / 雪碧图抽帧全部停用；只有用户显式点击「生成可播放副本」才允许起 ffmpeg，
+> 产物落盘后回放仍 0 ffmpeg。旧「兜底」语义仅保留给非播放会话的手动修复入口。
 > `isBrowserNativePlayable` 黑名单不含 `hevc`。因此「TG 缺兼容转码流」**不是**缺陷，
 > BUG-434「TG 不填 `streamSrc`」仍是正确裁定。本规格只处理**投递形态差异导致的误判**。
 
@@ -80,7 +83,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | 形态 | 端点 | 首帧约束 |
 |---|---|---|
 | 本地静态直投 | `/raw`、`/api/tg/local/...` | Range / Content-Length 齐全，首帧 0.6–0.9s |
-| 服务端转码 / 代理 | `/api/media/items/<id>/stream` | 冷启动实测 2.67–2.89s（BUG-224 证据） |
+| 服务端转码 / 代理 | `/api/media/items/<id>/stream` | **播放会话内只允许命中已落盘的 `proxy` / `.part` 产物**；无产物不再 spawn ffmpeg（BUG-1044 A），冷流 `live` 在播放期禁用。手动生成副本属非播放会话动作 |
 | 远程在线流 | `/api/tg/file/...` | `routes.rs::media_file` → `throttle_remote_body` MTProto 边拉边投、按 `delivery_bps` 限速；首字节需等远程取数，moov 在文件尾时还要 Range 回跳 |
 
 **投递形态的声明链**（禁止靠 URL / `chatId` 猜）：`ViewerItem.delivery` 描述**首选源**；
@@ -111,7 +114,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 
 | `unsupportedReason` | `delivery` | 处置 |
 |---|---|---|
-| `media-error` | 任意 | 有 `compatSrc` 且未试过 ⇒ `setActiveSrc(compatSrc)`（BUG-715）；否则停载 + 中性文案 |
+| `media-error` | 任意 | **BUG-1044 A：停载 + 中性文案 + 手动「生成可播放副本」入口；自动 `setActiveSrc(compatSrc)` 停用。**旧行为（有 compatSrc 且未试过即自动切）已被用户 2026-11-17 明确推翻，不再作为兜底 |
 | `budget-exhausted` | `online` | **不停载**，保留 src 继续等待；给非阻断中性提示 `tg.decodeOnlineStalled` |
 | `budget-exhausted` | `local` | 沿用既有停载（BUG-207 风暴终止判据不变） |
 
@@ -119,9 +122,24 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 
 **归因边界**：`decodeStateKey('unsupported')` 不再单点映射；`fellBack` 只表达「是否降级过」，不表达原因。`data-reason` 由 `fellBack` 与 `unsupportedReason` 共同给出：`both` / `online-stalled` / `codec`。
 
+### 6.1 播放期零 ffmpeg（BUG-1044 A，2026-11-17 用户拍板）
+
+播放会话从打开播放器到关闭播放器，ffmpeg 进程数恒为 0。禁用五条自动通路：
+
+1. 解码判死后自动切 `compatSrc`；
+2. `.part` 播到已转码末尾时重建 `?t=` 锚点；
+3. 深位落点不可达时 `?t=` 深位起转；
+4. 非 1x 派生 `?speed=N` FRC 变体；
+5. 播放中进度条悬停触发雪碧图抽帧。
+
+服务端 `/stream` 无产物分支直接返回明确失败 + `x-orig-stream: unavailable`，不再 spawn live ffmpeg。
+用户显式点击「生成可播放副本」才允许转码，转码属于非播放会话动作；产物落盘后回放走 `proxy` 直投，仍 0 ffmpeg。
+`part` / `live` 只在手动转码期和服务端诊断中出现，不作为播放期投递态（见 `cache-delivery-status-evaluation.md`）。
+
 ## 7. 验收判据
 
 - **可核验探针**：`player-decode-error-halted[data-reason]`、`player-decode-error-hint` 文案 key、`viewer-sequence` 计数（见 `feature-tg.md §7`）。
+- **播放期零 ffmpeg**：解不动样本 / 倍速 / 悬停进度条 / 深位拖动四场景全过程 `ffmpeg.exe` 恒 0，`/api/media/transcode/active.count` 恒 0；手动生成副本期间允许转码，回放仍 0。反向装回自动 compatSrc 必须判红（BUG-1044 A）。
 - **反向证伪**（必须 FAIL+exit1）：① 装回「在线流也用 12s 一律判死」⇒ 远程首字节慢的用例被判 unsupported；② 装回 `tg.decodeUnsupported` 旧文案（含 HEVC/H.265）⇒ 归因检查判红。脚本 `tauri-shell/verify/accept_online_zero_frame_bug951.cjs --teeth`（从源码副本剥掉三处补丁重新编译成旧模块，并剥掉产品侧接线）。**实测：常态 17/17 exit 0；teeth 11 红（P2/P3/P7/S1–S6/S8/S10）exit 1**。
 - **回归**：BUG-224 的 6 条判据（`verify_bug_224_decode_verdict.cjs`）全部仍通过；真 `MEDIA_ERR_SRC_NOT_SUPPORTED` 仍立即判死；本地文件零帧预算仍为 12000ms。
 - **门禁归属**：`npx tsc --noEmit`、`scripts/check-i18n-keys.py`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`。
@@ -133,3 +151,4 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | 2026-11-13 | 初版：在线流零帧按首字节计时、区分 `media-error` / `budget-exhausted`、文案去 HEVC 归因、`data-reason` 增加 `online-stalled` | BUG-951；用户 2026-11-13 纠正 + 授权 |
 | 2026-11-13 | 新增带牙验收脚本（纯判定 + 产品接线静态链 + 双语文案）并登记 MANIFEST；BUG-224 六条判据回归实测 6/6 | `accept_online_zero_frame_bug951.cjs` 常态 17/17 / teeth 11 红 exit 1；`verify_bug_224_decode_verdict.cjs` exit 0 |
 | 2026-11-13 | 补 `fallbackDelivery`：已缓存 TG 条目降级到在线流后改读在线口径，堵住误判后门 | 验收 S1/S4/S10 三条静态链；`types.ts` → `TgPanel.toViewerItems` → `MediaViewer` → `VideoPlayer.onlineStream` |
+| 2026-11-17 | BUG-1044 A：播放会话 ffmpeg 恒 0；自动 compatSrc / 深位 / FRC / 雪碧图通路停用，新增手动「生成可播放副本」；§4.3 / §6 / §6.1 / §7 同步勘误 | 用户 2026-11-17 19:25 拍板；`BUG-1044`（448f10c）|
