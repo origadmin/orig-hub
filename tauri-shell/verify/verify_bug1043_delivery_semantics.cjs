@@ -68,8 +68,13 @@ async function staticGates() {
   ok('S8 UI 投递态不改 data-state / 不锁 video',
     /data-delivery-state': ep\.deliveryState/.test(ui) &&
     !/deliveryState[\s\S]{0,200}(disabled|canPlay)/.test(ui))
-  ok('S9 UI 次级文案有验收锚点',
-    /data-testid="episode-delivery-state"/.test(ui))
+  // BUG-1047 A：投递词降为纯诊断字段，常驻可见 span 必须消失（否则「已缓存·可直放」同义重复）。
+  ok('S9 投递词不进常驻可见位（BUG-1047 A）',
+    !/data-testid="episode-delivery-state"/.test(ui) &&
+    !/const delivery = deliveryWord/.test(ui))
+  ok('S10 投递诊断仍保留在 title 与 data-* 锚点',
+    /\[hint\.word, cacheWord, hint\.detail, deliveryWord\]/.test(ui) &&
+    /'data-delivery-state': ep\.deliveryState/.test(ui))
 }
 
 async function httpGates() {
@@ -139,21 +144,23 @@ async function cdpGates() {
       return {
         dots: dots.length,
         words: words.length,
-        sample: words.slice(0, 4).map((w) => ({
-          text: (w.textContent || '').trim(),
-          display: getComputedStyle(w).display,
-          parentState: w.parentElement?.getAttribute('data-state'),
-          parentDelivery: w.parentElement?.getAttribute('data-delivery-state'),
+        sample: dots.slice(0, 4).map((d) => ({
+          title: d.getAttribute('title') || '',
+          state: d.getAttribute('data-state'),
+          delivery: d.getAttribute('data-delivery-state'),
+          transcode: d.getAttribute('data-transcode-state'),
         })),
       }
     })
     console.log('  CDP probe', JSON.stringify(probe))
-    ok('C1 投递文案真实渲染（非 hidden 属性假绿）',
-      probe.words > 0 && probe.sample.every((w) => w.display !== 'none'))
-    ok('C2 文案来自后端字段且未改主状态',
-      probe.sample.length > 0 && probe.sample.every((w) =>
-        ['raw', 'proxy', 'part', 'live', 'unavailable'].includes(w.parentDelivery) &&
-        ['playable', 'processing', 'error', 'cancelled', 'missing'].includes(w.parentState)),
+    // BUG-1047 A：投递词从常驻可见位撤下，只在 title 诊断串 + data-* 锚点保留。
+    ok('C1 投递词不再有常驻可见 span（BUG-1047 A）', probe.dots > 0 && probe.words === 0)
+    const DELIVERY_WORD = { raw: '可直放', proxy: '已转码', part: '边转边播', live: '实时转码', unavailable: '不可用' }
+    ok('C2 投递诊断仍在 title + data-*，主状态未被改写',
+      probe.sample.length > 0 && probe.sample.every((d) =>
+        (d.delivery === 'unavailable' || d.title.includes(DELIVERY_WORD[d.delivery])) &&
+        ['raw', 'proxy', 'part', 'live', 'unavailable'].includes(d.delivery) &&
+        ['playable', 'processing', 'error', 'cancelled', 'missing'].includes(d.state)),
       JSON.stringify(probe.sample))
     const shot = path.join(SHOTS, 'episode-delivery-state.png')
     await page.screenshot(shot, { fullPage: false })

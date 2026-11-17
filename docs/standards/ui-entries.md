@@ -54,8 +54,7 @@
 | `episode-select-check` | 这一集是否进播放序列 | 清单 · 选集行内 | 状态标记（非独立按钮，热区=整行）：16×16、未选中也渲染；图片集/无字节集必须 `data-pickable="0"` 并禁用 |
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
-| `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 四档 `data-state=playable|processing|error|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现 |
-| `episode-delivery-state` | 这一集的投递形态文案（非入口） | 清单 · 选集行内 | BUG-1043：只读展示后端派生的 `deliveryState`（`raw` 可直放 / `proxy` 已转码 / `part` 边转边播 / `live` 实时转码 / `unavailable` 不可用）。**不得**据此改灯色/`data-state`、不得锁 `<video>`；后端字段缺席则不渲染，前端禁止现拼 |
+| `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 五档 `data-state=playable|processing|error|cancelled|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现。BUG-1047 A：投递形态词（可直放/已转码/…）只进 `title` 诊断串 + `data-delivery-state`/`data-transcode-state` 锚点，**不进常驻可见位**（`cached` 与 `raw` 在「有字节即可播」下同义，并列显示=同一事实说两遍）；后端字段缺席则不渲染，前端禁止现拼 |
 | `player-generate-playable-copy` | 播放页「生成可播放副本」手动入口 | 播放器 · 失败态 | BUG-1044 A：播放会话内 ffmpeg 恒 0，解不动的片源不再自动切 compatSrc；本按钮是**唯一**允许起转码的用户显式出口，产物落盘后回放 0 ffmpeg。仅在播放失败/不可直解态出现，不得常驻误导 |
 | `player-loop` | 本次播放序列是否循环（非入口） | 播放器 · 控制条 | BUG-996：`data-active` / `aria-pressed` 必须恒等于调用方持有的 `loopMode`，不得靠「点过按钮」推断；默认 `0`。单独进入（`sequenceLength=1`）`ended` 必须回本条 `currentTime=0` 且不推进下一集；多选进入段间照旧连播、只把**序列末尾**改为回可播链首。关循环时 `ended` 链一字不改 |
 | `player-play-interval` | 是否应用播放区间（只看高潮 / 整集全播）（非入口） | 播放器 · 控制条 | feature-play-interval-toggle.md：`data-active` / `aria-pressed` 恒等于 `playIntervalApplied`，默认 `1`（应用区间，零回归）。本次播放整体一个值、无持久化。`data-disabled=1` 表示当前条目无播放区间（无分集 / 空区间）⇒ 按钮始终显示但禁用置灰、点击无效。**关时播放器 `skipSegments` 与连播 `timeline` 必须同源传 null**（整集全播 + 时间轴按整集长度拼接），否则进度条与画面对不齐 |
@@ -610,6 +609,15 @@
 | `guest-grid` | 访客结果网格 | 访客页 · 列表 | 只追加不整块重建（BUG-1033）；切分类/搜索/排序才重置 |
 | `guest-series-card` | 剧集卡片 | 访客页 · 剧集墙 | 剧集本身是浏览入口（BUG-1032）；上半就地播、下半进分集；无打包下载（BUG-1046） |
 | `guest-series-play` | 剧集就地浏览 | 访客页 · 剧集卡 | 点开进分集读法并首选可播项 |
+| `tg-batch-order` | 批量入库的编排区宿主（非入口） | TG · 批量弹窗 | BUG-965：仅在 `ingestGroups` 存在时渲染；排序对象=组只有组级箭头、=组内视频只有组内箭头，两套物理互斥 |
+| `tg-batch-sort-scope-group` | 切到「按组」排序 | TG · 批量弹窗 | 切后只渲染组级箭头，组内箭头必须消失；`data-active` 反映当前 scope |
+| `tg-batch-sort-scope-video` | 切到「组内视频」排序 | TG · 批量弹窗 | 切后只渲染组内箭头，组级箭头必须消失；`data-active` 反映当前 scope |
+| `tg-batch-group-preview` | 该组的组内序只读预览（非入口） | TG · 批量弹窗组行 | 只呈现当前组内顺序文本，不承载点击；组级移动后同步刷新 |
+| `tg-batch-group-row` | 一个入库组（非入口） | TG · 批量弹窗组行 | 承载组级上/下移与组内序预览，不碰视频行判据 |
+| `tg-batch-video-group-select` | 选择组内排序的目标组 | TG · 批量弹窗组内视图 | 仅决定 `moveGroupVideo` 作用于哪一组，不改组间顺序 |
+| `tg-batch-video-row` | 组内一条视频（非入口） | TG · 批量弹窗组内视图 | 承载组内上/下移箭头，不复用 `moveItem(i,±1)` 的组间判据 |
+| `tg-batch-video-move-up` | 组内视频上移一位 | TG · 批量弹窗组内视图 | 只改当前组 `groupVideoOrder`，不改 `groupOrder`；首行禁用 |
+| `tg-batch-video-move-down` | 组内视频下移一位 | TG · 批量弹窗组内视图 | 只改当前组 `groupVideoOrder`，不改 `groupOrder`；末行禁用 |
 | `guest-series-open` | 查看该剧分集 | 访客页 · 剧集卡 | 进 `view=items&series=` 读法，排序回落分集白名单首项 |
 | `guest-item` | 散片/分集条目 | 访客页 · 列表 | 可预览三类（video/photo/audio）渲染成 button 就地看；file 只显示元数据，零下载入口（BUG-1046） |
 | `guest-sentinel` | 滚到底自动续哨兵 | 访客页 · 列表底 | 进入视口即续页；到底不再发请求；一屏填不满由 topUp 主动补；reqSeq 丢晚到响应 |

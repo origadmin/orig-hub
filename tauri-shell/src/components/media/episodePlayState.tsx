@@ -307,8 +307,15 @@ export function EpisodePlayStateDot(props: {
   const cacheStatus = resolveCacheStatus(ep, csRef ? (cacheTasks[csRef] ?? null) : null)
   const cacheWord = cacheStatusWord(cacheStatus, t)
   /**
-   * BUG-1043：投递形态是**次级事实**，只在 `title` 里补一句，不改灯色、不进 `data-state`。
+   * BUG-1043：投递形态是**次级事实**，只在 `title` 诊断串里补一句，不改灯色、不进 `data-state`。
    * 后端字段缺席的老数据不显示（绝不前端现拼 —— BUG-845 单一真源）。
+   *
+   * ★ BUG-1047（用户 2026-11-18 拍板 A）：投递词**不再进常驻可见位**。
+   * 在 BUG-979/980「有字节即可播」下，`cached`（字节在盘）与 `raw`（可直放）是同一事实的
+   * 两种说法；此前把「· 可直放」并排渲染，等于对同一件事说两遍，用户读成「可直放为什么还
+   * 写已缓存 / 状态乱」（真栈 CDP 实测：详情行绿点配孤立「可直放」、播放页右栏「已缓存·
+   * 可直放」）。现在投递态只留在 `title`（用户主动索取时可读）与 `data-*` 诊断锚点；
+   * 常驻视图只留一颗主灯。`deliveryStateWord()` 函数保留，供明细面板按需取用。
    */
   const deliveryWord = deliveryStateWord(ep.deliveryState)
   /**
@@ -338,18 +345,6 @@ export function EpisodePlayStateDot(props: {
   ) : (
     <span className={dot} />
   )
-  /**
-   * BUG-1043：次级投递文案与灯并排，详情（只有圆点）与播放页列表（带词）都能看到。
-   * 它不是第二颗灯：固定弱化色，不参与 `data-state`、不锁播放器。
-   */
-  const delivery = deliveryWord ? (
-    <span
-      className="whitespace-nowrap text-[10px] opacity-55"
-      data-testid="episode-delivery-state"
-    >
-      · {deliveryWord}
-    </span>
-  ) : null
   /* BUG-790：状态词与圆点共用同一份 tone（上面注释的意图此前只落在 detail 副信息上，
      词本身继承父级灰色 ⇒ 六档读起来一个样）。现在「● 词」同色，任何一档都能一眼判读。 */
   const wrap = `inline-flex items-center gap-1 ${withLabel ? `text-[11px] ${tone.text}` : ''} ${className ?? ''}`
@@ -357,7 +352,6 @@ export function EpisodePlayStateDot(props: {
     return (
       <span className={wrap} {...common} data-testid="episode-play-state">
         {body}
-        {delivery}
       </span>
     )
   return (
@@ -367,7 +361,6 @@ export function EpisodePlayStateDot(props: {
       data-testid={`episode-list-play-state-${itemId ?? ep.itemId}`}
     >
       {body}
-      {delivery}
     </span>
   )
 }
