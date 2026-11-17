@@ -28,7 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{
-    header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION},
+    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE},
     HeaderMap, StatusCode,
 };
 use axum::middleware::{self, Next};
@@ -56,9 +56,9 @@ const MAX_ZIP_ENTRIES: u32 = 2000;
 /// 只有**未归入任何剧集**的内容才会出现在这四个分类里。
 const FILE_KINDS: [&str; 4] = ["video", "photo", "audio", "file"];
 
-/// 局域网访客真正能看的页面（自包含，无外链）。`/s/` 与 `/s/browse`（浏览器访问）
-/// 都落到它：先给令牌输入框，令牌正确后由页面自己拉 `/s/browse` 的 JSON 渲染列表。
-const SHARE_PAGE: &str = include_str!("share_page.html");
+// BUG-1045 B（2026-11-17 用户拍板）：daemon 恢复 UI-free，不再内嵌访客 HTML。
+// 旧 SHARE_PAGE 通过 include_str! 内嵌访客 HTML，且 `/s`、`/s/` HTML 路由均已删除；
+// 访客页改由 WEB 前端独立静态站点提供，只读面只暴露 /s/browse /s/:id/zip /s/:id/raw 三个 API。
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -741,10 +741,10 @@ pub fn management_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>>
 /// 只读面路由：只有 GET / HEAD，其余方法天然 405。
 /// 令牌 middleware 套在整个 router 外层：**任何** `/s/*` 请求（含 404 路径）
 /// 无/错令牌都先 401，不泄露条目是否存在。
+/// BUG-1045 B：删去原 `/s`、`/s/` HTML 内嵌路由（daemon 恢复 UI-free）；
+/// 访客页 HTML 由 WEB 前端独立静态站点提供，这里只留三个只读数据 API。
 fn readonly_router(st: Arc<AppState>) -> Router {
     Router::new()
-        .route("/s", get(share_page))
-        .route("/s/", get(share_page))
         .route("/s/browse", get(share_browse))
         .route("/s/series/:id/zip", get(share_series_zip))
         .route(
@@ -755,76 +755,27 @@ fn readonly_router(st: Arc<AppState>) -> Router {
         .with_state(st)
 }
 
-/// 访客页面（自包含 HTML）。**不含任何数据**，只有令牌输入框与渲染脚本，
-/// 所以它可以公开：没有令牌的人在 `/s/` 看到的是「请输入访问令牌」，
-/// 而不是一片空白（BUG-1023 的「打不开、没有任何验证窗口」）。
-async fn share_page() -> impl IntoResponse {
-    html_page()
-}
-
-fn html_page() -> Response {
-    (
-        StatusCode::OK,
-        [
-            (CONTENT_TYPE, "text/html; charset=utf-8"),
-            (CACHE_CONTROL, "no-store"),
-        ],
-        SHARE_PAGE,
-    )
-        .into_response()
-}
-
-fn redirect_to(location: &str) -> Response {
-    (
-        StatusCode::FOUND,
-        [(LOCATION, location), (CACHE_CONTROL, "no-store")],
-    )
-        .into_response()
-}
-
 async fn share_auth(
     State(st): State<Arc<AppState>>,
     req: Request,
     next: Next,
 ) -> Response {
     let path = req.uri().path().to_string();
-    let query = req.uri().query().unwrap_or("").to_string();
-    let wants_html = req
-        .headers()
-        .get(ACCEPT)
-        .and_then(|v| v.to_str().ok())
-        .map(|a| a.contains("text/html"))
-        .unwrap_or(false);
     let peer_ip = req
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string());
 
-    // ① 页面外壳本身公开：它只有表单，没有条目数据。
-    if path == "/s" || path == "/s/" {
-        return next.run(req).await;
-    }
-    // ② 浏览器地址栏打开 JSON 接口（旧链接/手输）→ 跳到页面，保留 query 里的 token。
-    //    这样「发给别人的旧地址」不会变成一屏 JSON，也不会 401 空白。
-    if wants_html && path == "/s/browse" {
-        let loc = if query.is_empty() {
-            "/s/".to_string()
-        } else {
-            format!("/s/?{query}")
-        };
-        return redirect_to(&loc);
-    }
+    // BUG-1045 B：daemon 去 UI 后只读面全是数据 API，没有「公开页面外壳」这一档。
+    // 任何 /s/* 请求一律先过令牌；无令牌的浏览器访问拿到 401（带 JSON 提示），
+    // 访客页面（含「请输入令牌」表单）由 WEB 前端静态站点提供，与 daemon 无关。
 
     let expected = st.share.token();
     // 令牌为空（配置损坏）时宁可全拒，也不能让空 Bearer 蒙混过关。
     if expected.is_empty() {
         st.share.record(&peer_ip, &path, 401);
-        return if wants_html {
-            html_page()
-        } else {
-            StatusCode::UNAUTHORIZED.into_response()
-        };
+        return StatusCode::UNAUTHORIZED.into_response();
     }
     let header_ok = req
         .headers()
@@ -846,12 +797,7 @@ async fn share_auth(
 
     if !header_ok && !query_ok {
         st.share.record(&peer_ip, &path, 401);
-        // 浏览器要的是「验证窗口」而不是空白页；接口仍然拿 401（契约不变）。
-        return if wants_html {
-            html_page()
-        } else {
-            StatusCode::UNAUTHORIZED.into_response()
-        };
+        return StatusCode::UNAUTHORIZED.into_response();
     }
 
     st.share.active_connections_add(1);
@@ -1440,18 +1386,7 @@ mod tests {
     /// BUG-1023 结构判据：访客页面必须自带令牌输入框。
     /// 缺了它，无令牌访问就退回「空白 401」——那正是用户报的「打不开、没有任何验证窗口」。
     #[test]
-    fn share_page_ships_a_token_form() {
-        assert!(SHARE_PAGE.contains("id=\"gate-form\""), "page must render a token form");
-        assert!(SHARE_PAGE.contains("id=\"token-input\""), "page must have a token input");
-        assert!(
-            SHARE_PAGE.contains("/s/browse?view="),
-            "page must call the JSON browse endpoint (with token in qs)"
-        );
-        // 页面不许把令牌写死在 HTML 里（它是公开资源）。
-        assert!(!SHARE_PAGE.contains("__TOKEN__"));
-    }
-
-    /// 只有真正在监听时才有「可用的地址」：未监听时 url / invite /
+        /// 只有真正在监听时才有「可用的地址」：未监听时 url / invite /
     /// firewall 一律为空，绝不返回一个打开是空白的链接。
     #[test]
     fn invite_and_firewall_only_exist_while_listening() {
@@ -1488,113 +1423,19 @@ mod tests {
     /// BUG-1033 起「分页」的含义变了：不再是手点上一页/下一页，而是滚到底自动续，
     /// 所以这里锁的是**哨兵 + 读数**这两个结构，以及「翻页按钮必须真的不存在」。
     #[test]
-    fn share_page_searches_series_and_loads_more_automatically() {
-        for needle in [
-            "id=\"search-input\"",
-            // 自动加载（BUG-1033）：哨兵进入视口即续页；读数说明「已看多少 / 一共多少」。
-            "id=\"sentinel\"",
-            "id=\"load-state\"",
-            "new IntersectionObserver",
-            "function loadMore()",
-            "function topUp()",
-            // 排序（BUG-1034）：下拉框的值直接进 `sort=`，且排序随每次请求发出。
-            "id=\"sort\"",
-            "'sort=' + encodeURIComponent(state.sort)",
-            "/s/browse?view=series",
-            "/s/browse?view=items",
-            "/s/series/",
-            "/zip",
-        ] {
-            assert!(SHARE_PAGE.contains(needle), "page must contain {needle}");
-        }
-        // 手点翻页必须**从 DOM 里消失**，不是藏起来：留着按钮就等于留着「翻页」这条交互。
-        for gone in ["id=\"pager\"", "id=\"next\"", "id=\"prev\"", "id=\"page-info\""] {
-            assert!(!SHARE_PAGE.contains(gone), "pager control must be gone: {gone}");
-        }
-        // 旧的「前 500 项」自我免责文案不得复活。
-        assert!(!SHARE_PAGE.contains("前 500"));
-    }
-
-    /// BUG-1029 结构判据：访客站是「剧集 + 按文件分类」的分类站，
+        /// BUG-1029 结构判据：访客站是「剧集 + 按文件分类」的分类站，
     /// 不是把剧集与散片混在一个「全部内容」里的平铺列表。
     #[test]
-    fn share_page_offers_series_and_file_categories() {
-        for cat in FILE_KINDS.iter().copied().chain(["series"]) {
-            let needle = format!("data-cat=\"{cat}\"");
-            assert!(SHARE_PAGE.contains(&needle), "page must offer {cat}");
-        }
-        // 混装视图的文案不得复活：剧集单独一类，其余按文件类型。
-        assert!(!SHARE_PAGE.contains("全部内容"));
-        // 计数必须由后端 `counts` 驱动（页面自己数不出「点进去有多少」）。
-        assert!(SHARE_PAGE.contains("renderCounts"));
-        // 「其他」分类走 `kind`，分集走 `series`，二者不叠加。
-        assert!(SHARE_PAGE.contains("extra.kind = state.cat"));
-        assert!(SHARE_PAGE.contains("extra.series = state.seriesId"));
-    }
-
-    /// BUG-1031 结构判据：访客站里「内容」必须是**点开就能看/能播**的，
+        /// BUG-1031 结构判据：访客站里「内容」必须是**点开就能看/能播**的，
     /// 不是只能下载的名字（旧实现把名字写成 `<a href=raw>`，点一下整页跳走，
     /// 访客失去列表，等于「只能下载、不能浏览」）。
     #[test]
-    fn share_page_browses_items_in_place() {
-        for needle in [
-            "id=\"viewer\"",
-            "id=\"viewer-stage\"",
-            "id=\"viewer-prev\"",
-            "id=\"viewer-next\"",
-            "id=\"viewer-download\"",
-            // 三类可预览的判据只有一个真源；其余（文档/压缩包）走下载。
-            "var PREVIEW_KINDS = { video: true, photo: true, audio: true }",
-            "function canPreview(it)",
-            "function openViewer(it)",
-            "function stepViewer(delta)",
-            "function closeViewer()",
-        ] {
-            assert!(SHARE_PAGE.contains(needle), "page must contain {needle}");
-        }
-        // 键盘翻页与关闭（对齐 APP 灯箱：Esc / ← / →）。
-        assert!(SHARE_PAGE.contains("'Escape'"));
-        assert!(SHARE_PAGE.contains("'ArrowLeft'"));
-        assert!(SHARE_PAGE.contains("'ArrowRight'"));
-        // 换分类/改搜索/切排序/进剧（= `load(true)` 这一条重置路径）必须收起浮层，
-        // 否则浮层里是上一屏的内容。BUG-1033 后 reset 分支独立出来，
-        // 断言钉在「reset 分支里第一件事是 closeViewer()」。
-        assert!(
-            SHARE_PAGE.contains("if (reset !== false) {\n      // 换分类 / 搜索 / 排序 / 进剧"),
-            "load(true) 必须是需要收浮层的那条路径"
-        );
-        assert!(
-            SHARE_PAGE.contains("closeViewer();\n      // 排序先归一化"),
-            "load(true) 的第一件事必须是 closeViewer()"
-        );
-    }
-
-    /// BUG-1032 结构判据：剧集卡片本身就是浏览入口 —— 点开就地浏览（第一集就播），
+        /// BUG-1032 结构判据：剧集卡片本身就是浏览入口 —— 点开就地浏览（第一集就播），
     /// 不必先绕进分集列表；分集列表仍是独立入口（卡片底栏 + 浮层里的「N 集」）。
     ///
     /// 只断言「浮层存在」不够（BUG-1031 已有）：必须证明**剧集墙**也能进浮层。
     #[test]
-    fn share_page_opens_a_series_in_place() {
-        for needle in [
-            "data-serie-play",
-            "data-serie-open",
-            "function openSeriesViewer(s)",
-            "function fetchEpisodes(id)",
-            "function enterSeries(id, title)",
-            "id=\"viewer-series\"",
-            // 分集取全仍由后端排序/分页负责，页面只负责拼这一条读法。
-            "view=items&series=",
-        ] {
-            assert!(SHARE_PAGE.contains(needle), "page must contain {needle}");
-        }
-        // 卡片点击必须落在「浏览」上，不能退回「点一下就进列表」的旧行为。
-        assert!(
-            SHARE_PAGE.contains("go.addEventListener('click', function () { openSeriesViewer(s); })"),
-            "series card must open the viewer, not the episode list"
-        );
-    }
-
-    /// BUG-1034 契约：排序白名单**按读法**分流，且默认序恒等于白名单首项。
+        /// BUG-1034 契约：排序白名单**按读法**分流，且默认序恒等于白名单首项。
     ///
     /// 两件事都必须是可断言的常数关系，不能靠「记得同步」：
     ///  - 跨读法混用（剧集墙给「文件大小」、分集给「集数最多」）会让接口承诺
@@ -1655,6 +1496,40 @@ mod tests {
         let src = include_str!("share.rs");
         let binds = src.matches(concat!("TcpListener", "::bind")).count();
         assert_eq!(binds, 1, "share must bind exactly one listener, got {binds}");
+    }
+
+    /// BUG-1045 B 结构判据：daemon 恢复 UI-free —— 源码不得再内嵌访客 HTML。
+    /// 反向证伪：装回页面内嵌常量或 `/s` HTML 路由即 FAIL。
+    #[test]
+    fn daemon_stays_ui_free() {
+        let src = include_str!("share.rs");
+        // 用 concat! 拼出待查串：断言字面量本身不得出现在源码里，否则恒红（无牙）。
+        let embed = concat!("include_str!(\"share_page", ".html\")");
+        assert!(!src.contains(embed), "daemon must not embed visitor HTML (BUG-1045 B)");
+        let r1 = concat!(".route(\"/s\",", " get(share_page))");
+        let r2 = concat!(".route(\"/s/\",", " get(share_page))");
+        assert!(!src.contains(r1) && !src.contains(r2), "no /s or /s/ HTML route may remain");
+        let h1 = concat!("fn share_", "page(");
+        let h2 = concat!("fn html_", "page(");
+        assert!(!src.contains(h1) && !src.contains(h2), "no HTML handler may remain");
+    }
+
+    /// BUG-1045 B：只读面只暴露三个数据 API，令牌 middleware 仍套在整个 router 外层。
+    /// 这三个是 BUG-1025~1034 判据精神的载体（分页/分类/排序均在 `/s/browse` 后端）。
+    #[test]
+    fn readonly_router_exposes_only_data_apis() {
+        let src = include_str!("share.rs");
+        // 同样用 concat! 拼：`/s/items/:id/raw` 的 `.route(` 与路径字面量分行写，
+        // 整串查不到；且断言字面量本身不得出现在源码里（恒绿陷阱）。
+        for api in [
+            concat!(".route(\"/s/browse", "\""),
+            concat!(".route(\"/s/series/:id/zip", "\""),
+            concat!("\"/s/items/:id/raw", "\""),
+        ] {
+            assert!(src.contains(api), "readonly API must remain: {api}");
+        }
+        let mw = concat!("middleware::from_fn_with_state(st.clone(), share_", "auth)");
+        assert!(src.contains(mw), "share_auth must still wrap the whole readonly router");
     }
 }
 

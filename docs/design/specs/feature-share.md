@@ -104,7 +104,7 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 | 方法 / 路径 | 语义 |
 |---|---|
-| `GET /s`、`GET /s/` | **访客站点**（自包含 HTML，无外链、无数据）：未授权时是令牌输入框，授权后由页面自己拉 `/s/browse` 渲染 |
+| `GET /s`、`GET /s/` | ❌ **已移除（BUG-1045 B）**：daemon 恢复 UI-free，不再内嵌 HTML；访客站页面改由 WEB 前端独立静态站点提供（见 §4.4）。daemon 只读面只保留下方三个 JSON/字节 API。旧实现是自包含 HTML（无外链、无数据），未授权时令牌输入框、授权后页面自己拉 `/s/browse` 渲染 |
 | `GET /s/browse?view=series&q=&page=&page_size=&sort=` | 剧集分页 + 按剧名搜索（默认分类）。`sort` ∈ `title`(默认) / `episodes` / `recent`。返回 `{view,category,counts,total,pages,page,page_size,sort,series[]}` |
 | `GET /s/browse?view=items&series=<id>&q=&page=&page_size=&sort=` | 该剧的**分集**，`sort` ∈ `episode`(默认，季/集号) / `title` / `size` / `duration`，返回 `{...,series_title,sort,entries[]}` |
 | `GET /s/browse?view=items&kind=video\|photo\|audio\|file&q=&page=&page_size=&sort=` | **散片**按文件分类分列（BUG-1029）：只含未归入任何剧集的内容；`file` = 「其他」= `kind NOT IN (video,photo,audio)`，历史脏 kind 也落这里，不丢。`sort` ∈ `recent`(默认) / `title` / `size` / `duration` / `oldest` |
@@ -196,6 +196,30 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
   写失败如实报错，不静默吞掉（启动期依赖失败必须显式失败，AGENTS.md §5 D7）。
 - 令牌用加密安全随机源生成；rotate 后旧令牌立即失效（内存态即真源）。
 
+### 4.4 独立前端静态站点（BUG-1045 B，2026-11-17 用户拍板）
+
+**边界**：daemon 恢复 UI-free 原始定义（`docs/design/architecture/frontend-perf-modularization-2026-10-30.md:31/37`）。内嵌的 `share_page.html`（约 1054 行手写 HTML/CSS/JS）与 `share.rs:61 include_str!` 一并删除；访客页不再是 daemon 的返回值，而是 **WEB 前端同一套 React/TSX 构建产物**的一个只读视图。信任边界不动：防火墙 / 令牌 / 独立 listener / `allowed_roots` 四项仍在 daemon（BUG-1039、`decisions/share-core-boundary-2026-11-16.md §3`）。
+
+**部署形态**（同源反代，无 CORS）：沿用 `tauri-shell/Dockerfile` 既有意图 —— 构建期注入 `VITE_DAEMON_URL`，nginx 同源反代 daemon 的只读面与 API，访客页与本机 WEB 应用共用同一 `dist`。同源 ⇒ `share_auth` 的 token 契约（Bearer / `?token=`，无 cookie）不变，不新增 CORS 层。部署从「一个 daemon 地址」变成「静态站点 + 反代规则」，代价是要维护一份 `nginx.conf`（本条补齐，此前缺失）。
+
+**URL 与令牌**：邀请链接 `POST /api/share/invite` 仍回 `http://<host>/s/?token=<令牌>`，但 `/s/` 现在由静态站点提供（不再是 daemon）；页面脚本读 `?token=` → `localStorage['orighub-share-token']` → 后续请求带 `?token=` 或 `Authorization: Bearer`。`status.url`（掩码显示）指向同一静态站地址。
+
+**旧验收判据继承表**（不默默覆盖；判据精神继续有效，验收载体从 `share_page.html` 换成 WEB React 组件）：
+
+| 旧档 | 判据精神（继续有效） | 新载体 |
+|---|---|---|
+| BUG-1025 | 分页 / 搜索 / 按剧集浏览 / 打包下载四项能力齐备 | WEB 访客视图 |
+| BUG-1026 | 一个地址、无双地址歧义 | 静态站单入口 |
+| BUG-1027 | 令牌可只读查看、不只能重置 | 共享设置页（已有） |
+| BUG-1029 | 剧集与四类文件分类不重叠、同内容只出现一处 | WEB 访客视图 + `/s/browse` 不变 |
+| BUG-1030 | 可见性判据用 `getComputedStyle(el).display`，禁读 `element.hidden` | WEB React 组件（含 `[hidden]{display:none!important}` 兜底） |
+| BUG-1031 | 媒体「能看」必须真解码（`readyState>=2 && videoWidth>0` / `naturalWidth>0`） | WEB 播放器（已有） |
+| BUG-1032 | 剧集卡片本身就是浏览入口（上下半区两个动作） | WEB 访客视图 |
+| BUG-1033 | 滚到底自动续且追加、不整块重建、`topUp()`、`reqSeq` | WEB 列表 hook（复用主应用同款） |
+| BUG-1034 | 排序下推 SQL、按读法白名单、默认序 = 白名单首项 | `/s/browse` 不变 + WEB 排序控件 |
+
+> BUG-1028（媒体库标签筛选）非共享域，不在此继承表内。
+
 ## 5. 更新频率与刷新模型（四要件之一）
 
 - **零轮询**：共享状态是低频离散变更，不进 1s 轮询链（`data-refresh.md` 轮询三律）。
@@ -274,6 +298,12 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 ## 8. 变更记录
 
+- 2026-11-17：daemon 去 UI、访客页归 WEB 前端（BUG-1045 B，用户拍板）——推翻本节 §4.2
+  原「自包含 HTML」裁定：删 `share.rs` 的 `include_str!("share_page.html")` 与 `/s`、`/s/` HTML
+  路由，daemon 只读面只留 `/s/browse` / `/s/series/:id/zip` / `/s/items/:id/raw` 三个 API；
+  访客页改由 WEB 前端同一 `dist` 提供，nginx 同源反代（补 `nginx.conf`）。信任边界不动
+  （防火墙 / 令牌 / listener / allowed_roots 仍在 daemon）。新增 §4.4 与「旧验收判据继承表」，
+  BUG-1025~1034 的判据精神由 WEB React 组件承接，不默默覆盖。
 - 2026-11-16：信息层级重构（BUG-1038）——设置·共享收敛为「一枚开关 + 跳转出口」，
   删除双状态徽标（`share-settings-status`）；网卡/端口/地址/访问链接/防火墙/令牌/访问记录
   全部从设置页迁入共享页。验收判据：设置·共享内代表 enabled 的可见元素恰好一个。

@@ -45,6 +45,10 @@ ref: docs/design/specs/feature-share.md；download-engine/crates/orig-daemon/src
 ## 3. 硬约束（写死，违反即模块侵占）
 
 - 共享服务**必须**留在 `orig-daemon` 进程内，管理面挂主 router、走主 token。
+- **daemon 保持 UI-free（BUG-1045 B，2026-11-17）**：访客页 UI 归 WEB 前端独立静态站点，
+  daemon 不得内嵌 HTML（删 `include_str!("share_page.html")` 与 `/s`、`/s/` HTML 路由），
+  只读面只暴露 `/s/browse` / `/s/series/:id/zip` / `/s/items/:id/raw` 三个 API。
+  **本条不动摇下面四项信任操作留在 daemon 的边界** —— UI 走哪套前端与信任域在哪是两件事。
 - **禁止**为共享创建 `PluginManifest`、写进 `plugins.toml`、或经 `PluginRegistry` 装载。
 - 防火墙 UAC / 令牌 / 独立 listener / `allowed_roots` 四项**禁止**下沉到插件层或暴露给插件 API。
 - 插件层可以提供「被共享的媒体来源」等内容侧能力，但**不得**提供「共享服务本身」的
@@ -65,4 +69,6 @@ orig-daemon 进程（核心信任域）
 
 ## 5. 变更记录
 
+- 2026-11-17：BUG-1045 B 用户拍板，§3 增补 daemon UI-free 约束（访客页归 WEB 前端静态站点），
+  防火墙 / 令牌 / 独立 listener / `allowed_roots` 四项信任边界不变、不插件化。
 - 2026-11-16：用户拍板「核心模块·写死边界」，本文成文；BUG-1039。
