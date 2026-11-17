@@ -13,7 +13,7 @@
  * 判据（每条都要「有值 + 具体值」，不允许「不等于旧值」式假绿）：
  *   A0 **入口按钮不存在**：`ingest-group-toggle` 0 个；且全页面任何带「明细」
  *      文案的可交互控件（button/a/onclick）0 个 —— 防换个形态长回来；
- *   A1 折叠头（ingest-group-header）是 Sheet 入口：存在、cursor:pointer、
+ *   A1 折叠头（ingest-group-row）是 Sheet 入口：存在、cursor:pointer、
  *      title 指向明细（不是死标题）；
  *   A2 点折叠头 ⇒ 底部 Sheet 出现（ingest-detail-sheet，fixed 贴底 + 抓手）；
  *   A3 点 Sheet ✕ ⇒ 关闭（Sheet 消失）；
@@ -89,7 +89,7 @@ async function main() {
     const interactiveWithMingxi = Array.from(
       document.querySelectorAll('button, a, [role="button"], [onclick]'),
     ).filter((el) => /明细/.test(el.textContent || ''))
-    const header = document.querySelector('[data-testid="ingest-group-header"]')
+    const header = document.querySelector('[data-testid="ingest-group-row"]')
     const hs = header ? getComputedStyle(header) : null
     const hr = header ? header.getBoundingClientRect() : null
     return {
@@ -117,7 +117,7 @@ async function main() {
   await page.screenshot(path.join(OUT, '01-collapsed-row.png'))
 
   // ── A2：点折叠头 ⇒ 底部 Sheet ──────────────────────────────────────
-  await page.evaluate(() => window.__click('[data-testid="ingest-group-header"]'))
+  await page.evaluate(() => window.__click('[data-testid="ingest-group-row"]'))
   await page.waitForFunction(
     () => !!document.querySelector('[data-testid="ingest-detail-sheet"]'),
     { timeout: 8000 },
@@ -235,7 +235,7 @@ async function main() {
     sheetGone: !document.querySelector('[data-testid="ingest-detail-sheet"]'),
     // 关掉后入口按钮依然不得出现（Sheet 生命周期不会把按钮长回来）
     toggleCount: document.querySelectorAll('[data-testid="ingest-group-toggle"]').length,
-    headerStill: !!document.querySelector('[data-testid="ingest-group-header"]'),
+    headerStill: !!document.querySelector('[data-testid="ingest-group-row"]'),
   }))
   check(
     `A3 点 Sheet ✕ 关闭：Sheet 消失=${closed.sheetGone}、按钮仍为 0=${closed.toggleCount === 0}、折叠头仍在=${closed.headerStill}`,

@@ -343,6 +343,7 @@
 | 门禁 | 脚本（单一真源） | 覆盖 | 本地钩子 | CI |
 |---|---|---|---|---|
 | 缺陷登记一致性 | `python scripts/check-bugs.py` | 编号连续 / 索引↔文件双向一致 / 字段枚举 / `fixed` 须有可核证据 / 登记档位（`standard`｜`light`） | pre-push（必需） | `registry` |
+| 缺陷建号纪律 | `python scripts/check-bug-create.py [--self-test]` | fix 引用的 BUG 号必须能在 git-bug 实读；禁新增 `docs/bugs/BUG-*.md`；revert/teardown 不得混改代码与缺陷档。self-test 四条反向证伪（BUG-899） | pre-push（self-test 必需，全量审计需 `GITBUG_GRAPHQL`） | `registry`（self-test） |
 | 缺陷生命周期 | `python scripts/check-bug-lifecycle.py` | `--triage --write` 存量补写工单清单；`--check` 校验前期文档依存（`## 关联` 须指向真实 `docs/standards\|design\|prototypes\|rules\|review` 文档）/ 初步分析（`## 根因`）/ 完成产物（`## 验收证据`）/ 回退认知（`## 复报记录` 须写被证伪假设）/ 查重结果；`--self-test` 反向证伪。存量只告警，本轮改动且未修完的档严格 FAIL | pre-push（必需） | `registry` |
 | 子进程无窗口 | `python scripts/verify_no_console_spawn.py` | 每个 `Command::new(` 必须走 `orig_core::proc::hidden_*_command` 或显式 `creation_flags(0x0800_0000)`；例外写 `// no-console-ok: <理由>`。防「Terminal 标签刷屏」（BUG-660 / BUG-011） | — | `registry` |
 | 登记档位规则 | `python scripts/verify_light_tier.py` | 反向证伪：轻量档缺证据、轻量档写根因、档位值非法、未知字段名**各自必须 FAIL**；合法轻量档**必须零报错** | — | `registry` |

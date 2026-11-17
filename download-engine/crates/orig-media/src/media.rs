@@ -18068,6 +18068,29 @@ mod tests {
         );
     }
 
+    /// BUG-906：标签名大小写不敏感去重；首次入库的原始大小写保留，查询/改名归一。
+    #[tokio::test]
+    async fn create_and_update_tag_case_insensitive_bug906() {
+        let path = tmp_db("bug906_tag_case_insensitive");
+        let store = Store::open(&path).await.unwrap();
+        let first = store.create_tag("Ai成人短剧", None).await.unwrap();
+        let second = store.create_tag("ai成人短剧", None).await.unwrap();
+        assert_eq!(first, second, "大小写变体必须复用同一条标签 id");
+        let tags = store.list_tags().await.unwrap();
+        assert_eq!(tags.len(), 1, "库中不得出现大小写重复标签");
+        assert_eq!(tags[0].name, "Ai成人短剧", "首次入库的原始大小写必须保留");
+
+        let other = store.create_tag("别的标签", None).await.unwrap();
+        assert!(
+            !store.update_tag(other, Some("AI成人短剧"), None).await.unwrap(),
+            "改名命中已有标签的大小写变体必须被拒"
+        );
+        assert_eq!(store.list_tags().await.unwrap().len(), 2);
+        // 自身改名（只改大小写）必须放行，且归一查重不得把自己算成冲突。
+        assert!(store.update_tag(first, Some("AI成人短剧"), None).await.unwrap());
+        assert_eq!(store.list_tags().await.unwrap().len(), 2);
+    }
+
     /// BUG-189 回归：并发 `create_tag`（**不同名**）必须返回唯一且正确的 id。
     /// （同名并发不属本用例范围：`media_tag.name` UNIQUE，其幂等语义另行处理。）
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

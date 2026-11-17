@@ -32,7 +32,7 @@ async function main() {
   )
   // 打开第一个入库组的明细
   await page.evaluate(() => {
-    document.querySelector('[data-testid="ingest-group-header"]').click()
+    document.querySelector('[data-testid="ingest-group-row"]').click()
   })
   await page.waitForFunction(
     () => !!document.querySelector('[data-testid="ingest-detail-sheet"]'),

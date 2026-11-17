@@ -39,6 +39,21 @@ run_gate() {
 run_gate check-bugs.py "bug registry" --quiet
 run_gate check-decisions.py "decision decidability"
 
+# BUG-899 方案 A：建号纪律门禁。self-test 无条件跑（有牙证明）；全量提交审计需要
+# git-bug webui 实读编号，未设 GITBUG_GRAPHQL 时只告警，不拿陈旧 CLI 索引误判。
+BUG_CREATE="$ROOT/scripts/check-bug-create.py"
+if [ ! -f "$BUG_CREATE" ]; then
+  echo "pre-push: FAIL - scripts/check-bug-create.py missing (bug-create gate is required)" >&2
+  rc=1
+else
+  "$PY" "$BUG_CREATE" --self-test || rc=1
+  if [ -n "${GITBUG_GRAPHQL:-}" ]; then
+    "$PY" "$BUG_CREATE" || rc=1
+  else
+    echo "pre-push: GITBUG_GRAPHQL unset -> bug-create self-test only (no full audit)"
+  fi
+fi
+
 # BUG-923 / docs/rules/bug-flow-stack.md §7：缺陷状态栈交付门禁。
 # 没有 webui 的机器用**入库快照**跑同一份栈帧，绝不静默跳过。
 # `--from-log` 从「尚未推送的提交信息」取本轮引用的 BUG 编号。

@@ -146,7 +146,8 @@ async function liveStack() {
     return
   }
 
-  const browser = await cdp.launch()
+  // dev 5180 页面直连 daemon 19786 是跨源；验收浏览器放宽同源策略以模拟 Tauri WebView。
+  const browser = await cdp.launch({ args: ['--disable-web-security'] })
   const page = await browser.newPage()
   try {
     await page.goto(UI, { timeout: 60000 })
@@ -201,13 +202,25 @@ async function liveStack() {
       if (grid && grid.ready === '1') break
       await new Promise((r) => setTimeout(r, 500))
     }
+    const diag = await page.evaluate(async (vid) => {
+      try {
+        const ctl = new AbortController()
+        const timer = setTimeout(() => ctl.abort(), 3000)
+        const r = await fetch(`http://127.0.0.1:19786/api/media/items/${vid}/sprite`, { signal: ctl.signal })
+        clearTimeout(timer)
+        const text = await r.text()
+        let j = null
+        try { j = JSON.parse(text) } catch (e) { /* not JSON */ }
+        return { status: r.status, ct: r.headers.get('content-type'), head: text.slice(0, 60), image: j && j.image, count: j && j.count }
+      } catch (e) { return { error: String(e) } }
+    }, probeVideoId)
     ok('C3 换图器视频格 data-kind=video 且就绪可点',
       !!grid && grid.kind === 'video' && grid.ready === '1' && grid.disabled === false,
-      JSON.stringify(grid))
+      JSON.stringify(grid) + ' diag=' + JSON.stringify(diag))
     ok('C4 视频帧来自 sprite（背景图非 none）',
       !!grid && grid.hasSprite && /url\(/.test(grid.bg || ''), JSON.stringify(grid))
 
-    await page.screenshot({ path: path.join(SHOTS, 'cover-picker-video-frame.png') })
+    await page.screenshot(path.join(SHOTS, 'cover-picker-video-frame.png'))
     console.log('SHOT ' + path.join(SHOTS, 'cover-picker-video-frame.png'))
   } finally {
     if (browser.close) await browser.close()

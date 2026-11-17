@@ -53,7 +53,7 @@ async function main() {
       )
       return
     }
-    await page.evaluate(() => document.querySelector('[data-testid="ingest-group-header"]').click())
+    await page.evaluate(() => document.querySelector('[data-testid="ingest-group-row"]').click())
     await page.waitForFunction(
       () => !!document.querySelector('[data-testid="ingest-detail-sheet"]'),
       { timeout: 15000 },

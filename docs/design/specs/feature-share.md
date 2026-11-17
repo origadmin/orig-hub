@@ -290,12 +290,12 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
     `sort=size` 的散片/分集按大小降序（SQL 排序）；UI 切排序后**首项 == 接口同 `sort` 首项**
     （下拉框不是装饰）；从分集返回剧集墙时排序回落到该视图默认（不发非法值）；
     搜索不清掉排序（请求继续带 `sort=`）。
-8. 浏览器（`Accept: text/html`）打开 `status.url`：**无令牌也有画面**（令牌输入框 + 可读文案），
-   带令牌直接进列表，错令牌退回表单并提示——空白 401 即为 FAIL（BUG-1023）。
-   浏览器式访问 `/s/browse` → 302 到 `/s/`；接口式（`Accept: application/json`）无令牌仍 401。
-9. `POST /api/share/invite` 回的链接能直接打开条目列表；令牌为 32 位且与 `share.json` 同源。
+8. 浏览器打开 `status.url`（静态站 `/s/`）：**无令牌也有画面**（原版卡片式令牌门 + 可读文案），
+   带令牌直接进列表，错令牌退回门并提示——空白 401 即为 FAIL（BUG-1023 / BUG-1046）。
+   `/s/browse` 由 nginx 同源反代到只读面，接口式无令牌仍 401。
+9. `POST /api/share/invite` 回的链接能直接打开条目列表；令牌为 **8 位字母数字**且与 `share.json` 同源。
 10. `status.firewall.state` 必在受控集合内，且 `not_needed`/`allowed` 之外必须带可执行修复动作
-    （`share-settings-firewall-allow`）；门禁 `verify/verify_share_open.cjs` 全绿。
+    （`share-settings-firewall-allow`）；页面/令牌/只读判据由 `verify/verify_bug1045_static_site.cjs` 覆盖。
 11. 开/关控制**唯一**在设置·共享（Switch），且设置·共享区块内代表 enabled 的可见元素恰好一个（开关本身），无第二处状态徽标（BUG-1038）；除开关外的全部配置（网卡/端口/地址/访问链接/防火墙/令牌/记录）在共享页；共享页无开关/停用/刷新；关闭态无假控件；停用/令牌重置走二次确认。
 12. dev 5180 真渲染：把窗口压短，激活「共享」仍完整可见（§6.3 反向证伪必须 FAIL+exit1）。
 13. 门禁按 `gate-scope.md §1` 变更范围选择；新增 `data-testid` 已登记 `ui-entries.md`。

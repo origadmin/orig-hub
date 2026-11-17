@@ -230,7 +230,7 @@ async function main() {
         const rows = [...document.querySelectorAll('[data-testid="ingest-group-row"]')]
         const hit = rows.find((r) => (r.textContent || '').includes('母子同欢'))
         if (!hit) return false
-        const h = hit.querySelector('[data-testid="ingest-group-header"]')
+        const h = hit.querySelector('[data-testid="ingest-group-row"]')
         if (h) h.click()
         return true
       })

@@ -58,7 +58,7 @@ window.__m = {
     await sleep(2500)
     const dlGeom = await page.evaluate(`window.__m.rows({
       group: '[data-testid="ingest-group-row"]',
-      header: '[data-testid="ingest-group-header"]',
+      header: '[data-testid="ingest-group-row"]',
       engine: '[data-testid="download-item"]',
     })`)
     console.log('download view geometry (collapsed):', JSON.stringify(dlGeom))
@@ -76,12 +76,12 @@ window.__m = {
     await page.evaluate(`window.__m.click('[data-testid="nav-files"]')`)
     await sleep(2000)
     const t0 = Date.now()
-    await page.evaluate(`
+    await page.evaluate(`(() => {
       window.__lt = []
       new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lt.push(Math.round(e.duration)) }).observe({ entryTypes: ['longtask'] })
       const sc = document.querySelector('[data-testid="file-list-scroll"]')
       sc.scrollTop = sc.scrollHeight
-    `)
+    })()`)
     await sleep(800)
     const ltScroll = await page.evaluate('window.__lt')
     console.log('file list scroll-to-bottom longtasks:', JSON.stringify(ltScroll), 'wall~', Date.now() - t0)

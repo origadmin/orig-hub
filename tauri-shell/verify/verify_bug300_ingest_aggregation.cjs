@@ -161,7 +161,7 @@ const T = {
   bulkDownload: 'ingest-sheet-download-selected',
   sheet: 'ingest-detail-sheet',
   sheetClose: 'ingest-detail-sheet-close',
-  header: 'ingest-group-header',
+  header: 'ingest-group-row',
   history: 'ingest-sheet-history',
   historyItem: 'ingest-sheet-history-item',
   actions: 'ingest-group-actions',
@@ -419,7 +419,7 @@ async function main() {
   )
   // BUG-320 复报（2026-10-20 用户第三次明确「明细按钮删除」）：入口按钮**不得存在**
   // （`ingest-group-toggle`、「明细 N」文案、Chevron 都不许回来），Sheet 的唯一入口
-  // 是折叠头整块（`ingest-group-header` 的 onClick）。前两次只改样式/位置、只删
+  // 是折叠头整块（`ingest-group-row` 的 onClick）。前两次只改样式/位置、只删
   // 旁边的条目级按钮 ⇒ 诉求没被满足，所以这里的判据是「不存在」而不是「换了形态」。
   // 明细仍必须走**底部 Sheet**（2026-10-16 用户裁定）：条件渲染 IngestDetailSheet、
   // onClose 回关 sheetOpen；行内展开面板（ingest-group-panel）必须不存在 ——
@@ -427,7 +427,7 @@ async function main() {
   const toggleOk =
     !/ingest-group-toggle/.test(SRC.row) &&
     !/`明细 \$\{latest\.total\}`/.test(SRC.row) &&
-    /data-testid="ingest-group-header"/.test(SRC.row) &&
+    /data-testid="ingest-group-row"/.test(SRC.row) &&
     /onClick=\{\(\) => setSheetOpen\(true\)\}/.test(SRC.row) &&
     /sheetOpen && \(/.test(SRC.row) &&
     /<IngestDetailSheet[\s\S]{0,300}onClose=\{\(\) => setSheetOpen\(false\)\}/.test(SRC.row) &&
@@ -704,8 +704,7 @@ async function main() {
       const revealed = await page.evaluate((k) => window.__revealKey(k), firstKey)
       if (revealed !== true) throw new Error(`首行滚不进视口（revealKey 失败, key=${firstKey}）`)
       const clickedHeader = await page.evaluate((k) => {
-        const row = document.querySelector(`[data-testid="ingest-group-row"][data-key="${k}"]`)
-        const header = row && row.querySelector('[data-testid="ingest-group-header"]')
+        const header = document.querySelector(`[data-testid="ingest-group-row"][data-key="${k}"]`)
         if (!header) return false
         header.click()
         return true
@@ -724,7 +723,7 @@ async function main() {
       const snap = await page.evaluate(() => ({
         sheet: !!document.querySelector('[data-testid="ingest-detail-sheet"]'),
         rows: document.querySelectorAll('[data-testid="ingest-group-row"]').length,
-        headers: document.querySelectorAll('[data-testid="ingest-group-header"]').length,
+        headers: document.querySelectorAll('[data-testid="ingest-group-row"]').length,
       }))
       throw new Error(`首行 Sheet 3 次点击均未打开：${JSON.stringify(snap)}`)
     }
@@ -772,7 +771,7 @@ async function main() {
     const clickedMerged = await page.evaluate(
       (key) => {
         const el = document.querySelector(
-          '[data-testid="ingest-group-row"][data-key="' + key + '"] [data-testid="ingest-group-header"]',
+          '[data-testid="ingest-group-row"][data-key="' + key + '"]',
         )
         if (!el) return false
         el.click()

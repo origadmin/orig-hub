@@ -81,8 +81,8 @@ const note = (name, ok, detail) => {
         name:
           kind === 'engine'
             ? text('p.truncate')
-            : text('[data-testid="ingest-group-name"]') || text('[data-testid="ingest-group-header"]'),
-        status: kind === 'engine' ? text('span.rounded') : text('[data-testid="ingest-group-header"] span'),
+            : text('[data-testid="ingest-group-name"]') || text('[data-testid="ingest-group-row"]'),
+        status: kind === 'engine' ? text('span.rounded') : text('[data-testid="ingest-group-row"] span'),
         badge: !!el.querySelector('[data-testid="ingest-group-prioritized"]'),
         actions: Array.from(el.querySelectorAll('button,[data-testid^="ingest-group-action-"]')).filter((b) => {
           const id = b.getAttribute('data-testid') || ''
