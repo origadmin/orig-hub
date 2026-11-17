@@ -70,6 +70,10 @@ async function httpGates() {
     ok('H3 /s/browse 分页', browse.status === 200 && browse.body && Array.isArray(browse.body.series) && browse.body.counts, `total=${browse.body && browse.body.total}`)
     const noauth = await httpJson(`${base}/s/browse?view=series`)
     ok('H4 无令牌 401（契约不变）', noauth.status === 401)
+    // H5：daemon UI-free 运行态证据 —— 带令牌访问旧 HTML 路由必须 404（无令牌先 401 是
+    // share_auth 外层设计，不泄露路由存在性；带令牌才到 router 层证明 HTML 路由已删）。
+    const oldPage = await httpJson(`${base}/s/?token=${encodeURIComponent(tk.body.token)}`)
+    ok('H5 带令牌 /s/ 返回 404（HTML 路由已删）', oldPage.status === 404, `status=${oldPage.status}`)
     return { base, token: tk.body.token }
   } catch (e) {
     ok('H1-H4 真栈 HTTP', false, String(e.message || e))
