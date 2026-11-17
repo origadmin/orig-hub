@@ -21,16 +21,12 @@
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, Request, State};
-use axum::http::{
-    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE},
-    HeaderMap, StatusCode,
-};
+use axum::http::{header::AUTHORIZATION, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -39,7 +35,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::firewall::{self, FirewallStatus};
-use crate::zip_stream::{zip_stream, ZipEntry};
 use crate::state::AppState;
 
 const DEFAULT_PORT: u16 = 8080;
@@ -47,18 +42,13 @@ const MAX_EVENTS: usize = 500;
 /// 访客页默认每页条数 / 上限（BUG-1025：分页取代「前 500 项」的自我免责）。
 const DEFAULT_PAGE_SIZE: u32 = 24;
 const MAX_PAGE_SIZE: u32 = 100;
-/// 打包下载一次最多打多少集：防止一次请求把整库拖进来（剧集真实集数远小于此）。
-const MAX_ZIP_ENTRIES: u32 = 2000;
-/// 访客站「文件分类」的合法取值 —— 顺序即页面导航顺序，与
-/// `orig_media::media::ItemQuery.kind` 的域逐字一致（BUG-1029）。
-///
-/// 分类之间**互斥且不重叠**：剧集内的分集归「剧集」这一个分类，
-/// 只有**未归入任何剧集**的内容才会出现在这四个分类里。
+/// 访客页只提供**只读浏览**，不提供任何下载/打包能力（BUG-1046）。
 const FILE_KINDS: [&str; 4] = ["video", "photo", "audio", "file"];
 
 // BUG-1045 B（2026-11-17 用户拍板）：daemon 恢复 UI-free，不再内嵌访客 HTML。
 // 旧 SHARE_PAGE 通过 include_str! 内嵌访客 HTML，且 `/s`、`/s/` HTML 路由均已删除；
-// 访客页改由 WEB 前端独立静态站点提供，只读面只暴露 /s/browse /s/:id/zip /s/:id/raw 三个 API。
+// 访客页改由 WEB 前端独立静态站点提供。BUG-1046 进一步只保留
+// `/s/browse` 与 `/s/items/:id/raw` 两个只读数据 API（raw 仅供就地预览）。
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -136,16 +126,22 @@ pub struct ShareState {
     last_enabled_at: AtomicU64,
     token_last_rotated_at: AtomicU64,
     active_connections: AtomicU64,
+    /// BUG-1046：存量 32 位 hex 令牌已在内存里换成 8 位，但按「new() 不写盘」
+    /// 纪律延后到 apply / restore 时落盘，避免单测构造 AppState 污染真实 APPDATA。
+    token_migrated: AtomicBool,
 }
 
 impl ShareState {
     pub fn new() -> Self {
         let mut cfg = load_config();
-        if cfg.token.is_empty() {
+        let migrated = !cfg.token.is_empty() && !token_is_canonical(&cfg.token);
+        if cfg.token.is_empty() || migrated {
             // 首次运行只放内存，**不写盘**：共享默认关闭，令牌在用户真正启用
-            // （apply）或轮换（rotate_token）时才随配置一起持久化。这样单测构造
-            // AppState 不会往真实 APPDATA 里留文件。
+            // （apply / restore）或轮换（rotate_token）时才随配置一起持久化。这样单测构造
+            // AppState 不会往真实 APPDATA 里留文件。存量 32 hex 令牌在此一次性换新，
+            // 旧邀请链接随之失效（BUG-1046，用户已裁定 8 字符随机串）。
             cfg.token = new_token();
+            cfg.token_last_rotated_at = Some(now_secs());
         }
         let rotated = cfg.token_last_rotated_at.unwrap_or(0).max(0) as u64;
         Self {
@@ -158,6 +154,7 @@ impl ShareState {
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(rotated),
             active_connections: AtomicU64::new(0),
+            token_migrated: AtomicBool::new(migrated),
         }
     }
 
@@ -242,6 +239,17 @@ impl ShareState {
         self.cfg.read().map(|c| c.token.clone()).unwrap_or_default()
     }
 
+    /// BUG-1046：把 new() 里换好的 8 位令牌落盘。只在真正会落盘的运行路径
+    /// （apply / restore）调用，单测构造仍零写盘。
+    fn persist_token_migration(&self) {
+        if !self.token_migrated.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(cfg) = self.cfg.read() {
+            let _ = save_config(&cfg);
+        }
+    }
+
     pub fn rotate_token(&self) -> Result<String, String> {
         let fresh = new_token();
         let ts = now_secs();
@@ -265,6 +273,7 @@ impl ShareState {
         st: Arc<AppState>,
         put: ShareConfigPut,
     ) -> Result<Value, String> {
+        self.persist_token_migration();
         // 先算「目标配置」，不改状态；校验失败不动任何东西。
         // 下面的字段会被逐个 move 出 put，所以布尔判据要提前取。
         let has_explicit_port = put.has_explicit_port();
@@ -429,7 +438,7 @@ impl ShareState {
             .and_then(|g| g.as_ref().and_then(|f| serde_json::to_value(f).ok()))
     }
 
-    /// 带令牌的直达链接：用户点一次就能把地址发给手机，访客不用手抄 32 位令牌。
+    /// 带令牌的直达链接：用户点一次就能把地址发给手机，访客不用手抄 8 位令牌。
     pub fn invite_url(&self) -> Option<String> {
         let url = self.url.read().ok().and_then(|g| g.clone())?;
         Some(format!("{url}?token={}", self.token()))
@@ -491,6 +500,7 @@ impl ShareState {
     /// 进程启动时的恢复：上次显式开启过则尝试重新监听；网卡消失/端口占用时
     /// 如实把 enabled 置回 false（不假绿）。
     pub async fn restore(&self, st: Arc<AppState>) {
+        self.persist_token_migration();
         let (enabled, ip, port) = {
             let cfg = self.cfg_snapshot();
             (cfg.enabled, cfg.bind_interface.clone(), cfg.port)
@@ -526,8 +536,9 @@ impl ShareState {
 }
 
 fn mask_token(token: &str) -> String {
-    let tail: String = token.chars().rev().take(4).collect::<String>().chars().rev().collect();
-    format!("••••••••{tail}")
+    // BUG-1046：令牌只有 8 位，露末 4 位等于泄露一半；最多露末 2 位。
+    let tail: String = token.chars().rev().take(2).collect::<String>().chars().rev().collect();
+    format!("••••••{tail}")
 }
 
 fn config_path() -> PathBuf {
@@ -553,8 +564,29 @@ fn save_config(cfg: &ShareConfig) -> Result<(), String> {
 }
 
 fn new_token() -> String {
-    // uuid v4 去横线，32 位十六进制；够作局域网只读访问令牌。
-    uuid::Uuid::new_v4().simple().to_string()
+    // BUG-1046：8 字符、62 字符集、密码学随机。uuid v4 提供 122 位熵，
+    // 拒绝采样映射到 62 进制，零新增依赖；大小写敏感（不做折叠，避免熵减半）。
+    const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let bytes = uuid::Uuid::new_v4().as_bytes().to_owned();
+    let mut out = String::with_capacity(8);
+    let mut i = 0usize;
+    while out.len() < 8 {
+        if i >= bytes.len() {
+            // 32 字节映射 8 位时数学上几乎不可能耗尽；兜底再取一次 v4。
+            return new_token();
+        }
+        let b = bytes[i];
+        i += 1;
+        // 拒绝 248..255，保证 0..247 对 62 取模无偏。
+        if b < 248 {
+            out.push(ALPHABET[(b % 62) as usize] as char);
+        }
+    }
+    out
+}
+
+fn token_is_canonical(token: &str) -> bool {
+    token.len() == 8 && token.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// 只接受本机真实网卡上的 IP。网卡探测本身失败时返回空列表 ⇒ 不额外阻断
@@ -746,7 +778,6 @@ pub fn management_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>>
 fn readonly_router(st: Arc<AppState>) -> Router {
     Router::new()
         .route("/s/browse", get(share_browse))
-        .route("/s/series/:id/zip", get(share_series_zip))
         .route(
             "/s/items/:id/raw",
             get(share_item_raw).head(share_item_raw),
@@ -1123,113 +1154,8 @@ fn pages_of(total: i64, page_size: u32) -> i64 {
     }
 }
 
-/// `GET /s/series/:id/zip` —— 整部剧**一个文件**下载（BUG-1025）。
-///
-/// 流式 ZIP（store，无压缩）：不落临时文件、不重编码，边读边发。
-/// 这里只打包**磁盘上真有字节**的分集；`file_path` 为空（未缓存）的集不参与，
-/// 避免下载到一个 0 字节的假文件。
-async fn share_series_zip(
-    State(st): State<Arc<AppState>>,
-    AxumPath(id): AxumPath<i64>,
-) -> Result<Response, StatusCode> {
-    let ms = st
-        .media_state
-        .as_ref()
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let detail = ms
-        .store
-        .get_series(id)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let title = detail.series.title.clone();
-
-    let iq = orig_media::media::ItemQuery {
-        has_bytes: true,
-        series_id: Some(id),
-        limit: MAX_ZIP_ENTRIES,
-        offset: 0,
-        sort: Some("episode".to_string()),
-        ..Default::default()
-    };
-    let items = ms
-        .store
-        .list_media_items(&iq)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    let lib_root = ms.store.library_root().await;
-    let download_root = ms.store.download_root().await;
-    let mut entries: Vec<ZipEntry> = Vec::new();
-    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for it in items {
-        let Some(fp) = it.file_path.as_deref() else {
-            continue;
-        };
-        let Some(path) = orig_media::cache::resolve_managed_path(&download_root, &lib_root, fp)
-        else {
-            continue;
-        };
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if size == 0 {
-            continue;
-        }
-        let ext = std::path::Path::new(fp)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("bin")
-            .to_string();
-        let stem = match (it.series_season, it.series_episode_no) {
-            (Some(s), Some(e)) => format!("S{s:02}E{e:02} - {}", it.title),
-            (_, Some(e)) => format!("E{e:02} - {}", it.title),
-            _ => it.title.clone(),
-        };
-        // zip 内同名会互相覆盖：标题重复时补 id 后缀（不去重就会「下载完少一集」）。
-        let mut name = format!("{stem}.{ext}");
-        let mut n = 2;
-        while !used.insert(name.clone()) {
-            name = format!("{stem} ({n}).{ext}");
-            n += 1;
-        }
-        entries.push(ZipEntry { name, path, size });
-    }
-    if entries.is_empty() {
-        // 一部剧一条字节都没有 = 下不了。给 404 而不是一个空 zip（空包会让用户以为下成功了）。
-        return Err(StatusCode::NOT_FOUND);
-    }
-
-    let filename = format!("{title}.zip");
-    let stream = zip_stream(entries);
-    let body = Body::from_stream(stream);
-    Ok((
-        StatusCode::OK,
-        [
-            (CONTENT_TYPE, "application/zip".to_string()),
-            (
-                CONTENT_DISPOSITION,
-                format!("attachment; filename*=UTF-8''{}", pct_encode(&filename)),
-            ),
-            (CACHE_CONTROL, "no-store".to_string()),
-        ],
-        body,
-    )
-        .into_response())
-}
-
-/// RFC 3986 的路径段百分号编码（只保留 unreserved）：中文剧名进
-/// `Content-Disposition` 的 `filename*=UTF-8''` 必须编码，否则头会变成乱码/被截断。
-fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.as_bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
+// BUG-1046：只读面只提供「浏览 + 就地预览字节」两个 API；
+// 不注册任何打包/下载端点（原 `/s/series/:id/zip` 已删除）。
 
 #[cfg(test)]
 impl ShareState {
@@ -1245,6 +1171,7 @@ impl ShareState {
             last_enabled_at: AtomicU64::new(0),
             token_last_rotated_at: AtomicU64::new(0),
             active_connections: AtomicU64::new(0),
+            token_migrated: AtomicBool::new(false),
         }
     }
 }
@@ -1257,7 +1184,7 @@ mod tests {
     #[test]
     fn default_status_is_off_and_never_leaks_token() {
         let st = ShareState::for_test(ShareConfig {
-            token: "0123456789abcdef0123456789abcdef".into(),
+            token: "aB3xQ7kM".into(),
             ..Default::default()
         });
         let s = st.status_json();
@@ -1265,9 +1192,9 @@ mod tests {
         assert!(s["listener"].is_null());
         // BUG-1026：地址同样只在真正监听时才有值——「配置里写着端口」不算。
         assert!(s["url"].is_null());
-        assert_eq!(s["token_mask"], "••••••••cdef");
+        assert_eq!(s["token_mask"], "••••••kM");
         assert!(s.get("token").is_none());
-        assert!(!s.to_string().contains("0123456789abcdef"));
+        assert!(!s.to_string().contains("aB3xQ7kM"));
         let c = st.config_json();
         assert!(c.get("token").is_none());
     }
@@ -1514,8 +1441,9 @@ mod tests {
         assert!(!src.contains(h1) && !src.contains(h2), "no HTML handler may remain");
     }
 
-    /// BUG-1045 B：只读面只暴露三个数据 API，令牌 middleware 仍套在整个 router 外层。
-    /// 这三个是 BUG-1025~1034 判据精神的载体（分页/分类/排序均在 `/s/browse` 后端）。
+    /// BUG-1045 B / BUG-1046：只读面只暴露两个数据 API，令牌 middleware 仍套在整个
+    /// router 外层。`/s/browse` 承载分页/分类/排序，`/s/items/:id/raw` 只供就地预览；
+    /// 任何 zip / 下载端点都必须缺席。
     #[test]
     fn readonly_router_exposes_only_data_apis() {
         let src = include_str!("share.rs");
@@ -1523,13 +1451,30 @@ mod tests {
         // 整串查不到；且断言字面量本身不得出现在源码里（恒绿陷阱）。
         for api in [
             concat!(".route(\"/s/browse", "\""),
-            concat!(".route(\"/s/series/:id/zip", "\""),
             concat!("\"/s/items/:id/raw", "\""),
         ] {
             assert!(src.contains(api), "readonly API must remain: {api}");
         }
+        let zip = concat!(".route(\"/s/series/:id/zip", "\"");
+        assert!(!src.contains(zip), "no ZIP/download endpoint may remain (BUG-1046)");
         let mw = concat!("middleware::from_fn_with_state(st.clone(), share_", "auth)");
         assert!(src.contains(mw), "share_auth must still wrap the whole readonly router");
+    }
+
+    /// BUG-1046：8 字符 62 字符集随机令牌 + 掩码最多露末 2 位。
+    #[test]
+    fn token_is_eight_random_chars_and_mask_is_conservative() {
+        for _ in 0..128 {
+            let t = new_token();
+            assert_eq!(t.len(), 8, "token must be 8 chars: {t}");
+            assert!(token_is_canonical(&t), "token must be [A-Za-z0-9]{{8}}: {t}");
+            let masked = mask_token(&t);
+            assert!(!masked.contains(&t));
+            assert!(masked.contains(&t[t.len() - 2..]));
+        }
+        assert!(!token_is_canonical("0123456789abcdef0123456789abcdef"));
+        assert!(!token_is_canonical("abcdefg"));
+        assert!(!token_is_canonical("abcd-efg"));
     }
 }
 

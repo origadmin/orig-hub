@@ -138,12 +138,8 @@ export async function browse(q: BrowseQuery, token: string): Promise<BrowseResul
   return (await resp.json()) as BrowseResult
 }
 
-/** 就地预览 / 下载用的字节 URL（走只读面 `serve_local_file`，Range 语义与主页一致）。 */
+/** 就地预览用的字节 URL（走只读面 `serve_local_file`，Range 语义与主页一致）。
+ *  BUG-1046：raw 只供 video/photo/audio 浮层渲染；不再作为下载出口对外暴露。 */
 export function rawUrl(itemId: number, token: string): string {
   return withToken(`${guestBase()}/s/items/${itemId}/raw`, token)
-}
-
-/** 整部剧打包下载（流式 ZIP）。 */
-export function zipUrl(seriesId: number, token: string): string {
-  return withToken(`${guestBase()}/s/series/${seriesId}/zip`, token)
 }

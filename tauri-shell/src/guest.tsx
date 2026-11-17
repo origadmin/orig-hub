@@ -6,7 +6,7 @@
  *  - 排序下推后端、按读法白名单、默认序 = 首项（切分类重置排序）；
  *  - 滚到底自动续且**追加**（不整块重建），topUp 补满一屏，reqSeq 丢晚到响应；
  *  - 剧集卡片本身就是浏览入口（上半就地播、下半进分集）；
- *  - 可预览三类（video/photo/audio）就地浮层，file 走下载；
+ *  - 可预览三类（video/photo/audio）就地浮层；file 只显示元数据，不提供下载（BUG-1046）；
  *  - 可见性用 getComputedStyle(el).display（BUG-1030），媒体真解码（BUG-1031）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -19,7 +19,6 @@ import {
   SERIES_SORTS,
   rawUrl,
   sortsFor,
-  zipUrl,
   type BrowseEntry,
   type BrowseResult,
   type BrowseSeries,
@@ -43,6 +42,7 @@ function GuestApp() {
   const [done, setDone] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [gateError, setGateError] = useState('')
   const [viewer, setViewer] = useState<BrowseEntry | null>(null)
   const [seriesTitle, setSeriesTitle] = useState<string | null>(null)
   const reqSeq = useRef(0)
@@ -81,8 +81,10 @@ function GuestApp() {
         setDone(atEnd)
       } catch (e) {
         if (seq !== reqSeq.current) return
-        if (e instanceof GuestAuthError) setError('TOKEN')
-        else setError(e instanceof Error ? e.message : String(e))
+        if (e instanceof GuestAuthError) {
+          setError('TOKEN')
+          setGateError('令牌无效或已失效，请重新输入。')
+        } else setError(e instanceof Error ? e.message : String(e))
       } finally {
         if (seq === reqSeq.current) {
           inFlight.current = false
@@ -160,34 +162,68 @@ function GuestApp() {
     captureTokenFromInput()
   }
   const captureTokenFromInput = () => {
-    if (!input.trim()) return
-    localStorage.setItem('orighub-share-token', input.trim())
-    setToken(input.trim())
+    const t = input.trim()
+    if (!t) return
+    // BUG-1046：8 位随机串是唯一形态，格式错误就地提示，不发无谓请求。
+    if (t.length !== 8 || !/^[A-Za-z0-9]{8}$/.test(t)) {
+      setGateError('请输入 8 位访问令牌（字母或数字）。')
+      return
+    }
+    localStorage.setItem('orighub-share-token', t)
+    setGateError('')
+    setToken(t)
   }
 
   if (!token || error === 'TOKEN') {
     return (
-      <div className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 p-6">
-        <h1 className="text-xl font-semibold">局域网共享</h1>
-        <p className="text-sm text-muted">请输入访问令牌以浏览共享内容。</p>
-        <input
-          data-testid="guest-token-input"
-          type="password"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && submitToken()}
-          className="rounded border border-border-subtle bg-surface px-3 py-2"
-          placeholder="访问令牌"
-        />
-        <button
-          data-testid="guest-token-submit"
-          type="button"
-          onClick={submitToken}
-          className="rounded bg-accent px-3 py-2 text-white"
-        >
-          进入
-        </button>
-        {error === 'TOKEN' && <p className="text-danger text-sm">令牌无效或已失效，请重新输入。</p>}
+      <div className="min-h-dvh bg-surface-2/40 px-4 py-10">
+        <header className="mx-auto mb-5 flex max-w-sm items-baseline gap-2">
+          <b className="text-base text-fg-strong">OrigHub</b>
+          <span className="text-xs text-muted">局域网共享 · 只读</span>
+        </header>
+        <section className="mx-auto max-w-sm rounded-xl border border-border-subtle bg-surface p-6 shadow-sm">
+          <h1 className="text-lg font-semibold text-fg-strong">请输入访问令牌</h1>
+          <p className="mt-1 text-[13px] leading-relaxed text-fg-mid">
+            在 OrigHub 的「设置 → 共享」里可以看到 8 位访问令牌，粘贴到下面即可浏览。
+          </p>
+          <form
+            className="mt-4 flex flex-wrap gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              submitToken()
+            }}
+          >
+            <input
+              data-testid="guest-token-input"
+              type="password"
+              inputMode="text"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={8}
+              aria-label="访问令牌"
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value)
+                if (gateError) setGateError('')
+              }}
+              className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2.5 text-sm"
+              placeholder="8 位访问令牌"
+            />
+            <button
+              data-testid="guest-token-submit"
+              type="submit"
+              className="rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white"
+            >
+              进入
+            </button>
+          </form>
+          {gateError ? (
+            <p data-testid="guest-token-error" className="mt-3 text-[13px] text-danger">{gateError}</p>
+          ) : null}
+          <p className="mt-4 text-xs leading-relaxed text-muted">
+            本页只提供媒体库内容的只读浏览，不涉及下载、设置或任务操作。
+          </p>
+        </section>
       </div>
     )
   }
@@ -314,7 +350,6 @@ function GuestApp() {
                     setCat({ view: 'items', series: s.id })
                     void load(false, { cat: { view: 'items', series: s.id } })
                   }}>{s.episode_count} 集 · 查看分集</button>
-                  <a data-testid="guest-series-zip" href={zipUrl(s.id, token)} className="text-accent">打包</a>
                 </div>
               </div>
             )
@@ -333,7 +368,6 @@ function GuestApp() {
               >
                 {e.title || e.file_path?.split('/').pop() || `#${e.id}`}
               </Tag>
-              <a href={rawUrl(e.id, token)} data-testid="guest-item-download" className="self-start text-xs text-accent">下载</a>
             </div>
           )
         })}
@@ -373,7 +407,6 @@ function GuestApp() {
             )}
             <div className="flex justify-center gap-3 text-white">
               <button type="button" data-testid="guest-viewer-prev" onClick={() => stepViewer(-1)}>上一项</button>
-              <a href={rawUrl(viewer.id, token)} data-testid="guest-viewer-download" className="text-accent">下载</a>
               <button type="button" data-testid="guest-viewer-next" onClick={() => stepViewer(1)}>下一项</button>
             </div>
           </div>

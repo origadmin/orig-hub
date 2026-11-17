@@ -594,8 +594,9 @@
 | `tg-link-row` | 被引用帖子的折叠行 | TG · 链接卡 · 折叠行 | 与三面折叠行逐字同构；来源芯片不进折叠行，只开合详情 |
 | `tg-link-detail` | 被引用帖子的详情（读数，非入口） | TG · 链接卡 · 展开区 | 来源标识只进详情；跳转唯一出口是 APP 内定位，不得复活 `<a target="_blank">` 网页外跳 |
 | `tg-link-ingest-group` | 这一整个相册组（整组入库） | TG · 链接卡 · 详情 · 动作区 | 仅当后端解出 `album` 才渲染；走 `onIngestGroup` 的 album 入队链路，成员归属取 `preview.chatId` |
-| `guest-token-input` | 访客令牌输入框 | 访客页 · 令牌门 | 无令牌时唯一入口；从 URL `?token=` 捕获到 localStorage 后不再出现；密码框，不回显 |
-| `guest-token-submit` | 提交令牌进入 | 访客页 · 令牌门 | 空输入不提交；Enter 与点击同效 |
+| `guest-token-input` | 访客令牌输入框 | 访客页 · 令牌门 | 无令牌时唯一入口；从 URL `?token=` 捕获到 localStorage 后不再出现；密码框、8 位字母数字、`maxLength=8` |
+| `guest-token-submit` | 提交令牌进入 | 访客页 · 令牌门 | 空输入不提交；Enter 与点击同效；格式错误就地提示，不发请求 |
+| `guest-token-error` | 令牌门错误提示 | 访客页 · 令牌门 | 仅在格式错或 401 后出现；文案为可读中文，不陈述系统错误原文 |
 | `guest-token-clear` | 退出（清令牌） | 访客页 · 页头 | 只清 localStorage 的令牌并回到令牌门，不碰任何管理面状态 |
 | `guest-cat-series` | 剧集分类入口 | 访客页 · 分类导航 | 五分类之一；计数由后端 `counts.series` 驱动；分类之间不重叠 |
 | `guest-cat-video` | 视频分类入口 | 访客页 · 分类导航 | 只收未归入剧集的散片；计数 `counts.video` |
@@ -606,12 +607,10 @@
 | `guest-search-submit` | 提交搜索 | 访客页 · 工具行 | 与 Enter 同效；空词等于清空搜索 |
 | `guest-sort` | 访客排序下拉 | 访客页 · 工具行 | 按读法走白名单（剧集 title/episodes/recent、分集 episode/title/size/duration、散片 recent/title/size/duration/oldest）；默认序恒等于白名单首项，切分类重置 |
 | `guest-grid` | 访客结果网格 | 访客页 · 列表 | 只追加不整块重建（BUG-1033）；切分类/搜索/排序才重置 |
-| `guest-series-card` | 剧集卡片 | 访客页 · 剧集墙 | 剧集本身是浏览入口（BUG-1032）；上半就地播、下半进分集、另有打包下载 |
+| `guest-series-card` | 剧集卡片 | 访客页 · 剧集墙 | 剧集本身是浏览入口（BUG-1032）；上半就地播、下半进分集；无打包下载（BUG-1046） |
 | `guest-series-play` | 剧集就地浏览 | 访客页 · 剧集卡 | 点开进分集读法并首选可播项 |
 | `guest-series-open` | 查看该剧分集 | 访客页 · 剧集卡 | 进 `view=items&series=` 读法，排序回落分集白名单首项 |
-| `guest-series-zip` | 整剧打包下载 | 访客页 · 剧集卡 | 走 `/s/series/:id/zip` 流式 ZIP，只打包磁盘真有字节的分集 |
-| `guest-item` | 散片/分集条目 | 访客页 · 列表 | 可预览三类（video/photo/audio）渲染成 button 就地看；file 走下载链接，不做死链按钮 |
-| `guest-item-download` | 条目下载 | 访客页 · 列表 | 走 `/s/items/:id/raw` 复用 serve_local_file（Range/ETag/MIME 与主页一致） |
+| `guest-item` | 散片/分集条目 | 访客页 · 列表 | 可预览三类（video/photo/audio）渲染成 button 就地看；file 只显示元数据，零下载入口（BUG-1046） |
 | `guest-sentinel` | 滚到底自动续哨兵 | 访客页 · 列表底 | 进入视口即续页；到底不再发请求；一屏填不满由 topUp 主动补；reqSeq 丢晚到响应 |
 | `guest-load-state` | 已加载/共 读数 | 访客页 · 工具行 | 常显「已加载 N / 共 M 项」，到底追加「已全部加载 · 共 M 项」；数字由后端 total 驱动 |
 | `guest-loading` | 加载中提示 | 访客页 · 列表底 | 仅在真有在途请求时显示；请求结束即消失，不得常驻 |
@@ -622,4 +621,3 @@
 | `guest-viewer-prev` | 上一项 | 访客页 · 浮层 | 只在可预览链内推进，不改浏览分类 |
 | `guest-viewer-next` | 下一项 | 访客页 · 浮层 | 只在可预览链内推进，不改浏览分类 |
 | `guest-viewer-close` | 关闭浮层 | 访客页 · 浮层 | 与 Esc 同效；只收起浮层，不重置列表 |
-| `guest-viewer-download` | 浮层内下载 | 访客页 · 浮层 | 与列表行下载同一 raw URL，不另造端点 |

@@ -33,7 +33,7 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 | 二级（关闭态） | 共享页关闭态 onboarding 卡 →「去设置开启共享服务」 | 同 TG 未启用态范式（`09-revision §4`）；开关在设置页，本页不放假开关 |
 | 前端 api | `tauri-shell/src/api/share.ts` | 唯一出口，经 `daemonBase()`；不硬编码端口 |
 | 后端管理面 | `GET /api/share/status`、`GET/PUT /api/share/config`、`GET /api/share/token`、`POST /api/share/token/rotate`、`GET /api/share/access-events`、`POST /api/share/invite`、`POST /api/share/firewall/allow` | 环回 19786 + 主 token（`04-api-contracts §6.1`） |
-| 后端只读面 | `GET /s/`（访客站点）、`GET /s/browse?view=&q=&page=&page_size=&series=&kind=`（JSON，剧集/散片分类 + `counts`）、`GET /s/series/:id/zip`（整部剧打包）、`GET/HEAD /s/items/:id/raw` | **独立 listener**：只绑用户显式选择的网卡 IP —— **一个服务一个地址**（BUG-1026）；共享的对象是**剧集**，其余按文件类型分类（BUG-1029） |
+| 后端只读面 | `GET /s/browse?view=&q=&page=&page_size=&series=&kind=`（JSON，剧集/散片分类 + `counts`）、`GET/HEAD /s/items/:id/raw`（就地预览字节） | **独立 listener**：只绑用户显式选择的网卡 IP —— **一个服务一个地址**（BUG-1026）；共享的对象是**剧集**，其余按文件类型分类（BUG-1029）。**不提供 zip / 下载端点**（BUG-1046） |
 | 鉴权 | `Authorization: Bearer <share_token>` 或 `?token=` | 无/错令牌：**接口**一律 401，**浏览器**拿到令牌输入页（不是空白 401，BUG-1023）；均不泄露条目是否存在 |
 | 局域网可达 | 端口监听 **且** Windows 入站放行 | 判决真源 `status.firewall`（`not_needed`/`allowed`/`denied`/`failed`/`unsupported`），不看「配置里写了什么」 |
 | 投递 | 复用 `orig_media::routes::serve_local_file` | Range/206/ETag/MIME/背压全部同源（§5 代码层约束 D5） |
@@ -104,20 +104,20 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 | 方法 / 路径 | 语义 |
 |---|---|
-| `GET /s`、`GET /s/` | ❌ **已移除（BUG-1045 B）**：daemon 恢复 UI-free，不再内嵌 HTML；访客站页面改由 WEB 前端独立静态站点提供（见 §4.4）。daemon 只读面只保留下方三个 JSON/字节 API。旧实现是自包含 HTML（无外链、无数据），未授权时令牌输入框、授权后页面自己拉 `/s/browse` 渲染 |
+| `GET /s`、`GET /s/` | ❌ **已移除（BUG-1045 B）**：daemon 恢复 UI-free，不再内嵌 HTML；访客站页面改由 WEB 前端独立静态站点提供（见 §4.4）。daemon 只读面只保留下方两个 JSON/字节 API。旧实现是自包含 HTML（无外链、无数据），未授权时令牌输入框、授权后页面自己拉 `/s/browse` 渲染 |
 | `GET /s/browse?view=series&q=&page=&page_size=&sort=` | 剧集分页 + 按剧名搜索（默认分类）。`sort` ∈ `title`(默认) / `episodes` / `recent`。返回 `{view,category,counts,total,pages,page,page_size,sort,series[]}` |
 | `GET /s/browse?view=items&series=<id>&q=&page=&page_size=&sort=` | 该剧的**分集**，`sort` ∈ `episode`(默认，季/集号) / `title` / `size` / `duration`，返回 `{...,series_title,sort,entries[]}` |
 | `GET /s/browse?view=items&kind=video\|photo\|audio\|file&q=&page=&page_size=&sort=` | **散片**按文件分类分列（BUG-1029）：只含未归入任何剧集的内容；`file` = 「其他」= `kind NOT IN (video,photo,audio)`，历史脏 kind 也落这里，不丢。`sort` ∈ `recent`(默认) / `title` / `size` / `duration` / `oldest` |
 | ⚠ 分类不重叠 | 剧集是**独立分类**（进去看分集）；四个文件分类只收 `unassigned` 内容，同一份内容只出现在一处。`series` 与 `kind` 同给 → 422；未知 `kind` → 422（静默忽略会变成「选了视频却看到全部」） |
 | ⚠ `sort` 按读法白名单（BUG-1034） | 三套白名单互不混用：剧集墙没有「文件大小」、分集没有「集数最多」、散片没有「按集号」。跨读法或未知值一律 **422**，不落回默认序 —— 下拉框显示「文件最大」而接口按时间排，是**没有任何提示**的谎报。三处默认序恒等于白名单首项（`allowed_sorts[0]`），`sort` 缺省与 `sort=默认值` 必须同一结果 |
 | ⚠ `counts` 同源 | 两种视图都回 `{series,video,photo,audio,file}`，恒为**全集**口径（不随 `q` 变）。`counts.<cat>` 必须等于该分类列表的 `total`（同一 `ZERO_CLAIM_SQL` + `file_path IS NOT NULL` 谓词），四类之和 = 散片总数 |
-| `GET /s/series/:id/zip` | 整部剧**一个文件**下载：流式 ZIP（store，无压缩、不落临时文件），只打包磁盘上真有字节的分集 |
-| `GET` / `HEAD` `/s/items/:id/raw` | 文件投递，复用 `serve_local_file` 同一函数（Range / ETag / MIME 与主站一致） |
+| ❌ `GET /s/series/:id/zip` | **已移除（BUG-1046）**：共享只读页不提供打包下载；带令牌直连该路径 → 404。原实现是流式 ZIP（store，无压缩、不落临时文件） |
+| `GET` / `HEAD` `/s/items/:id/raw` | 就地预览字节，复用 `serve_local_file` 同一函数（Range / ETag / MIME 与主站一致）。**不是下载入口**（BUG-1046）：UI 不渲染指向它的下载锚点 |
 | 其它方法 | 405；越出 `allowed_roots` → 404 |
 
-**访客站的五件能力（BUG-1025 / BUG-1031）**：**自动加载**（滚到底续页，见下）、
-搜索（剧名 / 条目标题）、按剧集浏览（剧集墙 → 分集）、打包下载（整部剧一个 zip）、
-**就地浏览**（点条目就地播放/放大，不离开列表）。页面里不得再出现「前 N 项」这类自我免责文案 ——
+**访客站的五件能力（BUG-1025 / BUG-1031；BUG-1046 删去打包下载）**：**自动加载**（滚到底续页，见下）、
+搜索（剧名 / 条目标题）、按剧集浏览（剧集墙 → 分集）、**就地浏览**（点条目就地播放/放大，不离开列表）、
+**只读边界**（页面零下载入口）。页面里不得再出现「前 N 项」这类自我免责文案 ——
 那是分页缺失的产物。
 
 **翻页是自动的，没有可点的按钮（BUG-1033）**：列表底部是一个哨兵，进入视口（提前 240px）
@@ -151,11 +151,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 **就地浏览的判据（BUG-1031）**：条目名的元素类型本身就是契约 ——
 能预览的（`video` / `photo` / `audio`）渲染成 `<button>`，点开在浮层里用对应的
-`<video>` / `<img>` / `<audio>` 播放，浮层里另有「下载」与上一个/下一个（范围 = **已加载的全部**
+`<video>` / `<img>` / `<audio>` 播放，浮层里只有上一个/下一个（范围 = **已加载的全部**
 可预览条目 —— 自动加载之后可以跨页翻，不只是当前这一批；Esc / ← / → 生效）；
-不能预览的（`file`）仍是 `<a download>`，点它就是下载。
+不能预览的（`file`）只显示标题/大小等元数据，不渲染成可点控件（BUG-1046）。
 把名字一律写成 `<a href=raw>` 是错的：点一下整页导航到原始字节，列表、分类、页码、搜索词
-全部丢失 —— 那不是「浏览」，是「离开」。
+全部丢失 —— 那不是「浏览」，是「离开」；同理，任何「下载」锚点都不属于只读共享页。
 浮层依赖 `raw` 的 Range 语义（`206` + `Accept-Ranges: bytes` + `Content-Range`），
 否则视频只能从头放、拖不动进度条。**重置类操作**（换分类 / 搜索 / 切排序 / 进剧 =
 `load(true)`）时浮层必须收起，不允许出现「浮层是上一屏的内容、列表已经换了」。
@@ -163,22 +163,24 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 **剧集卡片自己就是浏览入口（BUG-1032）**：卡片是两块，不是一个动作 ——
 上半（`data-serie-play`，整卡可点的浏览区）点开**就地**打开浮层，**第一集直接播**（图片剧集是第一张），
 左右翻集不离开这一页；下半（`data-serie-open`，写「N 集 · 查看分集」）进分集列表
-（分页 / 打包下载 / 逐条下载都在那一页）。浮层标题为「剧名 · 集标题」，meta 为
+（分页与就地浏览都在那一页，**没有任何打包/逐条下载入口**，BUG-1046）。浮层标题为「剧名 · 集标题」，meta 为
 `SxEy · i/N · 时长 · 大小`，栏里另有一枚「N 集」直接落到这部的分集列表。
 卡片点击**不得**只做「进分集列表」：散片点一次就播、剧集要点两次才播，
 同一页里两条浏览路径的步数不一致，而剧集是这一页的第一等公民。
 分集取全仍由后端负责（`view=items&series=` 按季/集号正序，`page_size=100` 逐页取至多 500 集），
 页面不自己排序、不自己数集数。
 
-**打包下载为什么是 ZIP 不是 `.ohc`**：`.ohc` 是零字节复制的**虚拟索引**（`docs/standards/ohc-format.md`
-铁律③：禁止物理拼接），落到访客机器上是一份不能播的 JSON。要让对方拿到一个能解开的单文件，
-只有容器化打包一条路；媒体字节已压缩，故用 store 模式（不 deflate，不烧 CPU）。
+**为什么不再提供打包下载（BUG-1046）**：共享的定义是「仅共享内容、只读浏览」，
+不是把整库字节转交访客。原 ZIP 打包链路（store 模式、不落临时文件）连同
+`/s/series/:id/zip` 与 `zip_stream.rs` 一并删除；`raw` 只保留给浮层就地渲染，
+浏览器「另存为」是客户端行为，服务端不做下载门面。
 
-- 认证 middleware：`Bearer` 或 `?token=`；失败时**按请求方类型分流**——
-  `Accept: text/html` 的浏览器拿到页面（令牌输入框，状态 200），
-  其它（接口/脚本）仍是 401。两者都记一条 access event，**不泄露条目是否存在**。
-- 浏览器地址栏访问 `/s/browse` → 302 到 `/s/`（保留 query 里的 token），
-  避免「旧链接/手输地址」变成一屏 JSON 或空白 401（BUG-1023）。
+- 认证 middleware：`Bearer` 或 `?token=`；失败时 `/s/*` **接口**一律 401（含不存在的
+  id），不泄露条目是否存在。浏览器由同源静态站点的 `guest.html` 提供令牌门：
+  手输 `/s/`（无 `?token=`）渲染卡片式登录页，带 `?token=` 的邀请链接直达列表；
+  令牌错时前端 bail 回登录页并给出可读错误。daemon 不再按 `Accept` 分流 HTML（BUG-1045 B）。
+- 浏览器地址栏访问 `/s/browse` 由 nginx `location /s/browse` 反代到只读面，返回 JSON；
+  静态站链接统一指向 `/s/`，避免「打开是一屏 JSON」的歧义（BUG-1023 的静态站继承）。
 - `allowed_roots` 默认 `["library"]`，路径解析走 `cache::resolve_managed_path`（BUG-323 边界守卫），
   绝不接收调用方传来的绝对路径。
 - `status.url = http://<选定网卡IP>:<port>/s/`（**唯一**地址，本机与局域网共用）。
@@ -194,7 +196,9 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 - `<data_dir>/share.json`：`{bind_interface, port, allowed_roots, token, enabled}`；
   写失败如实报错，不静默吞掉（启动期依赖失败必须显式失败，AGENTS.md §5 D7）。
-- 令牌用加密安全随机源生成；rotate 后旧令牌立即失效（内存态即真源）。
+- 令牌是 **8 字符** `[A-Za-z0-9]` 密码学随机串（BUG-1046），大小写敏感；存量 32 位
+  hex 令牌在 `ShareState::new()` 内存态换新、apply/restore 时落盘，旧邀请链接随之失效。
+  `token_mask` 最多露末 2 位；rotate 后旧令牌立即失效（内存态即真源）。
 
 ### 4.4 独立前端静态站点（BUG-1045 B，2026-11-17 用户拍板）
 
@@ -202,13 +206,13 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 **部署形态**（同源反代，无 CORS）：沿用 `tauri-shell/Dockerfile` 既有意图 —— 构建期注入 `VITE_DAEMON_URL`，nginx 同源反代 daemon 的只读面与 API，访客页与本机 WEB 应用共用同一 `dist`。同源 ⇒ `share_auth` 的 token 契约（Bearer / `?token=`，无 cookie）不变，不新增 CORS 层。部署从「一个 daemon 地址」变成「静态站点 + 反代规则」，代价是要维护一份 `nginx.conf`（本条补齐，此前缺失）。
 
-**URL 与令牌**：邀请链接 `POST /api/share/invite` 仍回 `http://<host>/s/?token=<令牌>`，但 `/s/` 现在由静态站点提供（不再是 daemon）；页面脚本读 `?token=` → `localStorage['orighub-share-token']` → 后续请求带 `?token=` 或 `Authorization: Bearer`。`status.url`（掩码显示）指向同一静态站地址。
+**URL 与令牌**：邀请链接 `POST /api/share/invite` 仍回 `http://<host>/s/?token=<令牌>`，但 `/s/` 现在由静态站点提供（不再是 daemon）；页面脚本读 `?token=` → `localStorage['orighub-share-token']` → 后续请求带 `?token=` 或 `Authorization: Bearer`。`status.url`（掩码显示）指向同一静态站地址。**BUG-1046**：无 token 的手输地址必须渲染原版形态的令牌门（卡片 / 标题 / 说明 / 错误 / 只读声明），输入限 8 位字母数字；页面与后端都不得出现 zip / 下载入口。
 
 **旧验收判据继承表**（不默默覆盖；判据精神继续有效，验收载体从 `share_page.html` 换成 WEB React 组件）：
 
 | 旧档 | 判据精神（继续有效） | 新载体 |
 |---|---|---|
-| BUG-1025 | 分页 / 搜索 / 按剧集浏览 / 打包下载四项能力齐备 | WEB 访客视图 |
+| BUG-1025 | 分页 / 搜索 / 按剧集浏览三项能力齐备（**打包下载已由 BUG-1046 撤销**） | WEB 访客视图 |
 | BUG-1026 | 一个地址、无双地址歧义 | 静态站单入口 |
 | BUG-1027 | 令牌可只读查看、不只能重置 | 共享设置页（已有） |
 | BUG-1029 | 剧集与四类文件分类不重叠、同内容只出现一处 | WEB 访客视图 + `/s/browse` 不变 |
@@ -258,8 +262,8 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 7b. `GET /api/share/token` 返回的完整值与 `share.json` 同源，且**读它不改变**令牌（读两次值相同、
     读前发出的链接仍然 200）；`status.token_mask` 仍是掩码（BUG-1027）。
 7c. `/s/browse?view=series&page=2&page_size=10` 的 `total`/`pages` 与实际条目数一致；
-    `view=items&series=<id>` 按集号正序且分页正确；`/s/series/<id>/zip` 产出可被标准库读回的 zip，
-    条目数 = 该剧有字节的分集数（BUG-1025）。
+    `view=items&series=<id>` 按集号正序且分页正确；`/s/series/<id>/zip` 带令牌也必须 **404**
+    （BUG-1046：下载端点已移除），页面零下载锚点。
 7d. 分类（BUG-1029）：`view=series` 与 `view=items&kind=<cat>` 都回 `counts`，且
     `counts.<cat>` == 该分类列表的 `total`；`video+photo+audio+file` == 散片总数（不重不漏）；
     剧集分集不出现在任何文件分类里；`series` 与 `kind` 同给、未知 `kind` → 422。
@@ -268,8 +272,8 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 7e. 就地浏览（BUG-1031）：`/s/items/:id/raw` 对 `Range` 回 `206` + `Accept-Ranges` + `Content-Range`；
     能预览的条目名是 `<button>`，点开浮层里出现对应媒体且 `src` 指向该条目 raw，
     视频 `readyState ≥ 2` 且 `videoWidth > 0`、图片 `naturalWidth > 0`（不是破图）；
-    浮层里的「下载」指向同一条目；`Esc` 关闭并清空舞台（不留后台播放）；
-    上一个/下一个切换标题与 `src`；换分类后浮层不残留；不能预览的 `file` 条目仍是 `<a download>`。
+    浮层里**没有**「下载」（BUG-1046）；`Esc` 关闭并清空舞台（不留后台播放）；
+    上一个/下一个切换标题与 `src`；换分类后浮层不残留；不能预览的 `file` 条目只是元数据行。
 7f. 剧集卡片就地浏览（BUG-1032）：卡片有独立浏览区（`data-serie-play`）与独立列表区
     （`data-serie-open`）；点浏览区 → 浮层出现而 `#list`/`#crumb` 仍隐藏（没有先跳进列表）；
     标题以剧名开头、meta 带 `SxEy` 与 `i/N`、栏里有「N 集」；至少一项真解码
@@ -298,6 +302,11 @@ ref: docs/design/decisions/module-restructure-2026-10-13/04-api-contracts.md §6
 
 ## 8. 变更记录
 
+- 2026-11-17（BUG-1046，用户拍板）：共享只读边界再收敛 —— 访问令牌改 8 字符
+  `[A-Za-z0-9]` 随机串（存量 32 hex 一次性换新、旧链接失效、`token_mask` 只露末 2 位）；
+  访客页恢复原版卡片式令牌门（8 位输入 + 说明 / 错误 / 只读声明）；删除
+  `/s/series/:id/zip` 与 `zip_stream.rs`、前端三处下载锚点、nginx zip 反代。
+  只读面只剩 `/s/browse` + `/s/items/:id/raw`（raw 仅就地预览）；§4.2 / §4.4 / §7 同步。
 - 2026-11-17：daemon 去 UI、访客页归 WEB 前端（BUG-1045 B，用户拍板）——推翻本节 §4.2
   原「自包含 HTML」裁定：删 `share.rs` 的 `include_str!("share_page.html")` 与 `/s`、`/s/` HTML
   路由，daemon 只读面只留 `/s/browse` / `/s/series/:id/zip` / `/s/items/:id/raw` 三个 API；
