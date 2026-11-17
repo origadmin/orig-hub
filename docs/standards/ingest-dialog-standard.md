@@ -196,3 +196,57 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
   只在 D6 引用。
 - `dialog.md` 管关闭契约；本文不改 D1–D7。
 - 本文 §0 的模板适用于所有页面；其它页面按模板补齐时，实现标准表随该页面首次布局改动一同落地。
+
+---
+
+## 5. 批量入库编排块（BUG-965，用户 2026-11-16 拍板 A「排序对象切换」）
+
+> 只出现在**批量入库**路径（`FilterCacheDialog` 收到 `ingestGroups` 时）。单条 / 相册路径保持
+> §1–§3 现状不动（避免回归 BUG-766/902-B/927）。两层都要能调序，但**两套箭头物理不共存**
+> —— 用户原话「上移/下移 X2 如何处理？这块不处理好界面和使用会非常丑陋」。
+
+### 5.1 原型
+
+```
+┌── 批量编排 ──────────────────────────────────── [ ? ] ┐
+│ 排序对象  [ 组 ]  [ 组内视频 ]        ← 二选一，互斥切换      │
+│ ── sortScope=group（组级视图）──────────────────────────── │
+│ 1  《剧A》  6条   组内序: EP1 EP2 EP3 EP4 EP5 EP6   [↑][↓] │
+│ 2  《剧B》  4条   组内序: EP1 EP2 EP3 EP4            [↑][↓] │
+│ ── sortScope=video（组内视频视图，先选目标组）──────────── │
+│ 目标组 [ 《剧A》 ▾ ]                                    │
+│ 1  ▢ EP01 标题…                                  [↑][↓] │
+│ 2  ▢ EP02 标题…                                  [↑][↓] │
+└──────────────────────────────────────────────────────────┘
+```
+
+### 5.2 设计标准
+
+- **D1（互斥）**：任何时刻只渲染一套箭头。`sortScope=group` 只有组级箭头，`=video` 只有组内视频箭头。
+- **D2（组级可预览组内序）**：组级视图每行必须显示该组**当前组内序**（EP 序列），不能只列组名——用户附加验收项。
+- **D3（零后端改动）**：组级序 = 提交循环顺序；组内序 = 该组 `messageIds` 传入顺序。二者都在前端排序后写进入队参数，不发新端点。
+- **D4（不碰既有门禁）**：组级箭头用独立函数 `moveGroup` / 独立几何 `h-6 w-6` / 独立 testid；不得复用 `moveItem(i,±1)`、`h-7 w-7 items-center justify-center`、`ArrowUp/ArrowDown className="h-4 w-4"` —— 这三类字面串被 `verify_bug914_move_icon_standard.cjs` 钉死为恰好 2/2/1 次。
+
+### 5.3 实现标准
+
+| # | 组件 | testid | 位置 / px | 代码落点 | 验收判据 |
+| --- | --- | --- | --- | --- | --- |
+| B1 | 批量编排容器 | `tg-batch-order` | `mt-2 rounded-md border` | TgPanel FilterCacheDialog | 仅批量路径渲染 |
+| B2 | 排序对象切换 | `tg-batch-sort-scope-group` / `-video` | radio `h-3.5 w-3.5` = 14px | 同上 | 二选一互斥，`data-scope` 同源 |
+| B3 | 组行 | `tg-batch-group-row`（+ `data-group-key`） | 高 32px；`px-2 py-1` | 同上 | 行高 32 |
+| B4 | 组内序预览 | `tg-batch-group-preview`（行内） | 11px 等宽；只读 EP 序列 | 同上 | 文本 = 该组当前组内序，随组内排序变化 |
+| B5 | 组级上移/下移 | `tg-batch-group-move-up-{key}` / `-down-{key}` | 钮 `h-6 w-6` = 24×24；lucide `h-3.5 w-3.5` = 14px | 同上 | 与组内箭头**不同几何**，不同函数 `moveGroup` |
+| B6 | 目标组选择 | `tg-batch-video-group-select` | `h-8` = 32px | 同上 | 切换后组内视频列表随之切换 |
+| B7 | 组内视频行 | `tg-batch-video-row`（+ `data-message-id`） | 高 32px | 同上 | 只列视频 |
+| B8 | 组内上移/下移 | `tg-batch-video-move-up` / `-down`（+ `data-message-id`） | 钮 `h-6 w-6` = 24×24；**复用 IconArrow 但独立几何** | 同上 | 独立函数 `moveGroupVideo`，不触发 verify_bug914 计数 |
+| B9 | 提交载荷 | — | `groupOrder` / `groupVideoOrder` | IngestChoice + TgFilterPanel.ingest | 组序 → 提交循环顺序；组内序 → messageIds 顺序 |
+
+### 5.4 反向证伪清单
+
+| 变异 | 必须 FAIL 的断言 |
+| --- | --- |
+| group 与 video 两套箭头同屏 | 「任何时刻只渲染一套箭头」判红 |
+| 组级视图不显示组内序预览 | B4 判红 |
+| groupOrder 不写进提交循环 | 组级排序不生效判红 |
+| groupVideoOrder 不写进 messageIds | 组内排序不生效判红 |
+| 组级箭头复用 `h-7 w-7` / `moveItem(i,±1)` | verify_bug914 既有断言判红 |

@@ -38,6 +38,19 @@ import { cn } from '../lib/utils'
 import { describeUiError } from '../lib/tgReason'
 import { Button } from './ui/button'
 
+/**
+ * BUG-965：传给批量入库弹窗的「组描述」。一个 HitUnit 一行，含组内视频的当前序，
+ * 供弹窗做双层排序（组级改提交循环顺序、组内级改 messageIds 顺序）。
+ */
+export interface IngestGroupDesc {
+  key: string
+  channelId: number
+  groupId?: string
+  title: string
+  count: number
+  videos: { messageId: number; title: string; ep: number | null }[]
+}
+
 interface Props {
   filter: TgMonitorFilter
   /** 返回内容视图 */
@@ -53,6 +66,8 @@ interface Props {
   onChooseIngestTitle?: (
     defaultTitle: string,
     count: number,
+    /** BUG-965：批量组描述（双层排序用）；纯 API 调用方不传 ⇒ 维持原序。 */
+    groups?: IngestGroupDesc[],
   ) => Promise<{
     seriesId?: number
     title: string
@@ -60,6 +75,10 @@ interface Props {
     numbering?: { mode: 'append' | 'fromStart' | 'custom'; startNo?: number; season: number }
     /** BUG-883：入库弹窗选定的批级内容类型；无 UI 的纯 API 调用方缺省 `main` */
     contentType?: ContentType
+    /** BUG-965：组级提交顺序（元素 = IngestGroupDesc.key）；缺省 = 原 picked 顺序。 */
+    groupOrder?: string[]
+    /** BUG-965：每组组内消息号顺序（key = group key）；缺省 = 原升序。 */
+    groupVideoOrder?: Record<string, number[]>
   } | null>
   /**
    * §5 跳转唯一出口：命中 → 应用内定位（切频道 + 定位消息）。
@@ -101,6 +120,24 @@ interface HitUnit {
   groupId?: string
   /** 组内全部消息（单条单元 = 1 项）；顺序 = 后端返回序（组内 message_id 降序） */
   members: TgMonitorFilterHit[]
+}
+
+/**
+ * BUG-965：从 caption/文件名推断集号，仅用于弹窗「组内序预览」的只读展示。
+ * 与 TgPanel 的 parseEpisodeHint 同口径（第 N 集/话/期/回、EP N、S..E..）；
+ * 这里独立定义而非跨组件导入 —— TgPanel 依赖本面板，反向 import 会成环。
+ */
+function hintEpisode(text?: string): number | null {
+  if (!text) return null
+  const compact = text.replace(/\s+/g, '')
+  for (const re of [/第(\d{1,4})[集话期回]/, /[Ss]\d{1,3}[Ee](\d{1,4})/, /(?:EP|Ep|ep|E|e)(\d{1,4})(?!\d)/, /(\d{1,4})[集话]/]) {
+    const m = compact.match(re)
+    if (m) {
+      const n = parseInt(m[1], 10)
+      if (Number.isFinite(n) && n > 0 && n < 10000) return n
+    }
+  }
+  return null
 }
 
 /** 把平铺命中收敛成单元（保序：后端保证同单元相邻，首次出现序即单元序）。 */
@@ -388,8 +425,26 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     // BUG-595：先确认归到哪部剧（同一个弹窗）。取消 ⇒ 整批不入队，
     // 不留「一半已入队、一半没入」的中间态。
     const defaultTitle = (filter.keyword || filter.label || '').trim()
+    // BUG-965：构建组描述（含组内视频当前序）传给弹窗，供双层排序。
+    // ep 只用于弹窗「组内序预览」的只读展示，与 TgPanel 的 parseEpisodeHint 同口径。
+    const groupDescs: IngestGroupDesc[] = picked.map((u) => ({
+      key: u.key,
+      channelId: u.channelId,
+      groupId: u.groupId,
+      title: (u.members.find((m) => (m.caption || '').trim())?.caption || filter.keyword || filter.label || '')
+        .split('\n')[0].trim() || u.key,
+      count: u.members.filter((m) => !m.downloaded).length,
+      videos: u.members
+        .filter((m) => !m.downloaded)
+        .map((m) => ({
+          messageId: m.messageId,
+          title: (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
+          ep: hintEpisode(m.caption || m.fileName),
+        }))
+        .sort((a, b) => a.messageId - b.messageId),
+    }))
     const choice = onChooseIngestTitle
-      ? await onChooseIngestTitle(defaultTitle, picked.length)
+      ? await onChooseIngestTitle(defaultTitle, picked.length, groupDescs)
       : { title: defaultTitle }
     if (!choice) return
     setIngesting(true)
@@ -397,15 +452,33 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     let queued = 0
     const failures: string[] = []
     const succeededKeys: string[] = []
-    for (const u of picked) {
+    // BUG-965：组级提交顺序 —— 弹窗 groupOrder 决定遍历次序；缺省 = 原 picked 顺序。
+    const orderedPicked = choice.groupOrder?.length
+      ? [...picked].sort((a, b) => {
+          const ia = choice.groupOrder!.indexOf(a.key)
+          const ib = choice.groupOrder!.indexOf(b.key)
+          return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib)
+        })
+      : picked
+    for (const u of orderedPicked) {
       // 组 = 入库单位：整组缺字节成员一次入队（不是「匹配到的那一条」）。
       // ★ BUG-766（用户「倒置顺序视频」）：members 是后端返回序（message_id **降序**，
       //   新→旧）——直接落位会把最新一条编成 EP1（整组倒置）。这里强制排成
       //   message_id **升序**（发布序，旧→新），与 feed 相册的默认序一致。
-      const ids = u.members
+      // BUG-965：组内序若被弹窗改过（groupVideoOrder[u.key]），以用户顺序为准；
+      // 否则保留原升序。缺字节成员过滤在弹窗侧已完成，这里按 order 重排同一集合。
+      const defaultIds = u.members
         .filter((m) => !m.downloaded)
         .map((m) => m.messageId)
         .sort((a, b) => a - b)
+      const customOrder = choice.groupVideoOrder?.[u.key]
+      const ids = customOrder?.length
+        ? defaultIds.slice().sort((a, b) => {
+            const ia = customOrder.indexOf(a)
+            const ib = customOrder.indexOf(b)
+            return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib)
+          })
+        : defaultIds
       if (ids.length === 0) continue
       try {
         const r = await enqueueCacheTask({

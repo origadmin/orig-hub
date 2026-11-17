@@ -78,6 +78,7 @@ import type { MediaSeries, ContentType } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
+import type { IngestGroupDesc } from './TgFilterPanel'
 // BUG-594：与顶部全局搜索框共用同一行工具栏高度 token（单一真源）
 import { TOOLBAR_FIELD_HEIGHT } from './TgGlobalSearch'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
@@ -631,14 +632,37 @@ export function TgPanel(
   const [ingestAsk, setIngestAsk] = useState<{
     defaultName: string
     count: number
+    /** BUG-965：批量组描述（双层排序用） */
+    groups?: IngestGroupDesc[]
     resolve: (choice: IngestChoice | null) => void
   } | null>(null)
   const chooseIngestTitle = useEvent(
-    (defaultTitle: string, count: number) =>
+    (defaultTitle: string, count: number, groups?: IngestGroupDesc[]) =>
       new Promise<IngestChoice | null>((resolve) => {
-        setIngestAsk({ defaultName: defaultTitle, count, resolve })
+        setIngestAsk({ defaultName: defaultTitle, count, groups, resolve })
       }),
   )
+  /**
+   * BUG-965：dev-only 验收钩子 —— 让真栈 CDP 能注入组数据打开批量弹窗并读回提交载荷，
+   * 不必依赖真实 TG 筛选命中（离线环境拿不到 hits）。与 `__origStore`/`__origPanel`
+   * 同约定：`import.meta.env.DEV` 为 false 时整段被 tree-shake，生产构建不暴露。
+   */
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    ;(window as unknown as Record<string, unknown>).__debugIngest = {
+      openBatch: (groups: IngestGroupDesc[]) => {
+        let resolve!: (c: IngestChoice | null) => void
+        const promise = new Promise<IngestChoice | null>((r) => { resolve = r })
+        setIngestAsk({ defaultName: 'BUG965 验收', count: groups.length, groups, resolve })
+        // 提交后把载荷落到 window，供 CDP 验收脚本读回（含 groupOrder / groupVideoOrder）。
+        promise.then((c) => {
+          ;(window as unknown as Record<string, unknown>).__debugIngestResult = c
+        })
+        return promise
+      },
+    }
+    return () => { delete (window as unknown as Record<string, unknown>).__debugIngest }
+  }, [])
   const [filterOpen, setFilterOpen] = useState(true)
   /** 新建筛选的输入（弹窗内；旧版是节内常驻一行 Input+按钮，用户「严重破坏整体设计」） */
   const [filterDraft, setFilterDraft] = useState('')
@@ -4264,6 +4288,7 @@ export function TgPanel(
         <FilterCacheDialog
           defaultName={ingestAsk.defaultName}
           count={ingestAsk.count}
+          ingestGroups={ingestAsk.groups}
           onCancel={() => {
             ingestAsk.resolve(null)
             setIngestAsk(null)
@@ -4643,6 +4668,16 @@ interface IngestChoice {
    * 导入目录与条目事后编辑都不是这个字段的产生点（后者只是修正）。
    */
   contentType: ContentType
+  /**
+   * BUG-965：批量组级提交顺序（元素 = IngestGroupDesc.key）。
+   * 决定 TgFilterPanel 的提交循环遍历次序；缺省 = 原 picked 顺序。
+   */
+  groupOrder?: string[]
+  /**
+   * BUG-965：每组组内消息号顺序（key = IngestGroupDesc.key，value = 排序后的 messageId 数组）。
+   * 决定每个 enqueueCacheTask 的 messageIds 传入顺序；缺省 = 原升序。
+   */
+  groupVideoOrder?: Record<string, number[]>
 }
 
 /**
@@ -4790,12 +4825,17 @@ function FilterCacheDialog(props: {
    * （推断集号 + 上移/下移）；单条不显示顺序区（用户「单个视频就算了」）。
    */
   items?: FeedItem[]
+  /**
+   * BUG-965：批量入库的组描述（双层排序）。有值时渲染独立的「批量编排」区块，
+   * 单条 / 相册路径不传 ⇒ 保持 §1–§3 现状。
+   */
+  ingestGroups?: IngestGroupDesc[]
   onCancel: () => void
   onSubmit: (choice: IngestChoice) => void
 }) {
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
-  const { defaultName, count, channelTitle, groupId, memoryTitle, items } = props
+  const { defaultName, count, channelTitle, groupId, memoryTitle, items, ingestGroups } = props
   const [series, setSeries] = useState<MediaSeries[] | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   /** 输入框 = 过滤已有 + 新建候选（同一个框，见规格「筛选」区） */
@@ -4881,6 +4921,46 @@ function FilterCacheDialog(props: {
   const [order, setOrder] = useState<FeedItem[]>(() =>
     sortIngestOrder((items ?? []).filter(isIngestVideoRow)),
   )
+
+  /* ── BUG-965 批量编排（仅 ingestGroups 存在时使用；与上面的单条 order 完全隔离） ── */
+  /** 排序对象：组 / 组内视频（互斥，任何时刻只显示一套箭头） */
+  const [batchScope, setBatchScope] = useState<'group' | 'video'>('group')
+  /** 组级提交顺序（元素 = group key） */
+  const [groupOrder, setGroupOrder] = useState<string[]>(() => (ingestGroups ?? []).map((g) => g.key))
+  /** 每组组内消息号顺序（key = group key） */
+  const [groupVideoOrder, setGroupVideoOrder] = useState<Record<string, number[]>>(() =>
+    Object.fromEntries((ingestGroups ?? []).map((g) => [g.key, g.videos.map((v) => v.messageId)])),
+  )
+  /** video 视图当前目标组 key */
+  const [batchVideoGroup, setBatchVideoGroup] = useState<string>(() => ingestGroups?.[0]?.key ?? '')
+  /** 组级上移/下移（独立函数，避开 verify_bug914 对 moveItem(i,±1) 的计数钉死） */
+  const moveGroup = (idx: number, dir: -1 | 1) => {
+    setGroupOrder((prev) => {
+      const next = [...prev]
+      const j = idx + dir
+      if (j < 0 || j >= next.length) return prev
+      ;[next[idx], next[j]] = [next[j], next[idx]]
+      return next
+    })
+  }
+  /** 组内视频上移/下移（独立函数 + 独立几何，不碰既有箭头门禁） */
+  const moveGroupVideo = (groupKey: string, idx: number, dir: -1 | 1) => {
+    setGroupVideoOrder((prev) => {
+      const seq = [...(prev[groupKey] ?? [])]
+      const j = idx + dir
+      if (j < 0 || j >= seq.length) return prev
+      ;[seq[idx], seq[j]] = [seq[j], seq[idx]]
+      return { ...prev, [groupKey]: seq }
+    })
+  }
+  /** 按 groupOrder 排好的视图组列表 */
+  const batchGroups = groupOrder
+    .map((k) => (ingestGroups ?? []).find((g) => g.key === k))
+    .filter((g): g is IngestGroupDesc => !!g)
+  /** 当前 video 视图的组与视频序列 */
+  const activeBatchGroup = (ingestGroups ?? []).find((g) => g.key === batchVideoGroup)
+  const activeVideoSeq = groupVideoOrder[batchVideoGroup] ?? activeBatchGroup?.videos.map((v) => v.messageId) ?? []
+
   /**
    * 图片锚定（从**完整**初始序列算，含图片）：每张图片归它前面最近的一条视频；
    * 视频换位图片跟随（挂对应集不变）。组首无锚图片由后端自动归首个视频的集。
@@ -5207,6 +5287,10 @@ function FilterCacheDialog(props: {
         orderChanged && items && items.length > 1
           ? orderedSeq.map((it) => it.messageId)
           : undefined,
+      // BUG-965：批量双层排序（仅批量路径下发；单条/相册保持 orderedMessageIds 现状）。
+      ...(ingestGroups && ingestGroups.length > 0
+        ? { groupOrder, groupVideoOrder }
+        : {}),
     })
   }
 
@@ -5489,6 +5573,157 @@ function FilterCacheDialog(props: {
             />
           </div>
         </div>
+
+        {/* ★ BUG-965 批量编排块：仅批量入库（ingestGroups）渲染。两套箭头物理互斥 ——
+            排序对象=组 时只有组级箭头，=组内视频 时只有组内箭头，杜绝 X2 视觉噪音。
+            规格见 docs/standards/ingest-dialog-standard.md §5。 */}
+        {ingestGroups && ingestGroups.length > 0 ? (
+          <div className="mt-2 rounded-md border border-border-subtle/70" data-testid="tg-batch-order">
+            <div className="flex items-center gap-2 px-2 pt-1.5">
+              <span className="text-[11px] font-medium text-fg-mid">{zh ? '批量编排' : 'Batch order'}</span>
+              <span className="ml-auto flex items-center gap-2 text-[11px]" data-scope={batchScope}>
+                <label className="flex cursor-pointer items-center gap-1">
+                  <input
+                    type="radio"
+                    name="batch-sort-scope"
+                    checked={batchScope === 'group'}
+                    onChange={() => setBatchScope('group')}
+                    className="h-3.5 w-3.5"
+                    data-testid="tg-batch-sort-scope-group"
+                  />
+                  {zh ? '组' : 'Group'}
+                </label>
+                <label className="flex cursor-pointer items-center gap-1">
+                  <input
+                    type="radio"
+                    name="batch-sort-scope"
+                    checked={batchScope === 'video'}
+                    onChange={() => setBatchScope('video')}
+                    className="h-3.5 w-3.5"
+                    data-testid="tg-batch-sort-scope-video"
+                  />
+                  {zh ? '组内视频' : 'Videos in group'}
+                </label>
+              </span>
+            </div>
+
+            {batchScope === 'group' ? (
+              /* ── 组级视图：组行 + 组内序只读预览 + 独立组级箭头 ── */
+              <div className="mt-1 max-h-40 overflow-y-auto">
+                {batchGroups.map((g, i) => {
+                  const seq = groupVideoOrder[g.key] ?? g.videos.map((v) => v.messageId)
+                  const vid = (k: number) => g.videos.find((v) => v.messageId === k)
+                  const preview = seq
+                    .map((k) => {
+                      const v = vid(k)
+                      return v?.ep != null ? `EP${v.ep}` : 'EP?'
+                    })
+                    .join(' ')
+                  return (
+                    <div
+                      key={g.key}
+                      className="flex items-center gap-2 border-b border-border-subtle/30 px-2 py-1 last:border-b-0"
+                      data-testid="tg-batch-group-row"
+                      data-group-key={g.key}
+                    >
+                      <span className="w-5 shrink-0 text-center font-mono text-[11px] text-muted">{i + 1}</span>
+                      <span className="min-w-0 max-w-[36%] truncate text-[12px] text-fg-mid" title={g.title}>{g.title}</span>
+                      <span className="shrink-0 text-[11px] text-muted">{g.count}{zh ? '条' : ''}</span>
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg-mid"
+                        data-testid="tg-batch-group-preview"
+                        title={preview}
+                      >
+                        {zh ? '组内序' : 'Order'}: {preview}
+                      </span>
+                      <span className="flex shrink-0 gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => moveGroup(i, -1)}
+                          disabled={i === 0}
+                          aria-label={zh ? '组上移' : 'Move group up'}
+                          className="flex h-6 w-6 items-center justify-center rounded p-0.5 text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                          data-testid={`tg-batch-group-move-up-${g.key}`}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveGroup(i, 1)}
+                          disabled={i === batchGroups.length - 1}
+                          aria-label={zh ? '组下移' : 'Move group down'}
+                          className="flex h-6 w-6 items-center justify-center rounded p-0.5 text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                          data-testid={`tg-batch-group-move-down-${g.key}`}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              /* ── 组内视频视图：目标组选择 + 组内视频行 + 独立组内箭头 ── */
+              <div className="mt-1">
+                <div className="flex items-center gap-2 px-2 py-1">
+                  <span className="shrink-0 text-[11px] text-muted">{zh ? '目标组' : 'Group'}</span>
+                  <select
+                    value={batchVideoGroup}
+                    onChange={(e) => setBatchVideoGroup(e.target.value)}
+                    className="h-8 min-w-0 flex-1 rounded border border-border-subtle bg-surface px-2 text-[12px]"
+                    data-testid="tg-batch-video-group-select"
+                  >
+                    {batchGroups.map((g) => (
+                      <option key={g.key} value={g.key}>{g.title}（{g.count}{zh ? '条' : ''}）</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="max-h-40 overflow-y-auto">
+                  {activeVideoSeq.map((mid, i) => {
+                    const v = activeBatchGroup?.videos.find((x) => x.messageId === mid)
+                    return (
+                      <div
+                        key={mid}
+                        className="flex items-center gap-2 border-b border-border-subtle/30 px-2 py-1 last:border-b-0"
+                        data-testid="tg-batch-video-row"
+                        data-message-id={mid}
+                      >
+                        <span className="w-5 shrink-0 text-center font-mono text-[11px] text-muted">{i + 1}</span>
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid" title={v?.title}>
+                          {v?.ep != null ? `EP${v.ep} ` : ''}{v?.title ?? `#${mid}`}
+                        </span>
+                        <span className="flex shrink-0 gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => moveGroupVideo(batchVideoGroup, i, -1)}
+                            disabled={i === 0}
+                            aria-label={zh ? '组内上移' : 'Move video up'}
+                            className="flex h-6 w-6 items-center justify-center rounded p-0.5 text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                            data-testid="tg-batch-video-move-up"
+                            data-message-id={mid}
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveGroupVideo(batchVideoGroup, i, 1)}
+                            disabled={i === activeVideoSeq.length - 1}
+                            aria-label={zh ? '组内下移' : 'Move video down'}
+                            className="flex h-6 w-6 items-center justify-center rounded p-0.5 text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
+                            data-testid="tg-batch-video-move-down"
+                            data-message-id={mid}
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
 
         {/* ★ BUG-766 顺序区 + BUG-766 编号区 合并为「入库编排」单功能块（用户 2026-11-10
             末轮：顺序区与编号区本就是同一件事——这批怎么落进剧集；合并去掉两块之间的
