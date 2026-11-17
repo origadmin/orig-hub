@@ -29,6 +29,24 @@ const ITEMS = [
 const FIRST_PLAYABLE = 378
 
 /** 连播回绕：末集没有 nextUp，循环目标必须是链首且预载槽命中（BUG-1042 §回片头）。 */
+/** BUG-1049：网络层计数转换入队请求；播放/切段/回绕必须为 0。 */
+async function installTranscodeProbe(page) {
+  await page.conn.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      window.__transcodePosts = [];
+      const of = window.fetch;
+      window.fetch = function (...a) {
+        const u = String((a[0] && (a[0].url || a[0])) || '');
+        const m = String((a[1] && a[1].method) || 'GET').toUpperCase();
+        if (/\\/api\\/media\\/transcode\\/jobs(?:\\?|$)/.test(u) && m === 'POST') {
+          window.__transcodePosts.push({ url: u, at: Date.now() });
+        }
+        return of.apply(this, a);
+      };
+    })()`,
+  }, { sessionId: page.sessionId })
+}
+
 async function measureWrap(page, breakPreload) {
   await page.goto(APP)
   await page.waitForFunction(() => !!window.__origStore, { timeout: 30000, intervalMs: 200 })
@@ -104,6 +122,7 @@ async function measureWrap(page, breakPreload) {
     remounted: Boolean(firstAfter && firstAfter.ready === 0),
     pausedWindowMs: resumedMs != null ? resumedMs - wrappedMs : null,
     spinnerFrames,
+    transcodePosts: await page.evaluate(() => window.__transcodePosts || []),
     errs: [...new Set(errs)].slice(0, 3) }
 }
 
@@ -186,6 +205,7 @@ async function measure(page, breakPreload) {
   const errs = (await page.consoleErrors()).filter((x) => !x.includes('favicon'))
   return { pre, switchMs, firstAfter, pausedWindowMs: resumedMs != null ? resumedMs - switchMs : null,
     spinnerFrames,
+    transcodePosts: await page.evaluate(() => window.__transcodePosts || []),
     errs: [...new Set(errs)].slice(0, 3) }
 }
 
@@ -193,6 +213,7 @@ async function run(breakPreload) {
   const browser = await cdp.launch()
   try {
     const page = await browser.newPage()
+    await installTranscodeProbe(page)
     return {
       forward: await measure(page, breakPreload),
       wrap: await measureWrap(page, breakPreload),
@@ -221,9 +242,11 @@ async function run(breakPreload) {
   const f = r.forward
   const w = r.wrap
   console.log('[forward] preload:', JSON.stringify(f.pre), 'switch:', f.switchMs,
-    'ms; first:', JSON.stringify(f.firstAfter), 'paused:', f.pausedWindowMs, 'ms; spinnerFrames:', f.spinnerFrames)
+    'ms; first:', JSON.stringify(f.firstAfter), 'paused:', f.pausedWindowMs, 'ms; spinnerFrames:', f.spinnerFrames,
+    'transcodePosts:', f.transcodePosts.length)
   console.log('[wrap]    preload:', JSON.stringify(w.pre), 'wrapped:', w.wrappedMs,
-    'ms; first:', JSON.stringify(w.firstAfter), 'paused:', w.pausedWindowMs, 'ms; spinnerFrames:', w.spinnerFrames)
+    'ms; first:', JSON.stringify(w.firstAfter), 'paused:', w.pausedWindowMs, 'ms; spinnerFrames:', w.spinnerFrames,
+    'transcodePosts:', w.transcodePosts.length)
   console.log('consoleErrors:', f.errs.length + w.errs.length, JSON.stringify([...f.errs, ...w.errs]))
 
   const checks = [
@@ -238,6 +261,8 @@ async function run(breakPreload) {
     ['H9 零控制台错误', f.errs.length === 0 && w.errs.length === 0],
     ['H10 换段窗口无 player-buffering 进度圈（BUG-1048）', f.spinnerFrames === 0],
     ['H11 回绕窗口无 player-buffering 进度圈（BUG-1048）', w.spinnerFrames === 0],
+    ['H12 换集窗口零转码入队（BUG-1049）', f.transcodePosts.length === 0],
+    ['H13 回绕窗口零转码入队（BUG-1049）', w.transcodePosts.length === 0],
   ]
   let failed = 0
   for (const [name, ok] of checks) {

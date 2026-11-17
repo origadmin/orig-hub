@@ -2047,11 +2047,10 @@ export function VideoPlayer({
     /** BUG-786：落点不可达 ⇒ 换成带 `t=落点` 的锚点 URL（同一变体，不重建转码任务）。 */
     const deepStart = () => {
       // BUG-1044 A：深位 `?t=` 锚点会要求服务端另起一路 live ffmpeg，播放期禁止。
-      // 落点不可达时停在当前可达位置，并暴露手动生成可播放副本的出口。
-      if (PLAYBACK_ZERO_FFMPEG) {
-        onNeedPlayableCopy?.()
-        return
-      }
+      // 落点不可达时停在当前可达位置。
+      // BUG-1049：此处曾经自动调用 `onNeedPlayableCopy` 直接入队转码，是用户看到
+      // 「已加入转换队列」的根因之一；生成副本只能由显式按钮触发。
+      if (PLAYBACK_ZERO_FFMPEG) return
       if (!activeSrc.includes('/stream')) return
       const sig = `${Math.floor(startAtSec)}@${activeSrc}`
       if (deepStartSigRef.current === sig) return
@@ -2104,7 +2103,7 @@ export function VideoPlayer({
       v.removeEventListener('progress', apply)
       v.removeEventListener('seeked', apply)
     }
-  }, [startAtSec, activeSrc, onNeedPlayableCopy])
+  }, [startAtSec, activeSrc])
 
   /** 视频轨解不出来 / 解码吃力 —— 两类 onError 抓不到的静默失败（BUG-034）。
    *  换源或改倍速都重设基线：倍速变化会改变所需解码吞吐，旧账不能算到新状态上（BUG-053）。
@@ -2237,11 +2236,9 @@ export function VideoPlayer({
       }
       // 冷缓存：设了跳过区间且首个可播起点 ≥ 锚定阈值 → 从首个可播起点起转（BUG-657A 意图）
       // BUG-1044 A：冷缓存 + 跳过窗口的深位锚点会另起 live ffmpeg，播放期禁止；
-      // 只能停在已有产物可达的位置，并给出手动生成副本出口。
-      if (PLAYBACK_ZERO_FFMPEG) {
-        onNeedPlayableCopy?.()
-        return
-      }
+      // 只能停在已有产物可达的位置。
+      // BUG-1049：此处不再自动入队；副本只由显式按钮生成。
+      if (PLAYBACK_ZERO_FFMPEG) return
       const segAnchor = firstPlay > 0 ? firstPlay : 0
       const offset = segAnchor >= ANCHOR_MIN_CONTENT_SEC ? Math.floor(segAnchor) : 0
       if (offset <= 0) return
@@ -2259,7 +2256,7 @@ export function VideoPlayer({
     }
     // 挂载一次；`firstPlay`（聚焦分集的跳过区间）晚到时补裁一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firstPlay, onNeedPlayableCopy])
+  }, [firstPlay])
 
   /**
    * 视频轨判定「解不出来」→ **先试兼容流，退无可退才停载**（BUG-208 接棒 BUG-207）。
@@ -2285,15 +2282,15 @@ export function VideoPlayer({
       return
     }
     // BUG-1044 A：解不动不再自动切 compatSrc 起新 ffmpeg；静态代理/已落盘 `.part`
-    // 只能在调用方选源阶段命中，运行期判死后只停载 + 给「生成可播放副本」出口。
-    onNeedPlayableCopy?.()
+    // 只能在调用方选源阶段命中，运行期判死后只停载 + 露出显式生成副本按钮。
+    // BUG-1049：停载分支不得自动入队；只有 halt 遮罩上的按钮被用户点击才生成副本。
     v.pause()
     v.removeAttribute('src')
     v.load()
     setIsPlaying(false)
     setIsBuffering(false)
     setHalted(true)
-  }, [decode, decodeHealth.unsupportedReason, onlineStream, hasVideoTrack, compatSrc, src, onNeedPlayableCopy])
+  }, [decode, decodeHealth.unsupportedReason, onlineStream, hasVideoTrack, compatSrc, src])
 
   const effectiveVolume = isMuted ? 0 : volume
 
@@ -2509,10 +2506,8 @@ export function VideoPlayer({
       const v = videoRef.current
       if (!v) return false
       // BUG-1044 A：part 末尾续播的 `?t=` 重锚会另起 ffmpeg，播放期禁止。
-      if (PLAYBACK_ZERO_FFMPEG) {
-        onNeedPlayableCopy?.()
-        return false
-      }
+      // BUG-1049：不可达落点不再自动入队转码，返回 false 让滑块回到可达位置。
+      if (PLAYBACK_ZERO_FFMPEG) return false
       if (!activeSrc.includes('/stream')) return false
       if (streamSeekableRef.current) return false
       let bEnd = 0
@@ -2541,7 +2536,7 @@ export function VideoPlayer({
       setActiveSrc(anchor > 0 ? withStartParam(url, anchor) : url)
       return true
     },
-    [activeSrc, playbackRate, onNeedPlayableCopy],
+    [activeSrc, playbackRate],
   )
 
   /**

@@ -29,6 +29,10 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 > 格式结论按 item id 缓存，播放器跨段恒挂载、A/B 槽不因探测卸载；`/format` 在途请求
 > 可取消但不能挡挂载。预载 URL 按下一站实际首次选源派生（默认 `/raw`，仅 `false`
 > 走 `streamSrc`），进度圈统一延迟 300ms，避免把热槽接管的瞬时 `waiting` 显示成卡顿。
+> **2026-11-18 BUG-1049 收敛**：「生成可播放副本」只能由用户在停载遮罩上显式点击触发。
+> 深位落点不可达、冷缓存跳过窗口、解码不支持停载、拖动重锚四条自动路径一律不得调用
+> `createTranscodeJob`；`MediaViewer` 再以 `nativePlayable === false` 作二次门槛，
+> 可直投项播放/切段/回绕产生转换任务一律判红。
 
 ## 0. 元数据
 

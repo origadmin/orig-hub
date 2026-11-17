@@ -518,10 +518,12 @@ export function MediaViewer(props: {
    * 走 BUG-982 既定语义：`createTranscodeJob` 另存一个兼容副本条目（原件不动、播放不依赖它），
    * 用户去「格式转换」页看进度。播放期零 ffmpeg：这里只入队，不在此起转码、不自动切源。
    * 老 id（TG 直流条目无 mediaItemId）不填 ⇒ 播放器按钮自动隐藏。
+   * BUG-1049：`nativePlayable !== false` 一律拒绝入队；可直投项播放/切段/拖动
+   * 不得产生转换任务。播放器侧只在 halt 遮罩上显式点击时才调用本函数。
    */
   const needPlayableCopy = useCallback(() => {
     const id = cur?.mediaItemId
-    if (id == null) return
+    if (id == null || nativePlayable !== false) return
     createTranscodeJob(id, { ...DEFAULT_TRANSCODE_PARAMS })
       .then((job) => {
         useStore.getState().pushNotification({
@@ -532,7 +534,7 @@ export function MediaViewer(props: {
         })
       })
       .catch((e: unknown) => setFixMsg(e instanceof Error ? e.message : String(e)))
-  }, [cur?.mediaItemId, t])
+  }, [cur?.mediaItemId, nativePlayable, t])
 
   /* ★ 2026-11-10：播放窗口声明（`declarePlaybackWindow`）已下线（BUG-866 第二轮 A 案：
      直投是默认，ffmpeg 是兜底）。它唯一的产物是「让引擎提前烤相邻 8 集」，而直投不读代理
@@ -1094,7 +1096,9 @@ export function MediaViewer(props: {
               /* Q2：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口 */
               onOpenOriginal={cur.localPath ? openOriginal : undefined}
               /* BUG-1047 A / BUG-1044 A：解不动时唯一的合法出口 = 显式生成兼容副本 */
-              onNeedPlayableCopy={cur.mediaItemId != null ? needPlayableCopy : undefined}
+              onNeedPlayableCopy={
+                cur.mediaItemId != null && nativePlayable === false ? needPlayableCopy : undefined
+              }
             />
           ) : (
             <p className="max-w-[80%] rounded-md border border-white/20 bg-white/5 px-3 py-2 text-center text-xs text-white/85">

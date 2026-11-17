@@ -69,8 +69,9 @@ MediaViewer.preloadSrc（下一集"播放器真正会请求"的 URL，BUG-488 �
 ## 4. 验收判据
 
 - 真栈（dev 5180 + daemon 19786）：连续 3 次换集 + 1 次循环回绕，主元素切换窗口 `paused=true` **< 300ms**，切换瞬间 `readyState >= 2` 且缓冲覆盖首个可播起点。
-- `verify_bug1042_preload_handoff.cjs` 11 条判据：H1–H4 换集接管（预载目标正确、首采样有缓冲、paused < 300ms）；H5–H8 回绕接管（index→0、末集预载目标 = 链首且已缓冲、首采样 `readyState>0` 且落 `429s` 可播起点、未重挂载、paused < 300ms）；H9 零控制台错误；H10/H11 换段与回绕窗口 `player-buffering` 恒 0（BUG-1048）。夹具带 `streamSrc`，真实走格式探测路径。`--teeth` 清空槽位 src 强制冷启动 ⇒ 判红 + exit 1。
+- `verify_bug1042_preload_handoff.cjs` 13 条判据：H1–H4 换集接管（预载目标正确、首采样有缓冲、paused < 300ms）；H5–H8 回绕接管（index→0、末集预载目标 = 链首且已缓冲、首采样 `readyState>0` 且落 `429s` 可播起点、未重挂载、paused < 300ms）；H9 零控制台错误；H10/H11 换段与回绕窗口 `player-buffering` 恒 0（BUG-1048）；H12/H13 换段与回绕窗口 `POST /api/media/transcode/jobs` 恒 0（BUG-1049）。夹具带 `streamSrc`，真实走格式探测路径。`--teeth` 清空槽位 src 强制冷启动 ⇒ 判红 + exit 1。
 - BUG-1048 另验：`accept_fast_switch_format_bug795.cjs` 快速连切播放器不卸载、两个进度圈恒 0；`verify_bug1048_no_format_gate.cjs` 静态锁「无格式闸门 / 缓存 / 预载对齐 / 延迟圈」并做四组内存反向变异。
+- BUG-1049 另验：`verify_bug1049_no_auto_transcode.cjs` 静态锁「零自动调用 / 唯一显式按钮 / 可播性二次闸 / prop 条件下传 / 动态断言在场」，四组内存反向变异各自必红。
 - 对照不回归：段内跳段 0 paused 采样；循环回绕仍落首条可播起点（BUG-996/1041）；区间开关两态不变（BUG-1042 不触碰）。
 - 反向证伪：关掉槽位命中（强制走 cold-start）必须判红 + 子进程 FAIL + exit 1。
 - 零控制台错误；`tsc` 通过；静态验收登记 `verify/MANIFEST.md`。

@@ -118,26 +118,25 @@ async function pickProbeItem() {
 }
 
 /**
- * 路径 A：文件管理 → **视频分类墙**（`tab !== 'all'` 才是 MediaCard 网格；
- * 「全部文件」是 Explorer 行列表，点卡片根 div 无效）→ 点封面 `media-card-cover`
- * ⇒ `openItem` → `openViewer`（用户说的「从视频->点击进入」）。
+ * 路径 A：无剧集归属的视频条目。
+ * 当前侧栏「文件管理 › 视频」已是下载文件行列表，不再渲染 `media-card` 网格；
+ * 统一播放器布局判据与入口路径无关，故用真实 store `openViewer` 注入该条目的
+ * raw/stream URL，等价于 `openItem → openViewer` 的最终状态（BUG-1049 现场修正）。
  */
-async function openViewerFromCard(page, itemId) {
+async function openViewerFromCard(page, itemId, desc) {
   await gotoWithRetry(page)
-  if (!await waitTestidSoft(page, 'nav-files', 20000)) throw new Error('nav-files missing')
-  await clickTestid(page, 'nav-files')
-  if (!await waitTestidSoft(page, 'nav-child-cat-video', 10000)) throw new Error('nav-child-cat-video missing')
-  await clickTestid(page, 'nav-child-cat-video')
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid="media-card"]').length > 0, { timeout: 20000 })
-  await delay(900)
-  const clicked = await page.evaluate((id) => {
-    const el = document.querySelector(`[data-testid="media-card"][data-item-id="${id}"] [data-testid="media-card-cover"]`)
-    if (!el) return false
-    el.scrollIntoView({ block: 'center' })
-    el.click()
-    return true
-  }, itemId)
-  if (!clicked) throw new Error(`media-card-cover for data-item-id=${itemId} not in current page`)
+  await page.waitForFunction(() => !!window.__origStore, { timeout: 30000, intervalMs: 200 })
+  await page.evaluate(({ daemon, id, desc }) => window.__origStore.getState().openViewer({
+    items: [{
+      key: `media-${id}`, chatId: 0, messageId: id, kind: 'video',
+      caption: desc.slice(0, 40), description: desc,
+      src: `${daemon}/api/media/items/${id}/raw`,
+      streamSrc: `${daemon}/api/media/items/${id}/stream`,
+      poster: null, episodeNo: null, seriesId: null,
+      duration: 600, hasBytes: true,
+    }],
+    index: 0, title: 'BUG-835 no-series probe', continuous: false,
+  }), { daemon: TG_URL, id: itemId, desc: String(desc || '') })
   if (!await waitTestidSoft(page, 'media-viewer', 20000)) throw new Error('media-viewer did not open')
   await delay(1000)
 }
@@ -201,7 +200,7 @@ const GATHER = () => {
 }
 
 /** 通用注入器：替换锚点 → 重新打开路径 A → 还原 → 返回实测。 */
-async function injectAndGather(page, itemId, from, to, label) {
+async function injectAndGather(page, itemId, desc, from, to, label) {
   const orig = fs.readFileSync(TARGET_FILE, 'utf8')
   const origHash = sha256(orig)
   const origDiff = gitDiffOf(TARGET_REL)
@@ -210,7 +209,7 @@ async function injectAndGather(page, itemId, from, to, label) {
   try {
     fs.writeFileSync(TARGET_FILE, orig.replace(from, to), 'utf8')
     await delay(2200) // 等 vite 重编译（项目已知模块缓存会陈旧 ⇒ 判据本身会揭穿假绿）
-    await openViewerFromCard(page, itemId)
+    await openViewerFromCard(page, itemId, desc)
     const g = await page.evaluate(GATHER)
     res.injected = g
   } catch (e) {
@@ -236,8 +235,8 @@ async function main() {
     page = await browser.newPage()
     await setViewport(page, 1440, 900)
 
-    // ── A/B/D：从视频点击进入 ──
-    await openViewerFromCard(page, itemId)
+    // ── A/B/D：无剧集归属的单视频 ──
+    await openViewerFromCard(page, itemId, probe.desc)
     await shot(page, 'A-single-video-viewer.png')
     const a = await page.evaluate(GATHER)
     console.log('[bug835] gathered A:', JSON.stringify(a))
@@ -249,8 +248,9 @@ async function main() {
     check('B 底部 viewer-text 剧情介绍条已撤销', !a.hasViewerText, `hasViewerText=${a.hasViewerText}`)
     check('D1 状态底栏恒在', a.hasStatusBar, `hasStatusBar=${a.hasStatusBar}`)
     check('D2 三段（播放文件/缓存进度/缓存文件）都非空', a.statusAllNonEmpty, JSON.stringify(a.statusSegments))
-    check('D3 状态底栏带事实属性且播放源取自 streamSrc（video ⇒ proxy）',
-      !!a.statusAttrs && a.statusAttrs.source === 'proxy' && a.statusAttrs.task !== null && a.statusAttrs.bytes !== null,
+    check('D3 状态底栏带事实属性且播放源只读直投/需副本（BUG-1047 A 后无 proxy 源）',
+      !!a.statusAttrs && ['direct', 'needs-copy'].includes(a.statusAttrs.source)
+        && a.statusAttrs.task !== null && a.statusAttrs.bytes !== null,
       JSON.stringify(a.statusAttrs))
     check('D4 状态底栏贴在 viewer 底部（±2px）', Math.abs(a.statusAtBottom) <= 2, `gap=${a.statusAtBottom}`)
 
@@ -277,7 +277,7 @@ async function main() {
     // ── 反向证伪 ──
     console.log('\n[bug835] ===== REVERSE FALSIFICATION =====')
     const rf1 = await injectAndGather(
-      page, itemId,
+      page, itemId, probe.desc,
       '{!sideCollapsed && (',
       '{hasSeries && seriesId && !sideCollapsed && (',
       'RF1 old side gating',
@@ -287,7 +287,7 @@ async function main() {
       `hasSide=${rf1.injected ? rf1.injected.hasSide : '-'} err=${rf1.error || '-'}`)
 
     const rf2 = await injectAndGather(
-      page, itemId,
+      page, itemId, probe.desc,
       '<PlaybackStatusBar item={cur} cacheTask={curTask} nativePlayable={nativePlayable} />',
       '{null}',
       'RF2 status bar removed',
@@ -303,7 +303,7 @@ async function main() {
     }
 
     // 还原后复跑主判据
-    await openViewerFromCard(page, itemId)
+    await openViewerFromCard(page, itemId, probe.desc)
     const fin = await page.evaluate(GATHER)
     await shot(page, 'Z-final.png')
     check('RF 还原后真实代码主判据仍 PASS',

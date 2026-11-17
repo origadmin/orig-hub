@@ -29,6 +29,7 @@
 退出码 0 = 全部通过；1 = 有断言未过（含反向证伪未验牙）。
 """
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[2]
 MEDIA_RS = ROOT / "download-engine" / "crates" / "orig-media" / "src" / "media.rs"
@@ -77,10 +78,13 @@ def detect(txt) -> set[str]:
     if "setActiveSrc(compat)" in vp:
         bad.add("A4-auto-switch-still-live")
 
-    # A5 手动出口接线
+    # A5 手动出口接线；BUG-1049 后必须再过 nativePlayable 二次闸。
     if "createTranscodeJob" not in mv or "needPlayableCopy" not in mv:
         bad.add("A5-manual-exit-not-wired")
-    if "onNeedPlayableCopy={cur.mediaItemId != null ? needPlayableCopy : undefined}" not in mv:
+    if not re.search(
+        r"onNeedPlayableCopy=\{\s*cur\.mediaItemId != null && nativePlayable === false \? needPlayableCopy : undefined\s*\}",
+        mv,
+    ):
         bad.add("A5-manual-exit-not-passed")
 
     # A6 底栏不谎称。只看代码行（去掉 // 注释）——修正说明里允许提到旧词。
