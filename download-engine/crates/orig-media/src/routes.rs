@@ -17132,6 +17132,10 @@ mod tests {
             content_type: "main".into(),
             cache_status: "cached".into(),
             has_watermark: false,
+            // BUG-1043：夹具显式带投递形态三列。
+            delivery_state: crate::media::derive_delivery_status(true, false).0.into(),
+            transcode_state: crate::media::derive_delivery_status(true, false).1.into(),
+            needs_transcode: crate::media::derive_delivery_status(true, false).2,
             bytes_presence: crate::cache::BytesPresence::Present,
         };
         // 有本地字节 → 本地。

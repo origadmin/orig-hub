@@ -1,4 +1,5 @@
 import type { MediaEpisode } from '../../api/media'
+import { deliveryStateWord } from '../../api/media'
 import type { TgCacheTask } from '../../types'
 import { resolveCacheStatus, cacheStatusWord } from '../../lib/cacheStatus'
 import { useTranslation } from '../../i18n'
@@ -306,11 +307,16 @@ export function EpisodePlayStateDot(props: {
   const cacheStatus = resolveCacheStatus(ep, csRef ? (cacheTasks[csRef] ?? null) : null)
   const cacheWord = cacheStatusWord(cacheStatus, t)
   /**
+   * BUG-1043：投递形态是**次级事实**，只在 `title` 里补一句，不改灯色、不进 `data-state`。
+   * 后端字段缺席的老数据不显示（绝不前端现拼 —— BUG-845 单一真源）。
+   */
+  const deliveryWord = deliveryStateWord(ep.deliveryState)
+  /**
    * BUG-533：同一属性不得两处输出。BUG-979 之前 `caching` 的词是「缓存中」，与
    * 「已缓存」不撞；现在两条判定合流（有字节即已缓存），二者会拼成
    * 「已缓存 · 已缓存」—— 读起来像强调，实际是重复。按内容去重，保留首次出现。
    */
-  const title = [...new Set([hint.word, cacheWord, hint.detail].filter(Boolean))].join(' · ')
+  const title = [...new Set([hint.word, cacheWord, hint.detail, deliveryWord].filter(Boolean))].join(' · ')
   const dot = `h-2 w-2 shrink-0 rounded-full ${tone.dot}`
   const common = {
     title,
@@ -318,6 +324,8 @@ export function EpisodePlayStateDot(props: {
     'data-state': hint.state,
     'data-cached': cached,
     'data-cache-status': cacheStatus,
+    'data-delivery-state': ep.deliveryState ?? '',
+    'data-transcode-state': ep.transcodeState ?? '',
   }
   const body = withLabel ? (
     <>
@@ -330,6 +338,18 @@ export function EpisodePlayStateDot(props: {
   ) : (
     <span className={dot} />
   )
+  /**
+   * BUG-1043：次级投递文案与灯并排，详情（只有圆点）与播放页列表（带词）都能看到。
+   * 它不是第二颗灯：固定弱化色，不参与 `data-state`、不锁播放器。
+   */
+  const delivery = deliveryWord ? (
+    <span
+      className="whitespace-nowrap text-[10px] opacity-55"
+      data-testid="episode-delivery-state"
+    >
+      · {deliveryWord}
+    </span>
+  ) : null
   /* BUG-790：状态词与圆点共用同一份 tone（上面注释的意图此前只落在 detail 副信息上，
      词本身继承父级灰色 ⇒ 六档读起来一个样）。现在「● 词」同色，任何一档都能一眼判读。 */
   const wrap = `inline-flex items-center gap-1 ${withLabel ? `text-[11px] ${tone.text}` : ''} ${className ?? ''}`
@@ -337,6 +357,7 @@ export function EpisodePlayStateDot(props: {
     return (
       <span className={wrap} {...common} data-testid="episode-play-state">
         {body}
+        {delivery}
       </span>
     )
   return (
@@ -346,6 +367,7 @@ export function EpisodePlayStateDot(props: {
       data-testid={`episode-list-play-state-${itemId ?? ep.itemId}`}
     >
       {body}
+      {delivery}
     </span>
   )
 }

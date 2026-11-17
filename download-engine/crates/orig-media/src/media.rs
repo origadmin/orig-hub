@@ -2512,6 +2512,13 @@ pub struct MediaItem {
     /// 缓存状态（BUG-845 读路径一处派生）：uncached（无字节）/ cached（已落盘可本地播）。
     /// 完整 5 态（含 queued/caching/failed 的实时任务态）由缓存写路径回填，属后续增量。
     pub cache_status: String,
+    /// BUG-1043：投递态（`raw`/`proxy`/`unavailable`；手动转码诊断另有 `part`/`live`）。
+    /// 与 `cache_status`（字节态）正交，禁止把非 `proxy` 重新包装成播放门控（BUG-979/980）。
+    pub delivery_state: String,
+    /// BUG-1043：转码态（`none`/`running`/`done`/`failed`）。
+    pub transcode_state: String,
+    /// BUG-1043：是否需 ffmpeg 才能播，派生判据、不参与门控。
+    pub needs_transcode: bool,
     /// 是否带水印（2026-11-06 新需求：入库冲突对比维度之一）。0 = 未标记；1 = 带水印。
     /// ffprobe 难直接判水印，先作人工标记位 + 可选引擎启发式回填。
     pub has_watermark: bool,
@@ -2816,6 +2823,13 @@ pub struct EpisodeView {
     /// `derive_cache_status()`，前端状态灯与状态栏只读本字段。
     #[serde(rename = "cacheStatus")]
     pub cache_status: String,
+    /// BUG-1043：投递态 / 转码态 / 是否需转码；与缓存字节态正交，不参与门控。
+    #[serde(rename = "deliveryState", default)]
+    pub delivery_state: String,
+    #[serde(rename = "transcodeState", default)]
+    pub transcode_state: String,
+    #[serde(rename = "needsTranscode", default)]
+    pub needs_transcode: bool,
     /// 该集主条目**自己的相册批次键**（`media_item.album_group`；NULL = 无批次信息）。
     ///
     /// BUG-060 ③：前端要靠它把「同批发布的图片」认到**这个视频**头上 ——
@@ -3639,22 +3653,42 @@ pub struct ItemQuery {
 
 // ────────────────────────────── 行映射 ──────────────────────────────
 
-/// 缓存状态**唯一派生点**（BUG-845；设计 `docs/design/content-type-and-cache-status.md` §2.3）。
+/// 缓存状态**唯一派生点**（BUG-845；BUG-1043 勘误；设计
+/// `docs/design/architecture/cache-delivery-status-evaluation.md` §3）。
 ///
-/// 真源是 `file_path`（字节存在）与转码代理落盘（`stream_ready`），本函数只做投影。
+/// 真源只有「源字节在不在盘」。投递形态（完整静态代理 / part / live / 无字节）
+/// 与转码进度是**另外两个正交字段**，由 `derive_delivery_status()` 派生。
 /// 列表出口与剧集视图出口都必须调它，禁止第二份拼装 —— 旧实现的病症正是
 /// 「一个字段两个答案」：前端拿 `cacheTasks` 现拼 6 档，后端只认 `file_path`，
 /// 播完仍显示「待缓存」。
 ///
-/// `queued` / `failed` 是 `cache_task.status` 的实时态，由写路径回填或在前端
-/// `resolveCacheStatus()` 一处合并；这里只回答**后端此刻可证的**三态。
-pub fn derive_cache_status(has_bytes: bool, stream_ready: bool) -> &'static str {
-    if has_bytes {
-        // 有源字节但 faststart 代理未落盘 = 引擎仍在预烤，归「缓存中」而非「已缓存」
-        //（BUG-783：有字节 ≠ 放得动）。
-        return if stream_ready { "cached" } else { "caching" };
+/// `queued` / `caching` / `failed` 是 `cache_task.status` 的实时态，由写路径回填或在前端
+/// `resolveCacheStatus()` 一处合并；这里只回答**后端此刻可证的**两态。
+/// BUG-1043 / BUG-979 勘误：**缓存状态只说字节事实**。
+///
+/// 有源字节就是 `cached`；代理在不在、ffmpeg 转没转，是正交的投递态
+/// （`derive_delivery_status`）与转码态，不能再压进这一个词。旧实现把
+/// 「有字节、完整静态代理未落盘」写成 `caching`，用户看到「缓存中」却没有任何
+/// 后台推进者（预烤已下线），同时又有 ffmpeg 在按需转码 —— 两个事实互相打架。
+///
+/// `stream_ready` 保留在签名里只为兼容调用点，**不参与缓存主状态**；
+/// 它只进投递态派生。把「非 proxy」重新接回这里 ⇒ BUG-1043 反向证伪必红。
+pub fn derive_cache_status(has_bytes: bool, _stream_ready: bool) -> &'static str {
+    if has_bytes { "cached" } else { "uncached" }
+}
+
+/// BUG-1043 投递/转码态**唯一派生点**：与缓存字节态正交，不参与播放门控。
+/// 后端此刻能证的事实只有「源字节在不在」与「完整静态代理在不在」；
+/// `part`/`live`/`running` 属手动转码期与 `/api/media/transcode/active` 诊断态，
+/// 不在这里猜测（猜了就会把「有字节即可播」谎报成失败，BUG-979/980）。
+pub fn derive_delivery_status(has_bytes: bool, proxy_ready: bool) -> (&'static str, &'static str, bool) {
+    if !has_bytes {
+        ("unavailable", "none", false)
+    } else if proxy_ready {
+        ("proxy", "done", false)
+    } else {
+        ("raw", "none", false)
     }
-    "uncached"
 }
 
 fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
@@ -3695,6 +3729,9 @@ fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
         // queued/caching/failed 的实时任务态由缓存写路径回填 cache_status 列，属后续增量，
         // 不在列表查询里 JOIN cache_task（该表无 item_id，按 chat/group 聚合）。
         cache_status: derive_cache_status(file_path.is_some(), true).to_string(),
+        delivery_state: derive_delivery_status(file_path.is_some(), false).0.to_string(),
+        transcode_state: derive_delivery_status(file_path.is_some(), false).1.to_string(),
+        needs_transcode: derive_delivery_status(file_path.is_some(), false).2,
         // 占位值：**必须由调用方** `attach_bytes_presence()` 覆盖。
         // 这里填 `Missing` 而不是 `Unknown` —— `Unknown` 的语义是「stat 失败、别动状态」，
         // 用它当初始值会让「忘了探测」看起来像一次合法判定。填 `Missing` 则方向保守：
@@ -5405,6 +5442,23 @@ impl Store {
                     stream_ready,
                 )
                 .to_string(),
+                delivery_state: derive_delivery_status(
+                    presence == BytesPresence::Present,
+                    stream_ready,
+                )
+                .0
+                .to_string(),
+                transcode_state: derive_delivery_status(
+                    presence == BytesPresence::Present,
+                    stream_ready,
+                )
+                .1
+                .to_string(),
+                needs_transcode: derive_delivery_status(
+                    presence == BytesPresence::Present,
+                    stream_ready,
+                )
+                .2,
                 // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。
                 file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
             });
@@ -11651,6 +11705,36 @@ pub fn top_level_dirs(root: &Path) -> Vec<(PathBuf, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-1043：投递态/转码态与字节态正交，且**绝不参与缓存主状态门控**。
+    /// 反向证伪：把 `derive_delivery_status` 改成「非 proxy ⇒ failed」或直接删掉
+    /// `cacheStatus` 的独立派生，本测必红。
+    #[test]
+    fn derive_delivery_status_is_orthogonal_to_cache_status_bug1043() {
+        // 无字节：唯一不可用态，且没有转码可谈。
+        assert_eq!(
+            derive_delivery_status(false, false),
+            ("unavailable", "none", false)
+        );
+        assert_eq!(derive_cache_status(false, false), "uncached");
+
+        // 有字节、无完整静态代理：主状态仍必须是「已缓存」（BUG-979/980），
+        // 投递态只能诚实说 raw —— 不能因为没代理就谎报 failed / 加播放门控。
+        assert_eq!(derive_delivery_status(true, false), ("raw", "none", false));
+        assert_eq!(derive_cache_status(true, false), "cached");
+        assert_eq!(derive_cache_status(true, true), "cached");
+
+        // 完整静态代理落盘：已转码，可拖动；needsTranscode 恒 false。
+        assert_eq!(derive_delivery_status(true, true), ("proxy", "done", false));
+        assert_eq!(derive_cache_status(true, true), "cached");
+
+        // 三种投递态下缓存主状态一致 —— 这正是「一个词吞掉两个事实」的修复点。
+        for proxy in [false, true] {
+            let (delivery, _, _) = derive_delivery_status(true, proxy);
+            assert!(matches!(delivery, "raw" | "proxy"));
+            assert_eq!(derive_cache_status(true, true), "cached");
+        }
+    }
 
     fn tmp_db(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("orig_tg_media_{}_{name}", std::process::id()));
@@ -18161,6 +18245,10 @@ mod tests {
             content_type: "main".into(),
             cache_status: derive_cache_status(path.is_some(), true).into(),
             has_watermark: false,
+            // BUG-1043：夹具也要带投递形态三列，与 `media_item_from_row` 同口径。
+            delivery_state: derive_delivery_status(path.is_some(), false).0.into(),
+            transcode_state: derive_delivery_status(path.is_some(), false).1.into(),
+            needs_transcode: derive_delivery_status(path.is_some(), false).2,
             // 构造时的占位值（见 `media_item_from_row` 的注释）
             bytes_presence: BytesPresence::Missing,
         }

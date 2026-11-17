@@ -62,11 +62,33 @@ export function contentTypeLabelKey(ct?: string | null): string {
 /**
  * 缓存状态 —— 后端 `derive_cache_status()` **一处派生**的单一字段（BUG-845）。
  *
- * `cached`（字节在且可直放）/ `queued`（已排队）/ `caching`（正在下）/
- * `failed`（失败或中断）/ `uncached`（尚未入队）。
+ * 这里只回答「字节在不在 / 任务走到哪」，**不回答能不能直放**（BUG-1043）：
+ * `cached` = 字节已在盘；投递形态与转码进度读 `deliveryState` / `transcodeState`。
  * 前端不得再从 `cacheTasks` 现拼状态；任务记录只用于进度文案。
  */
 export type CacheStatus = 'cached' | 'queued' | 'caching' | 'failed' | 'uncached'
+
+/**
+ * 投递态（BUG-1043）—— 后端 `derive_delivery_status()` 一处派生的只读事实。
+ *
+ * 播放会话只允许 `raw`（源直投）/ `proxy`（完整静态代理）/ `unavailable`（无字节）；
+ * `part` / `live` 只出现在手动转码期与服务端诊断，不参与播放门控（BUG-979/980）。
+ */
+export type DeliveryState = 'raw' | 'proxy' | 'part' | 'live' | 'unavailable'
+/** 转码态（BUG-1043）：与字节态正交，`running` 不表示不能播。 */
+export type TranscodeState = 'none' | 'running' | 'done' | 'failed'
+
+/** 投递态 → 界面次级文案（唯一映射；不参与任何门控）。 */
+export function deliveryStateWord(st?: DeliveryState | null): string {
+  switch (st) {
+    case 'proxy': return '已转码'
+    case 'part': return '边转边播'
+    case 'live': return '实时转码'
+    case 'unavailable': return '不可用'
+    case 'raw': return '可直放'
+    default: return ''
+  }
+}
 
 /**
  * 内容类型 → i18n 键。**存的是键，不是文案** —— 双语应用里硬编码中文会让英文界面
@@ -183,6 +205,12 @@ export interface MediaItem {
   contentType?: ContentType | null
   /** 缓存状态单一真源（后端派生落列，BUG-845）；老后端缺省 = 字段不可用，走 last-known 兜底。 */
   cacheStatus?: CacheStatus | null
+  /** BUG-1043：投递形态（只读），后端单一派生；主状态 `cacheStatus` 不随它改变。 */
+  deliveryState?: DeliveryState | null
+  /** BUG-1043：转码进度（只读），`running` 只说明后台在烤制，不是播放闸门。 */
+  transcodeState?: TranscodeState | null
+  /** BUG-1043：派生判据，仅供「生成可播放副本」出口提示，不影响 `<video>`。 */
+  needsTranscode?: boolean
   addedAt: number
   tags: MediaTag[]
   seriesId?: number | null
@@ -310,12 +338,11 @@ export interface MediaEpisode {
    */
   hasBytes?: boolean | null
   /**
-   * ★ BUG-783：这一集**此刻就能直放**吗 —— 转码代理（faststart 静态文件）已落盘。
+   * BUG-783 → BUG-1043 勘误：这一集的**完整静态代理（faststart 文件）**是否已落盘。
    *
-   * 与 `hasBytes` 是两个问题：`hasBytes` 只回答「源文件在不在盘」。实测源 MP4 的
-   * `moov` 在文件尾部（未 faststart），浏览器要几乎整段下完才出第一帧 —— 那正是
-   * 用户报的「标着已缓存却一直转圈」。用户裁定「只有可以直接流畅播放的这才叫已缓存」，
-   * 所以状态灯的「已缓存」取本字段，不取 `hasBytes`。
+   * 它**不是**「此刻能不能播」：BUG-979/980 实测 `part` / `live` 一样能出画、能拖动，
+   * 有字节即可播。本字段只用于 `deliveryState=proxy` 的派生与次级文案，
+   * 不得当播放闸门、不得再把「待优化」渲染成主状态。
    *
    * 老后端不下发（`undefined`）时按「就绪」处理，保持既有行为不变。
    */
@@ -329,6 +356,12 @@ export interface MediaEpisode {
   contentType?: ContentType | null
   /** 缓存状态单一真源（BUG-845）；`episodePlayState` 只消费本字段。 */
   cacheStatus?: CacheStatus | null
+  /** BUG-1043：投递形态，与 `cacheStatus` 正交；后端单一派生，前端只读展示。 */
+  deliveryState?: DeliveryState | null
+  /** BUG-1043：转码进度；`running` 不降级主状态、不锁 `<video>`。 */
+  transcodeState?: TranscodeState | null
+  /** BUG-1043：派生判据，仅供可行动出口提示，不参与播放门控。 */
+  needsTranscode?: boolean
   /**
    * 这一集是否仍有可重取/可切的 TG 来源（BUG-261 下发步）。
    * 主条目 `source === 'tg'` 且 ref 非空，或任一备用源如此 ⇒ true。
