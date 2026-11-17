@@ -442,7 +442,6 @@
 | 媒体库 | `viewer-status-cache` | components/media/PlaybackStatusBar.tsx:101 | 待验 |  |
 | 媒体库 | `viewer-status-file` | components/media/PlaybackStatusBar.tsx:80 | 待验 |  |
 | 媒体库 | `viewer-status-progress` | components/media/PlaybackStatusBar.tsx:97 | 待验 |  |
-| 媒体库 | `viewer-stream-preparing` | components/MediaViewer.tsx:967 | 待验 |  |
 | 媒体库 | `viewer-tab-info` | components/MediaViewer.tsx:1124 | 待验 |  |
 | 媒体库 | `viewer-tab-list` | components/MediaViewer.tsx:1110 | 待验 |  |
 | 媒体库 | `viewer-title` | components/MediaViewer.tsx:781 | 待验 |  |

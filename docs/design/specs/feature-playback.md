@@ -25,6 +25,10 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 > 该说法来自 BUG-951 对**在线流首帧计时**的实测，与本机编码解码能力是两回事。
 > 因此「TG 缺兼容转码流」**不是**缺陷，BUG-434「TG 不填 `streamSrc`」仍是正确裁定。
 > 本规格处理**投递形态差异导致的误判**；编码是否可直解一律读 `directPlayable`。
+> **2026-11-18 BUG-1048 收敛**：`directPlayable` 的取得只允许作为**后台非阻塞修正**——
+> 格式结论按 item id 缓存，播放器跨段恒挂载、A/B 槽不因探测卸载；`/format` 在途请求
+> 可取消但不能挡挂载。预载 URL 按下一站实际首次选源派生（默认 `/raw`，仅 `false`
+> 走 `streamSrc`），进度圈统一延迟 300ms，避免把热槽接管的瞬时 `waiting` 显示成卡顿。
 
 ## 0. 元数据
 

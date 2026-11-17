@@ -512,18 +512,40 @@ export interface ItemFormat {
 }
 
 /**
+ * BUG-1048：格式结论的**进程内缓存**。详情页批量探测（BUG-981）已经把整部剧的
+ * `format_json` 回填到引擎；这里缓存响应，播放页切段时可直接同步读到
+ * `directPlayable`，不必把播放器卸下来等一次 HTTP。
+ *
+ * 只缓存 `available:true` 的结论：取不到 ≠ 解不动（BUG-866/886/1047），失败留空，
+ * 下一次仍可重试。key 用 media item id，与引擎 `format_json` 的存储键一致。
+ */
+const itemFormatCache = new Map<number, ItemFormat>()
+
+/** BUG-1048：同步读取已知格式；`undefined` = 尚未探测，调用方按默认可直投处理。 */
+export function peekItemFormat(itemId: number | null | undefined): ItemFormat | undefined {
+  return itemId == null ? undefined : itemFormatCache.get(itemId)
+}
+
+/**
  * 拉取条目的视频格式摘要（引擎侧 ffprobe 采集 + 缓存；ffprobe 缺失降级 available:false）。
  *
  * BUG-795 复报：可选的 `signal` 让播放页在切集 / 卸载时**真取消**在途请求。
  * `request` 把 `init` 原样透给 `fetch`，`fetchWithNetRetry` 认得 AbortError 且不重试
  * （`isAbortError`）——取消不会被误当成「服务不可达」再退避 6.2s。
  * 批量探测调用方（`SeriesDetail`）不传 signal，行为不变。
+ *
+ * BUG-1048：命中缓存直接返回，不再发网络请求；写缓存后由调用方触发一次重渲染，
+ * 使选源/预载读取到新结论，但绝不把播放器从 DOM 上摘掉。
  */
 export async function fetchItemFormat(itemId: number, signal?: AbortSignal): Promise<ItemFormat> {
-  return request<ItemFormat>(
+  const cached = itemFormatCache.get(itemId)
+  if (cached) return cached
+  const f = await request<ItemFormat>(
     `/api/media/items/${itemId}/format`,
     signal ? { signal } : undefined,
   )
+  if (f.available) itemFormatCache.set(itemId, f)
+  return f
 }
 
 /**

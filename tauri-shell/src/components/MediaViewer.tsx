@@ -7,7 +7,7 @@ import { setPosterExtractionPaused } from '../lib/poster'
 import { episodeRecacheCandidates, recacheFromSource } from '../lib/mediaSources'
 import { openPathInSystem } from '../lib/reveal'
 import { cn } from '../lib/utils'
-import { VideoPlayer, streamUrlAtRate } from './media/VideoPlayer'
+import { VideoPlayer } from './media/VideoPlayer'
 import { useStreamReadiness } from './media/useStreamReadiness'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
@@ -17,13 +17,11 @@ import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
 import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../api/transcode'
 import { useStore } from '../store/useStore'
-import { computePlayedSegments, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
-import type { ItemFormat } from '../api/media'
+import { computePlayedSegments, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, peekItemFormat, probeMediaStream } from '../api/media'
+import type { MediaEpisode } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
-import { currentPlaybackRate } from '../hooks/usePlayerSettings'
 import type { ViewerItem } from '../types'
-import type { MediaEpisode } from '../api/media'
 
 /**
  * 内容的**使用方式**（不是类型别名 —— 它决定播放组如何分流）。
@@ -476,49 +474,35 @@ export function MediaViewer(props: {
   }, [hidden])
 
   /**
-   * 2026-11-07：播放前探测当前集 ffprobe 格式，用于判定 `nativePlayable`（浏览器能否原生直解）。
-   * 仅媒体库视频条目需要（有 `streamSrc`）；TG 直流条目无本地字节、无转码概念，不计。
-   * 2026-11-10 判据翻转：取不到 ffprobe 也算「可试直投」（`isBrowserNativePlayable` 改为
-   * 反向黑名单 + 默认可试），解不动由 `zeroFrameVerdict` / `error → compatSrc` 兜底。
-   * `fmt` 在挂载 `<VideoPlayer>` 前必须已定，避免挂载后换源闪烁。
+   * BUG-1048：格式探测是**非阻塞修正**，不是播放器挂载闸门。
    *
-   * ★ BUG-795 复报（2026-11-13「几个视频之间快速切换跳转，卡死然后一直转圈」）：
-   * 结论必须按**当前集**键控，且探测本身要能真取消 + 有界等待。
-   * 原实现是单个 `useState`：`needsFormat` 恒为 true 的切集路径上不会先把 `fmt` 置回
-   * `undefined`，新集 ffprobe 回来之前渲染层仍拿**上一集**格式算 `nativePlayable`；
-   * 而 `<VideoPlayer key={String(cur.key)}>` 在挂载瞬间把 `streamFirst` /
-   * `activeSrcAtMountRef` 固化（`VideoPlayer.tsx` 选源段）。快速切换于是用错集的判定选源：
-   * 解不动的集被直投 `/raw`，等 `zeroFrameVerdict` 的零帧预算也出不来帧 ⇒ 画面卡死 +
-   * 一直转圈。切得越快，残留窗口越长、越容易复现。
+   * BUG-795 修的是「切集时拿上一集结论选源」：结论必须按 item id 键控，
+   * 新集未探到时按「取不到 = 默认可试直投」处理（BUG-866/886/1047）。
+   * 但旧实现把这个结论同时当成了挂载条件 `(!needsFormat || fmt !== undefined)`，
+   * 于是每次切段都先卸载 <VideoPlayer>、销毁 A/B 双槽缓冲，等 `/format` 回来
+   * 再冷启动 —— 用户看到的就是「跳下一段出现读取进度圈」。
    *
-   * 修法与 `useStreamReadiness` 的 `KeyedState` 同一形态：状态带 `key`，键不匹配即视为
-   * 「尚未探测」，键取 `cur.key`（正是 `<VideoPlayer>` 的 remount 键，两者恒对齐）。
-   * 切集 / 卸载用 `AbortController` 真取消在途请求，`FORMAT_PROBE_TIMEOUT_MS` 兜底
-   * 避免 `/format` 挂住把播放器永久压在 preparing。超时 / 失败 = 取不到 ⇒ `null`
-   * ⇒ 按默认直投试，解不动仍由既有兜底回落，不伪造状态（BUG-866 / BUG-886 同一判据）。
+   * 现在：`fmt` 从进程内缓存同步读，切段不改变挂载；在途请求仍真取消且有界，
+   * 只是结果回来后重渲染一次，让选源/预载读新结论。详情页批量探测（BUG-981）
+   * 已把整部剧写进同一缓存，所以正常切段时这里是同步命中，零等待。
    */
   const needsFormat = Boolean(cur?.kind === 'video' && cur?.streamSrc && mode === 'play')
-  const fmtKey = cur ? String(cur.key) : ''
-  const [fmtEntry, setFmtEntry] = useState<{
-    key: string
-    value: ItemFormat | null | undefined
-  }>({ key: '', value: undefined })
-  /** 键不匹配 = 上一集的结论，绝不跨集复用；切集瞬间即为 `undefined`。 */
-  const fmt = needsFormat && fmtEntry.key === fmtKey ? fmtEntry.value : undefined
+  const fmtId = needsFormat && cur ? Number(cur.messageId) : null
+  const [formatProbeEpoch, setFormatProbeEpoch] = useState(0)
+  const fmt = fmtId != null ? peekItemFormat(fmtId) : undefined
   useEffect(() => {
-    if (!needsFormat || !cur) return
-    const key = String(cur.key)
-    setFmtEntry({ key, value: undefined })
+    if (fmtId == null) return
+    if (peekItemFormat(fmtId)) return
     let alive = true
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), FORMAT_PROBE_TIMEOUT_MS)
-    void fetchItemFormat(Number(cur.messageId), controller.signal)
-      .then((f) => {
-        if (alive) setFmtEntry({ key, value: f })
+    void fetchItemFormat(fmtId, controller.signal)
+      .then(() => {
+        if (alive) setFormatProbeEpoch((n) => n + 1)
       })
       .catch(() => {
         // 取不到（含超时 abort / 切集取消）＝ 默认可试直投；切集取消时 alive 已 false，不写。
-        if (alive) setFmtEntry({ key, value: null })
+        if (alive) setFormatProbeEpoch((n) => n + 1)
       })
       .finally(() => window.clearTimeout(timer))
     return () => {
@@ -526,7 +510,7 @@ export function MediaViewer(props: {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [needsFormat, cur?.key, cur?.messageId, cur?.streamSrc, mode])
+  }, [fmtId])
   const nativePlayable = useMemo(() => isBrowserNativePlayable(fmt), [fmt])
 
   /**
@@ -634,13 +618,12 @@ export function MediaViewer(props: {
     : null
 
   /**
-   * BUG-488：预载地址 = 播放器**此刻**真正会请求的那条 URL。
+   * BUG-1048：预载地址必须与 `VideoPlayer` 的实际选源逐条对齐。
    *
-   * 规则必须与 `VideoPlayer` 的选源逻辑逐条对齐，否则预载的是另一条流：
-   *   stream-first：有 `streamSrc` ⇒ 播转码流（`src` 只是兜底）；
-   *   非 1x ⇒ 换成 `?speed=N` 的 FRC 变体。
-   * 倍速读 `currentPlaybackRate()`（非 hook）：hook 实例之间不同步，
-   * 在这里拿到的会是挂载那一刻的旧值。
+   * BUG-1047 A 后默认直投 `/raw`，只有后端 `directPlayable === false` 的条目
+   * 才从兼容流 `/stream` 起步；旧公式「有 streamSrc 就预热 /stream」会让
+   * A/B 槽预热了错误 URL，切段时槽位不命中、readyState 掉回 0，正是用户
+   * 看到的读取进度圈。倍速已由 `<video>` 原生承担，不再派生 `?speed=N`。
    */
   /**
    * BUG-1042 回绕预载：末集没有 `autoNext`，但循环开启时下一站就是**链首**。
@@ -652,17 +635,27 @@ export function MediaViewer(props: {
     return posInGroup === playChain.length - 1 ? playChain[0] : null
   }, [autoNext, loopMode, playChain, posInGroup])
 
+  /** BUG-1048：下一站的格式先于切段探明；命中缓存时零请求、零等待。 */
+  useEffect(() => {
+    if (preloadTarget?.kind !== 'video' || preloadTarget.messageId == null) return
+    if (!preloadTarget.streamSrc) return
+    const id = Number(preloadTarget.messageId)
+    if (id === fmtId || peekItemFormat(id)) return
+    const controller = new AbortController()
+    void fetchItemFormat(id, controller.signal)
+      .then(() => setFormatProbeEpoch((n) => n + 1))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [preloadTarget?.key, preloadTarget?.kind, preloadTarget?.messageId, preloadTarget?.streamSrc, fmtId])
+
   const preloadSrc = useMemo(() => {
     if (!preloadTarget?.src) return null
-    const base = preloadTarget.streamSrc ?? preloadTarget.src
-    const rate = currentPlaybackRate()
-    // BUG-866：当前集是静态代理 ⇒ 播放器不再派生 `?speed=N`（倍速走原生），
-    // 预载也必须预**基础 URL**，否则会为下一集白起一路 FRC 滤镜编码。
-    // 就绪态是按条目判的：下一集若恰好是冷流，代价只是这次预载白暖一次连接，
-    // 播放器挂载时会自行按自己的就绪态重新裁决，不会拿错源播放。
-    if (streamReadiness.staticReady) return base
-    return preloadTarget.streamSrc && rate !== 1 ? streamUrlAtRate(base, rate) : base
-  }, [preloadTarget, streamReadiness.staticReady])
+    const targetFmt = preloadTarget.messageId != null
+      ? peekItemFormat(Number(preloadTarget.messageId))
+      : undefined
+    const targetNative = isBrowserNativePlayable(targetFmt)
+    return targetNative ? preloadTarget.src : (preloadTarget.streamSrc ?? preloadTarget.src)
+  }, [preloadTarget, formatProbeEpoch])
 
   /**
    * BUG-491：合并连播的**全局虚拟时间轴**（`|---A---|---B---|`）。
@@ -997,25 +990,13 @@ export function MediaViewer(props: {
             />
           ) : mode === 'play' ? (
             /*
-             * BUG-783（2026-11-06 修订）：代理未就绪**不再阻断挂载**。
-             * 后端 `/stream` 自 BUG-229 起已从增长中的 `.part` 带索引即时回放（首秒可开播），
-             * 无需等整片 persist 烤完。故此处 `<VideoPlayer>` **恒挂载**、立即播实时/growing 流，
-             * 「等待缓存」降级为右上角**非阻塞角标**（pointer-events-none，不挡操作）；
-             * 代理落盘后自然可拖拽，不重载。原「整片烤完才放行」是 >1 分钟卡顿的根因。
-             * 2026-11-10 更新：预烤链路已下线（BUG-866 第二轮 A 案），角标只反映引擎
-             * 自己是否已有代理；可直解的集不再有「正在生成缓存」这一态。
+             * BUG-1048：播放器**恒挂载**，格式探测降级为后台修正。
+             * 旧实现在 `fmt === undefined` 时卸载播放器（BUG-795 为避免拿上一集
+             * 结论选源而加的闸门），每次切段都会销毁 A/B 双槽缓冲、等 /format
+             * 回来再冷启动 —— 正是「跳下一段出现读取进度圈」的根因。
+             * 现在结论按 item id 缓存、切段同步可读；取不到按默认直投处理，
+             * 不再有 preparing 遮罩/角标，切段窗口保持原生视频的连续感。
              */
-            <>
-              {needsFormat && fmt === undefined ? (
-                <div
-                  data-testid="viewer-stream-preparing"
-                  className="pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1.5 text-white/95 shadow"
-                >
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
-                  <p className="text-xs font-medium drop-shadow">{t('player.preparingStream')}</p>
-                </div>
-              ) : null}
-            {(!needsFormat || fmt !== undefined) && (
             <VideoPlayer
               /* BUG-1042：播放器跨集存活，A/B 槽位才能接管下一集已缓冲元素。
                  key 只跟重播 nonce（onReplaySelf 兜底）走，不再按 cur.key 重挂载。 */
@@ -1115,8 +1096,6 @@ export function MediaViewer(props: {
               /* BUG-1047 A / BUG-1044 A：解不动时唯一的合法出口 = 显式生成兼容副本 */
               onNeedPlayableCopy={cur.mediaItemId != null ? needPlayableCopy : undefined}
             />
-            )}
-            </>
           ) : (
             <p className="max-w-[80%] rounded-md border border-white/20 bg-white/5 px-3 py-2 text-center text-xs text-white/85">
               {t('player.unsupported')}

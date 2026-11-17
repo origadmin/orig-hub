@@ -1,39 +1,27 @@
 'use strict'
 /**
- * BUG-795 复报验收（真栈 + 零依赖 CDP + 真 A/B 牙齿）。
+ * BUG-795 / BUG-1048 快速切集验收（真栈 + 零依赖 CDP + 真 A/B 牙齿）。
  *
  * 用户 2026-11-13 原文：「播放视频,几个视频之间快速切换跳转时,会出现视频卡死,然后一直转圈圈.」
+ * 用户 2026-11-18 复报（BUG-1048）：「跳转下一段出现读取进度圈……要像正常视频一样流畅。」
  *
- * 与 2026-11-04 原档不是同一条断链：原档修的是就绪门控（`useStreamReadiness` 的
- * probe 超时 / bake 幂等 / 退避）。本轮根因是 `MediaViewer` 的 ffprobe 结论 `fmt`
- * 用单个 useState，`needsFormat` 恒 true 的快速切集路径上**不先置回 undefined**：
- * 新集 `/format` 回来之前，渲染层仍拿上一集格式算 `nativePlayable`；而
- * `<VideoPlayer key={cur.key}>` 在挂载瞬间把 `streamFirst` / `activeSrcAtMountRef`
- * 固化 ⇒ 新集用错集的判定选源，解不动就直投 `/raw`，要等 `decodeHealth` 的
- * `NO_FRAME_MS=12000` 零帧预算才回落 ⇒ 用户看到「卡死 + 一直转圈」。
- *
- * 修复：`fmt` 按 `cur.key` 键控（与 VideoPlayer remount 键同源）、切集用
- * `AbortController` 真取消在途请求、`FORMAT_PROBE_TIMEOUT_MS=4000` 有界等待；
- * 超时/失败按「取不到 = 默认可试直投」放行，不把播放器锁死在 preparing。
- *
- * 故障窗口（只读夹具，不写库）：
- *   warm  —— `/api/media/items/<id>/format` 正常回 `{available:false}`，先让第 1 集
- *            拿到一个**已定**的 fmt（旧实现就是靠它留下跨集残留值）。
- *   hang  —— 之后所有 `/format` 永不返回；只在请求带 AbortSignal 且被 abort 时
- *            reject，让新实现的 4s 超时真的能落地（不是 Promise.race 假取消）。
+ * BUG-795 修的是「切集时拿上一集 ffprobe 结论选源」：结论按 item id 键控，
+ * 新集未探到时按「取不到 = 默认可试直投」处理（BUG-866/886/1047）。
+ * 但当时同时把结论当成了播放器挂载闸门 `(!needsFormat || fmt !== undefined)`，
+ * 每次切段先卸载 <VideoPlayer>、销毁 A/B 双槽缓冲，等 /format 回来再冷启动 ——
+ * 这正是 BUG-1048 用户看到的进度圈。BUG-1048 把探测降级为非阻塞后台修正：
+ * 播放器恒挂载、格式按 item id 同步缓存、预载 URL 与实际选源对齐。
  *
  * 判据：
- *   A0 真栈剧集 ≥3 集，且 `/format` 夹具确实被调用（防打到空气恒绿）
- *   A1 warm 窗口第 1 集真的挂出 `<video>`，作为「残留值」的起点
- *   B1 ★ 切到新集后的 3.0s（4s 上限之前）**不得挂播放器**：键不匹配的 ffprobe
- *        结论不许跨集复用，此时只显示非阻塞 preparing 角标。旧实现必红。
- *   B2 ★ hang 请求 ≥2 且其中 ≥1 被 abort：证明切集真的作废了在途请求
- *   B3 ★ 4s 有界等待后必须挂载播放器，src 属于**当前**集、preparing 角标消失，
- *        不得永远转圈（BUG-886 同一判据）
+ *   A0 真栈剧集 ≥3 集，且详情页/播放器锚点在场（防打到空气恒绿）
+ *   A1 warm 窗口第 1 集真的挂出播放器
+ *   B1 ★ 快速切集全程播放器不断挂载，且不再出现 seed 集的旧源
+ *   B1b ★ 切段窗口内 `viewer-stream-preparing` / `player-buffering` 恒为 0（用户要的「无进度圈」）
+ *   B2 ★ 切集仍会作废在途 /format（保留 BUG-795 的防串源牙齿），下一站预载也会探测
+ *   B3 ★ 最终播放器 src 属于当前集，两个进度圈都不出现
  *
- * 牙齿 `--teeth`：CDP `Fetch` 在网络层把 vite 服务的 `MediaViewer.tsx` 模块做两处
- * 反变异（去掉 `fmt` 的键控派生 + 去掉切集时的 `setFmtEntry(undefined)`），浏览器
- * 真的执行修复前的单状态实现 ⇒ B1 必红。不是 CSS 假牙。
+ * 牙齿 `--teeth`：CDP `Fetch` 在网络层把 vite 服务的 `MediaViewer.tsx` 模块装回
+ * 「fmt 未定就不渲染 VideoPlayer」的旧闸门（B1 必红），不是 CSS 假牙。
  */
 const path = require('node:path')
 const fs = require('node:fs')
@@ -106,20 +94,22 @@ const videoState = (page) => page.evaluate(() => {
   return { src: v.currentSrc || v.src || '', t: Number(v.currentTime.toFixed(2)),
     paused: v.paused, ready: v.readyState, error: v.error ? `${v.error.code}` : null }
 })
+/** BUG-1048：两个进度圈都算「读取进度圈」——角落角标与居中大圈一个都不许出现。 */
 const preparing = (page) => page.evaluate(() =>
-  document.querySelectorAll('[data-testid="viewer-stream-preparing"]').length)
+  document.querySelectorAll('[data-testid="viewer-stream-preparing"],[data-testid="player-buffering"]').length)
 
-/** 把 vite 转译后的 MediaViewer 反变异成「fmt 单状态、切集不清空」的修复前实现。 */
+/**
+ * 把 vite 转译后的 MediaViewer 反变异成「fmt 未定不渲染播放器」的旧闸门
+ * （真 A/B，不是 CSS 假牙）。BUG-1048 把闸门删了；装回去后 hang 窗口下
+ * fmt 恒 undefined，B1（播放器不卸载）必红。
+ */
 function oldModule(src) {
-  const keyed = 'const fmt = needsFormat && fmtEntry.key === fmtKey ? fmtEntry.value : void 0;'
-  const reset = '    setFmtEntry({ key, value: void 0 });\n'
-  const anchors = [
-    ['fmt 键控派生', src.includes(keyed)],
-    ['切集置空', src.includes(reset)],
-  ]
-  const missing = anchors.filter(([, ok]) => !ok).map(([n]) => n)
-  if (missing.length) throw new Error(`teeth 反变异锚点缺失: ${missing.join('/')}（vite 模块形状变了，脚本必须同步更新）`)
-  return src.replace(keyed, 'const fmt = fmtEntry.value;').replace(reset, '')
+  const anchor = 'jsxDEV(\n                VideoPlayer,\n                {\n                  src: cur.src,'
+  if (!src.includes(anchor)) {
+    throw new Error('teeth 反变异锚点缺失: VideoPlayer props（vite 模块形状变了，脚本必须同步更新）')
+  }
+  return src.replace(anchor,
+    "jsxDEV(\n                fmt === void 0 ? 'div' : VideoPlayer,\n                {\n                  src: cur.src,")
 }
 
 async function main() {
@@ -236,18 +226,19 @@ async function main() {
     }
     const finalId = ids[chain[chain.length - 1]]
 
-    // 3.0s < FORMAT_PROBE_TIMEOUT_MS(4s)：这段窗口里 fmt 必须仍是「未探测」。
+    // BUG-1048：固定采样次数，避免真栈忙时 CDP 往返把 3s 窗口吃成 1 个样本。
     const early = []
-    const t0 = Date.now()
-    while (Date.now() - t0 < 3000) {
-      early.push({ at: Date.now() - t0, v: await videoState(page), hold: await preparing(page) })
+    for (let i = 0; i < 6; i++) {
+      early.push({ at: i * 400, v: await videoState(page), hold: await preparing(page) })
       await delay(400)
     }
-    const earlyClean = early.length >= 3 && early.every((s) => s.v === null)
-    check('B1 ★ 快速切集后 3s 内不得用上一集 ffprobe 结论挂载播放器', earlyClean,
-      early.map((s) => `${s.at}ms:${s.v ? 'MOUNTED' : 'none'}/hold=${s.hold}`).join(' '))
-    check('B1b 等待窗口如实显示非阻塞 preparing 角标（不是空白假装没事）',
-      early.some((s) => s.hold > 0), `holds=[${early.map((s) => s.hold).join(',')}]`)
+    const earlyClean = early.length >= 3
+      && early.every((s) => s.v !== null)
+      && early.every((s) => !s.v.src.includes(`/items/${seedId}/`))
+    check('B1 ★ 快速切集全程播放器不卸载、不回退 seed 集旧源', earlyClean,
+      early.map((s) => `${s.at}ms:${s.v ? s.v.src.match(/items\/(\d+)/)?.[1] ?? '?' : 'none'}/hold=${s.hold}`).join(' '))
+    check('B1b ★ 切段窗口内两个进度圈恒为 0（BUG-1048 流畅性）',
+      early.every((s) => s.hold === 0), `holds=[${early.map((s) => s.hold).join(',')}]`)
 
     const obs = await page.evaluate(() => ({
       calls: window.__fmt.calls.slice(), hangs: window.__fmt.hangs, aborts: window.__fmt.aborts,
@@ -265,7 +256,7 @@ async function main() {
       await delay(250)
     }
     const holdAfter = await preparing(page)
-    check('B3 ★ 有界等待后播放器挂出、src 属于当前集、preparing 角标消失',
+    check('B3 ★ 播放器 src 属于当前集、两个进度圈都不出现',
       Boolean(settled && settled.src.includes(`/items/${finalId}/`) && holdAfter === 0),
       JSON.stringify({ finalId, src: settled ? settled.src.slice(-64) : null, holdAfter }))
     check('B3b 当前集的 /format 探测确实发生过（防恒绿）',

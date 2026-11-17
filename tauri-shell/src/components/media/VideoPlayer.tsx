@@ -1597,6 +1597,12 @@ export function VideoPlayer({
   const [isPlaying, setIsPlaying] = useState(false)
   const [isBuffering, setIsBuffering] = useState(false)
   /**
+   * BUG-1048：进度圈延迟 300ms 出现。热槽接管时 Chromium 常发一次 <100ms 的
+   * `waiting` 就进 `playing`；旧实现每次都立刻闪居中圈，用户读成「切段卡顿」。
+   * 真停滞超过 300ms 仍然显示，不把真问题藏掉。
+   */
+  const [showBuffering, setShowBuffering] = useState(false)
+  /**
    * BUG-656：挂载后**从未起播**的加载态。
    *
    * 真栈实证（verify_bug656_diag）：跳到冷集后元素停在 `paused=true, rs=0` 并
@@ -1636,6 +1642,20 @@ export function VideoPlayer({
    * 让用户能手点（否则永远转圈无处可点）。
    */
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
+  /**
+   * BUG-1048：把「缓冲中」和「autoPlay 未起播」统一延迟 300ms 才显示进度圈。
+   * 热槽接管 / 快速连切时两者都可能短暂为真，旧实现立刻闪圈，用户读成卡顿；
+   * 真停滞超过 300ms 仍如实显示，不把问题藏掉。
+   */
+  const spinnerActive = isBuffering || (Boolean(autoPlay) && !hasStarted && !autoplayBlocked)
+  useEffect(() => {
+    if (!spinnerActive) {
+      setShowBuffering(false)
+      return
+    }
+    const t = window.setTimeout(() => setShowBuffering(true), 300)
+    return () => window.clearTimeout(t)
+  }, [spinnerActive])
   const [showControls, setShowControls] = useState(true)
   /**
    * BUG-218：首绘期只挂轻量占位，延迟 `CONTROL_FIRST_PAINT_DEFER_MS` 后才挂载
@@ -1757,18 +1777,19 @@ export function VideoPlayer({
     b: preloadSrc && preloadSrc !== activeSrcAtMountRef.current ? preloadSrc : null,
   }))
   /**
-   * 换集那一帧 `activeSrc` 还是上一集（state 在下方 effect 才同步）。若槽位 effect
-   * 此刻用旧值，会把已缓冲的空闲槽误改成"下下集" ⇒ 又变冷启动（BUG-1042 实测）。
-   * 因此渲染期先按 props.src 判定本次目标，同步 ref 后不再改判。
+   * BUG-1048：槽位键必须按**本次实际选源**，不能只看 props.src。
+   * 非原生条目 `streamFirst=true` 时活动源是 compatSrc；若仍以 `/raw` 找槽，
+   * 换段会落到冷槽并让 readyState 掉回 0。适配 BUG-1047 A 单一判据。
    */
-  const lastSrcRef = useRef(src)
+  const desiredSlotSrc = streamFirst && compatSrc ? compatSrc : src
+  const lastSrcRef = useRef(desiredSlotSrc)
   const pendingSlotSrcRef = useRef<string | null>(null)
-  if (lastSrcRef.current !== src) {
-    lastSrcRef.current = src
-    pendingSlotSrcRef.current = src
+  if (lastSrcRef.current !== desiredSlotSrc) {
+    lastSrcRef.current = desiredSlotSrc
+    pendingSlotSrcRef.current = desiredSlotSrc
   }
   if (pendingSlotSrcRef.current === activeSrc) pendingSlotSrcRef.current = null
-  // 中间帧 src prop 已等于新集、activeSrc 尚未追上时仍必须用新集，否则槽位被改回去。
+  // 中间帧目标已变、activeSrc 尚未追上时仍必须用新目标，否则槽位被改回去。
   const slotTarget = pendingSlotSrcRef.current ?? activeSrc
   const activeSlot: 'a' | 'b' = slots.a === slotTarget ? 'a' : slots.b === slotTarget ? 'b' : 'a'
   const attachActiveVideo = useCallback((el: HTMLVideoElement | null) => {
@@ -1782,11 +1803,19 @@ export function VideoPlayer({
       return { ...prev, [activeSlot]: slotTarget, [idle]: nextPreload }
     })
   }, [slotTarget, preloadSrc, activeSlot])
-  // BUG-656：换 src（换集/换档/重锚）= 回到「从未起播」；降级标志一并复位
+  // BUG-656 / BUG-1048：换源只在**冷源**上回到「从未起播」。接管已缓冲的预热槽时
+  // readyState>=2，canplay 早已发生；旧实现无条件 setHasStarted(false) ⇒ 每次换段
+  // 都闪一次 player-buffering，正是用户看到的读取进度圈。热槽继承起播态。
   useEffect(() => {
-    hasStartedRef.current = false
-    setHasStarted(false)
+    const v = videoRef.current
+    // readyState>=1 已表示目标源元数据就绪（预热槽常见），不能再按「冷启动」
+    // 显示居中圈；真正的无字节会由后续 waiting 自己把 isBuffering 置起来。
+    const warm = Boolean(v && v.readyState >= 1 && !v.ended)
+    hasStartedRef.current = warm
+    setHasStarted(warm)
+    setIsBuffering(false)
     setAutoplayBlocked(false)
+    if (v && !v.paused) setIsPlaying(true)
   }, [activeSrc])
   /**
    * BUG-656：数据一到位就主动起播。
@@ -2722,7 +2751,9 @@ export function VideoPlayer({
       v.currentTime = Math.max(0, Math.min(upper, mediaTarget))
     }
     applyPrefs()
-    if (pending?.wasPlaying) void v.play().catch(() => {})
+    // BUG-1048：pending 的 wasPlaying 可能是换源瞬间从旧元素采到的 false；
+    // 只要 autoPlay 开着，元数据到位就该续播，不能把新段 pause 成永久转圈。
+    if (pending?.wasPlaying || autoPlay) void v.play().catch(() => {})
     else if (pending) v.pause()
     // BUG-656：元数据就绪也补一次起播意图（无 pending 时 tryAutoplay 才会动）
     else tryAutoplay()
@@ -2878,7 +2909,11 @@ export function VideoPlayer({
    */
   useEffect(() => {
     const v = videoRef.current
-    if (!v || !autoPlay || pendingRateSwitchRef.current || v.paused === false) return
+    if (!v || !autoPlay || v.paused === false) return
+    // BUG-1048：预载槽的 loadedmetadata 早于换集发生，pending 里的 wasPlaying
+    // 可能来自旧元素且永远等不到下一次 metadata。自动连播意图优先：清掉 pending，
+    // 由本次起播接管；手动暂停（autoPlay=false）仍保留原 pending 语义。
+    pendingRateSwitchRef.current = null
     let cancelled = false
     const start = () => {
       if (cancelled || v.paused === false) return
@@ -2889,11 +2924,11 @@ export function VideoPlayer({
         onReplaySelf?.()
       }
     }
-    if (v.readyState >= 2) start()
-    else v.addEventListener('canplay', start, { once: true })
+    // BUG-1048：接管槽的 canplay 可能早于本 effect 注册，不能再等事件；
+    // 直接发起一次 play()，浏览器会在数据到位时续播，避免停在 paused + 转圈。
+    start()
     return () => {
       cancelled = true
-      v.removeEventListener('canplay', start)
     }
   }, [activeSlot, activeSrc, autoPlay, onReplaySelf])
 
@@ -2912,23 +2947,21 @@ export function VideoPlayer({
    */
   const endGuardRef = useRef(false)
   /**
-   * BUG-1042：播放器跨集复用后，换集必须显式复位选源/首帧标志（原先靠 remount）。
-   * 只依赖 src：换档 / 降级 / 重锚改的是 activeSrc，不得在这里重置。
+   * BUG-1042 / BUG-1048：播放器跨集复用后，换集必须显式复位选源/首帧标志。
+   * 依赖「本次选源」而不是只依赖 props.src：BUG-1047 A 后非原生条目的初始源是
+   * compatSrc，格式结论晚到时也必须重裁一次。换档 / 降级改的是 activeSrc，不在这里重置。
    */
   useEffect(() => {
-    const initial = streamFirst ? compatSrc! : src
+    const initial = streamFirst && compatSrc ? compatSrc : src
     setActiveSrc(initial)
     compatTriedRef.current = streamFirst
     baseCompatRef.current = streamFirst
     setUsingCompat(streamFirst)
     streamSeekableRef.current = !initial.includes('/stream') || nativeRate
-    hasStartedRef.current = false
-    setHasStarted(false)
-    setAutoplayBlocked(false)
     endGuardRef.current = false
     setHalted(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src])
+  }, [src, streamFirst, compatSrc])
   const onTimeUpdateEnd = useCallback(() => {
     const v = videoRef.current
     if (!v || endGuardRef.current) return
@@ -3231,8 +3264,7 @@ export function VideoPlayer({
           BUG-674：这段原本写成裸块注释（没有花括号）。JSX 的子节点位置里，
           裸注释是**文本节点**，会被原样渲染到播放页上（`tsc` / `vite build` 都不报错，
           因为它在语法上完全合法）。JSX 里写注释必须用花括号包起来。 */}
-      {(isBuffering || (Boolean(autoPlay) && !hasStarted && !autoplayBlocked)) &&
-        !fatal && !halted && !noContent && (
+      {showBuffering && !fatal && !halted && !noContent && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2" data-testid="player-buffering">
           <div className="h-14 w-14 animate-spin rounded-full border-4 border-white/25 border-t-white" aria-hidden="true" />
           {stallHint && (

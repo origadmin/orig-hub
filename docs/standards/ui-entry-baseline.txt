@@ -922,7 +922,6 @@ viewer-status-bar
 viewer-status-cache
 viewer-status-file
 viewer-status-progress
-viewer-stream-preparing
 viewer-tab-info
 viewer-tab-list
 viewer-title

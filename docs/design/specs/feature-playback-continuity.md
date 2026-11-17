@@ -50,6 +50,16 @@ MediaViewer.preloadSrc（下一集"播放器真正会请求"的 URL，BUG-488 �
 | activeSlot 翻转后 | 新主元素 `paused=true` 且 `currentTime < firstPlay` 时按既有 `startAtSec` / `firstPlay` 落点；`autoPlay` 或切换前在播 ⇒ 调 `play()`（Promise 接住，失败走 `onReplaySelf`） |
 | 循环回绕到链首 | 与换集同路径；**末集没有 `autoNext`，预载目标改取 `playChain[0]`**（`preloadTarget`），否则链首永远是冷启动。回绕只 `goTo(first)`，**不再递增 `replayNonce` 重挂载**——重挂载会丢弃 A/B 两槽缓冲（实测回绕 `readyState=0`、约 2.9s）。`play()` 被拒仍由播放器内部 `onReplaySelf` 兜底。 |
 
+### 3.1 BUG-1048：格式探测不得进入切段关键路径
+
+`MediaViewer` 的格式结论曾同时承担「是否挂载播放器」职责：切段瞬间 `fmt` 键不匹配 ⇒ 先卸载 `<VideoPlayer>`、等 `/format` 回来再重挂，A/B 双槽缓冲一起丢失。用户看到的就是「跳下一段出现读取进度圈」。定案：
+
+- 格式结论按 media item id 缓存在 `api/media.ts::itemFormatCache`，`peekItemFormat()` 同步读取；`fetchItemFormat()` 只缓存 `available:true`，取不到仍按默认可直投。
+- 播放器恒挂载；`/format` 在途请求可取消、有界，但只做后台修正，绝不成为挂载闸门。
+- 预载 URL 按**下一站真实的首次选源**派生：`directPlayable !== false` ⇒ `/raw`；仅 `false` ⇒ `streamSrc`。旧「有 streamSrc 就预热 /stream」已作废（BUG-1047 A 后实际直投 `/raw`）。
+- 槽位键取实际选源（非原生条目是 compatSrc），否则非原生条目会落到冷槽。
+- 热槽接管继承 `hasStarted`，进度圈统一延迟 300ms 显示；`pendingRateSwitchRef` 在自动连播接管时让位给本次 `play()`，避免预载槽 `loadedmetadata` 早已发生导致永久 paused。
+
 不变量：
 
 1. 任意时刻 `videoRef.current === 主槽 DOM 元素`；非活动槽不挂播放器事件（避免预载触发 `onPlay`/`onEnded` 误改状态）。
@@ -59,7 +69,8 @@ MediaViewer.preloadSrc（下一集"播放器真正会请求"的 URL，BUG-488 �
 ## 4. 验收判据
 
 - 真栈（dev 5180 + daemon 19786）：连续 3 次换集 + 1 次循环回绕，主元素切换窗口 `paused=true` **< 300ms**，切换瞬间 `readyState >= 2` 且缓冲覆盖首个可播起点。
-- `verify_bug1042_preload_handoff.cjs` 9 条判据：H1–H4 换集接管（预载下一集、首采样有缓冲、paused < 300ms）；H5–H8 回绕接管（index→0、末集预载目标 = 链首且已缓冲、首采样 `readyState>0` 且落 `429s` 可播起点、未重挂载、paused < 300ms）；H9 零控制台错误。`--teeth` 清空槽位 src 强制冷启动 ⇒ 判红 + exit 1。
+- `verify_bug1042_preload_handoff.cjs` 11 条判据：H1–H4 换集接管（预载目标正确、首采样有缓冲、paused < 300ms）；H5–H8 回绕接管（index→0、末集预载目标 = 链首且已缓冲、首采样 `readyState>0` 且落 `429s` 可播起点、未重挂载、paused < 300ms）；H9 零控制台错误；H10/H11 换段与回绕窗口 `player-buffering` 恒 0（BUG-1048）。夹具带 `streamSrc`，真实走格式探测路径。`--teeth` 清空槽位 src 强制冷启动 ⇒ 判红 + exit 1。
+- BUG-1048 另验：`accept_fast_switch_format_bug795.cjs` 快速连切播放器不卸载、两个进度圈恒 0；`verify_bug1048_no_format_gate.cjs` 静态锁「无格式闸门 / 缓存 / 预载对齐 / 延迟圈」并做四组内存反向变异。
 - 对照不回归：段内跳段 0 paused 采样；循环回绕仍落首条可播起点（BUG-996/1041）；区间开关两态不变（BUG-1042 不触碰）。
 - 反向证伪：关掉槽位命中（强制走 cold-start）必须判红 + 子进程 FAIL + exit 1。
 - 零控制台错误；`tsc` 通过；静态验收登记 `verify/MANIFEST.md`。

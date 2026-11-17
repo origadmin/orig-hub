@@ -61,7 +61,6 @@
 | `player-pip` | 这次播放是否进入画中画（非入口） | 播放器 · 控制条 | `data-active` 必须由 `enter/leavepictureinpicture` 事件驱动，不得靠「点过按钮」推断。**BUG-723 改判**：离开播放页**不得**结束会话 —— 小窗的用途就是播放不被打断，关页面只隐藏（`viewer-host` 的 `data-hidden=1`）；只有「不在小窗」时关闭才真结束 |
 | `viewer-host` | 播放页这一次会话（隐藏 ≠ 结束） | 播放器 · 页面宿主 | BUG-723：`data-hidden=1` 表示**页面隐藏、元素仍在文档里**（`opacity-0 + pointer-events-none + inert`，不是 `display:none` —— 后者会让 WebView2 结束画中画）。判据：隐藏态下 `<video>` 仍在 DOM、PiP 会话存活；点小窗「返回标签页」后 `data-hidden` 回到 `0` |
 | `viewer-play-state` | 此刻正在播的这一条**正在处理/转码中**（非入口） | 播放器 · 返回行 | BUG-724：状态必须**看得见**（点 + 状态词），不得只给一颗 6px 圆点靠 `title` 说明。判据与词走 `components/media/episodePlayState.tsx::playStateHint` 的唯一实现，与选集行内的灯同源。**BUG-781 收窄渲染面**：只有 `data-state=processing` 渲染；`playable`（已缓存）/`missing`（待处理）是稳态、`error`/`cancelled` 已有 `viewer-play-alert` 提醒条 ⇒ 一律不渲染（返回行右端禁止常驻状态标签，`已缓存` 出现在该行即 FAIL） |
-| `viewer-stream-preparing` | 代理未就绪时的**等待面**（非入口） | 播放器 · 画面区 | BUG-783：源 MP4 的 `moov` 在尾部 ⇒ 浏览器不能边下边播，硬挂 `<video>` 只会「0:00 一直转圈」。代理（`+faststart`）未落盘时改显「正在优化视频…」并在就绪后自动换回播放器（判据 `components/media/useStreamReadiness.ts`）。**禁止**在此时渲染播放器：出现 `video` 元素即 FAIL |
 | `episode-transcode-banner` | 这一集为什么播不了（非入口） | 剧集详情 · 标题行**下方独立一行** | BUG-719：含 ffmpeg 原文的信息**不得**进标题行（原文一长就把标题行撑成两行）。行内 = 状态 + 原因（`min-w-0 flex-1 truncate`，全文在 `title`）+ 处置；原因再长只截断自己 |
 | `tg-filter-cache-target` | 本次要归入/新建的目标名（非入口） | TG · 缓存入库弹窗底部 | 只陈述目标（`truncate` + `title` 看全文）；**动作按钮的文案不得来自它**（≤6 字） |
 | `ingest-popover` | 入库三档概览（全局） | 底栏 · 上部右侧浮层 | 只给计数与最近几条；**数据只来自状态接口**（daemon `/api/activity` 聚合 → `useIngestGroups`），不得直连 TG 私有列表接口；不得提供取消/删除任务（全局层不改模块状态） |
