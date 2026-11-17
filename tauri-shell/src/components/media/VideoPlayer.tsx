@@ -27,7 +27,6 @@ import { fmtDuration } from '../../lib/tgmedia'
 import { useTranslation } from '../../i18n'
 import {
   decodeStateKey,
-  MEDIA_ERR_SRC_NOT_SUPPORTED,
   useDecodeHealth,
 } from '../../lib/decodeHealth'
 import { usePlayerSettings } from '../../hooks/usePlayerSettings'
@@ -1714,15 +1713,14 @@ export function VideoPlayer({
   const onlineStream = fellBack && fallbackDelivery != null
     ? fallbackDelivery === 'online'
     : delivery === 'online'
-  /** 选源裁定（BUG-866 第二轮 A 案 / 2026-11-13 BUG-951 更正）：
-   * - **直投是默认、ffmpeg 是兜底**（`api/media.ts:774-780`）。`nativePlayable` ⇒ 直接
-   *   `/raw` 零转码直出，保留「跳过区间」；直解失败才回落 `compatSrc` 转码流。
-   * - ★ BUG-978（2026-11-13）：反向黑名单**已收 hevc/hev1/hvc1**。原注释「本机 Chromium
-   *   经 Media Foundation 能解 HEVC」被实测推翻 —— 1080p HEVC/mov 直投 `/raw` 时
-   *   `videoWidth` 恒 0（有声音无画面）持续 8–12s。现在 HEVC 从 `/stream` 起步：
-   *   代理已落盘 = Range 直投，未落盘 = live 冷转码（实测首帧 1.3s）。
-   * - 只有容器/编码命中黑名单（mpeg4 / mpeg2video / … / mpegts / hevc 等）才从 `/stream` 起步。
-   * 关键前提：调用方必须在挂载前就知道 `nativePlayable`（已探测格式），避免挂载后换源闪烁。 */
+  /** 选源裁定（2026-11-18 BUG-1047 A 收敛）：
+   * - `nativePlayable` 是**后端唯一真源** `directPlayable`（从已落库 format_json 派生，
+   *   经 `/format` 下发）经调用方透传，播放器不再自带黑名单、不再运行时试错切源。
+   * - `true`/未知 ⇒ `/raw` 零转码直出，保留「跳过区间」；解不动走显式
+   *   「生成可播放副本」出口（onNeedPlayableCopy），播放期零 ffmpeg（BUG-1044 A）。
+   * - `false`（命中 BUG-978 黑名单：mpeg4/mpeg2video/…/mpegts/hevc 等）⇒ streamFirst
+   *   起 `/stream`（若历史代理落盘命中则 Range 直投；否则 410，显式出口兜底）。
+   * 关键前提：调用方在挂载前就拿到 `directPlayable`（详情页批量探测已落库），不闪烁。 */
   const streamFirst = !nativePlayable && Boolean(compatSrc && compatSrc !== src)
   /**
    * BUG-866：静态代理 ⇒ **原生时间轴**。
@@ -2241,9 +2239,10 @@ export function VideoPlayer({
    * 本地文件的停载兜底终止。音频条目无视频轨属正常（`hasVideoTrack=false`），绝不触发。
    *
    * ★ BUG-951：在线流零帧预算耗尽（`budget-exhausted`）**不停载**。
-   * 媒体库 HEVC 直出 `/raw` 不经转码、本机 Chromium 能解 HEVC（用户 2026-11-13 实测纠正），
-   * 所以「TG 没有 compatSrc」不是缺陷；真正差异是 `/api/tg/file/...` 边拉边投 + 限速，
-   * 首字节与 moov 建轴都可能晚到。旧实现把「等远程字节」算成「解不了 HEVC」，
+   * 这是**在线流的计时口径**：`/api/tg/file/...` 边拉边投 + 限速，首字节与 moov
+   * 建轴都可能晚到，所以「TG 没有 compatSrc」不是缺陷（2026-11-18 BUG-1047 A 勘误：
+   * 此处说的是首帧计时，不是说本机可解 HEVC —— 编码可解性另由后端 `directPlayable`
+   * 判定，BUG-978 实测本机 HEVC `videoWidth=0`）。旧实现把「等远程字节」算成「解不了 HEVC」，
    * 随即 `removeAttribute('src') + load()` 停载并弹出点名 HEVC 的文案。
    * 现在保留 src 继续等，只给一条非阻断的中性提示；首帧出现后 `useDecodeHealth`
    * 自动回到 `ok`。真 `MEDIA_ERR_SRC_NOT_SUPPORTED`（`media-error`）仍照常停载。
@@ -2760,22 +2759,18 @@ export function VideoPlayer({
      * 现在改成由 `onError` 亲自接手：`MEDIA_ERR_SRC_NOT_SUPPORTED` 与零帧判定
      * 是同一个事实的两个来源（浏览器明说 vs 预算耗尽），必须汇到同一条处置。
      */
-    if (v.error && v.error.code === MEDIA_ERR_SRC_NOT_SUPPORTED) {
-      const compat = compatSrcRef.current
-      // BUG-715：**已经在这条流上**就别再「切到它自己」—— 那是原地重载，只会再报一次错。
-      const onCompatAlready = compat != null && activeSrc === compat
-      if (compat && !compatTriedRef.current && hasVideoTrackRef.current && !onCompatAlready) {
-        compatTriedRef.current = true
-        baseCompatRef.current = true
-        setFellBack(true)
-        setActiveSrc(compat)
-        setUsingCompat(true)
-        applyPrefs()
-        v.load()
-        void v.play().catch(() => {})
-        return
-      }
-    }
+    /*
+     * ★ BUG-1047 A（2026-11-18）：删除 `MEDIA_ERR_SRC_NOT_SUPPORTED ⇒ 自动切 compatSrc`。
+     *
+     * 这是「同编码有的转、有的不转」的最后一段运行时试错：原生解不动时偷偷切 /stream，
+     * 而 /stream 在 BUG-1044 A 后无产物直接 410 —— 切过去只会多一轮错误。可播性真源
+     * 现在是后端 `directPlayable`（已落库 format_json 派生），选源在挂载前一次定死：
+     * 命中黑名单 ⇒ streamFirst 已起 /stream，不会再走到这里；未命中 yet 运行时报错 ⇒
+     * 如实停载，交给下方 BUG-1044 A 的「生成可播放副本」显式出口，绝不自动起新流。
+     *
+     * 保留 `setFatal` / `effectiveFallback` 的**显式 fallbackSrc**（TG 本地/在线互救）——
+     * 那是调用方声明的另一条源，不是运行时现起的 ffmpeg（BUG-1044 A 只禁后者）。
+     */
     /*
      * BUG-710 C3 / BUG-715：转码流不可用 ⇒ 回退**原始文件**播放一次。
      *

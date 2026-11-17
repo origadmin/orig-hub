@@ -14,14 +14,17 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 
 # 播放 / 投递域 · 解码判定与在线流首帧（模块规格）
 
-> **已确认事实（用户实测 + 代码证据）**：媒体库 HEVC **直出 `/raw`，不经 ffmpeg 实时转码**；
-> 本机 Chromium 经 Media Foundation 能解 HEVC（`decodeHealth.ts:62-75` 记 720p 首帧 0.63s /
-> 1080p 0.92s）；BUG-866 第二轮 A 案原定「直投默认、ffmpeg 兜底」（`api/media.ts:774-780`），
-> **2026-11-17 用户拍板 BUG-1044 A 后升级**：播放会话存活期 ffmpeg 恒 0，自动 compatSrc / live /
-> 深位锚点 / FRC / 雪碧图抽帧全部停用；只有用户显式点击「生成可播放副本」才允许起 ffmpeg，
-> 产物落盘后回放仍 0 ffmpeg。旧「兜底」语义仅保留给非播放会话的手动修复入口。
-> `isBrowserNativePlayable` 黑名单不含 `hevc`。因此「TG 缺兼容转码流」**不是**缺陷，
-> BUG-434「TG 不填 `streamSrc`」仍是正确裁定。本规格只处理**投递形态差异导致的误判**。
+> **已确认事实（用户实测 + 代码证据，2026-11-18 BUG-1047 A 勘误）**：
+> **2026-11-17 用户拍板 BUG-1044 A**：播放会话存活期 ffmpeg 恒 0，自动 compatSrc / live /
+> 深位锚点 / FRC / 雪碧图抽帧全部停用；仅用户显式「生成可播放副本」才允许起 ffmpeg
+> （另存兼容副本条目，BUG-982），产物落盘后回放仍 0 ffmpeg。
+> **2026-11-18 BUG-1047 A 收敛**：可播性判据唯一真源 = 后端 `derive_direct_playable`
+> 从已落库 `format_json` 派生的 `directPlayable` 布尔，经 `/format` 下发；前端不再自带
+> 黑名单、不再运行时试错自动切源。BUG-978 实测本机解不动 HEVC（`hevc|hev1|hvc1` 在
+> 黑名单内，cdp `videoWidth=0` 8–12s），故**不能**再说「黑名单不含 hevc / HEVC 可直出」——
+> 该说法来自 BUG-951 对**在线流首帧计时**的实测，与本机编码解码能力是两回事。
+> 因此「TG 缺兼容转码流」**不是**缺陷，BUG-434「TG 不填 `streamSrc`」仍是正确裁定。
+> 本规格处理**投递形态差异导致的误判**；编码是否可直解一律读 `directPlayable`。
 
 ## 0. 元数据
 

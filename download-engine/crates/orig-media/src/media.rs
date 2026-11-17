@@ -3691,6 +3691,45 @@ pub fn derive_delivery_status(has_bytes: bool, proxy_ready: bool) -> (&'static s
     }
 }
 
+/// BUG-1047 收敛：浏览器能否**原生直解**此格式 —— 判据唯一真源，从已落库的
+/// `format_json` 一处派生下发，前端只读布尔，不再各自跑黑名单、不再运行时试错自动切源。
+///
+/// 判据沿用 BUG-978 实测黑名单（换内核/解码器/系统后必须重新实测这份清单，不得当永久事实）：
+/// - 容器黑名单：裸 MPEG-TS（`m2ts`/`ts`/`mpegts`）—— 与编码无关， demuxer 打不开；
+/// - 视频编码黑名单：MPEG-4 Part 2 / MPEG-1/2 Video / ProRes / FFV1 / VC-1 / HEVC（`hevc`/`hev1`/`hvc1`）。
+///
+/// `None` = 没有探测结果（`format_json` 缺席/解析失败）—— **"没有信息" ≠ "解不动"**：
+/// 播放端按"先试直投"处理（与 BUG-866/886 的降级契约一致），解不动走显式「生成兼容副本」出口，
+/// 绝不在运行时偷偷切流（BUG-1044 A 播放期零 ffmpeg）。
+pub fn derive_direct_playable(format_json: Option<&str>) -> Option<bool> {
+    const DENY_CONTAINER: &[&str] = &["mpegts", "m2ts", "ts"];
+    const DENY_CODEC: &[&str] = &[
+        "mpeg4", "mpeg2video", "mpeg1video", "prores", "ffv1", "vc1", "hevc", "hev1", "hvc1",
+    ];
+    let raw = format_json?;
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    // format_json 存的是摘要本体（不含 available 包装），键名即 extract_format 的输出。
+    let container = v
+        .get("container")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let codec = v
+        .get("codec")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if DENY_CONTAINER.contains(&container.as_str()) {
+        return Some(false);
+    }
+    if codec.is_empty() {
+        return Some(true);
+    }
+    Some(!DENY_CODEC.iter().any(|p| codec.starts_with(p)))
+}
+
 fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
     let file_path: Option<String> = r.get(5)?;
     Ok(MediaItem {
@@ -11734,6 +11773,45 @@ mod tests {
             assert!(matches!(delivery, "raw" | "proxy"));
             assert_eq!(derive_cache_status(true, true), "cached");
         }
+    }
+
+    /// BUG-1047 收敛：可播性判据唯一真源，从 format_json 派生。
+    /// 反向证伪：把任一黑名单编码判成可直投、或把取不到结果判成 false，本测必红。
+    #[test]
+    fn derive_direct_playable_uses_bug978_blacklist_and_unknown_is_not_false_bug1047() {
+        // 没有探测结果 = 未知（None），不是「解不动」—— 播放端据此先试直投。
+        assert_eq!(derive_direct_playable(None), None);
+        assert_eq!(derive_direct_playable(Some("not json")), None);
+
+        // H.264 / AV1 等不在黑名单 ⇒ 可直投。
+        assert_eq!(
+            derive_direct_playable(Some(r#"{"container":"mp4","codec":"h264"}"#)),
+            Some(true)
+        );
+        assert_eq!(
+            derive_direct_playable(Some(r#"{"container":"mov","codec":"av1"}"#)),
+            Some(true)
+        );
+
+        // BUG-978 视频编码黑名单：HEVC 全族 + 老编码 ⇒ 不可直投。
+        for codec in [
+            "hevc", "hev1", "hvc1", "mpeg4", "mpeg2video", "mpeg1video", "prores", "ffv1", "vc1",
+        ] {
+            let j = format!(r#"{{"container":"mp4","codec":"{codec}"}}"#);
+            assert_eq!(derive_direct_playable(Some(&j)), Some(false), "codec={codec}");
+        }
+
+        // 裸 MPEG-TS 容器黑名单：与编码无关，即便 h264 也不可直投。
+        assert_eq!(
+            derive_direct_playable(Some(r#"{"container":"mpegts","codec":"h264"}"#)),
+            Some(false)
+        );
+
+        // 判据大小写/空白不敏感（ffprobe 输出归一化）。
+        assert_eq!(
+            derive_direct_playable(Some(r#"{"container":" MP4 ","codec":" HEVC "}"#)),
+            Some(false)
+        );
     }
 
     fn tmp_db(name: &str) -> PathBuf {

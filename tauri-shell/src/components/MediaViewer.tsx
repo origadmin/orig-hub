@@ -15,6 +15,8 @@ import { PlaybackStatusBar } from './media/PlaybackStatusBar'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
+import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../api/transcode'
+import { useStore } from '../store/useStore'
 import { computePlayedSegments, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, probeMediaStream } from '../api/media'
 import type { ItemFormat } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
@@ -527,6 +529,27 @@ export function MediaViewer(props: {
   }, [needsFormat, cur?.key, cur?.messageId, cur?.streamSrc, mode])
   const nativePlayable = useMemo(() => isBrowserNativePlayable(fmt), [fmt])
 
+  /**
+   * BUG-1047 A / BUG-1044 A：解不动时的**唯一合法出口** —— 显式「生成可播放副本」。
+   * 走 BUG-982 既定语义：`createTranscodeJob` 另存一个兼容副本条目（原件不动、播放不依赖它），
+   * 用户去「格式转换」页看进度。播放期零 ffmpeg：这里只入队，不在此起转码、不自动切源。
+   * 老 id（TG 直流条目无 mediaItemId）不填 ⇒ 播放器按钮自动隐藏。
+   */
+  const needPlayableCopy = useCallback(() => {
+    const id = cur?.mediaItemId
+    if (id == null) return
+    createTranscodeJob(id, { ...DEFAULT_TRANSCODE_PARAMS })
+      .then((job) => {
+        useStore.getState().pushNotification({
+          id: `transcopy-${id}`,
+          kind: 'success',
+          message: t('media.episode.transcodeQueued', { id: job.id }),
+          ttl: 5000,
+        })
+      })
+      .catch((e: unknown) => setFixMsg(e instanceof Error ? e.message : String(e)))
+  }, [cur?.mediaItemId, t])
+
   /* ★ 2026-11-10：播放窗口声明（`declarePlaybackWindow`）已下线（BUG-866 第二轮 A 案：
      直投是默认，ffmpeg 是兜底）。它唯一的产物是「让引擎提前烤相邻 8 集」，而直投不读代理
      ⇒ 声明只会让「打开一集」顺手起一堆 ffmpeg、多占几百 MB。引擎侧同一道闸在
@@ -983,7 +1006,7 @@ export function MediaViewer(props: {
              * 自己是否已有代理；可直解的集不再有「正在生成缓存」这一态。
              */
             <>
-              {streamReadiness.phase === 'preparing' || (needsFormat && fmt === undefined) ? (
+              {needsFormat && fmt === undefined ? (
                 <div
                   data-testid="viewer-stream-preparing"
                   className="pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-2 rounded-md bg-black/55 px-2.5 py-1.5 text-white/95 shadow"
@@ -1089,6 +1112,8 @@ export function MediaViewer(props: {
               }
               /* Q2：转码流与原文件都放不了时，给「用系统播放器打开原文件」入口 */
               onOpenOriginal={cur.localPath ? openOriginal : undefined}
+              /* BUG-1047 A / BUG-1044 A：解不动时唯一的合法出口 = 显式生成兼容副本 */
+              onNeedPlayableCopy={cur.mediaItemId != null ? needPlayableCopy : undefined}
             />
             )}
             </>
@@ -1267,7 +1292,7 @@ export function MediaViewer(props: {
        * 恒定可用，删掉它不丢能力（BUG-149 的顾虑已由右栏承接）。
        * 底部改挂统一状态底栏：播放文件位置 / 缓存进度 / 缓存文件。
        */}
-      <PlaybackStatusBar item={cur} cacheTask={curTask} proxy={Boolean(cur.streamSrc)} />
+      <PlaybackStatusBar item={cur} cacheTask={curTask} nativePlayable={nativePlayable} />
 
       {/*
        * 图片轮播带（browse 模式且组内多图）。

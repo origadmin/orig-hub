@@ -11,9 +11,9 @@ import type { TgCacheTask, ViewerItem } from '../../types'
  * 设计约束：
  * - **纯展示组件**：不自己发请求、不轮询。数据由 `MediaViewer` 一次性喂入，
  *   遵守 `AGENTS.md:180` 轮询三律（有活才轮／等值短路／失败退避）与「同一数据单一轮询源」。
- * - **不伪造路径**：后端 `<download_dir>/.orighub/proxies/<variant>` 代理文件路径
- *   从未出现在任何 JSON 响应里（`routes.rs:7795-7810`），因此「转码代理流」只陈述
- *   流的形态，不编造一个本地路径；落盘字节文件用调用方已下发的 `ViewerItem.localPath`。
+ * - **不伪造路径**：落盘字节文件用调用方已下发的 `ViewerItem.localPath`；投递形态
+ *   只陈述后端 `directPlayable` 真源（BUG-1047 A），不编造代理路径、不谎称「正在转码」
+ *   ——播放期恒零 ffmpeg（BUG-1044 A）。
  * - 「取不到 ≠ 没有」：任务态缺失时按「无缓存任务」直出，若字节在盘则说「已缓存」，
  *   不把「查不到任务」渲染成「未缓存」（BUG-343 口径）。
  */
@@ -21,12 +21,16 @@ export function PlaybackStatusBar(props: {
   item: ViewerItem
   /** 当前条目的缓存任务态（`getCacheTasksForItems([item.ref])` 的单一快照） */
   cacheTask?: TgCacheTask | null
-  /** 播放器是否起在服务端转码代理流上（由调用方显式声明的 `streamSrc` 决定） */
-  proxy: boolean
+  /**
+   * BUG-1047 A：当前投递形态，来自**后端可播性真源**（`directPlayable`），不再是
+   * `Boolean(streamSrc)` —— 后者对所有库内视频恒真，导致每一行都谎称「转码代理流」。
+   * `false` = 源字节编码本机解不动、走显式兼容副本出口；`true`/`null` = 直投。
+   */
+  nativePlayable?: boolean | null
 }) {
   const { language } = useTranslation()
   const zh = language !== 'en-US'
-  const { item, cacheTask, proxy } = props
+  const { item, cacheTask, nativePlayable } = props
   const path = (item.localPath ?? '').trim()
   const fileName = path ? String(path).split(/[\\/]/).filter(Boolean).pop() : ''
 
@@ -65,15 +69,16 @@ export function PlaybackStatusBar(props: {
     return s
   })()
 
-  const sourceWord = proxy
-    ? zh ? '转码代理流' : 'Transcoded proxy stream'
+  // BUG-1047 A：只陈述浏览器能否直解源字节，不再说「正在转码」——播放期恒零 ffmpeg。
+  const sourceWord = nativePlayable === false
+    ? zh ? '需兼容副本' : 'Needs compatible copy'
     : zh ? '直连流' : 'Direct stream'
 
   return (
     <div
       className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-border-subtle/60 bg-surface/40 px-3 py-1.5 text-[10.5px] leading-4 text-muted"
       data-testid="viewer-status-bar"
-      data-source={proxy ? 'proxy' : 'direct'}
+      data-source={nativePlayable === false ? 'needs-copy' : 'direct'}
       data-has-bytes={item.hasBytes ? '1' : '0'}
       data-task-status={cacheTask?.status ?? 'none'}
     >

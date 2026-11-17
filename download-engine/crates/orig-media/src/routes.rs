@@ -7842,7 +7842,14 @@ pub async fn media_item_format(
             // BUG-982：旧 schema 的缓存缺音频编码/位深 —— 当作没采集过，落到下面重探覆盖。
             let schema = v.get("schema").and_then(|x| x.as_i64()).unwrap_or(0);
             if schema >= FORMAT_SCHEMA {
-                return Ok(Json(json!({ "available": true, "format": v })).into_response());
+                // BUG-1047：把可播性布尔随 format 一起下发 —— 播放端只读这一个真源，
+                // 不再各自跑黑名单 / 运行时试错切源。
+                let direct_playable = crate::media::derive_direct_playable(Some(&cached));
+                return Ok(Json(json!({
+                    "available": true,
+                    "format": v,
+                    "directPlayable": direct_playable,
+                })).into_response());
             }
         }
     }
@@ -7864,6 +7871,8 @@ pub async fn media_item_format(
     match ffprobe_format(&ffprobe, &src).await {
         Some(fmt) => {
             let body = fmt.to_string();
+            // BUG-1047：先派生可播性布尔（同一份 format 摘要），再落库 + 下发。
+            let direct_playable = crate::media::derive_direct_playable(Some(&body));
             let _ = st.store.set_item_format_json(id, &body).await;
             // 顺手回填空缺的宽高（只补空，不覆盖入库元数据）。
             if let (Some(w), Some(h)) = (
@@ -7872,7 +7881,11 @@ pub async fn media_item_format(
             ) {
                 let _ = st.store.backfill_item_dims(id, w, h).await;
             }
-            Ok(Json(json!({ "available": true, "format": fmt })).into_response())
+            Ok(Json(json!({
+                "available": true,
+                "format": fmt,
+                "directPlayable": direct_playable,
+            })).into_response())
         }
         None => Ok(Json(unavailable("probe failed")).into_response()),
     }
@@ -8658,6 +8671,14 @@ pub async fn media_item_stream(
         );
         return Ok(res);
     }
+
+    /*
+     * ★ BUG-1047 A（2026-11-18）明确：以下至函数末尾为**不可达的退役代码**。
+     * 上面的无条件 410（BUG-1044 A「播放期零 ffmpeg」）已把 live spawn 全部挡死：
+     * ffmpeg 设置检查、TranscodeWait 四分支、`tokio::spawn(transcode_pump)` 永不会执行。
+     * 判据真源已迁到 `derive_direct_playable`（BUG-1047 A），`proxies/` 目录无活写入者。
+     * 保留仅为降低删除风险；**不得据本段注释恢复任何播放期转码语义**。
+     */
 
     // ffmpeg 不存在应在占坑**之前**判定——否则 501 早退会把在途表弄脏（占坑无 pump）。
     // BUG-278：探测落点必须是**真实数据目录本体**（`data_dir()`），而非派生的

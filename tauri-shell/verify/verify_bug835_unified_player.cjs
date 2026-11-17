@@ -288,7 +288,7 @@ async function main() {
 
     const rf2 = await injectAndGather(
       page, itemId,
-      '<PlaybackStatusBar item={cur} cacheTask={curTask} proxy={Boolean(cur.streamSrc)} />',
+      '<PlaybackStatusBar item={cur} cacheTask={curTask} nativePlayable={nativePlayable} />',
       '{null}',
       'RF2 status bar removed',
     )

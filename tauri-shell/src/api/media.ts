@@ -483,6 +483,13 @@ export interface EpisodeSourceRef {
 export interface ItemFormat {
   available: boolean
   reason?: string
+  /**
+   * BUG-1047：浏览器能否原生直解此格式 —— **后端唯一真源**（`derive_direct_playable`，
+   * 从已落库的 format_json 派生），前端只读，不再各自跑黑名单、不再运行时试错切源。
+   * `null`/缺席 = 没有探测结果（"没有信息" ≠ "解不动"）⇒ 播放端先试直投，
+   * 解不动走显式「生成兼容副本」出口。
+   */
+  directPlayable?: boolean | null
   format?: {
     /** 摘要版本（BUG-982）：加字段递增，旧版本缓存由引擎重探。 */
     schema?: number | null
@@ -520,43 +527,22 @@ export async function fetchItemFormat(itemId: number, signal?: AbortSignal): Pro
 }
 
 /**
- * 浏览器能否**原生**播放该格式（无需服务端转码）。
+ * 浏览器能否原生直解此格式 —— **只读后端唯一真源**（`ItemFormat.directPlayable`，
+ * 引擎 `derive_direct_playable` 从已落库的 format_json 派生，见 BUG-1047 收敛）。
  *
- * ★ 2026-11-10 判据翻转（用户裁定「我需要一种能放 → 流畅播放的模式，而不是打开要么卡顿、
- * 要么在线转码很久无法播放」）：**直投是默认，ffmpeg 是兜底**，不再是「转码是默认」。
+ * ★ 2026-11-18 BUG-1047 A：前端不再自带黑名单、不再运行时试错自动切源。判据只存在于
+ * 后端一处（换内核/解码器后只需重测那一处）。契约与降级：
+ * - `directPlayable === false` ⇒ 判死，解不动走显式「生成兼容副本」出口（BUG-982），
+ *   播放期零 ffmpeg、不自动切 /stream（BUG-1044 A）；
+ * - `true` / `null` / 字段缺席（老后端、取不到探测结果）⇒ **先试直投**——
+ *   "没有信息" ≠ "解不动"（BUG-866/886/1047 同一降级契约）。
  *
- * 旧实现是**正向白名单**（只放 h264/vp9/mjpeg 的 mp4/mov/webm），命不中就送 `/stream`
- * 实时转码 —— 于是「能解但不在名单里」的（HEVC/AV1）每次首播都要等一路转码，
- * 而 `decodeHealth.ts` 自己记着实测：本机 `items/415/raw`（720p HEVC）首帧 0.63s、
- * `items/673/raw`（1080p HEVC）0.92s，4x 实测达成率 0.99 —— 名单把能解的判成解不动。
- * 同时旧名单还把 `mpeg4`（MPEG-4 Part 2）**放了进来**，而它在 Edge/Chrome 都是 media error 4。
- *
- * 现在改为**反向黑名单 + 默认可试**：只有「实测确认解不动」的编码与「容器本身打不开」
- * 才判死；其余一律先直投。判定不再靠 `canPlayType` / 扩展名，靠**实际解码结果**——
- * 回落由 `zeroFrameVerdict`（12s 零帧预算 / `MEDIA_ERR_SRC_NOT_SUPPORTED`）+ 播放器的
- * `error → compatSrc` 分支承担。取不到 ffprobe 也直投：那是「没有信息」，不是「解不动」。
- *
- * 黑名单只收本轮实测过的条目（定案档 §7.1 / §7.2）：
- * - 视频：MPEG-4 Part 2、MPEG-2 Video、MPEG-1 Video、ProRes、FFV1、VC-1 —— 两内核均 media error 4；
- * - 容器：裸 MPEG-TS（`<video src=x.ts>` 实测 `DEMUXER_ERROR_COULD_NOT_OPEN`，与编码无关）。
- * - **HEVC（`hevc`/`hev1`/`hvc1`）** —— ★ BUG-978（2026-11-13 实测，本机 CDP + 真栈）：
- *   1080p HEVC/mov 条目（item 2374 / 2342 / 2187）直投 `/raw` 时 `readyState=4`、
- *   `currentTime` 在走、`videoWidth` 恒 `0`，持续 8–12 秒无画面（只剩声音），
- *   直到零帧预算耗尽切 `/stream` 才出画。旧注释依据的「Media Foundation 能解 HEVC、
- *   首帧 0.63–0.92s」对本机这批文件不成立，故不能再把它当作可直投。
- *   走 `/stream` 后实测首帧 1.3s（代理已落盘则为 Range 直投，更快）。
- *   换内核/换硬件解码器/换系统解码包后必须重新实测这份清单，不得把它当永久事实。
+ * 旧的 `isBrowserNativePlayable`（本地容器/编码黑名单 + `error → compatSrc` 自动回落）
+ * 已删除：它与后端判据并存、探测失败即默认放行、又偷偷切流，正是「同编码有的转有的不转」
+ * 与「可直放却显示转码」的根因（BUG-1047 架构级诊断）。
  */
-const NATIVE_DENY_CODEC = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1|hevc|hev1|hvc1)/
-const NATIVE_DENY_CONTAINER = /^(mpegts|m2ts|ts)$/
-
 export function isBrowserNativePlayable(fmt: ItemFormat | null | undefined): boolean {
-  if (!fmt || !fmt.available || !fmt.format) return true
-  const container = (fmt.format.container ?? '').trim().toLowerCase()
-  const codec = (fmt.format.codec ?? '').trim().toLowerCase()
-  if (NATIVE_DENY_CONTAINER.test(container)) return false
-  if (!codec) return true
-  return !NATIVE_DENY_CODEC.test(codec)
+  return fmt?.directPlayable !== false
 }
 
 /** 集级挂图元数据（BUG-168）：`media_episode_image` join `media_item` 的读视图 */

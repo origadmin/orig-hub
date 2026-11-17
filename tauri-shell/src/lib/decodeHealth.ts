@@ -76,11 +76,11 @@ const NO_FRAME_MS = 12000
 /**
  * BUG-951：远程在线流的零帧预算，从**首个缓冲字节到达**起算（`hasBufferedBytes`）。
  *
- * 用户 2026-11-13 实测纠正：媒体库 HEVC 是 `/raw` 直出、不经 ffmpeg 实时转码
- * （`api/media.ts:774-780` BUG-866 第二轮 A 案「直投默认、ffmpeg 兜底」；
- * `isBrowserNativePlayable` 黑名单不含 hevc）。本机 Chromium 经 Media Foundation
- * 能解 HEVC，首帧 0.63–0.92s。因此「TG 缺兼容转码流」不是缺陷，真正的差异是
- * **投递形态**：`/api/tg/file/...` 是 MTProto 边拉边投 + `delivery_bps` 限速，
+ * 用户 2026-11-13 实测纠正（2026-11-18 BUG-1047 A 勘误）：**在线流的零帧预算必须
+ * 从首字节起算**，与本机能否解码无关 —— 这是 BUG-951 的计时口径，不是说「本机
+ * 能解 HEVC」。HEVC 能否直解另由后端 `directPlayable` 判定（BUG-978 实测本机
+ * `videoWidth=0` 8–12s，已在黑名单）。因此「TG 缺兼容转码流」不是缺陷，真正的
+ * 差异是**投递形态**：`/api/tg/file/...` 是 MTProto 边拉边投 + `delivery_bps` 限速，
  * 首字节要等远程取数，moov 在文件尾时还要额外 Range 回跳才能建轴。
  *
  * 本地静态文件的 12s 预算不能套到这条链路上：等字节不是「解不出来」。

@@ -23,8 +23,8 @@
  *   - probe 降级为**后台静默修正**：只把 `staticReady` 从 false 提升到 true，
  *     不参与渲染决策、不阻塞挂载。
  *
- * `player.preparingStream`（「正在优化视频…」）保留：它现在服务于 `needsFormat`
- * 未完成的正常等待，不再是「有字节却被锁住」的遮罩。
+ * `player.preparingStream`（「正在准备播放…」）由 `MediaViewer` 的 `needsFormat`
+ * 等待驱动（等后端 format 探测回传），与就绪门控彻底解耦（BUG-1047 A）。
  */
 import { useEffect, useState } from 'react'
 import { mediaItemStreamUrl, probeMediaStream } from '../../api/media'
@@ -36,10 +36,11 @@ import { mediaItemStreamUrl, probeMediaStream } from '../../api/media'
 const STREAM_PROBE_TIMEOUT_MS = 4000
 
 /**
- * `unknown` = 不在门控范围（图片 / TG 条目 / 无 streamSrc）；
- * `preparing` = 代理未就绪，正在预烤；`ready` = 可以挂 video。
+ * BUG-1047 A：`preparing` 伪状态已彻底删除 —— 它在 BUG-980 后就没有生产者，
+ * 留着只会让「正在优化」遮罩的判据看起来有两套来源。
+ * `unknown` = 不在范围（图片 / TG / 无 streamSrc）；`ready` = 放行挂 video。
  */
-export type StreamReadiness = 'unknown' | 'preparing' | 'ready'
+export type StreamReadiness = 'unknown' | 'ready'
 
 /**
  * BUG-866：门控结论 + **投递形态**。
