@@ -3,23 +3,25 @@
 
 /**
  * BUG-1050 + BUG-1054 验收（合并）：错误浮层唯一宿主 = 右下角通知中心；E2 上下布局；
- * BUG-1054 用户新裁定：右下角弹窗**一律按 ttl 自动消失、无清除按钮**；
+ * BUG-1054 裁定：右下角弹窗**一律按 ttl 自动消失**；
+ * BUG-1074 用户新裁定：每张 toast 必须有**主动关闭按钮**（只关视图、不删 store）；
  * 「删除 / 清除全部」只在小铃铛面板；E4 播放会话内无全局错误弹窗/底部异常浮字。
  *
- * 变更说明：原 BUG-1050 E3「错误不吃 ttl、点清除才删」已被用户 2026-11-18 明确推翻
- * （见 BUG-1054），本脚本同步把 E3 断言替换为 E3′ 新契约，其余 E1/E2/E4 保持。
+ * 变更说明：原 BUG-1050 E3「错误不吃 ttl、点清除才删」已被用户 2026-11-18 推翻（BUG-1054）；
+ * BUG-1054 的「无清除按钮」又被用户 2026-11-19 推翻（BUG-1074）——toast 要有关闭出口，
+ * 但关闭 ≠ 从 store 删除（那是铃铛面板的职责）。本脚本同步为 E3″ 契约，其余 E1/E2/E4 保持。
  *
  * 静态（S）：
  *   S1 顶部 `global-toast` 不存在；右下角 `notification-toast` 是唯一浮层。
  *   S2 卡片上下布局：message 与时间/detail、操作分行（结构判据，不看 CSS）。
- *   S3 E3′：store 给无 ttl 的错误补默认 ttl；视图无 error 豁免；右下角无清除按钮。
+ *   S3 E3″：store 给无 ttl 的错误补默认 ttl；视图无 error 豁免；右下角有主动关闭按钮、无 store 清除按钮。
  *   S4 铃铛面板：单条「删除」+ 批量「清除全部」。
  *   S5 E4：setError 在 viewer 存在时不推通知；播放中不渲染解码异常浮字。
  *   S6 i18n 双语 + ui-entries 登记。
  *
  * 真栈（R，CDP，dev 5180）：
- *   R1 挂载；R2 错误通知右下角锚点 + 上下几何，超过 ttl 后自动消失（无清除按钮）；
- *   R3 viewer 存在时 setError 不推通知，关 viewer 后正常；R4 无页面错误。
+ *   R1 挂载；R2 错误通知右下角锚点 + 上下几何（有关闭按钮），超过 ttl 后自动消失；
+ *   R2e 主动点关闭 → toast 消失但 store 仍保留；R3 viewer 存在时 setError 不推通知；R4 无页面错误。
  *
  * 反向变异 `--teeth`：装回旧实现，对应静态判据必须判红 + exit 1，不写磁盘。
  */
@@ -67,9 +69,14 @@ function staticChecks(s) {
     s.store.includes("n.kind === 'error' && n.ttl == null") && s.notifications.includes('DEFAULT_TOAST_TTL_MS'))
   add('S3b 视图无 error 豁免（ttl 对所有类型生效）',
     !s.center.includes("if (n.kind === 'error') continue"))
-  add('S3c 右下角 toast 无清除按钮',
+  add('S3c 右下角 toast 有主动关闭按钮（BUG-1074）',
+    card.includes('data-testid="notification-toast-close"') &&
+      card.includes('onClick={onClose}') &&
+      s.center.includes('onClose={() => setToastIds((prev) => prev.filter((id) => id !== n.id))}'),
+    'toast 缺少 notification-toast-close，或关闭未走视图过滤')
+  add('S3d toast 关闭只移出视图、不出现 store 清除按钮',
     !card.includes('data-testid="notification-toast-clear"'),
-    'toast 里仍有清除按钮')
+    'toast 里仍有清 store 的按钮')
 
   // BUG-1053 命名分层
   add('S4a 铃铛面板批量=清除全部',
@@ -96,8 +103,10 @@ function teeth() {
       mutate: (s) => ({ ...s, store: s.store.replace("n.kind === 'error' && n.ttl == null", 'false') }) },
     { name: 'T3 视图恢复 error 豁免 ⇒ S3b 必红', check: 'S3b 视图无 error 豁免（ttl 对所有类型生效）',
       mutate: (s) => ({ ...s, center: s.center.replace('for (const n of added) {', "for (const n of added) {\n        if (n.kind === 'error') continue // TEETH") }) },
-    { name: 'T4 toast 恢复清除按钮 ⇒ S3c 必红', check: 'S3c 右下角 toast 无清除按钮',
-      mutate: (s) => ({ ...s, center: s.center.replace('{copied ? t(\'global.copied\') : t(\'global.copyDiag\')}', "{copied ? t('global.copied') : t('global.copyDiag')}\n        </button>\n        <button data-testid=\"notification-toast-clear\">") }) },
+    { name: 'T4 去掉 toast 主动关闭按钮 ⇒ S3c 必红', check: 'S3c 右下角 toast 有主动关闭按钮（BUG-1074）',
+      mutate: (s) => ({ ...s, center: s.center.replace('data-testid="notification-toast-close"', 'data-testid="toast-no-close"') }) },
+    { name: 'T4b toast 关闭改成直接删 store ⇒ S3c 必红', check: 'S3c 右下角 toast 有主动关闭按钮（BUG-1074）',
+      mutate: (s) => ({ ...s, center: s.center.replace('onClose={() => setToastIds((prev) => prev.filter((id) => id !== n.id))}', 'onClose={() => dismiss(n.id)}') }) },
     { name: 'T5 批量按钮改回「清空」⇒ S4a 必红', check: 'S4a 铃铛面板批量=清除全部',
       mutate: (s) => ({ ...s, center: s.center.replace("t('notifications.clearAll')", "t('notifications.clear')") }) },
     { name: 'T6 去掉 viewer 抑制 ⇒ S5a 必红', check: 'S5a E4：viewer 存在时 setError 不推通知',
@@ -148,11 +157,13 @@ async function runtime() {
       const card = cards.find((c) => c.textContent.includes(msg))
       if (!card) return null
       const msgEl = card.querySelector(':scope > div:first-child > span:last-child')
+      const close = card.querySelector('[data-testid="notification-toast-close"]')
       const clear = card.querySelector('[data-testid="notification-toast-clear"]')
       const c = card.getBoundingClientRect()
       const m = msgEl?.getBoundingClientRect()
       return {
         found: true, kind: card.getAttribute('data-kind'),
+        hasCloseButton: Boolean(close),
         hasClearButton: Boolean(clear),
         rightAnchored: c.right > window.innerWidth - 420 && c.right <= window.innerWidth + 2,
         bottomAnchored: c.bottom > window.innerHeight - 220 && c.bottom <= window.innerHeight + 2,
@@ -160,7 +171,8 @@ async function runtime() {
       }
     }, TAG)
     check('R2a 错误通知右下角锚点', Boolean(geom && geom.found && geom.kind === 'error' && geom.rightAnchored && geom.bottomAnchored), JSON.stringify(geom))
-    check('R2b 右下角 toast 无清除按钮（E3′）', geom?.hasClearButton === false, JSON.stringify(geom))
+    check('R2b 右下角 toast 有主动关闭按钮（BUG-1074）', geom?.hasCloseButton === true, JSON.stringify(geom))
+    check('R2b2 toast 无 store 清除按钮（关闭≠删除）', geom?.hasClearButton === false, JSON.stringify(geom))
     await page.screenshot(path.join(SHOTS, 'error-toast.png'))
 
     // 超过 ttl：右下角 toast 自动消失；但 store 仍保留（铃铛里可查）。
@@ -171,6 +183,31 @@ async function runtime() {
     }), TAG)
     check('R2c 超过 ttl 右下角 toast 自动消失（E3′）', afterTtl.toastGone, JSON.stringify(afterTtl))
     check('R2d 自动消失后 store 仍保留（铃铛可查）', afterTtl.stillStored, JSON.stringify(afterTtl))
+
+    // BUG-1074：用一条**无 ttl 的常驻通知**测主动关闭 —— 它不会自动消失，
+    // 只能靠用户点 X 关掉，正是「无主动关闭按钮」缺陷的真实受害场景。
+    const STICKY = 'BUG1074-主动关闭-sticky'
+    await page.evaluate((msg) => {
+      window.__origStore.getState().pushNotification({
+        id: 'bug1074-close', kind: 'info', message: msg,
+      })
+    }, STICKY)
+    await sleep(150)
+    const beforeClose = await page.evaluate((msg) =>
+      [...document.querySelectorAll('[data-testid="notification-toast"]')].some((c) => c.textContent.includes(msg)), STICKY)
+    check('R2e0 常驻通知 toast 已渲染', beforeClose)
+    await page.evaluate((msg) => {
+      const card = [...document.querySelectorAll('[data-testid="notification-toast"]')]
+        .find((c) => c.textContent.includes(msg))
+      card?.querySelector('[data-testid="notification-toast-close"]')?.click()
+    }, STICKY)
+    await sleep(150)
+    const afterToastClose = await page.evaluate((msg) => ({
+      toastGone: ![...document.querySelectorAll('[data-testid="notification-toast"]')].some((c) => c.textContent.includes(msg)),
+      stillStored: window.__origStore.getState().notifications.some((n) => n.message.includes(msg)),
+    }), STICKY)
+    check('R2e 主动关闭后 toast 消失（BUG-1074）', afterToastClose.toastGone, JSON.stringify(afterToastClose))
+    check('R2f 主动关闭后 store 仍保留（铃铛可查）', afterToastClose.stillStored, JSON.stringify(afterToastClose))
 
     // 铃铛面板：单条删除 + 批量清除全部。
     await page.evaluate(() => document.querySelector('[data-testid="notification-bell"]').click())
@@ -187,8 +224,8 @@ async function runtime() {
         deleteLabel: del?.textContent.trim() || '',
       }
     }, TAG)
-    check('R2e 铃铛面板批量按钮=清除全部', bell.clearAllLabel === '清除全部', JSON.stringify(bell))
-    check('R2f 铃铛面板单条按钮=删除', bell.deleteLabel === '删除', JSON.stringify(bell))
+    check('R2g 铃铛面板批量按钮=清除全部', bell.clearAllLabel === '清除全部', JSON.stringify(bell))
+    check('R2h 铃铛面板单条按钮=删除', bell.deleteLabel === '删除', JSON.stringify(bell))
 
     // 单条删除：从 store 移除。
     await page.evaluate((msg) => {
@@ -197,7 +234,7 @@ async function runtime() {
     }, TAG)
     await sleep(120)
     const afterDelete = await page.evaluate((msg) => window.__origStore.getState().notifications.some((n) => n.message.includes(msg)), TAG)
-    check('R2g 铃铛单条删除从 store 移除', !afterDelete)
+    check('R2i 铃铛单条删除从 store 移除', !afterDelete)
     await page.evaluate(() => window.__origStore.getState().clearNotifications())
 
     // E4：viewer 存在时 setError 不推通知；关 viewer 后同一入口正常。

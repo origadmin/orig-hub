@@ -636,7 +636,8 @@
 | `series-unassigned-images` | 归入该剧但未挂集的图片集合 | 剧集详情 · 左栏图片区 | 只收 `unassignedImages`，不进任何 episode、不进播放序列 |
 | `series-unassigned-hint` | 同上（说明文字，非入口） | 剧集详情 · 左栏图片区 | 明确「入剧不入集、不参与播放」，避免用户误以为漏挂 |
 | `series-unassigned-image` | 单张剧级图片 | 剧集详情 · 左栏图片区 | 可点开独立灯箱；无字节走占位；点击不改变归属 |
-| `notification-toast` | 右下角瞬时通知卡片（非删除入口） | 右下角通知 · 弹窗栈 | BUG-1054：一律按 ttl 自动消失、卡片本体无 onClick、无清除按钮；store 仍保留供铃铛查询 |
+| `notification-toast` | 右下角瞬时通知卡片（非删除入口） | 右下角通知 · 弹窗栈 | 按 ttl 自动消失、卡片本体无 onClick；store 仍保留供铃铛查询 |
+| `notification-toast-close` | 关闭这一张右下角通知卡片 | 右下角通知 · 卡片首行右上角 | BUG-1074：只从 toast 视图移出、不删 store（铃铛列表仍可查）；与面板「删除/清除全部」分工 |
 | `notification-toast-time` | 通知发生时刻（非入口） | 右下角通知 · 卡片第二行 | BUG-384：HH:MM:SS 常驻可跟踪；诊断串在铃铛列表常驻可查 |
 | `notification-toast-copy` | 复制这条通知的诊断串 | 右下角通知 · 卡片操作行 | BUG-384：复制 `[ISO 时间] message`；操作行不与消息同排 |
 | `notification-bell` | 打开通知中心面板 | 状态栏 · 铃铛 | BUG-1053：未读角标；清除/删除入口只在面板内 |

@@ -137,17 +137,19 @@ export function NotificationCenter() {
       {/*
         BUG-953：锚点必须与上方查看列表同为 `bottom-9` —— 底栏是 `h-8`（32px）状态栏，
         之前 toast 用 `bottom-3`（12px）整摞压在状态栏上，盖住下载读数与连接状态。
+        BUG-1074：每张卡片提供主动关闭出口 —— 只从 toast 视图移出，不删 store
+        （铃铛列表仍可查），与面板里的「删除 / 清除全部」严格分工。
       */}
       <div className="pointer-events-none fixed bottom-9 right-3 z-[110] flex w-80 max-w-[92vw] flex-col gap-2">
         {toastList.map((n) => (
-          <ToastCard key={n.id} n={n} />
+          <ToastCard key={n.id} n={n} onClose={() => setToastIds((prev) => prev.filter((id) => id !== n.id))} />
         ))}
       </div>
     </>
   )
 }
 
-function ToastCard({ n }: { n: AppNotification }) {
+function ToastCard({ n, onClose }: { n: AppNotification; onClose: () => void }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   useEffect(() => {
@@ -159,7 +161,9 @@ function ToastCard({ n }: { n: AppNotification }) {
   const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
   return (
     /*
-     * BUG-1054：右下角弹窗按 ttl 自动消失，**不放清除按钮**（清除只在小铃铛面板）。
+     * BUG-1074（推翻 BUG-1054 的「不放清除按钮」）：右下角弹窗必须提供用户主动关闭出口。
+     * 关闭只从 toast 视图移出（onClose），**不删 store** —— 铃铛列表仍可查这条通知；
+     * 铃铛面板里的「删除 / 清除全部」才是真正清 store，两者严格分工。
      * BUG-1050 E2 保留：上下布局 —— 第一行类型圆点 + message；时间/detail 第二行；操作第三行。
      */
     <div
@@ -172,6 +176,17 @@ function ToastCard({ n }: { n: AppNotification }) {
         {/* BUG-953：实底后类型信号由圆点承担（此前靠 10% 透明底着色，浮层上不可读）。 */}
         <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${NOTIFICATION_KIND_DOT[n.kind]}`} />
         <span className="min-w-0 flex-1 break-words text-[12px] leading-snug">{n.message}</span>
+        {/* BUG-1074：主动关闭按钮（testid 已登记在 ui-entry-baseline）。 */}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t('common.close')}
+          title={t('common.close')}
+          className="-mr-1 -mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-fg-mid"
+          data-testid="notification-toast-close"
+        >
+          <X className="h-3 w-3" />
+        </button>
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-3.5 text-[11px] text-muted">
         <span className="font-mono" data-testid="notification-toast-time">{clock}</span>
