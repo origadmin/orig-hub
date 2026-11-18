@@ -128,10 +128,11 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | `media-error` | 任意 | **BUG-1044 A：停载 + 中性文案 + 手动「生成可播放副本」入口；自动 `setActiveSrc(compatSrc)` 停用。**旧行为（有 compatSrc 且未试过即自动切）已被用户 2026-11-17 明确推翻，不再作为兜底 |
 | `budget-exhausted` | `online` | **不停载**，保留 src 继续等待；给非阻断中性提示 `tg.decodeOnlineStalled` |
 | `budget-exhausted` | `local` | 沿用既有停载（BUG-207 风暴终止判据不变） |
+| `nativePlayable=false` + `/stream` 410 / `readyState=0` 超时 | `local` | **BUG-1075：probe 先判有无副本；明确无副本时零媒体请求直接停载**（`stream-unavailable`），遮罩露出「生成可播放副本」；若已有副本但首 error / 12s 无首帧，同样进 halted；绝不把已判不可直投的 `/raw` 当回退 |
 
 **文案口径**：`tg.decodeUnsupported` 改为中性描述（编码/容器或源不可在本机建立播放），**不点名 HEVC、不要求打开原文件**；`tg.decodeOnlineStalled` 明确「在线流首帧尚未到达，仍在等待，可先缓存入库」。
 
-**归因边界**：`decodeStateKey('unsupported')` 不再单点映射；`fellBack` 只表达「是否降级过」，不表达原因。`data-reason` 由 `fellBack` 与 `unsupportedReason` 共同给出：`both` / `online-stalled` / `codec`。
+**归因边界**：`decodeStateKey('unsupported')` 不再单点映射；`fellBack` 只表达「是否降级过」，不表达原因。`data-reason` 由 `fellBack` 与 `unsupportedReason` 共同给出：`both` / `online-stalled` / `codec`；BUG-1075 新增 `stream-unavailable` / `copy-required` 两个精确值，专指「后端已判无原生可播能力且没有可播放副本」，文案只用 `player.playableCopyRequired`，不再泛化成「浏览器不支持该编码」。
 
 ### 6.1 播放期零 ffmpeg（BUG-1044 A，2026-11-17 用户拍板）
 
@@ -153,6 +154,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 - **播放期零 ffmpeg**：解不动样本 / 倍速 / 悬停进度条 / 深位拖动四场景全过程 `ffmpeg.exe` 恒 0，`/api/media/transcode/active.count` 恒 0；手动生成副本期间允许转码，回放仍 0。反向装回自动 compatSrc 必须判红（BUG-1044 A）。
 - **反向证伪**（必须 FAIL+exit1）：① 装回「在线流也用 12s 一律判死」⇒ 远程首字节慢的用例被判 unsupported；② 装回 `tg.decodeUnsupported` 旧文案（含 HEVC/H.265）⇒ 归因检查判红。脚本 `tauri-shell/verify/accept_online_zero_frame_bug951.cjs --teeth`（从源码副本剥掉三处补丁重新编译成旧模块，并剥掉产品侧接线）。**实测：常态 17/17 exit 0；teeth 11 红（P2/P3/P7/S1–S6/S8/S10）exit 1**。
 - **回归**：BUG-224 的 6 条判据（`verify_bug_224_decode_verdict.cjs`）全部仍通过；真 `MEDIA_ERR_SRC_NOT_SUPPORTED` 仍立即判死；本地文件零帧预算仍为 12000ms。
+- **无副本死路**（BUG-1075）：`verify_bug1075_unplayable_copy_halt.cjs` 真栈断言 `/stream` 410 后不再请求已知不可直投的 `/raw`，停在 `player-decode-error-halted[data-reason="stream-unavailable"]` 且「生成可播放副本」可见；反向装回隐式 `/raw` 回退或 fatal 终态必须判红。
 - **门禁归属**：`npx tsc --noEmit`、`scripts/check-i18n-keys.py`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`。
 
 ## 8. 变更记录
@@ -163,3 +165,4 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | 2026-11-13 | 新增带牙验收脚本（纯判定 + 产品接线静态链 + 双语文案）并登记 MANIFEST；BUG-224 六条判据回归实测 6/6 | `accept_online_zero_frame_bug951.cjs` 常态 17/17 / teeth 11 红 exit 1；`verify_bug_224_decode_verdict.cjs` exit 0 |
 | 2026-11-13 | 补 `fallbackDelivery`：已缓存 TG 条目降级到在线流后改读在线口径，堵住误判后门 | 验收 S1/S4/S10 三条静态链；`types.ts` → `TgPanel.toViewerItems` → `MediaViewer` → `VideoPlayer.onlineStream` |
 | 2026-11-17 | BUG-1044 A：播放会话 ffmpeg 恒 0；自动 compatSrc / 深位 / FRC / 雪碧图通路停用，新增手动「生成可播放副本」；§4.3 / §6 / §6.1 / §7 同步勘误 | 用户 2026-11-17 19:25 拍板；`BUG-1044`（448f10c）|
+| 2026-11-19 | BUG-1075：`directPlayable=false` 时禁止把 `/raw` 当 `/stream 410` 的回退；probe 确认无副本则零媒体请求直接停载，跨集 stale 槽也不得偷发；首 error / `readyState=0` 有界超时都进 halted + 生成副本出口；§6 / §7 同步 | 用户 2026-11-19 报「播放窗口卡死崩溃」；真栈 item 2374 `/format=false`、`/stream=410` |

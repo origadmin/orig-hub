@@ -1182,6 +1182,7 @@
   "player.generatePlayableCopy": "生成可播放副本",
   "player.generatePlayableCopyQueued": "已提交生成可播放副本任务，完成后这一集可直接播放",
   "player.generatePlayableCopyFailed": "生成可播放副本失败，请检查 FFmpeg 设置后重试",
+  "player.playableCopyRequired": "当前条目没有可播放副本，请先生成兼容副本后再播放",
   "player.normal": "正常",
   "player.notInPlaylist": "不在播放列表",
   "player.pause": "暂停",

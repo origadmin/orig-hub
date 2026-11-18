@@ -46,6 +46,13 @@ import { trace } from '../../lib/appTrace'
 const PLAYBACK_ZERO_FFMPEG = true
 
 /**
+ * BUG-1075：`/stream` 无落盘副本时后端返回 410；浏览器有时只把视频元素停在
+ * `readyState=0`，不派 `error`。本地投递下给一个有界兜底，避免播放窗口永久转圈。
+ * 在线流仍由 BUG-951 的远程字节口径负责，不用这条本地预算误杀慢速源。
+ */
+const STREAM_COPY_FRAME_TIMEOUT_MS = 12000
+
+/**
  * 自绘控件视频播放器（移植自 orig-studio-web 的 VideoPlayer，按 orig-hub 裁剪）。
  *
  * 为什么不用原生 `controls`：原生控件的样式随浏览器而定，无法统一；
@@ -172,11 +179,18 @@ export interface VideoPlayerProps {
   /** BUG-1044 A：播放期零 ffmpeg；无法播放时由调用方显式生成可播放副本。 */
   onNeedPlayableCopy?: () => void
   /**
+   * BUG-1075：`/stream` 是否已有可投递副本（proxy / part），由 `?probe=1` 派生。
+   * `undefined` = 不适用 / TG 直流（不参与门控）；`null` = 尚未探明；
+   * `false` = 明确无副本 ⇒ 不发必 410 的媒体请求，直接给生成出口。
+   */
+  playableCopyAvailable?: boolean | null
+  /**
    * 浏览器能否原生直解本文件（由调用方按 ffprobe 容器/编码判定，见 `isBrowserNativePlayable`）。
    * `true` ⇒ 优先直出 `/raw` 零转码（平滑 + 「跳过区间」完整保留），直解失败再回落兼容流；
-   * `false`/缺省 ⇒ 维持 2026-10-09 裁定：一律从 `/stream` 转码流起步（跳过区间同样生效）。
+   * `false` ⇒ 只从 `/stream` 起步；`/stream` 410 或原文件被拒时直接停载并露出
+   * 「生成可播放副本」出口，**绝不把已知不可直投的 `/raw` 当回退**（BUG-1075）。
    */
-  nativePlayable?: boolean
+  nativePlayable?: boolean | null
   /**
    * `/stream` 此刻投的是**静态代理文件**（moov 前置的完整 H.264/源编码文件，支持 Range），
    * 而不是 live 分片冷流（BUG-866）。
@@ -1543,6 +1557,7 @@ export function VideoPlayer({
   hasVideoTrack = true,
   compatSrc,
   onNeedPlayableCopy,
+  playableCopyAvailable,
   nativePlayable = false,
   nativeTimeline = false,
   duration,
@@ -1741,7 +1756,20 @@ export function VideoPlayer({
    * - `false`（命中 BUG-978 黑名单：mpeg4/mpeg2video/…/mpegts/hevc 等）⇒ streamFirst
    *   起 `/stream`（若历史代理落盘命中则 Range 直投；否则 410，显式出口兜底）。
    * 关键前提：调用方在挂载前就拿到 `directPlayable`（详情页批量探测已落库），不闪烁。 */
-  const streamFirst = !nativePlayable && Boolean(compatSrc && compatSrc !== src)
+  /*
+   * BUG-1075：非 native 条目的 `/stream` 不能盲起。调用方传入 `playableCopyAvailable`
+   * 时（媒体库，probe 真源）：false = 明确无副本 ⇒ 不发必 410 的媒体请求；
+   * null = 探测未回 ⇒ 先留空源，等 probe 结论（最多 4s），不再造请求风暴。
+   * undefined = 不适用（TG 直流等）⇒ 逐字保留旧行为。
+   */
+  const copyGateActive = playableCopyAvailable !== undefined
+  const formatPending = copyGateActive && nativePlayable == null
+  const copyUnavailable = copyGateActive && nativePlayable === false && playableCopyAvailable === false
+  const copyPending = formatPending ||
+    (copyGateActive && nativePlayable === false && playableCopyAvailable == null)
+  const streamFirst = !nativePlayable && (!copyGateActive || playableCopyAvailable === true) &&
+    Boolean(compatSrc && compatSrc !== src)
+  const initialSource = copyUnavailable || copyPending ? '' : (streamFirst ? compatSrc! : src)
   /**
    * BUG-866：静态代理 ⇒ **原生时间轴**。
    *
@@ -1761,11 +1789,15 @@ export function VideoPlayer({
    *
    * 显式传入的 `fallbackSrc`（TG 本地文件）优先 —— 那条路更短、更稳。
    */
-  // 回落源 = 另一条路：native 优先 raw、失败回兼容流；非 native 优先兼容流、失败回 raw。
-  const effectiveFallback = fallbackSrc ?? (compatSrc && compatSrc !== src ? (nativePlayable ? compatSrc : src) : undefined)
+  // 回落源 = 调用方显式声明的「另一条可播的路」：native 优先 raw、失败回兼容流。
+  // BUG-1075：后端 `directPlayable=false` 已经判定 `/raw` 不可直投 —— 它不是第二条路。
+  // 旧公式 `nativePlayable ? compatSrc : src` 让 /stream 410 后回头再撞同一堵墙，
+  // 二次 error 落到无出口的 fatal 遮罩；这里对非 native 一律不给隐式 raw 回退。
+  const derivedFallback = nativePlayable && compatSrc && compatSrc !== src ? compatSrc : undefined
+  const effectiveFallback = fallbackSrc ?? derivedFallback
   // BUG-1044 A：不再派生 `?speed=N` FRC 变体，倍速交给 <video> 原生 playbackRate。
   const initialFrc = false
-  const activeSrcAtMountRef = useRef(streamFirst ? compatSrc! : src)
+  const activeSrcAtMountRef = useRef(initialSource)
   const [activeSrc, setActiveSrc] = useState(activeSrcAtMountRef.current)
   /**
    * BUG-1042：A/B 双槽。播放器跨集存活（MediaViewer 不再按 cur.key 重挂载），
@@ -1774,14 +1806,16 @@ export function VideoPlayer({
    */
   const [slots, setSlots] = useState<{ a: string | null; b: string | null }>(() => ({
     a: activeSrcAtMountRef.current,
-    b: preloadSrc && preloadSrc !== activeSrcAtMountRef.current ? preloadSrc : null,
+    b: !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== activeSrcAtMountRef.current
+      ? preloadSrc
+      : null,
   }))
   /**
    * BUG-1048：槽位键必须按**本次实际选源**，不能只看 props.src。
    * 非原生条目 `streamFirst=true` 时活动源是 compatSrc；若仍以 `/raw` 找槽，
    * 换段会落到冷槽并让 readyState 掉回 0。适配 BUG-1047 A 单一判据。
    */
-  const desiredSlotSrc = streamFirst && compatSrc ? compatSrc : src
+  const desiredSlotSrc = copyUnavailable || copyPending ? '' : (streamFirst && compatSrc ? compatSrc : src)
   const lastSrcRef = useRef(desiredSlotSrc)
   const pendingSlotSrcRef = useRef<string | null>(null)
   if (lastSrcRef.current !== desiredSlotSrc) {
@@ -1798,11 +1832,13 @@ export function VideoPlayer({
   useEffect(() => {
     setSlots((prev) => {
       const idle = activeSlot === 'a' ? 'b' : 'a'
-      const nextPreload = preloadSrc && preloadSrc !== slotTarget ? preloadSrc : null
+      const nextPreload = !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== slotTarget
+        ? preloadSrc
+        : null
       if (prev[activeSlot] === slotTarget && prev[idle] === nextPreload) return prev
       return { ...prev, [activeSlot]: slotTarget, [idle]: nextPreload }
     })
-  }, [slotTarget, preloadSrc, activeSlot])
+  }, [slotTarget, preloadSrc, activeSlot, copyUnavailable, copyPending])
   // BUG-656 / BUG-1048：换源只在**冷源**上回到「从未起播」。接管已缓冲的预热槽时
   // readyState>=2，canplay 早已发生；旧实现无条件 setHasStarted(false) ⇒ 每次换段
   // 都闪一次 player-buffering，正是用户看到的读取进度圈。热槽继承起播态。
@@ -1815,6 +1851,11 @@ export function VideoPlayer({
     setHasStarted(warm)
     setIsBuffering(false)
     setAutoplayBlocked(false)
+    // BUG-1075：播放器跨集存活，上一集的停载/致命遮罩不得带到下一集。
+    // 只在真正换源时清；停载时本 effect 不重跑（activeSrc 不变）。
+    setFatal(false)
+    setHalted(false)
+    setHaltReason(null)
     if (v && !v.paused) setIsPlaying(true)
   }, [activeSrc])
   /**
@@ -1894,6 +1935,12 @@ export function VideoPlayer({
   const onContentEndRef = useRef<() => void>(() => {})
   /** 已停载（退无可退）：渲染 BUG-207 的诚实失败遮罩 */
   const [halted, setHalted] = useState(false)
+  /**
+   * BUG-1075：停载原因必须与「生成可播放副本」出口一起呈现，不能落回文案笼统的
+   * fatal。`stream-unavailable` = /stream 410（无落盘副本）；`copy-required` =
+   * 后端判不可直投的原文件被浏览器拒绝；null = 沿用既有解码健康判据。
+   */
+  const [haltReason, setHaltReason] = useState<'stream-unavailable' | 'copy-required' | null>(null)
   /** 播放调试叠层开关：D 键 / 右键切换（YouTube Stats-for-Nerds 式），见 PlayerDebugOverlay */
   const [debug, setDebug] = useState(false)
 
@@ -2112,11 +2159,54 @@ export function VideoPlayer({
   const decodeHealth = useDecodeHealth(videoRef, `${activeSrc}|${playbackRate}`, { onlineStream })
   const decode = decodeHealth.state
   /** `data-reason` 与文案共用同一个判据，避免遮罩说一套、属性说一套。 */
-  const decodeReason = fellBack
+  const decodeReason = haltReason ?? (fellBack
     ? 'both'
     : onlineStream && decodeHealth.unsupportedReason === 'budget-exhausted'
       ? 'online-stalled'
-      : 'codec'
+      : 'codec')
+
+  /**
+   * BUG-1075：把「没有可播放副本」导到 halted 遮罩（带生成副本出口），
+   * 而不是无出口的 fatal，也不是把已知不可直投的 /raw 再试一次。
+   * 元素必须真的卸载：仅 setState 时浏览器仍持有失败源，会继续触发 error 风暴。
+   */
+  const haltMissingPlayableCopy = useCallback((reason: 'stream-unavailable' | 'copy-required') => {
+    const v = videoRef.current
+    if (v) {
+      v.pause()
+      v.removeAttribute('src')
+      v.load()
+    }
+    trace('video.halt', { item: src, active: activeSrc, reason })
+    setIsPlaying(false)
+    setIsBuffering(false)
+    setFatal(false)
+    setHalted(true)
+    setHaltReason(reason)
+  }, [activeSrc, src])
+
+  /**
+   * BUG-1075：probe 明确说没有副本 ⇒ 一次媒体请求都不发，直接停载给出口。
+   * `copyPending` 期间两个槽都保持空源，等 probe 结论再决定起播或停载。
+   */
+  useEffect(() => {
+    if (copyUnavailable) haltMissingPlayableCopy('stream-unavailable')
+  }, [copyUnavailable, haltMissingPlayableCopy])
+
+  /**
+   * BUG-1075：本地 `/stream` 在 410 时偶尔只表现为 `readyState=0`，没有 error。
+   * 对已判不可直投的条目做有界兜底：12s 仍无首帧即停载并露出副本出口。
+   */
+  useEffect(() => {
+    if (!hasVideoTrack || noContent || nativePlayable !== false || onlineStream) return
+    if (!activeSrc.includes('/stream')) return
+    const timer = window.setTimeout(() => {
+      const v = videoRef.current
+      if (v && v.videoWidth > 0) return
+      haltMissingPlayableCopy('stream-unavailable')
+    }, STREAM_COPY_FRAME_TIMEOUT_MS)
+    return () => window.clearTimeout(timer)
+  }, [activeSrc, hasVideoTrack, noContent, nativePlayable, onlineStream, haltMissingPlayableCopy])
 
   // Keep the selected playback rate, but let the server transcode every non-1x rate to
   // a 30fps stream. Preserve source-content position/play state across the URL switch.
@@ -2820,6 +2910,19 @@ export function VideoPlayer({
      * 让 `contentOffset=0` 真正传进 BUG-216 的 DOM 直写进度条叶子（ref 改动本身
      * 不会重渲染）。`pendingRateSwitchRef` 保住内容位置，避免真的从头重看。
      */
+    /*
+     * ★ BUG-1075（2026-11-19）：后端已判 `directPlayable=false` 时，原文件 /raw 与
+     * `/stream` 是同一条死路的两端 —— `/stream` 无副本 410，/raw 浏览器拒绝。
+     * 旧实现先 410→/raw、再 error→fatal，遮罩没有「生成可播放副本」出口，用户
+     * 看到的正是「播放窗口卡死/崩溃」。这里在第一次 error 就停载：
+     *   - /stream 410 ⇒ `stream-unavailable`
+     *   - 已回落到 /raw 仍报错 ⇒ `copy-required`
+     * 只有调用方显式 `fallbackSrc`（另一条真正不同的路）才允许下方降级。
+     */
+    if (nativePlayable === false && hasVideoTrack) {
+      haltMissingPlayableCopy(activeSrc.includes('/stream') ? 'stream-unavailable' : 'copy-required')
+      return
+    }
     if (effectiveFallback && !fellBack) {
       const speed = activeContentSpeedRef.current || 1
       const contentTime = v.currentTime * speed + contentOffsetRef.current
@@ -2846,7 +2949,8 @@ export function VideoPlayer({
     }
     setFatal(true)
     onFatal?.()
-  }, [activeSrc, autoPlay, effectiveFallback, fellBack, onFatal, applyPrefs, src])
+  }, [activeSrc, autoPlay, effectiveFallback, fellBack, onFatal, applyPrefs, src,
+    nativePlayable, hasVideoTrack, haltMissingPlayableCopy])
 
   // ---------- 自动连播 ----------
   /**
@@ -3119,6 +3223,10 @@ export function VideoPlayer({
          用于核对「两根条是否同分母」「盒子是否等于画面比例」两条判据。 */
       data-pip={isPiP ? '1' : '0'}
       data-video-aspect={videoAspect ? videoAspect.toFixed(4) : ''}
+      /* BUG-1075：选源门控状态外显给真栈验收，避免只看 DOM 猜「是不是先发了 raw」。 */
+      data-copy-gate={copyGateActive ? String(playableCopyAvailable) : 'off'}
+      data-native-playable={nativePlayable == null ? 'unknown' : String(nativePlayable)}
+      data-source-state={copyUnavailable ? 'unavailable' : copyPending ? 'pending' : 'active'}
       className={cn(
         'group relative flex h-full w-full items-center justify-center overflow-hidden bg-black outline-none',
         className,
@@ -3137,7 +3245,10 @@ export function VideoPlayer({
       {(['a', 'b'] as const).map((slotKey) => {
         const isActive = slotKey === activeSlot
         const slotSrc = slots[slotKey]
-        if (!slotSrc) return null
+        // BUG-1075：播放器跨集存活，props 刚切到「需副本」条目时 slots 还留着上一集 URL。
+        // 在 effect 清槽前的那一帧，旧 src 会先挂上 DOM 并发出 /raw 请求 —— 门控期间
+        // 两个槽都必须直接不渲染，不能等 effect 追认。
+        if (!slotSrc || copyUnavailable || copyPending) return null
         return (
           <video
             key={slotKey}
@@ -3389,9 +3500,13 @@ export function VideoPlayer({
               BUG-951：未降级时也禁止点名 HEVC/H.265。媒体库 HEVC 直出、本机能解，
               停载原因可能是容器、源或在线流建轴失败，文案只陈述「本机无法建立播放」。 */}
           <p className="max-w-md text-center text-sm text-white/90">
-            {fellBack
-              ? t('tg.playbackFallbackFailed')
-              : t(decodeStateKey(decode, decodeHealth.unsupportedReason, onlineStream) ?? 'tg.decodeFail')}
+            {/* BUG-1075：410 / 已知不可直投不是「浏览器不支持这个编码」的泛化论断，
+                只说当前没有可播放副本并给出唯一出口。 */}
+            {haltReason === 'stream-unavailable' || haltReason === 'copy-required'
+              ? t('player.playableCopyRequired')
+              : fellBack
+                ? t('tg.playbackFallbackFailed')
+                : t(decodeStateKey(decode, decodeHealth.unsupportedReason, onlineStream) ?? 'tg.decodeFail')}
           </p>
           {onNeedPlayableCopy && (
             <button

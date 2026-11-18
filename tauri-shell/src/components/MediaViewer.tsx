@@ -511,7 +511,15 @@ export function MediaViewer(props: {
       window.clearTimeout(timer)
     }
   }, [fmtId])
-  const nativePlayable = useMemo(() => isBrowserNativePlayable(fmt), [fmt])
+  /**
+   * BUG-1075：格式未回时必须保持 unknown，不能让 `isBrowserNativePlayable(undefined)`
+   * 的默认值 `true` 先把 `/raw` 发出去。播放器在媒体库条目上会等格式 + 副本 probe
+   * 两个结论齐了再起源，避免「先直投、后判死」的假启动。
+   */
+  const nativePlayable = useMemo(
+    () => (fmt === undefined ? undefined : isBrowserNativePlayable(fmt)),
+    [fmt],
+  )
 
   /**
    * BUG-1047 A / BUG-1044 A：解不动时的**唯一合法出口** —— 显式「生成可播放副本」。
@@ -1098,6 +1106,13 @@ export function MediaViewer(props: {
               /* BUG-1047 A / BUG-1044 A：解不动时唯一的合法出口 = 显式生成兼容副本 */
               onNeedPlayableCopy={
                 cur.mediaItemId != null && nativePlayable === false ? needPlayableCopy : undefined
+              }
+              /* BUG-1075：媒体库非原生条目用 probe 结果门控 /stream；无副本时一次
+                 必 410 的媒体请求都不发，直接给「生成可播放副本」出口。TG 直流不传。 */
+              playableCopyAvailable={
+                cur.mediaItemId != null && cur.streamSrc
+                  ? streamReadiness.copyAvailable
+                  : undefined
               }
             />
           ) : (

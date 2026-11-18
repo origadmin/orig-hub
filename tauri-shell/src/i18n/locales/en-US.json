@@ -1182,6 +1182,7 @@
   "player.generatePlayableCopy": "Generate playable copy",
   "player.generatePlayableCopyQueued": "Playable copy job queued; this episode will play directly once it is ready",
   "player.generatePlayableCopyFailed": "Failed to generate a playable copy; check FFmpeg settings and retry",
+  "player.playableCopyRequired": "No playable copy is available for this item. Generate a compatible copy first",
   "player.normal": "Normal",
   "player.notInPlaylist": "Not in playlist",
   "player.pause": "Pause",

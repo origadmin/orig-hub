@@ -56,12 +56,18 @@ export type StreamReadiness = 'unknown' | 'ready'
 export interface StreamReadinessState {
   phase: StreamReadiness
   staticReady: boolean
+  /**
+   * BUG-1075：`/stream` 是否有可投递副本（proxy / part）。
+   * `true` = 有；`false` = 引擎明确说没有；`null` = 尚未探明 / 不适用（TG 直流）。
+   * 播放器用它避免对已知无副本的条目发出必 410 的媒体请求。
+   */
+  copyAvailable: boolean | null
 }
 
 /** 状态带 itemId 键：切集后旧集的 in-flight 结论不得渲染到新集上。 */
-type KeyedState = { id: number | null; phase: StreamReadiness; staticReady: boolean }
+type KeyedState = { id: number | null; phase: StreamReadiness; staticReady: boolean; copyAvailable: boolean | null }
 
-const IDLE: KeyedState = { id: null, phase: 'unknown', staticReady: false }
+const IDLE: KeyedState = { id: null, phase: 'unknown', staticReady: false, copyAvailable: null }
 
 /**
  * @param knownReady 剧集详情下发的 `streamReady`（唯一真源）。
@@ -82,7 +88,7 @@ export function useStreamReadiness(
     }
     // BUG-866：`streamReady === true` 同时是「静态代理在盘上」的正证。
     if (knownReady === true) {
-      setState({ id: itemId, phase: 'ready', staticReady: true })
+      setState({ id: itemId, phase: 'ready', staticReady: true, copyAvailable: true })
       return
     }
     /**
@@ -106,7 +112,7 @@ export function useStreamReadiness(
      * 边转边看的「播到已转码末尾」由播放器侧的续播机制接住（见 VideoPlayer
      * 的 `part` 续播 effect）。
      */
-    setState({ id: itemId, phase: 'ready', staticReady: false })
+    setState({ id: itemId, phase: 'ready', staticReady: false, copyAvailable: null })
 
     let alive = true
     /** 后台静默 probe：只用于把 `staticReady` 修正为真（不阻塞渲染）。 */
@@ -118,7 +124,16 @@ export function useStreamReadiness(
         STREAM_PROBE_TIMEOUT_MS,
       )
       if (!alive) return
-      if (r?.ready) setState({ id: itemId, phase: 'ready', staticReady: true })
+      // BUG-1075：probe 的 mode 是唯一「有没有副本」事实源。超时 / 非 2xx 返回 null，
+      // 也按「没有副本」处理 —— 宁可给出显式生成出口，也不能让播放器对未知源
+      // 反复发必 410 的媒体请求制造风暴。
+      const copyAvailable = r ? r.mode === 'proxy' || r.mode === 'part' : false
+      setState({
+        id: itemId,
+        phase: 'ready',
+        staticReady: Boolean(r?.ready),
+        copyAvailable,
+      })
     }
     void probeOnce()
     return () => {
@@ -128,6 +143,6 @@ export function useStreamReadiness(
   }, [itemId, enabled, knownReady])
 
   // 键不匹配 = 上一个集的结论，渲染层按「不在门控范围」处理（不显示遮罩）。
-  if (state.id !== itemId) return { phase: 'unknown', staticReady: false }
-  return { phase: state.phase, staticReady: state.staticReady }
+  if (state.id !== itemId) return { phase: 'unknown', staticReady: false, copyAvailable: null }
+  return { phase: state.phase, staticReady: state.staticReady, copyAvailable: state.copyAvailable }
 }
