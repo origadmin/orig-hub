@@ -230,6 +230,7 @@
 
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
+| `bug-flow-standard.md` | governance | docs | active | 2026-11-18 | 是 | BUG 处理八阶段职责标准（人读唯一入口；新增「梳理」闸门 + 用户 3 介入点） |
 | `code-constraints.md` | governance | docs | 未标注 | — | 否 | 无 |
 | `bug-registry.md` | governance | docs | 未标注 | — | 否 | 无 |
 | `decision-spec.md` | governance | docs | 未标注 | — | 否 | 无 |
