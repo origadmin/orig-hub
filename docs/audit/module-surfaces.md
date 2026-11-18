@@ -513,6 +513,11 @@
 | 设置 | `proxy-strategy-independent` | components/SettingsPanel.tsx:2453 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
 | 设置 | `proxy-strategy-section` | components/SettingsPanel.tsx:2426 | OK | BUG-935 · scripts/verify_bug935_proxy_split.py A/B 组 + shot_bug935_proxy.cjs 01..06 CDP 结构断言 · 顶层全局/独立互斥排他；全局模式通道区结构性锁定、禁止各插件单独配置 |
 | 设置 | `settings-conn-error` | components/SettingsPanel.tsx:1668 | 待验 |  |
+| 设置 | `settings-cors-card` | components/SettingsPanel.tsx:2361 | 待验 |  |
+| 设置 | `settings-cors-origin-input` | components/SettingsPanel.tsx:2368 | 待验 |  |
+| 设置 | `settings-cors-origin-add` | components/SettingsPanel.tsx:2381 | 待验 |  |
+| 设置 | `settings-cors-origin-list` | components/SettingsPanel.tsx:2393 | 待验 |  |
+| 设置 | `settings-cors-origin-remove` | components/SettingsPanel.tsx:2403 | 待验 |  |
 | 设置 | `settings-lib-hint` | components/SettingsPanel.tsx:1534 | 待验 |  |
 | 设置 | `settings-lib-open` | components/SettingsPanel.tsx:1526 | 待验 |  |
 | 设置 | `settings-reset-downloads` | components/SettingsPanel.tsx:1816 | 待验 |  |

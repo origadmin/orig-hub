@@ -1859,5 +1859,14 @@
   "plugins.tgStatusRunning": "Running",
   "plugins.tgStatusStopped": "Stopped",
   "plugins.tgStatusError": "Error",
-  "plugins.tgStatusUnknown": "Checking"
+  "plugins.tgStatusUnknown": "Checking",
+  "settings.corsTitle": "WEB origins",
+  "settings.corsHint": "Added remote origins are allowed immediately; built-in desktop and localhost origins are always kept.",
+  "settings.corsPlaceholder": "http://192.168.28.81:5180",
+  "settings.corsAdd": "Add",
+  "settings.corsRemove": "Remove",
+  "settings.corsEmpty": "No custom origins yet",
+  "settings.corsDefaults": "Built-in default origins",
+  "settings.corsInvalid": "Enter a full origin, for example http://192.168.28.81:5180",
+  "settings.corsFailed": "Failed to save origins: {error}"
 }

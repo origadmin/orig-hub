@@ -645,3 +645,8 @@
 | `notification-clear` | 清除全部通知 | 铃铛面板 · 头部 | BUG-1053：文案「清除全部」，一次清空 store 集合 |
 | `notification-panel-close` | 关闭通知面板 | 铃铛面板 · 头部 | BUG-1055：X 图标 + aria-label「关闭」，只关面板不清通知，与「清除全部」严格分工 |
 | `notification-row-dismiss` | 删除单条通知 | 铃铛面板 · 列表行 | BUG-1053：文案「删除」，只删本条；与「清除全部」作用域分层 |
+| `settings-cors-card` | WEB 访问源清单（容器，非入口） | 设置 · 网络 | BUG-1065：只容纳可增删的用户源与只读内置基线；内置源不得出现删除按钮 |
+| `settings-cors-origin-input` | 待添加的 WEB 访问源 | 设置 · 网络 · 输入 | BUG-1065：输入完整 `scheme://host[:port]`，空值/路径/通配符在提交前即拒绝 |
+| `settings-cors-origin-add` | 添加一个 WEB 访问源 | 设置 · 网络 · 动作 | BUG-1065：写入 `PUT /api/config/cors` 整表；成功才清空输入并回读真源，失败就地报错 |
+| `settings-cors-origin-list` | 用户可增删的 WEB 访问源列表 | 设置 · 网络 · 清单 | BUG-1065：空用户源显示空态，不伪装成「没有默认源」；每行各带一颗删除 |
+| `settings-cors-origin-remove` | 删除该行 WEB 访问源 | 设置 · 网络 · 行内 | BUG-1065：只删这一行用户源，内置默认源不受影响；删除后立即失效 |

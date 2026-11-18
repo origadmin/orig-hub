@@ -1859,5 +1859,14 @@
   "plugins.tgStatusRunning": "运行中",
   "plugins.tgStatusStopped": "已停止",
   "plugins.tgStatusError": "错误",
-  "plugins.tgStatusUnknown": "检测中"
+  "plugins.tgStatusUnknown": "检测中",
+  "settings.corsTitle": "WEB 访问源",
+  "settings.corsHint": "添加远程访问地址后，daemon 立即放行该来源；内置桌面 / 本机地址始终保留。",
+  "settings.corsPlaceholder": "http://192.168.28.81:5180",
+  "settings.corsAdd": "添加",
+  "settings.corsRemove": "删除",
+  "settings.corsEmpty": "尚未添加自定义访问源",
+  "settings.corsDefaults": "内置默认源",
+  "settings.corsInvalid": "请输入完整访问源，例如 http://192.168.28.81:5180",
+  "settings.corsFailed": "保存访问源失败：{error}"
 }

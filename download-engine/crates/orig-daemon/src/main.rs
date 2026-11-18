@@ -143,10 +143,9 @@ fn is_non_loopback(host: &str) -> bool {
     host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "0:0:0:0:0:0:0:1"
 }
 
-/// 构造 CORS 层：未显式配置源时回退桌面端默认白名单（vite/tauri）；远程部署用
-/// `ORIG_CORS_ORIGINS` 显式放行管理端源。始终放行 `content-type` 与 `authorization`。
-fn build_cors(cfg: &Config) -> tower_http::cors::CorsLayer {
-    use axum::http::HeaderValue;
+/// 构造 CORS 层：内置桌面/本机源始终放行；用户源（BUG-1065）从共享配置快照
+/// 每次请求求值，界面 PUT 后立即生效，不要求重启。始终放行 `content-type` 与 `authorization`。
+fn build_cors(st: &std::sync::Arc<crate::state::AppState>) -> tower_http::cors::CorsLayer {
     // 方法白名单只从 `orig_media::cors_methods()` 取 —— 本处此前手写列表漏了 PATCH，
     // 浏览器预检被拒 ⇒ 前端把 PATCH 报成「服务不可达」（BUG-869）。不要再抄一份。
     let base = tower_http::cors::CorsLayer::new()
@@ -156,29 +155,16 @@ fn build_cors(cfg: &Config) -> tower_http::cors::CorsLayer {
             axum::http::header::HeaderName::from_static("authorization"),
         ])
         .max_age(std::time::Duration::from_secs(3600));
-    if cfg.cors_origins.is_empty() {
-        let origins: Vec<HeaderValue> = vec![
-            "http://localhost:5180".parse().unwrap(),
-            "http://127.0.0.1:5180".parse().unwrap(),
-            "http://localhost:1420".parse().unwrap(),
-            "http://127.0.0.1:1420".parse().unwrap(),
-            "tauri://localhost".parse().unwrap(),
-            "http://tauri.localhost".parse().unwrap(),
-            "https://tauri.localhost".parse().unwrap(),
-        ];
-        base.allow_origin(origins)
-    } else {
-        let origins: Vec<HeaderValue> = cfg
-            .cors_origins
-            .iter()
-            .filter_map(|o| HeaderValue::from_str(o).ok())
-            .collect();
-        if origins.is_empty() {
-            base
-        } else {
-            base.allow_origin(origins)
-        }
-    }
+    let allow_state = st.clone();
+    base.allow_origin(tower_http::cors::AllowOrigin::predicate(
+        move |origin, _parts| {
+            let got = origin.to_str().unwrap_or("");
+            if crate::config::DEFAULT_CORS_ORIGINS.contains(&got) {
+                return true;
+            }
+            allow_state.cfg().cors_origins.iter().any(|o| o == got)
+        },
+    ))
 }
 
 /// BUG-586：每个进程终止路径都必须先落一行带原因的退出日志（daemon 日志文件 +
@@ -388,7 +374,7 @@ async fn main() {
 
     // CORS：桌面端用内置白名单；远程/容器部署经 ORIG_CORS_ORIGINS 显式放行管理端源。
     // 注意：`router` 消费 `Arc<AppState>`，这里传 clone，保留 `state` 给下方优雅停机闭包。
-    let app: Router = routes::router(state.clone()).layer(build_cors(&config));
+    let app: Router = routes::router(state.clone()).layer(build_cors(&state));
     stage("state built; serving /health from here");
 
     // 生命周期提示（daemon 是 windows_subsystem，无控制台 —— 落文件 + 控制台双写）：

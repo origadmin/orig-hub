@@ -359,6 +359,7 @@
 | `docs/design/decisions/transcode-conversion-redesign-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/transcode-jobs-boundary-review-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/unified-format-retention-2026-11-08.md` | media-library | engine+shell | draft | 2026-11-08 | 否 | 无（方案待拍板；未改产品代码） |
+| `docs/design/decisions/web-origin-allowlist-2026-11-19.md` | deployment | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-daemon/src/{config.rs,main.rs,routes.rs}; tauri-shell/src/{api/daemon.ts,components/SettingsPanel.tsx,i18n/locales/*} |
 | `docs/design/prd/media-library-layout-prd-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |

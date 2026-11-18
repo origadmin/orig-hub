@@ -11,6 +11,45 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// 内置 CORS 源基线（BUG-1065）：桌面壳与本机 vite 固定源。
+/// 用户增删只作用于 `Config::cors_origins`，不得清空这份基线。
+pub const DEFAULT_CORS_ORIGINS: [&str; 7] = [
+    "http://localhost:5180",
+    "http://127.0.0.1:5180",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+/// 校验并收敛成一个 origin（`scheme://host[:port]`，无路径 / 查询 / 片段）。
+/// BUG-1065：CORS 允许源由用户增删，非法值必须在写入前拒绝，不能存进 toml 后才发现。
+pub fn normalize_origin(input: &str) -> Option<String> {
+    let s = input.trim();
+    if s.is_empty() || s.chars().any(char::is_whitespace) || s.contains(',') || s.contains('*') {
+        return None;
+    }
+    let (scheme, rest) = s.split_once("://")?;
+    if !matches!(scheme, "http" | "https" | "tauri") || rest.is_empty() {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let tail = &rest[authority.len()..];
+    if !tail.is_empty() && tail != "/" {
+        return None;
+    }
+    if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.is_empty() || port.parse::<u16>().is_err() {
+            return None;
+        }
+    }
+    Some(format!("{scheme}://{authority}"))
+}
+
 /// 自动分类配置（R3）。
 #[derive(Debug, Clone)]
 pub struct ClassifyConfig {
@@ -362,6 +401,9 @@ impl Config {
 
         // 注：环境变量覆盖统一在 toml 解析之后应用（见函数末尾），
         // 保证容器/远程部署的 env 始终优先于挂载的 download-engine.toml。
+        // BUG-1065 例外：`cors_origins` 一旦由界面保存进 toml，就以 toml 为真源，
+        // 否则 env 会在每次重启把用户已删除的远程源灌回来。
+        let mut has_toml_cors = false;
         if let Ok(txt) = std::fs::read_to_string(path) {
             let parser = TomlParser::parse(&txt);
 
@@ -391,6 +433,7 @@ impl Config {
                     }
                     "host" if !v.is_empty() => cfg.host = v.clone(),
                     "cors_origins" if !v.is_empty() => {
+                        has_toml_cors = true;
                         cfg.cors_origins = v
                             .split([',', ' '])
                             .map(|s| s.trim().to_string())
@@ -534,6 +577,8 @@ impl Config {
             }
         }
         // 允许的 CORS 源（逗号/空格分隔）；为空则保持桌面端默认白名单。
+        // BUG-1065：界面已保存过 toml 清单时 env 不再覆盖，否则删除操作无法持久化。
+        if !has_toml_cors {
         if let Ok(c) = std::env::var("ORIG_CORS_ORIGINS") {
             let parts: Vec<String> = c
                 .split([',', ' '])
@@ -543,6 +588,7 @@ impl Config {
             if !parts.is_empty() {
                 cfg.cors_origins = parts;
             }
+        }
         }
         // TG 可选插件开关（与 toml [tg] enabled 等效，便于容器/无界面部署关闭）。
         if let Ok(v) = std::env::var("ORIG_TG_ENABLED") {
@@ -749,6 +795,34 @@ impl Config {
         }
         if !written && !value.is_empty() {
             out = format!("download_dir = \"{value}\"\n{out}");
+        }
+        std::fs::write(path, &out)?;
+        Ok(out)
+    }
+
+    /// 保存 WEB 访问源白名单（顶层键 `cors_origins`，逗号分隔）到 `download-engine.toml`。
+    /// BUG-1065：这是用户源的唯一持久化出口；内置默认源不写盘，由 [`DEFAULT_CORS_ORIGINS`] 提供。
+    pub fn save_cors_origins(&self, path: &str) -> std::io::Result<String> {
+        let existing = std::fs::read_to_string(path).unwrap_or_default();
+        // 逗号是 parser 的分隔符；normalize_origin 已在写入前拒绝含逗号的值。
+        let value = self.cors_origins.join(",");
+        let mut out = String::new();
+        let mut written = false;
+        for raw in existing.lines() {
+            let line = raw.trim_end();
+            let trimmed = line.trim();
+            if trimmed.starts_with("cors_origins") && trimmed.contains('=') {
+                if !value.is_empty() {
+                    out.push_str(&format!("cors_origins = \"{value}\"\n"));
+                    written = true;
+                }
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        if !written && !value.is_empty() {
+            out = format!("cors_origins = \"{value}\"\n{out}");
         }
         std::fs::write(path, &out)?;
         Ok(out)
@@ -1158,9 +1232,56 @@ pub fn resolve_output_classified(
 mod tests {
     use super::*;
     use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn cfg_with(classify: ClassifyConfig) -> Config {
         Config { classify, ..Config::default() }
+    }
+
+    #[test]
+    fn cors_origin_normalize_accepts_remote_and_rejects_injection() {
+        assert_eq!(
+            normalize_origin("  http://192.168.28.81:5180/  ").as_deref(),
+            Some("http://192.168.28.81:5180")
+        );
+        assert_eq!(
+            normalize_origin("https://example.com").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(normalize_origin("tauri://localhost").as_deref(), Some("tauri://localhost"));
+        for bad in [
+            "",
+            "*",
+            "ftp://example.com",
+            "http://example.com/path",
+            "http://user@example.com",
+            "http://example.com:99999",
+            "http://a,b",
+        ] {
+            assert!(normalize_origin(bad).is_none(), "bad origin accepted: {bad}");
+        }
+    }
+
+    #[test]
+    fn cors_origins_persist_roundtrip() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("orighub-cors-{nanos}-{}.toml", std::process::id()));
+        let mut cfg = Config::default();
+        cfg.cors_origins = vec![
+            "http://192.168.28.81:5180".to_string(),
+            "https://example.com".to_string(),
+        ];
+        cfg.save_cors_origins(path.to_str().unwrap()).unwrap();
+        let txt = std::fs::read_to_string(&path).unwrap();
+        let parsed = TomlParser::parse(&txt);
+        assert_eq!(
+            parsed.top.get("cors_origins").map(String::as_str),
+            Some("http://192.168.28.81:5180,https://example.com")
+        );
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

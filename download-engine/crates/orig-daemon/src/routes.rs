@@ -1429,6 +1429,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         classify_enabled,
         classify_rules,
         proxy,
+        cors_origins,
     ) = {
         let cfg = st.cfg();
         let map = cfg.classify.merged_map();
@@ -1452,6 +1453,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
                 &cfg,
                 Some(&crate::state::resolve_tg_env(&cfg, &crate::state::tg_data_dir())),
             ),
+            cfg.cors_origins.clone(),
         )
     };
     let plugins = plugins_snapshot(&st).await;
@@ -1487,6 +1489,9 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         "classify_enabled": classify_enabled,
         "classify_rules": classify_rules,
         "proxy": proxy,
+        // BUG-1065：用户可增删的 CORS 源 + 只读内置基线；前端只编辑前者。
+        "cors_origins": cors_origins,
+        "default_cors_origins": crate::config::DEFAULT_CORS_ORIGINS,
         // 插件清单（BUG-358）：契约里**不得**再出现 `tg_enabled` 这类把插件名写死的键
         // （用户原话：「"tg_enabled"这些都是什么？毫无共通性…我把TG改成BB，这个还能用吗？」）。
         // 前端按 `id` 取自己那一份，不认识就跳过 ⇒ 换插件不需要改前端。
@@ -1503,6 +1508,51 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
             "errors": dir_out(&logs_dir.join("errors.log")),
         },
     }))
+}
+
+#[derive(Deserialize)]
+pub struct CorsUpdateReq {
+    /// 用户源整表替换；内置默认源不在此列。
+    pub origins: Vec<String>,
+}
+
+/// PUT /api/config/cors — 增加 / 删除 WEB 访问源（BUG-1065）。
+///
+/// 先校验并持久化到 clone，再替换运行态；持久化失败时内存保持原值。
+/// CORS 层从 `AppState.cfg()` 每次请求求值，因此本端点写完立即生效，无需重启。
+async fn put_config_cors(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<CorsUpdateReq>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    let mut origins: Vec<String> = Vec::new();
+    for raw in req.origins {
+        let normalized = crate::config::normalize_origin(&raw).ok_or_else(|| {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("invalid CORS origin: {raw}"),
+            )
+        })?;
+        if !origins.contains(&normalized) {
+            origins.push(normalized);
+        }
+    }
+    {
+        let mut candidate = st.cfg().clone();
+        candidate.cors_origins = origins.clone();
+        candidate.save_cors_origins("download-engine.toml").map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("persist CORS origins: {e}"),
+            )
+        })?;
+        st.cfg_mut().cors_origins = origins.clone();
+    }
+    st.notify_config_changed("cors_origins");
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "cors_origins": origins,
+        "default_cors_origins": crate::config::DEFAULT_CORS_ORIGINS,
+    })))
 }
 
 /// 路径字段的统一出参形态（BUG-357）。
@@ -3489,6 +3539,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/fs/dirs", get(fsbrowse::list_dirs))
         .route("/api/interfaces", get(list_interfaces))
         .route("/api/config", get(get_config))
+        // BUG-1065：WEB 访问源（CORS）用户白名单的整表替换入口。
+        .route("/api/config/cors", axum::routing::put(put_config_cors))
         // BUG-805 / D2-A：daemon 自有媒体库状态。诊断端点，**不承接**前端媒体流量
         // （mediaBase 仍指向 orig-tg，直到下一批切流）。
         .route("/api/media/library/status", get(media_library_status))

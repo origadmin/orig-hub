@@ -386,6 +386,10 @@ export interface DaemonConfig {
   classify_rules: Record<string, string>
   /** 代理配置（BUG-876 起由 daemon 一次下发 HTTP + TG 两条通道的有效值与来源） */
   proxy: ProxyView
+  /** 用户可增删的 WEB 访问源（BUG-1065）；内置默认源不在此列 */
+  cors_origins?: string[]
+  /** 内置 WEB 访问源基线（只读，BUG-1065） */
+  default_cors_origins?: string[]
   /**
    * **插件清单**（BUG-358）—— `/api/config` 里**不再**出现 `tg_enabled` 这类把插件名
    * 写进契约的键。
@@ -692,6 +696,29 @@ export function saveMaxConnections(maxConnections: number): Promise<{
   return request<{ ok: boolean; max_connections: number }>('/api/config/connections', {
     method: 'PUT',
     body: JSON.stringify({ max_connections: maxConnections }),
+  }).then((r) => {
+    invalidateConfig()
+    return r
+  })
+}
+
+/**
+ * PUT /api/config/cors — 整体替换用户可增删的 WEB 访问源（BUG-1065）。
+ *
+ * 内置默认源由 daemon 常量提供，不接受前端写入；本端点写完即时生效并持久化。
+ */
+export function saveCorsOrigins(origins: string[]): Promise<{
+  ok: boolean
+  cors_origins: string[]
+  default_cors_origins: string[]
+}> {
+  return request<{
+    ok: boolean
+    cors_origins: string[]
+    default_cors_origins: string[]
+  }>('/api/config/cors', {
+    method: 'PUT',
+    body: JSON.stringify({ origins }),
   }).then((r) => {
     invalidateConfig()
     return r

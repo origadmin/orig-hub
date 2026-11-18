@@ -17,6 +17,7 @@ import {
   installPlugin,
   listInterfaces,
   saveClassifyConfig,
+  saveCorsOrigins,
   saveDownloadConfig,
   saveMaxConnections,
   saveProxyConfig,
@@ -691,6 +692,12 @@ export function SettingsPanel({
   const [tgSource, setTgSource] = useState<string | null>(null)
   const [httpEffective, setHttpEffective] = useState<string | null>(null)
   const [tgApply, setTgApply] = useState<ProxyApplyResult | null>(null)
+  /** BUG-1065：WEB 访问源白名单；内置基线只读，用户源可增删。 */
+  const [corsOrigins, setCorsOrigins] = useState<string[]>([])
+  const [defaultCorsOrigins, setDefaultCorsOrigins] = useState<string[]>([])
+  const [corsDraft, setCorsDraft] = useState('')
+  const [corsBusy, setCorsBusy] = useState(false)
+  const [corsErr, setCorsErr] = useState<string | null>(null)
   /** 全局模式禁止各插件单独配置：通道区在结构上不可编辑，不是样式隐藏。 */
   const channelsEditable = proxyStrategy === 'independent'
   /** 全局模式开了代理却没填地址 = 错误状态，禁止保存而不是保存后静默直连。 */
@@ -782,12 +789,61 @@ export function SettingsPanel({
         setTgEffective(cfg.proxy?.tgEffective ?? null)
         setHttpEffective(cfg.proxy?.httpEffective ?? null)
         setTgSource(cfg.proxy?.tgSource ?? null)
+        // BUG-1065：访问源真源来自 daemon，不写 localStorage；空用户列表是合法状态。
+        setCorsOrigins(cfg.cors_origins ?? [])
+        setDefaultCorsOrigins(cfg.default_cors_origins ?? [])
       })
       .catch(() => {
         // 「取不到」≠「没有」：保留 last-known 值，直出「配置不可用」原因，不编造直连。
         setProxyErr(t('download.slot.proxyConfigUnknown'))
+        setCorsErr(t('download.slot.proxyConfigUnknown'))
         setProxyErrDanger(true)
       })
+  }
+
+  /** BUG-1065：与后端同一口径的 origin 校验；非法值不提交，避免把错误存进 toml。 */
+  const normalizeCorsOrigin = (raw: string): string | null => {
+    const s = raw.trim()
+    const m = /^(https?|tauri):\/\/([^/?#\s,]+)$/.exec(s)
+    if (!m) return null
+    const authority = m[2]
+    if (!authority || authority.includes('@') || authority.includes('*')) return null
+    const parts = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(authority)
+    if (!parts || !parts[1]) return null
+    if (parts[2] && Number(parts[2]) > 65535) return null
+    return `${m[1]}://${authority}`
+  }
+  /** 整表替换用户源；写入成功才改本地态，失败保留 last-known。 */
+  const commitCors = async (next: string[]) => {
+    setCorsBusy(true)
+    setCorsErr(null)
+    try {
+      const res = await saveCorsOrigins(next)
+      setCorsOrigins(res.cors_origins)
+      setDefaultCorsOrigins(res.default_cors_origins)
+      setCorsDraft('')
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e)
+      setCorsErr(t('settings.corsFailed', { error: describeUiError(reason, t) }))
+    } finally {
+      setCorsBusy(false)
+    }
+  }
+  const addCorsOrigin = () => {
+    const origin = normalizeCorsOrigin(corsDraft)
+    if (!origin) {
+      setCorsErr(t('settings.corsInvalid'))
+      return
+    }
+    if (corsOrigins.includes(origin)) {
+      setCorsDraft('')
+      setCorsErr(null)
+      return
+    }
+    void commitCors([...corsOrigins, origin])
+  }
+  const removeCorsOrigin = (origin: string) => {
+    void commitCors(corsOrigins.filter((o) => o !== origin))
   }
 
   /**
@@ -2301,6 +2357,71 @@ export function SettingsPanel({
                 <h3 className="text-lg font-semibold text-fg-strong">{t('network.heading')}</h3>
                 <SectionDesc>{t('network.sub')}</SectionDesc>
               </div>
+
+              {/* BUG-1065：WEB 访问源（CORS）用户白名单；内置基线只读 */}
+              <SectionCard data-testid="settings-cors-card">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-fg-strong">{t('settings.corsTitle')}</p>
+                  <p className="mt-0.5 text-[11px] text-muted">{t('settings.corsHint')}</p>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <Input
+                    data-testid="settings-cors-origin-input"
+                    value={corsDraft}
+                    placeholder={t('settings.corsPlaceholder')}
+                    onChange={(e) => setCorsDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        addCorsOrigin()
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    data-testid="settings-cors-origin-add"
+                    disabled={corsBusy || !corsDraft.trim()}
+                    onClick={addCorsOrigin}
+                  >
+                    {t('settings.corsAdd')}
+                  </Button>
+                </div>
+                {corsErr && (
+                  <p role="alert" className="mt-2 text-[11px] text-danger">
+                    {corsErr}
+                  </p>
+                )}
+                <div data-testid="settings-cors-origin-list" className="mt-3 divide-y divide-border-subtle/50 rounded-md bg-surface-2/60 px-3">
+                  {corsOrigins.length === 0 ? (
+                    <p className="py-2.5 text-[11px] text-muted">{t('settings.corsEmpty')}</p>
+                  ) : (
+                    corsOrigins.map((origin) => (
+                      <div key={origin} className="flex items-center justify-between gap-3 py-2.5">
+                        <span className="min-w-0 truncate font-mono text-[11px] text-fg-mid">{origin}</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          data-testid="settings-cors-origin-remove"
+                          disabled={corsBusy}
+                          onClick={() => removeCorsOrigin(origin)}
+                        >
+                          {t('settings.corsRemove')}
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="mt-3">
+                  <p className="text-[11px] font-medium text-fg-mid">{t('settings.corsDefaults')}</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {defaultCorsOrigins.map((origin) => (
+                      <Badge key={origin} variant="secondary" className="font-mono text-[9px]">
+                        {origin}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              </SectionCard>
 
               <SectionCard>
                 <div className="flex items-center justify-between gap-4">
