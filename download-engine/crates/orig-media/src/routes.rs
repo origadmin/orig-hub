@@ -8000,6 +8000,16 @@ pub async fn media_item_format(
             // BUG-982：旧 schema 的缓存缺音频编码/位深 —— 当作没采集过，落到下面重探覆盖。
             let schema = v.get("schema").and_then(|x| x.as_i64()).unwrap_or(0);
             if schema >= FORMAT_SCHEMA {
+                // BUG-1070：存量条目的 format_json 早就有 durationSecs，却从没落列；
+                // 详情信息行读的是 media_item.duration，所以「能播但时长是 —」。
+                // 命中缓存也补一次（只补空），不必等下一次 ffprobe 重探。
+                if item.duration.is_none() {
+                    if let Some(secs) = v.get("durationSecs").and_then(|x| x.as_i64()) {
+                        if secs > 0 {
+                            let _ = st.store.backfill_item_duration(id, secs).await;
+                        }
+                    }
+                }
                 // BUG-1047：把可播性布尔随 format 一起下发 —— 播放端只读这一个真源，
                 // 不再各自跑黑名单 / 运行时试错切源。
                 let direct_playable = crate::media::derive_direct_playable(Some(&cached));
@@ -8038,6 +8048,13 @@ pub async fn media_item_format(
                 fmt.get("height").and_then(|x| x.as_i64()),
             ) {
                 let _ = st.store.backfill_item_dims(id, w, h).await;
+            }
+            // BUG-1070：时长同样只写进 format_json 会让信息行恒显「—」，
+            // 顺手落列（只补空、正数才算数）。
+            if let Some(secs) = fmt.get("durationSecs").and_then(|x| x.as_i64()) {
+                if secs > 0 {
+                    let _ = st.store.backfill_item_duration(id, secs).await;
+                }
             }
             Ok(Json(json!({
                 "available": true,

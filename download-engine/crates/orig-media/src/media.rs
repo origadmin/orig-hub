@@ -4930,6 +4930,22 @@ impl Store {
         Ok(())
     }
 
+    /// BUG-1070：ffprobe 采集顺手回填**时长**——与 `backfill_item_dims` 同纪律，
+    /// 只补空（`COALESCE`），不覆盖入库时已写入的时长。
+    ///
+    /// 旧实现把 `durationSecs` 只写进 `format_json` 缓存，从不写 `media_item.duration`；
+    /// 详情信息行读的是后者，于是「能播放但时长显示 —」。缓存命中路径也要补一次：
+    /// 存量条目的 `format_json` 早就有 duration，只差这一步落列。
+    pub async fn backfill_item_duration(&self, id: i64, secs: i64) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE media_item SET duration = COALESCE(duration, ?2) WHERE id = ?1",
+                params![id, secs],
+            )
+            .await?;
+        Ok(())
+    }
+
     /// BUG-443：单条目的内容身份（ETag 用）。主键单行读，不走列表投影
     /// （`MediaItem` 故意不携带 hash：它是归并判据，不应进入对外 DTO）。
     pub async fn item_content_hash(&self, id: i64) -> libsql::Result<Option<String>> {
@@ -8007,56 +8023,53 @@ impl Store {
             None => None,
         };
 
+        // BUG-1068：`media_episode_source.item_id` 是**全表 UNIQUE**，item 只要还挂在
+        // 任意集的备用表里，下面 `attach_episode_source` 的 INSERT 就会撞约束 ⇒
+        // 整笔移动回滚（用户视角「新视频建了、旧集里的源却还在」）。先统一摘除
+        // 全部旧挂位，再决定落位。注意：摘除备用源**不等于**原集成了孤儿 ——
+        // 原集主条目仍在，绝不能在这里 `remove_episode_if_orphan` 把它整行删掉。
+        for e in &cur_sec {
+            self.conn
+                .execute(
+                    "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
+                    params![*e, item_id],
+                )
+                .await?;
+        }
         let mut removed: usize = 0;
         let (target_ep_id, became_secondary) = match target_slot {
             Some((ts_ep, ts_item)) if ts_item == item_id => (ts_ep, false),
             Some((ts_ep, _)) => {
-                // 目标槽被占 → 并入备用来源。
+                // 目标槽被占 → 并入备用来源（旧挂位已摘，不会撞 item_id 全表 UNIQUE）。
                 self.attach_episode_source(ts_ep, item_id).await?;
                 if let Some((cp_id, _)) = cur {
                     if cp_id != ts_ep {
-                        // BUG-956 链 A：原集被清空删除时，其挂图**随迁**到落位集，
-                        // 绝不级联删光（否则整本相册静默消失）。
-                        removed += self.remove_episode_if_orphan(cp_id, Some(ts_ep)).await?;
+                        // BUG-1068：显式让出原集主位。旧实现只调 remove_episode_if_orphan，
+                        // 「还有备用源」时整行不动 ⇒ 被移走的 item 继续占着主位，
+                        // 界面上就是「源在当前视频没有被清理掉」。
+                        removed += self.vacate_primary_after_move(cp_id, Some(ts_ep)).await?;
                     }
-                }
-                for e in &cur_sec {
-                    self.conn
-                        .execute(
-                            "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
-                            params![*e, item_id],
-                        )
-                        .await?;
-                    removed += self.remove_episode_if_orphan(*e, Some(ts_ep)).await?;
                 }
                 (ts_ep, true)
             }
             None => {
                 if let Some((cp_id, _)) = cur {
                     // 目标槽空闲且 item 是主条目 → 直接改归属+槽位。
+                    // 同时清 episode_no_end：原集若是合集，旧区间会跟着到新槽多占集号。
                     self.conn
                         .execute(
-                            "UPDATE media_episode SET series_id = ?1, season = ?2, episode_no = ?3 \
-                              WHERE id = ?4",
+                            "UPDATE media_episode SET series_id = ?1, season = ?2, \
+                              episode_no = ?3, episode_no_end = NULL WHERE id = ?4",
                             params![target_series_id, target_season, target_episode_no, cp_id],
                         )
                         .await?;
                     (cp_id, false)
                 } else {
-                    // item 原只是备用来源 → 摘出后在目标槽新建主条目。
-                    // BUG-956 链 A：先建目标集，再清空源集行，挂图才有「随迁」目的地。
+                    // item 原只是备用来源 → 旧挂位已在上面摘除，现可在目标槽新建主条目。
+                    // 原集主条目仍在，绝不在这里删整集。
                     let new_ep = self
                         .add_episode_ranged(target_series_id, item_id, target_season, target_episode_no, None)
                         .await?;
-                    for e in &cur_sec {
-                        self.conn
-                            .execute(
-                                "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
-                                params![*e, item_id],
-                            )
-                            .await?;
-                        removed += self.remove_episode_if_orphan(*e, Some(new_ep)).await?;
-                    }
                     (new_ep, false)
                 }
             }
@@ -8145,6 +8158,51 @@ impl Store {
             .execute("DELETE FROM media_episode WHERE id = ?1", params![episode_id])
             .await?;
         Ok(1)
+    }
+
+    /// 原集的**主条目被移走**后的收尾（BUG-1068）。
+    ///
+    /// 「源在当前视频没有被清理掉」的根因之一：旧实现只调 `remove_episode_if_orphan`，
+    /// 而它仅在**无备用源**时删行 —— 原集还有备用源时整行保留，主位却仍指向被移走
+    /// 的 item，界面于是继续把那条源显示在当前集。这里把主位**显式让出**：
+    /// 有备用源 ⇒ 最早挂上的一条升为主（删其备用行 + 改主位，集号不变）；
+    /// 无备用源 ⇒ 才按孤儿删行（挂图随迁到落位集）。
+    ///
+    /// 返回被删掉的空集数（0 = 主位已由继任者接手，或本就无需清理）。
+    async fn vacate_primary_after_move(
+        &self,
+        episode_id: i64,
+        rehome_images_to: Option<i64>,
+    ) -> libsql::Result<usize> {
+        let successor: Option<i64> = match self
+            .row_opt(
+                "SELECT item_id FROM media_episode_source
+                  WHERE episode_id = ?1 ORDER BY id ASC LIMIT 1",
+                params![episode_id],
+            )
+            .await?
+        {
+            Some(r) => Some(r.get(0)?),
+            None => None,
+        };
+        if let Some(succ) = successor {
+            self.conn
+                .execute(
+                    "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
+                    params![episode_id, succ],
+                )
+                .await?;
+            self.conn
+                .execute(
+                    "UPDATE media_episode SET item_id = ?2 WHERE id = ?1",
+                    params![episode_id, succ],
+                )
+                .await?;
+            Ok(0)
+        } else {
+            self.remove_episode_if_orphan(episode_id, rehome_images_to)
+                .await
+        }
     }
 
     /// 批量合并剧集（BUG-186）：把 `source_ids` 中**每一个源剧集**的全部分集搬入
@@ -9468,7 +9526,8 @@ impl Store {
     }
 
     /// 主备切换：`item_id` 必须已是该集的备用源；原主条目降级为备用源。
-    pub async fn switch_episode_source(&self, episode_id: i64, item_id: i64) -> libsql::Result<()> {        let primary: i64 = match self
+    pub async fn switch_episode_source(&self, episode_id: i64, item_id: i64) -> libsql::Result<()> {
+        let primary: i64 = match self
             .row_opt(
                 "SELECT item_id FROM media_episode WHERE id = ?1",
                 params![episode_id],
@@ -9481,12 +9540,22 @@ impl Store {
         if primary == item_id {
             return Ok(());
         }
-        // 事务语义：删备用行 + 主条目转备用 + 主位换新 —— 三步同一事务，
-        // 中途失败不能出现「两个主」或「主条目既不在主位也不在备用」。
-        self.conn
-            .execute("BEGIN IMMEDIATE", ())
-            .await?;
+        // 事务语义：清主条目的旧挂位 + 删新主的备用行 + 主条目转备用 + 主位换新
+        // —— 四步同一事务，中途失败不能出现「两个主」或「主条目既不在主位也不在备用」。
+        self.conn.execute("BEGIN IMMEDIATE", ()).await?;
         let res = async {
+            // BUG-1067：`media_episode_source.item_id` 是**全表 UNIQUE**（见建表处
+            // `item_id INTEGER NOT NULL UNIQUE`），同内容全库只允许一行。原主条目若在
+            // 脏数据下已被挂到别集，下面的 INSERT 会撞
+            // `UNIQUE constraint failed: media_episode_source.item_id` ⇒ 整笔回滚，
+            // 用户视角就是「点切为主版本没反应」。先清掉它的**全部**旧挂位再挂本集；
+            // `ON CONFLICT(episode_id,item_id)` 只覆盖复合键，兜不住单列 UNIQUE。
+            self.conn
+                .execute(
+                    "DELETE FROM media_episode_source WHERE item_id = ?1",
+                    params![primary],
+                )
+                .await?;
             self.conn
                 .execute(
                     "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
@@ -9496,8 +9565,7 @@ impl Store {
             self.conn
                 .execute(
                     "INSERT INTO media_episode_source (episode_id, item_id, created_at)
-                     VALUES (?1, ?2, ?3)
-                     ON CONFLICT(episode_id, item_id) DO NOTHING",
+                     VALUES (?1, ?2, ?3)",
                     params![episode_id, primary, now_secs()],
                 )
                 .await?;
@@ -12118,6 +12186,196 @@ pub fn top_level_dirs(root: &Path) -> Vec<(PathBuf, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── BUG-1067 / 1068 / 1070：媒体库详情回退 ───────────────────────
+    // 三条判据全部直读表，不经过读模型 —— 「界面看着对」不能替代「表里没脏」。
+
+    /// BUG-1067：原主条目在脏数据下已挂到**别集**作备用源时，切主仍必须成功。
+    /// `media_episode_source.item_id` 全表 UNIQUE；旧实现的
+    /// `ON CONFLICT(episode_id,item_id)` 盖不住单列冲突 ⇒ 整笔回滚（点切主无反应）。
+    #[tokio::test]
+    async fn switch_primary_clears_stale_secondary_of_old_primary_bug1067() {
+        let s = Store::open(tmp_db("bug1067_switch")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let main = s
+            .upsert_media_item("tg", "-100:1", "1.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let alt = s
+            .upsert_media_item("tg", "-100:2", "2.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let other = s
+            .upsert_media_item("tg", "-100:3", "3.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let ep1 = s.add_episode_ranged(sid, main, 1, 1, None).await.unwrap();
+        let ep2 = s.add_episode_ranged(sid, other, 1, 2, None).await.unwrap();
+        s.attach_episode_source(ep1, alt).await.unwrap();
+        // 脏数据：原主条目同时挂在 ep2（存量库里确实存在这种双认领）。
+        s.conn
+            .execute(
+                "INSERT INTO media_episode_source (episode_id, item_id, created_at) \
+                 VALUES (?1, ?2, 0)",
+                params![ep2, main],
+            )
+            .await
+            .unwrap();
+
+        s.switch_episode_source(ep1, alt).await.unwrap();
+
+        assert_eq!(
+            scalar_i64(&s.conn, &format!("SELECT item_id FROM media_episode WHERE id = {ep1}")).await,
+            alt,
+            "主位必须换成被选中的备用源"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT episode_id FROM media_episode_source WHERE item_id = {main}")
+            )
+            .await,
+            ep1,
+            "原主条目降级后只能挂在本集，别集的陈旧挂位必须清掉"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                     WHERE episode_id = {ep2} AND item_id = {main}"
+                )
+            )
+            .await,
+            0,
+            "别集不得继续认领已降级的主条目"
+        );
+    }
+
+    /// BUG-1068 A：备用源移到空闲槽 —— 原集**主条目仍在**，绝不能被当孤儿删掉；
+    /// 被移动的源必须从原集备用表摘除（旧实现在这里删整集，或撞 UNIQUE 回滚）。
+    #[tokio::test]
+    async fn move_secondary_keeps_original_primary_bug1068() {
+        let s = Store::open(tmp_db("bug1068_secondary")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let main = s
+            .upsert_media_item("tg", "-100:1", "1.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let alt = s
+            .upsert_media_item("tg", "-100:2", "2.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let ep1 = s.add_episode_ranged(sid, main, 1, 1, None).await.unwrap();
+        s.attach_episode_source(ep1, alt).await.unwrap();
+
+        let rep = s.move_item_to_slot(alt, sid, 1, 9).await.unwrap();
+        assert!(rep.target_episode_id > 0);
+
+        assert_eq!(
+            scalar_i64(&s.conn, &format!("SELECT item_id FROM media_episode WHERE id = {ep1}")).await,
+            main,
+            "原集主条目不能被连带删除"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                     WHERE episode_id = {ep1} AND item_id = {alt}"
+                )
+            )
+            .await,
+            0,
+            "被移走的源不得继续留在当前视频的来源里"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT item_id FROM media_episode \
+                     WHERE series_id = {sid} AND season = 1 AND episode_no = 9"
+                )
+            )
+            .await,
+            alt,
+            "新槽必须以被移动的源为主条目"
+        );
+    }
+
+    /// BUG-1068 B：主条目移到**已被占用**的槽 —— 原集还有备用源时，必须由继任者
+    /// 接手主位（旧实现 `remove_episode_if_orphan` 见有备用源就整行不动 ⇒
+    /// 被移走的 item 继续占主位，界面上「源在当前视频没有被清理掉」）。
+    #[tokio::test]
+    async fn move_primary_vacates_slot_when_alternatives_exist_bug1068() {
+        let s = Store::open(tmp_db("bug1068_primary")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let a = s
+            .upsert_media_item("tg", "-100:1", "1.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let b = s
+            .upsert_media_item("tg", "-100:2", "2.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let c = s
+            .upsert_media_item("tg", "-100:3", "3.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let ep1 = s.add_episode_ranged(sid, a, 1, 1, None).await.unwrap();
+        s.attach_episode_source(ep1, b).await.unwrap();
+        let ep2 = s.add_episode_ranged(sid, c, 1, 2, None).await.unwrap();
+
+        let rep = s.move_item_to_slot(a, sid, 1, 2).await.unwrap();
+        assert_eq!(rep.target_episode_id, ep2);
+        assert!(rep.became_secondary);
+
+        assert_eq!(
+            scalar_i64(&s.conn, &format!("SELECT item_id FROM media_episode WHERE id = {ep1}")).await,
+            b,
+            "原集必须由备用源继任主位，不能仍指向被移走的 item"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                     WHERE episode_id = {ep1} AND item_id = {b}"
+                )
+            )
+            .await,
+            0,
+            "继任者必须离开备用表，不能同时占两个位置"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                     WHERE episode_id = {ep2} AND item_id = {a}"
+                )
+            )
+            .await,
+            1,
+            "被移走的主条目应成为目标集的备用源"
+        );
+    }
+
+    /// BUG-1070：ffprobe 的 durationSecs 必须落 `media_item.duration`，且只补空。
+    #[tokio::test]
+    async fn backfill_duration_fills_only_empty_bug1070() {
+        let s = Store::open(tmp_db("bug1070_duration")).await.unwrap();
+        let id = s
+            .upsert_media_item("tg", "-100:1", "1.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(s.get_media_item(id).await.unwrap().unwrap().duration, None);
+        s.backfill_item_duration(id, 304).await.unwrap();
+        assert_eq!(s.get_media_item(id).await.unwrap().unwrap().duration, Some(304));
+        // 只补空：不许覆盖已写入的元数据。
+        s.backfill_item_duration(id, 999).await.unwrap();
+        assert_eq!(s.get_media_item(id).await.unwrap().unwrap().duration, Some(304));
+    }
 
     /// BUG-1043：投递态/转码态与字节态正交，且**绝不参与缓存主状态门控**。
     /// 反向证伪：把 `derive_delivery_status` 改成「非 proxy ⇒ failed」或直接删掉

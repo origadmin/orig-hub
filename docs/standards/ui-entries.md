@@ -268,7 +268,6 @@
 | `episode-extra-bucket` | 附带内容（PV/花絮）分组（容器） | 选集器 · 分桶 | 桶内成员不占正片集号；空桶不渲染 |
 | `episode-extra-row` | 单个附带内容条目 | 选集器 · 附带桶 · 行 | 带 data-content-type 与 data-episode-id；点开该条内容，不参与正片集号计算 |
 | `episode-poster-clear` | 这一集的挂图 | 选集行 · 封面角标 | 只清挂图引用，不删原图文件；无挂图时不渲染 |
-| `episode-source-browse` | 这一集的备用源（浏览/播放） | 源列表 · 行内 | 多源时先弹选择、单源直接播放；不改主源指针 |
 | `episode-source-move` | 这个源的槽位归属 | 源列表 · 行内 | 只改 media_episode 位置，不复制字节 |
 | `episode-image-series-filter` | 挂图候选集合（浏览） | 挂图选择弹窗 · 筛选 | 只按系列/归属过滤候选，不改已选 |
 | `episode-source-browse-picker` | 这一集的备用源集合（弹窗） | 弹出确认层 | 只决定「播哪个源」，不改写 detail / sources |

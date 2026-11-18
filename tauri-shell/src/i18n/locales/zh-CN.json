@@ -678,6 +678,7 @@
   "media.cacheStatus.uncached": "未缓存",
   "media.source.fingerprint": "内容 {hash}",
   "media.source.fingerprintUnknown": "hash 未计算",
+  "media.source.fingerprintNoBytes": "未下载 · 无字节",
   "media.source.pathUnknown": "路径未知",
   "media.source.relationSame": "同一内容 {n} 个来源",
   "media.source.relationDiff": "不同内容",

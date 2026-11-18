@@ -423,14 +423,30 @@ type TFn = (key: string, vars?: Record<string, string | number>) => string
 /**
  * BUG-549 判据①②：来源行的**身份段**文案。
  *
- * 有 hash ⇒ `内容 <12 位>`；无 hash ⇒ `hash 未计算`。
+ * 有 hash ⇒ `内容 <12 位>`；有字节但没算 ⇒ `hash 未计算`；
+ * 连本地字节都没有 ⇒ `未下载 · 无字节`（BUG-1071）。
  * **绝不退 `#itemId`**：itemId 是行号，不是内容身份 —— 拿它冒充指纹会让
  * 「两个源是不是同一份内容」变成永远答不出来的问题（用户原话：「文件唯一性证明
  * 无法判断」「屡教不改」）。
  */
-function fingerprintText(s: { contentHash?: string | null }, t: TFn): string {
+function fingerprintText(
+  s: {
+    contentHash?: string | null
+    filePath?: string | null
+    absolutePath?: string | null
+  },
+  t: TFn,
+): string {
   const h = sourceFingerprint(s)
-  return h ? t('media.source.fingerprint', { hash: h }) : t('media.source.fingerprintUnknown')
+  if (h) return t('media.source.fingerprint', { hash: h })
+  // BUG-1071：来源来自 TG 消息引用（`ref`），hash 只能由本地字节算出。
+  // 「有来源」和「有字节」是两件事 —— 没下载过的条目只有消息坐标，没有文件，
+  // 后端回填扫描也按 `file_path IS NOT NULL` 跳过。此时说「hash 未计算」是
+  //  misleading：它暗示随时能算，实际得先把字节取回来。
+  const hasBytes = Boolean(s.absolutePath || s.filePath)
+  return hasBytes
+    ? t('media.source.fingerprintUnknown')
+    : t('media.source.fingerprintNoBytes')
 }
 
 /**
@@ -4241,30 +4257,24 @@ export function SeriesDetail(props: {
                     >
                       {primaryOriginLabel}
                     </span>
-                    {/* 第一行只放「查看类」动作：预览 + 本行自己的展开开关 */}
+                    {/* 第一行只放「查看类」动作：预览 + 本行自己的展开开关。
+                        BUG-1069：原 `episode-source-browse`（浏览/播放）与「预览」同走
+                        `onPreviewSource`，是同一个动作的两次呈现；它无条件渲染还让折叠态
+                        L1 变成三颗按钮，违反 BUG-593/675「单条只留 预览 + 收起」的强制
+                        规则。删除重复入口，把多来源选择能力**并入预览**：多源点预览弹
+                        选择层，单源直接查看；始终只浏览，不改写主版本。 */}
                     <span className="ml-auto flex shrink-0 items-center gap-1">
-                      {props.onPreviewSource ? (
-                        <button
-                          type="button"
-                          onClick={() => props.onPreviewSource?.(cur.itemId)}
-                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                          data-testid="episode-source-preview"
-                        >
-                          {t('media.episode.previewSource')}
-                        </button>
-                      ) : null}
-                      {/* BUG-497：来源行「浏览/播放」入口。多来源时先弹单条确认选择，
-                          单来源直接查看主源；两者都只浏览、绝不改写主版本。 */}
                       <button
                         type="button"
-                        onClick={() => {
-                          if (altSources.length > 0) setBrowsePickOpen(true)
-                          else browseSourceItem(cur.itemId)
-                        }}
+                        onClick={() =>
+                          altSources.length > 0
+                            ? setBrowsePickOpen(true)
+                            : browseSourceItem(cur.itemId)
+                        }
                         className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                        data-testid="episode-source-browse"
+                        data-testid="episode-source-preview"
                       >
-                        {t('media.episode.browseSource', undefined, '浏览/播放')}
+                        {t('media.episode.previewSource')}
                       </button>
                       <button
                         type="button"

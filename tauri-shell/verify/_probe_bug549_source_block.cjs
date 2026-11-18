@@ -188,9 +188,12 @@ async function main() {
       } else if (/^内容 [0-9a-f]{12}$/.test(row.fingerprint)) {
         // ok
       } else if (row.fingerprint === 'hash 未计算') {
-        notes.push(`${tag}: hash 未计算（存量未回填，BUG-420 链路，非本档范围）`)
+        notes.push(`${tag}: hash 未计算（有字节、存量未回填，BUG-420 链路，非本档范围）`)
+      } else if (row.fingerprint === '未下载 · 无字节') {
+        // BUG-1071：只有 TG 消息引用、本地无字节 —— hash 无从算起，口径必须诚实。
+        notes.push(`${tag}: 未下载 · 无字节（只有消息引用，hash 无从算起）`)
       } else {
-        fails.push(`${tag}: 指纹文本非法「${row.fingerprint}」（应为「内容 <12位hex>」或「hash 未计算」）`)
+        fails.push(`${tag}: 指纹文本非法「${row.fingerprint}」（应为「内容 <12位hex>」/「hash 未计算」/「未下载 · 无字节」）`)
       }
       // ⑦ 反向证伪：`#123` 冒充指纹
       if (row.fingerprint && /^#\d+$/.test(row.fingerprint)) {

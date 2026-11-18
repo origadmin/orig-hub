@@ -127,7 +127,6 @@
 | 媒体库 | `episode-source-attach-empty` | components/media/SeriesDetail.tsx:4216 | 待验 |  |
 | 媒体库 | `episode-source-attach-list` | components/media/SeriesDetail.tsx:4210 | 待验 |  |
 | 媒体库 | `episode-source-attach-pick` | components/media/SeriesDetail.tsx:4231 | 待验 |  |
-| 媒体库 | `episode-source-browse` | components/media/SeriesDetail.tsx:3980 | 待验 |  |
 | 媒体库 | `episode-source-browse-option` | components/media/SeriesDetail.tsx:4589 | 待验 |  |
 | 媒体库 | `episode-source-browse-picker` | components/media/SeriesDetail.tsx:4568 | 待验 |  |
 | 媒体库 | `episode-source-detach` | components/media/SeriesDetail.tsx:4170 | 待验 |  |

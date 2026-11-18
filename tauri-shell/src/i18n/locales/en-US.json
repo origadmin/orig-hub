@@ -678,6 +678,7 @@
   "media.cacheStatus.uncached": "Not cached",
   "media.source.fingerprint": "content {hash}",
   "media.source.fingerprintUnknown": "hash not computed",
+  "media.source.fingerprintNoBytes": "not downloaded · no local bytes",
   "media.source.pathUnknown": "path unknown",
   "media.source.relationSame": "Same content, {n} sources",
   "media.source.relationDiff": "Different content",
