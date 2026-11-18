@@ -161,6 +161,9 @@ function teeth() {
     fs.utimesSync(EP_STATE, new Date(st.atimeMs), new Date(st.mtimeMs))
   }
   // T1：去掉后端字段 ⇒ S1 必红
+  // ★ 还原 mtime 必须用**变异前**保存的 st —— 用写回后 stat 会把源码时间戳推新，
+  //   check-delivery/sync 判「产物比源码旧」假红（记忆里的反向突变铁律）。
+  const rsSt = fs.statSync(MEDIA_RS)
   const rsBad = rsOrig.replace(/pub direct_playable: Option<bool>,/, 'pub direct_playable_REMOVED: Option<bool>,')
   try {
     fs.writeFileSync(MEDIA_RS, rsBad, 'utf8')
@@ -169,8 +172,7 @@ function teeth() {
       'S1 still green on mutated backend')
   } finally {
     fs.writeFileSync(MEDIA_RS, rsOrig, 'utf8')
-    const rst = fs.statSync(MEDIA_RS)
-    fs.utimesSync(MEDIA_RS, new Date(rst.atimeMs), new Date(rst.mtimeMs))
+    fs.utimesSync(MEDIA_RS, new Date(rsSt.atimeMs), new Date(rsSt.mtimeMs))
   }
 }
 
