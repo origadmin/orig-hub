@@ -130,34 +130,31 @@ function check(id, name, ok, detail) {
     `got=${got}`)
 }
 
-// --- S1: 静态接线 —— TgPanel.tsx 必须 import 纯函数 -------------------------
+// --- S1/S2/S3: 静态接线 ----------------------------------------------------
+// BUG-1051 起徽标/落点真源从 `ingestRowLanding/seqNo/mergedOverrides` 迁到
+// `buildLandingRows → landingRows[].episodeNo → landingOverrides` 单一真源（更早的重构，
+// 本脚本旧判据钉死已删除的实现细节而存量 FAIL）。BUG-1052 后集行/forecast/help 也从同一
+// previewEps 派生。判据更新为「语义等价的新真源」，继续守住 BUG-952：徽标=集行=后端落点。
 {
   const src = fs.readFileSync(TSPANEL, 'utf8')
   const imported = /from ['"]\.\.\/domains\/tg\/ingestLanding['"]/.test(src) &&
-    /ingestRowLanding/.test(src) && /import \{ ingestRowLanding \}/.test(src)
-  check('S1', 'TgPanel.tsx 从 domains/tg/ingestLanding 导入 ingestRowLanding',
-    imported,
-    imported ? 'ok' : 'import missing')
+    /buildLandingRows/.test(src) && /landingOverrides/.test(src)
+  check('S1', 'TgPanel 从 ingestLanding 导入 buildLandingRows + landingOverrides（新真源）',
+    imported, imported ? 'ok' : 'import missing')
 }
-
-// --- S2: 静态接线 —— 徽标 seqNo 走纯函数（非硬编码 i+1） --------------------
 {
   const src = fs.readFileSync(TSPANEL, 'utf8')
   const noHardcode = !/effNumbering === 'fromStart' \? i \+ 1/.test(src) // 旧硬编码写法
-  const usesFn = /const seqNo = ingestRowLanding\(/.test(src)
-  check('S2', '徽标 seqNo 走 ingestRowLanding，无 fromStart 硬编码 i+1 残留',
-    noHardcode && usesFn,
-    `noHardcode=${noHardcode} usesFn=${usesFn}`)
+  const usesRows = /landNo = r\.episodeNo/.test(src) && /r\.kind === 'video'/.test(src)
+  check('S2', '徽标读 landingRows[].episodeNo（单一真源），无 fromStart 硬编码 i+1 残留',
+    noHardcode && usesRows, `noHardcode=${noHardcode} usesRows=${usesRows}`)
 }
-
-// --- S3: 静态接线 —— submit 在 fromStart 下发 mergedOverrides ----------------
 {
   const src = fs.readFileSync(TSPANEL, 'utf8')
-  const hasMerge = /const mergedOverrides/.test(src)
-  const usesMerge = /episodeOverrides: mergedOverrides/.test(src)
-  check('S3', 'submit 合并逐行 episodeOverrides 并下发（让后端落点与徽标一致）',
-    hasMerge && usesMerge,
-    `hasMerge=${hasMerge} usesMerge=${usesMerge}`)
+  const hasOverride = /const episodeOverrides = landingOverrides\(landingRows\)/.test(src)
+  const usesRows = /landingRows,/.test(src) && /explicitNumbering:\s*true/.test(src)
+  check('S3', 'submit 下发 landingRows + landingOverrides（让后端落点与徽标一致）',
+    hasOverride && usesRows, `hasOverride=${hasOverride} usesRows=${usesRows}`)
 }
 
 // ---------------------------------------------------------------------------

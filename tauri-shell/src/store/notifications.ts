@@ -6,14 +6,19 @@
  * 不改任何全局/顶部/底部栏的样式（用户裁定「为了不影响样式」）。
  *
  * 通知分两类：
- * - 瞬时（带 `ttl`）：弹出自定 ms 后自动消失，但仍留在查看列表作为历史。
- * - 常驻（无 `ttl`，sticky）：一直挂到被手动消除或条件解除（如缺口补完、来源恢复）。
+ * - 瞬时（带 `ttl`）：右下角 toast 自定 ms 后自动消失，但仍留在铃铛列表作为历史。
+ * - 常驻（无 `ttl`，sticky）：右下角 toast 也常驻，直到被手动消除或条件解除
+ *   （如缺口补完、来源恢复）——仅用于带 `actions` 的状态型通知（如 TG 离线重连）。
  *
- * BUG-1050 E3：**错误类（`kind:'error'`）恒为常驻**——即便调用方传了 `ttl`，
- * store 与视图都忽略它；点击卡片本体也不清理，只有「清除」/列表消除按钮才删。
+ * BUG-1054（推翻 BUG-1050 E3）：用户裁定右下角弹窗**一律自动消失、不放清除按钮**；
+ * 错误类若调用方未给 ttl 由 store 补默认 `DEFAULT_TOAST_TTL_MS`，不再恒常驻。
+ * 「清除 / 清除全部」只存在于小铃铛面板。常驻（无 ttl）仅保留给带 actions 的状态通知。
  *
  * 每条通知可携带任意数量的 `actions`（按钮），实现「操作也可以放进去」。
  */
+
+/** BUG-1054：右下角错误 toast 的默认存活时长（ms）。仅对无 ttl 的错误补，状态型常驻通知不受影响。 */
+export const DEFAULT_TOAST_TTL_MS = 5000
 
 export type NotificationKind = 'info' | 'success' | 'warn' | 'error'
 
@@ -30,7 +35,7 @@ export interface AppNotification {
   message: string
   detail?: string
   actions?: NotificationAction[]
-  /** 毫秒；存在则到时自动消失（瞬时通知）。`kind==='error'` 时恒忽略（BUG-1050 E3）。 */
+  /** 毫秒；存在则右下角 toast 到时自动消失（瞬时通知）。无 ttl = 常驻（仅用于带 actions 的状态通知）。 */
   ttl?: number
   createdAt: number
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useTranslation } from '../i18n'
@@ -29,17 +29,21 @@ export function NotificationCenter() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [toastIds, setToastIds] = useState<string[]>([])
+  /** BUG-1054：已计时过的通知 id。effect 依赖 toastIds，若不用 ref 去重，
+   *  ttl 到时移出后又会把仍在 store 的同一条判定为「新通知」重新加入 ⇒ 永不消失。 */
+  const seenIds = useRef<Set<string>>(new Set())
 
-  // 维护「近期弹出」的 toast 视图：新通知进入；非错误且带 ttl 的到时移出视图（不删 store）；
-  // 被显式清除（「清除」按钮 / 列表行 / 条件解除）的通知同步移出。
-  // BUG-1050 E3：错误类恒常驻 —— 即使调用方带 ttl，视图层也不计时（store 已归一一次）。
+  // 维护「近期弹出」的 toast 视图：新通知进入；带 ttl 的到时移出视图（不删 store，铃铛里仍可查）；
+  // 被显式删除（铃铛列表行 / 条件解除）的通知同步移出。
+  // BUG-1054：不再有错误豁免 —— 右下角弹窗一律按 ttl 自动消失（错误无 ttl 时 store 已补默认值）。
+  // 无 ttl 的常驻通知（带 actions 的状态型，如 TG 离线）不计时，留在 toast 直到条件解除。
   useEffect(() => {
     const storeIds = notifications.map((n) => n.id)
-    const added = notifications.filter((n) => !toastIds.includes(n.id))
+    const added = notifications.filter((n) => !seenIds.current.has(n.id))
     if (added.length > 0) {
+      for (const n of added) seenIds.current.add(n.id)
       setToastIds((prev) => [...prev, ...added.map((n) => n.id)])
       for (const n of added) {
-        if (n.kind === 'error') continue
         if (n.ttl && n.ttl > 0) {
           window.setTimeout(() => {
             setToastIds((prev) => prev.filter((id) => id !== n.id))
@@ -49,6 +53,7 @@ export function NotificationCenter() {
     }
     if (toastIds.some((id) => !storeIds.includes(id))) {
       setToastIds((prev) => prev.filter((id) => storeIds.includes(id)))
+      for (const id of toastIds) if (!storeIds.includes(id)) seenIds.current.delete(id)
     }
   }, [notifications, toastIds])
 
@@ -91,7 +96,7 @@ export function NotificationCenter() {
               className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
               data-testid="notification-clear"
             >
-              {t('notifications.clear')}
+              {t('notifications.clearAll')}
             </button>
           </div>
           <div className="max-h-80 overflow-y-auto py-1">
@@ -118,14 +123,14 @@ export function NotificationCenter() {
       */}
       <div className="pointer-events-none fixed bottom-9 right-3 z-[110] flex w-80 max-w-[92vw] flex-col gap-2">
         {toastList.map((n) => (
-          <ToastCard key={n.id} n={n} onDismiss={() => dismiss(n.id)} />
+          <ToastCard key={n.id} n={n} />
         ))}
       </div>
     </>
   )
 }
 
-function ToastCard({ n, onDismiss }: { n: AppNotification; onDismiss: () => void }) {
+function ToastCard({ n }: { n: AppNotification }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   useEffect(() => {
@@ -137,9 +142,8 @@ function ToastCard({ n, onDismiss }: { n: AppNotification; onDismiss: () => void
   const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
   return (
     /*
-     * BUG-1050 E2：上下布局 —— 第一行只有类型圆点 + message；时间/detail 第二行；
-     * 操作（含「清除」）第三行。清除按钮不再与消息同排（E2 结构判据）。
-     * E3：卡片本体没有任何 onClick —— 点击不清理，只有「清除」按钮删。
+     * BUG-1054：右下角弹窗按 ttl 自动消失，**不放清除按钮**（清除只在小铃铛面板）。
+     * BUG-1050 E2 保留：上下布局 —— 第一行类型圆点 + message；时间/detail 第二行；操作第三行。
      */
     <div
       className={`pointer-events-auto rounded-lg border px-3 py-2 shadow-lg ${NOTIFICATION_KIND_STYLE[n.kind]}`}
@@ -183,20 +187,13 @@ function ToastCard({ n, onDismiss }: { n: AppNotification; onDismiss: () => void
         >
           {copied ? t('global.copied') : t('global.copyDiag')}
         </button>
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="min-h-9 shrink-0 rounded px-2 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-          data-testid="notification-toast-clear"
-        >
-          {t('notifications.dismiss')}
-        </button>
       </div>
     </div>
   )
 }
 
 function ListRow({ n, onDismiss }: { n: AppNotification; onDismiss: () => void }) {
+  const { t } = useTranslation()
   return (
     <div
       className="flex items-start gap-2 px-3 py-2 hover:bg-surface-2/50"
@@ -225,11 +222,11 @@ function ListRow({ n, onDismiss }: { n: AppNotification; onDismiss: () => void }
       <button
         type="button"
         onClick={onDismiss}
-        aria-label="dismiss"
-        className="shrink-0 rounded px-1 text-[11px] text-muted hover:bg-surface-2"
+        aria-label={t('notifications.delete')}
+        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
         data-testid="notification-row-dismiss"
       >
-        ✕
+        {t('notifications.delete')}
       </button>
     </div>
   )

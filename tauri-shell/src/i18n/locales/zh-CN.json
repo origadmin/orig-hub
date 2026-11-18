@@ -1838,6 +1838,8 @@
   "proxy.dl.effective": "下载当前生效",
   "proxy.system": "系统代理",
   "proxy.system.desc": "使用系统代理设置",
+  "notifications.delete": "删除",
+  "notifications.clearAll": "清除全部",
   "notifications.title": "通知",
   "notifications.clear": "清空",
   "notifications.dismiss": "清除",

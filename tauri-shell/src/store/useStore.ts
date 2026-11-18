@@ -36,7 +36,7 @@ import { logTgReason } from '../lib/tgReason'
 import { splitClearHistoryRows } from '../domains/download/clearSources'
 import { t } from '../i18n'
 import type { AddDownloadRequest, ViewerItem } from '../types'
-import type { AppNotification, NotificationInput } from './notifications'
+import { DEFAULT_TOAST_TTL_MS, type AppNotification, type NotificationInput } from './notifications'
 
 const SETTINGS_KEY = 'orig-hub:settings'
 const ACCOUNTS_KEY = 'orig-hub:accounts'
@@ -971,8 +971,10 @@ export const useStore = create<DownloadState>((set, get) => ({
 
   pushNotification: (n) => {
     const id = n.id ?? `n-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    /* BUG-1050 E3：错误类不吃 ttl —— 在真源层归一，视图层再守一道。 */
-    const normalized: AppNotification = n.kind === 'error' ? { ...n, id, ttl: undefined, createdAt: Date.now() } : { ...n, id, createdAt: Date.now() }
+    /* BUG-1054：右下角弹窗一律自动消失。错误类无 ttl 时补默认值；
+     * 带 actions 的状态型通知（TG 离线等）由调用方刻意不传 ttl，保持常驻。 */
+    const withTtl = n.kind === 'error' && n.ttl == null ? { ...n, ttl: DEFAULT_TOAST_TTL_MS } : n
+    const normalized: AppNotification = { ...withTtl, id, createdAt: Date.now() }
     set((s) => {
       const next = s.notifications.filter((x) => x.id !== id)
       next.unshift(normalized)

@@ -636,6 +636,10 @@
 | `series-unassigned-image` | 单张剧级图片 | 剧集详情 · 左栏图片区 | 可点开独立灯箱；无字节走占位；点击不改变归属 |
 | `tg-photo-series-select` | 这批图片归入哪部剧 | 入库弹窗 · 图片归属区 | 从媒体库剧集列表选剧，选中后才显示目标集列表；不选不产生图片归属 |
 | `tg-photo-target` | 这批图片挂到哪些集（多选/不选） | 入库弹窗 · 图片归属区 | 多选写 `media_episode_image`；不选只写 `media_series_image`，两者都不进视频排序 |
-| `notification-toast-time` | 通知发生时刻（非入口） | 右下角通知 · 卡片第二行 | BUG-384：HH:MM:SS 常驻可跟踪；错误卡片不吃 ttl，清除前始终可取 |
-| `notification-toast-copy` | 复制这条通知的诊断串 | 右下角通知 · 卡片操作行 | BUG-384：复制 `[ISO 时间] message`；与「清除」同在第三行，不与消息同排 |
-| `notification-toast-clear` | 清除这一条通知 | 右下角通知 · 卡片操作行 | BUG-1050 E3：卡片本体点击不清理，**只有本按钮**删本条；错误常驻直到此处被点 |
+| `notification-toast` | 右下角瞬时通知卡片（非删除入口） | 右下角通知 · 弹窗栈 | BUG-1054：一律按 ttl 自动消失、卡片本体无 onClick、无清除按钮；store 仍保留供铃铛查询 |
+| `notification-toast-time` | 通知发生时刻（非入口） | 右下角通知 · 卡片第二行 | BUG-384：HH:MM:SS 常驻可跟踪；诊断串在铃铛列表常驻可查 |
+| `notification-toast-copy` | 复制这条通知的诊断串 | 右下角通知 · 卡片操作行 | BUG-384：复制 `[ISO 时间] message`；操作行不与消息同排 |
+| `notification-bell` | 打开通知中心面板 | 状态栏 · 铃铛 | BUG-1053：未读角标；清除/删除入口只在面板内 |
+| `notification-list` | 通知历史面板 | 铃铛展开 · 浮层 | 含全部通知（含已自动消失的 toast），不进布局流 |
+| `notification-clear` | 清除全部通知 | 铃铛面板 · 头部 | BUG-1053：文案「清除全部」，一次清空 store 集合 |
+| `notification-row-dismiss` | 删除单条通知 | 铃铛面板 · 列表行 | BUG-1053：文案「删除」，只删本条；与「清除全部」作用域分层 |

@@ -5223,25 +5223,6 @@ function FilterCacheDialog(props: {
       ? Math.max(1, parseInt(numberingExpanded && numberingMode === 'custom' ? startNo : String(minHint), 10) || 1)
       : 1
   /** 本批视频条数（图片不占集号）—— 集行读数与落位预测共用同一个数。 */
-  const vidCount = (items ?? []).filter(isIngestVideoRow).length
-  /**
-   * ★ BUG-915 / 标准 D3：集行读数 = **自动推断的结果本身**（不是「请手动选择」）。
-   * 推断优先，手动只是覆盖层：展开三选后读数跟着变，逐行 `EP N` 徽标仍是逐条真值。
-   */
-  const epStart =
-    effNumbering === 'append'
-      ? epMaxInSeason + 1
-      : effNumbering === 'custom'
-        ? effStartNoNum
-        : hasHints
-          ? minHint
-          : 1
-  const epEnd =
-    effNumbering === 'append'
-      ? epMaxInSeason + Math.max(1, vidCount)
-      : epStart + Math.max(1, vidCount) - 1
-  const epText = epStart === epEnd ? `EP${epStart}` : `EP${epStart}–EP${epEnd}`
-
   /* ────────── ★ BUG-1051：landingRows 单一真源 ────────── */
   /** 行种子：单条/相册从 items，批量从弹窗传入的 items（视频）+ ingestPhotos。 */
   const rowSeeds: LandingSeed[] = useMemo(() => {
@@ -5260,6 +5241,7 @@ function FilterCacheDialog(props: {
       .map((m) => ({ messageId: m, kind: 'photo' as const, hint: null, hintEnd: null }))
     return [...fromItems, ...photoSeeds]
   }, [items, ingestPhotos])
+  const seedsKey = JSON.stringify(rowSeeds)
   const landingOpts: LandingOptions = useMemo(
     () => ({
       numbering: effNumbering,
@@ -5269,8 +5251,24 @@ function FilterCacheDialog(props: {
     }),
     [effNumbering, effStartNoNum, epMaxInSeason, chosenId],
   )
+
+  /**
+   * ★ BUG-1052：落位读数 / 卡片徽标 / 最终入库必须同一真源。
+   * 旧实现这里用 `epMaxInSeason+1` 另算一套「落位 EP4 起」，而真正写库的是
+   * `buildLandingRows` 的 `episodeNo`（有标题集号时直接用集号）。两套口径导致
+   * 同一弹窗显示「徽标 EP1/EP2」却提示「落位 EP4–EP8」，用户无法确认入库编号。
+   * 现在预览序列直接调同一个纯函数 `buildLandingRows`，读数即入库值。
+   */
+  const previewEps = useMemo(
+    () => buildLandingRows(rowSeeds, landingOpts).filter((r) => r.kind === 'video').map((r) => r.episodeNo),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [seedsKey, effNumbering, effStartNoNum, epMaxInSeason, chosenId],
+  )
+  const epStart = previewEps.length > 0 ? Math.min(...previewEps) : 1
+  const epEnd = previewEps.length > 0 ? Math.max(...previewEps) : 1
+  const epText = epStart === epEnd ? `EP${epStart}` : `EP${epStart}–EP${epEnd}`
+
   const [landingRows, setLandingRows] = useState<LandingRow[]>([])
-  const seedsKey = JSON.stringify(rowSeeds)
   /** 种子/编号上下文变化时重算；手改行保留并重新级联。首次渲染直接构建。 */
   useEffect(() => {
     setLandingRows((prev) =>
@@ -5943,24 +5941,8 @@ function FilterCacheDialog(props: {
               >
                 <span className="text-muted">{zh ? '落位' : 'Landing'}</span>
                 <span className="font-mono text-fg-mid">
-                  {(() => {
-                    /* BUG-915：与集行同一真源（`vidCount`），否则同屏出现 EP1–EP6 与 EP1–EP7 两种口径。 */
-                    const vids = vidCount
-                    if (effNumbering === 'fromStart') {
-                      return zh
-                        ? `季 ${effSeason} · EP1–EP${vids}`
-                        : `S${effSeason} · EP1–EP${vids}`
-                    }
-                    if (effNumbering === 'custom') {
-                      const s = effStartNoNum
-                      return zh
-                        ? `季 ${effSeason} · EP${s}–EP${s + vids - 1}`
-                        : `S${effSeason} · EP${s}–EP${s + vids - 1}`
-                    }
-                    return zh
-                      ? `季 ${effSeason} · EP${epMaxInSeason + 1} 起追加`
-                      : `S${effSeason} · append from EP${epMaxInSeason + 1}`
-                  })()}
+                  {/* BUG-1052：与卡片徽标 / 最终入库同一真源（previewEps），不再另算 epMaxInSeason+1。 */}
+                  {zh ? `季 ${effSeason} · ${epText}` : `S${effSeason} · ${epText}`}
                 </span>
               </span>
             </div>
@@ -6187,36 +6169,29 @@ function FilterCacheDialog(props: {
             <HelpDot
               text={
                 zh
-                  ? `推断依据：${hasHints ? `标题/文件名集号 EP${minHint}–EP${maxHint}` : '标题无集号'} → ${
-                      effNumbering === 'append'
-                        ? `接在季 ${effSeason} 第 ${epMaxInSeason} 集之后`
-                        : effNumbering === 'custom'
-                          ? `自定义起始号 ${epStart}`
-                          : '从 1 起'
-                    }；${vidCount} 条视频按上方顺序逐条落位，图片不占集号。`
-                  : `Basis: ${hasHints ? `episode numbers in the title EP${minHint}–EP${maxHint}` : 'no episode number in the title'} → ${
-                      effNumbering === 'append'
-                        ? `after episode ${epMaxInSeason} of season ${effSeason}`
-                        : effNumbering === 'custom'
-                          ? `custom start ${epStart}`
-                          : 'from 1'
-                    }; ${vidCount} video(s) take the order above, photos never take an episode number.`
+                  ? `最终入库集号 = 上方「顺序」区每条的 EP 徽标（与本读数 ${epText} 同源）：${hasHints ? `标题/文件名带集号的，按标题集号入库（EP${minHint}–EP${maxHint}），撞已有集则并入备用源` : '标题无集号的，按顺序从起始号递推'}；图片不占集号。${hasHints && effNumbering === 'append' ? '「追加」只对无集号的条目生效，不改变有集号条目的入库编号。' : ''}`
+                  : `Final stored episode = the EP badge on each row above (same source as this readout ${epText}): ${hasHints ? `rows whose title carries an episode number are stored under that number (EP${minHint}–EP${maxHint}); collisions merge as alternate sources` : 'rows without a number are assigned sequentially from the start number'}; photos take no number.${hasHints && effNumbering === 'append' ? ' "Append" only affects rows without a title number; it never changes numbered rows.' : ''}`
               }
               testId="tg-filter-cache-episode-help"
             />
             <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px]">
               <span className="text-muted" data-testid="tg-filter-cache-episode-mode">
-                {effNumbering === 'append'
+                {/* BUG-1052：有标题集号时真源是标题本身，不再谎称「追加」。 */}
+                {hasHints
                   ? zh
-                    ? '追加'
-                    : 'Append'
-                  : effNumbering === 'custom'
+                    ? '按标题集号'
+                    : 'By title number'
+                  : effNumbering === 'append'
                     ? zh
-                      ? '自定义起始号'
-                      : 'Custom start'
-                    : zh
-                      ? '从 1 起'
-                      : 'From 1'}
+                      ? '追加'
+                      : 'Append'
+                    : effNumbering === 'custom'
+                      ? zh
+                        ? '自定义起始号'
+                        : 'Custom start'
+                      : zh
+                        ? '从 1 起'
+                        : 'From 1'}
                 <span className="text-muted"> {zh ? '（自动推断）' : '(auto)'}</span>
               </span>
               {numberingExpanded ? (
@@ -6293,9 +6268,13 @@ function FilterCacheDialog(props: {
               ) : null}
               {effNumbering === 'append' && chosen != null ? (
                 <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
-                  {zh
-                    ? `⚠ 将追加到 EP${epMaxInSeason + 1} 起（同一季内跨批次会持续累加，重复入库将越编越大）`
-                    : `⚠ Will append from EP${epMaxInSeason + 1} (accumulates within the season across batches)`}
+                  {hasHints
+                    ? zh
+                      ? `本批标题带集号（EP${minHint}–EP${maxHint}），按标题集号入库；「追加」不改变这些编号，撞已有集则并入备用源（入库 ${epText}）。`
+                      : `Titles carry episode numbers (EP${minHint}–EP${maxHint}); stored under those numbers. "Append" does not renumber them; collisions merge as alternate sources (stored ${epText}).`
+                    : zh
+                      ? `⚠ 标题无集号，将接在季 ${effSeason} 第 ${epMaxInSeason} 集之后（EP${epMaxInSeason +1} 起）；跨批次会持续累加。`
+                      : `⚠ No episode numbers in titles; will append after episode ${epMaxInSeason} of season ${effSeason} (from EP${epMaxInSeason + 1}, accumulates across batches).`}
                 </p>
               ) : null}
             </div>

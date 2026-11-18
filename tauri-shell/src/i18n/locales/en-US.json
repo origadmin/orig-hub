@@ -1838,6 +1838,8 @@
   "plugins.proxySupport": "Proxy support",
   "plugins.proxyRequired": "Proxy required",
   "plugins.proxyOptional": "Proxy optional",
+  "notifications.delete": "Delete",
+  "notifications.clearAll": "Clear all",
   "notifications.title": "Notifications",
   "notifications.clear": "Clear",
   "notifications.dismiss": "Dismiss",
