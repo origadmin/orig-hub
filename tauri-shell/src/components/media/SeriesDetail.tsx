@@ -661,9 +661,17 @@ export function SeriesDetail(props: {
   /** BUG-498：系列级图片过滤输入的值。真值驱动 `filteredPickCandidates`，
    *  不是只摆着看的死输入框（见 ImagePickerDialogShell 内的输入与网格）。 */
   const [imageSeriesFilter, setImageSeriesFilter] = useState('')
-  /** 「其他图片」层的候选（懒加载，切到该层才取一次） */
+  /**
+   * 「其他图片」层的候选（BUG-1059 滚动自动加载）：
+   * 元数据源一次取回（1 个轻量 HTTP，服务端已过滤掉无字节项），但**渲染分批**——
+   * 首屏只渲染 `PICK_RENDER_BATCH` 个，滚到底才渲染下一批。真正的痛点是 140 个候选
+   * 一次性挂载 ⇒ 同时发 140 个 /sprite、/thumb 把 daemon 拖死（BUG-1057 根因），
+   * 所以分批的是**渲染与随之而来的图片请求**，不是元数据 JSON。
+   */
   const [pickPool, setPickPool] = useState<CoverPickCandidate[] | null>(null)
   const [pickPoolBusy, setPickPoolBusy] = useState(false)
+  /** 当前已渲染的候选数（滚动触底按批增加） */
+  const [pickVisibleCount, setPickVisibleCount] = useState(0)
   /**
    * C5：缩略图没就绪的条目**不可选**。旧实现是「黑框但可点」——
    * 点了等于给这一集设了一张看不见的主图（正是用户截图里 8 个黑格的结果）。
@@ -1873,24 +1881,38 @@ export function SeriesDetail(props: {
     setPickLayer('series')
     setPickLoaded({})
     setPickRaw({})
+    // BUG-1059：每次打开换图器重置渲染批次，避免沿用上次未滚完的位置。
+    setPickPool(null)
+    setPickVisibleCount(0)
     setCoverPickOpen(true)
   }
 
   /**
-   * 「其他图片」层的候选懒加载一次（BUG-730）。
-   *
-   * 走服务端 `cover-candidates`，不再用 `listMediaItems`：后者给不出图片的归属
-   * （图片的 `seriesId` 恒为 `null`），也过滤不掉没有字节的图 —— 那正是「显示的是
-   * 所有图片」+「点击无效」两个症状的来源。
+   * 「其他图片」层的候选（BUG-730 元数据来源 + BUG-1059 分批渲染）。
+   * 走服务端 `cover-candidates`，不用 `listMediaItems`（后者给不出归属、也过滤不掉无字节项）。
+   * 元数据一次取回（1 个轻量 HTTP），但渲染分批：首屏 PICK_RENDER_BATCH 个，滚到底再加。
    */
-  useEffect(() => {
-    if (!coverPickOpen || pickLayer === 'series' || pickPool || pickPoolBusy) return
+  const PICK_RENDER_BATCH = 40
+  const loadPickPool = useCallback(() => {
     setPickPoolBusy(true)
-    void listCoverCandidates(detail.id, 300)
-      .then((r) => setPickPool(r.items))
+    void listCoverCandidates(detail.id, 300, 0)
+      .then((r) => {
+        setPickPool(r.items)
+        setPickVisibleCount(Math.min(PICK_RENDER_BATCH, r.items.length))
+      })
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setPickPoolBusy(false))
-  }, [coverPickOpen, pickLayer, pickPool, pickPoolBusy, detail.id, onError])
+  }, [detail.id, onError])
+  // 首屏取元数据；关闭弹窗重置。切层不重取（pool 已在内存）。
+  useEffect(() => {
+    if (!coverPickOpen) {
+      setPickPool(null)
+      setPickVisibleCount(0)
+      return
+    }
+    if (pickLayer === 'series' || pickPool !== null) return
+    loadPickPool()
+  }, [coverPickOpen, pickLayer, pickPool, loadPickPool])
 
   /**
    * 候选网格（C5）：缩略图**真正载入成功**才可点。
@@ -1905,10 +1927,21 @@ export function SeriesDetail(props: {
    */
   const renderPickGrid = (
     list: { itemId: number; kind: string; label: string; hint: string | null }[],
+    infinite?: { hasMore: boolean; loading: boolean; onReachEnd: () => void },
   ) => (
     <div
       className="grid max-h-[46vh] grid-cols-4 gap-2 overflow-auto"
       data-testid="series-cover-options"
+      data-infinite={infinite ? '1' : '0'}
+      onScroll={
+        infinite
+          ? (e) => {
+              const el = e.currentTarget
+              // BUG-1059：滚到距底 96px 内触发下一批；hasMore/loading 由回调内守卫。
+              if (el.scrollTop + el.clientHeight >= el.scrollHeight - 96) infinite.onReachEnd()
+            }
+          : undefined
+      }
     >
       {list.map((c) => {
         const active = pickActiveId === c.itemId
@@ -1975,6 +2008,22 @@ export function SeriesDetail(props: {
           </button>
         )
       })}
+      {infinite ? (
+        <div
+          className="col-span-4 py-2 text-center text-[11px] text-muted"
+          data-testid="series-cover-pick-more"
+          data-has-more={infinite.hasMore ? '1' : '0'}
+          data-loading={infinite.loading ? '1' : '0'}
+        >
+          {infinite.loading
+            ? t('media.series.coverPickLoadingMore', undefined, '加载更多…')
+            : infinite.hasMore
+              ? t('media.series.coverPickScrollMore', undefined, '向下滚动加载更多')
+              : list.length > 0
+                ? t('media.series.coverPickAllLoaded', undefined, '已全部加载')
+                : null}
+        </div>
+      ) : null}
     </div>
   )
 
@@ -4744,7 +4793,11 @@ export function SeriesDetail(props: {
                 {t('media.series.coverPickEmptyLayer')}
               </p>
             ) : (
-              renderPickGrid(filteredPickCandidates)
+              renderPickGrid(filteredPickCandidates.slice(0, pickVisibleCount), {
+                hasMore: pickVisibleCount < filteredPickCandidates.length,
+                loading: pickPoolBusy,
+                onReachEnd: () => setPickVisibleCount((c) => Math.min(c + PICK_RENDER_BATCH, filteredPickCandidates.length)),
+              })
             )}
 
         </ImagePickerDialogShell>

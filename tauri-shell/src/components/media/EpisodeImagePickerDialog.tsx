@@ -29,12 +29,18 @@ export function EpisodeImagePickerDialog(props: {
     episode.images?.map((i) => i.itemId) ?? [],
   )
   const [busy, setBusy] = useState(false)
+  /** BUG-1060：元数据一次取回，渲染分批 —— 200 个 <img src=/raw> 同时挂载会发洪峰拖死 daemon。 */
+  const [visibleCount, setVisibleCount] = useState(0)
+  const RENDER_BATCH = 40
 
   useEffect(() => {
     let alive = true
     listMediaItems({ kind: 'photo', limit: 200 })
       .then((r) => {
-        if (alive) setPhotos(r.items)
+        if (alive) {
+          setPhotos(r.items)
+          setVisibleCount(Math.min(RENDER_BATCH, r.items.length))
+        }
       })
       .catch((e: unknown) => {
         if (alive) onError(e instanceof Error ? e.message : String(e))
@@ -92,8 +98,20 @@ export function EpisodeImagePickerDialog(props: {
       ) : photos.length === 0 ? (
         <p className="py-8 text-center text-xs text-muted">{t('media.noPhotosInLibrary')}</p>
       ) : (
-        <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-          {photos.map((p) => {
+        <div
+          className="grid max-h-[46vh] grid-cols-4 gap-2 overflow-auto sm:grid-cols-6"
+          data-testid="episode-image-picker-grid"
+          data-infinite="1"
+          data-visible={String(visibleCount)}
+          data-total={String(photos.length)}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            // BUG-1060：滚到距底 96px 内追加下一批；visibleCount < total 由 setVisibleCount 幂等守卫。
+            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 96)
+              setVisibleCount((c) => Math.min(c + RENDER_BATCH, photos.length))
+          }}
+        >
+          {photos.slice(0, visibleCount).map((p) => {
             const on = selected.includes(p.id)
             return (
               <button
@@ -123,6 +141,15 @@ export function EpisodeImagePickerDialog(props: {
               </button>
             )
           })}
+          <div
+            className="col-span-full py-2 text-center text-[11px] text-muted"
+            data-testid="episode-image-picker-more"
+            data-has-more={visibleCount < photos.length ? '1' : '0'}
+          >
+            {visibleCount < photos.length
+              ? t('media.series.coverPickScrollMore', undefined, '向下滚动加载更多')
+              : t('media.series.coverPickAllLoaded', undefined, '已全部加载')}
+          </div>
         </div>
       )}
     </ImagePickerDialogShell>

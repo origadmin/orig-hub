@@ -48,6 +48,10 @@ import { useStabilizedEpisodeState } from '../../lib/episodeStateStabilizer'
  */
 export type EpPlayState =
   | 'playable'
+  /** BUG-1056：有字节但浏览器解不了底层格式（`directPlayable === false`）——
+   *  点开必失败，必须走显式兼容副本出口。它不是「待处理」也不是「出问题」：
+   *  字节在盘、无任务失败，缺的只是浏览器解码能力。禁播并给修复出口。 */
+  | 'unplayable'
   | 'processing'
   | 'error'
   | 'cancelled'
@@ -117,7 +121,15 @@ export function episodePlayState(
    * 是「源 mp4 的 moov 在尾部、浏览器要几乎整段下完才出第一帧」。现在这条路径由
    * 服务端转码解决，有字节即可播 —— 判据随事实更新，不是推翻裁定。
    */
-  if (hasMediaBytes(ep)) return 'playable'
+  /**
+   * ★ BUG-1056（「评估状态有没有遗漏，不能漏」）：有字节还要分两种。
+   *   `directPlayable === false` = 浏览器解不了底层格式（MPEG-TS / HEVC / MPEG-4 Part2…），
+   *   点开必失败 —— 真栈 592 集里 **75 集（12.7%）**属此类，此前一律误报绿灯「已缓存」，
+   *   与真正能放的 291 集共用一档，正是漏掉的状态。它必须单列：禁播 + 兼容副本出口。
+   *   `true` / `null`（未探测）保持 playable ——「没有信息」≠「解不动」（BUG-1047 A）。
+   *   判据只读后端下发的 `ep.directPlayable`，不在前端重跑黑名单（单一真源）。
+   */
+  if (hasMediaBytes(ep)) return ep.directPlayable === false ? 'unplayable' : 'playable'
   // ④ 无字节：`cancelled` 不会自己再跑，与 `failed` 必须分开说
   if (task?.status === 'cancelled') return 'cancelled'
   if (st === 'failed') return 'error'
@@ -159,6 +171,12 @@ export function playStateHint(
   const state = episodePlayState(ep, transcodeFail, cacheTasks)
   if (state === 'playable')
     return { state, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
+  if (state === 'unplayable')
+    return {
+      state,
+      word: t('media.episode.stateUnplayable', undefined, '无法播放'),
+      detail: t('media.episode.stateUnplayableHint', undefined, '格式需转码副本'),
+    }
   if (state === 'processing') {
     const ref = episodeRecacheCandidates(ep)[0]?.ref ?? null
     const task = ref ? (cacheTasks[ref] ?? null) : null
@@ -207,6 +225,7 @@ export function playStateWord(
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
   if (st === 'playable') return t('media.episode.statePlayable', undefined, '已缓存')
+  if (st === 'unplayable') return t('media.episode.stateUnplayable', undefined, '无法播放')
   if (st === 'processing') return t('media.episode.stateProcessing', undefined, '处理中')
   if (st === 'cancelled') return t('media.episode.stateCancelled', undefined, '已取消')
   if (st === 'error')
@@ -230,6 +249,9 @@ export function playStateWord(
  */
 function toneOf(st: EpPlayState, alive: boolean): { dot: string; text: string } {
   if (st === 'playable') return { dot: 'bg-emerald-500', text: 'text-emerald-500' }
+  // BUG-1056：不可播放用橙色 —— 与 error(红/不可挽回)、cancelled(琥珀/用户主动)、
+  // processing(蓝/在推进) 都不同色；橙 =「有字节但需一次转码副本才可看」，可修复。
+  if (st === 'unplayable') return { dot: 'bg-orange-500', text: 'text-orange-500' }
   // BUG-983：脉冲只属于「真的在推进」的处理中。没有近期字节心跳时保持蓝色
   // （状态没变，还是处理中）但停止脉冲 —— 不然就是在替一件没人做的事作证。
   if (st === 'processing')
@@ -323,7 +345,14 @@ export function EpisodePlayStateDot(props: {
    * 「已缓存」不撞；现在两条判定合流（有字节即已缓存），二者会拼成
    * 「已缓存 · 已缓存」—— 读起来像强调，实际是重复。按内容去重，保留首次出现。
    */
-  const title = [...new Set([hint.word, cacheWord, hint.detail, deliveryWord].filter(Boolean))].join(' · ')
+  /**
+   * BUG-1056：unplayable 档的 title 只说「无法播放 · 需转码副本」。
+   * 拼进 cacheWord(已缓存)/deliveryWord(可直放) 会自相矛盾 —— 有字节且源直投，
+   * 但浏览器就是解不了；「已缓存 · 可直放」在「无法播放」旁只会让人以为灯坏了。
+   */
+  const title = hint.state === 'unplayable'
+    ? [hint.word, hint.detail].filter(Boolean).join(' · ')
+    : [...new Set([hint.word, cacheWord, hint.detail, deliveryWord].filter(Boolean))].join(' · ')
   const dot = `h-2 w-2 shrink-0 rounded-full ${tone.dot}`
   const common = {
     title,

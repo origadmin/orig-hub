@@ -12604,10 +12604,13 @@ pub async fn normalize_media_series(
     Ok(Json(serde_json::to_value(&report).unwrap_or_default()))
 }
 
-/// 换主图候选查询参数（BUG-730）。
+/// 换主图候选查询参数（BUG-730 / BUG-1059 滚动分页）。
 #[derive(Deserialize)]
 pub struct CoverCandidateQuery {
     limit: Option<i64>,
+    /// BUG-1059：从该行号开始取（`added_at DESC, id DESC` 稳定序）——
+    /// 前端换图器触底逐批加载，不再一次拉全量把 daemon 拖死。缺省 0。
+    offset: Option<i64>,
 }
 
 /// `GET /api/media/series/:id/cover-candidates` — 换主图「其他图片」层的候选（BUG-730）。
@@ -12621,7 +12624,7 @@ pub async fn list_cover_candidates(
 ) -> Result<impl IntoResponse, ApiError> {
     let items = st
         .store
-        .cover_pick_candidates(id, q.limit.unwrap_or(300))
+        .cover_pick_candidates(id, q.limit.unwrap_or(300), q.offset.unwrap_or(0))
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(serde_json::json!({ "items": items })))

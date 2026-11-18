@@ -2996,6 +2996,12 @@ pub struct EpisodeView {
     pub transcode_state: String,
     #[serde(rename = "needsTranscode", default)]
     pub needs_transcode: bool,
+    /// BUG-1056：浏览器能否**原生直解**这一集主条目的底层格式 —— `derive_direct_playable()`
+    /// 从 `media_item.format_json` 一处派生的单一真源，前端状态灯据此点亮「不可播放」档。
+    /// `None` = 未探测（`format_json` 缺席/解析失败）——「没有信息」≠「解不动」，UI 不据此判死。
+    /// 与 `MediaItemView.direct_playable` / `/format` 端点同判据，绝不各自跑黑名单。
+    #[serde(rename = "directPlayable", default)]
+    pub direct_playable: Option<bool>,
     /// 该集主条目**自己的相册批次键**（`media_item.album_group`；NULL = 无批次信息）。
     ///
     /// BUG-060 ③：前端要靠它把「同批发布的图片」认到**这个视频**头上 ——
@@ -5569,7 +5575,9 @@ impl Store {
                         -- BUG-960 A：人定主图指向条目的 kind（派生），供前端决定 /raw 还是抽帧。
                         (SELECT pi.kind FROM media_item pi WHERE pi.id = e.poster_item_id),
                         -- BUG-1051：切分子号（末列，不挪动 0..23 既有索引）。
-                        e.episode_part
+                        e.episode_part,
+                        -- BUG-1056：主条目底层格式摘要，派生 directPlayable（末列，不挪动 0..24）。
+                        i.format_json
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -5678,6 +5686,11 @@ impl Store {
                     stream_ready,
                 )
                 .2,
+                // BUG-1056：与 /format 端点、条目视图同判据派生 —— 状态灯据此点亮
+                // 「不可播放」档（有字节但浏览器解不了）。None 不判死。
+                direct_playable: derive_direct_playable(
+                    r.get::<Option<String>>(25)?.as_deref(),
+                ),
                 // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。
                 file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
             });
@@ -6910,8 +6923,10 @@ impl Store {
         &self,
         series_id: i64,
         limit: i64,
+        offset: i64,
     ) -> libsql::Result<Vec<CoverPickCandidate>> {
         let limit = limit.clamp(1, 500);
+        let offset = offset.max(0);
         let stmt = self
             .conn
             .prepare(
@@ -6938,10 +6953,10 @@ impl Store {
                     AND NOT EXISTS (SELECT 1 FROM media_episode e3
                                      WHERE e3.item_id = i.id AND e3.series_id = ?1)
                   ORDER BY i.added_at DESC, i.id DESC
-                  LIMIT ?2",
+                  LIMIT ?2 OFFSET ?3",
             )
             .await?;
-        let mut rows = stmt.query(params![series_id, limit]).await?;
+        let mut rows = stmt.query(params![series_id, limit, offset]).await?;
         let mut raw: Vec<(
             i64,
             String,
@@ -17645,7 +17660,7 @@ mod tests {
             .await
             .unwrap();
 
-        let cands = s.cover_pick_candidates(a, 300).await.unwrap();
+        let cands = s.cover_pick_candidates(a, 300, 0).await.unwrap();
         let ids: Vec<i64> = cands.iter().map(|c| c.item_id).collect();
         assert!(
             !ids.contains(&a_img),
@@ -17702,7 +17717,7 @@ mod tests {
             .await
             .unwrap();
 
-        let cands = s.cover_pick_candidates(cur, 300).await.unwrap();
+        let cands = s.cover_pick_candidates(cur, 300, 0).await.unwrap();
         let got = cands.iter().find(|c| c.item_id == v);
         assert!(got.is_some(), "video 必须进换图器候选池（BUG-960 方案 A）");
         assert_eq!(got.unwrap().kind, "video", "候选必须带 kind=video 供前端选帧图渲染");

@@ -6,6 +6,9 @@
 | 脚本 | 域 | 档位 |
 |---|---|---|
 | smoke.cjs | 通用（三端口+文件域渲染+统一快照） | S1 |
+| verify_bug1056_unplayable_state.cjs | media/series（BUG-1056 状态不漏：真栈 592 集有 75 集(12.7%)有字节但 directPlayable=false 误报绿灯。静态 S1–S7 核后端 EpisodeView 下发 directPlayable、前端 EpPlayState 含 unplayable、判据读 ep.directPlayable===false、橙色独立配色、双语 i18n、title 排除矛盾词；数据 D1/D2 按后端黑名单复算真栈库；`--teeth` 两组反向变异必红；常态 11/11） | S2 |
+| verify_bug1059_cover_paginate.cjs | media/series（BUG-1059 换图器滚动加载：静态 S1–S5 核分批常量、slice 截断、触底 onScroll、hasMore 判据、后端 offset 参数；`--runtime` 真栈 CDP 首屏渲染 40 < 总数、滚动到 80、hasMore 正确；`--teeth` 去 slice 必红；常态 8/8） | S2 |
+| verify_bug1060_episode_image_paginate.cjs | media/episode（BUG-1060 挂图选择器分批渲染：静态 S1–S5 核 RENDER_BATCH、slice、onScroll、hasMore、锚点；`--teeth` 去 slice 必红；常态 6/6） | S2 |
 | verify_bug1057_sprite_loop.cjs | media/series（BUG-1057 换图器候选全禁用：SpriteThumb 静态 S1–S5 核回调用 ref 持有、effect 只依赖 itemId、三处经 cbRef.current、disabled 绑 !ready、每挂载独立 AbortController 判活（非共享 alive 闭包）；`--teeth` 把回调改回不稳定 ⇒ S1 判红；常态 5/5、teeth 2/2） | S2 |
 | verify_bug1057_live.cjs | media/series（BUG-1057 真栈 CDP：L0 找含 video 候选剧集；L1 6s 内 /sprite 请求有界（无无限循环）；L2 video 候选 ready=1 且 disabled=false（用户能换图）；L3 稳态 3s 请求增量=0；截图 `verify_shots/bug1057/cover-picker-ready.png`） | S2 |
 | verify_bug1050_error_feedback.cjs | shell/通用（BUG-1050 + BUG-1054 合并验收：错误浮层唯一宿主=右下角 `NotificationCenter`、E2 上下布局、E4 播放静默保留；**BUG-1054 用户新裁定推翻 E3**：右下角弹窗一律按 ttl 自动消失、无清除按钮，错误无 ttl 由 store 补 5s 默认值，「删除/清除全部」只在小铃铛面板。静态 S1–S6 + 真栈 R1–R4（错误 toast 60ms 在场→460ms 自动消失且 store 仍保留→铃铛单条删除/批量清除→viewer 内 setError 零通知）+ 七组内存反向变异各必判红；常态 22/22、teeth 7/7；截图 `verify_shots/bug1050/error-toast.png`） | S2 |

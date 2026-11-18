@@ -128,6 +128,9 @@
 | `series-cover-option-sprite` | 换图器里视频候选的抽帧格 | 弹窗 · 候选格 | BUG-960 A：视频候选走 `GET /api/media/items/:id/sprite` manifest 触发生成、CSS 裁中间帧；抽帧失败则格子禁用，不得把视频本体塞 `<img>`（黑块）。与 `series-cover-option` 同一可点/不可点契约（`data-ready=0` 不可点） |
 | `series-cover-option-pending` | 缩略图未就绪的占位 | 弹窗 · 候选格 | 未就绪的格子**不可点**（`data-ready=0`）；「黑框但可点」即 FAIL（C5，BUG-709 原始形态） |
 | `series-cover-loading` | 候选池加载中（文字） | 弹窗 | 只陈述状态；不得用空态冒充「没有图」 |
+| `series-cover-pick-more` | 候选滚动加载状态条 | 弹窗 · 网格底 | BUG-1059：`data-has-more=1` 时提示滚动加载，`0` 时「已全部加载」；首屏只渲染一批，不得一次性挂载全部候选（图片请求洪峰） |
+| `episode-image-picker-grid` | 挂图选择器的图片网格（滚动容器） | 挂图选择弹窗 · 主区 | BUG-1060：`data-visible`/`data-total` 暴露分批进度；首屏一批、滚到底追加，不得一次挂载 200 个 `<img src=/raw>` |
+| `episode-image-picker-more` | 挂图网格滚动加载状态条 | 挂图选择弹窗 · 网格底 | BUG-1060：`data-has-more` 随分批耗尽归 0 |
 | `series-cover-empty` | 某一层没有可用图片 | 弹窗 | 只在加载完成后出现，与 `series-cover-loading` 互斥 |
 | `episode-poster-pick` | 这一集的主图（**图片本身**） | 单集右栏 · 预览框底条 | 受体就是这张图 ⇒ 贴在图上、不进动作条；打开换图器且受体预设为「本集主图」（BUG-709） |
 | `episode-preview-poster` | 本集主图（人定 → 挂图首张） | 单集右栏 · 预览框 | `data-user-set=1` = 人定的；顺序必须是 人定 → 挂图首张 → raw 抽帧，抽帧优先即 FAIL（C4） |

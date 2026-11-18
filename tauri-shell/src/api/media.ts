@@ -368,6 +368,13 @@ export interface MediaEpisode {
   /** BUG-1043：派生判据，仅供可行动出口提示，不参与播放门控。 */
   needsTranscode?: boolean
   /**
+   * BUG-1056：浏览器能否原生直解本集主条目的底层格式 —— 后端 `derive_direct_playable()`
+   * 从 format_json 一处派生的单一真源，状态灯据此点亮「不可播放」档。
+   * `false` = 浏览器解不了（MPEG-TS / HEVC / MPEG-4 Part2 等），点开必失败，须走兼容副本出口。
+   * `null`/缺省 = 未探测（「没有信息」≠「解不动」），UI 不据此判死。
+   */
+  directPlayable?: boolean | null
+  /**
    * 这一集是否仍有可重取/可切的 TG 来源（BUG-261 下发步）。
    * 主条目 `source === 'tg'` 且 ref 非空，或任一备用源如此 ⇒ true。
    * true ⇒ 该集无论何时都可缓存/切换来源（缓存引擎端点吃来源 ref）；
@@ -1679,8 +1686,9 @@ export interface CoverPickCandidate {
 export function listCoverCandidates(
   seriesId: number,
   limit = 300,
+  offset = 0,
 ): Promise<{ items: CoverPickCandidate[] }> {
-  return request(`/api/media/series/${seriesId}/cover-candidates?limit=${limit}`)
+  return request(`/api/media/series/${seriesId}/cover-candidates?limit=${limit}&offset=${offset}`)
 }
 
 /** 人工**拆剧**结果（D22-A⑥ / BUG-292 误并出口） */export interface SplitSeriesResult {
