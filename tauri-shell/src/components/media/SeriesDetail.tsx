@@ -193,6 +193,17 @@ function SpriteThumb(props: {
   className?: string
 }) {
   const { itemId, onReady, onFail, className = '' } = props
+  /**
+   * BUG-1057：回调用 ref 持有，effect 只依赖 `itemId`。
+   *
+   * 父层 `renderPickGrid` 每次 render 都新建 `onFrameReady/onFrameFail`（箭头函数），
+   * 旧实现把它们列进 effect 依赖 ⇒ 「请求 /sprite → onReady → setPickLoaded →
+   * 父重渲染 → 新回调 → effect 重跑 → 再请求」无限循环。38 个 video 候选叠加就是
+   * 数千请求拖死 daemon，photo 的 /thumb 也跟着超时 ⇒ 候选全禁用（一张都换不了）。
+   * ref 每次 render 同步到最新回调，但引用恒定，不触发 effect 重跑。
+   */
+  const cbRef = useRef({ onReady, onFail })
+  cbRef.current = { onReady, onFail }
   const [frame, setFrame] = useState<{
     image: string
     pos: string
@@ -200,9 +211,13 @@ function SpriteThumb(props: {
     h: number
   } | null>(null)
   useEffect(() => {
-    let alive = true
-    setFrame(null)
-    void fetch(mediaItemSpriteUrl(itemId))
+    // BUG-1057：用本次挂载专属的 AbortController 判活，不用共享的 alive 布尔。
+    // 旧实现 `let alive` + cleanup 置 false，在 StrictMode 双挂载下：
+    // 第一次 mount 的请求返回时 alive 已被第一次 cleanup 置 false ⇒ 结果被丢弃，
+    // 第二次 mount 又共享了被污染的闭包状态 ⇒ 所有 video 候选永远 ready=0。
+    // signal 是每次 effect 执行独立的，只有「本次挂载没被取消」才提交结果。
+    const ctrl = new AbortController()
+    void fetch(mediaItemSpriteUrl(itemId), { signal: ctrl.signal })
       .then((r) => {
         if (!r.ok) throw new Error('sprite unavailable')
         return r.json()
@@ -215,9 +230,9 @@ function SpriteThumb(props: {
         tile_w?: number
         tile_h?: number
       }) => {
-        if (!alive) return
+        if (ctrl.signal.aborted) return
         if (!m.image || !m.cols || !m.count || !m.tile_w || !m.tile_h) {
-          onFail()
+          cbRef.current.onFail()
           return
         }
         const idx = Math.max(0, Math.floor(m.count / 2))
@@ -230,15 +245,17 @@ function SpriteThumb(props: {
           w: m.tile_w,
           h: m.tile_h,
         })
-        onReady()
+        cbRef.current.onReady()
       })
       .catch(() => {
-        if (alive) onFail()
+        // 被本次卸载取消的请求不算失败（StrictMode cleanup 会 abort）。
+        if (!ctrl.signal.aborted) cbRef.current.onFail()
       })
     return () => {
-      alive = false
+      ctrl.abort()
     }
-  }, [itemId, onReady, onFail])
+    // BUG-1057：只依赖 itemId —— 回调经 cbRef 持有，不得重跑 effect。
+  }, [itemId])
   return (
     <span
       className={`relative flex h-16 w-full items-center justify-center bg-surface-2 ${className}`}

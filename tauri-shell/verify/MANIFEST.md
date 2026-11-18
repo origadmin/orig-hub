@@ -6,6 +6,8 @@
 | 脚本 | 域 | 档位 |
 |---|---|---|
 | smoke.cjs | 通用（三端口+文件域渲染+统一快照） | S1 |
+| verify_bug1057_sprite_loop.cjs | media/series（BUG-1057 换图器候选全禁用：SpriteThumb 静态 S1–S5 核回调用 ref 持有、effect 只依赖 itemId、三处经 cbRef.current、disabled 绑 !ready、每挂载独立 AbortController 判活（非共享 alive 闭包）；`--teeth` 把回调改回不稳定 ⇒ S1 判红；常态 5/5、teeth 2/2） | S2 |
+| verify_bug1057_live.cjs | media/series（BUG-1057 真栈 CDP：L0 找含 video 候选剧集；L1 6s 内 /sprite 请求有界（无无限循环）；L2 video 候选 ready=1 且 disabled=false（用户能换图）；L3 稳态 3s 请求增量=0；截图 `verify_shots/bug1057/cover-picker-ready.png`） | S2 |
 | verify_bug1050_error_feedback.cjs | shell/通用（BUG-1050 + BUG-1054 合并验收：错误浮层唯一宿主=右下角 `NotificationCenter`、E2 上下布局、E4 播放静默保留；**BUG-1054 用户新裁定推翻 E3**：右下角弹窗一律按 ttl 自动消失、无清除按钮，错误无 ttl 由 store 补 5s 默认值，「删除/清除全部」只在小铃铛面板。静态 S1–S6 + 真栈 R1–R4（错误 toast 60ms 在场→460ms 自动消失且 store 仍保留→铃铛单条删除/批量清除→viewer 内 setError 零通知）+ 七组内存反向变异各必判红；常态 22/22、teeth 7/7；截图 `verify_shots/bug1050/error-toast.png`） | S2 |
 | verify_bug1055_panel_close.cjs | shell/通用（BUG-1055 小铃铛面板独立关闭按钮：静态 S1-S5 核「清除全部」与关闭按钮分离、关闭只 setOpen(false) 不调 clearAll、ui-entries 登记；真栈 R0-R7 开面板→点 `notification-panel-close`→面板消失且 store 通知仍在→铃铛可再开；`--teeth` 删按钮 testid 必判红；常态 13/13、teeth OK；截图 `verify_shots/bug1055/panel-open.png`） | S2 |
 | verify_bug1052_ep_landing.cjs | shell/tg（BUG-1052「缓存入库 EP 计算黑洞：卡片 EP1/EP2 却提示落位 EP4–EP8」：方案 B 标题集号为唯一入库真源。bundle `ingestLanding.ts::buildLandingRows` 断言 F1 有集号+append+季内 EP1-3 ⇒ 落 1,2,3,4,5（非 4..8）、F2 无集号才追加 ⇒ 4..8、F3 custom 标题行优先；S1–S5 静态核 TgPanel 的集行/forecast/help/mode/告警全部从 previewEps 派生、不再有 `epMaxInSeason+1` 假预测、submit 仍下发 landingRows；`--teeth` 把 append 偏移错套所有行 ⇒ F1 红 exit 1；常态 9/9、teeth 1/1） | S2 |
