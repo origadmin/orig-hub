@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Bell } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useTranslation } from '../i18n'
+import { copyToClipboard } from '../lib/env'
 import {
   NOTIFICATION_KIND_DOT,
   NOTIFICATION_KIND_STYLE,
@@ -16,8 +17,10 @@ import {
  *
  * 数据模型：`store.notifications` 是「历史 + 持久状态」的唯一真源 —— 缺口状态 / TG 离线这类
  * 持久通知会一直留在里面，直到条件解除被 `dismissNotification`。右下角 toast 只是其中的
- * 「近期弹出」视图（由本地 `toastIds` 管理，带 `ttl` 的到时自动从视图移出，但不删 store，
- * 因此仍能在列表里回顾）；点 ✕（toast 或列表行）才真正从 store 消除。
+ * 「近期弹出」视图（由本地 `toastIds` 管理）；点卡片上的「清除」（或列表行）才真正从 store 消除。
+ *
+ * BUG-1050：本组件是**所有浮层反馈的唯一宿主**（E1）。卡片一律上下布局（E2）；
+ * 错误卡片不吃 ttl、点击本体不清理、只有「清除」按钮删除（E3）。顶部 toast 已整块删除。
  */
 export function NotificationCenter() {
   const notifications = useStore((s) => s.notifications)
@@ -27,14 +30,16 @@ export function NotificationCenter() {
   const [open, setOpen] = useState(false)
   const [toastIds, setToastIds] = useState<string[]>([])
 
-  // 维护「近期弹出」的 toast 视图：新通知进入；带 ttl 的到时移出（仅视图，不删 store）；
-  // 被消除（✕ 或条件解除）的通知同步移出。
+  // 维护「近期弹出」的 toast 视图：新通知进入；非错误且带 ttl 的到时移出视图（不删 store）；
+  // 被显式清除（「清除」按钮 / 列表行 / 条件解除）的通知同步移出。
+  // BUG-1050 E3：错误类恒常驻 —— 即使调用方带 ttl，视图层也不计时（store 已归一一次）。
   useEffect(() => {
     const storeIds = notifications.map((n) => n.id)
     const added = notifications.filter((n) => !toastIds.includes(n.id))
     if (added.length > 0) {
       setToastIds((prev) => [...prev, ...added.map((n) => n.id)])
       for (const n of added) {
+        if (n.kind === 'error') continue
         if (n.ttl && n.ttl > 0) {
           window.setTimeout(() => {
             setToastIds((prev) => prev.filter((id) => id !== n.id))
@@ -121,15 +126,37 @@ export function NotificationCenter() {
 }
 
 function ToastCard({ n, onDismiss }: { n: AppNotification; onDismiss: () => void }) {
+  const { t } = useTranslation()
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  const d = new Date(n.createdAt)
+  const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
   return (
+    /*
+     * BUG-1050 E2：上下布局 —— 第一行只有类型圆点 + message；时间/detail 第二行；
+     * 操作（含「清除」）第三行。清除按钮不再与消息同排（E2 结构判据）。
+     * E3：卡片本体没有任何 onClick —— 点击不清理，只有「清除」按钮删。
+     */
     <div
       className={`pointer-events-auto rounded-lg border px-3 py-2 shadow-lg ${NOTIFICATION_KIND_STYLE[n.kind]}`}
       data-testid="notification-toast"
+      data-kind={n.kind}
+      data-created-at={n.createdAt}
     >
       <div className="flex items-start gap-2">
         {/* BUG-953：实底后类型信号由圆点承担（此前靠 10% 透明底着色，浮层上不可读）。 */}
         <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${NOTIFICATION_KIND_DOT[n.kind]}`} />
-        <span className="min-w-0 flex-1 text-[12px] leading-snug">{n.message}</span>
+        <span className="min-w-0 flex-1 break-words text-[12px] leading-snug">{n.message}</span>
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-3.5 text-[11px] text-muted">
+        <span className="font-mono" data-testid="notification-toast-time">{clock}</span>
+        {n.detail ? <span className="min-w-0 break-words">{n.detail}</span> : null}
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-3.5">
         {n.actions?.map((a) => (
           <button
             key={a.label}
@@ -141,14 +168,28 @@ function ToastCard({ n, onDismiss }: { n: AppNotification; onDismiss: () => void
             {a.label}
           </button>
         ))}
+        {/*
+          * BUG-384：诊断串在清除前始终可取（时间已在上行，原文即 message）。
+          */}
+        <button
+          type="button"
+          onClick={() => {
+            void copyToClipboard(`[${new Date(n.createdAt).toISOString()}] ${n.message}`)
+            setCopied(true)
+          }}
+          title={t('global.copyDiag')}
+          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2"
+          data-testid="notification-toast-copy"
+        >
+          {copied ? t('global.copied') : t('global.copyDiag')}
+        </button>
         <button
           type="button"
           onClick={onDismiss}
-          aria-label="dismiss"
-          className="shrink-0 rounded px-1 text-[11px] text-muted hover:bg-surface-2"
-          data-testid="notification-toast-close"
+          className="min-h-9 shrink-0 rounded px-2 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+          data-testid="notification-toast-clear"
         >
-          ✕
+          {t('notifications.dismiss')}
         </button>
       </div>
     </div>

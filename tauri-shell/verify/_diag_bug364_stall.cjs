@@ -92,7 +92,7 @@ const INSTALL_HELPERS = () => {
       }
       return {
         t: Date.now(),
-        toasts: [...document.querySelectorAll('[data-testid="global-toast"]')]
+        toasts: [...document.querySelectorAll('[data-testid="notification-toast"][data-kind="error"]')]
           .map((e) => (e.innerText || '').replace(/\s+/g, ' ').trim())
           .filter(Boolean),
         highlight: hl ? hl.getAttribute('data-message-key') : null,

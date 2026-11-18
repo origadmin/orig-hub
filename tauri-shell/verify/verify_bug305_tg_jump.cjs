@@ -18,7 +18,7 @@
  *      同文案、10px 违反可读性门槛；应用内跳转收敛为「每颗来源一颗」。）
  *   4. 本地 / 无坐标不渲染入口：本地条目卡片、本地剧集来源块与列表行 0 入口。
  *   5. 错误坐标必 FAIL：伪 messageId / 伪 chatId 注入 ⇒ 无高亮、无静默成功，
- *      焦点被一次性消费、失败有如实反馈（global-toast）。
+ *      焦点被一次性消费、失败有如实反馈（右下角错误通知）。
  *   6. 不回退反向跳转：`pendingMediaFocus` 字段与 setter 仍在（运行时 + 源码）。
  *   7. 真实 UI 可核：全部断言基于 data-* 属性与几何事实；脚本自身零类名推断
  *      （末条自证检查读本文件，出现读取元素类名的代码即 FAIL）。
@@ -455,9 +455,10 @@ const INSTALL_HELPERS = (tgOrigin) => {
       s.getState().setPendingTgFocus({ chatId, messageId })
       return true
     },
+    /** BUG-1050：错误浮层统一右下角通知中心，错误常驻直到显式清除。 */
     toast() {
-      const el = document.querySelector('[data-testid="global-toast"]')
-      return el ? (el.innerText || '').replace(/\s+/g, ' ').trim() : null
+      const els = [...document.querySelectorAll('[data-testid="notification-toast"][data-kind="error"]')]
+      return els.length ? els.map((el) => (el.innerText || '').replace(/\s+/g, ' ').trim()).join(' | ') : null
     },
     url() {
       return location.href
@@ -1419,13 +1420,12 @@ async function main() {
       `key=s-${ctx.targetChatId}-999999999`,
     )
     check(
-      '判据5 伪 messageId：定位失败有如实反馈（global-toast 明说未定位到）',
+      '判据5 伪 messageId：定位失败有如实反馈（右下角错误通知明说未定位到）',
       typeof bogusToast === 'string' && bogusToast.includes(L.locateFailedZh),
       `toast=${JSON.stringify(bogusToast)}`,
     )
 
-    // 5b 伪 chatId（不存在的频道）
-    await delay(5000) // 等上一条 toast 自动消失，避免串味
+    // 5b 伪 chatId（不存在的频道）——错误通知现在常驻，按文案区分即可，不再等自动消失
     const beforeBogusChat = await page.evaluate(() =>
       window.__b305.attr('[data-testid="tg-channel-header"]', 'data-channel-id'),
     )

@@ -314,7 +314,7 @@
 | `docs/design/architecture/storage-layout.md` | media-library | engine+shell | superseded | 2026-10-30 | 否 | organize.rs（BUG-311，已落地）；house_downloaded_bytes（方案 A 自动归仓，默认） |
 | `docs/design/architecture/store-db-split-design-2026-09-29.md` | storage | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/architecture/telegram-cache-storage-redesign.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/architecture/tg-ingest-flow-analysis.md` | tg | engine+shell | draft | 2026-11-18 | 否 | 全链路梳理 + BUG-1051 简化收敛设计 |
+| `docs/design/architecture/tg-ingest-flow-analysis.md` | tg | engine+shell | draft | 2026-11-18 | 否 | — |
 | `docs/design/architecture/tg-plugin-decoupling-2026-10-30.md` | tg | engine+shell | draft | 2026-10-30 | 否 | 无 |
 | `docs/design/decisions/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
@@ -364,13 +364,14 @@
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/daemon-keepalive.md` | ux | shell | implemented | 2026-11-16 | 是 | tauri-shell/src-tauri/src/lib.rs（DaemonState.watchdog_pause_until、spawn_daemon_watchdog、watchdog_should_recover、stop/restart 暂停）；tauri-shell/src/api/useDaemonWatchdog.ts；i18n daemon.autoRestarted |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
+| `docs/design/specs/feature-error-feedback.md` | ux | shell | decided | 2026-11-18 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/shell/MainLayout.tsx、tauri-shell/src/shell/NotificationCenter.tsx、tauri-shell/src/store/notifications.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-ohc.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 未实现（规格先行）。落点见 docs/standards/ohc-format.md §6 |
 | `docs/design/specs/feature-play-interval-toggle.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback-continuity.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/verify/verify_bug1042_preload_handoff.cjs |
 | `docs/design/specs/feature-playback-loop.md` | delivery | shell | decided | 2026-11-14 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、MediaViewer.tsx、CollectionPlayer.tsx、VirtualOhcPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback.md` | delivery | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-proxy-panel.md` | download | shell | decided | 2026-11-13 | 否 | tauri-shell/src/components/SettingsPanel.tsx + src/types.ts + src/api/daemon.ts + download-engine/crates/orig-daemon/src/{config,routes}.rs（BUG-948 实现提交） |
-| `docs/design/specs/feature-share.md` | delivery | engine+shell | decided | 2026-11-15 | 否 | download-engine/crates/orig-daemon/src/{share,routes,state,main}.rs（zip_stream / share_page.html 已于 BUG-1045/1046 删除）；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md |
+| `docs/design/specs/feature-share.md` | delivery | engine+shell | decided | 2026-11-15 | 否 | download-engine/crates/orig-daemon/src/{share,zip_stream,share_page.html,routes,state,main}.rs；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md |
 | `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery） |
 | `docs/design/specs/feature-transcode-budget.md` | delivery | engine | decided | 2026-11-14 | 否 | download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit；播放期 spawn 停用见 feature-playback.md §6.1）；tauri-shell/src/components/media/VideoPlayer.tsx |
 | `docs/design/specs/series-detail-layout-standard.md` | — | — | draft | — | 否 | 无 |

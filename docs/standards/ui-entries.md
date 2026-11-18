@@ -636,3 +636,6 @@
 | `series-unassigned-image` | 单张剧级图片 | 剧集详情 · 左栏图片区 | 可点开独立灯箱；无字节走占位；点击不改变归属 |
 | `tg-photo-series-select` | 这批图片归入哪部剧 | 入库弹窗 · 图片归属区 | 从媒体库剧集列表选剧，选中后才显示目标集列表；不选不产生图片归属 |
 | `tg-photo-target` | 这批图片挂到哪些集（多选/不选） | 入库弹窗 · 图片归属区 | 多选写 `media_episode_image`；不选只写 `media_series_image`，两者都不进视频排序 |
+| `notification-toast-time` | 通知发生时刻（非入口） | 右下角通知 · 卡片第二行 | BUG-384：HH:MM:SS 常驻可跟踪；错误卡片不吃 ttl，清除前始终可取 |
+| `notification-toast-copy` | 复制这条通知的诊断串 | 右下角通知 · 卡片操作行 | BUG-384：复制 `[ISO 时间] message`；与「清除」同在第三行，不与消息同排 |
+| `notification-toast-clear` | 清除这一条通知 | 右下角通知 · 卡片操作行 | BUG-1050 E3：卡片本体点击不清理，**只有本按钮**删本条；错误常驻直到此处被点 |

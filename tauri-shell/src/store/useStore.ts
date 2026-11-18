@@ -292,8 +292,9 @@ interface DownloadState {
    */
   applyActivitySnapshot: (snap: ActivitySnapshot) => void
   loading: boolean
+  /** 错误诊断字段。`setError` 同时把浮层错误转右下角通知（播放期按 E4 抑制）。 */
   error: string | null
-  /** 全局瞬时提示（toast）：按钮/操作失败时的用户可见反馈，避免“点击无反应” */
+  /** BUG-1050：仅调试读取的镜像，**不渲染成浮层**；可见反馈真源是 `notifications`。 */
   toast: string | null
   /** 通知中心（BUG-942）：右下角 toast 弹窗 + 状态栏查看列表的统一数据源。 */
   notifications: AppNotification[]
@@ -514,8 +515,9 @@ interface DownloadState {
   updateSettings: (patch: Partial<AppSettings>) => void
   applyInterfaces: () => Promise<void>
   setError: (e: string | null) => void
+  /** 清空调试镜像（不再关闭任何浮层；通知请用 `dismissNotification`）。 */
   clearToast: () => void
-  /** 全局瞬时提示（信息/成功类）：失败走 `setError`，信息类不该被染成错误样式。 */
+  /** 信息/提示类反馈：转发右下角 `kind:'info'` 通知，不染成错误样式。 */
   setToast: (msg: string) => void
   /** 推一条通知；返回其 id（相同 id 再次 push 会原地替换，不重复堆叠）。 */
   pushNotification: (n: NotificationInput) => string
@@ -852,19 +854,15 @@ export const useStore = create<DownloadState>((set, get) => ({
       const res = await bulkDownloadAction('pause')
       await get().refresh()
       if (res.skipped.length > 0) {
-        set({
-          toast: t('download.bulkPausedSkipped', {
-            n: res.acted.length,
-            m: res.skipped.length,
-          }),
-        })
+        get().setToast(t('download.bulkPausedSkipped', {
+          n: res.acted.length,
+          m: res.skipped.length,
+        }))
       }
     } catch (e) {
-      set({
-        toast: t('download.bulkActionFailed', {
-          reason: e instanceof Error ? e.message : String(e),
-        }),
-      })
+      get().setError(t('download.bulkActionFailed', {
+        reason: e instanceof Error ? e.message : String(e),
+      }))
     }
   },
 
@@ -874,19 +872,15 @@ export const useStore = create<DownloadState>((set, get) => ({
       const res = await bulkDownloadAction('resume')
       await get().refresh()
       if (res.skipped.length > 0) {
-        set({
-          toast: t('download.bulkResumedSkipped', {
-            n: res.acted.length,
-            m: res.skipped.length,
-          }),
-        })
+        get().setToast(t('download.bulkResumedSkipped', {
+          n: res.acted.length,
+          m: res.skipped.length,
+        }))
       }
     } catch (e) {
-      set({
-        toast: t('download.bulkActionFailed', {
-          reason: e instanceof Error ? e.message : String(e),
-        }),
-      })
+      get().setError(t('download.bulkActionFailed', {
+        reason: e instanceof Error ? e.message : String(e),
+      }))
     }
   },
 
@@ -911,11 +905,11 @@ export const useStore = create<DownloadState>((set, get) => ({
     await get().refresh()
     if (failed > 0) {
       const reason = firstErr instanceof Error ? firstErr.message : String(firstErr)
-      set({ toast: `${failed}/${clearable.length} 条记录清除失败：${reason}` })
+      get().setError(`${failed}/${clearable.length} 条记录清除失败：${reason}`)
     } else if (kept.length > 0) {
       // 只在真的保留了行时提示（kept=0 时一句「已保留 0 条」纯属噪音）；
       // 静默保留也不行 —— 用户会以为「清空」这个按钮坏了。
-      set({ toast: t('download.panel.clearKeptIngest', { n: kept.length }) })
+      get().setToast(t('download.panel.clearKeptIngest', { n: kept.length }))
     }
   },
 
@@ -955,15 +949,33 @@ export const useStore = create<DownloadState>((set, get) => ({
     }
   },
 
-  setError: (e) => set({ error: e, toast: e }),
+  setError: (e) => {
+    /* BUG-1050 A/E4：`toast` 只留调试读取，不再是可见浮层；错误浮层唯一真源 = notifications。
+     * 播放会话存在时（viewer）不推全局错误通知：解码/投递/计时结论只留播放器就地诊断。 */
+    set({ error: e, toast: e })
+    if (!e || get().viewer) return
+    get().pushNotification({
+      id: `error:${e}`,
+      kind: 'error',
+      message: e,
+      detail: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    })
+  },
   clearToast: () => set({ toast: null }),
-  setToast: (msg) => set({ toast: msg }),
+  setToast: (msg) => {
+    set({ toast: msg })
+    if (msg) {
+      get().pushNotification({ id: `toast:${msg}`, kind: 'info', message: msg, ttl: 4000 })
+    }
+  },
 
   pushNotification: (n) => {
     const id = n.id ?? `n-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    /* BUG-1050 E3：错误类不吃 ttl —— 在真源层归一，视图层再守一道。 */
+    const normalized: AppNotification = n.kind === 'error' ? { ...n, id, ttl: undefined, createdAt: Date.now() } : { ...n, id, createdAt: Date.now() }
     set((s) => {
       const next = s.notifications.filter((x) => x.id !== id)
-      next.unshift({ ...n, id, createdAt: Date.now() })
+      next.unshift(normalized)
       return { notifications: next }
     })
     return id
@@ -1006,7 +1018,7 @@ export const useStore = create<DownloadState>((set, get) => ({
       if (svc) set({ tgService: svc })
       return true
     } catch (e) {
-      set({ toast: e instanceof Error ? e.message : String(e) })
+      get().setError(e instanceof Error ? e.message : String(e))
       return false
     }
   },
@@ -1022,7 +1034,7 @@ export const useStore = create<DownloadState>((set, get) => ({
     } catch (e) {
       // 原文只进日志：Rust/HTTP 报文不进界面
       logTgReason(e instanceof Error ? e.message : String(e), 'tg-restart')
-      set({ toast: e instanceof Error ? e.message : String(e) })
+      get().setError(e instanceof Error ? e.message : String(e))
       return false
     }
   },

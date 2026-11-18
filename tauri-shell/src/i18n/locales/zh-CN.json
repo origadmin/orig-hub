@@ -1840,6 +1840,7 @@
   "proxy.system.desc": "使用系统代理设置",
   "notifications.title": "通知",
   "notifications.clear": "清空",
+  "notifications.dismiss": "清除",
   "notifications.empty": "暂无通知",
   "media.episode.browseSource": "浏览/播放",
   "media.episode.cacheProgressPct": "{pct}%",

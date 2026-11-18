@@ -784,9 +784,6 @@
 | 外壳 | `files-search-chips` | shell/FilesGlobalSearch.tsx:132 | 待验 |  |
 | 外壳 | `files-status-bar` | shell/LibraryReadout.tsx:34 | 待验 |  |
 | 外壳 | `global-refresh` | shell/MainLayout.tsx:538 | 待验 |  |
-| 外壳 | `global-toast` | shell/MainLayout.tsx:782 | 待验 |  |
-| 外壳 | `global-toast-close` | shell/MainLayout.tsx:809 | 待验 |  |
-| 外壳 | `global-toast-copy` | shell/MainLayout.tsx:797 | 待验 |  |
 | 外壳 | `ingest-plugin-*` | shell/IngestPopover.tsx:101 | 待验 |  |
 | 外壳 | `ingest-plugin-list` | shell/IngestPopover.tsx:96 | 待验 |  |
 | 外壳 | `ingest-popover` | shell/IngestPopover.tsx:54 | 待验 |  |
@@ -818,7 +815,9 @@
 | 外壳 | `notification-row` | shell/NotificationCenter.tsx:162 | 待验 |  |
 | 外壳 | `notification-row-dismiss` | shell/NotificationCenter.tsx:189 | 待验 |  |
 | 外壳 | `notification-toast` | shell/NotificationCenter.tsx:127 | 待验 |  |
-| 外壳 | `notification-toast-close` | shell/NotificationCenter.tsx:149 | 待验 |  |
+| 外壳 | `notification-toast-clear` | shell/NotificationCenter.tsx:149 | 待验 |  |
+| 外壳 | `notification-toast-copy` | shell/NotificationCenter.tsx:149 | 待验 |  |
+| 外壳 | `notification-toast-time` | shell/NotificationCenter.tsx:149 | 待验 |  |
 | 外壳 | `page-filter` | shell/PageTemplate.tsx:91 | 待验 |  |
 | 外壳 | `page-primary-action` | shell/ContextBarSeriesActions.tsx:67 | NG | BUG-681 · N2 层级错：媒体库私有动作挂在全局顶栏，归属规则没有落点（series 域继承而来） |
 | 外壳 | `page-primary-action` | shell/PageTemplate.tsx:96 | 待验 |  |

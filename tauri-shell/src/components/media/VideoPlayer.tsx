@@ -3420,8 +3420,11 @@ export function VideoPlayer({
           播报成「出问题了」，且长期占位遮挡画面。`usingCompat` 仍保留并驱动换档
           effect；真正需要告知用户的只有 fatal/halted 遮罩与下方解码异常提示。 */}
 
-      {/* 解码异常提示（onError 抓不到的两类静默失败，BUG-034） */}
-      {!fatal && !halted && decode !== 'ok' && !noContent && (
+      {/* 解码异常提示（onError 抓不到的两类静默失败，BUG-034）
+          BUG-1050 E4：播放会话内不弹错误提示 —— 真在播（`isPlaying`）时抑制这条浮字，
+          避免解码迟滞/计时结论把「正在播放」谎报成异常；仅未起播/暂停时如实提示。
+          致命遮罩与 halted 遮罩是就地诊断（用户看得见的真失败），不受本条约束。 */}
+      {!fatal && !halted && !isPlaying && decode !== 'ok' && !noContent && (
         <p
           // BUG-691: 唯一 testid
           data-testid="player-decode-error-hint"

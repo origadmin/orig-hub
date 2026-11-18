@@ -203,7 +203,7 @@ async function readPage(page) {
       rootMounted: !!(root && root.children.length > 0),
       hasTauri: '__TAURI_INTERNALS__' in window,
       tauriStripped: !!window.__BUG286_TAURI_STRIPPED,
-      toast: text('[data-testid="global-toast"]'),
+      toast: text('[data-testid="notification-toast"][data-kind="error"]'),
       libHint: text('[data-testid="settings-lib-hint"]'),
       logsHint: text('[data-testid="about-logs-hint"]'),
       libBtn: btn('[data-testid="settings-lib-open"]'),

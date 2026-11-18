@@ -31,7 +31,6 @@ import { selectActiveSpeedLabel, selectHasActiveSpeed } from '../store/selectors
 import { CONN_DOT, CONN_LABEL, useConnState } from '../store/connState'
 import { useEvent } from '../hooks/useEvent'
 import { useTranslation } from '../i18n'
-import { copyToClipboard } from '../lib/env'
 import {
   DEFAULT_NAV,
   navigate,
@@ -122,8 +121,6 @@ export function MainLayout() {
   const pauseAll = useStore((s) => s.pauseAll)
   const resumeAll = useStore((s) => s.resumeAll)
   const clearCompleted = useStore((s) => s.clearCompleted)
-  const toast = useStore((s) => s.toast)
-  const clearToast = useStore((s) => s.clearToast)
   const viewer = useStore((s) => s.viewer)
   const viewerHidden = useStore((s) => s.viewerHidden)
   const setViewerHidden = useStore((s) => s.setViewerHidden)
@@ -203,23 +200,8 @@ export function MainLayout() {
     return probeTg()
   }, [tgService.enabled, refreshTgState, probeTg])
 
-  // 全局错误 toast：按钮/操作失败时的用户可见反馈（自动消失）
-  // BUG-384：错误必须「可读、可复制、可跟踪」——旧形态 4 秒固定消失，
-  // 用户第 5 次报「错误没有数据支撑，无法说明具体、无法排错」。
-  // 现在：悬浮/聚焦暂停消失（读得完）、带时间戳（对得上发生时刻）、
-  // 一键复制诊断串（贴进报告即有 时间+原文）。
-  const [toastPaused, setToastPaused] = useState(false)
-  const [toastCopied, setToastCopied] = useState(false)
-  useEffect(() => {
-    if (!toast || toastPaused) return
-    const t = setTimeout(() => clearToast(), 4000)
-    return () => clearTimeout(t)
-  }, [toast, toastPaused, clearToast])
-  useEffect(() => {
-    if (!toastCopied) return
-    const t = setTimeout(() => setToastCopied(false), 1500)
-    return () => clearTimeout(t)
-  }, [toastCopied])
+  // BUG-1050 A：顶部错误 toast 整块下线。可见浮层唯一宿主 = NotificationCenter（右下角）；
+  // `store.toast` 只留调试读取，不再渲染，也不再有 4s 自动消失的错误条。
 
   // BUG-134: 状态栏下载速度改读 `selectActiveSpeedLabel`（store/selectors.ts），与全局速度文案同源，
   // 不再在此处用 `active.reduce` 自算一套口径。
@@ -296,13 +278,6 @@ export function MainLayout() {
         window.setTimeout(() => setRefreshingAll(false), 600)
       })
   }, [refreshingAll, refresh, refreshTgState, ingest])
-  /** BUG-384：toast 时间戳（本地 HH:MM:SS）—— 错误可跟踪的第一项数据。 */
-function fmtClock(ts: number): string {
-  const d = new Date(ts)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-}
-
 /** 概览 = 「笼统的数据」：按**内容对象**计数，不是按原始任务记录数。 */
   const overview = ingest.overview
 
@@ -778,46 +753,6 @@ function fmtClock(ts: number): string {
 
       <AddDownloadDialog open={addOpen} onClose={() => setAddOpen(false)} />
 
-      {/* 全局错误 toast（按钮/操作失败可见反馈）
-          BUG-384：可读（hover 暂停消失）+ 可跟踪（时间戳）+ 可复制（诊断串）。 */}
-      {toast && (
-        <div
-          className="pointer-events-auto fixed left-1/2 top-4 z-[100] max-w-[min(92vw,680px)] -translate-x-1/2 rounded-lg border border-danger/40 bg-danger/15 px-4 py-2 text-sm text-danger shadow-lg backdrop-blur-sm"
-          data-testid="global-toast"
-          onMouseEnter={() => setToastPaused(true)}
-          onMouseLeave={() => setToastPaused(false)}
-          onFocus={() => setToastPaused(true)}
-          onBlur={() => setToastPaused(false)}
-        >
-          <div className="flex items-start gap-2">
-            <span className="min-w-0 flex-1 break-words">{toast}</span>
-            <span className="shrink-0 font-mono text-[10px] leading-5 text-danger/70">
-              {fmtClock(Date.now())}
-            </span>
-            <button
-              type="button"
-              className="shrink-0 rounded px-1 text-[11px] leading-5 text-danger/80 hover:bg-danger/20"
-              title={t('global.copyDiag')}
-              data-testid="global-toast-copy"
-              onClick={() => {
-                void copyToClipboard(`[${new Date().toISOString()}] ${toast}`)
-                setToastCopied(true)
-              }}
-            >
-              {toastCopied ? t('global.copied') : t('global.copyDiag')}
-            </button>
-            <button
-              type="button"
-              className="shrink-0 rounded px-1 text-[11px] leading-5 text-danger/80 hover:bg-danger/20"
-              title={t('global.dismiss')}
-              data-testid="global-toast-close"
-              onClick={clearToast}
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

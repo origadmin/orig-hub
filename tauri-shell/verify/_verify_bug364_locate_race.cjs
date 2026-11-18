@@ -244,9 +244,9 @@ const INSTALL_HELPERS = () => {
       b.click()
       return true
     },
-    /** 全局 toast 全集（可能多条栈叠）。 */
+    /** 全局错误通知全集（BUG-1050 后常驻，可能多条栈叠）。 */
     toasts() {
-      return [...document.querySelectorAll('[data-testid="global-toast"]')]
+      return [...document.querySelectorAll('[data-testid="notification-toast"][data-kind="error"]')]
         .map((e) => (e.innerText || '').replace(/\s+/g, ' ').trim())
         .filter(Boolean)
     },

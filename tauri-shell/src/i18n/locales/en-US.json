@@ -1840,6 +1840,7 @@
   "plugins.proxyOptional": "Proxy optional",
   "notifications.title": "Notifications",
   "notifications.clear": "Clear",
+  "notifications.dismiss": "Dismiss",
   "notifications.empty": "No notifications",
   "media.episode.browseSource": "Browse / play",
   "media.episode.cacheProgressPct": "{pct}%",

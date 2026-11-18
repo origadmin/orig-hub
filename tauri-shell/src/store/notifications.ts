@@ -9,6 +9,9 @@
  * - 瞬时（带 `ttl`）：弹出自定 ms 后自动消失，但仍留在查看列表作为历史。
  * - 常驻（无 `ttl`，sticky）：一直挂到被手动消除或条件解除（如缺口补完、来源恢复）。
  *
+ * BUG-1050 E3：**错误类（`kind:'error'`）恒为常驻**——即便调用方传了 `ttl`，
+ * store 与视图都忽略它；点击卡片本体也不清理，只有「清除」/列表消除按钮才删。
+ *
  * 每条通知可携带任意数量的 `actions`（按钮），实现「操作也可以放进去」。
  */
 
@@ -27,7 +30,7 @@ export interface AppNotification {
   message: string
   detail?: string
   actions?: NotificationAction[]
-  /** 毫秒；存在则到时自动消失（瞬时通知）。缺省 = 常驻。 */
+  /** 毫秒；存在则到时自动消失（瞬时通知）。`kind==='error'` 时恒忽略（BUG-1050 E3）。 */
   ttl?: number
   createdAt: number
 }

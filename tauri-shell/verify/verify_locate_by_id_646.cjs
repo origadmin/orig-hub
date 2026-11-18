@@ -159,7 +159,7 @@ async function main() {
       state = await page.evaluate(() => ({
         pin: !!document.querySelector('[data-testid="tg-located-pin"]'),
         focused: !!document.querySelector('[data-tg-highlight="true"]'),
-        toast: (document.querySelector('[data-testid="global-toast"]')?.textContent || '').trim(),
+        toast: (document.querySelector('[data-testid="notification-toast"][data-kind="error"]')?.textContent || '').trim(),
         locating: !!document.querySelector('[data-testid="tg-locating"]'),
       }))
       if (state.pin || state.focused) break
