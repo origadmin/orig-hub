@@ -270,20 +270,22 @@ const at = (ms, extra) => zeroFrameVerdict({
 
 // --- S9: 兜底链路未被这次修复破坏 ----------------------------------------
 /*
- * ★ 2026-11-13（BUG-978）判据迁移：本条原先还断言「NATIVE_DENY_CODEC 未新增 hevc」，
- *   那是 BUG-951 当日的裁定（本机 Media Foundation 能解 HEVC 首帧 0.63–0.92s）。
- *   该前提被实测推翻：1080p HEVC/mov 直投 `/raw` 时 `videoWidth` 恒 0（有声音无画面）
- *   持续 8–12s，直到零帧预算耗尽切 `/stream` 才出画 —— 用户读作「缓存了却不能播」。
- *   现 hevc/hev1/hvc1 已进黑名单（BUG-978），断言随之翻转：**必须**收录，
- *   而「compatSrc 兜底仍在」这条不受影响、继续钉住。
+ * ★ 2026-11-19（BUG-1073）判据再迁移：
+ *   BUG-951 当日「本机可解 HEVC」被 BUG-978 大文件实测推翻；BUG-1047 A 又把这个
+ *   黑名单从前端 `media.ts` 移到后端唯一真源 `derive_direct_playable()`。因此本条
+ *   不再查前端 `NATIVE_DENY_CODEC`（它已退役），改查后端必须收录 hevc/hev1/hvc1，
+ *   且前端只读 `/format.directPlayable`。compatSrc 接线仍保留。
  */
 {
   const mv = S['src/components/MediaViewer.tsx']
-  const media = read('src/api/media.ts')
-  check('S9', 'compatSrc 兜底仍在；hevc 直投已拉黑（BUG-978）',
+  const api = read('src/api/media.ts')
+  const engine = read('../download-engine/crates/orig-media/src/media.rs')
+  check('S9', 'compatSrc 兜底仍在；HEVC 判据唯一真源在后端 derive_direct_playable',
     mv.includes('compatSrc={cur.kind === \'video\' ? cur.streamSrc : undefined}') &&
-    /NATIVE_DENY_CODEC\s*=\s*\/[^\n]*hevc/i.test(media),
-    'MediaViewer compatSrc + api/media.ts isBrowserNativePlayable')
+    /const DENY_CODEC: &\[&str\] = &\[[\s\S]*?"hevc", "hev1", "hvc1"/.test(engine) &&
+    !/NATIVE_DENY_CODEC/.test(api) &&
+    /return fmt\?\.directPlayable !== false/.test(api),
+    'MediaViewer compatSrc + orig-media DENY_CODEC + api/media.ts directPlayable')
 }
 
 // --- S10: 已缓存 TG 条目降级到在线流时，投递声明必须跟着换 -----------------

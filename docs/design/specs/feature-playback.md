@@ -132,6 +132,8 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 
 **文案口径**：`tg.decodeUnsupported` 改为中性描述（编码/容器或源不可在本机建立播放），**不点名 HEVC、不要求打开原文件**；`tg.decodeOnlineStalled` 明确「在线流首帧尚未到达，仍在等待，可先缓存入库」。
 
+**HEVC 口径（BUG-1073）**：浏览器内核对部分 HEVC 样本能解 ≠ 当前产品承诺直投。应用唯一真源是后端 `derive_direct_playable()`（`hevc/hev1/hvc1` 判 false）；无兼容副本时 `/stream` 410，播放器按 BUG-1075 停载给「生成可播放副本」，不发 `/raw`、不起 live ffmpeg、不按 UA / `canPlayType` 分流。完整裁定见 `docs/design/decisions/hevc-support-ruling-2026-11-19.md`。
+
 **归因边界**：`decodeStateKey('unsupported')` 不再单点映射；`fellBack` 只表达「是否降级过」，不表达原因。`data-reason` 由 `fellBack` 与 `unsupportedReason` 共同给出：`both` / `online-stalled` / `codec`；BUG-1075 新增 `stream-unavailable` / `copy-required` 两个精确值，专指「后端已判无原生可播能力且没有可播放副本」，文案只用 `player.playableCopyRequired`，不再泛化成「浏览器不支持该编码」。
 
 ### 6.1 播放期零 ffmpeg（BUG-1044 A，2026-11-17 用户拍板）
