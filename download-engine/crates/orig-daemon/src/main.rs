@@ -262,17 +262,22 @@ async fn main() {
     )
     .await
     {
-        Ok(s) => Some(Arc::new(orig_media::state::AppState::new(
-            Arc::new(orig_media::unavailable::UnavailableClient::new(
-                "media library is served by orig-daemon; TG source import lives in orig-tg",
-            )),
-            orig_media::config::Config::default(),
-            orig_media::state::Availability::Unavailable(
-                "no MTProto client in daemon; media library itself is available".to_string(),
-            ),
-            false,
-            s,
-        ))),
+        Ok(s) => Some(Arc::new(
+            orig_media::state::AppState::new(
+                Arc::new(orig_media::unavailable::UnavailableClient::new(
+                    "media library is served by orig-daemon; TG source import lives in orig-tg",
+                )),
+                orig_media::config::Config::default(),
+                orig_media::state::Availability::Unavailable(
+                    "no MTProto client in daemon; media library itself is available".to_string(),
+                ),
+                false,
+                s,
+            )
+            // BUG-1077：把 daemon 的 SSE 广播口注入 media_state，转码完成挂源后
+            // 广播 MediaChanged，前端据此失效视频详情的会话缓存并即时重读。
+            .with_media_events(events_tx.clone()),
+        )),
         Err(e) => {
             eprintln!("[daemon] media handler state unavailable: {e}; media routes not registered");
             None

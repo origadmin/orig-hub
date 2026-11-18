@@ -99,6 +99,12 @@ export const cacheKey = {
   /** 剧集详情（含分集列表） */
   seriesDetail: (id: number) => `series:detail:${id}`,
   /**
+   * BUG-1077：所有剧集详情键的公共前缀。转码兼容副本完成挂源后，广播事件据此
+   * 一次性作废全部详情缓存 —— 事件载荷不带「当前打开的是哪一部」的上下文，
+   * 按前缀全清是唯一不会漏的做法（同 mediaListPrefix 口径）。
+   */
+  seriesDetailPrefix: () => 'series:detail:',
+  /**
    * 库级统计（`GET /api/media/stats`）—— 全库唯一一份，与任何筛选无关。
    *
    * 它是媒体库的**探活判据**（`probeLibraryBackend`）也是左栏徽标的数据源

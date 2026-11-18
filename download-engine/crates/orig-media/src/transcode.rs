@@ -1504,8 +1504,31 @@ async fn supervise(
             .await
             .ok();
         if let Some(i) = new_id {
-            // 「视频=剧集」（D18）：转换产物同样落成单集剧集，否则它在媒体库里无归属。
-            let _ = st.store.file_items_into_series(&[i]).await;
+            // BUG-1077：产物必须挂回**源条目所在的那一集**，作为备用源出现在原视频
+            // 详情的源列表里，而不是自成一剧（旧行为：产物另开一部剧 ⇒ 用户回到原视频
+            // 详情看不到正确源）。身份用源 item_id→episode，不用 content_hash ——
+            // 转码产物字节与源不同，hash 必然不等，BUG-810 的 hash 归并对它不可达。
+            let attached = match st.store.main_episode_id_of_item(item_id).await {
+                Ok(Some(ep)) => st.store.attach_episode_source(ep, i).await.unwrap_or(false),
+                _ => false,
+            };
+            if !attached {
+                // 源不在任何剧集（如单条未成剧的直流条目）：回退成单集剧集，
+                // 至少保证产物在媒体库有归属、不被静默丢弃（D18「视频=剧集」）。
+                let _ = st.store.file_items_into_series(&[i]).await;
+            }
+            // BUG-1077：经共通 SSE 通道广播完成事件 —— 视频详情源列表读会话缓存，
+            // 不主动告知就只能等用户手动刷新才看到新源（与 BUG-985 config 同型）。
+            if let Some(tx) = &st.media_events {
+                let _ = tx.send(orig_core::protocol::SseEvent::MediaChanged(
+                    serde_json::json!({
+                        "itemId": item_id,
+                        "newItemId": i,
+                        "jobId": id,
+                        "attached": attached,
+                    }),
+                ));
+            }
         }
         patch(id, |j| {
             j.status = "done".to_string();

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getSeries, type MediaSeriesDetail } from '../api/media'
+import { subscribeEvents } from '../api/daemon'
 import { cacheKey, cached, peek } from '../lib/fetchCache'
 
 /**
@@ -86,6 +87,22 @@ export function useSeriesDetail(seriesId: number | null | undefined) {
     return () => {
       cancelled = true
     }
+  }, [seriesId])
+
+  // BUG-1077：转码兼容副本完成挂源后，总线先作废 series:detail:* 再分发本事件。
+  // 这里对当前正在查看的剧集重取一次，让源列表即时出现新副本 —— 否则用户停留
+  // 在详情页时看到的仍是写前缓存，要手动切走再回来才刷新。多个消费者同时收到
+  // 时由 `cached()` 的在途合并去重，只发一个请求。
+  useEffect(() => {
+    if (!seriesId) return
+    return subscribeEvents((evt) => {
+      if (evt.event !== 'media-changed') return
+      loadSeriesDetail(seriesId)
+        .then((d) => setDetail(d))
+        .catch(() => {
+          /* 重取失败保留 last-known，不把已展开的详情清空 */
+        })
+    })
   }, [seriesId])
 
   return { detail, loading, error, notFound }

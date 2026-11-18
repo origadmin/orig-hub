@@ -158,6 +158,11 @@ pub struct AppState {
     /// 正在报字节的缓存任务 id（0 = 无）。序列化方据此判断注入是否归属当前任务，
     /// 防止「任务已切条目/已结束但旧字节仍在」的错配。
     pub cache_dl_task: std::sync::atomic::AtomicI64,
+    /// BUG-1077：可选的 SSE 广播口（由 daemon 构造 media_state 时注入；orig-tg 侧为 None）。
+    /// 转码完成挂源后用它广播 `MediaChanged`，让视频详情会话缓存失效重读 ——
+    /// 生成副本与详情是两个不相干模块，必须经这条共通通道交换完成事件。
+    /// `Option` 而非强依赖：保持 `new()` 签名不变，几十处测试夹具零改动。
+    pub media_events: Option<tokio::sync::broadcast::Sender<orig_core::protocol::SseEvent>>,
     /// 缓存任务的**取消令牌登记**（BUG-257）。
     ///
     /// 此前 `cancel_cache_task` 只改数据库状态，而 worker 只在**每条目之前**查一次
@@ -275,7 +280,17 @@ impl AppState {
             cache_dl: crate::login::DownloadProgress::default(),
             cache_dl_task: std::sync::atomic::AtomicI64::new(0),
             cache_cancels: Mutex::new(HashMap::new()),
+            media_events: None,
         }
+    }
+
+    /// BUG-1077：注入 SSE 广播口（builder 模式，不改 `new()` 签名，测试夹具零改动）。
+    pub fn with_media_events(
+        mut self,
+        tx: tokio::sync::broadcast::Sender<orig_core::protocol::SseEvent>,
+    ) -> Self {
+        self.media_events = Some(tx);
+        self
     }
 
     // ---- BUG-257：取消可达在途 IO ----

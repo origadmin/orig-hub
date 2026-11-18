@@ -1492,6 +1492,19 @@ impl Store {
                 eprintln!("[store] BUG-304: reconcile_unfiled_items failed (non-fatal): {e}");
             }
         }
+        // BUG-1076：启动对账 —— 把「已登记入库（有字节）但无 cache_task 索引行」的
+        // 存量条目补建终态归档行，收敛三态脱离。成因是历史 alreadyIngested 短路 /
+        // 缓存管理显式删行，二者都只动 media_item 一侧。按 chat 分组逐批补建，幂等；
+        // 失败不阻断启动（同 BUG-304 的容错口径）。
+        match store.reconcile_ingested_index_rows().await {
+            Ok(n) if n > 0 => {
+                eprintln!("[store] BUG-1076: rebuilt {n} ingest index row(s) for already-ingested content");
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("[store] BUG-1076: reconcile_ingested_index_rows failed (non-fatal): {e}");
+            }
+        }
         // D24-A / BUG-309（M2-T09 · T05 启动对账）：`media_blob.refcount` 是**可重算
         // 派生值**（blob-store-design C5）——崩溃 / 手工改库 / 跨版本升级都可能让它
         // 与「`media_item.content_hash` 的实际引用数」对不上。每次启动重算一次，
@@ -4133,6 +4146,158 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// BUG-1076：判定一批消息是否已有**任意状态**（含终态）的 cache_task 行覆盖。
+    ///
+    /// 与 `active_cache_task_covering`（只认 queued/running）的区别：启动对账与已入库
+    /// 短路必须把终态行也算作「下载域已有索引」，否则每次都会重复补建。终态行不参与
+    /// `cache_task_active_uniq`，故这里不限状态。
+    pub async fn any_cache_task_covering(
+        &self,
+        chat_id: i64,
+        message_ids: &[i64],
+    ) -> libsql::Result<Option<CacheTask>> {
+        if message_ids.is_empty() {
+            return Ok(None);
+        }
+        let placeholders = message_ids
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT {CACHE_TASK_COLS} FROM cache_task \
+             WHERE chat_id = ? AND EXISTS (SELECT 1 FROM json_each(cache_task.items) \
+                              WHERE json_each.value IN ({placeholders})) \
+             ORDER BY id ASC LIMIT 1"
+        );
+        let mut params: Vec<libsql::Value> = Vec::with_capacity(message_ids.len() + 1);
+        params.push(chat_id.into());
+        for m in message_ids {
+            params.push((*m).into());
+        }
+        let mut rows = self.conn.query(&sql, params).await?;
+        match rows.next().await? {
+            Some(r) => Ok(Some(cache_task_from_row(&r)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// BUG-1076：为「已登记入库（media_item 有字节）但下载域无任务索引」的批次补建
+    /// 一条终态 `done` 的 cache_task 行，使下载/缓存/媒体库三态同源。
+    ///
+    /// 幂等：已有任意态行覆盖时返回 `None`（不重复建）。终态行不参与 worker 恢复
+    /// （`recover_queued_cache_tasks` 只复位 queued）⇒ 不会重下字节。dir / 标题兜底
+    /// 从批次首条已入库条目的 file_path / title 推导，让下载页显示人类可读名。
+    pub async fn ensure_ingested_archive_task(
+        &self,
+        chat_id: i64,
+        message_ids: &[i64],
+    ) -> libsql::Result<Option<CacheTask>> {
+        if message_ids.is_empty() {
+            return Ok(None);
+        }
+        let mut ids = message_ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        if self.any_cache_task_covering(chat_id, &ids).await?.is_some() {
+            return Ok(None);
+        }
+        let first_ref = format!("{}:{}", chat_id, ids[0]);
+        let meta = self
+            .row_opt(
+                "SELECT file_path, title FROM media_item WHERE source = 'tg' AND ref = ?1",
+                params![first_ref],
+            )
+            .await?;
+        let (path, title) = match meta {
+            Some(r) => (r.get::<Option<String>>(0)?, r.get::<String>(1)?),
+            None => (None, String::new()),
+        };
+        let dir = path
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).parent())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let items = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string());
+        let item_key = format!("m:{}:{}", chat_id, ids[0]);
+        let ts = now();
+        let title_val = if title.trim().is_empty() {
+            libsql::Value::Null
+        } else {
+            libsql::Value::Text(title)
+        };
+        let inserted = self
+            .row_opt(
+                "INSERT INTO cache_task \
+                   (chat_id, group_id, item_key, items, total, done, status, dir, title_hint, created_at, updated_at) \
+                 VALUES (?1, NULL, ?2, ?3, ?4, ?4, 'done', ?5, ?6, ?7, ?7) \
+                 RETURNING id",
+                params![chat_id, item_key, items, ids.len() as i64, dir, title_val, ts],
+            )
+            .await;
+        match inserted {
+            Ok(Some(r)) => {
+                let id: i64 = r.get(0)?;
+                Ok(self.get_cache_task(id).await?)
+            }
+            // 并发下别人已插：回读同 chat 覆盖行（幂等）。
+            _ => Ok(self.any_cache_task_covering(chat_id, &ids).await?),
+        }
+    }
+
+    /// BUG-1076：列出所有「media_item 有字节但无任何 cache_task 覆盖」的 TG ref，
+    /// 解析为 `(chat_id, message_id)`。供启动自愈按 chat 分组补建终态索引行；
+    /// 反连接条件与 `claimed_messages` 的 ref 格式（`{chat}:{msg}`）同源。
+    pub async fn ingested_items_without_task(&self) -> libsql::Result<Vec<(i64, i64)>> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT i.ref FROM media_item i \
+                 WHERE i.source = 'tg' AND i.file_path IS NOT NULL \
+                   AND NOT EXISTS ( \
+                     SELECT 1 FROM cache_task c, json_each(c.items) je \
+                     WHERE c.chat_id = CAST(substr(i.ref, 1, instr(i.ref, ':') - 1) AS INTEGER) \
+                       AND je.value = CAST(substr(i.ref, instr(i.ref, ':') + 1) AS INTEGER) \
+                   )",
+                (),
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            let reference: String = r.get(0)?;
+            if let Some((chat_s, msg_s)) = reference.split_once(':') {
+                if let (Ok(chat), Ok(msg)) = (chat_s.parse::<i64>(), msg_s.parse::<i64>()) {
+                    out.push((chat, msg));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// BUG-1076：启动自愈入口 —— 按 chat 聚合所有断链消息，逐 chat 补建一条终态
+    /// 归档行。返回实际新建的行数。幂等：已有任意态覆盖的批不再建；同一 chat 的
+    /// 多条断链消息合并进同一条归档行（与 `ensure_ingested_archive_task` 的批语义一致）。
+    pub async fn reconcile_ingested_index_rows(&self) -> libsql::Result<i64> {
+        use std::collections::BTreeMap;
+        let pairs = self.ingested_items_without_task().await?;
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+        let mut by_chat: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for (chat, msg) in pairs {
+            by_chat.entry(chat).or_default().push(msg);
+        }
+        let mut built = 0i64;
+        for (chat, mut msgs) in by_chat {
+            msgs.sort_unstable();
+            msgs.dedup();
+            if self.ensure_ingested_archive_task(chat, &msgs).await?.is_some() {
+                built += 1;
+            }
+        }
+        Ok(built)
     }
 
     /// BUG-308（D22-A②）：把「历史认领」的任务行复位重跑（补字节），**不新建行**。

@@ -9821,6 +9821,19 @@ impl Store {
         Ok(out)
     }
 
+    /// BUG-1077：某条目作为**主条目**所在的分集 id（全库唯一，见
+    /// `idx_media_episode_item_unique`）。转码完成挂源用：产物必须挂回源条目所在的那一集，
+    /// 而不是自成一剧 —— 用户才能在原视频详情的源列表里看到它。备用源/图片身份不算。
+    pub async fn main_episode_id_of_item(&self, item_id: i64) -> libsql::Result<Option<i64>> {
+        self.row_opt(
+            "SELECT id FROM media_episode WHERE item_id = ?1 LIMIT 1",
+            params![item_id],
+        )
+        .await?
+        .map(|r| r.get::<i64>(0))
+        .transpose()
+    }
+
     /// 某剧集里某条目所在分集的 id（BUG-168 自动挂图用：照片归到它前面视频所在的集）。
     /// 同一条目可在同剧多季出现，取首行（挂图目标集在自动路径下至多一个主位）。
     pub async fn episode_id_of_item(

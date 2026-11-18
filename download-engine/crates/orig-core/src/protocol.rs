@@ -431,6 +431,14 @@ pub enum SseEvent {
     /// 载荷：`{"reason":"<写入口>","rev":<提交号>}` —— 前端不解析内容，只把它当
     /// 「缓存作废，重新读一次」的信号（载荷字段留给诊断面与验收脚本）。
     ConfigChanged(serde_json::Value),
+    /// 媒体库内容变更（BUG-1077，2026-11-19）：转码兼容副本完成并挂回源条目后广播。
+    ///
+    /// 为什么必须有：生成副本（转码模块）与视频详情源列表（媒体库模块）是两个
+    /// 不相干的模块，详情读的是会话缓存（`series:detail:*`，无 TTL）。没有主动告知，
+    /// 用户回到详情只会看到写前的旧源列表 —— 与 BUG-985 的 config 同型。
+    /// 载荷：`{"itemId":<源条目>,"newItemId":<产物条目>,"jobId":<转码任务>}`；
+    /// 前端不解析内容语义，只据此作废详情缓存并重读一次。
+    MediaChanged(serde_json::Value),
 }
 
 impl SseEvent {
@@ -444,6 +452,7 @@ impl SseEvent {
             SseEvent::Deleted { .. } => "deleted",
             SseEvent::ActivityChanged(_) => "activity",
             SseEvent::ConfigChanged(_) => "config",
+            SseEvent::MediaChanged(_) => "media-changed",
         }
     }
 
@@ -463,6 +472,7 @@ impl SseEvent {
             // 仍保证是合法 JSON 对象形态的兜底：消费方 `JSON.parse` 不会抛错。
             SseEvent::ActivityChanged(payload) => payload.to_string(),
             SseEvent::ConfigChanged(payload) => payload.to_string(),
+            SseEvent::MediaChanged(payload) => payload.to_string(),
         }
     }
 }

@@ -2301,6 +2301,20 @@ pub(crate) async fn enqueue_cache_task_core(
         if all_claimed {
             let bytes_all = claims.iter().all(|(_, _, has)| *has);
             if bytes_all {
+                // BUG-1076：这批消息已登记入库且字节在盘，但下载域（cache_task）可能
+                // 从未有过索引行（历史短路 / 显式删）⇒ 媒体库有、下载/缓存两页全无，
+                // 三态脱离。补建一条终态 done 的归档行（幂等，已有则不动），并刷新快照
+                // 让 /api/downloads 与缓存列表立即可见。只补索引、不重下字节。
+                let archived = st
+                    .store
+                    .ensure_ingested_archive_task(req.chat_id, &req.message_ids)
+                    .await
+                    .map_err(|e| {
+                        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())
+                    })?;
+                if archived.is_some() {
+                    st.refresh_cache_tasks().await;
+                }
                 return Ok(json!({
                     "alreadyIngested": true,
                     "chatId": req.chat_id,

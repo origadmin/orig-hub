@@ -4,6 +4,7 @@ import type {
   DownloadStatusValue,
   NetworkInterface,
 } from '../types'
+import { cacheKey, invalidateCache } from '../lib/fetchCache'
 
 /** orig-daemon 起始端口（与 Rust 侧 DAEMON_PORT 一致；仅作**初值**） */
 export const DAEMON_PORT = 19786
@@ -1315,6 +1316,11 @@ const SSE_EVENT_NAMES = [
    * 现在变更由服务端广播，前端收到即作废缓存并按需重读：稳态下 config 请求数为 0。
    */
   'config',
+  /*
+   * BUG-1077：`media-changed` = 转码兼容副本完成并挂回源条目后的主动告知。
+   * 视频详情源列表读会话缓存（无 TTL），没有这条事件就只能等用户手动刷新才看到新源。
+   */
+  'media-changed',
 ] as const
 
 function busConnect(bus: EventBus) {
@@ -1345,6 +1351,12 @@ function busConnect(bus: EventBus) {
             // 单个订阅者抛错不影响其它订阅者与总线本身
           }
         }
+      }
+      // BUG-1077：转码完成挂源后，先作废剧集详情的会话缓存再分发。
+      // 与 config 同样的顺序纪律：订阅者若在回调里读详情，此刻必须拿到新源。
+      // 用前缀一次性作废所有剧集详情（记不住此刻打开的是哪一部，同 mediaList 口径）。
+      if (name === 'media-changed') {
+        invalidateCache(cacheKey.seriesDetailPrefix())
       }
       for (const l of bus.listeners.values()) l.onEvent({ event: name, data })
     })
