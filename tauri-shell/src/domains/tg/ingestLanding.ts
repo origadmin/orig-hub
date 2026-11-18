@@ -60,9 +60,9 @@ export interface LandingRow {
   kind: LandingKind
   /** 标题解析出的集号提示（图片恒 null）。 */
   hint: number | null
-  /** 区间终点提示（EP13-14 的 14；无区间为 null）。 */
+  /** 区间终点提示（EP13-14 的 14；展开成多视频后为 null，不写 episode_no_end）。 */
   hintEnd: number | null
-  /** 最终落位集号；图片恒 0（图片归属走 photoTargets）。 */
+  /** 最终落位集号；图片恒 0（图片归属由宿主视频派生）。 */
   episodeNo: number
   /** 同提示集内的分集序号（13-1 / 13-2），0 = 不分段。 */
   episodePart: number
@@ -88,7 +88,10 @@ export interface LandingOptions {
   hasChosenSeries: boolean
 }
 
-/** 图片归属目标：选中集 ⇒ episodeIds；不选集 ⇒ 仅 seriesId（后端写 media_series_image）。 */
+/**
+ * 旧任务只读兼容字段。2026-11-19 起新任务不再产生 `photoTargets`：
+ * 图片归属 = 宿主视频落位，独立选剧 / 选集通道整体作废。
+ */
 export interface PhotoTargets {
   seriesId?: number
   episodeIds: number[]
@@ -124,21 +127,48 @@ export function parseEpisodeRange(text?: string | null): { hint: number | null; 
   return { hint: null, hintEnd: null }
 }
 
+/**
+ * 标题提示覆盖的集号集合（去重、展开区间）。供弹窗「本批标题带集号（EPmin–EPmax）」
+ * 与连续编号歧义判定使用；必须与 `buildLandingRows` 同一套区间语义，不能再由单数字正则另算。
+ */
+export function collectHintSlots(seeds: LandingSeed[]): number[] {
+  const slots = new Set<number>()
+  for (const s of seeds) {
+    if (s.kind !== 'video' || s.hint == null) continue
+    const start = s.hint
+    const end = s.hintEnd != null && s.hintEnd > start ? Math.min(s.hintEnd, start + 999) : start
+    for (let n = start; n <= end; n += 1) slots.add(n)
+  }
+  return [...slots].sort((a, b) => a - b)
+}
+
 /** 按种子 + 编号上下文构建全部落位行（图片恒 0、不占集号）。 */
 export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): LandingRow[] {
   const videos = seeds.filter((s) => s.kind === 'video')
   const hintOf = (s: LandingSeed) => s.hint ?? null
+  const isRange = (s: LandingSeed) => {
+    const h = hintOf(s)
+    return h != null && s.hintEnd != null && s.hintEnd > h
+  }
   const hasHints = videos.some((v) => hintOf(v) != null)
   const maxHint = hasHints ? Math.max(...videos.map((v) => hintOf(v) ?? 0)) : 0
 
-  // 同提示分组（多视频同号 ⇒ 切分 episodePart=1..n）。
-  const groups = new Map<number, number[]>()
+  // 单号同提示分组（多视频同号 ⇒ 切分 episodePart=1..n）；区间另按 (start,end) 分组展开。
+  const sameHint = new Map<number, number[]>()
+  const rangeGroups = new Map<string, number[]>()
   for (const v of videos) {
+    if (isRange(v)) {
+      const key = `${hintOf(v)}:${v.hintEnd}`
+      const arr = rangeGroups.get(key) ?? []
+      arr.push(v.messageId)
+      rangeGroups.set(key, arr)
+      continue
+    }
     const h = hintOf(v)
     if (h == null) continue
-    const arr = groups.get(h) ?? []
+    const arr = sameHint.get(h) ?? []
     arr.push(v.messageId)
-    groups.set(h, arr)
+    sameHint.set(h, arr)
   }
 
   const base =
@@ -154,7 +184,6 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
   const byMsg = new Map<number, LandingRow>()
   for (const s of seeds) {
     const hint = hintOf(s)
-    const hintEnd = s.hintEnd ?? null
     if (s.kind === 'photo') {
       byMsg.set(s.messageId, {
         messageId: s.messageId,
@@ -169,10 +198,16 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
     }
     let episodeNo: number
     let episodePart: number
-    if (hint != null) {
-      const members = groups.get(hint) ?? []
+    let hintEnd: number | null = s.hintEnd ?? null
+    if (isRange(s)) {
+      // 第13-14集 + N 视频 ⇒ 依次落 13,14,…；不再切成 13-1/13-2，也不再给每行写 episode_no_end。
+      const members = rangeGroups.get(`${hint}:${hintEnd}`) ?? []
+      episodeNo = (hint ?? 1) + Math.max(0, members.indexOf(s.messageId))
+      episodePart = 0
+      if (members.length > 1) hintEnd = null
+    } else if (hint != null) {
+      const members = sameHint.get(hint) ?? []
       episodeNo = hint
-      // 单视频 + 区间 ⇒ 不分段（后端处理 episode_no_end）；多视频同号 ⇒ 1/2/...
       episodePart = members.length > 1 ? members.indexOf(s.messageId) + 1 : 0
     } else {
       episodeNo = auto

@@ -307,6 +307,7 @@ fromStart→ (hasHints ? minHint : 1) + index
 | F-5 备用源必须可见可调整 | M6：入库后只有一个主源、不清楚视频扔哪去，是缺陷；备用源显示 / 提醒 / 手动调整在媒体库做 |
 | F-6 不做拼接和媒体库编辑 | D3：不存在拼接动作；集合并是媒体库编辑功能，本 BUG 只负责正确入库 |
 | F-7 剧名维持现状 | D1：标题是展示名，从来没有手填剧名流程，视频名称也不作为逻辑参考 |
+| F-8 图片归属 = 视频归属（2026-11-19 裁定，推翻 D5 后续演化出的独立目标） | 用户原话：「图片只归属视频，所以图片和视频的归属是完全一致的」。图片不得脱离宿主视频单独选剧 / 选集；无宿主视频的纯图组只下载入库并留占位，不伪造归属 |
 
 ### 8.2 设计不变量
 
@@ -316,6 +317,7 @@ fromStart→ (hasHints ? minHint : 1) + index
 4. **最小推断优先**：能按结构 + 标准集号提示推断就先填好，只在异常行标「需修正」，不把推断拆成用户选择题。
 5. **不静默丢数据**：撞号、同哈希、无目标图片都必须有可见结果；禁止删集 + 同季集号 `-1` 的静默重排。
 6. **范围只改变表达，不改变范围**：D4「现状保持」= 仍用一条 `media_episode + episode_no_end` 表达合集；D2 已裁定允许自动推断出该合集，不再沿用旧「自动禁止生成范围」的禁令。
+7. **图片归属唯一真源 = 宿主视频**（2026-11-19）：图片不进视频排序，但每张图必须归属于同组发布序最近的前置视频；该视频的 `landingRows` 落位就是图片落位，手改 / 上下移视频后图片随宿主视频变化。禁止图片独立选剧 / 选集；纯图组无宿主视频 ⇒ 只入库占位、不挂剧 / 集。
 
 ### 8.3 交互：视频组入库弹窗（只处理视频）
 
@@ -349,18 +351,18 @@ fromStart→ (hasHints ? minHint : 1) + index
 - 内容哈希相同：只按用户显式选择把该视频挂为目标集备用源，**不删原集、不改任何后继集号**；媒体库显示「重复内容已并入来源」提示。
 - `merge_duplicate_episode_by_hash` 的旧「删原集 + 后续 `-1`」仅保留给全自动旧路径；带显式编号的入库任务不得走该分支。
 
-### 8.4 交互：图片组 / 脱离图组入库弹窗（不处理视频排序）
+### 8.4 交互：图片归属（2026-11-19 重写）
 
-复用同一入库弹窗，但把「视频落位」换成「图片归属」：
+**图片只归属视频，归属与视频完全一致。** 2026-11-18 演化出的「图片归属区：选剧 + 多选集 / 入剧不入集」整体作废；它不是简化操作，而是把图片从宿主视频上摘下来另立一个目标真源。
 
-1. 剧集来源从**媒体库视频列表**选择（不是从 TG 标题猜，也不要求手填剧名）。
-2. 选中剧后显示该剧集列表；支持**多选**目标集。
-3. 多选 → 每张图写入 `media_episode_image(episode_id, item_id, ...)`；同一图可挂多个集，表结构已支持。
-4. 不选 → 仍然下载入库，但**归到所选剧（`series`）**，不挂任何 `episode`；在剧集详情「未归属图片」区显示并占位，不进播放序列。用户 2026-11-18 补充：「应该入剧集，不入集。」
-5. 下载失败 → 保留占位条目 + 手动重试入口；灯箱显示占位而不是 404。
-6. 混合组里的图片一律走 8.3 的既有锚点逻辑挂集，不进入本区的手选；只有没有视频锚点的图片才进本区。
+1. 图片不进视频顺序表，不占行、不占集号、不参与上下移。
+2. 每张图在**同一 TG 组内**找宿主视频：发布序（message id 升序）上最近的前置视频；组首图片无前置视频 ⇒ 无宿主。
+3. 有宿主 ⇒ 图片落位 = 宿主视频的 `landingRows[].episodeNo`（含手改与上下移后的最终值）；挂载用宿主视频的最终 `item_id` 写 `media_episode_image`，因此视频改集号后图片自动跟随。
+4. 无宿主（纯图组 / 脱离视频的独立图组）⇒ 只下载入库为 `media_item` 并保留占位，不写 `media_episode_image`，不写 `media_series_image`，不进入播放序列；日志必须直出原因，不静默吞掉。
+5. 下载失败 ⇒ 保留占位条目 + 手动重试入口；灯箱显示占位而不是 404。
+6. 弹窗不再渲染「图片归属」选择器；`photoTargets` 不再由新任务产生，后端字段仅用于读取旧任务，不写新数据。
 
-这一步把 M7 / M9 合并为同一个「无视频锚点图片」处理，不再拆成两个问题。
+这一步把 M7 / M9 统一为「图片跟随宿主视频」；无宿主的图片不再伪造剧 / 集归属。
 
 ### 8.5 数据模型最小改动
 
@@ -368,8 +370,8 @@ fromStart→ (hasHints ? minHint : 1) + index
 |---|---|---|
 | `media_episode` 加 `episode_part INTEGER NOT NULL DEFAULT 0` | 表达 `13-1 / 13-2`，播放排序 `(season, episode_no, episode_part, id)` | 不建 segment 表、不做时间拼接 |
 | `UNIQUE(series_id, season, episode_no)` 扩为 `UNIQUE(series_id, season, episode_no, episode_part)` | 让切分视频各占一行 | `item_id` 全表唯一不变；一集一行语义不变 |
-| 入库载荷新增 `landingRows[]`（`messageId / episodeNo / episodePart / manual / mode`）与 `photoTargets`（`seriesId / episodeIds[] / messageIds[]`） | 前端唯一真源直达后端 | 不再叠加 `episodeOverrides` / `groupVideoOrder` 两套并行字段 |
-| `media_episode_image` 不变；新增 `media_series_image(series_id, item_id, sort_no, created_at)` 表达「入剧不入集」 | 已支持一图多集；新表只承接无目标集图片，不进播放序列 |
+| 入库载荷只新增 `landingRows[]`（`messageId / kind / hint / hintEnd / episodeNo / episodePart / manual`）；`photoTargets` 退役为只读兼容字段 | 前端唯一真源直达后端，图片归属由宿主视频的落位派生 | 不再叠加 `episodeOverrides` / `groupVideoOrder` / 图片独立目标三套并行字段 |
+| `media_episode_image` 不变，图片只经宿主视频挂集；`media_series_image` 停止新写入，仅保留历史数据只读展示 | 一图一宿主视频，归属完全一致 | 不再新增「入剧不入集」的独立剧级图册写入；旧行不回填、不删除 |
 
 ### 8.6 媒体库侧（只做可见性与调整，不做编辑功能）
 
@@ -381,25 +383,26 @@ fromStart→ (hasHints ? minHint : 1) + index
 
 | 侧 | 文件 | 改动点 |
 |---|---|---|
-| Shell | `tauri-shell/src/components/TgFilterPanel.tsx` | `IngestGroupDesc.videos` 加 `kind`，图片不进 `groupVideoOrder`；批量弹窗传 `items` |
-| Shell | `tauri-shell/src/components/TgPanel.tsx` | 批量弹窗改为单一 `landingRows`；逐行编辑 / 上下移 / 底部编号同写一处；图片归属区调用媒体库视频列表 |
-| Shell | `tauri-shell/src/domains/tg/ingestLanding.ts` | 统一推断算法：区间展开、同号切分、手改锚点级联 |
-| Shell | `tauri-shell/src/api/tg.ts` | 载荷改 `landingRows` + `photoTargets`，保留旧字段只读兼容旧任务 |
+| Shell | `tauri-shell/src/components/TgFilterPanel.tsx` | `IngestGroupDesc.videos` 加 `kind` + 共享区间解析；组内序预览直接用 `buildLandingRows`，图片不进 `groupVideoOrder` |
+| Shell | `tauri-shell/src/components/TgPanel.tsx` | 批量弹窗只有单一 `landingRows`；逐行编辑 / 上下移 / 底部编号同写一处；删除图片归属选择器，提交不再下发 `photoTargets` |
+| Shell | `tauri-shell/src/domains/tg/ingestLanding.ts` | 统一解析与推断：区间起点解析、`13-14` 两视频展开为 `13/14`、同号切分、手改锚点级联；共享给 TgPanel / TgFilterPanel |
+| Shell | `tauri-shell/src/api/tg.ts` | 载荷保留 `landingRows`；`photoTargets` 标为旧任务只读兼容，新任务不再产生 |
 | Shell | `tauri-shell/src/components/media/SeriesDetail.tsx` | 来源清单常驻 + 重复内容提示 + 手动移动到集 |
 | Shell | `tauri-shell/src/components/media/Lightbox.tsx` | 无字节占位，不再裸 `<img>` 404 |
 | Engine | `download-engine/crates/orig-media/src/media.rs` | `episode_part` 迁移 + 唯一约束 + 显式编号禁哈希删集重排 |
-| Engine | `download-engine/crates/orig-media/src/routes.rs` | 区间不再 `(s,s)` 截尾；接收 `photoTargets`；显式编号任务跳过静默 merge |
+| Engine | `download-engine/crates/orig-media/src/routes.rs` | 区间不再 `(s,s)` 截尾；新任务忽略 `photoTargets`、图片只走宿主视频 `register_photo_slot`；显式编号任务跳过静默 merge |
 | Docs | `docs/design/specs/feature-tg.md`、`docs/MEDIA-RULES.md` | 补「切分=子号」「图片无目标=未归属占位」「显式编号不静默重排」 |
 
 ### 8.8 验收判据（反向证伪必须判红）
 
 1. `第13-14集` + 两视频 ⇒ 落位 `EP13 / EP14`，不是 `EP14 / EP14`。
-2. 图片不出现在视频顺序表；纯图组可在弹窗选剧 + 多选集后挂到这些集；不选时写入所选剧的 `media_series_image`，在剧集详情「未归属图片」区占位显示，且不进播放序列。
+2. 图片不出现在视频顺序表；每张有宿主的图片落位 = 宿主视频 `landingRows` 落位，手改 / 上下移视频后图片跟随；纯图组无宿主只入库占位，不写 `media_episode_image` / `media_series_image`，不进播放序列。
 3. 批量态每条视频可单独编辑；底部改起始号，上方未手改行同步；上方手改第 k 行，k+1 起从新值累加。
 4. 两视频同提示 `13` ⇒ 媒体库播放顺序为 `12, 13-1, 13-2, 14`；`13-1 / 13-2` 是两个独立可播条目。
 5. 同哈希重复视频入库后原集仍在、后继集号不变；来源清单能看到两个来源并给出提示。
 6. 反向证伪：装回 `(s,s)` 截尾 / 图片入编排 / 双 state 不合并 / 哈希删集 `-1` / 灯箱无占位 ⇒ 对应判据必须 FAIL。
 7. 门禁：`check-docs.py` / `check-ui-entries.py` / i18n key 检查 / `tsc` / `cargo check` 全绿。
+8. 区间标题只用一个解析器：`第13-14集` 在组内序、底部读数、`landingRows`、后端落位四处都得 `13/14`；装回「取尾段 14」或把同区间两视频切成 `13-1/13-2` 的断言必须判红。
 
 ### 8.9 变更记录
 
@@ -410,6 +413,8 @@ fromStart→ (hasHints ? minHint : 1) + index
 | 2026-11-18 | §八改为简化收敛设计：单一落位真源、图片目标从媒体库选、13-1/13-2 子号、显式编号禁静默删集重排 | 用户 git-bug BUG-1051 comment[9]：「需求已完整叙述……从简化手动操作的方向去优化去设计」 |
 | 2026-11-18 | §8.4/§8.5/§8.8 修正：不选目标集时图片入剧（`media_series_image`）不入集，剧集详情「未归属图片」占位 | 用户补充「因该入剧集，不入集，这应该是当前设计缺失的吧？其他没问题，可以开始」 |
 | 2026-11-18 | 新增「讨论节点台账」，把 M1–M9 与拍板后修正从会话/评论回写进文档 | 用户「Mxxx 是脱节的，只在我们讨论中出现……所有讨论都应该入档」 |
+| 2026-11-19 | §8 重写图片归属：图片只归属视频、与视频落位完全一致；废止独立 `photoTargets` 选择通道 | 用户「图片只归属视频，所以图片和视频的归属是完全一致的」 |
+| 2026-11-19 | §8.3/§8.8 强化区间单一解析：`第13-14集` 两视频必须 13/14，组内序 / 底部读数 / landingRows / 后端四处同源 | 用户报 BUG-1063：组内序 EP14 EP14、底部 EP14–EP14 |
 
 ## 讨论节点台账
 
@@ -427,4 +432,6 @@ fromStart→ (hasHints ? minHint : 1) + index
 | `M7` | 用户「不是 D5 一样的问题方案吗？」 | 与 D5 合并为同一类：纯图组不进视频排序，目标集从媒体库视频列表选；不再单列问题 | §8.1 F-3；§8.4；`photoTargets` |
 | `M8` | D6 清单：混合组（2 视频 + 3 图） | 有视频锚点的图走既有挂集逻辑，不进图片归属手选区；本轮不新增行为 | §3.4；§8.4 第 6 条 |
 | `M9` | 用户「这不就是 M7 吗？脱离了不就是纯图组吗？究竟是什么让你觉得不一样？」 | **撤回**把「混合组图片脱离」与 M7 拆开的做法；脱离后就是纯图组，统一走 M7/D5 方案 | §8.1 F-3；§8.4 |
-| 追加修正 | 用户「不选则……应该入剧集，不入集，这应该是当前设计缺失的吧？其他没问题，可以开始」 | 无目标集图片写 `media_series_image`，剧集详情「未归属图片」区占位；不挂 episode、不进播放序列 | §8.4 第 4 条；commit `af20ce7d` |
+| 追加修正 | 用户「不选则……应该入剧集，不入集，这应该是当前设计缺失的吧？其他没问题，可以开始」 | 无目标集图片写 `media_series_image`，剧集详情「未归属图片」区占位；不挂 episode、不进播放序列。该结论 2026-11-19 被 M10 推翻 | 历史落点：commit `af20ce7d`；现行落点见 M10 |
+| `M10` | 用户 2026-11-19「图片只归属视频，所以图片和视频的归属是完全一致的。当前逻辑完全错误了」 | **推翻** D5 后续演化出的「图片归属区 + 选剧 + 多选集 / 入剧不入集」；图片归属唯一真源 = 宿主视频，纯图组无宿主只入库占位 | §8.1 F-8；§8.2 不变量 7；§8.4；BUG-1064 |
+| `M11` | 用户 2026-11-19 报《琼明神女录 黄豆版》第13-14集组内序 `EP14 EP14`、底部 `EP14–EP14` | 区间解析双真源回归：旧单数字解析器仍取尾段 14，`buildLandingRows` 又把同区间两视频切成子号；四处必须统一到 13/14 | §8.3；§8.8 判据 8；BUG-1063 |

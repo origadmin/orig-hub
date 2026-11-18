@@ -637,8 +637,6 @@
 | `series-unassigned-images` | 归入该剧但未挂集的图片集合 | 剧集详情 · 左栏图片区 | 只收 `unassignedImages`，不进任何 episode、不进播放序列 |
 | `series-unassigned-hint` | 同上（说明文字，非入口） | 剧集详情 · 左栏图片区 | 明确「入剧不入集、不参与播放」，避免用户误以为漏挂 |
 | `series-unassigned-image` | 单张剧级图片 | 剧集详情 · 左栏图片区 | 可点开独立灯箱；无字节走占位；点击不改变归属 |
-| `tg-photo-series-select` | 这批图片归入哪部剧 | 入库弹窗 · 图片归属区 | 从媒体库剧集列表选剧，选中后才显示目标集列表；不选不产生图片归属 |
-| `tg-photo-target` | 这批图片挂到哪些集（多选/不选） | 入库弹窗 · 图片归属区 | 多选写 `media_episode_image`；不选只写 `media_series_image`，两者都不进视频排序 |
 | `notification-toast` | 右下角瞬时通知卡片（非删除入口） | 右下角通知 · 弹窗栈 | BUG-1054：一律按 ttl 自动消失、卡片本体无 onClick、无清除按钮；store 仍保留供铃铛查询 |
 | `notification-toast-time` | 通知发生时刻（非入口） | 右下角通知 · 卡片第二行 | BUG-384：HH:MM:SS 常驻可跟踪；诊断串在铃铛列表常驻可查 |
 | `notification-toast-copy` | 复制这条通知的诊断串 | 右下角通知 · 卡片操作行 | BUG-384：复制 `[ISO 时间] message`；操作行不与消息同排 |

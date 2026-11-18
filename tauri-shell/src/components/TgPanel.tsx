@@ -74,7 +74,7 @@ import type {
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
 import { listSeries, getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
-import type { MediaSeries, MediaSeriesDetail, ContentType } from '../api/media'
+import type { MediaSeries, ContentType } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -87,6 +87,7 @@ import { createPlaybackSequence, groupAlbums, isPlayable } from '../domains/tg/p
 // BUG-952 / BUG-1051：逐行落位抽到纯函数，徽标与提交共用，验收脚本可做反向证伪。
 import {
   parseEpisodeRange,
+  collectHintSlots,
   buildLandingRows,
   rebaseLandingRows,
   setLandingRowEpisode,
@@ -94,7 +95,7 @@ import {
   landingRowAnomalies,
   landingOverrides,
 } from '../domains/tg/ingestLanding'
-import type { LandingRow, LandingSeed, LandingOptions, PhotoTargets } from '../domains/tg/ingestLanding'
+import type { LandingRow, LandingSeed, LandingOptions } from '../domains/tg/ingestLanding'
 import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
 import { resolveTgFeatureReady } from '../store/selectors'
@@ -2453,23 +2454,13 @@ export function TgPanel(
         episodeOverrides: choice.episodeOverrides,
         /* BUG-883：入库这一刻选定的内容类型，随入队请求一次下发到落库。 */
         contentType: choice.contentType,
-        /* ★ BUG-1051：显式落位真源 + 图片归属，按本任务消息号切片下发。 */
+        /* ★ BUG-1051/1064：显式落位真源按本任务消息号切片下发；图片归属不再单独下发。 */
         ...(choice.explicitNumbering
           ? {
               explicitNumbering: true,
               landingRows: (choice.landingRows ?? []).filter((r) =>
                 target.messageIds.includes(r.messageId),
               ),
-              ...(choice.photoTargets
-                ? {
-                    photoTargets: {
-                      ...choice.photoTargets,
-                      messageIds: choice.photoTargets.messageIds.filter((m) =>
-                        target.messageIds.includes(m),
-                      ),
-                    },
-                  }
-                : {}),
             }
           : {}),
       })
@@ -4726,11 +4717,10 @@ interface IngestChoice {
    */
   groupVideoOrder?: Record<string, number[]>
   /**
-   * ★ BUG-1051：逐行落位单一真源 + 图片归属。后端 explicitNumbering=true 时按
-   * landingRows[].episodeNo 落位，不再自行推断；旧调用方缺省 ⇒ 维持原路径。
+   * ★ BUG-1051/1064：逐行落位单一真源。后端 explicitNumbering=true 时按
+   * landingRows[].episodeNo 落位，图片随宿主视频落位；旧调用方缺省 ⇒ 维持原路径。
    */
   landingRows?: LandingRow[]
-  photoTargets?: PhotoTargets
   explicitNumbering?: boolean
 }
 
@@ -4740,22 +4730,9 @@ interface IngestChoice {
  * 解析不到返回 null（该条退回时间序，顺序区里显示「-」）。
  */
 export function parseEpisodeHint(text?: string): number | null {
-  if (!text) return null
-  const compact = text.replace(/\s+/g, '')
-  const patterns: RegExp[] = [
-    /第(\d{1,4})[集话期回]/,
-    /[Ss]\d{1,3}[Ee](\d{1,4})/,
-    /(?:^|[^\dA-Za-z])(?:EP|Ep|ep|E|e)(\d{1,4})(?![\d])/,
-    /(\d{1,4})[集话]/,
-  ]
-  for (const re of patterns) {
-    const m = compact.match(re)
-    if (m) {
-      const n = parseInt(m[1], 10)
-      if (Number.isFinite(n) && n > 0 && n < 10000) return n
-    }
-  }
-  return null
+  // BUG-1063：旧实现用四正则首个匹配，遇到「第13-14集」会落到裸「N集」取尾段 14。
+  // 区间起点语义必须与 buildLandingRows 的 parseEpisodeRange 同源。
+  return parseEpisodeRange(text).hint
 }
 
 /**
@@ -4885,8 +4862,8 @@ function FilterCacheDialog(props: {
    */
   ingestGroups?: IngestGroupDesc[]
   /**
-   * ★ BUG-1051：本批图片消息号（单条/相册来自 items 的 photo 成员；批量来自各组 photos）。
-   * 非空时渲染「图片归属」区：从媒体库选剧 + 多选目标集（不选 = 只写 seriesId）。
+   * BUG-1064：本批图片消息号，只用于展示图片条数与宿主视频绑定；
+   * 不再渲染独立「图片归属」区，也不写 photoTargets。
    */
   ingestPhotos?: number[]
   onCancel: () => void
@@ -5191,10 +5168,19 @@ function FilterCacheDialog(props: {
    * - 否则若已选剧集（往现有季追加）⇒ append；全新剧集 ⇒ fromStart。
    * - 推断不明确（标题集号与已有分集相撞，或跨包/补缺导致不连续）⇒ 强制展开手动三选。
    */
-  const epHints = (items ?? [])
-    .filter(isIngestVideoRow)
-    .map((it) => parseEpisodeHint(it.caption || it.filePath))
-    .filter((h): h is number => h != null)
+  /** BUG-1063：标题提示统一由 parseEpisodeRange 派生；区间展开成 13/14 两个槽位。 */
+  const hintSlots = collectHintSlots(
+    (items ?? []).map((it) => {
+      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath)
+      return {
+        messageId: it.messageId,
+        kind: isIngestVideoRow(it) ? ('video' as const) : ('photo' as const),
+        hint,
+        hintEnd,
+      }
+    }),
+  )
+  const epHints = hintSlots
   const hasHints = epHints.length > 0
   const minHint = hasHints ? Math.min(...epHints) : 1
   const maxHint = hasHints ? Math.max(...epHints) : 0
@@ -5305,27 +5291,7 @@ function FilterCacheDialog(props: {
     })
   }
 
-  /* ────────── 图片归属（BUG-1051）：从媒体库剧集列表选剧 + 目标集多选 ────────── */
-  const [photoSeriesId, setPhotoSeriesId] = useState<number | null>(null)
-  const [photoEpisodeIds, setPhotoEpisodeIds] = useState<number[]>([])
-  const [photoEpisodes, setPhotoEpisodes] = useState<MediaSeriesDetail['episodes']>([])
-  const pickPhotoSeries = (id: number) => {
-    setPhotoSeriesId(id)
-    setPhotoEpisodeIds([])
-    setPhotoEpisodes([])
-    if (!id) return
-    void getSeries(id)
-      .then((d) => setPhotoEpisodes(d.episodes ?? []))
-      .catch(() => setPhotoEpisodes([]))
-  }
-  const photoTargets: PhotoTargets | undefined =
-    photoSeriesId != null && (ingestPhotos?.length ?? 0) > 0
-      ? {
-          seriesId: photoSeriesId,
-          episodeIds: photoEpisodeIds,
-          messageIds: ingestPhotos ?? [],
-        }
-      : undefined
+  /* BUG-1064：图片归属由宿主视频的 landingRows 派生，不再持有独立目标 state。 */
 
   /**
    * ★ BUG-926（用户 2026-11-11 裁定）：**筛选永远按标题**自动全量拆词 —— 这是最初规则，从未变更。
@@ -5383,7 +5349,6 @@ function FilterCacheDialog(props: {
             ? orderedSeq.map((it) => it.messageId)
             : undefined,
         landingRows,
-        photoTargets,
         explicitNumbering: true,
       })
       return
@@ -5415,9 +5380,8 @@ function FilterCacheDialog(props: {
       ...(ingestGroups && ingestGroups.length > 0
         ? { groupOrder, groupVideoOrder }
         : {}),
-      // ★ BUG-1051：逐行落位与图片归属随提交一次下发。
+      // ★ BUG-1051/1064：逐行落位随提交一次下发；图片归属由宿主视频派生。
       landingRows,
-      photoTargets,
       explicitNumbering: true,
     })
   }
@@ -5853,53 +5817,7 @@ function FilterCacheDialog(props: {
           </div>
         ) : null}
 
-        {/* ★ BUG-1051 图片归属：纯图组 / 无视频锚点图片在弹窗里从媒体库剧集列表选剧，
-            选中后显示该剧集列表并支持多选目标集；不选集 ⇒ 只写 seriesId（后端写 media_series_image）。 */}
-        {(ingestPhotos?.length ?? 0) > 0 ? (
-          <div className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5" data-testid="tg-photo-target">
-            <div className="flex items-center gap-2">
-              <span className="shrink-0 text-[11px] text-muted">
-                {zh ? `图片归属（${ingestPhotos!.length} 张）` : `Photo target (${ingestPhotos!.length})`}
-              </span>
-              <select
-                value={photoSeriesId ?? ''}
-                onChange={(e) => pickPhotoSeries(Number(e.target.value) || 0)}
-                className="h-8 min-w-0 flex-1 rounded border border-border-subtle bg-surface px-2 text-[12px]"
-                data-testid="tg-photo-series-select"
-              >
-                <option value="">{zh ? '不选（仅写剧集图册）' : 'None (series album only)'}</option>
-                {(series ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>{s.title}</option>
-                ))}
-              </select>
-            </div>
-            {photoEpisodes.length > 0 ? (
-              <div className="mt-1 max-h-24 overflow-y-auto" data-testid="tg-photo-episode-list">
-                {photoEpisodes.map((ep) => {
-                  const checked = photoEpisodeIds.includes(ep.id)
-                  return (
-                    <label key={ep.id} className="flex cursor-pointer items-center gap-2 py-0.5 text-[12px]">
-                      <input
-                        type="checkbox"
-                        className="h-3.5 w-3.5"
-                        checked={checked}
-                        onChange={() =>
-                          setPhotoEpisodeIds((prev) =>
-                            checked ? prev.filter((x) => x !== ep.id) : [...prev, ep.id],
-                          )
-                        }
-                        data-testid={`tg-photo-episode-${ep.id}`}
-                      />
-                      <span className="truncate">
-                        S{ep.season} · EP{ep.episodeNo}{ep.title ? ` ${ep.title}` : ''}
-                      </span>
-                    </label>
-                  )
-                })}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {/* BUG-1064：图片归属 = 宿主视频落位，弹窗不再提供独立图片目标选择器。 */}
 
         {/* ★ BUG-766 顺序区 + BUG-766 编号区 合并为「入库编排」单功能块（用户 2026-11-10
             末轮：顺序区与编号区本就是同一件事——这批怎么落进剧集；合并去掉两块之间的

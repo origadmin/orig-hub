@@ -3820,59 +3820,6 @@ impl IngestCtx {
         self.registered.insert(msg_id, item_id);
     }
 
-    /// BUG-1051：按显式图片目标挂载。返回 true = 已处理，不再走旧的「最近非照片」归属。
-    ///
-    /// - `episodeIds`（以及 `messageIds` 反查到的集）命中 ⇒ 一图多集，写 `media_episode_image`；
-    /// - 没有任何 episode 目标但有 `seriesId` ⇒ 入剧不入集，写 `media_series_image`；
-    /// - 两者都没有 ⇒ false（回到旧逻辑，由调用方记日志），不静默吞掉。
-    async fn route_explicit_photo(
-        &self,
-        st: &Arc<AppState>,
-        photo_msg: i64,
-        photo_item: i64,
-    ) -> bool {
-        let Some(targets) = &self.photo_targets else {
-            return false;
-        };
-        let mut episode_ids: Vec<i64> = targets.episode_ids.clone();
-        for m in &targets.message_ids {
-            let ref_key = format!("{}:{}", self.chat_id, m);
-            if let Ok(Some(item)) = st.store.item_id_by_ref("tg", &ref_key).await {
-                if let Some(sid) = self.series.or(targets.series_id) {
-                    if let Ok(Some(eid)) = st.store.episode_id_of_item(sid, item).await {
-                        if !episode_ids.contains(&eid) {
-                            episode_ids.push(eid);
-                        }
-                    }
-                }
-            }
-        }
-        if !episode_ids.is_empty() {
-            let mut seen = std::collections::HashSet::new();
-            for eid in episode_ids {
-                if !seen.insert(eid) {
-                    continue;
-                }
-                if let Err(e) = st.store.add_episode_image(eid, photo_item).await {
-                    st.push_log(&format!(
-                        "attach explicit photo {photo_msg} to episode {eid}: {e}"
-                    ));
-                }
-            }
-            // 已挂 episode 的图不重复写 series 级。
-            return true;
-        }
-        if let Some(sid) = targets.series_id {
-            if let Err(e) = st.store.add_series_image(sid, photo_item).await {
-                st.push_log(&format!(
-                    "attach explicit photo {photo_msg} to series {sid}: {e}"
-                ));
-            }
-            return true;
-        }
-        false
-    }
-
     /// 混编组照片归属（BUG-168 语义，与旧实现逐字节同规则）：
     /// 组内消息序中它之前最近的**非照片**条目所在集；之前没有 → 组首照片，
     /// 归首个非照片条目那一集（旧实现的 max-then-min 回退）。目标已登记就当场挂，
@@ -3882,9 +3829,13 @@ impl IngestCtx {
     /// 只完成 T0 登记（`media_item` 行，标题/介绍/标签照常），不占集号 ——
     /// 「图片与视频混用集」正是第 4 轮「照片各自成集」的直接后果。
     async fn register_photo_slot(&mut self, st: &Arc<AppState>, msg_id: i64, item_id: i64) {
-        // BUG-1051：显式目标优先。
-        if self.route_explicit_photo(st, msg_id, item_id).await {
-            return;
+        // BUG-1064：photoTargets 退役。图片只归属同组宿主视频，不再走独立剧 / 集目标；
+        // 旧任务里残留的 photoTargets 只保留反序列化兼容，不参与挂载决策。
+        if self.photo_targets.is_some() {
+            st.push_log(&format!(
+                "cache task {}: legacy photoTargets ignored; photo {msg_id} follows host video",
+                self.task_id
+            ));
         }
         if !self.has_video {
             st.push_log(&format!(

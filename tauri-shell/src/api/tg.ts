@@ -709,7 +709,7 @@ export async function enqueueCacheTask(opts: {
    * `explicitNumbering=true` 时后端以每行的 episodeNo 为落位真值，不再自行推断。
    */
   landingRows?: LandingRow[]
-  /** BUG-1051：图片归属（选中集 ⇒ episodeIds；不选集 ⇒ 仅 seriesId，后端写 media_series_image）。 */
+  /** 旧任务只读兼容字段；BUG-1064 起新任务不再产生 photoTargets，图片归属 = 宿主视频落位。 */
   photoTargets?: PhotoTargets
   /** BUG-1051：是否按 landingRows 显式落位（缺省 false = 旧推断路径，兼容旧调用方）。 */
   explicitNumbering?: boolean

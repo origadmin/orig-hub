@@ -37,6 +37,8 @@ import { cn } from '../lib/utils'
    的第二套 JSX（96px tile + 12.5px 标题 + 手写 meta）。两者都是被禁止的规格外实现：
    外跳全部删除，成员行收进唯一模板 TgHitRow/TgHitDetail，尺寸/按钮一律走 TgCardSpec。 */
 import { describeUiError } from '../lib/tgReason'
+// BUG-1063：组内序预览与入库落位共用同一套区间解析 / 展开算法。
+import { buildLandingRows, parseEpisodeRange } from '../domains/tg/ingestLanding'
 import { Button } from './ui/button'
 
 /**
@@ -51,7 +53,7 @@ export interface IngestGroupDesc {
   count: number
   /** BUG-1051：只含视频（kind 恒 'video'）；图片已从视频顺序表剥离，走 photos。 */
   videos: { messageId: number; title: string; ep: number | null; kind: 'video' | 'photo' }[]
-  /** BUG-1051：组内图片消息号（纯图组 / 无锚图片由弹窗选剧归属）。 */
+  /** BUG-1064：组内图片消息号，只用于下载 / 宿主视频绑定，不再是独立归属目标。 */
   photos: number[]
 }
 
@@ -130,24 +132,6 @@ interface HitUnit {
   groupId?: string
   /** 组内全部消息（单条单元 = 1 项）；顺序 = 后端返回序（组内 message_id 降序） */
   members: TgMonitorFilterHit[]
-}
-
-/**
- * BUG-965：从 caption/文件名推断集号，仅用于弹窗「组内序预览」的只读展示。
- * 与 TgPanel 的 parseEpisodeHint 同口径（第 N 集/话/期/回、EP N、S..E..）；
- * 这里独立定义而非跨组件导入 —— TgPanel 依赖本面板，反向 import 会成环。
- */
-function hintEpisode(text?: string): number | null {
-  if (!text) return null
-  const compact = text.replace(/\s+/g, '')
-  for (const re of [/第(\d{1,4})[集话期回]/, /[Ss]\d{1,3}[Ee](\d{1,4})/, /(?:EP|Ep|ep|E|e)(\d{1,4})(?!\d)/, /(\d{1,4})[集话]/]) {
-    const m = compact.match(re)
-    if (m) {
-      const n = parseInt(m[1], 10)
-      if (Number.isFinite(n) && n > 0 && n < 10000) return n
-    }
-  }
-  return null
 }
 
 /** 把平铺命中收敛成单元（保序：后端保证同单元相邻，首次出现序即单元序）。 */
@@ -435,10 +419,23 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     // BUG-595：先确认归到哪部剧（同一个弹窗）。取消 ⇒ 整批不入队，
     // 不留「一半已入队、一半没入」的中间态。
     const defaultTitle = (filter.keyword || filter.label || '').trim()
-    // BUG-965：构建组描述（含组内视频当前序）传给弹窗，供双层排序。
-    // ep 只用于弹窗「组内序预览」的只读展示，与 TgPanel 的 parseEpisodeHint 同口径。
+    // BUG-965 / BUG-1063：组内序预览直接读 buildLandingRows，不再由本地单数字正则另算。
     const groupDescs: IngestGroupDesc[] = picked.map((u) => {
       const missing = u.members.filter((m) => !m.downloaded)
+      const photoMembers = missing.filter((m) => m.type === 'photo')
+      const videoMembers = missing
+        .filter((m) => m.type !== 'photo')
+        .sort((a, b) => a.messageId - b.messageId)
+      const seeds = videoMembers.map((m) => {
+        const { hint, hintEnd } = parseEpisodeRange(m.caption || m.fileName)
+        return { messageId: m.messageId, kind: 'video' as const, hint, hintEnd }
+      })
+      const landing = buildLandingRows(seeds, {
+        numbering: 'fromStart',
+        startNo: 1,
+        epMaxInSeason: 0,
+        hasChosenSeries: false,
+      })
       return {
         key: u.key,
         channelId: u.channelId,
@@ -446,18 +443,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         title: (u.members.find((m) => (m.caption || '').trim())?.caption || filter.keyword || filter.label || '')
           .split('\n')[0].trim() || u.key,
         count: missing.length,
-        // BUG-1051：图片不再混进视频顺序表；kind 显式标注。
-        videos: missing
-          .filter((m) => m.type !== 'photo')
-          .map((m) => ({
-            messageId: m.messageId,
-            title: (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
-            ep: hintEpisode(m.caption || m.fileName),
-            kind: 'video' as const,
-          }))
-          .sort((a, b) => a.messageId - b.messageId),
-        // BUG-1051：图片独立成表，供弹窗归属选择（photoTargets）。
-        photos: missing.filter((m) => m.type === 'photo').map((m) => m.messageId).sort((a, b) => a - b),
+        videos: videoMembers.map((m, i) => ({
+          messageId: m.messageId,
+          title: (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
+          ep: landing[i]?.episodeNo || null,
+          kind: 'video' as const,
+        })),
+        // BUG-1064：图片只随宿主视频落位；这里只保留消息号用于下载与顺序绑定，不再作为独立归属目标。
+        photos: photoMembers.map((m) => m.messageId).sort((a, b) => a - b),
       }
     })
     const choice = onChooseIngestTitle
