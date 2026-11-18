@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-docs.py — 文档可继承 / 先文档后代码门禁（doc-first.md §4 的 C1–C6）。
+"""check-docs.py — 文档可继承 / 先文档后代码门禁（doc-first.md §4 的 C1–C7）。
 
 单一真源：docs/rules/doc-first.md。本脚本不依赖 git 钩子（BUG-158 / E11）。
 用法：
@@ -43,6 +43,9 @@ INDEX_END = "<!-- INDEX:END -->"
 
 FM_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.S)
 DECISION_RE = re.compile(r"^###\s+D\d+\.\s*", re.M)
+# C7：M<n> 是本仓「讨论节点代号」（用户/AI 在讨论中临时编号），必须在文末台账留痕。
+DISCUSSION_CODE_RE = re.compile(r"\bM\d+\b")
+LEDGER_HEAD_RE = re.compile(r"^##\s+讨论节点台账\s*$", re.M)
 OPTION_RE = re.compile(r"^\*\*[A-Z]\.\s*", re.M)
 TSX_PATH_RE = re.compile(r"tauri-shell/src/[\w./-]+\.tsx")
 
@@ -373,6 +376,37 @@ def check_c5(g: Gate, root: str, docs: list[dict], changed: set[str]) -> None:
                 g.fail("C5", f"{d['rel']} D{i} 缺 {', '.join(miss)}", legacy=not strict)
 
 
+# ---------------------------------------------------------------- C7
+def check_c7(g: Gate, root: str, docs: list[dict], changed: set[str]) -> None:
+    """本轮变更文档中出现的 M<n> 讨论代号必须在「## 讨论节点台账」留痕。
+
+    只跑 --changed-only 显式传入的文档：存量文档不批量判红（与 C5 同一宽容口径）。
+    台账行至少三列：`M<n>` | 结论 | 落点（可加第四列「用户原话/时机」）。
+    """
+    if not changed:
+        g.skip("C7", "需 --changed-only 指定本轮变更文档")
+        return
+    for d in docs:
+        if d["rel"] not in changed:
+            continue
+        text = read_text(os.path.join(root, d["rel"].replace("/", os.sep)))
+        codes = set(DISCUSSION_CODE_RE.findall(text))
+        if not codes:
+            continue
+        m = LEDGER_HEAD_RE.search(text)
+        if not m:
+            g.fail("C7", f"{d['rel']} 含 {', '.join(sorted(codes))} 但无「## 讨论节点台账」")
+            continue
+        tail = text[m.end():]
+        nxt = re.search(r"^##\s+", tail, re.M)
+        if nxt:
+            tail = tail[:nxt.start()]
+        for code in sorted(codes):
+            row_re = re.compile(r"\|\s*`" + re.escape(code) + r"`\s*\|[^|\n]*\|[^|\n]*\|")
+            if not row_re.search(tail):
+                g.fail("C7", f"{d['rel']} 讨论代号 {code} 未在台账登记「结论 / 落点」")
+
+
 # ---------------------------------------------------------------- C2
 DIFF_FILE_RE = re.compile(r"^\+\+\+ b/(.+)$", re.M)
 
@@ -590,6 +624,7 @@ def main() -> int:
     check_c4(g, root)
     changed = set(filter(None, (args.changed_only or "").split(",")))
     check_c5(g, root, docs, changed)
+    check_c7(g, root, docs, changed)
     if args.fix:
         fix_index(root, docs)
         print("check-docs: FIX docs/README.md 机器索引块已刷新（人工章节未改动）")

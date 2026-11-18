@@ -170,6 +170,9 @@ BUG-082 的「追加节 + 历史锚定 + **不改写正文**」是本规范在**
 - front-matter 的 `status` 变化 ⇒ **改 front-matter，不改写正文**；
 - 设计被修订 ⇒ 在文末追加 `## 变更记录`（日期 / 谁 / 改了哪节的结论 / 为什么），**不删旧结论**；
 - **`superseded` 的文档不删除**，只改 front-matter 并填 `superseded-by` —— 删掉历史会让下一个 Session 重新踩一遍（这正是本规范要治的病）。
+- **讨论节点必须入档（2026-11-18 加强）**：正文出现 `M<n>` 这类讨论代号时，同文必须有
+  `## 讨论节点台账`（代号 / 结论 / 落点），承载用户修正、AI 撤回、根因推翻与范围变化的原话和原因；
+  git-bug 评论是事实源，但不是归档终点。细则见 `docs/standards/design-doc-standard.md §4.3`。
 
 ---
 
@@ -230,6 +233,7 @@ BUG-082 的「追加节 + 历史锚定 + **不改写正文**」是本规范在**
 | **C4** | 必读集不漂移 | `AGENTS.md` §0 的清单 ≠ `docs/README.md`「开工前必读」清单（逐行比较） | FAIL |
 | **C5** | 待拍板项可拍板 | 复用 `scripts/check-decisions.py` 的解析器，对**所有** `docs/design/*.md` 中的 `### D<n>.` 块跑六段九条（**修补 E7 的盲区**：现在只扫 `docs/review/`） | FAIL（对 `RULE_FROM` 之后的文档） |
 | **C6** | **证据不得指向死代码**（E14） | `landed-in` / 现状取证里出现 `tauri-shell/src/components/**/*.tsx` 的路径，而该文件在 `tauri-shell/src` 内**零 importer**（`grep -rn "from '<同名>'"` 无命中） | FAIL |
+| **C7** | **讨论节点可回看**（2026-11-18） | `--changed-only` 指定的变更文档中，若出现 `M<n>` 讨论代号，必须有 `## 讨论节点台账`，且每个代号有「结论 / 落点」两列；缺台账或缺列为 FAIL。只扫本轮变更档，存量不批量判红 | FAIL（仅 changed-only） |
 
 **宽容策略（必须，否则一上来就把 CI 锁死）**：
 
@@ -259,6 +263,7 @@ python scripts/check-docs.py --fix                 # 自动生成/刷新 docs/RE
 | V5 | 构造一个只含 `CREATE TABLE` 的 diff、无任何 `docs/` 改动 | C2 FAIL |
 | V6 | 造 `status: implemented` + 文档里有未标「已裁定」的 `### D1.` | C1e FAIL |
 | V8 | 在 `landed-in` 里写一个**零 importer 的孤儿组件**路径（如 `EpisodeExpanded.tsx`） | C6 FAIL |
+| V9 | 变更文档含 `M8` 但无 `## 讨论节点台账`，传 `--changed-only docs/design/a.md` | C7 FAIL（验「讨论代号不得脱节」有牙） |
 | V7 | **合法全量**：每篇都有合法 front-matter + README 双向一致 + 无陈旧 decided + 免检改动 | **必须零报错，退出码 0** |
 
 > 与 `scripts/verify_decision_spec.py` / `verify_light_tier.py` 同一形制：**每个反例各自独立跑、各自必须 FAIL，
@@ -498,7 +503,7 @@ python scripts/check-docs.py --fix                 # 自动生成/刷新 docs/RE
 | **D2** | **A（一次性全量补标）**，按 §7.2「疑义一律 `draft`」 | `--backfill`：40 篇插入 front-matter、4 篇非法枚举规范化（active/accepted/自然语言 topic/decided 缺出处退 draft）；**正文 SHA-256 复核 54/54 未变** |
 | **D3** | **A（脚本生成 + 人工章节保留）** | `--fix` 只刷新 `docs/README.md` 的 `INDEX:BEGIN/END` 机器块（54 行），**§3.1–§3.11 与 §七 人工章节一字未改** |
 | S1 | `AGENTS.md §0` 必读集已补齐（以 `docs/README.md §一` 5 份为准，C4 逐行校验） | `check-docs.py` C4 |
-| S3/S4 | `scripts/check-docs.py`（C1–C6、--fix/--backfill/--strict/--base/--root）、`scripts/verify_doc_first.py`（V1–V8） | `verify_doc_first.py` 8/8 PASS，每个反例必须因**自己那条判据** FAIL（断言验牙） |
+| S3/S4 | `scripts/check-docs.py`（C1–C6、后续 C7、--fix/--backfill/--strict/--base/--root）、`scripts/verify_doc_first.py`（V1–V8、后续 V9） | `verify_doc_first.py` 原 8/8 PASS；2026-11-18 加 C7/V9 后须 9/9 PASS，每个反例因**自己那条判据** FAIL（断言验牙） |
 | S7 | **未收紧**：存量 C5 仅 WARN（20 条历史 D 块），严格档只作用于 `--changed-only` 本轮变更文档 | 按 `gate-scope.md §1` 按变更范围选择，避免新门禁上线即锁死仓库 |
 
 **C5 严格档收窄说明**：§4.1 原写「RULE_FROM 之后 C5 FAIL」，实测会让 20 条 2026-09/10 的存量 D 块

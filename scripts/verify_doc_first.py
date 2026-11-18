@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verify_doc_first.py — doc-first.md §4.3 的反向证伪（V1–V8）。
+"""verify_doc_first.py — doc-first.md §4.3 的反向证伪（V1–V9）。
 
 每个反例各自独立构造一个最小仓骨架、各自跑一次 check-docs.py、各自必须 FAIL；
 V7 是合法全量正例，必须零报错且退出码 0（防「永远 FAIL」的假门禁）。
@@ -142,6 +142,11 @@ def main() -> int:
         extra={"tauri-shell/src/components/Orphan.tsx": "export const O = () => null\n",
                "tauri-shell/src/App.tsx": "export const A = () => null\n"},
         expect_code="C6"))
+
+    # V9 变更文档含 M8 讨论代号但无台账 ⇒ C7 FAIL
+    results.append(case("V9", {"a.md": fm() + "# A\n\n讨论里提到 M8。\n"},
+                        index(row("docs/design/a.md")),
+                        args=("--changed-only", "docs/design/a.md"), expect_code="C7"))
 
     # V7 合法全量 ⇒ 必须零报错
     results.append(case("V7", {"a.md": fm() + "# A\n"},
