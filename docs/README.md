@@ -314,6 +314,7 @@
 | `docs/design/architecture/storage-layout.md` | media-library | engine+shell | superseded | 2026-10-30 | 否 | organize.rs（BUG-311，已落地）；house_downloaded_bytes（方案 A 自动归仓，默认） |
 | `docs/design/architecture/store-db-split-design-2026-09-29.md` | storage | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/architecture/telegram-cache-storage-redesign.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/architecture/tg-ingest-flow-analysis.md` | tg | engine+shell | draft | 2026-11-18 | 否 | 全链路梳理 + BUG-1051 简化收敛设计 |
 | `docs/design/architecture/tg-plugin-decoupling-2026-10-30.md` | tg | engine+shell | draft | 2026-10-30 | 否 | 无 |
 | `docs/design/decisions/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
