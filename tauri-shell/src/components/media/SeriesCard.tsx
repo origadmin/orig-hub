@@ -33,11 +33,18 @@ export function SeriesCard(props: {
   onSelectToggle?: (seriesId: number) => void
   /** 抽帧得到的封面回写成功（持久化到剧集，下次直接复用） */
   onCoverReady?: (seriesId: number, poster: string) => void
+  /**
+   * BUG-1061：收藏标记写入成功后的上报（调用点同步父级列表 + 作废列表缓存）。
+   * 必须同步父级 `series`：收藏 TAB 按 `series[].favorite` 过滤，卡片本地 state 翻转
+   * 改变不了那个数组 —— 只翻本地会「星亮了、收藏页里却找不到」，即用户报的
+   * 「点击没有任何反应」。与 `onCoverReady` 同一模型（本地乐观 + 父级真源回填）。
+   */
+  onFavoriteChange?: (seriesId: number, favorite: boolean) => void
   /** BUG-963：点击卡片上的标签 ⇒ 按该标签筛选（调用点决定目标）。 */
   onTagClick?: (tagId: number) => void
 }) {
   const { t } = useTranslation()
-  const { series, tags, onOpen, onDelete, onCoverReady, selected, onSelectToggle, onTagClick } = props
+  const { series, tags, onOpen, onDelete, onCoverReady, onFavoriteChange, selected, onSelectToggle, onTagClick } = props
   const [poster, setPoster] = useState<string | null>(series.poster ?? null)
   /** BUG-734：这个 poster 是**本地抽帧**算出来的（而不是后端派生列的原样） */
   const [posterLocal, setPosterLocal] = useState(false)
@@ -54,11 +61,17 @@ export function SeriesCard(props: {
   const toggleFav = useCallback(() => {
     const next = !fav
     setFav(next)
-    void patchSeries(series.id, { favorite: next }).catch((e) => {
-      setFav(!next)
-      console.error('[SeriesCard] toggle favorite failed', e)
-    })
-  }, [fav, series.id])
+    void patchSeries(series.id, { favorite: next })
+      .then(() => {
+        // BUG-1061：写库成功后回填父级真源，收藏 TAB 的 `series[].favorite` 过滤即时生效。
+        // 只在成功后回填 —— 失败路径本地已回滚，不能让父级跟着假值走。
+        onFavoriteChange?.(series.id, next)
+      })
+      .catch((e) => {
+        setFav(!next)
+        console.error('[SeriesCard] toggle favorite failed', e)
+      })
+  }, [fav, series.id, onFavoriteChange])
   const cardRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {

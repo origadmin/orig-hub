@@ -2257,6 +2257,18 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                         prev.map((x) => (x.id === id ? { ...x, poster } : x)),
                       )
                     }}
+                    onFavoriteChange={(id, favorite) => {
+                      // BUG-1061：收藏 TAB 的过滤真源就是本数组（wallSeries 过滤
+                      // `series[].favorite`）。卡片本地 state 翻转只改变星标外观，
+                      // 不同步这里就会出现「星亮了、收藏页里找不到」。写库成功后
+                      // 由 SeriesCard 上报，回填真源 + 作废列表缓存（重载后不回退）。
+                      setSeries((prev) =>
+                        prev.map((x) => (x.id === id ? { ...x, favorite } : x)),
+                      )
+                      invalidateCache(cacheKey.seriesList(activeTagId))
+                      invalidateCache(cacheKey.seriesList(null))
+                      invalidateCache(cacheKey.libraryStats())
+                    }}
                     onTagClick={setActiveTagId}
                   />
                 ))}

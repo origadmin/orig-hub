@@ -44,8 +44,16 @@ export function daemonBase(): string {
  * 引擎侧已改成「拒绝漂移」（`main.rs::bind_with_fallback`），但**存量部署**与
  * 「壳没跟上」的情形仍需前端自己找得回来。
  *
- * 判据刻意用 `/api/config` 而不是 `/health`：僵尸实例恰恰是「/health 200、
- * /api/config 挂」—— 只有 config 能证明这个端口上的实例**真的能干活**。
+ * 探活用 `/health`（BUG-1062）：本函数由 `request()` 的 catch 在**每一次**网络失败时
+ * 触发，旧实现拿 `/api/config` 做 5 端口探活 ⇒ 一次失败就等于 5 次 config 请求，
+ * 失败越密 config 请求越猛（实测 25 次/60s），把「配置只读一次 + 变更走事件」
+ * 的 BUG-985 契约直接打穿。现在广撒网阶段只用轻量的 `/health`：它同样受 CORS/连通性
+ * 约束，所以非白名单源或断网时**一次 config 都不发**；只有某个端口 /health 通过，
+ * 才对它发**唯一一次** `/api/config` 读权威端口 + 排除僵尸（见下）。
+ *
+ * 僵尸判据仍在（BUG-616）：僵尸实例恰恰是「/health 200、/api/config 挂」，所以
+ * /health 只是**候选筛选**，最终仍须那一次 `/api/config` 证明这个端口上的实例真的
+ * 能干活；config 失败则继续下一个候选，绝不把僵尸当活端口。
  *
  * 单飞 + 冷却：失败时会被很多调用方同时触发，绝不允许多路并发探测。
  */
@@ -64,6 +72,15 @@ export function discoverDaemonPort(): Promise<boolean> {
     for (const off of PORT_SCAN_OFFSETS) {
       const p = DAEMON_PORT + off
       try {
+        // 广撒网只用 /health：网络失败（尤其 CORS）时这里同样失败 ⇒ 零 config 请求。
+        const probe = await fetch(`http://127.0.0.1:${p}/health`, {
+          signal: AbortSignal.timeout(1500),
+        })
+        if (!probe.ok) continue
+        const hb = (await probe.json()) as { status?: string }
+        if (hb.status !== 'ok') continue
+        // 该端口 /health 通过 ⇒ 只对它发一次 /api/config：读权威端口 + 排除僵尸
+        // （BUG-616：/health 200 但 config 挂的假活实例不能当真端口）。
         const r = await fetch(`http://127.0.0.1:${p}/api/config`, {
           signal: AbortSignal.timeout(1500),
         })
