@@ -356,7 +356,7 @@ fromStart→ (hasHints ? minHint : 1) + index
 1. 剧集来源从**媒体库视频列表**选择（不是从 TG 标题猜，也不要求手填剧名）。
 2. 选中剧后显示该剧集列表；支持**多选**目标集。
 3. 多选 → 每张图写入 `media_episode_image(episode_id, item_id, ...)`；同一图可挂多个集，表结构已支持。
-4. 不选 → 仍然下载入库，放到「未归属图片」视图，先占位，不挂任何集、不进播放序列。
+4. 不选 → 仍然下载入库，但**归到所选剧（`series`）**，不挂任何 `episode`；在剧集详情「未归属图片」区显示并占位，不进播放序列。用户 2026-11-18 补充：「应该入剧集，不入集。」
 5. 下载失败 → 保留占位条目 + 手动重试入口；灯箱显示占位而不是 404。
 6. 混合组里的图片一律走 8.3 的既有锚点逻辑挂集，不进入本区的手选；只有没有视频锚点的图片才进本区。
 
@@ -369,7 +369,7 @@ fromStart→ (hasHints ? minHint : 1) + index
 | `media_episode` 加 `episode_part INTEGER NOT NULL DEFAULT 0` | 表达 `13-1 / 13-2`，播放排序 `(season, episode_no, episode_part, id)` | 不建 segment 表、不做时间拼接 |
 | `UNIQUE(series_id, season, episode_no)` 扩为 `UNIQUE(series_id, season, episode_no, episode_part)` | 让切分视频各占一行 | `item_id` 全表唯一不变；一集一行语义不变 |
 | 入库载荷新增 `landingRows[]`（`messageId / episodeNo / episodePart / manual / mode`）与 `photoTargets`（`seriesId / episodeIds[] / messageIds[]`） | 前端唯一真源直达后端 | 不再叠加 `episodeOverrides` / `groupVideoOrder` 两套并行字段 |
-| `media_episode_image` 不变 | 已支持一图多集 | 不改剧集表承载图片 |
+| `media_episode_image` 不变；新增 `media_series_image(series_id, item_id, sort_no, created_at)` 表达「入剧不入集」 | 已支持一图多集；新表只承接无目标集图片，不进播放序列 |
 
 ### 8.6 媒体库侧（只做可见性与调整，不做编辑功能）
 
@@ -394,7 +394,7 @@ fromStart→ (hasHints ? minHint : 1) + index
 ### 8.8 验收判据（反向证伪必须判红）
 
 1. `第13-14集` + 两视频 ⇒ 落位 `EP13 / EP14`，不是 `EP14 / EP14`。
-2. 图片不出现在视频顺序表；纯图组可在弹窗选剧 + 多选集后挂到这些集；不选时进入「未归属图片」且占位存在。
+2. 图片不出现在视频顺序表；纯图组可在弹窗选剧 + 多选集后挂到这些集；不选时写入所选剧的 `media_series_image`，在剧集详情「未归属图片」区占位显示，且不进播放序列。
 3. 批量态每条视频可单独编辑；底部改起始号，上方未手改行同步；上方手改第 k 行，k+1 起从新值累加。
 4. 两视频同提示 `13` ⇒ 媒体库播放顺序为 `12, 13-1, 13-2, 14`；`13-1 / 13-2` 是两个独立可播条目。
 5. 同哈希重复视频入库后原集仍在、后继集号不变；来源清单能看到两个来源并给出提示。
@@ -408,3 +408,4 @@ fromStart→ (hasHints ? minHint : 1) + index
 | 2026-11-18 | 初版：按用户三层框架（源/视频/图片）全链路梳理 + 自动手动分界 + 可行性 | 用户 2026-11-18 18:35「先确定源、需求、自动/手动，才知道怎么修」 |
 | 2026-11-18 | §七补 D1-D5 用户裁定与 D6 清单 | 用户 git-bug BUG-1051 comment[7] |
 | 2026-11-18 | §八改为简化收敛设计：单一落位真源、图片目标从媒体库选、13-1/13-2 子号、显式编号禁静默删集重排 | 用户 git-bug BUG-1051 comment[9]：「需求已完整叙述……从简化手动操作的方向去优化去设计」 |
+| 2026-11-18 | §8.4/§8.5/§8.8 修正：不选目标集时图片入剧（`media_series_image`）不入集，剧集详情「未归属图片」占位 | 用户补充「因该入剧集，不入集，这应该是当前设计缺失的吧？其他没问题，可以开始」 |

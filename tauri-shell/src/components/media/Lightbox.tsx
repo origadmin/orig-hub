@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { Trash2, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { CloudOff, Trash2, X } from 'lucide-react'
 import { useTranslation } from '../../i18n'
 
 /** 灯箱条目：`src` 由调用方按统一规则算出（`img.poster ?? mediaItemUrl(itemId)`）。 */
@@ -7,6 +7,11 @@ export interface LightboxItem {
   src: string
   alt: string
   itemId: number
+  /**
+   * BUG-1051：这条图片当前有没有字节。false ⇒ 显示占位而不是一张必然加载失败的
+   * 空白 `<img>`；undefined（老调用方 / 未知）⇒ 仍尝试加载，失败时由 onError 兜底。
+   */
+  hasBytes?: boolean
 }
 
 /**
@@ -34,6 +39,12 @@ export function Lightbox(props: {
   const { items, index, isPhotoOnly, onIndexChange, onClose, onDetach } = props
   const item = items[index]
 
+  // BUG-1051：`<img>` 加载失败（无字节 / 404）时切到占位，翻页后复位。
+  const [imgFailed, setImgFailed] = useState(false)
+  useEffect(() => {
+    setImgFailed(false)
+  }, [item?.src])
+
   // 翻页与关闭挂 window：灯箱内的 DOM 焦点位置不确定（点遮罩 / 点按钮后焦点
   // 可能落在被卸载的节点上），绑在容器上会漏按键。
   useEffect(() => {
@@ -47,6 +58,8 @@ export function Lightbox(props: {
   }, [index, items.length, onIndexChange, onClose])
 
   if (!item) return null
+
+  const noBytes = item.hasBytes === false || imgFailed
 
   // BUG-215：浮层参照系必须是**内容框**（标题栏下缘），不是视口。
   // 原 `fixed inset-0` 锚视口顶，而可见内容从 y=--titlebar-h 开始，
@@ -117,12 +130,25 @@ export function Lightbox(props: {
         </button>
       ) : null}
 
-      <img
-        src={item.src}
-        alt={item.alt}
-        className="max-h-full max-w-full object-contain"
-        onClick={(e) => e.stopPropagation()}
-      />
+      {noBytes ? (
+        /* BUG-1051：无字节占位 —— 对照 MediaCard 的 CloudOff 占位，
+           不给一张必然失败的空白 <img>（那会被读成「图坏了」而不是「没字节」）。 */
+        <div
+          className="flex flex-col items-center justify-center gap-2 text-white/60"
+          data-testid="lightbox-nobytes"
+        >
+          <CloudOff className="h-10 w-10" />
+          <span className="text-xs">{t('media.lightbox.noBytes')}</span>
+        </div>
+      ) : (
+        <img
+          src={item.src}
+          alt={item.alt}
+          className="max-h-full max-w-full object-contain"
+          onClick={(e) => e.stopPropagation()}
+          onError={() => setImgFailed(true)}
+        />
+      )}
 
       <p
         className="absolute bottom-4 left-1/2 -translate-x-1/2 text-xs text-white/70"

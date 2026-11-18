@@ -18,6 +18,10 @@ import { t } from '../i18n'
 import { classifyTgReason, logTgReason } from '../lib/tgReason'
 import { pathSegment } from './daemon'
 import type { ContentType } from './media'
+import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
+
+/** BUG-1051：入库弹窗透传给后端的两种载荷形状（字段与后端约定一致）。 */
+export type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
 
 /** orig-tg 起始端口（与 Rust 侧 orig-tg 默认端口一致；仅作**初值**） */
 export const TG_PORT = 19787
@@ -700,6 +704,15 @@ export async function enqueueCacheTask(opts: {
    * 的 `content_type`；不传 = 后端缺省 `main`（兼容旧调用方）。
    */
   contentType?: ContentType
+  /**
+   * BUG-1051：逐行落位单一真源（含 kind/hint/episodeNo/episodePart/manual）。
+   * `explicitNumbering=true` 时后端以每行的 episodeNo 为落位真值，不再自行推断。
+   */
+  landingRows?: LandingRow[]
+  /** BUG-1051：图片归属（选中集 ⇒ episodeIds；不选集 ⇒ 仅 seriesId，后端写 media_series_image）。 */
+  photoTargets?: PhotoTargets
+  /** BUG-1051：是否按 landingRows 显式落位（缺省 false = 旧推断路径，兼容旧调用方）。 */
+  explicitNumbering?: boolean
 }): Promise<TgCacheTask & { alreadyIngested?: boolean }> {
   return request<TgCacheTask & { alreadyIngested?: boolean }>('/api/tg/cache/tasks', {
     method: 'POST',
@@ -716,6 +729,9 @@ export async function enqueueCacheTask(opts: {
       seasonNo: opts.seasonNo,
       episodeOverrides: opts.episodeOverrides,
       contentType: opts.contentType,
+      landingRows: opts.landingRows,
+      photoTargets: opts.photoTargets,
+      explicitNumbering: opts.explicitNumbering,
     }),
   })
 }

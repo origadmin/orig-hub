@@ -1,16 +1,23 @@
 /**
- * 缓存入库逐行落位号（BUG-952）：纯函数，无 React / 无 DOM 依赖，供验收脚本反向证伪。
+ * 缓存入库逐行落位号（BUG-952；BUG-1051 扩展为 landingRows 单一真源）。
+ * 纯函数、无 React / 无 DOM 依赖，供弹窗与验收脚本反向证伪共用。
  *
- * 三种编号方式的真实落点：
+ * ## BUG-952 旧接口（保留兼容旧任务只读 / 验收脚本）
+ * `ingestRowLanding` 三种编号方式的落点：
  * - `append`：接在目标季已有最大集号之后（后端 `episodeCount` + 行序）。
  * - `custom`：从自定义起始号起递推。
- * - `fromStart`：**从标题集号最小提示号 `minHint` 起递推**（BUG-952 修复点）；
- *   无标题提示时退化为 1。此前 fromStart 硬编码 `i + 1`，忽略 `minHint`，
- *   导致徽标/后端落点 = EP1，而集行 `epText`(=minHint) 显示 EP2，三者口径不一，
- *   且违反 `docs/standards/ingest-dialog-standard.md:181` 反向证伪条款
- *   （「标题含 EP3 的行落位号 = 3」）。
+ * - `fromStart`：**从标题集号最小提示号 `minHint` 起递推**；
+ *   无标题提示时退化为 1。
  *
- * `override`（BUG-902-B 逐集编辑）永远优先于递推。
+ * ## BUG-1051 新接口：`landingRows`（explicitNumbering 真源）
+ * 后端 `explicitNumbering=true` 时以每行的 `episodeNo` 为落位真值，不再自己推断。
+ * 前端据此把「区间展开 / 同号切分 / 手改级联 / 图片剥离」一次性算清：
+ * - `13-14` 两视频 ⇒ 13 / 14；
+ * - 1 视频 + 区间（EP13-14）⇒ episodeNo=13、episodePart 不变（终点交后端 episode_no_end）；
+ * - 多视频同提示 13 ⇒ 13-1 / 13-2（episodePart=1/2）；
+ * - 无提示 ⇒ 选剧续尾 / 未选剧从 1 起；
+ * - 手改第 k 行 ⇒ 后续未手改行从新值 +1 续，已手改行保留；
+ * - 异常（落位 <1 或 (集号,分集) 撞车）⇒ 调方面给「需修正」标记。
  */
 export type IngestNumberingMode = 'append' | 'fromStart' | 'custom'
 
@@ -41,4 +48,228 @@ export function ingestRowLanding(p: IngestRowLandingInput): number {
         ? p.effStartNoNum + p.index
         : (p.hasHints ? p.minHint : 1) + p.index
   return p.override ?? base
+}
+
+/* ───────────────────── BUG-1051 landingRows ───────────────────── */
+
+export type LandingKind = 'video' | 'photo'
+
+/** 单一真源的一行落位。手改后 `manual=true`，后续未手改行由级联推导。 */
+export interface LandingRow {
+  messageId: number
+  kind: LandingKind
+  /** 标题解析出的集号提示（图片恒 null）。 */
+  hint: number | null
+  /** 区间终点提示（EP13-14 的 14；无区间为 null）。 */
+  hintEnd: number | null
+  /** 最终落位集号；图片恒 0（图片归属走 photoTargets）。 */
+  episodeNo: number
+  /** 同提示集内的分集序号（13-1 / 13-2），0 = 不分段。 */
+  episodePart: number
+  /** 用户是否手改过该行。 */
+  manual: boolean
+}
+
+/** 构建 landingRows 的输入种子（顺序 = 传入落位顺序）。 */
+export interface LandingSeed {
+  messageId: number
+  kind: LandingKind
+  hint?: number | null
+  hintEnd?: number | null
+}
+
+export interface LandingOptions {
+  numbering: IngestNumberingMode
+  /** custom/fromStart 起点（custom 用）。 */
+  startNo: number
+  /** 目标季内已有最大集号（选剧续尾基）。 */
+  epMaxInSeason: number
+  /** 是否已选剧集（决定无提示时续尾还是从 1 起）。 */
+  hasChosenSeries: boolean
+}
+
+/** 图片归属目标：选中集 ⇒ episodeIds；不选集 ⇒ 仅 seriesId（后端写 media_series_image）。 */
+export interface PhotoTargets {
+  seriesId?: number
+  episodeIds: number[]
+  messageIds: number[]
+}
+
+/** 从标题解析集号 + 区间终点。兼容 `S..E..`、裸区间与单号。 */
+export function parseEpisodeRange(text?: string | null): { hint: number | null; hintEnd: number | null } {
+  if (!text) return { hint: null, hintEnd: null }
+  const s = text.replace(/\s+/g, '')
+  // S01E13-14 / S01E13–E14
+  const se = s.match(/[Ss]\d{1,3}[Ee](\d{1,4})\s*[-–—~至到]\s*[Ee]?(\d{1,4})/)
+  if (se) {
+    const a = parseInt(se[1], 10)
+    const b = parseInt(se[2], 10)
+    if (a > 0 && b >= a && a < 10000) return { hint: a, hintEnd: b }
+  }
+  // 第13-14集 / EP13-14 / 13–14集
+  const range = s.match(/(\d{1,4})\s*[-–—~至到]\s*(\d{1,4})\s*[集话期回]?/)
+  if (range) {
+    const a = parseInt(range[1], 10)
+    const b = parseInt(range[2], 10)
+    if (a > 0 && b >= a && a < 10000) return { hint: a, hintEnd: b }
+  }
+  // 单号回退
+  for (const re of [/第(\d{1,4})[集话期回]/, /[Ss]\d{1,3}[Ee](\d{1,4})/, /(?:EP|Ep|ep|E|e)(\d{1,4})(?!\d)/, /(\d{1,4})[集话]/]) {
+    const m = s.match(re)
+    if (m) {
+      const n = parseInt(m[1], 10)
+      if (Number.isFinite(n) && n > 0 && n < 10000) return { hint: n, hintEnd: null }
+    }
+  }
+  return { hint: null, hintEnd: null }
+}
+
+/** 按种子 + 编号上下文构建全部落位行（图片恒 0、不占集号）。 */
+export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): LandingRow[] {
+  const videos = seeds.filter((s) => s.kind === 'video')
+  const hintOf = (s: LandingSeed) => s.hint ?? null
+  const hasHints = videos.some((v) => hintOf(v) != null)
+  const maxHint = hasHints ? Math.max(...videos.map((v) => hintOf(v) ?? 0)) : 0
+
+  // 同提示分组（多视频同号 ⇒ 切分 episodePart=1..n）。
+  const groups = new Map<number, number[]>()
+  for (const v of videos) {
+    const h = hintOf(v)
+    if (h == null) continue
+    const arr = groups.get(h) ?? []
+    arr.push(v.messageId)
+    groups.set(h, arr)
+  }
+
+  const base =
+    opt.numbering === 'custom'
+      ? Math.max(1, opt.startNo)
+      : hasHints
+        ? maxHint + 1
+        : opt.hasChosenSeries
+          ? opt.epMaxInSeason + 1
+          : 1
+  let auto = base
+
+  const byMsg = new Map<number, LandingRow>()
+  for (const s of seeds) {
+    const hint = hintOf(s)
+    const hintEnd = s.hintEnd ?? null
+    if (s.kind === 'photo') {
+      byMsg.set(s.messageId, {
+        messageId: s.messageId,
+        kind: 'photo',
+        hint: null,
+        hintEnd: null,
+        episodeNo: 0,
+        episodePart: 0,
+        manual: false,
+      })
+      continue
+    }
+    let episodeNo: number
+    let episodePart: number
+    if (hint != null) {
+      const members = groups.get(hint) ?? []
+      episodeNo = hint
+      // 单视频 + 区间 ⇒ 不分段（后端处理 episode_no_end）；多视频同号 ⇒ 1/2/...
+      episodePart = members.length > 1 ? members.indexOf(s.messageId) + 1 : 0
+    } else {
+      episodeNo = auto
+      episodePart = 0
+      auto += 1
+    }
+    byMsg.set(s.messageId, {
+      messageId: s.messageId,
+      kind: 'video',
+      hint,
+      hintEnd,
+      episodeNo,
+      episodePart,
+      manual: false,
+    })
+  }
+  return seeds.map((s) => byMsg.get(s.messageId)!)
+}
+
+/** 编号上下文变化时重算：保留手改行，从首个手改行起对后续未手改行重新级联。 */
+export function rebaseLandingRows(rows: LandingRow[], seeds: LandingSeed[], opt: LandingOptions): LandingRow[] {
+  const manual = new Map<number, { no: number; part: number }>()
+  for (const r of rows) {
+    if (r.manual && r.kind === 'video') manual.set(r.messageId, { no: r.episodeNo, part: r.episodePart })
+  }
+  let fresh = buildLandingRows(seeds, opt).map((r) => {
+    const m = manual.get(r.messageId)
+    return m ? { ...r, manual: true, episodeNo: m.no, episodePart: m.part } : r
+  })
+  const first = fresh.findIndex((r) => r.manual && r.kind === 'video')
+  if (first >= 0) fresh = cascadeFrom(fresh, first)
+  return fresh
+}
+
+/** 手动改第 k 行：写入新值并对后续未手改行 +1 续（已手改行保留）。 */
+export function setLandingRowEpisode(rows: LandingRow[], messageId: number, value: number): LandingRow[] {
+  const idx = rows.findIndex((r) => r.messageId === messageId)
+  if (idx < 0) return rows
+  const next = rows.map((r) => ({ ...r }))
+  next[idx].manual = true
+  next[idx].episodeNo = Math.max(1, Math.floor(value))
+  next[idx].episodePart = 0
+  return cascadeFrom(next, idx)
+}
+
+function cascadeFrom(rows: LandingRow[], from: number): LandingRow[] {
+  let carry = rows[from].episodeNo
+  for (let i = from + 1; i < rows.length; i += 1) {
+    const r = rows[i]
+    if (r.kind !== 'video') continue
+    if (r.manual) {
+      carry = r.episodeNo
+      continue
+    }
+    r.episodeNo = carry + 1
+    r.episodePart = 0
+    carry = r.episodeNo
+  }
+  return rows
+}
+
+/** 上下移 = 交换两行的落位号（messageId 不动），让用户改变落位顺序。 */
+export function swapLandingRows(rows: LandingRow[], idA: number, idB: number): LandingRow[] {
+  const a = rows.find((r) => r.messageId === idA)
+  const b = rows.find((r) => r.messageId === idB)
+  if (!a || !b) return rows
+  return rows.map((r) => {
+    if (r.messageId === idA) return { ...r, episodeNo: b.episodeNo, episodePart: b.episodePart }
+    if (r.messageId === idB) return { ...r, episodeNo: a.episodeNo, episodePart: a.episodePart }
+    return r
+  })
+}
+
+/** 异常行：落位 <1，或 (集号, 分集) 与另一行撞车。调用方给「需修正」标记。 */
+export function landingRowAnomalies(rows: LandingRow[]): Set<number> {
+  const seen = new Map<string, number>()
+  const bad = new Set<number>()
+  for (const r of rows) {
+    if (r.kind !== 'video') continue
+    if (r.episodeNo < 1) bad.add(r.messageId)
+    const key = `${r.episodeNo}:${r.episodePart}`
+    const prev = seen.get(key)
+    if (prev != null) {
+      bad.add(r.messageId)
+      bad.add(prev)
+    } else {
+      seen.set(key, r.messageId)
+    }
+  }
+  return bad
+}
+
+/** 兼容旧后端的逐行覆盖（从 landingRows 派生，不做提交时合并）。 */
+export function landingOverrides(rows: LandingRow[]): Record<number, number> {
+  const m: Record<number, number> = {}
+  for (const r of rows) {
+    if (r.kind === 'video' && r.episodeNo > 0) m[r.messageId] = r.episodeNo
+  }
+  return m
 }

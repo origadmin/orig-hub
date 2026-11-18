@@ -25,6 +25,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
+import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
 import type { ContentType } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
@@ -48,7 +49,10 @@ export interface IngestGroupDesc {
   groupId?: string
   title: string
   count: number
-  videos: { messageId: number; title: string; ep: number | null }[]
+  /** BUG-1051：只含视频（kind 恒 'video'）；图片已从视频顺序表剥离，走 photos。 */
+  videos: { messageId: number; title: string; ep: number | null; kind: 'video' | 'photo' }[]
+  /** BUG-1051：组内图片消息号（纯图组 / 无锚图片由弹窗选剧归属）。 */
+  photos: number[]
 }
 
 interface Props {
@@ -79,6 +83,12 @@ interface Props {
     groupOrder?: string[]
     /** BUG-965：每组组内消息号顺序（key = group key）；缺省 = 原升序。 */
     groupVideoOrder?: Record<string, number[]>
+    /** BUG-1051：逐行落位真源（含图片 kind）；后端 explicitNumbering 时按此落位。 */
+    landingRows?: LandingRow[]
+    /** BUG-1051：图片归属目标；缺失 = 走后端默认锚图。 */
+    photoTargets?: PhotoTargets
+    /** BUG-1051：是否按 landingRows 显式落位。 */
+    explicitNumbering?: boolean
   } | null>
   /**
    * §5 跳转唯一出口：命中 → 应用内定位（切频道 + 定位消息）。
@@ -427,22 +437,29 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     const defaultTitle = (filter.keyword || filter.label || '').trim()
     // BUG-965：构建组描述（含组内视频当前序）传给弹窗，供双层排序。
     // ep 只用于弹窗「组内序预览」的只读展示，与 TgPanel 的 parseEpisodeHint 同口径。
-    const groupDescs: IngestGroupDesc[] = picked.map((u) => ({
-      key: u.key,
-      channelId: u.channelId,
-      groupId: u.groupId,
-      title: (u.members.find((m) => (m.caption || '').trim())?.caption || filter.keyword || filter.label || '')
-        .split('\n')[0].trim() || u.key,
-      count: u.members.filter((m) => !m.downloaded).length,
-      videos: u.members
-        .filter((m) => !m.downloaded)
-        .map((m) => ({
-          messageId: m.messageId,
-          title: (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
-          ep: hintEpisode(m.caption || m.fileName),
-        }))
-        .sort((a, b) => a.messageId - b.messageId),
-    }))
+    const groupDescs: IngestGroupDesc[] = picked.map((u) => {
+      const missing = u.members.filter((m) => !m.downloaded)
+      return {
+        key: u.key,
+        channelId: u.channelId,
+        groupId: u.groupId,
+        title: (u.members.find((m) => (m.caption || '').trim())?.caption || filter.keyword || filter.label || '')
+          .split('\n')[0].trim() || u.key,
+        count: missing.length,
+        // BUG-1051：图片不再混进视频顺序表；kind 显式标注。
+        videos: missing
+          .filter((m) => m.type !== 'photo')
+          .map((m) => ({
+            messageId: m.messageId,
+            title: (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
+            ep: hintEpisode(m.caption || m.fileName),
+            kind: 'video' as const,
+          }))
+          .sort((a, b) => a.messageId - b.messageId),
+        // BUG-1051：图片独立成表，供弹窗归属选择（photoTargets）。
+        photos: missing.filter((m) => m.type === 'photo').map((m) => m.messageId).sort((a, b) => a - b),
+      }
+    })
     const choice = onChooseIngestTitle
       ? await onChooseIngestTitle(defaultTitle, picked.length, groupDescs)
       : { title: defaultTitle }
@@ -498,6 +515,21 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           seasonNo: choice.numbering?.season ?? 1,
           /* BUG-883：与单条 / 相册入库同一个弹窗选定的内容类型，逐单元下发。 */
           contentType: choice.contentType ?? 'main',
+          /* ★ BUG-1051：显式落位真源 + 图片归属，按本组消息号切片后下发。 */
+          ...(choice.explicitNumbering
+            ? {
+                explicitNumbering: true,
+                landingRows: (choice.landingRows ?? []).filter((r) => ids.includes(r.messageId)),
+                ...(choice.photoTargets
+                  ? {
+                      photoTargets: {
+                        ...choice.photoTargets,
+                        messageIds: choice.photoTargets.messageIds.filter((m) => ids.includes(m)),
+                      },
+                    }
+                  : {}),
+              }
+            : {}),
           // BUG-596：**不再传 `seriesKey` / `seriesHint`**。
           //
           // 旧实现把「筛选规则 id」当剧集身份（`tg:filter:{id}`），于是一条规则命中的

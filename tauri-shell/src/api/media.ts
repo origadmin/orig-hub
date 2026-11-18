@@ -290,6 +290,11 @@ export interface MediaEpisode {
   season: number
   episodeNo: number
   /**
+   * BUG-1051：一集被拆成多个分段时，本条在集内的分段序号（后端 `episode_part`）。
+   * 缺省（老后端 / 单段集）按单段处理。
+   */
+  episodePart?: number
+  /**
    * 内容标题 —— **取自所指向的条目**。
    *
    * 分集只表示「内容在剧集里的位置」，标题与介绍归内容（条目）。
@@ -629,6 +634,15 @@ export interface RecacheMissingResult {
 
 export interface MediaSeriesDetail extends MediaSeries {
   episodes: MediaEpisode[]
+  /**
+   * BUG-1051：归到本剧、但**不挂任何分集**的图片（用户拍板的简化处置：
+   * 选图时没选目标集的图片「入剧但不入集」）。
+   *
+   * 每条是 `media_item` 的投影（itemId / poster / bytes / albumGroup）。
+   * 与 `episodes[].images` / `album` 正交 —— 不进播放序列，不出现在任何集级挂图里。
+   * 老后端不下发时为 `undefined`，调用方按空数组处理。
+   */
+  unassignedImages: EpisodeImageMeta[]
   /**
    * 剧集图册（BUG-060 ③）：引擎按**归属**派生好的分组。
    *

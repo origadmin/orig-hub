@@ -74,7 +74,7 @@ import type {
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
 import { listSeries, getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
-import type { MediaSeries, ContentType } from '../api/media'
+import type { MediaSeries, MediaSeriesDetail, ContentType } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -84,8 +84,17 @@ import { TOOLBAR_FIELD_HEIGHT } from './TgGlobalSearch'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
 // BUG-950：播放序列判定抽到纯函数模块，验收脚本可对同一份实现做反向证伪。
 import { createPlaybackSequence, groupAlbums, isPlayable } from '../domains/tg/playbackSequence'
-// BUG-952：逐行落位号抽到纯函数，徽标与提交共用，验收脚本可做反向证伪。
-import { ingestRowLanding } from '../domains/tg/ingestLanding'
+// BUG-952 / BUG-1051：逐行落位抽到纯函数，徽标与提交共用，验收脚本可做反向证伪。
+import {
+  parseEpisodeRange,
+  buildLandingRows,
+  rebaseLandingRows,
+  setLandingRowEpisode,
+  swapLandingRows,
+  landingRowAnomalies,
+  landingOverrides,
+} from '../domains/tg/ingestLanding'
+import type { LandingRow, LandingSeed, LandingOptions, PhotoTargets } from '../domains/tg/ingestLanding'
 import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
 import { resolveTgFeatureReady } from '../store/selectors'
@@ -2440,10 +2449,29 @@ export function TgPanel(
         numberingMode: choice.numbering?.mode ?? 'append',
         numberingStart: choice.numbering?.startNo,
         seasonNo: choice.numbering?.season ?? 1,
-        /* BUG-902-B：每行单独指定的集号覆盖，随入队请求下发到落库。 */
+        /* BUG-902-B：每行单独指定的集号覆盖，随入队请求下发到落库（兼容旧后端）。 */
         episodeOverrides: choice.episodeOverrides,
         /* BUG-883：入库这一刻选定的内容类型，随入队请求一次下发到落库。 */
         contentType: choice.contentType,
+        /* ★ BUG-1051：显式落位真源 + 图片归属，按本任务消息号切片下发。 */
+        ...(choice.explicitNumbering
+          ? {
+              explicitNumbering: true,
+              landingRows: (choice.landingRows ?? []).filter((r) =>
+                target.messageIds.includes(r.messageId),
+              ),
+              ...(choice.photoTargets
+                ? {
+                    photoTargets: {
+                      ...choice.photoTargets,
+                      messageIds: choice.photoTargets.messageIds.filter((m) =>
+                        target.messageIds.includes(m),
+                      ),
+                    },
+                  }
+                : {}),
+            }
+          : {}),
       })
       // BUG-595：记住这次的选择，同 chat+组再入库时预选它（二次入库不必重打）。
       writeIngestMemory(target.chatId, target.groupId, label)
@@ -4289,6 +4317,25 @@ export function TgPanel(
           defaultName={ingestAsk.defaultName}
           count={ingestAsk.count}
           ingestGroups={ingestAsk.groups}
+          /* ★ BUG-1051：批量弹窗传逐行编辑所需的成员明细（视频 FeedItem 形状），
+             并传组内图片消息号供归属 UI 使用；组级排序仍走 ingestGroups。 */
+          items={
+            ingestAsk.groups && ingestAsk.groups.length > 0
+              ? ingestAsk.groups.flatMap((g) =>
+                  g.videos.map(
+                    (v) =>
+                      ({
+                        key: `${g.channelId}:${v.messageId}`,
+                        chatId: g.channelId,
+                        messageId: v.messageId,
+                        type: 'video' as FeedItem['type'],
+                        caption: v.title,
+                      }) as FeedItem,
+                  ),
+                )
+              : undefined
+          }
+          ingestPhotos={ingestAsk.groups?.flatMap((g) => g.photos)}
           onCancel={() => {
             ingestAsk.resolve(null)
             setIngestAsk(null)
@@ -4678,6 +4725,13 @@ interface IngestChoice {
    * 决定每个 enqueueCacheTask 的 messageIds 传入顺序；缺省 = 原升序。
    */
   groupVideoOrder?: Record<string, number[]>
+  /**
+   * ★ BUG-1051：逐行落位单一真源 + 图片归属。后端 explicitNumbering=true 时按
+   * landingRows[].episodeNo 落位，不再自行推断；旧调用方缺省 ⇒ 维持原路径。
+   */
+  landingRows?: LandingRow[]
+  photoTargets?: PhotoTargets
+  explicitNumbering?: boolean
 }
 
 /**
@@ -4830,12 +4884,18 @@ function FilterCacheDialog(props: {
    * 单条 / 相册路径不传 ⇒ 保持 §1–§3 现状。
    */
   ingestGroups?: IngestGroupDesc[]
+  /**
+   * ★ BUG-1051：本批图片消息号（单条/相册来自 items 的 photo 成员；批量来自各组 photos）。
+   * 非空时渲染「图片归属」区：从媒体库选剧 + 多选目标集（不选 = 只写 seriesId）。
+   */
+  ingestPhotos?: number[]
   onCancel: () => void
   onSubmit: (choice: IngestChoice) => void
 }) {
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
   const { defaultName, count, channelTitle, groupId, memoryTitle, items, ingestGroups } = props
+  const ingestPhotos = props.ingestPhotos
   const [series, setSeries] = useState<MediaSeries[] | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   /** 输入框 = 过滤已有 + 新建候选（同一个框，见规格「筛选」区） */
@@ -4905,8 +4965,6 @@ function FilterCacheDialog(props: {
   /** BUG-900 简化：编号方式默认自动推断并折叠，仅在推断不明确（标题集号与已有分集相撞 /
    *  跨包不连续 / 选了已有剧集但标题无集号提示）时才展开手动三选。 */
   const [showNumberingOverride, setShowNumberingOverride] = useState(false)
-  /** BUG-902-B：每行可单独指定集号（覆盖顺序递推）。key=messageId，value=集号。 */
-  const [rowOverrides, setRowOverrides] = useState<Record<number, number>>({})
   /** BUG-902-B：当前正在内联编辑集号的行（messageId）；null=未编辑。 */
   const [editingRow, setEditingRow] = useState<number | null>(null)
   /** 季模式：默认「当前最末季」（用户 2026-11-10 第 2 条：追加默认当前季，不是下一季）；
@@ -5001,19 +5059,6 @@ function FilterCacheDialog(props: {
     for (const p of photos) if (!used.has(p.messageId)) seq.push(p)
     return seq
   })()
-  const moveItem = (idx: number, dir: -1 | 1) => {
-    setOrder((prev) => {
-      const next = [...prev]
-      const j = idx + dir
-      if (j < 0 || j >= next.length) return prev
-      ;[next[idx], next[j]] = [next[j], next[idx]]
-      return next
-    })
-  }
-  const canMove = (idx: number, dir: -1 | 1) => {
-    const j = idx + dir
-    return j >= 0 && j < order.length
-  }
   /** 顺序是否被用户改过（未改就不传 orderedMessageIds，与原行为等价） */
   const orderChanged =
     items != null &&
@@ -5196,6 +5241,94 @@ function FilterCacheDialog(props: {
       ? epMaxInSeason + Math.max(1, vidCount)
       : epStart + Math.max(1, vidCount) - 1
   const epText = epStart === epEnd ? `EP${epStart}` : `EP${epStart}–EP${epEnd}`
+
+  /* ────────── ★ BUG-1051：landingRows 单一真源 ────────── */
+  /** 行种子：单条/相册从 items，批量从弹窗传入的 items（视频）+ ingestPhotos。 */
+  const rowSeeds: LandingSeed[] = useMemo(() => {
+    const fromItems: LandingSeed[] = (items ?? []).map((it) => {
+      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath)
+      return {
+        messageId: it.messageId,
+        kind: isIngestVideoRow(it) ? ('video' as const) : ('photo' as const),
+        hint,
+        hintEnd,
+      }
+    })
+    const seen = new Set(fromItems.map((s) => s.messageId))
+    const photoSeeds: LandingSeed[] = (ingestPhotos ?? [])
+      .filter((m) => !seen.has(m))
+      .map((m) => ({ messageId: m, kind: 'photo' as const, hint: null, hintEnd: null }))
+    return [...fromItems, ...photoSeeds]
+  }, [items, ingestPhotos])
+  const landingOpts: LandingOptions = useMemo(
+    () => ({
+      numbering: effNumbering,
+      startNo: effStartNoNum,
+      epMaxInSeason,
+      hasChosenSeries: chosenId != null,
+    }),
+    [effNumbering, effStartNoNum, epMaxInSeason, chosenId],
+  )
+  const [landingRows, setLandingRows] = useState<LandingRow[]>([])
+  const seedsKey = JSON.stringify(rowSeeds)
+  /** 种子/编号上下文变化时重算；手改行保留并重新级联。首次渲染直接构建。 */
+  useEffect(() => {
+    setLandingRows((prev) =>
+      prev.length === 0
+        ? buildLandingRows(rowSeeds, landingOpts)
+        : rebaseLandingRows(prev, rowSeeds, landingOpts),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seedsKey, effNumbering, effStartNoNum, epMaxInSeason, chosenId])
+
+  const videoRows = landingRows.filter((r) => r.kind === 'video')
+  const feedById = useMemo(
+    () => new Map((items ?? []).map((it) => [it.messageId, it])),
+    [items],
+  )
+  const anomalies = useMemo(() => landingRowAnomalies(landingRows), [landingRows])
+  /** 逐行 EP 编辑：写 landingRows（manual=true + 后续未手改行 +1 续）。 */
+  const editRowEpisode = (messageId: number, value: number) =>
+    setLandingRows((prev) => setLandingRowEpisode(prev, messageId, value))
+  /** 上/下移：交换两行落位号（landingRows）与 FeedItem 顺序（orderedMessageIds）。 */
+  const moveVideo = (messageId: number, dir: -1 | 1) => {
+    const vids = videoRows
+    const i = vids.findIndex((r) => r.messageId === messageId)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= vids.length) return
+    setLandingRows((prev) => swapLandingRows(prev, vids[i].messageId, vids[j].messageId))
+    setOrder((prev) => {
+      const next = [...prev]
+      const a = next.findIndex((x) => x.messageId === vids[i].messageId)
+      const b = next.findIndex((x) => x.messageId === vids[j].messageId)
+      if (a < 0 || b < 0) return prev
+      ;[next[a], next[b]] = [next[b], next[a]]
+      return next
+    })
+  }
+
+  /* ────────── 图片归属（BUG-1051）：从媒体库剧集列表选剧 + 目标集多选 ────────── */
+  const [photoSeriesId, setPhotoSeriesId] = useState<number | null>(null)
+  const [photoEpisodeIds, setPhotoEpisodeIds] = useState<number[]>([])
+  const [photoEpisodes, setPhotoEpisodes] = useState<MediaSeriesDetail['episodes']>([])
+  const pickPhotoSeries = (id: number) => {
+    setPhotoSeriesId(id)
+    setPhotoEpisodeIds([])
+    setPhotoEpisodes([])
+    if (!id) return
+    void getSeries(id)
+      .then((d) => setPhotoEpisodes(d.episodes ?? []))
+      .catch(() => setPhotoEpisodes([]))
+  }
+  const photoTargets: PhotoTargets | undefined =
+    photoSeriesId != null && (ingestPhotos?.length ?? 0) > 0
+      ? {
+          seriesId: photoSeriesId,
+          episodeIds: photoEpisodeIds,
+          messageIds: ingestPhotos ?? [],
+        }
+      : undefined
+
   /**
    * ★ BUG-926（用户 2026-11-11 裁定）：**筛选永远按标题**自动全量拆词 —— 这是最初规则，从未变更。
    *
@@ -5221,21 +5354,11 @@ function FilterCacheDialog(props: {
 
   const submit = () => {
     /**
-     * BUG-952：fromStart 模式下，后端 `append_slot` 无覆盖时落点 = 行序 `i+1`（忽略标题集号提示），
-     * 与弹窗徽标/集行预测（= minHint 起递推）口径不一。这里在提交时按行下发逐行
-     * `episodeOverrides = minHint + i`，让后端落到与徽标/集行一致的真值。
-     * 用户手动改过的行（rowOverrides 已存在）优先，不覆盖。
+     * ★ BUG-1051：落位真源 = landingRows（逐行 EP 编辑 / 上下移 / 编号设置都写它）。
+     * 提交时直接派生逐行覆盖下发；不再用 rowOverrides 在提交时做二次合并。
+     * episodeOverrides 仅作兼容旧后端的派生值（新后端读 landingRows）。
      */
-    const mergedOverrides: Record<number, number> =
-      effNumbering === 'fromStart'
-        ? (() => {
-            const m = { ...rowOverrides }
-            order.forEach((it, i) => {
-              if (m[it.messageId] == null) m[it.messageId] = (hasHints ? minHint : 1) + i
-            })
-            return m
-          })()
-        : rowOverrides
+    const episodeOverrides = landingOverrides(landingRows)
     if (chosen) {
       if (!chosen.filingKey) {
         setErr(
@@ -5256,11 +5379,14 @@ function FilterCacheDialog(props: {
           startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
           season: effSeason,
         },
-        episodeOverrides: mergedOverrides,
+        episodeOverrides,
         orderedMessageIds:
           orderChanged && items && items.length > 1
             ? orderedSeq.map((it) => it.messageId)
             : undefined,
+        landingRows,
+        photoTargets,
+        explicitNumbering: true,
       })
       return
     }
@@ -5282,7 +5408,7 @@ function FilterCacheDialog(props: {
         startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
         season: effSeason,
       },
-      episodeOverrides: mergedOverrides,
+      episodeOverrides,
       orderedMessageIds:
         orderChanged && items && items.length > 1
           ? orderedSeq.map((it) => it.messageId)
@@ -5291,6 +5417,10 @@ function FilterCacheDialog(props: {
       ...(ingestGroups && ingestGroups.length > 0
         ? { groupOrder, groupVideoOrder }
         : {}),
+      // ★ BUG-1051：逐行落位与图片归属随提交一次下发。
+      landingRows,
+      photoTargets,
+      explicitNumbering: true,
     })
   }
 
@@ -5725,6 +5855,54 @@ function FilterCacheDialog(props: {
           </div>
         ) : null}
 
+        {/* ★ BUG-1051 图片归属：纯图组 / 无视频锚点图片在弹窗里从媒体库剧集列表选剧，
+            选中后显示该剧集列表并支持多选目标集；不选集 ⇒ 只写 seriesId（后端写 media_series_image）。 */}
+        {(ingestPhotos?.length ?? 0) > 0 ? (
+          <div className="mt-2 rounded-md border border-border-subtle/70 px-2 py-1.5" data-testid="tg-photo-target">
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 text-[11px] text-muted">
+                {zh ? `图片归属（${ingestPhotos!.length} 张）` : `Photo target (${ingestPhotos!.length})`}
+              </span>
+              <select
+                value={photoSeriesId ?? ''}
+                onChange={(e) => pickPhotoSeries(Number(e.target.value) || 0)}
+                className="h-8 min-w-0 flex-1 rounded border border-border-subtle bg-surface px-2 text-[12px]"
+                data-testid="tg-photo-series-select"
+              >
+                <option value="">{zh ? '不选（仅写剧集图册）' : 'None (series album only)'}</option>
+                {(series ?? []).map((s) => (
+                  <option key={s.id} value={s.id}>{s.title}</option>
+                ))}
+              </select>
+            </div>
+            {photoEpisodes.length > 0 ? (
+              <div className="mt-1 max-h-24 overflow-y-auto" data-testid="tg-photo-episode-list">
+                {photoEpisodes.map((ep) => {
+                  const checked = photoEpisodeIds.includes(ep.id)
+                  return (
+                    <label key={ep.id} className="flex cursor-pointer items-center gap-2 py-0.5 text-[12px]">
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5"
+                        checked={checked}
+                        onChange={() =>
+                          setPhotoEpisodeIds((prev) =>
+                            checked ? prev.filter((x) => x !== ep.id) : [...prev, ep.id],
+                          )
+                        }
+                        data-testid={`tg-photo-episode-${ep.id}`}
+                      />
+                      <span className="truncate">
+                        S{ep.season} · EP{ep.episodeNo}{ep.title ? ` ${ep.title}` : ''}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         {/* ★ BUG-766 顺序区 + BUG-766 编号区 合并为「入库编排」单功能块（用户 2026-11-10
             末轮：顺序区与编号区本就是同一件事——这批怎么落进剧集；合并去掉两块之间的
             「内容类型」夹心，图片说明只在顺序表头出现一次。功能核心不变：季三选 / 编号方式
@@ -5788,45 +5966,48 @@ function FilterCacheDialog(props: {
             </div>
             <div className="border-b border-border-subtle/40" />
             <div className="max-h-40 overflow-y-auto">
-              {order.map((it, i) => {
+              {videoRows.map((r, i) => {
+                const it = feedById.get(r.messageId)
                 const title =
-                  (it.caption ?? '').split('\n')[0].trim() ||
-                  it.filePath?.split(/[\\/]/).pop() ||
-                  `#${it.messageId}`
-                // BUG-902-A：真实落位号（依编号模式 + 行序递推；override 优先于递推）。
-                // BUG-952：fromStart 起点取 minHint（标题集号最小提示），不再硬编码 i+1，
-                // 与集行 epText 同源，且匹配后端 override 落点（提交时下发逐行 episodeOverrides）。
-                const seqNo = ingestRowLanding({
-                  numbering: effNumbering,
-                  index: i,
-                  hasHints,
-                  minHint,
-                  effStartNoNum,
-                  epMaxInSeason,
-                  chosenEpisodeCount: chosen?.episodeCount ?? 0,
-                })
-                const landNo = rowOverrides[it.messageId] ?? seqNo
-                const isEditing = editingRow === it.messageId
+                  (it?.caption ?? '').split('\n')[0].trim() ||
+                  it?.filePath?.split(/[\\/]/).pop() ||
+                  `#${r.messageId}`
+                // ★ BUG-1051：落位号读 landingRows 单一真源（含同号切分 episodePart）。
+                const landNo = r.episodeNo
+                const part = r.episodePart > 0 ? `-${r.episodePart}` : ''
+                const isBad = anomalies.has(r.messageId)
+                const isEditing = editingRow === r.messageId
                 return (
                   <div
-                    key={it.key}
+                    key={r.messageId}
                     className="flex items-center gap-2 border-b border-border-subtle/30 px-2 py-1 last:border-b-0"
                     data-testid="tg-filter-cache-order-row"
-                    data-message-id={it.messageId}
+                    data-message-id={r.messageId}
+                    data-anomaly={isBad ? '1' : undefined}
                   >
                     <span className="w-5 shrink-0 text-center font-mono text-[11px] text-muted">
                       {i + 1}
                     </span>
-                    <TgThumb
-                      channelId={it.chatId}
-                      messageId={it.messageId}
-                      type={it.type}
-                      size="row"
-                      alt={title}
-                    />
+                    {it ? (
+                      <TgThumb
+                        channelId={it.chatId}
+                        messageId={it.messageId}
+                        type={it.type}
+                        size="row"
+                        alt={title}
+                      />
+                    ) : null}
                     <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid" title={title}>
                       {title}
                     </span>
+                    {isBad ? (
+                      <span
+                        className="shrink-0 text-[11px] font-semibold text-danger"
+                        data-testid={`tg-filter-cache-order-anomaly-${r.messageId}`}
+                      >
+                        {zh ? '需修正' : 'Fix'}
+                      </span>
+                    ) : null}
                     {isEditing ? (
                       /* BUG-927：集号行内编辑与旁边的 `EP n` 徽标同尺寸 ⇒ 走 Input 的 inline 变体。 */
                       <Input
@@ -5835,10 +6016,7 @@ function FilterCacheDialog(props: {
                         value={String(landNo)}
                         onChange={(e) => {
                           const v = parseInt(e.target.value.replace(/[^\d]/g, ''), 10)
-                          setRowOverrides((prev) => ({
-                            ...prev,
-                            [it.messageId]: Number.isFinite(v) && v >= 1 ? v : landNo,
-                          }))
+                          editRowEpisode(r.messageId, Number.isFinite(v) && v >= 1 ? v : landNo)
                         }}
                         onBlur={() => setEditingRow(null)}
                         onKeyDown={(e) => {
@@ -5847,48 +6025,42 @@ function FilterCacheDialog(props: {
                         autoFocus
                         variant="inline"
                         className="w-12 border-accent/60 text-center"
-                        data-testid={`tg-filter-cache-order-ep-input-${it.messageId}`}
+                        data-testid={`tg-filter-cache-order-ep-input-${r.messageId}`}
                       />
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setEditingRow(it.messageId)}
-                        /* ★ BUG-927：`EP n` 徽标是「行内小控件」的**参照盒模型**，
-                           与季号输入框共用 `INLINE_CONTROL_GEOMETRY`（唯一出口），
-                           否则两处手写必然漂移。`inline-flex items-center` 只做居中
-                           （按钮不居中、输入框天然居中，居中方式不该进盒模型常量）。 */
+                        onClick={() => setEditingRow(r.messageId)}
                         className={cn(
                           'inline-flex items-center',
                           INLINE_CONTROL_GEOMETRY,
-                          'shrink-0 border-accent/40 bg-accent/10 font-semibold text-accent',
+                          isBad
+                            ? 'shrink-0 border-danger/60 bg-danger/10 font-semibold text-danger'
+                            : 'shrink-0 border-accent/40 bg-accent/10 font-semibold text-accent',
                         )}
                         title={zh ? '点击编辑集号' : 'Click to edit episode number'}
-                        data-testid={`tg-filter-cache-order-ep-${it.messageId}`}
+                        data-testid={`tg-filter-cache-order-ep-${r.messageId}`}
                       >
-                        EP{landNo}
+                        EP{landNo}{part}
                       </button>
                     )}
                     <span className="flex shrink-0 flex-col gap-1">
                       <button
                         type="button"
-                        onClick={() => moveItem(i, -1)}
-                        disabled={!canMove(i, -1)}
+                        onClick={() => moveVideo(r.messageId, -1)}
+                        disabled={i === 0}
                         aria-label={zh ? '上移' : 'Move up'}
                         className="flex h-7 w-7 items-center justify-center rounded p-1 text-xs leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
                       >
-                        {/* page-structure-standard §4: lucide 16px, never a Unicode glyph.
-                            ArrowUp fills the 16px box; a Chevron's visible stroke is only ~10x5. */}
                         <ArrowUp className="h-4 w-4" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => moveItem(i, 1)}
-                        disabled={!canMove(i, 1)}
+                        onClick={() => moveVideo(r.messageId, 1)}
+                        disabled={i === videoRows.length - 1}
                         aria-label={zh ? '下移' : 'Move down'}
                         className="flex h-7 w-7 items-center justify-center rounded p-1 text-xs leading-none text-muted hover:bg-surface-2 hover:text-fg-strong disabled:opacity-30"
                       >
-                        {/* page-structure-standard §4: lucide 16px, never a Unicode glyph.
-                            ArrowDown fills the 16px box; a Chevron's visible stroke is only ~10x5. */}
                         <ArrowDown className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </span>

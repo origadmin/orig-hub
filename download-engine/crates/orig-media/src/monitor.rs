@@ -200,6 +200,10 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                         episode_overrides: None,
                         // BUG-903 R1：自动归档不是引擎内部转发，键沿既有推导。
                         task_key: None,
+                        // BUG-1051：自动归档无弹窗 ⇒ 三种显式计划字段全空。
+                        landing_rows: Vec::new(),
+                        photo_targets: None,
+                        explicit_numbering: false,
                     };
                     if let Err(e) =
                         crate::routes::enqueue_cache_task_core(state.clone(), req).await

@@ -1308,6 +1308,129 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     // 后续增量迁移链（BUG-720 重建表 / ALTER 补列 / 触发器）仍留在本函数，
     // 下一批连同 `/api/media/*` 路由一起收口。
     crate::schema::migrate(conn).await?;
+    // ── BUG-1051：分集切分子号 episode_part + 唯一键四元组 ──
+    //
+    // 紧跟建表批、在任何其它迁移的探测语句之前：重建要 DROP 旧表，libsql 上同连接
+    // 残留未释放的语句会让 DROP 报 `database table is locked`（BUG-720 同款教训）。
+    // ① 按 BUG-032 铁律补列（pragma 探测 + ALTER）：默认 0 ⇒ 存量集号语义逐字不变。
+    // ② 检测表级唯一索引的列；不是四元组就重建（SQLite 无 DROP CONSTRAINT）。
+    {
+        let has_part = conn
+            .prepare("SELECT 1 FROM pragma_table_info('media_episode') WHERE name = 'episode_part'")
+            .await?
+            .query(())
+            .await?
+            .next()
+            .await?
+            .is_some();
+        if !has_part {
+            conn.execute(
+                "ALTER TABLE media_episode ADD COLUMN episode_part INTEGER NOT NULL DEFAULT 0",
+                (),
+            )
+            .await?;
+        }
+        let part_unique = {
+            let stmt = conn
+                .prepare(
+                    "SELECT name FROM pragma_index_list('media_episode') \
+                      WHERE \"unique\" = 1 AND origin = 'u' LIMIT 1",
+                )
+                .await?;
+            let mut rows = stmt.query(()).await?;
+            let name: Option<String> = match rows.next().await? {
+                Some(r) => Some(r.get(0)?),
+                None => None,
+            };
+            drop(rows);
+            drop(stmt);
+            match name {
+                None => false,
+                Some(name) => {
+                    let stmt = conn
+                        .prepare(&format!("SELECT name FROM pragma_index_info('{name}')"))
+                        .await?;
+                    let mut rows = stmt.query(()).await?;
+                    let mut cols = Vec::new();
+                    while let Some(r) = rows.next().await? {
+                        cols.push(r.get::<String>(0)?);
+                    }
+                    drop(rows);
+                    drop(stmt);
+                    cols == ["series_id", "season", "episode_no", "episode_part"]
+                }
+            }
+        };
+        if !part_unique {
+            // 被拆过约束的旧库可能还有重复槽位：先按 BUG-720 同一口径收敛，
+            // 否则带四元组 UNIQUE 的新表装不下重复行。
+            let _merged = converge_duplicate_slots(conn).await?;
+            let mut cols: Vec<String> = Vec::new();
+            {
+                let stmt = conn
+                    .prepare("SELECT name FROM pragma_table_info('media_episode')")
+                    .await?;
+                let mut rows = stmt.query(()).await?;
+                while let Some(r) = rows.next().await? {
+                    cols.push(r.get::<String>(0)?);
+                }
+                drop(rows);
+                drop(stmt);
+            }
+            let list = cols.join(", ");
+            conn.execute("BEGIN IMMEDIATE", ()).await?;
+            let rebuilt: libsql::Result<()> = async {
+                conn.execute(
+                    "CREATE TABLE media_episode_part_new (
+                        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                        series_id  INTEGER NOT NULL,
+                        item_id    INTEGER NOT NULL,
+                        season     INTEGER NOT NULL DEFAULT 1,
+                        episode_no INTEGER NOT NULL DEFAULT 1,
+                        episode_part INTEGER NOT NULL DEFAULT 0,
+                        title      TEXT,
+                        description TEXT,
+                        origin_series_title TEXT,
+                        origin_episode_no INTEGER,
+                        episode_no_end INTEGER,
+                        skip_segments TEXT,
+                        poster_item_id INTEGER,
+                        UNIQUE(series_id, season, episode_no, episode_part)
+                    )",
+                    (),
+                )
+                .await?;
+                conn.execute(
+                    &format!(
+                        "INSERT INTO media_episode_part_new ({list}) SELECT {list} FROM media_episode"
+                    ),
+                    (),
+                )
+                .await?;
+                // DROP 不触发 AFTER DELETE ⇒ 挂图 / 备用源行 id 不变、原地保留。
+                conn.execute("DROP TABLE media_episode", ()).await?;
+                conn.execute(
+                    "ALTER TABLE media_episode_part_new RENAME TO media_episode",
+                    (),
+                )
+                .await?;
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id)",
+                    (),
+                )
+                .await?;
+                Ok(())
+            }
+            .await;
+            match rebuilt {
+                Ok(()) => conn.execute("COMMIT", ()).await?,
+                Err(e) => {
+                    let _ = conn.execute("ROLLBACK", ()).await;
+                    return Err(e);
+                }
+            };
+        }
+    }
     // ── BUG-720（第三次复报）：把「同季集号唯一」表级约束**补回来** ──
     //
     // 上一版（用户 2026-11-03 第一次复报后）把这条约束**拆掉**，让同号多行并存 ——
@@ -1899,7 +2022,7 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
             .await?;
         }
     }
-    // 旧库兼容：media_item 补 description 列 —— 条目的「介绍位」。
+    // ── BUG-1051：分集切分子号 episode_part + 唯一键四元组（迁移主体见下方） ──
     //
     // 为什么必须有：剧集侧一直有 title + description 两栏（详情页能读出剧名与简介），
     // 条目侧却只有 title。于是 caption 的正文无处安放，只能被塞进 title 里，
@@ -2048,6 +2171,47 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
             WHEN (SELECT kind FROM media_item WHERE id = NEW.item_id) IS NOT 'photo'
             BEGIN
                 SELECT RAISE(ABORT, 'episode image must be a photo item');
+            END;
+        "#,
+    )
+    .await?;
+
+    // ── 剧级图片挂载（BUG-1051）──
+    //
+    // 「图片不选目标集时入剧但不入集」：没有 episode 目标、但指定了剧的图片挂这里。
+    // 与集级挂图语义正交：series 级图片不进任何分集、不进播放序列。
+    // libsql 本地后端不强制外键，级联清理照旧用触发器表达（先 DROP 再 CREATE）。
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS media_series_image (
+            series_id  INTEGER NOT NULL,
+            item_id    INTEGER NOT NULL,
+            sort_no    INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER,
+            PRIMARY KEY (series_id, item_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_series_image_item ON media_series_image(item_id);
+        DROP TRIGGER IF EXISTS trg_media_series_image_cleanup_series;
+        CREATE TRIGGER trg_media_series_image_cleanup_series
+            AFTER DELETE ON media_series
+            FOR EACH ROW
+            BEGIN
+                DELETE FROM media_series_image WHERE series_id = OLD.id;
+            END;
+        DROP TRIGGER IF EXISTS trg_media_series_image_cleanup_item;
+        CREATE TRIGGER trg_media_series_image_cleanup_item
+            AFTER DELETE ON media_item
+            FOR EACH ROW
+            BEGIN
+                DELETE FROM media_series_image WHERE item_id = OLD.id;
+            END;
+        DROP TRIGGER IF EXISTS trg_media_series_image_photo_only_ins;
+        CREATE TRIGGER trg_media_series_image_photo_only_ins
+            BEFORE INSERT ON media_series_image
+            FOR EACH ROW
+            WHEN (SELECT kind FROM media_item WHERE id = NEW.item_id) IS NOT 'photo'
+            BEGIN
+                SELECT RAISE(ABORT, 'series image must be a photo item');
             END;
         "#,
     )
@@ -2717,6 +2881,8 @@ pub struct EpisodeView {
     pub item_id: i64,
     pub season: i64,
     pub episode_no: i64,
+    /// BUG-1051：同一集号下的切分子号（0 = 未切分）。camelCase 出口 `episodePart`。
+    pub episode_part: i64,
     /// 内容标题 —— **取自条目**（`media_item.title`），不是分集自己的字段。
     ///
     /// 分集是「内容在剧集里的位置」（槽位），标题与介绍属于**内容**。
@@ -3054,6 +3220,10 @@ pub struct SeriesDetail {
     /// 故总量必须相等（去重后），前端只消费本字段。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub album: Vec<AlbumGroupView>,
+    /// BUG-1051：入剧但未入集的图片（剧级挂图 `media_series_image`）。
+    /// camelCase 出口 `unassignedImages`（结构体 rename_all）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unassigned_images: Vec<EpisodeImageMeta>,
 }
 
 /// 图册分组（BUG-060 ③）。`kind` 三态即归属三规则：
@@ -3817,10 +3987,16 @@ pub async fn attach_bytes_presence(items: &mut [MediaItem], lib_root: &std::path
 const ITEM_SELECT: &str = "
     SELECT i.id, i.source, i.ref, i.title, i.kind, i.file_path, i.poster,
            i.size, i.duration, i.width, i.height, i.added_at,
-           (SELECT e.series_id FROM media_episode e WHERE e.item_id = i.id
-             ORDER BY e.season, e.episode_no LIMIT 1) AS series_id,
-           (SELECT s.title FROM media_episode e JOIN media_series s ON s.id = e.series_id
-             WHERE e.item_id = i.id ORDER BY e.season, e.episode_no LIMIT 1) AS series_title,
+           -- BUG-1051：归属先取分集，未入集但入剧的图取 media_series_image。
+           COALESCE((SELECT e.series_id FROM media_episode e WHERE e.item_id = i.id
+                      ORDER BY e.season, e.episode_no, e.episode_part LIMIT 1),
+                    (SELECT si.series_id FROM media_series_image si WHERE si.item_id = i.id
+                      ORDER BY si.sort_no, si.series_id LIMIT 1)) AS series_id,
+           (SELECT s.title FROM media_series s WHERE s.id = COALESCE(
+                    (SELECT e.series_id FROM media_episode e WHERE e.item_id = i.id
+                      ORDER BY e.season, e.episode_no, e.episode_part LIMIT 1),
+                    (SELECT si.series_id FROM media_series_image si WHERE si.item_id = i.id
+                      ORDER BY si.sort_no, si.series_id LIMIT 1))) AS series_title,
            i.description,
            i.source_title,
            (SELECT e.season FROM media_episode e WHERE e.item_id = i.id
@@ -3850,9 +4026,9 @@ fn order_by(sort: Option<&str>) -> &'static str {
         // 必须落在 SQL 里而不是取回后本地排序 —— 否则分页每页内部有序、页间乱序。
         Some("episode") => {
             "COALESCE((SELECT e.season FROM media_episode e WHERE e.item_id = i.id \
-              ORDER BY e.season, e.episode_no, e.id LIMIT 1), 0) ASC, \
+              ORDER BY e.season, e.episode_no, e.episode_part, e.id LIMIT 1), 0) ASC, \
              COALESCE((SELECT e.episode_no FROM media_episode e WHERE e.item_id = i.id \
-              ORDER BY e.season, e.episode_no, e.id LIMIT 1), 0) ASC, i.id ASC"
+              ORDER BY e.season, e.episode_no, e.episode_part, e.id LIMIT 1), 0) ASC, i.id ASC"
         }
         _ => "i.added_at DESC, i.id DESC",
     }
@@ -3873,6 +4049,7 @@ fn order_by(sort: Option<&str>) -> &'static str {
 /// 表别名固定为 `i`（`media_item`）。
 pub(crate) const ZERO_CLAIM_SQL: &str = "NOT EXISTS (SELECT 1 FROM media_episode e WHERE e.item_id = i.id)
                      AND NOT EXISTS (SELECT 1 FROM media_episode_image m WHERE m.item_id = i.id)
+                     AND NOT EXISTS (SELECT 1 FROM media_series_image si WHERE si.item_id = i.id)
                      AND NOT EXISTS (SELECT 1 FROM media_episode_source x WHERE x.item_id = i.id)";
 
 /// 归集孤儿条目时给新建剧集起名（BUG-304 / D18）。
@@ -5390,11 +5567,13 @@ impl Store {
                         -- 放在末列，避免挪动上面 0..21 的既有索引（列接线只在 ITEM_SELECT 一处）。
                         i.content_type,
                         -- BUG-960 A：人定主图指向条目的 kind（派生），供前端决定 /raw 还是抽帧。
-                        (SELECT pi.kind FROM media_item pi WHERE pi.id = e.poster_item_id)
+                        (SELECT pi.kind FROM media_item pi WHERE pi.id = e.poster_item_id),
+                        -- BUG-1051：切分子号（末列，不挪动 0..23 既有索引）。
+                        e.episode_part
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
-                  ORDER BY e.season ASC, e.episode_no ASC, e.id ASC",
+                  ORDER BY e.season ASC, e.episode_no ASC, e.episode_part ASC, e.id ASC",
             )
             .await?;
         let mut rows = stmt.query(params![id]).await?;
@@ -5438,6 +5617,7 @@ impl Store {
                 item_id: r.get(1)?,
                 season: r.get(2)?,
                 episode_no: r.get(3)?,
+                episode_part: r.get(24)?,
                 title: r.get(4)?,
                 poster: r.get(5)?,
                 duration: r.get(6)?,
@@ -5699,7 +5879,13 @@ impl Store {
             }
         }
         let album = album_groups(&episodes);
-        Ok(Some(SeriesDetail { series, episodes, album }))
+        let unassigned_images = self.list_series_unassigned_images(id).await?;
+        Ok(Some(SeriesDetail {
+            series,
+            episodes,
+            album,
+            unassigned_images,
+        }))
     }
 
     /// 派生**任务级**组清单（D22-A② / BUG-296）——该任务覆盖的全部消息的逐条状态 + 缺口。
@@ -8824,7 +9010,7 @@ impl Store {
             .execute(
                 "INSERT INTO media_episode (series_id, item_id, season, episode_no, episode_no_end)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(series_id, season, episode_no) DO UPDATE SET
+                 ON CONFLICT(series_id, season, episode_no, episode_part) DO UPDATE SET
                      item_id        = excluded.item_id,
                      episode_no_end = excluded.episode_no_end",
                 params![series_id, item_id, season, episode_no, end],
@@ -9121,11 +9307,39 @@ impl Store {
             .count_one(
                 "SELECT (SELECT COUNT(*) FROM media_episode WHERE item_id = ?1)
                       + (SELECT COUNT(*) FROM media_episode_source WHERE item_id = ?1)
-                      + (SELECT COUNT(*) FROM media_episode_image WHERE item_id = ?1)",
+                      + (SELECT COUNT(*) FROM media_episode_image WHERE item_id = ?1)
+                      + (SELECT COUNT(*) FROM media_series_image WHERE item_id = ?1)",
                 params![item_id],
             )
             .await?;
         Ok(n > 0)
+    }
+
+    /// BUG-1051：显式编号任务的**非破坏性**同 hash 收敛。
+    ///
+    /// 与 `merge_duplicate_episode_by_hash` 的本质区别：只把本条目挂成目标集的备用源，
+    /// **不删原集、不重排集号**。无同 hash / 判不了 ⇒ 什么都不做（哈希不同不静默并入）。
+    pub async fn attach_same_hash_as_source_only(
+        &self,
+        item_id: i64,
+    ) -> libsql::Result<Option<i64>> {
+        let Some(target) = self.episode_with_same_content_hash_anywhere(item_id).await? else {
+            return Ok(None);
+        };
+        let already: i64 = self
+            .count_one(
+                "SELECT (SELECT COUNT(*) FROM media_episode_source
+                           WHERE episode_id = ?1 AND item_id = ?2)
+                       + (SELECT COUNT(*) FROM media_episode
+                           WHERE id = ?1 AND item_id = ?2)",
+                params![target, item_id],
+            )
+            .await?;
+        if already > 0 {
+            return Ok(Some(target));
+        }
+        self.attach_episode_source(target, item_id).await?;
+        Ok(Some(target))
     }
 
     /// BUG-596 P2：把 `item_id` 自己那一集并进「同内容」的那一集 —— 后到者降为备用源。
@@ -9426,6 +9640,53 @@ impl Store {
         Ok(out)
     }
 
+    /// 剧级挂图（BUG-1051，幂等 insert-or-ignore）：无目标集的图片入剧但不入集。
+    /// 已挂到任一集的分集图不得重复写进这里（由调用方保证）。
+    pub async fn add_series_image(&self, series_id: i64, item_id: i64) -> libsql::Result<bool> {
+        let n = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO media_series_image
+                     (series_id, item_id, sort_no, created_at)
+                 VALUES (?1, ?2,
+                         (SELECT COALESCE(MAX(sort_no), -1) + 1 FROM media_series_image
+                           WHERE series_id = ?1),
+                         ?3)",
+                params![series_id, item_id, now_secs()],
+            )
+            .await?;
+        Ok(n > 0)
+    }
+
+    /// 某剧的剧级挂图列表（按 sort_no；与集级挂图同构的读模型）。
+    pub async fn list_series_unassigned_images(
+        &self,
+        series_id: i64,
+    ) -> libsql::Result<Vec<EpisodeImageMeta>> {
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT m.item_id, i.file_path, i.poster, i.size, i.album_group
+                   FROM media_series_image m
+                   LEFT JOIN media_item i ON i.id = m.item_id
+                  WHERE m.series_id = ?1
+                  ORDER BY m.sort_no ASC, m.item_id ASC",
+            )
+            .await?;
+        let mut rows = stmt.query(params![series_id]).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(EpisodeImageMeta {
+                item_id: r.get(0)?,
+                path: r.get(1)?,
+                poster: r.get(2)?,
+                bytes: r.get(3)?,
+                album_group: r.get(4)?,
+            });
+        }
+        Ok(out)
+    }
+
     /// 某集的**统一挂载读模型**（D1=B 第一步）。
     ///
     /// 把 M1（`media_episode.item_id`，主条目）/ M2（`media_episode_source`，备用源）/
@@ -9509,6 +9770,104 @@ impl Store {
         .await?
         .map(|r| r.get::<i64>(0))
         .transpose()
+    }
+
+    /// BUG-1051：按四元组定位槽位（含切分 part）。
+    pub async fn episode_id_of_no_part(
+        &self,
+        series_id: i64,
+        season: i64,
+        episode_no: i64,
+        episode_part: i64,
+    ) -> libsql::Result<Option<i64>> {
+        self.row_opt(
+            "SELECT id FROM media_episode
+              WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3 AND episode_part = ?4
+              ORDER BY id ASC LIMIT 1",
+            params![series_id, season, episode_no, episode_part],
+        )
+        .await?
+        .map(|r| r.get::<i64>(0))
+        .transpose()
+    }
+
+    /// BUG-1051：带切分子号的槽位 upsert（四元组唯一键）。
+    /// 不写题名、不碰墓碑 —— 与 `add_episode_ranged` 同一纪律，是自动路径的低层原语。
+    pub async fn add_episode_with_part(
+        &self,
+        series_id: i64,
+        item_id: i64,
+        season: i64,
+        episode_no: i64,
+        episode_part: i64,
+    ) -> libsql::Result<i64> {
+        self.conn
+            .execute(
+                "INSERT INTO media_episode
+                     (series_id, item_id, season, episode_no, episode_part)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(series_id, season, episode_no, episode_part) DO UPDATE SET
+                     item_id = excluded.item_id",
+                params![series_id, item_id, season, episode_no, episode_part],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "UPDATE media_series SET updated_at = ?1 WHERE id = ?2",
+                params![now_secs(), series_id],
+            )
+            .await?;
+        let row = self
+            .row_opt(
+                "SELECT id FROM media_episode WHERE item_id = ?1",
+                params![item_id],
+            )
+            .await?;
+        match row {
+            Some(r) => r.get(0),
+            None => Ok(0),
+        }
+    }
+
+    /// BUG-1051：带切分子号与合集终点的槽位 upsert（四元组唯一键）。
+    /// `episode_no_end` 只在单视频显式推断出 `13-14` 合集时写入；切分子号行恒为 None。
+    pub async fn add_episode_with_part_ranged(
+        &self,
+        series_id: i64,
+        item_id: i64,
+        season: i64,
+        episode_no: i64,
+        episode_part: i64,
+        episode_no_end: Option<i64>,
+    ) -> libsql::Result<i64> {
+        let end = episode_no_end.filter(|e| *e > episode_no);
+        self.conn
+            .execute(
+                "INSERT INTO media_episode
+                     (series_id, item_id, season, episode_no, episode_part, episode_no_end)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(series_id, season, episode_no, episode_part) DO UPDATE SET
+                     item_id = excluded.item_id,
+                     episode_no_end = excluded.episode_no_end",
+                params![series_id, item_id, season, episode_no, episode_part, end],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "UPDATE media_series SET updated_at = ?1 WHERE id = ?2",
+                params![now_secs(), series_id],
+            )
+            .await?;
+        let row = self
+            .row_opt(
+                "SELECT id FROM media_episode WHERE item_id = ?1",
+                params![item_id],
+            )
+            .await?;
+        match row {
+            Some(r) => r.get(0),
+            None => Ok(0),
+        }
     }
 
     /// 该剧集**某一季**已收录的条目 id 集合（供追加去重；粒度同
@@ -21144,6 +21503,214 @@ mod tests {
             .await,
             0,
             "源剧集分集全部拆走后不留幽灵行"
+        );
+    }
+
+    // ─────────── BUG-1051：分集子号 / 剧级挂图 / 非破坏性同 hash 收敛 ───────────
+
+    /// BUG-1051 ①：同一剧季同一 episode_no 下 part=0 / part=1 并存，
+    /// `get_series` 按 part 升序返回；重放同四元组幂等。
+    #[tokio::test]
+    async fn episode_part_coexist_and_get_series_orders_part0_before_part1_bug1051() {
+        let s = Store::open(tmp_db("bug1051_part_order")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let item0 = s
+            .upsert_media_item("tg", "-100:part0", "E13-0", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let item1 = s
+            .upsert_media_item("tg", "-100:part1", "E13-1", "video", None, None, None, None)
+            .await
+            .unwrap();
+
+        let ep0 = s
+            .add_episode_with_part_ranged(sid, item0, 1, 13, 0, None)
+            .await
+            .unwrap();
+        let ep1 = s
+            .add_episode_with_part_ranged(sid, item1, 1, 13, 1, None)
+            .await
+            .unwrap();
+
+        // 真实 DB 落了两行（四元组唯一键只区分 part，不拒绝同集号）。
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode \
+                 WHERE series_id = ?1 AND season = 1 AND episode_no = 13",
+                params![sid],
+            )
+            .await,
+            2,
+            "part0/part1 必须同时存在"
+        );
+
+        let detail = s.get_series(sid).await.unwrap().expect("剧集必须存在");
+        let parts: Vec<(i64, i64)> = detail
+            .episodes
+            .iter()
+            .map(|e| (e.episode_part, e.item_id))
+            .collect();
+        assert_eq!(
+            parts,
+            vec![(0, item0), (1, item1)],
+            "get_series 排序必须是 part0 在前、part1 在后"
+        );
+
+        // 重放同四元组：返回同一 episode id，行数与顺序都不变。
+        assert_eq!(
+            s.add_episode_with_part_ranged(sid, item0, 1, 13, 0, None)
+                .await
+                .unwrap(),
+            ep0
+        );
+        assert_eq!(
+            s.add_episode_with_part_ranged(sid, item1, 1, 13, 1, None)
+                .await
+                .unwrap(),
+            ep1
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE series_id = {sid}")
+            )
+            .await,
+            2,
+            "重放不得新增行"
+        );
+        let again = s.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(again.episodes.len(), 2);
+        assert_eq!(again.episodes[0].id, ep0);
+        assert_eq!(again.episodes[1].id, ep1);
+    }
+
+    /// BUG-1051 ②：剧级挂图写入/读出往返正确，且挂过的 item 不再落入 ZERO_CLAIM_SQL 未认领集合。
+    #[tokio::test]
+    async fn add_series_image_roundtrip_removes_item_from_zero_claim_set_bug1051() {
+        let s = Store::open(tmp_db("bug1051_series_image")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let item = s
+            .upsert_media_item("tg", "-100:img", "cover.jpg", "photo", None, None, None, None)
+            .await
+            .unwrap();
+
+        // 用产品代码同一条谓词（别名固定为 i）验「未认领」集合，前后对照避免假绿。
+        let unclaimed_sql = format!(
+            "SELECT COUNT(*) FROM media_item i WHERE i.id = ?1 AND ({ZERO_CLAIM_SQL})"
+        );
+        assert_eq!(
+            scalar_i64_p(&s.conn, &unclaimed_sql, params![item]).await,
+            1,
+            "前提：挂图前该 item 应在未认领集合"
+        );
+        assert!(s.list_series_unassigned_images(sid).await.unwrap().is_empty());
+
+        assert!(
+            s.add_series_image(sid, item).await.unwrap(),
+            "首次挂图应真正插入一行"
+        );
+        assert!(
+            !s.add_series_image(sid, item).await.unwrap(),
+            "重放幂等（INSERT OR IGNORE）"
+        );
+
+        let imgs = s.list_series_unassigned_images(sid).await.unwrap();
+        assert_eq!(imgs.len(), 1, "写入后列表应读到该图片");
+        assert_eq!(imgs[0].item_id, item);
+        assert_eq!(
+            scalar_i64_p(&s.conn, &unclaimed_sql, params![item]).await,
+            0,
+            "剧级挂图后该 item 不得再落入 ZERO_CLAIM_SQL 未认领集合"
+        );
+        assert!(s.item_is_claimed(item).await.unwrap());
+    }
+
+    /// BUG-1051 ③：非破坏性收敛只挂备用源，不删原集、不把同季后续集号减 1。
+    /// 注：实现签名为 `attach_same_hash_as_source_only(item_id)`，目标集由同 hash 自动反查。
+    #[tokio::test]
+    async fn attach_same_hash_as_source_only_keeps_episodes_and_numbers_bug1051() {
+        let s = Store::open(tmp_db("bug1051_source_only")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let hash = "ab".repeat(32);
+        let item_a = s
+            .upsert_media_item("tg", "-100:a", "A", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let item_b = s
+            .upsert_media_item("tg", "-100:b", "B", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let item_c = s
+            .upsert_media_item("tg", "-100:c", "C", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.set_item_content_hash(item_a, &hash).await.unwrap();
+        s.set_item_content_hash(item_b, &hash).await.unwrap();
+        s.set_item_content_hash(item_c, &"cd".repeat(32)).await.unwrap();
+
+        let ep_a = s
+            .add_episode_with_part_ranged(sid, item_a, 1, 13, 0, None)
+            .await
+            .unwrap();
+        let ep_b = s
+            .add_episode_with_part_ranged(sid, item_b, 1, 14, 0, None)
+            .await
+            .unwrap();
+        let ep_c = s
+            .add_episode_with_part_ranged(sid, item_c, 1, 15, 0, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_episode").await,
+            3,
+            "前提：三条各占一集"
+        );
+
+        assert_eq!(
+            s.attach_same_hash_as_source_only(item_b).await.unwrap(),
+            Some(ep_a),
+            "同 hash ⇒ 把 item_b 挂成 ep_a 的备用源"
+        );
+
+        // 不删任何原集：3 行还在，item_b 自己那集也没被并走。
+        assert_eq!(
+            scalar_i64(&s.conn, "SELECT COUNT(*) FROM media_episode").await,
+            3,
+            "不得删除任何原集"
+        );
+        assert_eq!(episode_no_of(&s, ep_a).await, 13);
+        assert_eq!(episode_no_of(&s, ep_b).await, 14, "item_b 原集仍在 E14");
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE item_id = ?1",
+                params![item_b]
+            )
+            .await,
+            1,
+            "原集主条目必须保留"
+        );
+        // 破坏性 merge 会把 E15 压成 E14；source-only 绝不能动它。
+        assert_eq!(episode_no_of(&s, ep_c).await, 15, "同季后续集号不得减 1");
+
+        // 只挂备用源：ep_a 下多一行，指向 item_b。
+        let src_sql = "SELECT COUNT(*) FROM media_episode_source \
+                       WHERE episode_id = ?1 AND item_id = ?2";
+        assert_eq!(
+            scalar_i64_p(&s.conn, src_sql, params![ep_a, item_b]).await,
+            1,
+            "item_b 只作为目标 ep_a 的备用源"
+        );
+        assert_eq!(
+            s.attach_same_hash_as_source_only(item_b).await.unwrap(),
+            Some(ep_a),
+            "重放仍返回目标集"
+        );
+        assert_eq!(
+            scalar_i64_p(&s.conn, src_sql, params![ep_a, item_b]).await,
+            1,
+            "重放不得重复挂源"
         );
     }
 }

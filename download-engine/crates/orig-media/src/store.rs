@@ -450,6 +450,9 @@ pub struct CacheTask {
     /// 可空，存量任务 / 未指定 = None（后端顺序递推）。
     #[serde(rename = "episodeOverrides", skip_serializing_if = "Option::is_none")]
     pub ingest_episode_overrides: Option<String>,
+    /// BUG-1051：显式编号 / 逐行落位 / 图片目标（JSON blob）。
+    #[serde(rename = "ingestPlan", skip_serializing_if = "Option::is_none")]
+    pub ingest_plan: Option<String>,
 }
 
 /// 任务是否处于「活跃」态（活跃态由 `cache_task_active_uniq` 保证同 key 唯一）。
@@ -502,6 +505,7 @@ fn cache_task_from_row(r: &Row) -> libsql::Result<CacheTask> {
         ingest_season: r.get(18).ok().flatten(),
         // BUG-902-B：每行集号覆盖（JSON 串），新增可空列，同一兜底口径。
         ingest_episode_overrides: r.get(19).ok().flatten(),
+        ingest_plan: r.get(20).ok().flatten(),
     })
 }
 
@@ -509,7 +513,7 @@ fn cache_task_from_row(r: &Row) -> libsql::Result<CacheTask> {
 const CACHE_TASK_COLS: &str = "id, chat_id, group_id, item_key, items, total, done, \
                                status, current_id, error, created_at, updated_at, priority, title_hint, \
                                series_key, series_hint, ingest_numbering, ingest_start_no, ingest_season, \
-                               ingest_episode_overrides";
+                               ingest_episode_overrides, ingest_plan";
 
 /// 队列取序（BUG-277）：**置顶优先，同优先级仍是 FIFO**。
 ///
@@ -771,6 +775,29 @@ async fn migrate_cache_task_episode_overrides(conn: &Connection) -> libsql::Resu
     if !have {
         conn.execute(
             "ALTER TABLE cache_task ADD COLUMN ingest_episode_overrides TEXT",
+            (),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// 迁移：为 `cache_task` 补 `ingest_plan` 列（BUG-1051）。
+///
+/// 可空 TEXT，存 `{landingRows, photoTargets, explicitNumbering}` JSON；
+/// 存量任务 NULL ⇒ 行为与迁移前逐字一致。幂等。
+async fn migrate_cache_task_ingest_plan(conn: &Connection) -> libsql::Result<()> {
+    let mut rows = conn.query("PRAGMA table_info(cache_task)", ()).await?;
+    let mut have = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        if name == "ingest_plan" {
+            have = true;
+        }
+    }
+    if !have {
+        conn.execute(
+            "ALTER TABLE cache_task ADD COLUMN ingest_plan TEXT",
             (),
         )
         .await?;
@@ -1393,6 +1420,8 @@ impl Store {
         migrate_cache_task_numbering(&conn).await?;
         // 旧库的 cache_task 缺每行集号覆盖列：幂等补列（BUG-902-B，可空）。
         migrate_cache_task_episode_overrides(&conn).await?;
+        // 旧库的 cache_task 缺显式编号/图片目标计划列：幂等补列（BUG-1051，可空）。
+        migrate_cache_task_ingest_plan(&conn).await?;
         // BUG-920：`cache_task_item_wall` 补 `attempts`（默认 0）——
         // 「下载超时原因不可判定」的一半原因是错误串里没有「试了几次」。
         migrate_item_wall_attempts(&conn).await?;
@@ -3979,6 +4008,22 @@ impl Store {
             .execute(
                 "UPDATE cache_task SET ingest_episode_overrides = ?1, updated_at = ?2 WHERE id = ?3",
                 params![overrides, now(), id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-1051：写下显式编号/逐行落位/图片目标计划（JSON 串；NULL = 未指定）。
+    /// 与 `set_cache_task_episode_overrides` 同一拆法，只写新建任务。
+    pub async fn set_cache_task_ingest_plan(
+        &self,
+        id: i64,
+        plan: Option<&str>,
+    ) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE cache_task SET ingest_plan = ?1, updated_at = ?2 WHERE id = ?3",
+                params![plan, now(), id],
             )
             .await?;
         Ok(())

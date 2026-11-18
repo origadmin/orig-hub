@@ -10,6 +10,8 @@
 //!   GET  /api/tg/dialogs             -> [Channel] 订阅频道枚举（未登录返回 401）
 //!   GET  /api/tg/messages/:chat_id?limit=100 -> [MediaItem] 频道媒体历史（未登录返回 401）
 
+use serde::Serialize;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -2044,6 +2046,52 @@ pub async fn import_cached_file(
     }
 }
 
+/// BUG-1051：入队时逐行指定的落位（集号 + 切分子号）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LandingRow {
+    #[serde(rename = "messageId")]
+    pub message_id: i64,
+    #[serde(rename = "episodeNo")]
+    pub episode_no: i64,
+    #[serde(rename = "episodePart", default)]
+    pub episode_part: i64,
+    /// 1 视频 + `13-14` 推断出的合集终点；切分子号行不带该值。
+    #[serde(rename = "hintEnd", default)]
+    pub hint_end: Option<i64>,
+    #[serde(default)]
+    pub manual: bool,
+}
+
+/// BUG-1051：图片挂载目标。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoTargets {
+    /// 无目标集时图片归这部剧（seriesId 仍沿旧字段用于剧级归档键）。
+    #[serde(
+        rename = "seriesId",
+        default,
+        deserialize_with = "crate::store::deserialize_group_id_opt"
+    )]
+    pub series_id: Option<i64>,
+    #[serde(rename = "episodeIds", default)]
+    pub episode_ids: Vec<i64>,
+    #[serde(rename = "messageIds", default)]
+    pub message_ids: Vec<i64>,
+}
+
+/// BUG-1051：显式编号/图片目标计划（落 `cache_task.ingest_plan`，worker 侧还原）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct IngestPlan {
+    #[serde(rename = "landingRows", default)]
+    landing_rows: Vec<LandingRow>,
+    #[serde(rename = "photoTargets", default)]
+    photo_targets: Option<PhotoTargets>,
+    #[serde(rename = "explicitNumbering", default)]
+    explicit_numbering: bool,
+}
+
 #[derive(Deserialize)]
 pub struct EnqueueCacheReq {
     #[serde(rename = "chatId")]
@@ -2112,6 +2160,15 @@ pub struct EnqueueCacheReq {
     /// 防止外部指定键与既有键空间相撞后吞掉别的任务。缺省 None = 沿用下方既有推导。
     #[serde(rename = "taskKey", default)]
     pub task_key: Option<String>,
+    /// BUG-1051：逐行落位（含切分子号 episodePart），兼容旧 `episodeOverrides`。
+    #[serde(rename = "landingRows", default)]
+    pub landing_rows: Vec<LandingRow>,
+    /// BUG-1051：图片目标（无目标集时用 seriesId 入剧）。
+    #[serde(rename = "photoTargets", default)]
+    pub photo_targets: Option<PhotoTargets>,
+    /// BUG-1051：显式编号 ⇒ 禁止按 hash 合并删集。
+    #[serde(rename = "explicitNumbering", default)]
+    pub explicit_numbering: bool,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -2348,6 +2405,21 @@ pub(crate) async fn enqueue_cache_task_core(
                         .set_cache_task_episode_overrides(task.id, Some(&json))
                         .await;
                 }
+            }
+        }
+        // BUG-1051：显式编号 / 逐行落位 / 图片目标计划（整包落一列，worker 侧还原）。
+        // 只写新建任务：复用既有任务不覆盖其计划。
+        if !req.landing_rows.is_empty() || req.photo_targets.is_some() || req.explicit_numbering {
+            let plan = IngestPlan {
+                landing_rows: req.landing_rows.clone(),
+                photo_targets: req.photo_targets.clone(),
+                explicit_numbering: req.explicit_numbering,
+            };
+            if let Ok(json) = serde_json::to_string(&plan) {
+                let _ = st
+                    .store
+                    .set_cache_task_ingest_plan(task.id, Some(&json))
+                    .await;
             }
         }
         spawn_cache_task(st.clone(), task.id);
@@ -3571,6 +3643,12 @@ pub struct IngestCtx {
     /// BUG-902-B：每行单独指定的集号覆盖（message_id → episode_no），由 `prepare` 从任务列解析。
     /// 非空时，`append_slot` 对该消息号改落指定集，覆盖顺序递推。
     episode_overrides: HashMap<i64, i64>,
+    /// BUG-1051：每行切分子号（message_id → episode_part）。
+    episode_parts: HashMap<i64, i64>,
+    /// BUG-1051：单视频显式推断的合集终点（message_id → episode_no_end）。
+    episode_ends: HashMap<i64, i64>,
+    /// BUG-1051：图片目标（episodeIds 命中写集级挂图，否则有 seriesId 写剧级）。
+    photo_targets: Option<PhotoTargets>,
 }
 
 /// BUG-766：编号方式（`IngestCtx` 内部表示；任务列存字符串）。
@@ -3610,6 +3688,28 @@ impl IngestCtx {
             }
             has_video |= kind == "video";
         }
+        // BUG-1051：还原显式编号计划（landingRows / photoTargets / explicitNumbering）。
+        // landingRows 优先于旧 episodeOverrides，二者同时存在时以逐行落位为准。
+        let plan: IngestPlan = task
+            .ingest_plan
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        let mut plan_overrides: HashMap<i64, i64> = HashMap::new();
+        let mut episode_parts: HashMap<i64, i64> = HashMap::new();
+        let mut episode_ends: HashMap<i64, i64> = HashMap::new();
+        for row in &plan.landing_rows {
+            plan_overrides.insert(row.message_id, row.episode_no);
+            if row.episode_part != 0 {
+                episode_parts.insert(row.message_id, row.episode_part);
+            }
+            if let Some(end) = row.hint_end {
+                if end > row.episode_no {
+                    episode_ends.insert(row.message_id, end);
+                }
+            }
+        }
+        let photo_targets = plan.photo_targets.clone();
         Self {
             task_id: task.id,
             chat_id: task.chat_id,
@@ -3637,16 +3737,23 @@ impl IngestCtx {
             season_no: task.ingest_season.filter(|s| *s >= 1).unwrap_or(1),
             slot_seq: 0,
             // BUG-902-B：解析每行集号覆盖（JSON `{"messageId": epNo}` → message_id → episode_no）。
-            episode_overrides: task
-                .ingest_episode_overrides
-                .as_deref()
-                .and_then(|s| serde_json::from_str::<std::collections::HashMap<String, i64>>(s).ok())
-                .map(|m| {
-                    m.into_iter()
-                        .filter_map(|(k, v)| k.parse::<i64>().ok().map(|k| (k, v)))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            // BUG-1051：landingRows 优先；旧 episodeOverrides 仍然兼容。
+            episode_overrides: if !plan_overrides.is_empty() {
+                plan_overrides
+            } else {
+                task.ingest_episode_overrides
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<std::collections::HashMap<String, i64>>(s).ok())
+                    .map(|m| {
+                        m.into_iter()
+                            .filter_map(|(k, v)| k.parse::<i64>().ok().map(|k| (k, v)))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            },
+            episode_parts,
+            episode_ends,
+            photo_targets,
         }
     }
 
@@ -3713,6 +3820,59 @@ impl IngestCtx {
         self.registered.insert(msg_id, item_id);
     }
 
+    /// BUG-1051：按显式图片目标挂载。返回 true = 已处理，不再走旧的「最近非照片」归属。
+    ///
+    /// - `episodeIds`（以及 `messageIds` 反查到的集）命中 ⇒ 一图多集，写 `media_episode_image`；
+    /// - 没有任何 episode 目标但有 `seriesId` ⇒ 入剧不入集，写 `media_series_image`；
+    /// - 两者都没有 ⇒ false（回到旧逻辑，由调用方记日志），不静默吞掉。
+    async fn route_explicit_photo(
+        &self,
+        st: &Arc<AppState>,
+        photo_msg: i64,
+        photo_item: i64,
+    ) -> bool {
+        let Some(targets) = &self.photo_targets else {
+            return false;
+        };
+        let mut episode_ids: Vec<i64> = targets.episode_ids.clone();
+        for m in &targets.message_ids {
+            let ref_key = format!("{}:{}", self.chat_id, m);
+            if let Ok(Some(item)) = st.store.item_id_by_ref("tg", &ref_key).await {
+                if let Some(sid) = self.series.or(targets.series_id) {
+                    if let Ok(Some(eid)) = st.store.episode_id_of_item(sid, item).await {
+                        if !episode_ids.contains(&eid) {
+                            episode_ids.push(eid);
+                        }
+                    }
+                }
+            }
+        }
+        if !episode_ids.is_empty() {
+            let mut seen = std::collections::HashSet::new();
+            for eid in episode_ids {
+                if !seen.insert(eid) {
+                    continue;
+                }
+                if let Err(e) = st.store.add_episode_image(eid, photo_item).await {
+                    st.push_log(&format!(
+                        "attach explicit photo {photo_msg} to episode {eid}: {e}"
+                    ));
+                }
+            }
+            // 已挂 episode 的图不重复写 series 级。
+            return true;
+        }
+        if let Some(sid) = targets.series_id {
+            if let Err(e) = st.store.add_series_image(sid, photo_item).await {
+                st.push_log(&format!(
+                    "attach explicit photo {photo_msg} to series {sid}: {e}"
+                ));
+            }
+            return true;
+        }
+        false
+    }
+
     /// 混编组照片归属（BUG-168 语义，与旧实现逐字节同规则）：
     /// 组内消息序中它之前最近的**非照片**条目所在集；之前没有 → 组首照片，
     /// 归首个非照片条目那一集（旧实现的 max-then-min 回退）。目标已登记就当场挂，
@@ -3722,7 +3882,15 @@ impl IngestCtx {
     /// 只完成 T0 登记（`media_item` 行，标题/介绍/标签照常），不占集号 ——
     /// 「图片与视频混用集」正是第 4 轮「照片各自成集」的直接后果。
     async fn register_photo_slot(&mut self, st: &Arc<AppState>, msg_id: i64, item_id: i64) {
+        // BUG-1051：显式目标优先。
+        if self.route_explicit_photo(st, msg_id, item_id).await {
+            return;
+        }
         if !self.has_video {
+            st.push_log(&format!(
+                "cache task {}: photo {msg_id} has no target episode/series; kept in library only",
+                self.task_id
+            ));
             return;
         }
         let target = self
@@ -3813,6 +3981,10 @@ impl IngestCtx {
         let fresh = self.series_fresh;
         // BUG-902-B：每行单独指定的集号覆盖优先于顺序递推。
         let override_no = self.episode_overrides.get(&msg_id).copied();
+        // BUG-1051：切分子号（0 = 未切分，沿用旧四参路径）。
+        let part = self.episode_parts.get(&msg_id).copied().unwrap_or(0);
+        // BUG-1051：单视频「13-14」显式推断的合集终点（切分行为 None）。
+        let end = self.episode_ends.get(&msg_id).copied();
         // BUG-766：显式编号路径 —— 顺序落位 + 撞号并入。
         // BUG-902-B：带每行覆盖时也走此路径（override 优先于顺序递推）。
         if self.numbering != IngestNumbering::Append || override_no.is_some() {
@@ -3824,7 +3996,12 @@ impl IngestCtx {
                 (None, IngestNumbering::Append) => unreachable!("guarded above"),
             };
             let season = self.season_no;
-            match st.store.episode_id_of_no(sid, season, no).await {
+            let found = if part != 0 {
+                st.store.episode_id_of_no_part(sid, season, no, part).await
+            } else {
+                st.store.episode_id_of_no(sid, season, no).await
+            };
+            match found {
                 Ok(Some(ep_id)) => {
                     // 槽位已有主条目 ⇒ 并入（备用源）。幂等：已是备用源则不动。
                     match st.store.attach_episode_source(ep_id, item_id).await {
@@ -3843,30 +4020,37 @@ impl IngestCtx {
                         }
                     }
                 }
-                Ok(None) => match st
-                    .store
-                    .add_episode_ranged(sid, item_id, season, no, None)
-                    .await
-                {
-                    Ok(_) => {
-                        if fresh {
+                Ok(None) => {
+                    let add_res = if part != 0 || end.is_some() {
+                        st.store
+                            .add_episode_with_part_ranged(sid, item_id, season, no, part, end)
+                            .await
+                    } else {
+                        st.store
+                            .add_episode_ranged(sid, item_id, season, no, None)
+                            .await
+                    };
+                    match add_res {
+                        Ok(_) => {
+                            if fresh {
+                                st.push_log(&format!(
+                                    "cache task {}: series {sid} S{season}E{no}P{part} registered (numbering)",
+                                    self.task_id
+                                ));
+                            }
+                            self.series_fresh = false;
+                        }
+                        Err(e) => {
                             st.push_log(&format!(
-                                "cache task {}: series {sid} S{season}E{no} registered (numbering)",
+                                "cache task {}: add episode S{season}E{no}P{part}: {e}",
                                 self.task_id
                             ));
-                        }
-                        self.series_fresh = false;
-                    }
-                    Err(e) => {
-                        st.push_log(&format!(
-                            "cache task {}: add episode S{season}E{no}: {e}",
-                            self.task_id
-                        ));
-                        if fresh {
-                            self.rollback_series(st, sid, &e.to_string()).await;
+                            if fresh {
+                                self.rollback_series(st, sid, &e.to_string()).await;
+                            }
                         }
                     }
-                },
+                }
                 Err(e) => {
                     st.push_log(&format!(
                         "cache task {}: find episode S{season}E{no}: {e}",
@@ -4454,16 +4638,39 @@ pub async fn run_one_cache_task(st: &Arc<AppState>, task_id: i64) {
                         // （metadata-first）只能按消息身份占位，所以「同一份内容被两个相册
                         // 各发一遍」那时判不出来。这里字节与 hash 都齐了，重判一次：
                         // 命中同剧集内已有同内容的一集 ⇒ 本条目降为备用源、原集号回收并重排。
-                        match st.store.merge_duplicate_episode_by_hash(*item).await {
-                            Ok(Some(ep)) => st.push_log(format!(
-                                "cache task {task_id}: item {msg_id} merged into episode {ep} \
-                                 (same content hash, kept as alternate source)"
-                            )),
-                            Ok(None) => {}
-                            Err(e) => st.push_log(format!(
-                                "cache task {task_id}: item {msg_id} hash merge failed \
-                                 (non-fatal): {e}"
-                            )),
+                        // BUG-1051：显式编号任务**绝不**走破坏性合并（DELETE 原集 + 集号 -1）。
+                        // 下载完成回调同样从任务列还原计划，故无需额外状态传递。
+                        let explicit = task
+                            .ingest_plan
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<IngestPlan>(s).ok())
+                            .is_some_and(|p| p.explicit_numbering);
+                        if explicit {
+                            // 哈希相同只挂备源、不改集号；哈希不同不静默并入。
+                            match st.store.attach_same_hash_as_source_only(*item).await {
+                                Ok(Some(ep)) => st.push_log(format!(
+                                    "cache task {task_id}: item {msg_id} explicit numbering; \
+                                     same hash -> alternate source on episode {ep} (no renumber)"
+                                )),
+                                Ok(None) => {}
+                                Err(e) => st.push_log(format!(
+                                    "cache task {task_id}: item {msg_id} explicit hash attach failed \
+                                     (non-fatal): {e}"
+                                )),
+                            }
+                        } else {
+                            // BUG-596 P2：全自动旧路径保持现状。
+                            match st.store.merge_duplicate_episode_by_hash(*item).await {
+                                Ok(Some(ep)) => st.push_log(format!(
+                                    "cache task {task_id}: item {msg_id} merged into episode {ep} \
+                                     (same content hash, kept as alternate source)"
+                                )),
+                                Ok(None) => {}
+                                Err(e) => st.push_log(format!(
+                                    "cache task {task_id}: item {msg_id} hash merge failed \
+                                     (non-fatal): {e}"
+                                )),
+                            }
                         }
                     }
                     None => {
@@ -17565,6 +17772,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                     task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await
@@ -17680,6 +17890,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await
@@ -17779,6 +17992,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await
@@ -17831,6 +18047,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await
@@ -17875,6 +18094,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await
@@ -17902,6 +18124,9 @@ mod tests {
                     season_no: None,
                     content_type: None,
                                         task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                     },
             )
             .await
@@ -18102,6 +18327,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await
@@ -18735,6 +18963,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
             },
         )
         .await
@@ -18802,6 +19033,9 @@ mod tests {
                 season_no: None,
                 content_type: None,
                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
             },
         )
         .await
@@ -19502,6 +19736,7 @@ mod tests {
             ingest_numbering: None,
             ingest_start_no: None,
             ingest_season: Some(2),
+            ingest_plan: None,
         }
     }
 
@@ -19585,6 +19820,9 @@ mod tests {
                 season_no: None,
                 content_type: Some("pv".to_string()),
                                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await
@@ -19633,6 +19871,9 @@ mod tests {
                 season_no: None,
                 content_type: Some("bogus".to_string()),
                                 task_key: None,
+                    landing_rows: Vec::new(),
+                    photo_targets: None,
+                    explicit_numbering: false,
                 },
         )
         .await

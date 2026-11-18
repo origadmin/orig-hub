@@ -31,6 +31,7 @@ pub const MEDIA_TABLES: &[&str] = &[
     "media_series_removed",
     "media_episode_source",
     "media_episode_image",
+    "media_series_image",
     "media_episode_removed",
 ];
 
@@ -96,14 +97,25 @@ pub const CORE_DDL: &str = r#"
             item_id    INTEGER NOT NULL,
             season     INTEGER NOT NULL DEFAULT 1,
             episode_no INTEGER NOT NULL DEFAULT 1,
+            -- BUG-1051：切分子号（同一集号下的第 N 段）。不拼进 episode_no 字符串。
+            episode_part INTEGER NOT NULL DEFAULT 0,
             title      TEXT,
             -- BUG-657A：多段跳过（不播区间列表），JSON 数组 `[{start,end}]`（内容绝对秒）。
             -- 旧 BUG-496 单窗口（skip_start_sec/skip_end_sec）已迁移并入此列后删除（见 migrate）。
             skip_segments TEXT,
             -- 选集行**必须唯一**：一集就是一行（用户 2026-11-03：「2 个第一集选集是绝对禁止的」）。
             -- 「一集多源 / 多视频」是**同一行下面的备用源**（`media_episode_source`），不是多行。
-            UNIQUE(series_id, season, episode_no)
+            -- BUG-1051：唯一键扩为四元组，允许同集号下不同的切分 part。
+            UNIQUE(series_id, season, episode_no, episode_part)
         );
+        CREATE TABLE IF NOT EXISTS media_series_image (
+            series_id  INTEGER NOT NULL,
+            item_id    INTEGER NOT NULL,
+            sort_no    INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER,
+            PRIMARY KEY (series_id, item_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_series_image_item ON media_series_image(item_id);
         CREATE TABLE IF NOT EXISTS media_tag (
             id    INTEGER PRIMARY KEY AUTOINCREMENT,
             name  TEXT NOT NULL UNIQUE,
@@ -192,8 +204,10 @@ mod tests {
 
     #[test]
     fn core_ddl_keeps_episode_slot_unique() {
-        // BUG-720：这条约束丢了就会出现两个「第一集」。
-        assert!(CORE_DDL.contains("UNIQUE(series_id, season, episode_no)"));
+        // BUG-720：这条约束丢了就会出现两个「第一集」；BUG-1051 扩为含 part 的四元组。
+        assert!(CORE_DDL.contains("UNIQUE(series_id, season, episode_no, episode_part)"));
+        assert!(CORE_DDL.contains("episode_part INTEGER NOT NULL DEFAULT 0"));
+        assert!(CORE_DDL.contains("CREATE TABLE IF NOT EXISTS media_series_image"));
         for t in ["media_item", "media_series", "media_episode", "media_blob"] {
             assert!(CORE_DDL.contains(&format!("CREATE TABLE IF NOT EXISTS {t}")));
         }
@@ -232,6 +246,7 @@ mod tests {
             "media_series_tag",
             "media_blob",
             "media_publish",
+            "media_series_image",
         ] {
             assert!(names.contains(&t.to_string()), "缺少表 {t}");
         }

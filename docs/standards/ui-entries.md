@@ -629,3 +629,10 @@
 | `guest-viewer-prev` | 上一项 | 访客页 · 浮层 | 只在可预览链内推进，不改浏览分类 |
 | `guest-viewer-next` | 下一项 | 访客页 · 浮层 | 只在可预览链内推进，不改浏览分类 |
 | `guest-viewer-close` | 关闭浮层 | 访客页 · 浮层 | 与 Esc 同效；只收起浮层，不重置列表 |
+| `episode-source-count` | 本集来源数量（元信息，非动作） | 剧集详情 · 右栏来源区 | 来源区恒显数量，0/1/多都必须可辨；不以控件 absence 暗示「没有备用源」 |
+| `lightbox-nobytes` | 该图片的字节状态 | 灯箱 · 承载者 | 无字节时显示占位，不裸 `<img>`、不发 `/raw` 404；有字节才渲染真实图 |
+| `series-unassigned-images` | 归入该剧但未挂集的图片集合 | 剧集详情 · 左栏图片区 | 只收 `unassignedImages`，不进任何 episode、不进播放序列 |
+| `series-unassigned-hint` | 同上（说明文字，非入口） | 剧集详情 · 左栏图片区 | 明确「入剧不入集、不参与播放」，避免用户误以为漏挂 |
+| `series-unassigned-image` | 单张剧级图片 | 剧集详情 · 左栏图片区 | 可点开独立灯箱；无字节走占位；点击不改变归属 |
+| `tg-photo-series-select` | 这批图片归入哪部剧 | 入库弹窗 · 图片归属区 | 从媒体库剧集列表选剧，选中后才显示目标集列表；不选不产生图片归属 |
+| `tg-photo-target` | 这批图片挂到哪些集（多选/不选） | 入库弹窗 · 图片归属区 | 多选写 `media_episode_image`；不选只写 `media_series_image`，两者都不进视频排序 |

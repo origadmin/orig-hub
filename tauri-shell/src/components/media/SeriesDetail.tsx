@@ -1675,6 +1675,29 @@ export function SeriesDetail(props: {
     })
   }
 
+  /**
+   * BUG-1051：打开「未归属图片」灯箱 —— 范围只有 `detail.unassignedImages`。
+   *
+   * 这些图入剧不入集，故**不进播放序列、不进任何 episode.images、没有摘除入口**
+   * （episodeId = null）。bytes 缺省（老后端）按「未知」透传 undefined，让 Lightbox
+   * 仍尝试加载；明确为 0 才判无字节走占位。
+   */
+  const openUnassignedLightbox = (index: number) => {
+    const imgs = detail.unassignedImages ?? []
+    if (imgs.length === 0) return
+    setLightbox({
+      items: imgs.map((img) => ({
+        src: img.poster ?? mediaItemUrl(img.itemId),
+        alt: t('media.series.unassignedImages'),
+        itemId: img.itemId,
+        hasBytes: typeof img.bytes === 'number' ? img.bytes > 0 : undefined,
+      })),
+      index,
+      isPhotoOnly: false,
+      episodeId: null,
+    })
+  }
+
   /** 打开图册灯箱（范围 = **本组** photo 分集，R6） */
   const openPhotoLightbox = (index: number) => {
     if (photoEps.length === 0) return
@@ -2882,6 +2905,47 @@ export function SeriesDetail(props: {
               每集挂图（分集内），图册是第三份「这部剧里有什么」，且分组键对用户不可见不可操作。
               组件与后端 `album` 字段保留（其它入口可用），只裁掉本页的显示。 */}
 
+          {/* BUG-1051：未归属图片 —— 选图时未指定目标集、按简化处置「入剧不入集」的图。
+              位置：左栏总览之后、选集器之前；只显示 `detail.unassignedImages`，
+              与 episode.images / 播放序列完全隔离。无字节显示占位而非空白。 */}
+          {detail.unassignedImages && detail.unassignedImages.length > 0 ? (
+            <div className="flex flex-col gap-1.5" data-testid="series-unassigned-images">
+              <div className="flex items-center gap-1.5">
+                <ImageIcon className="h-3.5 w-3.5 text-muted" />
+                <span className="text-[12px] font-medium text-fg-strong">
+                  {t('media.series.unassignedImages', { n: detail.unassignedImages.length })}
+                </span>
+              </div>
+              <p className="text-[10px] text-muted" data-testid="series-unassigned-hint">
+                {t('media.series.unassignedImagesHint')}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {detail.unassignedImages.map((img, i) => {
+                  const hasBytes = typeof img.bytes === 'number' ? img.bytes > 0 : undefined
+                  return (
+                    <button
+                      key={img.itemId}
+                      type="button"
+                      onClick={() => openUnassignedLightbox(i)}
+                      title={t('media.series.unassignedImages')}
+                      className="h-16 w-16 overflow-hidden rounded border border-border-subtle/70 bg-surface-2"
+                      data-testid="series-unassigned-image"
+                    >
+                      {hasBytes !== false && img.poster ? (
+                        <img src={img.poster} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="flex h-full w-full flex-col items-center justify-center gap-0.5 text-muted">
+                          <CloudOff className="h-4 w-4" />
+                          <span className="text-[9px]">{t('media.lightbox.noBytes')}</span>
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+
           {/* 总览操作（规范 v3 leftPane：编辑剧集 + 标签，置于总览块内）。
               合并/导出/删除是**本剧集实体**的操作 ⇒ 必须落在实体表面（此卡），
               禁止上提到页面工具栏（工具栏 = 库级语义；用户 2026-09-29 裁定）。 */}
@@ -4038,17 +4102,26 @@ export function SeriesDetail(props: {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-medium text-fg-strong">{t('media.episode.sourcesTitle')}</span>
-                  {/* BUG-113 缺口 5：挂载入口。放在区块标题右端（导航左、动作右）。 */}
-                  <button
-                    type="button"
-                    onClick={toggleAttach}
-                    className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                    aria-expanded={attachOpen}
-                    aria-controls="episode-source-attach-list"
-                    data-testid="episode-source-attach"
-                  >
-                    {t('media.episode.attachSource')}
-                  </button>
+                  {/* BUG-1051：来源数量常驻（不随折叠 / 备用源有无而消失）。 */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className="text-[10px] tabular-nums text-muted"
+                      data-testid="episode-source-count"
+                    >
+                      {t('media.series.sourceCount', { n: altSources.length + 1 })}
+                    </span>
+                    {/* BUG-113 缺口 5：挂载入口。放在区块标题右端（导航左、动作右）。 */}
+                    <button
+                      type="button"
+                      onClick={toggleAttach}
+                      className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      aria-expanded={attachOpen}
+                      aria-controls="episode-source-attach-list"
+                      data-testid="episode-source-attach"
+                    >
+                      {t('media.episode.attachSource')}
+                    </button>
+                  </div>
                 </div>
                 {/* BUG-640（用户 2026-10-31 第 4 条「来源实现错误」）整块重排：
                     · **展开只管自己那一条** —— 主版本一个开关、每个备用源各一个开关，
@@ -4192,13 +4265,14 @@ export function SeriesDetail(props: {
                     </div>
                   ) : null}
                 </div>
-                {relation ? (
-                  <p className="text-[10px] text-muted" data-testid="episode-source-relation">
-                    {relation === 'same'
-                      ? t('media.source.relationSame', { n: altSources.length + 1 })
-                      : t('media.source.relationDiff')}
-                  </p>
-                ) : null}
+                {/* BUG-1051：重复内容已并入来源 —— 常驻，**不依赖折叠 / hash 判定**。
+                    relation 仅用来区分「不同内容」；其余情况（同内容 / 单源 / hash 未知）
+                    统一给出这条说明。不做合并/拆分/拼接，只解释来源列表为什么这样。 */}
+                <p className="text-[10px] text-muted" data-testid="episode-source-relation">
+                  {relation === 'diff'
+                    ? t('media.source.relationDiff')
+                    : t('media.series.duplicateMerged')}
+                </p>
                 {altSources.length > 0 ? (
                   <ul className="flex flex-col gap-1">
                     {altSources.map((s) => {
