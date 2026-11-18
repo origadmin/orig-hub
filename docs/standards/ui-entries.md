@@ -642,4 +642,5 @@
 | `notification-bell` | 打开通知中心面板 | 状态栏 · 铃铛 | BUG-1053：未读角标；清除/删除入口只在面板内 |
 | `notification-list` | 通知历史面板 | 铃铛展开 · 浮层 | 含全部通知（含已自动消失的 toast），不进布局流 |
 | `notification-clear` | 清除全部通知 | 铃铛面板 · 头部 | BUG-1053：文案「清除全部」，一次清空 store 集合 |
+| `notification-panel-close` | 关闭通知面板 | 铃铛面板 · 头部 | BUG-1055：X 图标 + aria-label「关闭」，只关面板不清通知，与「清除全部」严格分工 |
 | `notification-row-dismiss` | 删除单条通知 | 铃铛面板 · 列表行 | BUG-1053：文案「删除」，只删本条；与「清除全部」作用域分层 |

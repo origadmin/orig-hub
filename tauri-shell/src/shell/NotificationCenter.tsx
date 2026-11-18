@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bell } from 'lucide-react'
+import { Bell, X } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useTranslation } from '../i18n'
 import { copyToClipboard } from '../lib/env'
@@ -90,14 +90,31 @@ export function NotificationCenter() {
         >
           <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
             <span className="text-[12px] font-medium text-fg-strong">{t('notifications.title')}</span>
-            <button
-              type="button"
-              onClick={clearAll}
-              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-              data-testid="notification-clear"
-            >
-              {t('notifications.clearAll')}
-            </button>
+            <span className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={clearAll}
+                className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                data-testid="notification-clear"
+              >
+                {t('notifications.clearAll')}
+              </button>
+              {/*
+               * BUG-1055：面板必须有独立关闭出口 —— 此前只有铃铛 toggle 与「清除全部」，
+               * 用户点开后除了再点铃铛（ toggle，易被当成「没反应」）没有明确的关闭按钮。
+               * 本按钮只关面板（setOpen(false)），**不清任何通知**，与「清除全部」严格分工。
+               */}
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label={t('common.close')}
+                title={t('common.close')}
+                className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-fg-mid"
+                data-testid="notification-panel-close"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </span>
           </div>
           <div className="max-h-80 overflow-y-auto py-1">
             {notifications.length === 0 ? (
