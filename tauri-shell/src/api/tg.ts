@@ -681,8 +681,9 @@ export async function enqueueCacheTask(opts: {
    */
   seriesId?: number
   /**
-   * BUG-766：入库**编号方式**（入库弹窗三选一）。
-   * - 缺省/`append`：追加（该季 MAX+1 连续，caption 集号优先）；
+   * BUG-766 / BUG-1066：入库**编号方式**（后端 enum 仍三值；UI 第四模式 byTitle
+   * 已把绝对落位写进 landingRows，映射为 from_start 兜底）。
+   * - 缺省/`append`：从该季 MAX+1 续排；显式落位任务以 landingRows 为真源；
    * - `fromStart`：从 1 起按 `messageIds` 传入顺序落位；该集号已有内容 ⇒
    *   并入那一集（主源/次源），不新开、不报错；
    * - `custom`：从 `numberingStart` 起同上。

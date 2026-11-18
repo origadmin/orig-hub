@@ -2446,8 +2446,12 @@ export function TgPanel(
         // 命中的多个相册并成一部剧，series 959 实证 23 集/三部作品）。
         seriesHint: label,
         ...(choice.seriesId ? { seriesId: choice.seriesId } : {}),
-        /* BUG-766：编号方案（追加/从 1 起/自定义起始号 + 目标季）。 */
-        numberingMode: choice.numbering?.mode ?? 'append',
+        /* BUG-766 / BUG-1066：四种 UI 模式互斥；后端仍只认三种旧值，
+           `byTitle` 的绝对落位已写入 landingRows，这里映射为 from_start 兜底。 */
+        numberingMode:
+          choice.numbering?.mode === 'byTitle'
+            ? 'fromStart'
+            : choice.numbering?.mode ?? 'append',
         numberingStart: choice.numbering?.startNo,
         seasonNo: choice.numbering?.season ?? 1,
         /* BUG-902-B：每行单独指定的集号覆盖，随入队请求下发到落库（兼容旧后端）。 */
@@ -4684,12 +4688,17 @@ interface IngestChoice {
    */
   ruleKeyword?: string
   /**
-   * BUG-766：入库**编号方案**（弹窗编号区三选一）。
-   * - `append`（缺省）：追加，该季 MAX+1 连续，caption 集号优先；
-   * - `fromStart`：从 1 起按**传入顺序**落位；该集号已有内容 ⇒ 并入那一集（主源/次源）；
+   * BUG-766 / BUG-1066：入库**编号方案**（弹窗编号区四选一，互斥）。
+   * - `append`（缺省）：接在目标季已有最大集号之后，标题集号只决定相对顺序 / 区间；
+   * - `byTitle`：标题集号 = 绝对落位，撞已有集 ⇒ 并入备用源；
+   * - `fromStart`：从 1 起按**传入顺序**落位；
    * - `custom`：从 `startNo` 起同上。`season` = 目标季（「第二季」= 填 2 或新建季）。
    */
-  numbering?: { mode: 'append' | 'fromStart' | 'custom'; startNo?: number; season: number }
+  numbering?: {
+    mode: 'append' | 'byTitle' | 'fromStart' | 'custom'
+    startNo?: number
+    season: number
+  }
   /**
    * BUG-766：**排序后**的成员消息号（乱序/倒置由弹窗顺序区解决）。
    * undefined = 保持原序（后端按传入顺序落位，二者等价）。
@@ -4925,7 +4934,7 @@ function FilterCacheDialog(props: {
    * ★ BUG-766（用户 2026-11-04：「入库3条件…这些都应该是入库的时候可选的,
    *    单个视频就算了,多个视频必然存在顺序问题」）：**编号区 + 顺序区**。
    *
-   * - 编号方式三选：追加（现状 MAX+1）/ 从 1 起 / 自定义起始号（补缺号）；
+   * - 编号方式四选：追加 / 按标题集号 / 从 1 起 / 自定义起始号（BUG-1066 拆开互斥语义）；
    * - 目标季：第二季场景（同一剧集 S2 从 1 编）——季号输入，缺省 1；
    * - 顺序区：多条时显示成员、自动按推断集号排（第N集/EP N/S..E..），
    *   推断不出退回时间序，用户可 ↑↓ 手动调 —— 传入顺序 = 后端落位顺序。
@@ -4936,7 +4945,7 @@ function FilterCacheDialog(props: {
    *  此前 BUG-902-C 把安全默认设为 `fromStart`（防选已有剧集被静默续尾）；现按用户裁定反转。
    *  注：`inferredNumbering` 在折叠态仍按内容推断（新剧集无提示⇒从 1 起，与 append 在空季等价）；
    *  选已有剧集且标题无集号提示 ⇒ 仍强制展开手动三选（编号歧义保护保留），展开后默认选中即此处 'append'。 */
-  const [numberingMode, setNumberingMode] = useState<'append' | 'fromStart' | 'custom'>('append')
+  const [numberingMode, setNumberingMode] = useState<'append' | 'byTitle' | 'fromStart' | 'custom'>('append')
   const [startNo, setStartNo] = useState('1')
   const [seasonNo, setSeasonNo] = useState('1')
   /** BUG-900 简化：编号方式默认自动推断并折叠，仅在推断不明确（标题集号与已有分集相撞 /
@@ -5163,10 +5172,12 @@ function FilterCacheDialog(props: {
   /** 目标季内已有的最大集号（0 = 本季还是空的）。集号推断与追加起点都按季取。 */
   const epMaxInSeason = seasonRows?.find((r) => r.season === effSeason)?.maxEp ?? 0
   /**
-   * BUG-900 简化：编号方式自动推断 + 折叠。
-   * - 标题/文件名里能解析出集号（如 EP1-6）⇒ 编号由内容决定，推断为 fromStart（起始=最小提示号）。
-   * - 否则若已选剧集（往现有季追加）⇒ append；全新剧集 ⇒ fromStart。
-   * - 推断不明确（标题集号与已有分集相撞，或跨包/补缺导致不连续）⇒ 强制展开手动三选。
+   * BUG-900 / BUG-1066：编号方式自动推断 + 折叠，四种语义互斥。
+   * - 目标季已有集 ⇒ append：从该季 MAX+1 续排，标题集号只给相对顺序 / 区间；
+   * - 新剧集 / 新季且标题带集号 ⇒ byTitle：标题集号就是绝对落位；
+   * - 已选剧集但标题无集号 ⇒ append（但仍强制展开确认）；
+   * - 全新建且无集号 ⇒ fromStart。
+   * 撞已有集 / 跨包不连续 / 选了已有剧集但无提示仍强制展开，用户可改选 byTitle。
    */
   /** BUG-1063：标题提示统一由 parseEpisodeRange 派生；区间展开成 13/14 两个槽位。 */
   const hintSlots = collectHintSlots(
@@ -5195,13 +5206,13 @@ function FilterCacheDialog(props: {
   const chosenNoHint = chosen != null && !hasHints
   const numberingAmbiguous = collidesExisting || !contiguous || chosenNoHint
   /** BUG-902-C：该场景不再返回 'append'，避免折叠态静默续尾；展开后由用户显式三选。 */
-  const inferredNumbering: 'append' | 'fromStart' | 'custom' = hasHints
-    ? 'fromStart'
-    : chosenNoHint
-      ? 'fromStart'
-      : chosen != null
-        ? 'append'
-        : 'fromStart'
+  const inferredNumbering: 'append' | 'byTitle' | 'fromStart' | 'custom' = hasHints
+    ? chosen != null && epMaxInSeason > 0
+      ? 'append'
+      : 'byTitle'
+    : chosen != null
+      ? 'append'
+      : 'fromStart'
   const numberingExpanded = showNumberingOverride || numberingAmbiguous
   const effNumbering = numberingExpanded ? numberingMode : inferredNumbering
   const effStartNoNum =
@@ -5240,10 +5251,9 @@ function FilterCacheDialog(props: {
 
   /**
    * ★ BUG-1052：落位读数 / 卡片徽标 / 最终入库必须同一真源。
-   * 旧实现这里用 `epMaxInSeason+1` 另算一套「落位 EP4 起」，而真正写库的是
-   * `buildLandingRows` 的 `episodeNo`（有标题集号时直接用集号）。两套口径导致
-   * 同一弹窗显示「徽标 EP1/EP2」却提示「落位 EP4–EP8」，用户无法确认入库编号。
-   * 现在预览序列直接调同一个纯函数 `buildLandingRows`，读数即入库值。
+   * BUG-1066 起四种编号模式都在 `buildLandingRows` 内算最终 `episodeNo`：
+   * `append` 从目标季尾部续排，`byTitle` 才用标题绝对集号。读数、逐行徽标、
+   * 写库 override 全部读同一份结果，不再出现「显示 EP1/EP2、实际落 EP4–EP8」。
    */
   const previewEps = useMemo(
     () => buildLandingRows(rowSeeds, landingOpts).filter((r) => r.kind === 'video').map((r) => r.episodeNo),
@@ -5316,6 +5326,9 @@ function FilterCacheDialog(props: {
   /** 同名近似冲突：只在「用户想新建」且与已有仅差空白/大小写/全半角时拦一次。 */
   const dupWarn = !chosen && !forceNew && !!near
 
+  /** 后端 enum 保持三值兼容；byTitle 的绝对落位已进 landingRows，映射为 from_start 兜底。 */
+  const backendNumberingMode = effNumbering === 'byTitle' ? 'fromStart' : effNumbering
+
   const submit = () => {
     /**
      * ★ BUG-1051：落位真源 = landingRows（逐行 EP 编辑 / 上下移 / 编号设置都写它）。
@@ -5339,7 +5352,7 @@ function FilterCacheDialog(props: {
         contentType,
         ruleKeyword: ruleKeyword.trim(),
         numbering: {
-          mode: effNumbering,
+          mode: backendNumberingMode,
           startNo: effNumbering === 'custom' ? effStartNoNum : undefined,
           season: effSeason,
         },
@@ -6087,22 +6100,22 @@ function FilterCacheDialog(props: {
             <HelpDot
               text={
                 zh
-                  ? `最终入库集号 = 上方「顺序」区每条的 EP 徽标（与本读数 ${epText} 同源）：${hasHints ? `标题/文件名带集号的，按标题集号入库（EP${minHint}–EP${maxHint}），撞已有集则并入备用源` : '标题无集号的，按顺序从起始号递推'}；图片不占集号。${hasHints && effNumbering === 'append' ? '「追加」只对无集号的条目生效，不改变有集号条目的入库编号。' : ''}`
-                  : `Final stored episode = the EP badge on each row above (same source as this readout ${epText}): ${hasHints ? `rows whose title carries an episode number are stored under that number (EP${minHint}–EP${maxHint}); collisions merge as alternate sources` : 'rows without a number are assigned sequentially from the start number'}; photos take no number.${hasHints && effNumbering === 'append' ? ' "Append" only affects rows without a title number; it never changes numbered rows.' : ''}`
+                  ? `最终入库集号 = 上方「顺序」区每条的 EP 徽标（与本读数 ${epText} 同源）：${effNumbering === 'byTitle' && hasHints ? `按标题绝对集号入库（EP${minHint}–EP${maxHint}），撞已有集则并入备用源` : effNumbering === 'append' ? epMaxInSeason > 0 ? `从该季第 ${epMaxInSeason} 集之后续排，标题集号只决定相对顺序` : '目标季为空，按标题提示起点排' : '按顺序从起始号递推，标题集号只决定相对顺序'}；图片不占集号。`
+                  : `Final stored episode = the EP badge on each row above (same source as this readout ${epText}): ${effNumbering === 'byTitle' && hasHints ? `titles are absolute episode numbers (EP${minHint}–EP${maxHint}); collisions merge as alternate sources` : effNumbering === 'append' ? epMaxInSeason > 0 ? `continue after episode ${epMaxInSeason} of this season; title numbers only set relative order` : 'target season is empty, start from the title hint' : 'sequential from the start number; title numbers only set relative order'}; photos take no number.`
               }
               testId="tg-filter-cache-episode-help"
             />
             <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px]">
               <span className="text-muted" data-testid="tg-filter-cache-episode-mode">
-                {/* BUG-1052：有标题集号时真源是标题本身，不再谎称「追加」。 */}
-                {hasHints
+                {/* BUG-1066：标签必须读实际编号模式，不能因「有标题集号」就谎称按标题。 */}
+                {effNumbering === 'append'
                   ? zh
-                    ? '按标题集号'
-                    : 'By title number'
-                  : effNumbering === 'append'
+                    ? '追加'
+                    : 'Append'
+                  : effNumbering === 'byTitle'
                     ? zh
-                      ? '追加'
-                      : 'Append'
+                      ? '按标题集号'
+                      : 'By title number'
                     : effNumbering === 'custom'
                       ? zh
                         ? '自定义起始号'
@@ -6148,7 +6161,8 @@ function FilterCacheDialog(props: {
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
                 {(
                   [
-                    ['append', zh ? '追加' : 'Append', zh ? '接在该季最新一集之后' : 'Continue after the latest episode'],
+                    ['append', zh ? '追加' : 'Append', zh ? '接在该季最新一集之后；标题集号只用于排序' : 'Continue after the latest episode; title numbers set order only'],
+                    ['byTitle', zh ? '按标题集号' : 'By title number', zh ? '标题集号即绝对落位；撞已有集则并入备用源' : 'Title numbers are absolute; collisions merge as alternate sources'],
                     ['fromStart', zh ? '从 1 起' : 'From 1', zh ? '新一季 / 重发补源，从第 1 集开始' : 'New season / re-release, starting at EP1'],
                     ['custom', zh ? '自定义起始号' : 'Custom start', zh ? '补缺号、跨包拼接' : 'Fill gaps / join packages'],
                   ] as const
@@ -6188,8 +6202,8 @@ function FilterCacheDialog(props: {
                 <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
                   {hasHints
                     ? zh
-                      ? `本批标题带集号（EP${minHint}–EP${maxHint}），按标题集号入库；「追加」不改变这些编号，撞已有集则并入备用源（入库 ${epText}）。`
-                      : `Titles carry episode numbers (EP${minHint}–EP${maxHint}); stored under those numbers. "Append" does not renumber them; collisions merge as alternate sources (stored ${epText}).`
+                      ? `本批标题带集号（EP${minHint}–EP${maxHint}）只用于识别相对顺序；选择「追加」将落 ${epText}${epMaxInSeason > 0 ? `，接在季 ${effSeason} 第 ${epMaxInSeason} 集之后` : '（目标季为空，按标题起点排）'}。要按标题原集号入库请改选「按标题集号」（撞已有集则并入备用源）。`
+                      : `Titles carry episode numbers (EP${minHint}–EP${maxHint}) for relative order only; "Append" stores ${epText}${epMaxInSeason > 0 ? ` after episode ${epMaxInSeason} of season ${effSeason}` : ' from the first title hint (target season is empty)'}. Choose "By title number" to store the absolute hints (collisions merge as alternate sources).`
                     : zh
                       ? `⚠ 标题无集号，将接在季 ${effSeason} 第 ${epMaxInSeason} 集之后（EP${epMaxInSeason +1} 起）；跨批次会持续累加。`
                       : `⚠ No episode numbers in titles; will append after episode ${epMaxInSeason} of season ${effSeason} (from EP${epMaxInSeason + 1}, accumulates across batches).`}

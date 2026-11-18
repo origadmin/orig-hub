@@ -3,11 +3,11 @@
  * 纯函数、无 React / 无 DOM 依赖，供弹窗与验收脚本反向证伪共用。
  *
  * ## BUG-952 旧接口（保留兼容旧任务只读 / 验收脚本）
- * `ingestRowLanding` 三种编号方式的落点：
+ * `ingestRowLanding` 旧接口三种落点（新调用一律走 `buildLandingRows`）：
  * - `append`：接在目标季已有最大集号之后（后端 `episodeCount` + 行序）。
  * - `custom`：从自定义起始号起递推。
- * - `fromStart`：**从标题集号最小提示号 `minHint` 起递推**；
- *   无标题提示时退化为 1。
+ * - `fromStart`：从标题最小提示号 `minHint` 起递推；无提示退化为 1。
+ *   BUG-1066 起 `byTitle` 只在新接口存在，旧接口遇到它按 `fromStart` 兼容处理。
  *
  * ## BUG-1051 新接口：`landingRows`（explicitNumbering 真源）
  * 后端 `explicitNumbering=true` 时以每行的 `episodeNo` 为落位真值，不再自己推断。
@@ -19,7 +19,7 @@
  * - 手改第 k 行 ⇒ 后续未手改行从新值 +1 续，已手改行保留；
  * - 异常（落位 <1 或 (集号,分集) 撞车）⇒ 调方面给「需修正」标记。
  */
-export type IngestNumberingMode = 'append' | 'fromStart' | 'custom'
+export type IngestNumberingMode = 'append' | 'fromStart' | 'custom' | 'byTitle'
 
 export interface IngestRowLandingInput {
   /** 编号方式（与 TgPanel `effNumbering` 同源）。 */
@@ -142,7 +142,15 @@ export function collectHintSlots(seeds: LandingSeed[]): number[] {
   return [...slots].sort((a, b) => a - b)
 }
 
-/** 按种子 + 编号上下文构建全部落位行（图片恒 0、不占集号）。 */
+/**
+ * 按种子 + 编号上下文构建全部落位行（图片恒 0、不占集号）。
+ *
+ * BUG-1066：编号模式互斥，标题集号只在 `byTitle` 下是绝对落位：
+ * - `byTitle`：标题集号 = 最终集号；无集号行接在标题最大号之后；
+ * - `append`：从目标季已有最大集号 +1 续排，标题集号只决定相对顺序 / 区间 / 切分；
+ * - `fromStart` / `custom`：从 1 / 起始号按序递推，同样忽略标题的绝对集号。
+ * 目标季为空时 `append` 没有「已有尾部」可续，退化为标题起点，避免 `13-14` 被压成 `1-2`。
+ */
 export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): LandingRow[] {
   const videos = seeds.filter((s) => s.kind === 'video')
   const hintOf = (s: LandingSeed) => s.hint ?? null
@@ -150,8 +158,10 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
     const h = hintOf(s)
     return h != null && s.hintEnd != null && s.hintEnd > h
   }
-  const hasHints = videos.some((v) => hintOf(v) != null)
-  const maxHint = hasHints ? Math.max(...videos.map((v) => hintOf(v) ?? 0)) : 0
+  const hintSlots = collectHintSlots(videos)
+  const hasHints = hintSlots.length > 0
+  const minHint = hasHints ? hintSlots[0] : 0
+  const maxHint = hasHints ? hintSlots[hintSlots.length - 1] : 0
 
   // 单号同提示分组（多视频同号 ⇒ 切分 episodePart=1..n）；区间另按 (start,end) 分组展开。
   const sameHint = new Map<number, number[]>()
@@ -171,15 +181,58 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
     sameHint.set(h, arr)
   }
 
-  const base =
-    opt.numbering === 'custom'
-      ? Math.max(1, opt.startNo)
-      : hasHints
-        ? maxHint + 1
-        : opt.hasChosenSeries
-          ? opt.epMaxInSeason + 1
+  const byTitle = opt.numbering === 'byTitle'
+  const sequentialBase =
+    opt.numbering === 'append'
+      ? opt.epMaxInSeason > 0
+        ? opt.epMaxInSeason + 1
+        : hasHints
+          ? minHint
           : 1
-  let auto = base
+      : opt.numbering === 'custom'
+        ? Math.max(1, opt.startNo)
+        : 1
+  const byTitleBase = hasHints
+    ? maxHint + 1
+    : opt.hasChosenSeries
+      ? opt.epMaxInSeason + 1
+      : 1
+  let auto = byTitle ? byTitleBase : sequentialBase
+  /** 非 byTitle 模式下：每个「区间 / 同号组 / 单条」只占一个起始档，组内成员共享或顺延。 */
+  const sequentialGroupBase = new Map<string, number>()
+
+  const sequentialSlot = (s: LandingSeed): { no: number; part: number; end: number | null } => {
+    const h = hintOf(s)
+    const rangeKey = isRange(s) ? `r:${h}:${s.hintEnd}` : null
+    const sameKey = !rangeKey && h != null ? `h:${h}` : null
+    const key = rangeKey ?? sameKey ?? `s:${s.messageId}`
+    let groupBase = sequentialGroupBase.get(key)
+    if (groupBase == null) {
+      groupBase = auto
+      sequentialGroupBase.set(key, groupBase)
+      const members = rangeKey ? (rangeGroups.get(`${h}:${s.hintEnd}`) ?? []) : []
+      auto += members.length > 1 ? members.length : 1
+    }
+    let no = groupBase
+    let part = 0
+    let end: number | null = null
+    if (rangeKey) {
+      const members = rangeGroups.get(`${h}:${s.hintEnd}`) ?? []
+      const idx = Math.max(0, members.indexOf(s.messageId))
+      if (members.length > 1) {
+        no = groupBase + idx
+      } else if (h != null && s.hintEnd != null) {
+        // 单视频区间按原跨度平移，避免「13-14」在追加档变成无终点的 EP6。
+        end = groupBase + Math.max(0, s.hintEnd - h)
+      }
+      return { no, part, end }
+    }
+    if (sameKey) {
+      const members = sameHint.get(h!) ?? []
+      if (members.length > 1) part = Math.max(0, members.indexOf(s.messageId)) + 1
+    }
+    return { no, part, end }
+  }
 
   const byMsg = new Map<number, LandingRow>()
   for (const s of seeds) {
@@ -199,7 +252,12 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
     let episodeNo: number
     let episodePart: number
     let hintEnd: number | null = s.hintEnd ?? null
-    if (isRange(s)) {
+    if (!byTitle) {
+      const slot = sequentialSlot(s)
+      episodeNo = slot.no
+      episodePart = slot.part
+      hintEnd = slot.end
+    } else if (isRange(s)) {
       // 第13-14集 + N 视频 ⇒ 依次落 13,14,…；不再切成 13-1/13-2，也不再给每行写 episode_no_end。
       const members = rangeGroups.get(`${hint}:${hintEnd}`) ?? []
       episodeNo = (hint ?? 1) + Math.max(0, members.indexOf(s.messageId))

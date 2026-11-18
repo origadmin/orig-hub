@@ -38,7 +38,9 @@ function check(name, ok, detail) {
 }
 
 const TITLE = '《琼明神女录 黄豆版》第13-14集 连载中 全系列完整版'
-const opt = { numbering: 'fromStart', startNo: 1, epMaxInSeason: 0, hasChosenSeries: false }
+// BUG-1066：BUG-1063 验的是「标题区间 = 绝对落位」，新语义下必须用 byTitle；
+// append/fromStart/custom 只给相对顺序，不能承载这条断言。
+const opt = { numbering: 'byTitle', startNo: 1, epMaxInSeason: 0, hasChosenSeries: false }
 const rangeSeeds = [
   { messageId: 111, kind: 'video', hint: 13, hintEnd: 14 },
   { messageId: 112, kind: 'video', hint: 13, hintEnd: 14 },

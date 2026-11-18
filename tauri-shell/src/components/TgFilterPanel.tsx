@@ -78,7 +78,11 @@ interface Props {
     seriesId?: number
     title: string
     /** BUG-766：编号方案（弹窗编号区三选一），批量对每个单元分别生效 */
-    numbering?: { mode: 'append' | 'fromStart' | 'custom'; startNo?: number; season: number }
+    numbering?: {
+      mode: 'append' | 'byTitle' | 'fromStart' | 'custom'
+      startNo?: number
+      season: number
+    }
     /** BUG-883：入库弹窗选定的批级内容类型；无 UI 的纯 API 调用方缺省 `main` */
     contentType?: ContentType
     /** BUG-965：组级提交顺序（元素 = IngestGroupDesc.key）；缺省 = 原 picked 顺序。 */
@@ -430,8 +434,10 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         const { hint, hintEnd } = parseEpisodeRange(m.caption || m.fileName)
         return { messageId: m.messageId, kind: 'video' as const, hint, hintEnd }
       })
+      // BUG-1066：组内序只展示标题解析出的相对位置；用 byTitle 保留「13-14 ⇒ EP13/EP14」，
+      // 追加偏移由真正入库弹窗的目标季决定，不能在筛选区提前套用。
       const landing = buildLandingRows(seeds, {
-        numbering: 'fromStart',
+        numbering: 'byTitle',
         startNo: 1,
         epMaxInSeason: 0,
         hasChosenSeries: false,
@@ -502,8 +508,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           // 「剧名 → 组 → 消息号」推导，见 BUG-596）。
           seriesHint: choice.title,
           ...(choice.seriesId ? { seriesId: choice.seriesId } : {}),
-          /* ★ BUG-766：编号方案透传（弹窗编号区三选一 + 目标季）。 */
-          numberingMode: choice.numbering?.mode ?? 'append',
+          /* ★ BUG-766 / BUG-1066：UI 四选一互斥；后端 enum 仍三值，byTitle 已写进 landingRows。 */
+          numberingMode:
+            choice.numbering?.mode === 'byTitle'
+              ? 'fromStart'
+              : choice.numbering?.mode ?? 'append',
           numberingStart: choice.numbering?.startNo,
           seasonNo: choice.numbering?.season ?? 1,
           /* BUG-883：与单条 / 相册入库同一个弹窗选定的内容类型，逐单元下发。 */
