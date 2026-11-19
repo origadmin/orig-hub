@@ -333,7 +333,7 @@
 | `docs/design/decisions/episode-internal-ia.md` | media-episode | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/components/media/SeriesDetail.tsx:542-593` 仍是两个裸按钮、无质量信息、无锁定态 —— 与本文 §5.1「改动后」形态完全不符。注：`EpisodeExpanded.tsx:153-196` 同形态，但它是**零 importer 的孤儿代码**，不能作为落地判据） |
 | `docs/design/decisions/episode-source-and-library-ux-2026-09-29.md` | governance | shell | draft | 2026-09-29 | 否 | 无 |
-| `docs/design/decisions/hevc-support-ruling-2026-11-19.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/src/api/media.ts；tauri-shell/src/components/MediaViewer.tsx；tauri-shell/src/components/media/VideoPlayer.tsx |
+| `docs/design/decisions/hevc-support-ruling-2026-11-19.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_bug978_playable_first_frame.cjs；tauri-shell/verify/verify_hevc_direct_capability.cjs |
 | `docs/design/decisions/ingest-pipeline-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/ingest-pipeline-boundary-2026-10-17.md` | tg | engine+shell | draft | 2026-10-17 | 否 | 无（IPB-T01~T14 均未开工） |
 | `docs/design/decisions/ingest-pipeline-redesign-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
@@ -367,6 +367,7 @@
 | `docs/design/specs/daemon-keepalive.md` | ux | shell | implemented | 2026-11-16 | 是 | tauri-shell/src-tauri/src/lib.rs（DaemonState.watchdog_pause_until、spawn_daemon_watchdog、watchdog_should_recover、stop/restart 暂停）；tauri-shell/src/api/useDaemonWatchdog.ts；i18n daemon.autoRestarted |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
 | `docs/design/specs/feature-error-feedback.md` | ux | shell | decided | 2026-11-18 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/shell/MainLayout.tsx、tauri-shell/src/shell/NotificationCenter.tsx、tauri-shell/src/store/notifications.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json |
+| `docs/design/specs/feature-media-sources.md` | media-episode | shell | decided | 2026-11-19 | 否 | tauri-shell/src/lib/mediaSources.ts、tauri-shell/src/components/media/SeriesDetail.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md、tauri-shell/verify/verify_bug1082_1083_sources.cjs |
 | `docs/design/specs/feature-ohc.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 未实现（规格先行）。落点见 docs/standards/ohc-format.md §6 |
 | `docs/design/specs/feature-play-interval-toggle.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback-continuity.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/verify/verify_bug1042_preload_handoff.cjs |

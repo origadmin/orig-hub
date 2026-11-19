@@ -53,6 +53,11 @@
 | `series-play-selected` | 选中集的字节 | 剧集卡 · 选集器之上 | 受体是内容的字节 ⇒ 只在多选态出现；未选任何集时禁用（不隐藏），且只播选中集，不得回退成整部剧集 |
 | `episode-select-check` | 这一集是否进播放序列 | 清单 · 选集行内 | 状态标记（非独立按钮，热区=整行）：16×16、未选中也渲染；图片集/无字节集必须 `data-pickable="0"` 并禁用 |
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
+| `episode-source-recommend` | 本次是否切到画质更优的备用源 | 剧集详情 · 主版本行 L1 | BUG-1082 D1=B：只在候选**严格优于**当前主版本（短边分辨率 > 码率 > 字节）时出现；点击才走 `switchEpisodeSource`，无自动切换 effect，无 `primary_locked` |
+| `episode-source-recommend-flag` | 这一条是否是推荐源（非入口） | 剧集详情 · 展开后的同源子项 | 只标记推荐，不承载动作；与 `episode-source-recommend` 同源派生，推荐消失时同步消失 |
+| `episode-source-group` | 同一 `contentHash` 的一组来源（容器） | 剧集详情 · 来源块 | BUG-1083 D2=A：同 hash 一条组，默认 `data-open=0`；无 hash 按 `item:<itemId>` 独立成组，不混成「未知」大组 |
+| `episode-source-group-toggle` | 这一组是否展开 | 剧集详情 · 组头 | 展开/收起整组；组收起时兼容承载 `episode-source-alt-toggle` 便于既有按 testid 的验收点击，展开后子项恢复自己的 toggle |
+| `episode-source-group-items` | 组内来源列表（容器） | 剧集详情 · 组头下 | 始终在 DOM，收起时 `hidden`；子项 `episode-source-*` testid 逐字不变，保证既有脚本定位不失效 |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
 | `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 五档 `data-state=playable|processing|error|cancelled|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现。BUG-1047 A：投递形态词（可直放/已转码/…）只进 `title` 诊断串 + `data-delivery-state`/`data-transcode-state` 锚点，**不进常驻可见位**（`cached` 与 `raw` 在「有字节即可播」下同义，并列显示=同一事实说两遍）；后端字段缺席则不渲染，前端禁止现拼 |
 | `player-generate-playable-copy` | 播放页「生成可播放副本」手动入口 | 播放器 · 失败态 | BUG-1044 A：播放会话内 ffmpeg 恒 0，解不动的片源不再自动切 compatSrc；本按钮是**唯一**允许起转码的用户显式出口，产物落盘后回放 0 ffmpeg。BUG-1049：仅当 `nativePlayable === false`（后端 `directPlayable=false`）时才下传回调；四条自动兜底路径不得入队，不得常驻误导 |

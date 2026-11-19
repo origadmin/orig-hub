@@ -1,0 +1,145 @@
+---
+status: decided
+topic: media-episode
+module: shell
+date: 2026-11-19
+decided-by: 用户（2026-11-19「使用手动操作方案,请修复.」）
+decided-at: 2026-11-19
+landed-in: tauri-shell/src/lib/mediaSources.ts、tauri-shell/src/components/media/SeriesDetail.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md、tauri-shell/verify/verify_bug1082_1083_sources.cjs
+superseded-by: —
+scope: BUG-1082 推荐切主（手动）+ BUG-1083 同 hash 来源分组折叠；不改后端、不自动改主版本、不迁移存量
+enforced-by: 改来源区渲染 / 画质比较前先对齐本文件 §6 / §8
+ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail-layout-standard.md；docs/standards/ui-entries.md；git-bug BUG-1082(bca5b66) / BUG-1083(a2fd4ed) / BUG-1081
+---
+
+# 媒体来源：推荐切主与同 hash 分组（功能设计书）
+
+## 0. 一屏速查（我要查 X → 去哪）
+
+| 我要查 | 看这里 |
+|---|---|
+| 为什么不自动选主 | §1 边界 + §8 D1=B |
+| 推荐规则是什么、为什么点才生效 | §6.1 `recommendPrimaryItemId` + §8 |
+| 同 hash 怎么折叠、子项 testid 会不会变 | §6.2 + §8 D2=A |
+| 怎么验没回退 | §9 + `verify_bug1082_1083_sources.cjs --teeth` |
+
+## 1. 功能定位与边界
+
+- **做什么**：在剧集详情来源区给出「推荐切主」建议（用户手动点才切换）；把同一 `contentHash` 的备用源收进一个默认折叠的组，视觉上「一个视频一个条目」。
+- **明确不做**：
+  - 不自动改 `media_episode.item_id`，不加 `primary_locked` 列，不做存量迁移（用户选手动方案）。
+  - 不改 `attach_episode_source` / `switch_episode_source` 后端事务。
+  - 不移除或改名任何既有 `episode-source-*` 子项 testid。
+  - 不动 BUG-1081 已修的 `episode-source-relation` 三态口径。
+
+## 2. 入口与导航
+
+| 入口 | 位置 | 行为 |
+|---|---|---|
+| `episode-source-recommend` | 主版本行信息行 | 点一次才把主版本切到推荐源；无更优源时不渲染 |
+| `episode-source-recommend-flag` | 展开后的备用源行 | 只标记「这条是推荐」，不承载动作 |
+| `episode-source-group` / `episode-source-group-toggle` | 备用源组头 | 默认收起；点开才列同源各路径 |
+
+## 3. 用户流程
+
+1. 打开剧集详情 → 选中一集 → 来源区主版本行常驻。
+2. 若存在画质更优的备用源，主版本行显示「推荐切主」；不点则主版本不变。
+3. 用户点「推荐切主」→ 走既有 `switchEpisodeSource` 手动切换 → 详情重取，推荐标记随之消失或重算。
+4. 备用源按 `contentHash` 分组；同组默认收起，展开后才看到每条路径与「切为主版本 / 移到指定集 / 摘除 / 跳转」动作。
+5. 用户展开主版本详情时，顺带展开所有来源组（保持既有「展开看细节」验收路径可用）。
+
+## 4. 动作与按钮清单
+
+| 按钮 | 位置 | 可见条件 | 去向 |
+|---|---|---|---|
+| `episode-source-recommend` | 主版本行 L1 | 有严格更优源 | `switchSource(cur, recommendedItemId)` |
+| `episode-source-group-toggle` | 组头 | 组已展开 | 收起该组 |
+| `episode-source-alt-toggle`（兼容） | 组头（收起态） / 子项（展开态） | 有备用源 | 展开组 / 展开该条详情 |
+| 既有 `episode-source-switch` / `-detach` / `-move` | 子项展开态 | 同既有 | 不变 |
+
+## 5. 展示说明
+
+- 主版本行保持既有三段结构；只在信息行多一颗「推荐切主」按钮（有推荐才出现）。
+- 备用源区由「逐条平铺」改为「组头 + 组内列表」：
+  - 组头显示短 hash（无 hash 显示「hash 未计算」）+ `{n} 个来源` + 展开/收起。
+  - 组内 `<ul>` 始终在 DOM 中，收起态用 `hidden` 隐藏，子项 testid 不变。
+  - 未算 hash 的源按 `item:<itemId>` 独立成组，不合并到「未知」大组。
+- 错误/空态：无备用源时不渲染分组区；推荐为空时不渲染推荐按钮。
+
+## 6. 组件排布与前端逻辑
+
+### 6.1 画质推荐（纯函数）
+
+- 单一实现：`lib/mediaSources.ts::recommendPrimaryItemId(sources, currentItemId)`。
+- 排序键严格按用户裁定：**短边分辨率 → 码率 kbps → 字节数**，缺失按 0；
+  三项全等时不推荐（避免无意义切换）；候选必须**严格优于**当前主版本才返回其 `itemId`，否则返回 `null`。
+- 短边定义复用 `sourceQualityText`：`min(width,height)`，竖屏不虚报 1920p。
+- 无 `useEffect` 自动调用 `switchSource`；推荐只在用户点击时触发（D1=B 硬判据）。
+
+### 6.2 来源分组
+
+- 分组键：`contentHash ? 'hash:'+hash : 'item:'+itemId`。
+- `openSourceGroups: Record<string,boolean>` 本地 state，默认全部 `false`；换集时重置。
+- 主版本 `episode-source-toggle` 展开时把所有组置为 `true`（兼容既有「展开看细节」路径）。
+- 子项 `<li>` 的 `altSourceTestId(SRC_TID.*)` / `episode-source-alt-toggle` / `-switch` / `-detach` / `-move` / `-actions` 一律逐字保留。
+
+### 6.3 共享画质摘要
+
+- `sourceQualityText` 与推荐排序共用同一个短边函数，避免「显示 1080p、排序却按 height=1920」的口径漂移。
+
+## 7. 展示内容与字段
+
+| 字段 | 来源 | 用途 |
+|---|---|---|
+| `contentHash` | `EpisodeSourceRef.contentHash` | 分组键 + 指纹 |
+| `width/height` | `EpisodeSourceRef` | 推荐第一优先级（短边） |
+| `bitrateKbps` | `EpisodeSourceRef` | 推荐第二优先级 |
+| `size` | `EpisodeSourceRef` | 推荐第三优先级 |
+| `itemId` | `EpisodeSourceRef` | 推荐切换目标 / 无 hash 分组键 |
+
+i18n 新增 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommendHint` / `.groupCount` / `.groupExpand` / `.groupCollapse`，双语齐备。
+
+## 8. 状态定义（D1 / D2 硬判据）
+
+| 代号 | 结论 | 判据 |
+|---|---|---|
+| **D1=B** | 只推荐、不自动改 | 无自动 `switchSource` effect；无 `primary_locked`；点推荐按钮才切换 |
+| **D2=A** | 同 hash 分组、默认收起 | 分组区 `data-open=0`；组内 `<ul hidden>`；子项 testid 不变 |
+
+## 9. 接口请求
+
+无新增端点；复用 `switchEpisodeSource(episodeId, itemId)` 与 `applyChange` 刷新链。
+
+## 10. 刷新频率
+
+无轮询。分组/推荐均在详情数据变化时 `useMemo` 派生；格式探测沿用 BUG-981 既有并发 3 的有界预热，不因本改动增频。
+
+## 11. 后端逻辑
+
+不适用（本轮零后端改动、零迁移）。
+
+## 12. 原型与视觉稿
+
+- 旧：主版本框 + N 个同边框备用 `<li>` 平铺。
+- 新：主版本框（多一颗推荐按钮）+ 一个或多个组头；组内条目缩进且默认隐藏。
+
+## 13. 验收判据（反向证伪必须 FAIL + exit 1）
+
+1. 常态 `node tauri-shell/verify/verify_bug1082_1083_sources.cjs` 全绿。
+2. `--teeth`：①删推荐按钮；②推荐改自动 effect；③改回逐条平铺；④组默认展开；⑤子项 testid 改名 —— 每组必须判红。
+3. 回归：`npx tsc --noEmit`、`check-i18n-keys.py`、`check_ui_entries.py`、`check-docs.py --changed-only`、来源相关既有静态脚本不回退。
+4. 用户 dev/bin 验收：同 hash 两来源只显示一个组；展开可见两条路径且动作可用；有更优源时出现推荐按钮，不点主版本不变，点后切换。
+
+## 14. 已知缺口与冲突
+
+| 项 | 状态 |
+|---|---|
+| BUG-1081 关系三态 | 保留，`episode-source-relation` 不改 |
+| BUG-671/593/664 折叠态动作约束 | 保持：子项动作仍只在子项展开态出现 |
+| 沙箱不能跑 WebView2 GUI | 真机终验交用户双击 bin |
+
+## 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| `M1` | 旧结论：推荐 A（自动选主 + 锁定）→ 新结论：D1=B 手动推荐切主、D2=A 同 hash 分组折叠 → 为什么：用户指定手动方案 | git-bug BUG-1082/1083「方案确认（2026-11-19 用户拍板）」；本文件 §6 / §8 | 「使用手动操作方案,请修复.」 |

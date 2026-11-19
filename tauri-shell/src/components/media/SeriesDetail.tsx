@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../../store/useStore'
 import type { NotificationAction } from '../../store/notifications'
 import {
@@ -312,6 +312,7 @@ import {
   detachEpisodeSource,
   moveEpisode,
   seriesKindLabelKey,
+  type EpisodeSourceRef,
 } from '../../api/media'
 import { daemonBase } from '../../api/daemon'
 import {
@@ -321,6 +322,7 @@ import {
   hasMediaBytes,
   parseSourceRef,
   recacheFromSource,
+  recommendPrimaryItemId,
   sourceLabelKey,
   sourceMessageUrl,
   sourceQualityText,
@@ -992,7 +994,45 @@ export function SeriesDetail(props: {
    * —— 同一个来源同一句话出现两次，一条给「切为主版本」（本来就已是主版本），
    * 一条给「摘除」（把正在播的来源摘掉）。用户报的「来源浏览」问题就是这个重复。
    */
-  const altSources = (cur?.sources ?? []).filter((s) => s.itemId !== cur?.itemId)
+  const altSources = useMemo(
+    () => (cur?.sources ?? []).filter((s) => s.itemId !== cur?.itemId),
+    [cur],
+  )
+
+  /**
+   * BUG-1082 D1=B：只派生「谁更优」的建议，绝不自动切主。
+   * 点主版本行的「推荐切主」按钮才调用 `switchSource`（见下方渲染）。
+   */
+  const recommendedSourceItemId = useMemo(
+    () => (cur ? recommendPrimaryItemId(cur.sources ?? [], cur.itemId) : null),
+    [cur],
+  )
+
+  /**
+   * BUG-1083 D2=A：同 contentHash 收进一组；未算 hash 的按 itemId 独立成组，
+   * 不把「不知道是不是同一份」硬并成一组。
+   */
+  const sourceGroups = useMemo<
+    { key: string; hash: string | null; items: EpisodeSourceRef[] }[]
+  >(() => {
+    const m = new Map<string, { key: string; hash: string | null; items: EpisodeSourceRef[] }>()
+    for (const s of altSources) {
+      const hash = s.contentHash || null
+      const key = hash ? `hash:${hash}` : `item:${s.itemId}`
+      const g = m.get(key) ?? { key, hash, items: [] }
+      g.items.push(s)
+      m.set(key, g)
+    }
+    return [...m.values()]
+  }, [altSources])
+  const [openSourceGroups, setOpenSourceGroups] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    setOpenSourceGroups({})
+  }, [cur?.itemId])
+  const toggleSourceGroup = (key: string) =>
+    setOpenSourceGroups((m) => ({ ...m, [key]: !m[key] }))
+  const expandAllSourceGroups = () =>
+    setOpenSourceGroups(Object.fromEntries(sourceGroups.map((g) => [g.key, true])))
 
   // BUG-573：来源行的**容器/编码**（HEVC/H.264、MP4/Matroska…）。分辨率/码率/大小/
   // 时长已由 BUG-113 的 `EpisodeSourceRef` 下发（`sourceQualityText` 渲染），但这两项
@@ -4282,6 +4322,18 @@ export function SeriesDetail(props: {
                         {formatPrefix(cur.itemId) + sourceQualityText(cur)}
                       </span>
                     ) : null}
+                    {/* BUG-1082 D1=B：只给建议，不自动改。没有严格更优源时不渲染。 */}
+                    {recommendedSourceItemId !== null ? (
+                      <button
+                        type="button"
+                        onClick={() => switchSource(cur, recommendedSourceItemId)}
+                        className="shrink-0 rounded border border-amber-500/60 px-1.5 py-0.5 text-[10px] text-amber-500 hover:bg-amber-500/10"
+                        title={t('media.source.recommendHint')}
+                        data-testid="episode-source-recommend"
+                      >
+                        {t('media.source.recommend')}
+                      </button>
+                    ) : null}
                     {/* 坐标段（BUG-265 / BUG-611）：来源词 + ref 常显在信息行；
                         跳转**动作**在第三行，两者互不替代。 */}
                     <span
@@ -4312,7 +4364,13 @@ export function SeriesDetail(props: {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPrimarySourceOpen((v) => !v)}
+                        onClick={() => {
+                          const next = !primarySourceOpen
+                          setPrimarySourceOpen(next)
+                          // BUG-1083：用户主动展开主版本详情 = 想看细节，顺带展开所有同源组；
+                          // 组默认仍是收起，兼容既有「点 toggle 后应看到切主/摘除」的验收路径。
+                          if (next) expandAllSourceGroups()
+                        }}
                         aria-expanded={primarySourceOpen}
                         className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                         data-testid="episode-source-toggle"
@@ -4391,153 +4449,204 @@ export function SeriesDetail(props: {
                       : t('media.source.relationDiff')}
                   </p>
                 ) : null}
-                {altSources.length > 0 ? (
-                  <ul className="flex flex-col gap-1">
-                    {altSources.map((s) => {
-                      const sTgUrl = sourceMessageUrl(s.source, s.ref)
-                      const sTgAt = parseSourceRef(s.ref, s.source)
-                      const open = altSourceOpen[s.itemId] === true
-                      const q = formatPrefix(s.itemId) + sourceQualityText(s)
+                {sourceGroups.length > 0 ? (
+                  <div className="flex flex-col gap-1">
+                    {sourceGroups.map((g) => {
+                      const open = openSourceGroups[g.key] === true
+                      const groupLabel = g.hash
+                        ? sourceFingerprint({ contentHash: g.hash })
+                        : t('media.source.fingerprintUnknown')
                       return (
-                        <li
-                          key={s.itemId}
-                          className="flex flex-col gap-1 rounded border border-border-subtle/70 px-2 py-1"
-                          data-item-id={s.itemId}
+                        <div
+                          key={g.key}
+                          className="flex flex-col rounded border border-border-subtle/60"
+                          data-testid="episode-source-group"
+                          data-hash={g.hash ?? ''}
                           data-open={open ? '1' : '0'}
                         >
-                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                          <div className="flex min-w-0 items-center gap-x-2 px-2 py-1 text-[10px] text-muted">
                             <span
-                              className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
-                              title={fingerprintText(s, t)}
-                              data-testid={altSourceTestId(SRC_TID.fingerprint)}
+                              className="min-w-0 flex-1 truncate font-mono"
+                              title={groupLabel}
                             >
-                              {fingerprintText(s, t)}
+                              {groupLabel}
                             </span>
-                            {q ? (
-                              <span
-                                className="shrink-0 text-[10px] text-muted"
-                                title={q}
-                                data-testid={altSourceTestId(SRC_TID.quality)}
-                              >
-                                {q}
-                              </span>
-                            ) : null}
-                            {/* 坐标常显（与主版本同口径，BUG-265）：备用源尤其需要 ——
-                                「这条是从哪来的」正是决定切不切主的依据。 */}
-                            <span
-                              className="max-w-[42%] shrink-0 truncate text-[10px] text-muted"
-                              title={originLabelOf(s)}
-                              data-testid={altSourceTestId(SRC_TID.origin)}
+                            <span className="shrink-0">
+                              {t('media.source.groupCount', { n: g.items.length })}
+                            </span>
+                            {/* 收起态用既有 `episode-source-alt-toggle` 兼容按 testid 点击的验收脚本；
+                                展开后该 testid 归还子项，组头改用 group-toggle。 */}
+                            <button
+                              type="button"
+                              onClick={() => toggleSourceGroup(g.key)}
+                              aria-expanded={open}
+                              className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                              data-testid={open ? 'episode-source-group-toggle' : 'episode-source-alt-toggle'}
                             >
-                              {originLabelOf(s)}
-                            </span>
-                            <span className="ml-auto flex shrink-0 items-center gap-1">
-                              {props.onPreviewSource ? (
-                                <button
-                                  type="button"
-                                  onClick={() => props.onPreviewSource?.(s.itemId)}
-                                  className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                  data-testid="episode-source-preview-alt"
-                                >
-                                  {t('media.episode.previewSource')}
-                                </button>
-                              ) : null}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setAltSourceOpen((m) => ({ ...m, [s.itemId]: !open }))
-                                }
-                                aria-expanded={open}
-                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                data-testid="episode-source-alt-toggle"
-                              >
-                                {open
-                                  ? t('media.series.descShowLess')
-                                  : t('media.series.descShowMore')}
-                              </button>
-                            </span>
+                              {open ? t('media.source.groupCollapse') : t('media.source.groupExpand')}
+                            </button>
                           </div>
-                          {open ? (
-                            <div className="flex items-center gap-2 text-[10px] text-muted">
-                              <span
-                                className="min-w-0 flex-1 truncate font-mono"
-                                title={s.filePath || t('media.source.pathUnknown')}
-                                data-testid={altSourceTestId(SRC_TID.path)}
-                              >
-                                {s.filePath || t('media.source.pathUnknown')}
-                              </span>
-                              <span className="shrink-0 truncate" data-testid={altSourceTestId(SRC_TID.originDetail)}>
-                                {sourceOriginText(s, t)}
-                              </span>
-                            </div>
-                          ) : null}
-                          {/* 第三行 = 管理动作 + 跳转动作（同一行，按功能从「变更」到「查看」排列）。
-                              BUG-675（用户 2026-11-02：「第三栏所有功能都在展开中，这是强制要求的」）：
-                              整行**必须在展开态才渲染**。原实现只给两颗跳转钮加了 `open &&`，
-                              「切为主版本 / 移除」无条件常驻 ⇒ 折叠态下备用源仍挂着 4 颗按钮，
-                              与主版本行的「折叠只留 L1 信息 + 预览/展开」变成同一个界面里的两套规矩。
-                              BUG-664 C4 的原话就是「备用源行同一规则」，别再按按钮逐个加条件。 */}
-                          {open ? (
-                            <div
-                              className="flex flex-wrap items-center gap-1"
-                              data-testid="episode-source-alt-actions"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => switchSource(cur, s.itemId)}
-                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                data-testid="episode-source-switch"
-                              >
-                                {t('media.episode.switchPrimary')}
-                              </button>
-                              {/* BUG-771 替换：源级「移到指定集」。多源剧集里挂错集的备用源
-                                  （如 EP7 的次源其实是 EP3 的内容）一步归位，不再绕「拆出→合并→改号」。 */}
-                              <button
-                                type="button"
-                                onClick={() => openMove([s.itemId])}
-                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                title={t('media.series.moveSlotHint')}
-                                data-testid="episode-source-move"
-                              >
-                                {t('media.episode.moveToSlot')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => detachSource(cur.id, s.itemId)}
-                                className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
-                                data-testid="episode-source-detach"
-                              >
-                                {t('media.episode.detachSource')}
-                              </button>
-                              {sTgAt && props.onViewInTg ? (
-                                <button
-                                  type="button"
-                                  onClick={() => props.onViewInTg?.(sTgAt)}
-                                  className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                  title={t('media.viewInTg')}
-                                  data-testid={altSourceTestId(SRC_TID.jumpTg)}
+                          <ul
+                            className={open ? 'flex flex-col gap-1 p-1' : 'hidden'}
+                            data-testid="episode-source-group-items"
+                          >
+                            {g.items.map((s) => {
+                              const sTgUrl = sourceMessageUrl(s.source, s.ref)
+                              const sTgAt = parseSourceRef(s.ref, s.source)
+                              const open = altSourceOpen[s.itemId] === true
+                              const q = formatPrefix(s.itemId) + sourceQualityText(s)
+                              return (
+                                <li
+                                  key={s.itemId}
+                                  className="flex flex-col gap-1 rounded border border-border-subtle/70 px-2 py-1"
+                                  data-item-id={s.itemId}
+                                  data-open={open ? '1' : '0'}
                                 >
-                                  {t('media.viewInTg')}
-                                </button>
-                              ) : null}
-                              {sTgUrl ? (
-                                <a
-                                  href={sTgUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
-                                  title={sTgUrl}
-                                  data-testid={altSourceTestId(SRC_TID.viewTg)}
-                                >
-                                  {t('media.episode.openInBrowser')}
-                                </a>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </li>
+                                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                                    <span
+                                      className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
+                                      title={fingerprintText(s, t)}
+                                      data-testid={altSourceTestId(SRC_TID.fingerprint)}
+                                    >
+                                      {fingerprintText(s, t)}
+                                    </span>
+                                    {q ? (
+                                      <span
+                                        className="shrink-0 text-[10px] text-muted"
+                                        title={q}
+                                        data-testid={altSourceTestId(SRC_TID.quality)}
+                                      >
+                                        {q}
+                                      </span>
+                                    ) : null}
+                                    {s.itemId === recommendedSourceItemId ? (
+                                      <span
+                                        className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] text-amber-500"
+                                        data-testid="episode-source-recommend-flag"
+                                      >
+                                        {t('media.source.recommendFlag')}
+                                      </span>
+                                    ) : null}
+                                    {/* 坐标常显（与主版本同口径，BUG-265）：备用源尤其需要 ——
+                                        「这条是从哪来的」正是决定切不切主的依据。 */}
+                                    <span
+                                      className="max-w-[42%] shrink-0 truncate text-[10px] text-muted"
+                                      title={originLabelOf(s)}
+                                      data-testid={altSourceTestId(SRC_TID.origin)}
+                                    >
+                                      {originLabelOf(s)}
+                                    </span>
+                                    <span className="ml-auto flex shrink-0 items-center gap-1">
+                                      {props.onPreviewSource ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => props.onPreviewSource?.(s.itemId)}
+                                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                          data-testid="episode-source-preview-alt"
+                                        >
+                                          {t('media.episode.previewSource')}
+                                        </button>
+                                      ) : null}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setAltSourceOpen((m) => ({ ...m, [s.itemId]: !open }))
+                                        }
+                                        aria-expanded={open}
+                                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                        data-testid="episode-source-alt-toggle"
+                                      >
+                                        {open
+                                          ? t('media.series.descShowLess')
+                                          : t('media.series.descShowMore')}
+                                      </button>
+                                    </span>
+                                  </div>
+                                  {open ? (
+                                    <div className="flex items-center gap-2 text-[10px] text-muted">
+                                      <span
+                                        className="min-w-0 flex-1 truncate font-mono"
+                                        title={s.filePath || t('media.source.pathUnknown')}
+                                        data-testid={altSourceTestId(SRC_TID.path)}
+                                      >
+                                        {s.filePath || t('media.source.pathUnknown')}
+                                      </span>
+                                      <span className="shrink-0 truncate" data-testid={altSourceTestId(SRC_TID.originDetail)}>
+                                        {sourceOriginText(s, t)}
+                                      </span>
+                                    </div>
+                                  ) : null}
+                                  {/* 第三行 = 管理动作 + 跳转动作（同一行，按功能从「变更」到「查看」排列）。
+                                      BUG-675（用户 2026-11-02：「第三栏所有功能都在展开中，这是强制要求的」）：
+                                      整行**必须在展开态才渲染**。原实现只给两颗跳转钮加了 `open &&`，
+                                      「切为主版本 / 移除」无条件常驻 ⇒ 折叠态下备用源仍挂着 4 颗按钮，
+                                      与主版本行的「折叠只留 L1 信息 + 预览/展开」变成同一个界面里的两套规矩。
+                                      BUG-664 C4 的原话就是「备用源行同一规则」，别再按按钮逐个加条件。 */}
+                                  {open ? (
+                                    <div
+                                      className="flex flex-wrap items-center gap-1"
+                                      data-testid="episode-source-alt-actions"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => switchSource(cur, s.itemId)}
+                                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                        data-testid="episode-source-switch"
+                                      >
+                                        {t('media.episode.switchPrimary')}
+                                      </button>
+                                      {/* BUG-771 替换：源级「移到指定集」。多源剧集里挂错集的备用源
+                                          （如 EP7 的次源其实是 EP3 的内容）一步归位，不再绕「拆出→合并→改号」。 */}
+                                      <button
+                                        type="button"
+                                        onClick={() => openMove([s.itemId])}
+                                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                        title={t('media.series.moveSlotHint')}
+                                        data-testid="episode-source-move"
+                                      >
+                                        {t('media.episode.moveToSlot')}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => detachSource(cur.id, s.itemId)}
+                                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-destructive hover:bg-destructive/10"
+                                        data-testid="episode-source-detach"
+                                      >
+                                        {t('media.episode.detachSource')}
+                                      </button>
+                                      {sTgAt && props.onViewInTg ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => props.onViewInTg?.(sTgAt)}
+                                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                          title={t('media.viewInTg')}
+                                          data-testid={altSourceTestId(SRC_TID.jumpTg)}
+                                        >
+                                          {t('media.viewInTg')}
+                                        </button>
+                                      ) : null}
+                                      {sTgUrl ? (
+                                        <a
+                                          href={sTgUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2"
+                                          title={sTgUrl}
+                                          data-testid={altSourceTestId(SRC_TID.viewTg)}
+                                        >
+                                          {t('media.episode.openInBrowser')}
+                                        </a>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        </div>
                       )
                     })}
-                  </ul>
+                  </div>
                 ) : null}
                 {/* BUG-113 缺口 5：挂载候选面板。inline 展开（不叠浮层）——
                     它属于「来源」区块，与来源行同层阅读；浮层会盖住它解释的对象。 */}

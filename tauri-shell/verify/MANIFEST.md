@@ -6,6 +6,7 @@
 | 脚本 | 域 | 档位 |
 |---|---|---|
 | smoke.cjs | 通用（三端口+文件域渲染+统一快照） | S1 |
+| verify_bug1082_1083_sources.cjs | media/series（BUG-1082/1083 手动方案：D1=B 只给「推荐切主」不自动改、零后端迁移；D2=A 同 `contentHash` 来源分组默认收起且子项 testid 不变。静态 C1–C8 核画质真源 `recommendPrimaryItemId` 短边>码率>字节、无自动 switch effect、分组键/hidden 契约、ui-entries/i18n/规格台账；`--teeth` 8 组变异各必判红） | S2 |
 | verify_bug1062_config_no_storm.cjs | shell/config（BUG-1062 /api/config 请求风暴：网络失败时 request() catch 每失败都触发端口自愈，旧实现拿 config 做 5 端口探活 ⇒ 实测 25 次/60s，打穿 BUG-985「稳态零 config」。静态 S1–S4 核广撒网只用 /health、config 只在 health 通过分支发一次（BUG-616 僵尸判据保留）、自愈仍触发、去重契约未坏；`--teeth` 去 health 前置 / 删 config 确认 ⇒ S1/S2 必红；常态 5/5、teeth 7/7） | S2 |
 | verify_bug1061_favorite_sync.cjs | media/series（BUG-1061 收藏点击没有反应：SeriesCard.toggleFav 只翻本地 fav + PATCH，不回填父级 series，收藏 TAB 按 `series[].favorite` 过滤 ⇒ 星亮了但收藏页找不到。静态 S1–S4 核成功分支上报 onFavoriteChange、失败回滚保留、调用点 setSeries 回填 + 作废缓存、过滤真源不变；`--teeth` 删上报 / 删父级回填 ⇒ S1/S3 必红；常态 4/4、teeth 6/6） | S2 |
 | verify_bug1063_range_landing.cjs | tg/ingest（BUG-1063 区间标题回归：组内序 EP14 EP14 / 底部 EP14–EP14。纯模块 P1/L1–L4 核 `parseEpisodeRange` 起点 13、终点 14，两视频展开 13/14 不切 13-1/13-2，单视频保留 episode_no_end；静态 S1–S4 核 parseEpisodeHint 委托共享解析器、min/max 由 collectHintSlots 派生、TgFilterPanel 组内序读 buildLandingRows、图片选择器已删；`--teeth` 旧四正则取尾 + 旧切分必须判红；常态 9/9） | S2 |

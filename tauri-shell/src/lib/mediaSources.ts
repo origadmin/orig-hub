@@ -385,6 +385,17 @@ export function sourceMessageUrl(source?: string | null, ref?: string | null): s
  * 一条竖屏短视频会显示成「1920p」，看着比横屏 1080p 还高级 —— 档位就骗人了。
  * 短边是两种画幅下同义的「清晰度档」，也是片源命名（1080p/720p）的本义。
  */
+/** 画质短边：横屏取 height、竖屏取 width，避免竖屏短视频被报成 1920p。 */
+export function sourceShortEdge(s: {
+  width?: number | null
+  height?: number | null
+}): number {
+  if (s.width && s.height && s.width > 0 && s.height > 0) {
+    return Math.min(s.width, s.height)
+  }
+  return s.height && s.height > 0 ? s.height : 0
+}
+
 export function sourceQualityText(s: {
   width?: number | null
   height?: number | null
@@ -393,12 +404,7 @@ export function sourceQualityText(s: {
   duration?: number | null
 }): string {
   const parts: string[] = []
-  const shortEdge =
-    s.width && s.height && s.width > 0 && s.height > 0
-      ? Math.min(s.width, s.height)
-      : s.height && s.height > 0
-        ? s.height
-        : 0
+  const shortEdge = sourceShortEdge(s)
   if (shortEdge > 0) parts.push(`${shortEdge}p`)
   if (s.bitrateKbps && s.bitrateKbps > 0) {
     parts.push(
@@ -412,6 +418,44 @@ export function sourceQualityText(s: {
   // 而指纹又重复了分辨率/码率/大小，导致同一行同一属性出现两次）。
   if (s.duration && s.duration > 0) parts.push(fmtDuration(s.duration))
   return parts.join(' · ')
+}
+
+/**
+ * BUG-1082 D1=B：**只推荐、不自动切主**。
+ *
+ * 排序严格按用户裁定：短边分辨率 > 码率(kbps) > 字节数；缺失按 0。
+ * 三项全等 ⇒ 不推荐（避免无意义切换）；候选必须严格优于当前主版本才返回 itemId。
+ * 这里不写任何 store / 后端调用，调用方必须显式响应用户点击才切换。
+ */
+export function recommendPrimaryItemId<T extends {
+  itemId: number
+  width?: number | null
+  height?: number | null
+  bitrateKbps?: number | null
+  size?: number | null
+}>(sources: readonly T[], currentItemId: number): number | null {
+  const rank = (s: T): [number, number, number] => [
+    sourceShortEdge(s),
+    s.bitrateKbps && s.bitrateKbps > 0 ? s.bitrateKbps : 0,
+    s.size && s.size > 0 ? s.size : 0,
+  ]
+  const better = (a: T, b: T): boolean => {
+    const ar = rank(a)
+    const br = rank(b)
+    for (let i = 0; i < ar.length; i += 1) {
+      if (ar[i] > br[i]) return true
+      if (ar[i] < br[i]) return false
+    }
+    return false
+  }
+  const current = sources.find((s) => s.itemId === currentItemId)
+  if (!current) return null
+  let best: T | null = null
+  for (const s of sources) {
+    if (s.itemId === currentItemId) continue
+    if (better(s, current) && (best === null || better(s, best))) best = s
+  }
+  return best ? best.itemId : null
 }
 
 export { coverFit, fmtDate, fmtDuration, fmtSize, hasMediaBytes, isRawFileName }
