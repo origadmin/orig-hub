@@ -37,6 +37,7 @@ import {
   isPluginView,
   isSeriesMode,
   pluginIdOf,
+  pluginViewOf,
   type NavState,
   type PanelMode,
   type SidebarCounts,
@@ -545,6 +546,7 @@ export function MainLayout() {
                 section={nav.section}
                 onSectionChange={(s) => setNav((prev) => navigate(prev, 'settings', { section: s }))}
                 onOpenShare={() => setNav((prev) => navigate(prev, 'share'))}
+                onOpenPlugin={(id) => setNav((prev) => navigate(prev, pluginViewOf(id)))}
               />
             ) : view === 'tg' ? (
               <ErrorBoundary>

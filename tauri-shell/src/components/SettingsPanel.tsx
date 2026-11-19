@@ -14,7 +14,9 @@ import { ShareSettings } from './ShareSettings'
 import {
   getConfig,
   getConfigDefaults,
+  getPluginCatalog,
   installPlugin,
+  installPluginFromUrl,
   listInterfaces,
   saveClassifyConfig,
   saveCorsOrigins,
@@ -24,6 +26,7 @@ import {
   uninstallPlugin,
   verifyProxy,
   type DaemonPlugin,
+  type PluginCatalogItem,
   type ProxyApplyResult,
   type ProxyChannelMode,
   type ProxyConfig,
@@ -517,6 +520,7 @@ export function SettingsPanel({
   section,
   onSectionChange,
   onOpenShare,
+  onOpenPlugin,
 }: {
   /** 当前分区锚点（单一真源在 MainLayout 的 `nav.section`） */
   section?: SettingsSection
@@ -524,6 +528,8 @@ export function SettingsPanel({
   onSectionChange?: (s: SettingsSection) => void
   /** BUG-1038：设置·共享「打开共享设置」跳到共享域 */
   onOpenShare?: () => void
+  /** 插件装上即可用：从设置页跳到 `plugin:<id>` 浏览页 */
+  onOpenPlugin?: (id: string) => void
 } = {}) {
   const { t, language, setLanguage, supported } = useTranslation()
   const settings = useStore((s) => s.settings)
@@ -870,6 +876,10 @@ export function SettingsPanel({
   const [registryError, setRegistryError] = useState<string | null>(null)
   const [localImportBusy, setLocalImportBusy] = useState(false)
   const [localImportErr, setLocalImportErr] = useState<string | null>(null)
+  // 可安装插件目录（hub 管理列表 → 官方 Release 直链，点击即装）。
+  const [catalog, setCatalog] = useState<PluginCatalogItem[]>([])
+  const [catalogBusy, setCatalogBusy] = useState<string | null>(null)
+  const [catalogErr, setCatalogErr] = useState<string | null>(null)
   // BUG-579（ELT-T06）：/api/tools 组件设置快照 + 文本输入草稿（null = 未编辑，
   // 提交时机 = blur / Enter —— 逐键 PUT 会在探测往返期间把输入框打回旧值）。
   const [tgTools, setTgTools] = useState<TgTools | null>(null)
@@ -944,6 +954,33 @@ export function SettingsPanel({
     void refreshTgState()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 可安装插件目录：插件设置区打开时拉一次。安装成功后由 daemon 的 config 事件
+  // 触发上方 getConfig 重读（registryPlugins 更新），这里也顺手重拉以刷新 installed 位。
+  const loadCatalog = useCallback(() => {
+    getPluginCatalog()
+      .then((r) => setCatalog(r.items ?? []))
+      .catch((e) => setCatalogErr(e instanceof Error ? e.message : String(e)))
+  }, [])
+  useEffect(() => {
+    loadCatalog()
+  }, [loadCatalog])
+
+  const installFromCatalog = useCallback(
+    async (item: PluginCatalogItem) => {
+      setCatalogBusy(item.id)
+      setCatalogErr(null)
+      try {
+        await installPluginFromUrl(item.url)
+        loadCatalog()
+      } catch (e) {
+        setCatalogErr(`${item.label}: ${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setCatalogBusy(null)
+      }
+    },
+    [loadCatalog],
+  )
 
   // BUG-579（ELT-T06）：插件管理页打开时拉一次 /api/tools（设置 + 探测 + 生效配置）。
   // 每次进页都现拉——「此刻如实」优先于缓存；保存后由 patch 回调直接用响应体回填。
@@ -2117,15 +2154,28 @@ export function SettingsPanel({
                             </p>
                           ) : null}
                         </div>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="shrink-0 text-danger"
-                          onClick={() => void uninstallLocalPlugin(p.id)}
-                          data-testid={`uninstall-local-plugin-${p.id}`}
-                        >
-                          {t('plugins.uninstall')}
-                        </Button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {/* 插件装上即可用：带 ui 或 service 的已启用插件给「打开」入口 */}
+                          {p.enabled && (p.ui || p.hasService) && onOpenPlugin ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => onOpenPlugin(p.id)}
+                              data-testid={`open-local-plugin-${p.id}`}
+                            >
+                              {t('plugins.open')}
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="text-danger"
+                            onClick={() => void uninstallLocalPlugin(p.id)}
+                            data-testid={`uninstall-local-plugin-${p.id}`}
+                          >
+                            {t('plugins.uninstall')}
+                          </Button>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -2144,6 +2194,47 @@ export function SettingsPanel({
                     </p>
                   </div>
                 )}
+
+                {/* 可安装插件目录（2026-11-19）：hub 管理列表指向 2 个官方插件，
+                    APP 显示列表并点击安装。URL 白名单与下载在 daemon 侧完成。 */}
+                <div className="mt-4 border-t border-border-subtle pt-3" data-testid="plugin-catalog">
+                  <p className="text-[12px] font-medium text-fg-strong">{t('plugins.catalogTitle')}</p>
+                  {catalogErr ? (
+                    <p className="mt-1 text-[11px] text-danger" data-testid="plugin-catalog-error">{catalogErr}</p>
+                  ) : null}
+                  {catalog.length > 0 ? (
+                    <ul className="mt-2 divide-y divide-surface-2">
+                      {catalog.map((item) => (
+                        <li key={item.id} className="flex items-center justify-between gap-3 py-2">
+                          <div className="min-w-0">
+                            <p className="text-[12px] text-fg-strong">
+                              {item.label} <span className="text-muted">v{item.version}</span>
+                            </p>
+                            <p className="mt-0.5 text-[10px] text-muted">{item.desc}</p>
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="shrink-0"
+                            disabled={item.installed || catalogBusy === item.id}
+                            onClick={() => void installFromCatalog(item)}
+                            data-testid={`catalog-install-${item.id}`}
+                          >
+                            {item.installed
+                              ? t('plugins.catalogInstalled')
+                              : catalogBusy === item.id
+                                ? t('plugins.catalogInstalling')
+                                : t('plugins.catalogInstall')}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-muted" data-testid="plugin-catalog-empty">
+                      {t('plugins.catalogEmpty')}
+                    </p>
+                  )}
+                </div>
               </SectionCard>
               {/*
                 FFmpeg 组件设置（BUG-579 ELT-T06）：**真实控件**，全部接

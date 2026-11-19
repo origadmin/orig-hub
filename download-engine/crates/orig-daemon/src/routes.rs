@@ -2053,6 +2053,98 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
     out
 }
 
+/// 可安装插件目录（构建期常量）：hub 管理列表 → 2 个插件的 GitHub Release .ohplug 直链。
+///
+/// 这些是**插件分发地址**（运行期数据），不是任何业务站点域名；脱敏约束针对的是
+/// 被分析站点的域名/品牌，与插件自身的分发源无关。
+const PLUGIN_CATALOG: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "cdn-accel", "CDN 加速", "0.1.0", "GitHub CDN 加速候选源插件",
+        "https://github.com/origadmin/orig-hub-plugin-cdn-accel/releases/download/v0.1.0/cdn-accel.ohplug",
+    ),
+    (
+        "stream-ingest", "在线流入库", "0.1.0", "网页 HLS 流切片转视频并入库为 ohc 合集",
+        "https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.1.0/stream-ingest.ohplug",
+    ),
+];
+
+/// `POST /api/plugins/install-from-url` 请求体：URL 必须精确命中 PLUGIN_CATALOG。
+#[derive(Deserialize)]
+struct InstallFromUrlReq {
+    url: String,
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+/// POST /api/plugins/install-from-url — 从「可安装目录」的官方直链下载并安装（M3）。
+///
+/// 安全：URL **精确匹配** PLUGIN_CATALOG（`github.com/origadmin/...` 固定直链），
+/// 不接受任意 URL —— 避免把 daemon 变成任意 URL 下载器（SSRF / 恶意包面）。
+/// 下载后复用 `PluginRegistry::install` 的本地包契约（整包路径 + 可选 sha256）。
+async fn post_plugin_install_from_url(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<InstallFromUrlReq>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    if !PLUGIN_CATALOG.iter().any(|(_, _, _, _, u)| *u == req.url) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "url is not in plugin catalog".to_string()));
+    }
+    let bytes = reqwest::Client::new()
+        .get(&req.url)
+        .send()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("download plugin: {e}")))?
+        .error_for_status()
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("download plugin: {e}")))?
+        .bytes()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("read plugin bytes: {e}")))?;
+
+    // 临时文件落系统 temp，扩展名 .ohplug；安装后删除。
+    let tmp = std::env::temp_dir().join(format!("orig-plugin-{}.ohplug", uuid::Uuid::new_v4()));
+    std::fs::write(&tmp, &bytes).map_err(|e| {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("write temp plugin: {e}"))
+    })?;
+
+    let result = {
+        let _guard = PLUGIN_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = crate::state::tg_data_dir().join("plugins");
+        let mut reg = crate::plugins::PluginRegistry::open(&root);
+        reg.install(&tmp, req.sha256.as_deref()).map(
+            |r| r.manifest.id,
+        )
+    };
+    let _ = std::fs::remove_file(&tmp);
+
+    let plugin_id = result.map_err(|e| {
+        (StatusCode::from_u16(e.code).unwrap_or(StatusCode::BAD_REQUEST), e.message)
+    })?;
+    st.notify_config_changed("plugin_install");
+    Ok(axum::Json(serde_json::json!({
+        "ok": true,
+        "plugin": plugin_id,
+        "plugins": plugins_snapshot(&st).await,
+    })))
+}
+
+/// GET /api/plugins/catalog — APP 设置页「可安装插件」列表。
+/// 每项带 `installed`（当前是否已装同名插件），供前端区分「安装/已安装/更新」。
+async fn get_plugin_catalog(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::Value> {
+    let root = crate::state::AppState::plugins_root();
+    let reg = crate::plugins::PluginRegistry::open(&root);
+    let items: Vec<serde_json::Value> = PLUGIN_CATALOG.iter().map(|(id, label, ver, desc, url)| {
+        serde_json::json!({
+            "id": id,
+            "label": label,
+            "version": ver,
+            "desc": desc,
+            "url": url,
+            "installed": reg.find(id).is_some(),
+        })
+    }).collect();
+    let _ = &st; // 保留 State 形态，未来可按 st 派生安装态缓存
+    axum::Json(serde_json::json!({ "items": items }))
+}
+
 #[derive(Deserialize)]
 pub struct ClassifyUpdateReq {
     pub enabled: bool,
@@ -2633,44 +2725,67 @@ async fn put_plugin_enabled(
     axum::extract::Path(id): axum::extract::Path<String>,
     Json(req): Json<TgUpdateReq>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
-    if !PLUGINS.iter().any(|p| p.id == id) {
-        return Err((
-            StatusCode::NOT_FOUND,
-            format!("unknown plugin id: {id}"),
-        ));
-    }
-    // binary 型无启停语义（§1.7：按任务调用、进程即终）——启停只对 service 型成立。
-    // 一动词一端点 + 非法输入 422：把「不能启停的插件」表达为契约错误而非假成功。
-    if PLUGINS.iter().any(|p| p.id == id && p.kind != "service") {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("plugin {id} is not start/stop-able (kind != service)"),
-        ));
-    }
-    // 目前只有 TG 一家有监督器；新增插件在此加分支（前端无感）。
-    if req.enabled {
-        {
-            let mut cfg = st.cfg_mut();
-            cfg.tg_enabled = true;
-            cfg.save_tg("download-engine.toml").map_err(|e| {
-                (StatusCode::INTERNAL_SERVER_ERROR, format!("persist plugin config: {e}"))
-            })?;
+    // 分支一：编译期静态插件（TG 等）。保留原逻辑兼容旧路径 /api/config/tg。
+    if let Some(spec) = PLUGINS.iter().find(|p| p.id == id) {
+        if spec.kind != "service" {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("plugin {id} is not start/stop-able (kind != service)"),
+            ));
         }
-        st.tg_start().await.map_err(|e| {
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("start {id}: {e}"))
-        })?;
+        if req.enabled {
+            {
+                let mut cfg = st.cfg_mut();
+                cfg.tg_enabled = true;
+                cfg.save_tg("download-engine.toml").map_err(|e| {
+                    (StatusCode::INTERNAL_SERVER_ERROR, format!("persist plugin config: {e}"))
+                })?;
+            }
+            st.tg_start().await.map_err(|e| {
+                (StatusCode::INTERNAL_SERVER_ERROR, format!("start {id}: {e}"))
+            })?;
+        } else {
+            {
+                let mut cfg = st.cfg_mut();
+                cfg.tg_enabled = false;
+                cfg.save_tg("download-engine.toml").map_err(|e| {
+                    (StatusCode::INTERNAL_SERVER_ERROR, format!("persist plugin config: {e}"))
+                })?;
+            }
+            st.tg_stop().await;
+        }
     } else {
-        {
-            let mut cfg = st.cfg_mut();
-            cfg.tg_enabled = false;
-            cfg.save_tg("download-engine.toml").map_err(|e| {
-                (StatusCode::INTERNAL_SERVER_ERROR, format!("persist plugin config: {e}"))
-            })?;
+        // 分支二：注册表插件（.ohplug 安装）。走通用进程管理 + 持久化 enabled。
+        // 装上即可用的关键：不再被 PLUGINS 白名单 404（插件修复判据 F3）。
+        let root = crate::state::AppState::plugins_root();
+        let mut reg = crate::plugins::PluginRegistry::open(&root);
+        let entry = reg.find(&id).cloned().ok_or_else(|| {
+            (StatusCode::NOT_FOUND, format!("unknown plugin id: {id}"))
+        })?;
+        if entry.manifest.kind != "service" {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("plugin {id} is not start/stop-able (kind != service)"),
+            ));
         }
-        st.tg_stop().await;
+        if req.enabled {
+            let service = entry.manifest.service.as_ref().ok_or_else(|| {
+                (StatusCode::UNPROCESSABLE_ENTITY, format!("plugin {id} has no [service] declaration"))
+            })?;
+            let entry_cmd = entry.manifest.entry.clone().ok_or_else(|| {
+                (StatusCode::UNPROCESSABLE_ENTITY, format!("plugin {id} has no entry"))
+            })?;
+            st.registry_plugin_start(&id, &entry_cmd, &service.base_url).await.map_err(|e| {
+                (StatusCode::INTERNAL_SERVER_ERROR, format!("start {id}: {e}"))
+            })?;
+        } else {
+            st.registry_plugin_stop(&id).await;
+        }
+        reg.set_enabled(&id, req.enabled).map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("persist plugin enabled: {}", e.message))
+        })?;
     }
-    // BUG-985：插件启停写入 `download-engine.toml`，`/api/config` 的 `plugins[]` 随之变化
-    // ⇒ 写成功即广播，前端凭事件重读（侧栏插件项不再靠 30s 轮询发现）。
+    // BUG-985：插件启停写注册表 / download-engine.toml ⇒ 广播，前端凭事件重读。
     st.notify_config_changed("plugin_enabled");
     Ok(axum::Json(serde_json::json!({
         "ok": true,
@@ -2688,32 +2803,53 @@ async fn post_plugin_restart(
     State(st): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
-    if !PLUGINS.iter().any(|p| p.id == id) {
-        return Err((
-            StatusCode::NOT_FOUND,
-            format!("unknown plugin id: {id}"),
-        ));
+    if let Some(spec) = PLUGINS.iter().find(|p| p.id == id) {
+        // 静态插件：保留原逻辑（TG 唯一监督器）。
+        if spec.kind != "service" {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("plugin {id} is not restart-able (kind != service)"),
+            ));
+        }
+        let enabled = st.cfg().tg_enabled;
+        if !enabled {
+            return Err((
+                StatusCode::CONFLICT,
+                format!("plugin {id} is disabled; enable it before restarting"),
+            ));
+        }
+        st.tg_restart().await.map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("restart {id}: {e}"))
+        })?;
+    } else {
+        // 注册表插件：按 manifest.entry 通用重启。
+        let root = crate::state::AppState::plugins_root();
+        let reg = crate::plugins::PluginRegistry::open(&root);
+        let entry = reg.find(&id).cloned().ok_or_else(|| {
+            (StatusCode::NOT_FOUND, format!("unknown plugin id: {id}"))
+        })?;
+        if entry.manifest.kind != "service" {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("plugin {id} is not restart-able (kind != service)"),
+            ));
+        }
+        if !entry.enabled {
+            return Err((
+                StatusCode::CONFLICT,
+                format!("plugin {id} is disabled; enable it before restarting"),
+            ));
+        }
+        let service = entry.manifest.service.as_ref().ok_or_else(|| {
+            (StatusCode::UNPROCESSABLE_ENTITY, format!("plugin {id} has no [service] declaration"))
+        })?;
+        let entry_cmd = entry.manifest.entry.clone().ok_or_else(|| {
+            (StatusCode::UNPROCESSABLE_ENTITY, format!("plugin {id} has no entry"))
+        })?;
+        st.registry_plugin_restart(&id, &entry_cmd, &service.base_url).await.map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("restart {id}: {e}"))
+        })?;
     }
-    // binary 型无重启语义（§1.7）：短命进程、按任务 spawn，没有「重启」对象。
-    if PLUGINS.iter().any(|p| p.id == id && p.kind != "service") {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("plugin {id} is not restart-able (kind != service)"),
-        ));
-    }
-    let enabled = st.cfg().tg_enabled;
-    if !enabled {
-        return Err((
-            StatusCode::CONFLICT,
-            format!("plugin {id} is disabled; enable it before restarting"),
-        ));
-    }
-    st.tg_restart().await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("restart {id}: {e}"),
-        )
-    })?;
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "plugins": plugins_snapshot(&st).await,
@@ -3572,6 +3708,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/plugins/:id/restart", axum::routing::post(post_plugin_restart))
         // BUG-808：本地 `.ohplug` 安装/卸载（只接受本地包路径，远程默认禁）。
         .route("/api/plugins/install", axum::routing::post(post_plugin_install))
+        // 可安装插件目录（APP 设置页点击安装的数据源）。
+        .route("/api/plugins/catalog", axum::routing::get(get_plugin_catalog))
+        .route("/api/plugins/install-from-url", axum::routing::post(post_plugin_install_from_url))
         .route("/api/plugins/:id", axum::routing::delete(delete_plugin))
         // 旧路径别名（桌面壳仍在调）：内部转调上面两个处理器，语义完全一致。
         .route("/api/config/tg", axum::routing::put(put_config_tg))

@@ -356,6 +356,11 @@
 | `plugins-engine-restart-error` | 重启失败原因（非入口） | 引擎卡 · 错误 | 失败必须直出原文，不得只说「重启失败」 |
 | `local-plugin-import` | 本地 .ohplug 插件包（安装） | 插件分区 · 第三方卡（容器） | 装完刷新注册表；默认 enabled=false，与 daemon 端一致（BUG-809） |
 | `import-local-plugin` | 本地插件包（选择并安装） | 第三方卡 · 主动作 | 走 Tauri 原生文件对话框；导入中禁用 |
+| `open-local-plugin-<id>` | 打开已装插件的浏览页 | 第三方卡 · 动作 | 仅 `enabled && (ui||hasService)` 的插件渲染；跳 `plugin:<id>`，装上即可用（2026-11-19） |
+| `plugin-catalog` | 可安装插件目录（容器） | 第三方卡 · 目录区 | hub 管理列表指向官方 Release 直链，与「本地导入」并列 |
+| `catalog-install-<id>` | 从目录点击安装一个插件 | 目录区 · 主动作 | URL 白名单 + 下载在 daemon（install-from-url）；已装则禁用 |
+| `plugin-catalog-empty` | 目录为空（读数） | 目录区 · 空态 | 与「取不到」分开：取不到走 `plugin-catalog-error` |
+| `plugin-catalog-error` | 目录读取失败原因（非入口） | 目录区 · 错误 | 直出原文，不呈现成「无可安装插件」 |
 | `ffmpeg-hwaccel-hint` | 硬件加速作用域说明（非入口） | 设置 · ffmpeg 卡 | 只陈述作用域与回退，不改配置（BUG-757 作用域必须显式） |
 | `ytdlp-probe-status` | ytdlp 探测结果（读数） | 设置 · 工具卡 | 无版本时以 warning 呈现「未就绪」，不得显示成就绪 |
 

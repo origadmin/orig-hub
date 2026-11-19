@@ -298,6 +298,12 @@ pub struct AppState {
     pub config_rev: AtomicU64,
     /// orig-tg 子进程句柄（TG 可选插件）。None = 未启动 / 已退出。
     pub tg_child: Mutex<Option<Child>>,
+    /// 注册表插件（`.ohplug` 安装）的子进程句柄：plugin id → Child。
+    ///
+    /// daemon 是每个注册表插件进程的**唯一主人**（沿用 TG 单主人纪律）：
+    /// 启停/重启只经 `PUT/POST /api/plugins/:id/*`，前端/壳只请求不 spawn。
+    /// key 为插件 id；None 条目不保留（stop 即移除）。
+    pub plugin_children: Mutex<HashMap<String, Child>>,
     /// TG 最近一次拉起/自愈失败的原因（BUG-177）。
     ///
     /// 入口级门控是「服务可用才显示 TG」，于是 TG 不可用时侧栏**没有** TG 入口；
@@ -416,6 +422,7 @@ impl AppState {
             config: RwLock::new(config),
             config_rev: AtomicU64::new(0),
             tg_child: Mutex::new(None),
+            plugin_children: Mutex::new(HashMap::new()),
             tg_last_error: RwLock::new(None),
             tg_last_spawn: Mutex::new(None),
             tg_last_restart: Mutex::new(None),
@@ -1169,6 +1176,106 @@ impl AppState {
         // 主动关闭 = 用户意图，先前的失败原因不再相关（否则关掉再开还挂着旧错）。
         self.clear_tg_last_error();
         daemon_log("orig-tg stopped");
+    }
+
+    // ---- 注册表插件（.ohplug）通用进程管理 ----
+    //
+    // daemon 是每个注册表 service 插件进程的唯一主人（与 TG 同纪律）：
+    // 启停/重启只经 `PUT/POST /api/plugins/:id/*`，前端只请求不 spawn。
+
+    /// 注册表插件根目录：`<data>/plugins/<id>/`。与 routes.rs 的 reg_root 同源。
+    pub fn plugins_root() -> PathBuf {
+        tg_data_dir().join("plugins")
+    }
+
+    /// 插件数据目录：`<data>/plugins/<id>/data`（ORIG_PLUGIN_DATA_DIR 注入子进程）。
+    pub fn plugin_data_dir(id: &str) -> PathBuf {
+        Self::plugins_root().join(id).join("data")
+    }
+
+    /// 从 `service.base_url`（http://127.0.0.1:PORT）取端口；失败回 None。
+    fn service_port(base_url: &str) -> Option<u16> {
+        let rest = base_url.strip_prefix("http://")?;
+        let authority = rest.split('/').next()?;
+        let port = authority.rsplit_once(':')?.1;
+        port.parse::<u16>().ok()
+    }
+
+    /// 解析 `manifest.entry`（形如 `node server.js`）为 (program, args)。
+    /// 只用空白切分，不经 shell —— 避免把插件清单变成命令注入面。
+    fn parse_entry(entry: &str) -> Option<(String, Vec<String>)> {
+        let mut it = entry.trim().split_whitespace();
+        let prog = it.next()?.to_string();
+        if prog.is_empty() { return None; }
+        Some((prog, it.map(|s| s.to_string()).collect()))
+    }
+
+    /// 拉起一个注册表 service 插件。已托管且仍存活则直接返回 Ok(true)。
+    ///
+    /// `id` / `entry` / `base_url` 由 handler 从注册表读后传入（注册表按需 open，不持有）。
+    pub async fn registry_plugin_start(
+        &self,
+        id: &str,
+        entry: &str,
+        base_url: &str,
+    ) -> std::io::Result<bool> {
+        let mut children = self.plugin_children.lock().await;
+        if let Some(c) = children.get_mut(id) {
+            if c.try_wait()?.is_none() {
+                return Ok(true); // 已在跑
+            }
+            children.remove(id); // 已退出，回收句柄后重拉
+        }
+
+        let (prog, args) = Self::parse_entry(entry).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("invalid plugin entry: {entry}"))
+        })?;
+        let plugin_dir = Self::plugins_root().join(id);
+        let data_dir = Self::plugin_data_dir(id);
+        std::fs::create_dir_all(&data_dir)?;
+
+        let mut cmd = orig_core::proc::hidden_tokio_command(&prog);
+        cmd.args(&args);
+        cmd.current_dir(&plugin_dir);
+        cmd.env("ORIG_PLUGIN_DATA_DIR", &data_dir);
+        cmd.env("ORIG_PLUGIN_ID", id);
+        if let Some(port) = Self::service_port(base_url) {
+            cmd.env("ORIG_PLUGIN_PORT", port.to_string());
+        }
+        cmd.kill_on_drop(true);
+        if let Some(f) = open_log_file(&format!("plugin-{id}.log")) {
+            if let Ok(f2) = f.try_clone() {
+                cmd.stdout(std::process::Stdio::from(f));
+                cmd.stderr(std::process::Stdio::from(f2));
+            } else {
+                cmd.stdout(std::process::Stdio::from(f));
+            }
+        }
+        let child = cmd.spawn()?;
+        children.insert(id.to_string(), child);
+        daemon_log(&format!("registry plugin {id} started"));
+        Ok(true)
+    }
+
+    /// 停止一个注册表插件进程（kill + wait + 移除句柄）。未托管 = no-op。
+    pub async fn registry_plugin_stop(&self, id: &str) {
+        let mut children = self.plugin_children.lock().await;
+        if let Some(mut c) = children.remove(id) {
+            let _ = c.kill().await;
+            let _ = tokio::time::timeout(TG_STOP_WAIT_TIMEOUT, c.wait()).await;
+            daemon_log(&format!("registry plugin {id} stopped"));
+        }
+    }
+
+    /// 重启 = 停后按新清单拉起。
+    pub async fn registry_plugin_restart(
+        &self,
+        id: &str,
+        entry: &str,
+        base_url: &str,
+    ) -> std::io::Result<bool> {
+        self.registry_plugin_stop(id).await;
+        self.registry_plugin_start(id, entry, base_url).await
     }
 }
 

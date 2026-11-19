@@ -466,6 +466,8 @@ export interface DaemonPlugin {
    * **没有值的插件不会产生导航位**（不是「有个空页」）。
    */
   ui?: string
+  /** service 型：是否声明了数据服务地址（有值即可生成侧栏入口，即使无声明式 ui） */
+  hasService?: boolean
   /** binary 型：解析来源档 `manual`（env 指定）/ `managed`（应用内 bin）/ `path`（系统 PATH） */
   source?: 'manual' | 'managed' | 'path' | null
   /** binary 型：`--version` 首行 */
@@ -888,6 +890,39 @@ export function installPlugin(
       method: 'POST',
       body: JSON.stringify({ path: localPath, sha256: sha256 ?? null }),
     },
+  ).then((r) => {
+    invalidateConfig()
+    return r
+  })
+}
+
+/** 可安装插件目录项（hub 管理列表 → 官方 Release 直链）。 */
+export interface PluginCatalogItem {
+  id: string
+  label: string
+  version: string
+  desc: string
+  /** 官方 .ohplug 直链（仅 daemon catalog 中的白名单 URL 可安装） */
+  url: string
+  installed: boolean
+}
+
+/** GET /api/plugins/catalog — APP 设置页「可安装插件」列表。 */
+export function getPluginCatalog(): Promise<{ items: PluginCatalogItem[] }> {
+  return request<{ items: PluginCatalogItem[] }>('/api/plugins/catalog')
+}
+
+/**
+ * POST /api/plugins/install-from-url — 从官方目录直链下载并安装。
+ * URL 必须命中 daemon 的 PLUGIN_CATALOG 白名单；任意 URL 422。
+ */
+export function installPluginFromUrl(
+  url: string,
+  sha256?: string,
+): Promise<{ ok: boolean; plugin?: string; plugins?: DaemonPlugin[] }> {
+  return request<{ ok: boolean; plugin?: string; plugins?: DaemonPlugin[] }>(
+    '/api/plugins/install-from-url',
+    { method: 'POST', body: JSON.stringify({ url, sha256: sha256 ?? null }) },
   ).then((r) => {
     invalidateConfig()
     return r

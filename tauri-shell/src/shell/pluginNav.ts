@@ -44,7 +44,10 @@ export function usePluginNavItems(): PluginNavItem[] {
         .then((c) => {
           if (!alive) return
           const next = (c.plugins ?? [])
-            .filter((p) => p.ui && p.enabled)
+            // 插件装上即可用（2026-11-19 修复）：有声明式页面（ui）**或** 自带数据服务
+            // （hasService，service 型）的已启用插件都要生成侧栏入口。旧条件只认 ui，
+            // 导致 service 型插件装上后侧栏无浏览入口（用户报「Navi 没对应的浏览」）。
+            .filter((p) => p.enabled && (p.ui || (p as { hasService?: boolean }).hasService))
             .map((p) => ({ id: p.id, label: p.label }))
           // 只在内容真变时 setState，避免每轮刷新都触发重渲染（侧栏是高频挂载点）。
           setItems((prev) =>

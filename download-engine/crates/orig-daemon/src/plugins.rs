@@ -241,6 +241,22 @@ impl PluginRegistry {
         self.entries.iter().find(|e| e.manifest.id == id)
     }
 
+    /// 设置一个已安装插件的启用位并持久化（插件「装上即可用」修复）。
+    ///
+    /// 未知 id 返回 404 语义。handler 先用 `find` 判断存在性再调本方法。
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<(), InstallError> {
+        let entry = self.entries.iter_mut().find(|e| e.manifest.id == id).ok_or_else(|| {
+            InstallError::new(404, format!("plugin not installed: {id}"))
+        })?;
+        entry.enabled = enabled;
+        self.save()
+    }
+
+    /// 注册表插件根目录（`<root>/<id>/`）——进程 cwd 与 entry 相对路径基准。
+    pub fn plugin_dir(&self, id: &str) -> std::path::PathBuf {
+        self.root.join(id)
+    }
+
     fn save(&mut self) -> Result<(), InstallError> {
         std::fs::create_dir_all(&self.root)
             .map_err(|e| InstallError::new(500, format!("create plugins dir: {e}")))?;
