@@ -7,15 +7,13 @@
     跨频道同名仍按既有 BUG-037/D22-A⑥ 规则各自成剧，本脚本绝不越权合并。
   * 规范化只吃确定性信号：集号 token、频道推广词、装饰符、行首标签；
     `1990-2020` / `50元买断人妻` / `11月5日(8)` 不得被误剥。
-  * 合并走引擎既有 `POST /api/media/series/:id/merge` 单事务；随后 PATCH 标题为
-    规范化剧名，消除 `有五个姐姐的我4` 这类错误标题。
+  * 合并走引擎既有 `POST /api/media/series/:id/merge` 单事务；**绝不改标题**
+    （BUG-1114：标题只能由明确 UI 动作变更，批处理脚本无写标题权限）。
 
 用法：
     python scripts/verify_bug1111_split_series.py --self-test
     python scripts/verify_bug1111_split_series.py            # 裂剧 dry-run
     python scripts/verify_bug1111_split_series.py --apply    # 裂剧真栈修复
-    python scripts/verify_bug1111_split_series.py --fix-titles            # 错标题 dry-run
-    python scripts/verify_bug1111_split_series.py --fix-titles --apply    # 错标题真栈修复
 """
 from __future__ import annotations
 
@@ -46,11 +44,6 @@ RESIDUE_RE = re.compile(
 EP_TOKEN = re.compile(
     r"^(?:EP\d|\d+[-~～—]\d+集|第\d|第[一二三四五六七八九十百零〇两]+\s*集|"
     r"\d+\s*集|集\b|\d+$)", re.I)
-# BUG-1108/1111 复报：剧集墙里的「错误标题视频」= 标题夹带集号/连载文案/长简介。
-# 只修这类**确定性噪声**；`姐姐1` 这类可能是真名的标题绝不臆改。
-OBVIOUS_EP_RE = re.compile(
-    r"(?:EP\s*\d+|\d+\s*[-~～—]\s*\d*\s*集|第\s*\d+\s*集|"
-    r"第[一二三四五六七八九十百零〇两]+\s*集|\d+\s*集\b|全集)", re.I)
 
 
 def api(path: str, method: str = "GET", body: dict | None = None) -> dict:
@@ -123,24 +116,6 @@ def collect_plan(rows: list[dict]) -> list[dict]:
     return plan
 
 
-def title_repair_plan(rows: list[dict]) -> list[dict]:
-    """只修「标题里夹带集号/连载文案/长简介」的错误剧名，不做跨剧归并。
-
-    永不改第二季（canonical_title 返回 None），也永不把纯数字尾缀当集号删。
-    """
-    plan: list[dict] = []
-    for row in rows:
-        raw = row.get("title") or ""
-        if "\n" not in raw and not OBVIOUS_EP_RE.search(raw):
-            continue
-        name = canonical_title(raw)
-        if not name or name == raw or len(name) < 2 or name.endswith(("更", "已更", "连载")):
-            continue
-        plan.append({"id": row["id"], "from": raw, "to": name,
-                     "filingKey": row.get("filingKey")})
-    return plan
-
-
 def self_test() -> None:
     cases = {
         "ai短剧 Ai成人短剧 有五个姐姐的我 EP7": "有五个姐姐的我",
@@ -173,19 +148,7 @@ def self_test() -> None:
     finally:
         globals()["canonical_title"] = original
 
-    title_rows = [
-        {"id": 1, "title": "ai短剧 Ai成人短剧 有五个姐姐的我 EP7"},
-        {"id": 2, "title": "📱《女友帮我操闺蜜》第5集"},
-        {"id": 3, "title": "姐姐1"},
-        {"id": 4, "title": "有五个姐姐的我 第二季 第2集"},
-        {"id": 5, "title": "《釜山裸行》第1-9 全集\n剧情简介：略"},
-    ]
-    tp = title_repair_plan(title_rows)
-    assert {x["id"]: x["to"] for x in tp} == {
-        1: "有五个姐姐的我", 2: "女友帮我操闺蜜", 5: "釜山裸行",
-    }, tp
-    assert 3 not in {x["id"] for x in tp} and 4 not in {x["id"] for x in tp}
-    print("SELFTEST OK 11 canonical cases + cross-channel boundary + title repair teeth")
+    print("SELFTEST OK 11 canonical cases + cross-channel boundary + teeth")
 
 
 def write_evidence(name: str, payload: dict) -> None:
@@ -199,36 +162,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--apply", action="store_true", help="真栈执行合并；缺省只 dry-run")
-    ap.add_argument("--fix-titles", action="store_true", help="只修确定性错误标题，不并剧")
     args = ap.parse_args()
     if args.self_test:
         self_test()
         return 0
-
-    if args.fix_titles:
-        rows = api("/api/media/series")["items"]
-        plan = title_repair_plan(rows)
-        print(f"series={len(rows)} title_repairs={len(plan)}")
-        for p in plan:
-            print(f"  #{p['id']} {p['from']!r} => {p['to']!r}")
-        write_evidence("title-repair-plan.json", {"plan": plan})
-        if not args.apply:
-            print("DRY-RUN only; no title PATCH executed")
-            return 0
-        results = []
-        for p in plan:
-            results.append({"id": p["id"],
-                            "patch": api(f"/api/media/series/{p['id']}", "PATCH",
-                                         {"title": p["to"]})})
-        after = {s["id"]: s for s in api("/api/media/series")["items"]}
-        bad = [{"id": p["id"], "from": p["from"], "to": p["to"],
-                "actual": after.get(p["id"], {}).get("title")}
-               for p in plan if after.get(p["id"], {}).get("title") != p["to"]]
-        ok = not bad
-        write_evidence("title-repair-result.json",
-                       {"plan": plan, "results": results, "badTitles": bad, "ok": ok})
-        print(f"badTitles={bad}")
-        return 0 if ok else 1
 
     before_stats = api("/api/media/stats")
     rows = api("/api/media/series?page=1&page_size=1000")["items"]
@@ -247,8 +184,8 @@ def main() -> int:
     for p in plan:
         merge = api(f"/api/media/series/{p['target']}/merge", "POST",
                     {"sourceIds": p["sources"]})
-        patched = api(f"/api/media/series/{p['target']}", "PATCH", {"title": p["title"]})
-        results.append({**p, "merge": merge, "patch": patched})
+        # BUG-1114：合并只并归属，不改标题。标题不是脚本可以顺手「规范化」的字段。
+        results.append({**p, "merge": merge})
 
     after_rows = api("/api/media/series?page=1&page_size=1000")["items"]
     after_stats = api("/api/media/stats")
@@ -258,8 +195,9 @@ def main() -> int:
     bad_titles = []
     for p in plan:
         target = next((s for s in after_rows if s["id"] == p["target"]), None)
-        if not target or target.get("title") != p["title"]:
-            bad_titles.append({"id": p["target"], "title": target and target.get("title")})
+        if not target or target.get("title") != p["targetTitle"]:
+            bad_titles.append({"id": p["target"], "title": target and target.get("title"),
+                               "expectedUnchanged": p["targetTitle"]})
     ok = (not residual and not bad_titles
           and len(after_rows) == len(rows) - len(moved_sources))
     payload = {"beforeStats": before_stats, "afterStats": after_stats,

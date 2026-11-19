@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""BUG-1108：媒体库统计 / 剧集墙 / 错误标题的单一真源验收。
+"""BUG-1108：媒体库统计 / 剧集墙的单一真源验收。
 
 判据：
   * `LibraryStats.series` 必须与 `GET /api/media/series` 可见集合同谓词
     —— 都排除 D18 便利序列（`source_key LIKE 'item:%'`）；
-  * `LibraryStats.favorites` 必须与 `GET /api/media/series?favorite=1` 同谓词；
-  * 剧集墙不再残留「标题夹带集号 / 长简介」的确定性错标题。
+  * `LibraryStats.favorites` 必须与 `GET /api/media/series?favorite=1` 同谓词。
+  * 本脚本不写任何数据，也不判断标题对错；标题变更只能由明确 UI 动作完成。
 
 用法：
     python scripts/verify_bug1108_data_consistency.py --self-test
@@ -15,15 +15,11 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import urllib.request
-from pathlib import Path
 
 BASE = os.environ.get("ORIG_DAEMON_URL", "http://127.0.0.1:19786")
-ROOT = Path(__file__).resolve().parent.parent
-FIX_TITLE_SCRIPT = ROOT / "scripts" / "verify_bug1111_split_series.py"
 
 
 def api(path: str) -> dict:
@@ -67,23 +63,15 @@ def main() -> int:
     favorites = api("/api/media/series?favorite=1")["items"]
     expected_series, expected_fav = counts(series)
 
-    spec = importlib.util.spec_from_file_location("bug1111", FIX_TITLE_SCRIPT)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    bad_titles = mod.title_repair_plan(series)
-
     out = {
         "stats": {k: stats.get(k) for k in ("series", "favorites", "items", "videos", "photos")},
         "visibleSeries": expected_series,
         "visibleFavorites": expected_fav,
         "favoriteEndpoint": len(favorites),
-        "residualObviousTitles": bad_titles,
     }
     ok = (
         stats.get("series") == expected_series
         and stats.get("favorites") == expected_fav == len(favorites)
-        and not bad_titles
     )
     print(json.dumps({**out, "ok": ok}, ensure_ascii=False, indent=2))
     return 0 if ok else 1
