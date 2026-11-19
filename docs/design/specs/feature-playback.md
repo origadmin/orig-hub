@@ -5,11 +5,11 @@ module: engine+shell
 date: 2026-11-13
 decided-by: 用户（2026-11-13「媒体库 hevc 可以直出的，这个之前测试过，没用 ffmpeg 转码。所以分析是不对的」；同日「你继续修复」授权落地）
 decided-at: 2026-11-13
-landed-in: tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、i18n/locales/{zh-CN,en-US}.json
+landed-in: tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/lib/playbackCompat.ts、tauri-shell/src/components/PlaybackCompatStatus.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/SettingsPanel.tsx、tauri-shell/src/components/MediaLibraryPanel.tsx、tauri-shell/public/samples/compat/、i18n/locales/{zh-CN,en-US}.json
 superseded-by: —
 scope: 全局播放器「解不出来」判定、在线流首帧口径、解码失败归因与文案（BUG-951）
 enforced-by: 改 zeroFrameVerdict / useDecodeHealth / 停载遮罩 / 解码文案前先对齐本文件 §6 / §7
-ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/design/specs/feature-tg.md §4.3；git-bug BUG-951 / BUG-224 / BUG-866 / BUG-434
+ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/design/specs/feature-tg.md §4.3；docs/design/decisions/playback-compat-machine-probe-2026-11-19.md；git-bug BUG-951 / BUG-224 / BUG-866 / BUG-434 / BUG-1078 / BUG-1089
 ---
 
 # 播放 / 投递域 · 解码判定与在线流首帧（模块规格）
@@ -30,6 +30,11 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 > （MPEG-TS 容器、mpeg4 等老编码）继续禁用，并由运行时零帧兜底 + 手动生成副本出口处理。
 > 因此「TG 缺兼容转码流」**不是**缺陷，BUG-434「TG 不填 `streamSrc`」仍是正确裁定。
 > 本规格处理**投递形态差异导致的误判**；编码是否可直解一律读 `directPlayable`。
+> **2026-11-19 BUG-1089 方案 A**：追加「按机器检测播放兼容性」。内置 5 个极小样本
+> （H.264/HEVC/AV1/MP4/MPEG-TS），以 `readyState>=2 && videoWidth>0` 真解码判定，
+> 结果存 localStorage `orighub_playback_compat_v1`，设置页与媒体库共用入口和结论。
+> 它是**本机内核能力**旁证，不覆盖后端 `directPlayable`；完整裁定见
+> `docs/design/decisions/playback-compat-machine-probe-2026-11-19.md`。
 > **2026-11-18 BUG-1048 收敛**：`directPlayable` 的取得只允许作为**后台非阻塞修正**——
 > 格式结论按 item id 缓存，播放器跨段恒挂载、A/B 槽不因探测卸载；`/format` 在途请求
 > 可取消但不能挡挂载。预载 URL 按下一站实际首次选源派生（默认 `/raw`，仅 `false`
@@ -155,6 +160,18 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 用户显式点击「生成可播放副本」才允许转码，转码属于非播放会话动作；产物落盘后回放走 `proxy` 直投，仍 0 ffmpeg。
 `part` / `live` 只在手动转码期和服务端诊断中出现，不作为播放期投递态（见 `cache-delivery-status-evaluation.md`）。
 
+### 6.2 按机器播放兼容性自检（BUG-1089 方案 A，2026-11-19 用户拍板）
+
+**目的**：消除「能播却提示转码」。`canPlayType` 在 BUG-1078 的 12 个 HEVC 样本上全部返回空字符串，但真实解码 12/12 出帧；能力结论必须来自真解码，并按机器持久化。
+
+- **样本**：`tauri-shell/public/samples/compat/` 下 5 个 <100KB 样本：`h264.mp4`、`hevc.mp4`、`av1.mp4`、`h264.ts`、`hevc.mov`。URL 固定 `/samples/compat/<file>`，dev 与打包同路径。
+- **判据**：每个隐藏 `<video muted preload="auto">` 以 `readyState >= 2 && videoWidth > 0` 为真解码成功；`error` 或 1800ms 超时记 `transcode`。`canPlayType` 只可记录，不得决定结果。
+- **持久化**：`orighub_playback_compat_v1`，结构 `{ version, checkedAt, results }`；`results` 为 5 个样本 id 到 `direct | transcode` 的映射。读取逐字段校验，脏数据当未检测。localStorage = 本机 + 当前 profile + 当前 origin 的最小可用口径。
+- **入口**：设置页「检测播放兼容性 / 重新检测」；媒体库未检测时显示同功能入口，已检测时显示「本机可直投 N / 需转码 M」。两处共用 `PlaybackCompatStatus` 与同一报告，不各写一套。
+- **边界**：本机报告只回答「这台机器能否真解码这类样本」，不覆盖、不改写后端 `directPlayable`；不触发 ffmpeg、不改播放选源、不把能力结论外推到具体 item。
+- **重测**：按钮常驻；每次成功检测刷新 `checkedAt`，写入后广播同步事件，媒体库与设置页立即读到同一份结论。
+- **测量**：产品为 headful；验收脚本必须 `headless:false`，否则 `videoWidth` 恒 0 会复现 BUG-978 的假阴性。
+
 ## 7. 验收判据
 
 - **可核验探针**：`player-decode-error-halted[data-reason]`、`player-decode-error-hint` 文案 key、`viewer-sequence` 计数（见 `feature-tg.md §7`）。
@@ -162,6 +179,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 - **反向证伪**（必须 FAIL+exit1）：① 装回「在线流也用 12s 一律判死」⇒ 远程首字节慢的用例被判 unsupported；② 装回 `tg.decodeUnsupported` 旧文案（含 HEVC/H.265）⇒ 归因检查判红。脚本 `tauri-shell/verify/accept_online_zero_frame_bug951.cjs --teeth`（从源码副本剥掉三处补丁重新编译成旧模块，并剥掉产品侧接线）。**实测：常态 17/17 exit 0；teeth 11 红（P2/P3/P7/S1–S6/S8/S10）exit 1**。
 - **回归**：BUG-224 的 6 条判据（`verify_bug_224_decode_verdict.cjs`）全部仍通过；真 `MEDIA_ERR_SRC_NOT_SUPPORTED` 仍立即判死；本地文件零帧预算仍为 12000ms。
 - **无副本死路**（BUG-1075）：`verify_bug1075_unplayable_copy_halt.cjs` 真栈断言 `/stream` 410 后不再请求已知不可直投的 `/raw`，停在 `player-decode-error-halted[data-reason="stream-unavailable"]` 且「生成可播放副本」可见；反向装回隐式 `/raw` 回退或 fatal 终态必须判红。
+- **按机器兼容性自检**（BUG-1089）：`verify_bug1089_machine_playback_probe.cjs` 常态检查 5 样本 <100KB、真解码判据、无 `canPlayType` 判据、localStorage 读写与校验、设置/媒体库双入口、双语键、UI 入口登记、规格落点；`--teeth` 各变异必须判红且 exit 1。真机需 headful 点击检测 <2s、刷新后结论保留、媒体库显示同一结论。
 - **门禁归属**：`npx tsc --noEmit`、`scripts/check-i18n-keys.py`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`。
 
 ## 8. 变更记录
@@ -173,3 +191,4 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | 2026-11-13 | 补 `fallbackDelivery`：已缓存 TG 条目降级到在线流后改读在线口径，堵住误判后门 | 验收 S1/S4/S10 三条静态链；`types.ts` → `TgPanel.toViewerItems` → `MediaViewer` → `VideoPlayer.onlineStream` |
 | 2026-11-17 | BUG-1044 A：播放会话 ffmpeg 恒 0；自动 compatSrc / 深位 / FRC / 雪碧图通路停用，新增手动「生成可播放副本」；§4.3 / §6 / §6.1 / §7 同步勘误 | 用户 2026-11-17 19:25 拍板；`BUG-1044`（448f10c）|
 | 2026-11-19 | BUG-1075：`directPlayable=false` 时禁止把 `/raw` 当 `/stream 410` 的回退；probe 确认无副本则零媒体请求直接停载，跨集 stale 槽也不得偷发；首 error / `readyState=0` 有界超时都进 halted + 生成副本出口；§6 / §7 同步 | 用户 2026-11-19 报「播放窗口卡死崩溃」；真栈 item 2374 `/format=false`、`/stream=410` |
+| 2026-11-19 | BUG-1089 方案 A：5 个内置极小样本真解码、本机 localStorage 持久化、设置页与媒体库共用入口；§6.2 / §7 同步 | 用户 2026-11-19「按照方案A最小样本处置」；`playback-compat-machine-probe-2026-11-19.md` |

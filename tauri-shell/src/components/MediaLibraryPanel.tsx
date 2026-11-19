@@ -49,6 +49,7 @@ import type {
   MergeResult,
 } from '../api/media'
 import { MediaCard } from './media/MediaCard'
+import { PlaybackCompatStatus } from './PlaybackCompatStatus'
 import { FileListView } from './media/FileListView'
 import { SeriesDetail } from './media/SeriesDetail'
 import { SeriesCard } from './media/SeriesCard'
@@ -2050,6 +2051,13 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               后端 `?unassigned=` 参数保留（BUG-138 缓存键判据仍在用），只是前端不再有入口。 */}
 
         </header>
+        ) : null}
+
+        {/* BUG-1089：本机能力结论唯一入口；未检测时直接在这里检测，已检测时显示同一份结果。 */}
+        {!backendDown ? (
+          <div className="shrink-0 border-b border-border-subtle/60 px-3 py-2">
+            <PlaybackCompatStatus anchor="library" />
+          </div>
         ) : null}
 
         {/*

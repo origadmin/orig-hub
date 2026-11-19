@@ -55,6 +55,7 @@ import { describeUiError } from '../lib/tgReason'
 import { displayPath } from '../lib/pathDisplay'
 import { fmtSize } from '../lib/tgmedia'
 import { cn } from '../lib/utils'
+import { PlaybackCompatStatus } from './PlaybackCompatStatus'
 import type { SettingsSection } from '../nav'
 
 /**
@@ -2902,6 +2903,7 @@ export function SettingsPanel({
                 <h3 className="text-lg font-semibold text-fg-strong">{t('general.heading')}</h3>
                 <SectionDesc>{t('general.sub')}</SectionDesc>
               </div>
+              <PlaybackCompatStatus anchor="settings" />
               <SectionCard>
                 {/* 主题：卡片式选择，即时生效 */}
                 <div>
