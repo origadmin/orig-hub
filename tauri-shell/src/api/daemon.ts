@@ -916,11 +916,20 @@ export function getPluginCatalog(): Promise<{ items: PluginCatalogItem[] }> {
  * POST /api/plugins/install-from-url — 从官方目录直链下载并安装。
  * URL 必须命中 daemon 的 PLUGIN_CATALOG 白名单；任意 URL 422。
  */
+export interface PluginInstallResult {
+  ok: boolean
+  plugin?: string
+  /** 装后是否已成功拉起并启用（M6）；false 时 activateError 给出原因。 */
+  activated?: boolean
+  activateError?: string | null
+  plugins?: DaemonPlugin[]
+}
+
 export function installPluginFromUrl(
   url: string,
   sha256?: string,
-): Promise<{ ok: boolean; plugin?: string; plugins?: DaemonPlugin[] }> {
-  return request<{ ok: boolean; plugin?: string; plugins?: DaemonPlugin[] }>(
+): Promise<PluginInstallResult> {
+  return request<PluginInstallResult>(
     '/api/plugins/install-from-url',
     { method: 'POST', body: JSON.stringify({ url, sha256: sha256 ?? null }) },
   ).then((r) => {

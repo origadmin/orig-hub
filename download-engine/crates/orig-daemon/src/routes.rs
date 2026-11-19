@@ -2118,10 +2118,21 @@ async fn post_plugin_install_from_url(
     let plugin_id = result.map_err(|e| {
         (StatusCode::from_u16(e.code).unwrap_or(StatusCode::BAD_REQUEST), e.message)
     })?;
+    // M6/F6：装上即可用——拉起 service + 置 enabled=true。失败原因带回响应，
+    // 不让「装完是死条目」伪装成安装成功（包仍落盘，用户可在设置页启用重试）。
+    let (activated, activate_error) = match st.activate_registry_plugin(&plugin_id).await {
+        Ok(()) => (true, None),
+        Err(e) => {
+            crate::state::daemon_log(&format!("activate plugin {plugin_id} after install failed: {e}"));
+            (false, Some(e))
+        }
+    };
     st.notify_config_changed("plugin_install");
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "plugin": plugin_id,
+        "activated": activated,
+        "activateError": activate_error,
         "plugins": plugins_snapshot(&st).await,
     })))
 }
@@ -2911,11 +2922,21 @@ async fn post_plugin_install(
             .manifest
             .id
     };
+    // M6/F6：装上即可用——本地安装与目录安装同构，装完拉起 + 启用。
+    let (activated, activate_error) = match st.activate_registry_plugin(&plugin_id).await {
+        Ok(()) => (true, None),
+        Err(e) => {
+            crate::state::daemon_log(&format!("activate plugin {plugin_id} after local install failed: {e}"));
+            (false, Some(e))
+        }
+    };
     // BUG-985：注册表变了 ⇒ `/api/config` 的 `plugins[]` 变了，广播通知（前端不再轮询）。
     st.notify_config_changed("plugin_install");
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "plugin": plugin_id,
+        "activated": activated,
+        "activateError": activate_error,
         "plugins": plugins_snapshot(&st).await,
     })))
 }

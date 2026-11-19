@@ -1738,6 +1738,8 @@
   "plugins.serviceNoUninstall": "服务插件随程序提供，不可卸载；不需要用时可关闭上面的开关。",
   "plugins.pluginEnabled": "已启用",
   "plugins.pluginDisabled": "已停用",
+  "plugins.enable": "启用",
+  "plugins.disable": "停用",
   "plugins.uninstall": "卸载",
   "plugins.open": "打开",
   "plugins.catalogTitle": "可安装插件",

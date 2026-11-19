@@ -23,6 +23,7 @@ import {
   saveDownloadConfig,
   saveMaxConnections,
   saveProxyConfig,
+  setPluginEnabled,
   uninstallPlugin,
   verifyProxy,
   type DaemonPlugin,
@@ -971,8 +972,12 @@ export function SettingsPanel({
       setCatalogBusy(item.id)
       setCatalogErr(null)
       try {
-        await installPluginFromUrl(item.url)
+        const res = await installPluginFromUrl(item.url)
         loadCatalog()
+        // M6/F6：装完没起来必须如实显示原因，不许「装完是死条目」却显示成功。
+        if (res.activated === false && res.activateError) {
+          setCatalogErr(`${item.label} 已安装，但未能启动：${res.activateError}。可在上方点「启用」重试。`)
+        }
       } catch (e) {
         setCatalogErr(`${item.label}: ${e instanceof Error ? e.message : String(e)}`)
       } finally {
@@ -1075,6 +1080,20 @@ export function SettingsPanel({
       refreshPlugins()
     } catch (e) {
       setLocalImportErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+  // 注册表插件启用/停用（M6/F7）：安装即启用失败后的重试入口，也是用户主动停用路径。
+  const [pluginToggleBusy, setPluginToggleBusy] = useState<string | null>(null)
+  const togglePluginEnabled = async (p: DaemonPlugin) => {
+    setPluginToggleBusy(p.id)
+    setLocalImportErr(null)
+    try {
+      await setPluginEnabled(p.id, { enabled: !p.enabled })
+      refreshPlugins()
+    } catch (e) {
+      setLocalImportErr(`${p.label}: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setPluginToggleBusy(null)
     }
   }
   // 参与列表（始终含主网卡）：name → { isPrimary, pct }
@@ -2155,6 +2174,16 @@ export function SettingsPanel({
                           ) : null}
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
+                          {/* 注册表插件启用/停用（M6/F7）：安装即启用失败可在此重试 */}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={pluginToggleBusy === p.id}
+                            onClick={() => void togglePluginEnabled(p)}
+                            data-testid={`toggle-local-plugin-${p.id}`}
+                          >
+                            {p.enabled ? t('plugins.disable') : t('plugins.enable')}
+                          </Button>
                           {/* 插件装上即可用：带 ui 或 service 的已启用插件给「打开」入口 */}
                           {p.enabled && (p.ui || p.hasService) && onOpenPlugin ? (
                             <Button

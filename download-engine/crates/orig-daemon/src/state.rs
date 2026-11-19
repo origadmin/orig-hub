@@ -1277,6 +1277,72 @@ impl AppState {
         self.registry_plugin_stop(id).await;
         self.registry_plugin_start(id, entry, base_url).await
     }
+
+    /// 安装即启用（M6/F6）：把一个刚装好的注册表 service 插件拉起并置 enabled=true。
+    ///
+    /// 为什么放在 state 而不是 handler：两条安装路径（本地 install / install-from-url）
+    /// 和 daemon 启动恢复都要它，单一实现避免三处漂移。返回 `Ok(())` = 已启用并在跑；
+    /// `Err(原因)` = 包已落盘但没起来（如 node 不在 PATH），原因必须直达用户响应，
+    /// 不许把「装完是死条目」伪装成安装成功。
+    ///
+    /// library/binary 型没有 service 进程：只置 enabled，不 spawn（它们本就不跑子进程）。
+    pub async fn activate_registry_plugin(&self, id: &str) -> Result<(), String> {
+        let root = Self::plugins_root();
+        let mut reg = crate::plugins::PluginRegistry::open(&root);
+        let entry = reg
+            .find(id)
+            .cloned()
+            .ok_or_else(|| format!("plugin not registered: {id}"))?;
+
+        if entry.manifest.kind == "service" {
+            let service = entry.manifest.service.as_ref().ok_or_else(|| {
+                format!("plugin {id} declares kind=service but has no [service] block")
+            })?;
+            let cmd = entry.manifest.entry.clone().ok_or_else(|| {
+                format!("plugin {id} declares kind=service but has no entry")
+            })?;
+            self.registry_plugin_start(id, &cmd, &service.base_url)
+                .await
+                .map_err(|e| format!("start {id}: {e}"))?;
+        }
+        reg.set_enabled(id, true)
+            .map_err(|e| format!("persist plugin enabled: {}", e.message))?;
+        daemon_log(&format!("registry plugin {id} activated"));
+        Ok(())
+    }
+
+    /// daemon 启动恢复（M6/F8）：按注册表 enabled 重新拉起所有 service 插件。
+    ///
+    /// 核心服务可用性不受影响：单个插件恢复失败只记日志，不 panic、不阻断 listen。
+    /// 已停用（enabled=false）的不拉起——那是用户显式意图。
+    pub async fn restore_registry_plugins(&self) {
+        let root = Self::plugins_root();
+        let reg = crate::plugins::PluginRegistry::open(&root);
+        if let Some(err) = reg.load_error() {
+            daemon_log(&format!("registry load error, skip plugin restore: {err}"));
+            return;
+        }
+        for entry in reg.entries() {
+            if !entry.enabled || entry.manifest.kind != "service" {
+                continue;
+            }
+            let Some(service) = entry.manifest.service.as_ref() else {
+                daemon_log(&format!("registry plugin {} enabled but has no [service], skip", entry.manifest.id));
+                continue;
+            };
+            let Some(cmd) = entry.manifest.entry.clone() else {
+                daemon_log(&format!("registry plugin {} enabled but has no entry, skip", entry.manifest.id));
+                continue;
+            };
+            match self
+                .registry_plugin_start(&entry.manifest.id, &cmd, &service.base_url)
+                .await
+            {
+                Ok(_) => daemon_log(&format!("registry plugin {} restored on daemon start", entry.manifest.id)),
+                Err(e) => daemon_log(&format!("restore registry plugin {} failed: {e}", entry.manifest.id)),
+            }
+        }
+    }
 }
 
 /// 由 `/api/tg/session` 的响应判定链路是否健康（纯函数，便于单测）。

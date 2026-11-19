@@ -354,8 +354,9 @@
 | `plugins-engine-note` | 引擎与统一下载的关系说明（非入口） | 插件分区 · 引擎卡 | 只陈述关系，不承载动作 |
 | `plugins-engine-restart` | 引擎进程（重启） | 插件分区 · 引擎卡 · 动作 | 唯一重启入口，走 restartEngine；重启中禁用 |
 | `plugins-engine-restart-error` | 重启失败原因（非入口） | 引擎卡 · 错误 | 失败必须直出原文，不得只说「重启失败」 |
-| `local-plugin-import` | 本地 .ohplug 插件包（安装） | 插件分区 · 第三方卡（容器） | 装完刷新注册表；默认 enabled=false，与 daemon 端一致（BUG-809） |
+| `local-plugin-import` | 本地 .ohplug 插件包（安装） | 插件分区 · 第三方卡（容器） | 装完刷新注册表；service 插件装完即启用拉起（M6，「默认 disabled」旧约定已作废） |
 | `import-local-plugin` | 本地插件包（选择并安装） | 第三方卡 · 主动作 | 走 Tauri 原生文件对话框；导入中禁用 |
+| `toggle-local-plugin-<id>` | 注册表插件启用/停用开关 | 第三方卡 · 动作 | M6/F7：装后启动失败重试 + 用户主动停用；调 setPluginEnabled，停用后侧栏入口消失 |
 | `open-local-plugin-<id>` | 打开已装插件的浏览页 | 第三方卡 · 动作 | 仅 `enabled && (ui||hasService)` 的插件渲染；跳 `plugin:<id>`，装上即可用（2026-11-19） |
 | `plugin-catalog` | 可安装插件目录（容器） | 第三方卡 · 目录区 | hub 管理列表指向官方 Release 直链，与「本地导入」并列 |
 | `catalog-install-<id>` | 从目录点击安装一个插件 | 目录区 · 主动作 | URL 白名单 + 下载在 daemon（install-from-url）；已装则禁用 |

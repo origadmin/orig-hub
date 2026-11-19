@@ -3,11 +3,11 @@ status: decided
 topic: governance
 module: engine+shell
 date: 2026-11-19
-decided-by: 用户（2026-11-19「发现问题在线流入库安装了，但是设置没有对应设置，插件Navi也没对应的浏览，那么入口呢？整体设计有严重缺陷」+「hub管理列表指向2个插件可安装地址，APP显示列表点击可安装」）
+decided-by: 用户（2026-11-19「发现问题在线流入库安装了，但是设置没有对应设置，插件Navi也没对应的浏览，那么入口呢？整体设计有严重缺陷」+「hub管理列表指向2个插件可安装地址，APP显示列表点击可安装」+「在线流入库 v0.1.0 仍然异常,没有浏览,没有入口,完全不可用. 完全NG」）
 decided-at: 2026-11-19
-landed-in: download-engine/crates/orig-daemon/src/{state.rs,plugins.rs,routes.rs}、tauri-shell/src/shell/pluginNav.ts、tauri-shell/src/components/SettingsPanel.tsx；2 个 GitHub 仓库 origadmin/orig-hub-plugin-{cdn-accel,stream-ingest}
+landed-in: download-engine/crates/orig-daemon/src/{state.rs,plugins.rs,routes.rs,main.rs}、tauri-shell/src/shell/pluginNav.ts、tauri-shell/src/components/SettingsPanel.tsx；2 个 GitHub 仓库 origadmin/orig-hub-plugin-{cdn-accel,stream-ingest}
 superseded-by: —
-scope: 修复 .ohplug 注册表插件「装上即死条目」的 5 处断链（侧栏入口 / 视图可达 / 启停白名单 / 进程拉起 / 代理放行），并新增 hub 管理列表指向 2 个可安装地址、APP 点击安装。
+scope: 修复 .ohplug 注册表插件「装上即死条目」的断链（侧栏入口 / 视图可达 / 启停白名单 / 进程拉起 / 代理放行 / 安装即启用 / daemon 重启恢复），并新增 hub 管理列表指向 2 个可安装地址、APP 点击安装。
 enforced-by: 改插件启停/进程/侧栏/设置页前先对齐本文 §3 / §4；「装上必须可用」为硬判据——新装 service 插件必须能侧栏可见、可点开、进程可拉起、代理可用，否则判红。
 ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-standalone-and-db-separation-2026-10-30.md；docs/design/decisions/stream-ingest-plugin-2026-11-19.md；git-bug 号待 webui 可达后补（禁手填）。
 ---
@@ -22,6 +22,9 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | `M2` | 2 个插件项目 = cdn-accel + stream-ingest；在 GitHub 组织 origadmin 下建 2 个独立 public 仓库，Release 提供 .ohplug 附件 | 本档 §5；仓库已建并推送 | 「就是你说的1的两个」「组织下 2 个独立 public 仓库」 |
 | `M3` | hub 侧维护可安装目录（指向 2 个 Release 的 .ohplug 直链），APP 显示列表并点击安装 | 本档 §4.4 / §5 | 「hub管理列表->指向2个插件的可安装地址，APP需要显示列表并点击可以按照」 |
 | `M4` | 修复必须覆盖全部 5 处断链，不能只修侧栏显示；单主人纪律不变（daemon 是进程唯一主人） | 本档 §2 / §4 | 本轮代码前置取证（Explore 诊断） |
+| `M5` | 用户按编号验收回「**完全 NG**：没有浏览、没有入口、完全不可用」——推翻上一轮「全绿」结论。根因：静态字符串检查只证明「代码里有这段字」，不证明运行时状态。真实断链是**安装后 `enabled=false` 且无人置位**：两条安装路径都只 install + notify，设置页对注册表插件无启用开关，`get_plugin_ui` 在 `!enabled` 返回 409 ⇒ 侧栏无入口 / 插件页 409 / 进程未起 / 代理 403 同时成立 | 本档 §1b / §3.5 / §4.5 / §6 | 「在线流入库 v0.1.0 仍然异常,没有浏览,没有入口,完全不可用. 完全NG」 |
+| `M6` | **推翻 §4.4/§8「默认 enabled=false、安装契约不变」的旧裁定**：对注册表 service 插件，「装上即可用」要求安装即启用并拉起进程；`enabled=false` 只保留给用户**显式停用**后的状态。daemon 重启须恢复已启用插件进程，否则重启 APP 又变死条目 | 本档 §3.5 / §3.6 / §4.5 | M5 根因推导；原裁定「装完用户去设置页启用」的前提（设置页有启用开关）根本不成立 |
+| `M7` | 验收从静态字符串检查升级为**真实 daemon HTTP 端到端探测**：起独立端口的 daemon，实测 install → enabled → ui 非 409 → 侧栏字段 → service 起 → 代理通；`--teeth` 注入「安装后不启用」必须判红 exit 1。静态检查仅作补充，不得作为「可用」的唯一证据 | 本档 §6 / §7 | M5：上一轮 18/18 静态全绿但用户实测完全不可用 |
 
 ## 1. 触发诉求与现状取证
 
@@ -37,9 +40,21 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 
 **结论**：我上一轮把「hub 零改动」当交付目标，却没验证插件装上后能否被访问/拉起——这是根本错误。本轮修正以「装上必须可用」为唯一判据。
 
+## 1b. 上一轮交付后的真实断链（M5，用户实测完全 NG）
+
+上一轮静态检查 18/18 全绿，但用户双击 APP 后 `stream-ingest` 仍「没有浏览、没有入口、完全不可用」。逐行复核运行时状态，发现 F1–F5 之外还有 3 处**更靠前**的断链——插件在装上那一刻就是 disabled，后面所有修复都到不了：
+
+| # | 断链 | 证据（精确到行） |
+|---|---|---|
+| F6 | 两条安装路径（本地 `post_plugin_install` `:2894`、目录 `post_plugin_install_from_url` `:2084`）装完只 `install` + `notify_config_changed`，**从不置 `enabled=true`**；`PluginRegistry::install` 默认 `enabled=false`（`plugins.rs:279`） | `routes.rs:2112-2126`、`routes.rs:2900-2920`、`plugins.rs:279` |
+| F7 | 设置页对注册表插件**只有「打开/卸载」，没有启用开关**（`SettingsPanel.tsx` 注册表行无 enabled toggle），用户装完无处可点启用 | `SettingsPanel.tsx` 注册表插件行 |
+| F8 | daemon 启动不恢复注册表插件进程（`plugin_children` 初始化为空，全仓无「按注册表 enabled 重新 spawn」的代码），即便手动启用，重启 APP 后又变死条目 | `state.rs:425`、`plugin_children` 仅 `put_plugin_enabled` 一处写入 |
+
+**根因定性**：错误在 §4.4/§8 的旧裁定「安装默认 disabled、契约不变」，它假设「用户装完会去设置页启用」，而该启用开关从未存在（F7）。静态检查查的是「`set_enabled` 函数存在」「安装按钮存在」，没有查「安装后端到端 `enabled` 是否为 true」，所以全绿却完全不可用（M7）。
+
 ## 2. 修什么、不修什么
 
-- **修**：5 处断链全修；新增可安装目录与 APP 点击安装；补规格与验收。
+- **修**：F1–F8 全部断链（含 M5 新增的安装即启用、重启恢复）；新增可安装目录与 APP 点击安装；补规格与运行时验收。
 - **不修**：不改播放投递 A′ / 播放期 ffmpeg=0 等既有裁定；不动 TG 单主人语义（通用进程管理沿用「daemon 唯一主人」）；不把具体站点域名写进任何仓库（延续脱敏 M3）。
 
 ## 3. 后端设计（engine）
@@ -63,13 +78,24 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 ### 3.4 代理放行
 - `any_plugin_data`（`routes.rs:2860`）已按注册表 `service.base_url` 转发（F5 部分正确）；保持 `entry.enabled` 校验不变——F3 修好后 enabled 可置位，代理自然可用。
 
+### 3.5 安装即启用（M6，推翻 §4.4/§8 旧裁定）
+- 新增纯函数 `AppState::activate_registry_plugin(id) -> Result<bool, String>`（放 `state.rs`，复用 `registry_plugin_start`）：读注册表 → 若 `kind=="service"` 且有 `[service]`/`entry` → spawn 进程 + `set_enabled(true)` + 广播。失败原因（如 node 不在 PATH）**带回响应**，不让安装「表面成功、实际死条目」。
+- 两条安装路径（`post_plugin_install` `:2894`、`post_plugin_install_from_url` `:2084`）在 `install` 成功后**必须调用**该函数；响应新增 `activated: bool` 与 `activateError`（若有）。
+- 保留 `enabled=false` 仅用于用户**显式停用**后的持久化状态；安装路径不再产生 disabled 条目。
+- 安装即启用失败 ≠ 安装失败：包已落盘、注册表已登记，用户可在设置页点「启用」重试（§4.5），错误原因如实显示。
+
+### 3.6 daemon 启动恢复（M6，F8）
+- daemon 初始化完成、`server` 起监听前，遍历注册表 `entries()`：`enabled && kind=="service"` 的插件逐个 `registry_plugin_start`（幂等，进程表为空时拉起）。
+- 恢复失败只记日志 + `lastError`，不阻断 daemon 启动；下次 `PUT .../enabled` 或重启端点可重试。
+
 ## 4. 前端设计（shell）
 
 ### 4.1 侧栏入口放行
 - `shell/pluginNav.ts:47`：过滤条件从 `(p) => p.ui && p.enabled` 改为 `(p) => p.enabled && (p.ui || p.hasService)`——有声明式 UI **或** 有 service 的已启用插件都生成 `plugin:<id>` 侧栏项，label 用 manifest.label。
 
-### 4.2 设置页动态设置区 + 打开插件页
+### 4.2 设置页动态设置区 + 打开插件页 + 启停开关
 - `SettingsPanel.tsx` 注册表插件区（`:2099-2129`）：每项增加「打开插件页」按钮（导航到 `plugin:<id>`）；若 `ui` 存在可渲染 `PluginPage` 链接。设置项由插件页的声明式 form 承载（stream-ingest 的 `config.json` 契约样例），不新增静态表单。
+- **每个注册表插件增加「启用 / 停用」开关**（M6/F7）：调 `setPluginEnabled(id, {enabled})`，用于安装即启用失败后的重试、以及用户主动停用。这是 F7 缺失的那一环；停用后 `enabled=false` 是合法状态，侧栏入口随之消失（符合语义）。
 
 ### 4.3 视图分支
 - `MainLayout.tsx:596-605` 的 `isPluginView → PluginPage` 已就绪，无需改；F1 修好后可达。
@@ -77,7 +103,7 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 ### 4.4 可安装目录 + 点击安装
 - daemon 新增静态可安装目录（构建期常量，指向 2 个 GitHub Release 的 .ohplug 直链），经 `GET /api/plugins/catalog` 暴露：`[{id,label,url,version,desc}]`。
 - APP 设置页插件区新增「可安装插件」列表，点击某项的「安装」→ 前端先下载 .ohplug 到临时文件（Tauri fs/download 或 HTTP fetch 落盘），再复用既有 `installPlugin(localPath)` 走本地安装契约（BUG-808/801 裁定 B：daemon 只接受本地包路径）。
-- 安全：下载走 HTTPS Release 直链；安装仍走 sha256 校验 + 默认 enabled=false（既有安装契约不变）。
+- 安全：下载走 HTTPS Release 直链；安装仍走 sha256 校验。**但 default enabled=false 旧裁定已作废（M6）**：对 service 插件，daemon 装完即调用 `activate_registry_plugin` 启用并拉起；前端安装响应回来后 `loadCatalog()` + 等待 config 事件刷新侧栏即可，不再需要（也不存在）手动启用开关。
 
 ## 5. 可安装目录（2 个仓库，均已建仓推送 + Release）
 
@@ -90,6 +116,8 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 
 ## 6. 反向证伪判据（必须 FAIL + exit 1）
 
+**主判据 = 真实 daemon HTTP 端到端（M7）**：以独立端口 + 独立数据根起 daemon，实测 `install → enabled==true → GET .../ui 非 409 → config.plugins[] 含 hasService 且 enabled → service /health 可达 → 代理 /api/plugin/<id>/list 通`；另测 restart daemon 后进程恢复。静态源码检查只作补充，不得单独作为「可用」结论。
+
 1. 新装 service 插件侧栏**无**入口 → 判红（F1）。
 2. 注册表插件 enabled 仍被 `PLUGINS` 白名单 404 → 判红（F3）。
 3. daemon 不 spawn `manifest.entry` → 判红（F4）。
@@ -97,6 +125,10 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 5. 设置页注册表插件只有装/卸、无「打开插件页」→ 判红（F5）。
 6. `GET /api/plugins/catalog` 不含 2 项 / APP 无可安装列表 → 判红（M3）。
 7. 任何具体短剧站点域名进仓库 → 判红（脱敏）。
+8. **安装后 `enabled` 仍为 false** / 安装不调 `activate_registry_plugin` → 判红（F6/M6）。
+9. 设置页注册表插件无启用/停用开关 → 判红（F7）。
+10. daemon 重启后已启用插件进程未恢复 → 判红（F8）。
+11. **仅靠静态字符串检查通过就宣布可用** → 判红（M7：`--teeth` 必须能注入「装后不启用」并判红 exit 1）。
 
 ## 7. 落地任务表
 
@@ -108,11 +140,20 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | T4 | 前端：侧栏放行 + 设置页打开入口 + 可安装列表点击安装 | 本轮 |
 | T5 | 验证 + deliver（bin 更新）+ 文档门禁 | 本轮 |
 | T6 | git-bug 取号回填（webui 可达后） | 待环境 |
+| T7 | M5 修复：安装即启用 `activate_registry_plugin`（两条安装路径）+ daemon 重启恢复 + 设置页启停开关 | 本轮 |
+| T8 | M7 运行时验收：独立端口 daemon 端到端探测 + `--teeth` 反向证伪 | 本轮 |
 
 ## 8. 红线
 
 - daemon 是插件进程唯一主人；不恢复外部看门狗，不手工 taskkill。
 - 启停去白名单不得破坏 TG 静态分支（兼容旧路径 `PUT /api/config/tg`）。
-- 安装契约不变（本地包 + sha256 + 默认 disabled）；APP 下载后走既有 `installPlugin`。
+- 安装契约：本地包 + sha256 校验不变；**「默认 disabled」旧约束已作废（M6）**——service 插件装完即启用拉起，`enabled=false` 只来自用户显式停用。
 - 脱敏只针对具体短剧站点；插件分发 URL 属运行期数据，可入库。
 - 不手填 BUG 号。
+- **不得再用纯静态字符串检查宣布插件「可用」**（M7）；必须有真实 HTTP 端到端证据。
+
+## 9. 已知约束与后续（非本轮 NG 主因，如实登记）
+
+- **node 运行时依赖**：stream-ingest 的 `entry = "node server.js"` 依赖用户机器 PATH 有 node。开发机满足；纯桌面发行环境若缺 node，`activate_registry_plugin` 会失败——响应 `activated=false` + `activateError` 如实返回，设置页「启用」按钮可重试，但不会静默伪装成功。彻底解法（随包 node runtime 或改无依赖实现）另案，不在本轮范围。
+- **端口环境变量不一致**：daemon 注入 `ORIG_PLUGIN_PORT`（`state.rs`），而 stream-ingest `server.js` 读 `STREAM_INGEST_PORT`（固定 19814）。当前单插件、端口无冲突，功能不受影响；多插件并行时会撞端口。属插件包侧修复（改读 `ORIG_PLUGIN_PORT` 并重新发 Release），不在 hub 本轮范围。
+- 上述两项均**不是**用户本轮「没有浏览/没有入口/完全不可用」的根因——根因是 F6/F7/F8（装后不启用），已在本轮修复并以运行时端到端验收钉死。

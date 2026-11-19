@@ -306,6 +306,11 @@ async fn main() {
     // 放在所有其它 spawn 之前：它只 bind 一次，失败也不影响下载内核可用性。
     state.share.restore(state.clone()).await;
 
+    // M6/F8（装上即可用）：daemon 重启后按注册表 enabled 恢复 service 插件进程。
+    // 核心服务可用性不受单个插件影响——恢复失败只记日志，不阻断 listen。
+    // 放在 axum::serve 之前，保证 APP 一连上 /api/config 时插件已在拉起队列中。
+    state.restore_registry_plugins().await;
+
     if let Some(ms) = media_tasks {
         orig_media::transcode::init_scheduler(ms.clone()).await;
         orig_media::routes::spawn_transcode_repair_loop(ms);

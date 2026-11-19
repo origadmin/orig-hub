@@ -1738,6 +1738,8 @@
   "plugins.serviceNoUninstall": "Service plugins ship with the app and cannot be uninstalled; turn off the switch above if you do not need them.",
   "plugins.pluginEnabled": "Enabled",
   "plugins.pluginDisabled": "Disabled",
+  "plugins.enable": "Enable",
+  "plugins.disable": "Disable",
   "plugins.uninstall": "Uninstall",
   "plugins.open": "Open",
   "plugins.catalogTitle": "Available plugins",
