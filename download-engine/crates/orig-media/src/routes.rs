@@ -1935,9 +1935,9 @@ pub async fn import_cached_file(
     chat_id: i64,
     message_id: i64,
     path: &str,
-    // BUG-436 补强（用户 2026-10-26「以文字筛选默认为主」）：筛选入库时用户打的
-    // 筛选文字，作为标题**首要**兜底——caption 缺失时优先用它，其次才回落到组内
-    // 共用 caption。非筛选入库路径传 None。
+    // BUG-436 补强（用户 2026-10-26「以文字筛选默认为主」，2026-11-19 复报重定）：
+    // 筛选入库时用户显式给的标题是最高真源；caption / 组 caption 只在没有显式标题时
+    // 才接手。非筛选入库路径传 None。
     title_hint: Option<&str>,
 ) -> Option<i64> {
     let meta = st
@@ -1963,30 +1963,25 @@ pub async fn import_cached_file(
     // BUG-436（用户 2026-10-26）：「筛选入库时，因为包含多组数据，视频标题应该以
     // 文字筛选默认为主，当前缺少标题名称，变成了未命名视频。」
     //
-    // BUG-571（用户 2026-10-30）**重定序**：筛选词是栅栏外敲的一个词，对全组恒等 ⇒
-    // 每条视频拿到同一个名字，用户读不出「这是哪一集」—— 用户原话「剧集中所有入库
-    // 内容标题全部丢失…不清楚哪一集」。组数据是组内每条视频自己的内容数据，
-    // 因此 ② 由「组内共用 caption」提到筛选词之前：
+    // 2026-11-19 复报把「以文字筛选默认为主」重新钉死为**最高优先级**，不再只是
+    // caption 缺失后的兜底：用户从筛选 / 弹窗显式给的标题一旦存在，自身 caption、
+    // 组内 caption 与文件名都不得覆盖。此前把组 caption / 文件名排在 `title_hint`
+    // 前面，导致给定标题后整组视频仍以视频文件名入库（用户称这是上千视频错名的根源）。
     //
-    //   ① 本条自己的 caption；② **组内共用 caption**（每条视频都得一份）；
-    //   ③ 筛选词 `title_hint`；④ 全空则落空标题（如实表达「未命名」，
-    //      绝不拿文件名/频道名伪装，BUG-154）。
-    //
-    // TG 相册通常只在**一条**消息上挂 caption，其余成员 `caption` 恒为空串；
-    // 于是整组入库后只有 1/N 有标题，其余落成空标题 → 界面「未命名」。
-    // 只补标题，不补介绍（`description` 的归属是另一条决策，不在本次范围）。
-    if caption_title.as_deref().map(|t| t.trim().is_empty()).unwrap_or(true) {
-        if let Some(gid) = meta.as_ref().and_then(|m| m.group_id) {
-            if let Ok(Some(group_cap)) = st.store.group_caption(chat_id, gid).await {
-                caption_title = split_caption(&group_cap).0;
-            }
-        }
-    }
-    if caption_title.as_deref().map(|t| t.trim().is_empty()).unwrap_or(true) {
-        if let Some(hint) = title_hint {
-            let hint = hint.trim();
-            if !hint.is_empty() {
-                caption_title = Some(clean_title(hint));
+    // 没有显式标题时，仍按 BUG-571 让组内 caption 逐条落地（整组只挂在一条消息上，
+    // 其余成员 caption 为空），避免 N-1 条落成空标题。
+    // 没有显式标题时，才按 BUG-571 让组内 caption 逐条落地（整组只挂在一条消息上，
+    // 其余成员 caption 为空），避免 N-1 条落成空标题。
+    let explicit_hint = title_hint.and_then(|hint| {
+        let hint = clean_title(hint);
+        (!hint.trim().is_empty()).then_some(hint)
+    });
+    if explicit_hint.is_none() {
+        if caption_title.as_deref().map(|t| t.trim().is_empty()).unwrap_or(true) {
+            if let Some(gid) = meta.as_ref().and_then(|m| m.group_id) {
+                if let Ok(Some(group_cap)) = st.store.group_caption(chat_id, gid).await {
+                    caption_title = split_caption(&group_cap).0;
+                }
             }
         }
     }
@@ -2004,7 +1999,9 @@ pub async fn import_cached_file(
     //
     // BUG-342：条目标题与下载面板行标题**同源同规则**过 `clean_title` 白名单
     // （emoji/书括号/URL 不上库卡片）；空串纪律不变——清后为空 = 没有标题。
-    let title = caption_title.as_deref().map(clean_title).unwrap_or_default();
+    let title = explicit_hint
+        .or_else(|| caption_title.as_deref().map(clean_title))
+        .unwrap_or_default();
     let description = caption_desc;
     let kind = crate::media::classify_ext(&ext)
         .map(str::to_string)
@@ -2594,35 +2591,31 @@ fn non_empty(s: &str) -> Option<&str> {
 /// **条目标题的唯一推导器**（BUG-571）：所有写入路径（`register_media_item_t0` /
 /// `strengthen_registered_item` / `import_cached_file`）一律调它，各自不再自写链条。
 ///
-/// 优先级（强 → 弱；一手事实优先、推导事实垫底）：
+/// 优先级（强 → 弱；用户显式事实优先，自动推导事实垫底）：
 ///
-///   ① 本条自己的 caption 首行 —— 它自己的原文，最强。**若它与组标题同形**，
+///   ① **显式 `title_hint`**（筛选词 / 入库弹窗标题）—— 用户已经给定的名字，
+///      2026-11-19 用户复报（BUG-436）裁定为最高真源：任何 caption / 文件名都不得覆盖；
+///   ② 本条自己的 caption 首行 —— 它自己的原文。**若它与组标题同形**，
 ///      说明这条带的是组文案（相册 caption 只挂在其中一条上）⇒ 跳过（BUG-624）；
-///   ② **条目自身文件名**（去扩展名）—— 组内逐条不同，是「哪一集」的唯一一手
-///      线索。BUG-624 实证：剧集 `妈妈我爱你` 的 10 集 caption 全是
-///      「妈妈我爱你 EP1-10」（组数据，不含集号），文件名却是 `…第1集…` 到
-///      `…第10集…` —— 只靠 caption 就必然整组同标题，界面无法按集区分；
 ///   ③ **组内 caption 首行** —— 组数据是**组内每条视频的内容数据**
 ///      （用户 2026-10-30 裁定：「组数据 -> 视频1,2 -> 包含组数据信息 ->
 ///      1,显示组数据信息,2,显示组数据信息。虽然数据一样,但是绝对禁止丢失」）。
 ///      此前这一档被砍掉，N 条里只有挂 caption 那条有标题（详见 BUG-571）；
-///   ④ 筛选词 `title_hint`（BUG-436 保留，但降级为「组内也无 caption」时的兜底）；
+///   ④ **条目自身文件名**（去扩展名）—— 无人给显式标题时，才是「哪一集」的可读
+///      一手线索（BUG-624：文件名 `…第1集…` 可区分同一组 caption 下的 10 集）；
 ///   ⑤ 照片可读兜底 `{频道} · 图片 #{msg_id}`（BUG-049/362，由调用方给好）；
 ///   ⑥ 空串 —— 如实表达「没有标题」（BUG-154 纪律：绝不拿内部合成文件名伪装）。
 ///
-/// ⑤ 与 ⑥ 的「伪装」不冲突：② 用的是**落盘真实文件名**（用户自己在 TG 上发的
+/// 文件名只作为来源事实保留在 `media_message.file_name`，不得覆盖显式标题。
+/// 2026-11-19 之前把 ②/③/④ 排在 `title_hint` 前面，导致筛选入库给定标题后整组
+/// 视频仍以文件名入库（用户原话「这是之前导致大量甚至大部分视频错误的根源」）。
+///
+/// ⑤ 与 ⑥ 的「伪装」不冲突：④ 用的是**落盘真实文件名**（用户自己在 TG 上发的
 /// 那条文件的名字），不是内部合成 id；BUG-154 禁的是拿 `tg-12345.mp4` 这类
 /// 程序生成名冒充标题。
 ///
-/// 为什么要 ② 而不是继续优先筛选词：筛选词是用户在**栅栏外**敲的一个词，对全组
-/// 恒等 ⇒ 每条视频拿到同一个名字，用户从中读不出「这是哪一集」；组 caption 是
-/// 这条内容在 TG 上的原文（含集号），把它逐条落地才谈得上可维护。
-/// 落盘文件名 → 可读标题（去扩展名；`_` 归一为空格）。
-///
-/// BUG-624：相册组的 caption 是**组**数据（实测 10 集共用一句
-/// 「妈妈我爱你 EP1-10」），拿它当每条视频的标题会让整组标题逐字相同，
-/// 界面上无法按集区分。文件名是条目**自身**的事实（`… 第1集 …mp4`），
-/// 是组内唯一可区分的一手线索。
+/// 为什么保留 ②/③/④：显式 `title_hint` 缺席时，它们仍要按 BUG-571 / BUG-624
+/// 的判据逐条落地，不能因为没有显式标题就把整组落成同一个名字或空串。
 pub(crate) fn file_name_title(file_name: &str) -> Option<String> {
     let t = file_name.trim();
     if t.is_empty() {
@@ -2657,7 +2650,12 @@ pub(crate) fn item_title_from_facts(
         }
     };
     let group_clean = group_title.and_then(cleaned);
-    // ① 本条自己的 caption 首行。
+    // ① 显式标题（BUG-436，2026-11-19 复报裁定）：用户已经给定，任何自动事实都不得覆盖。
+    //    clean_title 之后为空视同没给，继续按 ②–⑥ 派生（不编造）。
+    if let Some(t) = title_hint.and_then(cleaned) {
+        return t;
+    }
+    // ② 本条自己的 caption 首行。
     //
     // BUG-624 补丁：若它与**组标题**同形，说明这条消息带的就是组文案（相册的
     // caption 只挂在其中一条上，内容却是整组的）⇒ 不能当「自身标题」用，
@@ -2668,18 +2666,15 @@ pub(crate) fn item_title_from_facts(
             return t;
         }
     }
-    // ② 条目自身文件名 —— 组内逐条不同，是「哪一集」的唯一一手线索（BUG-624）。
-    if let Some(t) = own_file_name.and_then(file_name_title).and_then(|s| cleaned(&s)) {
-        return t;
-    }
     // ③ 组内 caption 首行（BUG-571：组数据必须逐条落地，不许丢失）。
     if let Some(t) = group_clean {
         return t;
     }
-    // ④ 筛选词。
-    if let Some(t) = title_hint.and_then(cleaned) {
+    // ④ 条目自身文件名 —— 无显式标题 / caption 时才是可读兜底（BUG-624）。
+    if let Some(t) = own_file_name.and_then(file_name_title).and_then(|s| cleaned(&s)) {
         return t;
     }
+    // ⑤ 图片可读兜底；⑥ 空串由调用方 photo_fallback.unwrap_or_default() 给出。
     photo_fallback.unwrap_or_default()
 }
 
@@ -3285,7 +3280,7 @@ pub async fn register_media_item_t0(
     photo_rule: bool,
     group_title: Option<&str>,
     group_desc: Option<&str>,
-    // BUG-436 补强：筛选入库时用户打的筛选词，作为无 caption 条目标题的兜底
+    // BUG-436 补强：筛选入库时用户显式给的标题，作为最高真源
     // （仅筛选入库传入；非筛选入库路径传 None）。
     title_hint: Option<&str>,
 ) -> Option<(i64, String)> {
@@ -3316,9 +3311,9 @@ pub async fn register_media_item_t0(
             // BUG-281：自己的 caption 没有正文时，继承组级 caption 正文
             // （相册组只有一条消息带 caption）。
             let desc = desc.or_else(|| group_desc.map(str::to_string));
-            // 标题的唯一推导（BUG-571）：自身 caption 首行 → **组内 caption 首行** →
-            // 筛选词 → 照片兜底 → 空串。组级标题与组级正文**成对继承**，缺一半就是
-            // 「剧集有内容、视频没头」的根源。
+            // 标题的唯一推导（BUG-436 2026-11-19 重定 + BUG-571）：显式筛选词 →
+            // 自身 caption 首行 → 组内 caption 首行 → 文件名 → 照片兜底 → 空串。
+            // 组级标题与组级正文**成对继承**，缺一半就是「剧集有内容、视频没头」的根源。
             let photo_fallback = if photo_rule {
                 let base = channel_title(st, chat_id)
                     .await
@@ -3652,7 +3647,7 @@ pub struct IngestCtx {
     /// 此前只有正文分发、标题被丢弃 ⇒ N 条里只有挂 caption 那条有标题。
     group_title: Option<String>,
     group_desc: Option<String>,
-    /// BUG-436 补强：筛选入库时用户打的筛选词，T0 登记作标题首要兜底（贯穿 worker 路径）。
+    /// BUG-436 补强：筛选入库时用户显式给的标题，T0 登记与 worker 路径的最高真源。
     title_hint: Option<String>,
     /// BUG-595/596：用户**为剧集起的名字**（入库弹窗里选/新建的那个标题）。
     ///
@@ -13420,6 +13415,7 @@ mod tests {
     use super::all_cache_tasks_payload;
     use super::cache_tasks_payload;
     use super::clean_title;
+    use super::item_title_from_facts;
     use super::import_cached_file;
     use super::create_media_series;
     use super::list_all_cache_tasks;
@@ -18207,16 +18203,43 @@ mod tests {
         assert_eq!(count_rows(&st, &ref_key).await, 1, "条目只能有一行");
 }
 
-    /// BUG-436 复报（用户「以文字筛选默认为主」）：无 caption 的视频，T0 登记必须用
-    /// 传入的筛选词（`title_hint`）作标题兜底；有 caption 的不被筛选词覆盖；既无
-    /// caption 也无筛选词 ⇒ 落空标题（BUG-154：不编造）。
+    /// BUG-436 复报：标题派生器的单一真源判据 —— 显式标题压过所有自动事实。
+    #[test]
+    fn item_title_from_facts_prefers_explicit_hint() {
+        let got = item_title_from_facts(
+            Some("自身 caption EP1".to_string()),
+            Some("琼明神女录 第13集.mp4"),
+            Some("琼明神女录 第13-14集"),
+            Some("时停手表"),
+            None,
+        );
+        assert_eq!(got, clean_title("时停手表"), "显式标题不得被 caption / 文件名 / 组标题覆盖");
+
+        // 无显式标题时恢复 BUG-571 / BUG-624 的既有优先级：自身 caption → 组 → 文件名。
+        let own = item_title_from_facts(
+            Some("自身 caption EP1".to_string()),
+            Some("文件名.mp4"),
+            Some("组标题 EP1-10"),
+            None,
+            None,
+        );
+        assert_eq!(own, "自身 caption EP1", "无显式标题时自身 caption 仍最高");
+        let group = item_title_from_facts(None, Some("文件名.mp4"), Some("组标题 EP1-10"), None, None);
+        assert_eq!(group, "组标题 EP1-10", "无显式标题时组 caption 不得丢");
+        let file = item_title_from_facts(None, Some("第13集.mp4"), None, None, None);
+        assert_eq!(file, "第13集", "无其它标题时文件名作可读兜底");
+    }
+
+    /// BUG-436 复报（用户 2026-11-19「入库明确标题(从筛选)…以视频名称作为了标题」）：
+    /// 显式 `title_hint` 是最高真源，自身 caption / 组 caption / 文件名都不得覆盖；
+    /// 无显式标题时仍按 BUG-571 / BUG-624 逐条落地，既无标题源 ⇒ 空串（BUG-154）。
     #[tokio::test]
-    async fn register_t0_uses_title_hint_without_caption() {
+    async fn register_t0_prefers_explicit_title_hint() {
         let dir = scratch_dir("bug436_title_hint");
         let st = cache_fixture_state(&dir, vec![], vec![]).await;
         let chat = CACHE_FIXTURE_CHAT;
 
-        // 视频、无 caption、无组 caption ⇒ 标题必须回落到筛选词。
+        // 视频、无 caption、无组 caption ⇒ 标题取显式筛选词。
         st.store
             .upsert_message(
                 chat, 5001, None, Some("video/mp4"), Some(4096), Some("video"),
@@ -18231,10 +18254,10 @@ mod tests {
         assert_eq!(
             item.title,
             clean_title("时停手表"),
-            "无 caption 的视频必须用筛选词作标题兜底（BUG-436 复报）"
+            "显式筛选词必须成为标题（BUG-436 复报）"
         );
 
-        // 有 caption 的不被筛选词覆盖。
+        // 有 caption / 组 caption 也必须让位给显式标题（2026-11-19 重定）。
         st.store
             .upsert_message(
                 chat, 5002, Some("真实剧名 EP1\n正文"), Some("video/mp4"), Some(4096), Some("video"),
@@ -18246,10 +18269,23 @@ mod tests {
             .await
             .unwrap();
         let item2 = st.store.get_media_item(id2).await.unwrap().unwrap();
-        assert_eq!(item2.title, "真实剧名 EP1", "有 caption 绝不被筛选词覆盖");
+        assert_eq!(item2.title, clean_title("时停手表"), "显式标题不得被 caption 覆盖");
 
-        // BUG-571：无自己的 caption 但有**组内 caption** ⇒ 组数据胜出（它才是这一集
-        // 的内容数据），筛选词降级为兜底。这条正是「N-1 条视频标题全丢」的防回归。
+        // 文件名同样不得压过显式标题：这是本轮用户报「以视频名称作为标题」的直接复现。
+        st.store
+            .upsert_message(
+                chat, 5005, None, Some("video/mp4"), Some(4096), Some("video"),
+                Some(1_700_000_005), Some(12), None, Some("琼明神女录 第13集.mp4"),
+            )
+            .await
+            .unwrap();
+        let (id5, _) = register_media_item_t0(&st, chat, 5005, false, None, None, Some("时停手表"))
+            .await
+            .unwrap();
+        let item5 = st.store.get_media_item(id5).await.unwrap().unwrap();
+        assert_eq!(item5.title, clean_title("时停手表"), "显式标题不得被视频文件名覆盖");
+
+        // BUG-571：没有显式标题、无自己的 caption 但有**组内 caption** ⇒ 组数据逐条落地。
         st.store
             .upsert_message(
                 chat, 5004, None, Some("video/mp4"), Some(4096), Some("video"),
@@ -18257,14 +18293,14 @@ mod tests {
             )
             .await
             .unwrap();
-        let (id4, _) = register_media_item_t0(&st, chat, 5004, false, Some("组内标题 EP1-10"), None, Some("时停手表"))
+        let (id4, _) = register_media_item_t0(&st, chat, 5004, false, Some("组内标题 EP1-10"), None, None)
             .await
             .unwrap();
         let item4 = st.store.get_media_item(id4).await.unwrap().unwrap();
         assert_eq!(
             item4.title,
             clean_title("组内标题 EP1-10"),
-            "组内 caption 必须逐条落地，优先于筛选词（BUG-571）"
+            "无显式标题时组内 caption 必须逐条落地（BUG-571）"
         );
 
         // 无 caption 且无筛选词 ⇒ 落空标题（如实表达未命名，BUG-154）。
@@ -18285,11 +18321,10 @@ mod tests {
         );
     }
 
-    /// BUG-571：组内 caption 是组内**每条**视频的内容数据 ⇒ 必须**优先于**筛选词落地
-    /// （筛选词对全组恒等，用户读不出这是哪一集）；组内也没有 caption 时筛选词仍是兜底
-    /// （BUG-436 保留的那半条，不废弃）。
+    /// BUG-436 复报：显式 `title_hint` 是最高真源；没有显式标题时，组内 caption
+    /// 仍按 BUG-571 逐条落地（组内通常只有一条消息带 caption）。
     #[tokio::test]
-    async fn import_cached_file_prefers_group_caption_over_title_hint() {
+    async fn import_cached_file_prefers_explicit_title_hint() {
         let dir = scratch_dir("bug436_import_hint_a");
         let chat = CACHE_FIXTURE_CHAT;
         let gid = 7777i64;
@@ -18304,17 +18339,17 @@ mod tests {
             .await
             .unwrap();
 
-        // ① 有组内 caption：即使传了筛选词，也必须用它（每条视频一份组数据）。
+        // ① 有组内 caption：显式标题仍然最高，不得被组数据覆盖。
         let id = import_cached_file(&*st, chat, 6001, "ignored.mp4", Some("时停手表"))
             .await
             .expect("import must succeed");
         let item = st.store.get_media_item(id).await.unwrap().unwrap();
         assert_eq!(
-            item.title, "组内共有标题",
-            "组内 caption 必须优先于筛选词落地（BUG-571）"
+            item.title, clean_title("时停手表"),
+            "显式标题必须优先于组内 caption（BUG-436 复报）"
         );
 
-        // ② 无筛选词：同样落组内 caption（与 ① 同一结果，筛选词不得改变组数据的落地）。
+        // ② 无筛选词：回落到组内 caption，保住 BUG-571 的逐条落地。
         let dir2 = scratch_dir("bug436_import_hint_b");
         let target2 = fixture_msg(6003, "video", "video/mp4", None, Some(gid));
         let st2 = cache_fixture_state(&dir2, vec![], vec![target2]).await;
