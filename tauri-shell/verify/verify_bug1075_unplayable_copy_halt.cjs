@@ -6,9 +6,11 @@
  *
  * 用户 2026-11-19：「点击无法播放的需要转码的副本播放窗口直接卡死崩溃。」
  *
- * 真栈事实（item 2374）：
- *   GET /api/media/items/2374/format → available:true, directPlayable:false (hevc/mov)
- *   GET /api/media/items/2374/stream → 410 Gone, x-orig-stream: unavailable
+ * 真栈事实（item 488；BUG-1078 纠正样本）：
+ *   GET /api/media/items/488/format → available:true, directPlayable:false (h264/mpegts)
+ *   GET /api/media/items/488/stream → 410 Gone, x-orig-stream: unavailable
+ * 旧样本 item 2374 是 hevc/mov：BUG-1078 已用 headless:false 实测证明它可直投
+ * （首帧 0.18s / 1920x1080），不再是「不可播」样本，故改用真实 MPEG-TS 条目。
  * 旧链路：/stream 410 → onError 隐式回退 /raw → /raw 也被浏览器拒绝 → fatal 遮罩，
  * 而 fatal 没有「生成可播放副本」出口；readyState 恒 0 时零帧预算也不启动。
  *
@@ -40,9 +42,9 @@ const EN = path.join(ROOT, 'tauri-shell', 'src', 'i18n', 'locales', 'en-US.json'
 const SHOTS = path.join(ROOT, 'verify_shots', 'bug1075')
 const APP_URL = `http://127.0.0.1:${Number(process.env.APP_PORT || 5180)}/`
 const DAEMON = `http://127.0.0.1:${Number(process.env.DAEMON_PORT || 19786)}`
-const ITEM_ID = Number(process.env.ITEM_ID || 2374)
-const SERIES_ID = Number(process.env.SERIES_ID || 1021)
-const EP_INDEX = Number(process.env.EP_INDEX || 3)
+const ITEM_ID = Number(process.env.ITEM_ID || 488)
+const SERIES_ID = Number(process.env.SERIES_ID || 116)
+const EP_ID = Number(process.env.EP_ID || 458)
 const TEETH = process.argv.includes('--teeth')
 const STATIC_ONLY = process.argv.includes('--static-only') || TEETH
 
@@ -191,11 +193,11 @@ async function runtime() {
     // 只看「点击这条不可播副本之后」的取流；进入详情时的封面/格式探测不算。
     network.stream.length = 0
     network.raw.length = 0
-    const picked = await page.evaluate((idx) => {
-      const row = document.querySelectorAll('[data-testid="episode-pick"]')[idx]
+    const picked = await page.evaluate((epId) => {
+      const row = document.querySelector(`[data-testid="episode-pick"][data-episode-id="${epId}"]`)
       row?.querySelector('[data-testid="episode-row-play"]')?.click()
       return (row?.innerText || '').replace(/\s+/g, ' ').trim()
-    }, EP_INDEX)
+    }, EP_ID)
     console.log('PICK', picked)
 
     try {

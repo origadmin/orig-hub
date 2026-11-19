@@ -8,14 +8,14 @@
  *     我需要一种能放 -> 流畅播放的模式。而不是现在打开要么卡顿，要么在线转码很久无法播放。」
  *
  * 因此本脚本断言的是**架构**，不是"某个分支更快"：
- *   C1 选中的冷 HEVC 集（引擎 `?probe=1` 说代理不存在）必须走 `/raw` 直投；
+ *   C1 选中的冷原生可解集（引擎 `?probe=1` 说副本不存在）必须走 `/raw` 直投；
  *   C2 首帧预算内出画（不等转码）；
  *   C3 请求里没有 `?speed=`（倍速走原生，不派生 FRC 子进程）；
  *   C4 4x 达成率 ≥ 0.9（流畅，不是"能开"而已）；
  *   C5 seekable 覆盖整段、跨段 seek 误差 ≤ 0.6s、`ended` 触发；
  *   C6 播完之后引擎**仍没有**该集的代理（`probe.ready` 依旧 false）⇒ 播放路径没起 ffmpeg。
  *
- * 牙（反向可证伪）：把 `isBrowserNativePlayable` 改回旧正向白名单（hevc 不放行）⇒
+ * 牙（反向可证伪）：把可播判据改回「后端黑名单禁止原生直投」⇒
  * 该集会走 `/stream` 冷流：C1/C2/C4/C5/C6 全红，C3 变 `?speed=4`。这不是"可能"，是实测过的。
  *
  * 真实栈：daemon 19786（引擎 probe / 直投）+ vite 5180（真实 React 渲染），headful CDP。
@@ -155,16 +155,13 @@ async function pickColdItem(ids, limit) {
      */
     if ((fm.durationSecs || 0) < 30) continue
     /**
-     * ★ BUG-978（2026-11-13）判据迁移：本脚本量的是「**原生可解**的集直接投、不等 ffmpeg」，
-     * 样本必须是 `isBrowserNativePlayable` 为真的编码（h264 等），且代理不存在。
-     *
-     * 旧实现挑的是「旧白名单判 false」的编码（hevc/mkv…），那是 BUG-866 当时的裁定：
-     * HEVC 直投也能放。**该前提已被实测推翻** —— 1080p HEVC/mov 直投 `/raw` 时
-     * `videoWidth` 恒 0（有声音无画面）8–12s，`hevc` 已进反向黑名单走 `/stream`。
-     * 继续拿 HEVC 当「直投样本」就等于要求产品做一件它做不到的事（C1/C2/C3 必红）。
-     * 因此样本换成真正可直投的编码：断言内容（直投、首帧、无 FRC、4x、seek、无代理）不变。
+     * ★ 判据（BUG-1047 收敛 / BUG-1078 纠正）：本脚本量的是「原生可解的集直接投、不等 ffmpeg」，
+     * 样本必须是后端 `directPlayable=true` 的编码，且代理不存在。
+     * BUG-978 曾用 headless CDP 误测 HEVC 零帧并把它列入黑名单；BUG-1078 用
+     * headless:false 真栈实测 12/12 HEVC 样本出帧，已把 hevc/hev1/hvc1 移出黑名单。
+     * 本脚本继续用 h264 等样本（稳定的 Straight-play 基准），断言内容不变。
      */
-    const nativeDenyCodec = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1|hevc|hev1|hvc1)/
+    const nativeDenyCodec = /^(mpeg4|mpeg2video|mpeg1video|prores|ffv1|vc1)/
     const nativeDenyContainer = /^(mpegts|m2ts|ts)$/
     const nativePlayableSample = !nativeDenyCodec.test(codec) && !nativeDenyContainer.test(container)
     if (!nativePlayableSample) continue

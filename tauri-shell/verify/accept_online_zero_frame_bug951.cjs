@@ -270,22 +270,25 @@ const at = (ms, extra) => zeroFrameVerdict({
 
 // --- S9: 兜底链路未被这次修复破坏 ----------------------------------------
 /*
- * ★ 2026-11-19（BUG-1073）判据再迁移：
- *   BUG-951 当日「本机可解 HEVC」被 BUG-978 大文件实测推翻；BUG-1047 A 又把这个
- *   黑名单从前端 `media.ts` 移到后端唯一真源 `derive_direct_playable()`。因此本条
- *   不再查前端 `NATIVE_DENY_CODEC`（它已退役），改查后端必须收录 hevc/hev1/hvc1，
- *   且前端只读 `/format.directPlayable`。compatSrc 接线仍保留。
+ * ★ 2026-11-19（BUG-1078）判据再纠正：
+ *   BUG-978 的「大文件 HEVC 零帧」证据来自 cdp.launch() 默认 headless（videoWidth 恒 0），
+ *   已被 headless:false 真栈实测推翻：12/12 HEVC 样本真实出帧，首帧 0.12–0.92s。
+ *   后端 DENY_CODEC 不得再收录 hevc/hev1/hvc1；前端仍只读 /format.directPlayable，
+ *   compatSrc 兜底保留（用于真不可播项）。
  */
 {
   const mv = S['src/components/MediaViewer.tsx']
   const api = read('src/api/media.ts')
   const engine = read('../download-engine/crates/orig-media/src/media.rs')
-  check('S9', 'compatSrc 兜底仍在；HEVC 判据唯一真源在后端 derive_direct_playable',
+  const denyAt = engine.indexOf('const DENY_CODEC')
+  const denyBlock = denyAt >= 0 ? engine.slice(denyAt, engine.indexOf('];', denyAt)) : ''
+  check('S9', 'compatSrc 兜底仍在；HEVC 不再被后端黑名单禁用',
     mv.includes('compatSrc={cur.kind === \'video\' ? cur.streamSrc : undefined}') &&
-    /const DENY_CODEC: &\[&str\] = &\[[\s\S]*?"hevc", "hev1", "hvc1"/.test(engine) &&
+    /derive_direct_playable/.test(engine) &&
+    !/"(hevc|hev1|hvc1)"/.test(denyBlock) &&
     !/NATIVE_DENY_CODEC/.test(api) &&
     /return fmt\?\.directPlayable !== false/.test(api),
-    'MediaViewer compatSrc + orig-media DENY_CODEC + api/media.ts directPlayable')
+    'MediaViewer compatSrc + orig-media DENY_CODEC(no HEVC) + api/media.ts directPlayable')
 }
 
 // --- S10: 已缓存 TG 条目降级到在线流时，投递声明必须跟着换 -----------------

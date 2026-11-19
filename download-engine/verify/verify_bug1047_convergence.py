@@ -9,17 +9,18 @@
 方案 A（用户拍板）固化判据（源码层，含反向证伪，内存变异不污染磁盘）：
 
 静态契约：
-  A1 后端唯一判据 derive_direct_playable 存在，判据沿用 BUG-978 黑名单（hevc 等在内）
+  A1 后端唯一判据 derive_direct_playable 存在；BUG-1078 已把 HEVC 族移出黑名单
   A2 /format 两条返回路径（缓存命中 + 新鲜探测）都下发 directPlayable
   A3 前端 isBrowserNativePlayable 只读 fmt.directPlayable，本地黑名单常量已删
   A4 前端删 onError 自动切 compatSrc（BUG-1047 A 锚点在场，SRC_NOT_SUPPORTED 不再 import）
   A5 手动出口 onNeedPlayableCopy 从 MediaViewer 接线到 VideoPlayer（不再死代码）
   A6 底栏不再有 proxy prop / 「转码代理流」谎称，data-source 不再有 proxy 值
   A7 useStreamReadiness 伪三态 preparing 已删
-  A8 文档勘误：feature-playback/feature-ohc 不再说「黑名单不含 hevc / HEVC 可直出」
-  A9 单测牙齿 derive_direct_playable 反向证伪注释在场
+  A8 文档勘误（BUG-1078 反转）：feature-playback 必须声明 HEVC 可直投，旧「黑名单含 HEVC」表述必须消失
+  A9 单测牙齿 derive_direct_playable_allows_hevc... 在场
 
 反向变异（每个必被检测器抓到对应契约码）：
+  restore-hevc-blacklist 后端装回 hevc 族黑名单          ⇒ A1-red
   restore-blacklist  前端装回本地黑名单正则             ⇒ A3-red
   restore-errorswitch 装回 onError 自动切 compatSrc        ⇒ A4-red
   restore-proxy-label 底栏装回 proxy prop + 转码代理流     ⇒ A6-red
@@ -53,10 +54,14 @@ def detect(txt) -> set[str]:
     media_rs, routes, api_ts, mv, vp, psb, sr, spec_pb, spec_ohc = txt
     bad: set[str] = set()
 
-    # A1 后端唯一判据
+    # A1 后端唯一判据（BUG-1078：HEVC 族必须不在黑名单）
     if "pub fn derive_direct_playable(format_json: Option<&str>) -> Option<bool>" not in media_rs:
         bad.add("A1-backend-derive-missing")
-    for token in ["hevc", "mpegts", "DENY_CODEC", "DENY_CONTAINER"]:
+    deny_at = media_rs.find("const DENY_CODEC")
+    deny_block = media_rs[deny_at: media_rs.find("];", deny_at)] if deny_at >= 0 else ""
+    if re.search(r'"(hevc|hev1|hvc1)"', deny_block):
+        bad.add("A1-hevc-still-in-deny")
+    for token in ["mpeg4", "mpegts", "DENY_CODEC", "DENY_CONTAINER"]:
         if token not in media_rs:
             bad.add(f"A1-blacklist-{token}-missing")
 
@@ -114,27 +119,30 @@ def detect(txt) -> set[str]:
     if "streamReadiness.phase === 'preparing'" in mv:
         bad.add("A7-preparing-consumer-returned")
 
-    # A8 文档勘误：旧断言「黑名单不含 hevc」必须消失；勘误说明里「不能再说…」是允许的。
-    for name, doc in [("playback", spec_pb), ("ohc", spec_ohc)]:
-        def negated(line: str) -> bool:
-            plain = line.replace("*", "").replace("`", "")
-            return "不能再说" in plain or "不再" in plain or "不得" in plain
-        stale = [l for l in doc.splitlines()
-                 if "黑名单不含 hevc" in l and not negated(l)]
-        if stale or "isBrowserNativePlayable 黑名单不含" in doc:
-            bad.add(f"A8-{name}-stale-hevc-claim")
+    # A8 文档勘误（BUG-1078 反转）：旧说法「解不动 HEVC / 不能再说 HEVC 可直出」必须消失。
+    for name, doc in [("playback", spec_pb)]:
+        if "解不动 HEVC" in doc or "不能**再说" in doc or "不能再说「黑名单不含 hevc" in doc:
+            bad.add(f"A8-{name}-stale-hevc-deny-claim")
+        if "HEVC 可直投" not in doc:
+            bad.add(f"A8-{name}-missing-hevc-allow-claim")
 
     # A9 单测牙齿
-    if "把任一黑名单编码判成可直投" not in media_rs:
-        bad.add("A9-unit-test-falsify-comment-missing")
-    if "derive_direct_playable_uses_bug978_blacklist" not in media_rs:
+    if "derive_direct_playable_allows_hevc_and_denies_only_real_failures_bug1078" not in media_rs:
         bad.add("A9-unit-test-missing")
+    if 'for codec in ["hevc", "hev1", "hvc1"]' not in media_rs:
+        bad.add("A9-hevc-allow-assertion-missing")
     return bad
 
 
 def mutate(txt, kind: str):
     media_rs, routes, api_ts, mv, vp, psb, sr, spec_pb, spec_ohc = txt
-    if kind == "restore-blacklist":
+    if kind == "restore-hevc-blacklist":
+        media_rs = media_rs.replace(
+            'const DENY_CODEC: &[&str] = &["mpeg4"',
+            'const DENY_CODEC: &[&str] = &["hevc", "hev1", "hvc1", "mpeg4"',
+            1,
+        )
+    elif kind == "restore-blacklist":
         api_ts = api_ts.replace(
             "return fmt?.directPlayable !== false",
             'const NATIVE_DENY_CODEC = /^(hevc|mpeg4)/\n  return !NATIVE_DENY_CODEC.test(fmt?.format?.codec ?? "")',
@@ -183,6 +191,7 @@ def main() -> int:
         print("       violations=" + ",".join(sorted(violations)))
 
     expected = {
+        "restore-hevc-blacklist": "A1-hevc-still-in-deny",
         "restore-blacklist": "A3-local-blacklist-returned",
         "restore-errorswitch": "A4-auto-switch-still-live",
         "restore-proxy-label": "A6-proxy-label-returned",

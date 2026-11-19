@@ -3,68 +3,76 @@ status: decided
 topic: delivery
 module: engine+shell
 date: 2026-11-19
-decided-by: AI 依据代码唯一真源与真栈实测裁定（用户要求「核心准确，不要靠猜测」）
+decided-by: AI 依据真栈 headless:false 实测与代码唯一真源裁定（BUG-1078 终裁）
 decided-at: 2026-11-19
-landed-in: docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/src/api/media.ts；tauri-shell/src/components/MediaViewer.tsx；tauri-shell/src/components/media/VideoPlayer.tsx
+landed-in: docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_bug978_playable_first_frame.cjs；tauri-shell/verify/verify_hevc_direct_capability.cjs
 superseded-by: —
-scope: HEVC 在本产品中的支持口径：浏览器内核能力、应用可播性判据、无副本时的失败出口，以及未来放开 HEVC 直投的前置条件
-enforced-by: verify_bug978_playable_first_frame.cjs；verify_bug1075_unplayable_copy_halt.cjs；accept_online_zero_frame_bug951.cjs
-ref: docs/design/decisions/playback-delivery-choice-2026-11-09.md §2.3/§7.1；docs/design/specs/feature-playback.md §6；BUG-978；BUG-1044 A；BUG-1047 A；BUG-1073；BUG-1075
+scope: HEVC 在本产品中的支持口径：浏览器内核能力、应用可播性判据、测量方法、不可播形式的出口
+enforced-by: verify_bug978_playable_first_frame.cjs；verify_hevc_direct_capability.cjs；verify_bug1075_unplayable_copy_halt.cjs；accept_online_zero_frame_bug951.cjs
+ref: docs/design/decisions/playback-delivery-choice-2026-11-09.md §2.3/§7.1；docs/design/specs/feature-playback.md §6；BUG-978；BUG-1044 A；BUG-1047 A；BUG-951；BUG-1044；BUG-1073；BUG-1075；BUG-1078
 ---
 
-# HEVC 到底支不支持：核心准确裁定（BUG-1073）
+# HEVC 到底支不支持：核心准确终裁（BUG-1073 / BUG-1078）
 
 ## 1. 结论
 
-**分两层回答，混为一谈就是过去口径反复的根因：**
+**HEVC 能直投。** 当前真栈 + Edge 157 上，12/12 个 HEVC/mov 样本真实出帧，首帧 0.12–0.92 秒；`canPlayType('video/mp4; codecs="hvc1"/"hev1"/"hevc"')` 全部返回空字符串，但它与真实解码结果相反，**不得作为判据**。
 
-1. **浏览器内核层：某些 HEVC 样本能解。** 2026-11-09 的干净短样本在 Edge 156 / Chrome 156 上实测 `hev1` 可播；BUG-951 时期 `items/415`（720p HEVC）首帧 0.63s、`items/673`（1080p HEVC）首帧 0.92s。这是**特定样本 + 特定投递结构**下的事实，不代表所有 HEVC 字节都能解。
-2. **当前应用层：HEVC 默认不可直投。** 唯一判据是后端 `derive_direct_playable()`；`hevc/hev1/hvc1` 与 mpegts、mpeg4 等一起进 `DENY_CODEC`，`/format` 下发 `directPlayable=false`。前端只读这个布尔，不再自带黑名单，也不按扩展名 / `canPlayType` / UA 猜。
-3. **当前保证可播的唯一路径：** 用户显式点击「生成可播放副本」，生成 H.264/mp4 兼容副本；回放命中 `/stream` 的 `proxy` 或 `part` 产物。**未生成副本时 `/stream` 返回 410，播放器不回退 `/raw`，停在 halted 遮罩并露出生成出口。**
+唯一可播判据：`readyState>=2 && videoWidth>0`（真实解码）。唯一真源：后端 `derive_direct_playable()` 经 `/format` 下发的 `directPlayable`。`hevc/hev1/hvc1` 已移出 `DENY_CODEC`。
 
-一句话：**内核可能能解；本产品当前不承诺 HEVC 直投；要稳定播放必须生成兼容副本。**
+真不可直投的形式（裸 MPEG-TS/m2ts/ts 容器、mpeg4/mpeg2video/mpeg1video/prores/ffv1/vc1）继续 `directPlayable=false`，`/stream` 无产物时 410 → halted + 「生成可播放副本」出口。播放期恒 0 ffmpeg（BUG-1044 A），不恢复 live 冷转码，不按 UA 分流。
 
-## 2. 为什么「之前说支持，现在又不支持」
+## 2. 为什么口径反复了好几轮（逐条对齐）
 
-| 时间 / 证据 | 当时结论 | 现在如何看待 |
+| 时间 / 结论 | 当时的证据 | 现在裁定 |
 |---|---|---|
-| 2026-11-09 短样本实测（Edge/Chrome 156） | HEVC/AV1/VP9/H.264 均可解，`canPlayType` 与真实解码一致 | 证明内核能力存在；该文档 §7.1 已明确**不得外推**为 codec 不再是约束 |
-| BUG-951：`items/415`、`items/673` 首帧 0.63s / 0.92s | 本机 HEVC 可直投 `/raw` | 样本事实成立；它证明的是**那两条字节**，不是所有 HEVC |
-| BUG-978：`item 2374`（1080p HEVC/mov，737,617,897 B） | 直投 `/raw` 时 `readyState=4`、时间轴在走、`videoWidth=0` 持续 8–12s | 推翻「看 codec 名即可直投」；大文件 / 容器 / 索引结构会让同一 codec 零帧 |
-| BUG-1044 A（2026-11-17 用户拍板） | 播放期 ffmpeg 恒 0，禁止 live 冷转码兜底 | `/stream` 无产物必须显式 410，不能靠播放时现转「救回来」 |
-| BUG-1047 A（2026-11-18） | 可播性真源收进后端 `derive_direct_playable()` | 前端删除本地黑名单与运行时试错；`hevc/hev1/hvc1` 一律 false |
-| BUG-1075（2026-11-19） | 无副本时 `/stream` 410 → 隐式回退 `/raw` → 二次 error → 无出口 fatal，表现为卡死/崩溃 | 已在 probe 阶段阻断：无副本零媒体请求，直接 halted + 生成副本出口 |
+| BUG-951：本机可直解 HEVC，首帧 0.6–0.9s | 在线流样本 `items/415`、`673` 的真实解码 | 事实成立；被 BUG-978 错误推翻 |
+| BUG-978：HEVC 原文件零帧，必须转码 | `cdp.launch()` 默认 **headless**，item 2374 `readyState=4/currentTime=7.6/videoWidth=0x0`（8–12s） | **证据无效**：`verify/lib/cdp.cjs:830` 明确默认 headless，且 headless 下 `videoWidth` 恒 0。据此写入黑名单是误判 |
+| BUG-1047 A：判据收敛到后端唯一真源 | 把前端黑名单原样搬到 `derive_direct_playable()` | 架构收敛正确，但**继承了 BUG-978 的错误数据**；错误从前端扩散到后端 |
+| BUG-1075：无副本时 `/stream` 410 → halted | 真实不可播项需要的出口 | 出口本身正确；但 HEVC 被错误归入「不可播」，用户侧直投被封死 |
+| BUG-1073：区分内核能力 vs 产品承诺 | 基于当时（错误的）黑名单 | 分层方法正确，结论受污染；已由 BUG-1078 终裁替代 |
+| **BUG-1078：HEVC 可直投** | `headless:false` 真栈实测 12/12 出帧；同一 item 2374 首帧 0.18s / 1920x1080 / 48 帧 | **终裁**：判据 = 真实解码；测量必须 headless:false |
 
-口径不是「从支持改成不支持」，而是**判定层级从样本级外推升级到字节级真源**：只看 codec 名会撒谎，只有落库 `format_json` + 真实投递结构 + 落盘副本能作为承诺。
+反复的三个根因：①测量方法不统一（headless 与有头混用，`videoWidth` 判据在 headless 下恒假）；②样本级外推（720p/1080p/大文件被推广成全族结论）；③把 `canPlayType` 的「声称不支持」当成真实解码结论。
 
-## 3. 当前代码事实（唯一可引用真源）
+## 3. 当前代码事实
 
-- `download-engine/crates/orig-media/src/media.rs::derive_direct_playable()`：`DENY_CODEC` 含 `hevc/hev1/hvc1`，返回 `Some(false)`。
-- `GET /api/media/items/2374/format`：`available:true, directPlayable:false, codec:"hevc", container:"mov"`。
-- `GET /api/media/items/2374/stream`：`410 Gone`，`x-orig-stream: unavailable`，body 明确要求先生成可播放副本。
-- `tauri-shell/src/api/media.ts::isBrowserNativePlayable(fmt)`：仅 `fmt?.directPlayable !== false`；无本地 codec 黑名单。
-- `tauri-shell/src/components/media/useStreamReadiness.ts`：`copyAvailable` 由 `/stream?probe=1` 的 `mode` 派生，只有 `proxy` / `part` 为真。
-- `tauri-shell/src/components/media/VideoPlayer.tsx`：非 native 且无副本时不挂视频源；首 error 或本地 `/stream` 12s 无首帧进 `halted[data-reason="stream-unavailable"]`，渲染 `player-generate-playable-copy`。
+- `download-engine/crates/orig-media/src/media.rs::derive_direct_playable()`：`DENY_CODEC = ["mpeg4","mpeg2video","mpeg1video","prores","ffv1","vc1"]`，`DENY_CONTAINER = ["mpegts","m2ts","ts"]`；hevc 族不在其中。
+- 单测 `derive_direct_playable_allows_hevc_and_denies_only_real_failures_bug1078()` 钉住 hevc→true、真实不可解码族→false、mpegts 容器→false、大小写/空白归一化。
+- `GET /api/media/items/415/format`：`available:true, directPlayable:true, codec:"hevc", container:"mov"`。
+- `tauri-shell/src/api/media.ts::isBrowserNativePlayable(fmt)`：仅 `fmt?.directPlayable !== false`；无本地黑名单。
+- `tauri-shell/verify/verify_hevc_direct_capability.cjs`：`cdp.launch({headless:false})`，判据 `readyState>=2 && videoWidth>0`。
+- `tauri-shell/verify/verify_bug1075_unplayable_copy_halt.cjs`：不可播样本改用 item 488（h264/mpegts，`format=false`、`/stream=410`）。
 
-## 4. 什么情况下能支持
+## 4. 实测证据（BUG-1078，可复现）
 
-| 场景 | 结论 | 依据 |
-|---|---|---|
-| H.264/mp4 或不在 `DENY_CODEC` 的编码 | 可直投 `/raw`（仍以真实解码为准） | `directPlayable !== false` |
-| HEVC 且已有 H.264/mp4 兼容副本 | 可从 `/stream` 的 `proxy` / `part` 播放 | probe `copyAvailable=true` |
-| HEVC 且无兼容副本 | **不可播**；halted + 生成副本按钮；不发 `/raw` | `/format=false` + `/stream 410` + BUG-1075 |
-| 浏览器内核对某 HEVC 样本能解 | 只是能力事实，**不作为产品准入判据** | 2026-11-09 实测范围收窄 |
-| 未来要放开 HEVC 直投 | 只允许改后端唯一真源，且必须先对真实大文件 / moov 位置 / 分片结构做复测；不得只删 codec 字符串，不得恢复播放期 live ffmpeg，不得按 UA 分流 | BUG-978 / BUG-1044 A / BUG-1047 A |
+命令：`node tauri-shell/verify/verify_hevc_direct_capability.cjs 415 2374 354 357 404 416 426 427 435 436 445 446`
 
-## 5. 验收证据
+- 浏览器：`Chrome/157.0.0.0 ... Edg/157.0.0.0`；`canPlayType` hvc1/hev1/hevc 均为 `""`。
+- `decoded`：item 415（首帧 0.92s / 720p / 63 帧）、2374（**0.18s / 1920x1080 / 48 帧**）、354、357、404、416、426、427、435、436、445、446；`notDecoded=[]`。
+- 全部 `readyState=4`，`currentTime` 持续推进，`videoWidth` 720/1280/1920。
 
-- `node tauri-shell/verify/verify_bug978_playable_first_frame.cjs`：`ALL PASS（8 checks）`；静态 4/4 + 真栈 item 2374 的 `/format=false`、`/stream=410`、零 `/raw`、halted 与按钮可见。
-- `node tauri-shell/verify/verify_bug978_playable_first_frame.cjs --teeth`：`4/4 判红`。
-- `node tauri-shell/verify/verify_bug1075_unplayable_copy_halt.cjs`：`ALL PASS（13 checks）`，`--teeth 6/6 判红`。
-- `node tauri-shell/verify/accept_online_zero_frame_bug951.cjs`：`17/17 PASS`，`--teeth 11 判红`。
+## 5. 判据边界（不再外推）
 
-## 6. 变更记录
+| 场景 | 结论 |
+|---|---|
+| HEVC/hev1/hvc1（mov/mp4） | 可直投 `/raw`；以真实出帧为准 |
+| H.264/AV1/VP9 等 | 可直投 `/raw` |
+| MPEG-TS/m2ts/ts 容器（含伪装 .mp4） | 不可直投；halted + 生成副本出口 |
+| mpeg4/mpeg2video/mpeg1video/prores/ffv1/vc1 | 不可直投；同上 |
+| 任何编码的真实解码失败 | 运行时零帧预算兜底 → halted + 生成副本出口；不归因 codec 名 |
+| 未来要改判据 | 只允许改后端唯一真源；测量必须 headless:false；不得用 canPlayType；不得恢复播放期 live ffmpeg |
+
+## 6. 验收证据
+
+- `node tauri-shell/verify/verify_bug978_playable_first_frame.cjs`：静态判据 + 真栈 `/format` + 有头 CDP 真实出帧；`--teeth` 4/4 判红。
+- `node tauri-shell/verify/verify_hevc_direct_capability.cjs`：12/12 HEVC 样本出帧。
+- `node tauri-shell/verify/verify_bug1075_unplayable_copy_halt.cjs`：mpegts 样本 halted 出口仍成立（13 checks + teeth）。
+- `python download-engine/verify/verify_bug1047_convergence.py`：架构收敛契约（含 HEVC 放开后的新判据）。
+
+## 7. 变更记录
 
 | 日期 | 变更 | 证据 |
 |---|---|---|
-| 2026-11-19 | 首版裁定：拆开内核能力与产品可播性，钉住「无副本必须生成兼容副本」，修正过时验收判据 | BUG-1073；真栈 item 2374 |
+| 2026-11-19 | 首版裁定：分层内核能力 vs 产品承诺、HEVC 判 false | BUG-1073 |
+| 2026-11-19 | **终裁**：查明 BUG-978 为 headless 测量假象，HEVC 恢复可直投；判据钉死为真实解码 + headless:false | BUG-1078；12/12 真栈实测；item 2374 0.18s |

@@ -3879,9 +3879,12 @@ pub fn derive_delivery_status(has_bytes: bool, proxy_ready: bool) -> (&'static s
 /// 绝不在运行时偷偷切流（BUG-1044 A 播放期零 ffmpeg）。
 pub fn derive_direct_playable(format_json: Option<&str>) -> Option<bool> {
     const DENY_CONTAINER: &[&str] = &["mpegts", "m2ts", "ts"];
-    const DENY_CODEC: &[&str] = &[
-        "mpeg4", "mpeg2video", "mpeg1video", "prores", "ffv1", "vc1", "hevc", "hev1", "hvc1",
-    ];
+    // BUG-1078: HEVC 族已移出黑名单。旧判据来自 BUG-978 的 headless CDP 测量
+    // （headless 下 videoWidth 恒 0，见 verify/lib/cdp.cjs）；真栈 headless:false
+    // 实测 12/12 个 HEVC/mov 样本首帧 0.12–0.92s 且 videoWidth>0。可播性只由
+    // 真实解码决定，不再按 codec 名整体否决；解不了的形式由 DENY_CONTAINER、
+    // 其余 DENY_CODEC 与播放器运行时零帧兜底处理。
+    const DENY_CODEC: &[&str] = &["mpeg4", "mpeg2video", "mpeg1video", "prores", "ffv1", "vc1"];
     let raw = format_json?;
     let v: serde_json::Value = serde_json::from_str(raw).ok()?;
     // format_json 存的是摘要本体（不含 available 包装），键名即 extract_format 的输出。
@@ -12423,7 +12426,7 @@ mod tests {
     /// BUG-1047 收敛：可播性判据唯一真源，从 format_json 派生。
     /// 反向证伪：把任一黑名单编码判成可直投、或把取不到结果判成 false，本测必红。
     #[test]
-    fn derive_direct_playable_uses_bug978_blacklist_and_unknown_is_not_false_bug1047() {
+    fn derive_direct_playable_allows_hevc_and_denies_only_real_failures_bug1078() {
         // 没有探测结果 = 未知（None），不是「解不动」—— 播放端据此先试直投。
         assert_eq!(derive_direct_playable(None), None);
         assert_eq!(derive_direct_playable(Some("not json")), None);
@@ -12438,10 +12441,14 @@ mod tests {
             Some(true)
         );
 
-        // BUG-978 视频编码黑名单：HEVC 全族 + 老编码 ⇒ 不可直投。
-        for codec in [
-            "hevc", "hev1", "hvc1", "mpeg4", "mpeg2video", "mpeg1video", "prores", "ffv1", "vc1",
-        ] {
+        // BUG-1078: HEVC 全族恢复可直投（headless 误测已由真栈 headless:false 实测推翻）。
+        for codec in ["hevc", "hev1", "hvc1"] {
+            let j = format!(r#"{{"container":"mov","codec":"{codec}"}}"#);
+            assert_eq!(derive_direct_playable(Some(&j)), Some(true), "codec={codec}");
+        }
+
+        // 真正解不了的老编码继续禁用。
+        for codec in ["mpeg4", "mpeg2video", "mpeg1video", "prores", "ffv1", "vc1"] {
             let j = format!(r#"{{"container":"mp4","codec":"{codec}"}}"#);
             assert_eq!(derive_direct_playable(Some(&j)), Some(false), "codec={codec}");
         }
@@ -12454,8 +12461,12 @@ mod tests {
 
         // 判据大小写/空白不敏感（ffprobe 输出归一化）。
         assert_eq!(
-            derive_direct_playable(Some(r#"{"container":" MP4 ","codec":" HEVC "}"#)),
+            derive_direct_playable(Some(r#"{"container":" MP4 ","codec":" MPEG4 "}"#)),
             Some(false)
+        );
+        assert_eq!(
+            derive_direct_playable(Some(r#"{"container":" MOV ","codec":" HEVC "}"#)),
+            Some(true)
         );
     }
 

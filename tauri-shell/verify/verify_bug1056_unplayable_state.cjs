@@ -108,7 +108,7 @@ import os,sqlite3,json
 p=${JSON.stringify(db)}
 c=sqlite3.connect(p)
 DENY_C={'mpegts','m2ts','ts'}
-DENY_K=('mpeg4','mpeg2video','mpeg1video','prores','ffv1','vc1','hevc','hev1','hvc1')
+DENY_K=('mpeg4','mpeg2video','mpeg1video','prores','ffv1','vc1')  # BUG-1078: HEVC 已移出黑名单
 def dp(fj):
     if not fj: return None
     try: v=json.loads(fj)

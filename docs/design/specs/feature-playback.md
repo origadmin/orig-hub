@@ -20,9 +20,14 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 > （另存兼容副本条目，BUG-982），产物落盘后回放仍 0 ffmpeg。
 > **2026-11-18 BUG-1047 A 收敛**：可播性判据唯一真源 = 后端 `derive_direct_playable`
 > 从已落库 `format_json` 派生的 `directPlayable` 布尔，经 `/format` 下发；前端不再自带
-> 黑名单、不再运行时试错自动切源。BUG-978 实测本机解不动 HEVC（`hevc|hev1|hvc1` 在
-> 黑名单内，cdp `videoWidth=0` 8–12s），故**不能**再说「黑名单不含 hevc / HEVC 可直出」——
-> 该说法来自 BUG-951 对**在线流首帧计时**的实测，与本机编码解码能力是两回事。
+> 黑名单、不再运行时试错自动切源。
+> **2026-11-19 BUG-1078 证据纠正**：BUG-978 的「HEVC 零帧」来自 `cdp.launch()` 默认
+> headless（`lib/cdp.cjs` 明确 headless 下 `videoWidth` 恒 0），是测量假象。以
+> `headless:false` 在真栈 Edge 157 复测 12 个 HEVC/mov 样本，12/12 真实出帧
+> （首帧 0.12–0.92s，含 BUG-978 的 item 2374：0.18s / 1920x1080）。因此
+> `hevc/hev1/hvc1` 已移出后端 `DENY_CODEC`，**HEVC 可直投**；可播性判据是真实解码
+> `readyState>=2 && videoWidth>0`，不是 codec 名或 `canPlayType`。真解不了的形式
+> （MPEG-TS 容器、mpeg4 等老编码）继续禁用，并由运行时零帧兜底 + 手动生成副本出口处理。
 > 因此「TG 缺兼容转码流」**不是**缺陷，BUG-434「TG 不填 `streamSrc`」仍是正确裁定。
 > 本规格处理**投递形态差异导致的误判**；编码是否可直解一律读 `directPlayable`。
 > **2026-11-18 BUG-1048 收敛**：`directPlayable` 的取得只允许作为**后台非阻塞修正**——
@@ -132,7 +137,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 
 **文案口径**：`tg.decodeUnsupported` 改为中性描述（编码/容器或源不可在本机建立播放），**不点名 HEVC、不要求打开原文件**；`tg.decodeOnlineStalled` 明确「在线流首帧尚未到达，仍在等待，可先缓存入库」。
 
-**HEVC 口径（BUG-1073）**：浏览器内核对部分 HEVC 样本能解 ≠ 当前产品承诺直投。应用唯一真源是后端 `derive_direct_playable()`（`hevc/hev1/hvc1` 判 false）；无兼容副本时 `/stream` 410，播放器按 BUG-1075 停载给「生成可播放副本」，不发 `/raw`、不起 live ffmpeg、不按 UA / `canPlayType` 分流。完整裁定见 `docs/design/decisions/hevc-support-ruling-2026-11-19.md`。
+**HEVC 口径（BUG-1073，BUG-1078 终裁）**：HEVC 可直投。唯一真源仍是后端 `derive_direct_playable()` 经 `/format` 下发的 `directPlayable`，但 `hevc/hev1/hvc1` 已移出黑名单；可播性只认真实解码（`readyState>=2 && videoWidth>0`），不认 codec 名、`canPlayType` 或测量工具的声称。仅对真不可直投项（MPEG-TS 容器、mpeg4 等）保留 `/stream` 410 → halted「生成可播放副本」出口（BUG-1075）；播放期仍恒 0 ffmpeg（BUG-1044 A），不按 UA 分流。完整裁定见 `docs/design/decisions/hevc-support-ruling-2026-11-19.md`。
 
 **归因边界**：`decodeStateKey('unsupported')` 不再单点映射；`fellBack` 只表达「是否降级过」，不表达原因。`data-reason` 由 `fellBack` 与 `unsupportedReason` 共同给出：`both` / `online-stalled` / `codec`；BUG-1075 新增 `stream-unavailable` / `copy-required` 两个精确值，专指「后端已判无原生可播能力且没有可播放副本」，文案只用 `player.playableCopyRequired`，不再泛化成「浏览器不支持该编码」。
 
