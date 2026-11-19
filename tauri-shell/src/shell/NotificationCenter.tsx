@@ -91,9 +91,13 @@ export function NotificationCenter() {
           <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
             <span className="text-[12px] font-medium text-fg-strong">{t('notifications.title')}</span>
             <span className="flex shrink-0 items-center gap-1">
+              {/*
+               * BUG-1086：清除全部是「结束查看」语义 —— 清空后必须同时关闭面板，
+               * 否则只剩一个空态文案的空弹窗（用户原话）。独立关闭按钮仍只关不删。
+               */}
               <button
                 type="button"
-                onClick={clearAll}
+                onClick={() => { clearAll(); setOpen(false) }}
                 className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                 data-testid="notification-clear"
               >

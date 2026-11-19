@@ -1882,9 +1882,18 @@ export function switchEpisodeSource(episodeId: number, itemId: number): Promise<
   })
 }
 
-/** 摘除备用源（内容保留在资料库） */
-export function detachEpisodeSource(episodeId: number, itemId: number): Promise<{ ok: boolean }> {
-  return request(`/api/media/episodes/${episodeId}/sources/${itemId}`, { method: 'DELETE' })
+/**
+ * 摘除备用源。默认只摘关联、内容保留（`deleteLocal` 省略/false）。
+ * BUG-1087：`deleteLocal=true` = 受控删除本地字节+条目 —— 后端先确认该 item
+ * 不再被任何集引用才动手，否则 422（不会制造死链）。
+ */
+export function detachEpisodeSource(
+  episodeId: number,
+  itemId: number,
+  deleteLocal = false,
+): Promise<{ ok: boolean; localDeleted: boolean; bytesRemoved?: boolean; bytesError?: string }> {
+  const q = deleteLocal ? '?deleteLocal=1' : ''
+  return request(`/api/media/episodes/${episodeId}/sources/${itemId}${q}`, { method: 'DELETE' })
 }
 
 /**

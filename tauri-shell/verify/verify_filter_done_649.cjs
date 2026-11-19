@@ -54,15 +54,20 @@ async function filters() {
   return d.items || []
 }
 
+/*
+ * BUG-1084 判据迁移：已完成规则自动退出活动列表，改由历史行承载徽标/重开。
+ * 旧版在活动行上读 done/badge 并点 tg-filter-done —— 规则隐藏后必然恒失败。
+ */
 const READ_ROW = () => {
   const row = document.querySelector('[data-testid="tg-filter-row"]')
-  if (!row) return null
-  const btn = row.querySelector('[data-testid="tg-filter-done"]')
+  const btn = row?.querySelector('[data-testid="tg-filter-done"]')
+  const history = document.querySelector('[data-testid="tg-history-row"]')
   return {
-    label: (row.textContent || '').trim().slice(0, 40),
-    done: btn?.getAttribute('data-done'),
-    badge: !!row.querySelector('[data-testid="tg-filter-done-badge"]'),
-    rows: document.querySelectorAll('[data-testid="tg-filter-row"]').length,
+    label: (row || history || { textContent: '' }).textContent.trim().slice(0, 40),
+    done: btn?.getAttribute('data-done') ?? null,
+    badge: !!document.querySelector('[data-testid="tg-filter-done-badge"]'),
+    historyBadge: !!document.querySelector('[data-testid="tg-history-done-badge"]'),
+    activeRows: document.querySelectorAll('[data-testid="tg-filter-row"]').length,
   }
 }
 
@@ -95,7 +100,8 @@ async function main() {
     await delay(1200)
 
     const s0 = await page.evaluate(READ_ROW)
-    add('C0 前置：首条规则初始未完成', Boolean(s0) && s0.done === '0' && !s0.badge, JSON.stringify(s0))
+    add('C0 前置：首条规则初始未完成', Boolean(s0) && s0.done === '0' && !s0.historyBadge, JSON.stringify(s0))
+    const activeBefore = s0.activeRows
 
     await page.evaluate(() =>
       document.querySelector('[data-testid="tg-filter-row"] [data-testid="tg-filter-done"]')?.click(),
@@ -103,10 +109,11 @@ async function main() {
     await delay(1800)
     const s1 = await page.evaluate(READ_ROW)
     await page.screenshot(path.join(OUT_DIR, 'done-649.png'))
+    // BUG-1084：完成后活动行减一（不再占位），徽标迁到历史行。
     add(
-      'C1 点完成后出现「已完成」徽标，按钮 data-done=1',
-      Boolean(s1) && s1.done === '1' && s1.badge,
-      JSON.stringify(s1),
+      'C1 点完成后活动行消失、历史行出现「已完成」徽标',
+      s1.activeRows === activeBefore - 1 && s1.historyBadge && !s1.badge,
+      JSON.stringify({ activeBefore, ...s1 }),
     )
 
     const mid = await filters()
@@ -127,16 +134,17 @@ async function main() {
       `rows ${before.length}->${mid.length} label="${hit?.label}"`,
     )
 
-    await page.evaluate(() =>
-      document.querySelector('[data-testid="tg-filter-row"] [data-testid="tg-filter-done"]')?.click(),
-    )
+    // BUG-1084：重开入口已从活动行迁到历史弹层，先点历史菜单再点该行的「重新监听」。
+    await page.evaluate(() => document.querySelector('[data-testid="tg-history-menu"]')?.click())
+    await delay(400)
+    await page.evaluate(() => document.querySelector('[data-testid="tg-history-row"] [data-testid="tg-history-relisten"]')?.click())
     await delay(1800)
     const s2 = await page.evaluate(READ_ROW)
     const after = await filters()
     const again = after.find((f) => f.id === target.id)
     add(
-      'C4 点「重新开始」后 doneAt 归零、徽标消失（第二季路径）',
-      Boolean(s2) && s2.done === '0' && !s2.badge && (again?.doneAt ?? 0) === 0,
+      'C4 历史行「重新监听」后 doneAt 归零、徽标消失（第二季路径）',
+      s2.activeRows === activeBefore && !s2.historyBadge && (again?.doneAt ?? 0) === 0,
       `ui=${JSON.stringify(s2)} doneAt=${again?.doneAt}`,
     )
     notes.push(`hits 快照: before=${target.hits} afterDone=${hit?.hits} afterReopen=${again?.hits}`)

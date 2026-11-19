@@ -650,3 +650,20 @@
 | `settings-cors-origin-add` | 添加一个 WEB 访问源 | 设置 · 网络 · 动作 | BUG-1065：写入 `PUT /api/config/cors` 整表；成功才清空输入并回读真源，失败就地报错 |
 | `settings-cors-origin-list` | 用户可增删的 WEB 访问源列表 | 设置 · 网络 · 清单 | BUG-1065：空用户源显示空态，不伪装成「没有默认源」；每行各带一颗删除 |
 | `settings-cors-origin-remove` | 删除该行 WEB 访问源 | 设置 · 网络 · 行内 | BUG-1065：只删这一行用户源，内置默认源不受影响；删除后立即失效 |
+| `episode-detach-cancel` | 取消摘除来源 | 剧集详情 · 摘除确认弹窗 | BUG-1087：取消只关弹窗，不改关联、不删字节 |
+| `episode-detach-confirm` | 确认摘除来源 | 剧集详情 · 摘除确认弹窗 | BUG-1087：确认期间 disabled 防重复提交；默认只摘关联、勾选项才删字节 |
+| `episode-detach-delete-local` | 同时删除本地文件的勾选项 | 剧集详情 · 摘除确认弹窗 | BUG-1087：默认不勾；勾中后后端按引用计数受控删除，仍被别集引用则 422 |
+| `episode-detach-dialog` | 摘除确认弹窗宿主 | 剧集详情 · 浮层 | BUG-1087：确认/取消齐备，禁止无确认直删 |
+| `episode-detach-hint` | 摘除后果说明（非入口） | 剧集详情 · 摘除确认弹窗 | BUG-1087：明说默认只解关联、内容与文件保留 |
+| `episode-detach-local-row` | 本地删除勾选项容器 | 剧集详情 · 摘除确认弹窗 | BUG-1087：勾选态与说明同屏，不让破坏性动作无提示 |
+| `episode-detach-local-warning` | 本地删除警示（非入口） | 剧集详情 · 摘除确认弹窗 | BUG-1087：只在勾选后出现，明说不可撤销与引用守门 |
+| `episode-edit-content-type` | 修改本集内容类型 | 剧集详情 · 编辑本集面板 | BUG-1080：唯一真源 CONTENT_TYPES，写穿 media_item.content_type |
+| `plugins-builtin-no-uninstall` | 内置组件不可卸载的说明（非入口） | 设置 · 插件管理 · 空态 | BUG-1090：空列表也须解释为什么没有删除按钮 |
+| `plugins-no-uninstallable-hint` | 无可卸载插件的空态容器 | 设置 · 插件管理 | BUG-1090：取不到≠没有；空态不等于「没有插件这回事」 |
+| `tg-filter-all-done` | 所有规则已完成的空态（非入口） | TG · 收集规则 | BUG-1084：与「没有匹配」分开，引导去历史查看 |
+| `tg-filter-reingest` | 打开「修正信息」重登记入口 | TG · 筛选结果行 | BUG-1079：勾选取义为下载，修正信息走独立按钮 |
+| `tg-filter-reingest-confirm` | 确认重登记（只改元数据） | TG · 修正信息弹窗 | BUG-1079：明说零字节重下 |
+| `tg-filter-reingest-type` | 重登记时的内容类型 | TG · 修正信息弹窗 | BUG-1080：唯一真源 CONTENT_TYPES，写穿 contentType |
+| `tg-history-done-badge` | 历史行的完成徽标（非入口） | TG · 历史弹层 | BUG-1084：完成后活动行消失，徽标迁到历史行 |
+| `tg-plugin-no-uninstall` | 服务插件不可卸载的说明（非入口） | 设置 · 插件管理 · TG 卡 | BUG-1090：可关停但不可删，原因就地说明 |
+| `cache-refresh` | 重新拉取入库任务列表 | 设置 · 入库流水线弹窗 · 头部 | BUG-1094：刷新按钮必须有 testid，与唯一关闭 X 严格分工 |

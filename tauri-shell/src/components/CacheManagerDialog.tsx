@@ -3,7 +3,6 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DialogShell } from './ui/dialog'
-import { X } from 'lucide-react'
 import { Button } from './ui/button'
 import { CacheBytesPanel } from './CacheBytesPanel'
 import { cn } from '../lib/utils'
@@ -688,6 +687,13 @@ export function CacheManagerDialog(props: {
       for (const id of ids) next.delete(id)
       return next
     })
+    // BUG-1093：删除完成必须给出可核的结果反馈（此前静默结束，用户无法判断成没成）。
+    useStore.getState().pushNotification({
+      id: `cache-delete-done:${ids.length}:${Date.now()}`,
+      kind: 'info',
+      message: t('tg.cacheDeleteDone', { n: ids.length }),
+      ttl: 4000,
+    })
   }
 
   /**
@@ -894,6 +900,10 @@ export function CacheManagerDialog(props: {
       testId="cache-manager-overlay"
       overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
       shellClassName="w-full max-w-2xl"
+      /* BUG-1094：只保留 DialogShell 统一的唯一关闭 X；内层自绘的第二颗 X 已移除。
+         沿用 `cache-close` testid（存量脚本/台账均按它定位），不新增入口。 */
+      closeTestId="cache-close"
+      closeAriaLabel={t('tg.cacheClose')}
     >
       <div
         className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
@@ -907,18 +917,15 @@ export function CacheManagerDialog(props: {
         <div className="flex items-center justify-between gap-2 pr-12">
           <h4 className="text-[13px] font-semibold text-fg-strong">{t('tg.cacheManager')}</h4>
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void load()}>
-              {t('tg.cacheRefresh')}
-            </Button>
+            {/* BUG-1094：刷新是「重新拉取入库任务列表」，补 testid 让点击可定位与验收。 */}
             <Button
               variant="ghost"
-              size="icon"
-              aria-label={t('tg.cacheClose')}
-              title={t('tg.cacheClose')}
-              onClick={onClose}
-              data-testid="cache-close"
+              size="sm"
+              disabled={busy}
+              onClick={() => void load()}
+              data-testid="cache-refresh"
             >
-              <X className="h-4 w-4" />
+              {t('tg.cacheRefresh')}
             </Button>
           </div>
         </div>
@@ -1041,7 +1048,10 @@ export function CacheManagerDialog(props: {
                     `docs/standards/style.md` §选择条）。本条在模态内嵌，使用 `fixed` 会逸出
                     对话框，故保留 inline（`mt-2`）但套用同一视觉形态，避免再出现「方块条 vs 胶囊条」。 */}
                 <div
-                  className="mt-2 flex flex-wrap items-center gap-2 rounded-full border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md text-[11px] text-fg-muted"
+                  /* BUG-1092：这是可换行的多行选择条，不是单行胶囊 —— rounded-full 会把两行内容
+                     包成扭曲的跑道形，容器 accent 边框 + 按钮自身边框/focus ring 又叠成双圈。
+                     改用圆角矩形、单一边框、去掉 shadow/backdrop，按钮保留自身可聚焦态。 */
+                  className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-[11px] text-fg-muted"
                   data-testid="cache-batch-bar"
               >
                 <span
@@ -1150,7 +1160,9 @@ export function CacheManagerDialog(props: {
                     size="sm"
                     className="h-7 px-2.5 text-[11px]"
                     disabled={busy}
-                    onClick={() => void removeMany(batchConfirm.ids)}
+                    /* BUG-1093：确认删除后先关确认框再执行；否则用户会看到一个空确认条
+                       留在原地且没有任何「已完成」反馈。 */
+                    onClick={() => { setConfirm(null); void removeMany(batchConfirm.ids) }}
                     data-testid="cache-confirm-batch-yes"
                   >
                     {t('tg.cacheDeleteConfirmYes')}

@@ -6191,10 +6191,12 @@ pub async fn patch_media_item(
 /// 返回 500 时字节已被删，而 500 文案却自称 `nothing was deleted`（自相矛盾，且中止点
 /// 落在破坏性动作之后）。顺序对调后，500 分支下**盘上一个字节未删、DB 行也原封不动**，
 /// 文案与事实一致。
+/// 返回具体 `Json<Value>`（非 `impl IntoResponse`）：BUG-1087 的受控摘除端点要复用
+/// 本函数并读取 `bytesRemoved` / `bytesError` 如实回传，抽象返回类型无法取字段。
 pub async fn delete_media_item(
     State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     // 先取出来：既用于「删字节 + 清 TG 缓存副本」，也用于**如实回报删了几条**。
     let existing = st
         .store
@@ -13113,16 +13115,65 @@ pub async fn switch_episode_source(
     Ok(Json(json!({"ok": true})))
 }
 
-/// `DELETE /api/media/episodes/:id/sources/:item_id` — 摘除备用源（只摘关联，内容保留）。
+/// `DELETE /api/media/episodes/:id/sources/:item_id?deleteLocal=1` — 摘除备用源。
+///
+/// BUG-1087：默认只摘关联、内容保留（既有语义不变，`deleteLocal` 带 default）。
+/// 勾了 `deleteLocal` 时受控删除本地字节 + 条目：先确认该 item **只被这一集引用**，
+/// 否则 422 拒绝（删掉仍挂在别集的条目会制造死链 —— D24-A 引用纪律）。
+/// 引用归零后复用 `delete_media_item` 的完整链（清 TG 标记 → 删字节 → 删条目），
+/// 不新写第二套删字节逻辑。
+#[derive(Deserialize)]
+pub struct DetachSourceReq {
+    #[serde(default, rename = "deleteLocal")]
+    pub delete_local: bool,
+}
+
 pub async fn detach_episode_source(
     State(st): State<Arc<AppState>>,
     Path((id, item_id)): Path<(i64, i64)>,
+    Query(req): Query<DetachSourceReq>,
 ) -> Result<impl IntoResponse, ApiError> {
+    if req.delete_local {
+        let refs = st
+            .store
+            .item_episode_ref_count(item_id)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        if refs == 0 {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("item {item_id} is not attached to any episode; nothing to detach locally"),
+            ));
+        }
+        if refs > 1 {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!(
+                    "item {item_id} is still referenced by {refs} episodes; \
+                     refusing to delete local bytes (would leave dead links)"
+                ),
+            ));
+        }
+    }
+
     st.store
         .detach_episode_source(id, item_id)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    Ok(Json(json!({"ok": true})))
+
+    let mut body = json!({"ok": true, "localDeleted": req.delete_local});
+    if req.delete_local {
+        // 引用已归零：复用 delete_media_item 的全部纪律（先清 TG 标记，再删字节，
+        // 删失败如实带 bytesError），不在此处复制第二份逻辑。
+        let deleted = delete_media_item(State(st.clone()), Path(item_id)).await?;
+        if let Some(v) = deleted.0.get("bytesRemoved") {
+            body["bytesRemoved"] = v.clone();
+        }
+        if let Some(v) = deleted.0.get("bytesError") {
+            body["bytesError"] = v.clone();
+        }
+    }
+    Ok(Json(body))
 }
 
 // ── 集级图片挂载（BUG-168）─────────────────────────────────────────────────

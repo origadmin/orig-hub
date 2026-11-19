@@ -1979,9 +1979,13 @@ export function TgPanel(
    *   该理由在可滚动之后不再成立。
    */
   const shownRules = useMemo(() => {
+    // BUG-1084：已完成规则自动退出活动列表 —— 历史弹层（historyFilters）才是它的家。
+    // 此前 doneAt>0 仍留在活动列表占位，同一条规则在两处各占一格（用户原话「历史里
+    // 有了，但占位还在」）。重开仍从历史入口 tg-history-relisten 进入，功能不丢。
+    const active = filters.filter((f) => !(f.doneAt && f.doneAt > 0))
     const q = filterQuery.trim().toLowerCase()
-    if (q === '') return filters
-    return filters.filter(
+    if (q === '') return active
+    return active.filter(
       (f) =>
         f.label.toLowerCase().includes(q) || f.keyword.toLowerCase().includes(q),
     )
@@ -3338,14 +3342,27 @@ export function TgPanel(
                 {/* 文字筛选（BUG-329）：每条规则是**并列的一个条目**（用户裁定
                     「一条相当于一条监控」），不是单频道内叠加条件的复合过滤器。 */}
                 <div className="space-y-1" data-testid="tg-filter-list">
+                  {/* BUG-1084：全部规则都已完成时活动列表为空 —— 这是「没有活动规则」，
+                      不是「没有规则」。文案须引导去历史查看，不能说成从未建过规则。 */}
                   {filters.length === 0 ? (
                     <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
                       {t('tg.filterEmpty')}
                     </p>
                   ) : shownRules.length === 0 ? (
-                    <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
-                      {t('tg.filterNoRulesMatch')}
-                    </p>
+                    // 有活动规则但检索落空 => 「没有匹配」；活动集本身为空（全都已完成）
+                    // => 「已完成移出，去历史看」。两者文案不同，不能混为一谈。
+                    filters.some((f) => !(f.doneAt && f.doneAt > 0)) ? (
+                      <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
+                        {t('tg.filterNoRulesMatch')}
+                      </p>
+                    ) : (
+                      <p
+                        className="px-2 py-2 text-[12px] leading-relaxed text-muted"
+                        data-testid="tg-filter-all-done"
+                      >
+                        {t('tg.filterAllDoneHint')}
+                      </p>
+                    )
                   ) : (
                     visibleRules.map((f) => {
                       const active = activeFilter?.id === f.id
@@ -3687,6 +3704,14 @@ export function TgPanel(
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[12px] text-fg-mid" title={f.label}>
                           {f.label}
+                          {/* BUG-1084：完成徽标迁到历史行 —— 活动列表不再占位，
+                              历史弹层才是完成态的家（旧 testid 判据随之迁移）。 */}
+                          <span
+                            className="ml-1.5 rounded border border-border-subtle bg-surface-2 px-1 py-0.5 text-[10px] text-muted"
+                            data-testid="tg-history-done-badge"
+                          >
+                            {t('tg.filterDoneBadge')}
+                          </span>
                         </p>
                         <p className="truncate text-[11px] text-muted">
                           {language !== 'en-US' ? '关键词' : 'keyword'}: {f.keyword}

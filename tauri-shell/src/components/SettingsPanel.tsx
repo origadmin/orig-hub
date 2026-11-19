@@ -252,6 +252,16 @@ function BinaryPluginCard({
         </div>
       </div>
 
+      {/* BUG-1090：每个可见插件都必须对「为什么没有删除按钮」给出答案，
+          不能用「按钮不存在」让用户猜。binary 组件随程序提供，删除会让
+          转码/下载整条链失效；真正可删的只有第三方 .ohplug（上方列表）。 */}
+      <p
+        className="mt-2 text-[10.5px] leading-relaxed text-muted"
+        data-testid={`${testPrefix}-${plugin.id}-no-uninstall`}
+      >
+        {t('plugins.binaryNoUninstall')}
+      </p>
+
       {/* BUG-581：受管安装（点击安装 → 自动下载 → 落位解析链第 4 位） */}
       <div className="mt-3">
         {active ? (
@@ -1912,6 +1922,13 @@ export function SettingsPanel({
                           <InstantBadge />
                         </p>
                         <p className="mt-0.5 text-[11px] text-muted">{t('tg.toggleHint')}</p>
+                        {/* BUG-1090：服务插件同样不可卸载，原因在此明说。 */}
+                        <p
+                          className="mt-0.5 text-[10.5px] leading-relaxed text-muted"
+                          data-testid="tg-plugin-no-uninstall"
+                        >
+                          {t('plugins.serviceNoUninstall')}
+                        </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <Switch
@@ -2112,7 +2129,19 @@ export function SettingsPanel({
                     ))}
                   </ul>
                 ) : (
-                  <p className="mt-3 text-[11px] text-muted">{t('plugins.noLocalPlugins')}</p>
+                  /* BUG-1090：空态不能只说「没装本地插件」就完事 —— 用户看到的是
+                     tg/ffmpeg/yt-dlp 三张卡都没有删除按钮，却没人解释为什么。
+                     这里显式说明：删除只对第三方 .ohplug 开放；内置组件随程序提供，
+                     卸载会拆掉核心能力，因此结构上不提供删除动作。 */
+                  <div
+                    className="mt-3 rounded border border-border-subtle bg-surface-2/40 px-2.5 py-2"
+                    data-testid="plugins-no-uninstallable-hint"
+                  >
+                    <p className="text-[11px] text-muted">{t('plugins.noLocalPlugins')}</p>
+                    <p className="mt-1 text-[11px] text-muted" data-testid="plugins-builtin-no-uninstall">
+                      {t('plugins.builtinNoUninstall')}
+                    </p>
+                  </div>
                 )}
               </SectionCard>
               {/*

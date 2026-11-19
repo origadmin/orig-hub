@@ -144,6 +144,23 @@ CONCRETE_PHEN_RE = re.compile(
 PENDING_LIST_RE = re.compile(r"^##\s*待补资料清单", re.M)
 PHEN_MIN_CHARS = 40
 
+# BUG-1088（2026-11-19 用户裁定）：首报必须写清「种属」——层（前端/后端/都有）、
+# 域（模块/共通/交互）、页面、位置（含布局/坐标）。否则读到档的人无法判断
+# 分析是否落错层/落错组件，正是用户说的「这样才能知道是否分析错误」。
+TAXONOMY_RE = re.compile(r"^##\s*首报种属\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
+TAXONOMY_DIMS = ("层", "域", "页面", "位置")
+
+
+def validate_taxonomy(body: str) -> tuple[bool, str]:
+    m = TAXONOMY_RE.search(body)
+    if not m:
+        return False, "missing '## 首报种属' section (BUG-1088)"
+    seg = m.group(1)
+    missing = [d for d in TAXONOMY_DIMS if not re.search(rf"^-\s*{d}[:：]", seg, re.M)]
+    if missing:
+        return False, "'## 首报种属' missing dimensions: " + ",".join(missing)
+    return True, ""
+
 
 def validate_body(body: str) -> tuple[bool, str]:
     """拒绝空壳现象：无 ## 现象 / 图片占位无文字转述 / 自认关键信息未转述。
@@ -173,6 +190,10 @@ def validate_body(body: str) -> tuple[bool, str]:
         if not PENDING_LIST_RE.search(body):
             return False, ("range-word-only phenomenon without concrete control/state "
                            "and without '## 待补资料清单' (dead-BUG precursor, BUG-964)")
+    # BUG-1088：种属四维缺一即拒（建档时写清，事后才补等于没记录）。
+    ok_tax, why_tax = validate_taxonomy(body)
+    if not ok_tax:
+        return False, why_tax
     return True, ""
 
 
@@ -374,7 +395,9 @@ def self_test() -> int:
                  "截图裁剪未暴露具体控件，无法从档内定位。\n## 根因\n待定。")
     good = ("## 现象\n用户报告：媒体库工具条搜索框「搜索标题...」输入后无反应，"
             "排序按钮点击不生效；用户称此前提过严重BUG（编号未提供）。"
-            "复现：打开媒体库→输入关键词→界面无结果。\n## 根因\n待查。")
+            "复现：打开媒体库→输入关键词→界面无结果。\n"
+            "## 首报种属\n- 层：前端\n- 域：模块\n- 页面：媒体库\n- 位置：工具条搜索框\n"
+            "## 根因\n待查。")
     check("T19 拒绝无 ## 现象", validate_body("只有正文无章节")[0] is False)
     check("T20 拒绝图片占位+自认未转述（873 原型）",
           validate_body(shell_873)[0] is False)
@@ -387,12 +410,20 @@ def self_test() -> int:
     shell_964 = ("## 现象\n用户要求「缓存入库 规则加强」。\n"
                  "## 诊断\n加强项需用户拍板。")
     with_list_964 = ("## 现象\n用户要求「缓存入库 规则加强」。\n"
-                     "## 待补资料清单\n1. 具体到哪个控件；2. 异常态；3. 历史编号。")
+                     "## 待补资料清单\n1. 具体到哪个控件；2. 异常态；3. 历史编号。\n"
+                     "## 首报种属\n- 层：后端\n- 域：模块\n- 页面：TG 入库\n- 位置：规则列表")
     check("T23 拒绝范围词空壳（964 原型）", validate_body(shell_964)[0] is False)
     check("T24 接受范围词+待补资料清单", validate_body(with_list_964)[0] is True)
     check("T25 反向证伪：旧校验会放过 964 范围词空壳",
           legacy_validate_body(shell_964) is True
           and validate_body(shell_964)[0] is False)
+    # BUG-1088: 种属四维缺一即拒；旧校验（无种属段）必须被反向证伪。
+    no_tax = good.replace("## 首报种属\n- 层：前端\n- 域：模块\n- 页面：媒体库\n- 位置：工具条搜索框\n", "")
+    missing_dim = good.replace("- 位置：工具条搜索框\n", "")
+    check("T27 拒绝无种属段的首报", validate_body(no_tax)[0] is False)
+    check("T28 拒绝种属缺「位置」维度", validate_body(missing_dim)[0] is False)
+    check("T29 反向证伪：旧校验会放过无种属首报",
+          legacy_validate_body(no_tax) is True and validate_body(no_tax)[0] is False)
     # BUG-891: a mutation error is not the verdict; the read-back entity is.
     good = {"humanId": "abc1234", "title": "BUG-891: 写后回读", "status": "OPEN",
             "labels": [{"name": "stage:验证"}],

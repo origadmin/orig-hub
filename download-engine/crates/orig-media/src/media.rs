@@ -9611,6 +9611,22 @@ impl Store {
         Ok(())
     }
 
+    /// BUG-1087：`item_id` 是否还被任何集引用（主源 `media_episode.item_id` 或
+    /// 备用源 `media_episode_source.item_id`）。摘除本地字节前必须确认归零，
+    /// 否则删掉一个仍挂在别集的条目会制造死链（D24-A 引用纪律）。
+    pub async fn item_episode_ref_count(&self, item_id: i64) -> libsql::Result<i64> {
+        let n = self
+            .row_opt(
+                "SELECT (SELECT COUNT(*) FROM media_episode WHERE item_id = ?1) \
+                       + (SELECT COUNT(*) FROM media_episode_source WHERE item_id = ?1) AS n",
+                params![item_id],
+            )
+            .await?;
+        Ok(n
+            .and_then(|r| r.get::<i64>(0).ok())
+            .unwrap_or(0))
+    }
+
     // ── 集级图片挂载（BUG-168）─────────────────────────────────────────
 
     /// 挂载一批图片到某集（**replace-all** 语义，BUG-168）：事务内先清旧挂图，
@@ -12468,6 +12484,41 @@ mod tests {
             derive_direct_playable(Some(r#"{"container":" MOV ","codec":" HEVC "}"#)),
             Some(true)
         );
+    }
+
+    /// BUG-1087：受控摘除的守门判据 —— item 仍被别集引用时计数必须 >1，
+    /// 摘到只剩这一集才允许删本地字节，归零后可以删条目。
+    #[tokio::test]
+    async fn item_episode_ref_count_tracks_primary_and_sources_bug1087() {
+        let s = Store::open(tmp_db("bug1087_refcount")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let main = s
+            .upsert_media_item("tg", "-100:1", "1.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let alt = s
+            .upsert_media_item("tg", "-100:2", "2.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let other = s
+            .upsert_media_item("tg", "-100:3", "3.mp4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(s.item_episode_ref_count(main).await.unwrap(), 0, "未挂载应为 0");
+        // 真实 refs>1 场景：一个 item 同时是 ep1 的**主源**与 ep2 的**备用源**
+        // （media_episode_source.item_id 全表 UNIQUE，不能挂两处备用）。
+        let ep1 = s.add_episode_ranged(sid, main, 1, 1, None).await.unwrap();
+        assert_eq!(s.item_episode_ref_count(main).await.unwrap(), 1, "单一主源应为 1");
+        let ep2 = s.add_episode_ranged(sid, other, 1, 2, None).await.unwrap();
+        s.attach_episode_source(ep2, main).await.unwrap();
+        assert_eq!(s.item_episode_ref_count(main).await.unwrap(), 2, "主源+备用源必须 >1（拒绝删字节）");
+        s.detach_episode_source(ep2, main).await.unwrap();
+        assert_eq!(s.item_episode_ref_count(main).await.unwrap(), 1, "摘除备用后应回到 1");
+        // alt 只作备用源：摘除后必须归零，才允许受控删本地字节。
+        s.attach_episode_source(ep1, alt).await.unwrap();
+        assert_eq!(s.item_episode_ref_count(alt).await.unwrap(), 1);
+        s.detach_episode_source(ep1, alt).await.unwrap();
+        assert_eq!(s.item_episode_ref_count(alt).await.unwrap(), 0, "全部摘除后应为 0");
     }
 
     fn tmp_db(name: &str) -> PathBuf {

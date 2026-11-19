@@ -1510,6 +1510,14 @@ export function SeriesDetail(props: {
   const [moveTargetEpisodeNo, setMoveTargetEpisodeNo] = useState(1)
   const [moving, setMoving] = useState(false)
   const [moveSeriesOptions, setMoveSeriesOptions] = useState<{ id: number; title: string }[]>([])
+  /*
+   * BUG-1087：摘除是破坏性动作（可能连本地字节一起删），必须先确认再执行。
+   * 之前按钮直接调用且无 busy 态 —— API 挂起时界面零反馈，用户看到的是「点击卡住」。
+   * 这里给一个受控弹窗：确认/取消 + 「同时删除本地文件」勾选（默认不勾 = 只摘关联）。
+   */
+  const [detachAsk, setDetachAsk] = useState<{ epId: number; itemId: number } | null>(null)
+  const [detachDeleteLocal, setDetachDeleteLocal] = useState(false)
+  const [detaching, setDetaching] = useState(false)
   useEffect(() => {
     if (moveOpen && moveSeriesOptions.length === 0) {
       // 目标可以是**本剧**（把源挪到本剧另一集），所以这里不过滤 `detail.id`。
@@ -2121,8 +2129,34 @@ export function SeriesDetail(props: {
    * `DELETE /episodes/:id/sources/:item_id`，挂图走 `.../images/:item_id`。
    * 两者混用会表现为「点了摘除，备用源还在、挂图却被删」。
    */
-  const detachSource = (epId: number, itemId: number) =>
-    applyChange(() => detachEpisodeSource(epId, itemId))
+  const detachSource = (epId: number, itemId: number) => {
+    setDetachAsk({ epId, itemId })
+    setDetachDeleteLocal(false)
+  }
+
+  /** BUG-1087：带 busy 态与结果提示的受控摘除；失败保留弹窗让用户能改选项重试。 */
+  const confirmDetach = async () => {
+    if (!detachAsk || detaching) return
+    setDetaching(true)
+    try {
+      const r = await detachEpisodeSource(detachAsk.epId, detachAsk.itemId, detachDeleteLocal)
+      setDetachAsk(null)
+      if (detachDeleteLocal && r.bytesError) {
+        onError(t('media.episode.detachLocalBytesFailed', { error: r.bytesError }))
+      } else if (r.localDeleted) {
+        useStore.getState().pushNotification({
+          kind: 'info',
+          message: t('media.episode.detachLocalDone'),
+          ttl: 4000,
+        })
+      }
+      onChanged()
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setDetaching(false)
+    }
+  }
 
   const gotoItem = (ep: MediaEpisode) => {
     if (props.onGotoItem) props.onGotoItem(ep.itemId)
@@ -4341,14 +4375,22 @@ export function SeriesDetail(props: {
                     </div>
                   ) : null}
                 </div>
-                {/* BUG-1051：重复内容已并入来源 —— 常驻，**不依赖折叠 / hash 判定**。
-                    relation 仅用来区分「不同内容」；其余情况（同内容 / 单源 / hash 未知）
-                    统一给出这条说明。不做合并/拆分/拼接，只解释来源列表为什么这样。 */}
-                <p className="text-[10px] text-muted" data-testid="episode-source-relation">
-                  {relation === 'diff'
-                    ? t('media.source.relationDiff')
-                    : t('media.series.duplicateMerged')}
-                </p>
+                {/*
+                 * BUG-1081：来源是「同一内容的多份字节」还是「不同内容」，必须按证据说话。
+                 * 旧版无条件挂「重复内容已并入来源」（BUG-1051 留下的常驻文案），
+                 * 即使两条来源 hash 相同、路径不同、根本没有执行任何合并也照挂 ——
+                 * 用户看到的「已并入」与后端事实（media.rs::attach_same_hash_as_source_only
+                 * 只挂备用源、不删原集）直接矛盾，是无效提示。
+                 * 三态：same=「同一内容 N 个来源」；diff=「不同内容」；null（单源/hash 未知）
+                 * = 不渲染。绝不陈述未发生的合并动作。
+                 */}
+                {relation !== null ? (
+                  <p className="text-[10px] text-muted" data-testid="episode-source-relation">
+                    {relation === 'same'
+                      ? t('media.source.relationSame', { n: 1 + altSources.length })
+                      : t('media.source.relationDiff')}
+                  </p>
+                ) : null}
                 {altSources.length > 0 ? (
                   <ul className="flex flex-col gap-1">
                     {altSources.map((s) => {
@@ -5325,6 +5367,66 @@ export function SeriesDetail(props: {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {/* BUG-1087：摘除确认 —— 明确「只摘关联」与「删本地字节」两种后果，默认安全档。
+          取消与确认都显式存在；确认期间按钮 disabled，API 挂起不再表现为「卡住无反应」。 */}
+      {detachAsk ? (
+        <DialogShell
+          title={t('media.episode.detachConfirmTitle')}
+          onClose={() => { if (!detaching) setDetachAsk(null) }}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          shellClassName="w-full max-w-sm"
+          closeTestId="episode-detach-dialog-close"
+        >
+          <div
+            className="w-full max-w-sm rounded-lg border border-border bg-surface p-4"
+            data-testid="episode-detach-dialog"
+          >
+            <p className="mb-3 text-[12px] leading-relaxed text-fg-mid" data-testid="episode-detach-hint">
+              {t('media.episode.detachConfirmHint')}
+            </p>
+            <label
+              className="mb-4 flex cursor-pointer items-start gap-2 rounded border border-border-subtle bg-surface-2 px-2.5 py-2 text-[11px] text-fg-mid"
+              data-testid="episode-detach-local-row"
+            >
+              <input
+                type="checkbox"
+                checked={detachDeleteLocal}
+                disabled={detaching}
+                onChange={(e) => setDetachDeleteLocal(e.target.checked)}
+                data-testid="episode-detach-delete-local"
+                className="mt-0.5"
+              />
+              <span>{t('media.episode.detachDeleteLocal')}</span>
+            </label>
+            {detachDeleteLocal ? (
+              <p className="mb-3 text-[11px] text-destructive" data-testid="episode-detach-local-warning">
+                {t('media.episode.detachDeleteLocalWarning')}
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                disabled={detaching}
+                onClick={() => setDetachAsk(null)}
+                data-testid="episode-detach-cancel"
+              >
+                {t('media.cancel')}
+              </Button>
+              <Button
+                variant={TONE_VARIANT.danger}
+                size="sm"
+                disabled={detaching}
+                onClick={() => void confirmDetach()}
+                data-testid="episode-detach-confirm"
+              >
+                {detaching ? t('media.series.moveSlotMoving') : t('media.episode.detachSource')}
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
       ) : null}
 
       {transcodeTarget ? (
