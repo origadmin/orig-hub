@@ -1,7 +1,7 @@
 /**
- * BUG-818 验收：分集状态在「已缓存 ↔ 处理中」间乱跳 + 已缓存条目自行丢失。
+ * BUG-818 验收：分集状态在「可直放 ↔ 处理中」间乱跳 + 可直放条目自行丢失。
  *
- * ★ BUG-979（2026-11-13）：`preparing`（待优化）档已删除 —— 有字节即已缓存。
+ * ★ BUG-979（2026-11-13）：`preparing`（待优化）档已删除 —— 有字节即可直放。
  *   本脚本的瞬态降级样本随之从 `preparing` 换成 `processing`（在途任务），
  *   A 段保留 `preparing` 仅作**历史口径对照**，证明旧判据确实会跳。
  *
@@ -49,7 +49,7 @@ function runStabilizer(rawSeq, hasBytes, itemId) {
   return out
 }
 
-// 旧口径（BUG-979 已废弃，仅作对照）：已缓存 = hasBytes && streamReady!==false。
+// 旧口径（BUG-979 已废弃，仅作对照）：可直放 = hasBytes && streamReady!==false。
 // 这里用「每次重取的瞬时 streamReady」模拟：streamReady 在 true/false 间翻转。
 function legacyDerived(streamReadySeq, hasBytes) {
   return streamReadySeq.map((sr) => (hasBytes && sr !== false ? 'playable' : sr === false ? 'preparing' : 'missing'))
@@ -70,7 +70,7 @@ console.log('A. 旧口径（已废弃）：streamReady 翻转 → 状态同频�
   const flickers = legacy.some((s, i) => i > 0 && s !== legacy[i - 1])
   check('streamReady 翻转时状态在 playable/preparing 间跳动', flickers)
   check('出现 preparing（待优化）', legacy.includes('preparing'))
-  check('出现 playable（已缓存）', legacy.includes('playable'))
+  check('出现 playable（可直放）', legacy.includes('playable'))
   console.log('    序列:', legacy.join(' → '))
 }
 
@@ -104,7 +104,7 @@ console.log('D. 新口径：硬事实（missing / error）立即接受，不被�
   check('已取消（cancelled）立即接受', outCancelled[1] === 'cancelled')
 }
 
-console.log('E. 新口径：首次出现即 processing（从未可播）不误判为已缓存')
+console.log('E. 新口径：首次出现即 processing（从未可播）不误判为可直放')
 {
   const out = runStabilizer(['processing', 'processing'], true, 'ep-6')
   check('首帧即 processing 保持 processing', out[0] === 'processing' && out[1] === 'processing')

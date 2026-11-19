@@ -1,10 +1,11 @@
 'use strict'
 /**
- * BUG-783 验收（真实栈 + 真实浏览器）：**「已缓存」必须= 能直放**。
+ * BUG-783 验收（真实栈 + 真实浏览器）：有字节的集必须给出可直放稳态词。
  *
  * 用户 2026-11-04 原话：
  *   「播放视频时,"已缓存"这个状态存在绝对错误. 播放依然卡顿异常. 违反基础逻辑.
  *     只有可以直接流畅播放的这才叫已缓存.」
+ * 2026-11-19 复报追加裁定：「已缓存」作为可见状态词绝对废弃，统一改为「可直放」。
  *
  * 根因（本轮实测）：源 MP4 的 `moov` 在文件**尾部**（未 faststart）⇒ 浏览器不能
  * 边下边播，必须几乎整段下完才出第一帧；真正秒开的是引擎代理（`-movflags +faststart`）。
@@ -13,8 +14,8 @@
  * 判据：
  *   A1  引擎为每一集下发 `streamReady`（布尔）—— 旧引擎没有该字段，缺即 FAIL
  *   A2  ★ 同一剧集内 true/false 并存 —— 证明它是**真判据**不是常量
- *   B1  ★ `streamReady=false` 的集：状态灯 `data-state=preparing`，词「待优化」
- *   B2  ★ `streamReady=true` 的集：状态灯 `data-state=playable`，词「已缓存」
+ *   B1  ★ `streamReady=false` 的集：状态灯 `data-state=playable`，词「可直放」（BUG-979 已撤 preparing 档）
+ *   B2  ★ `streamReady=true` 的集：状态灯 `data-state=playable`，词「可直放」
  *   C1  ★ 点播放未就绪集：遮罩**若出现**必须是「正在准备播放」且 `pointer-events:none`
  *       （不得再是「优化/预烤」，也不得挡住画面）
  *   C1b ★ 播放器**必须已挂载**（有字节即播 —— BUG-980 起「等整片烤完才放行」已撤）
@@ -185,12 +186,12 @@ async function waitFor(page, sel, timeout = 25000) {
        * 拖到已转码区间也能跳转。既然用户点开就能看，把这一集标成「待优化」就是
        * 在声称一件用户不需要做的事，而且会和眼前正在播放的画面直接矛盾。
        *
-       * 现在的契约：**代理是否落盘不构成状态** —— 有字节即「已缓存」，
+       * 现在的契约：**代理是否落盘不构成状态** —— 有字节即「可直放」（BUG-979/1056），
        * 起流那几秒的等待由播放器内的瞬时提示负责（`player.preparingStream`）。
        */
       check(
-        'B1 not-ready episode (no proxy) is still labelled cached',
-        s && s.state === 'playable' && s.label.includes('已缓存'),
+        'B1 not-ready episode (no proxy) is still labelled direct play',
+        s && s.state === 'playable' && s.label.includes('可直放') && !s.label.includes('已缓存'),
         s ? `state=${s.state} label=${s.label} cached=${s.cached}` : 'row missing',
       )
       // 同一行必须仍然承认「字节在盘」—— 说成「待处理」会让人以为要重新下载
@@ -199,8 +200,8 @@ async function waitFor(page, sel, timeout = 25000) {
     if (readyIdx >= 0) {
       const s = states[readyIdx]
       check(
-        'B2 ready episode is labelled cached',
-        s && s.state === 'playable' && s.label.includes('已缓存'),
+        'B2 ready episode is labelled direct play',
+        s && s.state === 'playable' && s.label.includes('可直放') && !s.label.includes('已缓存'),
         s ? `state=${s.state} label=${s.label}` : 'row missing',
       )
     }

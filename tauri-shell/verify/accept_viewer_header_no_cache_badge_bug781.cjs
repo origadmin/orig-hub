@@ -4,11 +4,11 @@
  *
  * 用户 2026-11-04：红框（返回行右端「● 已缓存」）「禁止存在项目,仍然存在!」
  *
- * 判据：
+ * 判据（2026-11-19 复报后同步：「已缓存」绝对废弃，列表稳态词改「可直放」）：
  *   C1  进剧集 958 详情 → 点某集播放 → `media-viewer` 出现
  *   C2  ★ 返回行（`viewer-title` 的父节点）内不存在 `viewer-play-state`
- *   C3  ★ 返回行 innerText 不含「已缓存」（稳态不该在角上说话）
- *   C4  ★ 牙齿：同一页右栏选集列表里**仍有**「已缓存」字样 —— 证明 C3 不是
+ *   C3  ★ 返回行 innerText 不含废弃词「已缓存」（稳态不该在角上说话）
+ *   C4  ★ 牙齿：同一页右栏选集列表里仍有「可直放」字样 —— 证明 C3 不是
  *          「数据没来/词没渲染」造成的假阴性
  *   C5  返回行右端仍保留控件（`viewer-side-toggle` 存在）—— 没有把整行搞没
  */
@@ -88,10 +88,10 @@ async function waitFor(page, sel, timeout = 20000) {
     console.log('header=', JSON.stringify(probe && { chips: probe.chips, text: probe.text, hasToggle: probe.hasToggle }))
 
     check('C2 header has no viewer-play-state chip', !!probe && probe.chips === 0, `chips=${probe?.chips}`)
-    check('C3 header text has no 已缓存', !!probe && !probe.text.includes('已缓存'), `text=${JSON.stringify(probe?.text)}`)
+    check('C3 header text has no obsolete 已缓存', !!probe && !probe.text.includes('已缓存'), `text=${JSON.stringify(probe?.text)}`)
     check(
-      'C4 teeth: 已缓存 still rendered in the episode list (proves C3 is real)',
-      !!probe && probe.listText.includes('已缓存'),
+      'C4 teeth: 可直放 still rendered in the episode list (proves C3 is real)',
+      !!probe && probe.listText.includes('可直放'),
       `listStates=${probe?.listCached}`,
     )
     check('C5 header still has the side-panel toggle', !!probe?.hasToggle)

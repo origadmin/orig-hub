@@ -1,7 +1,9 @@
 'use strict'
 
 /**
- * BUG-979 验收：**有字节 = 能放 = 已缓存**，界面上不得再出现「待优化」这一档。
+ * BUG-979 验收：**有字节 = 有内容，不再看 streamReady 预烤代理**；界面不得再出现「待优化」这一档。
+ * 2026-11-19 后：有字节还要分可直放 / 无法播放两档（BUG-1056），但判据只读后端
+ * `directPlayable`，不回退到 `streamReady`。可见状态词「已缓存」同步改成「可直放」。
  *
  * 用户原话（2026-11-13）：「核心是视频到底能不能放? 能放为什么要预烤? 这个逻辑不对啊」
  *
@@ -18,7 +20,7 @@
  *
  * 判据分两层：
  *   静态 S1–S5：状态机里没有这一档（换任何形式复活都算违规）；
- *   运行时 R1–R4：真栈里挑一部「有字节但无代理」的剧，行必须说「已缓存」，
+ *   运行时 R1–R4：真栈里挑一部「有字节但无代理」的剧，行必须说「可直放」，
  *                 点开必须出画并推进时间轴 —— 这条直接回答「到底能不能放」。
  *
  * 反向变异：把 `if (hasMediaBytes(ep)) return 'playable'` 改回
@@ -58,6 +60,12 @@ const playState = read(path.join('components', 'media', 'episodePlayState.tsx'))
 const stabilizer = read(path.join('lib', 'episodeStateStabilizer.ts'))
 const zh = JSON.parse(read(path.join('i18n', 'locales', 'zh-CN.json')))
 const en = JSON.parse(read(path.join('i18n', 'locales', 'en-US.json')))
+// 判行为不判注释：BUG-975 教训，历史说明里的旧判断不得让回归门禁假红。
+const codeOnly = playState
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .split('\n')
+  .filter((l) => !l.trim().startsWith('*') && !l.trim().startsWith('//'))
+  .join('\n')
 
 check(
   "S1 EpPlayState 联合类型不含 'preparing'",
@@ -66,10 +74,10 @@ check(
 )
 
 check(
-  'S2 有字节直接返回 playable（不得再读 streamReady 决定状态）',
-  /if \(hasMediaBytes\(ep\)\) return 'playable'/.test(playState) &&
-    !/hasMediaBytes\(ep\)\)\s*return\s*ep\.streamReady/.test(playState),
-  '仍有 ep.streamReady 分支',
+  'S2 有字节按 directPlayable 分可直放/无法播放（不得再读 streamReady）',
+  /if \(hasMediaBytes\(ep\)\) return ep\.directPlayable === false \? 'unplayable' : 'playable'/.test(codeOnly) &&
+    !/hasMediaBytes[\s\S]{0,120}streamReady/.test(codeOnly),
+  '仍有 streamReady 分支或缺失 directPlayable 判定',
 )
 
 /**
@@ -77,11 +85,6 @@ check(
  * 不只看 `state === 'preparing'`，而是「文件里除了注释之外还出现 preparing 这个状态字面量」。
  * 注释里保留历史说明是允许的（BUG-975 的教训：判据要判行为，不判文字）。
  */
-const codeOnly = playState
-  .replace(/\/\*[\s\S]*?\*\//g, '')
-  .split('\n')
-  .filter((l) => !l.trim().startsWith('*') && !l.trim().startsWith('//'))
-  .join('\n')
 check("S3 代码体内无 'preparing' 字面量", !/['"]preparing['"]/.test(codeOnly), '代码里仍有 preparing')
 
 check(
@@ -98,7 +101,7 @@ check(
 
 // ───────────────────────── 运行时段 ─────────────────────────
 async function runtime() {
-  console.log('\n[运行时] 真栈：有字节 → 已缓存 → 点开能放')
+  console.log('\n[运行时] 真栈：有字节 → 可直放 → 点开能放')
 
   // 挑一部「有字节但无代理」的剧：这是本缺陷的原始现场
   const seriesList = await (await fetch(`${DAEMON}/api/media/series?limit=80`)).json()
@@ -144,7 +147,7 @@ async function runtime() {
   }, sample.seriesId)
   await delay(2500)
 
-  // R1 该集的行必须是「已缓存」
+  // R1 该集的行必须是「可直放」
   const row = await page.evaluate((epId) => {
     const dot = document.querySelector(
       `[data-testid="episode-play-state"][data-episode-id="${epId}"]`,
@@ -165,8 +168,8 @@ async function runtime() {
   }, sample.ep.id)
   console.log('  row:', JSON.stringify(row))
   check(
-    'R1 无代理的集标记为已缓存（不是待优化）',
-    !!row && row.state === 'playable' && row.cached === '1' && /已缓存/.test(row.title),
+    'R1 无代理的集标记为可直放（不是待优化）',
+    !!row && row.state === 'playable' && row.cached === '1' && /可直放/.test(row.title),
     JSON.stringify(row),
   )
   /**

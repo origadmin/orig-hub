@@ -60,8 +60,10 @@ async function staticGates() {
     /deliveryState\?: DeliveryState/.test(ts) &&
     /transcodeState\?: TranscodeState/.test(ts) &&
     /needsTranscode\?: boolean/.test(ts))
-  ok('S6 TS 注释不再把 cached 说成可直放',
-    !/cached（字节在且可直放）/.test(ts) && !/所以状态灯的「已缓存」取本字段/.test(ts))
+  ok('S6 TS 注释不再把 cached 说成可直放，也不复辟废弃词',
+    !/cached（字节在且可直放）/.test(ts) &&
+    !/所以状态灯的「已缓存」取本字段/.test(ts) &&
+    !/已缓存/.test(ts))
   ok('S7 UI 只读后端字段，不现拼',
     /deliveryStateWord\(ep\.deliveryState\)/.test(ui) &&
     !/hasBytes[\s\S]{0,80}deliveryState\s*=/.test(ui))
@@ -156,11 +158,12 @@ async function cdpGates() {
     // BUG-1047 A：投递词从常驻可见位撤下，只在 title 诊断串 + data-* 锚点保留。
     ok('C1 投递词不再有常驻可见 span（BUG-1047 A）', probe.dots > 0 && probe.words === 0)
     const DELIVERY_WORD = { raw: '可直放', proxy: '已转码', part: '边转边播', live: '实时转码', unavailable: '不可用' }
-    ok('C2 投递诊断仍在 title + data-*，主状态未被改写',
+    ok('C2 投递诊断仍在 title + data-*，且废弃词不复现',
       probe.sample.length > 0 && probe.sample.every((d) =>
+        !d.title.includes('已缓存') &&
         (d.delivery === 'unavailable' || d.title.includes(DELIVERY_WORD[d.delivery])) &&
         ['raw', 'proxy', 'part', 'live', 'unavailable'].includes(d.delivery) &&
-        ['playable', 'processing', 'error', 'cancelled', 'missing'].includes(d.state)),
+        ['playable', 'unplayable', 'processing', 'error', 'cancelled', 'missing'].includes(d.state)),
       JSON.stringify(probe.sample))
     const shot = path.join(SHOTS, 'episode-delivery-state.png')
     await page.screenshot(shot, { fullPage: false })
@@ -187,7 +190,7 @@ function teeth() {
   } finally {
     fs.writeFileSync(MEDIA_RS, orig)
     // mtime 必须还原：check-delivery.py 用产物 vs 源码 mtime 判陈旧。
-    fs.utimesSync(MEDIA_RS, new Date(st.atimeMs), new Date(st.mtimeMs))
+    fs.utimesSync(MEDIA_RS, st.atimeMs / 1000, st.mtimeMs / 1000)
     console.log('  T-restored: 源码内容与 mtime 均已还原')
   }
 }

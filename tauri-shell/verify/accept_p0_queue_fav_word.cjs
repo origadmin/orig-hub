@@ -119,7 +119,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     }
     await page.screenshot(path.join(shotDir, 'p0-transcode-panel.png'))
 
-    // ── C5：播放页芯片词「已缓存」──
+    // ── C5：废弃词「已缓存」不得在播放页状态芯片复辟（BUG-1056，BUG-781 收窄渲染面）──
     // 经 API 拿到已收藏剧的一集，直接走「剧集详情 → 点选集行播放」路径太脆；
     // 改走：剧集详情点第一行「播放」testid（episode-row-play）。
     await page.evaluate(`(function(){
@@ -141,14 +141,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
       return null;
     })()`)
     await sleep(3500)
-    const chipWord = await page.evaluate(`(function(){
-      const c=document.querySelector('[data-testid="viewer-play-state"]');
-      if(!c) return null;
-      return {text:c.textContent.trim(), state:c.dataset.state};
+    const cachedChips = await page.evaluate(`(function(){
+      return [...document.querySelectorAll('[data-testid="viewer-play-state"]')]
+        .filter((c) => (c.textContent || '').includes('已缓存')).length;
     })()`)
-    check('C5 播放页芯片词为「已缓存」（非「可直接播放」）',
-      !!chipWord && chipWord.text.includes('已缓存') && !chipWord.text.includes('可直接播放'),
-      JSON.stringify(chipWord))
+    check('C5 播放页状态芯片不得出现废弃词「已缓存」',
+      cachedChips === 0, 'count=' + cachedChips)
     await page.screenshot(path.join(shotDir, 'p0-player-badge-cached.png'))
 
     console.log(`\\nRESULT: ${pass} PASS / ${fail} FAIL  shots -> ${shotDir}`)

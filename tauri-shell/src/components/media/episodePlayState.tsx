@@ -22,11 +22,11 @@ import { useStabilizedEpisodeState } from '../../lib/episodeStateStabilizer'
  * ★ BUG-732（用户 2026-11-03 第 3 批第 2 条）：「灯负责每个状态,当前缺少部分状态灯.
  *   出问题处理没有提醒和处理方式.」—— 五档，`data-state` 可核：
  *
- * - `playable` **已缓存**：有字节（**字节优先于任务记录**，见下）；
- *   ★ BUG-762（用户 2026-11-03）：词从「可直接播放」改「已缓存」——这颗灯只知
- *   「字节在盘」，**不等于**「流能解/浏览器能播」（播放能力只有播放器在播时才可观测，
- *   转码流卡住时由播放器的失败遮罩兜底）。让「有字节」冒充「能播」就是把芯片
- *   代表不了的状态记在它名下（用户原话「他凭什么能代表别人? 别人自己都有自己的状态?」）。
+ * - `playable` **可直放**：有字节（**字节优先于任务记录**，见下）；
+ *   ★ 2026-11-19 用户复报裁定：「已缓存」是绝对废弃的旧设计，媒体库/播放页可见状态一律改「可直放」。
+ *   下方 BUG-762「可直接播放 → 已缓存」只保留为历史来历，不再作为当前文案契约。
+ *   这颗灯只知「字节在盘」，**不等于**「流能解/浏览器能播」（播放能力只有播放器在播时才可观测，
+ *   转码流卡住时由播放器的失败遮罩兜底）。
  * - `processing` **处理中**：该集有排队/在跑的缓存任务；
  * - `error` **出问题**：转码失败过，或缓存失败/中断（★ BUG-977 起不再有
  *   「完成却无字节」这一档：任务记录说完成不等于没有字节，字节事实只由
@@ -170,7 +170,7 @@ export function playStateHint(
 ): { state: EpPlayState; word: string; detail: string | null } {
   const state = episodePlayState(ep, transcodeFail, cacheTasks)
   if (state === 'playable')
-    return { state, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
+    return { state, word: t('media.episode.statePlayable', undefined, '可直放'), detail: null }
   if (state === 'unplayable')
     return {
       state,
@@ -224,7 +224,7 @@ export function playStateWord(
   transcodeFailed: boolean,
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
-  if (st === 'playable') return t('media.episode.statePlayable', undefined, '已缓存')
+  if (st === 'playable') return t('media.episode.statePlayable', undefined, '可直放')
   if (st === 'unplayable') return t('media.episode.stateUnplayable', undefined, '无法播放')
   if (st === 'processing') return t('media.episode.stateProcessing', undefined, '处理中')
   if (st === 'cancelled') return t('media.episode.stateCancelled', undefined, '已取消')
@@ -319,7 +319,7 @@ export function EpisodePlayStateDot(props: {
   const stable = useStabilizedEpisodeState(raw.state, hasMediaBytes(ep), ep.itemId)
   const hint =
     stable === 'playable' && raw.state !== 'playable'
-      ? { state: 'playable' as const, word: t('media.episode.statePlayable', undefined, '已缓存'), detail: null }
+      ? { state: 'playable' as const, word: t('media.episode.statePlayable', undefined, '可直放'), detail: null }
       : raw
   const cached = hasMediaBytes(ep) ? '1' : '0'
   // BUG-845：四态单一字段同时给出可核锚点与可见文案（tooltip / aria-label）。

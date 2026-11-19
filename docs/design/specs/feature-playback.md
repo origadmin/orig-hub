@@ -172,6 +172,13 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 - **重测**：设置页按钮常驻；每次成功检测刷新 `checkedAt`，写入后广播同步事件，设置页立即读到同一份结论。媒体库不提供重测入口。
 - **测量**：产品为 headful；验收脚本必须 `headless:false`，否则 `videoWidth` 恒 0 会复现 BUG-978 的假阴性。
 
+### 6.3 可见状态词：废弃「已缓存」（BUG-1056，2026-11-19 用户裁定）
+
+- **可见状态一律「可直放」**：媒体库分集灯、播放页右栏选集灯、剧集概览的「可直放 N/总」、播放底栏「可直放（字节在盘）」以及 `title` 诊断串，均不得再出现「已缓存」。
+- **内部字段不改**：后端 `cache_status=cached`、DB `downloaded`、缓存清理与任务语义继续保留；废弃的只是用户可见状态词，不是字节事实。
+- **投递形态仍只作诊断**：`deliveryState` 只进 `title` / `data-*`，不进常驻可见位（BUG-1047 A）；「已缓存 · 可直放」同义重复属于 FAIL。
+- **不可播放单列**：`directPlayable=false` 的集显示「无法播放 · 格式需转码副本」，不得与可直放词混拼。
+
 ## 7. 验收判据
 
 - **可核验探针**：`player-decode-error-halted[data-reason]`、`player-decode-error-hint` 文案 key、`viewer-sequence` 计数（见 `feature-tg.md §7`）。
@@ -181,6 +188,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 - **无副本死路**（BUG-1075）：`verify_bug1075_unplayable_copy_halt.cjs` 真栈断言 `/stream` 410 后不再请求已知不可直投的 `/raw`，停在 `player-decode-error-halted[data-reason="stream-unavailable"]` 且「生成可播放副本」可见；反向装回隐式 `/raw` 回退或 fatal 终态必须判红。
 - **按机器兼容性自检**（BUG-1089）：`verify_bug1089_machine_playback_probe.cjs` 常态检查 5 样本 <100KB、真解码判据、无 `canPlayType` 判据、localStorage 读写与校验、设置页入口、媒体库无常驻卡片且仅一次性通知提醒、双语键、UI 入口登记、规格落点；`--teeth` 各变异必须判红且 exit 1。真机需 headful 点击检测 <2s、刷新后结论保留；媒体库几何与提醒前一致，右下角只出现一次提醒。
 - **门禁归属**：`npx tsc --noEmit`、`scripts/check-i18n-keys.py`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`。
+- **可见状态词**（BUG-1056）：`verify_bug1047_visible_state.cjs --teeth` 常态静态 9/9（含双语 i18n 断言）、反向证伪 2/2；`verify_bug1043_delivery_semantics.cjs` 静态 + 真栈 HTTP 16/16；`verify_cache_status.cjs` 14/14；`verify_bug979_playable_without_proxy.cjs` 静态 5/5；`verify_episode_state_stable.cjs` 12/12。任何可见 DOM / `title` / 验收断言复现「已缓存」即 FAIL。
 
 ## 8. 变更记录
 
@@ -193,3 +201,4 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | 2026-11-19 | BUG-1075：`directPlayable=false` 时禁止把 `/raw` 当 `/stream 410` 的回退；probe 确认无副本则零媒体请求直接停载，跨集 stale 槽也不得偷发；首 error / `readyState=0` 有界超时都进 halted + 生成副本出口；§6 / §7 同步 | 用户 2026-11-19 报「播放窗口卡死崩溃」；真栈 item 2374 `/format=false`、`/stream=410` |
 | 2026-11-19 | BUG-1089 方案 A：5 个内置极小样本真解码、本机 localStorage 持久化、设置页与媒体库共用入口；§6.2 / §7 同步 | 用户 2026-11-19「按照方案A最小样本处置」；`playback-compat-machine-probe-2026-11-19.md` |
 | 2026-11-19 | BUG-1089 复报修正：撤回媒体库常驻卡片；设置页保留唯一检测入口，媒体库只发一次性无布局占用提醒；§6.2 / §7 同步 | 用户复报「破坏媒体库样式…提醒不应该有任何占用」；BUG-1089 `## 复报记录` |
+| 2026-11-19 | BUG-1056：「已缓存」作为可见状态词绝对废弃，主状态与聚合统一改「可直放」；内部 cached 字段保留；§6.3 / §7 同步 | 用户复报「播放又出现了已缓存,可直放…严重回退」；BUG-1056 复报记录 |

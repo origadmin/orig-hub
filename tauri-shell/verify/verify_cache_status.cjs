@@ -61,7 +61,7 @@ check('uncached + 无任务 → uncached（未缓存）',
 check('后端 caching 不被覆盖',
   api.resolveCacheStatus({ cacheStatus: 'caching' }, task('queued')) === 'caching')
 check('四态文案映射唯一（cached → media.cacheStatus.cached）',
-  api.cacheStatusWord('cached', (k, _v, fb) => (k === 'media.cacheStatus.cached' ? '已缓存' : fb)) === '已缓存')
+  api.cacheStatusWord('cached', (k, _v, fb) => (k === 'media.cacheStatus.cached' ? '可直放' : fb)) === '可直放')
 
 // ---- 迁移期兜底（老引擎不下发字段）----
 check('老引擎 + 有字节 → cached',

@@ -14,8 +14,8 @@ import type { TgCacheTask, ViewerItem } from '../../types'
  * - **不伪造路径**：落盘字节文件用调用方已下发的 `ViewerItem.localPath`；投递形态
  *   只陈述后端 `directPlayable` 真源（BUG-1047 A），不编造代理路径、不谎称「正在转码」
  *   ——播放期恒零 ffmpeg（BUG-1044 A）。
- * - 「取不到 ≠ 没有」：任务态缺失时按「无缓存任务」直出，若字节在盘则说「已缓存」，
- *   不把「查不到任务」渲染成「未缓存」（BUG-343 口径）。
+ * - 「取不到 ≠ 没有」：任务态缺失时按「无缓存任务」直出，若字节在盘则说「可直放」，
+ *   不把「查不到任务」渲染成「未缓存」（BUG-343 口径）。「已缓存」为绝对废弃旧词。
  */
 export function PlaybackStatusBar(props: {
   item: ViewerItem
@@ -45,7 +45,7 @@ export function PlaybackStatusBar(props: {
   const progress = (() => {
     if (!cacheTask) {
       return item.hasBytes
-        ? zh ? '已缓存（字节在盘）' : 'Cached (bytes on disk)'
+        ? zh ? '可直放（字节在盘）' : 'Direct play (bytes on disk)'
         : zh ? '无缓存任务' : 'No cache task'
     }
     const s = cacheTask.status
