@@ -2315,6 +2315,18 @@ pub(crate) async fn enqueue_cache_task_core(
                 if archived.is_some() {
                     st.refresh_cache_tasks().await;
                 }
+                // BUG-1080/BUG-1079：早退分支此前完全绕过 `apply_ingest_content_type`，
+                // 导致用户在弹窗选定 PT/花絮/片段后，命中「已入库」短路时类型被静默丢弃
+                // （真栈 1327 条全 main 即此因）。这里在短路返回前补写批级内容类型，
+                // 使「重新选中已入库条目再提交」成为可修正错误元数据的合法路径：
+                // 零字节重下、零新任务行，只按本次选择覆写 content_type。
+                apply_ingest_content_type(
+                    &st,
+                    req.chat_id,
+                    &req.message_ids,
+                    req.content_type.as_deref(),
+                )
+                .await;
                 return Ok(json!({
                     "alreadyIngested": true,
                     "chatId": req.chat_id,
@@ -2335,6 +2347,15 @@ pub(crate) async fn enqueue_cache_task_core(
                 .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
             {
                 st.refresh_cache_tasks().await;
+                // BUG-1080：复用旧任务补字节的早退分支同样绕过类型写入。补写后再起
+                // worker，避免「重下+重新入库」后类型仍停在 main。
+                apply_ingest_content_type(
+                    &st,
+                    req.chat_id,
+                    &req.message_ids,
+                    req.content_type.as_deref(),
+                )
+                .await;
                 spawn_cache_task(st.clone(), task.id);
                 return Ok(json!(task));
             }
@@ -19873,7 +19894,84 @@ mod tests {
             "被拒的入库不得产生条目"
         );
         let _ = std::fs::remove_dir_all(&dir);
-}
+    }
+
+    /// BUG-1079/BUG-1080：已入库条目重复提交（`alreadyIngested` 早退分支）时，
+    /// 本次选定的 `contentType` 必须覆写落库；且不得新建任务行、不得重下字节。
+    ///
+    /// 复现用户诉求：一条视频此前被错误写成 main，用户重新选中并选 PT ⇒ 命中
+    /// 「已入库」短路 ⇒ 类型应被修正为 pt（此前两个早退分支绕过写入，类型丢失）。
+    /// 牙齿：把早退分支的 apply_ingest_content_type 去掉 ⇒ 回读仍是 main ⇒ 本测试必红。
+    #[tokio::test]
+    async fn bug1079_already_ingested_short_circuit_writes_content_type() {
+        let dir = scratch_dir("bug1079_reingest_content_type");
+        let st = cache_fixture_state(&dir, vec![], vec![]).await;
+        let chat = CACHE_FIXTURE_CHAT;
+        let msg = 10791_i64;
+        let ref_key = format!("{chat}:{msg}");
+
+        // ① 造一个「已入库且有字节」的条目（claimed_messages 判定 exists+has_bytes）。
+        let id = super::register_media_item_t0(&st, chat, msg, false, None, None, None)
+            .await
+            .expect("T0 登记必须成功")
+            .0;
+        let fake = dir.join("already.mp4");
+        std::fs::write(&fake, b"fake-bytes").unwrap();
+        st.store
+            .backfill_item_bytes(id, fake.to_str().unwrap(), Some("video"))
+            .await
+            .expect("回填字节路径必须成功");
+        // 初始状态：错误的 main（历史遗留）
+        let before = st.store.get_media_item(id).await.unwrap().unwrap().content_type;
+        assert_eq!(before, "main", "夹具初始必须是错误的 main");
+
+        // ② 重复入队选 pt ⇒ 命中 alreadyIngested 早退分支。
+        let (status, body) = enqueue_call(
+            st.clone(),
+            super::EnqueueCacheReq {
+                episode_overrides: None,
+                chat_id: chat,
+                message_ids: vec![msg],
+                group_id: None,
+                dir: None,
+                title_hint: None,
+                series_key: None,
+                series_hint: None,
+                series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: Some("pt".to_string()),
+                task_key: None,
+                landing_rows: Vec::new(),
+                photo_targets: None,
+                explicit_numbering: false,
+            },
+        )
+        .await
+        .expect("重复入队必须成功");
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.get("alreadyIngested").and_then(|v| v.as_bool()), Some(true),
+            "已登记且有字节 ⇒ 必须命中 alreadyIngested 短路");
+
+        // ③ 回读：类型被修正为 pt（这是早退分支补写的直接证据）。
+        for _ in 0..200 {
+            if let Some(item) = st.store.get_media_item(id).await.unwrap() {
+                if item.content_type == "pt" {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let after = st.store.get_media_item(id).await.unwrap().unwrap().content_type;
+        assert_eq!(after, "pt", "已入库短路必须按本次选择覆写 content_type（BUG-1080）");
+
+        // ④ 零字节重下、零新任务行：条目 id 不变。
+        let id2 = st.store.item_id_by_ref("tg", &ref_key).await.unwrap().unwrap();
+        assert_eq!(id2, id, "短路不得新建条目（字节未重下）");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 // 内联单页（无外部资源）：浏览器打开 http://127.0.0.1:9877 即可完成

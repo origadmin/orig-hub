@@ -3,8 +3,9 @@
  */
 import { useState } from 'react'
 import { Button } from '../ui/button'
-import { computePlayedSegments, detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode } from '../../api/media'
-import type { MediaEpisode, MediaSeriesDetail } from '../../api/media'
+import { NativeSelect } from '../ui/select'
+import { computePlayedSegments, detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode, patchMediaItem, CONTENT_TYPES, contentTypeLabelKey } from '../../api/media'
+import type { ContentType, MediaEpisode, MediaSeriesDetail } from '../../api/media'
 import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { fmtDuration } from '../../lib/tgmedia'
@@ -132,6 +133,16 @@ export function EpisodeEditPanel(props: {
   /** 本集标题草稿 —— 改的是**这条内容**的标题（分集会跟着显示同一个名字） */
   const [title, setTitle] = useState(ep.title ?? '')
   const [desc, setDesc] = useState(ep.description ?? '')
+  /**
+   * BUG-1080：内容类型（正片 / PV / PT / 花絮 / 预告 / 特典 / 其它）。
+   * 内容类型的唯一真源是**主条目 `media_item.content_type`**（分集只投影它），
+   * 所以改这里走 `patchMediaItem(ep.itemId)`，与 `ItemEditDialog` 同一份枚举/控件。
+   * 此前本面板只有标题/介绍/槽位，用户在剧集详情里找不到改类型的入口 ⇒ 选错的
+   * PT/花絮永久停在正片集号（BUG-1080「编辑也无法修改」）。
+   */
+  const [contentType, setContentType] = useState<ContentType>(
+    (CONTENT_TYPES.includes(ep.contentType as ContentType) ? ep.contentType : 'main') as ContentType,
+  )
   /** 槽位草稿（季号/集号）：与标题/介绍一起在同一面板里提交 */
   const [season, setSeason] = useState(String(ep.season))
   const [no, setNo] = useState(String(ep.episodeNo))
@@ -317,6 +328,11 @@ export function EpisodeEditPanel(props: {
           skipSourceItemId: src.itemId,
         })
       }
+      // BUG-1080：内容类型写穿到主条目（分集 contentType 是它的投影）。只在值
+      // 真正变化时发 PATCH，避免每次编辑本集都产生一次无谓写入。
+      if (contentType !== (ep.contentType ?? 'main')) {
+        await patchMediaItem(ep.itemId, { contentType })
+      }
       if (endHint) onError(endHint)
       onSaved()
     } catch (e) {
@@ -366,6 +382,28 @@ export function EpisodeEditPanel(props: {
         rows={2}
         className="w-full resize-none rounded-md border border-border-subtle bg-surface px-1.5 py-1 text-[12.5px] text-fg-strong [overflow-wrap:anywhere]"
       />
+
+      {/* BUG-1080：内容类型（正片 / PV / PT / 花絮…）。与媒体库 ItemEditDialog 同一
+          份 CONTENT_TYPES / 同一控件；写穿到主条目 media_item.content_type，保存后
+          本集在「附带内容」桶与正片集号之间即时归位。此前本面板没有该控件 ⇒
+          用户选了 PT/花絮却永久停在正片，且无入口改。 */}
+      <label className="flex items-center gap-2">
+        <span className="shrink-0 text-[11px] text-fg-strong">
+          {t('media.contentType.label')}
+        </span>
+        <NativeSelect
+          className="min-w-0 flex-1"
+          triggerClassName="h-7 text-[11px]"
+          value={contentType}
+          onChange={(v) => setContentType(v as ContentType)}
+          ariaLabel={t('media.contentType.label')}
+          testId="episode-edit-content-type"
+          options={CONTENT_TYPES.map((ct) => ({
+            value: ct,
+            label: t(contentTypeLabelKey(ct)),
+          }))}
+        />
+      </label>
 
       {/* 槽位：允许任意 ≥1 的整数（2、3…不必从 1 连续）。目标槽被占用时后端对调两条，
           故这里不拦「号重复」。「结束集」是合集区间终点：留空即单集（BUG-153）——

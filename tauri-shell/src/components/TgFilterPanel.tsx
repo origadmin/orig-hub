@@ -27,7 +27,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
-import type { ContentType } from '../api/media'
+import { CONTENT_TYPES, contentTypeLabelKey, type ContentType } from '../api/media'
+import { DialogShell } from './ui/dialog'
+import { NativeSelect } from './ui/select'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
@@ -191,6 +193,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   /** 本会话内已提交入库的单元键（BUG-485）。提交即终态：不再是待办、不可再勾、
    *  翻页/新命中并入也不得勾回——重复提交只靠后端幂等兜底 = 让错误状态可表达。 */
   const [submitted, setSubmitted] = useState<Set<string>>(new Set())
+  /**
+   * BUG-1079/BUG-1080：已入库条目的「修正信息」目标单元键（null = 弹窗关闭）。
+   * 已入库行的复选框保持不可勾（勾选 == 选择下载，语义不动），另给独立的修正入口：
+   * 只重算元数据、不重下字节，解决「之前错误逻辑写错的信息无法修正」。
+   */
+  const [reingestKey, setReingestKey] = useState<string | null>(null)
+  const [reingestType, setReingestType] = useState<ContentType>('main')
+  const [reingesting, setReingesting] = useState(false)
 
   const units = useMemo(() => groupHits(hits), [hits])
   /**
@@ -566,6 +576,45 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     onIngested?.(queued)
   }, [units, selected, onIngested, t])
 
+  /**
+   * BUG-1079/BUG-1080：已入库条目的重登记提交。
+   *
+   * 走同一个 `POST /api/tg/cache/tasks`，但下发的是该单元**全部**消息号（含已在盘
+   * 的），命中后端 `alreadyIngested` 早退分支：零字节重下、零新任务行，只按本次
+   * 选定的 `contentType` 覆写 `media_item`（BUG-1080 已在该分支补写）。这一步让
+   * 「选错类型、信息写错」的历史条目有了不重下字节的修正路径。
+   */
+  const confirmReingest = useCallback(async () => {
+    if (!reingestKey) return
+    const u = units.find((x) => x.key === reingestKey)
+    if (!u) {
+      setReingestKey(null)
+      return
+    }
+    const ids = u.members.map((m) => m.messageId).sort((a, b) => a - b)
+    const title = (u.members.find((m) => (m.caption || '').trim())?.caption || filter.keyword || filter.label || '')
+      .split('\n')[0].trim() || u.key
+    setReingesting(true)
+    setNotice(null)
+    try {
+      await enqueueCacheTask({
+        chatId: u.channelId,
+        messageIds: ids,
+        groupId: u.groupId,
+        titleHint: title,
+        seriesHint: title,
+        contentType: reingestType,
+      })
+      setNotice(t('tg.filterReingestDone'))
+      setReingestKey(null)
+      onIngested?.(0)
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e))
+    } finally {
+      setReingesting(false)
+    }
+  }, [reingestKey, reingestType, units, filter.keyword, filter.label, onIngested, t])
+
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="tg-filter-panel">
       <header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5">
@@ -672,7 +721,23 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                         {t('tg.filterSubmittedTag')}
                       </span>
                     ) : !pickable ? (
-                      <span className="text-success">{t('tg.downloaded')}</span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-success">{t('tg.downloaded')}</span>
+                        {/* BUG-1079/BUG-1080：已入库条目独立修正入口。复选框仍不可勾
+                            （勾选==选择下载，语义不动），这里只重算元数据。历史条目
+                            因旧逻辑写错的类型/标题由此修正，零字节重下。 */}
+                        <button
+                          type="button"
+                          data-testid="tg-filter-reingest"
+                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2"
+                          onClick={() => {
+                            setReingestKey(k)
+                            setReingestType('main')
+                          }}
+                        >
+                          {t('tg.filterReingest')}
+                        </button>
+                      </span>
                     ) : null
                   }
                   lead={
@@ -878,6 +943,52 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           </p>
         ) : null}
       </div>
+
+      {/* BUG-1079/BUG-1080：已入库条目「修正信息」确认弹窗。明确不重下字节，
+          只按本次选定的内容类型覆写 media_item（写入由后端 alreadyIngested 分支完成）。 */}
+      {reingestKey ? (
+        <DialogShell
+          title={t('tg.filterReingestTitle')}
+          onClose={() => setReingestKey(null)}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          shellClassName="w-full max-w-md"
+        >
+          <div className="flex flex-col gap-3">
+            <p className="text-[12px] leading-relaxed text-fg-mid">
+              {t('tg.filterReingestHint')}
+            </p>
+            <label className="flex items-center gap-2">
+              <span className="shrink-0 text-[12px] text-fg-strong">
+                {t('media.contentType.label')}
+              </span>
+              <NativeSelect
+                className="min-w-0 flex-1"
+                triggerClassName="h-8 text-[12px]"
+                value={reingestType}
+                onChange={(v) => setReingestType(v as ContentType)}
+                ariaLabel={t('media.contentType.label')}
+                testId="tg-filter-reingest-type"
+                options={CONTENT_TYPES.map((ct) => ({
+                  value: ct,
+                  label: t(contentTypeLabelKey(ct)),
+                }))}
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setReingestKey(null)}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                onClick={() => void confirmReingest()}
+                disabled={reingesting}
+                data-testid="tg-filter-reingest-confirm"
+              >
+                {reingesting ? t('tg.filterReingesting') : t('tg.filterReingestConfirm')}
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
+      ) : null}
     </div>
   )
 }
