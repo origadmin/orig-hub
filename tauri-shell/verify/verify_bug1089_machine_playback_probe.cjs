@@ -117,9 +117,9 @@ const CHECKS = [
     name: '设置页入口：卡片 / 检测按钮 / 结果三锚点齐备',
     test: (f) => {
       const s = f[REL.comp]
-      return /'settings-playback-compat-card'/.test(s)
-        && /'settings-playback-compat-probe'/.test(s)
-        && /'settings-playback-compat-result'/.test(s)
+      return /data-testid="settings-playback-compat-card"/.test(s)
+        && /data-testid="settings-playback-compat-probe"/.test(s)
+        && /data-testid="settings-playback-compat-result"/.test(s)
         && /<PlaybackCompatStatus anchor="settings" \/>/.test(f[REL.settings])
     },
   },
@@ -128,9 +128,9 @@ const CHECKS = [
     name: '媒体库入口：卡片 / 检测按钮 / 结果三锚点齐备',
     test: (f) => {
       const s = f[REL.comp]
-      return /'library-playback-compat-card'/.test(s)
-        && /'library-playback-compat-probe'/.test(s)
-        && /'library-playback-compat-result'/.test(s)
+      return /data-testid="library-playback-compat-card"/.test(s)
+        && /data-testid="library-playback-compat-probe"/.test(s)
+        && /data-testid="library-playback-compat-result"/.test(s)
         && /<PlaybackCompatStatus anchor="library" \/>/.test(f[REL.library])
     },
   },
@@ -232,15 +232,15 @@ const MUTATIONS = [
   {
     name: 'M5 删除设置页检测按钮',
     rel: REL.comp,
-    from: "'settings-playback-compat-probe'",
-    to: "'settings-playback-compat-probe-removed'",
+    from: 'data-testid="settings-playback-compat-probe"',
+    to: 'data-testid="settings-playback-compat-probe-removed"',
     mustRed: ['C4'],
   },
   {
     name: 'M6 删除媒体库检测按钮',
     rel: REL.comp,
-    from: "'library-playback-compat-probe'",
-    to: "'library-playback-compat-probe-removed'",
+    from: 'data-testid="library-playback-compat-probe"',
+    to: 'data-testid="library-playback-compat-probe-removed"',
     mustRed: ['C5'],
   },
   {
