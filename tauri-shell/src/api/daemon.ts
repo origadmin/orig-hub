@@ -180,12 +180,23 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // 「针对错误如何调试仍然一头雾水」。状态码仍在最前：调用方按 `/^4\d\d\b/`
     // 分流「业务拒绝 vs 后端不可达」的判据保持不变。
     const detail = humanizeErrorBody(body)
-    throw new Error(
+    const err = new Error(
       `${res.status} ${res.statusText}${detail ? `: ${detail}` : ''} [${method} ${url}]`,
     )
+    // BUG-1099：状态码是结构化字段，不靠解析文案。调用方可能给错误串加前缀
+    // （如「入库: 422 …」），正则读开头会把 422 判丢，退化成通用重试文案。
+    ;(err as Error & { status?: number }).status = res.status
+    throw err
   }
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
+}
+
+/** BUG-1099：从 daemon 请求错误里读结构化状态码；非 HTTP 错误返回 undefined。 */
+export function httpStatusOf(e: unknown): number | undefined {
+  if (!(e instanceof Error)) return undefined
+  const status = (e as Error & { status?: unknown }).status
+  return typeof status === 'number' ? status : undefined
 }
 
 /**

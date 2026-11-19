@@ -2523,12 +2523,14 @@ pub struct PluginProxyUpdateReq {
 /// 不把「没读到」伪装成「一致」。
 async fn tg_diag_readback(st: &AppState) -> Option<serde_json::Value> {
     let url = format!("http://127.0.0.1:{}/api/tg/diag", st.tg_port_state());
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // BUG-1101：orig-tg 重启后要重新加载配置，3 秒窗口太短会把「还在启动」
+    // 误报成「回读不一致」。放宽到 8 秒；单次 1.2 秒避免一次卡死吃满窗口。
+    let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         if let Ok(resp) = st
             .http
             .get(&url)
-            .timeout(Duration::from_millis(800))
+            .timeout(Duration::from_millis(1200))
             .send()
             .await
         {
@@ -3382,6 +3384,9 @@ async fn delete_plugin(
             )
         })?;
     }
+    // BUG-1100：与安装路径对称广播。侧栏导航等订阅者据此重算可见插件，
+    // 不再依赖页面本地缓存的「已安装」状态。
+    st.notify_config_changed("plugin_uninstall");
     Ok(axum::Json(serde_json::json!({
         "ok": true,
         "plugins": plugins_snapshot(&st).await,

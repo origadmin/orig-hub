@@ -357,6 +357,15 @@ export function AddDownloadDialog({ open, onClose }: Props) {
                 <p className="text-[10px] leading-relaxed text-muted">
                   {t('download.addDialog.cdnSourcesHint')}
                 </p>
+                {/* BUG-1100：来源直出，不把内置加速源误认成插件残留。 */}
+                {resolverView.sources.every((s) => s.from !== 'plugin') && (
+                  <p
+                    className="text-[10px] leading-relaxed text-muted"
+                    data-testid="add-dialog-cdn-builtin-source"
+                  >
+                    {t('download.addDialog.cdnBuiltinSource')}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   {resolverView.sources.map((s) => {
                     const checked = accelSourceIds.includes(s.id)

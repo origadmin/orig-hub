@@ -24,7 +24,7 @@ import type {
   PluginTemplateGroup,
   PluginTemplateTile,
 } from '../api/daemon'
-import { pluginRequest } from '../api/daemon'
+import { httpStatusOf, pluginRequest } from '../api/daemon'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Progress } from '../components/ui/progress'
@@ -157,6 +157,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   const [data, setData] = useState<unknown>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [errorStatus, setErrorStatus] = useState<number | undefined>(undefined)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const dataPath = template.dataSource?.path
 
@@ -167,11 +168,13 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     }
     setLoading(true)
     setError(null)
+    setErrorStatus(undefined)
     try {
       const body = await pluginRequest<unknown>(pluginId, dataPath)
       setData(body)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+      setErrorStatus(httpStatusOf(e))
       setData(null)
     } finally {
       setLoading(false)
@@ -186,6 +189,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     async (a: PluginTemplateAction) => {
       setBusyAction(a.id)
       setError(null)
+      setErrorStatus(undefined)
       try {
         await pluginRequest(pluginId, a.path, {
           method: a.method ?? 'POST',
@@ -194,7 +198,9 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         })
         await load()
       } catch (e) {
+        // BUG-1099：前缀只是给人看的，状态码单独存；不能再靠 /^422/ 读错误串。
         setError(`${a.label ?? a.id}: ${e instanceof Error ? e.message : String(e)}`)
+        setErrorStatus(httpStatusOf(e))
       } finally {
         setBusyAction(null)
       }
@@ -208,10 +214,11 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     return Array.isArray(items) ? (items as Record<string, unknown>[]) : []
   }, [data])
 
-  // BUG-1098：422 = 插件声明的必备前置条件未满足（如 baseUrl 未配置）。
+  // BUG-1098/1099：422 = 插件声明的必备前置条件未满足（如 baseUrl 未配置）。
   // 只凭 pages 元数据决定给不给「去配置」入口，宿主零逐插件分支；
   // 没有 config 页的插件仍走原错误态，不许无中生有按钮。
-  const needsConfig = Boolean(configAvailable && onOpenConfig && /^422\b/.test((error ?? '').trim()))
+  // 状态码走结构化字段：入库动作会给错误串加「入库: 」前缀，读开头必然判丢。
+  const needsConfig = Boolean(configAvailable && onOpenConfig && errorStatus === 422)
 
   if (!isLayout(template.layout)) {
     return (

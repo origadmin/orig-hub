@@ -693,3 +693,5 @@
 | `settings-playback-compat-card` | 设置里的本机播放兼容性卡（容器，非入口） | 设置 · 通用 | BUG-1089：只承载真解码结论与重新检测，不改写后端 directPlayable |
 | `settings-playback-compat-probe` | 检测 / 重新检测播放兼容性 | 设置 · 通用 · 动作 | BUG-1089：5 个内置样本并发真解码，<2s；未检测显示「检测」，已检测显示「重新检测」 |
 | `settings-playback-compat-result` | 本机兼容性结论（读数，非入口） | 设置 · 通用 | BUG-1089：`data-direct` / `data-transcode` / `data-checked-at` 可核，结论按机器持久化 |
+| `add-dialog-cdn-builtin-source` | 内置加速源来源说明（非入口） | 下载 · 新建中弹窗 · CDN 加速 | BUG-1100：直出「来自引擎内置清单、与插件无关」，不把内置能力误判为插件残留 |
+| `proxy-save-result` | 代理保存后的生效结论（读数，非入口） | 设置 · 网络 · 代理 | BUG-1101：区分「回读未响应」与「运行值/期望值错配」，禁止笼统重试文案 |

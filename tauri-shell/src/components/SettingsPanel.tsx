@@ -1082,7 +1082,12 @@ export function SettingsPanel({
       try {
         const r = await installPlugin(selected)
         if (!r.ok) setLocalImportErr(t('plugins.importError', { msg: selected }))
-        else refreshPlugins()
+        else {
+          refreshPlugins()
+          // BUG-1100：catalog 的 installed 位不在 /api/config 里，安装后必须同源重读，
+          // 否则目录卡会一直停在「可安装」。
+          loadCatalog()
+        }
       } finally {
         setLocalImportBusy(false)
       }
@@ -1096,6 +1101,9 @@ export function SettingsPanel({
     try {
       await uninstallPlugin(id)
       refreshPlugins()
+      // BUG-1100：目录卡的 installed 来自 /api/plugins/catalog，不在 /api/config 里。
+      // 只刷 config 会让「已安装」按钮永久禁用、无法重装 —— 安装/卸载必须对称重读。
+      loadCatalog()
     } catch (e) {
       setLocalImportErr(e instanceof Error ? e.message : String(e))
     }
@@ -3115,17 +3123,30 @@ export function SettingsPanel({
                       // 生效结论只认 daemon 回读 /api/tg/diag 后的 tg.applied，
                       // 不许把「保存成功」直接显示成「已生效」。
                       if (!applied) return
-                      setProxyErrDanger(
-                        Boolean(applied.applyError) ||
-                          (applied.runningBefore && !applied.applied),
-                      )
+                      // persistProxy 返回的已经是 res.tg（ProxyApplyResult），不是外层包装。
+                      const tg = applied
+                      // BUG-1101：「回读不一致」有两种完全不同的成因，必须分开说：
+                      // 没读到（进程仍在重启 / 端口未就绪）≠ 读到了但值不同。
+                      const readbackMissing =
+                        tg.runningBefore &&
+                        !tg.applied &&
+                        !tg.applyError &&
+                        (tg.runningMode == null || tg.runningSource == null)
+                      setProxyErrDanger(Boolean(tg.applyError) || (tg.runningBefore && !tg.applied))
                       setProxyErr(
-                        applied.applyError ??
-                          (applied.applied
+                        tg.applyError ??
+                          (tg.applied
                             ? t('proxy.tg.applied')
-                            : applied.runningBefore
-                              ? t('proxy.tg.notApplied')
-                              : t('proxy.tg.nextStart')),
+                            : !tg.runningBefore
+                              ? t('proxy.tg.nextStart')
+                              : readbackMissing
+                                ? t('proxy.tg.readbackTimeout')
+                                : t('proxy.tg.mismatch', {
+                                    runningMode: tg.runningMode ?? 'unknown',
+                                    runningSource: tg.runningSource ?? 'unknown',
+                                    expectedMode: tg.expectedMode,
+                                    expectedSource: tg.expectedSource,
+                                  })),
                       )
                     }}
                   >
@@ -3133,6 +3154,7 @@ export function SettingsPanel({
                   </Button>
                   {proxyErr && (
                     <p
+                      data-testid="proxy-save-result"
                       className={cn(
                         'text-[12px]',
                         proxyErrDanger ||

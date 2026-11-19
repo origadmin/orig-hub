@@ -4,7 +4,7 @@
  *
  * 静态（常态 S1–S5）：
  *   S1 install-from-url 用 daemon 配置的 effective_http_url + 显式 no_proxy/proxy，不用 Client::new()
- *   S2 TemplateRenderer 按 ^422 + configAvailable 给「去配置」CTA，零逐插件分支
+ *   S2 TemplateRenderer 按结构化 errorStatus===422 + configAvailable 给「去配置」CTA，零逐插件分支
  *   S3 PluginPage 从 pages 元数据派生 configAvailable/onOpenConfig
  *   S4 PageError 支持第二动作；i18n 双语与 ui-entries 登记齐全
  *   S5 设计档写入 M12/M13 台账与真实探测证据
@@ -58,7 +58,8 @@ function checks(s) {
     !/reqwest::Client::new\(\)/.test(route)
   out.S2 =
     /Boolean\(configAvailable && onOpenConfig/.test(s.renderer) &&
-    /\^422\\b/.test(s.renderer) &&
+    /errorStatus === 422/.test(s.renderer) &&
+    /httpStatusOf\(e\)/.test(s.renderer) &&
     /plugin-config-cta/.test(s.renderer) &&
     /plugin\.error\.needsConfig/.test(s.renderer) &&
     !/pluginId\s*===/.test(s.renderer)
