@@ -32,7 +32,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 > 本规格处理**投递形态差异导致的误判**；编码是否可直解一律读 `directPlayable`。
 > **2026-11-19 BUG-1089 方案 A**：追加「按机器检测播放兼容性」。内置 5 个极小样本
 > （H.264/HEVC/AV1/MP4/MPEG-TS），以 `readyState>=2 && videoWidth>0` 真解码判定，
-> 结果存 localStorage `orighub_playback_compat_v1`，设置页与媒体库共用入口和结论。
+> 结果存 localStorage `orighub_playback_compat_v1`，检测入口只在设置页；媒体库只做一次性首入提醒，不渲染检测卡片或结果。
 > 它是**本机内核能力**旁证，不覆盖后端 `directPlayable`；完整裁定见
 > `docs/design/decisions/playback-compat-machine-probe-2026-11-19.md`。
 > **2026-11-18 BUG-1048 收敛**：`directPlayable` 的取得只允许作为**后台非阻塞修正**——
@@ -167,9 +167,9 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 - **样本**：`tauri-shell/public/samples/compat/` 下 5 个 <100KB 样本：`h264.mp4`、`hevc.mp4`、`av1.mp4`、`h264.ts`、`hevc.mov`。URL 固定 `/samples/compat/<file>`，dev 与打包同路径。
 - **判据**：每个隐藏 `<video muted preload="auto">` 以 `readyState >= 2 && videoWidth > 0` 为真解码成功；`error` 或 1800ms 超时记 `transcode`。`canPlayType` 只可记录，不得决定结果。
 - **持久化**：`orighub_playback_compat_v1`，结构 `{ version, checkedAt, results }`；`results` 为 5 个样本 id 到 `direct | transcode` 的映射。读取逐字段校验，脏数据当未检测。localStorage = 本机 + 当前 profile + 当前 origin 的最小可用口径。
-- **入口**：设置页「检测播放兼容性 / 重新检测」；媒体库未检测时显示同功能入口，已检测时显示「本机可直投 N / 需转码 M」。两处共用 `PlaybackCompatStatus` 与同一报告，不各写一套。
+- **入口**：设置页「检测播放兼容性 / 重新检测」是唯一检测与结果展示入口。媒体库只做一次性提醒：首次进入且未检测时，只通过通知中心推一条提醒，提示「设置 → 通用」。媒体库不渲染兼容性卡片、检测按钮、结果行或样本 badge；提醒是固定定位覆盖层，不进入布局流、不改变媒体库既有渲染。两处若需读结论，只共用 `lib/playbackCompat.ts` 这一份报告，不各写判据。
 - **边界**：本机报告只回答「这台机器能否真解码这类样本」，不覆盖、不改写后端 `directPlayable`；不触发 ffmpeg、不改播放选源、不把能力结论外推到具体 item。
-- **重测**：按钮常驻；每次成功检测刷新 `checkedAt`，写入后广播同步事件，媒体库与设置页立即读到同一份结论。
+- **重测**：设置页按钮常驻；每次成功检测刷新 `checkedAt`，写入后广播同步事件，设置页立即读到同一份结论。媒体库不提供重测入口。
 - **测量**：产品为 headful；验收脚本必须 `headless:false`，否则 `videoWidth` 恒 0 会复现 BUG-978 的假阴性。
 
 ## 7. 验收判据
@@ -179,7 +179,7 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 - **反向证伪**（必须 FAIL+exit1）：① 装回「在线流也用 12s 一律判死」⇒ 远程首字节慢的用例被判 unsupported；② 装回 `tg.decodeUnsupported` 旧文案（含 HEVC/H.265）⇒ 归因检查判红。脚本 `tauri-shell/verify/accept_online_zero_frame_bug951.cjs --teeth`（从源码副本剥掉三处补丁重新编译成旧模块，并剥掉产品侧接线）。**实测：常态 17/17 exit 0；teeth 11 红（P2/P3/P7/S1–S6/S8/S10）exit 1**。
 - **回归**：BUG-224 的 6 条判据（`verify_bug_224_decode_verdict.cjs`）全部仍通过；真 `MEDIA_ERR_SRC_NOT_SUPPORTED` 仍立即判死；本地文件零帧预算仍为 12000ms。
 - **无副本死路**（BUG-1075）：`verify_bug1075_unplayable_copy_halt.cjs` 真栈断言 `/stream` 410 后不再请求已知不可直投的 `/raw`，停在 `player-decode-error-halted[data-reason="stream-unavailable"]` 且「生成可播放副本」可见；反向装回隐式 `/raw` 回退或 fatal 终态必须判红。
-- **按机器兼容性自检**（BUG-1089）：`verify_bug1089_machine_playback_probe.cjs` 常态检查 5 样本 <100KB、真解码判据、无 `canPlayType` 判据、localStorage 读写与校验、设置/媒体库双入口、双语键、UI 入口登记、规格落点；`--teeth` 各变异必须判红且 exit 1。真机需 headful 点击检测 <2s、刷新后结论保留、媒体库显示同一结论。
+- **按机器兼容性自检**（BUG-1089）：`verify_bug1089_machine_playback_probe.cjs` 常态检查 5 样本 <100KB、真解码判据、无 `canPlayType` 判据、localStorage 读写与校验、设置页入口、媒体库无常驻卡片且仅一次性通知提醒、双语键、UI 入口登记、规格落点；`--teeth` 各变异必须判红且 exit 1。真机需 headful 点击检测 <2s、刷新后结论保留；媒体库几何与提醒前一致，右下角只出现一次提醒。
 - **门禁归属**：`npx tsc --noEmit`、`scripts/check-i18n-keys.py`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`。
 
 ## 8. 变更记录
@@ -192,3 +192,4 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | 2026-11-17 | BUG-1044 A：播放会话 ffmpeg 恒 0；自动 compatSrc / 深位 / FRC / 雪碧图通路停用，新增手动「生成可播放副本」；§4.3 / §6 / §6.1 / §7 同步勘误 | 用户 2026-11-17 19:25 拍板；`BUG-1044`（448f10c）|
 | 2026-11-19 | BUG-1075：`directPlayable=false` 时禁止把 `/raw` 当 `/stream 410` 的回退；probe 确认无副本则零媒体请求直接停载，跨集 stale 槽也不得偷发；首 error / `readyState=0` 有界超时都进 halted + 生成副本出口；§6 / §7 同步 | 用户 2026-11-19 报「播放窗口卡死崩溃」；真栈 item 2374 `/format=false`、`/stream=410` |
 | 2026-11-19 | BUG-1089 方案 A：5 个内置极小样本真解码、本机 localStorage 持久化、设置页与媒体库共用入口；§6.2 / §7 同步 | 用户 2026-11-19「按照方案A最小样本处置」；`playback-compat-machine-probe-2026-11-19.md` |
+| 2026-11-19 | BUG-1089 复报修正：撤回媒体库常驻卡片；设置页保留唯一检测入口，媒体库只发一次性无布局占用提醒；§6.2 / §7 同步 | 用户复报「破坏媒体库样式…提醒不应该有任何占用」；BUG-1089 `## 复报记录` |

@@ -35,6 +35,7 @@ import { cleanTitle } from '../lib/titleClean'
 import { cacheKey, cached, invalidateCache, peek } from '../lib/fetchCache'
 import { seriesLabel } from '../lib/displayTitle'
 import { resolveDisplayName } from '../lib/displayName'
+import { PLAYBACK_COMPAT_REMINDER_KEY, readPlaybackCompatReport } from '../lib/playbackCompat'
 import { revealItemPath, openPathInSystem } from '../lib/reveal'
 import type {
   ContentType,
@@ -49,7 +50,6 @@ import type {
   MergeResult,
 } from '../api/media'
 import { MediaCard } from './media/MediaCard'
-import { PlaybackCompatStatus } from './PlaybackCompatStatus'
 import { FileListView } from './media/FileListView'
 import { SeriesDetail } from './media/SeriesDetail'
 import { SeriesCard } from './media/SeriesCard'
@@ -453,6 +453,44 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [tags, setTags] = useState<MediaTag[]>([])
   const [detail, setDetail] = useState<MediaSeriesDetail | null>(null)
   const [loading, setLoading] = useState(false)
+  const pushNotification = useStore((s) => s.pushNotification)
+
+  /**
+   * BUG-1089 复报：媒体库不是检测入口，也不渲染任何兼容性卡片/按钮/结果。
+   *
+   * 首次进入只在通知中心推一条一次性提醒（fixed 覆盖层，不进布局流、不改媒体库几何）。
+   * 提醒后写 localStorage：用户不再被反复打扰；检测入口始终只在「设置 → 通用」。
+   */
+  useEffect(() => {
+    if (readPlaybackCompatReport()) return
+    let reminded = false
+    try {
+      reminded = localStorage.getItem(PLAYBACK_COMPAT_REMINDER_KEY) === '1'
+    } catch {
+      reminded = false
+    }
+    if (reminded) return
+    try {
+      localStorage.setItem(PLAYBACK_COMPAT_REMINDER_KEY, '1')
+    } catch {
+      // 隐私模式写不进去：本次会话仍只推一次，不把提醒塞进媒体库布局
+    }
+    pushNotification({
+      id: 'playback-compat-first-entry',
+      kind: 'info',
+      message: t(
+        'library.playbackCompatReminder.message',
+        undefined,
+        '尚未检测本机播放兼容性；可到 设置 → 通用 检测。',
+      ),
+      detail: t(
+        'library.playbackCompatReminder.detail',
+        undefined,
+        '此提醒只出现一次，媒体库不会显示检测卡片或结果。',
+      ),
+      ttl: 6000,
+    })
+  }, [pushNotification, t])
 
   /**
    * BUG-409：把「当前下钻到哪部剧集」报给标题行（面包屑尾节）。
@@ -2053,12 +2091,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         </header>
         ) : null}
 
-        {/* BUG-1089：本机能力结论唯一入口；未检测时直接在这里检测，已检测时显示同一份结果。 */}
-        {!backendDown ? (
-          <div className="shrink-0 border-b border-border-subtle/60 px-3 py-2">
-            <PlaybackCompatStatus anchor="library" />
-          </div>
-        ) : null}
+        {/* BUG-1089 复报：媒体库只保留首入一次性通知提醒；检测卡只在设置页，媒体库不渲染任何兼容性块。 */}
 
         {/*
           资料库后端**不可达**（BUG-176）：这是「取不到」，**不是**「没有内容」。

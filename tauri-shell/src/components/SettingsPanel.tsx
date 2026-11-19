@@ -2994,7 +2994,7 @@ export function SettingsPanel({
                 <h3 className="text-lg font-semibold text-fg-strong">{t('general.heading')}</h3>
                 <SectionDesc>{t('general.sub')}</SectionDesc>
               </div>
-              <PlaybackCompatStatus anchor="settings" />
+              <PlaybackCompatStatus />
               <SectionCard>
                 {/* 主题：卡片式选择，即时生效 */}
                 <div>

@@ -35,9 +35,6 @@ const TIDS = [
   'settings-playback-compat-card',
   'settings-playback-compat-probe',
   'settings-playback-compat-result',
-  'library-playback-compat-card',
-  'library-playback-compat-probe',
-  'library-playback-compat-result',
 ]
 const I18N_KEYS = [
   'settings.playbackCompat.title',
@@ -56,6 +53,8 @@ const I18N_KEYS = [
   'settings.playbackCompat.sampleAv1Mp4',
   'settings.playbackCompat.sampleH264Ts',
   'settings.playbackCompat.sampleHevcMov',
+  'library.playbackCompatReminder.message',
+  'library.playbackCompatReminder.detail',
 ]
 
 function read(rel) {
@@ -120,23 +119,28 @@ const CHECKS = [
       return /data-testid="settings-playback-compat-card"/.test(s)
         && /data-testid="settings-playback-compat-probe"/.test(s)
         && /data-testid="settings-playback-compat-result"/.test(s)
-        && /<PlaybackCompatStatus anchor="settings" \/>/.test(f[REL.settings])
+        && /<PlaybackCompatStatus \/>/.test(f[REL.settings])
     },
   },
   {
     id: 'C5',
-    name: '媒体库入口：卡片 / 检测按钮 / 结果三锚点齐备',
+    name: '媒体库无常驻兼容性卡片；首入提醒走通知中心且不进布局流',
     test: (f) => {
-      const s = f[REL.comp]
-      return /data-testid="library-playback-compat-card"/.test(s)
-        && /data-testid="library-playback-compat-probe"/.test(s)
-        && /data-testid="library-playback-compat-result"/.test(s)
-        && /<PlaybackCompatStatus anchor="library" \/>/.test(f[REL.library])
+      const lib = code(REL.library, f)
+      const comp = code(REL.comp, f)
+      const ui = f[REL.ui]
+      return !/PlaybackCompatStatus/.test(lib)
+        && !/library-playback-compat-(card|probe|result)/.test(lib + comp + ui)
+        && !/shrink-0 border-b border-border-subtle\/60 px-3 py-2[\s\S]{0,120}PlaybackCompat/.test(lib)
+        && /PLAYBACK_COMPAT_REMINDER_KEY/.test(lib)
+        && /id: 'playback-compat-first-entry'/.test(lib)
+        && /pushNotification\(\{/.test(lib)
+        && /library\.playbackCompatReminder\.message/.test(lib)
     },
   },
   {
     id: 'C6',
-    name: '16 个 i18n 键双语齐备，结果占位符一致',
+    name: '18 个 i18n 键双语齐备，结果占位符一致',
     test: (f) => {
       for (const rel of [REL.zh, REL.en]) {
         for (const k of I18N_KEYS) {
@@ -149,22 +153,26 @@ const CHECKS = [
   },
   {
     id: 'C7',
-    name: '6 个新增入口已登记 ui-entries.md',
+    name: '3 个设置入口已登记 ui-entries.md；媒体库卡片入口不得登记',
     test: (f) => TIDS.every((id) =>
       new RegExp('^\\| `' + id + '` \\|[^|]+\\|[^|]+\\|', 'm').test(f[REL.ui])),
   },
   {
     id: 'C8',
-    name: '规格与裁定落档：§6.2、版本号、M1/M2 台账',
+    name: '规格与裁定落档：§6.2、版本号、M1/M2/M3/M4 台账，媒体库无常驻入口',
     test: (f) => {
       const spec = f[REL.spec]
       const dec = f[REL.decision]
       return /### 6\.2 按机器播放兼容性自检/.test(spec)
         && /orighub_playback_compat_v1/.test(spec)
         && /readyState >= 2 && videoWidth > 0/.test(dec)
+        && /媒体库只做一次性提醒/.test(spec)
+        && !/媒体库未检测时显示同功能入口/.test(spec)
         && /## 讨论节点台账/.test(dec)
         && /\|\s*`M1`\s*\|/.test(dec)
         && /\|\s*`M2`\s*\|/.test(dec)
+        && /\|\s*`M3`\s*\|/.test(dec)
+        && /\|\s*`M4`\s*\|/.test(dec)
     },
   },
   {
@@ -237,10 +245,10 @@ const MUTATIONS = [
     mustRed: ['C4'],
   },
   {
-    name: 'M6 删除媒体库检测按钮',
-    rel: REL.comp,
-    from: 'data-testid="library-playback-compat-probe"',
-    to: 'data-testid="library-playback-compat-probe-removed"',
+    name: 'M6 媒体库恢复常驻兼容性卡片',
+    rel: REL.library,
+    from: 'PLAYBACK_COMPAT_REMINDER_KEY',
+    to: 'library-playback-compat-card',
     mustRed: ['C5'],
   },
   {
@@ -270,6 +278,13 @@ const MUTATIONS = [
     from: "if (hasMediaBytes(ep)) return ep.directPlayable === false ? 'unplayable' : 'playable'",
     to: "if (hasMediaBytes(ep)) return 'playable'",
     mustRed: ['C9'],
+  },
+  {
+    name: 'M11 删除媒体库首入提醒文案',
+    rel: REL.zh,
+    from: '"library.playbackCompatReminder.message": "尚未检测本机播放兼容性；可到 设置 → 通用 检测。",',
+    to: '"library.playbackCompatReminder.message-removed": "尚未检测本机播放兼容性；可到 设置 → 通用 检测。",',
+    mustRed: ['C6'],
   },
 ]
 

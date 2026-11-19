@@ -526,6 +526,8 @@
   "settings.playbackCompat.sampleAv1Mp4": "AV1 / MP4",
   "settings.playbackCompat.sampleH264Ts": "H.264 / TS",
   "settings.playbackCompat.sampleHevcMov": "HEVC / MOV",
+  "library.playbackCompatReminder.message": "尚未检测本机播放兼容性；可到 设置 → 通用 检测。",
+  "library.playbackCompatReminder.detail": "此提醒只出现一次，媒体库不会显示检测卡片或结果。",
   "settings.applyDownloadDir": "应用下载目录",
   "settings.applyDownloadDirScope": "只影响之后的下载；正在下载的任务继续写入原目录直到完成。库内已有文件会迁到新目录（可能需要一会儿）。",
   "settings.applyInterfaces": "应用网卡（会断开并重连）",

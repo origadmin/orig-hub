@@ -9,6 +9,7 @@
  * 结果是「本机内核能力」旁证，不改写后端 directPlayable，不触发 ffmpeg，不改播放选源。
  */
 export const PLAYBACK_COMPAT_STORAGE_KEY = 'orighub_playback_compat_v1'
+export const PLAYBACK_COMPAT_REMINDER_KEY = 'orighub_playback_compat_reminder_v1'
 export const PLAYBACK_COMPAT_EVENT = 'orighub:playback-compat'
 export const PLAYBACK_COMPAT_SAMPLE_TIMEOUT_MS = 1800
 

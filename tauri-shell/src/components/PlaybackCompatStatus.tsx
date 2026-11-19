@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Button } from './ui/button'
 import { useTranslation } from '../i18n'
 import {
@@ -12,13 +12,14 @@ import {
 } from '../lib/playbackCompat'
 
 /**
- * 按机器播放兼容性状态（BUG-1089）。
+ * 按机器播放兼容性检测（BUG-1089）。
  *
- * 设置页与媒体库只许有这一份渲染/探测逻辑：两处各写一份必然漂移成
- * 「设置说能播、媒体库说需转码」。按钮与结果都带 anchor 专属 testid，
- * 便于门禁逐字面登记。
+ * 检测入口只在设置页。媒体库不承担检测、不渲染常驻卡片/按钮/结果，
+ * 只在首次进入时用右下角通知中心做一次性提醒（不进入任何布局流）。
+ *
+ * 判据与报告唯一来源仍是 `lib/playbackCompat.ts`；这里只负责设置页展示与手动重测。
  */
-export function PlaybackCompatStatus({ anchor }: { anchor: 'settings' | 'library' }) {
+export function PlaybackCompatStatus() {
   const { t } = useTranslation()
   const [report, setReport] = useState<PlaybackCompatReport | null>(() => readPlaybackCompatReport())
   const [busy, setBusy] = useState(false)
@@ -49,8 +50,6 @@ export function PlaybackCompatStatus({ anchor }: { anchor: 'settings' | 'library
   }, [])
 
   const counts = playbackCompatCounts(report)
-  const isSettings = anchor === 'settings'
-
   const resultText = report
     ? t(
         'settings.playbackCompat.result',
@@ -64,67 +63,8 @@ export function PlaybackCompatStatus({ anchor }: { anchor: 'settings' | 'library
       ? t('settings.playbackCompat.reprobe', undefined, '重新检测')
       : t('settings.playbackCompat.probe', undefined, '检测播放兼容性')
 
-  const cardClass = 'rounded-lg border border-border-subtle bg-surface-2/40 px-3 py-2.5'
-  const resultClass = 'mt-2 text-[12px] text-fg-mid'
-  const CardHost = ({ children }: { children: ReactNode }) =>
-    isSettings ? (
-      <div className={cardClass} data-testid="settings-playback-compat-card">
-        {children}
-      </div>
-    ) : (
-      <div className={cardClass} data-testid="library-playback-compat-card">
-        {children}
-      </div>
-    )
-  const ProbeButton = () =>
-    isSettings ? (
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={busy}
-        onClick={run}
-        data-testid="settings-playback-compat-probe"
-      >
-        {probeLabel}
-      </Button>
-    ) : (
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={busy}
-        onClick={run}
-        data-testid="library-playback-compat-probe"
-      >
-        {probeLabel}
-      </Button>
-    )
-  const ResultLine = () =>
-    isSettings ? (
-      <p
-        className={resultClass}
-        data-testid="settings-playback-compat-result"
-        data-direct={counts.direct}
-        data-transcode={counts.transcode}
-        data-checked-at={report?.checkedAt ?? 0}
-      >
-        {resultText}
-      </p>
-    ) : (
-      <p
-        className={resultClass}
-        data-testid="library-playback-compat-result"
-        data-direct={counts.direct}
-        data-transcode={counts.transcode}
-        data-checked-at={report?.checkedAt ?? 0}
-      >
-        {resultText}
-      </p>
-    )
-
   return (
-    <CardHost>
+    <div className="rounded-lg border border-border-subtle bg-surface-2/40 px-3 py-2.5" data-testid="settings-playback-compat-card">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-fg-strong">
@@ -138,10 +78,27 @@ export function PlaybackCompatStatus({ anchor }: { anchor: 'settings' | 'library
             )}
           </p>
         </div>
-        <ProbeButton />
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onClick={run}
+          data-testid="settings-playback-compat-probe"
+        >
+          {probeLabel}
+        </Button>
       </div>
 
-      <ResultLine />
+      <p
+        className="mt-2 text-[12px] text-fg-mid"
+        data-testid="settings-playback-compat-result"
+        data-direct={counts.direct}
+        data-transcode={counts.transcode}
+        data-checked-at={report?.checkedAt ?? 0}
+      >
+        {resultText}
+      </p>
 
       {report && counts.transcode > 0 ? (
         <p className="mt-1 text-[11px] text-muted">
@@ -177,6 +134,6 @@ export function PlaybackCompatStatus({ anchor }: { anchor: 'settings' | 'library
           ))}
         </div>
       ) : null}
-    </CardHost>
+    </div>
   )
 }

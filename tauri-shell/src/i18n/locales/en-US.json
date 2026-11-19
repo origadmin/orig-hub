@@ -526,6 +526,8 @@
   "settings.playbackCompat.sampleAv1Mp4": "AV1 / MP4",
   "settings.playbackCompat.sampleH264Ts": "H.264 / TS",
   "settings.playbackCompat.sampleHevcMov": "HEVC / MOV",
+  "library.playbackCompatReminder.message": "Playback compatibility has not been detected on this machine. Open Settings > General to detect it.",
+  "library.playbackCompatReminder.detail": "This reminder appears once. The library never renders a detection card or result.",
   "settings.applyDownloadDir": "Apply download folder",
   "settings.applyDownloadDirScope": "Affects later downloads only; running tasks keep writing to the original folder until they finish. Existing library files are moved to the new folder (may take a while).",
   "settings.applyInterfaces": "Apply NICs (drops and reconnects)",
