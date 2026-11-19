@@ -55,8 +55,8 @@
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
 | `episode-source-recommend` | 本次是否切到画质更优的备用源 | 剧集详情 · 主版本行 L1 | BUG-1082 D1=B：只在候选**严格优于**当前主版本（短边分辨率 > 码率 > 字节）时出现；点击才走 `switchEpisodeSource`，无自动切换 effect，无 `primary_locked` |
 | `episode-source-recommend-flag` | 这一条是否是推荐源（非入口） | 剧集详情 · 展开后的同源子项 | 只标记推荐，不承载动作；与 `episode-source-recommend` 同源派生，推荐消失时同步消失 |
-| `episode-source-group` | 同一 `contentHash` 的一组来源（容器） | 剧集详情 · 来源块 | BUG-1083 D2=A：同 hash 一条组，默认 `data-open=0`；无 hash 按 `item:<itemId>` 独立成组，不混成「未知」大组 |
-| `episode-source-group-toggle` | 这一组是否展开 | 剧集详情 · 组头 | 展开/收起整组；组收起时兼容承载 `episode-source-alt-toggle` 便于既有按 testid 的验收点击，展开后子项恢复自己的 toggle |
+| `episode-source-group` | 同一 `contentHash` 的一组来源（容器） | 剧集详情 · 来源块 | BUG-1110：只有一层展开，全部组同开同关；`data-open` 反映组级 `sourcesOpen`，不逐组独立 |
+| `episode-sources-expand-all` | 一次展开/收起全部来源组 | 剧集详情 · 来源块顶部 | BUG-1110：一个组级开关控制多组；组内不再有逐条第二层展开，消除双重展开 |
 | `episode-source-group-items` | 组内来源列表（容器） | 剧集详情 · 组头下 | 始终在 DOM，收起时 `hidden`；子项 `episode-source-*` testid 逐字不变，保证既有脚本定位不失效 |
 | `episode-source-group-quick` | 同组内每条来源的常驻入口区 | 剧集详情 · 组头（折叠态常驻） | BUG-1082/1083 复报修正（用户选 C）：收起也不得丢失「明确两个来源 + 跳转 TG / 查看」；`data-count` = 本组来源数 |
 | `episode-source-group-quick-source` | 这一条来源自身的坐标标识（非入口） | 组头 · 快捷区 | `data-item-id` 区分同 hash 的两条来源；文字取 `originLabelOf`，只标识，不承载动作 |
@@ -685,9 +685,9 @@
 | `plugins-builtin-no-uninstall` | 内置组件不可卸载的说明（非入口） | 设置 · 插件管理 · 空态 | BUG-1090：空列表也须解释为什么没有删除按钮 |
 | `plugins-no-uninstallable-hint` | 无可卸载插件的空态容器 | 设置 · 插件管理 | BUG-1090：取不到≠没有；空态不等于「没有插件这回事」 |
 | `tg-filter-all-done` | 所有规则已完成的空态（非入口） | TG · 收集规则 | BUG-1084：与「没有匹配」分开，引导去历史查看 |
-| `tg-filter-reingest` | 打开「修正信息」重登记入口 | TG · 筛选结果行 | BUG-1079：勾选取义为下载，修正信息走独立按钮 |
-| `tg-filter-reingest-confirm` | 确认重登记（只改元数据） | TG · 修正信息弹窗 | BUG-1079：明说零字节重下 |
-| `tg-filter-reingest-type` | 重登记时的内容类型 | TG · 修正信息弹窗 | BUG-1080：唯一真源 CONTENT_TYPES，写穿 contentType |
+| `tg-filter-reingest` | 打开「修正归属」入口（仅已入库行） | TG · 筛选结果行 | BUG-1109：勾选取义为下载；修正走独立按钮，先选新剧集 |
+| `tg-filter-reingest-target` | 修正弹窗里选定的目标剧集 | TG · 修正归属弹窗 | BUG-1109：显示当次选定的真标题，标题禁止回退 |
+| `tg-filter-reingest-confirm` | 确认重归到目标剧集 | TG · 修正归属弹窗 | BUG-1109：全部消息按 ref 查 itemId 逐个 moveItemToSlot，零字节重下 |
 | `tg-history-done-badge` | 历史行的完成徽标（非入口） | TG · 历史弹层 | BUG-1084：完成后活动行消失，徽标迁到历史行 |
 | `tg-plugin-no-uninstall` | 服务插件不可卸载的说明（非入口） | 设置 · 插件管理 · TG 卡 | BUG-1090：可关停但不可删，原因就地说明 |
 | `cache-refresh` | 重新拉取入库任务列表 | 设置 · 入库流水线弹窗 · 头部 | BUG-1094：刷新按钮必须有 testid，与唯一关闭 X 严格分工 |

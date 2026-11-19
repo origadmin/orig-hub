@@ -742,7 +742,6 @@ export function SeriesDetail(props: {
    * 主版本一个布尔，备用源按 `itemId` 记。
    */
   const [primarySourceOpen, setPrimarySourceOpen] = useState(false)
-  const [altSourceOpen, setAltSourceOpen] = useState<Record<number, boolean>>({})
 
   /**
    * BUG-637（用户 2026-10-31 第 3 条后半）：「有一集视频…点击一直无法缓存,可能是转码
@@ -1025,14 +1024,17 @@ export function SeriesDetail(props: {
     }
     return [...m.values()]
   }, [altSources])
-  const [openSourceGroups, setOpenSourceGroups] = useState<Record<string, boolean>>({})
+  /**
+   * BUG-1110：来源只有**一个展开层** —— 一个组级开关控制全部同源组，组内不再有
+   * 第二层「视频内容还有展开」。旧实现三层 state（主版本 / 逐组 / 组内每条）
+   * 让用户展开同源后还要逐条再点，正是「双重展开、没有组的操作概念」的根因。
+   */
+  const [sourcesOpen, setSourcesOpen] = useState(false)
   useEffect(() => {
-    setOpenSourceGroups({})
+    setSourcesOpen(false)
   }, [cur?.itemId])
-  const toggleSourceGroup = (key: string) =>
-    setOpenSourceGroups((m) => ({ ...m, [key]: !m[key] }))
-  const expandAllSourceGroups = () =>
-    setOpenSourceGroups(Object.fromEntries(sourceGroups.map((g) => [g.key, true])))
+  const toggleSources = () => setSourcesOpen((v) => !v)
+  const expandAllSourceGroups = () => setSourcesOpen(true)
 
   // BUG-573：来源行的**容器/编码**（HEVC/H.264、MP4/Matroska…）。分辨率/码率/大小/
   // 时长已由 BUG-113 的 `EpisodeSourceRef` 下发（`sourceQualityText` 渲染），但这两项
@@ -4451,8 +4453,21 @@ export function SeriesDetail(props: {
                 ) : null}
                 {sourceGroups.length > 0 ? (
                   <div className="flex flex-col gap-1">
+                    {/* BUG-1110：一个组级开关控制全部同源组（多组数据点一次全展开）。
+                        组内不再单独展开 —— 消除「展开同源后视频内容还有展开」的第二层。 */}
+                    <button
+                      type="button"
+                      onClick={toggleSources}
+                      aria-expanded={sourcesOpen}
+                      className="self-start rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      data-testid="episode-sources-expand-all"
+                    >
+                      {sourcesOpen
+                        ? t('media.source.groupsCollapse')
+                        : t('media.source.groupsExpand', { n: sourceGroups.length })}
+                    </button>
                     {sourceGroups.map((g) => {
-                      const open = openSourceGroups[g.key] === true
+                      const open = sourcesOpen
                       const groupLabel = g.hash
                         ? sourceFingerprint({ contentHash: g.hash })
                         : t('media.source.fingerprintUnknown')
@@ -4474,17 +4489,6 @@ export function SeriesDetail(props: {
                             <span className="shrink-0">
                               {t('media.source.groupCount', { n: g.items.length })}
                             </span>
-                            {/* 收起态用既有 `episode-source-alt-toggle` 兼容按 testid 点击的验收脚本；
-                                展开后该 testid 归还子项，组头改用 group-toggle。 */}
-                            <button
-                              type="button"
-                              onClick={() => toggleSourceGroup(g.key)}
-                              aria-expanded={open}
-                              className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                              data-testid={open ? 'episode-source-group-toggle' : 'episode-source-alt-toggle'}
-                            >
-                              {open ? t('media.source.groupCollapse') : t('media.source.groupExpand')}
-                            </button>
                           </div>
                           {/* BUG-1082/1083 复报修正（用户选 C）：收起态也必须「明确两个来源」。
                               组头常驻每条来源的标识 + 跳转 TG / 浏览器查看，组内只折路径与管理动作。
@@ -4544,7 +4548,8 @@ export function SeriesDetail(props: {
                             {g.items.map((s) => {
                               const sTgUrl = sourceMessageUrl(s.source, s.ref)
                               const sTgAt = parseSourceRef(s.ref, s.source)
-                              const open = altSourceOpen[s.itemId] === true
+                              // BUG-1110：组内随组展开，不再有逐条第二层（open 来自组级 sourcesOpen）。
+                              const open = sourcesOpen
                               const q = formatPrefix(s.itemId) + sourceQualityText(s)
                               return (
                                 <li
@@ -4598,19 +4603,6 @@ export function SeriesDetail(props: {
                                           {t('media.episode.previewSource')}
                                         </button>
                                       ) : null}
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setAltSourceOpen((m) => ({ ...m, [s.itemId]: !open }))
-                                        }
-                                        aria-expanded={open}
-                                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                                        data-testid="episode-source-alt-toggle"
-                                      >
-                                        {open
-                                          ? t('media.series.descShowLess')
-                                          : t('media.series.descShowMore')}
-                                      </button>
                                     </span>
                                   </div>
                                   {open ? (

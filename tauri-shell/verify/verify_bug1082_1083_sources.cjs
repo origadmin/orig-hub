@@ -49,7 +49,7 @@ const NEW_TIDS = [
   'episode-source-recommend',
   'episode-source-recommend-flag',
   'episode-source-group',
-  'episode-source-group-toggle',
+  'episode-sources-expand-all',
   'episode-source-group-items',
   'episode-source-group-quick',
   'episode-source-group-quick-source',
@@ -96,14 +96,15 @@ const CHECKS = [
   },
   {
     id: 'C3',
-    name: 'D2=A：按 hash 分组、默认收起、主版本展开顺带展开全部组',
+    name: 'BUG-1110：来源只有一层展开 —— 单一组级开关控制全部组，组内无二次展开',
     test: (f) => {
       const s = code(REL.sd, f)
-      return /const key = hash \? `hash:\$\{hash\}` : `item:\$\{s\.itemId\}`/.test(s)
-        && /data-testid="episode-source-group"/.test(s)
-        && /useState<Record<string, boolean>>\(\{\}\)/.test(s)
-        && /data-open=\{open \? '1' : '0'\}/.test(s)
-        && /className=\{open \? 'flex flex-col gap-1 p-1' : 'hidden'\}/.test(s)
+      return /const \[sourcesOpen, setSourcesOpen\] = useState\(false\)/.test(s)
+        && /const toggleSources = \(\) => setSourcesOpen\(\(v\) => !v\)/.test(s)
+        && /data-testid="episode-sources-expand-all"/.test(s)
+        && /const open = sourcesOpen/.test(s)
+        // 双重展开的旧 state 必须彻底消失
+        && !/altSourceOpen|openSourceGroups|toggleSourceGroup/.test(s)
         && /if \(next\) expandAllSourceGroups\(\)/.test(s)
     },
   },
@@ -190,29 +191,29 @@ const MUTATIONS = [
   {
     name: 'M2 把手动推荐改成自动切换 effect',
     rel: REL.sd,
-    from: '  const toggleSourceGroup = (key: string) =>',
-    to: '  useEffect(() => {\n    if (recommendedSourceItemId !== null) switchSource(cur, recommendedSourceItemId)\n  }, [recommendedSourceItemId])\n  const toggleSourceGroup = (key: string) =>',
+    from: '  const expandAllSourceGroups = () => setSourcesOpen(true)',
+    to: '  useEffect(() => {\n    if (recommendedSourceItemId !== null) switchSource(cur, recommendedSourceItemId)\n  }, [recommendedSourceItemId])\n  const expandAllSourceGroups = () => setSourcesOpen(true)',
     mustRed: ['C2'],
   },
   {
-    name: 'M3 丢弃 hash 分组，全部塞进同一组',
+    name: 'M3 恢复逐组 state（双重展开回归）',
     rel: REL.sd,
-    from: 'const key = hash ? `hash:${hash}` : `item:${s.itemId}`',
-    to: 'const key = "all"',
+    from: 'const [sourcesOpen, setSourcesOpen] = useState(false)',
+    to: 'const [sourcesOpen, setSourcesOpen] = useState(false)\n  const [altSourceOpen, setAltSourceOpen] = useState<Record<number, boolean>>({})',
     mustRed: ['C3'],
   },
   {
-    name: 'M4 分组默认展开',
+    name: 'M4 默认展开全部来源',
     rel: REL.sd,
-    from: 'useState<Record<string, boolean>>({})',
-    to: 'useState<Record<string, boolean>>({ all: true })',
+    from: 'const [sourcesOpen, setSourcesOpen] = useState(false)',
+    to: 'const [sourcesOpen, setSourcesOpen] = useState(true)',
     mustRed: ['C3'],
   },
   {
-    name: 'M5 收起态不再隐藏组内列表',
+    name: 'M5 组内恢复逐条二次展开',
     rel: REL.sd,
-    from: "className={open ? 'flex flex-col gap-1 p-1' : 'hidden'}",
-    to: 'className="flex flex-col gap-1 p-1"',
+    from: 'const open = sourcesOpen',
+    to: 'const open = altSourceOpen[s.itemId] === true',
     mustRed: ['C3'],
   },
   {

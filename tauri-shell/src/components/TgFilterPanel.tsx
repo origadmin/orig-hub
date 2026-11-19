@@ -27,9 +27,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
-import { CONTENT_TYPES, contentTypeLabelKey, type ContentType } from '../api/media'
+import {
+  findMediaItemIdsByRefs,
+  moveItemToSlot,
+  createSeries,
+  getSeries,
+  type ContentType,
+} from '../api/media'
 import { DialogShell } from './ui/dialog'
-import { NativeSelect } from './ui/select'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
@@ -194,15 +199,35 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    *  翻页/新命中并入也不得勾回——重复提交只靠后端幂等兜底 = 让错误状态可表达。 */
   const [submitted, setSubmitted] = useState<Set<string>>(new Set())
   /**
-   * BUG-1079/BUG-1080：已入库条目的「修正信息」目标单元键（null = 弹窗关闭）。
-   * 已入库行的复选框保持不可勾（勾选 == 选择下载，语义不动），另给独立的修正入口：
-   * 只重算元数据、不重下字节，解决「之前错误逻辑写错的信息无法修正」。
+   * BUG-1109：已入库条目的「修正归属」目标单元键（null = 弹窗关闭）。
+   * 语义（用户 2026-11-20 定稿）：已入库行才可点；触发 → 选**新剧集** → 把该单元
+   * 全部消息（视频 / 图片 / 内容三类同源）**重归**到新剧集的媒体库。
+   * 重归走 `moveItemToSlot`（只改归属 / 槽位，不碰标题 ⇒ 标题禁止回退）。
    */
   const [reingestKey, setReingestKey] = useState<string | null>(null)
-  const [reingestType, setReingestType] = useState<ContentType>('main')
+  /** 弹窗选定的目标剧集（BUG-1109：修正的对象是剧集归属，不是内容类型）。 */
+  const [reingestSeries, setReingestSeries] = useState<{ seriesId?: number; title: string } | null>(null)
   const [reingesting, setReingesting] = useState(false)
 
   const units = useMemo(() => groupHits(hits), [hits])
+
+  /**
+   * BUG-1109：dev-only 验收钩子 —— CDP 直接打开「修正归属」确认弹窗并注入目标剧集，
+   * 免去真栈里命中一行已入库单元、再走宿主选剧集弹窗的多层不确定时序。
+   * 与 `__debugIngest` 同约定：`import.meta.env.DEV=false` 时整段 tree-shake。
+   */
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    ;(window as unknown as Record<string, unknown>).__debugReingest = {
+      open: (key: string, seriesId: number | undefined, title: string) => {
+        setReingestKey(key)
+        setReingestSeries({ seriesId, title })
+      },
+      units: () => units.map((u) => ({ key: u.key, members: u.members.length })),
+    }
+    return () => { delete (window as unknown as Record<string, unknown>).__debugReingest }
+  }, [units])
+
   /**
    * BUG-437：命中列表必须跟着监控内容走 —— 「显示总的全部数据」。
    *
@@ -577,43 +602,59 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [units, selected, onIngested, t])
 
   /**
-   * BUG-1079/BUG-1080：已入库条目的重登记提交。
+   * BUG-1109：已入库条目的「修正归属」提交（用户 2026-11-20 定稿语义）。
    *
-   * 走同一个 `POST /api/tg/cache/tasks`，但下发的是该单元**全部**消息号（含已在盘
-   * 的），命中后端 `alreadyIngested` 早退分支：零字节重下、零新任务行，只按本次
-   * 选定的 `contentType` 覆写 `media_item`（BUG-1080 已在该分支补写）。这一步让
-   * 「选错类型、信息写错」的历史条目有了不重下字节的修正路径。
+   * 旧实现（BUG-1079/1080）只走 `alreadyIngested` 早退分支覆写 `contentType`，
+   * 不碰剧集 —— 用户判定「没头没尾、修了不存在的对象」。新语义：
+   *   ① 只对已入库单元可用（渲染条件见下）；
+   *   ② 弹窗选**新剧集**（复用入库弹窗的系列选择）；
+   *   ③ 把该单元全部消息（视频 / 图片 / 内容同源）按 ref 查出 itemId；
+   *   ④ 逐个 `moveItemToSlot` 重归到目标剧集，接在该剧集现有最大集号之后；
+   *   ⑤ 标题禁止回退：`moveItemToSlot` 只改归属 / 槽位、不写 title；目标剧集用
+   *      用户**当次选定**的真标题（新建时 `createSeries({title})`），不回退成占位。
    */
   const confirmReingest = useCallback(async () => {
-    if (!reingestKey) return
+    if (!reingestKey || !reingestSeries) return
     const u = units.find((x) => x.key === reingestKey)
     if (!u) {
       setReingestKey(null)
       return
     }
-    const ids = u.members.map((m) => m.messageId).sort((a, b) => a - b)
-    const title = (u.members.find((m) => (m.caption || '').trim())?.caption || filter.keyword || filter.label || '')
-      .split('\n')[0].trim() || u.key
     setReingesting(true)
     setNotice(null)
     try {
-      await enqueueCacheTask({
-        chatId: u.channelId,
-        messageIds: ids,
-        groupId: u.groupId,
-        titleHint: title,
-        seriesHint: title,
-        contentType: reingestType,
-      })
-      setNotice(t('tg.filterReingestDone'))
+      // 目标剧集：选了已有就用它，否则用弹窗给出的真标题新建（标题禁止回退）。
+      let targetSeriesId = reingestSeries.seriesId
+      if (!targetSeriesId) {
+        const made = await createSeries({ title: reingestSeries.title })
+        targetSeriesId = made.id
+      }
+      const target = await getSeries(targetSeriesId)
+      const startNo = (target.episodeCount ?? 0) + 1
+
+      // 单元内全部消息（视频 / 图片 / 内容同源）按 (source=tg, ref=chat:msg) 查 itemId。
+      const refs = u.members.map((m) => `${u.channelId}:${m.messageId}`)
+      const byRef = await findMediaItemIdsByRefs('tg', refs)
+      const itemIds = refs
+        .map((r) => byRef[r])
+        .filter((id): id is number => typeof id === 'number')
+        .sort((a, b) => a - b)
+      if (itemIds.length === 0) throw new Error(t('tg.filterReingestNoItems'))
+
+      // 串行重归：同段落同一集时先到者为主源，顺序必须确定。
+      for (let i = 0; i < itemIds.length; i += 1) {
+        await moveItemToSlot(itemIds[i], targetSeriesId, startNo + i, 1)
+      }
+      setNotice(t('tg.filterReingestDone', { n: itemIds.length, title: reingestSeries.title }))
       setReingestKey(null)
+      setReingestSeries(null)
       onIngested?.(0)
     } catch (e) {
       setNotice(e instanceof Error ? e.message : String(e))
     } finally {
       setReingesting(false)
     }
-  }, [reingestKey, reingestType, units, filter.keyword, filter.label, onIngested, t])
+  }, [reingestKey, reingestSeries, units, onIngested, t])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="tg-filter-panel">
@@ -731,8 +772,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                           data-testid="tg-filter-reingest"
                           className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2"
                           onClick={() => {
-                            setReingestKey(k)
-                            setReingestType('main')
+                            if (!onChooseIngestTitle) return
+                            const unit = units.find((x) => x.key === k)
+                            const n = unit?.members.length ?? 1
+                            void onChooseIngestTitle(unitTitle(unit ?? units[0]), n).then((c) => {
+                              if (!c) return
+                              setReingestKey(k)
+                              setReingestSeries({ seriesId: c.seriesId, title: c.title })
+                            })
                           }}
                         >
                           {t('tg.filterReingest')}
@@ -944,12 +991,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         ) : null}
       </div>
 
-      {/* BUG-1079/BUG-1080：已入库条目「修正信息」确认弹窗。明确不重下字节，
-          只按本次选定的内容类型覆写 media_item（写入由后端 alreadyIngested 分支完成）。 */}
-      {reingestKey ? (
+      {/* BUG-1109：已入库条目「修正归属」确认弹窗。目标剧集已在前置弹窗选定，
+          这里只做二次确认：把该单元全部消息重归到目标剧集。标题禁止回退 ——
+          重归走 moveItemToSlot，只改归属 / 槽位，不写 media_item.title。 */}
+      {reingestKey && reingestSeries ? (
         <DialogShell
           title={t('tg.filterReingestTitle')}
-          onClose={() => setReingestKey(null)}
+          onClose={() => { setReingestKey(null); setReingestSeries(null) }}
           overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           shellClassName="w-full max-w-md"
         >
@@ -957,25 +1005,17 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             <p className="text-[12px] leading-relaxed text-fg-mid">
               {t('tg.filterReingestHint')}
             </p>
-            <label className="flex items-center gap-2">
-              <span className="shrink-0 text-[12px] text-fg-strong">
-                {t('media.contentType.label')}
-              </span>
-              <NativeSelect
-                className="min-w-0 flex-1"
-                triggerClassName="h-8 text-[12px]"
-                value={reingestType}
-                onChange={(v) => setReingestType(v as ContentType)}
-                ariaLabel={t('media.contentType.label')}
-                testId="tg-filter-reingest-type"
-                options={CONTENT_TYPES.map((ct) => ({
-                  value: ct,
-                  label: t(contentTypeLabelKey(ct)),
-                }))}
-              />
-            </label>
+            <div
+              className="rounded-md border border-border-subtle/70 bg-surface-2/50 px-3 py-2"
+              data-testid="tg-filter-reingest-target"
+            >
+              <div className="text-[11px] text-muted">{t('tg.filterReingestTargetLabel')}</div>
+              <div className="truncate text-[13px] font-semibold text-fg-strong" title={reingestSeries.title}>
+                {reingestSeries.title}
+              </div>
+            </div>
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setReingestKey(null)}>
+              <Button variant="ghost" onClick={() => { setReingestKey(null); setReingestSeries(null) }}>
                 {t('common.cancel')}
               </Button>
               <Button
