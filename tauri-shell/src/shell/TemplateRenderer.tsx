@@ -162,7 +162,9 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   const [error, setError] = useState<string | null>(null)
   const [errorStatus, setErrorStatus] = useState<number | undefined>(undefined)
   const [actionResult, setActionResult] = useState<string | null>(null)
-  const [busyAction, setBusyAction] = useState<string | null>(null)
+  // BUG-1106/1107：忙态必须按「行 + 动作」记账。用单个 action id 会让点击一行的播放
+  // 把 20 行的播放全锁住，用户看到的就是「两态互斥 / 点击无对应进入」。
+  const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set())
   const dataPath = template.dataSource?.path
 
   const load = useCallback(async () => {
@@ -190,11 +192,12 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   }, [load])
 
   const runAction = useCallback(
-    async (a: PluginTemplateAction) => {
-      setBusyAction(a.id)
+    async (a: PluginTemplateAction, key: string, label: string) => {
+      setBusyKeys((prev) => new Set(prev).add(key))
       setError(null)
       setErrorStatus(undefined)
-      setActionResult(null)
+      // 先给「已提交」的可见反馈：prepare/ingest 是分钟级任务，不能让点击后只有全局 …。
+      setActionResult(`已提交：${label}`)
       try {
         const result = await pluginRequest<Record<string, unknown> | null>(pluginId, a.path, {
           method: a.method ?? 'POST',
@@ -208,21 +211,32 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
             ? (viewer as { items?: unknown }).items
             : undefined
           if (!onOpenViewer || !Array.isArray(items) || items.length === 0) {
-            throw new Error(`${a.label ?? a.id}: preview intent did not return a viewer`)
+            throw new Error(`${label}: preview intent did not return a viewer`)
           }
           onOpenViewer(viewer as { items: ViewerItem[]; index: number; title?: string; continuous?: boolean })
         }
         const message = result && typeof result.message === 'string'
           ? result.message
-          : `${a.label ?? a.id} 已完成`
+          : `${label} 已完成`
         setActionResult(message)
         await load()
       } catch (e) {
-        // BUG-1099：前缀只是给人看的，状态码单独存；不能再靠 /^422/ 读错误串。
-        setError(`${a.label ?? a.id}: ${e instanceof Error ? e.message : String(e)}`)
-        setErrorStatus(httpStatusOf(e))
+        const status = httpStatusOf(e)
+        const message = `${label}: ${e instanceof Error ? e.message : String(e)}`
+        // 422 仍需保留插件配置引导（BUG-1099），其余失败在结果区直出。
+        if (status === 422) {
+          setError(message)
+          setErrorStatus(status)
+          setActionResult(null)
+        } else {
+          setActionResult(`失败：${message}`)
+        }
       } finally {
-        setBusyAction(null)
+        setBusyKeys((prev) => {
+          const next = new Set(prev)
+          next.delete(key)
+          return next
+        })
       }
     },
     [onOpenViewer, pluginId, load],
@@ -286,7 +300,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           rows={rows}
           columns={template.columns ?? []}
           actions={template.actions ?? []}
-          busyAction={busyAction}
+          busyKeys={busyKeys}
           onAction={runAction}
         />
       ) : null}
@@ -308,7 +322,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         />
       ) : null}
       {template.layout === 'dashboard' ? (
-        <DashboardLayout data={data} tiles={template.tiles ?? []} actions={template.actions ?? []} busyAction={busyAction} onAction={runAction} />
+        <DashboardLayout data={data} tiles={template.tiles ?? []} actions={template.actions ?? []} busyKeys={busyKeys} onAction={runAction} />
       ) : null}
     </div>
   )
@@ -322,14 +336,14 @@ function TableLayout({
   rows,
   columns,
   actions,
-  busyAction,
+  busyKeys,
   onAction,
 }: {
   rows: Record<string, unknown>[]
   columns: PluginTemplateColumn[]
   actions: PluginTemplateAction[]
-  busyAction: string | null
-  onAction: (a: PluginTemplateAction) => void
+  busyKeys: Set<string>
+  onAction: (a: PluginTemplateAction, key: string, label: string) => void
 }) {
   if (columns.length === 0) {
     return <PageError testId="plugin-render-error" message="table layout requires `columns`" />
@@ -374,20 +388,26 @@ function TableLayout({
                 {actions.length > 0 ? (
                   <td className="px-2 py-1.5 text-right">
                     <div className="flex justify-end gap-1">
-                      {actions.map((a) => (
-                        <Button
-                          key={a.id}
-                          data-testid={`plugin-action-${a.id}`}
-                          disabled={busyAction === a.id}
-                          aria-busy={busyAction === a.id}
-                          size="xs"
-                          variant="secondary"
-                          onClick={() => onAction(resolveRowAction(a, row))}
-                        >
-                          {a.label ?? a.id}
-                          {busyAction === a.id ? '…' : ''}
-                        </Button>
-                      ))}
+                      {actions.map((a) => {
+                        // BUG-1106/1107：键里带行 id，点击第 1 行不会把其余 19 行一起锁住。
+                        const key = `${String(row.id ?? i)}:${a.id}`
+                        const busy = busyKeys.has(key)
+                        const label = `${a.label ?? a.id}${row.title ? ` · ${String(row.title)}` : ''}`
+                        return (
+                          <Button
+                            key={a.id}
+                            data-testid={`plugin-action-${a.id}`}
+                            disabled={busy}
+                            aria-busy={busy}
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => onAction(resolveRowAction(a, row), key, label)}
+                          >
+                            {a.label ?? a.id}
+                            {busy ? '…' : ''}
+                          </Button>
+                        )
+                      })}
                     </div>
                   </td>
                 ) : null}
@@ -581,14 +601,14 @@ function DashboardLayout({
   data,
   tiles,
   actions,
-  busyAction,
+  busyKeys,
   onAction,
 }: {
   data: unknown
   tiles: PluginTemplateTile[]
   actions: PluginTemplateAction[]
-  busyAction: string | null
-  onAction: (a: PluginTemplateAction) => void
+  busyKeys: Set<string>
+  onAction: (a: PluginTemplateAction, key: string, label: string) => void
 }) {
   const src = (data ?? {}) as Record<string, unknown>
   if (tiles.length === 0) {
@@ -610,20 +630,24 @@ function DashboardLayout({
       </div>
       {actions.length > 0 ? (
         <div className="flex flex-wrap gap-2">
-          {actions.map((a) => (
-            <Button
-              key={a.id}
-              data-testid={`plugin-action-${a.id}`}
-              disabled={busyAction === a.id}
-              aria-busy={busyAction === a.id}
-              size="sm"
-              variant="secondary"
-              onClick={() => onAction(a)}
-            >
-              {a.label ?? a.id}
-              {busyAction === a.id ? '…' : ''}
-            </Button>
-          ))}
+          {actions.map((a) => {
+            const key = `dashboard:${a.id}`
+            const busy = busyKeys.has(key)
+            return (
+              <Button
+                key={a.id}
+                data-testid={`plugin-action-${a.id}`}
+                disabled={busy}
+                aria-busy={busy}
+                size="sm"
+                variant="secondary"
+                onClick={() => onAction(a, key, a.label ?? a.id)}
+              >
+                {a.label ?? a.id}
+                {busy ? '…' : ''}
+              </Button>
+            )
+          })}
         </div>
       ) : null}
     </div>
