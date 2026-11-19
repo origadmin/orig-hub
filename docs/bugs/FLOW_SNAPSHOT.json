@@ -1,25 +1,53 @@
 {
   "closed": 1040,
   "counts": {
-    "LEGACY_NO_FRAME": 1083,
+    "LEGACY_NO_FRAME": 1082,
     "UNPROVEN": 1
   },
   "date": "2026-11-20",
   "frames": [
     {
-      "codes": [
-        "LEGACY_NO_FRAME"
-      ],
-      "exit": null,
-      "has_frame": false,
-      "id": "53a88c0",
-      "next": null,
-      "num": 1111,
-      "owner": null,
+      "codes": [],
+      "exit": "真栈点击钉子后窗口置顶状态可读可切，自动化断言状态与 UI 一致，反向变异可证伪",
+      "has_frame": true,
+      "id": "9d8e885",
+      "next": "确认 Tauri 窗口能力边界，实现控制条钉子与 IPC 调用，补自动化验收",
+      "num": 1113,
+      "owner": "AI",
       "related": null,
       "repeats": null,
-      "schedule": null,
-      "stage": "stage:分析",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1113: 播放页面缺少窗口置顶钉子功能"
+    },
+    {
+      "codes": [],
+      "exit": "真栈点击调试后 UI 无挂起、无崩溃，播放器继续解码；自动化 CDP 捕获真实点击与控制台错误，反向变异可证伪",
+      "has_frame": true,
+      "id": "4697997",
+      "next": "定位调试面板的数据获取/渲染路径与播放事件循环的冲突，最小修复并补验收",
+      "num": 1112,
+      "owner": "AI",
+      "related": null,
+      "repeats": null,
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1112: 播放时点击调试触发整个界面挂起卡顿崩溃"
+    },
+    {
+      "codes": [],
+      "exit": "同频道裂剧归零且标题规范化可复核；跨频道合并待裁定后另行闭环",
+      "has_frame": true,
+      "id": "53a88c0",
+      "next": "用户确认是否允许跨频道同名合并与归档键改造",
+      "num": 1111,
+      "owner": "AI",
+      "related": null,
+      "repeats": null,
+      "schedule": "2026-11-20",
+      "stage": "stage:验证",
       "status": "OPEN",
       "title": "BUG-1111: 数据脱离复报与剧集大量错误标题视频"
     },
@@ -18765,7 +18793,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 66,
+  "open": 68,
   "p0": 1,
-  "total": 1106
+  "total": 1108
 }
