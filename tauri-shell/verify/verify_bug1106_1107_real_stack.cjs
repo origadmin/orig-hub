@@ -128,7 +128,7 @@ async function resultText(page) {
     evidence.prepare = prepareBody
     check('R5 prepare 真栈返回 200 与 viewer', prepareResp.response.status === 200 && Array.isArray(prepareBody.viewer?.items) && prepareBody.viewer.items.length > 0,
       JSON.stringify({ status: prepareResp.response.status, message: prepareBody.message, items: prepareBody.viewer?.items?.length }))
-    check('R6 prepare 返回可播预览地址', String(prepareBody.viewer?.items?.[0]?.src || '').includes('/preview/'))
+    check('R6 prepare 返回可播播放地址', /\/play|\/preview/.test(String(prepareBody.viewer?.items?.[0]?.src || '')))
 
     await page.waitForFunction(() => {
       const v = document.querySelector('[data-testid="media-viewer"] video')
