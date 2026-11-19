@@ -283,26 +283,26 @@
 | 媒体库 | `organize-wizard` | components/media/OrganizeWizard.tsx:114 | NG | BUG-666 · N1 行为错：点遮罩即关，多步向导直接退出 |
 | 媒体库 | `organize-written` | components/media/OrganizeWizard.tsx:202 | 待验 |  |
 | 媒体库 | `photo-strip-item` | components/MediaViewer.tsx:1321 | 待验 |  |
-| 媒体库 | `player-btn-stats` | components/media/VideoPlayer.tsx:3940 | 待验 |  |
-| 媒体库 | `player-buffering` | components/media/VideoPlayer.tsx:3374 | 待验 |  |
-| 媒体库 | `player-buffering-hint` | components/media/VideoPlayer.tsx:3379 | 待验 |  |
+| 媒体库 | `player-btn-stats` | components/media/VideoPlayer.tsx:3952 | 待验 |  |
+| 媒体库 | `player-buffering` | components/media/VideoPlayer.tsx:3386 | 待验 |  |
+| 媒体库 | `player-buffering-hint` | components/media/VideoPlayer.tsx:3391 | 待验 |  |
 | 媒体库 | `player-debug-overlay` | components/media/VideoPlayer.tsx:1445 | 待验 |  |
-| 媒体库 | `player-decode-error` | components/media/VideoPlayer.tsx:3470 | 待验 |  |
-| 媒体库 | `player-decode-error-halted` | components/media/VideoPlayer.tsx:3493 | 待验 |  |
-| 媒体库 | `player-decode-error-hint` | components/media/VideoPlayer.tsx:3545 | 待验 |  |
+| 媒体库 | `player-decode-error` | components/media/VideoPlayer.tsx:3482 | 待验 |  |
+| 媒体库 | `player-decode-error-halted` | components/media/VideoPlayer.tsx:3505 | 待验 |  |
+| 媒体库 | `player-decode-error-hint` | components/media/VideoPlayer.tsx:3557 | 待验 |  |
 | 媒体库 | `player-frame-preview` | components/media/VideoPlayer.tsx:1105 | 待验 |  |
-| 媒体库 | `player-generate-playable-copy` | components/media/VideoPlayer.tsx:3516 | 待验 |  |
-| 媒体库 | `player-loop` | components/media/VideoPlayer.tsx:3882 | 待验 |  |
-| 媒体库 | `player-next` | components/media/VideoPlayer.tsx:3688 | 待验 |  |
-| 媒体库 | `player-nobytes` | components/media/VideoPlayer.tsx:3435 | 待验 |  |
-| 媒体库 | `player-open-original` | components/media/VideoPlayer.tsx:3456 | 待验 |  |
-| 媒体库 | `player-open-original-fatal` | components/media/VideoPlayer.tsx:3480 | 待验 |  |
-| 媒体库 | `player-open-original-halted` | components/media/VideoPlayer.tsx:3526 | 待验 |  |
-| 媒体库 | `player-pip` | components/media/VideoPlayer.tsx:3930 | 待验 |  |
-| 媒体库 | `player-play-interval` | components/media/VideoPlayer.tsx:3908 | 待验 |  |
-| 媒体库 | `player-prev` | components/media/VideoPlayer.tsx:3655 | 待验 |  |
-| 媒体库 | `player-raw-fallback` | components/media/VideoPlayer.tsx:3393 | 待验 |  |
-| 媒体库 | `player-recache` | components/media/VideoPlayer.tsx:3446 | 待验 |  |
+| 媒体库 | `player-generate-playable-copy` | components/media/VideoPlayer.tsx:3528 | 待验 |  |
+| 媒体库 | `player-loop` | components/media/VideoPlayer.tsx:3894 | 待验 |  |
+| 媒体库 | `player-next` | components/media/VideoPlayer.tsx:3700 | 待验 |  |
+| 媒体库 | `player-nobytes` | components/media/VideoPlayer.tsx:3447 | 待验 |  |
+| 媒体库 | `player-open-original` | components/media/VideoPlayer.tsx:3468 | 待验 |  |
+| 媒体库 | `player-open-original-fatal` | components/media/VideoPlayer.tsx:3492 | 待验 |  |
+| 媒体库 | `player-open-original-halted` | components/media/VideoPlayer.tsx:3538 | 待验 |  |
+| 媒体库 | `player-pip` | components/media/VideoPlayer.tsx:3942 | 待验 |  |
+| 媒体库 | `player-play-interval` | components/media/VideoPlayer.tsx:3920 | 待验 |  |
+| 媒体库 | `player-prev` | components/media/VideoPlayer.tsx:3667 | 待验 |  |
+| 媒体库 | `player-raw-fallback` | components/media/VideoPlayer.tsx:3405 | 待验 |  |
+| 媒体库 | `player-recache` | components/media/VideoPlayer.tsx:3458 | 待验 |  |
 | 媒体库 | `player-skip-band` | components/media/VideoPlayer.tsx:1161 | 待验 |  |
 | 媒体库 | `player-time-text` | components/media/VideoPlayer.tsx:633 | 待验 |  |
 | 媒体库 | `player-time-text-secondary` | components/media/VideoPlayer.tsx:639 | 待验 |  |
@@ -829,7 +829,7 @@
 | 外壳 | `boot-gate-starting` | shell/BootGate.tsx:183 | 待验 |  |
 | 外壳 | `boot-skeleton` | shell/BootGate.tsx:76 | 待验 |  |
 | 外壳 | `context-bar` | shell/ContextBar.tsx:345 | 待验 |  |
-| 外壳 | `context-bar-header` | shell/MainLayout.tsx:492 | 待验 |  |
+| 外壳 | `context-bar-header` | shell/MainLayout.tsx:493 | 待验 |  |
 | 外壳 | `context-bar-sub` | shell/ContextBar.tsx:273 | 待验 |  |
 | 外壳 | `context-new-download` | shell/ContextBarActions.tsx:49 | OK | BUG-935 · shot_bug935_proxy.cjs 06 shot（对话框徽标）; nav by testid |
 | 外壳 | `download-chevron` | shell/Sidebar.tsx:408 | 待验 |  |
@@ -846,7 +846,7 @@
 | 外壳 | `files-filter-chip-remove-*` | shell/FilesGlobalSearch.tsx:147 | 待验 |  |
 | 外壳 | `files-search-chips` | shell/FilesGlobalSearch.tsx:132 | 待验 |  |
 | 外壳 | `files-status-bar` | shell/LibraryReadout.tsx:34 | 待验 |  |
-| 外壳 | `global-refresh` | shell/MainLayout.tsx:517 | 待验 |  |
+| 外壳 | `global-refresh` | shell/MainLayout.tsx:518 | 待验 |  |
 | 外壳 | `ingest-plugin-*` | shell/IngestPopover.tsx:101 | 待验 |  |
 | 外壳 | `ingest-plugin-list` | shell/IngestPopover.tsx:96 | 待验 |  |
 | 外壳 | `ingest-popover` | shell/IngestPopover.tsx:54 | 待验 |  |
@@ -890,31 +890,32 @@
 | 外壳 | `page-template-header` | shell/PageTemplate.tsx:81 | 待验 |  |
 | 外壳 | `page-title` | shell/ContextBar.tsx:257 | 待验 |  |
 | 外壳 | `page-title` | shell/PageTemplate.tsx:82 | 待验 |  |
-| 外壳 | `plugin-action-*` | shell/TemplateRenderer.tsx:351 | 待验 |  |
-| 外壳 | `plugin-cell-*` | shell/TemplateRenderer.tsx:340 | 待验 |  |
-| 外壳 | `plugin-dashboard` | shell/TemplateRenderer.tsx:567 | 待验 |  |
-| 外壳 | `plugin-detail` | shell/TemplateRenderer.tsx:405 | 待验 |  |
-| 外壳 | `plugin-field-*` | shell/TemplateRenderer.tsx:410 | 待验 |  |
-| 外壳 | `plugin-form` | shell/TemplateRenderer.tsx:474 | 待验 |  |
-| 外壳 | `plugin-loading` | shell/TemplateRenderer.tsx:251 | 待验 |  |
-| 外壳 | `plugin-page-*` | shell/TemplateRenderer.tsx:233 | 待验 |  |
-| 外壳 | `plugin-page-loading` | shell/PluginPage.tsx:92 | 待验 |  |
-| 外壳 | `plugin-page-tab-*` | shell/PluginPage.tsx:75 | 待验 |  |
-| 外壳 | `plugin-page-tabs` | shell/PluginPage.tsx:70 | 待验 |  |
-| 外壳 | `plugin-page-title` | shell/TemplateRenderer.tsx:235 | 待验 |  |
-| 外壳 | `plugin-row` | shell/TemplateRenderer.tsx:330 | 待验 |  |
+| 外壳 | `plugin-action-*` | shell/TemplateRenderer.tsx:380 | 待验 |  |
+| 外壳 | `plugin-action-result` | shell/TemplateRenderer.tsx:273 | OK | BUG-1107 · N1: 插件动作完成后的可见状态出口，CDP 断言真实可见文本 |
+| 外壳 | `plugin-cell-*` | shell/TemplateRenderer.tsx:369 | 待验 |  |
+| 外壳 | `plugin-dashboard` | shell/TemplateRenderer.tsx:598 | 待验 |  |
+| 外壳 | `plugin-detail` | shell/TemplateRenderer.tsx:436 | 待验 |  |
+| 外壳 | `plugin-field-*` | shell/TemplateRenderer.tsx:441 | 待验 |  |
+| 外壳 | `plugin-form` | shell/TemplateRenderer.tsx:505 | 待验 |  |
+| 外壳 | `plugin-loading` | shell/TemplateRenderer.tsx:280 | 待验 |  |
+| 外壳 | `plugin-page-*` | shell/TemplateRenderer.tsx:253 | 待验 |  |
+| 外壳 | `plugin-page-loading` | shell/PluginPage.tsx:97 | 待验 |  |
+| 外壳 | `plugin-page-tab-*` | shell/PluginPage.tsx:80 | 待验 |  |
+| 外壳 | `plugin-page-tabs` | shell/PluginPage.tsx:75 | 待验 |  |
+| 外壳 | `plugin-page-title` | shell/TemplateRenderer.tsx:255 | 待验 |  |
+| 外壳 | `plugin-row` | shell/TemplateRenderer.tsx:359 | 待验 |  |
 | 外壳 | `plugin-status-pill` | shell/PluginStatusPill.tsx:73 | 待验 |  |
-| 外壳 | `plugin-submit` | shell/TemplateRenderer.tsx:541 | 待验 |  |
-| 外壳 | `plugin-table` | shell/TemplateRenderer.tsx:309 | 待验 |  |
-| 外壳 | `plugin-tile-*` | shell/TemplateRenderer.tsx:573 | 待验 |  |
+| 外壳 | `plugin-submit` | shell/TemplateRenderer.tsx:572 | 待验 |  |
+| 外壳 | `plugin-table` | shell/TemplateRenderer.tsx:338 | 待验 |  |
+| 外壳 | `plugin-tile-*` | shell/TemplateRenderer.tsx:604 | 待验 |  |
 | 外壳 | `restart-plugin-action` | shell/PluginStatusPill.tsx:98 | 待验 |  |
 | 外壳 | `series-back` | shell/ContextBar.tsx:241 | 待验 |  |
 | 外壳 | `series-chevron` | shell/Sidebar.tsx:503 | 待验 |  |
 | 外壳 | `sidebar-nav` | shell/Sidebar.tsx:290 | 待验 |  |
 | 外壳 | `statusbar` | shell/ContextBar.tsx:31 | 待验 |  |
 | 外壳 | `statusbar` | shell/ContextBarStatus.tsx:5 | 待验 |  |
-| 外壳 | `statusbar` | shell/MainLayout.tsx:633 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
-| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:705 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
+| 外壳 | `statusbar` | shell/MainLayout.tsx:635 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
+| 外壳 | `statusbar-conn` | shell/MainLayout.tsx:707 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
 | 外壳 | `statusbar-debug` | shell/StatusBarDebug.tsx:84 | 待验 |  |
 | 外壳 | `statusbar-debug-close` | shell/StatusBarDebug.tsx:98 | 待验 |  |
 | 外壳 | `statusbar-debug-refresh` | shell/StatusBarDebug.tsx:138 | 待验 |  |
@@ -922,7 +923,7 @@
 | 外壳 | `tg-history-count` | shell/ContextBar.tsx:105 | 待验 |  |
 | 外壳 | `tg-history-menu` | shell/ContextBar.tsx:88 | 待验 |  |
 | 外壳 | `tg-monitor-menu` | shell/ContextBar.tsx:52 | 待验 |  |
-| 外壳 | `viewer-host` | shell/MainLayout.tsx:434 | 待验 |  |
+| 外壳 | `viewer-host` | shell/MainLayout.tsx:435 | 待验 |  |
 | 其它 | `${testId}-tip` | components/ui/help-dot.tsx:68 | 待验 |  |
 | 其它 | `-*` | components/ui/help-dot.tsx:129 | 待验 |  |
 | 其它 | `cache-bytes-chat-*` | components/CacheBytesPanel.tsx:433 | 待验 |  |
@@ -1067,9 +1068,9 @@
 | 设置 | 93 | 7 | 17 | 69 |
 | TG 插件 | 198 | 34 | 0 | 164 |
 | 下载 | 49 | 1 | 2 | 46 |
-| 外壳 | 101 | 3 | 2 | 96 |
+| 外壳 | 102 | 3 | 3 | 96 |
 | 其它 | 135 | 0 | 0 | 135 |
-| **合计** | **1033** | **58** | **21** | **954** |
+| **合计** | **1034** | **58** | **22** | **954** |
 
 ## 同一文件内重复的 testid
 

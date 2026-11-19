@@ -19,11 +19,16 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { fetchPluginUi, type PluginTemplate, type PluginUiPage } from '../api/daemon'
+import type { ViewerItem } from '../types'
 import { PageError, PageTemplate } from './PageTemplate'
 import { TemplateRenderer } from './TemplateRenderer'
 
-export function PluginPage(props: { pluginId: string; title?: string }) {
-  const { pluginId, title } = props
+export function PluginPage(props: {
+  pluginId: string
+  title?: string
+  onOpenViewer?: (v: { items: ViewerItem[]; index: number; title?: string; continuous?: boolean }) => void
+}) {
+  const { pluginId, title, onOpenViewer } = props
   const [page, setPage] = useState('main')
   const [pages, setPages] = useState<PluginUiPage[]>([])
   const [template, setTemplate] = useState<PluginTemplate | null>(null)
@@ -100,6 +105,7 @@ export function PluginPage(props: { pluginId: string; title?: string }) {
           onAfterSave={afterSave}
           configAvailable={hasConfigPage}
           onOpenConfig={hasConfigPage ? () => switchPage('config') : undefined}
+          onOpenViewer={onOpenViewer}
         />
       ) : null}
     </PageTemplate>

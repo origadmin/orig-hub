@@ -94,6 +94,10 @@ fn default_service_timeout_ms() -> u64 {
     5_000
 }
 
+/// BUG-1106/1107：prepare/ingest 是分钟级重操作（下载 HLS 分片 + remux），
+/// 通用插件代理的旧 120s 上限会把正常任务截成 504，用户看到「点播放没反应」。
+pub const MAX_PLUGIN_TIMEOUT_MS: u64 = 900_000;
+
 /// 校验 `[service] base_url`：必须是无路径的 http 回环地址（BUG-855）。
 ///
 /// 返回 `Err(原因)` 而不是布尔：原因要能直达用户（安装时 422、代理时 500），
@@ -315,12 +319,12 @@ impl PluginRegistry {
         if let Some(svc) = manifest.service.as_ref() {
             validate_service_base_url(&svc.base_url)
                 .map_err(|e| InstallError::new(422, e))?;
-            if svc.timeout_ms == 0 || svc.timeout_ms > 120_000 {
+            if svc.timeout_ms == 0 || svc.timeout_ms > MAX_PLUGIN_TIMEOUT_MS {
                 return Err(InstallError::new(
                     422,
                     format!(
-                        "service.timeout_ms must be 1-120000 (got {})",
-                        svc.timeout_ms
+                        "service.timeout_ms must be 1-{} (got {})",
+                        MAX_PLUGIN_TIMEOUT_MS, svc.timeout_ms
                     ),
                 ));
             }

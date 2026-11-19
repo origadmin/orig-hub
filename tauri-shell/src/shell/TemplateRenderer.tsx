@@ -25,6 +25,7 @@ import type {
   PluginTemplateTile,
 } from '../api/daemon'
 import { httpStatusOf, pluginRequest } from '../api/daemon'
+import type { ViewerItem } from '../types'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Progress } from '../components/ui/progress'
@@ -146,18 +147,21 @@ interface RendererProps {
   configAvailable?: boolean
   /** 点击「去配置」后由宿主切页；无 config 页时调用方不传。 */
   onOpenConfig?: () => void
+  /** BUG-1106：intent=preview 的动作把插件返回的 viewer 交给唯一播放器。 */
+  onOpenViewer?: (v: { items: ViewerItem[]; index: number; title?: string; continuous?: boolean }) => void
 }
 
 /**
  * 四布局渲染器。数据源拉取、动作提交、错误呈现都在这一层统一，
  * 布局之间只差「怎么摆」——这正是「插件只出声明」的落点。
  */
-export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, configAvailable, onOpenConfig }: RendererProps) {
+export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, configAvailable, onOpenConfig, onOpenViewer }: RendererProps) {
   const { t } = useTranslation()
   const [data, setData] = useState<unknown>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errorStatus, setErrorStatus] = useState<number | undefined>(undefined)
+  const [actionResult, setActionResult] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const dataPath = template.dataSource?.path
 
@@ -190,12 +194,28 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       setBusyAction(a.id)
       setError(null)
       setErrorStatus(undefined)
+      setActionResult(null)
       try {
-        await pluginRequest(pluginId, a.path, {
+        const result = await pluginRequest<Record<string, unknown> | null>(pluginId, a.path, {
           method: a.method ?? 'POST',
           body: a.body ? JSON.stringify(a.body) : undefined,
           headers: a.body ? { 'content-type': 'application/json' } : undefined,
         })
+        // BUG-1106/1107：宿主只认声明式 intent，不认插件 id/业务端点名。
+        if (a.intent === 'preview') {
+          const viewer = result && typeof result === 'object' ? result.viewer : undefined
+          const items = viewer && typeof viewer === 'object'
+            ? (viewer as { items?: unknown }).items
+            : undefined
+          if (!onOpenViewer || !Array.isArray(items) || items.length === 0) {
+            throw new Error(`${a.label ?? a.id}: preview intent did not return a viewer`)
+          }
+          onOpenViewer(viewer as { items: ViewerItem[]; index: number; title?: string; continuous?: boolean })
+        }
+        const message = result && typeof result.message === 'string'
+          ? result.message
+          : `${a.label ?? a.id} 已完成`
+        setActionResult(message)
         await load()
       } catch (e) {
         // BUG-1099：前缀只是给人看的，状态码单独存；不能再靠 /^422/ 读错误串。
@@ -205,7 +225,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         setBusyAction(null)
       }
     },
-    [pluginId, load],
+    [onOpenViewer, pluginId, load],
   )
 
   const rows = useMemo(() => {
@@ -246,6 +266,15 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           onAction={needsConfig ? onOpenConfig : undefined}
           actionTestId="plugin-config-cta"
         />
+      ) : null}
+      {actionResult ? (
+        <div
+          role="status"
+          data-testid="plugin-action-result"
+          className="rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-xs text-fg-mid"
+        >
+          {actionResult}
+        </div>
       ) : null}
       {loading && !data ? (
         <div className="text-xs text-fg-soft" data-testid="plugin-loading">
@@ -350,11 +379,13 @@ function TableLayout({
                           key={a.id}
                           data-testid={`plugin-action-${a.id}`}
                           disabled={busyAction === a.id}
+                          aria-busy={busyAction === a.id}
                           size="xs"
                           variant="secondary"
                           onClick={() => onAction(resolveRowAction(a, row))}
                         >
                           {a.label ?? a.id}
+                          {busyAction === a.id ? '…' : ''}
                         </Button>
                       ))}
                     </div>
@@ -584,11 +615,13 @@ function DashboardLayout({
               key={a.id}
               data-testid={`plugin-action-${a.id}`}
               disabled={busyAction === a.id}
+              aria-busy={busyAction === a.id}
               size="sm"
               variant="secondary"
               onClick={() => onAction(a)}
             >
               {a.label ?? a.id}
+              {busyAction === a.id ? '…' : ''}
             </Button>
           ))}
         </div>

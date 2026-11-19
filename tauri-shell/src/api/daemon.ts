@@ -1029,6 +1029,11 @@ export interface PluginTemplateColumn {
 export interface PluginTemplateAction {
   id: string
   label?: string
+  /**
+   * 声明式动作语义（BUG-1106/1107）：宿主按 intent 承接结果，不认识具体插件。
+   * `preview` = 响应带 `viewer`，宿主打开唯一播放器；`notify` = 展示响应 message。
+   */
+  intent?: 'preview' | 'notify'
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   path: string
   body?: Record<string, unknown>

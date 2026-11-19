@@ -3290,7 +3290,10 @@ async fn any_plugin_data(
             format!("invalid plugin service config ({id}): {e}"),
         )
     })?;
-    let timeout = Duration::from_millis(svc.timeout_ms.clamp(1, 120_000));
+    let timeout = Duration::from_millis(
+        svc.timeout_ms
+            .clamp(1, crate::plugins::MAX_PLUGIN_TIMEOUT_MS),
+    );
 
     let method = match reqwest::Method::from_bytes(req.method().as_str().as_bytes()) {
         Ok(m) => m,

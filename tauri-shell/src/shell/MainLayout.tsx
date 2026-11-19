@@ -123,6 +123,7 @@ export function MainLayout() {
   const resumeAll = useStore((s) => s.resumeAll)
   const clearCompleted = useStore((s) => s.clearCompleted)
   const viewer = useStore((s) => s.viewer)
+  const openViewer = useStore((s) => s.openViewer)
   const viewerHidden = useStore((s) => s.viewerHidden)
   const setViewerHidden = useStore((s) => s.setViewerHidden)
   const setViewerIndex = useStore((s) => s.setViewerIndex)
@@ -603,6 +604,7 @@ export function MainLayout() {
                 <PluginPage
                   pluginId={pluginIdOf(view) ?? ''}
                   title={pluginNav.find((p) => p.id === pluginIdOf(view))?.label}
+                  onOpenViewer={openViewer}
                 />
               </ErrorBoundary>
             ) : (

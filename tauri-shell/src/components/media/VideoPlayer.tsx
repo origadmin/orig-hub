@@ -3283,6 +3283,9 @@ export function VideoPlayer({
                     hasStartedRef.current = true
                     setHasStarted(true)
                     endGuardRef.current = false
+                    // BUG-1105：浏览器换源/重载后可能把 playbackRate 复位；
+                    // 每次真正起播都把用户档位补回元素，避免 UI 2x / 实际 1x。
+                    applyPrefs()
                     pokeControls()
                   },
                   onPause: () => {
@@ -3293,6 +3296,15 @@ export function VideoPlayer({
                     setIsBuffering(false)
                     hasStartedRef.current = true
                     setHasStarted(true)
+                    applyPrefs()
+                  },
+                  onRateChange: () => {
+                    const v = videoRef.current
+                    if (!v) return
+                    // BUG-1105：ratechange 是媒体元素自己的事实源。浏览器/换源把
+                    // 速率改回 1 时立即回写用户档位；相等时不写，避免事件回环。
+                    const wanted = hasVideoTrack ? playbackRate : 1
+                    if (Math.abs(v.playbackRate - wanted) > 0.001) v.playbackRate = wanted
                   },
                   onCanPlay: () => {
                     setIsBuffering(false)

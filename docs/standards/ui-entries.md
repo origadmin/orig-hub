@@ -217,6 +217,7 @@
 | `plugin-row` | table 布局中的一行 | 插件域页面 · 表格 · 行 | 行内动作 `plugin-action-<id>` 按 `actions[].body.$row.<key>` 取值引用，宿主不执行表达式 |
 | `plugin-submit` | form 布局的提交按钮 | 插件域页面 · 表单 · 主操作 | 动作语义 → `Button`（TONE_VARIANT.primary），不得用裸 `<button>` |
 | `plugin-loading` | 数据拉取中的占位 | 插件域页面 · 主内容 | 只在「尚无数据且正在拉」时出现；已有数据时静默刷新（不闪白） |
+| `plugin-action-result` | 插件声明式动作完成后的可见结果 | 插件域页面 · 动作结果（BUG-1107） | 成功消息来自响应 `message`；失败仍走 `plugin-error`；`intent=preview` 打开唯一播放器，不靠本条证明成功 |
 | `plugins-registry-error` | 插件注册表**读取/解析失败**原因 | 设置 · 插件分区（BUG-856） | 与「已装插件为空」严格分开：注册表坏了必须直出 `parse plugin registry <path>: …`，不得呈现成「没有插件」（取不到 ≠ 没有） |
 | `page-template-header` | 页面壳四件套容器（title/secondary/filter/primary） | 全站页面壳 · 顶部 | BUG-848：内置域由 `ContextBar` 提供、插件域由 `PageTemplate` 提供，同屏 `page-title` 只允许 1 个 |
 
