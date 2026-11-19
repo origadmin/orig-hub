@@ -51,6 +51,10 @@ const NEW_TIDS = [
   'episode-source-group',
   'episode-source-group-toggle',
   'episode-source-group-items',
+  'episode-source-group-quick',
+  'episode-source-group-quick-source',
+  'episode-source-group-quick-jump-tg',
+  'episode-source-group-quick-view',
 ]
 
 const I18N_KEYS = [
@@ -116,7 +120,7 @@ const CHECKS = [
   },
   {
     id: 'C5',
-    name: '五个新增入口已登记 ui-entries.md',
+    name: '九个新增入口已登记 ui-entries.md（含组头四颗复报修正入口）',
     test: (f) => NEW_TIDS.every((id) =>
       new RegExp('^\\| `' + id + '` \\|[^|]+\\|[^|]+\\|', 'm').test(f[REL.ui])),
   },
@@ -139,12 +143,27 @@ const CHECKS = [
     test: (f) => !/primary_locked/.test(f[REL.rs]) && !/primary_locked/.test(f[REL.schema]),
   },
   {
+    id: 'C9',
+    name: '复报修正：组头常驻每条来源的跳转 TG / 查看，折叠态不丢功能',
+    test: (f) => {
+      const s = code(REL.sd, f)
+      const at = s.indexOf('data-testid="episode-source-group-quick"')
+      if (at < 0) return false
+      const body = s.slice(at, at + 2400)
+      return /data-testid="episode-source-group-quick-source"/.test(body)
+        && /data-item-id=\{s\.itemId\}/.test(body)
+        && /data-testid="episode-source-group-quick-jump-tg"/.test(body)
+        && /data-testid="episode-source-group-quick-view"/.test(body)
+        && /props\.onViewInTg\?\.\(qTgAt\)/.test(body)
+    },
+  },
+  {
     id: 'C8',
-    name: '规格档存在且写明 D1=B / D2=A 与 M1 台账',
+    name: '规格档存在且写明 D1=B / D2=A′ 与 M1/M2 台账',
     test: (f) => {
       const s = f[REL.doc]
-      return /D1=B/.test(s) && /D2=A/.test(s)
-        && /## 讨论节点台账/.test(s) && /\|\s*`M1`\s*\|/.test(s)
+      return /D1=B/.test(s) && /D2=A′/.test(s)
+        && /## 讨论节点台账/.test(s) && /\|\s*`M1`\s*\|/.test(s) && /\|\s*`M2`\s*\|/.test(s)
     },
   },
 ]
@@ -216,6 +235,20 @@ const MUTATIONS = [
     from: 'episode_part INTEGER NOT NULL DEFAULT 0',
     to: 'episode_part INTEGER NOT NULL DEFAULT 0,\n  primary_locked INTEGER NOT NULL DEFAULT 0',
     mustRed: ['C7'],
+  },
+  {
+    name: 'M9 删除组头常驻的每条来源入口（复报回归：两来源功能被折叠吞掉）',
+    rel: REL.sd,
+    from: 'data-testid="episode-source-group-quick"',
+    to: 'data-testid="episode-source-group-quick-old"',
+    mustRed: ['C9'],
+  },
+  {
+    name: 'M10 组头去掉浏览器查看入口',
+    rel: REL.sd,
+    from: 'data-testid="episode-source-group-quick-view"',
+    to: 'data-testid="episode-source-group-quick-view-old"',
+    mustRed: ['C9'],
   },
 ]
 

@@ -4486,6 +4486,57 @@ export function SeriesDetail(props: {
                               {open ? t('media.source.groupCollapse') : t('media.source.groupExpand')}
                             </button>
                           </div>
+                          {/* BUG-1082/1083 复报修正（用户选 C）：收起态也必须「明确两个来源」。
+                              组头常驻每条来源的标识 + 跳转 TG / 浏览器查看，组内只折路径与管理动作。
+                              data-item-id 逐条保留，操作不会因同源折叠而丢失。 */}
+                          <div
+                            className="flex flex-wrap items-center gap-1 border-t border-border-subtle/50 px-2 py-1"
+                            data-testid="episode-source-group-quick"
+                            data-count={g.items.length}
+                          >
+                            {g.items.map((s) => {
+                              const qTgUrl = sourceMessageUrl(s.source, s.ref)
+                              const qTgAt = parseSourceRef(s.ref, s.source)
+                              return (
+                                <span
+                                  key={s.itemId}
+                                  className="inline-flex items-center gap-1 rounded border border-border-subtle/60 px-1.5 py-0.5"
+                                  data-testid="episode-source-group-quick-source"
+                                  data-item-id={s.itemId}
+                                >
+                                  <span
+                                    className="max-w-[110px] shrink-0 truncate text-[10px] text-muted"
+                                    title={originLabelOf(s)}
+                                  >
+                                    {originLabelOf(s)}
+                                  </span>
+                                  {qTgAt && props.onViewInTg ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => props.onViewInTg?.(qTgAt)}
+                                      className="rounded border border-border-subtle/70 px-1 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                                      title={t('media.viewInTg')}
+                                      data-testid="episode-source-group-quick-jump-tg"
+                                    >
+                                      {t('media.viewInTg')}
+                                    </button>
+                                  ) : null}
+                                  {qTgUrl ? (
+                                    <a
+                                      href={qTgUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="rounded border border-border-subtle/70 px-1 py-0.5 text-[10px] text-muted hover:bg-surface-2"
+                                      title={qTgUrl}
+                                      data-testid="episode-source-group-quick-view"
+                                    >
+                                      {t('media.episode.openInBrowser')}
+                                    </a>
+                                  ) : null}
+                                </span>
+                              )
+                            })}
+                          </div>
                           <ul
                             className={open ? 'flex flex-col gap-1 p-1' : 'hidden'}
                             data-testid="episode-source-group-items"

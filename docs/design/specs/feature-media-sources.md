@@ -20,7 +20,7 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 |---|---|
 | 为什么不自动选主 | §1 边界 + §8 D1=B |
 | 推荐规则是什么、为什么点才生效 | §6.1 `recommendPrimaryItemId` + §8 |
-| 同 hash 怎么折叠、子项 testid 会不会变 | §6.2 + §8 D2=A |
+| 同 hash 怎么折叠、子项 testid 会不会变 | §6.2 + §8 D2=A′ |
 | 怎么验没回退 | §9 + `verify_bug1082_1083_sources.cjs --teeth` |
 
 ## 1. 功能定位与边界
@@ -38,14 +38,14 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 |---|---|---|
 | `episode-source-recommend` | 主版本行信息行 | 点一次才把主版本切到推荐源；无更优源时不渲染 |
 | `episode-source-recommend-flag` | 展开后的备用源行 | 只标记「这条是推荐」，不承载动作 |
-| `episode-source-group` / `episode-source-group-toggle` | 备用源组头 | 默认收起；点开才列同源各路径 |
+| `episode-source-group` / `episode-source-group-toggle` | 备用源组头 | 默认收起（只折路径与管理动作）；每条来源的「跳转 TG / 查看」在组头常驻 |
 
 ## 3. 用户流程
 
 1. 打开剧集详情 → 选中一集 → 来源区主版本行常驻。
 2. 若存在画质更优的备用源，主版本行显示「推荐切主」；不点则主版本不变。
 3. 用户点「推荐切主」→ 走既有 `switchEpisodeSource` 手动切换 → 详情重取，推荐标记随之消失或重算。
-4. 备用源按 `contentHash` 分组；同组默认收起，展开后才看到每条路径与「切为主版本 / 移到指定集 / 摘除 / 跳转」动作。
+4. 备用源按 `contentHash` 分组；同组默认收起**只折路径与管理动作**，组头常驻逐条来源的「跳转 TG / 查看」入口（用户复报修正，选 C）。
 5. 用户展开主版本详情时，顺带展开所有来源组（保持既有「展开看细节」验收路径可用）。
 
 ## 4. 动作与按钮清单
@@ -61,8 +61,8 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 
 - 主版本行保持既有三段结构；只在信息行多一颗「推荐切主」按钮（有推荐才出现）。
 - 备用源区由「逐条平铺」改为「组头 + 组内列表」：
-  - 组头显示短 hash（无 hash 显示「hash 未计算」）+ `{n} 个来源` + 展开/收起。
-  - 组内 `<ul>` 始终在 DOM 中，收起态用 `hidden` 隐藏，子项 testid 不变。
+  - 组头显示短 hash（无 hash 显示「hash 未计算」）+ `{n} 个来源` + 展开/收起；**下一行常驻每条来源的标识 + 各自的「跳转 TG / 浏览器查看」**（`episode-source-group-quick*`，带 `data-item-id`）—— 复报修正：两个来源的功能不能因折叠丢失。
+  - 组内 `<ul>` 始终在 DOM 中，收起态用 `hidden` 隐藏的只是**路径 + 切主/摘除/移动/跳转动作行**；子项 testid 不变。
   - 未算 hash 的源按 `item:<itemId>` 独立成组，不合并到「未知」大组。
 - 错误/空态：无备用源时不渲染分组区；推荐为空时不渲染推荐按钮。
 
@@ -104,7 +104,7 @@ i18n 新增 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommend
 | 代号 | 结论 | 判据 |
 |---|---|---|
 | **D1=B** | 只推荐、不自动改 | 无自动 `switchSource` effect；无 `primary_locked`；点推荐按钮才切换 |
-| **D2=A** | 同 hash 分组、默认收起 | 分组区 `data-open=0`；组内 `<ul hidden>`；子项 testid 不变 |
+| **D2=A′** | 同 hash 分组、默认收起**仅指路径与管理动作**；组头常驻每条来源的跳转/查看 | 分组区 `data-open=0`；组内 `<ul hidden>`；`episode-source-group-quick` 在折叠态仍渲染且每条来源各一颗跳转/查看；子项 testid 不变 |
 
 ## 9. 接口请求
 
@@ -135,7 +135,8 @@ i18n 新增 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommend
 | 项 | 状态 |
 |---|---|
 | BUG-1081 关系三态 | 保留，`episode-source-relation` 不改 |
-| BUG-671/593/664 折叠态动作约束 | 保持：子项动作仍只在子项展开态出现 |
+| `BUG-671/593/664 折叠态动作约束` | 保持：子项动作仍只在子项展开态出现；组头新增的快捷入口是用户复报后新裁定，不改子项约束 |
+| 用户复报「两个来源的跳转TG/查看功能丢失」 | 已修：D2=A′ 组头常驻入口；`episode-source-group-quick*` 可在折叠态点击 |
 | 沙箱不能跑 WebView2 GUI | 真机终验交用户双击 bin |
 
 ## 讨论节点台账
@@ -143,3 +144,4 @@ i18n 新增 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommend
 | 代号 | 结论 | 落点 | 触发原话或时机 |
 |---|---|---|---|
 | `M1` | 旧结论：推荐 A（自动选主 + 锁定）→ 新结论：D1=B 手动推荐切主、D2=A 同 hash 分组折叠 → 为什么：用户指定手动方案 | git-bug BUG-1082/1083「方案确认（2026-11-19 用户拍板）」；本文件 §6 / §8 | 「使用手动操作方案,请修复.」 |
+| `M2` | 旧结论：D2=A 默认收起隐藏整张 `<ul>`（连跳转/查看一起藏）→ 新结论：D2=A′ 只折路径与管理动作，组头常驻每条来源的跳转 TG / 查看 → 为什么：用户复报「2个组的功能不能丢失」，当场选 C（组头聚合入口） | git-bug BUG-1082/1083「复报与方案修正（2026-11-19）」；本文件 §5 / §6.2 / §8 | 「我需要明确两个来源(跳转TG,查看),所以不能删掉功能(2个组的功能不能丢失)」 |
