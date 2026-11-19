@@ -1025,16 +1025,33 @@ export function SeriesDetail(props: {
     return [...m.values()]
   }, [altSources])
   /**
-   * BUG-1110：来源只有**一个展开层** —— 一个组级开关控制全部同源组，组内不再有
-   * 第二层「视频内容还有展开」。旧实现三层 state（主版本 / 逐组 / 组内每条）
-   * 让用户展开同源后还要逐条再点，正是「双重展开、没有组的操作概念」的根因。
+   * BUG-1110 复报：来源只有**一个展开层**，而且展开单位必须是「组」。
+   * 旧实现把同一 `sourcesOpen` 套到所有组，组头没有自己的开关；用户既要逐组看证据，
+   * 又不能被要求逐条点「视频内容」二次展开。现在：每组一枚组级开关，组开则组内
+   * 全部来源条目与操作一次展开；顶部「展开全部」是组集合的批量操作，不是第二层。
    */
-  const [sourcesOpen, setSourcesOpen] = useState(false)
+  const [expandedSourceGroups, setExpandedSourceGroups] = useState<Set<string>>(new Set())
   useEffect(() => {
-    setSourcesOpen(false)
+    setExpandedSourceGroups(new Set())
   }, [cur?.itemId])
-  const toggleSources = () => setSourcesOpen((v) => !v)
-  const expandAllSourceGroups = () => setSourcesOpen(true)
+  const allSourceGroupsOpen =
+    sourceGroups.length > 0 && sourceGroups.every((g) => expandedSourceGroups.has(g.key))
+  const toggleAllSourceGroups = () => {
+    setExpandedSourceGroups(allSourceGroupsOpen
+      ? new Set()
+      : new Set(sourceGroups.map((g) => g.key)))
+  }
+  const toggleSourceGroup = (key: string) => {
+    setExpandedSourceGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+  const expandAllSourceGroups = () => {
+    setExpandedSourceGroups(new Set(sourceGroups.map((g) => g.key)))
+  }
 
   // BUG-573：来源行的**容器/编码**（HEVC/H.264、MP4/Matroska…）。分辨率/码率/大小/
   // 时长已由 BUG-113 的 `EpisodeSourceRef` 下发（`sourceQualityText` 渲染），但这两项
@@ -4453,21 +4470,20 @@ export function SeriesDetail(props: {
                 ) : null}
                 {sourceGroups.length > 0 ? (
                   <div className="flex flex-col gap-1">
-                    {/* BUG-1110：一个组级开关控制全部同源组（多组数据点一次全展开）。
-                        组内不再单独展开 —— 消除「展开同源后视频内容还有展开」的第二层。 */}
+                    {/* BUG-1110：顶部是「组集合」的批量操作；真正的展开单位仍然是每一组。 */}
                     <button
                       type="button"
-                      onClick={toggleSources}
-                      aria-expanded={sourcesOpen}
+                      onClick={toggleAllSourceGroups}
+                      aria-expanded={allSourceGroupsOpen}
                       className="self-start rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                       data-testid="episode-sources-expand-all"
                     >
-                      {sourcesOpen
+                      {allSourceGroupsOpen
                         ? t('media.source.groupsCollapse')
                         : t('media.source.groupsExpand', { n: sourceGroups.length })}
                     </button>
                     {sourceGroups.map((g) => {
-                      const open = sourcesOpen
+                      const open = expandedSourceGroups.has(g.key)
                       const groupLabel = g.hash
                         ? sourceFingerprint({ contentHash: g.hash })
                         : t('media.source.fingerprintUnknown')
@@ -4480,12 +4496,16 @@ export function SeriesDetail(props: {
                           data-open={open ? '1' : '0'}
                         >
                           <div className="flex min-w-0 items-center gap-x-2 px-2 py-1 text-[10px] text-muted">
-                            <span
-                              className="min-w-0 flex-1 truncate font-mono"
+                            <button
+                              type="button"
+                              onClick={() => toggleSourceGroup(g.key)}
+                              aria-expanded={open}
+                              className="min-w-0 flex-1 truncate text-left font-mono hover:text-fg-mid"
                               title={groupLabel}
+                              data-testid="episode-source-group-toggle"
                             >
                               {groupLabel}
-                            </span>
+                            </button>
                             <span className="shrink-0">
                               {t('media.source.groupCount', { n: g.items.length })}
                             </span>
@@ -4548,8 +4568,7 @@ export function SeriesDetail(props: {
                             {g.items.map((s) => {
                               const sTgUrl = sourceMessageUrl(s.source, s.ref)
                               const sTgAt = parseSourceRef(s.ref, s.source)
-                              // BUG-1110：组内随组展开，不再有逐条第二层（open 来自组级 sourcesOpen）。
-                              const open = sourcesOpen
+                              // BUG-1110：组内随组展开，不再有逐条第二层（open 来自本组的组级开关）。
                               const q = formatPrefix(s.itemId) + sourceQualityText(s)
                               return (
                                 <li

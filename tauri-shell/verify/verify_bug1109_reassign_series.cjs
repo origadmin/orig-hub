@@ -11,6 +11,8 @@ const path = require('node:path')
 const cdp = require('./lib/cdp.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
+const SHOTS = path.resolve(__dirname, '../../verify_shots/bug1109')
+fs.mkdirSync(SHOTS, { recursive: true })
 const APP = 'http://127.0.0.1:5180/'
 let pass = 0
 let fail = 0
@@ -24,18 +26,24 @@ function staticChecks(src) {
   // 重归链路：by-refs 查全部 itemId + moveItemToSlot 逐个重归
   check('S1 修正用 moveItemToSlot 而非 enqueueCacheTask 覆写',
     /moveItemToSlot\(itemIds\[i\]/.test(src.panel))
-  const confirmBlock = src.panel.slice(src.panel.indexOf('const confirmReingest'), src.panel.indexOf('const confirmReingest') + 2200)
+  const confirmBlock = src.panel.slice(src.panel.indexOf('const confirmReingest'), src.panel.indexOf('const confirmReingest') + 4200)
   check('S2 confirmReingest 内不再走 enqueueCacheTask',
     !/enqueueCacheTask\(/.test(confirmBlock))
-  check('S3 用 by-refs 查单元全部消息 itemId',
-    /findMediaItemIdsByRefs\('tg', refs\)/.test(confirmBlock))
+  check('S3 用 by-refs 查单元全部消息 itemId（按发布序）',
+    /findMediaItemIdsByRefs\('tg', ordered\.map\(\(x\) => x\.ref\)\)/.test(confirmBlock) &&
+    /messageId: m\.messageId/.test(src.panel))
   check('S4 标题禁止回退：目标剧集用当次选定真标题新建',
     /createSeries\(\{ title: reingestSeries\.title \}\)/.test(confirmBlock) &&
-    /只改归属 \/ 槽位、不写 title/.test(src.panel))
+    /只改归属 \/ 槽位，不写/.test(src.panel))
   check('S5 重归接目标剧集现有最大集号之后',
     /const startNo = \(target\.episodeCount \?\? 0\) \+ 1/.test(confirmBlock))
-  check('S6 只对已入库单元可点（!pickable 分支渲染修正按钮）',
-    /!pickable \? \(/.test(src.panel) && /data-testid="tg-filter-reingest"/.test(src.panel))
+  check('S6 只对整组已登记单元可点（by-refs 真源，不是 downloaded）',
+    /const canReingest = !pickable && ingestedCount === u\.members\.length/.test(src.panel) &&
+    /\{canReingest \? \(/.test(src.panel) &&
+    /data-testid="tg-filter-reingest"/.test(src.panel))
+  check('S10 存在缺项时先拒绝、零写入（不在查证前创建目标剧集）',
+    /if \(missing\.length > 0\)/.test(confirmBlock) &&
+    confirmBlock.indexOf('missing.length > 0') < confirmBlock.indexOf('createSeries('))
   check('S7 结果可见（重归条数 + 目标剧名）',
     /tg\.filterReingestDone', \{ n: itemIds\.length, title: reingestSeries\.title \}/.test(confirmBlock))
   check('S8 新入口已登记台账', /tg-filter-reingest-target/.test(src.uiEntries))
@@ -46,6 +54,7 @@ async function installStub(page) {
   await page.evaluate(() => {
     const native = window.fetch.bind(window)
     window.__calls = []
+    window.__byRefsMode = 'all'
     const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } })
     window.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input.url
@@ -62,7 +71,12 @@ async function installStub(page) {
           { channelId: -100123, messageId: 101, groupId: 'grp1', downloaded: true, type: 'photo', caption: '' },
         ] })
       }
-      if (url.includes('/api/media/items/by-refs')) return json({ ids: { '-100123:100': 501, '-100123:101': 502 } })
+      if (url.includes('/api/media/items/by-refs')) {
+        const ids = window.__byRefsMode === 'none'
+          ? {}
+          : { '-100123:100': 501, '-100123:101': 502 }
+        return json({ ids })
+      }
       if (/\/api\/media\/series\/\d+/.test(url) && method === 'GET') return json({ id: 900, episodeCount: 3, title: '目标剧集' })
       if (url.includes('/api/media/series') && method === 'POST') return json({ id: 900 })
       if (/\/api\/media\/item\/\d+\/move-to-slot/.test(url)) return json({ targetEpisodeId: 1, becameSecondary: false, removedSourceEpisodes: 0 })
@@ -129,14 +143,42 @@ async function installStub(page) {
       return e ? e.innerText : null
     })
     check('R7 结果可见且含条数+剧名', !!notice && /2/.test(notice) && /目标剧集/.test(notice), notice)
+    await page.screenshot(path.join(SHOTS, '01-reingest-done.png'))
+
+    // R8：by-refs 返回空时，即使消息显示「已下载」也不得挂修正入口。
+    await page.evaluate(() => {
+      window.__byRefsMode = 'none'
+      const files = document.querySelector('[data-testid="nav-files"]'); if (files) files.click()
+    })
+    await new Promise((r) => setTimeout(r, 500))
+    await page.evaluate(() => {
+      const tg = document.querySelector('[data-testid="nav-tg"]'); if (tg) tg.click()
+    })
+    await new Promise((r) => setTimeout(r, 1800))
+    await page.evaluate(() => {
+      const row = document.querySelector('[data-testid="tg-filter-row"] button')
+      if (row) row.click()
+    })
+    await new Promise((r) => setTimeout(r, 1600))
+    const gated = await page.evaluate(() =>
+      document.querySelectorAll('[data-testid="tg-filter-reingest"]').length)
+    check('R8 未登记单元不显示修正入口（downloaded ≠ ingested）', gated === 0, `buttons=${gated}`)
+    await page.screenshot(path.join(SHOTS, '02-unregistered-no-entry.png'))
 
     // teeth：改回旧实现（confirmReingest 用 enqueueCacheTask）⇒ S1/S2 必红
     const broken = src.panel
       .replace('moveItemToSlot(itemIds[i], targetSeriesId, startNo + i, 1)', 'enqueueCacheTask({ chatId: u.channelId, messageIds: ids })')
-    const origConfirm = src.panel.slice(src.panel.indexOf('const confirmReingest'), src.panel.indexOf('const confirmReingest') + 2200)
-    const brokenConfirm = broken.slice(broken.indexOf('const confirmReingest'), broken.indexOf('const confirmReingest') + 2200)
+    const origConfirm = src.panel.slice(src.panel.indexOf('const confirmReingest'), src.panel.indexOf('const confirmReingest') + 4200)
+    const brokenConfirm = broken.slice(broken.indexOf('const confirmReingest'), broken.indexOf('const confirmReingest') + 4200)
     check('T1 反向变异：换回 enqueueCacheTask 必判红',
       !/enqueueCacheTask\(/.test(origConfirm) && /enqueueCacheTask\(/.test(brokenConfirm))
+    const brokenGate = src.panel.replace(
+      'const canReingest = !pickable && ingestedCount === u.members.length',
+      'const canReingest = !pickable')
+    check('T2 反向变异：删掉已登记判据必判红',
+      /ingestedCount === u\.members\.length/.test(src.panel) &&
+      !/ingestedCount === u\.members\.length/.test(brokenGate.slice(
+        brokenGate.indexOf('const canReingest'), brokenGate.indexOf('const canReingest') + 180)))
   } finally {
     await browser.close()
   }

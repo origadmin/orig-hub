@@ -1491,6 +1491,7 @@
   "tg.filterReingestHint": "Move this already-ingested item — with its videos, photos and same-source entries — into the newly selected series in the media library. No bytes are re-downloaded; titles stay as-is and never revert.",
   "tg.filterReingestTargetLabel": "Re-file to series",
   "tg.filterReingestNoItems": "No ingested item found; nothing to re-file.",
+  "tg.filterReingestPartialMissing": "{n} item(s) in this group are not ingested yet; complete re-filing is blocked. Ingest the missing items first.",
   "tg.filterReingestConfirm": "Confirm re-file",
   "tg.filterReingesting": "Re-filing…",
   "tg.filterReingestDone": "Re-filed {n} item(s) to \"{title}\" (bytes not re-downloaded)",

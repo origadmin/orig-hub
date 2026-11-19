@@ -208,8 +208,46 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   /** 弹窗选定的目标剧集（BUG-1109：修正的对象是剧集归属，不是内容类型）。 */
   const [reingestSeries, setReingestSeries] = useState<{ seriesId?: number; title: string } | null>(null)
   const [reingesting, setReingesting] = useState(false)
+  /**
+   * BUG-1109 复报：入口真源必须是「媒体库已登记」，不能是 `downloaded`。
+   * 后者只证明 TG 字节在盘，相册里大量已下载但未登记的消息会误挂「修正归属」，
+   * 点开后又因查不到 item 报错 —— 用户看到的就是「修了不存在的对象」。
+   */
+  const [ingestedByRef, setIngestedByRef] = useState<Record<string, number>>({})
+  const ingestRefsSeqRef = useRef(0)
 
   const units = useMemo(() => groupHits(hits), [hits])
+
+  /** 一次请求查出当前页全部单元的登记态；晚到响应用序号丢弃，避免竞态覆盖。 */
+  useEffect(() => {
+    const refs = units.flatMap((u) =>
+      u.members.map((m) => `${u.channelId}:${m.messageId}`),
+    )
+    const seq = ingestRefsSeqRef.current + 1
+    ingestRefsSeqRef.current = seq
+    if (refs.length === 0) {
+      setIngestedByRef({})
+      return
+    }
+    let cancelled = false
+    void findMediaItemIdsByRefs('tg', refs)
+      .then((ids) => {
+        if (!cancelled && seq === ingestRefsSeqRef.current) setIngestedByRef(ids)
+      })
+      .catch(() => {
+        if (!cancelled && seq === ingestRefsSeqRef.current) setIngestedByRef({})
+      })
+    return () => { cancelled = true }
+  }, [units])
+
+  /** BUG-1109：组内落位顺序 = TG 发布序（messageId 升序），不是 itemId 升序。 */
+  const unitRefs = useCallback(
+    (u: (typeof units)[number]) =>
+      u.members
+        .map((m) => ({ ref: `${u.channelId}:${m.messageId}`, messageId: m.messageId }))
+        .sort((a, b) => a.messageId - b.messageId),
+    [],
+  )
 
   /**
    * BUG-1109：dev-only 验收钩子 —— CDP 直接打开「修正归属」确认弹窗并注入目标剧集，
@@ -224,9 +262,10 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         setReingestSeries({ seriesId, title })
       },
       units: () => units.map((u) => ({ key: u.key, members: u.members.length })),
+      ingested: () => ingestedByRef,
     }
     return () => { delete (window as unknown as Record<string, unknown>).__debugReingest }
-  }, [units])
+  }, [units, ingestedByRef])
 
   /**
    * BUG-437：命中列表必须跟着监控内容走 —— 「显示总的全部数据」。
@@ -602,16 +641,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [units, selected, onIngested, t])
 
   /**
-   * BUG-1109：已入库条目的「修正归属」提交（用户 2026-11-20 定稿语义）。
+   * BUG-1109 复报：修正只认「媒体库已登记条目」。
    *
-   * 旧实现（BUG-1079/1080）只走 `alreadyIngested` 早退分支覆写 `contentType`，
-   * 不碰剧集 —— 用户判定「没头没尾、修了不存在的对象」。新语义：
-   *   ① 只对已入库单元可用（渲染条件见下）；
-   *   ② 弹窗选**新剧集**（复用入库弹窗的系列选择）；
-   *   ③ 把该单元全部消息（视频 / 图片 / 内容同源）按 ref 查出 itemId；
-   *   ④ 逐个 `moveItemToSlot` 重归到目标剧集，接在该剧集现有最大集号之后；
-   *   ⑤ 标题禁止回退：`moveItemToSlot` 只改归属 / 槽位、不写 title；目标剧集用
-   *      用户**当次选定**的真标题（新建时 `createSeries({title})`），不回退成占位。
+   * 顺序是硬约束：先按 ref 证明视频 / 图片 / 内容全部已入库，再碰目标剧集。
+   * 旧实现先建剧集再查 item，查不到就留下一个空剧集并报错 —— 用户看到的是
+   * 「修了不存在的对象、没头没尾」。现在任何一条未登记都直接拒绝，零写入。
+   *
+   * 真重归仍走 `moveItemToSlot`：只改归属 / 槽位，不写 `media_item.title`，
+   * 因此标题不会回退；组内顺序按 TG 发布序而非 itemId 数值序。
    */
   const confirmReingest = useCallback(async () => {
     if (!reingestKey || !reingestSeries) return
@@ -623,6 +660,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     setReingesting(true)
     setNotice(null)
     try {
+      const ordered = unitRefs(u)
+      const byRef = await findMediaItemIdsByRefs('tg', ordered.map((x) => x.ref))
+      const missing = ordered.filter((x) => typeof byRef[x.ref] !== 'number')
+      if (missing.length > 0) {
+        throw new Error(t('tg.filterReingestPartialMissing', { n: missing.length }))
+      }
+      const itemIds = ordered.map((x) => byRef[x.ref] as number)
+
       // 目标剧集：选了已有就用它，否则用弹窗给出的真标题新建（标题禁止回退）。
       let targetSeriesId = reingestSeries.seriesId
       if (!targetSeriesId) {
@@ -631,15 +676,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       }
       const target = await getSeries(targetSeriesId)
       const startNo = (target.episodeCount ?? 0) + 1
-
-      // 单元内全部消息（视频 / 图片 / 内容同源）按 (source=tg, ref=chat:msg) 查 itemId。
-      const refs = u.members.map((m) => `${u.channelId}:${m.messageId}`)
-      const byRef = await findMediaItemIdsByRefs('tg', refs)
-      const itemIds = refs
-        .map((r) => byRef[r])
-        .filter((id): id is number => typeof id === 'number')
-        .sort((a, b) => a - b)
-      if (itemIds.length === 0) throw new Error(t('tg.filterReingestNoItems'))
 
       // 串行重归：同段落同一集时先到者为主源，顺序必须确定。
       for (let i = 0; i < itemIds.length; i += 1) {
@@ -654,7 +690,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     } finally {
       setReingesting(false)
     }
-  }, [reingestKey, reingestSeries, units, onIngested, t])
+  }, [reingestKey, reingestSeries, units, onIngested, t, unitRefs])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="tg-filter-panel">
@@ -706,6 +742,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             // 可勾 = 组内还有缺字节成员、且本会话未提交（BUG-485：已提交 = 终态，
             // 与整组已入库同属不可勾；并给「已提交」徽标，不静默装没发生）。
             const pickable = !submitted.has(k) && u.members.some((m) => !m.downloaded)
+            // BUG-1109 复报：只有整组都在媒体库登记时才挂「修正归属」。
+            // downloaded 只证明 TG 字节在盘，不等于已入库 —— 两者必须分开。
+            const ingestedCount = !pickable
+              ? unitRefs(u).filter((x) => typeof ingestedByRef[x.ref] === 'number').length
+              : 0
+            const canReingest = !pickable && ingestedCount === u.members.length
             const isNew = newUnitKeys.has(k)
             const newest = u.members.reduce<TgMonitorFilterHit | null>(
               (acc, m) => (acc == null || (m.date ?? 0) > (acc.date ?? 0) ? m : acc),
@@ -764,26 +806,27 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     ) : !pickable ? (
                       <span className="flex items-center gap-1.5">
                         <span className="text-success">{t('tg.downloaded')}</span>
-                        {/* BUG-1079/BUG-1080：已入库条目独立修正入口。复选框仍不可勾
-                            （勾选==选择下载，语义不动），这里只重算元数据。历史条目
-                            因旧逻辑写错的类型/标题由此修正，零字节重下。 */}
-                        <button
-                          type="button"
-                          data-testid="tg-filter-reingest"
-                          className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2"
-                          onClick={() => {
-                            if (!onChooseIngestTitle) return
-                            const unit = units.find((x) => x.key === k)
-                            const n = unit?.members.length ?? 1
-                            void onChooseIngestTitle(unitTitle(unit ?? units[0]), n).then((c) => {
-                              if (!c) return
-                              setReingestKey(k)
-                              setReingestSeries({ seriesId: c.seriesId, title: c.title })
-                            })
-                          }}
-                        >
-                          {t('tg.filterReingest')}
-                        </button>
+                        {/* BUG-1109 复报：入口只认整组已登记（video/photo/content 同口径）。
+                            复选框仍不可勾（勾选==选择下载），这里只改剧集归属与槽位。 */}
+                        {canReingest ? (
+                          <button
+                            type="button"
+                            data-testid="tg-filter-reingest"
+                            className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2"
+                            onClick={() => {
+                              if (!onChooseIngestTitle) return
+                              const unit = units.find((x) => x.key === k)
+                              const n = unit?.members.length ?? 1
+                              void onChooseIngestTitle(unitTitle(unit ?? units[0]), n).then((c) => {
+                                if (!c) return
+                                setReingestKey(k)
+                                setReingestSeries({ seriesId: c.seriesId, title: c.title })
+                              })
+                            }}
+                          >
+                            {t('tg.filterReingest')}
+                          </button>
+                        ) : null}
                       </span>
                     ) : null
                   }

@@ -11524,13 +11524,23 @@ impl Store {
             files: self
                 .count_one("SELECT COUNT(*) FROM media_item WHERE kind = 'file'", ())
                 .await?,
-            series: self.count_one("SELECT COUNT(*) FROM media_series", ()).await?,
-            // BUG-999：收藏侧栏 TAB 的计数与 `GET /api/media/series?favorite=1`
-            // 同一真源（该端点的 post-filter 就是 `s.favorite`）。不许侧栏自己
-            // 拿分页剧集列表 filter 一遍当总数（BUG-125/133 同源纪律）。
+            // BUG-1108 复报：侧栏徽标与剧集墙实际可见行必须同谓词。
+            // `GET /api/media/series` 会隐藏 D18 便利序列（`source_key LIKE 'item:%'`），
+            // 统计若仍数进这些行，就会出现「徽标 225 / 墙 146」——用户说的三态脱离。
+            series: self
+                .count_one(
+                    "SELECT COUNT(*) FROM media_series \
+                     WHERE source_key IS NULL OR source_key NOT LIKE 'item:%'",
+                    (),
+                )
+                .await?,
+            // BUG-999 + BUG-1108：收藏侧栏 TAB 与 `GET /api/media/series?favorite=1`
+            // 同谓词；后者先排 D18 便利序列再筛收藏，这里必须一致。
             favorites: self
                 .count_one(
-                    "SELECT COUNT(*) FROM media_series WHERE favorite = 1",
+                    "SELECT COUNT(*) FROM media_series \
+                     WHERE favorite = 1 \
+                       AND (source_key IS NULL OR source_key NOT LIKE 'item:%')",
                     (),
                 )
                 .await?,
@@ -12970,6 +12980,8 @@ mod tests {
     /// **反向证伪**：装回旧 struct（无 files/favorites）编译不过；把
     /// `WHERE kind = 'file'` 换成 `'video'` ⇒ 断言①必败；把 `favorite = 1` 换成
     /// `favorite = 0` ⇒ 断言③必败；计数若被写成常量 1，第二组断言必败。
+    /// BUG-1108：第三部 `source_key='item:9'` 是剧集墙隐藏的 D18 便利序列，
+    /// 去掉隐藏谓词后 `series==3 / favorites==2` ⇒ 两条断言立即变红。
     #[tokio::test]
     async fn library_stats_reports_file_kind_and_favorite_counts_bug999() {
         let s = Store::open(tmp_db("bug999_counts")).await.unwrap();
@@ -12982,9 +12994,10 @@ mod tests {
             .unwrap();
         s.conn
             .execute(
-                "INSERT INTO media_series (id, title, kind, favorite, created_at, updated_at)
-                 VALUES (1, '收藏剧', 'series', 1, 1, 1),
-                        (2, '普通剧', 'series', 0, 1, 1)",
+                "INSERT INTO media_series (id, title, kind, favorite, source_key, created_at, updated_at)
+                 VALUES (1, '收藏剧', 'series', 1, NULL, 1, 1),
+                        (2, '普通剧', 'series', 0, NULL, 1, 1),
+                        (3, 'D18便利序列', 'series', 1, 'item:9', 1, 1)",
                 (),
             )
             .await

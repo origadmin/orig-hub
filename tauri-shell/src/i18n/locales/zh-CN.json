@@ -1491,6 +1491,7 @@
   "tg.filterReingestHint": "把这条已入库内容的视频、图片与同源项一起重归到新选的剧集媒体库。不重新下载字节，标题保持原样、不会回退。",
   "tg.filterReingestTargetLabel": "重归到剧集",
   "tg.filterReingestNoItems": "没有找到已入库的条目，无法重归。",
+  "tg.filterReingestPartialMissing": "该组还有 {n} 条未入库，不能完整重归。请先用「入库选中」补齐。",
   "tg.filterReingestConfirm": "确认重归",
   "tg.filterReingesting": "重归中…",
   "tg.filterReingestDone": "已把 {n} 条重归到《{title}》（字节未重下）",

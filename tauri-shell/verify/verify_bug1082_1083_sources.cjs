@@ -50,6 +50,7 @@ const NEW_TIDS = [
   'episode-source-recommend-flag',
   'episode-source-group',
   'episode-sources-expand-all',
+  'episode-source-group-toggle',
   'episode-source-group-items',
   'episode-source-group-quick',
   'episode-source-group-quick-source',
@@ -96,15 +97,18 @@ const CHECKS = [
   },
   {
     id: 'C3',
-    name: 'BUG-1110：来源只有一层展开 —— 单一组级开关控制全部组，组内无二次展开',
+    name: 'BUG-1110 复报：来源只有一层展开 —— 每组组头是开关，批量入口只操作组集合',
     test: (f) => {
       const s = code(REL.sd, f)
-      return /const \[sourcesOpen, setSourcesOpen\] = useState\(false\)/.test(s)
-        && /const toggleSources = \(\) => setSourcesOpen\(\(v\) => !v\)/.test(s)
+      return /const \[expandedSourceGroups, setExpandedSourceGroups\] = useState<Set<string>>\(new Set\(\)\)/.test(s)
+        && /const allSourceGroupsOpen =\s*\n?\s*sourceGroups\.length > 0 && sourceGroups\.every/.test(s)
+        && /const toggleAllSourceGroups = \(\) =>/.test(s)
+        && /const toggleSourceGroup = \(key: string\) =>/.test(s)
         && /data-testid="episode-sources-expand-all"/.test(s)
-        && /const open = sourcesOpen/.test(s)
+        && /data-testid="episode-source-group-toggle"/.test(s)
+        && /const open = expandedSourceGroups\.has\(g\.key\)/.test(s)
         // 双重展开的旧 state 必须彻底消失
-        && !/altSourceOpen|openSourceGroups|toggleSourceGroup/.test(s)
+        && !/altSourceOpen|openSourceGroups|const open = sourcesOpen/.test(s)
         && /if \(next\) expandAllSourceGroups\(\)/.test(s)
     },
   },
@@ -121,7 +125,7 @@ const CHECKS = [
   },
   {
     id: 'C5',
-    name: '九个新增入口已登记 ui-entries.md（含组头四颗复报修正入口）',
+    name: '十个新增入口已登记 ui-entries.md（含组级展开开关）',
     test: (f) => NEW_TIDS.every((id) =>
       new RegExp('^\\| `' + id + '` \\|[^|]+\\|[^|]+\\|', 'm').test(f[REL.ui])),
   },
@@ -191,28 +195,28 @@ const MUTATIONS = [
   {
     name: 'M2 把手动推荐改成自动切换 effect',
     rel: REL.sd,
-    from: '  const expandAllSourceGroups = () => setSourcesOpen(true)',
-    to: '  useEffect(() => {\n    if (recommendedSourceItemId !== null) switchSource(cur, recommendedSourceItemId)\n  }, [recommendedSourceItemId])\n  const expandAllSourceGroups = () => setSourcesOpen(true)',
+    from: '  const expandAllSourceGroups = () => {\n    setExpandedSourceGroups(new Set(sourceGroups.map((g) => g.key)))\n  }',
+    to: '  useEffect(() => {\n    if (recommendedSourceItemId !== null) switchSource(cur, recommendedSourceItemId)\n  }, [recommendedSourceItemId])\n  const expandAllSourceGroups = () => {\n    setExpandedSourceGroups(new Set(sourceGroups.map((g) => g.key)))\n  }',
     mustRed: ['C2'],
   },
   {
-    name: 'M3 恢复逐组 state（双重展开回归）',
+    name: 'M3 恢复逐条 state（双重展开回归）',
     rel: REL.sd,
-    from: 'const [sourcesOpen, setSourcesOpen] = useState(false)',
-    to: 'const [sourcesOpen, setSourcesOpen] = useState(false)\n  const [altSourceOpen, setAltSourceOpen] = useState<Record<number, boolean>>({})',
+    from: 'const [expandedSourceGroups, setExpandedSourceGroups] = useState<Set<string>>(new Set())',
+    to: 'const [expandedSourceGroups, setExpandedSourceGroups] = useState<Set<string>>(new Set())\n  const [altSourceOpen, setAltSourceOpen] = useState<Record<number, boolean>>({})',
     mustRed: ['C3'],
   },
   {
-    name: 'M4 默认展开全部来源',
+    name: 'M4 批量入口恒真（组集合判据失效）',
     rel: REL.sd,
-    from: 'const [sourcesOpen, setSourcesOpen] = useState(false)',
-    to: 'const [sourcesOpen, setSourcesOpen] = useState(true)',
+    from: 'const allSourceGroupsOpen =\n    sourceGroups.length > 0 && sourceGroups.every((g) => expandedSourceGroups.has(g.key))',
+    to: 'const allSourceGroupsOpen = true',
     mustRed: ['C3'],
   },
   {
     name: 'M5 组内恢复逐条二次展开',
     rel: REL.sd,
-    from: 'const open = sourcesOpen',
+    from: 'const open = expandedSourceGroups.has(g.key)',
     to: 'const open = altSourceOpen[s.itemId] === true',
     mustRed: ['C3'],
   },
@@ -250,6 +254,13 @@ const MUTATIONS = [
     from: 'data-testid="episode-source-group-quick-view"',
     to: 'data-testid="episode-source-group-quick-view-old"',
     mustRed: ['C9'],
+  },
+  {
+    name: 'M11 删除每组自己的组级展开开关',
+    rel: REL.sd,
+    from: 'data-testid="episode-source-group-toggle"',
+    to: 'data-testid="episode-source-group-toggle-old"',
+    mustRed: ['C3'],
   },
 ]
 
