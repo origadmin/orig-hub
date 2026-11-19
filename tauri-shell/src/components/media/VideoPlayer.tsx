@@ -11,8 +11,9 @@ import {
   Info,
   Maximize,
   Minimize,
-  Pause,
+   Pause,
   PictureInPicture,
+  Pin,
   Play,
   Repeat,
   Rewind,
@@ -35,6 +36,8 @@ import { displayCurrentSeconds } from '../../lib/playerTime'
 import { fetchTgTools } from '../../api/tg'
 import { daemonBase } from '../../api/daemon'
 import { fetchActiveTranscodes, type ActiveTranscodeJob } from '../../api/transcode'
+import { setWindowAlwaysOnTop, windowAlwaysOnTop } from '../../api/tauri'
+import { isTauri } from '../../lib/env'
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
 import { trace } from '../../lib/appTrace'
@@ -1943,6 +1946,40 @@ export function VideoPlayer({
   const [haltReason, setHaltReason] = useState<'stream-unavailable' | 'copy-required' | null>(null)
   /** 播放调试叠层开关：D 键 / 右键切换（YouTube Stats-for-Nerds 式），见 PlayerDebugOverlay */
   const [debug, setDebug] = useState(false)
+  /** BUG-1113：主窗置顶（钉子）。状态只认壳命令回读，浏览器调试态只留本地可观测状态。 */
+  const [windowPinned, setWindowPinned] = useState(false)
+  const [pinHint, setPinHint] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!isTauri()) return
+    void windowAlwaysOnTop()
+      .then(setWindowPinned)
+      .catch(() => setPinHint(t('player.pinDesktopOnly')))
+  }, [t])
+
+  const toggleWindowPin = () => {
+    if (!isTauri()) {
+      if (import.meta.env.DEV) {
+        const next = !windowPinned
+        setWindowPinned(next)
+        ;(window as unknown as Record<string, unknown>).__debugWindowPin = next
+        return
+      }
+      setPinHint(t('player.pinDesktopOnly'))
+      return
+    }
+    const next = !windowPinned
+    void setWindowAlwaysOnTop(next)
+      .then((actual) => {
+        setWindowPinned(actual)
+        setPinHint(null)
+        trace('window.pin', { onTop: actual })
+      })
+      .catch((e) => {
+        setPinHint(t('player.pinFailed'))
+        trace('window.pin.failed', { error: String(e) })
+      })
+  }
 
   /**
    * BUG-657A 多段跳过（由不播区间逆算可播区间）。
@@ -3943,6 +3980,27 @@ export function VideoPlayer({
                 data-active={isPiP ? '1' : '0'}
               >
                 <PictureInPicture className="h-5 w-5" />
+              </button>
+
+              {/* BUG-1113：窗口置顶钉子。与播放器同生命周期，不新增导航位。 */}
+              <button
+                type="button"
+                title={pinHint ?? (windowPinned ? t('player.unpin') : t('player.pin'))}
+                aria-label={windowPinned ? t('player.unpin') : t('player.pin')}
+                aria-pressed={windowPinned}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleWindowPin()
+                  pokeControls()
+                }}
+                className={cn(
+                  'flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15',
+                  windowPinned && 'bg-accent/25 text-accent',
+                )}
+                data-testid="player-pin"
+                data-active={windowPinned ? '1' : '0'}
+              >
+                <Pin className="h-5 w-5" />
               </button>
 
               {/* BUG-820：调试面板可见入口 —— 此前只有 D 键 / 右键（不可发现），

@@ -67,6 +67,16 @@ export function restartDaemon(): Promise<DaemonStatus> {
   return invoke('restart_daemon')
 }
 
+/** BUG-1113：读取主窗置顶态（桌面壳命令；浏览器调试模式调用方须先判宿主）。 */
+export function windowAlwaysOnTop(): Promise<boolean> {
+  return invoke('window_always_on_top')
+}
+
+/** BUG-1113：切换主窗置顶态并回读引擎真实状态。 */
+export function setWindowAlwaysOnTop(onTop: boolean): Promise<boolean> {
+  return invoke('set_window_always_on_top', { onTop })
+}
+
 /**
  * 保存 Telegram 配置（api_id/api_hash/proxy）。
  *

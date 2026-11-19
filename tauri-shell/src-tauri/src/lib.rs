@@ -1021,6 +1021,25 @@ fn restart_daemon(
     Ok(daemon_report(&app, actual, true, Some(pid)))
 }
 
+/// BUG-1113：读取主窗置顶态。浏览器调试模式没有 Tauri 宿主，命令不会被调用。
+#[tauri::command]
+fn window_always_on_top(app: tauri::AppHandle) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    win.is_always_on_top().map_err(|e| e.to_string())
+}
+
+/// BUG-1113：切换主窗置顶态，回读真实结果而不是只回报「请求已发」。
+#[tauri::command]
+fn set_window_always_on_top(app: tauri::AppHandle, on_top: bool) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    win.set_always_on_top(on_top).map_err(|e| e.to_string())?;
+    win.is_always_on_top().map_err(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------------------
 // orig-tg sidecar（Telegram REST 服务，9877）：与 daemon 同模式由外壳托管。
 // 凭证存 appDataDir/tg/config.json（APP 内配置一次，无需手动环境变量）；
@@ -1328,6 +1347,8 @@ pub fn run() {
             ensure_daemon,
             stop_daemon,
             restart_daemon,
+            window_always_on_top,
+            set_window_always_on_top,
             tg_save_config,
             shell_probe,
             open_path_trusted,

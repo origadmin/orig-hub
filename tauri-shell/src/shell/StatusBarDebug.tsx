@@ -23,6 +23,16 @@ type RawState = 'idle' | 'loading' | 'ok' | 'error'
 
 type ActivityObj = { tasks?: unknown[]; [k: string]: unknown } | null
 
+/** BUG-1112：原始响应只展示前 64 KiB；大响应不得在 UI 线程无界 stringify。 */
+const RAW_LIMIT = 64 * 1024
+const DEBUG_TIMEOUT_MS = 3000
+const compactRaw = (value: unknown): string => {
+  const raw = JSON.stringify(value, null, 2)
+  return raw.length <= RAW_LIMIT
+    ? raw
+    : `${raw.slice(0, RAW_LIMIT)}\n…（已截断 ${raw.length - RAW_LIMIT} 字符）`
+}
+
 export const StatusBarDebug = memo(function StatusBarDebug() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -33,6 +43,7 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
   const [stateActivity, setStateActivity] = useState<RawState>('idle')
   const [stateHealth, setStateHealth] = useState<RawState>('idle')
   const [errAll, setErrAll] = useState<string | null>(null)
+  const [everRefreshed, setEverRefreshed] = useState(false)
 
   const connState = useConnState()
   const tgService = useStore((s) => s.tgService)
@@ -43,31 +54,45 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
 
   const refresh = async () => {
     setErrAll(null)
+    setEverRefreshed(true)
     setStateSources('loading')
     setStateActivity('loading')
     setStateHealth('loading')
-    // 来源健康已从统一 /api/downloads 的 sources 携带，不再单独请求 /api/sources（BUG-520）。
-    const [a, h] = await Promise.allSettled([
-      fetchDownloads('all'),
-      health(),
-    ])
-    if (a.status === 'fulfilled') {
-      setActivityObj((a.value as unknown as ActivityObj) ?? null)
-      setStateActivity('ok')
-      setSources(JSON.stringify(a.value?.sources ?? null, null, 2))
-      setStateSources('ok')
-    } else {
-      setActivityObj(null)
-      setStateActivity('error')
-      setSources(String(a.reason))
-      setStateSources('error')
-    }
-    if (h.status === 'fulfilled') {
-      setHealthRaw(JSON.stringify(h.value, null, 2))
-      setStateHealth('ok')
-    } else {
-      setHealthRaw(String(h.reason))
-      setStateHealth('error')
+    // BUG-1112：所有网络动作只在用户显式点「刷新接口」时发生；打开抽屉是纯本地
+    // 状态切换，绝不因播放中的大响应 / 僵尸端点把整个界面拖死。
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), DEBUG_TIMEOUT_MS)
+    const init = { signal: controller.signal }
+    const failures: string[] = []
+    try {
+      // 来源健康已从统一 /api/downloads 的 sources 携带，不再单独请求 /api/sources（BUG-520）。
+      const [a, h] = await Promise.allSettled([
+        fetchDownloads('all', init),
+        health(init),
+      ])
+      if (a.status === 'fulfilled') {
+        setActivityObj((a.value as unknown as ActivityObj) ?? null)
+        setStateActivity('ok')
+        setSources(compactRaw(a.value?.sources ?? null))
+        setStateSources('ok')
+      } else {
+        setActivityObj(null)
+        setStateActivity('error')
+        setSources(String(a.reason))
+        setStateSources('error')
+        failures.push(String(a.reason))
+      }
+      if (h.status === 'fulfilled') {
+        setHealthRaw(compactRaw(h.value))
+        setStateHealth('ok')
+      } else {
+        setHealthRaw(String(h.reason))
+        setStateHealth('error')
+        failures.push(String(h.reason))
+      }
+      if (failures.length) setErrAll(`${failures.length} 个调试接口失败或超时（${DEBUG_TIMEOUT_MS}ms）`)
+    } finally {
+      window.clearTimeout(timer)
     }
   }
 
@@ -75,10 +100,7 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
     <>
       <button
         type="button"
-        onClick={() => {
-          setOpen((v) => !v)
-          if (!open) void refresh()
-        }}
+        onClick={() => setOpen((v) => !v)}
         title={t('statusbar.debugTitle')}
         className="flex h-6 items-center gap-1 rounded border border-border-subtle px-1.5 text-[11px] text-fg-muted hover:bg-surface-2 hover:text-fg-strong"
         data-testid="statusbar-debug"
@@ -140,6 +162,11 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
                 {t('statusbar.debugRefresh')}
               </button>
             </div>
+            {!everRefreshed && (
+              <div className="rounded border border-border-subtle bg-background/40 px-2 py-1 text-[10px] text-muted">
+                {t('statusbar.debugManualHint')}
+              </div>
+            )}
 
             <Section title={t('statusbar.debugHealth')} state={stateHealth}>
               <RawBlock text={healthRaw} state={stateHealth} />

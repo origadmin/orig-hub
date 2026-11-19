@@ -1125,8 +1125,8 @@ export type EngineHealth = {
   version?: string | null
   startedAt?: number | null
 }
-export function health(): Promise<EngineHealth> {
-  return request<EngineHealth>('/health')
+export function health(init?: RequestInit): Promise<EngineHealth> {
+  return request<EngineHealth>('/health', init)
 }
 
 /**
@@ -1297,10 +1297,12 @@ export interface ActivitySnapshot {
  * 现在两者合流：列表只有 `/api/downloads`，`/api/activity` 退为已废弃别名
  * （仅既有探针依赖，产品代码不再调用）。
  */
-export function fetchDownloads(scope?: 'active' | 'all'): Promise<ActivitySnapshot> {
+export function fetchDownloads(scope?: 'active' | 'all', init?: RequestInit): Promise<ActivitySnapshot> {
   // BUG-564：无参 = 服务端缺省 all（唯一列表接口语义）；只有显式覆盖才带查询参数。
+  // BUG-1112：调试面板显式刷新可传 AbortSignal；打开面板本身不发请求。
   return request<ActivitySnapshot>(
     scope ? `/api/downloads?scope=${scope}` : '/api/downloads',
+    init,
   )
 }
 

@@ -41,8 +41,8 @@
 | 媒体库 | `collection-player-segments` | components/media/CollectionPlayer.tsx:139 | 待验 |  |
 | 媒体库 | `collection-player-video` | components/media/CollectionPlayer.tsx:117 | 待验 |  |
 | 媒体库 | `confirm-grouped-warn` | components/MediaLibraryPanel.tsx:2911 | 待验 |  |
-| 媒体库 | `debug-active-job-*` | components/media/VideoPlayer.tsx:1472 | 待验 |  |
-| 媒体库 | `debug-active-jobs` | components/media/VideoPlayer.tsx:1463 | 待验 |  |
+| 媒体库 | `debug-active-job-*` | components/media/VideoPlayer.tsx:1475 | 待验 |  |
+| 媒体库 | `debug-active-jobs` | components/media/VideoPlayer.tsx:1466 | 待验 |  |
 | 媒体库 | `dir-manage-add` | components/media/ManagedRootsDialog.tsx:191 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
 | 媒体库 | `dir-manage-done` | components/media/ManagedRootsDialog.tsx:208 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
 | 媒体库 | `dir-manage-new-picker` | components/media/ManagedRootsDialog.tsx:172 | NG | BUG-690 · N2 同一功能两处：受管目录在设置页另有一套内联实现（managed-root-*） |
@@ -270,7 +270,7 @@
 | 媒体库 | `media-organize` | components/MediaLibraryPanel.tsx:2592 | 待验 |  |
 | 媒体库 | `media-service-down` | components/MediaLibraryPanel.tsx:2153 | 待验 |  |
 | 媒体库 | `media-viewer` | components/MediaViewer.tsx:827 | 待验 |  |
-| 媒体库 | `next-episode-preload` | components/media/VideoPlayer.tsx:3260 | 待验 |  |
+| 媒体库 | `next-episode-preload` | components/media/VideoPlayer.tsx:3297 | 待验 |  |
 | 媒体库 | `organize-apply` | components/media/OrganizeWizard.tsx:272 | 待验 |  |
 | 媒体库 | `organize-conflict-*` | components/media/OrganizeWizard.tsx:232 | 待验 |  |
 | 媒体库 | `organize-preset-*` | components/media/OrganizeWizard.tsx:147 | 待验 |  |
@@ -283,31 +283,32 @@
 | 媒体库 | `organize-wizard` | components/media/OrganizeWizard.tsx:114 | NG | BUG-666 · N1 行为错：点遮罩即关，多步向导直接退出 |
 | 媒体库 | `organize-written` | components/media/OrganizeWizard.tsx:202 | 待验 |  |
 | 媒体库 | `photo-strip-item` | components/MediaViewer.tsx:1321 | 待验 |  |
-| 媒体库 | `player-btn-stats` | components/media/VideoPlayer.tsx:3952 | 待验 |  |
-| 媒体库 | `player-buffering` | components/media/VideoPlayer.tsx:3386 | 待验 |  |
-| 媒体库 | `player-buffering-hint` | components/media/VideoPlayer.tsx:3391 | 待验 |  |
-| 媒体库 | `player-debug-overlay` | components/media/VideoPlayer.tsx:1445 | 待验 |  |
-| 媒体库 | `player-decode-error` | components/media/VideoPlayer.tsx:3482 | 待验 |  |
-| 媒体库 | `player-decode-error-halted` | components/media/VideoPlayer.tsx:3505 | 待验 |  |
-| 媒体库 | `player-decode-error-hint` | components/media/VideoPlayer.tsx:3557 | 待验 |  |
-| 媒体库 | `player-frame-preview` | components/media/VideoPlayer.tsx:1105 | 待验 |  |
-| 媒体库 | `player-generate-playable-copy` | components/media/VideoPlayer.tsx:3528 | 待验 |  |
-| 媒体库 | `player-loop` | components/media/VideoPlayer.tsx:3894 | 待验 |  |
-| 媒体库 | `player-next` | components/media/VideoPlayer.tsx:3700 | 待验 |  |
-| 媒体库 | `player-nobytes` | components/media/VideoPlayer.tsx:3447 | 待验 |  |
-| 媒体库 | `player-open-original` | components/media/VideoPlayer.tsx:3468 | 待验 |  |
-| 媒体库 | `player-open-original-fatal` | components/media/VideoPlayer.tsx:3492 | 待验 |  |
-| 媒体库 | `player-open-original-halted` | components/media/VideoPlayer.tsx:3538 | 待验 |  |
-| 媒体库 | `player-pip` | components/media/VideoPlayer.tsx:3942 | 待验 |  |
-| 媒体库 | `player-play-interval` | components/media/VideoPlayer.tsx:3920 | 待验 |  |
-| 媒体库 | `player-prev` | components/media/VideoPlayer.tsx:3667 | 待验 |  |
-| 媒体库 | `player-raw-fallback` | components/media/VideoPlayer.tsx:3405 | 待验 |  |
-| 媒体库 | `player-recache` | components/media/VideoPlayer.tsx:3458 | 待验 |  |
-| 媒体库 | `player-skip-band` | components/media/VideoPlayer.tsx:1161 | 待验 |  |
-| 媒体库 | `player-time-text` | components/media/VideoPlayer.tsx:633 | 待验 |  |
-| 媒体库 | `player-time-text-secondary` | components/media/VideoPlayer.tsx:639 | 待验 |  |
-| 媒体库 | `player-timeline-hover` | components/media/VideoPlayer.tsx:1083 | 待验 |  |
-| 媒体库 | `player-timeline-mark` | components/media/VideoPlayer.tsx:1183 | 待验 |  |
+| 媒体库 | `player-btn-stats` | components/media/VideoPlayer.tsx:4010 | 待验 |  |
+| 媒体库 | `player-buffering` | components/media/VideoPlayer.tsx:3423 | 待验 |  |
+| 媒体库 | `player-buffering-hint` | components/media/VideoPlayer.tsx:3428 | 待验 |  |
+| 媒体库 | `player-debug-overlay` | components/media/VideoPlayer.tsx:1448 | 待验 |  |
+| 媒体库 | `player-decode-error` | components/media/VideoPlayer.tsx:3519 | 待验 |  |
+| 媒体库 | `player-decode-error-halted` | components/media/VideoPlayer.tsx:3542 | 待验 |  |
+| 媒体库 | `player-decode-error-hint` | components/media/VideoPlayer.tsx:3594 | 待验 |  |
+| 媒体库 | `player-frame-preview` | components/media/VideoPlayer.tsx:1108 | 待验 |  |
+| 媒体库 | `player-generate-playable-copy` | components/media/VideoPlayer.tsx:3565 | 待验 |  |
+| 媒体库 | `player-loop` | components/media/VideoPlayer.tsx:3931 | 待验 |  |
+| 媒体库 | `player-next` | components/media/VideoPlayer.tsx:3737 | 待验 |  |
+| 媒体库 | `player-nobytes` | components/media/VideoPlayer.tsx:3484 | 待验 |  |
+| 媒体库 | `player-open-original` | components/media/VideoPlayer.tsx:3505 | 待验 |  |
+| 媒体库 | `player-open-original-fatal` | components/media/VideoPlayer.tsx:3529 | 待验 |  |
+| 媒体库 | `player-open-original-halted` | components/media/VideoPlayer.tsx:3575 | 待验 |  |
+| 媒体库 | `player-pin` | components/media/VideoPlayer.tsx:4000 | OK | BUG-1113 · N1: verify_bug1113_window_pin.cjs 真栈 CDP 验证双态可切且播放不中断 |
+| 媒体库 | `player-pip` | components/media/VideoPlayer.tsx:3979 | 待验 |  |
+| 媒体库 | `player-play-interval` | components/media/VideoPlayer.tsx:3957 | 待验 |  |
+| 媒体库 | `player-prev` | components/media/VideoPlayer.tsx:3704 | 待验 |  |
+| 媒体库 | `player-raw-fallback` | components/media/VideoPlayer.tsx:3442 | 待验 |  |
+| 媒体库 | `player-recache` | components/media/VideoPlayer.tsx:3495 | 待验 |  |
+| 媒体库 | `player-skip-band` | components/media/VideoPlayer.tsx:1164 | 待验 |  |
+| 媒体库 | `player-time-text` | components/media/VideoPlayer.tsx:636 | 待验 |  |
+| 媒体库 | `player-time-text-secondary` | components/media/VideoPlayer.tsx:642 | 待验 |  |
+| 媒体库 | `player-timeline-hover` | components/media/VideoPlayer.tsx:1086 | 待验 |  |
+| 媒体库 | `player-timeline-mark` | components/media/VideoPlayer.tsx:1186 | 待验 |  |
 | 媒体库 | `series-actions` | components/media/SeriesDetail.tsx:2490 | 待验 |  |
 | 媒体库 | `series-actions-row` | components/media/SeriesDetail.tsx:2485 | 待验 |  |
 | 媒体库 | `series-bulk-export` | components/MediaLibraryPanel.tsx:2496 | 待验 |  |
@@ -917,10 +918,10 @@
 | 外壳 | `statusbar` | shell/ContextBarStatus.tsx:5 | 待验 |  |
 | 外壳 | `statusbar` | shell/MainLayout.tsx:635 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
 | 外壳 | `statusbar-conn` | shell/MainLayout.tsx:707 | NG | BUG-682 · N2 层级错：底栏跨模块显示 TG 入库状态；连接状态不可点，看不到插件与 daemon 三级 |
-| 外壳 | `statusbar-debug` | shell/StatusBarDebug.tsx:84 | 待验 |  |
-| 外壳 | `statusbar-debug-close` | shell/StatusBarDebug.tsx:98 | 待验 |  |
-| 外壳 | `statusbar-debug-refresh` | shell/StatusBarDebug.tsx:138 | 待验 |  |
-| 外壳 | `statusbar-debug-section-*` | shell/StatusBarDebug.tsx:179 | 待验 |  |
+| 外壳 | `statusbar-debug` | shell/StatusBarDebug.tsx:106 | 待验 |  |
+| 外壳 | `statusbar-debug-close` | shell/StatusBarDebug.tsx:120 | 待验 |  |
+| 外壳 | `statusbar-debug-refresh` | shell/StatusBarDebug.tsx:160 | 待验 |  |
+| 外壳 | `statusbar-debug-section-*` | shell/StatusBarDebug.tsx:206 | 待验 |  |
 | 外壳 | `tg-history-count` | shell/ContextBar.tsx:105 | 待验 |  |
 | 外壳 | `tg-history-menu` | shell/ContextBar.tsx:88 | 待验 |  |
 | 外壳 | `tg-monitor-menu` | shell/ContextBar.tsx:52 | 待验 |  |
@@ -1065,13 +1066,13 @@
 
 | 模块 | 入口数 | NG | OK | 待验 |
 | --- | --- | --- | --- | --- |
-| 媒体库 | 457 | 13 | 1 | 443 |
+| 媒体库 | 458 | 13 | 2 | 443 |
 | 设置 | 93 | 7 | 17 | 69 |
 | TG 插件 | 199 | 34 | 1 | 164 |
 | 下载 | 49 | 1 | 2 | 46 |
 | 外壳 | 102 | 3 | 3 | 96 |
 | 其它 | 135 | 0 | 0 | 135 |
-| **合计** | **1035** | **58** | **24** | **953** |
+| **合计** | **1036** | **58** | **25** | **953** |
 
 ## 同一文件内重复的 testid
 
