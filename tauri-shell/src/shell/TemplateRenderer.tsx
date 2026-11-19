@@ -15,6 +15,7 @@
  *   3. 未知 `type` / 未知 `layout` 一律**报错而不是猜**（猜出来的渲染 = 静默错误）。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from '../i18n'
 import type {
   PluginTemplate,
   PluginTemplateAction,
@@ -141,13 +142,18 @@ interface RendererProps {
   pageTitle?: string
   /** form 页保存成功后的回调（如配置保存后切回浏览页并刷新）。 */
   onAfterSave?: () => void
+  /** BUG-1098：插件声明了 config 页（由 PluginPage 从 pages 派生，零逐插件分支）。 */
+  configAvailable?: boolean
+  /** 点击「去配置」后由宿主切页；无 config 页时调用方不传。 */
+  onOpenConfig?: () => void
 }
 
 /**
  * 四布局渲染器。数据源拉取、动作提交、错误呈现都在这一层统一，
  * 布局之间只差「怎么摆」——这正是「插件只出声明」的落点。
  */
-export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave }: RendererProps) {
+export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, configAvailable, onOpenConfig }: RendererProps) {
+  const { t } = useTranslation()
   const [data, setData] = useState<unknown>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -202,6 +208,11 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave }:
     return Array.isArray(items) ? (items as Record<string, unknown>[]) : []
   }, [data])
 
+  // BUG-1098：422 = 插件声明的必备前置条件未满足（如 baseUrl 未配置）。
+  // 只凭 pages 元数据决定给不给「去配置」入口，宿主零逐插件分支；
+  // 没有 config 页的插件仍走原错误态，不许无中生有按钮。
+  const needsConfig = Boolean(configAvailable && onOpenConfig && /^422\b/.test((error ?? '').trim()))
+
   if (!isLayout(template.layout)) {
     return (
       <PageError
@@ -219,7 +230,15 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave }:
         </h2>
       ) : null}
       {error ? (
-        <PageError testId="plugin-error" message={error} retryLabel="重试" onRetry={() => void load()} />
+        <PageError
+          testId="plugin-error"
+          message={needsConfig ? t('plugin.error.needsConfig') : error}
+          retryLabel="重试"
+          onRetry={() => void load()}
+          actionLabel={needsConfig ? t('plugin.error.openConfig') : undefined}
+          onAction={needsConfig ? onOpenConfig : undefined}
+          actionTestId="plugin-config-cta"
+        />
       ) : null}
       {loading && !data ? (
         <div className="text-xs text-fg-soft" data-testid="plugin-loading">

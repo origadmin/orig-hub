@@ -29,6 +29,8 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | `M9` | 用户对配置入口「1 和 3 讲的不是一回事吗？都是配置里的？2 个都可以」⇒ 不纠结入口形态，采用**通用声明式多 UI 页**：插件 `ui/` 下存在 `config.json` 即自动获得「配置」页签，零逐插件硬编码；hub 按约定探测，不改插件包 | 本档 §4.6 | 「1和3讲的不是一回事吗? 都是配置里的? 2个感觉都可以」 |
 | `M10` | 用户第三次验收 **全部 NG / 正确率 0**，直接否定 M8 的代理处置与 M9 的承载方式：`proxyUrl` 放插件私有 `config.json`、以及把它理解成代理面板新增第四渠道，**都是错的**。正解是「插件需要代理，注册支持」——这是早就确定的核心设计，插件一切动态，缺后端就由 daemon 支持 | 本档 §1d / §4.7 / §6 判据 14–17 | 「全部NG,代理配置没有'在线流入库'配置. 违反核心设计,实现混乱全部NG. 正确率0」+「不是新增,是插件需要代理,注册支持. 这是早就讨论确定的核心设计.你到底理解没有? 插件一切都是动态的.」+「明确1点,这个有没有后端? 没有后端应该通过daemon支持.」 |
 | `M11` | 代理真链路定为：manifest `proxy_support` 三态声明 → 安装入注册表 → 代理面板按注册表动态生成 per-plugin 通道（不按插件名硬编码、不新增固定第四卡）→ daemon 按全局/独立策略解析有效值并注入 `ORIG_PLUGIN_PROXY` → 插件进程读取注入值出网。`proxy_support=none` 的插件绝不注入；Global 模式通道锁定派生，Independent 模式三档可编辑；改配置须重启在跑的 service 插件才算真生效 | 本档 §4.7；`config.rs` / `state.rs` / `routes.rs` | BUG-907 原始定义（插件元数据代理字段 + 每插件独立开关 + 全局统一 + 细节覆盖）+ M10 用户裁定 |
+| `M12` | 用户实测「可安装目录」点安装报 502，质疑「你都不验证的吗?」。真实取证：GitHub 直链 200，但会话 `HTTPS_PROXY=127.0.0.1:7001` 的 CONNECT 隧道 502；`reqwest::Client::new()` 继承 env 代理，而 hub 配置的全局代理是关闭的（httpEffective=null）。裁定：**daemon 出网代理真源只能是 daemon 配置**，未配置就 `no_proxy()` 显式直连（BUG-1097） | 本档 §1e / §4.8；`routes.rs::post_plugin_install_from_url` | 「CDN 加速: 502 Bad Gateway: download plugin: error sending request for url…」+「你都不验证的吗?」 |
+| `M13` | 同一轮第二个症状「服务返回错误（422），请稍后重试」= stream-ingest 未填 `baseUrl` 时 `/list` 的 422 被 `describeUiError` 压成通用文案，页面无任何配置引导。裁定：宿主按声明式 `pages` 元数据（含 config 页）+ 原始 `^422` 给通用「去配置」CTA，**零逐插件分支**（BUG-1098） | 本档 §1e / §4.9；`TemplateRenderer` / `PageError` / `PluginPage` | 「服务返回错误（422），请稍后重试」+「你都不验证的吗?」 |
 
 ## 1. 触发诉求与现状取证
 
@@ -97,6 +99,17 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 - `docs/design/architecture/plugin-standalone-and-db-separation-2026-10-30.md`：daemon 管注册表、生命周期、代理、聚合；前端动态 TAB + 模板渲染，不认识任何具体插件。
 - `docs/design/decisions/cdn-accel-plugin-2026-11-14.md`：hub 只建一次通用能力/Hook 消费层，同类插件零 hub 改动；服务端禁止按插件名写分支。
 - `docs/standards/interfaces.md §1.6`：所有插件通过注册支持请求捕获或主动推送，服务端不得按插件名分支。
+
+## 1e. 第四次实测：安装 502 与 422 通用文案（M12/M13）
+
+用户第四次按编号验收直接给两个红：① CDN 加速安装 502；② 在线流入库 422 只给通用文案。用户质问「你都不验证的吗?」——此前验收只覆盖本地 `.ohplug` 安装，没真打目录直链，这是验收面缺口，本轮补真实 HTTP 复现与反向证伪。
+
+| 症状 | 真实探测 | 定性 |
+|---|---|---|
+| 安装 CDN 加速 502 | 直链 `curl --noproxy '*'` = 200（5.3s）、7897 代理 = 200（1.7s）、会话代理 7001 = CONNECT 502；`POST /api/plugins/install-from-url` 真复现 502/21s。`/api/config` 的 `globalEnabled=false`、`httpEffective=null` | `reqwest::Client::new()` 继承 GUI 进程 env 代理（BUG-1097）。**代理真源必须是 daemon 配置**，没配就 `no_proxy()` 直连；配了就用 `effective_http_url()`（socks5→socks5h 远端 DNS），与 `verify_proxy()` 同口径 |
+| 在线流入库 422 | `/api/plugins/stream-ingest/ui?page=main` = 200 且 `pages=[main,config]`；`dataSource=/api/plugin/stream-ingest/list` → 422 `baseUrl not configured`；`PageError` 经 `describeUiError` 只显示 `服务返回错误（422），请稍后重试` | 声明式页面的**前置条件未满足**，不是不可恢复错误（BUG-1098）。宿主已有 `pages` 元数据 ⇒ 按 `^422 + config 页存在` 给通用「去配置」按钮，零逐插件硬编码；没有 config 页时不许造按钮 |
+
+**判据补充**：安装链路必须在“坏 env 代理 + hub 未配代理”下真实返回成功；422 引导必须能被反向证伪（删 CTA/删 422 分支判红）。两者都进 verifier，不再用静态字符串当结论。
 
 ## 2. 修什么、不修什么
 

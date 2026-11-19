@@ -539,6 +539,7 @@
 | `media-sort-select` | 媒体库排序方式 | 媒体库 · 工具栏 | 只改展示顺序；与内容类型筛选同排，不独占一整行 |
 | `page-template` | 通用页面骨架（默认 testId） | 全站 · 页面根 | `PageTemplate` 的 `testId` 默认值，可被各域覆盖；自身无写动作 |
 | `plugin-error` | 插件模板加载失败 | 插件页 · 错误态 | 直出 `error` 原因 + 重试；不得渲染成空页 |
+| `plugin-config-cta` | 插件 422 且声明了 config 页时的「去配置」按钮 | 插件页 · 错误态 | BUG-1098：只按 `pages` 元数据与 `^422` 判定，零逐插件分支；无 config 页时不得出现 |
 | `plugin-render-error` | 不支持的模板 layout | 插件页 · 错误态 | 明列允许的 layout（table/detail/form/dashboard），不静默降级 |
 | `series-selection-bar` | 选中的这批剧集 | 媒体库 · 剧集视图 · 批量条 | `countTestId` 同源计数；与条目视图批量条互斥，不同时出现 |
 | `series-split-select` | 拆剧时选中的这一集 | 剧集详情 · 拆分层 · 复选框 | 拆分中禁用；整行可点（BUG-327） |

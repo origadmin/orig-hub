@@ -2132,7 +2132,33 @@ async fn post_plugin_install_from_url(
     if !PLUGIN_CATALOG.iter().any(|(_, _, _, _, u)| *u == req.url) {
         return Err((StatusCode::UNPROCESSABLE_ENTITY, "url is not in plugin catalog".to_string()));
     }
-    let bytes = reqwest::Client::new()
+    // BUG-1097：代理真源只能是 daemon 配置。默认 reqwest 客户端会继承进程 env
+    // （GUI 启动的 daemon 拿到了会话 HTTPS_PROXY=127.0.0.1:7001，但该代理 CONNECT 502），
+    // 于是「hub 里没开代理」仍被 env 偷偷代理，GitHub 直链安装必挂。
+    // 这里显式二选一：配了就用统一 HTTP 通道，没配就 no_proxy() 直连，绝不读 env。
+    let proxy_url = st.cfg().effective_http_url();
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .connect_timeout(std::time::Duration::from_secs(10));
+    builder = match proxy_url {
+        Some(u) => {
+            // socks5h = 远端 DNS，与 verify_proxy() 同一口径（socks5 本地解析会拿到污染 IP）。
+            let url = u
+                .replace("socks5://", "socks5h://")
+                .replace("socks://", "socks5h://");
+            match reqwest::Proxy::all(&url) {
+                Ok(p) => builder.proxy(p),
+                Err(e) => {
+                    return Err((StatusCode::BAD_GATEWAY, format!("invalid plugin download proxy: {e}")))
+                }
+            }
+        }
+        None => builder.no_proxy(),
+    };
+    let client = builder
+        .build()
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("build plugin download client: {e}")))?;
+    let bytes = client
         .get(&req.url)
         .send()
         .await

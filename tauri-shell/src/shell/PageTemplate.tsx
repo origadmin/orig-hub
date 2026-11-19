@@ -155,9 +155,13 @@ export function PageError(props: {
   message: string | null | undefined
   retryLabel?: string
   onRetry?: () => void
+  /** 可选的第二动作（如「去配置」）；无此能力时调用方不得传。 */
+  actionLabel?: string
+  onAction?: () => void
+  actionTestId?: string
   testId?: string
 }) {
-  const { message, retryLabel, onRetry, testId } = props
+  const { message, retryLabel, onRetry, actionLabel, onAction, actionTestId, testId } = props
   const { t } = useTranslation()
   const text = (message ?? '').trim() || t('common.actionFailed')
   return (
@@ -173,6 +177,16 @@ export function PageError(props: {
           className="mt-3 text-xs text-accent hover:underline"
         >
           {retryLabel ?? t('download.list.retry')}
+        </button>
+      ) : null}
+      {actionLabel && onAction ? (
+        <button
+          type="button"
+          data-testid={actionTestId ?? 'page-error-action'}
+          onClick={onAction}
+          className="mt-3 rounded border border-accent px-3 py-1.5 text-xs text-accent hover:bg-accent/10"
+        >
+          {actionLabel}
         </button>
       ) : null}
     </div>

@@ -61,6 +61,7 @@ export function PluginPage(props: { pluginId: string; title?: string }) {
     if (page !== 'main') setPage('main')
   }, [page])
 
+  const hasConfigPage = pages.some((p) => p.id === 'config')
   const pageTitle = title ?? template?.title ?? pluginId
 
   return (
@@ -97,6 +98,8 @@ export function PluginPage(props: { pluginId: string; title?: string }) {
           pluginId={pluginId}
           template={template}
           onAfterSave={afterSave}
+          configAvailable={hasConfigPage}
+          onOpenConfig={hasConfigPage ? () => switchPage('config') : undefined}
         />
       ) : null}
     </PageTemplate>

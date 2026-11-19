@@ -1855,6 +1855,8 @@
   "common.copied": "已复制",
   "common.actionFailed": "操作未完成，请重试",
   "common.serviceError": "服务返回错误（{status}），请稍后重试",
+  "plugin.error.needsConfig": "该插件尚未完成必要配置，请填写后重试。",
+  "plugin.error.openConfig": "去配置",
   "common.close": "关闭",
   "transcode.clearFinished": "清空已完成",
   "transcode.retry": "重试",
