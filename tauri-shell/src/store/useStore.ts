@@ -783,10 +783,11 @@ export const useStore = create<DownloadState>((set, get) => ({
     }
     // 4. 校准账号绑定态（orig-tg 会话）
     get().loadAccounts()
-    // 一次性校准：失败由 refreshTgState 内部分类留痕，不再 `.catch(() => {})`（BUG-090 / BUG-097）
-    await get().refreshTgState()
-    // 启动期不能一次定终身（BUG-097）：orig-tg 冷启动首次握手实测约 4s，上面这一次
-    // 探测多半赶不上；交给有界退避探测，在服务就绪后自动转正（就绪即停，非轮询）。
+    // BUG-1096：TG 会话态**不是启动放行的前置条件**。此前这里 `await refreshTgState()`，
+    // 而那条链在 `enabled && running` 时会打 `/api/tg/session`；服务进程在、会话接口
+    // 不回时，BootGate 会永久停在「加载资料库与配置…」。改为交给有界退避探测：
+    // 立即探一次（同样走 refreshTgState），失败/未就绪按 1.5s 退避最多 5 次，就绪即停；
+    // 它不返回 promise 给闸门，主界面不再被来源链路的情绪绑架。
     get().probeTg()
   },
 

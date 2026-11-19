@@ -124,15 +124,28 @@ export function tgHealth(): Promise<{ status: string }> {
  * 同时打出多条本请求（实测 2–6 条）。这些调用拿到的是同一时刻的同一份快照，
  * 没必要各发一条。这里只合并**同时在飞**的调用：先到的那个 promise 被后来者共享，
  * 结束后即释放，故不引入任何陈旧窗口（登录态变化后下一次调用照样现拉）。
+ *
+ * BUG-1096：每次真实请求都挂一个有界超时。TG 插件状态可能说 `running`，但会话接口
+ * 因 MTProto 冷握手/端口漂移而迟迟不回；没有超时时这条非关键请求能把启动闸门拖死。
+ * 超时按既有 TG 原因分类走同一条 i18n 链，原文只进日志。
  */
+const TG_SESSION_TIMEOUT_MS = 5000
 let sessionInFlight: Promise<TgSession> | null = null
 
 export function getTgSession(): Promise<TgSession> {
   if (sessionInFlight) return sessionInFlight
-  const p = request<TgSession>('/api/tg/session')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TG_SESSION_TIMEOUT_MS)
+  const p = request<TgSession>('/api/tg/session', { signal: controller.signal }).catch((e) => {
+    if (controller.signal.aborted) {
+      throw new Error(tgFailureMessage(0, '', 'tg session timeout'))
+    }
+    throw e
+  })
   sessionInFlight = p
   // 成功失败都释放：失败尤其不能留，否则一次网络抖动会被后续调用反复复用。
   const release = () => {
+    clearTimeout(timer)
     if (sessionInFlight === p) sessionInFlight = null
   }
   p.then(release, release)
