@@ -28,6 +28,9 @@ import {
   verifyProxy,
   type DaemonPlugin,
   type PluginCatalogItem,
+  type PluginProxyApplyResult,
+  type PluginProxyUpdate,
+  type PluginProxyView,
   type ProxyApplyResult,
   type ProxyChannelMode,
   type ProxyConfig,
@@ -710,6 +713,10 @@ export function SettingsPanel({
   const [tgSource, setTgSource] = useState<string | null>(null)
   const [httpEffective, setHttpEffective] = useState<string | null>(null)
   const [tgApply, setTgApply] = useState<ProxyApplyResult | null>(null)
+  /** BUG-907/M11：per-plugin 代理草稿，键 = 插件 id；由注册表视图动态生成，不硬编码插件名。 */
+  const [pluginProxyDrafts, setPluginProxyDrafts] = useState<Record<string, PluginProxyUpdate>>({})
+  const [pluginProxyViews, setPluginProxyViews] = useState<Record<string, PluginProxyView>>({})
+  const [pluginProxyApply, setPluginProxyApply] = useState<PluginProxyApplyResult | null>(null)
   /** BUG-1065：WEB 访问源白名单；内置基线只读，用户源可增删。 */
   const [corsOrigins, setCorsOrigins] = useState<string[]>([])
   const [defaultCorsOrigins, setDefaultCorsOrigins] = useState<string[]>([])
@@ -807,6 +814,17 @@ export function SettingsPanel({
         setTgEffective(cfg.proxy?.tgEffective ?? null)
         setHttpEffective(cfg.proxy?.httpEffective ?? null)
         setTgSource(cfg.proxy?.tgSource ?? null)
+        // M11：插件通道草稿来自 daemon 的注册表视图；键是插件 id，前端不认识具体插件。
+        const views = cfg.proxy?.pluginProxies ?? {}
+        setPluginProxyViews(views)
+        setPluginProxyDrafts(
+          Object.fromEntries(
+            Object.entries(views).map(([id, view]) => [
+              id,
+              { mode: view.mode, url: view.url ?? '' },
+            ]),
+          ),
+        )
         // BUG-1065：访问源真源来自 daemon，不写 localStorage；空用户列表是合法状态。
         setCorsOrigins(cfg.cors_origins ?? [])
         setDefaultCorsOrigins(cfg.default_cors_origins ?? [])
@@ -1241,7 +1259,8 @@ export function SettingsPanel({
    *
    * 顶层互斥决定请求体形状：全局模式只提交 strategy + globalEnabled + proxyUrl，
    * **绝不携带任何 per-channel 字段**（后端对全局模式下的通道字段一律 400）；
-   * 独立模式才提交两条通道的三档。生效值由引擎回读填入，结论只认 `tg.applied`。
+   * 独立模式才提交三条固定通道 + per-plugin 通道的三档。生效值由引擎回读填入，
+   * 结论只认 `tg.applied` 与 `plugins.applied`（重启并回读才算真生效）。
    */
   const persistProxy = async (): Promise<ProxyApplyResult | null> => {
     setProxyBusy(true)
@@ -1259,6 +1278,13 @@ export function SettingsPanel({
             tgUrl: tgProxyUrl.trim() || null,
             httpMode: httpProxyMode,
             httpUrl: httpProxyUrl.trim() || null,
+            // M11：插件通道与固定通道同一套互斥规则，由注册表 ids 决定集合。
+            pluginProxies: Object.fromEntries(
+              Object.entries(pluginProxyDrafts).map(([id, draft]) => [
+                id,
+                { mode: draft.mode, url: (draft.url ?? '').trim() || null },
+              ]),
+            ),
           }
         : { strategy: 'global', globalEnabled, proxyUrl: unified || null }
       const res = await saveProxyConfig(payload)
@@ -1271,6 +1297,8 @@ export function SettingsPanel({
       setHttpEffective(res.proxy.httpEffective)
       setTgSource(res.proxy.tgSource)
       setTgApply(res.tg)
+      setPluginProxyViews(res.proxy.pluginProxies ?? {})
+      setPluginProxyApply(res.plugins ?? null)
       return res.tg
     } catch (e) {
       setProxyErr(e instanceof Error ? e.message : String(e))
@@ -1479,6 +1507,10 @@ export function SettingsPanel({
       setTgEffective(d.proxy.tgEffective ?? null)
       setHttpEffective(d.proxy.httpEffective ?? null)
       setTgSource(d.proxy.tgSource ?? null)
+      // defaults 不含已装插件（出厂态没有注册表），插件草稿清空 = 都跟随全局。
+      setPluginProxyViews({})
+      setPluginProxyDrafts({})
+      setPluginProxyApply(null)
       setTgApply(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -2884,6 +2916,81 @@ export function SettingsPanel({
                   </div>
                 )}
 
+                {/* M10/M11：插件代理通道按注册表动态生成——装了声明代理的插件，
+                    这里就必须出现它的名字（全局模式锁定展示、独立模式可编辑）。
+                    全局模式下若无条件地只在上面的通道区渲染，用户仍会看到「代理配置没有在线流入库」。 */}
+                {Object.keys(pluginProxyViews).length > 0 && (
+                  <div className="mt-4 space-y-2" data-testid="proxy-plugin-channels">
+                    <div>
+                      <p className="text-[13px] font-medium text-fg-strong">
+                        {t('proxy.plugin.heading')}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                        {t('proxy.plugin.sub')}
+                      </p>
+                    </div>
+                    {Object.entries(pluginProxyViews).map(([id, view]) =>
+                      channelsEditable ? (
+                        <ChannelProxyPicker
+                          key={id}
+                          testid={`proxy-plugin-${id}`}
+                          heading={view.label}
+                          sub={
+                            view.support === 'required'
+                              ? t('plugins.proxyRequired')
+                              : t('plugins.proxyOptional')
+                          }
+                          mode={pluginProxyDrafts[id]?.mode ?? view.mode}
+                          onMode={(m) =>
+                            setPluginProxyDrafts((prev) => ({
+                              ...prev,
+                              [id]: { ...prev[id], mode: m },
+                            }))
+                          }
+                          ownUrl={pluginProxyDrafts[id]?.url ?? view.url ?? ''}
+                          onOwnUrl={(u) =>
+                            setPluginProxyDrafts((prev) => ({
+                              ...prev,
+                              [id]: { ...prev[id], url: u },
+                            }))
+                          }
+                          labels={{
+                            direct: t('proxy.direct'),
+                            directDesc: t('proxy.direct.desc'),
+                            global: t('proxy.global'),
+                            globalDesc: t('proxy.global.desc'),
+                            custom: t('proxy.custom'),
+                            customDesc: t('proxy.custom.desc'),
+                            addrPlaceholder: t('proxy.customAddrPlaceholder'),
+                          }}
+                        />
+                      ) : (
+                        <div
+                          key={id}
+                          className="rounded-lg border border-border-subtle px-3 py-2"
+                          data-testid={`proxy-plugin-${id}`}
+                        >
+                          <p className="text-[12px] font-medium text-fg-strong">
+                            {view.label}
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                            {t('proxy.channels.locked')}
+                          </p>
+                          <p className="mt-1 text-[12px] text-muted">
+                            {t('proxy.plugin.effective')}：
+                            <span
+                              className="font-mono text-fg-strong"
+                              data-testid={`proxy-plugin-${id}-effective-value`}
+                            >
+                              {view.effective ?? t('proxy.tg.none')}
+                            </span>
+                          </p>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                )}
+
                 <div className="h-px bg-border-subtle/60" />
 
                 <div data-testid="proxy-effective-section">
@@ -2942,6 +3049,29 @@ export function SettingsPanel({
                             : tgApply.runningBefore
                               ? t('proxy.tg.notApplied')
                               : t('proxy.tg.nextStart'))}
+                      </p>
+                    )}
+                    {Object.entries(pluginProxyViews).map(([id, view]) => (
+                      <p key={id} className="mt-0.5 text-[12px] text-muted">
+                        {view.label}：
+                        <span
+                          className="font-mono text-fg-strong"
+                          data-testid={`proxy-plugin-${id}-effective-value`}
+                        >
+                          {view.effective ?? t('proxy.tg.none')}
+                        </span>
+                      </p>
+                    ))}
+                    {pluginProxyApply && (
+                      <p
+                        className="mt-1 text-[12px]"
+                        data-testid="proxy-plugin-apply-result"
+                        data-applied={pluginProxyApply.applied}
+                      >
+                        {pluginProxyApply.applyError ??
+                          (pluginProxyApply.applied
+                            ? t('proxy.plugin.applied')
+                            : t('proxy.plugin.notApplied'))}
                       </p>
                     )}
                   </div>

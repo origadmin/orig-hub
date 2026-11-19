@@ -1383,9 +1383,47 @@ fn tg_control_req(
 /// `tgEffective` / `tgSource` 是 daemon 用 [`crate::state::resolve_tg_env`] **算出来**
 /// 的下一次 spawn 会注入的值，不是「用户填了什么」——两者分开，界面才能如实回答
 /// 「配了」和「实际走的是哪份」这两个不同的问题。
+/// 代理面板的插件通道**唯一来源**：注册表里声明 `proxy_support != none` 的插件。
+/// 动态生成，不在任何 handler / 前端组件里枚举插件 id（M11 判据 1）。
+fn proxy_plugin_entries() -> Vec<crate::plugins::RegistryEntry> {
+    let root = crate::state::tg_data_dir().join("plugins");
+    crate::plugins::PluginRegistry::open(&root)
+        .entries()
+        .to_vec()
+}
+
+/// 每个已注册且支持代理的插件一条通道视图（M10：用户要能在代理面板看到「在线流入库」）。
+/// `mode`/`url` 是用户选择，`effective`/`source` 是 daemon 算出的真实注入值，
+/// 两者分开才能如实回答「配了什么」与「实际走哪份」（BUG-920 同纪律）。
+fn plugin_proxies_out(
+    cfg: &crate::config::Config,
+    entries: &[crate::plugins::RegistryEntry],
+) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for e in entries
+        .iter()
+        .filter(|e| e.manifest.proxy_support != crate::plugins::ProxySupport::None)
+    {
+        let id = e.manifest.id.as_str();
+        map.insert(
+            e.manifest.id.clone(),
+            serde_json::json!({
+                "label": e.manifest.label,
+                "support": e.manifest.proxy_support,
+                "mode": cfg.plugin_mode_out(id).as_str(),
+                "url": cfg.plugin_url_out(id),
+                "effective": cfg.effective_plugin_url(id),
+                "source": cfg.effective_plugin_source(id),
+            }),
+        );
+    }
+    serde_json::Value::Object(map)
+}
+
 fn proxy_out(
     cfg: &crate::config::Config,
     tg_env: Option<&crate::state::TgLaunchEnv>,
+    plugin_entries: Option<&[crate::plugins::RegistryEntry]>,
 ) -> serde_json::Value {
     serde_json::json!({
         // BUG-935 第五次裁定：顶层 Global ⇄ Independent 互斥排他。
@@ -1408,6 +1446,10 @@ fn proxy_out(
         "tgSource": tg_env.and_then(|e| e.proxy_source.clone()),
         // BUG-948：HTTP(S) 出口实际生效地址（独立模式按本通道三档；全局模式由总开关派生）。
         "httpEffective": cfg.effective_http_url(),
+        // BUG-907 / M11：插件代理通道按注册表动态生成（空 map = 没有插件声明代理）。
+        "pluginProxies": plugin_entries
+            .map(|es| plugin_proxies_out(cfg, es))
+            .unwrap_or_else(|| serde_json::json!({})),
     })
 }
 
@@ -1420,6 +1462,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
     // 先把配置读成一个**不含 guard 的快照**：`plugins_snapshot` 要 await（探活子进程），
     // 而 `RwLockReadGuard` 跨 await 会让整个 future 变成 !Send ⇒ axum 直接报
     // `Handler` 未实现（实测踩过，报错完全看不出根因是 guard）。
+    let proxy_plugin_entries = proxy_plugin_entries();
     let (
         download_dir,
         library_root,
@@ -1452,6 +1495,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
             proxy_out(
                 &cfg,
                 Some(&crate::state::resolve_tg_env(&cfg, &crate::state::tg_data_dir())),
+                Some(&proxy_plugin_entries),
             ),
             cfg.cors_origins.clone(),
         )
@@ -2063,8 +2107,8 @@ const PLUGIN_CATALOG: &[(&str, &str, &str, &str, &str)] = &[
         "https://github.com/origadmin/orig-hub-plugin-cdn-accel/releases/download/v0.1.0/cdn-accel.ohplug",
     ),
     (
-        "stream-ingest", "在线流入库", "0.1.0", "网页 HLS 流切片转视频并入库为 ohc 合集",
-        "https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.1.0/stream-ingest.ohplug",
+        "stream-ingest", "在线流入库", "0.2.0", "网页 HLS 流切片转视频并入库为 ohc 合集（代理由 hub 注入）",
+        "https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.2.0/stream-ingest.ohplug",
     ),
 ];
 
@@ -2388,7 +2432,7 @@ async fn get_config_defaults() -> axum::Json<serde_json::Value> {
         "classify_rules": rules,
         // BUG-876：默认值同样走 proxy_out（tg_env=None 表示不掺本机文件），
         // 「重置本区」因此会把 TG 档位一并重置回 inherit。
-        "proxy": proxy_out(&cfg, None),
+        "proxy": proxy_out(&cfg, None, None),
     }))
 }
 
@@ -2430,6 +2474,19 @@ pub struct ProxyUpdateReq {
     /// HTTP(S) 出口通道独立地址（仅 `custom` 生效，BUG-948）。
     #[serde(default, rename = "httpUrl", alias = "http_url")]
     pub http_url: Option<String>,
+    /// per-plugin 代理通道（BUG-907 / M11）：键 = 插件 id，按注册表动态校验。
+    /// 全局模式携带非空 map 一律 400；`null`/缺省 = 不改。
+    #[serde(default, rename = "pluginProxies", alias = "plugin_proxies")]
+    pub plugin_proxies: Option<HashMap<String, PluginProxyUpdateReq>>,
+}
+
+/// 单个插件代理通道的写入值。与三条固定通道同语义：空串 = 显式清空；缺省 = 不改。
+#[derive(Deserialize)]
+pub struct PluginProxyUpdateReq {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// BUG-876：保存后**有界等待**回读 `/api/tg/diag`，拿运行中的 orig-tg 实际
@@ -2468,7 +2525,9 @@ async fn put_config_proxy(
     State(st): State<Arc<AppState>>,
     Json(req): Json<ProxyUpdateReq>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
-    use crate::config::{ProxyChannelMode, ProxyStrategy};
+    use crate::config::{ProxyChannelConfig, ProxyChannelMode, ProxyStrategy};
+    // 注册表是插件代理通道的唯一来源；校验、赋值、重启、回读共用同一份快照。
+    let plugin_entries = proxy_plugin_entries();
     // 三份地址语义统一："" = 显式清空；Some(非空白) = 设值；None / null = 不改。
     let norm = |v: Option<String>| -> Option<Option<String>> {
         v.map(|u| {
@@ -2491,8 +2550,14 @@ async fn put_config_proxy(
     let data_dir = crate::state::tg_data_dir();
     // 在**同一个写锁**里算出保存前后的有效注入值，再持久化。分两处读配置会
     // 出现「比的是旧值、写的是新值」，那样 changed 判据本身就是假的。
-    let (before, after, snapshot) = {
+    let (before, after, snapshot, before_plugin_effective) = {
         let mut cfg = st.cfg_mut();
+        // 保存前的插件有效值快照：后面据此判断哪些在跑的插件需要重启才真生效。
+        let mut before_plugin_effective: HashMap<String, Option<String>> = HashMap::new();
+        for e in &plugin_entries {
+            before_plugin_effective
+                .insert(e.manifest.id.clone(), cfg.effective_plugin_url(&e.manifest.id));
+        }
         // BUG-876 真栈 C10/C11d：非法请求必须在**任何字段赋值之前**被拒绝。
         // 校验与赋值同处一个写锁，避免另开一次读带来并发竞态；拒绝路径零副作用。
         let next_strategy = next_strategy_req.unwrap_or(cfg.proxy_strategy);
@@ -2517,6 +2582,36 @@ async fn put_config_proxy(
             None => cfg.http_proxy.url.clone(),
         };
 
+        // BUG-907 / M11：插件代理通道只能给「已注册且声明支持代理」的插件配。
+        // 这是「注册支持」的服务端含义——没注册就不存在通道，不能靠手填 id 造出来。
+        let mut next_plugin_updates: Vec<(String, ProxyChannelConfig)> = Vec::new();
+        if let Some(pmap) = &req.plugin_proxies {
+            for (pid, upd) in pmap {
+                let Some(entry) = plugin_entries.iter().find(|e| e.manifest.id == *pid) else {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("plugin {pid} is not registered; proxy is registration-based"),
+                    ));
+                };
+                if entry.manifest.proxy_support == crate::plugins::ProxySupport::None {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("plugin {pid} does not declare proxy support"),
+                    ));
+                }
+                let cur = cfg.plugin_proxies.get(pid).cloned().unwrap_or(ProxyChannelConfig {
+                    mode: ProxyChannelMode::Global, // 缺省跟随全局
+                    url: None,
+                });
+                let mode = upd.mode.as_deref().map(ProxyChannelMode::parse).unwrap_or(cur.mode);
+                let url = match &upd.url {
+                    Some(v) => norm(Some(v.clone())).unwrap_or(None),
+                    None => cur.url.clone(),
+                };
+                next_plugin_updates.push((pid.clone(), ProxyChannelConfig { mode, url }));
+            }
+        }
+
         // 「全局就是禁止各个插件单独配置」：全局模式下显式携带任何通道字段
         // 都属于非法请求，直接 400，绝不悄悄忽略或让它在切回独立态时冒出来。
         if next_strategy == ProxyStrategy::Global
@@ -2525,7 +2620,12 @@ async fn put_config_proxy(
                 || next_http_mode_req.is_some()
                 || next_dl_url_req.is_some()
                 || next_tg_url_req.is_some()
-                || next_http_url_req.is_some())
+                || next_http_url_req.is_some()
+                || req
+                    .plugin_proxies
+                    .as_ref()
+                    .map(|m| !m.is_empty())
+                    .unwrap_or(false))
         {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -2570,6 +2670,21 @@ async fn put_config_proxy(
                     "custom HTTP proxy requires httpUrl".into(),
                 ));
             }
+            // 插件通道与三条固定通道同一套判据，不说「插件特殊不用填」。
+            for (pid, ch) in &next_plugin_updates {
+                if ch.mode == ProxyChannelMode::Global && next_unified.is_none() {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("unified proxy address required when plugin {pid} inherits it"),
+                    ));
+                }
+                if ch.mode == ProxyChannelMode::Custom && ch.url.is_none() {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("custom proxy for plugin {pid} requires its own url"),
+                    ));
+                }
+            }
         }
         let before = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.proxy_strategy = next_strategy;
@@ -2581,10 +2696,13 @@ async fn put_config_proxy(
         cfg.tg_proxy.url = next_tg_url;
         cfg.http_proxy.mode = next_http_mode;
         cfg.http_proxy.url = next_http_url;
+        for (pid, ch) in next_plugin_updates {
+            cfg.plugin_proxies.insert(pid, ch);
+        }
         let after = crate::state::resolve_tg_env(&cfg, &data_dir);
         cfg.save_proxy("download-engine.toml")
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("persist proxy config: {e}")))?;
-        (before, after, cfg.clone())
+        (before, after, cfg.clone(), before_plugin_effective)
     };
 
     let changed = before.proxy != after.proxy || before.proxy_source != after.proxy_source;
@@ -2625,9 +2743,62 @@ async fn put_config_proxy(
         None => (None, None, false),
     };
 
+    // M11 判据 5：ORIG_PLUGIN_PROXY 只在 spawn 时读，光改 toml 对在跑的插件毫无作用。
+    // 有效值变化的、已启用的 service 插件一律走唯一重启入口；没变化的如实标 changed=false。
+    let mut plugin_apply: Vec<serde_json::Value> = Vec::new();
+    let mut plugin_apply_error: Option<String> = None;
+    for e in &plugin_entries {
+        if !e.enabled
+            || e.manifest.kind != "service"
+            || e.manifest.proxy_support == crate::plugins::ProxySupport::None
+        {
+            continue;
+        }
+        let id = e.manifest.id.as_str();
+        let before_url = before_plugin_effective.get(id).cloned().unwrap_or(None);
+        let after_url = snapshot.effective_plugin_url(id);
+        let was_changed = before_url != after_url;
+        let mut item = serde_json::json!({
+            "id": id,
+            "label": e.manifest.label,
+            "changed": was_changed,
+            "effective": after_url,
+            "restarted": false,
+            "applyError": null,
+        });
+        if was_changed {
+            let outcome: Result<(), String> = async {
+                let service = e
+                    .manifest
+                    .service
+                    .as_ref()
+                    .ok_or_else(|| "no [service] declaration".to_string())?;
+                let cmd = e.manifest.entry.as_ref().ok_or_else(|| "no entry".to_string())?;
+                st.registry_plugin_restart(id, cmd, &service.base_url, e.manifest.proxy_support)
+                    .await
+                    .map(|_| ())
+                    .map_err(|x| x.to_string())
+            }
+            .await;
+            match outcome {
+                Ok(_) => item["restarted"] = serde_json::json!(true),
+                Err(err) => {
+                    item["applyError"] = serde_json::json!(err);
+                    plugin_apply_error = Some(format!("plugin {id} restart failed: {err}"));
+                }
+            }
+        }
+        plugin_apply.push(item);
+    }
+
     Ok(axum::Json(serde_json::json!({
         "ok": true,
-        "proxy": proxy_out(&snapshot, Some(&after)),
+        "proxy": proxy_out(&snapshot, Some(&after), Some(&plugin_entries)),
+        "plugins": {
+            "applied": plugin_apply_error.is_none(),
+            "applyError": plugin_apply_error,
+            "channels": plugin_apply,
+        },
         "tg": {
             "effective": after.proxy,
             "source": after.proxy_source,
@@ -2786,7 +2957,14 @@ async fn put_plugin_enabled(
             let entry_cmd = entry.manifest.entry.clone().ok_or_else(|| {
                 (StatusCode::UNPROCESSABLE_ENTITY, format!("plugin {id} has no entry"))
             })?;
-            st.registry_plugin_start(&id, &entry_cmd, &service.base_url).await.map_err(|e| {
+            st.registry_plugin_start(
+                &id,
+                &entry_cmd,
+                &service.base_url,
+                entry.manifest.proxy_support,
+            )
+            .await
+            .map_err(|e| {
                 (StatusCode::INTERNAL_SERVER_ERROR, format!("start {id}: {e}"))
             })?;
         } else {
@@ -2857,7 +3035,14 @@ async fn post_plugin_restart(
         let entry_cmd = entry.manifest.entry.clone().ok_or_else(|| {
             (StatusCode::UNPROCESSABLE_ENTITY, format!("plugin {id} has no entry"))
         })?;
-        st.registry_plugin_restart(&id, &entry_cmd, &service.base_url).await.map_err(|e| {
+        st.registry_plugin_restart(
+            &id,
+            &entry_cmd,
+            &service.base_url,
+            entry.manifest.proxy_support,
+        )
+        .await
+        .map_err(|e| {
             (StatusCode::INTERNAL_SERVER_ERROR, format!("restart {id}: {e}"))
         })?;
     }

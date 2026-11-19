@@ -12,7 +12,9 @@
  *     S5 daemon 代理 /api/plugin/:id/* 把请求转发到 service（返回测试插件的标记）
  *     S6 停用 → enabled=false + UI 409 + service 不再监听
  *     S7 重启 daemon 后：已启用插件被恢复（F8）
- *     S8 脱敏：脚本自身与 hub 仓库不含被分析站点域名
+ *     S9  library/binary 型不渲染启停按钮（静态契约）
+ *     S10 M10/M11 插件代理注册支持：代理面板动态列出插件、Global 拒绝 per-plugin、
+ *        Independent 保存后 daemon 注入 ORIG_PLUGIN_PROXY 到在跑插件；none 插件不注入
  *
  * --teeth：注入「安装后不启用」违规，断言 S1 判红（证明判据有牙，不是恒绿）。
  *
@@ -34,10 +36,14 @@ const DAEMON = process.env.VERIFY_DAEMON_BIN
   : path.join(ROOT, 'download-engine', 'target', 'release', 'orig-daemon.exe')
 const TEETH = process.argv.includes('--teeth')
 const TEETH_CONFIG = process.argv.includes('--teeth-config')
+const TEETH_PROXY = process.argv.includes('--teeth-proxy')
 
 // 独立端口，避开 19786(dev)/19814(真实插件 service)/常见占用。
 const DAEMON_PORT = Number(process.env.VERIFY_DAEMON_PORT || 39786)
 const SERVICE_PORT = Number(process.env.VERIFY_SERVICE_PORT || 39814)
+const SERVICE_PORT_NOPROXY = Number(process.env.VERIFY_SERVICE_PORT_NOPROXY || 39815)
+const NOPROXY_ID = 'plugin_no_proxy'
+const UNIFIED_TEST_PROXY = 'http://127.0.0.1:39997'
 const BASE = `http://127.0.0.1:${DAEMON_PORT}`
 const ID = 'plugin_under_test'
 const PROBE = 'ALIVE_PLUGIN_UNDER_TEST'
@@ -113,7 +119,7 @@ function killTestService() {
     const pids = new Set()
     for (const line of out.split(/\r?\n/)) {
       if (!line.includes('LISTENING')) continue
-      if (!new RegExp(`:${SERVICE_PORT}\\b`).test(line)) continue
+      if (!new RegExp(`:(${SERVICE_PORT}|${SERVICE_PORT_NOPROXY})\\b`).test(line)) continue
       const m = line.trim().split(/\s+/)
       const pid = m[m.length - 1]
       if (pid && pid !== '0' && pid !== '4') pids.add(pid)
@@ -126,7 +132,9 @@ function killTestService() {
 }
 
 /** 造一个最小 service 插件 .ohplug（无外部依赖、无脱敏目标）：node 起 HTTP，暴露 /health + /probe。 */
-function makeServicePkg(id) {
+function makeServicePkg(id, opts = {}) {
+  const svcPort = opts.port || SERVICE_PORT
+  const proxySupport = opts.proxySupport || 'optional'
   const dir = path.join(TMP, `pkg-${id}`)
   fs.mkdirSync(path.join(dir, 'ui'), { recursive: true })
   const toml = [
@@ -135,12 +143,12 @@ function makeServicePkg(id) {
     `version = "0.1.0"`,
     `kind = "service"`,
     `provides = ["tasks", "health"]`,
-    `proxy_support = "optional"`,
+    `proxy_support = "${proxySupport}"`,
     `entry = "node server.js"`,
     `ui = "ui/list.json"`,
     ``,
     `[service]`,
-    `base_url = "http://127.0.0.1:${SERVICE_PORT}"`,
+    `base_url = "http://127.0.0.1:${svcPort}"`,
     `timeout_ms = 5000`,
     ``,
   ].join('\n')
@@ -159,13 +167,14 @@ function makeServicePkg(id) {
     `  }`,
     `  const send = (code, obj) => { res.writeHead(code, {'content-type':'application/json'}); res.end(JSON.stringify(obj)) }`,
     `  if (p === '/config') return send(200, {ok:true, ...cfg()})`,
-    `  if (p === '/health') return send(200, {available:true, probe:'${PROBE}', configured: !!cfg().baseUrl})`,
+    `  if (p === '/health') return send(200, {available:true, probe:'${PROBE}', configured: !!cfg().baseUrl,`,
+    `    proxy: process.env.ORIG_PLUGIN_PROXY || null, proxySource: process.env.ORIG_PLUGIN_PROXY_SOURCE || null, port: ${svcPort}})`,
     `  if (p === '/list') {`,
     `    if (!cfg().baseUrl) return send(422, {error:'baseUrl not configured'})`,
     `    return send(200, {rows:[{id:'1', probe:'${PROBE}'}]})`,
     `  }`,
     `  send(200, {ok:true, probe:'${PROBE}', url:req.url})`,
-    `}).listen(${SERVICE_PORT}, '127.0.0.1')`,
+    `}).listen(${svcPort}, '127.0.0.1')`,
     ``,
   ].join('\n')
   const ui = JSON.stringify({
@@ -224,6 +233,55 @@ async function main() {
   const pkg = makeServicePkg(ID)
   const inst = await req('POST', '/api/plugins/install', { path: pkg, sha256: null })
   ok('S0 安装 → 200', inst.code === 200, `code=${inst.code} ${inst.text?.slice(0, 160)}`)
+
+  // teeth-proxy：注入「插件未注册代理支持」——把已装清单的 proxy_support 改成 none，
+  // 重启 daemon 后代理面板不应再有它、进程也不应再收到 ORIG_PLUGIN_PROXY。
+  // 这是对 M10「装了却看不到 / 声明不驱动后端」判据的反向证伪。
+  if (TEETH_PROXY) {
+    const pre = await req('PUT', '/api/config/proxy', {
+      strategy: 'independent', proxyUrl: UNIFIED_TEST_PROXY,
+      downloadMode: 'direct', tgMode: 'direct', httpMode: 'direct',
+      pluginProxies: { [ID]: { mode: 'custom', url: UNIFIED_TEST_PROXY } },
+    })
+    let baseline = null
+    for (let i = 0; i < 40; i++) {
+      const h = await req('GET', `/api/plugin/${ID}/health`)
+      if (h.code === 200 && h.json?.proxy === UNIFIED_TEST_PROXY) { baseline = h.json; break }
+      await sleep(250)
+    }
+    // 注册表（不是装包目录的 plugin.toml）才是唯一真相源，所以篡改点必须落在
+    // <data>/plugins/plugins.toml —— 这也顺带验证「注册表是唯一真相源」不变量。
+    const manifestPath = path.join(DATA, 'plugins', 'plugins.toml')
+    let tampered = false
+    try {
+      fs.writeFileSync(manifestPath, fs.readFileSync(manifestPath, 'utf8').replace('proxy_support = "optional"', 'proxy_support = "none"'))
+      tampered = true
+    } catch {}
+    await stopDaemon()
+    killTestService()
+    await sleep(500)
+    startDaemon()
+    await waitUp()
+    let after = null
+    for (let i = 0; i < 40; i++) {
+      const h = await req('GET', `/api/plugin/${ID}/health`)
+      if (h.code === 200) { after = h.json; break }
+      await sleep(250)
+    }
+    const cfgT = await req('GET', '/api/config')
+    const ppT = cfgT.json?.proxy?.pluginProxies || {}
+    const registrationRed = ppT[ID] === undefined
+    const injectionRed = !!after && after.proxy === null
+    console.log('\n-- teeth-proxy: 注入「未注册代理支持」，S10 判据应判红 --')
+    console.log(`  ${baseline && pre.code === 200 ? 'PRE-ok' : 'PRE-MISS'} 注入前基线确实有代理`)
+    console.log(`  ${registrationRed ? 'RED-ok' : 'RED-MISS'} 判据S10(代理面板含该插件) 在注入后判红`)
+    console.log(`  ${injectionRed ? 'RED-ok' : 'RED-MISS'} 判据S10(进程收到 ORIG_PLUGIN_PROXY) 在注入后判红`)
+    const allRed = !!baseline && pre.code === 200 && tampered && registrationRed && injectionRed
+    await stopDaemon()
+    killTestService()
+    console.log(`\nteeth-proxy: ${allRed ? 'all red as expected' : 'RED-MISS — 判据失去分辨力'}`)
+    process.exit(allRed ? 0 : 1)
+  }
 
   // teeth-config：注入「插件配置页缺失」——删掉装好的 ui/config.json，
   // 实跑 S3b 判据：pages 不应再含 config、page=config 应判红。证明配置入口判据有牙。
@@ -323,6 +381,73 @@ async function main() {
   const afterCfg = await req('GET', `/api/plugin/${ID}/list`)
   ok('S5b 配置后 list 不再 422', afterCfg.code === 200 && afterCfg.json?.rows?.length > 0,
     `code=${afterCfg.code} body=${afterCfg.text?.slice(0, 120)}`)
+
+  // ---- S10 插件代理注册支持（M10/M11）----
+  // 真链路：manifest 声明 → 注册表动态生成代理通道 → 全局模式拒写 → 独立模式保存
+  // → daemon 重启在跑插件并注入 ORIG_PLUGIN_PROXY；none 插件绝不注入。
+  const pkgNoProxy = makeServicePkg(NOPROXY_ID, { port: SERVICE_PORT_NOPROXY, proxySupport: 'none' })
+  const instNo = await req('POST', '/api/plugins/install', { path: pkgNoProxy, sha256: null })
+  ok('S10 none 插件安装即启用', instNo.code === 200 && instNo.json?.activated === true,
+    `code=${instNo.code} err=${instNo.json?.activateError || ''}`)
+
+  const cfg0 = await req('GET', '/api/config')
+  const pp0 = cfg0.json?.proxy?.pluginProxies || {}
+  ok('S10 代理面板动态含支持代理的插件', !!pp0[ID] && pp0[ID].support === 'optional',
+    `pluginProxies=${JSON.stringify(Object.keys(pp0))}`)
+  ok('S10 none 插件不出现在代理面板', pp0[NOPROXY_ID] === undefined,
+    `keys=${JSON.stringify(Object.keys(pp0))}`)
+
+  // Global 模式携带 per-plugin 字段必须 400（顶层互斥，不许「悄悄存着等切回去」）。
+  const badGlobal = await req('PUT', '/api/config/proxy', {
+    strategy: 'global', pluginProxies: { [ID]: { mode: 'direct', url: null } },
+  })
+  ok('S10 Global 模式拒绝 per-plugin 字段', badGlobal.code === 400, `code=${badGlobal.code}`)
+
+  // 未注册/未声明支持的插件 id 也不能凭手填造出通道（「注册支持」的服务端含义）。
+  const badReg = await req('PUT', '/api/config/proxy', {
+    strategy: 'independent', proxyUrl: UNIFIED_TEST_PROXY,
+    pluginProxies: { [NOPROXY_ID]: { mode: 'custom', url: UNIFIED_TEST_PROXY } },
+  })
+  ok('S10 未声明支持的插件不能配代理', badReg.code === 400, `code=${badReg.code}`)
+
+  const putProxy = await req('PUT', '/api/config/proxy', {
+    strategy: 'independent',
+    proxyUrl: UNIFIED_TEST_PROXY,
+    downloadMode: 'direct', tgMode: 'direct', httpMode: 'direct',
+    pluginProxies: { [ID]: { mode: 'custom', url: UNIFIED_TEST_PROXY } },
+  })
+  ok('S10 Independent 保存插件代理 → 200', putProxy.code === 200,
+    `code=${putProxy.code} ${putProxy.text?.slice(0, 160)}`)
+  const applyList = putProxy.json?.plugins?.channels || []
+  const applied = applyList.find((x) => x.id === ID)
+  ok('S10 有效值变化的在跑插件被重启', putProxy.json?.plugins?.applied === true && applied?.restarted === true,
+    `applied=${putProxy.json?.plugins?.applied} channel=${JSON.stringify(applied)}`)
+
+  // 有界等待插件自己的 /health 回报注入值（真进程环境，不是源码字符串）。
+  let injected = null
+  for (let i = 0; i < 40; i++) {
+    const h = await req('GET', `/api/plugin/${ID}/health`)
+    if (h.code === 200 && h.json?.proxy === UNIFIED_TEST_PROXY) { injected = h.json; break }
+    await sleep(250)
+  }
+  ok('S10 插件进程真收到 ORIG_PLUGIN_PROXY', !!injected,
+    `proxy=${injected?.proxy || 'null'}`)
+  const cfg1 = await req('GET', '/api/config')
+  const pp1 = cfg1.json?.proxy?.pluginProxies || {}
+  ok('S10 effective 与注入值同源', pp1[ID]?.effective === UNIFIED_TEST_PROXY,
+    `effective=${pp1[ID]?.effective}`)
+
+  // none 插件即使被显式重启也不得拿到代理（F13 的反向判据）。
+  const reNo = await req('POST', `/api/plugins/${NOPROXY_ID}/restart`)
+  ok('S10 none 插件重启 → 200', reNo.code === 200, `code=${reNo.code}`)
+  let noProxyHealth = null
+  for (let i = 0; i < 40; i++) {
+    const h = await req('GET', `/api/plugin/${NOPROXY_ID}/health`)
+    if (h.code === 200) { noProxyHealth = h.json; break }
+    await sleep(250)
+  }
+  ok('S10 none 插件零代理注入', !!noProxyHealth && noProxyHealth.proxy === null,
+    `proxy=${noProxyHealth?.proxy}`)
 
   // S6 停用
   const dis = await req('PUT', `/api/plugins/${ID}/enabled`, { enabled: false })

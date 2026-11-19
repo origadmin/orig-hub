@@ -365,6 +365,10 @@
 | `catalog-install-<id>` | 从目录点击安装一个插件 | 目录区 · 主动作 | URL 白名单 + 下载在 daemon（install-from-url）；已装则禁用 |
 | `plugin-catalog-empty` | 目录为空（读数） | 目录区 · 空态 | 与「取不到」分开：取不到走 `plugin-catalog-error` |
 | `plugin-catalog-error` | 目录读取失败原因（非入口） | 目录区 · 错误 | 直出原文，不呈现成「无可安装插件」 |
+| `proxy-plugin-channels` | 插件代理通道区（容器） | 设置 · 网络与代理 | M10/M11：按注册表 `proxy_support!=none` 动态生成；全局/独立两种模式都显示，装了声明代理的插件就能看到它 |
+| `proxy-plugin-<id>` | 单个插件代理通道卡 | 插件代理区 · 卡片 | 全局模式只读展示派生值，独立模式复用三档选择器；前端不认识具体插件 id |
+| `proxy-plugin-<id>-effective-value` | 插件代理实际注入值（读数） | 插件代理区/有效值区 | daemon 回读 `ORIG_PLUGIN_PROXY` 同口径值；null 显示「无」，不让「配了」冒充「生效了」 |
+| `proxy-plugin-apply-result` | 插件代理生效结论（读数） | 有效值区 · 结果 | 只认 `plugins.applied`；重启失败直出原因，不把「保存成功」说成「已生效」 |
 | `ffmpeg-hwaccel-hint` | 硬件加速作用域说明（非入口） | 设置 · ffmpeg 卡 | 只陈述作用域与回退，不改配置（BUG-757 作用域必须显式） |
 | `ytdlp-probe-status` | ytdlp 探测结果（读数） | 设置 · 工具卡 | 无版本时以 warning 呈现「未就绪」，不得显示成就绪 |
 

@@ -27,6 +27,8 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | `M7` | 验收从静态字符串检查升级为**真实 daemon HTTP 端到端探测**：起独立端口的 daemon，实测 install → enabled → ui 非 409 → 侧栏字段 → service 起 → 代理通；`--teeth` 注入「安装后不启用」必须判红 exit 1。静态检查仅作补充，不得作为「可用」的唯一证据 | 本档 §6 / §7 | M5：上一轮 18/18 静态全绿但用户实测完全不可用 |
 | `M8` | 用户二次验收报 3 症状：① CDN 加速 422（我给 library 型显示了它不该有的启用按钮，后端正确拒绝非 service 启停）；② 在线流入库 422 `baseUrl not configured`（配置表单 `ui/config.json` 在包里存在但 hub 无打开入口，用户无处填站点地址）；③ 疑代理、问代理为何不可配。裁定：**422 不是代理问题**（实测 `/api/plugin/<id>/list` 因 baseUrl 空主动返回）；插件 proxyUrl 在配置表单按需填，hub 全局/独立代理设计（BUG-935）不变；library 型不显示启停按钮而是如实标注能力组件状态 | 本档 §1c / §4.6 / §9 | 「CDN 加速 422…」「在线流入库 422…检测是不是代理导致的,而且代理为什么没法配置?」「不需要启用吗?这是正常功能啊」「现在不都是按需配置吗? 核心设计不变啊」 |
 | `M9` | 用户对配置入口「1 和 3 讲的不是一回事吗？都是配置里的？2 个都可以」⇒ 不纠结入口形态，采用**通用声明式多 UI 页**：插件 `ui/` 下存在 `config.json` 即自动获得「配置」页签，零逐插件硬编码；hub 按约定探测，不改插件包 | 本档 §4.6 | 「1和3讲的不是一回事吗? 都是配置里的? 2个感觉都可以」 |
+| `M10` | 用户第三次验收 **全部 NG / 正确率 0**，直接否定 M8 的代理处置与 M9 的承载方式：`proxyUrl` 放插件私有 `config.json`、以及把它理解成代理面板新增第四渠道，**都是错的**。正解是「插件需要代理，注册支持」——这是早就确定的核心设计，插件一切动态，缺后端就由 daemon 支持 | 本档 §1d / §4.7 / §6 判据 14–17 | 「全部NG,代理配置没有'在线流入库'配置. 违反核心设计,实现混乱全部NG. 正确率0」+「不是新增,是插件需要代理,注册支持. 这是早就讨论确定的核心设计.你到底理解没有? 插件一切都是动态的.」+「明确1点,这个有没有后端? 没有后端应该通过daemon支持.」 |
+| `M11` | 代理真链路定为：manifest `proxy_support` 三态声明 → 安装入注册表 → 代理面板按注册表动态生成 per-plugin 通道（不按插件名硬编码、不新增固定第四卡）→ daemon 按全局/独立策略解析有效值并注入 `ORIG_PLUGIN_PROXY` → 插件进程读取注入值出网。`proxy_support=none` 的插件绝不注入；Global 模式通道锁定派生，Independent 模式三档可编辑；改配置须重启在跑的 service 插件才算真生效 | 本档 §4.7；`config.rs` / `state.rs` / `routes.rs` | BUG-907 原始定义（插件元数据代理字段 + 每插件独立开关 + 全局统一 + 细节覆盖）+ M10 用户裁定 |
 
 ## 1. 触发诉求与现状取证
 
@@ -64,17 +66,42 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | 在线流入库 422 `服务返回错误（422）` | `GET /api/plugin/stream-ingest/list` → 422 `{"error":"baseUrl not configured"}`；`/health` → `configured:false`；`/config` → `baseUrl:""` | **不是代理导致**（M8）：插件因站点地址为空主动拒绝。深层因：`ui/config.json`（form 含 baseUrl/proxyUrl）在包内存在，但 manifest 只挂 `ui/list.json`，hub 无入口打开配置表单 ⇒ 用户无处填 |
 | 代理为何没法配置 | 全局代理 `socks5://127.0.0.1:7897` 已启用；`channelsEditable=false` 因 `strategy=global`（BUG-935「全局/独立互斥」裁定，全局模式下通道派生、不许单配） | hub 出口代理是「按需」设计：全局模式共用一个地址，独立模式才可分通道——设计不变。插件访问站点用的 `proxyUrl` 是**另一套**，在插件配置表单里按需填（随配置入口解决） |
 
-**结论**：三个症状中，仅「在线流入库配置入口缺失」是真缺陷（F9）；CDN 是我引入的 UI 错误（F10）；代理是用户对两套代理的混淆，设计无需改。
+**结论（M8 当时定性，代理一条已被 M10 推翻）**：三个症状中，仅「在线流入库配置入口缺失」是真缺陷（F9）；CDN 是我引入的 UI 错误（F10）；代理当时被我误判为「用户对两套代理的混淆、设计无需改」——M10 明确否定，见 §1d。
 
 | # | 断链 | 证据 |
 |---|---|---|
 | F9 | 插件 `ui/config.json` 存在但 manifest 只挂 `ui/list.json`，hub 无打开入口 ⇒ baseUrl 永远空 ⇒ `/list` 恒 422 | `orig-hub-stream-ingest/ui/config.json`、`plugin.toml:8`、`get_plugin_ui` 只读 `manifest.ui` |
 | F10 | 设置页对所有注册表插件显示启用/停用开关（我上一轮 §4.2），library 型点击 → 后端 422 | `SettingsPanel.tsx` `toggle-local-plugin-<id>`、`routes.rs put_plugin_enabled` 非 service 分支 |
 
+## 1d. 第三次 NG：代理不是插件私有表单，是注册支持（M10，用户实测正确率 0）
+
+用户装好插件后打开「网络与代理」，**看不到「在线流入库」这一项**；我此前两轮处置分别是「把 `proxyUrl` 塞进插件私有 `config.json`」和「把它当成代理面板新增第四渠道卡」，都被用户直接否定：
+
+| # | 错误处置 | 为什么错（M10） |
+|---|---|---|
+| F11 | stream-ingest 私有 `ui/config.json` 里的 `proxyUrl` 字段 + `lib/hls.js` 自行 CONNECT | 代理配置**不属于插件私有数据**；插件只声明「我需不需要代理」，值由宿主统一持有并注入。私有表单违背「插件一切动态」和集中代理治理 |
+| F12 | 把诉求理解为「代理面板新增一个固定第四渠道卡」并来问是不是 | 插件是**动态注册**的，渠道数随已装插件声明变化；固定第四卡等于硬编码一个插件名，正是用户说的「不是新增」 |
+| F13 | `ProxySupport` 只驱动 UI 上一句「支持代理」文案，`proxy_support` 从不参与后端取值 | 声明了却不注入 = 声明无用；没有后端支持等于没实现（用户明确：没有后端就由 daemon 支持） |
+
+**用户原话锚点**（逐字可回看）：
+
+> `全部NG,代理配置没有"在线流入库"配置. 违反核心设计,实现混乱全部NG. 正确率0`
+
+> `不是新增,是插件需要代理,注册支持. 这是早就讨论确定的核心设计.你到底理解没有? 插件一切都是动态的.`
+
+> `明确1点,这个有没有后端? 没有后端应该通过daemon支持.`
+
+**核心设计出处**（只读取证，非本轮新发明）：
+
+- BUG-907：插件 = 本地能力包（TG/ffmpeg 都是）；每个插件独立开关代理、互不影响；工具读取插件元数据里的代理支持字段决定是否显示/禁用；全局统一代理 + 每插件/任务细节覆盖；`PluginManifest.proxy_support` 三态 `none | optional | required`。
+- `docs/design/architecture/plugin-standalone-and-db-separation-2026-10-30.md`：daemon 管注册表、生命周期、代理、聚合；前端动态 TAB + 模板渲染，不认识任何具体插件。
+- `docs/design/decisions/cdn-accel-plugin-2026-11-14.md`：hub 只建一次通用能力/Hook 消费层，同类插件零 hub 改动；服务端禁止按插件名写分支。
+- `docs/standards/interfaces.md §1.6`：所有插件通过注册支持请求捕获或主动推送，服务端不得按插件名分支。
+
 ## 2. 修什么、不修什么
 
-- **修**：F1–F10 全部断链（含 M5 安装即启用/重启恢复、M8 配置入口/library 呈现）；新增可安装目录与 APP 点击安装；补规格与运行时验收。
-- **不修**：不改播放投递 A′ / 播放期 ffmpeg=0 等既有裁定；不动 TG 单主人语义（通用进程管理沿用「daemon 唯一主人」）；不把具体站点域名写进任何仓库（延续脱敏 M3）；**不改 hub 全局/独立代理设计（BUG-935，用户 M8「核心设计不变」）**；不实现 cdn-accel 的 resolver 能力消费层（T02 另案，本轮只如实标注其脚手架状态）。
+- **修**：F1–F13 全部断链（含 M5 安装即启用/重启恢复、M8 配置入口/library 呈现、M10 插件代理注册支持）；新增可安装目录与 APP 点击安装；补规格与运行时验收。
+- **不修**：不改播放投递 A′ / 播放期 ffmpeg=0 等既有裁定；不动 TG 单主人语义（通用进程管理沿用「daemon 唯一主人」）；不把具体站点域名写进任何仓库（延续脱敏 M3）；**不改 hub 全局/独立代理的顶层互斥设计（BUG-935）**——插件代理作为**按注册表动态生成的通道**接入同一策略，而不是新造第四套代理形态；不实现 cdn-accel 的 resolver 能力消费层（T02 另案，本轮只如实标注其脚手架状态）。
 
 ## 3. 后端设计（engine）
 
@@ -129,14 +156,38 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 - 后端 `GET /api/plugins/:id/ui?page=<name>`：`page` 缺省 = `manifest.ui`（主浏览页）；`page=config` 且 `ui/config.json` 存在 → 返回该表单模板。响应新增 `pages: [{id,label,path}]`（主页 + 配置页，仅列出真实存在的模板），供前端渲染页签。任一页缺失/非法不伪造——只列真实存在的。
 - 前端 `PluginPage`：按 `pages` 渲染页签（单页则不显示页签条，保持原样）；切页重新 `fetchPluginUi(id, page)`。form 页由现有 `TemplateRenderer` 的 `form` 布局渲染，保存走 `actions[0].path` → 插件 `POST /config`。保存成功后自动切回主浏览页并刷新（baseUrl 生效后 `/list` 不再 422）。
 - 空态引导：主浏览页数据源返回 `baseUrl not configured` 一类「未配置」错误时，直接给出「去配置」入口跳配置页签（不让用户对着通用 422 文案猜）。
-- 安全：配置页路径仍受 `validate_ui_template` 约束（所有 path 必须以 `/api/plugin/<id>/` 开头）；插件 proxyUrl 由插件自身使用（lib/hls.js CONNECT），不经 daemon 全局代理。
+- 安全：配置页路径仍受 `validate_ui_template` 约束（所有 path 必须以 `/api/plugin/<id>/` 开头）。**上一句「插件 proxyUrl 由插件自身使用、不经 daemon」已被 M10 推翻，见 §4.7。**
+
+### 4.7 插件代理注册支持（M10/M11，**取代 §4.5/§4.6 中的代理处置**）
+
+**唯一链路**（缺任何一环都判 NG）：
+
+```txt
+plugin.toml: proxy_support = none|optional|required
+  → 安装入注册表（plugins.toml，唯一真相源）
+  → GET /api/config.proxy.pluginProxies 按注册表动态生成（支持代理的插件自动出现）
+  → PUT /api/config/proxy 的 pluginProxies{id:{mode,url}} 保存（与全局/独立策略一致）
+  → daemon registry_plugin_start 解析有效值并注入 ORIG_PLUGIN_PROXY / ORIG_PLUGIN_PROXY_SOURCE
+  → 插件进程读取注入值出网（stream-ingest 不再有私有 proxyUrl）
+```
+
+**判据**：
+
+1. **动态注册**：代理面板的插件通道集合 = `registry.entries().filter(proxy_support!=none)`。新增一个声明代理的插件 = 丢一个包，代理面板自动多一项；`routes.rs` / `SettingsPanel.tsx` 里**不得出现任何具体插件 id 分支**。固定第四渠道卡、按名字特判都判红（F12）。
+2. **不私有持有**：插件清单里不写代理地址，插件私有 `config.json` 不含 `proxyUrl`；代理值只存 daemon 配置 `[proxy-plugin.<id>]`（F11）。
+3. **策略一致**：Global 模式所有插件通道锁定为派生值（`channelsEditable=false`，携带 per-plugin 字段 400）；Independent 模式每插件三档 `direct/global/custom`，`custom` 必须有本通道地址，`global` 必须有统一地址。缺插件配置时缺省**跟随全局**（BUG-907「optional 默认跟随全局」），不是静默直连。
+4. **真注入**：`proxy_support=none` 的插件（如 cdn-accel、ffmpeg）**绝不注入**代理环境变量；`optional/required` 的 service 插件在 spawn 时按有效值注入 `ORIG_PLUGIN_PROXY`，直连时不注入（让「配了」和「实际走了」能分开）。
+5. **真生效**：保存代理后，对有效值发生变化且**正在运行**的 service 插件，daemon 走唯一重启入口重启并回报 `applied/restarted/applyError`；没在跑的如实说「下次启动生效」，不谎报。
+6. **声明有用**：`proxy_support` 必须同时驱动 UI 显隐与后端注入；只显示文案不注入 = 声明无用（F13）。
+
+**与 §4.5/§4.6 的关系**：多 UI 页配置入口只承载插件**自身业务配置**（如站点 `baseUrl`），**不承载代理**；`ui/config.json` 必须删除 `proxyUrl` 字段。§4.6 中「proxyUrl 由插件自身使用」一句作废。
 
 ## 5. 可安装目录（2 个仓库，均已建仓推送 + Release）
 
 | id | label | 仓库 | .ohplug 直链 |
 |---|---|---|---|
 | cdn-accel | CDN 加速 | `https://github.com/origadmin/orig-hub-plugin-cdn-accel` | `https://github.com/origadmin/orig-hub-plugin-cdn-accel/releases/download/v0.1.0/cdn-accel.ohplug` |
-| stream-ingest | 在线流入库 | `https://github.com/origadmin/orig-hub-plugin-stream-ingest` | `https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.1.0/stream-ingest.ohplug` |
+| stream-ingest | 在线流入库 | `https://github.com/origadmin/orig-hub-plugin-stream-ingest` | `https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.2.0/stream-ingest.ohplug`（v0.2.0：代理改为 daemon 注入，删私有 proxyUrl，读 ORIG_PLUGIN_PORT） |
 
 注：这两个 URL 是**插件分发地址**（运行期数据），不是站点域名，不违反脱敏约束（脱敏针对的是上一轮分析的具体短剧站点）。
 
@@ -157,6 +208,11 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 11. **仅靠静态字符串检查通过就宣布可用** → 判红（M7：`--teeth` 必须能注入「装后不启用」并判红 exit 1）。
 12. 插件存在 `ui/config.json` 但 hub 无入口读取/无页签 → 判红（F9/M9：`GET .../ui?page=config` 必须返回 form 模板）。
 13. library/binary 型插件渲染出「启用/停用」开关（点了必 422）→ 判红（F10）。
+14. 代理面板不随注册表动态显示已声明 `proxy_support!=none` 的插件（如装了 stream-ingest 却看不到它）→ 判红（M10/F12；须真实 HTTP 断言 `proxy.pluginProxies` 含该 id）。
+15. 代理值出现在插件私有 `config.json` / `lib/hls.js` 的 `proxyUrl` 里，而不是 daemon 配置 → 判红（F11）。
+16. 声明支持代理的 service 插件 spawn 后进程环境**没有** `ORIG_PLUGIN_PROXY`（或 `proxy_support=none` 的插件被注入了）→ 判红（F13/M11；验收须读子进程环境/插件自检端点，不能只看源码字符串）。
+17. Global 模式能提交 per-plugin 字段、Independent 模式 `custom` 无地址仍保存成功、或保存代理后在跑的 service 插件没重启 → 判红（M11 判据 3/5）。
+18. 插件 id 出现在 `routes.rs` / `SettingsPanel.tsx` 的业务分支里（除 catalog 分发 URL 表）→ 判红（M11 判据 1：「插件一切动态」）。
 
 ## 7. 落地任务表
 
@@ -171,6 +227,10 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | T7 | M5 修复：安装即启用 `activate_registry_plugin`（两条安装路径）+ daemon 重启恢复 + 设置页启停开关 | 本轮 |
 | T8 | M7 运行时验收：独立端口 daemon 端到端探测 + `--teeth` 反向证伪 | 本轮 |
 | T9 | M8 配置入口：`?page=config` + 页签 + 保存后刷新 + library 不启停 | 本轮 |
+| T10 | M10 后端：`config.rs` 动态 per-plugin 通道 + `state.rs` 注入 `ORIG_PLUGIN_PROXY` + `routes.rs` 暴露/保存/重启生效 | 本轮 |
+| T11 | M10 前端：`ProxyView.pluginProxies` + 代理面板按注册表动态渲染 + 编辑器接入 persist/reset + i18n/ui-entries | 本轮 |
+| T12 | M10 插件：stream-ingest 删私有 `proxyUrl`、读注入值；重打包发布 + 目录 sha256/版本同步 | 本轮 |
+| T13 | M10 验收：运行时端到端含真实插件声明/注入/动态 UI + `--teeth` 反向证伪；release build + check-delivery | 本轮 |
 
 ## 8. 红线
 
@@ -186,3 +246,5 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 - **node 运行时依赖**：stream-ingest 的 `entry = "node server.js"` 依赖用户机器 PATH 有 node。开发机满足；纯桌面发行环境若缺 node，`activate_registry_plugin` 会失败——响应 `activated=false` + `activateError` 如实返回，设置页「启用」按钮可重试，但不会静默伪装成功。彻底解法（随包 node runtime 或改无依赖实现）另案，不在本轮范围。
 - **端口环境变量不一致**：daemon 注入 `ORIG_PLUGIN_PORT`（`state.rs`），而 stream-ingest `server.js` 读 `STREAM_INGEST_PORT`（固定 19814）。当前单插件、端口无冲突，功能不受影响；多插件并行时会撞端口。属插件包侧修复（改读 `ORIG_PLUGIN_PORT` 并重新发 Release），不在 hub 本轮范围。
 - 上述两项均**不是**用户本轮「没有浏览/没有入口/完全不可用」的根因——根因是 F6/F7/F8（装后不启用），已在本轮修复并以运行时端到端验收钉死。
+- **已作废（M10）**：§1c 表格里「插件 proxyUrl 是另一套，在插件配置表单里按需填」以及 §4.6「proxyUrl 由插件自身使用、不经 daemon」两句。正确设计是 §4.7 的注册支持 + daemon 注入；`ui/config.json` 的 `proxyUrl` 字段随 T12 删除。
+- **端口环境变量不一致随 T12 一并修**：stream-ingest `server.js` 改读 `ORIG_PLUGIN_PORT`（保留 `STREAM_INGEST_PORT` 兜底），重发 Release 后 hub 目录 sha256 同步；不再作为「另案」长期挂着。

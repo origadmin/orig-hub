@@ -57,8 +57,8 @@ function checks() {
   ok('S2 isPluginView → PluginPage 分支仍在', /isPluginView\(view\)/.test(layout) && /<PluginPage/.test(layout))
 
   // S3 启停/重启去白名单（注册表分支）
-  ok('S3 enabled 端点有注册表分支', /PluginRegistry::open\(&root\)/.test(routes) && /registry_plugin_start\(&id/.test(routes))
-  ok('S3 restart 端点有注册表分支', /registry_plugin_restart\(&id/.test(routes))
+  ok('S3 enabled 端点有注册表分支', /PluginRegistry::open\(&root\)/.test(routes) && /registry_plugin_start\(\s*&id/.test(routes))
+  ok('S3 restart 端点有注册表分支', /registry_plugin_restart\(\s*&id/.test(routes))
   ok('S3 registry.set_enabled 存在', /pub fn set_enabled/.test(plugins))
 
   // S4 通用进程管理
@@ -76,7 +76,7 @@ function checks() {
   ok('S6 URL 白名单精确匹配', /PLUGIN_CATALOG\.iter\(\)\.any/.test(routes))
   ok('S6 前端 catalog API', /getPluginCatalog/.test(dts) && /installPluginFromUrl/.test(dts))
   ok('S6 APP 安装按钮', /catalog-install-\$\{item\.id\}/.test(settings) && /installFromCatalog/.test(settings))
-  ok('S6 两项可安装目录', (routes.match(/releases\/download\/v0\.1\.0/g) || []).length >= 2)
+  ok('S6 两项可安装目录', (routes.match(/releases\/download\/v0\.\d+\.\d+/g) || []).length >= 2)
 
   // S7 脱敏：决策档里两个 URL 是插件分发地址，不应含被分析站点的域名
   const catalogDoc = read(F.catalog)

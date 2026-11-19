@@ -346,7 +346,7 @@
 | `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
 | `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
 | `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
-| `docs/design/decisions/plugin-usable-catalog-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-daemon/src/{state.rs,plugins.rs,routes.rs}、tauri-shell/src/shell/pluginNav.ts、tauri-shell/src/components/SettingsPanel.tsx；2 个 GitHub 仓库 origadmin/orig-hub-plugin-{cdn-accel,stream-ingest} |
+| `docs/design/decisions/plugin-usable-catalog-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-daemon/src/{state.rs,plugins.rs,routes.rs,main.rs}、tauri-shell/src/shell/pluginNav.ts、tauri-shell/src/components/SettingsPanel.tsx；2 个 GitHub 仓库 origadmin/orig-hub-plugin-{cdn-accel,stream-ingest} |
 | `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |
 | `docs/design/decisions/series-detail-ia-revision-proposal-2026-10-29.md` | media-episode | engine+shell | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |

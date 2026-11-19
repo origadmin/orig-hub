@@ -382,7 +382,9 @@ def static_checks(emit=True):
     ck("B14 interfaces.md §2.4 契约同步",
        "互斥排他" in contract
        and "禁止各通道单独配置" in contract
-       and "{strategy, globalEnabled, proxyUrl, downloadMode, downloadUrl, tgMode, tgUrl}" in contract,
+       and "{strategy, globalEnabled, proxyUrl, downloadMode, downloadUrl, tgMode, tgUrl, httpMode, httpUrl, pluginProxies}" in contract
+       and "pluginProxies" in contract
+       and "ORIG_PLUGIN_PROXY" in contract,
        "doc-first：契约与实现同批落地")
 
     return all(ok for _, ok, _ in checks), checks

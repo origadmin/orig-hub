@@ -391,16 +391,21 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
 6. **出参唯一真源**。`GET /api/config`、`PUT /api/config/proxy`、
    `GET /api/config/defaults` 三处的 `proxy` 对象都由 `proxy_out()` 产出，字段为
    `strategy` / `globalEnabled` / `channelsEditable` / `proxyUrl` / `downloadMode` /
-   `downloadUrl` / `tgMode` / `tgUrl` / `downloadEffective` / `tgEffective` / `tgSource`。
+   `downloadUrl` / `tgMode` / `tgUrl` / `httpMode` / `httpUrl` / `downloadEffective` /
+   `tgEffective` / `tgSource` / `httpEffective` / `pluginProxies`。
+   `pluginProxies` 是**按注册表动态生成**的 map（键=插件 id，值=`label/support/mode/url/effective/source`），
+   只包含清单声明 `proxy_support!=none` 的插件；服务端禁止按插件名写分支（BUG-907 / M11）。
    全局模式下 `downloadMode`/`tgMode` 是由总开关**派生**的档位（不是可编辑选择），
    `channelsEditable=false`；界面据此禁用整个通道区。
    `downloadEffective`/`tgEffective`/`tgSource` 是 daemon **算出的**实际生效值，
    不是「用户填了什么」；「重置本区」取 `/api/config/defaults`（`tg_env=None`，
    不掺本机 `tg/config.json`）。前端显示值一律回读引擎，不得自行从输入框推导。
 7. **写入契约**：`PUT /api/config/proxy` body =
-   `{strategy, globalEnabled, proxyUrl, downloadMode, downloadUrl, tgMode, tgUrl}`。
+   `{strategy, globalEnabled, proxyUrl, downloadMode, downloadUrl, tgMode, tgUrl, httpMode, httpUrl, pluginProxies}`。
+   其中 `pluginProxies = { [pluginId]: { mode, url } }`，键必须是**已注册且声明代理支持**的插件 id，
+   否则 400（这就是「注册支持」：没注册就不存在通道）。
    空串 = 显式清空，`null`/缺省 = 沿用当前。让错误状态不可表达：
-   `strategy=global` 携带任一 per-channel 字段 ⇒ 400；
+   `strategy=global` 携带任一 per-channel 字段（含非空 `pluginProxies`）⇒ 400；
    `strategy=global` 且 `globalEnabled=true` 而 `proxyUrl` 空 ⇒ 400；
    `strategy=independent` 下任一通道为 `global` 而 `proxyUrl` 空 ⇒ 400；
    `downloadMode=custom` 无 `downloadUrl` ⇒ 400；`tgMode=custom` 无 `tgUrl` ⇒ 400。
@@ -412,6 +417,15 @@ download too slow: 39596.6s spent across attempts for chat X msg Y
    若「先改 `cfg` 再校验」，写锁 drop 时半改状态已留在
    内存 —— 运行进程还在跑旧代理（没重启，`changed=false` 因此是**假绿**）。
    「没重启」证明不了「没改动」；`runningBefore` / `restarted` 不得充当原子性判据。
+9. **插件代理靠注册 + 注入，不靠插件私有配置**（BUG-907 / M10/M11）。插件清单只有
+   `proxy_support: none|optional|required` 声明，代理地址只存 daemon 配置
+   `[proxy-plugin.<id>]`（`mode`/`url`）。service 插件 spawn 时，daemon 按同一套
+   Global/Independent 策略算出有效值并注入 `ORIG_PLUGIN_PROXY` +
+   `ORIG_PLUGIN_PROXY_SOURCE`；`none` 绝不注入，直连时也不注入。
+   插件进程**只读注入值**，不得自带 `proxyUrl` 表单或自行 CONNECT。
+   保存代理后有效值发生变化且插件已启用 ⇒ daemon 走唯一重启入口重启，响应
+   `plugins.applied/channels[]` 如实回报；只写 toml 不重启判红。
+   新增一个声明代理的插件 = 丢一个包，面板与后端都自动多一条通道，零逐插件改动。
 
 ---
 

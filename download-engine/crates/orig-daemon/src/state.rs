@@ -1212,12 +1212,17 @@ impl AppState {
 
     /// 拉起一个注册表 service 插件。已托管且仍存活则直接返回 Ok(true)。
     ///
-    /// `id` / `entry` / `base_url` 由 handler 从注册表读后传入（注册表按需 open，不持有）。
+    /// `id` / `entry` / `base_url` / `proxy_support` 由 handler 从注册表读后传入
+    /// （注册表按需 open，不持有）。`proxy_support` 决定**是否注入出网代理**：
+    /// `none` 的插件（ffmpeg/cdn-accel 之类本地能力）绝不注入，避免把「声明」
+    /// 变成误配；`optional`/`required` 的插件按 daemon 统一策略解析有效值后注入
+    /// `ORIG_PLUGIN_PROXY` + `ORIG_PLUGIN_PROXY_SOURCE`（BUG-907 / M11）。
     pub async fn registry_plugin_start(
         &self,
         id: &str,
         entry: &str,
         base_url: &str,
+        proxy_support: crate::plugins::ProxySupport,
     ) -> std::io::Result<bool> {
         let mut children = self.plugin_children.lock().await;
         if let Some(c) = children.get_mut(id) {
@@ -1241,6 +1246,23 @@ impl AppState {
         cmd.env("ORIG_PLUGIN_ID", id);
         if let Some(port) = Self::service_port(base_url) {
             cmd.env("ORIG_PLUGIN_PORT", port.to_string());
+        }
+        // BUG-907 / M11：代理值只在 daemon 侧持有，插件清单只有「支持度」声明。
+        // 解析与生效回读共用 config 的同一组函数，禁止在这里另算一套（BUG-876 纪律）。
+        // 读配置必须在短语句块内完成并释放 guard，避免 RwLockReadGuard 跨 await/持有到 spawn。
+        if proxy_support != crate::plugins::ProxySupport::None {
+            let (proxy, source) = {
+                let cfg = self.cfg();
+                (cfg.effective_plugin_url(id), cfg.effective_plugin_source(id))
+            };
+            if let Some(url) = proxy {
+                cmd.env("ORIG_PLUGIN_PROXY", url);
+                if let Some(src) = source {
+                    cmd.env("ORIG_PLUGIN_PROXY_SOURCE", src);
+                }
+            }
+            // 直连时**不注入**：让插件能区分「没配」与「配了但值为空」，
+            // 也让验收能读子进程环境判红（F13）。
         }
         cmd.kill_on_drop(true);
         if let Some(f) = open_log_file(&format!("plugin-{id}.log")) {
@@ -1273,9 +1295,10 @@ impl AppState {
         id: &str,
         entry: &str,
         base_url: &str,
+        proxy_support: crate::plugins::ProxySupport,
     ) -> std::io::Result<bool> {
         self.registry_plugin_stop(id).await;
-        self.registry_plugin_start(id, entry, base_url).await
+        self.registry_plugin_start(id, entry, base_url, proxy_support).await
     }
 
     /// 安装即启用（M6/F6）：把一个刚装好的注册表 service 插件拉起并置 enabled=true。
@@ -1301,9 +1324,14 @@ impl AppState {
             let cmd = entry.manifest.entry.clone().ok_or_else(|| {
                 format!("plugin {id} declares kind=service but has no entry")
             })?;
-            self.registry_plugin_start(id, &cmd, &service.base_url)
-                .await
-                .map_err(|e| format!("start {id}: {e}"))?;
+            self.registry_plugin_start(
+                id,
+                &cmd,
+                &service.base_url,
+                entry.manifest.proxy_support,
+            )
+            .await
+            .map_err(|e| format!("start {id}: {e}"))?;
         }
         reg.set_enabled(id, true)
             .map_err(|e| format!("persist plugin enabled: {}", e.message))?;
@@ -1335,7 +1363,12 @@ impl AppState {
                 continue;
             };
             match self
-                .registry_plugin_start(&entry.manifest.id, &cmd, &service.base_url)
+                .registry_plugin_start(
+                    &entry.manifest.id,
+                    &cmd,
+                    &service.base_url,
+                    entry.manifest.proxy_support,
+                )
                 .await
             {
                 Ok(_) => daemon_log(&format!("registry plugin {} restored on daemon start", entry.manifest.id)),

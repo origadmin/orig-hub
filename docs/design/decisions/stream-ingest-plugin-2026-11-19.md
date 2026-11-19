@@ -23,6 +23,7 @@ ref: docs/standards/interfaces.md §1.6/§1.7；docs/standards/ohc-format.md；d
 | `M3` | **脱敏**：项目内不写入具体域名与站点标识；站点特征只作为运行时用户输入存在 | 全项目（代码 / 文档 / 配置 / 测试夹具）零具体域名，唯一例外是用户运行期输入 | 「注意脱敏，不要把4相关的内容写入项目」 |
 | `M4` | C 方案「在线播放」收敛：前端无 MSE/hls.js，A′ 明令不引入 MSE 栈；在线分支改为「准备期 `-c copy` 洗成 seekable MP4 → 原生 `<video>` + Range」，播放期 ffmpeg=0（BUG-1044 A） | 本档 §4.3；specs §4 / §6 | 本轮代码前置取证：`TemplateRenderer.tsx` 组件白名单、`VideoPlayer.tsx` 无 hls 通道、`playback-delivery-choice` A′ |
 | `M5` | hub 声明式插件页是**单页单布局**（`plugin.toml.ui` 只指向一个模板；action 只发请求+重载、不能导航）⇒ 插件 UI 收敛为单页 `table`（浏览），「播放/入库」为行动作；`baseUrl` 由用户手动编辑插件数据目录 `config.json`（或经 `POST /config`），不经独立配置页 | 本档 §4.5；specs §2 / §4；`ui/list.json` 为唯一 `ui`，`ui/config.json` 仅作 `POST /config` 契约样例不挂载 | 本轮代码前置取证：`PluginPage.tsx`、`TemplateRenderer.tsx:148-255`（四布局按 `template.layout` 单一渲染）、`api/daemon.ts:966`（action path 约束） |
+| `M6` | **代理不在插件私有配置里**：用户裁定「插件需要代理、注册支持、插件一切动态、没有后端由 daemon 支持」，推翻本档初版的 `proxyUrl` 私有字段。插件只声明 `proxy_support="optional"`，值由 daemon 代理面板动态通道持有并注入 `ORIG_PLUGIN_PROXY` | 本档 §4.1；`decisions/plugin-usable-catalog-2026-11-19.md §4.7`；`ui/config.json` 删除 proxyUrl，`lib/hls.js` 读注入值 | 「不是新增,是插件需要代理,注册支持...插件一切都是动态的.」「没有后端应该通过daemon支持.」 |
 
 ## 1. 触发诉求与边界
 
@@ -103,15 +104,14 @@ ref: docs/standards/interfaces.md §1.6/§1.7；docs/standards/ohc-format.md；d
     "detail": "/api/videos/{id}",
     "playback": "/api/videos/{id}/episodes/{ep}/playback"
   },
-  "proxyUrl": "",                // 可选 HTTP 代理（形如 http://127.0.0.1:端口）；空 = 直连
   "headers": {},                 // 可选附加请求头
   "outputDir": ""                // 空 = 插件数据目录/output
 }
 ```
 
+- **代理不在本配置里（M6 裁定，推翻本档初版的 `proxyUrl`）**：插件只声明 `plugin.toml: proxy_support="optional"`，代理值由 daemon 统一持有（代理面板动态生成的插件通道）并在 spawn 时注入 `ORIG_PLUGIN_PROXY` / `ORIG_PLUGIN_PROXY_SOURCE`；插件读注入值出网，不预设、不私存任何代理地址。详见 `decisions/plugin-usable-catalog-2026-11-19.md §4.7`。
 - 仓库内**只**出现上述通用模板键与占位符 `{id}/{ep}`，不出现任何具体站点的 host / 品牌 / 专有路径值。
 - `baseUrl` 仅在运行时由用户输入并写入其本机数据目录，**不进版本库**；`.gitignore` 忽略 `*.data/`、`config.json` 的运行期副本。
-- 代理地址也是用户运行时输入；插件不预设任何固定端口为「某站专用」。
 
 ### 4.2 HLS 解密内核（切片转视频）
 

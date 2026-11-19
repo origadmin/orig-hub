@@ -552,6 +552,8 @@ export interface ProxyView {
   httpEffective: string | null
   /** 该值来自哪一份配置；直连时为 null */
   tgSource: string | null
+  /** BUG-907/M11：按注册表动态生成的 per-plugin 代理通道（键 = 插件 id） */
+  pluginProxies: Record<string, PluginProxyView>
 }
 
 /** 保存后 daemon 回报的「真生效」结果 */
@@ -568,6 +570,46 @@ export interface ProxyApplyResult {
   runningMode: string | null
   runningSource: string | null
   applyError: string | null
+}
+
+/**
+ * 一个插件的代理通道视图（BUG-907 / M11）。
+ * 集合由 daemon 按注册表动态生成：装一个声明 proxy_support 的插件就自动多一项，
+ * 前端不认识任何具体插件 id，也不新增固定「第四渠道」。
+ */
+export interface PluginProxyView {
+  /** 插件展示名（来自 manifest，前端不自造） */
+  label: string
+  /** 清单声明的支持度：optional / required（none 的插件不会出现在表里） */
+  support: 'optional' | 'required'
+  /** 当前档位；全局模式下是派生值，不可编辑 */
+  mode: ProxyChannelMode
+  /** 用户填写的独立地址（仅 custom 档参与取值） */
+  url: string | null
+  /** daemon 算出的真实注入值；null = 直连 */
+  effective: string | null
+  /** 注入值来自哪份配置 */
+  source: string | null
+}
+
+/** 单个插件代理通道的写入值；空串 = 显式清空，缺省 = 不改。 */
+export interface PluginProxyUpdate {
+  mode?: ProxyChannelMode
+  url?: string | null
+}
+
+/** 保存代理后 daemon 回报的插件通道生效结论。 */
+export interface PluginProxyApplyResult {
+  applied: boolean
+  applyError: string | null
+  channels: Array<{
+    id: string
+    label: string
+    changed: boolean
+    effective: string | null
+    restarted: boolean
+    applyError: string | null
+  }>
 }
 
 /** 代理写入请求：顶层模式互斥，global 下不允许携带任何 per-channel 字段。 */
@@ -590,6 +632,8 @@ export interface ProxyConfig {
   httpMode?: ProxyChannelMode
   /** HTTP(S) 出口通道独立地址；'' / null = 清空（仅 independent 可写） */
   httpUrl?: string | null
+  /** per-plugin 代理通道（仅 independent 可写；键必须是已注册且声明支持的插件 id） */
+  pluginProxies?: Record<string, PluginProxyUpdate>
 }
 
 /** 目录浏览（GET /api/fs/dirs，BUG-323 缺陷③）——只读、只列子目录。 */
@@ -751,8 +795,14 @@ export function saveProxyConfig(req: ProxyConfig): Promise<{
   ok: boolean
   proxy: ProxyView
   tg: ProxyApplyResult
+  plugins: PluginProxyApplyResult
 }> {
-  return request<{ ok: boolean; proxy: ProxyView; tg: ProxyApplyResult }>('/api/config/proxy', {
+  return request<{
+    ok: boolean
+    proxy: ProxyView
+    tg: ProxyApplyResult
+    plugins: PluginProxyApplyResult
+  }>('/api/config/proxy', {
     method: 'PUT',
     body: JSON.stringify(req),
   }).then((r) => {

@@ -286,6 +286,13 @@ pub struct Config {
     pub tg_proxy: ProxyChannelConfig,
     /// HTTP(S) 出口通道的三档选择；**仅 Independent 生效**（BUG-948：与下载、TG 显式分卡）。
     pub http_proxy: ProxyChannelConfig,
+    /// **按插件 id 动态索引**的 per-plugin 代理通道（BUG-907 / M11）。
+    ///
+    /// 插件不持有代理地址：只由清单声明 `proxy_support`，代理面板按注册表为
+    /// 每个支持代理的插件生成一条通道，值存这里、spawn 时注入 `ORIG_PLUGIN_PROXY`。
+    /// 键是插件 id（运行期数据），**没有任何逐插件硬编码分支**；缺省不存在的插件
+    /// 视为「跟随全局」（BUG-907：optional 默认跟随全局），不是静默直连。
+    pub plugin_proxies: HashMap<String, ProxyChannelConfig>,
     /// TG 可选插件：true 时 daemon 拉起 orig-tg 子服务（注入主配置代理），false 时终止并隐藏模块。
     pub tg_enabled: bool,
     /// TG MTProto 应用凭证 api_id（`[tg]` 段；orig-tg real 模式，非空才注入）。
@@ -317,6 +324,7 @@ impl Default for Config {
             download_proxy: ProxyChannelConfig::default(),
             tg_proxy: ProxyChannelConfig::default(),
             http_proxy: ProxyChannelConfig::default(),
+            plugin_proxies: HashMap::new(),
             tg_enabled: true,
             tg_api_id: None,
             tg_api_hash: None,
@@ -496,6 +504,35 @@ impl Config {
                 } else {
                     cfg.migrate_legacy_proxy(sec);
                 }
+            }
+
+            // [proxy-plugin.<id>] 段：按插件 id 动态载入（BUG-907 / M11）。
+            // 段名前缀匹配而不是枚举插件：新增一个声明代理的插件，读配置侧零改动。
+            // 只有 mode/url 两个键；非法 mode 由 ProxyChannelMode::parse 收敛到 direct，
+            // 不让一个坏值把整个 daemon 配置带崩（与三条既有通道同纪律）。
+            const PP_PREFIX: &str = "proxy-plugin.";
+            let mut plugin_sections: Vec<(&String, &HashMap<String, String>)> = parser
+                .sections
+                .iter()
+                .filter(|(name, _)| name.starts_with(PP_PREFIX) && name.len() > PP_PREFIX.len())
+                .collect();
+            plugin_sections.sort_by(|a, b| a.0.cmp(b.0));
+            for (name, sec) in plugin_sections {
+                let id = &name[PP_PREFIX.len()..];
+                if id.contains('/') || id.contains('\\') || id.contains('.') || id.contains('"') {
+                    continue; // 插件 id 不该带路径/引号；异常段名忽略，不写盘、不注入
+                }
+                let mut ch = ProxyChannelConfig {
+                    mode: ProxyChannelMode::Global, // 缺省跟随全局（BUG-907）
+                    url: None,
+                };
+                if let Some(v) = sec.get("mode") {
+                    ch.mode = ProxyChannelMode::parse(v);
+                }
+                if let Some(v) = sec.get("url") {
+                    ch.url = opt_url(v);
+                }
+                cfg.plugin_proxies.insert(id.to_string(), ch);
             }
 
             // [tg] 段（TG 可选插件开关 + MTProto 应用凭证）
@@ -875,9 +912,10 @@ impl Config {
             let line = raw.trim_end();
             let trimmed = line.trim();
             if in_proxy {
-                // 仍在旧 [proxy] 段内：整段跳过，末尾重写
+                // 仍在旧 [proxy] / [proxy-plugin.<id>] 段内：整段跳过，末尾由单一写点重写。
+                // 不跳过 proxy-plugin.* 就会留下旧插件通道值（删了插件还留配置、改了值不生效）。
                 if trimmed.starts_with('[') && trimmed.ends_with(']') {
-                    if trimmed == "[proxy]" {
+                    if trimmed == "[proxy]" || trimmed.starts_with("[proxy-plugin.") {
                         continue;
                     }
                     in_proxy = false;
@@ -921,6 +959,19 @@ impl Config {
         match &self.http_proxy.url {
             Some(u) => out.push_str(&format!("http_url = \"{u}\"\n")),
             None => out.push_str("http_url = \"\"\n"),
+        }
+        // per-plugin 通道与三条固定通道同一写点（BUG-876 纪律）：分开写必然漂移。
+        // 段名带 id，逐项排序保证同配置写出来逐字节一致（便于 sha256 验收）。
+        let mut plugin_ids: Vec<&String> = self.plugin_proxies.keys().collect();
+        plugin_ids.sort();
+        for id in plugin_ids {
+            let ch = &self.plugin_proxies[id];
+            out.push_str(&format!("\n[proxy-plugin.{id}]\n"));
+            out.push_str(&format!("mode = \"{}\"\n", ch.mode.as_str()));
+            match &ch.url {
+                Some(u) => out.push_str(&format!("url = \"{u}\"\n")),
+                None => out.push_str("url = \"\"\n"),
+            }
         }
         std::fs::write(path, &out)?;
         Ok(out)
@@ -1029,6 +1080,74 @@ impl Config {
                 &self.http_proxy.url,
                 &self.proxy_url,
             ),
+        }
+    }
+
+    /// 某插件通道**界面应展示**的档位（BUG-907 / M11）。
+    /// Global 模式派生自总开关（与三条固定通道同纪律）；Independent 模式下，
+    /// 未保存过的插件缺省 `Global`（跟随统一地址），不是 Direct——否则用户只开了
+    /// 全局代理、插件却悄悄直连，正是 M10 要修的「配了不生效」。
+    pub fn plugin_mode_out(&self, id: &str) -> ProxyChannelMode {
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.global_enabled { ProxyChannelMode::Global } else { ProxyChannelMode::Direct }
+            }
+            ProxyStrategy::Independent => self
+                .plugin_proxies
+                .get(id)
+                .map(|c| c.mode)
+                .unwrap_or(ProxyChannelMode::Global),
+        }
+    }
+
+    /// 某插件通道的**用户填写**独立地址（仅 `custom` 档参与取值）。
+    pub fn plugin_url_out(&self, id: &str) -> Option<String> {
+        self.plugin_proxies.get(id).and_then(|c| c.url.clone())
+    }
+
+    /// 某插件通道的**实际生效**代理地址；`None` = 直连（spawn 不注入）。
+    /// daemon 注入与代理面板回读必须调用同一个函数，绝不各算一份。
+    pub fn effective_plugin_url(&self, id: &str) -> Option<String> {
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.global_enabled { pick_url(&self.proxy_url) } else { None }
+            }
+            ProxyStrategy::Independent => channel_url(
+                self.plugin_mode_out(id),
+                &self.plugin_url_out(id),
+                &self.proxy_url,
+            ),
+        }
+    }
+
+    /// 插件代理值的**来源标签**：与 `effective_plugin_url` 成对，回答「配了、实际走哪份」。
+    /// 与 TG 的 `ORIG_TG_PROXY_SOURCE` 同语义（BUG-920）；直连时 None。
+    pub fn effective_plugin_source(&self, id: &str) -> Option<&'static str> {
+        match self.proxy_strategy {
+            ProxyStrategy::Global => {
+                if self.global_enabled && pick_url(&self.proxy_url).is_some() {
+                    Some("download-engine.toml [proxy].url")
+                } else {
+                    None
+                }
+            }
+            ProxyStrategy::Independent => match self.plugin_mode_out(id) {
+                ProxyChannelMode::Direct => None,
+                ProxyChannelMode::Global => {
+                    if pick_url(&self.proxy_url).is_some() {
+                        Some("download-engine.toml [proxy].url")
+                    } else {
+                        None
+                    }
+                }
+                ProxyChannelMode::Custom => {
+                    if pick_url(&self.plugin_url_out(id)).is_some() {
+                        Some("download-engine.toml [proxy-plugin.<id>].url")
+                    } else {
+                        None
+                    }
+                }
+            },
         }
     }
 
@@ -1919,5 +2038,78 @@ mod tests {
         assert_eq!(cfg.effective_tg_url().as_deref(), Some("http://unified:1080"));
         assert_eq!(cfg.effective_proxy().mode, orig_core::protocol::ProxyMode::Direct);
         assert!(cfg.channels_editable());
+    }
+
+    /// M11/BUG-907：per-plugin 代理通道落盘/回读/生效全链路，且缺省跟随全局。
+    #[test]
+    fn plugin_proxy_channels_roundtrip_and_follow_global_by_default_m11() {
+        let dir = std::env::temp_dir().join(format!("orig-daemon-pplugin-{}-{}", std::process::id(), now_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("download-engine.toml");
+        std::fs::write(
+            &path,
+            "[proxy]\nstrategy = \"independent\"\nenabled = true\nurl = \"http://unified:1080\"\ndl_mode = \"direct\"\ntg_mode = \"direct\"\nhttp_mode = \"direct\"\n\
+             [proxy-plugin.stream-ingest]\nmode = \"custom\"\nurl = \"socks5://127.0.0.1:7897\"\n\
+             [proxy-plugin.other-plugin]\nmode = \"direct\"\nurl = \"\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load_from(path.to_str().unwrap());
+        assert_eq!(cfg.plugin_proxies.len(), 2, "段名前缀匹配必须载入全部插件通道");
+        assert_eq!(
+            cfg.effective_plugin_url("stream-ingest").as_deref(),
+            Some("socks5://127.0.0.1:7897")
+        );
+        assert_eq!(cfg.effective_plugin_url("other-plugin"), None, "direct 必须真直连");
+        // 没保存过 = 跟随统一地址，不是静默直连（BUG-907 optional 默认跟随全局）。
+        assert_eq!(
+            cfg.effective_plugin_url("never-installed").as_deref(),
+            Some("http://unified:1080")
+        );
+
+        // 单一写点重写后必须逐项回读一致，且一个 [proxy-plugin.*] 段都不重复。
+        let text = cfg.save_proxy(path.to_str().unwrap()).unwrap();
+        assert_eq!(text.matches("[proxy-plugin.").count(), 2);
+        assert!(text.contains("[proxy-plugin.stream-ingest]"));
+        assert!(text.contains("socks5://127.0.0.1:7897"));
+        let back = Config::load_from(path.to_str().unwrap());
+        assert_eq!(back.plugin_proxies, cfg.plugin_proxies);
+
+        // 删除一个插件的通道后保存，旧段不得残留（否则停用后还在用旧代理）。
+        let mut trimmed = back.clone();
+        trimmed.plugin_proxies.remove("other-plugin");
+        let text2 = trimmed.save_proxy(path.to_str().unwrap()).unwrap();
+        assert!(!text2.contains("[proxy-plugin.other-plugin]"));
+        let back2 = Config::load_from(path.to_str().unwrap());
+        assert_eq!(back2.plugin_proxies.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// M11：Global 模式下插件通道是派生值——总开关关则直连，开则统一地址；
+    /// 独立模式才按本通道三档，且 custom 不带地址时不得回落统一地址。
+    #[test]
+    fn plugin_proxy_follows_top_level_strategy_m11() {
+        let mut cfg = Config::default();
+        cfg.proxy_url = Some("http://unified:1080".into());
+        cfg.global_enabled = true;
+        assert_eq!(cfg.plugin_mode_out("x"), ProxyChannelMode::Global);
+        assert_eq!(cfg.effective_plugin_url("x").as_deref(), Some("http://unified:1080"));
+        cfg.global_enabled = false;
+        assert_eq!(cfg.plugin_mode_out("x"), ProxyChannelMode::Direct);
+        assert_eq!(cfg.effective_plugin_url("x"), None);
+
+        cfg.proxy_strategy = ProxyStrategy::Independent;
+        cfg.plugin_proxies.insert(
+            "x".into(),
+            ProxyChannelConfig { mode: ProxyChannelMode::Custom, url: None },
+        );
+        assert_eq!(cfg.effective_plugin_url("x"), None, "custom 空地址必须直连，不得回落");
+    }
+
+    fn now_nanos() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
     }
 }

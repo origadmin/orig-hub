@@ -103,7 +103,7 @@ hub 声明式插件页为单页单布局（M5），无独立设置页与详情�
 |---|---|---|
 | `baseUrl` | 用户手动编辑 `config.json` / `POST /config` | 站点主页地址（可变，不绑定） |
 | `paths.list/detail/playback` | 默认模板 + 用户可改 | 请求路径拼装 |
-| `proxyUrl` | 用户输入 | 出网代理（可选） |
+| `proxyUrl`（**已废弃**） | ~~插件私有配置~~ → daemon 注入 | 代理**不是**插件私有字段。插件只声明 `proxy_support="optional"`；值在代理面板动态通道保存于 daemon，spawn 时注入 `ORIG_PLUGIN_PROXY` 供插件出网（裁定见 `decisions/plugin-usable-catalog-2026-11-19.md §4.7`） |
 | `headers` | 用户输入 | 附加请求头（可选） |
 
 ### 7.2 列表/详情字段
