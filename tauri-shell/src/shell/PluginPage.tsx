@@ -10,16 +10,22 @@
  *   2. 用 `PageTemplate` 提供页面壳（留白 / `page-title` / 错误态 / 空态）；
  *   3. 交给 `TemplateRenderer` 按 `layout` 渲染。
  *
+ * 声明式多 UI 页（M8/F9，2026-11-19）：后端响应 `pages` 列出该插件真实存在的页
+ * （主浏览页 main + 约定的配置页 config），本组件据此渲染页签；单页则不显示页签条。
+ * 配置表单保存成功后自动切回浏览页并刷新 —— 站点地址填好后列表即可正常拉取。
+ *
  * 「取不到」与「没有」严格分开（BUG-176 教训）：模板拉取失败必须把 HTTP 原因直出，
  * 不许渲染成空页面 —— 那会让「插件坏了」看起来像「这页本来就没内容」。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { fetchPluginUi, type PluginTemplate } from '../api/daemon'
+import { fetchPluginUi, type PluginTemplate, type PluginUiPage } from '../api/daemon'
 import { PageError, PageTemplate } from './PageTemplate'
 import { TemplateRenderer } from './TemplateRenderer'
 
 export function PluginPage(props: { pluginId: string; title?: string }) {
   const { pluginId, title } = props
+  const [page, setPage] = useState('main')
+  const [pages, setPages] = useState<PluginUiPage[]>([])
   const [template, setTemplate] = useState<PluginTemplate | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -28,24 +34,57 @@ export function PluginPage(props: { pluginId: string; title?: string }) {
     setLoading(true)
     setError(null)
     try {
-      const r = await fetchPluginUi(pluginId)
+      const r = await fetchPluginUi(pluginId, page)
       setTemplate(r.template)
+      setPages(r.pages ?? [{ id: 'main', label: '浏览', default: true }])
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setTemplate(null)
     } finally {
       setLoading(false)
     }
-  }, [pluginId])
+  }, [pluginId, page])
 
   useEffect(() => {
     void load()
   }, [load])
 
+  // 切页时清掉当前模板，避免配置页内容闪现在浏览页上。
+  const switchPage = (id: string) => {
+    if (id === page) return
+    setTemplate(null)
+    setPage(id)
+  }
+
+  // 配置保存成功 → 回主浏览页刷新（baseUrl 生效后列表不再报「未配置」）。
+  const afterSave = useCallback(() => {
+    if (page !== 'main') setPage('main')
+  }, [page])
+
   const pageTitle = title ?? template?.title ?? pluginId
 
   return (
     <PageTemplate testId="plugin-page" title={pageTitle}>
+      {pages.length > 1 ? (
+        <div className="flex items-center gap-1 border-b border-border-subtle" data-testid="plugin-page-tabs">
+          {pages.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              data-testid={`plugin-page-tab-${p.id}`}
+              aria-pressed={p.id === page}
+              onClick={() => switchPage(p.id)}
+              className={
+                p.id === page
+                  ? 'border-b-2 border-accent px-3 py-2 text-xs font-medium text-fg-strong'
+                  : 'border-b-2 border-transparent px-3 py-2 text-xs text-fg-soft hover:text-fg-strong'
+              }
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {error ? (
         <PageError testId="plugin-page-error" message={error} retryLabel="重试" onRetry={() => void load()} />
       ) : loading && !template ? (
@@ -53,7 +92,12 @@ export function PluginPage(props: { pluginId: string; title?: string }) {
           加载插件页面…
         </div>
       ) : template ? (
-        <TemplateRenderer pageTitle={pageTitle} pluginId={pluginId} template={template} />
+        <TemplateRenderer
+          pageTitle={pageTitle}
+          pluginId={pluginId}
+          template={template}
+          onAfterSave={afterSave}
+        />
       ) : null}
     </PageTemplate>
   )

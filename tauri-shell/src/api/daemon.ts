@@ -992,12 +992,25 @@ export interface PluginTemplateTile {
   type?: string
 }
 
-export function fetchPluginUi(
-  id: string,
-): Promise<{ ok: boolean; id: string; ui: string; template: PluginTemplate }> {
-  return request<{ ok: boolean; id: string; ui: string; template: PluginTemplate }>(
-    `/api/plugins/${pathSegment(id)}/ui`,
-  )
+export interface PluginUiPage {
+  id: string
+  label: string
+  default: boolean
+}
+
+export interface PluginUiResponse {
+  ok: boolean
+  id: string
+  ui: string
+  /** 该插件可用的 UI 页（>=2 时宿主渲染页签）；单页时只有 main。 */
+  pages?: PluginUiPage[]
+  template: PluginTemplate
+}
+
+/** `page` 缺省取 manifest 主页；`config` 取约定的 ui/config.json 配置表单。 */
+export function fetchPluginUi(id: string, page?: string): Promise<PluginUiResponse> {
+  const q = page && page !== 'main' ? `?page=${encodeURIComponent(page)}` : ''
+  return request<PluginUiResponse>(`/api/plugins/${pathSegment(id)}/ui${q}`)
 }
 
 /**

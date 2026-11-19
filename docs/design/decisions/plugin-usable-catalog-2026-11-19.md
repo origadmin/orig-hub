@@ -25,6 +25,8 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | `M5` | 用户按编号验收回「**完全 NG**：没有浏览、没有入口、完全不可用」——推翻上一轮「全绿」结论。根因：静态字符串检查只证明「代码里有这段字」，不证明运行时状态。真实断链是**安装后 `enabled=false` 且无人置位**：两条安装路径都只 install + notify，设置页对注册表插件无启用开关，`get_plugin_ui` 在 `!enabled` 返回 409 ⇒ 侧栏无入口 / 插件页 409 / 进程未起 / 代理 403 同时成立 | 本档 §1b / §3.5 / §4.5 / §6 | 「在线流入库 v0.1.0 仍然异常,没有浏览,没有入口,完全不可用. 完全NG」 |
 | `M6` | **推翻 §4.4/§8「默认 enabled=false、安装契约不变」的旧裁定**：对注册表 service 插件，「装上即可用」要求安装即启用并拉起进程；`enabled=false` 只保留给用户**显式停用**后的状态。daemon 重启须恢复已启用插件进程，否则重启 APP 又变死条目 | 本档 §3.5 / §3.6 / §4.5 | M5 根因推导；原裁定「装完用户去设置页启用」的前提（设置页有启用开关）根本不成立 |
 | `M7` | 验收从静态字符串检查升级为**真实 daemon HTTP 端到端探测**：起独立端口的 daemon，实测 install → enabled → ui 非 409 → 侧栏字段 → service 起 → 代理通；`--teeth` 注入「安装后不启用」必须判红 exit 1。静态检查仅作补充，不得作为「可用」的唯一证据 | 本档 §6 / §7 | M5：上一轮 18/18 静态全绿但用户实测完全不可用 |
+| `M8` | 用户二次验收报 3 症状：① CDN 加速 422（我给 library 型显示了它不该有的启用按钮，后端正确拒绝非 service 启停）；② 在线流入库 422 `baseUrl not configured`（配置表单 `ui/config.json` 在包里存在但 hub 无打开入口，用户无处填站点地址）；③ 疑代理、问代理为何不可配。裁定：**422 不是代理问题**（实测 `/api/plugin/<id>/list` 因 baseUrl 空主动返回）；插件 proxyUrl 在配置表单按需填，hub 全局/独立代理设计（BUG-935）不变；library 型不显示启停按钮而是如实标注能力组件状态 | 本档 §1c / §4.6 / §9 | 「CDN 加速 422…」「在线流入库 422…检测是不是代理导致的,而且代理为什么没法配置?」「不需要启用吗?这是正常功能啊」「现在不都是按需配置吗? 核心设计不变啊」 |
+| `M9` | 用户对配置入口「1 和 3 讲的不是一回事吗？都是配置里的？2 个都可以」⇒ 不纠结入口形态，采用**通用声明式多 UI 页**：插件 `ui/` 下存在 `config.json` 即自动获得「配置」页签，零逐插件硬编码；hub 按约定探测，不改插件包 | 本档 §4.6 | 「1和3讲的不是一回事吗? 都是配置里的? 2个感觉都可以」 |
 
 ## 1. 触发诉求与现状取证
 
@@ -52,10 +54,27 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 
 **根因定性**：错误在 §4.4/§8 的旧裁定「安装默认 disabled、契约不变」，它假设「用户装完会去设置页启用」，而该启用开关从未存在（F7）。静态检查查的是「`set_enabled` 函数存在」「安装按钮存在」，没有查「安装后端到端 `enabled` 是否为 true」，所以全绿却完全不可用（M7）。
 
+## 1c. 装上可用后的二次验收症状（M8，用户实测）
+
+装后启用问题修复、用户二次双击后报 3 个症状，逐条真实探测（运行栈 `127.0.0.1:19786`，只读）取证：
+
+| 症状 | 真实响应 / 状态 | 定性 |
+|---|---|---|
+| CDN 加速 422 `plugin cdn-accel is not start/stop-able (kind != service)` | `/api/config` 显示 cdn-accel `kind=library`、`proxySupport=none`、`enabled=false`；后端 `put_plugin_enabled` 对非 service 返回 422 是**正确契约**（它没有进程可启停） | 我上一轮给所有注册表插件都渲染了启用开关（§4.2），library 型点了必 422 —— UI 呈现错误，非后端错误 |
+| 在线流入库 422 `服务返回错误（422）` | `GET /api/plugin/stream-ingest/list` → 422 `{"error":"baseUrl not configured"}`；`/health` → `configured:false`；`/config` → `baseUrl:""` | **不是代理导致**（M8）：插件因站点地址为空主动拒绝。深层因：`ui/config.json`（form 含 baseUrl/proxyUrl）在包内存在，但 manifest 只挂 `ui/list.json`，hub 无入口打开配置表单 ⇒ 用户无处填 |
+| 代理为何没法配置 | 全局代理 `socks5://127.0.0.1:7897` 已启用；`channelsEditable=false` 因 `strategy=global`（BUG-935「全局/独立互斥」裁定，全局模式下通道派生、不许单配） | hub 出口代理是「按需」设计：全局模式共用一个地址，独立模式才可分通道——设计不变。插件访问站点用的 `proxyUrl` 是**另一套**，在插件配置表单里按需填（随配置入口解决） |
+
+**结论**：三个症状中，仅「在线流入库配置入口缺失」是真缺陷（F9）；CDN 是我引入的 UI 错误（F10）；代理是用户对两套代理的混淆，设计无需改。
+
+| # | 断链 | 证据 |
+|---|---|---|
+| F9 | 插件 `ui/config.json` 存在但 manifest 只挂 `ui/list.json`，hub 无打开入口 ⇒ baseUrl 永远空 ⇒ `/list` 恒 422 | `orig-hub-stream-ingest/ui/config.json`、`plugin.toml:8`、`get_plugin_ui` 只读 `manifest.ui` |
+| F10 | 设置页对所有注册表插件显示启用/停用开关（我上一轮 §4.2），library 型点击 → 后端 422 | `SettingsPanel.tsx` `toggle-local-plugin-<id>`、`routes.rs put_plugin_enabled` 非 service 分支 |
+
 ## 2. 修什么、不修什么
 
-- **修**：F1–F8 全部断链（含 M5 新增的安装即启用、重启恢复）；新增可安装目录与 APP 点击安装；补规格与运行时验收。
-- **不修**：不改播放投递 A′ / 播放期 ffmpeg=0 等既有裁定；不动 TG 单主人语义（通用进程管理沿用「daemon 唯一主人」）；不把具体站点域名写进任何仓库（延续脱敏 M3）。
+- **修**：F1–F10 全部断链（含 M5 安装即启用/重启恢复、M8 配置入口/library 呈现）；新增可安装目录与 APP 点击安装；补规格与运行时验收。
+- **不修**：不改播放投递 A′ / 播放期 ffmpeg=0 等既有裁定；不动 TG 单主人语义（通用进程管理沿用「daemon 唯一主人」）；不把具体站点域名写进任何仓库（延续脱敏 M3）；**不改 hub 全局/独立代理设计（BUG-935，用户 M8「核心设计不变」）**；不实现 cdn-accel 的 resolver 能力消费层（T02 另案，本轮只如实标注其脚手架状态）。
 
 ## 3. 后端设计（engine）
 
@@ -95,7 +114,7 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 
 ### 4.2 设置页动态设置区 + 打开插件页 + 启停开关
 - `SettingsPanel.tsx` 注册表插件区（`:2099-2129`）：每项增加「打开插件页」按钮（导航到 `plugin:<id>`）；若 `ui` 存在可渲染 `PluginPage` 链接。设置项由插件页的声明式 form 承载（stream-ingest 的 `config.json` 契约样例），不新增静态表单。
-- **每个注册表插件增加「启用 / 停用」开关**（M6/F7）：调 `setPluginEnabled(id, {enabled})`，用于安装即启用失败后的重试、以及用户主动停用。这是 F7 缺失的那一环；停用后 `enabled=false` 是合法状态，侧栏入口随之消失（符合语义）。
+- **仅 `kind=service` 的注册表插件增加「启用 / 停用」开关**（M6/F7/F10）：调 `setPluginEnabled(id, {enabled})`，用于安装即启用失败后的重试、以及用户主动停用。非 service（library/binary）**不渲染此开关**——它们没有进程可启停，渲染出来点了必 422（F10）。library 型卡片如实标注「能力组件 · 随包生效」，不提供会 422 的动作。
 
 ### 4.3 视图分支
 - `MainLayout.tsx:596-605` 的 `isPluginView → PluginPage` 已就绪，无需改；F1 修好后可达。
@@ -104,6 +123,13 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 - daemon 新增静态可安装目录（构建期常量，指向 2 个 GitHub Release 的 .ohplug 直链），经 `GET /api/plugins/catalog` 暴露：`[{id,label,url,version,desc}]`。
 - APP 设置页插件区新增「可安装插件」列表，点击某项的「安装」→ 前端先下载 .ohplug 到临时文件（Tauri fs/download 或 HTTP fetch 落盘），再复用既有 `installPlugin(localPath)` 走本地安装契约（BUG-808/801 裁定 B：daemon 只接受本地包路径）。
 - 安全：下载走 HTTPS Release 直链；安装仍走 sha256 校验。**但 default enabled=false 旧裁定已作废（M6）**：对 service 插件，daemon 装完即调用 `activate_registry_plugin` 启用并拉起；前端安装响应回来后 `loadCatalog()` + 等待 config 事件刷新侧栏即可，不再需要（也不存在）手动启用开关。
+
+### 4.5 声明式多 UI 页：配置入口（M8/F9/M9）
+- **约定探测，零插件改动**：插件 `ui/` 目录下若存在 `config.json`（合法 UI 模板，layout=form），hub 自动为它生成「配置」页签；不要求插件 manifest 增加字段，不放宽现有 `get_plugin_ui` 的路径校验（`read_ui_template` 的 `sanitize` + 白名单仍逐页生效）。
+- 后端 `GET /api/plugins/:id/ui?page=<name>`：`page` 缺省 = `manifest.ui`（主浏览页）；`page=config` 且 `ui/config.json` 存在 → 返回该表单模板。响应新增 `pages: [{id,label,path}]`（主页 + 配置页，仅列出真实存在的模板），供前端渲染页签。任一页缺失/非法不伪造——只列真实存在的。
+- 前端 `PluginPage`：按 `pages` 渲染页签（单页则不显示页签条，保持原样）；切页重新 `fetchPluginUi(id, page)`。form 页由现有 `TemplateRenderer` 的 `form` 布局渲染，保存走 `actions[0].path` → 插件 `POST /config`。保存成功后自动切回主浏览页并刷新（baseUrl 生效后 `/list` 不再 422）。
+- 空态引导：主浏览页数据源返回 `baseUrl not configured` 一类「未配置」错误时，直接给出「去配置」入口跳配置页签（不让用户对着通用 422 文案猜）。
+- 安全：配置页路径仍受 `validate_ui_template` 约束（所有 path 必须以 `/api/plugin/<id>/` 开头）；插件 proxyUrl 由插件自身使用（lib/hls.js CONNECT），不经 daemon 全局代理。
 
 ## 5. 可安装目录（2 个仓库，均已建仓推送 + Release）
 
@@ -129,6 +155,8 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 9. 设置页注册表插件无启用/停用开关 → 判红（F7）。
 10. daemon 重启后已启用插件进程未恢复 → 判红（F8）。
 11. **仅靠静态字符串检查通过就宣布可用** → 判红（M7：`--teeth` 必须能注入「装后不启用」并判红 exit 1）。
+12. 插件存在 `ui/config.json` 但 hub 无入口读取/无页签 → 判红（F9/M9：`GET .../ui?page=config` 必须返回 form 模板）。
+13. library/binary 型插件渲染出「启用/停用」开关（点了必 422）→ 判红（F10）。
 
 ## 7. 落地任务表
 
@@ -142,6 +170,7 @@ ref: docs/standards/interfaces.md §1.1-§1.7；docs/design/architecture/plugin-
 | T6 | git-bug 取号回填（webui 可达后） | 待环境 |
 | T7 | M5 修复：安装即启用 `activate_registry_plugin`（两条安装路径）+ daemon 重启恢复 + 设置页启停开关 | 本轮 |
 | T8 | M7 运行时验收：独立端口 daemon 端到端探测 + `--teeth` 反向证伪 | 本轮 |
+| T9 | M8 配置入口：`?page=config` + 页签 + 保存后刷新 + library 不启停 | 本轮 |
 
 ## 8. 红线
 

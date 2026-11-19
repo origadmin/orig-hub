@@ -1740,6 +1740,7 @@
   "plugins.pluginDisabled": "已停用",
   "plugins.enable": "启用",
   "plugins.disable": "停用",
+  "plugins.capabilityOnly": "能力组件·随包生效",
   "plugins.uninstall": "卸载",
   "plugins.open": "打开",
   "plugins.catalogTitle": "可安装插件",

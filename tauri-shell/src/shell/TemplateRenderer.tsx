@@ -139,13 +139,15 @@ interface RendererProps {
   template: PluginTemplate
   /** 页面标签（侧栏名），用于表单提交后的提示等。 */
   pageTitle?: string
+  /** form 页保存成功后的回调（如配置保存后切回浏览页并刷新）。 */
+  onAfterSave?: () => void
 }
 
 /**
  * 四布局渲染器。数据源拉取、动作提交、错误呈现都在这一层统一，
  * 布局之间只差「怎么摆」——这正是「插件只出声明」的落点。
  */
-export function TemplateRenderer({ pluginId, template, pageTitle }: RendererProps) {
+export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave }: RendererProps) {
   const [data, setData] = useState<unknown>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -244,7 +246,10 @@ export function TemplateRenderer({ pluginId, template, pageTitle }: RendererProp
           actions={template.actions ?? []}
           submitPath={dataPath}
           pageTitle={pageTitle}
-          onDone={load}
+          onDone={() => {
+            void load()
+            onAfterSave?.()
+          }}
         />
       ) : null}
       {template.layout === 'dashboard' ? (
@@ -403,7 +408,7 @@ function FormLayout({
   actions: PluginTemplateAction[]
   submitPath?: string
   pageTitle?: string
-  onDone: () => Promise<void>
+  onDone: () => void | Promise<void>
 }) {
   const [values, setValues] = useState<Record<string, unknown>>({})
   const [error, setError] = useState<string | null>(null)

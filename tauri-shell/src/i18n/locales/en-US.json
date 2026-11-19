@@ -1740,6 +1740,7 @@
   "plugins.pluginDisabled": "Disabled",
   "plugins.enable": "Enable",
   "plugins.disable": "Disable",
+  "plugins.capabilityOnly": "Capability · active with package",
   "plugins.uninstall": "Uninstall",
   "plugins.open": "Open",
   "plugins.catalogTitle": "Available plugins",

@@ -2948,6 +2948,7 @@ async fn post_plugin_install(
 /// 不是「坏掉了」）；插件被停用 ⇒ 409（停用的插件不该还能被渲染出来）。
 async fn get_plugin_ui(
     axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<PluginUiQuery>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
     let root = crate::state::tg_data_dir().join("plugins");
     let reg = crate::plugins::PluginRegistry::open(&root);
@@ -2958,7 +2959,7 @@ async fn get_plugin_ui(
     let entry = reg
         .find(&id)
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("plugin not registered: {id}")))?;
-    let rel = entry.manifest.ui.clone().ok_or_else(|| {
+    let main_ui = entry.manifest.ui.clone().ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             format!("plugin declares no declarative ui: {id}"),
@@ -2970,6 +2971,30 @@ async fn get_plugin_ui(
             format!("plugin is disabled: {id}"),
         ));
     }
+
+    // M8/F9 声明式多 UI 页：约定探测 `ui/config.json`。它是**约定**而非扫盘——
+    // 只探测这一个固定相对路径（主 ui 已由 manifest 声明），不放宽为枚举整个目录。
+    // 存在且是合法 UI 模板才列入 pages（主页面永远在）。
+    const CONFIG_UI: &str = "ui/config.json";
+    let has_config = root.join(&id).join(CONFIG_UI).is_file()
+        && crate::plugins::read_ui_template(&root, &id, CONFIG_UI).is_ok();
+    let pages: Vec<serde_json::Value> = {
+        let mut p = vec![serde_json::json!({"id": "main", "label": "浏览", "default": true})];
+        if has_config {
+            p.push(serde_json::json!({"id": "config", "label": "配置", "default": false}));
+        }
+        p
+    };
+
+    // page=config 且配置页存在 → 读它；未知 page 一律 422（不静默回退到主页，
+    // 否则「配置页坏了」会被显示成浏览页 —— 「取不到」≠「没有」，BUG-176 教训）。
+    let rel = match q.page.as_deref() {
+        None | Some("main") => main_ui,
+        Some("config") if has_config => CONFIG_UI.to_string(),
+        Some(other) => {
+            return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("unknown ui page: {other}")))
+        }
+    };
     let template = crate::plugins::read_ui_template(&root, &id, &rel).map_err(|e| {
         (
             StatusCode::from_u16(e.code).unwrap_or(StatusCode::BAD_REQUEST),
@@ -2980,8 +3005,16 @@ async fn get_plugin_ui(
         "ok": true,
         "id": id,
         "ui": rel,
+        "pages": pages,
         "template": template,
     })))
+}
+
+/// `GET /api/plugins/:id/ui?page=` 的查询参数。
+#[derive(Deserialize)]
+struct PluginUiQuery {
+    /// `main`（缺省）= manifest 声明的主页；`config` = 约定的 ui/config.json 配置页。
+    page: Option<String>,
 }
 
 /// 插件代理的请求体上限（BUG-855）。

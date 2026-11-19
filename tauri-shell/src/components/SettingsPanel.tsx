@@ -2174,16 +2174,23 @@ export function SettingsPanel({
                           ) : null}
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {/* 注册表插件启用/停用（M6/F7）：安装即启用失败可在此重试 */}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={pluginToggleBusy === p.id}
-                            onClick={() => void togglePluginEnabled(p)}
-                            data-testid={`toggle-local-plugin-${p.id}`}
-                          >
-                            {p.enabled ? t('plugins.disable') : t('plugins.enable')}
-                          </Button>
+                          {/* 仅 service 型可启停（M8/F10）：library/binary 无进程，
+                              显示开关点了必 422。它们的能力随包生效，不需要启停。 */}
+                          {(p.kind ?? 'service') === 'service' ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={pluginToggleBusy === p.id}
+                              onClick={() => void togglePluginEnabled(p)}
+                              data-testid={`toggle-local-plugin-${p.id}`}
+                            >
+                              {p.enabled ? t('plugins.disable') : t('plugins.enable')}
+                            </Button>
+                          ) : (
+                            <Badge variant="outline" data-testid={`plugin-capability-badge-${p.id}`}>
+                              {t('plugins.capabilityOnly')}
+                            </Badge>
+                          )}
                           {/* 插件装上即可用：带 ui 或 service 的已启用插件给「打开」入口 */}
                           {p.enabled && (p.ui || p.hasService) && onOpenPlugin ? (
                             <Button

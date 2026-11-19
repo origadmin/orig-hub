@@ -33,6 +33,7 @@ const DAEMON = process.env.VERIFY_DAEMON_BIN
   ? path.resolve(process.env.VERIFY_DAEMON_BIN)
   : path.join(ROOT, 'download-engine', 'target', 'release', 'orig-daemon.exe')
 const TEETH = process.argv.includes('--teeth')
+const TEETH_CONFIG = process.argv.includes('--teeth-config')
 
 // 独立端口，避开 19786(dev)/19814(真实插件 service)/常见占用。
 const DAEMON_PORT = Number(process.env.VERIFY_DAEMON_PORT || 39786)
@@ -146,10 +147,24 @@ function makeServicePkg(id) {
   const server = [
     `'use strict'`,
     `const http = require('node:http')`,
-    `http.createServer((req, res) => {`,
-    `  res.writeHead(200, {'content-type':'application/json'})`,
-    `  if (req.url.startsWith('/health')) return res.end(JSON.stringify({available:true, probe:'${PROBE}'}))`,
-    `  res.end(JSON.stringify({ok:true, probe:'${PROBE}', url:req.url}))`,
+    `const fs = require('node:fs')`,
+    `const CFG = process.env.ORIG_PLUGIN_DATA_DIR + '/cfg.json'`,
+    `function cfg(){ try { return JSON.parse(fs.readFileSync(CFG,'utf8')) } catch { return { baseUrl: '' } } }`,
+    `function body(req){ return new Promise(r=>{let b='';req.on('data',c=>b+=c);req.on('end',()=>r(b))}) }`,
+    `http.createServer(async (req, res) => {`,
+    `  const p = (req.url||'/').split('?')[0]`,
+    `  if (p === '/config' && req.method === 'POST') {`,
+    `    const b = JSON.parse(await body(req) || '{}'); fs.writeFileSync(CFG, JSON.stringify({baseUrl: b.baseUrl||''}))`,
+    `    res.writeHead(200, {'content-type':'application/json'}); return res.end(JSON.stringify({ok:true, baseUrl:b.baseUrl||''}))`,
+    `  }`,
+    `  const send = (code, obj) => { res.writeHead(code, {'content-type':'application/json'}); res.end(JSON.stringify(obj)) }`,
+    `  if (p === '/config') return send(200, {ok:true, ...cfg()})`,
+    `  if (p === '/health') return send(200, {available:true, probe:'${PROBE}', configured: !!cfg().baseUrl})`,
+    `  if (p === '/list') {`,
+    `    if (!cfg().baseUrl) return send(422, {error:'baseUrl not configured'})`,
+    `    return send(200, {rows:[{id:'1', probe:'${PROBE}'}]})`,
+    `  }`,
+    `  send(200, {ok:true, probe:'${PROBE}', url:req.url})`,
     `}).listen(${SERVICE_PORT}, '127.0.0.1')`,
     ``,
   ].join('\n')
@@ -158,16 +173,24 @@ function makeServicePkg(id) {
     dataSource: { path: `/api/plugin/${id}/list` },
     columns: [{ key: 'probe', title: 'Probe' }],
   })
+  const configUi = JSON.stringify({
+    id: `${id}-config`, title: 'Test Config', layout: 'form',
+    dataSource: { path: `/api/plugin/${id}/config` },
+    fields: [{ key: 'baseUrl', label: 'Site URL', type: 'text' }],
+    actions: [{ id: 'save', label: 'Save', method: 'POST', path: `/api/plugin/${id}/config` }],
+  })
   fs.writeFileSync(path.join(dir, 'plugin.toml'), toml)
   fs.writeFileSync(path.join(dir, 'server.js'), server)
   fs.writeFileSync(path.join(dir, 'ui', 'list.json'), ui)
+  fs.writeFileSync(path.join(dir, 'ui', 'config.json'), configUi)
   const pkg = path.join(TMP, `${id}.ohplug`)
   // 用 python zipfile 打包（跨平台稳定，项目已有 python 依赖）。
   execFileSync('python', ['-c',
     `import zipfile,sys;z=zipfile.ZipFile(sys.argv[2],'w');` +
     `z.write(sys.argv[1]+'/plugin.toml','plugin.toml');` +
     `z.write(sys.argv[1]+'/server.js','server.js');` +
-    `z.write(sys.argv[1]+'/ui/list.json','ui/list.json');z.close()`,
+    `z.write(sys.argv[1]+'/ui/list.json','ui/list.json');` +
+    `z.write(sys.argv[1]+'/ui/config.json','ui/config.json');z.close()`,
     dir.replace(/\\/g, '/'), pkg.replace(/\\/g, '/'),
   ])
   return pkg
@@ -201,6 +224,28 @@ async function main() {
   const pkg = makeServicePkg(ID)
   const inst = await req('POST', '/api/plugins/install', { path: pkg, sha256: null })
   ok('S0 安装 → 200', inst.code === 200, `code=${inst.code} ${inst.text?.slice(0, 160)}`)
+
+  // teeth-config：注入「插件配置页缺失」——删掉装好的 ui/config.json，
+  // 实跑 S3b 判据：pages 不应再含 config、page=config 应判红。证明配置入口判据有牙。
+  if (TEETH_CONFIG) {
+    const cfgUiPath = path.join(DATA, 'plugins', ID, 'ui', 'config.json')
+    let removed = false
+    try { fs.unlinkSync(cfgUiPath); removed = true } catch {}
+    console.log(`\n-- teeth-config: 注入「配置页缺失」(删除 ui/config.json, removed=${removed})，S3b 判据应判红 --`)
+    const uiT = await req('GET', `/api/plugins/${ID}/ui`)
+    const pagesT = uiT.json?.pages || []
+    const s3bRed = !pagesT.some((p) => p.id === 'config')
+    console.log(`  ${s3bRed ? 'RED-ok' : 'RED-MISS'} 判据S3b(pages 含 config) 在注入后判红 (pages=${JSON.stringify(pagesT)})`)
+    const cfgT = await req('GET', `/api/plugins/${ID}/ui?page=config`)
+    const cfgRed = cfgT.code === 422
+    console.log(`  ${cfgRed ? 'RED-ok' : 'RED-MISS'} 判据S3b(配置页 200) 在注入后判红 (code=${cfgT.code})`)
+
+    const allRed = removed && s3bRed && cfgRed
+    await stopDaemon()
+    killTestService()
+    console.log(`\nteeth-config: ${allRed ? 'all red as expected' : 'RED-MISS — 判据失去分辨力'}`)
+    process.exit(allRed ? 0 : 1)
+  }
 
   // teeth：注入「后端装后不启用」——把注册表 enabled 改回 false 并杀掉 service，
   // 模拟旧实现（只 install + notify，无 activate）。然后对注入后的状态**实跑 S2/S3 判据**，
@@ -247,6 +292,16 @@ async function main() {
   ok('S3 插件页 ui 非 409', ui.code === 200, `code=${ui.code} ${ui.text?.slice(0, 120)}`)
   ok('S3 模板含 table 布局', ui.json?.template?.layout === 'table', `layout=${ui.json?.template?.layout}`)
 
+  // S3b M8/F9：配置页声明式可达（ui/config.json 存在 ⇒ pages 含 config）
+  const pages = ui.json?.pages || []
+  ok('S3b pages 含 main + config', pages.length === 2 && pages.some((p) => p.id === 'main') && pages.some((p) => p.id === 'config'),
+    `pages=${JSON.stringify(pages)}`)
+  const cfgUi = await req('GET', `/api/plugins/${ID}/ui?page=config`)
+  ok('S3b 配置页返回 form 模板', cfgUi.code === 200 && cfgUi.json?.template?.layout === 'form',
+    `code=${cfgUi.code} layout=${cfgUi.json?.template?.layout}`)
+  const badPage = await req('GET', `/api/plugins/${ID}/ui?page=bogus`)
+  ok('S3b 未知页 422 不静默回退', badPage.code === 422, `code=${badPage.code}`)
+
   // 等 service 起来（有界等待，不用固定 sleep）
   let alive = false
   for (let i = 0; i < 40; i++) {
@@ -259,6 +314,15 @@ async function main() {
   const proxy = await req('GET', `/api/plugin/${ID}/probe`, null)
   ok('S5 daemon 代理转发到 service', proxy.code === 200 && proxy.json?.probe === PROBE,
     `code=${proxy.code} body=${proxy.text?.slice(0, 120)}`)
+
+  // S5b M8/F9：baseUrl 未配时 list 422 → 通过代理保存配置 → list 200（用户报的症状闭环）
+  const beforeCfg = await req('GET', `/api/plugin/${ID}/list`)
+  ok('S5b 未配置时 list 422', beforeCfg.code === 422, `code=${beforeCfg.code}`)
+  const saveCfg = await req('POST', `/api/plugin/${ID}/config`, { baseUrl: 'http://127.0.0.1:9/test-site' })
+  ok('S5b 保存配置 → 200', saveCfg.code === 200, `code=${saveCfg.code} ${saveCfg.text?.slice(0, 120)}`)
+  const afterCfg = await req('GET', `/api/plugin/${ID}/list`)
+  ok('S5b 配置后 list 不再 422', afterCfg.code === 200 && afterCfg.json?.rows?.length > 0,
+    `code=${afterCfg.code} body=${afterCfg.text?.slice(0, 120)}`)
 
   // S6 停用
   const dis = await req('PUT', `/api/plugins/${ID}/enabled`, { enabled: false })
@@ -303,6 +367,12 @@ async function main() {
     if (/ipycpknh|1bb4a2/i.test(text)) clean = false
   }
   ok('S8 hub 源码无被分析站点域名', clean)
+
+  // S9 M8/F10：library/binary 型不渲染启停按钮（前端逻辑用静态判据覆盖）
+  const settingsSrc = fs.readFileSync(path.join(ROOT, 'tauri-shell/src/components/SettingsPanel.tsx'), 'utf8')
+  const toggleGuard = /\(p\.kind \?\? 'service'\) === 'service'[\s\S]{0,400}toggle-local-plugin/.test(settingsSrc)
+  ok('S9 启停开关仅 service 型渲染', toggleGuard,
+    toggleGuard ? '' : 'library/binary 若显示启停按钮，点击必 422（F10）')
 
   await stopDaemon()
   killTestService()
