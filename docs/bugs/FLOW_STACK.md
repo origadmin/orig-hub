@@ -3,61 +3,152 @@
 > 数据源：git-bug GraphQL 全量实体；规格 [`docs/rules/bug-flow-stack.md`](../rules/bug-flow-stack.md)；
 > 生成：`python scripts/bug_flow_stack.py --sync`。本文件与 `FLOW_SNAPSHOT.json` 入库、禁止手改。
 
-生成日期：2026-11-16　实体 993 / OPEN 113 / CLOSED 880　**P0 21**
+生成日期：2026-11-20　实体 1106 / OPEN 66 / CLOSED 1040　**P0 1**
 
 ## 本轮变化（实体一有更新即检出）
 
-- 新增 0 / 状态或巡检码变化 0 / 从 P0 消解 0 / 新进 P0 0
-- 巡检码计数：{"LEGACY_NO_FRAME": 972, "STALLED": 21, "LEGACY_STALLED": 15}
+- 新增 0 / 状态或巡检码变化 2 / 从 P0 消解 2 / 新进 P0 0
+- 巡检码计数：{"LEGACY_NO_FRAME": 1083, "UNPROVEN": 1}
 
 ## P0 待办栈（按复报优先、编号次之）
 
 | BUG | 实体 | 状态 | 巡检码 | 排期 | 下一动作 |
 |---|---|---|---|---|---|
-| BUG-929 | `b61e4a8` | OPEN / stage:验证 | STALLED | 2026-11-11 | 按 R1 实修前端、后端、契约文档、门禁，dev 栈验收 |
-| BUG-928 | `01c76ff` | OPEN / stage:验证 | STALLED | 2026-11-11 | 落 `help-dot.tsx` 并替换三处，补点击断言（含反向变异） |
-| BUG-927 | `6335fe5` | OPEN / stage:验证 | STALLED | 2026-11-11 | 给 Input 加 `inline` 变体并替换两处小尺寸输入，补几何断言 |
-| BUG-926 | `8579005` | OPEN / stage:验证 | STALLED | 2026-11-11 | 修复 chip→标题拼装 + 恢复按标题筛选，并重写验收 B 段 |
-| BUG-925 | `49b5ea3` | OPEN / stage:分析 | STALLED | 2026-11-13 | 先修全选框 indeterminate/checked 契约（RowCheckbox 暴露 `data-state`），再修 11px 正文与行内取消路径 |
-| BUG-924 | `8f2b5a6` | OPEN / stage:执行 | STALLED | 2026-11-12 | 按上列顺序迁移剩余 9 个（先 300 的源码断言改写，再 574 的 fixture 化） |
-| BUG-923 | `97a6627` | OPEN / stage:验证 | STALLED | 2026-11-11 | 按栈 P0 顺序推进 917–922 的实现修复，每修一条回写证据并推进阶段 |
-| BUG-922 | `345513f` | OPEN / stage:验证 | STALLED | 2026-11-11 | 随本批提交；后续改动触及该组件时先跑 verify_bug922_value_slot.cjs |
-| BUG-921 | `a7e15c2` | OPEN / stage:验证 | STALLED | 2026-11-11 | 随本批提交；后续改动触及该组件时先跑 verify_bug922_value_slot.cjs |
-| BUG-920 | `4aa26d8` | OPEN / stage:验证 | STALLED | 2026-11-13 | 引擎侧按 BUG-897/876 推进；本轮先落地详情可判定性 |
-| BUG-919 | `48dce05` | OPEN / stage:验证 | STALLED | 2026-11-11 | 随本批提交；后续改动触及该组件时先跑 verify_bug922_value_slot.cjs |
-| BUG-918 | `95a843c` | OPEN / stage:验证 | STALLED | 2026-11-12 | TgPanel 兜底分支取 unitMessageIds 全量 |
-| BUG-917 | `39087cf` | OPEN / stage:验证 | STALLED | 2026-11-11 | 随本批提交；后续改动触及该组件时先跑 verify_bug922_value_slot.cjs |
-| BUG-916 | `c0a9e0e` | OPEN / stage:验证 | STALLED | 2026-11-11 | 以该标准为 912/913/915 的实现依据推进重排；本实体自身无遗留动作 |
-| BUG-915 | `f91d1da` | OPEN / stage:验证 | STALLED | 2026-11-11 | 用户 UAT 确认后置 `stage:完成`；未确认前按 BUG-918（批量入库图片只下第一张）继续推进 |
-| BUG-914 | `e31d695` | OPEN / stage:验证 | STALLED | 2026-11-11 | 按状态栈对该实体补帧并归档验证结论；无遗留动作 |
-| BUG-913 | `52be300` | OPEN / stage:验证 | STALLED | 2026-11-11 | 随本批提交；后续改动弹窗布局前先跑该脚本 |
-| BUG-912 | `79bff48` | OPEN / stage:验证 | STALLED | 2026-11-11 | 用户 UAT 确认后置 `stage:完成`；未确认前按 BUG-915（季集各一行 + 自动推断集）继续推进 |
-| BUG-897 | `fb9c635` | OPEN / stage:分析 | STALLED | 2026-11-13 | 引擎侧按状态栈 P0 推进 |
-| BUG-877 | `e1a95b5` | OPEN / stage:分析 | STALLED | 2026-11-12 | 由 921 / 922 承接实现，完成后回写本档 |
-| BUG-876 | `35fbfcc` | OPEN / stage:验证 | STALLED | 2026-11-13 | 引擎/设置页按状态栈 P0 推进 |
+| BUG-924 | `8f2b5a6` | CLOSED / stage:完成 | UNPROVEN | 2026-11-12 | 按上列顺序迁移剩余 9 个（先 300 的源码断言改写，再 574 的 fixture 化） |
 
 ## 存量无栈帧（显式计数，不静默跳过）
 
-- `LEGACY_NO_FRAME` = 972 条：新缺陷必须带 `## 栈帧`；存量按 §4 只计数、不硬失败。
-- `LEGACY_STALLED` = 15 条：存量实体排期已过期，按批补帧后纳入 SLA 催办。
+- `LEGACY_NO_FRAME` = 1083 条：新缺陷必须带 `## 栈帧`；存量按 §4 只计数、不硬失败。
+- `LEGACY_STALLED` = 0 条：存量实体排期已过期，按批补帧后纳入 SLA 催办。
 
 ## 全量栈帧（编号 / 状态 / 排期 / 出口条件 / 巡检码）
 
 | BUG | 状态 | 排期 | 出口条件 | 码 |
 |---|---|---|---|---|
+| BUG-1111 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-1110 | OPEN / stage:完成 | 2026-11-20 | 真栈 CDP 证明来源只有一层展开、单一组级开关全开全关，反向变异被抓 | OK |
+| BUG-1109 | OPEN / stage:完成 | 2026-11-20 | 真栈 CDP 证明已入库视频/图片按 ref 全量重归到新剧集，标题字段不写回，反向变异被抓 | OK |
+| BUG-1108 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-1107 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1106 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1105 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1104 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1103 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1102 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1101 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1100 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1099 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1098 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1097 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1096 | OPEN / stage:完成 | 2026-11-20 | — | LEGACY_NO_FRAME |
+| BUG-1095 | OPEN / stage:方案评审 | — | — | LEGACY_NO_FRAME |
+| BUG-1094 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1093 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1092 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1091 | OPEN / stage:讨论 | — | — | LEGACY_NO_FRAME |
+| BUG-1090 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1089 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1088 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1087 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1086 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1085 | OPEN / stage:讨论 | — | — | LEGACY_NO_FRAME |
+| BUG-1084 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1083 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1082 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1081 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1080 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1079 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1078 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1077 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1076 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1075 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1074 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1073 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1072 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1071 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1070 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1069 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1068 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1067 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1066 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1065 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1064 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1063 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1062 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1061 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1060 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1059 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1058 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-1057 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1056 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1055 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-1054 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
+| BUG-1053 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
+| BUG-1052 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
+| BUG-1051 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1050 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1049 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1048 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1047 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1046 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1045 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1044 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1043 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1042 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1041 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1040 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1039 | CLOSED / stage:验证 | 2026-11-16 | — | LEGACY_NO_FRAME |
+| BUG-1038 | CLOSED / stage:验证 | 2026-11-16 | — | LEGACY_NO_FRAME |
+| BUG-1037 | CLOSED / stage:验证 | 2026-11-16 | — | LEGACY_NO_FRAME |
+| BUG-1036 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1035 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-1034 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1033 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1032 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1031 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1030 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1029 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1028 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1027 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1026 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1025 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1024 | CLOSED / — | — | — | LEGACY_NO_FRAME |
+| BUG-1023 | CLOSED / — | — | — | LEGACY_NO_FRAME |
+| BUG-1022 | CLOSED / — | — | — | LEGACY_NO_FRAME |
+| BUG-1021 | CLOSED / — | — | — | LEGACY_NO_FRAME |
+| BUG-1020 | CLOSED / — | — | — | LEGACY_NO_FRAME |
+| BUG-1018 | CLOSED / stage:验证 | 2026-11-15 | 设置页开启后切到共享页立即显示启用态；停用同样同步；读数失败仍走错误态 | LEGACY_NO_FRAME |
+| BUG-1017 | CLOSED / stage:记录 | 2026-11-15 | 首次进入设置即有默认网卡与端口，可直接点总开关开启，无需先滚到下方 | LEGACY_NO_FRAME |
+| BUG-1016 | CLOSED / stage:记录 | 2026-11-15 | 已启用状态下保存设置不再 400；bind 失败后 status.enabled=false 且 netstat 无 L | LEGACY_NO_FRAME |
+| BUG-1015 | CLOSED / stage:记录 | 2026-11-15 | 四角按裁定落位且互不重叠，整行可点、按钮 ≥36px，剧集标不与收藏争左上 | LEGACY_NO_FRAME |
+| BUG-1014 | CLOSED / stage:记录 | 2026-11-15 | 任意筛选态（文字/#标签/标签 chip/收藏 TAB）都有可见清除入口，点击后三源同时归零且顶部输入框同步 | LEGACY_NO_FRAME |
+| BUG-1013 | CLOSED / stage:记录 | 2026-11-15 | 显式删剧后重启 APP 不再出现；`media_series_removed` 有对应封禁行；单测反向证伪 FAIL | LEGACY_NO_FRAME |
+| BUG-1012 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1011 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1010 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1009 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1008 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1007 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1006 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1005 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1004 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1003 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-1002 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1001 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-1000 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
 | BUG-999 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
-| BUG-998 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-997 | OPEN / stage:执行 | — | — | LEGACY_NO_FRAME |
-| BUG-996 | OPEN / stage:执行 | — | — | LEGACY_NO_FRAME |
-| BUG-995 | OPEN / stage:方案评审 | — | — | LEGACY_NO_FRAME |
+| BUG-998 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-997 | OPEN / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-996 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-995 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-994 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-993 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
-| BUG-992 | OPEN / stage:方案评审 | — | — | LEGACY_NO_FRAME |
-| BUG-991 | OPEN / stage:方案评审 | — | — | LEGACY_NO_FRAME |
-| BUG-990 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-989 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-988 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-987 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
+| BUG-992 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-991 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-990 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-989 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-988 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-987 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-986 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-985 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-984 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
@@ -74,102 +165,102 @@
 | BUG-973 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-972 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-971 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
-| BUG-970 | OPEN / stage:记录 | — | — | LEGACY_NO_FRAME |
-| BUG-969 | OPEN / stage:记录 | — | — | LEGACY_NO_FRAME |
-| BUG-968 | OPEN / stage:记录 | — | — | LEGACY_NO_FRAME |
-| BUG-967 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
-| BUG-966 | OPEN / stage:记录 | — | — | LEGACY_NO_FRAME |
-| BUG-965 | OPEN / stage:记录 | — | — | LEGACY_NO_FRAME |
-| BUG-964 | OPEN / stage:记录 | — | — | LEGACY_NO_FRAME |
+| BUG-970 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-969 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-968 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-967 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-966 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-965 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-964 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-963 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-962 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
-| BUG-961 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
-| BUG-960 | OPEN / stage:记录 | — | — | LEGACY_NO_FRAME |
+| BUG-961 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-960 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-959 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-958 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-957 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-956 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
 | BUG-955 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
-| BUG-954 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-954 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-953 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
-| BUG-952 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-951 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-952 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-951 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
 | BUG-950 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-949 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
-| BUG-948 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-949 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-948 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
 | BUG-947 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
 | BUG-946 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-945 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-944 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-945 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-944 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
 | BUG-943 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-942 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-941 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-940 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-939 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-938 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-937 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-936 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-942 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-941 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-940 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-939 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-938 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-937 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-936 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-935 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
-| BUG-934 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-933 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-932 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
-| BUG-931 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-930 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-929 | OPEN / stage:验证 | 2026-11-11 | 前端零转码路径/零写操作 query + 后端 body 真源 + 门禁与反向证伪全绿 + 真栈回读 | STALLED |
-| BUG-928 | OPEN / stage:验证 | 2026-11-11 | 三处 ? 点击后各有可见浮层，且 Esc / 点外面可关 | STALLED |
-| BUG-927 | OPEN / stage:验证 | 2026-11-11 | CDP 实测季号输入框与 `EP n` 徽标等高（差 ≤1px）、同字号、同内边距 | STALLED |
-| BUG-926 | OPEN / stage:验证 | 2026-11-11 | 上述真栈断言全绿（含 4 组反向变异） | STALLED |
-| BUG-925 | OPEN / stage:分析 | 2026-11-13 | `verify_bug327_sheet_selection.cjs` 迁移后 20/20 全绿，且反向变异（删 ind | STALLED |
-| BUG-924 | OPEN / stage:执行 | 2026-11-12 | 11 个脚本全部迁移到存活 testid，各自真跑有明确 verdict，MANIFEST 数字与实测一致 | STALLED |
-| BUG-923 | OPEN / stage:验证 | 2026-11-11 | 状态栈规格 + 脚本 + 快照入库、pre-push 与 CI 接线、自检 30/30、13 个关键实体 gate OK | STALLED |
-| BUG-922 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | STALLED |
-| BUG-921 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | STALLED |
-| BUG-920 | OPEN / stage:验证 | 2026-11-13 | 引擎任务行下发 proxy_mode / proxy_source，真 HTTP 回读一致，超时复现日志落 verify | STALLED |
-| BUG-919 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | STALLED |
-| BUG-918 | OPEN / stage:验证 | 2026-11-12 | 相册入队 messageIds 数等于组内条数；装回单条兜底必判红 | STALLED |
-| BUG-917 | OPEN / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | STALLED |
-| BUG-916 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | STALLED |
-| BUG-915 | OPEN / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug915_season_episode_row | STALLED |
-| BUG-914 | OPEN / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | STALLED |
-| BUG-913 | OPEN / stage:验证 | 2026-11-11 | 上述断言树 PASS、四组反向变异判红、截图肉眼核对无「第三种形式」 | STALLED |
-| BUG-912 | OPEN / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug912_token_multiselect. | STALLED |
-| BUG-911 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
-| BUG-910 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-909 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
-| BUG-908 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-907 | OPEN / stage:确定 | — | — | LEGACY_NO_FRAME |
-| BUG-906 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-905 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-904 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-903 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-902 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-901 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-900 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-899 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-898 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-897 | OPEN / stage:分析 | 2026-11-13 | 引擎任务行下发代理字段、90 秒零字节复现日志落 verify_shots | STALLED |
-| BUG-896 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-895 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-894 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-893 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-891 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-883 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-882 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-881 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-880 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-879 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-878 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-877 | OPEN / stage:分析 | 2026-11-12 | 详情常驻代理 / 速度 / 剩余三字段 + 真栈验收 | STALLED |
-| BUG-876 | OPEN / stage:验证 | 2026-11-13 | TG 代理来源在主 APP 成为一等公民可见设置 | STALLED |
-| BUG-875 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-874 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-873 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-872 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-871 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
-| BUG-870 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-934 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-933 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-932 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-931 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-930 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-929 | CLOSED / stage:验证 | 2026-11-11 | 前端零转码路径/零写操作 query + 后端 body 真源 + 门禁与反向证伪全绿 + 真栈回读 | OK |
+| BUG-928 | CLOSED / stage:验证 | 2026-11-11 | 三处 ? 点击后各有可见浮层，且 Esc / 点外面可关 | OK |
+| BUG-927 | CLOSED / stage:验证 | 2026-11-11 | CDP 实测季号输入框与 `EP n` 徽标等高（差 ≤1px）、同字号、同内边距 | OK |
+| BUG-926 | CLOSED / stage:验证 | 2026-11-11 | 上述真栈断言全绿（含 4 组反向变异） | OK |
+| BUG-925 | CLOSED / stage:作废 | 2026-11-13 | `verify_bug327_sheet_selection.cjs` 迁移后 20/20 全绿，且反向变异（删 ind | OK |
+| BUG-924 | CLOSED / stage:完成 | 2026-11-12 | 11 个脚本全部迁移到存活 testid，各自真跑有明确 verdict，MANIFEST 数字与实测一致 | UNPROVEN |
+| BUG-923 | CLOSED / stage:验证 | 2026-11-11 | 状态栈规格 + 脚本 + 快照入库、pre-push 与 CI 接线、自检 30/30、13 个关键实体 gate OK | OK |
+| BUG-922 | CLOSED / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
+| BUG-921 | CLOSED / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
+| BUG-920 | CLOSED / stage:验证 | 2026-11-13 | 引擎任务行下发 proxy_mode / proxy_source，真 HTTP 回读一致，超时复现日志落 verify | OK |
+| BUG-919 | CLOSED / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
+| BUG-918 | CLOSED / stage:验证 | 2026-11-12 | 相册入队 messageIds 数等于组内条数；装回单条兜底必判红 | OK |
+| BUG-917 | CLOSED / stage:验证 | 2026-11-11 | 上述断言树在控制台可复跑且为 PASS；反向变异四组均判红；截图肉眼核对通过 | OK |
+| BUG-916 | CLOSED / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |
+| BUG-915 | CLOSED / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug915_season_episode_row | OK |
+| BUG-914 | CLOSED / stage:验证 | 2026-11-11 | 上述真栈验收 PASS、反向变异判红、证据跨机器可核 | OK |
+| BUG-913 | CLOSED / stage:验证 | 2026-11-11 | 上述断言树 PASS、四组反向变异判红、截图肉眼核对无「第三种形式」 | OK |
+| BUG-912 | CLOSED / stage:验证 | 2026-11-11 | 复跑 `node tauri-shell/verify/verify_bug912_token_multiselect. | OK |
+| BUG-911 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-910 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-909 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-908 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-907 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-906 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-905 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-904 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-903 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-902 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-901 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-900 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-899 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-898 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-897 | CLOSED / stage:作废 | 2026-11-13 | 引擎任务行下发代理字段、90 秒零字节复现日志落 verify_shots | OK |
+| BUG-896 | CLOSED / stage:完成 | — | — | LEGACY_NO_FRAME |
+| BUG-895 | CLOSED / stage:方案评审 | — | — | LEGACY_NO_FRAME |
+| BUG-894 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-893 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-891 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-883 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-882 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-881 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-880 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-879 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-878 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-877 | CLOSED / stage:作废 | 2026-11-12 | 详情常驻代理 / 速度 / 剩余三字段 + 真栈验收 | OK |
+| BUG-876 | CLOSED / stage:验证 | 2026-11-13 | TG 代理来源在主 APP 成为一等公民可见设置 | OK |
+| BUG-875 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-874 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-873 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-872 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-871 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
+| BUG-870 | CLOSED / stage:验证 | — | — | LEGACY_NO_FRAME |
 | BUG-867 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-866 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
-| BUG-865 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-865 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-869 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-868 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-889 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
@@ -228,14 +319,16 @@
 | BUG-815 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-814 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-813 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
+| BUG-819 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-811 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-810 | CLOSED / stage:关闭 | 2026-11-06 | — | LEGACY_NO_FRAME |
 | BUG-809 | CLOSED / stage:关闭 | 2026-11-06 | — | LEGACY_NO_FRAME |
 | BUG-808 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-807 | CLOSED / stage:关闭 | 2026-11-06 | — | LEGACY_NO_FRAME |
 | BUG-806 | CLOSED / stage:关闭 | 2026-11-06 | — | LEGACY_NO_FRAME |
-| BUG-805 | OPEN / stage:分析 | 2026-11-05 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-805 | CLOSED / stage:完成 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-804 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
-| BUG-803 | OPEN / stage:分析 | 2026-11-04 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-803 | CLOSED / stage:完成 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-802 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-794 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-793 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
@@ -260,9 +353,9 @@
 | BUG-774 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-773 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-772 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
-| BUG-771 | OPEN / stage:分析 | 2026-11-05 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-771 | CLOSED / stage:作废 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-770 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
-| BUG-769 | OPEN / stage:分析 | 2026-11-20 | — | LEGACY_NO_FRAME |
+| BUG-769 | CLOSED / stage:作废 | 2026-11-20 | — | LEGACY_NO_FRAME |
 | BUG-768 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-767 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-766 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
@@ -340,7 +433,7 @@
 | BUG-694 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-693 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-692 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
-| BUG-691 | OPEN / stage:分析 | 2026-11-02 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-691 | CLOSED / stage:作废 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-690 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-689 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-688 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
@@ -361,11 +454,11 @@
 | BUG-673 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-672 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-671 | CLOSED / stage:关闭 | 2026-11-03 | — | LEGACY_NO_FRAME |
-| BUG-670 | OPEN / stage:分析 | 2026-11-05 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
-| BUG-669 | OPEN / stage:分析 | 2026-11-02 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-670 | CLOSED / stage:完成 | 2026-11-05 | — | LEGACY_NO_FRAME |
+| BUG-669 | CLOSED / stage:作废 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-668 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-667 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
-| BUG-666 | OPEN / stage:分析 | 2026-11-02 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-666 | CLOSED / stage:作废 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-665 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-664 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-663 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
@@ -437,7 +530,7 @@
 | BUG-597 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-596 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-595 | CLOSED / stage:关闭 | 2026-11-05 | — | LEGACY_NO_FRAME |
-| BUG-594 | OPEN / stage:分析 | 2026-11-20 | — | LEGACY_NO_FRAME |
+| BUG-594 | CLOSED / stage:作废 | 2026-11-20 | — | LEGACY_NO_FRAME |
 | BUG-593 | CLOSED / stage:关闭 | 2026-11-03 | — | LEGACY_NO_FRAME |
 | BUG-592 | CLOSED / stage:关闭 | 2026-10-31 | — | LEGACY_NO_FRAME |
 | BUG-591 | CLOSED / stage:关闭 | 2026-10-30 | — | LEGACY_NO_FRAME |
@@ -471,7 +564,7 @@
 | BUG-563 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-562 | CLOSED / stage:关闭 | 2026-11-10 | — | LEGACY_NO_FRAME |
 | BUG-561 | CLOSED / stage:关闭 | 2026-10-30 | — | LEGACY_NO_FRAME |
-| BUG-560 | OPEN / stage:分析 | 2026-10-30 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-560 | CLOSED / stage:作废 | 2026-10-30 | — | LEGACY_NO_FRAME |
 | BUG-559 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-558 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-557 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
@@ -480,7 +573,7 @@
 | BUG-554 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-553 | CLOSED / stage:关闭 | 2026-11-02 | — | LEGACY_NO_FRAME |
 | BUG-552 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
-| BUG-551 | OPEN / stage:分析 | 2026-11-04 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-551 | CLOSED / stage:作废 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-550 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-549 | CLOSED / stage:关闭 | 2026-10-31 | — | LEGACY_NO_FRAME |
 | BUG-548 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
@@ -558,7 +651,7 @@
 | BUG-476 | CLOSED / stage:关闭 | 2026-10-28 | — | LEGACY_NO_FRAME |
 | BUG-475 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-474 | CLOSED / stage:关闭 | 2026-11-10 | — | LEGACY_NO_FRAME |
-| BUG-473 | OPEN / stage:分析 | 2026-11-26 | — | LEGACY_NO_FRAME |
+| BUG-473 | CLOSED / stage:作废 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-472 | CLOSED / stage:关闭 | 2026-11-03 | — | LEGACY_NO_FRAME |
 | BUG-471 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-470 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
@@ -585,7 +678,7 @@
 | BUG-449 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-448 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-447 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
-| BUG-446 | OPEN / stage:分析 | 2026-11-04 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-446 | CLOSED / stage:作废 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-445 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-444 | CLOSED / stage:关闭 | 2026-12-26 | — | LEGACY_NO_FRAME |
 | BUG-443 | CLOSED / stage:关闭 | 2026-10-28 | — | LEGACY_NO_FRAME |
@@ -595,7 +688,7 @@
 | BUG-439 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-438 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-437 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
-| BUG-436 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
+| BUG-436 | OPEN / stage:验证 | — | — | LEGACY_NO_FRAME |
 | BUG-435 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-434 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-433 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
@@ -758,7 +851,7 @@
 | BUG-276 | CLOSED / stage:关闭 | 2026-11-10 | — | LEGACY_NO_FRAME |
 | BUG-275 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-274 | CLOSED / stage:关闭 | 2026-11-10 | — | LEGACY_NO_FRAME |
-| BUG-273 | OPEN / stage:分析 | 2026-11-10 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-273 | CLOSED / stage:方案评审 | 2026-11-10 | — | LEGACY_NO_FRAME |
 | BUG-272 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-271 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-270 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
@@ -772,7 +865,7 @@
 | BUG-262 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-261 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-260 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
-| BUG-259 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-259 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-258 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-257 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-256 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
@@ -790,11 +883,11 @@
 | BUG-244 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-243 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-242 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
-| BUG-241 | OPEN / stage:分析 | 2026-11-10 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-241 | CLOSED / stage:作废 | 2026-11-10 | — | LEGACY_NO_FRAME |
 | BUG-240 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-239 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
-| BUG-238 | OPEN / stage:分析 | 2026-11-05 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
-| BUG-237 | OPEN / stage:分析 | 2026-11-05 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-238 | CLOSED / stage:作废 | 2026-11-05 | — | LEGACY_NO_FRAME |
+| BUG-237 | CLOSED / stage:作废 | 2026-11-05 | — | LEGACY_NO_FRAME |
 | BUG-236 | CLOSED / stage:关闭 | 2026-12-26 | — | LEGACY_NO_FRAME |
 | BUG-235 | CLOSED / stage:关闭 | 2026-11-10 | — | LEGACY_NO_FRAME |
 | BUG-234 | CLOSED / stage:关闭 | 2026-11-10 | — | LEGACY_NO_FRAME |
@@ -839,7 +932,7 @@
 | BUG-195 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-194 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-193 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
-| BUG-192 | OPEN / stage:分析 | 2026-11-26 | — | LEGACY_NO_FRAME |
+| BUG-192 | CLOSED / stage:作废 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-191 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-190 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-189 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
@@ -912,8 +1005,8 @@
 | BUG-122 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-121 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-120 | CLOSED / stage:关闭 | 2026-12-26 | — | LEGACY_NO_FRAME |
-| BUG-119 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
-| BUG-118 | OPEN / stage:分析 | — | — | LEGACY_NO_FRAME |
+| BUG-119 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
+| BUG-118 | CLOSED / stage:作废 | — | — | LEGACY_NO_FRAME |
 | BUG-117 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-116 | CLOSED / stage:关闭 | 2026-11-26 | — | LEGACY_NO_FRAME |
 | BUG-115 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
@@ -1033,7 +1126,7 @@
 | BUG-001 | CLOSED / stage:关闭 | — | — | LEGACY_NO_FRAME |
 | BUG-801 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-800 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
-| BUG-799 | OPEN / stage:分析 | 2026-11-04 | — | LEGACY_NO_FRAME, LEGACY_STALLED |
+| BUG-799 | CLOSED / stage:作废 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-798 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-797 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |
 | BUG-796 | CLOSED / stage:关闭 | 2026-11-04 | — | LEGACY_NO_FRAME |

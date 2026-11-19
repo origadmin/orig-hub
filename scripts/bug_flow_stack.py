@@ -58,12 +58,12 @@ FRAME_KEYS = {
     "related": r"-\s*关联:\s*(.+)",
     "repeats": r"-\s*复报次数:\s*(\d+)",
 }
-NUM_RE = re.compile(r"\bBUG[- ]?(\d{3})\b")
+NUM_RE = re.compile(r"\bBUG[- ]?(\d+)\b")
 # 行首结构化「真冲突声明」。必须带冒号且位于行首（允许 -/*/>/序号/## 前缀）。
 # 规格正文里解释巡检码的散文字样（如「裁定冲突未记录」）不构成声明。
 CONFLICT_DECL = re.compile(
     r"^[ \t]*(?:[-*>]|\d+[.)]|#{2,4})?[ \t]*"
-    r"(?:裁定重评|裁定冲突|冲突声明|与[ \t]*BUG[- ]?\d{3}[^\n]{0,24}裁定冲突)"
+    r"(?:裁定重评|裁定冲突|冲突声明|与[ \t]*BUG[- ]?\d+[^\n]{0,24}裁定冲突)"
     r"[ \t]*[:：]", re.M)
 P0_CODES = {"STALLED", "NO_SCHEDULE", "DUPLICATE_REPORT", "UNPROVEN",
            "CONFLICT_UNRECORDED", "INCONSISTENT"}
@@ -74,7 +74,7 @@ P1_CODES = {"NO_EXIT", "NO_NEXT", "BLOCKED_STALE"}
 # 但不拦提交 —— 否则「修这个超期 BUG 的提交」自己会被超期码挡住，门禁必然被
 # `--no-verify` 绕过，反而让整条链失效（2026-11-11 设计裁定，见规格 §7）。
 GATE_CODES = (P0_CODES - {"STALLED"}) | {"NO_EXIT", "NO_NEXT"}
-CLOSED_STAGES = {"stage:完成", "stage:关闭", "stage:作废"}
+CLOSED_STAGES = {"stage:关闭", "stage:作废"}
 # 状态栈立规后新建的第一个实体编号。此后的实体**必须带栈帧**；
 # 之前的存量实体按规格 §4 只计数（LEGACY_NO_FRAME），不因历史提交信息被追溯判红。
 STACK_BASELINE = 912
@@ -118,7 +118,7 @@ def text_of(entity: dict) -> str:
 
 
 def entity_number(title: str) -> int | None:
-    m = re.match(r"\s*BUG[- ]?(\d{3})\b", title or "")
+    m = re.match(r"\s*BUG[- ]?(\d+)\b", title or "")
     return int(m.group(1)) if m else None
 
 
