@@ -42,8 +42,14 @@ pub const MEDIA_TABLES: &[&str] = &[
 /// **空表** ⇒ 下载根回退到默认内容根，几千行媒体数据全在却一条都播不了（与
 /// BUG-420/421/772 同型：不许拿配置默认值直拼字节位置）。`transcode_job` 是格式转换
 /// 任务队列（BUG-754），同样归媒体服务所有。
-/// 这两张表随媒体库一起**全量迁移并逐表校验**，但 `clear_legacy` 不清它们。
-pub const MEDIA_RUNTIME_TABLES: &[&str] = &["app_setting", "transcode_job"];
+/// 这几张表随媒体库一起**全量迁移并逐表校验**，但 `clear_legacy` 不清它们。
+/// `media_organize_snapshot`（BUG-1120）同理：整理 before 记录是审计数据，
+/// 必须随库复制、不得在迁移时被当未知表剥掉或清零。
+pub const MEDIA_RUNTIME_TABLES: &[&str] = &[
+    "app_setting",
+    "transcode_job",
+    "media_organize_snapshot",
+];
 
 /// 属于 **TG 插件域**的表。用于反向证伪：迁移后新库里一张都不许出现。
 ///
@@ -141,6 +147,16 @@ pub const CORE_DDL: &str = r#"
             last_seen_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_media_blob_refcount ON media_blob(refcount);
+        -- BUG-1120：整理前的 before 快照（与 apply 同事务写入）。
+        -- 刻意不进 MEDIA_TABLES 白名单：那是「历史库逐表迁移校验」清单，
+        -- 本表是新表，加进去会把「新库只有 9 张核心表」的现状断言打破；
+        -- 它登记在 MEDIA_RUNTIME_TABLES（随库复制、不清零）。
+        CREATE TABLE IF NOT EXISTS media_organize_snapshot (
+            id         TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL,
+            plan_hash  TEXT NOT NULL,
+            payload    TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS media_publish (
             item_id    INTEGER NOT NULL,
             path       TEXT NOT NULL,

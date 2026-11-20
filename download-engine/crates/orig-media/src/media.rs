@@ -8282,7 +8282,7 @@ impl Store {
     /// 因而可被 [`Store::merge_series`]（单源）与 [`Store::merge_series_batch`]（多源）复用，
     /// 保证「一个源的合并行为」在所有路径下完全一致。失败时返回错误、**不改动任何提交状态**
     /// —— 由调用方决定整体 `COMMIT` 还是 `ROLLBACK`。
-    async fn merge_one_source_in_tx(
+    pub(crate) async fn merge_one_source_in_tx(
         &self,
         target_id: i64,
         source_id: i64,
@@ -8368,12 +8368,14 @@ impl Store {
                     .push(r.get(1)?);
             }
         }
-        let mut src_alt_images: HashMap<i64, Vec<i64>> = HashMap::new();
+        // BUG-1120：带上 `sort_no` —— 删源分集的触发器会先清掉挂图行，兜底补插时
+        // 必须按原顺序还原，不能让整理把图集顺序打乱。
+        let mut src_alt_images: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
         {
             let stmt = self
                 .conn
                 .prepare(
-                    "SELECT im.episode_id, im.item_id FROM media_episode_image im
+                    "SELECT im.episode_id, im.item_id, im.sort_no FROM media_episode_image im
                       WHERE im.episode_id IN (SELECT id FROM media_episode WHERE series_id = ?1)
                       ORDER BY im.sort_no ASC, im.item_id ASC",
                 )
@@ -8383,7 +8385,7 @@ impl Store {
                 src_alt_images
                     .entry(r.get::<i64>(0)?)
                     .or_default()
-                    .push(r.get(1)?);
+                    .push((r.get(1)?, r.get(2)?));
             }
         }
 
@@ -8898,31 +8900,58 @@ impl Store {
         from_ep: i64,
         to_ep: i64,
         videos: &HashMap<i64, Vec<i64>>,
-        images: &HashMap<i64, Vec<i64>>,
+        images: &HashMap<i64, Vec<(i64, i64)>>,
     ) -> libsql::Result<()> {
         if from_ep == to_ep {
             return Ok(());
         }
         if let Some(items) = videos.get(&from_ep) {
             for item_id in items {
-                self.conn
+                let moved = self
+                    .conn
                     .execute(
                         "UPDATE OR IGNORE media_episode_source SET episode_id = ?1
                           WHERE episode_id = ?2 AND item_id = ?3",
                         params![to_ep, from_ep, *item_id],
                     )
                     .await?;
+                // BUG-1120：新集号路径先 `DELETE` 源分集行腾 UNIQUE(item_id)，
+                // `trg_media_episode_cleanup_sources` 随之把备用源连同清掉；此时
+                // UPDATE 影响 0 行，必须按事务开始时读到的内存快照补插，否则
+                // 用户视角就是「合并后来源凭空消失」。全表 UNIQUE 由 OR IGNORE 兜底。
+                if moved == 0 {
+                    self.conn
+                        .execute(
+                            "INSERT OR IGNORE INTO media_episode_source
+                               (episode_id, item_id, created_at) VALUES (?1, ?2, ?3)",
+                            params![to_ep, item_id, now_secs()],
+                        )
+                        .await?;
+                }
             }
         }
         if let Some(items) = images.get(&from_ep) {
-            for item_id in items {
-                self.conn
+            for (item_id, sort_no) in items {
+                let moved = self
+                    .conn
                     .execute(
                         "UPDATE OR IGNORE media_episode_image SET episode_id = ?1
                           WHERE episode_id = ?2 AND item_id = ?3",
-                        params![to_ep, from_ep, *item_id],
+                        params![to_ep, from_ep, item_id],
                     )
                     .await?;
+                // 同上：`trg_media_episode_image_cleanup_episode` 在删源分集时
+                // 已清掉挂图行 ⇒ UPDATE 0 行，用快照按原 sort_no 补插。
+                if moved == 0 {
+                    self.conn
+                        .execute(
+                            "INSERT OR IGNORE INTO media_episode_image
+                               (episode_id, item_id, sort_no, created_at)
+                             VALUES (?1, ?2, ?3, ?4)",
+                            params![to_ep, item_id, sort_no, now_secs()],
+                        )
+                        .await?;
+                }
             }
         }
         Ok(())

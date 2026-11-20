@@ -25,6 +25,8 @@ pub mod hash_backfill;
 pub mod installer;
 pub mod login;
 pub mod lru;
+/// BUG-1120：媒体库整理（库内数据治理，非发布层 `organize`）。
+pub mod library_organize;
 pub mod media;
 pub mod monitor;
 pub mod och;

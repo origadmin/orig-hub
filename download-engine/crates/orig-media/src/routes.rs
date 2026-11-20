@@ -5887,6 +5887,58 @@ pub async fn organize_series_apply(
     Ok(Json(json!(report)))
 }
 
+// ── BUG-1120：媒体库整理（库内数据治理，与上面发布层 organize 严格区分）──
+
+fn library_organize_err(e: crate::library_organize::OrganizeError) -> ApiError {
+    let status = StatusCode::from_u16(e.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    ApiError::new(status, e.message())
+}
+
+/// `POST /api/media/library/organize/preview` —— **只读**预览，忽略 `planHash`。
+pub async fn library_organize_preview(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<crate::library_organize::LibraryOrganizeReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let report = crate::library_organize::preview(&st.store, &req)
+        .await
+        .map_err(library_organize_err)?;
+    st.push_log(&format!(
+        "/api/media/library/organize/preview: {} series, {} episode(s), hash={}",
+        report.summary.series_before, report.summary.episode_count_before, report.plan_hash
+    ));
+    Ok(Json(json!(report)))
+}
+
+/// `POST /api/media/library/organize/apply` —— 单事务执行；planHash 不一致 ⇒ 409。
+pub async fn library_organize_apply(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<crate::library_organize::LibraryOrganizeReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let report = crate::library_organize::apply(&st.store, &req)
+        .await
+        .map_err(library_organize_err)?;
+    st.push_log(&format!(
+        "/api/media/library/organize/apply: source={} → target={}, added={}, skipped={}, snapshot={}",
+        report.summary.series_before - 1,
+        report.target.series_id,
+        report.merged_added.unwrap_or_default(),
+        report.merged_skipped.unwrap_or_default(),
+        report.snapshot_id.clone().unwrap_or_default()
+    ));
+    Ok(Json(json!(report)))
+}
+
+/// `GET /api/media/library/organize/snapshot/:id` —— 只读恢复记录（不做一键 undo）。
+pub async fn library_organize_snapshot(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let payload = crate::library_organize::snapshot(&st.store, &id)
+        .await
+        .map_err(library_organize_err)?;
+    Ok(Json(payload))
+}
+
 /// 导入请求体：批量条目（本地路径或 TG 引用）。
 #[derive(Deserialize)]
 pub struct ImportReq {

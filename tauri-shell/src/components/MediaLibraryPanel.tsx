@@ -60,6 +60,7 @@ import { HintBubble } from './media/HintBubble'
 import { BulkTagDialog, TagManagerDialog } from './media/TagManagerDialog'
 import { AddToSeriesDialog, CreateSeriesDialog, MergeSeriesDialog, MergeSeriesMultiDialog } from './media/SeriesDialog'
 import { ExportPreviewDialog } from './media/ExportPreviewDialog'
+import { SeriesLibraryOrganizeWizard } from './media/SeriesLibraryOrganizeWizard'
 import { OrganizeWizard } from './media/OrganizeWizard'
 import { DedupeDialog } from './media/DedupeDialog'
 import { ItemEditDialog } from './media/ItemEditDialog'
@@ -744,6 +745,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [mergeOpen, setMergeOpen] = useState(false)
   /** 剧集墙多选合并对话框（BUG-186）：把选中的多条剧集合并为一条 */
   const [mergeMultiOpen, setMergeMultiOpen] = useState(false)
+  const [libraryOrganizeOpen, setLibraryOrganizeOpen] = useState(false)
   const [editing, setEditing] = useState<MediaItem | null>(null)
   /**
    * **内容详情**（BUG-403）：文件管理里单击一行打开的覆盖层。
@@ -2481,6 +2483,16 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               {t('media.seriesMergeOpen')}
             </Button>
             <Button
+              size="sm"
+              className="h-7 px-2 text-[11px]"
+              data-testid="series-library-organize"
+              disabled={!seriesMultiReady}
+              title={seriesMultiReady ? undefined : t('media.organize.disabled')}
+              onClick={() => setLibraryOrganizeOpen(true)}
+            >
+              {t('media.organize.action')}
+            </Button>
+            <Button
               variant={TONE_VARIANT.secondary}
               size="sm"
               className="h-7 px-2 text-[11px]"
@@ -2787,6 +2799,28 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                   n: res.added,
                 }),
               ),
+            )
+          }}
+          onError={(m) => setError(m)}
+        />
+      ) : null}
+
+      {libraryOrganizeOpen ? (
+        <SeriesLibraryOrganizeWizard
+          open={libraryOrganizeOpen}
+          series={selectedSeriesList}
+          onClose={() => setLibraryOrganizeOpen(false)}
+          onDone={async (res) => {
+            // 整理成功：剧集选择里的源已被删除，先清空选择，再全量失效缓存并重读
+            // 列表 / 详情 / 计数（BUG-1120 可见性：不许留旧标题 / 旧集序）。
+            clearSeriesSelection()
+            await refreshAll()
+            setError(
+              t('media.organize.doneSummary', {
+                title: res.target.titleAfter,
+                added: res.mergedAdded ?? 0,
+                skipped: res.mergedSkipped ?? 0,
+              }),
             )
           }}
           onError={(m) => setError(m)}

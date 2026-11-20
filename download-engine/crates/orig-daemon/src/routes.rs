@@ -3804,6 +3804,20 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/organize/series/apply",
             axum::routing::post(orig_media::routes::organize_series_apply),
         )
+        // BUG-1120：媒体库整理（库内数据治理，与发布层 organize 严格区分）。
+        // preview 只读；apply 单事务 + planHash 校验 + before 快照；snapshot 只读恢复记录。
+        .route(
+            "/api/media/library/organize/preview",
+            axum::routing::post(orig_media::routes::library_organize_preview),
+        )
+        .route(
+            "/api/media/library/organize/apply",
+            axum::routing::post(orig_media::routes::library_organize_apply),
+        )
+        .route(
+            "/api/media/library/organize/snapshot/:id",
+            axum::routing::get(orig_media::routes::library_organize_snapshot),
+        )
         .route(
             "/api/media/series",
             get(orig_media::routes::list_media_series).post(orig_media::routes::create_media_series),

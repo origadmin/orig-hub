@@ -1408,6 +1408,115 @@ export async function organizeSeriesApply(req: SeriesOrganizeReq): Promise<Organ
   })
 }
 
+// ── BUG-1120：媒体库整理（库内数据治理）──────────────────────────────────
+// 与上面的发布层 organize**不是同一件事**：这里只改 media_series / media_episode
+// 等索引行，绝不碰字节。preview 只读；apply 必须回传 planHash。
+
+export type LibrarySortMode = 'episode' | 'source' | 'manual'
+
+export interface LibraryOrganizeOrder {
+  itemId: number
+  season: number
+  episodeNo: number
+}
+
+export interface LibraryOrganizeReq {
+  seriesIds: number[]
+  targetSeriesId: number
+  targetTitle?: string
+  confirmTitle: boolean
+  sortMode: LibrarySortMode
+  order?: LibraryOrganizeOrder[]
+  /** 剧集主图（写 media_series.cover_item_id），非分集抽帧图 */
+  coverItemId?: number | null
+  /** 仅 apply 发送：preview 得到的 planHash */
+  planHash?: string
+}
+
+export interface LibraryOrganizeEpisode {
+  itemId: number
+  title: string
+  kind: string
+  seriesId: number
+  seriesTitle: string
+  contentHash: string | null
+  filePath: string | null
+  source: string
+  itemRef: string
+  beforeSeason: number
+  beforeEpisodeNo: number
+  afterSeason: number | null
+  afterEpisodeNo: number | null
+  role: 'primary' | 'merged-source' | 'merged-image'
+  conflict: boolean
+}
+
+export interface LibraryOrganizeImage {
+  itemId: number
+  ownerItemId: number
+  beforeSeason: number
+  beforeEpisodeNo: number
+  afterSeason: number | null
+  afterEpisodeNo: number | null
+  kind: 'attached' | 'cover'
+  moved: boolean
+}
+
+export interface LibraryOrganizeConflict {
+  kind: 'same-hash' | 'same-episode-no' | 'no-bytes'
+  contentHash: string | null
+  filePath: string | null
+  source: string | null
+  itemRef: string | null
+  itemIds: number[]
+  detail: string
+}
+
+export interface LibraryOrganizeReport {
+  planHash: string
+  target: { seriesId: number; titleBefore: string; titleAfter: string }
+  sources: { seriesId: number; title: string; episodeCount: number }[]
+  episodes: LibraryOrganizeEpisode[]
+  images: LibraryOrganizeImage[]
+  conflicts: LibraryOrganizeConflict[]
+  summary: {
+    seriesBefore: number
+    seriesAfter: number
+    itemCount: number
+    episodeCountBefore: number
+    episodeCountAfter: number
+    conflictCount: number
+    titleBefore: string
+    titleAfter: string
+    coverItemIdBefore: number | null
+    coverItemIdAfter: number | null
+  }
+  snapshotId?: string
+  mergedAdded?: number
+  mergedSkipped?: number
+}
+
+/** 只读预览：忽略 planHash，可反复调用。 */
+export function libraryOrganizePreview(req: LibraryOrganizeReq): Promise<LibraryOrganizeReport> {
+  return request<LibraryOrganizeReport>('/api/media/library/organize/preview', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  })
+}
+
+/** 单事务执行：planHash 不一致 ⇒ 409；失败整体回滚。 */
+export function libraryOrganizeApply(req: LibraryOrganizeReq): Promise<LibraryOrganizeReport> {
+  return request<LibraryOrganizeReport>('/api/media/library/organize/apply', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  })
+}
+
+/** 只读快照（人工恢复用，不做一键 undo）。 */
+export function libraryOrganizeSnapshot(id: string): Promise<unknown> {
+  return request<unknown>(`/api/media/library/organize/snapshot/${encodeURIComponent(id)}`)
+}
+
 export async function getSeries(id: number): Promise<MediaSeriesDetail> {
   return request<MediaSeriesDetail>(`/api/media/series/${id}`)
 }
