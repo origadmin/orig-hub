@@ -24,7 +24,7 @@ import type {
   PluginTemplateGroup,
   PluginTemplateTile,
 } from '../api/daemon'
-import { httpStatusOf, pluginRequest } from '../api/daemon'
+import { daemonBase, httpStatusOf, pluginRequest } from '../api/daemon'
 import type { ViewerItem } from '../types'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -51,6 +51,7 @@ const COMPONENT_TYPES = [
   'bytes',
   'number',
   'date',
+  'image',
 ] as const
 
 type ComponentType = (typeof COMPONENT_TYPES)[number]
@@ -130,6 +131,20 @@ function renderValue(type: string | undefined, value: unknown): React.ReactNode 
       // 白名单里明确写了「超出白名单走 markdown/code 兜底」，但**不做 HTML 注入**：
       // 渲染成等宽文本，宁可少渲染也不给 XSS 开口子。
       return <pre className="whitespace-pre-wrap break-words text-xs">{String(value)}</pre>
+    case 'image': {
+      // BUG-1116：插件只能交回宿主代理路径，不能把宿主变成任意 URL 的图片代理。
+      const src = String(value)
+      if (!src.startsWith('/api/plugin/')) return <span className="text-fg-soft">—</span>
+      return (
+        <img
+          src={`${daemonBase()}${src}`}
+          alt=""
+          loading="lazy"
+          className="h-12 w-16 shrink-0 rounded border border-border-subtle object-cover"
+          data-testid="plugin-cell-image"
+        />
+      )
+    }
     default:
       return <span className="break-words">{String(value)}</span>
   }
@@ -165,18 +180,26 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   // BUG-1106/1107：忙态必须按「行 + 动作」记账。用单个 action id 会让点击一行的播放
   // 把 20 行的播放全锁住，用户看到的就是「两态互斥 / 点击无对应进入」。
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set())
+  // BUG-1116：可翻页数据源的页码是宿主状态，不允许写死在路径模板里。
+  const [page, setPage] = useState(1)
   const dataPath = template.dataSource?.path
+  const pagination = template.dataSource?.pagination === true
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    setPage(1)
+  }, [dataPath])
+
+  const load = useCallback(async (targetPage: number) => {
     if (!dataPath) {
       setData(null)
       return
     }
+    const path = dataPath.replace(/\{page\}/g, String(targetPage))
     setLoading(true)
     setError(null)
     setErrorStatus(undefined)
     try {
-      const body = await pluginRequest<unknown>(pluginId, dataPath)
+      const body = await pluginRequest<unknown>(pluginId, path)
       setData(body)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -188,8 +211,8 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   }, [pluginId, dataPath])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    void load(page)
+  }, [load, page])
 
   const runAction = useCallback(
     async (a: PluginTemplateAction, key: string, label: string) => {
@@ -219,7 +242,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           ? result.message
           : `${label} 已完成`
         setActionResult(message)
-        await load()
+        await load(page)
       } catch (e) {
         const status = httpStatusOf(e)
         const message = `${label}: ${e instanceof Error ? e.message : String(e)}`
@@ -239,7 +262,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         })
       }
     },
-    [onOpenViewer, pluginId, load],
+    [onOpenViewer, pluginId, load, page],
   )
 
   const rows = useMemo(() => {
@@ -247,6 +270,17 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     const items = (data as { items?: unknown } | null)?.items
     return Array.isArray(items) ? (items as Record<string, unknown>[]) : []
   }, [data])
+  // 插件响应自带分页事实；缺字段时按“本页满页可能还有”保守处理，不多也不少。
+  const pageMeta = (data && typeof data === 'object' ? data : {}) as {
+    page?: number
+    pageSize?: number
+    total?: number
+    hasMore?: boolean
+  }
+  const hasMore = pageMeta.hasMore ?? rows.length >= (pageMeta.pageSize ?? rows.length)
+  const totalPages = typeof pageMeta.total === 'number' && pageMeta.total >= 0 && (pageMeta.pageSize ?? 0) > 0
+    ? Math.max(1, Math.ceil(pageMeta.total / Number(pageMeta.pageSize)))
+    : null
 
   // BUG-1098/1099：422 = 插件声明的必备前置条件未满足（如 baseUrl 未配置）。
   // 只凭 pages 元数据决定给不给「去配置」入口，宿主零逐插件分支；
@@ -275,7 +309,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           testId="plugin-error"
           message={needsConfig ? t('plugin.error.needsConfig') : error}
           retryLabel="重试"
-          onRetry={() => void load()}
+          onRetry={() => void load(page)}
           actionLabel={needsConfig ? t('plugin.error.openConfig') : undefined}
           onAction={needsConfig ? onOpenConfig : undefined}
           actionTestId="plugin-config-cta"
@@ -296,13 +330,48 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         </div>
       ) : null}
       {template.layout === 'table' ? (
-        <TableLayout
-          rows={rows}
-          columns={template.columns ?? []}
-          actions={template.actions ?? []}
-          busyKeys={busyKeys}
-          onAction={runAction}
-        />
+        <>
+          <TableLayout
+            rows={rows}
+            columns={template.columns ?? []}
+            actions={template.actions ?? []}
+            busyKeys={busyKeys}
+            onAction={runAction}
+          />
+          {pagination ? (
+            <div className="flex shrink-0 items-center justify-between gap-2" data-testid="plugin-pagination">
+              <span className="text-[11px] text-fg-soft" data-testid="plugin-page-status">
+                第 {pageMeta.page ?? page} 页 · 本页 {rows.length} 条
+                {typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}
+                {totalPages ? ` · 共 ${totalPages} 页` : ''}
+              </span>
+              <div className="flex items-center gap-1">
+                {page > 1 ? (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    data-testid="plugin-page-prev"
+                    disabled={loading}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    上一页
+                  </Button>
+                ) : null}
+                {hasMore ? (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    data-testid="plugin-page-next"
+                    disabled={loading}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    下一页
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </>
       ) : null}
       {template.layout === 'detail' ? (
         <DetailLayout data={data} groups={template.groups ?? []} />
@@ -316,7 +385,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           submitPath={dataPath}
           pageTitle={pageTitle}
           onDone={() => {
-            void load()
+            void load(page)
             onAfterSave?.()
           }}
         />

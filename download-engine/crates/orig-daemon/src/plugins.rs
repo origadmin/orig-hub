@@ -472,7 +472,7 @@ pub const UI_LAYOUTS: [&str; 4] = ["table", "detail", "form", "dashboard"];
 /// 组件白名单（§3.3 末条）：超出白名单的展示需求走 `markdown` / `code` 兜底，
 /// **不接受可执行 JS** —— 这里只校验类型名，宿主按类型映射到既有组件，
 /// 于是「插件塞一段脚本」在数据层就不可能表达出来。
-pub const UI_COMPONENT_TYPES: [&str; 15] = [
+pub const UI_COMPONENT_TYPES: [&str; 16] = [
     "title",
     "text",
     "badge",
@@ -488,6 +488,7 @@ pub const UI_COMPONENT_TYPES: [&str; 15] = [
     "bytes",
     "number",
     "date",
+    "image",
 ];
 
 /// 读取并校验一个插件声明的 UI 模板。
