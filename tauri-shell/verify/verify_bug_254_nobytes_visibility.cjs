@@ -257,20 +257,12 @@ async function main() {
     /*
      * BUG-422 判据翻转（与 B5b 同型，方向被后续设计决策推翻）：
      *
-     * 原判据：(a) `coverHasBytes===false` 的剧集卡内出现 `series-nobytes` 标记。
-     * 提交 `ca17a6d`（BUG-304「文件域只列有内容的剧集」）把这条判据的**前提**拆了：
-     *   1. `hasBytes===false`（分集全无字节）的剧集**整卡不上墙**（MediaLibraryPanel
-     *      .loadSeries 的 `list.filter(s => s.hasBytes !== false)`）——没有卡，标记
-     *      无处可挂；
-     *   2. `series-nobytes` 标记本身也在同一提交里从 SeriesCard 移除（源码已无此
-     *      testid）——BUG-304 的裁定是「不显示」而不是「显示了再打标」。
-     * 诉求方向没变（无字节内容不得被当成可播放内容呈现），只是落实方式从
-     * 「墙上打标」升级为「墙根上隐藏」。判据随之翻转为：
-     *   (a)      全无字节剧集**不在**剧集墙上（BUG-304 不变量）；
-     *   (a-bite) 封面无字节但分集有字节的剧集**在**墙上（过滤键是分集字节，
-     *            不是封面字节 —— 防的是把过滤条件误扩成 coverHasBytes）。
-     *   (a-bite2) 有字节剧集在墙上且无 `series-nobytes` 标记（标记已废止，
-     *            防止有人把旧标记加回来）。
+     * 2026-11-21 用户裁定（feature-media-library-visibility.md）把判据改为：
+     *   (a)      全无字节剧集**在**剧集墙上（剧集实体不能被字节态隐藏），但不得带
+     *             `series-nobytes` 标记（旧标记已废止）；
+     *   (a-bite) 封面无字节但分集有字节的剧集同样在墙上；
+     *   (a-bite2) 有字节剧集在墙上且无 `series-nobytes` 标记。
+     * 本节保留夹具与标记断言，只翻转 (a) 的可见性期望。
      */
     if (byteLessSeries && normalSeries) {
       const wall = await page.evaluate((nbId, clId, nmId) => {
@@ -281,6 +273,7 @@ async function main() {
         const nm = card(nmId)
         return {
           byteLessCardPresent: nb !== null,
+          byteLessHasMarker: has(nb, 'series-nobytes'),
           coverLessCardPresent: cl !== null,
           coverLessHasMarker: has(cl, 'series-nobytes'),
           normalCardPresent: nm !== null,
@@ -290,8 +283,8 @@ async function main() {
       console.log(`[verify] series wall state: ${JSON.stringify(wall)}`)
 
       check(
-        !wall.byteLessCardPresent,
-        '(a) 全无字节剧集（hasBytes===false）不在剧集墙上（BUG-304：不显示，而非打了标再显示）',
+        wall.byteLessCardPresent && !wall.byteLessHasMarker,
+        '(a) 全无字节剧集（hasBytes===false）在剧集墙上且无 series-nobytes 标记',
         `seriesId=${byteLessSeries.id} card=${wall.byteLessCardPresent}`,
       )
       if (coverLessSeries) {

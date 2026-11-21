@@ -581,11 +581,9 @@ async function main() {
       throw new Error(`series list unavailable: status=${list.status}`)
     }
     // 找一个「首集无备用源」的真实剧集（生产库备用源 0 行 ⇒ 第一个即满足；找不到才扫全表）。
-    // BUG-422：候选必须**墙可见**（hasBytes !== false）——BUG-304 起无字节剧集整卡
-    // 不上墙，选中了也点不开卡（实测 543 就是这样：API 列表第一条，墙上没有）。
+    // 2026-11-21 起剧集墙候选 = 全量 media_series，不再因 hasBytes=false 跳过剧集。
     let realSeries = null
     for (const s of list.json.items) {
-      if (s.hasBytes === false) continue
       const { status, series } = await apiSeries(s.id)
       if (status !== 200 || !series || !(series.episodes || []).length) continue
       const v = episodeView(series, series.episodes[0].id)

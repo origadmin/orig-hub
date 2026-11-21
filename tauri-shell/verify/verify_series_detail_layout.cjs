@@ -234,8 +234,8 @@ async function resolveSingleDupFixture() {
   const preferred = await read(S_SINGLE_DUP)
   if (preferred && Array.isArray(preferred.episodes) && preferred.episodes.length === 1) {
     const ep = preferred.episodes[0]
-    // 必须在剧集墙上可达（hasBytes !== false），否则 openSeriesById 点不到卡。
-    if ((preferred.hasBytes ?? true) !== false && (ep.hasBytes ?? true) !== false &&
+    // 2026-11-21 起剧集墙展示全量 media_series，单集剧卡始终可达；仍要求分集夹具可播。
+    if ((ep.hasBytes ?? true) !== false &&
         (preferred.description || '').trim().length > 0 &&
         (ep.description || '').trim() === (preferred.description || '').trim()) {
       return { id: preferred.id, source: 'task-doc series 101' }
@@ -247,8 +247,8 @@ async function resolveSingleDupFixture() {
     const list = await res.json()
     const items = (list && (list.items || list.series)) || []
     for (const s of items) {
-      // 必须在剧集墙上可达：hasBytes===false 的剧集被 `loadSeries` 过滤掉，点不到卡。
-      if (!s || s.episodeCount !== 1 || (s.hasBytes ?? true) === false || (s.description || '').trim().length === 0) continue
+      // 2026-11-21 起无字节剧集也在墙上，候选不再按 hasBytes 过滤；分集仍须可播。
+      if (!s || s.episodeCount !== 1 || (s.description || '').trim().length === 0) continue
       const d = await read(s.id)
       if (!d || !Array.isArray(d.episodes) || d.episodes.length !== 1) continue
       const ep = d.episodes[0]

@@ -41,8 +41,11 @@ function check(name, cond, detail) {
 function load(source) {
   const out = esbuild.transformSync(source, { loader: 'ts', format: 'cjs', target: 'node18' })
   const mod = { exports: {} }
+  const stubRequire = (p) => p.includes('api/media')
+    ? { mediaItemStreamUrl: (id) => `/api/media/items/${id}/stream` }
+    : require(p)
   // eslint-disable-next-line no-new-func
-  new Function('module', 'exports', 'require', out.code)(mod, mod.exports, require)
+  new Function('module', 'exports', 'require', out.code)(mod, mod.exports, stubRequire)
   return mod.exports
 }
 
@@ -67,16 +70,23 @@ check('coverHasBytes=false ⇒ 不抽帧（BUG-250）',
   api.seriesFrameTarget(detail({ coverHasBytes: false, episodes: [videoEp(300)] }), null, yes) === null)
 check('无可解码条目 ⇒ null',
   api.seriesFrameTarget(detail({ episodes: [videoEp(400)] }), null, no) === null)
-check('预算 key 按用途隔离（不拿卡片墙 1s 黑帧缓存）', api.seriesFrameKey(2187) === 'v-2187-f10', api.seriesFrameKey(2187))
+check('抽帧 key 跨视图共用（BUG-1122：同条目只抽一次）', api.seriesFrameKey(2187) === 'v-2187-f10', api.seriesFrameKey(2187))
+check('BUG-1122：plan 的端点恒为 /stream、key 恒为共用 key', (() => {
+  const p = api.seriesFramePlan(2187, 435, 640)
+  return p.src.endsWith('/stream') && p.key === 'v-2187-f10' && p.seekTo === 30 && p.maxW === 640
+})(), api.seriesFramePlan(2187, 435, 640))
 check('片头黑场规避：长视频取 10% 且封顶 30s', api.seriesFrameSeek(435) === 30, api.seriesFrameSeek(435))
 check('片头黑场规避：短视频不越过片尾', api.seriesFrameSeek(20) === 3, api.seriesFrameSeek(20))
 check('片头黑场规避：无时长时退到 3s（不是 1s）', api.seriesFrameSeek(null) === 3, api.seriesFrameSeek(null))
 
-// 反向证伪：装回旧实现（一律不抽帧）后，「有可解码视频」用例必须判红
-const legacy = load(src.replace(/if \(cover\) return null[\s\S]*?return null\n}/, 'if (cover) return null\n  return null\n}'))
-const legacyResult = legacy.seriesFrameTarget(detail({ coverItemId: 2187 }), null, yes)
-check('牙齿：装回旧实现必判红', legacyResult === null && api.seriesFrameTarget(detail({ coverItemId: 2187 }), null, yes) === 2187,
-  `legacy=${legacyResult} new=${api.seriesFrameTarget(detail({ coverItemId: 2187 }), null, yes)}`)
+// 反向证伪：装回旧实现（有可解码视频也不抽帧）后，同一份夹具必须判红。
+// 夹具需带一条可解码视频分集：BUG-1122 后 target 的兜底来源是 episodes，
+// 只给 coverItemId 会让新旧实现都返回 null，牙齿判据失效（旧脚本的坑）。
+const legacy = load(src.replace(/if \(cover\) return null[\s\S]*?return null\r?\n}/, 'if (cover) return null\n  return null\n}'))
+const toothDetail = detail({ coverItemId: 2187, episodes: [videoEp(2187)] })
+const legacyResult = legacy.seriesFrameTarget(toothDetail, null, yes)
+check('牙齿：装回旧实现必判红', legacyResult === null && api.seriesFrameTarget(toothDetail, null, yes) === 2187,
+  `legacy=${legacyResult} new=${api.seriesFrameTarget(toothDetail, null, yes)}`)
 
 // ---------- B vite 实际服务模块码 ----------
 async function moduleCode(p) {
@@ -92,8 +102,9 @@ async function staticChecks() {
   check('vite 模块含 series-cover-fallback + data-reason',
     detailMod.body.includes('series-cover-fallback') && detailMod.body.includes('data-reason'))
   const posterCalls = [...detailMod.body.matchAll(/requestVideoPoster\(([\s\S]{0,180}?)\)/g)].map((m) => m[1])
-  check('剧集详情两处抽帧都走 /stream（装回 /raw 必判红）',
-    posterCalls.length >= 2 && posterCalls.every((c) => c.includes('mediaItemStreamUrl') && !c.includes('mediaItemUrl(')),
+  check('剧集详情抽帧统一走 seriesFramePlan（装回 /raw 或写死 1s 必判红）',
+    posterCalls.length >= 2 && posterCalls.every((c) => c.includes('plan.src') || c.includes('framePlan.src')) &&
+      !posterCalls.some((c) => c.includes('mediaItemUrl(')),
     `calls=${posterCalls.length}`)
   const lib = await moduleCode('/src/lib/seriesFrame.ts')
   check('vite 服务 seriesFrame.ts 200', lib.status === 200, lib.status)

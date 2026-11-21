@@ -5,7 +5,9 @@
  *
  * 判据（全部来自 docs/bugs/BUG-304.md「出口判据」，可反向证伪）：
  *   ② 侧栏不存在 `nav-child-lib-tags` / `nav-child-lib-unfiled`（空转入口 + 缺陷固化口）；
- *   ③ 文件域列表 `[data-testid="item-nobytes"]` = 0、剧集墙 `[data-testid="series-nobytes"]` = 0；
+ *   ③ 文件域列表 `[data-testid="item-nobytes"]` = 0；剧集墙 `[data-testid="series-nobytes"]` = 0
+ *      （2026-11-21 起剧集墙不再按 hasBytes 隐藏整部剧，见 feature-media-library-visibility.md；
+ *        `series-nobytes` 标记仍已废止）；
  *      （2026-10-14 BUG-306 修订：视频分类墙入口被合并裁定移除 ⇒ 改验「全部成品墙」
  *        + 图片分类墙；API 级 kind=video 牙齿见 verify_bug304_engine_runtime.py）
  *   ④ `media-tag-filter` 的 top < `media-tag-list` 的 top，且**收起态就可见**
@@ -17,7 +19,7 @@
  *   - ③ 的牙：同一端点**不加** `hasBytes` 时列表里确实存在无字节条目（> 0），
  *     加了之后为 0 —— 证明「UI 里看不到」是**服务端过滤**的功劳，不是数据本来就没有。
  *   - ③ 剧集墙的牙：API 确实存在 `hasBytes === false` 的剧集（> 0），
- *     前端 `loadSeries` 的 `s.hasBytes !== false` 过滤把它们挡在墙外。
+ *     2026-11-21 起它们按新规格在墙上可见（不再是「被 loadSeries 过滤掉」）。
  *   - ⑤ 的牙：剧集详情里 `episode-nobytes` > 0（有缺失才验得到）；
  *     找不到带缺失的剧集时**明确 FAIL**（不静默跳过——那会把「没验」包装成「通过」）。
  *
@@ -134,7 +136,7 @@ async function main() {
       }
     })
     check('判据③ 剧集墙无 series-nobytes 标记', wall.nobytes === 0, `count=${wall.nobytes}`)
-    check('判据③（牙）API 确有 hasBytes=false 的剧集（证明过滤在干活）',
+    check('判据③（牙）API 确有 hasBytes=false 的剧集（新规则下它们应在墙上可见）',
       wall.noBytesSeries > 0, `noBytes=${wall.noBytesSeries}/${wall.total}（undefined=${wall.undefSeries}）`)
     check('判据③（牙）存在「封面无字节但剧集有内容」的剧集（新旧谓词分叉）',
       wall.diverge > 0, `coverHasBytes=false && hasBytes=true: ${wall.diverge}`)

@@ -730,13 +730,10 @@ async function main() {
     const fxMissing = await buildFixture('C(补缺)')
     {
       /*
-       * 必须先给一条**有字节**的分集（E1，本地真实文件）再挂两集缺字节 tg：
-       * 剧集墙按 BUG-304 / D18 只列 `hasBytes !== false` 的剧集（客户端
-       * `loadSeries` 过滤，服务端同源）—— 全部分集都缺字节的剧集**故意**不上墙，
-       * UI 没有任何入口能打开它（无深链、检索只走条目域）。实测：两集全 tg 缺字节
-       * ⇒ series.hasBytes=false ⇒ `openSeriesById` 找不到卡片（确定性失败，非 flaky）。
-       * 补 E1 后剧集有内容 ⇒ 可经墙打开；`missingCount` 仍只数无字节分集 ⇒ N=2 不变，
-       * 端点也只入队缺失集（C2b 的批次任务断言不受影响）。
+       * 保留一条**有字节**的分集（E1，本地真实文件）只为给播放器夹具一个可播条目；
+       * 2026-11-21 起剧集墙已按 `feature-media-library-visibility.md` 展示全量
+       * media_series，不再需要靠 hasBytes 让剧集「上墙」。missingCount 仍只数
+       * 无字节分集 ⇒ N=2 不变，端点也只入队缺失集（C2b 的批次任务断言不受影响）。
        */
       const e1 = await createItem({
         path: mkBytesFile('bug261-c1.mp4'),

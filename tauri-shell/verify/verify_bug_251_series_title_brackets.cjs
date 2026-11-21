@@ -374,21 +374,17 @@ async function main() {
     process.exit(1)
   }
   /*
-   * BUG-422：A4 的 realPick 必须从**墙可见集**里取。剧集墙（BUG-304/D18）只渲染
-   * `hasBytes !== false` 的剧集（MediaLibraryPanel.loadSeries 过滤）；从未过滤的
-   * API 列表取「以《开头」剧集，会选中墙上不存在的剧集 ⇒ 下面的墙有界等待恒超时
-   * （实测 105 条里 17 条 hasBytes=false 被隐藏）。产品行为符合 BUG-304 判据，
-   * 是脚本选靶缺陷。
+   * 2026-11-21 起剧集墙候选 = 全量 `media_series`，不再按 hasBytes 隐藏
+   * （docs/design/specs/feature-media-library-visibility.md）。从 API 全量取靶子即可。
    */
   const withBracket = allSeries.filter((s) => typeof s.title === 'string' && s.title.includes('《'))
   const leadingBracket = allSeries.filter(
     (s) =>
       typeof s.title === 'string' &&
-      s.title.trim().startsWith('《') &&
-      s.hasBytes !== false,
+      s.title.trim().startsWith('《'),
   )
   const samples = withBracket.slice(0, 3).map((s) => s.title)
-  console.log(`[bug251] 全库剧集=${allSeries.length} 含《=${withBracket.length} 以《开头(墙可见)=${leadingBracket.length}`)
+  console.log(`[bug251] 全库剧集=${allSeries.length} 含《=${withBracket.length} 以《开头=${leadingBracket.length}`)
   console.log(`[bug251] 含《 前 3 样本: ${JSON.stringify(samples)}`)
   check(
     'P: 真实库中 title 含 《 的剧集条数 > 0（前置非空证明）',

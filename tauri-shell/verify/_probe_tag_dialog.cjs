@@ -13,7 +13,7 @@ async function main() {
   const TG = `http://127.0.0.1:${sandbox.tgPortOf(base.json) || 19787}`
   const before = await sandbox.httpJson('GET', `${TG}/api/media/series`)
   const items = (before.json && before.json.items) || []
-  const wall = items.filter((s) => s.hasBytes !== false)
+  const wall = items
   const ids = wall.slice(0, 2).map((s) => s.id)
   console.log('[probe] targets =', JSON.stringify(ids))
 

@@ -830,6 +830,24 @@ async function launch(options = {}) {
   const headless = options.headless === undefined ? true : options.headless
   const userDataDir = options.userDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'orighub-cdp-'))
 
+  // BUG-NEW (2026-11-20): every acceptance run got a fresh --user-data-dir, so
+  // Edge treated it as a brand-new profile and showed the "sync your browsing
+  // data / sign in" first-run page on EVERY launch. --no-first-run alone does
+  // not suppress the sign-in promo. Seed the profile prefs *before* spawn so
+  // Edge sees an already-onboarded, sync-disabled, signed-out profile.
+  // Sign-in/sync is irrelevant to CDP verification and must never be visible.
+  try {
+    fs.mkdirSync(path.join(userDataDir, 'Default'), { recursive: true })
+    fs.writeFileSync(path.join(userDataDir, 'Default', 'Preferences'), JSON.stringify({
+      sync: { requested: false, last_synced_time: '0', keep_everything_synced: false },
+      signin: { allowed: false, allowed_on_next_startup: false },
+      account_info: [],
+      browser: { has_seen_welcome_page: true, has_seen_default_browser_check: true },
+      profile: { using_default_name: true },
+    }))
+    fs.writeFileSync(path.join(userDataDir, 'First Run'), '')
+  } catch { /* prefs seeding is best-effort; flags below are the hard stop */ }
+
   const args = [
     // BUG-213: headless-only flags are added *only* when headless is true. The
     // old code used `headless ? '--headless=new' : '--headless'`, so `headless:
@@ -842,6 +860,13 @@ async function launch(options = {}) {
     '--no-proxy-server',
     '--no-first-run',
     '--no-default-browser-check',
+    // BUG-NEW (2026-11-20): hard-disable the sign-in/sync first-run promo that
+    // popped up on every headful acceptance run. These are process flags (not
+    // product code) and apply only to the throwaway verification profile.
+    '--disable-sync',
+    '--disable-signin',
+    '--disable-signin-promo',
+    '--disable-features=SigninIntercept,SigninPromo,msEdgeSigninPromo,msEdgeSyncPromo',
     '--disable-extensions',
     '--disable-background-networking',
     '--disable-component-update',

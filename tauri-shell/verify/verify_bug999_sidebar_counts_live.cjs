@@ -177,12 +177,12 @@ const CATS = ['nav-child-cat-video', 'nav-child-music', 'nav-child-image', 'nav-
       `media=${byS['nav-series']?.value} fav=${byS['nav-child-lib-favorites']?.value}`,
     )
 
-    // ── L6 媒体库父行 == 剧集墙实际可见行（同谓词）──────────────
+    // ── L6 媒体库父行 == 剧集墙实际卡片行（全量 media_series，2026-11-21）──
     const wallRows = Array.isArray(seriesRes?.items)
-      ? seriesRes.items.filter((x) => x.hasBytes !== false).length
+      ? seriesRes.items.length
       : null
     check(
-      'L6 媒体库父行 == 剧集墙可见行数（hasBytes 同谓词）',
+      'L6 媒体库父行 == 剧集墙可见行数（全量同源）',
       byS['nav-series']?.value === wallRows,
       `徽标=${byS['nav-series']?.value} 墙可见=${wallRows}`,
     )

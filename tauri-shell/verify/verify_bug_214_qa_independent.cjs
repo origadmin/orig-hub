@@ -168,22 +168,13 @@ async function main() {
     process.exit(1)
   }
   /*
-   * BUG-422 修正靶子选取口径：剧集墙（与导出弹窗候选）只渲染 **hasBytes !== false**
-   * 的剧集——BUG-304/D18「文件域只列有内容的剧集」过滤（MediaLibraryPanel.loadSeries
-   * 的 `list.filter(s => s.hasBytes !== false)`，后端按「至少一个分集条目已落盘」下发
-   * hasBytes）。实测 105 条库里 17 条 hasBytes=false 被隐藏，墙上只有 88 张。
-   *
-   * 原脚本用**未过滤的 API 列表**前 3 条当靶子 ⇒ 可能选中墙上不存在的剧集
-   * （本次实测靶子 543 正是 hasBytes=false），后续 selectSeries 直接抛
-   * 「series-card-select for 543 not found」。这是**脚本选靶缺陷**，不是产品缺陷：
-   * 墙上没有的剧集本就选不到，产品行为符合 BUG-304 判据。
-   *
-   * 修法：靶子从**墙可见集**里取；判据 2.2/2.3 的「候选全量」基线同步改为可见集大小
-   * （导出弹窗候选 = 同一个 `series` state，见 MediaLibraryPanel 的 `series={series}`）。
-   * 判据 4.7（无幽灵删除）仍以**原始 API 全集**为基线——它验的是存储层没被误删。
+   * 2026-11-21 规格变更：剧集墙不再按 `hasBytes` 隐藏整部剧
+   * （docs/design/specs/feature-media-library-visibility.md）。靶子仍取 API 全量
+   * 前 3 条；旧脚本的「墙可见集」口径已作废。
+   * 判据 4.7（无幽灵删除）以 API 全集为基线，不受本次变更影响。
    */
-  const wallItems = beforeItems.filter((s) => s.hasBytes !== false)
-  console.log(`[bug214-qa] 墙可见剧集（hasBytes!==false）= ${wallItems.length} / 全集 ${beforeItems.length}`)
+  const wallItems = beforeItems
+  console.log(`[bug214-qa] 剧集墙候选（全量 media_series）= ${wallItems.length}`)
   if (wallItems.length < 3) {
     console.error(`[bug214-qa] 墙可见剧集不足 3 条（${wallItems.length}），无法完成边界判据`)
     process.exit(1)
