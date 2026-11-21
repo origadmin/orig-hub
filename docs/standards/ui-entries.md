@@ -69,7 +69,7 @@
 | `player-loop` | 本次播放序列是否循环（非入口） | 播放器 · 控制条 | BUG-996：`data-active` / `aria-pressed` 必须恒等于调用方持有的 `loopMode`，不得靠「点过按钮」推断；默认 `0`。单独进入（`sequenceLength=1`）`ended` 必须回本条 `currentTime=0` 且不推进下一集；多选进入段间照旧连播、只把**序列末尾**改为回可播链首。关循环时 `ended` 链一字不改 |
 | `player-play-interval` | 是否应用播放区间（只看高潮 / 整集全播）（非入口） | 播放器 · 控制条 | feature-play-interval-toggle.md：`data-active` / `aria-pressed` 恒等于 `playIntervalApplied`，默认 `1`（应用区间，零回归）。本次播放整体一个值、无持久化。`data-disabled=1` 表示当前条目无播放区间（无分集 / 空区间）⇒ 按钮始终显示但禁用置灰、点击无效。**关时播放器 `skipSegments` 与连播 `timeline` 必须同源传 null**（整集全播 + 时间轴按整集长度拼接），否则进度条与画面对不齐 |
 | `player-pip` | 这次播放是否进入画中画（非入口） | 播放器 · 控制条 | `data-active` 必须由 `enter/leavepictureinpicture` 事件驱动，不得靠「点过按钮」推断。**BUG-723 改判**：离开播放页**不得**结束会话 —— 小窗的用途就是播放不被打断，关页面只隐藏（`viewer-host` 的 `data-hidden=1`）；只有「不在小窗」时关闭才真结束 |
-| `player-pin` | 窗口置顶（钉子）开关 | 播放器 · 控制条 | BUG-1113：`data-active` 只认壳命令 `window_always_on_top` 回读；浏览器调试态只保留本地可观测状态，生产网页态直说不支持 |
+| `titlebar-pin` | 窗口置顶（钉子）开关 | 窗口标题栏（全局常驻） | BUG-1121 / 第6点：钉子从播放器控制条上移至标题栏（PotPlayer 式），任意页面可用；`data-active` 只认壳命令 `window_always_on_top` 回读；浏览器调试态仅本地可观测状态，生产网页态直说不支持 |
 | `viewer-host` | 播放页这一次会话（隐藏 ≠ 结束） | 播放器 · 页面宿主 | BUG-723：`data-hidden=1` 表示**页面隐藏、元素仍在文档里**（`opacity-0 + pointer-events-none + inert`，不是 `display:none` —— 后者会让 WebView2 结束画中画）。判据：隐藏态下 `<video>` 仍在 DOM、PiP 会话存活；点小窗「返回标签页」后 `data-hidden` 回到 `0` |
 | `viewer-play-state` | 此刻正在播的这一条**正在处理/转码中**（非入口） | 播放器 · 返回行 | BUG-724：状态必须**看得见**（点 + 状态词），不得只给一颗 6px 圆点靠 `title` 说明。判据与词走 `components/media/episodePlayState.tsx::playStateHint` 的唯一实现，与选集行内的灯同源。**BUG-781 收窄渲染面**：只有 `data-state=processing` 渲染；`playable`（可直放）/`missing`（待处理）是稳态、`error`/`cancelled` 已有 `viewer-play-alert` 提醒条 ⇒ 一律不渲染（返回行右端禁止常驻状态标签，`可直放` 出现在该行即 FAIL） |
 | `episode-transcode-banner` | 这一集为什么播不了（非入口） | 剧集详情 · 标题行**下方独立一行** | BUG-719：含 ffmpeg 原文的信息**不得**进标题行（原文一长就把标题行撑成两行）。行内 = 状态 + 原因（`min-w-0 flex-1 truncate`，全文在 `title`）+ 处置；原因再长只截断自己 |
@@ -538,6 +538,7 @@
 | `media-empty-clear-filter` | 无结果时清空全部筛选 | 媒体库 · 剧集墙空态 | 只在 `filterActive` 且结果为空时渲染；它是「清空筛选」在**空态**这一场景的表达，工具条与剧集墙顶部不再有独立按钮（BUG-1028：一个语义一个入口，清除归标题栏输入框的 X） |
 | `files-search-chips` | 标题栏输入框内的筛选标记（标签 / 内容类型 / 收藏） | 媒体库 · 标题栏搜索框 | 任一筛选生效即渲染（**含「只点了标签、没输搜索词」**）；最多内联 2 枚，其余以 `+N` 收起。筛选必须在框里有体现 —— 否则用户以为没筛（BUG-1028） |
 | `files-filter-chip-remove-*` | 移除**单枚**筛选（`*` = tag / type / favorites） | 媒体库 · 标题栏搜索框 · 每枚标记尾部 | 只移除该维度，不动搜索词；全部移除后 chips 消失、输入框的 X 随之消失（X 的可见条件是「有搜索词 **或** 有筛选」） |
+| `media-search-input` | 搜索框 placeholder 提示（「搜索标题…」） | 媒体库 · 标题栏搜索框 | **只在完全无输入、无筛选时显示**：`value` 非空或任一 chip 生效即隐藏（BUG-1129）。placeholder 只提示「这里还没内容」；点标签后 chip 已显示却仍留 placeholder，会被读成「填了内容但状态是未输入」，判红 |
 | `media-no-match-clear-filter` | 条目视图无结果时清空全部筛选 | 媒体库 · 条目空态 | 只在 `filterActive` 且结果为空时渲染；与 `media-empty-clear-filter`（剧集墙空态）是同一语义的两个空态落点，工具条上不再有常驻按钮（BUG-1028） |
 | `media-sort-select` | 媒体库排序方式 | 媒体库 · 工具栏 | 只改展示顺序；与内容类型筛选同排，不独占一整行 |
 | `page-template` | 通用页面骨架（默认 testId） | 全站 · 页面根 | `PageTemplate` 的 `testId` 默认值，可被各域覆盖；自身无写动作 |
@@ -698,3 +699,14 @@
 | `settings-playback-compat-result` | 本机兼容性结论（读数，非入口） | 设置 · 通用 | BUG-1089：`data-direct` / `data-transcode` / `data-checked-at` 可核，结论按机器持久化 |
 | `add-dialog-cdn-builtin-source` | 内置加速源来源说明（非入口） | 下载 · 新建中弹窗 · CDN 加速 | BUG-1100：直出「来自引擎内置清单、与插件无关」，不把内置能力误判为插件残留 |
 | `proxy-save-result` | 代理保存后的生效结论（读数，非入口） | 设置 · 网络 · 代理 | BUG-1101：区分「回读未响应」与「运行值/期望值错配」，禁止笼统重试文案 |
+| `nav-plugins` | 展开/收缩插件主 Navi（不切内容视图） | 侧栏 · 插件主 Navi · 父行 | 九点第4点：父行只管开合；子项（Telegram/格式转换/注册表插件）才切视图，父子不双亮（P8：受体是这一次浏览） |
+| `plugins-chevron` | 展开/收缩插件主 Navi（与父行同状态） | 侧栏 · 插件主 Navi · 指示器 | 九点第4点：`aria-expanded` 与 `nav-plugins` 同步；唯一开合态，不新增第二处控制 |
+| `plugin-card-grid` | 源站视频展览卡片墙（容器，非入口） | 插件页 · 卡片布局 | 九点第1点：源列表从文本表格改海报卡片墙，与媒体库视觉一致；仍由声明式模板驱动，零插件视觉代码 |
+| `plugin-card` | 打开/操作这一部剧（卡片承载者） | 插件页 · 卡片 | 九点第1点：卡片是内容承载者，动作挂卡片底部（P8）；受体是这条内容的字节 ⇒ 只能在这里，不在清单外 |
+| `plugin-card-cover` | 该剧海报（读数，非入口） | 插件页 · 卡片 · 海报 | 九点第1点：只接受 `/api/plugin/` 代理路径（BUG-1116），外链不渲染成宿主代理 |
+| `plugin-card-title` | 该剧标题（读数，非入口） | 插件页 · 卡片 | 九点第1点：标题截断给 `title` 属性全量，符合节头预算规则 |
+| `plugin-card-empty` | 空列表提示（非入口） | 插件页 · 卡片布局 | 九点第1点：无数据时明确说「暂无数据」，不留空白墙 |
+| `plugin-pagination` | 列表翻页条（table/card 共用容器） | 插件页 · 列表布局 · 共用 | BUG-1131：分页条是列表类布局的共用控件，不隶属 table；card 页同样可翻页 |
+| `plugin-page-status` | 当前页码/条数（读数，非入口） | 插件页 · 列表布局 · 共用 | BUG-1131：显示第 N 页/本页条数/总数，供用户核对翻页结果 |
+| `plugin-page-prev` | 翻上一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于页码>1，受体是当前列表的分页状态 |
+| `plugin-page-next` | 翻下一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于 hasMore，card 与 table 行为一致 |

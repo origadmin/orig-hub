@@ -219,8 +219,10 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       setBusyKeys((prev) => new Set(prev).add(key))
       setError(null)
       setErrorStatus(undefined)
-      // 先给「已提交」的可见反馈：prepare/ingest 是分钟级任务，不能让点击后只有全局 …。
-      setActionResult(`已提交：${label}`)
+      // BUG-1121 / 九点反馈第7点：preview（点击→播放）是单步动作，播放器立即打开，
+      // 不再显示"已提交：X"这种无语义中间态；有结果的动作（ingest）才给提交反馈。
+      if (a.intent !== 'preview') setActionResult(`已提交：${label}`)
+      else setActionResult(null)
       try {
         const result = await pluginRequest<Record<string, unknown> | null>(pluginId, a.path, {
           method: a.method ?? 'POST',
@@ -238,10 +240,16 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           }
           onOpenViewer(viewer as { items: ViewerItem[]; index: number; title?: string; continuous?: boolean })
         }
-        const message = result && typeof result.message === 'string'
-          ? result.message
-          : `${label} 已完成`
-        setActionResult(message)
+        // BUG-1121 / 第7点：preview 已打开播放器，不再把插件的"首集加载中"等
+        // 无语义进度文案写回结果区；中间态对用户无决策价值 ⇒ 静默。
+        if (a.intent === 'preview') {
+          setActionResult(null)
+        } else {
+          const message = result && typeof result.message === 'string'
+            ? result.message
+            : `${label} 已完成`
+          setActionResult(message)
+        }
         await load(page)
       } catch (e) {
         const status = httpStatusOf(e)
@@ -292,7 +300,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     return (
       <PageError
         testId="plugin-render-error"
-        message={`unsupported layout \`${String(template.layout)}\` (allowed: table / detail / form / dashboard)`}
+        message={`unsupported layout \`${String(template.layout)}\` (allowed: table / detail / form / dashboard / card)`}
       />
     )
   }
@@ -330,48 +338,22 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         </div>
       ) : null}
       {template.layout === 'table' ? (
-        <>
-          <TableLayout
-            rows={rows}
-            columns={template.columns ?? []}
-            actions={template.actions ?? []}
-            busyKeys={busyKeys}
-            onAction={runAction}
-          />
-          {pagination ? (
-            <div className="flex shrink-0 items-center justify-between gap-2" data-testid="plugin-pagination">
-              <span className="text-[11px] text-fg-soft" data-testid="plugin-page-status">
-                第 {pageMeta.page ?? page} 页 · 本页 {rows.length} 条
-                {typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}
-                {totalPages ? ` · 共 ${totalPages} 页` : ''}
-              </span>
-              <div className="flex items-center gap-1">
-                {page > 1 ? (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    data-testid="plugin-page-prev"
-                    disabled={loading}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  >
-                    上一页
-                  </Button>
-                ) : null}
-                {hasMore ? (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    data-testid="plugin-page-next"
-                    disabled={loading}
-                    onClick={() => setPage((p) => p + 1)}
-                  >
-                    下一页
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-        </>
+        <TableLayout
+          rows={rows}
+          columns={template.columns ?? []}
+          actions={template.actions ?? []}
+          busyKeys={busyKeys}
+          onAction={runAction}
+        />
+      ) : null}
+      {template.layout === 'card' ? (
+        <CardLayout
+          rows={rows}
+          columns={template.columns ?? []}
+          actions={template.actions ?? []}
+          busyKeys={busyKeys}
+          onAction={runAction}
+        />
       ) : null}
       {template.layout === 'detail' ? (
         <DetailLayout data={data} groups={template.groups ?? []} />
@@ -393,12 +375,156 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       {template.layout === 'dashboard' ? (
         <DashboardLayout data={data} tiles={template.tiles ?? []} actions={template.actions ?? []} busyKeys={busyKeys} onAction={runAction} />
       ) : null}
+      {/* BUG-1131：分页条是「列表类布局的共用控件」，不隶属 table。card 布局同样需要翻页，
+          两组 testid 保持不变，1116/1118 验收只迁 DOM 选择器、不改契约。 */}
+      {pagination && (template.layout === 'table' || template.layout === 'card') ? (
+        <div className="flex shrink-0 items-center justify-between gap-2" data-testid="plugin-pagination">
+          <span className="text-[11px] text-fg-soft" data-testid="plugin-page-status">
+            第 {pageMeta.page ?? page} 页 · 本页 {rows.length} 条
+            {typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}
+            {totalPages ? ` · 共 ${totalPages} 页` : ''}
+          </span>
+          <div className="flex items-center gap-1">
+            {page > 1 ? (
+              <Button
+                size="xs"
+                variant="secondary"
+                data-testid="plugin-page-prev"
+                disabled={loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                上一页
+              </Button>
+            ) : null}
+            {hasMore ? (
+              <Button
+                size="xs"
+                variant="secondary"
+                data-testid="plugin-page-next"
+                disabled={loading}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                下一页
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
 
 function isLayout(v: string): v is PluginTemplate['layout'] {
-  return v === 'table' || v === 'detail' || v === 'form' || v === 'dashboard'
+  return v === 'table' || v === 'detail' || v === 'form' || v === 'dashboard' || v === 'card'
+}
+
+/**
+ * 视频展览卡片布局（2026-11-20 第1/5点）：源站列表从文本表格改为海报卡片墙，
+ * 与媒体库视觉一致。仍走声明式模板（零插件视觉代码）：
+ *   - `type=image` 的列作海报（只接受 /api/plugin/ 代理路径，BUG-1116）；
+ *   - `type=title` 的列作卡片标题；
+ *   - 其余列作元信息（评分/集数/标签/更新），按 column.label 显示；
+ *   - 模板 actions 挂卡片底部（preview 打开播放器 / notify 展示结果）。
+ */
+function CardLayout({
+  rows,
+  columns,
+  actions,
+  busyKeys,
+  onAction,
+}: {
+  rows: Record<string, unknown>[]
+  columns: PluginTemplateColumn[]
+  actions: PluginTemplateAction[]
+  busyKeys: Set<string>
+  onAction: (a: PluginTemplateAction, key: string, label: string) => void
+}) {
+  const coverCol = columns.find((c) => c.type === 'image')
+  const titleCol = columns.find((c) => c.type === 'title') ?? columns.find((c) => c.key === 'title')
+  const metaCols = columns.filter((c) => c !== coverCol && c !== titleCol)
+
+  if (rows.length === 0) {
+    return <div className="py-16 text-center text-xs text-fg-soft" data-testid="plugin-card-empty">暂无数据</div>
+  }
+  return (
+    <div
+      className="grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-auto sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+      data-testid="plugin-card-grid"
+    >
+      {rows.map((row, i) => {
+        const coverRaw = coverCol ? String(row[coverCol.key] ?? '') : ''
+        const coverOk = coverRaw.startsWith('/api/plugin/')
+        const title = titleCol ? String(row[titleCol.key] ?? '') : String(row.title ?? `#${i + 1}`)
+        return (
+          <div
+            key={String(row.id ?? i)}
+            className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border-subtle bg-surface-2/40 transition-colors hover:border-accent/60"
+            data-testid="plugin-card"
+          >
+            <div className="relative aspect-[3/4] w-full overflow-hidden bg-surface-2">
+              {coverOk ? (
+                <img
+                  src={`${daemonBase()}${coverRaw}`}
+                  alt={title}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                  data-testid="plugin-card-cover"
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center text-2xl text-fg-soft">▣</div>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-1 p-2">
+              <div className="truncate text-xs font-medium text-fg-strong" title={title} data-testid="plugin-card-title">
+                {title}
+              </div>
+              {metaCols.length > 0 ? (
+                <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                  {metaCols.map((c) => {
+                    // BUG-1131：简介等长文本必须截断，不能撑破定宽卡片；短元信息仍单行。
+                    const value = String(row[c.key] ?? '—')
+                    const isLong = c.key === 'desc' || value.length > 24
+                    return (
+                      <span
+                        key={c.key}
+                        className={`text-fg-soft ${isLong ? 'line-clamp-2 w-full text-[10px] leading-snug' : 'truncate text-[10px]'}`}
+                        data-testid={`plugin-card-meta-${c.key}`}
+                        title={value}
+                      >
+                        {c.label ? `${c.label} ` : ''}{value}
+                      </span>
+                    )
+                  })}
+                </div>
+              ) : null}
+              {actions.length > 0 ? (
+                <div className="mt-auto flex gap-1 pt-1">
+                  {actions.map((a) => {
+                    const key = `${String(row.id ?? i)}:${a.id}`
+                    const busy = busyKeys.has(key)
+                    return (
+                      <Button
+                        key={a.id}
+                        data-testid={`plugin-action-${a.id}`}
+                        disabled={busy}
+                        aria-busy={busy}
+                        size="xs"
+                        variant="secondary"
+                        className="flex-1"
+                        onClick={() => onAction(resolveRowAction(a, row), key, `${a.label ?? a.id}${title ? ` · ${title}` : ''}`)}
+                      >
+                        {a.label ?? a.id}{busy ? '…' : ''}
+                      </Button>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 function TableLayout({

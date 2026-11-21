@@ -71,13 +71,14 @@ if (process.argv.includes('--teeth')) {
 
     await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
     await page.click('[data-testid="nav-plugin-stream-ingest"]')
-    await page.waitForFunction(() => document.querySelectorAll('[data-testid="plugin-row"]').length > 0, {
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="plugin-card"]').length > 0, {
       timeout: 30000, intervalMs: 200,
     })
     const picked = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('[data-testid="plugin-row"]')]
-      for (let i = 0; i < rows.length; i += 1) {
-        const count = Number((rows[i].querySelector('[data-testid="plugin-cell-episodeCount"]')?.textContent || '').trim())
+      const cards = [...document.querySelectorAll('[data-testid="plugin-card"]')]
+      for (let i = 0; i < cards.length; i += 1) {
+        const raw = (cards[i].querySelector('[data-testid="plugin-card-meta-episodeCount"]')?.textContent || '')
+        const count = Number(raw.replace(/[^\d]/g, '').trim())
         if (count > 1) return { index: i, count }
       }
       return null
@@ -88,8 +89,8 @@ if (process.argv.includes('--teeth')) {
 
     const clickedAt = Date.now()
     await page.evaluate((idx) => {
-      const row = document.querySelectorAll('[data-testid="plugin-row"]')[idx]
-      row.querySelector('[data-testid="plugin-action-prepare"]').click()
+      const card = document.querySelectorAll('[data-testid="plugin-card"]')[idx]
+      card.querySelector('[data-testid="plugin-action-prepare"]').click()
     }, picked.index)
 
     const deadline = Date.now() + 60000

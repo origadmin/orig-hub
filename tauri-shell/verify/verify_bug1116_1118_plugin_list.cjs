@@ -52,7 +52,7 @@ function staticChecks() {
 
   check('S1 宿主按页码替换路径', /replace\(\/\\\{page\\\}\/g, String\(targetPage\)\)/.test(renderer))
   check('S2 宿主渲染分页控件', /data-testid="plugin-pagination"/.test(renderer) && /data-testid="plugin-page-next"/.test(renderer))
-  check('S3 图片类型白名单（宿主）', /'image',/.test(renderer) && /data-testid="plugin-cell-image"/.test(renderer))
+  check('S3 图片类型白名单（宿主）', /'image',/.test(renderer) && /data-testid="plugin-card-cover"/.test(renderer))
   check('S4 宿主拒绝任意 URL 图片', /!src\.startsWith\('\/api\/plugin\/'\)/.test(renderer))
   check('S5 daemon 白名单含 image', /"image",/.test(daemon))
   check('S6 模板路径带 {page} 且声明分页', String(tpl.dataSource?.path || '').includes('{page}') && tpl.dataSource?.pagination === true)
@@ -126,7 +126,7 @@ function bodyOf(page, requestId) {
 
     await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
     await page.click('[data-testid="nav-plugin-stream-ingest"]')
-    await page.waitForFunction(() => document.querySelectorAll('[data-testid="plugin-row"]').length > 0, {
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="plugin-card"]').length > 0, {
       timeout: 30000, intervalMs: 200,
     })
 
@@ -156,7 +156,7 @@ function bodyOf(page, requestId) {
     let imgState = null
     while (Date.now() < imgDeadline) {
       imgState = await page.evaluate(() => {
-        const imgs = [...document.querySelectorAll('[data-testid="plugin-cell-image"]')]
+        const imgs = [...document.querySelectorAll('[data-testid="plugin-card-cover"]')]
         const good = imgs.find((i) => i.complete && i.naturalWidth > 0)
         return { total: imgs.length, good: !!good, src: good ? good.getAttribute('src') : '' }
       })
@@ -166,11 +166,12 @@ function bodyOf(page, requestId) {
     check('R7 封面真解码（naturalWidth>0）', imgState && imgState.good, JSON.stringify(imgState))
     check('R8 图片请求 2xx 且为 image/*', imageResps.length > 0 && imageResps.some((x) =>
       x.status >= 200 && x.status < 300 && String(x.contentType).startsWith('image/')), JSON.stringify(imageResps.slice(0, 3)))
-    check('R9 标题/标签列在 UI 可见', await page.evaluate(() => {
-      const row = document.querySelector('[data-testid="plugin-row"]')
-      const title = row?.querySelector('[data-testid="plugin-cell-title"]')?.textContent?.trim() || ''
-      const tags = row?.querySelector('[data-testid="plugin-cell-tagsText"]')?.textContent?.trim() || ''
-      return title.length > 0 && tags.length > 0
+    check('R9 标题/标签/简介列在 UI 可见', await page.evaluate(() => {
+      const card = document.querySelector('[data-testid="plugin-card"]')
+      const title = card?.querySelector('[data-testid="plugin-card-title"]')?.textContent?.trim() || ''
+      const tags = card?.querySelector('[data-testid="plugin-card-meta-tagsText"]')?.textContent?.trim() || ''
+      const desc = card?.querySelector('[data-testid="plugin-card-meta-desc"]')?.textContent?.trim() || ''
+      return title.length > 0 && tags.length > 0 && desc.length > 0
     }))
     await page.screenshot(path.join(OUT, '01-list-page1.png'))
 
@@ -208,7 +209,7 @@ function bodyOf(page, requestId) {
     let img2State = null
     while (Date.now() < p2imgDeadline) {
       img2State = await page.evaluate(() => {
-        const imgs = [...document.querySelectorAll('[data-testid="plugin-cell-image"]')]
+        const imgs = [...document.querySelectorAll('[data-testid="plugin-card-cover"]')]
         const good = imgs.find((i) => i.complete && i.naturalWidth > 0)
         return { total: imgs.length, good: !!good, src: good ? good.getAttribute('src') : '' }
       })
