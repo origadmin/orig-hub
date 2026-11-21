@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-11-20
+topic: media-library
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 媒体库整理（library organize）规格 · 2026-11-20
 
 > 承接 BUG-1120。这里的「整理」是**库内数据治理**：多剧集合并、单一标题、集顺序、图片归属、重复/冲突预览与事务执行。

@@ -200,7 +200,7 @@ plugin.toml: proxy_support = none|optional|required
 | id | label | 仓库 | .ohplug 直链 |
 |---|---|---|---|
 | cdn-accel | CDN 加速 | `https://github.com/origadmin/orig-hub-plugin-cdn-accel` | `https://github.com/origadmin/orig-hub-plugin-cdn-accel/releases/download/v0.1.0/cdn-accel.ohplug` |
-| stream-ingest | 在线流入库 | `https://github.com/origadmin/orig-hub-plugin-stream-ingest` | `https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.2.0/stream-ingest.ohplug`（v0.2.0：代理改为 daemon 注入，删私有 proxyUrl，读 ORIG_PLUGIN_PORT） |
+| stream-ingest | 在线流入库 | `https://github.com/origadmin/orig-hub-plugin-stream-ingest` | `https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.2.1/stream-ingest.ohplug`（v0.2.1：浏览页 `layout: card` 视频展览卡片墙；v0.2.0：代理改为 daemon 注入，删私有 proxyUrl，读 ORIG_PLUGIN_PORT） |
 
 注：这两个 URL 是**插件分发地址**（运行期数据），不是站点域名，不违反脱敏约束（脱敏针对的是上一轮分析的具体短剧站点）。
 

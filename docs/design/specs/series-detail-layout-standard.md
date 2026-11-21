@@ -1,8 +1,20 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: —
+topic: media-episode
+module: engine+shell
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 媒体库详情页布局标准（Series Detail Layout Standard）
 
 > 关联缺陷：BUG-936 / 937 / 938 / 939 / 940 / 941。
 > 关联既有设计：`docs/design/decisions/series-detail-ia-revision-proposal-2026-10-29.md`
 > 适用窗口：**APP 标准 1200×780**；dev WEB 视口可缩放，**不作标准**。
+> **基准视口的全局权威真源是 `docs/standards/page-structure-standard.md §0`**（2026-11-20 用户裁定：所有页面统一按 1200×780 设计）；本头注是详情页对全局基准的实例引用，非独立真源。
 
 ## 1. 目的
 

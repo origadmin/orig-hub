@@ -3,12 +3,12 @@ status: decided
 topic: delivery
 module: engine+shell
 date: 2026-11-19
-decided-by: 用户（2026-11-19「主页地址是可变的，不绑定…其他按照 C 方案实现，注意脱敏」）
+decided-by: 用户（2026-11-19 C 方案 + 2026-11-20 九点反馈第 1/5 点：在线流入库列表按视频展览卡片墙，制定统一模板标准）
 decided-at: 2026-11-19
 landed-in: projects/orig-hub-stream-ingest；hub 侧零改动（复用 /api/media/ohc、/ohc/meta、/ohc/segment 与 PluginPage/TemplateRenderer）
 superseded-by: —
-scope: 通用网页 HLS 流 → 本地视频 → .ohc 合集的 service 型插件。检索主线；格式真源见 docs/standards/ohc-format.md，架构裁定见 decisions/stream-ingest-plugin-2026-11-19.md。
-enforced-by: 改 projects/orig-hub-stream-ingest 或 ohc 对接前先对齐本文 §6 / §8；M1（地址可变不绑定）/ M3（脱敏）为硬约束。
+scope: 通用网页 HLS 流 → 本地视频 → .ohc 合集的 service 型插件。检索主线；格式真源见 docs/standards/ohc-format.md，架构裁定见 decisions/stream-ingest-plugin-2026-11-19.md；列表视觉判据见 decisions/nine-point-ux-and-logic-ruling-2026-11-20.md §1/§3（宿主统一卡片模板），全局视口见 standards/page-structure-standard.md §0（1200×780）。
+enforced-by: 改 projects/orig-hub-stream-ingest 或 ohc 对接前先对齐本文 §6 / §8；M1（地址可变不绑定）/ M3（脱敏）为硬约束；列表页必须走宿主 CardLayout（BUG-1130），禁止退回 table 文本表格。
 ref: docs/standards/design-doc-standard.md §4；docs/standards/ohc-format.md；docs/design/decisions/stream-ingest-plugin-2026-11-19.md；docs/design/specs/feature-ohc.md；git-bug 号待 webui 可达后补（禁手填）。
 ---
 
@@ -39,16 +39,16 @@ ref: docs/standards/design-doc-standard.md §4；docs/standards/ohc-format.md；
 
 | 入口 | 位置 | 行为 |
 |---|---|---|
-| 侧栏 `plugin:stream-ingest` | 插件域一级页（注册表数据驱动） | 打开唯一的浏览 `table` 页；未配置 `baseUrl` 时列表请求返回明确错误 |
-| 浏览表行动作 | `table` 页「播放」「入库」 | 调 `/prepare`（单集洗流）/ `/ingest`（批量入库） |
-| 配置（非独立页，M5） | 插件数据目录 `config.json` 或 `POST /config` | 用户手动输入/变更 `baseUrl`、路径模板、代理、头；`ui/config.json` 仅为契约样例，当前不挂载 |
+| 侧栏 `plugin:stream-ingest` | 插件域一级页（注册表数据驱动） | 打开唯一的浏览 `card` 页（视频展览卡片墙）；未配置 `baseUrl` 时列表请求返回明确错误 |
+| 浏览卡动作 | `card` 页「播放」「入库」 | 调 `/prepare`（单集洗流）/ `/ingest`（批量入库） |
+| 配置页 | `ui/config.json`（form 布局） | 用户输入/变更 `baseUrl`、路径模板；保存走 `POST /config`（BUG-1130：配置页已挂载，旧档"非独立页"表述作废） |
 
-hub 声明式插件页为单页单布局（M5），无独立设置页与详情页；`/detail` 端点保留供 API 与未来多页扩展。
+hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主 `TemplateRenderer` 统一提供；插件只声明 `pages[].title/layout/dataSource/columns/actions`，零前端代码。
 
 ## 3. 用户流程
 
 1. 首次使用 → 用户在插件数据目录 `config.json` 手动输入站点主页地址（可带路径前缀）与路径模板，或经 `POST /config` 写入；保存后 `/health` 变 configured。
-2. 浏览页拉取 `GET /list` → 显示最近剧集表格（标题/评分/集数/更新时间）。
+2. 浏览页拉取 `GET /list` → 显示最近剧集**视频展览卡片墙**（海报主导 + 评分 + 集数 + 标签 + 更新；与其他功能模块卡片排版一致）。
 3. 点「播放」→ `POST /prepare {id,ep}` → 解密 remux 成单集 MP4 落库 → 用户从媒体库/原生播放器观看（走 Range 直投、ffmpeg=0）。
 4. 点「入库」→ `POST /ingest {id,fromEp,toEp}` → 逐集 remux + 生成 `.ohc` → 之后 `/ohc/meta` 打开即见剧集列表，`ended` 连播。
 
@@ -56,17 +56,18 @@ hub 声明式插件页为单页单布局（M5），无独立设置页与详情�
 
 | 按钮 | 页面 | 去向 | testid |
 |---|---|---|---|
-| 播放 | 浏览(table) 行动作 | `POST /prepare`，`body:{id:$row.id, ep:1}` | `plugin-action-prepare` |
-| 入库 | 浏览(table) 行动作 | `POST /ingest`，`body:{id:$row.id}` | `plugin-action-ingest` |
+| 播放 | 浏览(card) 卡动作 | `POST /prepare`，`body:{id:$row.id, ep:1}` | `plugin-action-prepare` |
+| 入库 | 浏览(card) 卡动作 | `POST /ingest`，`body:{id:$row.id}` | `plugin-action-ingest` |
+| 保存配置 | 配置(form) 页 | `POST /config` | `plugin-action-save` |
 
-配置无独立按钮（M5）：用户手动编辑 `config.json` 或调 `POST /config`。
+配置有独立 form 页（`ui/config.json`，BUG-1130 起生效；旧档"配置无独立按钮"表述作废）。
 
 动作只用声明式模板的 `$row.<key>` 取值引用，不含表达式/脚本。
 
 ## 5. 展示说明
 
-- 唯一挂载页为 hub 既有 `PageTemplate` 壳（四件套 + page-title），宿主统一渲染，不新增视觉体系（M5）。
-- 列表字段：标题、评分、集数、更新时间、封面（外链）；`cover` 仅为展示，不落库。
+- 页面复用 hub 既有 `PageTemplate` 壳（四件套 + page-title）+ 宿主 `TemplateRenderer` 统一渲染，零插件前端视觉代码；浏览页走 `CardLayout` 视频展览卡片墙，配置页走 `form`（九点档 §3「插件页模板契约」+ `standards/page-structure-standard.md §0` 的 1200×780 基准，BUG-1130）。
+- 列表字段：封面（海报主导）、标题、评分、集数、标签、更新时间；`cover` 仅为展示，不落库。禁止退回 8 列文本 `table`（BUG-1130）。
 - 详情字段：标题、剧情简介、分集表（集号/标题/时长）。
 - 空态：未配置 `baseUrl` 时 `/list` 返回明确错误（422 "baseUrl not configured"），由宿主显示原因，不渲染成空页（BUG-176 教训）。
 - 不可解集：入库时 `playable=false` + `note`，列表显式标记，不静默丢弃。
@@ -145,8 +146,8 @@ hub 声明式插件页为单页单布局（M5），无独立设置页与详情�
 
 ## 12. 原型与视觉稿
 
-- 无新增视觉；唯一挂载页复用 hub `PageTemplate` + `TemplateRenderer` 的 `table` 布局。
-- 字段/按钮见 §4/§5；视觉 token 由 hub 统一提供。
+- 无新增视觉；挂载页复用 hub `PageTemplate` + `TemplateRenderer` 的 **`card` 展览卡片布局**（浏览）+ `form`（配置）。宿主提供的卡片视觉即其它功能模块的标准排版，插件零前端代码（BUG-1130；旧档"复用 table 布局"已作废）。
+- 字段/按钮见 §4/§5；视觉 token 由 hub 统一提供，视口基准 1200×780（`standards/page-structure-standard.md §0`）。
 
 ## 13. 验收判据（反向证伪必须 FAIL + exit 1）
 
@@ -155,6 +156,7 @@ hub 声明式插件页为单页单布局（M5），无独立设置页与详情�
 3. 打包：`node scripts/package.cjs` 产出 `stream-ingest.ohplug`，内含 `plugin.toml` + `capabilities/` + `ui/` + `server.js` + README；可读回。
 4. 文档门禁：`check-docs.py --changed-only docs/design/decisions/stream-ingest-plugin-2026-11-19.md,docs/design/specs/feature-stream-ingest.md` 通过。
 5. 用户 dev/bin 验收（真机）：手动输入地址到 `config.json`（或 `POST /config`）→ 插件页浏览出列表 → 点「播放」单集 `/prepare` 可播 → 点「入库」`/ingest` 生成 ohc → `/ohc/meta` 打开即见剧集列表且 `ended` 连播。
+6. **布局规格/交付一致（BUG-1130，牙齿）**：`node ../orig-hub/tauri-shell/verify/verify_bug1130_stream_ingest_card.cjs` 全绿——①本文与插件 `ui/list.json` 均不得出现 `layout:"table"`（写回 table 必判红）；②用户端 `<app_data>/plugins/stream-ingest/ui/list.json` 必须 `layout=card` 且 `plugin.toml version==0.2.1`（残留 table/0.2.0 必判红）；③`GET /api/plugins/stream-ingest/ui` 返回 card 布局；④宿主 `PluginUiQuery` 走 card 分支渲染卡片墙。用户 GUI：浏览页为海报主导的展览卡片墙，与其它模块排版一致。
 
 ## 14. 已知缺口与冲突
 
@@ -174,4 +176,5 @@ hub 声明式插件页为单页单布局（M5），无独立设置页与详情�
 | `M2` | 按 C 方案双链路：`/prepare` 在线准备 + `/ingest` 入库 ohc | §3 步骤 4/5 / §6.3 | 「其他按照 C 方案实现」 |
 | `M3` | 脱敏：仓库零站点域名/品牌；站点特征仅运行期在用户本机 | §8 / §14；验收 §13.2 | 「注意脱敏，不要把4相关的内容写入项目」 |
 | `M4` | 在线播放收敛为「准备期 `-c copy` 洗流 + 原生 Range 直投」，无 MSE、播放期 ffmpeg=0 | §6.2 / §6.3 / §8 | 本轮代码前置取证（A′ + 前端无 hls 栈） |
-| `M5` | hub 插件页单页单布局 ⇒ UI 收敛为一个 `table`（浏览 + 播放/入库行动作），配置走 `config.json`/`POST /config`，无独立设置/详情页 | §2 / §4；`ui/list.json` 为唯一挂载 | 本轮代码前置取证：`PluginPage.tsx`、`TemplateRenderer.tsx`、`api/daemon.ts:966` |
+| `M5` | hub 插件页由宿主统一模板渲染，插件零前端代码；浏览页为 `card` 视频展览卡片墙、配置页为 `form`（2026-11-20 九点反馈第 1/5 点升级；原「单页单布局 table」已被 BUG-1130 作废） | §2 / §4 / §5 / §12；`ui/list.json`(card) + `ui/config.json`(form) | 初版「hub 插件页单页单布局 ⇒ UI 收敛为一个 table」；2026-11-20「列表在源页面像文本，不像视频展览页面，请重新设计」+「在线流入库的标题,TAB,列表都不符合APP设计」；2026-11-21 BUG-1130 修规格过期与用户端旧包 |
+| `M6` | 规格与交付一致：文档写 card，用户端实际安装版本就必须 card（0 容忍 table/旧包残留） | §12 / §13.6；BUG-1130 处置 | 「在线流入库的样式问题还没修复，规范没有吗？其他功能模块的排版就是标准」——规格过期 + 用户端 v0.2.0 旧包未升级 |

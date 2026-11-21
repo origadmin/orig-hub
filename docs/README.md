@@ -319,13 +319,14 @@
 | `docs/design/decisions/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/api-boundary-and-data-consistency-audit-2026-11-20.md` | governance | engine+shell | decided | 2026-11-20 | 否 | 评估档（本轮只读评估，不改代码；修复项分级列入 §5） |
 | `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` | delivery | engine+shell | decided | 2026-11-14 | 否 | 引擎与后端产品代码未动（评估/施工契约）；前端 UI 缺陷由 BUG-993 / BUG-994 单独落地 |
 | `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/boot-gate-tg-nonblocking-2026-11-20.md` | tg | shell | decided | 2026-11-20 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/api/tg.ts、tauri-shell/verify/verify_bug1096_boot_gate_tg_timeout.cjs |
 | `docs/design/decisions/cdn-accel-plugin-2026-11-14.md` | governance | engine+shell | decided | 2026-11-14 | 否 | projects/orig-hub-cdn-accel 脚手架对齐（capabilities/resolver.json + plugin.toml + package.cjs + README，本轮）；hub 通用消费层 PluginRegistry::capabilities() 未落地（T02） |
 | `docs/design/decisions/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
 | `docs/design/decisions/download-integrity-verification-2026-11-13.md` | download | engine+shell | decided | 2026-11-13 | 否 | 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手） |
-| `docs/design/decisions/download-landing-decoupling-2026-11-13.md` | — | — | draft | 2026-11-13 | 否 | 无 |
+| `docs/design/decisions/download-landing-decoupling-2026-11-13.md` | download | docs | draft | 2026-11-13 | 否 | 无 |
 | `docs/design/decisions/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
 | `docs/design/decisions/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |
 | `docs/design/decisions/episode-cover-and-layout-2026-09-29.md` | media-episode | shell | draft | 2026-09-29 | 否 | 无（本文不改动任何源码） |
@@ -335,14 +336,18 @@
 | `docs/design/decisions/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/components/media/SeriesDetail.tsx:542-593` 仍是两个裸按钮、无质量信息、无锁定态 —— 与本文 §5.1「改动后」形态完全不符。注：`EpisodeExpanded.tsx:153-196` 同形态，但它是**零 importer 的孤儿代码**，不能作为落地判据） |
 | `docs/design/decisions/episode-source-and-library-ux-2026-09-29.md` | governance | shell | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/hevc-support-ruling-2026-11-19.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_bug978_playable_first_frame.cjs；tauri-shell/verify/verify_hevc_direct_capability.cjs |
+| `docs/design/decisions/ingest-decision-tree-current-2026-11-21.md` | tg | engine+shell | decided | 2026-11-21 | 否 | "现状决策树档案；只描述代码当前行为，不改代码、不提修复、不做产品拍板" |
 | `docs/design/decisions/ingest-pipeline-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/ingest-pipeline-boundary-2026-10-17.md` | tg | engine+shell | draft | 2026-10-17 | 否 | 无（IPB-T01~T14 均未开工） |
 | `docs/design/decisions/ingest-pipeline-redesign-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/decisions/log-first-forensics-six-issues-2026-11-21.md` | governance | engine+shell | decided | 2026-11-21 | 否 | 取证档（本轮先只做日志取证与根因锚定；修复项按 BUG 分条推进，逐条写「已修+证据 / 未修+原因」） |
 | `docs/design/decisions/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
+| `docs/design/decisions/nine-point-ux-and-logic-ruling-2026-11-20.md` | ux | shell | decided | 2026-11-20 | 否 | 2026-11-21 复审撤回「全部 9 点已落地」——只有 M2/M3/M9 可证落地；M1/M5 卡片布局源码已改但用户端旧插件未重装故未生效；M4/M6/M7 需 CDP 真渲染复核；M8 防新增只堵精确同名，存量 11 条未并、标题变体未覆盖，属未修复。详见 §8。 |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
+| `docs/design/decisions/pipeline-e2e-audit-2026-11-21.md` | ux | engine+shell | superseded | 2026-11-21 | 否 | 真库取证事实保留；修复方案与拍板项已撤回，不再作为执行依据 |
 | `docs/design/decisions/playback-compat-machine-probe-2026-11-19.md` | delivery | shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md §6.2；tauri-shell/src/lib/playbackCompat.ts；tauri-shell/src/components/PlaybackCompatStatus.tsx；tauri-shell/src/components/SettingsPanel.tsx；tauri-shell/src/components/MediaLibraryPanel.tsx（一次性提醒，无媒体库 UI）；tauri-shell/public/samples/compat/ |
 | `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
 | `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
@@ -374,6 +379,7 @@
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
 | `docs/design/specs/feature-error-feedback.md` | ux | shell | decided | 2026-11-18 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/shell/MainLayout.tsx、tauri-shell/src/shell/NotificationCenter.tsx、tauri-shell/src/store/notifications.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-media-ingest-title.md` | media-library | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-media/src/routes.rs（item_title_from_facts / import_cached_file / register_media_item_t0 / strengthen_registered_item） |
+| `docs/design/specs/feature-media-library-visibility.md` | media-library | shell | decided | 2026-11-21 | 否 | "规格前置；代码落点 lib/seriesCatalog.ts + MediaLibraryPanel.loadSeries + TgPanel.FilterCacheDialog + MainLayout 计数，交付以 bin/ 更新为准" |
 | `docs/design/specs/feature-media-sources.md` | media-episode | shell | decided | 2026-11-19 | 否 | tauri-shell/src/lib/mediaSources.ts、tauri-shell/src/components/media/SeriesDetail.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md、tauri-shell/verify/verify_bug1082_1083_sources.cjs |
 | `docs/design/specs/feature-ohc.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 未实现（规格先行）。落点见 docs/standards/ohc-format.md §6 |
 | `docs/design/specs/feature-play-interval-toggle.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
@@ -385,7 +391,9 @@
 | `docs/design/specs/feature-stream-ingest.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest；hub 侧零改动（复用 /api/media/ohc、/ohc/meta、/ohc/segment 与 PluginPage/TemplateRenderer） |
 | `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery） |
 | `docs/design/specs/feature-transcode-budget.md` | delivery | engine | decided | 2026-11-14 | 否 | download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit；播放期 spawn 停用见 feature-playback.md §6.1）；tauri-shell/src/components/media/VideoPlayer.tsx |
-| `docs/design/specs/series-detail-layout-standard.md` | — | — | draft | — | 否 | 无 |
+| `docs/design/specs/media-library-organize-2026-11-20.md` | media-library | engine+shell | draft | 2026-11-20 | 否 | 无 |
+| `docs/design/specs/plugin-packaging.md` | governance | docs | decided | 2026-11-20 | 否 | 待实现（本文为代码前置规格；落地动作见 §9 T 表） |
+| `docs/design/specs/series-detail-layout-standard.md` | media-episode | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 
 <!-- INDEX:END -->

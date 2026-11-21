@@ -1,3 +1,14 @@
+---
+status: draft
+author: 主理人（补标，未考据）
+date: 2026-11-13
+topic: download
+module: docs
+decided-by: —
+decided-at: —
+landed-in: 无
+superseded-by: —
+---
 # 下载/落袋解耦 与 可插拔后端 设计裁定（草案·讨论中）
 
 > **状态：draft / 讨论中，结论可能推翻。** 本文刻意保留每轮讨论的「问题点 + 分析 + 结论变化」，因为最终设计可能反转——过程比某一刻的快照更有价值。
