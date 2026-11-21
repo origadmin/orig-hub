@@ -10,7 +10,8 @@ import { SettingsPanel } from '../components/SettingsPanel'
 import { TgPanel } from '../components/TgPanel'
 import { FilesPanel } from '../domains/files/FilesPanel'
 import { SeriesPanel } from '../domains/series/SeriesPanel'
-import { getLibraryStats, listSeries } from '../api/media'
+import { getLibraryStats } from '../api/media'
+import { loadSeriesCatalog } from '../lib/seriesCatalog'
 import { MediaViewer } from '../components/MediaViewer'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
 import { PluginPage } from './PluginPage'
@@ -83,8 +84,9 @@ export function MainLayout() {
    *
    * 为什么壳层要管：侧栏的**媒体库树**在文件域下同样可见（媒体库父行 + 收藏子项），
    * 但它的数只由剧集面板上报 —— 剧集域没挂载过就永远是「无真源」，用户看到的是
-   * 「这棵树没数字」。壳层补位取**同一份端点的同一口径**（`listSeries` 过滤
-   * `hasBytes` 的行数 / `LibraryStats.favorites`），不是另算一套。
+   * 「这棵树没数字」。壳层补位取**同一份端点的同一口径**（`loadSeriesCatalog()`），
+   * 与入库弹窗、媒体库剧集墙共用唯一剧集目录，不是另算一套
+   * （`docs/design/specs/feature-media-library-visibility.md`）。
    *
    * 只填**尚未被任何域写过**的键（`??`）：域内上报永远优先，壳层只是兜底，
    * 不会在切域时把面板的精确值冲掉。
@@ -93,10 +95,10 @@ export function MainLayout() {
     let alive = true
     void (async () => {
       try {
-        const [seriesRows, s] = await Promise.all([listSeries(), getLibraryStats()])
+        const [seriesRows, s] = await Promise.all([loadSeriesCatalog(), getLibraryStats()])
         if (!alive) return
-        // 与剧集面板同一判据：`hasBytes !== false`（缺字段按可见处理）。
-        const visible = seriesRows.filter((x) => x.hasBytes !== false).length
+        // 与剧集面板同一判据：剧集墙候选集 = 全量 media_series，不再按 hasBytes 隐藏。
+        const visible = seriesRows.length
         setFilesCounts((prev) => ({
           ...prev,
           series: prev.series ?? visible,

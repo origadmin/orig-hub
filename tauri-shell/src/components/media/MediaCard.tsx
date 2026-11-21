@@ -23,6 +23,7 @@ import {
   parseSourceRef,
   sourceLabelKey,
 } from '../../lib/mediaSources'
+import { seriesFrameKey, seriesFramePlan } from '../../lib/seriesFrame'
 import {
   cancelCoverJob,
   COVER_VIEWPORT_MARGIN,
@@ -179,7 +180,7 @@ function MediaCardBase(props: {
   // 换条目时重置本地封面状态
   useEffect(() => {
     setPoster(item.poster ?? null)
-    setGenFailed(posterFailed(`v-${item.id}`))
+    setGenFailed(posterFailed(seriesFrameKey(item.id)))
   }, [item.id, item.poster])
 
   /**
@@ -197,14 +198,16 @@ function MediaCardBase(props: {
     if (!playable) return
     const el = boxRef.current
     if (!el || typeof IntersectionObserver === 'undefined') return
-    const key = `v-${item.id}`
+    // BUG-1122：端点/seek/key 与剧集卡、详情共用同一计划，避免同一条目两处两帧。
+    const plan = seriesFramePlan(item.id)
+    const key = plan.key
     let alive = true
     let visible = false
     let retryTimer: ReturnType<typeof setTimeout> | undefined
 
     const attempt = () => {
       if (!alive || !visible) return
-      requestVideoPoster(key, mediaItemUrl(item.id), 1, 480).then(
+      requestVideoPoster(plan.key, plan.src, plan.seekTo, plan.maxW).then(
         (probe) => {
           if (!alive) return
           setPoster(probe.dataUrl)

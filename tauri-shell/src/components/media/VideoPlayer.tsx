@@ -13,7 +13,6 @@ import {
   Minimize,
    Pause,
   PictureInPicture,
-  Pin,
   Play,
   Repeat,
   Rewind,
@@ -36,8 +35,7 @@ import { displayCurrentSeconds } from '../../lib/playerTime'
 import { fetchTgTools } from '../../api/tg'
 import { daemonBase } from '../../api/daemon'
 import { fetchActiveTranscodes, type ActiveTranscodeJob } from '../../api/transcode'
-import { setWindowAlwaysOnTop, windowAlwaysOnTop } from '../../api/tauri'
-import { isTauri } from '../../lib/env'
+// BUG-1121 / 第6点：置顶钉子上移标题栏，播放器不再持有 pin 状态/命令。
 // BUG-627：崩溃留痕 —— 播放期的换源 / 卡顿 / 提前 ended / 解码失败都要能在
 // `logs/shell-client.log` 里还原，否则「APP 播放时崩了」只能靠猜。
 import { trace } from '../../lib/appTrace'
@@ -1202,13 +1200,22 @@ function PlayerDebugOverlay({
   activeSrc,
   contentSpeedRef,
   startedRef,
+  visible,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>
   activeSrc: string
   contentSpeedRef: React.RefObject<number>
   /** BUG-834：主组件 `hasStartedRef`，用户是否已触发起播（准入判据之一）。 */
   startedRef: React.RefObject<boolean>
+  /** BUG-1112/L8：面板是否可见。常驻挂载、只切可见性，禁止条件渲染导致 effect 重挂风暴。 */
+  visible: boolean
 }) {
+  /**
+   * BUG-1112/L8：可见性以 ref 读，不进任何 effect 依赖数组。
+   * 这样快速连点调试开关不会重挂轮询 / setInterval / rVFC —— 只是一次 CSS 切换。
+   */
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
   const [tick, setTick] = useState(0)
   const [mode, setMode] = useState<string>('…')
   const [server, setServer] = useState<{
@@ -1238,6 +1245,32 @@ function PlayerDebugOverlay({
   const [jobTitles, setJobTitles] = useState<Record<number, string>>({})
   const activeSeenItems = useRef<Set<number>>(new Set())
 
+  /**
+   * BUG-1112/1128：JS heap 采样（Edge/Chromium 的 `performance.memory`）。
+   * 用户报「点调试非常卡然后 Out of Memory 崩溃」，但现有日志完全没有内存维度。
+   * 每秒随 tick 采一次：超阈值（used/limit ≥ 0.85）节流写 `memory.pressure` trace，
+   * 面板实时显示 used/limit，让 OOM 从「黑盒崩溃」变成「有曲线的可查事件」。
+   * 非 Chromium / 未开启精确内存时不采样，绝不猜数字。
+   */
+  const [heap, setHeap] = useState<{ usedMB: number; limitMB: number } | null>(null)
+  const memWarned = useRef(false)
+  const sampleMemory = useCallback(() => {
+    const perf = performance as Performance & {
+      memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number }
+    }
+    const m = perf.memory
+    if (!m || m.jsHeapSizeLimit <= 0) return
+    const usedMB = Math.round(m.usedJSHeapSize / 1048576)
+    const limitMB = Math.round(m.jsHeapSizeLimit / 1048576)
+    setHeap({ usedMB, limitMB })
+    if (usedMB / limitMB >= 0.85 && !memWarned.current) {
+      memWarned.current = true
+      trace('memory.pressure', { usedMB, limitMB, ratio: Number((usedMB / limitMB).toFixed(2)) })
+    } else if (usedMB / limitMB < 0.7) {
+      memWarned.current = false
+    }
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -1252,6 +1285,11 @@ function PlayerDebugOverlay({
       })
     const poll = async () => {
       if (cancelled) return
+      // BUG-1112/L8：隐藏时只低频复查可见性，不发请求、不推进退避次数。
+      if (!visibleRef.current) {
+        timer = window.setTimeout(() => void poll(), PROBE_IDLE_GATE.idleCheckMs)
+        return
+      }
       // 准入未通过：只按空闲间隔复查状态，不发请求、也不占请求数配额。
       if (!admitted()) {
         timer = window.setTimeout(() => void poll(), PROBE_IDLE_GATE.idleCheckMs)
@@ -1298,6 +1336,8 @@ function PlayerDebugOverlay({
     let cancelled = false
     // 每秒一拍：推进丢帧序列与供给速率，再重渲染。
     const id = window.setInterval(() => {
+      // BUG-1112/L8：隐藏时不读播放器指标、不采样 heap、不触发重渲染。
+      if (!visibleRef.current) return
       const v = videoRef.current
       if (v) {
         const now = performance.now()
@@ -1319,6 +1359,7 @@ function PlayerDebugOverlay({
         sp.lastEnd = end
         sp.lastAt = now
       }
+      sampleMemory()
       setTick((n) => n + 1)
     }, 1000)
     let probeTimer: ReturnType<typeof setTimeout> | undefined
@@ -1333,6 +1374,11 @@ function PlayerDebugOverlay({
       })
     const probe = async () => {
       if (cancelled) return
+      // BUG-1112/L8：隐藏时只低频复查，不发 probe 请求、不推进次数配额。
+      if (!visibleRef.current) {
+        probeTimer = window.setTimeout(() => void probe(), PROBE_IDLE_GATE.idleCheckMs)
+        return
+      }
       // BUG-834：未起播（video 未播放且用户未触发播放）时不发任何 probe 请求。
       if (!admitted()) {
         probeTimer = window.setTimeout(() => void probe(), PROBE_IDLE_GATE.idleCheckMs)
@@ -1365,7 +1411,7 @@ function PlayerDebugOverlay({
       if (probeTimer) window.clearTimeout(probeTimer)
       probeController?.abort()
     }
-  }, [activeSrc, videoRef, startedRef])
+  }, [activeSrc, videoRef, startedRef, sampleMemory])
 
   // rVFC 逐帧采样：保留最近 120 帧（≈2 s @60fps），供 fps 与帧间隔分位使用。
   useEffect(() => {
@@ -1381,9 +1427,12 @@ function PlayerDebugOverlay({
     let stopped = false
     const onFrame = (now: number) => {
       if (stopped) return
-      const s = frameStamps.current
-      s.push(now)
-      if (s.length > 120) s.splice(0, s.length - 120)
+      // BUG-1112/L8：隐藏时保持回调链但不再记录帧样本（零数组分配）。
+      if (visibleRef.current) {
+        const s = frameStamps.current
+        s.push(now)
+        if (s.length > 120) s.splice(0, s.length - 120)
+      }
       handle = el.requestVideoFrameCallback?.(onFrame) ?? 0
     }
     handle = el.requestVideoFrameCallback(onFrame)
@@ -1446,7 +1495,11 @@ function PlayerDebugOverlay({
   return (
     <div
       data-testid="player-debug-overlay"
-      className="pointer-events-none absolute left-2 top-2 z-50 w-[300px] rounded-md border border-white/15 bg-black/80 px-3 py-2 text-[11px] leading-5 shadow-xl backdrop-blur-sm"
+      className={cn(
+        'pointer-events-none absolute left-2 top-2 z-50 w-[300px] rounded-md border border-white/15 bg-black/80 px-3 py-2 text-[11px] leading-5 shadow-xl',
+        // BUG-1112/L8：去掉 backdrop-blur（视频上方逐帧采样模糊=合成负担）；隐藏用 display:none。
+        !visible && 'hidden',
+      )}
     >
       <div className="mb-1 flex items-center justify-between border-b border-white/10 pb-1">
         <span className="font-semibold text-white/80">播放调试 (D)</span>
@@ -1462,6 +1515,8 @@ function PlayerDebugOverlay({
       {row('播放速率', `${((rate * contentSpeed) as number).toFixed(2)}× (元素 ${rate}× 内容 ${contentSpeed}×)`)}
       {row('网络态', nsLabel)}
       {row('流模式', mode)}
+      {/* BUG-1112/1128：JS heap（OOM 可查）。无 performance.memory 时不显示，不编数字。 */}
+      {heap && row('内存 heap', `${heap.usedMB} / ${heap.limitMB} MB`)}
       {/* BUG-820：转码活动 —— 「正在转哪个 / 几路 / 烤制还是实时」的唯一观测面。 */}
       <div className="mt-1 border-t border-white/10 pt-1" data-testid="debug-active-jobs">
         <div className="text-white/55">转码活动（{activeJobs.length} 路）</div>
@@ -1911,7 +1966,17 @@ export function VideoPlayer({
     } catch {
       q = { path: activeSrc.slice(0, 120) }
     }
-    trace('video.src', { item: src, ...q })
+    // BUG-1128（P4/P5 可回溯）：换源时记下旧元素此刻是否仍在播放 + readyState。
+    // 「跳下一段后上一段后台仍响」与「快切崩溃」都能从相邻两条 src 事件的
+    // paused/readyState 判出切换时序，避免再次「只有现象、无日志」。
+    const v = videoRef.current
+    trace('video.src', {
+      item: src,
+      ...q,
+      paused: v ? v.paused : null,
+      ended: v ? v.ended : null,
+      readyState: v ? v.readyState : null,
+    })
   }, [activeSrc, src])
   /** Rate-transcoded streams use a compressed media timeline; scale back to source-content seconds. */
   const activeContentSpeedRef = useRef(initialFrc ? playbackRate : 1)
@@ -1944,42 +2009,34 @@ export function VideoPlayer({
    * 后端判不可直投的原文件被浏览器拒绝；null = 沿用既有解码健康判据。
    */
   const [haltReason, setHaltReason] = useState<'stream-unavailable' | 'copy-required' | null>(null)
-  /** 播放调试叠层开关：D 键 / 右键切换（YouTube Stats-for-Nerds 式），见 PlayerDebugOverlay */
+  /** 播放调试叠层开关：D 键 / 右键 / 按钮切换（YouTube Stats-for-Nerds 式），见 PlayerDebugOverlay */
   const [debug, setDebug] = useState(false)
-  /** BUG-1113：主窗置顶（钉子）。状态只认壳命令回读，浏览器调试态只留本地可观测状态。 */
-  const [windowPinned, setWindowPinned] = useState(false)
-  const [pinHint, setPinHint] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!isTauri()) return
-    void windowAlwaysOnTop()
-      .then(setWindowPinned)
-      .catch(() => setPinHint(t('player.pinDesktopOnly')))
-  }, [t])
-
-  const toggleWindowPin = () => {
-    if (!isTauri()) {
-      if (import.meta.env.DEV) {
-        const next = !windowPinned
-        setWindowPinned(next)
-        ;(window as unknown as Record<string, unknown>).__debugWindowPin = next
-        return
-      }
-      setPinHint(t('player.pinDesktopOnly'))
-      return
-    }
-    const next = !windowPinned
-    void setWindowAlwaysOnTop(next)
-      .then((actual) => {
-        setWindowPinned(actual)
-        setPinHint(null)
-        trace('window.pin', { onTop: actual })
+  /** BUG-1112/L8：debug 的镜像 ref——快速连点（22ms 内 8 次）时读同步值，避免闭包读到旧 debug。 */
+  const debugRef = useRef(false)
+  /**
+   * BUG-1112/1128：调试开关**所有入口统一走这里**，每次动作写 trace。
+   * 旧实现三处直接 `setDebug(!d)`，日志里完全没有「用户何时点了调试」——
+   * 用户报「点调试就卡死崩溃」时无从判断是「打开瞬间」还是「打开后 N 秒」。
+   * source 区分入口，便于判是不是某个特定入口（右键/D键/按钮）触发。
+   * L8 修正：trace 从 setDebug updater 内移到事件处理器（渲染期副作用在 StrictMode 下
+   * 会被双调用，日志里出现同一毫秒两条重复 debug.toggle 即此因）。
+   */
+  const toggleDebug = useCallback(
+    (source: 'key-d' | 'context-menu' | 'button') => {
+      const next = !debugRef.current
+      debugRef.current = next
+      setDebug(next)
+      trace('debug.toggle', {
+        source,
+        open: next,
+        item: activeSrc,
+        paused: videoRef.current ? videoRef.current.paused : null,
+        readyState: videoRef.current ? videoRef.current.readyState : null,
       })
-      .catch((e) => {
-        setPinHint(t('player.pinFailed'))
-        trace('window.pin.failed', { error: String(e) })
-      })
-  }
+    },
+    [activeSrc],
+  )
+  // BUG-1121 / 第6点：主窗置顶（钉子）已上移至窗口标题栏 TitleBar，播放器不再持有该状态。
 
   /**
    * BUG-657A 多段跳过（由不播区间逆算可播区间）。
@@ -2500,6 +2557,16 @@ export function VideoPlayer({
        *
        * PiP 同理：假卸载时不该去退出用户正在用的画中画。
        */
+      // BUG-1128（P4/P5 可回溯）：真卸载才释放；isConnected=true 的 StrictMode
+      // 假卸载跳过。记一条事件，下次「后台残留播放」能直接从日志判出是
+      // 「没走到清理」还是「判定为假卸载而跳过」。
+      trace('video.unmount-cleanup', {
+        item: src,
+        isConnected: v.isConnected,
+        released: !v.isConnected,
+        wasPlaying: !v.paused && !v.ended,
+        inPiP: document.pictureInPictureElement === v,
+      })
       if (v.isConnected) return
       if (document.pictureInPictureElement === v) {
         void document.exitPictureInPicture().catch(() => {})
@@ -3242,13 +3309,13 @@ export function VideoPlayer({
           break
         case 'd':
           e.preventDefault()
-          setDebug((d) => !d)
+          toggleDebug('key-d')
           break
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [flashCenter, togglePlay, skip, changeVolume, effectiveVolume, toggleMute, toggleFullscreen, togglePiP])
+  }, [flashCenter, togglePlay, skip, changeVolume, effectiveVolume, toggleMute, toggleFullscreen, togglePiP, toggleDebug])
 
   return (
     <div
@@ -3370,7 +3437,7 @@ export function VideoPlayer({
                   onDoubleClick: () => void toggleFullscreen(),
                   onContextMenu: (e: React.MouseEvent) => {
                     e.preventDefault()
-                    setDebug((d) => !d)
+                    toggleDebug('context-menu')
                   },
                 }
               : {})}
@@ -3378,14 +3445,14 @@ export function VideoPlayer({
         )
       })}
 
-      {debug && (
-        <PlayerDebugOverlay
-          videoRef={videoRef}
-          activeSrc={activeSrc}
-          contentSpeedRef={activeContentSpeedRef}
-          startedRef={hasStartedRef}
-        />
-      )}
+      {/* BUG-1112/L8：常驻挂载，只切 visible；条件渲染会让 20 次连点重挂 4 个 effect 而卡死。 */}
+      <PlayerDebugOverlay
+        videoRef={videoRef}
+        activeSrc={activeSrc}
+        contentSpeedRef={activeContentSpeedRef}
+        startedRef={hasStartedRef}
+        visible={debug}
+      />
 
       {/*
         BUG-490：右上角的 ⌄ 常驻开关**已删除**（连同 `manualChrome` 三态）。
@@ -3982,26 +4049,8 @@ export function VideoPlayer({
                 <PictureInPicture className="h-5 w-5" />
               </button>
 
-              {/* BUG-1113：窗口置顶钉子。与播放器同生命周期，不新增导航位。 */}
-              <button
-                type="button"
-                title={pinHint ?? (windowPinned ? t('player.unpin') : t('player.pin'))}
-                aria-label={windowPinned ? t('player.unpin') : t('player.pin')}
-                aria-pressed={windowPinned}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  toggleWindowPin()
-                  pokeControls()
-                }}
-                className={cn(
-                  'flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15',
-                  windowPinned && 'bg-accent/25 text-accent',
-                )}
-                data-testid="player-pin"
-                data-active={windowPinned ? '1' : '0'}
-              >
-                <Pin className="h-5 w-5" />
-              </button>
+              {/* BUG-1121 / 第6点：置顶钉子已上移至窗口标题栏（TitleBar，全局常驻），
+                  播放器控制条不再放第二颗同一状态的钉子（避免两处控制同一属性）。 */}
 
               {/* BUG-820：调试面板可见入口 —— 此前只有 D 键 / 右键（不可发现），
                   用户反复要求「入口开关」。同一开关状态（debug），与 D 键等效。 */}
@@ -4012,7 +4061,7 @@ export function VideoPlayer({
                 aria-pressed={debug}
                 onClick={(e) => {
                   e.stopPropagation()
-                  setDebug((d) => !d)
+                  toggleDebug('button')
                   pokeControls()
                 }}
                 className={cn(

@@ -102,21 +102,10 @@ const DownloadIcon = (
   </svg>
 )
 
-const TgIcon = (
-  <svg className="h-4.5 w-4.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
-  </svg>
-)
-
 /** 格式转换插件图标（BUG-754）：双向箭头，表达「换成另一种格式」，与采集/共享区分。 */
 const TranscodeIcon = (
   <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
     <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
-  </svg>
-)
-
-const ShareIcon = (  <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-    <path strokeLinecap="round" strokeLinejoin="round" d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1" />
   </svg>
 )
 
@@ -167,8 +156,11 @@ const DL_KEY: Record<Exclude<DlFilter, 'all'>, string> = {
 
 export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNav = [] }: Props) {
   const { t } = useTranslation()
-  const [filesOpen, setFilesOpen] = useState(true)
+  // 九点反馈第4点（2026-11-20）：文件树默认收缩，展开会推挤下方内容。
+  const [filesOpen, setFilesOpen] = useState(false)
   const [dlOpen, setDlOpen] = useState(true)
+  // 九点反馈第4点：插件升为可展开主 Navi（原 GroupLabel 不可开合）。
+  const [pluginsOpen, setPluginsOpen] = useState(true)
   // BUG-994（用户 2026-11-14）：媒体库一级项补 chevron，与文件树 / 下载树同款开合原语。
   // 旧裁定 BUG-882「单子项不值得一个开合状态」被本次用户诉求覆盖（见下方注释）。
   const [seriesOpen, setSeriesOpen] = useState(true)
@@ -197,7 +189,7 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
     // 即最具体的那条激活项，避免把视图滚回树顶而把真正选中的子项留在视口外。
     const activeRows = navEl.querySelectorAll<HTMLElement>('[class*="bg-accent/15"]')
     activeRows.item(activeRows.length - 1)?.scrollIntoView({ block: 'nearest' })
-  }, [view, fmode, dlFilter, nav.smode, collapsed, filesOpen, dlOpen, seriesOpen])
+  }, [view, fmode, dlFilter, nav.smode, collapsed, filesOpen, dlOpen, seriesOpen, pluginsOpen])
 
   /**
    * 父子排他选中（BUG-306 / D19-⑤）。
@@ -223,10 +215,6 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
       'flex w-full items-center gap-2 rounded-md py-1.5 pl-9 pr-2.5 text-[13px] transition-colors',
       active ? 'bg-accent/15 text-accent' : 'text-fg-soft hover:bg-surface-2 hover:text-fg-mid',
     )
-
-  const GroupLabel = ({ children }: { children: string }) => (
-    <p className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-muted">{children}</p>
-  )
 
   /**
    * 一级行的计数徽标（BUG-999 口径）：**只要真源存在就渲染，含 0**。
@@ -540,72 +528,78 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
         )}
 
         {/*
-         * 插件分组（2026-11-03 用户裁定，BUG-755）：组名「插件」，组内 Telegram（采集）
-         * + 格式转换（转码）。
-         *
-         * **分组必须常显**：此前整组挂在 `tgService.known` 条件里，等于「插件」这个
-         * 类别是否存在由**某一个插件**是否装好决定 —— TG 未就绪时整组消失，新插件
-         * 也跟着消失。现在只有 Telegram 这一项受它自身的 known 门控（未装就不显示它，
-         * 这是该插件的事实），格式转换常显。
+         * 插件主 Navi（2026-11-20 九点反馈第4点）：原「插件」只是不可开合的 GroupLabel，
+         * 现升为可展开/收缩的一级父行，Telegram / 格式转换 / 注册表插件降为子项。
+         * 保留「分组必须常显」（BUG-755）：父行恒在，不受任何单个插件 known 影响；
+         * 只有 Telegram 子项仍受自身 known 门控（未装就不显示它，是该插件的事实）。
          */}
-        <GroupLabel>{t('nav.group.plugins')}</GroupLabel>
-        {tgService.known && (
-          <button
-            onClick={() => onNavigate('tg')}
-            title={t('nav.tg')}
-            data-testid="nav-tg"
-            className={cn(rowCls(view === 'tg'), 'gap-2.5', collapsed && 'justify-center px-0')}
-          >
-            <span className="shrink-0">{TgIcon}</span>
-            {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.tg')}</span>}
-          </button>
-        )}
-        <button
-          onClick={() => onNavigate('transcode')}
-          title={t('nav.transcode')}
-          data-testid="nav-transcode"
-          className={cn(rowCls(view === 'transcode'), 'gap-2.5', collapsed && 'justify-center px-0')}
-        >
-          <span className="shrink-0">{TranscodeIcon}</span>
-          {!collapsed && (
-            <span className="min-w-0 flex-1 truncate text-left">{t('nav.transcode')}</span>
-          )}
-        </button>
-
-        {/*
-         * 注册表驱动的插件页（BUG-848 §3.4）：`enabled && ui` 的插件各得一个一级项，
-         * 视图 id = `plugin:<id>`，页面由宿主 `PluginPage` 按声明式模板渲染。
-         *
-         * **这里不许出现插件名**：新增插件的验收指标是「前端 `git diff --stat` = 0」，
-         * 一旦为某个插件补一条分支，那条指标就永久失效（BUG-604 同型任务丢失的起点）。
-         * 图标与标签都来自数据（图标为通用「插件」态，避免为每个插件造一个 svg）。
-         */}
-        {pluginNav.map((p) => {
-          const viewId = pluginViewOf(p.id)
-          return (
+        <div>
+          <div className="flex items-center">
             <button
-              key={p.id}
-              onClick={() => onNavigate(viewId)}
-              title={p.label}
-              data-testid={`nav-plugin-${p.id}`}
-              className={cn(rowCls(view === viewId), 'gap-2.5', collapsed && 'justify-center px-0')}
+              type="button"
+              onClick={() => setPluginsOpen((o) => !o)}
+              title={t('nav.group.plugins')}
+              aria-expanded={pluginsOpen}
+              data-testid="nav-plugins"
+              className={cn(rowCls(false), 'min-w-0 flex-1 gap-2.5', collapsed && 'justify-center px-0')}
             >
               <span className="shrink-0">{TranscodeIcon}</span>
-              {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{p.label}</span>}
+              {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.group.plugins')}</span>}
             </button>
-          )
-        })}
+            {!collapsed && (
+              <button
+                onClick={() => setPluginsOpen((o) => !o)}
+                title={t('sidebar.toggleCategories')}
+                aria-label={t('sidebar.toggleCategories')}
+                aria-expanded={pluginsOpen}
+                data-testid="plugins-chevron"
+                className="ml-1.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-current opacity-60 transition-all duration-200 hover:opacity-100"
+              >
+                <span className={cn('transition-transform duration-200', pluginsOpen && 'rotate-90')}>{ChevronIcon}</span>
+              </button>
+            )}
+          </div>
+          {pluginsOpen && !collapsed && (
+            <div className="mt-0.5 space-y-0.5">
+              {tgService.known && (
+                <button
+                  onClick={() => onNavigate('tg')}
+                  title={t('nav.tg')}
+                  data-testid="nav-tg"
+                  className={childCls(view === 'tg')}
+                >
+                  <span className="min-w-0 flex-1 truncate text-left">{t('nav.tg')}</span>
+                </button>
+              )}
+              <button
+                onClick={() => onNavigate('transcode')}
+                title={t('nav.transcode')}
+                data-testid="nav-transcode"
+                className={childCls(view === 'transcode')}
+              >
+                <span className="min-w-0 flex-1 truncate text-left">{t('nav.transcode')}</span>
+              </button>
+              {/* 注册表插件子项：数据驱动，禁止逐插件分支（BUG-848/604）。 */}
+              {pluginNav.map((p) => {
+                const viewId = pluginViewOf(p.id)
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => onNavigate(viewId)}
+                    title={p.label}
+                    data-testid={`nav-plugin-${p.id}`}
+                    className={childCls(view === viewId)}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-left">{p.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
 
-        <GroupLabel>{t('nav.group.external')}</GroupLabel>
-        <button
-          onClick={() => onNavigate('share')}
-          title={t('nav.share')}
-          data-testid="nav-share"
-          className={cn(rowCls(view === 'share'), 'gap-2.5', collapsed && 'justify-center px-0')}
-        >
-          <span className="shrink-0">{ShareIcon}</span>
-          {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.share')}</span>}
-        </button>
+        {/* 九点反馈第4点：共享已从 Navi 移除，全部功能在「设置 → 共享」区块
+            （SettingsPanel 的 share tab + ShareSettings，另有「打开共享设置」跳共享域）。 */}
 
       </nav>
 

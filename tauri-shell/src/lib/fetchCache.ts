@@ -96,6 +96,11 @@ export const cacheKey = {
   mediaListPrefix: () => 'media:list:',
   /** 剧集列表（按标签筛选时是不同的 key：筛过的与全量不是同一份数据） */
   seriesList: (tagId: number | null) => `series:list:${tagId ?? 'all'}`,
+  /**
+   * 剧集目录唯一真源键的前缀。写入后一次作废全量/任意标签筛选的目录缓存，
+   * 防止「入库弹窗看到新剧、媒体库某个标签筛选还停在旧值」这种同库不同视图。
+   */
+  seriesListPrefix: () => 'series:list:',
   /** 剧集详情（含分集列表） */
   seriesDetail: (id: number) => `series:detail:${id}`,
   /**

@@ -678,6 +678,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       const startNo = (target.episodeCount ?? 0) + 1
 
       // 串行重归：同段落同一集时先到者为主源，顺序必须确定。
+      // BUG-1127：每个 moveItemToSlot 自带 reqId + trace；这里只按稳定 code 收敛文案。
       for (let i = 0; i < itemIds.length; i += 1) {
         await moveItemToSlot(itemIds[i], targetSeriesId, startNo + i, 1)
       }
@@ -686,7 +687,15 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       setReingestSeries(null)
       onIngested?.(0)
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e))
+      // BUG-1127：后端对「孤儿条目（已入库但无分集槽位）」返回 409 +
+      // code=item-not-in-any-episode。原始技术串（`API misuse`/状态码）不直出，
+      // 换成用户可操作的中文提示；其余错误保留原 message（已含端点，可调试）。
+      const err = e as Error & { code?: string }
+      if (err?.code === 'item-not-in-any-episode') {
+        setNotice(t('tg.filterReingestOrphan'))
+      } else {
+        setNotice(e instanceof Error ? e.message : String(e))
+      }
     } finally {
       setReingesting(false)
     }

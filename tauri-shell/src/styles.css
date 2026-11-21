@@ -123,6 +123,16 @@ body {
   color: var(--fg);
 }
 
+/* BUG-1121 / 第6点：置顶激活态（钉子常驻标题栏） */
+.titlebar-btn-active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.titlebar-btn-active:hover {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
+
 .titlebar-btn-close:hover {
   background: #e81123;
   color: #ffffff;

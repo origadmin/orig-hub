@@ -1009,7 +1009,7 @@ export function installPluginFromUrl(
 export interface PluginTemplate {
   id: string
   title?: string
-  layout: 'table' | 'detail' | 'form' | 'dashboard'
+  layout: 'table' | 'detail' | 'form' | 'dashboard' | 'card'
   dataSource?: { path: string; pagination?: boolean }
   columns?: PluginTemplateColumn[]
   actions?: PluginTemplateAction[]
@@ -1477,11 +1477,14 @@ function busConnect(bus: EventBus) {
           }
         }
       }
-      // BUG-1077：转码完成挂源后，先作废剧集详情的会话缓存再分发。
-      // 与 config 同样的顺序纪律：订阅者若在回调里读详情，此刻必须拿到新源。
-      // 用前缀一次性作废所有剧集详情（记不住此刻打开的是哪一部，同 mediaList 口径）。
+      // 写事件先作废会话缓存再分发（与 config 同样的顺序纪律）：
+      // - 剧集详情：订阅者回调里立刻读详情，此刻必须拿到新源；
+      // - 剧集目录：入库弹窗 / 剧集墙 / 侧栏计数共用这一份目录，
+      //   不清就会出现「媒体库已有新剧，入库弹窗还停在写前」这种同库不同视图。
+      // 用前缀一次性作废（记不住此刻哪些筛选/哪一部在缓存里，同 mediaList 口径）。
       if (name === 'media-changed') {
         invalidateCache(cacheKey.seriesDetailPrefix())
+        invalidateCache(cacheKey.seriesListPrefix())
       }
       for (const l of bus.listeners.values()) l.onEvent({ event: name, data })
     })
@@ -1503,6 +1506,29 @@ function busTearDown(bus: EventBus) {
   bus.es?.close()
   bus.es = null
   eventBus = null
+}
+
+/**
+ * BUG-1123：前端**自身写路径**成功后主动广播 `media-changed`。
+ *
+ * SSE 侧收到该事件会先作废 `series:detail:*` 再分发（`busConnect`）；但前端
+ * 收藏 / 改名走的是本地 `patchSeries`，不会经过 daemon 的 SSE 生产者 ⇒ 在这之前
+ * 详情页订阅者永远收不到通知，先开详情再改会一直显示写前值。
+ *
+ * 调用纪律：先 `invalidateCache()`（清掉含列表在内的全部会话缓存），再调本函数；
+ * 顺序与 SSE 侧的「先失效后分发」一致，否则订阅者回调里读到的是旧值。
+ */
+export function notifyMediaChanged(): void {
+  if (!eventBus) return
+  // media-changed 的后端载荷就是任意 JSON（`SseEvent::MediaChanged(Value)`）。
+  const data = {} as DownloadEventPayload
+  for (const l of eventBus.listeners.values()) {
+    try {
+      l.onEvent({ event: 'media-changed', data })
+    } catch {
+      // 单个订阅者抛错不影响事件总线与其它订阅者
+    }
+  }
 }
 
 export function subscribeEvents(

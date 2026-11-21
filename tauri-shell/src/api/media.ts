@@ -6,7 +6,8 @@
  * 端点注册权已从 orig-tg 迁到 daemon：TG 插件停机不再影响资料库。
  */
 
-import { daemonBase } from './daemon'
+import { daemonBase, notifyMediaChanged } from './daemon'
+import { invalidateCache } from '../lib/fetchCache'
 import type { GroupManifest } from '../types'
 
 /** 媒体库基址：与 daemon 同端口，每次现算 —— daemon 端口由真源下发，
@@ -815,13 +816,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // 覆盖掉，界面上只剩「原因：404 Not Found」——说不出是哪条路由、哪个端口，
     // 正是用户 2026-10-28 报的「针对错误如何调试仍然一头雾水」。
     let detail = ''
+    let apiCode: string | undefined
     try {
-      const body = (await res.json()) as { error?: string }
+      const body = (await res.json()) as { error?: string; code?: string }
       if (body?.error) detail = `: ${body.error}`
+      // BUG-1128：后端 4xx 带稳定 code，附到 Error 上供 trace / toast 检索。
+      if (body?.code) apiCode = body.code
     } catch {
       /* 非 JSON 体：只保留状态行 */
     }
-    throw new Error(`${res.status} ${res.statusText}${detail} [${method} ${url}]`)
+    const err = new Error(`${res.status} ${res.statusText}${detail} [${method} ${url}]`) as Error & {
+      code?: string
+      status?: number
+    }
+    err.code = apiCode
+    err.status = res.status
+    throw err
   }
   return (await res.json()) as T
 }
@@ -1527,7 +1537,14 @@ export async function createSeries(body: {
   kind?: SeriesKind
   year?: number
 }): Promise<{ id: number }> {
-  return request('/api/media/series', { method: 'POST', body: JSON.stringify(body) })
+  const res = await request<{ id: number }>('/api/media/series', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+  // 剧集目录是唯一真源：新建后必须让入库弹窗/剧集墙/侧栏计数同时失效，
+  // 否则只有当前视图刷新，别处仍停在写前目录（2026-11-21 用户裁定）。
+  invalidateCache()
+  return res
 }
 
 export async function patchSeries(
@@ -1564,18 +1581,32 @@ export async function patchSeries(
     favorite?: boolean
   },
 ): Promise<{ ok: boolean }> {
-  return request(`/api/media/series/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+  const res = await request<{ ok: boolean }>(`/api/media/series/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+  // BUG-1123：写成功后统一失效 + 广播。放在 `patchSeries` 这个唯一出口，
+  // 而不是各调用点各自回填：收藏（SeriesCard）与 TG 改名（TgPanel）此前
+  // 只回填列表，详情缓存 `series:detail:<id>` 不失效、也不发 media-changed，
+  // 先开详情再改就一直显示写前值。顺序：先失效、后广播（同 SSE 侧纪律）。
+  invalidateCache()
+  notifyMediaChanged()
+  return res
 }
 
 export async function deleteSeries(id: number): Promise<{ ok: boolean }> {
-  return request(`/api/media/series/${id}`, { method: 'DELETE' })
+  const res = await request<{ ok: boolean }>(`/api/media/series/${id}`, { method: 'DELETE' })
+  invalidateCache()
+  return res
 }
 
 export async function setSeriesTags(id: number, tagIds: number[]): Promise<{ ok: boolean }> {
-  return request(`/api/media/series/${id}/tags`, {
+  const res = await request<{ ok: boolean }>(`/api/media/series/${id}/tags`, {
     method: 'PUT',
     body: JSON.stringify({ tagIds }),
   })
+  invalidateCache()
+  return res
 }
 
 /**
@@ -1617,10 +1648,12 @@ export async function appendEpisodes(
  *  - 只有「同一条目（item_id）已在目标同季」才进 `skipped`，且**必须**呈现给用户。
  */
 export async function mergeSeries(seriesId: number, sourceId: number): Promise<MergeResult> {
-  return request(`/api/media/series/${seriesId}/merge`, {
+  const res = await request<MergeResult>(`/api/media/series/${seriesId}/merge`, {
     method: 'POST',
     body: JSON.stringify({ sourceId }),
   })
+  invalidateCache()
+  return res
 }
 
 /**
@@ -1640,10 +1673,12 @@ export async function mergeSeriesMulti(
   targetId: number,
   sourceIds: number[],
 ): Promise<MergeResult> {
-  return request(`/api/media/series/${targetId}/merge`, {
+  const res = await request<MergeResult>(`/api/media/series/${targetId}/merge`, {
     method: 'POST',
     body: JSON.stringify({ sourceIds }),
   })
+  invalidateCache()
+  return res
 }
 
 /**
@@ -1837,20 +1872,42 @@ export interface MoveItemToSlotResult {
   becameSecondary: boolean
   removedSourceEpisodes: number
 }
-export function moveItemToSlot(
+/** BUG-1128：重归请求的可检索 id（同会话内单调），与后端日志的 item/target 一起构成一条可追链。 */
+let moveSlotSeq = 0
+
+export async function moveItemToSlot(
   itemId: number,
   targetSeriesId: number,
   targetEpisodeNo: number,
   targetSeason = 1,
 ): Promise<MoveItemToSlotResult> {
-  return request(`/api/media/item/${itemId}/move-to-slot`, {
-    method: 'POST',
-    body: JSON.stringify({
-      targetSeriesId,
-      targetSeason,
-      targetEpisodeNo,
-    }),
-  })
+  const reqId = `mvslot-${Date.now().toString(36)}-${++moveSlotSeq}`
+  // 延迟 import 避免 appTrace 与 api 层形成加载环；trace 失败绝不阻断主流程。
+  const emit = async (ev: string, data: Record<string, unknown>) => {
+    try {
+      const { trace } = await import('../lib/appTrace')
+      trace(ev, { reqId, itemId, targetSeriesId, targetEpisodeNo, targetSeason, ...data })
+    } catch {
+      /* 诊断设施不可反过来打断重归 */
+    }
+  }
+  await emit('move-slot.request', {})
+  try {
+    const rep = await request<MoveItemToSlotResult>(`/api/media/item/${itemId}/move-to-slot`, {
+      method: 'POST',
+      body: JSON.stringify({
+        targetSeriesId,
+        targetSeason,
+        targetEpisodeNo,
+      }),
+    })
+    await emit('move-slot.ok', { targetEpisodeId: rep.targetEpisodeId })
+    return rep
+  } catch (e) {
+    const err = e as Error & { code?: string; status?: number }
+    await emit('move-slot.fail', { status: err.status ?? null, code: err.code ?? null, message: err.message })
+    throw e
+  }
 }
 
 /**

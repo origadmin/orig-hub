@@ -104,7 +104,12 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
         /* 有筛选（哪怕没有搜索词）就必须有清除入口，BUG-1028。 */
         showClear={chips.length > 0}
         clearLabel={t('media.clearFilter')}
-        placeholder={t('media.search')}
+        /*
+         * BUG-1129：placeholder 只提示「这里还没内容」。点击标签筛选后 chip 已显示，
+         * 若仍留「搜索标题…」会与 chip 叠成「有五个姐姐的我搜索标题…」，且让人误判
+         * 输入框处于「未输入」态。故只要有搜索词或任一筛选生效就隐藏 placeholder。
+         */
+        placeholder={filterViewSearchQuery.trim() || chips.length > 0 ? '' : t('media.search')}
         ariaLabel={t('media.search')}
         testid="media-search-input"
         clearTestid="files-global-search-clear"

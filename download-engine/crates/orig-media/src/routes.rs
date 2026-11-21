@@ -4254,6 +4254,43 @@ impl IngestCtx {
                     self.series_blocked = true;
                     return None;
                 }
+                // BUG-1121（2026-11-20）：同一内容被多个频道各自入库时，`key` 含 chat_id
+                // ⇒ 每频道各建一条同名剧实体（实测"沉默的羔羊" X4）。按规范化剧名反查
+                // 已有自动剧并复用，阻止再建第 N 条；手工剧（source_key NULL）与显式归档键
+                // 分支（上方 filing）都不受影响，"允许同名不同内容"由用户手工剧承载。
+                // 查重键用 `norm`（去集号、身份语义），不用展示 title。
+                let norm_key = if norm.trim().is_empty() { title.trim() } else { norm.trim() };
+                if !norm_key.is_empty() {
+                    match st.store.find_series_by_canonical_title(norm_key).await {
+                        Ok(Some(existing)) => {
+                            // BUG-475：命中剧若被用户显式删过，不得借查重复活。
+                            if let Ok(Some(Some(filing))) = st.store.series_filing_key(existing).await {
+                                if st.store.is_series_removed(&filing).await.unwrap_or(false) {
+                                    st.push_log(&format!(
+                                        "cache task {}: canonical-title match {existing} ({norm_key}) \
+                                         was explicitly removed; skip auto-rebuild (BUG-1121/BUG-475)",
+                                        self.task_id
+                                    ));
+                                    self.series_blocked = true;
+                                    return None;
+                                }
+                            }
+                            st.push_log(&format!(
+                                "cache task {}: cross-channel dedup reused series {existing} \
+                                 for canonical title {norm_key:?} (BUG-1121)",
+                                self.task_id
+                            ));
+                            self.series = Some(existing);
+                            self.series_fresh = false;
+                            return Some(existing);
+                        }
+                        Ok(None) => {}
+                        Err(e) => st.push_log(&format!(
+                            "cache task {}: canonical-title dedup lookup failed: {e} (BUG-1121)",
+                            self.task_id
+                        )),
+                    }
+                }
                 // kind 恒为 `series`：剧集是任意内容的编排容器（含图片浏览位）。
                 match st
                     .store
@@ -5526,6 +5563,10 @@ pub async fn ensure_authorized(st: &AppState) -> Result<(), ApiError> {
 pub struct ApiError {
     status: StatusCode,
     message: String,
+    /// BUG-1128：稳定机器可读错误码。业务前置条件失败（4xx）必须带它，
+    /// 前端据此在 toast 显示可检索 code + trace id；None 时响应体不输出该字段，
+    /// 既有全部 `ApiError::new` 构造点零影响。
+    code: Option<String>,
 }
 
 impl ApiError {
@@ -5533,6 +5574,17 @@ impl ApiError {
         Self {
             status,
             message: message.to_string(),
+            code: None,
+        }
+    }
+
+    /// BUG-1127/1128：用户可修正的业务错误（4xx）带稳定 code。
+    /// code 只放英文短标识（如 `item-not-in-any-episode`），不放 DB 内部文案。
+    pub(crate) fn with_code(status: StatusCode, code: &str, message: &str) -> Self {
+        Self {
+            status,
+            message: message.to_string(),
+            code: Some(code.to_string()),
         }
     }
 
@@ -5572,7 +5624,13 @@ impl From<ClientError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(json!({"error": self.message}))).into_response()
+        // BUG-1128：有稳定 code 时一并输出，供前端 toast 显示可检索标识。
+        // 无 code 的既有错误保持 `{"error": ...}` 形状，100+ 调用方零影响。
+        let body = match self.code {
+            Some(code) => json!({"error": self.message, "code": code}),
+            None => json!({"error": self.message}),
+        };
+        (self.status, Json(body)).into_response()
     }
 }
 
@@ -12902,16 +12960,56 @@ pub async fn move_item_to_slot_handler(
     Path(item_id): Path<i64>,
     Json(body): Json<MoveItemToSlotReq>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let target_season = body.target_season.unwrap_or(1);
     let rep = st
         .store
         .move_item_to_slot(
             item_id,
             body.target_series_id,
-            body.target_season.unwrap_or(1),
+            target_season,
             body.target_episode_no,
         )
         .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        .map_err(|e| {
+            // BUG-1127：「条目不在任何分集槽位」是**业务前置条件失败**（散片/孤儿条目
+            // 从无归属，UI 误把它当成可改槽位的已归属条目），不是服务端故障。
+            // 旧实现一律 500 + 把 DB 内部文案 `API misuse: ...` 直接外抛，且零日志。
+            // 现在：409 + 稳定 code + 用户可读中文，并落 daemon 日志（BUG-1128）。
+            let is_orphan = matches!(&e, libsql::Error::Misuse(m) if m.contains("item not in any episode"));
+            if is_orphan {
+                let msg = format!(
+                    "item {item_id} 尚未归入任何剧集分集，不能改槽位；请先用入库把它加入剧集"
+                );
+                st.push_log(&format!(
+                    "[move-to-slot] 409 item-not-in-any-episode item={item_id} \
+                     targetSeries={} season={target_season} ep={}",
+                    body.target_series_id, body.target_episode_no
+                ));
+                return ApiError::with_code(
+                    StatusCode::CONFLICT,
+                    "item-not-in-any-episode",
+                    &msg,
+                );
+            }
+            match e {
+                libsql::Error::Misuse(m) => {
+                    st.push_log(&format!(
+                        "[move-to-slot] 409 misuse item={item_id}: {m}"
+                    ));
+                    ApiError::with_code(StatusCode::CONFLICT, "move-slot-conflict", &m)
+                }
+                other => {
+                    st.push_log(&format!(
+                        "[move-to-slot] 500 item={item_id}: {other}"
+                    ));
+                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &other.to_string())
+                }
+            }
+        })?;
+    st.push_log(&format!(
+        "[move-to-slot] 200 item={item_id} targetSeries={} season={target_season} ep={}",
+        body.target_series_id, body.target_episode_no
+    ));
     Ok(Json(json!(rep)))
 }
 

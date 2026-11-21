@@ -466,8 +466,8 @@ fn sanitize(name: &str) -> PathBuf {
 
 // ---- 声明式前端模板（BUG-848 §3.3）----
 
-/// 模板里允许出现的四个内置布局（§3.3「四个内置布局渲染器」）。
-pub const UI_LAYOUTS: [&str; 4] = ["table", "detail", "form", "dashboard"];
+/// 模板允许的内置布局（§3.3「四个内置布局渲染器」+ 2026-11-20 第1点新增视频展览卡片）。
+pub const UI_LAYOUTS: [&str; 5] = ["table", "detail", "form", "dashboard", "card"];
 
 /// 组件白名单（§3.3 末条）：超出白名单的展示需求走 `markdown` / `code` 兜底，
 /// **不接受可执行 JS** —— 这里只校验类型名，宿主按类型映射到既有组件，
@@ -753,7 +753,7 @@ mod tests {
         assert!(validate_ui_template("demo", &v).is_ok());
     }
 
-    /// 四布局都要能通过 —— 否则「四个内置布局渲染器」只成了一个。
+    /// 全部内置布局都要能通过 —— 否则「内置布局渲染器」只成了一个（第1点新增 card）。
     #[test]
     fn ui_template_accepts_all_four_layouts_bug848() {
         for layout in UI_LAYOUTS {

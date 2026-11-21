@@ -15,7 +15,6 @@ import {
   getLibraryStats,
   getMediaItem,
   listMediaItems,
-  listSeries,
   listTags,
   mediaItemStreamUrl,
   mediaItemUrl,
@@ -33,6 +32,7 @@ import { subscribeEvents } from '../api/daemon'
 import { loadSeriesDetail, isSeriesNotFound } from '../hooks/useSeriesDetail'
 import { cleanTitle } from '../lib/titleClean'
 import { cacheKey, cached, invalidateCache, peek } from '../lib/fetchCache'
+import { filterSeriesCatalogByTag, loadSeriesCatalog } from '../lib/seriesCatalog'
 import { seriesLabel } from '../lib/displayTitle'
 import { resolveDisplayName } from '../lib/displayName'
 import { PLAYBACK_COMPAT_REMINDER_KEY, readPlaybackCompatReport } from '../lib/playbackCompat'
@@ -787,20 +787,18 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       // 的探活判据、tags 同时被批量打标对话框读，只有全部走 cached() 才谈得上
       // 「同一份数据一次会话只拉一次」——否则未走缓存的那两份会绕过在途合并，
       // 严格模式双调用 / 探活 + 首屏各拉一遍，就是用户看到的成倍请求。
+      // 剧集目录走**唯一真源** loadSeriesCatalog()：入库弹窗、本剧集墙、侧栏计数
+      // 共用同一份缓存 / 同一个 Promise。这里只拿它算无条件总数，不覆盖列表 ——
+      // 否则「按标签筛剧集」会被无条件结果冲掉。
+      // 2026-11-21 用户裁定：徽标 = 全量 media_series，不再按 hasBytes 隐藏。
       const [s, tg, sr] = await Promise.all([
         cached(cacheKey.libraryStats(), () => getLibraryStats()),
         cached(cacheKey.tagList(), () => listTags()),
-        cached(cacheKey.seriesList(null), () => listSeries()),
+        loadSeriesCatalog(),
       ])
       setStats(s)
       setTags(tg)
-      // `series` 是**当前显示**的（可能被标签筛过），故这里只取无条件总数当徽标，
-      // 不覆盖列表 —— 否则「按标签筛剧集」会被无条件结果冲掉。
-      //
-      // 2026-11-14 徽标口径修正（BUG-999 同族）：必须与**剧集墙实际渲染的行**同谓词
-      // `hasBytes !== false`（见下方 `visible`）。旧写法 `sr.length` 把 29 部「无字节」
-      // 剧集也算进徽标，于是徽标 133、墙 104 —— 正是用户说的「不一样」。
-      setSeriesTotal(sr.filter((x) => x.hasBytes !== false).length)
+      setSeriesTotal(sr.length)
       // BUG-176：拿到数据就是「取得到」的最强证据（探活缓存可能已过期）。
       noteLibraryOk()
     } catch (e) {
@@ -888,20 +886,18 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
 
   const loadSeries = useCallback(async () => {
     try {
-      const list = await cached(cacheKey.seriesList(activeTagId), () => listSeries(activeTagId))
       /*
-       * BUG-304 / D18：文件域只列**有内容**的剧集。
-       * 判据是 `hasBytes`（后端：至少一个分集条目已落盘），不是 `coverHasBytes`
-       * ——后者只看封面那一条，「封面是张没缓存的图、正片全在」会被误杀。
-       *
-       * 老后端不下发 `hasBytes`（undefined）⇒ **不过滤**：字段缺失不等于「没有字节」，
-       * 因缺字段把整库清空比多显示几条危险得多（同 `coverHasBytes` 的兼容策略）。
+       * 2026-11-21 用户裁定（规格：docs/design/specs/feature-media-library-visibility.md）：
+       * 「入库选的就是媒体库剧集」是绝对不变量。候选集只允许来自 loadSeriesCatalog()：
+       * 入库弹窗、剧集墙、侧栏计数共用同一份全量 media_series；标签只是**取到目录之后**
+       * 的视图过滤，绝不按 tagId 再拉一份、也绝不按 hasBytes 隐藏整部剧。
+       * 缺字节表达下沉到剧集详情的逐集状态，不上抬成整卡不可见。
        */
-      const visible = list.filter((s) => s.hasBytes !== false)
-      setSeries(visible)
-      // 无筛选时「显示数 == 总数」，顺手校正徽标（新增/删除剧集后不必整页刷新）。
-      // 徽标与列表**同源**（BUG-125 / BUG-133：不许两处各算一套）。
-      if (activeTagId == null) setSeriesTotal(visible.length)
+      const catalog = await loadSeriesCatalog()
+      const list = filterSeriesCatalogByTag(catalog, activeTagId)
+      setSeries(list)
+      // 徽标与目录**同源**（BUG-125 / BUG-133：不许两处各算一套）。
+      if (activeTagId == null) setSeriesTotal(catalog.length)
       noteLibraryOk()
     } catch (e) {
       // BUG-176：不清 series —— 取不到时保留 last-known，空数组不得冒充「没有剧集」。
@@ -1024,10 +1020,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         // 剧集已被删除/合并：清掉死缓存、退回剧集墙并给语义提示，而不是卡在 404。
       if (isSeriesNotFound(e)) {
         invalidateCache(cacheKey.seriesDetail(id))
-        // 必须同时作废「剧集列表」缓存：loadSeries 走的是 cached(seriesList(tag))，
-        // 只清 detail 缓存的话它会命中旧列表、墙仍残留死卡（BUG-159 复现关键）。
-        invalidateCache(cacheKey.seriesList(activeTagId))
-        invalidateCache(cacheKey.seriesList(null))
+        // 必须作废「剧集目录」缓存：所有视图共用 series:list:* 这一份目录，
+        // 只清 detail 缓存的话会命中旧目录、墙与入库弹窗都残留死卡（BUG-159）。
+        invalidateCache(cacheKey.seriesListPrefix())
         // 条目列表同样作废（BUG-138）：剧集被删/被合并后，挂在它下面的条目
         // 在列表里的 `seriesId` / `seriesTitle` 也随之变化。
         invalidateCache(cacheKey.mediaListPrefix())
@@ -2187,8 +2182,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                 // 否则 `openSeries` / `loadMeta` 会命中改动前那一份（缓存不过期），
                 // 被移除的分集仍然显示 —— 正是「删了还在」（BUG-239 失效纪律）。
                 if (activeSeriesId) invalidateCache(cacheKey.seriesDetail(activeSeriesId))
-                invalidateCache(cacheKey.seriesList(activeTagId))
-                invalidateCache(cacheKey.seriesList(null))
+                invalidateCache(cacheKey.seriesListPrefix())
                 // 条目列表同样要清（BUG-138）：移出分集改变了该条目在列表里的
                 // `seriesId` / `seriesTitle`（后端 ITEM_SELECT 按 episode 关联取），
                 // 以及「仅未归集」筛选下的命中集合 —— 不清则卡片上的剧集归属与
@@ -2308,8 +2302,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                       setSeries((prev) =>
                         prev.map((x) => (x.id === id ? { ...x, favorite } : x)),
                       )
-                      invalidateCache(cacheKey.seriesList(activeTagId))
-                      invalidateCache(cacheKey.seriesList(null))
+                      invalidateCache(cacheKey.seriesListPrefix())
                       invalidateCache(cacheKey.libraryStats())
                     }}
                     onTagClick={setActiveTagId}

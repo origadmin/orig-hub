@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from '../i18n'
+import { setWindowAlwaysOnTop, windowAlwaysOnTop } from '../api/tauri'
 
 interface Props {
   /** 左侧标题文本 */
@@ -15,12 +16,17 @@ export function TitleBar({ title }: Props) {
   const { t } = useTranslation()
   const [maximized, setMaximized] = useState(false)
   const [tauri, setTauri] = useState(false)
+  // BUG-1121 / 第6点：窗口置顶钉子上移到标题栏（PotPlayer 式），全局常驻。
+  // 状态只认壳命令回读；浏览器调试态仅保留本地可观测值，不误报桌面能力。
+  const [pinned, setPinned] = useState(false)
+  const [pinHint, setPinHint] = useState<string | null>(null)
 
   useEffect(() => {
     if (!detectTauri()) return
     setTauri(true)
     let unlisten: (() => void) | undefined
     let cancelled = false
+    void windowAlwaysOnTop().then(setPinned).catch(() => {})
     ;(async () => {
       try {
         const { getCurrentWindow } = await import('@tauri-apps/api/window')
@@ -68,6 +74,26 @@ export function TitleBar({ title }: Props) {
     })
   }
 
+  const handleTogglePin = () => {
+    if (!tauri) {
+      if (import.meta.env.DEV) {
+        const next = !pinned
+        setPinned(next)
+        ;(window as unknown as Record<string, unknown>).__debugWindowPin = next
+      } else {
+        setPinHint('仅桌面版支持置顶')
+      }
+      return
+    }
+    const next = !pinned
+    void setWindowAlwaysOnTop(next)
+      .then((actual) => {
+        setPinned(actual)
+        setPinHint(null)
+      })
+      .catch(() => setPinHint('置顶切换失败'))
+  }
+
   return (
     <div
       className="titlebar"
@@ -77,6 +103,22 @@ export function TitleBar({ title }: Props) {
       <span className="truncate text-xs font-medium tracking-wide text-fg-soft">
         {title}
       </span>
+      {/* BUG-1121 / 第6点：置顶钉子常驻标题栏。放在窗口控制区之前，与 PotPlayer 一致。 */}
+      <button
+        type="button"
+        className={`titlebar-btn ${pinned ? 'titlebar-btn-active' : ''}`}
+        title={pinHint ?? (pinned ? t('player.unpin') : t('player.pin'))}
+        aria-label={pinned ? t('player.unpin') : t('player.pin')}
+        aria-pressed={pinned}
+        data-testid="titlebar-pin"
+        data-active={pinned ? '1' : '0'}
+        onClick={handleTogglePin}
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="12" y1="17" x2="12" y2="22" />
+          <path d="M5 17h14l-1.5-2.5V7l1-3H5.5l1 3v7.5L5 17z" />
+        </svg>
+      </button>
       <div className="ml-auto flex h-full">
         <button className="titlebar-btn" title={t('ui.titleBar.minimize')} onClick={handleMinimize}>
           <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor">

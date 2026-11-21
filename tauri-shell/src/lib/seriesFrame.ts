@@ -1,4 +1,4 @@
-import type { MediaSeriesDetail } from '../api/media'
+import { mediaItemStreamUrl, type MediaSeriesDetail } from '../api/media'
 
 /**
  * 剧集封面「无图 ⇒ 从视频抽一帧」的**唯一判据**（返回可解码的 itemId）。
@@ -49,10 +49,36 @@ export function seriesFrameSeek(durationSec?: number | null): number {
 }
 
 /**
- * 抽帧预算 key：**按用途隔离**，不与卡片墙的 `v-<itemId>` 共用 doneCache。
- * 卡片墙在 seek 1s 抽到的黑帧会被 `schedule()` 缓存；若这里复用同一 key，
- * 从列表点进详情的用户拿到的是缓存黑帧，新的 seek 位置根本不会生效。
+ * BUG-1122：视频抽帧缓存键，**卡片墙 / 内容卡 / 剧集详情共用**。
+ *
+ * 原写法刻意「按用途隔离」，理由是卡片墙用 `/raw` + seek 1s 会产出黑帧，
+ * 同 key 会把详情的 10% seek 污染掉。BUG-1122 已把所有消费点统一到
+ * `/stream` + `seriesFrameSeek()`（≥3s），黑帧来源消失；此时再隔离 key
+ * 反而让同一条目被抽两次、两处画面不同。共用一个 key 后，先抽出的帧
+ * 由 `lib/poster` 的 `doneCache` 复用，列表与详情逐字同源。
  */
 export function seriesFrameKey(itemId: number): string {
   return `v-${itemId}-f10`
+}
+
+/**
+ * BUG-1122：抽帧执行参数的**唯一真源**。任何 `requestVideoPoster` 调用
+ * 都不许再自己拼 `mediaItemUrl` / 写死 1s / 自造 key。
+ *
+ * - 端点恒为 `mediaItemStreamUrl()`（`/stream`）：`/raw` 实测解出全黑帧
+ *   （`docs/design/decisions/episode-frame-poster.md` §1 第二层根因）。
+ * - seek 恒由 `seriesFrameSeek()` 给出（≥3s，避开片头黑场）。
+ * - key 恒为 `seriesFrameKey()`，保证同条目只抽一次、跨视图复用。
+ */
+export function seriesFramePlan(
+  itemId: number,
+  durationSec?: number | null,
+  maxW = 480,
+): { key: string; src: string; seekTo: number; maxW: number } {
+  return {
+    key: seriesFrameKey(itemId),
+    src: mediaItemStreamUrl(itemId),
+    seekTo: seriesFrameSeek(durationSec),
+    maxW,
+  }
 }

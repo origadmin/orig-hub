@@ -43,6 +43,110 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// BUG-1124 根源避免：**跨频道剧集实体去重键**（与 `episodic_group_key` 分离）。
+///
+/// `source_key` 含 `chat_id`，同一内容被 N 个频道入库就建 N 条实体（实测
+/// 「有五个姐姐的我」11 条 / 「沉默的羔羊」4 条）。展示标题的变体
+/// （emoji / `#话题` / `《》【】` / 营销词 / 集号后缀）让"按标题精确相等"也堵不住。
+///
+/// 本函数把同一内容的不同 caption 变体收敛到一个可比较的键，判据：
+/// 1. 剥**营销/状态词**（连载中 / 原档 / 内群 / 在线观看 / ai短剧 …）—— 它们随每次
+///    转发变化，不属于内容身份；
+/// 2. 剥**集号段**（第N集 / 第N-M集 / EPN / 第N-M集合集）—— 同一剧不同集必须同键；
+/// 3. **保留季号**并规范成 `sN`——第一季与第二季是不同内容，绝不自动并（用户规则
+///    「不是说不允许多个同名」的边界）；
+/// 4. 只留中文/字母/数字——emoji、括号、话题 `#`、空白、标点全部丢弃。
+///
+/// 只用标准库字符操作（无 regex 依赖）；调用方须先过 BUG-475 墓碑复核。
+pub(crate) fn dedup_series_key(title: &str) -> String {
+    const PROMO: &[&str] = &[
+        "新剧首更", "抢先更新", "完整剧集", "连载中", "无二次水印", "内群", "原档",
+        "首更", "完整版", "高清版", "未删减", "持续更新", "每日更新", "在线观看",
+        "野果短剧", "无水原档", "无水", "全系列", "完整剧", "连载", "更新",
+        "ai成人短剧", "ai短剧", "成人短剧", "短剧", "成人", "ai短",
+    ];
+    let mut s = title.trim().to_lowercase();
+    for p in PROMO {
+        s = s.replace(p, "");
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        // 集号：第N集 / 第N-M集 / 第N-M集合集 —— 整段丢弃
+        if chars[i] == '第' && matches!(chars.get(i + 1), Some(c) if c.is_ascii_digit()) {
+            let mut j = i + 1;
+            while matches!(chars.get(j), Some(c) if c.is_ascii_digit() || *c == '-') {
+                j += 1;
+            }
+            if matches!(chars.get(j), Some('集') | Some('话')) {
+                i = j + 1;
+                continue;
+            }
+        }
+        // 集号：EPN / EPN-M / EN（大小写已在 lower 后）；只认数字段，避免剥掉普通单词。
+        if chars[i] == 'e' {
+            let mut j = i + 1;
+            if matches!(chars.get(j), Some('p')) {
+                j += 1;
+            }
+            if matches!(chars.get(j), Some(c) if c.is_ascii_digit()) {
+                while matches!(chars.get(j), Some(c) if c.is_ascii_digit() || *c == '-') {
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+        }
+        // `#话题标签`：整段剥（剧名常在正文与话题里各出现一次，不剥会拼成两遍）。
+        // `#数字` 是集号形态（BUG-156），上面已单独处理；这里只处理 `#` 后非数字。
+        if chars[i] == '#' && !matches!(chars.get(i + 1), Some(c) if c.is_ascii_digit()) {
+            i += 1;
+            while matches!(chars.get(i), Some(c) if !c.is_whitespace()) {
+                i += 1;
+            }
+            continue;
+        }
+        // 季号：第N季 / 第<中文数字>季 —— 规范成 sN，保留内容身份
+        if chars[i] == '第' {
+            if let Some((digit_end, n)) = season_digit_at(&chars, i + 1) {
+                if matches!(chars.get(digit_end), Some('季')) {
+                    out.extend(format!("s{n}").chars());
+                    i = digit_end + 1;
+                    continue;
+                }
+            }
+        }
+        if chars[i].is_alphanumeric() {
+            out.push(chars[i]);
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// 解析 `第` 之后的季号数字：阿拉伯数字或中文数字，返回 `(结束下标, 数字值)`。
+fn season_digit_at(chars: &[char], start: usize) -> Option<(usize, u32)> {
+    if matches!(chars.get(start), Some(c) if c.is_ascii_digit()) {
+        let mut j = start;
+        let mut n: u32 = 0;
+        while matches!(chars.get(j), Some(c) if c.is_ascii_digit()) {
+            n = n.saturating_mul(10).saturating_add(chars[j].to_digit(10)?);
+            j += 1;
+        }
+        return Some((j, n));
+    }
+    let cn = |c: char| -> Option<u32> {
+        match c {
+            '一' => Some(1), '二' => Some(2), '三' => Some(3), '四' => Some(4),
+            '五' => Some(5), '六' => Some(6), '七' => Some(7), '八' => Some(8),
+            '九' => Some(9), '十' => Some(10), _ => None,
+        }
+    };
+    let n = cn(*chars.get(start)?)?;
+    Some((start + 1, n))
+}
+
 // ────────────────────────────── DDL ──────────────────────────────
 
 /// 文案切分回填的**一次性**标记键（`app_setting`）。
@@ -10047,6 +10151,36 @@ impl Store {
         }
     }
 
+    /// BUG-1121：按规范化标题反查「同级自动剧集」，用于阻止同一内容跨频道重复建实体。
+    ///
+    /// 只匹配 `source_key` 非空（自动入库剧）且标题去空格/忽略大小写相等的行。
+    /// 手工创建的剧集（`source_key IS NULL`）不参与 —— 那是用户显式建立的独立实体，
+    /// 不自动归并（「不是说不允许多个同名的标题」）。
+    ///
+    /// 返回按 id 升序的首条，作为归并目标。调用方须再对命中项检查 BUG-475 墓碑。
+    pub async fn find_series_by_canonical_title(&self, title: &str) -> libsql::Result<Option<i64>> {
+        let key = dedup_series_key(title);
+        if key.is_empty() {
+            return Ok(None);
+        }
+        // BUG-1124：去重键含「剥装饰/剥集号/保季号」等字符级规范化，SQL 表达不了，
+        // 故在 Rust 侧对所有自动剧逐条算键比较。库规模（~1k 剧）下这是入库建剧前
+        // 的一次性扫描，不在播放/列表热路径，成本可接受；只取 id/title 两列。
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, title FROM media_series WHERE source_key IS NOT NULL ORDER BY id ASC")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        while let Some(r) = rows.next().await? {
+            let id: i64 = r.get(0)?;
+            let stored: String = r.get(1)?;
+            if dedup_series_key(&stored) == key {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
     /// 给一批条目补剧集归属（**幂等**）。返回 `(新建剧集数, 挂上槽位数)`。
     ///
     /// ## 为什么需要它（BUG-304 / D18，2026-10-14 用户拍板）
@@ -14205,6 +14339,55 @@ mod tests {
             episode_item_ids(&s, s2).await.contains(&x),
             "墓碑必须限定在本剧：不得影响 S2 里 x 的既有编排"
         );
+    }
+
+    /// BUG-1121（2026-11-20）：按规范化标题反查自动剧，阻止同一内容跨频道重复建实体。
+    /// 判据：① 多条同名自动剧返回 id 最小者（归并目标）；② 手工剧（source_key NULL）
+    /// 不参与查重（"允许同名不同内容"由用户手工剧承载）；③ 大小写/首尾空格归一化。
+    #[tokio::test]
+    async fn canonical_title_dedup_excludes_manual_series_bug1121() {
+        let s = Store::open(tmp_db("bug1121_canonical_title")).await.unwrap();
+        // 手工剧（source_key NULL）先建，标题相同但不得被查中。
+        let manual = s
+            .create_series("沉默的羔羊", None, "series", None, None)
+            .await
+            .unwrap();
+        assert_eq!(s.find_series_by_canonical_title("沉默的羔羊").await.unwrap(), None,
+            "手工剧（source_key NULL）不参与自动查重");
+        // 两个频道的自动剧，同名不同 key。
+        let a = s.create_series("沉默的羔羊", None, "series", None, Some("tg:named:111:沉默的羔羊")).await.unwrap();
+        let b = s.create_series("沉默的羔羊", None, "series", None, Some("tg:named:222:沉默的羔羊")).await.unwrap();
+        assert_eq!(s.find_series_by_canonical_title("沉默的羔羊").await.unwrap(), Some(a),
+            "命中 id 最小的自动剧作为归并目标");
+        assert_eq!(s.find_series_by_canonical_title("  沉默的羔羊  ").await.unwrap(), Some(a),
+            "首尾空格归一化");
+        assert_ne!(a, b, "前置：两条自动剧已存在（存量 Xn 形态）");
+        assert_ne!(a, manual);
+    }
+
+    /// BUG-1124 根源避免：标题变体收敛到同一去重键，且不同季绝不误并。
+    #[test]
+    fn dedup_series_key_converges_variants_but_keeps_season_bug1124() {
+        use crate::media::dedup_series_key;
+        let base = dedup_series_key("有五个姐姐的我");
+        // 用户真库实测的 11 条变体形态（脱敏：保留结构，不复现真实频道号）。
+        for variant in [
+            "🌟【有五个姐姐的我】第1-9集 完整剧集连载中    #有五个姐姐的我",
+            "#ai短剧 #Ai成人短剧 《有五个姐姐的我 》",
+            "有五个姐姐的我 第5-7集 连载中 全系列完整版",
+            "📱【有五个姐姐的我】第1-10集 连载中",
+            "有五个姐姐的我 EP2 原档 内群抢先更新",
+        ] {
+            assert_eq!(dedup_series_key(variant), base, "变体必须收敛: {variant}");
+        }
+        // 第二季是不同内容：规范成 s2，与第一季（无季号）键不同 ⇒ 不自动并。
+        let s2 = dedup_series_key("有五个姐姐的我 第二季 EP2 无水原档");
+        assert_ne!(s2, base, "第二季不得并入第一季");
+        assert_eq!(s2, dedup_series_key("《有五个姐姐的我》第2季 第1集"), "季号数字/中文归一");
+        // 沉默的羔羊 X4 的转发变体
+        let lamb = dedup_series_key("沉默的羔羊");
+        assert_eq!(dedup_series_key("📱 【沉默的羔羊】"), lamb);
+        assert_eq!(dedup_series_key("#ai短剧 #Ai成人短剧 《 沉默的羔羊 》"), lamb);
     }
 
     /// 回归（BUG-126 跨剪枝）：TG 自动成剧的剧集被**剪枝**后，按 `source_key` 重建仍被拦。

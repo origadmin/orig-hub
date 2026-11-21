@@ -1495,6 +1495,7 @@
   "tg.filterReingestConfirm": "Confirm re-file",
   "tg.filterReingesting": "Re-filing…",
   "tg.filterReingestDone": "Re-filed {n} item(s) to \"{title}\" (bytes not re-downloaded)",
+  "tg.filterReingestOrphan": "Some items are not part of any series episode (loose items) and cannot be re-filed. Ingest them into a series first, then try again.",
   "tg.filterIngestDone": "Queued {n} item(s) for ingest",
   "tg.filterIngestNone": "Nothing to ingest (selected items are already ingested or not ingestible)",
   "tg.filterIngesting": "Ingesting…",

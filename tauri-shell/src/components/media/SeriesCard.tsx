@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Film, Image as ImageIcon, Star, Trash2 } from 'lucide-react'
 import type { MediaSeries, MediaTag } from '../../api/media'
-import { mediaItemUrl, patchSeries, seriesKindLabelKey } from '../../api/media'
+import { patchSeries, seriesKindLabelKey } from '../../api/media'
 import { cn } from '../../lib/utils'
 import { coverFit } from '../../lib/mediaSources'
 import { resolveSeriesCover } from '../../lib/episodePresentation'
+import { seriesFramePlan, seriesFrameTarget } from '../../lib/seriesFrame'
 import {
   cancelCoverJob,
   COVER_VIEWPORT_MARGIN,
@@ -85,32 +86,29 @@ export function SeriesCard(props: {
    *
    * BUG-239：**进入视口才抽帧**（此前是挂载即抽 —— 剧集墙上几十张卡会同时排队
    * 解码；`.jpg` 抽帧与播放器争资源，正是用户体感的卡顿）。可见性、去重、队列上限、
-   * 播放让路统一由 `lib/poster` 的预算层负责；key 用 `v-<coverItemId>`，与
-   * `MediaCard` 对同一条目的抽帧**合并为一次**（同一份字节）。
+   * 播放让路统一由 `lib/poster` 的预算层负责；key 由 `seriesFrameKey()` 给出，
+   * 与 `MediaCard` / 详情对同一条目的抽帧**合并为一次**（同一份字节、同一帧）。
    */
   useEffect(() => {
     if (poster || coverFailed) return
-    if (series.coverKind !== 'video' || !series.coverItemId) return
     /*
-     * BUG-250：封面条目**没有字节**时不抽帧。
-     *
-     * 抽帧会向 `/api/media/items/:id/raw` 发请求，而该端点对无字节条目必然失败
-     * （video 实测 404）—— 主页每张这样的剧集卡都会在控制台刷一次错误，
-     * 而结果注定是 `coverFailed`。老后端不下发 `coverHasBytes`（undefined），
-     * 此时按既有行为继续抽帧，不做静默改变。
+     * BUG-250：封面条目**没有字节**时不抽帧；目标选择与门禁统一由
+     * `seriesFrameTarget()` 判定（BUG-1122），此处不再各写一遍条件。
+     * 老后端不下发 `coverHasBytes`（undefined）时按既有行为继续抽帧。
      */
-    if (series.coverHasBytes === false) return
+    const frameItemId = seriesFrameTarget({ ...series, episodes: [] }, null, () => true)
+    if (frameItemId == null) return
     const el = cardRef.current
     if (!el || typeof IntersectionObserver === 'undefined') return
-    const coverItemId = series.coverItemId
-    const key = `v-${coverItemId}`
+    const plan = seriesFramePlan(frameItemId)
+    const key = plan.key
     let alive = true
     let visible = false
     let retryTimer: ReturnType<typeof setTimeout> | undefined
 
     const attempt = () => {
       if (!alive || !visible) return
-      requestVideoPoster(key, mediaItemUrl(coverItemId), 1, 480).then(
+      requestVideoPoster(plan.key, plan.src, plan.seekTo, plan.maxW).then(
         (p) => {
           if (!alive) return
           setPoster(p.dataUrl)

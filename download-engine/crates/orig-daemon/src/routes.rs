@@ -2107,8 +2107,8 @@ const PLUGIN_CATALOG: &[(&str, &str, &str, &str, &str)] = &[
         "https://github.com/origadmin/orig-hub-plugin-cdn-accel/releases/download/v0.1.0/cdn-accel.ohplug",
     ),
     (
-        "stream-ingest", "在线流入库", "0.2.0", "网页 HLS 流切片转视频并入库为 ohc 合集（代理由 hub 注入）",
-        "https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.2.0/stream-ingest.ohplug",
+        "stream-ingest", "在线流入库", "0.2.1", "网页 HLS 流切片转视频并入库为 ohc 合集（代理由 hub 注入；浏览页为视频展览卡片墙）",
+        "https://github.com/origadmin/orig-hub-plugin-stream-ingest/releases/download/v0.2.1/stream-ingest.ohplug",
     ),
 ];
 

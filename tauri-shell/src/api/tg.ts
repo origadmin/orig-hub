@@ -1138,9 +1138,31 @@ export type FfmpegSettingsPatch = Partial<{
   proxy_max_bytes: number
 }>
 
-/** GET /api/tools — 组件设置 + 能力探测快照。 */
+/**
+ * BUG-1112：`/api/tools` 的 ffmpeg 能力探测每次要跑 `ffmpeg -hwaccels/-encoders` +
+ * `nvidia-smi`/WMI，**3–8 秒**（后端 routes.rs::probe_shared 注释实测）。
+ * 调试面板 `PlayerDebugOverlay` 每次挂载都调 fetchTgTools —— 用户快速反复开关
+ * 调试（真机日志 13 次 toggle / 3 秒）就打出探测风暴，渲染进程卡死 → OOM。
+ * 后端只有并发 single-flight、**刻意不做跨请求缓存**（保持"此刻如实"）。
+ * 故在前端做会话内缓存：并发去重 + 成功结果复用；只有配置真被 PUT 改动时才失效/回填。
+ */
+let tgToolsCache: TgTools | null = null
+let tgToolsInflight: Promise<TgTools> | null = null
+
+/** GET /api/tools — 组件设置 + 能力探测快照（会话内缓存，配置变更失效）。 */
 export function fetchTgTools(): Promise<TgTools> {
-  return request<TgTools>('/api/tools')
+  if (tgToolsCache) return Promise.resolve(tgToolsCache)
+  if (tgToolsInflight) return tgToolsInflight
+  const run = request<TgTools>('/api/tools')
+    .then((v) => {
+      tgToolsCache = v
+      return v
+    })
+    .finally(() => {
+      tgToolsInflight = null
+    })
+  tgToolsInflight = run
+  return run
 }
 
 /** PUT /api/tools/ffmpeg — 写设置并失效重探（不重启进程即生效）。 */
@@ -1148,6 +1170,10 @@ export function putFfmpegSettings(patch: FfmpegSettingsPatch): Promise<TgTools> 
   return request<TgTools>('/api/tools/ffmpeg', {
     method: 'PUT',
     body: JSON.stringify(patch),
+  }).then((v) => {
+    // PUT 返回的就是重探后的最新快照，直接回填缓存（配置的唯一失效口）。
+    tgToolsCache = v
+    return v
   })
 }
 
@@ -1159,7 +1185,19 @@ export function putYtdlpSettings(patch: {
   return request<TgTools['ytdlp']>('/api/tools/ytdlp', {
     method: 'PUT',
     body: JSON.stringify(patch),
+  }).then((v) => {
+    if (tgToolsCache) tgToolsCache = { ...tgToolsCache, ytdlp: v }
+    return v
   })
+}
+
+/**
+ * 仅测试/诊断用：清空 tools 缓存（例如外部改了 ffmpeg 二进制后强制重探）。
+ * 正常路径不需要——配置变更都走上面的 PUT，会自动回填。
+ */
+export function invalidateTgToolsCache(): void {
+  tgToolsCache = null
+  tgToolsInflight = null
 }
 
 /** 受管安装状态（BUG-581）：点击安装→自动下载的轮询态。 */

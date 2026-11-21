@@ -56,8 +56,8 @@ import {
   recacheSeriesMissing,
   resetMediaStream,
   splitMediaSeries,
-  listSeries,
 } from '../../api/media'
+import { loadSeriesCatalog } from '../../lib/seriesCatalog'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../../api/transcode'
 import type { GroupManifest, TgCacheTask } from '../../types'
@@ -347,7 +347,7 @@ import {
   posterFailed,
   requestVideoPoster,
 } from '../../lib/poster'
-import { seriesFrameKey, seriesFrameSeek, seriesFrameTarget } from '../../lib/seriesFrame'
+import { seriesFramePlan, seriesFrameTarget } from '../../lib/seriesFrame'
 import { Deck, type DeckFrame } from './Deck'
 import { EpisodeEditPanel } from './EpisodeEditPanel'
 import { SeriesEditPanel } from './SeriesEditPanel'
@@ -1008,16 +1008,28 @@ export function SeriesDetail(props: {
   )
 
   /**
-   * BUG-1083 D2=A：同 contentHash 收进一组；未算 hash 的按 itemId 独立成组，
-   * 不把「不知道是不是同一份」硬并成一组。
+   * BUG-1083 D2=A + BUG-1125（2026-11-21 用户裁定）：**同一文件的一组 TG 来源**收进一组。
+   *
+   * 用户原话：「指向同一文件的不同 TG 来源的是一组」。判据是**内容身份**，不是 itemId：
+   * 1. `contentHash` 有值 → 按它分组（同一份字节，来自哪个频道都同组）；
+   * 2. 没算 hash（实测 421/1408 条无 hash）→ 回退到**规范化文件路径**
+   *    （去前后空白 / 统一 `\\` 为 `/` / 忽略大小写）—— 同一文件不会被拆成多组；
+   * 3. 两者都无 → 才按 itemId 独立成组（「不知道是不是同一份」不硬并，BUG-549 纪律）。
+   *
+   * 绝不再用裸 itemId 直接分组：那正是用户说的「同文件不同来源散成一组组」的根因。
    */
   const sourceGroups = useMemo<
     { key: string; hash: string | null; items: EpisodeSourceRef[] }[]
   >(() => {
     const m = new Map<string, { key: string; hash: string | null; items: EpisodeSourceRef[] }>()
     for (const s of altSources) {
-      const hash = s.contentHash || null
-      const key = hash ? `hash:${hash}` : `item:${s.itemId}`
+      const hash = s.contentHash?.trim() || null
+      const pathKey = (s.filePath ?? '').trim().replace(/\\/g, '/').toLowerCase()
+      const key = hash
+        ? `hash:${hash}`
+        : pathKey
+          ? `path:${pathKey}`
+          : `item:${s.itemId}`
       const g = m.get(key) ?? { key, hash, items: [] }
       g.items.push(s)
       m.set(key, g)
@@ -1580,7 +1592,9 @@ export function SeriesDetail(props: {
   useEffect(() => {
     if (moveOpen && moveSeriesOptions.length === 0) {
       // 目标可以是**本剧**（把源挪到本剧另一集），所以这里不过滤 `detail.id`。
-      listSeries()
+      // 目标剧列表同样只用唯一目录真源：详情里的「移到」不得凭空造出
+      // 入库弹窗/剧集墙看不到的剧集。
+      loadSeriesCatalog()
         .then((items) =>
           setMoveSeriesOptions(items.map((s) => ({ id: s.id, title: s.title ?? String(s.id) }))),
         )
@@ -2275,15 +2289,16 @@ export function SeriesDetail(props: {
     // 封面条目可能不在分集列表里（独立登记）⇒ 按后端字节标志判定。
     return detail.coverHasBytes !== false
   })
-  // 片头 1s 常是黑场（CDP 实测）；取时长 10% 才能得到真正的一帧画面。
-  const seekTo = seriesFrameSeek(
-    detail.episodes.find((e) => e.itemId === frameItemId)?.duration,
-  )
+  // BUG-1122：seek / 端点 / key 与卡片墙共用 seriesFramePlan，杜绝同一部剧两处两帧。
+  const framePlan = frameItemId == null
+    ? null
+    : seriesFramePlan(frameItemId, detail.episodes.find((e) => e.itemId === frameItemId)?.duration, 640)
+  const seekTo = framePlan?.seekTo
   useEffect(() => {
     setSeriesFrame(null)
     setSeriesFrameFailed(false)
-    if (frameItemId == null) return
-    const key = seriesFrameKey(frameItemId)
+    if (!framePlan) return
+    const key = framePlan.key
     if (posterFailed(key)) {
       setSeriesFrameFailed(true)
       return
@@ -2293,9 +2308,7 @@ export function SeriesDetail(props: {
     let drops = 0
     const attempt = () => {
       if (!alive) return
-      // BUG-122 同族：抽帧必须走 /stream，不能走 /raw。CDP 实测同一条目
-      // /raw 画面亮度 0（全黑）、/stream 亮度 36.9~41.9，seek 与 duration 两者都正常。
-      void requestVideoPoster(key, mediaItemStreamUrl(frameItemId), seekTo, 640).then(
+      void requestVideoPoster(framePlan.key, framePlan.src, framePlan.seekTo, framePlan.maxW).then(
         (p) => {
           if (alive) setSeriesFrame(p.dataUrl)
         },
@@ -2395,10 +2408,11 @@ export function SeriesDetail(props: {
   useEffect(() => {
     setFocusProbe(null)
     if (!cur || !focusCanProbe) return
-    const key = `ep-focus-${cur.itemId}`
+    // BUG-1122：与左栏剧集封面、卡片墙同一条链（/stream + 避黑场 seek + 同 key）。
+    const plan = seriesFramePlan(cur.itemId, cur.duration, 640)
+    const key = plan.key
     let alive = true
-    // 与左栏剧集封面同一条链：/stream（/raw 实测抽全黑帧）+ 避开片头黑场的 seek。
-    void requestVideoPoster(key, mediaItemStreamUrl(cur.itemId), seriesFrameSeek(cur?.duration), 640).then(
+    void requestVideoPoster(plan.key, plan.src, plan.seekTo, plan.maxW).then(
       (p) => {
         if (alive) setFocusProbe({ src: p.dataUrl, w: p.width, h: p.height })
       },
@@ -2430,14 +2444,10 @@ export function SeriesDetail(props: {
   useEffect(() => {
     setPosterVideoProbe(null)
     if (!focusPosterIsVideo || focusPosterItem == null) return
-    const key = `poster-video-${focusPosterItem}`
+    const plan = seriesFramePlan(focusPosterItem, cur?.duration, 640)
+    const key = plan.key
     let alive = true
-    void requestVideoPoster(
-      key,
-      mediaItemStreamUrl(focusPosterItem),
-      seriesFrameSeek(cur?.duration),
-      640,
-    ).then(
+    void requestVideoPoster(plan.key, plan.src, plan.seekTo, plan.maxW).then(
       (p) => {
         if (alive) setPosterVideoProbe(p.dataUrl)
       },
@@ -4493,6 +4503,7 @@ export function SeriesDetail(props: {
                           className="flex flex-col rounded border border-border-subtle/60"
                           data-testid="episode-source-group"
                           data-hash={g.hash ?? ''}
+                          data-group-by={g.hash ? 'hash' : g.key.startsWith('path:') ? 'path' : 'item'}
                           data-open={open ? '1' : '0'}
                         >
                           <div className="flex min-w-0 items-center gap-x-2 px-2 py-1 text-[10px] text-muted">

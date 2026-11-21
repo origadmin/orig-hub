@@ -73,8 +73,9 @@ import type {
   CaptionSeg,
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
-import { listSeries, getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
+import { getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
 import type { MediaSeries, ContentType } from '../api/media'
+import { loadSeriesCatalog } from '../lib/seriesCatalog'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -5088,10 +5089,15 @@ function FilterCacheDialog(props: {
     return () => window.removeEventListener('keydown', onKey)
   }, [props.onCancel])
 
-  /* 已有剧集：进弹窗就拉一次（不缓存——用户刚在别处改过名，必须看到新的）。 */
+  /*
+   * 已有剧集：取**全库唯一剧集目录**（2026-11-21 用户裁定）。
+   * 绝不在这里另调 `listSeries(tagId)` / 按 hasBytes 过滤 —— 入库选中的对象
+   * 必须就是媒体库剧集墙里的同一行。目录缓存由写操作统一失效，故命中缓存
+   * 不代表旧值（规格 docs/design/specs/feature-media-library-visibility.md）。
+   */
   useEffect(() => {
     let alive = true
-    void listSeries()
+    void loadSeriesCatalog()
       .then((rows) => {
         if (!alive) return
         setSeries(rows)
