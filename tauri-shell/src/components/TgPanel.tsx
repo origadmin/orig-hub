@@ -76,6 +76,8 @@ import { tgSaveConfig } from '../api/tauri'
 import { getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
 import type { MediaSeries, ContentType } from '../api/media'
 import { loadSeriesCatalog } from '../lib/seriesCatalog'
+// BUG-1147：入库任务终态后失效剧集目录会话缓存，让同会话第二批入库弹窗看到刚建的剧集。
+import { invalidateCache, cacheKey } from '../lib/fetchCache'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -1446,17 +1448,39 @@ export function TgPanel(
   useEffect(() => {
     const prev = prevTaskRef.current
     prevTaskRef.current = cacheTask ? { id: cacheTask.id, status: cacheTask.status } : null
-    const src = feedSourceRef.current
-    if (!src || !cacheTask) return
     const wasActive = prev && (prev.status === 'queued' || prev.status === 'running')
     const isTerminal =
-      cacheTask.status === 'done' ||
-      cacheTask.status === 'failed' ||
-      cacheTask.status === 'cancelled' ||
-      cacheTask.status === 'interrupted'
+      !!cacheTask &&
+      (cacheTask.status === 'done' ||
+        cacheTask.status === 'failed' ||
+        cacheTask.status === 'cancelled' ||
+        cacheTask.status === 'interrupted')
     // 同一任务从活跃 → 终态：收尾刷一次；新任务开始（id 变化）不刷。
-    if (!(wasActive && isTerminal && prev.id === cacheTask.id)) return
-    // BUG-170：终态事件本身不是字节事实——先进入过渡窗（持有旧态），
+    const terminalInPlace = !!(
+      cacheTask &&
+      wasActive &&
+      isTerminal &&
+      prev.id === cacheTask.id
+    )
+    if (terminalInPlace) {
+      /*
+       * BUG-1147：入库 worker 在 **orig-tg(19787)** 建成 media_item/media_series/
+       * media_episode（T0 事实先登记），但那一侧没有 SSE 广播口、前端只连 daemon 的
+       * `/api/events`，所以建剧集那一刻无法直接推 `media-changed`。剧集目录
+       * `loadSeriesCatalog()` 是无 TTL 的会话缓存，只在收到 media-changed 时失效；
+       * 本条 activity 差分是**写完成事件**（任务 id 同、状态活跃→终态），正是该失效的
+       * 可靠时机 —— 不清就会出现「第一批已建成剧集、第二批入库弹窗仍拿写前目录，
+       * 新剧集不可见、无法归入同一剧集」。用前缀一次作废全量/任意标签筛选的目录，
+       * 与 daemon.ts 收到 media-changed 时的动作同形；不得改成定时轮询/固定延时。
+       * 独立于下方 `src`（频道上下文）：入库完成时用户可能在任意视图，缓存失效
+       * 是写事件的全局后果，不该依赖当前停留的频道。
+       */
+      invalidateCache(cacheKey.seriesListPrefix())
+      invalidateCache(cacheKey.seriesDetailPrefix())
+    }
+    const src = feedSourceRef.current
+    if (!src || !cacheTask || !terminalInPlace) return
+    // BUG-170：终态事件本身不是字节事实——先进入过渡窗（持旧态），
     // 直到下方快照落库（awaitingSnapshotRef 复位）才允许状态前进。
     awaitingSnapshotRef.current = true
     let cancelled = false
