@@ -192,12 +192,33 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
       : opt.numbering === 'custom'
         ? Math.max(1, opt.startNo)
         : 1
+  // BUG-1145：保留旧锚点的计算式仅供反向证伪脚本（--teeth）装回旧错法使用；
+  // 正式逻辑不再消费它，续排一律走 byTitleAnchor（已落位最大号）。
   const byTitleBase = hasHints
     ? maxHint + 1
     : opt.hasChosenSeries
       ? opt.epMaxInSeason + 1
       : 1
-  let auto = byTitle ? byTitleBase : sequentialBase
+  void byTitleBase
+
+  /**
+   * BUG-1145：byTitle 下「区间展开槽位」里未被显式 hint 行占用的号，是留给同组
+   * 无 hint 行的空槽（TG 相册只有首条带 caption，如 EP1-3 + 2 条无标题 ⇒ 落 1/2/3）。
+   * 续排锚点必须是已落位的最大号，不能是区间终点（否则 maxHint=3 ⇒ 从 4 起 ⇒ 1/4/5）。
+   * 显式绝对号（如另一行 hint=10）参与锚点，保证混合场景仍落 1/10/11/12（BUG-1066）。
+   */
+  const explicitNos = videos.map(hintOf).filter((h): h is number => h != null)
+  const occupiedSlots = new Set<number>(explicitNos)
+  const rangeMaxEnd = videos.reduce((m, s) => (isRange(s) && (s.hintEnd ?? 0) > m ? s.hintEnd! : m), 0)
+  // 有显式绝对号跳出区间（如 hint=10）⇒ 不是「单相册区间展开」，无 hint 行接最大号续排，不填空槽。
+  const hasOutsideAbsolute = explicitNos.some((n) => n > rangeMaxEnd)
+  const freeSlots = hasOutsideAbsolute
+    ? []
+    : hintSlots.filter((n) => !occupiedSlots.has(n)).sort((a, b) => a - b)
+  const byTitleAnchor = explicitNos.length > 0
+    ? Math.max(...explicitNos)
+    : maxHint
+  let auto = byTitle ? byTitleAnchor + 1 : sequentialBase
   /** 非 byTitle 模式下：每个「区间 / 同号组 / 单条」只占一个起始档，组内成员共享或顺延。 */
   const sequentialGroupBase = new Map<string, number>()
 
@@ -234,6 +255,8 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
     return { no, part, end }
   }
 
+  // BUG-1145：空槽被无 hint 行消费后，区间不再是一条覆盖全程的合集 ⇒ 清掉首行的 episode_no_end。
+  const consumedRangeKeys = new Set<string>()
   const byMsg = new Map<number, LandingRow>()
   for (const s of seeds) {
     const hint = hintOf(s)
@@ -268,9 +291,22 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
       episodeNo = hint
       episodePart = members.length > 1 ? members.indexOf(s.messageId) + 1 : 0
     } else {
-      episodeNo = auto
+      // BUG-1145：优先填区间展开后未被显式 hint 占用的空槽，保证 1/2/3 连续 +1；
+      // 空槽耗尽才用「已落位最大号 +1」续排（不再用区间终点）。
+      if (byTitle && freeSlots.length > 0) {
+        episodeNo = freeSlots.shift()!
+        // 该空槽来自某个区间 ⇒ 区间已展开成多行，清掉其首行的终点。
+        for (const key of rangeGroups.keys()) {
+          const [start, end] = key.split(':').map(Number)
+          if (episodeNo > start && episodeNo <= end) consumedRangeKeys.add(key)
+        }
+        // auto 始终跟踪最大已落位号，供空槽耗尽后的续排。
+        auto = Math.max(auto, episodeNo + 1)
+      } else {
+        episodeNo = auto
+        auto += 1
+      }
       episodePart = 0
-      auto += 1
     }
     byMsg.set(s.messageId, {
       messageId: s.messageId,
@@ -281,6 +317,15 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
       episodePart,
       manual: false,
     })
+  }
+  // BUG-1145：区间空槽被无 hint 行填掉 ⇒ 区间已展开为多行，首行不再是覆盖全程的合集。
+  if (consumedRangeKeys.size > 0) {
+    for (const s of videos) {
+      if (!isRange(s)) continue
+      if (!consumedRangeKeys.has(`${hintOf(s)}:${s.hintEnd}`)) continue
+      const row = byMsg.get(s.messageId)
+      if (row) row.hintEnd = null
+    }
   }
   return seeds.map((s) => byMsg.get(s.messageId)!)
 }
