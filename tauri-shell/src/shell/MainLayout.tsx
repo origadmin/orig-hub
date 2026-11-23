@@ -604,7 +604,10 @@ export function MainLayout() {
                  声明式模板渲染。这里**故意不是** `view === '某个插件'` 的分支 ——
                  新增插件不需要动这个文件。 */
               <ErrorBoundary>
+                {/* BUG-1143：切插件必须重置页签/下钻上下文；否则从 tg-ref 的
+                    `messages` 页切到 stream-ingest 时旧 page id 被当成新插件的页 ⇒ 422。 */}
                 <PluginPage
+                  key={pluginIdOf(view) ?? ''}
                   pluginId={pluginIdOf(view) ?? ''}
                   title={pluginNav.find((p) => p.id === pluginIdOf(view))?.label}
                   onOpenViewer={openViewer}

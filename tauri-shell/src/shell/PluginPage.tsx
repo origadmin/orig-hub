@@ -35,6 +35,12 @@ export function PluginPage(props: {
   const [template, setTemplate] = useState<PluginTemplate | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  /**
+   * BUG-1142：声明式下钻的行上下文（如 `{chatId}`）。只活在页面状态里，
+   * 不进 URL、不进 localStorage；切页/离开即清空，避免下钻到 B 频道后
+   * 再点「浏览」页签仍拿着 A 的 chatId。
+   */
+  const [context, setContext] = useState<Record<string, unknown>>({})
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -59,8 +65,19 @@ export function PluginPage(props: {
   const switchPage = (id: string) => {
     if (id === page) return
     setTemplate(null)
+    // BUG-1142：内容页 ↔ 详情页互切要保留下钻上下文（否则回到内容页时
+    // `{chatId}` 丢失，消息列表变 422）。回到「浏览/配置」才清空。
+    setContext((prev) => (id === 'main' || id === 'config' ? {} : prev))
     setPage(id)
   }
+
+  /** BUG-1142：行级 drill 动作只给页 id + 参数，宿主不解释参数语义。 */
+  const navigate = useCallback((target: string, params: Record<string, unknown>) => {
+    if (target === page) return
+    setTemplate(null)
+    setContext(params)
+    setPage(target)
+  }, [page])
 
   // 配置保存成功 → 回主浏览页刷新（baseUrl 生效后列表不再报「未配置」）。
   const afterSave = useCallback(() => {
@@ -112,6 +129,8 @@ export function PluginPage(props: {
           configAvailable={hasConfigPage}
           onOpenConfig={hasConfigPage ? () => switchPage('config') : undefined}
           onOpenViewer={onOpenViewer}
+          context={context}
+          onNavigate={navigate}
         />
       ) : null}
     </PageTemplate>

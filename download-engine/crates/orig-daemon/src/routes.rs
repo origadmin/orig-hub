@@ -3302,16 +3302,33 @@ async fn get_plugin_ui(
         if has_config {
             p.push(serde_json::json!({"id": "config", "label": "配置", "default": false}));
         }
+        // BUG-1142：附加页由 manifest 的 `[[ui_page]]` 声明，不扫盘、不逐插件分支。
+        // 声明了却读不到时**仍列出**并让打开时如实报错 —— 「取不到」≠「没有」（BUG-176）。
+        for decl in entry.manifest.ui_pages.iter().filter(|d| {
+            !d.id.is_empty() && d.id != "main" && d.id != "config"
+        }) {
+            p.push(serde_json::json!({
+                "id": decl.id,
+                "label": decl.label,
+                "default": false,
+            }));
+        }
         p
     };
 
-    // page=config 且配置页存在 → 读它；未知 page 一律 422（不静默回退到主页，
+    // page 必须是已声明页；未知一律 422（不静默回退到主页，
     // 否则「配置页坏了」会被显示成浏览页 —— 「取不到」≠「没有」，BUG-176 教训）。
     let rel = match q.page.as_deref() {
         None | Some("main") => main_ui,
         Some("config") if has_config => CONFIG_UI.to_string(),
         Some(other) => {
-            return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("unknown ui page: {other}")))
+            let Some(decl) = entry.manifest.ui_pages.iter().find(|d| d.id == other) else {
+                return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("unknown ui page: {other}")))
+            };
+            // 防止下钻页路径穿出插件目录：用与主页同一个净化函数。
+            crate::plugins::read_ui_template(&root, &id, &decl.path)
+                .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e.message))?;
+            decl.path.clone()
         }
     };
     let template = crate::plugins::read_ui_template(&root, &id, &rel).map_err(|e| {

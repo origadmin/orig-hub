@@ -72,6 +72,18 @@ pub struct PluginManifest {
     /// 高于当前 hub 则拒绝并让用户升级，避免装上就崩。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_hub_version: Option<String>,
+    /// 插件声明的附加声明式页（BUG-1142）。id 只用于 `?page=` 与 drill 目标，
+    /// path 由 `read_ui_template` 做目录穿越校验；宿主零逐插件分支。
+    #[serde(default, rename = "ui_page", skip_serializing_if = "Vec::is_empty")]
+    pub ui_pages: Vec<UiPageDecl>,
+}
+
+/// `plugin.toml` 中的 `[[ui_page]]`：一行一页，id 必须唯一且不等于保留的 main/config。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiPageDecl {
+    pub id: String,
+    pub label: String,
+    pub path: String,
 }
 
 impl PluginManifest {
@@ -805,6 +817,31 @@ installed_at = 1
     }
 
     #[test]
+    fn ui_pages_are_declared_not_scanned_bug1142() {
+        let m: PluginManifest = toml::from_str(r#"
+id = "tg-ref"
+label = "TG ref"
+version = "0.2.0"
+kind = "service"
+ui = "ui/list.json"
+
+[[ui_page]]
+id = "messages"
+label = "频道内容"
+path = "ui/messages.json"
+"#).unwrap();
+        assert_eq!(m.ui_pages.len(), 1);
+        assert_eq!(m.ui_pages[0].id, "messages");
+        assert_eq!(m.ui_pages[0].path, "ui/messages.json");
+        // 旧插件包没有 [[ui_page]] 时为空（P3 零回归）。
+        let old: PluginManifest = toml::from_str(r#"
+id = "p"
+label = "P"
+"#).unwrap();
+        assert!(old.ui_pages.is_empty());
+    }
+
+    #[test]
     fn min_hub_version_guard() {
         let mk = |minv: Option<&str>| PluginManifest {
             id: "p".into(),
@@ -817,6 +854,7 @@ installed_at = 1
             service: None,
             proxy_support: ProxySupport::None,
             min_hub_version: minv.map(str::to_string),
+            ui_pages: vec![],
         };
         assert!(check_min_hub_version(&mk(None)).is_ok());
         assert!(check_min_hub_version(&mk(Some("0.0.1"))).is_ok());

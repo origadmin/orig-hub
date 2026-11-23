@@ -219,7 +219,16 @@
 | `plugin-row` | table 布局中的一行 | 插件域页面 · 表格 · 行 | 行内动作 `plugin-action-<id>` 按 `actions[].body.$row.<key>` 取值引用，宿主不执行表达式 |
 | `plugin-submit` | form 布局的提交按钮 | 插件域页面 · 表单 · 主操作 | 动作语义 → `Button`（TONE_VARIANT.primary），不得用裸 `<button>` |
 | `plugin-loading` | 数据拉取中的占位 | 插件域页面 · 主内容 | 只在「尚无数据且正在拉」时出现；已有数据时静默刷新（不闪白） |
-| `plugin-action-result` | 插件声明式动作完成后的可见结果 | 插件域页面 · 动作结果（BUG-1107） | 成功消息来自响应 `message`；失败仍走 `plugin-error`；`intent=preview` 打开唯一播放器，不靠本条证明成功 |
+| `plugin-action-result` | 插件声明式动作完成后的可见结果 | 插件域页面 · 动作结果（BUG-1107） | 成功消息来自响应 `message`；失败仍走 `plugin-error`；`intent=preview` 打开唯一播放器，`intent=ingest` 打开流程容器而不写本条（BUG-1143） |
+| `plugin-ingest-dialog` | 一次入库流程（详情/字段/确认/任务态的容器） | 插件域页面 · 模态流程（BUG-1143） | 点击 `intent=ingest` 后先出现；提交前不 POST；关闭只走 ✕/Esc/显式按钮，遮罩不关闭（BUG-560） |
+| `plugin-ingest-heading` | 流程容器标题 | 流程容器 · 说明 | 来自 `flow.title`，纯说明非入口；不得拿它冒充任务完成 |
+| `plugin-ingest-detail` | 详情摘要（标题/集数） | 流程容器 · 说明 | 来自 `detailPath` 的详情字段；读取失败必须直出原因，不得显示空摘要 |
+| `plugin-ingest-field-<key>` | 本次入库的一个可确认字段（片名/集范围等） | 流程容器 · 字段 | 值来自插件声明的 `flow.fields[].from`，用户可覆盖；字段名不写死在宿主 |
+| `plugin-ingest-cancel` | 放弃本次入库 | 流程容器 · 动作 | 只关闭容器、不提交任何 POST；与 `plugin-ingest-done` 区分（后者在提交后） |
+| `plugin-ingest-submit` | 本批内容的入库确认 | 流程容器 · 动作 | 只在容器内确认后 POST `flow.submitPath`，不允许卡片点击直接提交 |
+| `plugin-ingest-result` | 提交响应消息 | 流程容器 · 结果 | 来自响应 `message`；只是结果文案，任务真源以 `plugin-ingest-task-list` 为准 |
+| `plugin-ingest-task-list` | 入库任务真源（排队/执行/完成） | 流程容器 · 任务态 | 有 `flow.tasksPath` 时按真源轮询；缺字段时用静态文案冒充完成即 FAIL |
+| `plugin-ingest-done` | 本次流程的显式收尾 | 流程容器 · 动作 | 只有提交后出现；不等它就不算用户确认读完结果 |
 | `plugins-registry-error` | 插件注册表**读取/解析失败**原因 | 设置 · 插件分区（BUG-856） | 与「已装插件为空」严格分开：注册表坏了必须直出 `parse plugin registry <path>: …`，不得呈现成「没有插件」（取不到 ≠ 没有） |
 | `page-template-header` | 页面壳四件套容器（title/secondary/filter/primary） | 全站页面壳 · 顶部 | BUG-848：内置域由 `ContextBar` 提供、插件域由 `PageTemplate` 提供，同屏 `page-title` 只允许 1 个 |
 

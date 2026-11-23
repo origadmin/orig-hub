@@ -1032,13 +1032,29 @@ export interface PluginTemplateAction {
   id: string
   label?: string
   /**
-   * 声明式动作语义（BUG-1106/1107）：宿主按 intent 承接结果，不认识具体插件。
-   * `preview` = 响应带 `viewer`，宿主打开唯一播放器；`notify` = 展示响应 message。
+   * 声明式动作语义（BUG-1106/1107/1143）：宿主按 intent 承接结果，不认识具体插件。
+   * `preview` = 响应带 `viewer`，宿主打开唯一播放器；`notify` = 展示响应 message；
+   * `drill` = 声明式下钻到插件的另一页（BUG-1142）；`ingest` = 标准入库流程容器（BUG-1143）。
    */
-  intent?: 'preview' | 'notify'
+  intent?: 'preview' | 'notify' | 'drill' | 'ingest'
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   path: string
   body?: Record<string, unknown>
+  /** `intent=ingest` 的流程声明；缺失即结构错误，宿主不猜、不回退成 toast。 */
+  flow?: PluginIngestFlow
+  /** `intent=drill` 的目标页 id 与传递给下钻页的参数（`$row.*` 取值）。 */
+  drill?: { page: string; params?: Record<string, unknown> }
+}
+
+/** BUG-1143：零 JS 插件的标准入库流程契约（详见 specs/feature-plugins.md §12）。 */
+export interface PluginIngestFlow {
+  title?: string
+  detailPath?: string
+  fields: PluginTemplateField[]
+  submitPath: string
+  submitBody?: Record<string, unknown>
+  tasksPath?: string
+  pollMs?: number
 }
 
 export interface PluginTemplateField {
@@ -1047,6 +1063,9 @@ export interface PluginTemplateField {
   type?: string
   options?: { value: string; label: string }[]
   required?: boolean
+  /** 详情响应中的点分取值路径（`episodes.-1.ep` = 数组末项），只用于 ingest 流程。 */
+  from?: string
+  default?: string | number
 }
 
 export interface PluginTemplateGroup {

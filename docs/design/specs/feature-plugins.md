@@ -279,3 +279,50 @@ PluginRegistry::capabilities(cap: &str) -> Vec<CapabilityContribution>
 - **现象**：反推证明"共通插件模块"目前只有 5 项事实标准在跑，§2 的 10 类能力 / 两套 HTTP 面 / Source 面板全是纸面；此前 workbench 方案失败正是因为跳过了这一步。
 - **处置**：按 R0→R4 施工，先固化事实（含插件工具栏分层 V5），再做最小消费层；本轮只出反推与计划，不改产品代码、不重建 release、不重装用户端插件。
 - **请求**：请裁定「**按 R0→R4 反推路线落地**」或「**只做 R0（固化事实标准 + 插件工具栏分层）**」。
+
+## 12. 标准动作能力：`intent=ingest`（BUG-1143，2026-11-23 缺陷修复）
+
+> 本节是缺陷修复所需的**最小宿主标准能力**，不是 §8/R0–R4 的重新拍板。缺陷事实：插件把「入库」声明成 `intent=notify`，宿主只回一行结果条（`TemplateRenderer.tsx` 的 `plugin-action-result`），选择/确认/任务态全缺，用户判定「完全无法工作」。
+
+### 12.1 契约（零插件 JS；宿主只认 intent 与声明字段）
+
+`actions[]` 新增 `intent: 'ingest'`，并必须自带 `flow`：
+
+| 字段 | 含义 | 必填 |
+|---|---|---|
+| `flow.title` | 流程容器标题（**不是页面标题**，页面标题仍归工具栏 L1） | 否 |
+| `flow.detailPath` | GET 详情模板；支持 `$row.<key>` 占位；失败直出原因 | 否 |
+| `flow.fields[]` | `{key,label,type:'text'\|'number',from?,default?}`；`from` 是详情响应内的点分路径（`episodes.-1.ep` 表示数组末项） | 是 |
+| `flow.submitPath` / `submitBody` | 确认后的 POST；`submitBody` 支持 `$row.*` 与 `$form.*` | 是 |
+| `flow.tasksPath` | GET 任务列表（`{rows:[{id,status,progress,note}]}`）；轮询真源，不猜状态 | 否 |
+| `flow.pollMs` | 轮询间隔，默认 1000ms；上限 60 轮 | 否 |
+
+### 12.2 宿主行为判据
+
+1. 点击后**先打开流程容器**（`DialogShell`），不立即提交、不显示「已提交」一行提示。
+2. 容器内有详情摘要、可编辑字段、显式「确认入库」与关闭路径；遮罩不关闭（继承 BUG-560）。
+3. 提交后容器内出现结果与任务表（有 `tasksPath` 时按真源轮询），直到 `done/error` 或用户显式关闭；失败原因可处置。
+4. `intent=notify/preview` 行为逐字节不变（P3：未声明新能力的插件零回归）。
+5. 反向证伪：`intent` 退回 `notify` 或删掉 `flow` 时，新断言必须 FAIL。
+
+### 12.3 真源与边界
+
+- 详情/任务数据都经 `pluginRequest(pluginId, path)`（`/api/plugin/<id>/*` 白名单代理），插件不得给宿主绝对 URL。
+- 宿主不等同于插件业务：不写死插件 id、端点名或集数字段；一切从 `flow` 声明取。
+- 与 G4（`selection` 批量绑定）的边界：本期只做**单行入库流程**；批量编排仍是 G4 独立能力，不用本能力冒充。
+
+## 13. 标准动作能力：`intent=drill`（BUG-1142，2026-11-23 缺陷修复）
+
+### 13.1 契约
+
+- 插件 `plugin.toml` 用 `[[ui_page]] { id, label, path }` 声明附加声明式页；`main` / `config` 是保留 id，路径仍由 `read_ui_template` 做目录穿越校验。未知 `?page=` 一律 422，不回退主页。
+- 行级动作 `intent:'drill'` 带 `drill:{ page, params }`；`params` 只支持 `$row.<key>` 取值引用。
+- 宿主 `PluginPage` 持有页面上下文并下传给 `TemplateRenderer`，`dataSource.path` 的 `{key}` 占位由上下文替换；切页即清空，不进 URL / localStorage。
+
+### 13.2 判据
+
+1. 参考插件首屏是频道目录，点「查看内容」进入**频道内容页**（消息流，非目录卡片），数据来自消息端点。
+2. 内容页行级具备真实操作（详情 / 入库流程），不是零动作只读墙。
+3. 附加页必须由插件 manifest 声明；新增同类页面时宿主 `git diff = 0`。
+4. 禁止在宿主导入/挂载内置 `TgPanel` 伪造「完全一样」（2026-11-23 M6 裁定）；判据是功能相似与独立契约。
+5. 反向证伪：删掉 `[[ui_page]]` 或把 drill 退回 notify 时，静态断言必须 FAIL。

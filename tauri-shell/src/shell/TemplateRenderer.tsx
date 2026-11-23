@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from '../i18n'
 import type {
+  PluginIngestFlow,
   PluginTemplate,
   PluginTemplateAction,
   PluginTemplateColumn,
@@ -29,6 +30,7 @@ import { daemonBase, httpStatusOf, pluginRequest } from '../api/daemon'
 import type { ViewerItem } from '../types'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
+import { DialogShell } from '../components/ui/dialog'
 import { Progress } from '../components/ui/progress'
 import { SectionCard } from '../components/ui/section-card'
 import { NativeSelect } from '../components/ui/select'
@@ -94,6 +96,68 @@ function formatDate(v: unknown): string {
   // 秒 / 毫秒都接受：模板作者不该被时间单位绊倒（>1e12 视为毫秒）。
   const ms = n > 1e12 ? n : n * 1000
   return new Date(ms).toLocaleString()
+}
+
+/**
+ * BUG-1143：点分取值路径。数组末项用 `-1`（`episodes.-1.ep`），
+ * 让插件只声明数据形状，宿主不认具体业务字段。取不到返回 undefined，绝不猜。
+ */
+function pickPath(obj: unknown, path: string): unknown {
+  let cur: unknown = obj
+  for (const seg of path.split('.')) {
+    if (Array.isArray(cur)) {
+      const i = seg === '-1' ? cur.length - 1 : Number(seg)
+      if (!Number.isInteger(i) || i < 0 || i >= cur.length) return undefined
+      cur = cur[i]
+    } else if (cur && typeof cur === 'object') {
+      cur = (cur as Record<string, unknown>)[seg]
+    } else {
+      return undefined
+    }
+  }
+  return cur
+}
+
+/** `$row.x` / `$form.x` 是取值引用，不是模板语言；递归展开，未命中的引用保留原串以便排查。 */
+function resolveRefs<T>(value: T, row: Record<string, unknown>, form?: Record<string, unknown>): T {
+  if (typeof value === 'string') {
+    if (value.startsWith('$row.')) {
+      const v = pickPath(row, value.slice(5))
+      return (v === undefined ? value : v) as T
+    }
+    if (value.startsWith('$form.') && form) {
+      const v = pickPath(form, value.slice(6))
+      return (v === undefined ? value : v) as T
+    }
+    return value
+  }
+  if (Array.isArray(value)) return value.map((v) => resolveRefs(v, row, form)) as T
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = resolveRefs(v, row, form)
+    return out as T
+  }
+  return value
+}
+
+/**
+ * 路径里的内嵌引用（`/x?chatId=$row.chatId`）与 body 里的整值引用不同：
+ * 整值 `$row.k` 由 resolveRefs 处理，内嵌必须先做字符串替换，否则会把
+ * `$row.chatId` 原样发给插件 —— 服务器拿到字面量后 404，界面只显示「请确认入库范围」。
+ */
+function resolvePathRefs(path: string, row: Record<string, unknown>, form?: Record<string, unknown>): string {
+  return path.replace(/\$(row|form)\.([A-Za-z_][A-Za-z0-9_.]*)/g, (whole, scope: string, keyPath: string) => {
+    const v = pickPath(scope === 'row' ? row : form, keyPath)
+    return v === undefined || v === null ? whole : encodeURIComponent(String(v))
+  })
+}
+
+/** 下钻页的 dataSource 可用 `{key}` 引用上下文（如 `{chatId}`）；未给出的占位保持原样。 */
+function applyContext(path: string, context?: Record<string, unknown>): string {
+  return path.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, key: string) => {
+    const v = context?.[key]
+    return v === undefined || v === null ? whole : encodeURIComponent(String(v))
+  })
 }
 
 function renderValue(type: string | undefined, value: unknown): React.ReactNode {
@@ -165,13 +229,16 @@ interface RendererProps {
   onOpenConfig?: () => void
   /** BUG-1106：intent=preview 的动作把插件返回的 viewer 交给唯一播放器。 */
   onOpenViewer?: (v: { items: ViewerItem[]; index: number; title?: string; continuous?: boolean }) => void
+  /** BUG-1142：intent=drill 把行上下文交给插件页；宿主不知道任何插件业务字段。 */
+  context?: Record<string, unknown>
+  onNavigate?: (page: string, params: Record<string, unknown>) => void
 }
 
 /**
  * 四布局渲染器。数据源拉取、动作提交、错误呈现都在这一层统一，
  * 布局之间只差「怎么摆」——这正是「插件只出声明」的落点。
  */
-export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, configAvailable, onOpenConfig, onOpenViewer }: RendererProps) {
+export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, configAvailable, onOpenConfig, onOpenViewer, context, onNavigate }: RendererProps) {
   const { t } = useTranslation()
   const [data, setData] = useState<unknown>(null)
   const [loading, setLoading] = useState(false)
@@ -183,8 +250,13 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set())
   // BUG-1116：可翻页数据源的页码是宿主状态，不允许写死在路径模板里。
   const [page, setPage] = useState(1)
+  // BUG-1142：下钻上下文只影响数据源路径，不改模板本体；没有上下文时逐字节等于旧行为。
   const dataPath = template.dataSource?.path
+    ? applyContext(template.dataSource.path, context)
+    : template.dataSource?.path
   const pagination = template.dataSource?.pagination === true
+  /** BUG-1143：ingest 流程是独立容器，点击不提交、不留「已提交」单行提示。 */
+  const [ingest, setIngest] = useState<{ action: PluginTemplateAction; row: Record<string, unknown>; label: string } | null>(null)
   /**
    * BUG-1140：card 布局改用无限滚动（无极翻页）——触底自动加载下一页并 append。
    * table 布局保留传统上一页/下一页（表格行定位需要稳定页码，用户只在线流卡片报此问题）。
@@ -261,10 +333,28 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   }, [load, page, infiniteScroll])
 
   const runAction = useCallback(
-    async (a: PluginTemplateAction, key: string, label: string) => {
-      setBusyKeys((prev) => new Set(prev).add(key))
+    async (a: PluginTemplateAction, key: string, label: string, row: Record<string, unknown> = {}) => {
       setError(null)
       setErrorStatus(undefined)
+      // BUG-1142：drill 是声明式下钻，不是 HTTP 动作；页 id 与参数都来自模板声明。
+      if (a.intent === 'drill') {
+        if (!a.drill?.page || !onNavigate) {
+          setError(`${label}: drill intent needs a declared page and a host navigation target`)
+          return
+        }
+        onNavigate(a.drill.page, resolveRefs(a.drill.params ?? {}, row) as Record<string, unknown>)
+        return
+      }
+      // BUG-1143：ingest 必须先进入流程容器，绝不在这里 POST、绝不弹一行结果。
+      if (a.intent === 'ingest') {
+        if (!a.flow?.submitPath || !Array.isArray(a.flow.fields)) {
+          setError(`${label}: ingest intent needs flow.submitPath and flow.fields`)
+          return
+        }
+        setIngest({ action: a, row, label })
+        return
+      }
+      setBusyKeys((prev) => new Set(prev).add(key))
       // BUG-1121 / 九点反馈第7点：preview（点击→播放）是单步动作，播放器立即打开，
       // 不再显示"已提交：X"这种无语义中间态；有结果的动作（ingest）才给提交反馈。
       if (a.intent !== 'preview') setActionResult(`已提交：${label}`)
@@ -316,7 +406,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         })
       }
     },
-    [onOpenViewer, pluginId, load, page],
+    [onOpenViewer, onNavigate, pluginId, load, page],
   )
 
   const rows = useMemo(() => {
@@ -391,6 +481,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   }
 
   return (
+    <>
     <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid={`plugin-page-${template.layout}`}>
       {/*
         BUG-1135：此处不再渲染 template.title 标题。页面标题唯一落点是工具栏
@@ -500,11 +591,209 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       ) : null}
       {/* BUG-1141：哨兵由 CardLayout 渲染在滚动 grid 内部，外壳不再放第二份。 */}
     </div>
+      {ingest ? (
+        <IngestFlowDialog
+          pluginId={pluginId}
+          flow={ingest.action.flow as PluginIngestFlow}
+          row={ingest.row}
+          label={ingest.label}
+          onClose={() => setIngest(null)}
+        />
+      ) : null}
+    </>
   )
 }
 
 function isLayout(v: string): v is PluginTemplate['layout'] {
   return v === 'table' || v === 'detail' || v === 'form' || v === 'dashboard' || v === 'card'
+}
+
+interface IngestTaskRow {
+  id?: string
+  status?: string
+  progress?: number
+  note?: string
+}
+
+/**
+ * BUG-1143：零 JS 插件的标准入库流程容器。
+ *
+ * 不是「toast + 一行结果」：详情 → 可编辑字段 → 显式确认 → 任务真源轮询，
+ * 四步都在同一个可见面板里。宿主只认 `flow` 声明，不知道插件业务端点/集数字段。
+ * 关闭仍守 DialogShell 的三条路（✕ / Esc / 显式按钮），遮罩不关闭（BUG-560）。
+ */
+function IngestFlowDialog(props: {
+  pluginId: string
+  flow: PluginIngestFlow
+  row: Record<string, unknown>
+  label: string
+  onClose: () => void
+}) {
+  const { pluginId, flow, row, label, onClose } = props
+  const [detail, setDetail] = useState<unknown>(null)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [form, setForm] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {}
+    for (const f of flow.fields) init[f.key] = f.default === undefined || f.default === null ? '' : String(f.default)
+    return init
+  })
+  const [submitting, setSubmitting] = useState(false)
+  const [result, setResult] = useState<string | null>(null)
+  const [tasks, setTasks] = useState<IngestTaskRow[]>([])
+  const [taskError, setTaskError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!flow.detailPath) return
+    let alive = true
+    void pluginRequest<unknown>(pluginId, resolvePathRefs(flow.detailPath, row))
+      .then((body) => {
+        if (!alive) return
+        setDetail(body)
+        // `from` 是详情内的点分路径；-1 = 数组末项。只填空值，用户输入优先。
+        setForm((prev) => {
+          const next = { ...prev }
+          for (const f of flow.fields) {
+            if (!f.from || next[f.key]) continue
+            const v = pickPath(body, f.from)
+            if (v !== undefined && v !== null) next[f.key] = String(v)
+          }
+          return next
+        })
+      })
+      .catch((e: unknown) => {
+        if (alive) setDetailError(e instanceof Error ? e.message : String(e))
+      })
+    return () => { alive = false }
+  }, [flow.detailPath, flow.fields, pluginId, row])
+
+  useEffect(() => {
+    if (!flow.tasksPath || !result) return
+    let alive = true
+    let timer: number | undefined
+    let rounds = 0
+    const interval = Math.max(200, Math.min(5000, flow.pollMs ?? 1000))
+    const tick = async () => {
+      if (!alive) return
+      try {
+        const body = await pluginRequest<{ rows?: IngestTaskRow[] }>(
+          pluginId,
+          resolvePathRefs(flow.tasksPath as string, row, form),
+        )
+        if (!alive) return
+        const rows = Array.isArray(body?.rows) ? body.rows : []
+        setTasks(rows)
+        setTaskError(null)
+        if (rows.some((t) => t.status === 'done' || t.status === 'error' || t.status === 'failed')) return
+      } catch (e) {
+        if (alive) setTaskError(e instanceof Error ? e.message : String(e))
+        return
+      }
+      if (++rounds < 60) timer = window.setTimeout(() => void tick(), interval)
+    }
+    timer = window.setTimeout(() => void tick(), interval)
+    return () => { alive = false; if (timer !== undefined) window.clearTimeout(timer) }
+  }, [flow.tasksPath, flow.pollMs, pluginId, row, form, result])
+
+  const submit = async () => {
+    setSubmitting(true)
+    setResult(null)
+    setTasks([])
+    setTaskError(null)
+    try {
+      const body = await pluginRequest<Record<string, unknown> | null>(pluginId, resolvePathRefs(flow.submitPath, row, form), {
+        method: 'POST',
+        body: JSON.stringify(resolveRefs(flow.submitBody ?? {}, row, form)),
+        headers: { 'content-type': 'application/json' },
+      })
+      const message = body && typeof body.message === 'string' ? body.message : '入库请求已完成'
+      setResult(message)
+      if (!flow.tasksPath) setTasks([])
+    } catch (e) {
+      setResult(`失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const detailTitle = detail && typeof detail === 'object' ? (detail as { title?: unknown }).title : undefined
+  const episodeCount = detail && typeof detail === 'object'
+    ? (detail as { episodes?: unknown }).episodes
+    : undefined
+
+  return (
+    <DialogShell
+      title={flow.title ?? label}
+      onClose={onClose}
+      testId="plugin-ingest-dialog"
+      panelTestId="plugin-ingest-panel"
+      shellClassName="w-full max-w-2xl"
+    >
+      <div className="max-h-[80vh] overflow-auto rounded-lg border border-border-subtle bg-surface p-5">
+        <h2 className="pr-8 text-base font-semibold text-fg-strong" data-testid="plugin-ingest-heading">
+          {flow.title ?? label}
+        </h2>
+        <p className="mt-1 text-xs text-fg-soft" data-testid="plugin-ingest-detail">
+          {detailError
+            ? `详情读取失败：${detailError}`
+            : detailTitle
+              ? `${String(detailTitle)}${Array.isArray(episodeCount) ? ` · 共 ${episodeCount.length} 集` : ''}`
+              : '请确认入库范围'}
+        </p>
+        <div className="mt-4 flex flex-col gap-3">
+          {flow.fields.map((f) => (
+            <label key={f.key} className="flex items-center gap-3 text-xs text-fg-mid">
+              <span className="w-20 shrink-0">{f.label ?? f.key}</span>
+              <Input
+                type={f.type === 'number' ? 'number' : 'text'}
+                value={form[f.key] ?? ''}
+                disabled={submitting}
+                data-testid={`plugin-ingest-field-${f.key}`}
+                onChange={(e) => setForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
+              />
+            </label>
+          ))}
+        </div>
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button size="xs" variant="secondary" data-testid="plugin-ingest-cancel" onClick={onClose}>取消</Button>
+          <Button
+            size="xs"
+            data-testid="plugin-ingest-submit"
+            disabled={submitting || Boolean(detailError)}
+            aria-busy={submitting}
+            onClick={() => void submit()}
+          >
+            {submitting ? '入库中…' : '确认入库'}
+          </Button>
+        </div>
+        {result ? (
+          <div role="status" className="mt-4 rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-xs text-fg-mid" data-testid="plugin-ingest-result">
+            {result}
+          </div>
+        ) : null}
+        {flow.tasksPath && result ? (
+          <div className="mt-4" data-testid="plugin-ingest-task-list">
+            <div className="mb-2 text-xs font-medium text-fg-strong">入库任务</div>
+            {taskError ? <div className="text-xs text-danger">{taskError}</div> : null}
+            {tasks.length === 0 ? <div className="text-xs text-fg-soft">任务状态加载中…</div> : null}
+            {tasks.map((task) => (
+              <div key={task.id ?? String(task)} className="mb-1 flex items-center gap-2 text-xs" data-testid={`plugin-ingest-task-${String(task.id ?? '')}`}>
+                <Badge variant={task.status === 'done' ? 'success' : task.status === 'error' || task.status === 'failed' ? 'danger' : 'secondary'}>
+                  {task.status ?? 'running'}
+                </Badge>
+                <span className="tabular-nums text-fg-soft">{typeof task.progress === 'number' ? `${task.progress}%` : ''}</span>
+                <span className="truncate text-fg-mid">{task.note ?? ''}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {result ? (
+          <div className="mt-5 flex justify-end">
+            <Button size="xs" variant="secondary" data-testid="plugin-ingest-done" onClick={onClose}>完成</Button>
+          </div>
+        ) : null}
+      </div>
+    </DialogShell>
+  )
 }
 
 /**
@@ -527,7 +816,7 @@ function CardLayout({
   columns: PluginTemplateColumn[]
   actions: PluginTemplateAction[]
   busyKeys: Set<string>
-  onAction: (a: PluginTemplateAction, key: string, label: string) => void
+  onAction: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>) => void
   /** BUG-1141：无限滚动哨兵必须作为 grid 的最后一个子元素渲染。 */
   sentinel?: ReactNode
 }) {
@@ -610,7 +899,7 @@ function CardLayout({
                         size="xs"
                         variant="secondary"
                         className="flex-1"
-                        onClick={() => onAction(resolveRowAction(a, row), key, `${a.label ?? a.id}${title ? ` · ${title}` : ''}`)}
+                        onClick={() => onAction(resolveRowAction(a, row), key, `${a.label ?? a.id}${title ? ` · ${title}` : ''}`, row)}
                       >
                         {a.label ?? a.id}{busy ? '…' : ''}
                       </Button>
@@ -638,7 +927,7 @@ function TableLayout({
   columns: PluginTemplateColumn[]
   actions: PluginTemplateAction[]
   busyKeys: Set<string>
-  onAction: (a: PluginTemplateAction, key: string, label: string) => void
+  onAction: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>) => void
 }) {
   if (columns.length === 0) {
     return <PageError testId="plugin-render-error" message="table layout requires `columns`" />
@@ -696,7 +985,7 @@ function TableLayout({
                             aria-busy={busy}
                             size="xs"
                             variant="secondary"
-                            onClick={() => onAction(resolveRowAction(a, row), key, label)}
+                            onClick={() => onAction(resolveRowAction(a, row), key, label, row)}
                           >
                             {a.label ?? a.id}
                             {busy ? '…' : ''}
@@ -903,7 +1192,7 @@ function DashboardLayout({
   tiles: PluginTemplateTile[]
   actions: PluginTemplateAction[]
   busyKeys: Set<string>
-  onAction: (a: PluginTemplateAction, key: string, label: string) => void
+  onAction: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>) => void
 }) {
   const src = (data ?? {}) as Record<string, unknown>
   if (tiles.length === 0) {

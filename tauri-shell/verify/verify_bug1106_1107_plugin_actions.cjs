@@ -3,7 +3,7 @@
 /**
  * BUG-1106/1107：插件声明式动作必须有可见结果。
  *  - preview intent → 打开宿主唯一播放器（不是点了没反应）；
- *  - notify intent  → 展示插件响应 message（入库不再无声）；
+ *  - ingest intent  → 进入标准流程容器（详情预填→确认→任务态），BUG-1143 起不再是一行 toast；
  *  - 插件 service 必须能解析宿主 ffmpeg，并直出可 Range 的预览字节。
  */
 const fs = require('node:fs')
@@ -27,7 +27,8 @@ function staticChecks(s) {
   check('S2 动作结果有独立可见出口', /data-testid="plugin-action-result"/.test(s.renderer))
   check('S3 插件页把播放器入口接进宿主 store', /onOpenViewer=\{openViewer\}/.test(s.mainLayout) && /onOpenViewer=\{onOpenViewer\}/.test(s.pluginPage))
   check('S4 UI 入口已登记', /plugin-action-result/.test(s.uiEntries))
-  check('S5 在线流模板声明 preview/notify', /"intent": "preview"/.test(s.uiList) && /"intent": "notify"/.test(s.uiList))
+  // BUG-1143：入库已从 notify 一行提示升级为 intent=ingest 标准流程容器。
+  check('S5 在线流模板声明 preview/ingest 流程', /"intent": "preview"/.test(s.uiList) && /"intent": "ingest"/.test(s.uiList) && /"tasksPath"/.test(s.uiList))
   check('S6 插件用宿主 ffmpeg 解析链', /require\('\.\/tools'\)/.test(s.hls) && /resolveTool\('ffmpeg'\)/.test(s.hls) && /resolveTool\('ffprobe'\)/.test(s.hls))
   check('S7 tools.js 覆盖 LOCALAPPDATA/OrigHub/bin', /OrigHub', 'bin'/.test(s.tools) || /OrigHub.*bin/.test(s.tools))
   check('S8 插件直出 Range 预览', /p\.startsWith\('\/preview\/'\)/.test(s.server) && /content-range/.test(s.server))
@@ -77,8 +78,14 @@ async function installFetchStub(page) {
           },
         })
       }
+      if (url.includes('/api/plugin/stream-ingest/detail')) {
+        return json({ id: 'stub-1', title: '验收条目', episodes: [{ ep: 1 }, { ep: 2 }] })
+      }
       if (url.includes('/api/plugin/stream-ingest/ingest')) {
         return json({ ohcId: 'stub-1', message: '已入库：1 集' })
+      }
+      if (url.includes('/api/plugin/stream-ingest/tasks')) {
+        return json({ rows: [{ id: 'stub-task', status: 'done', progress: 100, note: '验收任务完成' }] })
       }
       return original(input, init)
     }
@@ -109,7 +116,8 @@ async function installFetchStub(page) {
     await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
     await installFetchStub(page)
     await page.click('[data-testid="nav-plugin-stream-ingest"]')
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="plugin-row"]'), {
+    // BUG-1143：在线流从 table 迁到 card 布局，行出口是 plugin-card/action（不再有 plugin-row）。
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="plugin-action-prepare"]'), {
       timeout: 15000,
       intervalMs: 200,
     })
@@ -132,17 +140,34 @@ async function installFetchStub(page) {
     await page.evaluate(() => window.__origStore.getState().closeViewer())
     await delay(400)
 
+    // BUG-1143：入库不再是点击即 POST + 一行 toast，而是标准流程容器（详情预填→确认→任务态）。
     await page.click('[data-testid="plugin-action-ingest"]')
-    let resultVisible = false
+    let flowVisible = false
     try {
       await page.waitForFunction((sel) => {
         const el = document.querySelector(sel)
         return !!el && getComputedStyle(el).display !== 'none'
-      }, { timeout: 8000, intervalMs: 200, args: ['[data-testid="plugin-action-result"]'] })
-      resultVisible = true
+      }, { timeout: 8000, intervalMs: 200, args: ['[data-testid="plugin-ingest-dialog"]'] })
+      flowVisible = true
     } catch { /* 判红 */ }
-    const resultText = resultVisible ? await page.evaluate(() => document.querySelector('[data-testid="plugin-action-result"]').textContent.trim()) : ''
-    check('R3 入库动作给出可见结果', resultVisible && resultText.includes('已入库'), resultText)
+    check('R3 入库动作进入流程容器而非一行提示', flowVisible, '')
+
+    await page.waitForFunction(() => {
+      const a = document.querySelector('[data-testid="plugin-ingest-field-fromEp"]')
+      const b = document.querySelector('[data-testid="plugin-ingest-field-toEp"]')
+      return !!a && !!b && String(a.value).length > 0 && String(b.value).length > 0
+    }, { timeout: 8000, intervalMs: 200 })
+    await page.click('[data-testid="plugin-ingest-submit"]')
+    let taskVisible = false
+    try {
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-testid="plugin-ingest-task-list"]')
+        return !!el && /done/.test(el.textContent || '')
+      }, { timeout: 8000, intervalMs: 200 })
+      taskVisible = true
+    } catch { /* 判红 */ }
+    const taskText = taskVisible ? await page.evaluate(() => document.querySelector('[data-testid="plugin-ingest-task-list"]').textContent.trim()) : ''
+    check('R3b 确认后出现任务真源', taskVisible, taskText.slice(0, 80))
 
     const calls = await page.evaluate(() => window.__stubCalls.map((x) => ({ url: x.url, method: x.method })))
     check('R4 prepare/ingest 都真实发起 POST', calls.some((x) => x.url.includes('/prepare') && x.method === 'POST') && calls.some((x) => x.url.includes('/ingest') && x.method === 'POST'), JSON.stringify(calls))
