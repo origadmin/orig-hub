@@ -14,7 +14,8 @@
  *   2. 所有请求路径必须落在 `/api/plugin/<id>/`（`pluginRequest` 直接 reject 越界路径）；
  *   3. 未知 `type` / 未知 `layout` 一律**报错而不是猜**（猜出来的渲染 = 静默错误）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from '../i18n'
 import type {
   PluginTemplate,
@@ -184,35 +185,80 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   const [page, setPage] = useState(1)
   const dataPath = template.dataSource?.path
   const pagination = template.dataSource?.pagination === true
+  /**
+   * BUG-1140：card 布局改用无限滚动（无极翻页）——触底自动加载下一页并 append。
+   * table 布局保留传统上一页/下一页（表格行定位需要稳定页码，用户只在线流卡片报此问题）。
+   * 两者共用同一个 `load(targetPage, append)`，数据源契约零变化。
+   */
+  const infiniteScroll = pagination && template.layout === 'card'
+  const loadingRef = useRef(false)
+  // 记录 effect 已经整页加载过的页码；追加模式由 observer 直接调 load，不经过 effect。
+  const lastFullLoadPageRef = useRef(0)
 
   useEffect(() => {
     setPage(1)
+    lastFullLoadPageRef.current = 0
   }, [dataPath])
 
-  const load = useCallback(async (targetPage: number) => {
+  const load = useCallback(async (targetPage: number, append = false) => {
     if (!dataPath) {
       setData(null)
       return
     }
     const path = dataPath.replace(/\{page\}/g, String(targetPage))
     setLoading(true)
+    loadingRef.current = true
     setError(null)
     setErrorStatus(undefined)
     try {
       const body = await pluginRequest<unknown>(pluginId, path)
-      setData(body)
+      if (append) {
+        // 追加模式：把新页 items 接到现有 items 之后，按行 key 去重（并发/重复触发不产生双份）。
+        setData((prev: unknown) => {
+          const prevItems = Array.isArray(prev)
+            ? prev
+            : (prev && typeof prev === 'object' && Array.isArray((prev as { items?: unknown }).items))
+              ? (prev as { items: unknown[] }).items
+              : []
+          const nextItems = Array.isArray(body)
+            ? body
+            : (body && typeof body === 'object' && Array.isArray((body as { items?: unknown }).items))
+              ? (body as { items: unknown[] }).items
+              : []
+          if (!Array.isArray(body) && body && typeof body === 'object') {
+            const merged = { ...(body as Record<string, unknown>) }
+            const seen = new Set(prevItems.map((it) => String((it as Record<string, unknown>)?.id ?? '')))
+            const deduped = nextItems.filter((it) => {
+              const key = String((it as Record<string, unknown>)?.id ?? '')
+              if (!key || seen.has(key)) return false
+              seen.add(key)
+              return true
+            })
+            merged.items = [...prevItems, ...deduped]
+            return merged
+          }
+          return [...prevItems, ...nextItems]
+        })
+      } else {
+        setData(body)
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setErrorStatus(httpStatusOf(e))
-      setData(null)
+      if (!append) setData(null)
     } finally {
       setLoading(false)
+      loadingRef.current = false
     }
   }, [pluginId, dataPath])
 
+  // 首屏 / 传统翻页：整页替换；无限滚动的第 2 页起：追加（observer 只推进 page，加载统一在这里）。
   useEffect(() => {
-    void load(page)
-  }, [load, page])
+    if (lastFullLoadPageRef.current === page) return
+    const append = infiniteScroll && lastFullLoadPageRef.current > 0 && page > lastFullLoadPageRef.current
+    lastFullLoadPageRef.current = page
+    void load(page, append)
+  }, [load, page, infiniteScroll])
 
   const runAction = useCallback(
     async (a: PluginTemplateAction, key: string, label: string) => {
@@ -285,16 +331,55 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     total?: number
     hasMore?: boolean
   }
-  const hasMore = pageMeta.hasMore ?? rows.length >= (pageMeta.pageSize ?? rows.length)
+  // BUG-1140：追加模式下 rows 是累积的，不能用 `rows.length >= pageSize` 兜底（会永远 hasMore）。
+  // 插件响应必须给 hasMore 真源；缺字段时追加模式保守视为无更多（宁可少加载，不无限请求）。
+  const hasMore = pageMeta.hasMore ?? (infiniteScroll ? false : rows.length >= (pageMeta.pageSize ?? rows.length))
   const totalPages = typeof pageMeta.total === 'number' && pageMeta.total >= 0 && (pageMeta.pageSize ?? 0) > 0
     ? Math.max(1, Math.ceil(pageMeta.total / Number(pageMeta.pageSize)))
     : null
+
+  /**
+   * BUG-1140：无限滚动哨兵。观察器只观察一个 1px 元素，触底即加载下一页并追加。
+   * - 依赖 hasMore/loading/page：加载中或已无更多时不触发；
+   * - observer 在 infiniteScroll=false 时断开，不干扰 table 的传统翻页；
+   * - 服务端 hasMore 是终止真源（append 后 pageMeta 被换成最新页，false 即停）。
+   */
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!infiniteScroll) return
+    const el = sentinelRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries[0]?.isIntersecting) return
+      if (loadingRef.current || !hasMore) return
+      loadingRef.current = true // 立即置位，防止 observer 在 setLoading 生效前重复触发
+      setPage((p) => p + 1) // 加载统一由上方 effect 承担（append 模式），避免双重请求
+    }, { rootMargin: '200px' })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [infiniteScroll, hasMore, page, load])
 
   // BUG-1098/1099：422 = 插件声明的必备前置条件未满足（如 baseUrl 未配置）。
   // 只凭 pages 元数据决定给不给「去配置」入口，宿主零逐插件分支；
   // 没有 config 页的插件仍走原错误态，不许无中生有按钮。
   // 状态码走结构化字段：入库动作会给错误串加「入库: 」前缀，读开头必然判丢。
   const needsConfig = Boolean(configAvailable && onOpenConfig && errorStatus === 422)
+
+  /**
+   * BUG-1141：哨兵必须住在**真正滚动的那个容器里**（CardLayout 的 grid）。
+   * 旧实现把它放在 grid 之外的外壳末尾：grid 内部 `overflow-auto` 滚动时哨兵
+   * 纹丝不动，IntersectionObserver 永远等不到「触底」⇒ 页面显示「滚动加载更多」
+   * 却永远停在第一页（真机截图已复现：已加载 100 条 / 共 538 条）。
+   */
+  const infiniteSentinel = infiniteScroll && hasMore ? (
+    <div
+      ref={sentinelRef}
+      className="h-px w-full shrink-0"
+      style={{ gridColumn: '1 / -1' }}
+      data-testid="plugin-infinite-sentinel"
+      aria-hidden="true"
+    />
+  ) : null
 
   if (!isLayout(template.layout)) {
     return (
@@ -307,11 +392,11 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid={`plugin-page-${template.layout}`}>
-      {template.title ? (
-        <h2 className="text-sm font-semibold text-fg-strong" data-testid="plugin-page-title">
-          {template.title}
-        </h2>
-      ) : null}
+      {/*
+        BUG-1135：此处不再渲染 template.title 标题。页面标题唯一落点是工具栏
+        （ContextBar > ViewTitle，文案取 pluginNav）；pageTitle prop 仅保留给 form 布局的
+        SectionCard 节标题（TemplateRenderer 内部），与页面标题是两回事。
+      */}
       {error ? (
         <PageError
           testId="plugin-error"
@@ -353,6 +438,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           actions={template.actions ?? []}
           busyKeys={busyKeys}
           onAction={runAction}
+          sentinel={infiniteSentinel}
         />
       ) : null}
       {template.layout === 'detail' ? (
@@ -380,36 +466,39 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       {pagination && (template.layout === 'table' || template.layout === 'card') ? (
         <div className="flex shrink-0 items-center justify-between gap-2" data-testid="plugin-pagination">
           <span className="text-[11px] text-fg-soft" data-testid="plugin-page-status">
-            第 {pageMeta.page ?? page} 页 · 本页 {rows.length} 条
-            {typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}
-            {totalPages ? ` · 共 ${totalPages} 页` : ''}
+            {infiniteScroll
+              ? `已加载 ${rows.length} 条${loading ? ' · 加载中…' : hasMore ? ' · 滚动加载更多' : ''}${typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}`
+              : `第 ${pageMeta.page ?? page} 页 · 本页 ${rows.length} 条${typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}${totalPages ? ` · 共 ${totalPages} 页` : ''}`}
           </span>
-          <div className="flex items-center gap-1">
-            {page > 1 ? (
-              <Button
-                size="xs"
-                variant="secondary"
-                data-testid="plugin-page-prev"
-                disabled={loading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                上一页
-              </Button>
-            ) : null}
-            {hasMore ? (
-              <Button
-                size="xs"
-                variant="secondary"
-                data-testid="plugin-page-next"
-                disabled={loading}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                下一页
-              </Button>
-            ) : null}
-          </div>
+          {!infiniteScroll ? (
+            <div className="flex items-center gap-1">
+              {page > 1 ? (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  data-testid="plugin-page-prev"
+                  disabled={loading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  上一页
+                </Button>
+              ) : null}
+              {hasMore ? (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  data-testid="plugin-page-next"
+                  disabled={loading}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  下一页
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
+      {/* BUG-1141：哨兵由 CardLayout 渲染在滚动 grid 内部，外壳不再放第二份。 */}
     </div>
   )
 }
@@ -432,12 +521,15 @@ function CardLayout({
   actions,
   busyKeys,
   onAction,
+  sentinel,
 }: {
   rows: Record<string, unknown>[]
   columns: PluginTemplateColumn[]
   actions: PluginTemplateAction[]
   busyKeys: Set<string>
   onAction: (a: PluginTemplateAction, key: string, label: string) => void
+  /** BUG-1141：无限滚动哨兵必须作为 grid 的最后一个子元素渲染。 */
+  sentinel?: ReactNode
 }) {
   const coverCol = columns.find((c) => c.type === 'image')
   const titleCol = columns.find((c) => c.type === 'title') ?? columns.find((c) => c.key === 'title')
@@ -447,8 +539,15 @@ function CardLayout({
     return <div className="py-16 text-center text-xs text-fg-soft" data-testid="plugin-card-empty">暂无数据</div>
   }
   return (
+    /*
+     * BUG-1141：隐式行必须按内容取高。实测 40 卡 / 5 列时浏览器把 9 条 auto 行
+     * 压进 848px 容器 ⇒ 每张卡只剩 94px（100 卡时约 7px），封面/标题/按钮全被
+     * `overflow-hidden` 裁成细条 —— 这就是截图「全成条状」的根因。
+     * grid-auto-rows:max-content 实测把卡高恢复为 254px、scrollHeight 2129px。
+     */
     <div
       className="grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-auto sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+      style={{ gridAutoRows: 'max-content' }}
       data-testid="plugin-card-grid"
     >
       {rows.map((row, i) => {
@@ -461,7 +560,7 @@ function CardLayout({
             className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border-subtle bg-surface-2/40 transition-colors hover:border-accent/60"
             data-testid="plugin-card"
           >
-            <div className="relative aspect-[3/4] w-full overflow-hidden bg-surface-2">
+            <div className="relative h-[220px] w-full shrink-0 overflow-hidden bg-surface-2 sm:h-[260px]">
               {coverOk ? (
                 <img
                   src={`${daemonBase()}${coverRaw}`}
@@ -523,6 +622,7 @@ function CardLayout({
           </div>
         )
       })}
+      {sentinel}
     </div>
   )
 }

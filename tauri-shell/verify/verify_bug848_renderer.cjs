@@ -4,7 +4,7 @@
  *
  * 判据来自 BUG-848 档「验收判据」第二条：
  *   - 四布局由**同一份 schema** 渲染（`table` / `detail` / `form` / `dashboard`）；
- *   - `page-title` 每屏恰好 1 个；
+ *   - `page-title` 每屏恰好 1 个（BUG-1135：须位于 context-bar-header 内，内容区不得再有标题）；
  *   - 新插件注册后侧栏出现 TAB 且页面可渲染 —— 且前端**零改动**（本脚本不改任何前端文件，
  *     只用注册表 + 模板 JSON 驱动，正是「装上即用」的机器证据）。
  *
@@ -190,11 +190,15 @@ async function main() {
 
       const dom = await page.evaluate((lay) => {
         const pageRoot = document.querySelector('[data-testid="plugin-page"]')
+        const titleEl = document.querySelector('[data-testid="page-title"]')
         return {
           pageRoot: !!pageRoot,
           layoutRoot: !!document.querySelector(`[data-testid="plugin-page-${lay}"]`),
+          // BUG-1135：plugin-page-title 已从内容区删除，存在即为回退违规。
           title: document.querySelectorAll('[data-testid="plugin-page-title"]').length,
           pageTitles: document.querySelectorAll('[data-testid="page-title"]').length,
+          titleInBar: !!titleEl && !!titleEl.closest('[data-testid="context-bar-header"]'),
+          titleText: (titleEl?.textContent || '').trim(),
           errorShown: !!document.querySelector('[data-testid="plugin-error"]'),
           errorText: (document.querySelector('[data-testid="plugin-error"]')?.textContent || '').trim(),
         }
@@ -202,8 +206,13 @@ async function main() {
 
       ok(`S4[${layout}] 宿主渲染出 plugin-page 壳`, dom.pageRoot)
       ok(`S5[${layout}] 布局容器 plugin-page-${layout} 存在`, dom.layoutRoot)
-      ok(`S6[${layout}] 插件页标题恰好 1 个`, dom.title === 1, `count=${dom.title}`)
+      ok(`S6[${layout}] 内容区无重复标题 plugin-page-title`, dom.title === 0, `count=${dom.title}`)
       ok(`S7[${layout}] 屏幕 page-title 恰好 1 个`, dom.pageTitles === 1, `count=${dom.pageTitles}`)
+      // BUG-1135：只数数量不够 —— 旧实现两个标题都在内容区、工具栏空白时 S6/S7 仍全绿。
+      ok(`S7b[${layout}] page-title 位于工具栏 context-bar-header 内`, dom.titleInBar,
+        `inBar=${dom.titleInBar} text=${JSON.stringify(dom.titleText)}`)
+      ok(`S7c[${layout}] 工具栏标题文案非空`, dom.titleText.length > 0,
+        `text=${JSON.stringify(dom.titleText)}`)
       // 数据端点尚无 /api/plugin/:id/* 代理：渲染器必须**直出原因**而不是空态。
       ok(
         `S8[${layout}] 数据取不到时直出原因（取不到 ≠ 没有）`,

@@ -67,6 +67,11 @@ pub struct PluginManifest {
     /// 按「不需要代理」处理，UI 不渲染代理开关（ffmpeg 即此例）。
     #[serde(default)]
     pub proxy_support: ProxySupport,
+    /// 兼容的最低 hub 版本（BUG-1134 S0，可选）。形如 `1.2.3`；
+    /// 缺省视为无要求（旧插件包照装）。安装/启用时与 CARGO_PKG_VERSION 比较，
+    /// 高于当前 hub 则拒绝并让用户升级，避免装上就崩。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_hub_version: Option<String>,
 }
 
 impl PluginManifest {
@@ -156,6 +161,55 @@ fn default_kind() -> String {
     "library".to_string()
 }
 
+/// 比较 `a >= b` 的语义化版本（BUG-1134 S0）。只认 `X.Y.Z` 前三段，
+/// 忽略 pre-release 后缀；无法解析时返回 `None` = 不可判定，调用方按保守拒绝处理。
+/// 不引 semver 依赖：这里只需要「最低版本门槛」这一种比较，纯函数即可单测。
+pub fn version_at_least(a: &str, b: &str) -> Option<bool> {
+    fn parse(s: &str) -> Option<Vec<u64>> {
+        let core = s.trim().split(['-', '+']).next()?;
+        let parts: Vec<u64> = core
+            .split('.')
+            .map(|p| p.parse::<u64>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts)
+        }
+    }
+    let (av, bv) = (parse(a)?, parse(b)?);
+    let n = av.len().max(bv.len());
+    for i in 0..n {
+        let x = *av.get(i).unwrap_or(&0);
+        let y = *bv.get(i).unwrap_or(&0);
+        if x != y {
+            return Some(x > y);
+        }
+    }
+    Some(true)
+}
+
+/// 校验插件的 min_hub_version 是否兼容当前 hub。
+/// 返回 Ok(()) = 兼容 / 无要求；Err(reason) = 版本不足或无法解析（保守拒绝）。
+pub fn check_min_hub_version(manifest: &PluginManifest) -> Result<(), String> {
+    match manifest.min_hub_version.as_deref() {
+        None | Some("") => Ok(()),
+        Some(required) => match version_at_least(env!("CARGO_PKG_VERSION"), required) {
+            Some(true) => Ok(()),
+            Some(false) => Err(format!(
+                "plugin {} requires hub >= {}, current {}",
+                manifest.id,
+                required,
+                env!("CARGO_PKG_VERSION")
+            )),
+            None => Err(format!(
+                "plugin {} has invalid min_hub_version '{}'",
+                manifest.id, required
+            )),
+        },
+    }
+}
+
 /// 注册表里的已装插件项（清单 + 运行态元数据）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistryEntry {
@@ -166,6 +220,14 @@ pub struct RegistryEntry {
     pub enabled: bool,
     #[serde(default)]
     pub installed_at: i64,
+}
+
+/// 一个插件对某能力的贡献（BUG-1134 S1）。`plugin_id` 供消费点归属展示，
+/// `data` 是 `capabilities/<cap>.json` 的原样内容（sources[].id 已加命名空间）。
+#[derive(Debug, Clone, Serialize)]
+pub struct CapabilityContribution {
+    pub plugin_id: String,
+    pub data: serde_json::Value,
 }
 
 /// 安装/卸载失败：带 HTTP 状态码，handler 直接映射到响应。
@@ -261,6 +323,52 @@ impl PluginRegistry {
         self.root.join(id)
     }
 
+    /// 通用能力消费入口（BUG-1134 S1 / cdn 档 T02）。
+    ///
+    /// 返回所有 `enabled` 且 `provides` 含 `cap` 的插件，在其
+    /// `capabilities/<cap>.json` 中声明的贡献。核心纪律：**按能力名拾取，
+    /// 不认插件名**——新增同类插件 hub 零改动（P2）。
+    ///
+    /// - 每次调用现读磁盘，不用内存缓存：注册表 handler 每次 `open()` 新建实例，
+    ///   缓存会失效；现读才能让装/卸/启停立即生效（§5 失效）。
+    /// - 未知能力名 / 文件缺失 / JSON 解析失败 → 跳过该插件（向后兼容，标 compat），
+    ///   不让一个坏插件拖垮整个能力消费。
+    /// - `sources[].id` 加 `<plugin-id>:` 命名空间，防跨插件 id 碰撞。
+    pub fn capabilities(&self, cap: &str) -> Vec<CapabilityContribution> {
+        let mut out = Vec::new();
+        // 能力名只允许安全字符，防路径穿越（`capabilities/../../x`）。
+        if cap.is_empty()
+            || !cap.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+        {
+            return out;
+        }
+        for entry in self.entries.iter().filter(|e| e.enabled && e.manifest.provides.iter().any(|p| p == cap)) {
+            let path = self.plugin_dir(&entry.manifest.id)
+                .join("capabilities")
+                .join(format!("{cap}.json"));
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+            // 给 sources[].id 加命名空间（resolver 等含 sources 的能力）；
+            // 其它能力形状原样返回，由各消费点自己解释。
+            if let Some(sources) = value.get_mut("sources").and_then(|v| v.as_array_mut()) {
+                for s in sources.iter_mut() {
+                    if let Some(obj) = s.as_object_mut() {
+                        if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
+                            let namespaced = format!("{}:{}", entry.manifest.id, id);
+                            obj.insert("id".into(), serde_json::Value::String(namespaced));
+                            obj.insert("pluginId".into(), serde_json::Value::String(entry.manifest.id.clone()));
+                        }
+                    }
+                }
+            }
+            out.push(CapabilityContribution {
+                plugin_id: entry.manifest.id.clone(),
+                data: value,
+            });
+        }
+        out
+    }
+
     fn save(&mut self) -> Result<(), InstallError> {
         std::fs::create_dir_all(&self.root)
             .map_err(|e| InstallError::new(500, format!("create plugins dir: {e}")))?;
@@ -314,6 +422,10 @@ impl PluginRegistry {
         if id.is_empty() {
             return Err(InstallError::new(422, "plugin.toml missing id"));
         }
+        // BUG-1134 S0：最低 hub 版本门槛在装包时就校验（与 service 校验同处）。
+        // 高版本插件装到旧 hub 上必然崩，装前 422 带原因 = 用户当场知道要升级。
+        check_min_hub_version(&manifest)
+            .map_err(|e| InstallError::new(422, e))?;
         // BUG-855：寻址声明在**装包时**就校验，不留到第一次请求才发现。
         // 安装是唯一的人工决策点，此处 422 带原因 = 用户当场能改包。
         if let Some(svc) = manifest.service.as_ref() {
@@ -609,6 +721,108 @@ mod tests {
     use std::fs;
     use std::io::Write;
     use zip::write::FileOptions;
+
+    // BUG-1134 S0：版本门槛纯函数（反向证伪：高版本要拒绝、低版本要放行、
+    // 缺省视为无要求、非法版本保守拒绝）。
+    #[test]
+    fn version_at_least_basic_cases() {
+        assert_eq!(version_at_least("1.2.3", "1.2.3"), Some(true));
+        assert_eq!(version_at_least("1.2.4", "1.2.3"), Some(true));
+        assert_eq!(version_at_least("1.3.0", "1.2.9"), Some(true));
+        assert_eq!(version_at_least("2.0.0", "1.99.99"), Some(true));
+        assert_eq!(version_at_least("1.2.3", "1.2.4"), Some(false));
+        assert_eq!(version_at_least("1.2", "1.2.0"), Some(true));
+        assert_eq!(version_at_least("garbage", "1.0.0"), None);
+    }
+
+    #[test]
+    // BUG-1134 S1：通用能力消费层。构造真实目录，验证 provides 过滤 / enabled 过滤 /
+    // 命名空间 / 未知能力 / 坏 JSON 跳过。
+    #[test]
+    fn capabilities_consumes_by_capability_name_not_plugin_name() {
+        let nano = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ohplug_cap_test_{}_{}",
+            std::process::id(),
+            nano
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("cdn-a/capabilities")).unwrap();
+        fs::create_dir_all(dir.join("cdn-b/capabilities")).unwrap();
+        fs::create_dir_all(dir.join("other/capabilities")).unwrap();
+        // cdn-a：enabled + provides resolver，合法 sources
+        fs::write(dir.join("cdn-a/capabilities/resolver.json"),
+            r#"{"version":1,"sources":[{"id":"fast","prefix":"https://a"}]}"#).unwrap();
+        // cdn-b：enabled + provides resolver，但 JSON 坏 → 跳过
+        fs::write(dir.join("cdn-b/capabilities/resolver.json"), "{bad json").unwrap();
+        // other：provides 不含 resolver → 不参与
+        fs::write(dir.join("other/capabilities/resolver.json"),
+            r#"{"version":1,"sources":[{"id":"x"}]}"#).unwrap();
+        // 写注册表：cdn-a/cdn-b enabled，other enabled 但 provides 不含
+        let toml = r#"
+[[plugins]]
+id = "cdn-a"
+label = "A"
+version = "1"
+kind = "library"
+provides = ["resolver"]
+enabled = true
+installed_at = 1
+
+[[plugins]]
+id = "cdn-b"
+label = "B"
+version = "1"
+kind = "library"
+provides = ["resolver"]
+enabled = true
+installed_at = 1
+
+[[plugins]]
+id = "other"
+label = "O"
+version = "1"
+kind = "library"
+provides = ["tasks"]
+enabled = true
+installed_at = 1
+"#;
+        fs::write(dir.join("plugins.toml"), toml).unwrap();
+
+        let reg = PluginRegistry::open(&dir);
+        let caps = reg.capabilities("resolver");
+        assert_eq!(caps.len(), 1, "只有 cdn-a 贡献合法 resolver");
+        assert_eq!(caps[0].plugin_id, "cdn-a");
+        let sid = caps[0].data["sources"][0]["id"].as_str().unwrap();
+        assert_eq!(sid, "cdn-a:fast", "source id 必须加命名空间");
+        assert_eq!(caps[0].data["sources"][0]["pluginId"].as_str().unwrap(), "cdn-a");
+        assert!(reg.capabilities("nonexistent").is_empty(), "未知能力返回空");
+        assert!(reg.capabilities("../evil").is_empty(), "路径穿越被拒");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn min_hub_version_guard() {
+        let mk = |minv: Option<&str>| PluginManifest {
+            id: "p".into(),
+            label: "P".into(),
+            version: "1".into(),
+            kind: "library".into(),
+            provides: vec![],
+            entry: None,
+            ui: None,
+            service: None,
+            proxy_support: ProxySupport::None,
+            min_hub_version: minv.map(str::to_string),
+        };
+        assert!(check_min_hub_version(&mk(None)).is_ok());
+        assert!(check_min_hub_version(&mk(Some("0.0.1"))).is_ok());
+        assert!(check_min_hub_version(&mk(Some("999.0.0"))).is_err());
+        assert!(check_min_hub_version(&mk(Some("bad"))).is_err());
+    }
 
     /// 造一个合法的 `.ohplug` 包（zip 内含 `plugin.toml` + 一个 bin 文件）。
     fn make_pkg(dir: &Path, id: &str) -> PathBuf {

@@ -740,8 +740,37 @@ async fn add(
         // 真正生效的加速源（强制开/关 + 候选集限定），任何失败（探测全败/超时）一律
         // 回退原直连，**绝不阻断下载**。改写结果写回记录，使 requeue/retry 复用同一源
         // （断点续传不换源）。
-        let eff_resolver =
-            crate::resolver::effective_mirror_source(&st_b.cfg().resolver, req.accel, req.accel_sources.as_deref());
+        // BUG-1134 S2b：合并已启用插件的 resolver 前缀，使弹窗选中的插件源能解析成真实 prefix。
+        let resolver_root = crate::state::tg_data_dir().join("plugins");
+        let resolver_reg = crate::plugins::PluginRegistry::open(&resolver_root);
+        let resolver_caps = resolver_reg.capabilities("resolver");
+        let plugin_sources: Vec<serde_json::Value> = resolver_caps
+            .iter()
+            .map(|c| c.data.clone())
+            .collect();
+        // 收集所有插件贡献的 prefix（不遗漏同一插件的多条源）
+        let plugin_prefixes: Vec<String> = plugin_sources
+            .iter()
+            .flat_map(|c| {
+                c.get("sources")
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.get("prefix").and_then(|v| v.as_str()).map(str::to_string))
+            })
+            .collect();
+        let builtin_prefixes = st_b.cfg().resolver.mirror_prefixes.clone();
+        let selected_prefixes = resolve_accel_prefixes(
+            req.accel_sources.as_deref(),
+            &builtin_prefixes,
+            &plugin_sources,
+        );
+        let eff_resolver = crate::resolver::effective_mirror_source(
+            &st_b.cfg().resolver,
+            req.accel,
+            selected_prefixes.as_deref(),
+            &plugin_prefixes,
+        );
         let download_url = crate::resolver::resolve_url(&st_b, &source_url, &eff_resolver)
             .await
             .unwrap_or_else(|| source_url.clone());
@@ -1642,15 +1671,92 @@ pub fn resolver_config_value(cfg: &crate::config::ResConfig) -> serde_json::Valu
     })
 }
 
-/// GET /api/config/resolver — 只读加速点/能力端点（BUG-991 ②）。
+/// 把插件贡献的 resolver sources 合并进配置出参（BUG-1134 S2a）。
+/// 纯函数：内置源在前、插件源在后；每条插件源打 `from:"plugin"` + `pluginId`，
+/// 前端据此渲染徽标（`AddDownloadDialog.tsx:395-399`）。无贡献时**逐字段不变**，
+/// 保证「没装插件 = 现在的样子」（设计原则 P3）。
+pub fn merge_plugin_sources(
+    mut base: serde_json::Value,
+    contributions: &[crate::plugins::CapabilityContribution],
+) -> serde_json::Value {
+    if contributions.is_empty() {
+        return base;
+    }
+    let Some(sources) = base.get_mut("sources").and_then(|v| v.as_array_mut()) else {
+        return base;
+    };
+    for c in contributions {
+        let Some(items) = c.data.get("sources").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for item in items {
+            let mut s = item.clone();
+            if let Some(obj) = s.as_object_mut() {
+                obj.insert("from".into(), serde_json::Value::String("plugin".into()));
+                obj.insert(
+                    "pluginId".into(),
+                    serde_json::Value::String(c.plugin_id.clone()),
+                );
+                // 插件源默认健康态未知，由前端探测后回填。
+                obj.insert("healthy".into(), serde_json::Value::Null);
+                obj.insert("reason".into(), serde_json::Value::Null);
+            }
+            sources.push(s);
+        }
+    }
+    base
+}
+
+/// 把弹窗选中的 source id 列表解析成真实加速 prefix（BUG-1134 S2b）。
+///
+/// - 内置源 id == prefix，直接保留。
+/// - 插件源 id 形如 `<plugin-id>:<short-id>`：从该插件的 resolver 贡献里
+///   按 `sources[].id` 找到对应 `prefix`。
+/// - 解析不到的 id 丢弃（不猜、不阻断）；最终交给 `effective_mirror_source` 限定候选。
+pub fn resolve_accel_prefixes(
+    selected_ids: Option<&[String]>,
+    builtin_prefixes: &[String],
+    plugin_sources: &[serde_json::Value],
+) -> Option<Vec<String>> {
+    // None = 弹窗未限定子集 ⇒ 返回 None 让下游保留全量（不可返回空数组，
+    // 否则 effective_mirror_source 的 retain 会清空候选）。
+    let ids = selected_ids?;
+    let mut out = Vec::new();
+    for id in ids {
+        // 内置源：id 就是 prefix 本身
+        if builtin_prefixes.contains(id) {
+            out.push(id.clone());
+            continue;
+        }
+        // 插件源：id 是 `<plugin-id>:<short>`，在贡献里按 id 精确匹配取 prefix
+        let found = plugin_sources.iter().find_map(|c| {
+            c.get("sources")?.as_array()?.iter().find_map(|s| {
+                (s.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+                    .then(|| s.get("prefix").and_then(|v| v.as_str()).map(str::to_string))
+                    .flatten()
+            })
+        });
+        if let Some(prefix) = found {
+            out.push(prefix);
+        }
+        // 解析不到的 id 直接丢弃，不猜、不阻断
+    }
+    Some(out)
+}
+
+/// GET /api/config/resolver — 只读加速点/能力端点（BUG-991 ② / BUG-1134 S2a）。
 ///
 /// 不加写操作：配置走 toml。installer 与前端只读这里，installer 探测失败即回退直连，
-/// 绝不阻断装工具（BUG-806 牙齿）。
+/// 绝不阻断装工具（BUG-806 牙齿）。S2a 起追加已启用插件的 resolver 贡献。
 async fn get_config_resolver(
     State(st): State<Arc<AppState>>,
 ) -> axum::Json<serde_json::Value> {
     let cfg = st.cfg().resolver.clone();
-    axum::Json(resolver_config_value(&cfg))
+    let base = resolver_config_value(&cfg);
+    let root = crate::state::tg_data_dir().join("plugins");
+    let reg = crate::plugins::PluginRegistry::open(&root);
+    let contributions = reg.capabilities("resolver");
+    axum::Json(merge_plugin_sources(base, &contributions))
 }
 
 /// 插件注册表 —— **契约的唯一声明点**（BUG-358）。
@@ -3376,6 +3482,10 @@ async fn delete_plugin(
     State(st): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    // BUG-1134 S0：卸载前必须先停进程。旧实现只清目录+注册表，
+    // service 型插件的子进程会变成孤儿（registry_plugin_stop 是 async，
+    // 必须放在 PLUGIN_OP_LOCK 这个 std mutex 的守卫之前，不能跨 await 持锁）。
+    st.registry_plugin_stop(&id).await;
     {
         let _guard = PLUGIN_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = crate::state::tg_data_dir().join("plugins");
@@ -4061,6 +4171,114 @@ mod tests {
         assert_eq!(sources[0]["from"], "builtin");
         assert_eq!(sources[0]["prefix"], "http://m1/fast");
         assert!(sources[0]["healthy"].is_null());
+    }
+
+    /// BUG-1134 S2a：插件源合并——无贡献逐字段不变（P3），有贡献追加并标 from:'plugin'。
+    #[test]
+    fn merge_plugin_sources_adds_plugin_entries_bug1134() {
+        let base = serde_json::json!({
+            "enabled": true,
+            "probe_timeout_ms": 2000,
+            "sources": [{"id":"builtin-1","prefix":"http://m","from":"builtin","healthy":null,"reason":null}]
+        });
+        // 无贡献 → 完全不变
+        let unchanged = merge_plugin_sources(base.clone(), &[]);
+        assert_eq!(unchanged, base);
+        // 一个插件贡献 resolver
+        let c = crate::plugins::CapabilityContribution {
+            plugin_id: "cdn-accel".into(),
+            data: serde_json::json!({
+                "version": 1,
+                "sources": [{
+                    "id":"cdn-accel:ghfast",
+                    "prefix":"https://ghfast.top",
+                    "label":"ghfast.top",
+                    "pluginId":"cdn-accel"
+                }]
+            }),
+        };
+        let merged = merge_plugin_sources(base, &[c]);
+        let sources = merged["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 2, "内置 1 + 插件 1");
+        assert_eq!(sources[0]["from"], "builtin", "内置源在前");
+        assert_eq!(sources[1]["from"], "plugin", "插件源在后且标记");
+        assert_eq!(sources[1]["pluginId"], "cdn-accel");
+        assert_eq!(sources[1]["id"], "cdn-accel:ghfast");
+    }
+
+    /// BUG-1134 S2b：source id → prefix 解析（内置 id=prefix、插件 id 带命名空间、未选=None）。
+    #[test]
+    fn resolve_accel_prefixes_bug1134() {
+        let builtin = vec!["https://m1/fast".to_string()];
+        let plugin = vec![serde_json::json!({
+            "id":"cdn-accel",
+            "sources":[{"id":"cdn-accel:ghfast","prefix":"https://ghfast.top","pluginId":"cdn-accel"}]
+        })];
+        // 未选 → None（不可返回空数组，否则候选被清空）
+        assert!(resolve_accel_prefixes(None, &builtin, &plugin).is_none());
+        // 内置 + 插件混选
+        let ids = vec!["https://m1/fast".to_string(), "cdn-accel:ghfast".to_string(), "unknown".to_string()];
+        let got = resolve_accel_prefixes(Some(&ids), &builtin, &plugin).unwrap();
+        assert_eq!(got, vec!["https://m1/fast", "https://ghfast.top"], "按 id 解析，未知丢弃");
+    }
+
+    /// BUG-1134 S2 端到端（无运行栈）：真实 registry 目录 → capabilities('resolver')
+    /// → resolver 合并 → 弹窗选中 id → prefix 解析 → effective_mirror_source。
+    #[test]
+    fn cdn_plugin_full_chain_bug1134() {
+        let nano = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("ohplug_e2e_{}_{}", std::process::id(), nano));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cdn-accel/capabilities")).unwrap();
+        std::fs::write(dir.join("cdn-accel/capabilities/resolver.json"),
+            r#"{"version":1,"sources":[{"id":"ghfast","label":"ghfast.top","prefix":"https://ghfast.top"}]}"#).unwrap();
+        std::fs::write(dir.join("plugins.toml"), r#"
+[[plugins]]
+id = "cdn-accel"
+label = "CDN"
+version = "1"
+kind = "library"
+provides = ["resolver"]
+enabled = true
+installed_at = 1
+"#).unwrap();
+
+        // ① 能力发现：插件贡献 resolver
+        let reg = crate::plugins::PluginRegistry::open(&dir);
+        let caps = reg.capabilities("resolver");
+        assert_eq!(caps.len(), 1, "装了启用插件 → 有 resolver 贡献");
+
+        // ② 端点合并：sources 出现 from:'plugin'
+        let cfg = crate::config::ResConfig {
+            enabled: true,
+            probe_timeout_ms: 2000,
+            mirror_prefixes: vec!["https://builtin.mirror".to_string()],
+        };
+        let merged = merge_plugin_sources(resolver_config_value(&cfg), &caps);
+        let sources = merged["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 2, "内置 1 + 插件 1 ⇒ 弹窗展示不同");
+        let plugin_src = sources.iter().find(|s| s["from"] == "plugin").unwrap();
+        let plugin_src_id = plugin_src["id"].as_str().unwrap().to_string();
+        assert_eq!(plugin_src_id, "cdn-accel:ghfast");
+
+        // ③ 弹窗选中插件源 → 解析成真实 prefix
+        let plugin_values: Vec<serde_json::Value> = caps.iter().map(|c| c.data.clone()).collect();
+        let selected = resolve_accel_prefixes(
+            Some(&[plugin_src_id.clone()]),
+            &cfg.mirror_prefixes,
+            &plugin_values,
+        ).unwrap();
+        assert_eq!(selected, vec!["https://ghfast.top"], "插件 source id → 真实 prefix");
+
+        // ④ 最终候选集 = 插件 prefix（弹窗限定后只剩它）
+        let all_plugin_prefixes: Vec<String> = selected.clone();
+        let eff = crate::resolver::effective_mirror_source(
+            &cfg, None, Some(&selected), &all_plugin_prefixes);
+        assert_eq!(eff.mirror_prefixes, vec!["https://ghfast.top"], "下载走插件源");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// BUG-562 判据 2：解析成功（200）必须换直链 + 带嗅探文件名。

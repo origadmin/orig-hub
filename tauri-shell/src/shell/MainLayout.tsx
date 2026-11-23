@@ -496,6 +496,7 @@ export function MainLayout() {
           >
             <ContextBar
               nav={nav}
+              pluginNav={pluginNav}
               onNewDownload={handleNewDownload}
               onPauseAll={handlePauseAll}
               onResumeAll={handleResumeAll}

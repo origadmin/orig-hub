@@ -323,6 +323,8 @@ export interface ResolverSource {
   prefix: string
   /** 来源：`builtin` = 内置清单；`plugin` = CDN 加速插件供给（BUG-988）。 */
   from: 'builtin' | 'plugin'
+  /** 供给插件 id（`from==='plugin'` 时非空；BUG-1134 S2a）。归属展示用，前端不硬编码插件名。 */
+  pluginId?: string
   /** 健康度：`true` 可用 / `false` 不可用 / `null` 尚未探测或不可达（不得当 false 渲染）。 */
   healthy: boolean | null
   /** 不可用时原因（`healthy === false/ null` 时非空，直出界面，不编造）。 */

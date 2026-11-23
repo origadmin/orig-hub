@@ -11,7 +11,7 @@
 > | 看**文档该写哪些** / 全部文档清单 | [`docs/standards/design-doc-standard.md`](standards/design-doc-standard.md)（写作元标准：14 章矩阵 + 四类模板）→ [`docs/design/INDEX.md`](design/INDEX.md)（分类清单） |
 >
 > - 设计文档的分类清单与模块映射：[`docs/design/INDEX.md`](docs/design/INDEX.md)（`architecture / decisions / prd / specs` 四桶 = **归档维度**）。
-> - 强制标准集中在 [`docs/standards/`](standards/)：[`design-doc-standard.md`](standards/design-doc-standard.md) 管「文档该写哪些」，[`module-spec.md`](standards/module-spec.md) 管单模块规格模板。
+> - 强制标准集中在 [`docs/standards/`](standards/)：[`design-doc-standard.md`](standards/design-doc-standard.md) 管「文档该写哪些」，[`module-spec.md`](standards/module-spec.md) 管单模块规格模板，[`toolbar-content-standard.md`](standards/toolbar-content-standard.md) 管「工具栏只放标题+输入框+固定按钮、功能/可变按钮归次级工具栏」（门禁 `scripts/check_toolbar_content.py`）。
 > - 缺陷索引在 git-bug（缺陷唯一事实来源）。
 >
 > **★ 四桶是「文件放哪」，功能设计书是「怎么查一个功能」**——2026-11-09 用户质询
@@ -344,12 +344,13 @@
 | `docs/design/decisions/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
-| `docs/design/decisions/nine-point-ux-and-logic-ruling-2026-11-20.md` | ux | shell | decided | 2026-11-20 | 否 | 2026-11-21 复审撤回「全部 9 点已落地」——只有 M2/M3/M9 可证落地；M1/M5 卡片布局源码已改但用户端旧插件未重装故未生效；M4/M6/M7 需 CDP 真渲染复核；M8 防新增只堵精确同名，存量 11 条未并、标题变体未覆盖，属未修复。详见 §8。 |
+| `docs/design/decisions/nine-point-ux-and-logic-ruling-2026-11-20.md` | ux | shell | decided | 2026-11-20 | 否 | 2026-11-21 复审撤回「全部 9 点已落地」——M2/M3 可证落地；M1/M5 卡片布局最初「源码已改但用户端旧插件未重装」，已于同日 BUG-1130 重装 v0.2.1 到用户端并对齐过期规格（待 GUI 终验）；M4/M6/M7 需 CDP 真渲染复核；M8 防新增只堵精确同名，存量 11 条未并、标题变体未覆盖，属未修复。详见 §8。 |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
 | `docs/design/decisions/pipeline-e2e-audit-2026-11-21.md` | ux | engine+shell | superseded | 2026-11-21 | 否 | 真库取证事实保留；修复方案与拍板项已撤回，不再作为执行依据 |
 | `docs/design/decisions/playback-compat-machine-probe-2026-11-19.md` | delivery | shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md §6.2；tauri-shell/src/lib/playbackCompat.ts；tauri-shell/src/components/PlaybackCompatStatus.tsx；tauri-shell/src/components/SettingsPanel.tsx；tauri-shell/src/components/MediaLibraryPanel.tsx（一次性提醒，无媒体库 UI）；tauri-shell/public/samples/compat/ |
 | `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
+| `docs/design/decisions/plugin-lifecycle-full-assessment-2026-11-23.md` | governance | engine+shell | draft | 2026-11-23 | 否 | 无（本轮只出文档） |
 | `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
 | `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/plugin-usable-catalog-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-daemon/src/{state.rs,plugins.rs,routes.rs,main.rs}、tauri-shell/src/shell/pluginNav.ts、tauri-shell/src/components/SettingsPanel.tsx；2 个 GitHub 仓库 origadmin/orig-hub-plugin-{cdn-accel,stream-ingest} |
@@ -386,6 +387,7 @@
 | `docs/design/specs/feature-playback-continuity.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/verify/verify_bug1042_preload_handoff.cjs |
 | `docs/design/specs/feature-playback-loop.md` | delivery | shell | decided | 2026-11-14 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、MediaViewer.tsx、CollectionPlayer.tsx、VirtualOhcPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback.md` | delivery | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/lib/playbackCompat.ts、tauri-shell/src/components/PlaybackCompatStatus.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/SettingsPanel.tsx、tauri-shell/src/components/MediaLibraryPanel.tsx、tauri-shell/public/samples/compat/、i18n/locales/{zh-CN,en-US}.json |
+| `docs/design/specs/feature-plugins.md` | governance | engine+shell | draft | 2026-11-23 | 否 | 无（本次只出设计，不改产品代码） |
 | `docs/design/specs/feature-proxy-panel.md` | download | shell | decided | 2026-11-13 | 否 | tauri-shell/src/components/SettingsPanel.tsx + src/types.ts + src/api/daemon.ts + download-engine/crates/orig-daemon/src/{config,routes}.rs（BUG-948 实现提交） |
 | `docs/design/specs/feature-share.md` | delivery | engine+shell | decided | 2026-11-15 | 否 | download-engine/crates/orig-daemon/src/{share,zip_stream,share_page.html,routes,state,main}.rs；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md |
 | `docs/design/specs/feature-stream-ingest.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest；hub 侧零改动（复用 /api/media/ohc、/ohc/meta、/ohc/segment 与 PluginPage/TemplateRenderer） |

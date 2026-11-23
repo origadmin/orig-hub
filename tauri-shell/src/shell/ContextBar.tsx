@@ -1,11 +1,12 @@
 import { memo } from 'react'
 import { ArrowLeft, History, Radar } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
-import { fileCategoryOf, isPluginView, seriesIdOf } from '../nav'
+import { fileCategoryOf, isPluginView, pluginIdOf, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
 import { ContextBarActions } from './ContextBarActions'
 import { ContextBarSeriesActions } from './ContextBarSeriesActions'
 import { FilesGlobalSearch } from './FilesGlobalSearch'
+import type { PluginNavItem } from './pluginNav'
 import { TgGlobalSearch } from '../components/TgGlobalSearch'
 import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
@@ -120,6 +121,8 @@ export type OnAction = () => void
 export interface ContextBarProps {
   /** 全局导航状态（MainLayout 单一真源，低频） */
   nav: NavState
+  /** 插件导航项（BUG-1135：插件页标题真源，MainLayout 从 usePluginNavItems 取得后下传） */
+  pluginNav: PluginNavItem[]
   onNewDownload: OnAction
   onPauseAll: OnAction
   onResumeAll: OnAction
@@ -177,10 +180,11 @@ export const TITLE_KEY: Record<ViewId, string> = {
 
 interface ViewTitleProps {
   nav: NavState
+  pluginNav: PluginNavItem[]
 }
 
 /** 左槽：域标题 + 树选择副标题（对应 prototype `renderCtx()` 的 `ctx-sub`）。 */
-export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
+export const ViewTitle = memo(function ViewTitle({ nav, pluginNav }: ViewTitleProps) {
   const { t } = useTranslation()
   const { view, fmode, smode, dlFilter } = nav
   /**
@@ -206,6 +210,21 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
   const filesActions = useStore((s) => s.filesActions)
   // 剧集下钻的判据 2026-10-30 起归剧集域：坐标在 `smode` 里，判别走 nav 单一真源。
   const isSeriesDrill = view === 'series' && seriesIdOf(smode) !== null
+
+  /**
+   * BUG-1135：标题唯一落点 = 工具栏左槽，**插件视图不例外**。
+   *
+   * 旧实现 `isPluginView(view) ? null : (...)` 把插件标题让给 `PluginPage`/`TemplateRenderer`
+   * 画到内容区（两处重复），工具栏左槽反而空白 —— 在线流入库页截图即此违规。
+   * 文案真源 = `pluginNav`（`usePluginNavItems` 从 `/api/config` 读出的注册表 label，与侧栏同源），
+   * 不新增 any 逐插件分支、不新增第二套标题数据。加载竞态下 label 暂缺时退回 pluginId，
+   * 保证标题位恒有值（不渲染空标题 span）。
+   */
+  const isPlugin = isPluginView(view)
+  const pluginId = isPlugin ? pluginIdOf(view) : null
+  const viewTitle = isPlugin
+    ? pluginNav.find((p) => p.id === pluginId)?.label || pluginId || ''
+    : t(TITLE_KEY[view])
 
   // 副标题层级（BUG-404 / BUG-517）：整体最多「视图标题 › 副标题」两级副标题，
   // 即面包屑恒为 3 个固定位 —— 文件管理 › 剧集 › 标题。下钻到剧集时固定为
@@ -246,19 +265,17 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
       ) : null}
       <span className="flex min-w-0 items-baseline gap-1.5">
         {/*
-          插件域（`plugin:<id>`）不在这里出标题（BUG-848 §3.4）：页面标题由
-          `PluginPage`/`PageTemplate` 用模板里的 `title` 渲染。同屏两个 `page-title`
-          是判据③明令禁止的（标题归属只能有一个真源）—— 内置域归本组件，插件域归插件页。
+          BUG-1135：标题唯一真源在工具栏（toolbar-content-standard.md §3 L1）。
+          插件视图不再留空：标题文案从 pluginNav 派生，与侧栏 label 同源；
+          旧「插件域标题归插件页」的裁定已作废（那会让标题落到内容区，与标准正面冲突）。
         */}
-        {isPluginView(view) ? null : (
-          <span
-            className="shrink-0 truncate text-sm font-semibold text-fg-strong"
-            title={t(TITLE_KEY[view])}
-            data-testid="page-title"
-          >
-            {t(TITLE_KEY[view])}
-          </span>
-        )}
+        <span
+          className="shrink-0 truncate text-sm font-semibold text-fg-strong"
+          title={viewTitle}
+          data-testid="page-title"
+        >
+          {viewTitle}
+        </span>
         {parts.map((part, i) => {
           const last = i === parts.length - 1
           return (
@@ -284,6 +301,7 @@ export const ViewTitle = memo(function ViewTitle({ nav }: ViewTitleProps) {
 
 export const ContextBar = memo(function ContextBar({
   nav,
+  pluginNav,
   onNewDownload,
   onPauseAll,
   onResumeAll,
@@ -344,7 +362,7 @@ export const ContextBar = memo(function ContextBar({
       aria-label={t('ctx.barLabel')}
       data-testid="context-bar"
     >
-      <ViewTitle nav={nav} />
+      <ViewTitle nav={nav} pluginNav={pluginNav} />
       {/* 中槽：TG 视图的全局监控查找（BUG-100 方案 A）。
           只在 tg 视图挂载；组件内部自判可用性与自持高频输入 state，本栏不订阅。
           三列网格而非 flex：左右两列同为 `1fr`，中槽才是**真正的居中** ——

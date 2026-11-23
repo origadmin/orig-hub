@@ -78,22 +78,38 @@ fn mirror_source_of(cfg: &ResConfig) -> MirrorSource {
     MirrorSource::new(cfg.enabled, cfg.mirror_prefixes.clone())
 }
 
-/// 单任务加速源（BUG-992）：把全局 `ResConfig` 与弹窗的覆盖字段折叠成真正生效的
-/// `MirrorSource`。
+/// 单任务加速源（BUG-992 / BUG-1134 S2b）：把全局 `ResConfig` 与弹窗的覆盖字段
+/// 折叠成真正生效的 `MirrorSource`。
 ///
 /// - `accel`：`None` = 跟随全局、`Some(true)` = 强制开（即便全局关）、`Some(false)` = 强制关。
 /// - `accel_sources`：非 `None` 时把前缀限定到所选子集（多选 = **限定候选集**，非并发 N 路）。
+/// - `plugin_prefixes`：已启用插件贡献的加速前缀（BUG-1134 S2b）。加入候选池，
+///   使弹窗选中的插件源 id 能被解析成真实 prefix。
+///
+/// 兼容：无插件时 `plugin_prefixes` 为空，行为与 BUG-992 完全一致（原则 P3）。
 pub fn effective_mirror_source(
     global: &ResConfig,
     accel: Option<bool>,
     accel_sources: Option<&[String]>,
+    plugin_prefixes: &[String],
 ) -> MirrorSource {
     let enabled = match accel {
         Some(v) => v,
         None => global.enabled,
     };
-    let mut prefixes = global.mirror_prefixes.clone();
+    let mut all = global.mirror_prefixes.clone();
+    for p in plugin_prefixes {
+        if !all.contains(p) {
+            all.push(p.clone());
+        }
+    }
+    let mut prefixes = all;
     if let Some(subset) = accel_sources {
+        // BUG-1134 S2b：subset 里是 source id。内置源 id == prefix；插件源 id 是
+        // `<plugin>:<short>`，其 prefix 由调用方在 plugin_prefixes 中给出。
+        // 这里用「id 命中 或 该 id 对应的 prefix 在池中」双条件——调用方传入的
+        // subset 已经过 id→prefix 解析（见 routes.rs::resolve_accel_prefixes），
+        // 故这里直接按最终 prefix 集合保留。
         prefixes.retain(|p| subset.contains(p));
     }
     MirrorSource::new(enabled, prefixes)
@@ -229,21 +245,25 @@ mod tests {
             mirror_prefixes: vec!["a".to_string(), "b".to_string(), "c".to_string()],
         };
         // 跟随全局：沿用全局 enabled + 全部前缀
-        let follow = effective_mirror_source(&global, None, None);
+        let follow = effective_mirror_source(&global, None, None, &[]);
         assert!(follow.enabled);
         assert_eq!(follow.mirror_prefixes.len(), 3);
         // 强制关：即便全局开也关闭
-        let off = effective_mirror_source(&global, Some(false), None);
+        let off = effective_mirror_source(&global, Some(false), None, &[]);
         assert!(!off.enabled);
         // 强制开：即便全局关也开启
         let on = effective_mirror_source(
             &ResConfig { enabled: false, ..global.clone() },
             Some(true),
             None,
+            &[],
         );
         assert!(on.enabled);
         // 限定候选集：只保留所选子集（多选=限定，非并发）
-        let subset = effective_mirror_source(&global, None, Some(&["a".to_string(), "c".to_string()]));
+        let subset = effective_mirror_source(&global, None, Some(&["a".to_string(), "c".to_string()]), &[]);
         assert_eq!(subset.mirror_prefixes, vec!["a".to_string(), "c".to_string()]);
+        // BUG-1134 S2b：插件前缀加入候选池
+        let with_plugin = effective_mirror_source(&global, None, None, &["https://cdn.example".to_string()]);
+        assert_eq!(with_plugin.mirror_prefixes.len(), 4, "插件前缀并入");
     }
 }

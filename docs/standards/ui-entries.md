@@ -211,7 +211,7 @@
 | `viewer-status-progress` | 当前条目的缓存任务进度 | 播放页 · 状态底栏 · 展示 | 读 `MediaViewer` 同一份 `cacheTasks` 快照（不另开轮询）；任务缺失 ≠ 未缓存，字节在盘直出「已缓存」 |
 | `viewer-status-cache` | 已落盘的缓存文件名与字节态 | 播放页 · 状态底栏 · 展示 | 纯展示；`hasBytes` 决定「字节在盘 / 未落盘」，不得用 `Boolean(filePath)` 推断 |
 | `nav-plugin-<id>` | 插件域一级入口（id = 注册表 `plugins[]` 的 id） | 侧栏 · 插件分组（BUG-848 §3.4） | 由 `/api/config.plugins[]` 中 `enabled && ui` 的条目**数据驱动**：标签取注册表 `label`，视图 id = `plugin:<id>`。禁止为具体插件写分支（新增插件前端 `git diff = 0` 是硬指标） |
-| `plugin-page-title` | 插件页标题（模板 `title`） | 插件域页面 · 顶部 | 与内置域 `page-title` **互斥**：插件域由本 testid 承担标题，`ContextBar` 不再渲染 `page-title`（同屏只允许 1 个标题，BUG-848 判据③） |
+> BUG-1135：`plugin-page-title` 已删除（旧口径「插件域标题归插件页」作废）。标题唯一落工具栏 `page-title`（`ContextBar > ViewTitle`，取 pluginNav label）；内容区不得再出标题。
 | `plugin-dashboard` | dashboard 布局根（tiles + 页级动作） | 插件域页面 · 主内容 | 布局容器由 schema `layout` 决定；tile 内容读 `dataSource`，取不到时在 `plugin-error` 直出原因，不伪造 tile 数 |
 | `plugin-detail` | detail 布局根（键值分组） | 插件域页面 · 主内容 | 分组取 schema `groups`；未给 `groups` 时按数据字段平铺（不是「空页面」） |
 | `plugin-form` | form 布局根（设置/提交表单） | 插件域页面 · 主内容 | 字段取 schema `fields`；提交目标 = `actions[0].path` 或 `dataSource.path`，缺失即报错而不是静默无动作 |
@@ -709,4 +709,5 @@
 | `plugin-pagination` | 列表翻页条（table/card 共用容器） | 插件页 · 列表布局 · 共用 | BUG-1131：分页条是列表类布局的共用控件，不隶属 table；card 页同样可翻页 |
 | `plugin-page-status` | 当前页码/条数（读数，非入口） | 插件页 · 列表布局 · 共用 | BUG-1131：显示第 N 页/本页条数/总数，供用户核对翻页结果 |
 | `plugin-page-prev` | 翻上一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于页码>1，受体是当前列表的分页状态 |
-| `plugin-page-next` | 翻下一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于 hasMore，card 与 table 行为一致 |
+| `plugin-page-next` | 翻下一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于 hasMore；BUG-1140 起 table 保留本按钮、card 改由无限滚动接管（本按钮在 card 隐藏） |
+| `plugin-infinite-sentinel` | 无限滚动触底哨兵（非入口，不可点） | 插件页 · card 布局 · **`plugin-card-grid` 内部最后一项** | BUG-1140/1141：1px 观察点，必须住在真正滚动的 grid 内（放在外壳末尾时内部滚动不会让它移动，观察器失效）；进入视口（含 200px 预取）即追加下一页；hasMore=false 时不渲染，服务端 hasMore 是终止真源 |

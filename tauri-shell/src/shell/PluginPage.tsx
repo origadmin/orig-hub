@@ -7,7 +7,7 @@
  *
  * 因此本组件是 `plugin:<id>` 的**唯一落点**：
  *   1. 取 `/api/plugins/:id/ui`（声明式模板，宿主不执行插件代码）；
- *   2. 用 `PageTemplate` 提供页面壳（留白 / `page-title` / 错误态 / 空态）；
+ *   2. 用 `PageTemplate` 提供页面壳（留白 / 错误态 / 空态；页面标题在工具栏由 `ContextBar` 渲染，BUG-1135）；
  *   3. 交给 `TemplateRenderer` 按 `layout` 渲染。
  *
  * 声明式多 UI 页（M8/F9，2026-11-19）：后端响应 `pages` 列出该插件真实存在的页
@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchPluginUi, type PluginTemplate, type PluginUiPage } from '../api/daemon'
 import type { ViewerItem } from '../types'
+import { TabRow, type TabRowItem } from '../components/ui/TabRow'
 import { PageError, PageTemplate } from './PageTemplate'
 import { TemplateRenderer } from './TemplateRenderer'
 
@@ -67,29 +68,34 @@ export function PluginPage(props: {
   }, [page])
 
   const hasConfigPage = pages.some((p) => p.id === 'config')
+  /**
+   * BUG-1135：页面标题唯一落点是工具栏（`ContextBar` > `ViewTitle`，文案取 pluginNav）。
+   * 这里不再把 `title` 传给 `PageTemplate` —— 那会在内容区渲染第二个 `page-title`。
+   * `pageTitle` 保留，仅为 `TemplateRenderer` 的 form 布局提供节标题（SectionCard 语义，非页面标题）。
+   */
   const pageTitle = title ?? template?.title ?? pluginId
 
   return (
-    <PageTemplate testId="plugin-page" title={pageTitle}>
+    <PageTemplate testId="plugin-page">
+      {/*
+        BUG-1137：页签统一走 `TabRow` 原语（BUG-1010 裁定「我在看哪一屏」的唯一实现），
+        与格式转换页 / 媒体详情页逐 px 同款 —— 旧实现手写 button + border + px-3 py-2，
+        与内置域的 32px 行 / 2px 覆盖下划线 / 12px 文字三套参数不一致，用户报「TAB 实现方式不一样」。
+        testid 保持 plugin-page-tabs / plugin-page-tab-<id> 不变，既有验收零改动。
+        pages 元数据仍是唯一真源（daemon 探测 ui/config.json 生成 config 项），零逐插件分支。
+      */}
       {pages.length > 1 ? (
-        <div className="flex items-center gap-1 border-b border-border-subtle" data-testid="plugin-page-tabs">
-          {pages.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              data-testid={`plugin-page-tab-${p.id}`}
-              aria-pressed={p.id === page}
-              onClick={() => switchPage(p.id)}
-              className={
-                p.id === page
-                  ? 'border-b-2 border-accent px-3 py-2 text-xs font-medium text-fg-strong'
-                  : 'border-b-2 border-transparent px-3 py-2 text-xs text-fg-soft hover:text-fg-strong'
-              }
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <TabRow
+          testId="plugin-page-tabs"
+          ariaLabel="插件页面"
+          items={pages.map((p): TabRowItem => ({
+            id: p.id,
+            label: p.label,
+            active: p.id === page,
+            onSelect: () => switchPage(p.id),
+            testId: `plugin-page-tab-${p.id}`,
+          }))}
+        />
       ) : null}
       {error ? (
         <PageError testId="plugin-page-error" message={error} retryLabel="重试" onRetry={() => void load()} />
