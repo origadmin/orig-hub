@@ -18,7 +18,7 @@ use serde::Deserializer;
 use serde::Serializer;
 
 use crate::login::Channel;
-use crate::media::CaptionSeg;
+use crate::media::{split_caption, CaptionSeg};
 
 /// BUG-345：相册组 id（TG `group_id`，量级 ~1.4e16）**超过** JS
 /// `Number.MAX_SAFE_INTEGER`（2^53-1 ≈ 9.007e15）。
@@ -40,6 +40,20 @@ pub fn serialize_group_id_opt<S: Serializer>(
     match v {
         Some(g) => s.serialize_str(&g.to_string()),
         None => s.serialize_none(),
+    }
+}
+
+/// 消息元数据 → 规范 kind。BUG-1146 自愈需要从 `media_message` 推导 kind，
+/// 与 routes 的 `meta_kind` 同一把尺子；放在 store 侧避免自愈依赖 routes。
+pub(crate) fn message_kind(media_type: Option<&str>, mime_type: Option<&str>) -> String {
+    match media_type {
+        Some(k @ ("photo" | "video" | "audio")) => k.to_string(),
+        _ => match mime_type {
+            Some(m) if m.starts_with("video/") => "video".to_string(),
+            Some(m) if m.starts_with("image/") => "photo".to_string(),
+            Some(m) if m.starts_with("audio/") => "audio".to_string(),
+            _ => "file".to_string(),
+        },
     }
 }
 
@@ -1331,6 +1345,18 @@ impl Store {
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            -- BUG-1146：入库意图账本。与 cache_task 分离，**任务记录被清掉也不丢意图**
+            -- （「入库有记录/无法再选，但媒体库没有」的可自愈证据）。一条消息一行，
+            -- 只在显式入库动作（enqueue_cache_task）写入；纯缓存下载永远不写 ⇒
+            -- 启动自愈不会把「只缓存、无意入库」的字节册封成媒体库条目（A 方案边界）。
+            CREATE TABLE IF NOT EXISTS ingest_intent (
+                channel_id  INTEGER NOT NULL,
+                message_id  INTEGER NOT NULL,
+                task_id     INTEGER,
+                title_hint  TEXT,
+                created_at  INTEGER NOT NULL,
+                PRIMARY KEY (channel_id, message_id)
+            );
             CREATE TABLE IF NOT EXISTS cache_task (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 chat_id    INTEGER NOT NULL,
@@ -1461,6 +1487,18 @@ impl Store {
             db_path,
             download_dir_cache: std::sync::RwLock::new(None),
         };
+        // BUG-1146（A 方案）：启动自愈 —— 只补「有入库意图 + 字节在盘 + 无 media_item」
+        // 的三态分裂项。意图账本与 cache_task 都算证据；纯缓存下载两者皆无，永不入媒体库。
+        // 必须早于 BUG-304 的归档对账，让本次补出的 video 条目在同一次启动里就编进剧集。
+        match store.reconcile_interrupted_ingest_items().await {
+            Ok(n) if n > 0 => {
+                eprintln!("[store] BUG-1146: registered {n} interrupted ingest item(s) with bytes on disk");
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("[store] BUG-1146: interrupted ingest reconcile failed (non-fatal): {e}");
+            }
+        }
         // BUG-283：存量「频道名 · 日期」占位剧集名按组内 caption 重算。
         // 只动占位形态的标题（用户/真实剧名不匹配），幂等；失败不阻断启动。
         match store.repair_placeholder_series_titles(200).await {
@@ -4148,6 +4186,200 @@ impl Store {
         Ok(out)
     }
 
+    /// BUG-1146：为一次显式入库提交留下**持久意图**。与 cache_task 分开存：
+    /// 任务记录可以被「清空/删除所选」清掉，意图不能随之蒸发（否则「无法再选」
+    /// 却永远自愈不了）。一条消息一行；重复提交不覆盖首次意图与标题。
+    pub async fn record_ingest_intents(
+        &self,
+        channel_id: i64,
+        message_ids: &[i64],
+        task_id: i64,
+        title_hint: Option<&str>,
+    ) -> libsql::Result<()> {
+        for msg in message_ids {
+            self.conn
+                .execute(
+                    "INSERT INTO ingest_intent (channel_id, message_id, task_id, title_hint, created_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5) \
+                     ON CONFLICT(channel_id, message_id) DO NOTHING",
+                    params![channel_id, *msg, task_id, title_hint, now()],
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// BUG-1146：条目建成即核销意图。否则「用户显式删除媒体库条目」会在下次启动
+    /// 被旧意图复活 —— 自愈只针对「从未建成」的中断项，不复活已完成的删除动作。
+    pub async fn resolve_ingest_intents(
+        &self,
+        channel_id: i64,
+        message_ids: &[i64],
+    ) -> libsql::Result<u64> {
+        let mut n = 0u64;
+        for msg in message_ids {
+            n += self
+                .conn
+                .execute(
+                    "DELETE FROM ingest_intent WHERE channel_id = ?1 AND message_id = ?2",
+                    params![channel_id, *msg],
+                )
+                .await?;
+        }
+        Ok(n)
+    }
+
+    /// BUG-1146（A 方案）：启动自愈 —— 只补「有入库意图 + 字节在盘 + 无 media_item」。
+    ///
+    /// 证据（二选一）：`ingest_intent`（显式入库提交，任务被删也在）或非 `done`
+    /// 的 `cache_task` 覆盖（存量任务留下的中断证据）。`done` 任务**不算**证据：
+    /// 它表示条目曾建成，若后来被用户显式删除，自愈不得复活。
+    /// 纯缓存下载没有 intent / task ⇒ 永不进入媒体库（A 与 B 的分界）。
+    ///
+    /// 返回本次新登记条数；幂等（已有条目跳过并核销意图）。
+    pub async fn reconcile_interrupted_ingest_items(&self) -> libsql::Result<i64> {
+        // 已完成意图先行核销：条目存在 ⇒ 这个意图已经兑现，之后用户删除条目
+        // 不该被旧意图重新册封。
+        self.conn
+            .execute(
+                "DELETE FROM ingest_intent WHERE EXISTS ( \
+                   SELECT 1 FROM media_item i WHERE i.source = 'tg' \
+                     AND i.ref = CAST(ingest_intent.channel_id AS TEXT) || ':' \
+                                 || CAST(ingest_intent.message_id AS TEXT) \
+                 )",
+                (),
+            )
+            .await?;
+
+        #[derive(Debug)]
+        struct Candidate {
+            chat: i64,
+            msg: i64,
+            caption: Option<String>,
+            mime: Option<String>,
+            media_type: Option<String>,
+            group_id: Option<i64>,
+            duration: Option<i64>,
+            path: String,
+            hint: Option<String>,
+        }
+
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT m.channel_id, m.message_id, m.caption, m.mime_type, m.media_type, \
+                        m.group_id, m.duration, m.file_path, ii.title_hint \
+                   FROM media_message m \
+                   LEFT JOIN ingest_intent ii \
+                     ON ii.channel_id = m.channel_id AND ii.message_id = m.message_id \
+                  WHERE m.downloaded = 1 AND m.file_path IS NOT NULL AND TRIM(m.file_path) <> '' \
+                    AND NOT EXISTS ( \
+                      SELECT 1 FROM media_item i WHERE i.source = 'tg' \
+                        AND i.ref = CAST(m.channel_id AS TEXT) || ':' || CAST(m.message_id AS TEXT) \
+                    ) \
+                    AND ( ii.message_id IS NOT NULL OR EXISTS ( \
+                      SELECT 1 FROM cache_task c, json_each(c.items) je \
+                       WHERE c.chat_id = m.channel_id AND je.value = m.message_id \
+                         AND c.status IN ('queued','running','failed','interrupted','cancelled') \
+                    ) ) \
+                  ORDER BY m.channel_id, m.message_id",
+                (),
+            )
+            .await?;
+        let mut candidates = Vec::new();
+        while let Some(r) = rows.next().await? {
+            candidates.push(Candidate {
+                chat: r.get(0)?,
+                msg: r.get(1)?,
+                caption: r.get(2)?,
+                mime: r.get(3)?,
+                media_type: r.get(4)?,
+                group_id: r.get(5)?,
+                duration: r.get(6)?,
+                path: r.get(7)?,
+                hint: r.get(8)?,
+            });
+        }
+
+        let mut healed = 0i64;
+        for c in candidates {
+            let p = Path::new(&c.path);
+            // 字节真在盘才算可自愈：悬空路径（已清缓存 / 未完成任务）不得造出
+            // 「媒体库有条目却放不出来」的第二种假象。
+            let size = match std::fs::metadata(p) {
+                Ok(m) if m.is_file() && m.len() > 0 => m.len() as i64,
+                _ => continue,
+            };
+            let ref_key = format!("{}:{}", c.chat, c.msg);
+            if self.item_id_by_ref("tg", &ref_key).await?.is_some() {
+                let _ = self.resolve_ingest_intents(c.chat, &[c.msg]).await;
+                continue;
+            }
+            let (own_title, desc) = c
+                .caption
+                .as_deref()
+                .map(split_caption)
+                .unwrap_or((None, None));
+            let group_title = match c.group_id {
+                Some(g) => self
+                    .group_caption(c.chat, g)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|s| split_caption(&s).0),
+                None => None,
+            };
+            // 用户显式给的入库标题优先；否则自身 caption 首行 → 组 caption 首行。
+            // 不用落盘文件名伪装标题（BUG-154）；实在没有就空串（如实表达缺失）。
+            let title = c
+                .hint
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or(own_title)
+                .or(group_title)
+                .unwrap_or_default();
+            let kind = message_kind(c.media_type.as_deref(), c.mime.as_deref());
+            let id = self
+                .upsert_media_item(
+                    "tg",
+                    &ref_key,
+                    &title,
+                    &kind,
+                    None,
+                    Some(size),
+                    c.duration,
+                    desc.as_deref(),
+                )
+                .await?;
+            if crate::blob::is_blob_path(p) {
+                // 受管 blob：hash 就在末段文件名；异常时现算一次（只发生在自愈候选，
+                // 数量极少，不会成为启动热路径）。
+                let hash = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .map(str::to_string)
+                    .or_else(|| crate::blob::hash_file(p).ok());
+                match hash {
+                    Some(h) => {
+                        self.set_item_file_path_with_blob(id, Some(&c.path), Some(&h), size)
+                            .await?;
+                    }
+                    None => {
+                        self.set_item_file_path(id, Some(&c.path)).await?;
+                    }
+                }
+            } else {
+                self.set_item_file_path(id, Some(&c.path)).await?;
+            }
+            let _ = self.resolve_ingest_intents(c.chat, &[c.msg]).await;
+            healed += 1;
+        }
+        Ok(healed)
+    }
+
     /// BUG-1076：判定一批消息是否已有**任意状态**（含终态）的 cache_task 行覆盖。
     ///
     /// 与 `active_cache_task_covering`（只认 queued/running）的区别：启动对账与已入库
@@ -5511,6 +5743,198 @@ mod tests {
         let _ = std::fs::remove_file(dir.join("store.db-wal"));
         let _ = std::fs::remove_file(dir.join("store.db-shm"));
         Store::open(db).await.unwrap()
+    }
+
+    /// BUG-1146 / A 方案：只有「显式入库意图 + 字节在盘 + 无 media_item」才自愈。
+    /// 三组反向证伪（每组删掉对应约束都必须让断言变红）：
+    ///  ① 无 intent 也无 task（纯缓存下载） ⇒ 不建条目；
+    ///  ② 有 intent 但 file_path 不存在 ⇒ 不建条目；
+    ///  ③ done 任务覆盖（曾建成后被删）⇒ 不算证据；
+    /// 正例建条目后重跑必须 0（幂等），且 title 取用户显式 hint（绝对相等）。
+    #[tokio::test]
+    async fn bug1146_reconcile_only_explicit_interrupted_ingest() {
+        use crate::blob::{blob_path, BLOB_DIR};
+
+        let fx = FixtureDir::new("bug1146_intent_reconcile");
+        let s = store("bug1146_intent_reconcile").await;
+        let chat = -1001234567890i64;
+        let root = fx.path().to_path_buf();
+        std::fs::create_dir_all(root.join(BLOB_DIR)).unwrap();
+
+        // ① 纯缓存下载：downloaded=1 + 路径在盘，但没有意图/任务。
+        let plain = root.join("plain.mp4");
+        std::fs::write(&plain, b"plain-bytes").unwrap();
+        s.upsert_message(chat, 1, Some("纯缓存 #标签\n正文"), Some("video/mp4"), Some(11), Some("video"), None, None, None, None).await.unwrap();
+        s.mark_downloaded(chat, 1, Some(plain.to_str().unwrap())).await.unwrap();
+
+        // ② 有意图但字节不在盘。
+        s.upsert_message(chat, 2, Some("悬空 EP1"), Some("video/mp4"), Some(99), Some("video"), None, None, None, None).await.unwrap();
+        s.mark_downloaded(chat, 2, Some(root.join("missing.mp4").to_str().unwrap())).await.unwrap();
+        s.record_ingest_intents(chat, &[2], 777, Some("悬空 EP1")).await.unwrap();
+
+        // ③ done 任务覆盖：曾建成、后来被显式删除，不算中断证据。
+        let done = root.join("done.mp4");
+        std::fs::write(&done, b"done-bytes").unwrap();
+        s.upsert_message(chat, 3, Some("已完成 EP1"), Some("video/mp4"), Some(10), Some("video"), None, None, None, None).await.unwrap();
+        s.mark_downloaded(chat, 3, Some(done.to_str().unwrap())).await.unwrap();
+        let (task, _) = s
+            .enqueue_cache_task(chat, None, "m:done", &[3], "")
+            .await
+            .unwrap()
+            .expect("task must be created");
+        s.finish_cache_task(task.id, "done", None).await.unwrap();
+
+        // 正例：显式意图 + 字节在盘；标题必须是用户给的绝对相等值。
+        let hash = "ab".repeat(32);
+        let blob_dir = root.join(BLOB_DIR).join(&hash[..2]).join(&hash[2..4]);
+        std::fs::create_dir_all(&blob_dir).unwrap();
+        let blob = blob_path(&root, &hash);
+        std::fs::write(&blob, b"ingest-bytes").unwrap();
+        s.upsert_message(chat, 4, Some("组内标题\n正文"), Some("video/mp4"), Some(12), Some("video"), None, Some(42), Some(555), None).await.unwrap();
+        s.mark_downloaded(chat, 4, Some(blob.to_str().unwrap())).await.unwrap();
+        s.record_ingest_intents(chat, &[4], 888, Some("母上攻略")).await.unwrap();
+
+        assert_eq!(s.reconcile_interrupted_ingest_items().await.unwrap(), 1, "只补正例 1 条");
+        for msg in [1i64, 2, 3] {
+            assert!(
+                s.item_id_by_ref("tg", &format!("{chat}:{msg}")).await.unwrap().is_none(),
+                "msg {msg} 不满足 A 方案准入，不得自愈"
+            );
+        }
+        let id = s
+            .item_id_by_ref("tg", &format!("{chat}:4"))
+            .await
+            .unwrap()
+            .expect("正例必须登记进媒体库");
+        let item = s.get_media_item(id).await.unwrap().expect("item row");
+        assert_eq!(item.title, "母上攻略", "用户显式标题 = 媒体库标题（绝对相等）");
+        assert_eq!(item.kind, "video");
+        assert_eq!(item.description.as_deref(), Some("正文"));
+        assert_eq!(item.file_path.as_deref(), Some(blob.to_str().unwrap()));
+        assert_eq!(item.content_hash.as_deref(), Some(hash.as_str()));
+        assert_eq!(item.size, Some(12));
+        assert_eq!(item.duration, Some(42));
+
+        // 幂等 + 意图已核销：手工删除后重启不得复活。
+        assert_eq!(s.reconcile_interrupted_ingest_items().await.unwrap(), 0);
+        s.resolve_ingest_intents(chat, &[4]).await.unwrap();
+        s.delete_media_item(id).await.unwrap();
+        assert_eq!(s.reconcile_interrupted_ingest_items().await.unwrap(), 0, "已删除项不得被复活");
+    }
+
+    /// BUG-1146 验收载体：由 `verify_bug1146_interrupted_ingest.py` 复制真库、注入
+    /// 三类种子后设 `ORIG_BUG1146_DB_COPY` 调起。`Store::open` 跑的就是产品自愈本体。
+    /// 不在测试里写生产库；只读副本 + 系统临时目录字节。
+    #[tokio::test]
+    async fn bug1146_real_db_copy_acceptance() {
+        let Ok(db) = std::env::var("ORIG_BUG1146_DB_COPY") else {
+            eprintln!("[bug1146] no DB copy env; acceptance skipped");
+            return;
+        };
+        let expected_pure: i64 = std::env::var("ORIG_BUG1146_EXPECT_PURE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(-1);
+        let s = Store::open(db).await.expect("copied DB must open (and self-heal)");
+        let chat = -999_999_999_999i64;
+
+        let healed = s
+            .item_id_by_ref("tg", &format!("{chat}:900001"))
+            .await
+            .unwrap()
+            .expect("intent + bytes on disk + no item => must self-heal");
+        let item = s.get_media_item(healed).await.unwrap().unwrap();
+        assert_eq!(item.title, "BUG1146验收标题", "显式 hint 必须原样落库");
+        assert_eq!(item.kind, "video");
+        assert!(item.file_path.is_some());
+        assert!(
+            s.item_id_by_ref("tg", &format!("{chat}:900002"))
+                .await
+                .unwrap()
+                .is_none(),
+            "intent 但字节不在盘 => 不得自愈"
+        );
+        assert!(
+            s.item_id_by_ref("tg", &format!("{chat}:900003"))
+                .await
+                .unwrap()
+                .is_none(),
+            "done 任务覆盖（曾建成后被删）=> 不得复活"
+        );
+
+        // 真库口径计数：所有「已下载但无条目」的消息里，有意图/非 done 任务且在盘的
+        // 必须已被自愈（pending=0）；无证据的存量缓存下载必须一条都不动（pure 不变）。
+        let mut rows = s
+            .conn
+            .query(
+                "SELECT m.file_path, \
+                        EXISTS (SELECT 1 FROM ingest_intent i \
+                                 WHERE i.channel_id = m.channel_id AND i.message_id = m.message_id), \
+                        EXISTS (SELECT 1 FROM cache_task c, json_each(c.items) je \
+                                 WHERE c.chat_id = m.channel_id AND je.value = m.message_id \
+                                   AND c.status IN ('queued','running','failed','interrupted','cancelled')), \
+                        EXISTS (SELECT 1 FROM cache_task c, json_each(c.items) je \
+                                 WHERE c.chat_id = m.channel_id AND je.value = m.message_id), \
+                        EXISTS (SELECT 1 FROM media_item i WHERE i.source = 'tg' \
+                                 AND i.ref = CAST(m.channel_id AS TEXT) || ':' || CAST(m.message_id AS TEXT)) \
+                   FROM media_message m WHERE m.downloaded = 1",
+                (),
+            )
+            .await
+            .unwrap();
+        let (mut pending, mut pure) = (0i64, 0i64);
+        while let Some(r) = rows.next().await.unwrap() {
+            let path: Option<String> = r.get(0).unwrap();
+            let intent: i64 = r.get(1).unwrap();
+            let task: i64 = r.get(2).unwrap();
+            let any_task: i64 = r.get(3).unwrap();
+            let has_item: i64 = r.get(4).unwrap();
+            if has_item != 0 {
+                continue;
+            }
+            let on_disk = path
+                .as_deref()
+                .map(Path::new)
+                .map(|p| p.is_file() && std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false))
+                .unwrap_or(false);
+            if !on_disk {
+                continue;
+            }
+            if intent != 0 || task != 0 {
+                pending += 1;
+            } else if any_task == 0 {
+                // done 任务覆盖 = 曾建成后被用户删，既不算待自愈，也不算「纯缓存」。
+                pure += 1;
+            }
+        }
+        assert_eq!(pending, 0, "有意图/非 done 任务 + 在盘字节不得残留无条目");
+        if expected_pure >= 0 {
+            assert_eq!(pure, expected_pure, "无证据的纯缓存下载必须一条都不动");
+        }
+    }
+
+    /// BUG-1076 的反向锚点：只用 cache_task 覆盖作证据（无 intent 行）的存量中断项
+    /// 也要能自愈；把证据条件改成只认 intent 本测试必红。
+    #[tokio::test]
+    async fn bug1146_legacy_interrupted_task_without_intent_row() {
+        let fx = FixtureDir::new("bug1146_legacy_task");
+        let s = store("bug1146_legacy_task").await;
+        let chat = -1001234567891i64;
+        let file = fx.path().join("legacy.mp4");
+        std::fs::write(&file, b"legacy-bytes").unwrap();
+        s.upsert_message(chat, 9, Some("存量 EP2"), Some("video/mp4"), Some(13), Some("video"), None, None, None, None).await.unwrap();
+        s.mark_downloaded(chat, 9, Some(file.to_str().unwrap())).await.unwrap();
+        let (task, _) = s
+            .enqueue_cache_task(chat, None, "m:legacy", &[9], "")
+            .await
+            .unwrap()
+            .expect("task must be created");
+        s.finish_cache_task(task.id, "interrupted", None).await.unwrap();
+        assert_eq!(s.reconcile_interrupted_ingest_items().await.unwrap(), 1);
+        let id = s.item_id_by_ref("tg", &format!("{chat}:9")).await.unwrap().expect("legacy item");
+        let item = s.get_media_item(id).await.unwrap().unwrap();
+        assert_eq!(item.title, "存量 EP2");
+        assert_eq!(item.kind, "video");
     }
 
     /// BUG-910：重试必须让条目墙钟真正「从 0 开始」，且悬挂的 `started_at`

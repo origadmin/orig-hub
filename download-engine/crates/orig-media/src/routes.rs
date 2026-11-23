@@ -2035,7 +2035,11 @@ pub async fn import_cached_file(
         )
         .await
     {
-        Ok(id) => Some(id),
+        Ok(id) => {
+            // BUG-1146：兜底入库路径也兑现意图，防等待启动自愈的重复登记。
+            let _ = st.store.resolve_ingest_intents(chat_id, &[message_id]).await;
+            Some(id)
+        }
         Err(e) => {
             st.push_log(&format!("cache ingest failed for {chat_id}:{message_id}: {e}"));
             None
@@ -2387,6 +2391,17 @@ pub(crate) async fn enqueue_cache_task_core(
             "enqueue cache task failed",
         ));
     };
+    // BUG-1146：入队成功即落**持久入库意图**。任务记录之后可被清空/删除，但这条
+    // 意图留下来做启动自愈的证据（只有显式入库提交会写，纯缓存下载不会）。
+    let _ = st
+        .store
+        .record_ingest_intents(
+            req.chat_id,
+            &req.message_ids,
+            task.id,
+            req.title_hint.as_deref(),
+        )
+        .await;
     // 只有本次真正新建才起 worker；复用活跃任务时 worker 已在跑（重复起会双跑同组）。
     st.refresh_cache_tasks().await;
     if created {
@@ -3347,6 +3362,8 @@ pub async fn register_media_item_t0(
             }
         }
     };
+    // BUG-1146：条目建成即兑现意图 —— 之后用户显式删除，启动自愈不得复活它。
+    let _ = st.store.resolve_ingest_intents(chat_id, &[msg_id]).await;
     let kind = st
         .store
         .item_kinds(&[id])
