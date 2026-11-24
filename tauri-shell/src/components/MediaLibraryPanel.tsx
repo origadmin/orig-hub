@@ -1003,6 +1003,33 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     })
   }, [view, tab, loadDownloadFiles])
 
+  /**
+   * BUG-1171：详情视图写后自动刷新 —— `media-changed` 是唯一真源。
+   *
+   * 旧实现只有文件域「下载完成」订阅，详情视图从未订阅。重归在 TG 域成功后，
+   * 即便 fetchCache 已作废，已渲染的 `detail` state 仍是写前那份：用户切回详情
+   * 看到的还是「只有 EP5/6，没有 EP7」，必须手动切走再点回来（重新 openSeries）
+   * 才更新 —— 这正是用户反复「7丢失」、被迫三次重归同一条的直接原因。
+   *
+   * 收到事件就对当前 activeSeriesId 重取并 setDetail，不依赖任何用户手势。
+   * 回调里先按 id 精确失效一次再重取：本地 notifyMediaChanged 的广播方未必是当前
+   * 查看的剧（后端 SSE 路径已在 busConnect 里按前缀失效，这里幂等无害）；
+   * `cached()` 有在途合并，多个订阅者同时收到也不会重复打请求。
+   */
+  useEffect(() => {
+    if (view !== 'seriesDetail' || activeSeriesId == null) return
+    let cancelled = false
+    const off = subscribeEvents(({ event }) => {
+      if (event !== 'media-changed') return
+      const id = activeSeriesId
+      invalidateCache(cacheKey.seriesDetail(id))
+      loadSeriesDetail(id)
+        .then((d) => { if (!cancelled) setDetail(d) })
+        .catch(() => { /* 重取失败保留 last-known，不把已展开的详情清空 */ })
+    })
+    return () => { cancelled = true; off() }
+  }, [view, activeSeriesId])
+
   // 剧集列表跟随标签筛选：`loadSeries` 依赖 `activeTagId`，故切换标签即自动重取。
   // 这让 TG 自动归档到剧集的 `#标签` 真正可用（此前标签只能筛「内容」，筛不到剧集）。
   useEffect(() => {

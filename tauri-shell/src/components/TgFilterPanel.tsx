@@ -43,6 +43,9 @@ import { cn } from '../lib/utils'
 /* BUG-1169：重归改的是媒体库归属/槽位/挂图，剧集详情与列表的会话缓存必须当场作废。
  * 不依赖 SSE 是否恰好连上——用户写完回到详情必须看到刚落位的 EP7。 */
 import { cacheKey, invalidateCache } from '../lib/fetchCache'
+/* BUG-1171：写后必须广播 media-changed，否则详情视图的订阅者收不到通知。
+ * 与 media.ts 的 patchSeries 同一纪律：先失效缓存、后广播。 */
+import { notifyMediaChanged } from '../api/daemon'
 /* ★ BUG-1003 终局（docs/rules/tg-card-standard.md §4）：本面板此前手写了
    `<a target="_blank">` + ExternalLink 的「在浏览器打开」两处出口，以及相册成员行
    的第二套 JSX（96px tile + 12.5px 标题 + 手写 meta）。两者都是被禁止的规格外实现：
@@ -872,6 +875,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       invalidateCache(cacheKey.seriesDetail(targetSeriesId))
       invalidateCache(cacheKey.seriesListPrefix())
       invalidateCache(cacheKey.mediaListPrefix())
+      /* BUG-1171：作废缓存只让「下次打开」读到新值；已渲染的详情视图 state
+       * 必须靠 media-changed 才会重取。后端 move-to-slot / attach-images 已广播，
+       * 但桌面壳 SSE 不保证在场/及时，前端自身写路径再本地广播一次（与 patchSeries
+       * 同纪律）。顺序：失效在前、广播在后，订阅者回调里才拿得到新数据。 */
+      notifyMediaChanged()
       setNotice(t('tg.filterReingestDone', {
         n: plan.videos.length + plan.photos.length,
         title: choice.title,
