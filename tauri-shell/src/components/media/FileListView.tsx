@@ -1,5 +1,10 @@
 import { memo, useCallback } from 'react'
 import type { MediaItem } from '../../api/media'
+import {
+  WATERMARK_VERDICT_ORIGINAL,
+  WATERMARK_VERDICT_DIRTY,
+  watermarkVerdictLabelKey,
+} from '../../api/media'
 import { kindLabelKey } from '../../api/media'
 import { useTranslation } from '../../i18n'
 import { resolveDisplayName } from '../../lib/displayName'
@@ -189,6 +194,23 @@ const FileRow = memo(function FileRow(props: {
         {!hasBytes ? (
           <span className="ml-1.5 rounded bg-surface-2 px-1 text-[10px] text-muted">
             {t('media.fileList.missing')}
+          </span>
+        ) : null}
+        {/* BUG-1085：文件域才是用户实际浏览视频的落地视图。判定徽标挂在名称列，
+            未标（0）不渲染；只有人工确认的 1/2 能出现在列表里。 */}
+        {(item.watermarkVerdict === WATERMARK_VERDICT_ORIGINAL ||
+          item.watermarkVerdict === WATERMARK_VERDICT_DIRTY) ? (
+          <span
+            className={`ml-1.5 rounded px-1 text-[10px] ${
+              item.watermarkVerdict === WATERMARK_VERDICT_ORIGINAL
+                ? 'bg-emerald-500/15 text-emerald-500'
+                : 'bg-rose-500/15 text-rose-500'
+            }`}
+            data-testid="file-list-watermark-verdict"
+            data-verdict={item.watermarkVerdict}
+            title={t(watermarkVerdictLabelKey(item.watermarkVerdict))}
+          >
+            {t(watermarkVerdictLabelKey(item.watermarkVerdict))}
           </span>
         ) : null}
       </span>

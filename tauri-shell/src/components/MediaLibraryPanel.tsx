@@ -1759,6 +1759,25 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
      * 标签筛选：成品行没有标签（`tags: []`），结构上不可能匹配任何标签 ⇒ 选中标签时
      * 整类让位（而不是无视筛选照常混入，那正是「筛选后行数 > total」的来源）。
      */
+    /*
+     * BUG-1085：文件域的行集真源是 `/api/files`（受管成品），但水印判定挂在
+     * `media_item`。按**路径**把两处事实对齐：没登记过的成品文件保持未标（0），
+     * 不编造「优质」；筛选用同一份映射，不让筛选结果与行徽标各说各话。
+     *
+     * BUG-1160 归仓后 `filePath` 已经变成 `.blobs/<hash>`，但 `ref` 仍是登记的
+     * 原始成品路径 ⇒ 只认 filePath 会让文件域整页失明（真机实测：筛出 0 行）。
+     * 两个键都登记、且先到先得：现址命中优先，归仓条目由 ref 命中。
+     */
+    const byPath = new Map<string, MediaItem>()
+    for (const it of items) {
+      const candidates = [it.filePath, it.absolutePath, it.ref]
+      for (const raw of candidates) {
+        const p = (raw ?? '').replace(/\\/g, '/')
+        if (p && !byPath.has(p)) byPath.set(p, it)
+      }
+    }
+    const verdictOf = (path: string): WatermarkVerdict =>
+      (byPath.get(path.replace(/\\/g, '/'))?.watermarkVerdict ?? 0) as WatermarkVerdict
     const facts = (activeTagId === null ? downloadFiles : [])
       .filter((f) => !needle || f.name.toLowerCase().includes(needle))
       /*
@@ -1766,7 +1785,12 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
        * `MediaKind` 无关。`fileCat === null` = 父行「全部文件」。
        */
       .filter((f) => fileCat === null || f.kind === FILE_CAT_KIND[fileCat])
-      .map((f): MediaItem & { fileFact: FileFact; kindLabel: string } => ({
+      .filter((f) => watermarkVerdict === '' || verdictOf(f.path) === watermarkVerdict)
+      .map((f): MediaItem & {
+        fileFact: FileFact
+        kindLabel: string
+        sourceItemId: number | null
+      } => ({
         id: factId(f.path),
         source: 'download',
         ref: '',
@@ -1778,6 +1802,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         bytesPresence: f.size > 0 ? 'present' : 'missing',
         size: f.size,
         addedAt: f.modified_at,
+        watermarkVerdict: verdictOf(f.path),
+        // 文件行的 id 是路径派生的负 id；PATCH 必须回到真正的 media_item id。
+        sourceItemId: byPath.get(f.path.replace(/\\/g, '/'))?.id ?? null,
         tags: [],
         kindLabel: `category.${f.category}`,
         fileFact: f,
@@ -1798,7 +1825,19 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       default:
         return facts.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
     }
-  }, [fileDomain, fileCat, items, downloadFiles, search, sort, activeTagId])
+  }, [fileDomain, fileCat, items, downloadFiles, search, sort, activeTagId, watermarkVerdict])
+
+  /**
+   * BUG-1085：批量标注写的是真正的 `media_item.id`，不是文件域行那个路径派生的负 id。
+   * 没登记进媒体库的成品文件没有可写目标，按钮对它们禁用，绝不拿负 id 打 PATCH。
+   */
+  const selectedMediaItemIds = useMemo(() => {
+    const rows = fileDomain ? catAllRows : items
+    return [...selected]
+      .map((id) => rows.find((r) => r.id === id))
+      .map((r) => (r as (MediaItem & { sourceItemId?: number | null }) | undefined)?.sourceItemId ?? null)
+      .filter((id): id is number => typeof id === 'number' && id > 0)
+  }, [selected, fileDomain, catAllRows, items])
 
   /* ── 侧栏树事实计数（M0-T01 / BUG-999 / 2026-11-14 域界限裁定）──────────
    *
@@ -2052,6 +2091,27 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       {/* `relative` 是动作条（BUG-214）的定位锚：动作条 `absolute bottom-4` 相对**内容区**
           （不是视口），故不会被 .fixed 的祖先 transform/backdrop 影响定位。 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
+        {view === 'items' && tab === 'all' && fileDomain ? (
+          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle/60 px-3 py-2">
+            {/* BUG-1085：文件域真实落地视图是 Explorer 列表（tab 恒为 all），
+                旧工具条条件 tab!=='all' 在这里永不成立。判定筛选单独挂本域工具条，
+                行集由 catAllRows 按路径对齐 media_item 三态，不让筛选成为空壳。 */}
+            <NativeSelect
+              testId="media-watermark-verdict-select"
+              triggerClassName="h-7 text-[11px]"
+              value={String(watermarkVerdict)}
+              onChange={(v) => setWatermarkVerdict(v === '' ? '' : (Number(v) as WatermarkVerdict))}
+              ariaLabel={t('media.watermark.filterLabel')}
+              options={[
+                { value: '', label: t('media.watermark.all') },
+                ...WATERMARK_VERDICTS.map((v) => ({
+                  value: String(v),
+                  label: t(watermarkVerdictLabelKey(v)),
+                })),
+              ]}
+            />
+          </header>
+        ) : null}
         {/*
           BUG-463：详情态工具条整行只有一个「← 返回」，与上下文栏面包屑重复且白占 ≈44px；
           返回已并入 SeriesDetail 左栏动作行（`series-back` testid 随迁，行为不变）。
@@ -2627,9 +2687,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               size="sm"
               className="h-7 px-2 text-[11px]"
               data-testid="items-mark-original"
+              disabled={selectedMediaItemIds.length === 0}
               onClick={() => {
                 void (async () => {
-                  for (const id of selected) {
+                  for (const id of selectedMediaItemIds) {
                     await patchMediaItem(id, { watermarkVerdict: WATERMARK_VERDICT_ORIGINAL })
                   }
                   clearSelection()
@@ -2644,9 +2705,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               size="sm"
               className="h-7 px-2 text-[11px] text-destructive"
               data-testid="items-mark-dirty"
+              disabled={selectedMediaItemIds.length === 0}
               onClick={() => {
                 void (async () => {
-                  for (const id of selected) {
+                  for (const id of selectedMediaItemIds) {
                     await patchMediaItem(id, { watermarkVerdict: WATERMARK_VERDICT_DIRTY })
                   }
                   clearSelection()

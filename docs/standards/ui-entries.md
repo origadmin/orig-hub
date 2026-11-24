@@ -726,3 +726,4 @@
 | `items-mark-original` | 把选中条目标为「仅原厂水印·优质」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
 | `items-mark-dirty` | 把选中条目标为「第三方脏水印」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
 | `episode-source-verdict` | 来源行的水印判定徽标（读数，非入口） | 剧集详情 · 来源 · 主备行 L1 | BUG-1085：主行原名、备行自动 `-alt` 后缀；未标不渲染 |
+| `file-list-watermark-verdict` | 文件行的水印判定徽标（读数，非入口） | 文件管理 · Explorer 列表 · 名称列 | BUG-1085：文件域真实落地视图；仅 1/2 渲染，未标不显示 |
