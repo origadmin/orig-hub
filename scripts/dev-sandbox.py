@@ -138,17 +138,23 @@ def env_text(iid: str, slot: int, wtdir: Path) -> str:
     data = BASE / "data" / iid
     daemon_port = PORT_BASE + slot * PORT_STRIDE
     vite_port = daemon_port + 2
+    # BUG-1163：沙箱必须隔离 **TG 端口**，不能只隔离 daemon。
+    # 不设 ORIG_TG_PORT 时沙箱 daemon 会把 orig-tg 子进程绑到默认 19787 ——
+    # 那是**主栈**的 TG 端口；主栈重建后 daemon 起不来 TG 子进程，媒体库误报
+    # 「来源服务未连接（TG）」。slot 内 +1 专用 TG，+3 留作顺延余量。
+    tg_port = daemon_port + 1
     return "\n".join([
         f"# orig-hub sandbox instance: {iid} (generated, do not edit in repo)",
         f"ORIG_HUB_INSTANCE={iid}",
         f"ORIG_TG_DATA={data.as_posix()}",
         f"ORIG_DAEMON_PORT={daemon_port}",
+        f"ORIG_TG_PORT={tg_port}",
         f"ORIG_VITE_PORT={vite_port}",
         "ORIG_TG_OFFLINE=1",
         f"CARGO_TARGET_DIR={(DEFAULT_ROOT / 'download-engine' / 'target').as_posix()}",
         f"ORIG_HUB_SANDBOX_ENV={(BASE / (iid + '.env')).as_posix()}",
         f"# worktree={wtdir.as_posix()}",
-        "# tg 端口不写死：启动后从 GET /api/config 的 tg_port 解析（AGENTS.md 铁律）",
+        "# tg 端口在沙箱段内固定（非主栈 19787）：前端仍从 GET /api/config 的 tg_port 解析（AGENTS.md 铁律）",
         "",
     ])
 
@@ -185,6 +191,7 @@ def create(iid: str) -> dict:
     return {
         "created": iid, "worktree": str(wtdir), "branch": branch,
         "env": str(envfile), "ports": {"daemon": PORT_BASE + slot * PORT_STRIDE,
+                                       "tg": PORT_BASE + slot * PORT_STRIDE + 1,
                                        "vite": PORT_BASE + slot * PORT_STRIDE + 2},
         "main_stack_untouched": True,
         "copy_paste_ps": ps,
@@ -281,18 +288,28 @@ def self_test() -> int:
         w1 = Path(r1["worktree"])
         rec("S1-create-real-worktree", w1.is_dir() and (w1 / "a.txt").is_file()
             and Path(r1["env"]).is_file(), f"worktree={w1.name} env_exists={Path(r1['env']).is_file()}")
+        env1 = Path(r1["env"]).read_text(encoding="utf-8")
         rec("S1b-env-isolates-data-and-port",
-            "ORIG_TG_DATA=" in Path(r1["env"]).read_text(encoding="utf-8")
-            and "ORIG_DAEMON_PORT=" in Path(r1["env"]).read_text(encoding="utf-8")
-            and "ORIG_TG_OFFLINE=1" in Path(r1["env"]).read_text(encoding="utf-8"),
-            "data/port/offline all present")
+            "ORIG_TG_DATA=" in env1
+            and "ORIG_DAEMON_PORT=" in env1
+            and "ORIG_TG_PORT=" in env1  # BUG-1163：TG 端口也必须隔离，否则撞主栈 19787
+            and "ORIG_TG_OFFLINE=1" in env1,
+            "data/daemon-port/tg-port/offline all present")
         rec("S1c-main-worktree-not-registered", check()["OK"], "check clean after create")
 
         # S2 第二个实例必须拿到不同端口段（并发隔离的核心）
         r2 = create("bug-beta")
+        env2 = Path(r2["env"]).read_text(encoding="utf-8")
+        tg1 = r1["ports"]["tg"]
+        tg2 = r2["ports"]["tg"]
         rec("S2-parallel-slots-disjoint",
-            r2["ports"]["daemon"] != r1["ports"]["daemon"] and check()["OK"],
-            f"alpha={r1['ports']['daemon']} beta={r2['ports']['daemon']}")
+            r2["ports"]["daemon"] != r1["ports"]["daemon"]
+            and tg2 != tg1
+            and f"ORIG_TG_PORT={tg1}" in env1
+            and f"ORIG_TG_PORT={tg2}" in env2
+            and tg1 != 19787 and tg2 != 19787  # BUG-1163：任何沙箱都不得占主栈 TG 端口
+            and check()["OK"],
+            f"alpha daemon={r1['ports']['daemon']} tg={tg1} beta daemon={r2['ports']['daemon']} tg={tg2}")
 
         # S3 编辑互不干扰：alpha 的改动不出现在 beta
         (w1 / "only-alpha.txt").write_text("alpha\n", encoding="utf-8")
