@@ -2035,11 +2035,7 @@ pub async fn import_cached_file(
         )
         .await
     {
-        Ok(id) => {
-            // BUG-1146：兜底入库路径也兑现意图，防等待启动自愈的重复登记。
-            let _ = st.store.resolve_ingest_intents(chat_id, &[message_id]).await;
-            Some(id)
-        }
+        Ok(id) => Some(id),
         Err(e) => {
             st.push_log(&format!("cache ingest failed for {chat_id}:{message_id}: {e}"));
             None
@@ -2391,17 +2387,6 @@ pub(crate) async fn enqueue_cache_task_core(
             "enqueue cache task failed",
         ));
     };
-    // BUG-1146：入队成功即落**持久入库意图**。任务记录之后可被清空/删除，但这条
-    // 意图留下来做启动自愈的证据（只有显式入库提交会写，纯缓存下载不会）。
-    let _ = st
-        .store
-        .record_ingest_intents(
-            req.chat_id,
-            &req.message_ids,
-            task.id,
-            req.title_hint.as_deref(),
-        )
-        .await;
     // 只有本次真正新建才起 worker；复用活跃任务时 worker 已在跑（重复起会双跑同组）。
     st.refresh_cache_tasks().await;
     if created {
@@ -2471,28 +2456,50 @@ pub(crate) async fn enqueue_cache_task_core(
         }
         spawn_cache_task(st.clone(), task.id);
     }
-    // BUG-246：入队即登记消息元数据。任务标题的事实源是 `media_message` 表，而该行
-    // 历史上只在 worker **启动任务时**由 `IngestCtx::prepare()` 补写；排队任务不启动
-    // worker ⇒ 行整条缺失 ⇒ 标题恒 None ⇒ 前端退回裸频道名。这里后台补写、不阻塞
-    // 入队响应：这里后台做、不阻塞返回：与 BUG-170 的裁定同向——事实登记是瞬间的，
-    // 耗时的只有字节搬运。
+    // BUG-1146 根因修复（2026-11-24 用户裁定）：T0 条目登记必须在入队响应**返回之前**
+    // 同步完成，使「入队成功 ⇒ 条目已在库」成为流程不变量（docs/MEDIA-DESIGN.md §2.2
+    // 「入队即登记条目，任何时刻都可查，杜绝缓存了没入库」）。
     //
-    // BUG-248：同一协程里一并登记**条目本身**（`media_item`）——这是 BUG-170
-    // 「先入信息、再入字节」未兑现的另一半：此前条目只由 worker 顺带登记，排队期间
-    // 这条内容在媒体库里**查不到**。登记同样失败不阻断入队。
-    // 刻意**不另起一个 spawn**：三步串在同一个协程里（条目 → 元数据 → 补强，
-    // 见 `register_enqueued_items`），避免两个后台任务同时抢 MTProto 连接。
+    // 旧实现把 register_enqueued_items 整段放进 tokio::spawn 且 `let _ =` 吞错，
+    // 入队响应先返回 ⇒ 进程中断 / 协程未跑 / 登记失败被吞时，任务在、字节在盘、条目不在。
+    // 之前的「ingest_intent + 启动自愈」只是事后补洞，不保证入队当刻的事实，已废止。
+    //
+    // register_media_item_t0 是纯 DB 操作（get_message / item_id_by_ref / upsert），
+    // 无 MTProto 网络依赖，可以同步；耗时的是 ensure_message_rows（抓元数据），留后台。
+    // 登记失败 ⇒ 直接返回错误，绝不允许「半截成功」（P1b：失败不回滚事实，但登记
+    // 本身失败必须让调用方知道，否则又是不可观测的丢失）。
+    for msg_id in &req.message_ids {
+        if register_media_item_t0(
+            &st,
+            req.chat_id,
+            *msg_id,
+            false,
+            None,
+            None,
+            req.title_hint.as_deref(),
+        )
+        .await
+        .is_none()
+        {
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!(
+                    "T0 registration failed for tg:{}:{} — refuse to report ingest success without the item fact",
+                    req.chat_id, msg_id
+                ),
+            ));
+        }
+    }
+    // 耗时部分留后台：元数据（BUG-246）+ 组 caption 补强（BUG-281/571）+ 批级类型（BUG-883）。
+    // 这些只 enrich 已存在的条目，不决定条目是否存在；失败不阻断（条目已在库）。
     {
         let st_bg = st.clone();
         let chat_id = req.chat_id;
         let msg_ids = req.message_ids.clone();
-        // BUG-436 补强：筛选词贯穿到 T0 登记（enqueue 时即落正确标题，不依赖 worker 轮到）。
         let title_hint = req.title_hint.clone();
-        // BUG-883：入库动作的批级内容类型。登记与写类型串在**同一个协程**里：
-        // T0 先建条目，再按 ref 回写 content_type，二者之间没有客户端可见的竞态窗口。
         let content_type = req.content_type.clone();
         tokio::spawn(async move {
-            register_enqueued_items(&st_bg, chat_id, &msg_ids, title_hint.as_deref()).await;
+            enrich_enqueued_items(&st_bg, chat_id, &msg_ids, title_hint.as_deref()).await;
             apply_ingest_content_type(&st_bg, chat_id, &msg_ids, content_type.as_deref()).await;
         });
     }
@@ -3362,8 +3369,6 @@ pub async fn register_media_item_t0(
             }
         }
     };
-    // BUG-1146：条目建成即兑现意图 —— 之后用户显式删除，启动自愈不得复活它。
-    let _ = st.store.resolve_ingest_intents(chat_id, &[msg_id]).await;
     let kind = st
         .store
         .item_kinds(&[id])
@@ -3603,6 +3608,39 @@ pub async fn register_enqueued_items(
     // 每条视频**：组数据是组内每条视频自己的内容数据（用户 2026-10-30 裁定：
     // 虽然数据一样，绝对禁止丢失）。此前这里只取正文（`.and_then(|(_title, body)|
     // body)`），标题当场被解构丢弃 ⇒ N 条里只有 1 条有标题。
+    let (group_title, group_desc) = group_caption_parts(st, chat_id, msg_ids).await;
+    // ③ 元数据到位后补强既有条目（标题 / kind / 时长 / 组级介绍）。
+    for msg_id in msg_ids {
+        let photo_rule = matches!(
+            st.store.get_message(chat_id, *msg_id).await,
+            Ok(Some(m)) if m.media_type.as_deref() == Some("photo")
+        );
+        register_media_item_t0(
+            st,
+            chat_id,
+            *msg_id,
+            photo_rule,
+            group_title.as_deref(),
+            group_desc.as_deref(),
+            title_hint,
+        )
+        .await;
+    }
+}
+
+/// BUG-1146：只做元数据补强（原 `register_enqueued_items` 的第 ②③ 步），**不建条目**。
+///
+/// 条目本身已由入队 handler 在响应前同步 `register_media_item_t0` 建成（T0 不变量）；
+/// 这里只 enrich：抓 TG 元数据行 + 组 caption + 按真实 kind/标题补强既有条目。
+/// 耗时（可能走 MTProto）故留后台，失败不阻断——条目已在库，补强可重试。
+pub async fn enrich_enqueued_items(
+    st: &Arc<AppState>,
+    chat_id: i64,
+    msg_ids: &[i64],
+    title_hint: Option<&str>,
+) {
+    // ② 元数据登记（BUG-246 的唯一真源，幂等、缺黄豆几百毫秒到几十秒都可能）。
+    ensure_message_rows(st, chat_id, msg_ids).await;
     let (group_title, group_desc) = group_caption_parts(st, chat_id, msg_ids).await;
     // ③ 元数据到位后补强既有条目（标题 / kind / 时长 / 组级介绍）。
     for msg_id in msg_ids {
@@ -17951,6 +17989,71 @@ mod tests {
         }
     }
 
+    /// BUG-1146 根因判据（逻辑正确性，非事后补丁）：**入队响应返回的瞬间，条目必须已在库**。
+    ///
+    /// 这里用 SlowMetaClient 让元数据迟到 1200ms：元数据（ensure_message_rows）走后台，
+    /// 唯有时同步的 T0 登记能让 `item_id_by_ref` 在 `enqueue_call` 返回后立即命中。
+    /// 不做任何 sleep / 轮询 —— 一旦把 T0 登记退回 `tokio::spawn` 后台，本断言立即 FAIL
+    /// （这就是反向证伪：旧实现必然红）。
+    #[tokio::test]
+    async fn enqueue_response_guarantees_item_fact_before_return_bug1146() {
+        let dir = scratch_dir("bug1146_sync_t0");
+        let mut by_id = std::collections::HashMap::new();
+        by_id.insert(
+            77,
+            fixture_msg(77, "video", "video/mp4", Some("同步登记的一集\n说明"), None),
+        );
+        let mut cfg = Config::default();
+        cfg.download_dir = dir.to_path_buf();
+        let st = Arc::new(AppState::new(
+            Arc::new(SlowMetaClient { meta: by_id, delay_ms: 1200 }),
+            cfg,
+            Availability::Ready,
+            false,
+            Store::open(":memory:").await.expect("in-memory store must open"),
+        ));
+        pin_download_dir(&st, &dir).await;
+        assert!(st.claim_cache_worker(), "门禁初始必须空闲");
+
+        let (status, _task) = enqueue_call(
+            st.clone(),
+            EnqueueCacheReq {
+                episode_overrides: None,
+                chat_id: CACHE_FIXTURE_CHAT,
+                message_ids: vec![77],
+                group_id: None,
+                dir: None,
+                title_hint: Some("同步登记标题".to_string()),
+                series_key: None,
+                series_hint: None,
+                series_id: None,
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: None,
+                task_key: None,
+                landing_rows: Vec::new(),
+                photo_targets: None,
+                explicit_numbering: false,
+            },
+        )
+        .await
+        .expect("入队成功");
+        assert_eq!(status, StatusCode::OK);
+
+        // 关键断言：响应已返回、零等待，条目必须可查。后台元数据还没到（延迟 1200ms）。
+        let ref_key = format!("{CACHE_FIXTURE_CHAT}:77");
+        let id = st
+            .store
+            .item_id_by_ref("tg", &ref_key)
+            .await
+            .expect("查询不得报错")
+            .expect("BUG-1146: 入队响应返回时条目必须已在库，不得等后台协程");
+        let item = st.store.get_media_item(id).await.unwrap().unwrap();
+        assert_eq!(item.file_path, None, "T0 登记时字节未落 ⇒ file_path=NULL");
+        assert_eq!(item.title, "同步登记标题", "筛选词作为 T0 标题最高真源（不等元数据）");
+    }
+
     /// BUG-248 判据（运行时病态的回归）：**元数据迟到也不许拖住登记**。
     ///
     /// 登记必须在入队那一刻就发生（条目先到），标题/kind 等元数据到位后被**补强**，
@@ -18223,6 +18326,10 @@ mod tests {
 
         let ref_key = format!("{CACHE_FIXTURE_CHAT}:31");
         let id = wait_item_id(&st, &ref_key).await;
+        // BUG-1146 两阶段架构：T0 只建条目（photo_rule=false），频道名兜底标题由
+        // 后台 enrich_enqueued_items 抓到 media_message 行后补强（同 BUG-248 写法）。
+        // 原实现在此立即读标题，抢在补强之前 ⇒ 空串假红；等补强才是正确判据。
+        wait_title(&st, id, "每日沙雕墙 · 图片 #31").await;
         let item = st.store.get_media_item(id).await.unwrap().unwrap();
         assert_eq!(
             item.title, "每日沙雕墙 · 图片 #31",
@@ -18276,6 +18383,8 @@ mod tests {
         .expect("入队不得因登记失败而报错");
         assert_eq!(status2, StatusCode::OK);
         let id2 = wait_item_id(&st2, &format!("{CACHE_FIXTURE_CHAT}:41")).await;
+        // 同上：频道名兜底标题在后台补强阶段写入，等补强再断言（两阶段架构）。
+        wait_title(&st2, id2, "另一个频道 · 图片 #41").await;
         let item2 = st2.store.get_media_item(id2).await.unwrap().unwrap();
         assert_eq!(
             item2.title, "另一个频道 · 图片 #41",
@@ -18534,13 +18643,14 @@ mod tests {
         assert_eq!(item2.title, "组内共有标题", "无筛选词时回落组内 caption");
     }
 
-    /// BUG-248 判据 3：登记失败**不阻断入队**（与 BUG-246 同一个容错语义）。
+    /// BUG-1146 根因判据 2：登记失败**必须让入队失败**（不允许半截成功）。
     ///
-    /// 失败用**真实 DB 层故障**注入（BEFORE INSERT 触发器 RAISE(ABORT)），
-    /// 不是给函数打个假返回值：这样连同一条 SQL、同一条错误返回路径都覆盖到了。
+    /// 旧语义（BUG-248「不阻断入队」）正是「入队成功但条目不存在」的成因，已推翻。
+    /// 失败用真实 DB 层故障注入（BEFORE INSERT 触发器 RAISE(ABORT)），覆盖同一条 SQL
+    /// 与同一条错误返回路径。反向证伪：把 handler 的 `return Err` 改回忽略 ⇒ 本断言 FAIL。
     #[tokio::test]
-    async fn enqueue_survives_item_registration_failure() {
-        let dir = scratch_dir("bug248_enqueue_failure");
+    async fn enqueue_rejects_item_registration_failure_bug1146() {
+        let dir = scratch_dir("bug1146_enqueue_failure");
         let st = cache_fixture_state(
             &dir,
             vec![],
@@ -18556,20 +18666,17 @@ mod tests {
                 (),
             )
             .await
-            .expect("failure injection must be installed");
+            .unwrap();
 
         // 内核层：故障必须表现为 `None`（无可奉告），不得 panic / 不得谎报成功。
         assert_eq!(
             register_media_item_t0(&st, CACHE_FIXTURE_CHAT, 31, false, None, None, None).await,
             None,
-            "登记失败必须返回 None（调用方据此不阻断）"
+            "登记失败必须返回 None（调用方据此拒绝入队）"
         );
-        // 只统计**入队之前**的失败日志：下面要证明的是「后台那次登记真的跑过并失败了」，
-        // 而不是被这次直接调用混过去。
-        let noted_before = log_count(&st, "cache ingest failed");
 
-        // 端点层：入队照常 200 + 任务照常落库（登记只是「先在」，不是字节的前提）。
-        let (status, task) = enqueue_call(
+        // 端点层：入队必须拒绝（5xx），且不得留下「成功但无条目」的假任务。
+        let result = enqueue_call(
             st.clone(),
             EnqueueCacheReq {
                 episode_overrides: None,
@@ -18585,18 +18692,20 @@ mod tests {
                 numbering_start: None,
                 season_no: None,
                 content_type: None,
-                                task_key: None,
-                    landing_rows: Vec::new(),
-                    photo_targets: None,
-                    explicit_numbering: false,
-                },
+                task_key: None,
+                landing_rows: Vec::new(),
+                photo_targets: None,
+                explicit_numbering: false,
+            },
         )
-        .await
-        .expect("登记失败不得让入队失败");
-        assert_eq!(status, StatusCode::OK);
-        let task_id = task["id"].as_i64().expect("task id");
-        let live = st.store.get_cache_task(task_id).await.unwrap().unwrap();
-        assert_eq!(live.status, "queued", "任务必须照常排队");
+        .await;
+        let err = result.expect_err("BUG-1146: 登记失败时入队必须报错，不得半截成功");
+        assert_eq!(err.0, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            err.1.contains("T0 registration failed"),
+            "错误必须说清是 T0 登记失败，而非笼统 500: {}",
+            err.1
+        );
         assert_eq!(
             st.store
                 .item_id_by_ref("tg", &format!("{CACHE_FIXTURE_CHAT}:31"))
@@ -18605,8 +18714,7 @@ mod tests {
             None,
             "登记失败 ⇒ 条目确实没建成（不得假装登记成功）"
         );
-        wait_log(&st, "cache ingest failed", noted_before).await;
-}
+    }
 
     // ── BUG-280：队列标题 = caption 优先（两遍选取），file_name 只兜底 ──────────
 
