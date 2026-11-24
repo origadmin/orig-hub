@@ -1886,6 +1886,11 @@ export function SeriesDetail(props: {
    * 正确修法是把视频按 `kind:'video'` 接进候选，让渲染层抽帧，而不是隐藏整个来源。
    *
    * 去重按 itemId：挂图若恰好指向视频本体 id（异常存量）只保留一份。
+   *
+   * BUG-1158：集号主文案与主界面 `episode-pick` 同口径 =「第 N 集」，绝不直译
+   * `episodeSlotLabel` 的区间串（`S1E1-6` / `S1E7-12`）—— 那把结构槽位误读成
+   * 来源数据，且与「区间内另有独立单集行」的存量数据冲突（来源一致性）。
+   * 区间槽位仍留在 tooltip / `data-slot-label` 供排查，不占行内主文案。
    */
   const layerSeries = (() => {
     const out: { itemId: number; kind: 'video' | 'photo'; label: string; hint: string | null }[] = []
@@ -1895,7 +1900,7 @@ export function SeriesDetail(props: {
       out.push({
         itemId: pickEp.itemId,
         kind: 'video',
-        label: `${episodeSlotLabel(pickEp)} · ${t('media.series.coverOtherVideo')}`,
+        label: `${t('media.series.episodeIndex', { n: pickEp.episodeNo })} · ${t('media.series.coverOtherVideo')}`,
         hint: null,
       })
     }
@@ -1905,7 +1910,7 @@ export function SeriesDetail(props: {
       out.push({
         itemId: img.itemId,
         kind: 'photo',
-        label: `${episodeSlotLabel(pickEp!)} · ${t('media.series.coverImageNo', { n: i + 1 })}`,
+        label: `${t('media.series.episodeIndex', { n: pickEp!.episodeNo })} · ${t('media.series.coverImageNo', { n: i + 1 })}`,
         hint: null,
       })
     }
@@ -4951,7 +4956,7 @@ export function SeriesDetail(props: {
                 }`}
               >
                 {t('media.series.coverTargetEpisode')}
-                {pickEp ? ` · ${episodeSlotLabel(pickEp)}` : ''}
+                {pickEp ? ` · ${t('media.series.episodeIndex', { n: pickEp.episodeNo })}` : ''}
               </button>
               {pickTarget === 'episode' && pickActiveIsAuto ? (
                 <span className="text-[11px] text-muted" data-testid="series-cover-target-auto">
@@ -5017,13 +5022,16 @@ export function SeriesDetail(props: {
                         title={episodeSlotLabel(ep)}
                         data-testid="series-cover-episode"
                         data-episode-id={ep.id}
+                        data-slot-label={episodeSlotLabel(ep)}
                         data-active={on ? '1' : '0'}
                         data-custom={episodePosterIsUserSet(ep) ? '1' : '0'}
                         className={`flex w-full items-center justify-between gap-1 px-2 py-1 text-left text-[11px] ${
                           on ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-surface-2'
                         }`}
                       >
-                        <span className="truncate">{episodeSlotLabel(ep)}</span>
+                        <span className="truncate" data-testid="series-cover-episode-label">
+                          {t('media.series.episodeIndex', { n: ep.episodeNo })}
+                        </span>
                         {episodePosterIsUserSet(ep) ? (
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                         ) : null}
