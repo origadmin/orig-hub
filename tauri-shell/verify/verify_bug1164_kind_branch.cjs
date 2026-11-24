@@ -147,9 +147,10 @@ function teeth() {
   ok('D1 装回无 kind 检查判红',
     !/k != "video"/.test(hs.slice(0, hs.indexOf('.move_item_to_slot('))))
   // D2：装回「全塞 moveItemToSlot」——photo 分流必须消失。
-  const brokenPanel = panel.replace(/case 'photo':\n\s+photos\.push\(id\)\n\s+break/,
+  // CRLF 兼容：源文件为 CRLF（\r\n），显式 \n 会匹配不到导致突变未发生、断言恒绿。
+  const brokenPanel = panel.replace(/case 'photo':\r?\n\s+photos\.push\(id\)\r?\n\s+break/,
     "case 'photo':\n        videos.push({ id, ref: m.ref })\n        break")
-  ok('D2 photo 混回 video 槽判红', /case 'photo':\n\s+videos\.push/.test(brokenPanel))
+  ok('D2 photo 混回 video 槽判红', /case 'photo':\r?\n\s+videos\.push/.test(brokenPanel))
   // D3：装回分组标签硬编码「hash 未计算」判红。
   const brokenDetail = detail.replace(
     /const groupLabel = fingerprintText\(\s*g\.hash[\s\S]*?\n\s*\)/,

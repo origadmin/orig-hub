@@ -860,7 +860,10 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     } finally {
       setReingesting(false)
     }
-  }, [reingestKey, reingestSeries, units, onIngested, t, unitRefs])
+    /* BUG-1167：这两个 state 必须进依赖数组。用户流程是「先打开弹窗（季1/起点空）
+     * → 再在输入框填 2/7」——只改 state 不改 reingestKey/Series。若漏掉，confirm 仍是
+     * open 时创建的旧闭包，读到 1/''，发出的 wire 变季1末尾追加，用户填的 2/7 被吞。 */
+  }, [reingestKey, reingestSeries, reingestSeason, reingestStartNo, units, onIngested, t, unitRefs])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="tg-filter-panel">
