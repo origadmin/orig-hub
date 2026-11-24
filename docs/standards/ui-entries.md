@@ -720,3 +720,9 @@
 | `plugin-page-prev` | 翻上一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于页码>1，受体是当前列表的分页状态 |
 | `plugin-page-next` | 翻下一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于 hasMore；BUG-1140 起 table 保留本按钮、card 改由无限滚动接管（本按钮在 card 隐藏） |
 | `plugin-infinite-sentinel` | 无限滚动触底哨兵（非入口，不可点） | 插件页 · card 布局 · **`plugin-card-grid` 内部最后一项** | BUG-1140/1141：1px 观察点，必须住在真正滚动的 grid 内（放在外壳末尾时内部滚动不会让它移动，观察器失效）；进入视口（含 200px 预取）即追加下一页；hasMore=false 时不渲染，服务端 hasMore 是终止真源 |
+| `media-watermark-verdict-select` | 按水印判定筛选内容（0 未标/1 原厂优质/2 第三方脏） | 媒体库 · 文件视图工具条 | BUG-1085：服务端过滤，与 total 同源；未标项不得被当成优质 |
+| `item-edit-watermark-verdict` | 单条内容的人工水印判定 | ItemEditDialog · 元数据 | BUG-1085：三态显式可回退；只写 media_item.watermark_verdict，不碰标题 |
+| `item-watermark-verdict` | 卡片上的水印判定徽标（读数，非入口） | 媒体卡片 · 文本区来源徽标旁 | BUG-1085：仅 1/2 渲染，一眼见真；未标不显示，禁止暗示已确认优质 |
+| `items-mark-original` | 把选中条目标为「仅原厂水印·优质」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
+| `items-mark-dirty` | 把选中条目标为「第三方脏水印」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
+| `episode-source-verdict` | 来源行的水印判定徽标（读数，非入口） | 剧集详情 · 来源 · 主备行 L1 | BUG-1085：主行原名、备行自动 `-alt` 后缀；未标不渲染 |

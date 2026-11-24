@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import { Button } from '../ui/button'
 import { formatBytes } from '../../lib/utils'
 import { t } from '../../i18n'
+import { watermarkVerdictLabelKey } from '../../api/media'
 
 /**
  * 入库冲突对比选择（2026-11-06 新需求）。
@@ -29,6 +30,8 @@ export interface CompareRow {
   duration?: number | null
   bitrateKbps?: number | null
   hasWatermark?: boolean | null
+  /** BUG-1085：人工水印判定（0 未标 / 1 原厂优质 / 2 第三方脏）。 */
+  watermarkVerdict?: number | null
   contentHash?: string | null
 }
 
@@ -56,6 +59,10 @@ function watermarkLabel(row: CompareRow): string {
   if (row.hasWatermark === true) return t('media.compare.watermarkYes')
   if (row.hasWatermark === false) return t('media.compare.watermarkNo')
   return t('media.compare.watermarkUnknown')
+}
+
+function verdictLabel(row: CompareRow): string {
+  return t(watermarkVerdictLabelKey(row.watermarkVerdict))
 }
 
 function hashLabel(row: CompareRow): string {
@@ -131,6 +138,11 @@ export function SourceCompareDialog(props: {
             candidate={candidate.size ? formatBytes(candidate.size, 1) : t('media.compare.unknownSize')}
           />
           <Row label={t('media.compare.watermark')} main={watermarkLabel(main)} candidate={watermarkLabel(candidate)} />
+          <Row
+            label={t('media.compare.watermarkVerdict')}
+            main={verdictLabel(main)}
+            candidate={verdictLabel(candidate)}
+          />
           <Row label={t('media.compare.contentHash')} main={hashLabel(main)} candidate={hashLabel(candidate)} />
         </div>
 

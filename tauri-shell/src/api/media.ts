@@ -53,6 +53,30 @@ export const CONTENT_TYPES: readonly ContentType[] = [
   'main', 'pv', 'pt', 'trailer', 'special', 'omake', 'other',
 ] as const
 
+/**
+ * BUG-1085：水印判定三态 —— 与 Rust `WATERMARK_VERDICTS` 同一份值（0/1/2）。
+ *
+ * `ORIGINAL` = 人工确认「仅原厂水印」⇒ 优质视频；`DIRTY` = 人工标出的第三方脏水印；
+ * `UNKNOWN` = 未标注。**自动检测尚未实现**，未标项一律不得被显示成「优质」。
+ */
+export type WatermarkVerdict = 0 | 1 | 2
+export const WATERMARK_VERDICT_UNKNOWN: WatermarkVerdict = 0
+export const WATERMARK_VERDICT_ORIGINAL: WatermarkVerdict = 1
+export const WATERMARK_VERDICT_DIRTY: WatermarkVerdict = 2
+export const WATERMARK_VERDICTS: readonly WatermarkVerdict[] = [
+  WATERMARK_VERDICT_UNKNOWN,
+  WATERMARK_VERDICT_ORIGINAL,
+  WATERMARK_VERDICT_DIRTY,
+] as const
+
+export function watermarkVerdictLabelKey(v?: number | null): string {
+  return v === WATERMARK_VERDICT_ORIGINAL
+    ? 'media.watermark.original'
+    : v === WATERMARK_VERDICT_DIRTY
+      ? 'media.watermark.dirty'
+      : 'media.watermark.unknown'
+}
+
 /** 内容类型 → i18n 键；未知值绝不透出原串（同 `kindLabelKey` 的 BUG-258 纪律）。 */
 export function contentTypeLabelKey(ct?: string | null): string {
   return CONTENT_TYPES.includes(ct as ContentType)
@@ -199,6 +223,8 @@ export interface MediaItem {
    * 0 = 未标记；1 = 带水印。并排对比候选源时与主版本同一口径。
    */
   hasWatermark?: boolean | null
+  /** BUG-1085：人工水印判定（0 未标 / 1 仅原厂=优质 / 2 第三方脏水印）。 */
+  watermarkVerdict?: WatermarkVerdict | null
   /**
    * 内容类型（后端 `media_item.content_type`）—— 正片 / PV / PT / 花絮 …
    * 老后端不下发时按 `main` 兜底，界面不得显示裸枚举；见 `contentTypeLabelKey()`。
@@ -358,6 +384,8 @@ export interface MediaEpisode {
    * 与 `EpisodeSourceRef.hasWatermark` 同一口径，并排对比时主版本与备源都需带此字段。
    */
   hasWatermark?: boolean | null
+  /** BUG-1085：主版本水印判定（同 `MediaItem.watermarkVerdict`）。 */
+  watermarkVerdict?: WatermarkVerdict | null
   /** 内容类型（从主版本 `media_item.content_type` 投影，剧集详情按它分桶）。 */
   contentType?: ContentType | null
   /** 缓存状态单一真源（BUG-845）；`episodePlayState` 只消费本字段。 */
@@ -463,6 +491,8 @@ export interface EpisodeSourceRef {
    * 并排对比时主版本与备用源都需带此字段，用户才能据此判断「哪个更优」。
    */
   hasWatermark?: boolean | null
+  /** BUG-1085：该来源水印判定（同 `MediaItem.watermarkVerdict`）。 */
+  watermarkVerdict?: WatermarkVerdict | null
   /**
    * 该来源的**库内相对路径**（`media_item.file_path`，出口 `/`）—— BUG-549。
    * 「这个文件在哪」的唯一答案；未落盘为 null ⇒ 界面显示「路径未知」。
@@ -717,6 +747,8 @@ export interface MediaListQuery {
   kind?: MediaKind | ''
   /** 内容类型过滤（2026-11-06 ②c）：空串/undefined = 不过滤；服务端过滤，与 total 同源。 */
   contentType?: ContentType | ''
+  /** BUG-1085：水印判定过滤；服务端过滤，与 total 同源。 */
+  watermarkVerdict?: WatermarkVerdict
   q?: string
   tagId?: number
   seriesId?: number
@@ -1082,6 +1114,7 @@ export function mediaListParams(q: MediaListQuery = {}): string {
   const sp = new URLSearchParams()
   if (q.kind) sp.set('kind', q.kind)
   if (q.contentType) sp.set('contentType', q.contentType)
+  if (q.watermarkVerdict !== undefined) sp.set('watermarkVerdict', String(q.watermarkVerdict))
   if (q.q) sp.set('q', q.q)
   if (q.tagId !== undefined) sp.set('tagId', String(q.tagId))
   if (q.seriesId !== undefined) sp.set('seriesId', String(q.seriesId))
@@ -1187,6 +1220,8 @@ export async function patchMediaItem(
     contentType?: ContentType
     /** 是否带水印（入库冲突对比维度）。 */
     hasWatermark?: boolean
+    /** BUG-1085：人工水印判定三态（0 未标 / 1 原厂优质 / 2 第三方脏）。 */
+    watermarkVerdict?: WatermarkVerdict
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/items/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })

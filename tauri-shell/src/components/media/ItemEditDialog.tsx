@@ -4,12 +4,14 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
 import { patchMediaItem, setItemTags } from '../../api/media'
-import type { ContentType, MediaItem, MediaTag } from '../../api/media'
+import type { ContentType, MediaItem, MediaTag, WatermarkVerdict } from '../../api/media'
 import {
   CONTENT_TYPES,
+  WATERMARK_VERDICTS,
   contentTypeLabelKey,
   kindLabelKey,
   mediaItemUrl,
+  watermarkVerdictLabelKey,
 } from '../../api/media'
 import { TagPicker } from './TagManagerDialog'
 // 媒体库不直接碰 TG 模块：清缓存是「库」的动作，来源知识封在 mediaSources 里
@@ -56,6 +58,10 @@ export function ItemEditDialog(props: {
   /** ②c：内容类型（正片/PV/PT/花絮…）与水印标记 —— 入库冲突对比维度的可编辑入口。 */
   const [contentType, setContentType] = useState<ContentType>(item.contentType ?? 'main')
   const [hasWatermark, setHasWatermark] = useState<boolean>(item.hasWatermark === true)
+  /** BUG-1085：人工水印判定；未标 = 0，不让「自动检测尚未实现」被误读成原厂。 */
+  const [watermarkVerdict, setWatermarkVerdict] = useState<WatermarkVerdict>(
+    item.watermarkVerdict ?? 0,
+  )
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -89,8 +95,9 @@ export function ItemEditDialog(props: {
     setSelected(item.tags.map((t) => t.id))
     setContentType(item.contentType ?? 'main')
     setHasWatermark(item.hasWatermark === true)
+    setWatermarkVerdict(item.watermarkVerdict ?? 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.id, item.title, item.description, item.tags, item.contentType, item.hasWatermark])
+  }, [item.id, item.title, item.description, item.tags, item.contentType, item.hasWatermark, item.watermarkVerdict])
 
   const save = async () => {
     setBusy(true)
@@ -100,6 +107,7 @@ export function ItemEditDialog(props: {
         description?: string | null
         contentType?: ContentType
         hasWatermark?: boolean
+        watermarkVerdict?: WatermarkVerdict
       } = {}
       const nextTitle = title.trim()
       if (nextTitle && nextTitle !== item.title) patch.title = nextTitle
@@ -116,6 +124,10 @@ export function ItemEditDialog(props: {
       }
       if (item.hasWatermark !== undefined && hasWatermark !== (item.hasWatermark === true)) {
         patch.hasWatermark = hasWatermark
+      }
+      // BUG-1085：只在真的改了判定才发；未标（0）也是显式的合法状态，不靠缺省推断。
+      if (watermarkVerdict !== (item.watermarkVerdict ?? 0)) {
+        patch.watermarkVerdict = watermarkVerdict
       }
       if (Object.keys(patch).length > 0) await patchMediaItem(item.id, patch)
       await setItemTags(item.id, selected)
@@ -288,6 +300,23 @@ export function ItemEditDialog(props: {
               data-testid="item-edit-watermark"
             />
             {t('media.contentType.watermark')}
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="shrink-0 text-[11px] text-muted">
+              {t('media.watermark.verdictLabel')}
+            </span>
+            <NativeSelect
+              className="min-w-0 flex-1"
+              triggerClassName="h-7 text-[11px]"
+              value={String(watermarkVerdict)}
+              onChange={(v) => setWatermarkVerdict(Number(v) as WatermarkVerdict)}
+              ariaLabel={t('media.watermark.verdictLabel')}
+              testId="item-edit-watermark-verdict"
+              options={WATERMARK_VERDICTS.map((v) => ({
+                value: String(v),
+                label: t(watermarkVerdictLabelKey(v)),
+              }))}
+            />
           </label>
           <label className="block text-[11px] text-muted" htmlFor="item-edit-desc">
             {t('media.item.desc')}

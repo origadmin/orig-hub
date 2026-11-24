@@ -1813,6 +1813,20 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         )
         .await?;
     }
+    // BUG-1085：水印判定三态（0 未标 / 1 仅原厂=优质 / 2 第三方脏水印）。
+    // 与 `has_watermark`（「带不带」）正交；旧库一律从「未标」起步，禁止把存量
+    // 自动判成优质。pragma 探查 + ALTER（BUG-032 铁律）。
+    let probe_wv = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_item') WHERE name = 'watermark_verdict'")
+        .await?;
+    let wv_exists = probe_wv.query(()).await?.next().await?.is_some();
+    if !wv_exists {
+        conn.execute(
+            "ALTER TABLE media_item ADD COLUMN watermark_verdict INTEGER NOT NULL DEFAULT 0",
+            (),
+        )
+        .await?;
+    }
     // 旧库兼容：media_item 补 file_uid 列（BUG-706：下载前判重用）。
     //
     // 与既有 ALTER 同纪律：pragma 探查 + ALTER（BUG-032 铁律）。`file_uid` 是 TG 文件
@@ -2790,6 +2804,9 @@ pub struct MediaItem {
     /// 是否带水印（2026-11-06 新需求：入库冲突对比维度之一）。0 = 未标记；1 = 带水印。
     /// ffprobe 难直接判水印，先作人工标记位 + 可选引擎启发式回填。
     pub has_watermark: bool,
+    /// BUG-1085：水印判定三态（0 未标 / 1 仅原厂=优质 / 2 第三方脏水印）。
+    /// 与 `has_watermark` 正交：前者答「带不带」，本字段答「带的是哪一种」。
+    pub watermark_verdict: i64,
     /// 磁盘字节真值（BUG-132）：**唯一**的「这条内容现在能不能本地播」判据。
     ///
     /// 为什么不能沿用 `file_path IS NOT NULL`：那是数据库里的**承诺**不是字节本身 ——
@@ -3085,6 +3102,8 @@ pub struct EpisodeView {
     /// 与 `MediaItem::has_watermark` 同一列同一语义；主版本也要能回答「带不带水印」，
     /// 否则并排对比时主版本缺这一维，用户无法判断「哪个更优」。
     pub has_watermark: bool,
+    /// BUG-1085：主版本水印判定（同 `MediaItem::watermark_verdict` 三态）。
+    pub watermark_verdict: i64,
     /// 内容类型（②c）：从主版本 `media_item.content_type` 投影，剧集详情按它分桶。
     /// 分集只表示槽位，不复制该列；老库缺省 'main'。
     #[serde(rename = "contentType")]
@@ -3232,6 +3251,8 @@ pub struct SourceRef {
     /// 与 `MediaItem::has_watermark` 同一列同一语义：来源行也要能回答「这个源有没有水印」，
     /// 否则界面并排对比时主版本有、备用源缺，用户没法判断「哪个更优」。
     pub has_watermark: bool,
+    /// BUG-1085：该来源水印判定（同 `MediaItem::watermark_verdict` 三态）。
+    pub watermark_verdict: i64,
     /// 库内相对路径（`media_item.file_path`；未落盘为 None）—— BUG-549。
     ///
     /// 用户 2026-10-29：「文件信息缺失，无法确认文件位置」。此前来源行只有 hash 与画质，
@@ -3869,6 +3890,22 @@ pub const ITEM_CONTENT_TYPES: [&str; 7] = [
     "main", "pv", "pt", "omake", "trailer", "special", "other",
 ];
 
+/// BUG-1085：水印判定三态 —— **后端唯一真源**，与 TS `WATERMARK_VERDICTS` 逐字对应。
+/// `ORIGINAL` = 人工确认「仅原厂水印」⇒ 优质视频；`DIRTY` = 人工标出的第三方脏水印；
+/// `UNKNOWN` = 尚未标注（缺省）。自动检测尚未实现，禁止把未标注伪装成「原厂」。
+pub const WATERMARK_VERDICT_UNKNOWN: i64 = 0;
+pub const WATERMARK_VERDICT_ORIGINAL: i64 = 1;
+pub const WATERMARK_VERDICT_DIRTY: i64 = 2;
+pub const WATERMARK_VERDICTS: [i64; 3] = [
+    WATERMARK_VERDICT_UNKNOWN,
+    WATERMARK_VERDICT_ORIGINAL,
+    WATERMARK_VERDICT_DIRTY,
+];
+
+pub fn is_valid_watermark_verdict(v: i64) -> bool {
+    WATERMARK_VERDICTS.contains(&v)
+}
+
 /// 「其他」分类的边界（BUG-1029）：不属于视频 / 图片 / 音频的 kind。
 ///
 /// 与 [`ITEM_CONTENT_TYPES`] 同性质 —— **唯一真源**：列表与计数的 SQL 谓词
@@ -3900,6 +3937,9 @@ pub struct ItemQuery {
     /// 内容类型过滤（②c）：main/pv/pt/omake/trailer/special/other。
     /// `None` = 不过滤；`list_media_items` 与 `count_media_items` 必须逐字同谓词。
     pub content_type: Option<String>,
+    /// BUG-1085：水印判定过滤（0 未标 / 1 原厂优质 / 2 第三方脏）。
+    /// `None` = 不过滤；`list_media_items` 与 `count_media_items` 必须逐字同谓词。
+    pub watermark_verdict: Option<i64>,
     /// 标题关键词（LIKE 子串，已在外层做 % 包裹）。
     pub q: Option<String>,
     /// 标签 id 过滤。
@@ -4047,6 +4087,8 @@ fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
             Ok(v) => v != 0,
             Err(_) => false,
         },
+        // BUG-1085：三态判定；老库缺省 0，绝不把未标项当成「原厂优质」。
+        watermark_verdict: r.get::<i64>(23).unwrap_or(WATERMARK_VERDICT_UNKNOWN),
         // BUG-845 读路径一处派生（最小正确集）：有字节 = cached，否则 uncached。
         // queued/caching/failed 的实时任务态由缓存写路径回填 cache_status 列，属后续增量，
         // 不在列表查询里 JOIN cache_task（该表无 item_id，按 chat/group 聚合）。
@@ -4123,7 +4165,8 @@ const ITEM_SELECT: &str = "
                                      ORDER BY e.season, e.episode_no LIMIT 1)) AS series_episode_count,
            i.content_hash,
            i.content_type,
-           i.has_watermark
+           i.has_watermark,
+           i.watermark_verdict
       FROM media_item i";
 
 fn order_by(sort: Option<&str>) -> &'static str {
@@ -4507,6 +4550,7 @@ impl Store {
                AND (?8 IS NULL OR i.file_path IS NOT NULL)
                AND (?9 IS NULL OR i.content_type = ?9)
                AND (?10 IS NULL OR i.kind NOT IN ({}))
+               AND (?11 IS NULL OR i.watermark_verdict = ?11)
              ORDER BY {}
              LIMIT ?6 OFFSET ?7",
             primary_kinds_sql(),
@@ -4525,6 +4569,7 @@ impl Store {
                 has_bytes,
                 q.content_type.clone(),
                 other_kinds,
+                q.watermark_verdict,
             ])
             .await?;
         let mut out = Vec::new();
@@ -4560,7 +4605,8 @@ impl Store {
                     AND (?5 IS NULL OR ({ZERO_CLAIM_SQL}))
                     AND (?6 IS NULL OR i.file_path IS NOT NULL)
                     AND (?7 IS NULL OR i.content_type = ?7)
-                    AND (?8 IS NULL OR i.kind NOT IN ({}))",
+                    AND (?8 IS NULL OR i.kind NOT IN ({}))
+                    AND (?9 IS NULL OR i.watermark_verdict = ?9)",
                 primary_kinds_sql()
             ))
             .await?;
@@ -4574,6 +4620,7 @@ impl Store {
                 has_bytes,
                 q.content_type.clone(),
                 other_kinds,
+                q.watermark_verdict,
             ])
             .await?;
         match rows.next().await? {
@@ -5385,6 +5432,9 @@ impl Store {
             .filter(|t| !t.trim().is_empty())
             .unwrap_or(existing.content_type);
         let has_watermark = patch.has_watermark.unwrap_or(existing.has_watermark);
+        let watermark_verdict = patch
+            .watermark_verdict
+            .unwrap_or(existing.watermark_verdict);
         self.conn
             .execute(
                 "UPDATE media_item SET title = ?1, poster = ?2, duration = ?3,
@@ -5393,11 +5443,11 @@ impl Store {
                         -- 后续由 caption 补强（strengthen）时把它记为来源事实；此后用户改名
                         -- 只动 title，来源事实不再漂移（已有的非空值永不覆盖）。
                         source_title = COALESCE(NULLIF(source_title, ''), NULLIF(?1, '')),
-                        content_type = ?8, has_watermark = ?9
-                  WHERE id = ?10",
+                        content_type = ?8, has_watermark = ?9, watermark_verdict = ?10
+                  WHERE id = ?11",
                 params![
                     title, poster, duration, width, height, kind, description, content_type,
-                    has_watermark as i64, id
+                    has_watermark as i64, watermark_verdict, id
                 ],
             )
             .await?;
@@ -5700,7 +5750,9 @@ impl Store {
                         -- BUG-1051：切分子号（末列，不挪动 0..23 既有索引）。
                         e.episode_part,
                         -- BUG-1056：主条目底层格式摘要，派生 directPlayable（末列，不挪动 0..24）。
-                        i.format_json
+                        i.format_json,
+                        -- BUG-1085：水印判定三态（末列，不挪动既有 0..25 索引）。
+                        i.watermark_verdict
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -5782,6 +5834,7 @@ impl Store {
                     Ok(v) => v != 0,
                     Err(_) => false,
                 },
+                watermark_verdict: r.get::<i64>(26).unwrap_or(WATERMARK_VERDICT_UNKNOWN),
                 poster_item_id: r.get(21)?,
                 poster_item_kind: r.get(23)?,
                 content_type: r.get::<String>(22).unwrap_or_else(|_| "main".to_string()),
@@ -5877,7 +5930,9 @@ impl Store {
                         -- BUG-549：来源所属会话标题。`i.ref` 形如 `<chat>:<msg>`；
                         -- 本地路径 CAST 成 0 后匹配不到任何会话 ⇒ NULL（如实为空）。
                         (SELECT c.title FROM dialog_cache c
-                          WHERE c.id = CAST(substr(i.ref, 1, instr(i.ref, ':') - 1) AS INTEGER))
+                          WHERE c.id = CAST(substr(i.ref, 1, instr(i.ref, ':') - 1) AS INTEGER)),
+                        -- BUG-1085：水印判定三态（末列，不挪动既有 0..13 索引）。
+                        i.watermark_verdict
                    FROM media_episode_source s
                    JOIN media_episode e ON e.id = s.episode_id
                    LEFT JOIN media_item i ON i.id = s.item_id
@@ -5933,6 +5988,7 @@ impl Store {
                         Ok(v) => v != 0,
                         Err(_) => false,
                     },
+                    watermark_verdict: r.get::<i64>(14).unwrap_or(WATERMARK_VERDICT_UNKNOWN),
                     // 占位：补齐后再按全组质量标记。
                     is_best: false,
                 });
@@ -11869,6 +11925,9 @@ pub struct ItemPatch {
     pub content_type: Option<String>,
     /// 是否带水印（入库冲突对比维度）：0/1。
     pub has_watermark: Option<bool>,
+    /// BUG-1085：水印判定三态（0 未标 / 1 仅原厂=优质 / 2 第三方脏）。
+    /// `None` = 不改；合法性由 HTTP 层强校验（非法值 422，禁止脏值进列）。
+    pub watermark_verdict: Option<i64>,
 }
 
 /// 剧集局部更新入参（id 同样来自路径）。
@@ -19255,6 +19314,7 @@ mod tests {
             content_type: "main".into(),
             cache_status: derive_cache_status(path.is_some(), true).into(),
             has_watermark: false,
+            watermark_verdict: WATERMARK_VERDICT_UNKNOWN,
             // BUG-1043：夹具也要带投递形态三列，与 `media_item_from_row` 同口径。
             delivery_state: derive_delivery_status(path.is_some(), false).0.into(),
             transcode_state: derive_delivery_status(path.is_some(), false).1.into(),
@@ -19923,6 +19983,69 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(all.len(), 4, "缺省 has_bytes=false 不得过滤");
+    }
+
+    /// BUG-1085：人工水印判定三态可写、可读、可筛，且 count 与 list 同谓词。
+    /// 牙齿：把 `count_media_items` 的 `watermark_verdict` 谓词删掉 ⇒ count 仍为 2 条断言必红。
+    #[tokio::test]
+    async fn watermark_verdict_patch_and_filter_bug1085() {
+        let s = Store::open(tmp_db("bug1085_watermark_verdict")).await.unwrap();
+        let id = s
+            .upsert_media_item("local", "/v/甲.mp4", "甲", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let before = s.get_media_item(id).await.unwrap().unwrap();
+        assert_eq!(
+            before.watermark_verdict, WATERMARK_VERDICT_UNKNOWN,
+            "新条目未标就是 0，绝不默认当成原厂优质"
+        );
+
+        for verdict in [WATERMARK_VERDICT_ORIGINAL, WATERMARK_VERDICT_DIRTY] {
+            assert!(s
+                .update_media_item(
+                    id,
+                    &ItemPatch {
+                        watermark_verdict: Some(verdict),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap());
+            assert_eq!(
+                s.get_media_item(id).await.unwrap().unwrap().watermark_verdict,
+                verdict,
+                "PATCH 三态必须逐字落库并可回读"
+            );
+            let q = ItemQuery {
+                watermark_verdict: Some(verdict),
+                limit: 100,
+                ..Default::default()
+            };
+            let list = s.list_media_items(&q).await.unwrap();
+            assert_eq!(list.len(), 1, "判定筛选必须命中刚标注的条目");
+            assert_eq!(list[0].id, id);
+            assert_eq!(
+                s.count_media_items(&q).await.unwrap(),
+                1,
+                "count 与 list 必须同谓词（total 不许说两套话）"
+            );
+        }
+        // 清空回未标：显式 0 是合法状态，不是「字段缺省」。
+        assert!(s
+            .update_media_item(
+                id,
+                &ItemPatch {
+                    watermark_verdict: Some(WATERMARK_VERDICT_UNKNOWN),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap());
+        assert_eq!(
+            s.get_media_item(id).await.unwrap().unwrap().watermark_verdict,
+            WATERMARK_VERDICT_UNKNOWN,
+            "标错的优质项必须能退回未标，不能只能往前改"
+        );
     }
 
     /// BUG-304 任务 1（引擎半）：local 条目归集 = 「一次导入一个单集剧集」，

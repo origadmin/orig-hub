@@ -12,7 +12,14 @@ import {
   ZoomIn,
 } from 'lucide-react'
 import type { MediaItem } from '../../api/media'
-import { kindLabelKey, mediaItemUrl, mediaThumbUrl } from '../../api/media'
+import {
+  kindLabelKey,
+  mediaItemUrl,
+  mediaThumbUrl,
+  WATERMARK_VERDICT_ORIGINAL,
+  WATERMARK_VERDICT_DIRTY,
+  watermarkVerdictLabelKey,
+} from '../../api/media'
 import { useTranslation } from '../../i18n'
 import { resolveDisplayName } from '../../lib/displayName'
 import {
@@ -566,6 +573,23 @@ function MediaCardBase(props: {
           >
             {sourceLabel}
           </span>
+          {/* BUG-1085：一眼见真 —— 人工确认过的水印判定直接挂在卡片上。
+              未标（0）不渲染：没有人工事实就不许暗示「优质」。 */}
+          {item.watermarkVerdict === WATERMARK_VERDICT_ORIGINAL ||
+          item.watermarkVerdict === WATERMARK_VERDICT_DIRTY ? (
+            <span
+              className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] leading-none ${
+                item.watermarkVerdict === WATERMARK_VERDICT_ORIGINAL
+                  ? 'bg-emerald-500/15 text-emerald-500'
+                  : 'bg-rose-500/15 text-rose-500'
+              }`}
+              data-testid="item-watermark-verdict"
+              data-verdict={item.watermarkVerdict}
+              title={t(watermarkVerdictLabelKey(item.watermarkVerdict))}
+            >
+              {t(watermarkVerdictLabelKey(item.watermarkVerdict))}
+            </span>
+          ) : null}
           {item.seriesTitle ? <span className="truncate">· {item.seriesTitle}</span> : null}
         </p>
         {item.tags.length > 0 ? (

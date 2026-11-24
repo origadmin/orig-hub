@@ -44,6 +44,9 @@ import type {
 import {
   backfillContentHashes,
   contentTypeLabelKey,
+  WATERMARK_VERDICT_ORIGINAL,
+  WATERMARK_VERDICT_DIRTY,
+  watermarkVerdictLabelKey,
   getSeries,
   getSeriesManifest,
   normalizeMediaSeries,
@@ -84,6 +87,7 @@ import type { TranscodeFailMap } from './episodePlayState'
 const SOURCE_TESTID_SUFFIX_ALT = '-alt'
 const SRC_TID = {
   fingerprint: 'episode-source-fingerprint',
+  verdict: 'episode-source-verdict',
   quality: 'episode-source-quality',
   origin: 'episode-source-origin',
   path: 'episode-source-path',
@@ -92,6 +96,34 @@ const SRC_TID = {
   viewTg: 'episode-source-view-tg',
 } as const
 const altSourceTestId = (base: string): string => `${base}${SOURCE_TESTID_SUFFIX_ALT}`
+
+/**
+ * BUG-1085：来源行的「一眼见真」徽标。未标（0/undefined）不渲染 ——
+ * 只有用户主动确认过的三态事实才配出现在来源选择界面上；自动检测尚未实现，
+ * 绝不把缺省值显示成「原厂优质」。
+ */
+function watermarkVerdictBadge(
+  verdict: number | null | undefined,
+  testId: string,
+  tr: (key: string) => string,
+) {
+  if (verdict !== WATERMARK_VERDICT_ORIGINAL && verdict !== WATERMARK_VERDICT_DIRTY) return null
+  const label = tr(watermarkVerdictLabelKey(verdict))
+  return (
+    <span
+      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+        verdict === WATERMARK_VERDICT_ORIGINAL
+          ? 'bg-emerald-500/15 text-emerald-500'
+          : 'bg-rose-500/15 text-rose-500'
+      }`}
+      data-testid={testId}
+      data-verdict={verdict}
+      title={label}
+    >
+      {label}
+    </span>
+  )
+}
 
 /**
  * BUG-695：封面槽的**成形依据** —— 主图自身比例，不只是「竖 / 横」二分。
@@ -4383,6 +4415,7 @@ export function SeriesDetail(props: {
                     <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent">
                       {t('media.episode.sourcePrimary')}
                     </span>
+                    {watermarkVerdictBadge(cur.watermarkVerdict, SRC_TID.verdict, t)}
                     {/* BUG-533：指纹 = **纯 hash**，次要色等宽；无 hash ⇒「hash 未计算」 */}
                     <span
                       className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
@@ -4639,6 +4672,11 @@ export function SeriesDetail(props: {
                                   data-open={open ? '1' : '0'}
                                 >
                                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                                    {watermarkVerdictBadge(
+                                      s.watermarkVerdict,
+                                      altSourceTestId(SRC_TID.verdict),
+                                      t,
+                                    )}
                                     <span
                                       className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
                                       title={fingerprintText(s, t)}
@@ -4821,6 +4859,7 @@ export function SeriesDetail(props: {
                     duration: compare.ep.duration,
                     bitrateKbps: compare.ep.bitrateKbps,
                     hasWatermark: compare.ep.hasWatermark,
+                    watermarkVerdict: compare.ep.watermarkVerdict,
                     contentHash: compare.ep.contentHash,
                   }}
                   candidate={{
@@ -4830,6 +4869,7 @@ export function SeriesDetail(props: {
                     size: compare.candidate.size,
                     duration: compare.candidate.duration,
                     hasWatermark: compare.candidate.hasWatermark,
+                    watermarkVerdict: compare.candidate.watermarkVerdict,
                     contentHash: compare.candidate.contentHash,
                   }}
                   onUseCandidateAsMain={confirmUseCandidateAsMain}

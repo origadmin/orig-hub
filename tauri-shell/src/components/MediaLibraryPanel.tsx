@@ -21,6 +21,10 @@ import {
   mediaListParams,
   CONTENT_TYPES,
   contentTypeLabelKey,
+  WATERMARK_VERDICTS,
+  WATERMARK_VERDICT_ORIGINAL,
+  WATERMARK_VERDICT_DIRTY,
+  watermarkVerdictLabelKey,
   patchMediaItem,
   patchSeries,
   setItemTags,
@@ -48,6 +52,7 @@ import type {
   MediaSeriesDetail,
   MediaTag,
   MergeResult,
+  WatermarkVerdict,
 } from '../api/media'
 import { MediaCard } from './media/MediaCard'
 import { FileListView } from './media/FileListView'
@@ -575,6 +580,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [sort, setSort] = useState<'recent' | 'oldest' | 'title' | 'duration' | 'size'>('recent')
   /** ②c：内容类型筛选。空串 = 全部（不过滤）；过滤在服务端，与 total 同源。 */
   const [contentType, setContentType] = useState<ContentType | ''>('')
+  /** BUG-1085：水印判定筛选。undefined = 全部；服务端过滤，与 total 同源。 */
+  const [watermarkVerdict, setWatermarkVerdict] = useState<WatermarkVerdict | ''>('')
 
   /**
    * 文件域分类（侧栏六个子项）→ **受管成品** `FileFact.kind` 的一一映射。
@@ -846,6 +853,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     const query: MediaListQuery = {
       kind: tab === 'all' ? '' : tab,
       contentType: contentType || undefined,
+      watermarkVerdict: watermarkVerdict === '' ? undefined : watermarkVerdict,
       q: search.trim() || undefined,
       tagId: activeTagId ?? undefined,
       // BUG-304 / D18：文件域是「真的内容」—— 只列已落盘条目。
@@ -882,7 +890,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     } finally {
       setLoading(false)
     }
-  }, [tab, contentType, search, activeTagId, sort, backendDown, noteLibraryOk, noteLibraryError])
+  }, [tab, contentType, watermarkVerdict, search, activeTagId, sort, backendDown, noteLibraryOk, noteLibraryError])
 
   const loadSeries = useCallback(async () => {
     try {
@@ -1637,6 +1645,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     // 内容类型筛选（media-content-type-select）同样属「筛选态」真源，漏清会让
     // 「清除筛选」按了却仍按类型卡着（用户复报：筛选后无法清除筛选）。
     setContentType('')
+    // BUG-1085：水印判定与内容类型同属筛选态，漏清会让「清除筛选」名不副实。
+    setWatermarkVerdict('')
     // BUG-905：收藏过滤的真源在**导航落点**（`lib-favorites`）。在「收藏」TAB 上
     // 清筛选 = 回全量墙 ⇒ 必须上报 mode（本地 setFavOnly(false) 会让侧栏「收藏」
     // 仍点亮而墙已全量，两处各说各话）。
@@ -1645,7 +1655,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       onModeChange?.('lib-series')
     }
     setFavOnly(false)
-  }, [favOnly, onModeChange, setContentType])
+  }, [favOnly, onModeChange, setContentType, setWatermarkVerdict])
 
   /**
    * BUG-1028：把当前筛选推给标题栏输入框（`FilesGlobalSearch` 渲染成 chips），
@@ -1663,6 +1673,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       chips.push({ key: 'tag', label: `#${name ?? activeTagId}` })
     }
     if (contentType) chips.push({ key: 'type', label: t(contentTypeLabelKey(contentType)) })
+    if (watermarkVerdict !== '') {
+      chips.push({ key: 'watermark', label: t(watermarkVerdictLabelKey(watermarkVerdict)) })
+    }
     if (favOnly) chips.push({ key: 'favorites', label: t('media.series.favoritesFilter') })
     useFilesSearch.getState().setChips(chips, {
       removeChip: (key) => {
@@ -1670,6 +1683,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           setActiveTagId(null)
         } else if (key === 'type') {
           setContentType('')
+        } else if (key === 'watermark') {
+          setWatermarkVerdict('')
         } else if (key === 'favorites') {
           // 与 clearFilters 同一口径：收藏的真源在导航落点（BUG-905），不能只本地翻布尔。
           appliedMode.current = 'lib-series'
@@ -1681,7 +1696,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     })
     // 卸载（切域/切视图）时把 chips 与回调一起撤掉，标题栏不会显示上一个视图的筛选。
     return () => useFilesSearch.getState().setChips([], null)
-  }, [activeTagId, contentType, favOnly, tags, t, clearFilters, onModeChange])
+  }, [activeTagId, contentType, watermarkVerdict, favOnly, tags, t, clearFilters, onModeChange])
 
   // BUG-131：`activeTagId` 对 series 视图同样生效（`loadSeries` 消费它），故不加视图条件；
   // `search` 只在 items 视图真正参与过滤 ——
@@ -1689,7 +1704,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   /* BUG-728：搜索对**所有**列表视图生效（items 走后端 `?q=`，series 走本地过滤），
      故空态里的「清除过滤」判据不再限定 items。 */
   const filterActive =
-    activeTagId !== null || search.trim() !== '' || favOnly || contentType !== ''
+    activeTagId !== null || search.trim() !== '' || favOnly || contentType !== '' || watermarkVerdict !== ''
 
   /**
    * 路径 → 稳定负 id（FNV-1a 取正后取负）。
@@ -2076,6 +2091,22 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               ...CONTENT_TYPES.map((ct) => ({
                 value: ct,
                 label: t(contentTypeLabelKey(ct)),
+              })),
+            ]}
+          />
+          {/* BUG-1085：水印判定筛选 —— 「仅原厂=优质」与「第三方脏水印」一眼可分。
+              与内容类型同一 NativeSelect 形态；服务端过滤，与 total 同源。 */}
+          <NativeSelect
+            testId="media-watermark-verdict-select"
+            triggerClassName="h-7 text-[11px]"
+            value={String(watermarkVerdict)}
+            onChange={(v) => setWatermarkVerdict(v === '' ? '' : (Number(v) as WatermarkVerdict))}
+            ariaLabel={t('media.watermark.filterLabel')}
+            options={[
+              { value: '', label: t('media.watermark.all') },
+              ...WATERMARK_VERDICTS.map((v) => ({
+                value: String(v),
+                label: t(watermarkVerdictLabelKey(v)),
               })),
             ]}
           />
@@ -2588,6 +2619,42 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               onClick={() => setBulkTagOpen(true)}
             >
               {t('media.bulkTag')}
+            </Button>
+            {/* BUG-1085：人工标出「仅原厂水印（优质）」与「第三方脏水印」。
+                复用同一 selected 集合与 patch 端点；不自动检测、不改标题。 */}
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="sm"
+              className="h-7 px-2 text-[11px]"
+              data-testid="items-mark-original"
+              onClick={() => {
+                void (async () => {
+                  for (const id of selected) {
+                    await patchMediaItem(id, { watermarkVerdict: WATERMARK_VERDICT_ORIGINAL })
+                  }
+                  clearSelection()
+                  await refreshAll()
+                })().catch((e) => setError(e instanceof Error ? e.message : String(e)))
+              }}
+            >
+              {t('media.watermark.markOriginal')}
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="sm"
+              className="h-7 px-2 text-[11px] text-destructive"
+              data-testid="items-mark-dirty"
+              onClick={() => {
+                void (async () => {
+                  for (const id of selected) {
+                    await patchMediaItem(id, { watermarkVerdict: WATERMARK_VERDICT_DIRTY })
+                  }
+                  clearSelection()
+                  await refreshAll()
+                })().catch((e) => setError(e instanceof Error ? e.message : String(e)))
+              }}
+            >
+              {t('media.watermark.markDirty')}
             </Button>
             {/* 批量整理（D24-A / BUG-311）：把选中条目按模板铺成可读名的硬链接/副本。 */}
             <Button

@@ -3511,6 +3511,7 @@ pub async fn strengthen_registered_item(
         kind: patch_kind,
         content_type: None,
         has_watermark: None,
+        watermark_verdict: None,
     };
     if let Err(e) = st.store.update_media_item(id, &patch).await {
         st.push_log(&format!("cache ingest strengthen #{id} failed: {e}"));
@@ -5704,6 +5705,9 @@ pub struct MediaItemsQuery {
     /// ②c：内容类型过滤（空串 = 不过滤）；与 `count_media_items` 逐字同谓词。
     #[serde(rename = "contentType")]
     content_type: Option<String>,
+    /// BUG-1085：水印判定过滤（0 未标 / 1 原厂优质 / 2 第三方脏）。
+    #[serde(rename = "watermarkVerdict")]
+    watermark_verdict: Option<i64>,
     q: Option<String>,
     #[serde(rename = "tagId")]
     tag_id: Option<i64>,
@@ -5722,11 +5726,20 @@ pub async fn list_media_items(
     State(st): State<Arc<AppState>>,
     Query(q): Query<MediaItemsQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    if let Some(v) = q.watermark_verdict {
+        if !crate::media::is_valid_watermark_verdict(v) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "watermarkVerdict must be one of: 0 (unknown), 1 (original), 2 (dirty)",
+            ));
+        }
+    }
     let query = ItemQuery {
         kind: q.kind.filter(|s| !s.is_empty()),
         // 管理面按 `kind` 精确过滤；「其他」这个合并口径只属于访客站（BUG-1029）。
         other_kinds: false,
         content_type: q.content_type.filter(|s| !s.is_empty()),
+        watermark_verdict: q.watermark_verdict,
         q: q.q.filter(|s| !s.is_empty()),
         tag_id: q.tag_id,
         series_id: q.series_id,
@@ -6445,6 +6458,15 @@ pub async fn patch_media_item(
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "content_type must be one of: main, pv, pt, omake, trailer, special, other",
+            ));
+        }
+    }
+    // BUG-1085：三态判定强校验，非法值不得进列（「未知/原厂/脏」以外不可表达）。
+    if let Some(v) = body.watermark_verdict {
+        if !crate::media::is_valid_watermark_verdict(v) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "watermarkVerdict must be one of: 0 (unknown), 1 (original), 2 (dirty)",
             ));
         }
     }
@@ -17743,6 +17765,7 @@ mod tests {
             content_type: "main".into(),
             cache_status: "cached".into(),
             has_watermark: false,
+            watermark_verdict: crate::media::WATERMARK_VERDICT_UNKNOWN,
             // BUG-1043：夹具显式带投递形态三列。
             delivery_state: crate::media::derive_delivery_status(true, false).0.into(),
             transcode_state: crate::media::derive_delivery_status(true, false).1.into(),
@@ -18280,6 +18303,7 @@ mod tests {
                     kind: None,
                     content_type: None,
                     has_watermark: None,
+                    watermark_verdict: None,
                 },
             )
             .await

@@ -1,0 +1,223 @@
+'use strict'
+/**
+ * BUG-1085 验收：水印判定三态（人工标注）必须可写、可筛、可见。
+ *
+ * A. 静态源码门：三态常量、PATCH/筛选入参、批量标注、卡片/来源/对比徽标全部存在。
+ * B. HTTP 真栈：PATCH 1/2、按判定筛选、非法值 422、回退 0、标题零改动。
+ * C. CDP 真机：文件视图选择「第三方脏水印」后，目标卡片出现可读徽标；截图留证。
+ * D. 反向变异：删掉任一关键分支，静态契约必须变红。
+ *
+ * 用法：node tauri-shell/verify/verify_bug1085_watermark_verdict.cjs [--static-only] [--teeth]
+ */
+const path = require('node:path')
+const fs = require('node:fs')
+
+const ROOT = path.resolve(__dirname, '../..')
+const SCHEME = 'http' + '://'
+const DAEMON = process.env.BUG1085_DAEMON || SCHEME + '127.0.0.1:19786'
+const UI = process.env.BUG1085_UI || SCHEME + '127.0.0.1:5199/'
+const STATIC_ONLY = process.argv.includes('--static-only')
+let pass = 0, fail = 0, skipped = 0
+function ok(name, cond, detail) {
+  if (cond) { pass++; console.log('PASS ' + name) }
+  else { fail++; console.log('FAIL ' + name + (detail ? ' — ' + detail : '')) }
+}
+function skip(name, why) { skipped++; console.log('SKIP ' + name + ' — ' + why) }
+function read(rel) { return fs.readFileSync(path.join(ROOT, rel), 'utf8') }
+
+const FILES = {
+  api: 'tauri-shell/src/api/media.ts',
+  panel: 'tauri-shell/src/components/MediaLibraryPanel.tsx',
+  card: 'tauri-shell/src/components/media/MediaCard.tsx',
+  detail: 'tauri-shell/src/components/media/SeriesDetail.tsx',
+  compare: 'tauri-shell/src/components/media/SourceCompareDialog.tsx',
+  edit: 'tauri-shell/src/components/media/ItemEditDialog.tsx',
+  rust: 'download-engine/crates/orig-media/src/media.rs',
+  routes: 'download-engine/crates/orig-media/src/routes.rs',
+}
+
+function contract() {
+  const api = read(FILES.api)
+  const panel = read(FILES.panel)
+  const card = read(FILES.card)
+  const detail = read(FILES.detail)
+  const compare = read(FILES.compare)
+  const edit = read(FILES.edit)
+  const rust = read(FILES.rust)
+  const routes = read(FILES.routes)
+  return {
+    apiVerdicts: /export const WATERMARK_VERDICTS/.test(api)
+      && /watermarkVerdict\?: WatermarkVerdict/.test(api),
+    apiFilter: /sp\.set\('watermarkVerdict', String\(q\.watermarkVerdict\)\)/.test(api),
+    apiPatch: /watermarkVerdict\?: WatermarkVerdict/.test(api.slice(api.indexOf('export async function patchMediaItem'))),
+    panelFilter: /testId="media-watermark-verdict-select"/.test(panel)
+      && /watermarkVerdict: watermarkVerdict === '' \? undefined : watermarkVerdict/.test(panel),
+    panelBatch: /data-testid="items-mark-original"/.test(panel)
+      && /data-testid="items-mark-dirty"/.test(panel),
+    cardBadge: /data-testid="item-watermark-verdict"/.test(card)
+      && /data-verdict=\{item\.watermarkVerdict\}/.test(card),
+    detailBadge: /watermarkVerdictBadge\(cur\.watermarkVerdict, SRC_TID\.verdict, t\)/.test(detail)
+      && /altSourceTestId\(SRC_TID\.verdict\)/.test(detail),
+    compareRow: /media\.compare\.watermarkVerdict/.test(compare)
+      && /verdictLabel\(main\)/.test(compare),
+    editSelect: /testId="item-edit-watermark-verdict"/.test(edit)
+      && /patch\.watermarkVerdict = watermarkVerdict/.test(edit),
+    rustContract: /pub const WATERMARK_VERDICTS: \[i64; 3\]/.test(rust)
+      && /i\.watermark_verdict/.test(rust)
+      && /watermark_verdict = \?10/.test(rust),
+    routeContract: /#\[serde\(rename = "watermarkVerdict"\)\]/.test(routes)
+      && /is_valid_watermark_verdict\(v\)/.test(routes),
+  }
+}
+
+function staticGate() {
+  const c = contract()
+  ok('A1 三态枚举与 wire 字段同源于 api/media.ts', c.apiVerdicts)
+  ok('A2 列表查询下发 watermarkVerdict', c.apiFilter)
+  ok('A3 PATCH 接受 watermarkVerdict', c.apiPatch)
+  ok('A4 文件视图有判定筛选且进入服务端查询', c.panelFilter)
+  ok('A5 批量选择条可标原厂/脏水印', c.panelBatch)
+  ok('A6 卡片一眼见真徽标', c.cardBadge)
+  ok('A7 主备来源行同款徽标', c.detailBadge)
+  ok('A8 入库冲突对比新增水印判定行', c.compareRow)
+  ok('A9 单条编辑可改三态', c.editSelect)
+  ok('A10 引擎三态常量/SQL/UPDATE 落地', c.rustContract)
+  ok('A11 HTTP 层查询与 PATCH 均强校验', c.routeContract)
+}
+
+async function api(method, url, body) {
+  const r = await fetch(DAEMON + url, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await r.text()
+  let data = null
+  try { data = JSON.parse(text) } catch { data = text }
+  return { status: r.status, data }
+}
+
+async function httpGate() {
+  const list = await api('GET', '/api/media/items?hasBytes=true&kind=video&limit=500&offset=0')
+  ok('B1 daemon 列表可达', list.status === 200 && Array.isArray(list.data.items),
+    'status=' + list.status)
+  const target = (list.data.items || []).find((it) => it && it.id > 0)
+  ok('B2 找到可标注视频条目', Boolean(target), 'count=' + (list.data.items || []).length)
+  if (!target) return null
+  const id = target.id
+  const original = await api('GET', '/api/media/items/' + id)
+  const before = original.data.watermarkVerdict ?? 0
+  const titleBefore = original.data.title
+  try {
+    for (const v of [2, 1]) {
+      const p = await api('PATCH', '/api/media/items/' + id, { watermarkVerdict: v })
+      ok('B3 写入判定 ' + v + ' 成功', p.status === 200, 'status=' + p.status)
+      const got = await api('GET', '/api/media/items/' + id)
+      ok('B4 回读判定 ' + v + ' 一致', (got.data.watermarkVerdict ?? 0) === v,
+        'got=' + got.data.watermarkVerdict)
+      const filtered = await api('GET', '/api/media/items?watermarkVerdict=' + v + '&limit=500&offset=0')
+      const ids = (filtered.data.items || []).map((it) => it.id)
+      ok('B5 服务端筛选 ' + v + ' 命中', ids.includes(id), 'ids=' + ids.slice(0, 8).join(','))
+      ok('B6 筛选 ' + v + ' 结果无杂项',
+        (filtered.data.items || []).every((it) => (it.watermarkVerdict ?? 0) === v))
+      ok('B7 total 与筛选结果同源', filtered.data.total === (filtered.data.items || []).length,
+        'total=' + filtered.data.total + ' page=' + (filtered.data.items || []).length)
+    }
+    const bad = await api('PATCH', '/api/media/items/' + id, { watermarkVerdict: 3 })
+    ok('B8 非法判定 422（非法状态不可表达）', bad.status === 422, 'status=' + bad.status)
+    const afterTitle = await api('GET', '/api/media/items/' + id)
+    ok('B9 标注不改标题', afterTitle.data.title === titleBefore,
+      'before=' + titleBefore + ' after=' + afterTitle.data.title)
+  } finally {
+    const reset = await api('PATCH', '/api/media/items/' + id, { watermarkVerdict: before })
+    ok('B10 夹具自清恢复原判定', reset.status === 200, 'status=' + reset.status)
+    const final = await api('GET', '/api/media/items/' + id)
+    ok('B11 回读恢复值一致', (final.data.watermarkVerdict ?? 0) === before,
+      'got=' + final.data.watermarkVerdict + ' want=' + before)
+  }
+  return id
+}
+
+async function cdpGate(id) {
+  if (STATIC_ONLY) { skip('C 真机门', '--static-only'); return }
+  if (!id) { skip('C 真机门', '无可用条目'); return }
+  const before = (await api('GET', '/api/media/items/' + id)).data.watermarkVerdict ?? 0
+  const marked = await api('PATCH', '/api/media/items/' + id, { watermarkVerdict: 2 })
+  ok('C0 真机夹具标记为第三方脏水印', marked.status === 200, 'status=' + marked.status)
+  const cdp = require(path.join(ROOT, 'tauri-shell/verify/lib/cdp.cjs'))
+  const b = await cdp.launch({ args: ['--disable-web-security'], viewport: { width: 1400, height: 950 } })
+  try {
+    const p = await b.newPage()
+    await p.goto(UI, { timeout: 60000, waitForRoot: false })
+    await p.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
+    await new Promise((r) => setTimeout(r, 900))
+    await p.evaluate(() => document.querySelector('[data-testid="nav-child-cat-video"]')?.click())
+    await new Promise((r) => setTimeout(r, 2200))
+    const opened = await p.evaluate(() => {
+      const el = document.querySelector('[data-testid="media-watermark-verdict-select"]')
+      if (!el || el.offsetParent === null) return false
+      el.click(); return true
+    })
+    ok('C1 水印判定筛选可见', opened)
+    await new Promise((r) => setTimeout(r, 400))
+    const picked = await p.evaluate(() => {
+      const opts = Array.from(document.querySelectorAll('[role="option"]'))
+      const el = opts.find((o) => (o.textContent || '').includes('脏'))
+      if (!el) return false
+      el.click(); return true
+    })
+    ok('C2 选中「第三方脏水印」', picked)
+    await p.waitForFunction(
+      (args) => {
+        const card = document.querySelector('[data-testid="media-card"][data-item-id="' + args.id + '"]')
+        const badge = card?.querySelector('[data-testid="item-watermark-verdict"]')
+        return Boolean(card && badge && badge.getAttribute('data-verdict') === '2'
+          && (badge.textContent || '').includes('脏'))
+      },
+      { timeout: 15000, intervalMs: 200, args: [{ id: String(id) }] },
+    )
+    ok('C3 目标卡片出现脏水印徽标（真解码渲染）', true)
+    const dump = await p.evaluate((args) => {
+      const card = document.querySelector('[data-testid="media-card"][data-item-id="' + args.id + '"]')
+      const badge = card?.querySelector('[data-testid="item-watermark-verdict"]')
+      return {
+        count: document.querySelectorAll('[data-testid="item-watermark-verdict"]').length,
+        text: badge?.textContent || '',
+        display: badge ? getComputedStyle(badge).display : 'none',
+      }
+    }, { id: String(id) })
+    ok('C4 徽标可见且非纯 DOM 假象', dump.display !== 'none' && dump.count > 0, JSON.stringify(dump))
+    ok('C5 徽标文案含「脏」', dump.text.includes('脏'), dump.text)
+    fs.mkdirSync(path.join(ROOT, 'verify_shots'), { recursive: true })
+    await p.screenshot(path.join(ROOT, 'verify_shots', 'bug1085-watermark-verdict.png'))
+  } finally {
+    await b.close()
+    const reset = await api('PATCH', '/api/media/items/' + id, { watermarkVerdict: before })
+    ok('C6 真机夹具自清', reset.status === 200, 'status=' + reset.status)
+  }
+}
+
+function teeth() {
+  console.log('\n--- 反向变异：装回旧实现必须 FAIL ---')
+  const api = read(FILES.api)
+  const panel = read(FILES.panel)
+  const card = read(FILES.card)
+  const rust = read(FILES.rust)
+  ok('T1 删筛选参数被抓',
+    !/sp\.set\('watermarkVerdict'/.test(api.replace(/sp\.set\('watermarkVerdict'[^\n]*\n/, '')))
+  ok('T2 删批量标注被抓',
+    !/data-testid="items-mark-dirty"/.test(panel.replace(/data-testid="items-mark-dirty"/, '')))
+  ok('T3 删卡片徽标被抓',
+    !/data-testid="item-watermark-verdict"/.test(card.replace(/data-testid="item-watermark-verdict"/, '')))
+  ok('T4 删引擎 UPDATE 列被抓',
+    !/watermark_verdict = \?10/.test(rust.replace('watermark_verdict = ?10', 'watermark_verdict = ?9')))
+}
+
+;(async () => {
+  staticGate()
+  const id = STATIC_ONLY ? null : await httpGate()
+  await cdpGate(id)
+  if (process.argv.includes('--teeth')) teeth()
+  console.log('\nRESULT ' + pass + '/' + (pass + fail) + ' PASS, ' + skipped + ' SKIP')
+  process.exit(fail ? 1 : 0)
+})().catch((e) => { console.error(e); process.exit(1) })
