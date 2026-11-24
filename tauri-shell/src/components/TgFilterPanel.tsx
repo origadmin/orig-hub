@@ -32,6 +32,7 @@ import {
   moveItemToSlot,
   createSeries,
   getSeries,
+  attachEpisodeImages,
   type ContentType,
 } from '../api/media'
 import { DialogShell } from './ui/dialog'
@@ -149,6 +150,48 @@ export function selectIngestMessageIds(
         return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib)
       })
     : ids
+}
+
+/**
+ * BUG-1164：重归的**按 kind 分流**纯函数（CDP 真机直调做分支测试）。
+ *
+ * 分集槽位只收 video（DB 触发器 + 后端 422）；photo 的本家是集级挂图
+ * `media_episode_image`，不是 episode 槽。旧实现把整组同源项全塞进
+ * `moveItemToSlot`，第一条 photo 就撞触发器 → 500 裸串外抛。
+ *
+ * 语义：video 逐条落槽（保序）；photo 收集起来挂到**该单元第一个 video
+ * 落位的 episode**；其它类型（audio/file）不猜目的地，进 rejected 明确报出。
+ * unknown（by-ref 查不到 id）单独列出，不静默跳过。
+ */
+export function planReingestByKind(
+  members: { ref: string; messageId: number; type?: string }[],
+  byRef: Record<string, number>,
+): {
+  videos: { id: number; ref: string }[]
+  photos: number[]
+  rejected: { ref: string; type: string }[]
+  unknown: string[]
+} {
+  const videos: { id: number; ref: string }[] = []
+  const photos: number[] = []
+  const rejected: { ref: string; type: string }[] = []
+  const unknown: string[] = []
+  const ordered = [...members].sort((a, b) => a.messageId - b.messageId)
+  for (const m of ordered) {
+    const id = byRef[m.ref]
+    if (typeof id !== 'number') { unknown.push(m.ref); continue }
+    switch (m.type) {
+      case 'video':
+        videos.push({ id, ref: m.ref })
+        break
+      case 'photo':
+        photos.push(id)
+        break
+      default:
+        rejected.push({ ref: m.ref, type: m.type ?? 'unknown' })
+    }
+  }
+  return { videos, photos, rejected, unknown }
 }
 
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
@@ -285,7 +328,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const unitRefs = useCallback(
     (u: (typeof units)[number]) =>
       u.members
-        .map((m) => ({ ref: `${u.channelId}:${m.messageId}`, messageId: m.messageId }))
+        .map((m) => ({
+          ref: `${u.channelId}:${m.messageId}`,
+          messageId: m.messageId,
+          type: m.type, // BUG-1164：重归按 kind 分流（video→槽位 / photo→挂图）
+        }))
         .sort((a, b) => a.messageId - b.messageId),
     [],
   )
@@ -703,11 +750,19 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     try {
       const ordered = unitRefs(u)
       const byRef = await findMediaItemIdsByRefs('tg', ordered.map((x) => x.ref))
-      const missing = ordered.filter((x) => typeof byRef[x.ref] !== 'number')
-      if (missing.length > 0) {
-        throw new Error(t('tg.filterReingestPartialMissing', { n: missing.length }))
+      /* BUG-1164：按 kind 分流——分集槽只收 video，photo 走集级挂图。
+       * 这与后端 422 兜底是一体两面：前端不把注定失败的请求发出去，
+       * 后端对绕过前端的调用仍给可操作 4xx（不再 500 裸串）。 */
+      const plan = planReingestByKind(ordered, byRef)
+      if (plan.unknown.length > 0) {
+        throw new Error(t('tg.filterReingestPartialMissing', { n: plan.unknown.length }))
       }
-      const itemIds = ordered.map((x) => byRef[x.ref] as number)
+      if (plan.rejected.length > 0) {
+        throw new Error(t('tg.filterReingestUnsupportedType', {
+          types: [...new Set(plan.rejected.map((x) => x.type))].join(', '),
+        }))
+      }
+      if (plan.videos.length === 0 && plan.photos.length === 0) return
 
       // 目标剧集：选了已有就用它，否则用弹窗给出的真标题新建（标题禁止回退）。
       let targetSeriesId = reingestSeries.seriesId
@@ -720,10 +775,25 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
 
       // 串行重归：同段落同一集时先到者为主源，顺序必须确定。
       // BUG-1127：每个 moveItemToSlot 自带 reqId + trace；这里只按稳定 code 收敛文案。
-      for (let i = 0; i < itemIds.length; i += 1) {
-        await moveItemToSlot(itemIds[i], targetSeriesId, startNo + i, 1)
+      let photoHostEpisode: number | null = null
+      for (let i = 0; i < plan.videos.length; i += 1) {
+        const rep = await moveItemToSlot(plan.videos[i].id, targetSeriesId, startNo + i, 1)
+        if (photoHostEpisode === null) photoHostEpisode = rep.targetEpisodeId
       }
-      setNotice(t('tg.filterReingestDone', { n: itemIds.length, title: reingestSeries.title }))
+      // 图片挂到本单元第一个视频落位的集；纯图单元没有槽位宿主 → 明确报出，不静默丢。
+      if (plan.photos.length > 0) {
+        if (photoHostEpisode === null) {
+          throw new Error(t('tg.filterReingestPhotoNoHost'))
+        }
+        // replace-all 语义：先读该集已有挂图，追加本次图片（不覆盖既有挂图）。
+        const host = target.episodes.find((e) => e.id === photoHostEpisode)
+        const existingImages = (host?.images ?? []).map((im) => im.itemId)
+        await attachEpisodeImages(photoHostEpisode, [...existingImages, ...plan.photos])
+      }
+      setNotice(t('tg.filterReingestDone', {
+        n: plan.videos.length + plan.photos.length,
+        title: reingestSeries.title,
+      }))
       setReingestKey(null)
       setReingestSeries(null)
       onIngested?.(0)

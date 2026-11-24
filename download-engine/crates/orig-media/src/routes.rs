@@ -13195,6 +13195,40 @@ pub async fn move_item_to_slot_handler(
     Path(item_id): Path<i64>,
     Json(body): Json<MoveItemToSlotReq>,
 ) -> Result<impl IntoResponse, ApiError> {
+    /*
+     * BUG-1164：分集槽位只收 video（DB 触发器 `trg_media_episode_video_only_*`）。
+     * 重归会把整组同源项（视频 / 图片 / 内容）逐个送进来，其中 photo 必然撞
+     * 触发器 `episode item must be an existing video item`，旧实现把这条 SQLite
+     * 内部串归进 `other => 500`，用户看到裸 500 且无从定位是哪一条。
+     *
+     * 与 `add_media_episode`（BUG-044）同一口径：**在写事务之前**按 kind 判，
+     * 非 video 明确 422 + 稳定 code + itemId；图片的正确目的地是挂图
+     * `POST /api/media/episodes/:id/images`（由调用方分流），不是分集槽位。
+     * 这一层是业务前置校验，不能只靠触发器 —— 触发器只保证「不写坏数据」，
+     * 保证不了「给用户可操作的错误」。
+     */
+    let kinds = st
+        .store
+        .item_kinds(std::slice::from_ref(&item_id))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if kinds.get(&item_id).map(|k| k != "video").unwrap_or(true) {
+        let kind = kinds.get(&item_id).map(String::as_str).unwrap_or("missing");
+        st.push_log(&format!(
+            "[move-to-slot] 422 not-video item={item_id} kind={kind} \
+             targetSeries={} season={} ep={}",
+            body.target_series_id,
+            body.target_season.unwrap_or(1),
+            body.target_episode_no
+        ));
+        return Err(ApiError::with_code(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "item-not-video",
+            &format!(
+                "item {item_id} is {kind}, not a video; episode slots accept video only. Attach photos via /api/media/episodes/:id/images"
+            ),
+        ));
+    }
     let target_season = body.target_season.unwrap_or(1);
     let rep = st
         .store

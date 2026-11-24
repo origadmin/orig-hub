@@ -1700,7 +1700,28 @@ export function SeriesDetail(props: {
 
   const openMove = (itemIds: number[]) => {
     if (itemIds.length === 0) return
-    setMoveItemIds(itemIds)
+    /*
+     * BUG-1164：分集槽位只收 video（DB 触发器 video-only，后端 move-to-slot 现在
+     * 对非 video 返回 422）。备份来源行里可能混入 photo（迁移/历史数据），
+     * 旧实现把整组 itemId 送进弹窗，提交时第一个 photo 就把整批打断成 500。
+     * 入口按 kind 过滤：可移动的 video 照常进弹窗；被挡的非 video 明确报出
+     * itemId，用户知道「为什么这组没动」，而不是收到一条裸 SQLite 串。
+     */
+    // itemId → kind 的唯一真源：当前剧已加载的备用来源 + 分集主条目。
+    // 未在两表出现的 id 不擅自判死（后端 422 仍是最终兜底）。
+    const kinds = new Map<number, string | null | undefined>()
+    for (const s of altSources) kinds.set(s.itemId, s.kind)
+    for (const e of detail.episodes) kinds.set(e.itemId, e.kind ?? 'video')
+    const rejected = itemIds.filter((id) => {
+      const k = kinds.get(id)
+      return k != null && k !== 'video'
+    })
+    const movable = itemIds.filter((id) => !rejected.includes(id))
+    if (rejected.length > 0) {
+      onError(t('media.series.moveSlotNonVideo', { ids: rejected.join(', ') }))
+    }
+    if (movable.length === 0) return
+    setMoveItemIds(movable)
     setMoveTargetSeriesId(detail.id)
     setMoveTargetSeason(cur?.season ?? 1)
     setMoveTargetEpisodeNo(1)
@@ -4577,9 +4598,17 @@ export function SeriesDetail(props: {
                     </button>
                     {sourceGroups.map((g) => {
                       const open = expandedSourceGroups.has(g.key)
-                      const groupLabel = g.hash
-                        ? sourceFingerprint({ contentHash: g.hash })
-                        : t('media.source.fingerprintUnknown')
+                      /* BUG-1164：组头指纹与组内来源行必须读**同一个** `fingerprintText` 真源。
+                       * 旧实现 `g.hash ? 指纹 : 'hash 未计算'` 对「无字节」的组也写
+                       * 「hash 未计算」，而组内行按 `fingerprintText` 正确写
+                       * 「未下载 · 无字节」—— 同一来源两句话打架，正是用户截图所报。
+                       * 组的字节态取第一条成员（同 hash/path 聚组，字节态一致）。 */
+                      const groupLabel = fingerprintText(
+                        g.hash
+                          ? { contentHash: g.hash, ...g.items[0] }
+                          : g.items[0] ?? {},
+                        t,
+                      )
                       return (
                         <div
                           key={g.key}
