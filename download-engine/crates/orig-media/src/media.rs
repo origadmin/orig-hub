@@ -8167,9 +8167,16 @@ impl Store {
             }
             v
         };
-        if cur.is_none() && cur_sec.is_empty() {
-            return Err(libsql::Error::Misuse("item not in any episode".into()));
-        }
+        /*
+         * BUG-1162：已入库（`media_item` 有行）但尚未挂任何分集的**散片**，
+         * 必须允许「修正归属」直接落位——这正是「把它归入一部剧集」的语义。
+         * 旧实现在这里 `return Err("item not in any episode")`，与前端
+         * 「整组已登记即可重归」判据自相矛盾：用户看到的提示让它先入库，
+         * 可它明明已经入库了，形成死循环。下方 `None => { if cur.is_some()
+         * ... else add_episode_ranged(...) }` 分支本就覆盖「无旧挂位 ⇒ 新建
+         * 主条目」，删掉这道前置拒绝即可让散片走通，且不改任何既有已归属
+         * 条目的路径（那些仍走 UPDATE / attach_episode_source）。
+         */
         let src_series = cur.map(|c| c.1);
 
         // 目标槽占用者（合集按区间展开判定）。
@@ -21961,6 +21968,42 @@ mod tests {
             segs_of(&d.episodes[0], d.episodes[0].item_id),
             vec![SkipSegment { start: 15, end: 75 }]
         );
+    }
+
+    // ────────── BUG-1162：散片（已入库未挂分集）可直接重归 ──────────
+
+    /// 用户报「修正归属」对已入库条目报『尚未归入任何剧集分集，请先入库再重归』
+    /// ——自相矛盾：条目已在库，正是要给它归集。旧实现在 move_item_in_tx 前置
+    /// return Err("item not in any episode")，前端按 `media_item` 已登记放行，
+    /// 于是必然撞 409。现在散片应直接成为目标集主条目，不重下字节、不改标题。
+    #[tokio::test]
+    async fn bug1162_loose_item_can_refile_to_slot() {
+        let s = Store::open(tmp_db("bug1162_loose")).await.unwrap();
+        let dst = s.create_series("重归目标", None, "series", None, None).await.unwrap();
+        let loose = s
+            .upsert_media_item("tg", "-100:2895", "原样标题", "video", Some("D:/x/loose.mp4"), None, None, None)
+            .await
+            .unwrap();
+        // 前置事实：条目在 media_item、字节在盘，但无任何 media_episode 挂位。
+        assert_eq!(
+            scalar_i64(&s.conn, &format!("SELECT COUNT(*) FROM media_episode WHERE item_id = {loose}")).await,
+            0,
+            "夹具必须是真散片"
+        );
+
+        let rep = s.move_item_to_slot(loose, dst, 2, 7).await.unwrap();
+        assert!(!rep.became_secondary, "散片落位应成为目标集主条目");
+        assert_eq!(
+            s.row_opt(
+                "SELECT item_id FROM media_episode WHERE series_id = ?1 AND season = 2 AND episode_no = 7",
+                params![dst],
+            ).await.unwrap().map(|r| r.get::<i64>(0).unwrap()),
+            Some(loose),
+            "散片必须落在第二季第 7 集"
+        );
+        // 标题保持原样 —— 重归只改归属，绝不写 media_item.title（BUG-1114）。
+        let got = s.get_media_item(loose).await.unwrap().unwrap();
+        assert_eq!(got.title, "原样标题", "重归不得改标题");
     }
 
     // ────────── BUG-771：源级移动到指定集 / 拆分到指定集 ──────────

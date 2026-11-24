@@ -700,6 +700,7 @@
 | `tg-filter-reingest` | 打开「修正归属」入口（仅整组已登记行） | TG · 筛选结果行 | BUG-1109 复报：入口真源是 `findMediaItemIdsByRefs`，不是 `downloaded`；视频/图片/内容全部已入库才可点 |
 | `tg-filter-reingest-target` | 修正弹窗里选定的目标剧集 | TG · 修正归属弹窗 | BUG-1109：显示当次选定的真标题；先证明条目存在，再创建/读取目标剧集，零写入空剧集 |
 | `tg-filter-reingest-confirm` | 确认重归到目标剧集 | TG · 修正归属弹窗 | BUG-1109：全部消息按 ref 查 itemId 逐个 moveItemToSlot；按 TG 发布序落位，零字节重下、标题禁止回退 |
+| `tg-filter-reingest-panel-body` | 修正归属确认弹窗的面板主体 | TG · 修正归属弹窗 | BUG-1162/1022：children 自己就是面板（bg-surface + border + rounded + shadow），杜绝弹窗透明 |
 | `tg-history-done-badge` | 历史行的完成徽标（非入口） | TG · 历史弹层 | BUG-1084：完成后活动行消失，徽标迁到历史行 |
 | `tg-plugin-no-uninstall` | 服务插件不可卸载的说明（非入口） | 设置 · 插件管理 · TG 卡 | BUG-1090：可关停但不可删，原因就地说明 |
 | `cache-refresh` | 重新拉取入库任务列表 | 设置 · 入库流水线弹窗 · 头部 | BUG-1094：刷新按钮必须有 testid，与唯一关闭 X 严格分工 |

@@ -2297,7 +2297,40 @@ pub(crate) async fn enqueue_cache_task_core(
         let all_claimed = !claims.is_empty() && claims.iter().all(|(_, exists, _)| *exists);
         if all_claimed {
             let bytes_all = claims.iter().all(|(_, _, has)| *has);
-            if bytes_all {
+            /*
+             * BUG-1162：第二季 7 集入库后数据完全丢失。
+             *
+             * 旧判据只看「已登记 + 字节在盘」就 `alreadyIngested` 早退，完全不看
+             * 本次请求指定的**目标季/目标集**。用户把这 7 条（字节已在盘、甚至已落
+             * 第一季或者是散片）提交到第二季时，早退吞掉 seasonNo，worker 从不跑，
+             * 目标季零分集 ⇒ 用户看到「入库完了，数据没了」。
+             *
+             * 现在：只要本次带**显式落位意图**（seasonNo>1 / 显式编号 / 逐行落位），
+             * 就必须额外确认「这批已全部落在目标剧集的目标季」才允许早退；否则放行
+             * 入队，让 worker 幂等复用 item、只补槽位（不重下字节、不改标题）。
+             * 不带意图的重复提交维持原短路语义（BUG-308 去重不受影响）。
+             */
+            let explicit_landing = req.season_no.unwrap_or(1) > 1
+                || req.explicit_numbering
+                || matches!(
+                    req.numbering_mode.as_deref(),
+                    Some("fromStart") | Some("custom")
+                )
+                || !req.landing_rows.is_empty();
+            let already_filed = if explicit_landing {
+                st.store
+                    .all_claimed_filed_in_season(
+                        req.chat_id,
+                        &req.message_ids,
+                        req.series_id,
+                        req.season_no.filter(|s| *s >= 1).unwrap_or(1),
+                    )
+                    .await
+                    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+            } else {
+                true
+            };
+            if bytes_all && already_filed {
                 // BUG-1076：这批消息已登记入库且字节在盘，但下载域（cache_task）可能
                 // 从未有过索引行（历史短路 / 显式删）⇒ 媒体库有、下载/缓存两页全无，
                 // 三态脱离。补建一条终态 done 的归档行（幂等，已有则不动），并刷新快照

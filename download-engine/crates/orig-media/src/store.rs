@@ -4148,6 +4148,59 @@ impl Store {
         Ok(out)
     }
 
+    /// BUG-1162：这批 TG 消息的 `media_item` 是否**全部**已落在
+    /// `(target_series_id, season)` 的某个分集槽位（主条目或备用源都算）。
+    ///
+    /// `claimed_messages` 只回答「条目在不在、字节在不在」，不回答「落在哪一季」。
+    /// 第二季入库数据丢失的根因就在这里：用户把已在第一季/散片状态的 7 条重新提交
+    /// 到第二季，后端看到「已登记 + 有字节」就 `alreadyIngested` 早退，seasonNo 被吞，
+    /// worker 从未跑 ⇒ 目标季零分集 ⇒ 用户视角「入库后数据完全丢失」。
+    ///
+    /// 判据刻意用**反连接**（NOT EXISTS）：只要有一条没落目标季就返回 false，
+    /// 让调用方继续入队；worker 对已存在的 item 幂等复用、只补落位，不重下字节。
+    /// `target_series_id = None`（新建剧集，还没 id）时直接 false —— 目标都不存在，
+    /// 不可能「已落位」。
+    pub async fn all_claimed_filed_in_season(
+        &self,
+        chat_id: i64,
+        message_ids: &[i64],
+        target_series_id: Option<i64>,
+        season: i64,
+    ) -> libsql::Result<bool> {
+        let Some(sid) = target_series_id else { return Ok(false) };
+        if message_ids.is_empty() { return Ok(false) }
+        let placeholders = message_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT COUNT(*) FROM media_item mi \
+             WHERE mi.source = 'tg' \
+               AND mi.ref IN ({placeholders}) \
+               AND NOT EXISTS (\
+                 SELECT 1 FROM media_episode e \
+                 WHERE e.item_id = mi.id AND e.series_id = ? \
+                   AND e.season = ?) \
+               AND NOT EXISTS (\
+                 SELECT 1 FROM media_episode_source s \
+                 JOIN media_episode e2 ON e2.id = s.episode_id \
+                 WHERE s.item_id = mi.id AND e2.series_id = ? \
+                   AND e2.season = ?)",
+        );
+        let mut params: Vec<libsql::Value> = Vec::with_capacity(message_ids.len() + 2);
+        for m in message_ids {
+            params.push(format!("{chat_id}:{m}").into());
+        }
+        params.push(sid.into());
+        params.push(season.into());
+        params.push(sid.into());
+        params.push(season.into());
+        // COUNT 统计的是「尚未落在目标季」的条目数（NOT EXISTS 筛出来的），
+        // 只有它恰好为 0 才说明全部已落位；等于消息数是「一条都没落」。
+        // 调用方已用 claimed_messages 保证每条都有 media_item，故不存在漏算。
+        match self.row_opt(&sql, params).await? {
+            Some(r) => Ok(r.get::<i64>(0)? == 0),
+            None => Ok(false),
+        }
+    }
+
     /// BUG-1146：为一次显式入库提交留下**持久意图**。与 cache_task 分开存：
     /// BUG-1076：判定一批消息是否已有**任意状态**（含终态）的 cache_task 行覆盖。
     ///
@@ -5512,6 +5565,69 @@ mod tests {
         let _ = std::fs::remove_file(dir.join("store.db-wal"));
         let _ = std::fs::remove_file(dir.join("store.db-shm"));
         Store::open(db).await.unwrap()
+    }
+
+    /// BUG-1162：第二季入库早退判据必须看「是否已落目标季」，不能只看字节在盘。
+    #[tokio::test]
+    async fn all_claimed_filed_in_season_detects_missing_season_bug1162() {
+        let s = store("bug1162_season_filing").await;
+        let chat = -1002533442302i64;
+        let msgs = [2891i64, 2892, 2893];
+        for m in msgs {
+            s.conn.execute(
+                "INSERT INTO media_item (source, ref, title, kind, file_path, added_at) \
+                 VALUES ('tg', ?1, ?2, 'video', '/v/x.mp4', 0)",
+                params![format!("{chat}:{m}"), format!("m{m}")],
+            ).await.unwrap();
+        }
+        let series = 77i64;
+        s.conn.execute(
+            "INSERT INTO media_series (id, title, kind, created_at, updated_at) \
+             VALUES (?1, '第二季测试', 'series', 0, 0)",
+            params![series],
+        ).await.unwrap();
+
+        // 目标剧集 id 缺省（新建剧集场景）⇒ 不可能已落位。
+        assert!(!s.all_claimed_filed_in_season(chat, &msgs, None, 2).await.unwrap());
+        // 两条落第一季、一条散片 ⇒ 第二季未落齐 ⇒ false（必须放行入队）。
+        for (m, no) in [(2891i64, 1i64), (2892, 2)] {
+            let item: i64 = {
+                let r = s.row_opt(
+                    "SELECT id FROM media_item WHERE ref = ?1",
+                    params![format!("{chat}:{m}")],
+                ).await.unwrap().unwrap();
+                r.get(0).unwrap()
+            };
+            s.conn.execute(
+                "INSERT INTO media_episode (series_id, item_id, season, episode_no) \
+                 VALUES (?1, ?2, 1, ?3)",
+                params![series, item, no],
+            ).await.unwrap();
+        }
+        assert!(!s.all_claimed_filed_in_season(chat, &msgs, Some(series), 2).await.unwrap());
+        assert!(s.all_claimed_filed_in_season(chat, &msgs, Some(series), 1).await.unwrap() == false,
+            "一条仍是散片，第一季也未落齐");
+
+        // 补齐第三条落 S2E1，再把前两条移到 S2 ⇒ 目标季落齐 ⇒ true（允许早退）。
+        for (m, no) in [(2891i64, 1i64), (2892, 2), (2893, 3)] {
+            let item: i64 = {
+                let r = s.row_opt(
+                    "SELECT id FROM media_item WHERE ref = ?1",
+                    params![format!("{chat}:{m}")],
+                ).await.unwrap().unwrap();
+                r.get(0).unwrap()
+            };
+            s.conn.execute(
+                "DELETE FROM media_episode WHERE item_id = ?1", params![item],
+            ).await.unwrap();
+            s.conn.execute(
+                "INSERT INTO media_episode (series_id, item_id, season, episode_no) \
+                 VALUES (?1, ?2, 2, ?3)",
+                params![series, item, no],
+            ).await.unwrap();
+        }
+        assert!(s.all_claimed_filed_in_season(chat, &msgs, Some(series), 2).await.unwrap());
+        assert!(!s.all_claimed_filed_in_season(chat, &msgs, Some(series), 1).await.unwrap());
     }
 
     /// BUG-910：重试必须让条目墙钟真正「从 0 开始」，且悬挂的 `started_at`

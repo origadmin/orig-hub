@@ -1050,10 +1050,22 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <DialogShell
           title={t('tg.filterReingestTitle')}
           onClose={() => { setReingestKey(null); setReingestSeries(null) }}
+          testId="tg-filter-reingest-dialog"
+          panelTestId="tg-filter-reingest-panel"
           overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           shellClassName="w-full max-w-md"
         >
-          <div className="flex flex-col gap-3">
+          {/*
+           * BUG-1162 / BUG-1022 面板边界铁律：children 必须自己就是那张面板。
+           * 旧实现这里是裸 `flex flex-col gap-3`，背景/边框/内边距全靠空壳，
+           * 于是标题、目标剧集、按钮像三块悬浮物透明贴在遮罩上（用户报的
+           * 「弹窗异常透明」）。与同仓 ShareConfirmDialog / ItemEditDialog
+           * 同款：rounded-lg + border + bg-surface + p-4 + shadow-lg。
+           */}
+          <div
+            className="flex w-full max-w-md flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
+            data-testid="tg-filter-reingest-panel-body"
+          >
             <p className="text-[12px] leading-relaxed text-fg-mid">
               {t('tg.filterReingestHint')}
             </p>
