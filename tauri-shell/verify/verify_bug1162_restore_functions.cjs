@@ -128,7 +128,7 @@ async function cdpGate() {
           ] })
         }
         if (url.includes('/api/media/items/by-refs')) return json({ ids: { '-100123:100': 501, '-100123:101': 502 } })
-        if (/\/api\/media\/series\/\d+/.test(url) && method === 'GET') return json({ id: 900, episodeCount: 3, title: '第二季目标' })
+        if (/\/api\/media\/series\/\d+/.test(url) && method === 'GET') return json({ id: 900, episodeCount: 3, title: '第二季目标', episodes: [{ id: 1, episodeNo: 4, season: 1, images: [] }] })
         if (url.includes('/api/media/series') && method === 'POST') return json({ id: 900 })
         if (/\/api\/media\/item\/\d+\/move-to-slot/.test(url)) return json({ targetEpisodeId: 1, becameSecondary: false, removedSourceEpisodes: 0 })
         return native(input, init)
@@ -187,9 +187,15 @@ async function cdpGate() {
     // 点确认：重归必须真正发出 move-to-slot，且请求体不含标题字段（标题不回退）。
     await p.evaluate(() => document.querySelector('[data-testid="tg-filter-reingest-confirm"]')?.click())
     await new Promise(r => setTimeout(r, 1600))
-    const calls = await p.evaluate(() => window.__calls.filter(c => /move-to-slot|series/.test(c.url) && c.method !== 'GET'))
-    ok('C6 重归发出 move-to-slot（两条）',
-      calls.filter(c => /move-to-slot/.test(c.url)).length === 2,
+    const calls = await p.evaluate(() => window.__calls.filter(c => /move-to-slot|series|\/images/.test(c.url) && c.method !== 'GET'))
+    /* BUG-1164/1165 后：分集槽只收 video，photo 走集级挂图（/images）。
+     * 本 stub 单元 = 1 video(501) + 1 photo(502)，故正确行为是
+     * 1 条 move-to-slot + 1 条 /images（旧判据写死「两条 move-to-slot」是 1164 前的陈旧语义）。 */
+    const slotCalls = calls.filter(c => /move-to-slot/.test(c.url))
+    const imageCalls = calls.filter(c => /\/images/.test(c.url))
+    ok('C6 重归按 kind 分流：video 走 move-to-slot(1) + photo 走挂图(1)',
+      slotCalls.length === 1 && /501\/move-to-slot/.test(slotCalls[0]?.url || '')
+      && imageCalls.length === 1,
       JSON.stringify(calls.map(c => c.method + ' ' + c.url.split('/api')[1])))
     ok('C7 重归请求不携带 title（标题不回退）',
       calls.every(c => !/"title"\s*:/.test(c.body || '')),

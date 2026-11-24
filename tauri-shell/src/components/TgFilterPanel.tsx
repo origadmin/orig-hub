@@ -37,6 +37,7 @@ import {
   type ContentType,
 } from '../api/media'
 import { DialogShell } from './ui/dialog'
+import { Input } from './ui/input'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
@@ -201,6 +202,32 @@ export function planReingestByKind(
   return { videos, photos, rejected, unknown }
 }
 
+/**
+ * BUG-1166：重归落位的**唯一真源**纯函数（CDP 真机直调做全 case 矩阵）。
+ *
+ * "几对应几"：用户指定起始集 N、目标季 S ⇒ 本单元第 i 条 video 精确落 (S, N+i)。
+ * 起始集缺省（空/非法）⇒ 沿用「追加到目标剧末尾」旧语义（向后兼容 BUG-1109）。
+ * 季号缺省 ⇒ 1。两条分支都必须确定、可复现，反向突变（写死季1 / 忽略起始集）须判红。
+ */
+export function planReingestLanding(
+  videoCount: number,
+  targetEpisodeCount: number,
+  seasonInput: number | string,
+  startInput: string | number,
+): { season: number; episodes: number[]; mode: 'explicit' | 'append' } {
+  const typedStart = typeof startInput === 'number' ? startInput : Number(startInput)
+  const raw = typeof startInput === 'number' ? String(startInput) : startInput
+  const explicit =
+    raw.trim() !== '' && Number.isFinite(typedStart) && typedStart >= 1
+      ? Math.floor(typedStart)
+      : null
+  const season = Math.max(1, Math.floor(Number(seasonInput) || 1))
+  const mode: 'explicit' | 'append' = explicit == null ? 'append' : 'explicit'
+  const start = explicit ?? (Math.max(0, targetEpisodeCount) + 1)
+  const episodes = Array.from({ length: Math.max(0, videoCount) }, (_, i) => start + i)
+  return { season, episodes, mode }
+}
+
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
 const unitKeyOf = (h: TgMonitorFilterHit) =>
   h.groupId != null ? `g:${h.channelId}:${h.groupId}` : `m:${h.channelId}:${h.messageId}`
@@ -298,6 +325,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const [reingestKey, setReingestKey] = useState<string | null>(null)
   /** 弹窗选定的目标剧集（BUG-1109：修正的对象是剧集归属，不是内容类型）。 */
   const [reingestSeries, setReingestSeries] = useState<{ seriesId?: number; title: string } | null>(null)
+  /* BUG-1166：重归落位目标 —— 用户必须能指定「几对应几」，不再只能追加到末尾。
+   * 季号缺省 1；起始集号缺省空串 = 沿用旧的「目标剧 episodeCount + 1」追加语义
+   * （向后兼容）。一旦填入 N，本单元第 i 条 video 精确落 (season, N + i)。 */
+  const [reingestSeason, setReingestSeason] = useState(1)
+  const [reingestStartNo, setReingestStartNo] = useState('')
   const [reingesting, setReingesting] = useState(false)
   /**
    * BUG-1109 复报：入口真源必须是「媒体库已登记」，不能是 `downloaded`。
@@ -352,9 +384,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   useEffect(() => {
     if (!import.meta.env.DEV) return
     ;(window as unknown as Record<string, unknown>).__debugReingest = {
-      open: (key: string, seriesId: number | undefined, title: string) => {
+      open: (key: string, seriesId: number | undefined, title: string, season?: number, startNo?: number) => {
         setReingestKey(key)
         setReingestSeries({ seriesId, title })
+        setReingestSeason(season ?? 1)
+        setReingestStartNo(startNo == null ? '' : String(startNo))
       },
       units: () => units.map((u) => ({ key: u.key, members: u.members.length })),
       ingested: () => ingestedByRef,
@@ -781,13 +815,19 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         targetSeriesId = made.id
       }
       const target = await getSeries(targetSeriesId)
-      const startNo = (target.episodeCount ?? 0) + 1
+      /* BUG-1166：几对应几 —— 落位判据唯一真源 planReingestLanding：
+       * 用户指定起始集就精确落 (季, N+i)；否则沿用「目标剧末尾追加」（兼容 BUG-1109）。 */
+      const landing = planReingestLanding(
+        plan.videos.length, target.episodeCount ?? 0, reingestSeason, reingestStartNo,
+      )
 
       // 串行重归：同段落同一集时先到者为主源，顺序必须确定。
       // BUG-1127：每个 moveItemToSlot 自带 reqId + trace；这里只按稳定 code 收敛文案。
       let photoHostEpisode: number | null = null
       for (let i = 0; i < plan.videos.length; i += 1) {
-        const rep = await moveItemToSlot(plan.videos[i].id, targetSeriesId, startNo + i, 1)
+        const rep = await moveItemToSlot(
+          plan.videos[i].id, targetSeriesId, landing.episodes[i], landing.season,
+        )
         if (photoHostEpisode === null) photoHostEpisode = rep.targetEpisodeId
       }
       // 图片挂到本单元第一个视频落位的集；纯图单元没有槽位宿主 → 明确报出，不静默丢。
@@ -951,6 +991,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                 if (!c) return
                                 setReingestKey(k)
                                 setReingestSeries({ seriesId: c.seriesId, title: c.title })
+                                // BUG-1166：每次重归都从「季1 / 末尾追加」默认起，避免上次填的号残留。
+                                setReingestSeason(1)
+                                setReingestStartNo('')
                               })
                             }}
                           >
@@ -1199,6 +1242,33 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                 {reingestSeries.title}
               </div>
             </div>
+            {/* BUG-1166：几对应几 —— 指定目标季 + 起始集号。留空 = 接到目标剧末尾（兼容旧行为）。 */}
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 text-[11px] text-muted">{t('tg.filterReingestSeason')}</span>
+              <Input
+                type="number"
+                min={1}
+                value={reingestSeason}
+                disabled={reingesting}
+                onChange={(e) => setReingestSeason(Math.max(1, Number(e.target.value) || 1))}
+                className="w-16"
+                data-testid="tg-filter-reingest-season"
+              />
+              <span className="shrink-0 text-[11px] text-muted">{t('tg.filterReingestStartNo')}</span>
+              <Input
+                type="number"
+                min={1}
+                value={reingestStartNo}
+                disabled={reingesting}
+                placeholder={t('tg.filterReingestStartNoHint')}
+                onChange={(e) => setReingestStartNo(e.target.value)}
+                className="w-20"
+                data-testid="tg-filter-reingest-start"
+              />
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted" data-testid="tg-filter-reingest-landing-hint">
+              {t('tg.filterReingestLandingHint')}
+            </p>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => { setReingestKey(null); setReingestSeries(null) }}>
                 {t('common.cancel')}
