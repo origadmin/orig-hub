@@ -2007,7 +2007,24 @@ export function SeriesDetail(props: {
 
   const openPicker = (target: 'cover' | 'episode', episodeId?: number | null) => {
     setPickTarget(target)
-    setPickEpisodeId(episodeId ?? cur?.id ?? detail.episodes[0]?.id ?? null)
+    /**
+     * BUG-1161：剧集封面 target 打开时必须定位到**当前封面所属的那一集**，而不是
+     * 默认 `cur`/第一集。原实现默认 E1，但 `coverItemId` 可能是 E6 的挂图/抽帧
+     * （实测剧 1459 cover=3135 属 E6）⇒ 本剧层只列 E1 的候选，当前海报与可选海报
+     * （3135-3138）全不出现；「其他图片」层又按 `ownImageIds` 排除本剧图 ⇒
+     * 两层都看不到 ⇒ 用户报「帧图无法选择、海报无法更换」。
+     * 契约仍是 C2「先选集，再选这一集的图」——不拍平成全剧列表，只纠正初始落点；
+     * 其余集照旧由左列切换访问。`episodeId` 显式传入时优先（调用方指定优先于推导）。
+     */
+    const coverOwner =
+      target === 'cover' && detail.coverItemId != null
+        ? detail.episodes.find(
+            (e) =>
+              e.itemId === detail.coverItemId ||
+              (e.images ?? []).some((img) => img.itemId === detail.coverItemId),
+          )
+        : null
+    setPickEpisodeId(episodeId ?? coverOwner?.id ?? cur?.id ?? detail.episodes[0]?.id ?? null)
     setPickLayer('series')
     setPickLoaded({})
     setPickRaw({})
