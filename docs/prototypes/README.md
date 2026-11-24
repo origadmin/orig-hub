@@ -54,19 +54,22 @@
 - **RPC 直连可用（迁移主路径）**：`POST /api/main/methods/login-with-password` → cookie；`import-binfile` / `export-binfile` 为 SSE 流；原生 `.penpot` = zip（manifest + file + page + 每 shape 一个 JSON 片段）。两张文件已通过导出往返验证（59/69 个 shape 片段完整保留）。
 - 官方 MCP Server：`http://localhost:4401/mcp`，合法握手须 `POST` + `Accept: application/json, text/event-stream`；manifest `http://localhost:4400/manifest.json` 返回 200。配置已从无效的 `~/.workbuddy-ai/mcp.json` 合并到生效路径 `~/.workbuddy/mcp.json`（需在连接器页信任 + 会话重启后工具才出现）。
 - MCP 工具 `execute_code` 依赖**设计文件内加载插件并点「Connect to MCP server」**（GUI 操作）；RPC 直连路径不受此限制。
-- **资产可见性**：本目录 `.penpot`、README 与生成脚本已在 `.gitignore` 显式放行，`scripts/verify_prototypes.py` 常态校验原生文件 zip/shape 完整性，`--teeth` 注入 8 组反向变异全部判红。
+- **资产可见性**：本目录 `.penpot` 与 README 已在 `.gitignore` 显式放行，`scripts/verify_prototypes.py` 常态校验原生文件 zip/shape 完整性与 text 字体字段，`--teeth` 注入 10 组反向变异全部判红。
+- **文字渲染字段铁律（2026-11-24 用户截图事故）**：初版 text 节点用 kebab-case（`font-family`/`font-size`）且缺 `fontId`/`fontVariantId`，Penpot 前端靠 `fontId` 定位字体文件，字段缺失 ⇒ 画布只剩灰色占位块、文字全空。修复脚本 `scripts/penpot/fix_text_fields.py` 把 typography 规范为 camelCase + `fontId=sourcesanspro` + `fontVariantId`，并强制 `fontFamily` 与 fontId 一致（实例无 Arial）。门禁须校验每个 text 的 `fontId/fontVariantId/fontFamily`，缺失即红。
+- **content vs text 字段（避坑）**：本机 Penpot 2.15.3 的导入格式里文字内容在 `text` 字段；把内容迁到顶层 `content`（照抄导出模板结构）会导致前端渲染死循环（截图超时）。不要做该迁移。`scripts/penpot/fix_text_fields.py` 只规范 `text` 字段内的 typography。
+- **headless 渲染判据不可用**：本机 CDP（无头/有头）打开 Penpot 时，连官方教程模板的画布都是 0 个 `<text>` 元素——这是 headless 环境的字体渲染限制，非文件缺陷。**禁止用"画布 text 元素数"判原型好坏**；判据只用导出往返（fontId 字段持久化）+ GUI 用户验收。
 
 ## 6. 流程变更与门禁
 
 - 流程规格：`docs/rules/prototype-flow.md`（UI 改动的评审闸门，映射缺陷生命周期 `stage:方案评审 → 确定`）。
 - 原型真源：`docs/rules/bug-lifecycle.md §三` 已改为指向 `docs/prototypes/` 与本流程文档。
-- 门禁：`verify_prototypes.py` 检查 `.penpot` 原生文件（zip 结构 + shape 数 + 每片段合法）、映射表、docs 入口、生效 MCP 配置路径。`--teeth` 含「shape 清空」「文件损坏」「映射行删除」等反向变异，禁恒绿。
+- 门禁：`verify_prototypes.py` 检查 `.penpot` 原生文件（zip 结构 + shape 数 + 每片段合法 + text 字体字段）、映射表、docs 入口、生效 MCP 配置路径。`--teeth` 含「shape 清空」「文件损坏」「text 缺 fontId」等 10 组反向变异，禁恒绿。
 - 既有资产：`index.html` / 两张 SVG 已按完整迁移裁定删除，不再作为过渡形态保留。
 
 ## 7. 验收判据
 
 - 两个 `.penpot` 必须是合法 zip：manifest 指向真实 file，每页有 shape 片段且数量达标、每片段 JSON 合法。
-- 两个文件已在本地 Penpot 实例中打开（导出往返 shape 数一致）。
+- 两个文件已在本地 Penpot 实例中打开（导出往返 shape 数一致；text 的 fontId/fontVariantId 持久化 100%）。
 - 映射表每行都指向真实仓内文件或已裁定文档，不出现无来源设计。
 - 后续任何 UI 改动若与原型冲突，先按 `AGENTS.md §3` 走冲突裁定。
 

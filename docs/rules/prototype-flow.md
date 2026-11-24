@@ -68,8 +68,8 @@ superseded-by: —
 
 | 门禁 | 判据 |
 |---|---|
-| `python scripts/verify_prototypes.py` | 常态：两张 `.penpot` 为合法 zip（manifest+file+page+shape 片段齐全、shape 数达标、每片段 JSON 合法）、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
-| `python scripts/verify_prototypes.py --teeth` | 八种反向变异全红：断入口 / 删映射行 / 删 Penpot 格式声明 / 资产仍被忽略 / 断流程入口 / 配置写回旧路径 / shape 清空 / 文件损坏；缺一即 FAIL |
+| `python scripts/verify_prototypes.py` | 常态：两张 `.penpot` 为合法 zip（manifest+file+page+shape 片段齐全、shape 数达标、每片段 JSON 合法）、每个 text 的 `fontId/fontVariantId/fontFamily` 齐全（否则画布文字为空白）、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
+| `python scripts/verify_prototypes.py --teeth` | 十种反向变异全红：断入口 / 删映射行 / 删 Penpot 格式声明 / 资产仍被忽略 / 断流程入口 / 配置写回旧路径 / shape 清空 / 文件损坏 / text 全缺 fontId / text 部分缺 fontVariantId；缺一即 FAIL |
 | `python scripts/check-bug-lifecycle.py --check` | 本批 BUG `## 关联` 须指向 `docs/prototypes/` 或本文件（`docs/rules/prototype-flow.md`）等真实前期文档 |
 
 ## 6. 关联

@@ -93,8 +93,51 @@ def penpot_shape_count(p: Path) -> int:
         return -1
 
 
+def penpot_text_font_ok(p: Path) -> tuple[int, int]:
+    """Return (text count, texts renderable: content tree + canonical font).
+
+    BUG-1154 后续两次实测根因（用户 2026-11-24 截图：画布只有占位块无文字）：
+      1. 初版把文字写进 `text` 字段，但 Penpot 2.x 只读顶层 `content`
+         ⇒ 渲染出空的 <g class="text-shape">；
+      2. typography 用 kebab-case 且缺 fontId/fontVariantId。
+    判据同时校验：内容在 content 且 run 有非空 text + fontId/variantId 齐全。
+    """
+    total = 0
+    renderable = 0
+    if not p.is_file():
+        return 0, 0
+    try:
+        with zipfile.ZipFile(p) as z:
+            for n in z.namelist():
+                if "/pages/" not in n or n.count("/") != 4 or not n.endswith(".json"):
+                    continue
+                shape = json.loads(z.read(n))
+                if (shape.get("type") != "text"
+                        or not isinstance(shape.get("text"), dict)):
+                    continue
+                total += 1
+                try:
+                    text = shape["text"]
+                    assert text.get("type") == "root"
+                    para = text["children"][0]["children"][0]
+                    run = para["children"][0]
+                    font_keys = ("fontId", "fontVariantId", "fontFamily",
+                                 "fontSize", "fontWeight")
+                    if (isinstance(run.get("text"), str) and run["text"].strip()
+                            and all(k in para and k in run for k in font_keys)
+                            and para.get("fontId") == "sourcesanspro"
+                            and para.get("fontFamily") == "sourcesanspro"):
+                        renderable += 1
+                except (KeyError, IndexError, TypeError, AssertionError):
+                    pass
+    except (zipfile.BadZipFile, ValueError):
+        pass
+    return total, renderable
+
+
 def check(readme: str, docs: str, gitignore: str, flow: str, lifecycle: str,
-          mcp: str, counts: dict[Path, int]) -> list[str]:
+          mcp: str, counts: dict[Path, int],
+          fonts: dict[Path, tuple[int, int]]) -> list[str]:
     fails: list[str] = []
     for p in (README, COMPOSE, FLOW_DOC):
         if not p.is_file() or not p.read_text(encoding="utf-8").strip():
@@ -103,6 +146,14 @@ def check(readme: str, docs: str, gitignore: str, flow: str, lifecycle: str,
         n = counts.get(p, -1)
         if n < minimum:
             fails.append(f"{p.name} 不是合法 Penpot 原生文件或 shape 不足: {n} < {minimum}")
+        total_text, with_font = fonts.get(p, (0, 0))
+        if total_text == 0:
+            fails.append(f"{p.name} 无任何 text shape（画布将只有占位块，无文字）")
+        elif with_font != total_text:
+            fails.append(
+                f"{p.name} 有 {total_text - with_font}/{total_text} 个 text 内容不在 content 或缺 fontId/"
+                f"fontVariantId（Penpot 画布渲染为空白占位块）"
+            )
     for token in MAPPING_TOKENS:
         if token not in readme:
             fails.append(f"映射表缺 {token}")
@@ -131,33 +182,39 @@ def check(readme: str, docs: str, gitignore: str, flow: str, lifecycle: str,
 
 
 def teeth(readme: str, docs: str, gitignore: str, flow: str, lifecycle: str,
-          mcp: str, counts: dict[Path, int]):
+          mcp: str, counts: dict[Path, int], fonts: dict[Path, tuple[int, int]]):
     cases = [
         ("断 docs 原型入口", readme,
          docs.replace("](prototypes/README.md)", "](MISSING_PROTOTYPES.md)"),
-         gitignore, flow, lifecycle, mcp, counts),
+         gitignore, flow, lifecycle, mcp, counts, fonts),
         ("删映射表中的在线流来源",
          "\n".join(ln for ln in readme.splitlines() if "feature-stream-ingest.md" not in ln),
-         docs, gitignore, flow, lifecycle, mcp, counts),
+         docs, gitignore, flow, lifecycle, mcp, counts, fonts),
         ("删映射表中的 Penpot 原生格式声明",
          "\n".join(ln for ln in readme.splitlines() if ".penpot" not in ln),
-         docs, gitignore, flow, lifecycle, mcp, counts),
+         docs, gitignore, flow, lifecycle, mcp, counts, fonts),
         ("原型资产仍被忽略", readme, docs,
-         gitignore.replace("!docs/prototypes/README.md\n", ""), flow, lifecycle, mcp, counts),
+         gitignore.replace("!docs/prototypes/README.md\n", ""), flow, lifecycle, mcp, counts, fonts),
         ("断 docs 流程文档入口", readme,
          docs.replace("](rules/prototype-flow.md)", "](MISSING_FLOW.md)"),
-         gitignore, flow, lifecycle, mcp, counts),
+         gitignore, flow, lifecycle, mcp, counts, fonts),
         ("MCP 配置写回不生效路径", readme, docs, gitignore,
          flow.replace("~/.workbuddy/mcp.json", "~/.workbuddy-ai/mcp.json"), lifecycle,
-         '{"mcpServers": {}}', counts),
+         '{"mcpServers": {}}', counts, fonts),
         ("Penpot 文件 shape 被清空", readme, docs, gitignore, flow, lifecycle, mcp,
-         {**counts, TG_PENPOT: 0}),
+         {**counts, TG_PENPOT: 0}, fonts),
         ("Penpot 文件损坏（非 zip）", readme, docs, gitignore, flow, lifecycle, mcp,
-         {**counts, STREAM_PENPOT: -1}),
+         {**counts, STREAM_PENPOT: -1}, fonts),
+        ("text 全缺 fontId（用户截图事故：文字渲染为空白）", readme, docs, gitignore,
+         flow, lifecycle, mcp, counts,
+         {**fonts, TG_PENPOT: (fonts[TG_PENPOT][0], 0)}),
+        ("text 部分缺 fontVariantId", readme, docs, gitignore, flow, lifecycle, mcp,
+         counts, {**fonts, STREAM_PENPOT: (fonts[STREAM_PENPOT][0],
+                                          max(0, fonts[STREAM_PENPOT][1] - 1))}),
     ]
     return [
-        (name, bool(check(r, d, g, f, l, m, c)))
-        for name, r, d, g, f, l, m, c in cases
+        (name, bool(check(r, d, g, f, l, m, c, ft)))
+        for name, r, d, g, f, l, m, c, ft in cases
     ]
 
 
@@ -171,15 +228,20 @@ def main() -> int:
         read(LIFECYCLE), read(MCP_CONFIG)
     )
     counts = {p: penpot_shape_count(p) for p, _ in NATIVE_ASSETS}
-    failures = check(readme, docs, gitignore, flow, lifecycle, mcp, counts)
+    fonts = {p: penpot_text_font_ok(p) for p, _ in NATIVE_ASSETS}
+    failures = check(readme, docs, gitignore, flow, lifecycle, mcp, counts, fonts)
     if failures:
         for f in failures:
             print(f"FAIL {f}")
         return 1
+    font_summary = ", ".join(
+        f"{p.name}: {fonts[p][1]}/{fonts[p][0]}" for p, _ in NATIVE_ASSETS
+    )
     print("PASS: native .penpot assets, mapping table, docs entry and Penpot flow gate wired")
+    print(f"      text font fields: {font_summary}")
 
     if args.teeth:
-        red = teeth(readme, docs, gitignore, flow, lifecycle, mcp, counts)
+        red = teeth(readme, docs, gitignore, flow, lifecycle, mcp, counts, fonts)
         for name, is_red in red:
             print(f"  {'RED-ok' if is_red else 'GREEN-BAD'} {name}")
         if not all(is_red for _, is_red in red):
