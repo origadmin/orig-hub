@@ -1876,13 +1876,41 @@ export function SeriesDetail(props: {
     return s
   })()
 
-  /** ① 本剧 → 这一集的图。只有**挂图**是真图；`ep.itemId` 是内容，不是图（C5）。 */
-  const layerSeries = (pickEp?.images ?? []).map((img, i) => ({
-    itemId: img.itemId,
-    kind: 'photo' as const, // 本剧层只有挂图是真图（C5）
-    label: `${episodeSlotLabel(pickEp!)} · ${t('media.series.coverImageNo', { n: i + 1 })}`,
-    hint: null as string | null,
-  }))
+  /**
+   * ① 本剧 → 这一集的图。
+   *
+   * BUG-1157（用户反复报「视频的抽帧图呢？没有图片就黑了？」）：视频集**自身的抽帧帧**
+   * 必须是这一层的候选 —— 它和挂图并列，取中间帧作主图。BUG-709 曾以「video itemId
+   * 塞进 <img> 会黑框」为由把视频候选一刀切禁掉，但 `SpriteThumb` 走 `/sprite` 拿的是
+   * 真实抽帧字节（BUG-960/1057），黑框的根因是**渲染方式**不是「视频不能当候选」。
+   * 正确修法是把视频按 `kind:'video'` 接进候选，让渲染层抽帧，而不是隐藏整个来源。
+   *
+   * 去重按 itemId：挂图若恰好指向视频本体 id（异常存量）只保留一份。
+   */
+  const layerSeries = (() => {
+    const out: { itemId: number; kind: 'video' | 'photo'; label: string; hint: string | null }[] = []
+    const seen = new Set<number>()
+    if (pickEp && pickEp.kind === 'video' && pickEp.itemId > 0 && !seen.has(pickEp.itemId)) {
+      seen.add(pickEp.itemId)
+      out.push({
+        itemId: pickEp.itemId,
+        kind: 'video',
+        label: `${episodeSlotLabel(pickEp)} · ${t('media.series.coverOtherVideo')}`,
+        hint: null,
+      })
+    }
+    for (const [i, img] of (pickEp?.images ?? []).entries()) {
+      if (seen.has(img.itemId)) continue
+      seen.add(img.itemId)
+      out.push({
+        itemId: img.itemId,
+        kind: 'photo',
+        label: `${episodeSlotLabel(pickEp!)} · ${t('media.series.coverImageNo', { n: i + 1 })}`,
+        hint: null,
+      })
+    }
+    return out
+  })()
 
   /**
    * ② 其他图片 —— 平铺，不按剧集分组（用户原话「不分类」），也不按路径分组
