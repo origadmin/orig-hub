@@ -272,6 +272,27 @@ interface FeedItem {
    * 入库弹窗头部要显示它 —— 组号 + 频道是「这批是不是同一部剧」的唯一线索。
    */
   channelTitle?: string
+  /**
+   * ★ 2026-11-24 裁定 M2：无媒体的 bot 服务回执（如「✅ 已收录…/ 本消息30秒后自动删除」）。
+   * 弱化不隐藏 —— 以次要样式折叠展示，不占媒体卡片主位、不挂入库动作。
+   */
+  serviceMessage?: boolean
+}
+
+/**
+ * ★ 2026-11-24 M2：识别 bot 服务回执。判据 = 无媒体 + caption 命中服务话术特征词。
+ * 一刀切删所有纯文本会误伤有价值的文字消息，故只按特征词判 + 弱化，不隐藏。
+ */
+const SERVICE_MSG_PATTERNS = [
+  /自动删除/,
+  /消息已收录/,
+  /已收录到\s*@/,
+  /本消息.*秒后/,
+]
+function isServiceMessage(m: { type: string; caption?: string }): boolean {
+  if (m.type !== 'text') return false
+  const cap = m.caption ?? ''
+  return SERVICE_MSG_PATTERNS.some((re) => re.test(cap))
 }
 
 /** 中栏频道视图行（监控本地记录与订阅缓存共用） */
@@ -350,10 +371,17 @@ function fromStored(m: TgStoredMessage): FeedItem {
     filePath: m.filePath,
     groupId: m.groupId,
     downloaded: m.downloaded,
+    serviceMessage: isServiceMessage({
+      type: resolveMediaType(m.type, m.mimeType, m.filePath, m.size),
+      caption: m.caption,
+    }),
   }
 }
 
 function fromLive(chatId: number, m: TgMediaItem): FeedItem {
+  // `TgMediaItem` 没有落盘路径列（该端点不返回 filePath），兜底只用 mime ——
+  // 这是有意的：不能传一个不存在的字段来假装满足判型契约。
+  const type = resolveMediaType(m.type, m.mimeType, null, m.size)
   return {
     key: `l-${chatId}-${m.id}`,
     chatId,
@@ -362,12 +390,11 @@ function fromLive(chatId: number, m: TgMediaItem): FeedItem {
     captionSegments: m.captionSegments,
     mimeType: m.mimeType,
     size: m.size,
-    // `TgMediaItem` 没有落盘路径列（该端点不返回 filePath），兜底只用 mime ——
-    // 这是有意的：不能传一个不存在的字段来假装满足判型契约。
-    type: resolveMediaType(m.type, m.mimeType, null, m.size),
+    type,
     date: m.date,
     duration: m.duration,
     groupId: m.groupId,
+    serviceMessage: isServiceMessage({ type, caption: m.caption }),
   }
 }
 
@@ -4223,7 +4250,18 @@ export function TgPanel(
                   <p className="py-10 text-center text-sm text-muted">{t('tg.historyEmpty')}</p>
                 ) : (
                   albumUnits.map((unit) =>
-                    unit.length === 1 ? (
+                    unit.length === 1 && unit[0].serviceMessage ? (
+                      /* ★ 2026-11-24 M2：服务回执弱化不隐藏 —— 次要色小字、不入主卡片流、
+                         无入库动作。既不当媒体候选，也不凭空丢失这条事实。 */
+                      <div
+                        key={unit[0].key}
+                        data-testid="tg-service-message"
+                        data-message-key={unit[0].key}
+                        className="mx-1 py-0.5 text-[11px] leading-snug text-muted/60"
+                      >
+                        {(unit[0].caption ?? '').split('\n')[0]}
+                      </div>
+                    ) : unit.length === 1 ? (
                       <MessageBubble
                         key={unit[0].key}
                         item={unit[0]}
@@ -4645,7 +4683,7 @@ const MessageBubble = memo(function MessageBubble(props: {
 }) {
   const {
     item: m, state, progress, highlighted = false,
-    onCacheIngest, onOpenLink, onLinkIngest, onLinkIngestGroup, onTagClick,
+    onCacheIngest, onOpenLink, onLinkIngest, onLinkIngestGroup, onTagClick, onPreview,
   } = props
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
@@ -4662,17 +4700,27 @@ const MessageBubble = memo(function MessageBubble(props: {
       {fmtSize(progress.itemBytes ?? 0)}/{fmtSize(progress.itemBytesTotal)}
     </span>
   ) : undefined
-  const ingestAction =
-    state === 'caching' || state === 'queued' || state === 'cached' || !onCacheIngest
-      ? null
-      : (
-        <TgCardActionButton
-          action="ingest"
-          label={zh ? '缓存入库' : 'Cache & ingest'}
-          testId="bubble-cache-ingest"
-          onClick={() => onCacheIngest(m)}
-        />
-      )
+  /* ★ 2026-11-24 裁定 M3：入库是核心动作，常驻折叠行主位。
+     已入库不再让按钮凭空消失，而是留"已入库"状态痕迹（用户要状态可见、不要找不到按钮）。 */
+  const ingestPrimary =
+    state === 'cached' ? (
+      <span className="shrink-0 text-[12px] text-success" data-testid="bubble-ingested-mark">
+        {t('tg.downloaded')}
+      </span>
+    ) : state === 'caching' || state === 'queued' ? (
+      <span className="shrink-0 text-[12px] text-accent" data-testid="bubble-ingesting-mark">
+        {state === 'queued' ? t('tg.queued') : t('tg.filterIngesting')}
+      </span>
+    ) : onCacheIngest ? (
+      <TgCardActionButton
+        action="ingest"
+        label={zh ? '缓存入库' : 'Cache & ingest'}
+        testId="bubble-cache-ingest"
+        onClick={() => onCacheIngest(m)}
+      />
+    ) : null
+  /* 视频点开进播放器，图片走 TgThumb 默认 Lightbox；"在 TG 中查看"降级到展开详情兜底。 */
+  const mediaActivate = onPreview && m.type === 'video' ? () => onPreview(m) : undefined
   return (
     <div
       className="flex flex-col"
@@ -4686,12 +4734,8 @@ const MessageBubble = memo(function MessageBubble(props: {
         tone="primary"
         status={statusNode}
         lead={<span className={TG_CARD_SPEC.leadPlaceholderClass} aria-hidden="true" />}
-        tail={
-          <TgCardOpenInAppButton
-            label={t('media.viewInTg')}
-            onClick={() => onOpenLink(m.chatId, m.messageId)}
-          />
-        }
+        primaryAction={ingestPrimary}
+        onMediaActivate={mediaActivate}
         onTag={onTagClick}
         tagTestId="caption-tag"
         dataAttrs={{ 'data-testid': 'tg-bubble-shell' }}
@@ -4703,7 +4747,7 @@ const MessageBubble = memo(function MessageBubble(props: {
           caption={m.caption}
           status={statusNode}
           progress={progressNode}
-          actions={ingestAction}
+          onMediaActivate={mediaActivate}
           onOpenContent={onOpenLink}
           openTestId="tg-link-open-app"
           belowCaption={
@@ -6504,11 +6548,12 @@ const AlbumBubble = memo(function AlbumBubble(props: {
 }) {
   const {
     items, cacheTargets, cachedTargets, progress, highlighted = false,
-    expanded = false, onToggleExpand, onCacheIngest, onOpenLink, onTagClick,
+    expanded = false, onToggleExpand, onCacheIngest, onOpenLink, onTagClick, onPreview,
   } = props
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
-  const [memberOpen, setMemberOpen] = useState<Set<string>>(new Set())
+  /* ★ 2026-11-24 裁定 M1：删除成员二级展开（memberOpen）。图片没有"二级"——
+     展开到成员网格即止，点成员缩略图直接看图。 */
   const collapsible = items.length > 1 && !!onToggleExpand
   /** BUG-305：定位高亮强制展开，否则「回到这条内容」会把目标藏在折叠态里。 */
   const open = expanded || highlighted || !collapsible
@@ -6532,14 +6577,23 @@ const AlbumBubble = memo(function AlbumBubble(props: {
       {t('tg.albumPartial', { n: cachedTargets, total: cacheTargets })}
     </span>
   ) : null
-  const actions = !allDone && onCacheIngest ? (
+  /* ★ 2026-11-24 裁定 M3：入库常驻折叠行主位；已入库留状态痕迹，不再消失。
+     M1：相册展开 = 单层缩略图网格，点缩略图直接看图（无成员二级）。 */
+  const albumIngestPrimary = allDone ? (
+    <span className="shrink-0 text-[12px] text-success" data-testid="album-ingested-mark">
+      {t('tg.downloaded')}
+    </span>
+  ) : onCacheIngest ? (
     <TgCardActionButton
       action="ingest"
-      label={zh ? '缓存入库' : 'Cache & ingest'}
+      label={zh ? '整组入库' : 'Ingest group'}
       testId="album-cache-ingest"
       onClick={() => onCacheIngest(items)}
     />
   ) : null
+  const albumMediaActivate = onPreview
+    ? (index: number) => () => onPreview(index, items)
+    : undefined
   return (
     <div
       className="flex flex-col"
@@ -6554,12 +6608,7 @@ const AlbumBubble = memo(function AlbumBubble(props: {
         albumN={items.length}
         status={statusNode}
         lead={<span className={TG_CARD_SPEC.leadPlaceholderClass} aria-hidden="true" />}
-        tail={
-          <TgCardOpenInAppButton
-            label={t('media.viewInTg')}
-            onClick={() => onOpenLink(items[0].chatId, items[0].messageId)}
-          />
-        }
+        primaryAction={albumIngestPrimary}
         expandTestId="album-cover"
         onTag={onTagClick}
         tagTestId="caption-tag"
@@ -6570,64 +6619,42 @@ const AlbumBubble = memo(function AlbumBubble(props: {
         onOpenContent={onOpenLink}
       />
       {open ? (
-        <TgCardDetail
-          view={view}
-          caption={view.caption}
-          status={statusNode}
-          actions={actions}
-          onOpenContent={onOpenLink}
-          openTestId="tg-link-open-app"
-        >
-          <div data-testid="album-grid" className="mt-1.5 flex flex-col gap-1">
-            {items.map((it, i) => {
-              const memberView = feedItemToCardView(it)
-              const isOpen = memberOpen.has(it.key)
-              return (
-                <div
-                  key={it.key}
-                  data-testid={`tg-album-tile-${i}`}
-                  data-message-key={it.key}
-                  data-message-id={it.messageId}
-                >
-                  <TgCardRow
-                    view={memberView}
-                    open={isOpen}
-                    onToggle={() =>
-                      setMemberOpen((prev) => {
-                        const next = new Set(prev)
-                        if (next.has(it.key)) next.delete(it.key)
-                        else next.add(it.key)
-                        return next
-                      })
-                    }
-                    tone="nested"
-                    status={it.downloaded ? (
-                      <span className="text-success">{t('tg.downloaded')}</span>
-                    ) : null}
-                    lead={<span className={TG_CARD_SPEC.leadPlaceholderClass} aria-hidden="true" />}
-                    tail={
-                      <TgCardOpenInAppButton
-                        label={t('media.viewInTg')}
-                        onClick={() => onOpenLink(it.chatId, it.messageId)}
-                      />
-                    }
-                    onTag={onTagClick}
-                    tagTestId="caption-tag"
-                    onOpenContent={onOpenLink}
-                  />
-                  {isOpen ? (
-                    <TgCardDetail
-                      view={memberView}
-                      caption={it.caption}
-                      onOpenContent={onOpenLink}
-                      openTestId="tg-link-open-app"
-                    />
-                  ) : null}
-                </div>
-              )
-            })}
+        <div className="mx-2 mb-2">
+          {view.caption?.trim() ? (
+            <p className={TG_CARD_SPEC.bodyClass}>{view.caption}</p>
+          ) : null}
+          {/* ★ 2026-11-24 M1：单层网格（多列），一屏核对整组。
+              每个成员只有缩略图 + 已入库痕迹；点缩略图直接看图/播放，不再有二级展开。 */}
+          <div data-testid="album-grid" className="grid grid-cols-4 gap-1.5 sm:grid-cols-5">
+            {items.map((it, i) => (
+              <div
+                key={it.key}
+                data-testid={`tg-album-tile-${i}`}
+                data-message-key={it.key}
+                data-message-id={it.messageId}
+                data-card-action="expand"
+                className="relative"
+              >
+                <TgThumb
+                  channelId={it.chatId}
+                  messageId={it.messageId}
+                  type={it.type ?? ''}
+                  size="detail"
+                  alt={it.caption ?? `#${it.messageId}`}
+                  className="!h-auto !w-full"
+                  {...(albumMediaActivate && it.type === 'video'
+                    ? { onActivate: albumMediaActivate(i) }
+                    : {})}
+                />
+                {it.downloaded ? (
+                  <span className="absolute right-0.5 top-0.5 rounded bg-black/60 px-1 text-[10px] text-success">
+                    ✓
+                  </span>
+                ) : null}
+              </div>
+            ))}
           </div>
-        </TgCardDetail>
+        </div>
       ) : null}
     </div>
   )

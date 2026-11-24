@@ -89,7 +89,9 @@ function check(texts) {
   need('S2', code.spec.includes('feedAdapter:'), 'spec 缺 C 面唯一映射入口')
   need('S2', code.spec.includes("row: 'row'") && code.spec.includes("detail: 'detail'"),
     'spec 缩略图档位不是 row/detail 两档')
-  need('S2', code.spec.includes("mediaActivation: 'inApp'"), 'spec 媒体点击语义不是 inApp')
+  /* ★ 2026-11-24 裁定：媒体点击第一语义改为看图（viewMedia），推翻旧 inApp 跳转。 */
+  need('S2', code.spec.includes("mediaActivation: 'viewMedia'"), 'spec 媒体点击语义不是 viewMedia（看图）')
+  need('S2', code.spec.includes("primaryAction: 'ingest'"), 'spec 核心动作未标为 ingest 主位')
   need('S2', code.spec.includes("jumpExit: 'onOpenContent'"), 'spec 跳转出口不是 onOpenContent')
   need('S2', code.spec.includes('leadPlaceholderClass:'), 'spec 缺 lead 同宽槽规格')
   need('S2', code.spec.includes('export function TgCardActionButton') &&
@@ -142,22 +144,29 @@ function check(texts) {
   need('S7', count(code.filter, '<TgHitRow') >= 2, 'A 面组行/成员行未走唯一模板')
   need('S7', count(code.filter, '<TgHitDetail') >= 2, 'A 面详情未走唯一模板')
   need('S7', !code.filter.includes('<TgThumb'), 'A 面仍自己渲染缩略图')
-  need('S7', count(code.panel, '<TgCardRow') >= 4,
-    'panel 的链接卡/单条/相册/相册成员未全部走 TgCardRow')
-  need('S7', count(code.panel, '<TgCardDetail') >= 4,
+  /* ★ 2026-11-24 裁定 M1：相册成员改单层缩略图网格（不再逐条 TgCardRow），
+     故 panel 的 TgCardRow 调用 = 链接卡/单条/相册主卡 3 处；展开详情 = 链接卡/单条 2 处。 */
+  need('S7', count(code.panel, '<TgCardRow') >= 3,
+    'panel 的链接卡/单条/相册主卡未全部走 TgCardRow')
+  need('S7', count(code.panel, '<TgCardDetail') >= 2,
     'panel 的展开详情未全部走 TgCardDetail')
+  need('S7', code.panel.includes('data-testid="album-grid"') && code.panel.includes('<TgThumb'),
+    '相册成员未改单层缩略图网格（看图）')
   need('S7', code.panel.includes("from './tg/TgCardViewAdapter'") &&
     code.panel.includes('feedItemToCardView') &&
     code.panel.includes('feedAlbumToCardView'), 'C 面未使用唯一模型映射')
   need('S7', !code.panel.includes('<CaptionText'), '仍在气泡里直出纯 # 文本标签')
 
-  /* S8 三面折叠行同槽同集：lead 占位 + tail(openInApp) 每一处都有 */
+  /* ★ S8（2026-11-24 重定义）：lead 同宽槽仍覆盖所有走模板的折叠行；
+     openInApp 降级为兜底（模板默认 tail + 入库/搜索面显式 tail），不再要求每处常驻。 */
   const LEAD = 'lead={<span className={TG_CARD_SPEC.leadPlaceholderClass}'
-  need('S8', count(code.panel, LEAD) >= 5,
-    'panel 的搜索命中/链接卡/单条/相册/成员行未全部带同宽 lead 槽')
+  need('S8', count(code.panel, LEAD) >= 3,
+    'panel 的搜索命中/链接卡/单条/相册主卡未全部带同宽 lead 槽')
   need('S8', count(code.filter, LEAD) >= 1, 'A 面成员行未带同宽 lead 槽')
-  need('S8', count(code.panel, '<TgCardOpenInAppButton') >= 5,
-    'panel 折叠行右端缺 openInApp 按钮')
+  need('S8', code.mediaCard.includes('const resolvedTail = tail ??'),
+    '模板缺 openInApp 降级兜底（无专属 tail 时才显示）')
+  need('S8', count(code.panel, '<TgCardOpenInAppButton') >= 1,
+    'panel 完全无 openInApp 修补出口')
   need('S8', count(code.filter, '<TgCardOpenInAppButton') >= 2,
     'A 面组行/成员行缺 openInApp 按钮')
   const ACTION_LITERAL = 'className="text-[12px] text-accent hover:underline"'
@@ -179,11 +188,17 @@ function check(texts) {
   need('S9', count(code.panel, 'onOpenLink: (chatId: number, messageId: number) => void') >= 2,
     'MessageBubble / AlbumBubble 的 onOpenLink 未全声明为必填')
 
-  /* S10 行为：媒体点击统一 inApp；卡片内不得再接播放器/系统打开 */
-  need('S10', count(code.mediaCard, 'onActivate={() => onOpenContent(view.channelId, view.messageId)}') >= 2,
-    '模板媒体点击未统一为 APP 内定位')
-  need('S10', !code.panel.includes('onPreview?.(') && !code.panel.includes('onOpenDownloaded('),
-    '卡片内仍接播放器 / 系统打开动作')
+  /* ★ S10（2026-11-24 重定义）：媒体点击 = 看图。
+     旧断言要求模板把 onOpenContent 注入 TgThumb（点图跳走）——正是被推翻的行为。
+     新判据：模板不得再有该劫持；必须有 onMediaActivate 看图出口；相册不得有成员二级展开。 */
+  need('S10', !code.mediaCard.includes('onActivate={() => onOpenContent(view.channelId, view.messageId)}'),
+    '模板仍把缩略图点击劫持为 APP 内定位（应用户 2026-11-24 裁定推翻）')
+  need('S10', code.mediaCard.includes('onMediaActivate'), '模板缺看图出口 onMediaActivate')
+  need('S10', !code.panel.includes('memberOpen'), '相册仍有成员二级展开（用户裁定：图片没有二级）')
+  need('S10', code.panel.includes('onMediaActivate={mediaActivate}'), '频道流未接看图语义')
+  need('S10', code.panel.includes('primaryAction={ingestPrimary}') || code.panel.includes("action=\"ingest\""),
+    '入库未上提到折叠行主位')
+  need('S10', !code.panel.includes('onOpenDownloaded('), '卡片内仍接系统打开动作')
   return errs
 }
 
@@ -227,9 +242,17 @@ const TEETH = [
     key: 'panel',
   },
   {
-    name: 'T8 恢复缩略图点击进播放器',
-    inject: (t) => t.replace('const view = feedItemToCardView(m)',
-      'const view = feedItemToCardView(m)\n  const legacy = onPreview?.(m)'),
+    /* ★ 2026-11-24 重定义：旧 T8（注入播放器）已过时——新规允许视频点开进播放器。
+       新牙验证核心裁定：把模板缩略图点击改回 onOpenContent 劫持，门禁必须判红。 */
+    name: 'T8 把缩略图点击劫持回 onOpenContent',
+    inject: (t) => t.replace('const resolvedTail = tail ?? (',
+      'const legacy = <TgThumb onActivate={() => onOpenContent(view.channelId, view.messageId)} />\n  const resolvedTail = tail ?? ('),
+    key: 'mediaCard',
+  },
+  {
+    name: 'T11 恢复相册成员二级展开',
+    inject: (t) => t.replace('onMediaActivate={mediaActivate}',
+      'onMediaActivate={mediaActivate}\n        memberOpen={new Set()}'),
     key: 'panel',
   },
   {

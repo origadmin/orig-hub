@@ -250,7 +250,13 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set())
   // BUG-1116：可翻页数据源的页码是宿主状态，不允许写死在路径模板里。
   const [page, setPage] = useState(1)
-  // BUG-1142：下钻上下文只影响数据源路径，不改模板本体；没有上下文时逐字节等于旧行为。
+  /**
+   * BUG-1150：列表查询筛选（基础能力）。对**已加载行**本地过滤，不依赖源站搜索端点 ——
+   * 插件只声明 list/detail/playback 三个路径，无 search 契约，假装源站支持搜索是错的。
+   * card/table 布局默认给搜索框；`template.search` 可自定义占位文案与匹配字段。
+   */
+  const [query, setQuery] = useState('')
+  const searchable = (template.layout === 'card' || template.layout === 'table')
   const dataPath = template.dataSource?.path
     ? applyContext(template.dataSource.path, context)
     : template.dataSource?.path
@@ -414,6 +420,18 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     const items = (data as { items?: unknown } | null)?.items
     return Array.isArray(items) ? (items as Record<string, unknown>[]) : []
   }, [data])
+  /** BUG-1150：关键字本地筛选。默认扫标题/标签/简介 + 所有声明列；可经 search.fields 收窄。 */
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase()
+    if (!q) return rows
+    const fields = template.search?.fields?.length
+      ? template.search.fields
+      : [...new Set(['title', 'tagsText', 'desc', ...(template.columns ?? []).map((c) => c.key)])]
+    return rows.filter((row) => fields.some((f) => {
+      const v = row?.[f]
+      return v != null && String(v).toLocaleLowerCase().includes(q)
+    }))
+  }, [rows, query, template.search, template.columns])
   // 插件响应自带分页事实；缺字段时按“本页满页可能还有”保守处理，不多也不少。
   const pageMeta = (data && typeof data === 'object' ? data : {}) as {
     page?: number
@@ -508,6 +526,34 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           {actionResult}
         </div>
       ) : null}
+      {/* BUG-1150：列表查询筛选栏。card/table 通用能力，零逐插件分支；
+          对已加载行本地过滤，源站不需要搜索端点。 */}
+      {searchable && !error ? (
+        <div className="flex shrink-0 items-center gap-2" data-testid="plugin-search-bar">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={template.search?.placeholder ?? t('plugin.searchPlaceholder')}
+            aria-label={t('plugin.searchPlaceholder')}
+            data-testid="plugin-search-input"
+            className="h-8 min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent"
+          />
+          {query.trim() ? (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              data-testid="plugin-search-clear"
+              className="shrink-0 text-[12px] text-accent hover:underline"
+            >
+              {t('common.clear')}
+            </button>
+          ) : null}
+          <span className="shrink-0 text-[11px] text-fg-soft" data-testid="plugin-search-count">
+            {query.trim() ? `${filteredRows.length}/${rows.length}` : `${rows.length}`}
+          </span>
+        </div>
+      ) : null}
       {loading && !data ? (
         <div className="text-xs text-fg-soft" data-testid="plugin-loading">
           加载中…
@@ -515,7 +561,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       ) : null}
       {template.layout === 'table' ? (
         <TableLayout
-          rows={rows}
+          rows={filteredRows}
           columns={template.columns ?? []}
           actions={template.actions ?? []}
           busyKeys={busyKeys}
@@ -524,12 +570,13 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       ) : null}
       {template.layout === 'card' ? (
         <CardLayout
-          rows={rows}
+          rows={filteredRows}
           columns={template.columns ?? []}
           actions={template.actions ?? []}
           busyKeys={busyKeys}
           onAction={runAction}
-          sentinel={infiniteSentinel}
+          /* BUG-1150：筛选态不追加下一页，否则过滤结果被新页覆盖、计数失真。 */
+          sentinel={query.trim() ? null : infiniteSentinel}
         />
       ) : null}
       {template.layout === 'detail' ? (
@@ -639,6 +686,9 @@ function IngestFlowDialog(props: {
   })
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<string | null>(null)
+  /** BUG-1149：异步入库的 taskId —— /tasks 含历史任务，"任一 done 就停"会误判。
+     精确跟踪本次提交的 taskId 才能看到真实进度与终态。 */
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
   const [tasks, setTasks] = useState<IngestTaskRow[]>([])
   const [taskError, setTaskError] = useState<string | null>(null)
 
@@ -670,7 +720,9 @@ function IngestFlowDialog(props: {
     if (!flow.tasksPath || !result) return
     let alive = true
     let timer: number | undefined
-    let rounds = 0
+    // BUG-1149：异步入库可达数分钟，60 轮 × 1s 会把还在跑的任务掐断。
+    // 改用总时长上限 10 分钟（与 plugin.toml timeout_ms 对齐），轮询到终态即停。
+    const deadline = Date.now() + 10 * 60 * 1000
     const interval = Math.max(200, Math.min(5000, flow.pollMs ?? 1000))
     const tick = async () => {
       if (!alive) return
@@ -683,28 +735,35 @@ function IngestFlowDialog(props: {
         const rows = Array.isArray(body?.rows) ? body.rows : []
         setTasks(rows)
         setTaskError(null)
-        if (rows.some((t) => t.status === 'done' || t.status === 'error' || t.status === 'failed')) return
+        /* BUG-1149：只认本次提交的 taskId 的终态；没有 id 时退回"最新一条"，
+           绝不被历史 done 任务骗停（旧逻辑"任一 done 就停"必然第一次就误判）。 */
+        const mine = activeTaskId ? rows.find((t) => t.id === activeTaskId) : rows[0]
+        if (mine && (mine.status === 'done' || mine.status === 'error' || mine.status === 'failed')) return
       } catch (e) {
         if (alive) setTaskError(e instanceof Error ? e.message : String(e))
         return
       }
-      if (++rounds < 60) timer = window.setTimeout(() => void tick(), interval)
+      if (Date.now() < deadline) timer = window.setTimeout(() => void tick(), interval)
     }
     timer = window.setTimeout(() => void tick(), interval)
     return () => { alive = false; if (timer !== undefined) window.clearTimeout(timer) }
-  }, [flow.tasksPath, flow.pollMs, pluginId, row, form, result])
+  }, [flow.tasksPath, flow.pollMs, pluginId, row, form, result, activeTaskId])
 
   const submit = async () => {
     setSubmitting(true)
     setResult(null)
     setTasks([])
     setTaskError(null)
+    setActiveTaskId(null)
     try {
       const body = await pluginRequest<Record<string, unknown> | null>(pluginId, resolvePathRefs(flow.submitPath, row, form), {
         method: 'POST',
         body: JSON.stringify(resolveRefs(flow.submitBody ?? {}, row, form)),
         headers: { 'content-type': 'application/json' },
       })
+      // BUG-1149：异步入库返回 taskId，精确跟踪它而非历史任务。
+      const taskId = body && typeof body.taskId === 'string' ? body.taskId : null
+      setActiveTaskId(taskId)
       const message = body && typeof body.message === 'string' ? body.message : '入库请求已完成'
       setResult(message)
       if (!flow.tasksPath) setTasks([])

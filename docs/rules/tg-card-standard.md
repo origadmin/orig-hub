@@ -84,12 +84,17 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 
 ## 5. 行为标准
 
+> ★ **2026-11-24 用户裁定修订**（`docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md`）：
+> 本表「点缩略图 = APP 内定位」被**推翻**。该行为把"找到数据"的修补措施当成了主语义，
+> 造成点图莫名跳转、入库按钮被藏、相册凭空二级展开。新行为见下方"★ 新"行，旧行保留作历史。
+
 | 交互 | 唯一行为 |
 | --- | --- |
 | 点卡片文本 / chevron | 展开 / 收起详情（三面都有，详情结构同模板） |
-| 点任意缩略图（含相册成员行、链接卡） | **APP 内定位 `onOpenContent`** |
-| 播放 | 卡片内不提供；由媒体库/全局播放器等卡片外入口承担（消除面间差异） |
-| 跳转出口 | 唯一 `onOpenContent`（切频道 + 定位消息） |
+| ~~点任意缩略图 → APP 内定位~~（旧，已推翻） | ★ 新：**点缩略图 = 看图** —— photo 走 Lightbox 放大，video 由宿主注入 `onMediaActivate` 进播放器；不再劫持为跳转 |
+| ★ 入库（核心动作，主位） | 折叠行常驻 `primaryAction` 插槽放「缓存入库 / 整组入库」；已入库留状态痕迹，按钮不消失 |
+| ~~卡片内不提供播放~~（旧，已修订） | ★ 新：视频缩略图点击进播放器（`onMediaActivate`），属"看图"语义；入库面（A）仍零播放 |
+| 跳转出口（降级为修补） | `onOpenContent`（切频道 + 定位消息），仅「在 TG 中查看」文字链用；无专属 `tail` 时模板兜底渲染，不再占主位、不再与媒体点击耦合 |
 
 `onOpenContent` / `onOpen` / `onOpenLink` 在全部宿主为**必填 prop**，从类型层消除
 「APP 内跳不存在」这个状态。`LinkEmbeds` 的 `onOpen`、`TgFilterPanel` 的

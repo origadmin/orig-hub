@@ -43,10 +43,15 @@ export const TG_CARD_SPEC = {
     'external', 'openInBrowser', 'play', 'openWithSystem', 'cancel', 'download',
   ],
 
-  /** 媒体点击统一语义（§5）：APP 内定位，三面同行为 */
-  mediaActivation: 'inApp',
-  /** 跳转唯一出口 */
+  /** ★ 2026-11-24 用户裁定（docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md M1）：
+   *  媒体点击第一语义 = **看图**（photo→Lightbox / video→看放大帧），三面同行为。
+   *  旧值 'inApp'（点图跳去 TG 定位）已推翻 —— 那是"找不到数据"时的修补，不是主语义。
+   *  旧门禁把 'inApp' 写成规格，导致点图莫名跳转、主次倒置，见裁定档 §1。 */
+  mediaActivation: 'viewMedia',
+  /** 跳转唯一出口（降级为修补措施）：仅"在 TG 中查看"文字链用，不与媒体点击耦合 */
   jumpExit: 'onOpenContent',
+  /** ★ 2026-11-24：核心动作 = 入库，常驻折叠行主位；openInApp 降级为异常兜底文字链 */
+  primaryAction: 'ingest',
 
   /** §6 禁用结构（C 面旧实现），门禁按此清单扫描真实代码 */
   forbiddenStructures: [
@@ -54,6 +59,8 @@ export const TG_CARD_SPEC = {
     'whitespace-pre-wrap break-words text-[13px] leading-snug',
     'max-w-[88%]', 'tgCardClass(', 'album-cover-count', 'albumExpandHint',
     'target="_blank"', 'ExternalLink', 'sourceMessageUrl(',
+    /* ★ 2026-11-24：成员二级展开与点图跳转劫持入禁用清单（裁定档 §1/§4） */
+    'memberOpen', 'onActivate={() => onOpenContent',
   ],
 } as const
 

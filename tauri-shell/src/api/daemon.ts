@@ -1013,6 +1013,11 @@ export interface PluginTemplate {
   title?: string
   layout: 'table' | 'detail' | 'form' | 'dashboard' | 'card'
   dataSource?: { path: string; pagination?: boolean }
+  /**
+   * BUG-1150：列表查询筛选声明（对已加载行本地过滤，零源站依赖）。
+   * 不声明时对 card/table 布局默认启用；声明可自定义占位文案与参与匹配的字段。
+   */
+  search?: { placeholder?: string; fields?: string[] }
   columns?: PluginTemplateColumn[]
   actions?: PluginTemplateAction[]
   fields?: PluginTemplateField[]

@@ -177,10 +177,17 @@ async function main() {
   check('两面缩略图同为 72×72',
     ingest?.thumbW === 72 && ingest?.thumbH === 72 && C?.thumbW === 72 && C?.thumbH === 72,
     `A=${ingest?.thumbW}x${ingest?.thumbH} C=${C?.thumbW}x${C?.thumbH}`)
-  check('两面动作集同为 [openInApp]',
-    JSON.stringify(ingest?.actions?.map((a) => a.action)) === '["openInApp"]' &&
-    JSON.stringify(C?.actions?.map((a) => a.action)) === '["openInApp"]',
-    `A=${JSON.stringify(ingest?.actions)} C=${JSON.stringify(C?.actions)}`)
+  /* ★ 2026-11-24 裁定：入库是核心动作，频道流（C 面）折叠行常驻 ingest 主位；
+     入库面（A 面，筛选工作台）仍是"勾选 + 面板批量入库"，行内只 openInApp。
+     旧断言要求两面都只有 [openInApp]，与新主次冲突，故改为分面判据。 */
+  const ingestActions = (ingest?.actions ?? []).map((a) => a.action)
+  const channelActions = (C?.actions ?? []).map((a) => a.action)
+  check('入库面动作集 [openInApp]（勾选在行首、批量入库在面板）',
+    JSON.stringify(ingestActions) === '["openInApp"]',
+    `A=${JSON.stringify(ingest?.actions)}`)
+  check('频道流折叠行含 ingest 核心动作主位（用户裁定 M3）',
+    channelActions.includes('ingest') && channelActions.includes('openInApp'),
+    `C=${JSON.stringify(C?.actions)}`)
 
   fs.writeFileSync(path.join(OUT, 'result_face_identity.json'), JSON.stringify({
     time: new Date().toISOString(), feed, ingest, results,

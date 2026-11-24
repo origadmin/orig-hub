@@ -236,8 +236,10 @@ async function main() {
     navList: window.__extNav.slice(),
   }))
   check('③ 点击缩略图零外部导航', afterClick.nav === before.nav, `before=${before.nav} after=${afterClick.nav}`)
-  check('③ 点击缩略图不开灯箱（统一 APP 内定位）',
-    afterClick.dialogs === before.dialogs, `before=${before.dialogs} after=${afterClick.dialogs}`)
+  /* ★ 2026-11-24 裁定推翻旧断言（旧：点图不许开灯箱，统一跳转）：
+     点图片的第一语义 = 看图，故应开 Lightbox；只有"在 TG 中查看"文字链才跳转。 */
+  check('③ 点击缩略图开灯箱看图（用户裁定 M1）',
+    afterClick.dialogs > before.dialogs, `before=${before.dialogs} after=${afterClick.dialogs}`)
 
   /* ---------- ② 点组行 openInApp 真的触发 APP 内定位（命中面板退出） ---------- */
   await page.evaluate(() => document.querySelector('[data-testid="tg-filter-origin-link"]')?.click())

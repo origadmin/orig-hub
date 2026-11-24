@@ -92,6 +92,11 @@ export function TgCardRow(props: {
   albumN?: number
   status?: ReactNode
   lead?: ReactNode
+  /**
+   * ★ 2026-11-24 裁定 M3：核心动作 = 入库，常驻折叠行主位（不再是二级展开里才找得到）。
+   * 各面按自身入库方式填：频道流/相册 = 缓存入库按钮；入库面 = 不填（勾选 + 面板批量）。
+   */
+  primaryAction?: ReactNode
   tail?: ReactNode
   /** 来源标识（链接卡 = 「链接」芯片）；不改变标题/meta 的展示标准 */
   originLabel?: ReactNode
@@ -110,15 +115,29 @@ export function TgCardRow(props: {
   /** 标签可点（频道流沿用 BUG-099 精筛入口），外观与三面完全相同。 */
   onTag?: (tag: string) => void
   tagTestId?: string
-  /** §5：媒体点击唯一行为 = APP 内定位。必填，从类型层消灭「这一面没有 APP 内跳」。 */
+  /**
+   * ★ 2026-11-24 裁定（M1）：媒体点击 = **看图**。`onActivate` 只交给「视频进播放器」
+   * 这类看内容行为；不再把 onOpenContent 注入 TgThumb（那会劫持成跳转）。
+   * 未注入时 TgThumb 默认 Lightbox 放大 —— 点图片就是看图。
+   */
+  onMediaActivate?: (view: TgCardView) => void
+  /** §5 修补出口：仅「在 TG 中查看」文字链用，必填。不与媒体点击耦合。 */
   onOpenContent: (channelId: number, messageId: number) => void
 }) {
   const { t } = useTranslation()
   const {
-    view, open, onToggle, tone = 'primary', albumN, status, lead, tail,
+    view, open, onToggle, tone = 'primary', albumN, status, lead, primaryAction, tail,
     originLabel, withThumb = true, active = false, testId, dataAttrs, expandTestId,
-    onTag, tagTestId, onOpenContent,
+    onTag, tagTestId, onMediaActivate, onOpenContent,
   } = props
+  /* ★ 2026-11-24：openInApp 降级为兜底 —— 仅调用方未给专属 tail 时才出一个低调文字链；
+     它不再是折叠行主位、更不劫持媒体点击（媒体点击见 onMediaActivate/TgThumb 看图）。 */
+  const resolvedTail = tail ?? (
+    <TgCardOpenInAppButton
+      label={t('media.viewInTg')}
+      onClick={() => onOpenContent(view.channelId, view.messageId)}
+    />
+  )
   return (
     <div
       {...dataAttrs}
@@ -149,14 +168,15 @@ export function TgCardRow(props: {
           )}
         </button>
         {withThumb ? (
-          /* §3 尺寸一律 72×72；§5 点击一律 APP 内定位（不再一面灯箱、一面播放器）。 */
+          /* ★ 2026-11-24 裁定 M1：点缩略图 = 看图（默认 Lightbox），不再劫持成跳转。
+             视频由调用方注入 onMediaActivate 进播放器；未注入则同样看图。 */
           <TgThumb
             channelId={view.channelId}
             messageId={view.messageId}
             type={view.type ?? ''}
             size={TG_CARD_SPEC.thumb.row}
             alt={view.title}
-            onActivate={() => onOpenContent(view.channelId, view.messageId)}
+            {...(onMediaActivate ? { onActivate: () => onMediaActivate(view) } : {})}
           />
         ) : null}
         <button
@@ -176,7 +196,8 @@ export function TgCardRow(props: {
           <TgTagChips tags={tagsOf(view)} onTag={onTag} testId={tagTestId} />
           <TgMetaLine fields={cardMetaFields(view, { t, status, albumN })} />
         </button>
-        {tail}
+        {primaryAction}
+        {resolvedTail}
       </div>
     </div>
   )
@@ -193,7 +214,9 @@ export function TgCardDetail(props: {
   /** 面专属动作（入库面 = 缓存入库；链接卡 = 单条/整组入库） */
   actions?: ReactNode
   belowCaption?: ReactNode
-  /** §5 跳转唯一出口：APP 内定位到该消息。必填（两面都必须有）。模板内不存在网页外跳。 */
+  /** ★ 2026-11-24 M1：媒体点击 = 看图，视频调用方可注入此项进播放器。 */
+  onMediaActivate?: (view: TgCardView) => void
+  /** §5 修补出口（降级）：APP 内定位到该消息。必填。模板内不存在网页外跳。 */
   onOpenContent: (channelId: number, messageId: number) => void
   openLabel?: string
   openTestId?: string
@@ -205,7 +228,7 @@ export function TgCardDetail(props: {
   const { t } = useTranslation()
   const {
     view, tone = 'nested', caption, status, progress, actions, belowCaption,
-    onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg', testId, dataAttrs, children,
+    onMediaActivate, onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg', testId, dataAttrs, children,
   } = props
   return (
     <div className={cn('mx-2 mb-2', tgCardShell({ tone }))} data-testid={testId} {...dataAttrs} data-card-shell="detail">
@@ -215,14 +238,14 @@ export function TgCardDetail(props: {
         </p>
       ) : null}
       <div className="flex gap-2.5">
-        {/* §3 详情固定 160×160；§5 点击与折叠行同一行为。 */}
+        {/* ★ 2026-11-24 M1：详情缩略图点击同样 = 看图，不再跳走。 */}
         <TgThumb
           channelId={view.channelId}
           messageId={view.messageId}
           type={view.type ?? ''}
           size={TG_CARD_SPEC.thumb.detail}
           alt={view.title}
-          onActivate={() => onOpenContent(view.channelId, view.messageId)}
+          {...(onMediaActivate ? { onActivate: () => onMediaActivate(view) } : {})}
         />
         <div className="min-w-0 flex-1">
           {view.fileName?.trim() ? (

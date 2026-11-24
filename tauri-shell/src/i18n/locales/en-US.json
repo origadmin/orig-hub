@@ -1868,6 +1868,8 @@
   "common.serviceError": "Service error ({status}), please retry later",
   "plugin.error.needsConfig": "This plugin needs required configuration before it can load. Fill it in and retry.",
   "plugin.error.openConfig": "Configure",
+  "plugin.searchPlaceholder": "Search title, tags, description…",
+  "common.clear": "Clear",
   "common.close": "Close",
   "transcode.clearFinished": "Clear finished",
   "transcode.retry": "Retry",
