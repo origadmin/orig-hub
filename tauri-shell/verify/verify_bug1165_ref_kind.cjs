@@ -58,9 +58,9 @@ function staticGate() {
   ok('A4 planReingestByKind 以落库 kind 为判据（byKind 优先于 m.type）',
     /byKind\?\.\[m\.ref\] \?\? m\.type/.test(panel)
     && /switch \(kind\)/.test(panel))
-  ok('A5 confirmReingest 传落库 kinds 进分流',
+  ok('A5 executeReingest 传落库 kinds 进分流',
     /findMediaItemsByRefs\('tg', ordered\.map/.test(panel)
-    && /planReingestByKind\(ordered, byRef, found\.kinds\)/.test(panel))
+    && /planReingestByKind\(ordered, found\.ids, found\.kinds\)/.test(panel))
   ok('A6 openMove 对两表查不到 kind 的 id 回查落库（不再默认放行）',
     /const unknownIds = itemIds\.filter/.test(detail)
     && /getMediaItem\(id\)/.test(detail)

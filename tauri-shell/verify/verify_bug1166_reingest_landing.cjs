@@ -46,19 +46,20 @@ function staticGate() {
 
   ok('A1 重归落位抽成唯一纯函数 planReingestLanding',
     /export function planReingestLanding/.test(panel))
-  ok('A2 confirmReingest 用 planReingestLanding，不再写死季1/episodeCount+1',
-    /planReingestLanding\(\s*plan\.videos\.length,\s*target\.episodeCount/.test(panel)
-    && /landing\.episodes\[i\],\s*landing\.season/.test(panel)
-    && !/moveItemToSlot\(plan\.videos\[i\]\.id, targetSeriesId, startNo \+ i, 1\)/.test(panel))
-  ok('A3 重归确认弹窗有目标季/起始集输入（data-testid）',
-    /data-testid="tg-filter-reingest-season"/.test(panel)
-    && /data-testid="tg-filter-reingest-start"/.test(panel))
-  ok('A4 两个输入绑定 state 且参与落位（非装饰）',
-    /setReingestSeason\(/.test(panel) && /setReingestStartNo\(/.test(panel)
-    && /reingestSeason, reingestStartNo/.test(panel))
-  ok('A5 缺省季=1 / 起始集空（向后兼容追加语义）',
-    /useState\(1\)[\s\S]{0,80}reingestSeason/.test(panel)
-    || /const \[reingestSeason, setReingestSeason\] = useState\(1\)/.test(panel))
+  ok('A2 落位仍经 planReingestLanding，且读本轮 choice（不再写死季1/episodeCount+1）',
+    /planReingestLanding\(\s*videos\.length,\s*targetEpisodeCount,\s*season,\s*startInput\s*\)/.test(panel)
+    && /planReingestLandingFromChoice\(\s*plan\.videos,\s*target\.episodeCount \?\? 0,\s*choice,\s*\)/.test(panel)
+    && /landing\.episodes\[i\],\s*landing\.season/.test(panel))
+  ok('A3 BUG-1168 后只走唯一目标弹窗（无第二套季/集输入）',
+    !/data-testid="tg-filter-reingest-(season|start|dialog)"/.test(panel)
+    && /groups, 'reingest',/.test(panel))
+  ok('A4 landingRows / numbering 来自本轮 choice 且参与落位（非装饰）',
+    /choice\.landingRows \?\? \[\]/.test(panel)
+    && /choice\.numbering\?\.season/.test(panel)
+    && /choice\.numbering\?\.startNo/.test(panel))
+  ok('A5 缺省仍追加（planReingestLanding 空起点回落）',
+    /const startInput =[\s\S]{0,240}?: ''/.test(panel)
+    && /useState\(1\)[\s\S]{0,240}?reingestSeason|season: number/.test(panel))
   ok('A6 i18n 补齐季/起始集文案',
     /"tg.filterReingestSeason"/.test(zh) && /"tg.filterReingestStartNo"/.test(zh))
   ok('A7 后端 move-to-slot 请求体支持 targetSeason',
@@ -133,63 +134,19 @@ async function cdpGate() {
     }
     ok('B 全矩阵覆盖（≥11 case）', results.rows.length >= 11, `rows=${results.rows.length}`)
 
-    // B-UI：真机打开唯一重归弹窗，验证季/起始集控件真实可见、可填、带默认值。
-    // 先切走再切回 TG 域，让 TgPanel 用 stub 重新拉规则列表并挂载 TgFilterPanel。
+    // B-UI：BUG-1168 起季/起始集在**唯一**目标弹窗里填，dev hook 不再提供 open。
+    // 真机 wire（一次选剧+季2+起点4 ⇒ S2E4/E5/E6）由 verify_bug1168_reingest_once.cjs 覆盖。
     await p.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
     await new Promise((r) => setTimeout(r, 600))
     await p.evaluate(() => document.querySelector('[data-testid="nav-tg"]')?.click())
-    await new Promise((r) => setTimeout(r, 2200))
-    // 打开筛选规则，让 units 非空。
+    await new Promise((r) => setTimeout(r, 1800))
     await p.evaluate(() => { document.querySelector('[data-testid="tg-filter-row"] button')?.click() })
-    await new Promise((r) => setTimeout(r, 2000))
-    const hook = await p.evaluate(() => Boolean(window.__debugReingest && window.__debugReingest.units))
-    if (!hook) { skipped('B-UI 真机弹窗', 'dev hook 不可用（TG 面板未挂载）'); return }
-    const opened = await p.evaluate(() => {
+    await new Promise((r) => setTimeout(r, 1600))
+    const hookShape = await p.evaluate(() => {
       const h = window.__debugReingest
-      const us = h.units()
-      if (us.length === 0) return { ok: false, us }
-      // 传季2 / 起始集4，验证 dev hook 注入的默认值真进输入框。
-      h.open(us[0].key, 900, '第二季目标', 2, 4)
-      return { ok: true, us }
+      return Boolean(h && typeof h.open !== 'function' && Array.isArray(h.units()))
     })
-    ok('B-UI1 用真实单元 key 打开重归弹窗', opened.ok, JSON.stringify(opened.us).slice(0, 120))
-    if (opened.ok) {
-      await p.waitForFunction(
-        () => Boolean(document.querySelector('[data-testid="tg-filter-reingest-panel-body"]')),
-        { timeout: 15000, intervalMs: 200 },
-      )
-      const ui = await p.evaluate(() => {
-        const season = document.querySelector('[data-testid="tg-filter-reingest-season"]')
-        const start = document.querySelector('[data-testid="tg-filter-reingest-start"]')
-        const panel = document.querySelector('[data-testid="tg-filter-reingest-panel-body"]')
-        const vis = (el) => el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0
-        return {
-          seasonVisible: vis(season), startVisible: vis(start),
-          seasonVal: season && season.value, startVal: start && start.value,
-          hintText: (panel && panel.textContent || '').slice(0, 220),
-        }
-      })
-      ok('B-UI2 目标季/起始集输入真实可见', ui.seasonVisible && ui.startVisible, JSON.stringify(ui))
-      ok('B-UI3 默认值注入正确（季=2 / 起始集=4，一眼见真）',
-        String(ui.seasonVal) === '2' && String(ui.startVal) === '4', `season=${ui.seasonVal} start=${ui.startVal}`)
-      // 真机改值：起始集改成 7，验证 state 跟随（用户能自由指定几对应几）。
-      await p.evaluate(() => {
-        const start = document.querySelector('[data-testid="tg-filter-reingest-start"]')
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-        setter.call(start, '7')
-        start.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-      const changed = await p.evaluate(() =>
-        document.querySelector('[data-testid="tg-filter-reingest-start"]').value)
-      ok('B-UI4 用户可自由改起始集（几对应几）', String(changed) === '7', `start=${changed}`)
-      // 截图落盘（真实渲染证据）
-      try {
-        const SHOTS = path.join(ROOT, 'verify_shots', 'bug1166-reingest')
-        fs.mkdirSync(SHOTS, { recursive: true })
-        await p.screenshot(path.join(SHOTS, 'reingest-season-start.png'))
-        ok('B-UI5 重归弹窗截图落盘', true, SHOTS)
-      } catch (e) { ok('B-UI5 截图落盘', false, String(e)) }
-    }
+    ok('B-UI 重归无 dev hook open（一次选择由 1168 wire 覆盖）', hookShape)
   } catch (e) {
     ok('B 真机可达', false, String(e))
   } finally { if (b) await b.close() }
@@ -220,16 +177,16 @@ function teeth() {
   const brokenSeason = panel.replace('landing.episodes[i], landing.season', 'landing.episodes[i], 1')
   ok('T1 反向突变「季号写回1」被 A2 判红',
     brokenSeason !== panel && !/landing\.episodes\[i\],\s*landing\.season/.test(brokenSeason))
-  // T2 忽略起始集：把 planReingestLanding 调用换成旧 episodeCount+1 应判红
+  // T2 丢弃本轮 choice：把 helper 调用换成旧「季1/episodeCount+1」追加应判红
   const brokenStart = panel.replace(
-    /planReingestLanding\(\s*plan\.videos\.length,\s*target\.episodeCount \?\? 0,\s*reingestSeason,\s*reingestStartNo,\s*\)/,
-    '(target.episodeCount ?? 0) + 1')
-  ok('T2 反向突变「忽略用户起始集」被 A2 判红',
-    brokenStart !== panel && !/planReingestLanding\(\s*plan\.videos\.length/.test(brokenStart))
-  // T3 删弹窗输入应判红
-  const brokenUI = panel.replace(/data-testid="tg-filter-reingest-start"/g, '')
-  ok('T3 反向突变「删起始集输入」被 A3 判红',
-    brokenUI !== panel && !/data-testid="tg-filter-reingest-start"/.test(brokenUI))
+    /planReingestLandingFromChoice\(\s*plan\.videos,\s*target\.episodeCount \?\? 0,\s*choice,\s*\)/,
+    'planReingestLanding(plan.videos.length, target.episodeCount ?? 0, 1, \'\')')
+  ok('T2 反向突变「丢弃 choice 写死追加」被 A2 判红',
+    brokenStart !== panel && !/planReingestLandingFromChoice\(\s*plan\.videos/.test(brokenStart))
+  // T3 去掉 reingest intent ⇒ 唯一目标弹窗退回缓存入库语义，A3 判红
+  const brokenUI = panel.replace("groups, 'reingest',", 'groups,')
+  ok('T3 反向突变「去掉 reingest intent」被 A3 判红',
+    brokenUI !== panel && !/groups, 'reingest',/.test(brokenUI))
   // T4 纯函数本身写死季1的错法必须能被 case B3 检出（若 season 恒 1）
   ok('T4 纯函数季号分支存在（非恒1）',
     /Math\.max\(1, Math\.floor\(Number\(seasonInput\) \|\| 1\)\)/.test(panel))

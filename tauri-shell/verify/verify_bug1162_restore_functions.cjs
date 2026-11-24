@@ -30,6 +30,7 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8')
 
 const FILES = {
   panel: 'src/components/TgFilterPanel.tsx',
+  tgPanel: 'src/components/TgPanel.tsx',
   zh: 'src/i18n/locales/zh-CN.json',
   mediaRs: '../download-engine/crates/orig-media/src/media.rs',
   routesRs: '../download-engine/crates/orig-media/src/routes.rs',
@@ -39,6 +40,7 @@ const FILES = {
 
 function staticGate() {
   const panel = read(FILES.panel)
+  const tgPanel = read(FILES.tgPanel)
   const zh = read(FILES.zh)
   const media = read(FILES.mediaRs)
   const routes = read(FILES.routesRs)
@@ -58,16 +60,16 @@ function staticGate() {
     !/请先用「入库选中」把它加入一部剧集后再重归/.test(zh) &&
     /重归失败：该条目不在资料库中/.test(zh))
 
-  // ② 弹窗面板边界
-  const reingestDlg = panel.slice(panel.indexOf('{reingestKey && reingestSeries ? ('), panel.indexOf('{reingestKey && reingestSeries ? (') + 2200)
-  ok('A5 确认弹窗 children 自己带面板背景/边框/圆角/内边距',
-    /data-testid="tg-filter-reingest-panel-body"/.test(reingestDlg) &&
-    /bg-surface/.test(reingestDlg) && /border border-border-subtle/.test(reingestDlg) &&
-    /rounded-lg/.test(reingestDlg) && /p-4/.test(reingestDlg) && /shadow-lg/.test(reingestDlg))
+  // ② 弹窗面板边界（BUG-1168 后重归复用唯一目标弹窗，面板在 TgPanel）
+  const targetDlg = tgPanel.slice(tgPanel.indexOf('data-testid="tg-filter-cache-dialog"') - 900,
+    tgPanel.indexOf('data-testid="tg-filter-cache-dialog"') + 900)
+  ok('A5 唯一目标弹窗面板自带背景/边框/圆角/内边距',
+    /bg-surface/.test(targetDlg) && /border border-border-subtle/.test(targetDlg) &&
+    /rounded-lg/.test(targetDlg) && /p-4/.test(targetDlg) && /shadow-lg/.test(targetDlg))
   ok('A6 弹窗有 overlay/panel testid（真机可定位）',
-    /testId="tg-filter-reingest-dialog"/.test(reingestDlg) &&
-    /panelTestId="tg-filter-reingest-panel"/.test(reingestDlg))
-  ok('A7 新入口已登记台账', /tg-filter-reingest-panel-body/.test(ui))
+    /data-testid="tg-filter-cache-dialog"/.test(targetDlg) &&
+    !/data-testid="tg-filter-reingest-dialog"/.test(panel))
+  ok('A7 新入口已登记台账', /tg-filter-cache-dialog/.test(ui))
 
   // ③ 第二季入库短路
   ok('A8 store 新增「是否已落目标季」判据方法',
@@ -127,12 +129,23 @@ async function cdpGate() {
             { channelId: -100123, messageId: 101, groupId: 'grp1', downloaded: true, type: 'photo', caption: '' },
           ] })
         }
-        if (url.includes('/api/media/items/by-refs')) return json({ ids: { '-100123:100': 501, '-100123:101': 502 } })
-        if (/\/api\/media\/series\/\d+/.test(url) && method === 'GET') return json({ id: 900, episodeCount: 3, title: '第二季目标', episodes: [{ id: 1, episodeNo: 4, season: 1, images: [] }] })
+        if (url.includes('/api/media/items/by-refs')) return json({
+          ids: { '-100123:100': 501, '-100123:101': 502 },
+          kinds: { '-100123:100': 'video', '-100123:101': 'photo' },
+        })
+        if ((url.endsWith('/api/media/series') || url.includes('/api/media/series?')) && method === 'GET') {
+          return json({ items: [{ id: 900, title: '第二季目标', episodeCount: 3, filingKey: 'tg:-100123:grp1' }] })
+        }
+        if (/\/api\/media\/series\/\d+(\?|$)/.test(url) && method === 'GET') return json({ id: 900, episodeCount: 3, title: '第二季目标', episodes: [{ id: 1, episodeNo: 4, season: 1, images: [] }] })
         if (url.includes('/api/media/series') && method === 'POST') return json({ id: 900 })
         if (/\/api\/media\/item\/\d+\/move-to-slot/.test(url)) return json({ targetEpisodeId: 1, becameSecondary: false, removedSourceEpisodes: 0 })
+        if (/\/api\/media\/episodes\/\d+\/images/.test(url)) return json({ ok: true, attached: 1 })
         return native(input, init)
       }
+    })
+    await p.evaluate(async () => {
+      const cache = await import('/src/lib/fetchCache.ts')
+      cache.invalidateCache()
     })
     // 切走再切回 TG 域，让规则列表用 stub 数据重新拉（照 BUG-1109 流程）。
     await p.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
@@ -146,24 +159,41 @@ async function cdpGate() {
     })
     ok('C0 找到验收规则入口', rule > 0, 'rows=' + rule)
     await new Promise(r => setTimeout(r, 2000))
-    const hook = await p.evaluate(() => typeof window.__debugReingest === 'object' && typeof window.__debugReingest.open === 'function')
-    ok('C1 __debugReingest 验收钩子可用（DEV 构建）', hook)
+    const hook = await p.evaluate(() => {
+      const h = window.__debugReingest
+      return Boolean(h && Array.isArray(h.units()) && typeof h.open !== 'function')
+    })
+    ok('C1 只读探针可用且无 open 绕行（DEV 构建）', hook)
     if (!hook) return
     const opened = await p.evaluate(() => {
-      const h = window.__debugReingest
-      const us = h.units()
-      if (us.length === 0) return { ok: false, us }
-      h.open(us[0].key, 900, '第二季目标')
+      const us = window.__debugReingest.units()
+      const btn = document.querySelector('[data-testid="tg-filter-reingest"]')
+      if (!us.length || !btn) return { ok: false, us }
+      btn.click()
       return { ok: true, us }
     })
-    ok('C1b 用真实单元 key 打开弹窗', opened.ok, JSON.stringify(opened.us))
+    ok('C1b 真实行尾按钮打开唯一目标弹窗', opened.ok, JSON.stringify(opened.us))
     await p.waitForFunction(
-      () => Boolean(document.querySelector('[data-testid="tg-filter-reingest-panel-body"]')),
+      () => Boolean(document.querySelector('[data-testid="tg-filter-cache-dialog"]')),
       { timeout: 15000, intervalMs: 200 },
     )
+    // 真实用户路径：改标题露出目标剧 → 选剧 900（BUG-1168 后一次选完）
+    await p.evaluate(() => {
+      const el = document.querySelector('[data-testid="tg-filter-cache-name"]')
+      if (!el) return
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(el, '第二季目标')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await p.waitForFunction(
+      () => Boolean(document.querySelector('[data-testid="tg-filter-cache-series"][data-series-id="900"]')),
+      { timeout: 15000, intervalMs: 200 },
+    )
+    await p.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-series"][data-series-id="900"]')?.click())
+    await new Promise(r => setTimeout(r, 250))
     // 真机几何 + 颜色：面板必须不透明、有边框、可见。
     const geom = await p.evaluate(() => {
-      const el = document.querySelector('[data-testid="tg-filter-reingest-panel-body"]')
+      const el = document.querySelector('[data-testid="tg-filter-cache-dialog"]')
       const cs = getComputedStyle(el)
       const r = el.getBoundingClientRect()
       return {
@@ -185,7 +215,7 @@ async function cdpGate() {
     await p.screenshot(path.join(SHOTS, 'bug1162-reingest-dialog.png'), { fullPage: false })
 
     // 点确认：重归必须真正发出 move-to-slot，且请求体不含标题字段（标题不回退）。
-    await p.evaluate(() => document.querySelector('[data-testid="tg-filter-reingest-confirm"]')?.click())
+    await p.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-submit"]')?.click())
     await new Promise(r => setTimeout(r, 1600))
     const calls = await p.evaluate(() => window.__calls.filter(c => /move-to-slot|series|\/images/.test(c.url) && c.method !== 'GET'))
     /* BUG-1164/1165 后：分集槽只收 video，photo 走集级挂图（/images）。
@@ -235,6 +265,7 @@ async function cdpGate() {
 
 function teeth() {
   const panel = read(FILES.panel)
+  const tgPanel = read(FILES.tgPanel)
   const media = read(FILES.mediaRs)
   const routes = read(FILES.routesRs)
   const zh = read(FILES.zh)
@@ -248,11 +279,14 @@ function teeth() {
     rejectRe.test(brokenMove) && !rejectRe.test(media),
     `broken=${rejectRe.test(brokenMove)} current=${rejectRe.test(media)}`)
   // T2：删面板样式 → A5 必红
-  const brokenDlg = panel.replace(
-    'className="flex w-full max-w-md flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"',
+  const brokenDlg = tgPanel.replace(
+    'className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"',
     'className="flex flex-col gap-3"')
+  const brokenTarget = brokenDlg.slice(brokenDlg.indexOf('data-testid="tg-filter-cache-dialog"') - 900,
+    brokenDlg.indexOf('data-testid="tg-filter-cache-dialog"') + 900)
   ok('T2 删面板背景判红',
-    !/data-testid="tg-filter-reingest-panel-body"[\s\S]{0,80}bg-surface/.test(brokenDlg))
+    !/bg-surface/.test(brokenTarget) && /bg-surface/.test(tgPanel.slice(tgPanel.indexOf('data-testid="tg-filter-cache-dialog"') - 900,
+      tgPanel.indexOf('data-testid="tg-filter-cache-dialog"') + 900)))
   // T3：恢复已入库早退（无守卫）→ A9 必红
   const brokenEarly = routes.replace('if bytes_all && already_filed {', 'if bytes_all {')
   ok('T3 删落位守卫判红', !/if bytes_all && already_filed/.test(brokenEarly))

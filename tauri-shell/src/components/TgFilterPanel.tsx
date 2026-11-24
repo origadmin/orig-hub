@@ -36,8 +36,6 @@ import {
   attachEpisodeImages,
   type ContentType,
 } from '../api/media'
-import { DialogShell } from './ui/dialog'
-import { Input } from './ui/input'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
@@ -84,6 +82,8 @@ interface Props {
     count: number,
     /** BUG-965：批量组描述（双层排序用）；纯 API 调用方不传 ⇒ 维持原序。 */
     groups?: IngestGroupDesc[],
+    /** BUG-1168：重归复用同一个目标弹窗，但文案/无关选项必须按动作切换。 */
+    intent?: 'ingest' | 'reingest',
   ) => Promise<{
     seriesId?: number
     title: string
@@ -174,12 +174,12 @@ export function planReingestByKind(
   byRef: Record<string, number>,
   byKind?: Record<string, string>,
 ): {
-  videos: { id: number; ref: string }[]
+  videos: { id: number; ref: string; messageId: number }[]
   photos: number[]
   rejected: { ref: string; type: string }[]
   unknown: string[]
 } {
-  const videos: { id: number; ref: string }[] = []
+  const videos: { id: number; ref: string; messageId: number }[] = []
   const photos: number[] = []
   const rejected: { ref: string; type: string }[] = []
   const unknown: string[] = []
@@ -190,7 +190,7 @@ export function planReingestByKind(
     const kind = byKind?.[m.ref] ?? m.type
     switch (kind) {
       case 'video':
-        videos.push({ id, ref: m.ref })
+        videos.push({ id, ref: m.ref, messageId: m.messageId })
         break
       case 'photo':
         photos.push(id)
@@ -226,6 +226,44 @@ export function planReingestLanding(
   const start = explicit ?? (Math.max(0, targetEpisodeCount) + 1)
   const episodes = Array.from({ length: Math.max(0, videoCount) }, (_, i) => start + i)
   return { season, episodes, mode }
+}
+
+/**
+ * BUG-1168：重归落位必须接着**第一次选择**走，不能再弹第二套季/集输入。
+ *
+ * 目标剧集弹窗（与批量入库同一个 `FilterCacheDialog`）已经产出了唯一落位真源：
+ *  - `landingRows`：逐行 EP（用户手改 / 按标题集号都落在这里），按 messageId 对齐；
+ *  - `numbering.season/startNo`：用户在本轮选的季与起始集（custom/fromStart/byTitle）。
+ * 旧实现两个都不读，把用户选择丢掉再问一次 —— 这就是「选完再选一次」的根因。
+ */
+export function planReingestLandingFromChoice(
+  videos: { messageId: number }[],
+  targetEpisodeCount: number,
+  choice: {
+    numbering?: { mode: 'append' | 'byTitle' | 'fromStart' | 'custom'; startNo?: number; season: number }
+    landingRows?: LandingRow[]
+    explicitNumbering?: boolean
+  },
+): { season: number; episodes: number[]; source: 'landingRows' | 'numbering' | 'append' } {
+  const rows = new Map<number, number>()
+  for (const row of choice.landingRows ?? []) {
+    if (row.kind === 'video' && Number.isFinite(row.episodeNo) && row.episodeNo > 0) {
+      rows.set(row.messageId, Math.floor(row.episodeNo))
+    }
+  }
+  const season = Math.max(1, Math.floor(choice.numbering?.season ?? 1))
+  const mode = choice.numbering?.mode
+  const startInput =
+    mode === 'custom' ? (choice.numbering?.startNo ?? '')
+      : mode === 'fromStart' || mode === 'byTitle' ? 1
+        : ''
+  const fallback = planReingestLanding(videos.length, targetEpisodeCount, season, startInput)
+  const allRows = videos.length > 0 && videos.every((v) => rows.has(v.messageId))
+  return {
+    season,
+    episodes: allRows ? videos.map((v) => rows.get(v.messageId)!) : fallback.episodes,
+    source: allRows ? 'landingRows' : fallback.mode === 'explicit' ? 'numbering' : 'append',
+  }
 }
 
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
@@ -317,20 +355,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    *  翻页/新命中并入也不得勾回——重复提交只靠后端幂等兜底 = 让错误状态可表达。 */
   const [submitted, setSubmitted] = useState<Set<string>>(new Set())
   /**
-   * BUG-1109：已入库条目的「修正归属」目标单元键（null = 弹窗关闭）。
-   * 语义（用户 2026-11-20 定稿）：已入库行才可点；触发 → 选**新剧集** → 把该单元
-   * 全部消息（视频 / 图片 / 内容三类同源）**重归**到新剧集的媒体库。
-   * 重归走 `moveItemToSlot`（只改归属 / 槽位，不碰标题 ⇒ 标题禁止回退）。
+   * BUG-1109/1168：已入库条目的「修正归属」= 全应用唯一重归。
+   * 一次点击只走一次目标选择：目标剧集弹窗（含季/集/逐行落位）提交后直接执行
+   * `moveItemToSlot`，不再弹第二套季/集输入框。这里只记在途单元，用于按钮防重入。
    */
-  const [reingestKey, setReingestKey] = useState<string | null>(null)
-  /** 弹窗选定的目标剧集（BUG-1109：修正的对象是剧集归属，不是内容类型）。 */
-  const [reingestSeries, setReingestSeries] = useState<{ seriesId?: number; title: string } | null>(null)
-  /* BUG-1166：重归落位目标 —— 用户必须能指定「几对应几」，不再只能追加到末尾。
-   * 季号缺省 1；起始集号缺省空串 = 沿用旧的「目标剧 episodeCount + 1」追加语义
-   * （向后兼容）。一旦填入 N，本单元第 i 条 video 精确落 (season, N + i)。 */
-  const [reingestSeason, setReingestSeason] = useState(1)
-  const [reingestStartNo, setReingestStartNo] = useState('')
-  const [reingesting, setReingesting] = useState(false)
+  const [reingestingKey, setReingestingKey] = useState<string | null>(null)
+  const reingestBusyRef = useRef(false)
   /**
    * BUG-1109 复报：入口真源必须是「媒体库已登记」，不能是 `downloaded`。
    * 后者只证明 TG 字节在盘，相册里大量已下载但未登记的消息会误挂「修正归属」，
@@ -377,19 +407,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   )
 
   /**
-   * BUG-1109：dev-only 验收钩子 —— CDP 直接打开「修正归属」确认弹窗并注入目标剧集，
-   * 免去真栈里命中一行已入库单元、再走宿主选剧集弹窗的多层不确定时序。
+   * BUG-1168：dev-only 只读探针 —— CDP 需要知道当前页有哪些已入库单元，
+   * 但真实重归必须走行尾按钮 → 目标剧集弹窗一次选完，禁止 dev hook 绕过。
    * 与 `__debugIngest` 同约定：`import.meta.env.DEV=false` 时整段 tree-shake。
    */
   useEffect(() => {
     if (!import.meta.env.DEV) return
     ;(window as unknown as Record<string, unknown>).__debugReingest = {
-      open: (key: string, seriesId: number | undefined, title: string, season?: number, startNo?: number) => {
-        setReingestKey(key)
-        setReingestSeries({ seriesId, title })
-        setReingestSeason(season ?? 1)
-        setReingestStartNo(startNo == null ? '' : String(startNo))
-      },
       units: () => units.map((u) => ({ key: u.key, members: u.members.length })),
       ingested: () => ingestedByRef,
     }
@@ -770,34 +794,34 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [units, selected, onIngested, t])
 
   /**
-   * BUG-1109 复报：修正只认「媒体库已登记条目」。
+   * BUG-1168：重归只做一次选择。目标剧集弹窗提交后直接带着 `choice` 进这里，
+   * 不再写第二套 reingestSeason/StartNo state，也不再渲染第二弹窗。
    *
-   * 顺序是硬约束：先按 ref 证明视频 / 图片 / 内容全部已入库，再碰目标剧集。
-   * 旧实现先建剧集再查 item，查不到就留下一个空剧集并报错 —— 用户看到的是
-   * 「修了不存在的对象、没头没尾」。现在任何一条未登记都直接拒绝，零写入。
-   *
-   * 真重归仍走 `moveItemToSlot`：只改归属 / 槽位，不写 `media_item.title`，
-   * 因此标题不会回退；组内顺序按 TG 发布序而非 itemId 数值序。
+   * 仍先证明「整组都在媒体库」再碰目标剧；kind 分流和串行落位保持不变。
    */
-  const confirmReingest = useCallback(async () => {
-    if (!reingestKey || !reingestSeries) return
-    const u = units.find((x) => x.key === reingestKey)
-    if (!u) {
-      setReingestKey(null)
-      return
-    }
-    setReingesting(true)
+  const executeReingest = useCallback(async (
+    key: string,
+    choice: {
+      seriesId?: number
+      title: string
+      numbering?: { mode: 'append' | 'byTitle' | 'fromStart' | 'custom'; startNo?: number; season: number }
+      landingRows?: LandingRow[]
+      explicitNumbering?: boolean
+    },
+  ) => {
+    if (reingestBusyRef.current) return
+    const u = units.find((x) => x.key === key)
+    if (!u) return
+    reingestBusyRef.current = true
+    setReingestingKey(key)
     setNotice(null)
     try {
       const ordered = unitRefs(u)
       /* BUG-1165：一次拿 ids + 落库 kind。判据必须用 media_item.kind，
        * 不用 TG 消息 type（消息标 video 而落库 photo 时会误送 video-only 槽位）。 */
       const found = await findMediaItemsByRefs('tg', ordered.map((x) => x.ref))
-      const byRef = found.ids
-      /* BUG-1164：按 kind 分流——分集槽只收 video，photo 走集级挂图。
-       * 这与后端 422 兜底是一体两面：前端不把注定失败的请求发出去，
-       * 后端对绕过前端的调用仍给可操作 4xx（不再 500 裸串）。 */
-      const plan = planReingestByKind(ordered, byRef, found.kinds)
+      /* BUG-1164：按 kind 分流——分集槽只收 video，photo 走集级挂图。 */
+      const plan = planReingestByKind(ordered, found.ids, found.kinds)
       if (plan.unknown.length > 0) {
         throw new Error(t('tg.filterReingestPartialMissing', { n: plan.unknown.length }))
       }
@@ -809,16 +833,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       if (plan.videos.length === 0 && plan.photos.length === 0) return
 
       // 目标剧集：选了已有就用它，否则用弹窗给出的真标题新建（标题禁止回退）。
-      let targetSeriesId = reingestSeries.seriesId
+      let targetSeriesId = choice.seriesId
       if (!targetSeriesId) {
-        const made = await createSeries({ title: reingestSeries.title })
+        const made = await createSeries({ title: choice.title })
         targetSeriesId = made.id
       }
       const target = await getSeries(targetSeriesId)
-      /* BUG-1166：几对应几 —— 落位判据唯一真源 planReingestLanding：
-       * 用户指定起始集就精确落 (季, N+i)；否则沿用「目标剧末尾追加」（兼容 BUG-1109）。 */
-      const landing = planReingestLanding(
-        plan.videos.length, target.episodeCount ?? 0, reingestSeason, reingestStartNo,
+      /* BUG-1166/1168：几对应几 —— 落位真源是**本轮目标弹窗**的 landingRows / numbering。
+       * 选季 2 起点 4/5/6 就直接落 S2E4/E5/E6；不再弹第二套输入框。 */
+      const landing = planReingestLandingFromChoice(
+        plan.videos, target.episodeCount ?? 0, choice,
       )
 
       // 串行重归：同段落同一集时先到者为主源，顺序必须确定。
@@ -835,17 +859,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         if (photoHostEpisode === null) {
           throw new Error(t('tg.filterReingestPhotoNoHost'))
         }
-        // replace-all 语义：先读该集已有挂图，追加本次图片（不覆盖既有挂图）。
         const host = target.episodes.find((e) => e.id === photoHostEpisode)
         const existingImages = (host?.images ?? []).map((im) => im.itemId)
         await attachEpisodeImages(photoHostEpisode, [...existingImages, ...plan.photos])
       }
       setNotice(t('tg.filterReingestDone', {
         n: plan.videos.length + plan.photos.length,
-        title: reingestSeries.title,
+        title: choice.title,
       }))
-      setReingestKey(null)
-      setReingestSeries(null)
       onIngested?.(0)
     } catch (e) {
       // BUG-1127：后端对「孤儿条目（已入库但无分集槽位）」返回 409 +
@@ -858,12 +879,10 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         setNotice(e instanceof Error ? e.message : String(e))
       }
     } finally {
-      setReingesting(false)
+      reingestBusyRef.current = false
+      setReingestingKey(null)
     }
-    /* BUG-1167：这两个 state 必须进依赖数组。用户流程是「先打开弹窗（季1/起点空）
-     * → 再在输入框填 2/7」——只改 state 不改 reingestKey/Series。若漏掉，confirm 仍是
-     * open 时创建的旧闭包，读到 1/''，发出的 wire 变季1末尾追加，用户填的 2/7 被吞。 */
-  }, [reingestKey, reingestSeries, reingestSeason, reingestStartNo, units, onIngested, t, unitRefs])
+  }, [units, onIngested, t, unitRefs])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="tg-filter-panel">
@@ -985,19 +1004,46 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                           <button
                             type="button"
                             data-testid="tg-filter-reingest"
-                            className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2"
+                            className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2 disabled:opacity-50"
+                            disabled={reingestingKey != null}
                             onClick={() => {
-                              if (!onChooseIngestTitle) return
+                              if (!onChooseIngestTitle || reingestBusyRef.current) return
                               const unit = units.find((x) => x.key === k)
-                              const n = unit?.members.length ?? 1
-                              void onChooseIngestTitle(unitTitle(unit ?? units[0]), n).then((c) => {
-                                if (!c) return
-                                setReingestKey(k)
-                                setReingestSeries({ seriesId: c.seriesId, title: c.title })
-                                // BUG-1166：每次重归都从「季1 / 末尾追加」默认起，避免上次填的号残留。
-                                setReingestSeason(1)
-                                setReingestStartNo('')
-                              })
+                              if (!unit) return
+                              void (async () => {
+                                /* BUG-1168：把本单元成员喂进**同一个**目标弹窗，让用户在
+                                 * 唯一一次选择里同时定剧集/季/起始集/逐行落位；提交后
+                                 * 直接执行，绝不再弹第二套季/集输入框。 */
+                                const ordered = unitRefs(unit)
+                                const videoRows = ordered
+                                  .filter((m) => m.type !== 'photo')
+                                  .map((m) => {
+                                    const hit = unit.members.find((x) => x.messageId === m.messageId)
+                                    const range = parseEpisodeRange(hit?.caption ?? hit?.fileName ?? '')
+                                    return {
+                                      messageId: m.messageId,
+                                      title: hit ? hitTitle(hit) : `${m.messageId}`,
+                                      ep: range.hint,
+                                      kind: 'video' as const,
+                                    }
+                                  })
+                                const photoRows = ordered
+                                  .filter((m) => m.type === 'photo')
+                                  .map((m) => m.messageId)
+                                const groups: IngestGroupDesc[] = [{
+                                  key: unit.key,
+                                  channelId: unit.channelId,
+                                  groupId: unit.groupId,
+                                  title: unitTitle(unit),
+                                  count: unit.members.length,
+                                  videos: videoRows,
+                                  photos: photoRows,
+                                }]
+                                const choice = await onChooseIngestTitle(
+                                  unitTitle(unit), unit.members.length, groups, 'reingest',
+                                )
+                                if (choice) await executeReingest(k, choice)
+                              })()
                             }}
                           >
                             {t('tg.filterReingest')}
@@ -1210,83 +1256,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         ) : null}
       </div>
 
-      {/* BUG-1109：已入库条目「修正归属」确认弹窗。目标剧集已在前置弹窗选定，
-          这里只做二次确认：把该单元全部消息重归到目标剧集。标题禁止回退 ——
-          重归走 moveItemToSlot，只改归属 / 槽位，不写 media_item.title。 */}
-      {reingestKey && reingestSeries ? (
-        <DialogShell
-          title={t('tg.filterReingestTitle')}
-          onClose={() => { setReingestKey(null); setReingestSeries(null) }}
-          testId="tg-filter-reingest-dialog"
-          panelTestId="tg-filter-reingest-panel"
-          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-          shellClassName="w-full max-w-md"
-        >
-          {/*
-           * BUG-1162 / BUG-1022 面板边界铁律：children 必须自己就是那张面板。
-           * 旧实现这里是裸 `flex flex-col gap-3`，背景/边框/内边距全靠空壳，
-           * 于是标题、目标剧集、按钮像三块悬浮物透明贴在遮罩上（用户报的
-           * 「弹窗异常透明」）。与同仓 ShareConfirmDialog / ItemEditDialog
-           * 同款：rounded-lg + border + bg-surface + p-4 + shadow-lg。
-           */}
-          <div
-            className="flex w-full max-w-md flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-            data-testid="tg-filter-reingest-panel-body"
-          >
-            <p className="text-[12px] leading-relaxed text-fg-mid">
-              {t('tg.filterReingestHint')}
-            </p>
-            <div
-              className="rounded-md border border-border-subtle/70 bg-surface-2/50 px-3 py-2"
-              data-testid="tg-filter-reingest-target"
-            >
-              <div className="text-[11px] text-muted">{t('tg.filterReingestTargetLabel')}</div>
-              <div className="truncate text-[13px] font-semibold text-fg-strong" title={reingestSeries.title}>
-                {reingestSeries.title}
-              </div>
-            </div>
-            {/* BUG-1166：几对应几 —— 指定目标季 + 起始集号。留空 = 接到目标剧末尾（兼容旧行为）。 */}
-            <div className="flex items-center gap-2">
-              <span className="shrink-0 text-[11px] text-muted">{t('tg.filterReingestSeason')}</span>
-              <Input
-                type="number"
-                min={1}
-                value={reingestSeason}
-                disabled={reingesting}
-                onChange={(e) => setReingestSeason(Math.max(1, Number(e.target.value) || 1))}
-                className="w-16"
-                data-testid="tg-filter-reingest-season"
-              />
-              <span className="shrink-0 text-[11px] text-muted">{t('tg.filterReingestStartNo')}</span>
-              <Input
-                type="number"
-                min={1}
-                value={reingestStartNo}
-                disabled={reingesting}
-                placeholder={t('tg.filterReingestStartNoHint')}
-                onChange={(e) => setReingestStartNo(e.target.value)}
-                className="w-20"
-                data-testid="tg-filter-reingest-start"
-              />
-            </div>
-            <p className="text-[11px] leading-relaxed text-muted" data-testid="tg-filter-reingest-landing-hint">
-              {t('tg.filterReingestLandingHint')}
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => { setReingestKey(null); setReingestSeries(null) }}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                onClick={() => void confirmReingest()}
-                disabled={reingesting}
-                data-testid="tg-filter-reingest-confirm"
-              >
-                {reingesting ? t('tg.filterReingesting') : t('tg.filterReingestConfirm')}
-              </Button>
-            </div>
-          </div>
-        </DialogShell>
-      ) : null}
+      {/* BUG-1168：不再有第二弹窗。目标剧集弹窗提交后直接落位。 */}
     </div>
   )
 }

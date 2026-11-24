@@ -674,12 +674,19 @@ export function TgPanel(
     count: number
     /** BUG-965：批量组描述（双层排序用） */
     groups?: IngestGroupDesc[]
+    /** BUG-1168：重归复用同一弹窗，但这是重归动作，不是新缓存入库。 */
+    intent?: 'ingest' | 'reingest'
     resolve: (choice: IngestChoice | null) => void
   } | null>(null)
   const chooseIngestTitle = useEvent(
-    (defaultTitle: string, count: number, groups?: IngestGroupDesc[]) =>
+    (
+      defaultTitle: string,
+      count: number,
+      groups?: IngestGroupDesc[],
+      intent?: 'ingest' | 'reingest',
+    ) =>
       new Promise<IngestChoice | null>((resolve) => {
-        setIngestAsk({ defaultName: defaultTitle, count, groups, resolve })
+        setIngestAsk({ defaultName: defaultTitle, count, groups, intent, resolve })
       }),
   )
   /**
@@ -4400,6 +4407,7 @@ export function TgPanel(
           defaultName={ingestAsk.defaultName}
           count={ingestAsk.count}
           ingestGroups={ingestAsk.groups}
+          intent={ingestAsk.intent}
           /* ★ BUG-1051：批量弹窗传逐行编辑所需的成员明细（视频 FeedItem 形状），
              并传组内图片消息号供归属 UI 使用；组级排序仍走 ingestGroups。 */
           items={
@@ -4969,6 +4977,8 @@ function FilterCacheDialog(props: {
    * 不再渲染独立「图片归属」区，也不写 photoTargets。
    */
   ingestPhotos?: number[]
+  /** BUG-1168：重归复用本弹窗；隐藏「添加到收集规则」，按钮/标题改重归。 */
+  intent?: 'ingest' | 'reingest'
   onCancel: () => void
   onSubmit: (choice: IngestChoice) => void
 }) {
@@ -4976,6 +4986,7 @@ function FilterCacheDialog(props: {
   const zh = language !== 'en-US'
   const { defaultName, count, channelTitle, groupId, memoryTitle, items, ingestGroups } = props
   const ingestPhotos = props.ingestPhotos
+  const reingest = props.intent === 'reingest'
   const [series, setSeries] = useState<MediaSeries[] | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   /** 输入框 = 过滤已有 + 新建候选（同一个框，见规格「筛选」区） */
@@ -5530,8 +5541,8 @@ function FilterCacheDialog(props: {
             旧结构里只有剧集列表可收缩，其余区块固定高度，内容一多就把底部按钮裁掉。 */}
         <div className="shrink-0" data-testid="tg-filter-cache-header">
         {/* 头部：标题 + 本批条数 + 来源频道 + 组号（BUG-595 四区之一） */}
-        <h2 className="text-sm font-semibold text-fg-strong">
-          {zh ? '缓存入库' : 'Cache & ingest'}
+        <h2 className="text-sm font-semibold text-fg-strong" data-testid="tg-filter-cache-title">
+          {reingest ? t('tg.filterReingestTitle') : zh ? '缓存入库' : 'Cache & ingest'}
         </h2>
         {/* BUG-698：频道名 / 组号可能很长 ⇒ 单行截断 + title，不许撑破弹窗宽度。 */}
         <p
@@ -6377,7 +6388,9 @@ function FilterCacheDialog(props: {
         ) : null}
 
         {/* 缓存入库升级：可选项「添加到收集规则」（默认勾选，延续标题即筛选）。
-            取消 ⇒ 只入库、不写入 TG 监控筛选规则。 */}
+            取消 ⇒ 只入库、不写入 TG 监控筛选规则。重归不改监控关系，整块隐藏。 */}
+        {!reingest ? (
+        <>
         <label className="mt-2 flex items-center gap-2 text-[12px]" data-testid="tg-filter-cache-add-rule-row">
           <input
             type="checkbox"
@@ -6471,6 +6484,8 @@ function FilterCacheDialog(props: {
             ) : null}
           </div>
         ) : null}
+        </>
+        ) : null}
         </div>
 
         {/* BUG-900：操作区独立于滚动体，shrink-0 保证内容再长也恒定可达。 */}
@@ -6494,7 +6509,9 @@ function FilterCacheDialog(props: {
             disabled={dupWarn}
             data-testid="tg-filter-cache-submit"
           >
-            {chosen ? (zh ? '归入' : 'File in') : zh ? '新建' : 'Create'}
+            {reingest
+              ? t('tg.filterReingest')
+              : chosen ? (zh ? '归入' : 'File in') : zh ? '新建' : 'Create'}
           </Button>
         </div>
       </div>
