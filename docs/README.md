@@ -8,6 +8,9 @@
 > | 你要… | 走哪 |
 > |---|---|
 > | **看某个功能怎么实现**（例：下载的设计与实现逻辑） | [`docs/design/INDEX.md §0`](design/INDEX.md) → 该域 [`specs/feature-<域>.md`](design/specs/feature-download.md) → §0 一屏速查表按章下钻 |
+> | **写第一个第三方插件 / 找开发文档** | [`docs/PLUGIN_DEV_GUIDE.md`](PLUGIN_DEV_GUIDE.md) —— 唯一入口：目录约定 → manifest → capabilities → ui 模板 → 打包 → 安装启用 → 代理与配置 → 自检；其余插件文档按下钻状态矩阵使用 |
+> | **看 / 改 UI 原型**（改界面前的可评审依据） | [`docs/prototypes/README.md`](prototypes/README.md) → [`index.html`](prototypes/index.html) 可点击原型 + 两张可导入 Penpot 的 SVG 线框；每行元素都映射回代码/裁定 |
+> | **Penpot 原型流程**（何时建 / 怎么评审 / 门禁） | [`docs/rules/prototype-flow.md`](rules/prototype-flow.md) —— UI 改动的评审闸门，与缺陷生命周期阶段映射 |
 > | 看**文档该写哪些** / 全部文档清单 | [`docs/standards/design-doc-standard.md`](standards/design-doc-standard.md)（写作元标准：14 章矩阵 + 四类模板）→ [`docs/design/INDEX.md`](design/INDEX.md)（分类清单） |
 >
 > - 设计文档的分类清单与模块映射：[`docs/design/INDEX.md`](docs/design/INDEX.md)（`architecture / decisions / prd / specs` 四桶 = **归档维度**）。
@@ -358,6 +361,7 @@
 | `docs/design/decisions/series-detail-ia-revision-proposal-2026-10-29.md` | media-episode | engine+shell | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
+| `docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md` | tg | shell | decided | 2026-11-24 | 否 | 待落地（本次裁定先于代码，代码改动随后） |
 | `docs/design/decisions/tg-ingest-surface-unification-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/tg-media-confusion-assessment-handover-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/decisions/tg-media-unified-style-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |

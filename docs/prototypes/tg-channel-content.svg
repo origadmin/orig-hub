@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800" width="1280" height="800" role="img" aria-label="TG 频道内容反推原型">
+  <rect x="0" y="0" width="1280" height="800" fill="#f5f6f8"/>
+  <rect x="0" y="0" width="220" height="800" fill="#ffffff" stroke="#dfe3e8"/>
+  <text x="24" y="42" font-family="Arial, Microsoft YaHei, sans-serif" font-size="18" font-weight="700" fill="#1f2430">OrigHub</text>
+  <text x="24" y="84" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">主导航</text>
+  <g font-family="Arial, Microsoft YaHei, sans-serif" font-size="13" fill="#394150">
+    <rect x="12" y="100" width="196" height="34" rx="6" fill="transparent"/>
+    <text x="28" y="122">下载</text>
+    <rect x="12" y="142" width="196" height="34" rx="6" fill="transparent"/>
+    <text x="28" y="164">媒体库</text>
+    <rect x="12" y="184" width="196" height="34" rx="6" fill="transparent"/>
+    <text x="28" y="206">设置</text>
+  </g>
+  <text x="24" y="260" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">插件</text>
+  <rect x="12" y="276" width="196" height="38" rx="6" fill="#eef3ff" stroke="#b9ccff"/>
+  <text x="28" y="300" font-family="Arial, Microsoft YaHei, sans-serif" font-size="13" fill="#2451c7">TG 频道内容</text>
+  <rect x="12" y="322" width="196" height="38" rx="6" fill="transparent"/>
+  <text x="28" y="346" font-family="Arial, Microsoft YaHei, sans-serif" font-size="13" fill="#394150">在线流入库</text>
+
+  <rect x="220" y="0" width="1060" height="56" fill="#ffffff" stroke="#dfe3e8"/>
+  <text x="248" y="35" font-family="Arial, Microsoft YaHei, sans-serif" font-size="15" font-weight="700" fill="#1f2430">频道内容</text>
+  <rect x="960" y="14" width="220" height="28" rx="6" fill="#f4f6f9" stroke="#dfe3e8"/>
+  <text x="974" y="33" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">搜索消息/频道</text>
+
+  <text x="248" y="92" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">三大模块：筛选 / 收集 / 频道内容</text>
+
+  <rect x="240" y="112" width="260" height="620" rx="10" fill="#ffffff" stroke="#dfe3e8"/>
+  <text x="260" y="142" font-family="Arial, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#1f2430">筛选</text>
+  <rect x="260" y="158" width="220" height="32" rx="6" fill="#f4f6f9" stroke="#dfe3e8"/>
+  <text x="272" y="179" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">关键词 / 规则</text>
+  <text x="260" y="228" font-family="Arial, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#1f2430">收集</text>
+  <rect x="260" y="244" width="220" height="34" rx="6" fill="#eef3ff" stroke="#b9ccff"/>
+  <text x="272" y="266" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#2451c7">订阅频道 A</text>
+  <rect x="260" y="288" width="220" height="34" rx="6" fill="#f4f6f9" stroke="#dfe3e8"/>
+  <text x="272" y="310" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#394150">订阅频道 B</text>
+
+  <rect x="520" y="112" width="740" height="620" rx="10" fill="#ffffff" stroke="#dfe3e8"/>
+
+  <rect x="540" y="132" width="700" height="156" rx="8" fill="#ffffff" stroke="#e3e7ec"/>
+  <rect x="556" y="148" width="96" height="72" rx="4" fill="#d9e5ff" stroke="#a9c1f5"/>
+  <text x="576" y="190" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#3f5f9e">封面</text>
+  <text x="668" y="170" font-family="Arial, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#1f2430">频道消息 · 单条</text>
+  <text x="668" y="194" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">点缩略图 = 看图，不跳转</text>
+  <rect x="668" y="214" width="96" height="30" rx="6" fill="#2451c7"/>
+  <text x="686" y="234" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#ffffff">缓存入库</text>
+  <text x="780" y="234" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">在 TG 中查看（兜底）</text>
+
+  <rect x="540" y="304" width="700" height="300" rx="8" fill="#ffffff" stroke="#e3e7ec"/>
+  <text x="556" y="332" font-family="Arial, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#1f2430">相册 · 10 图单层网格</text>
+  <rect x="668" y="318" width="96" height="30" rx="6" fill="#2451c7"/>
+  <text x="692" y="338" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#ffffff">整组入库</text>
+  <g fill="#e8edf5" stroke="#b9c6d8">
+    <rect x="556" y="352" width="118" height="100" rx="4"/><rect x="686" y="352" width="118" height="100" rx="4"/><rect x="816" y="352" width="118" height="100" rx="4"/><rect x="946" y="352" width="118" height="100" rx="4"/><rect x="1076" y="352" width="118" height="100" rx="4"/>
+    <rect x="556" y="464" width="118" height="100" rx="4"/><rect x="686" y="464" width="118" height="100" rx="4"/><rect x="816" y="464" width="118" height="100" rx="4"/><rect x="946" y="464" width="118" height="100" rx="4"/><rect x="1076" y="464" width="118" height="100" rx="4"/>
+  </g>
+  <text x="556" y="590" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">成员无二级展开；点任一格进灯箱看图</text>
+
+  <rect x="540" y="620" width="700" height="88" rx="8" fill="#fafbfc" stroke="#e3e7ec"/>
+  <text x="556" y="646" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#9aa2ad">服务消息（弱化不隐藏）：消息已收录到 @X · 本消息 30 秒后自动删除</text>
+  <text x="556" y="672" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#9aa2ad">不挂载入库动作，不作为正常内容候选</text>
+
+  <rect x="240" y="744" width="1020" height="36" rx="6" fill="#ffffff" stroke="#dfe3e8"/>
+  <text x="256" y="768" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">依据：tg-core-action-and-image-basics-2026-11-24.md · tg-card-standard.md §5 · TgPanel.tsx / TgMediaCard.tsx</text>
+</svg>

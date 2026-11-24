@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>OrigHub UI 原型（从项目反推 · 目标态）</title>
+<style>
+  :root { --bg:#f5f6f8; --panel:#fff; --line:#dfe3e8; --text:#1f2430; --muted:#6f7885; --soft:#9aa2ad; --accent:#2451c7; --accent-2:#eef3ff; --danger:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; color:var(--text); background:var(--bg); }
+  .app { display:grid; grid-template-columns:220px 1fr; height:100vh; }
+  .sidebar { background:var(--panel); border-right:1px solid var(--line); padding:18px 12px; }
+  .brand { font-size:18px; font-weight:700; padding:0 12px 18px; }
+  .caption { font-size:11px; color:var(--soft); padding:10px 12px 6px; }
+  .nav { width:100%; border:0; background:transparent; text-align:left; padding:10px 12px; border-radius:6px; font-size:13px; color:#394150; cursor:pointer; }
+  .nav:hover { background:#f4f6f9; }
+  .nav.active { background:var(--accent-2); color:var(--accent); }
+  main { display:flex; flex-direction:column; min-width:0; }
+  .topbar { height:56px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; padding:0 24px; }
+  .topbar h1 { font-size:15px; margin:0; }
+  .badge { font-size:11px; color:var(--accent); background:var(--accent-2); border:1px solid #b9ccff; border-radius:999px; padding:4px 8px; }
+  .content { padding:18px 24px; overflow:auto; }
+  .screen.hidden { display:none; }
+  .cols { display:grid; grid-template-columns:260px 1fr; gap:16px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .panel h2 { font-size:14px; margin:0 0 12px; }
+  .panel h3 { font-size:13px; margin:20px 0 8px; }
+  .mini { background:#f4f6f9; border:1px solid var(--line); border-radius:6px; padding:8px 10px; font-size:12px; color:var(--muted); margin-bottom:8px; }
+  .mini.on { background:var(--accent-2); color:var(--accent); border-color:#b9ccff; }
+  .card { border:1px solid #e3e7ec; border-radius:8px; padding:12px; margin-bottom:14px; }
+  .row { display:flex; gap:12px; align-items:flex-start; }
+  .thumb { width:96px; height:72px; border:1px solid #a9c1f5; border-radius:4px; background:#d9e5ff; cursor:zoom-in; flex:none; display:flex; align-items:center; justify-content:center; color:#3f5f9e; font-size:12px; }
+  .title { font-size:14px; font-weight:700; margin-bottom:6px; }
+  .sub { font-size:12px; color:var(--muted); margin-bottom:10px; }
+  button.primary { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:7px 14px; font-size:12px; cursor:pointer; }
+  button.link { background:transparent; border:0; color:var(--muted); font-size:12px; cursor:pointer; padding:7px 4px; }
+  button.link.danger { color:var(--danger); }
+  .album-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-top:10px; }
+  .album-grid.hidden { display:none; }
+  .cell { aspect-ratio:4/3; border:1px solid #b9c6d8; border-radius:4px; background:#e8edf5; cursor:zoom-in; display:flex; align-items:center; justify-content:center; font-size:11px; color:#6f7885; }
+  .service { background:#fafbfc; border:1px solid #e3e7ec; border-radius:8px; padding:10px 12px; font-size:11px; color:var(--soft); }
+  .toolbar { display:flex; gap:8px; align-items:center; margin-bottom:14px; }
+  .toolbar input { flex:1; max-width:520px; height:32px; border:1px solid var(--line); border-radius:6px; padding:0 10px; font-size:12px; }
+  .count { font-size:11px; color:var(--muted); }
+  .grid { display:grid; grid-template-columns:repeat(3,minmax(220px,1fr)); gap:14px; }
+  .grid .cover { height:110px; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:12px; margin-bottom:10px; }
+  .grid .desc { font-size:11px; color:var(--muted); height:32px; }
+  .grid .actions { display:flex; align-items:center; gap:6px; }
+  .overlay { position:fixed; inset:0; background:rgba(20,24,32,.45); display:flex; align-items:center; justify-content:center; z-index:20; }
+  .overlay.hidden { display:none; }
+  .dialog { background:#fff; border-radius:12px; padding:20px; width:min(620px,92vw); box-shadow:0 18px 60px rgba(0,0,0,.2); }
+  .dialog h2 { font-size:16px; margin:0 0 10px; }
+  .dialog .big { height:220px; border-radius:8px; display:flex; align-items:center; justify-content:center; color:#3f5f9e; margin-bottom:12px; }
+  .field { height:34px; border:1px solid var(--line); border-radius:6px; padding:0 10px; font-size:12px; margin-bottom:10px; }
+  .field-row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .task { background:var(--accent-2); color:var(--accent); border-radius:6px; padding:10px 12px; font-size:12px; margin-top:12px; }
+  .foot { font-size:11px; color:var(--soft); margin-top:16px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">OrigHub 原型</div>
+    <div class="caption">主导航</div>
+    <button class="nav">下载</button>
+    <button class="nav">媒体库</button>
+    <button class="nav">设置</button>
+    <div class="caption">插件</div>
+    <button class="nav active" data-screen="tg">TG 频道内容</button>
+    <button class="nav" data-screen="stream">在线流入库</button>
+    <div class="foot">反推目标态 · 2026-11-24</div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <h1 id="viewTitle">TG 频道内容</h1>
+      <span class="badge">从项目反推 · 可点击</span>
+    </header>
+    <div class="content">
+      <section id="screen-tg" class="screen">
+        <div class="cols">
+          <div class="panel">
+            <h2>筛选</h2>
+            <div class="mini">关键词 / 规则</div>
+            <div class="mini">命中数 12</div>
+            <h3>收集</h3>
+            <div class="mini on">订阅频道 A</div>
+            <div class="mini">订阅频道 B</div>
+            <div class="mini">入库队列 3</div>
+            <h3>频道内容</h3>
+            <div class="mini on">当前频道流</div>
+          </div>
+          <div class="panel">
+            <div class="card">
+              <div class="row">
+                <div class="thumb" data-lightbox="频道消息 · 单条">封面 / 点图看图</div>
+                <div>
+                  <div class="title">频道消息 · 单条</div>
+                  <div class="sub">点缩略图进灯箱看图，不发生跳转；入库是常驻主操作。</div>
+                  <button class="primary" data-ingest="频道消息 · 单条" data-eps="1">缓存入库</button>
+                  <button class="link">在 TG 中查看（兜底）</button>
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="row">
+                <div>
+                  <div class="title">相册 · 10 图单层网格</div>
+                  <div class="sub">无成员二级展开；点任一格直接看图。</div>
+                  <button class="primary" id="toggleAlbum">展开相册</button>
+                  <button class="primary" data-ingest="相册 · 10 图" data-eps="1">整组入库</button>
+                </div>
+              </div>
+              <div id="albumGrid" class="album-grid hidden"></div>
+            </div>
+            <div class="service">服务消息（弱化不隐藏）：消息已收录到 @X · 本消息 30 秒后自动删除。不挂入库动作。</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="screen-stream" class="screen hidden">
+        <div class="toolbar">
+          <input id="streamSearch" type="search" placeholder="搜索标题 / 标签 / 简介" aria-label="搜索在线流内容" />
+          <span id="streamCount" class="count"></span>
+          <button id="clearSearch" class="link">清除</button>
+        </div>
+        <div id="streamGrid" class="grid"></div>
+        <div class="foot">筛选只作用于已加载行；筛选态停止追加下一页。按 taskId 精确轮询入库任务。</div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div id="lightbox" class="overlay hidden">
+  <div class="dialog">
+    <h2 id="lightboxTitle">看图</h2>
+    <div id="lightboxCanvas" class="big"></div>
+    <button class="primary" id="closeLightbox">关闭</button>
+  </div>
+</div>
+
+<div id="ingestModal" class="overlay hidden">
+  <div class="dialog">
+    <h2>入库到媒体库</h2>
+    <div id="ingestDetail" class="sub"></div>
+    <input class="field" id="fTitle" aria-label="片名" />
+    <div class="field-row">
+      <input class="field" id="fFrom" aria-label="起始集" />
+      <input class="field" id="fTo" aria-label="结束集" />
+    </div>
+    <button class="primary" id="confirmIngest">确认入库</button>
+    <button class="link" id="closeIngest">取消</button>
+    <div id="taskLine" class="task hidden"></div>
+  </div>
+</div>
+
+<script>
+const rows = [
+  { title:'剧名 A · #ai短剧', tags:'#ai短剧', desc:'都市反转短剧', score:'8.2', eps:24, color:'#d9e5ff' },
+  { title:'剧名 B · #悬疑', tags:'#悬疑', desc:'雨夜追踪', score:'7.9', eps:18, color:'#e6f4ea' },
+  { title:'剧名 C · #短剧', tags:'#短剧', desc:'重生逆袭', score:'8.6', eps:32, color:'#fff1dc' },
+  { title:'剧名 D · #都市', tags:'#都市', desc:'职场情感', score:'7.4', eps:16, color:'#f3e8ff' },
+  { title:'剧名 E · #revenge', tags:'revenge', desc:'家庭复仇', score:'8.1', eps:20, color:'#d9e5ff' },
+  { title:'剧名 F · #喜剧', tags:'#喜剧', desc:'轻喜日常', score:'7.7', eps:12, color:'#e6f4ea' }
+];
+
+const grid = document.getElementById('streamGrid');
+const search = document.getElementById('streamSearch');
+const count = document.getElementById('streamCount');
+const album = document.getElementById('albumGrid');
+let timer = null;
+
+for (let i = 1; i <= 10; i++) {
+  const c = document.createElement('div');
+  c.className = 'cell';
+  c.textContent = String(i);
+  c.dataset.lightbox = '相册成员 ' + i;
+  album.appendChild(c);
+}
+
+function renderStream() {
+  const q = search.value.trim().toLocaleLowerCase();
+  const list = rows.filter(r => [r.title, r.tags, r.desc].some(v => v.toLocaleLowerCase().includes(q)));
+  count.textContent = q ? list.length + '/' + rows.length : String(rows.length);
+  grid.innerHTML = list.map(r => '<div class="card" data-search="' + [r.title,r.tags,r.desc].join(' ') + '">' +
+    '<div class="cover" style="background:' + r.color + '">封面</div>' +
+    '<div class="title">' + r.title + '</div>' +
+    '<div class="sub">评分 ' + r.score + ' · ' + r.eps + ' 集</div>' +
+    '<div class="desc">' + r.desc + '</div>' +
+    '<div class="actions"><button class="primary" data-ingest="' + r.title + '" data-eps="' + r.eps + '">入库</button>' +
+    '<button class="link" data-lightbox="' + r.title + '">预览封面</button></div>' +
+    '</div>').join('');
+}
+
+document.querySelectorAll('.nav[data-screen]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav[data-screen]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const s = btn.dataset.screen;
+    document.getElementById('screen-tg').classList.toggle('hidden', s !== 'tg');
+    document.getElementById('screen-stream').classList.toggle('hidden', s !== 'stream');
+    document.getElementById('viewTitle').textContent = s === 'tg' ? 'TG 频道内容' : '在线流入库 · 浏览';
+  });
+});
+
+search.addEventListener('input', renderStream);
+document.getElementById('clearSearch').addEventListener('click', () => { search.value = ''; renderStream(); });
+document.getElementById('toggleAlbum').addEventListener('click', () => album.classList.toggle('hidden'));
+
+document.addEventListener('click', (e) => {
+  const lightbox = e.target.closest('[data-lightbox]');
+  if (lightbox) {
+    document.getElementById('lightboxTitle').textContent = lightbox.dataset.lightbox;
+    document.getElementById('lightboxCanvas').style.background = lightbox.style.background || '#d9e5ff';
+    document.getElementById('lightbox').classList.remove('hidden');
+    return;
+  }
+  const ingest = e.target.closest('[data-ingest]');
+  if (ingest) {
+    document.getElementById('ingestDetail').textContent = '详情摘要 · ' + ingest.dataset.ingest + ' · 入库主位';
+    document.getElementById('fTitle').value = ingest.dataset.ingest;
+    document.getElementById('fFrom').value = '1';
+    document.getElementById('fTo').value = ingest.dataset.eps || '1';
+    document.getElementById('taskLine').classList.add('hidden');
+    document.getElementById('ingestModal').classList.remove('hidden');
+  }
+});
+
+document.getElementById('closeLightbox').addEventListener('click', () => document.getElementById('lightbox').classList.add('hidden'));
+document.getElementById('closeIngest').addEventListener('click', () => { clearInterval(timer); document.getElementById('ingestModal').classList.add('hidden'); });
+document.getElementById('confirmIngest').addEventListener('click', () => {
+  clearInterval(timer);
+  const line = document.getElementById('taskLine');
+  line.classList.remove('hidden');
+  let n = 0;
+  const total = Number(document.getElementById('fTo').value) || 1;
+  line.textContent = '任务已提交 · taskId=ingest-prototype · 进度 0/' + total;
+  timer = setInterval(() => {
+    n++;
+    if (n > total) { clearInterval(timer); line.textContent = '任务完成 · 已入库 ' + total + ' 集'; return; }
+    line.textContent = '任务进行中 · taskId=ingest-prototype · 进度 ' + n + '/' + total;
+  }, 240);
+});
+
+renderStream();
+</script>
+</body>
+</html>

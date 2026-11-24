@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800" width="1280" height="800" role="img" aria-label="在线流入库反推原型">
+  <rect x="0" y="0" width="1280" height="800" fill="#f5f6f8"/>
+  <rect x="0" y="0" width="220" height="800" fill="#ffffff" stroke="#dfe3e8"/>
+  <text x="24" y="42" font-family="Arial, Microsoft YaHei, sans-serif" font-size="18" font-weight="700" fill="#1f2430">OrigHub</text>
+  <text x="24" y="84" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">主导航</text>
+  <g font-family="Arial, Microsoft YaHei, sans-serif" font-size="13" fill="#394150">
+    <text x="28" y="122">下载</text><text x="28" y="164">媒体库</text><text x="28" y="206">设置</text>
+  </g>
+  <text x="24" y="260" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">插件</text>
+  <rect x="12" y="276" width="196" height="38" rx="6" fill="transparent"/>
+  <text x="28" y="300" font-family="Arial, Microsoft YaHei, sans-serif" font-size="13" fill="#394150">TG 频道内容</text>
+  <rect x="12" y="322" width="196" height="38" rx="6" fill="#eef3ff" stroke="#b9ccff"/>
+  <text x="28" y="346" font-family="Arial, Microsoft YaHei, sans-serif" font-size="13" fill="#2451c7">在线流入库</text>
+
+  <rect x="220" y="0" width="1060" height="56" fill="#ffffff" stroke="#dfe3e8"/>
+  <text x="248" y="35" font-family="Arial, Microsoft YaHei, sans-serif" font-size="15" font-weight="700" fill="#1f2430">在线流入库 · 浏览</text>
+  <rect x="560" y="14" width="420" height="28" rx="6" fill="#f4f6f9" stroke="#dfe3e8"/>
+  <text x="574" y="33" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">搜索标题 / 标签 / 简介</text>
+  <rect x="992" y="14" width="48" height="28" rx="6" fill="#eef3ff" stroke="#b9ccff"/>
+  <text x="1002" y="33" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#2451c7">3/6</text>
+  <text x="1052" y="33" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">清除</text>
+
+  <g font-family="Arial, Microsoft YaHei, sans-serif">
+    <g transform="translate(248,88)">
+      <rect width="232" height="240" rx="8" fill="#ffffff" stroke="#dfe3e8"/>
+      <rect x="12" y="12" width="208" height="96" rx="4" fill="#d9e5ff" stroke="#a9c1f5"/>
+      <text x="82" y="66" font-size="12" fill="#3f5f9e">封面</text>
+      <text x="12" y="132" font-size="13" font-weight="700" fill="#1f2430">剧名 A · #ai短剧</text>
+      <text x="12" y="154" font-size="11" fill="#8a929e">评分 8.2 · 24 集</text>
+      <text x="12" y="174" font-size="11" fill="#6f7885">简介：都市反转短剧</text>
+      <rect x="12" y="196" width="80" height="28" rx="6" fill="#2451c7"/>
+      <text x="32" y="215" font-size="12" fill="#ffffff">入库</text>
+    </g>
+    <g transform="translate(500,88)">
+      <rect width="232" height="240" rx="8" fill="#ffffff" stroke="#dfe3e8"/>
+      <rect x="12" y="12" width="208" height="96" rx="4" fill="#e6f4ea" stroke="#a9d8b8"/>
+      <text x="82" y="66" font-size="12" fill="#39724c">封面</text>
+      <text x="12" y="132" font-size="13" font-weight="700" fill="#1f2430">剧名 B · #悬疑</text>
+      <text x="12" y="154" font-size="11" fill="#8a929e">评分 7.9 · 18 集</text>
+      <text x="12" y="174" font-size="11" fill="#6f7885">简介：雨夜追踪</text>
+      <rect x="12" y="196" width="80" height="28" rx="6" fill="#2451c7"/>
+      <text x="32" y="215" font-size="12" fill="#ffffff">入库</text>
+    </g>
+    <g transform="translate(752,88)">
+      <rect width="232" height="240" rx="8" fill="#ffffff" stroke="#dfe3e8"/>
+      <rect x="12" y="12" width="208" height="96" rx="4" fill="#fff1dc" stroke="#e8c391"/>
+      <text x="82" y="66" font-size="12" fill="#8a5b1f">封面</text>
+      <text x="12" y="132" font-size="13" font-weight="700" fill="#1f2430">剧名 C · #短剧</text>
+      <text x="12" y="154" font-size="11" fill="#8a929e">评分 8.6 · 32 集</text>
+      <text x="12" y="174" font-size="11" fill="#6f7885">简介：重生逆袭</text>
+      <rect x="12" y="196" width="80" height="28" rx="6" fill="#2451c7"/>
+      <text x="32" y="215" font-size="12" fill="#ffffff">入库</text>
+    </g>
+  </g>
+
+  <rect x="248" y="356" width="736" height="320" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="272" y="388" font-family="Arial, Microsoft YaHei, sans-serif" font-size="15" font-weight="700" fill="#1f2430">入库到媒体库</text>
+  <text x="272" y="416" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">详情摘要 · 剧名 A · #ai短剧</text>
+  <rect x="272" y="436" width="688" height="36" rx="6" fill="#f4f6f9" stroke="#dfe3e8"/>
+  <text x="286" y="459" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#394150">片名：剧名 A</text>
+  <rect x="272" y="482" width="336" height="36" rx="6" fill="#f4f6f9" stroke="#dfe3e8"/>
+  <text x="286" y="505" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#394150">起始集：1</text>
+  <rect x="624" y="482" width="336" height="36" rx="6" fill="#f4f6f9" stroke="#dfe3e8"/>
+  <text x="638" y="505" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#394150">结束集：24</text>
+  <rect x="272" y="540" width="112" height="34" rx="6" fill="#2451c7"/>
+  <text x="298" y="562" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#ffffff">确认入库</text>
+  <text x="400" y="562" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">取消</text>
+  <rect x="272" y="594" width="688" height="56" rx="6" fill="#eef3ff" stroke="#b9ccff"/>
+  <text x="286" y="616" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#2451c7">任务：ingest-a-20261124 · 进行中 12/24</text>
+  <text x="286" y="638" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#2451c7">按 taskId 精确轮询；空分集显式失败，不静默落第 1 集</text>
+
+  <rect x="1008" y="88" width="232" height="240" rx="8" fill="#fafbfc" stroke="#e3e7ec"/>
+  <text x="1024" y="116" font-family="Arial, Microsoft YaHei, sans-serif" font-size="13" font-weight="700" fill="#1f2430">原型判据</text>
+  <text x="1024" y="146" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">本地搜索：不依赖源站</text>
+  <text x="1024" y="172" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">筛选态停追加</text>
+  <text x="1024" y="198" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">入库先开流程容器</text>
+  <text x="1024" y="224" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">202 + taskId 后台任务</text>
+  <text x="1024" y="250" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">重复提交并发去重</text>
+  <text x="1024" y="292" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#8a929e">依据：BUG-1149 / 1150</text>
+
+  <rect x="248" y="744" width="992" height="36" rx="6" fill="#ffffff" stroke="#dfe3e8"/>
+  <text x="264" y="768" font-family="Arial, Microsoft YaHei, sans-serif" font-size="12" fill="#6f7885">依据：feature-stream-ingest.md · TemplateRenderer.tsx · orig-hub-stream-ingest/ui/list.json · feature-plugins.md §12</text>
+</svg>
