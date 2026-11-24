@@ -54,10 +54,15 @@
 - **RPC 直连可用（迁移主路径）**：`POST /api/main/methods/login-with-password` → cookie；`import-binfile` / `export-binfile` 为 SSE 流；原生 `.penpot` = zip（manifest + file + page + 每 shape 一个 JSON 片段）。两张文件已通过导出往返验证（59/69 个 shape 片段完整保留）。
 - 官方 MCP Server：`http://localhost:4401/mcp`，合法握手须 `POST` + `Accept: application/json, text/event-stream`；manifest `http://localhost:4400/manifest.json` 返回 200。配置已从无效的 `~/.workbuddy-ai/mcp.json` 合并到生效路径 `~/.workbuddy/mcp.json`（需在连接器页信任 + 会话重启后工具才出现）。
 - MCP 工具 `execute_code` 依赖**设计文件内加载插件并点「Connect to MCP server」**（GUI 操作）；RPC 直连路径不受此限制。
-- **资产可见性**：本目录 `.penpot` 与 README 已在 `.gitignore` 显式放行，`scripts/verify_prototypes.py` 常态校验原生文件 zip/shape 完整性与 text 字体字段，`--teeth` 注入 10 组反向变异全部判红。
-- **文字渲染字段铁律（2026-11-24 用户截图事故）**：初版 text 节点用 kebab-case（`font-family`/`font-size`）且缺 `fontId`/`fontVariantId`，Penpot 前端靠 `fontId` 定位字体文件，字段缺失 ⇒ 画布只剩灰色占位块、文字全空。修复脚本 `scripts/penpot/fix_text_fields.py` 把 typography 规范为 camelCase + `fontId=sourcesanspro` + `fontVariantId`，并强制 `fontFamily` 与 fontId 一致（实例无 Arial）。门禁须校验每个 text 的 `fontId/fontVariantId/fontFamily`，缺失即红。
-- **content vs text 字段（避坑）**：本机 Penpot 2.15.3 的导入格式里文字内容在 `text` 字段；把内容迁到顶层 `content`（照抄导出模板结构）会导致前端渲染死循环（截图超时）。不要做该迁移。`scripts/penpot/fix_text_fields.py` 只规范 `text` 字段内的 typography。
-- **headless 渲染判据不可用**：本机 CDP（无头/有头）打开 Penpot 时，连官方教程模板的画布都是 0 个 `<text>` 元素——这是 headless 环境的字体渲染限制，非文件缺陷。**禁止用"画布 text 元素数"判原型好坏**；判据只用导出往返（fontId 字段持久化）+ GUI 用户验收。
+- **资产可见性**：本目录 `.penpot` 与 README 已在 `.gitignore` 显式放行，`scripts/verify_prototypes.py` 常态校验原生文件 zip/shape 完整性与 text 渲染字段，`--teeth` 注入 12 组反向变异全部判红。
+- **文字渲染字段铁律（2026-11-24 用户两次截图事故，最终定稿）**：Penpot 2.x 的 text shape 必须同时满足四项，缺一画布就只剩占位块、文字全空：
+  1. 文字内容在顶层 `content`（root → paragraph-set → paragraph → run），**不是** `text` 字段；
+  2. run 的 typography 用 camelCase 且带 `fontId=sourcesanspro` + `fontVariantId` + `fontFamily`（内置字体；实例无 Arial）；
+  3. **决定性**：顶层 `positionData` —— 每行文字的定位 + fill 颜色，canvas 靠它实际绘制。只补 content+fontId 而缺 positionData 时画布仍全空；
+  4. `growType=auto-height`，paragraph 仅 key/type/children/fills 四字段。
+  - 权威格式取自 Penpot 官方 Wireframing kit 模板导出的 text shape；重建脚本 `scripts/penpot/rebuild_text_shapes.py` 按此把旧 `text` 字段一次性重建为权威结构（含 positionData），TG 27/27、在线流 44/44。已用 CDP 截图亲见画布显示全部文字（OrigHub/主导航/下载/封面/相册等）。
+  - 门禁须校验 content 树 + fontId + positionData + growType，缺一即红。
+- **方法论纠偏（记取）**：曾三次误判——①只补 fontId/camelCase 就以为修好；②把 `content` 迁移判为「渲染死循环」并回退；③用 `#render text` 元素数当判据（Penpot 2.x 用 WASM/canvas 绘制，DOM 里根本没有 `<text>`）。真正有效的判据是 **CDP 截图 + ViewImage 亲眼确认**，导出往返只能证明文件结构、不能证明渲染。
 
 ## 6. 流程变更与门禁
 

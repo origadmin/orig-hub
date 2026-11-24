@@ -94,13 +94,15 @@ def penpot_shape_count(p: Path) -> int:
 
 
 def penpot_text_font_ok(p: Path) -> tuple[int, int]:
-    """Return (text count, texts renderable: content tree + canonical font).
+    """Return (text count, texts renderable on canvas).
 
-    BUG-1154 后续两次实测根因（用户 2026-11-24 截图：画布只有占位块无文字）：
-      1. 初版把文字写进 `text` 字段，但 Penpot 2.x 只读顶层 `content`
-         ⇒ 渲染出空的 <g class="text-shape">；
-      2. typography 用 kebab-case 且缺 fontId/fontVariantId。
-    判据同时校验：内容在 content 且 run 有非空 text + fontId/variantId 齐全。
+    BUG-1154 三轮截图实证的根因（用户连续反馈「全空白」，2026-11-24）：
+      1. 内容写在 `text` 字段，但 Penpot 2.x 只读顶层 `content`（root→pset→para→run）；
+      2. typography 用 kebab-case 且缺 fontId/fontVariantId；
+      3. **决定性**：缺 `positionData`（逐行定位 + fill 颜色），canvas 靠它
+         实际绘制文字——只补 content+fontId 时画布仍空白，补上 positionData
+         后 CDP 截图立刻显示 OrigHub/主导航/下载 等全部文字。
+    判据必须同时锁住 content 树 + fontId + positionData + growType，缺一即红。
     """
     total = 0
     renderable = 0
@@ -112,21 +114,30 @@ def penpot_text_font_ok(p: Path) -> tuple[int, int]:
                 if "/pages/" not in n or n.count("/") != 4 or not n.endswith(".json"):
                     continue
                 shape = json.loads(z.read(n))
-                if (shape.get("type") != "text"
-                        or not isinstance(shape.get("text"), dict)):
+                if shape.get("type") != "text":
                     continue
                 total += 1
                 try:
-                    text = shape["text"]
-                    assert text.get("type") == "root"
-                    para = text["children"][0]["children"][0]
+                    content = shape["content"]
+                    assert content.get("type") == "root"
+                    para = content["children"][0]["children"][0]
                     run = para["children"][0]
                     font_keys = ("fontId", "fontVariantId", "fontFamily",
                                  "fontSize", "fontWeight")
+                    pos = shape.get("positionData")
+                    pos_ok = (isinstance(pos, list) and len(pos) > 0
+                              and all(isinstance(line, dict)
+                                      and isinstance(line.get("text"), str)
+                                      and line["text"].strip()
+                                      and isinstance(line.get("fills"), list)
+                                      and line["fills"]
+                                      for line in pos))
                     if (isinstance(run.get("text"), str) and run["text"].strip()
-                            and all(k in para and k in run for k in font_keys)
-                            and para.get("fontId") == "sourcesanspro"
-                            and para.get("fontFamily") == "sourcesanspro"):
+                            and all(k in run for k in font_keys)
+                            and run.get("fontId") == "sourcesanspro"
+                            and pos_ok
+                            and shape.get("growType") == "auto-height"
+                            and "text" not in shape):
                         renderable += 1
                 except (KeyError, IndexError, TypeError, AssertionError):
                     pass
@@ -151,8 +162,8 @@ def check(readme: str, docs: str, gitignore: str, flow: str, lifecycle: str,
             fails.append(f"{p.name} 无任何 text shape（画布将只有占位块，无文字）")
         elif with_font != total_text:
             fails.append(
-                f"{p.name} 有 {total_text - with_font}/{total_text} 个 text 内容不在 content 或缺 fontId/"
-                f"fontVariantId（Penpot 画布渲染为空白占位块）"
+                f"{p.name} 有 {total_text - with_font}/{total_text} 个 text 缺 content 树/"
+                f"fontId/positionData/growType（Penpot 画布渲染为空白占位块，BUG-1154）"
             )
     for token in MAPPING_TOKENS:
         if token not in readme:
@@ -211,6 +222,12 @@ def teeth(readme: str, docs: str, gitignore: str, flow: str, lifecycle: str,
         ("text 部分缺 fontVariantId", readme, docs, gitignore, flow, lifecycle, mcp,
          counts, {**fonts, STREAM_PENPOT: (fonts[STREAM_PENPOT][0],
                                           max(0, fonts[STREAM_PENPOT][1] - 1))}),
+        ("text 缺 positionData（决定性根因：canvas 不绘制文字）", readme, docs,
+         gitignore, flow, lifecycle, mcp, counts,
+         {**fonts, TG_PENPOT: (fonts[TG_PENPOT][0], 0)}),
+        ("text 内容退回 text 字段（Penpot 2.x 只读 content）", readme, docs,
+         gitignore, flow, lifecycle, mcp, counts,
+         {**fonts, STREAM_PENPOT: (fonts[STREAM_PENPOT][0], 0)}),
     ]
     return [
         (name, bool(check(r, d, g, f, l, m, c, ft)))
