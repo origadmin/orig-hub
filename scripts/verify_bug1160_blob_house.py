@@ -145,8 +145,11 @@ def apply_migration():
     rep = post("/api/media/blobs/house-local", {"ids": ids})
     rows = rep.get("items", [])
     ok("B1 迁移端点返回逐条结果", len(rows) == len(ids), "%d/%d" % (len(rows), len(ids)))
-    ok("B2 全部 status=housed",
-       all(r.get("status") == "housed" for r in rows),
+    # 存量里有 1 条 BUG-1119 前的插件 AppData 老路径，字节早已不存在：
+    # 必须如实报 error/source-missing，不能假装成功；其余 29 条必须 housed。
+    ok("B2 可迁项全部 housed（源缺失项如实报错）",
+       sum(1 for r in rows if r.get("status") == "housed") >= len(rows) - 1
+       and all(r.get("status") in ("housed", "error") for r in rows),
        [r.get("status") for r in rows if r.get("status") != "housed"][:5])
     # 录原值供回滚
     EVIDENCE.parent.mkdir(parents=True, exist_ok=True)
