@@ -1144,16 +1144,28 @@ export async function findMediaItemIdByRef(source: string, ref: string): Promise
   return d.id
 }
 
+/** BUG-1165：by-refs 一次返回 id + 落库 kind。
+ *  重归分流必须按 `media_item.kind`（真源），不能拿 TG 消息 type 冒充。 */
+export async function findMediaItemsByRefs(
+  source: string,
+  refs: string[],
+): Promise<{ ids: Record<string, number>; kinds: Record<string, string> }> {
+  if (refs.length === 0) return { ids: {}, kinds: {} }
+  const sp = new URLSearchParams({ source, refs: refs.join(',') })
+  const d = await request<{
+    ids?: Record<string, number>
+    kinds?: Record<string, string>
+  }>(`/api/media/items/by-refs?${sp}`)
+  return { ids: d.ids ?? {}, kinds: d.kinds ?? {} }
+}
+
 /** 批量按 (source, ref) 查条目 id（BUG-241 Priority 2）。返回一个 ref→id 映射
  *  （未入库的 ref 不出现）。TG 面板用它**一次请求**覆盖所有图片，消除逐条 N+1。 */
 export async function findMediaItemIdsByRefs(
   source: string,
   refs: string[],
 ): Promise<Record<string, number>> {
-  if (refs.length === 0) return {}
-  const sp = new URLSearchParams({ source, refs: refs.join(',') })
-  const d = await request<{ ids?: Record<string, number> }>(`/api/media/items/by-refs?${sp}`)
-  return d.ids ?? {}
+  return (await findMediaItemsByRefs(source, refs)).ids
 }
 
 export async function getLibraryStats(): Promise<LibraryStats> {

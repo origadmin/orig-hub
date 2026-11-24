@@ -6429,6 +6429,10 @@ pub async fn media_item_by_ref(
 /// BUG-241 Priority 2：TG 面板此前对每张未见过的图片各发一次 `by-ref`（逐条 N+1，
 /// 实测首屏 54 次）；此端点**一个请求**覆盖全部 ref，返回 `{ ids: { ref: id } }`
 /// （未入库的 ref 不出现）。前端据此消除 N+1。
+///
+/// BUG-1165：响应增返 `kinds: { ref: media_item.kind }`。重归按 kind 分流必须用
+/// **落库真源**，不能用 TG 消息 type —— 消息标 video 而落库是 photo 的历史错配
+/// 会把 photo 送进 video-only 槽位触发 422。`ids` 保留不动，老前端无感。
 pub async fn media_item_by_refs(
     State(st): State<Arc<AppState>>,
     Query(q): Query<ByRefsQuery>,
@@ -6440,16 +6444,18 @@ pub async fn media_item_by_refs(
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect();
-    let ids = st
+    let rows = st
         .store
-        .item_ids_by_refs(&q.source, &refs)
+        .item_kinds_by_refs(&q.source, &refs)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    let mut map = serde_json::Map::new();
-    for (r, id) in ids {
-        map.insert(r, json!(id));
+    let mut ids = serde_json::Map::new();
+    let mut kinds = serde_json::Map::new();
+    for (r, (id, kind)) in rows {
+        ids.insert(r.clone(), json!(id));
+        kinds.insert(r, json!(kind));
     }
-    Ok(Json(json!({ "ids": map })))
+    Ok(Json(json!({ "ids": ids, "kinds": kinds })))
 }
 
 /// `GET /api/media/items/:id`

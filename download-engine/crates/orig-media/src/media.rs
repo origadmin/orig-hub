@@ -5399,6 +5399,41 @@ impl Store {
         Ok(out)
     }
 
+    /// BUG-1165：批量取 `ref -> (id, kind)`，一条 IN 查询，供重归按**落库 kind**
+    /// 分流（video→分集槽位 / photo→集级挂图）。
+    ///
+    /// `item_ids_by_refs` 只返回 id，前端此前拿 TG 消息 `type` 冒充落库 kind；
+    /// 消息标 video 而条目实际是 photo 时把 photo 塞进 video 槽位 → 422。
+    /// 判据真源只能是 `media_item.kind`，此查询让它一次拿齐、不引入 N+1。
+    /// 未入库的 ref 不出现在 map 里（与 `item_ids_by_refs` 同语义）。
+    pub async fn item_kinds_by_refs(
+        &self,
+        source: &str,
+        refs: &[String],
+    ) -> libsql::Result<std::collections::HashMap<String, (i64, String)>> {
+        let mut out = std::collections::HashMap::new();
+        if refs.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = refs.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT ref, id, kind FROM media_item WHERE source = ? AND ref IN ({placeholders})"
+        );
+        let mut vals: Vec<libsql::Value> = Vec::with_capacity(refs.len() + 1);
+        vals.push(source.to_string().into());
+        for r in refs {
+            vals.push(r.clone().into());
+        }
+        let mut rows = self.conn.query(&sql, libsql::params_from_iter(vals)).await?;
+        while let Some(row) = rows.next().await? {
+            let ref_key: String = row.get(0)?;
+            let id: i64 = row.get(1)?;
+            let kind: String = row.get(2)?;
+            out.insert(ref_key, (id, kind));
+        }
+        Ok(out)
+    }
+
     /// 局部更新：标题 / 介绍 / 封面 / 时长 / 尺寸（None = 不改）。
     ///
     /// 标题的空值语义与介绍**刻意不同**：介绍空 = 显式清空（可表达的意图），
@@ -13283,6 +13318,39 @@ mod tests {
         assert!(!ids.contains_key("-100:3"), "未入库的 ref 不得出现");
         // 空输入 → 空 map。
         assert!(s.item_ids_by_refs("tg", &[]).await.unwrap().is_empty());
+    }
+
+    /// BUG-1165：批量 `item_kinds_by_refs` 返回落库 kind（真源），含消息 type
+    /// 错配场景：落库 photo 的 ref 必须返回 photo，不得靠 TG 消息 type 猜。
+    /// 反向证伪：把 SELECT 的 kind 列换成常量 'video' ⇒ 断言必败。
+    #[tokio::test]
+    async fn item_kinds_by_refs_returns_stored_kind_bug1165() {
+        let s = Store::open(tmp_db("bykinds1165")).await.unwrap();
+        s.upsert_media_item("tg", "-100:1", "A", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.upsert_media_item("tg", "-100:2", "3147-photo", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        let refs = vec![
+            "-100:1".to_string(),
+            "-100:2".to_string(),
+            "-100:missing".to_string(),
+        ];
+        let rows = s.item_kinds_by_refs("tg", &refs).await.unwrap();
+        assert_eq!(rows.len(), 2, "未入库 ref 不出现");
+        assert_eq!(rows.get("-100:1").map(|(_, k)| k.as_str()), Some("video"));
+        assert_eq!(
+            rows.get("-100:2").map(|(_, k)| k.as_str()),
+            Some("photo"),
+            "落库 photo 必须返回 photo（消息 type 可能是 video）"
+        );
+        assert_eq!(
+            rows.get("-100:2").map(|(id, _)| *id),
+            s.item_id_by_ref("tg", "-100:2").await.unwrap(),
+            "kind 查询的 id 与单条 by-ref 同源"
+        );
+        assert!(s.item_kinds_by_refs("tg", &[]).await.unwrap().is_empty());
     }
 
     /// BUG-113：备用源按**画质**排序、`isBest` 只在「比主版本更好」时为真、

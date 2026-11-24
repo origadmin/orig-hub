@@ -29,6 +29,7 @@ import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
 import {
   findMediaItemIdsByRefs,
+  findMediaItemsByRefs,
   moveItemToSlot,
   createSeries,
   getSeries,
@@ -162,10 +163,15 @@ export function selectIngestMessageIds(
  * 语义：video 逐条落槽（保序）；photo 收集起来挂到**该单元第一个 video
  * 落位的 episode**；其它类型（audio/file）不猜目的地，进 rejected 明确报出。
  * unknown（by-ref 查不到 id）单独列出，不静默跳过。
+ *
+ * BUG-1165：**判据真源是落库 `media_item.kind`（byKind），不是 TG 消息 type**。
+ * 3147 落库 photo 但消息标 video —— 按消息分流会塞进 video-only 槽位报 422。
+ * byKind 缺省时才退回消息 type（仅用于未入库/后端未返 kinds 的旧栈兼容）。
  */
 export function planReingestByKind(
   members: { ref: string; messageId: number; type?: string }[],
   byRef: Record<string, number>,
+  byKind?: Record<string, string>,
 ): {
   videos: { id: number; ref: string }[]
   photos: number[]
@@ -180,7 +186,8 @@ export function planReingestByKind(
   for (const m of ordered) {
     const id = byRef[m.ref]
     if (typeof id !== 'number') { unknown.push(m.ref); continue }
-    switch (m.type) {
+    const kind = byKind?.[m.ref] ?? m.type
+    switch (kind) {
       case 'video':
         videos.push({ id, ref: m.ref })
         break
@@ -188,7 +195,7 @@ export function planReingestByKind(
         photos.push(id)
         break
       default:
-        rejected.push({ ref: m.ref, type: m.type ?? 'unknown' })
+        rejected.push({ ref: m.ref, type: kind ?? 'unknown' })
     }
   }
   return { videos, photos, rejected, unknown }
@@ -749,11 +756,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     setNotice(null)
     try {
       const ordered = unitRefs(u)
-      const byRef = await findMediaItemIdsByRefs('tg', ordered.map((x) => x.ref))
+      /* BUG-1165：一次拿 ids + 落库 kind。判据必须用 media_item.kind，
+       * 不用 TG 消息 type（消息标 video 而落库 photo 时会误送 video-only 槽位）。 */
+      const found = await findMediaItemsByRefs('tg', ordered.map((x) => x.ref))
+      const byRef = found.ids
       /* BUG-1164：按 kind 分流——分集槽只收 video，photo 走集级挂图。
        * 这与后端 422 兜底是一体两面：前端不把注定失败的请求发出去，
        * 后端对绕过前端的调用仍给可操作 4xx（不再 500 裸串）。 */
-      const plan = planReingestByKind(ordered, byRef)
+      const plan = planReingestByKind(ordered, byRef, found.kinds)
       if (plan.unknown.length > 0) {
         throw new Error(t('tg.filterReingestPartialMissing', { n: plan.unknown.length }))
       }

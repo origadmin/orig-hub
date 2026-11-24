@@ -57,7 +57,7 @@ function staticGate() {
     /"item-not-video"/.test(handler) && /UNPROCESSABLE_ENTITY/.test(handler))
   ok('A3 重归按 kind 分流纯函数存在且被 confirmReingest 调用',
     /export function planReingestByKind/.test(panel)
-    && /planReingestByKind\(ordered, byRef\)/.test(panel))
+    && /planReingestByKind\(ordered, byRef(, found\.kinds)?\)/.test(panel))
   ok('A4 photo 走挂图而非 moveItemToSlot',
     /attachEpisodeImages\(photoHostEpisode/.test(panel)
     && /import[\s\S]*attachEpisodeImages[\s\S]*from '\.\.\/api\/media'/.test(panel))

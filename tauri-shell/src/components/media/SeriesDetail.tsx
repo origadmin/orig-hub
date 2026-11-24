@@ -53,6 +53,7 @@ import {
   mediaItemStreamUrl,
   mediaItemUrl,
   moveItemToSlot,
+  getMediaItem,
   patchSeries,
   probeMediaStream,
   recacheSeriesGap,
@@ -1698,7 +1699,7 @@ export function SeriesDetail(props: {
     moveSelectOptions.find((o) => o.value === String(moveTargetSeriesId))?.label ??
     String(moveTargetSeriesId)
 
-  const openMove = (itemIds: number[]) => {
+  const openMove = async (itemIds: number[]) => {
     if (itemIds.length === 0) return
     /*
      * BUG-1164：分集槽位只收 video（DB 触发器 video-only，后端 move-to-slot 现在
@@ -1706,15 +1707,28 @@ export function SeriesDetail(props: {
      * 旧实现把整组 itemId 送进弹窗，提交时第一个 photo 就把整批打断成 500。
      * 入口按 kind 过滤：可移动的 video 照常进弹窗；被挡的非 video 明确报出
      * itemId，用户知道「为什么这组没动」，而不是收到一条裸 SQLite 串。
+     *
+     * BUG-1165：两表查不到 kind 的 id **不得默认放行**（3147 正因为不在表里
+     * 被当 video 送进槽位 → 422）。先同步缓存：缺失 id 回查落库 getMediaItem，
+     * 以 media_item.kind 为最终判据；回查失败（网络/不存在）按拒绝处理，不猜 video。
      */
-    // itemId → kind 的唯一真源：当前剧已加载的备用来源 + 分集主条目。
-    // 未在两表出现的 id 不擅自判死（后端 422 仍是最终兜底）。
     const kinds = new Map<number, string | null | undefined>()
     for (const s of altSources) kinds.set(s.itemId, s.kind)
     for (const e of detail.episodes) kinds.set(e.itemId, e.kind ?? 'video')
+    const unknownIds = itemIds.filter((id) => kinds.get(id) == null)
+    if (unknownIds.length > 0) {
+      for (const id of unknownIds) {
+        try {
+          const item = await getMediaItem(id)
+          kinds.set(id, item.kind)
+        } catch {
+          kinds.set(id, 'unknown')
+        }
+      }
+    }
     const rejected = itemIds.filter((id) => {
       const k = kinds.get(id)
-      return k != null && k !== 'video'
+      return k == null || k !== 'video'
     })
     const movable = itemIds.filter((id) => !rejected.includes(id))
     if (rejected.length > 0) {

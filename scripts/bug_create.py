@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 
 # BUG-1000 事故（2026-11-14）：编号突破 999 后 `\d{3}` 认不出 4 位编号，
@@ -64,14 +65,32 @@ READ = """query($id:String!){repository{bug(prefix:$id){
 
 
 def gql(url: str, query: str, variables: dict) -> dict:
+    """带瞬态重试：webui 在全量分页（11 页 × first:100）时偶发连接重置，
+    实测 9147/12049 两个监听端口都会随机返回空 body（WinError 10054 /
+    JSONDecodeError: Expecting value）。建号必须一次成功，不能因服务端抖动
+    误判「实体不存在」或直接崩栈 —— 重试只读查询是安全的（mutation 不做
+    自动重试，避免幂等边界外重复写入）。"""
     payload = json.dumps({"query": query, "variables": variables}).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=payload, headers={"Content-Type": "application/json"}
-    )
-    out = json.load(urllib.request.urlopen(req, timeout=30))
-    if out.get("errors"):
-        raise RuntimeError(str(out["errors"])[:600])
-    return out["data"]
+    last: Exception | None = None
+    for attempt in range(6):
+        try:
+            req = urllib.request.Request(
+                url, data=payload, headers={"Content-Type": "application/json"}
+            )
+            # 先 read() 到完整 bytes 再 loads：json.load(response) 是流式读，
+            # webui 重置时会在半截 JSON 上报 Expecting value，重试才能覆盖。
+            raw = urllib.request.urlopen(req, timeout=60).read()
+            out = json.loads(raw)
+        except Exception as e:  # 瞬态重置 / JSON 截断：只读查询，重试安全
+            last = e
+            if attempt < 5:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            raise
+        if out.get("errors"):
+            raise RuntimeError(str(out["errors"])[:600])
+        return out["data"]
+    raise last  # pragma: no cover - 循环内必返回或抛
 
 
 def entities(url: str) -> list[dict]:
