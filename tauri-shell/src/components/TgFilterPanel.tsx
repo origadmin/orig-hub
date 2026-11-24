@@ -40,6 +40,9 @@ import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
 import { cn } from '../lib/utils'
+/* BUG-1169：重归改的是媒体库归属/槽位/挂图，剧集详情与列表的会话缓存必须当场作废。
+ * 不依赖 SSE 是否恰好连上——用户写完回到详情必须看到刚落位的 EP7。 */
+import { cacheKey, invalidateCache } from '../lib/fetchCache'
 /* ★ BUG-1003 终局（docs/rules/tg-card-standard.md §4）：本面板此前手写了
    `<a target="_blank">` + ExternalLink 的「在浏览器打开」两处出口，以及相册成员行
    的第二套 JSX（96px tile + 12.5px 标题 + 手写 meta）。两者都是被禁止的规格外实现：
@@ -863,6 +866,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         const existingImages = (host?.images ?? []).map((im) => im.itemId)
         await attachEpisodeImages(photoHostEpisode, [...existingImages, ...plan.photos])
       }
+      /* BUG-1169：写后先失效再回报成功。用户可能在写之前打开过目标剧详情，
+       * `loadSeriesDetail` 的会话缓存会返回写前的分集列表（只见 EP5/6，不见 EP7）。
+       * 这里按前缀一次作废：detail / 剧集目录 / 条目列表三份视图同源重读。 */
+      invalidateCache(cacheKey.seriesDetail(targetSeriesId))
+      invalidateCache(cacheKey.seriesListPrefix())
+      invalidateCache(cacheKey.mediaListPrefix())
       setNotice(t('tg.filterReingestDone', {
         n: plan.videos.length + plan.photos.length,
         title: choice.title,

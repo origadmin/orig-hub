@@ -8142,7 +8142,58 @@ impl Store {
     /// 3. `item_id` 已在目标槽作主条目 → 幂等 no-op。
     ///
     /// 跨剧集移动时对源剧集记「已摘除」墓碑（BUG-126，自动路径不得编回）。
+    /// BUG-1170：SQLite 写锁竞争是**暂时态**（daemon / orig-tg 双连接，WAL 下写写互斥）。
+    /// 5s busy_timeout 用尽后 libsql 仍会抛 `database is locked`，旧实现直接 500 给
+    /// 用户，重归中途看到裸技术串。这里在写事务**外层**做有界退避重试：整事务重放
+    /// （本方法语义幂等：目标槽已在位时 move_item_in_tx 走 no-op），不留半截写入。
+    /// 非锁错误（422/409/数据坏）立即原样返回，绝不重试。
+    fn is_sqlite_busy_error(e: &libsql::Error) -> bool {
+        let s = e.to_string().to_lowercase();
+        s.contains("locked") || s.contains("busy")
+    }
+
+    async fn retry_busy<'a, T>(
+        label: &str,
+        mut attempt_once: impl FnMut() -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = libsql::Result<T>> + Send + 'a>,
+        >,
+    ) -> libsql::Result<T> {
+        // 4 次足够覆盖「另一连接短暂持锁」；再多会把最坏等待拖到数十秒。
+        const MAX: usize = 4;
+        let mut last = None;
+        for i in 0..MAX {
+            match attempt_once().await {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    if !Self::is_sqlite_busy_error(&e) || i + 1 == MAX {
+                        return Err(e);
+                    }
+                    let ms = 25u64 << i.min(4);
+                    eprintln!("[media] {label} sqlite busy, retry {}/{MAX} in {ms}ms", i + 1);
+                    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                    last = Some(e);
+                }
+            }
+        }
+        Err(last.expect("busy retry loop exhausted with no error"))
+    }
+
     pub async fn move_item_to_slot(
+        &self,
+        item_id: i64,
+        target_series_id: i64,
+        target_season: i64,
+        target_episode_no: i64,
+    ) -> libsql::Result<MoveItemReport> {
+        Self::retry_busy("move-to-slot", || {
+            Box::pin(self.move_item_to_slot_once(
+                item_id, target_series_id, target_season, target_episode_no,
+            ))
+        })
+        .await
+    }
+
+    async fn move_item_to_slot_once(
         &self,
         item_id: i64,
         target_series_id: i64,
@@ -8157,10 +8208,15 @@ impl Store {
             self.move_item_in_tx(item_id, target_series_id, target_season, target_episode_no)
                 .await;
         match outcome {
-            Ok(r) => {
-                self.conn.execute("COMMIT", ()).await?;
-                Ok(r)
-            }
+            Ok(r) => match self.conn.execute("COMMIT", ()).await {
+                Ok(_) => Ok(r),
+                // BUG-1170：COMMIT 失败也必须 await ROLLBACK，否则事务悬挂持锁，
+                // 下一次 BEGIN IMMEDIATE 只会拿到「cannot start a transaction」/锁错误。
+                Err(e) => {
+                    let _ = self.conn.execute("ROLLBACK", ()).await;
+                    Err(e)
+                }
+            },
             Err(e) => {
                 let _ = self.conn.execute("ROLLBACK", ()).await;
                 Err(e)
@@ -9866,6 +9922,19 @@ impl Store {
     /// 触发器 `trg_media_episode_image_photo_only_ins` 拦住一切绕过路由的写路径。
     /// 返回实际挂上的张数。
     pub async fn attach_episode_images(
+        &self,
+        episode_id: i64,
+        item_ids: &[i64],
+    ) -> libsql::Result<u64> {
+        // BUG-1170：重归挂图撞上另一连接（daemon ↔ orig-tg）的写锁时整事务重放；
+        // 成功路径一次返回，非锁错误不重试。
+        Self::retry_busy("attach-images", || {
+            Box::pin(self.attach_episode_images_once(episode_id, item_ids))
+        })
+        .await
+    }
+
+    async fn attach_episode_images_once(
         &self,
         episode_id: i64,
         item_ids: &[i64],
@@ -16687,6 +16756,61 @@ mod tests {
             got.push(v);
         }
         assert_eq!(got, vec![photos[0]], "中途失败必须整体回滚（全旧挂图）");
+    }
+
+    /// BUG-1170：真实写锁竞争下挂图必须重试成功，而不是把 `database is locked`
+    /// 原文抛给用户。第二连接持有 `BEGIN IMMEDIATE`，Store 连接 busy_timeout 调短
+    /// 让第一次尝试确实失败；退避重试必须在持锁者释放后完成整事务并读回正确挂图。
+    #[tokio::test]
+    async fn attach_episode_images_retries_sqlite_busy_bug1170() {
+        use std::time::Duration;
+
+        let path = tmp_db("bug1170_busy_retry");
+        let s = Store::open(&path).await.unwrap();
+        // 测试专属短超时：把「重试是否发生」变成可观测事实，不靠 5s 默认慢慢等。
+        s.conn.execute_batch("PRAGMA busy_timeout=100").await.unwrap();
+        let sid = s.create_series("剧", None, "series", None, None).await.unwrap();
+        let main = s
+            .upsert_media_item("tg", "v:main", "主", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let photo = s
+            .upsert_media_item("tg", "p:1", "图", "photo", None, None, None, None)
+            .await
+            .unwrap();
+        let ep = s.add_episode(sid, main, 1, 1).await.unwrap();
+
+        let blocker = libsql::Builder::new_local(&path)
+            .build().await.unwrap().connect().unwrap();
+        // 用 oneshot 确认锁**确实已持有**才发起挂图，不靠 sleep 猜时序（并发 test
+        // 线程被调度拖慢时旧写法会在无锁状态假绿/被后到锁打断）。
+        let (locked_tx, locked_rx) = tokio::sync::oneshot::channel::<()>();
+        let holder = tokio::spawn(async move {
+            blocker.execute("BEGIN IMMEDIATE", ()).await.unwrap();
+            let _ = locked_tx.send(());
+            tokio::time::sleep(Duration::from_millis(280)).await;
+            blocker.execute("COMMIT", ()).await.unwrap();
+        });
+        locked_rx.await.unwrap();
+
+        let attached = s
+            .attach_episode_images(ep, &[photo])
+            .await
+            .expect("写锁释放后重试必须成功（BUG-1170：旧实现直接 500）");
+        holder.await.unwrap();
+        assert_eq!(attached, 1);
+
+        let stmt = s
+            .conn
+            .prepare("SELECT item_id FROM media_episode_image WHERE episode_id = ?1")
+            .await
+            .unwrap();
+        let mut rows = stmt.query(params![ep]).await.unwrap();
+        let mut got = Vec::new();
+        while let Some(r) = rows.next().await.unwrap() {
+            got.push(r.get::<i64>(0).unwrap());
+        }
+        assert_eq!(got, vec![photo], "重试后挂图必须真落库，不是假成功");
     }
 
     /// D1=B 第一步：统一挂载读模型 `list_episode_bindings`。

@@ -46,6 +46,36 @@ pub async fn health() -> impl IntoResponse {
     Json(json!({"status": "ok"}))
 }
 
+/// BUG-1169 / BUG-1170：媒体库写完后必须告诉前端「详情缓存失效，重读」。
+///
+/// BUG-1077 已为转码挂源建了 `media-changed` SSE 通道，但重归走的
+/// `move-to-slot` / `episodes/:id/images` 从不广播 ⇒ 用户在写之前打开过剧集详情时，
+/// `loadSeriesDetail` 的会话缓存仍返回旧分集列表，刚落位的 EP7 就「丢失」了
+/// （DB 里其实已经在）。两个端点复用同一条通道，不新增私有事件名。
+fn emit_media_changed(st: &AppState, payload: serde_json::Value) {
+    if let Some(tx) = &st.media_events {
+        // 订阅者全断开时 send 返回 Err，写已经成功，不能因此把请求判失败。
+        let _ = tx.send(orig_core::protocol::SseEvent::MediaChanged(payload));
+    }
+}
+
+/// BUG-1170：重试耗尽后仍被写锁挡住，给稳定 code + 可操作文案，不把 SQLite 内部串
+/// 直出给用户。其它错误保持原路径（不掩盖 409/422/数据问题）。
+fn media_write_error(st: &AppState, tag: &str, e: &libsql::Error) -> ApiError {
+    let s = e.to_string().to_lowercase();
+    if s.contains("locked") || s.contains("busy") {
+        st.push_log(&format!("[{tag}] 503 media-write-busy: {e}"));
+        ApiError::with_code(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "media-write-busy",
+            "媒体库正在写入，请稍后重试本次操作",
+        )
+    } else {
+        st.push_log(&format!("[{tag}] 500: {e}"));
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())
+    }
+}
+
 pub async fn session(State(st): State<Arc<AppState>>) -> impl IntoResponse {
     let view = st.client.view().await;
     // 可用性与登录阶段**正交**：`available=false` 是「TG 不可用（含原因）」，
@@ -13217,7 +13247,7 @@ pub async fn move_item_to_slot_handler(
         .store
         .item_kinds(std::slice::from_ref(&item_id))
         .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        .map_err(|e| media_write_error(&st, "move-to-slot-kind", &e))?;
     if kinds.get(&item_id).map(|k| k != "video").unwrap_or(true) {
         let kind = kinds.get(&item_id).map(String::as_str).unwrap_or("missing");
         st.push_log(&format!(
@@ -13273,18 +13303,25 @@ pub async fn move_item_to_slot_handler(
                     ));
                     ApiError::with_code(StatusCode::CONFLICT, "move-slot-conflict", &m)
                 }
-                other => {
-                    st.push_log(&format!(
-                        "[move-to-slot] 500 item={item_id}: {other}"
-                    ));
-                    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &other.to_string())
-                }
+                other => media_write_error(&st, "move-to-slot", &other),
             }
         })?;
     st.push_log(&format!(
         "[move-to-slot] 200 item={item_id} targetSeries={} season={target_season} ep={}",
         body.target_series_id, body.target_episode_no
     ));
+    // BUG-1169：写成功即广播。detail/列表缓存收到后失效重读，用户立刻看到新槽位。
+    emit_media_changed(
+        &st,
+        json!({
+            "action": "move-to-slot",
+            "itemId": item_id,
+            "seriesId": body.target_series_id,
+            "season": target_season,
+            "episodeNo": body.target_episode_no,
+            "episodeId": rep.target_episode_id,
+        }),
+    );
     Ok(Json(json!(rep)))
 }
 
@@ -13616,7 +13653,7 @@ pub async fn attach_episode_images(
         .store
         .row_opt("SELECT 1 FROM media_episode WHERE id = ?1", params![id])
         .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        .map_err(|e| media_write_error(&st, "attach-images-exists", &e))?;
     if exists.is_none() {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "episode not found"));
     }
@@ -13624,7 +13661,7 @@ pub async fn attach_episode_images(
         .store
         .item_kinds(&body.item_ids)
         .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        .map_err(|e| media_write_error(&st, "attach-images-kind", &e))?;
     let rejected: Vec<i64> = body
         .item_ids
         .iter()
@@ -13641,7 +13678,12 @@ pub async fn attach_episode_images(
         .store
         .attach_episode_images(id, &body.item_ids)
         .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        .map_err(|e| media_write_error(&st, "attach-images", &e))?;
+    // BUG-1169：挂图改变了该集的主图/详情，广播让详情缓存失效重读。
+    emit_media_changed(
+        &st,
+        json!({"action": "attach-images", "episodeId": id, "attached": attached}),
+    );
     Ok(Json(json!({"ok": true, "attached": attached})))
 }
 
