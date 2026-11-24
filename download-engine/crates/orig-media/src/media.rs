@@ -8300,18 +8300,67 @@ impl Store {
         let mut removed: usize = 0;
         let (target_ep_id, became_secondary) = match target_slot {
             Some((ts_ep, ts_item)) if ts_item == item_id => (ts_ep, false),
-            Some((ts_ep, _)) => {
-                // 目标槽被占 → 并入备用来源（旧挂位已摘，不会撞 item_id 全表 UNIQUE）。
-                self.attach_episode_source(ts_ep, item_id).await?;
-                if let Some((cp_id, _)) = cur {
-                    if cp_id != ts_ep {
-                        // BUG-1068：显式让出原集主位。旧实现只调 remove_episode_if_orphan，
-                        // 「还有备用源」时整行不动 ⇒ 被移走的 item 继续占着主位，
-                        // 界面上就是「源在当前视频没有被清理掉」。
-                        removed += self.vacate_primary_after_move(cp_id, Some(ts_ep)).await?;
+            Some((ts_ep, ts_item)) => {
+                /* BUG-1172：目标槽被占时按 content_type 分流——**正片不能被附带内容压住**。
+                 *
+                 * 旧实现无条件「移入项降为备用来源」。当占位者是 history 遗留的
+                 * 附带内容（pt/pv/trailer/special/omake/other，比如一条预告片），
+                 * 而移入的是 main 正片时，这就把正片永远压成备用：API 按主条目报
+                 * `contentType=pt`，前端 mainEps 过滤掉该集 ⇒ 用户重归多少次都看不到
+                 * 刚落位的正片（真机：剧 1124 S2E7，正片 item 3148 被预告片 2746 压住）。
+                 *
+                 * 判据（与前端 `(e.contentType ?? 'main')` / `ITEM_CONTENT_TYPES` 同口径）：
+                 *   - 占位主条目 content_type != main（附带内容）且移入项 == main（缺省算 main）
+                 *     ⇒ **升主**：移入项改为主条目，原附带内容降为备用来源；
+                 *   - 其余（尤其占位已是 main）⇒ 维持既有语义：并入备用来源，不破坏
+                 *     用户 2026-11-04「同集多正片源」的裁定。
+                 *
+                 * 无论哪条分支，移入项此前的备用挂位都已在上方 cur_sec 摘除完毕 ⇒
+                 * 不会撞 `media_episode_source.item_id` 全表 UNIQUE。
+                 */
+                let occupant_ct = self.item_content_type(ts_item).await?;
+                let moving_ct = self.item_content_type(item_id).await?;
+                let occupant_is_extra = occupant_ct
+                    .as_deref()
+                    .map(|c| c != "main")
+                    .unwrap_or(false); // 查不到（异常）按 main 对待，不做升主
+                let moving_is_main = moving_ct
+                    .as_deref()
+                    .map(|c| c == "main")
+                    .unwrap_or(true); // 缺省 main，与前端兜底同口径
+                let promote = occupant_is_extra && moving_is_main && ts_item != item_id;
+                if promote {
+                    // **先让出移入项的原集主位**：`media_episode.item_id` 全表 UNIQUE，
+                    // 不移走就 UPDATE 目标集会撞约束（实测 UNIQUE constraint failed）。
+                    // vacate 内部有备用则升继任者、无备用则删幽灵集行（挂图随迁 ts_ep）。
+                    if let Some((cp_id, _)) = cur {
+                        if cp_id != ts_ep {
+                            removed += self.vacate_primary_after_move(cp_id, Some(ts_ep)).await?;
+                        }
+                    }
+                    // 移入正片 → 主条目（先换主位；此刻移入项原集主位已让出）。
+                    self.conn
+                        .execute(
+                            "UPDATE media_episode SET item_id = ?2 WHERE id = ?1",
+                            params![ts_ep, item_id],
+                        )
+                        .await?;
+                    // 原附带内容 → 备用来源（保留内容，不丢）。必须在换主位**之后**：
+                    // attach_episode_source 见 item 仍是主条目会早退不插（幂等保护）。
+                    self.attach_episode_source(ts_ep, ts_item).await?;
+                } else {
+                    // 既有语义：目标槽已是正片主位 ⇒ 并入备用来源。
+                    self.attach_episode_source(ts_ep, item_id).await?;
+                    if let Some((cp_id, _)) = cur {
+                        if cp_id != ts_ep {
+                            // BUG-1068：显式让出原集主位。旧实现只调 remove_episode_if_orphan，
+                            // 「还有备用源」时整行不动 ⇒ 被移走的 item 继续占着主位，
+                            // 界面上就是「源在当前视频没有被清理掉」。
+                            removed += self.vacate_primary_after_move(cp_id, Some(ts_ep)).await?;
+                        }
                     }
                 }
-                (ts_ep, true)
+                (ts_ep, !promote)
             }
             None => {
                 if let Some((cp_id, _)) = cur {
@@ -10925,6 +10974,19 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// BUG-1172：单条 content_type（真源 `media_item.content_type`，缺省 `main`）。
+    /// 判「附带内容占着正片槽主位」用；不存在的条目返回 `None`，调用方按 main 兜底
+    /// （与前端 `(e.contentType ?? 'main')` 同口径，避免存量 NULL 误判成附带内容）。
+    pub async fn item_content_type(&self, item_id: i64) -> libsql::Result<Option<String>> {
+        match self
+            .row_opt("SELECT content_type FROM media_item WHERE id = ?1", params![item_id])
+            .await?
+        {
+            Some(r) => Ok(Some(r.get::<String>(0)?)),
+            None => Ok(None),
+        }
     }
 
     /// 分集编辑：文本字段 + **槽位**（season / episode_no）。`None` = 不改该字段。
@@ -22345,6 +22407,111 @@ mod tests {
             .await,
             0,
             "源集清空后必须删除"
+        );
+    }
+
+    /// BUG-1172：目标槽主条目是**附带内容**（pt 预告片），移入的是 **main 正片**
+    /// ⇒ 正片必须**升主**，原附带内容降为备用来源。
+    /// 真机实证：剧 1124 S2E7 被 pt item 2746 占主位，重归的 main 正片 3148
+    /// 被压成备用 ⇒ API 报 pt ⇒ 前端 mainEps 过滤掉 E7，重归十余次都看不到。
+    #[tokio::test]
+    async fn bug1172_main_promotes_over_extra_content_occupant() {
+        let s = Store::open(tmp_db("bug1172_promote")).await.unwrap();
+        let src = s.create_series("源剧", None, "series", None, None).await.unwrap();
+        let dst = s.create_series("目标剧", None, "series", None, None).await.unwrap();
+        let pt_item = s
+            .upsert_media_item("local", "D:/x/bug1172_pt.mp4", "pt", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let main_item = s
+            .upsert_media_item("local", "D:/x/bug1172_main.mp4", "main", "video", None, None, None, None)
+            .await
+            .unwrap();
+        // 占位者是预告片（真库里 11-20 入库时留下的 pt）。
+        s.conn
+            .execute(
+                "UPDATE media_item SET content_type = 'pt' WHERE id = ?1",
+                params![pt_item],
+            )
+            .await
+            .unwrap();
+        let ep_src = s.add_episode_ranged(src, main_item, 1, 1, None).await.unwrap();
+        let ep_dst = s.add_episode_ranged(dst, pt_item, 2, 7, None).await.unwrap();
+
+        let rep = s.move_item_to_slot(main_item, dst, 2, 7).await.unwrap();
+        assert_eq!(rep.target_episode_id, ep_dst);
+        assert!(!rep.became_secondary, "正片升主，不得再标成备用来源");
+        let primary: i64 = s
+            .row_opt(
+                "SELECT item_id FROM media_episode WHERE id = ?1",
+                params![ep_dst],
+            )
+            .await
+            .unwrap()
+            .map(|r| r.get(0).unwrap())
+            .unwrap_or(0);
+        assert_eq!(primary, main_item, "S2E7 主条目必须是 main 正片");
+        // 原预告片保留为备用来源，内容不丢。
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                      WHERE episode_id = {ep_dst} AND item_id = {pt_item}"
+                )
+            )
+            .await,
+            1,
+            "被换下的预告片必须降为备用来源（不丢内容）"
+        );
+        assert_eq!(
+            s.item_content_type(main_item).await.unwrap().as_deref(),
+            Some("main"),
+            "升主后 API 读到的 contentType 必须是 main（前端 mainEps 才会显示 E7）"
+        );
+        // 原集主条目让出后清空删除（挂图无，走孤儿删除）。
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!("SELECT COUNT(*) FROM media_episode WHERE id = {ep_src}")
+            )
+            .await,
+            0,
+            "原集主条目已迁走 ⇒ 幽灵集行删除"
+        );
+    }
+
+    /// BUG-1172 反向突变守卫：目标槽已是 **main 正片**，移入另一条 main
+    /// ⇒ 维持既有语义「并入备用来源」（用户 2026-11-04 裁定，不许升主覆盖）。
+    #[tokio::test]
+    async fn bug1172_main_over_main_still_becomes_secondary() {
+        let s = Store::open(tmp_db("bug1172_no_promote")).await.unwrap();
+        let src = s.create_series("源剧", None, "series", None, None).await.unwrap();
+        let dst = s.create_series("目标剧", None, "series", None, None).await.unwrap();
+        let occupant = s
+            .upsert_media_item("local", "D:/x/bug1172_occ.mp4", "occ", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let moving = s
+            .upsert_media_item("local", "D:/x/bug1172_mov.mp4", "mov", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.add_episode_ranged(src, moving, 1, 1, None).await.unwrap();
+        let ep_dst = s.add_episode_ranged(dst, occupant, 1, 1, None).await.unwrap();
+        let rep = s.move_item_to_slot(moving, dst, 1, 1).await.unwrap();
+        assert!(rep.became_secondary, "目标已是 main 正片 ⇒ 移入项必须并入备用来源");
+        assert_eq!(item_at(&s, dst, 1).await, occupant, "原 main 主条目不得被覆盖");
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                      WHERE episode_id = {ep_dst} AND item_id = {moving}"
+                )
+            )
+            .await,
+            1,
+            "移入的 main 必须登记为备用来源（内容不丢）"
         );
     }
 
