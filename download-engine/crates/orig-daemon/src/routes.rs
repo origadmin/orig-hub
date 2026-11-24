@@ -4059,6 +4059,11 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/hashes/backfill",
             axum::routing::post(orig_media::routes::media_hash_backfill),
         )
+        // BUG-1160：本地条目字节归仓 .blobs/ab/cd/<hash>（新入库 + 存量迁移同一逻辑）
+        .route(
+            "/api/media/blobs/house-local",
+            axum::routing::post(orig_media::routes::media_house_local_blobs),
+        )
         // M2 缓存模块独立路由组（BUG-051 §0：缓存不再挂在 TG 端）
         .with_state(state)
 }

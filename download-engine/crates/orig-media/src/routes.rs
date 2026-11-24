@@ -5815,6 +5815,66 @@ pub async fn media_hash_backfill(
     Ok(Json(json!(rep)))
 }
 
+/// `POST /api/media/blobs/house-local` body `{"ids":[1,2,3]}`
+/// — BUG-1160 存量迁移：把本地条目的字节搬进 `.blobs/ab/cd/<hash>`，
+/// `file_path` 改为 blob 绝对路径并建 `media_blob` 引用计数。
+///
+/// **幂等**：`file_path` 已在 `.blobs` 内、或字节已存在（同 hash）时跳过搬运，
+/// 只补引用计数；逐条返回 `{id, before, after, hash, size, status}`，
+/// 失败项 `status:"error"` 带原因、不影响其余条目。与 `import_media_items`
+/// 共用 [`house_local_item_bytes`] —— 新入库与存量迁移只有一条归仓逻辑。
+pub async fn media_house_local_blobs(
+    State(st): State<Arc<AppState>>,
+    body: Option<Json<serde_json::Value>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let p = crate::cache::write_params(body, None::<Query<HashMap<String, String>>>);
+    let ids: Vec<i64> = p
+        .get("ids")
+        .map(String::as_str)
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.trim().parse::<i64>().ok())
+        .collect();
+    let mut results = Vec::new();
+    for id in ids {
+        let item = match st.store.get_media_item(id).await {
+            Ok(Some(it)) => it,
+            Ok(None) => {
+                results.push(json!({"id": id, "status": "not-found"}));
+                continue;
+            }
+            Err(e) => {
+                results.push(json!({"id": id, "status": "error", "reason": e.to_string()}));
+                continue;
+            }
+        };
+        let before = item.file_path.clone().unwrap_or_default();
+        let hash = item.content_hash.as_deref();
+        if before.trim().is_empty() {
+            results.push(json!({"id": id, "status": "no-bytes", "before": before}));
+            continue;
+        }
+        match house_local_item_bytes(&st, id, &before, hash).await {
+            Ok((h, after, size)) => {
+                results.push(json!({
+                    "id": id, "status": "housed", "before": before,
+                    "after": after, "hash": h, "size": size,
+                }));
+            }
+            Err(e) => {
+                results.push(json!({
+                    "id": id, "status": "error", "before": before, "reason": e.to_string(),
+                }));
+            }
+        }
+    }
+    st.push_log(&format!(
+        "/api/media/blobs/house-local: processed {} item(s)",
+        results.len()
+    ));
+    Ok(Json(json!({"items": results, "count": results.len()})))
+}
+
 /// GET /api/media/export/preview?seriesIds=1,2,3 — 导出完备性校验（byte-ownership P5，只读）。
 ///
 /// 逐剧集列出导出阻断项（缺字节/缺简介/缺图/零字节）；`seriesIds` 缺省 = 全库。
@@ -6052,6 +6112,60 @@ pub async fn library_organize_snapshot(
     Ok(Json(payload))
 }
 
+/// BUG-1160：把本地字节归仓到 `<download_root>/.blobs/ab/cd/<hash>` —— 新入库与
+/// 存量迁移**共用**这一处，杜绝两条存储范式。
+///
+/// 与 D24-A 的 TG 归仓同款：先算/复用内容 hash，把源字节 copy 到 blob（跨卷安全、
+/// 同 hash 已存在则不覆盖），再用 `backfill_item_bytes_with_blob` 一次事务写
+/// `file_path` + `content_hash` + blob 引用计数。任何一步失败都**保留原路径**，
+/// 由调用方决定是否退回只记 hash（BUG-420 旧语义）。
+///
+/// 返回 `(hash, blob路径字符串, 字节数)`；`file_path` 已是 blob 内路径时跳过搬运、
+/// 只补引用计数（幂等）。
+async fn house_local_item_bytes(
+    st: &Arc<AppState>,
+    id: i64,
+    src_path: &str,
+    hash: Option<&str>,
+) -> std::io::Result<(String, String, i64)> {
+    let pb = std::path::PathBuf::from(src_path);
+    let already = crate::blob::is_blob_path(&pb);
+    let pb_for_hash = pb.clone();
+    let h = match hash {
+        Some(h) if h.len() >= 4 => h.to_string(),
+        _ => tokio::task::spawn_blocking(move || crate::blob::hash_file(&pb_for_hash))
+            .await
+            .map_err(|e| {
+                std::io::Error::new(std::io::ErrorKind::Other, format!("join: {e}"))
+            })??,
+    };
+    let download_root = st.store.download_root().await;
+    let blob = crate::blob::blob_path(&download_root, &h);
+    let (src, dst, root) = (pb, blob.clone(), download_root.clone());
+    let size = tokio::task::spawn_blocking(move || -> std::io::Result<i64> {
+        if !already && !dst.exists() {
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let tmp = crate::blob::tmp_path(&root);
+            std::fs::copy(&src, &tmp)?;
+            // rename 失败（跨卷/占用）时 tmp 留在 _tmp 区，被 BUG-846 策略管理，
+            // 不影响源字节；下次归仓重试会再算一份 tmp。
+            std::fs::rename(&tmp, &dst)?;
+        }
+        Ok(std::fs::metadata(&dst).map(|m| m.len() as i64).unwrap_or(0))
+    })
+    .await
+    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("join: {e}")))??;
+    let blob_str = orig_core::paths::to_wire(&blob);
+    // 一次事务：release 旧 hash → acquire 新 hash → 写 file_path/hash/cache_status。
+    let _ = st
+        .store
+        .backfill_item_bytes_with_blob(id, &blob_str, None, &h, size)
+        .await;
+    Ok((h, blob_str, size))
+}
+
 /// 导入请求体：批量条目（本地路径或 TG 引用）。
 #[derive(Deserialize)]
 pub struct ImportReq {
@@ -6168,22 +6282,33 @@ pub async fn import_media_items(
             )
             .await
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-        // BUG-420：本地导入的条目**当场**算内容 hash —— 归并判据（BUG-407/408）用它
-        // 认「同一份文件」，而这条路径此前完全不写 hash（只能等下次启动回填，
-        // 期间导入→合并会退化成「各占一集」）。只写内容身份，不碰 blob 引用计数。
+        // BUG-420 + BUG-1160：本地导入的条目**当场**算内容 hash 并把字节**归仓到
+        // `<download_root>/.blobs/ab/cd/<hash>`。旧实现只写 content_hash、不搬字节，
+        // `file_path` 仍指调用方给的绝对路径（实测 stream-ingest 的 30 条指向插件
+        // output 目录，`.blobs` 里 30/30 全缺）——形成 `.blobs/hash` 之外的第二条
+        // 运行存储路径，违反统一存储铁律。归仓与 TG 路径同款：
+        // `backfill_item_bytes_with_blob` 一次事务写 file_path + content_hash +
+        // blob 引用计数；搬运用 copy 后再改路径，任何一步失败都保留原路径（可重试）。
         if source != "tg" {
             if let Some(p) = path.as_deref() {
-                let pb = std::path::PathBuf::from(p);
-                if let Ok(h) = tokio::task::spawn_blocking(move || crate::blob::hash_file(&pb))
-                    .await
-                    .unwrap_or_else(|e| {
-                        Err(std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            format!("join: {e}"),
-                        ))
-                    })
-                {
-                    let _ = st.store.set_item_content_hash(id, &h).await;
+                if let Err(e) = house_local_item_bytes(&st, id, p, None).await {
+                    // 归仓失败（源读不到/磁盘错误）→ 退化为 BUG-420 旧语义：只算
+                    // content_hash、保留原 file_path，供下次回填/人工排查，不阻断导入。
+                    let pb = std::path::PathBuf::from(p);
+                    if let Ok(h) = tokio::task::spawn_blocking(move || crate::blob::hash_file(&pb))
+                        .await
+                        .unwrap_or_else(|join| {
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::Other,
+                                format!("join: {join}"),
+                            ))
+                        })
+                    {
+                        let _ = st.store.set_item_content_hash(id, &h).await;
+                    }
+                    st.push_log(&format!(
+                        "/api/media/items: BUG-1160 house item {id} failed ({e}), kept original path"
+                    ));
                 }
             }
         }
