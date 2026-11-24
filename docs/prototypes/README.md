@@ -62,13 +62,15 @@
   4. `growType=auto-height`，paragraph 仅 key/type/children/fills 四字段。
   - 权威格式取自 Penpot 官方 Wireframing kit 模板导出的 text shape；重建脚本 `scripts/penpot/rebuild_text_shapes.py` 按此把旧 `text` 字段一次性重建为权威结构（含 positionData），TG 27/27、在线流 44/44。已用 CDP 截图亲见画布显示全部文字（OrigHub/主导航/下载/封面/相册等）。
   - 门禁须校验 content 树 + fontId + positionData + growType，缺一即红。
-- **方法论纠偏（记取）**：曾三次误判——①只补 fontId/camelCase 就以为修好；②把 `content` 迁移判为「渲染死循环」并回退；③用 `#render text` 元素数当判据（Penpot 2.x 用 WASM/canvas 绘制，DOM 里根本没有 `<text>`）。真正有效的判据是 **CDP 截图 + ViewImage 亲眼确认**，导出往返只能证明文件结构、不能证明渲染。
+- **视觉体系（BUG-1155，2026-11-24 用户反馈「文字正常但样式丑陋割裂」后定稿）**：`rebuild_text_shapes.py` 只解决了「能显示」，但把 `positionData.fills` 写死 `#000000`（canvas 只认它⇒蓝底按钮黑字）、行高写死 31.5px（文字下沉溢出）、rect 圆角全 0；stream 文件三张卡片坐标全 (0,0) 重叠。`scripts/penpot/restyle_prototypes.py` 按 shape name 查样式表重排：8px 栅格、5 级字号（20/16/14/12/11）、统一 token 配色（`#111827/#374151/#6B7280/#9CA3AF` + 主色 `#2563EB`）、卡片/按钮圆角 6–12px、positionData 颜色取 run fills 且行高=字号×1.3、文字按容器居中。已从可恢复基线重跑并就地导入 Penpot 实例（`import-binfile` 带 `file-id`，保留实例 file ID）。
+  - **判据（`verify_prototype_style.py --teeth`）**：positionData 颜色必须等于 run fills、行高随字号、rect 圆角 ≥6（结构性通栏 rect-1/2/16/13 豁免）、stream 三张卡片 x 不得重复；7 组反向变异全红。
+- **方法论纠偏（记取）**：曾三次误判——①只补 fontId/camelCase 就以为修好；②把 `content` 迁移判为「渲染死循环」并回退；③用 `#render text` 元素数当判据（Penpot 2.x 用 WASM/canvas 绘制，DOM 里根本没有 `<text>`）。真正有效的判据是 **CDP 截图 + ViewImage 亲眼确认**，导出往返只能证明文件结构、不能证明渲染。第四次：只让文字显示不等于样式合格，必须再过配色/圆角/行高/重叠四道文案判据（BUG-1155）。
 
 ## 6. 流程变更与门禁
 
 - 流程规格：`docs/rules/prototype-flow.md`（UI 改动的评审闸门，映射缺陷生命周期 `stage:方案评审 → 确定`）。
 - 原型真源：`docs/rules/bug-lifecycle.md §三` 已改为指向 `docs/prototypes/` 与本流程文档。
-- 门禁：`verify_prototypes.py` 检查 `.penpot` 原生文件（zip 结构 + shape 数 + 每片段合法 + text 字体字段）、映射表、docs 入口、生效 MCP 配置路径。`--teeth` 含「shape 清空」「文件损坏」「text 缺 fontId」等 10 组反向变异，禁恒绿。
+- 门禁：`scripts/verify_prototypes.py`（zip 结构 + shape 数 + text 字体字段，12 组反向变异）+ `scripts/verify_prototype_style.py`（颜色/行高/圆角/卡片几何，7 组反向变异），两者 `--teeth` 均须全红。
 - 既有资产：`index.html` / 两张 SVG 已按完整迁移裁定删除，不再作为过渡形态保留。
 
 ## 7. 验收判据

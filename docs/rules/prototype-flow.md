@@ -6,7 +6,7 @@ topic: ux
 module: docs
 decided-by: 用户 2026-11-24（「计划使用 Penpot 作为原型设计，并添加这部分流程」）
 decided-at: 2026-11-24
-landed-in: docs/prototypes/README.md · scripts/verify_prototypes.py
+landed-in: docs/prototypes/README.md · scripts/verify_prototypes.py · scripts/verify_prototype_style.py
 superseded-by: —
 ---
 
@@ -38,7 +38,7 @@ superseded-by: —
 | 讨论 / 方案评审 | 若需新界面：从代码与裁定文档反推，在 Penpot 实例内更新设计文件并用 `export-binfile` 导出覆盖仓内 `.penpot`；改 `docs/prototypes/README.md` 映射表 | `docs/prototypes/*.penpot`、映射表新行 | 映射表每行指到真实仓内文件或已裁定文档，禁止无来源设计 |
 | 确定 | 用户按编号确认原型表达；冲突走 `AGENTS.md §3` 裁定，不改旧档 | BUG 评论记确认结论 | 未确认 ⇒ `WAIT:USER`，代码不动 |
 | 执行 | 代码改动只实现已确认原型；几何改动另按 `ui-change-protocol.md` P1–P5 先红后绿 | 提交体引 BUG 号 | 改动与原型冲突 ⇒ 回「讨论」，不得自行改原型 |
-| 完成 / 关闭 | 跑 `scripts/verify_prototypes.py` 常态 + `--teeth`，截图/点击路径入验收证据 | 门禁 PASS 记录 | 断言无牙（teeth 非全红）⇒ 不放行关闭 |
+| 完成 / 关闭 | 跑 `scripts/verify_prototypes.py` 与 `scripts/verify_prototype_style.py` 常态 + `--teeth`，截图/点击路径入验收证据 | 门禁 PASS 记录 | 断言无牙（teeth 非全红）⇒ 不放行关闭 |
 
 ## 3. 资产形态与选用
 
@@ -70,6 +70,8 @@ superseded-by: —
 |---|---|
 | `python scripts/verify_prototypes.py` | 常态：两张 `.penpot` 为合法 zip（manifest+file+page+shape 片段齐全、shape 数达标、每片段 JSON 合法）、每个 text 的 `content` 树 + `fontId/fontVariantId` + `positionData` + `growType=auto-height` 齐全（缺一画布文字为空白，BUG-1154）、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
 | `python scripts/verify_prototypes.py --teeth` | 十二种反向变异全红：断入口 / 删映射行 / 删 Penpot 格式声明 / 资产仍被忽略 / 断流程入口 / 配置写回旧路径 / shape 清空 / 文件损坏 / text 全缺 fontId / text 部分缺 fontVariantId / text 缺 positionData / 内容退回 text 字段；缺一即 FAIL |
+| `python scripts/verify_prototype_style.py` | 常态：每个 text 的 `positionData.fills` 颜色 == `content` run fills（BUG-1155：canvas 只认 positionData，写死黑色 ⇒ 蓝底黑字）、`positionData.height ≈ fontSize×1.3`（写死 31.5px ⇒ 文字下沉）、非结构性 rect 圆角 ≥6、stream 三张卡片 x 不重复（曾全 (0,0) 重叠）；结构性 rect-1/2/16/13 贴边豁免 |
+| `python scripts/verify_prototype_style.py --teeth` | 七种反向变异全红：两文件各 color / lineheight / radius + stream 专属 overlap；缺一即 FAIL |
 | `python scripts/check-bug-lifecycle.py --check` | 本批 BUG `## 关联` 须指向 `docs/prototypes/` 或本文件（`docs/rules/prototype-flow.md`）等真实前期文档 |
 
 ## 6. 关联
