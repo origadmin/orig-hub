@@ -9,7 +9,7 @@
 > |---|---|
 > | **看某个功能怎么实现**（例：下载的设计与实现逻辑） | [`docs/design/INDEX.md §0`](design/INDEX.md) → 该域 [`specs/feature-<域>.md`](design/specs/feature-download.md) → §0 一屏速查表按章下钻 |
 > | **写第一个第三方插件 / 找开发文档** | [`docs/PLUGIN_DEV_GUIDE.md`](PLUGIN_DEV_GUIDE.md) —— 唯一入口：目录约定 → manifest → capabilities → ui 模板 → 打包 → 安装启用 → 代理与配置 → 自检；其余插件文档按下钻状态矩阵使用 |
-> | **看 / 改 UI 原型**（改界面前的可评审依据） | [`docs/prototypes/README.md`](prototypes/README.md) → [`index.html`](prototypes/index.html) 可点击原型 + 两张可导入 Penpot 的 SVG 线框；每行元素都映射回代码/裁定 |
+> | **看 / 改 UI 原型**（改界面前的可评审依据） | [`docs/prototypes/README.md`](prototypes/README.md) → [`tg-channel-content.penpot`](prototypes/tg-channel-content.penpot) + [`stream-ingest-card.penpot`](prototypes/stream-ingest-card.penpot) 两张 Penpot 原生设计文件（唯一原型资产，用 `http://localhost:9090` 打开）；每行元素都映射回代码/裁定 |
 > | **Penpot 原型流程**（何时建 / 怎么评审 / 门禁） | [`docs/rules/prototype-flow.md`](rules/prototype-flow.md) —— UI 改动的评审闸门，与缺陷生命周期阶段映射 |
 > | 看**文档该写哪些** / 全部文档清单 | [`docs/standards/design-doc-standard.md`](standards/design-doc-standard.md)（写作元标准：14 章矩阵 + 四类模板）→ [`docs/design/INDEX.md`](design/INDEX.md)（分类清单） |
 >

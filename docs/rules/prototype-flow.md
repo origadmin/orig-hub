@@ -25,7 +25,8 @@ superseded-by: —
 | 工具 | **Penpot**（MPL 2.0、自托管、SVG/CSS/JSON 开放格式、官方 MCP Server）；Excalidraw 仅草图备选 |
 | 何时必须建 | 改动涉及**界面结构 / 交互路径 / 控件可见性**的 BUG 或功能，在 `stage:方案评审 → 确定` 之间必须产出原型资产 |
 | 何时豁免 | 纯文案 / i18n、纯后端、纯门禁脚本改动；豁免须在 BUG `## 关联` 写明理由 |
-| 资产分层 | ① `index.html` 可点击原型＝**用户评审入口（零依赖）**；② 两张 SVG 线框＝**Penpot 导入源**；③ Penpot 原生文件＝可选，需实例与插件连接 |
+| 资产形态 | **Penpot 原生文件（`.penpot`）为唯一原型资产**（用户 2026-11-24 完整迁移裁定）；HTML/SVG 过渡形态已删除 |
+| 原型存放 | 仓内 `.penpot`（可 diff、换机器可导入）+ 本地自托管实例（打开即评审/编辑）双向一致 |
 | 真源关系 | 原型**从项目反推**（代码 + 已裁定文档），不是凭空新设计；每行元素必须有映射表来源 |
 | 生效条件 | 原型经用户按编号确认后，才可作为 `所改必有所依` 的前期依据；未确认时改动一律挂在 `WAIT:USER` |
 
@@ -34,7 +35,7 @@ superseded-by: —
 | 阶段 | 动作 | 产物 | 判据 |
 |---|---|---|---|
 | 记录 / 分析 | 读出涉及界面的位置与交互；查 `docs/prototypes/README.md` 映射表有无现成目标态 | BUG `## 现象` 列清位置 | 命中现有原型 → 直接引用；无 → 进「讨论」 |
-| 讨论 / 方案评审 | 若需新界面：从代码与裁定文档反推，落 SVG 线框 + HTML 可点击路径；改 `docs/prototypes/README.md` 映射表 | `docs/prototypes/index.html`、两张 SVG、映射表新行 | 映射表每行指到真实仓内文件或已裁定文档，禁止无来源设计 |
+| 讨论 / 方案评审 | 若需新界面：从代码与裁定文档反推，在 Penpot 实例内更新设计文件并用 `export-binfile` 导出覆盖仓内 `.penpot`；改 `docs/prototypes/README.md` 映射表 | `docs/prototypes/*.penpot`、映射表新行 | 映射表每行指到真实仓内文件或已裁定文档，禁止无来源设计 |
 | 确定 | 用户按编号确认原型表达；冲突走 `AGENTS.md §3` 裁定，不改旧档 | BUG 评论记确认结论 | 未确认 ⇒ `WAIT:USER`，代码不动 |
 | 执行 | 代码改动只实现已确认原型；几何改动另按 `ui-change-protocol.md` P1–P5 先红后绿 | 提交体引 BUG 号 | 改动与原型冲突 ⇒ 回「讨论」，不得自行改原型 |
 | 完成 / 关闭 | 跑 `scripts/verify_prototypes.py` 常态 + `--teeth`，截图/点击路径入验收证据 | 门禁 PASS 记录 | 断言无牙（teeth 非全红）⇒ 不放行关闭 |
@@ -43,11 +44,10 @@ superseded-by: —
 
 | 形态 | 文件 | 用途 | 依赖 |
 |---|---|---|---|
-| 可点击原型 | `docs/prototypes/index.html` | **默认评审入口**：侧栏切换、看图灯箱、相册单层展开、搜索计数、入库流程与任务进度 | 无，浏览器直接打开 |
-| 导入线框 | `docs/prototypes/tg-channel-content.svg`、`stream-ingest-card.svg` | 供 Penpot 导入后继续编辑，作为可编辑设计稿的起点 | Penpot 实例 |
-| Penpot 原生文件 | 用户实例内，不入库 | 交互原型 / 组件复用 / 版本历史 | 实例 + 插件连接 |
+| Penpot 原生文件（唯一） | `docs/prototypes/tg-channel-content.penpot`、`stream-ingest-card.penpot` | **唯一评审/编辑入口**：可编辑设计稿、组件复用、版本历史 | 自托管实例（打开即评审）；仓内文件换机器可导入 |
+| 实例编排 | `scripts/penpot/docker-compose.yml` | 本地自托管实例（backend/frontend/exporter/postgres/redis） | Docker |
 
-**规则**：任何原型改动必须同步更新 `index.html` 与映射表；SVG 是可选增强，**不得**因 Penpot 未启动而阻塞评审。
+**规则**：任何原型改动必须同步更新 `.penpot` 与映射表；`.penpot` 是唯一资产，不再保留 HTML/SVG 过渡形态。AI 可通过 RPC（`import-binfile`/`export-binfile`/`get-file`）直连实例读写，不依赖浏览器插件连接。
 
 ## 4. 工具链与环境（2026-11-24 实测）
 
@@ -57,8 +57,9 @@ superseded-by: —
 | Penpot MCP Server | `http://localhost:4401/mcp` | Streamable HTTP；`GET` 返 406 是正常的协议拒绝，握手须 `POST` + `Accept: application/json, text/event-stream` |
 | 插件 manifest | `http://localhost:4400/manifest.json` | vite preview 提供，200 |
 | 工具面 | `execute_code` / `high_level_overview` / `penpot_api_info` / `export_shape` / `import_image` | `execute_code` 在插件未连接时返回 `No Penpot plugin instances are currently connected` |
-| Docker daemon | 已运行（`Server Version 29.7.2`） | `penpotapp/backend`、`frontend`、`exporter`、`postgres` 镜像已在本地，尚无容器 |
-| 自托管实例 | **未启动，待拍板** | 启动会引入常驻服务、端口与数据卷，不在无裁定情况下擅自执行 |
+| Docker daemon | 已运行（`Server Version 29.7.2`） | 五容器由 `scripts/penpot/docker-compose.yml` 编排 |
+| 自托管实例 | **已跑通**（`http://localhost:9090`） | 用户裁定完整迁移后启动；`import-binfile` RPC 已把两张 `.penpot` 导入并做导出往返验证 |
+| RPC 直连 | `POST /api/main/methods/<method>` | `login-with-password` / `import-binfile` / `export-binfile` / `get-file` 已验证；不依赖插件连接 |
 
 **新配置生效条件**：连接器管理页右上角自定义连接器入口点「信任」，并重启会话后工具列表出现 `penpot` 才算接入成功。
 **插件连接条件**：在设计文件内通过开发 URL 加载插件并点「Connect to MCP server」，此为浏览器 GUI 操作，AI 不代替点击。
@@ -67,8 +68,8 @@ superseded-by: —
 
 | 门禁 | 判据 |
 |---|---|
-| `python scripts/verify_prototypes.py` | 常态：四类资产非空、HTML 关键控件、SVG 判据、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
-| `python scripts/verify_prototypes.py --teeth` | 五种反向变异全红：断入口 / 删映射行 / 删搜索控件 / 删 SVG 判据 / 资产仍被忽略；缺一即 FAIL |
+| `python scripts/verify_prototypes.py` | 常态：两张 `.penpot` 为合法 zip（manifest+file+page+shape 片段齐全、shape 数达标、每片段 JSON 合法）、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
+| `python scripts/verify_prototypes.py --teeth` | 八种反向变异全红：断入口 / 删映射行 / 删 Penpot 格式声明 / 资产仍被忽略 / 断流程入口 / 配置写回旧路径 / shape 清空 / 文件损坏；缺一即 FAIL |
 | `python scripts/check-bug-lifecycle.py --check` | 本批 BUG `## 关联` 须指向 `docs/prototypes/` 或本文件（`docs/rules/prototype-flow.md`）等真实前期文档 |
 
 ## 6. 关联

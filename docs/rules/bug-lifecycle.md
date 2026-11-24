@@ -153,7 +153,7 @@
 | 式样 | `docs/standards/style.md` / `dev.md` / `module.md`（`AGENTS.md §0` 标准三件套）、`page-structure-standard.md`、`dialog.md`、`buttons.md` 等 22 份 | UI/交互改动前先对样式与结构标准 |
 | 设计 | `docs/design/*.md`（**54 篇**） | 功能方案、边界裁定 |
 | 架构 | `docs/standards/interfaces.md` / `module.md` / `module-interface-boundary.md`、`docs/review/` | 端点、模块边界、契约 |
-| 原型 | `docs/prototypes/`（`README.md` 映射表 + `index.html` 可点击原型 + 两张 SVG 线框）；流程见 `docs/rules/prototype-flow.md` | 视觉与布局原型，UI 改动的评审闸门 |
+| 原型 | `docs/prototypes/`（`README.md` 映射表 + `tg-channel-content.penpot` / `stream-ingest-card.penpot` 两张 Penpot 原生设计文件，唯一原型资产）；流程见 `docs/rules/prototype-flow.md` | 视觉与布局原型，UI 改动的评审闸门 |
 | 流程 | `docs/rules/*.md`（含 `acceptance-flow.md`、`doc-first.md`）、`docs/README.md`（文档地图唯一入口） | 流程与验收口径 |
 
 **判据**：动代码前，该 BUG 的 `## 关联` 必须能指向 ≥1 份**真实存在**的上述文档，并说明依的是哪条。
