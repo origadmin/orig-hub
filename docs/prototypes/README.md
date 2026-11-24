@@ -11,12 +11,11 @@
 | Excalidraw | 快速草图备选 | MIT；适合线框，不是完整交互原型工具 |
 | Canva / Designkit 类连接器 | 不用 | 不是从代码反推 UI 的工具，不能作为项目前期依据 |
 
-原型资产做成**不依赖 Penpot 服务**的两种形态，保证换机器也能评审：
+**目标态（用户 2026-11-24 裁定）：完整迁移到 Penpot，原型资产以 Penpot 原生设计文件为准，不留 HTML/SVG 过渡形态。**
 
-- `index.html`：无需服务器，直接打开即可点击的原型。
-- `tg-channel-content.svg` / `stream-ingest-card.svg`：可导入 Penpot 继续编辑的线框。
-
-Penpot 实例可用后，再通过官方 MCP Server 把这两张 SVG 落成可编辑的 Penpot 文件；不假设远程设计服务已存在（本机环境实测见 §6）。
+- 本地自托管实例已跑通：`docker compose -f scripts/penpot/docker-compose.yml up -d`，UI `http://localhost:9090`（见 §6）。
+- Penpot MCP Server（`http://localhost:4401/mcp`）可在设计文件内通过插件连接后，由 AI 读写设计文件。
+- 当前仓库中的 `index.html` / 两张 SVG 是**待迁移的旧资产**，迁移完成后删除；在此之前门禁仍校验它们，避免过渡期无评审依据。
 
 ## 2. 当前资产
 
@@ -62,7 +61,7 @@ Penpot 实例可用后，再通过官方 MCP Server 把这两张 SVG 落成可�
 - Penpot 官方 MCP Server 已在本机启动：`http://localhost:4401/mcp`，Streamable HTTP `initialize` 与 `tools/list` 均返回 200；可用工具含 `execute_code` / `high_level_overview` / `penpot_api_info` / `export_shape` / `import_image`。
 - 插件 manifest 已在本机提供：`http://localhost:4400/manifest.json` 返回 200。
 - **环境修复（2026-11-24 18:25 CST）**：MCP 配置原先误写到 `~/.workbuddy-ai/mcp.json`（客户端不读取，工具始终不出现），已合并到生效路径 `~/.workbuddy/mcp.json`（`penpot` → `type:http` + `url`）。新配置不在当前会话自动生效：需在连接器管理页右上角自定义连接器入口点击信任，并重启会话后工具才会出现。
-- **Docker daemon 事实更正（2026-11-24 实测）**：`docker info` 返回 `Server Version 29.7.2`，daemon 已运行；本地已有 `penpotapp/backend`、`penpotapp/frontend`、`penpotapp/exporter`、`postgres` 镜像，但尚无 Penpot 容器。自托管实例的启动需要拍板（会引入常驻服务、端口与数据卷），不在本轮擅自执行。
+- **自托管实例已跑通（2026-11-24 11:25 CST，用户裁定完整迁移后执行）**：`scripts/penpot/docker-compose.yml` 起五容器（backend/frontend/exporter/postgres:16/redis:7），UI `http://localhost:9090` 返回 200，backend workers 全部 started。根因修复：本地 backend 镜像的 PG JDBC 拒绝 URL userinfo（`penpot:penpot@host` 被误当端口），改为 URI 不含凭据 + `PENPOT_DATABASE_USERNAME/PASSWORD` 独立字段；另以 `run-backend.sh` 用 `-cp` 启动绕开 `-jar` 的 classloader 隔离。
 - Penpot 插件必须在设计文件内通过开发 URL 加载并点“Connect to MCP server”；这一步是浏览器 GUI 操作，AI 不能代替点击。即使 MCP 服务端与配置都已就绪，`execute_code` 在插件未连接时仍返回 `No Penpot plugin instances are currently connected`。
 - 复测补充（2026-11-24 18:01 CST）：普通 `GET http://localhost:4401/mcp` 返回 `406`，这是 Streamable HTTP 的正确协议拒绝；合法握手须 `POST` 且带 `Accept: application/json, text/event-stream`，实测返回 `200` 并分配 `mcp-session-id`。WorkBuddy 侧连接是否随会话重启生效，仍以工具列表出现 `penpot` 为准。
 - 工具面实测：`tools/list` 返回 `execute_code` / `high_level_overview` / `penpot_api_info` / `export_shape` / `import_image`。调用 `execute_code` 返回 `Tool execution failed: Error: No Penpot plugin instances are currently connected. Please ensure the plugin is running and connected.`，证明服务端和工具链正常，缺口只在设计文件内的插件连接。

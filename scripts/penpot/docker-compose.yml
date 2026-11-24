@@ -1,0 +1,86 @@
+# Local self-hosted Penpot for OrigHub UI prototypes (BUG-1154).
+# All images are already present locally. Start:  docker compose -f scripts/penpot/docker-compose.yml up -d
+# Stop:    docker compose -f scripts/penpot/docker-compose.yml down
+# Web UI:  http://localhost:9090
+services:
+  penpot-postgres:
+    image: postgres:16-alpine
+    container_name: orig-hub-penpot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: penpot
+      POSTGRES_PASSWORD: penpot
+      POSTGRES_DB: penpot
+    volumes:
+      - penpot-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U penpot -d penpot"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  penpot-redis:
+    image: redis:7-alpine
+    container_name: orig-hub-penpot-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  penpot-backend:
+    image: penpotapp/backend:latest
+    container_name: orig-hub-penpot-backend
+    restart: unless-stopped
+    depends_on:
+      penpot-postgres:
+        condition: service_healthy
+      penpot-redis:
+        condition: service_started
+    environment:
+      # PG JDBC rejects userinfo@host in URL; credentials go in separate vars.
+      PENPOT_DATABASE_URI: postgresql://penpot-postgres/penpot
+      PENPOT_DATABASE_USERNAME: penpot
+      PENPOT_DATABASE_PASSWORD: penpot
+      PENPOT_REDIS_URI: redis://penpot-redis/0
+      PENPOT_FLAGS: disable-email-verification enable-registration
+      PENPOT_PUBLIC_URI: http://localhost:9090
+      PENPOT_SECRET_KEY: orighub-local-penpot-dev-secret-change-me
+      PENPOT_PASSWORD_MANAGER: pbkdf2
+      PENPOT_TELEMETRY_ENABLED: "false"
+      PENPOT_HTTP_SERVER_HOST: "0.0.0.0"
+      PENPOT_HTTP_SERVER_PORT: "8080"
+      PENPOT_CORS_ORIGIN: http://localhost:9090
+    entrypoint: ["/bin/bash", "/run-backend.sh"]
+    volumes:
+      - penpot-assets:/opt/penpot/assets
+      - ./run-backend.sh:/run-backend.sh:ro
+
+  penpot-exporter:
+    image: penpotapp/exporter:latest
+    container_name: orig-hub-penpot-exporter
+    restart: unless-stopped
+    depends_on:
+      - penpot-backend
+    environment:
+      PENPOT_PUBLIC_URI: http://localhost:9090
+      PENPOT_REDIS_URI: redis://penpot-redis/0
+      PENPOT_SECRET_KEY: orighub-local-penpot-dev-secret-change-me
+
+  penpot-frontend:
+    image: penpotapp/frontend:latest
+    container_name: orig-hub-penpot-frontend
+    restart: unless-stopped
+    depends_on:
+      - penpot-backend
+      - penpot-exporter
+    ports:
+      - "9090:8080"
+    environment:
+      PENPOT_PUBLIC_URI: http://localhost:9090
+      PENPOT_BACKEND_URI: http://penpot-backend:8080
+      PENPOT_EXPORTER_URI: http://penpot-exporter:6061
+      PENPOT_MCP_URI: http://penpot-backend:6060
+      PENPOT_MCP_URI_WS: http://penpot-backend:6060
+      PENPOT_NITRATE_URI: http://penpot-backend:8080
+
+volumes:
+  penpot-postgres:
+  penpot-assets:
