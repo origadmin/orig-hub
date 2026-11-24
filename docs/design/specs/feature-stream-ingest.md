@@ -7,7 +7,7 @@ decided-by: 用户（2026-11-19 C 方案 + 2026-11-20 九点反馈第 1/5 点：
 decided-at: 2026-11-19
 landed-in: projects/orig-hub-stream-ingest；hub 侧零改动（复用 /api/media/ohc、/ohc/meta、/ohc/segment 与 PluginPage/TemplateRenderer）
 superseded-by: —
-scope: 通用网页 HLS 流 → 本地视频 → .ohc 合集的 service 型插件。检索主线；格式真源见 docs/standards/ohc-format.md，架构裁定见 decisions/stream-ingest-plugin-2026-11-19.md；列表视觉判据见 decisions/nine-point-ux-and-logic-ruling-2026-11-20.md §1/§3（宿主统一卡片模板），全局视口见 standards/page-structure-standard.md §0（1200×780）。
+scope: 通用网页 HLS 流 → 本地视频 → .ohc 合集的 service 型插件。检索主线；格式真源见 docs/standards/ohc-format.md，架构裁定见 decisions/stream-ingest-plugin-2026-11-19.md；列表视觉判据见 decisions/nine-point-ux-and-logic-ruling-2026-11-20.md §1/§3（宿主统一卡片模板），全局视口见 standards/page-structure-standard.md §0（1200×780）；封面入库见 BUG-1151 §6.4。
 enforced-by: 改 projects/orig-hub-stream-ingest 或 ohc 对接前先对齐本文 §6 / §8；M1（地址可变不绑定）/ M3（脱敏）为硬约束；列表页必须走宿主 CardLayout（BUG-1130），禁止退回 table 文本表格。
 ref: docs/standards/design-doc-standard.md §4；docs/standards/ohc-format.md；docs/design/decisions/stream-ingest-plugin-2026-11-19.md；docs/design/specs/feature-ohc.md；git-bug 号待 webui 可达后补（禁手填）。
 ---
@@ -67,7 +67,7 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 ## 5. 展示说明
 
 - 页面复用 hub 既有 `PageTemplate` 壳（四件套 + page-title）+ 宿主 `TemplateRenderer` 统一渲染，零插件前端视觉代码；浏览页走 `CardLayout` 视频展览卡片墙，配置页走 `form`（九点档 §3「插件页模板契约」+ `standards/page-structure-standard.md §0` 的 1200×780 基准，BUG-1130）。
-- 列表字段：封面（海报主导）、标题、评分、集数、标签、更新时间；`cover` 仅为展示，不落库。禁止退回 8 列文本 `table`（BUG-1130）。
+- 列表字段：封面（海报主导）、标题、评分、集数、标签、更新时间。`cover` 兼作入库素材：展示走插件同源图片代理，入库时另下载字节登记本地 photo item（BUG-1151 §6.4），不再「仅展示不落库」。禁止退回 8 列文本 `table`（BUG-1130）。
 - 详情字段：标题、剧情简介、分集表（集号/标题/时长）。
 - 空态：未配置 `baseUrl` 时 `/list` 返回明确错误（422 "baseUrl not configured"），由宿主显示原因，不渲染成空页（BUG-176 教训）。
 - 不可解集：入库时 `playable=false` + `note`，列表显式标记，不静默丢弃。
@@ -96,6 +96,13 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 - `base=0`、`total=文件大小`（单集整文件）；hub 写 `file/base/total/seekable=true`，`codec/playable` 由准备期 `ffprobe` 实测回填（真源 ohc-format.md §2）。
 - 之后 hub 原生 `/ohc/meta` + `/ohc/segment/:id/:n` 206 直投 + `ended` 连播；插件不参与播放。
 
+### 6.4 封面入库与离线可见（BUG-1151）
+
+- 入库任务从 `detail.cover` 取源站封面，经通用 `image-proxy` 发现式取字节（与 `/image` 展示链路同一套，不硬编码图床），写到 daemon 下载根内的 `<out>/<id>/cover.<ext>`；固定文件名 + `source:local` 的 `source+path` 幂等键保证重复入库不产生重复 photo 项。
+- 字节写盘后经 `POST /api/media/items` 登记 `kind:'photo'`（内容 hash 由 daemon 当场计算）；再 `PATCH /api/media/series/:id` 写 `coverItemId` 为剧级封面，并对本批每集 `POST /api/media/episodes/:id/images` 挂同一 photo item 作为集级图片位。插件不得直写 `library.db`。
+- 封面失败（无 cover / 解码失败 / 登记失败）只写任务 note 与结果 `coverState`（`missing` / `failed` / `ok`），**不阻断视频入库**；再次入库即封面重试入口，不得静默当成功。
+- 宿主已有封面回退链 `resolveSeriesCover`：`coverKind==='photo'` 时直接读本地 photo item 的 raw 字节，源站 `poster` 仅兜底（见 `tauri-shell/src/lib/episodePresentation.ts`）；因此显式写 `coverItemId` 后，断网刷新仍可显示本地封面，不需要新增前端分支。
+
 ## 7. 展示内容与字段
 
 ### 7.1 配置字段（用户手动输入）
@@ -112,7 +119,7 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 | 字段 | 映射 | 用途 |
 |---|---|---|
 | `id` | 源站视频 id | 详情/playback 入参占位 |
-| `title` / `desc` / `cover` / `score` | 源站列表/详情字段归一化 | 展示 |
+| `title` / `desc` / `cover` / `score` | 源站列表/详情字段归一化 | 展示；`cover` 同时在入库时转成本地 photo item（§6.4） |
 | `episodes[].ep/title/duration` | 源站分集 | 选集、入库范围 |
 | `codec.{video,audio,width,height,duration_ms}` | `ffprobe` 实测 | ohc 逐集字段（ohc-format.md §2） |
 
@@ -125,6 +132,7 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 | **M3** | 脱敏 | 仓库内零具体站点域名/品牌；站点特征仅运行期存在于用户本机 |
 | **M4** | 在线播放收敛为「准备期洗流 + 原生直投」 | 无 hls.js/MSE/SourceBuffer；播放期 ffmpeg=0；remux 仅在准备期 |
 | **O1** | ohc 合规 | `schema=2`、`items[].file/base/total/seekable/playable` 齐备；`seekable=true` |
+| **M7** | 图片与数据同入库 | 封面下载并登记为本地 photo item，写剧级 `coverItemId` 与集级图片位；失败显式 `coverState`，不静默降级为「仅展示」 |
 
 ## 9. 接口请求
 
@@ -152,11 +160,12 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 ## 13. 验收判据（反向证伪必须 FAIL + exit 1）
 
 1. `node scripts/verify_stream_ingest.cjs` 常态全绿。
-2. `--teeth`：①写入具体域名/品牌 → 红；②预置非空 baseUrl → 红；③加 `MediaSource`/hls.js → 红；④播放期 ffmpeg → 红；⑤ohc schema≠2 或缺字段 → 红；⑥删 `/config` → 红。
+2. `--teeth`：①写入具体域名/品牌 → 红；②预置非空 baseUrl → 红；③加 `MediaSource`/hls.js → 红；④播放期 ffmpeg → 红；⑤ohc schema≠2 或缺字段 → 红；⑥删 `/config` → 红；⑦删除 cover 下载/photo 登记/剧级封面写入任一分支 → 红（BUG-1151）。
 3. 打包：`node scripts/package.cjs` 产出 `stream-ingest.ohplug`，内含 `plugin.toml` + `capabilities/` + `ui/` + `server.js` + README；可读回。
 4. 文档门禁：`check-docs.py --changed-only docs/design/decisions/stream-ingest-plugin-2026-11-19.md,docs/design/specs/feature-stream-ingest.md` 通过。
 5. 用户 dev/bin 验收（真机）：手动输入地址到 `config.json`（或 `POST /config`）→ 插件页浏览出列表 → 点「播放」单集 `/prepare` 可播 → 点「入库」`/ingest` 生成 ohc → `/ohc/meta` 打开即见剧集列表且 `ended` 连播。
 6. **布局规格/交付一致（BUG-1130，牙齿）**：`node ../orig-hub/tauri-shell/verify/verify_bug1130_stream_ingest_card.cjs` 全绿——①本文与插件 `ui/list.json` 均不得出现 `layout:"table"`（写回 table 必判红）；②用户端 `<app_data>/plugins/stream-ingest/ui/list.json` 必须 `layout=card` 且 `plugin.toml version==0.2.1`（残留 table/0.2.0 必判红）；③`GET /api/plugins/stream-ingest/ui` 返回 card 布局；④宿主 `PluginUiQuery` 走 card 分支渲染卡片墙。用户 GUI：浏览页为海报主导的展览卡片墙，与其它模块排版一致。
+7. **封面入库（BUG-1151）**：`node scripts/verify_stream_ingest.cjs --teeth` 覆盖下载/登记/剧级封面/集级挂图/失败不阻断五类牙齿；`node scripts/verify_bug1151_cover.cjs` 用本地假 daemon 真跑 `ingestCover()`，14/14 验字节写盘、photo 登记、`coverItemId`、集级挂图、幂等与显式失败。真实入库后媒体库有 `kind:'photo'` 行与本地字节，`GET /api/media/series/:id` 的 `coverKind='photo'`、`coverItemId` 指向该行，断网刷新封面仍可见。
 
 ## 14. 已知缺口与冲突
 
@@ -178,3 +187,4 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 | `M4` | 在线播放收敛为「准备期 `-c copy` 洗流 + 原生 Range 直投」，无 MSE、播放期 ffmpeg=0 | §6.2 / §6.3 / §8 | 本轮代码前置取证（A′ + 前端无 hls 栈） |
 | `M5` | hub 插件页由宿主统一模板渲染，插件零前端代码；浏览页为 `card` 视频展览卡片墙、配置页为 `form`（2026-11-20 九点反馈第 1/5 点升级；原「单页单布局 table」已被 BUG-1130 作废） | §2 / §4 / §5 / §12；`ui/list.json`(card) + `ui/config.json`(form) | 初版「hub 插件页单页单布局 ⇒ UI 收敛为一个 table」；2026-11-20「列表在源页面像文本，不像视频展览页面，请重新设计」+「在线流入库的标题,TAB,列表都不符合APP设计」；2026-11-21 BUG-1130 修规格过期与用户端旧包 |
 | `M6` | 规格与交付一致：文档写 card，用户端实际安装版本就必须 card（0 容忍 table/旧包残留） | §12 / §13.6；BUG-1130 处置 | 「在线流入库的样式问题还没修复，规范没有吗？其他功能模块的排版就是标准」——规格过期 + 用户端 v0.2.0 旧包未升级 |
+| `M7` | 封面不是纯展示字段：入库即下载字节、登记 photo item、写剧级封面与集级图片位；失败显式且不阻断视频 | §5 / §6.4 / §7.2 / §8 / §13.7；BUG-1151 处置计划 | 「在线流入库 1. 图片和数据没有入库媒体库」——旧规格写 `cover 仅为展示，不落库`，与用户诉求冲突，本次以用户诉求修订 |
