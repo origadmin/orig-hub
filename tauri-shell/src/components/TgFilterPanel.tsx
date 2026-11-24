@@ -110,6 +110,47 @@ interface Props {
   onOpenContent: (channelId: number, messageId: number) => void
 }
 
+/**
+ * BUG-1162：一次入库单元「该下发哪些 messageId」的唯一判据（纯函数，可单测/真机直调）。
+ *
+ * 显式落位意图（第二季 / 从头编号 / 自定义起点 / 逐行落位）时，字节已在盘的成员
+ * 也必须下发 —— 它们可能只落在第一季或还是散片，目标季仍缺槽位；后端对已登记
+ * 条目幂等复用 media_item、只补 media_episode，不重下字节、不改标题。
+ * 普通 append 维持 BUG-485 / BUG-766 原语义（只补缺字节成员）。
+ *
+ * `wireNumberingMode` 必须与 enqueueCacheTask 实际发出值同源：byTitle 在 wire 上
+ * 就是 fromStart，因此这里不重复判 byTitle，而由调用方传转换后的值。
+ */
+export function selectIngestMessageIds(
+  members: ReadonlyArray<{ messageId: number; downloaded: boolean }>,
+  opts: {
+    wireNumberingMode: string
+    season: number
+    explicitNumbering: boolean
+    landingRowIds: ReadonlyArray<number>
+    groupVideoOrder?: ReadonlyArray<number>
+  },
+): number[] {
+  const explicitLanding =
+    opts.season > 1 ||
+    opts.explicitNumbering ||
+    opts.wireNumberingMode === 'fromStart' ||
+    opts.wireNumberingMode === 'custom' ||
+    opts.landingRowIds.length > 0
+  const ids = members
+    .filter((m) => explicitLanding || !m.downloaded)
+    .map((m) => m.messageId)
+    .sort((a, b) => a - b)
+  const order = opts.groupVideoOrder
+  return order && order.length
+    ? ids.slice().sort((a, b) => {
+        const ia = order.indexOf(a)
+        const ib = order.indexOf(b)
+        return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib)
+      })
+    : ids
+}
+
 /** 命中行所属的**单元键**（与 `groupHits` 同一套规则）—— newcomers 判定用它对齐。 */
 const unitKeyOf = (h: TgMonitorFilterHit) =>
   h.groupId != null ? `g:${h.channelId}:${h.groupId}` : `m:${h.channelId}:${h.messageId}`
@@ -550,6 +591,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib)
         })
       : picked
+    // BUG-1162 补漏：wire 上的编号模式是唯一真源（byTitle 在发给后端时就是
+    // fromStart）—— 下发判据与后端 explicit_landing 必须读同一个值，否则
+    // 「前端没放行已下载成员、后端却有目标季判据」两半截再次裂开。
+    const wireNumberingMode =
+      choice.numbering?.mode === 'byTitle' ? 'fromStart' : choice.numbering?.mode ?? 'append'
+    const season = choice.numbering?.season ?? 1
+    const landingRowIds = (choice.landingRows ?? []).map((r) => r.messageId)
     for (const u of orderedPicked) {
       // 组 = 入库单位：整组缺字节成员一次入队（不是「匹配到的那一条」）。
       // ★ BUG-766（用户「倒置顺序视频」）：members 是后端返回序（message_id **降序**，
@@ -557,18 +605,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       //   message_id **升序**（发布序，旧→新），与 feed 相册的默认序一致。
       // BUG-965：组内序若被弹窗改过（groupVideoOrder[u.key]），以用户顺序为准；
       // 否则保留原升序。缺字节成员过滤在弹窗侧已完成，这里按 order 重排同一集合。
-      const defaultIds = u.members
-        .filter((m) => !m.downloaded)
-        .map((m) => m.messageId)
-        .sort((a, b) => a - b)
-      const customOrder = choice.groupVideoOrder?.[u.key]
-      const ids = customOrder?.length
-        ? defaultIds.slice().sort((a, b) => {
-            const ia = customOrder.indexOf(a)
-            const ib = customOrder.indexOf(b)
-            return (ia < 0 ? 9999 : ia) - (ib < 0 ? 9999 : ib)
-          })
-        : defaultIds
+      // BUG-1162：下发判据唯一真源（已下载成员是否随显式落位一起走，见函数注释）。
+      const ids = selectIngestMessageIds(u.members, {
+        wireNumberingMode,
+        season,
+        explicitNumbering: Boolean(choice.explicitNumbering),
+        landingRowIds,
+        groupVideoOrder: choice.groupVideoOrder?.[u.key],
+      })
       if (ids.length === 0) continue
       try {
         const r = await enqueueCacheTask({
@@ -583,12 +627,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           seriesHint: choice.title,
           ...(choice.seriesId ? { seriesId: choice.seriesId } : {}),
           /* ★ BUG-766 / BUG-1066：UI 四选一互斥；后端 enum 仍三值，byTitle 已写进 landingRows。 */
-          numberingMode:
-            choice.numbering?.mode === 'byTitle'
-              ? 'fromStart'
-              : choice.numbering?.mode ?? 'append',
+          numberingMode: wireNumberingMode,
           numberingStart: choice.numbering?.startNo,
-          seasonNo: choice.numbering?.season ?? 1,
+          seasonNo: season,
           /* BUG-883：与单条 / 相册入库同一个弹窗选定的内容类型，逐单元下发。 */
           contentType: choice.contentType ?? 'main',
           /* ★ BUG-1051：显式落位真源 + 图片归属，按本组消息号切片后下发。 */

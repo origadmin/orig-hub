@@ -83,6 +83,23 @@ function staticGate() {
     /req\.explicit_numbering/.test(handler) && /!req\.landing_rows\.is_empty\(\)/.test(handler))
   ok('A11 早退仍补写 content_type（不回退 BUG-1079/1080）',
     /apply_ingest_content_type\(/.test(handler))
+
+  // ④ 前端下发判据（第二季遗漏的补修）
+  ok('A12 下发判据抽成唯一纯函数 selectIngestMessageIds',
+    /export function selectIngestMessageIds\(/.test(panel) &&
+    /selectIngestMessageIds\(u\.members, \{/.test(panel))
+  const fn = panel.slice(panel.indexOf('export function selectIngestMessageIds'), panel.indexOf('/** 命中行所属的'))
+  ok('A13 显式落位放行已下载成员（第二季/fromStart/custom/landingRows）',
+    /opts\.season > 1/.test(fn) &&
+    /opts\.explicitNumbering/.test(fn) &&
+    /opts\.wireNumberingMode === 'fromStart'/.test(fn) &&
+    /opts\.wireNumberingMode === 'custom'/.test(fn) &&
+    /opts\.landingRowIds\.length > 0/.test(fn) &&
+    /\.filter\(\(m\) => explicitLanding \|\| !m\.downloaded\)/.test(fn))
+  ok('A14 wire 编号模式单一真源（byTitle→fromStart 不漂移）',
+    /choice\.numbering\?\.mode === 'byTitle' \? 'fromStart'/.test(panel) &&
+    /numberingMode: wireNumberingMode/.test(panel) &&
+    /seasonNo: season/.test(panel))
 }
 
 async function cdpGate() {
@@ -177,6 +194,36 @@ async function cdpGate() {
     ok('C7 重归请求不携带 title（标题不回退）',
       calls.every(c => !/"title"\s*:/.test(c.body || '')),
       JSON.stringify(calls.map(c => c.body)))
+
+    // 真机直调纯函数：验证「第二季 7 集部分字节在盘」的下发集合。
+    // 动态 import Vite 转译后的 TS 模块，测的是页面真实运行的函数，不是源码文本。
+    const select = await p.evaluate(async () => {
+      const mod = await import('/src/components/TgFilterPanel.tsx')
+      const fn = mod.selectIngestMessageIds
+      if (typeof fn !== 'function') return { error: 'selectIngestMessageIds not exported' }
+      const members = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ messageId: n, downloaded: n <= 4 }))
+      const base = { season: 1, explicitNumbering: false, landingRowIds: [] }
+      return {
+        error: null,
+        plain: fn(members, { ...base, wireNumberingMode: 'append' }),
+        season2: fn(members, { ...base, season: 2, wireNumberingMode: 'append' }),
+        fromStart: fn(members, { ...base, wireNumberingMode: 'fromStart' }),
+        custom: fn(members, { ...base, wireNumberingMode: 'custom' }),
+        byTitleAsWire: fn(members, { ...base, wireNumberingMode: 'fromStart', groupVideoOrder: [7, 6, 5] }),
+      }
+    })
+    ok('C8 真机纯函数可导入（非源码文本断言）', !select.error, select.error || 'ok')
+    if (!select.error) {
+      ok('C9 普通 append 保持只下发缺字节成员（BUG-485/766 不回退）',
+        select.plain.join(',') === '5,6,7', JSON.stringify(select.plain))
+      ok('C10 第二季放行全部 7 条（已下载字节只补槽位、不重下）',
+        select.season2.join(',') === '1,2,3,4,5,6,7', JSON.stringify(select.season2))
+      ok('C11 fromStart/custom 同样放行已下载成员',
+        select.fromStart.length === 7 && select.custom.length === 7,
+        `fromStart=${select.fromStart.length} custom=${select.custom.length}`)
+      ok('C12 组内用户序仍生效（BUG-965 不回退）',
+        select.byTitleAsWire.slice(0, 3).join(',') === '7,6,5', JSON.stringify(select.byTitleAsWire))
+    }
   } finally { await b.close() }
 }
 
@@ -208,6 +255,13 @@ function teeth() {
   ok('T4 恢复旧错误文案判红',
     /请先用「入库选中」把它加入一部剧集后再重归/.test(brokenZh) &&
     !/请先用「入库选中」把它加入一部剧集后再重归/.test(zh))
+  // T5：装回裸 `!m.downloaded`（旧前端短路）→ A13 必红
+  const brokenIds = panel.replace(
+    '    .filter((m) => explicitLanding || !m.downloaded)\n    .map((m) => m.messageId)',
+    '    .filter((m) => !m.downloaded)\n    .map((m) => m.messageId)')
+  ok('T5 装回旧前端下载过滤判红',
+    /\.filter\(\(m\) => !m\.downloaded\)\n    \.map\(\(m\) => m\.messageId\)/.test(brokenIds) &&
+    !/\.filter\(\(m\) => !m\.downloaded\)\n    \.map\(\(m\) => m\.messageId\)/.test(panel))
 }
 
 ;(async () => {
