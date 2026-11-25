@@ -24,6 +24,7 @@ import { TaskError } from '../../components/ui/TaskError'
 import { addPollLane, runPollLaneNow } from '../../lib/poller'
 import { copyToClipboard } from '../../lib/env'
 import { cn } from '../../lib/utils'
+import { refreshWithFeedback } from '../../lib/refreshFeedback'
 import { fmtDuration, fmtSize } from '../../lib/tgmedia'
 import { listMediaItems, type MediaItem } from '../../api/media'
 import { fetchTgTools, type TgTools } from '../../api/tg'
@@ -534,7 +535,8 @@ export function TranscodePanel(props: {
                   className="gap-1"
                   data-testid="transcode-recheck"
                   disabled={checking}
-                  onClick={() => void refreshTools()}
+                  title={checking ? t('common.refreshing') : t('transcode.ffmpegRecheck')}
+                  onClick={() => void refreshWithFeedback(t('transcode.ffmpegRecheck'), () => void refreshTools())}
                 >
                   <RefreshCw className={cn('h-3.5 w-3.5', checking && 'animate-spin')} aria-hidden="true" />
                   {t('transcode.ffmpegRecheck')}
@@ -576,7 +578,7 @@ export function TranscodePanel(props: {
             <button
               type="button"
               data-testid="transcode-refresh"
-              onClick={() => void onManualRefresh()}
+              onClick={() => void refreshWithFeedback(t('transcode.refresh'), () => void onManualRefresh())}
               aria-label={t('transcode.refresh')}
               title={t('transcode.refresh')}
               className={TAB_ROW_ACTION_CLASS}

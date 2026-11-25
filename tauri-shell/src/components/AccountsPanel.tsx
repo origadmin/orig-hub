@@ -9,6 +9,7 @@ import { useStore } from '../store/useStore'
 import { useTranslation } from '../i18n'
 import { classifyTgReason, logTgReason } from '../lib/tgReason'
 import { resolveTgFeatureReady } from '../store/selectors'
+import { refreshWithFeedback } from '../lib/refreshFeedback'
 import { getTgSession, startTgLogin, submitTgCode, tgDiag, tgLogs } from '../api/tg'
 import type { TgDiag, TgSession } from '../types'
 
@@ -432,7 +433,13 @@ export function AccountsPanel() {
             </div>
 
             <div className="flex justify-end">
-              <Button size="sm" variant="outline" disabled={diagBusy} onClick={loadDiag}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={diagBusy}
+                title={diagBusy ? t('common.refreshing') : t('accounts.diagRefresh')}
+                onClick={() => void refreshWithFeedback(t('accounts.diagRefresh'), loadDiag)}
+              >
                 {diagBusy ? t('accounts.diagLoad') : t('accounts.diagRefresh')}
               </Button>
             </div>

@@ -1748,6 +1748,7 @@
   "tg.syncNoNew": "Nothing new this round",
   "tg.syncBusy": "Another sync is already running, try again shortly",
   "common.refreshAll": "Refresh",
+  "common.refreshing": "Refreshing…",
   "common.refreshed": "Refreshed",
   "tg.syncHint": "Background sync runs every 30s; this just runs one round now instead of waiting",
   "tg.monitorMenuHint": "View and manage the channels you are tracking (switch = track / stop tracking)",

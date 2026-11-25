@@ -1748,6 +1748,7 @@
   "tg.syncNoNew": "本轮没有新内容",
   "tg.syncBusy": "另一轮同步正在进行，稍后再试",
   "common.refreshAll": "刷新",
+  "common.refreshing": "刷新中…",
   "common.refreshed": "已刷新",
   "tg.syncHint": "后台每 30 秒自动同步一次；这里只是不想等下一轮时立刻跑一轮",
   "tg.monitorMenuHint": "查看并管理正在跟踪的频道（开关即跟踪/不跟踪）",

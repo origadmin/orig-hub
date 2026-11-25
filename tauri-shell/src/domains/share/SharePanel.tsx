@@ -11,6 +11,7 @@ import { NativeSelect } from '../../components/ui/select'
 import { SectionCard, SectionDesc, SectionTitle } from '../../components/ui/section-card'
 import { PageTemplate } from '../../shell/PageTemplate'
 import { copyToClipboard } from '../../lib/env'
+import { refreshWithFeedback } from '../../lib/refreshFeedback'
 import { listShareInterfaces, type ShareFirewall, type ShareStatus } from '../../api/share'
 import type { NetworkInterface } from '../../types'
 
@@ -260,7 +261,7 @@ export function SharePanel({ onOpenSettings }: { onOpenSettings: () => void }) {
                   <Button
                     variant={TONE_VARIANT.subtle}
                     size="sm"
-                    onClick={() => void share.refreshEvents()}
+                    onClick={() => void refreshWithFeedback(t('share.refresh'), () => void share.refreshEvents())}
                     data-testid="share-refresh-events"
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden />

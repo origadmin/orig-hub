@@ -48,6 +48,9 @@ import { SharePanel } from '../domains/share/SharePanel'
 import { TranscodePanel } from '../domains/plugins/TranscodePanel'
 import { useDaemonWatchdogEvents } from '../api/useDaemonWatchdog'
 import { cn } from '../lib/utils'
+import { invalidateCache } from '../lib/fetchCache'
+import { notifyMediaChanged } from '../api/daemon'
+import { refreshWithFeedback } from '../lib/refreshFeedback'
 
 export function MainLayout() {
   /**
@@ -275,13 +278,19 @@ export function MainLayout() {
   const handleRefreshAll = useCallback(() => {
     if (refreshingAll) return
     setRefreshingAll(true)
-    void Promise.allSettled([refresh(), refreshTgState()])
-      .then(() => ingest.refresh())
-      .finally(() => {
-        // 转一小会儿即可：按钮不是进度条，转太久会被读成「还在跑」。
-        window.setTimeout(() => setRefreshingAll(false), 600)
-      })
-  }, [refreshingAll, refresh, refreshTgState, ingest])
+    void refreshWithFeedback(t('common.refreshAll'), async () => {
+      // BUG-1175：全局刷新必须覆盖媒体库域。此前只刷 downloads/TG/入库，
+      // 媒体库各视图走无 TTL 的 fetchCache ⇒ 在媒体库点「刷新」零变化，用户判「功能为0」。
+      // 先失效全部会话缓存，再让已打开的详情订阅者经 media-changed 重取。
+      invalidateCache()
+      notifyMediaChanged()
+      await Promise.allSettled([refresh(), refreshTgState()])
+      await ingest.refresh()
+    }).finally(() => {
+      // 转一小会儿即可：按钮不是进度条，转太久会被读成「还在跑」。
+      window.setTimeout(() => setRefreshingAll(false), 600)
+    })
+  }, [refreshingAll, refresh, refreshTgState, ingest, t])
 /** 概览 = 「笼统的数据」：按**内容对象**计数，不是按原始任务记录数。 */
   const overview = ingest.overview
 
@@ -521,7 +530,7 @@ export function MainLayout() {
               data-testid="global-refresh"
               onClick={handleRefreshAll}
               disabled={refreshingAll}
-              title={t('common.refreshAll')}
+              title={refreshingAll ? t('common.refreshing') : t('common.refreshAll')}
               variant={TONE_VARIANT.subtle}
               size="sm"
               className="shrink-0 gap-1"

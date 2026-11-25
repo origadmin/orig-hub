@@ -4,6 +4,7 @@ import { useStore } from '../store/useStore'
 import { useConnState, CONN_LABEL } from '../store/connState'
 import { selectActiveSpeedLabel, selectHasActiveSpeed } from '../store/selectors'
 import { fetchDownloads, health } from '../api/daemon'
+import { refreshWithFeedback } from '../lib/refreshFeedback'
 
 /**
  * 底部状态栏的「调试」入口（D4.1：app 态下速度/任务态/错误追踪/接口调用完全不可追踪）。
@@ -155,7 +156,7 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
               <span className="font-medium text-fg-mid">{t('statusbar.debugRaw')}</span>
               <button
                 type="button"
-                onClick={() => void refresh()}
+                onClick={() => void refreshWithFeedback(t('statusbar.debugRefresh'), () => void refresh())}
                 className="rounded border border-border-subtle px-2 py-0.5 text-[10px] text-fg-muted hover:bg-surface-2"
                 data-testid="statusbar-debug-refresh"
               >

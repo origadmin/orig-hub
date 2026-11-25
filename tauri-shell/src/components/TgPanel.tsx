@@ -78,6 +78,7 @@ import type { MediaSeries, ContentType } from '../api/media'
 import { loadSeriesCatalog } from '../lib/seriesCatalog'
 // BUG-1147：入库任务终态后失效剧集目录会话缓存，让同会话第二批入库弹窗看到刚建的剧集。
 import { invalidateCache, cacheKey } from '../lib/fetchCache'
+import { refreshWithFeedback } from '../lib/refreshFeedback'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -3649,11 +3650,13 @@ export function TgPanel(
                 onClick={() =>
                   // BUG-167：用户主动重扫失败仍给全局反馈（这是用户在等的动作结果，
                   // 与后台静默加载不同）；后台加载路径见挂载/轮询 effect 的静默分支。
-                  void fetchDialogs(true).catch((e) =>
+                  // BUG-1175：成功路径经统一 helper 出「已刷新」反馈；失败原样落到 catch。
+                  void refreshWithFeedback(t('tg.refresh'), () => fetchDialogs(true)).catch((e) =>
                     setError(e instanceof Error ? e.message : String(e)),
                   )
                 }
                 disabled={!alive}
+                title={alive ? t('tg.refresh') : t('tg.offline')}
                 className="text-[12px]"
               >
                 {t('tg.refresh')}

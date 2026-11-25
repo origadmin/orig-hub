@@ -1896,7 +1896,7 @@ export function listCoverCandidates(
  * （合并的逆操作，不做自动冲突弹窗）。拆出的新剧集 `source_key = NULL`（手工剧集），
  * 否则自动路径会按 key 并回来；源剧集保留其余条目、被搬走的条目记墓碑（不复活）。
  */
-export function splitMediaSeries(
+export async function splitMediaSeries(
   seriesId: number,
   itemIds: number[],
   title: string,
@@ -1907,10 +1907,16 @@ export function splitMediaSeries(
     body.targetSeriesId = target.seriesId
     body.targetEpisodeNo = target.episodeNo
   }
-  return request(`/api/media/series/${seriesId}/split`, {
+  const rep = await request<SplitSeriesResult>(`/api/media/series/${seriesId}/split`, {
     method: 'POST',
     body: JSON.stringify(body),
   })
+  // BUG-1174：拆剧新建了目标剧、搬走了分集，写后必须失效 + 广播，闭合 BUG-1171
+  // 建立的「写 → invalidate → media-changed → 订阅者重取」链；此前只靠调用点
+  // onChanged→refreshAll 的条件分支，非本面板消费者（播放器侧栏 useSeriesDetail）收不到。
+  invalidateCache()
+  notifyMediaChanged()
+  return rep
 }
 
 /** BUG-771 切片 B：把某个条目（主条目或备用来源）移动到指定剧集的指定槽位。 */
@@ -1949,6 +1955,11 @@ export async function moveItemToSlot(
       }),
     })
     await emit('move-slot.ok', { targetEpisodeId: rep.targetEpisodeId })
+    // BUG-1174：与 splitMediaSeries 同款写后收尾。移到指定集改变归属/槽位后，
+    // 详情 state 与 fetchCache 必须失效并由 media-changed 驱动重取，不能只靠
+    // 调用点 onChanged→refreshAll 的条件分支（view==='seriesDetail' 才刷）。
+    invalidateCache()
+    notifyMediaChanged()
     return rep
   } catch (e) {
     const err = e as Error & { code?: string; status?: number }

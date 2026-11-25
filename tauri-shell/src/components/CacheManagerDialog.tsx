@@ -13,6 +13,7 @@ import { useGoLibrary } from '../hooks/useGoLibrary'
 import { hasPriorityPin, rank } from '../domains/download/ingestGroups'
 import { useEvent } from '../hooks/useEvent'
 import { useStore } from '../store/useStore'
+import { refreshWithFeedback } from '../lib/refreshFeedback'
 import {
   cancelCacheTask,
   cancelCacheTasks,
@@ -922,7 +923,8 @@ export function CacheManagerDialog(props: {
               variant="ghost"
               size="sm"
               disabled={busy}
-              onClick={() => void load()}
+              title={busy ? t('common.refreshing') : t('tg.cacheRefresh')}
+              onClick={() => void refreshWithFeedback(t('tg.cacheRefresh'), () => void load())}
               data-testid="cache-refresh"
             >
               {t('tg.cacheRefresh')}
