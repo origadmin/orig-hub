@@ -352,6 +352,7 @@
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
 | `docs/design/decisions/nine-point-ux-and-logic-ruling-2026-11-20.md` | ux | shell | decided | 2026-11-20 | 否 | 2026-11-21 复审撤回「全部 9 点已落地」——M2/M3 可证落地；M1/M5 卡片布局最初「源码已改但用户端旧插件未重装」，已于同日 BUG-1130 重装 v0.2.1 到用户端并对齐过期规格（待 GUI 终验）；M4/M6/M7 需 CDP 真渲染复核；M8 防新增只堵精确同名，存量 11 条未并、标题变体未覆盖，属未修复。详见 §8。 |
+| `docs/design/decisions/ohc-binary-layout-ruling-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 规格已落入 docs/standards/ohc-format.md §2A；代码未实现 |
 | `docs/design/decisions/ohc-capability-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（需求评估，不改产品代码） |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |

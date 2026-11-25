@@ -130,7 +130,7 @@ superseded-by: —
 1. **文档与代码漂移**：`ohc-format.md` / `feature-ohc.md` 的 `landed-in` 仍写「未实现（规格先行）」，但 `create_ohc` / `get_ohc_meta` / `get_ohc_segment` / `VirtualOhcPlayer` 已落地；且 §2 的 `created_at`/`source`/`codec`/`playable`/`seekable` 与代码不一致。接手人按「未实现」判断会走错起点。
 2. **playable 真相源冲突**：规格要求「逐集实际解出视频+音频字节」；现有 `derive_direct_playable()` 只看容器与**视频** codec（`media.rs:4025-4053`），不看音轨。AC3/EAC3 跨内核分歧、DTS 两内核静默丢声且 `ended` 照常——用现有布尔填 `playable` 会重演「静默失败」。须在为 OHC 供数时把音轨维度补齐（仍保持后端唯一真源），或明确 `playable` 仅表示视频可解、另加 `audioNote`。
 3. **id 路径穿越**：`read_ohc_manifest()` 无 id 校验（§9）。
-4. **schema 冻结**：新增 `itemId`/信息字段必须升 `schema=3` 并同步 `ohc-format.md`；不能原地改 schema=2 语义（铁律⑧）。旧 manifest 需兼容读取或显式迁移。
+4. **schema 冻结**：新增 `itemId`/信息字段必须升版本并同步 `ohc-format.md`；不能原地改 schema=2 语义（铁律⑧）。schema=3 的**字节级布局已在 `ohc-format.md §2A` 定义**（见 `ohc-binary-layout-ruling-2026-11-26.md`），旧 schema=2 走兼容读。
 5. **入口唯一性**：OHC 播放目前是 `VirtualOhcPlayer` 独立 `<video>`，与 BUG-715「播放只有一个入口」的既有纪律存在张力；新增浏览/插入时不得再开第三条播放路径。
 6. **无合集清单持久化**：manifest 只在文件系统，没有 DB 记录；合集列表若靠目录扫描，标题/排序/删除都不可控。
 
@@ -139,7 +139,7 @@ superseded-by: —
 | # | 交付 | 落点 | 判据 |
 |---|---|---|---|
 | O01 | 修正两份规格档的 `landed-in` 与 §2 字段漂移 | `ohc-format.md` / `feature-ohc.md` | 文档头部不再称「未实现」；字段表与代码逐项一致或显式标迁移 |
-| O02 | 定 `schema=3` 字段（`itemId`/`createdAt`/信息槽/三态 playable）与兼容策略 | `ohc-format.md` | 旧 schema=2 可读或明确拒绝，不得静默错读 |
+| O02 | schema=3 字节布局与兼容策略 | `ohc-format.md §2A`（已落规格）；实现见二进制裁定档 B02–B05 | 旧 schema=2 可读且不写回，不得静默错读 |
 | O03 | 后端供数：manifest 创建/插入时从 `media_item` + `format_json` 填信息 | `routes.rs` | 不再出现 `codec:None`/`playable:None`/`seekable:true` 无条件写死 |
 | O04 | 音轨维度判据补齐（后端唯一真源） | `media.rs::derive_direct_playable` | DTS/AC3/EAC3 样本不再误标为完全可播 |
 | O05 | 列表 + 插入 + 删除端点，id 校验 | `routes.rs` | 插入后 meta.id 不变；`../` 类 id 被拒 |
@@ -175,7 +175,7 @@ superseded-by: —
 ## 14. 已知缺口与冲突
 
 - 两份现行规格档头部称「未实现」，与落地代码冲突（O01）。
-- `ohc-format.md §2` 的 `created_at`/`source`/`codec`/`playable`/`seekable` 与 `routes.rs` 不一致（O01/O02）。
+- `ohc-format.md §2` 的 schema=2 JSON 字段与 `routes.rs` 不一致；schema=3 写入格式已在 §2A 逐字节定义，待 B02–B06 实现（O01/O02）。
 - 规格 §4.7 的「逐集实际探测」与 BUG-1047 收敛后的「后端 `derive_direct_playable` 唯一真源」尚未在 OHC 链路上合并；且后者无音轨判据（O04）。
 - OHC1（`CollectionSegment` / `get_collection_segment`）与 schema=2 共存，前端接口形状不同，禁止混用。
 - `docs/bugs/` 不建镜像档；如需跟踪按 git-bug 编号。

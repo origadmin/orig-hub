@@ -24,7 +24,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 | 我要查… | 第一站 |
 |---|---|
-| 格式定义（manifest 字段） / 格式（虚拟索引结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源，覆盖你说的三件事） |
+| 格式定义（manifest 字段） / 格式（虚拟索引结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源；§2 逻辑字段 / §2A 逐字节布局 / §4 读取方式） |
 | 核心需求为什么这么定 | `ohc-core-ruling-2026-11-09.md` |
 | 播放投递为什么选 A′、四条强制约束是什么 | `playback-delivery-choice-2026-11-09.md` |
 | 旧 OHC1 二进制容器实现证据 | `BUG-851` |

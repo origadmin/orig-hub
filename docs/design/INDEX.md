@@ -199,6 +199,7 @@
 - `download-unification-assessment-2026-10-16.md` — 下载统一评估
 - `download-unification-blocker-evaluation-2026-11-26.md` — BUG-1186 复核：14 项阻断之外的隐藏问题（真相源 / 回调两层 / 契约字段）与修复路径；实现仍暂停
 - `ohc-capability-evaluation-2026-11-26.md` — OHC 新需求评估：多视频浏览 / 插入 / 逐项信息 / 直投兼容 / 格式统一三层路线；现行规格与代码漂移清单
+- `ohc-binary-layout-ruling-2026-11-26.md` — OHC schema=3 字节级布局裁定；逐字节表落在 `docs/standards/ohc-format.md §2A`，本文记选项、任务与验收
 - `ee-export-p6-2026-09-25.md` — EE 导出 P6
 - `episode-cover-and-layout-2026-09-29.md` — 剧集封面与布局
 - `episode-frame-poster.md` — 剧集帧海报

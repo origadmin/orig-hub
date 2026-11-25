@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-11-09.md；播放投递实测定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md A′）
 decided-at: 2026-11-09
-landed-in: 已部分落地（2026-11-26 实读）：download-engine/crates/orig-media/src/routes.rs::create_ohc/get_ohc_meta/get_ohc_segment（schema=2 虚拟索引 + 206 Range 直投）、tauri-shell/src/api/transcode.ts::createOhc/fetchOhcMeta、tauri-shell/src/components/media/VirtualOhcPlayer.tsx、tauri-shell/src/domains/plugins/TranscodePanel.tsx（创建/播放入口，已落地）。规格 §2/§4 中 codec/playable/seekable 实测与 MediaViewer/VideoPlayer 改造尚未按本规格完成，差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
+landed-in: 已部分落地（2026-11-26 实读）：download-engine/crates/orig-media/src/routes.rs::create_ohc/get_ohc_meta/get_ohc_segment（schema=2 JSON 虚拟索引 + 206 Range 直投）、tauri-shell/src/api/transcode.ts::createOhc/fetchOhcMeta、tauri-shell/src/components/media/VirtualOhcPlayer.tsx、tauri-shell/src/domains/plugins/TranscodePanel.tsx（创建/播放入口，已落地）。§2A 的 schema=3 字节级布局为新增写入规格，尚未实现；规格 §2/§4 中 codec/playable/seekable 实测与 MediaViewer/VideoPlayer 改造尚未完成，差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
 superseded-by: —
 scope: `.ohc`（OrigHub Collection）的**实质规格**——格式定义（manifest 字段）、格式（虚拟索引的磁盘/逻辑结构）、读取方式（后端索引解析 + Range 投递、前端 /ohc/meta 消费、ended 连播、逐集探测、error 兜底）。本文是改代码前必须对齐的唯一真源；旧 OHC1 二进制容器（`och.rs` 历史实现）仅作 `BUG-851` 证据，不再是规格。
 enforced-by: 代码前置。任何改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链之前，须先与本文逐字段对齐；本文未定义的字段/端点不得臆测实现。
@@ -90,13 +90,117 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `schema` | ✅ | 必须等于 2；升版本必须改此值并同步本文 |
+| `schema` | ✅ | **写入**必须 3（§2A 二进制）；schema=2 JSON 仅兼容读；改布局必须升版本并同步本文 |
 | `items[].file` | ✅ | 相对路径，后端解析必须走 `cache::resolve_item_path` / `Store::download_root()`，**不得**用 `config.download_dir` 直拼（BUG-420/421/772 内容身份与字节位置解耦） |
 | `items[].base` / `total` | ✅ | 字节区间 `[base, base+total)`；复用 `routes.rs::serve_local_subrange` 的语义 |
 | `items[].codec` | ✅ | **逐集实际探测**所得（§4.7），禁止用扩展名或 `canPlayType` 白名单填 |
 | `items[].seekable` | ✅ | 必须 `true`；为 `false` 的集必须先离线 `-c copy` remux（约束①） |
 | `items[].playable` | ✅ | 视频+音频均实际解出字节才 `true`；`false` 在列表显式标记（§4.7） |
 | `items[].segments` | ⬜ | 为空表示整段单 Range；非空表示预切 fMP4 分片边界，用于高倍速稳定（§5 备注） |
+
+---
+
+## 2A. 字节级布局（schema=3 · 写入格式 · 2026-11-26 补齐）
+
+> **为什么要这一节**：JSON 只规定键名和顺序不保证字节位置，用户 2026-11-26 原话「第一字节放什么，第二字节，3,4,5,6....」。因此新写入的 `.ohc` 改为**定长二进制布局 schema=3**；上文 schema=2 JSON 降级为**兼容读**（只读旧文件，不再新写）。
+> **统一约定**：所有多字节整数为**小端序 LE**；所有偏移从文件第 0 字节起算；字符串为 UTF-8（无 BOM、无 NUL 结尾）；未用字节必须写 0；文件末尾不得有冗余字节。
+
+### 2A.1 全文件分区（偏移闭合，可逐字节校验）
+
+| 区间 | 内容 | 长度 |
+|---|---|---|
+| `0x00–0x3F` | 固定头（§2A.2） | 64 B |
+| `0x40 + i*96` … `0x40 + i*96 + 95` | 第 `i` 集固定记录（§2A.3），`i = 0..item_count-1` | 96 B/集 |
+| `string_table_offset` … `+ string_table_length - 1` | 字符串表（§2A.4） | 变长 |
+| `extension_offset` … `+ extension_length - 1` | 扩展块（§2A.5），`0` 表示无 | 变长 |
+| 文件总长 | `64 + item_count*96 + string_table_length + extension_length` | 恒等式，违者判损坏 |
+
+### 2A.2 头 64 字节（逐字节）
+
+| 字节位置（十六进制 / 十进制序号） | 长度 | 字段 | 值 / 含义 |
+|---|---|---|---|
+| `0x00–0x07`（第 1–8 字节） | 8 | magic | `4F 48 43 33 0D 0A 1A 0A`，即 `OHC3\r\n\x1a\n` |
+| `0x08`（第 9） | 1 | major | `0x03` |
+| `0x09`（第 10） | 1 | minor | `0x00`（本版固定 0） |
+| `0x0A–0x0B`（第 11–12） | 2 | header_size `u16` | `0x0040` → 字节 `40 00` |
+| `0x0C–0x0F`（第 13–16） | 4 | flags `u32` | bit0=UTF-8（恒 1）；bit1=checksum 有效；bit2=有扩展块；bit3=按集序排序；bit4–31 必须为 0。默认 `0x00000003` → `03 00 00 00` |
+| `0x10–0x13`（第 17–20） | 4 | item_count `u32` | 集数；上限 1,000,000，`0` 允许（空合集） |
+| `0x14–0x17`（第 21–24） | 4 | record_size `u32` | `0x00000060` = 96 → `60 00 00 00` |
+| `0x18–0x1F`（第 25–32） | 8 | string_table_offset `u64` | = `64 + item_count*96` |
+| `0x20–0x27`（第 33–40） | 8 | string_table_length `u64` | 字符串表总字节数 |
+| `0x28–0x2F`（第 41–48） | 8 | extension_offset `u64` | `0` = 无扩展块 |
+| `0x30–0x37`（第 49–56） | 8 | extension_length `u64` | 扩展块字节数 |
+| `0x38–0x3F`（第 57–64） | 8 | checksum `u64` | `xxHash64(seed=0)` 覆盖字节 `[0x00, 0x38)`；flags bit1=0 时写 0 |
+
+### 2A.3 第 i 集记录 96 字节（偏移相对记录起点；绝对 = `0x40 + i*96 + 相对偏移`）
+
+| 相对字节 | 长度 | 字段 | 值 / 含义 |
+|---|---|---|---|
+| `+0–+7` | 8 | `item_id` `u64` | `media_item.id`；`0` = 外部路径（无库条目） |
+| `+8–+11` | 4 | `file_path_off` `u32` | 指向字符串表条目的**长度前缀** |
+| `+12–+15` | 4 | `file_path_len` `u32` | 字节数；解析后走 `cache::resolve_item_path` |
+| `+16–+19` | 4 | `title_off` `u32` | 同上 |
+| `+20–+23` | 4 | `title_len` `u32` | 同上 |
+| `+24–+31` | 8 | `base` `u64` | 字节区间起点 |
+| `+32–+39` | 8 | `total` `u64` | 字节区间长度；`[base, base+total)` |
+| `+40–+47` | 8 | `duration_ms` `u64` | 0 = 未知 |
+| `+48–+55` | 8 | `size_bytes` `u64` | 0 = 未知 |
+| `+56–+57` | 2 | `width` `u16` | 0 = 未知 |
+| `+58–+59` | 2 | `height` `u16` | 0 = 未知 |
+| `+60–+61` | 2 | `season` `i16` | `-1` = 无季概念 |
+| `+62–+63` | 2 | `episode` `i16` | `-1` = 无集概念 |
+| `+64` | 1 | `video_codec` `u8` | 0 unknown；1 h264；2 hevc；3 vp9；4 av1；5 mpeg4；6 mpeg2video；7 prores；8 ffv1；9 other |
+| `+65` | 1 | `audio_codec` `u8` | 0 unknown；1 aac；2 mp3；3 flac；4 opus；5 ac3；6 eac3；7 dts；8 none；9 other |
+| `+66` | 1 | `playable` `u8` | 0 未探测；1 可播；2 不可播（**不是 bool**：三态） |
+| `+67` | 1 | `seekable` `u8` | 0 不可定位/未探测；1 可随机定位 |
+| `+68` | 1 | `audio_risk` `u8` | 0 未探测；1 安全；2 跨内核分歧；3 静默失败（DTS 类） |
+| `+69–+71` | 3 | reserved | 全 0 |
+| `+72–+75` | 4 | `codec_detail_off` `u32` | 指向字符串表；0 = 无。内容仍是已探测的 JSON 细节 |
+| `+76–+79` | 4 | `codec_detail_len` `u32` | 字节数 |
+| `+80–+83` | 4 | `note_off` `u32` | 指向字符串表；0 = 无 |
+| `+84–+87` | 4 | `note_len` `u32` | 字节数 |
+| `+88–+95` | 8 | reserved | 全 0 |
+
+### 2A.4 字符串表
+
+每条 = `u32 长度 LE` + UTF-8 字节 + 补 0 至 4 字节对齐。记录里的 `*_off` **指向长度前缀**（不是字节数据），读取时先读 `u32 len` 再读 `len` 字节。路径存 `media_item.file_path` 原值（相对），不在索引里存绝对路径。
+
+### 2A.5 扩展块
+
+TLV 序列：`u32 类型 LE` + `u32 长度 LE` + 数据 + 补 0 至 4 字节对齐。类型：1=source 字符串；2=`created_at` 的 `u64` Unix 秒；3=合集标题字符串；4=保留给自定义 JSON。`extension_length=0` 时整块不存在。
+
+### 2A.6 解析步骤与失败码（全部 422 + 原因，绝不静默成空列表）
+
+1. 读前 8 字节比对 magic → 不符 `bad magic`。
+2. 读 `major/minor` → `major != 3` 报 `unsupported schema`；`minor > 0` 报 `unsupported minor`。
+3. 读 `header_size` → 必须 64，否则 `bad header size`。
+4. 读 flags → 非保留位出现 1 报 `unknown flags`；bit0 必须为 1。
+5. 读 `item_count/record_size` → `record_size != 96` 或 count 超上限报 `bad record table`。
+6. 计算 `64 + count*96 + string_len + ext_len`，必须**等于**实际文件长度，否则 `truncated or trailing bytes`。
+7. 逐记录校验枚举值（§2A.3）与所有 `off/len`：必须落在字符串表 `[string_table_offset, +string_table_length)` 内，且 UTF-8 严格解码成功，否则 `bad string reference`。
+8. 若 flags bit1=1，重算 `[0x00, 0x38)` 的 xxHash64 与头部 checksum 比对，不符报 `checksum mismatch`。
+9. schema=2 旧 JSON 文件（首字节 `0x7B`）走兼容读路径，只读转换，不写回。
+
+### 2A.7 写入与「插入增加」的字节行为
+
+- 新建与插入**都整文件原子重写**：写同目录 `<id>.ohc.tmp` → flush/fsync → rename 覆盖原文件。文件名即合集 id，**插入不改 id**。
+- 插入第 `k` 位：更新 `item_count`，重排 96 B 记录，重建字符串表与偏移，重算 checksum；不原地挪字节（避免半写态）。
+- `note` / `codec_detail` 的附属字符串只在字符串表追加，不复用其它条目的偏移，避免删除后出现悬空引用。
+
+### 2A.8 示例：2 集合集的前 64 字节（十六进制，checksum 为示意值）
+
+```
+0x00  4F 48 43 33 0D 0A 1A 0A   OHC3....
+0x08  03 00 40 00 03 00 00 00   major=3 minor=0 header=64 flags=0x03
+0x10  02 00 00 00 60 00 00 00   item_count=2 record_size=96
+0x18  00 01 00 00 00 00 00 00   string_table_offset=256
+0x20  78 00 00 00 00 00 00 00   string_table_length=120
+0x28  00 00 00 00 00 00 00 00   extension_offset=0
+0x30  00 00 00 00 00 00 00 00   extension_length=0
+0x38  F0 DE BC 9A 78 56 34 12   checksum（示意）
+```
+
+第 0 条记录从 `0x40` 起：`item_id=42` → `2A 00 00 00 00 00 00 00`；`file_path_off=256` → `00 01 00 00`；`file_path_len=24` → `18 00 00 00`；`title_off=280` → `18 01 00 00`；`title_len=12` → `0C 00 00 00`；`base=0` → 8 个 `00`；`total=10485760` → `00 00 A0 00 00 00 00 00`。
 
 ---
 
@@ -112,7 +216,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集
 ## 4. 读取方式
 
 ### 4.1 后端：解析索引
-- `GET /ohc/meta?id=<id>` → 读 `.ohc` 文件，校验 `schema==2`，返回 `items[]`（含 `codec` / `playable` / `seekable`）。一次请求即得整张剧集列表。
+- `GET /ohc/meta?id=<id>` → 读 `.ohc` 文件：schema=3 走 §2A.6 逐字节解析，schema=2 走旧 JSON 兼容读；返回同样的 `items[]`（含 `codec` / `playable` / `seekable`）。一次请求即得整张剧集列表。
 - 路径解析必须走 `cache::resolve_item_path` / `Store::download_root()`；不得用 `config.download_dir` 直拼。
 
 ### 4.2 后端：按集 Range 直投
@@ -152,7 +256,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集
 | ⑤ | 播放关键路径 ffmpeg = 0；remux / 转码只能是离线一次性作业，与播放解耦 | 用户核心裁定；ffmpeg 实时重编码 14314× 纯字节投递 |
 | ⑥ | 路径解析走 `cache::resolve_item_path` / `Store::download_root()`，禁 `config.download_dir` 直拼 | BUG-420/421/772 |
 | ⑦ | 投递坐标恒 `[base, base+total)`，`Content-Range` 以 `total` 为分母；越界 416 | routes.rs::serve_local_subrange |
-| ⑧ | `schema` 必须等于 2；改布局升版本并同步本文，不得原地改语义 | 与旧 OHC1 隔离 |
+| ⑧ | **写入 `schema=3`**（§2A 字节级布局），schema=2 仅兼容读；改布局升版本并同步本文，不得原地改语义 | 与旧 OHC1 隔离；2026-11-26 用户要求字节级定义 |
 
 ---
 
@@ -195,3 +299,4 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集
 
 - 2026-11-09 初版：旧 OHC1 二进制容器规格（已 `superseded`，见历史 `docs/design/specs/feature-ohc.md` 与 `BUG-851.md`）。
 - 2026-11-09 重写：依核心裁定（去 ffmpeg 中间转码层、散列文件统管成单文件多集播）与 A′ 实测定案（虚拟索引 + 按集 Range 直投 + 原生 `<video>` + `ended` 连播），将本文重写为**唯一可实现的 .ohc 虚拟索引规格**，覆盖格式定义 / 读取方式 / 格式三件事，`status: decided`。未改任何产品代码。
+- 2026-11-26 补 §2A：用户指出 JSON 不定义「第一字节放什么」，新增 schema=3 **定长二进制字节布局**（64 B 头 / 96 B 集记录 / 字符串表 / 扩展块 / checksum / 解析失败码 / 原子重写），schema=2 JSON 降为兼容读。裁定过程见 `docs/design/decisions/ohc-binary-layout-ruling-2026-11-26.md`。
