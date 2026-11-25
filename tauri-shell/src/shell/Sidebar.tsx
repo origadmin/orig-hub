@@ -534,19 +534,30 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
          * 只有 Telegram 子项仍受自身 known 门控（未装就不显示它，是该插件的事实）。
          */}
         <div>
-          <div className="flex items-center">
+          {collapsed ? (
             <button
               type="button"
               onClick={() => setPluginsOpen((o) => !o)}
               title={t('nav.group.plugins')}
-              aria-expanded={pluginsOpen}
+              aria-label={t('nav.group.plugins')}
               data-testid="nav-plugins"
-              className={cn(rowCls(false), 'min-w-0 flex-1 gap-2.5', collapsed && 'justify-center px-0')}
+              className={cn(rowCls(false), 'justify-center px-0')}
             >
-              <span className="shrink-0">{TranscodeIcon}</span>
-              {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{t('nav.group.plugins')}</span>}
+              {TranscodeIcon}
             </button>
-            {!collapsed && (
+          ) : (
+            <div data-testid="nav-plugins-row" className={rowCls(false)}>
+              <button
+                type="button"
+                onClick={() => setPluginsOpen((o) => !o)}
+                title={t('nav.group.plugins')}
+                aria-expanded={pluginsOpen}
+                data-testid="nav-plugins"
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              >
+                <span className="shrink-0">{TranscodeIcon}</span>
+                <span className="min-w-0 flex-1 truncate text-left">{t('nav.group.plugins')}</span>
+              </button>
               <button
                 onClick={() => setPluginsOpen((o) => !o)}
                 title={t('sidebar.toggleCategories')}
@@ -557,8 +568,8 @@ export function Sidebar({ nav, onNavigate, collapsed, onToggle, counts, pluginNa
               >
                 <span className={cn('transition-transform duration-200', pluginsOpen && 'rotate-90')}>{ChevronIcon}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
           {pluginsOpen && !collapsed && (
             <div className="mt-0.5 space-y-0.5">
               {tgService.known && (
