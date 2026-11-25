@@ -355,7 +355,6 @@ import {
   hasMediaBytes,
   parseSourceRef,
   recacheFromSource,
-  recommendPrimaryItemId,
   sourceLabelKey,
   sourceMessageUrl,
   sourceQualityText,
@@ -1028,21 +1027,6 @@ export function SeriesDetail(props: {
    */
   const altSources = useMemo(
     () => (cur?.sources ?? []).filter((s) => s.itemId !== cur?.itemId),
-    [cur],
-  )
-
-  /**
-   * BUG-1082 D1=B：只派生「谁更优」的建议，绝不自动切主。
-   * 点主版本行的「推荐切主」按钮才调用 `switchSource`（见下方渲染）。
-   */
-  const recommendedSourceItemId = useMemo(
-    // BUG-1179：`cur.sources` 按定义**不含主条目**（见上方 altSources 注释），
-    // 旧写法把「候选集合」当成「含当前项的全集」传给推荐函数，函数第一件事就是
-    // `sources.find(s => s.itemId === currentItemId)`，找不到直接 return null ⇒
-    // 无论备用源画质多好，「推荐切主」按钮永远不出现（真栈 series 485 EP1：
-    // 主 720p/3638kbps，备用 1438p/6634kbps，按钮缺失）。
-    // 正解：把主条目本身并入候选全集；主条目的画质字段由 MediaEpisode 直接下发。
-    () => (cur ? recommendPrimaryItemId([cur, ...(cur.sources ?? [])], cur.itemId) : null),
     [cur],
   )
 
@@ -4475,18 +4459,7 @@ export function SeriesDetail(props: {
                         {formatPrefix(cur.itemId) + sourceQualityText(cur)}
                       </span>
                     ) : null}
-                    {/* BUG-1082 D1=B：只给建议，不自动改。没有严格更优源时不渲染。 */}
-                    {recommendedSourceItemId !== null ? (
-                      <button
-                        type="button"
-                        onClick={() => switchSource(cur, recommendedSourceItemId)}
-                        className="shrink-0 rounded border border-amber-500/60 px-1.5 py-0.5 text-[10px] text-amber-500 hover:bg-amber-500/10"
-                        title={t('media.source.recommendHint')}
-                        data-testid="episode-source-recommend"
-                      >
-                        {t('media.source.recommend')}
-                      </button>
-                    ) : null}
+                    {/* D1=C：系统不判优、不推荐；切主唯一入口 = 备用源行「切为主版本」手动点击。 */}
                     {/* 坐标段（BUG-265 / BUG-611）：来源词 + ref 常显在信息行；
                         跳转**动作**在第三行，两者互不替代。 */}
                     <span
@@ -4748,14 +4721,7 @@ export function SeriesDetail(props: {
                                         {q}
                                       </span>
                                     ) : null}
-                                    {s.itemId === recommendedSourceItemId ? (
-                                      <span
-                                        className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] text-amber-500"
-                                        data-testid="episode-source-recommend-flag"
-                                      >
-                                        {t('media.source.recommendFlag')}
-                                      </span>
-                                    ) : null}
+                                    {/* D1=C：不再渲染「推荐」标记，系统不替用户判优。 */}
                                     {/* 坐标常显（与主版本同口径，BUG-265）：备用源尤其需要 ——
                                         「这条是从哪来的」正是决定切不切主的依据。 */}
                                     <span

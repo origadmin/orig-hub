@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * BUG-1082 / BUG-1083 来源区：手动推荐切主 + 同 hash 折叠（静态契约 + 反向证伪）。
+ * BUG-1082 / BUG-1083 来源区：纯手动切主（D1=C，2026-11-25 用户撤销系统推荐）
+ * + 同 hash 折叠（静态契约 + 反向证伪）。
  *
- * 沙箱跑不起 WebView2 GUI，这里守代码级不变量：推荐规则、只在点击时切换、
+ * 沙箱跑不起 WebView2 GUI，这里守代码级不变量：无系统判优/推荐、只在用户点备用源时切换、
  * 分组默认收起、子项 testid 不变、零后端自动选主。GUI 终验交用户双击 bin。
  *
  * 用法：
@@ -86,11 +87,13 @@ const CHECKS = [
   },
   {
     id: 'C2',
-    name: 'D1=B：只在点击「推荐切主」时切换，不存在自动 switchSource effect',
+    name: 'D1=C：无系统判优/推荐，无自动切换；唯一写入口是用户点备用源「切为主版本」',
     test: (f) => {
       const s = code(REL.sd, f)
-      if (!/data-testid="episode-source-recommend"/.test(s)) return false
-      if (!/onClick=\{\(\) => switchSource\(cur, recommendedSourceItemId\)\}/.test(s)) return false
+      if (/data-testid="episode-source-recommend"/.test(s)) return false
+      if (/data-testid="episode-source-recommend-flag"/.test(s)) return false
+      if (/recommendPrimaryItemId\s*\(/.test(s)) return false
+      if (!/onClick=\{\(\) => switchSource\(cur, s\.itemId\)\}/.test(s)) return false
       if (/useEffect\(\(\) => \{[\s\S]{0,600}?switchSource\(/.test(s)) return false
       return true
     },
@@ -164,11 +167,12 @@ const CHECKS = [
   },
   {
     id: 'C8',
-    name: '规格档存在且写明 D1=B / D2=A′ 与 M1/M2 台账',
+    name: '规格档存在且写明 D1=C / D2=A′ 与 M1/M2/M3 台账',
     test: (f) => {
       const s = f[REL.doc]
-      return /D1=B/.test(s) && /D2=A′/.test(s)
+      return /\*\*D1=C/.test(s) && /D2=A′/.test(s)
         && /## 讨论节点台账/.test(s) && /\|\s*`M1`\s*\|/.test(s) && /\|\s*`M2`\s*\|/.test(s)
+        && /\|\s*`M3`\s*\|/.test(s)
     },
   },
 ]
@@ -186,10 +190,10 @@ function runChecks(files) {
 /** 每组必须真的替换到生产源码锚点，否则 teeth 是假绿。 */
 const MUTATIONS = [
   {
-    name: 'M1 删掉推荐切主按钮',
+    name: 'M1 装回用户否定的系统推荐按钮',
     rel: REL.sd,
-    from: 'data-testid="episode-source-recommend"',
-    to: 'data-testid="episode-source-recommend-removed"',
+    from: '                    {/* D1=C：系统不判优、不推荐；切主唯一入口 = 备用源行「切为主版本」手动点击。 */}',
+    to: '                    <button data-testid="episode-source-recommend" onClick={() => switchSource(cur, s.itemId)}>推荐切主</button>',
     mustRed: ['C2'],
   },
   {

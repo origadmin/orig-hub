@@ -4996,7 +4996,6 @@ function FilterCacheDialog(props: {
   /** 输入框 = 过滤已有 + 新建候选（同一个框，见规格「筛选」区） */
   const [query, setQuery] = useState(defaultName)
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [forceNew, setForceNew] = useState(false)
   const [renamingId, setRenamingId] = useState<number | null>(null)
   const [renameText, setRenameText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -5452,32 +5451,24 @@ function FilterCacheDialog(props: {
           .filter((x) => x.hit > 0)
           .sort((a, b) => b.hit - a.hit)
           .map((x) => x.s)
-  /** 同名近似冲突：只在「用户想新建」且与已有仅差空白/大小写/全半角时拦一次。 */
-  const dupWarn = !chosen && !forceNew && !!near
   /**
-   * BUG-1176 / 标准 D7：冲突必须**在点击点**给反馈。主按钮保持可点，点击后把正文区
-   * 的解除控件滚到可见处并聚焦；禁止用 `disabled` 静默吞掉点击。
+   * 同名近似冲突：唯一归属入口是顶部「拆分」选择框（选中 = 归入）。
+   * 用户 2026-11-25 裁定「不能既要又要」：不再提供「仍然新建」第二条通道。
+   * 冲突只在点击点给出返回唯一入口的提示，不发请求。
    */
-  const dupBlockRef = useRef<HTMLDivElement | null>(null)
-  const dupNewRef = useRef<HTMLButtonElement | null>(null)
-  const revealDupChoice = () => {
-    dupBlockRef.current?.scrollIntoView({ block: 'center' })
-    dupNewRef.current?.focus()
-    setErr(
-      zh
-        ? '存在近似同名剧集：点「仍然新建」继续，或点「归入它」使用现有剧集。'
-        : 'A near-duplicate series exists: choose “Create anyway” or “Use it”.',
-    )
-  }
+  const dupWarn = !chosen && !!near
 
   /** 后端 enum 保持三值兼容；byTitle 的绝对落位已进 landingRows，映射为 from_start 兜底。 */
   const backendNumberingMode = effNumbering === 'byTitle' ? 'fromStart' : effNumbering
 
   const submit = () => {
     trace('ingest.dialog.submit', { dupWarn, chosen: chosen != null, numbered: landingRows.length })
-    // BUG-1176 / D7：冲突态仍不发请求，但必须给可见反馈并暴露解除入口。
     if (dupWarn && near) {
-      revealDupChoice()
+      setErr(
+        zh
+          ? `已存在『${near.title}』，请在上方「拆分」选择该剧集归入，或修改标题后再新建。`
+          : `“${near.title}” already exists: select it above to file in, or change the title to create.`,
+      )
       return
     }
     /**
@@ -5618,7 +5609,6 @@ function FilterCacheDialog(props: {
             setSplitBase(e.target.value)
             setPickedSegments([])
             setSelectedId(null)
-            setForceNew(false)
             setErr(null)
             setRuleKeywordDraft(null)
           }}
@@ -5667,7 +5657,6 @@ function FilterCacheDialog(props: {
                       setSplitBase(defaultName)
                     }
                     setSelectedId(null)
-                    setForceNew(false)
                     setErr(null)
                     setRuleKeywordDraft(null)
                   }}
@@ -5693,7 +5682,6 @@ function FilterCacheDialog(props: {
                   setQuery(defaultName)
                   setSplitBase(defaultName)
                   setSelectedId(null)
-                  setForceNew(false)
                   setErr(null)
                   setRuleKeywordDraft(null)
                 }}
@@ -5740,8 +5728,7 @@ function FilterCacheDialog(props: {
                     type="button"
                     onClick={() => {
                       setSelectedId(active ? null : s.id)
-                      setForceNew(false)
-                      setErr(null)
+                        setErr(null)
                     }}
                     className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left"
                     data-testid="tg-filter-cache-series"
@@ -6364,45 +6351,17 @@ function FilterCacheDialog(props: {
         </div>
         </div>
 
-        {/* 同名近似冲突：不得静默新建（库里出现两条看起来同名的剧集正是它造成的） */}
+        {/* 同名近似冲突：只提示回唯一归属入口（顶部「拆分」选择框），
+            不再渲染「归入它 / 仍然新建」两个相反出口（用户 2026-11-25 裁定）。 */}
         {dupWarn && near ? (
-          <div
-            ref={dupBlockRef}
+          <p
             className="mt-2 rounded-md border border-warning/50 bg-warning/10 px-2 py-1.5 text-[12px] text-fg-mid"
             data-testid="tg-filter-cache-dup"
           >
-            <span className="block break-words">
-              {zh
-                ? `已存在『${near.title}』（只差空格/大小写/全半角）——归入它还是仍然新建？`
-                : `“${near.title}” already exists (differs only in spaces/case/width) — file into it or create another?`}
-            </span>
-            <span className="mt-1 flex items-center gap-2">
-              <Button
-                size="sm"
-                className="h-7 px-2 text-[12px]"
-                onClick={() => {
-                  setSelectedId(near.id)
-                  setForceNew(false)
-                }}
-                data-testid="tg-filter-cache-dup-use"
-              >
-                {zh ? '归入它' : 'Use it'}
-              </Button>
-              <Button
-                ref={dupNewRef}
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-[12px]"
-                onClick={() => {
-                  setForceNew(true)
-                  setErr(null)
-                }}
-                data-testid="tg-filter-cache-dup-new"
-              >
-                {zh ? '仍然新建' : 'Create anyway'}
-              </Button>
-            </span>
-          </div>
+            {zh
+              ? `已存在『${near.title}』，请在上方「拆分」选择该剧集归入，或修改标题后再新建。`
+              : `“${near.title}” already exists: select it above to file in, or change the title to create.`}
+          </p>
         ) : null}
 
         {err ? (
@@ -6538,14 +6497,14 @@ function FilterCacheDialog(props: {
           className="mt-3 flex shrink-0 items-center justify-end gap-2"
           data-testid="tg-filter-cache-footer"
         >
-          {/* BUG-1176 / D7：冲突原因必须出现在点击点，不能只藏在滚动正文里。 */}
+          {/* D7：页脚给出冲突原因与唯一出路（顶部选择框 / 改标题），不指向第二条通道。 */}
           {dupWarn && near ? (
             <span
               className="mr-auto min-w-0 flex-1 truncate text-[12px] text-warning"
               title={zh ? '存在近似同名剧集' : 'Near-duplicate series'}
               data-testid="tg-filter-cache-dup-hint"
             >
-              {zh ? '存在近似同名剧集，点主按钮查看处理方式' : 'Near-duplicate title — click the action button for options'}
+              {zh ? '已存在同名剧集：请在上方选择归入或修改标题' : 'Near-duplicate title: select above or change the title'}
             </span>
           ) : null}
           <Button

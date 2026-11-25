@@ -1,13 +1,18 @@
 'use strict'
 
 /**
- * BUG-1176 验收：缓存入库主按钮在近似同名冲突下必须有可见反馈，禁止静默禁用。
+ * BUG-1176 验收（2026-11-25 用户裁定重写）：缓存入库归属唯一入口。
+ *
+ * 用户原话：「顶部视频选择框代表内容加入这个剧集……选中代表我要归入，
+ * 然后我选择仍然新建，谁为主？……不能既要又要」。
+ *
+ * 判据取自用户原话，不取自实现方自产条款：
+ *   1. 选中顶部剧集 = 归入，禁止第二条「仍然新建」出口；
+ *   2. 冲突态主按钮可点、点击有可见反馈但不发请求；
+ *   3. 唯一出路是回顶部选择框或改标题。
  *
  * Run: node tauri-shell/verify/verify_bug1176_create_button_response.cjs [--teeth]
- *   --teeth 追加静态反向证伪：把旧写法 `disabled={dupWarn}` 装回临时副本，静态门必须判红。
- *
- * 真机部分走 dev 5180 + 夹具（真实弹窗组件、真实 React state / fetch），
- * 断言 wire 数与 DOM 反馈；不依赖源码文本推断行为。
+ *   --teeth 追加反向证伪：装回「静默禁用」与装回「双出口」必须各自判红。
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -29,7 +34,10 @@ function check(name, ok, detail = '') {
 function staticCheck(sourceText) {
   return {
     noDisabled: !/disabled=\{dupWarn\}/.test(sourceText),
-    hasReveal: /const revealDupChoice/.test(sourceText),
+    noEscapeAction: !/data-testid="tg-filter-cache-dup-new"/.test(sourceText) &&
+      !/data-testid="tg-filter-cache-dup-use"/.test(sourceText),
+    noForceNew: !/setForceNew|\[forceNew/.test(sourceText),
+    singleSemantics: /const dupWarn = !chosen && !!near/.test(sourceText),
     hasBlockedReason: /data-blocked-reason=\{dupWarn/.test(sourceText),
     hasFooterHint: /data-testid="tg-filter-cache-dup-hint"/.test(sourceText),
   }
@@ -114,24 +122,29 @@ function typeInput(page, testId, value) {
 }
 
 async function main() {
-  console.log('A. static contract (ingest-dialog-standard.md D7)')
+  console.log('A. static contract (user ruling 2026-11-25: single filing entry)')
   const src = fs.readFileSync(SOURCE, 'utf8')
   const st = staticCheck(src)
   check('A1 no silent disabled on primary button', st.noDisabled)
-  check('A2 conflict feedback helper present', st.hasReveal)
-  check('A3 blocked reason exposed on button', st.hasBlockedReason)
-  check('A4 footer hint rendered', st.hasFooterHint)
+  check('A2 no second escape exit (仍然新建 / 归入它)', st.noEscapeAction)
+  check('A3 forceNew dual channel removed', st.noForceNew)
+  check('A4 dupWarn derives only from chosen + near', st.singleSemantics)
+  check('A5 blocked reason exposed on button', st.hasBlockedReason)
+  check('A6 footer hint rendered', st.hasFooterHint)
 
   if (TEETH) {
     console.log('T. reverse falsification (temporary source copy, working tree untouched)')
-    const mutant = src.replace('onClick={submit}\n            data-testid="tg-filter-cache-submit"',
+    const withDisabled = src.replace('onClick={submit}\n            data-testid="tg-filter-cache-submit"',
       'onClick={submit}\n            disabled={dupWarn}\n            data-testid="tg-filter-cache-submit"')
-    const m = staticCheck(mutant)
-    check('T1 old disabled={dupWarn} must fail static gate', !m.noDisabled)
-    if (!(!m.noDisabled)) fails.push('T1')
+    check('T1 silent disabled must fail static gate', !staticCheck(withDisabled).noDisabled)
+    const withEscape = src.replace('{dupWarn && near ? (',
+      '{dupWarn && near ? (\n          <button data-testid="tg-filter-cache-dup-new">仍然新建</button>', 1)
+    check('T2 second escape exit must fail static gate', !staticCheck(withEscape).noEscapeAction)
+    const withDual = src.replace('const dupWarn = !chosen && !!near', 'const dupWarn = !chosen && !forceNew && !!near')
+    check('T3 forceNew dual channel must fail static gate', !staticCheck(withDual).singleSemantics)
   }
 
-  console.log('B. live dialog behavior (dev 5180)')
+  console.log('B. live dialog behavior (dev 5180, user-ruling assertions)')
   const browser = await cdp.launch()
   const page = await browser.newPage()
   try {
@@ -149,42 +162,57 @@ async function main() {
         disabled: b && b.disabled,
         blocked: b && b.getAttribute('data-blocked-reason'),
         hintVisible: !!document.querySelector('[data-testid="tg-filter-cache-dup-hint"]'),
+        secondExits: document.querySelectorAll('[data-testid="tg-filter-cache-dup-new"], [data-testid="tg-filter-cache-dup-use"]').length,
       }
     })
     check('B2 primary button stays clickable in conflict', state.disabled === false, JSON.stringify(state))
     check('B3 conflict reason shown at click point', state.hintVisible && state.blocked === 'dup', JSON.stringify(state))
-    await page.screenshot(path.resolve(ROOT, '../verify_shots/bug1176-conflict-primary-clickable.png'))
+    check('B4 no second exit rendered (user: 不能既要又要)', state.secondExits === 0, JSON.stringify(state))
+    await page.screenshot(path.resolve(ROOT, '../verify_shots/bug1176-single-filing-entry.png'))
 
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-submit"]')?.click())
     await sleep(400)
-    const afterClick = await page.evaluate(() => ({
-      wire: (window.__wire1176 || []).length,
-      focused: document.activeElement && document.activeElement.getAttribute('data-testid'),
-      dupInView: (() => {
-        const el = document.querySelector('[data-testid="tg-filter-cache-dup"]')
-        if (!el) return false
-        const r = el.getBoundingClientRect()
-        return r.top >= 0 && r.bottom <= window.innerHeight
-      })(),
-    }))
-    check('B4 conflict click sends no request', afterClick.wire === 0, JSON.stringify(afterClick))
-    check('B5 conflict click reveals and focuses escape action',
-      afterClick.focused === 'tg-filter-cache-dup-new' && afterClick.dupInView, JSON.stringify(afterClick))
-    await page.screenshot(path.resolve(ROOT, '../verify_shots/bug1176-conflict-escape-revealed.png'))
+    const afterClick = await page.evaluate(() => {
+      const err = document.querySelector('[data-testid="tg-filter-cache-error"]')
+      return {
+        wire: (window.__wire1176 || []).length,
+        errText: err ? err.textContent || '' : '',
+        dupInView: (() => {
+          const el = document.querySelector('[data-testid="tg-filter-cache-dup"]')
+          if (!el) return false
+          const r = el.getBoundingClientRect()
+          return r.top >= 0 && r.bottom <= window.innerHeight
+        })(),
+      }
+    })
+    check('B5 conflict click sends no request', afterClick.wire === 0, JSON.stringify(afterClick))
+    check('B6 conflict click points to the single entry only',
+      afterClick.errText.includes('上方') && afterClick.errText.includes('标题'), JSON.stringify(afterClick))
+    await page.screenshot(path.resolve(ROOT, '../verify_shots/bug1176-single-exit-hint.png'))
 
-    await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-dup-new"]')?.click())
-    await sleep(300)
-    const unblocked = await page.evaluate(() => ({
+    // 唯一出路：点顶部已有剧集 = 归入（用户：选中代表我要归入）
+    const picked = await page.evaluate(() => {
+      const row = document.querySelector('[data-testid="tg-filter-cache-series"][data-series-id="90001"]')
+      if (!row) return false
+      row.click()
+      return true
+    })
+    await sleep(400)
+    const afterPick = await page.evaluate(() => ({
+      selected: document.querySelector('[data-testid="tg-filter-cache-series"][data-series-id="90001"]')?.getAttribute('data-selected'),
       hint: !!document.querySelector('[data-testid="tg-filter-cache-dup-hint"]'),
       blocked: document.querySelector('[data-testid="tg-filter-cache-submit"]')?.getAttribute('data-blocked-reason'),
+      buttonText: document.querySelector('[data-testid="tg-filter-cache-submit"]')?.textContent || '',
     }))
-    check('B6 escape action unblocks primary button', !unblocked.hint && !unblocked.blocked, JSON.stringify(unblocked))
+    check('B7 top selection files in (no second exit needed)', picked && afterPick.selected === 'true' && !afterPick.hint && !afterPick.blocked, JSON.stringify(afterPick))
+    check('B8 primary becomes 归入 after selection', afterPick.buttonText.includes('归入'), JSON.stringify(afterPick))
+    await page.screenshot(path.resolve(ROOT, '../verify_shots/bug1176-top-selection-files-in.png'))
 
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-submit"]')?.click())
     await sleep(600)
-    check('B7 unblocked click emits request', await page.evaluate(() => (window.__wire1176 || []).length > 0))
+    check('B9 selected filing click emits request', await page.evaluate(() => (window.__wire1176 || []).length > 0))
     const errors = (page.pageErrors() || []).filter((e) => !/favicon/.test(String(e)))
-    check('B8 no runtime page errors', errors.length === 0, JSON.stringify(errors))
+    check('B10 no runtime page errors', errors.length === 0, JSON.stringify(errors))
   } catch (e) {
     fails.push('CDP exception')
     console.log('  EXCEPTION ' + (e && e.stack ? e.stack : e))
