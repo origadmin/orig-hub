@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-11-09.md；播放投递定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md A′）
 decided-at: 2026-11-09
-landed-in: schema=2 虚拟索引链路已实现（兼容读）；M12 已把写入规格纠正为 schema=3 自包含多视频容器（视频/多集/技术基础信息在同一文件，不存标题/来源/路径），代码未实现；差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
+landed-in: schema=2 虚拟索引链路已实现（兼容读）；M12/M13 已把写入规格纠正为 schema=3 自包含多视频容器（完整可播 payload/多集/技术基础信息在同一文件，音视频格式字段在 80 B 记录，不存标题/来源/路径），代码未实现；差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
 superseded-by: —
 scope: 合集专有格式 `.ohc` 端到端链路（入口 → 剧集列表 → 单集/多集播放 → 接口 / 频率 / 字段）。本文是**检索主线**；格式字节/字段/读取契约的唯一真源是 docs/standards/ohc-format.md，本文不复制。
 enforced-by: 代码前置。改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链前，须先对齐 docs/standards/ohc-format.md，再回看本文检索路径。
@@ -24,7 +24,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 | 我要查… | 第一站 |
 |---|---|
-| 格式定义（schema=3 记录字段 / schema=2 兼容读） / 格式（自包含容器结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源；§2 逻辑字段 / §2A 逐字节布局 / §4 读取方式，已按 M12 纠正） |
+| 格式定义（schema=3 记录字段 / schema=2 兼容读） / 格式（自包含容器结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源；§2 逻辑字段 / §2A 逐字节布局 / §4 读取方式，已按 M12/M13 纠正） |
 | 核心需求为什么这么定 | `ohc-core-ruling-2026-11-09.md` |
 | 播放投递为什么选 A′、四条强制约束是什么 | `playback-delivery-choice-2026-11-09.md` |
 | 旧 OHC1 二进制容器实现证据 | `BUG-851` |
@@ -32,7 +32,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 ---
 
 ## 1. 功能定位与边界
-- **做什么**：把多个视频统一管理成一个 `.ohc` 自包含容器，打开即见剧集列表，单集/多集都能播；文件内保存视频字节、多集与技术基础信息。
+- **做什么**：把多个视频统一管理成一个 `.ohc` 自包含容器，打开即见剧集列表，单集/多集都能播；文件内保存每集完整可播媒体容器字节（MP4/WebM 等）、多集与技术基础信息（含容器/编码/采样/码率）。
 - **明确不做什么**：不存标题/来源/备注/原始路径等视频数据外信息；不在播放关键路径跑 ffmpeg 转码；不引入 MSE/HLS 播放器栈来「修」续播（续播由 `ended` 推进）。schema=2 零复制索引只作为旧文件兼容读。
 - 边界依据：`ohc-core-ruling-2026-11-09.md §1` 四条核心。
 
@@ -90,8 +90,9 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 ## 讨论节点台账
 
-> 本文第 15 章（讨论节点台账）：M12 的结论 / 落点 / 触发时机留痕。
+> 本文第 15 章（讨论节点台账）：M12–M13 的结论 / 落点 / 触发时机留痕。
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
-| `M12` | `.ohc` 写入格式改为自包含多视频容器：视频/多集/技术基础信息在一个文件，不存标题/来源/备注/原始路径；schema=2 仅兼容读 | `docs/standards/ohc-format.md §1/§2A/§3/§4/§7`、本文 §1/§9/§13 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息等等的统合数据，但是不存标题，来源等等视频数据外信息…….ohc=mp4=av1=一个多视频统合格式」 |
+| `M12` | `.ohc` 写入格式改为自包含多视频容器：payload/多集/技术基础信息在一个文件，不存标题/来源/备注/原始路径；schema=2 仅兼容读 | `docs/standards/ohc-format.md §1/§2A/§3/§4/§7`、本文 §1/§9/§13 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息等等的统合数据，但是不存标题，来源等等视频数据外信息」 |
+| `M13` | `.ohc=mp4=av1` 是可直接播放的举例，底层 H.264/H.265/AV1 原样保留；80 B 记录补齐容器/编码/采样/码率字段，payload = 完整可播媒体容器字节 | `docs/standards/ohc-format.md §1/§2A.3/§2A.5`、本文 §1/§9 | 用户 2026-11-26「这是我举的一个例子，意思是视频可以直接播放，底层还是 h264,h265,av1 这些……音视频格式存哪里，内容存哪里，多个视频等等」 |
