@@ -5438,11 +5438,31 @@ function FilterCacheDialog(props: {
           .map((x) => x.s)
   /** 同名近似冲突：只在「用户想新建」且与已有仅差空白/大小写/全半角时拦一次。 */
   const dupWarn = !chosen && !forceNew && !!near
+  /**
+   * BUG-1176 / 标准 D7：冲突必须**在点击点**给反馈。主按钮保持可点，点击后把正文区
+   * 的解除控件滚到可见处并聚焦；禁止用 `disabled` 静默吞掉点击。
+   */
+  const dupBlockRef = useRef<HTMLDivElement | null>(null)
+  const dupNewRef = useRef<HTMLButtonElement | null>(null)
+  const revealDupChoice = () => {
+    dupBlockRef.current?.scrollIntoView({ block: 'center' })
+    dupNewRef.current?.focus()
+    setErr(
+      zh
+        ? '存在近似同名剧集：点「仍然新建」继续，或点「归入它」使用现有剧集。'
+        : 'A near-duplicate series exists: choose “Create anyway” or “Use it”.',
+    )
+  }
 
   /** 后端 enum 保持三值兼容；byTitle 的绝对落位已进 landingRows，映射为 from_start 兜底。 */
   const backendNumberingMode = effNumbering === 'byTitle' ? 'fromStart' : effNumbering
 
   const submit = () => {
+    // BUG-1176 / D7：冲突态仍不发请求，但必须给可见反馈并暴露解除入口。
+    if (dupWarn && near) {
+      revealDupChoice()
+      return
+    }
     /**
      * ★ BUG-1051：落位真源 = landingRows（逐行 EP 编辑 / 上下移 / 编号设置都写它）。
      * 提交时直接派生逐行覆盖下发；不再用 rowOverrides 在提交时做二次合并。
@@ -6330,6 +6350,7 @@ function FilterCacheDialog(props: {
         {/* 同名近似冲突：不得静默新建（库里出现两条看起来同名的剧集正是它造成的） */}
         {dupWarn && near ? (
           <div
+            ref={dupBlockRef}
             className="mt-2 rounded-md border border-warning/50 bg-warning/10 px-2 py-1.5 text-[12px] text-fg-mid"
             data-testid="tg-filter-cache-dup"
           >
@@ -6351,10 +6372,14 @@ function FilterCacheDialog(props: {
                 {zh ? '归入它' : 'Use it'}
               </Button>
               <Button
+                ref={dupNewRef}
                 variant="outline"
                 size="sm"
                 className="h-7 px-2 text-[12px]"
-                onClick={() => setForceNew(true)}
+                onClick={() => {
+                  setForceNew(true)
+                  setErr(null)
+                }}
                 data-testid="tg-filter-cache-dup-new"
               >
                 {zh ? '仍然新建' : 'Create anyway'}
@@ -6496,6 +6521,16 @@ function FilterCacheDialog(props: {
           className="mt-3 flex shrink-0 items-center justify-end gap-2"
           data-testid="tg-filter-cache-footer"
         >
+          {/* BUG-1176 / D7：冲突原因必须出现在点击点，不能只藏在滚动正文里。 */}
+          {dupWarn && near ? (
+            <span
+              className="mr-auto min-w-0 flex-1 truncate text-[12px] text-warning"
+              title={zh ? '存在近似同名剧集' : 'Near-duplicate series'}
+              data-testid="tg-filter-cache-dup-hint"
+            >
+              {zh ? '存在近似同名剧集，点主按钮查看处理方式' : 'Near-duplicate title — click the action button for options'}
+            </span>
+          ) : null}
           <Button
             variant="outline"
             size="sm"
@@ -6509,8 +6544,8 @@ function FilterCacheDialog(props: {
             size="sm"
             className="h-7 px-3 text-[12px]"
             onClick={submit}
-            disabled={dupWarn}
             data-testid="tg-filter-cache-submit"
+            data-blocked-reason={dupWarn && near ? 'dup' : undefined}
           >
             {reingest
               ? t('tg.filterReingest')

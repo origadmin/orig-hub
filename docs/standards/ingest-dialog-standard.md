@@ -135,6 +135,19 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 带圈 ? | `rounded-full` + hover 底、**无 border** | `buttons.md` §3 |
 | 浮层关闭 | 遮罩不关闭、Esc 可关、显式关闭控件 | `dialog.md` D1–D3 |
 
+### D7 主按钮禁止静默禁用（2026-11-25，BUG-1176）
+
+固定页脚的主按钮（「新建 / 归入 / 确认重归」）**任何状态下点击都必须产生可见反馈**：
+要么发请求，要么给出「为什么不能发 + 下一步点哪里」。禁止用 `disabled` 把冲突态吞掉。
+
+- 近似同名冲突仍然**不得静默新建**（保留前置拦截，不发请求）；
+- 但拦截必须在**点击点所在页脚**给出原因文字，并把正文区的解除控件
+  （`tg-filter-cache-dup-new`）滚动到可见区且获得焦点；
+- 解除控件一旦点击（`forceNew=true`），主按钮立即恢复可提交。
+
+反例：主按钮 `disabled={dupWarn}`、解除按钮只存在于滚动正文内 —— 用户点主按钮
+零请求零提示，即「新建点击没有反应」（真栈 CDP 实测 wire count=0）。
+
 ---
 
 ## 3. 实现标准（px 级布局定义 · 一行一组件）
@@ -168,6 +181,7 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 17 | 上移 / 下移图标 | — | **lucide 16×16**（`h-4 w-4`），`ArrowUp` / `ArrowDown`；**可见笔画高 ≥8px** | 同上 | SVG 16×16、所有 `path` 的**联合 bbox** 换算 ≥8px、无 `▲`/`▼`；Chevron 细笔画（~4px）判红。只量单条 path 会误读（ArrowUp 由竖线 + 箭头两条组成） |
 | 18 | 带圈 ? 说明 | `tg-filter-cache-{order,season,episode}-help`（浮层 `-tip`） | `rounded-full`；直径 20px；**无 border**；hover 底；浮层 `position: fixed`、288px 宽、视口内夹取 | `components/ui/help-dot.tsx` | 每区块 ≤1；**点击必须出浮层**（`role="tooltip"`、文本非空、Esc/点外面关闭）；只挂 `title` 的原生悬停判红 |
 | 19 | 固定底栏 | `tg-filter-cache-footer` | `shrink-0`；按钮 `h-9` = 36px | `:399-401` 入口表 | 恒定可达 |
+| 20 | 冲突态提示 | `tg-filter-cache-dup-hint` | 页脚内、按钮左侧；12px `text-warning`；仅 `dupWarn` 时渲染 | 固定底栏 | 点主按钮零请求时必须可见；主按钮不得 `disabled` |
 
 ### 3.1 反向证伪清单（判据必须有牙）
 
@@ -185,6 +199,7 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 删掉带圈 ? | 每区块存在 1 颗、点击出浮层 |
 | 带圈 ? 改回 `role="note"` + `title` | `isButton` / `hasAriaExpanded` 判红；点击不出浮层 |
 | 季号输入框撑回 32px 或缩到 14px | 与 `EP n` 徽标等高（±1px）判红 |
+| 主按钮改回 `disabled={dupWarn}` | 冲突态点击必须给可见提示；`disabled` 判红（`verify_bug1176_create_button_response.cjs --teeth`） |
 
 ---
 

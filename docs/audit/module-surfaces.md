@@ -647,6 +647,7 @@
 | TG 插件 | `tg-filter-cache-content-type` | components/TgPanel.tsx:5688 | 待验 |  |
 | TG 插件 | `tg-filter-cache-dialog` | components/TgPanel.tsx:5453 | 待验 |  |
 | TG 插件 | `tg-filter-cache-dup` | components/TgPanel.tsx:6246 | 待验 |  |
+| TG 插件 | `tg-filter-cache-dup-hint` | components/TgPanel.tsx:6526 | 待验 |  |
 | TG 插件 | `tg-filter-cache-dup-new` | components/TgPanel.tsx:6270 | 待验 |  |
 | TG 插件 | `tg-filter-cache-dup-use` | components/TgPanel.tsx:6261 | 待验 |  |
 | TG 插件 | `tg-filter-cache-empty` | components/TgPanel.tsx:5594 | 待验 |  |
