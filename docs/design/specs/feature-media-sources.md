@@ -96,6 +96,7 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 - 主版本 `episode-source-toggle` 展开时把所有组置为 `true`（兼容既有「展开看细节」路径）。
 - 子项 `<li>` 的 `altSourceTestId(SRC_TID.*)` / `episode-source-alt-toggle` / `-switch` / `-detach` / `-move` / `-actions` 一律逐字保留。
 - **开合单位与入口命中面积（BUG-1183，2026-11-25 用户裁定）**：展开单位是**按 `contentHash` 分组的组**（组键 `hash:<contentHash>`），每组独立开合，不同 hash 不合组。用户点的是组卡本体，不是卡片内 15px 指纹文字：组头整行与收起态 quick 行空白区都必须切换**本组**开合；原 `episode-source-group-toggle` 文字按钮保留但不再是唯一命中区；组内「在 TG 中查看 / 在浏览器打开 / 切为主版本」等动作控件不得误触发开合。
+- **来源行就地标记（BUG-1184，2026-11-25 用户裁定 R6）**：主版本行与备用源行展开后的动作条各渲染一颗「标为第三方脏水印」按钮；已标脏时同位置改为「取消脏水印标记」。按钮只写该条 item 的 `watermarkVerdict`（2 脏 / 0 未标），沿用 `PATCH /api/media/items/:id`，成功后由 `onChanged()` 重取详情让徽标即时更新；不改标题、不改 content type、不切主版本。自动检测仍需台标模板库，本批不做。
 
 ### 6.3 共享画质摘要
 
