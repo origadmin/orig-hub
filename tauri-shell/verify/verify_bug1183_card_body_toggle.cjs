@@ -94,6 +94,8 @@ async function main() {
   check('A3 both handlers skip action buttons/links', guardCount >= 2, `guards=${guardCount}`)
   check('A4 label button keeps its own toggle',
     /onClick=\{\(\) => toggleSourceGroup\(g\.key\)\}\s*aria-expanded=\{open\}/.test(src))
+  check('A5 group key is contentHash-based (not card index)',
+    src.includes('`hash:${hash}`') && /const key = hash\s*\?/.test(src))
   if (TEETH) {
     const noQuick = src.replace(/(data-testid="episode-source-group-quick"[\s\S]{0,500}?)onClick=\{\(e\) => \{[\s\S]{0,400}?toggleSourceGroup\(g\.key\)[\s\S]{0,120}?\}\}/, '$1')
     check('T1 removing quick onClick must fail A2',
@@ -132,18 +134,24 @@ async function main() {
 
     const initial = await state(page)
     check('B4 starts collapsed', initial.length >= 2 && initial.every((g) => g.open === '0'), JSON.stringify(initial))
+    check('B4b distinct HASH groups (no same-hash merge)',
+      initial.length === new Set(initial.map((g) => g.hash)).size, JSON.stringify(initial))
 
     check('B5 click second card body (quick blank)', await clickGroupBlank(page, 'episode-source-group-quick', 1))
     await sleep(350)
     let s = await state(page)
     check('B6 second group expanded by card body',
       s[1]?.open === '1' && s[1]?.ul === 'flex' && s[1]?.quick === 0, JSON.stringify(s))
+    check('B6b first HASH group unchanged while second expands',
+      s[0]?.open === '0', JSON.stringify(s))
     await page.screenshot(path.resolve(__dirname, '../../verify_shots/bug1183-second-card-expanded.png'))
 
     check('B7 click second card head row collapses', await clickGroupBlank(page, 'episode-source-group-head', 1))
     await sleep(350)
     s = await state(page)
     check('B8 second group collapsed by head row', s[1]?.open === '0' && s[1]?.quick === 1, JSON.stringify(s))
+    check('B8b first HASH group unchanged while second collapses',
+      s[0]?.open === '0', JSON.stringify(s))
 
     check('B9 click first card head row', await clickGroupBlank(page, 'episode-source-group-head', 0))
     await sleep(300)
@@ -157,6 +165,8 @@ async function main() {
     await sleep(350)
     s = await state(page)
     check('B13 second group closed (no double toggle)', s[1]?.open === '0', JSON.stringify(s))
+    check('B13b first HASH group stays open (independent toggle)',
+      s[0]?.open === '1', JSON.stringify(s))
 
     const actionSafe = await page.evaluate(() => {
       const g = document.querySelectorAll('[data-testid="episode-source-group"]')[1]
