@@ -319,6 +319,7 @@
 | `docs/design/architecture/telegram-cache-storage-redesign.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/architecture/tg-ingest-flow-analysis.md` | tg | engine+shell | draft | 2026-11-18 | 否 | — |
 | `docs/design/architecture/tg-plugin-decoupling-2026-10-30.md` | tg | engine+shell | draft | 2026-10-30 | 否 | 无 |
+| `docs/design/architecture/three-download-modules-flow-analysis.md` | download | engine+shell+plugin | model-proposed | 2026-11-25 | 否 | 本档（只梳理，不改产品代码） |
 | `docs/design/decisions/ROUND9-DESIGN-EVAL.md` | governance | docs | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
@@ -331,6 +332,8 @@
 | `docs/design/decisions/download-integrity-verification-2026-11-13.md` | download | engine+shell | decided | 2026-11-13 | 否 | 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手） |
 | `docs/design/decisions/download-landing-decoupling-2026-11-13.md` | download | docs | draft | 2026-11-13 | 否 | 无 |
 | `docs/design/decisions/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
+| `docs/design/decisions/download-unification-blocker-evaluation-2026-11-26.md` | download | engine+shell | draft | 2026-11-26 | 否 | 本档（评估与修复方案，不改产品代码） |
+| `docs/design/decisions/download-unification-evaluation-2026-11-25.md` | download | — | superseded-input | 2026-11-25 | 否 | 本档（评估，不改产品代码） |
 | `docs/design/decisions/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |
 | `docs/design/decisions/episode-cover-and-layout-2026-09-29.md` | media-episode | shell | draft | 2026-09-29 | 否 | 无（本文不改动任何源码） |
 | `docs/design/decisions/episode-frame-poster.md` | media-library | shell | decided | 2026-11-06 | 否 | tauri-shell/src/lib/seriesFrame.ts · tauri-shell/src/components/media/SeriesDetail.tsx |
@@ -382,11 +385,12 @@
 | `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/daemon-keepalive.md` | ux | shell | implemented | 2026-11-16 | 是 | tauri-shell/src-tauri/src/lib.rs（DaemonState.watchdog_pause_until、spawn_daemon_watchdog、watchdog_should_recover、stop/restart 暂停）；tauri-shell/src/api/useDaemonWatchdog.ts；i18n daemon.autoRestarted |
+| `docs/design/specs/download-unified-view-implementation-2026-11-25.md` | download | — | blocked | 2026-11-25 | 否 | 本档（实现设计草案，含 14 项阻断，不可直接转代码） |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
 | `docs/design/specs/feature-error-feedback.md` | ux | shell | decided | 2026-11-18 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/shell/MainLayout.tsx、tauri-shell/src/shell/NotificationCenter.tsx、tauri-shell/src/store/notifications.ts、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-media-ingest-title.md` | media-library | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-media/src/routes.rs（item_title_from_facts / import_cached_file / register_media_item_t0 / strengthen_registered_item） |
 | `docs/design/specs/feature-media-library-visibility.md` | media-library | shell | decided | 2026-11-21 | 否 | "规格前置；代码落点 lib/seriesCatalog.ts + MediaLibraryPanel.loadSeries + TgPanel.FilterCacheDialog + MainLayout 计数，交付以 bin/ 更新为准" |
-| `docs/design/specs/feature-media-sources.md` | media-episode | shell | decided | 2026-11-19 | 否 | tauri-shell/src/lib/mediaSources.ts、tauri-shell/src/components/media/SeriesDetail.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md、tauri-shell/verify/verify_bug1082_1083_sources.cjs |
+| `docs/design/specs/feature-media-sources.md` | media-episode | shell | decided | 2026-11-19 | 否 | tauri-shell/src/components/media/SeriesDetail.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md、tauri-shell/verify/verify_bug1082_1083_sources.cjs |
 | `docs/design/specs/feature-ohc.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 未实现（规格先行）。落点见 docs/standards/ohc-format.md §6 |
 | `docs/design/specs/feature-play-interval-toggle.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback-continuity.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/verify/verify_bug1042_preload_handoff.cjs |

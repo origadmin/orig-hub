@@ -197,6 +197,7 @@
 - `cdn-accel-plugin-2026-11-14.md` — **通用插件能力 / Hook 模型 + CDN 加速插件（BUG-988）**（v1 resolver 专用聚合已否定；裁定 hub 一次性建通用消费层，同类插件零 hub 改动）
 - `dev-efficiency.md` — 开发效率规则
 - `download-unification-assessment-2026-10-16.md` — 下载统一评估
+- `download-unification-blocker-evaluation-2026-11-26.md` — BUG-1186 复核：14 项阻断之外的隐藏问题（真相源 / 回调两层 / 契约字段）与修复路径；实现仍暂停
 - `ee-export-p6-2026-09-25.md` — EE 导出 P6
 - `episode-cover-and-layout-2026-09-29.md` — 剧集封面与布局
 - `episode-frame-poster.md` — 剧集帧海报
