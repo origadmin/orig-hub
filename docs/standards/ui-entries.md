@@ -59,6 +59,7 @@
 | `episode-source-group` | 同一 `contentHash` 的一组来源（容器） | 剧集详情 · 来源块 | BUG-1110：只有一层展开，全部组同开同关；`data-open` 反映组级 `sourcesOpen`，不逐组独立 |
 | `episode-sources-expand-all` | 一次展开/收起全部来源组 | 剧集详情 · 来源块顶部 | BUG-1110：这是「组集合」的批量操作；真正的展开单位是每组组头，组内不再有逐条第二层展开 |
 | `episode-source-group-toggle` | 展开/收起这一组来源 | 剧集详情 · 来源组头 | BUG-1110 复报：组必须有自己的操作概念；组开则该组全部来源条目与操作一次展开 |
+| `episode-source-group-head` | 展开/收起这一组来源（卡片本体·组头整行） | 剧集详情 · 来源组头整行 | BUG-1183：用户点的是卡片，不是 15px 指纹按钮；组头整行空白处必须切换本组开合，内部动作控件不得误触发 |
 | `episode-source-group-items` | 组内来源列表（容器） | 剧集详情 · 组头下 | 始终在 DOM，收起时 `hidden`；子项 `episode-source-*` testid 逐字不变，保证既有脚本定位不失效 |
 | `episode-source-group-quick` | 同组内每条来源的常驻入口区 | 剧集详情 · 组头（折叠态常驻） | BUG-1082/1083 复报修正（用户选 C）：收起也不得丢失「明确两个来源 + 跳转 TG / 查看」；`data-count` = 本组来源数 |
 | `episode-source-group-quick-source` | 这一条来源自身的坐标标识（非入口） | 组头 · 快捷区 | `data-item-id` 区分同 hash 的两条来源；文字取 `originLabelOf`，只标识，不承载动作 |
