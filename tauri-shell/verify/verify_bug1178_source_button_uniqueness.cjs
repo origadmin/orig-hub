@@ -113,6 +113,7 @@ async function main() {
     }))
     check('B4 every closed group has exactly one quick block', closed.quick === closed.groups && closed.groups > 0, JSON.stringify(closed))
     check('B5 collapsed group bodies hidden by display', closed.ulHidden)
+    await page.screenshot(path.resolve(__dirname, '../../verify_shots/bug1178-collapsed-one-quick-per-group.png'))
 
     await clickTestId(page, 'episode-source-group-toggle', 0)
     await sleep(300)
@@ -135,6 +136,7 @@ async function main() {
     })
     check('B6 expanded group drops its quick block', openedState.quick === 0, JSON.stringify(openedState))
     check('B7 no source function button rendered twice', openedState.dupes === 0, JSON.stringify(openedState))
+    await page.screenshot(path.resolve(__dirname, '../../verify_shots/bug1178-expanded-no-dup-buttons.png'))
     const errs = [
       ...(await page.consoleErrors()).filter((s) => !/Failed to load resource|favicon\.ico/.test(String(s))),
       ...(await page.pageErrors()),

@@ -153,6 +153,7 @@ async function main() {
     })
     check('B2 primary button stays clickable in conflict', state.disabled === false, JSON.stringify(state))
     check('B3 conflict reason shown at click point', state.hintVisible && state.blocked === 'dup', JSON.stringify(state))
+    await page.screenshot(path.resolve(ROOT, '../verify_shots/bug1176-conflict-primary-clickable.png'))
 
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-submit"]')?.click())
     await sleep(400)
@@ -169,6 +170,7 @@ async function main() {
     check('B4 conflict click sends no request', afterClick.wire === 0, JSON.stringify(afterClick))
     check('B5 conflict click reveals and focuses escape action',
       afterClick.focused === 'tg-filter-cache-dup-new' && afterClick.dupInView, JSON.stringify(afterClick))
+    await page.screenshot(path.resolve(ROOT, '../verify_shots/bug1176-conflict-escape-revealed.png'))
 
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-dup-new"]')?.click())
     await sleep(300)

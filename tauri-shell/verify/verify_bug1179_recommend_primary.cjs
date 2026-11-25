@@ -120,6 +120,7 @@ async function main() {
     if (!ep1) throw new Error('recommend button still missing')
     const count = await page.evaluate(() => document.querySelectorAll('[data-testid="episode-source-recommend"]').length)
     ok('B4 recommend button unique', count === 1, `count=${count}`)
+    await page.screenshot(path.resolve(__dirname, '../../verify_shots/bug1179-recommend-primary-visible.png'))
     await page.evaluate(() => {
       const el = document.querySelector('[data-testid="episode-source-recommend"]')
       el.scrollIntoView({ block: 'center' }); el.click()
