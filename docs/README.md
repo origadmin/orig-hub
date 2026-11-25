@@ -352,6 +352,7 @@
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
 | `docs/design/decisions/nine-point-ux-and-logic-ruling-2026-11-20.md` | ux | shell | decided | 2026-11-20 | 否 | 2026-11-21 复审撤回「全部 9 点已落地」——M2/M3 可证落地；M1/M5 卡片布局最初「源码已改但用户端旧插件未重装」，已于同日 BUG-1130 重装 v0.2.1 到用户端并对齐过期规格（待 GUI 终验）；M4/M6/M7 需 CDP 真渲染复核；M8 防新增只堵精确同名，存量 11 条未并、标题变体未覆盖，属未修复。详见 §8。 |
+| `docs/design/decisions/ohc-capability-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（需求评估，不改产品代码） |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
 | `docs/design/decisions/pipeline-e2e-audit-2026-11-21.md` | ux | engine+shell | superseded | 2026-11-21 | 否 | 真库取证事实保留；修复方案与拍板项已撤回，不再作为执行依据 |
@@ -391,7 +392,7 @@
 | `docs/design/specs/feature-media-ingest-title.md` | media-library | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-media/src/routes.rs（item_title_from_facts / import_cached_file / register_media_item_t0 / strengthen_registered_item） |
 | `docs/design/specs/feature-media-library-visibility.md` | media-library | shell | decided | 2026-11-21 | 否 | "规格前置；代码落点 lib/seriesCatalog.ts + MediaLibraryPanel.loadSeries + TgPanel.FilterCacheDialog + MainLayout 计数，交付以 bin/ 更新为准" |
 | `docs/design/specs/feature-media-sources.md` | media-episode | shell | decided | 2026-11-19 | 否 | tauri-shell/src/components/media/SeriesDetail.tsx、tauri-shell/src/i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md、tauri-shell/verify/verify_bug1082_1083_sources.cjs |
-| `docs/design/specs/feature-ohc.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 未实现（规格先行）。落点见 docs/standards/ohc-format.md §6 |
+| `docs/design/specs/feature-ohc.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 已部分落地（2026-11-26 实读）：schema=2 虚拟索引的创建/元数据/Range 直投与 VirtualOhcPlayer 已实现；规格 §2/§4 的逐集 codec/playable/seekable 与 MediaViewer/VideoPlayer 改造未完成，差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md |
 | `docs/design/specs/feature-play-interval-toggle.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback-continuity.md` | delivery | shell | decided | 2026-11-17 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/verify/verify_bug1042_preload_handoff.cjs |
 | `docs/design/specs/feature-playback-loop.md` | delivery | shell | decided | 2026-11-14 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、MediaViewer.tsx、CollectionPlayer.tsx、VirtualOhcPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |

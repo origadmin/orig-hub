@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-11-09.md；播放投递定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md A′）
 decided-at: 2026-11-09
-landed-in: 未实现（规格先行）。落点见 docs/standards/ohc-format.md §6
+landed-in: 已部分落地（2026-11-26 实读）：schema=2 虚拟索引的创建/元数据/Range 直投与 VirtualOhcPlayer 已实现；规格 §2/§4 的逐集 codec/playable/seekable 与 MediaViewer/VideoPlayer 改造未完成，差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
 superseded-by: —
 scope: 合集专有格式 `.ohc` 端到端链路（入口 → 剧集列表 → 单集/多集播放 → 接口 / 频率 / 字段）。本文是**检索主线**；格式字节/字段/读取契约的唯一真源是 docs/standards/ohc-format.md，本文不复制。
 enforced-by: 代码前置。改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链前，须先对齐 docs/standards/ohc-format.md，再回看本文检索路径。

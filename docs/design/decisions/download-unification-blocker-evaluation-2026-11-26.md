@@ -168,9 +168,25 @@ superseded-by: —
 - BUG-1186 P1-7「插件重启后自增 id 从 1 重来」与现网插件不符（`ingest-<id>-<Date.now()>`）；真实风险是**任务全失**，不是 id 复用。该条须改写而非照抄。
 - `docs/bugs/` 不建镜像档；回写只走 git-bug GraphQL。
 
+## 16. 改动面量化（2026-11-26 追加）
+
+> 用户追问「改动哪些地方？改动大不大？」——按现有消费点实读统计，不按想象估。
+
+| 阶段 | 本仓改动文件（实读消费点） | 规模判断 | 跨仓 |
+|---|---|---|---|
+| T01–T04 前提与规格 | 本档 + 三份输入档 + `feature-plugins.md` / `download-api.md` | 纯文档，0 产品代码 | 无 |
+| T05 状态与档位 | `activity.rs`（`is_in_transit`/`actions_for` 穷尽 match）、`daemon.ts`、`dlBuckets.ts`、`useStore.ts` | 小：约 4 文件、几十行判定 | 无 |
+| T06 读路径 | `activity.rs`（54 处 TaskKind/SourceCounts 相关引用集中在此文件）、`plugins.rs`（`capabilities()`）、`routes.rs`（代理抽取）、`status.rs`（2 处） | 中：后端改动集中在 1 个主文件 + 2 个辅助文件；需新 HTTP 客户端与短超时 | 无 |
+| T07 前端投影 | `useStore.ts`（14 处）、`useIngestGroups.ts`（6）、`api/daemon.ts`（8）、`pluginStatus.ts`（2）、`DownloadPanel.tsx`、`MainLayout.tsx`、`dlBuckets.ts`、`TgPanel.tsx` | 中：约 8–10 文件；核心是「泛化降级保留」与「不新建第三种行组件」 | 无 |
+| T08 单一进度源 | `TgPanel.tsx`、`TemplateRenderer.tsx`、`useIngestGroups.ts` + 等价性验收脚本 | 中：语义置换，代码量小但回归面大 | 可选 |
+| T09–T10 账本与验收 | 新增 daemon 任务账本（仿 `task_store.rs` 形态）+ `state.rs` + `routes.rs` + 新验收脚本 | **大**：语义与持久化最重，非行数问题 | 无 |
+| S2/S3 插件侧 | 本仓零改动 | 小（3 文件）但需**发版 + 用户重装 .ohplug** | 插件仓库 `lib/ingest.js` / `server.js` / `capabilities/tasks.json` |
+
+**结论**：hub 内是「中等偏大」——文件数约 12–15 个，核心改动集中在 `activity.rs` 与前端投影层；真正的大头是 T09 账本语义、跨仓发版与反向验收夹具，不是代码行数。S1（只读接入 + 行展示）可独立先做，约 5 个 hub 文件、不改插件；S2/S3 必须跨仓，属另一档工作量。
+
 ## 讨论节点台账
 
-> 本文第 15 章（讨论节点台账）：M1–M4 的结论 / 落点 / 触发时机逐条留痕。
+> 本文第 15 章（讨论节点台账）：M1–M5 的结论 / 落点 / 触发时机逐条留痕。
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
@@ -178,3 +194,4 @@ superseded-by: —
 | `M2` | P0-1「无源码」前提部分推翻：源码与 .ohplug 在本机兄弟目录，但契约与猜测不符 | 本档 §11.1 / §14 | 本轮实读兄弟项目与 ohplug 解包 |
 | `M3` | AI 撤回实现档 §0「遍历制强于注册制」在任务完备性上的推论；遍历只解决发现，不解决真相源 | 本档 §1 / §11.3 | 本轮对照 `lib/ingest.js:237` 与 `plugins.rs:357` 后 |
 | `M4` | 回调疑问拆成「同步机制」与「归属方向」两问，不再合并为一条待拍板 | 本档 D2 | 复核 BUG-1186 P0-2 时发现两层语义被压缩 |
+| `M5` | 改动面按消费点实读统计：hub 内中等偏大（约 12–15 文件），大头是账本语义与跨仓发版 | 本档 §16 | 用户 2026-11-26「改动哪些地方？改动大不大？」 |

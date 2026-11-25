@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-11-09.md；播放投递实测定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md A′）
 decided-at: 2026-11-09
-landed-in: 未实现（规格先行）。落点：download-engine/crates/orig-media/src/routes.rs::serve_local_subrange（复用 [base,base+total) 语义，路径解析走 cache::resolve_item_path / Store::download_root()）；tauri-shell/src/components/MediaViewer.tsx（索引选源，去 stream-first）；tauri-shell/src/components/media/VideoPlayer.tsx（恢复原生 playbackRate/seek/ended，删 FRC+epsilon）；tauri-shell/src/api/media.ts::isBrowserNativePlayable（改逐集实测）；orig-media/src/transcode.rs::enqueue_collection（离线 -c copy 与播放解耦）
+landed-in: 已部分落地（2026-11-26 实读）：download-engine/crates/orig-media/src/routes.rs::create_ohc/get_ohc_meta/get_ohc_segment（schema=2 虚拟索引 + 206 Range 直投）、tauri-shell/src/api/transcode.ts::createOhc/fetchOhcMeta、tauri-shell/src/components/media/VirtualOhcPlayer.tsx、tauri-shell/src/domains/plugins/TranscodePanel.tsx（创建/播放入口，已落地）。规格 §2/§4 中 codec/playable/seekable 实测与 MediaViewer/VideoPlayer 改造尚未按本规格完成，差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
 superseded-by: —
 scope: `.ohc`（OrigHub Collection）的**实质规格**——格式定义（manifest 字段）、格式（虚拟索引的磁盘/逻辑结构）、读取方式（后端索引解析 + Range 投递、前端 /ohc/meta 消费、ended 连播、逐集探测、error 兜底）。本文是改代码前必须对齐的唯一真源；旧 OHC1 二进制容器（`och.rs` 历史实现）仅作 `BUG-851` 证据，不再是规格。
 enforced-by: 代码前置。任何改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链之前，须先与本文逐字段对齐；本文未定义的字段/端点不得臆测实现。
