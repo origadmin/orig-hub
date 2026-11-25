@@ -686,6 +686,7 @@
   "media.watermark.verdictLabel": "水印判定",
   "media.watermark.markOriginal": "标为原厂优质",
   "media.watermark.markDirty": "标为第三方脏水印",
+  "media.watermark.clearDirty": "取消脏水印标记",
   "media.compare.contentHash": "内容指纹",
   "media.compare.unknownRes": "未知",
   "media.compare.unknownBitrate": "未知",

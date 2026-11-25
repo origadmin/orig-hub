@@ -686,6 +686,7 @@
   "media.watermark.verdictLabel": "Watermark verdict",
   "media.watermark.markOriginal": "Mark original / quality",
   "media.watermark.markDirty": "Mark third-party dirty",
+  "media.watermark.clearDirty": "Clear dirty mark",
   "media.compare.contentHash": "Content hash",
   "media.compare.unknownRes": "Unknown",
   "media.compare.unknownBitrate": "Unknown",

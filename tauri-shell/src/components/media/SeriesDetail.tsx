@@ -40,13 +40,16 @@ import type {
   MediaTag,
   ItemFormat,
   SeriesNormalizePlan,
+  WatermarkVerdict,
 } from '../../api/media'
 import {
   backfillContentHashes,
   contentTypeLabelKey,
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_DIRTY,
+  WATERMARK_VERDICT_UNKNOWN,
   watermarkVerdictLabelKey,
+  patchMediaItem,
   getSeries,
   getSeriesManifest,
   normalizeMediaSeries,
@@ -89,6 +92,7 @@ const SOURCE_TESTID_SUFFIX_ALT = '-alt'
 const SRC_TID = {
   fingerprint: 'episode-source-fingerprint',
   verdict: 'episode-source-verdict',
+  markDirty: 'episode-source-mark-dirty',
   quality: 'episode-source-quality',
   origin: 'episode-source-origin',
   path: 'episode-source-path',
@@ -1904,6 +1908,14 @@ export function SeriesDetail(props: {
       .then(() => onChanged())
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
   }
+
+  /**
+   * BUG-1184（用户 R6：标记按钮仍未体现）：来源行就地标脏 / 取消。
+   * 只写 `watermarkVerdict`，不碰标题与 content type；复用 `applyChange` 的
+   * 成功重取，让徽标与列表筛选在同一刷新周期生效。
+   */
+  const markSourceWatermark = (itemId: number, verdict: WatermarkVerdict) =>
+    applyChange(() => patchMediaItem(itemId, { watermarkVerdict: verdict }))
 
   /**
    * BUG-709（用户 2026-11-02 第 1 条）：「主栏换图, **仅允许选择**, 所以图全部都是从
@@ -4528,11 +4540,32 @@ export function SeriesDetail(props: {
                       BUG-664 红框 4（用户 2026-11-02）：「4 内容仅在展开中可以查看」
                       —— 跳转动作属于**细节**，折叠态只留 L1 的「预览 / 展开」，
                       展开后才出现。原实现无条件下渲染，折叠态底部常驻两颗跳转钮。 */}
-                  {primarySourceOpen && (curTgAt || curTgUrl) ? (
+                  {primarySourceOpen ? (
                     <div
                       className="flex flex-wrap items-center gap-1"
                       data-testid="episode-source-primary-actions"
                     >
+                      {/* BUG-1184：来源行就地标脏/取消；徽标只读，这里是唯一写入口。 */}
+                      <button
+                        type="button"
+                        onClick={() => markSourceWatermark(
+                          cur.itemId,
+                          cur.watermarkVerdict === WATERMARK_VERDICT_DIRTY
+                            ? WATERMARK_VERDICT_UNKNOWN
+                            : WATERMARK_VERDICT_DIRTY,
+                        )}
+                        className={
+                          cur.watermarkVerdict === WATERMARK_VERDICT_DIRTY
+                            ? 'rounded border border-rose-500/60 px-1.5 py-0.5 text-[10px] text-rose-500 hover:bg-rose-500/10'
+                            : 'rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid'
+                        }
+                        data-testid={SRC_TID.markDirty}
+                        data-verdict={cur.watermarkVerdict ?? 0}
+                      >
+                        {t(cur.watermarkVerdict === WATERMARK_VERDICT_DIRTY
+                          ? 'media.watermark.clearDirty'
+                          : 'media.watermark.markDirty')}
+                      </button>
                       {curTgAt && props.onViewInTg ? (
                         <button
                           type="button"
@@ -4781,6 +4814,27 @@ export function SeriesDetail(props: {
                                       className="flex flex-wrap items-center gap-1"
                                       data-testid="episode-source-alt-actions"
                                     >
+                                      {/* BUG-1184：备用源与主版本同一口径，标脏/取消只写本条 item。 */}
+                                      <button
+                                        type="button"
+                                        onClick={() => markSourceWatermark(
+                                          s.itemId,
+                                          s.watermarkVerdict === WATERMARK_VERDICT_DIRTY
+                                            ? WATERMARK_VERDICT_UNKNOWN
+                                            : WATERMARK_VERDICT_DIRTY,
+                                        )}
+                                        className={
+                                          s.watermarkVerdict === WATERMARK_VERDICT_DIRTY
+                                            ? 'rounded border border-rose-500/60 px-1.5 py-0.5 text-[10px] text-rose-500 hover:bg-rose-500/10'
+                                            : 'rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid'
+                                        }
+                                        data-testid={altSourceTestId(SRC_TID.markDirty)}
+                                        data-verdict={s.watermarkVerdict ?? 0}
+                                      >
+                                        {t(s.watermarkVerdict === WATERMARK_VERDICT_DIRTY
+                                          ? 'media.watermark.clearDirty'
+                                          : 'media.watermark.markDirty')}
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => switchSource(cur, s.itemId)}
