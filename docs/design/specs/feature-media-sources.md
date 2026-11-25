@@ -95,6 +95,7 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 - `openSourceGroups: Record<string,boolean>` 本地 state，默认全部 `false`；换集时重置。
 - 主版本 `episode-source-toggle` 展开时把所有组置为 `true`（兼容既有「展开看细节」路径）。
 - 子项 `<li>` 的 `altSourceTestId(SRC_TID.*)` / `episode-source-alt-toggle` / `-switch` / `-detach` / `-move` / `-actions` 一律逐字保留。
+- **开合入口命中面积（BUG-1183，2026-11-25 用户裁定）**：用户点的是「卡片」，不是卡片内 15px 指纹文字。组头整行与收起态 quick 行的空白区都必须切换本组开合；原 `episode-source-group-toggle` 文字按钮保留但不再是唯一命中区；组内「在 TG 中查看 / 在浏览器打开 / 切为主版本」等动作控件不得误触发开合。
 
 ### 6.3 共享画质摘要
 
