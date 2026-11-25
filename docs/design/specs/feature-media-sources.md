@@ -64,7 +64,7 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 
 | 按钮 | 位置 | 可见条件 | 去向 |
 |---|---|---|---|
-| `episode-source-recommend` | 主版本行 L1 | 有严格更优源 | `switchSource(cur, recommendedItemId)` |
+| ~~`episode-source-recommend`~~ | — | **已删除**（D1=C） | 系统不再推荐；手动切主见下方既有 `episode-source-switch` |
 | `episode-source-group-toggle` | 组头 | 组已展开 | 收起该组 |
 | `episode-source-alt-toggle`（兼容） | 组头（收起态） / 子项（展开态） | 有备用源 | 展开组 / 展开该条详情 |
 | 既有 `episode-source-switch` / `-detach` / `-move` | 子项展开态 | 同既有 | 不变 |

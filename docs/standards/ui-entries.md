@@ -54,8 +54,8 @@
 | `series-play-selected` | 选中集的字节 | 剧集卡 · 选集器之上 | 受体是内容的字节 ⇒ 只在多选态出现；未选任何集时禁用（不隐藏），且只播选中集，不得回退成整部剧集 |
 | `episode-select-check` | 这一集是否进播放序列 | 清单 · 选集行内 | 状态标记（非独立按钮，热区=整行）：16×16、未选中也渲染；图片集/无字节集必须 `data-pickable="0"` 并禁用 |
 | `episode-focus-source` | 这一集的来源（徽标） | 剧集详情 · 标题行 | 只陈述事实（图标 + 来源名），不承载跳转；跳转仍在来源块（入口贴着它解释的那条来源） |
-| `episode-source-recommend` | 本次是否切到画质更优的备用源 | 剧集详情 · 主版本行 L1 | BUG-1082 D1=B：只在候选**严格优于**当前主版本（短边分辨率 > 码率 > 字节）时出现；点击才走 `switchEpisodeSource`，无自动切换 effect，无 `primary_locked` |
-| `episode-source-recommend-flag` | 这一条是否是推荐源（非入口） | 剧集详情 · 展开后的同源子项 | 只标记推荐，不承载动作；与 `episode-source-recommend` 同源派生，推荐消失时同步消失 |
+| `episode-source-recommend` | —（2026-11-25 D1=C 已删除） | 剧集详情 · 主版本行 L1 | 用户撤销系统推荐：不再渲染，保留登记行只为历史追溯；当前唯一入口是 `episode-source-switch` |
+| `episode-source-recommend-flag` | —（2026-11-25 D1=C 已删除） | 剧集详情 · 展开后的同源子项 | 同上：不再标记「推荐」；保留登记行只为历史追溯 |
 | `episode-source-group` | 同一 `contentHash` 的一组来源（容器） | 剧集详情 · 来源块 | BUG-1110：只有一层展开，全部组同开同关；`data-open` 反映组级 `sourcesOpen`，不逐组独立 |
 | `episode-sources-expand-all` | 一次展开/收起全部来源组 | 剧集详情 · 来源块顶部 | BUG-1110：这是「组集合」的批量操作；真正的展开单位是每组组头，组内不再有逐条第二层展开 |
 | `episode-source-group-toggle` | 展开/收起这一组来源 | 剧集详情 · 来源组头 | BUG-1110 复报：组必须有自己的操作概念；组开则该组全部来源条目与操作一次展开 |

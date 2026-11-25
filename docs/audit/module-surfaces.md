@@ -156,8 +156,8 @@
 | 媒体库 | `episode-source-primary-actions` | components/media/SeriesDetail.tsx:4427 | 待验 |  |
 | 媒体库 | `episode-source-primary-info` | components/media/SeriesDetail.tsx:4321 | 待验 |  |
 | 媒体库 | `episode-source-primary-row` | components/media/SeriesDetail.tsx:4314 | 待验 |  |
-| 媒体库 | `episode-source-recommend` | components/media/SeriesDetail.tsx:4351 | 待验 |  |
-| 媒体库 | `episode-source-recommend-flag` | components/media/SeriesDetail.tsx:4600 | 待验 |  |
+| 媒体库 | `episode-source-recommend` | components/media/SeriesDetail.tsx:4351 | 待验 | 2026-11-25 D1=C 已删除，保留分母仅为历史追溯 |
+| 媒体库 | `episode-source-recommend-flag` | components/media/SeriesDetail.tsx:4600 | 待验 | 2026-11-25 D1=C 已删除，保留分母仅为历史追溯 |
 | 媒体库 | `episode-source-relation` | components/media/SeriesDetail.tsx:4465 | 待验 |  |
 | 媒体库 | `episode-source-switch` | components/media/SeriesDetail.tsx:4656 | 待验 |  |
 | 媒体库 | `episode-source-toggle` | components/media/SeriesDetail.tsx:4395 | 待验 |  |
