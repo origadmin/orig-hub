@@ -372,14 +372,22 @@ function cascadeFrom(rows: LandingRow[], from: number): LandingRow[] {
   return rows
 }
 
-/** 上下移 = 交换两行的落位号（messageId 不动），让用户改变落位顺序。 */
+/**
+ * 上下移 = 交换两行的落位号（messageId 不动），让用户改变落位顺序。
+ *
+ * BUG-1180 / 规格 §4.5 R2：交换的是「落位号」这个整体 —— 集号、分集序号、
+ * 以及「这一格是不是用户手改的」必须一起搬。旧写法用 `{...r}` 保留原行的
+ * `manual`，于是手改值被换到新行、标记却留在旧行；下一次编号上下文变化触发
+ * `rebaseLandingRows` 时它按 messageId 取标记，就把错位的值当成钉死值级联，
+ * 造出撞号（实测 1/2/2）。正解：把 manual 也纳入交换内容。
+ */
 export function swapLandingRows(rows: LandingRow[], idA: number, idB: number): LandingRow[] {
   const a = rows.find((r) => r.messageId === idA)
   const b = rows.find((r) => r.messageId === idB)
   if (!a || !b) return rows
   return rows.map((r) => {
-    if (r.messageId === idA) return { ...r, episodeNo: b.episodeNo, episodePart: b.episodePart }
-    if (r.messageId === idB) return { ...r, episodeNo: a.episodeNo, episodePart: a.episodePart }
+    if (r.messageId === idA) return { ...r, episodeNo: b.episodeNo, episodePart: b.episodePart, manual: b.manual }
+    if (r.messageId === idB) return { ...r, episodeNo: a.episodeNo, episodePart: a.episodePart, manual: a.manual }
     return r
   })
 }

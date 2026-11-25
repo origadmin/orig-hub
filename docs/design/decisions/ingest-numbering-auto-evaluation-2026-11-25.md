@@ -22,6 +22,7 @@ ref: docs/design/decisions/ingest-decision-tree-current-2026-11-21.md；docs/des
 | N2 | 严格规则：用户选了「追加」等显式模式就必须只按该模式算，禁止「既要又要」 | §4.1 / §4.2 / §6 | 2026-11-25「选了追加等等就应该使用严格规则,不应该既要又要,这是规则基础,功能明确」 |
 | N3 | 自动功能是后续任务；本轮先评估当前内容、列出可能性分支并给匹配方案 | §5 / §7 | 2026-11-25「后续就是自动功能,评估下当前的内容,列出可能性文档分支,给出匹配方案」 |
 | N4 | 写库真源已实证为 `landingRows[].episodeNo`（`explicitNumbering:true`）；展示另有两套 EP 是缺陷，不是可选口径 | §2 / §6 | 2026-11-25 真栈 CDP wire 取证，补进 BUG-1052 |
+| N5 | 手动输入 EP 号是最高优先级的用户显式覆盖，与各编号模式/自动计算/上下移必须显式协调；旧档 §4–§7 遗漏 manual 行，本次补 §4.5 | §4.5 / BUG-1180 | 2026-11-25「追加,按标题集号,自动计算 等等 和 视频位置的手动输入EP号之间的冲突和协调是否考虑到了?」 |
 
 ---
 
@@ -91,6 +92,14 @@ ref: docs/design/decisions/ingest-decision-tree-current-2026-11-21.md；docs/des
 ### 4.4 `fromStart` / `custom`
 按传入顺序从 1 / `startNo` 递推，标题号只作提示；与 4.1 同样严格。
 
+### 4.5 手动输入 EP 号与各模式的协调（N5，BUG-1180）
+手改行（`LandingRow.manual=true`）是**用户逐行的显式覆盖**，优先级高于任何模式推断。三条判据：
+- **R1 覆盖优先**：任一模式（追加 / 按标题 / 从 1 起 / 自定义 / 自动计算）下，已手改行的 `episodeNo` 都必须保留，自动推断不得改写；模式只决定未手改行的落位。
+- **R2 上下移连标记交换**：上/下移交换的是「落位号」，`manual` / `episodePart` 必须随落位号一起交换（`{...a}` 会留下旧行的 manual ⇒ 标记错位）。交换后手改值跟着新行走，原行恢复为自动。
+- **R3 rebase 不撞号**：编号上下文变化触发 `rebaseLandingRows` 时按 messageId 取各行的手改值；从首个手改行起级联后续未手改行，不得产生两条相同 `(episodeNo, episodePart)`。
+
+反面判据：`SWAP` 后 `manual` 留在原 messageId、或 `REBASE` 后出现撞号 ⇒ 判红（见 §8 第 6 条）。
+
 ---
 
 ## 5. 内容形态 → 分支匹配（N3 要求列出的可能性文档分支）
@@ -133,3 +142,4 @@ ref: docs/design/decisions/ingest-decision-tree-current-2026-11-21.md；docs/des
 3. `landingRows` 与 wire 不一致 ⇒ 判红。
 4. 自动模式在 B6 歧义场景静默落号 ⇒ 判红。
 5. 仅文档本轮不改产品代码；实现前先把本档 §4/§5 落到 `ingest-dialog-standard.md`。
+6. 手改 EP 后上下移再触发编号重算，出现撞号或手改标记错位 ⇒ 判红（BUG-1180 R2/R3）。
