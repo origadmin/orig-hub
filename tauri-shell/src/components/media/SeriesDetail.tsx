@@ -4705,13 +4705,9 @@ export function SeriesDetail(props: {
                                       altSourceTestId(SRC_TID.verdict),
                                       t,
                                     )}
-                                    <span
-                                      className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
-                                      title={fingerprintText(s, t)}
-                                      data-testid={altSourceTestId(SRC_TID.fingerprint)}
-                                    >
-                                      {fingerprintText(s, t)}
-                                    </span>
+                                    {/* R1（用户 2026-11-25「内容重复显示」）：组头已渲染该组指纹，
+                                        组内行再渲染同一 hash 就是同一内容一屏两行。组内不再重复指纹，
+                                        来源坐标承担 flex-1 占位（信息不丢、布局不散）。 */}
                                     {q ? (
                                       <span
                                         className="shrink-0 text-[10px] text-muted"
@@ -4725,7 +4721,7 @@ export function SeriesDetail(props: {
                                     {/* 坐标常显（与主版本同口径，BUG-265）：备用源尤其需要 ——
                                         「这条是从哪来的」正是决定切不切主的依据。 */}
                                     <span
-                                      className="max-w-[42%] shrink-0 truncate text-[10px] text-muted"
+                                      className="min-w-0 flex-1 truncate text-[10px] text-muted"
                                       title={originLabelOf(s)}
                                       data-testid={altSourceTestId(SRC_TID.origin)}
                                     >

@@ -5225,7 +5225,8 @@ function FilterCacheDialog(props: {
    */
   const segments = splitTitleSegments(splitBase.trim())
   const exact = all.find((s) => s.title === trimmed)
-  const near = !exact && trimmed ? all.find((s) => normTitle(s.title) === normTitle(trimmed)) : undefined
+  // R2（用户 2026-11-25）：选中上面原点=归入、不选=新建，是基础规则，
+  // 不需要近似同名冲突提示（原 `near` 只服务那套提示，已删除）。
   const chosen = selectedId != null ? all.find((s) => s.id === selectedId) ?? null : exact ?? null
   /** 收集规则关键词候选 = 最终标题（选中剧集名或输入标题）的拆分词。 */
   const finalTitle = chosen?.title ?? trimmed
@@ -5451,26 +5452,11 @@ function FilterCacheDialog(props: {
           .filter((x) => x.hit > 0)
           .sort((a, b) => b.hit - a.hit)
           .map((x) => x.s)
-  /**
-   * 同名近似冲突：唯一归属入口是顶部「拆分」选择框（选中 = 归入）。
-   * 用户 2026-11-25 裁定「不能既要又要」：不再提供「仍然新建」第二条通道。
-   * 冲突只在点击点给出返回唯一入口的提示，不发请求。
-   */
-  const dupWarn = !chosen && !!near
-
   /** 后端 enum 保持三值兼容；byTitle 的绝对落位已进 landingRows，映射为 from_start 兜底。 */
   const backendNumberingMode = effNumbering === 'byTitle' ? 'fromStart' : effNumbering
 
   const submit = () => {
-    trace('ingest.dialog.submit', { dupWarn, chosen: chosen != null, numbered: landingRows.length })
-    if (dupWarn && near) {
-      setErr(
-        zh
-          ? `已存在『${near.title}』，请在上方「拆分」选择该剧集归入，或修改标题后再新建。`
-          : `“${near.title}” already exists: select it above to file in, or change the title to create.`,
-      )
-      return
-    }
+    trace('ingest.dialog.submit', { chosen: chosen != null, numbered: landingRows.length })
     /**
      * ★ BUG-1051：落位真源 = landingRows（逐行 EP 编辑 / 上下移 / 编号设置都写它）。
      * 提交时直接派生逐行覆盖下发；不再用 rowOverrides 在提交时做二次合并。
@@ -6351,19 +6337,6 @@ function FilterCacheDialog(props: {
         </div>
         </div>
 
-        {/* 同名近似冲突：只提示回唯一归属入口（顶部「拆分」选择框），
-            不再渲染「归入它 / 仍然新建」两个相反出口（用户 2026-11-25 裁定）。 */}
-        {dupWarn && near ? (
-          <p
-            className="mt-2 rounded-md border border-warning/50 bg-warning/10 px-2 py-1.5 text-[12px] text-fg-mid"
-            data-testid="tg-filter-cache-dup"
-          >
-            {zh
-              ? `已存在『${near.title}』，请在上方「拆分」选择该剧集归入，或修改标题后再新建。`
-              : `“${near.title}” already exists: select it above to file in, or change the title to create.`}
-          </p>
-        ) : null}
-
         {err ? (
           <p className="mt-2 text-[12px] text-danger" data-testid="tg-filter-cache-error">
             {describeUiError(err, t)}
@@ -6497,16 +6470,6 @@ function FilterCacheDialog(props: {
           className="mt-3 flex shrink-0 items-center justify-end gap-2"
           data-testid="tg-filter-cache-footer"
         >
-          {/* D7：页脚给出冲突原因与唯一出路（顶部选择框 / 改标题），不指向第二条通道。 */}
-          {dupWarn && near ? (
-            <span
-              className="mr-auto min-w-0 flex-1 truncate text-[12px] text-warning"
-              title={zh ? '存在近似同名剧集' : 'Near-duplicate series'}
-              data-testid="tg-filter-cache-dup-hint"
-            >
-              {zh ? '已存在同名剧集：请在上方选择归入或修改标题' : 'Near-duplicate title: select above or change the title'}
-            </span>
-          ) : null}
           <Button
             variant="outline"
             size="sm"
@@ -6521,11 +6484,10 @@ function FilterCacheDialog(props: {
             className="h-7 px-3 text-[12px]"
             onClick={submit}
             data-testid="tg-filter-cache-submit"
-            data-blocked-reason={dupWarn && near ? 'dup' : undefined}
           >
             {reingest
               ? t('tg.filterReingest')
-              : chosen ? (zh ? '归入' : 'File in') : zh ? '新建' : 'Create'}
+              : chosen ? (zh ? '归入' : 'File in') : zh ? '入库' : 'Ingest'}
           </Button>
         </div>
       </div>

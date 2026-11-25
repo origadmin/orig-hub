@@ -132,11 +132,25 @@ async function main() {
           dupes[k] = (dupes[k] || 0) + 1
         }
       }
-      return { openIdx, quick, dupes: Object.values(dupes).filter((n) => n > 1).length }
+      // R1（用户 2026-11-25「内容重复显示」）：组内不再渲染指纹，
+      // 一屏内同一 hash 只应由组头出现一次。
+      const headText = openGroup?.querySelector('[data-testid="episode-source-group-toggle"]')?.textContent || ''
+      const innerFingerprints = openGroup
+        ? [...openGroup.querySelectorAll('[data-testid]')]
+            .filter((e) => /内容\s+[0-9a-f]{12}/.test(e.textContent || ''))
+            .filter((e) => !e.closest('[data-testid="episode-source-group-toggle"]')).length
+        : -1
+      return {
+        openIdx, quick, dupes: Object.values(dupes).filter((n) => n > 1).length,
+        headText, innerFingerprints,
+      }
     })
     check('B6 expanded group drops its quick block', openedState.quick === 0, JSON.stringify(openedState))
     check('B7 no source function button rendered twice', openedState.dupes === 0, JSON.stringify(openedState))
+    check('B9 R1 fingerprint rendered once in group (no duplicate content row)',
+      openedState.innerFingerprints === 0, JSON.stringify(openedState))
     await page.screenshot(path.resolve(__dirname, '../../verify_shots/bug1178-expanded-no-dup-buttons.png'))
+    await page.screenshot(path.resolve(__dirname, '../../verify_shots/bug1176-fingerprint-not-duplicated.png'))
     const errs = [
       ...(await page.consoleErrors()).filter((s) => !/Failed to load resource|favicon\.ico/.test(String(s))),
       ...(await page.pageErrors()),

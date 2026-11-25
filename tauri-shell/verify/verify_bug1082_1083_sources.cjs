@@ -117,13 +117,25 @@ const CHECKS = [
   },
   {
     id: 'C4',
-    name: '子项 testid 逐字不变（切主 / 摘除 / 移动 / 动作行 / 指纹 / 画质）',
+    name: '子项 testid 逐字不变（切主 / 摘除 / 移动 / 动作行 / 画质）',
     test: (f) => {
       const s = code(REL.sd, f)
       return ['episode-source-switch', 'episode-source-detach', 'episode-source-move',
         'episode-source-alt-actions'].every((id) =>
         new RegExp('data-testid="' + id + '"').test(s))
-        && ['altSourceTestId(SRC_TID.fingerprint)', 'altSourceTestId(SRC_TID.quality)'].every((x) => s.includes(x))
+        && s.includes('altSourceTestId(SRC_TID.quality)')
+    },
+  },
+  {
+    id: 'C10',
+    name: 'R1 用户「内容重复显示」：指纹只在组头渲染一次，组内行不重复',
+    test: (f) => {
+      const s = code(REL.sd, f)
+      const groupHead = /const groupLabel = fingerprintText\(/.test(s)
+        && /\{groupLabel\}/.test(s)
+      const groupItems = s.slice(s.indexOf('{g.items.map('))
+      const noAltFingerprint = !/altSourceTestId\(SRC_TID\.fingerprint\)/.test(groupItems)
+      return groupHead && noAltFingerprint
     },
   },
   {
@@ -230,6 +242,13 @@ const MUTATIONS = [
     from: 'data-testid="episode-source-switch"',
     to: 'data-testid="episode-source-switch-old"',
     mustRed: ['C4'],
+  },
+  {
+    name: 'M12 组内行恢复重复指纹渲染',
+    rel: REL.sd,
+    from: '                                    {/* R1（用户 2026-11-25「内容重复显示」）：组头已渲染该组指纹，',
+    to: '                                    <span data-testid={altSourceTestId(SRC_TID.fingerprint)}>{fingerprintText(s, t)}</span>\n                                    {/* R1（用户 2026-11-25「内容重复显示」）：组头已渲染该组指纹，',
+    mustRed: ['C10'],
   },
   {
     name: 'M7 推荐排序把字节放到分辨率前面',
