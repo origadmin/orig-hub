@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-11-09.md；播放投递定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md A′）
 decided-at: 2026-11-09
-landed-in: 已部分落地（2026-11-26 实读）：schema=2 虚拟索引的创建/元数据/Range 直投与 VirtualOhcPlayer 已实现；规格 §2/§4 的逐集 codec/playable/seekable 与 MediaViewer/VideoPlayer 改造未完成，差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
+landed-in: schema=2 虚拟索引链路已实现（兼容读）；M12 已把写入规格纠正为 schema=3 自包含多视频容器（视频/多集/技术基础信息在同一文件，不存标题/来源/路径），代码未实现；差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
 superseded-by: —
 scope: 合集专有格式 `.ohc` 端到端链路（入口 → 剧集列表 → 单集/多集播放 → 接口 / 频率 / 字段）。本文是**检索主线**；格式字节/字段/读取契约的唯一真源是 docs/standards/ohc-format.md，本文不复制。
 enforced-by: 代码前置。改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链前，须先对齐 docs/standards/ohc-format.md，再回看本文检索路径。
@@ -24,7 +24,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 | 我要查… | 第一站 |
 |---|---|
-| 格式定义（manifest 字段） / 格式（虚拟索引结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源；§2 逻辑字段 / §2A 逐字节布局 / §4 读取方式） |
+| 格式定义（schema=3 记录字段 / schema=2 兼容读） / 格式（自包含容器结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源；§2 逻辑字段 / §2A 逐字节布局 / §4 读取方式，已按 M12 纠正） |
 | 核心需求为什么这么定 | `ohc-core-ruling-2026-11-09.md` |
 | 播放投递为什么选 A′、四条强制约束是什么 | `playback-delivery-choice-2026-11-09.md` |
 | 旧 OHC1 二进制容器实现证据 | `BUG-851` |
@@ -32,8 +32,8 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 ---
 
 ## 1. 功能定位与边界
-- **做什么**：把多个散列媒体文件统一管理成一个 `.ohc` 虚拟索引，打开即见剧集列表，单集/多集都能播，每集保留完整时间与格式。
-- **明确不做什么**：不在播放关键路径跑 ffmpeg 转码；不物理拼接字节（重复占盘 +100%）；不引入 MSE/HLS 播放器栈来「修」续播（续播由 `ended` 推进）。
+- **做什么**：把多个视频统一管理成一个 `.ohc` 自包含容器，打开即见剧集列表，单集/多集都能播；文件内保存视频字节、多集与技术基础信息。
+- **明确不做什么**：不存标题/来源/备注/原始路径等视频数据外信息；不在播放关键路径跑 ffmpeg 转码；不引入 MSE/HLS 播放器栈来「修」续播（续播由 `ended` 推进）。schema=2 零复制索引只作为旧文件兼容读。
 - 边界依据：`ohc-core-ruling-2026-11-09.md §1` 四条核心。
 
 ## 2. 入口与导航
@@ -66,7 +66,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 ## 9. 接口请求
 - `GET /ohc/meta?id=<id>` → 返回 `items[]`（ohc-format.md §4.1）。
-- 播放：`GET <range-endpoint>?file=<path>&base=<base>&total=<total>` → 206（ohc-format.md §4.2，复用 `serve_local_subrange`）。
+- 播放：`GET /ohc/segment/:id/:n` → 206；schema=3 目标恒为 `.ohc` 自身，按 `[base,base+total)` 复用 `serve_local_subrange`（schema=2 兼容读仍走旧 `file` 参数）。
 - 端点字段明细以 ohc-format.md §2 / §4 为准。
 
 ## 10. 刷新频率
@@ -81,9 +81,17 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 - 复用现有合集详情/剧集列表视觉；无新增原型，除非产品需要整季连续进度条（触发备选 B 时再补）。
 
 ## 13. 验收判据
-- 见 `ohc-format.md §7`（V1–V8 可反向证伪）：一次请求得列表、单集 duration 准确、4x 稳定、跨集 ended 连播、ffmpeg=0、磁盘 +0.0093%、不可解集标记、路径解析走 cache 链。
+- 见 `ohc-format.md §7`（V1–V8 可反向证伪）：一次请求得列表、单集 duration 准确、4x 稳定、跨集 ended 连播、ffmpeg=0、删源后仍可播且文件内无标题/来源/路径、不可解集标记。
 
 ## 14. 已知缺口与冲突
 - **仍待补**：`/ohc/meta` 与 Range 端点的具体请求/响应 schema 落地（字段已定义在 ohc-format.md §2/§4，需落到 `download-engine` 路由与 `tauri-shell/api`）。
 - **冲突已消**：旧 OHC1（`och.rs`）字节拼接容器已作废；`BUG-230` 的 `stream-first` 由 BUG-1044 A 的「播放期零 ffmpeg」取代（只在非 OHC 的兼容副本场景保留确定性选源）；`media.ts::isBrowserNativePlayable` 的本地黑名单已删除，判据收敛到后端 `derive_direct_playable` 经 `/format` 下发的 `directPlayable`（BUG-1047 A，ohc-format.md §4.7）。
-- **历史证据**：`BUG-851.md` 保留旧实现与裁定过程，不充当格式真源。
+- **历史证据**：`BUG-851` 保留旧实现与裁定过程，不充当格式真源。
+
+## 讨论节点台账
+
+> 本文第 15 章（讨论节点台账）：M12 的结论 / 落点 / 触发时机留痕。
+
+| 代号 | 结论 | 落点 | 触发原话 / 时机 |
+|---|---|---|---|
+| `M12` | `.ohc` 写入格式改为自包含多视频容器：视频/多集/技术基础信息在一个文件，不存标题/来源/备注/原始路径；schema=2 仅兼容读 | `docs/standards/ohc-format.md §1/§2A/§3/§4/§7`、本文 §1/§9/§13 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息等等的统合数据，但是不存标题，来源等等视频数据外信息…….ohc=mp4=av1=一个多视频统合格式」 |
