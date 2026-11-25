@@ -14,6 +14,14 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 
 # 媒体来源：推荐切主与同 hash 分组（功能设计书）
 
+## 0. 讨论节点台账（2026-11-25 补）
+
+| 代号 | 结论 | 落点 | 触发原话 |
+|---|---|---|---|
+| S1 | 「不同内容」分组的唯一身份判据是 `contentHash`；无 hash 时按 `itemId` 独立成组，绝不把「不知道」说成同一内容 | §6.2 / §8 D2=A′ | 2026-11-25「分组应该根据文件内容Hash分组」 |
+| S2 | 与 BUG-1125（已 closed）的「无 hash 回退规范化文件路径」冲突：用户 11-21 原话「指向同一文件的不同 TG 来源的是一组」。本轮**不擅自删路径回退**，按 §8 待拍板确认后再改分组键 | §8 待拍板项 | 2026-11-25 新诉求 vs BUG-1125 旧裁定 |
+| S3 | 任一时刻同一功能按钮只允许渲染一处；组展开后收起态条必须不再渲染，展开态内容不得与收起态并存 | §5 / §6.2 / §8 D2=B | 2026-11-25「按钮必须存在唯一性…相同功能按钮多次渲染，内容多次渲染」 |
+
 ## 0. 一屏速查（我要查 X → 去哪）
 
 | 我要查 | 看这里 |
@@ -21,7 +29,8 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 | 为什么不自动选主 | §1 边界 + §8 D1=B |
 | 推荐规则是什么、为什么点才生效 | §6.1 `recommendPrimaryItemId` + §8 |
 | 同 hash 怎么折叠、子项 testid 会不会变 | §6.2 + §8 D2=A′ |
-| 怎么验没回退 | §9 + `verify_bug1082_1083_sources.cjs --teeth` |
+| 按钮唯一性 / 折叠后内容必须消失 | §5 / §6.2 / §8 D2=B |
+| 怎么验没回退 | §9 + `verify_bug1082_1083_sources.cjs --teeth`、`verify_bug1178_source_button_uniqueness.cjs --teeth` |
 
 ## 1. 功能定位与边界
 
@@ -61,8 +70,9 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 
 - 主版本行保持既有三段结构；只在信息行多一颗「推荐切主」按钮（有推荐才出现）。
 - 备用源区由「逐条平铺」改为「组头 + 组内列表」：
-  - 组头显示短 hash（无 hash 显示「hash 未计算」）+ `{n} 个来源` + 展开/收起；**下一行常驻每条来源的标识 + 各自的「跳转 TG / 浏览器查看」**（`episode-source-group-quick*`，带 `data-item-id`）—— 复报修正：两个来源的功能不能因折叠丢失。
-  - 组内 `<ul>` 始终在 DOM 中，收起态用 `hidden` 隐藏的只是**路径 + 切主/摘除/移动/跳转动作行**；子项 testid 不变。
+  - 组头显示短 hash（无 hash 显示「hash 未计算」）+ `{n} 个来源` + 展开/收起；收起态下一行渲染每条来源的标识 + 「跳转 TG / 浏览器查看」（`episode-source-group-quick*`，带 `data-item-id`）—— 复报修正：两个来源的功能不能因折叠丢失。
+  - **按钮唯一性（S3）**：收起态条只在 `!open` 时渲染；展开后它整块不渲染，来源身份与跳转/查看只在展开项的唯一一行出现。任何时刻同一 `itemId` 的「跳转 TG / 浏览器查看」在 DOM 中只出现一次。
+  - 组内 `<ul>` 始终在 DOM 中，收起态用 `hidden` 隐藏的只是**路径 + 切主/摘除/移动/跳转动作行**；子项 testid 不变。BUG-1110 的「display 隐藏而非 hidden 属性」判据保留，不改成卸载 `<ul>`。
   - 未算 hash 的源按 `item:<itemId>` 独立成组，不合并到「未知」大组。
 - 错误/空态：无备用源时不渲染分组区；推荐为空时不渲染推荐按钮。
 
@@ -104,7 +114,8 @@ i18n 新增 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommend
 | 代号 | 结论 | 判据 |
 |---|---|---|
 | **D1=B** | 只推荐、不自动改 | 无自动 `switchSource` effect；无 `primary_locked`；点推荐按钮才切换 |
-| **D2=A′** | 同 hash 分组、默认收起**仅指路径与管理动作**；组头常驻每条来源的跳转/查看 | 分组区 `data-open=0`；组内 `<ul hidden>`；`episode-source-group-quick` 在折叠态仍渲染且每条来源各一颗跳转/查看；子项 testid 不变 |
+| **D2=A′** | 同 hash 分组、默认收起**仅指路径与管理动作**；收起态常驻每条来源的跳转/查看 | 分组区 `data-open=0`；组内 `<ul hidden>`；`episode-source-group-quick` 在折叠态渲染、展开态不渲染；子项 testid 不变 |
+| **D2=B（新增）** | 同一功能按钮全局唯一；展开态与收起态内容不同屏并存 | 任一 `itemId` 的跳转/查看按钮数恒为 1；组 `open=1` 时 quick 块节点数为 0；`<ul>` 仍以 display 隐藏保留 BUG-1110 判据 |
 
 ## 9. 接口请求
 

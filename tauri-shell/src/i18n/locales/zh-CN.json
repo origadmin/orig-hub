@@ -730,7 +730,7 @@
   "media.episode.attachSourceEmpty": "库里没有未归属的同类视频可挂",
   "media.episode.attachSourcePick": "选它",
   "media.episode.switchPrimary": "切为主版本",
-  "media.episode.moveToSlot": "移到…",
+  "media.episode.moveToSlot": "移到指定集",
   "media.episode.viewImage": "查看大图",
   "media.episodeBrowse": "浏览图片",
   "media.episodeCount": "{n} 集",

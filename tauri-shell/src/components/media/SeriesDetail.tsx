@@ -1036,7 +1036,13 @@ export function SeriesDetail(props: {
    * 点主版本行的「推荐切主」按钮才调用 `switchSource`（见下方渲染）。
    */
   const recommendedSourceItemId = useMemo(
-    () => (cur ? recommendPrimaryItemId(cur.sources ?? [], cur.itemId) : null),
+    // BUG-1179：`cur.sources` 按定义**不含主条目**（见上方 altSources 注释），
+    // 旧写法把「候选集合」当成「含当前项的全集」传给推荐函数，函数第一件事就是
+    // `sources.find(s => s.itemId === currentItemId)`，找不到直接 return null ⇒
+    // 无论备用源画质多好，「推荐切主」按钮永远不出现（真栈 series 485 EP1：
+    // 主 720p/3638kbps，备用 1438p/6634kbps，按钮缺失）。
+    // 正解：把主条目本身并入候选全集；主条目的画质字段由 MediaEpisode 直接下发。
+    () => (cur ? recommendPrimaryItemId([cur, ...(cur.sources ?? [])], cur.itemId) : null),
     [cur],
   )
 
@@ -4649,11 +4655,16 @@ export function SeriesDetail(props: {
                           </div>
                           {/* BUG-1082/1083 复报修正（用户选 C）：收起态也必须「明确两个来源」。
                               组头常驻每条来源的标识 + 跳转 TG / 浏览器查看，组内只折路径与管理动作。
-                              data-item-id 逐条保留，操作不会因同源折叠而丢失。 */}
+                              data-item-id 逐条保留，操作不会因同源折叠而丢失。
+                              ★ 2026-11-25 用户裁定（规格 D2=B）：该块**只在收起态渲染**。
+                              展开后若仍常驻，同一来源的跳转/查看按钮会出现两次（quick 行 +
+                              展开项动作行），且收起态内容没有真正隐藏 —— 违反「按钮唯一性」。 */}
+                          {!open ? (
                           <div
                             className="flex flex-wrap items-center gap-1 border-t border-border-subtle/50 px-2 py-1"
                             data-testid="episode-source-group-quick"
                             data-count={g.items.length}
+                            data-open="0"
                           >
                             {g.items.map((s) => {
                               const qTgUrl = sourceMessageUrl(s.source, s.ref)
@@ -4698,6 +4709,7 @@ export function SeriesDetail(props: {
                               )
                             })}
                           </div>
+                          ) : null}
                           <ul
                             className={open ? 'flex flex-col gap-1 p-1' : 'hidden'}
                             data-testid="episode-source-group-items"

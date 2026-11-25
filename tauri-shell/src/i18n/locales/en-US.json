@@ -730,7 +730,7 @@
   "media.episode.attachSourceEmpty": "No unassigned video of this kind in the library",
   "media.episode.attachSourcePick": "Attach",
   "media.episode.switchPrimary": "Make primary",
-  "media.episode.moveToSlot": "Move to…",
+  "media.episode.moveToSlot": "Move to slot",
   "media.episode.viewImage": "View full size",
   "media.episodeBrowse": "Browse image",
   "media.episodeCount": "{n} eps",
