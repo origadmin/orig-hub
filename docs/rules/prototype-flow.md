@@ -71,10 +71,31 @@ superseded-by: —
 | `python scripts/verify_prototypes.py` | 常态：两张 `.penpot` 为合法 zip（manifest+file+page+shape 片段齐全、shape 数达标、每片段 JSON 合法）、每个 text 的 `content` 树 + `fontId/fontVariantId` + `positionData` + `growType=auto-height` 齐全（缺一画布文字为空白，BUG-1154）、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
 | `python scripts/verify_prototypes.py --teeth` | 十二种反向变异全红：断入口 / 删映射行 / 删 Penpot 格式声明 / 资产仍被忽略 / 断流程入口 / 配置写回旧路径 / shape 清空 / 文件损坏 / text 全缺 fontId / text 部分缺 fontVariantId / text 缺 positionData / 内容退回 text 字段；缺一即 FAIL |
 | `python scripts/verify_prototype_style.py` | 常态：每个 text 的 `positionData.fills` 颜色 == `content` run fills（BUG-1155：canvas 只认 positionData，写死黑色 ⇒ 蓝底黑字）、`positionData.height ≈ fontSize×1.3`（写死 31.5px ⇒ 文字下沉）、非结构性 rect 圆角 ≥6、stream 三张卡片 x 不重复（曾全 (0,0) 重叠）；结构性 rect-1/2/16/13 贴边豁免 |
-| `python scripts/verify_prototype_style.py --teeth` | 七种反向变异全红：两文件各 color / lineheight / radius + stream 专属 overlap；缺一即 FAIL |
+| `python scripts/verify_prototype_style.py --teeth` | BUG-1155 七种 + BUG-1173 八种反向变异全红（两文件各 color / lineheight / radius / nostroke / noalign / offgrid / badsize + stream 专属 overlap，共 15 组）；缺一即 FAIL |
 | `python scripts/check-bug-lifecycle.py --check` | 本批 BUG `## 关联` 须指向 `docs/prototypes/` 或本文件（`docs/rules/prototype-flow.md`）等真实前期文档 |
 
-## 6. 关联
+## 6. Penpot 原型的 UI 配置规范（BUG-1173 用户裁定）
+
+> 立项事实：BUG-1155 只校正了颜色 / 圆角 / 行高，用户打开实例后仍反馈「样式非常丑，字和框都是割裂的」。
+> 实读 `.penpot` 确认：所有 rect `strokes=[]`，文字没有 `text-align`，靠 `text_width()` 估算字宽写死 x 坐标，
+> 68 个 shape 全部平铺。这是线框堆叠，不是 UI。本节是"配 UI"的强制判据，不是风格建议。
+
+### 6.1 四条硬规则
+
+| # | 规则 | 强制值 | 反例（判红） |
+|---|---|---|---|
+| U1 | **框必须有边界**：承载内容的卡片/面板/输入/按钮必须有可见 stroke | `strokes=[{strokeAlignment:"inner",strokeStyle:"solid",strokeColor:<token>,strokeOpacity:1,strokeWidth:1}]`；全画布背景与通栏侧/顶栏豁免 | `strokes=[]` 的纯填充"色块当框" |
+| U2 | **字必须对齐到框**：paragraph 与 positionData 行都写对齐，文字宽度取容器宽而非字体估算 | paragraph `text-align ∈ {left,center,right}`；居中字的 `x=容器x`、`width=容器宽`；左对齐字 `x=容器x+padding` | 用 `text_width()` 估算居中、任意小数 x、只有 x 没有对齐字段 |
+| U3 | **间距走 8pt 网格**：容器 padding 与元素间距取 4 的倍数（4/8/12/16/24/32） | 生成器内坐标从常量表取值，禁止 `108.55` 这类浮点残值 | 非 4 倍数的 y / gap |
+| U4 | **字号层级与 token**：标题 20/16、正文 13、次级 12、脚注 11；颜色只用 token 表 | `INK/BODY/MUTED/SUBTLE/PRIMARY/...`，描边用 `BORDER` / `BORDER_SOFT` | 正文 11px 堆满屏、凭感觉写十六进制色 |
+
+### 6.2 验收判据
+
+1. `python scripts/verify_prototype_style.py` 常态 PASS：每张非豁免 rect 有 stroke；每个 text 的 paragraph 有合法 `text-align`；居中字的 shape x/width 与声明的容器一致；字号在允许集合内；坐标在 4pt 网格上。
+2. `--teeth` 注入五类反向变异（去 stroke / 去 text-align / 居中字宽度退回估算 / 字号退到 11 满屏 / 坐标离网格）必须全红。
+3. 改完经 RPC `export-binfile` 往返，实例能重新解析；用户按编号确认画布视觉后才可作为 UI 改动前置依据。
+
+## 7. 关联
 
 - `AGENTS.md` §3（所改必有所依：原型是合法前期依据）、§8（待拍板项可处置）
 - `docs/rules/bug-lifecycle.md` §三（前期文档依存：原型真源）

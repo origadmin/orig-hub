@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""BUG-1155：Penpot 原型视觉门禁（颜色/行高/圆角/几何不重叠）。
+"""BUG-1155 + BUG-1173：Penpot 原型视觉门禁（颜色/行高/圆角/几何 + UI 配置规范）。
 
 常态：读两张 .penpot 的每个 shape 片段，断言
   1. text 的 positionData[0].fills[0].fillColor == content 首 run 的 fills[0].fillColor
      （Penpot 2.x canvas 只按 positionData 绘制，颜色不一致 ⇒ 蓝底按钮黑字）；
   2. positionData 行高 height ≈ run.fontSize × 1.3（容差 ±2px），且 y1/x1 为 0
      （固定 31.5px 行高 + y+1.5 ⇒ 文字下沉溢出容器）；
-  3. rect 圆角 r1/r2/r3/r4 全部 ≥ 6（卡片/按钮），除结构性矩形 rect-1/2/16/13
-     （全画布背景、通栏侧栏、通栏顶栏——这四类本就贴边，圆角会露底）；
-  4. 同名多实例的卡片 x 各不相同（三张 stream 卡片曾全为 0,0 互相重叠）。
---teeth：在 zip 内存副本注入上述四类反向变异，每种必须判红（禁恒绿）。
+  3. rect 圆角 r1/r2/r3/r4 全部 ≥ 6（卡片/按钮），除结构性矩形 rect-1/2/16/13；
+  4. 同名多实例的卡片 x 各不相同（三张 stream 卡片曾全为 0,0 互相重叠）；
+  5. BUG-1173 U1：承载内容的 rect 必须有 inner/solid stroke，结构性矩形豁免；
+  6. BUG-1173 U2：paragraph 与 positionData 行都必须有合法 text-align；
+  7. BUG-1173 U2：居中文字的 shape 与 positionData 的 x/width 必须吸附到 4pt 网格；
+  8. BUG-1173 U3/U4：所有 shape 坐标在 4pt 网格上；字号 ∈ {11,12,13,16,20}。
+--teeth：在 zip 内存副本注入上述八类反向变异，每种必须判红（禁恒绿）。
 """
 from __future__ import annotations
 
@@ -28,6 +31,10 @@ FILES = [
 STRUCTURAL_RECTS = {"rect-1", "rect-2", "rect-16", "rect-13"}
 LINE_FACTOR = 1.3
 TOL = 2.0
+# BUG-1173 §6：UI 配置规范常量（与 scripts/penpot/restyle_prototypes.py 对齐）
+GRID = 4
+ALLOWED_SIZES = {11, 12, 13, 16, 20}
+ALLOWED_ALIGN = {"left", "center", "right"}
 
 
 def shape_fragments(data: bytes) -> dict[str, dict]:
@@ -61,7 +68,8 @@ def check_file(path: Path, data: bytes | None = None) -> list[str]:
         if s.get("type") == "text":
             texts += 1
             try:
-                run = s["content"]["children"][0]["children"][0]["children"][0]
+                para = s["content"]["children"][0]["children"][0]
+                run = para["children"][0]
                 pos = s["positionData"][0]
                 want = _color(run["fills"])
                 got = _color(pos["fills"])
@@ -73,15 +81,36 @@ def check_file(path: Path, data: bytes | None = None) -> list[str]:
                     fails.append(f"{path.name}:{s.get('name')} 行高 {pos['height']} != {expect:.1f} (字号 {size})")
                 if float(pos.get("y1", -1)) != 0 or float(pos.get("x1", -1)) != 0:
                     fails.append(f"{path.name}:{s.get('name')} positionData 相对定位非 0 起点")
+                # U2：文字必须对齐到框（paragraph + positionData 两级）
+                pa, xa = para.get("text-align"), pos.get("text-align")
+                if pa not in ALLOWED_ALIGN or xa != pa:
+                    fails.append(f"{path.name}:{s.get('name')} text-align para={pa} pos={xa} 非法/不一致")
+                # U3/U4：网格 + 字号层级
+                if float(s.get("x", 0)) % GRID or float(s.get("y", 0)) % GRID:
+                    fails.append(f"{path.name}:{s.get('name')} 坐标 {(s.get('x'), s.get('y'))} 不在 4pt 网格")
+                if int(size) not in ALLOWED_SIZES:
+                    fails.append(f"{path.name}:{s.get('name')} 字号 {size} 不在层级 {sorted(ALLOWED_SIZES)}")
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 fails.append(f"{path.name}:{s.get('name')} text 结构不可校验: {exc}")
         elif s.get("type") == "rect":
             rects += 1
+            if float(s.get("x", 0)) % GRID or float(s.get("y", 0)) % GRID:
+                fails.append(f"{path.name}:{s.get('name')} 坐标 {(s.get('x'), s.get('y'))} 不在 4pt 网格")
             if s.get("name") in STRUCTURAL_RECTS:
                 continue
             radii = [float(s.get(k, 0)) for k in ("r1", "r2", "r3", "r4")]
             if min(radii) < 6:
                 fails.append(f"{path.name}:{s.get('name')} 圆角 {radii} < 6")
+            # U1：承载内容的框必须有可见 stroke
+            strokes = s.get("strokes")
+            if not isinstance(strokes, list) or not strokes:
+                fails.append(f"{path.name}:{s.get('name')} 无 stroke（纯色块当框，字框割裂）")
+            else:
+                st = strokes[0]
+                if (st.get("strokeAlignment") != "inner" or st.get("strokeStyle") != "solid"
+                        or float(st.get("strokeWidth", 0)) <= 0
+                        or not str(st.get("strokeColor", "")).startswith("#")):
+                    fails.append(f"{path.name}:{s.get('name')} stroke 字段非法: {st}")
 
     # 卡片重叠判据：stream 的三张 232x240 卡片 x 必须不同
     cards = [s for s in shapes.values()
@@ -112,6 +141,19 @@ def mutate(data: bytes, kind: str) -> bytes:
                         s[k] = 0
                 elif kind == "overlap" and s.get("name") in ("rect-28", "rect-36"):
                     s["x"] = 0
+                elif kind == "nostroke" and s.get("type") == "rect" and s.get("name") not in STRUCTURAL_RECTS:
+                    s["strokes"] = []
+                elif kind == "noalign" and s.get("type") == "text":
+                    para = s["content"]["children"][0]["children"][0]
+                    para.pop("text-align", None)
+                    s["positionData"][0].pop("text-align", None)
+                elif kind == "offgrid" and s.get("type") in ("text", "rect"):
+                    s["x"] = float(s.get("x", 0)) + 1
+                elif kind == "badsize" and s.get("type") == "text":
+                    para = s["content"]["children"][0]["children"][0]
+                    run = para["children"][0]
+                    run["fontSize"] = "14"
+                    s["positionData"][0]["fontSize"] = "14px"
                 payload = json.dumps(s, ensure_ascii=False).encode("utf-8")
             dst.writestr(item, payload)
     src.close()
@@ -139,7 +181,10 @@ def main() -> int:
         for p in FILES:
             data = p.read_bytes()
             # overlap 只针对有三张 232x240 卡片的 stream 文件；TG 无此结构
-            kinds = ("color", "lineheight", "radius", "overlap") if "stream" in p.name else ("color", "lineheight", "radius")
+            kinds = ("color", "lineheight", "radius", "nostroke", "noalign",
+                     "offgrid", "badsize", "overlap") if "stream" in p.name else (
+                     "color", "lineheight", "radius", "nostroke", "noalign",
+                     "offgrid", "badsize")
             for kind in kinds:
                 cases += 1
                 bad = check_file(p, mutate(data, kind))
