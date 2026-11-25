@@ -70,8 +70,8 @@ async function main() {
     return start > 0 && close > start && ul > close && close - start < 8000
   })())
   if (TEETH) {
-    const mutant = src.replace('{!open ? (\n                          <div\n                            className="flex flex-wrap items-center gap-1 border-t',
-      '<div\n                            className="flex flex-wrap items-center gap-1 border-t')
+    const mutant = src.replace('{!open ? (\n                          <div\n                            className="flex flex-wrap cursor-pointer items-center gap-1 border-t',
+      '<div\n                            className="flex flex-wrap cursor-pointer items-center gap-1 border-t')
     check('T1 unconditional quick block must fail static gate',
       !/\{!open \? \(\s*\n\s*<div[\s\S]{0,400}data-testid="episode-source-group-quick"/.test(mutant))
   }
@@ -138,7 +138,8 @@ async function main() {
       const innerFingerprints = openGroup
         ? [...openGroup.querySelectorAll('[data-testid]')]
             .filter((e) => /内容\s+[0-9a-f]{12}/.test(e.textContent || ''))
-            .filter((e) => !e.closest('[data-testid="episode-source-group-toggle"]')).length
+            .filter((e) => !e.closest('[data-testid="episode-source-group-toggle"]'))
+            .filter((e) => !e.closest('[data-testid="episode-source-group-head"]')).length
         : -1
       return {
         openIdx, quick, dupes: Object.values(dupes).filter((n) => n > 1).length,

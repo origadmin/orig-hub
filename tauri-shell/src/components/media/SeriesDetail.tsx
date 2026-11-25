@@ -4611,7 +4611,17 @@ export function SeriesDetail(props: {
                           data-group-by={g.hash ? 'hash' : g.key.startsWith('path:') ? 'path' : 'item'}
                           data-open={open ? '1' : '0'}
                         >
-                          <div className="flex min-w-0 items-center gap-x-2 px-2 py-1 text-[10px] text-muted">
+                          <div
+                            className="flex min-w-0 cursor-pointer items-center gap-x-2 px-2 py-1 text-[10px] text-muted"
+                            data-testid="episode-source-group-head"
+                            onClick={(e) => {
+                              // BUG-1183：用户点的是「卡片」，不是那 15px 指纹文字。
+                              // 组头整行（含来源数）都切换本组；文字按钮自带 onClick，
+                              // 这里跳过 button/a 保证只切一次、动作控件不误触发。
+                              if ((e.target as HTMLElement).closest('button,a')) return
+                              toggleSourceGroup(g.key)
+                            }}
+                          >
                             <button
                               type="button"
                               onClick={() => toggleSourceGroup(g.key)}
@@ -4634,10 +4644,16 @@ export function SeriesDetail(props: {
                               展开项动作行），且收起态内容没有真正隐藏 —— 违反「按钮唯一性」。 */}
                           {!open ? (
                           <div
-                            className="flex flex-wrap items-center gap-1 border-t border-border-subtle/50 px-2 py-1"
+                            className="flex flex-wrap cursor-pointer items-center gap-1 border-t border-border-subtle/50 px-2 py-1"
                             data-testid="episode-source-group-quick"
                             data-count={g.items.length}
                             data-open="0"
+                            onClick={(e) => {
+                              // BUG-1183：收起态卡片的可见本体就是这条 quick 行，
+                              // 空白处点击必须展开；内部动作按钮/链接保持各自语义。
+                              if ((e.target as HTMLElement).closest('button,a')) return
+                              toggleSourceGroup(g.key)
+                            }}
                           >
                             {g.items.map((s) => {
                               const qTgUrl = sourceMessageUrl(s.source, s.ref)
