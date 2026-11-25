@@ -29,6 +29,7 @@ import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
+import { trace } from '../lib/appTrace'
 import {
   tgHealth,
   listTgDialogs,
@@ -5163,9 +5164,23 @@ function FilterCacheDialog(props: {
    * BUG-666：Esc 关闭（`docs/standards/dialog.md` D2）。
    * 遮罩**不**承担关闭（D1）——这里有一个必填输入框，点外面等于静默丢弃用户正在改的标题。
    */
+  /*
+   * BUG-1177：用户报「点上下箭头后弹窗消失 / 再打开过一会又自动消失」。
+   * 当前日志零覆盖，先补最小面包屑：打开 / 卸载 / Esc 关闭 / 移动 / 提交。
+   * 只在事件与 effect 内调用，不在渲染期产生副作用。
+   */
+  useEffect(() => {
+    trace('ingest.dialog.open', { intent: props.intent ?? 'ingest', count: props.count })
+    return () => trace('ingest.dialog.unmount', { intent: props.intent ?? 'ingest' })
+    // 打开那一刻的上下文才有效，后续输入变化不应重复记 open。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') props.onCancel()
+      if (e.key === 'Escape') {
+        trace('ingest.dialog.close', { reason: 'escape' })
+        props.onCancel()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -5403,6 +5418,7 @@ function FilterCacheDialog(props: {
     const i = vids.findIndex((r) => r.messageId === messageId)
     const j = i + dir
     if (i < 0 || j < 0 || j >= vids.length) return
+    trace('ingest.dialog.move', { messageId, dir, from: i, to: j, rows: vids.length })
     setLandingRows((prev) => swapLandingRows(prev, vids[i].messageId, vids[j].messageId))
     setOrder((prev) => {
       const next = [...prev]
@@ -5458,6 +5474,7 @@ function FilterCacheDialog(props: {
   const backendNumberingMode = effNumbering === 'byTitle' ? 'fromStart' : effNumbering
 
   const submit = () => {
+    trace('ingest.dialog.submit', { dupWarn, chosen: chosen != null, numbered: landingRows.length })
     // BUG-1176 / D7：冲突态仍不发请求，但必须给可见反馈并暴露解除入口。
     if (dupWarn && near) {
       revealDupChoice()
