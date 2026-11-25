@@ -59,12 +59,14 @@
 | `episode-source-group` | 同一 `contentHash` 的一组来源（容器） | 剧集详情 · 来源块 | BUG-1110：只有一层展开，全部组同开同关；`data-open` 反映组级 `sourcesOpen`，不逐组独立 |
 | `episode-sources-expand-all` | 一次展开/收起全部来源组 | 剧集详情 · 来源块顶部 | BUG-1110：这是「组集合」的批量操作；真正的展开单位是每组组头，组内不再有逐条第二层展开 |
 | `episode-source-group-toggle` | 展开/收起这一组来源 | 剧集详情 · 来源组头 | BUG-1110 复报：组必须有自己的操作概念；组开则该组全部来源条目与操作一次展开 |
-| `episode-source-group-head` | 展开/收起这一组来源（卡片本体·组头整行） | 剧集详情 · 来源组头整行 | BUG-1183：用户点的是卡片，不是 15px 指纹按钮；组头整行空白处必须切换本组开合，内部动作控件不得误触发 |
+| `episode-source-group-head` | 展开/收起这一组来源（HASH 组卡·组头整行） | 剧集详情 · 来源组头整行 | BUG-1183/R5′：展开单位是 `hash:<contentHash>` 组，每组独立开合；用户点的是组卡本体，不是 15px 指纹按钮；内部动作控件不得误触发 |
 | `episode-source-group-items` | 组内来源列表（容器） | 剧集详情 · 组头下 | 始终在 DOM，收起时 `hidden`；子项 `episode-source-*` testid 逐字不变，保证既有脚本定位不失效 |
 | `episode-source-group-quick` | 同组内每条来源的常驻入口区 | 剧集详情 · 组头（折叠态常驻） | BUG-1082/1083 复报修正（用户选 C）：收起也不得丢失「明确两个来源 + 跳转 TG / 查看」；`data-count` = 本组来源数 |
 | `episode-source-group-quick-source` | 这一条来源自身的坐标标识（非入口） | 组头 · 快捷区 | `data-item-id` 区分同 hash 的两条来源；文字取 `originLabelOf`，只标识，不承载动作 |
 | `episode-source-group-quick-jump-tg` | 这一条来源在 TG 的消息 | 组头 · 快捷区 | 每条来源各自一颗，点开对应消息；与子项 `episode-source-jump-tg-alt` 同源，不因组折叠消失 |
 | `episode-source-group-quick-view` | 这一条来源的浏览器深链 | 组头 · 快捷区 | 每条来源各自一颗，无合法坐标不渲染；与子项 `episode-source-view-tg-alt` 同源 |
+| `episode-source-mark-dirty` | 主版本这一条来源的水印判定 | 剧集详情 · 主版本行动作条 | BUG-1184/R6：就地标第三方脏水印（2）或取消（0），只写本 item 的 `watermarkVerdict`，不改标题/主版本；徽标由详情重取即时更新 |
+| `episode-source-mark-dirty-alt` | 这一条备用来源的水印判定 | 剧集详情 · 备用源组展开后的动作条 | 同上，主备同口径；只写 `s.itemId`，不得影响同组其它来源 |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
 | `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 六档 `data-state=playable|unplayable|processing|error|cancelled|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现。**2026-11-19 用户复报裁定：「已缓存」绝对废弃，媒体库/播放页可见词统一为「可直放」**，title 诊断串也不得再出现「已缓存」。BUG-1047 A：投递形态词（可直放/已转码/…）只进 `title` 诊断串 + `data-delivery-state`/`data-transcode-state` 锚点，**不进常驻可见位**（`cached` 与 `raw` 同义，并列显示=同一事实说两遍）；后端字段缺席则不渲染，前端禁止现拼 |
 | `player-generate-playable-copy` | 播放页「生成可播放副本」手动入口 | 播放器 · 失败态 | BUG-1044 A：播放会话内 ffmpeg 恒 0，解不动的片源不再自动切 compatSrc；本按钮是**唯一**允许起转码的用户显式出口，产物落盘后回放 0 ffmpeg。BUG-1049：仅当 `nativePlayable === false`（后端 `directPlayable=false`）时才下传回调；四条自动兜底路径不得入队，不得常驻误导 |

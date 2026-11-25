@@ -140,7 +140,9 @@
 | 媒体库 | `episode-source-count` | components/media/SeriesDetail.tsx:4284 | 待验 |  |
 | 媒体库 | `episode-source-detach` | components/media/SeriesDetail.tsx:4675 | 待验 |  |
 | 媒体库 | `episode-source-group` | components/media/SeriesDetail.tsx:4494 | 待验 |  |
-| 媒体库 | `episode-source-group-head` | components/media/SeriesDetail.tsx:4616 | OK | BUG-1183 · `verify_bug1183_card_body_toggle.cjs --teeth` 24/24 + `verify_shots/bug1183-second-card-expanded.png` / `bug1183-both-open.png`：点第二组卡片本体可展开，先开第一组再点第二组两组同开，动作链接不误触发 |
+| 媒体库 | `episode-source-group-head` | components/media/SeriesDetail.tsx:4616 | OK | BUG-1183/R5′ · `verify_bug1183_card_body_toggle.cjs --teeth` 29/29：按 `hash:<contentHash>` 分组、逐组独立开合，拨动一组不改另一组 |
+| 媒体库 | `episode-source-mark-dirty` | components/media/SeriesDetail.tsx:4562 | OK | BUG-1184 · `verify_bug1184_source_watermark_mark.cjs --teeth` 25/25：主版本 PATCH body=2/0，徽标与按钮翻转；截图 `bug1184-primary-mark-dirty.png` |
+| 媒体库 | `episode-source-mark-dirty-alt` | components/media/SeriesDetail.tsx:4831 | OK | BUG-1184 · 同上：备用源 PATCH 仅写本 item，body 无 title/contentType，截图 `bug1184-source-mark-dirty.png` |
 | 媒体库 | `episode-source-group-items` | components/media/SeriesDetail.tsx:4566 | 待验 |  |
 | 媒体库 | `episode-source-group-quick` | components/media/SeriesDetail.tsx:4518 | 待验 |  |
 | 媒体库 | `episode-source-group-quick-jump-tg` | components/media/SeriesDetail.tsx:4543 | 待验 |  |
