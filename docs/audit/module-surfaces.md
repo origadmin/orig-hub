@@ -870,6 +870,7 @@
 | 外壳 | `nav-download-row` | shell/Sidebar.tsx:391 | 待验 |  |
 | 外壳 | `nav-files` | shell/Sidebar.tsx:300 | 待验 |  |
 | 外壳 | `nav-files-row` | shell/Sidebar.tsx:307 | 待验 |  |
+| 外壳 | `nav-plugins-row` | shell/Sidebar.tsx:544 | OK | 真栈 CDP：verify_bug1185_sidebar_row_uniformity.cjs 32/32，反向变异 R2/R6 判红；BUG-1185 |
 | 外壳 | `nav-plugin-*` | shell/Sidebar.tsx:590 | 待验 |  |
 | 外壳 | `nav-series` | shell/Sidebar.tsx:474 | 待验 |  |
 | 外壳 | `nav-series-row` | shell/Sidebar.tsx:484 | 待验 |  |

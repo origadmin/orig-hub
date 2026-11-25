@@ -713,6 +713,7 @@
 | `settings-playback-compat-result` | 本机兼容性结论（读数，非入口） | 设置 · 通用 | BUG-1089：`data-direct` / `data-transcode` / `data-checked-at` 可核，结论按机器持久化 |
 | `add-dialog-cdn-builtin-source` | 内置加速源来源说明（非入口） | 下载 · 新建中弹窗 · CDN 加速 | BUG-1100：直出「来自引擎内置清单、与插件无关」，不把内置能力误判为插件残留 |
 | `proxy-save-result` | 代理保存后的生效结论（读数，非入口） | 设置 · 网络 · 代理 | BUG-1101：区分「回读未响应」与「运行值/期望值错配」，禁止笼统重试文案 |
+| `nav-plugins-row` | 插件父行容器（承载 rowCls 通栏背景，非入口） | 侧栏 · 插件主 Navi · 父行容器 | BUG-1185：与 `nav-files-row` / `nav-download-row` / `nav-series-row` 同原语——外层承载背景、内容与 chevron 为兄弟 button，禁止胶囊+外挂箭头第二套样式 |
 | `nav-plugins` | 展开/收缩插件主 Navi（不切内容视图） | 侧栏 · 插件主 Navi · 父行 | 九点第4点：父行只管开合；子项（Telegram/格式转换/注册表插件）才切视图，父子不双亮（P8：受体是这一次浏览） |
 | `plugins-chevron` | 展开/收缩插件主 Navi（与父行同状态） | 侧栏 · 插件主 Navi · 指示器 | 九点第4点：`aria-expanded` 与 `nav-plugins` 同步；唯一开合态，不新增第二处控制 |
 | `plugin-card-grid` | 源站视频展览卡片墙（容器，非入口） | 插件页 · 卡片布局 | 九点第1点：源列表从文本表格改海报卡片墙，与媒体库视觉一致；仍由声明式模板驱动，零插件视觉代码 |
