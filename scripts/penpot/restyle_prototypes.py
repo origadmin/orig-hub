@@ -48,23 +48,9 @@ FONT_ID = "sourcesanspro"
 FONT_FAMILY = "Source Sans Pro"
 VARIANT = {"400": "regular", "500": "regular", "600": "bold", "700": "bold", "900": "black"}
 
-# ---- BUG-1173 UI 配置 token（依据 docs/rules/prototype-flow.md §6） ----------
-BORDER = "#E5E7EB"
-STROKE = {"strokeAlignment": "inner", "strokeStyle": "solid",
-          "strokeColor": BORDER, "strokeOpacity": 1, "strokeWidth": 1}
-# 结构性矩形：全画布背景 / 通栏侧栏 / 通栏顶栏——贴边、无边框语义
-NO_STROKE = {"rect-1", "rect-2", "rect-16", "rect-13"}
-# 字号层级：标题 20/16、正文 13、次级 12、脚注 11（§6.1 U4）
-SIZE_TITLE, SIZE_H2, SIZE_BODY, SIZE_SUB, SIZE_FOOT = 20, 16, 13, 12, 11
-ALLOWED_SIZES = {SIZE_TITLE, SIZE_H2, SIZE_BODY, SIZE_SUB, SIZE_FOOT}
-# 8pt 网格：x/y/w/h 取 4 的倍数（§6.1 U3）
-GRID = 4
-
 # rect: name -> (x, y, w, h, fill, radius)
 # text: name -> (x, y, size, weight, color, center_box | None, text | None)
-# center_box = (rx, ry, rw, rh) ⇒ 在容器内水平居中+垂直居中，写 text-align:center；
-#              None ⇒ 左对齐，x = 容器左 + 12px padding。
-# BUG-1173：不再用 text_width() 估算字宽做居中——那是"字框割裂"的直接成因。
+# center_box = (rx, ry, rw, rh) ⇒ 水平+垂直居中于该容器；None ⇒ x/y 为绝对左上角
 # text=None ⇒ 保留原文字内容，只换样式/位置
 
 TG_RECTS = {
@@ -99,32 +85,32 @@ for _i, _x in enumerate([556, 686, 816, 946, 1076]):
 
 TG_TEXTS = {
     "OrigHub":      (24, 18, 20, 700, INK, None, None),
-    "主导航":        (24, 68, 12, 700, SUBTLE, None, None),
+    "主导航":        (24, 68, 11, 700, SUBTLE, None, None),
     "下载":         (0, 0, 13, 400, BODY, (12, 100, 196, 34), None),
     "媒体库":        (0, 0, 13, 400, BODY, (12, 142, 196, 34), None),
     "设置":         (0, 0, 13, 400, BODY, (12, 184, 196, 34), None),
-    "插件":         (24, 232, 12, 700, SUBTLE, None, None),
+    "插件":         (24, 232, 11, 700, SUBTLE, None, None),
     "TG 频道内容":    (0, 0, 13, 700, PRIMARY_DARK, (12, 276, 196, 38), None),
     "在线流入库":     (0, 0, 13, 400, BODY, (12, 322, 196, 38), None),
     "频道内容":       (248, 18, 16, 700, INK, None, None),
     "搜索消息/频道":   (952, 21, 12, 400, SUBTLE, None, None),
-    "三大模块：筛选 / 收集 / 频道内容": (248, 80, 12, 400, MUTED, None, None),
-     "筛选":         (260, 124, 16, 700, INK, None, None),
+    "三大模块：筛选 / 收集 / 频道内容": (248, 80, 11, 400, MUTED, None, None),
+    "筛选":         (260, 126, 14, 700, INK, None, None),
     "关键词 / 规则":  (272, 165, 12, 400, SUBTLE, None, None),
-     "收集":         (260, 208, 16, 700, INK, None, None),
+    "收集":         (260, 212, 14, 700, INK, None, None),
     "订阅频道 A":    (272, 251, 13, 600, PRIMARY_DARK, None, None),
     "订阅频道 B":    (272, 295, 13, 400, BODY, None, None),
-    "封面":         (0, 0, 12, 700, PRIMARY_DARK, (556, 148, 96, 72), None),
-     "频道消息 · 单条": (668, 152, 16, 700, INK, None, None),
+    "封面":         (0, 0, 11, 700, PRIMARY_DARK, (556, 148, 96, 72), None),
+    "频道消息 · 单条": (668, 154, 14, 700, INK, None, None),
     "点缩略图 = 看图，不跳转": (668, 182, 12, 400, MUTED, None, None),
     "缓存入库":      (0, 0, 12, 700, WHITE, (668, 214, 96, 32), None),
     "在 TG 中查看（兜底）": (780, 222, 12, 400, MUTED, None, None),
-     "相册 · 10 图单层网格": (556, 312, 16, 700, INK, None, None),
+    "相册 · 10 图单层网格": (556, 316, 14, 700, INK, None, None),
     "整组入库":      (0, 0, 12, 700, WHITE, (704, 312, 120, 32), None),
-    "成员无二级展开；点任一格进灯箱看图": (556, 578, 12, 400, SUBTLE, None, None),
+    "成员无二级展开；点任一格进灯箱看图": (556, 578, 11, 400, SUBTLE, None, None),
     "服务消息（弱化不隐藏）：消息已收录到 @X · 本消息 30 秒后自动删除": (556, 634, 12, 400, MUTED, None, "服务消息（弱化不隐藏）：消息已收录到 @X · 本消息 30 秒后自动删除"),
-    "不挂载入库动作，不作为正常内容候选": (556, 660, 12, 400, SUBTLE, None, None),
-    "依据：tg-core-action-and-image-basics-2026-": (256, 754, 11, 400, SUBTLE, None, "依据：tg-core-action-and-image-basics-2026-11-24.md · tg-card-standard.md §5 · TgMediaCard.tsx"),
+    "不挂载入库动作，不作为正常内容候选": (556, 660, 11, 400, SUBTLE, None, None),
+    "依据：tg-core-action-and-image-basics-2026-": (256, 754, 10, 400, SUBTLE, None, "依据：tg-core-action-and-image-basics-2026-11-24.md · tg-card-standard.md §5 · TgMediaCard.tsx"),
 }
 
 STREAM_RECTS = {
@@ -158,35 +144,35 @@ STREAM_RECTS = {
 
 STREAM_TEXTS = {
     "OrigHub":    (24, 18, 20, 700, INK, None, None),
-    "主导航":      (24, 68, 12, 700, SUBTLE, None, None),
+    "主导航":      (24, 68, 11, 700, SUBTLE, None, None),
     "下载":       (0, 0, 13, 400, BODY, (12, 100, 196, 34), None),
     "媒体库":      (0, 0, 13, 400, BODY, (12, 142, 196, 34), None),
     "设置":       (0, 0, 13, 400, BODY, (12, 184, 196, 34), None),
-    "插件":       (24, 232, 12, 700, SUBTLE, None, None),
+    "插件":       (24, 232, 11, 700, SUBTLE, None, None),
     "TG 频道内容": (0, 0, 13, 400, BODY, (12, 276, 196, 38), None),
     "在线流入库":  (0, 0, 13, 700, PRIMARY_DARK, (12, 322, 196, 38), None),
     "在线流入库 · 浏览": (248, 18, 16, 700, INK, None, None),
     "搜索标题 / 标签 / 简介": (574, 21, 12, 400, SUBTLE, None, None),
     "3/6":        (0, 0, 12, 700, PRIMARY_DARK, (992, 14, 48, 28), None),
     "清除":       (1052, 21, 12, 400, PRIMARY, None, None),
-    "封面":       (0, 0, 12, 700, PRIMARY_DARK, (260, 100, 208, 96), None),
-     "剧名 A · #ai短剧": (260, 204, 13, 700, INK, None, None),
-     "剧名 B · #悬疑":   (516, 204, 13, 700, INK, None, None),
-     "剧名 C · #短剧":   (772, 204, 13, 700, INK, None, None),
-    "评分 8.2 · 24 集": (260, 231, 12, 400, MUTED, None, None),
-    "评分 7.9 · 18 集": (516, 231, 12, 400, MUTED, None, None),
-    "评分 8.6 · 32 集": (772, 231, 12, 400, MUTED, None, None),
-    "简介：都市反转短剧": (260, 251, 12, 400, SUBTLE, None, None),
-    "简介：雨夜追踪":    (516, 251, 12, 400, SUBTLE, None, None),
-    "简介：重生逆袭":    (772, 251, 12, 400, SUBTLE, None, None),
+    "封面":       (0, 0, 11, 700, PRIMARY_DARK, (260, 100, 208, 96), None),
+    "剧名 A · #ai短剧": (260, 207, 14, 700, INK, None, None),
+    "剧名 B · #悬疑":   (516, 207, 14, 700, INK, None, None),
+    "剧名 C · #短剧":   (772, 207, 14, 700, INK, None, None),
+    "评分 8.2 · 24 集": (260, 231, 11, 400, MUTED, None, None),
+    "评分 7.9 · 18 集": (516, 231, 11, 400, MUTED, None, None),
+    "评分 8.6 · 32 集": (772, 231, 11, 400, MUTED, None, None),
+    "简介：都市反转短剧": (260, 251, 11, 400, SUBTLE, None, None),
+    "简介：雨夜追踪":    (516, 251, 11, 400, SUBTLE, None, None),
+    "简介：重生逆袭":    (772, 251, 11, 400, SUBTLE, None, None),
     "入库":       (0, 0, 12, 700, WHITE, None, None),  # 三处分别按容器居中，见下方覆写
-     "原型判据":    (1024, 100, 16, 700, INK, None, None),
-    "本地搜索：不依赖源站": (1024, 134, 12, 400, MUTED, None, None),
-    "筛选态停追加": (1024, 160, 12, 400, MUTED, None, None),
-    "入库先开流程容器": (1024, 186, 12, 400, MUTED, None, None),
-    "202 + taskId 后台任务": (1024, 212, 12, 400, MUTED, None, None),
-    "重复提交并发去重": (1024, 238, 12, 400, MUTED, None, None),
-    "依据：BUG-1149 / 1150": (1024, 280, 11, 400, SUBTLE, None, None),
+    "原型判据":    (1024, 102, 14, 700, INK, None, None),
+    "本地搜索：不依赖源站": (1024, 134, 11, 400, MUTED, None, None),
+    "筛选态停追加": (1024, 160, 11, 400, MUTED, None, None),
+    "入库先开流程容器": (1024, 186, 11, 400, MUTED, None, None),
+    "202 + taskId 后台任务": (1024, 212, 11, 400, MUTED, None, None),
+    "重复提交并发去重": (1024, 238, 11, 400, MUTED, None, None),
+    "依据：BUG-1149 / 1150": (1024, 280, 10, 400, SUBTLE, None, None),
     "入库到媒体库": (272, 372, 16, 700, INK, None, None),
     "详情摘要 · 剧名 A · #ai短剧": (272, 404, 12, 400, MUTED, None, None),
     "片名：剧名 A": (286, 444, 12, 400, BODY, None, None),
@@ -195,15 +181,15 @@ STREAM_TEXTS = {
     "确认入库":    (0, 0, 12, 700, WHITE, (272, 540, 112, 34), None),
     "取消":       (400, 549, 12, 400, MUTED, None, None),
     "任务：ingest-a-20261124 · 进行中 12/24": (286, 602, 12, 600, PRIMARY_DARK, None, None),
-    "按 taskId 精确轮询；空分集显式失败，不静默落第 1 集": (286, 626, 12, 400, MUTED, None, None),
-    "依据：feature-stream-ingest.md · TemplateRe": (264, 754, 11, 400, SUBTLE, None, "依据：feature-stream-ingest.md · TemplateRenderer.tsx · ingest.js"),
+    "按 taskId 精确轮询；空分集显式失败，不静默落第 1 集": (286, 626, 11, 400, MUTED, None, None),
+    "依据：feature-stream-ingest.md · TemplateRe": (264, 754, 10, 400, SUBTLE, None, "依据：feature-stream-ingest.md · TemplateRenderer.tsx · ingest.js"),
 }
 
 # 同名 shape 按 id 尾号区分容器（三张卡片的"入库"按钮与"封面"标签）
 STREAM_TEXT_OVERRIDE = {
-    "0016": (0, 0, 12, 700, PRIMARY_DARK, (260, 100, 208, 96), None),
-    "001e": (0, 0, 12, 700, PRIMARY_DARK, (516, 100, 208, 96), None),
-    "0026": (0, 0, 12, 700, PRIMARY_DARK, (772, 100, 208, 96), None),
+    "0016": (0, 0, 11, 700, PRIMARY_DARK, (260, 100, 208, 96), None),
+    "001e": (0, 0, 11, 700, PRIMARY_DARK, (516, 100, 208, 96), None),
+    "0026": (0, 0, 11, 700, PRIMARY_DARK, (772, 100, 208, 96), None),
     "001b": (0, 0, 12, 700, WHITE, (260, 284, 80, 28), None),
     "0023": (0, 0, 12, 700, WHITE, (516, 284, 80, 28), None),
     "002b": (0, 0, 12, 700, WHITE, (772, 284, 80, 28), None),
@@ -216,9 +202,17 @@ SPECS = {
 }
 
 
-def snap(v: float) -> float:
-    """把坐标吸附到 4pt 网格；保持整数或 .0，避免 108.55 这类浮点残值。"""
-    return float(round(float(v) / GRID) * GRID)
+def text_width(s: str, size: float) -> float:
+    """估算像素宽度：CJK 全宽、ASCII 0.55、空格 0.3（仅供居中定位）。"""
+    w = 0.0
+    for ch in s:
+        if ord(ch) > 0x2E80:
+            w += size
+        elif ch == " ":
+            w += size * 0.3
+        else:
+            w += size * 0.55
+    return w
 
 
 def extract_text(shape: dict) -> str:
@@ -247,32 +241,33 @@ def set_geometry(shape: dict, x: float, y: float, w: float, h: float) -> None:
                    {"x": x + w, "y": y + h}, {"x": x, "y": y + h}]})
 
 
-def apply_rect(shape: dict, spec: tuple, name: str) -> None:
+# BUG-1173 U1：承载内容的框给可见描边；结构性矩形（背景/通栏侧栏/顶栏）豁免。
+# 取自 Penpot 源码 default-stroke：strokeAlignment=inner, strokeStyle=solid。
+BORDER = "#D1D5DB"
+STROKE = {"strokeAlignment": "inner", "strokeStyle": "solid",
+          "strokeColor": BORDER, "strokeOpacity": 1, "strokeWidth": 1}
+NO_STROKE = {"rect-1", "rect-2", "rect-16", "rect-13"}
+
+
+def apply_rect(shape: dict, spec: tuple, name: str = "") -> None:
     x, y, w, h, fill, radius = spec
-    set_geometry(shape, snap(x), snap(y), snap(w), snap(h))
+    set_geometry(shape, x, y, w, h)
     shape["fills"] = [{"fillColor": fill, "fillOpacity": 1.0}]
     shape["r1"] = shape["r2"] = shape["r3"] = shape["r4"] = radius
-    # BUG-1173 U1：承载内容的框必须有可见边界；结构性矩形豁免
     shape["strokes"] = [] if name in NO_STROKE else [dict(STROKE)]
 
 
 def apply_text(shape: dict, spec: tuple) -> None:
-    """BUG-1173 U2：文字绑定容器，不做字宽估算。
-
-    - 有 box：x=box.x、width=box.width，text-align=center，y 垂直居中并吸附网格；
-    - 无 box：x=ax（已在 4pt 网格），text-align=left，宽度取整到网格（不再用字体估算）。
-    """
     ax, ay, size, weight, color, box, forced = spec
     text = forced if forced is not None else extract_text(shape)
-    lh = snap(size * 1.3)
+    tw = text_width(text, size)
+    lh = size * 1.3
     if box:
         bx, by, bw, bh = box
-        x, y, w = snap(bx), snap(by + (bh - lh) / 2), snap(bw)
-        align = "center"
+        x, y = bx + (bw - tw) / 2, by + (bh - lh) / 2
     else:
-        x, y, w = snap(ax), snap(ay), snap(max(len(text) * size + GRID, 48))
-        align = "left"
-    # growType=auto-height 时 shape.width 必须覆盖容器宽，否则 canvas 会按内容收缩出现"字浮在框外"
+        x, y = ax, ay
+    w = max(tw + 4, 12)
     set_geometry(shape, x, y, w, lh)
     variant = VARIANT.get(str(weight), "regular")
     run = {
@@ -284,8 +279,7 @@ def apply_text(shape: dict, spec: tuple) -> None:
         "textDecoration": "none", "textDirection": "ltr", "path": "",
     }
     paragraph = {"key": "p0", "type": "paragraph", "children": [run],
-                 "fills": [{"fillColor": color, "fillOpacity": 1.0}],
-                 "text-align": align}
+                 "fills": [{"fillColor": color, "fillOpacity": 1.0}]}
     shape["content"] = {"type": "root",
         "children": [{"type": "paragraph-set", "children": [paragraph]}], "fills": []}
     shape["positionData"] = [{
@@ -295,8 +289,7 @@ def apply_text(shape: dict, spec: tuple) -> None:
         "fontSize": f"{size}px", "fontWeight": str(weight),
         "textDecoration": "none", "letterSpacing": "normal",
         "fills": [{"fillColor": color, "fillOpacity": 1}],
-        "direction": "ltr", "fontFamily": f'"{FONT_FAMILY}"',
-        "text-align": align, "text": text,
+        "direction": "ltr", "fontFamily": f'"{FONT_FAMILY}"', "text": text,
     }]
     shape["growType"] = "auto-height"
     shape["fills"] = []

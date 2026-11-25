@@ -59,13 +59,16 @@
   1. 文字内容在顶层 `content`（root → paragraph-set → paragraph → run），**不是** `text` 字段；
   2. run 的 typography 用 camelCase 且带 `fontId=sourcesanspro` + `fontVariantId` + `fontFamily`（内置字体；实例无 Arial）；
   3. **决定性**：顶层 `positionData` —— 每行文字的定位 + fill 颜色，canvas 靠它实际绘制。只补 content+fontId 而缺 positionData 时画布仍全空；
-  4. `growType=auto-height`，paragraph 含 key/type/children/fills（BUG-1173 后额外携带 `text-align`，canvas 据此对齐）。
+  4. `growType=auto-height`，paragraph 含 key/type/children/fills 四字段（不要加 `text-align`/自造键，见 §5 BUG-1173 撤回说明）。
   - 权威格式取自 Penpot 官方 Wireframing kit 模板导出的 text shape；重建脚本 `scripts/penpot/rebuild_text_shapes.py` 按此把旧 `text` 字段一次性重建为权威结构（含 positionData），TG 27/27、在线流 44/44。已用 CDP 截图亲见画布显示全部文字（OrigHub/主导航/下载/封面/相册等）。
   - 门禁须校验 content 树 + fontId + positionData + growType，缺一即红。
 - **视觉体系（BUG-1155，2026-11-24 用户反馈「文字正常但样式丑陋割裂」后定稿）**：`rebuild_text_shapes.py` 只解决了「能显示」，但把 `positionData.fills` 写死 `#000000`（canvas 只认它⇒蓝底按钮黑字）、行高写死 31.5px（文字下沉溢出）、rect 圆角全 0；stream 文件三张卡片坐标全 (0,0) 重叠。`scripts/penpot/restyle_prototypes.py` 按 shape name 查样式表重排：8px 栅格、5 级字号（20/16/14/12/11）、统一 token 配色（`#111827/#374151/#6B7280/#9CA3AF` + 主色 `#2563EB`）、卡片/按钮圆角 6–12px、positionData 颜色取 run fills 且行高=字号×1.3、文字按容器居中。已从可恢复基线重跑并就地导入 Penpot 实例（`import-binfile` 带 `file-id`，保留实例 file ID）。
   - **判据（`verify_prototype_style.py --teeth`）**：positionData 颜色必须等于 run fills、行高随字号、rect 圆角 ≥6（结构性通栏 rect-1/2/16/13 豁免）、stream 三张卡片 x 不得重复；7 组反向变异全红。
-- **UI 配置规范（BUG-1173，2026-11-25 用户「字和框都是割裂的」后定稿）**：BUG-1155 只修了颜色/圆角，仍未解决结构问题——实测所有 rect `strokes=[]`、文字靠 `text_width()` 估算字宽写死 x、无 `text-align`、68 个 shape 平铺无归属。`scripts/penpot/restyle_prototypes.py` v2 按 `docs/rules/prototype-flow.md §6` 重构：①承载内容的 rect 写 `inner/solid` 1px stroke（背景/通栏侧顶栏豁免）；②paragraph + positionData 双写 `text-align`，居中字 x/width 取容器宽不再估算字宽；③坐标吸附 4pt 网格（消除 108.55 这类残值）；④字号层级收敛为 20/16/13/12/11（标题/模块/正文/次级/脚注）。规范与强制值见该文档 §6.1，反例即判红项。
-  - **判据**：`verify_prototype_style.py` 常态新增 stroke / text-align / 4pt 网格 / 字号层级四类断言；`--teeth` 从 7 组扩到 15 组（新增 nostroke / noalign / offgrid / badsize），实测 15/15 全红。
+- **UI 配置规范（BUG-1173，2026-11-25，经真实画布两轮纠偏后定稿）**：BUG-1155 只修颜色/圆角；用户反馈「字和框割裂、样式非常丑」。
+  - **已撤回的 v2**：曾把居中字 width 设成容器宽 + 双写 `text-align` + 4pt 网格 + 字号层级，静态门禁 15/15 全绿；但用用户会话 CDP 打开真实画布后，文字出现横向拖影条纹，**比基线更糟**。该方案及其 align/grid/size 判据整体撤回，见 `docs/rules/prototype-flow.md §6` 撤回说明。
+  - **当前生效版**：回到 BUG-1155 可显示基线（`width = text_width()+4` 贴合内容，居中靠 x 偏移而非拉伸 width），仅叠加 U1——承载内容的 rect 写 `inner/solid` 1px `#D1D5DB` 描边（背景/通栏侧顶栏 rect-1/2/16/13 豁免）。真实画布截图（`.workbuddy-ai/penpot_user_canvas.png`）确认：条纹消失、文字正常、卡片/按钮/输入框有可见边框。
+  - **落地域**：必须用**用户账号会话**经 `import-binfile` 带 `file-id=<GUI 中文件 id>` 就地覆盖；用临时账号导入新副本用户画布不会变化（2026-11-25 实测教训）。
+  - **判据**：`verify_prototype_style.py` 保留 stroke 断言，teeth 9/9 全红；真实画布截图为最终判据，静态字段不等于渲染。
   - **实例往返**：新字段经 `import-binfile` 导入本地 Penpot 实例，manifest/file/page 各段均被解析、无字段校验错误；导出侧 `export-binfile` 返回 asset URI，但本机 nginx 的 `/assets/by-id/*` 路由返回 404（导出链路问题，不影响导入解析判据）。
 - **方法论纠偏（记取）**：曾三次误判——①只补 fontId/camelCase 就以为修好；②把 `content` 迁移判为「渲染死循环」并回退；③用 `#render text` 元素数当判据（Penpot 2.x 用 WASM/canvas 绘制，DOM 里根本没有 `<text>`）。真正有效的判据是 **CDP 截图 + ViewImage 亲眼确认**，导出往返只能证明文件结构、不能证明渲染。第四次：只让文字显示不等于样式合格，必须再过配色/圆角/行高/重叠四道文案判据（BUG-1155）。
 
@@ -73,7 +76,7 @@
 
 - 流程规格：`docs/rules/prototype-flow.md`（UI 改动的评审闸门，映射缺陷生命周期 `stage:方案评审 → 确定`）。
 - 原型真源：`docs/rules/bug-lifecycle.md §三` 已改为指向 `docs/prototypes/` 与本流程文档。
-- 门禁：`scripts/verify_prototypes.py`（zip 结构 + shape 数 + text 字体字段，12 组反向变异）+ `scripts/verify_prototype_style.py`（颜色/行高/圆角/卡片几何 + BUG-1173 的 stroke/对齐/网格/字号，15 组反向变异），两者 `--teeth` 均须全红。
+- 门禁：`scripts/verify_prototypes.py`（zip 结构 + shape 数 + text 字体字段，12 组反向变异）+ `scripts/verify_prototype_style.py`（颜色/行高/圆角/卡片几何 + BUG-1173 的 stroke，9 组反向变异），两者 `--teeth` 均须全红；**最终判据是用户会话就地覆盖后的真实画布截图**。
 - 既有资产：`index.html` / 两张 SVG 已按完整迁移裁定删除，不再作为过渡形态保留。
 
 ## 7. 验收判据

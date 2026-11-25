@@ -85,15 +85,17 @@ superseded-by: —
 | # | 规则 | 强制值 | 反例（判红） |
 |---|---|---|---|
 | U1 | **框必须有边界**：承载内容的卡片/面板/输入/按钮必须有可见 stroke | `strokes=[{strokeAlignment:"inner",strokeStyle:"solid",strokeColor:<token>,strokeOpacity:1,strokeWidth:1}]`；全画布背景与通栏侧/顶栏豁免 | `strokes=[]` 的纯填充"色块当框" |
-| U2 | **字必须对齐到框**：paragraph 与 positionData 行都写对齐，文字宽度取容器宽而非字体估算 | paragraph `text-align ∈ {left,center,right}`；居中字的 `x=容器x`、`width=容器宽`；左对齐字 `x=容器x+padding` | 用 `text_width()` 估算居中、任意小数 x、只有 x 没有对齐字段 |
-| U3 | **间距走 8pt 网格**：容器 padding 与元素间距取 4 的倍数（4/8/12/16/24/32） | 生成器内坐标从常量表取值，禁止 `108.55` 这类浮点残值 | 非 4 倍数的 y / gap |
-| U4 | **字号层级与 token**：标题 20/16、正文 13、次级 12、脚注 11；颜色只用 token 表 | `INK/BODY/MUTED/SUBTLE/PRIMARY/...`，描边用 `BORDER` / `BORDER_SOFT` | 正文 11px 堆满屏、凭感觉写十六进制色 |
+| U2 | **字宽必须贴合内容**：Penpot 2.x canvas 按 `positionData.width` 绘制文字，宽度取容器宽会导致字距被拉伸成横向条纹 | `width = text_width(text,size)+4`；居中靠 `x = 容器x+(容器宽-tw)/2`，不靠拉伸 width | 把居中字的 width 设成容器宽（2026-11-25 实测画布出现拖影，已撤回） |
+| U3 | **视觉改善必须用真实画布判据**：静态字段全绿不代表渲染正确 | CDP 打开目标文件截图 + ViewImage 亲眼确认；并用用户会话的 `import-binfile` 带 `file-id` **就地覆盖用户正在看的那份** | 用临时账号导入新副本就宣布完成（用户画布毫无变化，2026-11-25 实测） |
+| U4 | **字号/间距改动须单独截图验证**：字号层级与 token 是目标，但不是靠改字段就能达成 | 颜色只用 token 表；字号/间距调整后必须重新截图确认无文字溢出 | 凭静态断言宣布字号层级合格 |
+
+> **已撤回（2026-11-25 真实画布证伪）**：初版 U2 曾规定「paragraph + positionData 双写 `text-align`、居中字 width 取容器宽」，据此做的 v2 让 canvas 文字出现横向条纹，比基线更糟。该规则与其静态判据（align/grid/size）已整体撤回，改为上表 U2/U3/U4。判据以真实截图为准，不以字段为准。
 
 ### 6.2 验收判据
 
-1. `python scripts/verify_prototype_style.py` 常态 PASS：每张非豁免 rect 有 stroke；每个 text 的 paragraph 有合法 `text-align`；居中字的 shape x/width 与声明的容器一致；字号在允许集合内；坐标在 4pt 网格上。
-2. `--teeth` 注入五类反向变异（去 stroke / 去 text-align / 居中字宽度退回估算 / 字号退到 11 满屏 / 坐标离网格）必须全红。
-3. 改完经 RPC `export-binfile` 往返，实例能重新解析；用户按编号确认画布视觉后才可作为 UI 改动前置依据。
+1. `python scripts/verify_prototype_style.py` 常态 PASS：每张非豁免 rect 有 stroke；文字字段（content/fontId/positionData/growType）完整、行高随字号、卡片不重叠。
+2. `--teeth`（去 stroke / 去颜色 / 改行高 / 改圆角 / 卡片重叠等）全部判红。
+3. **必须用用户会话把 `.penpot` 以 `file-id` 就地覆盖用户 GUI 中的目标文件**，再用 CDP 双击打开该文件截图，ViewImage 亲见文字无拖影、框有边界、对齐规整；用户按编号确认后才可作为 UI 改动前置依据。仅静态门禁 PASS 或临时账号导入新副本，一律不算完成。
 
 ## 7. 关联
 
