@@ -1,9 +1,16 @@
 ---
-status: proposed
+status: superseded-input
 date: 2026-11-25
 topic: download
 decided-by: 待用户裁定
 landed-in: 本档（评估，不改产品代码）
+superseded-by: docs/design/specs/download-unified-view-implementation-2026-11-25.md（仅路径路线被推翻，方案 B「协议统合+执行分散」结论仍为输入）
+---
+
+> **状态（2026-11-26 用户裁定 C）：作为决策过程输入保留，不可直接执行。**
+> 本档推荐的 B 方案含「注册 + 回调」路径，已被 `download-unified-view-implementation-2026-11-25.md` 的遍历制推翻；且回调语义被用户第 1 点否定（见 BUG-1186 P0-2）。
+> 仍然有效：A/B/C 三方案的可行性对照与「执行层不统合」结论。
+> 阻断项、证据与接手步骤见 **BUG-1186 / `1681e91`**，接手人先读该 BUG。
 ---
 
 # 评估：TG / 在线流 / 引擎的「下载」能否统合为下载基础支持
