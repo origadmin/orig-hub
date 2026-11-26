@@ -382,6 +382,7 @@
 | `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/plugin-usable-catalog-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | download-engine/crates/orig-daemon/src/{state.rs,plugins.rs,routes.rs,main.rs}、tauri-shell/src/shell/pluginNav.ts、tauri-shell/src/components/SettingsPanel.tsx；2 个 GitHub 仓库 origadmin/orig-hub-plugin-{cdn-accel,stream-ingest} |
 | `docs/design/decisions/product-direction-and-ffmpeg-2026-10-09.md` | governance | docs | draft | 2026-10-09 | 否 | D3 取证见 `docs/review/shared-d3-forensics-2026-10-11.md`（本文为评估与计划；PD-T01~PD-T06 均未开工） |
+| `docs/design/decisions/remaining-bugs-plan-2026-11-27.md` | governance | docs | draft | 2026-11-27 | 否 | 无 |
 | `docs/design/decisions/series-detail-ia-revision-proposal-2026-10-29.md` | media-episode | engine+shell | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
