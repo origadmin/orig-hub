@@ -508,22 +508,6 @@ function sourceOriginText(
   return parts.length > 0 ? parts.join(' ') : t('source.tg')
 }
 
-/**
- * BUG-549 判据⑥：多源**关系**判定 —— 「这些来源是不是同一份内容」。
- *
- * 判据只能是 `contentHash`：标题属于剧集、文件名可被改，都不携带内容身份。
- * - 全部来源都有 hash 且唯一 ⇒ `same`（同一内容 N 个来源，N = 来源数）；
- * - 全部有 hash 且有 ≥2 个不同值 ⇒ `diff`（不同内容，「切源」才有意义）；
- * - 有任何一条没算 hash ⇒ `null`（**不判**）—— 把「不知道」说成「不同内容」
- *   会让用户以为库里存了两份，那是在编造结论。
- */
-function sourceRelation(items: { contentHash?: string | null }[]): 'same' | 'diff' | null {
-  if (items.length < 2) return null
-  const hashes = items.map((s) => s.contentHash).filter((h): h is string => !!h)
-  if (hashes.length !== items.length) return null
-  return new Set(hashes).size === 1 ? 'same' : 'diff'
-}
-
 /** 统一的灯箱状态（设计 §2.3）：items 的范围**收敛到传入数组**（R6） */
 interface LightboxState {
   items: LightboxItem[]
@@ -1269,15 +1253,6 @@ export function SeriesDetail(props: {
         { key: 'playback', label: t('media.episode.videoInfoPlayback'), value: playbackText },
       ]
     })()
-
-  /**
-   * BUG-549 判据⑥：本集「这些来源是不是同一份内容」。
-   *
-   * 只看 `contentHash`（标题属于剧集、文件名可改，都不携带内容身份）。
-   * `null` = 判不了（不足 2 条 / 有条目没算 hash）—— 不渲染任何结论，
-   * 绝不把「不知道」写成「不同内容」。
-   */
-  const relation = cur ? sourceRelation([cur, ...altSources]) : null
 
   /**
    * BUG-549：本集来源里**缺 hash 的条目就地补算**（fire-once-per-item）。
@@ -4414,6 +4389,21 @@ export function SeriesDetail(props: {
                     >
                       {t('media.series.sourceCount', { n: altSources.length + 1 })}
                     </span>
+                    {/* BUG-1187：批量展开/收起是「区块级」操作，并入标题行右侧按钮组，
+                        与来源数、挂载入口并列；不再在主源卡片与副源组卡片之间插入独立按钮行。 */}
+                    {sourceGroups.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={toggleAllSourceGroups}
+                        aria-expanded={allSourceGroupsOpen}
+                        className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                        data-testid="episode-sources-expand-all"
+                      >
+                        {allSourceGroupsOpen
+                          ? t('media.source.groupsCollapse')
+                          : t('media.source.groupsExpand', { n: sourceGroups.length })}
+                      </button>
+                    ) : null}
                     {/* BUG-113 缺口 5：挂载入口。放在区块标题右端（导航左、动作右）。 */}
                     <button
                       type="button"
@@ -4593,35 +4583,15 @@ export function SeriesDetail(props: {
                   ) : null}
                 </div>
                 {/*
-                 * BUG-1081：来源是「同一内容的多份字节」还是「不同内容」，必须按证据说话。
-                 * 旧版无条件挂「重复内容已并入来源」（BUG-1051 留下的常驻文案），
-                 * 即使两条来源 hash 相同、路径不同、根本没有执行任何合并也照挂 ——
-                 * 用户看到的「已并入」与后端事实（media.rs::attach_same_hash_as_source_only
-                 * 只挂备用源、不删原集）直接矛盾，是无效提示。
-                 * 三态：same=「同一内容 N 个来源」；diff=「不同内容」；null（单源/hash 未知）
-                 * = 不渲染。绝不陈述未发生的合并动作。
+                 * BUG-1187：主源卡片与副源组卡片之间**零插入**。
+                 * 旧的 relation 文字行（「不同内容」/「同一内容 N 个来源」）与
+                 * expand-all 独立按钮行都插在两卡片之间，把一组来源从中间劈开 ——
+                 * 用户明确「标题根本不需要、卡片之间不要突兀地插入内容」。
+                 * 关系判定不再渲染为标题；批量操作已上移至区块标题行（见上）。
+                 * 副源组卡片直接跟随主源卡片，视觉连续。
                  */}
-                {relation !== null ? (
-                  <p className="text-[10px] text-muted" data-testid="episode-source-relation">
-                    {relation === 'same'
-                      ? t('media.source.relationSame', { n: 1 + altSources.length })
-                      : t('media.source.relationDiff')}
-                  </p>
-                ) : null}
                 {sourceGroups.length > 0 ? (
                   <div className="flex flex-col gap-1">
-                    {/* BUG-1110：顶部是「组集合」的批量操作；真正的展开单位仍然是每一组。 */}
-                    <button
-                      type="button"
-                      onClick={toggleAllSourceGroups}
-                      aria-expanded={allSourceGroupsOpen}
-                      className="self-start rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                      data-testid="episode-sources-expand-all"
-                    >
-                      {allSourceGroupsOpen
-                        ? t('media.source.groupsCollapse')
-                        : t('media.source.groupsExpand', { n: sourceGroups.length })}
-                    </button>
                     {sourceGroups.map((g) => {
                       const open = expandedSourceGroups.has(g.key)
                       /* BUG-1164：组头指纹与组内来源行必须读**同一个** `fingerprintText` 真源。

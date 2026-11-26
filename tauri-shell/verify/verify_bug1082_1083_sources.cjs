@@ -169,7 +169,9 @@ const CHECKS = [
       const s = code(REL.sd, f)
       const at = s.indexOf('data-testid="episode-source-group-quick"')
       if (at < 0) return false
-      const body = s.slice(at, at + 2400)
+      // 判据窗口需覆盖整个 quick 块（实测约 3201 字符）；旧值 2400 过窄，
+      // 会漏掉块尾的 quick-view 跳转入口造成假红（基线亦红，非真回归）。
+      const body = s.slice(at, at + 3400)
       return /data-testid="episode-source-group-quick-source"/.test(body)
         && /data-item-id=\{s\.itemId\}/.test(body)
         && /data-testid="episode-source-group-quick-jump-tg"/.test(body)
