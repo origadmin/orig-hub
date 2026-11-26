@@ -3,6 +3,12 @@ import { X } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { Input } from './input'
 
+/**
+ * BUG-1189：工具栏输入框的唯一高度 token = 32px（`h-8`），与 `style.md` §3 的
+ * `sm` 按钮同源。所有标题栏搜索框的**容器**必须引用本常量，不再各写 `h-7` / `h-8`。
+ */
+export const TOOLBAR_FIELD_HEIGHT = 'h-8'
+
 export interface ClearableInputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> {
   value: string

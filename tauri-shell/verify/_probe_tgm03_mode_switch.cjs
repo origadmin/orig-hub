@@ -7,13 +7,13 @@
  *
  * 判据（真实渲染 + 真实鼠标事件）：
  *   M1 点筛选行 → 命中工作台 `tg-filter-panel` 出现；关闭 → 回到进入前那一屏
- *      （进入前是频道内容流 ⇒ `tg-channel-header` 回来，不是回全部）。
+ *      （BUG-1190 起默认进入前是「全部订阅」分组列表 ⇒ `tg-group-search-scope` 回来）。
  *   M2 **投诉③复验**：先在筛选模式 → 点左栏分组行 → 主列**真的**切成分组管理列表
  *      （`tg-group-search-scope` 可见 + 监控 Switch 在）—— 老代码这一步点不动。
  *   M3 分组列表点频道名 → 内容页 + 「← 返回」出现 → 点返回回到**该分组**列表。
  *   M4 点监控行 → 内容页（互斥切换）。
  *   M5 全局搜索：上下文栏提交 → 结果视图（`tg-hit-row`）→ 清除 → 回到进入搜索前
- *      的频道内容流（模式闭环，不是永远停在搜索台）。
+ *      的那一屏（本探针里是 M4 显式点开的频道内容流；默认首屏另由 M1b 断言）。
  *   M6 搜索在场时点左栏分组行 → 主列切走且搜索词被清（离场闭环：否则进场 effect
  *      会立刻把用户拽回搜索模式，永远出不去）。
  *
@@ -107,9 +107,9 @@ async function openTgPanel(page) {
     const el = document.querySelector('[data-testid="nav-tg"]')
     if (el) el.click()
   })
-  // 等首落点（数据驱动：第一个监控频道的内容流）而不是等容器
+  // BUG-1190：默认落点 = 「全部订阅」分组列表，不再等第一个监控频道的内容流。
   await page.waitForFunction(
-    () => !!document.querySelector('[data-testid="tg-channel-header"]'),
+    () => !!document.querySelector('[data-testid="tg-group-search-scope"]'),
     { timeout: 30000 },
   )
 }
@@ -122,6 +122,11 @@ async function main() {
     await page.setViewport({ width: 1100, height: 700 })
     await page.goto(APP)
     await openTgPanel(page)
+    // 规则列表异步拉取：先有界等它落地，避免把「还没渲染」误判成「入口消失」。
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="tg-filter-row"]').length > 0,
+      { timeout: 30000 },
+    )
     await sleep(400)
 
     const results = []
@@ -141,8 +146,8 @@ async function main() {
     await sleep(400)
     const s1b = await page.evaluate(MAIN_SNAP)
     push(
-      'M1b 关闭筛选 → 回进入前的频道内容流',
-      s1b.channelHeader && s1b.channelId === s0.channelId,
+      'M1b 关闭筛选 → 回进入前的全部订阅列表（BUG-1190）',
+      s1b.groupList && !s1b.filterPanel && s1b.groupTitle === s0.groupTitle,
       JSON.stringify(s1b),
     )
 
@@ -152,12 +157,28 @@ async function main() {
       () => !!document.querySelector('[data-testid="tg-filter-panel"]'),
       { timeout: 10000 },
     )
-    // 展开频道节（默认折叠）并点第一个分组行
-    await realClick(page, '[data-testid="channel-collapse-toggle"]')
-    await page.waitForFunction(
-      () => document.querySelectorAll('[data-testid="tg-group-row"]').length > 0,
-      { timeout: 10000 },
-    )
+    /*
+     * BUG-1190：默认落点已是「全部订阅」分组列表，频道节可能是展开态。
+     * 老探针无条件点 `channel-collapse-toggle` 会把它折叠成 0 行 ⇒ 假红。
+     * 改成先有界等待分组行；确实没有时才点展开，再等一次。
+     */
+    let groupsVisible = false
+    try {
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-testid="tg-group-row"]').length > 0,
+        { timeout: 3000 },
+      )
+      groupsVisible = true
+    } catch {
+      // 折叠态：点开频道节
+    }
+    if (!groupsVisible) {
+      await realClick(page, '[data-testid="channel-collapse-toggle"]')
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-testid="tg-group-row"]').length > 0,
+        { timeout: 10000 },
+      )
+    }
     /*
      * ★ 有界等待「订阅列表真的落地」（MEMORY 教训：只等容器出现会读到 0 条）。
      * 「全部订阅 / 未分组」两个分组行是**恒定渲染**的（不依赖 channels），所以
@@ -228,11 +249,24 @@ async function main() {
       JSON.stringify(s3b),
     )
 
-    // ---- M4：点监控行 → 内容页 ----
+    // ---- M4：右上角监控菜单 → 点监控行 → 内容页 ----
+    /* BUG-507 / BUG-708：监控面板已从左栏第三节移到 root 标题右槽的下拉里，
+       探针原先直接找左栏 `tg-monitor-row` 必然超时；先开菜单再点。 */
+    await realClick(page, '[data-testid="tg-monitor-menu"]')
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="tg-monitor-row"]').length > 0,
+      { timeout: 15000 },
+    )
     await realClick(page, '[data-testid="tg-monitor-row"]')
     await sleep(400)
     const s4 = await page.evaluate(MAIN_SNAP)
     push('M4 点监控行 → 内容页', s4.channelHeader && !s4.groupList && !s4.filterPanel, JSON.stringify(s4))
+    // 关掉 portal 遮罩，否则后续真实点击会命中它而不是页面控件
+    await page.evaluate(() => {
+      const overlay = document.querySelector('[data-testid="tg-monitor-overlay"]')
+      if (overlay) overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      return !document.querySelector('[data-testid="tg-monitor-overlay"]')
+    })
 
     // ---- M5：全局搜索进/出闭环 ----
     await realClick(page, '[data-testid="tg-global-search-input"]')

@@ -100,7 +100,7 @@ import {
   landingRowAnomalies,
   landingOverrides,
 } from '../domains/tg/ingestLanding'
-import type { LandingRow, LandingSeed, LandingOptions } from '../domains/tg/ingestLanding'
+import type { LandingRow, LandingSeed, LandingOptions, EpisodeParseRules } from '../domains/tg/ingestLanding'
 import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
 import { resolveTgFeatureReady } from '../store/selectors'
@@ -1155,23 +1155,12 @@ export function TgPanel(
   )
 
   /*
-  /*
-   * 数据驱动首落点（TGM-03；nav/index.ts::DEFAULT_TG_MODE 注释同源）：
-   * 默认 tgMode='channels' 且本会话还没为用户选过屏时，落到第一个监控频道
-   * （老行为：默认选中第一个监控频道显示其内容流）。一旦用户亲自选过
-   * （任何非默认点击）就置位不再干预 —— 用户显式停在 'channels' 时不被拽走。
+   * BUG-1190（2026-11-26 用户裁定）：默认落点就是 `channels`（「全部订阅」列表）。
+   * TGM-03 曾在此按「数据驱动首落点」自动切到第一个监控频道，用户明确否定
+   * （「现在打开怎么都是频道内容? 不是应该默认显示全部订阅 列表吗?」）。
+   * 系统不代选频道：内容流只能由用户点频道行进入，见
+   * `docs/design/decisions/tg-secondary-menu-2026-10-20.md` §9.1。
    */
-  const autoLandedRef = useRef(false)
-  useEffect(() => {
-    if (autoLandedRef.current) return
-    if (tgMode !== 'channels') {
-      autoLandedRef.current = true
-      return
-    }
-    if (monitoredRows.length === 0) return
-    autoLandedRef.current = true
-    onTgModeChange(`channel:${monitoredRows[0].id}`)
-  }, [tgMode, monitoredRows, onTgModeChange])
 
   /*
    * TGM-03：上下文栏全局搜索（BUG-100）↔ `tgMode='search'` 的**单一闭环** effect。
@@ -1190,6 +1179,19 @@ export function TgPanel(
   useEffect(() => {
     const prev = prevTgModeRef.current
     prevTgModeRef.current = tgMode
+    /*
+     * BUG-1190：从瞬态被其它入口带离（筛选中点分组行、搜索中点频道行）时，
+     * `exitTransient` 不会被调用，`preTransientModeRef` 会接着旧值；下一次搜索
+     * 清词就回到旧屏而不是当前屏。非瞬态落地即清引用；正常退出本分支无副作用
+     * （`exitTransient` 已清成 null）。
+     */
+    if (
+      tgMode !== 'search' &&
+      !tgMode.startsWith('filter:') &&
+      (prev === 'search' || prev.startsWith('filter:'))
+    ) {
+      preTransientModeRef.current = null
+    }
     if (prev === 'search' && tgMode !== 'search') {
       // 被其它入口带出搜索（点左栏行/规则）⇒ 清掉搜索词，断掉回拉
       if (globalSearch) clearGlobalSearch()
@@ -4844,10 +4846,11 @@ interface IngestChoice {
  * 认四种形态：`第 N 集/话/期/回`、`EP N` / `E N`（词边界）、`S..E..`、裸「N 集」。
  * 解析不到返回 null（该条退回时间序，顺序区里显示「-」）。
  */
-export function parseEpisodeHint(text?: string): number | null {
+export function parseEpisodeHint(text?: string, rules?: EpisodeParseRules): number | null {
   // BUG-1063：旧实现用四正则首个匹配，遇到「第13-14集」会落到裸「N集」取尾段 14。
   // 区间起点语义必须与 buildLandingRows 的 parseEpisodeRange 同源。
-  return parseEpisodeRange(text).hint
+  // BUG-1192：设置页自定义规则与内置开关从这里同源下传。
+  return parseEpisodeRange(text, rules).hint
 }
 
 /**
@@ -4988,6 +4991,13 @@ function FilterCacheDialog(props: {
 }) {
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
+  /* BUG-1192：设置页规则与入库弹窗同源，避免解析口径分裂。 */
+  const customEpisodePatterns = useStore((s) => s.settings.episodePatterns)
+  const useBuiltinEpisodePatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
+  const episodeRules = useMemo<EpisodeParseRules>(
+    () => ({ patterns: customEpisodePatterns, useBuiltin: useBuiltinEpisodePatterns }),
+    [customEpisodePatterns, useBuiltinEpisodePatterns],
+  )
   const { defaultName, count, channelTitle, groupId, memoryTitle, items, ingestGroups } = props
   const ingestPhotos = props.ingestPhotos
   const reingest = props.intent === 'reingest'
@@ -5310,7 +5320,7 @@ function FilterCacheDialog(props: {
   /** BUG-1063：标题提示统一由 parseEpisodeRange 派生；区间展开成 13/14 两个槽位。 */
   const hintSlots = collectHintSlots(
     (items ?? []).map((it) => {
-      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath)
+      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath, episodeRules)
       return {
         messageId: it.messageId,
         kind: isIngestVideoRow(it) ? ('video' as const) : ('photo' as const),
@@ -5352,7 +5362,7 @@ function FilterCacheDialog(props: {
   /** 行种子：单条/相册从 items，批量从弹窗传入的 items（视频）+ ingestPhotos。 */
   const rowSeeds: LandingSeed[] = useMemo(() => {
     const fromItems: LandingSeed[] = (items ?? []).map((it) => {
-      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath)
+      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath, episodeRules)
       return {
         messageId: it.messageId,
         kind: isIngestVideoRow(it) ? ('video' as const) : ('photo' as const),

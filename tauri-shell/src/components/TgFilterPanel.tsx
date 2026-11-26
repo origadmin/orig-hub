@@ -53,6 +53,8 @@ import { notifyMediaChanged } from '../api/daemon'
 import { describeUiError } from '../lib/tgReason'
 // BUG-1063：组内序预览与入库落位共用同一套区间解析 / 展开算法。
 import { buildLandingRows, parseEpisodeRange } from '../domains/tg/ingestLanding'
+import type { EpisodeParseRules } from '../domains/tg/ingestLanding'
+import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
 
 /**
@@ -324,6 +326,37 @@ function groupHits(hits: TgMonitorFilterHit[]): HitUnit[] {
   return out
 }
 
+/**
+ * BUG-1191：按规则持久化「上次访问已见单元键」。
+ *
+ * BUG-437 的 `newUnitKeys` 只标会话内新到的命中，重开面板就清零。用户要的
+ * 「首次进入框颜色不一样」是**距上次访问**的差集：首访只建立基线不标红，
+ * 之后的每次打开用当前单元键减去基线，差集即跨会话新增；读完把当前键并回基线。
+ */
+const seenKeyOf = (filterId: number) => `orighub.tg.filter.seen.${filterId}`
+
+function readSeenUnits(filterId: number): { initialized: boolean; keys: Set<string> } {
+  try {
+    const raw = localStorage.getItem(seenKeyOf(filterId))
+    if (raw === null) return { initialized: false, keys: new Set() }
+    const parsed = JSON.parse(raw)
+    return { initialized: true, keys: new Set(Array.isArray(parsed) ? parsed.map(String) : []) }
+  } catch {
+    // 存储损坏 / 隐私模式：按未初始化处理，本次只建立基线，不把全部行误标成新增。
+    return { initialized: false, keys: new Set() }
+  }
+}
+
+function rememberUnits(filterId: number, keys: Iterable<string>): void {
+  try {
+    const { keys: prev } = readSeenUnits(filterId)
+    for (const k of keys) prev.add(k)
+    localStorage.setItem(seenKeyOf(filterId), JSON.stringify([...prev]))
+  } catch {
+    // 持久化失败不影响浏览；本次会话内仍由 newUnitKeys 标记新增。
+  }
+}
+
 /** 单元标题：组内第一条带 caption 的（相册标题只落在那一条上）→ 文件名 → 相册计数。 */
 function unitTitle(u: HitUnit): string {
   for (const m of u.members) {
@@ -338,6 +371,13 @@ function unitTitle(u: HitUnit): string {
 }
 
 export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle, onOpenContent }: Props) {
+  /* BUG-1192：筛选面板的集号提示与入库弹窗读同一份设置规则。 */
+  const customEpisodePatterns = useStore((s) => s.settings.episodePatterns)
+  const useBuiltinEpisodePatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
+  const episodeRules = useMemo<EpisodeParseRules>(
+    () => ({ patterns: customEpisodePatterns, useBuiltin: useBuiltinEpisodePatterns }),
+    [customEpisodePatterns, useBuiltinEpisodePatterns],
+  )
   const [hits, setHits] = useState<TgMonitorFilterHit[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -453,6 +493,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const headBusyRef = useRef(false)
   /** 事后新来的单元（同一次会话内用于视觉区分：勾选框描边强调色）。 */
   const [newUnitKeys, setNewUnitKeys] = useState<Set<string>>(new Set())
+  /** BUG-1191：距上次访问新增的单元（跨会话差集，琥珀描边）。 */
+  const [newSinceVisitKeys, setNewSinceVisitKeys] = useState<Set<string>>(new Set())
 
   const pullNewHead = useCallback(async () => {
     if (headBusyRef.current) return
@@ -473,6 +515,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         for (const k of freshKeys) next.add(k)
         return next
       })
+      // BUG-1191：会话内新到的同时也算「上次访问后新增」；立刻写回基线，
+      // 下次打开不再重复标红（用户这一次已经看见）。
+      setNewSinceVisitKeys((prev) => {
+        const next = new Set(prev)
+        for (const k of freshKeys) next.add(k)
+        return next
+      })
+      rememberUnits(filter.id, freshKeys)
       // 与 loadMore 同一把尺子：缺字节 = 要下载的 ⇒ 默认入选，用户碰过的不还原。
       // BUG-485：已提交单元同属终态，并入时也不得勾回。
       setSelected((prev) => {
@@ -513,6 +563,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     setHits([])
     setHasMore(false)
     setNewUnitKeys(new Set())
+    setNewSinceVisitKeys(new Set())
     // 换规则 = 新工作台：默认全选态复位，「新来的」标记也要清零（否则上一规则的
     // 视觉强调会随新列表延续下来），等首屏到位后重来（见下方 didInitSelect）。
     didInitSelect.current = false
@@ -524,6 +575,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         const items = await listTgMonitorFilterMessages(filter.id, PAGE_SIZE)
         if (!cancelled) {
           setHits(items)
+          // BUG-1191：首访只建立基线（不把整页误标新增）；之后按差集标「上次访问后新增」。
+          const currentKeys = groupHits(items).map((u) => u.key)
+          const seen = readSeenUnits(filter.id)
+          setNewSinceVisitKeys(
+            seen.initialized ? new Set(currentKeys.filter((k) => !seen.keys.has(k))) : new Set(),
+          )
+          rememberUnits(filter.id, currentKeys)
           // hasMore 按**单元**数判（满页单元 ⇒ 可能有下一页）。
           setHasMore(groupHits(items).length === PAGE_SIZE)
           // BUG-437：首屏到位即钉基线；此后 `filter.hits` 高于它 ⇒ 有新命中进来。
@@ -564,6 +622,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       // 增量默认勾选（缺字节 = 要下载的），老页的勾选态原样带过去；
       // 且跳过用户显动过的单元（BUG-341：同相册跨页带回时不得还原）。
       const fresh = groupHits(items)
+      // BUG-1191：翻出的历史单元并入已见基线，下次打开不会被误判为新增。
+      rememberUnits(filter.id, fresh.map((u) => u.key))
       setSelected((prev) => {
         const next = new Set(prev)
         for (const u of fresh) {
@@ -664,7 +724,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         .filter((m) => m.type !== 'photo')
         .sort((a, b) => a.messageId - b.messageId)
       const seeds = videoMembers.map((m) => {
-        const { hint, hintEnd } = parseEpisodeRange(m.caption || m.fileName)
+        const { hint, hintEnd } = parseEpisodeRange(m.caption || m.fileName, episodeRules)
         return { messageId: m.messageId, kind: 'video' as const, hint, hintEnd }
       })
       // BUG-1066：组内序只展示标题解析出的相对位置；用 byTitle 保留「13-14 ⇒ EP13/EP14」，
@@ -958,6 +1018,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
               : 0
             const canReingest = !pickable && ingestedCount === u.members.length
             const isNew = newUnitKeys.has(k)
+            const isNewSinceVisit = newSinceVisitKeys.has(k)
             const newest = u.members.reduce<TgMonitorFilterHit | null>(
               (acc, m) => (acc == null || (m.date ?? 0) > (acc.date ?? 0) ? m : acc),
               null,
@@ -976,10 +1037,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                 // BUG-437：会话内新到的命中标出来（用户要「新数据用其他颜色标识」）。
                 // 只是标记、不改变可用性 —— 它照样能勾、能入库，与老命中的差别只在眼睛。
                 data-new-hit={isNew ? '1' : undefined}
+                // BUG-1191：跨会话新增独立属性 + 琥珀描边，与会话内新到的蓝色描边区分。
+                data-new-since-visit={isNewSinceVisit ? '1' : undefined}
                 className={cn(
                   'rounded-md transition-colors',
                   checked && 'bg-accent/5',
-                  isNew && 'ring-1 ring-accent/50',
+                  isNew ? 'ring-1 ring-accent/50' : null,
+                  !isNew && isNewSinceVisit ? 'ring-1 ring-amber-500/60' : null,
                 )}
               >
                 {/* ★ BUG-768（用户三报「我说的是一套模板的样式」）：折叠行与查询命中行
@@ -1036,7 +1100,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                   .filter((m) => m.type !== 'photo')
                                   .map((m) => {
                                     const hit = unit.members.find((x) => x.messageId === m.messageId)
-                                    const range = parseEpisodeRange(hit?.caption ?? hit?.fileName ?? '')
+                                    const range = parseEpisodeRange(hit?.caption ?? hit?.fileName ?? '', episodeRules)
                                     return {
                                       messageId: m.messageId,
                                       title: hit ? hitTitle(hit) : `${m.messageId}`,

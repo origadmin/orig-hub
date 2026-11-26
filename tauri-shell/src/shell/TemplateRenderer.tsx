@@ -35,6 +35,7 @@ import { Progress } from '../components/ui/progress'
 import { SectionCard } from '../components/ui/section-card'
 import { NativeSelect } from '../components/ui/select'
 import { Input } from '../components/ui/input'
+import { TOOLBAR_FIELD_HEIGHT } from '../components/ui/clearable-input'
 import { PageError } from './PageTemplate'
 
 /** 组件白名单（与服务端 `plugins::UI_COMPONENT_TYPES` 同一份口径）。 */
@@ -537,7 +538,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
             placeholder={template.search?.placeholder ?? t('plugin.searchPlaceholder')}
             aria-label={t('plugin.searchPlaceholder')}
             data-testid="plugin-search-input"
-            className="h-8 min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent"
+            className={`${TOOLBAR_FIELD_HEIGHT} min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent`}
           />
           {query.trim() ? (
             <button

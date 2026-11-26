@@ -2004,5 +2004,14 @@
   "media.organize.submit": "确认整理",
   "media.organize.doneTitle": "整理完成",
   "media.organize.doneBody": "标题「{title}」；并入 {added} 集、跳过 {skipped} 集；before 快照 {snapshot}",
-  "media.organize.doneSummary": "整理完成：标题「{title}」，并入 {added} 集、跳过 {skipped} 集"
+  "media.organize.doneSummary": "整理完成：标题「{title}」，并入 {added} 集、跳过 {skipped} 集",
+  "settings.episodePattern.title": "缓存入库集号识别",
+  "settings.episodePattern.desc": "内置规则只读展示；自定义规则优先。每行一条正则，捕获组 1 = 起始集，捕获组 2 = 结束集。",
+  "settings.episodePattern.builtin": "启用内置规则",
+  "settings.episodePattern.builtinHint": "关闭后只使用下方自定义规则。",
+  "settings.episodePattern.custom": "自定义规则（每行一条）",
+  "settings.episodePattern.customHint": "例如：第(\\d{1,4})集\\s*EP(\\d{1,4})",
+  "settings.episodePattern.apply": "应用规则",
+  "settings.episodePattern.invalid": "规则无效：请确认每行都是合法正则且至少有一个捕获组。",
+  "settings.episodePattern.saved": "已应用"
 }

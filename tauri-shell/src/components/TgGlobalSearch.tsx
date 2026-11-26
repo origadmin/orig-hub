@@ -3,16 +3,15 @@ import { useTranslation } from '../i18n'
 import { useStore } from '../store/useStore'
 import { resolveTgFeatureReady } from '../store/selectors'
 import { useTgSearch } from '../store/tgSearch'
-import { ClearableInput } from './ui/clearable-input'
+import { ClearableInput, TOOLBAR_FIELD_HEIGHT as SHARED_TOOLBAR_FIELD_HEIGHT } from './ui/clearable-input'
 
 /**
- * BUG-594：TG 头部工具栏「同一行控件」的共享高度 token —— 32px（`h-8`）。
+ * BUG-594 / BUG-1189：TG 头部工具栏「同一行控件」的高度 token —— 32px（`h-8`）。
  *
- * 搜索框容器、频道头部的返回按钮 / 头像 / 监控下拉过去各挑高度（h-7 / 36px /
- * h-8），同排必然分叉（与 BUG-541 历史坑同型）。统一到这一个常量，不给单个
- * 控件开例外；`TgPanel.tsx` 的同排下拉直接导入复用，保持单一真源。
+ * 高度真源已上移到 `ui/clearable-input.tsx`，供文件 / 剧集 / TG 三个标题栏
+ * 搜索框共用；本处保留导出名兼容 BUG-594 的实修符号门禁与既有调用方。
  */
-export const TOOLBAR_FIELD_HEIGHT = 'h-8'
+export const TOOLBAR_FIELD_HEIGHT = SHARED_TOOLBAR_FIELD_HEIGHT
 
 /**
  * 顶部上下文栏的全局监控查找（BUG-100 方案 A）。

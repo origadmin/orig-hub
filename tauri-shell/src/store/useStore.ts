@@ -198,6 +198,8 @@ function loadSettings(): AppSettings {
     enabledInterfaces: {},
     autoClassify: false,
     classifyRules: {},
+    episodePatterns: [],
+    useBuiltinEpisodePatterns: true,
   }
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)

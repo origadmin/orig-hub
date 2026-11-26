@@ -232,8 +232,8 @@ export type TgMode =
   | 'channels'
   | `group:${string}`
 
-/** TG 域默认落地：频道层·全部（中性页，与文件域默认 `cat-all` 同性质）。
- *  数据驱动的首落点（如首个监控频道）由 TGM-02/03 在挂载时计算覆盖。 */
+/** TG 域默认落地：频道层·全部（「全部订阅」列表，与文件域默认 `cat-all` 同性质）。
+ *  BUG-1190：TGM-03 的「挂载时自动切到首个监控频道」已撤销；内容流只能由用户点行进入。 */
 export const DEFAULT_TG_MODE: TgMode = 'channels'
 
 /**

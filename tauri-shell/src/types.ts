@@ -710,6 +710,13 @@ export interface AppSettings {
   autoClassify: boolean
   /** 自动分类规则（R3 优化）：扩展名 → 分类目录名；为空时使用 daemon 内置默认 */
   classifyRules: Record<string, string>
+  /**
+   * BUG-1192：缓存入库「按标题集号」的自定义识别规则。
+   * 每行一条 JS 正则：捕获组 1 = 起始集，捕获组 2（可选）= 结束集；优先于内置规则。
+   */
+  episodePatterns?: string[]
+  /** BUG-1192：是否启用内置集号识别规则（关闭后只跑自定义规则）。 */
+  useBuiltinEpisodePatterns?: boolean
 }
 
 /** 全局播放器条目（模块无关）：调用方把媒体归一化后交给 MediaViewer 渲染 */

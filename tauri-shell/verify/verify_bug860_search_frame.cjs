@@ -16,6 +16,8 @@
  *   C. 反恒绿：临时把内层改成 1px 边 + 圆角，计数必须变成 2、圆角必须非 0
  *      （证明 A/B 的检测器不是空转），撤销后必须回到 1 / 0。
  *   D. 真实截图落盘（1440×900 视口，两个搜索框各一张）。
+ *   E. （BUG-1189）两个搜索框的容器高度必须都是 32px，`sm` 按钮同高；
+ *      把容器临时改回 28px 必须判红（反向证伪）。
  *
  * 覆盖两个搜索框：文件视图 `media-search-input`、TG 视图 `tg-global-search-input`
  * （同一个 `ClearableInput` 模板，但两处调用方各自传过 containerClassName —— 只测一处
@@ -96,7 +98,44 @@ async function measureField(name, testid) {
     `outerBorder=${m.outer ? m.outer.hasBorder : 'n/a'}`)
   check(`${name}：容器仍画框（1px + 圆角）`, Boolean(m.outer && m.outer.hasBorder && m.outer.radius > 0),
     m.outer ? `radius=${m.outer.radius}` : 'no-parent')
+  /* BUG-1189：高度与 style.md §3 的 sm 按钮（h-8 = 32px）同源。 */
+  check(`${name}：容器高度 = 32px（BUG-1189）`, Boolean(m.outer && m.outer.rect.h === 32),
+    m.outer ? `h=${m.outer.rect.h}` : 'no-parent')
   return m
+}
+
+/** BUG-1189 反向证伪：把容器改回旧的 28px，判据必须读到 28（即原实现会判红）。 */
+async function runHeightMutation(name, testid) {
+  console.log(`  [${name}] 反向证伪：容器高度临时改回 28px`)
+  const on = await pageRef.evaluate(
+    (id) => {
+      const el = document.querySelector(`[data-testid="${id}"]`)
+      if (!el || !el.parentElement) return false
+      const parent = el.parentElement
+      parent.dataset.prevHeight = parent.style.height || ''
+      parent.style.height = '28px'
+      return true
+    },
+    testid,
+  )
+  check(`${name}：高度变异注入成功`, on === true)
+  const mutated = await measureInPage(testid)
+  check(`${name}：变异后容器高度必须是 28px（检测器有牙）`,
+    Boolean(mutated.outer && mutated.outer.rect.h === 28),
+    mutated.outer ? `h=${mutated.outer.rect.h}` : 'no-parent')
+  await pageRef.evaluate(
+    (id) => {
+      const el = document.querySelector(`[data-testid="${id}"]`)
+      if (!el || !el.parentElement) return false
+      el.parentElement.style.height = el.parentElement.dataset.prevHeight || ''
+      delete el.parentElement.dataset.prevHeight
+      return true
+    },
+    testid,
+  )
+  const restored = await measureInPage(testid)
+  check(`${name}：撤销变异后容器回到 32px`, Boolean(restored.outer && restored.outer.rect.h === 32),
+    restored.outer ? `h=${restored.outer.rect.h}` : 'no-parent')
 }
 
 async function runMutation(name, testid) {
@@ -154,7 +193,8 @@ async function main() {
       () => !!document.querySelector('[data-testid="media-search-input"]'),
       { timeout: 20000, intervalMs: 250 },
     )
-    await measureField('文件搜索', 'media-search-input')
+    const filesField = await measureField('文件搜索', 'media-search-input')
+    await runHeightMutation('文件搜索', 'media-search-input')
     await runMutation('文件搜索', 'media-search-input')
     await shot(page, path.join(SHOTS, 'bug860_files_search.png'))
 
@@ -164,7 +204,11 @@ async function main() {
       () => !!document.querySelector('[data-testid="tg-global-search-input"]'),
       { timeout: 25000, intervalMs: 250 },
     )
-    await measureField('TG 搜索', 'tg-global-search-input')
+    const tgField = await measureField('TG 搜索', 'tg-global-search-input')
+    check('文件/TG 搜索框容器高度一致（BUG-1189）',
+      filesField.outer.rect.h === tgField.outer.rect.h,
+      `files=${filesField.outer.rect.h} tg=${tgField.outer.rect.h}`)
+    await runHeightMutation('TG 搜索', 'tg-global-search-input')
     await runMutation('TG 搜索', 'tg-global-search-input')
     await shot(page, path.join(SHOTS, 'bug860_tg_search.png'))
   } finally {

@@ -269,3 +269,24 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | groupOrder 不写进提交循环 | 组级排序不生效判红 |
 | groupVideoOrder 不写进 messageIds | 组内排序不生效判红 |
 | 组级箭头复用 `h-7 w-7` / `moveItem(i,±1)` | verify_bug914 既有断言判红 |
+
+---
+
+## 6. 集号识别规则配置（BUG-1192，2026-11-26）
+
+### D6 规则必须可在配置中查看与增补
+
+D3 的「自动推断优先」依赖 `parseEpisodeRange()` 的硬编码正则。用户 2026-11-26 明确要求「识别规则能在配置中展示编辑、修改，不用每次动代码」：
+
+- 设置 → 插件管理提供「缓存入库集号识别」卡片：**内置规则只读展示** + 「启用内置规则」开关 + 自定义规则编辑框（每行一条 JS 正则，捕获组 1 = 起始集，捕获组 2 = 可选结束集）。
+- 自定义规则**优先于**内置规则；内置规则关闭时只跑自定义规则。非法正则（编译失败 / 无捕获组 / 组值非 1–9999）不落盘，必须显示错误。
+- 规则真源 = `AppSettings.episodePatterns` + `AppSettings.useBuiltinEpisodePatterns`（localStorage 持久化，即时生效）。`parseEpisodeRange(text, rules)` 是唯一消费口；前端所有集号提示、歧义判定、`landingRows` 种子的调用点必须传同一份规则。
+- 后端 `media::parse_episode_range` 保留内置语法作为无显式落位路径的兜底；弹窗路径恒传 `explicitNumbering:true`，写库集号以 `landingRows` 为真源，不受后端兜底规则影响。
+
+反向判据：设置页无规则卡片、自定义规则不参与解析、非法正则被静默保存、装回无 `rules` 参数的旧解析器时，对应验收必须 FAIL。
+
+## 讨论节点台账
+
+| 节点 | 结论 | 落点 | 触发原话 / 时机 |
+|---|---|---|---|
+| `M1` | 集号识别从硬编码改为「内置只读 + 自定义可编辑」，自定义优先、非法不落盘；后端兜底不动 | §6 D6；`AppSettings` / 设置页 / `parseEpisodeRange(text, rules)` | 用户 2026-11-26「第6集 EP6这种无法识别. 这个识别规则能不在配置中展示编辑,修改? 这样不用每次动代码了」 |

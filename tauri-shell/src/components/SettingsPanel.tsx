@@ -63,6 +63,7 @@ import { displayPath } from '../lib/pathDisplay'
 import { fmtSize } from '../lib/tgmedia'
 import { cn } from '../lib/utils'
 import { PlaybackCompatStatus } from './PlaybackCompatStatus'
+import { BUILTIN_EPISODE_PATTERNS } from '../domains/tg/ingestLanding'
 import type { SettingsSection } from '../nav'
 
 /**
@@ -576,6 +577,15 @@ export function SettingsPanel({
   const [categories, setCategories] = useState<CategoryRow[]>([])
   const [newCategory, setNewCategory] = useState('')
   const [newExts, setNewExts] = useState('')
+  /* BUG-1192：集号识别规则编辑态（即时项，显式「应用规则」后落盘）。 */
+  const [episodePatternsDraft, setEpisodePatternsDraft] = useState(
+    (settings.episodePatterns ?? []).join('\n'),
+  )
+  const [useBuiltinEpisodeDraft, setUseBuiltinEpisodeDraft] = useState(
+    settings.useBuiltinEpisodePatterns ?? true,
+  )
+  const [episodePatternErr, setEpisodePatternErr] = useState<string | null>(null)
+  const [episodePatternSaved, setEpisodePatternSaved] = useState(false)
   // 网卡选择：局部编辑态（纯选择），保存时写入 settings
   const [pickerOpen, setPickerOpen] = useState(false)
   const [sel, setSel] = useState<InterfaceSelection>({
@@ -1558,6 +1568,30 @@ export function SettingsPanel({
     setCategories((cs) => cs.filter((c) => c.key !== key))
   }
 
+  /** BUG-1192：校验并落盘自定义集号规则；非法正则不写设置，避免把整批入库打断。 */
+  const applyEpisodePatterns = () => {
+    const lines = episodePatternsDraft
+      .split(/\r?\n/)
+      .map((x) => x.trim())
+      .filter((x) => x.length > 0)
+    try {
+      if (lines.length > 50) throw new Error('too many')
+      for (const line of lines) {
+        if (line.length > 200 || !line.includes('(')) throw new Error('invalid')
+        new RegExp(line, 'i') // 编译不过即拒绝落盘
+      }
+      updateSettings({
+        episodePatterns: lines,
+        useBuiltinEpisodePatterns: useBuiltinEpisodeDraft,
+      })
+      setEpisodePatternErr(null)
+      setEpisodePatternSaved(true)
+    } catch {
+      setEpisodePatternErr(t('settings.episodePattern.invalid'))
+      setEpisodePatternSaved(false)
+    }
+  }
+
   return (
     <div className="flex h-full">
       {/* 左侧导航：标题置顶占满 + 导航项 */}
@@ -2084,6 +2118,82 @@ export function SettingsPanel({
                       </Button>
                     </div>
                   </div>
+              </SectionCard>
+
+              {/* BUG-1192：集号识别规则配置 —— 内置只读 + 自定义可编辑，改规则不改代码。 */}
+              <SectionCard data-testid="settings-episode-patterns">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-fg-strong">
+                      {t('settings.episodePattern.title')}
+                      <InstantBadge />
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      {t('settings.episodePattern.desc')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between gap-4 rounded-lg bg-surface-2/40 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-[12px] text-fg-strong">
+                      {t('settings.episodePattern.builtin')}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      {t('settings.episodePattern.builtinHint')}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={useBuiltinEpisodeDraft}
+                    onChange={setUseBuiltinEpisodeDraft}
+                    data-testid="settings-episode-patterns-builtin-toggle"
+                  />
+                </div>
+
+                <div className="mt-3" data-testid="settings-episode-patterns-builtin">
+                  <p className="text-[12px] font-medium text-fg-strong">
+                    {t('settings.episodePattern.custom')}
+                  </p>
+                  <ul className="mt-1.5 space-y-1">
+                    {BUILTIN_EPISODE_PATTERNS.map((p) => (
+                      <li key={p.source} className="font-mono text-[11px] text-muted">
+                        {p.label} <span className="text-fg-soft">— {p.source}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <textarea
+                    value={episodePatternsDraft}
+                    onChange={(e) => {
+                      setEpisodePatternsDraft(e.target.value)
+                      setEpisodePatternSaved(false)
+                    }}
+                    rows={4}
+                    spellCheck={false}
+                    data-testid="settings-episode-patterns-custom"
+                    placeholder={t('settings.episodePattern.customHint')}
+                    className="mt-2 w-full rounded-md border border-border-subtle bg-surface-2/40 px-2.5 py-2 font-mono text-[11px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent"
+                  />
+                  {episodePatternErr ? (
+                    <p className="mt-1 text-[11px] text-danger" data-testid="settings-episode-patterns-error">
+                      {episodePatternErr}
+                    </p>
+                  ) : null}
+                  {episodePatternSaved ? (
+                    <p className="mt-1 text-[11px] text-success" data-testid="settings-episode-patterns-saved">
+                      {t('settings.episodePattern.saved')}
+                    </p>
+                  ) : null}
+                  <div className="mt-2 flex justify-end">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={applyEpisodePatterns}
+                      data-testid="settings-episode-patterns-apply"
+                    >
+                      {t('settings.episodePattern.apply')}
+                    </Button>
+                  </div>
+                </div>
               </SectionCard>
 
               {/*

@@ -2004,5 +2004,14 @@
   "media.organize.submit": "Confirm organize",
   "media.organize.doneTitle": "Organize complete",
   "media.organize.doneBody": "Title \"{title}\"; {added} merged, {skipped} skipped; before snapshot {snapshot}",
-  "media.organize.doneSummary": "Organize complete: title \"{title}\", {added} merged, {skipped} skipped"
+  "media.organize.doneSummary": "Organize complete: title \"{title}\", {added} merged, {skipped} skipped",
+  "settings.episodePattern.title": "Episode number recognition",
+  "settings.episodePattern.desc": "Built-in rules are read-only; custom rules take priority. One regex per line: capture group 1 = start episode, group 2 = end episode.",
+  "settings.episodePattern.builtin": "Enable built-in rules",
+  "settings.episodePattern.builtinHint": "When off, only the custom rules below are used.",
+  "settings.episodePattern.custom": "Custom rules (one per line)",
+  "settings.episodePattern.customHint": "Example: 第(\\d{1,4})集\\s*EP(\\d{1,4})",
+  "settings.episodePattern.apply": "Apply rules",
+  "settings.episodePattern.invalid": "Invalid rule: each line must be a valid regex with at least one capture group.",
+  "settings.episodePattern.saved": "Applied"
 }

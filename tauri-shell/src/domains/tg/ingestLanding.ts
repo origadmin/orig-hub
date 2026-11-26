@@ -98,31 +98,50 @@ export interface PhotoTargets {
   messageIds: number[]
 }
 
-/** 从标题解析集号 + 区间终点。兼容 `S..E..`、裸区间与单号。 */
-export function parseEpisodeRange(text?: string | null): { hint: number | null; hintEnd: number | null } {
+/**
+ * BUG-1192：内置集号识别规则（设置页只读展示）。
+ * 每条规则的捕获组 1 = 起始集，捕获组 2（可选）= 结束集；顺序即优先级。
+ */
+export const BUILTIN_EPISODE_PATTERNS = [
+  { label: 'S01E13-14 / S01E13–E14', source: '[Ss]\\d{1,3}[Ee](\\d{1,4})[-–—~至到][Ee]?(\\d{1,4})' },
+  { label: '第13-14集 / EP13-14 / 13–14集', source: '(\\d{1,4})[-–—~至到](\\d{1,4})[集话期回]?' },
+  { label: '第13集 / 第13话', source: '第(\\d{1,4})[集话期回]' },
+  { label: 'S01E13', source: '[Ss]\\d{1,3}[Ee](\\d{1,4})' },
+  { label: 'EP13 / Ep13 / E13', source: '(?:EP|Ep|ep|E|e)(\\d{1,4})(?!\\d)' },
+  { label: '13集 / 13话', source: '(\\d{1,4})[集话]' },
+] as const
+
+/** 调用方从 `AppSettings` 传入的规则；自定义优先，内置可一键关闭。 */
+export interface EpisodeParseRules {
+  patterns?: readonly string[]
+  useBuiltin?: boolean
+}
+
+/** 从标题解析集号 + 区间终点。兼容 `S..E..`、裸区间与单号；自定义规则优先。 */
+export function parseEpisodeRange(
+  text?: string | null,
+  rules: EpisodeParseRules = {},
+): { hint: number | null; hintEnd: number | null } {
   if (!text) return { hint: null, hintEnd: null }
   const s = text.replace(/\s+/g, '')
-  // S01E13-14 / S01E13–E14
-  const se = s.match(/[Ss]\d{1,3}[Ee](\d{1,4})\s*[-–—~至到]\s*[Ee]?(\d{1,4})/)
-  if (se) {
-    const a = parseInt(se[1], 10)
-    const b = parseInt(se[2], 10)
-    if (a > 0 && b >= a && a < 10000) return { hint: a, hintEnd: b }
-  }
-  // 第13-14集 / EP13-14 / 13–14集
-  const range = s.match(/(\d{1,4})\s*[-–—~至到]\s*(\d{1,4})\s*[集话期回]?/)
-  if (range) {
-    const a = parseInt(range[1], 10)
-    const b = parseInt(range[2], 10)
-    if (a > 0 && b >= a && a < 10000) return { hint: a, hintEnd: b }
-  }
-  // 单号回退
-  for (const re of [/第(\d{1,4})[集话期回]/, /[Ss]\d{1,3}[Ee](\d{1,4})/, /(?:EP|Ep|ep|E|e)(\d{1,4})(?!\d)/, /(\d{1,4})[集话]/]) {
-    const m = s.match(re)
-    if (m) {
-      const n = parseInt(m[1], 10)
-      if (Number.isFinite(n) && n > 0 && n < 10000) return { hint: n, hintEnd: null }
+  const sources = [
+    ...(rules.patterns ?? []),
+    ...(rules.useBuiltin === false ? [] : BUILTIN_EPISODE_PATTERNS.map((p) => p.source)),
+  ]
+  for (const source of sources) {
+    let re: RegExp
+    try {
+      re = new RegExp(source, 'i')
+    } catch {
+      continue // 非法规则不落盘，解析时也不能把整批入库打断
     }
+    const m = re.exec(s)
+    if (!m) continue
+    const a = parseInt(m[1], 10)
+    if (!Number.isFinite(a) || a < 1 || a >= 10000) continue
+    const b = m[2] === undefined ? null : parseInt(m[2], 10)
+    if (b !== null && (!Number.isFinite(b) || b < a || b - a > 999)) continue
+    return { hint: a, hintEnd: b }
   }
   return { hint: null, hintEnd: null }
 }

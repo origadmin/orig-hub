@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useFilesSearch } from '../store/filesSearch'
-import { ClearableInput } from '../components/ui/clearable-input'
+import { ClearableInput, TOOLBAR_FIELD_HEIGHT } from '../components/ui/clearable-input'
 
 /**
  * 顶部上下文栏的文件域搜索（BUG-400 / BUG-670 / BUG-1028）。
@@ -113,7 +113,7 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
         ariaLabel={t('media.search')}
         testid="media-search-input"
         clearTestid="files-global-search-clear"
-        containerClassName="flex h-7 w-full max-w-[30rem] min-w-[15rem] items-center gap-1.5"
+        containerClassName={`flex ${TOOLBAR_FIELD_HEIGHT} w-full max-w-[30rem] min-w-[15rem] items-center gap-1.5`}
         inputClassName="h-full text-[12px]"
         leftAdornment={
           <>

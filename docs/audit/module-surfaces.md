@@ -562,6 +562,13 @@
 | 设置 | `settings-cors-origin-input` | components/SettingsPanel.tsx:2566 | 待验 |  |
 | 设置 | `settings-cors-origin-list` | components/SettingsPanel.tsx:2591 | 待验 |  |
 | 设置 | `settings-cors-origin-remove` | components/SettingsPanel.tsx:2601 | 待验 |  |
+| 设置 | `settings-episode-patterns` | components/SettingsPanel.tsx:2124 | 待验 |  |
+| 设置 | `settings-episode-patterns-apply` | components/SettingsPanel.tsx:2191 | 待验 |  |
+| 设置 | `settings-episode-patterns-builtin` | components/SettingsPanel.tsx:2153 | 待验 |  |
+| 设置 | `settings-episode-patterns-builtin-toggle` | components/SettingsPanel.tsx:2149 | 待验 |  |
+| 设置 | `settings-episode-patterns-custom` | components/SettingsPanel.tsx:2172 | 待验 |  |
+| 设置 | `settings-episode-patterns-error` | components/SettingsPanel.tsx:2177 | 待验 |  |
+| 设置 | `settings-episode-patterns-saved` | components/SettingsPanel.tsx:2182 | 待验 |  |
 | 设置 | `settings-lib-hint` | components/SettingsPanel.tsx:1700 | 待验 |  |
 | 设置 | `settings-lib-open` | components/SettingsPanel.tsx:1692 | 待验 |  |
 | 设置 | `settings-reset-downloads` | components/SettingsPanel.tsx:1982 | 待验 |  |

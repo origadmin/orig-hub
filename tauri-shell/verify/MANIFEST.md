@@ -67,7 +67,9 @@
 | verify_bug848_renderer.cjs | shell/plugin-page（BUG-848 声明式渲染 + 动态导航：写注册表夹具后四布局 `table/detail/form/dashboard` 逐个 GET `/api/plugins/:id/ui` ⇒ 200 且 layout 回读一致、侧栏出现 `nav-plugin-<id>`、`plugin-page-<layout>` 与唯一 `page-title`；fail-closed 三态 404/409/422 带原因；夹具自清后残留 0；新增插件前端源码零改动（git 状态前后一致）；40/40） | S2 |
 | verify_bug855_plugin_proxy.cjs | engine/plugins（BUG-855 插件数据代理：真实 HTTP 打 `/api/plugin/:id/*rest` —— GET/查询串/POST 体与 content-type 透传由插件侧复述、无 `[service]` ⇒ 501、未注册 ⇒ 404、超时 ⇒ 504、空端口 ⇒ 502、手改 toml 非回环 ⇒ 500、停用 ⇒ 409、`/api/config` 带 hasService；夹具自清且注册表逐字节复原；12/12） | S2 |
 | verify_bug859_files_actions.cjs | shell/域边界（BUG-859 S1 文件域只剩导入目录：files 视图右槽子元素数=0 且五颗动作（含 `page-primary-action`）全 0、标题在位（证明顶栏渲染过，负断言不空转），媒体库域（`nav-series`）断言五颗各 1 且标题=媒体库；双向成对，15/15） | S2 |
-| verify_bug860_search_frame.cjs | shell/ui（BUG-860 搜索框叠影：两个搜索框逐个断言内层 input 边框 0/圆角 0/底色全透明、可见框计数=1 且那层是容器；反向变异注入 1px+12px ⇒ 计数变 2、圆角非 0，撤销回 1/0；真截图 2 张；24/24） | S2 |
+| verify_bug1191_new_hit_marker.cjs | tg（BUG-1191 筛选结果「距上次访问新增」标识：首访只建 localStorage 基线不误标整页；从基线删一个单元键后重进，该行 `data-new-since-visit=1` + 琥珀描边且会话内 `data-new-hit` 不复用；基线补齐后标记归零作反向证伪；默认全选仍按 BUG-327 冻结待拍板；真栈 9/9 + 截图/result.json） | S2 |
+| verify_bug1192_episode_patterns.cjs | settings/tg（BUG-1192 集号识别规则可配置：设置卡只读内置清单 + 开关 + 自定义正则；真栈写入 `EPISODE#(\d+)(?:#(\d+))?` 后同一 `parseEpisodeRange` 给 7/9，关内置后内置格式失效而自定义仍生效，非法正则不落盘，刷新后保持；旧规则下样本读不出作反向证伪；17/17 + 截图/result.json，自动备份恢复 localStorage） | S2 |
+| verify_bug860_search_frame.cjs | shell/ui（BUG-860 搜索框叠影：两个搜索框逐个断言内层 input 边框 0/圆角 0/底色全透明、可见框计数=1 且那层是容器；反向变异注入 1px+12px ⇒ 计数变 2、圆角非 0，撤销回 1/0；BUG-1189 追加容器高度=32px 且两框同高，临时改回 28px 必须判红；真截图 2 张） | S2 |
 | verify_bug861_no_rule_fold.cjs | tg（BUG-861 规则不再 K 折叠：模块码无 `tg-filter-fold-toggle`/`FILTER_FOLD_K`/`filterExpanded`；CDP 规则行数=服务端总数（当前 12>8，旧实现只画 8 ⇒ 有牙）、无折叠控件、`#tg-filter-list-body` overflow-y=auto；15/15） | S2 |
 | verify_bug862_import_type.cjs | media（BUG-862 / BUG-883 导入目录不产生内容类型：模块码无 `import-content-type` 且无 `contentType:` 字段；CDP 弹窗 select=0；真链路扫临时目录→点 `import-confirm`→截获 `POST /api/media/items` 请求体断言 `items[0].contentType === undefined`（类型由入库动作产生，后端列缺省 main）；夹具自清（删条目+删自动建剧集+删临时目录，残留 0）；17/17） | S2 |
 | verify_bug883_ingest_content_type.cjs | tg/media（BUG-883 内容类型是入库动作的选择项：A 段四模块码断言（入库弹窗 `tg-filter-cache-content-type` / `CONTENT_TYPES` / `api/tg.ts` 的 `opts.contentType` / 批量入库 `choice.contentType` / 导入目录无该字段）+ 非空壳前置；B 段真实栈 CDP 打开缓存入库弹窗，断言选择项存在、默认正片、选项含 PV·PT·花絮、选 PV 后触发器文案变化，真截图 `verify_shots/bug883_ingest_content_type.png`；C 段截获 `POST /api/tg/cache/tasks` 请求体断言 `contentType==='pv'`，所有写请求在浏览器内拦成空成功响应 ⇒ 零真实任务/规则/落盘；反向变异装回无选择项版本 A 段必红；无 TG 夹具时 NO_FIXTURE exit 2 不假绿；17/17。落库侧由 `cargo test -p orig-media bug883_ingest_content_type_reaches_media_item` 在真实 SQLite 上回读 pv 并用「不写类型的旧实现保持 main」反向证伪） | S2 |
@@ -178,7 +180,7 @@
 | _probe_tg_reqstorm.cjs | tg | S2 |
 | _probe_tg_reqstorm_scroll.cjs | tg | S2 |
 | _probe_tgm02_left_column.cjs | tg | S2 |
-| _probe_tgm03_mode_switch.cjs | tg | S2 |
+| _probe_tgm03_mode_switch.cjs | tg（BUG-1190 默认落「全部订阅」列表；M1b 关筛选回列表、M4 走右上角监控菜单、9/9；`--expect-legacy` 旧行为必红） | S2 |
 | _probe_tgm04_filter_section.cjs | tg | S2 |
 | _probe_tgm07_filter_hits.cjs | tg | S2 |
 | _probe_visible_window.cjs | misc | S2 |

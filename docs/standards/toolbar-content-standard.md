@@ -69,6 +69,7 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 - **L2 下不越位**：功能/可变按钮一旦出现在工具栏即为违规，不因"这是本域私有动作"而豁免——归属（哪个域）由 `context-actions.md` 管，层级（哪一层）由本标准管，两件事。
 - **L3 受体不决定层级**：过去用"受体是谁"决定放工具栏还是动作行是错的（受体决定的是"属于哪个域"，见 `context-actions.md A1`）；层级只由 §2 的按钮分类决定。
 - **L4 标题唯一落位、插件无豁免（BUG-1135）**：标题 `page-title` 只能由工具栏的 `ContextBar > ViewTitle` 渲染一处。**插件视图 `plugin:<id>` 同样在工具栏出标题**（文案取 `pluginNav` 的注册表 label，与侧栏同源）；`PageTemplate title=` 与 `TemplateRenderer` 的 `plugin-page-title` 一律为违规，不得再以「插件域标题归插件页」为由把标题画进内容区。历史上的「插件模板页另计」判据（含门禁 T3 与验收 S6/S7 只数数量不验层级）已作废。
+- **L5 工具栏输入框高度 = 32px（`h-8`），与 `style.md` §3 的 `sm` 按钮同源（BUG-1189）**：`ClearableInput` 的**容器**与插件列表搜索框一并锁 `h-8`；禁止某个域写 `h-7` / 36px 造成同排控件高低不齐。这条只约束高度 token，宽度与 adornment 仍按各域语义自定。
 
 ## 4. 存量违规清单（从代码取证，非推测）
 
@@ -121,6 +122,12 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 4. `aria-expanded` / 动态徽标 / `data-mode` 出现在工具栏容器子树 → FAIL。
 5. 插件页 actions 仍直接渲染进卡片、无工具栏分层 → FAIL（V5）。
 6. （BUG-1135）插件视图工具栏无 `page-title`，或内容区出现 `page-title` / `plugin-page-title` → FAIL。判据必须能杀红「把标题塞回 `PageTemplate title` / `TemplateRenderer`」的回退，且验收须断言标题元素位于 `context-bar-header` 子树内（只数数量不算）。
+
+## 讨论节点台账
+
+| 节点 | 结论 | 落点 | 触发原话 / 时机 |
+|---|---|---|---|
+| `M1` | 2026-11-26：顶部输入框高度以 TG 页 32px 为准，其他域的 28px 属于偏小；工具栏输入框与 `sm` 按钮共用 `h-8` 单一 token | §3 L5；`FilesGlobalSearch.tsx` 容器改 `h-8`；`verify_bug860_search_frame.cjs` 增高度验牙 | 用户「TG插件的框大小好像和其他不一样. 其他的好像偏小,TG的更契合按钮大小. 检查并批量修复下」 |
 
 ## 关联
 

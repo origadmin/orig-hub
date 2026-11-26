@@ -733,3 +733,10 @@
 | `items-mark-dirty` | 把选中条目标为「第三方脏水印」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
 | `episode-source-verdict` | 来源行的水印判定徽标（读数，非入口） | 剧集详情 · 来源 · 主备行 L1 | BUG-1085：主行原名、备行自动 `-alt` 后缀；未标不渲染 |
 | `file-list-watermark-verdict` | 文件行的水印判定徽标（读数，非入口） | 文件管理 · Explorer 列表 · 名称列 | BUG-1085：文件域真实落地视图；仅 1/2 渲染，未标不显示 |
+| `settings-episode-patterns` | 缓存入库集号识别规则整卡（容器，非入口） | 设置 · 插件管理 | BUG-1192：内置只读清单 + 启用开关 + 自定义正则编辑同卡；解析规则唯一真源，不得在弹窗里另设一套 |
+| `settings-episode-patterns-builtin-toggle` | 是否启用内置识别规则 | 设置 · 插件管理 · 规则卡 | BUG-1192：关闭后仅自定义规则参与解析；点开关只改草稿，显式应用后才落盘 |
+| `settings-episode-patterns-builtin` | 内置识别规则只读清单（非入口） | 设置 · 插件管理 · 规则卡 | BUG-1192：展示 label 与正则原文；只读，改规则只能动自定义框或开关 |
+| `settings-episode-patterns-custom` | 自定义识别规则（每行一条正则） | 设置 · 插件管理 · 输入 | BUG-1192：捕获组 1 = 起始集、捕获组 2 = 可选结束集；自定义优先于内置 |
+| `settings-episode-patterns-error` | 规则校验失败原因（非入口） | 设置 · 插件管理 · 规则卡 | BUG-1192：编译不过 / 条数超限就地报错，原设置保持不变 |
+| `settings-episode-patterns-saved` | 规则落盘回执（非入口） | 设置 · 插件管理 · 规则卡 | BUG-1192：只在设置真正写入后出现，禁止点按钮就假报成功 |
+| `settings-episode-patterns-apply` | 应用本次规则编辑 | 设置 · 插件管理 · 动作 | BUG-1192：显式提交，不自动保存；落盘后缓存入库解析立即读新规则 |
