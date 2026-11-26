@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { Button } from './ui/button'
 import { TgAvatar } from './TgAvatar'
+import { TgCredentialPanel, normalizeCredentialSource, type TgCredentialSource } from './tg/TgCredentialPanel'
 import { Input, INLINE_CONTROL_GEOMETRY } from './ui/input'
 import { HelpDot } from './ui/help-dot'
 import { ClearableInput } from './ui/clearable-input'
@@ -30,6 +31,7 @@ import { useTranslation } from '../i18n'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
 import { trace } from '../lib/appTrace'
+import { getConfig, invalidateConfig } from '../api/daemon'
 import {
   tgHealth,
   listTgDialogs,
@@ -941,11 +943,39 @@ export function TgPanel(
   const [needConfig, setNeedConfig] = useState(false)
   const [cfgId, setCfgId] = useState('')
   const [cfgHash, setCfgHash] = useState('')
+  /** BUG-1095：来源只读 `/api/config.tgCredentialSource`（契约锁定），旧后端缺省按 none。 */
+  const [credentialSource, setCredentialSource] = useState<TgCredentialSource>('none')
+  const [apiIdMask, setApiIdMask] = useState<string | null>(null)
+  const [apiHashMask, setApiHashMask] = useState<string | null>(null)
+  const [credentialUpdatedAt, setCredentialUpdatedAt] = useState<number | null>(null)
   // BUG-935 全局排他：首启凭证页不再写 tg/config.json 的 proxy。
   // 那份 socks5 输入框是第三份代理真源，会被 daemon 的 Inherit 分支静默回落读到，
   // 使「全局代理」根本不排他。代理统一由「设置 → 网络与代理」给出。
 
   const [savingCfg, setSavingCfg] = useState(false)
+
+  /**
+   * BUG-1095：凭证来源单一真源 = `/api/config` 顶层 `tgCredentialSource`。契约锁定：
+   * 只回 `{source, apiIdMasked?, apiHashMasked?, updatedAt?}` 与掩码，禁止完整 hash；
+   * 不读 TG 子进程 diag，也不自造第二个端点。
+   *
+   * TODO(backend-impl)：后端字段暂未挂载时按 none 兼容降级，不把编译期/随包预置
+   * 说成「用户输入」；字段上线后这里零改动即可生效。
+   */
+  const refreshCredentialView = useCallback((fallback?: TgCredentialSource) => {
+    void getConfig()
+      .then((c) => {
+        const view = c.tgCredentialSource
+        setCredentialSource(normalizeCredentialSource(view?.source))
+        setApiIdMask(view?.apiIdMasked ?? null)
+        setApiHashMask(view?.apiHashMasked ?? null)
+        const at = view?.updatedAt ? Date.parse(view.updatedAt) : NaN
+        setCredentialUpdatedAt(Number.isFinite(at) ? at : null)
+      })
+      .catch(() => {
+        if (fallback) setCredentialSource(fallback)
+      })
+  }, [])
 
   const scrollRef = useRef<HTMLDivElement>(null)
   /** 首屏/切频道后需要滚到底部 */
@@ -971,6 +1001,8 @@ export function TgPanel(
         // 未配置凭证 → 出 APP 内配置表单；服务没起来 → 交给 daemon 自愈，这里不代劳。
         if (tgLink.state === 'needs_config') setNeedConfig(true)
       })
+    // BUG-1095：来源来自 /api/config；失败时保留 none，不把预置冒充用户输入。
+    refreshCredentialView()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -991,6 +1023,11 @@ export function TgPanel(
       // 第三参传空串 = 清空 tg/config.json 里的历史代理，杜绝 Inherit 回落污染。
       await tgSaveConfig(cfgId.trim(), cfgHash.trim(), '')
       setNeedConfig(false)
+      // 不回显完整 hash：保存成功后立刻清掉明文草稿，只留后端掩码。
+      setCfgHash('')
+      // 写壳配置会重启 daemon ⇒ 先失效 /api/config 缓存，再回读真实来源。
+      invalidateConfig()
+      refreshCredentialView('user')
       // 重启后状态由 daemon 重报：走唯一刷新入口，不在这里猜结果。
       await refreshTgState()
       setAlive(true)
@@ -3115,23 +3152,21 @@ export function TgPanel(
          */
         <TgOnboarding mode="disabled" onEnable={onOpenAccounts} />
       ) : needConfig && !alive ? (
-        /* APP 首启：Telegram 凭证配置（保存后由 Tauri 壳持久化并拉起服务） */
+        /* APP 首启：与设置页共用同一张凭证卡（BUG-1095），不再有第二套表单。 */
         <div className="flex flex-1 items-center justify-center p-6">
           <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-5">
-            <h3 className="text-[14px] font-semibold text-fg-strong">ⓘ {t('tg.setup')}</h3>
-            <p className="mt-1 text-[12px] leading-relaxed text-muted">{t('tg.setupTip')}</p>
-            <label className="mt-4 block text-[12px] text-muted">{t('tg.setupApiId')}</label>
-            <Input value={cfgId} onChange={(e) => setCfgId(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
-            <label className="mt-3 block text-[12px] text-muted">{t('tg.setupApiHash')}</label>
-            <Input value={cfgHash} onChange={(e) => setCfgHash(e.target.value)} className="mt-1 h-8 text-xs" spellCheck={false} />
-            <Button
-              size="sm"
-              className="mt-5 h-8 w-full text-xs"
-              disabled={savingCfg || !cfgId.trim() || !cfgHash.trim()}
-              onClick={() => void saveSetup()}
-            >
-              {savingCfg ? t('tg.setupStarting') : t('tg.setupStart')}
-            </Button>
+            <TgCredentialPanel
+              source={credentialSource}
+              apiId={cfgId}
+              apiHash={cfgHash}
+              apiIdMask={apiIdMask}
+              apiHashMask={apiHashMask}
+              updatedAt={credentialUpdatedAt}
+              saving={savingCfg}
+              onApiIdChange={setCfgId}
+              onApiHashChange={setCfgHash}
+              onSave={() => void saveSetup()}
+            />
           </div>
         </div>
       ) : !tgReady ? (

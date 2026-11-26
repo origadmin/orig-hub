@@ -678,6 +678,16 @@ export interface TgDiag {
   /** 是否运行在测试 mock 客户端之上（生产构建恒为 false）。 */
   mock: boolean
   api_configured: boolean
+  /**
+   * BUG-1095 旧诊断字段，**仅作向后兼容保留，不是凭证真源**。
+   * 契约锁定后的唯一真源是 `GET /api/config.tgCredentialSource`（见 api/daemon.ts）。
+   * 旧后端不下发 ⇒ 前端按 `none` 兼容（不冒充「已配置」），且只给来源不给完整值。
+   */
+  credentialSource?: 'user' | 'build' | 'bundled' | 'none'
+  /** 掩码（后端只回尾部几位），前端不回显完整 api_hash。 */
+  apiIdMask?: string | null
+  apiHashMask?: string | null
+  credentialUpdatedAt?: number | null
   proxy: string | null
   session_phase: string
   log_lines: number

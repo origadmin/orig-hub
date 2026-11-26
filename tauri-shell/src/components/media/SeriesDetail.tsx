@@ -394,11 +394,28 @@ import { Lightbox, type LightboxItem } from './Lightbox'
 import { TagToken } from './TagToken'
 import { CoverImage } from './CoverImage'
 import { Button, TONE_VARIANT } from '../ui/button'
+import { SecondaryToolbar } from '../ui/secondary-toolbar'
 import { DialogShell } from '../ui/dialog'
 import { RowCheckbox } from '../ui/selection-bar'
 import { addPollLane } from '../../lib/poller'
 import { describeUiError } from '../../lib/tgReason'
 import { useTranslation } from '../../i18n'
+
+/**
+ * BUG-1164 复报：**来源行的准入判据**。
+ *
+ * 用户截图里的 11 行全是「未下载 · 无字节」+ 一个 TG ref + 两颗按钮，没有 HASH、
+ * 没有文件名/规格/字节 —— 这类条目对「切源/核对」零信息量，却作为可见来源卡常驻。
+ * 判据只有一条：至少带一项**可核对事实**（hash / 已落盘字节 / 本地文件路径）。
+ * 纯函数导出，验收脚本直接在页面里调用，不复制实现。
+ */
+export function hasSourceEvidence(s: Partial<EpisodeSourceRef> | null | undefined): boolean {
+  if (!s) return false
+  if (String(s.contentHash ?? '').trim()) return true
+  if (s.hasBytes === true) return true
+  if ((s.size ?? 0) > 0) return true
+  return Boolean(String(s.filePath ?? '').trim())
+}
 
 /**
  * 剧集介绍折叠阈值（像素）：超过该高度才给「展开 / 收起」（照抄 `SeriesHero.tsx` 的
@@ -1014,9 +1031,16 @@ export function SeriesDetail(props: {
    * 一条给「摘除」（把正在播的来源摘掉）。用户报的「来源浏览」问题就是这个重复。
    */
   const altSources = useMemo(
-    () => (cur?.sources ?? []).filter((s) => s.itemId !== cur?.itemId),
+    // BUG-1164 复报：没有 hash / 没有字节 / 没有本地文件路径的来源**不是证据**，
+    // 只是一张写着「未下载 · 无字节」的占位卡。用户截图里 11 行全是这种卡，
+    // 既无可核对事实又反复出现 ⇒ 直接不进来源列表（不在 DOM 生成卡片）。
+    () => (cur?.sources ?? []).filter(
+      (s) => s.itemId !== cur?.itemId && hasSourceEvidence(s),
+    ),
     [cur],
   )
+  /** 当前主版本本身是否带可核对事实；无事实则改用状态徽标 + 索取容器，不画来源卡。 */
+  const curHasEvidence = hasSourceEvidence(cur)
 
   /**
    * BUG-1083 D2=A + BUG-1125（2026-11-21 用户裁定）：**同一文件的一组 TG 来源**收进一组。
@@ -2602,8 +2626,8 @@ export function SeriesDetail(props: {
           消除本轮新增 2 颗按钮把 311px 撑进 246px 容器造成的横向溢出/滚动条；
           ≥700px 仍是一排，不改变设计。
         */}
-        <div
-          data-testid="series-actions-row"
+        <SecondaryToolbar
+          testId="series-actions-row"
           className="col-span-full flex min-w-0 shrink-0 flex-col gap-1 border-b border-border-subtle/40 px-1 py-1"
         >
           <div
@@ -2738,7 +2762,7 @@ export function SeriesDetail(props: {
           </div>
           {/* BUG-942：TG 离线提示与「组内缺口」已迁至右下角通知中心（铃铛 + toast），
               此处不再内联任何状态文本，避免改动全局样式。 */}
-        </div>
+        </SecondaryToolbar>
         {/* ============ 左栏：总览 + 选集器 ============ */}
         {/* 左栏硬契约（BUG-936 修复回归）：APP 标准窗口 1200×780；dev WEB 可缩放不作标准。
             上方信息区（`series-info-region`）**固定、绝不滚动**（`shrink-0 + overflow-hidden`）：
@@ -4387,7 +4411,7 @@ export function SeriesDetail(props: {
                       className="text-[10px] tabular-nums text-muted"
                       data-testid="episode-source-count"
                     >
-                      {t('media.series.sourceCount', { n: altSources.length + 1 })}
+                      {t('media.series.sourceCount', { n: altSources.length + (curHasEvidence ? 1 : 0) })}
                     </span>
                     {/* BUG-1188/R9 按钮排序：集合增补（挂载，写入本集合）紧贴来源数读数，
                         集合查看（展开，视图态）退到最右主操作位。
@@ -4427,6 +4451,13 @@ export function SeriesDetail(props: {
                       在浏览器打开（缺坐标或缺能力的按钮不渲染，不摆空壳）；
                     · 块尾「合并自《…》原 E3」**删除**（用户：「底部那条屎说明禁止出现」）。
                 */}
+                {/*
+                 * BUG-1164 复报：主版本自己若不带任何可核对事实（无 hash / 无字节 /
+                 * 无本地文件），**不画来源卡** —— 旧实现把它画成「未下载 · 无字节」
+                 * + TG ref + 两颗按钮，11 集连着出现就是用户截图里的重复占位行。
+                 * 改画「零错误内容的状态徽标 + 主动索取容器入口」（点开既有挂载面板）。
+                 */}
+                {curHasEvidence ? (
                 <div
                   className="flex flex-col gap-1 rounded border border-accent/40 bg-accent/5 px-2 py-1"
                   data-item-id={cur.itemId}
@@ -4582,6 +4613,28 @@ export function SeriesDetail(props: {
                     </div>
                   ) : null}
                 </div>
+                ) : (
+                  <div
+                    className="flex flex-wrap items-center gap-2 rounded border border-border-subtle/60 bg-surface-2/40 px-2 py-1"
+                    data-testid="episode-source-evidence-empty"
+                  >
+                    {/* 零错误内容：只陈述事实状态，不写「未下载 · 无字节」这类判错文案。 */}
+                    <span
+                      className="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted"
+                      data-testid="episode-source-evidence-badge"
+                    >
+                      {t('media.episode.sourceNoEvidence')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachOpen(true)}
+                      className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      data-testid="episode-source-evidence-request"
+                    >
+                      {t('media.episode.attachSource')}
+                    </button>
+                  </div>
+                )}
                 {/*
                  * BUG-1187：主源卡片与副源组卡片之间**零插入**。
                  * 旧的 relation 文字行（「不同内容」/「同一内容 N 个来源」）与

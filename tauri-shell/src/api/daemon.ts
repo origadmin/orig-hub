@@ -364,6 +364,17 @@ export function getResolverConfig(): Promise<ResolverView> {
   return raw as { primary: NetworkInterface; secondaries: NetworkInterface[] }
 }
 
+/**
+ * `/api/config.tgCredentialSource`：只含来源与掩码（BUG-1095 契约锁定）。
+ * `updatedAt` 是后端下发的时间字符串（ISO/可读皆可），前端只用于展示。
+ */
+export interface TgCredentialView {
+  source: 'user' | 'build' | 'bundled' | 'none'
+  apiIdMasked?: string
+  apiHashMasked?: string
+  updatedAt?: string
+}
+
 /** daemon 配置（GET /api/config） */
 export interface DaemonConfig {
   /** daemon 实际监听端口（可能与起始端口不同：保留区顺延，BUG-178）。真源。 */
@@ -415,6 +426,14 @@ export interface DaemonConfig {
    * 换插件（TG→BB）时前端零改动，只换 id 常量或按 id 匹配到的实现。
    */
   plugins?: DaemonPlugin[]
+  /**
+   * BUG-1095：Telegram 凭证**来源与掩码**，后端只在 `/api/config` 顶层下发这一份，
+   * 只回来源 + 掩码，禁止完整 hash。前端不得自造第二个端点，也不得把预置冒充用户输入。
+   *
+   * TODO(backend-impl)：后端字段尚未挂载时保持缺省；UI 按 `source:'none'` 兼容降级，
+   * 待 `GET /api/config` 带上该字段即自动生效，前端无需改动。
+   */
+  tgCredentialSource?: TgCredentialView
   /**
    * 插件注册表读/解析失败的原因（BUG-856）。`null`/缺省 = 正常（含尚未创建注册表）。
    *

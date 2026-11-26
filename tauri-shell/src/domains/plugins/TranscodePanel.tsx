@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DialogShell } from '../../components/ui/dialog'
+import { SecondaryToolbar } from '../../components/ui/secondary-toolbar'
 import {
   Check,
   Film,
@@ -432,8 +433,8 @@ export function TranscodePanel(props: {
             `series-actions-row` 逐 px 一致。旧值 `pt-2 pb-1`（8/4）让 28px 按钮
             在行内偏上 2px，且行高 41px 与参考 37px 对不上 —— 用户「上下位置和
             参考不一样，px 级别错误」即此。 */}
-        <div
-          data-testid="transcode-actions-row"
+        <SecondaryToolbar
+          testId="transcode-actions-row"
           className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle/40 px-3 py-1"
         >
           <Button
@@ -499,7 +500,7 @@ export function TranscodePanel(props: {
               {t('transcode.settings')}
             </Button>
           </div>
-        </div>
+        </SecondaryToolbar>
 
         {/* ── ffmpeg 处置框（BUG-760，仅未就绪时存在）──────────────
             TG 同款处置逻辑：直出原因 + 动作按钮（打开设置 / 重新检测），阻断入队。

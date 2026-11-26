@@ -778,6 +778,16 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     | null
   >(null)
   /**
+   * BUG-1195：删剧集时是否「连源一起删除」（含本地字节）。**默认不勾** ——
+   * 未勾选保持原行为（只删条目），勾选才向 wire 发 `{deleteSource:true}`。
+   * 每次打开确认框都重置，避免上一次的选择残留到下一次。
+   */
+  const [deleteSourceChecked, setDeleteSourceChecked] = useState(false)
+  useEffect(() => {
+    // 每次新开确认框都回到默认不勾，杜绝上一次选择残留造成误删字节。
+    if (confirmDelete) setDeleteSourceChecked(false)
+  }, [confirmDelete])
+  /**
    * 受管下载根成品（BUG-299 M2-T00a）——与 `items`（已登记媒体）**并列的另一个
    * 数据源**，不是它的替代：文件域父行（cat-all）= 两者的并集（按绝对路径去重）。
    *
@@ -1646,10 +1656,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 只是同一路径的一种目标集来源（这里是 `[id]`）。剧集域端点当前是**单数**的，
    * 故循环调用；批量端点若日后落地，只改这一处。
    */
-  const doDeleteSeriesMany = async (ids: number[]) => {
+  const doDeleteSeriesMany = async (ids: number[], deleteSource = false) => {
     if (ids.length === 0) return
     try {
-      for (const id of ids) await deleteSeries(id)
+      for (const id of ids) await deleteSeries(id, { deleteSource })
       // 选中的源已被删除，留着就是幽灵项（计数会多算）。
       clearSeriesSelection()
       setView('series')
@@ -3076,15 +3086,38 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                     </div>
                   ))}
                 </div>
-                {/* 口径要点：删剧集 ≠ 删内容。这条**两态都渲染** —— 单条删除同样容易被
-                    误以为「把内容也删了」，而事实是条目与已下载文件都保留
-                    （AGENTS.md §5「删除联动（单向）」）。 */}
-                <p
-                  data-testid="series-confirm-keep-items"
-                  className="mt-1.5 text-[11.5px] leading-relaxed text-emerald-600 dark:text-emerald-400"
-                >
-                  {t('media.seriesConfirmKeepItemsHint')}
-                </p>
+                {/* BUG-1195：默认不勾 = 只删条目（原口径：条目与已下载文件都保留）；
+                    勾选才连源与本地字节一起删，并即时切换到不可逆警示。 */}
+                <label className="mt-2 flex items-start gap-2 rounded-md border border-border-subtle bg-surface-2/40 px-2 py-1.5 text-[11.5px] leading-relaxed">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={deleteSourceChecked}
+                    onChange={(e) => setDeleteSourceChecked(e.target.checked)}
+                    data-testid="series-confirm-delete-source"
+                  />
+                  <span className="min-w-0">
+                    <span className="block font-medium text-fg-strong">
+                      {t('media.seriesConfirmDeleteSourceLabel')}
+                    </span>
+                    <span className="block text-muted">{t('media.seriesConfirmDeleteSourceHint')}</span>
+                  </span>
+                </label>
+                {deleteSourceChecked ? (
+                  <p
+                    data-testid="series-confirm-delete-source-warn"
+                    className="mt-1.5 text-[11.5px] leading-relaxed text-red-600 dark:text-red-400"
+                  >
+                    {t('media.seriesConfirmDeleteSourceWarn')}
+                  </p>
+                ) : (
+                  <p
+                    data-testid="series-confirm-keep-items"
+                    className="mt-1.5 text-[11.5px] leading-relaxed text-emerald-600 dark:text-emerald-400"
+                  >
+                    {t('media.seriesConfirmKeepItemsHint')}
+                  </p>
+                )}
               </>
             ) : null}
             {/* 归属告知：删到最后一条会让剧集变空，这是用户看不见的隐性状态 */}
@@ -3116,7 +3149,11 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                   // 目标集只是「从哪来的」不同，执行链不该有两份。
                   if (k.kind === 'items') await doDeleteItems(k.ids ?? [...selected])
                   else if (k.kind === 'files') await doDeleteFiles(k.paths)
-                  else await doDeleteSeriesMany(k.ids ?? (k.id !== undefined ? [k.id] : []))
+                  else await doDeleteSeriesMany(
+                    k.ids ?? (k.id !== undefined ? [k.id] : []),
+                    // 复选框只属于剧集删除；其余分支不读取它，避免串味。
+                    k.kind === 'series' && deleteSourceChecked,
+                  )
                 }}
                 data-testid="media-confirm-yes"
               >

@@ -14,6 +14,7 @@ import { ShareSettings } from './ShareSettings'
 import {
   getConfig,
   getConfigDefaults,
+  invalidateConfig,
   getPluginCatalog,
   installPlugin,
   installPluginFromUrl,
@@ -55,7 +56,7 @@ import {
 } from '../api/tg'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
-import { restartDaemon } from '../api/tauri'
+import { restartDaemon, tgSaveConfig } from '../api/tauri'
 import { useStore } from '../store/useStore'
 import { useTranslation, t } from '../i18n'
 import { describeUiError } from '../lib/tgReason'
@@ -64,6 +65,13 @@ import { fmtSize } from '../lib/tgmedia'
 import { cn } from '../lib/utils'
 import { PlaybackCompatStatus } from './PlaybackCompatStatus'
 import { BUILTIN_EPISODE_PATTERNS } from '../domains/tg/ingestLanding'
+import { UnifiedPluginTable } from './plugins/PluginTable'
+import {
+  TgCredentialPanel,
+  normalizeCredentialSource,
+  type TgCredentialSource,
+} from './tg/TgCredentialPanel'
+import { TG_PLUGIN_ID } from '../api/daemon'
 import type { SettingsSection } from '../nav'
 
 /**
@@ -910,6 +918,26 @@ export function SettingsPanel({
    * 探测在 daemon 侧带 30s 缓存，前端零成本。
    */
   const [binaryPlugins, setBinaryPlugins] = useState<DaemonPlugin[]>([])
+  /**
+   * BUG-1091 A：插件管理的**唯一列表数据源** = `/api/config` 的 `plugins[]` 原样。
+   * 内置 service（含 TG）、binary、`.ohplug` 注册表插件全在同一张表里；下面的
+   * 特化卡只保留各自的操作（缓存/安装/目录），不再另立一套插件清单格式。
+   */
+  const [allPlugins, setAllPlugins] = useState<DaemonPlugin[]>([])
+  /**
+   * BUG-1095：Telegram 插件凭证区**常驻**设置页，两种构建形态共用。
+   * 来源只认 `/api/config.tgCredentialSource`（契约锁定，只回来源 + 掩码；
+   * 后端字段暂未就绪时按 none 兼容）；明文 hash 不落 state 之外，
+   * 只保留用户正在输入的草稿，保存后立即清空。
+   */
+  const [tgCredentialSource, setTgCredentialSource] = useState<TgCredentialSource>('none')
+  const [tgApiIdMask, setTgApiIdMask] = useState<string | null>(null)
+  const [tgApiHashMask, setTgApiHashMask] = useState<string | null>(null)
+  const [tgCredentialUpdatedAt, setTgCredentialUpdatedAt] = useState<number | null>(null)
+  const [tgCredentialId, setTgCredentialId] = useState('')
+  const [tgCredentialHash, setTgCredentialHash] = useState('')
+  const [tgCredentialSaving, setTgCredentialSaving] = useState(false)
+  const [tgCredentialNotice, setTgCredentialNotice] = useState<string | null>(null)
   // BUG-809：本地 `.ohplug` 注册表插件（registry===true），独立于 binary 型组件卡。
   const [registryPlugins, setRegistryPlugins] = useState<DaemonPlugin[]>([])
   /** 注册表读/解析失败原因（BUG-856）：与「已装插件为空」严格分开呈现。 */
@@ -952,6 +980,8 @@ export function SettingsPanel({
         setManualRoot(c.manual_download_root ?? '')
         setEffectiveRoot(c.effective_download_root ?? '')
         setLibRoot(c.library_root ?? '')
+        // BUG-1091：整份 plugins[] 原样进统一表（不筛掉内置 service）。
+        setAllPlugins(c.plugins ?? [])
         // binary 插件（ffmpeg/yt-dlp）：同一份 config 快照，零额外请求。
         setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary'))
         // BUG-809：本地注册表插件（.ohplug 安装落地，registry===true）单独成列表。
@@ -1073,6 +1103,7 @@ export function SettingsPanel({
   const refreshPlugins = useCallback(() => {
     getConfig()
       .then((c) => {
+        setAllPlugins(c.plugins ?? [])
         setBinaryPlugins((c.plugins ?? []).filter((p) => p.kind === 'binary'))
         setRegistryPlugins((c.plugins ?? []).filter((p) => p.registry === true))
         setRegistryError(c.registryError ?? null)
@@ -1085,6 +1116,58 @@ export function SettingsPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab])
+
+  /**
+   * BUG-1095：凭证来源单一真源 = `/api/config` 顶层 `tgCredentialSource`。契约锁定：
+   * 只回 `{source, apiIdMasked?, apiHashMasked?, updatedAt?}` 与掩码，禁止完整 hash；
+   * 前端不自造第二个端点，也不读 TG 子进程的 diag 冒充凭证真源。
+   *
+   * TODO(backend-impl)：后端字段暂未挂载时 `view` 为 undefined ⇒ 来源按 none 兼容降级，
+   * 不把编译期/随包预置说成「用户输入」；字段上线后这里零改动即可生效。
+   */
+  const refreshTgCredential = useCallback(() => {
+    getConfig()
+      .then((c) => {
+        const view = c.tgCredentialSource
+        setTgCredentialSource(normalizeCredentialSource(view?.source))
+        setTgApiIdMask(view?.apiIdMasked ?? null)
+        setTgApiHashMask(view?.apiHashMasked ?? null)
+        const at = view?.updatedAt ? Date.parse(view.updatedAt) : NaN
+        setTgCredentialUpdatedAt(Number.isFinite(at) ? at : null)
+      })
+      .catch(() => {
+        setTgCredentialSource('none')
+        setTgApiIdMask(null)
+        setTgApiHashMask(null)
+        setTgCredentialUpdatedAt(null)
+      })
+  }, [])
+  useEffect(() => {
+    refreshTgCredential()
+  }, [refreshTgCredential])
+
+  /** 保存走 Tauri 壳唯一写入口；第三参空串 = 不复活 tg/config.json 的 proxy（BUG-935）。 */
+  const saveTgCredential = async () => {
+    if (!isTauri()) {
+      setTgCredentialNotice(t('tg.credentialDesktopOnly'))
+      return
+    }
+    setTgCredentialSaving(true)
+    setTgCredentialNotice(null)
+    try {
+      await tgSaveConfig(tgCredentialId.trim(), tgCredentialHash.trim(), '')
+      setTgCredentialHash('')
+      setTgCredentialNotice(t('tg.credentialSaved'))
+      // 写壳配置会重启 daemon ⇒ 必须让 /api/config 缓存失效，否则来源仍是旧值。
+      invalidateConfig()
+      refreshTgCredential()
+      void refreshTgState()
+    } catch (e) {
+      setTgCredentialNotice(e instanceof Error ? e.message : String(e))
+    } finally {
+      setTgCredentialSaving(false)
+    }
+  }
 
   // BUG-809：本地 .ohplug 导入（Tauri 原生对话框选包 → installPlugin → 刷新注册表）。
   const importLocalPlugin = async () => {
@@ -1142,6 +1225,16 @@ export function SettingsPanel({
     } finally {
       setPluginToggleBusy(null)
     }
+  }
+  /** BUG-1091：统一表的启停走与特化卡相同的唯一路径；TG 额外刷新服务状态。 */
+  const toggleFromTable = async (p: DaemonPlugin) => {
+    if (p.id === TG_PLUGIN_ID) {
+      const ok = await setTgEnabled(!p.enabled)
+      if (ok) void refreshTgState()
+    } else {
+      await togglePluginEnabled(p)
+    }
+    refreshPlugins()
   }
   // 参与列表（始终含主网卡）：name → { isPrimary, pct }
   const primaryName = sel.primary ?? autoPrimary
@@ -2075,6 +2168,21 @@ export function SettingsPanel({
                 <SectionDesc>{t('plugins.sub')}</SectionDesc>
               </div>
 
+              {/*
+                BUG-1091 裁定 A：全部插件（内置 service / binary / 注册表）共用一张表。
+                数据源就是上方那次 `/api/config` 的 plugins[]，没有第二套格式、没有逐插件
+                分支；下面的特化卡只承载本域操作（缓存、安装、代理），不再是第二份清单。
+              */}
+              <SectionCard gap="none" data-testid="plugins-unified-section">
+                <UnifiedPluginTable
+                  plugins={allPlugins}
+                  busyId={pluginToggleBusy}
+                  onToggle={(p) => void toggleFromTable(p)}
+                  onUninstall={(id) => void uninstallLocalPlugin(id)}
+                  onOpen={onOpenPlugin}
+                />
+              </SectionCard>
+
               {/* TG 服务插件卡：启停 + 状态 + 失败原因（M0-T07 起，原「Telegram 插件」区块整体迁入）。
                   开了却没在跑 = 拉起失败（danger），**不是**「启动中」——旧文案在永久失败
                   （如端口落在系统保留区）时会一直显示「启动中」，把 daemon 的失职伪装成
@@ -2110,6 +2218,31 @@ export function SettingsPanel({
                           }}
                         />
                       </div>
+                    </div>
+
+                    {/*
+                      BUG-1095：凭证区**常驻**，不挂在 needs_config 分支上 —— 内部版
+                      已有预置时同样允许用户输入覆盖；来源/掩码由后端如实给出。
+                      与 TgPanel 首启卡共用同一个 TgCredentialPanel，零第二套表单。
+                    */}
+                    <div
+                      className="mt-3 border-t border-border-subtle/60 pt-3"
+                      data-testid="tg-plugin-credentials"
+                    >
+                      <TgCredentialPanel
+                        compact
+                        source={tgCredentialSource}
+                        apiId={tgCredentialId}
+                        apiHash={tgCredentialHash}
+                        apiIdMask={tgApiIdMask}
+                        apiHashMask={tgApiHashMask}
+                        updatedAt={tgCredentialUpdatedAt}
+                        saving={tgCredentialSaving}
+                        notice={tgCredentialNotice}
+                        onApiIdChange={setTgCredentialId}
+                        onApiHashChange={setTgCredentialHash}
+                        onSave={() => void saveTgCredential()}
+                      />
                     </div>
 
                     {/* BUG-749：状态（运行/失败原因/链路/自愈历史）只读在「关于」，

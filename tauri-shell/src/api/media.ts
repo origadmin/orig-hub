@@ -1641,8 +1641,21 @@ export async function patchSeries(
   return res
 }
 
-export async function deleteSeries(id: number): Promise<{ ok: boolean }> {
-  const res = await request<{ ok: boolean }>(`/api/media/series/${id}`, { method: 'DELETE' })
+/**
+ * BUG-1195：删除剧集。默认只删条目（现状不变）；`deleteSource:true` 时连源与本地字节一起删。
+ *
+ * wire 形态：`DELETE /api/media/series/:id` body `{deleteSource:true}`（未勾选时**不发 body**，
+ * 与旧后端保持完全兼容）。`request()` 由 body 派生 Content-Type，DELETE 带 body 合法。
+ */
+export async function deleteSeries(
+  id: number,
+  opts?: { deleteSource?: boolean },
+): Promise<{ ok: boolean }> {
+  const deleteSource = opts?.deleteSource === true
+  const res = await request<{ ok: boolean }>(`/api/media/series/${id}`, {
+    method: 'DELETE',
+    ...(deleteSource ? { body: JSON.stringify({ deleteSource: true }) } : {}),
+  })
   invalidateCache()
   return res
 }
