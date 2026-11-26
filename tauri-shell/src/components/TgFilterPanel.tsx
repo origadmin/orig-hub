@@ -56,7 +56,6 @@ import { buildLandingRows, parseEpisodeRange } from '../domains/tg/ingestLanding
 import type { EpisodeParseRules } from '../domains/tg/ingestLanding'
 import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
-import { Input } from './ui/input'
 
 /**
  * BUG-965：传给批量入库弹窗的「组描述」。一个 HitUnit 一行，含组内视频的当前序，
@@ -310,44 +309,6 @@ interface HitUnit {
   members: TgMonitorFilterHit[]
 }
 
-/**
- * BUG-1194：一个单元覆盖的集号集合（复用 BUG-1192 的同一份解析真源）。
- * 区间 `13-14` 同时命中 13 与 14；只取标题/文件名，不自己发明第二套正则。
- * 上限 100 防异常规则把循环拖死（不猜用户意图）。
- */
-export function unitEpisodeNumbers(u: HitUnit, rules: EpisodeParseRules): number[] {
-  const out = new Set<number>()
-  for (const m of u.members) {
-    const r = parseEpisodeRange(m.caption || m.fileName || '', rules)
-    if (r.hint == null) continue
-    const start = r.hint
-    const end = r.hintEnd ?? start
-    const [lo, hi] = start <= end ? [start, end] : [end, start]
-    for (let n = lo; n <= hi && n - lo < 100; n++) out.add(n)
-  }
-  return [...out]
-}
-
-/**
- * BUG-1194 裁定 B：精确筛选 = 关键字 + 集号（季号因真栈 0/166 命中暂缓）。
- * 关键字匹配 caption / 文件名 / 频道名；集号命中区间内任一值即保留。
- */
-export function filterUnitsByPrecise(
-  units: HitUnit[],
-  keyword: string,
-  episode: number | null,
-  rules: EpisodeParseRules,
-): HitUnit[] {
-  const kw = keyword.trim().toLowerCase()
-  return units.filter((u) => {
-    if (kw && !u.members.some((m) =>
-      [m.caption, m.fileName, m.channelTitle].some((v) => (v ?? '').toLowerCase().includes(kw)),
-    )) return false
-    if (episode != null && !unitEpisodeNumbers(u, rules).includes(episode)) return false
-    return true
-  })
-}
-
 /** 把平铺命中收敛成单元（保序：后端保证同单元相邻，首次出现序即单元序）。 */
 function groupHits(hits: TgMonitorFilterHit[]): HitUnit[] {
   const out: HitUnit[] = []
@@ -422,13 +383,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     }),
     [customEpisodePatterns, useBuiltinEpisodePatterns, enabledEpisodePatterns],
   )
-  /**
-   * BUG-1194 裁定 B：精确筛选条常驻命中工作台。
-   * 季号**刻意不渲染控件** —— 真栈 166 单元里 `S01E13` 一类文本 0 命中，
-   * 造一个永远空结果的筛选器比不提供更有害；UI 用一行文字明示暂缓。
-   */
-  const [preciseKeyword, setPreciseKeyword] = useState('')
-  const [preciseEpisode, setPreciseEpisode] = useState('')
   const [hits, setHits] = useState<TgMonitorFilterHit[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -467,14 +421,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const ingestRefsSeqRef = useRef(0)
 
   const units = useMemo(() => groupHits(hits), [hits])
-  const preciseEpisodeNo = /^\d+$/.test(preciseEpisode.trim())
-    ? Number(preciseEpisode.trim())
-    : null
-  const visibleUnits = useMemo(
-    () => filterUnitsByPrecise(units, preciseKeyword, preciseEpisodeNo, episodeRules),
-    [units, preciseKeyword, preciseEpisodeNo, episodeRules],
-  )
-  const preciseActive = Boolean(preciseKeyword.trim()) || preciseEpisodeNo != null
 
   /** 一次请求查出当前页全部单元的登记态；晚到响应用序号丢弃，避免竞态覆盖。 */
   useEffect(() => {
@@ -727,22 +673,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     setSelected(new Set(selectableUnits.map((u) => u.key)))
   }, [loading, units, selectableUnits])
 
-  /**
-   * BUG-1194 D3=A：精确筛选后「全选」只作用于**可见且可勾选**的单元，
-   * 否则用户先筛出第 6 集再点全选，仍会静默选中隐藏的 155 个来源 —— 筛选形同虚设。
-   */
-  const visibleKeySet = useMemo(() => new Set(visibleUnits.map((u) => u.key)), [visibleUnits])
-  const visibleSelectable = useMemo(
-    () => selectableUnits.filter((u) => visibleKeySet.has(u.key)),
-    [selectableUnits, visibleKeySet],
-  )
-  /** 筛选外仍被勾选的单元（保留，不静默清空；显式计数 + 清除入口）。 */
-  const hiddenSelectedKeys = useMemo(
-    () => [...selected].filter((k) => !visibleKeySet.has(k)),
-    [selected, visibleKeySet],
-  )
-  const allChecked = visibleSelectable.length > 0 && visibleSelectable.every((u) => selected.has(u.key))
-  const someChecked = visibleSelectable.some((u) => selected.has(u.key))
+  const allChecked = selectableUnits.length > 0 && selectableUnits.every((u) => selected.has(u.key))
+  const someChecked = selectableUnits.some((u) => selected.has(u.key))
   const selectAllRef = useRef<HTMLInputElement>(null)
   // 半选只能走 DOM 属性：`<input checked>` 表达不了 indeterminate，
   // 半选与「没选」长得一模一样，用户会以为自己没勾上（BUG-327）。
@@ -761,16 +693,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [])
 
   const toggleAll = useCallback(() => {
-    for (const u of visibleSelectable) touchedRef.current.add(u.key)
-    setSelected((prev) => {
-      const next = new Set(prev)
-      for (const u of visibleSelectable) {
-        if (allChecked) next.delete(u.key)
-        else next.add(u.key)
-      }
-      return next
-    })
-  }, [allChecked, visibleSelectable])
+    for (const u of selectableUnits) touchedRef.current.add(u.key)
+    setSelected(allChecked ? new Set() : new Set(selectableUnits.map((u) => u.key)))
+  }, [allChecked, selectableUnits])
 
   /**
    * 提交入库：按**单元**一组一次请求（BUG-341；组 = 相册，即用户口径的「组数据」）。
@@ -1056,13 +981,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg-strong">
           {t('tg.filterTitle', { label: filter.label })}
         </h3>
-        <span
-          className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
-          data-testid="tg-filter-precise-hits-count"
-        >
-          {preciseActive
-            ? t('tg.filterPreciseHits', { n: visibleUnits.length, total: units.length })
-            : t('tg.filterHits', { n: units.length })}
+        <span className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid">
+          {t('tg.filterHits', { n: units.length })}
         </span>
       </header>
 
@@ -1072,44 +992,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         {filter.label === filter.keyword
           ? t('tg.filterMatchOn')
           : `“${filter.keyword}” · ${t('tg.filterMatchOn')}`}
-      </div>
-
-      {/* BUG-1194 / 裁定 B：关键字 + 集号过滤；季号 0/166 命中暂缓，不渲染控件。 */}
-      <div className="shrink-0 border-b border-border-subtle/60 px-3 py-1.5" data-testid="tg-filter-precise">
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            value={preciseKeyword}
-            onChange={(e) => setPreciseKeyword(e.target.value)}
-            placeholder={t('tg.filterPreciseKeywordHint')}
-            className="h-8 min-w-0 flex-1 text-[12px]"
-            data-testid="tg-filter-precise-keyword"
-          />
-          <label className="flex shrink-0 items-center gap-1 text-[12px] text-muted" htmlFor="tg-filter-precise-episode">
-            {t('tg.filterPreciseEpisode')}
-          </label>
-          <Input
-            id="tg-filter-precise-episode"
-            value={preciseEpisode}
-            onChange={(e) => setPreciseEpisode(e.target.value)}
-            placeholder="6"
-            inputMode="numeric"
-            className="h-8 w-16 text-[12px]"
-            data-testid="tg-filter-precise-episode"
-          />
-          {preciseActive ? (
-            <button
-              type="button"
-              className="shrink-0 rounded border border-border-subtle/70 px-2 py-1 text-[11px] text-muted hover:bg-surface-2"
-              onClick={() => { setPreciseKeyword(''); setPreciseEpisode('') }}
-              data-testid="tg-filter-precise-clear"
-            >
-              {t('tg.filterPreciseClear')}
-            </button>
-          ) : null}
-        </div>
-        <p className="mt-1 text-[10.5px] leading-relaxed text-muted" data-testid="tg-filter-precise-season-deferred">
-          {t('tg.filterPreciseSeasonDeferred')}
-        </p>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="tg-filter-hits">
@@ -1124,11 +1006,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             {describeUiError(error, t)}
           </p>
         ) : units.length === 0 ? (
-          <p className="px-2 py-6 text-center text-[13px] text-muted" data-testid="tg-filter-precise-empty">
-            {preciseActive ? t('tg.filterPreciseNoHits') : t('tg.filterNoHits')}
-          </p>
+          <p className="px-2 py-6 text-center text-[13px] text-muted">{t('tg.filterNoHits')}</p>
         ) : (
-          visibleUnits.map((u) => {
+          units.map((u) => {
             const k = u.key
             const checked = selected.has(k)
             const open = expanded.has(k)
@@ -1443,20 +1323,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           >
             {t('tg.filterSelected', { n: selected.size })}
           </span>
-          {/* BUG-1194 D3=A：筛选外的已选单元不静默提交，显式计数 + 清除入口。 */}
-          {hiddenSelectedKeys.length > 0 ? (
-            <span className="flex shrink-0 items-center gap-1 text-[11px] text-amber-500" data-testid="tg-filter-hidden-selected">
-              {t('tg.filterHiddenSelected', { n: hiddenSelectedKeys.length })}
-              <button
-                type="button"
-                className="rounded border border-border-subtle/70 px-1.5 py-0.5 hover:bg-surface-2"
-                onClick={() => setSelected((prev) => new Set([...prev].filter((k) => !hiddenSelectedKeys.includes(k))))}
-                data-testid="tg-filter-hidden-selected-clear"
-              >
-                {t('tg.filterHiddenSelectedClear')}
-              </button>
-            </span>
-          ) : null}
           {/* 未选中仍渲染、只禁用（BUG-327）：按钮消失比灰着更难找。 */}
           <Button
             className="h-9 shrink-0 px-4 text-[13px] font-semibold"
