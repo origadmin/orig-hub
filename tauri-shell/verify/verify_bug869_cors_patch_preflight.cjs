@@ -22,6 +22,7 @@
  */
 
 const cdp = require('./lib/cdp.cjs')
+const { requireOrSkip } = require('./lib/preflight.cjs')
 
 const DAEMON = 'http://127.0.0.1:19786'
 const APP = 'http://127.0.0.1:5180/'
@@ -55,6 +56,10 @@ async function preflight(path, method) {
 }
 
 async function main() {
+  // BUG-1182：环境未就绪时只 SKIP，不进入业务断言（详见 verification-preconditions.md）。
+  const pf = await requireOrSkip([APP, DAEMON], { env: 'dev-stack' })
+  if (!pf.reachable) return
+
   console.log('[A] 预检响应头（裸 HTTP）')
   for (const [path, label] of [
     [`/api/media/episodes/${GHOST_EPISODE}`, 'episodes'],

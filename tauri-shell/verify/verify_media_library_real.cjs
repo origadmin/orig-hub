@@ -20,6 +20,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const cdp = require('./lib/cdp.cjs')
+const { requireOrSkip } = require('./lib/preflight.cjs')
 
 const APP_URL = process.env.APP_URL || 'http://127.0.0.1:5180/'
 const DAEMON_PORT = Number(process.env.DAEMON_PORT || 19786)
@@ -42,6 +43,10 @@ async function daemonStats(port) {
 }
 
 async function main() {
+  // BUG-1182：先探 env 给出的真实端点；不可达则 SKIP，不把空壳当产品缺陷。
+  const pf = await requireOrSkip([APP_URL, `http://127.0.0.1:${DAEMON_PORT}/api/config`], { env: 'dev-stack' })
+  if (!pf.reachable) return
+
   fs.mkdirSync(OUT_DIR, { recursive: true })
   const browser = await cdp.launch()
   const out = { appUrl: APP_URL, daemonPort: DAEMON_PORT }
