@@ -34,6 +34,8 @@ import type { ActivityDelta, ActivitySnapshot, ActivitySourceHealth, ActivityTas
 import { logTgReason } from '../lib/tgReason'
 // BUG-312：清空历史的来源判据（单一真源在域内，见 domains/download/clearSources.ts）。
 import { splitClearHistoryRows } from '../domains/download/clearSources'
+// BUG-1192：新用户默认勾选全部内置格式；老值仍由 useBuiltinEpisodePatterns 兼容。
+import { BUILTIN_EPISODE_PATTERNS } from '../domains/tg/ingestLanding'
 import { t } from '../i18n'
 import type { AddDownloadRequest, ViewerItem } from '../types'
 import { DEFAULT_TOAST_TTL_MS, type AppNotification, type NotificationInput } from './notifications'
@@ -200,6 +202,7 @@ function loadSettings(): AppSettings {
     classifyRules: {},
     episodePatterns: [],
     useBuiltinEpisodePatterns: true,
+    enabledEpisodePatterns: BUILTIN_EPISODE_PATTERNS.map((p) => p.id),
   }
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)

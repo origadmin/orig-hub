@@ -99,22 +99,26 @@ export interface PhotoTargets {
 }
 
 /**
- * BUG-1192：内置集号识别规则（设置页只读展示）。
+ * BUG-1192：内置集号识别规则（设置页勾选展示，小白不用写正则）。
  * 每条规则的捕获组 1 = 起始集，捕获组 2（可选）= 结束集；顺序即优先级。
+ * `id` 稳定，存进设置项做勾选态；增删规则只影响新用户默认值，不改既有勾选。
+ * 负向前后顾确保各条覆盖面互斥：取消「第6集」不会被「6集」偷偷兜回，
+ * 取消「EP6」也不会被 `S01E06` 里的 `E06` 兜回。
  */
 export const BUILTIN_EPISODE_PATTERNS = [
-  { label: 'S01E13-14 / S01E13–E14', source: '[Ss]\\d{1,3}[Ee](\\d{1,4})[-–—~至到][Ee]?(\\d{1,4})' },
-  { label: '第13-14集 / EP13-14 / 13–14集', source: '(\\d{1,4})[-–—~至到](\\d{1,4})[集话期回]?' },
-  { label: '第13集 / 第13话', source: '第(\\d{1,4})[集话期回]' },
-  { label: 'S01E13', source: '[Ss]\\d{1,3}[Ee](\\d{1,4})' },
-  { label: 'EP13 / Ep13 / E13', source: '(?:EP|Ep|ep|E|e)(\\d{1,4})(?!\\d)' },
-  { label: '13集 / 13话', source: '(\\d{1,4})[集话]' },
+  { id: 's-range', label: 'S01E06-08 / S01E06–E08', source: '[Ss]\\d{1,3}[Ee](\\d{1,4})[-–—~至到][Ee]?(\\d{1,4})' },
+  { id: 'range', label: '第6-8集 / EP6-8 / 6–8集', source: '(?<![Ee])(\\d{1,4})[-–—~至到](\\d{1,4})[集话期回]?' },
+  { id: 'cn-single', label: '第6集 / 第6话', source: '第(\\d{1,4})[集话期回]' },
+  { id: 's-single', label: 'S01E06', source: '[Ss]\\d{1,3}[Ee](\\d{1,4})' },
+  { id: 'ep-single', label: 'EP6 / Ep6 / E6', source: '(?<![A-Za-z0-9])(?:EP|Ep|ep|E|e)(\\d{1,4})(?!\\d)' },
+  { id: 'cn-number', label: '6集 / 6话', source: '(?<![第0-9–—~至到-])(\\d{1,4})[集话]' },
 ] as const
 
-/** 调用方从 `AppSettings` 传入的规则；自定义优先，内置可一键关闭。 */
+/** 调用方从 `AppSettings` 传入的规则；自定义优先，内置按 id 勾选。 */
 export interface EpisodeParseRules {
   patterns?: readonly string[]
   useBuiltin?: boolean
+  enabledBuiltin?: readonly string[]
 }
 
 /** 从标题解析集号 + 区间终点。兼容 `S..E..`、裸区间与单号；自定义规则优先。 */
@@ -124,10 +128,13 @@ export function parseEpisodeRange(
 ): { hint: number | null; hintEnd: number | null } {
   if (!text) return { hint: null, hintEnd: null }
   const s = text.replace(/\s+/g, '')
-  const sources = [
-    ...(rules.patterns ?? []),
-    ...(rules.useBuiltin === false ? [] : BUILTIN_EPISODE_PATTERNS.map((p) => p.source)),
-  ]
+  const enabled = rules.enabledBuiltin
+  const builtin = rules.useBuiltin === false
+    ? []
+    : BUILTIN_EPISODE_PATTERNS
+        .filter((p) => enabled === undefined || enabled.includes(p.id))
+        .map((p) => p.source)
+  const sources = [...(rules.patterns ?? []), ...builtin]
   for (const source of sources) {
     let re: RegExp
     try {

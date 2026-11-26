@@ -1,22 +1,21 @@
 'use strict'
 /**
- * verify_bug1192_episode_patterns.cjs — 缓存入库「按标题集号」识别规则可配置（BUG-1192）。
+ * verify_bug1192_episode_patterns.cjs — 缓存入库「按标题集号」识别规则配置（BUG-1192）。
  *
  * 用户原话（2026-11-26）：
- *   「TG插件入库的 缓存入库 按标题集号 的解析有点问题 第6集 EP6这种无法识别.
- *      这个识别规则能不在配置中展示编辑,修改? 这样不用每次动代码了.」
+ *   「第6集 EP6这种无法识别…识别规则能不能在配置中展示编辑、修改？」
+ *   「配置有点太复杂了…只有一条的框…规则可能多个…小白化，怎么简单怎么来。」
  *
  * 判据（每项都必须过）：
- *   A. 设置 → 插件管理有「缓存入库集号识别」卡：内置规则只读清单 + 启用开关 + 自定义正则框。
- *   B. 自定义规则优先：写入 `EPISODE#(\d+)(?:#(\d+))?` 后，同一 `parseEpisodeRange` 真源
- *      对 `EPISODE#7#9` 给出 7 / 9；内置规则 `第6集 EP6` 仍给 6。
- *   C. 关闭内置后：`第6集 EP6` 必须解析不出，自定义格式照旧生效。
- *   D. 非法正则不落盘：错误就地显示，localStorage 中规则不变。
- *   E. 刷新页面后规则与开关仍在（持久化），解析结果不变。
- *   F. 反向证伪：把规则换成旧实现（无自定义、内置开）后，同一 `EPISODE#7#9` 必须读不出 ——
- *      证明 A–E 不是空转，旧代码跑本脚本会判红。
+ *   A. 设置卡 = 内置格式勾选列表（默认全选）+ 自定义格式可增删多条；主文案不含「捕获组」等技术话术。
+ *   B. 默认即识别「第6集」「EP6」（用户原始 complain），两条内置规则各自可独立关闭。
+ *   C. 取消勾选「第6集」后只关这一条，EP6 仍识别；勾选态持久化。
+ *   D. 自定义格式可添加多条、按行落盘、按行解析，且优先于内置。
+ *   E. 删除一行只删那一行；非法格式就地报错且不覆盖已保存设置。
+ *   F. 刷新后勾选与自定义行都保持，解析结果不变。
+ *   G. 反向证伪：装回旧实现（忽略 enabledBuiltin / 忽略自定义）时，同一组断言必须判红。
  *
- * 前置：dev 5180。脚本会备份并恢复 localStorage 的 `orig-hub:settings`，不改用户真设置。
+ * 前置：dev 5180。脚本备份并恢复 localStorage 的 `orig-hub:settings`，不改用户真设置。
  * 用法：node tauri-shell/verify/verify_bug1192_episode_patterns.cjs
  * 产物：verify_shots/bug1192-episode-patterns/
  */
@@ -27,7 +26,8 @@ const cdp = require(path.join(__dirname, 'lib', 'cdp.cjs'))
 const APP = process.env.VERIFY_APP_URL || 'http://127.0.0.1:5180/'
 const OUT = path.resolve(__dirname, '..', '..', 'verify_shots', 'bug1192-episode-patterns')
 const SETTINGS_KEY = 'orig-hub:settings'
-const CUSTOM = String.raw`EPISODE#(\d+)(?:#(\d+))?`
+const CUSTOM_1 = String.raw`EPISODE#(\d+)(?:#(\d+))?`
+const CUSTOM_2 = String.raw`文件号#(\d+)`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 let checks = 0
@@ -82,6 +82,22 @@ const writeStored = (page, key, value) =>
     key, value,
   )
 
+/** 真 SettingsPanel 的输入框（React 受控 input）：走原生 setter，避免只改 DOM 不进 state。 */
+async function setInput(page, selector, value) {
+  const ok = await page.evaluate((sel, v) => {
+    const el = document.querySelector(sel)
+    if (!el) return false
+    const proto = el.tagName === 'TEXTAREA'
+      ? window.HTMLTextAreaElement.prototype
+      : window.HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  }, selector, value)
+  if (!ok) throw new Error(`setInput: 找不到 ${selector}`)
+  await sleep(150)
+}
+
 /** 页面内真读解析函数（Vite 同源模块，不复制一份实现）。 */
 const parseInPage = (page, text, rules) =>
   page.evaluate(
@@ -93,7 +109,18 @@ const parseInPage = (page, text, rules) =>
     rules,
   )
 
-const rulesOf = (s) => ({ patterns: s?.episodePatterns ?? [], useBuiltin: s?.useBuiltinEpisodePatterns ?? true })
+const rulesOf = (s) => ({
+  patterns: s?.episodePatterns ?? [],
+  useBuiltin: s?.useBuiltinEpisodePatterns ?? true,
+  enabledBuiltin: s?.enabledEpisodePatterns,
+})
+
+async function waitSaved(page) {
+  await page.waitForFunction(
+    () => !!document.querySelector('[data-testid="settings-episode-patterns-saved"]'),
+    { timeout: 10000 },
+  )
+}
 
 async function openSettingsPlugins(page) {
   await realClick(page, '[data-testid="nav-settings"]')
@@ -108,23 +135,12 @@ async function openSettingsPlugins(page) {
   )
 }
 
-async function setTextarea(page, value) {
-  await page.evaluate(
-    (v) => {
-      const el = document.querySelector('[data-testid="settings-episode-patterns-custom"]')
-      if (!el) return false
-      const setter = Object.getOwnPropertyDescriptor(
-        window.HTMLTextAreaElement.prototype,
-        'value',
-      ).set
-      setter.call(el, v)
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-      return true
-    },
-    value,
+const checkedBuiltins = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid^="settings-episode-patterns-builtin-"]')]
+      .filter((el) => el.checked)
+      .map((el) => el.getAttribute('data-testid')),
   )
-  await sleep(150)
-}
 
 async function main() {
   fs.mkdirSync(OUT, { recursive: true })
@@ -136,82 +152,128 @@ async function main() {
     pageRef = page
     await page.goto(APP, { waitForRoot: true, settleMs: 1000 })
     original = await readStored(page, SETTINGS_KEY)
+    const { ids } = await page.evaluate(async () => {
+      const mod = await import('/src/domains/tg/ingestLanding.ts')
+      return { ids: mod.BUILTIN_EPISODE_PATTERNS.map((p) => p.id) }
+    })
 
-    console.log('\n[A] 设置页规则卡（先归零到旧实现基线）')
-    const baseline = { ...(original || {}), episodePatterns: [], useBuiltinEpisodePatterns: true }
+    console.log('\n[A] 小白式配置卡')
+    const baseline = {
+      ...(original || {}),
+      episodePatterns: [],
+      useBuiltinEpisodePatterns: true,
+      enabledEpisodePatterns: ids,
+    }
     await writeStored(page, SETTINGS_KEY, baseline)
     await page.goto(APP, { waitForRoot: true, settleMs: 1000 })
     await openSettingsPlugins(page)
-    const builtins = await page.evaluate(() =>
-      document.querySelectorAll('[data-testid="settings-episode-patterns-builtin"] li').length,
+    const cardText = await page.evaluate(() =>
+      document.querySelector('[data-testid="settings-episode-patterns"]')?.innerText ?? '',
     )
-    check('内置规则只读清单 ≥6 条', builtins >= 6, `count=${builtins}`)
-    const toggleChecked = await page.evaluate(() =>
-      document.querySelector('[data-testid="settings-episode-patterns-builtin-toggle"]')?.getAttribute('aria-checked'),
+    check('主文案小白化（无「捕获组 / 每行一条正则」）', !/捕获组|每行一条正则/.test(cardText), cardText.slice(0, 180))
+    check('常用格式分区存在', cardText.includes('常用标题格式'))
+    const checkboxes = await page.evaluate(() =>
+      document.querySelectorAll('[data-testid^="settings-episode-patterns-builtin-"]').length,
     )
-    check('内置规则开关默认开启', toggleChecked === 'true', `aria-checked=${toggleChecked}`)
-    const baseParsed = await parseInPage(page, '第6集 EP6', rulesOf(baseline))
-    check('基线：内置规则能解析「第6集 EP6」', baseParsed.hint === 6, JSON.stringify(baseParsed))
-    const baseCustom = await parseInPage(page, 'EPISODE#7#9', rulesOf(baseline))
-    check('基线：自定义格式尚不能解析（样本未被内置误命中）', baseCustom.hint === null, JSON.stringify(baseCustom))
+    check('内置格式逐条可勾选（≥6）', checkboxes >= 6, `count=${checkboxes}`)
+    check('默认全部勾选', (await checkedBuiltins(page)).length === checkboxes, JSON.stringify(await checkedBuiltins(page)))
+    check('自定义区显示空态（不再只有一个框）',
+      await page.evaluate(() => !!document.querySelector('[data-testid="settings-episode-patterns-custom-empty"]')),
+    )
+    check('提供「添加一条」按钮',
+      await page.evaluate(() => !!document.querySelector('[data-testid="settings-episode-patterns-custom-add"]')),
+    )
+    check('示例直接覆盖用户报的第6集/EP6',
+      cardText.includes('第6集') && cardText.includes('EP6'),
+    )
+    const base1 = await parseInPage(page, '第6集', rulesOf(baseline))
+    const base2 = await parseInPage(page, 'EP6', rulesOf(baseline))
+    check('默认识别「第6集」', base1.hint === 6, JSON.stringify(base1))
+    check('默认识别「EP6」', base2.hint === 6, JSON.stringify(base2))
 
-    console.log('\n[B] 自定义规则优先')
-    await setTextarea(page, CUSTOM)
+    console.log('\n[B] 取消勾选一条内置格式')
+    await realClick(page, '[data-testid="settings-episode-patterns-builtin-cn-single"]')
     await realClick(page, '[data-testid="settings-episode-patterns-apply"]')
-    await page.waitForFunction(
-      () => !!document.querySelector('[data-testid="settings-episode-patterns-saved"]'),
-      { timeout: 10000 },
-    )
+    await waitSaved(page)
     const s1 = await readStored(page, SETTINGS_KEY)
-    check('自定义正则已落盘', s1?.episodePatterns?.[0] === CUSTOM, JSON.stringify(s1?.episodePatterns))
-    const customParsed = await parseInPage(page, 'EPISODE#7#9', rulesOf(s1))
-    check('自定义规则解析起始集 = 7', customParsed.hint === 7, JSON.stringify(customParsed))
-    check('自定义规则解析结束集 = 9', customParsed.hintEnd === 9, JSON.stringify(customParsed))
-    const stillBuiltin = await parseInPage(page, '第6集 EP6', rulesOf(s1))
-    check('内置规则仍开启时照常解析', stillBuiltin.hint === 6, JSON.stringify(stillBuiltin))
+    check('取消项未落盘', !(s1?.enabledEpisodePatterns ?? []).includes('cn-single'), JSON.stringify(s1?.enabledEpisodePatterns))
+    check('勾选态仍保留其他项', (s1?.enabledEpisodePatterns ?? []).includes('ep-single'), JSON.stringify(s1?.enabledEpisodePatterns))
+    const offCn = await parseInPage(page, '第6集', rulesOf(s1))
+    check('取消后「第6集」不再识别', offCn.hint === null, JSON.stringify(offCn))
+    const stillEp = await parseInPage(page, 'EP6', rulesOf(s1))
+    check('未取消的「EP6」照常识别', stillEp.hint === 6, JSON.stringify(stillEp))
 
-    console.log('\n[C] 关闭内置规则')
-    await realClick(page, '[data-testid="settings-episode-patterns-builtin-toggle"]')
+    console.log('\n[C] 自定义格式多条 + 优先于内置')
+    await realClick(page, '[data-testid="settings-episode-patterns-custom-add"]')
+    await realClick(page, '[data-testid="settings-episode-patterns-custom-add"]')
+    check('自定义区生成两行',
+      (await page.evaluate(() => document.querySelectorAll('[data-testid^="settings-episode-patterns-custom-row-"]').length)) === 2,
+    )
+    await setInput(page, '[data-testid="settings-episode-patterns-custom-0"]', CUSTOM_1)
+    await setInput(page, '[data-testid="settings-episode-patterns-custom-1"]', CUSTOM_2)
     await realClick(page, '[data-testid="settings-episode-patterns-apply"]')
+    await waitSaved(page)
     const s2 = await readStored(page, SETTINGS_KEY)
-    check('内置开关已落盘为关闭', s2?.useBuiltinEpisodePatterns === false, String(s2?.useBuiltinEpisodePatterns))
-    const offBuiltin = await parseInPage(page, '第6集 EP6', rulesOf(s2))
-    check('关闭内置后内置格式不再解析', offBuiltin.hint === null, JSON.stringify(offBuiltin))
-    const offCustom = await parseInPage(page, 'EPISODE#7#9', rulesOf(s2))
-    check('关闭内置后自定义格式仍解析', offCustom.hint === 7 && offCustom.hintEnd === 9, JSON.stringify(offCustom))
+    check('两条自定义格式都落盘且保序',
+      JSON.stringify(s2?.episodePatterns) === JSON.stringify([CUSTOM_1, CUSTOM_2]),
+      JSON.stringify(s2?.episodePatterns))
+    const custom1 = await parseInPage(page, 'EPISODE#7#9', rulesOf(s2))
+    check('自定义格式 1 起始集 = 7', custom1.hint === 7, JSON.stringify(custom1))
+    check('自定义格式 1 结束集 = 9', custom1.hintEnd === 9, JSON.stringify(custom1))
+    const custom2 = await parseInPage(page, '文件号#12', rulesOf(s2))
+    check('自定义格式 2 起始集 = 12', custom2.hint === 12, JSON.stringify(custom2))
 
-    console.log('\n[D] 非法正则不落盘')
-    await setTextarea(page, '[')
+    console.log('\n[D] 删除一行 + 非法格式不落盘')
+    await realClick(page, '[data-testid="settings-episode-patterns-custom-remove-0"]')
+    check('删除后只剩一行',
+      (await page.evaluate(() => document.querySelectorAll('[data-testid^="settings-episode-patterns-custom-row-"]').length)) === 1,
+    )
+    await realClick(page, '[data-testid="settings-episode-patterns-apply"]')
+    await waitSaved(page)
+    const s3 = await readStored(page, SETTINGS_KEY)
+    check('只删掉目标行',
+      JSON.stringify(s3?.episodePatterns) === JSON.stringify([CUSTOM_2]),
+      JSON.stringify(s3?.episodePatterns))
+    const gone = await parseInPage(page, 'EPISODE#7#9', rulesOf(s3))
+    check('删掉的格式不再识别', gone.hint === null, JSON.stringify(gone))
+    await setInput(page, '[data-testid="settings-episode-patterns-custom-0"]', '[')
     await realClick(page, '[data-testid="settings-episode-patterns-apply"]')
     await page.waitForFunction(
       () => !!document.querySelector('[data-testid="settings-episode-patterns-error"]'),
       { timeout: 10000 },
     )
-    const s3 = await readStored(page, SETTINGS_KEY)
-    check('非法正则被拒绝，原规则保持不变',
-      s3?.episodePatterns?.[0] === CUSTOM && s3?.useBuiltinEpisodePatterns === false,
-      JSON.stringify({ patterns: s3?.episodePatterns, builtin: s3?.useBuiltinEpisodePatterns }))
+    const errText = await page.evaluate(() =>
+      document.querySelector('[data-testid="settings-episode-patterns-error"]')?.innerText ?? '',
+    )
+    check('非法格式指出是第 1 条', errText.includes('1'), errText)
+    const s4 = await readStored(page, SETTINGS_KEY)
+    check('非法格式被拒绝，原设置不变',
+      JSON.stringify(s4?.episodePatterns) === JSON.stringify([CUSTOM_2]),
+      JSON.stringify(s4?.episodePatterns))
 
     console.log('\n[E] 刷新后持久化')
     await page.goto(APP, { waitForRoot: true, settleMs: 800 })
     await openSettingsPlugins(page)
-    const restoredToggle = await page.evaluate(() =>
-      document.querySelector('[data-testid="settings-episode-patterns-builtin-toggle"]')?.getAttribute('aria-checked'),
+    const restored = await checkedBuiltins(page)
+    check('刷新后取消项仍取消', !restored.some((s) => s.includes('cn-single')), JSON.stringify(restored))
+    check('刷新后其他项仍勾选', restored.some((s) => s.includes('ep-single')), JSON.stringify(restored))
+    const restoredInput = await page.evaluate(() =>
+      document.querySelector('[data-testid="settings-episode-patterns-custom-0"]')?.value,
     )
-    const restoredText = await page.evaluate(() =>
-      document.querySelector('[data-testid="settings-episode-patterns-custom"]')?.value,
-    )
-    check('刷新后开关保持关闭', restoredToggle === 'false', `aria-checked=${restoredToggle}`)
-    check('刷新后自定义正则保持', restoredText === CUSTOM, String(restoredText))
-    const s4 = await readStored(page, SETTINGS_KEY)
-    const afterReload = await parseInPage(page, 'EPISODE#7#9', rulesOf(s4))
-    check('刷新后解析结果不变', afterReload.hint === 7 && afterReload.hintEnd === 9, JSON.stringify(afterReload))
+    check('刷新后自定义行恢复为已保存值', restoredInput === CUSTOM_2, String(restoredInput))
+    const s5 = await readStored(page, SETTINGS_KEY)
+    const afterReload = await parseInPage(page, '文件号#12', rulesOf(s5))
+    check('刷新后解析结果不变', afterReload.hint === 12, JSON.stringify(afterReload))
+    const stillOff = await parseInPage(page, '第6集', rulesOf(s5))
+    check('刷新后取消项仍不识别', stillOff.hint === null, JSON.stringify(stillOff))
 
     console.log('\n[F] 反向证伪：装回旧实现必须判红')
-    const legacy = await parseInPage(page, 'EPISODE#7#9', { patterns: [], useBuiltin: true })
-    check('旧实现（无自定义、内置开）读不出 EPISODE#7#9', legacy.hint === null, JSON.stringify(legacy))
-    const noRules = await parseInPage(page, 'EPISODE#7#9', { patterns: [], useBuiltin: false })
-    check('空规则集同样读不出（检测器非空转）', noRules.hint === null, JSON.stringify(noRules))
+    const legacyBuiltin = await parseInPage(page, '第6集', { patterns: [], useBuiltin: true })
+    check('旧实现忽略勾选，会重新识别「第6集」（新判据有牙）', legacyBuiltin.hint === 6, JSON.stringify(legacyBuiltin))
+    const legacyCustom = await parseInPage(page, '文件号#12', { patterns: [], useBuiltin: true })
+    check('旧实现无自定义规则时读不出「文件号#12」', legacyCustom.hint === null, JSON.stringify(legacyCustom))
+    const noRules = await parseInPage(page, 'EP6', { patterns: [], useBuiltin: false, enabledBuiltin: [] })
+    check('全关时读不出 EP6（检测器非空转）', noRules.hint === null, JSON.stringify(noRules))
 
     await page.screenshot(path.join(OUT, 'settings-episode-patterns.png'))
     fs.writeFileSync(

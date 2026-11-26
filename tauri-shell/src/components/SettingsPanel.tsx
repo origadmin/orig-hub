@@ -514,6 +514,12 @@ interface CategoryRow {
   exts: string
 }
 
+/** BUG-1192：内置格式全选列表（新用户默认；老设置按勾选值/旧开关迁移）。 */
+const ALL_EPISODE_PATTERN_IDS = BUILTIN_EPISODE_PATTERNS.map((p) => p.id)
+
+/** BUG-1192：自定义规则的编辑行；key 只用于增删行，不参与持久化。 */
+type EpisodeRuleDraftRow = { key: string; value: string }
+
 /**
  * 设置页（左侧锚点 + 全局保存/恢复默认 + 分区标题）：
  * 七区块 = 通用 / 下载与存储 / 网络与代理 / 播放引擎 / Telegram 插件 / 共享 / 关于。
@@ -577,12 +583,17 @@ export function SettingsPanel({
   const [categories, setCategories] = useState<CategoryRow[]>([])
   const [newCategory, setNewCategory] = useState('')
   const [newExts, setNewExts] = useState('')
-  /* BUG-1192：集号识别规则编辑态（即时项，显式「应用规则」后落盘）。 */
-  const [episodePatternsDraft, setEpisodePatternsDraft] = useState(
-    (settings.episodePatterns ?? []).join('\n'),
+  /*
+   * BUG-1192：集号识别规则编辑态（即时项，显式「保存」后落盘）。
+   * 小白界面 = 内置格式勾选 + 自定义格式多行；旧 `useBuiltin=false` 迁移成「一个都不勾」。
+   */
+  const [enabledEpisodeDraft, setEnabledEpisodeDraft] = useState<string[]>(() =>
+    settings.useBuiltinEpisodePatterns === false
+      ? []
+      : (settings.enabledEpisodePatterns ?? ALL_EPISODE_PATTERN_IDS),
   )
-  const [useBuiltinEpisodeDraft, setUseBuiltinEpisodeDraft] = useState(
-    settings.useBuiltinEpisodePatterns ?? true,
+  const [customEpisodeRows, setCustomEpisodeRows] = useState<EpisodeRuleDraftRow[]>(() =>
+    (settings.episodePatterns ?? []).map((value, i) => ({ key: `rule-${i}`, value })),
   )
   const [episodePatternErr, setEpisodePatternErr] = useState<string | null>(null)
   const [episodePatternSaved, setEpisodePatternSaved] = useState(false)
@@ -1568,28 +1579,54 @@ export function SettingsPanel({
     setCategories((cs) => cs.filter((c) => c.key !== key))
   }
 
-  /** BUG-1192：校验并落盘自定义集号规则；非法正则不写设置，避免把整批入库打断。 */
+  /** BUG-1192：校验并落盘规则；非法自定义格式不写设置，避免把整批入库打断。 */
   const applyEpisodePatterns = () => {
-    const lines = episodePatternsDraft
-      .split(/\r?\n/)
-      .map((x) => x.trim())
-      .filter((x) => x.length > 0)
+    const rows = customEpisodeRows
+      .map((r) => ({ ...r, value: r.value.trim() }))
+      .filter((r) => r.value.length > 0)
     try {
-      if (lines.length > 50) throw new Error('too many')
-      for (const line of lines) {
-        if (line.length > 200 || !line.includes('(')) throw new Error('invalid')
-        new RegExp(line, 'i') // 编译不过即拒绝落盘
-      }
+      if (rows.length > 50) throw new Error('too many')
+      rows.forEach((row, i) => {
+        if (row.value.length > 200 || !row.value.includes('(')) throw new Error(`invalid:${i + 1}`)
+        new RegExp(row.value, 'i') // 编译不过即拒绝落盘
+      })
+      const enabled = BUILTIN_EPISODE_PATTERNS
+        .filter((p) => enabledEpisodeDraft.includes(p.id))
+        .map((p) => p.id)
       updateSettings({
-        episodePatterns: lines,
-        useBuiltinEpisodePatterns: useBuiltinEpisodeDraft,
+        episodePatterns: rows.map((r) => r.value),
+        // 新 UI 不再有总开关：恒为 true，禁/启用完全由 enabledEpisodePatterns 决定。
+        useBuiltinEpisodePatterns: true,
+        enabledEpisodePatterns: enabled,
       })
       setEpisodePatternErr(null)
       setEpisodePatternSaved(true)
-    } catch {
-      setEpisodePatternErr(t('settings.episodePattern.invalid'))
+    } catch (e) {
+      const message = e instanceof Error ? e.message : ''
+      const index = message.startsWith('invalid:') ? message.slice('invalid:'.length) : null
+      setEpisodePatternErr(
+        index ? t('settings.episodePattern.invalidAt', { index }) : t('settings.episodePattern.invalid'),
+      )
       setEpisodePatternSaved(false)
     }
+  }
+
+  const addCustomEpisodeRow = () => {
+    setCustomEpisodeRows((rows) => [
+      ...rows,
+      { key: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, value: '' },
+    ])
+    setEpisodePatternSaved(false)
+  }
+
+  const updateCustomEpisodeRow = (key: string, value: string) => {
+    setCustomEpisodeRows((rows) => rows.map((r) => (r.key === key ? { ...r, value } : r)))
+    setEpisodePatternSaved(false)
+  }
+
+  const removeCustomEpisodeRow = (key: string) => {
+    setCustomEpisodeRows((rows) => rows.filter((r) => r.key !== key))
+    setEpisodePatternSaved(false)
   }
 
   return (
@@ -2120,7 +2157,7 @@ export function SettingsPanel({
                   </div>
               </SectionCard>
 
-              {/* BUG-1192：集号识别规则配置 —— 内置只读 + 自定义可编辑，改规则不改代码。 */}
+              {/* BUG-1192：小白式集号识别配置——内置格式勾选 + 自定义格式多条；改规则不改代码。 */}
               <SectionCard data-testid="settings-episode-patterns">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
@@ -2134,45 +2171,102 @@ export function SettingsPanel({
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center justify-between gap-4 rounded-lg bg-surface-2/40 px-3 py-2.5">
-                  <div className="min-w-0">
-                    <p className="text-[12px] text-fg-strong">
-                      {t('settings.episodePattern.builtin')}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-muted">
-                      {t('settings.episodePattern.builtinHint')}
-                    </p>
-                  </div>
-                  <Switch
-                    checked={useBuiltinEpisodeDraft}
-                    onChange={setUseBuiltinEpisodeDraft}
-                    data-testid="settings-episode-patterns-builtin-toggle"
-                  />
-                </div>
-
                 <div className="mt-3" data-testid="settings-episode-patterns-builtin">
                   <p className="text-[12px] font-medium text-fg-strong">
-                    {t('settings.episodePattern.custom')}
+                    {t('settings.episodePattern.builtin')}
                   </p>
-                  <ul className="mt-1.5 space-y-1">
+                  <p className="mt-0.5 text-[11px] text-muted">
+                    {t('settings.episodePattern.builtinHint')}
+                  </p>
+                  <div className="mt-2 grid gap-1 sm:grid-cols-2">
                     {BUILTIN_EPISODE_PATTERNS.map((p) => (
-                      <li key={p.source} className="font-mono text-[11px] text-muted">
-                        {p.label} <span className="text-fg-soft">— {p.source}</span>
-                      </li>
+                      <label
+                        key={p.id}
+                        className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-fg-mid hover:bg-surface-2/50"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={enabledEpisodeDraft.includes(p.id)}
+                          onChange={() => {
+                            setEnabledEpisodeDraft((ids) =>
+                              ids.includes(p.id) ? ids.filter((id) => id !== p.id) : [...ids, p.id],
+                            )
+                            setEpisodePatternSaved(false)
+                          }}
+                          data-testid={`settings-episode-patterns-builtin-${p.id}`}
+                          className="h-3.5 w-3.5 shrink-0 accent-primary"
+                        />
+                        <span>{p.label}</span>
+                      </label>
                     ))}
-                  </ul>
-                  <textarea
-                    value={episodePatternsDraft}
-                    onChange={(e) => {
-                      setEpisodePatternsDraft(e.target.value)
-                      setEpisodePatternSaved(false)
-                    }}
-                    rows={4}
-                    spellCheck={false}
-                    data-testid="settings-episode-patterns-custom"
-                    placeholder={t('settings.episodePattern.customHint')}
-                    className="mt-2 w-full rounded-md border border-border-subtle bg-surface-2/40 px-2.5 py-2 font-mono text-[11px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent"
-                  />
+                  </div>
+                </div>
+
+                <div
+                  className="mt-4 border-t border-border-subtle/60 pt-3"
+                  data-testid="settings-episode-patterns-custom"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-medium text-fg-strong">
+                        {t('settings.episodePattern.custom')}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        {t('settings.episodePattern.customHint')}
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={addCustomEpisodeRow}
+                      data-testid="settings-episode-patterns-custom-add"
+                    >
+                      {t('settings.episodePattern.customAdd')}
+                    </Button>
+                  </div>
+                  {customEpisodeRows.length === 0 ? (
+                    <p
+                      className="mt-2 text-[11px] text-fg-soft"
+                      data-testid="settings-episode-patterns-custom-empty"
+                    >
+                      {t('settings.episodePattern.customEmpty')}
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {customEpisodeRows.map((row, i) => (
+                        <div
+                          key={row.key}
+                          className="flex items-center gap-2"
+                          data-testid={`settings-episode-patterns-custom-row-${i}`}
+                        >
+                          <Input
+                            value={row.value}
+                            onChange={(e) => updateCustomEpisodeRow(row.key, e.target.value)}
+                            spellCheck={false}
+                            data-testid={`settings-episode-patterns-custom-${i}`}
+                            placeholder={t('settings.episodePattern.customPlaceholder')}
+                            className="min-w-0 flex-1 font-mono text-[11px]"
+                          />
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="shrink-0"
+                            onClick={() => removeCustomEpisodeRow(row.key)}
+                            data-testid={`settings-episode-patterns-custom-remove-${i}`}
+                          >
+                            {t('settings.episodePattern.customRemove')}
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <details className="mt-2 text-[11px] text-muted">
+                    <summary className="cursor-pointer select-none">
+                      {t('settings.episodePattern.advanced')}
+                    </summary>
+                    <p className="mt-1 leading-relaxed">{t('settings.episodePattern.advancedHint')}</p>
+                  </details>
                   {episodePatternErr ? (
                     <p className="mt-1 text-[11px] text-danger" data-testid="settings-episode-patterns-error">
                       {episodePatternErr}

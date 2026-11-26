@@ -374,9 +374,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   /* BUG-1192：筛选面板的集号提示与入库弹窗读同一份设置规则。 */
   const customEpisodePatterns = useStore((s) => s.settings.episodePatterns)
   const useBuiltinEpisodePatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
+  const enabledEpisodePatterns = useStore((s) => s.settings.enabledEpisodePatterns)
   const episodeRules = useMemo<EpisodeParseRules>(
-    () => ({ patterns: customEpisodePatterns, useBuiltin: useBuiltinEpisodePatterns }),
-    [customEpisodePatterns, useBuiltinEpisodePatterns],
+    () => ({
+      patterns: customEpisodePatterns,
+      useBuiltin: useBuiltinEpisodePatterns,
+      enabledBuiltin: enabledEpisodePatterns,
+    }),
+    [customEpisodePatterns, useBuiltinEpisodePatterns, enabledEpisodePatterns],
   )
   const [hits, setHits] = useState<TgMonitorFilterHit[]>([])
   const [loading, setLoading] = useState(true)

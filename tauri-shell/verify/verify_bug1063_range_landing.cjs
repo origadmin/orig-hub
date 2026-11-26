@@ -97,7 +97,7 @@ check('L4 单视频 + 区间 ⇒ 一条 EP13，保留 episode_no_end=14',
 
 const tspanel = fs.readFileSync(TSPANEL, 'utf8')
 check('S1 TgPanel.parseEpisodeHint 委托 parseEpisodeRange，不再四正则取尾段',
-  /return parseEpisodeRange\(text\)\.hint/.test(tspanel) &&
+  /return parseEpisodeRange\(text(?:, rules)?\)\.hint/.test(tspanel) &&
     !/第\(\\d\{1,4\}\)\[集话期回\]/.test(tspanel.slice(tspanel.indexOf('export function parseEpisodeHint'), tspanel.indexOf('export function parseEpisodeHint') + 500)),
   'parseEpisodeHint 仍独立取尾段')
 check('S2 底部 minHint/maxHint 由 collectHintSlots 展开区间派生',

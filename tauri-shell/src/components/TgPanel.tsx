@@ -4866,11 +4866,11 @@ export function isIngestVideoRow(x: FeedItem): boolean {
  * 初始入库序列：按推断集号自动排（推断不出退时间序；都没提示保持原序）。
  * 图片不进顺序区，但**锚定**必须从含图片的完整初始序列算（每张图片前面最近的视频）。
  */
-export function sortIngestOrder(list: FeedItem[]): FeedItem[] {
-  if (list.some((it) => parseEpisodeHint(it.caption || it.filePath) != null)) {
+export function sortIngestOrder(list: FeedItem[], rules?: EpisodeParseRules): FeedItem[] {
+  if (list.some((it) => parseEpisodeHint(it.caption || it.filePath, rules) != null)) {
     return [...list].sort((a, b) => {
-      const na = parseEpisodeHint(a.caption || a.filePath)
-      const nb = parseEpisodeHint(b.caption || b.filePath)
+      const na = parseEpisodeHint(a.caption || a.filePath, rules)
+      const nb = parseEpisodeHint(b.caption || b.filePath, rules)
       if (na != null && nb != null) return na - nb
       if (na != null) return -1
       if (nb != null) return 1
@@ -4994,9 +4994,14 @@ function FilterCacheDialog(props: {
   /* BUG-1192：设置页规则与入库弹窗同源，避免解析口径分裂。 */
   const customEpisodePatterns = useStore((s) => s.settings.episodePatterns)
   const useBuiltinEpisodePatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
+  const enabledEpisodePatterns = useStore((s) => s.settings.enabledEpisodePatterns)
   const episodeRules = useMemo<EpisodeParseRules>(
-    () => ({ patterns: customEpisodePatterns, useBuiltin: useBuiltinEpisodePatterns }),
-    [customEpisodePatterns, useBuiltinEpisodePatterns],
+    () => ({
+      patterns: customEpisodePatterns,
+      useBuiltin: useBuiltinEpisodePatterns,
+      enabledBuiltin: enabledEpisodePatterns,
+    }),
+    [customEpisodePatterns, useBuiltinEpisodePatterns, enabledEpisodePatterns],
   )
   const { defaultName, count, channelTitle, groupId, memoryTitle, items, ingestGroups } = props
   const ingestPhotos = props.ingestPhotos
@@ -5081,7 +5086,7 @@ function FilterCacheDialog(props: {
    * 弄明白」）。初始化 = 按推断集号自动排；推断不出保持原序。
    */
   const [order, setOrder] = useState<FeedItem[]>(() =>
-    sortIngestOrder((items ?? []).filter(isIngestVideoRow)),
+    sortIngestOrder((items ?? []).filter(isIngestVideoRow), episodeRules),
   )
 
   /* ── BUG-965 批量编排（仅 ingestGroups 存在时使用；与上面的单条 order 完全隔离） ── */
@@ -5130,7 +5135,7 @@ function FilterCacheDialog(props: {
   const photoAnchors = (() => {
     const map = new Map<number, number | null>()
     let lastVideo: number | null = null
-    for (const it of sortIngestOrder(items ?? [])) {
+    for (const it of sortIngestOrder(items ?? [], episodeRules)) {
       if (isIngestVideoRow(it)) lastVideo = it.messageId
       else map.set(it.messageId, lastVideo)
     }
