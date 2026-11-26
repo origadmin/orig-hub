@@ -469,7 +469,8 @@ pub fn build_ohc_bytes(items: &[OhcItem]) -> Result<Vec<u8>, OhcError> {
 - 本文是**字节级唯一真源（WHAT / HOW）**；`decisions/ohc-core-ruling-2026-11-09.md` 是核心需求（WHY）；`decisions/playback-delivery-choice-2026-11-09.md` 是 A′ 实测定案；`decisions/ohc-binary-layout-ruling-2026-11-26.md` 是 M10–M13 字节级纠错；`decisions/ohc-development-status-roadmap-2026-11-26.md` 是状态与排期；`specs/feature-ohc.md` 是端到端检索主线。
 - 旧 OHC1 二进制容器（`och.rs` 历史实现、旧 `feature-ohc.md`）已作废，仅 `BUG-851` 留作证据，不得当格式真源。
 - **旧章节引用映射**：工程化重写前各档引用的 `ohc-format.md §2A` 指 schema=3 逐字节布局，现对应本文 **§2 字节图 + §3 位置说明 + §4 逐位置定义表**；`§2A.3` → `§4.2`，`§2A.5` → `§2.4/§3`。旧 `§2`（schema=2 JSON 字段）→ `§4.5`。引用按此映射理解，字节语义本身未改。
-- 快捷插入（尾部追加 / 中间插入）的可行性、方案对比与字节提案见 `decisions/ohc-fast-insert-evaluation-2026-11-26.md`；该档是**提案**，`D1` 裁定前不回写本文字节表。
+- 快捷插入（尾部追加 / 中间插入 / 重编码替换）的可行性、方案对比与字节提案见 `decisions/ohc-fast-insert-evaluation-2026-11-26.md`。用户 2026-11-26 已裁定「补 + 修 + 一次做完」，但该档 §11 C1–C3 三个具体值（容量 2048、B1/B2、分码率字段）尚未确认；**确认前本文字节表维持现行 `§5.4` 整文件原子重写口径**，不写第二遍。
+- 打包设置项、逐集覆盖、插件可选引擎与未安装降级、从打包到播放的界面链路见 `decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md`；设置属作业参数，不写进本文字节表。
 - 本文每次改字节语义必须升 schema 并同步 §2–§5；schema=3 落地前修订不另升版本。
 
 ## 变更记录

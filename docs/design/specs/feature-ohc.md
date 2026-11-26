@@ -88,7 +88,8 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 - **冲突已消**：旧 OHC1（`och.rs`）字节拼接容器已作废；`BUG-230` 的 `stream-first` 由 BUG-1044 A 的「播放期零 ffmpeg」取代（只在非 OHC 的兼容副本场景保留确定性选源）；`media.ts::isBrowserNativePlayable` 的本地黑名单已删除，判据收敛到后端 `derive_direct_playable` 经 `/format` 下发的 `directPlayable`（BUG-1047 A，`ohc-format.md §5.7`）。
 - **历史证据**：`BUG-851` 保留旧实现与裁定过程，不充当格式真源。
 - **开发状态与排期**：四类状态、schema=2 已实现 / schema=3 未实现的差距与优先级在 [`decisions/ohc-development-status-roadmap-2026-11-26.md`](../decisions/ohc-development-status-roadmap-2026-11-26.md) 维护；本文仍是端到端检索主线，不复制其状态表。
-- **快捷插入方案评估**：「追加 11 / 插 9」是否能不重写旧集、难度与必要性见 [`decisions/ohc-fast-insert-evaluation-2026-11-26.md`](../decisions/ohc-fast-insert-evaluation-2026-11-26.md)；该档只提方案 B 提案，`D1` 裁定前 `ohc-format.md §5.4` 仍按整文件原子重写。
+- **快捷插入方案评估**：「追加 11 / 插 9 / 重编码替换 / 1000 集容量」见 [`decisions/ohc-fast-insert-evaluation-2026-11-26.md`](../decisions/ohc-fast-insert-evaluation-2026-11-26.md)；补 + 修 + 一次做完方向已定，C1–C3 具体值确认前 `ohc-format.md §5.4` 仍是现行口径。
+- **打包 / 界面 / 插件集成设计**：用户点名「除格式外都是空的」后补齐的配置项、逐集覆盖、插件可选引擎与未安装降级、播放链路见 [`decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md`](../decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md)；本文仍是端到端检索主线。
 
 ## 讨论节点台账
 

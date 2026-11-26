@@ -232,7 +232,8 @@
 | 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
 |---|---|---|---|---|---|---|
 | `decisions/ohc-development-status-roadmap-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无（维护档；四类状态见该档 §2，字节真源仍是 `standards/ohc-format.md §2–§4`） |
-| `decisions/ohc-fast-insert-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无（评估档；尾部追加 ★★☆☆☆ P0 / 中间插入 ★★★☆☆ P1，方案 B 仅提案，字节真源未改，D1–D3 待裁定） |
+| `decisions/ohc-fast-insert-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无（评估档；补 + 修 + 一次做完方向已定，1000 集 2048 槽，C1–C3 具体值待确认，字节真源未改） |
+| `decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无（设计档；打包设置、界面、插件可选引擎与未安装降级、播放链路；不改产品代码） |
 | `decisions/plugin-development-status-roadmap-2026-11-26.md` | governance | engine+shell | draft | 2026-11-26 | 否 | 无（维护档；作者入口仍是 `PLUGIN_DEV_GUIDE.md`，R 阶段真源是 `feature-plugins.md §11.5`） |
 | `decisions/download-development-status-roadmap-2026-11-26.md` | download | engine+shell | draft | 2026-11-26 | 否 | 无（维护档；检索主线仍是 `specs/feature-download.md`，统一面仍 blocked 于 BUG-1186） |
 
@@ -370,7 +371,8 @@
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
 | `docs/design/decisions/ohc-development-status-roadmap-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无 |
-| `docs/design/decisions/ohc-fast-insert-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（可行性/难度/必要性评估，不改产品代码，不改已 decided 的字节规格） |
+| `docs/design/decisions/ohc-fast-insert-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（可行性/难度/必要性/替换与容量评估；不改产品代码，不改已 decided 的字节规格） |
+| `docs/design/decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本文（打包配置 / 界面 / 插件集成的设计提案；不改产品代码，不改字节真源） |
 | `docs/design/decisions/pipeline-e2e-audit-2026-11-21.md` | ux | engine+shell | superseded | 2026-11-21 | 否 | 真库取证事实保留；修复方案与拍板项已撤回，不再作为执行依据 |
 | `docs/design/decisions/playback-compat-machine-probe-2026-11-19.md` | delivery | shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md §6.2；tauri-shell/src/lib/playbackCompat.ts；tauri-shell/src/components/PlaybackCompatStatus.tsx；tauri-shell/src/components/SettingsPanel.tsx；tauri-shell/src/components/MediaLibraryPanel.tsx（一次性提醒，无媒体库 UI）；tauri-shell/public/samples/compat/ |
 | `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |

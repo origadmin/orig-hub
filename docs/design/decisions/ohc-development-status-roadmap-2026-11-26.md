@@ -34,6 +34,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 | 看为何选「虚拟索引 + Range 直投 + 原生 video」 | `decisions/playback-delivery-choice-2026-11-09.md §2/§4/§7` |
 | 看多视频浏览/插入/逐项信息五项需求拆解 | `decisions/ohc-capability-evaluation-2026-11-26.md §1/§11` |
 | 看「追加 11 / 插 9」能否不重写旧集、难度与必要性 | `decisions/ohc-fast-insert-evaluation-2026-11-26.md §2/§4/§5/§7/§11` |
+| 看打包设置、界面与插件集成怎么补 | `decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md §4/§5/§6/§7/§12` |
 | 看 B01–B09 字节级落地任务 | `decisions/ohc-binary-layout-ruling-2026-11-26.md §5` |
 | 看本文覆盖的开发状态与排期 | 下文 §2 / §6 |
 
@@ -100,7 +101,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 |---|---|---|---|
 | R-01 | schema=3 自包含容器解析/写入 | 代码全仓未搜到 magic / `parse_ohc_bytes` / `payload_hash` 实现；需独立 `orig-media/ohc.rs` 纯函数解析器 + 原子写入器 | O02；B02/B03/B07 |
 | R-02 | 旧 schema=2 兼容读 | 识别首字节 `{` 走旧解析，**只读不写回、不静默升级**；现 `read_ohc_manifest` 只认 schema=2 JSON | B05；B09 |
-| R-03 | 列表/插入/删除端点与 id 校验 | `read_ohc_manifest()` 直接 `ohc_dir.join(format!("{id}.ohc"))`（约 10903-10905），未校验 `..`/分隔符；插入须整文件原子重写且合集 id 不变、全部 `base` 重排 | O05；B04；`capability §9` |
+| R-03 | 列表/插入/替换/删除端点与 id 校验 | `read_ohc_manifest()` 直接 `ohc_dir.join(format!("{id}.ohc"))`（约 10903-10905），未校验 `..`/分隔符；插入/替换按用户 2026-11-26 裁定走快捷方案（id 与 `episode_index` 不变、旧 payload 不搬），现行规格仍是整文件重写 | O05；B04；`capability §9`；快捷插入评估档 §5 |
 | R-04 | 播放入口唯一性张力 | `VirtualOhcPlayer` 自成一套 `<video>`，与 BUG-715「播放只有一个入口」纪律有张力；扩展浏览/插入时**不得再开第三条播放路径** | `capability §11.3` 风险 5 |
 | R-05 | 业务元数据出文件 | schema=3 文件不存 title/source/created_at/note/file_path；UI 改用季/集/分段回查资料库 | B08；O06 |
 | R-06 | OHC1 旧作业态退役 | 旧「播放 .ohc」作业按钮仍在 `TranscodePanel.tsx` 约 1117；与 schema=2/3 入口并存，需明确退役窗口 | `feature-ohc.md §14` |
@@ -179,7 +180,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 | B01 | 规格已落 | 格式规格 §2–§4（已具备，无需代码） | §2 四张字节图与 §4 三张定义表逐字段可查 |
 | B02 | 纯函数解析器 | 格式规格 **§5.2** `parse_ohc_bytes` 编号步骤 + 失败码映射 | §7.1 F01–F11 各自返回指定 422，FAIL exit 1 |
 | B03/B07 | schema=3 写入 + payload 布局 | 格式规格 **§5.3** `build_ohc_bytes` + §3 align8 实例 | §7.1 F13/F15；文件长恒等式成立 |
-| B04 | 插入端点 | 格式规格 **§5.4** 整文件原子重写 | §7.1 F12：id 不变、全部 `base` 重排、hash 重算 |
+| B04 | 插入 / 补档 / 替换端点 | 方向已定：快捷插入评估档 §5（预留槽 + 尾部追加 + 记录改指），现行格式规格仍是 **§5.4** 整文件原子重写；字节修订落本文 §5.2 约束 1 后再切换 | 快捷插入评估档 §8 A1–A12：id/`episode_index` 不变、旧 `base`/`payload_hash` 不变、1000 集 2048 槽 |
 | B05 | schema=2 兼容读 | 格式规格 **§5.5** 首字节分流 + §4.5 字段差异 | 未确认不写回；`file/base/total` 不当容器内坐标 |
 | B06 | 技术字段入记录 | 格式规格 **§5.7** 字段取数来源 + §4.2 定义表 | 不再恒 `None`/恒 `true`；`audio_risk` 非 0 |
 | B08 | 资料库回查 | 格式规格 **§5.6** 投递与消费 | `/ohc/meta` 不返回 title/source/file/note（§7.1 F14） |
@@ -190,7 +191,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 ### 5.2 跨任务约束（不放在单任务里）
 
-1. **单一真源**：字节语义只在 `ohc-format.md` 改；本路线图、裁定档、能力评估档只引用不改。改字节语义必须升 schema（格式规格 §8）。快捷插入评估档 `ohc-fast-insert-evaluation-2026-11-26.md` 的「预留槽 + 逻辑/物理解耦」目前是**提案**：`D1` 未裁定前，B04 仍按 `ohc-format.md §5.4` 整文件原子重写口径；若裁定采纳，先回写 `ohc-format.md §2–§4` 再同步本文 B04 与验收判据，顺序不得颠倒。
+1. **单一真源**：字节语义只在 `ohc-format.md` 改；本路线图、裁定档、能力评估档只引用不改。改字节语义必须升 schema（格式规格 §8）。快捷插入评估档 `ohc-fast-insert-evaluation-2026-11-26.md` 的方向已由用户裁定为「补 + 修 + 一次做完」（D1/D3），D2 按 1000 集推荐 `record_capacity=2048`；但 C1（容量值）、C2（B1/B2）、C3（分码率字段）三个具体值未确认前，`ohc-format.md §5.4` 仍是现行口径。确认后**一次性**回写 `ohc-format.md §2–§4` 再同步本文 B04 与验收判据，不写第二遍。
 2. **兼容读分流**：`0x7B` → schema=2 只读；magic → schema=3；其余 → `bad magic` 422（格式规格 §5.5）。
 3. **音轨判据**：`derive_direct_playable` 缺音轨维度时，`playable` 只能解释为「视频可解」，必须另看 `audio_risk` 四态（格式规格 §5.7 风险段）。
 4. **刷新模型**：`/ohc/meta` 打开一次、插入后原地重取一次；列表进入一次、变更后失效重取；不新增 SSE 通道。

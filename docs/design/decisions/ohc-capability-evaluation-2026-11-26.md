@@ -21,7 +21,7 @@ superseded-by: —
 | 编号 | 需求 | 本文口径 |
 |---|---|---|
 | R1 | 多个视频浏览 | 分两层：① 一个 `.ohc` 内多集可浏览；② 用户能看到**多个合集**列表。现有 schema=2 只满足①的极简形态，②完全缺失；schema=3 自建索引后仍缺失② |
-| R2 | 插入增加 | 已存在合集可在指定位置插入一集且**合集 id 不变**；schema=3 必须重排记录与 payload、重算全部基准与校验，不是改 JSON |
+| R2 | 插入增加 | 已存在合集可在指定位置插入一集且**合集 id 不变**；2026-11-26 用户裁定后，实施口径改为 `decisions/ohc-fast-insert-evaluation-2026-11-26.md §5` 的「预留槽 + 尾部追加 + 逻辑/物理解耦」，**不再要求全部旧 `base` 重排**；「指定位置 + id 不变」仍成立，替换/重编码同批纳入 |
 | R3 | 每个视频信息数据获取 | **技术信息**（季/集/分段、容器格式、底层音视频编码与 profile/采样/码率、时长、尺寸、体积、可播性）从 `.ohc` 记录取；**标题/来源/备注**属资料库层，用季/集/分段回查，不进文件 |
 | R4 | 直接读取播放 | `.ohc` 自含视频字节，按 `[base,base+total)` 206 Range 直投、原生 `<video>`、ffmpeg=0；不兼容集显式标记+降级 |
 | R5 | 每个视频格式统一 | `.ohc` 本身是容器层统一（必做）；用户已澄清不强制 AV1，底层 H.264/H.265/AV1 原样保留，只有失败项走 L2 显式降级 |
@@ -89,8 +89,9 @@ superseded-by: —
 | 端点 | 用途 | 约束 |
 |---|---|---|
 | `GET /api/media/ohc` | 合集列表（R1②） | 从资料库返回 id/title/集数/创建时间；`.ohc` 本身不存这些信息 |
-| `POST /api/media/ohc/:id/items` | 指定位置插入（R2） | 提供新集视频字节与 `at`，整文件原子重写、**id 不变**；旧 schema=2 必须显式确认升级 |
-| `DELETE /api/media/ohc/:id/items/:n` | 删除集（配套，避免只能整表重建） | 整文件重写；终态操作需二次确认 |
+| `POST /api/media/ohc/:id/items` | 指定位置插入（R2） | 提供新集视频字节与 `at`，按快捷插入评估档 §5 追加 payload + 改记录、**id 不变**；旧 schema=2 必须显式确认升级 |
+| `PUT /api/media/ohc/:id/items/:n` | 重编码替换（用户 2026-11-26 裁定） | 先写新 payload 再改记录，`episode_index` 不变；失败不破坏原集 |
+| `DELETE /api/media/ohc/:id/items/:n` | 删除集（配套，避免只能整表重建） | 置空记录 + 旧 payload 留空洞；终态操作需二次确认 |
 | `GET /ohc/meta` 扩展 | 每集技术信息（R3） | 只返回记录内技术字段；标题/来源由 UI 用季/集/分段回查资料库，不新增第二次媒体探测 |
 
 所有 id 必须做安全字符校验：`read_ohc_manifest()` 当前直接 `ohc_dir.join(format!("{id}.ohc"))`（`routes.rs:10903-10905`），未校验 `..`/分隔符，存在越出 `.ohc` 目录读文件的风险，新增端点前必须堵住。
@@ -108,7 +109,7 @@ superseded-by: —
 | 需求 | 现状 | 差距 | 建议落点 |
 |---|---|---|---|
 | R1 多视频浏览 | 一个合集内数字按钮选集；无合集列表 | 缺跨合集浏览、缺信息化集列表 | 新增 `GET /api/media/ohc` + 列表 UI；`VirtualOhcPlayer` 集按钮升级为带技术信息行 |
-| R2 插入增加 | 只能整表 `POST /api/media/ohc` 新建，id 变 | 无原地插入、无稳定 id | `POST /api/media/ohc/:id/items`，传入视频字节与位置，整文件重写 |
+| R2 插入增加 | 只能整表 `POST /api/media/ohc` 新建，id 变 | 无原地插入、无稳定 id | `POST /api/media/ohc/:id/items`，传入视频字节与位置，按快捷插入评估档 §5 不搬旧 payload |
 | R3 逐项信息 | `media_item` 与 `format_json` 已有权威技术信息；schema=3 记录直接写这些槽 | 旧 schema=2 创建时 codec/playable 写死 `None`；标题/来源不应进文件 | 创建/插入时用 `format_json` + `derive_direct_playable()` 填技术字段；标题/来源用季/集/分段回查资料库 |
 | R4 直投兼容播放 | `/ohc/segment/:id/:n` 已能按 `[base,base+total)` 206 直投；`VirtualOhcPlayer` 已 error 跳过 | schema=3 后目标恒为 `.ohc` 自身；不兼容集只标「解码失败」；DTS 静默失败不可捕获 | 三态 `playable` + `audio_risk` + 显式兼容副本入口；运行时保留 error 跳过 |
 | R5 格式统一 | schema=3 已是容器层统一；编码仍随源 | 异 codec 切换、音轨跨内核分歧（AC3/EAC3、DTS） | 三层方案重算，见 §11.2 |
@@ -168,7 +169,7 @@ superseded-by: —
 ## 13. 验收判据（可反向证伪）
 
 1. `/ohc/meta` 一次返回带技术信息槽的 items[]；字段恒 `None` 或返回 title/source ⇒ FAIL。
-2. 插入一条后合集 id 不变、新集出现在指定位置、`base` 全部重排且信息槽有值 ⇒ 任一不满足 FAIL。
+2. 插入一条后合集 id 不变、新集出现在指定位置、旧集 `base`/`payload_hash` 不变且信息槽有值 ⇒ 任一不满足 FAIL（口径见快捷插入评估档 §8 A1–A5）。
 3. `GET /api/media/ohc` 能列出至少两个合集；只列一个 ⇒ FAIL。
 4. DTS/AC3/EAC3 样本不标为「完全可播」；静默丢声被显式标记 ⇒ FAIL。
 5. 非 faststart 文件 `seekable=true` ⇒ FAIL（4x 掉速复现）。
