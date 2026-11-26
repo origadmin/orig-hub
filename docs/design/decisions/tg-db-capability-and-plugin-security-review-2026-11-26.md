@@ -60,6 +60,7 @@ ref: 08-plugin-architecture.md §4/§5.2/§8；02-backend-architecture.md §6；
 | 进程 | `service` 型按 `entry` 拉起；注入 `ORIG_PLUGIN_DATA_DIR` / `ORIG_PLUGIN_ID` / `ORIG_PLUGIN_PORT` / 代理；**无 token**；无 Job Object、无 OS 沙箱 | `state.rs:1220-1279` |
 | 数据目录 | `<data>/plugins/<id>/data`，仅路径隔离，无 ACL、无配额、无交接区 | `state.rs:1191-1194`；`handoff/staging/grant` 代码零命中 |
 | 宿主→插件 | `/api/plugin/:id/*` 透明转发，目标限回环、不跟随重定向、body ≤8MiB；**不验插件身份，也不向插件证明宿主身份** | `routes.rs:3360-3490` |
+| 宿主→TG 控制 | daemon 读 TG 任务也是裸环回 GET，无 token；TG 侧无鉴权中间件 | `orig-daemon/src/activity.rs:728-737`；`orig-tg/src/routes.rs:20-167` |
 | 插件→宿主 | 只有一条全局 daemon token（配置后全路由生效）；插件未被注入该 token；stream-ingest 直调 `/api/media/items` 等无认证头 | `routes.rs:95-116`；`state.rs:1245-1263`；`orig-hub-stream-ingest/lib/ingest.js:20,23-55,133,161` |
 | `/host/v1/*` | 零实现；作者指南明确标纸面 | `docs/PLUGIN_DEV_GUIDE.md:19,90,218` |
 | 审计 | `installed_at` 是唯一来源留痕；日志按插件文件分流；无 actor / 决策 / 结果 / 请求摘要；`media_organize_snapshot` 只服务整理操作 | `plugins.rs:225-235`；`state.rs:1268-1275`；`schema.rs:46-52` |
