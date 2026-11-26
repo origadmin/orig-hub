@@ -5,317 +5,486 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-11-09.md；播放投递实测定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md A′）
 decided-at: 2026-11-09
-landed-in: schema=2 虚拟索引链路已实现（兼容读）；schema=3 自包含多视频容器规格已按 M12 纠正并落入 §2A，代码未实现。差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
+landed-in: schema=2 虚拟索引链路已实现（兼容读）；schema=3 自包含多视频容器规格已按 M12 纠正并落入本文 §2–§5，代码未实现。差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
 superseded-by: —
-scope: `.ohc`（OrigHub Collection）的**实质规格**——schema=3 自包含多视频容器（多集视频字节 + 技术基础信息）与 schema=2 JSON 虚拟索引兼容读；读取方式（后端解析 + Range 投递、前端消费、ended 连播、逐集探测、error 兜底）。文件不存标题/来源/备注/外部路径等视频数据外信息。本文是改代码前必须对齐的唯一真源；旧 OHC1 二进制容器（`och.rs` 历史实现）仅作 `BUG-851` 证据，不再是规格。
-enforced-by: 代码前置。任何改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层 / transcode 链之前，须先与本文逐字节对齐；本文未定义的字段/端点不得臆测实现。
-ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（核心需求：剧集合并/单集播放、去 ffmpeg 中间转码层）；docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′ 实测定案 + §7 不可解格式/音轨/切换损耗）；docs/design/decisions/ohc-binary-layout-ruling-2026-11-26.md（M10/M11/M12 字节级裁定与纠错）；docs/design/specs/feature-ohc.md（检索主线，链本文）；BUG-851（旧 OHC1 实现与裁定证据）
+scope: `.ohc`（OrigHub Collection）的**字节级唯一真源**——schema=3 自包含多视频容器（头 64 B + 每集 80 B 记录 + 完整可播 payload）与 schema=2 JSON 虚拟索引兼容读；按「字节图 → 位置说明 → 逐位置定义表 → 执行方案 → 验收」组织。文件不存标题/来源/备注/外部路径等视频数据外信息。
+enforced-by: 代码前置。任何改动 `orig-media` 投递层、`transcode` 链、`MediaViewer.tsx` / `VideoPlayer.tsx` 之前，须先与本文 §2–§5 逐字节对齐；本文未定义的字段/端点不得臆测实现。
+ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（WHY）；docs/design/decisions/playback-delivery-choice-2026-11-09.md（A′ 实测定案）；docs/design/decisions/ohc-binary-layout-ruling-2026-11-26.md（M10–M13 字节级纠错）；docs/design/decisions/ohc-development-status-roadmap-2026-11-26.md（实现状态与排期）；docs/design/specs/feature-ohc.md（检索主线）；BUG-851（旧 OHC1 历史证据）
 ---
 
-# `.ohc` 格式规格（OrigHub Collection · 自包含多视频容器）
+# `.ohc` 文件格式规格（工程实现版）
 
-> **本文回答什么**：用户要的 `.ohc` 是**一个文件统管多集视频的格式**——第 1 字节放什么、每集视频字节在哪、多大、怎么投递。它不是数据库行，也不是「指向外部文件的索引」。标题、来源、备注、原始路径等视频数据外信息不在 `.ohc` 内，由资料库层管理。
+> **读者路径**：要写代码，按 §2 字节图 → §3 位置说明 → §4 逐位置定义表 → §5 执行方案 → §7 验收，一次读到底。
+> 本文只回答「文件长什么样、每个字节是什么、怎么解析/写入/校验」；为什么这样定见 §8 所链决策档；做到哪一步见开发路线图文档。
 >
-> **★ M12 纠错（2026-11-26）**：此前把 `.ohc` 定义成「虚拟索引 + 零复制」是核心逻辑错误。schema=2 JSON 只保留为旧文件兼容读，**不再是写入格式**；新写入 schema=3 = 自包含容器，payload 必须物理落在 `.ohc` 内。用户所说「.ohc=mp4=av1」是「像 mp4 一样可直接播放」的举例，底层仍可为 H.264/H.265/AV1；`.ohc` 定义多视频统合封装与投递，不承载业务元数据。
->
-> **设计目标**：前端请求 → 后端解析 `.ohc` 头与定长记录 → 按 `[base, base+total)` 从 `.ohc` 自身 Range 直投给原生 `<video>`；剧集列表打开即见，单集/多集都能播，播放关键路径 ffmpeg = 0。
->
-> **★ 路径缩写约定**（`<缩写>:<行>` / `<缩写>::<符号>`）：
-> `routes.rs` = `download-engine/crates/orig-media/src/routes.rs`；
-> `transcode.rs` = `download-engine/crates/orig-media/src/transcode.rs`；
-> `cache.rs` = `download-engine/crates/orig-core/src/cache.rs`；
-> `MediaViewer.tsx` = `tauri-shell/src/components/MediaViewer.tsx`；
-> `VideoPlayer.tsx` = `tauri-shell/src/components/media/VideoPlayer.tsx`；
-> `media.ts` = `tauri-shell/src/api/media.ts`。
-> 其余路径一律写仓根全路径。
+> **一句话**：`.ohc` = 一个文件装下多集**完整可播的媒体容器字节**（MP4/WebM 等）+ 每集技术信息；标题、来源、备注、原始路径不进文件，由资料库层按季/集/分段回查。播放时按字节区间直投给原生 `<video>`，播放路径不启 ffmpeg。
+
+## 0. 一屏速查（我要做 X → 去哪）
+
+| 我要做… | 章节 | 我会拿到 |
+|---|---|---|
+| 在纸上画出文件长什么样 | **§2 字节图** | 全文件分区图、头 64 B 图、记录 80 B 图、payload 图 |
+| 算「第 i 集在文件第几字节」 | **§3 位置说明** | 偏移公式、对齐规则、2 集实例实算 |
+| 写解析器 / 知道某个字节什么意思 | **§4 逐位置定义表** | 偏移 + 长度 + 类型 + 定义 + 取值 + 失败码 + 示例 |
+| 写创建 / 插入 / 升级 / 投递代码 | **§5 执行方案** | 函数签名、编号步骤、伪代码、错误码契约、代码落点 |
+| 确认哪些事绝对不能做 | **§6 铁律** | 8 条不可违反清单 |
+| 写验收脚本 | **§7 验收判据** | 逐字节变异夹具表、期望失败码、端到端判据 |
 
 ---
 
-## 0. 一屏速查
+## 1. 立项原因与范围
 
-| 我要查… | 去哪 |
+### 1.1 触发（用户原话）
+
+- 「第一字节放什么，第二字节，3,4,5,6....」——JSON 字段示例不算格式定义，必须逐字节可查。
+- 「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小啊。」——`base/total` 必须显式回答位置与大小。
+- 「.ohc 单个文件负责保存视频、多集、基础信息……不存标题、来源等等视频数据外信息。」——自包含，不是外部索引。
+- 「.ohc=mp4=av1 是我举的例子，意思是可以直接播放，底层还是 h264,h265,av1 这些。」——容器统一，不强制 AV1 重编码。
+
+### 1.2 本文管什么 / 不管什么
+
+- **管**：schema=3 写入格式的字节布局、字段语义、校验算法、解析/写入/插入步骤；schema=2 兼容读边界；投递与验收判据。
+- **不管**：为什么选这个方案（→ `decisions/ohc-core-ruling-2026-11-09.md` / `playback-delivery-choice-2026-11-09.md`）；功能怎么从界面走通（→ `specs/feature-ohc.md`）；当前实现到哪一步、先做哪个任务（→ `decisions/ohc-development-status-roadmap-2026-11-26.md`）；旧 OHC1 二进制容器（`och.rs` 历史实现，仅 `BUG-851` 证据）。
+
+### 1.3 实现状态一句话
+
+schema=2 虚拟索引已落地且只读兼容；**schema=3 的字节规格在本文定义完毕，代码尚未实现**。接手人不要把「schema=2 零复制」当作写入目标。
+
+---
+
+## 2. 字节图（先看这一张）
+
+> 图中所有数字是**文件绝对字节偏移**（从 0 起）；所有多字节整数为**小端序 LE**。
+
+### 2.1 全文件分区图
+
+```
+偏移
+0x0000  ┌────────┬───┬───┬───┬───┬───┬───┬───┬────────┬────────┬────────┬────────┐
+        │ magic  │maj│min│hdr│flg│cnt│rec│pstart  │plen    │mediaSum│reserved│idxSum  │  ← 头 64 B
+        │ 8 B    │1 B│1 B│2 B│4 B│4 B│4 B│8 B     │8 B     │8 B     │8 B     │8 B     │
+        └────────┴───┴───┴───┴───┴───┴───┴───┴────────┴────────┴────────┴────────┘
+0x0040  ┌──────────────────┬──────────────────┬─────────┬──────────────────┐
+        │ 记录 0（80 B）    │ 记录 1（80 B）    │ …       │ 记录 N-1（80 B）  │  ← 记录表 N×80 B
+        └──────────────────┴──────────────────┴─────────┴──────────────────┘
+        ┌──────────────────────────────────────────────────────────────────┐
+payload │ payload 0 (total₀ B) │ ≤7 B 补零 │ payload 1 (total₁ B) │ …      │  ← payload 区
+ start  └──────────────────────────────────────────────────────────────────┘
+文件末尾 = payload_start + payload_length
+```
+
+分区对照表：
+
+| 分区 | 起始偏移 | 长度 | 内容 |
+|---|---|---|---|
+| 头 | `0x00` | 64 B | 版本、集数、payload 位置/长度、校验值 |
+| 记录表 | `0x40` | `item_count × 80` B | 每集一条定长记录：技术信息 + 本集字节位置/大小/校验 |
+| payload 区 | `payload_start = 64 + item_count×80` | `payload_length` B | 每集一整个**完整可播媒体容器文件**的字节，按记录顺序连续存放 |
+
+### 2.2 头 64 B 字节图（每格 1 字节，偏移用十六进制）
+
+```
+       00 01 02 03 04 05 06 07  08 09  0A 0B  0C 0D 0E 0F
+0x00 ┌ 4F 48 43 33 0D 0A 1A 0A │03│00│40 00│07 00 00 00 │
+     └ magic（8 B）             │ma│mi│hdr  │flags（4 B）  │
+       "OHC3\r\n\x1a\n"          │=3│=0│=64 │=0x00000007   │
+        字段：00–07              08 09 0A–0B 0C–0F
+
+       10 11 12 13  14 15 16 17  18 19 1A 1B 1C 1D 1E 1F
+0x10 ┌ 02 00 00 00 │50 00 00 00 │E0 00 00 00 00 00 00 00 │
+     └ count=2（4 B）│recsz=80（4 B）│ payload_start=224（8 B）│
+
+       20 21 22 23 24 25 26 27  28 29 2A 2B 2C 2D 2E 2F
+0x20 ┌ 00 00 40 01 00 00 00 00 │F0 DE BC 9A 78 56 34 12 │
+     └ payload_length=20971520（8 B）│ media_checksum（8 B，示意）│
+
+       30 31 32 33 34 35 36 37  38 39 3A 3B 3C 3D 3E 3F
+0x30 ┌ 00 00 00 00 00 00 00 00 │F0 DE BC 9A 78 56 34 12 │
+     └ reserved（8 B，全 0）    │ index_checksum（8 B，示意）│
+```
+
+> 图中填的是 §3 的 2 集示例值；每格含义逐项见 §4.1。`media_checksum` / `index_checksum` 为示意值，真实值按 §4.4 计算。
+> 注意 `0x08` 与 `0x09` 是两个独立的 `u8`（`major` / `minor`），不是 `u16`；`0x0A–0x0B` 才是 `u16` 的 `header_size`。
+
+### 2.3 单集记录 80 B 字节图（剥掉小数后按连续格看）
+
+```
+相对偏移 +0     +4   +6   +8  +9  +10 +11 +12 +13 +14 +15
+        ┌────────┬────┬────┬───┬───┬───┬───┬───┬───┬───┬───┐
+        │episode │sea │ep  │par│ctn│vc │ac │vpf│pix│bit│chn│  ← 前 16 B：编号 + 技术枚举
+        │index 4 │2 B │2 B │1 B│1 B│1 B│1 B│1 B│1 B│1 B│1 B│
+        └────────┴────┴────┴───┴───┴───┴───┴───┴───┴───┴───┘
+相对偏移 +16        +24        +32        +40        +48   +50   +52     +56     +60 +61 +62 +63
+        ┌──────────┬──────────┬──────────┬──────────┬────┬────┬──────┬──────┬───┬───┬───┬───┐
+        │ base 8B  │ total 8B │duration  │size 8B   │w   │h   │sample│bitrate│ply│sk │risk│rsv│
+        └──────────┴──────────┴──────────┴──────────┴────┴────┴──────┴──────┴───┴───┴───┴───┘
+相对偏移 +64        +72
+        ┌──────────┬──────────┐
+        │payload   │ reserved │  ← 后 16 B：本集字节校验 + 补 0
+        │hash 8B   │ 8B       │
+        └──────────┴──────────┘
+```
+
+### 2.4 payload 区字节图
+
+```
+base(0)=payload_start ─┐
+                       ▼
+                 ┌─────────────────────────────────┬──────────┬─────────────────────────────────┐
+                 │ 集 0：完整 MP4/WebM 文件字节     │ ≤7 B 补零 │ 集 1：完整 MP4/WebM 文件字节     │ …
+                 │ total₀ B                       │ 全 0     │ total₁ B                       │
+                 └─────────────────────────────────┴──────────┴─────────────────────────────────┘
+                 ▲                                            ▲
+                 │                                            └ base(1)=align8(base(0)+total(0))
+                 └ 删除原始媒体文件后，这段字节仍在 .ohc 内，可独立直投播放
+```
+
+---
+
+## 3. 位置说明（怎么读上面四张图）
+
+| 规则 | 说明 | 为什么 |
+|---|---|---|
+| 偏移基准 | 全部从**文件第 0 字节**起算，十进制 0 对应十六进制 `0x00` | 解析器和 `Content-Range` 用同一坐标系 |
+| 字节序 | 所有多字节整数 **小端序 LE**；`i16/u16` 2 B、`u32/i32` 4 B、`u64` 8 B | 跨平台一致，避免手写偏移时大小端混用 |
+| 头固定长 | 64 B；`header_size` 必须 `0x0040`（LE 字节 `40 00`） | 记录表起始偏移恒定 `0x40` |
+| 记录定长 | 80 B；`record_size` 必须 `0x0050`（LE 字节 `50 00 00 00`） | 第 i 条记录起点 = `0x40 + i×80` |
+| payload 起点 | `payload_start = 64 + item_count × 80`，与头内字段必须相等 | 记录数与 payload 起点一一绑定，防止偏移漂移 |
+| 对齐 | 相邻 payload 之间最多 7 B 补 0，使下一个 `base` 是 8 的倍数：`base(i) = align8(base(i-1) + total(i-1))`，`align8(x) = (x+7) & !7` | 定长读取与校验边界可复现 |
+| 长度口径 | `total` 只算真实媒体字节，**不含补零**；`size_bytes` 写入时等于 `total` | `Content-Range` 分母 = `total`，不能把补零算进去 |
+| 文件末端 | `file_len = payload_start + payload_length = max(base+total)`，**不得有尾字节** | 尾部追加 1 B 也必须判损坏 |
+| 空合集 | `item_count = 0` 合法，此时 `payload_start = 64`、`payload_length = 0`、`file_len = 64` | 空合集可创建、可列出，不报错 |
+| 技术坐标 | `season`/`episode_no` = `-1` 表示无此概念；`episode_part=0` 普通集、`1/2` 表示 13-1/13-2 | 资料库回查标题/来源时用它做键 |
+| 不存什么 | 文件内**没有**标题、来源、创建时间、备注、原始路径、字符串表、扩展块、JSON 尾巴 | 这些是业务元数据，归资料库层 |
+
+**实例实算（2 集，每集 10 MiB = 10485760 B）**：
+
+```
+头        = 0x00..0x3F                       （64 B）
+记录表    = 0x40..0x40+2×80-1 = 0x8F         （160 B）
+payload_start = 64 + 2×80 = 224 = 0xE0
+base(0)  = 224 = 0xE0
+total(0) = 10485760 = 0xA00000
+base(1)  = align8(224 + 10485760) = 10485984 = 0xA000E0
+payload_end  = 10485984 + 10485760 = 20971744
+payload_length = 20971744 - 224 = 20971520 = 0x1400000
+file_len = 224 + 20971520 = 20971744
+```
+
+---
+
+## 4. 逐位置定义表
+
+> 每张表一列都不省：**失败码**指解析时该字段非法返回的 `OhcError` 变体（映射 HTTP 422，见 §5.2）；**示例**取 §3 的 2 集实例。
+
+### 4.1 头部 64 B 逐位置定义
+
+| 偏移（hex） | 字节序号 | 长度 | 类型 | 字段 | 它代表什么 | 取值 / 约束 | 非法时失败码 | 示例字节（LE） |
+|---|---|---|---|---|---|---|---|---|
+| `0x00–0x07` | 1–8 | 8 | `[u8;8]` | `magic` | 文件身份，区分 `.ohc` 与旧 JSON | `4F 48 43 33 0D 0A 1A 0A`，即 `OHC3\r\n\x1a\n` | `bad magic` | `4F 48 43 33 0D 0A 1A 0A` |
+| `0x08` | 9 | 1 | `u8` | `major` | 格式主版本；决定用哪套记录布局 | 恒 `0x03` | `unsupported schema` | `03` |
+| `0x09` | 10 | 1 | `u8` | `minor` | 次版本 | 当前恒 `0x00` | `unsupported minor` | `00` |
+| `0x0A–0x0B` | 11–12 | 2 | `u16` | `header_size` | 头长度，记录表从此偏移开始 | 恒 `64`（`0x0040`） | `bad header size` | `40 00` |
+| `0x0C–0x0F` | 13–16 | 4 | `u32` | `flags` | 位标记：bit0 自包含（恒 1）、bit1 索引校验有效、bit2 媒体校验有效、bit3 按集序排序；bit4–31 必须 0 | 默认 `0x00000007`；bit0=0 或 bit4–31 有 1 非法 | `unknown flags` | `07 00 00 00` |
+| `0x10–0x13` | 17–20 | 4 | `u32` | `item_count` | 合集内集数 N | `0..=1_000_000`，`0` 合法 | `bad record table` | `02 00 00 00` |
+| `0x14–0x17` | 21–24 | 4 | `u32` | `record_size` | 每条记录的字节数 | 恒 `80`（`0x0050`） | `bad record table` | `50 00 00 00` |
+| `0x18–0x1F` | 25–32 | 8 | `u64` | `payload_start` | payload 区第一个字节的绝对偏移 | 必须 `= 64 + item_count×80` | `bad payload layout` | `E0 00 00 00 00 00 00 00` |
+| `0x20–0x27` | 33–40 | 8 | `u64` | `payload_length` | payload 区总字节数（含补零） | 必须 `= file_len - payload_start` | `bad payload layout` | `00 00 40 01 00 00 00 00` |
+| `0x28–0x2F` | 41–48 | 8 | `u64` | `media_checksum` | 全部 payload 按集序拼接后的校验值 | `xxHash64(seed=0)`，不含补零；flags bit2=0 时写 0 | `media checksum mismatch` | 示意 `F0 DE BC 9A 78 56 34 12` |
+| `0x30–0x37` | 49–56 | 8 | — | `reserved` | 预留 | 全 0 | `bad header size`（并入头校验） | `00 00 00 00 00 00 00 00` |
+| `0x38–0x3F` | 57–64 | 8 | `u64` | `index_checksum` | 头前 56 B + 整张记录表的校验值 | 见 §4.4；flags bit1=0 时写 0 | `checksum mismatch` | 示意 `F0 DE BC 9A 78 56 34 12` |
+
+### 4.2 单集记录 80 B 逐位置定义
+
+> 绝对偏移 = `0x40 + i×80 + 相对偏移`。例：第 0 条记录的 `base` 在 `0x40+16 = 0x50`。
+
+| 相对偏移 | 长度 | 类型 | 字段 | 它代表什么 | 取值 / 约束 | 非法时失败码 | 示例（第 0 集，2 集实例） |
+|---|---|---|---|---|---|---|---|
+| `+0–+3` | 4 | `u32` | `episode_index` | 容器内播放顺序，0 起 | 插入后必须重编号为 `0..N-1` 且连续 | `bad record table` | `00 00 00 00` |
+| `+4–+5` | 2 | `i16` | `season` | 内容坐标：季 | `-1` = 无季概念 | `bad record table` | `01 00` |
+| `+6–+7` | 2 | `i16` | `episode_no` | 内容坐标：集 | `-1` = 无集概念 | `bad record table` | `01 00` |
+| `+8` | 1 | `u8` | `episode_part` | 集分段 | `0` 普通集，`1/2` = 13-1/13-2；其它非法 | `bad record table` | `00` |
+| `+9` | 1 | `u8` | `container_format` | payload **里面装的是哪种封装容器** | 枚举见 §4.3 | `bad record table` | `01`（mp4） |
+| `+10` | 1 | `u8` | `video_codec` | 封装内的**底层视频编码** | 枚举见 §4.3 | `bad record table` | `01`（h264） |
+| `+11` | 1 | `u8` | `audio_codec` | 封装内的**底层音频编码** | 枚举见 §4.3 | `bad record table` | `01`（aac） |
+| `+12` | 1 | `u8` | `video_profile` | 视频 profile | 枚举见 §4.3 | `bad record table` | `03`（h264 high） |
+| `+13` | 1 | `u8` | `pixel_format` | 像素格式 | 枚举见 §4.3 | `bad record table` | `01`（yuv420p） |
+| `+14` | 1 | `u8` | `bit_depth` | 位深 | `0` 未知 / `8` / `10` / `12`；其它非法 | `bad record table` | `08` |
+| `+15` | 1 | `u8` | `channels` | 声道数 | `0` 未知/无；`1..8` 实际值；`9` 其它；其余非法 | `bad record table` | `02` |
+| `+16–+23` | 8 | `u64` | `base` | 本集媒体字节在 `.ohc` 内的**起点** | `>= payload_start`，按记录序满足 align8 链 | `bad payload layout` | `E0 00 00 00 00 00 00 00`（224） |
+| `+24–+31` | 8 | `u64` | `total` | 本集媒体字节**长度**；也是 Range 分母 | `>0`；`base+total <= file_len`；不含补零 | `bad payload layout` | `00 00 A0 00 00 00 00 00`（10485760） |
+| `+32–+39` | 8 | `u64` | `duration_ms` | 本集时长 | `0` = 未知 | — | `40 9C 00 00 00 00 00 00`（40000 ms） |
+| `+40–+47` | 8 | `u64` | `size_bytes` | 本集字节数 | 写入时 = `total`；`0` = 未知 | — | `00 00 A0 00 00 00 00 00` |
+| `+48–+49` | 2 | `u16` | `width` | 视频宽 | `0` = 未知 | — | `80 07`（1920） |
+| `+50–+51` | 2 | `u16` | `height` | 视频高 | `0` = 未知 | — | `38 04`（1080） |
+| `+52–+55` | 4 | `u32` | `sample_rate_hz` | 音频采样率 | `0` 未知；否则 `8000..=192000` | `bad record table` | `80 BB 00 00`（48000） |
+| `+56–+59` | 4 | `u32` | `bitrate_kbps` | 本集 payload 平均总码率（视频+音频） | `0` = 未知 | — | `A0 0F 00 00`（4000） |
+| `+60` | 1 | `u8` | `playable` | 本集能否直接播（**三态，不是 bool**） | `0` 未探测 / `1` 可播 / `2` 不可播 | `bad record table` | `01` |
+| `+61` | 1 | `u8` | `seekable` | 本集能否随机定位 | `0` 不可定位/未探测 / `1` 可定位 | `bad record table` | `01` |
+| `+62` | 1 | `u8` | `audio_risk` | 音轨跨内核风险 | `0` 未探测 / `1` 安全 / `2` 跨内核分歧 / `3` 静默失败 | `bad record table` | `01` |
+| `+63` | 1 | `u8` | `reserved` | 预留 | 全 0 | `bad record table` | `00` |
+| `+64–+71` | 8 | `u64` | `payload_hash` | 本集 payload 校验值 | `xxHash64(seed=0)` 覆盖 `[base, base+total)`；**必须非 0** | `bad record table`（0 值）/ `payload hash mismatch`（不符） | 示意 8 B |
+| `+72–+79` | 8 | — | `reserved` | 预留 | 全 0 | `bad record table` | `00 00 00 00 00 00 00 00` |
+
+**为什么 `container_format` 与 `video_codec` 分开**：前者说 payload 是 MP4 还是 WebM（封装），后者说里面是 H.264 还是 AV1（编码）。`.ohc` 不发明编码；写入默认原样复制源容器字节，只有离线降级（L1/L2）才改变封装或编码。
+
+### 4.3 枚举值字典（解析时按数值查，不按名字猜）
+
+| 字段 | 值 → 含义 |
 |---|---|
-| 格式定义（schema=3 记录字段 / schema=2 兼容读） | **§2** |
-| 自包含容器在磁盘上长什么样、占多少 | **§3** |
-| 后端怎么解析、怎么把字节投给前端 | **§4.1–§4.3** |
-| 前端怎么拿到剧集列表、怎么播放、怎么连播 | **§4.4–§4.6** |
-| 不可解格式/音轨怎么办 | **§4.7 / §5 约束②** |
-| 改代码前要对齐哪些落点 | **§6** |
-| 怎么验收 | **§7** |
+| `container_format` | `0` unknown · `1` mp4 · `2` webm · `3` mkv · `4` ts · `9` other |
+| `video_codec` | `0` unknown · `1` h264 · `2` hevc/h265 · `3` vp9 · `4` av1 · `5` mpeg4 · `6` mpeg2video · `7` prores · `8` ffv1 · `9` other |
+| `audio_codec` | `0` unknown · `1` aac · `2` mp3 · `3` flac · `4` opus · `5` ac3 · `6` eac3 · `7` dts · `8` none · `9` other |
+| `video_profile` | `0` unknown · `1` h264 baseline · `2` h264 main · `3` h264 high · `4` h264 high10 · `5` hevc main · `6` hevc main10 · `7` av1 main · `8` av1 high · `9` other |
+| `pixel_format` | `0` unknown · `1` yuv420p · `2` yuv420p10le · `3` yuv422p · `4` yuv444p · `9` other |
+| `bit_depth` | `0` unknown · `8` · `10` · `12` |
+| `channels` | `0` unknown/none · `1..8` 实际声道 · `9` other |
+| `playable` | `0` 未探测 · `1` 可播 · `2` 不可播 |
+| `seekable` | `0` 不可定位/未探测 · `1` 可随机定位 |
+| `audio_risk` | `0` 未探测 · `1` 安全 · `2` 跨内核分歧（AC3/EAC3） · `3` 静默失败（DTS 类） |
 
----
+### 4.4 校验值定义（怎么算、算哪段）
 
-## 1. 格式定位（一句话）
-
-`.ohc` 是**自包含多视频容器格式**：一个文件物理收纳多集**可直接播放的媒体容器字节**，并附带每集的技术基础信息（季/集/分段、音视频编码、容器、时长、尺寸、采样/码率、可播性、字节位置/大小/校验）。它定义媒体字节如何封装与投递，**不承载标题、来源、创建者、备注、原始文件路径等视频数据外信息**；这些信息留在资料库层，UI 需要时用季/集/分段或外部映射回查。
-
-- **用户原话澄清（M12 补充）**：「.ohc=mp4=av1」是举例，含义是**像 mp4 一样能直接播放**，底层仍可为 H.264 / H.265 / AV1 等编码；`.ohc` 不是新编码器，也不强制把每集转成 AV1。
-- **写入**：schema=3 二进制，每集.payload 必在 `.ohc` 内；payload 保存的是**完整可播媒体容器字节**（如 MP4/WebM/MKV），不是裸 H.264/H.265/AV1 基本流。
-- **兼容读**：schema=2 JSON 虚拟索引（旧文件含 `file/base/total` 指向外部文件），只读、不写回；升级必须用户显式确认并复制媒体字节。
-- **禁止**：把 `.ohc` 当成播放列表、数据库镜像或元数据容器；禁止再写「零字节复制是 .ohc 核心」作为写入格式描述。零复制只属于 schema=2 兼容路径的历史事实。
-
----
-
-## 2. 格式定义（schema=3 记录字段；schema=2 JSON 仅兼容读）
-
-### 2.1 schema=3 逻辑字段
-
-| 字段 | 必填 | 说明 |
-|---|---|---|
-| `episode_index` | ✅ | 容器内播放序，0 起；插入后重编号 |
-| `season` / `episode_no` / `episode_part` | ✅ | 内容坐标；`-1` = 无该概念，`part=0` 普通集、`1/2` 表 13-1/13-2。用于回查资料库，**不是**标题/来源 |
-| `container_format` | ✅ | payload 内封装容器枚举（mp4/webm/mkv/ts/other）；**音视频内容字节的封装格式存这里** |
-| `base` / `total` | ✅ | 本集**完整媒体容器字节**在 `.ohc` 内的 `[base, base+total)`；`total` 是 Range 分母 |
-| `duration_ms` / `size_bytes` | ✅ | 技术基础信息；`size_bytes` 写入时等于 `total`，0 = 未知 |
-| `width` / `height` | ✅ | 视频技术基础信息；0 = 未知 |
-| `video_codec` / `video_profile` / `pixel_format` / `bit_depth` | ✅ | 视频编码维度枚举（§2A.3），H.264/H.265/AV1 等**底层编码存这里** |
-| `audio_codec` / `channels` / `sample_rate_hz` | ✅ | 音频编码维度枚举与采样信息（§2A.3） |
-| `bitrate_kbps` | ✅ | 本集 payload 平均总码率（视频+音频），0 = 未知 |
-| `playable` / `seekable` / `audio_risk` | ✅ | 三态/二态/四态判据（§2A.3）；`audio_risk` 覆盖 DTS 静默丢声与 AC3/EAC3 跨内核分歧 |
-| `payload_hash` | ✅ | `xxHash64(seed=0)` 覆盖本集 `[base, base+total)`；必须非 0 |
-
-**内容位置定义**：音视频字节**不分轨存放**，而是以源媒体容器（MP4/WebM 等）的完整字节作为一个 payload 块连续存放；音视频在该容器内由原封装交错/复用。一个 `item` = 一个可独立播放的视频文件字节段；多个视频 = 多条记录 + 多个顺序 payload 块。
-
-**明确不存**（违反即不是 `.ohc` 写入格式）：`title`、`source`、`created_at`、合集标题、`note`、`file` / `file_path`、任何绝对路径、`codec_detail` JSON、注释/扩展字符串。需要这些信息时由 UI 调资料库 API，依据 `season/episode_no/episode_part` 或外部映射回查，不从 `.ohc` 读。
-
-### 2.2 schema=2 兼容读（旧文件）
-
-旧 JSON 顶层 `schema:2` 可含 `title/source/created_at/items[].file/title/note`；读取时只转换为统一 `items[]`，**不写回、不升级、不复制媒体字节**。旧字段只用于兼容路径解释，不构成新写入格式；`items[].base/total` 在旧文件中是外部文件内坐标，在新文件中恒为 `.ohc` 容器内绝对偏移。
-
----
-
-## 2A. 字节级布局（schema=3 · 自包含容器 · 写入格式）
-
-> **为什么要这一节**：用户 2026-11-26 原话「第一字节放什么，第二字节，3,4,5,6....」以及「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小啊」。M12 进一步纠正：`.ohc` 必须**自己装视频**，不是指向外部文件的索引。用户随后澄清「.ohc=mp4=av1」是「可直接播放」的举例，底层仍为 H.264/H.265/AV1 等。因此 schema=3 = 自包含容器：64 B 头 + 80 B/集定长记录 + payload 区；无字符串表、无扩展块、无外部路径。
-> **统一约定**：所有多字节整数为**小端序 LE**；所有偏移从文件第 0 字节起算；未用字节必须写 0；文件末尾不得有冗余字节。
-
-### 2A.1 全文件分区（偏移闭合，可逐字节校验）
-
-| 区间 | 内容 | 长度 |
-|---|---|---|
-| `0x00–0x3F` | 固定头（§2A.2） | 64 B |
-| `0x40 + i*80` … `0x40 + i*80 + 79` | 第 `i` 集固定记录（§2A.3），`i = 0..item_count-1` | 80 B/集 |
-| `payload_start` … | **payload 区**（§2A.5）：每集一个完整可播媒体容器字节段，按记录顺序连续存放，最多 7 B 对齐补零 | `payload_length` |
-| 文件总长 | `payload_start + payload_length` | 恒等式，违者判损坏 |
-
-> `payload_start = 64 + item_count*80`；`payload_end = max(base + total)`；`payload_length = payload_end - payload_start`。音视频内容的**位置与大小由每条记录的 `base`（`.ohc` 内绝对偏移）与 `total`（字节长度）给出**，不存在「外部文件模式」。
-
-### 2A.2 头 64 字节（逐字节）
-
-| 字节位置（十六进制 / 十进制序号） | 长度 | 字段 | 值 / 含义 |
+| 校验值 | 覆盖范围 | 算法 | 何时写 0 / 何时必须比对 |
 |---|---|---|---|
-| `0x00–0x07`（第 1–8 字节） | 8 | magic | `4F 48 43 33 0D 0A 1A 0A`，即 `OHC3\r\n\x1a\n` |
-| `0x08`（第 9） | 1 | major | `0x03` |
-| `0x09`（第 10） | 1 | minor | `0x00`（本版固定 0） |
-| `0x0A–0x0B`（第 11–12） | 2 | header_size `u16` | `0x0040` → 字节 `40 00` |
-| `0x0C–0x0F`（第 13–16） | 4 | flags `u32` | bit0=self-contained（恒 1）；bit1=index checksum 有效；bit2=media checksum 有效；bit3=按集序排序；bit4–31 必须为 0。默认 `0x00000007` → `07 00 00 00` |
-| `0x10–0x13`（第 17–20） | 4 | item_count `u32` | 集数；上限 1,000,000，`0` 允许（空合集） |
-| `0x14–0x17`（第 21–24） | 4 | record_size `u32` | `0x00000050` = 80 → `50 00 00 00` |
-| `0x18–0x1F`（第 25–32） | 8 | payload_start `u64` | = `64 + item_count*80` |
-| `0x20–0x27`（第 33–40） | 8 | payload_length `u64` | = `payload_end - payload_start` |
-| `0x28–0x2F`（第 41–48） | 8 | media_checksum `u64` | 全部 payload 字节按集序拼接后的 `xxHash64(seed=0)`，不含对齐补零；flags bit2=0 时写 0 |
-| `0x30–0x37`（第 49–56） | 8 | reserved | 全 0 |
-| `0x38–0x3F`（第 57–64） | 8 | index_checksum `u64` | `xxHash64(seed=0)` 覆盖 `[0x00,0x38) || [0x40,payload_start)`（两段拼接，不含本字段与 payload 区）；flags bit1=0 时写 0 |
+| `index_checksum`（`0x38–0x3F`） | `[0x00, 0x38)` 的 56 B **拼上** `[0x40, payload_start)` 的整张记录表；**不含**本字段与 payload | `xxHash64(seed=0)` | flags bit1=0 时写 0；bit1=1 时必须重算比对，不符 `checksum mismatch` |
+| `payload_hash`（记录 `+64–+71`） | 仅本集 `[base, base+total)`，**不含补零** | `xxHash64(seed=0)` | 恒非 0；不符 `payload hash mismatch` |
+| `media_checksum`（`0x28–0x2F`） | 各集 `[base, base+total)` 按 `episode_index` 顺序**拼接**，不含补零 | `xxHash64(seed=0)` | flags bit2=0 时写 0；bit2=1 时必须比对，不符 `media checksum mismatch` |
 
-### 2A.3 第 i 集记录 80 字节（偏移相对记录起点；绝对 = `0x40 + i*80 + 相对偏移`）
+### 4.5 schema=2 兼容读字段差异（旧文件，只读）
 
-| 相对字节 | 长度 | 字段 | 值 / 含义 |
-|---|---|---|---|
-| `+0–+3` | 4 | `episode_index` `u32` | 容器内播放序，0 起；插入后重编号 |
-| `+4–+5` | 2 | `season` `i16` | `-1` = 无季概念 |
-| `+6–+7` | 2 | `episode_no` `i16` | `-1` = 无集概念 |
-| `+8` | 1 | `episode_part` `u8` | `0` 普通集；`1/2` 表 13-1/13-2；其它非法 |
-| `+9` | 1 | `container_format` `u8` | payload 内封装容器：0 unknown；1 mp4；2 webm；3 mkv；4 ts；9 other |
-| `+10` | 1 | `video_codec` `u8` | 底层视频编码：0 unknown；1 h264；2 hevc/h265；3 vp9；4 av1；5 mpeg4；6 mpeg2video；7 prores；8 ffv1；9 other |
-| `+11` | 1 | `audio_codec` `u8` | 底层音频编码：0 unknown；1 aac；2 mp3；3 flac；4 opus；5 ac3；6 eac3；7 dts；8 none；9 other |
-| `+12` | 1 | `video_profile` `u8` | 0 unknown；1 h264 baseline；2 h264 main；3 h264 high；4 h264 high10；5 hevc main；6 hevc main10；7 av1 main；8 av1 high；9 other |
-| `+13` | 1 | `pixel_format` `u8` | 0 unknown；1 yuv420p；2 yuv420p10le；3 yuv422p；4 yuv444p；9 other |
-| `+14` | 1 | `bit_depth` `u8` | 0 unknown；8 / 10 / 12；其它值非法 |
-| `+15` | 1 | `channels` `u8` | 0 unknown / none；1–8 实际声道数；9 other；其余非法 |
-| `+16–+23` | 8 | `base` `u64` | 本集完整媒体容器字节起点：`.ohc` 内绝对偏移，恒 `>= payload_start` |
-| `+24–+31` | 8 | `total` `u64` | 本集完整媒体容器字节长度：`[base, base+total)`；Range 分母即此值 |
-| `+32–+39` | 8 | `duration_ms` `u64` | 0 = 未知 |
-| `+40–+47` | 8 | `size_bytes` `u64` | 写入时等于 `total`，0 = 未知 |
-| `+48–+49` | 2 | `width` `u16` | 0 = 未知 |
-| `+50–+51` | 2 | `height` `u16` | 0 = 未知 |
-| `+52–+55` | 4 | `sample_rate_hz` `u32` | 0 = 未知；否则 8000–192000 |
-| `+56–+59` | 4 | `bitrate_kbps` `u32` | 本集 payload 平均总码率（视频+音频）；0 = 未知 |
-| `+60` | 1 | `playable` `u8` | 0 未探测；1 可播；2 不可播（**不是 bool**：三态） |
-| `+61` | 1 | `seekable` `u8` | 0 不可定位/未探测；1 可随机定位 |
-| `+62` | 1 | `audio_risk` `u8` | 0 未探测；1 安全；2 跨内核分歧；3 静默失败（DTS 类） |
-| `+63` | 1 | reserved | 全 0 |
-| `+64–+71` | 8 | `payload_hash` `u64` | `xxHash64(seed=0)` 覆盖该集 payload `[base, base+total)`；**必须非 0** |
-| `+72–+79` | 8 | reserved | 全 0 |
+| 项 | schema=2（旧 JSON） | schema=3（本文写入格式） |
+|---|---|---|
+| 首字节 | `0x7B`（`{`） | `0x4F`（`O`） |
+| 组织方式 | JSON 对象，`items[]` 含 `file/title/note` | 定长二进制头 + 记录 + payload |
+| `base/total` 坐标 | **外部文件内**坐标 | **`.ohc` 容器内**绝对偏移 |
+| 业务元数据 | 允许 `title/source/created_at` | 不存在，UI 用季/集/分段回查资料库 |
+| 读行为 | 转换为统一 `items[]`，**不写回、不升级、不复制媒体字节** | 按 §5.2 解析 |
+| 升级为 schema=3 | — | 必须用户显式确认「复制媒体字节进 `.ohc`」，走 §5.5，旧文件保留 |
 
-> **容器与编码的关系**：`container_format` 描述 payload 里装的是什么封装（MP4/WebM/…），`video_codec`/`audio_codec` 描述封装内部的底层编码（H.264/H.265/AV1/AAC/…）。`.ohc` 不发明新编码；写入默认原样复制可播源容器字节，只有离线 L1/L2 才会改变封装或编码。
+---
 
-### 2A.4 无字符串表 / 无扩展块
+## 5. 执行方案（照着做能写出代码）
 
-schema=3 **没有**字符串表与扩展块。标题、来源、创建时间、备注、原始文件路径、自定义 JSON 均不在文件内；任何需要这些信息的 UI 通过资料库 API 回查，不允许在 `.ohc` 里塞回一个「兼容字段」。
+> 本节是**可落地的施工顺序**：先建新文件 `ohc.rs` 的两个纯函数，再接路由，再接前端。每一步都有输入、输出、失败判据。
 
-### 2A.5 payload 区（回答「音视频内容放哪儿、多大」）
+### 5.1 实现清单与文件落点
 
-**每条记录的 `base/total` 就是本集完整可播媒体容器字节的位置与大小，坐标系恒为 `.ohc` 自身。**
+| 步骤 | 交付 | 文件落点 | 输入 → 输出 | 完成判据 |
+|---|---|---|---|---|
+| S1 | 常量、类型、错误码 | `download-engine/crates/orig-media/src/ohc.rs`（新） | — → `MAGIC` / `HEADER_SIZE=64` / `RECORD_SIZE=80` / `OhcError` / `OhcContainer` / `OhcItem` | `cargo test -p orig-media ohc` 绿；错误码 11 类齐全 |
+| S2 | 解析器 | 同上 `parse_ohc_bytes(&[u8]) -> Result<OhcContainer, OhcError>` | 文件字节 → 容器结构 | §7.1 每张变异夹具返回指定失败码，FAIL exit 1 |
+| S3 | 写入器 | 同上 `build_ohc_bytes(&[OhcItem]) -> Result<Vec<u8>, OhcError>` | 技术信息 + 各集完整媒体字节 → schema=3 字节 | 产出首 8 B = magic；长度恒等式成立；两个 checksum 可复算 |
+| S4 | 创建/读取路由 | `orig-media/src/routes.rs`：`create_ohc` / `get_ohc_meta` / `get_ohc_segment` | HTTP → 字节/JSON | `/ohc/meta` 只返回技术字段；id 穿越被拒；Range 206 / 越界 416 |
+| S5 | 插入/删除/列表 | `routes.rs`：`POST /api/media/ohc/:id/items`、`GET /api/media/ohc`、`DELETE …` | 位置 + 新集字节 → 原子重写 | 插入前后 id 不变、`base` 全部重排、hash 重算 |
+| S6 | 兼容读与显式升级 | `read_ohc_manifest` 分流；升级入口 | 旧 JSON → 只读 / 显式转 schema=3 | 未确认时拒绝写回；确认后旧文件保留 |
+| S7 | 播放消费 | `tauri-shell/src/api/transcode.ts`、`domains/plugins/TranscodePanel.tsx`、`components/media/VirtualOhcPlayer.tsx` | `items[]` → `<video src>` + error 跳过 | 换 src 无转码进程；`error` 能跳过坏集 |
+| S8 | 验收脚本 | `scripts/verify_ohc_*.py|cjs`（新建） | 夹具 → PASS/FAIL | 每条反向夹具 FAIL 必须 exit 1 |
 
-1. 第一集 `base(0) = payload_start = 64 + item_count*80`。
-2. 后续集 `base(i) = align8(base(i-1) + total(i-1))`，按记录顺序连续存放；每集 payload 紧随前一集（中间最多 7 字节补零，补零不计入任何 `total`）。
-3. `payload_end = max(base(i) + total(i))`；`payload_length = payload_end - payload_start`；文件总长必须等于 `payload_end`，不得有额外尾部字节。
-4. 每集 payload = **一个完整可直接播放的媒体容器字节段**（如一个 MP4/WebM 文件的全部字节），内部音视频已由源封装复用/交错；不是裸 H.264/H.265/AV1 基本流，也不拆音轨单独存。
-5. `container_format` 必须与 payload 实际封装一致；若 `container_format=1(mp4)` 且 `seekable=1`，`moov` 必须在文件前部（faststart）；若为 WebM，`Cues` 必须存在。
-6. 每集 `payload_hash` 必须非 0，校验范围仅为本集 `[base, base+total)`，不含补零。
-7. `media_checksum`（头 `0x28–0x2F`）按集序拼接各集 `[base, base+total)` 后计算，不含补零；flags bit2=0 时可为 0。
-8. 写入后**删除原始媒体文件不影响播放**：`.ohc` 自含全部 payload；`/ohc/segment/:id/:n` 的目标文件恒为 `.ohc` 自身，无 `storage_mode` 分支。
+> **现状校正**：schema=2 的实际创建入口是 `TranscodePanel.tsx`（`createOhc('虚拟合集', …)` → `VirtualOhcPlayer`）；`MediaViewer.tsx` 目前**没有** `.ohc` 选源代码。S7 若要把入口迁到 `MediaViewer`，属于新任务（路线图 O06），不能写成「现状已接」。
 
-> 空间代价明确：schema=3 = 头部 + 记录 + 全部 payload（约 +100% 相对单份源视频）；这是「一个文件统管多集」的必然成本。schema=2 虚拟索引的 +0.0093% 只属于兼容读旧文件，不再用于新写入。
+### 5.2 解析器 `parse_ohc_bytes`：编号步骤 + 伪代码
 
-### 2A.6 解析步骤与失败码（全部 422 + 原因，绝不静默成空列表）
+```rust
+pub const MAGIC: [u8; 8] = [0x4F,0x48,0x43,0x33,0x0D,0x0A,0x1A,0x0A];
+pub const HEADER_SIZE: usize = 64;
+pub const RECORD_SIZE: usize = 80;
 
-1. 读前 8 字节比对 magic → 不符 `bad magic`。
-2. 读 `major/minor` → `major != 3` 报 `unsupported schema`；`minor > 0` 报 `unsupported minor`。
-3. 读 `header_size` → 必须 64，否则 `bad header size`。
-4. 读 flags → bit0 必须为 1（自包含），bit4–31 出现 1 报 `unknown flags`。
-5. 读 `item_count/record_size` → `record_size != 80` 或 count 超上限报 `bad record table`。
-6. 计算 `payload_start = 64 + count*80`；头部 `payload_start/payload_length` 与实算不符报 `bad payload layout`。
-7. 逐记录校验枚举值与 reserved：`episode_part ∈ {0,1,2}`、`container_format ∈ {0,1,2,3,4,9}`、`bit_depth ∈ {0,8,10,12}`、`channels ∈ {0,1..8,9}`、`playable ∈ {0,1,2}`、`seekable ∈ {0,1}`、`audio_risk ∈ {0,1,2,3}`、reserved 全 0、`payload_hash != 0`；违者 `bad record table`。
-8. 校验 payload 区：每条 `base >= payload_start`，按记录顺序 `base(i) = align8(base(i-1)+total(i-1))`（首条 `base(0)=payload_start`），`base+total <= file_len`，且 `file_len == payload_start + payload_length == max(base+total)`，否则 `bad payload layout` / `truncated or trailing bytes`。
-9. 若 flags bit1=1，重算 `[0x00,0x38) || [0x40,payload_start)` 的 xxHash64 与 `index_checksum` 比对，不符报 `checksum mismatch`；逐条重算 `[base,base+total)` 与 `payload_hash` 比对，不符报 `payload hash mismatch`；若 flags bit2=1，重算拼接媒体字节与 `media_checksum` 比对，不符报 `media checksum mismatch`。
-10. schema=2 旧 JSON 文件（首字节 `0x7B`）走兼容读路径，只读转换，不写回；不得把旧 `file/base/total` 当成 schema=3 的容器内坐标。
+pub enum OhcError {
+    BadMagic, UnsupportedSchema, UnsupportedMinor, BadHeaderSize,
+    UnknownFlags, BadRecordTable, BadPayloadLayout,
+    TruncatedOrTrailingBytes, ChecksumMismatch,
+    PayloadHashMismatch, MediaChecksumMismatch,
+}
 
-### 2A.7 写入与「插入增加」的字节行为
-
-- 新建与插入**都整文件原子重写**：写同目录 `<id>.ohc.tmp` → flush/fsync → rename 覆盖原文件。文件名即合集 id，**插入不改 id**。
-- 插入第 `k` 位：`item_count +1` ⇒ `payload_start` 增加 80，必须**重排全部 80 B 记录、重排全部 payload 字节、重算每条 `base`/`payload_hash` 与头部两个 checksum**；不得只在文件尾追加、不得原地挪字节（避免半写态）。
-- 新集完整媒体容器字节由调用方提供并物理写入 payload 区；插入后旧集字节内容不变但绝对偏移改变。
-- schema=2 旧文件**不得静默升级**：可直接读取；要插入必须先由用户显式确认「复制媒体字节进 `.ohc`」，再走完整 schema=3 重写。
-- 文件内没有字符串表或扩展块，因此不存在「复用偏移导致悬空引用」问题；标题/来源仍由资料库层维护。
-
-### 2A.8 示例：2 集合集的前 64 字节（十六进制，checksum 为示意值）
-
-```
-0x00  4F 48 43 33 0D 0A 1A 0A   OHC3....
-0x08  03 00 40 00 07 00 00 00   major=3 minor=0 header=64 flags=0x07
-0x10  02 00 00 00 50 00 00 00   item_count=2 record_size=80
-0x18  E0 00 00 00 00 00 00 00   payload_start=224
-0x20  00 00 40 01 00 00 00 00   payload_length=20971520
-0x28  F0 DE BC 9A 78 56 34 12   media_checksum（示意）
-0x30  00 00 00 00 00 00 00 00   reserved
-0x38  F0 DE BC 9A 78 56 34 12   index_checksum（示意）
+pub fn parse_ohc_bytes(bytes: &[u8]) -> Result<OhcContainer, OhcError> {
+    // 1. 长度下限：先有头才能读
+    if bytes.len() < HEADER_SIZE { return Err(OhcError::TruncatedOrTrailingBytes); }
+    // 2. magic（0x00..0x08）
+    if bytes[0..8] != MAGIC { return Err(OhcError::BadMagic); }
+    // 3. major / minor（0x08 / 0x09）
+    if bytes[8] != 3 { return Err(OhcError::UnsupportedSchema); }
+    if bytes[9] != 0 { return Err(OhcError::UnsupportedMinor); }
+    // 4. header_size（0x0A..0x0C，LE u16）
+    if le_u16(bytes, 0x0A)? != 64 { return Err(OhcError::BadHeaderSize); }
+    // 5. flags（0x0C..0x10，LE u32）与头 reserved（0x30..0x38）
+    let flags = le_u32(bytes, 0x0C)?;
+    if flags & 1 == 0 || flags & !0x0F != 0 { return Err(OhcError::UnknownFlags); }
+    if le_u64(bytes, 0x30)? != 0 { return Err(OhcError::BadHeaderSize); }
+    // 6. item_count / record_size（0x10 / 0x14）
+    let n = le_u32(bytes, 0x10)? as usize;
+    if n > 1_000_000 || le_u32(bytes, 0x14)? != 80 { return Err(OhcError::BadRecordTable); }
+    // 7. payload_start / payload_length（0x18 / 0x20）
+    let ps = le_u64(bytes, 0x18)? as usize;
+    let pl = le_u64(bytes, 0x20)? as usize;
+    if ps != 64 + n * 80 { return Err(OhcError::BadPayloadLayout); }
+    if bytes.len() != ps + pl { return Err(OhcError::TruncatedOrTrailingBytes); }
+    // 8. 逐条记录：枚举、reserved、episode_index 连续性、payload_hash != 0
+    let items = parse_records(bytes, n)?;   // 任一字段非法 ⇒ BadRecordTable
+    // 9. payload 链：base(0)=ps；base(i)=align8(prev_base+prev_total)；
+    //    base+total <= file_len；max(base+total)==ps+pl
+    validate_payload_chain(&items, bytes.len(), ps)?;  // ⇒ BadPayloadLayout
+    // 10. index_checksum / 逐集 payload_hash / media_checksum（按 flags 位决定）
+    verify_checksums(bytes, &items, flags)?;
+    // 11. 首字节 0x7B 的旧 JSON 在入口分流到 read_ohc_manifest，不进本函数
+    Ok(OhcContainer { items, payload_start: ps, payload_length: pl })
+}
 ```
 
-第 0 条记录从 `0x40` 起：`episode_index=0` → `00 00 00 00`；`season=1` → `01 00`；`episode_no=1` → `01 00`；`episode_part=0` → `00`；`container_format=1(mp4)` → `01`；`video_codec=1(h264)` → `01`；`audio_codec=1(aac)` → `01`；`video_profile=3(h264 high)` → `03`；`pixel_format=1(yuv420p)` → `01`；`bit_depth=8` → `08`；`channels=2` → `02`；`base=224` → `E0 00 00 00 00 00 00 00`；`total=10485760` → `00 00 A0 00 00 00 00 00`。后续还有 `sample_rate_hz=48000`、`bitrate_kbps=4000`、`playable/seekable/audio_risk` 与 `payload_hash`。
+**失败码 → HTTP 映射**（路由统一处理，禁止静默成空列表）：
 
-第 1 条 `base=align8(224+10485760)=10485984`，两条完整 MP4 字节段都在**这个 `.ohc` 文件里**：文件总长 `224 + 20971520 = 20971744`，payload 从第 225 字节一直到文件末尾；没有任何 `file_path`、标题或来源字段，删掉原始 mp4 不影响播放。
+| `OhcError` | HTTP | 触发示例 |
+|---|---|---|
+| `BadMagic` | 422 `bad magic` | 首字节改 `0x41` |
+| `UnsupportedSchema` | 422 `unsupported schema` | `major` 改 2 |
+| `UnsupportedMinor` | 422 `unsupported minor` | `minor` 改 1 |
+| `BadHeaderSize` | 422 `bad header size` | `header_size` 改 63 |
+| `UnknownFlags` | 422 `unknown flags` | flags bit0 清 0 或 bit4 置 1 |
+| `BadRecordTable` | 422 `bad record table` | `record_size` 改 79 / 枚举越界 / `payload_hash=0` |
+| `BadPayloadLayout` | 422 `bad payload layout` | `base` 破坏 align8 连续性 |
+| `TruncatedOrTrailingBytes` | 422 `truncated or trailing bytes` | 截断 1 B 或尾部追加 1 B |
+| `ChecksumMismatch` | 422 `checksum mismatch` | `index_checksum` 翻 1 bit |
+| `PayloadHashMismatch` | 422 `payload hash mismatch` | 任一 payload 翻 1 bit |
+| `MediaChecksumMismatch` | 422 `media checksum mismatch` | `media_checksum` 翻 1 bit |
+
+### 5.3 写入器 `build_ohc_bytes`：编号步骤 + 伪代码
+
+```rust
+pub fn build_ohc_bytes(items: &[OhcItem]) -> Result<Vec<u8>, OhcError> {
+    // 1. 每个 item 必须带「完整可播媒体容器字节」与 §4.2 技术字段；
+    //    playable/seekable/audio_risk 取自后端唯一真源（见 §5.7），不得写死值。
+    // 2. 按 episode_index 排序；重编号为 0..N-1（N 上限 1_000_000）。
+    // 3. payload_start = 64 + N*80；base(0) = payload_start。
+    // 4. 依次写入每集字节：base(i) = align8(base(i-1)+total(i-1))；
+    //    中间补 0 使对齐；补零不计入 total。
+    // 5. 逐集 payload_hash = xxHash64(seed=0, bytes[base..base+total])。
+    // 6. media_checksum = xxHash64(按集序拼接各 payload，不含补零)。
+    // 7. 填头：magic / major=3 / minor=0 / header_size=64 /
+    //    flags=0x07 / item_count=N / record_size=80 /
+    //    payload_start / payload_length / media_checksum / reserved=0。
+    // 8. index_checksum = xxHash64(bytes[0..0x38] || bytes[0x40..payload_start])。
+    // 9. 自检：parse_ohc_bytes(&out) 必须 Ok，且长度恒等式成立。
+    Ok(out)
+}
+```
+
+### 5.4 插入 / 删除：整文件原子重写
+
+1. 读旧文件 → `parse_ohc_bytes`；若首字节 `0x7B`，先按 §5.5 处理，不许直接改。
+2. 在第 `k` 位插入新集（或删除第 `k` 集）→ 重编号 `episode_index`。
+3. 调 `build_ohc_bytes` 生成完整新字节——**必须重排全部 80 B 记录与全部 payload**，因为 `payload_start` 随 N 改变；不得只在文件尾追加。
+4. 写同目录 `<id>.ohc.tmp` → `flush`/`fsync` → `rename` 覆盖原文件；**文件名即合集 id，插入不改 id**。
+5. 成功响应后前端对 `/ohc/meta` 原地重取一次；不新增 SSE 通道。
+
+### 5.5 兼容读与显式升级
+
+- `read_file(id)` 先看首字节：`0x7B` → schema=2 JSON 解析；`0x4F` → §5.2。
+- schema=2 只读：返回统一 `items[]`，**不写回、不静默升级**；`file/base/total` 是外部文件坐标，不得当容器内坐标用。
+- 升级需用户显式确认「复制媒体字节进 `.ohc`」：读外部文件字节 → 组装 `OhcItem` → `build_ohc_bytes` 生成新 id 的 schema=3 文件 → 旧文件保留。
+- id 必须做安全字符校验：`read_ohc_manifest()` 当前直接 `ohc_dir.join(format!("{id}.ohc"))`，未校验 `..`/分隔符；新端点前必须堵住。
+
+### 5.6 投递与消费
+
+| 层 | 动作 | 判据 |
+|---|---|---|
+| `GET /ohc/meta?id=` | 解析 → 返回 `items[]`，仅 §4.2 技术字段，**不返回** `title/source/note/file` | 字段越界即 FAIL |
+| `GET /ohc/segment/:id/:n` | 目标恒为 `.ohc` 自身，按 `[base, base+total)` 调 `serve_local_subrange`；不查外部路径、无 `storage_mode` 分支 | 206 + `Content-Range` + `Accept-Ranges`；越界 416 + `bytes */<total>`；ffmpeg 进程 = 0 |
+| 前端播放器 | 每集一个 `<video src>` 指向段端点；`ended` 切下一集；`error` 标记并跳过 | 坏集不卡连播；异 codec 切换 ≈40 ms |
+| 信息展示 | 标题/来源用 `season/episode_no/episode_part` 回查资料库；`playable=0` 显示「未探测」而非「可播」 | 不把未知伪装成已知 |
+
+### 5.7 技术字段取数来源（禁止造假）
+
+| 字段 | 唯一真源 | 禁止做法 |
+|---|---|---|
+| `container_format` / `video_codec` / `video_profile` / `pixel_format` / `bit_depth` / `audio_codec` / `channels` / `sample_rate_hz` / `bitrate_kbps` / `width` / `height` / `duration_ms` | 后端 `orig-media/src/media.rs` 的 `format_json` 探测结果 | 写死 `0` / `None` |
+| `playable` / `audio_risk` | 实际解出视频 + 音频字节的探测（含音轨维度） | `canPlayType` / 扩展名白名单 / 只看视频 codec |
+| `seekable` | 实测是否可随机定位（MP4 faststart / WebM Cues） | 恒写 `true`（非 faststart 4x 会掉到 1.5–2.5） |
+| `base` / `total` / `payload_hash` | `build_ohc_bytes` 按实际字节计算 | 手写估算 / 复制旧值 |
+
+> 已知风险：现网 `derive_direct_playable`（`media.rs` 约 4025–4053）只看容器与视频 codec，无音轨维度；AC3/EAC3 跨内核分歧、DTS 静默丢声且不触发 `error`。补齐音轨判据前，`playable` 只能解释为「视频可解」，必须另看 `audio_risk`。
 
 ---
 
-## 3. 格式（磁盘 / 逻辑结构）
-
-- **schema=3 `.ohc` = 头 + 定长记录 + 全部 payload**：文件长 = `64 + item_count*80 + payload_length`；payload 是每集完整可播媒体容器字节（MP4/WebM 等），相对一份源视频约 **+100% 空间**，这是单文件统管多集的必要代价，不再宣传「+0.0093%」（那只是 schema=2 兼容读旧索引的历史指标）。
-- **自包含是写入格式的定义**：音视频内容字节物理落在 `.ohc` payload 区，`base/total` 是容器内绝对偏移；删除原始媒体文件不影响 `.ohc` 播放。schema=2 旧文件仍可读，但不写回、不静默升级。
-- **文件内只有媒体与技术信息**：季/集/分段、容器格式、视频编码/profile/pixel format/bit depth、音频编码/声道/采样率、码率、时长、尺寸、可播性、位置/大小/校验；没有标题、来源、创建时间、备注、原始路径。这些属于资料库层，UI 通过外部映射回查。
-- **逻辑上「单文件多集」**：对播放与展示而言，一个 `.ohc` = 一个合集，打开即见 `items[]` 剧集列表；对磁盘而言，也是**同一个文件**承载全部 payload，多集按记录顺序连续排列。
-- **可随机定位是硬前提**：写入 payload 的每段必须自含 `moov` 且 `seekable=true`（默认 `+faststart` 或 `-c copy` 成 fMP4）。未分片大文件高倍速会缓冲欠载（4x 掉到 1.5–2.5），remux 后稳定到 3.77–3.83；remux 是**离线一次性零转码**（`-c copy`），不是播放时转码。
-
----
-
-## 4. 读取方式
-
-### 4.1 后端：解析容器
-- `GET /ohc/meta?id=<id>` → 读 `.ohc`：schema=3 走 §2A.6 逐字节解析，schema=2 走旧 JSON 兼容读；返回 `items[]`，仅含技术基础信息（`season/episode_no/episode_part`、`container_format`、`base/total`、`duration_ms/size_bytes`、`width/height`、视频/音频编码维度、码率、`playable/seekable/audio_risk`）。
-- **不返回** `title/source/note/file`；UI 需要展示这些时用季/集/分段回查资料库 API。
-- 只做 id 合法性校验，禁止 `../` 穿越；schema=3 不再需要 `cache::resolve_item_path`，只有 schema=2 兼容读仍走该链。
-
-### 4.2 后端：按集 Range 直投
-- 播放某集 `i`：目标文件恒为 `.ohc` 自身，按 `[base, base+total)` 调用 `serve_local_subrange`，返回 **206 + `Content-Range` + `Accept-Ranges`**，不做任何转码；不存在 `storage_mode` 分支。
-- 字节坐标空间恒为 `.ohc` 容器内 `[base, base+total)`，`Content-Range` 以 `total` 为分母；越界返回 `416 + Content-Range: bytes */<total>`。
-- 投递层 ffmpeg 进程数 = **0**。
-
-### 4.3 前端：消费 /ohc/meta
-- `MediaViewer.tsx` 用 `.ohc` 容器选源，**去掉 stream-first**（不再 `streamSrc ?? src` 一律播 `/stream`）；每个集对应一个 `<video src>` 指向 4.2 的 Range 端点。
-- `VideoPlayer.tsx` 恢复原生 `playbackRate`（2x/4x 由浏览器负责，删 `?speed=N` FRC 变体与 `playbackRate` 锁 1）、原生 `seek`、`ended`；删除 `END_EPSILON_SEC` 兜底（那是 live 流才需要的）。
-
-### 4.4 剧集列表与单集/多集播放
-- 打开 `.ohc` 即展示 `items[]` 为剧集列表（正常多集显示）；点任一集把该集字节投给 `<video>`；单集播与多集播走同一容器、同一端点，区别只在播第几个 `item`。
-
-### 4.5 连播
-- 某集 `ended` → 切到 `items[i+1]` 的 `<video src>`；手动选集直接换 `src`。每集换 `src` 的异 codec 切换 ≈40 ms，与同 codec 无系统差异，无泄漏（8 次切换 JS 堆 +26 KB，video 元素恒为 1）。
-
-### 4.6 error 兜底 + 跳过
-- 中间一集若 `error`（含不可解集不触发 `ended` 的静默失败），必须 `error` → 标记该集 → 跳到下一集，避免纯 `ended` 链条卡死（实测 `ERR-CHAIN`：中间一集 media error 4 时 `ended` 不触发，纯 ended 链会卡死）。
-
-### 4.7 逐集实际探测（不可解格式 / 音轨）
-- **视频**：MPEG-4 Part 2 / MPEG-2 Video / ProRes / FFV1 在两内核（Edge156/Chrome156）均 media error 4；H.264 Hi10P / H.264-MKV 可解 ⇒ 不能按 codec 名一刀切。
-- **音轨**：AAC/MP3/FLAC/Opus/VP9+Opus 两内核一致；**AC3/EAC3 在 Edge 可解、Chrome 静音**；**DTS 两内核都静音且不触发 error、`ended` 照常**（静默失败比硬报错更危险）。
-- 准入判据必须是「**实际解出视频+音频字节**」，不能靠 `canPlayType` 或扩展名白名单（`media.ts::isBrowserNativePlayable` 的旧 hevc/av01 排除名单已过时且双向不可靠）。
-- `playable=false` 的集在列表显式标记，并提供降级路径（离线 `-c copy` 重封装 / 按需转码），不静默丢声音、不卡连播。
-
----
-
-## 5. 不可违反清单（违反即回归）
+## 6. 不可违反清单（铁律）
 
 | # | 铁律 | 依据 |
 |---|---|---|
-| ① | 写入 payload 的每段必须 `seekable=true`（可随机定位）；否则先离线 `-c copy` remux，不得塞整块未分片文件 | 实测 §3；4x 稳定 3.77–3.83 |
-| ② | `codec` / `playable` / `audio_risk` 必须逐集**实际探测**，禁止 `canPlayType` / 扩展名白名单准入 | §4.7；跨内核 AC3/EAC3、DTS 静默失败 |
-| ③ | schema=3 `.ohc` 必须**自包含完整可播 payload**；禁止把「零复制虚拟索引」写成新写入格式（只允许 schema=2 兼容读） | M12/M13 纠错；§1/§3 |
-| ④ | `error` 必须兜底+跳过，纯 `ended` 链不得作为唯一连播机制 | §4.6；ERR-CHAIN |
-| ⑤ | 播放关键路径 ffmpeg = 0；remux / 转码只能是离线一次性作业，与播放解耦 | 用户核心裁定；ffmpeg 实时重编码 14314× 纯字节投递 |
+| ① | 写入 payload 的每段必须 `seekable=true`；否则先离线 `-c copy` remux，不得塞未分片整文件 | §3 实测：4x 稳定 3.77–3.83 vs 1.5–2.5 |
+| ② | `codec` / `playable` / `audio_risk` 必须逐集实际探测（含音频字节），禁止 `canPlayType` / 扩展名白名单 | §5.7；AC3/EAC3/DTS |
+| ③ | schema=3 必须自包含完整可播 payload；「零复制虚拟索引」只允许 schema=2 兼容读 | M12/M13；§1/§2/§4 |
+| ④ | `error` 必须兜底 + 跳过，纯 `ended` 链不得作为唯一连播机制 | ERR-CHAIN 实测：media error 4 时 `ended` 不触发 |
+| ⑤ | 播放路径 ffmpeg = 0；remux / 转码只能是离线作业 | 播放投递实测定案 |
 | ⑥ | 路径解析走 `cache::resolve_item_path` / `Store::download_root()`，禁 `config.download_dir` 直拼 | BUG-420/421/772 |
-| ⑦ | 投递坐标恒 `[base, base+total)`，`Content-Range` 以 `total` 为分母；越界 416 | routes.rs::serve_local_subrange |
-| ⑧ | **写入 `schema=3`**（§2A 字节级布局），schema=2 仅兼容读；改布局升版本并同步本文，不得原地改语义 | 与旧 OHC1 隔离；2026-11-26 用户要求字节级定义 |
-
----
-
-## 6. 代码落点（实现前须对齐）
-
-| 层 | 落点 | 要改什么 |
-|---|---|---|
-| 容器形态 | `.ohc` schema=3（本文 §2A） | 自包含：64 B 头 + 80 B/集记录 + 完整可播 payload；不存标题/来源/路径 |
-| 后端解析 | `routes.rs` 新 `ohc.rs` 解析器 | 按 §2A.6 逐字节解析；schema=2 只读兼容；禁止 id 穿越 |
-| 后端投递 | `routes.rs::serve_local_subrange` | 目标恒为 `.ohc` 自身，按 `[base,base+total)` Range 直投，ffmpeg=0 |
-| 离线准备 | `transcode.rs::enqueue_collection` | 只做 `-c copy` remux / faststart，与播放解耦；不保留「打包中/已完成」播放时作业态 |
-| 前端选源 | `MediaViewer.tsx` | 去 stream-first，按 `.ohc` 容器选源 |
-| 前端播放 | `VideoPlayer.tsx` | 恢复原生 playbackRate/seek/ended，删 FRC 变体 + END_EPSILON_SEC |
-| 能力判定 | `media.ts::isBrowserNativePlayable` | 改逐集实际探测（含音频字节），不可解集标记+降级 |
-| 错误兜底 | `MediaViewer.tsx` / `VideoPlayer.tsx` 的 ended 链 | 加 error → 标记 → 跳过 |
+| ⑦ | 投递坐标恒 `[base, base+total)`，`Content-Range` 以 `total` 为分母；越界 416 | `routes.rs::serve_local_subrange` |
+| ⑧ | 写入 `schema=3`（§2–§5）；schema=2 仅兼容读；改布局必须升版本并同步本文，不得原地改语义 | 用户 2026-11-26 字节级定义要求 |
 
 ---
 
 ## 7. 验收判据（可反向证伪）
 
-| # | 正向判据 | 反向变异（必须 FAIL / exit 1） |
+### 7.1 逐字节变异夹具（解析器必须返回指定失败码）
+
+| 夹具 | 对合法 schema=3 文件的变异 | 期望失败码 |
 |---|---|---|
-| V1 | `/ohc/meta` 一次请求返回整张 `items[]` 剧集列表 | 列表缺失任一项 ⇒ FAIL |
-| V2 | 单集播放 `duration` 有限且准确、`seek` 误差 0、`ended` 触发 | live 流（duration 漂移 / seek 误差 2.883 / ended=false）⇒ FAIL |
-| V3 | 4x 有效倍速稳定（分片源 3.77–3.83） | 未分片整文件 4x 掉到 1.5–2.5 ⇒ 该集 `seekable` 判定 FAIL |
-| V4 | 跨集 `ended` 连播，切换 ≈40 ms，无泄漏 | 中间集 `error` 卡死连播 ⇒ FAIL（ERR-CHAIN） |
-| V5 | 播放路径 ffmpeg 进程 = 0 | 出现 ffmpeg 转码子进程 ⇒ FAIL |
-| V6 | schema=3 文件删除所有原始媒体后仍可播；文件长恒等式成立 | `.ohc` 仍引用外部 `file/base/total` ⇒ FAIL（M12 反向判据） |
-| V7 | 不可解集 `playable=false` 在列表标记、不静默失败 | AC3/EAC3/DTS 被当作可播或静默丢声 ⇒ FAIL |
-| V8 | schema=3 不写 `title/source/file/note` 且 `/ohc/meta` 不返回这些字段 | 文件里出现外部路径或业务元数据 ⇒ FAIL |
+| F01 | `bytes[0] = 0x41` | `bad magic` |
+| F02 | `bytes[8] = 0x02` | `unsupported schema` |
+| F03 | `bytes[9] = 0x01` | `unsupported minor` |
+| F04 | `header_size` 改为 63 | `bad header size` |
+| F05 | flags bit0 清 0（或 bit4 置 1） | `unknown flags` |
+| F06 | `record_size` 改为 79 / 任一枚举越界 / `payload_hash` 写 0 | `bad record table` |
+| F07 | 某条 `base` 破坏 `align8` 连续性 | `bad payload layout` |
+| F08 | 文件截断 1 B / 尾部追加 1 B | `truncated or trailing bytes` |
+| F09 | `index_checksum` 翻 1 bit | `checksum mismatch` |
+| F10 | payload 区任意 1 bit 翻转（不修 hash） | `payload hash mismatch` |
+| F11 | `media_checksum` 翻 1 bit（其余校验保持正确） | `media checksum mismatch` |
+| F12 | 2 集文件插入第 3 集 | id 不变、count=3、三条 `base` 全重排、hash 全重算 |
+| F13 | 删除全部原始媒体文件 | schema=3 仍可播完 → 否则 FAIL（M12 反向判据） |
+| F14 | 扫 schema=3 文件字节与 `/ohc/meta` 响应 | 找不到 `title/source/file/note` 字段；若出现 ⇒ FAIL |
+| F15 | H.264/MP4 与 AV1/WebM 各 1 集 | `container_format` 与 payload 一致、codec 保持 `1`/`4`；若强制转 AV1 ⇒ FAIL |
+
+### 7.2 执行方式
+
+- 解析器单测：`cargo test -p orig-media ohc`；每个夹具一项，FAIL 必须 exit 1。
+- 端到端脚本：`scripts/verify_ohc_format.py`（待建，S8；建好后命令 `python scripts/verify_ohc_format.py --fixtures`），用 §7.1 的字节夹具驱动真实 daemon `/ohc/meta`。
+- 播放验收：`tauri-shell/verify/verify_hevc_direct_capability.cjs` 可作可解性参考；断言 ffmpeg 进程数 = 0、`error` 跳过生效。
+
+### 7.3 端到端判据
+
+| # | 正向判据 | 反向（必须 FAIL） |
+|---|---|---|
+| V1 | `/ohc/meta` 一次返回整张 `items[]` | 列表缺任一项 |
+| V2 | 单集 `duration` 有限且准确、`seek` 误差 0、`ended` 触发 | live 流行为（duration 漂移 / seek 2.883 / ended=false） |
+| V3 | 4x 稳定（分片源 3.77–3.83） | 未分片整文件 4x 掉到 1.5–2.5 |
+| V4 | 跨集 `ended` 连播，切换 ≈40 ms，无泄漏 | 中间集 `error` 卡死连播 |
+| V5 | 播放路径 ffmpeg 进程 = 0 | 出现转码进程 |
+| V6 | 删源后仍可播；文件长恒等式成立 | 仍引用外部 `file/base/total` |
+| V7 | 不可解集 `playable=false` 显式标记 | AC3/EAC3/DTS 被当作完全可播 |
+| V8 | 文件与 meta 均无业务元数据 | 出现外部路径或标题/来源 |
 
 ---
 
-## 8. 与决策档的关系
+## 8. 与决策档 / 其他文档的关系
 
-- 本文是**实质规格（WHAT / HOW）**；`docs/design/decisions/ohc-core-ruling-2026-11-09.md` 是**核心需求裁定（WHY）**，`docs/design/decisions/playback-delivery-choice-2026-11-09.md` 是**播放投递实测定案（A′ 选哪个 + 四条约束 + 代码落点）**。改代码前先对齐本文，再参考两份决策档。
-- 旧 OHC1 二进制容器（`och.rs` 历史实现、`feature-ohc.md` 旧端到端）已作废，仅 `BUG-851` 留作实现与裁定证据，不得当作格式真源。
+- 本文是**字节级唯一真源（WHAT / HOW）**；`decisions/ohc-core-ruling-2026-11-09.md` 是核心需求（WHY）；`decisions/playback-delivery-choice-2026-11-09.md` 是 A′ 实测定案；`decisions/ohc-binary-layout-ruling-2026-11-26.md` 是 M10–M13 字节级纠错；`decisions/ohc-development-status-roadmap-2026-11-26.md` 是状态与排期；`specs/feature-ohc.md` 是端到端检索主线。
+- 旧 OHC1 二进制容器（`och.rs` 历史实现、旧 `feature-ohc.md`）已作废，仅 `BUG-851` 留作证据，不得当格式真源。
+- 本文每次改字节语义必须升 schema 并同步 §2–§5；schema=3 落地前修订不另升版本。
 
 ## 变更记录
 
-- 2026-11-09 初版：旧 OHC1 二进制容器规格（已 `superseded`，见历史 `docs/design/specs/feature-ohc.md` 与 `BUG-851.md`）。
-- 2026-11-09 重写：依核心裁定（去 ffmpeg 中间转码层、散列文件统管成单文件多集播）与 A′ 实测定案（虚拟索引 + 按集 Range 直投 + 原生 `<video>` + `ended` 连播），将本文重写为**唯一可实现的 .ohc 虚拟索引规格**，覆盖格式定义 / 读取方式 / 格式三件事，`status: decided`。未改任何产品代码。
-- 2026-11-26 补 §2A：用户指出 JSON 不定义「第一字节放什么」，新增 schema=3 定长二进制布局；schema=2 JSON 降为兼容读。裁定过程见 `docs/design/decisions/ohc-binary-layout-ruling-2026-11-26.md`。
-- 2026-11-26 **M12 核心纠错**：用户指出「.ohc 单个文件负责保存视频、多集、基础信息；不存标题/来源等视频数据外信息」。§1–§7 改为**自包含容器**：payload 必在 `.ohc` 内，删除字符串表/扩展块/`storage_mode`/外部路径，Range 目标恒为 `.ohc` 自身。schema=2 仅兼容读。
-- 2026-11-26 **M13 字段补全**：用户澄清「.ohc=mp4=av1 是例子，意思是视频可以直接播放，底层还是 h264/h265/av1 这些」。记录扩为 80 B，新增 `container_format` 与 video profile/pixel format/bit depth/audio channels/sample rate/bitrate 字段；明确 payload = 完整可播媒体容器字节（MP4/WebM 等），音视频不分轨、不强制 AV1 编码。
+- 2026-11-09 初版：旧 OHC1 二进制容器规格（已作废，见 `BUG-851`）。
+- 2026-11-09 重写：依核心裁定与 A′ 定案，改为虚拟索引 + 按集 Range 直投 + 原生 `<video>` + `ended` 连播。
+- 2026-11-26 补 §2A：用户指出 JSON 不定义「第一字节放什么」，新增 schema=3 定长二进制布局；schema=2 JSON 降为兼容读。
+- 2026-11-26 M12 核心纠错：改为自包含容器，删除字符串表/扩展块/`storage_mode`/外部路径，Range 目标恒为 `.ohc` 自身。
+- 2026-11-26 M13 字段补全：记录扩为 80 B，补 `container_format` 与音视频编码/采样/码率字段；明确 payload = 完整可播媒体容器字节。
+- 2026-11-26 工程化重写：按用户「先字节图，再位置说明，再逐位置定义表，再执行方案」的要求重排全文；字节语义与枚举值未改，只改组织方式与可执行性；补 `parse_ohc_bytes` / `build_ohc_bytes` 步骤、失败码映射、逐字节变异夹具表。
 
 ## 讨论节点台账
 
-> 本文第 15 章（讨论节点台账）：M10–M13 的结论 / 落点 / 触发时机留痕。
+> 本文引用 M10–M13；结论以源档为准，本文只回指。
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
-| `M10` | JSON 示例不构成字节级格式设计；新增 schema=3 定长二进制布局 | 本文 §2A（记录大小后经 M12/M13 调整） | 用户 2026-11-26「第一字节放什么，第二字节，3,4,5,6....」 |
-| `M11` | `base/total` 必须显式回答视频位置与大小；外部默认模式已被 M12 撤回 | 本文 §2A.1/§2A.5 | 用户 2026-11-26「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小」 |
-| `M12` | `.ohc` 改为自包含多视频容器；视频/多集/技术基础信息同文件，标题/来源等不进文件 | 本文 §1/§2/§2A/§3/§4/§7 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息……设计全错」 |
-| `M13` | `.ohc=mp4=av1` 是可直接播放的举例，底层编码仍为 H.264/H.265/AV1；补齐音视频格式字段与 payload 容器语义 | 本文 §1/§2.1/§2A.3/§2A.5/§3/§4.1 | 用户 2026-11-26「这是我举的一个例子，意思是视频可以直接播放，底层还是 h264,h265,av1 这些……音视频格式存哪里，内容存哪里，多个视频等等」 |
+| `M10` | JSON 示例不构成字节级格式；新增 schema=3 定长二进制布局，schema=2 降为兼容读 | `decisions/ohc-binary-layout-ruling-2026-11-26.md §4`；本文 §2/§4 | 用户 2026-11-26「第一字节放什么，第二字节，3,4,5,6....」 |
+| `M11` | `base/total` 必须显式回答「视频在哪、多大」；其 `storage_mode=0` 外部默认模式已被 M12 撤回 | `decisions/ohc-binary-layout-ruling-2026-11-26.md §4`；本文 §3/§4.2 | 用户 2026-11-26「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小」 |
+| `M12` | `.ohc` 是自包含多视频容器：payload、多集、技术基础信息同文件；不存标题/来源/备注/路径 | `decisions/ohc-binary-layout-ruling-2026-11-26.md §4`；本文 §1/§2/§6 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息……不存标题、来源等等视频数据外信息」 |
+| `M13` | `.ohc=mp4=av1` 是可直接播放的举例；底层 H.264/H.265/AV1 原样保留；记录 80 B，补容器/编码/采样/码率；payload = 完整可播媒体容器字节 | `decisions/ohc-binary-layout-ruling-2026-11-26.md §4`；本文 §4.2/§4.3/§5.7 | 用户 2026-11-26「意思是视频可以直接播放，底层还是 h264,h265,av1 这些……音视频格式存哪里，内容存哪里，多个视频等等」 |
