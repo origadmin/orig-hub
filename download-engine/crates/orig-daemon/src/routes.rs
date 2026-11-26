@@ -1502,6 +1502,7 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         classify_rules,
         proxy,
         cors_origins,
+        tg_credential_source,
     ) = {
         let cfg = st.cfg();
         let map = cfg.classify.merged_map();
@@ -1521,12 +1522,23 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
             rules,
             // BUG-876：TG 的有效代理与来源一律由 resolve_tg_env 算，不在响应里
             // 另写一套「大概是这样」的推断。
+            // BUG-1095：同一份解析结果同时供代理与凭证出参，禁止两处各算一遍漂移。
             proxy_out(
                 &cfg,
                 Some(&crate::state::resolve_tg_env(&cfg, &crate::state::tg_data_dir())),
                 Some(&proxy_plugin_entries),
             ),
             cfg.cors_origins.clone(),
+            {
+                let env = crate::state::resolve_tg_env(&cfg, &crate::state::tg_data_dir());
+                // 只回来源与掩码 —— 完整 api_hash 绝不进 HTTP 响应（BUG-1095 判据 4）。
+                serde_json::json!({
+                    "source": env.credential_source.as_deref().unwrap_or("none"),
+                    "apiIdMasked": env.api_id_mask,
+                    "apiHashMasked": env.api_hash_mask,
+                    "updatedAt": env.credential_updated_at,
+                })
+            },
         )
     };
     let plugins = plugins_snapshot(&st).await;
@@ -1569,6 +1581,9 @@ async fn get_config(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::V
         // （用户原话：「"tg_enabled"这些都是什么？毫无共通性…我把TG改成BB，这个还能用吗？」）。
         // 前端按 `id` 取自己那一份，不认识就跳过 ⇒ 换插件不需要改前端。
         "plugins": plugins,
+        // BUG-1095：TG 凭证来源与掩码（单一真源，前端设置页/工作台共用）。
+        // 只含 source + 掩码 + 更新时间，绝无完整 api_hash。
+        "tgCredentialSource": tg_credential_source,
         // BUG-856：`null` = 正常（含尚未创建注册表）；非空 = 读/解析失败的原因。
         "registryError": registry_error,
         // 调试日志（BUG-243）：把**路径**下发给设置-关于页，用户出错时能直接去查，

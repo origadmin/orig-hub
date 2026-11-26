@@ -1434,6 +1434,15 @@ pub struct TgLaunchEnv {
     /// 而用户问的恰好是「我的下载到底走的哪份配置的代理」——两份配置并存时，
     /// 只报「有代理」等于没回答。None = 与 `proxy` 同为 None（直连）。
     pub proxy_source: Option<String>,
+    /// BUG-1095：`api_id`/`api_hash` 的**来源**（`user` / `build` / `bundled` / `none`）。
+    /// 与取值在同一个分支产生，禁止「值来自 A、标签写 B」。只用于出参展示，
+    /// 绝不把完整 hash 带进响应。
+    pub credential_source: Option<String>,
+    /// BUG-1095：掩码（只留末几位），供设置页显示「当前用的是哪一把」，不回显密钥。
+    pub api_id_mask: Option<String>,
+    pub api_hash_mask: Option<String>,
+    /// BUG-1095：用户凭据文件的修改时刻（RFC3339 UTC）；非 user 来源为 None。
+    pub credential_updated_at: Option<String>,
 }
 
 /// `<数据目录>/tg/config.json` 里的可选凭据（桌面壳 `tg_save_config` 写出的那份）。
@@ -1484,13 +1493,47 @@ pub fn load_tg_file_credentials(data_dir: &Path) -> TgFileCredentials {
     }
 }
 
+/// 掩码：只露末 `keep` 位，前面固定四颗星 —— 不回传长度与完整值（BUG-1095）。
+fn mask_tail(s: &str, keep: usize) -> String {
+    let chars: Vec<char> = s.trim().chars().collect();
+    if chars.len() <= keep {
+        return "****".to_string();
+    }
+    let tail: String = chars[chars.len() - keep..].iter().collect();
+    format!("****{tail}")
+}
+
+/// epoch 秒 → RFC3339 UTC（`updatedAt` 用；无 chrono 依赖，手算公历）。
+fn rfc3339_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
 /// 解析本次拉起 orig-tg 要注入的凭据与代理。
 ///
-/// 优先级：
-/// - api_id / api_hash：`[tg]` 段显式配置 〉 `<数据目录>/tg/config.json`
-///   （BUG-094：`download-engine.toml` 常常没有 `[tg]` 段，而桌面壳把凭据写在
-///   `app_data_dir()/tg/config.json`，两边不同源会让拉起的实例永远无凭据）。
-/// - proxy（BUG-935 第五次裁定：**顶层全局 ⇄ 独立互斥**）：
+/// 凭据优先级（BUG-1095 用户裁定 A）：
+///   用户 `<data_dir>/tg/config.json` 〉编译期 `option_env!(ORIG_TG_API_ID/HASH)` 〉
+///   随包 `download-engine.toml [tg]` 〉未配置。
+/// 内部版即使 TOML/编译期预置了密钥，用户仍能在 config.json 覆盖（旧实现反过来，
+/// 正是「内部版想替换也替换不了」的结构性缺口）。
+///
+/// 代理优先级（BUG-935 第五次裁定：**顶层全局 ⇄ 独立互斥**）：
 ///   - `Global`：总开关开 ⇒ TG 与下载一起注入 `[proxy].url`；关 ⇒ 统一直连。
 ///     **禁止各通道单独配置**，`cfg.tg_proxy` 在全局模式下完全不参与取值；
 ///   - `Independent`：才按 TG 通道三档 —— `Direct` 不注入 / `Global` 注入
@@ -1501,22 +1544,97 @@ pub fn load_tg_file_credentials(data_dir: &Path) -> TgFileCredentials {
 /// 来源标签与取值在**同一个 match 分支**里产生（BUG-920）：分两处判会出现
 /// 「值来自 A、标签写着 B」的错配，那比不报更坏；值为 None 时标签必须同为 None。
 /// 纯函数（除了一次尽力而为的**凭据**读取），不产生副作用、不打印内容。
-pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
-    let file = load_tg_file_credentials(data_dir);
-    let pick = |from_cfg: &Option<String>, from_file: &Option<String>| -> Option<String> {
-        from_cfg
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| from_file.clone())
-    };
+/// BUG-1095：凭据优先级解析的**纯函数**（build 值由调用方注入，便于单测覆盖编译期来源）。
+///
+/// 返回值里的 mask 只露末几位；`api_hash` 完整值绝不进这里之外的出参。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TgCredentialView {
+    pub api_id: Option<String>,
+    pub api_hash: Option<String>,
+    pub source: &'static str,
+    pub api_id_masked: Option<String>,
+    pub api_hash_masked: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+pub(crate) fn resolve_tg_credential_priority(
+    file: &TgFileCredentials,
+    build_id: Option<String>,
+    build_hash: Option<String>,
+    cfg: &Config,
+    data_dir: &Path,
+) -> TgCredentialView {
     let non_empty = |v: &Option<String>| -> Option<String> {
         v.as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
+    // 取值与来源标签在同一分支产生（BUG-920 同纪律）：分两处判必然漂移。
+    let (api_id, from_id) = if let Some(v) = non_empty(&file.api_id) {
+        (Some(v), "user")
+    } else if let Some(v) = build_id {
+        (Some(v), "build")
+    } else if let Some(v) = non_empty(&cfg.tg_api_id) {
+        (Some(v), "bundled")
+    } else {
+        (None, "none")
+    };
+    let (api_hash, from_hash) = if let Some(v) = non_empty(&file.api_hash) {
+        (Some(v), "user")
+    } else if let Some(v) = build_hash {
+        (Some(v), "build")
+    } else if let Some(v) = non_empty(&cfg.tg_api_hash) {
+        (Some(v), "bundled")
+    } else {
+        (None, "none")
+    };
+    // 单一来源标签 = 两者中优先级更高者；混源（user id + build hash）按 user 报，
+    // 因为它确实是「用户已覆盖」的状态。
+    let rank = |s: &str| match s {
+        "user" => 3,
+        "build" => 2,
+        "bundled" => 1,
+        _ => 0,
+    };
+    let source = if rank(from_id) >= rank(from_hash) { from_id } else { from_hash };
+    let (api_id_masked, api_hash_masked, updated_at) = if source == "none" {
+        (None, None, None)
+    } else {
+        (
+            api_id.as_deref().map(|s| mask_tail(s, 3)),
+            api_hash.as_deref().map(|s| mask_tail(s, 4)),
+            if source == "user" {
+                std::fs::metadata(data_dir.join("tg/config.json"))
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| rfc3339_utc(d.as_secs()))
+            } else {
+                None
+            },
+        )
+    };
+    TgCredentialView { api_id, api_hash, source, api_id_masked, api_hash_masked, updated_at }
+}
+
+pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
+    let file = load_tg_file_credentials(data_dir);
+    let non_empty = |v: &Option<String>| -> Option<String> {
+        v.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    // 编译期注入（内部版 CI）：option_env! 在构建期展开，公开版为 None。
+    // BUG-1095：rerun-if-env-changed 已在 build.rs 声明，改 env 必重编。
+    let cred = resolve_tg_credential_priority(
+        &file,
+        option_env!("ORIG_TG_API_ID").map(str::to_string),
+        option_env!("ORIG_TG_API_HASH").map(str::to_string),
+        cfg,
+        data_dir,
+    );
     let (proxy, proxy_source): (Option<String>, Option<&'static str>) = match cfg.proxy_strategy {
         ProxyStrategy::Global => {
             if cfg.global_enabled {
@@ -1541,10 +1659,15 @@ pub fn resolve_tg_env(cfg: &Config, data_dir: &Path) -> TgLaunchEnv {
         },
     };
     TgLaunchEnv {
-        api_id: pick(&cfg.tg_api_id, &file.api_id),
-        api_hash: pick(&cfg.tg_api_hash, &file.api_hash),
+        api_id: cred.api_id,
+        api_hash: cred.api_hash,
         proxy,
         proxy_source: proxy_source.map(str::to_string),
+        // 未配置时不造来源标签（与 `TgLaunchEnv::default()` 同语义；前端缺省即 none）。
+        credential_source: (cred.source != "none").then(|| cred.source.to_string()),
+        api_id_mask: cred.api_id_masked,
+        api_hash_mask: cred.api_hash_masked,
+        credential_updated_at: cred.updated_at,
     }
 }
 
@@ -2125,10 +2248,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 反向守卫：`[tg]` 段 / custom 代理一旦显式配置，必须**压过** config.json，
-    /// 否则会把「用户在 toml 里改了凭据」悄悄改回旧值。
+    /// BUG-1095 反向守卫：用户 `config.json` 必须**压过**随包 `[tg]`（旧实现反过来，
+    /// 内部版想替换也替换不了）。代理仍由 TOML 决定，互不串味。
     #[test]
-    fn explicit_config_wins_over_config_json() {
+    fn user_config_wins_over_bundled_toml_bug1095() {
         let dir = std::env::temp_dir().join(format!("orig-daemon-tgcred-cfg-{}", std::process::id()));
         let tg = dir.join("tg");
         std::fs::create_dir_all(&tg).unwrap();
@@ -2147,9 +2270,62 @@ mod tests {
         cfg.tg_proxy.mode = crate::config::ProxyChannelMode::Global;
 
         let env = resolve_tg_env(&cfg, &dir);
-        assert_eq!(env.api_id.as_deref(), Some("999"));
-        assert_eq!(env.api_hash.as_deref(), Some("fff"));
-        assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(env.api_id.as_deref(), Some("123456"), "用户 config.json 必须压过随包 TOML");
+        assert_eq!(env.api_hash.as_deref(), Some("deadbeef"));
+        assert_eq!(env.credential_source.as_deref(), Some("user"));
+        assert_eq!(env.proxy.as_deref(), Some("http://127.0.0.1:8080"), "代理优先级不受影响");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// BUG-1095：四档优先级与来源标签逐档可证伪。build 值由纯函数注入，
+    /// 覆盖 option_env! 在真构建里无法运行时改写的盲区。
+    #[test]
+    fn credential_priority_user_build_bundled_none_bug1095() {
+        use crate::state::{resolve_tg_credential_priority, TgFileCredentials};
+        let dir = std::env::temp_dir().join(format!("orig-daemon-tgprio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = Config::default();
+        cfg.tg_api_id = Some("bundled-id".into());
+        cfg.tg_api_hash = Some("bundledhash0123456789".into());
+        let build = (Some("build-id".to_string()), Some("buildhash0123456789ab".to_string()));
+
+        // ① 四档皆空 ⇒ none，掩码全空
+        let v = resolve_tg_credential_priority(
+            &TgFileCredentials::default(), None, None, &Config::default(), &dir);
+        assert_eq!(v.source, "none");
+        assert_eq!(v.api_id, None);
+        assert_eq!(v.api_hash_masked, None);
+
+        // ② 仅随包 TOML ⇒ bundled
+        let v = resolve_tg_credential_priority(
+            &TgFileCredentials::default(), None, None, &cfg, &dir);
+        assert_eq!(v.source, "bundled");
+        assert_eq!(v.api_id.as_deref(), Some("bundled-id"));
+
+        // ③ 编译期预置压过随包 TOML ⇒ build
+        let v = resolve_tg_credential_priority(
+            &TgFileCredentials::default(), build.0.clone(), build.1.clone(), &cfg, &dir);
+        assert_eq!(v.source, "build");
+        assert_eq!(v.api_id.as_deref(), Some("build-id"));
+        assert_eq!(v.api_hash.as_deref(), Some("buildhash0123456789ab"));
+
+        // ④ 用户输入压过编译期与 TOML ⇒ user，且带 file mtime
+        let user = TgFileCredentials {
+            api_id: Some("111".into()),
+            api_hash: Some("0123456789abcdef0123456789abcdef".into()),
+            proxy: None,
+        };
+        let v = resolve_tg_credential_priority(&user, build.0.clone(), build.1.clone(), &cfg, &dir);
+        assert_eq!(v.source, "user");
+        assert_eq!(v.api_id.as_deref(), Some("111"));
+        assert_eq!(v.api_hash.as_deref(), Some("0123456789abcdef0123456789abcdef"));
+
+        // ⑤ 掩码只露末 3/4 位，完整 hash / 短 id 不回显
+        assert_eq!(v.api_id_masked.as_deref(), Some("****"), "短 id 只回全掩码");
+        assert_eq!(v.api_hash_masked.as_deref(), Some("****cdef"));
+        assert!(!v.api_hash_masked.unwrap().contains("0123"), "掩码泄露了完整 hash 前缀");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

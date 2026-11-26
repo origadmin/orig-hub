@@ -198,6 +198,13 @@ fn walk(root: &Path, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
     /// 库根迁移失败（跨卷复制失败等）时旧目录仍可能在根层，别让它漏进文件管理。
     const ENGINE_OWNED_SUBDIRS: [&str; 2] = ["library", ".orighub"];
 
+    /// BUG-1160：唯一运行存储 = `<download_dir>/.blobs/ab/cd/<hash>`。插件
+    /// `stream-ingest` 的 `output/` 只是归仓前的**中转临时区**，归仓后源字节必须清掉；
+    /// 即便残留，也不得被成品枚举扫成扁平行（同名 ep-N 在不同批次下重复出现）。
+    /// 只排除 `<受管根>/stream-ingest/output/` 这一层，不碰用户自己建的 output 目录。
+    const INGEST_PLUGIN_DIR: &str = "stream-ingest";
+    const INGEST_OUTPUT_DIR: &str = "output";
+
     fn rec(dir: &Path, depth: usize, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
         if depth > MAX_DEPTH || out.len() >= MAX_FILES {
             return;
@@ -219,8 +226,18 @@ fn walk(root: &Path, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
                 .unwrap_or_default();
             // 隐藏项（`.` 开头）一律不进成品；根层的引擎自有目录（library / .orighub）
             // 同样排除 —— 只认根层，用户自己在子目录里建的 `library` 不受影响。
+            // BUG-1160：<受管根>/stream-ingest/output 是插件中转区，不是成品。
+            let in_ingest_plugin = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().eq_ignore_ascii_case(INGEST_PLUGIN_DIR))
+                .unwrap_or(false);
+            let is_plugin_output = is_dir
+                && depth == 1
+                && name == INGEST_OUTPUT_DIR
+                && in_ingest_plugin;
             let skip = name.starts_with('.')
-                || (depth == 0 && ENGINE_OWNED_SUBDIRS.contains(&name.as_str()));
+                || (depth == 0 && ENGINE_OWNED_SUBDIRS.contains(&name.as_str()))
+                || is_plugin_output;
             if is_dir {
                 if !skip {
                     rec(&p, depth + 1, cfg, out);
@@ -372,6 +389,37 @@ mod tests {
         assert_eq!(zip.category, "Archives");
         assert_eq!(zip.kind, "archive");
         assert_eq!(zip.size, 20);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// BUG-1160 判据 8：插件 `stream-ingest/output` 是归仓前的中转区，不是成品存储区。
+    /// 即使源字节尚未清理，也绝不能被 /api/files 扫成扁平「重复 ep-N」。
+    /// 反向证伪：删掉 walk 里的 is_plugin_output 分支 ⇒ 本断言立即 FAIL。
+    #[test]
+    fn enumerate_excludes_stream_ingest_output_bug1160() {
+        let root = std::env::temp_dir().join(format!("orig-files-1160-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let output = root.join("stream-ingest").join("output").join("15731");
+        std::fs::create_dir_all(&output).unwrap();
+        touch(&output, "ep-1.mp4", 100);
+        touch(&output, "cover.png", 50);
+        // 用户自己在别的目录建的 output 不受影响。
+        let user_out = root.join("MyStuff").join("output");
+        std::fs::create_dir_all(&user_out).unwrap();
+        touch(&user_out, "kept.mp4", 20);
+        touch(&root, "normal.mp4", 10);
+
+        let cfg = cfg_with_dir(&root);
+        let mut out = Vec::new();
+        walk(&root, &cfg, &mut out);
+        let paths: Vec<String> = out.iter().map(|f| f.path.clone()).collect();
+        assert!(
+            !paths.iter().any(|p| p.replace("\\", "/").contains("stream-ingest/output")),
+            "BUG-1160: 插件中转区不得作为成品枚举: {paths:?}"
+        );
+        assert!(paths.iter().any(|p| p.ends_with("kept.mp4")),
+            "用户在自己目录建的 output 不得被误伤: {paths:?}");
+        assert!(paths.iter().any(|p| p.ends_with("normal.mp4")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

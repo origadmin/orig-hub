@@ -6573,6 +6573,17 @@ pub async fn delete_media_item(
     State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(delete_media_item_core(&st, id).await?))
+}
+
+/// BUG-1195：**唯一**的「删条目连字节」执行链内核，供单条删除与「删剧集连源」共用。
+///
+/// 禁止在剧集删除里复制一份等价 SQL —— 那会让 BUG-051/135/162 的纪律（先清 TG 标记、
+/// 引用计数归零才 unlink、失败如实上报）出现第二份会漂移的实现。
+pub(crate) async fn delete_media_item_core(
+    st: &Arc<AppState>,
+    id: i64,
+) -> Result<serde_json::Value, ApiError> {
     // 先取出来：既用于「删字节 + 清 TG 缓存副本」，也用于**如实回报删了几条**。
     let existing = st
         .store
@@ -6593,7 +6604,7 @@ pub async fn delete_media_item(
         // 复用 `cache::reset_tg_flag`（唯一实现，清字节那条链也用它）：**失败即中止**，
         // 与本文件此前吞掉失败的做法相反——留一个清不掉的 `downloaded` 标记，
         // 等于把「删了又回来」这个 bug 固化成数据。
-        if !crate::cache::reset_tg_flag(&st, &item.source, &item.ref_key).await {
+        if !crate::cache::reset_tg_flag(st, &item.source, &item.ref_key).await {
             return Err(ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &format!(
@@ -6617,7 +6628,7 @@ pub async fn delete_media_item(
             .await
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
         if let Some(p) = item.file_path.as_deref() {
-            let dir = crate::cache::download_dir(&st).await;
+            let dir = crate::cache::download_dir(st).await;
             let lib_root = st.store.library_root().await;
             let absolute = crate::cache::resolve_item_path(&lib_root, p);
             let absolute_str = absolute.to_string_lossy().into_owned();
@@ -6654,7 +6665,7 @@ pub async fn delete_media_item(
     if let Some(e) = bytes_error {
         body["bytesError"] = json!(e);
     }
-    Ok(Json(body))
+    Ok(body)
 }
 
 /// 解析 TG 引用 `"<chat_id>:<message_id>"`（缓存即入库的 ref 约定）。
@@ -12763,20 +12774,69 @@ pub async fn patch_media_series(
     Ok(Json(json!({"ok": true})))
 }
 
-/// `DELETE /api/media/series/:id` — 删剧集（内容条目保留，仅解除归属）。
+/// BUG-1195：`DELETE /api/media/series/:id` 的可选请求体。
+///
+/// `deleteSource` 缺省 **false** —— 旧调用方（无请求体）行为逐字不变。
+/// camelCase 与 media 端点其余出参一致。
+#[derive(Debug, Deserialize, Default)]
+pub struct DeleteSeriesReq {
+    #[serde(rename = "deleteSource", default)]
+    pub delete_source: bool,
+}
+
+/// `DELETE /api/media/series/:id` — 删剧集（默认内容条目保留，仅解除归属）。
 ///
 /// 走**用户显式**删剧入口（BUG-126）：连带清掉这部剧的墓碑（按 `series_id` 与按
 /// `source_key` 两种形态）。不能用低层 `delete_series` —— 那条是自动成剧回滚用的，
 /// 清了墓碑会让「用户摘除」的记录被回滚抹掉，下次同步复活。
+///
+/// BUG-1195：勾选 `deleteSource` 时，先对这部剧每个分集条目调用**唯一**清理链
+/// [`delete_media_item_core`]（清 TG 标记 → 引用计数归零才 unlink → 删条目），
+/// 全部完成后再删剧集。硬失败（如 TG 标记清不掉）直接 500 且不删剧集；字节删除
+/// 失败不中止但如实带 `bytesErrors`，绝不显示「全部成功」。
 pub async fn delete_media_series(
     State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
+    body: Option<Json<DeleteSeriesReq>>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let delete_source = body.map(|b| b.0.delete_source).unwrap_or(false);
+    let mut items_removed = 0i64;
+    let mut bytes_removed = 0i64;
+    let mut bytes_errors: Vec<serde_json::Value> = Vec::new();
+    if delete_source {
+        let ids = st
+            .store
+            .series_episode_item_ids(id)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        let mut seen = std::collections::HashSet::new();
+        for iid in ids {
+            if !seen.insert(iid) {
+                continue;
+            }
+            let res = delete_media_item_core(&st, iid).await?;
+            if res.get("removed").and_then(|v| v.as_i64()).unwrap_or(0) > 0 {
+                items_removed += 1;
+            }
+            if res.get("bytesRemoved").and_then(|v| v.as_bool()).unwrap_or(false) {
+                bytes_removed += 1;
+            }
+            if let Some(e) = res.get("bytesError") {
+                bytes_errors.push(json!({"itemId": iid, "error": e}));
+            }
+        }
+    }
     st.store
         .delete_series_explicit(id)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({
+        "ok": true,
+        "deleteSource": delete_source,
+        "itemsRemoved": items_removed,
+        "bytesRemoved": bytes_removed,
+        "bytesErrors": bytes_errors,
+    })))
 }
 
 pub async fn set_media_series_tags(
