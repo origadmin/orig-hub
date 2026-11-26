@@ -5,7 +5,7 @@ topic: delivery
 module: engine+shell
 decided-by: AI 提案（用户 2026-11-26 明确要求字节级定义）
 decided-at: —
-landed-in: 规格已落入 docs/standards/ohc-format.md §2A；M12/M13 已改为自包含多视频容器（完整可播 payload 必在 .ohc 内，音视频格式字段在 80 B 记录里，不存标题/来源/路径）；代码未实现
+landed-in: 规格已落入 docs/standards/ohc-format.md §2–§4；M12/M13 已改为自包含多视频容器（完整可播 payload 必在 .ohc 内，音视频格式字段在 80 B 记录里，不存标题/来源/路径）；代码未实现
 superseded-by: —
 ---
 
@@ -41,22 +41,22 @@ superseded-by: —
 
 ## 4. 裁定内容
 
-1. 新写入格式 = **schema=3 自包含二进制容器**，逐字节表已写入 `docs/standards/ohc-format.md §2A`（头 64 B / 每集记录 80 B / 完整可播 payload / 逐集与整包校验 / 失败码）。
+1. 新写入格式 = **schema=3 自包含二进制容器**，逐字节表已写入 `docs/standards/ohc-format.md §2–§4`（头 64 B / 每集记录 80 B / 完整可播 payload / 逐集与整包校验 / 失败码）。
 2. `.ohc` **自己保存完整可播媒体容器字节、多集与技术基础信息**；`base/total` 恒为 `.ohc` 内绝对偏移；删除原始媒体文件不影响播放。M11 的 `storage_mode=0` 外部零复制默认模式**撤回**。
 2a. 音视频格式分两处存：`container_format` 写 payload 封装（MP4/WebM/…），`video_codec`/`audio_codec` 及 profile/pixel format/bit depth/channels/sample rate 写底层编码；`.ohc` 不发明编码、不强制 AV1。
 3. 文件内**不存标题、来源、创建时间、备注、原始文件路径、扩展 JSON**；这些信息由资料库层管理，UI 用季/集/分段回查。
 4. schema=2 JSON 降级为**兼容读**：识别首字节 `0x7B` 走旧解析，只读转换，不写回、不静默升级；要升级必须显式确认并复制媒体字节。
 5. `/ohc/meta` 对外仍是 JSON，但只返回技术基础信息，不含业务元数据；字节布局只在 daemon 读写层生效。
 6. 插入 = 原子整文件重写（tmp → fsync → rename），合集 id（文件名）不变；因 `payload_start` 随记录数增加，必须重排全部记录与 payload 并重算校验。
-7. **规格在落地前修订不另升 schema**：schema=3 尚未写码，M12 直接改 §2A；一旦发布，改任何字节语义必须升 `schema` 并同步 §2A，不得原地改含义。
+7. **规格在落地前修订不另升 schema**：schema=3 尚未写码，M12 直接改 §2–§4；一旦发布，改任何字节语义必须升 `schema` 并同步 §2–§4，不得原地改含义。
 
-> 完整字段、枚举编号、示例十六进制、解析失败码见 `docs/standards/ohc-format.md §2A`，本文不复制字节表。
+> 完整字段、枚举编号、示例十六进制、解析失败码见 `docs/standards/ohc-format.md §2–§4`，本文不复制字节表。
 
 ## 5. 落地任务（按序，先规格后代码）
 
 | # | 任务 | 落点 | 判据 |
 |---|---|---|---|
-| B01 | 规格已落 §2A | `ohc-format.md` | 第 1–64 字节与每集 80 B 逐字段可查；音视频格式字段与 payload 语义明确 |
+| B01 | 规格已落 §2–§4 | `ohc-format.md` | 第 1–64 字节与每集 80 B 逐字段可查；音视频格式字段与 payload 语义明确 |
 | B02 | 纯函数解析器 `parse_ohc_bytes(&[u8])` | `orig-media` 独立 `ohc.rs` | 11 类失败码各有反向夹具，FAIL exit 1 |
 | B03 | 自包含写入器 schema=3 | `create_ohc` / 新打包入口 | 生成文件首 8 字节 = magic；视频字节在 payload 区；`payload_hash` 非 0 |
 | B04 | 插入端点整文件重写 | `POST /api/media/ohc/:id/items` | 插入前后合集 id 相同、记录数 +1、全部 `base` 与 payload 重排 |
@@ -71,7 +71,7 @@ superseded-by: —
 - 不在播放关键路径引入解析重试循环；坏文件一次解析失败即 422。
 - schema=3 不写任何外部路径；`/ohc/segment` 目标恒为 `.ohc` 自身，不再走 `cache::resolve_item_path`。
 - 不把标题/来源/备注/创建时间塞回文件「兼容字段」；这些属于资料库层。
-- 不用 `canPlayType` 或扩展名填 `playable`；音轨风险按 §2A.3 的 `audio_risk` 四态记录。
+- 不用 `canPlayType` 或扩展名填 `playable`；音轨风险按 §4.2/§4.3 的 `audio_risk` 四态记录。
 - 不把 `.ohc=mp4=av1` 解释成强制 AV1 重编码；默认原样复制可播容器字节，编码统一属 L2 显式路径。
 - 不静默把 schema=2 虚拟索引升级成 schema=3；复制媒体字节必须有用户显式确认。
 
@@ -91,7 +91,7 @@ superseded-by: —
 
 ## 8. 关联
 
-- 实质规格：`docs/standards/ohc-format.md §2A`。
+- 实质规格：`docs/standards/ohc-format.md §2–§4`。
 - 检索主线：`docs/design/specs/feature-ohc.md`。
 - 新需求评估：`docs/design/decisions/ohc-capability-evaluation-2026-11-26.md`（其中 O02 的 schema=3 由本文定义）。
 - 核心裁定：`docs/design/decisions/ohc-core-ruling-2026-11-09.md`。
@@ -102,7 +102,7 @@ superseded-by: —
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
-| `M10` | JSON 示例不构成字节级格式设计；新增 schema=3 定长二进制布局（64 B 头 + 记录表，记录大小经 M12/M13 定为 80 B），schema=2 降为兼容读 | `ohc-format.md §2A`、本文 §4 | 用户 2026-11-26「第一字节放什么，第二字节，3,4,5,6....」 |
-| `M11` | `base/total` 必须显式回答「视频在哪、多大」；当时提出的 `storage_mode=0` 外部默认模式**已被 M12 撤回**，保留的只有 `payload_hash` 与「位置/大小必须显式」 | `ohc-format.md §2A.3/§2A.5`、本文 §4 | 用户 2026-11-26「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小」 |
-| `M12` | `.ohc` 是自包含多视频容器：payload、多集、技术基础信息在一个文件里；不存标题/来源/备注/路径等视频数据外信息 | `ohc-format.md §1/§2/§2A/§3/§4/§5/§7`、本文 §1/§4 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息等等的统合数据，但是不存标题，来源等等视频数据外信息，初衷纠错的，设计全错」 |
-| `M13` | `.ohc=mp4=av1` 是可直接播放的举例，底层仍为 H.264/H.265/AV1；记录扩为 80 B，补 `container_format` 与音视频编码/采样/码率字段；payload = 完整可播媒体容器字节，音视不分轨、不强制 AV1 | `ohc-format.md §1/§2.1/§2A.3/§2A.5/§3/§4.1`、本文 §1/§4/§7 | 用户 2026-11-26「这是我举的一个例子，意思是视频可以直接播放，底层还是 h264,h265,av1 这些……音视频格式存哪里，内容存哪里，多个视频等等」 |
+| `M10` | JSON 示例不构成字节级格式设计；新增 schema=3 定长二进制布局（64 B 头 + 记录表，记录大小经 M12/M13 定为 80 B），schema=2 降为兼容读 | `ohc-format.md §2–§4`、本文 §4 | 用户 2026-11-26「第一字节放什么，第二字节，3,4,5,6....」 |
+| `M11` | `base/total` 必须显式回答「视频在哪、多大」；当时提出的 `storage_mode=0` 外部默认模式**已被 M12 撤回**，保留的只有 `payload_hash` 与「位置/大小必须显式」 | `ohc-format.md §4.2/§2.4`、本文 §4 | 用户 2026-11-26「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小」 |
+| `M12` | `.ohc` 是自包含多视频容器：payload、多集、技术基础信息在一个文件里；不存标题/来源/备注/路径等视频数据外信息 | `ohc-format.md §1/§2/§2–§4/§3/§4/§5/§7`、本文 §1/§4 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息等等的统合数据，但是不存标题，来源等等视频数据外信息，初衷纠错的，设计全错」 |
+| `M13` | `.ohc=mp4=av1` 是可直接播放的举例，底层仍为 H.264/H.265/AV1；记录扩为 80 B，补 `container_format` 与音视频编码/采样/码率字段；payload = 完整可播媒体容器字节，音视不分轨、不强制 AV1 | `ohc-format.md §1/§2.1/§4.2/§2.4/§3/§4.1`、本文 §1/§4/§7 | 用户 2026-11-26「这是我举的一个例子，意思是视频可以直接播放，底层还是 h264,h265,av1 这些……音视频格式存哪里，内容存哪里，多个视频等等」 |

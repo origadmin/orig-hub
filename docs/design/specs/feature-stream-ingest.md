@@ -24,7 +24,7 @@ ref: docs/standards/design-doc-standard.md §4；docs/standards/ohc-format.md；
 | 入库怎么生成 .ohc、播放走哪 | §6.3 / §9 |
 | 为什么不用 MSE / 为什么播放期无 ffmpeg | §8（M4）/ 决策档 §3 D1 |
 | 脱敏边界与验收 | §8 / §13 |
-| 格式字段真源 | `docs/standards/ohc-format.md §2`（本文不复制字节表） |
+| 格式字段真源 | `docs/standards/ohc-format.md §4.5`（schema=2 兼容读字段；schema=3 写入格式见 §2–§4，本文不复制字节表） |
 
 ## 1. 功能定位与边界
 
@@ -93,7 +93,7 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 
 - 每集 remux 成独立 MP4 文件，作为 media_item 落 hub 媒体库（经 hub 既有导入端点）；一集一文件（BUG-720/1051）。
 - 调 `POST /api/media/ohc`（body 按 `CreateOhcReq`：`{title, items:[{itemId, season, episode, base?, total?}]}`）生成 schema=2 虚拟索引。
-- `base=0`、`total=文件大小`（单集整文件）；hub 写 `file/base/total/seekable=true`，`codec/playable` 由准备期 `ffprobe` 实测回填（真源 ohc-format.md §2）。
+- `base=0`、`total=文件大小`（单集整文件）；hub 写 `file/base/total/seekable=true`，`codec/playable` 由准备期 `ffprobe` 实测回填（真源 ohc-format.md §4.5）。
 - 之后 hub 原生 `/ohc/meta` + `/ohc/segment/:id/:n` 206 直投 + `ended` 连播；插件不参与播放。
 
 ### 6.4 封面入库与离线可见（BUG-1151）
@@ -121,7 +121,7 @@ hub 声明式插件页为多页（浏览 card + 配置 form），视觉由宿主
 | `id` | 源站视频 id | 详情/playback 入参占位 |
 | `title` / `desc` / `cover` / `score` | 源站列表/详情字段归一化 | 展示；`cover` 同时在入库时转成本地 photo item（§6.4） |
 | `episodes[].ep/title/duration` | 源站分集 | 选集、入库范围 |
-| `codec.{video,audio,width,height,duration_ms}` | `ffprobe` 实测 | ohc 逐集字段（ohc-format.md §2） |
+| `codec.{video,audio,width,height,duration_ms}` | `ffprobe` 实测 | ohc 逐集字段（ohc-format.md §4.5 / schema=3 记录字段见 §4.2） |
 
 ## 8. 状态定义（硬判据）
 

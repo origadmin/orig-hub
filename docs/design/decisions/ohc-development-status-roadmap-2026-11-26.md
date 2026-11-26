@@ -14,7 +14,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 # OHC 播放格式 · 开发现状与路线图（2026-11-26）
 
 > **本文定位**：这是「现状 + 路线图 + 优先级」的**内部维护档（draft）**，不是新的功能规格，也不是新的技术裁定。
-> 项目真源分工不变：字节/字段契约唯一真源 = `docs/standards/ohc-format.md`（含 §2A 的 schema=3 逐字节表）；
+> 项目真源分工不变：字节/字段契约唯一真源 = `docs/standards/ohc-format.md`（含 §2–§4 的 schema=3 逐字节表）；
 > 端到端检索主线 = `docs/design/specs/feature-ohc.md`；技术裁定 = `decisions/ohc-core-ruling-2026-11-09.md`、
 > `decisions/playback-delivery-choice-2026-11-09.md`、`decisions/ohc-binary-layout-ruling-2026-11-26.md`；
 > 新需求评估与任务表 = `decisions/ohc-capability-evaluation-2026-11-26.md`。本文只做汇编、状态跟踪与排期，**不复制字节表**。
@@ -28,11 +28,12 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 | 我要… | 去哪 |
 |---|---|
-| 看 schema=3 第 N 字节是什么 | `docs/standards/ohc-format.md §2A`（唯一字节真源） |
-| 看旧 schema=2 JSON 字段与 `/ohc/meta` 契约 | `docs/standards/ohc-format.md §2` / `feature-ohc.md §7/§9` |
+| 看 schema=3 第 N 字节是什么 | `docs/standards/ohc-format.md §2–§4`（唯一字节真源） |
+| 看旧 schema=2 JSON 字段与 `/ohc/meta` 契约 | `docs/standards/ohc-format.md §4.5` / `feature-ohc.md §7/§9` |
 | 看核心诉求与已撤回结论 | `decisions/ohc-core-ruling-2026-11-09.md §1/§2` |
 | 看为何选「虚拟索引 + Range 直投 + 原生 video」 | `decisions/playback-delivery-choice-2026-11-09.md §2/§4/§7` |
 | 看多视频浏览/插入/逐项信息五项需求拆解 | `decisions/ohc-capability-evaluation-2026-11-26.md §1/§11` |
+| 看「追加 11 / 插 9」能否不重写旧集、难度与必要性 | `decisions/ohc-fast-insert-evaluation-2026-11-26.md §2/§4/§5/§7/§11` |
 | 看 B01–B09 字节级落地任务 | `decisions/ohc-binary-layout-ruling-2026-11-26.md §5` |
 | 看本文覆盖的开发状态与排期 | 下文 §2 / §6 |
 
@@ -43,7 +44,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 ### 1.1 本文覆盖 / 不覆盖
 
 - **覆盖**：`.ohc` 写入与读取、合集内多集播放、逐集技术信息、合集列表/插入/删除、schema 演进、OHC 播放入口与既有播放纪律的关系；以及这些事项的状态、优先级、缺口。
-- **不覆盖**：`.ohc` 字节表本身（→ `ohc-format.md §2A`）、OHC1（`CollectionSegment` 旧容器）的格式维护、通用播放内核（→ `feature-playback.md`）、转码预设与资源预算（→ `feature-transcode-budget.md`）、插件生命周期（→ 插件模块文档）。
+- **不覆盖**：`.ohc` 字节表本身（→ `ohc-format.md §2–§4`）、OHC1（`CollectionSegment` 旧容器）的格式维护、通用播放内核（→ `feature-playback.md`）、转码预设与资源预算（→ `feature-transcode-budget.md`）、插件生命周期（→ 插件模块文档）。
 - **与另两模块的交界**：① stream-ingest 插件复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 提供在线流合集（见插件模块文档 §7）；② 创建入口在转码面板 `TranscodePanel.tsx`，但下载域的执行引擎与 OHC 写入是两条链路，不因「都在下载/转码面板」而合并。
 
 ### 1.2 状态口径（本文四类状态 ≠ 文档 front-matter 的 status）
@@ -73,20 +74,20 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 | # | 项 | 证据（截至 2026-11-26） | 判据 |
 |---|---|---|---|
-| D-01 | schema=2 虚拟索引写入 | `download-engine/crates/orig-media/src/routes.rs::create_ohc`（约 10777，写 `schema=2` + JSON 序列化，落 `download_root()/.ohc`） | 创建后 `.ohc` 首字节为 `{`；字段口径见 `ohc-format.md §2` |
+| D-01 | schema=2 虚拟索引写入 | `download-engine/crates/orig-media/src/routes.rs::create_ohc`（约 10777，写 `schema=2` + JSON 序列化，落 `download_root()/.ohc`） | 创建后 `.ohc` 首字节为 `{`；字段口径见 `ohc-format.md §4.5` |
 | D-02 | `/ohc/meta` 读取 | `routes.rs::get_ohc_meta`（约 10858）；`read_ohc_manifest`（约 10903，`schema != 2 → 422`） | meta 输出 JSON items[] |
 | D-03 | 按集 206 Range 直投 | `routes.rs::get_ohc_segment`（约 10873）→ `cache::resolve_item_path` → `serve_local_subrange`（实测约 12417）；前端 `VirtualOhcPlayer.tsx:111-113` 原生 `<video src>` | 206 + ffmpeg=0；不在播放路径转码 |
 | D-04 | 合集内播放推进 | `VirtualOhcPlayer.tsx`:`ended` 连播约 120-124、`error` 标记并跳过约 133-138、数字选集约 145-167 | 坏集跳过不阻断后续集 |
 | D-05 | 创建入口 | `tauri-shell/src/api/transcode.ts::createOhc`（约 308）、`domains/plugins/TranscodePanel.tsx`「虚拟合集播放」约 992/1000/1015 | 勾选源项后能创建并打开播放器 |
 | D-06 | 后端可播性真源收敛 | `orig-media/src/media.rs::derive_direct_playable`（约 4024，BUG-1047 A）；前端 `api/media.ts::isBrowserNativePlayable`（约 609）只读 `directPlayable` | 不再以 `canPlayType`/扩展名作准入 |
-| D-07 | schema=3 字节规格落文档 | `docs/standards/ohc-format.md §2A`（B01 已落）；`ohc-binary-layout-ruling-2026-11-26.md §4/§5` | 头 64 B / 每集 80 B / payload / 校验可逐字节查 |
+| D-07 | schema=3 字节规格落文档 | `docs/standards/ohc-format.md §2–§4`（B01 已落）；`ohc-binary-layout-ruling-2026-11-26.md §4/§5` | 头 64 B / 每集 80 B / payload / 校验可逐字节查 |
 | D-08 | 兼容格式播放侧整改 | 原生倍速、去 stream-first（BUG-1044 A），见 `feature-ohc.md §5` 与 `feature-playback.md §6` | 播放路径无 live 转码进程 |
 
 ### 2.2 待评估优化（已实现但需校准）
 
 | # | 项 | 问题与证据 | 关联任务 |
 |---|---|---|---|
-| E-01 | 头部口径与字段漂移 | `feature-ohc.md` 的 `landed-in` 与 `ohc-format.md §2` 未区分「schema=2 已实现 / schema=3 仅规格」；`created_at` 规格为 ISO8601、代码为十进制秒串且 meta 出口叫 `createdAt`；`source` 缺失（`capability §7` 行 61-77） | O01 |
+| E-01 | 头部口径与字段漂移 | `feature-ohc.md` 的 `landed-in` 与 `ohc-format.md` 头部/§4.5 未区分「schema=2 已实现 / schema=3 仅规格」；`created_at` 规格为 ISO8601、代码为十进制秒串且 meta 出口叫 `createdAt`；`source` 缺失（`capability §7` 行 61-77） | O01 |
 | E-02 | 逐集技术字段不实 | `create_ohc` 恒写 `codec:None` / `playable:None` / `seekable:true`（`routes.rs` 约 10833-10835），非 faststart 文件也被标可定位 | O03；B06 |
 | E-03 | 可播判据缺音轨维度 | `derive_direct_playable`（`media.rs` 约 4025-4053）只看容器与视频 codec；AC3/EAC3 跨内核分歧、DTS 静音且不触发 `error` | O04；`capability §11.3` 风险 2 |
 | E-04 | 「多个视频浏览」层级 | 现只有合集内数字选集，无跨合集列表；是否必须做列表端点需拍板 | D4（`capability §11.5`）；O05/O06 |
@@ -108,7 +109,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 | # | 项 | 任务编号与前置 |
 |---|---|---|
-| N-01 | schema=3 写入器/解析器与 11 类失败码夹具 | B02/B03/B07 → 依赖 `ohc-format.md §2A`（已具备） |
+| N-01 | schema=3 写入器/解析器与 11 类失败码夹具 | B02/B03/B07 → 依赖 `ohc-format.md §2–§4`（已具备） |
 | N-02 | 列表 + 插入 + 删除端点，id 安全校验、显式升级 | B04/B05/B09 + O05；D4 裁定影响列表范围 |
 | N-03 | 逐项技术信息入记录（container_format / 音视频编码 / 码率 / playable / audio_risk） | B06 + O03/O04 |
 | N-04 | 合集列表 UI + 资料库回查 + 每集信息行 + 兼容副本出口 | O06；`capability §12` 原型待补 |
@@ -124,13 +125,13 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 1. **创建**：转码面板勾选源项 → `createOhc('虚拟合集', items)` → `POST /api/media/ohc` → `create_ohc` 写 schema=2 JSON manifest 到 `download_root()/.ohc/<id>.ohc`；记录里 `file/base/total` 指向**外部**媒体文件。
 2. **读取**：`/ohc/meta?id=` → `read_ohc_manifest` → JSON items[] 给前端。
 3. **播放**：`VirtualOhcPlayer` 按集用 `/ohc/segment/:id/:n` 取 206 字节流 → 原生 `<video src>`；`ended` 进下一集，`error` 标红跳过。
-4. **边界**：schema=3 尚未进入这条链路。规格 §2A 已改，代码仍按旧规格运行——这是当前最大的状态错位。
+4. **边界**：schema=3 尚未进入这条链路。规格 §2–§4 已改，代码仍按旧规格运行——这是当前最大的状态错位。
 
 ### 3.2 问题清单（按严重度）
 
 | 级别 | 问题 | 证据 / 后果 |
 |---|---|---|
-| P0-1 | **规格与实现错位**：写入规格已是 schema=3 自包含，代码仍写 schema=2 虚拟索引 | `ohc-format.md §2A` vs `routes.rs::create_ohc`；接手人按旧「零复制」前提施工会走错起点（`capability §11.3` 风险 1） |
+| P0-1 | **规格与实现错位**：写入规格已是 schema=3 自包含，代码仍写 schema=2 虚拟索引 | `ohc-format.md §2–§4` vs `routes.rs::create_ohc`；接手人按旧「零复制」前提施工会走错起点（`capability §11.3` 风险 1） |
 | P0-2 | **id 路径穿越**：`read_ohc_manifest()` 无安全字符校验 | `routes.rs` 约 10903-10905；新增列表/插入端点前必须堵住 |
 | P0-3 | **可播/可定位谎报**：`codec/playable` 恒 `None`、`seekable` 恒 `true`，音轨风险未判 | `routes.rs` 约 10833-10835、`media.rs` 约 4025-4053；DTS 静音不触发 error，用户遇到「显示可播但无声」 |
 | P1-1 | 无合集清单与列表端点，无跨合集浏览 | 只有目录里的 `.ohc` 文件；标题/排序/删除不可控（`capability §11.3` 风险 6） |
@@ -158,7 +159,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 - **三层格式统一（M7）**：L0 逻辑统一（schema=3 自包含容器）必做；L1 仅对 `seekable` 实测失败项做离线 `-c copy` remux；L2 仅对 `playable=false`/音轨风险项显式生成兼容副本，不默认重编码。
 - **容器统一 ≠ 编码统一（M13）**：`.ohc=mp4=av1` 是「可直接播放」的举例，底层 H.264/H.265/AV1 原样保留；不强制 AV1（D6 已关闭）。
-- **schema 冻结纪律**：schema=3 发布前修订 §2A 不另升版本；发布后改任何字节语义必须升 schema=4，禁止原地改含义。
+- **schema 冻结纪律**：schema=3 发布前修订 §2–§4 不另升版本；发布后改任何字节语义必须升 schema=4，禁止原地改含义。
 - **长度/校验优先**：坏文件一次解析失败即 422，不在播放路径引入解析重试循环；头部与逐集 checksum、payload hash 必须在解析前判损坏。
 - **不复制业务元数据回文件**：标题/来源/备注属资料库层；`/ohc/meta` 只输出技术基础信息。
 - **不新建第三条播放路径**：播放原语继续复用原生 `<video>` + Range + `ended` 链路。
@@ -189,7 +190,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 ### 5.2 跨任务约束（不放在单任务里）
 
-1. **单一真源**：字节语义只在 `ohc-format.md` 改；本路线图、裁定档、能力评估档只引用不改。改字节语义必须升 schema（格式规格 §8）。
+1. **单一真源**：字节语义只在 `ohc-format.md` 改；本路线图、裁定档、能力评估档只引用不改。改字节语义必须升 schema（格式规格 §8）。快捷插入评估档 `ohc-fast-insert-evaluation-2026-11-26.md` 的「预留槽 + 逻辑/物理解耦」目前是**提案**：`D1` 未裁定前，B04 仍按 `ohc-format.md §5.4` 整文件原子重写口径；若裁定采纳，先回写 `ohc-format.md §2–§4` 再同步本文 B04 与验收判据，顺序不得颠倒。
 2. **兼容读分流**：`0x7B` → schema=2 只读；magic → schema=3；其余 → `bad magic` 422（格式规格 §5.5）。
 3. **音轨判据**：`derive_direct_playable` 缺音轨维度时，`playable` 只能解释为「视频可解」，必须另看 `audio_risk` 四态（格式规格 §5.7 风险段）。
 4. **刷新模型**：`/ohc/meta` 打开一次、插入后原地重取一次；列表进入一次、变更后失效重取；不新增 SSE 通道。
@@ -215,7 +216,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 | 批次 | 优先级 | 事项（稳定编号） | 前置依赖 | 退出条件 |
 |---|---|---|---|---|
 | 1 前提校准 | P0 | O01（头部口径/字段漂移）；E-02/E-03 评估定性 | 无（纯文档） | `feature-ohc.md` / `ohc-format.md` 头部明确区分 schema=2 已实现 / schema=3 未实现；`M12/M13` 口径一致 |
-| 2 解析与写入 | P0 | B02（纯函数解析 + 11 失败码夹具）→ B03/B07（自包含写入 + payload 布局） | 批次 1；`§2A` 已具备 | magic / checksum / 布局 / 长度恒等式夹具全绿，FAIL exit 1 |
+| 2 解析与写入 | P0 | B02（纯函数解析 + 11 失败码夹具）→ B03/B07（自包含写入 + payload 布局） | 批次 1；`§2–§4` 已具备 | magic / checksum / 布局 / 长度恒等式夹具全绿，FAIL exit 1 |
 | 3 兼容与字段 | P1 | B05（schema=2 兼容读）→ B06（技术字段）→ O03/O04 | 批次 2 | 旧文件可读不写回；不再出现恒 `None`/恒 `true`；音轨风险有显式标记 |
 | 4 端点与 id | P1 | O05 + B04（列表/插入/删除 + id 校验）→ B09（显式升级） | 批次 3；D4 裁定（列表范围） | id 穿越被拒；插入 id 不变；未确认不升级 |
 | 5 界面与回查 | P2 | O06 + B08（列表 UI / 资料库回查 / 每集信息 / 兼容出口） | 批次 4；§12 原型补齐 | 技术信息可见、标题/来源来自资料库、`playable=false` 有出口 |
@@ -255,11 +256,11 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
-| `M7` | 「格式统一」拆成 L0 逻辑 / L1 容器准备 / L2 编码三层，L0 必做 + L1 按需 + L2 不默认 | `ohc-capability-evaluation-2026-11-26.md §11.2`；`ohc-format.md §2A.3/§2A.5`；本文 §4.2 | 用户 2026-11-26「每个视频格式需要统一（评估中）」 |
-| `M10` | JSON 示例不构成字节级格式；新增 schema=3 定长二进制布局，schema=2 降为兼容读 | `docs/standards/ohc-format.md §2A`；本文 §5.1 | 用户 2026-11-26「第一字节放什么，第二字节，3,4,5,6....」 |
-| `M11` | `base/total` 必须显式回答「视频在哪、多大」；其 `storage_mode=0` 外部默认模式已被 M12 撤回 | `ohc-format.md §2A.3/§2A.5`；本文 §4.2 | 用户 2026-11-26「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小」 |
-| `M12` | `.ohc` 是自包含多视频容器：payload、多集、技术基础信息同文件；不存标题/来源/备注/路径 | `ohc-format.md §1/§2A/§3/§4`；本文 §4.1/§5.1 | 用户 2026-11-26「.ohc 单个文件负责保存视频……不存标题、来源等等视频数据外信息」 |
-| `M13` | `.ohc=mp4=av1` 是可直接播放的举例；底层 H.264/H.265/AV1 原样保留；记录扩为 80 B，补容器与音视频格式字段；payload = 完整可播媒体容器字节 | `ohc-format.md §1/§2A.3`；本文 §4.2/§5.1 | 用户 2026-11-26「意思是视频可以直接播放，底层还是 h264,h265,av1 这些……」 |
+| `M7` | 「格式统一」拆成 L0 逻辑 / L1 容器准备 / L2 编码三层，L0 必做 + L1 按需 + L2 不默认 | `ohc-capability-evaluation-2026-11-26.md §11.2`；`ohc-format.md §4.2/§2.4`；本文 §4.2 | 用户 2026-11-26「每个视频格式需要统一（评估中）」 |
+| `M10` | JSON 示例不构成字节级格式；新增 schema=3 定长二进制布局，schema=2 降为兼容读 | `docs/standards/ohc-format.md §2–§4`；本文 §5.1 | 用户 2026-11-26「第一字节放什么，第二字节，3,4,5,6....」 |
+| `M11` | `base/total` 必须显式回答「视频在哪、多大」；其 `storage_mode=0` 外部默认模式已被 M12 撤回 | `ohc-format.md §4.2/§2.4`；本文 §4.2 | 用户 2026-11-26「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小」 |
+| `M12` | `.ohc` 是自包含多视频容器：payload、多集、技术基础信息同文件；不存标题/来源/备注/路径 | `ohc-format.md §1/§2–§4/§3/§4`；本文 §4.1/§5.1 | 用户 2026-11-26「.ohc 单个文件负责保存视频……不存标题、来源等等视频数据外信息」 |
+| `M13` | `.ohc=mp4=av1` 是可直接播放的举例；底层 H.264/H.265/AV1 原样保留；记录扩为 80 B，补容器与音视频格式字段；payload = 完整可播媒体容器字节 | `ohc-format.md §1/§4.2`；本文 §4.2/§5.1 | 用户 2026-11-26「意思是视频可以直接播放，底层还是 h264,h265,av1 这些……」 |
 
 ## 变更记录
 

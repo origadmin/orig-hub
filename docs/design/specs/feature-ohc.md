@@ -24,7 +24,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 | 我要查… | 第一站 |
 |---|---|
-| 格式定义（schema=3 记录字段 / schema=2 兼容读） / 格式（自包含容器结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源；§2 逻辑字段 / §2A 逐字节布局 / §4 读取方式，已按 M12/M13 纠正） |
+| 格式定义（schema=3 记录字段 / schema=2 兼容读） / 格式（自包含容器结构） / 读取方式（后端解析+Range 投递、前端消费） | **`docs/standards/ohc-format.md`**（唯一真源；§2 字节图 / §3 位置说明 / §4 逐位置定义表（含 §4.5 schema=2 兼容读） / §5 执行方案 / §7 验收，已按 M12/M13 纠正） |
 | 核心需求为什么这么定 | `ohc-core-ruling-2026-11-09.md` |
 | 播放投递为什么选 A′、四条强制约束是什么 | `playback-delivery-choice-2026-11-09.md` |
 | 旧 OHC1 二进制容器实现证据 | `BUG-851` |
@@ -54,7 +54,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 ## 6. 组件排布与前端逻辑
 - `MediaViewer.tsx`：索引选源 + 剧集列表 + `ended`/`error` 推进。
 - `VideoPlayer.tsx`：原生 `playbackRate`/`seek`/`ended`；删 FRC 变体 + `END_EPSILON_SEC`。
-- 与 ohc-format.md §4.3–§4.6 逐条对应。
+- 与 `ohc-format.md §4.1–§4.5`（逐位置定义表）及 `§5.6`（投递与消费）逐条对应。
 
 ## 7. 展示内容与字段
 - 列表字段：`items[].title / season / episode / codec / duration_ms / playable`。
@@ -65,9 +65,9 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 - 无「打包中/已完成」等播放时转码作业态（与旧 OHC1 不同）。
 
 ## 9. 接口请求
-- `GET /ohc/meta?id=<id>` → 返回 `items[]`（ohc-format.md §4.1）。
+- `GET /ohc/meta?id=<id>` → 返回 `items[]`（`ohc-format.md §4.2/§4.5/§5.6`）。
 - 播放：`GET /ohc/segment/:id/:n` → 206；schema=3 目标恒为 `.ohc` 自身，按 `[base,base+total)` 复用 `serve_local_subrange`（schema=2 兼容读仍走旧 `file` 参数）。
-- 端点字段明细以 ohc-format.md §2 / §4 为准。
+- 端点字段明细以 `ohc-format.md §4.5 / §5.6` 为准。
 
 ## 10. 刷新频率
 - 列表：打开合集拉一次 `/ohc/meta`；无轮询。
@@ -75,7 +75,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 ## 11. 后端逻辑
 - 解析 `.ohc` 索引 → 按 `items[].file` 经 `cache::resolve_item_path` / `Store::download_root()` 解析真实路径 → `[base,base+total)` Range 直投；ffmpeg=0。
-- 离线 `-c copy` remux 仅准备可随机定位的分片，与播放解耦（ohc-format.md §3 / §5 约束①⑤）。
+- 离线 `-c copy` remux 仅准备可随机定位的分片，与播放解耦（`ohc-format.md §6` 铁律①⑤）。
 
 ## 12. 原型与视觉稿
 - 复用现有合集详情/剧集列表视觉；无新增原型，除非产品需要整季连续进度条（触发备选 B 时再补）。
@@ -84,10 +84,11 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 - 见 `ohc-format.md §7`（V1–V8 可反向证伪）：一次请求得列表、单集 duration 准确、4x 稳定、跨集 ended 连播、ffmpeg=0、删源后仍可播且文件内无标题/来源/路径、不可解集标记。
 
 ## 14. 已知缺口与冲突
-- **仍待补**：`/ohc/meta` 与 Range 端点的具体请求/响应 schema 落地（字段已定义在 ohc-format.md §2/§4，需落到 `download-engine` 路由与 `tauri-shell/api`）。
-- **冲突已消**：旧 OHC1（`och.rs`）字节拼接容器已作废；`BUG-230` 的 `stream-first` 由 BUG-1044 A 的「播放期零 ffmpeg」取代（只在非 OHC 的兼容副本场景保留确定性选源）；`media.ts::isBrowserNativePlayable` 的本地黑名单已删除，判据收敛到后端 `derive_direct_playable` 经 `/format` 下发的 `directPlayable`（BUG-1047 A，ohc-format.md §4.7）。
+- **仍待补**：`/ohc/meta` 与 Range 端点的具体请求/响应 schema 落地（字段已定义在 `ohc-format.md §4.5/§5.6`，需落到 `download-engine` 路由与 `tauri-shell/api`）。
+- **冲突已消**：旧 OHC1（`och.rs`）字节拼接容器已作废；`BUG-230` 的 `stream-first` 由 BUG-1044 A 的「播放期零 ffmpeg」取代（只在非 OHC 的兼容副本场景保留确定性选源）；`media.ts::isBrowserNativePlayable` 的本地黑名单已删除，判据收敛到后端 `derive_direct_playable` 经 `/format` 下发的 `directPlayable`（BUG-1047 A，`ohc-format.md §5.7`）。
 - **历史证据**：`BUG-851` 保留旧实现与裁定过程，不充当格式真源。
 - **开发状态与排期**：四类状态、schema=2 已实现 / schema=3 未实现的差距与优先级在 [`decisions/ohc-development-status-roadmap-2026-11-26.md`](../decisions/ohc-development-status-roadmap-2026-11-26.md) 维护；本文仍是端到端检索主线，不复制其状态表。
+- **快捷插入方案评估**：「追加 11 / 插 9」是否能不重写旧集、难度与必要性见 [`decisions/ohc-fast-insert-evaluation-2026-11-26.md`](../decisions/ohc-fast-insert-evaluation-2026-11-26.md)；该档只提方案 B 提案，`D1` 裁定前 `ohc-format.md §5.4` 仍按整文件原子重写。
 
 ## 讨论节点台账
 
@@ -95,5 +96,5 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
-| `M12` | `.ohc` 写入格式改为自包含多视频容器：payload/多集/技术基础信息在一个文件，不存标题/来源/备注/原始路径；schema=2 仅兼容读 | `docs/standards/ohc-format.md §1/§2A/§3/§4/§7`、本文 §1/§9/§13 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息等等的统合数据，但是不存标题，来源等等视频数据外信息」 |
-| `M13` | `.ohc=mp4=av1` 是可直接播放的举例，底层 H.264/H.265/AV1 原样保留；80 B 记录补齐容器/编码/采样/码率字段，payload = 完整可播媒体容器字节 | `docs/standards/ohc-format.md §1/§2A.3/§2A.5`、本文 §1/§9 | 用户 2026-11-26「这是我举的一个例子，意思是视频可以直接播放，底层还是 h264,h265,av1 这些……音视频格式存哪里，内容存哪里，多个视频等等」 |
+| `M12` | `.ohc` 写入格式改为自包含多视频容器：payload/多集/技术基础信息在一个文件，不存标题/来源/备注/原始路径；schema=2 仅兼容读 | `docs/standards/ohc-format.md §1/§2–§5/§7`、本文 §1/§9/§13 | 用户 2026-11-26「.ohc 单个文件负责保存视频，多集，基础信息等等的统合数据，但是不存标题，来源等等视频数据外信息」 |
+| `M13` | `.ohc=mp4=av1` 是可直接播放的举例，底层 H.264/H.265/AV1 原样保留；80 B 记录补齐容器/编码/采样/码率字段，payload = 完整可播媒体容器字节 | `docs/standards/ohc-format.md §2.3/§4.2/§2.4`、本文 §1/§9 | 用户 2026-11-26「这是我举的一个例子，意思是视频可以直接播放，底层还是 h264,h265,av1 这些……音视频格式存哪里，内容存哪里，多个视频等等」 |

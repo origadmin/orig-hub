@@ -164,7 +164,7 @@ hub 声明式插件页是**单页单布局**（M5：`plugin.toml.ui` 只指向�
 3. `plugin.toml` 缺省 `baseUrl` 写死任何 host → 判红。
 4. 插件代码出现 hls.js / MSE / `MediaSource` / `SourceBuffer` → 判红（A′）。
 5. 播放链路出现 ffmpeg spawn → 判红（BUG-1044 A）。
-6. ohc manifest `schema != 2` 或缺 `base/total/seekable/playable` → 判红（ohc-format.md §2）。
+6. ohc manifest `schema != 2` 或缺 `base/total/seekable/playable` → 判红（`ohc-format.md §4.5`）。
 7. 删除 `/api/plugin/stream-ingest/config` 或改为固定地址 → 判红（M1）。
 
 ## 7. 落地任务表

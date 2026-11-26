@@ -29,6 +29,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（WHY）；docs/design/
 | 写创建 / 插入 / 升级 / 投递代码 | **§5 执行方案** | 函数签名、编号步骤、伪代码、错误码契约、代码落点 |
 | 确认哪些事绝对不能做 | **§6 铁律** | 8 条不可违反清单 |
 | 写验收脚本 | **§7 验收判据** | 逐字节变异夹具表、期望失败码、端到端判据 |
+| 评估「不重写旧集」的快捷插入（追加 11 / 插 9） | `decisions/ohc-fast-insert-evaluation-2026-11-26.md` §2/§4/§5/§11 | 结论、四方案取舍、预留槽提案、待拍板 D1–D3；**本文字节语义未改** |
 
 ---
 
@@ -467,6 +468,8 @@ pub fn build_ohc_bytes(items: &[OhcItem]) -> Result<Vec<u8>, OhcError> {
 
 - 本文是**字节级唯一真源（WHAT / HOW）**；`decisions/ohc-core-ruling-2026-11-09.md` 是核心需求（WHY）；`decisions/playback-delivery-choice-2026-11-09.md` 是 A′ 实测定案；`decisions/ohc-binary-layout-ruling-2026-11-26.md` 是 M10–M13 字节级纠错；`decisions/ohc-development-status-roadmap-2026-11-26.md` 是状态与排期；`specs/feature-ohc.md` 是端到端检索主线。
 - 旧 OHC1 二进制容器（`och.rs` 历史实现、旧 `feature-ohc.md`）已作废，仅 `BUG-851` 留作证据，不得当格式真源。
+- **旧章节引用映射**：工程化重写前各档引用的 `ohc-format.md §2A` 指 schema=3 逐字节布局，现对应本文 **§2 字节图 + §3 位置说明 + §4 逐位置定义表**；`§2A.3` → `§4.2`，`§2A.5` → `§2.4/§3`。旧 `§2`（schema=2 JSON 字段）→ `§4.5`。引用按此映射理解，字节语义本身未改。
+- 快捷插入（尾部追加 / 中间插入）的可行性、方案对比与字节提案见 `decisions/ohc-fast-insert-evaluation-2026-11-26.md`；该档是**提案**，`D1` 裁定前不回写本文字节表。
 - 本文每次改字节语义必须升 schema 并同步 §2–§5；schema=3 落地前修订不另升版本。
 
 ## 变更记录
@@ -476,7 +479,7 @@ pub fn build_ohc_bytes(items: &[OhcItem]) -> Result<Vec<u8>, OhcError> {
 - 2026-11-26 补 §2A：用户指出 JSON 不定义「第一字节放什么」，新增 schema=3 定长二进制布局；schema=2 JSON 降为兼容读。
 - 2026-11-26 M12 核心纠错：改为自包含容器，删除字符串表/扩展块/`storage_mode`/外部路径，Range 目标恒为 `.ohc` 自身。
 - 2026-11-26 M13 字段补全：记录扩为 80 B，补 `container_format` 与音视频编码/采样/码率字段；明确 payload = 完整可播媒体容器字节。
-- 2026-11-26 工程化重写：按用户「先字节图，再位置说明，再逐位置定义表，再执行方案」的要求重排全文；字节语义与枚举值未改，只改组织方式与可执行性；补 `parse_ohc_bytes` / `build_ohc_bytes` 步骤、失败码映射、逐字节变异夹具表。
+- 2026-11-26 工程化重写：按用户「先字节图，再位置说明，再逐位置定义表，再执行方案」的要求重排全文；字节语义与枚举值未改，只改组织方式与可执行性；补 `parse_ohc_bytes` / `build_ohc_bytes` 步骤、失败码映射、逐字节变异夹具表；旧 `§2A` 各档引用按 §8 映射表理解，不另立新章节。
 
 ## 讨论节点台账
 

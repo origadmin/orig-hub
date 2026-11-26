@@ -46,6 +46,7 @@
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
 | **下载 · 开发现状与路线图** | [`decisions/download-development-status-roadmap-2026-11-26.md`](decisions/download-development-status-roadmap-2026-11-26.md) | draft · 三链路（daemon 引擎 / TG 缓存 / stream-ingest）总览 | §2 四类状态 / §3.2 输入档有效·作废 / §6 T01–T10 优先级 |
 | **OHC · 开发现状与路线图** | [`decisions/ohc-development-status-roadmap-2026-11-26.md`](decisions/ohc-development-status-roadmap-2026-11-26.md) | draft · schema=2 已实现 / schema=3 未实现的状态跟踪 | §2 四类状态 / §6 O01–O07 + B01–B09 排期 / 讨论节点台账 |
+| **OHC · 快捷插入评估** | [`decisions/ohc-fast-insert-evaluation-2026-11-26.md`](decisions/ohc-fast-insert-evaluation-2026-11-26.md) | draft · 尾部追加 ★★☆☆☆ P0 / 中间插入 ★★★☆☆ P1；方案 B 为提案，字节真源未改 | §2 结论 / §3 三条不变量 / §4 四方案对比 / §5 字节设计 / §11 D1–D3 |
 | **插件 · 开发现状与路线图** | [`decisions/plugin-development-status-roadmap-2026-11-26.md`](decisions/plugin-development-status-roadmap-2026-11-26.md) | draft · 作者入口见 `PLUGIN_DEV_GUIDE.md`，本文只记 why + 现状 + 路线 | §2 四类状态 / §3.2 上游过期结论 / §6 R0–R4 排期 |
 | **合集容器 / `.ohc`**（**核心 + 投递方案 + 实质规格均已裁定**） | [`standards/ohc-format.md`](../standards/ohc-format.md)（实质规格：格式定义 + 读取方式 + 格式，已 `decided`）＋ [`specs/feature-ohc.md`](specs/feature-ohc.md)（端到端检索主线，已 `decided`）＋ [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)（核心）＋ [`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)（两轮实测方案定案） | ✅ 核心诉求 + 前端播放 **A′** + **实质规格 `ohc-format.md`（格式定义 / 读取方式 / 格式，已 `decided`）** + 检索主线 `feature-ohc.md`（已 `decided`）；**改代码前先对齐 `ohc-format.md`** | 核心档 §1 四条诉求 / §2 撤回范围 / §3.3 两轮实测勘误；定案档 §2 六个硬事实 / §3 A′·B·C 对比 / §4 定案与四条约束 / §5 代码落点 / §7 不可解格式·音轨·切换损耗·空间占用；**规格唯一真源 `standards/ohc-format.md`，检索主线 `specs/feature-ohc.md`** |
 | 全局状态栏（底栏） | [`specs/shell-statusbar.md`](specs/shell-statusbar.md) | ✅ 模块规格 | 9 项状态 / 渲染 / 接口字段 / 频率（**单模块契约，非端到端链路**） |
@@ -203,8 +204,9 @@
 - `download-unification-blocker-evaluation-2026-11-26.md` — BUG-1186 复核：14 项阻断之外的隐藏问题（真相源 / 回调两层 / 契约字段）与修复路径；实现仍暂停
 - `download-development-status-roadmap-2026-11-26.md` — 下载模块开发现状与路线图：三链路四类状态、输入档有效/作废关系、T01–T10 分级排期（只汇编不改真源）
 - `ohc-capability-evaluation-2026-11-26.md` — OHC 新需求评估：多视频浏览 / 插入 / 逐项信息 / 直投兼容 / 格式统一三层路线；已按 M12/M13 重算「技术信息入文件、业务元数据回查资料库，AV1 只是举例不强制」
-- `ohc-binary-layout-ruling-2026-11-26.md` — OHC schema=3 字节级裁定：M12/M13 收口为**自包含多视频容器**（完整可播 payload/多集/技术基础信息同文件，80 B 记录存音视频格式字段，不存标题/来源/路径；外部零复制撤回）；逐字节表落在 `docs/standards/ohc-format.md §2A`
+- `ohc-binary-layout-ruling-2026-11-26.md` — OHC schema=3 字节级裁定：M12/M13 收口为**自包含多视频容器**（完整可播 payload/多集/技术基础信息同文件，80 B 记录存音视频格式字段，不存标题/来源/路径；外部零复制撤回）；逐字节表落在 `docs/standards/ohc-format.md §2–§4`
 - `ohc-development-status-roadmap-2026-11-26.md` — OHC 模块开发现状与路线图：schema=2 已实现 / schema=3 未实现的四类状态、O01–O07 + B01–B09 分级排期（不复制字节表）
+- `ohc-fast-insert-evaluation-2026-11-26.md` — OHC 快捷插入评估：1~10→11 与 1~8,10→9 的可行性、四方案对比与推荐「预留槽 + 逻辑/物理解耦」提案；只评估未改字节真源，D1–D3 待用户裁定
 - `ee-export-p6-2026-09-25.md` — EE 导出 P6
 - `episode-cover-and-layout-2026-09-29.md` — 剧集封面与布局
 - `episode-frame-poster.md` — 剧集帧海报
