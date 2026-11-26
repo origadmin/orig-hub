@@ -45,8 +45,10 @@ ref: 08-plugin-architecture.md §4/§5.2/§8；02-backend-architecture.md §6；
 | 媒体库与 TG 库本应物理分离，注释也承认「orig-tg 与 daemon 各自持有连接」 | `orig-media/src/own_store.rs:3-12`；`02-backend §6:169-170` |
 | 只读实测（2026-11-26，用户机）：`<data>/media/media_library.db` 26 表，`media_item=1737`、`media_blob=885`、`cache_task=285`、`media_message=120812`；`<data>/tg/store.db` 23 表，`media_item=0`、`cache_task=183`、`media_message=28546` | 本地只读 SQLite 查询；两库都含 TG 域表，媒体行已清零但 TG 行仍在宿主库 |
 | TG 对外 HTTP 面（`/api/tg/dialogs`、`/api/tg/messages`、`/api/tg/stored`、`/api/tg/config`、`/api/tg/cache/tasks/*` 等）均由同一 `Store` 支撑，且无鉴权中间件 | `orig-tg/src/routes.rs:20-167`；默认绑回环 `orig-media/src/config.rs:56` |
+| 账号态不是自建表：凭据为 env `ORIG_TG_API_ID/HASH`，登录态是 grammers `SqliteSession` 文件；该文件属 I1 保留范围，**不可**被宿主收权误伤 | `orig-tg/src/grammers.rs:11-12,275`；注入点 `state.rs:764,767` |
+| 运行中是「逻辑分表、物理同文件」：`./tg_store.db` 只是无 `ORIG_TG_DB` 时的回退；旧 `<data>/tg/store.db` 媒体行已清零且不再由启动路径打开 | `orig-media/src/config.rs:64`；`orig-media/src/transfer.rs:48-51`；`bin/orig-media-migrate.rs:19-26` |
 
-**结论**：TG 确实有数据库能力（I1 成立），但能力实现方式是「拿宿主库路径直写」。禁止直写若不做替代接口，TG 的缓存任务、消息流水、配置读写会整链失效。
+**结论**：TG 确实有数据库能力（I1 成立），但能力实现方式是「拿宿主库路径直写」。禁止直写若不做替代接口，TG 的缓存任务、消息流水、配置读写会整链失效。依赖链见 §3.2。
 
 ### 1.2 第三方插件机制：注册/启停/代理已跑，安全边界未落
 
@@ -111,6 +113,18 @@ orig-daemon（可信，唯一宿主写者）
 | M3 | `Store::open` 拆成 `open_library`（媒体表）与 `open_plugin_store`（TG 域表 + 必要运行键），取消「一个 Store 建全部表」 | 结构上让跨库写入不可表达 |
 | M4 | TG 对宿主库的需求逐项改 API：媒体项 ingest/回填、by-ref 读、缓存任务回报 | I2：零直连；读也受控 |
 | M5 | 撤销 `ORIG_TG_DB` **指向宿主库**的所有注入点；门禁 `check_single_media_store.py` 增反向断言 | 装回旧注入必红 |
+
+**禁写前必须逐项落替代接口的依赖链**（缺一项即断链，不是「先禁了再说」）：
+
+| 链 | 现链路 | 断链表现 |
+|---|---|---|
+| 缓存任务 | `routes.rs:2205` → `enqueue_cache_task_core:2534` → `store.rs:3923/4586/4757/4776/4664` → `run_one_cache_task:4525` | 任务不能落库、进度刷新全丢、BUG-772 启动恢复无数据 |
+| 媒体入库 | `register_media_item_t0:3415` → `upsert_media_item:4715`；worker `:4656/4723` → `backfill_item_bytes_with_blob:5290`；兜底 `import_cached_file:4815` | 入队接口按 `routes.rs:2522-2555` 直接 500；「入队即登记条目」契约破坏 |
+| 剧集/标签 | `run_one_cache_task:4889-4912` → `add_series_tags_by_name:11840` / `add_item_tags_by_name:11872` | 字节下完但不进剧集、标签丢失 |
+| 监控流水 | `monitor.rs:150/222/317/376` + `store.rs:1653/2378/2444/2532` | 无法加频道/同步/筛选，`/stored`、`/monitor/search` 变空 |
+| 本地配置 | `routes.rs:1382/961/1081` → `set_setting:2774`；`/api/fs/roots*` → `add_managed_root` 等 | 下载路径/转码设置/受管根全失效 |
+| 缓存字节生命周期 | `cache.rs:898` → `purge_item:703` → `clear_item_bytes:4903`；`store.rs:5017` | 清缓存、重试、引用计数回收全断 |
+| 账号会话 | `routes.rs:165/193` → grammers `SqliteSession`（`grammers.rs:275`） | **不属宿主库直写，必须保留**，否则 TG 无法登录 |
 
 > 存量 `media_library.db` 中的 TG 表不急删：先只读保留一个版本作为回滚证据，再按独立清单清理；不能边迁移边删源。
 
