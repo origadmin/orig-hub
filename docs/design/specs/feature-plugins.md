@@ -22,6 +22,8 @@ ref: decisions/module-restructure-2026-10-13/08-plugin-architecture.md；decisio
 
 这是否定上一轮 `workbench` 方案（在宿主 `TemplateRenderer` 里 `<TgPanel/>` 寄生内置工作台）之后的**建设性要求**：不是把 TG 特殊化，而是把插件系统本身做成通用模块。
 
+> **分工（2026-11-26）**：本文是插件共通模块的规格与反推基线；开发现状、四类状态与 R0–R4 排期在 [`decisions/plugin-development-status-roadmap-2026-11-26.md`](../decisions/plugin-development-status-roadmap-2026-11-26.md) 维护；第三方插件作者的 `how` 入口是 `docs/PLUGIN_DEV_GUIDE.md`。本文 §11.3 关于 `capabilities()`「不存在」的结论已过期（现见 `plugins.rs:349`），以状态档 §3.2 为准。
+
 **这不是新方针，是补落地。** 项目早已裁定过同样的方向，只是没实现：
 
 | 已裁定真源 | 内容 | 落地状态 |

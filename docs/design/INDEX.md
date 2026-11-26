@@ -44,6 +44,9 @@
 | 功能域 | 功能设计书（检索主线） | 状态 | 入口 |
 |---|---|---|---|
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
+| **下载 · 开发现状与路线图** | [`decisions/download-development-status-roadmap-2026-11-26.md`](decisions/download-development-status-roadmap-2026-11-26.md) | draft · 三链路（daemon 引擎 / TG 缓存 / stream-ingest）总览 | §2 四类状态 / §3.2 输入档有效·作废 / §6 T01–T10 优先级 |
+| **OHC · 开发现状与路线图** | [`decisions/ohc-development-status-roadmap-2026-11-26.md`](decisions/ohc-development-status-roadmap-2026-11-26.md) | draft · schema=2 已实现 / schema=3 未实现的状态跟踪 | §2 四类状态 / §6 O01–O07 + B01–B09 排期 / 讨论节点台账 |
+| **插件 · 开发现状与路线图** | [`decisions/plugin-development-status-roadmap-2026-11-26.md`](decisions/plugin-development-status-roadmap-2026-11-26.md) | draft · 作者入口见 `PLUGIN_DEV_GUIDE.md`，本文只记 why + 现状 + 路线 | §2 四类状态 / §3.2 上游过期结论 / §6 R0–R4 排期 |
 | **合集容器 / `.ohc`**（**核心 + 投递方案 + 实质规格均已裁定**） | [`standards/ohc-format.md`](../standards/ohc-format.md)（实质规格：格式定义 + 读取方式 + 格式，已 `decided`）＋ [`specs/feature-ohc.md`](specs/feature-ohc.md)（端到端检索主线，已 `decided`）＋ [`decisions/ohc-core-ruling-2026-11-09.md`](decisions/ohc-core-ruling-2026-11-09.md)（核心）＋ [`decisions/playback-delivery-choice-2026-11-09.md`](decisions/playback-delivery-choice-2026-11-09.md)（两轮实测方案定案） | ✅ 核心诉求 + 前端播放 **A′** + **实质规格 `ohc-format.md`（格式定义 / 读取方式 / 格式，已 `decided`）** + 检索主线 `feature-ohc.md`（已 `decided`）；**改代码前先对齐 `ohc-format.md`** | 核心档 §1 四条诉求 / §2 撤回范围 / §3.3 两轮实测勘误；定案档 §2 六个硬事实 / §3 A′·B·C 对比 / §4 定案与四条约束 / §5 代码落点 / §7 不可解格式·音轨·切换损耗·空间占用；**规格唯一真源 `standards/ohc-format.md`，检索主线 `specs/feature-ohc.md`** |
 | 全局状态栏（底栏） | [`specs/shell-statusbar.md`](specs/shell-statusbar.md) | ✅ 模块规格 | 9 项状态 / 渲染 / 接口字段 / 频率（**单模块契约，非端到端链路**） |
 | **daemon 运行期保活** | [`specs/daemon-keepalive.md`](specs/daemon-keepalive.md) | ✅ **APP 存活期可用性监管**（2026-11-16 裁定并落地，BUG-1037） | §5 巡检 5s / 连续失败 3 次（≈15s）才恢复 / 显式 stop·restart 暂停 30s；§6 恢复判据纯函数 `watchdog_should_recover`（含反向证伪）；恢复只走 `ensure_daemon`，单主人不误杀 |
@@ -99,15 +102,15 @@
 | 模块 | 权威文档（新路径） | 类型 | 有无 spec |
 |---|---|---|---|
 | **全局状态栏（底栏）** | `specs/shell-statusbar.md` | 现行规格 | ✅ 有（标杆） |
-| **下载 / 任务列表** | **`specs/feature-download.md`**（检索主线）+ `standards/download-api.md`（接口真源）+ `download-status.md` / `download-progress.md` / `download-row.md` / `data-refresh.md` + `context-actions.md` / `buttons.md` / `ui-entries.md` | 功能设计书 + 8 份横向标准 | ✅ **功能设计书（标杆）**；单模块规格待补。注：`architecture/download-activity-api-contract-2026-10-22.md` 已标 `superseded`，端点口径以 `download-api.md` 为准 |
-| **合集容器 / `.ohc`** | **`standards/ohc-format.md`**（实质规格：格式定义 + 读取方式 + 格式，已 `decided`）＋ **`specs/feature-ohc.md`**（端到端检索主线，已 `decided`）＋ `decisions/ohc-core-ruling-2026-11-09.md`（核心裁定）＋ `decisions/playback-delivery-choice-2026-11-09.md`（A′ 实测定案）＋ 已撤回的 `decisions/ohc-carrier-redesign-2026-11-09.md`（`superseded` 历史证据）+ `bugs/BUG-851.md`（原始裁定/进度）+ `bugs/BUG-850.md`（零转码实测基线） | 横向标准（格式）+ 功能设计书 + 决策档 | ✅ **实质规格已 `decided`**：manifest 字段 / `/ohc/meta` 契约 / 逐集可解性状态机与刷新频率见 `ohc-format.md` §2 / §4 / §7；**改代码前先对齐该档，补齐前不写实现** |
+| **下载 / 任务列表** | **`specs/feature-download.md`**（检索主线）+ `standards/download-api.md`（接口真源）+ `download-status.md` / `download-progress.md` / `download-row.md` / `data-refresh.md` + `context-actions.md` / `buttons.md` / `ui-entries.md`；开发现状/路线见 `decisions/download-development-status-roadmap-2026-11-26.md` | 功能设计书 + 8 份横向标准 + 开发路线档 | ✅ **功能设计书（标杆）**；单模块规格待补。注：`architecture/download-activity-api-contract-2026-10-22.md` 已标 `superseded`，端点口径以 `download-api.md` 为准 |
+| **合集容器 / `.ohc`** | **`standards/ohc-format.md`**（实质规格：格式定义 + 读取方式 + 格式，已 `decided`）＋ **`specs/feature-ohc.md`**（端到端检索主线，已 `decided`）＋ `decisions/ohc-core-ruling-2026-11-09.md`（核心裁定）＋ `decisions/playback-delivery-choice-2026-11-09.md`（A′ 实测定案）＋ `decisions/ohc-binary-layout-ruling-2026-11-26.md`（schema=3 字节裁定）＋ `decisions/ohc-capability-evaluation-2026-11-26.md`（新需求评估）；开发现状/路线见 `decisions/ohc-development-status-roadmap-2026-11-26.md`＋ 已撤回的 `decisions/ohc-carrier-redesign-2026-11-09.md`（`superseded` 历史证据）+ `bugs/BUG-851.md`（原始裁定/进度）+ `bugs/BUG-850.md`（零转码实测基线） | 横向标准（格式）+ 功能设计书 + 决策档 | ✅ **实质规格已 `decided`**：manifest 字段 / `/ohc/meta` 契约 / 逐集可解性状态机与刷新频率见 `ohc-format.md` §2 / §4 / §7；**改代码前先对齐该档，补齐前不写实现** |
 | 数据刷新模型 | `standards/data-refresh.md` | 现行标准 | ❌ 待补 |
 | 媒体库 / 文件域 | `prd/media-library-layout-prd-2026-09-28.md` + `prd/media-library-management-prd-2026-09-22.md` | PRD | ❌ 待补 |
 | 剧集域 | `architecture/series-module-boundary.md` + `architecture/episode-binding-model-decision-2026-09-29.md` + `architecture/episode-segment-model-2026-09-29.md` | 架构 / 模型 | ❌ 待补 |
 | TG / 来源域 | `prd/tg-ux-requirements.md` + `decisions/tg-media-ux-confusion-assessment-2026-09-22.md` + `architecture/tg-plugin-decoupling-2026-10-30.md` | PRD + 评估 + 架构 | ❌ 待补 |
 | 入库流水线 | `architecture/ingest-fact-layer-2026-10-13.md` + `decisions/ingest-pipeline-boundary-2026-10-17.md` | 架构 + 边界 | ❌ 待补 |
 | 播放 / 投递 | `architecture/play-to-ingest-design.md` + `architecture/playback-delivery-optimal-2026-10-13.md` | 架构 | ❌ 待补 |
-| 插件系统（含格式转换） | `architecture/plugin-standalone-and-db-separation-2026-10-30.md` + `decisions/plugin-system-roadmap-2026-10-29.md` + `decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | 架构 + 路线图 | ❌ 待补 |
+| 插件系统（含格式转换） | `architecture/plugin-standalone-and-db-separation-2026-10-30.md` + `decisions/plugin-system-roadmap-2026-10-29.md` + `decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md`；开发现状/路线见 `decisions/plugin-development-status-roadmap-2026-11-26.md`，作者入口见 `docs/PLUGIN_DEV_GUIDE.md` | 架构 + 路线图 + 开发路线档 | ❌ 待补 |
 | 存储 / 字节 / DB | `architecture/blob-store-design.md` + `architecture/store-db-split-design-2026-09-29.md` + `architecture/storage-layout.md` + `architecture/byte-ownership-amendment-2026-09-24.md` | 架构 | ❌ 待补 |
 | 缓存 | `architecture/cache-root-unification-2026-09-28.md` + `architecture/content-type-and-cache-status.md` + `architecture/telegram-cache-storage-redesign.md` | 架构 | ❌ 待补 |
 | 引擎 / ffmpeg | `architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | 架构 | ❌ 待补 |
@@ -198,8 +201,10 @@
 - `dev-efficiency.md` — 开发效率规则
 - `download-unification-assessment-2026-10-16.md` — 下载统一评估
 - `download-unification-blocker-evaluation-2026-11-26.md` — BUG-1186 复核：14 项阻断之外的隐藏问题（真相源 / 回调两层 / 契约字段）与修复路径；实现仍暂停
+- `download-development-status-roadmap-2026-11-26.md` — 下载模块开发现状与路线图：三链路四类状态、输入档有效/作废关系、T01–T10 分级排期（只汇编不改真源）
 - `ohc-capability-evaluation-2026-11-26.md` — OHC 新需求评估：多视频浏览 / 插入 / 逐项信息 / 直投兼容 / 格式统一三层路线；已按 M12/M13 重算「技术信息入文件、业务元数据回查资料库，AV1 只是举例不强制」
 - `ohc-binary-layout-ruling-2026-11-26.md` — OHC schema=3 字节级裁定：M12/M13 收口为**自包含多视频容器**（完整可播 payload/多集/技术基础信息同文件，80 B 记录存音视频格式字段，不存标题/来源/路径；外部零复制撤回）；逐字节表落在 `docs/standards/ohc-format.md §2A`
+- `ohc-development-status-roadmap-2026-11-26.md` — OHC 模块开发现状与路线图：schema=2 已实现 / schema=3 未实现的四类状态、O01–O07 + B01–B09 分级排期（不复制字节表）
 - `ee-export-p6-2026-09-25.md` — EE 导出 P6
 - `episode-cover-and-layout-2026-09-29.md` — 剧集封面与布局
 - `episode-frame-poster.md` — 剧集帧海报
@@ -213,6 +218,7 @@
 - `media-episode-image-handover-2026-09-28.md` — 剧集内页图像交接（曾为规范真源）
 - `media-library-layout-design-2026-09-28.md` — 媒体库布局设计
 - `media-special-videos-design-2026-10-31.md` — 媒体特别视频设计
+- `plugin-development-status-roadmap-2026-11-26.md` — 插件模块开发现状与路线图：四类状态、上游过期结论登记、BUG-1152 R0–R4 与 S0–S4 分级排期（作者入口仍为 `PLUGIN_DEV_GUIDE.md`）
 - `plugin-page-template-and-transcode-redesign-2026-11-08.md` — 插件页模板与转码重设计
 - `plugin-system-roadmap-2026-10-29.md` — 插件系统路线图
 - `product-direction-and-ffmpeg-2026-10-09.md` — 产品方向与 ffmpeg

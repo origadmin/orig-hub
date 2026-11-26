@@ -87,6 +87,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 - **仍待补**：`/ohc/meta` 与 Range 端点的具体请求/响应 schema 落地（字段已定义在 ohc-format.md §2/§4，需落到 `download-engine` 路由与 `tauri-shell/api`）。
 - **冲突已消**：旧 OHC1（`och.rs`）字节拼接容器已作废；`BUG-230` 的 `stream-first` 由 BUG-1044 A 的「播放期零 ffmpeg」取代（只在非 OHC 的兼容副本场景保留确定性选源）；`media.ts::isBrowserNativePlayable` 的本地黑名单已删除，判据收敛到后端 `derive_direct_playable` 经 `/format` 下发的 `directPlayable`（BUG-1047 A，ohc-format.md §4.7）。
 - **历史证据**：`BUG-851` 保留旧实现与裁定过程，不充当格式真源。
+- **开发状态与排期**：四类状态、schema=2 已实现 / schema=3 未实现的差距与优先级在 [`decisions/ohc-development-status-roadmap-2026-11-26.md`](../decisions/ohc-development-status-roadmap-2026-11-26.md) 维护；本文仍是端到端检索主线，不复制其状态表。
 
 ## 讨论节点台账
 

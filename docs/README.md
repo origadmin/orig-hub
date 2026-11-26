@@ -227,6 +227,17 @@
 > 行结构/明细入口（底部 Sheet）/按钮组三统一；条目三态（待下/已排除/已完成）；
 > 后端缺口（orig-tg 无条目级排除标记与 total 重算）登记另开档。
 
+### 3.12 三大模块开发现状与路线图（2026-11-26 新增，均只汇编不改真源）
+
+| 文档 | 主题 | 模块 | 状态 | 日期 | 已落地 | 落地证据（commit / 代码位置） |
+|---|---|---|---|---|---|---|
+| `decisions/ohc-development-status-roadmap-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无（维护档；四类状态见该档 §2，字节真源仍是 `standards/ohc-format.md §2A`） |
+| `decisions/plugin-development-status-roadmap-2026-11-26.md` | governance | engine+shell | draft | 2026-11-26 | 否 | 无（维护档；作者入口仍是 `PLUGIN_DEV_GUIDE.md`，R 阶段真源是 `feature-plugins.md §11.5`） |
+| `decisions/download-development-status-roadmap-2026-11-26.md` | download | engine+shell | draft | 2026-11-26 | 否 | 无（维护档；检索主线仍是 `specs/feature-download.md`，统一面仍 blocked 于 BUG-1186） |
+
+> 三档统一结构：`§0` 速查 → `§1` 边界与维护约定 → `§2` 四类状态（已完成 / 待评估优化 / 待重构 / 计划未实现）→ `§3` 现状与问题 → `§4` 优化重构目标 → `§5` 未实现部分设计 → `§6` 计划与优先级 → 讨论节点台账 + 变更记录。
+> 状态或结论变化时只改对应档 `§2`/`§6` 并追加变更记录；真源裁定变动先回写真源档，再同步本文，不复制规格内容。
+
 ---
 
 ## 四、规则（`docs/rules/`）
@@ -329,6 +340,7 @@
 | `docs/design/decisions/boot-gate-tg-nonblocking-2026-11-20.md` | tg | shell | decided | 2026-11-20 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/api/tg.ts、tauri-shell/verify/verify_bug1096_boot_gate_tg_timeout.cjs |
 | `docs/design/decisions/cdn-accel-plugin-2026-11-14.md` | governance | engine+shell | decided | 2026-11-14 | 否 | projects/orig-hub-cdn-accel 脚手架对齐（capabilities/resolver.json + plugin.toml + package.cjs + README，本轮）；hub 通用消费层 PluginRegistry::capabilities() 未落地（T02） |
 | `docs/design/decisions/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
+| `docs/design/decisions/download-development-status-roadmap-2026-11-26.md` | download | engine+shell | draft | 2026-11-26 | 否 | 无 |
 | `docs/design/decisions/download-integrity-verification-2026-11-13.md` | download | engine+shell | decided | 2026-11-13 | 否 | 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手） |
 | `docs/design/decisions/download-landing-decoupling-2026-11-13.md` | download | docs | draft | 2026-11-13 | 否 | 无 |
 | `docs/design/decisions/download-unification-assessment-2026-10-16.md` | download | engine+shell | decided | 2026-10-16 | 否 | 前端统一部分随 BUG-316 段②后续改动落地（任务 DLU-T01~T04）；条目级排除后端能力待补（另开档） |
@@ -356,9 +368,11 @@
 | `docs/design/decisions/ohc-capability-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（需求评估，不改产品代码） |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
 | `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
+| `docs/design/decisions/ohc-development-status-roadmap-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无 |
 | `docs/design/decisions/pipeline-e2e-audit-2026-11-21.md` | ux | engine+shell | superseded | 2026-11-21 | 否 | 真库取证事实保留；修复方案与拍板项已撤回，不再作为执行依据 |
 | `docs/design/decisions/playback-compat-machine-probe-2026-11-19.md` | delivery | shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md §6.2；tauri-shell/src/lib/playbackCompat.ts；tauri-shell/src/components/PlaybackCompatStatus.tsx；tauri-shell/src/components/SettingsPanel.tsx；tauri-shell/src/components/MediaLibraryPanel.tsx（一次性提醒，无媒体库 UI）；tauri-shell/public/samples/compat/ |
 | `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
+| `docs/design/decisions/plugin-development-status-roadmap-2026-11-26.md` | governance | engine+shell | draft | 2026-11-26 | 否 | 无 |
 | `docs/design/decisions/plugin-lifecycle-full-assessment-2026-11-23.md` | governance | engine+shell | draft | 2026-11-23 | 否 | 无（本轮只出文档） |
 | `docs/design/decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md` | ux | shell | draft | 2026-11-08 | 否 | 无（评估与计划待拍板；未改产品代码） |
 | `docs/design/decisions/plugin-system-roadmap-2026-10-29.md` | — | — | draft | 2026-10-29 | 否 | 无 |

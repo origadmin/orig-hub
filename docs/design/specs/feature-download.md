@@ -236,7 +236,8 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 | 4 | 重归档遗留 | `docs/README.md §3.1–3.11` 导读表用裸文件名（如 `docs/design/decisions/download-unification-assessment-2026-10-16.md`），文件已移入分桶目录，按名找不到。 | 已在本轮补分桶前缀 |
 | 5 | 流程 / 原型缺失 | §3 用户流程、§12 原型与视觉稿全仓无档。 | 保持 `❌ 待补`，按 `docs/standards/design-doc-standard.md §5` 顺序补，不用占位文档充数 |
 | 6 | 根级散档身份 | `docs/MEDIA-DESIGN.md`、`docs/TG_MEDIA_LIFECYCLE_DESIGN.md` 等 11 份根级文档不属四桶、无身份标注。 | `docs/README.md §五` 标身份；不移动、不新增根级文档 |
-| 7 | **完整性判据缺口（2026-11-13 新增）** | 普通下载 `orig-core/engine.rs` 已有长度闸门 + sha256 落库，但 `download-integrity` 把「算出了本地指纹」写成「已校验」，全仓无源侧期望摘要概念；TG 侧 `grammers.rs:1299` 在 `finish_into_blob` 前**没有** `bytes == total` 断言，流提前 EOF 会把短 `.part` rename 成正式 blob 并判 `downloaded`（续传落地后风险升级）。 | 判据与 A1–A5 最小改动清单见 [`decisions/download-integrity-verification-2026-11-13.md`](../decisions/download-integrity-verification-2026-11-13.md)；`download-status.md §1` 已写三态规格；**实现由 git-bug `BUG-949` 跟踪，本轮不改产品代码**（规格＝代码前置） |
+| 7 | **完整性判据缺口（2026-11-13 新增）** | 普通下载 `orig-core/engine.rs` 已有长度闸门 + sha256 落库，但 `download-integrity` 把「算出了本地指纹」写成「已校验」，全仓无源侧期望摘要概念；TG 侧 `grammers.rs:1299` 在 `finish_into_blob` 前**没有** `bytes == total` 断言，流提前 EOF 会把短 `.part` rename 成正式 blob 并判 `downloaded`（续传落地后风险升级）。注：`grammers.rs:1299` 为文档旧行号，截至 2026-11-26 实测 `finish_into_blob` 约 2199。 | 判据与 A1–A5 最小改动清单见 [`decisions/download-integrity-verification-2026-11-13.md`](../decisions/download-integrity-verification-2026-11-13.md)；`download-status.md §1` 已写三态规格；**实现由 git-bug `BUG-949` 跟踪，本轮不改产品代码**（规格＝代码前置） |
+| 8 | 开发状态与排期（2026-11-26 新增） | 本文是单域检索主线，不维护跨三链路（daemon 引擎 / TG 缓存 / stream-ingest）的状态与优先级；统一面处于 `blocked`（BUG-1186）。 | 四类状态、输入档有效/作废关系、T01–T10 分级路线见 [`decisions/download-development-status-roadmap-2026-11-26.md`](../decisions/download-development-status-roadmap-2026-11-26.md)；本文不复制其内容 |
 
 ---
 
