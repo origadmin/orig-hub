@@ -161,10 +161,10 @@
 | 媒体库 | `episode-source-primary-row` | components/media/SeriesDetail.tsx:4314 | 待验 |  |
 | 媒体库 | `episode-source-recommend` | components/media/SeriesDetail.tsx:4351 | 待验 | 2026-11-25 D1=C 已删除，保留分母仅为历史追溯 |
 | 媒体库 | `episode-source-recommend-flag` | components/media/SeriesDetail.tsx:4600 | 待验 | 2026-11-25 D1=C 已删除，保留分母仅为历史追溯 |
-| 媒体库 | `episode-source-relation` | components/media/SeriesDetail.tsx:4465 | 待验 |  |
+| 媒体库 | `episode-source-relation` | components/media/SeriesDetail.tsx（已移除） | OK | 2026-11-26 BUG-1187/R8 删除关系标题，卡片间零插入；verify_bug1187 反向证伪判红；保留分母仅为历史追溯 |
 | 媒体库 | `episode-source-switch` | components/media/SeriesDetail.tsx:4656 | 待验 |  |
 | 媒体库 | `episode-source-toggle` | components/media/SeriesDetail.tsx:4395 | 待验 |  |
-| 媒体库 | `episode-sources-expand-all` | components/media/SeriesDetail.tsx:4479 | OK | BUG-1110 · N1: verify_bug1082_1083_sources.cjs 真栈 CDP + 反向变异，单一开关全开全关 |
+| 媒体库 | `episode-sources-expand-all` | components/media/SeriesDetail.tsx 区块标题行 | OK | BUG-1110 单一开关全开全关；BUG-1187 上移至标题行（与来源数/挂载并列），不再插在卡片之间，verify_bug1187 R4/R6 |
 | 媒体库 | `episode-title-input` | components/media/EpisodeEditPanel.tsx:381 | 待验 |  |
 | 媒体库 | `episode-transcode-attempts` | components/media/SeriesDetail.tsx:3794 | 待验 |  |
 | 媒体库 | `episode-transcode-banner` | components/media/SeriesDetail.tsx:3784 | 待验 |  |

@@ -41,7 +41,7 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
   - **不按画质判优、不渲染「推荐切主」或「推荐」标记**（2026-11-25 用户撤销，见 §8 D1=C）。
   - 不改 `attach_episode_source` / `switch_episode_source` 后端事务。
   - 不移除或改名任何既有 `episode-source-*` 子项 testid。
-  - 不动 BUG-1081 已修的 `episode-source-relation` 三态口径。
+  - 不渲染 `episode-source-relation` 关系标题（2026-11-26 BUG-1187/R8：卡片间零插入，标题根本不需要；BUG-1081「不陈述未发生合并」内核保留）。
 
 ## 2. 入口与导航
 
@@ -151,7 +151,7 @@ i18n 现有 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommend
 
 | 项 | 状态 |
 |---|---|
-| BUG-1081 关系三态 | 保留，`episode-source-relation` 不改 |
+| BUG-1081 关系三态 | 标题已删（BUG-1187/R8），保留「不陈述未发生合并」内核 |
 | `BUG-671/593/664 折叠态动作约束` | 保持：子项动作仍只在子项展开态出现；组头新增的快捷入口是用户复报后新裁定，不改子项约束 |
 | 用户复报「两个来源的跳转TG/查看功能丢失」 | 已修：D2=A′ 组头常驻入口；`episode-source-group-quick*` 可在折叠态点击 |
 | 沙箱不能跑 WebView2 GUI | 真机终验交用户双击 bin |
