@@ -227,6 +227,7 @@
 - `plugin-system-roadmap-2026-10-29.md` — 插件系统路线图
 - `product-direction-and-ffmpeg-2026-10-09.md` — 产品方向与 ffmpeg
 - `series-detail-ia-revision-proposal-2026-10-29.md` — 剧集详情 IA 修订提案
+- `tg-filter-precise-filter-evaluation-2026-11-26.md` — BUG-1194 筛选命中上百条时如何精确选择：问题定性、D1–D3 方案对比与反向判据（只评估，未改代码）
 - `tg-ingest-surface-unification-2026-11-03.md` — TG 入库面统一
 - `tg-media-confusion-assessment-handover-2026-09-22.md` — TG 媒体混乱评估交接
 - `tg-media-unified-style-2026-11-03.md` — TG 媒体统一样式
