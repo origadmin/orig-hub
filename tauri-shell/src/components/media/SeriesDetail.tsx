@@ -4389,8 +4389,19 @@ export function SeriesDetail(props: {
                     >
                       {t('media.series.sourceCount', { n: altSources.length + 1 })}
                     </span>
-                    {/* BUG-1187：批量展开/收起是「区块级」操作，并入标题行右侧按钮组，
-                        与来源数、挂载入口并列；不再在主源卡片与副源组卡片之间插入独立按钮行。 */}
+                    {/* BUG-1188/R9 按钮排序：集合增补（挂载，写入本集合）紧贴来源数读数，
+                        集合查看（展开，视图态）退到最右主操作位。
+                        BUG-1187：两者都在标题行，不插在卡片之间；BUG-113 挂载入口语义不变。 */}
+                    <button
+                      type="button"
+                      onClick={toggleAttach}
+                      className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      aria-expanded={attachOpen}
+                      aria-controls="episode-source-attach-list"
+                      data-testid="episode-source-attach"
+                    >
+                      {t('media.episode.attachSource')}
+                    </button>
                     {sourceGroups.length > 0 ? (
                       <button
                         type="button"
@@ -4404,17 +4415,6 @@ export function SeriesDetail(props: {
                           : t('media.source.groupsExpand', { n: sourceGroups.length })}
                       </button>
                     ) : null}
-                    {/* BUG-113 缺口 5：挂载入口。放在区块标题右端（导航左、动作右）。 */}
-                    <button
-                      type="button"
-                      onClick={toggleAttach}
-                      className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
-                      aria-expanded={attachOpen}
-                      aria-controls="episode-source-attach-list"
-                      data-testid="episode-source-attach"
-                    >
-                      {t('media.episode.attachSource')}
-                    </button>
                   </div>
                 </div>
                 {/* BUG-640（用户 2026-10-31 第 4 条「来源实现错误」）整块重排：

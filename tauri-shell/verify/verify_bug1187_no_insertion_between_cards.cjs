@@ -70,15 +70,16 @@ async function fixture() {
 function staticChecks(src) {
   check('S1 源码无 episode-source-relation testid', !src.includes('data-testid="episode-source-relation"'))
 
-  // 标题行区域：来源数 testid 与挂载入口 testid 之间的源码片段应包含 expand-all。
+  // 标题行区域：三控件都在标题行；BUG-1188/R9 定序 count → attach → expand
+  // （旧判据写死 expand 在 count 与 attach 之间，随 R9 顺序调整属判据陈旧）。
   const countIdx = src.indexOf('data-testid="episode-source-count"')
   const attachIdx = src.indexOf('data-testid="episode-source-attach"')
   const expandIdx = src.indexOf('data-testid="episode-sources-expand-all"')
   check('S2a 三控件齐备', countIdx > 0 && attachIdx > 0 && expandIdx > 0,
     `count=${countIdx} attach=${attachIdx} expand=${expandIdx}`)
-  check('S2b expand-all 并入标题行（来源数 ↔ 挂载入口之间）',
-    countIdx > 0 && attachIdx > 0 && expandIdx > countIdx && expandIdx < attachIdx,
-    `count=${countIdx} expand=${expandIdx} attach=${attachIdx}`)
+  check('S2b 三控件按 R9 定序在标题行（count → attach → expand）',
+    countIdx > 0 && attachIdx > countIdx && expandIdx > attachIdx,
+    `count=${countIdx} attach=${attachIdx} expand=${expandIdx}`)
 
   // 主源卡片 testid 之后、组容器开头之间不应再出现 relation 或 expand-all。
   const primaryIdx = src.indexOf('data-testid="episode-source-primary-row"')
