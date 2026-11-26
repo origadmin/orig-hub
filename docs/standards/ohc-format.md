@@ -397,7 +397,7 @@ pub fn build_ohc_bytes(items: &[OhcItem]) -> Result<Vec<u8>, OhcError> {
 
 | 字段 | 唯一真源 | 禁止做法 |
 |---|---|---|
-| `container_format` / `video_codec` / `video_profile` / `pixel_format` / `bit_depth` / `audio_codec` / `channels` / `sample_rate_hz` / `bitrate_kbps` / `width` / `height` / `duration_ms` | 后端 `orig-media/src/media.rs` 的 `format_json` 探测结果 | 写死 `0` / `None` |
+| `container_format` / `video_codec` / `video_profile` / `pixel_format` / `bit_depth` / `audio_codec` / `channels` / `sample_rate_hz` / `bitrate_kbps` / `width` / `height` / `duration_ms` | 后端实测探测：`orig-media/src/routes.rs::ffprobe_format`（约 8377）→ `extract_format`；已落盘文件走 `decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md §4.4` 的 `OhcRangeProbe` 读 `[base, base+total)`，不读旧记录值 | 写死 `0` / `None` / 把记录里的旧值当真值 |
 | `playable` / `audio_risk` | 实际解出视频 + 音频字节的探测（含音轨维度） | `canPlayType` / 扩展名白名单 / 只看视频 codec |
 | `seekable` | 实测是否可随机定位（MP4 faststart / WebM Cues） | 恒写 `true`（非 faststart 4x 会掉到 1.5–2.5） |
 | `base` / `total` / `payload_hash` | `build_ohc_bytes` 按实际字节计算 | 手写估算 / 复制旧值 |

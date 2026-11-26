@@ -23,7 +23,8 @@ ref: docs/standards/design-doc-standard.md §4（14 章模板）；docs/standard
 | 定打包对话框里到底有哪些设置 | §4 | 字段表 + 默认值 + 是否入文件 + 配置对象草图 |
 | 画界面与交互 | §5 | 五步流程、组件表、浮层契约、状态机、每集行动作 |
 | 决定要不要插件、插件没装怎么办 | §6 | 不强制；可用引擎发现、未安装降级、失败不静默回退 |
-| 看插件命令怎么接进来 | §6.3–§6.5 | `provides` + `capabilities/transcode.json` + 通用代理，不新增硬编码命令表 |
+| 看插件命令怎么接进来 | §6.5–§6.11 | 完整派发链：能力协商、请求/响应 v1、binary/service/内置三路、超时取消与失败矩阵 |
+| 看多视频如何统一、能否读 `.ohc` 内码流 | §4.4 / §4.5 | `OhcRangeProbe` 读 payload 实测；统一 profile + 动态码流 CRF/VBV |
 | 看播放到界面如何串起来 | §7 | 端到端链路与刷新模型 |
 | 看接口与后端落点 | §8 / §9 | 端点表、文件落点、证据行号 |
 | 看怎么验收 | §10 | P1–P12 可反向证伪判据 |
@@ -93,14 +94,15 @@ ref: docs/standards/design-doc-standard.md §4（14 章模板）；docs/standard
 | 分组 | 字段 | 取值 | 默认 | 写入 `.ohc` | 备注 |
 |---|---|---|---|---|---|
 | 输入 | `series_id` / `seasons` / `episodes` / `parts` | 多选；`part=0/1/2` | 全选当前剧集 | ❌ | 一集恒一行；显式编号撞号禁止静默删集重排 |
-| 输入 | 源探测结果 | 容器/编码/尺寸/时长/大小/音轨风险 | 只读展示 | ✅ 实测值 | 取自 `media.rs::format_json` + 真探测，禁止 `canPlayType`/扩展名白名单 |
+| 输入 | 源探测结果 | 容器/编码/尺寸/时长/大小/音轨风险 | 只读展示 | ✅ 实测值 | 取自 `routes.rs::ffprobe_format`（约 8377，10 s 超时）→ `extract_format`（约 8253）；禁止 `canPlayType`/扩展名白名单 |
 | 输出 | `id` / `output_path` | `id` 合法字符；路径走 `Store::download_root()` | 自动生成 | 文件名即 id | 禁止 `config.download_dir` 直拼 |
 | 容器 | `container` | `auto` / `mp4` / `webm` / `mkv` | `auto`（原样复制） | ✅ `container_format` | `auto` 不触发重编码 |
-| 策略 | `strategy` | `L0` 原样复制 / `L1` `-c copy` remux / `L2` 重编码 | `L0` | ✅ 产出事实 | `L2` 必须显式选，且必须有可用引擎 |
-| 清晰度 | `resolution_preset` | `source` / `480p` / `720p` / `1080p` / `custom(w,h)` | `source` | ✅ 实测 `width/height` | 目标预设不写文件 |
-| 码流 | `rate_control` | `crf` / `abr` / `capped` + 数值 | `crf` | ✅ 实测 `bitrate_kbps` | 视频/音频分码率是否另立字段见 §13 待确认 1 |
-| 帧率 | `fps` | `source` / `24` / `30` / `60` / 自定义 | `source` | ❌（记录无槽） | 需要入文件则同 §13 待确认 1 |
-| 音频 | `audio_codec` / `sample_rate` / `channels` / `audio_bitrate` | 枚举 + 数值 | 源样复制 | ✅ 实测值 | `audio_risk` 必须真探测，写 `0` 视为未探测 |
+| 统一化 | `normalize` | `true` / `false` | **`true`** | ❌ | 开启后所有集必须走同一 profile；`L0` 仅在 `normalize=false` 或全部源已一致（实测判定）时允许 |
+| 策略 | `strategy` | `L0` 原样复制 / `L1` `-c copy` remux / `L2` 重编码 | `normalize=true` 时 `L2` | ✅ 产出事实 | `L0` + 统一化互斥；`L1` 只能在源参数本就一致时用于换封装 |
+| 清晰度 | `resolution_preset` / `uniform_frame` | `source` / `480p` / `720p` / `1080p` / `custom(w,h)`；`uniform_frame` = 严格同尺寸（缩放+补边） / 仅统一高度 | `source` + 严格同尺寸 | ✅ 实测 `width/height` | 目标预设不写文件；算法见 §4.5 |
+| 码流 | `rate_control` / `vbv_max` / `vbv_buf` | `crf`（动态码率）/ `abr` / `capped`；上限与缓冲按 kbps | `crf` + 上限 = 目标×1.5、缓冲 = 目标×2 | ✅ 实测 `bitrate_kbps` | 动态码流 = 恒定质量、码率随内容变化；VBV 上限防尖峰；分码率字段见 §13 |
+| 帧率 | `fps` | `source` / `24` / `30` / `60` / 自定义 | `30`（统一化开启时） | ❌（记录无槽） | 需要入文件则同 §13 |
+| 音频 | `audio_codec` / `sample_rate` / `channels` / `audio_bitrate` / `loudnorm` | 枚举 + 数值；响度归一化开关 | `aac` / `48000` / `2` / `128 kbps` / 关 | ✅ 实测值 | `audio_risk` 必须真探测；响度归一化当前仓库未实现，见 §4.5 |
 | 逐集覆盖 | `overrides[k]` | 任意上述字段的子集 + `inherits=true` 标记 | 继承全局 | ✅ 每集记录独立 | 列表显示「覆盖」标记，取消覆盖即回继承 |
 | 校验 | `record_capacity` / `flags.bit1` / `flags.bit2` / 崩溃安全档 | 见快捷插入评估档 §11 | 2048 / 开 / 关 / B2（待确认） | ✅ 头字段 | 1000 集不扩容 |
 | 引擎 | `engine` | `builtin-ffmpeg` / 已声明 `transcode` 能力的插件 id | `builtin-ffmpeg` | ❌ | 插件不直接写 `.ohc`，只交回产物 |
@@ -113,11 +115,15 @@ ref: docs/standards/design-doc-standard.md §4（14 章模板）；docs/standard
   "selection": { "seasons": [1], "episodes": "all", "parts": [0] },
   "output": { "id": "auto", "capacity": 2048 },
   "defaults": {
-    "container": "auto", "strategy": "L0",
-    "resolution": "source", "rate_control": { "mode": "crf", "value": 23 },
-    "audio": "copy", "engine": "builtin-ffmpeg"
+    "normalize": true,
+    "container": "mp4", "strategy": "L2",
+    "resolution": "source", "uniform_frame": true,
+    "fps": 30,
+    "rate_control": { "mode": "crf", "value": 23, "vbv_max_kbps": 4500, "vbv_buf_kbps": 9000 },
+    "audio": { "codec": "aac", "sample_rate": 48000, "channels": 2, "bitrate_kbps": 128, "loudnorm": false },
+    "engine": "builtin-ffmpeg"
   },
-  "overrides": { "9": { "strategy": "L2", "resolution": "720p", "rate_control": { "mode": "abr", "value": 2500 } } },
+  "overrides": { "9": { "rate_control": { "crf": 20 } } },
   "verify": { "index_checksum": true, "media_checksum": false, "crash_safety": "B2" }
 }
 ```
@@ -129,6 +135,70 @@ ref: docs/standards/design-doc-standard.md §4（14 章模板）；docs/standard
 - 打包前预估：集数 → 推荐 `record_capacity = min(next_power_of_two(集数×2), 1_000_000)`；1000 集显示 2048 槽 / 160 KiB。
 - 执行后展示：实际 `item_count`、`payload_length`、`index_checksum` 状态；不展示引擎名或预设（它们不在文件里）。
 - 追加/替换使 `item_count` 逼近容量时，提前提示「扩容重建」，不静默溢出。
+
+### 4.4 码流字段能否直接读取 `.ohc` 内的视频数据
+
+**能，但当前没有现成入口，需要新增 `OhcRangeProbe`。** 先澄清两件事：
+
+- `.ohc` payload 装的是**完整可播媒体容器**（MP4/WebM），不是裸 H.264/AV1 基本流。要读的是容器里的 `streams[].bit_rate` / `width` / `height` / `codec_name`，不是去解 NAL。
+- 记录里的 `bitrate_kbps` 是**实测值**，不能从头部或记录里「读出来当真值」；要验证它必须对 `[base, base+total)` 的字节真跑一次探测。
+
+现状取证：
+
+| 事实 | 位置 |
+|---|---|
+| `ffprobe_format(ffprobe, file: &Path)` 只吃**本地路径**，内部是 `ffprobe -show_format -show_streams`，10 s 超时 | `orig-media/src/routes.rs:8377-8381` |
+| `serve_local_subrange` 用 `File::open + seek(SeekFrom::Start(base+start)) + read` 流式投递 | `routes.rs:12417,12470-12489` |
+| 全仓没有「按绝对偏移读一段字节」的 helper，也没有字节流 probe 入口 | 只读调研确认 |
+
+设计方案：
+
+```rust
+pub enum MediaSource<'a> {
+    Path(&'a Path),
+    OhcRange { path: &'a Path, base: u64, total: u64 },
+}
+
+pub trait MediaProbe {
+    fn probe(&self, src: MediaSource<'_>) -> Result<FormatJson, ProbeError>;
+}
+```
+
+- `Path` 分支复用现有 `ffprobe_format`，不改行为。
+- `OhcRange` 分支：在作业临时目录里创建**单集临时文件**，用与 `serve_local_subrange` 相同的 `seek + read(take(total))` 原语精确复制 `[base, base+total)`，再调用同一个 `ffprobe_format`，用 RAII guard 在作业结束/失败时删除。
+  - 为什么不用 `pipe:0`：MP4 `moov` 可能在文件尾，ffprobe 需要 Seek；管道方案只对头部含元数据的容器可靠，不能作默认。
+  - 为什么不建库 demuxer：当前依赖是 CLI ffprobe，没有可注入 `Read + Seek` 的库入口；这是后续可选优化，不是本批前置。
+  - 这不是「整部合集物理字节副本」，也不往 `.ohc` 里写任何字节；是**每集短暂提取、用完即删**，必须在 UI 上说明「验证会重读该集字节」。
+- `bitrate_kbps` 取值顺序：ffprobe `streams[].bit_rate`（视频+音频求和）→ 缺失时用 `total_bytes × 8 / duration_ms / 1000` 兜底；两者都为 0 才写 0（未知）。
+- 调用时机：打包时探测**引擎产物**（此时还没进 `.ohc`，无需 OhcRangeProbe）；替换后校验、导入已有 `.ohc` 的信息行、以及「重新探测」按钮才走 OhcRangeProbe。**播放路径不触发探测**，避免每集开头都多一次磁盘读。
+
+### 4.5 多视频统一化与动态码流设计
+
+用户问题：「视频是多个的，如何统一？不能一个 1080、一个 720；要省空间最好动态码流。」设计如下。
+
+**统一化发生在转码阶段，不发生在播放阶段。** 所有集在写入记录前必须通过同一个 `TranscodeProfile`，最终 `.ohc` 里的 `container_format / width / height / video_codec / audio_codec / sample_rate_hz / channels` 对每集都相同；只有 `bitrate_kbps` 允许随内容变化。
+
+| 维度 | 统一规则 | 默认 | 理由 |
+|---|---|---|---|
+| 开启 | `normalize=true` 时所有集共用同一 profile | **开** | 用户明确要求不能混分辨率 |
+| 目标高度 | 显式 preset → 直接用；`source` → 取全集**最低源高度向下取偶数**（不放大） | `source` | 避免低清集被放大浪费码率，同时消除 1080/720 混杂 |
+| 画面尺寸 | `uniform_frame=true` → `scale=W:H:force_original_aspect_ratio=decrease,pad=W:H:(ow-iw)/2:(oh-ih)/2,setsar=1`；否则保留既有 `scale=-2:H` | 严格同尺寸 | 不同宽高比也能同画布，不留不同宽度 |
+| 帧率 | 统一到 30 fps；未显式指定时从全集中位数取标准值 `{24,30,60}` | 30 | 避免播放节奏不一致 |
+| 音频 | AAC-LC / 48 kHz / 双声道 / 128 kbps，全部集一致 | 开 | 跨内核音轨分歧按 `audio_risk` 单独判，不靠参数猜 |
+| 响度 | `loudnorm`（EBU R128，-16 LUFS）两遍归一化 | **关** | 当前仓库无实现；列入后续，默认不阻塞本批 |
+| 码率 | **CRF 恒定质量 = 动态码率**，同一 CRF 套用全集；叠加 VBV 上限防尖峰 | CRF 23，上限 = 目标×1.5，缓冲 = 目标×2 | 简单场景少占空间、复杂场景保画质，比 CBR 省空间 |
+| 策略冲突 | `normalize=true` 时禁用 `L0`；源参数已全部一致才允许 `L1` | 统一化优先 | 不允许「一集原样、一集重编码」 |
+| 逐集覆盖 | 只允许改 CRF 强度；改清晰度/音频/容器必须先关统一化并二次确认 | 受限 | 保住统一化的结果 |
+
+**目标码率参考表**（用于计算 VBV 上限与容量预估，不是强制码率）：
+
+| 目标高度 | 参考 kbps | 2 分钟单集约 | 1000 集约 |
+|---|---:|---:|---:|
+| 480p | 1200 | ≈ 18 MiB | ≈ 18 GiB |
+| 720p | 2500 | ≈ 37 MiB | ≈ 37 GiB |
+| 1080p | 4500 | ≈ 66 MiB | ≈ 66 GiB |
+
+CRF 模式下实际值会上下浮动；记录写**实测** `bitrate_kbps`，UI 显示每集实际值而不是目标值。现有 `build_args()` 已有 CRF→`-crf` 与 `scale=-2:{h}`（`transcode.rs:253,257-260`）；本设计新增的是严格画布滤镜、VBV 参数与统一 profile 生成，**不是重写转码器**。
 
 ---
 
@@ -239,16 +309,112 @@ ref: docs/standards/design-doc-standard.md §4（14 章模板）；docs/standard
 | 已启用但能力探测失败 | 置灰 + 探测失败原因（随条目下发） | 同上；不把探测成功当可用 |
 | 作业中途插件 409 / 超时 | 作业 `failed`，保留临时产物与原因 | 弹「切换引擎重试」显式按钮，不自动重跑 |
 
-### 6.5 插件命令如何集成
+### 6.5 命令集成总览：一条派发链，不做插件分支
 
-1. **不新增按插件名硬编码的命令表。** manifest 用 `actions[]{id,label,method,path,body,intent}`，路径必须以 `/api/plugin/<id>/` 开头（`PLUGIN_DEV_GUIDE.md:123-135`）。
-2. **binary 型**：hub 按 manifest `entry` spawn，参数由能力契约生成；`transcode.rs` 里硬编码的 `resolve_ffmpeg_executable`（约 1294）替换为「按能力名派发」的调度层，内置 ffmpeg 作为 `builtin-ffmpeg` 引擎参与同一接口。
-3. **service 型**：hub 通过通用代理调用 `base_url` 下的能力路径，超时独立设置；禁止把 daemon 的 600 s 超时继承到 2 s 的 collect 阶段（既有缺陷口径）。
-4. **参数校验在 hub**：选集、容量、`episode_index`、目标路径先由 hub 校验，再交给插件；插件不得直接写 `download_root()` 内的 `.ohc`。
-5. **结果回收**：插件返回 artifacts → hub 逐集真探测 → 写记录/头/校验 → `/ohc/meta` 原地重取。
-6. **代理语义复用**：插件私有配置不含代理值；代理只来自 daemon 注册表与 `proxy_support`，Global/Independent 模式按既有裁定解析。
+```
+UI(engine=id)
+  → POST /api/media/ohc/pack
+  → hub 校验配置 + 统一 profile（§4.5）
+  → EngineRegistry::resolve(capability="transcode", id) → EngineDescriptor
+  → TranscodeDispatcher::run(req, descriptor)
+      ├─ builtin-ffmpeg → run_builtin()（复用 build_args/launch/supervise）
+      ├─ kind=binary    → Command::new(manifest.entry) + 生成的 argv
+      └─ kind=service   → HTTP POST /api/plugin/:id/<cap path>（通用代理）
+  → TranscodeResponse.artifacts[] → hub 逐集 probe → 写 .ohc → /ohc/meta 重取
+```
 
-### 6.6 安全与纪律红线
+**派发键只有能力名 `transcode` / `remux`，不允许按插件 id 写 `if/else` 分支。** `id` 只用于定位 manifest 入口或代理路径。整条链复用现有 `TranscodeJob`（`transcode.rs:474`，DB 持久化）、`Slot`（`:520`）、`JobGuard`（`:1321`）与进度轮询端点 `GET /api/media/transcode/jobs`；**不新增 SSE**。
+
+### 6.6 能力协商与 EngineDescriptor
+
+- hub 启动时从注册表（`plugins.rs:267-307`）读取每个已启用插件的 `capabilities/transcode.json` / `remux.json`，校验 `version=1`；缺失或版本不符 ⇒ `available=false` + 具体 reason，不猜测参数。
+- 下发给 UI 的条目：
+
+```json
+{
+  "engines": [
+    { "id": "builtin-ffmpeg", "label": "内置 ffmpeg", "kind": "builtin", "capabilities": ["transcode","remux"], "version": 1, "available": true, "reason": "" },
+    { "id": "my-encoder", "label": "...", "kind": "binary", "capabilities": ["transcode"], "version": 1, "available": false, "reason": "未安装 / 未启用 / 能力版本 2 不支持" }
+  ],
+  "default": "builtin-ffmpeg"
+}
+```
+
+- 内置引擎永远在列表里且 `available=true`；外部插件只有「已安装 + 已启用 + 能力探测通过」三项同时满足才可选。
+
+### 6.7 统一请求 / 响应契约 v1
+
+请求（hub → 任一引擎，字段由 §4.2 配置生成，不直接转发原始 UI JSON）：
+
+```json
+{
+  "jobId": "j-123",
+  "capability": "transcode",
+  "version": 1,
+  "workDir": "<临时目录，只读白名单内>",
+  "profile": {
+    "normalize": true,
+    "container": "mp4",
+    "strategy": "L2",
+    "frame": { "width": 1280, "height": 720, "uniform": true, "fps": 30 },
+    "video": { "codec": "h264", "crf": 23, "vbvMaxKbps": 3750, "vbvBufKbps": 5000 },
+    "audio": { "codec": "aac", "sampleRateHz": 48000, "channels": 2, "bitrateKbps": 128, "loudnorm": false }
+  },
+  "items": [{ "episodeKey": "S01E01", "sourcePath": "<输入>", "at": 0 }]
+}
+```
+
+响应（引擎 → hub）：
+
+```json
+{
+  "capability": "transcode", "version": 1, "jobId": "j-123",
+  "artifacts": [{ "episodeKey": "S01E01", "path": "<workDir 内产物>", "container": "mp4",
+    "videoCodec": "h264", "width": 1280, "height": 720, "durationMs": 120000,
+    "bitrateKbps": 2380, "audioCodec": "aac", "sampleRateHz": 48000, "channels": 2,
+    "playable": 1, "seekable": 1, "audioRisk": 1 }],
+  "stderrTail": ""
+}
+```
+
+- `remux` 复用同一 schema，只把 `profile.strategy` 限为 `L1`、`video` 段忽略编码参数。
+- 引擎返回的探测字段是**声明**，hub 必须重跑 probe（§4.4）后才写记录；不一致时以 hub 实测为准并记 warning。
+
+### 6.8 binary 插件派发
+
+- `Command::new(manifest.entry)`；argv 由 `TranscodeRequest` 经 schema v1 生成（`build_capability_args(req)`），**不接受 UI 传入任意 argv**。
+- 工作目录 = `workDir`；env 只注入 daemon 派生的 `ORIG_PLUGIN_PROXY` / `ORIG_PLUGIN_PROXY_SOURCE`，插件私有配置不含代理值。
+- 复用 `kill_on_drop(true)` + `JobGuard`；stdout/stderr 只留尾部 N KB 用于错误提示，不把插件日志直接当进度。
+- `manifest.entry` 必须是注册表登记的 binary 路径；UI 不能指定可执行文件。
+- 每项独立超时（L2 默认 1800 s，L1 300 s，probe 60 s），**不套用 daemon 的 600 s 总超时**；避免「600 s 继承进 2 s collect」那类缺陷。
+
+### 6.9 service 插件派发
+
+- hub 通过既有通用代理 `ANY /api/plugin/:id/*`（`routes.rs:3374-3480`）POST 能力路径；路径由 manifest `actions[]` 给出且必须以 `/api/plugin/<id>/` 开头（`PLUGIN_DEV_GUIDE.md:123-135`）。
+- `base_url` 只存在于 daemon 注册表，不下发浏览器；浏览器始终只调 hub 端点。
+- 每阶段独立超时：握手 5 s、提交 30 s、执行 1800 s、结果回收 60 s；插件 409 直接映射为「引擎不可用」作业失败。
+- 不支持流式进度时退化为「执行中」单一状态 + 完成轮询，不伪造逐集百分比。
+
+### 6.10 内置引擎派发
+
+- `run_builtin(req)` 包装现有 `build_args()`（`transcode.rs:218-277`）→ `launch()`（`:1279-1362`）→ `supervise()`（`:1415-1577`），复用 `-progress pipe:1` 进度与失败清理。
+- `resolve_ffmpeg_executable`（约 1294）**降级为 `builtin-ffmpeg` 这一路的实现细节**，不再是全链硬编码前提。
+- 在 `build_args()` 中按 §4.5 新增：严格画布滤镜（`scale/force_original_aspect_ratio/pad/setsar`）、`-r <fps>`、`-maxrate`/`-bufsize`；CRF 与现有 `scale=-2:{h}` 逻辑保留为 `uniform_frame=false` 分支。
+- 内置引擎不接受 `loudnorm=true`（尚未实现）；UI 在选择内置引擎时禁用该开关并说明原因。
+
+### 6.11 失败、超时、取消、清理矩阵
+
+| 阶段 | 失败情形 | 作业状态 | hub 处置 |
+|---|---|---|---|
+| 协商 | 未安装 / 未启用 / 版本不符 | `validating` 不通过 | 引擎置灰，无法提交；不静默换内置 |
+| 提交 | 参数校验失败 / 409 | `failed` | 返回具体 reason，保留表单 |
+| 执行 | 子进程非 0 / 插件超时 | `failed` | 保留 stderrTail 与临时目录；提示「切换引擎重试」但不自动重试 |
+| 回收 | artifact 路径越界 / 缺失 | `failed` | 拒绝写 `.ohc`，清理该产物 |
+| 探测 | hub probe 与声明不一致 | `done` + warning | 以 hub 实测写记录，UI 显示「已修正探测值」 |
+| 写入 | `.ohc` 头/记录写失败 | `failed` | 依赖 B2 双头回退；保留旧版本可读 |
+| 取消 | 用户点取消 | `cancelled` | 走 `TranscodeJob::cancel` → `start_kill`；service 型先发取消能力（若声明），否则丢弃请求、清理临时目录 |
+
+### 6.12 安全与纪律红线
 
 - 不信任插件返回的 `playable` / `seekable` / `audio_risk` 作为最终事实；hub 必须真探测。
 - 不让插件成为播放路径的一部分：插件只在作业期运行，播放仍走 Range 直投。
@@ -287,6 +453,7 @@ PackDialog（入库面，零播放）
 | `POST /api/media/ohc/:id/items` | 补档 / 插入 | `at` + 新集来源 + 策略 | `{id,itemCount}`；旧 payload 不动 |
 | `PUT /api/media/ohc/:id/items/:n` | 重编码替换 | 策略 + 参数 + 引擎 | `{id,episodeIndex,newHash}`；失败不破坏原集 |
 | `DELETE /api/media/ohc/:id/items/:n` | 删除 | 二次确认 | `{id,itemCount}`；旧 payload 留空洞 |
+| `GET /api/media/transcode/jobs` | 既有进度轮询（活跃 5 s / 空闲 30 s） | 无 | `TranscodeJob` 状态；打包作业复用，不新增 SSE |
 | `GET /ohc/meta?id=` | 既有，按集返回信息 | 无 | `items[]` 按槽位/播放序，字段来自记录 + 资料库回查 |
 | `/api/plugin/:id/*` | 既有通用代理 | 能力路径 + 参数 | 插件 artifacts；hub 不直接暴露给浏览器写文件 |
 
@@ -296,7 +463,8 @@ PackDialog（入库面，零播放）
 
 | 落点 | 改动 | 证据 / 约束 |
 |---|---|---|
-| `orig-media/src/transcode.rs` | 把 `resolve_ffmpeg_executable`（约 1294）改为按能力名派发的调度层；L0/L1/L2 共用产物契约 | 现有 ffmpeg spawn `:1303-1317`；合集打包 `:901-906` |
+| `orig-media/src/transcode.rs` | 新增 `EngineRegistry` + `TranscodeDispatcher`（§6.5–§6.10）；`resolve_ffmpeg_executable`（约 1294）降为内置引擎实现；`build_args()` 加严格画布/VBV/fps | 现有 `build_args:218-277`、`launch:1279-1362`、`supervise:1415-1577`、Job `:474` |
+| `orig-media/src/routes.rs` | 新增 `OhcRangeProbe`（§4.4）：临时提取 `[base,base+total)` 后复用 `ffprobe_format`；不新增字节流 probe CLI | 现有 `ffprobe_format:8377-8381`、`serve_local_subrange:12417,12470-12489` |
 | `orig-daemon/src/plugins.rs` | `provides` 增 `transcode`/`remux`；能力探测读取新 schema | `:40-79,349-382` |
 | `orig-daemon/src/routes.rs` | 新增 §8 端点；引擎可用性探测；409 语义 | 插件代理 `:3374-3480`；启停 `:3287-3292` |
 | `orig-media/src/ohc.rs` | 解析器/写入器/插入/替换/区间校验（与快捷插入评估档共用） | `ohc-format.md §5.2–§5.4`；评估档 §5 |
@@ -322,7 +490,17 @@ PackDialog（入库面，零播放）
 | P9 | 作业配置（预设/引擎名/目标码率）不出现在 `.ohc` 任何字节 | 出现作业参数 ⇒ FAIL |
 | P10 | 打包 UI 正文 ≥13 px、次级 ≥12 px、按钮 ≥36 px、复选框 ≥16 px、整行可点 | 任一不达标 ⇒ FAIL |
 | P11 | 所有按钮满足动作预算（标题区动作 ≤1、每集行一组动作） | 动作堆叠 ⇒ FAIL |
-| P12 | 创建/插入/替换后 `/ohc/meta` 各重取一次即得新列表，无新增 SSE 通道 | 出现第二刷新通道 / 需手动刷新 ⇒ FAIL |
+| P12 | 创建/插入/替换后 `/ohc/meta` 各重取一次即得新列表，进度复用既有 `GET /api/media/transcode/jobs`，无新增 SSE | 出现第二刷新通道 / 需手动刷新 ⇒ FAIL |
+| P13 | 派发只按能力名 `transcode`/`remux`，三路引擎共用一个 `TranscodeRequest` | 出现按插件 id 的 `if/else` 分支 / 两套 request 类型 ⇒ FAIL |
+| P14 | 能力版本非 1 的插件置灰并给出「版本不支持」，不猜测参数 | 仍可选 / 静默按 v1 调用 ⇒ FAIL |
+| P15 | binary 插件 argv 由 schema 生成，`manifest.entry` 来自注册表；UI 不能传 argv 或可执行文件路径 | UI 参数直进 `Command::args` / 任意路径可执行 ⇒ FAIL |
+| P16 | service 插件经 `/api/plugin/:id/*` 代理调用，`base_url` 不下发浏览器；握手/提交/执行/回收各用独立超时 | `base_url` 出现在前端 / 600 s 总超时套到 2 s 回收 ⇒ FAIL |
+| P17 | 内置引擎复用 `build_args`/`launch`/`supervise`；`loudnorm=true` 时禁用该选项 | 新增第二条 ffmpeg spawn 路径 / 假装支持响度归一化 ⇒ FAIL |
+| P18 | `OhcRangeProbe` 从 `[base,base+total)` 实测出 `bitrate_kbps` 等字段，临时文件在成功/失败/取消后均被删除，`.ohc` 字节不变 | 读记录旧值当真值 / 遗留临时文件 / 改动 `.ohc` ⇒ FAIL |
+| P19 | 统一化开启后，合集内所有记录的 `container_format/width/height/video_codec/audio_codec/sample_rate_hz/channels` 完全相同 | 出现 1080 与 720 混合 / 音频参数不一致 ⇒ FAIL |
+| P20 | CRF 模式全集同一 CRF，实际 `bitrate_kbps` 随内容变化且不超过 VBV 上限 | 强制 CBR / 各集 CRF 不同 / 超上限无告警 ⇒ FAIL |
+| P21 | 取消作业走 `start_kill` 并清理临时目录；service 型先发取消能力（若声明） | 孤儿进程 / 临时目录残留 ⇒ FAIL |
+| P22 | artifact 路径越出 `workDir` 即拒收；插件不写 `.ohc` | 越界产物被写入 / 插件直接改合集文件 ⇒ FAIL |
 
 ---
 
@@ -343,7 +521,7 @@ PackDialog（入库面，零播放）
 
 ## 12. 「一次做完」的排期与依赖
 
-目标：**一次交付**，不是把未做完的部分滚到下一会话。为可验收，内部分四条并行工作流，统一在 C1–C3 确认后进入施工，统一提交。
+目标：**一次交付**，不是把未做完的部分滚到下一会话。为可验收，内部分四条并行工作流，统一在字节档 C1–C3 与本文 §13 待确认 5（统一化默认值）确认后进入施工，统一提交。
 
 | 工作流 | 内容 | 难度 | 依赖 |
 |---|---|---|---|
@@ -362,8 +540,8 @@ PackDialog（入库面，零播放）
 ### 待确认 1 · 预设与分码率字段
 
 - **现象**：记录只有 `width/height` 与总 `bitrate_kbps`；你点名的「清晰度、码流」若指目标预设与视频/音频分码率，当前既无字段也无槽位语义。
-- **处置**：默认「预设不进文件、文件只写实测值」；若需要回看分码率，用记录 `+72–+79` 的 8 B reserved 拆成 `video_bitrate_kbps`/`audio_bitrate_kbps` 两个 `u32`，与 W1 一次改完。
-- **请求**：确认「预设不进文件」；若要分码率字段请明确，我把它与容量值、崩溃安全一并写进字节规格。
+- **处置**：默认「预设不进文件、文件只写实测值」；要从已落盘 `.ohc` 回看码率，走 §4.4 `OhcRangeProbe` 对 payload 真探测，不读旧记录值。若需要把分码率也固化进记录，用 `+72–+79` 的 8 B reserved 拆成 `video_bitrate_kbps`/`audio_bitrate_kbps` 两个 `u32`，与 W1 一次改完。
+- **请求**：确认「预设不进文件 + 回看靠探测」；若要把分码率落记录请明确，我把它与容量值、崩溃安全一并写进字节规格。
 
 ### 待确认 2 · 崩溃安全档位
 
@@ -383,6 +561,12 @@ PackDialog（入库面，零播放）
 - **处置**：默认继承全局；只有显式打开「覆盖」的集才写 `overrides[k]`；列表用「覆盖」标记，取消即回继承。
 - **请求**：确认默认继承；若要求每集必填，需要提供批量粘贴/导入入口，另行设计。
 
+### 待确认 5 · 统一化默认值（本轮新增设计）
+
+- **现象**：你要求「不能一个 1080、一个 720」，并倾向动态码流省空间；当前 `build_args()` 虽已有 CRF 和按高度缩放，但没有严格画布、VBV 上限与音频统一，且 `L0` 原样复制会破坏统一结果。
+- **处置**：默认 `normalize=true`、`strategy=L2`、`uniform_frame=true`、目标高度按全集最低源高度（不放大）、FPS 30、AAC/48 kHz/双声道/128 kbps、CRF 23 + VBV 上限（目标×1.5）/缓冲（目标×2）、`loudnorm=false`（未实现）；逐集只允许调 CRF，改清晰度/音频必须先关统一化并二次确认。
+- **请求**：确认这套默认值；若要严格同宽高用填充黑边（`pad`）而不是裁切，或要默认开启响度归一化，请明确——响度归一化需要两遍编码，会显著增加 1000 集作业时间。
+
 ---
 
 ## 14. 关联
@@ -396,16 +580,20 @@ PackDialog（入库面，零播放）
 
 ## 讨论节点台账
 
-> 本文新增 `M18` / `M19` / `M20` 三个讨论节点，按 `design-doc-standard.md §4.3` 留痕。
+> 本文新增 `M18` / `M19` / `M20` / `M21` / `M22` / `M23` 六个讨论节点，按 `design-doc-standard.md §4.3` 留痕。
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
 | `M18` | 打包不能只有按钮：需配置浮层（格式/标准/清晰度/码流/音频/逐集覆盖），作业参数不进 `.ohc`，文件只写实测事实 | 本文 §2.2/§4/§5；`ohc-format.md §5.7` | 用户 2026-11-26「打包整部只有一个按钮,连基础的格式,标准,定义,设定,清晰度,码流等等设置全部没有」 |
 | `M19` | 插件不强制：内置 ffmpeg 始终可达；插件用 `provides` + `capabilities/transcode.json` + 通用代理接入；未安装置灰带原因，失败不静默回退 | 本文 §6/§8/§10 P5–P7 | 用户 2026-11-26「是否需要插件支持,插件没安装怎么办? 插件命令如何集成等等,具体的全部没有」 |
 | `M20` | 格式之外从播放到界面都是空的：补 `PackDialog → 作业 → .ohc → /ohc/meta → 集列表 → Range 播放 → 替换回流入库面` 全链路 | 本文 §5/§7/§12 | 用户 2026-11-26「当前ohc格式可能没问题了,但是从播放到界面,除了格式,其他都是空的」 |
+| `M21` | 命令集成细化到可执行调度层：能力名派发、请求/响应 v1、binary/service/内置三路、独立超时、失败/取消矩阵；禁止按插件 id 分支 | 本文 §6.5–§6.11、§10 P13–P17/P21–P22 | 用户 2026-11-26「核心在命令如何集成 这部分需要详细设计」 |
+| `M22` | 多视频在转码期统一化：`normalize=true` + 同一 profile（严格画布/FPS/音频/CRF+VBV），`L0` 与统一化互斥，逐集只允许调 CRF | 本文 §4.5、§10 P19–P20、§13 待确认 5 | 用户 2026-11-26「音频,清晰度,码流这些都需要在转码的时候统一化,不能一个视频1080,一个视频720」 |
+| `M23` | `.ohc` 内 payload 的码流数据可直读但需新增 `OhcRangeProbe`（临时提取 `[base,base+total)` → 复用 `ffprobe_format`），非零复制进合集；播放路径不触发 | 本文 §4.4、§10 P18 | 用户 2026-11-26「码流字段能否直接读取ohc内的视频码流数据?」 |
 
 ## 变更记录
 
 | 日期 | 变更 | 证据 |
 |---|---|---|
 | 2026-11-26 | 初版：按用户三项批评补齐打包配置模型、界面流程、插件能力契约与未安装降级、端到端链路、P1–P12 验收与四条并行工作流 | 本文 §1 用户原话；§4–§13 |
+| 2026-11-26 | 细化：命令集成扩为完整派发链（能力协商/请求响应 v1/binary·service·内置三路/超时取消失败矩阵）；新增 `OhcRangeProbe` 回答「码流能否直读 `.ohc`」；新增统一化 profile 与动态码流 CRF+VBV 设计；P13–P22 判据，M21–M23 台账 | 本文 §4.4/§4.5/§6.5–§6.11/§10/§13 |
