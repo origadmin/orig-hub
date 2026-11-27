@@ -4103,18 +4103,41 @@ impl IngestCtx {
             };
             match found {
                 Ok(Some(ep_id)) => {
-                    // 槽位已有主条目 ⇒ 并入（备用源）。幂等：已是备用源则不动。
-                    match st.store.attach_episode_source(ep_id, item_id).await {
-                        Ok(_) => {
+                    // BUG-1164 根因：显式编号撞槽时，T0 登记行只有 size / ref，
+                    // 字节还没落盘、hash 还没算出来。此刻把它挂成备用源，界面就会
+                    // 多出一张「未下载 · 无字节」的来源卡；下载失败后它永久留着。
+                    // 无库内事实的条目不挂源，留在未归档事实位；成功完成回调
+                    // （hash 已知）会按 `attach_same_hash_as_source_only` 正修挂源。
+                    match st.store.item_has_source_evidence(item_id).await {
+                        Ok(false) => {
                             st.push_log(&format!(
-                                "cache task {}: item {item_id} merged into S{season}E{no} (episode {ep_id})",
+                                "cache task {}: item {item_id} skipped as S{season}E{no} source \
+                                 (no file_path/content_hash; T0 fact only)",
                                 self.task_id
                             ));
                             self.series_fresh = false;
                         }
+                        Ok(true) => {
+                            // 槽位已有主条目 ⇒ 并入（备用源）。幂等：已是备用源则不动。
+                            match st.store.attach_episode_source(ep_id, item_id).await {
+                                Ok(_) => {
+                                    st.push_log(&format!(
+                                        "cache task {}: item {item_id} merged into S{season}E{no} (episode {ep_id})",
+                                        self.task_id
+                                    ));
+                                    self.series_fresh = false;
+                                }
+                                Err(e) => {
+                                    st.push_log(&format!(
+                                        "cache task {}: merge into S{season}E{no}: {e}",
+                                        self.task_id
+                                    ));
+                                }
+                            }
+                        }
                         Err(e) => {
                             st.push_log(&format!(
-                                "cache task {}: merge into S{season}E{no}: {e}",
+                                "cache task {}: evidence probe for item {item_id} failed: {e}",
                                 self.task_id
                             ));
                         }
@@ -20877,6 +20900,79 @@ mod tests {
             .await
             .expect("fallback must still resolve");
         assert_ne!(sid2, existing, "回退路径不得复用别人的剧集");
+    }
+
+    /// BUG-1164 根因：显式编号撞槽时把 T0 登记行（只有 size，无 file_path/hash）
+    /// 挂成备用源 ⇒ 下载失败后永久留一张「未下载 · 无字节」来源卡。
+    /// 牙齿：去掉 `item_has_source_evidence` 门控，`ghost` 会挂上，下面断言变红。
+    #[tokio::test]
+    async fn bug1164_explicit_slot_collision_skips_t0_only_source() {
+        let st = std::sync::Arc::new(crate::state::AppState::new(
+            std::sync::Arc::new(crate::unavailable::UnavailableClient::new("bug1164")),
+            crate::config::Config::default(),
+            crate::state::Availability::Unavailable("bug1164".to_string()),
+            false,
+            crate::store::Store::open(":memory:").await.expect("store"),
+        ));
+        let chat = -1001_i64;
+        for msg in [111_i64, 222_i64] {
+            st.store
+                .upsert_message(
+                    chat, msg, Some("有五个姐姐的我 第1集"), Some("video/mp4"),
+                    Some(100), Some("video"), Some(1), None, None, None,
+                )
+                .await
+                .expect("seed message");
+        }
+        let sid = st.store
+            .create_series("有五个姐姐的我", None, "series", None, None)
+            .await
+            .expect("seed series");
+        let primary = st.store
+            .upsert_media_item("tg", "-1001:111", "主条目", "video",
+                Some("./evidence.mp4"), None, None, None)
+            .await
+            .expect("seed primary");
+        // T0 事实：有 size、无 file_path、无 content_hash —— 真库里 25 条的形态。
+        let ghost = st.store
+            .upsert_media_item("tg", "-1001:222", "仅登记", "video",
+                None, Some(999_999_999), None, None)
+            .await
+            .expect("seed ghost");
+        assert!(!st.store.item_has_source_evidence(ghost).await.unwrap());
+
+        let mut task = cache_task_fixture(1164, chat, 111, None);
+        task.message_ids = vec![111, 222];
+        task.total = 2;
+        task.ingest_numbering = Some("custom".into());
+        task.ingest_start_no = Some(1);
+        task.ingest_episode_overrides = Some(r#"{"111":1,"222":1}"#.into());
+        let mut ing = super::IngestCtx::prepare(&st, &task).await;
+        ing.series = Some(sid);
+
+        ing.append_slot(&st, 111, primary, None).await;
+        ing.append_slot(&st, 222, ghost, None).await;
+        let detail = st.store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(detail.episodes.len(), 1, "两条都显式落到第 1 集");
+        assert_eq!(detail.episodes[0].item_id, primary, "主条目不变");
+        assert!(
+            detail.episodes[0].sources.is_empty(),
+            "size-only / 无 hash / 无路径的 T0 行不得挂成备用源"
+        );
+
+        // 正修路径：hash 到位后（下载完成回调）同一条可挂源。
+        st.store
+            .conn
+            .execute(
+                "UPDATE media_item SET content_hash = ?1 WHERE id = ?2",
+                libsql::params!["abc123", ghost],
+            )
+            .await
+            .unwrap();
+        assert!(st.store.item_has_source_evidence(ghost).await.unwrap());
+        ing.append_slot(&st, 222, ghost, None).await;
+        let detail = st.store.get_series(sid).await.unwrap().unwrap();
+        assert_eq!(detail.episodes[0].sources.len(), 1, "有 hash 后必须可挂源");
     }
 
     /// BUG-883：内容类型是**入库动作**的选择项，必须一次贯穿到 `media_item.content_type`。
