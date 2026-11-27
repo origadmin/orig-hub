@@ -422,18 +422,22 @@ import { describeUiError } from '../../lib/tgReason'
 import { useTranslation } from '../../i18n'
 
 /**
- * BUG-1164 复报：**来源行的准入判据**。
+ * BUG-1164 复报（二次）：**来源行的准入判据**。
  *
- * 用户截图里的 11 行全是「未下载 · 无字节」+ 一个 TG ref + 两颗按钮，没有 HASH、
+ * 用户截图里的每一行都是「未下载 · 无字节」+ 一个 TG ref + 两颗按钮，没有 HASH、
  * 没有文件名/规格/字节 —— 这类条目对「切源/核对」零信息量，却作为可见来源卡常驻。
- * 判据只有一条：至少带一项**可核对事实**（hash / 已落盘字节 / 本地文件路径）。
+ * 判据只认**可核对身份**：`contentHash` 或库内 `filePath`。
+ *
+ * `size` / `hasBytes` 不得当证据：后端 `hasBytes` 由 `file_path` 存在并 stat 得到，
+ * 没有 `file_path` 时它必为 false；`size` 只是 TG 消息元信息（真库里 25 条挂到分集
+ * 的来源就是 size>0 但 file_path/content_hash 全空），拿它放行会让界面写出
+ * 「未下载 · 无字节」的来源卡，正是用户反复报的现象。
+ *
  * 纯函数导出，验收脚本直接在页面里调用，不复制实现。
  */
 export function hasSourceEvidence(s: Partial<EpisodeSourceRef> | null | undefined): boolean {
   if (!s) return false
   if (String(s.contentHash ?? '').trim()) return true
-  if (s.hasBytes === true) return true
-  if ((s.size ?? 0) > 0) return true
   return Boolean(String(s.filePath ?? '').trim())
 }
 
