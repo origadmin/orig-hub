@@ -3320,6 +3320,44 @@ fn meta_kind(media_type: Option<&str>, mime_type: Option<&str>) -> String {
     }
 }
 
+/// BUG-1204：一次入库任务的判型计划。
+///
+/// 真源次序必须是 **已登记条目的 `media_item.kind` → `media_message` 元数据**。
+/// 多选入库时同一任务常有「有的已入库、有的还没入库」：元数据是 TG 侧快照，
+/// 与落库事实不一致时若仍拿它判型，真视频会被踢出 `slot_msgs`、真照片会被
+/// 当成宿主视频，最终照片挂不上宿主、落成游离 item（用户看到的「脱离选中
+/// 剧集 / 多出一部剧」）。未登记的条目没有落库事实，才退回元数据。
+async fn task_kind_plan(
+    st: &Arc<AppState>,
+    chat_id: i64,
+    msg_ids: &[i64],
+) -> HashMap<i64, String> {
+    let refs: Vec<String> = msg_ids
+        .iter()
+        .map(|m| format!("{chat_id}:{m}"))
+        .collect();
+    let stored = st
+        .store
+        .item_kinds_by_refs("tg", &refs)
+        .await
+        .unwrap_or_default();
+    let mut out = HashMap::new();
+    for msg_id in msg_ids {
+        let ref_key = format!("{chat_id}:{msg_id}");
+        if let Some((_, kind)) = stored.get(&ref_key).filter(|(_, k)| !k.trim().is_empty()) {
+            out.insert(*msg_id, kind.clone());
+            continue;
+        }
+        if let Ok(Some(m)) = st.store.get_message(chat_id, *msg_id).await {
+            out.insert(
+                *msg_id,
+                meta_kind(m.media_type.as_deref(), m.mime_type.as_deref()),
+            );
+        }
+    }
+    out
+}
+
 /// 落盘路径的扩展名（无扩展名为空串）——`classify_ext` 的入参。
 fn path_ext(path: &str) -> String {
     std::path::Path::new(path)
@@ -3750,6 +3788,9 @@ pub struct IngestCtx {
     slot_msgs: Vec<i64>,
     /// 组内是否含 video（预扫）——区分混编组与 photo-only 组。
     has_video: bool,
+    /// BUG-1204：消息号 → 判型（落库 `media_item.kind` 优先，元数据兜底）。
+    /// worker 主循环与预扫共用同一份，杜绝「预扫按元数据、登记按落库」的分裂。
+    kinds: HashMap<i64, String>,
     /// 已登记槽位的非照片条目：message_id → item_id。
     registered: HashMap<i64, i64>,
     /// 照片挂起表：(目标消息号, photo_msg, photo_item)，目标登记槽位时即挂。
@@ -3809,11 +3850,12 @@ pub enum IngestNumbering {
 }
 
 impl IngestCtx {
-    /// 任务开始时的预扫：确保组内每条消息的 tg_message 行就位（判型与 caption
-    /// 离线可读——剧集标题取 `first_caption` 依赖它；未监控频道此前要等下载后才
-    /// 补行，登记前移后必须在 T0 之前就位），再据 `meta_kind` 圈出归属目标池与
-    /// has_video。元数据拉取失败的消息不阻断：行缺席时该消息不进目标池，T0 登记
-    /// 退化为 file/无标题（与旧实现 meta 缺失同貌）。
+    /// 任务开始时的预扫：确保组内每条消息的 tg_message 行就位（caption 离线可读
+    /// ——剧集标题取 `first_caption` 依赖它；未监控频道此前要等下载后才补行，
+    /// 登记前移后必须在 T0 之前就位），再按 [`task_kind_plan`] 圈出归属目标池与
+    /// has_video。**判型真源是落库 `media_item.kind`**（BUG-1204）：多选入库里
+    /// 已入库条目的事实不能被 TG 元数据快照推翻。判型失败的消息不进目标池，
+    /// 但已在 `kinds` 中的条目仍由主循环正常登记。
     async fn prepare(st: &Arc<AppState>, task: &CacheTask) -> Self {
     // 元数据登记走唯一真源（BUG-246）：入队时通常已补过行，这里重跑是幂等的
     // 安全网——历史任务、入队时登记失败的消息、以及升级前入队的任务都靠它兜底。
@@ -3823,14 +3865,15 @@ impl IngestCtx {
     // BUG-378：来源以 `media_message` 的**权威组**为准 —— 任务行 items 只是
     // 当时入队的消息集合（单条任务不含组内有 caption 的那条），按 items 找会漏。
     let (group_title, group_desc) = group_caption_parts(st, task.chat_id, &task.message_ids).await;
+    let kinds = task_kind_plan(st, task.chat_id, &task.message_ids).await;
         let mut slot_msgs = Vec::new();
         let mut has_video = false;
         // BUG-554：`prepare` 同样按 `task.message_ids` 正序扫，构造 `slot_msgs` 与
         // 类型判定；组内相对顺序不得倒序（与 worker 主循环的 `preserve_group_order` 同不变量）。
+        // BUG-1204：判型取自 `kinds`（落库优先），不再逐条重读 `media_message`。
         for msg_id in &task.message_ids {
-            let kind = match st.store.get_message(task.chat_id, *msg_id).await {
-                Ok(Some(m)) => meta_kind(m.media_type.as_deref(), m.mime_type.as_deref()),
-                _ => continue,
+            let Some(kind) = kinds.get(msg_id) else {
+                continue;
             };
             if kind != "photo" {
                 slot_msgs.push(*msg_id);
@@ -3867,6 +3910,7 @@ impl IngestCtx {
             created_at: task.created_at,
             slot_msgs,
             has_video,
+            kinds,
             registered: HashMap::new(),
             pending: Vec::new(),
             ingested: Vec::new(),
@@ -4570,24 +4614,20 @@ pub async fn run_one_cache_task(st: &Arc<AppState>, task_id: i64) {
             .update_cache_task_progress(task_id, done, Some(msg_id))
             .await;
         st.refresh_cache_tasks().await;
-        // 类型判定（BUG-049 photo 规则分支用）：tg_message 行的 media_type 优先
-        //（预扫已保证行就位，离线可判）；缺行才 RPC 取元数据（旧实现同款兜底）。
-        // caption 顺带取出（P2 归仓文件命名 titleSlug 用，同一行不查两次）。
-        let (media_type, tg_caption) = match st.store.get_message(task.chat_id, msg_id).await {
-            Ok(Some(m)) => (m.media_type, m.caption),
-            _ => {
-                let meta = st
-                    .client
-                    .message_meta(task.chat_id, msg_id)
-                    .await
-                    .ok()
-                    .flatten();
-                let media_type = meta.as_ref().and_then(|m| m.media_type.clone());
-                let caption = meta.map(|m| m.caption).flatten();
-                (media_type, caption)
-            }
+        // caption 单独取（P2 归仓文件命名 titleSlug 用）；预扫已保证行就位，
+        // 缺行才 RPC 兜底。判型不再在这里重读 media_type（BUG-1204）：
+        // 与预扫共用 `ing.kinds`，避免「预扫按元数据、登记按落库」的分裂。
+        let tg_caption = match st.store.get_message(task.chat_id, msg_id).await {
+            Ok(Some(m)) => m.caption,
+            _ => st
+                .client
+                .message_meta(task.chat_id, msg_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|m| m.caption),
         };
-        let photo_rule = media_type.as_deref() == Some("photo");
+        let photo_rule = ing.kinds.get(&msg_id).map(String::as_str) == Some("photo");
 
         if let Some(path) = cached_path(st, task.chat_id, msg_id).await {
             // 已缓存：字节在盘上。条目可能已入库，仍要进剧集（避免整组里缺这几集）；
@@ -20877,6 +20917,160 @@ mod tests {
             .await
             .expect("fallback must still resolve");
         assert_ne!(sid2, existing, "回退路径不得复用别人的剧集");
+    }
+
+    // ── BUG-1204：多选入库里「有的已入库、有的没入库」，判型真源必须是落库 kind ──
+    //
+    // 缺陷形态：真库 task 457/455 里真视频的 `media_message.media_type=photo`，
+    // 真照片的 `media_message.media_type=video`（与 `media_item.kind` 相反）。
+    // 旧 `prepare` 逐条读 `meta_kind`：真视频被踢出 `slot_msgs`，真照片被当宿主；
+    // 主循环虽按落库 kind 登记，照片却挂不上宿主 ⇒ 游离 item / 媒体库多出剧集。
+    // 反向证伪：把 `task_kind_plan` 改回「只读 media_message」，下面两条用例必红。
+    fn bug1204_task(id: i64, chat: i64, msgs: Vec<i64>) -> crate::store::CacheTask {
+        crate::store::CacheTask {
+            ingest_episode_overrides: None,
+            id,
+            chat_id: chat,
+            group_id: None,
+            item_key: format!("m:{chat}:bug1204"),
+            message_ids: msgs.clone(),
+            total: msgs.len() as i64,
+            done: 0,
+            status: "running".into(),
+            current_id: None,
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+            priority: 0,
+            title_hint: None,
+            series_key: None,
+            series_hint: None,
+            ingest_numbering: None,
+            ingest_start_no: None,
+            ingest_season: None,
+            ingest_plan: None,
+        }
+    }
+
+    async fn bug1204_state() -> std::sync::Arc<crate::state::AppState> {
+        std::sync::Arc::new(crate::state::AppState::new(
+            std::sync::Arc::new(crate::unavailable::UnavailableClient::new("bug1204")),
+            crate::config::Config::default(),
+            crate::state::Availability::Unavailable("bug1204".to_string()),
+            false,
+            crate::store::Store::open(":memory:")
+                .await
+                .expect("bug1204 store"),
+        ))
+    }
+
+    async fn bug1204_seed(
+        st: &std::sync::Arc<crate::state::AppState>,
+        chat: i64,
+        msg: i64,
+        media_type: &str,
+        mime: &str,
+        stored_kind: Option<&str>,
+    ) -> i64 {
+        st.store
+            .upsert_message(
+                chat,
+                msg,
+                None,
+                Some(mime),
+                None,
+                Some(media_type),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("seed message");
+        match stored_kind {
+            Some(k) => st
+                .store
+                .upsert_media_item(
+                    "tg",
+                    &format!("{chat}:{msg}"),
+                    "seed",
+                    k,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .expect("seed item"),
+            None => 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn bug1204_prepare_prefers_stored_kind_over_message_metadata() {
+        let st = bug1204_state().await;
+        let chat = 120401;
+        // 已入库：元数据与落库相反；未入库：只能退回元数据。
+        bug1204_seed(&st, chat, 1, "photo", "image/jpeg", Some("video")).await;
+        bug1204_seed(&st, chat, 2, "video", "video/mp4", Some("photo")).await;
+        bug1204_seed(&st, chat, 3, "video", "video/mp4", None).await;
+        bug1204_seed(&st, chat, 4, "photo", "image/jpeg", None).await;
+
+        let task = bug1204_task(1, chat, vec![1, 2, 3, 4]);
+        let ing = super::IngestCtx::prepare(&st, &task).await;
+
+        assert_eq!(
+            ing.slot_msgs,
+            vec![1, 3],
+            "落库 video(1) + 未入库 video(3) 才是目标池；元数据 photo(2) 不得顶掉落库 photo"
+        );
+        assert!(ing.has_video, "落库 video 必须让混编组成立");
+        assert_eq!(ing.kinds.get(&1).map(String::as_str), Some("video"));
+        assert_eq!(ing.kinds.get(&2).map(String::as_str), Some("photo"));
+        assert_eq!(ing.kinds.get(&3).map(String::as_str), Some("video"));
+    }
+
+    #[tokio::test]
+    async fn bug1204_multi_ingest_photo_follows_selected_series_episode() {
+        let st = bug1204_state().await;
+        let chat = 120402;
+        // 真库 task 455/457 形态：宿主视频的 TG 元数据写成 photo，
+        // 照片的 TG 元数据写成 video；落库 kind 才是事实。
+        let video_item = bug1204_seed(&st, chat, 11, "photo", "image/jpeg", Some("video")).await;
+        let photo_item = bug1204_seed(&st, chat, 12, "video", "video/mp4", Some("photo")).await;
+        let sid = st
+            .store
+            .create_series(
+                "BUG-1204 选中剧集",
+                None,
+                "series",
+                None,
+                Some("tg:named:bug1204:selected"),
+            )
+            .await
+            .expect("seed series");
+        let ep = st
+            .store
+            .add_episode_ranged(sid, video_item, 1, 6, None)
+            .await
+            .expect("seed episode");
+
+        let task = bug1204_task(2, chat, vec![11, 12]);
+        let mut ing = super::IngestCtx::prepare(&st, &task).await;
+        ing.series = Some(sid);
+        ing.registered.insert(11, video_item);
+        ing.register_slot(&st, 12, photo_item, "photo").await;
+
+        assert_eq!(ing.slot_msgs, vec![11], "宿主必须是落库 video");
+        let images = st
+            .store
+            .list_episode_images(ep)
+            .await
+            .expect("episode images");
+        assert!(
+            images.iter().any(|i| i.item_id == photo_item),
+            "照片必须挂到选中剧集的宿主分集，不得落成游离 item"
+        );
     }
 
     /// BUG-883：内容类型是**入库动作**的选择项，必须一次贯穿到 `media_item.content_type`。
