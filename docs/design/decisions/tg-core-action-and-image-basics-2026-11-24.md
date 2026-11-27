@@ -70,6 +70,13 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
   且只在不健康态显示。
 - 反向证伪：把 `TgThumb` 的 `onActivate` 重新注入为 `onOpenContent`，或给相册成员
   加回 `memberOpen` 二级展开 ⇒ 判据必须 FAIL。
+- **2026-11-27 复报（M4）**：M1 当时只落在频道流 `TgPanel.tsx`，入库面
+  `TgFilterPanel.tsx` 的成员行仍带 `memberExpanded` + `TgHitDetail`，用户截图里
+  成员行左侧还有 `>`，展开组后还能再展开成员。现统一闸门：唯一模板
+  `TgCardRow` 增 `expandable`（默认 true），成员行传 `false`，结构上不再有二级入口。
+  同批复报的「修正归属」按钮随 `TgMetaLine` 的 `flex-wrap` 掉到第二行，已从 meta 行
+  移入固定 `tail` 动作簇（`shrink-0`）；meta 行只放事实。两项均需几何判据，不以
+  「看起来对了」验收。
 
 ## 5. 相册展开（10 图）
 
@@ -97,6 +104,7 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
 | 日期 | 变更 | 证据 |
 | --- | --- | --- |
 | 2026-11-24 | 初版裁定：主次重定位、图片基础语义、三大模块边界、服务消息弱化 | 用户原话见 §0；对四澄清问题的回答 |
+| 2026-11-27 | M4 复报落地：入库面成员行终止展开、动作按钮固定行尾；唯一模板增 `expandable` 闸门，门禁 T12 反向变异 | 用户三张截图 + `verify_tg_card_standard.cjs` S10/T12 |
 
 ## 讨论节点台账
 
@@ -105,3 +113,4 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
 | `M1` | 2026-11-24 用户答第 4 问 | 点图片=看图，没有二级；"莫名跳转"是错的 | 本档 §4/§5；`TgMediaCard.tsx`/`TgThumb.tsx`/`TgPanel.tsx` AlbumBubble | 「图片的二级是什么东西？哪里来的二级？图片的核心作用是干什么的？用户点击图片最期望的是什么动作？」 |
 | `M2` | 2026-11-24 用户答第 3 问 | 服务消息弱化不隐藏 | 本档 §6；`TgPanel.tsx` feed 弱化渲染 | 「仅弱化不隐藏」 |
 | `M3` | 2026-11-24 用户答第 1/2 问 | 核心动作=入库；三大模块=筛选/收集/频道内容 | 本档 §2/§3；`TgCardSpec.tsx` primaryAction / `TgMediaCard.tsx` | 「核心功能是入库」「筛选/收集/频道内容」「点击还会莫名跳转，显示排版也奇怪，使用起来完全反人类」 |
+| `M4` | 2026-11-27 用户报 TG 两处 UI（3 张截图） | ①「修正归属」按钮固定在行尾，不随 meta 行换行；②展开到成员即止，成员行不得再展开 | 本档 §4 M4；`TgMediaCard.tsx` `expandable` / `TgFilterPanel.tsx` `tail`；`verify_tg_card_standard.cjs` S10/T12、`verify_bug1148_tg_ui.cjs` | 「按钮位置不一致」「展开内容二次展开,违反基础逻辑」 |

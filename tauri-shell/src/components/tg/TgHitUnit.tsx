@@ -66,6 +66,8 @@ export function TgHitRow(props: {
   item: TgHitView
   open: boolean
   onToggle: () => void
+  /** BUG-1148 复报：false = 成员行展开到成员即止，不渲染 chevron/展开热区 */
+  expandable?: boolean
   /** 相册单元：显示「相册 · N」替代类型词 */
   albumN?: number
   status?: ReactNode
@@ -77,13 +79,14 @@ export function TgHitRow(props: {
   onOpenContent: (channelId: number, messageId: number) => void
 }) {
   const {
-    item, open, onToggle, albumN, status, lead, tail, active = false, testId, onOpenContent,
+    item, open, onToggle, expandable = true, albumN, status, lead, tail, active = false, testId, onOpenContent,
   } = props
   return (
     <TgCardRow
       view={item}
       open={open}
       onToggle={onToggle}
+      expandable={expandable}
       tone="primary"
       albumN={albumN}
       status={status}

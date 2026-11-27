@@ -142,7 +142,8 @@ function check(texts) {
 
   /* S7 三面都必须委托唯一模板（不许任何面自己拼卡片 JSX） */
   need('S7', count(code.filter, '<TgHitRow') >= 2, 'A 面组行/成员行未走唯一模板')
-  need('S7', count(code.filter, '<TgHitDetail') >= 2, 'A 面详情未走唯一模板')
+  /* BUG-1148 复报：成员行展开到成员即止（无二级详情），A 面详情只剩单条就地预览一处。 */
+  need('S7', count(code.filter, '<TgHitDetail') >= 1, 'A 面详情未走唯一模板')
   need('S7', !code.filter.includes('<TgThumb'), 'A 面仍自己渲染缩略图')
   /* ★ 2026-11-24 裁定 M1：相册成员改单层缩略图网格（不再逐条 TgCardRow），
      故 panel 的 TgCardRow 调用 = 链接卡/单条/相册主卡 3 处；展开详情 = 链接卡/单条 2 处。 */
@@ -195,6 +196,15 @@ function check(texts) {
     '模板仍把缩略图点击劫持为 APP 内定位（应用户 2026-11-24 裁定推翻）')
   need('S10', code.mediaCard.includes('onMediaActivate'), '模板缺看图出口 onMediaActivate')
   need('S10', !code.panel.includes('memberOpen'), '相册仍有成员二级展开（用户裁定：图片没有二级）')
+  /* ★ BUG-1148 复报（2026-11-27）：入库面成员行曾保留 memberExpanded + TgHitDetail，
+     展开组后成员行还能再展开——同一裁定的漏网面。这里把「终止层」写成硬判据。 */
+  need('S10', code.mediaCard.includes('expandable = true') &&
+    code.mediaCard.includes('{expandable ? ('), '唯一模板缺 expandable 闸门（成员行无法终止展开）')
+  need('S10', code.hit.includes('expandable?: boolean') &&
+    code.hit.includes('expandable={expandable}'), '入库面调用契约未透传 expandable')
+  need('S10', code.filter.includes('expandable={false}'), 'A 面成员行仍可二级展开（BUG-1148 复报）')
+  need('S10', !code.filter.includes('memberExpanded') &&
+    !code.filter.includes('tg-filter-member-detail'), 'A 面成员二级 state / 详情节点仍存在')
   need('S10', code.panel.includes('onMediaActivate={mediaActivate}'), '频道流未接看图语义')
   need('S10', code.panel.includes('primaryAction={ingestPrimary}') || code.panel.includes("action=\"ingest\""),
     '入库未上提到折叠行主位')
@@ -254,6 +264,12 @@ const TEETH = [
     inject: (t) => t.replace('onMediaActivate={mediaActivate}',
       'onMediaActivate={mediaActivate}\n        memberOpen={new Set()}'),
     key: 'panel',
+  },
+  {
+    /* ★ BUG-1148 复报：入库面成员行重新变回可展开 ⇒ 必须判红。 */
+    name: 'T12 把入库面成员行改回可二级展开',
+    inject: (t) => t.replace('expandable={false}', 'expandable={true}'),
+    key: 'filter',
   },
   {
     name: 'T9 把频道流折叠行改回自写 div',

@@ -6,8 +6,9 @@
  *   ①「在浏览器打开禁止项仍然存在」→ 收集规则命中面板（用户截图那一列 ExternalLink）
  *      内 `a[target="_blank"]` 必须为 0，`tg-filter-origin-link` / `tg-filter-member-link`
  *      必须是 `BUTTON[data-card-action="openInApp"]`，不再是 `<a>`。
- *   ②「APP 内调整仍然不存在」→ 组行 / 成员行 / 展开详情三处都必须有可点的
- *      openInApp；点组行那颗必须真的触发 APP 内定位（命中面板退出、回到频道流）。
+ *   ②「APP 内调整仍然不存在」→ 组行 / 成员行两处都必须有可点的 openInApp；
+ *      点组行那颗必须真的触发 APP 内定位（命中面板退出、回到频道流）。
+ *      2026-11-27 M4：成员行是展开终止层，不再有二级详情，故不再检查第三处。
  *   ③「视频点击效果仍然完全不一致」→ 两面缩略图点击都不得开外部导航、不得开灯箱；
  *      DOM 上 `data-thumb-size` 两面同为 row（折叠）/ detail（详情）。
  *   ④「卡片渲染效果小仍然完全不一致」→ 相册成员行收进唯一模板：72×72 缩略图、
@@ -197,25 +198,26 @@ async function main() {
     memberFace.linkTag === 'BUTTON' && memberFace.linkAction === 'openInApp',
     `tag=${memberFace.linkTag} action=${memberFace.linkAction}`)
 
-  /* ---------- 成员行展开详情：可展开 + APP 内跳 + 160×160 ---------- */
-  await page.evaluate(() => {
-    document.querySelector('[data-testid="tg-filter-member-row"]')?.click()
-  })
-  await sleep(1200)
-  const memberDetail = await page.evaluate(() => {
-    const d = document.querySelector('[data-testid="tg-filter-member-detail"]')
+  /* ---------- ★ 2026-11-24 M1 / 2026-11-27 M4：成员行 = 展开终止层 ----------
+   * 旧脚本在这里断言「成员行具备展开详情 + 160×160」，正是用户判 NG 的二级展开。
+   * 现行规格：展开到成员即止（expandable={false}），缩略图点开看图，行尾留定位出口。 */
+  const memberLeaf = await page.evaluate(() => {
+    const row = document.querySelector('[data-testid="tg-filter-member-row"]')
+    const shell = row?.closest('[data-card-shell="row"]')
     return {
-      exists: !!d,
-      openInApp: !!d?.querySelector('[data-card-action="openInApp"]'),
-      thumbSize: d?.querySelector('[data-testid="tg-thumb"]')?.getAttribute('data-thumb-size') ?? '',
-      blank: d?.querySelectorAll('a[target="_blank"]').length ?? -1,
+      exists: !!row,
+      clickable: !!shell?.querySelector('button[data-message-id], button[aria-expanded]'),
+      detail: !!document.querySelector('[data-testid="tg-filter-member-detail"]'),
+      openInApp: !!shell?.querySelector('[data-card-action="openInApp"]'),
+      blank: document.querySelectorAll('a[target="_blank"]').length,
     }
   })
-  check('成员行具备展开详情 + APP 内跳（两面同一能力）',
-    memberDetail.exists && memberDetail.openInApp && memberDetail.blank === 0,
-    `exists=${memberDetail.exists} open=${memberDetail.openInApp} blank=${memberDetail.blank}`)
-  check('展开详情缩略图统一 160×160', memberDetail.thumbSize === 'detail',
-    `size=${memberDetail.thumbSize}`)
+  check('成员行 = 展开终止层：无 chevron、无二级详情',
+    memberLeaf.exists && !memberLeaf.clickable && !memberLeaf.detail,
+    `exists=${memberLeaf.exists} clickable=${memberLeaf.clickable} detail=${memberLeaf.detail}`)
+  check('成员行保留 APP 内定位出口且零网页外跳',
+    memberLeaf.openInApp && memberLeaf.blank === 0,
+    `open=${memberLeaf.openInApp} blank=${memberLeaf.blank}`)
 
   /* ---------- ③ 媒体点击：两面都不开外部导航、不开灯箱 ---------- */
   const before = await page.evaluate(() => ({

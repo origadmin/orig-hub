@@ -395,8 +395,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const [notice, setNotice] = useState<string | null>(null)
   /** 已展开（就地预览）的单元（BUG-151 范式：点行 = 展开，勾选/入库是各自独立的动作） */
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  /** §2/§5：相册成员行也吃唯一模板，因此每条成员都有独立展开态（含 APP 内定位）。 */
-  const [memberExpanded, setMemberExpanded] = useState<Set<string>>(new Set())
   /** 首屏默认全选是否已执行（翻页增量勾选不得重跑它，否则用户的减法被还原） */
   const didInitSelect = useRef(false)
   /** 用户显式改过勾选的单元（BUG-341：翻页把同一相册的后续成员带回来时，
@@ -966,6 +964,39 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     }
   }, [units, onIngested, t, unitRefs])
 
+  /**
+   * BUG-1148 复报：重归按钮要在折叠行尾常驻，因此把「选归属 → 执行」从 JSX 里
+   * 抽成单一入口；按钮位置只由 `TgCardRow` 的 tail 决定，不再随 meta 行换行漂移。
+   */
+  const openReingest = useCallback(async (u: (typeof units)[number]) => {
+    if (!onChooseIngestTitle || reingestBusyRef.current) return
+    const ordered = unitRefs(u)
+    const videoRows = ordered
+      .filter((m) => m.type !== 'photo')
+      .map((m) => {
+        const hit = u.members.find((x) => x.messageId === m.messageId)
+        const range = parseEpisodeRange(hit?.caption ?? hit?.fileName ?? '', episodeRules)
+        return {
+          messageId: m.messageId,
+          title: hit ? hitTitle(hit) : `${m.messageId}`,
+          ep: range.hint,
+          kind: 'video' as const,
+        }
+      })
+    const photoRows = ordered.filter((m) => m.type === 'photo').map((m) => m.messageId)
+    const groups: IngestGroupDesc[] = [{
+      key: u.key,
+      channelId: u.channelId,
+      groupId: u.groupId,
+      title: unitTitle(u),
+      count: u.members.length,
+      videos: videoRows,
+      photos: photoRows,
+    }]
+    const choice = await onChooseIngestTitle(unitTitle(u), u.members.length, groups, 'reingest')
+    if (choice) await executeReingest(u.key, choice)
+  }, [episodeRules, executeReingest, onChooseIngestTitle, unitRefs])
+
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="tg-filter-panel">
       <header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5">
@@ -1082,60 +1113,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                         {t('tg.filterSubmittedTag')}
                       </span>
                     ) : !pickable ? (
-                      <span className="flex items-center gap-1.5">
-                        <span className="text-success">{t('tg.downloaded')}</span>
-                        {/* BUG-1109 复报：入口只认整组已登记（video/photo/content 同口径）。
-                            复选框仍不可勾（勾选==选择下载），这里只改剧集归属与槽位。 */}
-                        {canReingest ? (
-                          <button
-                            type="button"
-                            data-testid="tg-filter-reingest"
-                            className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2 disabled:opacity-50"
-                            disabled={reingestingKey != null}
-                            onClick={() => {
-                              if (!onChooseIngestTitle || reingestBusyRef.current) return
-                              const unit = units.find((x) => x.key === k)
-                              if (!unit) return
-                              void (async () => {
-                                /* BUG-1168：把本单元成员喂进**同一个**目标弹窗，让用户在
-                                 * 唯一一次选择里同时定剧集/季/起始集/逐行落位；提交后
-                                 * 直接执行，绝不再弹第二套季/集输入框。 */
-                                const ordered = unitRefs(unit)
-                                const videoRows = ordered
-                                  .filter((m) => m.type !== 'photo')
-                                  .map((m) => {
-                                    const hit = unit.members.find((x) => x.messageId === m.messageId)
-                                    const range = parseEpisodeRange(hit?.caption ?? hit?.fileName ?? '', episodeRules)
-                                    return {
-                                      messageId: m.messageId,
-                                      title: hit ? hitTitle(hit) : `${m.messageId}`,
-                                      ep: range.hint,
-                                      kind: 'video' as const,
-                                    }
-                                  })
-                                const photoRows = ordered
-                                  .filter((m) => m.type === 'photo')
-                                  .map((m) => m.messageId)
-                                const groups: IngestGroupDesc[] = [{
-                                  key: unit.key,
-                                  channelId: unit.channelId,
-                                  groupId: unit.groupId,
-                                  title: unitTitle(unit),
-                                  count: unit.members.length,
-                                  videos: videoRows,
-                                  photos: photoRows,
-                                }]
-                                const choice = await onChooseIngestTitle(
-                                  unitTitle(unit), unit.members.length, groups, 'reingest',
-                                )
-                                if (choice) await executeReingest(k, choice)
-                              })()
-                            }}
-                          >
-                            {t('tg.filterReingest')}
-                          </button>
-                        ) : null}
-                      </span>
+                      /* BUG-1148 复报：状态只留在 meta 行，动作按钮固定行尾；
+                         此前按钮混在 status 里，长标题时随 flex-wrap 掉到第二行。 */
+                      <span className="text-success">{t('tg.downloaded')}</span>
                     ) : null
                   }
                   lead={
@@ -1158,14 +1138,30 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     </label>
                   }
                   tail={
-                    /* §4/§5：右端动作 = 应用内打开（单元锚定组内最新一条），
-                       取代此前被禁止的 `<a target="_blank">` 浏览器外跳。 */
-                    newest != null ? (
-                      <TgCardOpenInAppButton
-                        label={t('media.viewInTg')}
-                        testId="tg-filter-origin-link"
-                        onClick={() => onOpenContent(newest.channelId, newest.messageId)}
-                      />
+                    /* BUG-1148 复报：动作簇固定在行尾，shrink-0 保证标题再长也不把
+                       「修正归属」挤到下一行；meta 行只放事实，不放按钮。 */
+                    canReingest || newest != null ? (
+                      <span className="flex shrink-0 items-center gap-2">
+                        {/* BUG-1109 复报：入口只认整组已登记（video/photo/content 同口径）。 */}
+                        {canReingest ? (
+                          <button
+                            type="button"
+                            data-testid="tg-filter-reingest"
+                            className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2 disabled:opacity-50"
+                            disabled={reingestingKey != null}
+                            onClick={() => { void openReingest(u) }}
+                          >
+                            {t('tg.filterReingest')}
+                          </button>
+                        ) : null}
+                        {newest != null ? (
+                          <TgCardOpenInAppButton
+                            label={t('media.viewInTg')}
+                            testId="tg-filter-origin-link"
+                            onClick={() => onOpenContent(newest.channelId, newest.messageId)}
+                          />
+                        ) : null}
+                      </span>
                     ) : null
                   }
                 />
@@ -1189,11 +1185,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                         ) : null
                       })()}
                       {/* §2：成员行收进唯一模板 —— 72×72 缩略图、13px 标题、
-                          结构化 meta、标签芯片、可展开详情、应用内定位，与另一面逐字一致。
-                          此前这里是手写的 96px tile + 12.5px 标题 + 外链图标（第二套渲染）。 */}
+                          结构化 meta、标签芯片、应用内定位，与另一面逐字一致。
+                          此前这里是手写的 96px tile + 12.5px 标题 + 外链图标（第二套渲染）。
+                          BUG-1148 复报（2026-11-27）：展开到成员即止 —— 成员行不再带
+                          chevron / 二级详情；缩略图点开看图，溯源走行尾「在 TG 中查看」。 */}
                       {u.members.map((m) => {
                         const mk = keyOf(m)
-                        const mOpen = memberExpanded.has(mk)
                         const mView = {
                           channelId: m.channelId,
                           messageId: m.messageId,
@@ -1212,15 +1209,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                           <div key={mk} data-testid="tg-filter-member">
                             <TgHitRow
                               item={mView}
-                              open={mOpen}
-                              onToggle={() =>
-                                setMemberExpanded((prev) => {
-                                  const next = new Set(prev)
-                                  if (next.has(mk)) next.delete(mk)
-                                  else next.add(mk)
-                                  return next
-                                })
-                              }
+                              open={false}
+                              onToggle={() => {}}
+                              expandable={false}
                               onOpenContent={onOpenContent}
                               status={
                                 m.downloaded ? (
@@ -1238,14 +1229,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                 />
                               }
                             />
-                            {mOpen ? (
-                              <TgHitDetail
-                                item={mView}
-                                caption={m.caption}
-                                onOpenContent={onOpenContent}
-                                testId="tg-filter-member-detail"
-                              />
-                            ) : null}
                           </div>
                         )
                       })}

@@ -112,6 +112,12 @@ export function TgCardRow(props: {
   dataAttrs?: Record<string, string | undefined>
   /** 兼容锚点：相册旧契约 `album-cover` 语义 = 展开/收起。 */
   expandTestId?: string
+  /**
+   * ★ 2026-11-24 裁定 M1 / BUG-1148 复报（2026-11-27）：成员行**展开到成员即止**。
+   * false 时不渲染 chevron，文本区改为静态 div —— 结构上不存在二级展开入口。
+   * 外观（标题/meta/缩略图/动作槽）仍走同一模板，零第二套布局。
+   */
+  expandable?: boolean
   /** 标签可点（频道流沿用 BUG-099 精筛入口），外观与三面完全相同。 */
   onTag?: (tag: string) => void
   tagTestId?: string
@@ -128,7 +134,7 @@ export function TgCardRow(props: {
   const {
     view, open, onToggle, tone = 'primary', albumN, status, lead, primaryAction, tail,
     originLabel, withThumb = true, active = false, testId, dataAttrs, expandTestId,
-    onTag, tagTestId, onMediaActivate, onOpenContent,
+    expandable = true, onTag, tagTestId, onMediaActivate, onOpenContent,
   } = props
   /* ★ 2026-11-24：openInApp 降级为兜底 —— 仅调用方未给专属 tail 时才出一个低调文字链；
      它不再是折叠行主位、更不劫持媒体点击（媒体点击见 onMediaActivate/TgThumb 看图）。 */
@@ -137,6 +143,20 @@ export function TgCardRow(props: {
       label={t('media.viewInTg')}
       onClick={() => onOpenContent(view.channelId, view.messageId)}
     />
+  )
+  /* 标题/meta 块只写一次：可展开面包 button，成员面包静态 div（无二级入口）。
+     两种包裹共用同一份 JSX，因此外观逐字一致，不存在第二套模板。 */
+  const titleBlock = (
+    <>
+      <div className="flex min-w-0 items-center gap-1">
+        {originLabel}
+        <p className={TG_CARD_SPEC.titleClass}>
+          {view.title}
+        </p>
+      </div>
+      <TgTagChips tags={tagsOf(view)} onTag={onTag} testId={tagTestId} />
+      <TgMetaLine fields={cardMetaFields(view, { t, status, albumN })} />
+    </>
   )
   return (
     <div
@@ -152,21 +172,24 @@ export function TgCardRow(props: {
         {lead}
         {/* 展开开关与缩略图是**兄弟**而非父子：TgThumb 自身是 button，
             包进展开 button 会造成 `<button>` 嵌套（React 无效结构警告 + 点击语义歧义）。
-            chevron 与文本区各是一颗触发同一次 onToggle 的按钮，视觉顺序不变。 */}
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={open}
-          aria-label={open ? t('media.episode.collapse') : t('media.episode.expand')}
-          data-testid={expandTestId}
-          className="mt-0.5 shrink-0 text-muted"
-        >
-          {open ? (
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          )}
-        </button>
+            chevron 与文本区各是一颗触发同一次 onToggle 的按钮，视觉顺序不变。
+            BUG-1148 复报：expandable=false 时整颗开关消失（成员行展开到成员即止）。 */}
+        {expandable ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-label={open ? t('media.episode.collapse') : t('media.episode.expand')}
+            data-testid={expandTestId}
+            className="mt-0.5 shrink-0 text-muted"
+          >
+            {open ? (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
         {withThumb ? (
           /* ★ 2026-11-24 裁定 M1：点缩略图 = 看图（默认 Lightbox），不再劫持成跳转。
              视频由调用方注入 onMediaActivate 进播放器；未注入则同样看图。 */
@@ -179,23 +202,26 @@ export function TgCardRow(props: {
             {...(onMediaActivate ? { onActivate: () => onMediaActivate(view) } : {})}
           />
         ) : null}
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={open}
-          data-testid={testId}
-          data-message-id={view.messageId}
-          className="min-w-0 flex-1 text-left"
-        >
-          <div className="flex min-w-0 items-center gap-1">
-            {originLabel}
-            <p className={TG_CARD_SPEC.titleClass}>
-              {view.title}
-            </p>
+        {expandable ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            data-testid={testId}
+            data-message-id={view.messageId}
+            className="min-w-0 flex-1 text-left"
+          >
+            {titleBlock}
+          </button>
+        ) : (
+          <div
+            data-testid={testId}
+            data-message-id={view.messageId}
+            className="min-w-0 flex-1 text-left"
+          >
+            {titleBlock}
           </div>
-          <TgTagChips tags={tagsOf(view)} onTag={onTag} testId={tagTestId} />
-          <TgMetaLine fields={cardMetaFields(view, { t, status, albumN })} />
-        </button>
+        )}
         {primaryAction}
         {resolvedTail}
       </div>

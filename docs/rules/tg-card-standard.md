@@ -91,6 +91,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | 交互 | 唯一行为 |
 | --- | --- |
 | 点卡片文本 / chevron | 展开 / 收起详情（三面都有，详情结构同模板） |
+| ★ 相册成员行 = 展开终止层（2026-11-27 复报） | 展开到成员即止：成员行传 `expandable={false}`，不渲染 chevron、不再展开 `TgHitDetail`；点缩略图看图，溯源走行尾「在 TG 中查看」 |
 | ~~点任意缩略图 → APP 内定位~~（旧，已推翻） | ★ 新：**点缩略图 = 看图** —— photo 走 Lightbox 放大，video 由宿主注入 `onMediaActivate` 进播放器；不再劫持为跳转 |
 | ★ 入库（核心动作，主位） | 折叠行常驻 `primaryAction` 插槽放「缓存入库 / 整组入库」；已入库留状态痕迹，按钮不消失 |
 | ~~卡片内不提供播放~~（旧，已修订） | ★ 新：视频缩略图点击进播放器（`onMediaActivate`），属"看图"语义；入库面（A）仍零播放 |
@@ -106,7 +107,8 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | --- | --- |
 | `w-40 min-h-32` 大横封面 + `album-cover` 按钮 | 改 `TgCardRow` 72×72 缩略图 |
 | `album-cover-count` 数字角标、`albumExpandHint` 通栏底条 | 相册数量只由 `TgAlbumChip` 表达 |
-| `album-grid` 宫格 + `tg-album-tile-*` 方片 + ▶/⬇ 覆盖角标 | 成员改为逐条 `TgCardRow`（保留容器/行 testid 作锚点） |
+| `album-grid` 宫格 + `tg-album-tile-*` 方片 + ▶/⬇ 覆盖角标（旧：**可点开的二级宫格**） | ★ 2026-11-24 M1：单层缩略图网格（点图看图）；A 面成员行为终止层 `expandable={false}`，不得再展开详情 |
+| 动作按钮塞进 `TgMetaLine`（长标题时随 `flex-wrap` 掉到第二行） | 动作只走 `primaryAction` / `tail` 固定槽，`shrink-0`，meta 行只放事实 |
 | 折叠行直出 caption 全文 `whitespace-pre-wrap text-[13px] leading-snug` | 全文只在 `TgCardDetail` |
 | `CaptionText` 在气泡内直接渲染纯 `#` 文本 | 标签统一由 `TgTagChips` 产出 |
 | `bubbleMeta()` / 底部 `#消息号 体积` 自定义操作行 | 统一 `TgMetaLine` + 动作区 |
@@ -116,8 +118,9 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 ## 7. 强制机制
 
 1. 结构门禁 `verify_tg_card_standard.cjs`：逐条断言 §0–§6，扫 A/B/C 全部文件；
-   注入旧实现（大封面 / 宫格 / caption 直出 / 纯 # 文本 / 第二套按钮 / 删 openInApp）
-   必须判红。
+   注入旧实现（大封面 / 宫格 / caption 直出 / 纯 # 文本 / 第二套按钮 / 删 openInApp /
+   成员行恢复 `expandable={true}`）必须判红。几何类复报另走
+   `verify_bug1148_tg_ui.cjs` 的行尾坐标断言。
 2. 真实运行态 `verify_bug1003_face_identity.cjs`：CDP 在活栈上同屏取 A 面行与
    C 面行，逐字比对 §0 的全部字段并出并排截图；`verify_bug1003_card_standard.cjs`
    断言三面动作集与零外跳。
