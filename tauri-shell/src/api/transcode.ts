@@ -268,28 +268,32 @@ export async function fetchCollectionMeta(id: number): Promise<CollectionMeta> {
 /** 虚拟索引 `.ohc` 单集条目（`GET /ohc/meta`）。 */
 export interface OhcItem {
   id: string
-  title: string
+  /** schema=3 不返回标题；仅有 schema=2 兼容读才有此字段。 */
+  title?: string
   season?: number | null
   episode?: number | null
-  /** 库内条目路径（media_item.file_path 原值），后端经 resolve_item_path 解析。 */
-  file: string
-  /** 该集在 file 内的起始字节（serve_local_subrange 的 base）。 */
+  episodePart?: number
+  /** schema=3 不返回外部路径；仅有 schema=2 兼容读才有此字段。 */
+  file?: string
+  /** 该集在容器内的起始字节（serve_local_subrange 的 base）。 */
   base: number
   /** 该集可播字节长度（serve_local_subrange 的 total）。 */
   total: number
   seekable: boolean
   codec?: unknown | null
   playable?: boolean | null
+  audioRisk?: number
+  durationMs?: number
   segments?: unknown[]
   note?: string | null
 }
 
-/** 虚拟索引 `.ohc` 元信息（`GET /ohc/meta`）。 */
+/** `.ohc` 元信息（`GET /ohc/meta`）：schema=3 无 title/createdAt，UI 用季/集回查资料库。 */
 export interface OhcManifest {
   id: string
   schema: number
-  title: string
-  createdAt: string
+  title?: string
+  createdAt?: string
   items: OhcItem[]
 }
 

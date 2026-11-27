@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（2026-11-09 以「OK」确认 `.ohc` 核心诉求复述，并授权撤回上一轮跑偏的载体重裁裁定及其导航）
 decided-at: 2026-11-09
-landed-in: 无（裁定档；本轮不写规格、不动产品代码）
+landed-in: docs/standards/ohc-format.md（字节契约）；docs/design/specs/feature-ohc.md（检索主线）；2026-11-27 schema=3 主链落地于 orig-media/src/ohc.rs 与 routes.rs
 superseded-by: —
 scope: `.ohc` 核心诉求确认 + 撤销 2026-11-09 载体重裁裁定的错误取证与推论。本文不是格式规格，不含技术方案、接口字段、任务表与待拍板清单
 enforced-by: 代码前置规格。方案定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md；容器规格依 module-spec.md 补齐前不得动产品代码，也不得把本文或任何已撤回的 `.ohc` 档当作写代码依据
@@ -118,3 +118,4 @@ ref: docs/design/decisions/ohc-carrier-redesign-2026-11-09.md（已撤回）；d
 |---|---|---|
 | 2026-11-09 | 建档。确认 `.ohc` 核心诉求；整体撤回 `ohc-carrier-redesign-2026-11-09.md` 的取证与推论；更正四处导航与三份档的 `superseded-by` 链。未写新规格、未改产品代码 | 用户 2026-11-09 纠正原话（§1）与「OK」确认 |
 | 2026-11-09 | 补正引用：`.ohc` 实质规格已落成 `ohc-format.md`（`decided`，覆盖格式定义 / 读取方式 / 格式），`feature-ohc.md` 转 `decided` 检索主线；本档 §关联 不再称二者 `superseded` | 用户质询「文档更乱、.ohc 只有三件事」，据 `playback-delivery-choice-2026-11-09.md` A′ 实测收敛为一份实质规格 |
+| 2026-11-27 | 补 `landed-in` 真源落点（C1c 陈旧门禁）：规格已落 `ohc-format.md` / `feature-ohc.md`，schema=3 主链已落 `orig-media/src/ohc.rs` / `routes.rs` | BUG-1196 复审与主链实现；不再以「裁定档未落地」表述 |

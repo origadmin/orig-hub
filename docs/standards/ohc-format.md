@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（核心裁定见 docs/design/decisions/ohc-core-ruling-2026-11-09.md；播放投递实测定案见 docs/design/decisions/playback-delivery-choice-2026-11-09.md A′）
 decided-at: 2026-11-09
-landed-in: schema=2 虚拟索引链路已实现（兼容读）；schema=3 自包含多视频容器规格已按 M12 纠正并落入本文 §2–§5，代码未实现。差距见 docs/design/decisions/ohc-capability-evaluation-2026-11-26.md
+landed-in: schema=2 虚拟索引仅保留兼容读；schema=3 自包含容器的字节层（B02/B03/B05/B06）与 create/meta/segment 路由（S4）已实现于 `orig-media/src/ohc.rs` 与 `routes.rs`，2026-11-27 经 17 项夹具/单测验证。B04 插入、O05 列表、O06 UI 仍待实现，见 ohc-development-status-roadmap-2026-11-26.md
 superseded-by: —
 scope: `.ohc`（OrigHub Collection）的**字节级唯一真源**——schema=3 自包含多视频容器（头 64 B + 每集 80 B 记录 + 完整可播 payload）与 schema=2 JSON 虚拟索引兼容读；按「字节图 → 位置说明 → 逐位置定义表 → 执行方案 → 验收」组织。文件不存标题/来源/备注/外部路径等视频数据外信息。
 enforced-by: 代码前置。任何改动 `orig-media` 投递层、`transcode` 链、`MediaViewer.tsx` / `VideoPlayer.tsx` 之前，须先与本文 §2–§5 逐字节对齐；本文未定义的字段/端点不得臆测实现。
@@ -49,7 +49,7 @@ ref: docs/design/decisions/ohc-core-ruling-2026-11-09.md（WHY）；docs/design/
 
 ### 1.3 实现状态一句话
 
-schema=2 虚拟索引已落地且只读兼容；**schema=3 的字节规格在本文定义完毕，代码尚未实现**。接手人不要把「schema=2 零复制」当作写入目标。
+schema=2 虚拟索引已降级为只读兼容；**schema=3 的字节层与 create/meta/segment 主链已于 2026-11-27 实现**（`ohc.rs` + `routes.rs`，17 项夹具/单测通过）。仍待实现的是插入/列表/资料库回查 UI（B04/O05/O06），它们不改变本文字节语义。接手人不要把「schema=2 零复制」当作写入目标。
 
 ---
 
@@ -481,6 +481,7 @@ pub fn build_ohc_bytes(items: &[OhcItem]) -> Result<Vec<u8>, OhcError> {
 - 2026-11-26 M12 核心纠错：改为自包含容器，删除字符串表/扩展块/`storage_mode`/外部路径，Range 目标恒为 `.ohc` 自身。
 - 2026-11-26 M13 字段补全：记录扩为 80 B，补 `container_format` 与音视频编码/采样/码率字段；明确 payload = 完整可播媒体容器字节。
 - 2026-11-26 工程化重写：按用户「先字节图，再位置说明，再逐位置定义表，再执行方案」的要求重排全文；字节语义与枚举值未改，只改组织方式与可执行性；补 `parse_ohc_bytes` / `build_ohc_bytes` 步骤、失败码映射、逐字节变异夹具表；旧 `§2A` 各档引用按 §8 映射表理解，不另立新章节。
+- 2026-11-27 主链落地（BUG-1196 / M3）：新增 `orig-media/src/ohc.rs`（流式 xxHash64、解析/写入、F01–F11 夹具）并接入 `routes.rs` 的 create/meta/segment；`scripts/verify_ohc_format.py` 42 项静态+夹具门全绿。字节语义未变，未实现插入/列表/UI。
 
 ## 讨论节点台账
 

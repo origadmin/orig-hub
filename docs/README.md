@@ -369,7 +369,8 @@
 | `docs/design/decisions/ohc-binary-layout-ruling-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 规格已落入 docs/standards/ohc-format.md §2–§4；M12/M13 已改为自包含多视频容器（完整可播 payload 必在 .ohc 内，音视频格式字段在 80 B 记录里，不存标题/来源/路径）；代码未实现 |
 | `docs/design/decisions/ohc-capability-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（需求评估，不改产品代码） |
 | `docs/design/decisions/ohc-carrier-redesign-2026-11-09.md` | delivery | engine+shell | superseded | 2026-11-09 | 否 | 无（本档已撤回；未落地、也不得落地） |
-| `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；本轮不写规格、不动产品代码） |
+| `docs/design/decisions/ohc-core-ruling-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | docs/standards/ohc-format.md（字节契约）；docs/design/specs/feature-ohc.md（检索主线）；2026-11-27 schema=3 主链落地于 orig-media/src/ohc.rs 与 routes.rs |
+| `docs/design/decisions/ohc-design-freeze-review-2026-11-27.md` | delivery | engine+shell | draft | 2026-11-27 | 否 | 本文；三处检索主线互斥与一处 A′ 覆盖注已同步修正；产品代码未改 |
 | `docs/design/decisions/ohc-development-status-roadmap-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无 |
 | `docs/design/decisions/ohc-fast-insert-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（可行性/难度/必要性/替换与容量评估；不改产品代码，不改已 decided 的字节规格） |
 | `docs/design/decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本文（打包配置 / 界面 / 插件集成的设计提案；不改产品代码，不改字节真源） |

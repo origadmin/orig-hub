@@ -83,6 +83,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 | D-06 | 后端可播性真源收敛 | `orig-media/src/media.rs::derive_direct_playable`（约 4024，BUG-1047 A）；前端 `api/media.ts::isBrowserNativePlayable`（约 609）只读 `directPlayable` | 不再以 `canPlayType`/扩展名作准入 |
 | D-07 | schema=3 字节规格落文档 | `docs/standards/ohc-format.md §2–§4`（B01 已落）；`ohc-binary-layout-ruling-2026-11-26.md §4/§5` | 头 64 B / 每集 80 B / payload / 校验可逐字节查 |
 | D-08 | 兼容格式播放侧整改 | 原生倍速、去 stream-first（BUG-1044 A），见 `feature-ohc.md §5` 与 `feature-playback.md §6` | 播放路径无 live 转码进程 |
+| D-09 | schema=3 字节层与主链路由（2026-11-27） | `orig-media/src/ohc.rs`（`parse_ohc_bytes` / `build_ohc_bytes` / 流式 xxHash64 / F01–F11）、`routes.rs::create_ohc` / `get_ohc_meta` / `get_ohc_segment` / `validate_ohc_id`；`scripts/verify_ohc_format.py` | `cargo test -p orig-media ohc --lib` 17/17；静态 25 项 + 夹具 17 项 PASS；meta 无 title/source/note/file |
 
 ### 2.2 待评估优化（已实现但需校准）
 
@@ -99,7 +100,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 | # | 项 | 改造范围与证据 | 关联任务 |
 |---|---|---|---|
-| R-01 | schema=3 自包含容器解析/写入 | 代码全仓未搜到 magic / `parse_ohc_bytes` / `payload_hash` 实现；需独立 `orig-media/ohc.rs` 纯函数解析器 + 原子写入器 | O02；B02/B03/B07 |
+| ~~R-01~~（已消项，移至 §2.1 D-09） | schema=3 自包含容器解析/写入 | 2026-11-27 已落 `orig-media/ohc.rs` 与三个路由；不再待重构 | O02；B02/B03/B07 |
 | R-02 | 旧 schema=2 兼容读 | 识别首字节 `{` 走旧解析，**只读不写回、不静默升级**；现 `read_ohc_manifest` 只认 schema=2 JSON | B05；B09 |
 | R-03 | 列表/插入/替换/删除端点与 id 校验 | `read_ohc_manifest()` 直接 `ohc_dir.join(format!("{id}.ohc"))`（约 10903-10905），未校验 `..`/分隔符；插入/替换按用户 2026-11-26 裁定走快捷方案（id 与 `episode_index` 不变、旧 payload 不搬），现行规格仍是整文件重写 | O05；B04；`capability §9`；快捷插入评估档 §5 |
 | R-04 | 播放入口唯一性张力 | `VirtualOhcPlayer` 自成一套 `<video>`，与 BUG-715「播放只有一个入口」纪律有张力；扩展浏览/插入时**不得再开第三条播放路径** | `capability §11.3` 风险 5 |
@@ -110,7 +111,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 | # | 项 | 任务编号与前置 |
 |---|---|---|
-| N-01 | schema=3 写入器/解析器与 11 类失败码夹具 | B02/B03/B07 → 依赖 `ohc-format.md §2–§4`（已具备） |
+| ~~N-01~~（已消项，移至 §2.1 D-09） | schema=3 写入器/解析器与 11 类失败码夹具 | 2026-11-27 已实现，17 项夹具/单测绿 |
 | N-02 | 列表 + 插入 + 删除端点，id 安全校验、显式升级 | B04/B05/B09 + O05；D4 裁定影响列表范围 |
 | N-03 | 逐项技术信息入记录（container_format / 音视频编码 / 码率 / playable / audio_risk） | B06 + O03/O04 |
 | N-04 | 合集列表 UI + 资料库回查 + 每集信息行 + 兼容副本出口 | O06；`capability §12` 原型待补 |
@@ -257,6 +258,7 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 
 | 代号 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
+| `M3` | 8 项未决参数只阻塞插入/列表/UI，不阻塞打包主链；按现行字节表实现 B02–B06/S4，不提前写预留槽、不引入重编码 | `ohc-design-freeze-review-2026-11-27.md §2/§3`；本文 §2.1 D-09 / §8 | 用户 2026-11-27「没有可以开始修复了」后的范围复审 |
 | `M7` | 「格式统一」拆成 L0 逻辑 / L1 容器准备 / L2 编码三层，L0 必做 + L1 按需 + L2 不默认 | `ohc-capability-evaluation-2026-11-26.md §11.2`；`ohc-format.md §4.2/§2.4`；本文 §4.2 | 用户 2026-11-26「每个视频格式需要统一（评估中）」 |
 | `M10` | JSON 示例不构成字节级格式；新增 schema=3 定长二进制布局，schema=2 降为兼容读 | `docs/standards/ohc-format.md §2–§4`；本文 §5.1 | 用户 2026-11-26「第一字节放什么，第二字节，3,4,5,6....」 |
 | `M11` | `base/total` 必须显式回答「视频在哪、多大」；其 `storage_mode=0` 外部默认模式已被 M12 撤回 | `ohc-format.md §4.2/§2.4`；本文 §4.2 | 用户 2026-11-26「视频呢？放什么位置？ohc 感觉完全没有考虑视频在其中的位置和大小」 |
@@ -268,3 +270,4 @@ scope: OHC 播放格式模块的开发现状、四类状态、优化重构方向
 | 日期 | 变更 | 证据 |
 |---|---|---|
 | 2026-11-26 | 初版：按四类状态梳理 OHC 现状，汇编 B01–B09 / O01–O07 任务表为分级路线 | 本文 §2/§6；真源档见 §0 |
+| 2026-11-27 | M3 范围收窄后落地 schema=3 字节层与主链路由：新增 D-09，R-01/N-01 消项；B04/O05/O06 仍待拍板 | `ohc.rs`、`routes.rs`、`scripts/verify_ohc_format.py`；本文 §2.1/§2.3/§2.4 |

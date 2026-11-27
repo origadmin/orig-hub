@@ -57,7 +57,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 - 与 `ohc-format.md §4.1–§4.5`（逐位置定义表）及 `§5.6`（投递与消费）逐条对应。
 
 ## 7. 展示内容与字段
-- 列表字段：`items[].title / season / episode / codec / duration_ms / playable`。
+- 列表字段按 schema 分流（M12/M13）：schema=3 的 `/ohc/meta` **不返回** `title/source/note/file`，只返回 `season/episode_no/episode_part` 与技术字段（容器/编码/采样/码率/时长/尺寸/体积/`playable`/`audio_risk`）；标题、来源由 UI 用季/集/分段回查资料库，查不到时显示「第 N 集」。schema=2 兼容读仍保留旧 `title` 字段（只读），不得把旧字段当成 schema=3 的写入目标。
 - 播放字段：`<video src>` = Range 端点；`currentTime`/`duration` 由浏览器从真实字节给出。
 
 ## 8. 状态定义
@@ -74,7 +74,7 @@ ref: docs/standards/ohc-format.md（实质规格：格式定义 + 读取方式 +
 - 播放：无 SSE / 无轮询；`ended` 事件驱动推进。
 
 ## 11. 后端逻辑
-- 解析 `.ohc` 索引 → 按 `items[].file` 经 `cache::resolve_item_path` / `Store::download_root()` 解析真实路径 → `[base,base+total)` Range 直投；ffmpeg=0。
+- 按首字节分流：`0x4F` → schema=3 自包含解析，Range 目标恒为 `.ohc` 自身，按容器内 `[base,base+total)` 直投；`0x7B` → schema=2 兼容读，才按 `items[].file` 经 `cache::resolve_item_path` / `Store::download_root()` 解析外部真实路径。两者都复用 `serve_local_subrange`，ffmpeg=0；禁止把 schema=2 的外部路径语义套到 schema=3。
 - 离线 `-c copy` remux 仅准备可随机定位的分片，与播放解耦（`ohc-format.md §6` 铁律①⑤）。
 
 ## 12. 原型与视觉稿

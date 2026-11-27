@@ -131,6 +131,7 @@ MPEG-4 Part 2 / MPEG-2 Video / ProRes / FFV1 在两内核都报 media error 4，
 
 1. **每集片段可随机定位**——零转码 remux 成分片或 moov 前置，不得存整块未分片文件。依据 §2.4：同一内容分片后 4x 由 1.5–2.5 恢复到 3.77–3.83。§7.4 实测这条约束**不增加空间**（`-c copy` fMP4 比原文件还小 1.4%，6 集一次性 952.7 ms）。
 2. **`.ohc` 是虚拟索引，不是物理字节副本**——manifest 记录每集的 `path / base / total / codec / 分片边界`，后端按 `[base, base+total)` 从**已有文件**直投。依据 §7.4：物理拼接在保留原始文件时多占 **100%** 磁盘，虚拟索引只多占 **0.0093%**，且两者播放结果逐项一致；200 MiB 文件中间插一集，物理重写 279.5 ms vs 索引改写 4.9 ms（**57×**）。删除原始文件并非零成本：`cache::resolve_item_path` 是 `cache.rs` / `hash_backfill.rs` 等十余处共用的唯一路径解析链，删了会断 `bytesPresence`、content_hash 归集与导出预览。
+   > **M12（2026-11-26）已覆盖本条的写入口径**：用户明确「.ohc 单文件负责保存视频、多集、基础信息……不存标题/来源」，写入格式改为 schema=3 **自包含容器**（payload 必在 `.ohc` 内，原始媒体可删）。「零复制虚拟索引」**仅保留为 schema=2 兼容读**，不得再当作新写入目标；本条实测数据仍作为「为何不采用物理拼接索引」的历史证据，不再作为「新文件不复制字节」的判据。
 3. **逐集实际探测视频 + 音频可解性**——依据 §7.1 / §7.2：MPEG-4 Part 2 / MPEG-2 Video / ProRes / FFV1 两内核都报 media error 4；AC3 / EAC3 在 Edge 可解、在 Chrome 静音；DTS 两内核都静音；而这些静音失败**不触发 error**、`ended` 照常触发。能力查询与真实解码双向不一致（MP3-in-MP4 返回 `''` 却能解），因此准入判据必须是「实际解出字节」，不是 `canPlayType` 或扩展名白名单。不可解集在列表里显式标记，并给离线 `-c copy` 或按需转码的降级路径。
 4. **`error` 兜底 + 跳过**——依据 §7.5：中间一集不可解时 `ended` 不触发，纯 `ended` 链条会卡死。
 
@@ -159,7 +160,7 @@ MPEG-4 Part 2 / MPEG-2 Video / ProRes / FFV1 在两内核都报 media error 4，
 
 - 本轮**未改任何产品代码**；实测只在 `.workbuddy-ai/probe-ohc/` 下进行，该目录 gitignored。
 - 本文是**方案定案**，不是 `.ohc` 容器规格：字节布局、端点字段、状态模型、刷新频率仍须依 `docs/standards/module-spec.md` / `design-doc-standard.md` 补齐后才可动代码。
-- `status=decided` 只针对「选哪个方案」，不表示已实现；`docs/standards/ohc-format.md` 与 `docs/design/specs/feature-ohc.md` 继续 `superseded`，只作历史证据。
+- `status=decided` 只针对「选哪个方案」，不表示已实现；`docs/standards/ohc-format.md` 与 `docs/design/specs/feature-ohc.md` 在 2026-11-26 已按 M12/M13 重写为 `decided` 真源（前者字节契约、后者检索主线），**不再是 `superseded`**；本档只作方案定案与实测证据，写入口径以 M12 覆盖注（§4 约束②）为最新。
 - 4x 倍速、underrun、帧间隔为吞吐观察，随机器负载变化；定案只依赖 §3 的 ★ 结构判据。
 - §7 的自动播放结论**有已知前提**：CDP 驱动固定带 `--mute-audio`，`AUTOPLAY-LATE` 在瞬时用户激活已过期（`isActive=false`）时不静音 `play()` 成功，但不能外推到真实 app GUI；最终须由用户在 WebView2 GUI 里复核「带声音的 `ended` 自动续播」。
 - §7 的不可解格式清单只覆盖本机 Edge/Chrome 156 与本次 8 种音轨 / 6 类视频编码；换内核、换硬件解码器、换系统解码包后必须重新探测，不得把清单写死进代码。

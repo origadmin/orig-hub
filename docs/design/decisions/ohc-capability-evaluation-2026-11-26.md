@@ -78,7 +78,7 @@ superseded-by: —
 
 ## 8. 状态定义
 
-建议：manifest 内 `playable` 三态——`true` / `false` / `null`（未探测），与 `ItemFormat.directPlayable` 同语义；`seekable` 必须由 `moov` 位置/实测判定，不再恒 `true`。播放期 `error` 与静默失败分别记录（后者当前无法从 `<video>` 事件捕获，见 §11 风险 3）。
+按 schema 分流（M12/M13）：schema=2 兼容读的 JSON `playable` 沿用 `true` / `false` / `null`（未探测）三态，与 `ItemFormat.directPlayable` 同语义；schema=3 写记录的 `playable` 是 `u8` 三态 `0` 未探测 / `1` 可播 / `2` 不可播，不能写成 JSON 布尔，且必须并看 `audio_risk`（`0` 未探测 / `1` 安全 / `2` 跨内核分歧 / `3` 静默失败）——现有 `derive_direct_playable` 只看视频编码，不足以单独填 `playable=1`。`seekable` 必须由 `moov` 位置/实测判定，未探测写 `0`，不再恒 `true`。播放期 `error` 与静默失败分别记录（后者当前无法从 `<video>` 事件捕获，见 §11 风险 3）。
 
 ## 9. 接口请求
 

@@ -10719,17 +10719,20 @@ pub async fn get_collection_segment(
     .await
 }
 
-// ===== `.ohc` 虚拟索引（OHC schema=2）：零字节复制，manifest 指向已有媒体文件 =====
+// ===== `.ohc` 合集容器 =====
+// BUG-1196 / M12/M13：写入格式已是 `crate::ohc` 的 schema=3 自包含二进制容器
+// （64 B 头 + 80 B/集记录 + 完整可播 payload），唯一字节真源见 docs/standards/ohc-format.md。
+// schema=2 JSON 虚拟索引只作兼容读：首字节 0x7B 走旧解析，不写回、不静默升级。
 // 与旧 OHC1 二进制容器（`crate::och` / `/api/media/collection/:id/...`）共存、互不替换。
-// 真实播放链路（A′，见 docs/standards/ohc-format.md）：前端 `GET /ohc/meta` 取 items[]
-// → 每集 `GET /ohc/segment/:id/:n` 由后端按 `file/base/total` 解析真实字节区间，复用
-// `serve_local_subrange` 做 206 Range 直投（ffmpeg=0）。manifest 只存指针，不复制媒体字节。
+// 播放链路：前端 `GET /ohc/meta` 取 items[] → 每集 `GET /ohc/segment/:id/:n`
+// 由后端按容器内 `[base, base+total)` 复用 `serve_local_subrange` 206 直投（ffmpeg=0）。
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateOhcReq {
-    /// 合集标题。
-    title: String,
+    /// 合集标题（M12：不写进 schema=3 文件，仅为兼容既有请求形状接受）。
+    #[serde(rename = "title")]
+    _title: String,
     /// 集序 = 播放序；每项指向一个已有 media_item。
     #[serde(default)]
     items: Vec<OhcItemInput>,
@@ -10782,9 +10785,197 @@ struct OhcManifest {
     items: Vec<OhcManifestItem>,
 }
 
-/// `POST /api/media/ohc` — 由已有 media_item 列表生成虚拟索引 `.ohc`（schema=2，零字节复制）。
+/// BUG-1196：合集 id 只能用于 `.ohc/<id>.ohc`，禁止 `..` 与路径分隔符穿越。
+fn validate_ohc_id(id: &str) -> Result<(), ApiError> {
+    let ok = !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid ohc id",
+        ))
+    }
+}
+
+async fn read_ohc_bytes(
+    st: &Arc<AppState>,
+    id: &str,
+) -> Result<(std::path::PathBuf, Vec<u8>), ApiError> {
+    validate_ohc_id(id)?;
+    let path = st
+        .store
+        .download_root()
+        .await
+        .join(".ohc")
+        .join(format!("{id}.ohc"));
+    let raw = tokio::fs::read(&path)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "ohc not found"))?;
+    Ok((path, raw))
+}
+
+/// schema=3 的 `/ohc/meta` 响应构造：只放技术字段，禁止业务元数据（M12 / F14）。
+fn ohc_meta_json_schema3(id: &str, c: &crate::ohc::OhcContainer) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = c
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| {
+            let playable = match it.playable {
+                1 => serde_json::Value::Bool(true),
+                2 => serde_json::Value::Bool(false),
+                _ => serde_json::Value::Null,
+            };
+            serde_json::json!({
+                "id": format!("ep-{}", i + 1),
+                "season": if it.season >= 0 { serde_json::Value::Number(it.season.into()) } else { serde_json::Value::Null },
+                "episode": if it.episode_no >= 0 { serde_json::Value::Number(it.episode_no.into()) } else { serde_json::Value::Null },
+                "episodePart": it.episode_part,
+                "base": it.base,
+                "total": it.total,
+                "seekable": it.seekable == 1,
+                "playable": playable,
+                "audioRisk": it.audio_risk,
+                "containerFormat": it.container_format,
+                "videoCodec": it.video_codec,
+                "audioCodec": it.audio_codec,
+                "durationMs": it.duration_ms,
+                "width": it.width,
+                "height": it.height,
+                "bitrateKbps": it.bitrate_kbps,
+            })
+        })
+        .collect();
+    serde_json::json!({ "id": id, "schema": 3, "items": items })
+}
+
+fn ohc_container(v: &str) -> u8 {
+    let raw = v.trim().to_ascii_lowercase();
+    // ffprobe 的 format_name 是逗号串（mov,mp4,m4a…），取首短名；mkv/webm 特例保留。
+    let head = if raw.starts_with("matroska") {
+        raw.as_str()
+    } else {
+        raw.split(',').next().unwrap_or("").trim()
+    };
+    match head {
+        "mov" | "mp4" | "m4v" => 1,
+        "webm" => 2,
+        "mkv" | "mkv/webm" | "matroska" | "matroska,webm" => 3,
+        "mpegts" | "m2ts" | "ts" => 4,
+        "" => 0,
+        _ => 9,
+    }
+}
+
+fn ohc_video_codec(v: &str) -> u8 {
+    let s = v.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return 0;
+    }
+    if s.starts_with("h264") || s.starts_with("avc") {
+        1
+    } else if s.starts_with("hevc") || s.starts_with("h265") || s.starts_with("hev1") || s.starts_with("hvc1") {
+        2
+    } else if s.starts_with("vp9") || s.starts_with("vp09") {
+        3
+    } else if s.starts_with("av1") {
+        4
+    } else if s.starts_with("mpeg4") {
+        5
+    } else if s.starts_with("mpeg2video") {
+        6
+    } else if s.starts_with("prores") {
+        7
+    } else if s.starts_with("ffv1") {
+        8
+    } else {
+        9
+    }
+}
+
+fn ohc_audio_codec(v: Option<&str>) -> u8 {
+    match v.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "" => 0,
+        "aac" => 1,
+        "mp3" => 2,
+        "flac" => 3,
+        "opus" => 4,
+        "ac3" => 5,
+        "eac3" => 6,
+        "dts" => 7,
+        "none" => 8,
+        _ => 9,
+    }
+}
+
+fn ohc_audio_risk(v: Option<&str>) -> u8 {
+    match v.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "" => 0,
+        "ac3" | "eac3" => 2,
+        "dts" => 3,
+        _ => 1,
+    }
+}
+
+fn ohc_video_profile(v: &str) -> u8 {
+    let s = v.trim().to_ascii_lowercase();
+    if s.contains("baseline") {
+        1
+    } else if s.contains("main10") {
+        6
+    } else if s.contains("high10") {
+        4
+    } else if s.contains("main") {
+        if s.contains("av1") { 7 } else { 2 }
+    } else if s.contains("high") {
+        if s.contains("av1") { 8 } else { 3 }
+    } else {
+        0
+    }
+}
+
+fn ohc_pixel_format(v: &str) -> u8 {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "yuv420p" => 1,
+        "yuv420p10le" | "yuv420p10be" => 2,
+        "yuv422p" => 3,
+        "yuv444p" => 4,
+        "" => 0,
+        _ => 9,
+    }
+}
+
+/// MP4 的 `moov` 在 `mdat` 之前才允许标 seekable=1；其余一律 0（未探测），
+/// 禁止把「没检查」写成「可定位」（BUG-1196 / ohc-format §5.7）。
+fn ohc_seekable(payload: &[u8], container: u8) -> u8 {
+    if container != 1 {
+        return 0;
+    }
+    let head = &payload[..payload.len().min(1024 * 1024)];
+    let moov = head.windows(4).position(|w| w == b"moov");
+    let mdat = head.windows(4).position(|w| w == b"mdat");
+    match (moov, mdat) {
+        (Some(m), None) => {
+            if m + 4 <= head.len() {
+                1
+            } else {
+                0
+            }
+        }
+        (Some(m), Some(d)) if m < d => 1,
+        _ => 0,
+    }
+}
+
+/// `POST /api/media/ohc` — 由已有 media_item 列表生成 schema=3 自包含 `.ohc`。
 ///
-/// 拒绝一律 422 + 原因（空列表 / 含无文件条目 / 文件缺失）。
+/// 文件内只写完整可播 payload 与技术字段；`title` 仅用于兼容请求形状，不进文件。
+/// 拒绝一律 422 + 原因（空列表 / 无文件条目 / 文件缺失 / 字节层校验失败）。
 pub async fn create_ohc(
     State(st): State<Arc<AppState>>,
     Json(body): Json<CreateOhcReq>,
@@ -10801,8 +10992,9 @@ pub async fn create_ohc(
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
 
-    let mut items = Vec::with_capacity(body.items.len());
-    for (i, inp) in body.items.iter().enumerate() {
+    let ffprobe_opt = resolve_ffprobe_path(&st.store.data_dir());
+    let mut byte_items: Vec<crate::ohc::OhcItem> = Vec::with_capacity(body.items.len());
+    for inp in &body.items {
         let it = st
             .store
             .get_media_item(inp.item_id)
@@ -10825,67 +11017,179 @@ pub async fn create_ohc(
                 )
             })?;
         let abs = crate::cache::resolve_item_path(&lib_root, fp);
-        let meta = tokio::fs::metadata(&abs).await.map_err(|e| {
+        let all = tokio::fs::read(&abs).await.map_err(|e| {
             ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 &format!("item {} file unreadable: {e}", inp.item_id),
             )
         })?;
-        let base = inp.base.unwrap_or(0);
-        let total = inp.total.unwrap_or(meta.len().saturating_sub(base));
-        items.push(OhcManifestItem {
-            id: format!("ep-{}", i + 1),
-            title: it.title.clone(),
-            season: inp.season,
-            episode: inp.episode,
-            file: fp.to_string(),
-            base,
-            total,
-            seekable: true,
-            codec: None,
-            playable: None,
-            segments: vec![],
-            note: None,
-        });
+        let base = inp.base.unwrap_or(0) as usize;
+        let total = inp.total.unwrap_or((all.len().saturating_sub(base)) as u64) as usize;
+        if base > all.len() || total == 0 || base + total > all.len() {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("item {} base/total out of range", inp.item_id),
+            ));
+        }
+        let payload = all[base..base + total].to_vec();
+
+        // 技术字段唯一真源：库内 format_json 缓存；缺席时现场 ffprobe（可选依赖）。
+        let cached = st.store.get_item_format_json(inp.item_id).await.ok().flatten();
+        let probed = if cached.is_none() {
+            match ffprobe_opt.as_deref() {
+                Some(p) => ffprobe_format(p, &abs).await,
+                None => None,
+            }
+        } else {
+            None
+        };
+        let fmt_value = cached
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .or(probed);
+        let fmt = fmt_value.as_ref();
+        let get_str = |key: &str| -> &str {
+            fmt.and_then(|v| v.get(key))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+        };
+        let container = ohc_container(get_str("container"));
+        let audio = fmt
+            .and_then(|v| v.get("audioCodec"))
+            .and_then(|x| x.as_str());
+        let duration_ms = fmt
+            .and_then(|v| v.get("durationSecs"))
+            .and_then(|x| x.as_i64())
+            .unwrap_or_else(|| it.duration.unwrap_or(0))
+            .max(0) as u64
+            * 1000;
+        let fmt_string = fmt.map(|v| v.to_string());
+        let playable = match fmt_string.as_deref() {
+            Some(s) => match crate::media::derive_direct_playable(Some(s)) {
+                Some(true) => 1,
+                Some(false) => 2,
+                None => 0,
+            },
+            None => 0,
+        };
+        let mut row = crate::ohc::OhcItem {
+            episode_index: byte_items.len() as u32,
+            season: inp.season.unwrap_or(-1) as i16,
+            episode_no: inp.episode.unwrap_or(-1) as i16,
+            episode_part: 0,
+            container_format: container,
+            video_codec: ohc_video_codec(get_str("codec")),
+            audio_codec: ohc_audio_codec(audio),
+            video_profile: ohc_video_profile(get_str("profile")),
+            pixel_format: ohc_pixel_format(get_str("pixFmt")),
+            bit_depth: fmt
+                .and_then(|v| v.get("bitDepth"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0) as u8,
+            channels: fmt
+                .and_then(|v| v.get("audioChannels"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0) as u8,
+            base: 0,
+            total: 0,
+            duration_ms,
+            size_bytes: total as u64,
+            width: fmt
+                .and_then(|v| v.get("width"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(it.width.unwrap_or(0) as i64)
+                .max(0) as u16,
+            height: fmt
+                .and_then(|v| v.get("height"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0)
+                .max(0) as u16,
+            sample_rate_hz: 0,
+            bitrate_kbps: fmt
+                .and_then(|v| v.get("bitrate"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0)
+                .max(0) as u32
+                / 1000,
+            playable,
+            seekable: ohc_seekable(&payload, container),
+            audio_risk: ohc_audio_risk(audio),
+            payload_hash: 0,
+            payload,
+        };
+        // ffprobe 摘要当前不含采样率；有值时才写，绝不猜。
+        if let Some(sr) = fmt
+            .and_then(|v| v.get("sampleRate"))
+            .and_then(|x| x.as_i64())
+        {
+            row.sample_rate_hz = sr.max(0) as u32;
+        }
+        byte_items.push(row);
     }
 
-    let manifest = OhcManifest {
-        schema: 2,
-        title: body.title,
-        created_at: format!("{}", now_unix_secs()),
-        items,
-    };
+    let bytes = crate::ohc::build_ohc_bytes(&byte_items)
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.as_str()))?;
     let id = uuid::Uuid::new_v4().to_string();
     let path = ohc_dir.join(format!("{id}.ohc"));
-    let json = serde_json::to_string_pretty(&manifest)
+    let tmp = ohc_dir.join(format!("{id}.ohc.tmp"));
+    tokio::fs::write(&tmp, &bytes)
+        .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    tokio::fs::write(&path, json)
+    tokio::fs::rename(&tmp, &path)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(serde_json::json!({ "id": id, "path": path.to_string_lossy() })))
 }
 
-/// `GET /ohc/meta?id=<id>` — 读虚拟索引 manifest，返回整张 items[]（含 file/base/total）。
+/// `GET /ohc/meta?id=<id>` — 首字节分流：0x7B 走 schema=2 兼容读，magic 走 schema=3。
+/// schema=3 只返回技术字段，不返回 title/source/note/file（BUG-1196 / M12）。
 pub async fn get_ohc_meta(
     State(st): State<Arc<AppState>>,
     axum::extract::Query(q): axum::extract::Query<OhcMetaQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let manifest = read_ohc_manifest(&st, &q.id).await?;
-    Ok(Json(serde_json::json!({
-        "id": q.id,
-        "schema": manifest.schema,
-        "title": manifest.title,
-        "createdAt": manifest.created_at,
-        "items": manifest.items,
-    })))
+    let (_path, raw) = read_ohc_bytes(&st, &q.id).await?;
+    if raw.first() == Some(&0x7B) {
+        let manifest = read_ohc_manifest(&st, &q.id).await?;
+        return Ok(Json(serde_json::json!({
+            "id": q.id,
+            "schema": manifest.schema,
+            "title": manifest.title,
+            "createdAt": manifest.created_at,
+            "items": manifest.items,
+        })));
+    }
+    let c = crate::ohc::parse_ohc_bytes(&raw)
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.as_str()))?;
+    Ok(Json(ohc_meta_json_schema3(&q.id, &c)))
 }
 
-/// `GET /ohc/segment/:id/:n` — 第 n 集真实字节区间 206 Range 直投（复用 `serve_local_subrange`）。
+/// `GET /ohc/segment/:id/:n` — 第 n 集 206 Range 直投（复用 `serve_local_subrange`）。
+/// schema=3 目标恒为 `.ohc` 自身；schema=2 兼容读才解析外部 `file`。
 pub async fn get_ohc_segment(
     State(st): State<Arc<AppState>>,
     axum::extract::Path((id, n)): axum::extract::Path<(String, usize)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let (path, raw) = read_ohc_bytes(&st, &id).await?;
+    let path_str = path.to_string_lossy().to_string();
+    if raw.first() != Some(&0x7B) {
+        let c = crate::ohc::parse_ohc_bytes(&raw)
+            .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.as_str()))?;
+        let it = c
+            .items
+            .get(n)
+            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "segment index out of range"))?;
+        return serve_local_subrange(
+            &path_str,
+            it.base,
+            it.total,
+            Some("video"),
+            None,
+            &headers,
+            None,
+        )
+        .await;
+    }
     let manifest = read_ohc_manifest(&st, &id).await?;
     let item = manifest
         .items
@@ -10893,9 +11197,9 @@ pub async fn get_ohc_segment(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "segment index out of range"))?;
     let lib_root = st.store.library_root().await;
     let abs = crate::cache::resolve_item_path(&lib_root, &item.file);
-    let path_str = abs.to_str().unwrap_or(item.file.as_str());
+    let legacy_str = abs.to_str().unwrap_or(item.file.as_str());
     serve_local_subrange(
-        path_str,
+        legacy_str,
         item.base,
         item.total,
         Some("video"),
@@ -10912,6 +11216,7 @@ pub struct OhcMetaQuery {
 }
 
 async fn read_ohc_manifest(st: &Arc<AppState>, id: &str) -> Result<OhcManifest, ApiError> {
+    validate_ohc_id(id)?;
     let ohc_dir = st.store.download_root().await.join(".ohc");
     let path = ohc_dir.join(format!("{id}.ohc"));
     let raw = tokio::fs::read_to_string(&path)
@@ -10926,15 +11231,6 @@ async fn read_ohc_manifest(st: &Arc<AppState>, id: &str) -> Result<OhcManifest, 
         ));
     }
     Ok(m)
-}
-
-/// 不引 chrono：返回 unix 秒字符串。
-fn now_unix_secs() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[derive(serde::Deserialize)]
@@ -20838,4 +21134,61 @@ mod proxy_budget_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+}
+
+#[cfg(test)]
+mod ohc_route_tests {
+    use super::*;
+
+    #[test]
+    fn ohc_id_rejects_traversal_and_accepts_uuid_shape() {
+        assert!(validate_ohc_id("9c3a863c-3c9d-4ea6-a4c2-bb13ea47c6f0").is_ok());
+        assert!(validate_ohc_id("abc_def-123").is_ok());
+        for bad in ["../secret", "a/b", "..", "", "a b", "a\\b"] {
+            assert!(validate_ohc_id(bad).is_err(), "id 必须拒绝 {bad:?}");
+        }
+    }
+
+    #[test]
+    fn schema3_meta_never_exposes_business_fields() {
+        let mut a = crate::ohc::OhcItem::default();
+        a.payload = b"clip-a".to_vec();
+        a.season = 1;
+        a.episode_no = 6;
+        a.playable = 1;
+        a.seekable = 1;
+        let bytes = crate::ohc::build_ohc_bytes(&[a]).unwrap();
+        let c = crate::ohc::parse_ohc_bytes(&bytes).unwrap();
+        let meta = ohc_meta_json_schema3("test-id", &c);
+        let obj = meta.as_object().unwrap();
+        for key in ["title", "source", "note", "file", "createdAt", "created_at"] {
+            assert!(!obj.contains_key(key), "schema=3 meta 不得返回 {key}");
+        }
+        assert_eq!(obj.get("schema"), Some(&serde_json::json!(3)));
+        let item = meta["items"][0].as_object().unwrap();
+        for key in ["title", "source", "note", "file"] {
+            assert!(!item.contains_key(key), "schema=3 item 不得返回 {key}");
+        }
+        assert_eq!(item.get("episode"), Some(&serde_json::json!(6)));
+        assert_eq!(item.get("playable"), Some(&serde_json::json!(true)));
+    }
+
+    #[test]
+    fn schema3_record_mappers_do_not_guess() {
+        assert_eq!(ohc_container(""), 0);
+        assert_eq!(ohc_container("mov,mp4,m4a"), 1);
+        assert_eq!(ohc_container("matroska,webm"), 3);
+        assert_eq!(ohc_video_codec("h264"), 1);
+        assert_eq!(ohc_video_codec("hev1"), 2);
+        assert_eq!(ohc_video_codec("av1"), 4);
+        assert_eq!(ohc_video_codec("mpeg4"), 5);
+        assert_eq!(ohc_audio_codec(None), 0);
+        assert_eq!(ohc_audio_codec(Some("dts")), 7);
+        assert_eq!(ohc_audio_risk(Some("ac3")), 2);
+        assert_eq!(ohc_audio_risk(Some("dts")), 3);
+        assert_eq!(ohc_audio_risk(None), 0);
+        assert_eq!(ohc_seekable(b"xxmoovxxmdatxx", 1), 1);
+        assert_eq!(ohc_seekable(b"xxmdatxxmoovxx", 1), 0);
+        assert_eq!(ohc_seekable(b"xxmoovxxmdatxx", 2), 0);
+    }
 }

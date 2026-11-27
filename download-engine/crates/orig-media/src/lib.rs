@@ -32,6 +32,7 @@ pub mod monitor;
 pub mod och;
 pub mod organize;
 pub mod own_store;
+pub mod ohc;
 pub mod routes;
 pub mod schema;
 pub mod state;
