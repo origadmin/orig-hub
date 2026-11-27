@@ -5,7 +5,7 @@
  * A. 静态源码门：三态常量、PATCH/筛选入参、批量标注、卡片/来源/对比徽标全部存在。
  * B. HTTP 真栈：PATCH 1/2、按判定筛选、非法值 422、回退 0、标题零改动。
  * C. CDP 真机：文件视图选择「第三方脏水印」后，目标卡片出现可读徽标；截图留证。
- * D. 反向变异：删掉任一关键分支，静态契约必须变红。
+ * D. 反向变异：删掉筛选控件 / 砍掉选项 / 去掉文件域收敛等关键分支，静态契约必须变红。
  *
  * 用法：node tauri-shell/verify/verify_bug1085_watermark_verdict.cjs [--static-only] [--teeth]
  */
@@ -52,12 +52,18 @@ function contract() {
       && /watermarkVerdict\?: WatermarkVerdict/.test(api),
     apiFilter: /sp\.set\('watermarkVerdict', String\(q\.watermarkVerdict\)\)/.test(api),
     apiPatch: /watermarkVerdict\?: WatermarkVerdict/.test(api.slice(api.indexOf('export async function patchMediaItem'))),
-    /* ★ 2026-11-27 用户裁定：水印判定归媒体库详情 · 来源，
-       列表工具条（文件域 + 网格分类视图）一律不再挂载筛选控件。 */
-    panelNoFilter: !/testId="media-watermark-verdict-select"/.test(panel),
+    /* BUG-1198 复报纠正：用户要的是截图中的四选项可用，不是删除列表筛选。
+       两个列表视图必须各有一份同源下拉，且四选项一次给全。 */
+    panelFilter: (panel.match(/testId="media-watermark-verdict-select"/g) || []).length === 2,
+    panelFourOptions: /const watermarkVerdictOptions = \[/.test(panel)
+      && /\{ value: '', label: t\('media\.watermark\.all'\) \}/.test(panel)
+      && /\.\.\.WATERMARK_VERDICTS\.map\(/.test(panel)
+      && /options=\{watermarkVerdictOptions\}/.test(panel),
+    panelFileFilter: /\.filter\(\(f\) => watermarkVerdict === '' \|\| verdictOf\(f\.path\) === watermarkVerdict\)/.test(panel),
     panelQuery: /watermarkVerdict: watermarkVerdict === '' \? undefined : watermarkVerdict/.test(panel),
     panelBatch: /data-testid="items-mark-original"/.test(panel)
-      && /data-testid="items-mark-dirty"/.test(panel),
+      && /data-testid="items-mark-dirty"/.test(panel)
+      && /selectedMediaItemIds\.length === 0/.test(panel),
     panelRefFallback: /const candidates = \[it\.filePath, it\.absolutePath, it\.ref\]/.test(panel)
       && /if \(p && !byPath\.has\(p\)\) byPath\.set\(p, it\)/.test(panel),
     cardBadge: /data-testid="item-watermark-verdict"/.test(card)
@@ -85,8 +91,10 @@ function staticGate() {
   ok('A1 三态枚举与 wire 字段同源于 api/media.ts', c.apiVerdicts)
   ok('A2 列表查询下发 watermarkVerdict', c.apiFilter)
   ok('A3 PATCH 接受 watermarkVerdict', c.apiPatch)
-  ok('A4 列表工具条无水印判定筛选入口（归详情 · 来源）', c.panelNoFilter)
-  ok('A14 服务端查询仍接受 watermarkVerdict（API 兼容）', c.panelQuery)
+  ok('A4 两个列表视图各有水印判定筛选入口', c.panelFilter)
+  ok('A14 四选项同源且一次给全（全部/未标注/原厂/脏）', c.panelFourOptions)
+  ok('A15 文件域行集按同一判定真实收敛', c.panelFileFilter)
+  ok('A16 服务端查询接受 watermarkVerdict', c.panelQuery)
   ok('A5 批量选择条可标原厂/脏水印', c.panelBatch)
   ok('A6 归仓后 ref 仍能对齐文件行', c.panelRefFallback)
   ok('A7 卡片一眼见真徽标', c.cardBadge)
@@ -189,31 +197,34 @@ async function cdpGate(fixture) {
     await p.goto(UI, { timeout: 60000, waitForRoot: false })
     await p.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
     await new Promise((r) => setTimeout(r, 900))
-    // ★ 2026-11-27 裁定：文件管理（tab=all）不得出现水印判定筛选。
-    const fileDomainHasFilter = await p.evaluate(() =>
-      !!document.querySelector('[data-testid="media-watermark-verdict-select"]'))
-    ok('C0a 文件管理工具条无水印判定筛选', !fileDomainHasFilter)
-    // 侧栏文件分类默认收起；先展开，再进「视频」分类，复核第二个列表视图也没有该入口。
-    await p.evaluate(() => document.querySelector('[data-testid="files-chevron"]')?.click())
-    await new Promise((r) => setTimeout(r, 400))
-    await p.evaluate(() => document.querySelector('[data-testid="nav-child-cat-video"]')?.click())
-    await new Promise((r) => setTimeout(r, 2200))
-    const opened = await p.evaluate(() => {
+    // BUG-1198 复报纠正：文件管理工具条必须有截图中的四选项下拉，且真能收敛行集。
+    const fileHasFilter = await p.evaluate(() => {
       const el = document.querySelector('[data-testid="media-watermark-verdict-select"]')
       return !!el && el.offsetParent !== null
     })
-    ok('C1 视频分类列表也无水印判定筛选', !opened)
+    ok('C0a 文件管理工具条保留水印判定筛选', fileHasFilter)
+    await p.evaluate(() => document.querySelector('[data-testid="media-watermark-verdict-select"]')?.click())
+    await new Promise((r) => setTimeout(r, 350))
+    const optionTexts = await p.evaluate(() =>
+      Array.from(document.querySelectorAll('[role="option"]')).map((o) => (o.textContent || '').trim()))
+    ok('C0b 四选项一次给全（全部/未标注/原厂/脏）',
+      optionTexts.length === 4
+      && optionTexts.some((x) => x.includes('全部水印判定'))
+      && optionTexts.some((x) => x.includes('未标注'))
+      && optionTexts.some((x) => x.includes('原厂'))
+      && optionTexts.some((x) => x.includes('脏')),
+      JSON.stringify(optionTexts))
     const picked = await p.evaluate(() => {
       const opts = Array.from(document.querySelectorAll('[role="option"]'))
       const el = opts.find((o) => (o.textContent || '').includes('脏'))
       if (!el) return false
       el.click(); return true
     })
-    ok('C2 不存在可点的「第三方脏水印」筛选选项', !picked)
+    ok('C1 可点选「第三方脏水印」', picked)
     await p.waitForFunction(
       () => {
         const rows = Array.from(document.querySelectorAll('[data-testid="file-list-row"]'))
-        return rows.some((row) => {
+        return rows.length > 0 && rows.every((row) => {
           const badge = row.querySelector('[data-testid="file-list-watermark-verdict"]')
           return badge && badge.getAttribute('data-verdict') === '2'
             && (badge.textContent || '').includes('脏')
@@ -221,7 +232,17 @@ async function cdpGate(fixture) {
       },
       { timeout: 15000, intervalMs: 200 },
     )
-    ok('C3 目标文件行出现脏水印徽标（真渲染）', true)
+    ok('C2 文件域筛选结果只有脏水印行（真收敛）', true)
+    // 侧栏文件分类默认收起；展开后进「视频」分类，复核网格视图也有同一筛选入口。
+    await p.evaluate(() => document.querySelector('[data-testid="files-chevron"]')?.click())
+    await new Promise((r) => setTimeout(r, 400))
+    await p.evaluate(() => document.querySelector('[data-testid="nav-child-cat-video"]')?.click())
+    await new Promise((r) => setTimeout(r, 2200))
+    const gridHasFilter = await p.evaluate(() => {
+      const el = document.querySelector('[data-testid="media-watermark-verdict-select"]')
+      return !!el && el.offsetParent !== null
+    })
+    ok('C3 网格分类视图保留同一筛选入口', gridHasFilter)
     const dump = await p.evaluate(() => {
       const rows = Array.from(document.querySelectorAll('[data-testid="file-list-row"]'))
       const badges = rows
@@ -265,12 +286,20 @@ function teeth() {
     !/it\.ref/.test(panel.replace('[it.filePath, it.absolutePath, it.ref]', '[it.filePath, it.absolutePath]')))
   ok('T6 删引擎 UPDATE 列被抓',
     !/watermark_verdict = \?10/.test(rust.replace('watermark_verdict = ?10', 'watermark_verdict = ?9')))
-  /* T7 把筛选控件装回任一列表工具条 ⇒ A4 必须判红。 */
-  const legacyHeader = '{view === \'items\' && tab === \'all\' && fileDomain ? (\n' +
-    '<NativeSelect testId="media-watermark-verdict-select" />\n) : null}'
-  ok('T7 列表重新挂筛选被抓',
-    !/testId="media-watermark-verdict-select"/.test(panel) &&
-    /testId="media-watermark-verdict-select"/.test(legacyHeader + panel))
+  /* T7 删掉任一列表筛选控件 / 砍掉三态选项 / 去掉文件域收敛 ⇒ A4/A14/A15 必须判红。 */
+  const noFilterPanel = panel.replace(/testId="media-watermark-verdict-select"/g, '')
+  ok('T7 删筛选控件被抓',
+    !/testId="media-watermark-verdict-select"/.test(noFilterPanel) &&
+    (panel.match(/testId="media-watermark-verdict-select"/g) || []).length === 2)
+  const threeOptionPanel = panel.replace(/\.\.\.WATERMARK_VERDICTS\.map\(/, '...[].map(')
+  ok('T8 砍成三选项被抓',
+    !/\.\.\.WATERMARK_VERDICTS\.map\(/.test(threeOptionPanel) &&
+    /\.\.\.WATERMARK_VERDICTS\.map\(/.test(panel))
+  const noFileFilter = panel.replace(
+    ".filter((f) => watermarkVerdict === '' || verdictOf(f.path) === watermarkVerdict)", '')
+  ok('T9 文件域筛选变空壳被抓',
+    !/\.filter\(\(f\) => watermarkVerdict === '' \|\| verdictOf\(f\.path\) === watermarkVerdict\)/.test(noFileFilter) &&
+    /\.filter\(\(f\) => watermarkVerdict === '' \|\| verdictOf\(f\.path\) === watermarkVerdict\)/.test(panel))
 }
 
 ;(async () => {
