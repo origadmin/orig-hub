@@ -4951,6 +4951,45 @@ impl Store {
         Ok(n as usize)
     }
 
+    /// 本轮重启前仍为 `running` 的任务 id（BUG-1200）。
+    ///
+    /// 必须在 [`Self::mark_stale_cache_tasks`] **之前**取：降级之后它们都是
+    /// `interrupted`，与历史中断任务无法区分。只自动复活这一批，避免把几个月前
+    /// 用户刻意留下的失败任务在每次启动时重新拉起。
+    pub async fn running_cache_task_ids(&self) -> libsql::Result<Vec<i64>> {
+        let mut rows = self
+            .conn
+            .query(
+                "SELECT id FROM cache_task WHERE status = 'running' ORDER BY id ASC",
+                (),
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(r.get::<i64>(0)?);
+        }
+        Ok(out)
+    }
+
+    /// 把本轮重启被降级的 running 任务复位为 queued（BUG-1200）。
+    ///
+    /// 与 [`Self::retry_cache_task`] 刻意不同：**不清** `cache_task_item_wall`、
+    /// **不改** `done`、**不碰** `_tmp/*.part`。BUG-276 的累计墙钟必须跨进程存活，
+    /// 否则“每重启一次白送一个 wall 窗口”会复活；`.part` 是断点续传载体，也不能删。
+    pub async fn requeue_cache_task_after_restart(
+        &self,
+        id: i64,
+    ) -> libsql::Result<Option<CacheTask>> {
+        self.conn
+            .execute(
+                "UPDATE cache_task SET status = 'queued', error = NULL, updated_at = ?1 \
+                 WHERE id = ?2 AND status = 'interrupted'",
+                params![now(), id],
+            )
+            .await?;
+        self.get_cache_task(id).await
+    }
+
     /// 启动时**可恢复**的排队任务（BUG-257）。
     ///
     /// 返回全部仍是 `queued` 的任务（按队列取序 = 置顶优先、同优先级 FIFO），
@@ -7991,6 +8030,86 @@ mod tests {
         assert_eq!(s.get_cache_task(q1.id).await.unwrap().unwrap().status, "queued");
         assert_eq!(s.get_cache_task(r1.id).await.unwrap().unwrap().status, "interrupted");
         assert_eq!(s.get_cache_task(q2.id).await.unwrap().unwrap().status, "queued");
+    }
+
+    /// BUG-1200：启动时只复活**本轮**被降级的 running，并保留 done / 累计墙钟。
+    ///
+    /// 反向证伪：若改用 `retry_cache_task`，墙钟会被清零（BUG-910 已单独证明），
+    /// 这里的 `wall_after == wall_before` 必红；若把所有 interrupted 都复活，历史
+    /// 任务的 `interrupted` 断言必红；若清 done，进度断言必红。`.part` 不被删除
+    /// 由 `verify_bug1200_cache_restart_recovery.py` 的反向变异另行守住。
+    #[tokio::test]
+    async fn restart_recovers_only_current_running_with_progress_and_wall_bug1200() {
+        let s = store("bug1200_restart_recovery").await;
+        let running = queued_task(&s, "m:7:12001", 12001).await;
+        let historical = queued_task(&s, "m:7:12002", 12002).await;
+        let waiting = queued_task(&s, "m:7:12003", 12003).await;
+        s.set_cache_task_priority(running.id, 5).await.unwrap();
+
+        s.mark_cache_task_running(running.id).await.unwrap();
+        s.update_cache_task_progress(running.id, 2, Some(12001)).await.unwrap();
+        s.begin_item_wall_attempt(running.id, 12001).await.unwrap();
+        s.conn
+            .execute(
+                "UPDATE cache_task_item_wall SET accum_ms = ?1, started_at = NULL \
+                 WHERE task_id = ?2 AND message_id = ?3",
+                params![91_249_700i64, running.id, 12001],
+            )
+            .await
+            .unwrap();
+        let wall_before = s.item_wall_elapsed_ms(running.id, 12001).await.unwrap();
+        assert_eq!(wall_before, 91_249_700, "夹具墙钟必须先真实存在");
+
+        // 历史中断：没有本轮 running 证据，任何启动都不许替用户复活它。
+        s.conn
+            .execute(
+                "UPDATE cache_task SET status='interrupted', done=1, \
+                 error='历史中断，不该自动复活' WHERE id=?1",
+                params![historical.id],
+            )
+            .await
+            .unwrap();
+
+        // 必须在降级之前取 id：降级后它和历史 interrupted 已无法区分。
+        let stale = s.running_cache_task_ids().await.unwrap();
+        assert_eq!(stale, vec![running.id], "只记录本轮 running");
+        assert_eq!(s.mark_stale_cache_tasks().await.unwrap(), 1);
+        assert_eq!(
+            s.get_cache_task(running.id).await.unwrap().unwrap().status,
+            "interrupted"
+        );
+
+        let mut recover = s.recover_queued_cache_tasks().await.unwrap();
+        for id in stale {
+            let t = s
+                .requeue_cache_task_after_restart(id)
+                .await
+                .unwrap()
+                .expect("本轮 running 降级后必须能复位");
+            recover.push(t);
+        }
+        recover.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
+
+        let ids: Vec<i64> = recover.iter().map(|t| t.id).collect();
+        assert_eq!(ids.first(), Some(&running.id), "高优先级复活项必须排到队首");
+        assert!(ids.contains(&waiting.id), "原本 queued 的任务继续保留");
+        assert!(!ids.contains(&historical.id), "历史 interrupted 不得自动复活");
+
+        let revived = s.get_cache_task(running.id).await.unwrap().unwrap();
+        assert_eq!(revived.status, "queued");
+        assert_eq!(revived.done, 2, "自动回队不得清已完成进度");
+        assert!(revived.error.is_none(), "复活后清掉本次重启的中断成因");
+        let wall_after = s.item_wall_elapsed_ms(running.id, 12001).await.unwrap();
+        assert_eq!(
+            wall_after, wall_before,
+            "自动回队必须保留累计墙钟，不能给每次重启白送一个 wall 窗口"
+        );
+
+        let historical = s.get_cache_task(historical.id).await.unwrap().unwrap();
+        assert_eq!(historical.status, "interrupted", "历史中断不得被顺手复活");
+        assert_eq!(historical.error.as_deref(), Some("历史中断，不该自动复活"));
+        assert_eq!(historical.done, 1);
+        s.clear_task_item_walls(running.id).await.unwrap();
     }
 
     /// BUG-257 附带修掉的读数泄漏：任务被取消后，**迟到的进度写不得再改写它**。

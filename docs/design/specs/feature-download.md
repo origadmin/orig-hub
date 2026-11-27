@@ -198,6 +198,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
   不可达时 `available=false` + `error`，**端点仍 200**。
 - **在途判定跨侧故意不同口径**：`download` = `downloading|queued|idle`；
   `cache` = `queued|running|failed|interrupted`（停滞的在途必须让用户看见）。
+- **缓存队列归属与重启恢复（BUG-1200，2026-11-27 用户裁定）**：`/api/cache/*` 过程态归 M2，当前宿主仍是 orig-tg 进程；daemon 只读聚合、写回 TG 原端点。启动时 `queued` 与**本轮被降级的 running** 都必须自动回队一次；回队只能改 `status`，**不得清 `done`、`cache_task_item_wall`、`_tmp/*.part`**。历史 `interrupted` 不自动复活，仍走用户显式重试（`retry_cache_task` 会清累计墙钟，不能复用为启动恢复）。判据：`cargo test -p orig-media restart_recovers_only_current_running_with_progress_and_wall_bug1200` + `python download-engine/verify/verify_bug1200_cache_restart_recovery.py`；后者内建反向变异，装回旧实现必须判红。
 - **持久化 / 字节位置**：内容身份 `content_hash` 与字节位置解耦；判「有没有文件」用
   `cache::resolve_item_path`，路径走 `Store::download_root()` 解析链，**不得用 `config.download_dir` 直拼**。
 - **完整性**：落盘后算长度 + sha256 期间任务仍是「进行中」，校验通过才发「已完成」（BUG-711）。
@@ -239,6 +240,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 | 7 | **完整性判据缺口（2026-11-13 新增）** | 普通下载 `orig-core/engine.rs` 已有长度闸门 + sha256 落库，但 `download-integrity` 把「算出了本地指纹」写成「已校验」，全仓无源侧期望摘要概念；TG 侧 `grammers.rs:1299` 在 `finish_into_blob` 前**没有** `bytes == total` 断言，流提前 EOF 会把短 `.part` rename 成正式 blob 并判 `downloaded`（续传落地后风险升级）。注：`grammers.rs:1299` 为文档旧行号，截至 2026-11-26 实测 `finish_into_blob` 约 2199。 | 判据与 A1–A5 最小改动清单见 [`decisions/download-integrity-verification-2026-11-13.md`](../decisions/download-integrity-verification-2026-11-13.md)；`download-status.md §1` 已写三态规格；**实现由 git-bug `BUG-949` 跟踪，本轮不改产品代码**（规格＝代码前置） |
 | 8 | 开发状态与排期（2026-11-26 新增） | 本文是单域检索主线，不维护跨三链路（daemon 引擎 / TG 缓存 / stream-ingest）的状态与优先级；统一面处于 `blocked`（BUG-1186）。 | 四类状态、输入档有效/作废关系、T01–T10 分级路线见 [`decisions/download-development-status-roadmap-2026-11-26.md`](../decisions/download-development-status-roadmap-2026-11-26.md)；本文不复制其内容 |
 | 9 | **本地消息快照 vs 实时 TG 可用性分叉（2026-11-27 新增，BUG-1199）** | `monitor.rs::run_sync_pass()` 只 upsert、不删除 TG 不再返回的消息；`/api/tg/stored` 仍把这些历史行列给用户选择，而下载走实时 TG。任务 453 的 `54139` 在本地是 988MB 视频行，实时 `/api/tg/message` 404、`/api/tg/messages` 空、`/api/tg/file` 404；强制刷新 dialog 扫描后仍如此。`download_limited()` 又把 `resolve_peer` 失败、消息无结果、非媒体三类都压成 `media not found`，错误不可行动。 | 推荐 A：入队/重试前用 `message_meta()`/`message_by_id()` 实时预检，按 `tg_peer_unavailable` / `tg_message_unavailable` / `tg_non_media` 分型并在 UI 标「TG 已不可取」，扫描完成时清理已不可见历史行（保留已下载字节）。备选 B：仅拆错误类型，最小改动但死条目继续产生。C：本地兜底不适用（该条 `downloaded=0` 且源已不可取）。**待用户拍板；本轮只建档与规格留痕，不改产品代码。** 半下载边界：源仍在时的断流/墙钟超时报 `download stalled` / `download too slow`，非空 `.part` 保留并从断点续；只有重试时实时 TG 已无该消息才会落到本缺口的 `media not found`（失败发生在 `.part` 打开之前）。任务 453 实测 `_tmp/` 下无 `cache--1004473104706_54139.part`，证明它并非“下到一半”。 |
+| 10 | **缓存任务归属与重启恢复割裂（2026-11-27 新增，BUG-1200）** | `docs/MEDIA-DESIGN.md §0` 裁定过程态归独立 M2，但实现把 `/api/cache/*` 注册在 orig-tg；daemon 只读聚合。启动时 `queued` 自动回队，`running` 只被 `mark_stale_cache_tasks()` 降级为 `interrupted`，已有 `.part` 断点续传能力没接到恢复链；用户观感是“TG 管着下载，重启后状态丢了”。 | 采用 A：只把**本轮重启被降级**的 running 任务复位 `queued` 并交回唯一 `spawn_cache_task()`，保留 `done` / 累计墙钟 / `.part`；历史 interrupted 不自动复活。判据见 §11 新增条目。B 只补可观测读数，C 迁出进程改动过大，均不采用。 |
 
 ---
 
@@ -251,6 +253,12 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 - 决策溯源：`docs/design/decisions/download-unification-assessment-2026-10-16.md`、
   `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md`、`BUG-077 / 300 / 318 / 319 / 377 / 379 / 466 / 520 / 524 / 711`。
 
+## 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| `M2` | `docs/MEDIA-DESIGN.md` 把缓存过程态归独立 M2 模块；本轮确认实现宿主仍是 orig-tg，不迁进程，只补重启恢复不变量：本轮 running 自动回队、历史 interrupted 不复活、done / 墙钟 / `.part` 保留 | 本文 §11 缓存队列归属与重启恢复、§14 缺口 #10；`docs/MEDIA-DESIGN.md §0`；git-bug `BUG-1200` | 2026-11-27「重试机制,下载当前属于TG. 那么谁管理? 管理着为什么没有缓存状态? 重启APP为什么会丢失? 这是很严重的逻辑问题和BUG」 |
+
 ## 变更记录
 
 - 2026-11-09 初版：按 `docs/standards/design-doc-standard.md` 14 章模板建立下载域检索主线，标注真源与 6 项已知缺口。
@@ -260,3 +268,4 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
   （L/D/E 三判据 + 两条链路现状 + A1–A5 改动清单 + 10 条可反向证伪判据），§14 增缺口 #7，
   `download-status.md §1` 补三态规格。实现登记为 git-bug `BUG-949`，**本轮不改产品代码**。
 - 2026-11-27：用户复报任务 453 `download failed: media not found` 并追问「重启下APP就不能下了? 这是逻辑问题吧」。真栈比对确认本地 `media_message` 保留 2026-11-09 的视频行、实时 TG 已返回 404/空历史，刷新 dialog 扫描后仍失败；根因是本地快照与实时可用性分叉 + 三类失败被统一映射成 `MediaNotFound`。§14 增缺口 #9，git-bug `BUG-1199` 建档；按用户「点名才动代码」约定，本轮不改产品代码，处置选项 A/B/C 已写入缺口表。同日补充半下载边界：`download_limited()` 在打开 `.part` 前先取消息，源仍在时断流只走续传/慢速原因串，源消失时重试才落到本错误；任务 453 无 `.part`，非半途失败。
+- 2026-11-27：用户追问缓存队列归属「下载当前属于TG，谁管理？为什么没有缓存状态？重启APP为什么会丢失？」并判为严重逻辑 BUG。§11 新增缓存队列归属与重启恢复不变量，§14 增缺口 #10，git-bug `BUG-1200` 建档；按 A 方案实现“只恢复本轮被降级的 running，保留墙钟与 `.part`”。

@@ -25,6 +25,8 @@
 **最终结构**：`media_item.file_path` 是**事实态**（有没有字节）；`cache_task` 是**过程态**（正在取字节）。
 两者分离但单向写入：过程只改字节与任务行，事实只由 M3 变更。
 
+**落地注（2026-11-27 / BUG-1200）**：当前队列进程宿主仍是 orig-tg（`/api/cache/*` 在其 router 上，daemon 只读聚合并转发写操作），与“独立 M2”终态有差距；本轮不迁进程，但必须满足重启恢复不变量——启动时 `queued` 与**本轮被降级的 running** 自动回队一次，回队只改 `status`，不清 `done` / `cache_task_item_wall` / `_tmp/*.part`；历史 `interrupted` 仍走用户显式重试。
+
 ---
 
 ## 1. M1 展示形态（TG 面板）

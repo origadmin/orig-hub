@@ -399,7 +399,16 @@ async fn main() {
     }
 
     // 僵尸缓存任务降级（BUG-024）：进程被杀/崩溃时残留的 running 永远等不到 worker，
-// 必须显式标成 interrupted，否则前端会显示一个永不推进的「缓存中」假状态。
+    // 必须显式标成 interrupted，否则前端会显示一个永不推进的「缓存中」假状态。
+    // BUG-1200：先记下**本轮**仍在跑的 id，降级后只复活这一批；历史 interrupted
+    // 仍由用户显式重试，不能在每次启动时把所有旧失败重新拉起来。
+    let stale_running_ids = match state.store.running_cache_task_ids().await {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[warn] read running cache tasks failed: {e}");
+            Vec::new()
+        }
+    };
     match state.store.mark_stale_cache_tasks().await {
         Ok(n) if n > 0 => {
             state.push_log(format!("cache tasks: {n} stale task(s) marked interrupted"));
@@ -411,20 +420,41 @@ async fn main() {
     // （`queued` 从未传输过一个字节，降级成「中途被打断」没有依据）。此前两者都被降级，
     // 等于「重启即清空待办」——实测一次重启作废 26 个 queued。
     //
+    // BUG-1200：running 降级后也回队一次，但走 `requeue_cache_task_after_restart`
+    // 而不是用户重试入口 —— 后者会清累计墙钟，让 BUG-276 的跨进程死线失效。
+    let mut recover = match state.store.recover_queued_cache_tasks().await {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[warn] recover queued cache tasks failed: {e}");
+            Vec::new()
+        }
+    };
+    for id in stale_running_ids {
+        match state.store.requeue_cache_task_after_restart(id).await {
+            Ok(Some(t)) => {
+                state.push_log(format!(
+                    "cache task {}: auto-resumed after restart (running -> queued, bytes preserved)",
+                    t.id
+                ));
+                recover.push(t);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("[warn] requeue stale cache task {id} failed: {e}"),
+        }
+    }
+    // 与 `CACHE_TASK_QUEUE_ORDER`（priority DESC, id ASC）同源，避免复活项排到队尾后
+    // 低优先级任务先跑。
+    recover.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
     // 投递**只经`spawn_cache_task`**（单飞门禁在那里）：在 store 层 spawn 会绕过门禁。
     // 启动时首个任务直接起 worker，其余留在 `queued` 由它 FIFO 接续。
-    match state.store.recover_queued_cache_tasks().await {
-        Ok(tasks) if !tasks.is_empty() => {
-            let n = tasks.len();
-            let head = tasks[0].id;
-            for t in tasks {
-                state.push_log(format!("cache task {}: re-queued after restart", t.id));
-            }
-            orig_tg::routes::spawn_cache_task(state.clone(), head);
-            println!("[tg] cache queue resumed after restart: {n} task(s) re-queued");
+    if !recover.is_empty() {
+        let n = recover.len();
+        let head = recover[0].id;
+        for t in recover {
+            state.push_log(format!("cache task {}: re-queued after restart", t.id));
         }
-        Ok(_) => {}
-        Err(e) => eprintln!("[warn] recover queued cache tasks failed: {e}"),
+        orig_tg::routes::spawn_cache_task(state.clone(), head);
+        println!("[tg] cache queue resumed after restart: {n} task(s) re-queued");
     }
     // 首份读快照：服务启动即有数据，避免首个 GET 返回空列表。
     state.refresh_cache_tasks().await;
