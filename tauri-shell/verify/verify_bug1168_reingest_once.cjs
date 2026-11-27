@@ -35,9 +35,9 @@ function staticGate() {
   ok('A1 无第二套重归弹窗 testid', !/data-testid="tg-filter-reingest-dialog"/.test(s))
   ok('A2 无第二套季/集 state', !/setReingestSeason|setReingestStartNo/.test(s))
   ok('A3 目标弹窗提交后直接执行重归（不再 setReingestKey）',
-    /await executeReingest\(k, choice\)/.test(s) && !/setReingestKey\(/.test(s))
+    /await executeReingest\(\s*[\w.]+,\s*choice\s*\)/.test(s) && !/setReingestKey\(/.test(s))
   ok('A4 行尾按钮把本单元 groups + reingest intent 喂进唯一目标弹窗',
-    /onChooseIngestTitle\(\s*unitTitle\(unit\), unit\.members\.length, groups, 'reingest',\s*\)/.test(s)
+    /onChooseIngestTitle\(\s*unitTitle\(\w+\), \w+\.members\.length, groups, 'reingest'\s*\)/.test(s)
     && /const groups: IngestGroupDesc\[\] = \[/.test(s))
   ok('A5 落位真源来自本轮 choice',
     /planReingestLandingFromChoice\(\s*plan\.videos, target\.episodeCount \?\? 0, choice,\s*\)/.test(s))
@@ -61,10 +61,20 @@ const CASES = [
     { numbering: { mode: 'fromStart', season: 1 } }, 1, [1, 2], 'numbering'],
   ['无逐行数据 + byTitle ⇒ 从 1 起（无提示兜底）', [{ messageId: 1 }], 3,
     { numbering: { mode: 'byTitle', season: 1 } }, 1, [1], 'numbering'],
-  ['逐行数据不完整 ⇒ 不静默拼凑，回退 numbering', [{ messageId: 1 }, { messageId: 2 }], 3,
+  // BUG-1164：逐行集号必须保留，只给未解析行兜底；整批回退会让不同集撞同一槽位。
+  ['逐行数据不完整 ⇒ 保留已解析行，仅未解析行从 numbering 起点兜底', [{ messageId: 1 }, { messageId: 2 }], 3,
     { numbering: { mode: 'custom', season: 1, startNo: 8 }, landingRows: [
       { messageId: 1, kind: 'video', episodeNo: 4 },
-    ] }, 1, [8, 9], 'numbering'],
+    ] }, 1, [4, 8], 'landingRows'],
+  // 反向证伪：真库 11-20 批次形态——21 条里 1 条解析失败，旧实现整批回退到 [1..21] 撞 S1E1。
+  ['一条解析失败不得拖累其余逐行集号（BUG-1164 撞槽形态）',
+    [{ messageId: 1 }, { messageId: 2 }, { messageId: 3 }, { messageId: 4 }], 3,
+    { numbering: { mode: 'custom', season: 1, startNo: 1 }, landingRows: [
+      { messageId: 1, kind: 'video', episodeNo: 9 },
+      { messageId: 2, kind: 'video', episodeNo: 8 },
+      { messageId: 3, kind: 'video', episodeNo: 0 },
+      { messageId: 4, kind: 'video', episodeNo: 10 },
+    ] }, 1, [9, 8, 1, 10], 'landingRows'],
 ]
 
 async function pureGate() {
@@ -275,9 +285,10 @@ async function wireGate(p) {
 function teeth() {
   console.log('\n[T 反向突变门]')
   const s = src()
-  const oldCall = s.replace('if (choice) await executeReingest(k, choice)', 'if (choice) setReingestKey(k)')
+  const oldCall = s.replace(/if \(choice\) await executeReingest\(\s*([\w.]+),\s*choice\s*\)/,
+    'if (choice) setReingestKey($1)')
   ok('T1 改回「二次弹窗 setReingestKey」会被 A3 判红',
-    oldCall !== s && !/await executeReingest\(k, choice\)/.test(oldCall))
+    oldCall !== s && !/await executeReingest\(\s*[\w.]+,\s*choice\s*\)/.test(oldCall))
   const oldDialog = s.replace(
     '{/* BUG-1168：不再有第二弹窗。目标剧集弹窗提交后直接落位。 */}',
     '<div data-testid="tg-filter-reingest-dialog" />',

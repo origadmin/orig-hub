@@ -51,6 +51,32 @@ export function fmtTimecode(sec: number | null): string {
 
 type Seg = { start: string; end: string }
 
+/**
+ * BUG-1202：新增播放区间的落点真源 = **现有区间的尾部之后**，不是补前面的空缺。
+ *
+ * 旧实现取 `gaps[0]`（最靠前的跳过段）来补，于是「新增区间」被插到时间轴前部 ——
+ * 用户截图里已有区间在中后段，新增却跑到最左，顺序与「追加」语义相反。
+ *
+ * 规则（用户 2026-11-28 拍板）：
+ * - 零段 ⇒ 一段「整集全播」（空 start/end，保持既有默认态）；
+ * - 有段 ⇒ 新段起点 = 所有段按**时间**排序后的最大 end（`end` 空则取片尾 D）；
+ *   终点留空（= 片尾），由用户再拖手柄调整。
+ * 与数组顺序无关：段可能被用户拖乱序，取 max 而非最后一项。
+ */
+export function nextAppendSegment(
+  segments: readonly Seg[],
+  endOf: (g: Seg) => number,
+  duration: number | null,
+): Seg {
+  if (!segments.length) return { start: '', end: '' }
+  const lastEnd = segments.reduce((mx, g) => Math.max(mx, endOf(g)), 0)
+  const D = duration && duration > 0 ? duration : null
+  const start = lastEnd > 0 ? lastEnd : (D ?? 0)
+  // 尾部已到片尾 ⇒ 无可追加空间，给空段让用户显式设置（不静默生成 0 宽段）。
+  if (D != null && start >= D) return { start: '', end: '' }
+  return { start: String(Math.round(start)), end: '' }
+}
+
 export function SkipSegmentEditor(props: {
   /** 真源时长（秒）；未知则只保留文本输入 + 读数，不画标尺。 */
   duration: number | null
@@ -82,17 +108,6 @@ export function SkipSegmentEditor(props: {
     .map((g) => ({ start: secOf(g.start) ?? 0, end: endOf(g) }))
     .filter((p) => p.end > p.start)
     .sort((a, b) => a.start - b.start)
-  /** 未标记 = 播放时跳过的段落（暗红），只用于呈现，不落库。 */
-  const gaps: { start: number; end: number }[] = (() => {
-    const out: { start: number; end: number }[] = []
-    let cursor = 0
-    for (const p of plays) {
-      if (p.start > cursor) out.push({ start: cursor, end: p.start })
-      cursor = Math.max(cursor, p.end)
-    }
-    if (D && cursor < D) out.push({ start: cursor, end: D })
-    return out
-  })()
 
   const secFromClientX = (clientX: number): number => {
     const el = trackRef.current
@@ -117,22 +132,8 @@ export function SkipSegmentEditor(props: {
   }
 
   const add = () => {
-    // 零行 = 整集不播。新增的第一段取「整集全播」—— 这是正确默认态（全选 = 全部播放）。
-    if (!segments.length) {
-      onChange([{ start: '', end: '' }])
-      onTouch()
-      return
-    }
-    // 已有区间时优先补**第一个空缺**（「这段也要播」是新增的主诉），没有空缺则追加一段。
-    const g = gaps[0]
-    if (g) {
-      onChange([
-        ...segments,
-        { start: String(g.start), end: D != null && g.end >= D ? '' : String(g.end) },
-      ])
-    } else {
-      onChange([...segments, { start: '', end: '' }])
-    }
+    // BUG-1202：新增一律追加到现有区间尾部，不补前面的空缺（gaps[0]）。
+    onChange([...segments, nextAppendSegment(segments, endOf, D)])
     onTouch()
   }
 

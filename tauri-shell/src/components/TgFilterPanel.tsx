@@ -266,11 +266,29 @@ export function planReingestLandingFromChoice(
       : mode === 'fromStart' || mode === 'byTitle' ? 1
         : ''
   const fallback = planReingestLanding(videos.length, targetEpisodeCount, season, startInput)
-  const allRows = videos.length > 0 && videos.every((v) => rows.has(v.messageId))
+  /*
+   * BUG-1164：落位**逐行**采用已解析的集号，只对没解析出的行兜底。
+   * 旧实现 `allRows` 是全有或全无 —— 一批 21 条里只要 1 条标题解析不出集号
+   * （「有五个姐姐的我2」「第三集」「我8」这类纯后缀/中文数字），整批的用户
+   * 选择就被丢弃，fallback 成「从 1 递推」，于是 20 条不同集全撞进 S1E1，
+   * 形成大量无字节错误挂链。真库证据：11-20/11-21 两批批量重归正是此形态。
+   *
+   * 合法同集多源（BUG-702）不受影响：那要求用户/解析明确给出同一集号；
+   * 这里只保证「已给出的绝不丢」，未给出的仍按本轮 numbering 递推。
+   */
+  const resolved = videos.map((v) => rows.get(v.messageId) ?? null)
+  const anyRows = resolved.some((n) => n !== null)
+  const missing = resolved.filter((n) => n === null).length
+  // 兜底序列按原编号模式生成，长度只覆盖缺行；起点不因缺行位置而漂移。
+  const fill = missing > 0
+    ? planReingestLanding(missing, targetEpisodeCount, season, startInput).episodes
+    : []
+  let fi = 0
+  const episodes = resolved.map((n) => n ?? fill[fi++])
   return {
     season,
-    episodes: allRows ? videos.map((v) => rows.get(v.messageId)!) : fallback.episodes,
-    source: allRows ? 'landingRows' : fallback.mode === 'explicit' ? 'numbering' : 'append',
+    episodes,
+    source: anyRows ? 'landingRows' : fallback.mode === 'explicit' ? 'numbering' : 'append',
   }
 }
 
