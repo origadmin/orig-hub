@@ -21,7 +21,6 @@ import {
   mediaListParams,
   CONTENT_TYPES,
   contentTypeLabelKey,
-  WATERMARK_VERDICTS,
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_DIRTY,
   watermarkVerdictLabelKey,
@@ -1799,7 +1798,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     /*
      * BUG-1085：文件域的行集真源是 `/api/files`（受管成品），但水印判定挂在
      * `media_item`。按**路径**把两处事实对齐：没登记过的成品文件保持未标（0），
-     * 不编造「优质」；筛选用同一份映射，不让筛选结果与行徽标各说各话。
+     * 不编造「优质」。文件域只显示徽标读数，筛选入口只在媒体库网格视图。
      *
      * BUG-1160 归仓后 `filePath` 已经变成 `.blobs/<hash>`，但 `ref` 仍是登记的
      * 原始成品路径 ⇒ 只认 filePath 会让文件域整页失明（真机实测：筛出 0 行）。
@@ -1822,7 +1821,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
        * `MediaKind` 无关。`fileCat === null` = 父行「全部文件」。
        */
       .filter((f) => fileCat === null || f.kind === FILE_CAT_KIND[fileCat])
-      .filter((f) => watermarkVerdict === '' || verdictOf(f.path) === watermarkVerdict)
       .map((f): MediaItem & {
         fileFact: FileFact
         kindLabel: string
@@ -1862,7 +1860,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       default:
         return facts.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
     }
-  }, [fileDomain, fileCat, items, downloadFiles, search, sort, activeTagId, watermarkVerdict])
+  }, [fileDomain, fileCat, items, downloadFiles, search, sort, activeTagId])
 
   /**
    * BUG-1085：批量标注写的是真正的 `media_item.id`，不是文件域行那个路径派生的负 id。
@@ -2128,27 +2126,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       {/* `relative` 是动作条（BUG-214）的定位锚：动作条 `absolute bottom-4` 相对**内容区**
           （不是视口），故不会被 .fixed 的祖先 transform/backdrop 影响定位。 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {view === 'items' && tab === 'all' && fileDomain ? (
-          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle/60 px-3 py-2">
-            {/* BUG-1085：文件域真实落地视图是 Explorer 列表（tab 恒为 all），
-                旧工具条条件 tab!=='all' 在这里永不成立。判定筛选单独挂本域工具条，
-                行集由 catAllRows 按路径对齐 media_item 三态，不让筛选成为空壳。 */}
-            <NativeSelect
-              testId="media-watermark-verdict-select"
-              triggerClassName="h-7 text-[11px]"
-              value={String(watermarkVerdict)}
-              onChange={(v) => setWatermarkVerdict(v === '' ? '' : (Number(v) as WatermarkVerdict))}
-              ariaLabel={t('media.watermark.filterLabel')}
-              options={[
-                { value: '', label: t('media.watermark.all') },
-                ...WATERMARK_VERDICTS.map((v) => ({
-                  value: String(v),
-                  label: t(watermarkVerdictLabelKey(v)),
-                })),
-              ]}
-            />
-          </header>
-        ) : null}
+        {/* ★ 2026-11-27 用户裁定：水印判定属于**媒体库详情 · 来源**的功能，
+            文件管理工具条不再挂载该筛选（此前 BUG-1085 文件域落地时补的控件已撤回）。
+            文件域行徽标仍是读数，不是入口；筛选只在媒体库网格分类视图提供。 */}
         {/*
           BUG-463：详情态工具条整行只有一个「← 返回」，与上下文栏面包屑重复且白占 ≈44px；
           返回已并入 SeriesDetail 左栏动作行（`series-back` testid 随迁，行为不变）。
@@ -2191,22 +2171,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               })),
             ]}
           />
-          {/* BUG-1085：水印判定筛选 —— 「仅原厂=优质」与「第三方脏水印」一眼可分。
-              与内容类型同一 NativeSelect 形态；服务端过滤，与 total 同源。 */}
-          <NativeSelect
-            testId="media-watermark-verdict-select"
-            triggerClassName="h-7 text-[11px]"
-            value={String(watermarkVerdict)}
-            onChange={(v) => setWatermarkVerdict(v === '' ? '' : (Number(v) as WatermarkVerdict))}
-            ariaLabel={t('media.watermark.filterLabel')}
-            options={[
-              { value: '', label: t('media.watermark.all') },
-              ...WATERMARK_VERDICTS.map((v) => ({
-                value: String(v),
-                label: t(watermarkVerdictLabelKey(v)),
-              })),
-            ]}
-          />
+          {/* ★ 2026-11-27 用户裁定：水印判定归属**媒体库详情 · 来源**，列表工具条
+              不再提供该筛选（文件域与网格分类视图同口径）。写入口只在详情来源行与
+              编辑对话框；列表上的徽标仍是读数。 */}
           {/* BUG-1028：这里的独立「清除筛选」按钮已删除 —— 清除入口是标题栏输入框自己的 X，
               有筛选时它就出现（含「只有标签、没有搜索词」的情形）。同一语义两个入口必漂移。 */}
           {/* BUG-304 / D18：原「只看散片（未归入剧集）」勾选框删除 —— 「未归档」状态本身
