@@ -103,23 +103,27 @@ export function TitleBar({ title }: Props) {
       <span className="truncate text-xs font-medium tracking-wide text-fg-soft">
         {title}
       </span>
-      {/* BUG-1121 / 第6点：置顶钉子常驻标题栏。放在窗口控制区之前，与 PotPlayer 一致。 */}
-      <button
-        type="button"
-        className={`titlebar-btn ${pinned ? 'titlebar-btn-active' : ''}`}
-        title={pinHint ?? (pinned ? t('player.unpin') : t('player.pin'))}
-        aria-label={pinned ? t('player.unpin') : t('player.pin')}
-        aria-pressed={pinned}
-        data-testid="titlebar-pin"
-        data-active={pinned ? '1' : '0'}
-        onClick={handleTogglePin}
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <line x1="12" y1="17" x2="12" y2="22" />
-          <path d="M5 17h14l-1.5-2.5V7l1-3H5.5l1 3v7.5L5 17z" />
-        </svg>
-      </button>
       <div className="ml-auto flex h-full">
+        {/*
+         * BUG-1203 / 用户拍板选项①：置顶钉子移入**窗口控制组**，在最左（PotPlayer 式），
+         * 不再与标题同组。旧实现把 46×40 的按钮紧挨标题，整块 accent 激活底色压住
+         * `Orig Hub` 标题；移入右侧控制组后与最小化/最大化/关闭同一视觉行，互不遮挡。
+         */}
+        <button
+          type="button"
+          className={`titlebar-btn ${pinned ? 'titlebar-btn-active' : ''}`}
+          title={pinHint ?? (pinned ? t('player.unpin') : t('player.pin'))}
+          aria-label={pinned ? t('player.unpin') : t('player.pin')}
+          aria-pressed={pinned}
+          data-testid="titlebar-pin"
+          data-active={pinned ? '1' : '0'}
+          onClick={handleTogglePin}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="12" y1="17" x2="12" y2="22" />
+            <path d="M5 17h14l-1.5-2.5V7l1-3H5.5l1 3v7.5L5 17z" />
+          </svg>
+        </button>
         <button className="titlebar-btn" title={t('ui.titleBar.minimize')} onClick={handleMinimize}>
           <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor">
             <rect x="0" y="5.2" width="12" height="1.6" rx="0.8" />
