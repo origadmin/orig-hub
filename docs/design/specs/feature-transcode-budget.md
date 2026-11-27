@@ -66,6 +66,7 @@ ref: docs/design/decisions/module-restructure-2026-10-13/07-playback-performance
 | OHC 打包切片 | `och.rs::run_ffmpeg :270` | **无** | ❌ 下一批 |
 
 - **环境变量覆盖**（保留，供调回）：`ORIG_TG_TRANSCODE_CONCURRENCY`、`ORIG_TG_LIVE_CONCURRENCY`。
+- **2026-11-27 需求登记（未实现）**：显式「一键生成雪碧图 / 视频抽帧浏览图」若落地，仍必须走 `ensure_sprite_manifest()` 同一 spawn 落点与 `transcode_slots()` 闸门，不得新增第二套 ffmpeg 拼图；触发时机必须在播放会话之外（BUG-1044 A 播放期零 ffmpeg）。判据见 `feature-playback.md §6.4`。
 - **单路线程预算**不变：`transcode_threads_per_job()` 仍夹在 `2..=6`（BUG-853）。
 - **前台不排队契约**不变：`FRONT_SLOT_BUDGET = 800ms`（`:7105`），超时降级 live-only（BUG-851）。
 
