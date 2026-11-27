@@ -905,6 +905,46 @@ export function mediaItemSpriteUrl(id: number): string {
 }
 
 /**
+ * 雪碧图图片本体（BUG-1201）：清单已生成时可直接浏览，不必再走一次 `/sprite`。
+ * 未生成时服务端 404，调用方须显示「图未落盘」，不得伪装成状态成功。
+ */
+export function mediaItemSpriteJpgUrl(id: number): string {
+  return `${mediaBase()}/api/media/items/${id}/sprite.jpg`
+}
+
+/** 单条生成结论 —— 与后端 `SpriteGenerateResult` 逐字对应，不做前端重写。 */
+export type SpriteGenerateStatus =
+  | 'ready'
+  | 'not_applicable'
+  | 'not_found'
+  | 'disabled'
+  | 'no_ffmpeg'
+  | 'throttled'
+  | 'exhausted'
+  | 'failed'
+
+export interface SpriteGenerateResult {
+  item_id: number
+  status: SpriteGenerateStatus
+  reason: string | null
+}
+
+/**
+ * BUG-1201：显式批量生成浏览图（媒体库详情入口）。
+ *
+ * 服务端逐条串行调用 `ensure_sprite_manifest()`，单条失败随 `results` 返回，
+ * 不折叠成整体失败；同内容键已有产物时只读缓存、不重复 spawn ffmpeg。
+ */
+export async function generateSprites(
+  itemIds: number[],
+): Promise<{ results: SpriteGenerateResult[] }> {
+  return request<{ results: SpriteGenerateResult[] }>('/api/media/items/sprite/generate', {
+    method: 'POST',
+    body: JSON.stringify({ item_ids: itemIds }),
+  })
+}
+
+/**
  * ★ 2026-11-10 已下线（BUG-866 第二轮 A 案：直投是默认，ffmpeg 是兜底）。
  *
  * 这里原有 `bakeMediaItem`（`GET /stream?bake=1`）与 `declarePlaybackWindow`

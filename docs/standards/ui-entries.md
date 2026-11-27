@@ -144,6 +144,22 @@
 | `series-cover-option-pending` | 缩略图未就绪的占位 | 弹窗 · 候选格 | 未就绪的格子**不可点**（`data-ready=0`）；「黑框但可点」即 FAIL（C5，BUG-709 原始形态） |
 | `series-cover-loading` | 候选池加载中（文字） | 弹窗 | 只陈述状态；不得用空态冒充「没有图」 |
 | `series-cover-pick-more` | 候选滚动加载状态条 | 弹窗 · 网格底 | BUG-1059：`data-has-more=1` 时提示滚动加载，`0` 时「已全部加载」；首屏只渲染一批，不得一次性挂载全部候选（图片请求洪峰） |
+| `series-preview-frames` | 详情级「生成浏览图」入口 | 媒体库详情 · `series-actions` | BUG-1201：只在本剧有视频集时渲染；非播放会话动作，点开生成面板而非直接起 ffmpeg |
+| `series-cover-generate` | 换图器内「生成本集浏览图」 | 换图弹窗 · 层选择下方 | BUG-1201：只对有本体的视频集渲染；生成成功后候选帧重挂载，不得关弹窗才能用 |
+| `preview-frames-dialog` | 生成 / 浏览面板 | 弹窗 · 主区 | BUG-1201：`DialogShell` 承载，点框外不关（BUG-560）；播放会话中不得渲染 |
+| `preview-frames-dialog-close` | 面板关闭（✕） | 弹窗 · 标题行 | BUG-1201：只关面板，不取消已提交的服务端批量请求 |
+| `preview-frames-hint` | 生成规则说明（非入口） | 弹窗 · 顶部 | BUG-1201：如实说明「已生成只读缓存、不重复起 ffmpeg」 |
+| `preview-frames-generate` | 生成全部视频集 | 弹窗 · 主按钮 | BUG-1201：一次 POST，后端串行逐条调 `ensure_sprite_manifest()`；在途禁用 |
+| `preview-frames-retry` | 重试失败项 | 弹窗 · 次按钮 | BUG-1201：只在有 `failed`/`throttled`/`exhausted` 项时出现；`disabled`/`no_ffmpeg` 不提供重试 |
+| `preview-frames-progress` | 已处理 / 总数 | 弹窗 · 状态读数 | BUG-1201：`data-done` / `data-total` 来自批量响应，不由前端推算成功数 |
+| `preview-frames-open-picker` | 从生成面板去换图 | 弹窗 · 次按钮 | BUG-1201：无就绪项时禁用；只切面板、不写库 |
+| `preview-frames-close` | 关闭面板（显式文字按钮） | 弹窗 · 次按钮 | BUG-1201：与 ✕ / Esc 三条关闭路径并存；生成在途禁用 |
+| `preview-frames-empty` | 没有可生成视频时的空态 | 弹窗 · 主区 | BUG-1201：只在视频集数为 0 时出现，不得用空态冒充生成失败 |
+| `preview-frames-row` | 单集生成结果行 | 弹窗 · 结果行 | BUG-1201：`data-status` 是英文枚举（`ready`/`failed`/…），`pending` 为请求在途 |
+| `preview-frames-jpg` | 真实雪碧图帧格（可点放大） | 弹窗 · 结果行 | BUG-1201：仅 `status=ready` 渲染；点击进统一灯箱看整张网格图 |
+| `preview-frames-no-image` | 清单在但 jpg 未落盘 | 弹窗 · 结果行 | BUG-1201：与 `status=ready` 并存，如实暴露坏产物，不伪装成生成失败 |
+| `preview-frames-status` | 单集生成结论（文案） | 弹窗 · 结果行 | BUG-1201：文案键只由 `PREVIEW_STATUS_KEYS` 一处映射 |
+| `preview-frames-reason` | 失败 / 退避原因原文 | 弹窗 · 结果行 | BUG-1201：直出服务端 reason，为空不渲染空壳，不折叠成「生成失败」 |
 | `episode-image-picker-grid` | 挂图选择器的图片网格（滚动容器） | 挂图选择弹窗 · 主区 | BUG-1060：`data-visible`/`data-total` 暴露分批进度；首屏一批、滚到底追加，不得一次挂载 200 个 `<img src=/raw>` |
 | `episode-image-picker-more` | 挂图网格滚动加载状态条 | 挂图选择弹窗 · 网格底 | BUG-1060：`data-has-more` 随分批耗尽归 0 |
 | `series-cover-empty` | 某一层没有可用图片 | 弹窗 | 只在加载完成后出现，与 `series-cover-loading` 互斥 |

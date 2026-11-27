@@ -34,6 +34,8 @@ import type {
 } from 'react'
 import type {
   CoverPickCandidate,
+  SpriteGenerateResult,
+  SpriteGenerateStatus,
   MediaEpisode,
   MediaItem,
   MediaSeriesDetail,
@@ -45,6 +47,8 @@ import type {
 import {
   backfillContentHashes,
   contentTypeLabelKey,
+  generateSprites,
+  mediaItemSpriteJpgUrl,
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_DIRTY,
   WATERMARK_VERDICT_UNKNOWN,
@@ -101,6 +105,22 @@ const SRC_TID = {
   viewTg: 'episode-source-view-tg',
 } as const
 const altSourceTestId = (base: string): string => `${base}${SOURCE_TESTID_SUFFIX_ALT}`
+
+/**
+ * BUG-1201：单条生成状态 → 文案键。**只在这里映射一次**，面板与换图入口共用；
+ * `pending` 是前端本地态（请求在途，后端不返回），其余与服务端枚举逐字对应。
+ */
+const PREVIEW_STATUS_KEYS: Record<SpriteGenerateStatus | 'pending', string> = {
+  ready: 'media.previewFrames.ready',
+  not_applicable: 'media.previewFrames.notApplicable',
+  not_found: 'media.previewFrames.notFound',
+  disabled: 'media.previewFrames.disabled',
+  no_ffmpeg: 'media.previewFrames.noFfmpeg',
+  throttled: 'media.previewFrames.throttled',
+  exhausted: 'media.previewFrames.exhausted',
+  failed: 'media.previewFrames.failed',
+  pending: 'media.previewFrames.generating',
+}
 
 /**
  * BUG-1085：来源行的「一眼见真」徽标。未标（0/undefined）不渲染 ——
@@ -2102,6 +2122,72 @@ export function SeriesDetail(props: {
     setCoverPickOpen(true)
   }
 
+  /* ─── BUG-1201：显式「生成浏览图」────────────────────────────────────────────
+   * 用户裁定功能落在媒体库详情，动作是从视频生成全部雪碧图 / 抽帧浏览图，
+   * 并与换图器候选打通。生成真源只有服务端 `ensure_sprite_manifest()`，
+   * 这里只提交 item id、展示逐条结论，不自带第二套 ffmpeg 逻辑。 */
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const [previewResults, setPreviewResults] = useState<Record<number, SpriteGenerateResult>>({})
+  const [previewBrokenImages, setPreviewBrokenImages] = useState<Record<number, boolean>>({})
+  /** 生成成功后强制 SpriteThumb 重挂载取新帧；不改其 effect 依赖（BUG-1057 判据）。 */
+  const [previewNonce, setPreviewNonce] = useState(0)
+
+  /** 本剧可生成视频集：按 itemId 去重，保留剧集顺序 */
+  const previewVideos = useMemo(() => {
+    const seen = new Set<number>()
+    return detail.episodes.filter((ep) => {
+      if (ep.kind !== 'video' || !(ep.itemId > 0) || seen.has(ep.itemId)) return false
+      seen.add(ep.itemId)
+      return true
+    })
+  }, [detail.episodes])
+
+  const runSpriteGenerate = useCallback(
+    (ids: number[]) => {
+      if (previewBusy || ids.length === 0) return
+      setPreviewBusy(true)
+      void generateSprites(ids)
+        .then((r) => {
+          setPreviewResults((prev) => {
+            const next = { ...prev }
+            for (const row of r.results) next[row.item_id] = row
+            return next
+          })
+          setPreviewBrokenImages({})
+          setPreviewNonce((n) => n + 1)
+        })
+        .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+        .finally(() => setPreviewBusy(false))
+    },
+    [previewBusy, onError],
+  )
+
+  const previewReadyItems = previewVideos.filter(
+    (ep) => previewResults[ep.itemId]?.status === 'ready',
+  )
+  const previewDoneCount = previewVideos.filter((ep) => previewResults[ep.itemId] != null).length
+  const previewFailedIds = previewVideos
+    .filter((ep) => {
+      const s = previewResults[ep.itemId]?.status
+      return s === 'failed' || s === 'throttled' || s === 'exhausted'
+    })
+    .map((ep) => ep.itemId)
+
+  const openPreviewLightbox = (index: number) => {
+    if (index < 0) return
+    setLightbox({
+      items: previewReadyItems.map((ep) => ({
+        src: mediaItemSpriteJpgUrl(ep.itemId),
+        alt: t('media.series.episodeIndex', { n: ep.episodeNo }),
+        itemId: ep.itemId,
+      })),
+      index,
+      isPhotoOnly: true,
+      episodeId: null,
+    })
+  }
+
   /**
    * 「其他图片」层的候选（BUG-730 元数据来源 + BUG-1059 分批渲染）。
    * 走服务端 `cover-candidates`，不用 `listMediaItems`（后者给不出归属、也过滤不掉无字节项）。
@@ -2187,7 +2273,13 @@ export function SeriesDetail(props: {
             data-ready={ready ? '1' : '0'}
           >
             {isVideo ? (
-              <SpriteThumb itemId={c.itemId} onReady={onFrameReady} onFail={onFrameFail} />
+              // BUG-1201：显式生成完成后靠 key 重挂载取新帧；effect 依赖仍只有 itemId（BUG-1057）。
+              <SpriteThumb
+                key={`${c.itemId}-${previewNonce}`}
+                itemId={c.itemId}
+                onReady={onFrameReady}
+                onFail={onFrameFail}
+              />
             ) : (
               <span className="relative flex h-16 w-full items-center justify-center bg-surface-2">
                 <img
@@ -2634,6 +2726,26 @@ export function SeriesDetail(props: {
             className="flex min-w-0 flex-wrap items-center gap-1"
             data-testid="series-actions"
           >
+            {/* BUG-1201：详情级「生成浏览图」—— 从本剧视频显式抽帧，生成后换图器可直接选用。
+                位置在「整理」之前，属于「内容准备」组；无视频集时不渲染死按钮。 */}
+            {previewVideos.length > 0 ? (
+              <Button
+                variant={TONE_VARIANT.subtle}
+                size="xs"
+                className="h-7 shrink-0 px-2"
+                onClick={() => {
+                  setPreviewResults({})
+                  setPreviewBrokenImages({})
+                  setPreviewOpen(true)
+                }}
+                title={t('media.previewFrames.openHint')}
+                aria-label={t('media.previewFrames.open')}
+                data-testid="series-preview-frames"
+              >
+                <ImageIcon className="h-4 w-4" />
+                {t('media.previewFrames.open')}
+              </Button>
+            ) : null}
             {/* BUG-704：整理 —— 归并错编的集 + 统一集标题（预览后才应用）。
                 放在合并/拆分之后、编辑之前：它属于「结构调整」组。 */}
             <Button
@@ -5158,6 +5270,24 @@ export function SeriesDetail(props: {
               ))}
             </div>
 
+            {/* BUG-1201：换图器内单集入口 —— 换图加载卡死时用户不必关掉弹窗再去详情找入口。
+                只对有本体的视频集渲染；生成成功后靠 previewNonce 让该集的 SpriteThumb 重挂载。 */}
+            {pickLayer === 'series' && pickEp?.kind === 'video' && pickEp.itemId > 0 ? (
+              <Button
+                variant={TONE_VARIANT.subtle}
+                size="xs"
+                className="mb-2 h-7 shrink-0 px-2"
+                disabled={previewBusy}
+                onClick={() => runSpriteGenerate([pickEp.itemId])}
+                title={t('media.previewFrames.openHint')}
+                aria-label={t('media.previewFrames.generateOne')}
+                data-testid="series-cover-generate"
+              >
+                <Wand2 className="h-4 w-4" />
+                {previewBusy ? t('media.previewFrames.generating') : t('media.previewFrames.generateOne')}
+              </Button>
+            ) : null}
+
             {/* BUG-959（用户 2026-11-13 裁定）：系列级过滤输入**必须使用统一模板**，
                 此前是裸 `<input type="text">` —— 与统一 Input/ClearableInput 铁律冲突。
                 改用 `ClearableInput`（清除按钮样式锁死在模板内）；`value` 由 `imageSeriesFilter`
@@ -5238,6 +5368,151 @@ export function SeriesDetail(props: {
             )}
 
         </ImagePickerDialogShell>
+      ) : null}
+
+      {/* BUG-1201：显式生成 / 浏览面板。非播放会话；DialogShell 点框外不关（BUG-560）。 */}
+      {previewOpen ? (
+        <DialogShell
+          title={t('media.previewFrames.title')}
+          onClose={() => { if (!previewBusy) setPreviewOpen(false) }}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          shellClassName="w-full max-w-2xl"
+          closeTestId="preview-frames-dialog-close"
+        >
+          <div
+            className="w-full max-h-[80vh] overflow-hidden rounded-lg border border-border bg-surface p-4"
+            data-testid="preview-frames-dialog"
+          >
+            <p className="mb-3 text-[12px] text-fg-mid" data-testid="preview-frames-hint">
+              {t('media.previewFrames.hint')}
+            </p>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Button
+                variant={TONE_VARIANT.primary}
+                size="sm"
+                disabled={previewBusy || previewVideos.length === 0}
+                onClick={() => runSpriteGenerate(previewVideos.map((ep) => ep.itemId))}
+                data-testid="preview-frames-generate"
+              >
+                {previewBusy
+                  ? t('media.previewFrames.generating')
+                  : t('media.previewFrames.generateAll', { n: previewVideos.length })}
+              </Button>
+              {previewFailedIds.length > 0 ? (
+                <Button
+                  variant={TONE_VARIANT.secondary}
+                  size="sm"
+                  disabled={previewBusy}
+                  onClick={() => runSpriteGenerate(previewFailedIds)}
+                  data-testid="preview-frames-retry"
+                >
+                  {t('media.previewFrames.retryFailed')}
+                </Button>
+              ) : null}
+              <span
+                className="text-[11px] text-muted"
+                data-testid="preview-frames-progress"
+                data-done={previewDoneCount}
+                data-total={previewVideos.length}
+              >
+                {t('media.previewFrames.progress', {
+                  done: previewDoneCount,
+                  total: previewVideos.length,
+                })}
+              </span>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                disabled={previewBusy || previewReadyItems.length === 0}
+                onClick={() => {
+                  setPreviewOpen(false)
+                  openPicker('cover', previewReadyItems[0]?.id ?? cur?.id)
+                }}
+                data-testid="preview-frames-open-picker"
+              >
+                {t('media.previewFrames.openPicker')}
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                disabled={previewBusy}
+                onClick={() => setPreviewOpen(false)}
+                data-testid="preview-frames-close"
+              >
+                {t('media.previewFrames.close')}
+              </Button>
+            </div>
+            {previewVideos.length === 0 ? (
+              <p className="py-6 text-center text-[12px] text-muted" data-testid="preview-frames-empty">
+                {t('media.previewFrames.empty')}
+              </p>
+            ) : (
+              <div className="max-h-[52vh] overflow-y-auto rounded border border-border-subtle">
+                {previewVideos.map((ep) => {
+                  const result = previewResults[ep.itemId]
+                  const status = result?.status ?? 'pending'
+                  const readyIndex = previewReadyItems.findIndex((e) => e.itemId === ep.itemId)
+                  return (
+                    <div
+                      key={ep.id}
+                      className="flex items-center gap-3 border-b border-border-subtle/40 px-2 py-2 last:border-b-0"
+                      data-testid="preview-frames-row"
+                      data-item-id={ep.itemId}
+                      data-status={status}
+                    >
+                      <span className="w-20 shrink-0 text-[12px] text-fg-mid">
+                        {t('media.series.episodeIndex', { n: ep.episodeNo })}
+                      </span>
+                      {status === 'ready' ? (
+                        <button
+                          type="button"
+                          onClick={() => openPreviewLightbox(readyIndex)}
+                          className="shrink-0 rounded border border-border-subtle p-0.5 transition-colors hover:border-accent/60"
+                          data-testid="preview-frames-jpg"
+                          aria-label={t('media.series.episodeIndex', { n: ep.episodeNo })}
+                        >
+                          <img
+                            src={mediaItemSpriteJpgUrl(ep.itemId)}
+                            alt=""
+                            className="h-10 w-auto max-w-[160px] object-contain"
+                            onError={() =>
+                              setPreviewBrokenImages((s) => ({ ...s, [ep.itemId]: true }))
+                            }
+                            onLoad={() =>
+                              setPreviewBrokenImages((s) => {
+                                if (!s[ep.itemId]) return s
+                                const next = { ...s }
+                                delete next[ep.itemId]
+                                return next
+                              })
+                            }
+                          />
+                        </button>
+                      ) : null}
+                      {status === 'ready' && previewBrokenImages[ep.itemId] ? (
+                        <span className="text-[11px] text-destructive" data-testid="preview-frames-no-image">
+                          {t('media.previewFrames.noImage')}
+                        </span>
+                      ) : null}
+                      <span className="shrink-0 text-[11px] text-muted" data-testid="preview-frames-status">
+                        {t(PREVIEW_STATUS_KEYS[status])}
+                      </span>
+                      {result?.reason ? (
+                        <span
+                          className="min-w-0 flex-1 truncate text-[11px] text-muted"
+                          title={result.reason}
+                          data-testid="preview-frames-reason"
+                        >
+                          {result.reason}
+                        </span>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </DialogShell>
       ) : null}
 
       {sourcePick ? (

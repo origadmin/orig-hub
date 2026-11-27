@@ -315,6 +315,21 @@
 | 媒体库 | `player-timeline-mark` | components/media/VideoPlayer.tsx:1186 | 待验 |  |
 | 媒体库 | `series-actions` | components/media/SeriesDetail.tsx:2507 | 待验 |  |
 | 媒体库 | `series-actions-row` | components/media/SeriesDetail.tsx:2502 | 待验 |  |
+| 媒体库 | `series-preview-frames` | components/media/SeriesDetail.tsx:2743 | 待验 | BUG-1201 详情级生成浏览图入口 |
+| 媒体库 | `series-cover-generate` | components/media/SeriesDetail.tsx:5284 | 待验 | BUG-1201 换图器内单集生成入口 |
+| 媒体库 | `preview-frames-dialog` | components/media/SeriesDetail.tsx:5384 | 待验 | BUG-1201 生成 / 浏览面板 |
+| 媒体库 | `preview-frames-hint` | components/media/SeriesDetail.tsx:5386 | 待验 | BUG-1201 生成规则说明 |
+| 媒体库 | `preview-frames-generate` | components/media/SeriesDetail.tsx:5395 | 待验 | BUG-1201 生成全部 |
+| 媒体库 | `preview-frames-retry` | components/media/SeriesDetail.tsx:5407 | 待验 | BUG-1201 重试失败项 |
+| 媒体库 | `preview-frames-progress` | components/media/SeriesDetail.tsx:5414 | 待验 | BUG-1201 进度读数 |
+| 媒体库 | `preview-frames-open-picker` | components/media/SeriesDetail.tsx:5431 | 待验 | BUG-1201 去换图 |
+| 媒体库 | `preview-frames-close` | components/media/SeriesDetail.tsx:5440 | 待验 | BUG-1201 关闭面板 |
+| 媒体库 | `preview-frames-empty` | components/media/SeriesDetail.tsx:5446 | 待验 | BUG-1201 无可生成视频空态 |
+| 媒体库 | `preview-frames-row` | components/media/SeriesDetail.tsx:5459 | 待验 | BUG-1201 单集结果行 |
+| 媒体库 | `preview-frames-jpg` | components/media/SeriesDetail.tsx:5471 | 待验 | BUG-1201 帧格放大入口 |
+| 媒体库 | `preview-frames-no-image` | components/media/SeriesDetail.tsx:5493 | 待验 | BUG-1201 图未落盘提示 |
+| 媒体库 | `preview-frames-status` | components/media/SeriesDetail.tsx:5497 | 待验 | BUG-1201 状态文案 |
+| 媒体库 | `preview-frames-reason` | components/media/SeriesDetail.tsx:5504 | 待验 | BUG-1201 原因原文 |
 | 媒体库 | `series-bulk-export` | components/MediaLibraryPanel.tsx:2496 | 待验 |  |
 | 媒体库 | `series-bulk-remove` | components/MediaLibraryPanel.tsx:2509 | 待验 |  |
 | 媒体库 | `series-bulk-tag` | components/MediaLibraryPanel.tsx:2487 | 待验 |  |

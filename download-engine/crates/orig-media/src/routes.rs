@@ -7346,6 +7346,93 @@ pub async fn media_item_sprite_jpg(
     Ok(res)
 }
 
+// ---- BUG-1201：显式「生成浏览图」批量端点（唯一生成真源仍是 ensure_sprite_manifest） ----
+
+/// 请求体：`item_ids` 去重保序，长度 1..=200。
+#[derive(Debug, serde::Deserialize)]
+pub struct SpriteGenerateRequest {
+    item_ids: Vec<i64>,
+}
+
+/// 单条结果。`status` 的枚举与含义是本模块唯一口径（feature-preview-frames.md §6.1）。
+#[derive(Debug, serde::Serialize)]
+pub struct SpriteGenerateResult {
+    item_id: i64,
+    status: &'static str,
+    reason: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SpriteGenerateResponse {
+    results: Vec<SpriteGenerateResult>,
+}
+
+/// 批量互斥：两次点击不重复跑同一批；同键并发仍由 `SPRITE_LOCKS` 单飞兜底。
+static SPRITE_BATCH_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// 请求 id 去重保序（纯函数，便于单测钉住「同键不重复生成」）。
+fn dedup_sprite_ids(ids: Vec<i64>) -> Vec<i64> {
+    let mut seen = std::collections::HashSet::new();
+    ids.into_iter().filter(|id| seen.insert(*id)).collect()
+}
+
+/// 把生成错误分成可行动的状态，并保留原文（不折叠成「生成失败」）。
+fn classify_sprite_error(err: &str) -> (&'static str, String) {
+    let lower = err.to_ascii_lowercase();
+    let status = if lower.contains("exhausted after") {
+        "exhausted"
+    } else if lower.contains("throttled until") {
+        "throttled"
+    } else if lower.contains("ffmpeg disabled") {
+        "disabled"
+    } else if lower.contains("ffmpeg not available") {
+        "no_ffmpeg"
+    } else if lower.contains("media item not found") {
+        "not_found"
+    } else {
+        "failed"
+    };
+    (status, err.to_string())
+}
+
+/// POST /api/media/items/sprite/generate —— 用户在媒体库详情显式触发生成。
+///
+/// 逐条串行调用 `ensure_sprite_manifest()`：不新增第二套 ffmpeg 拼图，仍过
+/// `transcode_slots()` 闸门（BUG-780 / BUG-997），播放会话外才调用（BUG-1044 A）。
+/// 单条失败不影响整批，原因原文随结果返回。
+pub async fn generate_sprite_batch(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<SpriteGenerateRequest>,
+) -> Result<Json<SpriteGenerateResponse>, ApiError> {
+    if req.item_ids.is_empty() || req.item_ids.len() > 200 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "item_ids must contain 1..=200 ids",
+        ));
+    }
+    let ids = dedup_sprite_ids(req.item_ids);
+
+    let _batch_guard = SPRITE_BATCH_LOCK.lock().await;
+    let mut results = Vec::with_capacity(ids.len());
+    for id in ids {
+        let (status, reason) = match ensure_sprite_manifest(&st, id).await {
+            Ok(Some(_)) => ("ready", None),
+            Ok(None) => ("not_applicable", None),
+            Err(e) => {
+                let (s, r) = classify_sprite_error(&e);
+                (s, Some(r))
+            }
+        };
+        results.push(SpriteGenerateResult {
+            item_id: id,
+            status,
+            reason,
+        });
+    }
+    Ok(Json(SpriteGenerateResponse { results }))
+}
+
 /// GET /api/media/items/:id/thumb?w=320 —— 网格/封面用的**真缩略图**。
 ///
 /// 为什么必须有这个端点：媒体库照片网格此前直接拿 `/raw`（**原图**，MB 级）当缩略图。
@@ -14230,6 +14317,35 @@ mod tests {
     /// 10s/20s（宽松），且它会持锁约 10s，纳入反而把全量测试拖成串行长尾。
     /// 锁只作用于测试，不触碰任何产品代码。
     static TIMING_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// BUG-1201：批量生成必须保序去重，否则同键会被重复提交（即使服务端单飞，
+    /// 前端也会拿到重复结果行）。
+    #[test]
+    fn sprite_batch_dedups_ids_keeping_order_bug1201() {
+        assert_eq!(
+            super::dedup_sprite_ids(vec![9, 3, 9, 1, 3, 7]),
+            vec![9, 3, 1, 7]
+        );
+        assert!(super::dedup_sprite_ids(vec![]).is_empty());
+    }
+
+    /// BUG-1201：失败分型不能折叠成「生成失败」，原文要原样带回去给用户。
+    #[test]
+    fn sprite_batch_error_types_keep_reason_bug1201() {
+        let cases = [
+            ("sprite generation exhausted after 5 attempts: decode", "exhausted"),
+            ("sprite generation throttled until 1234: decode", "throttled"),
+            ("ffmpeg disabled (Settings -> Plugins -> FFmpeg)", "disabled"),
+            ("ffmpeg not available", "no_ffmpeg"),
+            ("media item not found", "not_found"),
+            ("ffmpeg sprite failed: bad stream", "failed"),
+        ];
+        for (err, want) in cases {
+            let (status, reason) = super::classify_sprite_error(err);
+            assert_eq!(status, want, "classify {err}");
+            assert_eq!(reason, err, "reason must be verbatim");
+        }
+    }
 
     use super::delete_media_item;
     use super::MAX_AUTO_ATTEMPTS;
