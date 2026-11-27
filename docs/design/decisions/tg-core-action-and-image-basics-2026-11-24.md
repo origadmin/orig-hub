@@ -77,6 +77,13 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
   同批复报的「修正归属」按钮随 `TgMetaLine` 的 `flex-wrap` 掉到第二行，已从 meta 行
   移入固定 `tail` 动作簇（`shrink-0`）；meta 行只放事实。两项均需几何判据，不以
   「看起来对了」验收。
+- **2026-11-27 二次复报（M5）**：用户报「卡片展开又是卡片，卡片还嵌套卡片，卡片之间
+  还重叠了，内容分隔不清晰」。真栈量得三层外壳：组行 `rounded-md border bg-surface
+  p-2.5` → 成员容器 `rounded-md border bg-surface/40 p-2` → 成员行又是同一卡片外壳；
+  `rowToMember=0`、成员行间距全 0，边框直接贴边框。裁定：**折叠行是唯一卡片**，
+  展开的详情 / 成员区是同一卡片内部的内容段——唯一模板加 `variant="inline"`
+  （无圆角 / 边框 / 底色），用 `border-t` 分隔线 + `mt-2` 间距分层，成员行之间留
+  2px 间隔。复验：展开区带边框 shell 0、与组行间距 -8px、成员间隔 -2px。
 
 ## 5. 相册展开（10 图）
 
@@ -105,6 +112,7 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
 | --- | --- | --- |
 | 2026-11-24 | 初版裁定：主次重定位、图片基础语义、三大模块边界、服务消息弱化 | 用户原话见 §0；对四澄清问题的回答 |
 | 2026-11-27 | M4 复报落地：入库面成员行终止展开、动作按钮固定行尾；唯一模板增 `expandable` 闸门，门禁 T12 反向变异 | 用户三张截图 + `verify_tg_card_standard.cjs` S10/T12 |
+| 2026-11-27 | M5 复报落地：展开区改 inline 内容段，去掉第二 / 第三层卡片外壳，加分隔线与间距 | 用户「卡片展开又是卡片」+ `verify_bug1148_tg_ui.cjs` L9–L11 几何实测 |
 
 ## 讨论节点台账
 
@@ -114,3 +122,4 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
 | `M2` | 2026-11-24 用户答第 3 问 | 服务消息弱化不隐藏 | 本档 §6；`TgPanel.tsx` feed 弱化渲染 | 「仅弱化不隐藏」 |
 | `M3` | 2026-11-24 用户答第 1/2 问 | 核心动作=入库；三大模块=筛选/收集/频道内容 | 本档 §2/§3；`TgCardSpec.tsx` primaryAction / `TgMediaCard.tsx` | 「核心功能是入库」「筛选/收集/频道内容」「点击还会莫名跳转，显示排版也奇怪，使用起来完全反人类」 |
 | `M4` | 2026-11-27 用户报 TG 两处 UI（3 张截图） | ①「修正归属」按钮固定在行尾，不随 meta 行换行；②展开到成员即止，成员行不得再展开 | 本档 §4 M4；`TgMediaCard.tsx` `expandable` / `TgFilterPanel.tsx` `tail`；`verify_tg_card_standard.cjs` S10/T12、`verify_bug1148_tg_ui.cjs` | 「按钮位置不一致」「展开内容二次展开,违反基础逻辑」 |
+| `M5` | 2026-11-27 用户看完 M4 后复报 | 折叠行是唯一卡片；展开内容不得再画卡片，用分隔线与间距分层 | 本档 §4 M5；`TgMediaCard.tsx` `variant` / `TgFilterPanel.tsx` inline 成员容器；`verify_bug1148_tg_ui.cjs` L9–L11/T4–T5 | 「卡片展开又是卡片,卡片还嵌套卡片. 卡片之间还重叠了,内容分隔不清晰.」 |

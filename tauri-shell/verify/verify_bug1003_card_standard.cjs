@@ -161,25 +161,27 @@ async function main() {
 
   const memberFace = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('[data-testid="tg-filter-member-row"]')]
-    const m = rows.find((r) => r.closest('[class*="rounded-md"]')?.querySelector('[data-testid="tg-thumb"]')) ?? rows[0]
-    const container = m?.closest('[class*="rounded-md"]')
+    const m = rows.find((r) => r.closest('[data-card-shell="row"]')?.querySelector('[data-testid="tg-thumb"]')) ?? rows[0]
+    const container = m?.closest('[data-card-shell="row"]')
     const link = document.querySelector('[data-testid="tg-filter-member-link"]')
     return {
       exists: !!m,
       title: m?.querySelector('p')?.className ?? '',
       thumbSize: container?.querySelector('[data-testid="tg-thumb"]')?.getAttribute('data-thumb-size') ?? '',
       tileThumbs: document.querySelectorAll('[data-thumb-size="tile"]').length,
-      shell: (container?.className ?? '').split(/\s+/)
-        .filter((c) => ['rounded-md', 'border', 'border-border-subtle', 'p-2.5'].includes(c)).sort().join(' '),
+      variant: container?.getAttribute('data-card-variant') ?? '',
+      border: container ? getComputedStyle(container).borderTopWidth : '',
       meta: container?.querySelector('[class*="gap-x-2"]')?.className ?? '',
       linkTag: link?.tagName ?? '',
       linkAction: link?.getAttribute('data-card-action') ?? '',
     }
   })
   const searchMeta = searchFace.meta
-  check('④ 成员行外壳 token 与查询命中行一致',
-    memberFace.shell !== '' && memberFace.shell === searchFace.shell,
-    `member="${memberFace.shell}" search="${searchFace.shell}"`)
+  /* ★ BUG-1148 M5：成员行在展开区内是 inline 预览行，不能再画第二张卡片外壳。
+     标题/meta/缩略图仍与查询命中行逐字一致（下方断言不变）。 */
+  check('④ 成员行是同卡片内 inline 预览行（无第二张卡片）',
+    memberFace.variant === 'inline' && memberFace.border === '0px',
+    `variant=${memberFace.variant} border=${memberFace.border}`)
   check('④ 成员行标题字号/字重与查询命中行逐字一致',
     memberFace.title !== '' && memberFace.title === searchFace.title,
     `member="${memberFace.title}" search="${searchFace.title}"`)

@@ -92,6 +92,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | --- | --- |
 | 点卡片文本 / chevron | 展开 / 收起详情（三面都有，详情结构同模板） |
 | ★ 相册成员行 = 展开终止层（2026-11-27 复报） | 展开到成员即止：成员行传 `expandable={false}`，不渲染 chevron、不再展开 `TgHitDetail`；点缩略图看图，溯源走行尾「在 TG 中查看」 |
+| ★ 展开层级（2026-11-27 M5 复报） | 折叠行是**唯一**卡片外壳；展开的详情 / 成员区 = 同一卡片内部的内容段（`variant="inline"`），不画第二层圆角 / 边框 / 底色，靠 `border-t` 分隔线 + `mt-2` 间距分层；内容结构与动作槽仍与折叠行共用同一模板 |
 | ~~点任意缩略图 → APP 内定位~~（旧，已推翻） | ★ 新：**点缩略图 = 看图** —— photo 走 Lightbox 放大，video 由宿主注入 `onMediaActivate` 进播放器；不再劫持为跳转 |
 | ★ 入库（核心动作，主位） | 折叠行常驻 `primaryAction` 插槽放「缓存入库 / 整组入库」；已入库留状态痕迹，按钮不消失 |
 | ~~卡片内不提供播放~~（旧，已修订） | ★ 新：视频缩略图点击进播放器（`onMediaActivate`），属"看图"语义；入库面（A）仍零播放 |
@@ -109,6 +110,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | `album-cover-count` 数字角标、`albumExpandHint` 通栏底条 | 相册数量只由 `TgAlbumChip` 表达 |
 | `album-grid` 宫格 + `tg-album-tile-*` 方片 + ▶/⬇ 覆盖角标（旧：**可点开的二级宫格**） | ★ 2026-11-24 M1：单层缩略图网格（点图看图）；A 面成员行为终止层 `expandable={false}`，不得再展开详情 |
 | 动作按钮塞进 `TgMetaLine`（长标题时随 `flex-wrap` 掉到第二行） | 动作只走 `primaryAction` / `tail` 固定槽，`shrink-0`，meta 行只放事实 |
+| 成员容器 / 展开详情再画 `rounded-md border bg-surface/… p-2` | 展开区改 inline 内容段（`data-card-variant="inline"` + 上分隔线 + 间距），实测不得有第二层带边框的 `[data-card-shell]` |
 | 折叠行直出 caption 全文 `whitespace-pre-wrap text-[13px] leading-snug` | 全文只在 `TgCardDetail` |
 | `CaptionText` 在气泡内直接渲染纯 `#` 文本 | 标签统一由 `TgTagChips` 产出 |
 | `bubbleMeta()` / 底部 `#消息号 体积` 自定义操作行 | 统一 `TgMetaLine` + 动作区 |

@@ -64,6 +64,14 @@ function scan(filter, media) {
   need('S5', m.includes('expandable = true') && m.includes('{expandable ? ('),
     '唯一模板缺 expandable 闸门（成员行无法通过模板终止展开）')
   need('S6', m.includes('{titleBlock}'), '标题/meta 块未复用同一 JSX（会长出第二套布局）')
+  /* M5：展开内容必须是同一卡片内部的区域，而不是又一张卡片。 */
+  need('S7', m.includes("variant = 'card'") && m.includes("variant = 'inline'") &&
+    m.includes('data-card-variant={variant}'), '唯一模板缺 inline/card 变体（展开仍会画第二张卡片）')
+  need('S8', f.includes('variant="inline"'), '成员行未声明 inline 变体')
+  need('S9', !f.includes('rounded-md border border-border-subtle/60 bg-surface/40 p-2'),
+    '成员容器仍是卡片外壳（卡片套卡片）')
+  need('S10', f.includes('mt-2') && f.includes('border-t border-border-subtle/50'),
+    '展开区与组行之间缺间距 / 分隔线')
   return errs
 }
 
@@ -140,6 +148,17 @@ async function liveChecks() {
     const leaf = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('[data-testid="tg-filter-member-row"]')]
       const shellOf = (r) => r.closest('[data-card-shell="row"]')
+      const shells = rows.map(shellOf)
+      const container = document.querySelector('[data-testid="tg-filter-members"]')
+      const groupRow = container?.closest('[data-testid="tg-filter-group"]')
+        ?.querySelector('[data-card-shell="row"]')
+      const gr = groupRow?.getBoundingClientRect()
+      const cr = container?.getBoundingClientRect()
+      const gaps = shells.slice(0, -1).map((s, i) => {
+        const a = s?.getBoundingClientRect()
+        const b = shells[i + 1]?.getBoundingClientRect()
+        return a && b ? Math.round(a.bottom - b.top) : 0
+      })
       return {
         members: rows.length,
         clickableTitle: rows.filter((r) =>
@@ -149,6 +168,10 @@ async function liveChecks() {
           shellOf(r)?.querySelector('[data-testid="tg-thumb"]')).length,
         openInApp: rows.filter((r) =>
           shellOf(r)?.querySelector('[data-card-action="openInApp"]')).length,
+        nestedCards: container ? [...container.querySelectorAll('[data-card-shell]')]
+          .filter((e) => getComputedStyle(e).borderTopWidth !== '0px').length : -1,
+        gapToCard: gr && cr ? Math.round(gr.bottom - cr.top) : null,
+        memberGaps: gaps,
       }
     })
     record('L4 相册展开出成员行（非恒绿前提）', leaf.members > 0, `n=${leaf.members}`)
@@ -158,6 +181,13 @@ async function liveChecks() {
       record('L6 成员行无二级详情节点', leaf.details === 0, `details=${leaf.details}`)
       record('L7 成员行保留缩略图与定位出口', leaf.thumbs === leaf.members && leaf.openInApp === leaf.members,
         `thumbs=${leaf.thumbs} links=${leaf.openInApp}`)
+      record('L9 展开区无第二张卡片外壳（不卡片套卡片）', leaf.nestedCards === 0,
+        `borderedShells=${leaf.nestedCards}`)
+      record('L10 展开区与组行有可见间距', leaf.gapToCard != null && leaf.gapToCard <= -6,
+        `gap=${leaf.gapToCard}`)
+      record('L11 成员行之间不重叠且有间隔',
+        leaf.memberGaps.length > 0 && leaf.memberGaps.every((g) => g < 0),
+        JSON.stringify(leaf.memberGaps))
       await page.screenshot(path.join(OUT, 'L_member_leaf.png'))
     }
     const errs = page.pageErrors()
@@ -182,6 +212,11 @@ async function main() {
         t.replace('expandable={false}', 'expandable={true}') },
       { name: 'T3 恢复成员二级详情节点', mutate: (t) =>
         t.replace('tg-filter-member-row', 'tg-filter-member-detail') },
+      { name: 'T4 成员容器恢复第二张卡片外壳', mutate: (t) =>
+        t.replace('mx-2 mb-1 mt-2 space-y-0.5 border-t border-border-subtle/50 pt-2',
+          'mx-2 mb-2 rounded-md border border-border-subtle/60 bg-surface/40 p-2') },
+      { name: 'T5 成员行改回卡片变体', mutate: (t) =>
+        t.replace('variant="inline"', 'variant="card"') },
     ]
     let badTeeth = 0
     for (const tooth of TEETH) {

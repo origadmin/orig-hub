@@ -118,6 +118,12 @@ export function TgCardRow(props: {
    * 外观（标题/meta/缩略图/动作槽）仍走同一模板，零第二套布局。
    */
   expandable?: boolean
+  /**
+   * ★ BUG-1148 M5（2026-11-27 复报）：展开区内的行**不是第二张卡片**。
+   * `card`（默认）= 折叠行卡片外壳；`inline` = 同一张卡片内部的预览行，
+   * 不画圆角/边框/底色，靠间距与分隔线表达层级。内容结构与动作槽完全共用。
+   */
+  variant?: 'card' | 'inline'
   /** 标签可点（频道流沿用 BUG-099 精筛入口），外观与三面完全相同。 */
   onTag?: (tag: string) => void
   tagTestId?: string
@@ -134,7 +140,7 @@ export function TgCardRow(props: {
   const {
     view, open, onToggle, tone = 'primary', albumN, status, lead, primaryAction, tail,
     originLabel, withThumb = true, active = false, testId, dataAttrs, expandTestId,
-    expandable = true, onTag, tagTestId, onMediaActivate, onOpenContent,
+    expandable = true, variant = 'card', onTag, tagTestId, onMediaActivate, onOpenContent,
   } = props
   /* ★ 2026-11-24：openInApp 降级为兜底 —— 仅调用方未给专属 tail 时才出一个低调文字链；
      它不再是折叠行主位、更不劫持媒体点击（媒体点击见 onMediaActivate/TgThumb 看图）。 */
@@ -162,9 +168,11 @@ export function TgCardRow(props: {
     <div
       {...dataAttrs}
       data-card-shell="row"
+      data-card-variant={variant}
       className={cn(
-        tgCardShell({ tone }),
-        'transition-colors',
+        variant === 'inline'
+          ? 'rounded-md px-1.5 py-1'
+          : cn(tgCardShell({ tone }), 'transition-colors'),
         active ? 'bg-surface-2/70' : 'hover:bg-surface-2/60',
       )}
     >
@@ -233,6 +241,9 @@ export function TgCardRow(props: {
 export function TgCardDetail(props: {
   view: TgCardView
   tone?: TgCardTone
+  /** ★ BUG-1148 M5：展开详情是同一卡片内部的内容段，默认 inline（不再画第二张卡片）。
+   *  `card` 仅保留给确实需要独立外壳的历史调用；当前三面均无此用法。 */
+  variant?: 'card' | 'inline'
   caption?: string
   status?: ReactNode
   /** 字节进度节点（下载期间唯一活着的证据） */
@@ -253,11 +264,21 @@ export function TgCardDetail(props: {
 }) {
   const { t } = useTranslation()
   const {
-    view, tone = 'nested', caption, status, progress, actions, belowCaption,
+    view, tone = 'nested', variant = 'inline', caption, status, progress, actions, belowCaption,
     onMediaActivate, onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg', testId, dataAttrs, children,
   } = props
   return (
-    <div className={cn('mx-2 mb-2', tgCardShell({ tone }))} data-testid={testId} {...dataAttrs} data-card-shell="detail">
+    <div
+      className={cn(
+        variant === 'inline'
+          ? 'mx-2 mb-1 mt-2 border-t border-border-subtle/50 pt-2'
+          : cn('mx-2 mb-2', tgCardShell({ tone })),
+      )}
+      data-testid={testId}
+      {...dataAttrs}
+      data-card-shell="detail"
+      data-card-variant={variant}
+    >
       {caption?.trim() ? (
         <p className={TG_CARD_SPEC.bodyClass}>
           {caption}

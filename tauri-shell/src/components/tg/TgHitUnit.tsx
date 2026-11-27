@@ -68,6 +68,8 @@ export function TgHitRow(props: {
   onToggle: () => void
   /** BUG-1148 复报：false = 成员行展开到成员即止，不渲染 chevron/展开热区 */
   expandable?: boolean
+  /** BUG-1148 M5：inline = 展开区内的预览行，不画第二张卡片外壳 */
+  variant?: 'card' | 'inline'
   /** 相册单元：显示「相册 · N」替代类型词 */
   albumN?: number
   status?: ReactNode
@@ -79,7 +81,7 @@ export function TgHitRow(props: {
   onOpenContent: (channelId: number, messageId: number) => void
 }) {
   const {
-    item, open, onToggle, expandable = true, albumN, status, lead, tail, active = false, testId, onOpenContent,
+    item, open, onToggle, expandable = true, variant = 'card', albumN, status, lead, tail, active = false, testId, onOpenContent,
   } = props
   return (
     <TgCardRow
@@ -87,6 +89,7 @@ export function TgHitRow(props: {
       open={open}
       onToggle={onToggle}
       expandable={expandable}
+      variant={variant}
       tone="primary"
       albumN={albumN}
       status={status}

@@ -205,6 +205,12 @@ function check(texts) {
   need('S10', code.filter.includes('expandable={false}'), 'A 面成员行仍可二级展开（BUG-1148 复报）')
   need('S10', !code.filter.includes('memberExpanded') &&
     !code.filter.includes('tg-filter-member-detail'), 'A 面成员二级 state / 详情节点仍存在')
+  /* ★ BUG-1148 M5：折叠行是唯一卡片，展开区走 inline 内容段，不许再套卡片。 */
+  need('S10', code.mediaCard.includes("variant = 'card'") &&
+    code.mediaCard.includes("variant = 'inline'") &&
+    code.mediaCard.includes('data-card-variant={variant}'),
+    '唯一模板缺 inline/card 层级变体（展开内容会画第二张卡片）')
+  need('S10', code.filter.includes('variant="inline"'), 'A 面成员行未走 inline 层级')
   need('S10', code.panel.includes('onMediaActivate={mediaActivate}'), '频道流未接看图语义')
   need('S10', code.panel.includes('primaryAction={ingestPrimary}') || code.panel.includes("action=\"ingest\""),
     '入库未上提到折叠行主位')
@@ -270,6 +276,12 @@ const TEETH = [
     name: 'T12 把入库面成员行改回可二级展开',
     inject: (t) => t.replace('expandable={false}', 'expandable={true}'),
     key: 'filter',
+  },
+  {
+    /* ★ BUG-1148 M5：展开内容恢复成第二张卡片 ⇒ 必须判红。 */
+    name: 'T13 展开区恢复卡片外壳',
+    inject: (t) => t.replace('variant = \'inline\'', 'variant = \'card\''),
+    key: 'mediaCard',
   },
   {
     name: 'T9 把频道流折叠行改回自写 div',

@@ -1170,8 +1170,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     /* 相册展开 = 组内全部成员（BUG-341「必须显示组数据」：
                         成员行供预览核对，勾选在组行上，不拆成逐条可勾——
                         组是入库单位，逐条勾选会把「组数据」又变回单条语义）。 */
+                    /* BUG-1148 M5：展开区是**同一张卡片内部的内容段**，不是第二张卡片。
+                       旧外壳 rounded-md border bg-surface/40 p-2 叠在组行卡片上 ⇒
+                       三层卡片、边框贴边框（实测 rowToMember=0、成员间距全 0）。 */
                     <div
-                      className="mx-2 mb-2 rounded-md border border-border-subtle/60 bg-surface/40 p-2"
+                      className="mx-2 mb-1 mt-2 space-y-0.5 border-t border-border-subtle/50 pt-2"
                       data-testid="tg-filter-members"
                     >
                       {/* BUG-563：组数据内容 —— 相册级 caption 只落在组内一条消息上
@@ -1212,6 +1215,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                               open={false}
                               onToggle={() => {}}
                               expandable={false}
+                              variant="inline"
                               onOpenContent={onOpenContent}
                               status={
                                 m.downloaded ? (
