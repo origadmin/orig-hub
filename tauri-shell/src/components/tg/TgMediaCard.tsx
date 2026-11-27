@@ -207,6 +207,7 @@ export function TgCardRow(props: {
             type={view.type ?? ''}
             size={TG_CARD_SPEC.thumb.row}
             alt={view.title}
+            downloaded={view.downloaded}
             {...(onMediaActivate ? { onActivate: () => onMediaActivate(view) } : {})}
           />
         ) : null}

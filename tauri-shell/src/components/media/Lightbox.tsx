@@ -73,19 +73,6 @@ export function Lightbox(props: {
       onClick={onClose}
       data-testid="lightbox"
     >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation()
-          onClose()
-        }}
-        className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
-        aria-label={t('media.lightbox.close')}
-        data-testid="lightbox-close"
-      >
-        <X className="h-5 w-5" />
-      </button>
-
       {items.length > 1 ? (
         <>
           <button
@@ -130,25 +117,42 @@ export function Lightbox(props: {
         </button>
       ) : null}
 
-      {noBytes ? (
-        /* BUG-1051：无字节占位 —— 对照 MediaCard 的 CloudOff 占位，
-           不给一张必然失败的空白 <img>（那会被读成「图坏了」而不是「没字节」）。 */
-        <div
-          className="flex flex-col items-center justify-center gap-2 text-white/60"
-          data-testid="lightbox-nobytes"
+      {/* ★ 2026-11-27 用户复报：右上角 X 锚在屏幕角、离图 660px，且点图片
+          被 stopPropagation 吃掉 ⇒ 只能摸到屏幕角才能关。关闭按钮改为贴图片，
+          图片本身也是关闭热区（遮罩点击与 Esc 保留）。 */}
+      <div className="relative flex max-h-full max-w-full items-center justify-center" data-testid="lightbox-stage">
+        {noBytes ? (
+          /* BUG-1051：无字节占位 —— 对照 MediaCard 的 CloudOff 占位，
+             不给一张必然失败的空白 <img>（那会被读成「图坏了」而不是「没字节」）。 */
+          <div
+            className="flex flex-col items-center justify-center gap-2 text-white/60"
+            data-testid="lightbox-nobytes"
+          >
+            <CloudOff className="h-10 w-10" />
+            <span className="text-xs">{t('media.lightbox.noBytes')}</span>
+          </div>
+        ) : (
+          <img
+            src={item.src}
+            alt={item.alt}
+            className="max-h-full max-w-full object-contain"
+            onClick={onClose}
+            onError={() => setImgFailed(true)}
+          />
+        )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onClose()
+          }}
+          className="absolute -right-3 -top-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white ring-1 ring-white/20 hover:bg-black/90"
+          aria-label={t('media.lightbox.close')}
+          data-testid="lightbox-close"
         >
-          <CloudOff className="h-10 w-10" />
-          <span className="text-xs">{t('media.lightbox.noBytes')}</span>
-        </div>
-      ) : (
-        <img
-          src={item.src}
-          alt={item.alt}
-          className="max-h-full max-w-full object-contain"
-          onClick={(e) => e.stopPropagation()}
-          onError={() => setImgFailed(true)}
-        />
-      )}
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
       <p
         className="absolute bottom-4 left-1/2 -translate-x-1/2 text-xs text-white/70"

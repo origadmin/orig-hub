@@ -84,6 +84,14 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
   展开的详情 / 成员区是同一卡片内部的内容段——唯一模板加 `variant="inline"`
   （无圆角 / 边框 / 底色），用 `border-t` 分隔线 + `mt-2` 间距分层，成员行之间留
   2px 间隔。复验：展开区带边框 shell 0、与组行间距 -8px、成员间隔 -2px。
+- **2026-11-27 三次复报（M6）**：用户报「视频打开为什么也是图片」「右上角 X 离得太远，
+  这个图片没有点击关闭监听吗」。真栈：筛选面板 46 个缩略图（19 视频），点视频落到
+  `/api/tg/thumb/...` 的静态图灯箱、`media-viewer` 不出现；灯箱图片距右上角 X 660px；
+  点图片后灯箱仍在。裁定：① 视频第一语义 = 播放，宿主 `onActivate`（整组连播）优先，
+  未注入时 `TgThumb` 兜底走唯一入口 `store.openViewer`（单条，本地/在线流按字节状态
+  声明），**推翻旧「入库面零播放」**；② Lightbox 的 X 贴图片右上角，图片本身也是
+  关闭热区（遮罩 / Esc 保留）。复验：视频点开 `media-viewer=true`、`lightbox=false`；
+  X 距图 17px；点图即关。
 
 ## 5. 相册展开（10 图）
 
@@ -113,6 +121,7 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
 | 2026-11-24 | 初版裁定：主次重定位、图片基础语义、三大模块边界、服务消息弱化 | 用户原话见 §0；对四澄清问题的回答 |
 | 2026-11-27 | M4 复报落地：入库面成员行终止展开、动作按钮固定行尾；唯一模板增 `expandable` 闸门，门禁 T12 反向变异 | 用户三张截图 + `verify_tg_card_standard.cjs` S10/T12 |
 | 2026-11-27 | M5 复报落地：展开区改 inline 内容段，去掉第二 / 第三层卡片外壳，加分隔线与间距 | 用户「卡片展开又是卡片」+ `verify_bug1148_tg_ui.cjs` L9–L11 几何实测 |
+| 2026-11-27 | M6 复报落地：视频点开进播放器（含入库面），灯箱 X 贴图片且点图即关 | 用户「视频打开也是图片 / X 离太远」+ `verify_tg_media_click_and_lightbox_close.cjs` L1–L5 |
 
 ## 讨论节点台账
 
@@ -123,3 +132,4 @@ ref: AGENTS.md §8；docs/standards/module-spec.md；git-bug BUG-1148
 | `M3` | 2026-11-24 用户答第 1/2 问 | 核心动作=入库；三大模块=筛选/收集/频道内容 | 本档 §2/§3；`TgCardSpec.tsx` primaryAction / `TgMediaCard.tsx` | 「核心功能是入库」「筛选/收集/频道内容」「点击还会莫名跳转，显示排版也奇怪，使用起来完全反人类」 |
 | `M4` | 2026-11-27 用户报 TG 两处 UI（3 张截图） | ①「修正归属」按钮固定在行尾，不随 meta 行换行；②展开到成员即止，成员行不得再展开 | 本档 §4 M4；`TgMediaCard.tsx` `expandable` / `TgFilterPanel.tsx` `tail`；`verify_tg_card_standard.cjs` S10/T12、`verify_bug1148_tg_ui.cjs` | 「按钮位置不一致」「展开内容二次展开,违反基础逻辑」 |
 | `M5` | 2026-11-27 用户看完 M4 后复报 | 折叠行是唯一卡片；展开内容不得再画卡片，用分隔线与间距分层 | 本档 §4 M5；`TgMediaCard.tsx` `variant` / `TgFilterPanel.tsx` inline 成员容器；`verify_bug1148_tg_ui.cjs` L9–L11/T4–T5 | 「卡片展开又是卡片,卡片还嵌套卡片. 卡片之间还重叠了,内容分隔不清晰.」 |
+| `M6` | 2026-11-27 用户看完 M5 后复报 | 视频点开进播放器（推翻入库面零播放）；灯箱 X 贴图片、点图即关 | 本档 §4 M6；`TgThumb.tsx` `openDefault` / `Lightbox.tsx` `lightbox-stage`；`verify_tg_media_click_and_lightbox_close.cjs` | 「视频打开为什么也是图片」「右上角X离得太远了,这个图片没有点击关闭监听吗?」 |

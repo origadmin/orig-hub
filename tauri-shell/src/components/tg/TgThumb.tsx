@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { tgThumbUrl } from '../../api/tg'
+import { tgFileUrl, tgLocalFileUrl, tgThumbUrl } from '../../api/tg'
+import { useStore } from '../../store/useStore'
 import { Lightbox } from '../media/Lightbox'
 import { TgThumbImage } from './TgCard'
 
@@ -37,8 +38,14 @@ export function TgThumb(props: {
    * 视频仅以 ▶ 角标区分，不再有单独的媒体组件或类型文本列。
    */
   onActivate?: () => void
+  /**
+   * 字节是否已落盘：决定播放器首选本地流还是在线流（与频道流 toViewerItems 同口径）。
+   * 缺省按在线流，宿主能给出时由唯一模板透传。
+   */
+  downloaded?: boolean
 }) {
-  const { channelId, messageId, type, size = 'row', fullSrc, alt, className, onActivate } = props
+  const { channelId, messageId, type, size = 'row', fullSrc, alt, className, onActivate, downloaded } = props
+  const openViewer = useStore((s) => s.openViewer)
   const [open, setOpen] = useState(false)
   if (type !== 'photo' && type !== 'video') return null
   const isVideo = type === 'video'
@@ -54,6 +61,36 @@ export function TgThumb(props: {
   const box =
     size === 'tile' ? 'h-24 w-24' : size === 'detail' ? 'h-40 w-40' : 'h-[72px] w-[72px]'
   const src = tgThumbUrl(channelId, messageId)
+  /**
+   * ★ 2026-11-27 用户复报：点视频缩略图看到的是**静态图**（Lightbox 里放 /thumb URL）。
+   * 视频第一语义 = 播放，且只有一个入口 `store.openViewer`（BUG-715）；未注入宿主
+   * 专属 onActivate（频道流整组连播）时必须在这里兜住，不能落到图片灯箱。
+   */
+  const openDefault = () => {
+    if (!isVideo) {
+      setOpen(true)
+      return
+    }
+    const chatId = Number(channelId)
+    const msgId = Number(messageId)
+    const local = downloaded === true
+    openViewer({
+      title: alt,
+      index: 0,
+      items: [{
+        key: `${chatId}:${msgId}`,
+        chatId,
+        messageId: msgId,
+        kind: 'video',
+        caption: alt,
+        src: local ? tgLocalFileUrl(chatId, msgId) : tgFileUrl(chatId, msgId),
+        fallbackSrc: local ? tgFileUrl(chatId, msgId) : undefined,
+        delivery: local ? 'local' : 'online',
+        fallbackDelivery: local ? 'online' : undefined,
+        poster: src,
+      }],
+    })
+  }
   return (
     <>
       <button
@@ -61,12 +98,12 @@ export function TgThumb(props: {
         onClick={(e) => {
           // 行本身可能是「展开这一条」的按钮 —— 点缩略图只做自己的事，不展开、不跳走。
           e.stopPropagation()
-          // 注入 onActivate（视频→播放器）优先；否则 Lightbox 放大。
+          // 宿主专属 onActivate（频道流整组连播）优先；否则视频进播放器、图片进灯箱。
           if (onActivate) {
             onActivate()
             return
           }
-          setOpen(true)
+          openDefault()
         }}
         title={alt}
         data-testid="tg-thumb"
