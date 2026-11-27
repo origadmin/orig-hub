@@ -9594,31 +9594,6 @@ impl Store {
         Ok(added)
     }
 
-    /// BUG-1164 根因判据：条目是否带**可核对的库内事实**。
-    ///
-    /// 只认 `file_path` / `content_hash`。`size` 是 TG 消息元信息（T0 登记就会写），
-    /// 不能证明字节落盘或内容身份；拿它当来源证据会把「已登记、未下载」的事实行
-    /// 挂成可切源，正是用户截图里 25 条 size-only 来源的来源。
-    pub async fn item_has_source_evidence(&self, item_id: i64) -> libsql::Result<bool> {
-        let Some(row) = self
-            .row_opt(
-                "SELECT file_path, content_hash FROM media_item WHERE id = ?1",
-                params![item_id],
-            )
-            .await?
-        else {
-            return Ok(false);
-        };
-        let file_path: Option<String> = row.get(0)?;
-        let content_hash: Option<String> = row.get(1)?;
-        Ok(file_path
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false)
-            || content_hash
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false))
-    }
-
     /// 把条目挂为某集的**备用来源**（BUG-039 冲突1：同一集有多个缓存来源）。
     /// 槽位语义 = 位置，主条目只有一个；多出来的来源挂备用，不挤占位置。
     /// 幂等：已是备用源或已是主条目则不动。返回是否新挂。
