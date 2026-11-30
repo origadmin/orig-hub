@@ -432,6 +432,7 @@
 | `docs/design/specs/plugin-packaging.md` | governance | docs | decided | 2026-11-20 | 否 | 待实现（本文为代码前置规格；落地动作见 §9 T 表） |
 | `docs/design/specs/series-detail-layout-standard.md` | media-episode | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
+| `docs/design/specs/tg-panel-layout-regression-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/components/TgPanel.tsx、TgMediaCard.tsx、verify/verify_bug1211_tg_layout.cjs |
 | `docs/design/specs/ui-regression-fixes-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/domains/download/AddDownloadDialog.tsx、TgPanel.tsx、domains/tg/ingestTitle.ts、TgFilterPanel.tsx、verify/{accept_ingest_title_guess,verify_add_download_dialog_scroll,verify_bug668_filter_row_space}.cjs |
 
 <!-- INDEX:END -->

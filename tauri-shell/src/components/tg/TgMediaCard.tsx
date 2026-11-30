@@ -325,16 +325,23 @@ export function TgCardDetail(props: {
             ) : null}
           </p>
           {belowCaption}
-          {/* §4 动作行：openInApp 恒在，且必须真实可调；其余动作按白名单顺序追加。 */}
-          <div className={TG_CARD_SPEC.actionRowClass}>
-            <TgCardOpenInAppButton
-              label={openLabel ?? t('media.viewInTg')}
-              testId={openTestId}
-              onClick={() => onOpenContent(view.channelId, view.messageId)}
-            />
-            {actions}
-          </div>
         </div>
+      </div>
+      {/* BUG-1211 M1 / §4 动作行：openInApp 恒在且真实可调；其余动作按白名单顺序追加。
+          移出缩略图右侧列，作为外壳内独立的底部行（分隔线 + 内距 + 右对齐）——
+          窄列下不再随文字换行到卡片边界之外。 */}
+      <div
+        className={cn(
+          TG_CARD_SPEC.actionRowClass,
+          'justify-end border-t border-border-subtle/40 pt-2',
+        )}
+      >
+        <TgCardOpenInAppButton
+          label={openLabel ?? t('media.viewInTg')}
+          testId={openTestId}
+          onClick={() => onOpenContent(view.channelId, view.messageId)}
+        />
+        {actions}
       </div>
       {children}
     </div>

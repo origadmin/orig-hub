@@ -3410,7 +3410,7 @@ export function TgPanel(
                    BUG-320 纪律说的是「入口不得随数据量显现/消失」：按钮常驻满足它，
                    这里折的是一行 Input 的版面，不是把入口藏掉。 */}
               {filterSearchOpen && (
-                <div id="tg-filter-search-field" className="px-1 pb-1">
+                <div id="tg-filter-search-field" className="relative px-1 pb-1">
                   <Input
                     autoFocus
                     value={filterQuery}
@@ -3421,8 +3421,25 @@ export function TgPanel(
                     placeholder={t('tg.filterSearchPlaceholder')}
                     aria-label={t('tg.filterSearchPlaceholder')}
                     data-testid="tg-filter-search"
-                    className="h-7 text-[12px]"
+                    className="h-9 pr-8 text-[12px]"
                   />
+                  {/* BUG-1211 M2：检索词非空时给清空键；清空后焦点仍留在输入框。 */}
+                  {filterQuery.trim() ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        const input = e.currentTarget.parentElement?.querySelector('input')
+                        setFilterQuery('')
+                        input?.focus()
+                      }}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
+                      title={t('common.clear')}
+                      aria-label={t('common.clear')}
+                      data-testid="tg-filter-search-clear"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </div>
               )}
                 {/* BUG-390：命中数作用域可见性 —— count_filter_hits 只统计「监控中」
