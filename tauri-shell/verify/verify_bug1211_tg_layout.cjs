@@ -31,20 +31,31 @@ function load(p) {
   return fs.readFileSync(p, 'utf8')
 }
 
+const HITUNIT = path.join(ROOT, 'src/components/tg/TgHitUnit.tsx')
+const FILTERPANEL = path.join(ROOT, 'src/components/TgFilterPanel.tsx')
+
 function legacyPanel(src) {
   return src
     .replace('id="tg-filter-search-field" className="relative px-1 pb-1"',
              'id="tg-filter-search-field" className="px-1 pb-1"')
     .replace('className="h-9 pr-8 text-[12px]"', 'className="h-7 text-[12px]"')
-    .replace(/\{\/\* BUG-1211 M2：[\s\S]*?\) : null\}/, '')
+    .replace(/\{\/\* BUG-1211 M2：[\s\S]*?<\/button>/, '')
 }
 
 function legacyCard(src) {
-  return src.replace("'justify-end border-t border-border-subtle/40 pt-2',", '')
+  return src
+    .replace("'justify-end border-t border-border-subtle/40 pt-2',", '')
+    .replace('      {children}\n', '')
 }
 
 const panel = TEETH ? legacyPanel(load(PANEL)) : load(PANEL)
 const card = TEETH ? legacyCard(load(CARD)) : load(CARD)
+const hitUnit = TEETH
+  ? load(HITUNIT).replace('    >\n      {children}\n    </TgCardRow>', '    />')
+  : load(HITUNIT)
+const filterPanel = TEETH
+  ? load(FILTERPANEL).replace('children={open ? (', '{open ? (')
+  : load(FILTERPANEL)
 
 const checks = []
 function check(name, pass, detail) {
@@ -61,10 +72,11 @@ check(
 )
 
 check(
-  'A2 清空键存在且清空后焦点回到输入框',
+  'A2 清空键常驻（空态可见）且清空后焦点回到输入框',
   panel.includes('data-testid="tg-filter-search-clear"') &&
     panel.includes("setFilterQuery('')") &&
-    panel.includes('input?.focus()'),
+    panel.includes('input?.focus()') &&
+    !panel.includes('{filterQuery.trim() ? ('),
   `teeth=${TEETH}`,
 )
 
@@ -76,6 +88,14 @@ check(
   belowIdx > 0 && actionIdx > innerClose &&
     card.includes("'justify-end border-t border-border-subtle/40 pt-2',"),
   `below=${belowIdx} innerClose=${innerClose} action=${actionIdx}`,
+)
+
+check(
+  'A4 展开区收进卡片外壳（children，非兄弟节点）',
+  card.includes('      {children}\n') &&
+    hitUnit.includes('      {children}\n    </TgCardRow>') &&
+    filterPanel.includes('children={open ? ('),
+  `card=${card.includes('      {children}\n')} hitUnit=${hitUnit.includes('      {children}\n    </TgCardRow>')} filter=${filterPanel.includes('children={open ? (')}`,
 )
 
 const failed = checks.filter((c) => !c.pass).length

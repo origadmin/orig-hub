@@ -135,12 +135,14 @@ export function TgCardRow(props: {
   onMediaActivate?: (view: TgCardView) => void
   /** §5 修补出口：仅「在 TG 中查看」文字链用，必填。不与媒体点击耦合。 */
   onOpenContent: (channelId: number, messageId: number) => void
+  /** BUG-1211 M3：展开区属于本卡内部，不作为兄弟节点脱离外壳。 */
+  children?: ReactNode
 }) {
   const { t } = useTranslation()
   const {
     view, open, onToggle, tone = 'primary', albumN, status, lead, primaryAction, tail,
     originLabel, withThumb = true, active = false, testId, dataAttrs, expandTestId,
-    expandable = true, variant = 'card', onTag, tagTestId, onMediaActivate, onOpenContent,
+    expandable = true, variant = 'card', onTag, tagTestId, onMediaActivate, onOpenContent, children,
   } = props
   /* ★ 2026-11-24：openInApp 降级为兜底 —— 仅调用方未给专属 tail 时才出一个低调文字链；
      它不再是折叠行主位、更不劫持媒体点击（媒体点击见 onMediaActivate/TgThumb 看图）。 */
@@ -234,6 +236,9 @@ export function TgCardRow(props: {
         {primaryAction}
         {resolvedTail}
       </div>
+      {/* BUG-1211 M3：展开区（成员行 / 就地预览）在本卡外壳内收口，
+          不再作为兄弟节点落到卡片边界之外。 */}
+      {children}
     </div>
   )
 }

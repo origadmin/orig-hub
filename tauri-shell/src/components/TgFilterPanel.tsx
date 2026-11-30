@@ -1207,8 +1207,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                       </span>
                     ) : null
                   }
-                />
-                {open ? (
+                  children={open ? (
                   isAlbum ? (
                     /* 相册展开 = 组内全部成员（BUG-341「必须显示组数据」：
                         成员行供预览核对，勾选在组行上，不拆成逐条可勾——
@@ -1312,7 +1311,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                       }
                     />
                   )
-                ) : null}
+                  ) : null}
+                />
               </div>
             )
           })

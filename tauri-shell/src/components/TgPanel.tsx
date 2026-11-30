@@ -3423,23 +3423,24 @@ export function TgPanel(
                     data-testid="tg-filter-search"
                     className="h-9 pr-8 text-[12px]"
                   />
-                  {/* BUG-1211 M2：检索词非空时给清空键；清空后焦点仍留在输入框。 */}
-                  {filterQuery.trim() ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        const input = e.currentTarget.parentElement?.querySelector('input')
-                        setFilterQuery('')
-                        input?.focus()
-                      }}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong"
-                      title={t('common.clear')}
-                      aria-label={t('common.clear')}
-                      data-testid="tg-filter-search-clear"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  ) : null}
+                  {/* BUG-1211 M2：清空键常驻（空态淡化但可见）；清空后焦点仍留在输入框。 */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      const input = e.currentTarget.parentElement?.querySelector('input')
+                      setFilterQuery('')
+                      input?.focus()
+                    }}
+                    className={cn(
+                      'absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong',
+                      !filterQuery.trim() && 'opacity-40',
+                    )}
+                    title={t('common.clear')}
+                    aria-label={t('common.clear')}
+                    data-testid="tg-filter-search-clear"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               )}
                 {/* BUG-390：命中数作用域可见性 —— count_filter_hits 只统计「监控中」

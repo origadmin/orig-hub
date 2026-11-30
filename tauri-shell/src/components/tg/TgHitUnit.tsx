@@ -79,9 +79,11 @@ export function TgHitRow(props: {
   testId?: string
   /** §5：入库面必填，宿主不得省略（否则「APP 内跳不存在」又会长回来）。 */
   onOpenContent: (channelId: number, messageId: number) => void
+  /** BUG-1211 M3：展开区作为本卡 children 收进外壳。 */
+  children?: ReactNode
 }) {
   const {
-    item, open, onToggle, expandable = true, variant = 'card', albumN, status, lead, tail, active = false, testId, onOpenContent,
+    item, open, onToggle, expandable = true, variant = 'card', albumN, status, lead, tail, active = false, testId, onOpenContent, children,
   } = props
   return (
     <TgCardRow
@@ -98,7 +100,9 @@ export function TgHitRow(props: {
       active={active}
       testId={testId}
       onOpenContent={onOpenContent}
-    />
+    >
+      {children}
+    </TgCardRow>
   )
 }
 
