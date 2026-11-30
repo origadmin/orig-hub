@@ -923,6 +923,8 @@ export function mediaItemSpriteJpgUrl(id: number): string {
 /** 单条生成结论 —— 与后端 `SpriteGenerateResult` 逐字对应，不做前端重写。 */
 export type SpriteGenerateStatus =
   | 'ready'
+  // BUG-1206：雪碧图已落盘、浏览图未落库；两种产物不再由一个 ready 吞掉。
+  | 'sprite_only'
   | 'not_applicable'
   | 'not_found'
   | 'disabled'
@@ -940,6 +942,10 @@ export interface SpriteGenerateResult {
   reason: string | null
   /** BUG-1201 M5：ready 时后端同批返回已落库的浏览图 data-uri。 */
   poster?: string | null
+  /** BUG-1206：雪碧图（换图用）是否已在盘，与 poster 成败独立。 */
+  has_sprite: boolean
+  /** BUG-1206：浏览图（媒体库卡片用）是否已写入 media_item.poster。 */
+  has_poster: boolean
 }
 
 /** 面板消费的统一行态（生成结果 / 只读状态共用）。 */
@@ -947,6 +953,7 @@ export interface SpriteViewResult {
   status: SpriteViewStatus
   reason: string | null
   poster?: string | null
+  hasSprite?: boolean
   hasPoster?: boolean
 }
 
@@ -955,6 +962,8 @@ export interface SpriteStatusItem {
   status: Exclude<SpriteViewStatus, 'pending'>
   reason: string | null
   poster: string | null
+  /** BUG-1206：只读状态端点必须暴露雪碧图磁盘事实。 */
+  has_sprite: boolean
   has_poster: boolean
 }
 

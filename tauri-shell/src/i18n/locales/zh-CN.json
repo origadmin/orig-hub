@@ -475,6 +475,7 @@
   "media.previewFrames.retryFailed": "重试失败项",
   "media.previewFrames.progress": "已处理 {done}/{total}",
   "media.previewFrames.ready": "已生成",
+  "media.previewFrames.spriteOnly": "雪碧图已存，浏览图未落库",
   "media.previewFrames.notApplicable": "不适用（非视频 / 无本地字节 / 无时长）",
   "media.previewFrames.notFound": "条目不存在",
   "media.previewFrames.disabled": "FFmpeg 插件已关闭",

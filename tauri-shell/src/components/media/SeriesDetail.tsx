@@ -114,6 +114,8 @@ const altSourceTestId = (base: string): string => `${base}${SOURCE_TESTID_SUFFIX
  */
 const PREVIEW_STATUS_KEYS: Record<SpriteViewStatus, string> = {
   ready: 'media.previewFrames.ready',
+  // BUG-1206：雪碧图已存即可换图；浏览图未落库单独暴露，不再整行隐藏。
+  sprite_only: 'media.previewFrames.spriteOnly',
   not_applicable: 'media.previewFrames.notApplicable',
   not_found: 'media.previewFrames.notFound',
   disabled: 'media.previewFrames.disabled',
@@ -2178,6 +2180,8 @@ export function SeriesDetail(props: {
             status: row.status,
             reason: row.reason,
             poster: row.poster,
+            // BUG-1206：再次打开只读回填必须带产物事实，不能只看 status。
+            hasSprite: row.has_sprite,
             hasPoster: row.has_poster,
           }
         }
@@ -2215,7 +2219,13 @@ export function SeriesDetail(props: {
           if (ctrl.signal.aborted) break
           setPreviewResults((prev) => ({
             ...prev,
-            [id]: { status: 'pending', reason: null, poster: null, hasPoster: false },
+            [id]: {
+              status: 'pending',
+              reason: null,
+              poster: null,
+              hasSprite: false,
+              hasPoster: false,
+            },
           }))
           try {
             const r = await generateSprites([id], ctrl.signal)
@@ -2228,10 +2238,13 @@ export function SeriesDetail(props: {
                   status: row.status,
                   reason: row.reason,
                   poster: row.poster ?? null,
-                  hasPoster: Boolean(row.poster),
+                  // BUG-1206：显示判据取产物事实，status 只解释这次生成发生了什么。
+                  hasSprite: row.has_sprite,
+                  hasPoster: Boolean(row.has_poster || row.poster),
                 },
               }))
-              if (row.status === 'ready') anyReady = true
+              // BUG-1206：雪碧图落盘也值得刷新列表（换图器候选）；浏览图落盘则刷新卡片。
+              if (row.has_sprite || row.poster) anyReady = true
             }
           } catch (e: unknown) {
             if (ctrl.signal.aborted) break
@@ -2239,7 +2252,13 @@ export function SeriesDetail(props: {
             onError(reason)
             setPreviewResults((prev) => ({
               ...prev,
-              [id]: { status: 'failed', reason, poster: null, hasPoster: false },
+              [id]: {
+                status: 'failed',
+                reason,
+                poster: null,
+                hasSprite: false,
+                hasPoster: false,
+              },
             }))
           }
         }
@@ -2249,7 +2268,13 @@ export function SeriesDetail(props: {
             const next = { ...prev }
             for (const id of ids) {
               if (next[id]?.status === 'pending') {
-                next[id] = { status: 'missing', reason: null, poster: null, hasPoster: false }
+                next[id] = {
+                  status: 'missing',
+                  reason: null,
+                  poster: null,
+                  hasSprite: false,
+                  hasPoster: false,
+                }
               }
             }
             return next
@@ -2264,9 +2289,11 @@ export function SeriesDetail(props: {
     [previewBusy, previewLoading, onError],
   )
 
-  const previewReadyItems = previewVideos.filter(
-    (ep) => previewResults[ep.itemId]?.status === 'ready',
-  )
+  // BUG-1206：换图器只认雪碧图事实；sprite_only 虽然浏览图失败也仍可选帧。
+  const previewUsableItems = previewVideos.filter((ep) => {
+    const r = previewResults[ep.itemId]
+    return r?.hasSprite === true || r?.status === 'ready'
+  })
   const previewDoneCount = previewVideos.filter((ep) => {
     const s = previewResults[ep.itemId]?.status
     return s != null && s !== 'missing' && s !== 'pending'
@@ -2274,14 +2301,14 @@ export function SeriesDetail(props: {
   const previewFailedIds = previewVideos
     .filter((ep) => {
       const s = previewResults[ep.itemId]?.status
-      return s === 'failed' || s === 'throttled' || s === 'exhausted'
+      return s === 'failed' || s === 'throttled' || s === 'exhausted' || s === 'sprite_only'
     })
     .map((ep) => ep.itemId)
 
   const openPreviewLightbox = (index: number) => {
     if (index < 0) return
     setLightbox({
-      items: previewReadyItems.map((ep) => ({
+      items: previewUsableItems.map((ep) => ({
         src: mediaItemSpriteJpgUrl(ep.itemId),
         alt: t('media.series.episodeIndex', { n: ep.episodeNo }),
         itemId: ep.itemId,
@@ -5524,10 +5551,10 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="sm"
-                disabled={previewBusy || previewReadyItems.length === 0}
+                disabled={previewBusy || previewUsableItems.length === 0}
                 onClick={() => {
                   setPreviewOpen(false)
-                  openPicker('cover', previewReadyItems[0]?.id ?? cur?.id)
+                  openPicker('cover', previewUsableItems[0]?.id ?? cur?.id)
                 }}
                 data-testid="preview-frames-open-picker"
               >
@@ -5553,7 +5580,7 @@ export function SeriesDetail(props: {
                 {previewVideos.map((ep) => {
                   const result = previewResults[ep.itemId]
                   const status = result?.status ?? 'missing'
-                  const readyIndex = previewReadyItems.findIndex((e) => e.itemId === ep.itemId)
+                  const readyIndex = previewUsableItems.findIndex((e) => e.itemId === ep.itemId)
                   return (
                     <div
                       key={ep.id}
@@ -5561,12 +5588,14 @@ export function SeriesDetail(props: {
                       data-testid="preview-frames-row"
                       data-item-id={ep.itemId}
                       data-status={status}
+                      data-sprite-ready={result?.hasSprite || status === 'ready' ? '1' : '0'}
                       data-poster-ready={result?.poster ? '1' : '0'}
                     >
                       <span className="w-20 shrink-0 text-[12px] text-fg-mid">
                         {t('media.series.episodeIndex', { n: ep.episodeNo })}
                       </span>
-                      {status === 'ready' ? (
+                      {/* BUG-1206：图存在就显示。status 只说明生成过程，不决定已存图可见性。 */}
+                      {result?.hasSprite || status === 'ready' ? (
                         <button
                           type="button"
                           onClick={() => openPreviewLightbox(readyIndex)}
@@ -5592,7 +5621,7 @@ export function SeriesDetail(props: {
                           />
                         </button>
                       ) : null}
-                      {status === 'ready' && result?.poster ? (
+                      {result?.poster ? (
                         <img
                           src={result.poster}
                           alt={t('media.previewFrames.poster')}

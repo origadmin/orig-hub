@@ -90,14 +90,17 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
   | `item_id` | `i64` | 条目 id | 必填 |
   | `status` | 枚举字符串 | 见 §6 状态表 | 未知值按 `failed` 呈现 |
   | `reason` | `string \| null` | 失败 / 退避原因原文 | `null` = 无原因（成功态） |
-  | `poster` | `string \| null` | 本条已落库的浏览图 data-uri | `status=ready` 时非空；未生成 / 失败为 `null` |
+  | `poster` | `string \| null` | 本条已落库的浏览图 data-uri | 已写入 `media_item.poster` 即非空，不受本次 `status` 成败遮蔽 |
+  | `has_sprite` | `bool` | 换图用雪碧图（manifest + jpg）是否已在盘 | `true` 即可显示帧图、可进换图器；与 `poster` 成败独立 |
+  | `has_poster` | `bool` | 卡片用浏览图是否已落库 | 与本次 `status` 成败独立 |
 
 - **实现约束**：
-  - 逐条串行调用 `ensure_sprite_manifest(&st, id).await`；`Ok(Some(_)) → ready`，`Ok(None) → not_applicable`，`Err(e) → classify_sprite_error(e)`。
+  - 逐条串行调用 `ensure_sprite_manifest(&st, id).await`；`Ok(Some(_)) → ready`，`Ok(None) → not_applicable`，`Err(e) → classify_sprite_error(e)`；**返回前统一回读两种产物事实**（M8）：雪碧图在盘 ⇒ `has_sprite=true`，浏览图落库 ⇒ `poster`/`has_poster` 非空。
   - `ensure_sprite_manifest()` 命中已有 json+jpg 或新生成完成后，都必须调用 `persist_browse_poster()`：从雪碧图中间帧裁剪并写 `media_item.poster` + 完成标记；缺标记时缓存命中也要补写，不 spawn ffmpeg。
+  - **M7 JPEG 色彩类型契约**：源雪碧图可能是带 alpha 的 PNG，`load_from_memory()` 得到 `Rgba8`；JPEG 编码器不接受 alpha，禁止把 `crop_imm().to_image()` 直接 `write_to(Jpeg)`。必须先经唯一出口 `encode_poster_jpeg()`：把 tile 按 alpha **合成到白底**再转 `Rgb8` 后编码。禁止 `to_rgb8()` 直接丢弃 alpha（透明像素会变黑，浏览图失真）。
   - 批量全局互斥（`SPRITE_BATCH_LOCK`），同键并发仍由 `SPRITE_LOCKS` 单飞兜底；同一内容键已有 json+jpg ⇒ `ensure_sprite_manifest` 直接返回缓存，**不重复 spawn**。
   - 仍过 `transcode_slots().acquire()`（在 `ensure_sprite_manifest` 内部，不另开闸门）；生成结束 permit 由 RAII 释放，ffmpeg 回 0。
-- **失败语义**：端点自身 500 只表示整体处理失败；单条失败一律通过 `results[].status/reason` 如实返回，**不折叠成整体失败**。浏览图落库失败也算该条 `failed`，原因原文保留。
+- **失败语义**：端点自身 500 只表示整体处理失败；单条失败一律通过 `results[].status/reason` 如实返回，**不折叠成整体失败**。浏览图落库失败但雪碧图已在盘 ⇒ `sprite_only` + 原文原因；雪碧图不在盘才是 `failed`，原因原文保留。两种情况下已存产物都必须按事实显示。
 - **缓存**：无前端缓存；每次点击都是显式动作。服务端产物按 content key 缓存，浏览图标记按同一 content key 失效。
 
 ### 4.2 `GET /api/media/items/:id/sprite`（既有，只读清单）
@@ -155,6 +158,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 | `missing` | 纯读状态端点确认尚未生成（后端只读端点返回 / 前端缺省） | `media.previewFrames.notGenerated` | 否 |
 | `pending` | 前端单条请求在途（**本地态**，后端不返回） | `media.previewFrames.generating` | 否 |
 | `ready` | manifest + jpg 在盘，且浏览图完成标记 + `poster` 已落库 | `media.previewFrames.ready` | 是 |
+| `sprite_only` | manifest + jpg 在盘，但浏览图未落库（含浏览图编码失败） | `media.previewFrames.spriteOnly` | 是（换图），浏览图失败仍可重试 |
 | `not_applicable` | 非 video / 无本地字节 / 无时长（`Ok(None)`） | `media.previewFrames.notApplicable` | 否 |
 | `not_found` | 条目不存在 | `media.previewFrames.notFound` | 否 |
 | `disabled` | ffmpeg 插件关闭 | `media.previewFrames.disabled` | 否，指向设置 |
@@ -172,7 +176,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 2. 显式生成期仍走 `transcode_slots()` 单闸门，上界沿用 BUG-997 / BUG-1044（≤2）；生成结束立即回 0。
 3. 唯一生成真源 `ensure_sprite_manifest()`；新增第二套 ffmpeg 拼图代码 ⇒ FAIL。
 4. 同内容键已有产物时重复点击不得 spawn ffmpeg；内容键变化（换源 / 重缓存）必须能重新生成。
-5. `ready` 必须同时满足「雪碧图在盘 + 浏览图落库」；只产雪碧图 ⇒ FAIL。
+5. `ready` 必须同时满足「雪碧图在盘 + 浏览图落库」；只产雪碧图 ⇒ 状态必须 `sprite_only`，且雪碧图仍可见可选，**不得**退化成 `missing`/整行隐藏（BUG-1206）。
 6. 纯读状态端点 / `/sprite/meta` / 换图器候选不得调用 `ensure_sprite_manifest()`、不得 spawn ffmpeg、不得写 DB。
 7. 生成中三条关闭路可用且取消后续条目；busy 期禁止关闭 ⇒ FAIL。
 8. `data-ready=0` 的换图候选不可点；视频候选必须渲染为抽帧格，不得 `<img src=video>`。
@@ -189,6 +193,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
   - 双语键 `media.previewFrames.*` 在 `zh-CN.json` / `en-US.json` 同时存在；`scripts/check-i18n-keys.py` PASS。
   - `tauri-shell/verify/verify_bug1201_preview_frames.cjs`：常态断言入口 / 批量端点 / 状态分型 / 单飞真源 / **生成完成存储（poster）** / **纯读状态端点** / **逐条可取消** / 播放期隔离 / 双语键 / UI 登记；`--teeth` 逐项反向变异必须 FAIL + exit 1（装回第二套 ffmpeg、移除播放期隔离、去掉 `data-ready=0` 禁用、把失败折叠成统一文案、绕过 `ensure_sprite_manifest`、回退整批 POST、删掉 poster 落库、把只读端点改回生成、busy 期禁关闭各自判红）。
   - `download-engine/verify/verify_bug1201_live_api.py --base <daemon>`：需 dev 栈运行；断言 422 边界、单条结果形状与状态分型、同键二次缓存命中、**ready 条目的 `poster` 非空且 `media_item.poster` 已落库**、**纯读 status 不触发生成**、生成结束 ffmpeg 归零；无 video 样本时相应项标 SKIP 不算绿。
+  - `cargo test -p orig-media browse_poster_tests`：Rgba8 透明 tile 必须能编成合法 JPEG（magic `FF D8 FF`），且透明像素合成白底而非黑；反向证伪：把 `encode_poster_jpeg()` 换回直接 `write_to(Jpeg)` 必须 FAIL。
 - **正向（真栈）**：媒体库详情点「生成浏览图」→ 面板列出本剧全部视频集；点「生成全部」后逐行变 `ready`，帧格真实出图；同一批再次点击不新增 ffmpeg 进程（`GET /api/media/transcode/active.count` 回 0）；打开换图器，本剧层的视频候选 `data-ready=1` 且可点选；换图写入后详情主图变化。
 - **反向（必须 FAIL + exit 1）**：① 在播放器打开状态下让入口渲染或让 `/sprite` 触发生成；② 换图器出现 `<img src=视频本体>` 或 `data-ready=0` 仍可点；③ 后端批量端点绕开 `ensure_sprite_manifest()` 自行 spawn ffmpeg；④ 把 `throttled` / `disabled` / `exhausted` 折叠成同一个「生成失败」；⑤ 换图器打开时同一 item 的 `/sprite` 请求随父重渲染递增（BUG-1057 回归）。
 - **门禁归属**：`npx tsc --noEmit`、`cargo test -p orig-media`、`cargo check -p orig-daemon`、`scripts/check-docs.py --changed-only docs/design/specs/feature-preview-frames.md`、`scripts/check_ui_entries.py`、`scripts/check-i18n-keys.py`、`tauri-shell/verify/MANIFEST.md`。
@@ -204,6 +209,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 | 2026-11-27 | 落地：详情入口 + 换图器单集入口 + 批量端点 + 双语 + UI/面台账；静态门 17/17、反向 6/6、单测 2/2、`cargo check` / `tsc` PASS | BUG-1201；本文件 `landed-in` |
 | 2026-11-30 | 用户交付后判 NG（三项承诺未兑现：卡死 / 只有帧图无浏览图 / 每次进入清零重新生成）；git-bug 复报 + stage 退回 `分析`，本文件补 M4 根因台账；本轮未改产品代码 | git-bug BUG-1201 `68b8dd6` 复报评论；本文件 M4 |
 | 2026-11-30 | 用户裁定「所有生成的图要么为了浏览，要么为了换图；核心还是生成完成存储」，否定逐项产品形态选项并要求三项一起修；本文件先落 M5 规格：一次生成完成落 poster + sprite 两类存储，纯读状态回填，逐条可取消 | 用户原话 M5；本文件 §1 / §4.1 / §4.5 / §4.6 / §5 / §6 / §7；git-bug BUG-1201 |
+| 2026-11-30 | 用户复报「图片生成异常: encode browse poster: The encoder or decoder for Jpeg does not support the color type `Rgba8`」；补 M7 JPEG 色彩类型契约，回写 BUG-1201（不新开号） | 用户原话 M7；本文件 §4.1；git-bug BUG-1201 `68b8dd6` |
 
 ## 复报诊断（2026-11-30，交付后 NG）
 
@@ -229,3 +235,5 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M4` | 2026-11-30「逐条抽帧生成；已生成的条目只读缓存，不会重复启动 ffmpeg。动作卡死,操作逻辑有问题. 图片只有帧图,从视频的浏览图没有. 每次进入都会清零重新生成.」 | 交付后 NG 复报：① 串行批量 + busy 期禁关闭 = 假死；② 只产雪碧图，无 `media_item.poster` 静态浏览图；③ 前端 `previewResults` 挂载即空，未读服务端缓存态。三项均**未修**，stage 退回 `分析`；当时「浏览图」准确所指未定，已由 M5 裁定为「写 `media_item.poster`，从雪碧图裁剪、不另起 ffmpeg」 | 本文件「复报诊断」节；git-bug BUG-1201 `68b8dd6` 复报评论；M5 |
 | `M5` | 2026-11-30「你的逻辑从底层就有问题,所有生成的图要么为了浏览,要么为了换图.核心还是生成完成存储. 这几个基础点解决了才是后续逻辑稳定的原因. 3个选项全都乱七八糟.」+「三项一起修」 | 用户否定产品形态选项，裁定底层模型：生成图按消费者分两类（浏览 / 换图），核心是**生成完成即存储**；三项一起修。落点：① 一次生成落雪碧图 + `media_item.poster`（从同一张雪碧图裁剪，零新增 ffmpeg）；② 前端逐条 POST、逐条回填、可取消、关闭不被 busy 挡住；③ 面板打开走纯读 status 端点回填，不再清零 | 本文件 §1 / §4.1 / §4.5 / §4.6 / §5 / §6 / §7；git-bug BUG-1201 |
 | `M6` | 2026-11-30 四图三报：「内容溢出了. 我提出的那些问题一个都没有改啊!」「按钮和内容重叠,影响观看效果,回退复发.」「标题逻辑失效,多个组,每个组包含一个或者多个视频,标题猜测完全无效化.」 | 交付后 NG：M5 的存储层修复未被用户认可，回退/关联问题扩为三项几何与标题逻辑缺陷。裁定三项均按结构修：下载弹窗三段式、收集规则动作层让位、多组入库标题猜测走 `cleanTitle` 公共真源；不推翻 M5 存储模型。BUG-1201 从 `stage:完成` 退回分析/执行 | `docs/design/specs/ui-regression-fixes-2026-11-30.md`；git-bug BUG-1201 |
+| `M7` | 2026-11-30「图片生成异常: encode browse poster: The encoder or decoder for Jpeg does not support the color type `Rgba8`」 | M5 落库出口的真实缺陷：雪碧图源为带 alpha 的 PNG 时，裁剪帧保留 `Rgba8`，JPEG 编码器直接拒绝。裁定写 JPEG 前统一经 `encode_poster_jpeg()` 把 alpha 合成白底再转 `Rgb8`；禁止丢弃 alpha（透明像素变黑）。已独立建 BUG-1205 | 本文件 §4.1；`download-engine/crates/orig-media/src/routes.rs`；git-bug BUG-1205 `d7ecb4c` |
+| `M8` | 2026-11-30「逐条生成并落库：雪碧图供换图，浏览图供媒体库卡片；再次打开只读已存结果，关闭即取消后续未提交条目。生图失败. 图存在应该给与浏览显示…逻辑警告大量修复毫无改进.」 | M7 只修编码出口，未修产物事实与显示状态的分裂：单一 `status` 让「浏览图失败」掩盖已落盘雪碧图，纯读端点把 `sprite_only` 压成 `missing`。裁定两种产物各有事实字段（`has_sprite` / `poster`+`has_poster`），显示与换图只认事实；新增 `sprite_only` 保留原文原因且仍可换图/重试；逐条 POST + abort 与纯读回填语义保持不变。已独立建 BUG-1206 | 本文件 §4.1 / §6；`download-engine/crates/orig-media/src/routes.rs`；`tauri-shell/src/components/media/SeriesDetail.tsx`；git-bug BUG-1206 `aee54a9` |

@@ -475,6 +475,7 @@
   "media.previewFrames.retryFailed": "Retry failed items",
   "media.previewFrames.progress": "Processed {done}/{total}",
   "media.previewFrames.ready": "Generated",
+  "media.previewFrames.spriteOnly": "Sprite saved, browse poster missing",
   "media.previewFrames.notApplicable": "Not applicable (not video / no local bytes / no duration)",
   "media.previewFrames.notFound": "Item not found",
   "media.previewFrames.disabled": "FFmpeg plugin is disabled",

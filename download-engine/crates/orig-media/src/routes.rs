@@ -7247,21 +7247,61 @@ async fn persist_browse_poster(
     Ok(Some(poster))
 }
 
-/// 纯读产物判据：只认磁盘清单 + jpg + 浏览图完成标记，不触发任何生成。
-async fn sprite_artifacts_ready(st: &AppState, item: &crate::media::MediaItem) -> (bool, bool) {
+/// BUG-1206：雪碧图（换图用）的**磁盘事实**，与浏览图状态互不遮蔽。
+/// 只认清单 + jpg，不认 poster/标记；已落盘就必须在面板里可见可用。
+async fn sprite_disk_ready(st: &AppState, item: &crate::media::MediaItem) -> bool {
     let dir = sprite_dir(st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), item.id);
     let (jpg, json) = sprite_files(&dir, &key);
-    let marker = sprite_poster_marker(&dir, &key);
-    let sprite_ready = tokio::fs::read_to_string(&json)
+    tokio::fs::read_to_string(&json)
         .await
         .ok()
         .and_then(|t| serde_json::from_str::<SpriteManifest>(&t).ok())
         .is_some()
-        && tokio::fs::metadata(&jpg).await.is_ok();
+        && tokio::fs::metadata(&jpg).await.is_ok()
+}
+
+/// 纯读产物判据：只认磁盘清单 + jpg + 浏览图完成标记，不触发任何生成。
+async fn sprite_artifacts_ready(st: &AppState, item: &crate::media::MediaItem) -> (bool, bool) {
+    let dir = sprite_dir(st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), item.id);
+    let marker = sprite_poster_marker(&dir, &key);
+    let sprite_ready = sprite_disk_ready(st, item).await;
     let poster_ready = tokio::fs::metadata(&marker).await.is_ok()
         && item.poster.as_deref().is_some_and(|p| !p.trim().is_empty());
     (sprite_ready, poster_ready)
+}
+
+/// BUG-1206：产物事实优先于「整批操作成败」。
+/// 雪碧图已在盘、浏览图未落库 ⇒ `sprite_only`，不能退化成 `missing` 或纯 `failed`。
+fn sprite_status_of(sprite_ready: bool, poster_ready: bool) -> &'static str {
+    match (sprite_ready, poster_ready) {
+        (true, true) => "ready",
+        (true, false) => "sprite_only",
+        _ => "missing",
+    }
+}
+
+/// BUG-1206：生成出错但雪碧图已落盘时，保留错误原文、状态降为可行动的 `sprite_only`。
+fn sprite_generate_status(err: &str, has_sprite: bool) -> (&'static str, String) {
+    let (status, reason) = classify_sprite_error(err);
+    if has_sprite && matches!(status, "failed" | "exhausted" | "throttled") {
+        ("sprite_only", reason)
+    } else {
+        (status, reason)
+    }
+}
+
+/// BUG-1206：一次只读取回两种产物事实，供生成结果/状态端点共用同一把尺子。
+async fn sprite_artifact_facts(st: &AppState, id: i64) -> (bool, Option<String>) {
+    let Some(item) = st.store.get_media_item(id).await.ok().flatten() else {
+        return (false, None);
+    };
+    let has_sprite = sprite_disk_ready(st, &item).await;
+    let poster = item
+        .poster
+        .filter(|p| !p.trim().is_empty());
+    (has_sprite, poster)
 }
 
 /// 取（必要时生成）条目雪碧图。`Ok(None)` = 条目不具备生成条件（无字节/无时长/无 ffmpeg）。
@@ -7565,6 +7605,10 @@ pub struct SpriteGenerateResult {
     reason: Option<String>,
     /// BUG-1201 M5：ready 时同批返回已落库的浏览图，前端直接展示，不再二次请求。
     poster: Option<String>,
+    /// BUG-1206：换图用雪碧图是否已在盘；与 poster 成败独立。
+    has_sprite: bool,
+    /// BUG-1206：卡片用浏览图是否已写入 `media_item.poster`。
+    has_poster: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -7621,25 +7665,34 @@ pub async fn generate_sprite_batch(
     let _batch_guard = SPRITE_BATCH_LOCK.lock().await;
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
-        let (status, reason, poster) = match ensure_sprite_manifest(&st, id).await {
+        let (status, reason, generated_poster) = match ensure_sprite_manifest(&st, id).await {
             Ok(Some(m)) => match persist_browse_poster(&st, id, &m).await {
                 Ok(p) => ("ready", None, p),
                 Err(e) => {
-                    let (s, r) = classify_sprite_error(&e);
-                    (s, Some(r), None)
+                    let (has_sprite, stored) = sprite_artifact_facts(&st, id).await;
+                    let (s, r) = sprite_generate_status(&e, has_sprite);
+                    (s, Some(r), stored)
                 }
             },
             Ok(None) => ("not_applicable", None, None),
             Err(e) => {
-                let (s, r) = classify_sprite_error(&e);
-                (s, Some(r), None)
+                let (has_sprite, stored) = sprite_artifact_facts(&st, id).await;
+                let (s, r) = sprite_generate_status(&e, has_sprite);
+                (s, Some(r), stored)
             }
         };
+        // BUG-1206：产物事实在返回前统一回读一次。ffmpeg 失败但旧雪碧图仍在盘，
+        // 或浏览图编码失败但 media_item.poster 已存在，都必须原样交给面板显示。
+        let (has_sprite, stored_poster) = sprite_artifact_facts(&st, id).await;
+        let poster = generated_poster.or(stored_poster);
+        let has_poster = poster.as_ref().is_some_and(|p| !p.trim().is_empty());
         results.push(SpriteGenerateResult {
             item_id: id,
             status,
             reason,
             poster,
+            has_sprite,
+            has_poster,
         });
     }
     Ok(Json(SpriteGenerateResponse { results }))
@@ -7660,6 +7713,8 @@ pub struct SpriteStatusItem {
     status: &'static str,
     reason: Option<String>,
     poster: Option<String>,
+    /// BUG-1206：换图用雪碧图是否已在盘的只读事实。
+    has_sprite: bool,
     has_poster: bool,
 }
 
@@ -7699,6 +7754,7 @@ pub async fn sprite_status_batch(
                     status: "not_found",
                     reason: Some("media item not found".to_string()),
                     poster: None,
+                    has_sprite: false,
                     has_poster: false,
                 });
                 continue;
@@ -7709,6 +7765,7 @@ pub async fn sprite_status_batch(
                     status: "failed",
                     reason: Some(e.to_string()),
                     poster: None,
+                    has_sprite: false,
                     has_poster: false,
                 });
                 continue;
@@ -7720,26 +7777,26 @@ pub async fn sprite_status_batch(
                 status: "not_applicable",
                 reason: None,
                 poster: None,
+                has_sprite: false,
                 has_poster: false,
             });
             continue;
         }
         let (sprite_ready, poster_ready) = sprite_artifacts_ready(&st, &item).await;
         let poster = item.poster.clone().filter(|p| !p.trim().is_empty());
-        let (status, reason) = if sprite_ready && poster_ready {
-            ("ready", None)
+        let status = sprite_status_of(sprite_ready, poster_ready);
+        let reason = if sprite_ready && !poster_ready {
+            Some("browse poster not persisted yet".to_string())
+        } else if !sprite_ready {
+            Some("sprite not generated yet".to_string())
         } else {
-            let reason_text = if sprite_ready {
-                "browse poster not persisted yet"
-            } else {
-                "sprite not generated yet"
-            };
-            ("missing", Some(reason_text.to_string()))
+            None
         };
         items.push(SpriteStatusItem {
             item_id: id,
             status,
             reason,
+            has_sprite: sprite_ready,
             has_poster: poster.is_some(),
             poster,
         });
@@ -14654,6 +14711,28 @@ mod tests {
         assert_eq!(super::sprite_poster_tile_index(1), 0);
         assert_eq!(super::sprite_poster_tile_index(10), 5);
         assert_eq!(super::sprite_poster_tile_index(11), 5);
+    }
+
+    /// BUG-1206：两种产物事实不能被单一状态吞掉。反向证伪：把只读状态改回
+    /// `sprite_ready && poster_ready ? ready : missing` 时本用例必败。
+    #[test]
+    fn sprite_status_keeps_saved_sprite_visible_bug1206() {
+        assert_eq!(super::sprite_status_of(true, true), "ready");
+        assert_eq!(super::sprite_status_of(true, false), "sprite_only");
+        assert_eq!(super::sprite_status_of(false, true), "missing");
+        assert_eq!(super::sprite_status_of(false, false), "missing");
+    }
+
+    /// BUG-1206：浏览图编码失败但雪碧图已落盘 ⇒ 可行动状态 + 原文保留。
+    #[test]
+    fn sprite_generate_status_keeps_reason_with_saved_sprite_bug1206() {
+        let err = "encode browse poster: The encoder or decoder for Jpeg does not support the color type Rgba8";
+        let (status, reason) = super::sprite_generate_status(err, true);
+        assert_eq!(status, "sprite_only");
+        assert_eq!(reason, err);
+        let (status, reason) = super::sprite_generate_status(err, false);
+        assert_eq!(status, "failed");
+        assert_eq!(reason, err);
     }
 
     /// BUG-1205：Rgba8 裁片必须经唯一出口按 alpha 合成白底后编码 JPEG。
