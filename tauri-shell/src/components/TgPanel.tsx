@@ -3271,7 +3271,52 @@ export function TgPanel(
               </Button>
             </div>
             {filterOpen && (
-              <div id="tg-filter-list-body" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
+              <>
+                {/*
+                 * BUG-1211 M4：检索框必须在滚动体**之外**。
+                 * 放在 `#tg-filter-list-body`（overflow-y-auto）里时，输入框 focus ring
+                 * 的右/下两边被容器裁掉（实测 body 仅 25px）；`Input.stripSizing()` 还会
+                 * 静默剥掉调用方的 h-9 / text-[12px]。这里用 bare 复合字段：外层画唯一
+                 * 可见框并给足 36px，清空键常驻在同一外层内。
+                 */}
+                {filterSearchOpen && (
+                  <div id="tg-filter-search-field" className="shrink-0 px-1.5 pb-1.5">
+                    <div className="relative flex h-9 items-center rounded border border-border-subtle bg-surface px-2 focus-within:ring-2 focus-within:ring-accent/50">
+                      <Input
+                        bare
+                        autoFocus
+                        value={filterQuery}
+                        onChange={(e) => setFilterQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') closeFilterSearch()
+                        }}
+                        placeholder={t('tg.filterSearchPlaceholder')}
+                        aria-label={t('tg.filterSearchPlaceholder')}
+                        data-testid="tg-filter-search"
+                        className="min-w-0 flex-1 pr-7"
+                      />
+                      {/* BUG-1211 M4：清空键常驻（空态淡化但可见），且收进外层可见框内。 */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const input = e.currentTarget.parentElement?.querySelector('input')
+                          setFilterQuery('')
+                          input?.focus()
+                        }}
+                        className={cn(
+                          'absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong',
+                          !filterQuery.trim() && 'opacity-40',
+                        )}
+                        title={t('common.clear')}
+                        aria-label={t('common.clear')}
+                        data-testid="tg-filter-search-clear"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div id="tg-filter-list-body" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
                 {/*
                  * BUG-329/439 收敛：新建筛选输入框收成「点 + 展开 / 再点 + 或 Esc 收起」
                  * 的行内形态，紧贴 + 所在节头下方，不再浮层遮挡内容。
@@ -3406,43 +3451,8 @@ export function TgPanel(
                     </div>
                   </div>
                 )}
-              {/* 节内检索框（BUG-439：折叠）—— 规则量级 ≤ 几百，纯客户端过滤。
-                   BUG-320 纪律说的是「入口不得随数据量显现/消失」：按钮常驻满足它，
-                   这里折的是一行 Input 的版面，不是把入口藏掉。 */}
-              {filterSearchOpen && (
-                <div id="tg-filter-search-field" className="relative px-1 pb-1">
-                  <Input
-                    autoFocus
-                    value={filterQuery}
-                    onChange={(e) => setFilterQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') closeFilterSearch()
-                    }}
-                    placeholder={t('tg.filterSearchPlaceholder')}
-                    aria-label={t('tg.filterSearchPlaceholder')}
-                    data-testid="tg-filter-search"
-                    className="h-9 pr-8 text-[12px]"
-                  />
-                  {/* BUG-1211 M2：清空键常驻（空态淡化但可见）；清空后焦点仍留在输入框。 */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      const input = e.currentTarget.parentElement?.querySelector('input')
-                      setFilterQuery('')
-                      input?.focus()
-                    }}
-                    className={cn(
-                      'absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-muted transition-colors hover:bg-surface-2 hover:text-fg-strong',
-                      !filterQuery.trim() && 'opacity-40',
-                    )}
-                    title={t('common.clear')}
-                    aria-label={t('common.clear')}
-                    data-testid="tg-filter-search-clear"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
+                {/* BUG-1211 M4：节内检索框已移至本滚动体之外（见上方
+                    `#tg-filter-search-field`）——留在 overflow-y-auto 内会被裁边框。 */}
                 {/* BUG-390：命中数作用域可见性 —— count_filter_hits 只统计「监控中」
                     频道的消息（filter_ignores_unmonitored_channels 钉死该语义），
                     监控列表为空时全部关键词恒 0，被读成「数据全没了」。让 0 自带
@@ -3677,7 +3687,8 @@ export function TgPanel(
                     })
                   )}
                 </div>
-              </div>
+                </div>
+              </>
             )}
           </section>
         </div>
@@ -3957,11 +3968,9 @@ export function TgPanel(
                       }
                       return (
                         <div key={rk} className="mb-0.5">
-                          {/* ★ BUG-768（用户三报：「我说的是一套模板的样式,现在完全不一样.
-                              基础的列表数据就不一致」）：查询命中行与收集规则命中行渲染
-                              **同一个** `TgHitRow`（`components/tg/TgHitUnit.tsx`）——
-                              结构、字段、meta 顺序只有一份；查询行此前缺类型/大小/频道，
-                              统一后给全。行 = 「展开这条内容」（BUG-151）。 */}
+                          {/* ★ BUG-768：查询命中行与收集规则命中行渲染同一个 `TgHitRow`。
+                              BUG-1211 M4：展开详情作为 children 收进外壳，不再作为兄弟节点
+                              脱离卡片边界（用户截图里「在 TG 中查看」曾落在边框外下方）。 */}
                           <TgHitRow
                             item={hitView}
                             open={open}
@@ -3979,44 +3988,42 @@ export function TgPanel(
                                 onClick={() => onBubbleOpenLink(hitView.channelId, hitView.messageId)}
                               />
                             }
-                          />
-
-                          {/* ★ 展开详情 = 入库面模板 `TgHitDetail`（与收集规则命中**同一份**）。
-                              此前这里渲染 feed 的 `MessageBubble`（聊天气泡形态）——
-                              「查询展开是气泡、收集展开是面板卡」＝两套完全不同的样子。
-                              入库面动作 = 「缓存入库」（BUG-667：零播放）。 */}
-                          {open ? (
-                            <div className="px-2 pb-1 pt-0.5">
-                              <TgHitDetail
-                                testId="tg-hit-detail"
-                                item={hitView}
-                                caption={hit.caption}
-                                status={stateChip}
-                                progress={singleProgress.get(hit.messageId)}
-                                onOpenContent={onBubbleOpenLink}
-                                belowCaption={
-                                  /* BUG-544-B：正文里的 t.me 链接卡照常给（应用内定位） */
-                                  <LinkEmbeds
-                                    text={hit.caption}
-                                    onOpen={onBubbleOpenLink}
-                                    onIngest={onBubbleCacheIngest}
-                                    onIngestGroup={onAlbumCacheIngest}
-                                  />
-                                }
-                                actions={
-                                  /* §4：入库动作也走规格按钮（此前是第三种 Button 外观）。 */
-                                  state === 'caching' || state === 'queued' || state === 'cached' ? null : (
-                                    <TgCardActionButton
-                                      action="ingest"
-                                      label={zh ? '缓存入库' : 'Cache & ingest'}
-                                      testId="tg-hit-cache-ingest"
-                                      onClick={() => onBubbleCacheIngest(item)}
+                          >
+                            {/* 展开详情 = 入库面模板 `TgHitDetail`（与收集规则命中同一份）；
+                                入库面动作 = 「缓存入库」（BUG-667：零播放）。 */}
+                            {open ? (
+                              <div className="px-2 pb-1 pt-0.5">
+                                <TgHitDetail
+                                  testId="tg-hit-detail"
+                                  item={hitView}
+                                  caption={hit.caption}
+                                  status={stateChip}
+                                  progress={singleProgress.get(hit.messageId)}
+                                  onOpenContent={onBubbleOpenLink}
+                                  belowCaption={
+                                    /* BUG-544-B：正文里的 t.me 链接卡照常给（应用内定位） */
+                                    <LinkEmbeds
+                                      text={hit.caption}
+                                      onOpen={onBubbleOpenLink}
+                                      onIngest={onBubbleCacheIngest}
+                                      onIngestGroup={onAlbumCacheIngest}
                                     />
-                                  )
-                                }
-                              />
-                            </div>
-                          ) : null}
+                                  }
+                                  actions={
+                                    /* §4：入库动作也走规格按钮（此前是第三种 Button 外观）。 */
+                                    state === 'caching' || state === 'queued' || state === 'cached' ? null : (
+                                      <TgCardActionButton
+                                        action="ingest"
+                                        label={zh ? '缓存入库' : 'Cache & ingest'}
+                                        testId="tg-hit-cache-ingest"
+                                        onClick={() => onBubbleCacheIngest(item)}
+                                      />
+                                    )
+                                  }
+                                />
+                              </div>
+                            ) : null}
+                          </TgHitRow>
                         </div>
                       )
                     })}
@@ -4663,66 +4670,68 @@ const LinkEmbeds = memo(function LinkEmbeds({
                   onClick={() => onOpen(p.chatId, p.messageId)}
                 />
               }
-            />
-            {open ? (
-              <TgCardDetail
-                view={view}
-                tone="nested"
-                caption={p.item.caption}
-                testId="tg-link-detail"
-                /* 跳转唯一出口 = APP 内定位。此前链接卡另有一个
-                   `<a target="_blank">` 网页外跳（tg.linkOpenOriginal），
-                   是用户明确点名的「禁止的网页外跳」，已删除。 */
-                onOpenContent={onOpen}
-                openLabel={t('tg.linkOpenInApp')}
-                openTestId="tg-link-open-app"
-                /* 来源标识只进详情，不进折叠行：三面折叠行逐字同构。 */
-                belowCaption={
-                  <div className="mb-1 flex items-center gap-1">
-                    <TgLinkOriginChip />
-                    <TgLinkGroupChip
-                      groupId={p.item.groupId}
-                      label={album ? t('tg.linkAlbumGroupCount', { n: album.length }) : t('tg.linkAlbumGroup')}
-                    />
-                  </div>
-                }
-                actions={
-                  <>
-                    {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
-                        转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。 */}
-                    {onIngest ? (
-                      <TgCardActionButton
-                        action="ingest"
-                        label={t('tg.linkIngest')}
-                        testId="tg-link-ingest"
-                        title={t('tg.linkIngestHint')}
-                        onClick={() =>
-                          onIngest({
-                            ...fromLive(p.chatId, { ...p.item, id: p.messageId }),
-                            channelTitle,
-                          })
-                        }
+            >
+              {/* BUG-1211 M4：展开详情收进本卡外壳，不再作为兄弟节点落到卡片边界之外。 */}
+              {open ? (
+                <TgCardDetail
+                  view={view}
+                  tone="nested"
+                  caption={p.item.caption}
+                  testId="tg-link-detail"
+                  /* 跳转唯一出口 = APP 内定位。此前链接卡另有一个
+                     `<a target="_blank">` 网页外跳（tg.linkOpenOriginal），
+                     是用户明确点名的「禁止的网页外跳」，已删除。 */
+                  onOpenContent={onOpen}
+                  openLabel={t('tg.linkOpenInApp')}
+                  openTestId="tg-link-open-app"
+                  /* 来源标识只进详情，不进折叠行：三面折叠行逐字同构。 */
+                  belowCaption={
+                    <div className="mb-1 flex items-center gap-1">
+                      <TgLinkOriginChip />
+                      <TgLinkGroupChip
+                        groupId={p.item.groupId}
+                        label={album ? t('tg.linkAlbumGroupCount', { n: album.length }) : t('tg.linkAlbumGroup')}
                       />
-                    ) : null}
-                    {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
-                        走 album 入队链路；成员以 preview.chatId 为归属，channelTitle 用被引用会话标题。 */}
-                    {onIngestGroup && album ? (
-                      <TgCardActionButton
-                        action="ingestGroup"
-                        label={t('tg.linkIngestGroup', { n: album.length })}
-                        testId="tg-link-ingest-group"
-                        onClick={() => {
-                          const items = album.map((m) =>
-                            Object.assign(fromLive(p.chatId, m), { channelTitle }),
-                          )
-                          onIngestGroup(items)
-                        }}
-                      />
-                    ) : null}
-                  </>
-                }
-              />
-            ) : null}
+                    </div>
+                  }
+                  actions={
+                    <>
+                      {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
+                          转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。 */}
+                      {onIngest ? (
+                        <TgCardActionButton
+                          action="ingest"
+                          label={t('tg.linkIngest')}
+                          testId="tg-link-ingest"
+                          title={t('tg.linkIngestHint')}
+                          onClick={() =>
+                            onIngest({
+                              ...fromLive(p.chatId, { ...p.item, id: p.messageId }),
+                              channelTitle,
+                            })
+                          }
+                        />
+                      ) : null}
+                      {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
+                          走 album 入队链路；成员以 preview.chatId 为归属，channelTitle 用被引用会话标题。 */}
+                      {onIngestGroup && album ? (
+                        <TgCardActionButton
+                          action="ingestGroup"
+                          label={t('tg.linkIngestGroup', { n: album.length })}
+                          testId="tg-link-ingest-group"
+                          onClick={() => {
+                            const items = album.map((m) =>
+                              Object.assign(fromLive(p.chatId, m), { channelTitle }),
+                            )
+                            onIngestGroup(items)
+                          }}
+                        />
+                      ) : null}
+                    </>
+                  }
+                />
+              ) : null}
+            </TgCardRow>
           </div>
         )
       })}
@@ -4820,26 +4829,29 @@ const MessageBubble = memo(function MessageBubble(props: {
         tagTestId="caption-tag"
         dataAttrs={{ 'data-testid': 'tg-bubble-shell' }}
         onOpenContent={onOpenLink}
-      />
-      {open ? (
-        <TgCardDetail
-          view={view}
-          caption={m.caption}
-          status={statusNode}
-          progress={progressNode}
-          onMediaActivate={mediaActivate}
-          onOpenContent={onOpenLink}
-          openTestId="tg-link-open-app"
-          belowCaption={
-            <LinkEmbeds
-              text={m.caption}
-              onOpen={onOpenLink}
-              onIngest={onLinkIngest}
-              onIngestGroup={onLinkIngestGroup}
-            />
-          }
-        />
-      ) : null}
+      >
+        {/* BUG-1211 M4：频道流展开详情同样收进唯一模板外壳，
+            与查询命中 / 收集命中 / 链接卡四处同构，不再有按钮掉到卡片外。 */}
+        {open ? (
+          <TgCardDetail
+            view={view}
+            caption={m.caption}
+            status={statusNode}
+            progress={progressNode}
+            onMediaActivate={mediaActivate}
+            onOpenContent={onOpenLink}
+            openTestId="tg-link-open-app"
+            belowCaption={
+              <LinkEmbeds
+                text={m.caption}
+                onOpen={onOpenLink}
+                onIngest={onLinkIngest}
+                onIngestGroup={onLinkIngestGroup}
+              />
+            }
+          />
+        ) : null}
+      </TgCardRow>
     </div>
   )
 })
