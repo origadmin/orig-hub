@@ -54,6 +54,8 @@ import { describeUiError } from '../lib/tgReason'
 // BUG-1063：组内序预览与入库落位共用同一套区间解析 / 展开算法。
 import { buildLandingRows, parseEpisodeRange } from '../domains/tg/ingestLanding'
 import type { EpisodeParseRules } from '../domains/tg/ingestLanding'
+// BUG-1201 / M6-3：多组入库标题猜测唯一入口（清理复用 lib/titleClean.ts）。
+import { guessBatchTitle, guessIngestTitle } from '../domains/tg/ingestTitle'
 import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
 
@@ -375,15 +377,20 @@ function rememberUnits(filterId: number, keys: Iterable<string>): void {
   }
 }
 
-/** 单元标题：组内第一条带 caption 的（相册标题只落在那一条上）→ 文件名 → 相册计数。 */
+/**
+ * 单元标题：组内第一条带 caption 的（相册标题只落在那一条上）→ 文件名 → 相册计数。
+ *
+ * BUG-1201 / M6-3：不能把纯集号 caption（`EP23`）当剧名。先走 `guessIngestTitle`
+ * 剥集号 / 推广语 / 装饰器；剥空则继续找下一条候选，全空才回落到相册计数。
+ */
 function unitTitle(u: HitUnit): string {
   for (const m of u.members) {
-    const cap = (m.caption ?? '').split('\n')[0].trim()
-    if (cap) return cap
+    const guessed = guessIngestTitle(m.caption)
+    if (guessed) return guessed
   }
   for (const m of u.members) {
-    const name = (m.fileName ?? '').trim()
-    if (name) return name
+    const guessed = guessIngestTitle(m.fileName)
+    if (guessed) return guessed
   }
   return t('tg.albumN', { n: u.members.length })
 }
@@ -736,7 +743,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     }
     // BUG-595：先确认归到哪部剧（同一个弹窗）。取消 ⇒ 整批不入队，
     // 不留「一半已入队、一半没入」的中间态。
-    const defaultTitle = (filter.keyword || filter.label || '').trim()
+    /**
+     * BUG-1201 / M6-3：筛选词是用户显式输入的剧名，优先级最高；组内 caption 只用于
+     * 组标题展示与候选投票，纯集号（EP23）不得当剧名。集号推断仍走 buildLandingRows。
+     */
+    const fallbackTitle = (filter.keyword || filter.label || '').trim()
     // BUG-965 / BUG-1063：组内序预览直接读 buildLandingRows，不再由本地单数字正则另算。
     const groupDescs: IngestGroupDesc[] = picked.map((u) => {
       const missing = u.members.filter((m) => !m.downloaded)
@@ -756,16 +767,25 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         epMaxInSeason: 0,
         hasChosenSeries: false,
       })
+      const captionTitle = u.members
+        .map((m) => guessIngestTitle(m.caption))
+        .find((x) => x.length > 0)
+      const fileNameTitle = captionTitle
+        ? undefined
+        : u.members.map((m) => guessIngestTitle(m.fileName)).find((x) => x.length > 0)
+      const groupTitle =
+        captionTitle || fileNameTitle || fallbackTitle || t('tg.albumN', { n: missing.length })
       return {
         key: u.key,
         channelId: u.channelId,
         groupId: u.groupId,
-        title: (u.members.find((m) => (m.caption || '').trim())?.caption || filter.keyword || filter.label || '')
-          .split('\n')[0].trim() || u.key,
+        title: groupTitle,
         count: missing.length,
         videos: videoMembers.map((m, i) => ({
           messageId: m.messageId,
-          title: (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
+          title:
+            guessIngestTitle(m.caption || m.fileName) ||
+            (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
           ep: landing[i]?.episodeNo || null,
           kind: 'video' as const,
         })),
@@ -773,6 +793,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         photos: photoMembers.map((m) => m.messageId).sort((a, b) => a - b),
       }
     })
+    // 显式筛选词优先；无筛选词时才按多组清理后的标题多数投票。
+    const defaultTitle = guessBatchTitle(
+      fallbackTitle,
+      groupDescs.map((g) => g.title),
+    )
     const choice = onChooseIngestTitle
       ? await onChooseIngestTitle(defaultTitle, picked.length, groupDescs)
       : { title: defaultTitle }

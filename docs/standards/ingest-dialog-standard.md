@@ -135,6 +135,19 @@ enforced-by: `tauri-shell/src/components/TgPanel.tsx` FilterCacheDialog + `docs/
 | 带圈 ? | `rounded-full` + hover 底、**无 border** | `buttons.md` §3 |
 | 浮层关闭 | 遮罩不关闭、Esc 可关、显式关闭控件 | `dialog.md` D1–D3 |
 
+### D7-a 多组标题猜测：清理后的公共标题优先（2026-11-30 M6-3）
+
+> 用户原话：「标题逻辑失效,多个组,每个组包含一个或者多个视频,标题猜测完全无效化.」
+> 截图：组行 `EP23 / EP22 / EP21…` + `组内序: EP1`。
+
+- 组标题与批次默认标题统一走 `domains/tg/ingestTitle.ts`，清理实现复用 `lib/titleClean.ts::cleanTitle()`；
+  禁止在 `TgFilterPanel` / `TgPanel` 里另写第二套正则。
+- 纯集号 caption（如 `EP23`，`cleanTitle().fellBack=true`）**不得**当剧名；组标题回落到筛选词 / 显示名。
+- 批次标题优先取用户显式筛选词 `filter.keyword || filter.label`；只有它为空时，才按多组清理标题多数投票。
+- 组数、每组条数变化不得改变同一条 caption 的清理结果；集号推断仍由 `buildLandingRows` 负责，本条不改集号。
+
+反向判据与纯函数夹具见 `docs/design/specs/ui-regression-fixes-2026-11-30.md §5`。
+
 ### D7 归属唯一入口：冲突不提供第二条通道（2026-11-25 用户裁定，取代同日早版双出口）
 
 > 依据：`docs/rules/interaction-change-gate.md` §1/§2。用户原话：「顶部视频选择框代表内容加入这个剧集……

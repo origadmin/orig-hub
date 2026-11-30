@@ -3508,8 +3508,21 @@ export function TgPanel(
                             data-testid="tg-filter-chip"
                             className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
                           >
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-[13px] font-medium text-fg-strong">
+                            {/* M6-2：动作层绝对定位，常态不占位；可见时内容区让出 100px，
+                                标题继续 truncate，不再被 ✓/✕ 压住（BUG-668/765 不回退）。 */}
+                            <div
+                              className={cn(
+                                'min-w-0 flex-1',
+                                active
+                                  ? 'pr-[100px]'
+                                  : 'group-hover:pr-[100px] group-focus-within:pr-[100px]',
+                              )}
+                            >
+                              <p
+                                className="truncate text-[13px] font-medium text-fg-strong"
+                                title={f.label}
+                                data-testid="tg-filter-row-label"
+                              >
                                 {f.label}
                               </p>
                               {!sameAsKeyword && (

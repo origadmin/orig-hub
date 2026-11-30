@@ -12,9 +12,11 @@
  *      且 `tg-filter-done` 中心的 `elementFromPoint` 命中该按钮（不是被行按钮盖住）。
  *   C3 键盘可达：focus 行内第一个可聚焦元素后，动作层同样 opacity = 1（`focus-within`）。
  *   C4 当前项恒显：`active` 行的动作层 opacity = 1（「存在≠可用」的唯一例外）。
+ *   C5（M6-2）动作层可见时标题不与按钮重叠：`tg-filter-row-label.right <= actions.left + 2px`。
  *
  * 反向证伪：把动作层改回常驻（去掉 `absolute` / 去掉 `opacity-0`）⇒ C1 必红；
- * 去掉 `group-focus-within:*` ⇒ C3 必红。改任一处重跑，仍全绿说明断言恒绿。
+ * 去掉 `group-focus-within:*` ⇒ C3 必红；去掉标题区的让位 padding ⇒ C5 必红。
+ * 改任一处重跑，仍全绿说明断言恒绿。
  *
  * 前提：TG 已启用且至少有 1 条收集规则；没有规则时 C1..C4 记 SKIP（不是 PASS）。
  *
@@ -68,11 +70,34 @@ async function main() {
     await page.goto(APP_URL, { waitForRoot: true, settleMs: 1500 })
     console.log('[verify] navigated to', APP_URL, 'viewport', JSON.stringify(VIEWPORT))
 
-    // 进 TG 域并展开收集规则节
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-tg"]'), {
+    // 进 TG 域并展开收集规则节（BUG-1185 后 TG 入口收进「插件」父行）。
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="nav-plugins"]'), {
       timeout: 15000,
     })
-    await page.evaluate(() => document.querySelector('[data-testid="nav-tg"]').click())
+    await page.evaluate(() => {
+      if (!document.querySelector('[data-testid="nav-tg"]')) {
+        document.querySelector('[data-testid="nav-plugins"]').click()
+      }
+    })
+    const tgNav = await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="nav-tg"]')
+      if (!btn) return false
+      btn.click()
+      return true
+    })
+    if (!tgNav) {
+      for (const name of [
+        'C1 常驻不占位',
+        'C2 悬停可见可点',
+        'C3 键盘可达',
+        'C4 当前项恒显',
+        'C5 标题不与动作层重叠',
+      ]) {
+        skip(name, '当前环境没有 TG 服务入口（nav-tg 不存在），无法测量')
+      }
+      console.log('\n[verify] 0 failed（5 skipped）')
+      return 0
+    }
     await page.waitForFunction(
       () => !!document.querySelector('[data-testid="filter-collapse-toggle"]'),
       { timeout: 20000 },
@@ -93,7 +118,8 @@ async function main() {
       skip('C2 悬停可见可点', '同上')
       skip('C3 键盘可达', '同上')
       skip('C4 当前项恒显', '同上')
-      console.log('\n[verify] 0 failed（4 skipped）')
+      skip('C5 标题不与动作层重叠', '同上')
+      console.log('\n[verify] 0 failed（5 skipped）')
       return 0
     }
     console.log(`[verify] rows=${rowCount} (展开前 ${rows})`)
@@ -169,6 +195,34 @@ async function main() {
     })
     if (c4.skipped) skip('C4 当前项恒显', '当前没有打开中的规则')
     else check('C4 当前项恒显（active ⇒ opacity=1）', c4.ok === true, JSON.stringify(c4))
+
+    /* ── C5（M6-2）：动作层可见时标题文字不得被压住 ─────────────────── */
+    const c5 = await page.evaluate(async () => {
+      const row = document.querySelector('[data-testid="tg-filter-row"]')
+      const label = row?.querySelector('[data-testid="tg-filter-row-label"]')
+      const acts = row?.querySelector('[data-testid="tg-filter-row-actions"]')
+      if (!row || !label || !acts) return { ok: false, why: '缺少 label / actions 节点' }
+      const box = row.getBoundingClientRect()
+      const target = document.elementFromPoint(box.left + 20, box.top + box.height / 2)
+      if (!target) return { ok: false, why: 'elementFromPoint 为空' }
+      target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      await new Promise((r) => setTimeout(r, 260))
+      const lr = label.getBoundingClientRect()
+      const ar = acts.getBoundingClientRect()
+      const opacity = getComputedStyle(acts).opacity
+      return {
+        ok: opacity === '1' && lr.right <= ar.left + 2,
+        labelRight: Number(lr.right.toFixed(1)),
+        actionsLeft: Number(ar.left.toFixed(1)),
+        opacity,
+      }
+    })
+    check(
+      'C5 标题不与动作层重叠（label.right <= actions.left + 2px）',
+      c5.ok === true,
+      JSON.stringify(c5),
+    )
 
     const failed = checks.filter((c) => !c.pass).length
     console.log(`\n[verify] ${failed === 0 ? 'ALL PASS' : failed + ' FAILED'} (${checks.length} checks)`)

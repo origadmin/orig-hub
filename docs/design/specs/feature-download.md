@@ -93,6 +93,11 @@ ref: docs/standards/design-doc-standard.md（14 章模板）；docs/design/INDEX
 `docs/standards/style.md`、`docs/standards/dialog.md`（浮层禁点框外关闭）、
 `docs/standards/context-actions.md`（顶栏动作归属表）。
 
+**新建下载弹窗几何（M6 / 2026-11-30）**：`AddDownloadDialog.tsx` 采用 header `shrink-0` / body
+`min-h-0 flex-1 overflow-y-auto` / footer `shrink-0` 三段式；`max-h-[calc(100vh-48px)]`，长内容下
+`add-dialog-start` 必须仍可达。判据与反向证伪见
+[`specs/ui-regression-fixes-2026-11-30.md §3`](ui-regression-fixes-2026-11-30.md)。
+
 ## 5. 展示说明
 
 - **容器**：`tauri-shell/src/domains/download/DownloadPanel.tsx` → `VirtualList<DLRow>`（虚拟列表，行型由 `DLRow` 判别）。

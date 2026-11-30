@@ -68,7 +68,19 @@ useEffect(() => {
 - 退出码非 0 即不合格。存量 21 处按 `BUG-666` §5.2 分批清零，
   每批 ≤ 5 文件（`ui-change-protocol.md` P2）。
 
-## D7 与其它标准的关系
+## D7 三段式高度契约（2026-11-30 M6 补订）
+
+凡弹窗内容可能超过视口高度（表单、列表、批量编排等），面板必须是三段式：
+
+- 面板自身 `max-h` + `flex flex-col overflow-hidden`；
+- header `shrink-0`，不含可变高度列表；
+- body 是**唯一**滚动体：`min-h-0 flex-1 overflow-y-auto`；
+- footer `shrink-0`，主按钮恒在视口内，不随 body 滚动消失。
+
+判据：1200×780 下打开最长内容夹具，`elementFromPoint` 命中底部主按钮；滚动 body 后 footer `top` 不变。
+去掉任一约束导致底栏被裁即 FAIL（BUG-900 / BUG-1201 M6-1）。
+
+## D8 与其它标准的关系
 
 - 几何（尺寸/居中/内边距）：`style.md` + BUG-321 的 dialog 几何门禁；
 - 术语：浮层只有三个词 —— 对话框（Dialog）/ 抽屉（Drawer）/ 吐司（Toast），见 `ui-regions.md` §3；

@@ -729,6 +729,10 @@
 | `settings-playback-compat-probe` | 检测 / 重新检测播放兼容性 | 设置 · 通用 · 动作 | BUG-1089：5 个内置样本并发真解码，<2s；未检测显示「检测」，已检测显示「重新检测」 |
 | `settings-playback-compat-result` | 本机兼容性结论（读数，非入口） | 设置 · 通用 | BUG-1089：`data-direct` / `data-transcode` / `data-checked-at` 可核，结论按机器持久化 |
 | `add-dialog-cdn-builtin-source` | 内置加速源来源说明（非入口） | 下载 · 新建中弹窗 · CDN 加速 | BUG-1100：直出「来自引擎内置清单、与插件无关」，不把内置能力误判为插件残留 |
+| `add-download-dialog` | 新建下载弹窗面板（容器） | 下载 · 新建中弹窗 | M6-1：三段式面板，自身限高 `max-h-[calc(100vh-48px)]` + `flex flex-col overflow-hidden` |
+| `add-download-dialog-body` | 新建下载弹窗唯一滚动体 | 下载 · 新建中弹窗 · 中段 | M6-1：`min-h-0 flex-1 overflow-y-auto`；所有表单块都在此内，长内容不裁 footer |
+| `add-download-dialog-footer` | 新建下载弹窗固定底栏（容器） | 下载 · 新建中弹窗 · 底栏 | M6-1：`shrink-0`；`add-dialog-start` 位于其中，滚动 body 时恒定可达 |
+| `tg-filter-row-label` | 收集规则行的标题文字（读数，非入口） | TG · 收集规则行 | M6-2：动作层可见时必须让位，`label.right <= actions.left + 2px`；常态不占位（BUG-668 不回退） |
 | `proxy-save-result` | 代理保存后的生效结论（读数，非入口） | 设置 · 网络 · 代理 | BUG-1101：区分「回读未响应」与「运行值/期望值错配」，禁止笼统重试文案 |
 | `nav-plugins-row` | 插件父行容器（承载 rowCls 通栏背景，非入口） | 侧栏 · 插件主 Navi · 父行容器 | BUG-1185：与 `nav-files-row` / `nav-download-row` / `nav-series-row` 同原语——外层承载背景、内容与 chevron 为兄弟 button，禁止胶囊+外挂箭头第二套样式 |
 | `nav-plugins` | 展开/收缩插件主 Navi（不切内容视图） | 侧栏 · 插件主 Navi · 父行 | 九点第4点：父行只管开合；子项（Telegram/格式转换/注册表插件）才切视图，父子不双亮（P8：受体是这一次浏览） |

@@ -44,6 +44,7 @@
 | 功能域 | 功能设计书（检索主线） | 状态 | 入口 |
 |---|---|---|---|
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
+| **2026-11-30 交付后回退三项** | [`specs/ui-regression-fixes-2026-11-30.md`](specs/ui-regression-fixes-2026-11-30.md) | ✅ 已裁定（M6） | 下载弹窗三段式 / 收集规则行动作层让位 / 多组入库标题猜测；三项均有反向证伪 |
 | **下载 · 开发现状与路线图** | [`decisions/download-development-status-roadmap-2026-11-26.md`](decisions/download-development-status-roadmap-2026-11-26.md) | draft · 三链路（daemon 引擎 / TG 缓存 / stream-ingest）总览 | §2 四类状态 / §3.2 输入档有效·作废 / §6 T01–T10 优先级 |
 | **OHC · 开发现状与路线图** | [`decisions/ohc-development-status-roadmap-2026-11-26.md`](decisions/ohc-development-status-roadmap-2026-11-26.md) | draft · schema=2 兼容读 / schema=3 字节层与主链已实现（2026-11-27，D-09），插入/列表/UI 待办 | §2 四类状态 / §6 O01–O07 + B01–B09 排期 / 讨论节点台账 |
 | **OHC · 设计冻结复审** | [`decisions/ohc-design-freeze-review-2026-11-27.md`](decisions/ohc-design-freeze-review-2026-11-27.md) | draft · 8 参数分桶，主链解冻；修正 BUG-1196 误记 | §2 参数分桶 / §3 冻结范围 B02–B06/S4 / §4 V1–V5 判据 |

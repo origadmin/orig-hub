@@ -173,19 +173,29 @@ export function AddDownloadDialog({ open, onClose }: Props) {
     <DialogShell
       title={t('download.addDialog.title')}
       onClose={onClose}
-      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm"
       shellClassName="w-full max-w-md"
     >
-      <div className="w-full max-w-md animate-spring rounded-xl border border-border-subtle bg-surface p-4 shadow-2xl">
-        <h2 className="text-base font-semibold text-fg-strong">{t('download.addDialog.title')}</h2>
+      <div
+        className="flex max-h-[calc(100vh-48px)] w-full max-w-md animate-spring flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-2xl"
+        data-testid="add-download-dialog"
+      >
+        {/* M6-1：header 固定；标题给 DialogShell 的右上 ✕ 留 32px，避免重叠。 */}
+        <div className="shrink-0 px-4 pt-4">
+          <h2 className="pr-8 text-base font-semibold text-fg-strong">{t('download.addDialog.title')}</h2>
 
-        {formError && (
-          <div className="mt-3 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs leading-relaxed text-danger">
-            {formError}
-          </div>
-        )}
+          {formError && (
+            <div className="mt-3 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs leading-relaxed text-danger">
+              {formError}
+            </div>
+          )}
+        </div>
 
-        <div className="mt-4 space-y-3">
+        {/* M6-1：body 是唯一滚动体；长内容不得把 footer 挤出视口。 */}
+        <div
+          className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4"
+          data-testid="add-download-dialog-body"
+        >
           <div>
             <label className="mb-1 block text-xs text-muted">URL *</label>
             <Input
@@ -417,7 +427,11 @@ export function AddDownloadDialog({ open, onClose }: Props) {
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end gap-2">
+        {/* M6-1：footer 固定；滚动 body 时按钮组始终可达。 */}
+        <div
+          className="flex shrink-0 items-center justify-end gap-2 border-t border-border-subtle/60 px-4 py-3"
+          data-testid="add-download-dialog-footer"
+        >
           <Button variant="ghost" onClick={onClose}>
             {t('download.addDialog.cancel')}
           </Button>
