@@ -7147,6 +7147,31 @@ fn sprite_poster_tile_index(count: u32) -> u32 {
     count / 2
 }
 
+/// M7：浏览图 JPEG 的**唯一编码出口**。
+///
+/// `crop_imm(&DynamicImage).to_image()` 产出的是 `RgbaImage`，而 JPEG 编码器不接受 alpha
+/// —— 直接 `write_to(Jpeg)` 会报 `The encoder or decoder for Jpeg does not support the
+/// color type Rgba8`。这里先把每个像素按 alpha 合成到白底再转 `Rgb8`：透明区域出白图，
+/// 不做 `to_rgb8()` 丢弃 alpha（那样透明像素会变黑）。
+fn encode_poster_jpeg(tile: &image::RgbaImage) -> Result<Vec<u8>, String> {
+    let (w, h) = tile.dimensions();
+    let mut rgb = image::RgbImage::new(w, h);
+    for (dst, src) in rgb.pixels_mut().zip(tile.pixels()) {
+        let a = src[3] as f32 / 255.0;
+        let inv = 1.0 - a;
+        *dst = image::Rgb([
+            (src[0] as f32 * a + 255.0 * inv).round() as u8,
+            (src[1] as f32 * a + 255.0 * inv).round() as u8,
+            (src[2] as f32 * a + 255.0 * inv).round() as u8,
+        ]);
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(rgb)
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
+        .map_err(|e| format!("encode browse poster: {e}"))?;
+    Ok(out)
+}
+
 /// BUG-1201 M5：生成完成的**存储层唯一出口**。
 ///
 /// 浏览图只从已经落盘的雪碧图裁中间帧（与换图候选 `SpriteThumb` 同格），不 spawn
@@ -7192,10 +7217,9 @@ async fn persist_browse_poster(
             return Err("sprite tile has zero size".to_string());
         }
         let tile = image::imageops::crop_imm(&img, x, y, w, h).to_image();
-        let mut out = Vec::new();
-        tile.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
-            .map_err(|e| format!("encode browse poster: {e}"))?;
-        Ok(out)
+        // BUG-1205：唯一编码出口。crop_imm(...).to_image() 是 Rgba8，
+        // 直接 write_to(Jpeg) 会被 JPEG 编码器拒绝（用户实报 Rgba8）。
+        encode_poster_jpeg(&tile)
     })
     .await
     .map_err(|e| format!("poster task failed: {e}"))??;
@@ -14630,6 +14654,49 @@ mod tests {
         assert_eq!(super::sprite_poster_tile_index(1), 0);
         assert_eq!(super::sprite_poster_tile_index(10), 5);
         assert_eq!(super::sprite_poster_tile_index(11), 5);
+    }
+
+    /// BUG-1205：Rgba8 裁片必须经唯一出口按 alpha 合成白底后编码 JPEG。
+    /// 反向证伪：把 `encode_poster_jpeg` 换成直接 `write_to(Jpeg)` 必败。
+    #[test]
+    fn poster_jpeg_encoder_flattens_alpha_bug1205() {
+        let mut tile = image::RgbaImage::new(2, 1);
+        tile.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        tile.put_pixel(1, 0, image::Rgba([200, 100, 50, 0]));
+        let bytes = super::encode_poster_jpeg(&tile).expect("Rgba8 must encode via RGB8");
+        let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+            .expect("encoded bytes must be JPEG")
+            .to_rgb8();
+        let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 4;
+        let opaque = decoded.get_pixel(0, 0).0;
+        let transparent = decoded.get_pixel(1, 0).0;
+        assert!(close(opaque[0], 10) && close(opaque[1], 20) && close(opaque[2], 30));
+        // JPEG 有色度抽样，白底紧邻彩色像素会有几十以内偏差；白底判据取 >=240，
+        // 足以区分「合成白底」与旧 `to_rgb8()` 直接丢弃 alpha 的 [200,100,50]。
+        assert!(transparent.iter().all(|&v| v >= 240),
+            "alpha=0 must flatten toward white: opaque={opaque:?} transparent={transparent:?}");
+    }
+
+    /// BUG-1205：调用点必须走唯一编码出口。静态门让「helper 修了、调用点没换」不可表达。
+    #[test]
+    fn persist_browse_poster_uses_unique_jpeg_encoder_bug1205() {
+        let src = include_str!("routes.rs");
+        let start = src
+            .find("async fn persist_browse_poster")
+            .expect("persist_browse_poster must exist");
+        let end = src[start..]
+            .find("/// 纯读产物判据")
+            .map(|p| start + p)
+            .expect("function boundary must exist");
+        let body = &src[start..end];
+        assert!(
+            body.contains("encode_poster_jpeg(&tile)"),
+            "poster encoding must use the unique Rgba8 -> RGB8 encoder"
+        );
+        assert!(
+            !body.contains("tile.write_to"),
+            "direct Rgba8 write_to(Jpeg) is the reported failure"
+        );
     }
 
     /// BUG-1201：失败分型不能折叠成「生成失败」，原文要原样带回去给用户。
