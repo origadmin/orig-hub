@@ -7137,6 +7137,109 @@ fn sprite_files(dir: &std::path::Path, key: &str) -> (std::path::PathBuf, std::p
     )
 }
 
+/// 浏览图「已落库」标记：与雪碧图同内容键，换源/重缓存自然失效。
+fn sprite_poster_marker(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
+    dir.join(format!("{key}.{SPRITE_REV}.poster.done"))
+}
+
+/// 浏览图取雪碧图中间帧：与换图候选 `SpriteThumb` 的 `floor(count/2)` 同口径。
+fn sprite_poster_tile_index(count: u32) -> u32 {
+    count / 2
+}
+
+/// BUG-1201 M5：生成完成的**存储层唯一出口**。
+///
+/// 浏览图只从已经落盘的雪碧图裁中间帧（与换图候选 `SpriteThumb` 同格），不 spawn
+/// ffmpeg；JPEG 字节写 `media_item.poster`，再落完成标记。缓存命中但缺标记时也会补写，
+/// 避免「只生成了雪碧图、浏览图没有」的半产物状态。
+async fn persist_browse_poster(
+    st: &AppState,
+    id: i64,
+    manifest: &SpriteManifest,
+) -> Result<Option<String>, String> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "media item not found".to_string())?;
+    let dir = sprite_dir(st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let (jpg, _) = sprite_files(&dir, &key);
+    let marker = sprite_poster_marker(&dir, &key);
+
+    if tokio::fs::metadata(&marker).await.is_ok() {
+        if let Some(poster) = item.poster.clone().filter(|p| !p.trim().is_empty()) {
+            return Ok(Some(poster));
+        }
+    }
+
+    let bytes = tokio::fs::read(&jpg)
+        .await
+        .map_err(|e| format!("read sprite for poster: {e}"))?;
+    let (cols, count, tw, th) = (manifest.cols, manifest.count, manifest.tile_w, manifest.tile_h);
+    let encoded = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let img = image::load_from_memory(&bytes)
+            .map_err(|e| format!("decode sprite for poster: {e}"))?;
+        let idx = sprite_poster_tile_index(count);
+        let x0 = (idx % cols) * tw;
+        let y0 = (idx / cols) * th;
+        let x = x0.min(img.width().saturating_sub(1));
+        let y = y0.min(img.height().saturating_sub(1));
+        let w = tw.min(img.width() - x);
+        let h = th.min(img.height() - y);
+        if w == 0 || h == 0 {
+            return Err("sprite tile has zero size".to_string());
+        }
+        let tile = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+        let mut out = Vec::new();
+        tile.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
+            .map_err(|e| format!("encode browse poster: {e}"))?;
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("poster task failed: {e}"))??;
+
+    let poster = format!(
+        "data:image/jpeg;base64,{}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &encoded)
+    );
+    let patch = crate::media::ItemPatch {
+        poster: Some(Some(poster.clone())),
+        ..Default::default()
+    };
+    let updated = st
+        .store
+        .update_media_item(id, &patch)
+        .await
+        .map_err(|e| format!("persist browse poster: {e}"))?;
+    if !updated {
+        return Err("persist browse poster: media item not found".to_string());
+    }
+    tokio::fs::write(&marker, format!("{key}\n{}", now_epoch_secs()))
+        .await
+        .map_err(|e| format!("write poster marker: {e}"))?;
+    emit_media_changed(st, json!({"type": "preview-poster", "itemId": id}));
+    Ok(Some(poster))
+}
+
+/// 纯读产物判据：只认磁盘清单 + jpg + 浏览图完成标记，不触发任何生成。
+async fn sprite_artifacts_ready(st: &AppState, item: &crate::media::MediaItem) -> (bool, bool) {
+    let dir = sprite_dir(st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), item.id);
+    let (jpg, json) = sprite_files(&dir, &key);
+    let marker = sprite_poster_marker(&dir, &key);
+    let sprite_ready = tokio::fs::read_to_string(&json)
+        .await
+        .ok()
+        .and_then(|t| serde_json::from_str::<SpriteManifest>(&t).ok())
+        .is_some()
+        && tokio::fs::metadata(&jpg).await.is_ok();
+    let poster_ready = tokio::fs::metadata(&marker).await.is_ok()
+        && item.poster.as_deref().is_some_and(|p| !p.trim().is_empty());
+    (sprite_ready, poster_ready)
+}
+
 /// 取（必要时生成）条目雪碧图。`Ok(None)` = 条目不具备生成条件（无字节/无时长/无 ffmpeg）。
 pub async fn ensure_sprite_manifest(
     st: &AppState,
@@ -7173,10 +7276,12 @@ pub async fn ensure_sprite_manifest(
     // 雪碧图是可再生产物，换 key 即完成失效，旧文件留着不动（不删、不迁移）。
     let (jpg, json) = sprite_files(&dir, &key);
 
-    // 已生成：直接回（文件坏了由 404/读失败暴露，不静默重造）
+    // 已生成：先补齐浏览图存储再回（文件坏了由 404/读失败暴露，不静默重造）。
+    // BUG-1201 M5：旧版本只落雪碧图，缓存命中时也必须把 poster 补上。
     if let Ok(text) = tokio::fs::read_to_string(&json).await {
         if let Ok(m) = serde_json::from_str::<SpriteManifest>(&text) {
             if tokio::fs::metadata(&jpg).await.is_ok() {
+                persist_browse_poster(st, id, &m).await?;
                 return Ok(Some(m));
             }
         }
@@ -7188,10 +7293,11 @@ pub async fn ensure_sprite_manifest(
         map.entry(id).or_default().clone()
     };
     let _guard = lock.lock().await;
-    // 双检（等锁期间别人可能已生成）
+    // 双检（等锁期间别人可能已生成）；同样补齐浏览图存储。
     if let Ok(text) = tokio::fs::read_to_string(&json).await {
         if let Ok(m) = serde_json::from_str::<SpriteManifest>(&text) {
             if tokio::fs::metadata(&jpg).await.is_ok() {
+                persist_browse_poster(st, id, &m).await?;
                 return Ok(Some(m));
             }
         }
@@ -7337,6 +7443,8 @@ pub async fn ensure_sprite_manifest(
     tokio::fs::write(&json, serde_json::to_string(&manifest).unwrap_or_default())
         .await
         .map_err(|e| format!("write sprite manifest: {e}"))?;
+    // BUG-1201 M5：ffmpeg 结束后才算「生成完成」——浏览图必须同时落库。
+    persist_browse_poster(st, id, &manifest).await?;
     Ok(Some(manifest))
 }
 
@@ -7357,6 +7465,37 @@ pub async fn media_item_sprite(
         )),
         Err(e) => Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, &e)),
     }
+}
+
+/// GET /api/media/items/:id/sprite/meta —— 纯读雪碧图清单（BUG-1201 M5）。
+///
+/// 与 `/sprite` 同形状，但**任何情况下都不触发生成**：换图器候选只能走这里，
+/// 否则一百多个候选同时打开就等于隐式 ffmpeg 风暴。
+pub async fn media_item_sprite_meta(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<SpriteManifest>, ApiError> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let dir = sprite_dir(&st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let (jpg, json) = sprite_files(&dir, &key);
+    let text = tokio::fs::read_to_string(&json)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
+    let manifest = serde_json::from_str::<SpriteManifest>(&text)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite manifest invalid"))?;
+    if tokio::fs::metadata(&jpg).await.is_err() {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "sprite image not generated yet",
+        ));
+    }
+    Ok(Json(manifest))
 }
 
 /// GET /api/media/items/:id/sprite.jpg —— 雪碧图图片本体（清单生成后才有）。
@@ -7400,6 +7539,8 @@ pub struct SpriteGenerateResult {
     item_id: i64,
     status: &'static str,
     reason: Option<String>,
+    /// BUG-1201 M5：ready 时同批返回已落库的浏览图，前端直接展示，不再二次请求。
+    poster: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -7456,21 +7597,130 @@ pub async fn generate_sprite_batch(
     let _batch_guard = SPRITE_BATCH_LOCK.lock().await;
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
-        let (status, reason) = match ensure_sprite_manifest(&st, id).await {
-            Ok(Some(_)) => ("ready", None),
-            Ok(None) => ("not_applicable", None),
+        let (status, reason, poster) = match ensure_sprite_manifest(&st, id).await {
+            Ok(Some(m)) => match persist_browse_poster(&st, id, &m).await {
+                Ok(p) => ("ready", None, p),
+                Err(e) => {
+                    let (s, r) = classify_sprite_error(&e);
+                    (s, Some(r), None)
+                }
+            },
+            Ok(None) => ("not_applicable", None, None),
             Err(e) => {
                 let (s, r) = classify_sprite_error(&e);
-                (s, Some(r))
+                (s, Some(r), None)
             }
         };
         results.push(SpriteGenerateResult {
             item_id: id,
             status,
             reason,
+            poster,
         });
     }
     Ok(Json(SpriteGenerateResponse { results }))
+}
+
+/// GET /api/media/items/sprite/status?ids=1,2,3 —— 纯读批量生成状态（BUG-1201 M5）。
+///
+/// 只查 SQLite + 磁盘标记，绝不调用 `ensure_sprite_manifest()` / spawn ffmpeg / 写 DB。
+/// 面板再次打开靠它回填「哪些已经生成」，不再从空 state 开始。
+#[derive(Debug, serde::Deserialize)]
+pub struct SpriteStatusQuery {
+    ids: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SpriteStatusItem {
+    item_id: i64,
+    status: &'static str,
+    reason: Option<String>,
+    poster: Option<String>,
+    has_poster: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SpriteStatusResponse {
+    items: Vec<SpriteStatusItem>,
+}
+
+pub async fn sprite_status_batch(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<SpriteStatusQuery>,
+) -> Result<Json<SpriteStatusResponse>, ApiError> {
+    let parsed = q
+        .ids
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse::<i64>()
+                .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "ids must be integers"))
+        })
+        .collect::<Result<Vec<i64>, ApiError>>()?;
+    if parsed.is_empty() || parsed.len() > 200 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "ids must contain 1..=200 integers",
+        ));
+    }
+    let ids = dedup_sprite_ids(parsed);
+    let mut items = Vec::with_capacity(ids.len());
+    for id in ids {
+        let item = match st.store.get_media_item(id).await {
+            Ok(Some(item)) => item,
+            Ok(None) => {
+                items.push(SpriteStatusItem {
+                    item_id: id,
+                    status: "not_found",
+                    reason: Some("media item not found".to_string()),
+                    poster: None,
+                    has_poster: false,
+                });
+                continue;
+            }
+            Err(e) => {
+                items.push(SpriteStatusItem {
+                    item_id: id,
+                    status: "failed",
+                    reason: Some(e.to_string()),
+                    poster: None,
+                    has_poster: false,
+                });
+                continue;
+            }
+        };
+        if item.kind != "video" || item.duration.unwrap_or(0) <= 0 {
+            items.push(SpriteStatusItem {
+                item_id: id,
+                status: "not_applicable",
+                reason: None,
+                poster: None,
+                has_poster: false,
+            });
+            continue;
+        }
+        let (sprite_ready, poster_ready) = sprite_artifacts_ready(&st, &item).await;
+        let poster = item.poster.clone().filter(|p| !p.trim().is_empty());
+        let (status, reason) = if sprite_ready && poster_ready {
+            ("ready", None)
+        } else {
+            let reason_text = if sprite_ready {
+                "browse poster not persisted yet"
+            } else {
+                "sprite not generated yet"
+            };
+            ("missing", Some(reason_text.to_string()))
+        };
+        items.push(SpriteStatusItem {
+            item_id: id,
+            status,
+            reason,
+            has_poster: poster.is_some(),
+            poster,
+        });
+    }
+    Ok(Json(SpriteStatusResponse { items }))
 }
 
 /// GET /api/media/items/:id/thumb?w=320 —— 网格/封面用的**真缩略图**。
@@ -14367,6 +14617,19 @@ mod tests {
             vec![9, 3, 1, 7]
         );
         assert!(super::dedup_sprite_ids(vec![]).is_empty());
+    }
+
+    /// BUG-1201 M5：浏览图完成标记必须随内容键失效；取帧与换图候选同口径。
+    #[test]
+    fn sprite_poster_storage_contract_bug1201() {
+        let dir = std::path::PathBuf::from("sprites");
+        assert_eq!(
+            super::sprite_poster_marker(&dir, "hash-abc"),
+            dir.join("hash-abc.v3.poster.done")
+        );
+        assert_eq!(super::sprite_poster_tile_index(1), 0);
+        assert_eq!(super::sprite_poster_tile_index(10), 5);
+        assert_eq!(super::sprite_poster_tile_index(11), 5);
     }
 
     /// BUG-1201：失败分型不能折叠成「生成失败」，原文要原样带回去给用户。

@@ -3829,11 +3829,17 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route("/api/media/items/:id/thumb", get(orig_media::routes::media_item_thumb))
         // BUG-657B：进度条位置帧雪碧图（悬停看帧选位）
         .route("/api/media/items/:id/sprite", get(orig_media::routes::media_item_sprite))
+        .route("/api/media/items/:id/sprite/meta", get(orig_media::routes::media_item_sprite_meta))
         .route("/api/media/items/:id/sprite.jpg", get(orig_media::routes::media_item_sprite_jpg))
         // BUG-1201：媒体库详情的显式「生成浏览图」批量端点；唯一生成真源仍在 orig-media。
         .route(
             "/api/media/items/sprite/generate",
             axum::routing::post(orig_media::routes::generate_sprite_batch),
+        )
+        // BUG-1201 M5：面板再次打开的纯读回填端点（不触发生成、不写 DB）。
+        .route(
+            "/api/media/items/sprite/status",
+            get(orig_media::routes::sprite_status_batch),
         )
         // BUG-208：浏览器无硬件 HEVC 时的兼容流（按需实时转码 H.264 + 代理缓存）。
         .route("/api/media/items/:id/stream", get(orig_media::routes::media_item_stream))

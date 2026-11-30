@@ -905,6 +905,14 @@ export function mediaItemSpriteUrl(id: number): string {
 }
 
 /**
+ * BUG-1201 M5：换图候选专用**纯读**清单地址。
+ * `/sprite` 首调会触发生成；换图器只读缓存，必须走 `/sprite/meta`（404 = 未生成）。
+ */
+export function mediaItemSpriteMetaUrl(id: number): string {
+  return `${mediaBase()}/api/media/items/${id}/sprite/meta`
+}
+
+/**
  * 雪碧图图片本体（BUG-1201）：清单已生成时可直接浏览，不必再走一次 `/sprite`。
  * 未生成时服务端 404，调用方须显示「图未落盘」，不得伪装成状态成功。
  */
@@ -923,10 +931,46 @@ export type SpriteGenerateStatus =
   | 'exhausted'
   | 'failed'
 
+/** 面板视图态：`missing` 来自纯读状态端点，`pending` 是单条请求在途的本地态。 */
+export type SpriteViewStatus = SpriteGenerateStatus | 'missing' | 'pending'
+
 export interface SpriteGenerateResult {
   item_id: number
   status: SpriteGenerateStatus
   reason: string | null
+  /** BUG-1201 M5：ready 时后端同批返回已落库的浏览图 data-uri。 */
+  poster?: string | null
+}
+
+/** 面板消费的统一行态（生成结果 / 只读状态共用）。 */
+export interface SpriteViewResult {
+  status: SpriteViewStatus
+  reason: string | null
+  poster?: string | null
+  hasPoster?: boolean
+}
+
+export interface SpriteStatusItem {
+  item_id: number
+  status: Exclude<SpriteViewStatus, 'pending'>
+  reason: string | null
+  poster: string | null
+  has_poster: boolean
+}
+
+/**
+ * BUG-1201 M5：面板打开的纯读回填。
+ *
+ * 端点只查 SQLite + 磁盘标记，绝不 spawn ffmpeg；再一次进入面板不会清零成「生成中」。
+ */
+export async function loadSpriteStatus(
+  itemIds: number[],
+): Promise<{ items: SpriteStatusItem[] }> {
+  if (itemIds.length === 0) return { items: [] }
+  const ids = itemIds.join(',')
+  return request<{ items: SpriteStatusItem[] }>(
+    `/api/media/items/sprite/status?ids=${encodeURIComponent(ids)}`,
+  )
 }
 
 /**
@@ -934,13 +978,16 @@ export interface SpriteGenerateResult {
  *
  * 服务端逐条串行调用 `ensure_sprite_manifest()`，单条失败随 `results` 返回，
  * 不折叠成整体失败；同内容键已有产物时只读缓存、不重复 spawn ffmpeg。
+ * `signal` 由面板逐条调用时传入，关闭面板即取消后续未提交条目。
  */
 export async function generateSprites(
   itemIds: number[],
+  signal?: AbortSignal,
 ): Promise<{ results: SpriteGenerateResult[] }> {
   return request<{ results: SpriteGenerateResult[] }>('/api/media/items/sprite/generate', {
     method: 'POST',
     body: JSON.stringify({ item_ids: itemIds }),
+    ...(signal ? { signal } : {}),
   })
 }
 

@@ -34,8 +34,8 @@ import type {
 } from 'react'
 import type {
   CoverPickCandidate,
-  SpriteGenerateResult,
-  SpriteGenerateStatus,
+  SpriteViewResult,
+  SpriteViewStatus,
   MediaEpisode,
   MediaItem,
   MediaSeriesDetail,
@@ -48,7 +48,9 @@ import {
   backfillContentHashes,
   contentTypeLabelKey,
   generateSprites,
+  loadSpriteStatus,
   mediaItemSpriteJpgUrl,
+  mediaItemSpriteMetaUrl,
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_DIRTY,
   WATERMARK_VERDICT_UNKNOWN,
@@ -108,9 +110,9 @@ const altSourceTestId = (base: string): string => `${base}${SOURCE_TESTID_SUFFIX
 
 /**
  * BUG-1201：单条生成状态 → 文案键。**只在这里映射一次**，面板与换图入口共用；
- * `pending` 是前端本地态（请求在途，后端不返回），其余与服务端枚举逐字对应。
+ * `pending` 是前端本地态（单条请求在途），`missing` 来自纯读状态端点 / 缺省态。
  */
-const PREVIEW_STATUS_KEYS: Record<SpriteGenerateStatus | 'pending', string> = {
+const PREVIEW_STATUS_KEYS: Record<SpriteViewStatus, string> = {
   ready: 'media.previewFrames.ready',
   not_applicable: 'media.previewFrames.notApplicable',
   not_found: 'media.previewFrames.notFound',
@@ -119,6 +121,7 @@ const PREVIEW_STATUS_KEYS: Record<SpriteGenerateStatus | 'pending', string> = {
   throttled: 'media.previewFrames.throttled',
   exhausted: 'media.previewFrames.exhausted',
   failed: 'media.previewFrames.failed',
+  missing: 'media.previewFrames.notGenerated',
   pending: 'media.previewFrames.generating',
 }
 
@@ -235,9 +238,10 @@ function SourceGlyph({ source }: { source: string }) {
  * BUG-960 方案 A：换图器里**视频候选**的帧缩略图。
  *
  * 视频本体塞 `<img>` 只会得到黑块且 `onError` 后不可点（首评根因）；正确做法是从
- * 服务端位置帧雪碧图裁一帧：`GET /sprite` 首调**按需触发** ffmpeg 拼图并回 manifest，
+ * 服务端位置帧雪碧图裁一帧：`GET /sprite/meta` **纯读** manifest（未生成直接 404），
  * 再用 `background-position` 指向中间帧格（`idx = floor(count/2)`）。全程 CSS 裁切，
  * 不占前端解码预算（换图器一次可列上百视频，逐个 `requestVideoPoster` 会被预算丢弃）。
+ * BUG-1201 M5：换图器**绝不**走会生成 ffmpeg 的 `/sprite`，只读已落盘缓存。
  *
  * 三态回调：就绪 → `onReady`（可点）；生成失败/不适用 → `onFail`（禁用，文案说明原因）。
  * manifest 的 `image` 是相对路径，必须按 `daemonBase()` 绝对化，否则被 vite SPA fallback
@@ -274,7 +278,7 @@ function SpriteThumb(props: {
     // 第二次 mount 又共享了被污染的闭包状态 ⇒ 所有 video 候选永远 ready=0。
     // signal 是每次 effect 执行独立的，只有「本次挂载没被取消」才提交结果。
     const ctrl = new AbortController()
-    void fetch(mediaItemSpriteUrl(itemId), { signal: ctrl.signal })
+    void fetch(mediaItemSpriteMetaUrl(itemId), { signal: ctrl.signal })
       .then((r) => {
         if (!r.ok) throw new Error('sprite unavailable')
         return r.json()
@@ -361,7 +365,6 @@ import {
   isBrowserNativePlayable,
   listCoverCandidates,
   listMediaItems,
-  mediaItemSpriteUrl,
   mediaThumbUrl,
   patchEpisode,
   switchEpisodeSource,
@@ -1973,8 +1976,8 @@ export function SeriesDetail(props: {
    *
    * BUG-1157（用户反复报「视频的抽帧图呢？没有图片就黑了？」）：视频集**自身的抽帧帧**
    * 必须是这一层的候选 —— 它和挂图并列，取中间帧作主图。BUG-709 曾以「video itemId
-   * 塞进 <img> 会黑框」为由把视频候选一刀切禁掉，但 `SpriteThumb` 走 `/sprite` 拿的是
-   * 真实抽帧字节（BUG-960/1057），黑框的根因是**渲染方式**不是「视频不能当候选」。
+   * 塞进 <img> 会黑框」为由把视频候选一刀切禁掉，但 `SpriteThumb` 走 `/sprite/meta`
+   * 纯读清单 + `/sprite.jpg` 拿真实抽帧字节（BUG-960/1057），黑框的根因是**渲染方式**不是「视频不能当候选」。
    * 正确修法是把视频按 `kind:'video'` 接进候选，让渲染层抽帧，而不是隐藏整个来源。
    *
    * 去重按 itemId：挂图若恰好指向视频本体 id（异常存量）只保留一份。
@@ -2132,10 +2135,15 @@ export function SeriesDetail(props: {
    * 这里只提交 item id、展示逐条结论，不自带第二套 ffmpeg 逻辑。 */
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewBusy, setPreviewBusy] = useState(false)
-  const [previewResults, setPreviewResults] = useState<Record<number, SpriteGenerateResult>>({})
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewResults, setPreviewResults] = useState<Record<number, SpriteViewResult>>({})
   const [previewBrokenImages, setPreviewBrokenImages] = useState<Record<number, boolean>>({})
   /** 生成成功后强制 SpriteThumb 重挂载取新帧；不改其 effect 依赖（BUG-1057 判据）。 */
   const [previewNonce, setPreviewNonce] = useState(0)
+  /** BUG-1201 M5：关闭 / 卸载即取消后续未提交条目，不在 busy 期把用户关在面板里。 */
+  const previewAbortRef = useRef<AbortController | null>(null)
+  /** 面板每次打开独立序号：迟到的只读状态不得覆盖本次生成结果。 */
+  const previewStatusSeqRef = useRef(0)
 
   /** 本剧可生成视频集：按 itemId 去重，保留剧集顺序 */
   const previewVideos = useMemo(() => {
@@ -2147,30 +2155,122 @@ export function SeriesDetail(props: {
     })
   }, [detail.episodes])
 
+  useEffect(() => () => previewAbortRef.current?.abort(), [])
+
+  /** 面板打开第一件事：纯读服务端已生成状态，不再从空 state 开始。 */
+  const openSpritePreview = useCallback(() => {
+    const ids = previewVideos.map((ep) => ep.itemId)
+    const seq = ++previewStatusSeqRef.current
+    setPreviewOpen(true)
+    setPreviewResults({})
+    setPreviewBrokenImages({})
+    if (ids.length === 0) {
+      setPreviewLoading(false)
+      return
+    }
+    setPreviewLoading(true)
+    void loadSpriteStatus(ids)
+      .then((r) => {
+        if (seq !== previewStatusSeqRef.current) return
+        const next: Record<number, SpriteViewResult> = {}
+        for (const row of r.items) {
+          next[row.item_id] = {
+            status: row.status,
+            reason: row.reason,
+            poster: row.poster,
+            hasPoster: row.has_poster,
+          }
+        }
+        setPreviewResults(next)
+      })
+      .catch((e: unknown) => {
+        if (seq !== previewStatusSeqRef.current) return
+        onError(e instanceof Error ? e.message : String(e))
+        setPreviewResults({})
+      })
+      .finally(() => {
+        if (seq === previewStatusSeqRef.current) setPreviewLoading(false)
+      })
+  }, [previewVideos, onError])
+
+  const cancelSpriteGenerate = useCallback(() => {
+    previewAbortRef.current?.abort()
+  }, [])
+
+  /**
+   * BUG-1201 M5：逐条 POST、逐条回填。
+   * 整批一个 POST + busy 期禁关闭在大 N 下就是假死；这里每条返回立刻更新进度，
+   * abort 只拦后续条目，已落盘产物不回滚。
+   */
   const runSpriteGenerate = useCallback(
-    (ids: number[]) => {
-      if (previewBusy || ids.length === 0) return
+    async (ids: number[]) => {
+      if (previewBusy || previewLoading || previewAbortRef.current || ids.length === 0) return
+      const ctrl = new AbortController()
+      previewAbortRef.current = ctrl
       setPreviewBusy(true)
-      void generateSprites(ids)
-        .then((r) => {
+      setPreviewBrokenImages({})
+      let anyReady = false
+      try {
+        for (const id of ids) {
+          if (ctrl.signal.aborted) break
+          setPreviewResults((prev) => ({
+            ...prev,
+            [id]: { status: 'pending', reason: null, poster: null, hasPoster: false },
+          }))
+          try {
+            const r = await generateSprites([id], ctrl.signal)
+            if (ctrl.signal.aborted) break
+            const row = r.results[0]
+            if (row) {
+              setPreviewResults((prev) => ({
+                ...prev,
+                [id]: {
+                  status: row.status,
+                  reason: row.reason,
+                  poster: row.poster ?? null,
+                  hasPoster: Boolean(row.poster),
+                },
+              }))
+              if (row.status === 'ready') anyReady = true
+            }
+          } catch (e: unknown) {
+            if (ctrl.signal.aborted) break
+            const reason = e instanceof Error ? e.message : String(e)
+            onError(reason)
+            setPreviewResults((prev) => ({
+              ...prev,
+              [id]: { status: 'failed', reason, poster: null, hasPoster: false },
+            }))
+          }
+        }
+      } finally {
+        if (ctrl.signal.aborted) {
           setPreviewResults((prev) => {
             const next = { ...prev }
-            for (const row of r.results) next[row.item_id] = row
+            for (const id of ids) {
+              if (next[id]?.status === 'pending') {
+                next[id] = { status: 'missing', reason: null, poster: null, hasPoster: false }
+              }
+            }
             return next
           })
-          setPreviewBrokenImages({})
+        } else if (anyReady) {
           setPreviewNonce((n) => n + 1)
-        })
-        .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
-        .finally(() => setPreviewBusy(false))
+        }
+        if (previewAbortRef.current === ctrl) previewAbortRef.current = null
+        setPreviewBusy(false)
+      }
     },
-    [previewBusy, onError],
+    [previewBusy, previewLoading, onError],
   )
 
   const previewReadyItems = previewVideos.filter(
     (ep) => previewResults[ep.itemId]?.status === 'ready',
   )
-  const previewDoneCount = previewVideos.filter((ep) => previewResults[ep.itemId] != null).length
+  const previewDoneCount = previewVideos.filter((ep) => {
+    const s = previewResults[ep.itemId]?.status
+    return s != null && s !== 'missing' && s !== 'pending'
+  }).length
   const previewFailedIds = previewVideos
     .filter((ep) => {
       const s = previewResults[ep.itemId]?.status
@@ -2737,11 +2837,7 @@ export function SeriesDetail(props: {
                 variant={TONE_VARIANT.subtle}
                 size="xs"
                 className="h-7 shrink-0 px-2"
-                onClick={() => {
-                  setPreviewResults({})
-                  setPreviewBrokenImages({})
-                  setPreviewOpen(true)
-                }}
+                onClick={openSpritePreview}
                 title={t('media.previewFrames.openHint')}
                 aria-label={t('media.previewFrames.open')}
                 data-testid="series-preview-frames"
@@ -5378,7 +5474,7 @@ export function SeriesDetail(props: {
       {previewOpen ? (
         <DialogShell
           title={t('media.previewFrames.title')}
-          onClose={() => { if (!previewBusy) setPreviewOpen(false) }}
+          onClose={() => { cancelSpriteGenerate(); setPreviewOpen(false) }}
           overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
           shellClassName="w-full max-w-2xl"
           closeTestId="preview-frames-dialog-close"
@@ -5394,8 +5490,8 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.primary}
                 size="sm"
-                disabled={previewBusy || previewVideos.length === 0}
-                onClick={() => runSpriteGenerate(previewVideos.map((ep) => ep.itemId))}
+                disabled={previewBusy || previewLoading || previewVideos.length === 0}
+                onClick={() => void runSpriteGenerate(previewVideos.map((ep) => ep.itemId))}
                 data-testid="preview-frames-generate"
               >
                 {previewBusy
@@ -5406,8 +5502,8 @@ export function SeriesDetail(props: {
                 <Button
                   variant={TONE_VARIANT.secondary}
                   size="sm"
-                  disabled={previewBusy}
-                  onClick={() => runSpriteGenerate(previewFailedIds)}
+                  disabled={previewBusy || previewLoading}
+                  onClick={() => void runSpriteGenerate(previewFailedIds)}
                   data-testid="preview-frames-retry"
                 >
                   {t('media.previewFrames.retryFailed')}
@@ -5418,6 +5514,7 @@ export function SeriesDetail(props: {
                 data-testid="preview-frames-progress"
                 data-done={previewDoneCount}
                 data-total={previewVideos.length}
+                data-loading={previewLoading ? '1' : '0'}
               >
                 {t('media.previewFrames.progress', {
                   done: previewDoneCount,
@@ -5439,11 +5536,12 @@ export function SeriesDetail(props: {
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="sm"
-                disabled={previewBusy}
-                onClick={() => setPreviewOpen(false)}
+                onClick={() => { cancelSpriteGenerate(); setPreviewOpen(false) }}
                 data-testid="preview-frames-close"
               >
-                {t('media.previewFrames.close')}
+                {previewBusy
+                  ? t('media.previewFrames.cancel')
+                  : t('media.previewFrames.close')}
               </Button>
             </div>
             {previewVideos.length === 0 ? (
@@ -5454,7 +5552,7 @@ export function SeriesDetail(props: {
               <div className="max-h-[52vh] overflow-y-auto rounded border border-border-subtle">
                 {previewVideos.map((ep) => {
                   const result = previewResults[ep.itemId]
-                  const status = result?.status ?? 'pending'
+                  const status = result?.status ?? 'missing'
                   const readyIndex = previewReadyItems.findIndex((e) => e.itemId === ep.itemId)
                   return (
                     <div
@@ -5463,6 +5561,7 @@ export function SeriesDetail(props: {
                       data-testid="preview-frames-row"
                       data-item-id={ep.itemId}
                       data-status={status}
+                      data-poster-ready={result?.poster ? '1' : '0'}
                     >
                       <span className="w-20 shrink-0 text-[12px] text-fg-mid">
                         {t('media.series.episodeIndex', { n: ep.episodeNo })}
@@ -5492,6 +5591,14 @@ export function SeriesDetail(props: {
                             }
                           />
                         </button>
+                      ) : null}
+                      {status === 'ready' && result?.poster ? (
+                        <img
+                          src={result.poster}
+                          alt={t('media.previewFrames.poster')}
+                          className="h-10 w-auto max-w-[160px] shrink-0 rounded border border-border-subtle object-contain"
+                          data-testid="preview-frames-poster"
+                        />
                       ) : null}
                       {status === 'ready' && previewBrokenImages[ep.itemId] ? (
                         <span className="text-[11px] text-destructive" data-testid="preview-frames-no-image">

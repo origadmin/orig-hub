@@ -12,6 +12,8 @@
   L4 POST 单条 ⇒ results 恰好 1 行，status 属于规格 §6.1 枚举，reason 类型正确
   L5 同 id 再 POST ⇒ 若首次 ready，第二次必须 ready 且耗时不长于首次（缓存命中）
   L6 生成结束后 /api/media/transcode/active.count == 0（播放期零 ffmpeg 不回退）
+  L7 GET /api/media/items/sprite/status ⇒ 纯读、状态形状正确、ready 项带 poster
+  L8 ready 条目的 media_item.poster 已落库（浏览图与雪碧图成对存在）
 """
 from __future__ import annotations
 
@@ -117,6 +119,35 @@ def main() -> int:
                   f"first={first_ms:.0f}ms second={second_ms:.0f}ms rows={rows2}")
         else:
             skip("L5", f"首次 status={rows[0].get('status') if rows else 'n/a'}，缓存计时不适用")
+
+        code, st1 = call(base, f"/api/media/items/sprite/status?ids={item_id}")
+        st_rows = (st1 or {}).get("items", []) if isinstance(st1, dict) else []
+        st_ok = (
+            code == 200
+            and len(st_rows) == 1
+            and st_rows[0].get("item_id") == item_id
+            and st_rows[0].get("status") in ALLOWED | {"missing"}
+            and isinstance(st_rows[0].get("has_poster"), bool)
+            and isinstance(st_rows[0].get("poster"), (str, type(None)))
+        )
+        check("L7 纯读状态端点形状", st_ok, f"GET status -> {code}, rows={st_rows}")
+
+        if ok_shape and rows[0].get("status") == "ready":
+            poster = (st_rows[0].get("poster") if st_ok else None) or ""
+            check("L7 ready 条目状态端点带浏览图",
+                  st_ok and st_rows[0].get("status") == "ready"
+                  and st_rows[0].get("has_poster") is True
+                  and poster.startswith("data:image/jpeg;base64,"),
+                  f"has_poster={st_rows[0].get('has_poster') if st_ok else 'n/a'}")
+            code, detail = call(base, f"/api/media/items/{item_id}")
+            db_poster = detail.get("poster") if isinstance(detail, dict) else None
+            check("L8 浏览图已落 media_item.poster",
+                  code == 200 and isinstance(db_poster, str)
+                  and db_poster.startswith("data:image/jpeg;base64,"),
+                  f"GET item -> {code}, poster={type(db_poster).__name__}")
+        else:
+            skip("L7/L8 ready 浏览图",
+                 f"首次 status={rows[0].get('status') if rows else 'n/a'}，非 ready 不适用")
 
     code, active = call(base, "/api/media/transcode/active")
     count = active.get("count") if isinstance(active, dict) else None

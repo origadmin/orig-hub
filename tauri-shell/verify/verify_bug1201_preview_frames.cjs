@@ -5,16 +5,18 @@
  * 常态判据（静态，可在任何环境跑）：
  *  P1 详情入口存在，且不在播放器内渲染
  *  P2 面板走 DialogShell，关闭契约完整
- *  P3 前端 API 用 POST 批量端点，jpg 端点导出
+ *  P3 前端 API 用 POST 批量端点 + 纯读 status/meta，jpg 端点导出
  *  P4 后端批量端点逐条调 ensure_sprite_manifest，无第二套 ffmpeg spawn
- *  P5 daemon 注册了端点
+ *  P5 daemon 注册了生成 / 纯读状态 / 纯读清单端点
  *  P6 播放期零 ffmpeg 防线未被绕过
- *  P7 换图候选仍走 SpriteThumb，重挂载靠 key 而非改 effect 依赖
+ *  P7 换图候选仍走 SpriteThumb，重挂载靠 key，且候选只读 /sprite/meta
  *  P8 data-ready=0 不可点
  *  P9 双语键齐全且占位符一致
  *  P10 新入口全部登记 ui-entries.md
- *  P11 模块规格 §1–§7 + 讨论节点台账存在
- *  P12 前后端状态枚举一致（前端多一个本地 pending）
+ *  P11 模块规格 §1–§7 + M5 讨论节点台账存在
+ *  P12 前后端状态枚举一致（前端多 missing/pending）
+ *  P13 生成完成存储：ensure 成功后落 media_item.poster + 完成标记
+ *  P14 面板逐条 POST、逐条回填、关闭即取消；状态端点纯读不生成
  *
  * --teeth：逐项反向变异，以上对应判据必须判红；每段都在 finally 里按原字节 +
  * mtime 还原，避免污染工作树 / check-delivery。
@@ -72,6 +74,10 @@ function gate() {
     /export async function generateSprites[\s\S]{0,500}?method:\s*'POST'/.test(api) &&
     /\/api\/media\/items\/sprite\/generate/.test(api))
   ok('P3 jpg 端点导出', /export function mediaItemSpriteJpgUrl/.test(api))
+  ok('P3 纯读 status/meta 端点导出',
+    /export function mediaItemSpriteMetaUrl/.test(api) &&
+    /export async function loadSpriteStatus/.test(api) &&
+    /\/api\/media\/items\/sprite\/status/.test(api))
 
   const batch = block(mr, /pub async fn generate_sprite_batch/, /\n\}/)
   ok('P4 唯一生成真源 ensure_sprite_manifest',
@@ -80,8 +86,11 @@ function gate() {
     'batch handler must not spawn its own ffmpeg')
   ok('P4 错误分型保留原文',
     /fn classify_sprite_error/.test(mr) && /\(status, err\.to_string\(\)\)/.test(mr))
-  ok('P5 daemon 注册端点',
+  ok('P5 daemon 注册生成端点',
     /\/api\/media\/items\/sprite\/generate[\s\S]{0,200}?generate_sprite_batch/.test(dr))
+  ok('P5 daemon 注册纯读端点',
+    /\/api\/media\/items\/sprite\/status[\s\S]{0,200}?sprite_status_batch/.test(dr) &&
+    /\/api\/media\/items\/:id\/sprite\/meta[\s\S]{0,200}?media_item_sprite_meta/.test(dr))
   ok('P6 播放期零 ffmpeg 防线仍在',
     /PLAYBACK_ZERO_FFMPEG/.test(player) &&
     /if \(PLAYBACK_ZERO_FFMPEG\) return/.test(player) &&
@@ -97,6 +106,9 @@ function gate() {
   }
   const sprite = lines.slice(spriteStart, spriteEnd).join('\n')
   ok('P7 effect 依赖仍只有 itemId', /\},\s*\[itemId\]\)/.test(sprite))
+  ok('P7 换图候选纯读不生成',
+    /fetch\(mediaItemSpriteMetaUrl\(itemId\)/.test(sprite) &&
+    !/fetch\(mediaItemSpriteUrl\(itemId\)/.test(sprite))
   ok('P8 data-ready=0 不可点', /disabled=\{coverSaving \|\| !ready\}/.test(detail))
 
   const keys = Object.keys(zh).filter((k) => k.startsWith('media.previewFrames.'))
@@ -111,7 +123,7 @@ function gate() {
     'preview-frames-dialog-close', 'preview-frames-hint', 'preview-frames-generate',
     'preview-frames-retry', 'preview-frames-progress', 'preview-frames-open-picker',
     'preview-frames-close', 'preview-frames-empty', 'preview-frames-row',
-    'preview-frames-jpg', 'preview-frames-no-image', 'preview-frames-status',
+    'preview-frames-jpg', 'preview-frames-poster', 'preview-frames-no-image', 'preview-frames-status',
     'preview-frames-reason',
   ]
   ok('P10 新入口全部登记',
@@ -120,21 +132,45 @@ function gate() {
 
   ok('P11 模块规格完整',
     /^## 1\. 模块定位与边界/m.test(spec) && /^## 7\. 验收判据/m.test(spec) &&
-    /^## 讨论节点台账/m.test(spec) && /`M1`[\s\S]*?`M3`/.test(spec))
+    /^## 讨论节点台账/m.test(spec) && /`M1`[\s\S]*?`M3`/.test(spec) && /`M5`/.test(spec))
 
   const classify = block(mr, /fn classify_sprite_error/, /\n\}/)
+  const statusBlock = block(mr, /pub async fn sprite_status_batch/, /\n\}/)
   const beStates = new Set([
     ...(classify.match(/"(?:exhausted|throttled|disabled|no_ffmpeg|not_found|failed)"/g) || [])
       .map((s) => s.replace(/"/g, '')),
     ...(batch.match(/"(?:ready|not_applicable)"/g) || []).map((s) => s.replace(/"/g, '')),
+    ...(statusBlock.match(/"missing"/g) || []).map((s) => s.replace(/"/g, '')),
   ])
   const feKeys = block(detail, /const PREVIEW_STATUS_KEYS/, /\n\}\n/)
   const feStates = new Set((feKeys.match(/^\s{2}(\w+):/gm) || []).map((s) => s.trim().replace(':', '')))
   feStates.delete('pending')
   ok('P12 前后端状态枚举一致',
-    beStates.size === 8 && feStates.size === 8 &&
+    beStates.size === 9 && feStates.size === 9 &&
     [...beStates].every((s) => feStates.has(s)),
     'be=' + [...beStates].join('/') + ' fe=' + [...feStates].join('/'))
+
+  const persist = block(mr, /async fn persist_browse_poster/, /\n\}/)
+  const ensure = block(mr, /pub async fn ensure_sprite_manifest/, /\n\}/)
+  ok('P13 生成完成落浏览图存储',
+    /update_media_item\(id, &patch\)/.test(persist) &&
+    /imageops::crop_imm/.test(persist) &&
+    /poster\.done|sprite_poster_marker/.test(persist) &&
+    /persist_browse_poster\(st, id, &manifest\)/.test(ensure) &&
+    !/hidden_tokio_command|Command::new/.test(persist),
+    'poster must be cropped from sprite and persisted, no second ffmpeg')
+
+  const meta = block(mr, /pub async fn media_item_sprite_meta/, /\n\}/)
+  ok('P14 纯读端点不生成',
+    !/ensure_sprite_manifest|hidden_tokio_command|Command::new|update_media_item/.test(statusBlock) &&
+    /sprite_artifacts_ready/.test(statusBlock) &&
+    !/ensure_sprite_manifest|hidden_tokio_command|Command::new|update_media_item/.test(meta))
+  ok('P14 逐条可取消 + 关闭不被 busy 挡住',
+    /for \(const id of ids\)/.test(detail) &&
+    /generateSprites\(\[id\], ctrl\.signal\)/.test(detail) &&
+    /onClose=\{\(\) => \{ cancelSpriteGenerate\(\); setPreviewOpen\(false\) \}\}/.test(detail) &&
+    !/if \(!previewBusy\) setPreviewOpen\(false\)/.test(detail) &&
+    /data-testid="preview-frames-poster"/.test(detail))
 }
 
 function mutate(key, replacements, check) {
@@ -188,6 +224,35 @@ function teeth() {
     [['<SpriteThumb\n                key={`${c.itemId}-${previewNonce}`}', '<SpriteThumb']],
     () => ok('T6 移除重挂载 key 必须判红',
       !/<SpriteThumb\s*\n\s*key=\{`\$\{c\.itemId\}-\$\{previewNonce\}`\}/.test(read('detail'))))
+
+  mutate('mediaRoutes',
+    [['persist_browse_poster(st, id, &manifest).await?;', '/* TEETH: poster not persisted */']],
+    () => ok('T7 只产雪碧图不落浏览图必须判红',
+      !/persist_browse_poster\(st, id, &manifest\)/.test(
+        block(read('mediaRoutes'), /pub async fn ensure_sprite_manifest/, /\n\}/))))
+
+  mutate('mediaRoutes',
+    [['let (sprite_ready, poster_ready) = sprite_artifacts_ready(&st, &item).await;',
+      'let _ = ensure_sprite_manifest(&st, id).await; let (sprite_ready, poster_ready) = (false, false);']],
+    () => ok('T8 只读状态端点改回生成必须判红',
+      /ensure_sprite_manifest/.test(
+        block(read('mediaRoutes'), /pub async fn sprite_status_batch/, /\n\}/))))
+
+  mutate('detail',
+    [['generateSprites([id], ctrl.signal)', 'generateSprites(ids)']],
+    () => ok('T9 退回整批 POST 必须判红',
+      !/generateSprites\(\[id\], ctrl\.signal\)/.test(read('detail'))))
+
+  mutate('detail',
+    [['onClose={() => { cancelSpriteGenerate(); setPreviewOpen(false) }}',
+      'onClose={() => { if (!previewBusy) setPreviewOpen(false) }}']],
+    () => ok('T10 生成期禁关闭必须判红',
+      /if \(!previewBusy\) setPreviewOpen\(false\)/.test(read('detail'))))
+
+  mutate('detail',
+    [['fetch(mediaItemSpriteMetaUrl(itemId)', 'fetch(mediaItemSpriteUrl(itemId)']],
+    () => ok('T11 换图候选改回触发生成必须判红',
+      !/fetch\(mediaItemSpriteMetaUrl\(itemId\)/.test(read('detail'))))
 }
 
 ;(async () => {

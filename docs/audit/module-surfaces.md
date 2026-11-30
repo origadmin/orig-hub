@@ -327,6 +327,7 @@
 | 媒体库 | `preview-frames-empty` | components/media/SeriesDetail.tsx:5446 | 待验 | BUG-1201 无可生成视频空态 |
 | 媒体库 | `preview-frames-row` | components/media/SeriesDetail.tsx:5459 | 待验 | BUG-1201 单集结果行 |
 | 媒体库 | `preview-frames-jpg` | components/media/SeriesDetail.tsx:5471 | 待验 | BUG-1201 帧格放大入口 |
+| 媒体库 | `preview-frames-poster` | components/media/SeriesDetail.tsx:5592 | 待验 | BUG-1201 M5 已落库浏览图 |
 | 媒体库 | `preview-frames-no-image` | components/media/SeriesDetail.tsx:5493 | 待验 | BUG-1201 图未落盘提示 |
 | 媒体库 | `preview-frames-status` | components/media/SeriesDetail.tsx:5497 | 待验 | BUG-1201 状态文案 |
 | 媒体库 | `preview-frames-reason` | components/media/SeriesDetail.tsx:5504 | 待验 | BUG-1201 原因原文 |
