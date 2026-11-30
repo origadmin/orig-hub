@@ -34,6 +34,8 @@ const BUFFER_KEY = 'orighub.trace.v1'
 const SESSION_KEY = 'orighub.session.v1'
 const HEARTBEAT_MS = 2000
 const FLUSH_DEBOUNCE_MS = 1200
+/** BUG-1207: 单条面包屑 data 序列化后的硬上限，防止任何大对象/递归串撑爆缓冲。 */
+const MAX_LINE_CHARS = 4096
 
 export interface TraceEntry {
   /** 毫秒时间戳（本地时钟，写入日志时附 ISO 串便于人读）。 */
@@ -110,7 +112,12 @@ function fmt(entry: TraceEntry): string {
   let tail = ''
   if (entry.data) {
     try {
-      tail = ' ' + JSON.stringify(entry.data)
+      const json = JSON.stringify(entry.data)
+      // BUG-1207: 递归套娃的放大器——嵌套的 lastEvents 每被 stringify 一次就翻一倍，
+      // 实测单行涨到 1.48MB。硬封顶，超长只保留前缀 + 明确截断标记，保证诊断仍可读。
+      tail = ' ' + (json.length > MAX_LINE_CHARS
+        ? json.slice(0, MAX_LINE_CHARS) + '…[truncated:BUG-1207]'
+        : json)
     } catch {
       tail = ' <unserializable>'
     }
@@ -158,8 +165,12 @@ export function initAppTrace(): void {
   writeJSON(SESSION_KEY, session)
 
   if (prev && !prev.clean) {
+    // BUG-1207: 必须排除 session.abnormal-end 自身。它写入时 sid 已是「新会话」，
+    // 下次异常结束 `filter(e.sid === prev.sid)` 会把它重新读进 lastEvents，逐层
+    // 递归套娃（实测 132 条、单行 1.48MB、累计 12.36MB → 渲染进程 OOM/卡死）。
+    // 元事件只服务于「为什么异常」，不是崩溃前的动作面包屑，禁止自我重放。
     const tail = readBuffer()
-      .filter((e) => e.sid === prev.sid)
+      .filter((e) => e.sid === prev.sid && e.ev !== 'session.abnormal-end')
       .slice(-40)
       .map(fmt)
     trace('session.abnormal-end', {
