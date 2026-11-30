@@ -1864,7 +1864,9 @@ export function VideoPlayer({
    */
   const [slots, setSlots] = useState<{ a: string | null; b: string | null }>(() => ({
     a: activeSrcAtMountRef.current,
-    b: !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== activeSrcAtMountRef.current
+    /* BUG-1207：在线流是两个 video 槽同时把整片拉进内存/解码器（实测切一次 heap 41.9→83.5MB，
+       再切渲染进程卡死 → Out of Memory）。在线流禁止空闲槽预热，只留一个解码槽。 */
+    b: !onlineStream && !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== activeSrcAtMountRef.current
       ? preloadSrc
       : null,
   }))
@@ -1890,13 +1892,15 @@ export function VideoPlayer({
   useEffect(() => {
     setSlots((prev) => {
       const idle = activeSlot === 'a' ? 'b' : 'a'
-      const nextPreload = !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== slotTarget
+      /* BUG-1207：在线流禁用空闲槽预热——A/B 双槽同时预载两路远程字节，切换时
+         WebView2 不释放旧解码器，堆翻倍并最终 Out of Memory。本地/TG 缓存仍保留预热。 */
+      const nextPreload = !onlineStream && !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== slotTarget
         ? preloadSrc
         : null
       if (prev[activeSlot] === slotTarget && prev[idle] === nextPreload) return prev
       return { ...prev, [activeSlot]: slotTarget, [idle]: nextPreload }
     })
-  }, [slotTarget, preloadSrc, activeSlot, copyUnavailable, copyPending])
+  }, [slotTarget, preloadSrc, activeSlot, copyUnavailable, copyPending, onlineStream])
   // BUG-656 / BUG-1048：换源只在**冷源**上回到「从未起播」。接管已缓冲的预热槽时
   // readyState>=2，canplay 早已发生；旧实现无条件 setHasStarted(false) ⇒ 每次换段
   // 都闪一次 player-buffering，正是用户看到的读取进度圈。热槽继承起播态。
@@ -3369,7 +3373,8 @@ export function VideoPlayer({
             data-content-speed={activeContentSpeedRef.current}
             data-content-offset={contentOffsetRef.current}
             playsInline
-            preload="auto"
+            /* BUG-1207：在线流只取元数据，不预拉远程整片进解码缓冲（本地/TG 仍 auto 预热）。 */
+            preload={onlineStream ? 'metadata' : 'auto'}
             style={
               isActive
                 ? videoBox ? { width: videoBox.w, height: videoBox.h } : undefined
