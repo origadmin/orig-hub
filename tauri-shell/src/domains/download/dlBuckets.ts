@@ -54,19 +54,38 @@ export const ENGINE_STOPPED: readonly DownloadStatusValue[] = [
 export const ENGINE_FAILED: readonly DownloadStatusValue[] = ['error', 'interrupted']
 
 /**
- * 引擎任务的**列表分区**（BUG-295）。
+ * 引擎任务的**列表分区**（BUG-295 建立，2026-12-01 用户裁定改为三阶段）。
  *
- * 用户原话「下载中任务找不到，感觉还是要置顶。内容太多了」——「找不到」的机制是
- * 双层：①「在传」的语义集合漏了 `interrupted`（重启后 running→interrupted 就掉出
- * 第一屏）；② 116 行扁平列表没有分区，用户无法一眼数出「还有几件要处理」。
+ * ## 三阶段的定义（用户 2026-12-01 原话）
+ *
+ * > 「现在排序逻辑存在严重问题和错误. 3阶段: 下载中,等待中,暂停/错误.
+ * >   每阶段按照时间倒序排列.」
+ *
+ * 追问「已完成/已取消放哪」时用户裁定：**并入第三阶段，与暂停/错误同级**。
+ *
+ * 因此阶段是**互斥三值**，不是旧的 active/action/settled 三档：
+ *   - `downloading` 下载中 —— 真在传字节，有进度可看；
+ *   - `waiting`     等待中 —— 已入队但还没轮到（排队），没有进度可看；
+ *   - `stopped`     其余全部 —— 已暂停 / 错误 / 已完成 / 已取消。
+ *
+ * ## 与旧 active/action/settled 的差别（为什么必须改，不是改名）
+ *
+ * 旧模型把 `queued` 塞进 `active`（「在传」）—— 于是「下载中」档里混着一堆
+ * 进度条动都没动的排队行，用户看到的是「下载中 12 个」但只有一个在跑，这正是
+ * 他说的「排序逻辑存在严重问题和错误」的直接来源。排队和在传是**两种可见性
+ * 需求**：在传要看速度和进度，排队要知道「还要等几个」。
+ *
+ * 旧模型还把 `completed`/`cancelled` 摘去 `settled`（独立第三组），于是失败行和
+ * 已完成行分处两组 —— 用户裁定把它们**同级混排**在第三阶段，靠时间倒序区分
+ * 「刚完成的」和「刚失败的」，不再用阶段边界替用户做优先级判断。
  *
  * 这里只做**呈现层**的分区，不改 `CACHE_TASK_ACTIVE_STATES` / `ENGINE_ACTIVE`
- * 这类被入队去重与运行判据依赖的契约常量：
- *   - `active`  在传（要跟进度）；
- *   - `action`  待处理（中断 / 失败 / 已暂停 —— 必须有人点重试或恢复）；
- *   - `settled` 已结束（完成 / 取消 —— 只作历史）。
+ * 这类被入队去重与运行判据依赖的契约常量。
  */
-export type DlSection = 'active' | 'action' | 'settled'
+export type DlSection = 'downloading' | 'waiting' | 'stopped'
+
+/** 阶段标题（渲染用；`null` = 不显示标题）。顺序即渲染顺序。 */
+export const DL_SECTION_ORDER: readonly DlSection[] = ['downloading', 'waiting', 'stopped']
 
 /** 待处理：不推进、且**用户有动作可做**的状态（`cancelled` 不算，它已结束）。 */
 export const ENGINE_ACTIONABLE: readonly DownloadStatusValue[] = [
@@ -75,13 +94,57 @@ export const ENGINE_ACTIONABLE: readonly DownloadStatusValue[] = [
   'paused',
 ]
 
-/** 引擎任务归入哪个列表分区（BUG-295：未知状态归「待处理」，绝不从所有分区消失）。 */
+/**
+ * 引擎任务归入哪个阶段。
+ *
+ * 未知状态进 `stopped` 而不是静默丢弃：它既没跑完也不在传，正是需要用户看见的
+ * 那一类（沿用 BUG-295 的兜底判据）。
+ */
 export function engineSection(status: DownloadStatusValue): DlSection {
-  if (ENGINE_ACTIVE.includes(status)) return 'active'
-  if (status === 'completed' || status === 'cancelled') return 'settled'
-  // 余下 = ENGINE_ACTIONABLE ∪ 未知状态。未知状态进「待处理」而不是静默丢弃：
-  // 它既没跑完也不在传，正是需要用户看见的那一类。
-  return 'action'
+  // `resolving` = 正在解析直链，已经在干活了，属于「下载中」而不是「等待中」
+  // （BUG-567 的语义：占位记录已落库、后台正在探测，用户看得到它在动）。
+  if (status === 'downloading' || status === 'resolving') return 'downloading'
+  // `idle` 是排队前的初态，与 `queued` 同语义：都在等，都不推进字节。
+  if (status === 'queued' || status === 'idle') return 'waiting'
+  return 'stopped'
+}
+
+/**
+ * 阶段内排序用的时间戳（**秒**，引擎与 TG 统一到秒）。
+ *
+ * 用户 2026-12-01 裁定：阶段内按**最后更新时间**倒序。
+ *
+ * 为什么不用创建时间：创建时间在整个生命周期里不变，一个在传的文件排到列表
+ * 首位之后，用户永远看到同一批行霸占前面；用最后更新时间，最近有动作的浮上
+ * 来，符合「我刚点的那条应该在最上面」。
+ *
+ * 排序必须**稳定**：`updated_at` 相同的两条不能因为比较返回 0 就按引擎内部顺序
+ * 漂移（同一份数据两次渲染行序不同 = 用户观感「列表在自己跳」）。调用方用
+ * `id` 兜底，见 `sortSection`。
+ */
+export function engineSortTime(d: { updated_at?: number; added_at?: number }): number {
+  // `updated_at` 缺失（旧记录 / 某些路径不写）时回退 `added_at` —— 不能回退 0，
+  // 那会把这条行整体压到最底，看起来像「它从没被更新过」。
+  return d.updated_at ?? d.added_at ?? 0
+}
+
+/**
+ * 一个阶段内的行**时间倒序**排序（就地返回新数组，不改入参）。
+ *
+ * `tieBreak` 是同一时刻的定序键：引擎用 `id`、入库用 `key`，两条数据都拿得到
+ * 稳定字符串。没有它，`updated_at` 并列的行序取决于底层遍历顺序 —— 每次轮询
+ * 拉回来的数组顺序未必一样，界面于是「自己跳」。
+ */
+export function sortSection<T>(
+  rows: readonly T[],
+  timeOf: (r: T) => number,
+  tieBreak: (r: T) => string,
+): T[] {
+  return [...rows].sort((a, b) => {
+    const dt = timeOf(b) - timeOf(a)
+    if (dt !== 0) return dt
+    return tieBreak(a).localeCompare(tieBreak(b))
+  })
 }
 
 /** 引擎任务是否属于该树档。 */

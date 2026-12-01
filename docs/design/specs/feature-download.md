@@ -93,17 +93,29 @@ ref: docs/standards/design-doc-standard.md（14 章模板）；docs/design/INDEX
 `docs/standards/style.md`、`docs/standards/dialog.md`（浮层禁点框外关闭）、
 `docs/standards/context-actions.md`（顶栏动作归属表）。
 
-**新建下载弹窗几何（M6 / 2026-11-30）**：`AddDownloadDialog.tsx` 采用 header `shrink-0` / body
-`min-h-0 flex-1 overflow-y-auto` / footer `shrink-0` 三段式；`max-h-[calc(100vh-48px)]`，长内容下
+**新建下载弹窗几何（M6 / 2026-11-30）**：`AddDownloadDialog.tsx` 采用 header `shrink-0` / body`min-h-0 flex-1 overflow-y-auto` / footer `shrink-0` 三段式；`max-h-[calc(100vh-48px)]`，长内容下
 `add-dialog-start` 必须仍可达。判据与反向证伪见
 [`specs/ui-regression-fixes-2026-11-30.md §3`](ui-regression-fixes-2026-11-30.md)。
 
 ## 5. 展示说明
 
 - **容器**：`tauri-shell/src/domains/download/DownloadPanel.tsx` → `VirtualList<DLRow>`（虚拟列表，行型由 `DLRow` 判别）。
-- **分桶**：`active / action / settled` 三段（`tauri-shell/src/domains/download/dlBuckets.ts`），引擎行与入库组行分别渲染
-  `DownloadItem` / `IngestGroupRow`（`tauri-shell/src/domains/download/DownloadPanel.tsx:537-559`）。
-- **状态位**：`dl-empty`（空）/ `dl-error`（错误）/ `dl-tg-unavailable`（来源不可用 banner）/ `dl-empty` 占位（`tauri-shell/src/domains/download/DownloadPanel.tsx:408-510`）。
+- **三阶段分区 + 阶段内时间倒序**（2026-12-01 用户裁定 / BUG-1214）：
+  - 阶段固定为 `downloading`（下载中）→ `waiting`（等待中）→ `stopped`（暂停/错误/已完成/已取消），
+    顺序由 `dlBuckets.ts::DL_SECTION_ORDER` 唯一定义；`engineSection()` 做状态归阶段：
+    `downloading`/`resolving` → 下载中，`queued`/`idle` → 等待中，其余（含未知状态）→ 停止/结束。
+  - **每阶段内按「最后更新时间」倒序**：引擎 `updated_at ?? added_at`（`engineSortTime()`），
+    入库 `latest.updatedAt`；同一时刻用稳定键定序（引擎 `id` / 入库 `key`），
+    否则轮询返回顺序一变界面就自己跳。排序由 `dlBuckets.ts::sortSection()` 统一实现。
+  - **engine 行与 ingest 行同阶段混排**，不按来源分块 —— 对用户都是「一个下载任务」。
+  - 每个非空阶段渲染一行标题 `dl-section-<section>`（阶段名 + `dl-section-count-<section>` 条数）。
+    **只带阶段名和条数，不带任何动作、不带跨行聚合读数** —— 后者是 BUG-500 撤销旧标题行的原因。
+  - 判据：`tauri-shell/verify/verify_dl_sort_three_phases.mjs`（S1–S6，含 `--teeth` 反向证伪）。
+- **状态位**：`dl-empty`（空）/ `dl-error`（错误）/ `dl-tg-unavailable`（来源不可用 banner）/
+  `dl-section-<section>` + `dl-section-count-<section>`（阶段标题）。
+- **侧栏树档 ≠ 列表阶段**：侧栏 `nav.dlFilter` 的 `running/paused/failed/done/all` 是**筛选维度**
+  （`engineInBucket`），与列表三阶段（`engineSection`）是两件事，不要合并 ——
+  合并会让「已暂停」档同时表达「筛选」和「排序」，改一处塌一片。
 - **页面结构**：标题区四件套、节头空间预算、行级动作预算 → `docs/standards/page-structure-standard.md`；
   区域术语 → `docs/standards/ui-regions.md`；面包屑 → `docs/standards/breadcrumb.md`。
 - **明细展开**：底部 Sheet（`tauri-shell/src/domains/download/DownloadDetailSheet.tsx` / `tauri-shell/src/domains/download/IngestDetailSheet.tsx`），
@@ -263,6 +275,8 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 | 代号 | 结论 | 落点 | 触发原话或时机 |
 |---|---|---|---|
 | `M2` | `docs/MEDIA-DESIGN.md` 把缓存过程态归独立 M2 模块；本轮确认实现宿主仍是 orig-tg，不迁进程，只补重启恢复不变量：本轮 running 自动回队、历史 interrupted 不复活、done / 墙钟 / `.part` 保留 | 本文 §11 缓存队列归属与重启恢复、§14 缺口 #10；`docs/MEDIA-DESIGN.md §0`；git-bug `BUG-1200` | 2026-11-27「重试机制,下载当前属于TG. 那么谁管理? 管理着为什么没有缓存状态? 重启APP为什么会丢失? 这是很严重的逻辑问题和BUG」 |
+| `M3` | 列表排序改为**三阶段**：下载中 → 等待中 → 暂停/错误（已完成、已取消并入第三阶段同级）；**每阶段内按最后更新时间倒序**。旧 `active/action/settled` 三档废弃：`queued`/`idle` 不能再算「在传」，`completed`/`cancelled` 不再独立成第三组 | 本文 §5「三阶段分区 + 阶段内时间倒序」；`dlBuckets.ts`（`DlSection` / `DL_SECTION_ORDER` / `engineSection` / `engineSortTime` / `sortSection`）、`ingestGroups.ts::rank`、`DownloadPanel.tsx::dlRows`；判据 `verify_dl_sort_three_phases.mjs`；git-bug `BUG-1214` | 2026-12-01「现在排序逻辑存在严重问题和错误. 3阶段: 下载中,等待中,暂停/错误. 每阶段按照时间倒序排列.」；追问裁定「已完成/已取消并入第三阶段同级」「用最后更新时间」 |
+| `M6` | 新建下载弹窗改三段式几何：header `shrink-0` / body `min-h-0 flex-1 overflow-y-auto` / footer `shrink-0`，长内容下「开始下载」仍可达 | 本文 §6「新建下载弹窗几何」；`AddDownloadDialog.tsx` | 2026-11-30 弹窗内容撑破视口、footer 被挤出（用户报「开始下载点不到」） |
 
 ## 变更记录
 
@@ -274,3 +288,8 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
   `download-status.md §1` 补三态规格。实现登记为 git-bug `BUG-949`，**本轮不改产品代码**。
 - 2026-11-27：用户复报任务 453 `download failed: media not found` 并追问「重启下APP就不能下了? 这是逻辑问题吧」。真栈比对确认本地 `media_message` 保留 2026-11-09 的视频行、实时 TG 已返回 404/空历史，刷新 dialog 扫描后仍失败；根因是本地快照与实时可用性分叉 + 三类失败被统一映射成 `MediaNotFound`。§14 增缺口 #9，git-bug `BUG-1199` 建档；按用户「点名才动代码」约定，本轮不改产品代码，处置选项 A/B/C 已写入缺口表。同日补充半下载边界：`download_limited()` 在打开 `.part` 前先取消息，源仍在时断流只走续传/慢速原因串，源消失时重试才落到本错误；任务 453 无 `.part`，非半途失败。
 - 2026-11-27：用户追问缓存队列归属「下载当前属于TG，谁管理？为什么没有缓存状态？重启APP为什么会丢失？」并判为严重逻辑 BUG。§11 新增缓存队列归属与重启恢复不变量，§14 增缺口 #10，git-bug `BUG-1200` 建档；按 A 方案实现“只恢复本轮被降级的 running，保留墙钟与 `.part`”。
+- 2026-12-01：用户报「排序逻辑存在严重问题和错误. 3阶段: 下载中,等待中,暂停/错误. 每阶段按照时间倒序排列.」。
+  取证确认旧实现 `dlRows` **只拼桶、桶内一条排序都没有**（行序 = daemon JSON 顺序），且旧三档把 `queued`/`idle`
+  与 `downloading` 并列算「在传」、把 `completed`/`cancelled` 摘成独立的 `settled` 组。§5 改写为三阶段 +
+  阶段内时间倒序，`dlBuckets.ts` / `ingestGroups.ts::rank` / `DownloadPanel.tsx` 同步落地，新增判据
+  `verify_dl_sort_three_phases.mjs`（7 条，含 `--teeth` 反向证伪）。git-bug `BUG-1214`。

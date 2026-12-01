@@ -4,8 +4,8 @@ import type { DlFilter } from '../../nav'
 import { DownloadItem } from './DownloadItem'
 import { IngestGroupRow } from './IngestGroupRow'
 import type { UseIngestGroupsResult } from './useIngestGroups'
-import { groupInBucket, isCacheActive, isCacheStalled } from './ingestGroups'
-import { engineRowsInBucket, engineSection, type DlSection } from './dlBuckets'
+import { groupInBucket, isCacheActive } from './ingestGroups'
+import { engineRowsInBucket, engineSection, engineSortTime, sortSection, DL_SECTION_ORDER, type DlSection } from './dlBuckets'
 import { useStore } from '../../store/useStore'
 import { useGoLibrary } from '../../hooks/useGoLibrary'
 import { enqueueCacheTask } from '../../api/tg'
@@ -90,10 +90,26 @@ interface Props {
  * 「全部暂停 / 全部开始」、以及选中后的标准 `SelectionBar`（含重试），标题行
  * 是把同一份口径第三遍重实现。分区只保留**排序**（在传 → 待处理 → 已结束），
  * 不再出标题。
+ *
+ * ## BUG-1214（2026-12-01）重新引入标题行 —— 但只带**阶段名和条数**
+ *
+ * 用户裁定列表必须是「3阶段: 下载中,等待中,暂停/错误」，每阶段内部按时间倒序。
+ * 没有边界标记的话，1200px 高的一屏里「下载中」和「等待中」的行长得几乎一样
+ * （都有进度条、都有取消按钮），用户根本分不出分组在哪断开的 —— 那样「三阶段」
+ * 只存在于代码里，不在界面上。
+ *
+ * 与 BUG-500 撤销的那版标题行的差别（为什么这次不是重蹈覆辙）：
+ *   - 不再带任何**动作**（没有「重试 N」按钮，那仍归底部 SelectionBar）；
+ *   - 不再带任何**跨行聚合口径**（没有「可重试 N / 已中断 N」这种需要数别的组的读数）；
+ *   - 只出「阶段名 + 本阶段条数」，是行本身无法表达的最小信息。
  */
 type DLRow =
+  | { kind: 'section'; section: DlSection; count: number }
   | { kind: 'engine'; item: DownloadStatus }
   | { kind: 'ingest'; group: IngestGroup }
+
+/** 任务行（= DLRow 去掉阶段标题行）。桶里只装这两种。 */
+type TaskRow = Exclude<DLRow, { kind: 'section' }>
 
 export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }: Props) {
   /* 计数文案走 i18n（BUG-406）：裸数字「2」没有上下文，用户不知道它数的是什么。
@@ -174,18 +190,56 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
    * 埋掉）；分区**标题行**已于 BUG-500 撤销 —— 它把计数与批量重试在第三处
    * 重实现，而状态档 / 全部开始 / 选中条三处已是唯一入口。
    */
+  /**
+   * 三阶段排序（2026-12-01 用户裁定）。
+   *
+   * > 「现在排序逻辑存在严重问题和错误. 3阶段: 下载中,等待中,暂停/错误.
+   * >   每阶段按照时间倒序排列.」
+   *
+   * ## 旧实现的错在哪（不是「顺序不好看」，是没排序）
+   *
+   * 旧代码 `return [...buckets.active, ...buckets.action, ...buckets.settled]`
+   * —— 只拼了三个桶，**桶内一条排序都没做**。行序于是等于 `items` 的原始顺序，
+   * 也就是 daemon JSON 的序列化顺序（≈ 入库顺序）。用户看到的「下载中的最新任务
+   * 沉在中间、刚失败的行找不到」全部来自这里：不是排序规则错，是**压根没排**。
+   *
+   * ## 现在的判据（三条，全部可验）
+   *
+   * 1. 阶段顺序固定 `下载中 → 等待中 → 停止/结束`，由 `DL_SECTION_ORDER` 唯一定义；
+   * 2. 每个阶段内按**最后更新时间倒序**（用户裁定），引擎取 `updated_at` 回退
+   *    `added_at`，入库取 `latest.updatedAt`；
+   * 3. 同一时刻用稳定键定序（引擎 `id` / 入库 `key`）—— 没有它，`updated_at`
+   *    并列的行序取决于轮询返回的数组顺序，界面会「自己跳」。
+   *
+   * engine 行与 ingest 行**同阶段混排**（不是先排完引擎再排入库）：两来源对用户
+   * 是同一件事（一个下载任务），阶段内理应只按时间说话。
+   */
   const dlRows = useMemo<DLRow[]>(() => {
-    const buckets: Record<DlSection, DLRow[]> = { active: [], action: [], settled: [] }
+    const buckets: Record<DlSection, TaskRow[]> = { downloading: [], waiting: [], stopped: [] }
     for (const item of engineRows) {
       buckets[engineSection(item.status)].push({ kind: 'engine', item })
     }
     for (const group of ingestRows) {
       const s = group.latest.status
-      // 入库侧分区与引擎侧同构（active / stalled / settled）
-      const section: DlSection = isCacheActive(s) ? 'active' : isCacheStalled(s) ? 'action' : 'settled'
+      // 入库侧阶段与引擎侧同构，判据见 `dlBuckets.ts::engineSection` / `ingestGroups.ts::rank`
+      const section: DlSection = isCacheActive(s) ? 'downloading' : s === 'queued' ? 'waiting' : 'stopped'
       buckets[section].push({ kind: 'ingest', group })
     }
-    return [...buckets.active, ...buckets.action, ...buckets.settled]
+    const out: DLRow[] = []
+    for (const section of DL_SECTION_ORDER) {
+      /* 显式标注 `<TaskRow>`：桶里只有 engine/ingest 两种，但联合类型含 `section`
+         分支，不标注的话 `r.group` 在 `kind !== 'engine'` 分支上不成立。 */
+      const rows = sortSection<TaskRow>(
+        buckets[section],
+        (r) => (r.kind === 'engine' ? engineSortTime(r.item) : (r.group.latest.updatedAt ?? 0)),
+        (r) => (r.kind === 'engine' ? r.item.id : r.group.key),
+      )
+      // 空阶段不渲染标题：一个「等待中 0」的标题只会占掉首屏一行高。
+      if (rows.length === 0) continue
+      out.push({ kind: 'section', section, count: rows.length })
+      out.push(...rows)
+    }
+    return out
   }, [engineRows, ingestRows])
 
   // BUG-366：来源切片与概览两块常驻占位已撤（用户 2026-10-22：「上面死占2垃圾」）。
@@ -269,7 +323,8 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
   const selectAllVisible = () => {
     const next = new Set(selected)
     for (const r of dlRows) {
-      // BUG-500：列表里已无分区标题行，每一行都是可选任务（`keyOf` 同命名空间）。
+      // BUG-1214：阶段标题行不是任务，跳过它（否则会给选中集塞进 `section:xxx` 这种假键）。
+      if (r.kind === 'section') continue
       next.add(r.kind === 'engine' ? `e:${r.item.id}` : `i:${r.group.key}`)
     }
     setSelected(next)
@@ -572,15 +627,32 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
           items={dlRows}
           estimate={116}
           overscan={6}
-          keyOf={(r) => (r.kind === 'engine' ? `e:${r.item.id}` : `i:${r.group.key}`)}
+          keyOf={(r) =>
+            r.kind === 'section'
+              ? `s:${r.section}`
+              : r.kind === 'engine'
+                ? `e:${r.item.id}`
+                : `i:${r.group.key}`
+          }
           rowClassName="pb-2.5"
           renderItem={(r) => {
             /*
-             * BUG-500：分区标题行（`kind: 'section'`）已整条撤销 —— 它把「可重试 N /
-             * 已中断 N」与批量重试在第三处重实现，而状态档（侧栏树）、「全部暂停 /
-             * 全部开始」（上下文栏右槽）、批量操作（底部 SelectionBar）三处已是唯一
-             * 入口。分区退化为纯排序（见 `dlRows`），列表里只有任务行，没有章标题。
+             * BUG-1214：阶段标题行只出「阶段名 + 条数」，不带动作、不带跨组聚合读数
+             * （见文件头 `DLRow` 注释：这是它与 BUG-500 被撤销那版的差别）。
              */
+            if (r.kind === 'section') {
+              return (
+                <div
+                  className="flex items-baseline gap-2 px-1 pb-1 pt-3 text-xs font-medium text-fg-mid"
+                  data-testid={`dl-section-${r.section}`}
+                >
+                  <span>{t(`download.section.${r.section}`)}</span>
+                  <span className="text-muted" data-testid={`dl-section-count-${r.section}`}>
+                    {r.count}
+                  </span>
+                </div>
+              )
+            }
             return r.kind === 'engine' ? (
               <DownloadItem
                 item={r.item}

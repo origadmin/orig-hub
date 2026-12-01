@@ -86,28 +86,27 @@ export function isCacheStopped(status: string): boolean {
 }
 
 /**
- * 排行序：在传 → 用户最近主动停止（暂停 / 取消）→ 停滞 → 已结束。
+ * 排行序：与引擎侧**共用同一套三阶段**（2026-12-01 用户裁定）。
  *
- * BUG-944：原实现 `paused` 既不在 `isCacheActive`（仅 queued/running）也不在
- * `isCacheStalled`（仅 failed/interrupted），落入兜底 `return 2`，与 `done`/
- * `cancelled` 同档 ⇒ 暂停组在「全部下载」沉底、用户难定位。用户裁定：下载中置顶，
- * 暂停项紧随其后（属最新）、其余在下。故为 `paused` 单设一档（1），置于在传(0)之下、
- * 停滞(2)/已结束(3)之上。仅改排序档位，不影响「已暂停」桶与 rep 选取。
+ * > 「3阶段: 下载中,等待中,暂停/错误. 每阶段按照时间倒序排列.」
  *
- * BUG-947（BUG-944 复报，2026-11-13 用户裁定「取消后的顺序问题还是没解决」）：
- * 用户原话「就像数据库这是作为最后一个更新的数据，理论上应该在非进行中任务的第一个，
- * 而不是沉底」。已取证 `orig-media/src/store.rs::cancel_cache_task` 的 UPDATE 确实写了
- * `updated_at = ?`，供给端有「最后更新」这个事实；断链在前端 —— `cancelled` 仍落
- * 兜底 `return 3`，与 `done` 同档，被压在停滞(2)之下，视觉上就是沉底。
- * 现把 `cancelled` 与 `paused` 并入同一「最近主动停止」档（1），同档内仍按
- * `updatedAt` 倒序 ⇒ 最后一次写操作（取消）自然排在非进行中任务的第一位。
- * 「运行中置顶」（BUG-860）与停滞档不受影响。
+ * 引擎侧的真源是 `dlBuckets.ts::engineSection`；这里必须与它**同形**，否则
+ * 同一次渲染里 engine 行和 TG 入库行会落在不同阶段分组中，用户看到「入库的
+ * 在传任务被排到下载中组的末尾」这类错位。
+ *
+ * 三档而不是旧的四档（0 在传 / 1 暂停取消 / 2 停滞 / 3 完成）：
+ *   - `0` 下载中 —— `running`（TG 侧没有「解析中」这种中间态）；
+ *   - `1` 等待中 —— `queued`（已入队没轮到）；
+ *   - `2` 其余 —— 暂停 / 取消 / 失败 / 中断 / 已完成，**同级混排**。
+ *
+ * BUG-944 / BUG-947 当年为了「暂停项和刚取消的项不要沉底」单独切出的 1/2/3 档，
+ * 现在由「第三阶段不分档 + 阶段内按 `updatedAt` 倒序」统一解决：最后一次写操作
+ * （取消 / 暂停）自然把它顶到第三阶段首位，而不需要额外档位来表达「它最近动过」。
  */
 export function rank(status: string): number {
-  if (isCacheActive(status)) return 0
-  if (status === 'paused' || status === 'cancelled') return 1
-  if (isCacheStalled(status)) return 2
-  return 3
+  if (status === 'running') return 0
+  if (status === 'queued') return 1
+  return 2
 }
 
 /**
