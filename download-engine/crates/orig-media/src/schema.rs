@@ -33,6 +33,9 @@ pub const MEDIA_TABLES: &[&str] = &[
     "media_episode_image",
     "media_series_image",
     "media_episode_removed",
+    // BUG-1208：源条目 → OHC 合集的归属事实（多对多；一条源可打包进多个合集）。
+    // 独立表而非 media_item 增列：避开 ALTER 历史升级链，且不破坏固定列索引读取。
+    "media_ohc_membership",
 ];
 
 /// 媒体服务**运行所需**的共享表：既不是媒体内容行，也不是 TG 自有数据。
@@ -164,6 +167,17 @@ pub const CORE_DDL: &str = r#"
             created_at INTEGER NOT NULL,
             PRIMARY KEY (item_id, path)
         );
+        -- BUG-1208：源条目已打包进哪个 OHC 合集的事实出口。
+        -- ohc_id 是 schema=3 文件的 uuid（文件名），episode_index 是该源在合集内的集序。
+        -- 一条源可属多个合集（BUG-702 同集多来源），故主键为三元组。
+        CREATE TABLE IF NOT EXISTS media_ohc_membership (
+            item_id       INTEGER NOT NULL,
+            ohc_id        TEXT NOT NULL,
+            episode_index INTEGER NOT NULL DEFAULT 0,
+            created_at    INTEGER NOT NULL,
+            PRIMARY KEY (item_id, ohc_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_ohc_membership_item ON media_ohc_membership(item_id);
         "#;
 
 /// 建表（幂等）。`orig-tg` 与 `orig-daemon` 共用这一份，DDL 不再有第二个所有者。
@@ -224,6 +238,9 @@ mod tests {
         assert!(CORE_DDL.contains("UNIQUE(series_id, season, episode_no, episode_part)"));
         assert!(CORE_DDL.contains("episode_part INTEGER NOT NULL DEFAULT 0"));
         assert!(CORE_DDL.contains("CREATE TABLE IF NOT EXISTS media_series_image"));
+        // BUG-1208：归属表必须在 CORE_DDL 与白名单同时登记（反向突变任一处即判红）。
+        assert!(CORE_DDL.contains("CREATE TABLE IF NOT EXISTS media_ohc_membership"));
+        assert!(MEDIA_TABLES.contains(&"media_ohc_membership"));
         for t in ["media_item", "media_series", "media_episode", "media_blob"] {
             assert!(CORE_DDL.contains(&format!("CREATE TABLE IF NOT EXISTS {t}")));
         }

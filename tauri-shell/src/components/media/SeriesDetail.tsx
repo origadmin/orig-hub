@@ -3108,6 +3108,25 @@ export function SeriesDetail(props: {
             >
               {detail.title}
             </h3>
+            {/* BUG-1208：OHC 归属标记 —— 判据取后端 episode.packedOhcIds（落库事实），
+                无归属绝不渲染（零视觉回归）；同类徽标样式，不新增红框/黄框。 */}
+            {(() => {
+              const ohcIds = new Set<string>()
+              for (const ep of detail.episodes) {
+                for (const oid of ep.packedOhcIds ?? []) ohcIds.add(oid)
+              }
+              if (ohcIds.size === 0) return null
+              return (
+                <span
+                  className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent"
+                  data-testid="series-ohc-packed-badge"
+                  data-ohc-count={ohcIds.size}
+                  title={`${t('media.series.packedInOhc')} (${ohcIds.size})`}
+                >
+                  {t('media.series.packedInOhc')} · {ohcIds.size}
+                </span>
+              )
+            })()}
             {/* BUG-694：多选播放离开标题行后本行不再承载任何按钮 —— 例外是
                 BUG-613 的收藏五角星（用户原话「剧集详情中添加五角星ICON标记收藏」，
                 位置 = 标题行右端）。收藏是标记不是动作入口，与导航/播放不争权重。 */}

@@ -11452,6 +11452,8 @@ pub async fn create_ohc(
 
     let ffprobe_opt = resolve_ffprobe_path(&st.store.data_dir());
     let mut byte_items: Vec<crate::ohc::OhcItem> = Vec::with_capacity(body.items.len());
+    // BUG-1208：并行记录 (item_id, episode_index)，文件写成功后登记归属。
+    let mut membership: Vec<(i64, u32)> = Vec::with_capacity(body.items.len());
     for inp in &body.items {
         let it = st
             .store
@@ -11582,6 +11584,8 @@ pub async fn create_ohc(
         {
             row.sample_rate_hz = sr.max(0) as u32;
         }
+        // BUG-1208：记录归属（episode_index = 该源在合集内的集序，与 row 一致）。
+        membership.push((inp.item_id, row.episode_index));
         byte_items.push(row);
     }
 
@@ -11596,6 +11600,14 @@ pub async fn create_ohc(
     tokio::fs::rename(&tmp, &path)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    // BUG-1208：文件已落盘，登记每个源条目的归属事实（详情/列表标记的判据）。
+    // 归属登记失败如实报错——不允许「文件存在但详情页查不到归属」的静默态。
+    for (item_id, episode_index) in &membership {
+        st.store
+            .record_ohc_membership(*item_id, &id, *episode_index as i64)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    }
     Ok(Json(serde_json::json!({ "id": id, "path": path.to_string_lossy() })))
 }
 
@@ -18807,6 +18819,7 @@ mod tests {
             transcode_state: crate::media::derive_delivery_status(true, false).1.into(),
             needs_transcode: crate::media::derive_delivery_status(true, false).2,
             bytes_presence: crate::cache::BytesPresence::Present,
+            packed_ohc_ids: Vec::new(), // BUG-1208：夹具与出口同口径
         };
         // 有本地字节 → 本地。
         assert_eq!(

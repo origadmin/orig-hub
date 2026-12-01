@@ -999,6 +999,7 @@
   "media.series.normalize": "Tidy",
   "media.series.packChosen": "Pack selected",
   "media.series.packCollection": "Pack all",
+  "media.series.packedInOhc": "In OHC collection",
   "media.series.moveToEpisode": "Move to episode",
   "media.series.normalizeHint": "Unify episode titles to \"Series EPnn\", report path anomalies (preview first)",
   "media.series.normalizeTitle": "Tidy this series",

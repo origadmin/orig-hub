@@ -2815,6 +2815,11 @@ pub struct MediaItem {
     /// 现在条目与分集都改由 `probe_cached_bytes()` 探测，且**保留三态**不压成布尔
     /// （`Unknown` = stat 失败但并非不存在，既不声称可播也不复位状态）。
     pub bytes_presence: BytesPresence,
+    /// BUG-1208：该源条目已被打包进的 OHC 合集 id 列表（schema=3 文件 uuid）。
+    /// 判据取 `media_ohc_membership` 落库事实，非文件大小/类型等替身。
+    /// `skip_serializing_if` 保证无归属/老库出口零字段、零视觉回归。
+    #[serde(rename = "packedOhcIds", skip_serializing_if = "Vec::is_empty")]
+    pub packed_ohc_ids: Vec<String>,
 }
 
 /// 剧集列表项（含分集数，卡片墙用）。
@@ -3092,6 +3097,10 @@ pub struct EpisodeView {
     /// 主版本库内相对路径（`media_item.file_path`；未落盘为 None）—— BUG-549。
     #[serde(rename = "filePath", skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
+    /// BUG-1208：该集主条目已被打包进的 OHC 合集 id 列表（归属表事实出口）。
+    /// 由 `get_series` 出口按 item_id 批量附，非逐集查询、非 size/contentType 替身。
+    #[serde(rename = "packedOhcIds", skip_serializing_if = "Vec::is_empty")]
+    pub packed_ohc_ids: Vec<String>,
     /// 主版本内容指纹（`media_item.content_hash`；未算为 None）—— BUG-528。
     ///
     /// 与 `SourceRef::content_hash` 同一列同一语义：来源行（主 + 备）都要能回答
@@ -4101,7 +4110,53 @@ fn media_item_from_row(r: &Row) -> libsql::Result<MediaItem> {
         // 用它当初始值会让「忘了探测」看起来像一次合法判定。填 `Missing` 则方向保守：
         // 宁可说没有（UI 给重缓存入口），不要说有（点开播不了）。
         bytes_presence: BytesPresence::Missing,
+        // BUG-1208：由 attach_ohc_membership() 在出口统一填充（独立表查询，不进固定列索引）。
+        packed_ohc_ids: Vec::new(),
     })
+}
+
+/// BUG-1208：给一批条目补 OHC 归属事实（哪些合集打包了这条源）。
+///
+/// 判据取 `media_ohc_membership` 落库事实，禁止用 size/contentType 等替身推断。
+/// 凡是返回 `MediaItem` 的出口都必须调用（与 `attach_bytes_presence` 同纪律）。
+/// 新表由 CORE_DDL 的 CREATE TABLE IF NOT EXISTS 自动建，老库缺表时静默跳过（零回归）。
+pub async fn attach_ohc_membership(
+    items: &mut [MediaItem],
+    conn: &libsql::Connection,
+) -> libsql::Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    // 老库可能尚未 migrate 出新表；探测失败一律当作"无归属"，绝不让详情页整体报错。
+    let table_exists = match conn
+        .query(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_ohc_membership'",
+            (),
+        )
+        .await
+    {
+        Ok(mut rows) => rows.next().await?.is_some(),
+        Err(_) => false,
+    };
+    if !table_exists {
+        return Ok(());
+    }
+    for it in items.iter_mut() {
+        let mut rows = conn
+            .query(
+                "SELECT ohc_id FROM media_ohc_membership WHERE item_id = ?1 ORDER BY created_at, ohc_id",
+                params![it.id],
+            )
+            .await?;
+        let mut ids = Vec::new();
+        while let Some(r) = rows.next().await? {
+            if let Ok(id) = r.get::<String>(0) {
+                ids.push(id);
+            }
+        }
+        it.packed_ohc_ids = ids;
+    }
+    Ok(())
 }
 
 /// 给一批条目补上磁盘字节真值（BUG-132），并顺手解析绝对路径（P2）。
@@ -4579,6 +4634,8 @@ impl Store {
         self.attach_item_tags(&mut out).await?;
         let lib_root = self.library_root().await;
         attach_bytes_presence(&mut out, &lib_root).await; // BUG-132：出口必须补字节真值
+        // BUG-1208：补 OHC 归属事实（列表出口同样要给卡片标记判据）。
+        attach_ohc_membership(&mut out, &self.conn).await?;
         Ok(out)
     }
 
@@ -4701,10 +4758,33 @@ impl Store {
                 it = v.remove(0);
                 let lib_root = self.library_root().await;
                 attach_bytes_presence(std::slice::from_mut(&mut it), &lib_root).await; // BUG-132
+                // BUG-1208：补 OHC 归属事实（详情页标记判据）。
+                attach_ohc_membership(std::slice::from_mut(&mut it), &self.conn).await?;
                 Ok(Some(it))
             }
             None => Ok(None),
         }
+    }
+
+    /// BUG-1208：`create_ohc` 成功后登记「源条目 → 合集」归属事实。
+    ///
+    /// 与字节写入同调用点，但不跨事务（`.ohc` 是文件、归属是 DB 行，无法同事务原子）；
+    /// 顺序为「先写文件、再登记归属」——文件失败则无归属，归属失败则如实报错由上层重试。
+    pub async fn record_ohc_membership(
+        &self,
+        item_id: i64,
+        ohc_id: &str,
+        episode_index: i64,
+    ) -> libsql::Result<()> {
+        let t = now_secs();
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO media_ohc_membership
+                   (item_id, ohc_id, episode_index, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![item_id, ohc_id, episode_index, t],
+            )
+            .await?;
+        Ok(())
     }
 
     /// 新增/更新内容（按 `source`+`ref` 幂等）。返回行 id。
@@ -5863,6 +5943,8 @@ impl Store {
                 height: r.get(16)?,
                 size: r.get(17)?,
                 bitrate_kbps: bitrate_kbps(r.get(17)?, r.get(6)?),
+                // BUG-1208：占位，get_series 出口随后按 item_id 批量附归属。
+                packed_ohc_ids: Vec::new(),
                 content_hash: content_hash.clone(),
                 album_group: r.get(18)?,
                 has_watermark: match r.get::<i64>(20) {
@@ -5905,6 +5987,46 @@ impl Store {
                 // BUG-549：库内相对路径原样下发（出口 `/`）——「文件在哪」的唯一答案。
                 file_path: file_path.as_deref().map(orig_core::paths::to_wire_str),
             });
+        }
+        // BUG-1208：OHC 归属按 item_id 批量附（一次查全部分集主条目，避免 N+1）。
+        // 判据取 media_ohc_membership 落库事实；老库缺表时静默跳过（零视觉回归）。
+        {
+            let item_ids: Vec<i64> = episodes.iter().map(|e| e.item_id).collect();
+            if !item_ids.is_empty() {
+                let cap = self.conn.query(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_ohc_membership'",
+                    (),
+                ).await;
+                let exists = match cap {
+                    Ok(mut t) => t.next().await?.is_some(),
+                    Err(_) => false,
+                };
+                if exists {
+                        let placeholders = item_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+                        let sql = format!(
+                            "SELECT item_id, ohc_id FROM media_ohc_membership
+                              WHERE item_id IN ({placeholders})
+                              ORDER BY item_id, created_at, ohc_id"
+                        );
+                        let stmt = self.conn.prepare(&sql).await?;
+                        let vals: Vec<libsql::Value> = item_ids.iter().map(|v| libsql::Value::Integer(*v)).collect();
+                        let mut rows = stmt.query(libsql::params_from_iter(vals)).await?;
+                        let mut by_item: std::collections::HashMap<i64, Vec<String>> =
+                            std::collections::HashMap::new();
+                        while let Some(r) = rows.next().await? {
+                            if let Ok((item, ohc)) = r.get::<i64>(0).and_then(|i| r.get::<String>(1).map(|o| (i, o))) {
+                                by_item.entry(item).or_default().push(ohc);
+                            }
+                        }
+                        drop(rows);
+                        for e in episodes.iter_mut() {
+                            if let Some(v) = by_item.remove(&e.item_id) {
+                                e.packed_ohc_ids = v;
+                            }
+                        }
+                }
+                // 老库缺表：静默跳过，保持零归属（零视觉回归）。
+            }
         }
         // 跳过区间按**来源**批量读入（BUG-753）：一次查全部分集，避免逐集 N+1。
         // 只收**有区间**的来源 ⇒ 不下发空数组，前端「查不到 = 该来源全集可播」。
@@ -19582,6 +19704,7 @@ mod tests {
             needs_transcode: derive_delivery_status(path.is_some(), false).2,
             // 构造时的占位值（见 `media_item_from_row` 的注释）
             bytes_presence: BytesPresence::Missing,
+            packed_ohc_ids: Vec::new(), // BUG-1208：夹具与出口同口径
         }
     }
 
@@ -22810,5 +22933,43 @@ mod tests {
             1,
             "重放不得重复挂源"
         );
+    }
+
+    /// BUG-1208：归属事实出口的正反判据。
+    /// 正向：登记后 get/list 出口带 packedOhcIds；反向：未登记的源不出现归属（零视觉回归）。
+    #[tokio::test]
+    async fn ohc_membership_attached_on_exports_and_absent_for_unpacked_bug1208() {
+        let s = Store::open(tmp_db("bug1208_ohc_membership")).await.unwrap();
+        let packed = s
+            .upsert_media_item("tg", "-100:packed", "已打包", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let plain = s
+            .upsert_media_item("tg", "-100:plain", "未打包", "video", None, None, None, None)
+            .await
+            .unwrap();
+
+        // 反向前提：登记前两条出口都无归属。
+        let before = s.get_media_item(packed).await.unwrap().unwrap();
+        assert!(before.packed_ohc_ids.is_empty(), "登记前不得有归属");
+
+        // 写入归属：一条源进两个合集（多对多，BUG-702 同集多来源事实）。
+        s.record_ohc_membership(packed, "ohc-A", 3).await.unwrap();
+        s.record_ohc_membership(packed, "ohc-B", 7).await.unwrap();
+
+        // 正向：单条出口带两个归属 id。
+        let after = s.get_media_item(packed).await.unwrap().unwrap();
+        assert_eq!(after.packed_ohc_ids.len(), 2, "两条归属都必须出现在出口");
+        assert!(after.packed_ohc_ids.contains(&"ohc-A".to_string()));
+        assert!(after.packed_ohc_ids.contains(&"ohc-B".to_string()));
+
+        // 反向：未打包的源仍无归属（装回"给所有条目打标记"的实现必败）。
+        let plain_after = s.get_media_item(plain).await.unwrap().unwrap();
+        assert!(plain_after.packed_ohc_ids.is_empty(), "未打包源不得有归属标记");
+
+        // 列表出口同样带归属（与单条同源，避免两出口口径分裂）。
+        let all = s.list_media_items(&Default::default()).await.unwrap();
+        let packed_in_list = all.iter().find(|i| i.id == packed).unwrap();
+        assert_eq!(packed_in_list.packed_ohc_ids.len(), 2, "列表出口口径须与单条一致");
     }
 }

@@ -999,6 +999,7 @@
   "media.series.normalize": "整理",
   "media.series.packChosen": "打包选中",
   "media.series.packCollection": "打包整部",
+  "media.series.packedInOhc": "已入 OHC 合集",
   "media.series.moveToEpisode": "移到指定集",
   "media.series.normalizeHint": "统一集标题为「剧名 EPnn」、报告路径异常（先预览再应用）",
   "media.series.normalizeTitle": "整理本剧集",

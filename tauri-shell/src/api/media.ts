@@ -251,6 +251,11 @@ export interface MediaItem {
   seriesEpisodeNo?: number | null
   seriesEpisodeNoEnd?: number | null
   seriesEpisodeCount?: number | null
+  /**
+   * BUG-1208：该源条目已被打包进的 OHC 合集 id 列表（后端 `media_ohc_membership` 事实）。
+   * 空/缺席 = 未打包；详情标记只读本字段，禁止用 size/contentType 等替身推断。
+   */
+  packedOhcIds?: string[]
 }
 
 /** 剧集列表项 */
@@ -349,6 +354,11 @@ export interface MediaEpisode {
   episodeNoEnd?: number | null
   /** 同槽备用来源（BUG-039）：同一集的其他缓存来源；主条目不在其中 */
   sources?: EpisodeSourceRef[]
+  /**
+   * BUG-1208：本集主条目已被打包进的 OHC 合集 id（后端归属表事实）。
+   * 空/缺席 = 未打包；详情标记只读本字段，禁止用 size/contentType 等替身推断。
+   */
+  packedOhcIds?: string[]
   /** 集级挂图（BUG-168）：一集可挂多张图，同一张图也可挂到多集；不进播放序列 */
   images?: EpisodeImageMeta[]
   /**

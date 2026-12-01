@@ -259,9 +259,10 @@ mod tests {
         assert!(!registered.cutover);
         assert_eq!(registered.traffic_owner, "orig-daemon");
         assert_eq!(s.total_rows, 0);
-        // 新建空库只有 CORE_DDL 的 9 张表（BUG-1051 加 media_series_image）；
-        // 缺的 5 张必须**如实列出**，不能拿「白名单 14 张」冒充「库里真有 14 张」。
-        assert_eq!(s.tables.len(), 9);
+        // 新建空库只有 CORE_DDL 的 10 张表（BUG-1051 加 media_series_image，
+        // BUG-1208 加 media_ohc_membership）；缺的 5 张必须**如实列出**，
+        // 不能拿「白名单 15 张」冒充「库里真有 15 张」。
+        assert_eq!(s.tables.len(), 10);
         assert_eq!(s.missing_tables.len(), 5);
         assert_eq!(
             s.tables.len() + s.missing_tables.len(),
