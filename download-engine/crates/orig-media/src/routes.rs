@@ -7589,6 +7589,70 @@ pub async fn media_item_sprite_jpg(
     Ok(res)
 }
 
+/// GET /api/media/items/:id/sprite/frame/:index —— 纯读雪碧图的第 N 格（BUG-1215 L2）。
+///
+/// 为什么需要：`poster_item_id` 只能表达「这个视频条目」，用户要的却是
+/// 「这一集视频的第 N 帧」。本端点把 manifest 的格子裁成独立 JPEG，
+/// 前端写入 `posterFrameIndex` 后主图直接指向这里。
+///
+/// **纯读**：只读已落盘的 manifest + jpg，不调用 `ensure_sprite_manifest()`、
+/// 不 spawn ffmpeg（规格 §1「不做什么」）。未生成 ⇒ 404，由调用方引导用户显式生成。
+pub async fn media_item_sprite_frame(
+    State(st): State<Arc<AppState>>,
+    Path((id, index)): Path<(i64, u32)>,
+) -> Result<Response, ApiError> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let dir = sprite_dir(&st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let (jpg, json) = sprite_files(&dir, &key);
+    let text = tokio::fs::read_to_string(&json)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
+    let manifest: SpriteManifest = serde_json::from_str(&text)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite manifest invalid"))?;
+    if index >= manifest.count {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            &format!("frame index out of range (count={})", manifest.count),
+        ));
+    }
+    let bytes = tokio::fs::read(&jpg)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite image not generated yet"))?;
+    let encoded = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let img = image::load_from_memory(&bytes)
+            .map_err(|e| format!("decode sprite for frame: {e}"))?;
+        let x0 = (index % manifest.cols) * manifest.tile_w;
+        let y0 = (index / manifest.cols) * manifest.tile_h;
+        let x = x0.min(img.width().saturating_sub(1));
+        let y = y0.min(img.height().saturating_sub(1));
+        let w = manifest.tile_w.min(img.width() - x);
+        let h = manifest.tile_h.min(img.height() - y);
+        if w == 0 || h == 0 {
+            return Err("sprite tile has zero size".to_string());
+        }
+        let tile = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+        // 与 persist_browse_poster 同一个编码出口（BUG-1205：Rgba8 不能直接写 JPEG）。
+        encode_poster_jpeg(&tile)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+    let mut res = Response::new(axum::body::Body::from(encoded));
+    res.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    Ok(res)
+}
+
 // ---- BUG-1201：显式「生成浏览图」批量端点（唯一生成真源仍是 ensure_sprite_manifest） ----
 
 /// 请求体：`item_ids` 去重保序，长度 1..=200。

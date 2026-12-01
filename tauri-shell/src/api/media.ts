@@ -375,6 +375,12 @@ export interface MediaEpisode {
    */
   posterItemKind?: string | null
   /**
+   * BUG-1215 L2：人定主图取该视频条目的**第几帧**（0-based，后端 `poster_frame_index`）。
+   * `null`/缺省 = 未指定帧（沿用中间帧，与既有行为一致）。
+   * 只在 `posterItemId` 指向 video 条目时有意义。
+   */
+  posterFrameIndex?: number | null
+  /**
    * 这一集当前有没有字节（BUG-080；后端 `file_path IS NOT NULL`）。
    * 清缓存只删字节留条目，没有它前端无从分辨「点开能播」与「点了 404」。
    */
@@ -928,6 +934,11 @@ export function mediaItemSpriteMetaUrl(id: number): string {
  */
 export function mediaItemSpriteJpgUrl(id: number): string {
   return `${mediaBase()}/api/media/items/${id}/sprite.jpg`
+}
+
+/** 雪碧图的第 N 格（BUG-1215 L2，纯读、不触发生成）。 */
+export function mediaItemSpriteFrameUrl(id: number, index: number): string {
+  return `${mediaBase()}/api/media/items/${id}/sprite/frame/${index}`
 }
 
 /** 单条生成结论 —— 与后端 `SpriteGenerateResult` 逐字对应，不做前端重写。 */
@@ -2123,6 +2134,11 @@ export async function patchEpisode(
      * 挂图首张 → raw 原始帧）；省略字段 = 不改。
      */
     posterItemId?: number | null
+    /**
+     * BUG-1215 L2：本集主图取该视频条目的第几帧（0-based）。
+     * `null` = 回到中间帧；省略 = 不改。换条目时后端会自动清空旧帧号。
+     */
+    posterFrameIndex?: number | null
   },
 ): Promise<{ ok: boolean }> {
   return request(`/api/media/episodes/${id}`, {

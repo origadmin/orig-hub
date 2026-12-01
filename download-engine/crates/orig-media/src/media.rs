@@ -1698,6 +1698,24 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         conn.execute("ALTER TABLE media_episode ADD COLUMN poster_item_id INTEGER", ())
             .await?;
     }
+    // 旧库兼容：media_episode 补 poster_frame_index 列（BUG-1215 L2）。
+    //
+    // 为什么需要：`poster_item_id` 的粒度是**条目**，用户选中一个视频条目后，
+    // 该集主图恒等于「这个视频的中间帧」（`SpriteThumb` 固定取 `count/2`）。
+    // 用户原话「帧图无法选择」正是这一层的缺口 —— 他要的是从这一集视频里
+    // **挑某一帧**作主图，而数据模型里没有「第几帧」的位置可写。
+    //
+    // 语义：`NULL` = 不指定帧（沿用中间帧，与既有行为逐字一致，老数据零影响）；
+    // 非空 = 用户选定的帧序号（0-based，对应雪碧图 manifest 的格子顺序）。
+    // 只在 `poster_item_id` 指向视频条目时有意义；指向图片时该列被忽略。
+    let probe_ep_frame = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_episode') WHERE name = 'poster_frame_index'")
+        .await?;
+    let ep_frame_exists = probe_ep_frame.query(()).await?.next().await?.is_some();
+    if !ep_frame_exists {
+        conn.execute("ALTER TABLE media_episode ADD COLUMN poster_frame_index INTEGER", ())
+            .await?;
+    }
     // 旧库兼容：media_item 补 album_group 列（BUG-297）。
     //
     // 条目的「定位」有三段：来源坐标（`ref`，必填）、相册组、剧集槽位。组信息一直
@@ -3027,6 +3045,12 @@ pub struct EpisodeView {
     /// BUG-960 A：`poster_item_id` 指向条目的内容类型（派生列，非存储）。前端据此决定
     /// 右栏主图渲染走 `/raw`（photo）还是抽帧（video），避免把视频本体塞 `<img>` 出黑块。
     pub poster_item_kind: Option<String>,
+    /// ★ BUG-1215 L2：用户选定的**帧序号**（0-based，对应雪碧图 manifest 格子顺序）。
+    ///
+    /// `None` = 不指定帧 ⇒ 沿用中间帧（与既有行为逐字一致）。
+    /// 只在 `poster_item_id` 指向视频条目时有意义；指向图片时忽略本字段。
+    /// 有了它，「从这一集视频里挑某一帧作主图」才在数据模型里可表达。
+    pub poster_frame_index: Option<i64>,
     pub duration: Option<i64>,
     pub kind: Option<String>,
     /// ★ BUG-783：这一集**此刻就能直放**吗 —— 转码代理（faststart 静态文件）是否已落盘。
@@ -5867,7 +5891,10 @@ impl Store {
                         -- BUG-1056：主条目底层格式摘要，派生 directPlayable（末列，不挪动 0..24）。
                         i.format_json,
                         -- BUG-1085：水印判定三态（末列，不挪动既有 0..25 索引）。
-                        i.watermark_verdict
+                        i.watermark_verdict,
+                        -- BUG-1215 L2：用户选定的帧序号（末列，不挪动既有 0..26 索引）。
+                        -- NULL = 沿用中间帧；非空 = 该视频条目的第 N 帧作本集主图。
+                        e.poster_frame_index
                    FROM media_episode e
                    LEFT JOIN media_item i ON i.id = e.item_id
                   WHERE e.series_id = ?1
@@ -5954,6 +5981,8 @@ impl Store {
                 watermark_verdict: r.get::<i64>(26).unwrap_or(WATERMARK_VERDICT_UNKNOWN),
                 poster_item_id: r.get(21)?,
                 poster_item_kind: r.get(23)?,
+                // BUG-1215 L2：末列 27；老库该列刚补、旧行恒 NULL ⇒ `unwrap_or(None)` 兜底。
+                poster_frame_index: r.get::<Option<i64>>(27).unwrap_or(None),
                 content_type: r.get::<String>(22).unwrap_or_else(|_| "main".to_string()),
                 // BUG-845：与条目视图共用唯一派生点；分集还多一个 stream_ready 事实
                 //（有源字节但代理未落盘 ⇒ 归「缓存中」，不是「已缓存」）。
@@ -11127,7 +11156,7 @@ impl Store {
             let cur = self
                 .row_opt(
                     "SELECT series_id, season, episode_no, item_id, episode_no_end,
-                            poster_item_id
+                            poster_item_id, poster_frame_index
                        FROM media_episode WHERE id = ?1",
                     params![episode_id],
                 )
@@ -11141,6 +11170,7 @@ impl Store {
             let item_id: i64 = r.get(3)?;
             let cur_end: Option<i64> = r.get(4)?;
             let cur_poster: Option<i64> = r.get(5)?;
+            let cur_frame: Option<i64> = r.get(6)?;
             /*
              * BUG-753：跳过区间**归属某个播放来源**（`item_id`），不再归属「集」。
              *
@@ -11277,11 +11307,25 @@ impl Store {
                 Some(None) => None,
                 None => cur_poster,
             };
+            // BUG-1215 L2：帧序号与条目**绑定**。换条目（包括清空）时旧帧号必须失效，
+            // 否则「前一条的第 40 帧」会被套到新条目上，界面显示一个用户没选过的画面。
+            let poster_changed = match &edit.poster_item_id {
+                Some(v) => *v != cur_poster,
+                None => false,
+            };
+            let next_frame: Option<i64> = match &edit.poster_frame_index {
+                // 负数无意义：视为「回到中间帧」，不构造 libsql 专有错误
+                // （libsql 的 Error 变体在不同版本间不稳定，不要在这里依赖它）。
+                Some(v) => v.filter(|f| *f >= 0),
+                None if poster_changed => None,
+                None => cur_frame,
+            };
             self.conn
                 .execute(
-                    "UPDATE media_episode SET episode_no_end = ?1, poster_item_id = ?2
-                      WHERE id = ?3",
-                    params![end, next_poster, episode_id],
+                    "UPDATE media_episode SET episode_no_end = ?1, poster_item_id = ?2,
+                            poster_frame_index = ?3
+                      WHERE id = ?4",
+                    params![end, next_poster, next_frame, episode_id],
                 )
                 .await?;
 
@@ -12300,6 +12344,11 @@ pub struct EpisodeEdit {
     /// 缺省 = 不改；`null` = 清空（回到自动推导）；数字 = 用该条目当这一集的主图。
     #[serde(default, deserialize_with = "nullable")]
     pub poster_item_id: Option<Option<i64>>,
+    /// ★ BUG-1215 L2：这一集主图取该条目的**第几帧**（0-based）。
+    /// 缺省 = 不改；`null` = 回到中间帧；数字 = 指定帧。
+    /// 只在 `poster_item_id` 指向视频条目时有意义；指向图片时忽略。
+    #[serde(default, deserialize_with = "nullable")]
+    pub poster_frame_index: Option<Option<i64>>,
 }
 
 /// 分集换位方向（`POST /api/media/episodes/:id/move`）。

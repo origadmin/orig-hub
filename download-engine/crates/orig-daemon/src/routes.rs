@@ -3830,6 +3830,7 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         // BUG-657B：进度条位置帧雪碧图（悬停看帧选位）
         .route("/api/media/items/:id/sprite", get(orig_media::routes::media_item_sprite))
         .route("/api/media/items/:id/sprite/meta", get(orig_media::routes::media_item_sprite_meta))
+        .route("/api/media/items/:id/sprite/frame/:index", get(orig_media::routes::media_item_sprite_frame))
         .route("/api/media/items/:id/sprite.jpg", get(orig_media::routes::media_item_sprite_jpg))
         // BUG-1201：媒体库详情的显式「生成浏览图」批量端点；唯一生成真源仍在 orig-media。
         .route(

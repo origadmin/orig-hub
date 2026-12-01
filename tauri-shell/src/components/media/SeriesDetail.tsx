@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
   Link2,
   ListChecks,
+  Grid3x3,
   Package,
   Pencil,
   Play,
@@ -50,6 +51,7 @@ import {
   generateSprites,
   loadSpriteStatus,
   mediaItemSpriteJpgUrl,
+  mediaItemSpriteFrameUrl,
   mediaItemSpriteMetaUrl,
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_DIRTY,
@@ -767,6 +769,35 @@ export function SeriesDetail(props: {
   const [pickLoaded, setPickLoaded] = useState<Record<number, boolean>>({})
   /** 该格已回落到 `/raw`（原图） */
   const [pickRaw, setPickRaw] = useState<Record<number, boolean>>({})
+  /**
+   * BUG-1215 L2：逐帧选择面板。
+   *
+   * `framePickItemId` = 被选帧的**视频条目**（不是 episode id）；面板只读
+   * `/sprite/meta` + `/sprite/frame/:index`，不触发生成、不 spawn ffmpeg。
+   * 关闭时清空 itemId，避免下次打开沿用上一集清单。
+   */
+  const [framePickItemId, setFramePickItemId] = useState<number | null>(null)
+  const [frameMeta, setFrameMeta] = useState<{
+    image: string
+    cols: number
+    count: number
+    tile_w: number
+    tile_h: number
+  } | null>(null)
+  useEffect(() => {
+    setFrameMeta(null)
+    if (framePickItemId == null) return
+    const ctrl = new AbortController()
+    void fetch(mediaItemSpriteMetaUrl(framePickItemId), { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('sprite meta unavailable'))))
+      .then((m: { image?: string; cols?: number; count?: number; tile_w?: number; tile_h?: number }) => {
+        if (ctrl.signal.aborted) return
+        if (!m.image || !m.cols || !m.count || !m.tile_w || !m.tile_h) return
+        setFrameMeta({ image: m.image, cols: m.cols, count: m.count, tile_w: m.tile_w, tile_h: m.tile_h })
+      })
+      .catch(() => { /* 未生成 ⇒ meta 为空，面板显示引导，不伪装成成功 */ })
+    return () => ctrl.abort()
+  }, [framePickItemId])
   /**
    * 单集内联编辑面板的开关（BUG-197）。**默认 false**：剧集内页是浏览/播放主战场，
    * 编辑是显式二次动作。打开方式见 `openEdit`；关闭走面板内自带的「保存/取消」按钮
@@ -2816,12 +2847,22 @@ export function SeriesDetail(props: {
   const focusPosterItem = cur ? episodePosterItem(cur) : null
   /** BUG-960 A：人定主图指向 video 时，`/raw` 投递视频本体给 `<img>` 只会黑块 ⇒ 抽帧。 */
   const focusPosterIsVideo = cur?.posterItemKind === 'video'
+  /**
+   * BUG-1215 L2：用户指定了第 N 帧 ⇒ 主图**直接读纯读端点**，不再 spawn ffmpeg
+   * 重新抽中间帧（那会显示一个用户没选过的画面，且播放会话期 ffmpeg 必须恒 0）。
+   */
+  const focusPosterFrame = cur?.posterFrameIndex ?? null
   const focusPosterSrc =
     focusPosterItem != null && !focusPosterIsVideo ? mediaItemUrl(focusPosterItem) : null
   const [posterVideoProbe, setPosterVideoProbe] = useState<string | null>(null)
   useEffect(() => {
     setPosterVideoProbe(null)
     if (!focusPosterIsVideo || focusPosterItem == null) return
+    if (focusPosterFrame != null) {
+      // 指定帧：纯读 `/sprite/frame/:index`，零 ffmpeg（与生成/播放闸门互不干扰）。
+      setPosterVideoProbe(mediaItemSpriteFrameUrl(focusPosterItem, focusPosterFrame))
+      return
+    }
     const plan = seriesFramePlan(focusPosterItem, cur?.duration, 640)
     const key = plan.key
     let alive = true
@@ -2837,7 +2878,7 @@ export function SeriesDetail(props: {
       alive = false
       cancelCoverJob(key)
     }
-  }, [focusPosterIsVideo, focusPosterItem, cur?.duration])
+  }, [focusPosterIsVideo, focusPosterItem, focusPosterFrame, cur?.duration])
 
   /* ★ BUG-782：预览框尺寸不再由素材方向推导 —— 框按竖版（9:16）定尺，横版在框内
      居中留边（判据见 JSX 处）。原先的 `focusAspect`（海报/抽帧/方向三路推导）随之
@@ -5470,6 +5511,22 @@ export function SeriesDetail(props: {
                 {previewBusy ? t('media.previewFrames.generating') : t('media.previewFrames.generateOne')}
               </Button>
             ) : null}
+            {/* BUG-1215 L2：逐帧选择入口。只有该集视频候选已就绪（雪碧图在盘）才出现 ——
+                未生成时先走上面的「生成本集浏览图」，面板内不会凭空触发 ffmpeg。 */}
+            {pickLayer === 'series' && pickEp?.kind === 'video' && pickEp.itemId > 0 &&
+             pickLoaded[pickEp.itemId] === true ? (
+              <Button
+                variant={TONE_VARIANT.subtle}
+                size="xs"
+                className="mb-2 h-7 shrink-0 px-2"
+                onClick={() => setFramePickItemId(pickEp.itemId)}
+                aria-label={t('media.series.coverPickFrames')}
+                data-testid="series-cover-pick-frame"
+              >
+                <Grid3x3 className="h-4 w-4" />
+                {t('media.series.coverPickFrames')}
+              </Button>
+            ) : null}
 
             {/* BUG-959（用户 2026-11-13 裁定）：系列级过滤输入**必须使用统一模板**，
                 此前是裸 `<input type="text">` —— 与统一 Input/ClearableInput 铁律冲突。
@@ -5551,6 +5608,79 @@ export function SeriesDetail(props: {
             )}
 
         </ImagePickerDialogShell>
+      ) : null}
+
+      {/* BUG-1215 L2：逐帧选择面板。只读雪碧图清单，点某格即把该帧写成本集主图。 */}
+      {framePickItemId != null ? (
+        <DialogShell
+          title={t('media.series.coverPickFrames')}
+          onClose={() => setFramePickItemId(null)}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+          shellClassName="w-full max-w-2xl"
+          closeTestId="frame-pick-dialog-close"
+        >
+          <div
+            className="flex max-h-[80vh] w-full flex-col overflow-hidden rounded-lg border border-border bg-surface p-4"
+            data-testid="frame-pick-dialog"
+          >
+            <p className="mb-3 shrink-0 text-[12px] text-fg-mid" data-testid="frame-pick-hint">
+              {t('media.series.coverPickFramesHint')}
+            </p>
+            {frameMeta ? (
+              <div
+                className="grid min-h-0 flex-1 grid-cols-8 gap-1 overflow-y-auto"
+                data-testid="frame-pick-grid"
+                data-count={frameMeta.count}
+              >
+                {Array.from({ length: frameMeta.count }, (_, i) => {
+                  const imgUrl = frameMeta.image.startsWith('/')
+                    ? `${daemonBase()}${frameMeta.image}`
+                    : frameMeta.image
+                  const col = i % frameMeta.cols
+                  const row = Math.floor(i / frameMeta.cols)
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      className="aspect-video w-full overflow-hidden rounded border border-border-subtle hover:border-accent"
+                      data-testid="frame-pick-cell"
+                      data-index={i}
+                      title={`${i + 1}/${frameMeta.count}`}
+                      onClick={() => {
+                        if (!pickEp) return
+                        setCoverSaving(true)
+                        void patchEpisode(pickEp.id, {
+                          posterItemId: framePickItemId,
+                          posterFrameIndex: i,
+                        })
+                          .then(() => {
+                            setFramePickItemId(null)
+                            setCoverPickOpen(false)
+                            onChanged()
+                          })
+                          .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+                          .finally(() => setCoverSaving(false))
+                      }}
+                    >
+                      <span
+                        className="block h-full w-full"
+                        style={{
+                          backgroundImage: `url(${imgUrl})`,
+                          backgroundPosition: `-${col * frameMeta.tile_w}px -${row * frameMeta.tile_h}px`,
+                          backgroundRepeat: 'no-repeat',
+                        }}
+                      />
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="text-[12px] text-muted" data-testid="frame-pick-empty">
+                {t('media.series.coverPickFramesEmpty')}
+              </p>
+            )}
+          </div>
+        </DialogShell>
       ) : null}
 
       {/* BUG-1201：显式生成 / 浏览面板。非播放会话；DialogShell 点框外不关（BUG-560）。 */}

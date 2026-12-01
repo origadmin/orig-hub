@@ -137,6 +137,28 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - **客户端**：`api/media.ts::mediaItemSpriteMetaUrl(id)`；`SpriteThumb` 专用。
 - **边界**：播放器进度条悬停仍保留 `/sprite` 的既有按需生成语义；换图器不得使用它。
 
+### 4.7 `GET /api/media/items/:id/sprite/frame/:index`（BUG-1215 L2，纯读单帧）
+
+- **端点**：注册于 `orig-daemon/src/routes.rs::media_router`；handler `orig-media/src/routes.rs::media_item_sprite_frame`。
+- **契约**：`index` 为 0-based 格子序号，`index >= manifest.count` ⇒ 400；manifest / jpg 不在盘 ⇒ 404。**任何情况下都不调用 `ensure_sprite_manifest()`、不 spawn ffmpeg**（规格 §1「不做什么」）。
+- **实现**：只读 `sprite_files()` 的 manifest + jpg，`crop_imm` 裁第 N 格，经唯一编码出口 `encode_poster_jpeg()`（BUG-1205 的 Rgba8 约束）输出 JPEG。
+- **客户端**：`api/media.ts::mediaItemSpriteFrameUrl(id, index)`；换图器帧网格与该集主图共用。
+
+### 4.8 逐帧选择的写入契约（BUG-1215 L2）
+
+- **问题**：`media_episode.poster_item_id` 只表达「哪条视频」，无法表达「第几帧」⇒ 每集主图恒等于雪碧图中间帧，用户原话「帧图无法选择」。
+- **数据层**：`media_episode` 补 `poster_frame_index INTEGER`（幂等迁移）。`NULL` = 未指定帧（沿用既有中间帧行为，老数据零影响）；非空 = 0-based 帧号。
+- **写入层**：`PATCH /api/media/episodes/:id` 接受 `posterFrameIndex`（双层 Option：缺省不改 / `null` 回中间帧 / 数字指定）。**换条目时旧帧号自动失效**，避免「前一条的第 N 帧」套到新条目上。
+- **渲染层**：`posterFrameIndex != null` 且主图指向视频 ⇒ 主图直接读 `/sprite/frame/:index`，**不调用 `requestVideoPoster()`**（播放会话期 ffmpeg 恒 0，BUG-1044 A）。
+- **UI**：换图器工具栏「选帧」按钮只在候选已就绪时出现（`pickLoaded=true`），面板只读 `/sprite/meta` + `/sprite/frame/:index`。
+
+### 4.9 未生成候选的自助出口（BUG-1215 L1）
+
+- 视频候选未就绪时 `data-generatable=1` 且**不禁用**：点击直接调 `runSpriteGenerate([itemId])`（与 `series-cover-generate` 同一出口，不新增第二条生成路径）。
+- 覆盖层文案为「点此生成本集帧图」/「生成中…」，不得只报「无缩略图」而不给出路。
+- 雪碧图缩略图由 `h-10`（实测 77×46px 装 1600×900 原图）提到 `h-24`（实测 177×102px），点开仍走 Lightbox 看整张原图。
+- 34 个「本体在盘但未生成」的集按用户裁定**按需生成**：点到哪一集才生成那一集，不自动后台排队。
+
 ---
 
 ## 5. 更新频率与刷新模型
@@ -239,3 +261,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M7` | 2026-11-30「图片生成异常: encode browse poster: The encoder or decoder for Jpeg does not support the color type `Rgba8`」 | M5 落库出口的真实缺陷：雪碧图源为带 alpha 的 PNG 时，裁剪帧保留 `Rgba8`，JPEG 编码器直接拒绝。裁定写 JPEG 前统一经 `encode_poster_jpeg()` 把 alpha 合成白底再转 `Rgb8`；禁止丢弃 alpha（透明像素变黑）。已独立建 BUG-1205 | 本文件 §4.1；`download-engine/crates/orig-media/src/routes.rs`；git-bug BUG-1205 `d7ecb4c` |
 | `M8` | 2026-11-30「逐条生成并落库：雪碧图供换图，浏览图供媒体库卡片；再次打开只读已存结果，关闭即取消后续未提交条目。生图失败. 图存在应该给与浏览显示…逻辑警告大量修复毫无改进.」 | M7 只修编码出口，未修产物事实与显示状态的分裂：单一 `status` 让「浏览图失败」掩盖已落盘雪碧图，纯读端点把 `sprite_only` 压成 `missing`。裁定两种产物各有事实字段（`has_sprite` / `poster`+`has_poster`），显示与换图只认事实；新增 `sprite_only` 保留原文原因且仍可换图/重试；逐条 POST + abort 与纯读回填语义保持不变。已独立建 BUG-1206 | 本文件 §4.1 / §6；`download-engine/crates/orig-media/src/routes.rs`；`tauri-shell/src/components/media/SeriesDetail.tsx`；git-bug BUG-1206 `aee54a9` |
 | `M9` | 2026-12-01「生成的图片只有图片1可以浏览,其他都看不了. 而且生成的图片为什么一个视频只有2张? 是不是有遗漏?」 | 用户问答裁定：① **确认存在** = 生成面板里雪碧图（图片1）能点开 Lightbox、浏览图 poster（图片2）是纯 `<img>` 点不开；② 换图器候选点不开 / 灯箱翻页看不到 ⇒ 不确认、不在本次范围；③「2张」选「只要修好能看就行」为**必须**，逐帧浏览与多张浏览图只评估不交付。真栈：60 视频 6 ready / 17 sprite_only / 37 missing，manifest 36–100 帧 ⇒ 数量无遗漏，缺陷只在浏览图不可放大。已独立建 BUG-1212。修法：把 `preview-frames-poster` 从纯 `<img>` 改为与雪碧图同款 `<button>` 开 Lightbox（src=poster data-uri），不动生成数量 / 换图器 / 状态分型 | 本文件 §2 / §3 / §4.3；`tauri-shell/src/components/media/SeriesDetail.tsx`；`docs/standards/ui-entries.md`；git-bug BUG-1212 `6d8ca05` |
+| `M10` | 2026-12-01「媒体库详情,更换图片功能,仍然无法更好取帧图. 雪碧图无法显示,选择. 帧图无法选择.」 | 真栈取证：60 视频 23 有雪碧图 / **34 本体在盘但未生成** / 3 本体缺失，后端生成能力正常（3756 实测 85s 且生成后候选立即可选）。三条根因：未生成候选 `disabled` 只剩灰块无出路、雪碧图缩略图仅 77×46px 装 1600×900 原图、每集只出中间帧且 `poster_item_id` 契约无「第几帧」。用户问答裁定 **L1+L2+L3 全做**，34 集**按需生成（点到才生成）**。L1 已独立交付 `fc28a4f9`；L2 落点见 §4.7 / §4.8，判据 `verify_bug1215_frame_pick.cjs`（14/14 + teeth 0/14）。git-bug BUG-1215 `1d4cea3` | 本文件 §4.7 / §4.8 / §4.9；`download-engine/crates/orig-media/src/{media,routes}.rs`；`tauri-shell/src/{api/media.ts,components/media/SeriesDetail.tsx}` |
