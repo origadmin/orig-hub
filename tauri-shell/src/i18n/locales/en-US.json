@@ -1961,6 +1961,7 @@
   "download.bulkPausedSkipped": "Paused {n} task(s); {m} TG ingest task(s) skipped (no pause capability)",
   "download.bulkResumedSkipped": "Resumed {n} task(s); {m} TG ingest task(s) not applicable",
   "download.bulkActionFailed": "Bulk action failed: {reason}",
+  "download.retryFailed": "Retry failed: {reason}",
   "download.ingest.speedStaleQueued": "queued",
   "download.ingest.speedStall": "stalled {m}m{s}s",
   "download.ingest.speedStaleWaiting": "no reading yet",

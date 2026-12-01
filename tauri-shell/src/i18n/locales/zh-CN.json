@@ -1964,6 +1964,7 @@
   "download.bulkPausedSkipped": "已暂停 {n} 个任务；{m} 条 TG 入库任务不支持暂停（未改动）",
   "download.bulkResumedSkipped": "已恢复 {n} 个任务；{m} 条 TG 入库任务不适用（未改动）",
   "download.bulkActionFailed": "批量操作失败：{reason}",
+  "download.retryFailed": "重试失败：{reason}",
   "download.ingest.speedStaleQueued": "排队中",
   "download.ingest.speedStall": "已停滞 {m}分{s}秒",
   "download.ingest.speedStaleWaiting": "等待读数",

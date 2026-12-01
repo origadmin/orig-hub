@@ -312,17 +312,15 @@ async fn retry_one(
         )
             .into_response();
     }
-    if let Err(e) = requeue(&st, &rec).await {
+    // BUG-1221：目标状态与清旧错误交给 requeue 一次落库；这里不再二次写
+    // downloading（旧写法会覆盖任务刚写入的失败终态，留下没活体的假「下载中」）。
+    if let Err(e) = requeue(&st, &rec, crate::task_store::ST_DOWNLOADING, true).await {
         return (
             StatusCode::BAD_GATEWAY,
             axum::Json(serde_json::json!({"error": "retry failed", "detail": e})),
         )
             .into_response();
     }
-    // `requeue` 末尾会把状态回写成记录里的旧状态（那是它**当时的**处境）；
-    // 重试是要它**现在**开始跑，故显式置为 downloading。
-    st.set_task_status(&rec.id, crate::task_store::ST_DOWNLOADING)
-        .await;
     // `resume: false` 不是冗余：引擎无真续传（每次 offset 0 起），必须让调用方
     // 知道「重试 = 整任务重跑」，否则 UI 会把这个词渲染成「从断点继续」。
     (
@@ -496,7 +494,8 @@ pub async fn recover_engine_tasks(st: &Arc<AppState>) {
         pending.len()
     );
     for rec in pending {
-        match requeue(st, &rec).await {
+        // 恢复是被动行为：保留用户离开时的状态与中断原因（clear_error=false）。
+        match requeue(st, &rec, &rec.status, false).await {
             Ok(()) => eprintln!("[recover] re-enqueued {} ({})", rec.id, rec.filename),
             Err(e) => eprintln!("[recover] {} stays interrupted: {e}", rec.id),
         }
@@ -504,7 +503,21 @@ pub async fn recover_engine_tasks(st: &Arc<AppState>) {
 }
 
 /// 用一条持久化记录重建任务并入队（保留原 id，界面行标识不变）。
-async fn requeue(st: &Arc<AppState>, rec: &EngineTaskRecord) -> Result<(), String> {
+///
+/// BUG-1221：目标状态由**调用方**传入并在此一次落库 —— 恢复路径保持离开时的
+/// 状态（interrupted/paused，连带保留中断原因），重试路径翻 `downloading` 且
+/// 清掉旧 `error`。旧实现先由本函数写回 `rec.status`、再由 `retry_one` 二次写
+/// `downloading`，两者与任务终态形成三向竞态；「绿标（下载中）+ 红色错误」并存
+/// 就是旧 error 字段没被清的直接结果。
+///
+/// `clear_error` 只对重试为真：恢复是被动行为，中断原因必须留给用户看；
+/// 重试是用户显式要求「这次重来」，旧错误必须随新尝试一起消失。
+async fn requeue(
+    st: &Arc<AppState>,
+    rec: &EngineTaskRecord,
+    target_status: &str,
+    clear_error: bool,
+) -> Result<(), String> {
     let output = PathBuf::from(&rec.output);
     if let Some(parent) = output.parent() {
         tokio::fs::create_dir_all(parent)
@@ -513,7 +526,36 @@ async fn requeue(st: &Arc<AppState>, rec: &EngineTaskRecord) -> Result<(), Strin
     }
     // BUG-935：折叠「跟随全局」后的实际下载代理（url 为空 = 用全局地址）。
     let proxy = Some(st.cfg().effective_proxy());
-    let (proto, parsed, meta) = probe_url(st, &rec.url, proxy.as_ref()).await?;
+    // BUG-1221：探测失败**不阻断重试**。记录里已有 URL / 落盘路径 / 并发数，
+    // `probe` 只贡献 total_size 与 supports_range 两个元数据；源站暂时不通
+    // （GitHub release 20s 读超时）不该把「重试」变成一次必失败的 502。
+    // 与 BUG-806/992 的口径一致：任何探测失败回退原直连，绝不阻断下载。
+    // 只有 scheme 本身不支持才是真错——那不是网络抖动，重来多少次都不会变。
+    let (proto, parsed, meta) = match probe_url(st, &rec.url, proxy.as_ref()).await {
+        Ok(ok) => ok,
+        Err(e) => {
+            let scheme = rec.url.split("://").next().unwrap_or("").to_string();
+            let proto = st
+                .registry
+                .find_by_scheme(&scheme)
+                .ok_or_else(|| format!("unsupported scheme: {scheme}"))?;
+            let parsed = proto
+                .parse_url(&rec.url)
+                .await
+                .map_err(|pe| format!("parse url: {pe}"))?;
+            let meta = Metadata {
+                total_size: rec.total,
+                supports_range: false,
+                supports_resume: false,
+                filename: None,
+            };
+            eprintln!(
+                "[requeue] {} probe failed ({e}); continue with conservative metadata",
+                rec.id
+            );
+            (proto, parsed, meta)
+        }
+    };
     // 恢复时用记录里存下来的并发数（用户设过的），其余按探测结果重建。
     // 落盘路径**不重新分类、不重命名**：上次已经落到那儿了，再走一遍
     // 「name (1).ext」等于把一次中断变成两份文件。
@@ -546,10 +588,20 @@ async fn requeue(st: &Arc<AppState>, rec: &EngineTaskRecord) -> Result<(), Strin
         category: rec.category.clone(),
         error: tokio::sync::Mutex::new(None),
     };
-    spawn_task(st, rec.id.clone(), task);
+    // BUG-1221：状态与 error 一次落库，且必须在 spawn 之前 ——
+    // 否则任务跑完（尤其秒级失败）时终态写入与这里的状态回写会互相覆盖。
+    let mut persisted = rec.clone();
+    persisted.status = target_status.to_string();
+    if clear_error {
+        persisted.error = None;
+    }
+    persisted.updated_at = now_secs();
+    st.persist(&persisted).await;
+    // BUG-1221：**先插句柄再 spawn**。旧顺序下快速失败的任务在收尾时
+    // `is_mine` 查不到自己的句柄直接 return，终态永不落库、句柄还残留，
+    // 于是下一次重试恒 409「task is live」—— 表现为「重试了但什么都没变」。
     st.tasks.lock().await.insert(rec.id.clone(), dt);
-    // 状态恢复到**用户离开时的那个**：暂停的仍是 paused，在跑的才是 downloading。
-    st.set_task_status(&rec.id, &rec.status).await;
+    spawn_task(st, rec.id.clone(), task);
     Ok(())
 }
 

@@ -840,8 +840,15 @@ export const useStore = create<DownloadState>((set, get) => ({
     await get().refresh()
   },
   retry: async (id) => {
-    await apiRetryDownload(id)
-    await get().refresh()
+    // BUG-1221：调用方必须看见失败。旧实现裸 await，502/409 变成未捕获
+    // rejection —— 用户点了「重试」界面纹丝不动，错误徽标还在，
+    // 观感就是「重试无效」。失败原因原样上报，不猜、不吞。
+    try {
+      await apiRetryDownload(id)
+      await get().refresh()
+    } catch (e) {
+      get().setError(t('download.retryFailed', { reason: e instanceof Error ? e.message : String(e) }))
+    }
   },
   remove: async (id) => {
     await apiRemoveDownload(id)

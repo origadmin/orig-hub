@@ -117,6 +117,15 @@ ref: docs/standards/design-doc-standard.md（14 章模板）；docs/design/INDEX
     S7 专判「只有排序、无标题行」）；`accept_download_panel_500.cjs` 真栈断言无 `dl-section-*` 节点。
 - **状态位**：`dl-empty`（空）/ `dl-error`（错误）/ `dl-tg-unavailable`（来源不可用 banner）。
   **无** `dl-section-<section>` / `dl-section-count-<section>`（阶段标题已撤销）。
+- **重试链（BUG-1221）**：`POST /api/downloads/:id/retry` → `requeue()` 重建同一 id 的任务。
+  - **探测失败不阻断**：源站暂时不通（超时 / 连接失败）时用保守 metadata
+    （`supports_range=false`、`total_size` 取记录值）继续入队；只有 scheme 不支持才是真错。
+    与「源改写失败一律回退原直连、绝不阻断下载」同源。
+  - **状态与错误一次落库**：`requeue` 接收调用方目标状态 —— 恢复=`rec.status` 且保留中断原因，
+    重试=`downloading` 且**清 `error` 字段**；不再由 `retry_one` 二次写状态。
+    内存句柄**先插后 spawn**，保证秒级失败的任务终态能被认领并落库。
+  - **失败必须可见**：前端 `retry` 捕获错误并上报真实原因，不允许 502/409 变成静默 rejection。
+  - 判据：`tauri-shell/verify/verify_bug1221_retry_chain.cjs`（B1–B9，含 `--teeth` 反向证伪）。
 - **侧栏树档 ≠ 列表阶段**：侧栏 `nav.dlFilter` 的 `running/paused/failed/done/all` 是**筛选维度**
   （`engineInBucket`），与列表三阶段（`engineSection`）是两件事，不要合并 ——
   合并会让「已暂停」档同时表达「筛选」和「排序」，改一处塌一片。
@@ -280,6 +289,7 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
 |---|---|---|---|
 | `M2` | `docs/MEDIA-DESIGN.md` 把缓存过程态归独立 M2 模块；本轮确认实现宿主仍是 orig-tg，不迁进程，只补重启恢复不变量：本轮 running 自动回队、历史 interrupted 不复活、done / 墙钟 / `.part` 保留 | 本文 §11 缓存队列归属与重启恢复、§14 缺口 #10；`docs/MEDIA-DESIGN.md §0`；git-bug `BUG-1200` | 2026-11-27「重试机制,下载当前属于TG. 那么谁管理? 管理着为什么没有缓存状态? 重启APP为什么会丢失? 这是很严重的逻辑问题和BUG」 |
 | `M3` | 列表排序改为**三阶段**：下载中 → 等待中 → 暂停/错误（已完成、已取消并入第三阶段同级）；**每阶段内按最后更新时间倒序**。旧 `active/action/settled` 三档废弃：`queued`/`idle` 不能再算「在传」，`completed`/`cancelled` 不再独立成第三组。**三阶段只排序、不出标题行** —— BUG-500 的撤销决定继续有效，BUG-1214 误加回的标题行已移除 | 本文 §5「三阶段分区 + 阶段内时间倒序」；`dlBuckets.ts`（`DlSection` / `DL_SECTION_ORDER` / `engineSection` / `engineSortTime` / `sortSection`）、`ingestGroups.ts::rank`、`DownloadPanel.tsx::dlRows`；判据 `verify_dl_sort_three_phases.mjs` S1–S7；git-bug `BUG-1214` | 2026-12-01「现在排序逻辑存在严重问题和错误. 3阶段: 下载中,等待中,暂停/错误. 每阶段按照时间倒序排列.」；追问裁定「已完成/已取消并入第三阶段同级」「用最后更新时间」；同日截图「暂停 / 错误 16」二次裁定「违反规则样式设计. 不符合逻辑的胡乱修改. 无数次这种破坏性操作回退」 |
+| `M4` | 重试链：probe 失败降级不阻断（只有 scheme 不支持才是真错）；目标状态由调用方一次落库，retry=`downloading` 且清 error、recover 保留原状态与中断原因；句柄先插后 spawn；前端失败可见 | 本文 §5「重试链（BUG-1221）」；`routes.rs::requeue` / `retry_one` / `recover_engine_tasks`；`useStore.ts::retry`；判据 `verify_bug1221_retry_chain.cjs` B1–B9；git-bug `BUG-1221` | 2026-12-01 截图「WinRust.exe 红色错误徽标 + 重试无效」原话「重试无效,绿标错误仍然存在」；实读 `engine_tasks.db` 该行 updated_at 与 added_at 仅差 23s，证明点击重试零写回 |
 | `M6` | 新建下载弹窗改三段式几何：header `shrink-0` / body `min-h-0 flex-1 overflow-y-auto` / footer `shrink-0`，长内容下「开始下载」仍可达 | 本文 §6「新建下载弹窗几何」；`AddDownloadDialog.tsx` | 2026-11-30 弹窗内容撑破视口、footer 被挤出（用户报「开始下载点不到」） |
 
 ## 变更记录
@@ -302,3 +312,10 @@ tauri-shell/src/store/useStore.ts         # activityRev / 单点合并
   排序时被一并加回。处置：从 `DownloadPanel.tsx` 移除 `kind:'section'` 行型、`TaskRow`、
   `dl-section-*` testid 与 `download.section.*` 文案调用，三阶段排序原样保留；判据增 S7
   专判「无标题行」， locales 删除三个失效键。BUG-500 撤销决定继续有效。
+- 2026-12-01：用户截图 `WinRust.exe`（红色「错误」徽标、GitHub release 直链、取消/重试/删除）
+  报「重试无效,绿标错误仍然存在」。实读 `engine_tasks.db` 该行 error 为 yt-dlp 20s 读超时、
+  updated_at 仅比 added_at 晚 23s（重试零写回）。根因链：新建时 yt-dlp 对直链抓网页超时 fail-closed；
+  重试时 `requeue → probe_url` 重新探测同一源站，超时即 502，前端裸 `await` 吞掉异常；
+  即便 probe 成功，`error` 字段不清、`spawn_task` 早于句柄插入造成终态竞态。
+  处置：probe 降级、状态/错误一次落库、句柄先插后 spawn、重试失败显式上报。
+  git-bug `BUG-1221`；判据 `verify_bug1221_retry_chain.cjs`。
