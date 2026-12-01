@@ -428,13 +428,19 @@ fn http_post(path: &str, port: u16) -> Result<String, String> {
 /// （`app_data_dir()`），**不是** `tg` 目录本身 —— 传成 `.../tg` 会拼出
 /// `.../tg/tg/session.session`，那就是第三份分裂的会话。
 fn daemon_tg_data_dir(app: &tauri::AppHandle) -> Option<String> {
-    let dir = app.path().app_data_dir().ok()?;
-    let s = dir.to_string_lossy().trim().to_string();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
+    // BUG-1216：必须与 daemon 侧 `state::tg_data_dir()` 的候选规则一致，否则
+    // 壳注入的 ORIG_TG_DATA/CWD 会指向另一份目录（实测 Tauri `app_data_dir()` 在
+    // Windows 是 `%LOCALAPPDATA%\com.origadmin.orighub`，而 daemon 真源在
+    // `%APPDATA%\com.origadmin.orighub`），配置与缓存再次分裂。
+    // 规则：先看真正含库数据的目录（`tg/store.db` 存在），没有则沿用壳的 app_data_dir。
+    let app_dir = app.path().app_data_dir().ok()?;
+    let roaming = std::env::var_os("APPDATA")
+        .map(|a| std::path::PathBuf::from(a).join("com.origadmin.orighub"));
+    let chosen = roaming
+        .filter(|d| d.join("tg").join("store.db").exists())
+        .unwrap_or(app_dir);
+    let s = chosen.to_string_lossy().trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
 }
 
 /// 以**常驻**方式拉起 daemon（阻塞直到端口就绪或超时），返回实际端口。
@@ -476,11 +482,10 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
                 "[spawn_daemon] cannot create data root {}: {e}; leaving CWD unchanged",
                 data_root.display()
             ));
-        } else if let Err(e) = cmd.current_dir(&data_root) {
-            shell_trace(&format!(
-                "[spawn_daemon] cannot set CWD to {}: {e}; relative artifacts may land in bin",
-                data_root.display()
-            ));
+        } else {
+            // `Command::current_dir` returns `&mut Command`, not a Result — call it
+            // directly. The data root was just created above, so the path is valid.
+            cmd.current_dir(&data_root);
         }
     }
     cmd.stdin(std::process::Stdio::null());

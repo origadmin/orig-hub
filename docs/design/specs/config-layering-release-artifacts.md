@@ -48,10 +48,12 @@ ref: docs/standards/module-spec.md；git-bug BUG-894 / BUG-1216；docs/design/sp
 
 ## 4. 数据来源与接口
 
-### 4.1 CWD 注入（壳侧）
+### 4.1 CWD 注入（壳侧 + daemon 自锚定）
 
 `spawn_daemon_detached`（`lib.rs:459`）拉起 daemon 前，对 `std::process::Command` 设 `current_dir(<data_dir>)`：
-- `<data_dir>` 用 `daemon_tg_data_dir(app)` 的返回值（`app_data_dir()`，已是绝对路径，`lib.rs:430-438`）。
+- `<data_dir>` 用 `daemon_tg_data_dir(app)` 的返回值，规则**必须与 daemon 侧 `state::tg_data_dir()` 一致**：优先 `%APPDATA%\com.origadmin.orighub`（且含 `tg/store.db`），否则回退 `app_path().app_data_dir()`。
+  - **实测坑（2026-12-01）**：Windows 上 Tauri `app_data_dir()` 返回 `%LOCALAPPDATA%\com.origadmin.orighub`，而 daemon 真源在 `%APPDATA%\com.origadmin.orighub`。只注入裸 `app_data_dir()` 会让 CWD 指向另一份目录，配置再次分裂（`ORIG_TG_DATA` 同理）。
+- daemon 侧 `main.rs` 在 `Config::load()` **之前**再 `std::env::set_current_dir(tg_data_dir())` 自锚定：无论谁拉起（壳 / dev / 直接跑二进制），相对路径都落到 daemon 认定的数据根，不依赖壳注入正确。
 - daemon 侧 `daemon_endpoint_file()`（`state.rs:215` = `tg_data_dir()/daemon.endpoint`）与日志（`ORIG_LOG_DIR` / `daemon_console_log(app)`）均为绝对路径，不受 CWD 影响。
 - 未设时 daemon 的 CWD 继承桌面壳 = `bin/`，是 BUG-894/BUG-1216 的根因。
 
@@ -96,8 +98,8 @@ ref: docs/standards/module-spec.md；git-bug BUG-894 / BUG-1216；docs/design/sp
 
 ### 6.2 硬约束（违反即 FAIL）
 
-1. 壳拉起 daemon 必须设 `current_dir`，且值为绝对数据根路径。
-2. `Config::load/save` 继续用相对文件名 `download-engine.toml`（不得改成到处硬编码绝对路径）；正确性由 1 的 CWD 保证。
+1. 壳拉起 daemon 必须设 `current_dir`，且值与 daemon `tg_data_dir()` 同规则（Roaming + `tg/store.db` 探测），不是裸 `app_data_dir()`。
+2. daemon 在 `Config::load()` 之前必须 `set_current_dir(tg_data_dir())` 自锚定；`Config::load/save` 继续用相对文件名 `download-engine.toml`（不得改成到处硬编码绝对路径），正确性由自锚定保证。
 3. daemon 内嵌 media 的 `orig_media::config::Config` 的 `db_path` 必须注入绝对 `<data_dir>/media/media_library.db`。
 4. `put_config_classify` 持久化前必须过滤与 `defaults()` 相同的项；配置层只含差异。
 5. `merged_map()` 语义不变：内置默认 + 用户差异。
@@ -105,7 +107,8 @@ ref: docs/standards/module-spec.md；git-bug BUG-894 / BUG-1216；docs/design/sp
 
 ## 7. 验收判据
 
-- S1：壳拉起 daemon 设 `current_dir` 为绝对数据根（源码判据 + 反向证伪）。
+- S1：壳拉起 daemon 设 `current_dir` 为绝对数据根，且目录规则与 daemon 同款（源码判据 + 反向证伪）。
+- S1b：daemon 在 `Config::load()` 前自锚定 CWD 到 `tg_data_dir()`（源码判据 + 反向证伪）。
 - S2：daemon 内嵌 media `Config::db_path` 注入绝对路径（源码判据 + 反向证伪）。
 - S3：配置写入按 `defaults()` 过滤差异（源码判据 + 反向证伪 + 行为单测）。
 - S4：`download-engine.toml` 与 thumb-cache 落点规则（源码判据）。
@@ -116,6 +119,7 @@ ref: docs/standards/module-spec.md；git-bug BUG-894 / BUG-1216；docs/design/sp
 | 日期 | 变更 | 证据 |
 |---|---|---|
 | 2026-12-01 | 初版，裁定三层模型与 CWD/落点契约 | BUG-1216；用户原话见 §讨论节点台账 |
+| 2026-12-01 | 真栈验收发现壳 `app_data_dir()`=Local 与 daemon 真源 Roaming 分裂；补壳目录规则对齐 + daemon 自锚定 | `verify_bug1216_artifacts_live.cjs` 10/10；壳日志 `app_local_data_dir=Local` |
 
 ## 讨论节点台账
 
@@ -123,3 +127,4 @@ ref: docs/standards/module-spec.md；git-bug BUG-894 / BUG-1216；docs/design/sp
 |---|---|---|---|
 | `M1` | bin 三产物（tg_store.db 空壳 / thumb-cache / download-engine.toml）按 896 模型收敛到数据目录；根因是相对 CWD + 壳拉起未固定 current_dir | `scripts/bug_review_round2.py:43-46`；本规格 §4.1/§4.3 | 2026-11-16 BUG-894 用户回复「A」 |
 | `M2` | 复报 M1 未落地；新增三层模型裁定：内置默认 / config 差异 / 合成 | 本规格 §4.4、§6；BUG-1216 | 2026-12-01 用户原话「thumb-cache又产生了. download-engine.toml文件也有问题,里面是配置,配置属于config. 默认支持属于内置,分类支持属于默认+Config等等」 |
+| `M3` | 用户质疑「你不删我怎么知道删除是否影响APP,这个测了吗?」⇒ 删 bin 产物 + 真栈验收；发现并修正壳 Local/daemon Roaming 目录分裂 | 本规格 §4.1；`verify_bug1216_artifacts_live.cjs`；commit 见 §8 | 2026-12-01 用户复报 |

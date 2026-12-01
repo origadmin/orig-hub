@@ -189,6 +189,18 @@ async fn main() {
 
     tracing_subscriber::fmt::init();
 
+    // BUG-1216 (self-defence): Config::load/save and the media thumb cache resolve
+    // relative paths against CWD. The desktop shell now pins CWD to the data root,
+    // but direct/legacy launches may still inherit bin/ as CWD. Re-anchor here to
+    // `tg_data_dir()` — the single source of truth — so artifacts can never land
+    // in the release directory regardless of who spawned us.
+    let data_root = crate::state::tg_data_dir();
+    if let Err(e) = std::env::set_current_dir(&data_root) {
+        eprintln!("[daemon] cannot set CWD to data root {}: {e}; relative artifacts may land elsewhere",
+            data_root.display());
+    }
+    stage("cwd anchored to data root");
+
     let config = Config::load();
     stage("config loaded");
 

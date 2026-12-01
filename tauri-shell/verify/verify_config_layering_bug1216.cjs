@@ -82,6 +82,34 @@ function teeth(src, from, to) {
     TEETH ? '(teeth: 旧形态无 current_dir)' : '')
 }
 
+// S1b: daemon 自锚定 —— 不依赖壳注入谁，自己把 CWD 设到 tg_data_dir()
+{
+  const src = teeth(
+    daemonMain,
+    /std::env::set_current_dir\s*\(\s*&data_root\s*\)/,
+    '/* old: no self anchor */',
+  )
+  const selfAnchor = /std::env::set_current_dir\s*\(\s*&data_root\s*\)/.test(src)
+  const beforeLoad = /set_current_dir[\s\S]{0,300}?Config::load\(\)/.test(src)
+  check('S1b daemon 启动自锚定 CWD 到 tg_data_dir（Config::load 之前）',
+    selfAnchor && beforeLoad,
+    TEETH ? '(teeth: 旧形态无自锚定)' : '')
+}
+
+// S1c: 壳目录规则与 daemon 同款（Roaming + tg/store.db 存在性判定，非裸 app_data_dir）
+{
+  // 只取 daemon_tg_data_dir 函数体判定：源码里别处也有 var_os("APPDATA")，
+  // 整文件判会因第二处恒真而 teeth 不红。
+  const m = shellLib.match(/fn daemon_tg_data_dir[\s\S]*?\n\}/)
+  let body = m ? m[0] : ''
+  if (TEETH) body = body.replace(/std::env::var_os\("APPDATA"\)/, 'std::env::var_os("__OLD_LOCAL__")')
+  const usesRoaming = /std::env::var_os\("APPDATA"\)/.test(body)
+  const checksStore = /join\("tg"\)\s*\.join\("store\.db"\)\s*\.exists\(\)/.test(body)
+  check('S1c 壳数据目录规则与 daemon 一致（Roaming + store.db 探测）',
+    usesRoaming && checksStore,
+    TEETH ? '(teeth: 旧形态裸 app_data_dir=Local)' : '')
+}
+
 // S2: daemon 内嵌 media db_path 注入绝对
 {
   const src = teeth(
