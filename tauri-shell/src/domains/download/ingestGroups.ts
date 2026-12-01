@@ -1,6 +1,9 @@
 import type { GroupManifest, TgCacheTask } from '../../types'
 import type { DlFilter } from '../../nav'
 import { t } from '../../i18n'
+// BUG-1223：活跃态/终态判据单一真源在 lib/cacheStatus.ts（无 React 依赖、可被判据直载）。
+import { isCacheActive } from '../../lib/cacheStatus'
+export { isCacheActive }
 
 /**
  * TG 入库任务的**聚合层**（BUG-300 / M3 修正）。
@@ -32,11 +35,6 @@ export interface IngestGroup {
   history: TgCacheTask[]
   /** 该对象被入队的次数（= 1 + history.length）。 */
   runs: number
-}
-
-/** 排队/在传：需要看到进度。 */
-export function isCacheActive(status: string): boolean {
-  return status === 'queued' || status === 'running'
 }
 
 /**

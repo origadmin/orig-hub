@@ -1,6 +1,28 @@
 import type { CacheStatus, MediaEpisode } from '../api/media'
 import type { TgCacheTask } from '../types'
 
+/** 排队/在传：需要看到进度。单一真源，供状态灯、分组聚合与写事件判据共用。 */
+export function isCacheActive(status: string): boolean {
+  return status === 'queued' || status === 'running'
+}
+
+/**
+ * BUG-1223：缓存任务刚刚从活跃态进入终态。
+ *
+ * 这是「字节可能刚落盘」的唯一事件判据：任务记录本身不是字节真值，
+ * 但它标记了**必须重读字节真值**的时机。`done` / `failed` / `cancelled`
+ * 都算终态 —— 失败/取消也要重读，因为同批次里其它条目可能已经落盘。
+ * 本模块只依赖 type-only import，esbuild 转 CJS 后无运行时依赖，
+ * verify 脚本可直接加载真实产物做正向/反向证伪。
+ */
+export function cacheTaskJustFinished(
+  prev: { kind?: string; status: string } | undefined,
+  next: { kind?: string; status: string },
+): boolean {
+  if (!prev || prev.kind !== 'cache' || next.kind !== 'cache') return false
+  return isCacheActive(prev.status) && !isCacheActive(next.status)
+}
+
 /**
  * ★ BUG-845：缓存状态**唯一消费点**（纯函数，无 React 依赖 ⇒ 可被 verify 脚本直接加载做反向证伪）。
  *

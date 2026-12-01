@@ -24,6 +24,7 @@ ref: "docs/design/decisions/ingest-decision-tree-current-2026-11-21.md；docs/de
 | V4 | 用户 2026-11-21 最新裁定：「逻辑有问题，两者是绝对性一致，不可能存在不一致。入库选的就是媒体库剧集。任何不一致都是错误」 | 「两边都调 `listSeries()`」仍不够：必须只有**一份目录真源**。入库弹窗、剧集墙、侧栏计数共用 `loadSeriesCatalog()`；标签/收藏/搜索只能在这份目录上做视图过滤 | 本文 §1.1、§3 |
 | V5 | 第一条修复只去掉 `hasBytes` 隐藏，仍按 `tagId` 分键取列表 | 消费者全部改接唯一目录；`seriesListPrefix()` 统一失效 | 本文 §1.1、§3 |
 | V6 | 用户 2026-11-21 再裁定：「存量 11 条/4 条没有合并，分析完全错位、对策完全错误。入库列表必须绝对等于媒体库列表数……A 必然是 A，不可能 A!=A；A 可以不等于 B（多条同名存在）」 | **撤回「合并同名剧」作为本问题对策**；多条同名是合法的不同实体（A≠B 允许），不变量是同一 id 在两侧逐条相同（A=A）。同名不得作为合并/去重依据 | 本文 §1.2、§4；九点档 §8.6 |
+| V7 | 用户 2026-12-02 复报：「下载完成后状态出现严重问题。视频已下载，但是进入媒体库详情，仍然显示未缓存。这是最严重的数据不一致性，是绝对禁止的错误。一丝一毫都不允许的错误。」 | 字节真值本身仍由磁盘 stat 决定；断点在**刷新时机**：缓存任务终态写事件原先只在 `TgPanel` 组件内失效详情缓存，而该组件只在 TG 视图挂载。改为常驻 SSE 消费者统一失效 + 广播，已打开/随后打开的详情都必须重读字节态；禁止用任务状态覆盖字节真值 | 本文 §5.1；`useStore.ts`、`lib/cacheStatus.ts`、`TgPanel.tsx` |
 
 ## 1. 权威规则
 
@@ -105,3 +106,21 @@ ref: "docs/design/decisions/ingest-decision-tree-current-2026-11-21.md；docs/de
 | V-D | 反向脚本注入旧过滤或旁路取数后必须退出 1 | `verify_bug1126_series_visibility.cjs` / `verify_bug1126_catalog_single_source.cjs` |
 | V-E | 任一剧集级写成功后，下一次两侧读取都是同一份新目录 | 写出口失效 + `media-changed` 清目录；反向证伪脚本含变异 |
 | V-F | 11 条同名剧在两侧都是 11 条（不是 1 条、不是 2 条）；按标题去重/只留「唯一一部」必须判红 | `verify_bug1126_catalog_single_source.cjs` F5/R6 |
+
+### 5.1 下载完成后的详情字节态（V7 / BUG-1223）
+
+> A=A 在字节维度同样成立：同一实体在条目列表、详情逐集行、磁盘上只能有一个答案。
+> 「字节在盘却显示未缓存」与「A!=A」同级，禁止用文案或任务状态掩盖。
+
+- **字节真源**：`probe_cached_bytes_stable()`（列表）/ `get_series()` 分集 `has_bytes`（详情）都来自实际 stat；`unknown` 不得压成 `missing`。前端唯一入口 `hasMediaBytes()` 只读后端真值。
+- **刷新时机**：缓存任务从 `queued`/`running` 进入 `done`/`failed`/`cancelled`/`interrupted` 时，说明一批写入刚结束，必须**先失效会话缓存、再广播 `media-changed`**，让已打开的详情与随后打开的详情都重取 `has_bytes`。
+- **唯一消费者**：该写事件后果由 `useStore.ts` 的常驻 `activity` SSE 消费者处理，**不得**放在 `TgPanel` 或其它按视图挂载的组件里 —— 任务完成时用户可能停在媒体库，组件根本不存在。
+- **禁止**：把 `task.status === 'done'` 当作字节真值；只改「未缓存」文案；只在当前视图回调里回填而不广播；用固定延时轮询代替事件差分。
+
+验收：
+
+| 编号 | 判据 | 证据 |
+|---|---|---|
+| V-G | 任务活跃→终态时，会话缓存全清并广播 `media-changed`；详情订阅者重取 | `verify_bug1223_detail_bytes_refresh.cjs` S1–S4 |
+| V-H | 正向：磁盘非空 ⇒ 条目 `bytesPresence=present` 且详情 `hasBytes=true` | 真栈 2203 条交叉核对：1729 条磁盘在场，两处均 Present，0 反例 |
+| V-I | 反向：移走字节 ⇒ 条目与详情同时 Missing；把刷新链改回组件内/删掉广播必须 FAIL | `--teeth` 全数退出 1 |

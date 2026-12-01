@@ -79,8 +79,7 @@ import { tgSaveConfig } from '../api/tauri'
 import { getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
 import type { MediaSeries, ContentType } from '../api/media'
 import { loadSeriesCatalog } from '../lib/seriesCatalog'
-// BUG-1147：入库任务终态后失效剧集目录会话缓存，让同会话第二批入库弹窗看到刚建的剧集。
-import { invalidateCache, cacheKey } from '../lib/fetchCache'
+// BUG-1147 → BUG-1223：入库终态的缓存失效已上移到 store 常驻 activity 消费者。
 import { refreshWithFeedback } from '../lib/refreshFeedback'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
@@ -1545,22 +1544,12 @@ export function TgPanel(
       isTerminal &&
       prev.id === cacheTask.id
     )
-    if (terminalInPlace) {
-      /*
-       * BUG-1147：入库 worker 在 **orig-tg(19787)** 建成 media_item/media_series/
-       * media_episode（T0 事实先登记），但那一侧没有 SSE 广播口、前端只连 daemon 的
-       * `/api/events`，所以建剧集那一刻无法直接推 `media-changed`。剧集目录
-       * `loadSeriesCatalog()` 是无 TTL 的会话缓存，只在收到 media-changed 时失效；
-       * 本条 activity 差分是**写完成事件**（任务 id 同、状态活跃→终态），正是该失效的
-       * 可靠时机 —— 不清就会出现「第一批已建成剧集、第二批入库弹窗仍拿写前目录，
-       * 新剧集不可见、无法归入同一剧集」。用前缀一次作废全量/任意标签筛选的目录，
-       * 与 daemon.ts 收到 media-changed 时的动作同形；不得改成定时轮询/固定延时。
-       * 独立于下方 `src`（频道上下文）：入库完成时用户可能在任意视图，缓存失效
-       * 是写事件的全局后果，不该依赖当前停留的频道。
-       */
-      invalidateCache(cacheKey.seriesListPrefix())
-      invalidateCache(cacheKey.seriesDetailPrefix())
-    }
+    /*
+     * BUG-1147 → BUG-1223：这里原本自己作废剧集目录/详情缓存，但本组件只在 TG
+     * 视图挂载；用户停在媒体库时任务照样完成，写事件的后果没人处理。缓存失效与
+     * media-changed 广播已上移到 store 的常驻 activity 消费者（唯一真源），
+     * 不受当前视图影响。本 effect 只保留「终态 ⇒ 拉一次已下载快照」的局部职责。
+     */
     const src = feedSourceRef.current
     if (!src || !cacheTask || !terminalInPlace) return
     // BUG-170：终态事件本身不是字节事实——先进入过渡窗（持旧态），

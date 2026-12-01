@@ -21,6 +21,7 @@ import {
   fetchDownloads,
   toEngineStatus,
   listInterfaces,
+  notifyMediaChanged,
   removeDownload as apiRemoveDownload,
   restartPlugin,
   retryDownload as apiRetryDownload,
@@ -32,6 +33,9 @@ import { getTgSession, setTgPort } from '../api/tg'
 import type { DaemonPlugin } from '../api/daemon'
 import type { ActivityDelta, ActivitySnapshot, ActivitySourceHealth, ActivityTask } from '../api/daemon'
 import { logTgReason } from '../lib/tgReason'
+import { invalidateCache } from '../lib/fetchCache'
+// BUG-1223：缓存任务终态是「必须重读字节真值」的事件，判据单一真源在 lib/cacheStatus.ts。
+import { cacheTaskJustFinished } from '../lib/cacheStatus'
 // BUG-312：清空历史的来源判据（单一真源在域内，见 domains/download/clearSources.ts）。
 import { splitClearHistoryRows } from '../domains/download/clearSources'
 // BUG-1192：新用户默认勾选全部内置格式；老值仍由 useBuiltinEpisodePatterns 兼容。
@@ -652,6 +656,17 @@ export const useStore = create<DownloadState>((set, get) => ({
             set((s) => ({ activityRev: s.activityRev + 1, activityLegacy: true }))
             return
           }
+          /**
+           * BUG-1223：缓存任务活跃→终态 = 字节可能刚落盘的唯一事件。
+           * 旧实现把「作废详情缓存」写在 TgPanel 的组件 effect 里：用户停在媒体库时
+           * TgPanel 根本没挂载，任务照样在后台完成 ⇒ 详情缓存与已渲染 state 都停在
+           * 写前快照，磁盘有字节却仍显示「未缓存」。写事件的后果属于全局，必须在这里
+           * （唯一常驻的 SSE 消费者）处理，与组件是否挂载无关。
+           */
+          const prevRows = get().activityRows
+          const cacheTaskFinished = delta.rows.some((row) =>
+            cacheTaskJustFinished(prevRows[row.id], row),
+          )
           set((s) => {
             const map = new Map(Object.entries(s.activityRows))
             let cacheTouched = false
@@ -700,6 +715,12 @@ export const useStore = create<DownloadState>((set, get) => ({
               activityLegacy: false,
             }
           })
+          if (cacheTaskFinished) {
+            // 先失效再广播：订阅者回调里立刻重取详情时，必须拿到 stat 过的新字节态。
+            // 全量清而非只清 detail：同一批次会同时改变条目列表/剧集目录/统计。
+            invalidateCache()
+            notifyMediaChanged()
+          }
           return
         }
         // `activity` 已在上方分流返回 ⇒ 这里只可能是引擎任务事件。收窄成联合类型
