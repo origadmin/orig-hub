@@ -332,6 +332,12 @@ async fn main() {
     // 核心服务可用性不受单个插件影响——恢复失败只记日志，不阻断 listen。
     // 放在 axum::serve 之前，保证 APP 一连上 /api/config 时插件已在拉起队列中。
     state.restore_registry_plugins().await;
+    // BUG-1218 P0：注册表插件运行期 watchdog。restore 只覆盖启动瞬间；
+    // 进程退出后的自愈与限频重启由这条常驻任务负责，通用、不认插件 id。
+    {
+        let st = state.clone();
+        tokio::spawn(async move { st.registry_plugin_watchdog().await; });
+    }
 
     if let Some(ms) = media_tasks {
         orig_media::transcode::init_scheduler(ms.clone()).await;

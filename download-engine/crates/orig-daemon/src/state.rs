@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -58,6 +59,15 @@ const TG_START_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// TG 托管巡检周期：daemon 是 orig-tg 的**唯一所有者**，开启却没在服务是 daemon
 /// 的失职，必须自愈而不是等用户去点开关。
 const TG_SUPERVISE_INTERVAL: Duration = Duration::from_secs(15);
+
+/// BUG-1218 P0：注册表插件巡检周期与自愈冷却。
+///
+/// 注册表插件此前只有启动恢复，没有 watchdog；孤儿占端口时重复 spawn 刷
+/// EADDRINUSE。这里只做两件事：进程退出后重启，失败按 30s 冷却，避免坏插件
+/// 每 5s 刷一次日志。端口已被占用时不 spawn（见 `registry_plugin_start`）。
+const REGISTRY_SUPERVISE_INTERVAL: Duration = Duration::from_secs(5);
+const REGISTRY_RESTART_COOLDOWN: Duration = Duration::from_secs(30);
+const REGISTRY_PORT_PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// BUG-505：活动快照探测间隔（**全应用唯一的轮询点**）。
 ///
@@ -304,6 +314,12 @@ pub struct AppState {
     /// 启停/重启只经 `PUT/POST /api/plugins/:id/*`，前端/壳只请求不 spawn。
     /// key 为插件 id；None 条目不保留（stop 即移除）。
     pub plugin_children: Mutex<HashMap<String, Child>>,
+    /// BUG-1218 P0：注册表插件最近一次拉起/自愈失败原因（plugin id → 原因）。
+    /// 与 `tg_last_error` 分开：二进制探测失败、内置 TG 失败、注册表插件失败是三件事，
+    /// 混在一个字段里会让设置页把 A 的原因挂到 B 上。
+    pub registry_last_error: RwLock<HashMap<String, String>>,
+    /// BUG-1218 P0：注册表插件自愈冷却锚点（plugin id → 上次实际重启尝试）。
+    pub registry_last_restart: Mutex<HashMap<String, tokio::time::Instant>>,
     /// TG 最近一次拉起/自愈失败的原因（BUG-177）。
     ///
     /// 入口级门控是「服务可用才显示 TG」，于是 TG 不可用时侧栏**没有** TG 入口；
@@ -423,6 +439,8 @@ impl AppState {
             config_rev: AtomicU64::new(0),
             tg_child: Mutex::new(None),
             plugin_children: Mutex::new(HashMap::new()),
+            registry_last_error: RwLock::new(HashMap::new()),
+            registry_last_restart: Mutex::new(HashMap::new()),
             tg_last_error: RwLock::new(None),
             tg_last_spawn: Mutex::new(None),
             tg_last_restart: Mutex::new(None),
@@ -702,6 +720,26 @@ impl AppState {
         let msg = msg.into();
         append_error_log(&msg);
         *self.tg_last_error.write().unwrap() = Some(msg);
+    }
+
+    /// 注册表插件最近一次失败原因（只读，不清空）。
+    pub fn registry_last_error(&self, id: &str) -> Option<String> {
+        self.registry_last_error.read().unwrap().get(id).cloned()
+    }
+
+    /// 记一次注册表插件失败原因。只记录，错误本身仍向上传递。
+    pub fn set_registry_last_error(&self, id: &str, msg: impl Into<String>) {
+        let msg = format!("plugin {id}: {}", msg.into());
+        append_error_log(&msg);
+        self.registry_last_error
+            .write()
+            .unwrap()
+            .insert(id.to_string(), msg);
+    }
+
+    /// 拉起成功/外部实例已存活/主动关闭时清掉失败原因。
+    pub fn clear_registry_last_error(&self, id: &str) {
+        self.registry_last_error.write().unwrap().remove(id);
     }
 
     /// 拉起 orig-tg 子进程（幂等）：注入代理与凭据（解析规则见 [`resolve_tg_env`]，
@@ -1194,11 +1232,21 @@ impl AppState {
     }
 
     /// 从 `service.base_url`（http://127.0.0.1:PORT）取端口；失败回 None。
-    fn service_port(base_url: &str) -> Option<u16> {
+    pub fn service_port(base_url: &str) -> Option<u16> {
         let rest = base_url.strip_prefix("http://")?;
         let authority = rest.split('/').next()?;
         let port = authority.rsplit_once(':')?.1;
         port.parse::<u16>().ok()
+    }
+
+    /// BUG-1218 P0：回环端口是否已有监听者。
+    ///
+    /// 用 connect 而不是 bind：前者判「服务已经在跑」（可能是外部实例/孤儿），
+    /// 后者会把「端口被占」误判成可抢占。注册表插件只认回环地址，所以 socket
+    /// 目标固定 127.0.0.1，不拿 manifest 里的 host 拼外部地址（防 SSRF）。
+    fn registry_port_listening(port: u16) -> bool {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        TcpStream::connect_timeout(&addr, REGISTRY_PORT_PROBE_TIMEOUT).is_ok()
     }
 
     /// 解析 `manifest.entry`（形如 `node server.js`）为 (program, args)。
@@ -1232,9 +1280,30 @@ impl AppState {
             children.remove(id); // 已退出，回收句柄后重拉
         }
 
-        let (prog, args) = Self::parse_entry(entry).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("invalid plugin entry: {entry}"))
-        })?;
+        // BUG-1218 P0：孤儿进程/外部实例占端口时 daemon 内存里没有 Child，
+        // 旧实现仍 spawn ⇒ EADDRINUSE 刷屏。端口已有监听者就认定服务在跑，
+        // 不重复拉起；不尝试 kill 别人拥有的进程（单主人纪律）。
+        if let Some(port) = Self::service_port(base_url) {
+            if Self::registry_port_listening(port) {
+                self.clear_registry_last_error(id);
+                daemon_log(&format!(
+                    "registry plugin {id} skipped: service port {port} already listening"
+                ));
+                return Ok(true);
+            }
+        }
+
+        let (prog, args) = Self::parse_entry(entry)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("invalid plugin entry: {entry}"),
+                )
+            })
+            .map_err(|e| {
+                self.set_registry_last_error(id, e.to_string());
+                e
+            })?;
         let plugin_dir = Self::plugins_root().join(id);
         let data_dir = Self::plugin_data_dir(id);
         std::fs::create_dir_all(&data_dir)?;
@@ -1273,8 +1342,12 @@ impl AppState {
                 cmd.stdout(std::process::Stdio::from(f));
             }
         }
-        let child = cmd.spawn()?;
+        let child = cmd.spawn().map_err(|e| {
+            self.set_registry_last_error(id, format!("spawn failed: {e}"));
+            e
+        })?;
         children.insert(id.to_string(), child);
+        self.clear_registry_last_error(id);
         daemon_log(&format!("registry plugin {id} started"));
         Ok(true)
     }
@@ -1373,6 +1446,78 @@ impl AppState {
             {
                 Ok(_) => daemon_log(&format!("registry plugin {} restored on daemon start", entry.manifest.id)),
                 Err(e) => daemon_log(&format!("restore registry plugin {} failed: {e}", entry.manifest.id)),
+            }
+        }
+    }
+
+    /// BUG-1218 P0：注册表插件 watchdog（通用，不认插件 id）。
+    ///
+    /// 只做两件事：发现已托管子进程退出后回收句柄并重启；重启失败按 30s 冷却。
+    /// 端口被占时 [`Self::registry_plugin_start`] 会直接返回 Ok(true) 且不 spawn，
+    /// 所以孤儿占端口不会再刷 EADDRINUSE。
+    pub async fn registry_plugin_watchdog(&self) {
+        loop {
+            tokio::time::sleep(REGISTRY_SUPERVISE_INTERVAL).await;
+            let exited = {
+                let mut children = self.plugin_children.lock().await;
+                let mut gone = Vec::new();
+                for (id, child) in children.iter_mut() {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            daemon_log(&format!(
+                                "registry plugin {id} exited ({status}); watchdog will restart"
+                            ));
+                            gone.push(id.clone());
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            daemon_log(&format!("registry plugin {id} try_wait failed: {e}"));
+                            gone.push(id.clone());
+                        }
+                    }
+                }
+                for id in &gone {
+                    children.remove(id);
+                }
+                gone
+            };
+            if exited.is_empty() {
+                continue;
+            }
+
+            let reg = crate::plugins::PluginRegistry::open(&Self::plugins_root());
+            for id in exited {
+                let now = tokio::time::Instant::now();
+                {
+                    let mut last = self.registry_last_restart.lock().await;
+                    if let Some(prev) = last.get(&id) {
+                        if now.duration_since(*prev) < REGISTRY_RESTART_COOLDOWN {
+                            continue;
+                        }
+                    }
+                    last.insert(id.clone(), now);
+                }
+                let Some(entry) = reg.find(&id) else { continue };
+                if !entry.enabled || entry.manifest.kind != "service" {
+                    continue;
+                }
+                let (Some(service), Some(cmd)) =
+                    (entry.manifest.service.as_ref(), entry.manifest.entry.as_ref())
+                else {
+                    continue;
+                };
+                self.set_registry_last_error(&id, "process exited; watchdog restart attempted");
+                if let Err(e) = self
+                    .registry_plugin_start(
+                        &id,
+                        cmd,
+                        &service.base_url,
+                        entry.manifest.proxy_support,
+                    )
+                    .await
+                {
+                    daemon_log(&format!("registry plugin {id} watchdog restart failed: {e}"));
+                }
             }
         }
     }
@@ -1935,6 +2080,34 @@ mod tests {
     async fn free_port() -> u16 {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         l.local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn registry_service_port_parses_loopback_base_url() {
+        assert_eq!(AppState::service_port("http://127.0.0.1:19831"), Some(19831));
+        assert_eq!(AppState::service_port("http://127.0.0.1:19831/api"), Some(19831));
+        assert_eq!(AppState::service_port("https://127.0.0.1:19831"), None);
+    }
+
+    #[test]
+    fn registry_port_listening_detects_live_listener() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(
+            AppState::registry_port_listening(port),
+            "live loopback listener must be detected before spawn"
+        );
+    }
+
+    #[test]
+    fn registry_last_error_roundtrip() {
+        let st = test_state();
+        assert_eq!(st.registry_last_error("tg-ref"), None);
+        st.set_registry_last_error("tg-ref", "spawn failed: x");
+        let err = st.registry_last_error("tg-ref").unwrap();
+        assert!(err.contains("tg-ref") && err.contains("spawn failed"));
+        st.clear_registry_last_error("tg-ref");
+        assert_eq!(st.registry_last_error("tg-ref"), None);
     }
 
     #[test]

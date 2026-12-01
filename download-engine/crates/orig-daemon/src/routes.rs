@@ -2213,6 +2213,26 @@ async fn plugins_snapshot(st: &Arc<AppState>) -> Vec<serde_json::Value> {
         // BUG-855：`hasService` = 该插件声明了数据服务地址。界面据此区分
         // 「插件没提供数据服务」（501，插件的事）与「提供了但连不上」（502，运行时的事）。
         entry["hasService"] = serde_json::json!(e.manifest.service.is_some());
+        // BUG-1218 P0：注册表 service 插件和内置 TG 一样要暴露运行态与失败原因。
+        // 否则端口冲突刷进日志、界面却只显示「已启用」，用户根本无法判断死活。
+        if e.manifest.kind == "service" {
+            let running = {
+                let mut children = st.plugin_children.lock().await;
+                children
+                    .get_mut(&e.manifest.id)
+                    .map(|c| c.try_wait().ok().flatten().is_none())
+                    .unwrap_or(false)
+            };
+            let port = e
+                .manifest
+                .service
+                .as_ref()
+                .and_then(|s| crate::state::AppState::service_port(&s.base_url))
+                .unwrap_or(0);
+            entry["running"] = serde_json::json!(running);
+            entry["port"] = serde_json::json!(port);
+            entry["lastError"] = serde_json::json!(st.registry_last_error(&e.manifest.id));
+        }
         out.push(entry);
     }
     out
