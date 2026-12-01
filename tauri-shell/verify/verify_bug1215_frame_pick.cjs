@@ -122,6 +122,30 @@ check(
   /pickLoaded\[pickEp\.itemId\] === true[\s\S]{0,900}?series-cover-pick-frame/.test(S(detail)),
 )
 
+/* ── B6 L3：批量能力存在但按需，不自动 ──────────────────────────────── */
+check(
+  'B6a 详情页有显式「生成浏览图」入口（非自动）',
+  /data-testid="series-preview-frames"/.test(S(detail)) &&
+    /data-testid="preview-frames-generate"/.test(S(detail)),
+)
+check(
+  'B6b 批量仍逐条 POST + AbortController 可取消',
+  /for \(const id of ids\)/.test(S(detail)) &&
+    /generateSprites\(\[id\], ctrl\.signal\)/.test(S(detail)) &&
+    /ctrl\.abort\(\)/.test(S(detail)),
+)
+/* 剥注释再判：文件头/函数注释里会引用 `ensure_sprite_manifest()` 说明生成真源，
+   不剥的话「换图器不生成」这条判据永远假红（BUG-1214 已踩过同一个坑）。 */
+const detailCode = S(detail)
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^\s*\/\/.*$/gm, '')
+  .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+check(
+  'B6c 进入详情/打开换图器不触发生成（纯读 meta）',
+  /fetch\(mediaItemSpriteMetaUrl\(/.test(detailCode) &&
+    !/ensure_sprite_manifest/.test(detailCode),
+)
+
 const passed = results.filter((r) => r.ok).length
 console.log(`\n${TEETH ? 'TEETH ' : ''}PASS: ${passed}/${results.length}`)
 if (TEETH) {
