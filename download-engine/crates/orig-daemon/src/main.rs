@@ -267,7 +267,17 @@ async fn main() {
                 Arc::new(orig_media::unavailable::UnavailableClient::new(
                     "media library is served by orig-daemon; TG source import lives in orig-tg",
                 )),
-                orig_media::config::Config::default(),
+                // BUG-1216: the embedded media Config must carry the SAME absolute
+                // db path as the Store above. `Config::default()` uses the relative
+                // `./tg_store.db`, and `media_item_thumb` derives its cache dir from
+                // `db_path.parent()/thumb-cache` — with CWD=bin that recreated
+                // `bin/thumb-cache` on every thumbnail request. Absolute here keeps
+                // the cache under `<data_dir>/media/thumb-cache`.
+                {
+                    let mut media_cfg = orig_media::config::Config::default();
+                    media_cfg.db_path = orig_media::own_store::db_file(&data_dir);
+                    media_cfg
+                },
                 orig_media::state::Availability::Unavailable(
                     "no MTProto client in daemon; media library itself is available".to_string(),
                 ),

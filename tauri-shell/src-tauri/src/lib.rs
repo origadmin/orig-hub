@@ -464,8 +464,24 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
     // 标志在 `spawn_detached()` 里统一设置 —— 那里同时处理 job breakaway 被拒的重试。
     let mut cmd = std::process::Command::new(&exe);
     // BUG-094：把壳侧的 TG 数据目录（父目录）交给 daemon，避免它自猜目录。
+    // BUG-1216：同时把 daemon 的 CWD 固定到这份数据根。daemon 侧 Config::load/save
+    // 用相对文件名 `download-engine.toml`，media thumb 缓存用 `db_path.parent()`；
+    // CWD 若继承桌面壳（= 发布目录 bin/），两者都会写进 bin/ 并在每次运行时重建。
+    // 固定 CWD 到数据根后，相对路径产物统一落数据根，bin/ 只保留程序本体。
     if let Some(dir) = daemon_tg_data_dir(app) {
-        cmd.env("ORIG_TG_DATA", dir);
+        cmd.env("ORIG_TG_DATA", &dir);
+        let data_root = std::path::PathBuf::from(&dir);
+        if let Err(e) = std::fs::create_dir_all(&data_root) {
+            shell_trace(&format!(
+                "[spawn_daemon] cannot create data root {}: {e}; leaving CWD unchanged",
+                data_root.display()
+            ));
+        } else if let Err(e) = cmd.current_dir(&data_root) {
+            shell_trace(&format!(
+                "[spawn_daemon] cannot set CWD to {}: {e}; relative artifacts may land in bin",
+                data_root.display()
+            ));
+        }
     }
     cmd.stdin(std::process::Stdio::null());
     // 控制台输出落文件：detach 后没有控制台，`[daemon][boot] +Xms` 会被丢掉。

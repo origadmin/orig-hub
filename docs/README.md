@@ -374,6 +374,7 @@
 | `docs/design/decisions/ohc-development-status-roadmap-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无 |
 | `docs/design/decisions/ohc-fast-insert-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（可行性/难度/必要性/替换与容量评估；不改产品代码，不改已 decided 的字节规格） |
 | `docs/design/decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本文（打包配置 / 界面 / 插件集成的设计提案；不改产品代码，不改字节真源） |
+| `docs/design/decisions/ohc-visible-layer-recovery-2026-11-30.md` | delivery | engine+shell | decided | 2026-11-30 | 否 | 本文定方案；产品代码落地见各 BUG 的提交锚点 |
 | `docs/design/decisions/pipeline-e2e-audit-2026-11-21.md` | ux | engine+shell | superseded | 2026-11-21 | 否 | 真库取证事实保留；修复方案与拍板项已撤回，不再作为执行依据 |
 | `docs/design/decisions/playback-compat-machine-probe-2026-11-19.md` | delivery | shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md §6.2；tauri-shell/src/lib/playbackCompat.ts；tauri-shell/src/components/PlaybackCompatStatus.tsx；tauri-shell/src/components/SettingsPanel.tsx；tauri-shell/src/components/MediaLibraryPanel.tsx（一次性提醒，无媒体库 UI）；tauri-shell/public/samples/compat/ |
 | `docs/design/decisions/playback-delivery-choice-2026-11-09.md` | delivery | engine+shell | decided | 2026-11-09 | 否 | 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored） |
@@ -408,6 +409,7 @@
 | `docs/design/prd/media-library-layout-prd-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
+| `docs/design/specs/config-layering-release-artifacts.md` | storage | engine+shell | decided | 2026-12-01 | 否 | tauri-shell/src-tauri/src/lib.rs,download-engine/crates/orig-daemon/src/main.rs,download-engine/crates/orig-daemon/src/config.rs,download-engine/crates/orig-daemon/src/routes.rs |
 | `docs/design/specs/daemon-keepalive.md` | ux | shell | implemented | 2026-11-16 | 是 | tauri-shell/src-tauri/src/lib.rs（DaemonState.watchdog_pause_until、spawn_daemon_watchdog、watchdog_should_recover、stop/restart 暂停）；tauri-shell/src/api/useDaemonWatchdog.ts；i18n daemon.autoRestarted |
 | `docs/design/specs/download-unified-view-implementation-2026-11-25.md` | download | — | blocked | 2026-11-25 | 否 | 本档（实现设计草案，含 14 项阻断，不可直接转代码） |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
@@ -421,7 +423,7 @@
 | `docs/design/specs/feature-playback-loop.md` | delivery | shell | decided | 2026-11-14 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、MediaViewer.tsx、CollectionPlayer.tsx、VirtualOhcPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback.md` | delivery | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/lib/playbackCompat.ts、tauri-shell/src/components/PlaybackCompatStatus.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/SettingsPanel.tsx、tauri-shell/src/components/MediaLibraryPanel.tsx、tauri-shell/public/samples/compat/、i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-plugins.md` | governance | engine+shell | draft | 2026-11-23 | 否 | 无（本次只出设计，不改产品代码） |
-| `docs/design/specs/feature-preview-frames.md` | media-library | engine+shell | implemented | 2026-11-27 | 是 | tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-daemon/src/routes.rs |
+| `docs/design/specs/feature-preview-frames.md` | media-library | engine+shell | implemented | 2026-11-27 | 是 | tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-media/Cargo.toml,download-engine/crates/orig-daemon/src/routes.rs |
 | `docs/design/specs/feature-proxy-panel.md` | download | shell | decided | 2026-11-13 | 否 | tauri-shell/src/components/SettingsPanel.tsx + src/types.ts + src/api/daemon.ts + download-engine/crates/orig-daemon/src/{config,routes}.rs（BUG-948 实现提交） |
 | `docs/design/specs/feature-share.md` | delivery | engine+shell | decided | 2026-11-15 | 否 | download-engine/crates/orig-daemon/src/{share,zip_stream,share_page.html,routes,state,main}.rs；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md |
 | `docs/design/specs/feature-stream-ingest.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest；hub 侧零改动（复用 /api/media/ohc、/ohc/meta、/ohc/segment 与 PluginPage/TemplateRenderer） |
@@ -432,7 +434,7 @@
 | `docs/design/specs/plugin-packaging.md` | governance | docs | decided | 2026-11-20 | 否 | 待实现（本文为代码前置规格；落地动作见 §9 T 表） |
 | `docs/design/specs/series-detail-layout-standard.md` | media-episode | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
-| `docs/design/specs/tg-panel-layout-regression-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/components/TgPanel.tsx、TgMediaCard.tsx、verify/verify_bug1211_tg_layout.cjs |
-| `docs/design/specs/ui-regression-fixes-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/domains/download/AddDownloadDialog.tsx、TgPanel.tsx、domains/tg/ingestTitle.ts、TgFilterPanel.tsx、verify/{accept_ingest_title_guess,verify_add_download_dialog_scroll,verify_bug668_filter_row_space}.cjs |
+| `docs/design/specs/tg-panel-layout-regression-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/components/TgPanel.tsx, tauri-shell/src/components/tg/TgMediaCard.tsx, tauri-shell/src/components/tg/TgHitUnit.tsx, tauri-shell/src/components/TgFilterPanel.tsx, tauri-shell/src/components/ui/input.tsx, tauri-shell/verify/verify_bug1211_tg_layout.cjs |
+| `docs/design/specs/ui-regression-fixes-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/domains/download/AddDownloadDialog.tsx,tauri-shell/src/components/TgPanel.tsx,tauri-shell/src/components/TgFilterPanel.tsx,tauri-shell/src/domains/tg/ingestTitle.ts,tauri-shell/verify/accept_ingest_title_guess.cjs,tauri-shell/verify/verify_add_download_dialog_scroll.cjs,tauri-shell/verify/verify_bug668_filter_row_space.cjs |
 
 <!-- INDEX:END -->

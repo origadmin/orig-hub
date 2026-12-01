@@ -2487,12 +2487,14 @@ async fn put_config_classify(
     State(st): State<Arc<AppState>>,
     Json(req): Json<ClassifyUpdateReq>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
-    // 完整覆盖写入
+    // BUG-1216：三层模型 —— 前端回传的是完整合并表，配置层只落用户差异。
+    // 与内置默认相同的项不写进 download-engine.toml（默认支持属于内置）。
+    let user_map = crate::config::ClassifyConfig::user_diff(&req.rules);
     {
         let mut cfg = st.cfg_mut();
-        cfg.classify.map = req.rules;
+        cfg.classify.map = user_map;
         cfg.classify.enabled = req.enabled;
-        // 持久化（读锁已释放）
+        // 持久化（读锁已释放）：只写差异项
         cfg.save_classify_map(&cfg.classify.map).map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -2500,6 +2502,7 @@ async fn put_config_classify(
             )
         })?;
     }
+    // 回包仍是合成全量（内置 + 用户差异），前端展示不变。
     let merged = st.cfg().classify.merged_map();
     // BUG-985：配置写成功即广播，前端据事件重读（不再轮询 config）。
     st.notify_config_changed("classify");

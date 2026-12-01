@@ -96,12 +96,32 @@ impl ClassifyConfig {
     }
 
     /// 合并配置文件映射与内置默认（配置优先）。
+    ///
+    /// 三层模型（BUG-1216 / 用户 2026-12-01 裁定）：
+    /// - 内置层 = [`Self::defaults`]（代码常量，不落盘）；
+    /// - 配置层 = 只存用户显式差异；
+    /// - 合成层 = 本函数，供运行时分类使用。
     pub fn merged_map(&self) -> HashMap<String, String> {
         let mut m = Self::defaults();
         for (k, v) in &self.map {
             m.insert(k.clone(), v.clone());
         }
         m
+    }
+
+    /// 从一份**完整合并表**（前端回传的 `classify_rules`）中提取真正需要落盘的
+    /// 用户差异项：与内置默认相同的键/值一律丢弃（默认支持属于内置，不该进配置）。
+    ///
+    /// 只有两种情况进配置：① 内置没有的新扩展名；② 值与内置默认不同（用户改过）。
+    /// 删除某个内置映射无法用"差异"表达，且会破坏 `merged_map()` 的合成语义，
+    /// 故不支持——与既有行为一致（内置映射恒定存在）。
+    pub fn user_diff(rules: &HashMap<String, String>) -> HashMap<String, String> {
+        let defaults = Self::defaults();
+        rules
+            .iter()
+            .filter(|(ext, cat)| defaults.get(*ext) != Some(*cat))
+            .map(|(ext, cat)| (ext.clone(), cat.clone()))
+            .collect()
     }
 
     /// 按 filename 扩展名返回分类目录名（无扩展名或未知返回 "Others"）。
@@ -1497,6 +1517,37 @@ mod tests {
         assert!(cfg2.classify.enabled);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// BUG-1216：配置层只存用户差异 —— 与内置默认相同的项不得落盘，
+    /// 新增扩展名与改值的项必须保留；合成层仍覆盖默认。
+    #[test]
+    fn classify_user_diff_excludes_builtin_defaults() {
+        use super::ClassifyConfig;
+
+        let mut full = ClassifyConfig::defaults(); // 55 条内置默认
+        full.insert("mp4".to_string(), "Films".to_string()); // 用户改值
+        full.insert("xyz".to_string(), "Custom".to_string()); // 用户新增
+        let diff = ClassifyConfig::user_diff(&full);
+
+        // 默认项一个都不落盘
+        assert!(diff.get("mkv").is_none(), "unchanged builtin must not persist");
+        assert!(diff.get("png").is_none(), "unchanged builtin must not persist");
+        // 差异项落盘
+        assert_eq!(diff.get("mp4").map(String::as_str), Some("Films"));
+        assert_eq!(diff.get("xyz").map(String::as_str), Some("Custom"));
+        assert_eq!(diff.len(), 2, "only 2 user differences survive");
+
+        // 合成层：默认值仍在（未被删），用户差异覆盖
+        let cfg = super::Config::default();
+        let merged = {
+            let mut c = cfg.clone();
+            c.classify.map = diff;
+            c.classify.merged_map()
+        };
+        assert_eq!(merged.get("mkv").map(String::as_str), Some("Videos"));
+        assert_eq!(merged.get("mp4").map(String::as_str), Some("Films"));
+        assert_eq!(merged.get("xyz").map(String::as_str), Some("Custom"));
     }
 
     /// BUG-599：并发数是**顶层键**，段重写器帮不上忙 —— 单独一条写入器，
