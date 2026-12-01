@@ -1820,7 +1820,15 @@ export function VideoPlayer({
    * null = 探测未回 ⇒ 先留空源，等 probe 结论（最多 4s），不再造请求风暴。
    * undefined = 不适用（TG 直流等）⇒ 逐字保留旧行为。
    */
-  const copyGateActive = playableCopyAvailable !== undefined
+  /*
+   * BUG-1207：在线流的字节来自插件远程 /play → /preview，**没有本地 /stream 副本**
+   * 这个概念。playableCopyAvailable 探测的是本地 /api/media/items/<id>/stream 有无
+   * proxy/part 副本，对在线流恒为无关事实。旧实现把它套到在线流上：probe 返回
+   * false ⇒ copyUnavailable=true ⇒ haltMissingPlayableCopy() removeAttribute('src')
+   * ⇒ 空源与门控反复翻转（实测 4s 内 8643 次 src=''）⇒ 渲染进程卡死 / OOM。
+   * 与 delivery:'local' 误标同源：远程字节不得进入本地副本门控。
+   */
+  const copyGateActive = !onlineStream && playableCopyAvailable !== undefined
   const formatPending = copyGateActive && nativePlayable == null
   const copyUnavailable = copyGateActive && nativePlayable === false && playableCopyAvailable === false
   const copyPending = formatPending ||
