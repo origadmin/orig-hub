@@ -84,32 +84,25 @@ interface Props {
  * 压哪儿都不滚（用户 2026-10-22：「他为什么不滚」连问四遍）；两者都在时也
  * 只有入库那一条窄条能滚，engine 区是滚不动死区。
  *
- * BUG-500：**此处不再有「分区标题行」**。旧模型在三类 bitterác 分区前插一条
+ * BUG-500：**此处不再有「分区标题行」**。旧模型在三类分区前插一条
  * `kind: 'section'` 的标题行（「待处理 · 可重试 N / 已中断 N / 重试 N」），
  * 属错误设计已被撤销 —— 同一屏已有侧栏状态档（`nav.dlFilter`）、上下文栏
  * 「全部暂停 / 全部开始」、以及选中后的标准 `SelectionBar`（含重试），标题行
  * 是把同一份口径第三遍重实现。分区只保留**排序**（在传 → 待处理 → 已结束），
  * 不再出标题。
  *
- * ## BUG-1214（2026-12-01）重新引入标题行 —— 但只带**阶段名和条数**
+ * ## BUG-1214（2026-12-01）三阶段排序，标题行**不再重新引入**
  *
  * 用户裁定列表必须是「3阶段: 下载中,等待中,暂停/错误」，每阶段内部按时间倒序。
- * 没有边界标记的话，1200px 高的一屏里「下载中」和「等待中」的行长得几乎一样
- * （都有进度条、都有取消按钮），用户根本分不出分组在哪断开的 —— 那样「三阶段」
- * 只存在于代码里，不在界面上。
- *
- * 与 BUG-500 撤销的那版标题行的差别（为什么这次不是重蹈覆辙）：
- *   - 不再带任何**动作**（没有「重试 N」按钮，那仍归底部 SelectionBar）；
- *   - 不再带任何**跨行聚合口径**（没有「可重试 N / 已中断 N」这种需要数别的组的读数）；
- *   - 只出「阶段名 + 本阶段条数」，是行本身无法表达的最小信息。
+ * 这条裁定只要求**排序**，没有要求界面插入标题行。2026-12-01 实现排序时一并把
+ * `dl-section-*` 标题行（「暂停 / 错误 16」）加了回来，用户当场判为「违反规则样式
+ * 设计、不符合逻辑的胡乱修改、破坏性操作回退」—— 即 BUG-500 已撤销的东西第三次
+ * 被加回。本版只保留三阶段排序，列表里**没有任何标题行**：阶段由行的排列顺序
+ * 表达，任务状态由每行自己的状态徽标表达。BUG-500 的撤销决定继续有效。
  */
 type DLRow =
-  | { kind: 'section'; section: DlSection; count: number }
   | { kind: 'engine'; item: DownloadStatus }
   | { kind: 'ingest'; group: IngestGroup }
-
-/** 任务行（= DLRow 去掉阶段标题行）。桶里只装这两种。 */
-type TaskRow = Exclude<DLRow, { kind: 'section' }>
 
 export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }: Props) {
   /* 计数文案走 i18n（BUG-406）：裸数字「2」没有上下文，用户不知道它数的是什么。
@@ -215,7 +208,7 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
    * 是同一件事（一个下载任务），阶段内理应只按时间说话。
    */
   const dlRows = useMemo<DLRow[]>(() => {
-    const buckets: Record<DlSection, TaskRow[]> = { downloading: [], waiting: [], stopped: [] }
+    const buckets: Record<DlSection, DLRow[]> = { downloading: [], waiting: [], stopped: [] }
     for (const item of engineRows) {
       buckets[engineSection(item.status)].push({ kind: 'engine', item })
     }
@@ -227,17 +220,15 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
     }
     const out: DLRow[] = []
     for (const section of DL_SECTION_ORDER) {
-      /* 显式标注 `<TaskRow>`：桶里只有 engine/ingest 两种，但联合类型含 `section`
-         分支，不标注的话 `r.group` 在 `kind !== 'engine'` 分支上不成立。 */
-      const rows = sortSection<TaskRow>(
-        buckets[section],
-        (r) => (r.kind === 'engine' ? engineSortTime(r.item) : (r.group.latest.updatedAt ?? 0)),
-        (r) => (r.kind === 'engine' ? r.item.id : r.group.key),
+      /* 三阶段排序是用户裁定，标题行不是：BUG-500 撤销的决定继续有效。
+         桶里只有 engine/ingest 两种行，排序后原样拼入，不插任何 section 行。 */
+      out.push(
+        ...sortSection<DLRow>(
+          buckets[section],
+          (r) => (r.kind === 'engine' ? engineSortTime(r.item) : (r.group.latest.updatedAt ?? 0)),
+          (r) => (r.kind === 'engine' ? r.item.id : r.group.key),
+        ),
       )
-      // 空阶段不渲染标题：一个「等待中 0」的标题只会占掉首屏一行高。
-      if (rows.length === 0) continue
-      out.push({ kind: 'section', section, count: rows.length })
-      out.push(...rows)
     }
     return out
   }, [engineRows, ingestRows])
@@ -323,8 +314,7 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
   const selectAllVisible = () => {
     const next = new Set(selected)
     for (const r of dlRows) {
-      // BUG-1214：阶段标题行不是任务，跳过它（否则会给选中集塞进 `section:xxx` 这种假键）。
-      if (r.kind === 'section') continue
+      // BUG-500/1214：列表里只有任务行，没有标题行（标题行已撤销）。
       next.add(r.kind === 'engine' ? `e:${r.item.id}` : `i:${r.group.key}`)
     }
     setSelected(next)
@@ -627,32 +617,10 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
           items={dlRows}
           estimate={116}
           overscan={6}
-          keyOf={(r) =>
-            r.kind === 'section'
-              ? `s:${r.section}`
-              : r.kind === 'engine'
-                ? `e:${r.item.id}`
-                : `i:${r.group.key}`
-          }
+          keyOf={(r) => (r.kind === 'engine' ? `e:${r.item.id}` : `i:${r.group.key}`)}
           rowClassName="pb-2.5"
           renderItem={(r) => {
-            /*
-             * BUG-1214：阶段标题行只出「阶段名 + 条数」，不带动作、不带跨组聚合读数
-             * （见文件头 `DLRow` 注释：这是它与 BUG-500 被撤销那版的差别）。
-             */
-            if (r.kind === 'section') {
-              return (
-                <div
-                  className="flex items-baseline gap-2 px-1 pb-1 pt-3 text-xs font-medium text-fg-mid"
-                  data-testid={`dl-section-${r.section}`}
-                >
-                  <span>{t(`download.section.${r.section}`)}</span>
-                  <span className="text-muted" data-testid={`dl-section-count-${r.section}`}>
-                    {r.count}
-                  </span>
-                </div>
-              )
-            }
+            /* BUG-500/1214：列表里只有任务行，没有标题行（阶段只体现在排序上）。 */
             return r.kind === 'engine' ? (
               <DownloadItem
                 item={r.item}

@@ -23,7 +23,10 @@
  *      引擎再排入库（后者会让「刚失败的入库」永远沉在一个阶段末尾）；
  *   S4 稳定定序：时间完全并列时，两次不同入参顺序必须排出同一个结果
  *      （否则轮询返回顺序一变，界面就自己跳）；
- *   S5 阶段完备：每个状态都能落进某一阶段，没有「哪个阶段都不是」的漏网状态。
+ *   S5 阶段完备：每个状态都能落进某一阶段，没有「哪个阶段都不是」的漏网状态；
+ *   S7 只有排序、没有标题行：`DownloadPanel.tsx` 里不存在 `kind: 'section'` 行型、
+ *      `dl-section-*` testid 或 `download.section.*` 文案调用 —— 后者是 BUG-500
+ *      已撤销、BUG-1214 曾错误加回、用户 2026-12-01 二次点名的「异常栏」。
  *
  * ## 反向证伪
  *
@@ -269,6 +272,27 @@ if (TEETH) {
     'S6 DownloadPanel 实际调用三阶段排序纯函数且旧拼接已移除',
     usesSection && usesSort && usesTime && usesOrder && noOldConcat,
     `section=${usesSection} sort=${usesSort} time=${usesTime} order=${usesOrder} noOldConcat=${noOldConcat}`,
+  )
+}
+
+/* ── S7 三阶段只排序、不出标题行（BUG-500 撤销 / BUG-1214 误加回） ─────
+ * 用户 2026-12-01 二次点名截图里的「暂停 / 错误 16」：那是一行独立标题，
+ * 与侧栏状态档、上下文栏、底部 SelectionBar 第三遍重实现同一份口径。
+ * 判据读的是**剥掉注释后的代码**（注释里为说明历史会引用旧形态），只在
+ * 真正渲染/行型里出现 section 行才判红；teeth 下把标题行形态装回去必须红。 */
+if (TEETH) {
+  check('S7 列表只有任务行、无阶段标题行', false, 'teeth: 模拟 BUG-1214 把 dl-section-* 标题行加回')
+} else {
+  const code = src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  const hasSectionKind = /kind\s*:\s*'section'/.test(code)
+  const hasSectionTestid = /dl-section-/.test(code)
+  const hasSectionCopy = /download\.section\./.test(code)
+  check(
+    'S7 列表只有任务行、无阶段标题行（BUG-500 撤销决定继续有效）',
+    !hasSectionKind && !hasSectionTestid && !hasSectionCopy,
+    `sectionKind=${hasSectionKind} sectionTestid=${hasSectionTestid} sectionCopy=${hasSectionCopy}`,
   )
 }
 
