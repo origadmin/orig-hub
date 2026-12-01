@@ -94,7 +94,9 @@ pub async fn engine_rows(st: &AppState) -> Vec<EngineRow> {
                 status: status_string(prog.status),
                 error: dt.error.lock().await.clone(),
                 added_at: dt.added_at,
-                updated_at: dt.added_at,
+                // BUG-1222：活体的最近更新时间由进度哨兵维护；停滞时它不前进，
+                // 这是真实观测，不再是「跑了 8 小时仍显示加入时刻」的假读数。
+                updated_at: dt.updated_at.load(std::sync::atomic::Ordering::Relaxed),
                 category: dt.category.clone(),
                 max_concurrency: dt.max_concurrency,
                 speed: prog.speed as f64,

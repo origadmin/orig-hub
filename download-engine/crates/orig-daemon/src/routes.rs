@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -336,7 +336,57 @@ fn spawn_task(st: &Arc<AppState>, id: String, task: Arc<Task>) {
     let st_run = st.clone();
     let id_run = id.clone();
     tokio::spawn(async move {
+        /* BUG-1222：进度哨兵。
+         * 旧实现只在终态写库，活体期间库里那行永远是 `downloaded=0 / total=0`
+         * 且带着上次的 error；daemon 一重启就「退回 0 字节 + 旧错误」，
+         * 用户看到的就是状态乱跳。这里每 2s 只在**字节真增长**时写一次：
+         *   - 状态 downloading、error=None（活跃错误由内存句柄持有，不往库里灌旧错）；
+         *   - 同步 bump `DownloadTask.updated_at`（API 时间戳与排序真源）。
+         * 暂停/取消、字节未增长、句柄已被重试替换 ⇒ 一律不写，不造「还在动」的假象。
+         * 哨兵在 `task.run()` 返回后先 abort + await，避免与终态落库竞态。 */
+        let st_w = st_run.clone();
+        let id_w = id_run.clone();
+        let task_w = task.clone();
+        let watcher = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let prog = task_w.progress().await;
+                if prog.total == 0 || prog.downloaded == 0 {
+                    continue;
+                }
+                let rec = {
+                    let tasks = st_w.tasks.lock().await;
+                    let dt = match tasks.get(&id_w) {
+                        Some(dt) if Arc::ptr_eq(&dt.task, &task_w) => dt,
+                        _ => break, // 重试换了句柄 / 用户删除：旧哨兵必须退场
+                    };
+                    if task_w.control.paused.load(Ordering::SeqCst)
+                        || task_w.control.cancel.is_cancelled()
+                        || prog.downloaded <= dt.progress_bytes.load(Ordering::Relaxed)
+                    {
+                        continue;
+                    }
+                    let now = now_secs();
+                    dt.updated_at.store(now, Ordering::Relaxed);
+                    dt.progress_bytes.store(prog.downloaded, Ordering::Relaxed);
+                    AppState::record_of(
+                        dt,
+                        ST_DOWNLOADING,
+                        prog.total,
+                        prog.downloaded,
+                        now,
+                        None,
+                        None,
+                    )
+                };
+                st_w.persist(&rec).await;
+            }
+        });
         let res = task.run().await;
+        watcher.abort();
+        let _ = watcher.await;
         if let Err(ref e) = res {
             eprintln!("[download] task {id_run} error: {e}");
             st_run
@@ -584,6 +634,10 @@ async fn requeue(
         filename: rec.filename.clone(),
         output,
         added_at: rec.added_at,
+        // BUG-1222：活体时间从记录恢复（不倒退到 added_at），字节哨兵从 0 起，
+        // 让第一个 tick 必然把真实进度写回库，覆盖旧记录里的 0/0 + 陈旧 error。
+        updated_at: Arc::new(AtomicI64::new(rec.updated_at)),
+        progress_bytes: Arc::new(AtomicU64::new(0)),
         max_concurrency: rec.max_concurrency,
         category: rec.category.clone(),
         error: tokio::sync::Mutex::new(None),
@@ -677,9 +731,25 @@ fn classify_ytdlp_resolve_response(
                 .ok()
                 .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
                 .unwrap_or_else(|| format!("HTTP {status}"));
-            Err(reason)
+            /* BUG-1222：超时与外层 100s 超时（上面直接 `Ok(None)`）是同一类
+             * 「解析器没能及时回答」，不是「这个 URL 解析失败」。直接文件链接
+             * （WinRust.exe 这类 GitHub release）被 20s 读超时拖成 error，
+             * 用户只能反复重试 —— 实测该任务库里就留着这条 yt-dlp timeout。
+             * 这里只对超时放行到原生直连；422 年龄门、格式错误等仍 fail-closed。 */
+            if is_resolver_timeout(&reason) {
+                Ok(None)
+            } else {
+                Err(reason)
+            }
         }
     }
+}
+
+/// 纯判定：解析服务给出的失败原因是否为「超时」（BUG-1222）。
+/// 与 `ytdlp_resolve_via_tg` 外层的 100s 超时同一处置：回退原生直连。
+fn is_resolver_timeout(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    lower.contains("timed out") || lower.contains("timeout")
 }
 
 async fn add(
@@ -976,6 +1046,9 @@ async fn add(
             filename: if renamed { output.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| filename.clone()) } else { filename.clone() },
             output: output.clone(),
             added_at,
+            // BUG-1222：活体时间真源；哨兵从 0 起，首个 tick 即把实际字节写回库。
+            updated_at: Arc::new(AtomicI64::new(added_at)),
+            progress_bytes: Arc::new(AtomicU64::new(0)),
             max_concurrency: cfg.max_concurrency,
             category,
             error: tokio::sync::Mutex::new(None),
@@ -4455,6 +4528,29 @@ installed_at = 1
         );
         // 200 但 body 不是契约形状 ⇒ 也按失败处理（不静默吞）。
         assert!(classify_ytdlp_resolve_response(200, "not json").is_err());
+    }
+
+    /// BUG-1222 判据：解析服务读超时 = 不适用（回退原生直连），而不是任务失败。
+    /// 用真实报错串（WinRust.exe 那条任务的库记录原文）做样本。
+    #[test]
+    fn resolver_read_timeout_falls_back_bug1222() {
+        let body = r#"{"error":"yt-dlp: ERROR: [generic] WinRust: Unable to download webpage: HTTPSConnectionPool(host='github.com', port=443): Read timed out. (read timeout=20.0)"}"#;
+        assert!(
+            classify_ytdlp_resolve_response(500, body)
+                .expect("timeout must not be fatal")
+                .is_none(),
+            "read timeout must fall back to native direct download"
+        );
+        // 非超时的解析失败仍 fail-closed（BUG-562 边界不破）。
+        assert!(classify_ytdlp_resolve_response(
+            422,
+            r#"{"error":"yt-dlp extract failed: sign in to confirm your age"}"#
+        )
+        .is_err());
+        assert_eq!(
+            classify_ytdlp_resolve_response(500, "").expect_err("500 must fail"),
+            "HTTP 500"
+        );
     }
     use super::next_free_path;
     use std::path::{Path, PathBuf};

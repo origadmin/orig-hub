@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -263,6 +263,15 @@ pub struct DownloadTask {
     pub filename: String,
     pub output: PathBuf,
     pub added_at: i64,
+    ///
+    /// BUG-1222：内存活体任务的「最近一次观察到进度变化」时点。
+    /// 旧实现在 `activity.rs` 里直接拿 `added_at` 当 `updated_at`，于是跑了 8 小时
+    /// 的下载行时间戳仍停在加入那一刻，排序把它当最旧、速度读数也被摊薄成 `—`。
+    /// 这里只记**真实观测**：`spawn_task` 的进度哨兵看到字节数增长才 bump，
+    /// 停滞/暂停一律不 bump —— 不造「还在动」的假象。
+    pub updated_at: Arc<AtomicI64>,
+    /// 最近一次已落库的字节数；只增不减，用于哨兵判断「是否真的有新增」。
+    pub progress_bytes: Arc<AtomicU64>,
     pub max_concurrency: u32,
     /// 自动分类名（按设置 classify_rules 推导）；供状态接口随任务透传。
     pub category: Option<String>,
