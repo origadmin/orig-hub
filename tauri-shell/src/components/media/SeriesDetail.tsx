@@ -2320,6 +2320,19 @@ export function SeriesDetail(props: {
   }
 
   /**
+   * BUG-1212 / M9：浏览图 poster 与雪碧图是**两种产物**，不能拼进同一组翻页 items。
+   * 这里只放本条 poster（data-uri 直作 src，零二次请求）；与雪碧图同样能点开 / Esc / ✕ 关闭。
+   */
+  const openPosterLightbox = (itemId: number, poster: string, episodeNo: number) => {
+    setLightbox({
+      items: [{ src: poster, alt: t('media.series.episodeIndex', { n: episodeNo }), itemId }],
+      index: 0,
+      isPhotoOnly: true,
+      episodeId: null,
+    })
+  }
+
+  /**
    * 「其他图片」层的候选（BUG-730 元数据来源 + BUG-1059 分批渲染）。
    * 走服务端 `cover-candidates`，不用 `listMediaItems`（后者给不出归属、也过滤不掉无字节项）。
    * 元数据一次取回（1 个轻量 HTTP），但渲染分批：首屏 PICK_RENDER_BATCH 个，滚到底再加。
@@ -5622,12 +5635,23 @@ export function SeriesDetail(props: {
                         </button>
                       ) : null}
                       {result?.poster ? (
-                        <img
-                          src={result.poster}
-                          alt={t('media.previewFrames.poster')}
-                          className="h-10 w-auto max-w-[160px] shrink-0 rounded border border-border-subtle object-contain"
-                          data-testid="preview-frames-poster"
-                        />
+                        /* BUG-1212 / M9：与同排雪碧图对称 —— 浏览图也必须能点开放大。
+                           data-uri 直作 Lightbox src，不混进雪碧图翻页组。 */
+                        <button
+                          type="button"
+                          onClick={() => openPosterLightbox(ep.itemId, result.poster!, ep.episodeNo)}
+                          className="shrink-0 rounded border border-border-subtle p-0.5 transition-colors hover:border-accent/60"
+                          title={t('media.previewFrames.poster')}
+                          aria-label={t('media.previewFrames.poster')}
+                          data-testid="preview-frames-poster-open"
+                        >
+                          <img
+                            src={result.poster}
+                            alt={t('media.previewFrames.poster')}
+                            className="h-10 w-auto max-w-[160px] rounded object-contain"
+                            data-testid="preview-frames-poster"
+                          />
+                        </button>
                       ) : null}
                       {status === 'ready' && previewBrokenImages[ep.itemId] ? (
                         <span className="text-[11px] text-destructive" data-testid="preview-frames-no-image">

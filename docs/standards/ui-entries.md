@@ -159,7 +159,8 @@
 | `preview-frames-empty` | 没有可生成视频时的空态 | 弹窗 · 主区 | BUG-1201：只在视频集数为 0 时出现，不得用空态冒充生成失败 |
 | `preview-frames-row` | 单集生成结果行 | 弹窗 · 结果行 | BUG-1201 M5：`data-status` 是英文枚举（`ready`/`failed`/`missing`/…）；`data-poster-ready` 区分浏览图是否已存 |
 | `preview-frames-jpg` | 真实雪碧图帧格（可点放大） | 弹窗 · 结果行 | BUG-1201：仅 `status=ready` 渲染；点击进统一灯箱看整张网格图 |
-| `preview-frames-poster` | 已落库浏览图（非入口） | 弹窗 · 结果行 | BUG-1201 M5：`status=ready` 且 `poster` 非空才渲染；不得用雪碧图冒充浏览图 |
+| `preview-frames-poster` | 已落库浏览图缩略图 | 弹窗 · 结果行 | BUG-1201 M5：`poster` 非空才渲染；不得用雪碧图冒充浏览图 |
+| `preview-frames-poster-open` | 放大浏览图（按钮） | 弹窗 · 结果行 | BUG-1212 M9：包住 `preview-frames-poster` 的按钮，点开单条 Lightbox；只放本条 poster data-uri，不混进雪碧图翻页组 |
 | `preview-frames-no-image` | 清单在但 jpg 未落盘 | 弹窗 · 结果行 | BUG-1201：与 `status=ready` 并存，如实暴露坏产物，不伪装成生成失败 |
 | `preview-frames-status` | 单集生成结论（文案） | 弹窗 · 结果行 | BUG-1201：文案键只由 `PREVIEW_STATUS_KEYS` 一处映射 |
 | `preview-frames-reason` | 失败 / 退避原因原文 | 弹窗 · 结果行 | BUG-1201：直出服务端 reason，为空不渲染空壳，不折叠成「生成失败」 |

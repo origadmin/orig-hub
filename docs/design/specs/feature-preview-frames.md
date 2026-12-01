@@ -59,7 +59,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 | 5 | `preview-frames-status` | 该集生成结论 | `data-status`（英文枚举，不翻译成中文做判据） | 每行必现 | 未知状态按 `failed` 呈现并保留原文 |
 | 6 | `preview-frames-reason` | 失败 / 退避原因原文 | `reason` | 仅非 `ready` 且有原因时 | 空原因不渲染空壳；不改写为笼统「失败」 |
 | 7 | `preview-frames-jpg` | 真实雪碧图帧格 | `mediaItemSpriteJpgUrl(itemId)` | 仅 `status=ready` 的行 | 图片 404 时显示 `preview-frames-no-image`，状态仍 `ready`（清单在盘但图坏，如实暴露） |
-| 8 | `preview-frames-poster` | 已落库浏览图 | 后端返回的 `poster` data-uri | 仅 `status=ready` 且 `poster` 非空 | 空则不渲染；不把雪碧图冒充浏览图 |
+| 8 | `preview-frames-poster` | 已落库浏览图（**可点开放大**，M9） | 后端返回的 `poster` data-uri | 仅 `poster` 非空（含 `sprite_only` 保留的旧图） | 空则不渲染；不把雪碧图冒充浏览图；点击开 Lightbox 只放**本条 poster**，不混入雪碧图 |
 | 9 | `series-cover-generate` | 换图器内「生成本集浏览图」 | `pickEp.itemId` | 仅 `pickEp.kind==='video' && itemId>0` | 无视频本体的集不渲染 |
 | 10 | `preview-frames-open-picker` | 从面板直接打开换图器 | 本地回调 | 面板有就绪项时 | 不改数据，只切面板 |
 
@@ -71,6 +71,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - **面板**：`DialogShell`（`components/ui/dialog.tsx`），`overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"`，`shellClassName="w-full max-w-2xl"`，`closeTestId="preview-frames-dialog-close"`；遮罩**不绑定点击关闭**（BUG-560），标题行 ✕ / Esc / 显式「关闭 / 取消」三条路可用。生成中三条关闭路仍可用，`AbortController` 取消**后续未提交条目**，已落盘产物不回滚。
 - **视觉密度**：沿用 `text-xs`（11–12px）、`gap-2`、`rounded border-border-subtle`、既有 `Button` token；行内状态用 `data-status` 而非颜色硬编码，避免引入新配色。
 - **帧格**：`preview-frames-jpg` 是 `<img src={mediaItemSpriteJpgUrl(id)}>`，`h-10 w-auto object-contain`；点击进既有 `Lightbox` 看整张网格图（`Lightbox` 点图 / 遮罩 / Esc / ✕ 均可关，BUG-1197）。
+- **浏览图放大（M9 / BUG-1212）**：`preview-frames-poster` 必须包在 `<button data-testid="preview-frames-poster-open">` 内，点击开同一个 `Lightbox`，`items` 只有一条 `{ src: poster, itemId }`（data-uri 直接作 src，不二次请求 daemon），`isPhotoOnly=true`（禁止摘除按钮）；缩略图本身保留 `data-testid="preview-frames-poster"`。禁止把浏览图与雪碧图拼进同一组可翻页 items——两者是不同产物，翻页会把它们混为一谈。
 - **响应式**：面板 `max-w-2xl` + 行区 `overflow-y-auto max-h-[52vh]`；窄窗不产生横向滚动。
 - **交叉引用**：`docs/standards/page-structure-standard.md`（行级动作预算）；`docs/standards/dialog.md`（浮层关闭契约）；`docs/standards/style.md`（token）。
 
@@ -237,3 +238,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M6` | 2026-11-30 四图三报：「内容溢出了. 我提出的那些问题一个都没有改啊!」「按钮和内容重叠,影响观看效果,回退复发.」「标题逻辑失效,多个组,每个组包含一个或者多个视频,标题猜测完全无效化.」 | 交付后 NG：M5 的存储层修复未被用户认可，回退/关联问题扩为三项几何与标题逻辑缺陷。裁定三项均按结构修：下载弹窗三段式、收集规则动作层让位、多组入库标题猜测走 `cleanTitle` 公共真源；不推翻 M5 存储模型。BUG-1201 从 `stage:完成` 退回分析/执行 | `docs/design/specs/ui-regression-fixes-2026-11-30.md`；git-bug BUG-1201 |
 | `M7` | 2026-11-30「图片生成异常: encode browse poster: The encoder or decoder for Jpeg does not support the color type `Rgba8`」 | M5 落库出口的真实缺陷：雪碧图源为带 alpha 的 PNG 时，裁剪帧保留 `Rgba8`，JPEG 编码器直接拒绝。裁定写 JPEG 前统一经 `encode_poster_jpeg()` 把 alpha 合成白底再转 `Rgb8`；禁止丢弃 alpha（透明像素变黑）。已独立建 BUG-1205 | 本文件 §4.1；`download-engine/crates/orig-media/src/routes.rs`；git-bug BUG-1205 `d7ecb4c` |
 | `M8` | 2026-11-30「逐条生成并落库：雪碧图供换图，浏览图供媒体库卡片；再次打开只读已存结果，关闭即取消后续未提交条目。生图失败. 图存在应该给与浏览显示…逻辑警告大量修复毫无改进.」 | M7 只修编码出口，未修产物事实与显示状态的分裂：单一 `status` 让「浏览图失败」掩盖已落盘雪碧图，纯读端点把 `sprite_only` 压成 `missing`。裁定两种产物各有事实字段（`has_sprite` / `poster`+`has_poster`），显示与换图只认事实；新增 `sprite_only` 保留原文原因且仍可换图/重试；逐条 POST + abort 与纯读回填语义保持不变。已独立建 BUG-1206 | 本文件 §4.1 / §6；`download-engine/crates/orig-media/src/routes.rs`；`tauri-shell/src/components/media/SeriesDetail.tsx`；git-bug BUG-1206 `aee54a9` |
+| `M9` | 2026-12-01「生成的图片只有图片1可以浏览,其他都看不了. 而且生成的图片为什么一个视频只有2张? 是不是有遗漏?」 | 用户问答裁定：① **确认存在** = 生成面板里雪碧图（图片1）能点开 Lightbox、浏览图 poster（图片2）是纯 `<img>` 点不开；② 换图器候选点不开 / 灯箱翻页看不到 ⇒ 不确认、不在本次范围；③「2张」选「只要修好能看就行」为**必须**，逐帧浏览与多张浏览图只评估不交付。真栈：60 视频 6 ready / 17 sprite_only / 37 missing，manifest 36–100 帧 ⇒ 数量无遗漏，缺陷只在浏览图不可放大。已独立建 BUG-1212。修法：把 `preview-frames-poster` 从纯 `<img>` 改为与雪碧图同款 `<button>` 开 Lightbox（src=poster data-uri），不动生成数量 / 换图器 / 状态分型 | 本文件 §2 / §3 / §4.3；`tauri-shell/src/components/media/SeriesDetail.tsx`；`docs/standards/ui-entries.md`；git-bug BUG-1212 `6d8ca05` |
