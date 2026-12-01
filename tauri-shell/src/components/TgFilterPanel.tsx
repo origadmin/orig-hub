@@ -70,7 +70,11 @@ export interface IngestGroupDesc {
   title: string
   count: number
   /** BUG-1051：只含视频（kind 恒 'video'）；图片已从视频顺序表剥离，走 photos。 */
-  videos: { messageId: number; title: string; ep: number | null; kind: 'video' | 'photo' }[]
+  /**
+   * BUG-1219：`title` 是清理后的展示标题（EP 号已剥掉），不能用于集号推断；
+   * `hintSource` 才是与组预览同源的原文 caption/fileName，一路带到入库弹窗。
+   */
+  videos: { messageId: number; title: string; ep: number | null; kind: 'video' | 'photo'; hintSource: string }[]
   /** BUG-1064：组内图片消息号，只用于下载 / 宿主视频绑定，不再是独立归属目标。 */
   photos: number[]
 }
@@ -787,6 +791,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             guessIngestTitle(m.caption || m.fileName) ||
             (m.caption || m.fileName || `#${m.messageId}`).split('\n')[0].trim(),
           ep: landing[i]?.episodeNo || null,
+          // BUG-1219：原文与组预览同源；弹窗不得拿清理后的 title 再解析一次。
+          hintSource: (videoMembers[i]?.caption || videoMembers[i]?.fileName || '').split(/\r?\n/)[0],
           kind: 'video' as const,
         })),
         // BUG-1064：图片只随宿主视频落位；这里只保留消息号用于下载与顺序绑定，不再作为独立归属目标。
@@ -1023,6 +1029,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           messageId: m.messageId,
           title: hit ? hitTitle(hit) : `${m.messageId}`,
           ep: range.hint,
+          // BUG-1219：重归路径同样原文分流，避免弹窗从清理标题再推断一次。
+          hintSource: (hit?.caption ?? hit?.fileName ?? '').split(/\r?\n/)[0],
           kind: 'video' as const,
         }
       })

@@ -298,8 +298,23 @@ D3 的「自动推断优先」依赖 `parseEpisodeRange()` 的硬编码正则。
 
 反向判据：设置页无规则卡片、自定义规则不参与解析、非法正则被静默保存、装回无 `rules` 参数的旧解析器时，对应验收必须 FAIL。
 
+---
+
+## 7. 单一真源纪律（BUG-1219，2026-12-01）
+
+### D7 集号提示只读原文，不读展示标题
+
+组预览（`TgFilterPanel`）与入库弹窗的 `rowSeeds`/`hintSlots` 必须从同一份原文 `caption/fileName` 派生 `hintSource`。`guessIngestTitle()` / `cleanTitle()` 的输出只用于**显示剧名**：`stripEpisodeMarkers()` 会剥掉 `EP16`，拿它再解析必然得到「标题无集号」。批量路径把 `hintSource` 经 `IngestGroupDesc.videos[].hintSource → FeedItem.episodeHintSource` 传进弹窗；单条/相册路径无 `episodeHintSource` 时回落到原始 `caption`。
+
+### D8 生效模式只有一个，自动推断只做推荐
+
+`numberingMode`（四选一）是唯一生效值；`inferredNumbering` 只负责在用户未手改时给出推荐值，目标季集号异步就绪后可更新推荐。禁止 `numberingExpanded ? numberingMode : inferredNumbering` 这类隐藏切换；标签必须区分「推荐」与「已选」，「需确认」必须带可执行下一步。目标季已有集号未加载完成时不得用 `epMaxInSeason=0` 静默推断并提交。
+
+反向判据：`verify_bug1219_ingest_numbering.cjs --teeth` 把清理标题推断、隐藏切换、无下一步的「需确认」或季号 0 兜底装回时，对应断言必须 FAIL 且 exit 1。
+
 ## 讨论节点台账
 
 | 节点 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
 | `M1` | 集号识别从硬编码改为「内置只读 + 自定义可编辑」，自定义优先、非法不落盘；后端兜底不动 | §6 D6；`AppSettings` / 设置页 / `parseEpisodeRange(text, rules)` | 用户 2026-11-26「第6集 EP6这种无法识别. 这个识别规则能不在配置中展示编辑,修改? 这样不用每次动代码了」 |
+| `M2` | 集号提示只读原文、四选一为唯一生效模式、自动推断退为推荐；季号未就绪禁提交 | §7 D7/D8；`verify_bug1219_ingest_numbering.cjs` | 用户 2026-12-01「组内序 EP16 却提示标题无集号、落位 EP18……追加/按标题/从1起和自动本身冲突」 |

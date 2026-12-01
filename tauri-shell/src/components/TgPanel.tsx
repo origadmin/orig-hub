@@ -232,6 +232,14 @@ interface FeedItem {
   chatId: number
   messageId: number
   caption?: string
+  /**
+   * BUG-1219：集号推断的唯一原文来源。
+   *
+   * `caption` 在批量路径里可能是 `guessIngestTitle()` 清理后的展示标题
+   * （`cleanTitle()` 已剥掉 EP16）；集号必须从这条原文读，否则组预览显示
+   * 「组内序 EP16」而弹窗却说「标题无集号」。
+   */
+  episodeHintSource?: string
   /** BUG-099：caption 渲染分段（后端派生，前端只渲染） */
   captionSegments?: CaptionSeg[]
   mimeType?: string
@@ -4499,7 +4507,9 @@ export function TgPanel(
                         chatId: g.channelId,
                         messageId: v.messageId,
                         type: 'video' as FeedItem['type'],
+                        // BUG-1219：展示标题与集号原文分流，禁止用清理后的 title 推断。
                         caption: v.title,
+                        episodeHintSource: v.hintSource,
                       }) as FeedItem,
                   ),
                 )
@@ -4932,6 +4942,15 @@ export function parseEpisodeHint(text?: string, rules?: EpisodeParseRules): numb
 }
 
 /**
+ * BUG-1219：集号提示只从原文读，绝不再从清理后的展示标题读。
+ * 批量弹窗的 `caption` 已由 `guessIngestTitle()` 剥掉 EP 号，原文由
+ * `episodeHintSource` 一路带到弹窗；两者混用就是「EP16 / 标题无集号」双真源。
+ */
+export function episodeHintSourceOf(it: FeedItem): string | null {
+  return it.episodeHintSource ?? it.caption ?? it.filePath ?? null
+}
+
+/**
  * 顺序区行是否为视频（用户 2026-11-10：「图片不应该在顺序切换里面，应该完全剥离出来。
  * 图片是用来展示的,我们做的是媒体库是播放视频的,主次和核心需要弄明白」）——
  * 顺序区**只列视频**；图片不占行、不占集号，按初始序列锚定自动跟随对应视频挂图。
@@ -5147,6 +5166,12 @@ function FilterCacheDialog(props: {
    *  注：`inferredNumbering` 在折叠态仍按内容推断（新剧集无提示⇒从 1 起，与 append 在空季等价）；
    *  选已有剧集且标题无集号提示 ⇒ 仍强制展开手动三选（编号歧义保护保留），展开后默认选中即此处 'append'。 */
   const [numberingMode, setNumberingMode] = useState<'append' | 'byTitle' | 'fromStart' | 'custom'>('append')
+  /**
+   * BUG-1219：`numberingMode` 是唯一生效值；自动推断只在用户未手动改过时
+   * 负责把它初始化/重算成推荐值。旧实现的 `effNumbering = expanded ? mode : inferred`
+   * 是隐形第二真源——用户选了 byTitle，歧义一消失又被静默换回 append。
+   */
+  const [modeTouched, setModeTouched] = useState(false)
   const [startNo, setStartNo] = useState('1')
   const [seasonNo, setSeasonNo] = useState('1')
   /** BUG-900 简化：编号方式默认自动推断并折叠，仅在推断不明确（标题集号与已有分集相撞 /
@@ -5403,7 +5428,7 @@ function FilterCacheDialog(props: {
   /** BUG-1063：标题提示统一由 parseEpisodeRange 派生；区间展开成 13/14 两个槽位。 */
   const hintSlots = collectHintSlots(
     (items ?? []).map((it) => {
-      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath, episodeRules)
+      const { hint, hintEnd } = parseEpisodeRange(episodeHintSourceOf(it), episodeRules)
       return {
         messageId: it.messageId,
         kind: isIngestVideoRow(it) ? ('video' as const) : ('photo' as const),
@@ -5435,7 +5460,12 @@ function FilterCacheDialog(props: {
       ? 'append'
       : 'fromStart'
   const numberingExpanded = showNumberingOverride || numberingAmbiguous
-  const effNumbering = numberingExpanded ? numberingMode : inferredNumbering
+  // BUG-1219：用户未手动改过时，推荐值随上下文（含异步加载的 epMaxInSeason）更新；
+  // 一旦手动选择，推荐值只做提示，绝不覆盖生效值。
+  useEffect(() => {
+    if (!modeTouched) setNumberingMode(inferredNumbering)
+  }, [inferredNumbering, modeTouched])
+  const effNumbering = numberingMode
   const effStartNoNum =
     effNumbering === 'custom'
       ? Math.max(1, parseInt(numberingExpanded && numberingMode === 'custom' ? startNo : String(minHint), 10) || 1)
@@ -5445,7 +5475,7 @@ function FilterCacheDialog(props: {
   /** 行种子：单条/相册从 items，批量从弹窗传入的 items（视频）+ ingestPhotos。 */
   const rowSeeds: LandingSeed[] = useMemo(() => {
     const fromItems: LandingSeed[] = (items ?? []).map((it) => {
-      const { hint, hintEnd } = parseEpisodeRange(it.caption || it.filePath, episodeRules)
+      const { hint, hintEnd } = parseEpisodeRange(episodeHintSourceOf(it), episodeRules)
       return {
         messageId: it.messageId,
         kind: isIngestVideoRow(it) ? ('video' as const) : ('photo' as const),
@@ -5549,6 +5579,12 @@ function FilterCacheDialog(props: {
   const backendNumberingMode = effNumbering === 'byTitle' ? 'fromStart' : effNumbering
 
   const submit = () => {
+    // BUG-1219：目标季已有集号在异步读取中时，epMaxInSeason=0 只是占位，
+    // 不能拿它静默推断并落库——那正是「显示 EP18、实际应接 EP17」的源头。
+    if (chosen != null && seasonRows == null && !seasonRowsErr) {
+      setErr(zh ? '正在读取目标季的集号，请稍候再提交。' : 'Reading target season episodes; submit shortly.')
+      return
+    }
     trace('ingest.dialog.submit', { chosen: chosen != null, numbered: landingRows.length })
     /**
      * ★ BUG-1051：落位真源 = landingRows（逐行 EP 编辑 / 上下移 / 编号设置都写它）。
@@ -6339,8 +6375,18 @@ function FilterCacheDialog(props: {
                       : zh
                         ? '从 1 起'
                         : 'From 1'}
-                <span className="text-muted"> {zh ? '（自动推断）' : '(auto)'}</span>
+                {/* BUG-1219：标签必须写真源——用户已改选后不再谎称「自动推断」。
+                    未改选时显示「推荐」，与上方四选一的生效值保持同一措辞。 */}
+                <span className="text-muted">
+                  {' '}
+                  {modeTouched
+                    ? zh ? '（已选）' : '(selected)'
+                    : zh ? '（推荐）' : '(recommended)'}
+                </span>
               </span>
+              {/* BUG-1219：状态必须给下一步。旧「需确认」只有四个字，
+                  用户不知道是点按钮还是改选项；现在明确：推荐值已预填，
+                  直接提交采用，或改选上方任一方式。 */}
               {numberingExpanded ? (
                 !numberingAmbiguous ? (
                   <button
@@ -6352,8 +6398,11 @@ function FilterCacheDialog(props: {
                     {zh ? '收起 ▴' : 'Collapse ▴'}
                   </button>
                 ) : (
-                  <span className="text-amber-600 dark:text-amber-400">
-                    {zh ? '需确认' : 'Needs confirm'}
+                  <span
+                    className="text-amber-600 dark:text-amber-400"
+                    title={zh ? '推荐值已预填：直接点「归入/入库」采用，或改选上方编号方式' : 'Recommended value is preselected: submit to accept, or pick another mode above'}
+                  >
+                    {zh ? '需确认：可直接提交或改选' : 'Confirm: submit to accept or change'}
                   </span>
                 )
               ) : (
@@ -6361,6 +6410,7 @@ function FilterCacheDialog(props: {
                   type="button"
                   onClick={() => {
                     setNumberingMode(inferredNumbering)
+                    setModeTouched(false)
                     setShowNumberingOverride(true)
                   }}
                   className="text-accent hover:underline"
@@ -6389,7 +6439,10 @@ function FilterCacheDialog(props: {
                       name="tg-ingest-numbering"
                       className="h-3.5 w-3.5"
                       checked={numberingMode === mode}
-                      onChange={() => setNumberingMode(mode)}
+                      onChange={() => {
+                        setNumberingMode(mode)
+                        setModeTouched(true)
+                      }}
                       data-testid={`tg-filter-cache-num-${mode}`}
                     />
                     <span className={numberingMode === mode ? 'text-fg-strong' : 'text-muted'}>
@@ -6575,6 +6628,10 @@ function FilterCacheDialog(props: {
           <Button
             size="sm"
             className="h-7 px-3 text-[12px]"
+            disabled={busy || (chosen != null && seasonRows == null && !seasonRowsErr)}
+            title={chosen != null && seasonRows == null && !seasonRowsErr
+              ? (zh ? '正在读取目标季的集号' : 'Reading target season episodes')
+              : undefined}
             onClick={submit}
             data-testid="tg-filter-cache-submit"
           >
