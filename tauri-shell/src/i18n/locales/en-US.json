@@ -2084,5 +2084,6 @@
   "settings.episodePattern.saved": "Saved",
   "download.section.downloading": "Downloading",
   "download.section.waiting": "Waiting",
-  "download.section.stopped": "Paused / errors"
+  "download.section.stopped": "Paused / errors",
+  "media.series.coverPickGenerate": "Click to generate frames"
 }

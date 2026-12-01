@@ -321,7 +321,7 @@ function SpriteThumb(props: {
   }, [itemId])
   return (
     <span
-      className={`relative flex h-16 w-full items-center justify-center bg-surface-2 ${className}`}
+      className={`relative flex h-24 w-full items-center justify-center bg-surface-2 ${className}`}
       data-testid="series-cover-option-sprite"
       data-item-id={itemId}
       data-ready={frame ? '1' : '0'}
@@ -2394,6 +2394,18 @@ export function SeriesDetail(props: {
         const ready = pickLoaded[c.itemId] === true
         const failed = pickLoaded[c.itemId] === false
         const isVideo = c.kind === 'video'
+        /**
+         * BUG-1215 L1：视频候选未就绪时，**它自己就是「生成本集帧图」的入口**。
+         *
+         * 旧实现 `disabled={coverSaving || !ready}` ⇒ 未生成的集只剩一个灰块 +
+         * 「无缩略图」，用户既不知道为什么要先点旁边的按钮，也不知道该点哪个 ——
+         * 真栈实测「艳母降临」7 集全部停在这个形态，用户原话「帧图无法选择」。
+         *
+         * 现在未就绪的视频候选可点，点下去直接对该集调 `runSpriteGenerate([itemId])`
+         * （与 `series-cover-generate` 同一出口，不新增第二条生成路径）；
+         * 生成中由 `previewBusy` 统一禁用，避免重复触发。
+         */
+        const canGenerate = isVideo && !ready
         // BUG-960 A：video 的就绪回调必须稳定引用，否则 SpriteThumb effect 每次 render 重跑。
         const onFrameReady = () =>
           setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
@@ -2402,8 +2414,14 @@ export function SeriesDetail(props: {
           <button
             key={c.itemId}
             type="button"
-            disabled={coverSaving || !ready}
-            onClick={() => pickImage(c.itemId)}
+            disabled={coverSaving || (previewBusy && canGenerate) || (!ready && !canGenerate)}
+            onClick={() => {
+              if (!ready) {
+                if (canGenerate) void runSpriteGenerate([c.itemId])
+                return
+              }
+              pickImage(c.itemId)
+            }}
             title={c.hint ?? c.label}
             className={`relative overflow-hidden rounded border text-left transition-colors disabled:cursor-not-allowed ${
               active
@@ -2415,6 +2433,7 @@ export function SeriesDetail(props: {
             data-kind={isVideo ? 'video' : 'photo'}
             data-active={active ? '1' : '0'}
             data-ready={ready ? '1' : '0'}
+            data-generatable={canGenerate ? '1' : '0'}
           >
             {isVideo ? (
               // BUG-1201：显式生成完成后靠 key 重挂载取新帧；effect 依赖仍只有 itemId（BUG-1057）。
@@ -2425,11 +2444,11 @@ export function SeriesDetail(props: {
                 onFail={onFrameFail}
               />
             ) : (
-              <span className="relative flex h-16 w-full items-center justify-center bg-surface-2">
+              <span className="relative flex h-24 w-full items-center justify-center bg-surface-2">
                 <img
                   src={useRaw ? mediaItemUrl(c.itemId) : mediaThumbUrl(c.itemId, 160)}
                   alt=""
-                  className="h-16 w-full object-contain"
+                  className="h-24 w-full object-contain"
                   onLoad={() =>
                     setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
                   }
@@ -2447,12 +2466,17 @@ export function SeriesDetail(props: {
             )}
             {!ready ? (
               <span
-                className="absolute inset-x-0 top-0 flex h-16 items-center justify-center bg-black/45 px-1 text-center text-[10px] leading-tight text-white"
+                className="absolute inset-x-0 top-0 flex h-24 items-center justify-center bg-black/55 px-1 text-center text-[10px] leading-tight text-white"
                 data-testid="series-cover-option-pending"
               >
-                {failed
-                  ? t('media.series.coverPickNoThumb')
-                  : t('media.series.coverPickThumbPending')}
+                {/* BUG-1215 L1：未生成的视频候选必须说清「点我就生成」，而不是只报「无缩略图」。 */}
+                {canGenerate
+                  ? previewBusy
+                    ? t('media.previewFrames.generating')
+                    : t('media.series.coverPickGenerate')
+                  : failed
+                    ? t('media.series.coverPickNoThumb')
+                    : t('media.series.coverPickThumbPending')}
               </span>
             ) : null}
             <span className="block truncate px-1 py-0.5 text-[11px] text-muted">{c.label}</span>
@@ -5638,7 +5662,10 @@ export function SeriesDetail(props: {
                           <img
                             src={mediaItemSpriteJpgUrl(ep.itemId)}
                             alt=""
-                            className="h-10 w-auto max-w-[160px] object-contain"
+                            /* BUG-1215 L1：雪碧图缩略图原先 `h-10`（实测 77×46 px 装 1600×900
+                               原图）⇒ 用户「雪碧图无法显示」= 看不清，不是取不到。放到 96px 高，
+                               点开仍走 Lightbox 看整张原图。 */
+                            className="h-24 w-auto max-w-[320px] object-contain"
                             onError={() =>
                               setPreviewBrokenImages((s) => ({ ...s, [ep.itemId]: true }))
                             }
