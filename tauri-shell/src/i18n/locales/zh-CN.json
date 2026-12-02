@@ -2109,5 +2109,7 @@
   "media.previewFrames.reasonManifestInvalid": "生成清单损坏，请重新生成",
   "media.previewFrames.reasonFrameOutOfRange": "所选帧超出范围",
   "media.previewFrames.reasonImageMissing": "图片未落盘",
-  "media.previewFrames.reasonUnknown": "生成失败，请重试"
+  "media.previewFrames.reasonUnknown": "生成失败，请重试",
+  "media.episode.moreActions": "更多操作",
+  "media.episode.lessActions": "收起操作"
 }

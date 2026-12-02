@@ -2109,5 +2109,7 @@
   "media.previewFrames.reasonManifestInvalid": "Manifest is invalid, please regenerate",
   "media.previewFrames.reasonFrameOutOfRange": "Frame index out of range",
   "media.previewFrames.reasonImageMissing": "Image not saved to disk",
-  "media.previewFrames.reasonUnknown": "Generation failed, please retry"
+  "media.previewFrames.reasonUnknown": "Generation failed, please retry",
+  "media.episode.moreActions": "More actions",
+  "media.episode.lessActions": "Fewer actions"
 }

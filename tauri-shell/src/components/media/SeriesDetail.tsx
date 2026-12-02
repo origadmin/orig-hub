@@ -878,6 +878,8 @@ export function SeriesDetail(props: {
    * 主版本一个布尔，备用源按 `itemId` 记。
    */
   const [primarySourceOpen, setPrimarySourceOpen] = useState(false)
+  /** BUG-1241：本集动作条默认收进「更多」，把详情常驻工具行压到 ≤2 行。 */
+  const [episodeActionsOpen, setEpisodeActionsOpen] = useState(false)
 
   /**
    * BUG-637（用户 2026-10-31 第 3 条后半）：「有一集视频…点击一直无法缓存,可能是转码
@@ -4536,7 +4538,28 @@ export function SeriesDetail(props: {
                   危险操作「从剧集删除」独立末位、顶部 `border-t` 分隔，与左栏删除对称。
                   既有 testid 一律保留。
                 */}
-                <div className="flex flex-wrap items-center gap-1.5" data-testid="episode-action-secondary">
+                {/* BUG-1241：本集动作默认收起，详情常驻工具行 ≤2（顶部 context-bar + series-actions）。
+                    原动作条 DOM/testid 全部保留，只加 display 折叠门（判据按 getComputedStyle().display），
+                    点「更多操作」展开；既有的文案/存在性验收零回归。 */}
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <Button
+                    variant={TONE_VARIANT.subtle}
+                    size="xs"
+                    className="h-7 shrink-0 gap-1 px-2 text-[12px]"
+                    aria-expanded={episodeActionsOpen}
+                    onClick={() => setEpisodeActionsOpen((v) => !v)}
+                    title={episodeActionsOpen ? t('media.episode.lessActions') : t('media.episode.moreActions')}
+                    data-testid="episode-actions-toggle"
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                    {episodeActionsOpen ? t('media.episode.lessActions') : t('media.episode.moreActions')}
+                  </Button>
+                  <div
+                    className="flex min-w-0 flex-wrap items-center gap-1.5"
+                    style={{ display: episodeActionsOpen ? 'flex' : 'none' }}
+                    data-testid="episode-action-secondary"
+                    data-collapsed={episodeActionsOpen ? '0' : '1'}
+                  >
                   {/* 工具带一条（用户 2026-10-28：「编辑本集一个按钮占了一行，
                       能不能有点逻辑性」）：查看大图(照片集) / 编辑本集 / 查看内容 /
                       上移 / 下移（/ 条件 重新缓存）全部同一形态（xs + icon）一条带，
@@ -4669,6 +4692,7 @@ export function SeriesDetail(props: {
                       <Trash2 className="h-3.5 w-3.5" />
                       {t('media.episode.removeFromSeries')}
                     </Button>
+                  </div>
                   </div>
                 </div>
               </div>
@@ -4906,7 +4930,12 @@ export function SeriesDetail(props: {
                         L1 变成三颗按钮，违反 BUG-593/675「单条只留 预览 + 收起」的强制
                         规则。删除重复入口，把多来源选择能力**并入预览**：多源点预览弹
                         选择层，单源直接查看；始终只浏览，不改写主版本。 */}
-                    <span className="ml-auto flex shrink-0 items-center gap-1">
+                    <span
+                      className="ml-auto flex shrink-0 items-center gap-1"
+                      style={{ display: episodeActionsOpen ? 'flex' : 'none' }}
+                      data-testid="episode-source-inline-actions"
+                      data-collapsed={episodeActionsOpen ? '0' : '1'}
+                    >
                       <button
                         type="button"
                         onClick={() =>
