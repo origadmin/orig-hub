@@ -1,6 +1,6 @@
 'use strict'
 /**
- * BUG-1237 验收（BUG-1236 NG 重开）：「更换本集主图」必须真选图、真写库、**真变画面**。
+ * BUG-1240 验收（BUG-1236 NG 重开）：「更换本集主图」必须真选图、真写库、**真变画面**。
  *
  * BUG-1236 只修了「剧集封面」(series-cover / coverItemId)，验收脚本也只测了那条链路 ——
  * 用户报的是「更换本集主图」(episode-poster / posterItemId)，目标错误，对策失效。
@@ -17,15 +17,15 @@
  *    B7 夹具自清（残留=0）
  *  C 反向变异：装回「只写 posterItemId 不写帧号」必须判红。
  *
- * 用法：node tauri-shell/verify/verify_bug1237_episode_poster_pick.cjs [--static-only] [--teeth]
+ * 用法：node tauri-shell/verify/verify_bug1240_episode_poster_pick.cjs [--static-only] [--teeth]
  */
 const path = require('node:path')
 const fs = require('node:fs')
 const cdp = require('./lib/cdp.cjs')
 
 const ROOT = path.resolve(__dirname, '../..')
-const DAEMON = process.env.BUG1237_DAEMON || 'http://127.0.0.1:19786'
-const UI = process.env.BUG1237_UI || 'http://127.0.0.1:5180/'
+const DAEMON = process.env.BUG1240_DAEMON || 'http://127.0.0.1:19786'
+const UI = process.env.BUG1240_UI || 'http://127.0.0.1:5180/'
 const STATIC_ONLY = process.argv.includes('--static-only')
 const TEETH = process.argv.includes('--teeth')
 const F_DETAIL = 'tauri-shell/src/components/media/SeriesDetail.tsx'
@@ -229,7 +229,7 @@ async function main() {
         (restoredEp?.posterFrameIndex ?? null) === (cur?.posterFrameIndex ?? null),
         `want=${oldPoster}/${cur?.posterFrameIndex ?? null} got=${restoredEp?.posterItemId}/${restoredEp?.posterFrameIndex}`)
     }
-    await p.screenshot(path.join(ROOT, 'verify_shots', 'bug1237_episode_poster_pick.png'))
+    await p.screenshot(path.join(ROOT, 'verify_shots', 'bug1240_episode_poster_pick.png'))
   } catch (e) {
     ok('B-EXCEPTION', false, e.message)
   } finally {

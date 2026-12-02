@@ -630,6 +630,19 @@ fn daemon_report(app: &tauri::AppHandle, port: u16, alive: bool, pid: Option<u32
     })
 }
 
+/**
+ * BUG-1237：启动期是否必须换掉当前 daemon（不复用旧实例）。
+ *
+ * 三态 owner 纪律不变：判不出（`None`）时**不杀**——`/health` 200 说明是本项目的
+ * daemon，误杀健康实例会打断 dev 栈与上一次 APP 会话（代价不对称）。
+ * 只有当端口 owner 确知是本项目的 daemon（`Some(true)`/`Some(false)` 都算确知）
+ * **且** exe 比进程启动时刻新（stale=true，bin 更新过但旧进程仍在跑）才替换。
+ * 旧实现没有这道否决 ⇒ 复用旧实例 ~15 分钟后失联，watchdog 弹「意外中断已恢复」。
+ */
+fn should_replace_stale(owner: Option<bool>, stale: Option<bool>) -> bool {
+    owner.is_some() && stale == Some(true)
+}
+
 /// 前端查询：daemon 是否存活 + **实际**端口 + 身份（见 `daemon_report`）。
 #[tauri::command]
 fn daemon_status(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) -> serde_json::Value {
@@ -668,8 +681,13 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
     let alive = daemon_alive_on(port);
     let busy = port_busy(port);
     let owner = if alive { port_owner_is_daemon_on(port) } else { None };
+    // BUG-1237：身份必须在**复用决策之前**取一次（旧实现只在复用分支内取，
+    // 导致 stale 判定拿不到、无法参与决策）。「同一决策读两个时刻」会漂移，
+    // 故这里只读一次，match 分支与 later 的返回值共用。
+    let report = daemon_report(&app, port, alive, *state.pid.lock().unwrap());
+    let stale = report.get("stale").and_then(|v| v.as_bool());
     shell_trace(&format!(
-        "[ensure_daemon] port={port} alive={alive} busy={busy} owner={owner:?} (+{}ms after run)",
+        "[ensure_daemon] port={port} alive={alive} busy={busy} owner={owner:?} stale={stale:?} (+{}ms after run)",
         since_run_ms()
     ));
     let mut need_kill = false;
@@ -681,16 +699,25 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
         // 注意用上面算好的 `owner`，不再二次探测 —— 二次探测会让「同一决策读两个时刻」。
         match owner {
             Some(true) | None => {
-                shell_trace(&format!("[ensure_daemon] reusing daemon on {port}"));
-                // 复用是常驻的**常态**（这正是它省下的东西：不重开、不重载库）。
-                // 但复用必须带上「这一份是不是旧的」，否则新旧冲突没有任何线索。
-                let report = daemon_report(&app, port, true, *state.pid.lock().unwrap());
-                let mut v = report;
-                if let Some(obj) = v.as_object_mut() {
-                    obj.insert("started".into(), serde_json::Value::Bool(false));
-                    obj.insert("reason".into(), serde_json::Value::String("already-running".into()));
+                // BUG-1237：owner 确知且 exe 比进程新 ⇒ 旧代码实例，必须同端口替换，
+                // 不能复用（复用会在 ~15 分钟后失联，watchdog 误报「意外中断已恢复」）。
+                // owner=None 仍复用（判不出不杀，三态纪律不变）。
+                if should_replace_stale(owner, stale) {
+                    shell_trace(&format!(
+                        "[ensure_daemon] stale engine on {port}, will replace (owner={owner:?})"
+                    ));
+                    need_kill = true;
+                } else {
+                    shell_trace(&format!("[ensure_daemon] reusing daemon on {port}"));
+                    // 复用是常驻的**常态**（这正是它省下的东西：不重开、不重载库）。
+                    // 但复用必须带上「这一份是不是旧的」，否则新旧冲突没有任何线索。
+                    let mut v = report;
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.insert("started".into(), serde_json::Value::Bool(false));
+                        obj.insert("reason".into(), serde_json::Value::String("already-running".into()));
+                    }
+                    return Ok(v);
                 }
-                return Ok(v);
             }
             Some(false) => {
                 shell_trace(&format!(
@@ -715,6 +742,16 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
     let (pid, actual) = spawn_daemon_detached(&app)?;
     shell_trace(&format!("[ensure_daemon] daemon spawned ok on {actual} pid={pid}"));
     *state.pid.lock().unwrap() = Some(pid);
+    // BUG-1237：stale 替换是受控重启，kill→spawn 窗口内旧实例刚死、新实例未就绪，
+    // watchdog 会连续 3 次探活失败误判为真崩溃并弹 toast。与 restart_daemon 同一
+    // 纪律：受控重启后暂停 watchdog 30s。
+    if should_replace_stale(owner, stale) {
+        *state
+            .watchdog_pause_until
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + WATCHDOG_PAUSE_AFTER_EXPLICIT);
+        shell_trace("[ensure_daemon] stale-replace: watchdog paused 30s");
+    }
     let mut v = daemon_report(&app, actual, true, Some(pid));
     if let Some(obj) = v.as_object_mut() {
         obj.insert("started".into(), serde_json::Value::Bool(true));
@@ -792,14 +829,18 @@ fn spawn_daemon_watchdog(app: tauri::AppHandle) {
             match ensure_daemon(app.clone(), st) {
                 Ok(v) => {
                     shell_trace(&format!("[watchdog] recovery OK: {v}"));
-                    // 通知前端：引擎曾被自动拉起（可 observability / toast）。
-                    let _ = app.emit("daemon-watchdog-recovered", serde_json::json!({
-                        "at": std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_millis())
-                            .unwrap_or(0),
-                        "reason": "consecutive health-check failures",
-                    }));
+                    // BUG-1237：只有**真拉起新实例**（started:true）才算「意外中断后恢复」；
+                    // 若 ensure_daemon 只复用了现有实例（started:false，如启动期 stale
+                    // 受控换实例但 watchdog 恰好跑到），不得弹 toast 误导用户。
+                    if v.get("started").and_then(|x| x.as_bool()) == Some(true) {
+                        let _ = app.emit("daemon-watchdog-recovered", serde_json::json!({
+                            "at": std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis())
+                                .unwrap_or(0),
+                            "reason": "consecutive health-check failures",
+                        }));
+                    }
                 }
                 Err(e) => {
                     shell_trace(&format!("[watchdog] recovery FAILED: {e}"));
@@ -1427,6 +1468,16 @@ mod watchdog_tests {
             watchdog_should_recover(WATCHDOG_FAIL_THRESHOLD + 2, false),
             "超过阈值仍须恢复"
         );
+    }
+
+    /// BUG-1237 判据：只有 owner 确知 + stale 才替换；判不出（None）不杀是铁律。
+    #[test]
+    fn stale_replacement_only_when_owner_known() {
+        assert!(should_replace_stale(Some(true), Some(true)), "确知本项目 daemon 且 exe 更新 ⇒ 必须替换");
+        assert!(should_replace_stale(Some(false), Some(true)), "确知非本项目 daemon 且 exe 更新 ⇒ 也必须替换");
+        assert!(!should_replace_stale(None, Some(true)), "判不出 owner ⇒ 不杀（三态纪律）");
+        assert!(!should_replace_stale(Some(true), None), "stale 判不出 ⇒ 不杀");
+        assert!(!should_replace_stale(Some(true), Some(false)), "非 stale 健康实例 ⇒ 复用，不误杀");
     }
 
     /// 反向证伪：显式 stop/restart 的暂停窗口内，即便连续失败也不许恢复
