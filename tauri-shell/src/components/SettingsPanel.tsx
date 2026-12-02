@@ -3581,6 +3581,9 @@ export function SettingsPanel({
                     {supported.map((opt) => (
                       <button
                         key={opt.value}
+                        data-testid="settings-language-option"
+                        data-language={opt.value}
+                        data-selected={language === opt.value ? '1' : '0'}
                         onClick={() => setLanguage(opt.value)}
                         className={cn(
                           'rounded-lg border px-3 py-2.5 text-left text-[13px] font-medium transition-all',
