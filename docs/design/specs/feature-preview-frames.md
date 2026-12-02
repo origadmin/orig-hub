@@ -70,7 +70,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - **容器与布局**：详情级入口放在 `data-testid="series-actions"` 的 `SecondaryToolbar` 内，跟现有按钮同为 `variant={TONE_VARIANT.subtle}` / `size="xs"` / `h-7`；位置在「整理」与「合并」之前，属于「内容准备」组，不挤占删除的末位。
 - **面板**：`DialogShell`（`components/ui/dialog.tsx`），`overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"`，`shellClassName="w-full max-w-2xl"`，`closeTestId="preview-frames-dialog-close"`；遮罩**不绑定点击关闭**（BUG-560），标题行 ✕ / Esc / 显式「关闭 / 取消」三条路可用。生成中三条关闭路仍可用，`AbortController` 取消**后续未提交条目**，已落盘产物不回滚。
 - **视觉密度**：沿用 `text-xs`（11–12px）、`gap-2`、`rounded border-border-subtle`、既有 `Button` token；行内状态用 `data-status` 而非颜色硬编码，避免引入新配色。
-- **帧格**：`preview-frames-jpg` 是 `<img src={mediaItemSpriteJpgUrl(id)}>`，`h-10 w-auto object-contain`；点击进既有 `Lightbox` 看整张网格图（`Lightbox` 点图 / 遮罩 / Esc / ✕ 均可关，BUG-1197）。
+- **帧格**：`preview-frames-jpg` 是 `<img src={mediaItemSpriteJpgUrl(id)}>`，`h-24 w-auto max-w-[320px] object-contain`（BUG-1215 L1 从 `h-10` 放大；§4.9 同口径）；点击进既有 `Lightbox` 看整张网格图（`Lightbox` 点图 / 遮罩 / Esc / ✕ 均可关，BUG-1197）。
 - **浏览图放大（M9 / BUG-1212）**：`preview-frames-poster` 必须包在 `<button data-testid="preview-frames-poster-open">` 内，点击开同一个 `Lightbox`，`items` 只有一条 `{ src: poster, itemId }`（data-uri 直接作 src，不二次请求 daemon），`isPhotoOnly=true`（禁止摘除按钮）；缩略图本身保留 `data-testid="preview-frames-poster"`。禁止把浏览图与雪碧图拼进同一组可翻页 items——两者是不同产物，翻页会把它们混为一谈。
 - **响应式**：面板 `max-w-2xl` + 行区 `overflow-y-auto max-h-[52vh]`；窄窗不产生横向滚动。
 - **交叉引用**：`docs/standards/page-structure-standard.md`（行级动作预算）；`docs/standards/dialog.md`（浮层关闭契约）；`docs/standards/style.md`（token）。
@@ -248,6 +248,32 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 
 M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而视为同一存储层的三个症状——生成完成必须落两类产物、只读路径必须能读出已落库状态、执行路径必须逐条可取消。具体契约见 §4.1 / §4.5 / §5 / §6。
 
+## 9. 浏览图显示尺寸与补齐开关评估（2026-12-02 / M11）
+
+### 9.1 已确认事实
+
+- 截图同排两张图**不是同一种产物**：左为整张雪碧图（10 列帧格，供换图器选择），右为从雪碧图中间帧裁出的单张浏览图（写 `media_item.poster`，供媒体库卡片）。两者当前用两组 CSS：`h-24 w-auto max-w-[320px]` 与 `h-10 w-auto max-w-[160px]`，所以视觉尺寸本来就不相等。
+- 同类产物内部也会大小不一：`sprite_tile_dims()` 按源视频宽高比推导 tile（长边恒 160，短边随比例；16:9=160×90、9:16=90×160、1:1=160×160），CSS 又用 `w-auto`，于是同高不同宽；ffmpeg 的 `scale=...:force_original_aspect_ratio=decrease,pad=...:color=black` 又会在 tile 内留黑边。这是 BUG-784「不强制拉伸」的既有取舍，不是生成遗漏。
+- `media_item.poster` 是**标量字段**，领域含义是「每条视频一张卡片浏览图」；`SpriteManifest.count`（真栈 36–100）是雪碧图帧格数，供换图/进度条定位，不是「浏览图库」。`media_episode_image` 是用户挂图语义，M5 已禁止拿它承载抽帧浏览图。
+- 因此面板里「一个视频 2 张」= 1 张整雪碧图 + 1 张单帧浏览图，无遗漏；「补足 N 张浏览图」在当前模型下没有落点，除非新增图库产物。
+
+### 9.2 裁定选项与建议
+
+| 选项 | 语义 | 改动面 | 建议 |
+|---|---|---|---|
+| P1 固定显示槽 | 只统一几何：雪碧图与浏览图各自用**固定外框 + 内图 `object-contain`**，同一类每行尺寸一致；不改产物、不重生成 | `SeriesDetail.tsx` 两处 CSS、i18n 文案、静态判据 | **建议先做**，直接消除截图里的大小不一 |
+| P2 补齐缺失浏览图（1 张/条） | 开关控制「生成时是否写 `media_item.poster`」/「是否把已有雪碧图的 `sprite_only` 行补成 `ready`」；默认开，关闭时只出雪碧图并如实显示 `sprite_only` | 批量端点 `write_poster` 参数、`sprite_only` 行的补写动作、面板开关、i18n、判据 | **建议做**，这是「图库没有浏览图」在当前模型下唯一成立的补齐 |
+| P3 N 张浏览图图库 | 每条视频落 N 张可浏览 JPEG，需新增表/端点/UI/状态枚举；与 `media_item.poster` 标量模型冲突 | schema + 后端 + 面板 + 换图器 + 判据整套 | 不作为开关补丁；只有用户明确要「每条视频多张浏览图」才立此需求 |
+
+### 9.3 若采用 P1+P2 的硬约束（先写在这里，避免再出现基础语义错误）
+
+1. 显示槽固定：同一类缩略图按钮外框尺寸恒定；`object-contain` 等比缩放，**不拉伸、不裁切**；黑边来自源比例 pad，不通过 CSS 伪装成内容。
+2. 开关默认开：默认行为仍是 M5「生成完成即落雪碧图 + 浏览图」；默认值为内置层，用户差异才写配置层，遵守配置三层模型。
+3. 开关关闭时状态必须如实：雪碧图在盘且 poster 未写 ⇒ `sprite_only`，不能伪装 `ready`；开关只决定「是否补写」，不决定「字节/产物是否存在」。
+4. 已存在 poster 不覆盖；补写只从**已落盘**雪碧图裁剪，零新增 ffmpeg（§4.1 / §6.2 继续成立）。
+5. 纯读端点继续纯读（§4.5）：补写必须由显式动作触发，不能借「打开面板」偷偷写 DB。
+6. 判据必须同时覆盖开/关两态、已存在不覆盖、缺失补齐、关闭只出雪碧图、显示槽几何一致；只测文案或静态字符串不算绿。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -262,3 +288,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M8` | 2026-11-30「逐条生成并落库：雪碧图供换图，浏览图供媒体库卡片；再次打开只读已存结果，关闭即取消后续未提交条目。生图失败. 图存在应该给与浏览显示…逻辑警告大量修复毫无改进.」 | M7 只修编码出口，未修产物事实与显示状态的分裂：单一 `status` 让「浏览图失败」掩盖已落盘雪碧图，纯读端点把 `sprite_only` 压成 `missing`。裁定两种产物各有事实字段（`has_sprite` / `poster`+`has_poster`），显示与换图只认事实；新增 `sprite_only` 保留原文原因且仍可换图/重试；逐条 POST + abort 与纯读回填语义保持不变。已独立建 BUG-1206 | 本文件 §4.1 / §6；`download-engine/crates/orig-media/src/routes.rs`；`tauri-shell/src/components/media/SeriesDetail.tsx`；git-bug BUG-1206 `aee54a9` |
 | `M9` | 2026-12-01「生成的图片只有图片1可以浏览,其他都看不了. 而且生成的图片为什么一个视频只有2张? 是不是有遗漏?」 | 用户问答裁定：① **确认存在** = 生成面板里雪碧图（图片1）能点开 Lightbox、浏览图 poster（图片2）是纯 `<img>` 点不开；② 换图器候选点不开 / 灯箱翻页看不到 ⇒ 不确认、不在本次范围；③「2张」选「只要修好能看就行」为**必须**，逐帧浏览与多张浏览图只评估不交付。真栈：60 视频 6 ready / 17 sprite_only / 37 missing，manifest 36–100 帧 ⇒ 数量无遗漏，缺陷只在浏览图不可放大。已独立建 BUG-1212。修法：把 `preview-frames-poster` 从纯 `<img>` 改为与雪碧图同款 `<button>` 开 Lightbox（src=poster data-uri），不动生成数量 / 换图器 / 状态分型 | 本文件 §2 / §3 / §4.3；`tauri-shell/src/components/media/SeriesDetail.tsx`；`docs/standards/ui-entries.md`；git-bug BUG-1212 `6d8ca05` |
 | `M10` | 2026-12-01「媒体库详情,更换图片功能,仍然无法更好取帧图. 雪碧图无法显示,选择. 帧图无法选择.」 | 真栈取证：60 视频 23 有雪碧图 / **34 本体在盘但未生成** / 3 本体缺失，后端生成能力正常（3756 实测 85s 且生成后候选立即可选）。三条根因：未生成候选 `disabled` 只剩灰块无出路、雪碧图缩略图仅 77×46px 装 1600×900 原图、每集只出中间帧且 `poster_item_id` 契约无「第几帧」。用户问答裁定 **L1+L2+L3 全做**，34 集**按需生成（点到才生成）**。L1 已独立交付 `fc28a4f9`；L2 落点见 §4.7 / §4.8，判据 `verify_bug1215_frame_pick.cjs`（14/14 + teeth 0/14）。git-bug BUG-1215 `1d4cea3` | 本文件 §4.7 / §4.8 / §4.9；`download-engine/crates/orig-media/src/{media,routes}.rs`；`tauri-shell/src/{api/media.ts,components/media/SeriesDetail.tsx}` |
+| `M11` | 2026-12-02「浏览图大小为什么都不一致? 还有如果图库中没有浏览图是不是补足N张浏览图? 感觉这个可以增加一个开关选项.」+ 截图 | 已确认：截图两种产物 CSS 尺寸本就不同且各自随源宽高比浮动；`media_item.poster` 是单张标量，N 张是雪碧图帧格而非浏览图，无遗漏。落 P1 固定显示槽 + P2「补齐缺失浏览图（1 张/条）」开关的建议；P3「N 张浏览图图库」属新产物，不混成开关补丁。本节点只落评估与硬约束，未改产品代码 | 本文件 §9；`tauri-shell/src/components/media/SeriesDetail.tsx`；`download-engine/crates/orig-media/src/routes.rs` |
