@@ -160,8 +160,12 @@ export function TaskRow({
 
         {/* 名称 + 状态徽标 + 附加徽标 / 次级来源行 */}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="truncate text-sm font-medium text-fg-strong" title={nameTitle ?? name} data-testid={nameTestId}>
+          <div className="flex min-w-0 items-center gap-2">
+            {/* M15：`min-w-0` 是这里的关键。flex item 默认 `min-width:auto`，
+                长标题不会收缩到内容以下 ⇒ `truncate` 形同虚设，被挤掉的是右边的
+                状态徽章（用户实测「完成」被压成竖排）。`flex-1` 让标题吃掉
+                剩余宽度并真正截断，徽章由自身的 `shrink-0` 兜底。 */}
+            <p className="min-w-0 flex-1 truncate text-sm font-medium text-fg-strong" title={nameTitle ?? name} data-testid={nameTestId}>
               {name}
             </p>
             <Badge variant={badge.variant}>{badge.text}</Badge>

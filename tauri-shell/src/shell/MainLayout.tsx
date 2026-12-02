@@ -318,14 +318,19 @@ export function MainLayout() {
   const failed = downloads.filter(
     (d) => d.status === 'error' || d.status === 'cancelled' || d.status === 'interrupted',
   )
-  // 全局聚合进度（BUG-004 / 2026-10-29 裁定）：**按任务数量**，不是字节。
-  // done = 已完成数，total = 当前列表任务总数，进度 = round(done/total*100)。
-  // 旧字节口径（1GB 与 1KB 文件等同加权）与「数量进度」语义相反，已废除。
-  const totalTasks = downloads.length
-  const doneTasks = downloads.filter((d) => d.status === 'completed').length
-  const globalProgress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0
-  // 列表里有任何任务就显示进度条（含已完成 / 进行中）；无任务则隐藏。
-  const hasProgressTasks = totalTasks > 0
+  /*
+   * M15（2026-12-02 用户：「底部状态栏上面出现了莫名绿线,没有任何需求要求添加
+   * 修改这个」）：原 BUG-004 的**全局聚合进度条已删除**，此处不再派生
+   * `totalTasks` / `doneTasks` / `globalProgress` / `hasProgressTasks`。
+   *
+   * 删的理由不是"不好看"，是它本来就是重复信息且会读成故障：
+   *   · 进度 = 已完成数 / 列表任务总数，而底栏左侧那串 `main.status` 已经
+   *     逐个报出「下载中 / 已暂停 / 已完成 / 失败」四个数字，同源同值；
+   *   · 它是 `h-0.5`（2px）`bg-accent` 的满宽条，304 个任务全部完成时
+   *     100% 铺满整行 ⇒ 在深色底上就是一条悬空绿线，没有任何进度语义；
+   *   · 有任务在跑时它是部分填充，反而比文字更难读（2px 看不出比例）。
+   * 状态栏只保留**定高单行文字**，不再有第二套进度表达。
+   */
 
   /**
    * 唯一的域间通道（M0-T01）：`navigate()` 是跨域跳转的唯一真源，
@@ -634,15 +639,8 @@ export function MainLayout() {
             )}
           </main>
 
-          {/* 全局聚合进度条（BUG-004）：按任务数量，文案「完成 N/M」 */}
-          {hasProgressTasks && (
-            <div className="h-0.5 w-full bg-border-subtle" title={t('main.globalProgressCount', { done: doneTasks, total: totalTasks })}>
-              <div
-                className="h-full bg-accent transition-all duration-300"
-                style={{ width: `${globalProgress}%` }}
-              />
-            </div>
-          )}
+          {/* M15：原全局聚合进度条已删除（见上方 `failed` 之后的说明）——
+              状态栏上方不得再出现任何横条，底栏只由下面的 <footer> 构成。 */}
 
           {/* Status bar（fd 模式：常规状态全部收敛到底栏；监控/入库/调试为常驻按钮，不论数据量都显示） */}
           <footer

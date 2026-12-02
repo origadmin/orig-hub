@@ -2177,26 +2177,35 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           返回已并入 SeriesDetail 左栏动作行（`series-back` testid 随迁，行为不变）。
           BUG-467：剧集墙态这条 header 零控件仍渲染出 ~17px 空白条 —— 同一判据
           （「只剩一个控件的整行是多余的栏」，零控件更不该存在）⇒ 仅在真的有控件时渲染。
+
+          ★ M15（2026-12-02 用户第 5 次纠正）：「这是媒体库,内容源标记的功能.」
+          归属被说清了 —— 内容源标记（原厂·优质 / 第三方脏水印）是**媒体库**的字段，
+          不是文件域的。此前工具条条件写的是 `tab !== 'all'`，而媒体库默认落地页
+          正是「全部」分类 ⇒ 用户进媒体库**永远看不到**这个筛选，于是判定「仍然错误」。
+          现在条件改为 `!fileDomain`：媒体库**所有**分类（含「全部」）都出这条工具条；
+          文件域仍然零工具条（那一处是恒空壳，见上方 M14 注释）。
         */}
-        {view === 'items' && tab !== 'all' ? (
+        {view === 'items' && !fileDomain ? (
         <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle/60 px-3 py-2">
           {/* BUG-400（用户裁定 2026-10-23）：搜索框上移标题栏（FilesGlobalSearch），
               占用/登记读数下沉页脚状态栏 —— 本工具条不再承载它们。
-              排序下拉只对**网格分类视图**（tab!=='all'）保留：cat-all 是 Explorer
-              列表，排序溶入列头（FileListView 列头点击），整行工具条随之撤销 ——
-              只剩一个控件的整行就是「多余的栏」。 */}
-          <NativeSelect
-            testId="media-sort-select"
-            value={sort}
-            onChange={(v) => setSort(v as typeof sort)}
-            options={[
-              { value: 'recent', label: t('media.sortRecent') },
-              { value: 'oldest', label: t('media.sortOldest') },
-              { value: 'title', label: t('media.sortTitle') },
-              { value: 'duration', label: t('media.sortDuration') },
-              { value: 'size', label: t('media.sortSize') },
-            ]}
-          />
+              排序下拉只对**网格分类视图**（tab!=='all'）保留：媒体库「全部」是
+              Explorer 列表，排序溶入列头（FileListView 列头点击）⇒ 不在这里出第二个
+              排序入口（同一语义两个入口必漂移）。内容类型与内容源标记在两种形态下都出。 */}
+          {tab !== 'all' ? (
+            <NativeSelect
+              testId="media-sort-select"
+              value={sort}
+              onChange={(v) => setSort(v as typeof sort)}
+              options={[
+                { value: 'recent', label: t('media.sortRecent') },
+                { value: 'oldest', label: t('media.sortOldest') },
+                { value: 'title', label: t('media.sortTitle') },
+                { value: 'duration', label: t('media.sortDuration') },
+                { value: 'size', label: t('media.sortSize') },
+              ]}
+            />
+          ) : null}
           {/* ②c：内容类型筛选。首个 '' = 全部（不过滤）；与排序共用同一 NativeSelect，
               不另配尺寸/配色（组件样式统一铁律）。testid 供 S2 验收脚本驱动。 */}
           <NativeSelect

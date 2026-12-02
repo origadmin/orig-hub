@@ -30,14 +30,35 @@ export interface CredentialValidation {
   ok: boolean
 }
 
-/** 纯校验（验收脚本直接在页面里调用，不复制实现）。 */
-export function validateTgCredentials(apiId: string, apiHash: string, t: (k: string) => string): CredentialValidation {
+/**
+ * 纯校验（验收脚本直接在页面里调用，不复制实现）。
+ *
+ * ★ M15（2026-12-02 用户：「设置这里app_id等不可能为空,有内置的,内置为空运行手动
+ * 填写,有数据显示脱敏. 这部分逻辑的设计和实现都有问题」）：
+ *
+ * 旧签名只吃两个输入框文本，**完全不看 `source`**。后果是：只要后端有内置/已保存
+ * 凭证（source = build / bundled / user），输入框天然是空的（安全纪律：不回显完整值），
+ * 于是页面立刻报「api_id 必须是正整数」「api_hash 不能为空」并禁用保存按钮 ——
+ * 用户看到的就是「明明有内置值，界面却说我没配」。
+ *
+ * 正确语义（本函数唯一实现）：
+ *   · 输入为空 + 已有生效值 ⇒ **合法**（留空 = 沿用当前值）；
+ *   · 输入为空 + 无生效值   ⇒ 必须填写；
+ *   · 输入非空 ⇒ 无论 source 如何都按输入值校验（覆盖场景同样要挡住非法值）。
+ */
+export function validateTgCredentials(
+  apiId: string,
+  apiHash: string,
+  t: (k: string) => string,
+  source: TgCredentialSource = 'none',
+): CredentialValidation {
   const id = apiId.trim()
   const hash = apiHash.trim()
-  const apiIdError = /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) && Number(id) > 0
-    ? null
-    : t('tg.credentialIdInvalid')
-  const apiHashError = hash ? null : t('tg.credentialHashRequired')
+  /** 已有生效值（用户输入 / 编译期预置 / 随包预置）⇒ 空输入是「沿用」，不是「缺失」。 */
+  const hasActive = source !== 'none'
+  const idValid = /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) && Number(id) > 0
+  const apiIdError = idValid || (!id && hasActive) ? null : t('tg.credentialIdInvalid')
+  const apiHashError = hash || (!hash && hasActive) ? null : t('tg.credentialHashRequired')
   const apiHashHint = hash && !/^[0-9a-fA-F]{32}$/.test(hash)
     ? t('tg.credentialHashHint')
     : null
@@ -76,7 +97,12 @@ export function TgCredentialPanel({
   compact = false,
 }: TgCredentialPanelProps) {
   const { t } = useTranslation()
-  const v = validateTgCredentials(apiId, apiHash, t)
+  const v = validateTgCredentials(apiId, apiHash, t, source)
+  /** M15：已有生效值 ⇒ 空输入是「沿用」，不是「未配置」。 */
+  const hasActive = source !== 'none'
+  /** 两框都空且已有生效值 ⇒ 保存是空操作，按钮直说「当前已生效」。 */
+  const nothingToSave = hasActive && !apiId.trim() && !apiHash.trim()
+  const placeholder = hasActive ? t('tg.credentialKeepCurrent') : t('tg.credentialRequired')
   return (
     <div className="flex flex-col gap-2" data-testid="tg-credentials" data-source={source}>
       <div className="flex items-center justify-between gap-3">
@@ -93,12 +119,32 @@ export function TgCredentialPanel({
         </Badge>
       </div>
 
-      {/* 只给来源与掩码，不回显完整值；未配置时明确写出「必须填写」。 */}
-      <div className="rounded border border-border-subtle bg-surface-2/40 px-2 py-1.5 text-[10.5px] text-muted" data-testid="tg-credentials-mask">
-        <span data-testid="tg-credentials-source-label">{t(`tg.credentialSource.${source}`)}</span>
-        {apiIdMask ? <span className="ml-2 font-mono">api_id={apiIdMask}</span> : null}
-        {apiHashMask ? <span className="ml-2 font-mono">api_hash={apiHashMask}</span> : null}
-        {updatedAt ? <span className="ml-2">{t('tg.credentialUpdatedAt', { at: new Date(updatedAt).toLocaleString() })}</span> : null}
+      {/*
+       * M15：**当前生效值**独立成行，且只在真的有值时出现。
+       * 旧实现把「来源 + 掩码」挤在一行 10.5px 灰字里，有内置值时也几乎看不见，
+       * 用户只注意到下面两个空框和红字报错 ⇒ 认定「app_id 为空」。
+       * 现在：有值 ⇒ 显式写「当前生效」+ 脱敏值；无值 ⇒ 明确写「尚未配置」。
+       */}
+      <div
+        className="rounded border border-border-subtle bg-surface-2/40 px-2 py-1.5 text-[11px] text-muted"
+        data-testid="tg-credentials-mask"
+        data-active={hasActive ? '1' : '0'}
+      >
+        {hasActive ? (
+          <>
+            <span className="text-fg-mid" data-testid="tg-credentials-active-label">
+              {t('tg.credentialActive')}
+            </span>
+            {apiIdMask ? <span className="ml-2 font-mono">api_id={apiIdMask}</span> : null}
+            {apiHashMask ? <span className="ml-2 font-mono">api_hash={apiHashMask}</span> : null}
+            {updatedAt ? (
+              <span className="ml-2">{t('tg.credentialUpdatedAt', { at: new Date(updatedAt).toLocaleString() })}</span>
+            ) : null}
+            <span className="ml-2 text-fg-mid">{t('tg.credentialKeepCurrentHint')}</span>
+          </>
+        ) : (
+          <span data-testid="tg-credentials-source-label">{t('tg.credentialSource.none')}</span>
+        )}
       </div>
 
       <label className="block text-[12px] text-muted" htmlFor={compact ? 'tg-credential-id-settings' : 'tg-credential-id-panel'}>
@@ -111,6 +157,7 @@ export function TgCredentialPanel({
         className="h-8 text-xs"
         spellCheck={false}
         inputMode="numeric"
+        placeholder={placeholder}
         data-testid="tg-credentials-api-id"
         aria-invalid={Boolean(v.apiIdError)}
       />
@@ -129,6 +176,7 @@ export function TgCredentialPanel({
         className="h-8 text-xs"
         spellCheck={false}
         autoComplete="off"
+        placeholder={placeholder}
         data-testid="tg-credentials-api-hash"
         aria-invalid={Boolean(v.apiHashError)}
       />
@@ -143,11 +191,16 @@ export function TgCredentialPanel({
       <Button
         size="sm"
         className="h-8 text-xs"
-        disabled={saving || !v.ok}
+        disabled={saving || !v.ok || nothingToSave}
         onClick={onSave}
+        title={nothingToSave ? t('tg.credentialActive') : undefined}
         data-testid="tg-credentials-save"
       >
-        {saving ? t('tg.setupStarting') : t('tg.credentialSave')}
+        {saving
+          ? t('tg.setupStarting')
+          : nothingToSave
+            ? t('tg.credentialActiveNoop')
+            : t('tg.credentialSave')}
       </Button>
     </div>
   )

@@ -58,9 +58,9 @@ function catAllRowsBody(code) {
   return end > start ? code.slice(start, end) : code.slice(start, start + 6000)
 }
 
-/** 网格分类视图的 header（`tab !== 'all'`）。 */
+/** 媒体库工具条（M15 起条件为 `!fileDomain`，含「全部」分类）。 */
 function gridBranch(code) {
-  const m = code.match(/\{\s*view === 'items' && tab !== 'all' \? \(([\s\S]*?)<\/header>/)
+  const m = code.match(/\{\s*view === 'items' && !fileDomain \? \(([\s\S]*?)<\/header>/)
   return m ? m[1] : null
 }
 
@@ -115,11 +115,12 @@ const code = stripComments(raw)
 const got = inspect(code)
 
 check('文件管理页不再渲染次工具栏（红框整行撤销）', got.fileBranch === null, got.fileBranch === null ? 'branch absent' : 'branch still present')
-check('文件域分支内没有水印判定筛选', got.fileHasSelect === false)
+check('文件域分支内没有内容源筛选', got.fileHasSelect === false)
 check('文件域分支内没有空 header 残留', got.fileHasHeader === false)
-check('文件域行集不再按水印判定过滤（防跨视图污染成 0 行）', got.rowsFilterByVerdict === false)
+check('文件域行集不再按内容源过滤（防跨视图污染成 0 行）', got.rowsFilterByVerdict === false)
 check('media-watermark-verdict-select 全文件只出现 1 次（唯一落点）', got.selectCount === 1, `count=${got.selectCount}`)
-check('唯一落点是网格分类视图（tab !== all）', got.gridHasSelect === true)
+check('工具条条件是 !fileDomain（媒体库全域，含「全部」分类）', got.grid !== null)
+check('唯一落点在媒体库工具条内', got.gridHasSelect === true)
 check('四选项来自 WATERMARK_VERDICTS 单一真源', got.optionSource === true)
 check('首个选项是「全部」（不过滤）', got.optionAll === true)
 check(
@@ -127,25 +128,33 @@ check(
   got.overrides.length === 0,
   got.overrides.length === 0 ? 'no override' : got.overrides.join(' | '),
 )
+check(
+  '「全部」分类不重复出排序下拉（排序在列头）',
+  /tab !== 'all' \? \(\s*<NativeSelect\s+testId="media-sort-select"/.test(got.grid ?? ''),
+)
 
 console.log(`PASS ${checks}/${checks}`)
 
 // ---- 反向证伪：把缺陷装回去必须 FAIL ----
 const teeth = [
   [
-    '装回文件域水印筛选栏',
+    '装回文件域内容源筛选栏',
     (s) =>
       s.replace(
-        /\{\s*view === 'items' && tab !== 'all' \? \(/,
-        `{view === 'items' && tab === 'all' && fileDomain ? (<header><NativeSelect testId="media-watermark-verdict-select" /></header>) : null}\n        {view === 'items' && tab !== 'all' ? (`,
+        /\{\s*view === 'items' && !fileDomain \? \(/,
+        `{view === 'items' && tab === 'all' && fileDomain ? (<header><NativeSelect testId="media-watermark-verdict-select" /></header>) : null}\n        {view === 'items' && !fileDomain ? (`,
       ),
+  ],
+  [
+    '把工具条条件退回 tab !== all（媒体库「全部」看不到筛选）',
+    (s) => s.replace('view === \'items\' && !fileDomain ? (', 'view === \'items\' && tab !== \'all\' ? ('),
   ],
   [
     '装回文件域按判定过滤行集',
     (s) => s.replace('.filter((f) => fileCat === null || f.kind === FILE_CAT_KIND[fileCat])', ".filter((f) => fileCat === null || f.kind === FILE_CAT_KIND[fileCat])\n      .filter((f) => watermarkVerdict === '' || verdictOf(f.path) === watermarkVerdict)"),
   ],
   [
-    '删掉网格视图的水印判定筛选',
+    '删掉媒体库的内容源筛选',
     (s) => s.replace(/\s*<NativeSelect\s+testId="media-watermark-verdict-select"[\s\S]*?options=\{watermarkVerdictOptions\}\s*\/>/, ''),
   ],
   [

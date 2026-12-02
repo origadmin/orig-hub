@@ -399,6 +399,39 @@ function unitTitle(u: HitUnit): string {
   return t('tg.albumN', { n: u.members.length })
 }
 
+/**
+ * M15（2026-12-02 用户：「标题是乱的有点有集有的没有,没法太精确筛选」）：
+ * 单元集号标签。
+ *
+ * 旧标题只有 `unitTitle()`（剧名），集号被 `guessIngestTitle` 剥掉后**不再出现**。
+ * 于是同一批命中里，有的 caption 里残留「第三集」被当剧名、有的没有集号，
+ * 用户看到的就是「标题乱七八糟、有的有集有的没有」—— 这正是「没法精确筛选」：
+ * 他要找的是第 2、4 集，列表却只给剧名。
+ *
+ * 判据与入库落位**同一个解析器**（`parseEpisodeRange` + 同一份 `EpisodeParseRules`），
+ * 不另写一套单数字正则 —— 两套口径必然漂移（BUG-1164 的老教训）。
+ * 相册多集时给区间 `E2–E4`；解析不出返回 null，由调用方显式标注，不留空白。
+ */
+function unitEpisodeLabel(u: HitUnit, rules: EpisodeParseRules): string | null {
+  const nums = new Set<number>()
+  for (const m of u.members) {
+    const { hint, hintEnd } = parseEpisodeRange(m.caption || m.fileName, rules)
+    if (hint == null) continue
+    nums.add(hint)
+    if (hintEnd != null && hintEnd > hint) nums.add(hintEnd)
+  }
+  if (nums.size === 0) return null
+  const sorted = [...nums].sort((a, b) => a - b)
+  return sorted.length === 1 ? `E${sorted[0]}` : `E${sorted[0]}–E${sorted[sorted.length - 1]}`
+}
+
+/** M15：标题 = 剧名 · 集号。集号解析不出时显式写「集号未知」，不靠空白让人猜。 */
+function unitDisplayTitle(u: HitUnit, rules: EpisodeParseRules, unknownLabel: string): string {
+  const base = unitTitle(u)
+  const ep = unitEpisodeLabel(u, rules)
+  return ep ? `${base} · ${ep}` : `${base} · ${unknownLabel}`
+}
+
 export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle, onOpenContent }: Props) {
   /* BUG-1192：筛选面板的集号提示与入库弹窗读同一份设置规则。 */
   const customEpisodePatterns = useStore((s) => s.settings.episodePatterns)
@@ -1086,6 +1119,27 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg-strong">
           {t('tg.filterTitle', { label: filter.label })}
         </h3>
+        {/* M15（2026-12-02 用户：「你按钮加载哪里? 不能破坏布局」）：
+            只看缺失的开关从**副条**移到标题栏，与计数并排。
+            副条原本只有一行匹配说明（`py-1.5` ≈ 20px），塞进 `h-4` 复选框后
+            整条被撑高、说明被挤断 —— 那正是用户说的「破坏布局」。
+            标题栏本身是定高动作行，`shrink-0` 的紧凑按钮不改变任何已有行高。 */}
+        <button
+          type="button"
+          className={cn(
+            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            onlyMissing
+              ? 'border-accent/60 bg-accent/10 text-accent'
+              : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
+          )}
+          onClick={() => setOnlyMissing((v) => !v)}
+          aria-pressed={onlyMissing}
+          title={t('tg.filterOnlyMissingHint')}
+          data-testid="tg-filter-only-missing"
+          data-active={onlyMissing ? '1' : '0'}
+        >
+          {t('tg.filterOnlyMissing')}
+        </button>
         <span
           className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
           data-testid="tg-filter-hit-count"
@@ -1098,29 +1152,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         </span>
       </header>
 
-      <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-1.5 text-[12px] text-muted">
+      {/* M15：副条恢复原样（只放匹配说明），不再承载任何控件。 */}
+      <div className="shrink-0 border-b border-border-subtle/60 px-3 py-1.5 text-[12px] text-muted">
         {/* label≡keyword 去重（BUG-330 v3）：两者相同时副条只留匹配说明，
             不再渲染第二串与标题完全相同的关键词（用户「同一文字显示 2 串」）。 */}
-        <span className="min-w-0 flex-1 truncate">
-          {filter.label === filter.keyword
-            ? t('tg.filterMatchOn')
-            : `“${filter.keyword}” · ${t('tg.filterMatchOn')}`}
-        </span>
-        {/* M14：只看缺失。勾选/提交语义不变，只收敛显示口径（与 ingest 的
-            `!m.downloaded` 同源）——「1,3,5 已有、要下 2,4」时不必再肉眼找。 */}
-        <label
-          className="flex shrink-0 cursor-pointer items-center gap-1 text-[12px] text-fg-mid"
-          title={t('tg.filterOnlyMissingHint')}
-        >
-          <input
-            type="checkbox"
-            className="h-4 w-4 accent-accent"
-            checked={onlyMissing}
-            onChange={(e) => setOnlyMissing(e.target.checked)}
-            data-testid="tg-filter-only-missing"
-          />
-          {t('tg.filterOnlyMissing')}
-        </label>
+        {filter.label === filter.keyword
+          ? t('tg.filterMatchOn')
+          : `“${filter.keyword}” · ${t('tg.filterMatchOn')}`}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="tg-filter-hits">
@@ -1197,7 +1235,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     // 单条单元 = 自身
                     messageId: thumbM?.messageId ?? u.members[0].messageId,
                     type: thumbM?.type ?? u.members[0].type,
-                    title: unitTitle(u),
+                    title: unitDisplayTitle(u, episodeRules, t('tg.filterEpisodeUnknown')),
                     caption: thumbM?.caption ?? u.members[0]?.caption,
                     channelTitle: u.members[0]?.channelTitle,
                     size: totalSize,

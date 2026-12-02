@@ -50,22 +50,38 @@ function ingestMissingBody(code) {
 function inspect(code) {
   const vu = visibleUnitsBody(code)
   const ing = ingestMissingBody(code)
+  /** 标题栏片段（从 `<header` 到 `</header>`）—— 开关必须落在这里。 */
+  const headerAt = code.indexOf('tg-filter-back')
+  const headerSeg = headerAt < 0 ? '' : code.slice(code.lastIndexOf('<header', headerAt), code.indexOf('</header>', headerAt) + 9)
+  /** 副条片段（匹配说明那一条）—— 开关不得落在这里（会撑高整条）。 */
+  const matchOnAt = code.indexOf("t('tg.filterMatchOn')")
+  const subSeg = matchOnAt < 0 ? '' : code.slice(Math.max(0, code.lastIndexOf('<div', matchOnAt)), matchOnAt + 200)
   return {
     vu,
     ing,
+    headerSeg,
+    subSeg,
     hasToggle: /data-testid="tg-filter-only-missing"/.test(code),
     hasState: /const \[onlyMissing, setOnlyMissing\]/.test(code),
     filterSameRule: Boolean(vu && /m\.downloaded/.test(vu)),
     listUsesVisible: /visibleUnits\.map\(\(u\)/.test(code),
     emptySplit: /data-testid="tg-filter-all-present"/.test(code),
     ingestSameRule: Boolean(ing && /!m\.downloaded/.test(ing)),
+    toggleInHeader: /data-testid="tg-filter-only-missing"/.test(headerSeg),
+    toggleInSub: /data-testid="tg-filter-only-missing"/.test(subSeg),
+    episodeTitle:
+      /function unitDisplayTitle\(/.test(code) &&
+      /parseEpisodeRange\(/.test(code) &&
+      /title: unitDisplayTitle\(u,/.test(code),
     ok:
       Boolean(vu && /m\.downloaded/.test(vu)) &&
       /const \[onlyMissing, setOnlyMissing\]/.test(code) &&
-      /data-testid="tg-filter-only-missing"/.test(code) &&
+      /data-testid="tg-filter-only-missing"/.test(headerSeg) &&
+      !/data-testid="tg-filter-only-missing"/.test(subSeg) &&
       /visibleUnits\.map\(\(u\)/.test(code) &&
       /data-testid="tg-filter-all-present"/.test(code) &&
-      Boolean(ing && /!m\.downloaded/.test(ing)),
+      Boolean(ing && /!m\.downloaded/.test(ing)) &&
+      /title: unitDisplayTitle\(u,/.test(code),
   }
 }
 
@@ -82,10 +98,12 @@ const got = inspect(code)
 
 check('存在 onlyMissing 状态', got.hasState)
 check('存在「只看缺失」开关（tg-filter-only-missing）', got.hasToggle)
+check('开关落在标题栏，不占副条（不破坏布局）', got.toggleInHeader && !got.toggleInSub, got.toggleInHeader ? (got.toggleInSub ? 'also in sub bar' : 'header only') : 'not in header')
 check('visibleUnits 过滤判据用 m.downloaded', got.filterSameRule, got.vu ? got.vu.replace(/\s+/g, ' ').trim().slice(0, 120) : 'missing')
 check('提交侧仍只下发 !m.downloaded（两边同源）', got.ingestSameRule)
 check('命中列表渲染走 visibleUnits（开关不是死的）', got.listUsesVisible)
 check('「全都有字节」空态与「没有命中」分开', got.emptySplit)
+check('单元标题带集号（unitDisplayTitle + parseEpisodeRange 同源解析）', got.episodeTitle)
 
 console.log(`PASS ${checks}/${checks}`)
 
@@ -102,6 +120,21 @@ const teeth = [
   [
     '把空态合并回「没有命中」',
     (s) => s.replace('data-testid="tg-filter-all-present"', 'data-testid="tg-filter-no-hits-merged"'),
+  ],
+  [
+    '把开关挪回副条（撑高匹配说明那一条）',
+    (s) =>
+      s.replace(
+        /<button[\s\S]{0,600}?data-testid="tg-filter-only-missing"[\s\S]{0,200}?<\/button>/,
+        '',
+      ).replace(
+        "{filter.label === filter.keyword",
+        '<label data-testid="tg-filter-only-missing" />{filter.label === filter.keyword',
+      ),
+  ],
+  [
+    '把标题退回纯剧名（丢掉集号）',
+    (s) => s.replace("unitDisplayTitle(u, episodeRules, t('tg.filterEpisodeUnknown'))", 'unitTitle(u)'),
   ],
 ]
 
