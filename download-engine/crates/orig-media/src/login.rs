@@ -518,6 +518,19 @@ pub enum ClientError {
     InvalidPassword,
     #[error("media not found")]
     MediaNotFound,
+    /// BUG-1199：peer 不在当前可枚举 dialogs（`resolve_peer` 失败）。
+    /// 可行动指引 = 重登 / 换账号 / 重新订阅该频道；与「消息已删」是两种处置。
+    /// Display 串内的机器 token 供前端 `classifyTgReason` 分型（原文不进界面）。
+    #[error("tg_peer_unavailable: chat not in subscribed dialogs")]
+    TgPeerUnavailable,
+    /// BUG-1199：实时 TG 已无该消息（`get_messages_by_id` 无结果）—— 已删除或越界。
+    /// 可行动指引 = 该来源已删除，勿重试；本地快照行应由 UI 标「TG 已不可取」。
+    #[error("tg_message_unavailable: message deleted or out of history")]
+    TgMessageUnavailable,
+    /// BUG-1199：消息无媒体，或媒体类型不支持下载（`media()` 为空 / 类型未覆盖）。
+    /// 可行动指引 = 非媒体，改走 `/images` 或忽略。
+    #[error("tg_non_media: message has no downloadable media")]
+    TgNonMedia,
     /// 请求的字节区间不可满足：`Option` 内为媒体总字节数（未知时为 None），对应 416。
     #[error("requested byte range not satisfiable")]
     UnsatisfiableRange(Option<u64>),
@@ -642,5 +655,29 @@ mod tests {
 
         let p = c.submit_code("+861234567890", "00000").await.unwrap();
         assert_eq!(p, LoginPhase::Authorized);
+    }
+
+    /// BUG-1199 反向证伪：三类 TG 不可取必须各自可辨、且都**不等于** `media not found`。
+    /// 若有人把它们重新压回 `MediaNotFound`，本测试必红（分类判据取 Display 串的机器 token）。
+    #[test]
+    fn tg_unavailable_errors_are_distinct_and_not_media_not_found_bug1199() {
+        let peer = ClientError::TgPeerUnavailable.to_string();
+        let message = ClientError::TgMessageUnavailable.to_string();
+        let non_media = ClientError::TgNonMedia.to_string();
+        let generic = ClientError::MediaNotFound.to_string();
+
+        // 三型互异，且都带前端可分类的机器 token。
+        assert_ne!(peer, message);
+        assert_ne!(peer, non_media);
+        assert_ne!(message, non_media);
+        assert!(peer.contains("tg_peer_unavailable"), "{peer}");
+        assert!(message.contains("tg_message_unavailable"), "{message}");
+        assert!(non_media.contains("tg_non_media"), "{non_media}");
+
+        // 关键牙：任何一型都不得再被压成旧的笼统错误（否则用户依旧看不到原因）。
+        for typed in [&peer, &message, &non_media] {
+            assert_ne!(typed, &generic, "typed={typed} generic={generic}");
+            assert!(!typed.contains("media not found"), "typed={typed}");
+        }
     }
 }

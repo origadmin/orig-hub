@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
+import { ImageOff } from 'lucide-react'
 import { useTranslation } from '../../i18n'
 import { tgThumbUrl } from '../../api/tg'
 import { cn } from '../../lib/utils'
@@ -87,12 +88,44 @@ export function TgThumbImage(props: {
   className?: string
 }) {
   const { channelId, messageId, alt, className } = props
+  const { t } = useTranslation()
+  // BUG-1199：内容区部分图片/视频的 TG 缩略图已取不到（消息删除 / 无历史权限 /
+  // 无 thumb）。旧实现给一张必然失败的空白 <img> ⇒ 被读成「图坏了」或静默留白。
+  // 这里做一次性熔断（与 TgAvatar 的 broken 同型，避免每条消息 × 每次渲染重试 404
+  // 打爆 RPC）：onError 后换成**专门的加载失败占位图**，并标注「不可取」而非「没有」。
+  const [failed, setFailed] = useState(false)
+  if (failed) {
+    return (
+      <span
+        data-testid="tg-thumb-load-failed"
+        data-reason="tg-unavailable"
+        title={t('tg.thumbUnavailable')}
+        aria-label={t('tg.thumbUnavailable')}
+        className={cn(
+          'relative flex items-center justify-center bg-surface-2 text-muted',
+          className,
+        )}
+      >
+        <ImageOff className="h-1/2 w-1/2 max-h-8 max-w-8" aria-hidden="true" />
+        {/* 可见状态徽标（BUG-1199）：必须肉眼可见，不能只靠 title 悬停。
+            措辞用「已删除或不可取」而非断言「已删除」——thumb 404 只证明
+            实时 TG 已无可用字节，不能从 404 反推出唯一原因（不臆断）。 */}
+        <span
+          data-testid="tg-thumb-gone-badge"
+          className="absolute bottom-0 left-0 right-0 truncate bg-black/70 px-0.5 text-center text-[9px] leading-tight text-white"
+        >
+          {t('tg.thumbGone')}
+        </span>
+      </span>
+    )
+  }
   return (
     <img
       src={tgThumbUrl(channelId, messageId)}
       alt={alt ?? ''}
       loading="lazy"
       className={cn('object-contain', className)}
+      onError={() => setFailed(true)}
     />
   )
 }

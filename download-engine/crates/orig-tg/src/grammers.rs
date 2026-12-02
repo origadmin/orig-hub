@@ -1062,8 +1062,10 @@ impl Client for GrammersClient {
         limits: &orig_media::login::DownloadLimits,
     ) -> Result<DownloadOutcome, ClientError> {
         // PeerRef 走缓存（dialogs 扫描后已填充）。
+        // BUG-1199：四条失败分支各自保留语义，不再统一压成 MediaNotFound。
+        // peer 不在可枚举 dialogs / 消息已删 / 非媒体 —— 三种可行动指引完全不同。
         let peer = self.resolve_peer(chat_id).await
-            .map_err(|_| ClientError::MediaNotFound)?;
+            .map_err(|_| ClientError::TgPeerUnavailable)?;
 
         let found = self
             .inner
@@ -1072,9 +1074,9 @@ impl Client for GrammersClient {
             .map_err(|e| self.rpc_err(e))?
             .into_iter()
             .find_map(|m| m);
-        let message = found.ok_or(ClientError::MediaNotFound)?;
+        let message = found.ok_or(ClientError::TgMessageUnavailable)?;
 
-        let media = message.media().ok_or(ClientError::MediaNotFound)?;
+        let media = message.media().ok_or(ClientError::TgNonMedia)?;
         // D24-A（BUG-309）：落盘改**内容寻址** —— `<download_dir>/.blobs/ab/cd/<sha256>`。
         //
         // 旧布局（`<chat>_<msg>` 唯一锚，BUG-100）解决了「同名覆盖」，代价是「同内容必存
@@ -1096,7 +1098,8 @@ impl Client for GrammersClient {
                     format!("doc-{}_{}.{}", chat_id, message_id, ext)
                 }
             }
-            _ => return Err(ClientError::MediaNotFound),
+            // BUG-1199：媒体类型不支持下载 = 非媒体，与「消息已删」「peer 不可取」分开。
+            _ => return Err(ClientError::TgNonMedia),
         };
 
         let dir = PathBuf::from(dir);
@@ -1520,7 +1523,8 @@ impl Client for GrammersClient {
                 let peer = self
                     .resolve_peer(chat_id)
                     .await
-                    .map_err(|_| ClientError::MediaNotFound)?;
+                    // BUG-1199：内容区在线播放失败也要分型（内容区「已删除/不可取」标识同源）。
+                    .map_err(|_| ClientError::TgPeerUnavailable)?;
 
                 let found = self
                     .inner
@@ -1529,21 +1533,21 @@ impl Client for GrammersClient {
                     .map_err(|e| self.rpc_err(e))?
                     .into_iter()
                     .find_map(|m| m);
-                let message = found.ok_or(ClientError::MediaNotFound)?;
+                let message = found.ok_or(ClientError::TgMessageUnavailable)?;
 
-                let media = message.media().ok_or(ClientError::MediaNotFound)?;
+                let media = message.media().ok_or(ClientError::TgNonMedia)?;
                 let content_type = match &media {
                     Media::Photo(_) => "image/jpeg".to_string(),
                     Media::Document(doc) => doc
                         .mime_type()
                         .map(str::to_string)
                         .unwrap_or_else(|| "application/octet-stream".to_string()),
-                    _ => return Err(ClientError::MediaNotFound),
+                    _ => return Err(ClientError::TgNonMedia),
                 };
                 let total_size = match &media {
                     Media::Photo(photo) => photo.size().map(|s| s as u64),
                     Media::Document(doc) => doc.size().map(|s| s as u64),
-                    _ => return Err(ClientError::MediaNotFound),
+                    _ => return Err(ClientError::TgNonMedia),
                 };
                 // 只缓存可 iter_download 的媒体；Photo/Document 的 FileLocation
                 // 含 access_hash，跨请求复用安全。

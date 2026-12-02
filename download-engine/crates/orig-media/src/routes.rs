@@ -5769,6 +5769,12 @@ impl From<ClientError> for ApiError {
                 (StatusCode::UNAUTHORIZED, e.to_string())
             }
             ClientError::MediaNotFound => (StatusCode::NOT_FOUND, e.to_string()),
+            // BUG-1199：三类「实时 TG 不可取」各自带机器 token 的 404。
+            // 保留 typed 串（不是压回 media not found）⇒ 前端可据 token 分型并标
+            // 「TG 已不可取」，而不是笼统未知错误。
+            ClientError::TgPeerUnavailable
+            | ClientError::TgMessageUnavailable
+            | ClientError::TgNonMedia => (StatusCode::NOT_FOUND, e.to_string()),
             ClientError::UnsatisfiableRange(_) => {
                 (StatusCode::RANGE_NOT_SATISFIABLE, e.to_string())
             }

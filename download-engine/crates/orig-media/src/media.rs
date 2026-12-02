@@ -14687,6 +14687,8 @@ mod tests {
             skip_segments: None,
             skip_source_item_id: None,
             poster_item_id: None,
+            // BUG-1215 L2 新增列：夹具补齐，否则整个 lib test 目标编译失败。
+            poster_frame_index: None,
         };
 
         // ① 8 → 1（1 已被另一条占）⇒ 成功，且**只剩一行 S1E1**。

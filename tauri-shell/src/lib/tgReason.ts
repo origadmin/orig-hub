@@ -22,6 +22,9 @@ export type TgReasonKey =
   | 'tg.reasonStalled'
   | 'tg.reasonTooSlow'
   | 'tg.reasonRestarted'
+  | 'tg.reasonPeerUnavailable'
+  | 'tg.reasonMessageUnavailable'
+  | 'tg.reasonNonMedia'
   | 'tg.reasonNetwork'
   | 'tg.reasonUnknown'
 
@@ -78,6 +81,14 @@ export function classifyTgReason(reason: string | null | undefined): TgReasonKey
   if (!raw) return 'tg.reasonUnknown'
   // 调试期离线短路：预期态，有专属文案，不能落到「暂时不可用」
   if (/offline debug mode/i.test(raw)) return 'tg.reasonOfflineDebug'
+  // BUG-1199：三类「实时 TG 不可取」必须**先于**网络/兜底类判定。
+  // 它们各自对应完全不同的用户动作（重登订阅 / 勿重试 / 换图片端点），
+  // 若落到 reasonUnknown 或 reasonNetwork 就等于没修到——旧的 `media not found`
+  // 正是被兜底成 Unknown、用户看不到任何可行动信息。
+  // 判据取后端 Display 串里的机器 token（稳定），不取会变化的解释文本。
+  if (/tg_peer_unavailable/i.test(raw)) return 'tg.reasonPeerUnavailable'
+  if (/tg_message_unavailable/i.test(raw)) return 'tg.reasonMessageUnavailable'
+  if (/tg_non_media/i.test(raw)) return 'tg.reasonNonMedia'
   // 停滞与重启必须**先于**网络类：它们的原文含 `connect`/`restart`，会被网络正则吞掉。
   if (STALLED_RE.test(raw)) return 'tg.reasonStalled'
   // 慢流同样先于网络类（BUG-271）：否则被宽泛网络正则吞成「检查网络与代理」。
@@ -187,6 +198,9 @@ const SHORT_REASON_KEY: Partial<Record<TgReasonKey, string>> = {
   'tg.reasonStalled': 'download.ingest.failStalled',
   'tg.reasonTooSlow': 'download.ingest.failSlow',
   'tg.reasonRestarted': 'download.ingest.failRestarted',
+  'tg.reasonPeerUnavailable': 'download.ingest.failPeerUnavailable',
+  'tg.reasonMessageUnavailable': 'download.ingest.failMessageUnavailable',
+  'tg.reasonNonMedia': 'download.ingest.failNonMedia',
   'tg.reasonNetwork': 'download.ingest.failNetwork',
   'tg.reasonUnknown': 'download.ingest.failUnknown',
 }
