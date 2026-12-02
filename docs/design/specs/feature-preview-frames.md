@@ -274,6 +274,25 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 5. 纯读端点继续纯读（§4.5）：补写必须由显式动作触发，不能借「打开面板」偷偷写 DB。
 6. 判据必须同时覆盖开/关两态、已存在不覆盖、缺失补齐、关闭只出雪碧图、显示槽几何一致；只测文案或静态字符串不算绿。
 
+## 10. 换图边框 / 双入口失效 / 集无图复报（2026-12-02 / M12）
+
+### 10.1 用户原话与范围
+
+> 「1.换图边框出现回退样式问题. 2.换图功能失效. 2个换图功能1个有效1个无效. 3.浏览图无法正常在集中显示,集无图.」（附「更换主图」按钮截图）
+
+### 10.2 已确认事实（源码级，dev 栈未起，未做真机几何判断）
+
+1. **换图按钮边框**：当前源码里只有 `series-cover-pick` 与 `episode-poster-pick` 两颗换图按钮，二者共用 `POSTER_PICK_BTN_CLASS = inset-x-0 bottom-0 h-8 bg-black/55`，按钮自身无 `rounded` / `border`；圆角与裁切归父容器 `overflow-hidden rounded-lg`。`git log -S POSTER_PICK_BTN_CLASS` 仅见 BUG-795/797/798 的老提交，本轮没有改回带边框样式的提交。`check-delivery.py` PASS，`bin/orig-hub.exe` 2026-12-02 01:53:48 ≥ 最新源码 01:45:16，发布产物不是旧版。截图只给了按钮局部，**没有足够几何证据**判定是哪一颗按钮的哪个父框；样式回退不能靠猜修，须量 `data-testid` 对应元素的 `getBoundingClientRect` / `className`。
+2. **两个换图动作一有效一无效（根因已定位）**：换图器候选格的 `pickImage()` 按 `pickTarget` 分流——`cover` 写 `PATCH /series {coverItemId}`，`episode` 写 `PATCH /episode {posterItemId}`；但 BUG-1215 L2 新增的**逐帧面板** `frame-pick-cell` 的 onClick 无条件 `patchEpisode(pickEp.id, { posterItemId: framePickItemId, posterFrameIndex: i })`，完全没有读 `pickTarget`。因此从「更换主图（cover）」入口进逐帧面板点帧，写的是**本集主图**，剧集封面不变；从「更换本集主图（episode）」入口进则生效。这就是用户看到的「两个换图功能一个有效一个无效」。
+3. **集无图 / 浏览图不能在集中显示**：后端剧集封面 SQL 只从 `media_item.poster`（`i.poster`）取图或退回首个有 poster 的分集；前端 `resolveSeriesCover()` 同样只读 `detail.poster` / `episode.poster`。`poster_frame_index` 只落在 `media_episode`，剧集封面没有 `cover_frame_index`。无 poster 时只有运行时抽帧兜底 `seriesFrameTarget()`，它受 poster 预算与解码影响，不落库，因此「图库没浏览图」时仍可能停在 ICON/空图。这与「浏览图是每条视频一张 poster」模型一致，不是字节丢失。
+
+### 10.3 修复边界与判据（先写规格，代码待编号）
+
+1. **P0 必修**：逐帧面板必须遵守 `pickTarget`。最小语义：cover 目标不允许伪装成 episode 写入——要么把选帧入口限定在 `pickTarget==='episode'`（cover 只走候选格选图），要么给 `media_series` 增 `cover_frame_index` 并让封面渲染读 `/sprite/frame/:index`。禁止保留当前「按钮叫更换主图、写入落到 episode」的分叉。
+2. **P1 集无图**：若要求「无 poster 的集也能显示」，判据必须落在已落盘产物（sprite/frame 或按需补写 `media_item.poster`），不能把运行时抽帧预算当作图库事实；纯读路径继续只读。是否新增 `cover_frame_index` 决定 P0 走最小方案还是完整方案。
+3. **样式**：两颗换图按钮必须继续共用 `POSTER_PICK_BTN_CLASS`，新增几何判据量父容器与按钮的 `rect` / `borderRadius` / `backgroundColor`；截图局部不构成样式回退证据，禁止凭局部裁切改 token。
+4. 本节点只落事实、根因与修法边界；未改产品代码。git-bug webui 当前不可达，新编号取得前不写代码。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -289,3 +308,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M9` | 2026-12-01「生成的图片只有图片1可以浏览,其他都看不了. 而且生成的图片为什么一个视频只有2张? 是不是有遗漏?」 | 用户问答裁定：① **确认存在** = 生成面板里雪碧图（图片1）能点开 Lightbox、浏览图 poster（图片2）是纯 `<img>` 点不开；② 换图器候选点不开 / 灯箱翻页看不到 ⇒ 不确认、不在本次范围；③「2张」选「只要修好能看就行」为**必须**，逐帧浏览与多张浏览图只评估不交付。真栈：60 视频 6 ready / 17 sprite_only / 37 missing，manifest 36–100 帧 ⇒ 数量无遗漏，缺陷只在浏览图不可放大。已独立建 BUG-1212。修法：把 `preview-frames-poster` 从纯 `<img>` 改为与雪碧图同款 `<button>` 开 Lightbox（src=poster data-uri），不动生成数量 / 换图器 / 状态分型 | 本文件 §2 / §3 / §4.3；`tauri-shell/src/components/media/SeriesDetail.tsx`；`docs/standards/ui-entries.md`；git-bug BUG-1212 `6d8ca05` |
 | `M10` | 2026-12-01「媒体库详情,更换图片功能,仍然无法更好取帧图. 雪碧图无法显示,选择. 帧图无法选择.」 | 真栈取证：60 视频 23 有雪碧图 / **34 本体在盘但未生成** / 3 本体缺失，后端生成能力正常（3756 实测 85s 且生成后候选立即可选）。三条根因：未生成候选 `disabled` 只剩灰块无出路、雪碧图缩略图仅 77×46px 装 1600×900 原图、每集只出中间帧且 `poster_item_id` 契约无「第几帧」。用户问答裁定 **L1+L2+L3 全做**，34 集**按需生成（点到才生成）**。L1 已独立交付 `fc28a4f9`；L2 落点见 §4.7 / §4.8，判据 `verify_bug1215_frame_pick.cjs`（14/14 + teeth 0/14）。git-bug BUG-1215 `1d4cea3` | 本文件 §4.7 / §4.8 / §4.9；`download-engine/crates/orig-media/src/{media,routes}.rs`；`tauri-shell/src/{api/media.ts,components/media/SeriesDetail.tsx}` |
 | `M11` | 2026-12-02「浏览图大小为什么都不一致? 还有如果图库中没有浏览图是不是补足N张浏览图? 感觉这个可以增加一个开关选项.」+ 截图 | 已确认：截图两种产物 CSS 尺寸本就不同且各自随源宽高比浮动；`media_item.poster` 是单张标量，N 张是雪碧图帧格而非浏览图，无遗漏。落 P1 固定显示槽 + P2「补齐缺失浏览图（1 张/条）」开关的建议；P3「N 张浏览图图库」属新产物，不混成开关补丁。本节点只落评估与硬约束，未改产品代码 | 本文件 §9；`tauri-shell/src/components/media/SeriesDetail.tsx`；`download-engine/crates/orig-media/src/routes.rs` |
+| `M12` | 2026-12-02「1.换图边框出现回退样式问题. 2.换图功能失效. 2个换图功能1个有效1个无效. 3.浏览图无法正常在集中显示,集无图.」+「更换主图」按钮截图 | 已定位：两颗换图按钮当前源码仍共用 `POSTER_PICK_BTN_CLASS`，本轮无样式回退提交，局部截图不足以做几何判定；**功能失效根因**是逐帧面板 onClick 无条件写 episode，不读 `pickTarget`，cover 目标选帧后封面不变；**集无图**是封面只认 `media_item.poster`，`poster_frame_index` 只在 episode，运行时抽帧不落库。修法边界：P0 逐帧遵守受体（最小收窄入口或新增 `cover_frame_index`），P1 集无图认已落盘产物，样式必须几何判据。未改产品代码 | 本文件 §10；`tauri-shell/src/components/media/SeriesDetail.tsx`；`tauri-shell/src/lib/episodePresentation.ts`；`download-engine/crates/orig-media/src/media.rs` |
