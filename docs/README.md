@@ -363,6 +363,7 @@
 | `docs/design/decisions/ingest-pipeline-boundary-2026-10-17.md` | tg | engine+shell | draft | 2026-10-17 | 否 | 无（IPB-T01~T14 均未开工） |
 | `docs/design/decisions/ingest-pipeline-redesign-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/log-first-forensics-six-issues-2026-11-21.md` | governance | engine+shell | decided | 2026-11-21 | 否 | 取证档（本轮先只做日志取证与根因锚定；修复项按 BUG 分条推进，逐条写「已修+证据 / 未修+原因」） |
+| `docs/design/decisions/m15-five-reports-2026-12-02.md` | ux | shell | decided | 2026-12-02 | 是 | tauri-shell/src/shell/MainLayout.tsx,tauri-shell/src/components/ui/badge.tsx,tauri-shell/src/domains/download/TaskRow.tsx,tauri-shell/src/components/tg/TgCredentialPanel.tsx,tauri-shell/src/components/TgFilterPanel.tsx,tauri-shell/src/components/MediaLibraryPanel.tsx |
 | `docs/design/decisions/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |

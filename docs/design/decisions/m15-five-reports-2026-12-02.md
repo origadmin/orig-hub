@@ -83,4 +83,5 @@ ref: docs/standards/style.md §3；docs/standards/toolbar-content-standard.md §
 
 | 节点 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
+| `M14` | 2026-12-02 前一轮六条复报：文件域水印筛选恒空壳（真栈 2210 条仅 3 条非零且全在 `.blobs`）⇒ 撤销文件域整行；逐帧面板必须遵守 `pickTarget`（`media_series` 无 `cover_frame_index`）；预览帧两类图统一 96×96 固定槽；三个下拉去掉 `h-7 text-[11px]` 覆写回默认 `h-8`+12px；TG 面板用模块级 last-known 首帧即有内容、数据 effect 去掉 `alive` 门槛；TG 加「只看缺失」，显示与提交同为 `!m.downloaded` | `docs/design/specs/feature-preview-frames.md` §3 / §9 / M14 台账；`MediaLibraryPanel.tsx`；`SeriesDetail.tsx`；`TgPanel.tsx`；`TgFilterPanel.tsx`；五份 verify 脚本 | 用户 2026-12-02「红框部分错误筛选仍然存在」「换图功能模块逻辑问题」「图片浏览大小不一致(再发)」「次工具栏样式不统一」「Telegram插件加载缓慢」「TG插件整体筛选逻辑优化」 |
 | `M15` | 2026-12-02 五条复报：绿线是 BUG-004 聚合进度条在 100% 满宽时的形态，删除而不是换色；徽标变形是 Badge 与标题各缺一个 flex 约束；TG 凭证的空输入语义必须由 `source` 决定，已有值只给掩码；只看缺失的开关归标题栏、标题必须带同源解析的集号；内容源标记属媒体库，工具条可见性按 `fileDomain` 判而不是按 `tab` 判 | 本文 §1 / §2；`MainLayout.tsx`；`badge.tsx`；`TaskRow.tsx`；`TgCredentialPanel.tsx`；`TgFilterPanel.tsx`；`MediaLibraryPanel.tsx` | 用户 2026-12-02「底部状态栏上面出现了莫名绿线…」「下载完成因为标题过长,完成变形」「设置这里app_id等不可能为空…」「标题是乱的…没法太精确筛选…不能破坏布局」「这是媒体库,内容源标记的功能. 仍然错误,反复提出不下5次」 |
