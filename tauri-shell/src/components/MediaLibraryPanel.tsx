@@ -1809,13 +1809,20 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
      * 整类让位（而不是无视筛选照常混入，那正是「筛选后行数 > total」的来源）。
      */
     /*
-     * BUG-1085：文件域的行集真源是 `/api/files`（受管成品），但水印判定挂在
-     * `media_item`。按**路径**把两处事实对齐：没登记过的成品文件保持未标（0），
-     * 不编造「优质」。文件域筛选必须走同一份映射，不能让筛选结果与行徽标各说各话。
+     * BUG-1085 / M14 更正：文件域行集真源是 `/api/files`（受管成品），水印判定挂在
+     * `media_item`。这里按路径把两处事实对齐，但**对齐本身在归仓后基本不可能成立**：
      *
-     * BUG-1160 归仓后 `filePath` 已经变成 `.blobs/<hash>`，但 `ref` 仍是登记的
-     * 原始成品路径 ⇒ 只认 filePath 会让文件域整页失明（真机实测：筛出 0 行）。
-     * 两个键都登记、且先到先得：现址命中优先，归仓条目由 ref 命中。
+     *   · `media_item.file_path` 归仓（BUG-1160）后是 `<download_dir>/.blobs/<hash>`；
+     *   · `/api/files` 的 `walk()` 跳过一切 `.` 开头目录 ⇒ 永远枚举不到 `.blobs`；
+     *   · `ref` 对 TG 来源是 `chatId:messageId`（如 `-1004418016251:17408`），**不是路径**，
+     *     旧注释把它当成品路径是错的。
+     *
+     * 真栈实测：2210 条 `media_item` 只有 3 条带非零判定，且这 3 条全在 `.blobs`。
+     * 因此 `verdictOf()` 对文件域每一行实际恒返回 0 —— 这也是那个筛选器被判定为
+     * 恒空壳、整行撤销的原因（见渲染处 M14 注释）。
+     *
+     * 映射保留：① 未归仓条目（`file_path` 仍是成品路径）仍能对上，行徽标可正常显示；
+     * ② `sourceItemId` 供批量标注回写真正的 `media_item.id`（拿不到就禁用，绝不用负 id 打 PATCH）。
      */
     const byPath = new Map<string, MediaItem>()
     for (const it of items) {
