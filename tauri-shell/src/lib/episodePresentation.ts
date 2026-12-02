@@ -14,7 +14,7 @@
  * `EpisodePhotoGrid` 不调用 —— 宫格无文案位。
  */
 import type { MediaEpisode, MediaSeriesDetail } from '../api/media'
-import { mediaItemUrl } from '../api/media'
+import { mediaItemSpriteJpgUrl, mediaItemUrl } from '../api/media'
 
 /**
  * 单集标题是否需要在单集层渲染。
@@ -195,6 +195,13 @@ export function resolveSeriesCover(
       ? detail.coverItemId
       : null
   if (photoEp != null) return mediaItemUrl(photoEp)
+  // BUG-1236：video 候选写进 coverItemId 后 cover_kind 派生列自动变 'video'，
+  // 旧实现只认 'photo' ⇒ 落库成功但封面画面不变（用户报「选图失效、换了没反应」）。
+  // 封面走服务端抽帧字节（sprite.jpg 优先，未生成时退回中间帧 frame 端点），
+  // 视频地址绝不进 <img>（与上面 photo 分支同一约束）。
+  if (detail.coverKind === 'video' && detail.coverItemId != null) {
+    return mediaItemSpriteJpgUrl(detail.coverItemId)
+  }
   if (detail.poster) return detail.poster
   const firstPlayable = detail.episodes?.find((e) => !isPhotoEpisode(e))
   return firstPlayable?.poster ?? null

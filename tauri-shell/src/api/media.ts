@@ -2141,10 +2141,15 @@ export async function patchEpisode(
     posterFrameIndex?: number | null
   },
 ): Promise<{ ok: boolean }> {
-  return request(`/api/media/episodes/${id}`, {
+  // BUG-1236：与 patchSeries 同一出口纪律 —— 换本集主图后详情缓存必须失效 + 广播，
+  // 否则重开详情仍显示写前画面（用户报「换了没反应」）。顺序同 patchSeries：先失效后广播。
+  const res = await request<{ ok: boolean }>(`/api/media/episodes/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
   })
+  invalidateCache()
+  notifyMediaChanged()
+  return res
 }
 
 /** 挂条目为某集的备用来源（BUG-039：同一集多缓存来源；幂等） */
