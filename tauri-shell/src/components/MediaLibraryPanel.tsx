@@ -1834,8 +1834,18 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
        * `MediaKind` 无关。`fileCat === null` = 父行「全部文件」。
        */
       .filter((f) => fileCat === null || f.kind === FILE_CAT_KIND[fileCat])
-      /* BUG-1085：与网格视图同口径，按路径对齐的判定必须真的收敛行集。 */
-      .filter((f) => watermarkVerdict === '' || verdictOf(f.path) === watermarkVerdict)
+      /*
+       * M14：**不再**按 `watermarkVerdict` 过滤文件域行。
+       *
+       * 旧实现按路径把 `/api/files` 行对齐 `media_item` 再筛三态，但归仓（BUG-1160）
+       * 之后 `media_item.file_path` 是 `.blobs/<hash>`，而 `walk()` 跳过所有 `.`
+       * 开头目录 ⇒ 对齐恒失败、`verdictOf()` 恒 0 ⇒ 筛选是空壳（详见本文件
+       * `catAllRows` 上方与渲染处 M14 注释）。
+       *
+       * 更严重的是**跨视图污染**：`watermarkVerdict` 是全局 state，用户在网格视图
+       * 选了「原厂·优质」再切到文件域，旧 filter 会让文件域整页 0 行 —— 用户看到
+       * 「文件管理空了」，而磁盘文件一个没少。文件域的行集只由文件自己的事实决定。
+       */
       .map((f): MediaItem & {
         fileFact: FileFact
         kindLabel: string
@@ -1875,7 +1885,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       default:
         return facts.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
     }
-  }, [fileDomain, fileCat, items, downloadFiles, search, sort, activeTagId, watermarkVerdict])
+  }, [fileDomain, fileCat, items, downloadFiles, search, sort, activeTagId])
 
   /**
    * BUG-1085：批量标注写的是真正的 `media_item.id`，不是文件域行那个路径派生的负 id。
@@ -2142,23 +2152,19 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
           （不是视口），故不会被 .fixed 的祖先 transform/backdrop 影响定位。 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
         {/*
-          BUG-1085 / BUG-1198 复报纠正：截图里是「全部 / 未标注 / 原厂·优质 / 第三方脏水印」
-          四个选项；用户要的是选项完整、可筛选、可标记，不是把入口删掉。
-          文件域真实落地视图是 Explorer 列表（tab 恒为 all），筛选必须挂在这里；
-          行集由 catAllRows 按路径对齐 media_item 三态，不让筛选成为空壳。
+          M14（2026-12-02 用户复报「红框部分错误筛选仍然存在」）：文件域次工具栏**整行撤销**。
+          红框 = 文件管理页顶部唯一控件「全部水印判定」，它是恒空壳，不是筛选器：
+            · 真栈实测 media_item 2210 条，watermark_verdict 非零仅 3 条（全 =2），
+              且这 3 条 file_path 全是 `<download_dir>/.blobs/<hash>`；
+            · `/api/files` 的 `walk()` 跳过一切 `.` 开头目录（含 `.blobs`）⇒ 文件域
+              永远枚举不到它们 ⇒ `verdictOf()` 对每一行恒返回 0。
+            结果：「未标注」≡「全部」、「原厂·优质」恒 0 行、「第三方脏水印」恒 0 行
+            （全库 0 条 verdict=1）。三个非默认选项里两个恒空、一个等于不过滤。
+          三条既有规则同向否决它：域界限裁定（文件管理 ≠ 媒体库）、存在≠可用（BUG-327）、
+          「只剩一个控件的整行是多余的栏」（BUG-467）⇒ 整行不渲染，不留空 header。
+          水印判定筛选唯一合法落点是媒体库网格分类视图（`tab !== 'all'`，行集就是
+          `media_item`，走服务端 `?watermarkVerdict=`，四选项真收敛）。
         */}
-        {view === 'items' && tab === 'all' && fileDomain ? (
-          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle/60 px-3 py-2">
-            <NativeSelect
-              testId="media-watermark-verdict-select"
-              triggerClassName="h-7 text-[11px]"
-              value={String(watermarkVerdict)}
-              onChange={(v) => setWatermarkVerdict(v === '' ? '' : (Number(v) as WatermarkVerdict))}
-              ariaLabel={t('media.watermark.filterLabel')}
-              options={watermarkVerdictOptions}
-            />
-          </header>
-        ) : null}
         {/*
           BUG-463：详情态工具条整行只有一个「← 返回」，与上下文栏面包屑重复且白占 ≈44px；
           返回已并入 SeriesDetail 左栏动作行（`series-back` testid 随迁，行为不变）。
@@ -2174,7 +2180,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               只剩一个控件的整行就是「多余的栏」。 */}
           <NativeSelect
             testId="media-sort-select"
-            triggerClassName="h-7 text-[11px]"
             value={sort}
             onChange={(v) => setSort(v as typeof sort)}
             options={[
@@ -2189,7 +2194,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               不另配尺寸/配色（组件样式统一铁律）。testid 供 S2 验收脚本驱动。 */}
           <NativeSelect
             testId="media-content-type-select"
-            triggerClassName="h-7 text-[11px]"
             value={contentType}
             onChange={(v) => setContentType(v as ContentType | '')}
             ariaLabel={t('media.contentType.label')}
@@ -2201,11 +2205,12 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               })),
             ]}
           />
-          {/* BUG-1085：水印判定四选项与文件域共用同一份真源；「仅原厂=优质」与
-              「第三方脏水印」一眼可分，服务端过滤与 total 同源。 */}
+          {/* BUG-1085 / M14：水印判定四选项，唯一落点是本网格分类视图。
+              尺寸与排序、内容类型共用 `NativeSelect` 默认刻度（`h-8` + `text-xs`=12px），
+              不再逐个覆写 `h-7 text-[11px]` —— 11px 不在 `style.md` §3 的
+              13/12/10 三档里，且 h-7 与工具栏输入框 h-8 同屏不齐（M14 px 对齐）。 */}
           <NativeSelect
             testId="media-watermark-verdict-select"
-            triggerClassName="h-7 text-[11px]"
             value={String(watermarkVerdict)}
             onChange={(v) => setWatermarkVerdict(v === '' ? '' : (Number(v) as WatermarkVerdict))}
             ariaLabel={t('media.watermark.filterLabel')}

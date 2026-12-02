@@ -750,7 +750,7 @@
 | `plugin-page-prev` | 翻上一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于页码>1，受体是当前列表的分页状态 |
 | `plugin-page-next` | 翻下一页 | 插件页 · 列表布局 · 共用 | BUG-1131：受控于 hasMore；BUG-1140 起 table 保留本按钮、card 改由无限滚动接管（本按钮在 card 隐藏） |
 | `plugin-infinite-sentinel` | 无限滚动触底哨兵（非入口，不可点） | 插件页 · card 布局 · **`plugin-card-grid` 内部最后一项** | BUG-1140/1141：1px 观察点，必须住在真正滚动的 grid 内（放在外壳末尾时内部滚动不会让它移动，观察器失效）；进入视口（含 200px 预取）即追加下一页；hasMore=false 时不渲染，服务端 hasMore 是终止真源 |
-| `media-watermark-verdict-select` | 按水印判定筛选内容（全部 / 未标注 / 原厂·优质 / 第三方脏水印，四选项固定） | 媒体库 · 文件管理 Explorer 工具条 + 网格分类视图工具条 | BUG-1085；BUG-1198 复报纠正：选项必须一次给全且真收敛行集，文件域按路径对齐 media_item 三态，两处共用 `watermarkVerdict` 真源；不得删成死按钮 |
+| `media-watermark-verdict-select` | 按水印判定筛选内容（全部 / 未标注 / 原厂·优质 / 第三方脏水印，四选项固定） | **仅** 媒体库 · 网格分类视图工具条（`tab !== 'all'`） | BUG-1085；BUG-1198 复报纠正：选项必须一次给全且真收敛行集，四选项共用 `WATERMARK_VERDICTS` 单一真源；不得删成死按钮。**M14（2026-12-02 用户「红框部分错误筛选仍然存在」）撤销文件管理 Explorer 工具条那一处**：该处按路径对齐 `media_item` 判三态，但归仓（BUG-1160）后 `file_path` 是 `.blobs/<hash>` 而 `/api/files` 跳过一切 `.` 开头目录 ⇒ 恒对不上、判定恒 0 ⇒「未标注」≡「全部」、另两态恒 0 行（真栈 2210 条仅 3 条非零且全在 `.blobs`）。域界限裁定 + 存在≠可用（BUG-327）+ BUG-467 三条同向 ⇒ 文件域整行撤销，不留空 header；判据 `tauri-shell/verify/verify_media_filter_surface.cjs`（9/9 + teeth 5/5） |
 | `item-edit-watermark-verdict` | 单条内容的人工水印判定 | ItemEditDialog · 元数据 | BUG-1085：三态显式可回退；只写 media_item.watermark_verdict，不碰标题 |
 | `item-watermark-verdict` | 卡片上的水印判定徽标（读数，非入口） | 媒体卡片 · 文本区来源徽标旁 | BUG-1085：仅 1/2 渲染，一眼见真；未标不显示，禁止暗示已确认优质 |
 | `items-mark-original` | 把选中条目标为「仅原厂水印·优质」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
