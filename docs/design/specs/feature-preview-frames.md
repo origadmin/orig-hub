@@ -72,6 +72,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - **视觉密度**：沿用 `text-xs`（11–12px）、`gap-2`、`rounded border-border-subtle`、既有 `Button` token；行内状态用 `data-status` 而非颜色硬编码，避免引入新配色。
 - **帧格**：`preview-frames-jpg` 是 `<img src={mediaItemSpriteJpgUrl(id)}>`，`h-24 w-auto max-w-[320px] object-contain`（BUG-1215 L1 从 `h-10` 放大；§4.9 同口径）；点击进既有 `Lightbox` 看整张网格图（`Lightbox` 点图 / 遮罩 / Esc / ✕ 均可关，BUG-1197）。
 - **浏览图放大（M9 / BUG-1212）**：`preview-frames-poster` 必须包在 `<button data-testid="preview-frames-poster-open">` 内，点击开同一个 `Lightbox`，`items` 只有一条 `{ src: poster, itemId }`（data-uri 直接作 src，不二次请求 daemon），`isPhotoOnly=true`（禁止摘除按钮）；缩略图本身保留 `data-testid="preview-frames-poster"`。禁止把浏览图与雪碧图拼进同一组可翻页 items——两者是不同产物，翻页会把它们混为一谈。
+- **换图贴片（M13）**：`series-cover-pick` / `episode-poster-pick` 必须共用唯一 `PosterPickButton`；按钮是全宽底部贴片，**自己带 `rounded-b-lg`** 与父框 `rounded-lg` 对齐，禁止依赖父级 `overflow-hidden` 单独裁切，禁止 `backdrop-filter`（会建立独立合成层，部分 WebView 下绕过父级圆角）。hover 显形时按钮边界不得超出图片框。
 - **响应式**：面板 `max-w-2xl` + 行区 `overflow-y-auto max-h-[52vh]`；窄窗不产生横向滚动。
 - **交叉引用**：`docs/standards/page-structure-standard.md`（行级动作预算）；`docs/standards/dialog.md`（浮层关闭契约）；`docs/standards/style.md`（token）。
 
@@ -290,8 +291,15 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 
 1. **P0 必修**：逐帧面板必须遵守 `pickTarget`。最小语义：cover 目标不允许伪装成 episode 写入——要么把选帧入口限定在 `pickTarget==='episode'`（cover 只走候选格选图），要么给 `media_series` 增 `cover_frame_index` 并让封面渲染读 `/sprite/frame/:index`。禁止保留当前「按钮叫更换主图、写入落到 episode」的分叉。
 2. **P1 集无图**：若要求「无 poster 的集也能显示」，判据必须落在已落盘产物（sprite/frame 或按需补写 `media_item.poster`），不能把运行时抽帧预算当作图库事实；纯读路径继续只读。是否新增 `cover_frame_index` 决定 P0 走最小方案还是完整方案。
-3. **样式**：两颗换图按钮必须继续共用 `POSTER_PICK_BTN_CLASS`，新增几何判据量父容器与按钮的 `rect` / `borderRadius` / `backgroundColor`；截图局部不构成样式回退证据，禁止凭局部裁切改 token。
-4. 本节点只落事实、根因与修法边界；未改产品代码。git-bug webui 当前不可达，新编号取得前不写代码。
+3. **样式**：两颗换图按钮必须共用唯一 `PosterPickButton`；按钮自己带 `rounded-b-lg`，去掉 `backdrop-filter`，新增几何判据量父容器与按钮的 `rect` / `borderRadius` / `backgroundColor`；hover 态按钮不得超出父框。
+4. M12 只落事实、根因与修法边界；M13 已按用户 2026-12-02 新裁定落地样式组件重构（见 §10.4）。git-bug webui 当前不可达，功能项仍以 BUG-1215 承接，不新开号。
+
+### 10.4 M13 样式重构（2026-12-02 已落地）
+
+- 用户原话：「从图片来看,底部是脱离整体框的,所有导致移动上去底部框圆角被破坏.我感觉需要重新设计这个组件,让点击按钮不在超出规格.」
+- 实现：`SeriesDetail.tsx` 新增唯一 `PosterPickButton`，`series-cover-pick` 与 `episode-poster-pick` 都改为调用它；`POSTER_PICK_BTN_CLASS` 从「无圆角 + `backdrop-blur-sm`」改为「`rounded-b-lg` + `bg-black/70`」，并加 `focus-visible:ring-inset`，聚焦环不越出按钮。
+- 约束：按钮仍是全宽底部贴片（不改成独立外部按钮，保持「动作受体就是这张图」的既有裁定）；圆角由按钮自己承担，父容器 `overflow-hidden rounded-lg` 继续作为第二道裁切。
+- 判据：`verify_poster_pick_geometry.cjs` 静态断言唯一组件、`rounded-b-lg`、无 `backdrop-blur`、两个 testid 都走组件；反向变异去掉 `rounded-b-lg` 或装回 `backdrop-blur` 必 FAIL。
 
 ## 讨论节点台账
 
@@ -309,3 +317,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M10` | 2026-12-01「媒体库详情,更换图片功能,仍然无法更好取帧图. 雪碧图无法显示,选择. 帧图无法选择.」 | 真栈取证：60 视频 23 有雪碧图 / **34 本体在盘但未生成** / 3 本体缺失，后端生成能力正常（3756 实测 85s 且生成后候选立即可选）。三条根因：未生成候选 `disabled` 只剩灰块无出路、雪碧图缩略图仅 77×46px 装 1600×900 原图、每集只出中间帧且 `poster_item_id` 契约无「第几帧」。用户问答裁定 **L1+L2+L3 全做**，34 集**按需生成（点到才生成）**。L1 已独立交付 `fc28a4f9`；L2 落点见 §4.7 / §4.8，判据 `verify_bug1215_frame_pick.cjs`（14/14 + teeth 0/14）。git-bug BUG-1215 `1d4cea3` | 本文件 §4.7 / §4.8 / §4.9；`download-engine/crates/orig-media/src/{media,routes}.rs`；`tauri-shell/src/{api/media.ts,components/media/SeriesDetail.tsx}` |
 | `M11` | 2026-12-02「浏览图大小为什么都不一致? 还有如果图库中没有浏览图是不是补足N张浏览图? 感觉这个可以增加一个开关选项.」+ 截图 | 已确认：截图两种产物 CSS 尺寸本就不同且各自随源宽高比浮动；`media_item.poster` 是单张标量，N 张是雪碧图帧格而非浏览图，无遗漏。落 P1 固定显示槽 + P2「补齐缺失浏览图（1 张/条）」开关的建议；P3「N 张浏览图图库」属新产物，不混成开关补丁。本节点只落评估与硬约束，未改产品代码 | 本文件 §9；`tauri-shell/src/components/media/SeriesDetail.tsx`；`download-engine/crates/orig-media/src/routes.rs` |
 | `M12` | 2026-12-02「1.换图边框出现回退样式问题. 2.换图功能失效. 2个换图功能1个有效1个无效. 3.浏览图无法正常在集中显示,集无图.」+「更换主图」按钮截图 | 已定位：两颗换图按钮当前源码仍共用 `POSTER_PICK_BTN_CLASS`，本轮无样式回退提交，局部截图不足以做几何判定；**功能失效根因**是逐帧面板 onClick 无条件写 episode，不读 `pickTarget`，cover 目标选帧后封面不变；**集无图**是封面只认 `media_item.poster`，`poster_frame_index` 只在 episode，运行时抽帧不落库。修法边界：P0 逐帧遵守受体（最小收窄入口或新增 `cover_frame_index`），P1 集无图认已落盘产物，样式必须几何判据。未改产品代码 | 本文件 §10；`tauri-shell/src/components/media/SeriesDetail.tsx`；`tauri-shell/src/lib/episodePresentation.ts`；`download-engine/crates/orig-media/src/media.rs` |
+| `M13` | 2026-12-02「从图片来看,底部是脱离整体框的,所有导致移动上去底部框圆角被破坏.我感觉需要重新设计这个组件,让点击按钮不在超出规格.」 | 确认不是“样式回退”，而是全宽贴片依赖父级裁切 + `backdrop-blur` 合成层导致底部方角露出。裁定：收口为唯一 `PosterPickButton`，按钮自带 `rounded-b-lg` 与父框对齐，去掉 `backdrop-blur`，聚焦环改 inset；仍保持全宽底部贴片，不改成图外按钮。已落地并加静态判据 | 本文件 §3 / §10.4；`tauri-shell/src/components/media/SeriesDetail.tsx`；`tauri-shell/verify/verify_poster_pick_geometry.cjs` |

@@ -467,17 +467,48 @@ const POSTER_OVERLAY_VIS =
 
 /**
  * BUG-797（用户 2026-11-04 拍板）：两颗「换图」贴片共用同一形态原语，
- * 基准 = **`series-cover-pick`（文案「更换主图」）的全宽直角黑条**：
- * `inset-x-0 bottom-0 h-8`、无圆角、`bg-black/55` + `backdrop-blur-sm`。
+ * 基准 = **`series-cover-pick`（文案「更换主图」）的全宽黑条**。
  * 用户原话「797 是更换主图的样式,不是更换本集主图的样式」⇒ 以封面那颗为准，
  * **不以** `episode-poster-pick`（内缩 4px + 圆角 + h-7）为准。
  *
- * 这条 supersede BUG-782 的「底条必须内缩圆角」裁定：预览框自身已带
- * `overflow-hidden rounded-lg`，全宽贴片由**容器裁切**成圆角，不再靠按钮自己
- * 内缩避角 —— 形态归一归按钮，避角归容器，两者不再绑在同一组 class 上。
+ * M13（用户 2026-12-02 裁定）：全宽条贴到父框底边时，必须由**自己**带与父框
+ * 一致的底部圆角，不能只依赖父容器裁切。用户原话「底部是脱离整体框的,所有导致
+ * 移动上去底部框圆角被破坏」——`backdrop-filter` 会建立自己的合成层，在部分
+ * Chromium/WebView 组合下会绕过父级 `overflow-hidden` 的圆角裁切，底部方角
+ * 会露到框外。因此这里去掉 `backdrop-blur-sm`，显式 `rounded-b-lg` 与父框
+ * `rounded-lg` 对齐；按钮仍是全宽贴片，但不再“脱离整体框”。
  */
 const POSTER_PICK_BTN_CLASS =
-  `absolute inset-x-0 bottom-0 flex h-8 items-center justify-center gap-1 bg-black/55 text-[11px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/70 ${POSTER_OVERLAY_VIS}`
+  `absolute inset-x-0 bottom-0 flex h-8 items-center justify-center gap-1 rounded-b-lg bg-black/70 text-[11px] font-medium text-white transition-colors hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 ${POSTER_OVERLAY_VIS}`
+
+/**
+ * 换图贴片的**唯一渲染实现**：两颗按钮只传语义（testid / 文案 / 回调），
+ * 不再各自拼 `<ImageIcon>` + className。这样底部圆角、显隐、聚焦环只有一处，
+ * 新增换图入口也不会再漂移出第二套形态。
+ */
+function PosterPickButton(props: {
+  testId: string
+  label: string
+  hint: string
+  onClick: () => void
+  iconClassName?: string
+}) {
+  const { testId, label, hint, onClick, iconClassName = 'h-3.5 w-3.5' } = props
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={POSTER_PICK_BTN_CLASS}
+      title={hint}
+      aria-label={label}
+      data-testid={testId}
+      data-overlay="poster-pick"
+    >
+      <ImageIcon className={iconClassName} aria-hidden="true" />
+      {label}
+    </button>
+  )
+}
 
 /**
  * 本集介绍（右栏）折叠阈值：比剧集介绍宽一档 —— 右栏是阅读位，一屏能读 3 行左右
@@ -3300,22 +3331,17 @@ export function SeriesDetail(props: {
                 动作与受体同一物，贴在图上才是它的位置。此前它和合并/拆分/编辑/删除
                 挤在 `series-actions` 一行里，读者无法从位置上判断它改的是哪张图。
 
-                形态（BUG-797/798 更新）：与「更换本集主图」共用 `POSTER_PICK_BTN_CLASS`
-                —— 以本颗「更换主图」的全宽直角黑条为基准（用户 2026-11-04 拍板），
-                默认隐藏、光标进入图 / 键盘聚焦才显形。
-                BUG-328 的「常驻」旧裁定由用户 2026-11-04 新裁定 supersede。
+                形态（BUG-797/798 + M13）：与「更换本集主图」共用 `PosterPickButton`
+                —— 全宽贴片，底部圆角由按钮自己带（`rounded-b-lg`）与父框对齐，
+                不再依赖 `backdrop-filter` 的父级裁切。默认隐藏、光标进入图 /
+                键盘聚焦才显形。BUG-328 的「常驻」旧裁定由 2026-11-04 裁定 supersede。
               */}
-              <button
-                type="button"
+              <PosterPickButton
+                testId="series-cover-pick"
+                label={t('media.series.coverPick')}
+                hint={t('media.series.coverPickHint')}
                 onClick={() => openPicker('cover')}
-                className={POSTER_PICK_BTN_CLASS}
-                title={t('media.series.coverPickHint')}
-                aria-label={t('media.series.coverPick')}
-                data-testid="series-cover-pick"
-              >
-                <ImageIcon className="h-3.5 w-3.5" />
-                {t('media.series.coverPick')}
-              </button>
+              />
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               {/*
@@ -4390,22 +4416,13 @@ export function SeriesDetail(props: {
                   {/* 用户 2026-11-02 第 2 条：「右边的视屏主图」也要能换。
                       形态与封面那颗一致 —— 动作的受体**就是这张图**，所以贴在图上，
                       不进动作条（那里是「这一集是什么」的管理动作，不是「这张图是哪张」）。 */}
-                  <button
-                    type="button"
+                  <PosterPickButton
+                    testId="episode-poster-pick"
+                    label={t('media.episode.pickPoster')}
+                    hint={t('media.episode.pickPosterHint')}
                     onClick={() => openPicker('episode', cur.id)}
-                    /* ★ BUG-797（用户 2026-11-04 拍板）：基准改为封面那颗「更换主图」
-                       的全宽直角黑条（`inset-x-0 bottom-0 h-8`、无圆角）。
-                       BUG-782 曾把本颗改成内缩 4px + 自带圆角来避框角，该裁定由本次
-                       新裁定 supersede：框自带 `overflow-hidden rounded-lg`，
-                       避角归容器裁切，形态归一归按钮，两件事不再互相牵制。 */
-                    className={POSTER_PICK_BTN_CLASS}
-                    title={t('media.episode.pickPosterHint')}
-                    aria-label={t('media.episode.pickPoster')}
-                    data-testid="episode-poster-pick"
-                  >
-                    <ImageIcon className="h-3 w-3" />
-                    {t('media.episode.pickPoster')}
-                  </button>
+                    iconClassName="h-3 w-3"
+                  />
                   {/* BUG-741：人定主图（poster_item_id 非空）时，视频框右上角给一颗
                       「清除主图」—— 直接把 poster_item_id 置空回默认解析
                       （挂图首张 → raw 抽帧），免得用户找不到取消入口（换图器内的
