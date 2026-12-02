@@ -420,6 +420,17 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const [error, setError] = useState<string | null>(null)
   /** 勾选态 = **单元键**集合（BUG-341：组是勾选单位） */
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  /**
+   * M14（2026-12-02 用户：「某个剧集->1,3,5存在,我需要下载2,4. 但是显示的是全部.
+   * 这条逻辑链目前比较繁琐」）：**只看缺失**。
+   *
+   * 判据与提交口径**同源**：`ingest()` 下发的 messageIds 本来就是
+   * `u.members.filter((m) => !m.downloaded)` —— 已有字节的不重下。也就是说
+   * 「列表显示全部」与「实际只下缺失」是两份口径，用户得肉眼在 10 条里找 2 条。
+   * 本开关只让**显示**收敛到同一口径：整组都已有字节的单元直接不列。
+   * 它不改提交内容、不改勾选语义，只是把已经存在的事实摆出来。
+   */
+  const [onlyMissing, setOnlyMissing] = useState(false)
   const [ingesting, setIngesting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   /** 已展开（就地预览）的单元（BUG-151 范式：点行 = 展开，勾选/入库是各自独立的动作） */
@@ -448,6 +459,18 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const ingestRefsSeqRef = useRef(0)
 
   const units = useMemo(() => groupHits(hits), [hits])
+
+  /**
+   * M14：列表可见单元。`onlyMissing` 时剔掉「整组都已有字节」的单元 ——
+   * 判据与 `ingest()` 的 `!m.downloaded` 完全一致，杜绝「显示一套、下载另一套」。
+   * 部分缺失的单元照常显示（用户要能看见「这一组里还差哪几集」）。
+   */
+  const visibleUnits = useMemo(
+    () => (onlyMissing ? units.filter((u) => u.members.some((m) => !m.downloaded)) : units),
+    [units, onlyMissing],
+  )
+  /** 被「只看缺失」隐去的单元数 —— 空态要说清「不是没有命中，是全都有了」。 */
+  const hiddenByMissing = units.length - visibleUnits.length
 
   /** 一次请求查出当前页全部单元的登记态；晚到响应用序号丢弃，避免竞态覆盖。 */
   useEffect(() => {
@@ -1063,17 +1086,41 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg-strong">
           {t('tg.filterTitle', { label: filter.label })}
         </h3>
-        <span className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid">
-          {t('tg.filterHits', { n: units.length })}
+        <span
+          className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
+          data-testid="tg-filter-hit-count"
+          data-visible={visibleUnits.length}
+          data-total={units.length}
+        >
+          {hiddenByMissing > 0
+            ? t('tg.filterHitsFiltered', { n: visibleUnits.length, total: units.length })
+            : t('tg.filterHits', { n: units.length })}
         </span>
       </header>
 
-      <div className="shrink-0 border-b border-border-subtle/60 px-3 py-1.5 text-[12px] text-muted">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-1.5 text-[12px] text-muted">
         {/* label≡keyword 去重（BUG-330 v3）：两者相同时副条只留匹配说明，
             不再渲染第二串与标题完全相同的关键词（用户「同一文字显示 2 串」）。 */}
-        {filter.label === filter.keyword
-          ? t('tg.filterMatchOn')
-          : `“${filter.keyword}” · ${t('tg.filterMatchOn')}`}
+        <span className="min-w-0 flex-1 truncate">
+          {filter.label === filter.keyword
+            ? t('tg.filterMatchOn')
+            : `“${filter.keyword}” · ${t('tg.filterMatchOn')}`}
+        </span>
+        {/* M14：只看缺失。勾选/提交语义不变，只收敛显示口径（与 ingest 的
+            `!m.downloaded` 同源）——「1,3,5 已有、要下 2,4」时不必再肉眼找。 */}
+        <label
+          className="flex shrink-0 cursor-pointer items-center gap-1 text-[12px] text-fg-mid"
+          title={t('tg.filterOnlyMissingHint')}
+        >
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-accent"
+            checked={onlyMissing}
+            onChange={(e) => setOnlyMissing(e.target.checked)}
+            data-testid="tg-filter-only-missing"
+          />
+          {t('tg.filterOnlyMissing')}
+        </label>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="tg-filter-hits">
@@ -1089,8 +1136,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           </p>
         ) : units.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">{t('tg.filterNoHits')}</p>
+        ) : visibleUnits.length === 0 ? (
+          /* M14：「只看缺失」把全部命中都隐掉了 —— 这不是「没有命中」，
+             而是「命中的都已经有字节」。两句话不能混（BUG-389 同源纪律）。 */
+          <p className="px-2 py-6 text-center text-[13px] text-muted" data-testid="tg-filter-all-present">
+            {t('tg.filterAllPresent', { n: units.length })}
+          </p>
         ) : (
-          units.map((u) => {
+          visibleUnits.map((u) => {
             const k = u.key
             const checked = selected.has(k)
             const open = expanded.has(k)

@@ -169,6 +169,21 @@ const ALL_KEY = '__all__'
 const PAGE_SIZE = 30
 
 /**
+ * M14：TG 面板的 **last-known** 快照（模块作用域）。
+ *
+ * `MainLayout` 是条件渲染（`view === 'tg' ? <TgPanel/> : …`）⇒ 每次切回 TG 都是
+ * 全新挂载、组件 state 归零。而真栈实测 538 个频道、13 万条消息，冷启动首屏
+ * 历史记录是 4–19s（见下方 LOCATE 注释）。用户 2026-12-02 原话：
+ * 「加载应该是异步的,点击就应该显示所有之前的内容. 但是当前点击是卡死的。」
+ *
+ * 契约：这三个快照**只用于首帧展示**，不参与任何状态/字节判定；后台刷新成功
+ * 后覆盖。任一写入口都必须同步更新快照，否则切回来会看到上一轮的旧值。
+ */
+let lastKnownChannels: TgChannel[] = []
+let lastKnownFolders: TgFolder[] = []
+let lastKnownMonitored: TgMonitoredChannel[] = []
+
+/**
  * BUG-305：定位循环参数 —— 轮询间隔（ms）与有界翻页上限（每页 30 条）。
  *
  * 为什么有上限：源消息可能已被删除或早于可加载范围，无界翻页会把「定位」
@@ -591,11 +606,27 @@ export function TgPanel(
    * 结果是 TG 进程有两个主人、互相 kill，而用户还得替系统干活。现在一条都不留。
    */
   const [alive, setAlive] = useState(false)
-  const [channels, setChannels] = useState<TgChannel[]>([])
+  /*
+   * M14（2026-12-02 用户：「加载应该是异步的,点击就应该显示所有之前的内容.
+   * 但是当前点击是卡死的」）：面板级 **last-known**，模块作用域、跨挂载存活。
+   *
+   * 为什么必须在组件外：`MainLayout` 用条件渲染
+   * （`view === 'tg' ? <TgPanel/> : …`），切走即卸载、切回即**全新挂载**，
+   * 组件内 state 全部归零。实测真栈 `dialog_cache` 538 个频道、`media_message`
+   * 13 万条 ⇒ 旧首屏链路是：
+   *   ① 挂载 → `alive=false` → 数据 effect 直接 return（什么都不拉）；
+   *   ② `tgHealth()` 往返成功 → `alive=true` 才第一次开始拉；
+   *   ③ `fetchDialogs` 每页 200、最多 10 页**串行** ⇒ 538 个频道 = 3 次往返。
+   * 三段全串起来，界面在此期间是**纯空白**，用户读作「卡死」。
+   *
+   * 现在的契约：初值直接取 last-known ⇒ 第一帧就有内容；后台照常刷新并回写。
+   * 缓存只做展示，不参与任何判定（字节/状态真值仍以 daemon 返回为准）。
+   */
+  const [channels, setChannels] = useState<TgChannel[]>(() => lastKnownChannels)
   /** 用户自定义分组（含 channelIds = Telegram pin 顺序，用于组内 pin 置顶排序） */
-  const [folders, setFolders] = useState<TgFolder[]>([])
+  const [folders, setFolders] = useState<TgFolder[]>(() => lastKnownFolders)
   const [scanning, setScanning] = useState(false)
-  const [monitoredList, setMonitoredList] = useState<TgMonitoredChannel[]>([])
+  const [monitoredList, setMonitoredList] = useState<TgMonitoredChannel[]>(() => lastKnownMonitored)
   /** 监控列表折叠状态（默认展开） */
   const [monitorOpen, setMonitorOpen] = useState(true)
   /**
@@ -1064,7 +1095,10 @@ export function TgPanel(
           const map = new Map<number, TgChannel>()
           for (const ch of prev) map.set(ch.id, ch)
           for (const ch of merged.values()) map.set(ch.id, ch)
-          return [...map.values()]
+          const next = [...map.values()]
+          // M14：回写 last-known（切走再切回时首帧直接可用，不等往返）
+          lastKnownChannels = next
+          return next
         })
         setScanning(scanning)
         return merged.size
@@ -1078,9 +1112,15 @@ export function TgPanel(
   )
 
   useEffect(() => {
-    if (!alive) return
-    // 依赖不可用时不做任何拉取：这些请求必然 503，只会刷无谓的错误提示，
-    // 而面板已用「不可用 + 原因」把情况说清楚了（BUG-023：避免故障被读成一堆零散报错）。
+    /*
+     * M14：**不再用 `alive` 当拉取门槛**。
+     *
+     * 旧实现 `if (!alive) return` ⇒ 必须等 `tgHealth()` 往返成功才开始拉数据，
+     * 而 `alive` 初值是 false，于是首屏多出一整段「什么都不发、界面全空」的等待。
+     * 健康检查回答的是「现在通不通」（决定是否出故障卡），不是「能不能读缓存」；
+     * 缓存本来就来自上一次成功响应，与本次连通性无关。
+     * 真不可用时的 503 由 `tgBroken` 拦截，错误照旧静默 + 记日志。
+     */
     if (tgBroken) return
     // 订阅列表**缓存优先**：频道变化极少，每次进面板都全量扫描既慢又让人迷惑
     // （「缓存还是实时同步？」）。缓存即所得；只有冷启动（缓存为空）才自动补一次
@@ -1098,6 +1138,8 @@ export function TgPanel(
     })()
     listTgMonitoredChannels()
       .then((m) => {
+        // M14：回写 last-known
+        lastKnownMonitored = m
         setMonitoredList(m)
       })
       .catch(() => {
@@ -1105,11 +1147,15 @@ export function TgPanel(
       })
     // 自定义分组（含 pin 顺序）：驱动组内频道 pin 置顶排序（BUG-196 缺陷②）。
     listTgFolders()
-      .then(setFolders)
+      .then((f) => {
+        // M14：回写 last-known
+        lastKnownFolders = f
+        setFolders(f)
+      })
       .catch(() => {
         // BUG-167：后台分组加载失败静默，不打脸连接灯。
       })
-  }, [alive, tgBroken, fetchDialogs])
+  }, [tgBroken, fetchDialogs])
 
   // 扫描中轮询（2.5s），直到后端扫描结束。
   useEffect(() => {
