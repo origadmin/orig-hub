@@ -47,8 +47,17 @@ function ingestMissingBody(code) {
   return code.slice(at, at + 600)
 }
 
+/** rawTitleOf 函数体——标题原文真源，不得含任何清洗/改写调用。 */
+function rawTitleBody(code) {
+  const at = code.indexOf('function rawTitleOf(')
+  if (at < 0) return null
+  const end = code.indexOf('}', at)
+  return end > at ? code.slice(at, end + 1) : null
+}
+
 function inspect(code) {
   const vu = visibleUnitsBody(code)
+  const rawBody = rawTitleBody(code)
   const ing = ingestMissingBody(code)
   /** 标题栏片段（从 `<header` 到 `</header>`）—— 开关必须落在这里。 */
   const headerAt = code.indexOf('tg-filter-back')
@@ -69,10 +78,18 @@ function inspect(code) {
     ingestSameRule: Boolean(ing && /!m\.downloaded/.test(ing)),
     toggleInHeader: /data-testid="tg-filter-only-missing"/.test(headerSeg),
     toggleInSub: /data-testid="tg-filter-only-missing"/.test(subSeg),
-    episodeTitle:
-      /function unitDisplayTitle\(/.test(code) &&
-      /parseEpisodeRange\(/.test(code) &&
-      /title: unitDisplayTitle\(u,/.test(code),
+    // BUG-1231：标题 = TG 内容标题原文；折叠行 unitRawTitle 与展开行 hitTitle
+    // 共用 rawTitleOf 单一真源；不得存在 M15 的拼接/清洗/集号未知注入。
+    rawTitle:
+      Boolean(rawBody) &&
+      !/guessIngestTitle|cleanTitle|unitTitle|toUpperCase|\.replace\(/.test(rawBody) &&
+      /function rawTitleOf\(/.test(code) &&
+      /function unitRawTitle\(/.test(code) &&
+      /return rawTitleOf\(h\) \?\? `#\$\{h\.messageId\}`/.test(code) &&
+      /title: unitRawTitle\(u\)/.test(code) &&
+      !/function unitDisplayTitle\(/.test(code) &&
+      !/unitDisplayTitle\(u,/.test(code) &&
+      !/filterEpisodeUnknown/.test(code),
     ok:
       Boolean(vu && /m\.downloaded/.test(vu)) &&
       /const \[onlyMissing, setOnlyMissing\]/.test(code) &&
@@ -81,7 +98,13 @@ function inspect(code) {
       /visibleUnits\.map\(\(u\)/.test(code) &&
       /data-testid="tg-filter-all-present"/.test(code) &&
       Boolean(ing && /!m\.downloaded/.test(ing)) &&
-      /title: unitDisplayTitle\(u,/.test(code),
+      Boolean(rawBody) &&
+      !/guessIngestTitle|cleanTitle|unitTitle|toUpperCase|\.replace\(/.test(rawBody) &&
+      /function rawTitleOf\(/.test(code) &&
+      /function unitRawTitle\(/.test(code) &&
+      /title: unitRawTitle\(u\)/.test(code) &&
+      !/function unitDisplayTitle\(/.test(code) &&
+      !/filterEpisodeUnknown/.test(code),
   }
 }
 
@@ -103,7 +126,7 @@ check('visibleUnits 过滤判据用 m.downloaded', got.filterSameRule, got.vu ? 
 check('提交侧仍只下发 !m.downloaded（两边同源）', got.ingestSameRule)
 check('命中列表渲染走 visibleUnits（开关不是死的）', got.listUsesVisible)
 check('「全都有字节」空态与「没有命中」分开', got.emptySplit)
-check('单元标题带集号（unitDisplayTitle + parseEpisodeRange 同源解析）', got.episodeTitle)
+check('单元标题 = TG 原文（hitTitle 唯一出口，零清洗零集号拼接）', got.rawTitle)
 
 console.log(`PASS ${checks}/${checks}`)
 
@@ -133,8 +156,16 @@ const teeth = [
       ),
   ],
   [
-    '把标题退回纯剧名（丢掉集号）',
-    (s) => s.replace("unitDisplayTitle(u, episodeRules, t('tg.filterEpisodeUnknown'))", 'unitTitle(u)'),
+    'BUG-1231：把标题改回 M15 的清洗剧名+集号拼接（越权改写 TG 原文）',
+    (s) => s.replace('title: unitRawTitle(u),', "title: unitDisplayTitle(u, episodeRules, t('tg.filterEpisodeUnknown')),"),
+  ],
+  [
+    'BUG-1231：用 cleanTitle 清洗后的剧名替换原文标题',
+    (s) => s.replace('title: unitRawTitle(u),', 'title: unitTitle(u),'),
+  ],
+  [
+    'BUG-1231：让 rawTitleOf 经 guessIngestTitle 清洗（破坏唯一真源）',
+    (s) => s.replace('const cap = (h.caption ?? \'\').split(\'\\n\')[0].trim()', 'const cap = guessIngestTitle(h.caption)'),
   ],
 ]
 

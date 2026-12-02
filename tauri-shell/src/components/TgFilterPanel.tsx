@@ -305,15 +305,30 @@ const unitKeyOf = (h: TgMonitorFilterHit) =>
 /** 消息键：`<chatId>:<messageId>`（跨频道，故不能只用 messageId） */
 const keyOf = (h: TgMonitorFilterHit) => `${h.channelId}:${h.messageId}`
 
-/** 标题兜底：caption 首行 → 文件名 → 消息号。
- *  必须带文件名这一级：大量视频消息没有 caption、只有文件名（BUG-220），
- *  少了它命中行就是一排无名条目——「筛出来了」却看不出筛到了什么。 */
-function hitTitle(h: TgMonitorFilterHit): string {
+/** TG 内容标题原文：caption 首行 → 文件名；两者都无返回 null。
+ *  BUG-1231：这是**唯一**的标题真源，零清洗、零拼接、零翻译注入。
+ *  文件名这一级必须留：大量视频消息没有 caption、只有文件名（BUG-220）。 */
+function rawTitleOf(h: TgMonitorFilterHit): string | null {
   const cap = (h.caption ?? '').split('\n')[0].trim()
   if (cap) return cap
   const name = (h.fileName ?? '').trim()
-  if (name) return name
-  return `#${h.messageId}`
+  return name || null
+}
+
+/** 单条标题兜底：原文 → 消息号（展开成员行、单条详情用）。 */
+function hitTitle(h: TgMonitorFilterHit): string {
+  return rawTitleOf(h) ?? `#${h.messageId}`
+}
+
+/** 单元标题 = 组内第一条有原文的 TG 内容标题（BUG-1231）。
+ *  相册 caption 只落在一条成员上，故**遍历**而非只取 thumbM；
+ *  与展开成员行 hitTitle() 共用 rawTitleOf 同一真源，杜绝两套口径。 */
+function unitRawTitle(u: HitUnit): string {
+  for (const m of u.members) {
+    const t = rawTitleOf(m)
+    if (t) return t
+  }
+  return `#${u.members[0].messageId}`
 }
 
 /* §2：类型词由唯一模板 `cardTypeWord` / `TgMetaLine` 产出，此处不再保留第二份词表。 */
@@ -399,38 +414,16 @@ function unitTitle(u: HitUnit): string {
   return t('tg.albumN', { n: u.members.length })
 }
 
-/**
- * M15（2026-12-02 用户：「标题是乱的有点有集有的没有,没法太精确筛选」）：
- * 单元集号标签。
+/* BUG-1231：单元标题 = TG 内容标题原文，不允许任何形式的改写。
  *
- * 旧标题只有 `unitTitle()`（剧名），集号被 `guessIngestTitle` 剥掉后**不再出现**。
- * 于是同一批命中里，有的 caption 里残留「第三集」被当剧名、有的没有集号，
- * 用户看到的就是「标题乱七八糟、有的有集有的没有」—— 这正是「没法精确筛选」：
- * 他要找的是第 2、4 集，列表却只给剧名。
+ * M15 曾把这里改成 `unitDisplayTitle()`：`cleanTitle()` 剥掉集号/推广语/emoji/话题标签，
+ * 再拼 ` · E<n>` / ` · 集号未知`。那是把「入库建议的剧名口径」越权套到**显示标题**上 —
+ * 折叠行显示「剧名 · 集号未知」、展开成员行显示 caption 原文，同一面板两套口径，
+ * 用户看到的就是「内容混沌、不知道是什么玩意」。
  *
- * 判据与入库落位**同一个解析器**（`parseEpisodeRange` + 同一份 `EpisodeParseRules`），
- * 不另写一套单数字正则 —— 两套口径必然漂移（BUG-1164 的老教训）。
- * 相册多集时给区间 `E2–E4`；解析不出返回 null，由调用方显式标注，不留空白。
+ * 标题只读不变量：显示标题一律走 `hitTitle()`（caption 首行 → 文件名 → #msgid），
+ * 与展开成员行、单条详情同源；集号/剧名解析只属于入库建议，绝不回写显示标题。
  */
-function unitEpisodeLabel(u: HitUnit, rules: EpisodeParseRules): string | null {
-  const nums = new Set<number>()
-  for (const m of u.members) {
-    const { hint, hintEnd } = parseEpisodeRange(m.caption || m.fileName, rules)
-    if (hint == null) continue
-    nums.add(hint)
-    if (hintEnd != null && hintEnd > hint) nums.add(hintEnd)
-  }
-  if (nums.size === 0) return null
-  const sorted = [...nums].sort((a, b) => a - b)
-  return sorted.length === 1 ? `E${sorted[0]}` : `E${sorted[0]}–E${sorted[sorted.length - 1]}`
-}
-
-/** M15：标题 = 剧名 · 集号。集号解析不出时显式写「集号未知」，不靠空白让人猜。 */
-function unitDisplayTitle(u: HitUnit, rules: EpisodeParseRules, unknownLabel: string): string {
-  const base = unitTitle(u)
-  const ep = unitEpisodeLabel(u, rules)
-  return ep ? `${base} · ${ep}` : `${base} · ${unknownLabel}`
-}
 
 export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle, onOpenContent }: Props) {
   /* BUG-1192：筛选面板的集号提示与入库弹窗读同一份设置规则。 */
@@ -1235,7 +1228,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     // 单条单元 = 自身
                     messageId: thumbM?.messageId ?? u.members[0].messageId,
                     type: thumbM?.type ?? u.members[0].type,
-                    title: unitDisplayTitle(u, episodeRules, t('tg.filterEpisodeUnknown')),
+                    // BUG-1231：标题 = TG 内容标题原文（与展开成员行 hitTitle 同一 rawTitleOf 真源）。
+                    // 不走 cleanTitle、不拼 E 集号/集号未知 —— 显示标题只读不变量。
+                    title: unitRawTitle(u),
                     caption: thumbM?.caption ?? u.members[0]?.caption,
                     channelTitle: u.members[0]?.channelTitle,
                     size: totalSize,

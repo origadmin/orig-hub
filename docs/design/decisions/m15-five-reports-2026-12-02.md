@@ -51,15 +51,17 @@ ref: docs/standards/style.md §3；docs/standards/toolbar-content-standard.md §
 
 **落点**：`validateTgCredentials` 增 `source` 参数；`hasActive = source !== 'none'`；空 + hasActive ⇒ 合法；两框都空且 hasActive ⇒ 保存是空操作，按钮显示「当前已生效」并禁用；掩码行加 `data-active` 且改为 11px 显式行。
 
-### 1.4 TG 只看缺失 —— 标题要带集号，开关进标题栏
+### 1.4 TG 只看缺失 —— 开关进标题栏（标题口径已被 BUG-1231 推翻）
 
-**已确认事实**：
+> **BUG-1231 裁定（2026-12-02，用户：「标题=TG内容标题，不允许任何修改。这是顶级的破坏事件」）**：本节下面 1.4 的「标题带集号」方案**作废**。把 `unitDisplayTitle` = `剧名 · E<n>` / ` · 集号未知` 套到显示标题是越权改写 TG 内容标题——`cleanTitle` 剥集号/推广语/emoji/话题标签，同面板展开行又是 caption 原文，两套口径 ⇒ 内容混沌。标题只读不变量：显示标题一律走 `rawTitleOf()`（caption 首行 → 文件名，零清洗零拼接），折叠行 `unitRawTitle()` 与展开行 `hitTitle()` 共用该真源。集号/剧名解析只属于**入库建议**，绝不回写显示标题。本节「开关进标题栏、副条只放匹配说明」部分仍有效。
+
+**已确认事实（历史，仅留档）**：
 - M14 加的开关放在副条（只有一行匹配说明，`py-1.5` ≈ 20px），塞进 `h-4` 复选框后整条被撑高、说明被挤断 ⇒ 用户说「按钮加载哪里？不能破坏布局」。
-- 单元标题只有 `unitTitle()`（剧名），集号被 `guessIngestTitle` 剥掉后不再出现 ⇒ 同一批命中里有的 caption 残留集号、有的没有 ⇒「标题乱、有的有集有的没有」，也就无法按 2、4 集精确找。
+- M15 曾认定「单元标题只有剧名、集号被剥掉⇒无法精确找」——该认定不推翻，但**处置改用非破坏方式**：集号另作独立徽标/meta，不改标题原文（BUG-1231）。
 
-**规则判据**：集号解析必须与入库落位**同一个解析器**（`parseEpisodeRange` + 同一份 `EpisodeParseRules`），不另写单数字正则（两套口径必然漂移，BUG-1164 老教训）；解析不出要显式写「集号未知」，不留空白让人猜。开关属可变按钮，按 `toolbar-content-standard.md` §3 归标题栏动作行，副条只放匹配说明。
+**现行规则判据**：开关属可变按钮，按 `toolbar-content-standard.md` §3 归标题栏动作行，副条只放匹配说明。显示标题 = TG 内容标题原文，零改写。
 
-**落点**：新增 `unitDisplayTitle(u, rules, unknownLabel)` = `剧名 · E<n>` 或 `剧名 · E<start>–E<end>`，列表卡片标题改用它；开关从副条 `<label><input type=checkbox>` 改为标题栏 `<button aria-pressed>`，副条恢复原样。
+**现行落点**：开关从副条 `<label><input type=checkbox>` 改为标题栏 `<button aria-pressed>`，副条恢复原样；标题显示改用 `unitRawTitle()`（`rawTitleOf` 真源），M15 的 `unitDisplayTitle` 已删除。
 
 ### 1.5 内容源标记筛选 —— 归属媒体库，媒体库「全部」分类必须能看到
 
