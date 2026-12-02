@@ -5529,8 +5529,14 @@ export function SeriesDetail(props: {
               </Button>
             ) : null}
             {/* BUG-1215 L2：逐帧选择入口。只有该集视频候选已就绪（雪碧图在盘）才出现 ——
-                未生成时先走上面的「生成本集浏览图」，面板内不会凭空触发 ffmpeg。 */}
-            {pickLayer === 'series' && pickEp?.kind === 'video' && pickEp.itemId > 0 &&
+                未生成时先走上面的「生成本集浏览图」，面板内不会凭空触发 ffmpeg。
+                M14（2026-12-02）：**只对 `pickTarget === 'episode'` 开放**。
+                逐帧写的是 `media_episode.poster_item_id + poster_frame_index`，
+                而 `media_series` 根本没有 `cover_frame_index` 列 —— 从「更换主图」
+                进来点帧只能落到本集主图，封面纹丝不动，正是用户报的「两个换图功能
+                一个有效一个无效」。没有帧号可写的受体就不给选帧入口，不摆假按钮。 */}
+            {pickLayer === 'series' && pickTarget === 'episode' &&
+             pickEp?.kind === 'video' && pickEp.itemId > 0 &&
              pickLoaded[pickEp.itemId] === true ? (
               <Button
                 variant={TONE_VARIANT.subtle}
@@ -5664,6 +5670,14 @@ export function SeriesDetail(props: {
                       data-index={i}
                       title={`${i + 1}/${frameMeta.count}`}
                       onClick={() => {
+                        /*
+                         * M14：受体守卫 —— 帧号只有 `media_episode` 能表达。
+                         * 旧实现在这里无条件 `patchEpisode`，于是从「更换主图」进来
+                         * 点帧写的是本集主图（封面不变）；用户看到的是「换了没反应」。
+                         * 入口已按 pickTarget 收口，这里再守一道，杜绝任何路径把
+                         * cover 目标的点击落到 episode 上。
+                         */
+                        if (pickTarget !== 'episode') return
                         if (!pickEp) return
                         setCoverSaving(true)
                         void patchEpisode(pickEp.id, {
@@ -5802,7 +5816,13 @@ export function SeriesDetail(props: {
                         <button
                           type="button"
                           onClick={() => openPreviewLightbox(readyIndex)}
-                          className="shrink-0 rounded border border-border-subtle p-0.5 transition-colors hover:border-accent/60"
+                          /* M14（用户 2026-12-02 再报「图片浏览大小不一致」）：
+                             固定显示槽 —— 外框恒 `h-24 w-24`（96×96），内图 `object-contain`。
+                             旧实现两类图各写各的尺寸（雪碧图 `h-24`、浏览图 `h-10`），
+                             同排一高一矮 96 vs 40，用户读作「大小不一致」。
+                             槽恒定 ⇒ 无论源是横屏/竖屏、整张雪碧图/单张浏览图，
+                             外框一样大，内图按比例缩放居中，不拉伸不裁切。 */
+                          className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-surface-2/40 p-0.5 transition-colors hover:border-accent/60"
                           data-testid="preview-frames-jpg"
                           aria-label={t('media.series.episodeIndex', { n: ep.episodeNo })}
                         >
@@ -5810,9 +5830,9 @@ export function SeriesDetail(props: {
                             src={mediaItemSpriteJpgUrl(ep.itemId)}
                             alt=""
                             /* BUG-1215 L1：雪碧图缩略图原先 `h-10`（实测 77×46 px 装 1600×900
-                               原图）⇒ 用户「雪碧图无法显示」= 看不清，不是取不到。放到 96px 高，
+                               原图）⇒ 用户「雪碧图无法显示」= 看不清，不是取不到。放到 96px 槽，
                                点开仍走 Lightbox 看整张原图。 */
-                            className="h-24 w-auto max-w-[320px] object-contain"
+                            className="h-full w-full object-contain"
                             onError={() =>
                               setPreviewBrokenImages((s) => ({ ...s, [ep.itemId]: true }))
                             }
@@ -5829,11 +5849,12 @@ export function SeriesDetail(props: {
                       ) : null}
                       {result?.poster ? (
                         /* BUG-1212 / M9：与同排雪碧图对称 —— 浏览图也必须能点开放大。
-                           data-uri 直作 Lightbox src，不混进雪碧图翻页组。 */
+                           data-uri 直作 Lightbox src，不混进雪碧图翻页组。
+                           M14：外框与雪碧图同一固定槽（`h-24 w-24`），不再用 `h-10`。 */
                         <button
                           type="button"
                           onClick={() => openPosterLightbox(ep.itemId, result.poster!, ep.episodeNo)}
-                          className="shrink-0 rounded border border-border-subtle p-0.5 transition-colors hover:border-accent/60"
+                          className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-surface-2/40 p-0.5 transition-colors hover:border-accent/60"
                           title={t('media.previewFrames.poster')}
                           aria-label={t('media.previewFrames.poster')}
                           data-testid="preview-frames-poster-open"
@@ -5841,7 +5862,7 @@ export function SeriesDetail(props: {
                           <img
                             src={result.poster}
                             alt={t('media.previewFrames.poster')}
-                            className="h-10 w-auto max-w-[160px] rounded object-contain"
+                            className="h-full w-full object-contain"
                             data-testid="preview-frames-poster"
                           />
                         </button>
