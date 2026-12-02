@@ -3980,6 +3980,14 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route("/api/media/items/:id/sprite/meta", get(orig_media::routes::media_item_sprite_meta))
         .route("/api/media/items/:id/sprite/frame/:index", get(orig_media::routes::media_item_sprite_frame))
         .route("/api/media/items/:id/sprite.jpg", get(orig_media::routes::media_item_sprite_jpg))
+        // BUG-1230：水印候选——候选表只存证据，原厂/第三方裁定权 100% 在人。
+        .route("/api/media/items/:id/watermark/candidates", get(orig_media::routes::media_watermark_candidates))
+        .route("/api/media/items/:id/watermark/detect", axum::routing::post(orig_media::routes::detect_media_watermark_candidates))
+        .route(
+            "/api/media/items/:id/watermark/candidates/:cid",
+            axum::routing::patch(orig_media::routes::decide_media_watermark_candidate)
+                .delete(orig_media::routes::ignore_media_watermark_candidate),
+        )
         // BUG-1201：媒体库详情的显式「生成浏览图」批量端点；唯一生成真源仍在 orig-media。
         .route(
             "/api/media/items/sprite/generate",

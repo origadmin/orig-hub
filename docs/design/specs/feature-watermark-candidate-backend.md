@@ -1,0 +1,153 @@
+---
+status: draft
+topic: media-library
+module: engine
+date: 2026-12-02
+decided-by: —
+decided-at: —
+landed-in: —
+superseded-by: —
+scope: BUG-1230 后端范围：水印候选表、雪碧图时间轴聚类、候选/裁定端点；OCR 识别引擎边界待拍板；零前端改动
+enforced-by: 规格先行于代码；机器不判原厂/第三方、不写 verdict；裁定权 100% 在人
+ref: BUG-1230(2327de3)；BUG-1085(7dc9d68)；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.3/WM6
+---
+
+# 水印候选检测后端（功能设计书）
+
+## 0. 元数据
+
+| 项 | 值 |
+|---|---|
+| 模块名 | 水印候选检测后端 |
+| 入口组件 | 无（本轮零前端） |
+| 关联文件 | `download-engine/crates/orig-media/src/schema.rs`、`routes.rs`、`orig-daemon/src/routes.rs` |
+| 关联 BUG / 决策档 | BUG-1230 / BUG-1085 / `watermark-detection-plugin-assessment-2026-12-02.md` |
+
+## 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| `WM6` | 判据：水印=长时间存在、字幕=短期；原厂/第三方人工判；插件只做候选列表化 | 决策档 §4.3；本文件 §6 | 2026-12-02 用户裁定 |
+| `WM5` | 撤回「需人工提供样本/关键词」；证据从视频画面读 | 决策档 §4.2 | 2026-12-02 用户裁定 |
+| `M5` | 纯读端点不得触发生成 | 决策档 §3；本文件 §1 不做 | 2026-11-30（BUG-1201） |
+| `IMPL-1` | 「忽略」用候选表独立态 3，不与未裁定 0 混同；不写 `media_item` | 本文件 §4.1/§4.2/§6.3 | 2026-12-02 实现期消除「0 同时是未裁定与忽略」的歧义 |
+
+## 1. 模块定位与边界
+
+- **职责**：① 从雪碧图 manifest 读时间轴，把 OCR 文字候选按「文字+位置」跨格聚类并算持续时长/覆盖率；② 候选落库；③ 人工裁定写入 `watermarkVerdict`。
+- **不做什么**：
+  - **不改 ffmpeg / 不触发生成**：`/sprite/frame/:index` 与 `/sprite/meta` 是纯读端点（M5）。
+  - **机器不判原厂/第三方、不自动写 verdict**：判定权 100% 在人（WM6）。
+  - **零前端改动**：本单不含候选面板、设置入口（另出评估方案）。
+  - **不参与筛选**：候选表只存证据，筛选仍走 `watermarkVerdict` 现有谓词。
+- **单一真源**：时间判据阈值 `T_min` / `C_min` / 最小文字长度定义在本文件 §6.2 常量；候选表结构定义在 `schema.rs`。
+- **分层归属**：`orig-media` crate（`schema.rs` 建表 + `routes.rs` 业务）；路由在 `orig-daemon/src/routes.rs` 注册。
+
+## 2. 状态显示清单
+
+本轮零前端，无界面显示项。后端返回的状态字段：
+
+| # | 字段 | 含义 | 来源 | 条件 | 异常 |
+|---|---|---|---|---|---|
+| 1 | `spanSec` | 候选持续秒 = `(lastIndex-firstIndex)*interval` | 聚类计算 | 候选存在 | 单格 ⇒ 0 |
+| 2 | `coverage` | 命中格数 / manifest.count | 聚类计算 | 候选存在 | count=0 ⇒ 0 |
+| 3 | `verdict` | 候选表 0 未裁定 / 1 原厂 / 2 第三方脏 / 3 忽略 | 候选表 | 裁定后 | 未裁定 = 0；3 只在候选表，不写 item、不进筛选 |
+| 4 | `decidedBy` / `decidedAt` | 裁定人/时间 | 候选表 | 人工裁定后 | 未裁定 / 忽略 = null |
+
+## 3. 渲染规范
+
+不适用（零前端）。
+
+## 4. 数据来源与接口
+
+### 4.1 新表 `media_watermark_candidate`
+
+```
+media_watermark_candidate(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  bbox_x INTEGER NOT NULL, bbox_y INTEGER NOT NULL,
+  bbox_w INTEGER NOT NULL, bbox_h INTEGER NOT NULL,
+  first_t INTEGER NOT NULL, last_t INTEGER NOT NULL,
+  span_sec INTEGER NOT NULL,
+  coverage REAL NOT NULL,
+  frame_indices TEXT NOT NULL,     -- JSON 数组，证据
+  verdict INTEGER NOT NULL DEFAULT 0,  -- 0 未裁定/1 原厂/2 第三方脏；3=忽略（IMPL-1，只候选表）
+  decided_by TEXT, decided_at INTEGER,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(item_id) REFERENCES media_item(id)
+)
+```
+
+登记进 `schema.rs::MEDIA_RUNTIME_TABLES`（随库复制、不清零的审计数据），**不是 `MEDIA_TABLES`**——后者是「历史库逐表迁移校验」清单，加新表会打破「新库核心表数量」现状断言（`schema.rs:153-156` 的 `media_organize_snapshot` 同款教训）。**不新增 ALTER 历史链**。
+
+### 4.2 端点
+
+| 方法 | 路径 | 职责 |
+|---|---|---|
+| GET | `/api/media/items/:id/watermark/candidates?includeIgnored=false` | 纯读候选列表，按 `spanSec` 倒序；默认排除 verdict=3，`includeIgnored=true` 查回 |
+| POST | `/api/media/items/:id/watermark/detect` | 触发检测：纯读 manifest 时间轴 + 逐格 OCR（引擎见 §7） + 聚类落候选；**无引擎按 I4 返回 503**，不静默空候选 |
+| PATCH | `/api/media/items/:id/watermark/candidates/:cid` | body `{verdict: 0\|1\|2}`；唯一人工裁定入口，候选表与 `media_item.watermarkVerdict` 同事务写；写后广播 `MediaChanged` |
+| DELETE | `/api/media/items/:id/watermark/candidates/:cid` | 忽略候选：候选表 verdict=3、清 `decidedBy/At`，**不写 item**、不进筛选（IMPL-1） |
+
+全部在 `orig-daemon/src/routes.rs` 注册。GET 响应 `{ok,itemId,candidates:[...]}`；
+PATCH / DELETE 响应带 `itemVerdictWritten`（分别 true / false），供前端核对是否真的写了媒体判定。
+
+### 4.3 数据源
+
+- 时间轴：`SpriteManifest`（`orig-media/src/routes.rs:7075-7088`）的 `interval` / `count` / `duration`。
+- 帧：`/sprite/frame/:index` 同款纯读裁格逻辑（`:7592-7653`）。
+- OCR：见 §7 待拍板。
+
+## 5. 更新频率与刷新模型
+
+- 检测是**用户显式触发**的 POST，不自动跑、不轮询（M5 纯读不得生成）。
+- 候选落库后前端按需读；裁定是即时写。
+- 重复检测：按 `(item_id, text, bbox)` 去重更新，不产生重复候选。
+
+## 6. 状态语义与判据
+
+### 6.1 时间判据（WM6）
+
+```
+firstT = min(frame_indices) * interval
+lastT  = max(frame_indices) * interval
+spanSec = lastT - firstT
+coverage = |frame_indices| / count
+候选入选 = spanSec >= T_min && coverage >= C_min
+```
+
+字幕/片尾滚动字：span 短、coverage 低 ⇒ 自动排除。
+
+### 6.2 常量（规格单一真源）
+
+| 常量 | 初值 | 含义 |
+|---|---|---|
+| `T_min` | 30 秒 | 持续多少秒算「长时间存在」 |
+| `C_min` | 0.6 | 覆盖率阈值 |
+| `MIN_TEXT_LEN` | 2 | OCR 最小文字长度（滤噪点） |
+
+### 6.3 不变量
+
+- I1：机器绝不写 `watermarkVerdict=0/1/2`，只有 PATCH 人工裁定端点能写；DELETE 忽略态 3 只写候选表。
+- I2：检测端点不调用 `ensure_sprite_manifest()`、不 spawn ffmpeg，只读既有 manifest。
+- I3：候选表不参与 `GET /api/media/items?watermarkVerdict=` 筛选谓词。
+- I4：无 OCR 引擎时返回带稳定 code `watermark-ocr-engine-unavailable` 的 503，不静默出空候选。
+
+## 7. 待拍板（实现阻塞项）
+
+**OCR 引擎从哪来**：仓库零 OCR 实现、系统无 tesseract、插件 `provides` 枚举无图像识别项、无后端通用同步调用插件 API。三条路，需用户选一条：
+- A. 新增独立 OCR 插件（service 回环 HTTP），后端通过回环调用拿文字候选——符合用户「插件化」原意，但要扩插件契约，工作量在另一轮。
+- B. 后端内嵌轻量 OCR 库（新增重依赖，二进制变大）。
+- C. 本轮只落表 + 时间聚类纯函数 + 端点骨架，OCR 输入由测试夹具/手工注入，端到端真栈等 A 或 B 定后再接。
+
+本规格默认 **C**（不引入未拍板依赖），但需用户确认。
+
+## 8. 验收判据
+
+- 静态：表 DDL 在 `CORE_DDL` 且登记进 `MEDIA_RUNTIME_TABLES`（**不在 `MEDIA_TABLES`**）、四个端点注册、忽略态 3 与三态正交、I1–I4 断言。
+- 单测：时间判据——给 `frame_indices=[0,1,2,9]` + `interval=10` + `count=10` ⇒ span=90s、coverage=0.4（不达 C_min ⇒ 排除）；`[0..9]` ⇒ span=90s、coverage=1.0（入选）。短期字幕 `[5]` ⇒ span=0 ⇒ 排除。
+- 反向证伪（teeth，12 组）：改 `T_min` / 去覆盖率 / 错登记表 / 删 DDL / 机器写 verdict / 摘裁定端点 / 静默空候选 / 检测触发生成 / 放过非法 verdict / 忽略写回 item / 候选表接进筛选 / 忽略态混同 0 ⇒ 各自 FAIL + exit 1。
+- 实跑：`verify_bug1230_watermark_candidate_backend.cjs --teeth` 29/29 PASS；`cargo check -p orig-media -p orig-daemon` PASS（存量 warning 非本轮）。
+- 登记 `tauri-shell/verify/MANIFEST.md`。

@@ -7087,6 +7087,55 @@ pub struct SpriteManifest {
     duration: i64,
 }
 
+// ---- BUG-1230：水印候选时间判据（纯计算，判据脚本直读常量） ----
+// 判据由用户 2026-12-02 定死：水印=长时间存在、字幕=短期出现；
+// 原厂/第三方 100% 人工判，机器不写 verdict（规格 §6.1）。
+
+/// 持续秒阈值：一簇文字至少要跨多少秒才算「长时间存在」。
+pub const WATERMARK_T_MIN_SEC: i64 = 30;
+/// 覆盖率阈值：命中格数 / manifest.count 至少多少才算稳定出现。
+pub const WATERMARK_C_MIN: f64 = 0.6;
+/// OCR 最小文字长度：滤掉噪点单字。
+pub const WATERMARK_MIN_TEXT_LEN: usize = 2;
+
+/// 一簇跨格命中的时间证据。纯值对象，便于单测与静态判据读取。
+#[derive(Debug, Clone, PartialEq)]
+pub struct WatermarkSpan {
+    pub first_t: i64,
+    pub last_t: i64,
+    pub span_sec: i64,
+    pub coverage: f64,
+}
+
+/// 时间判据（规格 §6.1）：`firstT=min(index)*interval`、`lastT=max(index)*interval`、
+/// `spanSec=lastT-firstT`、`coverage=命中格数/count`；入选需同时满足
+/// `spanSec>=T_min && coverage>=C_min`。短期字幕/片尾滚动字 span 短、coverage 低 ⇒ 排除。
+///
+/// 纯函数：不读文件、不 spawn ffmpeg、不碰 DB（I2）。OCR 文字长度过滤在调用方做。
+pub fn watermark_span(frame_indices: &[u32], interval: i64, count: u32) -> Option<WatermarkSpan> {
+    if frame_indices.is_empty() || count == 0 || interval <= 0 {
+        return None
+    }
+    let first = *frame_indices.iter().min()?;
+    let last = *frame_indices.iter().max()?;
+    let first_t = (first as i64) * interval;
+    let last_t = (last as i64) * interval;
+    Some(WatermarkSpan {
+        first_t,
+        last_t,
+        span_sec: last_t - first_t,
+        coverage: frame_indices.len() as f64 / count as f64,
+    })
+}
+
+/// 候选是否入选：时间判据 + 最小文字长度（规格 §6.2）。机器到此为止，不判原厂/第三方。
+pub fn watermark_candidate_admits(span: &WatermarkSpan, text: &str) -> bool {
+    let text_len = text.trim().chars().count();
+    text_len >= WATERMARK_MIN_TEXT_LEN
+        && span.span_sec >= WATERMARK_T_MIN_SEC
+        && span.coverage >= WATERMARK_C_MIN
+}
+
 /// 每条目雪碧图的进程内生成锁（悬停首请求可能同时到达，避免并发起 ffmpeg 风暴）。
 static SPRITE_LOCKS: std::sync::LazyLock<
     tokio::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>,
@@ -7651,6 +7700,309 @@ pub async fn media_item_sprite_frame(
         HeaderValue::from_static("private, max-age=86400"),
     );
     Ok(res)
+}
+
+// ---- BUG-1230：水印候选端点（候选表只存证据；原厂/第三方裁定权 100% 在人） ----
+
+/// 候选「忽略」态。与 `media_item.watermark_verdict` 的三态**正交**：
+/// 0/1/2 是人工裁定（未裁定/原厂/第三方脏），3 只表示「这条候选不必再看」，
+/// 不写回媒体条目、也不参与筛选谓词（规格 §2/§4.2）。
+const WATERMARK_CANDIDATE_IGNORED: i64 = 3;
+
+/// 候选行 → JSON 视图。时间/覆盖字段来自入库时的聚类证据，这里只读不改。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatermarkCandidateView {
+    pub id: i64,
+    pub item_id: i64,
+    pub text: String,
+    pub bbox_x: i64,
+    pub bbox_y: i64,
+    pub bbox_w: i64,
+    pub bbox_h: i64,
+    pub first_t: i64,
+    pub last_t: i64,
+    pub span_sec: i64,
+    pub coverage: f64,
+    pub frame_indices: Vec<u32>,
+    pub verdict: i64,
+    pub decided_by: Option<String>,
+    pub decided_at: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WatermarkCandidatesQuery {
+    /// 是否连「已忽略」候选一起返回。默认否，避免用户每次都重看忽略项。
+    #[serde(default, rename = "includeIgnored")]
+    include_ignored: bool,
+}
+
+/// 与 `/sprite/meta` 完全同口径的**纯读**：只读已落盘 manifest + jpg，
+/// 不调用 `ensure_sprite_manifest()`、不 spawn ffmpeg（BUG-1230 I2 / BUG-1201 M5）。
+async fn read_sprite_manifest_pure(st: &Arc<AppState>, id: i64) -> Result<SpriteManifest, ApiError> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let dir = sprite_dir(st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let (jpg, json) = sprite_files(&dir, &key);
+    let text = tokio::fs::read_to_string(&json)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
+    let manifest = serde_json::from_str::<SpriteManifest>(&text)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite manifest invalid"))?;
+    if tokio::fs::metadata(&jpg).await.is_err() {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "sprite image not generated yet",
+        ));
+    }
+    Ok(manifest)
+}
+
+fn watermark_candidate_from_row(row: &libsql::Row) -> Result<WatermarkCandidateView, ApiError> {
+    let raw = row
+        .get::<String>(11)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &format!("frame_indices: {e}")))?;
+    let frame_indices = serde_json::from_str::<Vec<u32>>(&raw).map_err(|e| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("candidate frame_indices invalid: {e}"),
+        )
+    })?;
+    Ok(WatermarkCandidateView {
+        id: row.get(0).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        item_id: row.get(1).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        text: row.get(2).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        bbox_x: row.get(3).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        bbox_y: row.get(4).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        bbox_w: row.get(5).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        bbox_h: row.get(6).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        first_t: row.get(7).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        last_t: row.get(8).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        span_sec: row.get(9).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        coverage: row.get(10).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        frame_indices,
+        verdict: row.get(12).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        decided_by: row.get(13).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        decided_at: row.get(14).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        created_at: row.get(15).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+    })
+}
+
+/// GET /api/media/items/:id/watermark/candidates —— 纯读候选列表，按持续秒倒序。
+/// 只查候选表，绝不参与 `GET /api/media/items?watermarkVerdict=` 筛选谓词（I3）。
+pub async fn media_watermark_candidates(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Query(q): Query<WatermarkCandidatesQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    st.store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let mut rows = st
+        .store
+        .conn
+        .query(
+            "SELECT id, item_id, text, bbox_x, bbox_y, bbox_w, bbox_h,
+                    first_t, last_t, span_sec, coverage, frame_indices,
+                    verdict, decided_by, decided_at, created_at
+               FROM media_watermark_candidate
+              WHERE item_id = ?1 AND (?2 = 1 OR verdict <> ?3)
+              ORDER BY span_sec DESC, first_t DESC, id DESC",
+            params![id, i64::from(q.include_ignored), WATERMARK_CANDIDATE_IGNORED],
+        )
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-candidates-read", &e))?;
+    let mut candidates = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-candidates-row", &e))?
+    {
+        candidates.push(watermark_candidate_from_row(&row)?);
+    }
+    Ok(Json(json!({
+        "ok": true,
+        "itemId": id,
+        "candidates": candidates,
+    })))
+}
+
+/// POST /api/media/items/:id/watermark/detect —— 检测入口骨架。
+///
+/// 规格 §7 的 OCR 引擎（A 插件 / B 内嵌 / C 夹具）尚未拍板，**绝不静默出空候选**：
+/// 这里先纯读 manifest 证明时间轴可用，再以带稳定 code 的 503 明确报「未配置识别引擎」。
+/// 不调用 `ensure_sprite_manifest()`、不 spawn ffmpeg（I2），机器也不写 verdict（I1）。
+pub async fn detect_media_watermark_candidates(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    st.store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let manifest = read_sprite_manifest_pure(&st, id).await?;
+    Err(ApiError::with_code(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "watermark-ocr-engine-unavailable",
+        &format!(
+            "未配置识别引擎：雪碧图时间轴可读（{} 格），但水印文字识别需先拍板 OCR 路线；不静默返回空候选",
+            manifest.count
+        ),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WatermarkCandidatePatch {
+    /// 0 未裁定 / 1 原厂 / 2 第三方脏。忽略走 DELETE，不在这里混语义。
+    pub verdict: i64,
+}
+
+/// PATCH /api/media/items/:id/watermark/candidates/:cid —— 人工裁定唯一写入口。
+///
+/// 候选表与 `media_item.watermark_verdict` 同事务写；只有**请求体**能给出 verdict，
+/// 检测路径碰不到本函数（I1）。写后广播 `MediaChanged`，详情会话缓存立即失效。
+pub async fn decide_media_watermark_candidate(
+    State(st): State<Arc<AppState>>,
+    Path((id, cid)): Path<(i64, i64)>,
+    Json(body): Json<WatermarkCandidatePatch>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !crate::media::is_valid_watermark_verdict(body.verdict) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "verdict must be one of: 0 (unknown), 1 (original), 2 (dirty); use DELETE to ignore",
+        ));
+    }
+    st.store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let found = st
+        .store
+        .row_opt(
+            "SELECT verdict FROM media_watermark_candidate WHERE id = ?1 AND item_id = ?2",
+            params![cid, id],
+        )
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-candidate-find", &e))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "watermark candidate not found"))?;
+    let _old_verdict = found
+        .get::<i64>(0)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+
+    let now = now_ms();
+    let decided_by: Option<String> = if body.verdict == 0 { None } else { Some("manual".to_string()) };
+    let decided_at: Option<i64> = if body.verdict == 0 { None } else { Some(now) };
+
+    st.store
+        .conn
+        .execute("BEGIN IMMEDIATE", ())
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-decide-begin", &e))?;
+    let result: Result<serde_json::Value, ApiError> = async {
+        st.store
+            .conn
+            .execute(
+                "UPDATE media_watermark_candidate
+                    SET verdict = ?1, decided_by = ?2, decided_at = ?3
+                  WHERE id = ?4 AND item_id = ?5",
+                params![body.verdict, decided_by, decided_at, cid, id],
+            )
+            .await
+            .map_err(|e| media_write_error(&st, "watermark-candidate-decide", &e))?;
+        // 与 PATCH /api/media/items/:id 同一个更新内核（含三态校验后的值、同一连接）。
+        let patch = ItemPatch {
+            watermark_verdict: Some(body.verdict),
+            ..Default::default()
+        };
+        let ok = st
+            .store
+            .update_media_item(id, &patch)
+            .await
+            .map_err(|e| media_write_error(&st, "watermark-item-verdict", &e))?;
+        if !ok {
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "media item not found"));
+        }
+        Ok(json!({
+            "ok": true,
+            "itemId": id,
+            "candidateId": cid,
+            "verdict": body.verdict,
+            "itemVerdictWritten": true,
+        }))
+    }
+    .await;
+
+    match result {
+        Ok(payload) => match st.store.conn.execute("COMMIT", ()).await {
+            Ok(_) => {
+                emit_media_changed(
+                    &st,
+                    json!({"itemId": id, "reason": "watermark-candidate-decided"}),
+                );
+                Ok(Json(payload))
+            }
+            Err(e) => {
+                let _ = st.store.conn.execute("ROLLBACK", ()).await;
+                Err(media_write_error(&st, "watermark-decide-commit", &e))
+            }
+        },
+        Err(e) => {
+            let _ = st.store.conn.execute("ROLLBACK", ()).await;
+            Err(e)
+        }
+    }
+}
+
+/// DELETE /api/media/items/:id/watermark/candidates/:cid —— 忽略候选（verdict=3）。
+///
+/// 忽略只改候选表的「不必再看」标记，**不写 `media_item.watermark_verdict`**，
+/// 也就不影响媒体库筛选结果；证据仍留存，`?includeIgnored=true` 可查回。
+pub async fn ignore_media_watermark_candidate(
+    State(st): State<Arc<AppState>>,
+    Path((id, cid)): Path<(i64, i64)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    st.store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let found = st
+        .store
+        .row_opt(
+            "SELECT 1 FROM media_watermark_candidate WHERE id = ?1 AND item_id = ?2",
+            params![cid, id],
+        )
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-candidate-find", &e))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "watermark candidate not found"))?;
+    let _ = found;
+    st.store
+        .conn
+        .execute(
+            "UPDATE media_watermark_candidate
+                SET verdict = ?1, decided_by = NULL, decided_at = NULL
+              WHERE id = ?2 AND item_id = ?3",
+            params![WATERMARK_CANDIDATE_IGNORED, cid, id],
+        )
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-candidate-ignore", &e))?;
+    Ok(Json(json!({
+        "ok": true,
+        "itemId": id,
+        "candidateId": cid,
+        "ignored": true,
+        "itemVerdictWritten": false,
+    })))
 }
 
 // ---- BUG-1201：显式「生成浏览图」批量端点（唯一生成真源仍是 ensure_sprite_manifest） ----
@@ -21986,5 +22338,59 @@ mod ohc_route_tests {
         assert_eq!(ohc_seekable(b"xxmoovxxmdatxx", 1), 1);
         assert_eq!(ohc_seekable(b"xxmdatxxmoovxx", 1), 0);
         assert_eq!(ohc_seekable(b"xxmoovxxmdatxx", 2), 0);
+    }
+}
+
+// ---- BUG-1230：水印候选时间判据单测 ----
+#[cfg(test)]
+mod watermark_candidate_tests {
+    use super::*;
+
+    #[test]
+    fn span_from_indices_uses_manifest_interval() {
+        // 第 0 格 t=0、第 9 格 t=90（interval=10）。
+        let span = watermark_span(&[0, 1, 2, 9], 10, 10).unwrap();
+        assert_eq!(span.first_t, 0);
+        assert_eq!(span.last_t, 90);
+        assert_eq!(span.span_sec, 90);
+        assert!((span.coverage - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn long_lasting_watermark_is_admitted() {
+        let all: Vec<u32> = (0..10).collect();
+        let span = watermark_span(&all, 10, 10).unwrap();
+        assert_eq!(span.span_sec, 90);
+        assert!((span.coverage - 1.0).abs() < 1e-9);
+        assert!(watermark_candidate_admits(&span, "第三方水印"));
+    }
+
+    #[test]
+    fn short_subtitle_is_excluded_by_low_coverage() {
+        // 片尾滚动字只在第 5 格出现：span=0、coverage=0.1 ⇒ 排除。
+        let span = watermark_span(&[5], 10, 10).unwrap();
+        assert_eq!(span.span_sec, 0);
+        assert!(!watermark_candidate_admits(&span, "字幕文字"));
+    }
+
+    #[test]
+    fn sparse_long_text_is_excluded_by_coverage() {
+        // 跨 90s 但只 4/10 格命中 ⇒ coverage 0.4 < C_min 0.6 ⇒ 排除。
+        let span = watermark_span(&[0, 1, 2, 9], 10, 10).unwrap();
+        assert!(!watermark_candidate_admits(&span, "稀疏文字"));
+    }
+
+    #[test]
+    fn one_char_noise_is_excluded() {
+        let all: Vec<u32> = (0..10).collect();
+        let span = watermark_span(&all, 10, 10).unwrap();
+        assert!(!watermark_candidate_admits(&span, "字"));
+    }
+
+    #[test]
+    fn invalid_inputs_yield_no_span() {
+        assert!(watermark_span(&[], 10, 10).is_none());
+        assert!(watermark_span(&[0], 10, 0).is_none());
+        assert!(watermark_span(&[0], 0, 10).is_none());
     }
 }

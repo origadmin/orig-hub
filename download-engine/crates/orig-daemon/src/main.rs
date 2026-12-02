@@ -242,6 +242,7 @@ async fn main() {
             "[daemon] engine task store unavailable; download records will NOT survive a restart"
         );
     }
+    stage("engine task store opened"); // BUG-1217 P0：state built 分段计时
     // BUG-805 / D2-A + D2-B：daemon 打开**自己的**媒体库
     // （`<data_dir>/media/media_library.db`），不再与 TG 插件共用
     // `<data_dir>/tg/store.db` 连接；`/api/media/*` 的注册权也已归 daemon。
@@ -263,6 +264,7 @@ async fn main() {
             None
         }
     };
+    stage("daemon media store opened"); // BUG-1217 P0
     // BUG-805 / D2-B：daemon 自己装配媒体 handler 的 state。
     //
     // 关键点：这里**没有** MTProto 客户端 —— 用诚实空对象 + `Availability::Unavailable`，
@@ -305,6 +307,7 @@ async fn main() {
             None
         }
     };
+    stage("media handler state built"); // BUG-1217 P0（内含 BUG-304/309 对账）
     // BUG-805 / D2-B：转码任务的消费者必须跟**注册它的宿主**在同一个进程。
     // `/api/media/transcode/*` 已归 daemon，若只有 orig-tg 在旧库上跑调度器，
     // 前端提交到 daemon 的任务会写进新库 `transcode_job` 然后永久排队 ——
@@ -327,11 +330,13 @@ async fn main() {
     // 时 restore() 会如实把 enabled 置回 false（feature-share.md §6，不假绿）。
     // 放在所有其它 spawn 之前：它只 bind 一次，失败也不影响下载内核可用性。
     state.share.restore(state.clone()).await;
+    stage("share listener restored"); // BUG-1217 P0
 
     // M6/F8（装上即可用）：daemon 重启后按注册表 enabled 恢复 service 插件进程。
     // 核心服务可用性不受单个插件影响——恢复失败只记日志，不阻断 listen。
     // 放在 axum::serve 之前，保证 APP 一连上 /api/config 时插件已在拉起队列中。
     state.restore_registry_plugins().await;
+    stage("registry plugins restore queued"); // BUG-1217 P0
     // BUG-1218 P0：注册表插件运行期 watchdog。restore 只覆盖启动瞬间；
     // 进程退出后的自愈与限频重启由这条常驻任务负责，通用、不认插件 id。
     {
@@ -344,6 +349,7 @@ async fn main() {
         orig_media::routes::spawn_transcode_repair_loop(ms);
         eprintln!("[daemon] media transcode scheduler + repair loop started on daemon-owned store");
     }
+    stage("transcode scheduler started"); // BUG-1217 P0
 
     // TG 可选插件：按配置拉起 orig-tg 子进程（注入主配置代理）。
     //

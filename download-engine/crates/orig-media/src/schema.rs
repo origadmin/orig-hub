@@ -52,6 +52,7 @@ pub const MEDIA_RUNTIME_TABLES: &[&str] = &[
     "app_setting",
     "transcode_job",
     "media_organize_snapshot",
+    "media_watermark_candidate",
 ];
 
 /// 属于 **TG 插件域**的表。用于反向证伪：迁移后新库里一张都不许出现。
@@ -178,6 +179,30 @@ pub const CORE_DDL: &str = r#"
             PRIMARY KEY (item_id, ohc_id)
         );
         CREATE INDEX IF NOT EXISTS idx_media_ohc_membership_item ON media_ohc_membership(item_id);
+        -- BUG-1230：水印候选（检测证据 + 人工裁定）。只存证据，不参与筛选；
+        -- 筛选真源仍是 media_item.watermark_verdict。登记进 MEDIA_RUNTIME_TABLES
+        -- （随库复制、不清零），不进 MEDIA_TABLES 历史迁移校验清单。
+        CREATE TABLE IF NOT EXISTS media_watermark_candidate (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id       INTEGER NOT NULL,
+            text          TEXT NOT NULL,
+            bbox_x        INTEGER NOT NULL,
+            bbox_y        INTEGER NOT NULL,
+            bbox_w        INTEGER NOT NULL,
+            bbox_h        INTEGER NOT NULL,
+            first_t       INTEGER NOT NULL,
+            last_t        INTEGER NOT NULL,
+            span_sec      INTEGER NOT NULL,
+            coverage      REAL NOT NULL,
+            frame_indices TEXT NOT NULL,
+            verdict       INTEGER NOT NULL DEFAULT 0,
+            decided_by    TEXT,
+            decided_at    INTEGER,
+            created_at    INTEGER NOT NULL,
+            FOREIGN KEY(item_id) REFERENCES media_item(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_watermark_candidate_item
+            ON media_watermark_candidate(item_id, span_sec DESC);
         "#;
 
 /// 建表（幂等）。`orig-tg` 与 `orig-daemon` 共用这一份，DDL 不再有第二个所有者。

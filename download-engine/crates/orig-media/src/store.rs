@@ -1251,6 +1251,13 @@ impl Store {
     pub async fn open(path: impl AsRef<Path>) -> libsql::Result<Self> {
         let db_path = path.as_ref().to_path_buf();
         let conn = libsql::Builder::new_local(path).build().await?.connect()?;
+        // BUG-1217 P0：Store::open 内部耗时从连接建立起算，基准与 daemon 的
+        // `[daemon][boot]` 不同，日志前缀区分，禁止混算。
+        let t_open = std::time::Instant::now();
+        let boot = |name: &str| {
+            eprintln!("[store][boot] +{:>6}ms {}", t_open.elapsed().as_millis(), name)
+        };
+        boot("conn opened");
         // BUG-274：库默认是 **rollback journal** 模式 —— 每次写事务都要建/删 `-journal`
         // 文件并两次 fsync（库在 `%APPDATA%`，还会被安全软件实时扫描），而缓存 worker
         // 每条目要写十几次 ⇒ 播放侧的读请求落在这个窗口里就等。WAL 让读不再被写阻塞，
@@ -1456,6 +1463,7 @@ impl Store {
         }
         // 媒体资料库（内容/剧集/标签）：与 TG 流水同库、职责分离。
         crate::media::migrate(&conn).await?;
+        boot("schema migrations done");
         let store = Self {
             conn,
             db_path,
@@ -1492,6 +1500,7 @@ impl Store {
                 eprintln!("[store] BUG-304: reconcile_unfiled_items failed (non-fatal): {e}");
             }
         }
+        boot("BUG-304 reconcile done");
         // BUG-1076：启动对账 —— 把「已登记入库（有字节）但无 cache_task 索引行」的
         // 存量条目补建终态归档行，收敛三态脱离。成因是历史 alreadyIngested 短路 /
         // 缓存管理显式删行，二者都只动 media_item 一侧。按 chat 分组逐批补建，幂等；
@@ -1505,6 +1514,7 @@ impl Store {
                 eprintln!("[store] BUG-1076: reconcile_ingested_index_rows failed (non-fatal): {e}");
             }
         }
+        boot("BUG-1076 index reconcile done");
         // D24-A / BUG-309（M2-T09 · T05 启动对账）：`media_blob.refcount` 是**可重算
         // 派生值**（blob-store-design C5）——崩溃 / 手工改库 / 跨版本升级都可能让它
         // 与「`media_item.content_hash` 的实际引用数」对不上。每次启动重算一次，
@@ -1522,6 +1532,7 @@ impl Store {
                 eprintln!("[store] BUG-309: recount_blobs failed (non-fatal): {e}");
             }
         }
+        boot("BUG-309 recount done");
         Ok(store)
     }
 

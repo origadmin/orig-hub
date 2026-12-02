@@ -60,6 +60,9 @@
 **等确认、等 dev/bin 验收、等常驻服务重启、等 push 批准都不许中断回合**：
 该项挂 `BLOCKED:CONFIRM` / `WAIT:USER`，队列立即取下一条；只在 `READY=0` 时停下汇报，
 汇报是续跑点，用户回一条即自动恢复该项。规格 `docs/rules/continuous-flow.md`。
+**`WAIT:ASYNC` 是异步确认挂起态**（2026-12-02 裁定）：平时不跑会话、不按沉默关闭，
+只在用户说「批量确认」时按编号 OK/NG 收口；规则 `docs/rules/bug-registry.md §七.6`，
+工具 `scripts/bug_async_confirm.py`。
 
 **唯一入口（2026-11-06 用户裁定：「完全无法确认，从哪开始，怎么开始，哪个 BUG」）**：
 `开始` 后「取队首」只认 `python scripts/check_bug_content.py --next` —— 它实读 git-bug，

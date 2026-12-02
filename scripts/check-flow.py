@@ -3,7 +3,7 @@
 
 --sync       生成 docs/bugs/QUEUE.md（本地生成物，AGENTS.md §6.2 不入库）
 --check      校验队列：编号真实 / 禁空引用 / 挂起三段 / 待拍板 ≤3
---self-test  反向证伪：4 反例各自必败 + 1 正例零报错
+--self-test  反向证伪：7 反例各自必败 + 1 正例零报错（含 WAIT:ASYNC 缺三段）
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATES = {"READY", "WAIT:USER", "WAIT:USER:REPLACE", "BLOCKED:CONFIRM",
+STATES = {"READY", "WAIT:USER", "WAIT:USER:REPLACE", "WAIT:ASYNC", "BLOCKED:CONFIRM",
           "CANCELLED", "DONE"}
 ITEM_RE = re.compile(r"^- ((?:BUG|TASK-WIP|PENDING)-\d+)\s*\|(.*)$")
 BUG_RE = re.compile(r"\bBUG-\d{3}\b")
@@ -160,7 +160,9 @@ def build_queue(root: str) -> str:
         "",
         RESOLVED_TEXT,
         "- 说明:bin 更新占用时新增挂起态 `WAIT:USER:REPLACE`（同意）与 `CANCELLED`（取消），"
-        "两者都带三段、都不阻塞后续项；见 docs/rules/dev-efficiency.md §二",
+        "两者都带三段、都不阻塞后续项；见 docs/rules/dev-efficiency.md §二；"
+        "2026-12-02 再增 `WAIT:ASYNC`（异步批量确认，平时不跑会话、沉默不是 OK），"
+        "见 docs/rules/bug-registry.md §七.6",
         "",
         "## 1. P1 未提交半成品（先让工作树干净）",
         "",
@@ -178,7 +180,7 @@ def build_queue(root: str) -> str:
         why = "；".join(reasons.get(b, [])[:2]) or "有效未修，缺根因与方案"
         out.append(line(b, "READY", "分析", why,
                         "补 `## 关联` 前期文档依存 → `## 根因`（含可证伪假设）→ ≥2 方案 → 执行 → `## 验收证据`"))
-    out += ["", "## 3. P4 已修待用户 dev/bin 验收（WAIT:USER，不阻塞）", ""]
+    out += ["", "## 3. P4 已修待用户 dev/bin 验收（WAIT:USER / WAIT:ASYNC，不阻塞）", ""]
     for b in d:
         out.append(line(b, "WAIT:USER", "关闭", "已修，等用户按编号验收签收",
                         f"`python scripts/bug-confirm.py ok {b}` 后 git-bug close",
@@ -208,7 +210,7 @@ def validate(text: str, root: str) -> list[str]:
     errors: list[str] = []
     section = ""
     pending = 0
-    counts = {"READY": 0, "WAIT:USER": 0, "WAIT:USER:REPLACE": 0,
+    counts = {"READY": 0, "WAIT:USER": 0, "WAIT:USER:REPLACE": 0, "WAIT:ASYNC": 0,
               "BLOCKED:CONFIRM": 0, "CANCELLED": 0, "DONE": 0}
     for lineno, raw in enumerate(text.splitlines(), 1):
         m = SECTION_RE.match(raw)
@@ -242,18 +244,20 @@ def validate(text: str, root: str) -> list[str]:
         else:
             counts[state] += 1
         # 挂起必须三段
-        if state in ("WAIT:USER", "WAIT:USER:REPLACE", "BLOCKED:CONFIRM"):
+        if state in ("WAIT:USER", "WAIT:USER:REPLACE", "WAIT:ASYNC", "BLOCKED:CONFIRM"):
             for k in ("因果", "处置", "请求"):
                 if not kv.get(k):
                     errors.append(f"L{lineno} {item_id} 挂起项缺「{k}」段")
         if section.startswith("0.") and state in ("WAIT:USER", "WAIT:USER:REPLACE",
-                                                  "BLOCKED:CONFIRM"):
+                                                  "WAIT:ASYNC", "BLOCKED:CONFIRM"):
             pending += 1
     if pending > 3:
         errors.append(f"§0 待拍板 {pending} 条，超过 AGENTS.md §8 的 3 条上限")
-    hold = counts["WAIT:USER"] + counts["WAIT:USER:REPLACE"] + counts["BLOCKED:CONFIRM"]
+    hold = (counts["WAIT:USER"] + counts["WAIT:USER:REPLACE"]
+            + counts["WAIT:ASYNC"] + counts["BLOCKED:CONFIRM"])
     print(f"QUEUE READY={counts['READY']} WAIT={counts['WAIT:USER']} "
-          f"REPLACE={counts['WAIT:USER:REPLACE']} BLOCKED={counts['BLOCKED:CONFIRM']} "
+          f"REPLACE={counts['WAIT:USER:REPLACE']} ASYNC={counts['WAIT:ASYNC']} "
+          f"BLOCKED={counts['BLOCKED:CONFIRM']} "
           f"CANCELLED={counts['CANCELLED']} DONE={counts['DONE']} "
           f"pending={pending} remaining={counts['READY'] + hold}")
     return errors
@@ -261,19 +265,19 @@ def validate(text: str, root: str) -> list[str]:
 
 def self_test(root: str) -> int:
     ok_head = "# queue\n\n## 2. A\n\n"
-    bug = "BUG-001"
-    p = os.path.join(root, "docs", "bugs", bug + ".md")
-    existed = os.path.isfile(p)
+    bug = "BUG-001"  # 仅用于反例；正例用 PENDING-001，避免依赖已迁出的 md 档
     cases = [
         ("T1 缺处置", ok_head + f"- {bug} | 状态:READY | 现象:有现象 | 处置: \n", True),
         ("T2 幽灵编号", ok_head + "- BUG-999 | 状态:READY | 现象:x | 处置:y\n", True),
         ("T3 挂起缺三段", ok_head + f"- {bug} | 状态:WAIT:USER | 现象:x | 处置:y\n", True),
         ("T4 待拍板超 3 条", "## 0. 挂起\n\n" + (PENDING_TEXT + "\n") * 4, True),
-        ("T5 正例", ok_head + f"- {bug} | 状态:READY | 现象:有现象 | 处置:有处置\n", False),
+        ("T5 正例", ok_head + "- PENDING-001 | 状态:READY | 现象:有现象 | 处置:有处置\n", False),
         ("T6 REPLACE 挂起缺三段",
          ok_head + f"- {bug} | 状态:WAIT:USER:REPLACE | 现象:x | 处置:y\n", True),
         ("T7 定案项不得伪装成待拍板",
          "## 0. 已定案\n\n" + RESOLVED_TEXT + "\n", False),
+        ("T8 WAIT:ASYNC 挂起缺三段",
+         ok_head + f"- {bug} | 状态:WAIT:ASYNC | 现象:x | 处置:y\n", True),
     ]
     passed = 0
     for name, text, expect_fail in cases:
