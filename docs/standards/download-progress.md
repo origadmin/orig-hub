@@ -44,10 +44,15 @@ ref: docs/standards/style.md（仅规定选择框尺寸与选择条形态，不�
 
 ## 3. 进度与状态分离（铁律）
 
-- 进度条**只表达传输量**，颜色固定（`bg-accent`）。
-  > **颜色已由 `download-row.md` §2 更新**：用户 2026-10-29 裁定「下载进度应该显示绿色进度条」⇒
-  > 下载/入库传输进度用 `tone="success"`（绿）。本条的「不随**状态**变色」仍然有效 ——
-  > 绿是「这是传输进度」的固定色，不是「成功/失败」的状态色。
+- 进度条**数值**只表达传输量；**颜色**跟随结果状态（BUG-1213，用户 2026-12-01 裁定）。
+  - 在途（`downloading` / `queued` / `running`…）→ `tone="success"`（绿）。
+  - 停住（`interrupted` / `cancelled`）→ `tone="warning"`（琥珀）。
+  - 失败（`error` / `failed`）→ `tone="danger"`（红）。
+  - 唯一真源：`tauri-shell/src/components/ui/progress.tsx` 的 `taskProgressTone()` +
+    `progressToneClass()`；列表行与明细 Sheet 都从这里取，禁止各自写三元。
+  - **旧条款已作废**：此前「下载进度应该显示绿色进度条 / 绿不随状态变色」导致失败行
+    维持满格绿条，用户定性为「绿色错误 = 基础逻辑认知错误」。颜色必须说结果，
+    数值说传输量，二者不混在同一处。
 - 状态由**独立 Badge**（`DownloadItem.tsx:144` 的 `statusMeta`）承载，与进度条为不同 DOM 节点、固定位置。
 - "下载就是下载"：downloading 行的进度条只画下载进度；paused 时进度条停在当前值 + Badge 显「已暂停」，**不要**把条改成别的东西或混进状态文案。
 - 速度 / ETA / 块数等传输细节作为进度条**下方独立一行文字**，不与进度条叠合。

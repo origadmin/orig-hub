@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, FileWarning } from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
-import { Progress } from '../../components/ui/progress'
+import { Progress, taskProgressTone } from '../../components/ui/progress'
 import { RowCheckbox } from '../../components/ui/selection-bar'
 import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
 import { copyToClipboard } from '../../lib/env'
@@ -127,10 +127,18 @@ export function TaskRow({
   errorReport,
   sheet,
 }: TaskRowProps) {
+  /**
+   * BUG-1213：进度条颜色跟随**结果状态**（失败红 / 中断取消琥珀 / 在途绿）。
+   * 两来源状态词表在此一处收敛：引擎行用 `error|cancelled|interrupted`，
+   * TG 入库行用 `failed|interrupted|cancelled`。数值仍只表达传输量，
+   * 不把失败原因混进条内文案（错误内容只在主动索取的容器里）。
+   */
+  const progressTone = taskProgressTone(status)
   return (
     <div
       data-testid={testId}
       data-status={status}
+      data-progress-tone={progressTone}
       data-selected={selected ? '1' : '0'}
       {...(attrs ?? {})}
       className={
@@ -200,7 +208,7 @@ export function TaskRow({
           旧条款「非活跃时整段隐藏」已由 docs/standards/value-slot-standard.md 覆盖。 */}
       <div className="mt-3 flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <Progress value={progress} animated={active} tone="success" />
+          <Progress value={progress} animated={active} tone={progressTone} />
         </div>
         <ValueSlot
           label={speedLabel}

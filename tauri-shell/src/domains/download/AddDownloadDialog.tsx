@@ -280,41 +280,45 @@ export function AddDownloadDialog({ open, onClose }: Props) {
             )}
           </div>
 
-          {/* BUG-935 互斥模型：显示值来自引擎 proxy 视图，不写死「沿用全局」 */}
+          {/*
+            BUG-1213「开关一行」：代理 / 自动分类 / 覆盖三项各占一整块卡片时，
+            4 个设置项把对话框撑成长条，用户第 N 次指出「排版基础认知错误」。
+            这里改为同一行内的等权紧凑项：每项的 label 与控件仍在同一行（读法不变），
+            但四项共用一条边框、窄视口自动折行。CDN 三态 + 源列表无法压进一行，
+            保持独立块。所有 testid 原样保留，既有验收不断。
+          */}
           <div
-            className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-2/40 p-2.5"
-            data-testid="add-dialog-proxy-source"
+            className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border border-border-subtle bg-surface-2/40 p-2.5"
+            data-testid="add-dialog-settings-row"
           >
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-fg-mid">{t('download.addDialog.proxy')}</p>
-              <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
-                {t('download.addDialog.proxyHint')}
-              </p>
+            {/* BUG-935 互斥模型：显示值来自引擎 proxy 视图，不写死「沿用全局」 */}
+            <div className="flex min-w-0 items-center gap-2" data-testid="add-dialog-proxy-source">
+              <span className="shrink-0 text-xs font-medium text-fg-mid" title={t('download.addDialog.proxyHint')}>
+                {t('download.addDialog.proxy')}
+              </span>
+              <span
+                className="shrink-0 rounded bg-surface px-2 py-0.5 text-[11px] text-muted"
+                data-testid="add-dialog-proxy-badge"
+              >
+                {proxyBadge}
+              </span>
             </div>
-            <span
-              className="shrink-0 rounded bg-surface px-2 py-0.5 text-[11px] text-muted"
-              data-testid="add-dialog-proxy-badge"
-            >
-              {proxyBadge}
-            </span>
-          </div>
 
-          {/* 自动分类（R3） */}
-          <div className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-2/40 p-2.5">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-fg-mid">{t('download.addDialog.autoClassify')}</p>
-              <p className="mt-0.5 text-[10px] leading-relaxed text-muted">{t('download.addDialog.autoClassifyHint')}</p>
+            {/* 自动分类（R3） */}
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-xs font-medium text-fg-mid" title={t('download.addDialog.autoClassifyHint')}>
+                {t('download.addDialog.autoClassify')}
+              </span>
+              <Switch checked={classify} onChange={setClassify} />
             </div>
-            <Switch checked={classify} onChange={setClassify} />
-          </div>
 
-          {/* 覆盖下载 */}
-          <div className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-2/40 p-2.5">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-fg-mid">{t('download.addDialog.overwrite')}</p>
-              <p className="mt-0.5 text-[10px] leading-relaxed text-muted">{t('download.addDialog.overwriteHint')}</p>
+            {/* 覆盖下载 */}
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-xs font-medium text-fg-mid" title={t('download.addDialog.overwriteHint')}>
+                {t('download.addDialog.overwrite')}
+              </span>
+              <Switch checked={overwrite} onChange={setOverwrite} />
             </div>
-            <Switch checked={overwrite} onChange={setOverwrite} />
           </div>
 
           {/* BUG-992 CDN 加速选择块：常显；无源时禁用 + 直出原因（取不到 ≠ 没有） */}

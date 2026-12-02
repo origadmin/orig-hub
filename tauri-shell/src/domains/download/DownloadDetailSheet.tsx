@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Badge } from '../../components/ui/badge'
+import { progressToneClass, taskProgressTone } from '../../components/ui/progress'
+import { TaskError } from '../../components/ui/TaskError'
 import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
 import { getConfig } from '../../api/daemon'
 import { useStore } from '../../store/useStore'
@@ -204,11 +206,29 @@ export function DownloadDetailSheet({
           ) : null}
         </div>
 
-        {/* 该任务字节进度条 */}
+        {/*
+          BUG-1213：失败原因在**主动索取**的明细容器里可读 —— 行本身仍零错误内容
+          （BUG-975），但点开行就能看到有界摘要 + 可展开原文，不必猜「绿色错误」
+          到底卡在哪一步。与入库明细共用 `TaskError` 原语，禁止手写 text-danger。
+        */}
+        {(item.status === 'error' || item.status === 'interrupted') && item.error ? (
+          <div className="px-4 pb-2" data-testid="download-detail-error">
+            <TaskError
+              error={item.error}
+              variant="block"
+              tone={item.status === 'interrupted' ? 'warn' : 'danger'}
+              testId="download-detail-error-summary"
+            />
+          </div>
+        ) : null}
+
+        {/* 该任务字节进度条：颜色与列表行同源派生，禁止此处另写死绿条。 */}
         <div className="px-4 pb-3">
           <div className="h-2 w-full overflow-hidden rounded-full bg-border-subtle">
             <div
-              className="h-full rounded-full bg-accent transition-all duration-300"
+              className={cn('h-full rounded-full transition-all duration-300', progressToneClass(taskProgressTone(item.status)))}
+              data-testid="download-detail-progress-fill"
+              data-tone={taskProgressTone(item.status)}
               style={{ width: `${Math.min(100, item.progress)}%` }}
             />
           </div>

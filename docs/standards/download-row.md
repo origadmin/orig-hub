@@ -37,12 +37,18 @@ ref: docs/standards/download-progress.md（总进度按数量、子进度速度�
   这正是当初全选「看起来和没选一样」的成因。
 - 自身点击 `stopPropagation`，不触发整行详情 Sheet（BUG-353 纪律）。
 
-## 2. 下载进度条：绿色（tone="success"）
+## 2. 下载进度条：颜色跟随结果状态（BUG-1213，2026-12-01 用户裁定）
 
-- 下载/入库传输进度条填充色固定 `bg-success`（绿），**不是** `bg-accent`。
-- 实现：`Progress` 组件新增 `tone?: 'accent' | 'success'`，默认 `accent` 不影响其它处；
-  下载行 `<Progress ... tone="success" animated={isActive} />`、入库组同。
-- 进度值仍是 `item.progress`（字节口径 0–100）；绿条只改颜色，不改语义。
+- 进度**数值**仍是字节口径 0–100（`item.progress`）；**填充色**由结果状态决定：
+  - 在途（`downloading` / `queued` / `running`）→ `tone="success"`（绿）；
+  - 停住（`interrupted` / `cancelled`）→ `tone="warning"`（琥珀）；
+  - 失败（`error` / `failed`）→ `tone="danger"`（红）。
+- 唯一真源：`components/ui/progress.tsx` 的 `taskProgressTone(status)` + `progressToneClass(tone)`。
+  列表行 `TaskRow` 与明细 Sheet 必须从这里取，禁止各自写三元。
+- **旧条款「固定绿条 / 绿不随状态变」已作废**：失败行沿用满格绿条被用户定性为
+  「绿色错误 = 基础逻辑认知错误」，是 BUG-1213 的直接根因。
+- 失败原因不写进进度条文案（行内零错误内容，BUG-975），只在主动索取的明细里
+  用 `TaskError` 原语呈现。
 
 ### 2.1 入库组进度：两个面必须共用同一个读数（BUG-947，2026-11-13）
 
