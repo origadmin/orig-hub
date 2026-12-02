@@ -254,10 +254,12 @@ function SourceGlyph({ source }: { source: string }) {
 function SpriteThumb(props: {
   itemId: number
   onReady: () => void
+  /** BUG-1240：把预览所用的中间帧号交回父层，选图时同号落库（预览帧=落库帧=渲染帧）。 */
+  onFrameIndex?: (index: number) => void
   onFail: () => void
   className?: string
 }) {
-  const { itemId, onReady, onFail, className = '' } = props
+  const { itemId, onReady, onFrameIndex, onFail, className = '' } = props
   /**
    * BUG-1057：回调用 ref 持有，effect 只依赖 `itemId`。
    *
@@ -267,8 +269,8 @@ function SpriteThumb(props: {
    * 数千请求拖死 daemon，photo 的 /thumb 也跟着超时 ⇒ 候选全禁用（一张都换不了）。
    * ref 每次 render 同步到最新回调，但引用恒定，不触发 effect 重跑。
    */
-  const cbRef = useRef({ onReady, onFail })
-  cbRef.current = { onReady, onFail }
+  const cbRef = useRef({ onReady, onFrameIndex, onFail })
+  cbRef.current = { onReady, onFrameIndex, onFail }
   const [frame, setFrame] = useState<{
     image: string
     pos: string
@@ -310,6 +312,9 @@ function SpriteThumb(props: {
           w: m.tile_w,
           h: m.tile_h,
         })
+        // BUG-1240：预览就是第 idx 帧；把它交回父层，选中时同号写入 posterFrameIndex，
+        // 否则渲染层退到异步抽帧 + 旧图 fallback（用户「换了没反应」）。
+        cbRef.current.onFrameIndex?.(idx)
         cbRef.current.onReady()
       })
       .catch(() => {
@@ -798,6 +803,8 @@ export function SeriesDetail(props: {
    * 旧实现没有回落 ⇒ 卡片永远停在「无缩略图 + 点不动」，用户读作「点击无效」。
    */
   const [pickLoaded, setPickLoaded] = useState<Record<number, boolean>>({})
+  /** BUG-1240：候选预览所用帧号（video）；选中作本集主图时同号落库，杜绝「预览≠画面」。 */
+  const [pickFrameIndex, setPickFrameIndex] = useState<Record<number, number>>({})
   /** 该格已回落到 `/raw`（原图） */
   const [pickRaw, setPickRaw] = useState<Record<number, boolean>>({})
   /**
@@ -2143,7 +2150,19 @@ export function SeriesDetail(props: {
   const saveEpisodePoster = (episodeId: number, itemId: number | null) => {
     if (coverSaving) return
     setCoverSaving(true)
-    void patchEpisode(episodeId, { posterItemId: itemId })
+    /**
+     * BUG-1240：选 video 候选必须把**预览那一帧**的号一起写库。
+     * 只写 posterItemId（旧实现）⇒ 后端换条目时自动清帧号 ⇒ posterFrameIndex=null
+     * ⇒ 渲染层走异步 ffmpeg 抽帧、等待期 fallback 到旧图 ⇒ 用户「换了没反应」。
+     * frame 号来自 SpriteThumb 的中间帧（与候选预览同帧），纯读 `/sprite/frame/N`。
+     * photo 候选不写帧号（帧号只对 video 有意义）。
+     */
+    const patch: Parameters<typeof patchEpisode>[1] = { posterItemId: itemId }
+    if (itemId != null) {
+      const frame = pickFrameIndex[itemId]
+      if (frame != null) patch.posterFrameIndex = frame
+    }
+    void patchEpisode(episodeId, patch)
       .then(() => {
         setCoverPickOpen(false)
         onChanged()
@@ -2186,6 +2205,7 @@ export function SeriesDetail(props: {
     setPickEpisodeId(episodeId ?? coverOwner?.id ?? cur?.id ?? detail.episodes[0]?.id ?? null)
     setPickLayer('series')
     setPickLoaded({})
+    setPickFrameIndex({})
     setPickRaw({})
     // BUG-1059：每次打开换图器重置渲染批次，避免沿用上次未滚完的位置。
     setPickPool(null)
@@ -2468,6 +2488,26 @@ export function SeriesDetail(props: {
          * 生成中由 `previewBusy` 统一禁用，避免重复触发。
          */
         const canGenerate = isVideo && !ready
+        /**
+         * BUG-1236 NG 复报（2026-12-03）：「完全没法点，不是点了没反应」。
+         *
+         * 旧 `disabled = coverSaving || (previewBusy && canGenerate) || (!ready && !canGenerate)`
+         * 对 photo 候选（canGenerate=false）退化为 `disabled = !ready`，而 ready 靠
+         * `<img onLoad>` 异步回填：缩略图未加载 / 首跳失败回落原图 / 两跳都失败 ⇒
+         * pickLoaded 停在 undefined|false ⇒ 整张候选永久 disabled，用户一张都点不了。
+         * 根因是把「预览图能否显示」当成了「这张图能否被选为封面」——选中写的是
+         * itemId，与那张预览字节无关，不该被图片加载状态卡死。
+         *
+         * 新判据：选图能力只由三个真实阻断决定 ——
+         *   ① coverSaving：正在写库；
+         *   ② video 未就绪时的生成中（previewBusy && canGenerate）：防重复触发；
+         *   ③ video 加载失败且不可生成（failed && !canGenerate）：确实没有可选帧。
+         * photo 候选无论图片是否加载成功都可点，点击直接 pickImage。
+         */
+        const blocked =
+          coverSaving ||
+          (previewBusy && canGenerate) ||
+          (isVideo && failed && !canGenerate)
         // BUG-960 A：video 的就绪回调必须稳定引用，否则 SpriteThumb effect 每次 render 重跑。
         const onFrameReady = () =>
           setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
@@ -2476,10 +2516,11 @@ export function SeriesDetail(props: {
           <button
             key={c.itemId}
             type="button"
-            disabled={coverSaving || (previewBusy && canGenerate) || (!ready && !canGenerate)}
+            disabled={blocked}
             onClick={() => {
-              if (!ready) {
-                if (canGenerate) void runSpriteGenerate([c.itemId])
+              // video 未就绪 ⇒ 点「生成本集帧图」；其余（含所有 photo）一律选中。
+              if (canGenerate) {
+                void runSpriteGenerate([c.itemId])
                 return
               }
               pickImage(c.itemId)
@@ -2503,6 +2544,9 @@ export function SeriesDetail(props: {
                 key={`${c.itemId}-${previewNonce}`}
                 itemId={c.itemId}
                 onReady={onFrameReady}
+                onFrameIndex={(idx) =>
+                  setPickFrameIndex((s) => (s[c.itemId] === idx ? s : { ...s, [c.itemId]: idx }))
+                }
                 onFail={onFrameFail}
               />
             ) : (
