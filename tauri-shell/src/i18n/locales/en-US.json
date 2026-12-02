@@ -471,9 +471,9 @@
   "media.readout.registeredTitle": "Counted as registered size (not measured on disk)",
   "media.readout.truncated": "(stats truncated)",
   "media.previewFrames.open": "Generate browse frames",
-  "media.previewFrames.openHint": "Extract sprite / browse frames from this series' videos, then pick them in the cover picker",
+  "media.previewFrames.openHint": "Generate or view browse images",
   "media.previewFrames.title": "Browse frame generation",
-  "media.previewFrames.hint": "Each item is generated and stored: the sprite sheet is for cover picking, the poster is for media cards. Reopening only reads stored results; closing cancels items not yet submitted.",
+  "media.previewFrames.hint": "Generate browse images for this series; select them in the image picker.",
   "media.previewFrames.generateAll": "Generate all ({n} episodes)",
   "media.previewFrames.retryFailed": "Retry failed items",
   "media.previewFrames.progress": "Processed {done}/{total}",
@@ -2103,5 +2103,11 @@
   "media.series.coverPickGenerate": "Click to generate frames",
   "media.series.coverPickFrames": "Pick a frame",
   "media.series.coverPickFramesHint": "Click any frame to use it as this episode image. Frames come from the generated sprite; no ffmpeg is started.",
-  "media.series.coverPickFramesEmpty": "This episode has no sprite yet. Generate it first, then pick a frame."
+  "media.series.coverPickFramesEmpty": "This episode has no sprite yet. Generate it first, then pick a frame.",
+  "media.previewFrames.reasonNotGenerated": "Not generated yet",
+  "media.previewFrames.reasonPosterMissing": "Poster not saved yet",
+  "media.previewFrames.reasonManifestInvalid": "Manifest is invalid, please regenerate",
+  "media.previewFrames.reasonFrameOutOfRange": "Frame index out of range",
+  "media.previewFrames.reasonImageMissing": "Image not saved to disk",
+  "media.previewFrames.reasonUnknown": "Generation failed, please retry"
 }

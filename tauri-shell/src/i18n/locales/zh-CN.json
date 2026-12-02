@@ -471,9 +471,9 @@
   "media.readout.registeredTitle": "按登记大小统计（非磁盘实测）",
   "media.readout.truncated": "（统计已截断）",
   "media.previewFrames.open": "生成浏览图",
-  "media.previewFrames.openHint": "从本剧视频抽帧生成雪碧图与浏览图，生成后可在换图器中选用",
+  "media.previewFrames.openHint": "生成或查看本剧的浏览图",
   "media.previewFrames.title": "浏览图生成",
-  "media.previewFrames.hint": "逐条生成并落库：雪碧图供换图，浏览图供媒体库卡片；再次打开只读已存结果，关闭即取消后续未提交条目。",
+  "media.previewFrames.hint": "为本剧视频生成浏览图，生成后可在换图器中选用。",
   "media.previewFrames.generateAll": "生成全部（{n} 集）",
   "media.previewFrames.retryFailed": "重试失败项",
   "media.previewFrames.progress": "已处理 {done}/{total}",
@@ -1551,7 +1551,7 @@
   "tg.filterReingestSeason": "目标季",
   "tg.filterReingestStartNo": "起始集",
   "tg.filterReingestStartNoHint": "留空=接末尾",
-  "tg.filterReingestLandingHint": "第一条落 S{季}E{起始集}，后续依次 +1；起始集留空则接在目标剧现有最后一集之后。",
+  "tg.filterReingestLandingHint": "第一条落 S{season}E{start}，后续依次 +1；起始集留空则接在目标剧现有最后一集之后。",
   "tg.filterIngestDone": "已提交 {n} 条入库",
   "tg.filterIngestNone": "没有可入库的条目（选中的都已入库或不可入库）",
   "tg.filterIngesting": "入库中…",
@@ -2103,5 +2103,11 @@
   "media.series.coverPickGenerate": "点此生成本集帧图",
   "media.series.coverPickFrames": "选帧",
   "media.series.coverPickFramesHint": "点任意一帧作为本集主图。帧来自已生成的雪碧图，选帧不会再启动 ffmpeg。",
-  "media.series.coverPickFramesEmpty": "这一集还没有雪碧图。请先点「生成本集浏览图」，完成后再来选帧。"
+  "media.series.coverPickFramesEmpty": "这一集还没有雪碧图。请先点「生成本集浏览图」，完成后再来选帧。",
+  "media.previewFrames.reasonNotGenerated": "未生成浏览图",
+  "media.previewFrames.reasonPosterMissing": "浏览图尚未落库",
+  "media.previewFrames.reasonManifestInvalid": "生成清单损坏，请重新生成",
+  "media.previewFrames.reasonFrameOutOfRange": "所选帧超出范围",
+  "media.previewFrames.reasonImageMissing": "图片未落盘",
+  "media.previewFrames.reasonUnknown": "生成失败，请重试"
 }

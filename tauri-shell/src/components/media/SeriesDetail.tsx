@@ -431,6 +431,7 @@ import { DialogShell } from '../ui/dialog'
 import { RowCheckbox } from '../ui/selection-bar'
 import { addPollLane } from '../../lib/poller'
 import { describeUiError } from '../../lib/tgReason'
+import { describeSpriteReason } from '../../lib/spriteReason'
 import { useTranslation } from '../../i18n'
 
 /**
@@ -5922,10 +5923,10 @@ export function SeriesDetail(props: {
                       {result?.reason ? (
                         <span
                           className="min-w-0 flex-1 truncate text-[11px] text-muted"
-                          title={result.reason}
+                          title={describeSpriteReason(result.reason, t)}
                           data-testid="preview-frames-reason"
                         >
-                          {result.reason}
+                          {describeSpriteReason(result.reason, t)}
                         </span>
                       ) : null}
                     </div>
