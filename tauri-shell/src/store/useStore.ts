@@ -1009,7 +1009,14 @@ export const useStore = create<DownloadState>((set, get) => ({
      * 带 actions 的状态型通知（TG 离线等）由调用方刻意不传 ttl，保持常驻。 */
     const withTtl = n.kind === 'error' && n.ttl == null ? { ...n, ttl: DEFAULT_TOAST_TTL_MS } : n
     const normalized: AppNotification = { ...withTtl, id, createdAt: Date.now() }
+    /* BUG-1261：同一 id 且语义未变（文案/详情/ttl/动作标签）时保持原对象，
+     * 不重置 createdAt、不重推动画。状态型通知由真源变化驱动，不由 effect 重跑驱动。 */
+    const signature = (x: AppNotification) =>
+      `${x.kind}|${x.message}|${x.detail ?? ''}|${x.ttl ?? ''}|` +
+      (x.actions ?? []).map((a) => `${a.testid ?? ''}:${a.label}`).join(',')
     set((s) => {
+      const old = s.notifications.find((x) => x.id === id)
+      if (old && signature(old) === signature(normalized)) return s
       const next = s.notifications.filter((x) => x.id !== id)
       next.unshift(normalized)
       return { notifications: next }

@@ -5252,7 +5252,7 @@ const MessageBubble = memo(function MessageBubble(props: {
 })
 
 /** 入库弹窗的提交结果：归入已有剧集 / 新建剧集（二选一，不存在第三种）。 */
-export interface IngestChoice {
+interface IngestChoice {
   /** 归入已有剧集时给 id；新建时缺省 */
   seriesId?: number
   title: string
@@ -5440,7 +5440,7 @@ function writeIngestMemory(chatId: number, groupId: string | undefined, title: s
  * BUG-484 的「没有模式选择」与本节不冲突：模式不是用户选的，是**输入决定的**
  * —— 匹配到已有就是归入，匹配不到就是新建。用户不需要先声明自己在做什么。
  */
-export function FilterCacheDialog(props: {
+function FilterCacheDialog(props: {
   /** 预填名（caption 首行，可为空 ⇒ 用户必须自己起名） */
   defaultName: string
   /** 本次涉及的条目数（相册 = 组内条数） */

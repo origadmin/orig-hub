@@ -99,7 +99,7 @@ ref: docs/standards/design-doc-standard.md §4；docs/design/specs/series-detail
 - **开合单位与入口命中面积（BUG-1183，2026-11-25 用户裁定）**：展开单位是**按 `contentHash` 分组的组**（组键 `hash:<contentHash>`），每组独立开合，不同 hash 不合组。用户点的是组卡本体，不是卡片内 15px 指纹文字：组头整行与收起态 quick 行空白区都必须切换**本组**开合；原 `episode-source-group-toggle` 文字按钮保留但不再是唯一命中区；组内「在 TG 中查看 / 在浏览器打开 / 切为主版本」等动作控件不得误触发开合。
 - ~~来源行就地标记（BUG-1184，2026-11-25 用户裁定 R6）~~ **已由 BUG-1259 作废**：用户 2026-12-03 明确「功能标记是问题」，来源行动作条不再渲染 `SourceFunctionMarks` / 「功能标记」；水印判定与自定义标签只在 `ItemEditDialog` 与媒体库筛选/徽标承载。
 - **6.4 判定入口边界（S5，2026-12-02 重写）**：**文件管理页零功能**——Explorer 工具条不渲染 `media-watermark-verdict-select`，文件行不渲染判定徽标，文件域行集不做 verdict 过滤。四选项下拉只在**媒体库全域工具条**（`view==='items' && !fileDomain`，含默认「全部」分类）渲染一份，选项来自 `WATERMARK_VERDICTS`：全部内容源 / 未标注 / 原厂·优质 / 第三方脏水印，服务端按 `watermarkVerdict` 真收敛行集。详情 · 来源行与 `ItemEditDialog` 是写入口，卡片 / 来源行徽标是读数。2026-11-27「两处各一份」的裁定因把「选项被阉割」误读成「文件域入口必须恢复」而作废；真栈证据：文件域按路径对齐 `media_item` 恒失败（2210 条仅 3 条非零判定且全在 `.blobs/<hash>`，`/api/files` 跳过 `.` 目录），旧口径的「真收敛」在现数据模型下无解。
-- **来源区严重回退纠正（BUG-1259，2026-12-03 用户裁定）**：① 主版本行的「预览 / 展开」是内容查看动作，不进全局「更多操作」，默认态必须可见；② 文件大小/码率若 `media_item.size` 为 null，详情出口按 `file_path` 解析后 stat 落盘字节回退，`sourceQualityText` 只消费这个单一派生值；③ 已登记 TG 来源在展开动作区渲染唯一「修正归属」入口（主版本与备用源各一颗、按面互斥），复用 `FilterCacheDialog` + `planReingestByKind` + `planReingestLandingFromChoice` + `moveItemToSlot`，只改归属/槽位，不写标题/contentType、不重下字节；④ 来源动作条移除「功能标记」。
+- **来源区严重回退纠正（BUG-1259，2026-12-03 用户裁定；BUG-1262 限缩）**：① 主版本行的「预览 / 展开」是内容查看动作，不进全局「更多操作」，默认态必须可见；② 文件大小/码率若 `media_item.size` 为 null，详情出口按 `file_path` 解析后 stat 落盘字节回退，`sourceQualityText` 只消费这个单一派生值；③ 来源动作条移除「功能标记」；④ **来源行动作条只保留媒体来源域动作**（预览 / 展开 / 在 TG 中查看 / 切为主版本 / 移除 / 移到指定集），禁止挂 TG 域「修正归属」弹窗或跨模块导入 `TgPanel` / `TgFilterPanel`（BUG-1262 用户裁定「完全不在同一模块的东西胡乱弄到一起」）。
 
 ### 6.3 共享画质摘要
 

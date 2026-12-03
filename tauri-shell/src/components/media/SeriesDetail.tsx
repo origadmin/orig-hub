@@ -47,8 +47,6 @@ import type {
 import {
   backfillContentHashes,
   contentTypeLabelKey,
-  createSeries,
-  findMediaItemsByRefs,
   generateSprites,
   loadSpriteStatus,
   mediaItemSpriteJpgUrl,
@@ -76,16 +74,9 @@ import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../../api/transcode'
 import type { GroupManifest, TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
-import { cacheKey, invalidateCache } from '../../lib/fetchCache'
 import { cn, formatBytes } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
 import { SourceCompareDialog } from './SourceCompareDialog'
-import { FilterCacheDialog, type IngestChoice } from '../TgPanel'
-import {
-  planReingestByKind,
-  planReingestLandingFromChoice,
-  type IngestGroupDesc,
-} from '../TgFilterPanel'
 import { CollectionPackDialog } from './CollectionPackDialog'
 import { NativeSelect } from '../ui/select'
 import { Input } from '../ui/input'
@@ -406,7 +397,7 @@ import {
   seriesKindLabelKey,
   type EpisodeSourceRef,
 } from '../../api/media'
-import { daemonBase, notifyMediaChanged } from '../../api/daemon'
+import { daemonBase } from '../../api/daemon'
 import {
   episodeCacheStatus,
   episodeRecacheCandidates,
@@ -903,13 +894,6 @@ export function SeriesDetail(props: {
   const [primarySourceOpen, setPrimarySourceOpen] = useState(false)
   /** BUG-1241：本集动作条默认收进「更多」，把详情常驻工具行压到 ≤2 行。 */
   const [episodeActionsOpen, setEpisodeActionsOpen] = useState(false)
-  /** BUG-1259：来源行「修正归属」目标弹窗（复用 TgPanel 同一组件与写路径）。 */
-  const [sourceReingest, setSourceReingest] = useState<{
-    source?: string | null
-    ref?: string | null
-    chatTitle?: string | null
-  } | null>(null)
-
   /**
    * BUG-637（用户 2026-10-31 第 3 条后半）：「有一集视频…点击一直无法缓存,可能是转码
    * 中间出错了,后续一直出问题,我感觉这个状态需要标出来」。
@@ -1674,41 +1658,49 @@ export function SeriesDetail(props: {
       .finally(() => setCachingGap(false))
   }
 
-  // BUG-942：缺口状态（缺字节 / 组清单真缺口）统一收口到右下角通知中心，
-  // 不再内联（修复「文本移走、按钮留下」的半截改动）。文本与操作按钮合并成同一条通知。
+  // BUG-942/1261：两类缺口分别收口到各自通知，禁止「缓存缺失 N 集」与组清单
+  // gapBar 共用一条通知后随 manifest 异步到位互相替换（用户称「乱跳」）。
   useEffect(() => {
     const store = useStore.getState()
-    const gapActive =
-      missingCount > 0 || (manifest != null && manifest.total > 0 && gapCount > 0)
-    if (!gapActive) {
+    if (missingCount <= 0) {
+      store.dismissNotification('series-cache-missing')
+      return
+    }
+    const actions: NotificationAction[] = [{
+      label: t('media.series.fillMissing', { n: missingCount }),
+      testid: 'series-recache-missing',
+      onClick: () => cacheMissingEpisodes(),
+    }]
+    store.pushNotification({
+      id: 'series-cache-missing',
+      kind: 'warn',
+      message: t('media.series.cacheMissing', { n: missingCount }),
+      actions,
+      ttl: 8000,
+    })
+  }, [missingCount, t])
+
+  useEffect(() => {
+    const store = useStore.getState()
+    const total = manifest?.total ?? 0
+    const slotted = manifest?.slotted ?? 0
+    if (manifest == null || total <= 0 || gapCount <= 0) {
       store.dismissNotification('series-gap')
       return
     }
-    const message =
-      manifest != null && manifest.total > 0 && gapCount > 0
-        ? t('media.series.gapBar', {
-            gap: gapCount,
-            total: manifest.total,
-            slotted: manifest.slotted,
-          })
-        : t('media.series.cacheMissing', { n: missingCount })
-    const actions: NotificationAction[] = []
-    if (missingCount > 0) {
-      actions.push({
-        label: t('media.series.fillMissing', { n: missingCount }),
-        testid: 'series-recache-missing',
-        onClick: () => cacheMissingEpisodes(),
-      })
-    }
-    if (manifest != null && manifest.total > 0 && gapCount > 0) {
-      actions.push({
-        label: t('media.series.cacheGap'),
-        testid: 'series-recache-gap',
-        onClick: () => cacheGap(),
-      })
-    }
-    store.pushNotification({ id: 'series-gap', kind: 'warn', message, actions, ttl: 8000 })
-  }, [missingCount, gapCount, manifest?.total, manifest?.slotted, t])
+    const actions: NotificationAction[] = [{
+      label: t('media.series.cacheGap'),
+      testid: 'series-recache-gap',
+      onClick: () => cacheGap(),
+    }]
+    store.pushNotification({
+      id: 'series-gap',
+      kind: 'warn',
+      message: t('media.series.gapBar', { gap: gapCount, total, slotted }),
+      actions,
+      ttl: 8000,
+    })
+  }, [manifest, gapCount, t])
 
   /**
    * 人工**拆剧**（D22-A⑥ / BUG-292 误并出口）：把选中条目移入新建手工剧集。
@@ -2036,82 +2028,6 @@ export function SeriesDetail(props: {
     void run()
       .then(() => onChanged())
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
-  }
-
-  /**
-   * BUG-1259：来源行「修正归属」——跨剧修正归到哪部剧/哪一集。
-   *
-   * 只改归属/槽位：请求体由 `moveItemToSlot` 固定为
-   * `targetSeriesId/targetSeason/targetEpisodeNo`，前端在这里绝不拼 title/contentType，
-   * 也不重下字节。目标弹窗直接复用 TgPanel 的 `FilterCacheDialog`，避免第二套长相。
-   */
-  const submitSourceReingest = useCallback(
-    async (choice: IngestChoice) => {
-      const s = sourceReingest
-      setSourceReingest(null)
-      if (!s || s.source !== 'tg' || !s.ref) return
-      const at = parseSourceRef(s.ref, s.source)
-      if (!at) {
-        onError(t('tg.filterReingestOrphan'))
-        return
-      }
-      const ref = `${at.chatId}:${at.messageId}`
-      try {
-        const found = await findMediaItemsByRefs('tg', [ref])
-        const plan = planReingestByKind(
-          [{ ref, messageId: at.messageId, type: 'video' }],
-          found.ids,
-          found.kinds,
-        )
-        if (plan.unknown.length > 0 || plan.rejected.length > 0 || plan.videos.length !== 1) {
-          onError(t('tg.filterReingestPartialMissing', { n: 1 }))
-          return
-        }
-        let targetSeriesId = choice.seriesId
-        if (!targetSeriesId) {
-          targetSeriesId = (await createSeries({ title: choice.title })).id
-        }
-        const target = await getSeries(targetSeriesId)
-        const landing = planReingestLandingFromChoice(
-          plan.videos, target.episodeCount ?? 0, choice,
-        )
-        await moveItemToSlot(
-          plan.videos[0].id, targetSeriesId, landing.episodes[0], landing.season,
-        )
-        invalidateCache(cacheKey.seriesDetail(targetSeriesId))
-        invalidateCache(cacheKey.seriesListPrefix())
-        invalidateCache(cacheKey.mediaListPrefix())
-        notifyMediaChanged()
-        onChanged()
-      } catch (e: unknown) {
-        onError(e instanceof Error ? e.message : String(e))
-      }
-    },
-    [sourceReingest, onError, onChanged, t],
-  )
-
-  /** 单人重归的组描述：不把当前错挂集号当提示，让用户显式指定目标季/起始集。 */
-  const reingestGroupOf = (s: {
-    source?: string | null
-    ref?: string | null
-    chatTitle?: string | null
-  }): IngestGroupDesc | null => {
-    const at = parseSourceRef(s.ref, s.source)
-    if (!at || s.source !== 'tg') return null
-    return {
-      key: `source:${at.chatId}:${at.messageId}`,
-      channelId: at.chatId,
-      title: s.chatTitle?.trim() || detail.title,
-      count: 1,
-      videos: [{
-        messageId: at.messageId,
-        title: detail.title,
-        ep: null,
-        kind: 'video',
-        hintSource: '',
-      }],
-      photos: [],
-    }
   }
 
   /**
@@ -5101,18 +5017,8 @@ export function SeriesDetail(props: {
                       className="flex flex-wrap items-center gap-1"
                       data-testid="episode-source-primary-actions"
                     >
-                      {/* BUG-1259：来源行不再放「功能标记」按钮；用户明确「功能标记是问题」。
-                          三态判定与自定义标签已有 ItemEditDialog / 媒体库筛选承载。 */}
-                      {reingestGroupOf(cur) ? (
-                        <button
-                          type="button"
-                          onClick={() => setSourceReingest(cur)}
-                          className="rounded border border-accent/50 px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent/10"
-                          data-testid="episode-source-reingest"
-                        >
-                          {t('tg.filterReingest')}
-                        </button>
-                      ) : null}
+                      {/* BUG-1259/1262：来源行不放「功能标记」，也不放 TG 域「修正归属」；
+                          前者由 ItemEditDialog / 媒体库筛选承载，后者只在 TG 面板内提供。 */}
                       {curTgAt && props.onViewInTg ? (
                         <button
                           type="button"
@@ -5363,17 +5269,7 @@ export function SeriesDetail(props: {
                                       className="flex flex-wrap items-center gap-1"
                                       data-testid="episode-source-alt-actions"
                                     >
-                                      {/* BUG-1259：备用源同步移除「功能标记」按钮，主备同口径。 */}
-                                      {reingestGroupOf(s) ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => setSourceReingest(s)}
-                                          className="rounded border border-accent/50 px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent/10"
-                                          data-testid={altSourceTestId('episode-source-reingest')}
-                                        >
-                                          {t('tg.filterReingest')}
-                                        </button>
-                                      ) : null}
+                                      {/* BUG-1259/1262：备用源同主版本——不放功能标记，也不放 TG 修正归属。 */}
                                       <button
                                         type="button"
                                         onClick={() => switchSource(cur, s.itemId)}
@@ -6710,23 +6606,6 @@ export function SeriesDetail(props: {
           </div>
         </DialogShell>
       ) : null}
-
-      {/* BUG-1259：详情来源区「修正归属」复用 TgPanel 同一个目标弹窗。
-          intent=reingest 隐藏「添加到收集规则」，只提交目标剧集/季/起始集。 */}
-      {(() => {
-        const group = sourceReingest ? reingestGroupOf(sourceReingest) : null
-        if (!group || !sourceReingest) return null
-        return (
-          <FilterCacheDialog
-            defaultName={sourceReingest.chatTitle?.trim() || detail.title}
-            count={1}
-            ingestGroups={[group]}
-            intent="reingest"
-            onCancel={() => setSourceReingest(null)}
-            onSubmit={(choice) => void submitSourceReingest(choice)}
-          />
-        )
-      })()}
     </div>
   )
 }

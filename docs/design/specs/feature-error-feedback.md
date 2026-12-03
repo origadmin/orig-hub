@@ -9,7 +9,7 @@ landed-in: tauri-shell/src/store/useStore.ts、tauri-shell/src/shell/MainLayout.
 superseded-by: —
 scope: BUG-1050 错误/通知反馈分层收敛；只改浮层通道与播放期静默，不推翻页面内 TaskError 就地原语（BUG-971）
 enforced-by: 改任何 toast / notification / 播放期错误提示前先对齐本文件 §6 / §8
-ref: docs/standards/design-doc-standard.md §4；docs/standards/ui-regions.md §1 / §3；docs/standards/ui-entries.md；git-bug BUG-1050（4c007f8）/ BUG-971 / BUG-942 / BUG-953 / BUG-384
+ref: docs/standards/design-doc-standard.md §4；docs/standards/ui-regions.md §1 / §3；docs/standards/ui-entries.md；git-bug BUG-1050（4c007f8）/ BUG-971 / BUG-942 / BUG-953 / BUG-384 / BUG-1261
 ---
 
 # 错误与通知反馈（功能设计书）
@@ -139,6 +139,7 @@ i18n 新增 `notifications.dismiss`；复制诊断复用 `global.copyDiag` / `gl
 |---|---|
 | BUG-971 页面内错误必须走 `TaskError` | 保留，本规格不碰 |
 | BUG-942 通知中心统一 | 继承，右下角仍为唯一浮层宿主 |
+| BUG-1261 缺口通知乱跳（2026-12-03 用户裁定） | 字节缺失（`series-cache-missing`）与组清单真缺口（`series-gap`）分属两条通知，禁止同一 id 在两种口径间换文案；`pushNotification` 对同 id 同语义保持原 `createdAt`，不重置 TTL、不重推动画。数字只取各自真源，manifest 异步到位不得把另一条通知替换掉 |
 | BUG-953 toast 锚点 `bottom-9` | 保持 |
 | BUG-384 错误可跟踪（时间戳+复制） | 迁到右下角卡片，不丢 |
 | 沙箱不能跑 WebView2 GUI | 真机终验交用户双击 bin |
@@ -147,4 +148,4 @@ i18n 新增 `notifications.dismiss`；复制诊断复用 `global.copyDiag` / `gl
 
 | 代号 | 结论 | 落点 | 触发原话或时机 |
 |---|---|---|---|
-| M10 | 旧结论：仅 E1/E2/E3 已定，另两种提示待拍板 → 新结论：采纳 A 分层收敛，并追加 E4 播放期静默 → 为什么：用户明确选推荐方案并追加实机现象 | git-bug BUG-1050「方案确认（2026-11-18 用户拍板）」；本文件 §6 / §8 | 「BUG-1050按照你推荐的. 同意你说的,页面内错误不是全部. 但是弹窗的全部右下角,改为上下模式. 还有播放时不应该有错误弹窗,当前播放时一直弹错误弹窗.」 |
+| `M10` | 旧结论：仅 E1/E2/E3 已定，另两种提示待拍板 → 新结论：采纳 A 分层收敛，并追加 E4 播放期静默 → 为什么：用户明确选推荐方案并追加实机现象 | git-bug BUG-1050「方案确认（2026-11-18 用户拍板）」；本文件 §6 / §8 | 「BUG-1050按照你推荐的. 同意你说的,页面内错误不是全部. 但是弹窗的全部右下角,改为上下模式. 还有播放时不应该有错误弹窗,当前播放时一直弹错误弹窗.」 |

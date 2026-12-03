@@ -133,36 +133,27 @@ fn shell_trace(msg: &str) {
     }
 }
 
-/// 检查指定端口上的 daemon 是否真正可用：TCP 能连上且 GET /health 返回 200。
-/// 只做端口连通性检查会漏掉"进程活着但 handler 已坏"的情况（前端 Failed to fetch）。
+/// BUG-1260：仅「HTTP 200 + status=ok」**不足以**证明这是 orig-daemon。
+/// orig-tg 的 `/health` 也回 `{"status":"ok"}`；旧实现据此把 19787 上的 TG 误判为
+/// daemon，先杀 TG 再拉起新 daemon，用户看到的就是「启动卡在等待下载引擎就绪」。
+/// 身份判据取 daemon 独有的 `version` / `build` / `startedAt`（老 daemon 无这些字段
+/// ⇒ 判为不可用并由同版本壳重新拉起，不拿 TG 冒充）。
+fn health_identifies_daemon(v: &serde_json::Value) -> bool {
+    v.get("status").and_then(|x| x.as_str()) == Some("ok") &&
+        v.get("version").and_then(|x| x.as_str()).is_some() &&
+        v.get("build").and_then(|x| x.as_str()).is_some() &&
+        v.get("startedAt").and_then(|x| x.as_u64()).is_some()
+}
+
+/// 检查指定端口上的 daemon 是否真正可用：GET /health 200 且 JSON 带 daemon 身份。
 fn daemon_alive_on(port: u16) -> bool {
-    let Ok(mut stream) = TcpStream::connect_timeout(
-        &format!("127.0.0.1:{port}").parse().unwrap(),
-        Duration::from_millis(300),
-    ) else {
+    let Ok(body) = http_get_body("/health", port) else {
         return false;
     };
-    stream
-        .set_read_timeout(Some(Duration::from_millis(800)))
-        .ok();
-    stream
-        .set_write_timeout(Some(Duration::from_millis(800)))
-        .ok();
-    // 最小 HTTP/1.1 GET /health，不引入额外依赖
-    let req = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(req.as_bytes()).is_err() {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
         return false;
-    }
-    let mut buf = [0u8; 512];
-    let n = match stream.read(&mut buf) {
-        Ok(n) => n,
-        Err(_) => return false,
     };
-    if n == 0 {
-        return false;
-    }
-    let head = String::from_utf8_lossy(&buf[..n]);
-    head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+    health_identifies_daemon(&v)
 }
 
 /// 端口上是否有人监听（connect 探测，不含健康检查）。
@@ -274,6 +265,22 @@ fn daemon_identity(port: u16) -> Option<DaemonIdentity> {
         build: v.get("build").and_then(|x| x.as_str()).map(str::to_string),
         started_at: v.get("startedAt").and_then(|x| x.as_u64()),
     })
+}
+
+/// BUG-1260：spawn 后的就绪判据必须是「**这次拉起的新进程**在听」，不能是端口上
+/// 恰好还有一个旧 daemon。端点文件会在旧进程退出后滞后，旧 health 200 会让壳
+/// 把旧实例当成新实例并带着过期 startedAt 进入 stale 替换死循环。
+fn daemon_started_after_spawn(started_at: Option<u64>, spawned_at_ms: u64) -> bool {
+    started_at
+        .map(|t| t.saturating_add(1000) >= spawned_at_ms)
+        .unwrap_or(false)
+}
+
+fn daemon_ready_on(port: u16, spawned_at_ms: u64) -> bool {
+    if !daemon_alive_on(port) {
+        return false;
+    }
+    daemon_started_after_spawn(daemon_identity(port).and_then(|i| i.started_at), spawned_at_ms)
 }
 
 /// 本外壳自己的构建标识（`build.rs` 注入；取不到 git 时为 `unknown`）。
@@ -504,6 +511,12 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
             cmd.stderr(std::process::Stdio::null());
         }
     }
+    // BUG-1260：记下「本次 spawn」的墙钟，就绪判据必须要求 health.startedAt 不早于它，
+    // 防止把端口上残留的旧 daemon 当成刚拉起的新实例（典型表现：stale 替换死循环）。
+    let spawned_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
     let mut child = spawn_detached(&mut cmd)
         .map_err(|e| format!("spawn {} failed: {e}", exe.display()))?;
     let pid = child.id();
@@ -519,7 +532,7 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
     let mut last_note = 0u64;
     loop {
         if let Some(p) = read_daemon_endpoint(app) {
-            if daemon_alive_on(p) {
+            if daemon_ready_on(p, spawned_at_ms) {
                 shell_trace(&format!(
                     "[spawn_daemon] ready on {p} after {}ms",
                     started.elapsed().as_millis()
@@ -537,7 +550,7 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
             if p == 0 {
                 break;
             }
-            if daemon_alive_on(p) {
+            if daemon_ready_on(p, spawned_at_ms) {
                 shell_trace(&format!(
                     "[spawn_daemon] ready on {p} after {}ms",
                     started.elapsed().as_millis()
@@ -1492,6 +1505,29 @@ mod watchdog_tests {
             !watchdog_should_recover(WATCHDOG_FAIL_THRESHOLD + 10, true),
             "暂停窗口内、失败再多也不得恢复"
         );
+    }
+
+    /// BUG-1260 牙齿：orig-tg 的 `{"status":"ok"}` 不得冒充 daemon。
+    #[test]
+    fn tg_health_must_not_count_as_daemon() {
+        let tg = serde_json::json!({ "status": "ok" });
+        let daemon = serde_json::json!({
+            "status": "ok", "version": "0.1.0", "build": "abc", "startedAt": 1796312837000u64
+        });
+        assert!(!health_identifies_daemon(&tg), "orig-tg 只有 status=ok，不得判为 daemon");
+        assert!(health_identifies_daemon(&daemon), "daemon 身份三字段齐全必须判活");
+        let mut no_build = daemon.clone();
+        no_build.as_object_mut().unwrap().remove("build");
+        assert!(!health_identifies_daemon(&no_build), "缺 build 不得冒充 daemon");
+    }
+
+    /// BUG-1260 牙齿：旧 daemon 的 startedAt 早于本次 spawn ⇒ 不算就绪。
+    #[test]
+    fn old_daemon_must_not_satisfy_new_spawn() {
+        let spawned = 1796312837000u64;
+        assert!(daemon_started_after_spawn(Some(spawned + 50), spawned));
+        assert!(!daemon_started_after_spawn(Some(spawned - 5000), spawned));
+        assert!(!daemon_started_after_spawn(None, spawned));
     }
 }
 

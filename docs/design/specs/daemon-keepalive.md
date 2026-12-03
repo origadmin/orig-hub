@@ -44,8 +44,14 @@ ref: docs/standards/module-spec.md；docs/design/decisions/plugin-system-roadmap
 
 ## 4. 数据来源与接口
 
-- **探活**：`lib.rs::daemon_alive_on(port)` —— TCP 连通 + `GET /health` 200（不是只看端口，
-  避免「进程活着但 handler 坏了」漏判）。端口经 `resolve_daemon_port()` 以端点文件为真源。
+- **探活**：`lib.rs::daemon_alive_on(port)` —— `GET /health` 200 **且 JSON 带 daemon 身份**
+  （`status=ok` + `version` + `build` + `startedAt`；BUG-1260）。不能只看 200：orig-tg 的
+  `/health` 也回 `{"status":"ok"}`，旧实现会把 19787 上的 TG 误判为 daemon、先杀 TG 再拉
+  引擎，用户看到「正在启动 OrigHub / 等待下载引擎就绪…」长时间不消失。端口经
+  `resolve_daemon_port()` 以端点文件为真源。
+- **新进程就绪**：`daemon_ready_on(port, spawned_at_ms)` 在身份判活之上再要求
+  `health.startedAt >= 本次 spawn 时刻`，防止端口上残留的旧 daemon 被当成刚拉起的新实例
+  （stale 替换死循环；BUG-1260）。
 - **恢复**：`lib.rs::ensure_daemon(app, state)` —— 复用 spawn 锁（`DaemonState.spawn`）、
   健康判定（已活就复用）、端口占用者判定（判不出不杀），是唯一恢复出口，watchdog 不自己 spawn。
 - **显式暂停**：`stop_daemon` / `restart_daemon` 写 `DaemonState.watchdog_pause_until = now + 30s`。
