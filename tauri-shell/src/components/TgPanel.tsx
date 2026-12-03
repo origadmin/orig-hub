@@ -33,7 +33,7 @@ import { useTranslation } from '../i18n'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
 import { trace } from '../lib/appTrace'
-import { getConfig, invalidateConfig } from '../api/daemon'
+import { getConfig, invalidateConfig, notifyMediaChanged } from '../api/daemon'
 import {
   listTgDialogs,
   listTgFolders,
@@ -80,7 +80,17 @@ import type {
   CaptionSeg,
 } from '../types'
 import { tgSaveConfig } from '../api/tauri'
-import { getSeries, patchSeries, CONTENT_TYPES, contentTypeLabelKey } from '../api/media'
+import {
+  getSeries,
+  patchSeries,
+  CONTENT_TYPES,
+  contentTypeLabelKey,
+  createSeries,
+  findMediaItemIdsByRefs,
+  findMediaItemsByRefs,
+  moveItemToSlot,
+  attachEpisodeImages,
+} from '../api/media'
 import type { MediaSeries, ContentType } from '../api/media'
 import { loadSeriesCatalog } from '../lib/seriesCatalog'
 // BUG-1147 → BUG-1223：入库终态的缓存失效已上移到 store 常驻 activity 消费者。
@@ -89,6 +99,12 @@ import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
 import type { IngestGroupDesc } from './TgFilterPanel'
+/* BUG-1258：链接卡纠错与收集规则面板共用同一份落位/分流纯函数，禁止第二套算法。 */
+import {
+  planReingestByKind,
+  planReingestLandingFromChoice,
+} from './TgFilterPanel'
+import { cacheKey, invalidateCache } from '../lib/fetchCache'
 // BUG-594：与顶部全局搜索框共用同一行工具栏高度 token（单一真源）
 import { TOOLBAR_FIELD_HEIGHT } from './TgGlobalSearch'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
@@ -2790,6 +2806,111 @@ export function TgPanel(
         groupId: items[0].groupId,
       })
   })
+  /**
+   * BUG-1258：链接卡「修正归属」。入口在 `LinkEmbeds` 由登记态派生，
+   * 执行仍复用 A 面的唯一目标弹窗与同一批落位纯函数；这里只补宿主侧写路径，
+   * 不再造第二套季/集 UI，也不写标题（BUG-1114）。
+   */
+  const linkEpisodePatterns = useStore((s) => s.settings.episodePatterns)
+  const linkUseBuiltinPatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
+  const linkEnabledPatterns = useStore((s) => s.settings.enabledEpisodePatterns)
+  const linkEpisodeRules = useMemo<EpisodeParseRules>(
+    () => ({
+      patterns: linkEpisodePatterns,
+      useBuiltin: linkUseBuiltinPatterns,
+      enabledBuiltin: linkEnabledPatterns,
+    }),
+    [linkEpisodePatterns, linkUseBuiltinPatterns, linkEnabledPatterns],
+  )
+  const onLinkReingest = useEvent(async (items: FeedItem[], channelTitle?: string) => {
+    if (items.length === 0) return
+    const first = items[0]
+    const title = channelTitle?.trim() || hitTitleOf({
+      caption: first.caption,
+      messageId: first.messageId,
+    })
+    const ordered = items.slice().sort((a, b) => a.messageId - b.messageId)
+    const videos = ordered.filter((m) => m.type !== 'photo')
+    const photos = ordered.filter((m) => m.type === 'photo').map((m) => m.messageId)
+    const groups: IngestGroupDesc[] = [{
+      key: `link:${first.chatId}:${first.groupId ?? first.messageId}`,
+      channelId: first.chatId,
+      groupId: first.groupId,
+      title,
+      count: ordered.length,
+      videos: videos.map((m) => {
+        const hintSource = m.episodeHintSource ?? m.caption ?? ''
+        const range = parseEpisodeRange(hintSource, linkEpisodeRules)
+        return {
+          messageId: m.messageId,
+          title: hitTitleOf({ caption: m.caption, messageId: m.messageId }),
+          ep: range.hint,
+          hintSource: hintSource.split(/\r?\n/)[0],
+          kind: 'video' as const,
+        }
+      }),
+      photos,
+    }]
+    const choice = await chooseIngestTitle(title, ordered.length, groups, 'reingest')
+    if (!choice) return
+    const found = await findMediaItemsByRefs(
+      'tg',
+      ordered.map((m) => `${m.chatId}:${m.messageId}`),
+    )
+    const plan = planReingestByKind(
+      ordered.map((m) => ({
+        ref: `${m.chatId}:${m.messageId}`,
+        messageId: m.messageId,
+        type: m.type,
+      })),
+      found.ids,
+      found.kinds,
+    )
+    if (plan.rejected.length > 0 || plan.unknown.length > 0) {
+      setToast(
+        plan.rejected.length > 0
+          ? t('tg.filterReingestUnsupportedType', {
+            types: [...new Set(plan.rejected.map((x) => x.type))].join(', '),
+          })
+          : t('tg.filterReingestPartialMissing', { n: plan.unknown.length }),
+      )
+      return
+    }
+    if (plan.videos.length === 0 && plan.photos.length === 0) return
+    let targetSeriesId = choice.seriesId
+    if (!targetSeriesId) {
+      const made = await createSeries({ title: choice.title })
+      targetSeriesId = made.id
+    }
+    const target = await getSeries(targetSeriesId)
+    const landing = planReingestLandingFromChoice(
+      plan.videos, target.episodeCount ?? 0, choice,
+    )
+    let photoHostEpisode: number | null = null
+    for (let i = 0; i < plan.videos.length; i += 1) {
+      const rep = await moveItemToSlot(
+        plan.videos[i].id, targetSeriesId, landing.episodes[i], landing.season,
+      )
+      if (photoHostEpisode === null) photoHostEpisode = rep.targetEpisodeId
+    }
+    if (plan.photos.length > 0) {
+      if (photoHostEpisode === null) {
+        setToast(t('tg.filterReingestPhotoNoHost'))
+        return
+      }
+      const host = target.episodes.find((e) => e.id === photoHostEpisode)
+      const existingImages = (host?.images ?? []).map((im) => im.itemId)
+      await attachEpisodeImages(photoHostEpisode, [...existingImages, ...plan.photos])
+    }
+    invalidateCache(cacheKey.seriesDetail(targetSeriesId))
+    invalidateCache(cacheKey.seriesListPrefix())
+    invalidateCache(cacheKey.mediaListPrefix())
+    notifyMediaChanged()
+    setToast(t('tg.filterReingestDone', {
+      n: plan.videos.length + plan.photos.length,
+      title: choice.title,
+    }))
+  })
   const onAlbumCancel = useEvent((items: FeedItem[]) =>
     void cancelAlbum(`a-${items[0].chatId}-${items[0].groupId}`),
   )
@@ -4221,6 +4342,7 @@ export function TgPanel(
                                       onOpen={onBubbleOpenLink}
                                       onIngest={onBubbleCacheIngest}
                                       onIngestGroup={onAlbumCacheIngest}
+                                      onReingest={onLinkReingest}
                                     />
                                   }
                                   actions={
@@ -4575,6 +4697,7 @@ export function TgPanel(
                         onOpenLink={onBubbleOpenLink}
                         onLinkIngest={onBubbleCacheIngest}
                         onLinkIngestGroup={onAlbumCacheIngest}
+                        onLinkReingest={onLinkReingest}
                         onTagClick={onBubbleTagClick}
                         /* 浏览面（频道内容流）：播放是**正常动作** —— 用户在这里
                            看内容，播放符合逻辑和设计（BUG-768 复评）。 */
@@ -4776,6 +4899,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
   onOpen,
   onIngest,
   onIngestGroup,
+  onReingest,
 }: {
   text?: string
   /** §5 应用内跳转：切到该频道并定位这条消息。必填，杜绝「APP 内跳整块消失」。 */
@@ -4792,6 +4916,8 @@ const LinkEmbeds = memo(function LinkEmbeds({
    * （FilterCacheDialog kind:'album' + enqueue），不新造第二套（BUG-768 动作集仍有效）。
    */
   onIngestGroup?: (items: FeedItem[]) => void
+  /** BUG-1258：已登记单元的纠错出口；入口真源由本组件按 by-refs 派生，写路径在宿主。 */
+  onReingest?: (items: FeedItem[], channelTitle?: string) => void
 }) {
   const { t } = useTranslation()
   const links = useMemo(() => (text ? extractTmeLinks(text) : []), [text])
@@ -4811,6 +4937,41 @@ const LinkEmbeds = memo(function LinkEmbeds({
    *   硬失败同样按「解不出」处理，降级为纯链接，不弹错。
    */
   const inFlight = useRef<Set<string>>(new Set())
+  /**
+   * BUG-1258：链接卡的「修正归属」不能靠 `downloaded` 猜。一次 by-refs 查当前页
+   * 所有预览单元（album 取整组成员），只给查到 itemId 的单元挂纠错出口；晚到
+   * 响应按序号丢弃，避免换规则/滚动后旧计数覆盖新页。
+   */
+  const [ingestedCountByUrl, setIngestedCountByUrl] = useState<Record<string, number>>({})
+  const ingestSeqRef = useRef(0)
+  useEffect(() => {
+    const pairs: { url: string; ref: string }[] = []
+    for (const [url, p] of Object.entries(previews)) {
+      if (!p) continue
+      const members = p.album && p.album.length > 1 ? p.album : [p.item]
+      for (const m of members) pairs.push({ url, ref: `${p.chatId}:${m.id}` })
+    }
+    if (pairs.length === 0) {
+      setIngestedCountByUrl({})
+      return
+    }
+    const seq = ingestSeqRef.current + 1
+    ingestSeqRef.current = seq
+    let cancelled = false
+    void findMediaItemIdsByRefs('tg', [...new Set(pairs.map((x) => x.ref))])
+      .then((ids) => {
+        if (cancelled || seq !== ingestSeqRef.current) return
+        const counts: Record<string, number> = {}
+        for (const { url, ref } of pairs) {
+          if (typeof ids[ref] === 'number') counts[url] = (counts[url] ?? 0) + 1
+        }
+        setIngestedCountByUrl(counts)
+      })
+      .catch(() => {
+        if (!cancelled && seq === ingestSeqRef.current) setIngestedCountByUrl({})
+      })
+    return () => { cancelled = true }
+  }, [previews])
 
   useEffect(() => {
     for (const url of links) {
@@ -4943,6 +5104,22 @@ const LinkEmbeds = memo(function LinkEmbeds({
                           }}
                         />
                       ) : null}
+                      {/* BUG-1258：已入库内容必须有纠错出口。登记态来自 by-refs，
+                          与整组入库互斥；点击只开同一个目标弹窗，不写标题、不重下字节。 */}
+                      {onReingest && (ingestedCountByUrl[url] ?? 0) > 0 ? (
+                        <TgCardActionButton
+                          action="reingest"
+                          label={t('tg.filterReingest')}
+                          testId="tg-link-reingest"
+                          onClick={() => {
+                            const members: TgMediaItem[] = album ?? [{ ...p.item, id: p.messageId }]
+                            const items = members.map((m) =>
+                              Object.assign(fromLive(p.chatId, m), { channelTitle }),
+                            )
+                            onReingest(items, channelTitle)
+                          }}
+                        />
+                      ) : null}
                     </>
                   }
                 />
@@ -4982,13 +5159,14 @@ const MessageBubble = memo(function MessageBubble(props: {
   onOpenLink: (chatId: number, messageId: number) => void
   onLinkIngest?: (item: FeedItem) => void
   onLinkIngestGroup?: (items: FeedItem[]) => void
+  onLinkReingest?: (items: FeedItem[], channelTitle?: string) => void
   onTagClick?: (tag: string) => void
   full?: boolean
   sourceLabel?: string
 }) {
   const {
     item: m, state, progress, highlighted = false,
-    onCacheIngest, onOpenLink, onLinkIngest, onLinkIngestGroup, onTagClick, onPreview,
+    onCacheIngest, onOpenLink, onLinkIngest, onLinkIngestGroup, onLinkReingest, onTagClick, onPreview,
   } = props
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
@@ -5063,6 +5241,7 @@ const MessageBubble = memo(function MessageBubble(props: {
                 onOpen={onOpenLink}
                 onIngest={onLinkIngest}
                 onIngestGroup={onLinkIngestGroup}
+                onReingest={onLinkReingest}
               />
             }
           />

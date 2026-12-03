@@ -37,7 +37,7 @@ export const TG_CARD_SPEC = {
   leadPlaceholderClass: 'h-4 w-4 shrink-0',
 
   /** 动作白名单（§4），顺序固定；三面 data-card-action 序列必须相同。 */
-  actions: ['expand', 'openInApp', 'ingest', 'ingestGroup'],
+  actions: ['expand', 'openInApp', 'ingest', 'ingestGroup', 'reingest'],
   /** 禁止动作（§4）：任何外部浏览器出口、卡片内播放/系统打开/取消/下载 */
   forbiddenActions: [
     'external', 'openInBrowser', 'play', 'openWithSystem', 'cancel', 'download',

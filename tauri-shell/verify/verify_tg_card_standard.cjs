@@ -100,7 +100,7 @@ function check(texts) {
     code.adapter.includes('export function feedAlbumToCardView'), 'C 面唯一模型映射缺失')
 
   /* S3 动作白名单 + 禁止动作（卡片内播放/系统打开/取消/下载全部出局） */
-  need('S3', code.spec.includes("actions: ['expand', 'openInApp', 'ingest', 'ingestGroup']"),
+  need('S3', code.spec.includes("actions: ['expand', 'openInApp', 'ingest', 'ingestGroup', 'reingest']"),
     '动作白名单被改动')
   for (const a of ['external', 'openInBrowser', 'play', 'openWithSystem', 'cancel', 'download']) {
     need('S3', code.spec.includes(`'${a}'`), `禁止动作清单缺 ${a}`)

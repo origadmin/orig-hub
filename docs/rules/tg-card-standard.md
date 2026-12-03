@@ -72,6 +72,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | 2 | `openInApp` | 文字按钮「在 TG 中查看」 | 折叠行尾 + 展开详情动作区首 |
 | 3 | `ingest` | 文字按钮「缓存入库」 | 展开详情动作区（三面都有） |
 | 4 | `ingestGroup` | 文字按钮「整组入库」 | 仅相册单元，展开详情动作区末 |
+| 5 | `reingest` | 文字按钮「修正归属」 | 仅 B 面链接卡且单元已登记（`ingestedCount > 0`），展开详情动作区；与 A 面 `tg-filter-reingest` 同一语义、同一弹窗、同一写路径，两个入口按面互斥 |
 
 - 所有文字按钮**只能**由 `TgCardActionButton` 渲染，外观从 `TG_CARD_SPEC.actionClass` 取。
 - **禁止动作**：`external` / `openInBrowser` / `<a target="_blank">` / `ExternalLink` 图标 /

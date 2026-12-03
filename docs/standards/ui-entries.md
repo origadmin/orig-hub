@@ -665,6 +665,7 @@
 | `tg-link-row` | 被引用帖子的折叠行 | TG · 链接卡 · 折叠行 | 与三面折叠行逐字同构；来源芯片不进折叠行，只开合详情 |
 | `tg-link-detail` | 被引用帖子的详情（读数，非入口） | TG · 链接卡 · 展开区 | 来源标识只进详情；跳转唯一出口是 APP 内定位，不得复活 `<a target="_blank">` 网页外跳 |
 | `tg-link-ingest-group` | 这一整个相册组（整组入库） | TG · 链接卡 · 详情 · 动作区 | 仅当后端解出 `album` 才渲染；走 `onIngestGroup` 的 album 入队链路，成员归属取 `preview.chatId` |
+| `tg-link-reingest` | 这条链接卡所指单元的归属（剧集/季/集槽位） | TG · 链接卡 · 详情 · 动作区 | BUG-1258：仅 `findMediaItemIdsByRefs('tg', refs)` 返回 `ingestedCount > 0` 时渲染；与 `tg-filter-reingest` 同一目标弹窗、同一 move-to-slot 写路径，只改归属/槽位，不写标题、不重下字节；同一单元只渲染一颗纠错入口 |
 | `guest-token-input` | 访客令牌输入框 | 访客页 · 令牌门 | 无令牌时唯一入口；从 URL `?token=` 捕获到 localStorage 后不再出现；密码框、8 位字母数字、`maxLength=8` |
 | `guest-token-submit` | 提交令牌进入 | 访客页 · 令牌门 | 空输入不提交；Enter 与点击同效；格式错误就地提示，不发请求 |
 | `guest-token-error` | 令牌门错误提示 | 访客页 · 令牌门 | 仅在格式错或 401 后出现；文案为可读中文，不陈述系统错误原文 |
