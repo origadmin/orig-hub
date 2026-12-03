@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from '../../i18n'
 import {
   WATERMARK_VERDICT_DIRTY,
@@ -41,6 +42,14 @@ export function SourceFunctionMarks(props: {
   const [picked, setPicked] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const floatRef = useRef<HTMLDivElement>(null)
+  /**
+   * BUG-1266：浮层 portal 到 body 后按视口定位。
+   * 内联 absolute top-full 在来源行靠下时 bottom 会落到视口外（实测 1200x800 下
+   * bottom=909 > 800、1024x768 下 bottom=1950 > 768），用户只看得到上半截。
+   * 先算「下方可用空间够不够」，不够就翻到锚点上方；左右按视口钳制。
+   */
+  const [floatPos, setFloatPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null)
   const base = alt ? 'episode-source-alt-function-marks' : 'episode-source-function-marks'
   const tid = (name: string) => (alt ? `episode-source-alt-${name}` : `episode-source-${name}`)
 
@@ -67,21 +76,55 @@ export function SourceFunctionMarks(props: {
     }
   }, [open, itemId, onError])
 
-  /** 点外面关闭（非模态，BUG-701）；Esc 同语义。 */
+  useLayoutEffect(() => {
+    if (!open) {
+      setFloatPos(null)
+      return
+    }
+    const anchor = rootRef.current?.getBoundingClientRect()
+    const float = floatRef.current?.getBoundingClientRect()
+    if (!anchor || !float) return
+    const gap = 4
+    const pad = 8
+    const below = window.innerHeight - anchor.bottom - gap - pad
+    const above = anchor.top - gap - pad
+    const placeBelow = below >= float.height || below >= above
+    const maxHeight = Math.max(120, placeBelow ? below : above)
+    const top = placeBelow
+      ? anchor.bottom + gap
+      : Math.max(pad, anchor.top - Math.min(float.height, maxHeight) - gap)
+    const left = Math.min(
+      Math.max(pad, anchor.left),
+      Math.max(pad, window.innerWidth - float.width - pad),
+    )
+    setFloatPos({ left, top, maxHeight })
+  }, [open])
+
+  /** 点外面关闭（非模态，BUG-701）；Esc 同语义。浮层 portal 后两者都要判。 */
   useEffect(() => {
     if (!open) return
+    const inside = (t: EventTarget | null): boolean =>
+      t instanceof Node &&
+      (rootRef.current?.contains(t) === true || floatRef.current?.contains(t) === true)
     const onDown = (e: MouseEvent) => {
-      if (e.target instanceof Node && rootRef.current?.contains(e.target)) return
+      if (inside(e.target)) return
       setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
     }
+    // 锚点随详情滚动时 fixed 浮层会脱离，滚动即关；浮层自身滚动不算。
+    const onScroll = (e: Event) => {
+      if (inside(e.target)) return
+      setOpen(false)
+    }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [open])
 
@@ -164,13 +207,23 @@ export function SourceFunctionMarks(props: {
       >
         {t('media.watermark.functionMarks')}
       </button>
-      {open ? (
-        <div
-          id={`${base}-float`}
-          data-testid={tid('mark-float')}
-          className="absolute right-0 top-full z-40 mt-1 w-64 rounded-md border border-border-subtle bg-surface p-2 shadow-lg"
-          onClick={(e) => e.stopPropagation()}
-        >
+      {open
+        ? createPortal(
+            <div
+              ref={floatRef}
+              id={`${base}-float`}
+              data-testid={tid('mark-float')}
+              style={{
+                position: 'fixed',
+                left: floatPos?.left ?? 0,
+                top: floatPos?.top ?? 0,
+                maxHeight: floatPos?.maxHeight ?? 360,
+                overflowY: 'auto',
+                visibility: floatPos ? 'visible' : 'hidden',
+              }}
+              className="z-50 w-64 rounded-md border border-border-subtle bg-surface p-2 shadow-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
           <p className="mb-1.5 text-[12px] text-muted">{t('media.watermark.verdictLabel')}</p>
           <div className="flex flex-wrap gap-1">
             {verdictButton(
@@ -207,8 +260,10 @@ export function SourceFunctionMarks(props: {
               </button>
             </div>
           </div>
-        </div>
-      ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   )
 }
