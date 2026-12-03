@@ -1,19 +1,21 @@
 'use strict'
 
 /**
- * verify_bug1254_wm4_function_marks.cjs — BUG-1254（WM4/WM7）带牙判据。
+ * verify_bug1254_wm4_function_marks.cjs — BUG-1254/1271/1272（WM4/WM7/WM8/WM9）带牙判据。
  *
- * 静态 S1–S8：
+ * 静态 S1–S10：
  *   S1 主备来源行都渲染同一个 SourceFunctionMarks 组件（主备同口径的物理保证）；
  *   S2 三态入口齐全（original/dirty/clear）且写 verdict 只带 watermarkVerdict；
- *   S3 自定义 tag 走 media_tag 现成端点，不另建表、写 tag 不碰 verdict；
- *   S4 已挂 tag 纯读：GET /api/media/items/:id/tags + get_item_tag_ids；
- *   S5 浮层非模态、点外/Esc 关闭、只读打开时才拉 tags；
+ *   S3 功能标记组件零标签符号（WM9：标记与标签没有任何关系）；
+ *   S4 标签端点仍走 media_tag 现成表：GET /api/media/items/:id/tags + get_item_tag_ids；
+ *   S5 浮层非模态、点外/Esc 关闭；
  *   S6 12 语 i18n 齐备；
  *   S7 testid 登记 ui-entries + module-surfaces；
- *   S8 规格与决策档 WM7 台账齐备。
- * 反向证伪：删任一态 / 主备不同口径 / verdict 写入带上 title / tag 写入覆盖 verdict /
- *           另建标记表 / 入口退回写死按钮 —— 全部必须判红。
+ *   S8 规格与决策档 WM7/WM9 台账齐备；
+ *   S9 触发按钮与同排动作同一尺寸 token；
+ *   S10 独立标签入口 ItemEditDialog 仍可用。
+ * 反向证伪：删任一态 / 主备不同口径 / verdict 夹带 title / 标签符号塞回功能标记 /
+ *           另建标记表 / 入口退回写死按钮 / 装回 36px —— 全部必须判红。
  * 真栈：dev 5180 + engine；验 GET tags 只读、PUT tags 往返、三态 PATCH 只写 verdict；缺栈 SKIP 不假绿。
  * 几何（--ui）：dev 5180 真渲染量 `getBoundingClientRect().height`，触发按钮与同排动作差 ≤2px；
  *               浏览器内装回 min-h-9 必须测出 >4px 落差，防止只看 class token 假绿。
@@ -36,6 +38,8 @@ const TEETH = process.argv.includes('--teeth')
 const F = {
   detail: 'tauri-shell/src/components/media/SeriesDetail.tsx',
   marks: 'tauri-shell/src/components/media/SourceFunctionMarks.tsx',
+  itemEdit: 'tauri-shell/src/components/media/ItemEditDialog.tsx',
+  seriesEdit: 'tauri-shell/src/components/media/SeriesEditPanel.tsx',
   mediaApi: 'tauri-shell/src/api/media.ts',
   store: 'download-engine/crates/orig-media/src/media.rs',
   routes: 'download-engine/crates/orig-media/src/routes.rs',
@@ -78,8 +82,7 @@ function inspect(s) {
   // JSX 块只数行首（注释里的 `<SourceFunctionMarks>` 不算入口）。
   const entries = (s.detail.match(/^\s*<SourceFunctionMarks\s*$/gm) || [])
   const altEntry = entries[1] ? s.detail.slice(s.detail.indexOf(entries[1])) : ''
-  const applyTagsBody = between(s.marks, 'const applyTags = useCallback', 'const createLocal')
-  const markVerdictBody = between(s.marks, 'const markVerdict = useCallback', 'const applyTags')
+  const markVerdictBody = between(s.marks, 'const markVerdict = useCallback', 'const verdictButton')
   const tagReader = between(s.store, 'pub async fn get_item_tag_ids', '/// 全量重设某内容')
   const c = {
     S1_same_component:
@@ -94,11 +97,8 @@ function inspect(s) {
       ['original', 'dirty', 'clear'].every((k) =>
         new RegExp(`^\\s*'${k}',\\s*$`, 'm').test(s.marks)) &&
       /patchMediaItem\(itemId, \{ watermarkVerdict: next \}\)/.test(markVerdictBody),
-    S3_tag_via_media_tag:
-      s.marks.includes('listTags()') && s.marks.includes('createTag(name)') &&
-      /setItemTags\(itemId, picked\)/.test(applyTagsBody) &&
-      !/patchMediaItem|watermarkVerdict/.test(applyTagsBody) &&
-      !/createMediaTagTable|new TagTable/.test(s.marks),
+    S3_no_tag_in_marks:
+      !/TagPicker|tag-picker-input|episode-source-tags-apply|setItemTags|listTags|createTag|getItemTags|customTags/.test(s.marks),
     S4_read_item_tags:
       s.mediaApi.includes('getItemTags') && s.mediaApi.includes('/tags') &&
       tagReader.includes('FROM media_item_tag') &&
@@ -106,16 +106,16 @@ function inspect(s) {
       s.daemonRoutes.includes('get(orig_media::routes::get_media_item_tags)'),
     S5_float_nonmodal:
       s.marks.includes('if (!open) return') &&
-      s.marks.includes('mousedown') && s.marks.includes('Escape') &&
-      !/setInterval|setTimeout\(\s*\(\)\s*=>\s*\{\s*listTags/.test(s.marks),
+      s.marks.includes('mousedown') && s.marks.includes('Escape'),
     S6_i18n: Object.values(locales).every((v) =>
       v.includes('"media.watermark.functionMarks"') &&
-      v.includes('"media.watermark.clearMark"') &&
-      v.includes('"media.watermark.customTags"')),
+      v.includes('"media.watermark.clearMark"')),
     S7_entries: ['episode-source-function-marks', 'episode-source-verdict-original',
-      'episode-source-mark-float', 'episode-source-tags-apply'].every((id) =>
-        s.uiEntries.includes(`\`${id}\``) && s.audit.includes(`\`${id}\``)),
-    S8_docs: s.spec.includes('WM7') && s.spec.includes('## 讨论节点台账') &&
+      'episode-source-mark-float'].every((id) =>
+        s.uiEntries.includes(`\`${id}\``) && s.audit.includes(`\`${id}\``)) &&
+      s.uiEntries.includes('`episode-source-tags-apply`（已退役）'),
+    S8_docs: s.spec.includes('WM7') && s.spec.includes('WM9') &&
+      s.spec.includes('## 讨论节点台账') &&
       s.decision.includes('WM7') && s.decision.includes('BUG-1254'),
     // BUG-1271/WM8：触发按钮必须与同排跳转/管理按钮同一尺寸 token。
     // 只看入口存在不够——36px 的孤高大按钮正是用户截图的违规形态。
@@ -125,6 +125,11 @@ function inspect(s) {
       return cls.includes('px-1.5 py-0.5 text-[10px]') && !cls.includes('min-h-9') &&
         s.spec.includes('BUG-1271') && s.spec.includes('同一尺寸 token')
     })(),
+    // BUG-1272/WM9：标签能力不丢，但只能在独立编辑入口。
+    S10_independent_tag_entry:
+      s.itemEdit.includes('<TagPicker') &&
+      /setItemTags\(item\.id, selected\)/.test(s.itemEdit) &&
+      s.seriesEdit.includes('<TagPicker'),
   }
   c.ok = Object.values(c).every(Boolean)
   return c
@@ -141,7 +146,8 @@ if (TEETH) {
     ['删掉原厂态按钮', (s) => ({ ...s, marks: s.marks.replace("'original',", "'originalRetired',") }), 'S2_three_verdicts'],
     ['主备改成不同组件', (s) => ({ ...s, detail: s.detail.replace(/(^\s*)<SourceFunctionMarks(\s*\n\s*itemId=\{s\.itemId\})/m, '$1<LegacyMarkButton$2') }), 'S1_same_component'],
     ['verdict 写入夹带 title', (s) => ({ ...s, marks: s.marks.replace('{ watermarkVerdict: next }', '{ watermarkVerdict: next, title: next }') }), 'S2_three_verdicts'],
-    ['tag 写入顺带覆盖 verdict', (s) => ({ ...s, marks: s.marks.replace('void setItemTags(itemId, picked)', 'void patchMediaItem(itemId, { watermarkVerdict: 2 })') }), 'S3_tag_via_media_tag'],
+    ['功能标记里恢复 setItemTags 写入', (s) => ({ ...s, marks: s.marks.replace('const markVerdict = useCallback', 'const legacyApply = () => setItemTags(itemId, [])\n  const markVerdict = useCallback') }), 'S3_no_tag_in_marks'],
+    ['把 TagPicker 塞回功能标记浮层', (s) => ({ ...s, marks: s.marks.replace('<div ref={rootRef} className="relative inline-flex">', '<TagPicker tags={[]} selected={[]} onChange={() => {}} onCreate={async () => null} />\n    <div ref={rootRef} className="relative inline-flex">') }), 'S3_no_tag_in_marks'],
     ['已挂 tag 改成另建表', (s) => ({ ...s, store: s.store.replace('SELECT tag_id FROM media_item_tag WHERE item_id = ?1', 'SELECT tag_id FROM media_custom_tag WHERE item_id = ?1') }), 'S4_read_item_tags'],
     ['入口退回写死按钮', (s) => ({ ...s, detail: s.detail.replace(/(^\s*)<SourceFunctionMarks\s*$/gm, '$1<RetiredMarkDirtyButton') }), 'S1_same_component'],
     ['触发按钮装回 36px 孤高大按钮', (s) => ({ ...s, marks: s.marks.replace('px-1.5 py-0.5 text-[10px]', 'min-h-9 px-2 py-1 text-[12px]') }), 'S9_action_height_token'],

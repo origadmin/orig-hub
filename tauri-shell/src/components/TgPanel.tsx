@@ -3910,6 +3910,8 @@ export function TgPanel(
                             {/*
                               BUG-649：完成态徽标。完成 ≠ 删除 —— 规则、历史命中都还在，
                               只是不再收新内容；徽标是让「为什么这条一直不涨」有答案。
+                              M11/BUG-1273：默认「监听中」是常识态，不再渲染文字徽标/按钮，
+                              只保留本行的 data-status="listening" 供机器读取。
                             */}
                             {f.doneAt && f.doneAt > 0 ? (
                               <span
@@ -3922,21 +3924,6 @@ export function TgPanel(
                                 )}
                               >
                                 {t('tg.filterDoneBadge')}
-                              </span>
-                            ) : !(f.newHits && f.newHits > 0) ? (
-                              /* BUG-1257 / M9：无更新且未停止 = 「监听中」状态。
-                                 此前这一态无任何徽标，配合旧的新增过滤会让用户
-                                 把「没有新内容」误读成「规则被清除」。状态必须在行上表达。 */
-                              <span
-                                data-testid="tg-filter-listening-badge"
-                                title={t('tg.filterListeningHint')}
-                                className={cn(
-                                  'shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[11px] text-muted transition-opacity',
-                                  'group-hover:opacity-0 group-focus-within:opacity-0',
-                                  active && 'opacity-0',
-                                )}
-                              >
-                                {t('tg.filterListeningBadge')}
                               </span>
                             ) : null}
                           </button>

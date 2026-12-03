@@ -6,7 +6,7 @@
  * 旧 BUG-1264 验收把 PATCH 拦成假成功，只能证明「发了请求」，
  * 不能证明落库生效、回读一致、UI 状态跟随。本脚本走真实 fetch：
  *   UI 打开 → 标脏 → 真实 PATCH → 回读 item → 重开浮层验选中态 →
- *   自定义 tag 应用 → 回读 tagIds → 全部还原，避免污染真数据。
+ *   验功能标记浮层零标签控件（WM9/BUG-1272）→ verdict 还原，避免污染真数据。
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -169,37 +169,18 @@ async function live() {
     })
     check('R6 重开浮层选中态正确', pressed === 'true', `aria-pressed=${pressed}`)
 
-    // 自定义 tag：选第一个可用 tag，应用，回读 tagIds。
-    const tagOption = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="tag-picker-input"]')
-      return el ? { tag: el.tagName } : null
-    })
-    check('R7 tag 控件可用', !!tagOption, JSON.stringify(tagOption))
-    if (tagOption) {
-      const tags = await apiGet('/api/media/tags')
-      const list = Array.isArray(tags) ? tags : (tags.items ?? tags.tags ?? [])
-      const wanted = list.find((x) => !originalTags.includes(x.id))
-      if (wanted) {
-        const clicked = await page.evaluate((id) => {
-          const btn = document.querySelector(`[data-testid="tag-option-${id}"]`)
-          if (!btn) return false
-          btn.click()
-          return true
-        }, wanted.id)
-        check('R8 tag 选项中存在未选标签', clicked, `want=${wanted.name}`)
-        if (clicked) {
-          await page.evaluate(() => document.querySelector('[data-testid="episode-source-tags-apply"]')?.click())
-          await sleep(1000)
-          const tagWire = (await page.evaluate(() => window.__wire1266)).find(
-            (w) => w.method === 'PUT' && /\/tags$/.test(w.url),
-          )
-          const dbTags = (await apiGet(`/api/media/items/${itemId}/tags`)).tagIds ?? []
-          check('R9 tag 真实写入并回读一致',
-            !!tagWire && tagWire.status === 200 && dbTags.includes(wanted.id),
-            `wire=${JSON.stringify(tagWire)} db=${JSON.stringify(dbTags)} want=${wanted.id}`)
-        }
+    // WM9/BUG-1272：标记与标签没有任何关系，浮层里不得出现标签控件或写入按钮。
+    const tagLeak = await page.evaluate(() => {
+      const float = document.querySelector('[data-testid="episode-source-mark-float"]')
+      return {
+        input: !!document.querySelector('[data-testid="tag-picker-input"]'),
+        apply: !!document.querySelector('[data-testid="episode-source-tags-apply"]'),
+        text: (float?.innerText || '').replace(/\s+/g, ' ').slice(0, 300),
       }
-    }
+    })
+    check('R7–R9 功能标记浮层零标签控件',
+      !tagLeak.input && !tagLeak.apply && !/标签|tag/i.test(tagLeak.text),
+      JSON.stringify(tagLeak))
 
     // 备用源：与主源同一组件、同口径，不能出现「主源有、备源没有」的第二套结果。
     const altEntry = await page.evaluate(() => {

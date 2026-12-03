@@ -160,9 +160,11 @@
 ## 十一、2026-12-04 04:04：功能标记高度 / 标记与标签混层 / 状态重复显示
 
 > 本段只登记已发生事实与当前阶段，不替用户签收；`fixed` ≠ `closed`。三项均来自用户 04:04 截图与原话「标记按钮违规看不出来吗?」「标记和标签没关系」「状态多处显示…脱裤子放屁」。截图 `.bugs/BUG-1271/shot-2026-12-04-01.png`、`.bugs/BUG-1273/shot-2026-12-04-01.png`。本批提交 `6b1ce60d`（LF-only）。
+>
+> **NG 回填**：1272 原「待选 A/B」与 1273 原 `stage:完成` 均被用户二次 NG 推翻。1272 原话「标记 和标签 没有任何关系!!! 说了多少遍了,还在往里面怼标签! NG」⇒ WM9 彻底拆开标记与标签；1273 原话「收集规则 中的全部都是监听中的,这是常识需要你加一个按钮吗? 还在进行脱裤子放屁开发! NG」⇒ M11 默认监听态零文字。两条已按 NG 重做代码/规格/判据，git-bug 分别退回 `stage:分析` 与 `WAIT:USER,stage:分析`，不自动 close。
 
 | BUG | 页面 · 控件定位 | 现象（源码 / 真栈实测） | 对策内容 | 判据 | 当前 stage |
 |---|---|---|---|---|---|
 | BUG-1271 (`d622fe3`) | 媒体库剧集详情 · 来源行「功能标记」触发按钮 | `SourceFunctionMarks.tsx` 触发按钮单独写 `min-h-9 px-2 py-1 text-[12px]`，截图量得 36px；同排「在 TG 中查看 / 在浏览器打开」21px | 已改触发按钮为同排 token `px-1.5 py-0.5 text-[10px]`；三态只改配色不改几何；规格 WM8 撤销「本组件 ≥36px」例外 | `verify_bug1254_wm4_function_marks.cjs --teeth --ui`：S9 静态 token + 浏览器内装回 36px 必红；D1/D2 真渲染量 `getBoundingClientRect().height` 差 ≤2px（series 956）→ 19 PASS / 0 FAIL | `stage:完成`（fixed，待用户 bin 验收） |
-| BUG-1272 (`dbee57b`) | 媒体库剧集详情 · 来源行「功能标记」浮层 | 功能标记（verdict 三态）与自定义 tag 混在同一浮层，保存语义混乱；二者无语义关系 | 未改代码。待用户在 A「拆成两个入口」/ B「保留一个入口但分区明确」中拍板后再规格化 | 两种方案都必须验 verdict 只写 `PATCH watermarkVerdict`、tag 只写 `PUT /tags`，且同域既有能力不回退；装回混层必红 | `stage:记录`（待用户选 A/B） |
-| BUG-1273 (`3b37d5b`) | Telegram 插件 · 收集规则历史弹层 | 活动规则行已有「监听中 / 有更新 / 已停止」胶囊，历史行同屏再把同一状态渲染一次；状态多处显示 | 删除历史行 `tg-history-done-badge` 文字胶囊，保留 `data-status` 机器可读态、可点开命中与「停止监听」动作；规格 M10 明确 M9 的全量常驻不回退 | `verify_bug1257_filter_state_not_clear.cjs`：S8 静态 + T5 装回状态胶囊必红 + R7 真栈历史弹层零胶囊；静态/牙齿 13 PASS / 0 FAIL，真栈 15 PASS / 0 FAIL | `stage:完成`（fixed，待用户 bin 验收） |
+| BUG-1272 (`dbee57b`) | 媒体库剧集详情 · 来源行「功能标记」浮层 | 功能标记（verdict 三态）与自定义 tag 混在同一浮层，保存语义混乱；二者无语义关系。用户二次 NG「标记 和标签 没有任何关系!!! 说了多少遍了,还在往里面怼标签! NG」 | WM9 推翻 WM7 同入口范围：`SourceFunctionMarks.tsx` 删除全部标签 imports/state/effect/UI/写入，浮层只保留三态 verdict → `PATCH watermarkVerdict`；标签编辑仍在 `ItemEditDialog` / `SeriesEditPanel` 独立入口；`episode-source-tags-apply` 标退役 | `verify_bug1254 --teeth` 11 PASS（S3 零标签 + S10 独立入口 + 两组装回必红）；`verify_bug1264` 23 PASS；`verify_bug1266` 真栈 8 PASS（PATCH body 只含 verdict、落库跟随、浮层零标签控件） | `stage:分析`（NG 退回重做，fixed，待用户 bin 验收） |
+| BUG-1273 (`3b37d5b`) | Telegram 插件 · 收集规则列表 / 历史弹层 | 活动行有「监听中 / 有更新 / 已停止」胶囊，历史行同屏再把同一状态渲染一次；用户二次 NG「收集规则 中的全部都是监听中的,这是常识需要你加一个按钮吗? 还在进行脱裤子放屁开发! NG」——M10 只删历史重复还不够，活动行默认监听态也是冗余复述 | M11：活动行只显示异常态 `有更新 N` / `已停止`；`newHits=0 && doneAt=0` 时只保留 `data-status="listening"`，零文字徽标、零按钮；M9 全量常驻不动；历史行 M10 去重保持 | `verify_bug1257 --teeth` 15 PASS（S9 + T6 装回默认监听徽标必红）；真栈 17 PASS（R8 活动行零默认监听徽标） | `WAIT:USER,stage:分析`（NG 退回重做，fixed，待用户 bin 验收） |

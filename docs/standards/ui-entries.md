@@ -67,11 +67,11 @@
 | `episode-source-group-quick-view` | 这一条来源的浏览器深链 | 组头 · 快捷区 | 每条来源各自一颗，无合法坐标不渲染；与子项 `episode-source-view-tg-alt` 同源 |
 | `episode-source-mark-dirty`（已退役） | 原写死标脏按钮 | — | BUG-1254/WM4：替换为下方功能标记入口；旧判据已迁移，不得再新增引用 |
 | `episode-source-mark-dirty-alt`（已退役） | 原备用源写死标脏按钮 | — | 同上 |
-| `episode-source-function-marks` | 主版本来源行功能标记入口（三态 + 自定义 tag） | 媒体 · 剧集详情 · 来源行 · 展开动作区 | BUG-1264 恢复：与 TG 修正归属严格隔离；只写 `watermarkVerdict` / `media_item_tag`，不改 title/contentType |
+| `episode-source-function-marks` | 主版本来源行功能标记入口（仅 verdict 三态） | 媒体 · 剧集详情 · 来源行 · 展开动作区 | BUG-1264 恢复；BUG-1272/WM9 收窄：与 TG 修正归属、自定义标签均严格隔离；只写 `watermarkVerdict`，不改 title/contentType/tag |
 | `episode-source-alt-function-marks` | 备用源功能标记入口 | 媒体 · 剧集详情 · 备用源 · 展开动作区 | BUG-1264：与主源同一组件、同口径，只换 alt 后缀 |
 | `episode-source-verdict-original` | 水印三态：标原厂 | 媒体 · 剧集详情 · 功能标记浮层 | BUG-1264 恢复：只写 `watermarkVerdict=1`，不碰 tag/title/contentType |
-| `episode-source-mark-float` | 功能标记非模态浮层 | 媒体 · 剧集详情 · 来源行 | BUG-1264 恢复：点外/Esc 关闭，打开时才读 tags，只读不生成 |
-| `episode-source-tags-apply` | 自定义 tag 覆盖式写入 | 媒体 · 剧集详情 · 功能标记浮层 | BUG-1264 恢复：走 `PUT /api/media/items/:id/tags`，与 verdict 正交 |
+| `episode-source-mark-float` | 功能标记非模态浮层（仅 verdict 三态） | 媒体 · 剧集详情 · 来源行 | BUG-1264 恢复；BUG-1272/WM9：点外/Esc 关闭，零标签控件、零标签读取 |
+| `episode-source-tags-apply`（已退役） | 原功能标记浮层里的自定义 tag 写入按钮 | — | BUG-1272/WM9：标记与标签没有任何关系；标签编辑唯一入口为 `ItemEditDialog` / `SeriesEditPanel`，旧 testid 不得再挂载 |
 | `episode-source-reingest`（已退役） | 原剧集详情来源行 TG 修正归属入口 | — | BUG-1262：用户裁定「完全不在同一模块的东西胡乱弄到一起」；来源行动作条不再挂 TG 重归弹窗，纠错只在 TG 面板 A/B 面提供 |
 | `episode-source-reingest-alt`（已退役） | 同上（备用源行） | — | BUG-1262：主备同口径退役；媒体来源域仅保留来源查看/切换/文件信息动作 |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |

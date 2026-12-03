@@ -2,7 +2,7 @@
 'use strict'
 /**
  * BUG-1264 验收：媒体来源域功能标记能力恢复。
- * 主源/备用源同口径挂载；三态 verdict + 自定义 tag + 写入端点齐备；
+ * 主源/备用源同口径挂载；三态 verdict 齐备且零标签控件（WM9/BUG-1272）；
  * TG 修正归属不得回到媒体详情。静态 + 牙齿 + 真栈 CDP。
  */
 const fs = require('node:fs')
@@ -47,13 +47,12 @@ function staticChecks(d) {
     /itemId=\{cur\.itemId\}/.test(detail) &&
     /itemId=\{s\.itemId\}/.test(detail) &&
     /alt\s*\n\s*onChanged/.test(detail))
-  check('S2 功能标记组件仍是三态 + tag 单一入口',
+  check('S2 功能标记组件三态齐备且零标签控件（WM9）',
     /WATERMARK_VERDICT_ORIGINAL/.test(component) &&
     /WATERMARK_VERDICT_DIRTY/.test(component) &&
     /WATERMARK_VERDICT_UNKNOWN/.test(component) &&
-    /<TagPicker/.test(component) &&
-    /patchMediaItem\(itemId, \{ watermarkVerdict: next \}\)/.test(component) &&
-    /setItemTags\(itemId, picked\)/.test(component))
+    !/TagPicker|setItemTags|listTags|createTag|getItemTags/.test(component) &&
+    /patchMediaItem\(itemId, \{ watermarkVerdict: next \}\)/.test(component))
   check('S3 媒体详情不导入 TG 域且无修正归属按钮',
     !/from '\.\.\/TgPanel'/.test(detail) &&
     !/from '\.\.\/TgFilterPanel'/.test(detail) &&
@@ -79,6 +78,7 @@ function teeth() {
     ['删除主源挂载', () => staticChecks({ ...d, detail: d.detail.replace(/<SourceFunctionMarks\s+itemId=\{cur\.itemId\}/, '<SourceFunctionMarks itemId={s.itemId}') }), 1],
     ['恢复 TG 跨模块导入', () => staticChecks({ ...d, detail: d.detail.replace("import { cleanTitle } from '../../lib/titleClean'", "import { FilterCacheDialog } from '../TgPanel'\nimport { cleanTitle } from '../../lib/titleClean'") }), 3],
     ['把组件改回写死标脏', () => staticChecks({ ...d, component: d.component.replace(/WATERMARK_VERDICT_ORIGINAL/g, 'WATERMARK_VERDICT_DIRTY').replace(/WATERMARK_VERDICT_UNKNOWN/g, 'WATERMARK_VERDICT_DIRTY') }), 2],
+    ['把 TagPicker 塞回功能标记', () => staticChecks({ ...d, component: d.component.replace('<div ref={rootRef}', '<TagPicker tags={[]} selected={[]} onChange={() => {}} onCreate={async () => null} />\n    <div ref={rootRef}') }), 2],
   ]
   for (const [name, run, expect] of mutations) {
     const before = fail
@@ -144,8 +144,9 @@ async function live() {
       tags: !!document.querySelector('[data-testid="tag-picker-input"]'),
       apply: !!document.querySelector('[data-testid="episode-source-tags-apply"]'),
     }))
-    check('R2 浮层三态与 tag 控件齐备',
-      Object.values(controls).every(Boolean), JSON.stringify(controls))
+    check('R2 浮层三态齐备且零标签控件',
+      controls.original && controls.dirty && controls.clear && !controls.tags && !controls.apply,
+      JSON.stringify(controls))
     await page.screenshot(path.join(SHOTS, '01-function-marks-restored.png'))
 
     await page.evaluate(() => document.querySelector('[data-testid="episode-source-verdict-dirty"]')?.click())
