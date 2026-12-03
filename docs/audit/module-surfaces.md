@@ -729,6 +729,7 @@
 | TG 插件 | `tg-filter-dialog` | components/TgPanel.tsx:3258 | 待验 |  |
 | TG 插件 | `tg-filter-done` | components/TgPanel.tsx:3523 | 待验 |  |
 | TG 插件 | `tg-filter-done-badge` | components/TgPanel.tsx:3460 | 待验 |  |
+| TG 插件 | `tg-filter-listening-badge` | components/TgPanel.tsx:3776 | 待验 |  |
 | TG 插件 | `tg-filter-edit` | components/TgPanel.tsx:3508 | 待验 |  |
 | TG 插件 | `tg-filter-edit-dialog` | components/TgPanel.tsx:3192 | 待验 |  |
 | TG 插件 | `tg-filter-edit-hint` | components/TgPanel.tsx:3228 | 待验 |  |
