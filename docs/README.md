@@ -439,6 +439,7 @@
 | `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery） |
 | `docs/design/specs/feature-transcode-budget.md` | delivery | engine | decided | 2026-11-14 | 否 | download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit；播放期 spawn 停用见 feature-playback.md §6.1）；tauri-shell/src/components/media/VideoPlayer.tsx |
 | `docs/design/specs/feature-watermark-candidate-backend.md` | media-library | engine | draft | 2026-12-02 | 否 | — |
+| `docs/design/specs/feature-watermark-function-marks.md` | media-library | shell | decided | 2026-12-03 | 否 | — |
 | `docs/design/specs/locale-expansion-12.md` | ux | shell | implemented | 2026-12-03 | 是 | tauri-shell/src/i18n/index.ts；tauri-shell/src/i18n/locales/{ja-JP,ko-KR,zh-TW,de-DE,fr-FR,es-ES,ru-RU,zh-HK,th-TH,vi-VN}.json；scripts/check-i18n-keys.py；scripts/gen_locale_skeleton.py；tauri-shell/verify/verify_bug1239_locale_detection.cjs |
 | `docs/design/specs/media-library-organize-2026-11-20.md` | media-library | engine+shell | draft | 2026-11-20 | 否 | 无 |
 | `docs/design/specs/plugin-ingest-host-owned-write-2026-11-26.md` | plugin-ingest | engine+shell | draft | 2026-11-26 | 否 | 无（本轮只出文档） |

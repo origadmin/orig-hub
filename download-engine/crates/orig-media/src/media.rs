@@ -11791,6 +11791,21 @@ impl Store {
         Ok(())
     }
 
+    /// BUG-1254（WM4）：读回一条内容已挂的标签 id（来源行功能标记入口的既有态）。
+    /// 纯读，不建新表、不改 verdict——`media_item_tag` 是 tag 关联的唯一真源。
+    pub async fn get_item_tag_ids(&self, item_id: i64) -> libsql::Result<Vec<i64>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT tag_id FROM media_item_tag WHERE item_id = ?1 ORDER BY tag_id")
+            .await?;
+        let mut rows = stmt.query(params![item_id]).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(r.get::<i64>(0)?);
+        }
+        Ok(out)
+    }
+
     /// 全量重设某内容的标签集合（BUG-259 现象 4）。
     ///
     /// 事务语义（与 [`Store::switch_episode_source`] 同一套先例）：1 次 `DELETE`

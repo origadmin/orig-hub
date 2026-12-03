@@ -1204,6 +1204,22 @@ fn like_pattern(q: &str) -> String {
     )
 }
 
+/// ASCII-only 大小写折叠：与 SQLite 默认 `LIKE` 的大小写策略逐字等价
+///（只折 A–Z，非 ASCII 字符原样保留）。BUG-1253：Rust `str::to_lowercase()`
+/// 是 Unicode 全量折叠（ß / İ / Σ 等都会被折），与 SQLite 不等价——内存聚合
+/// 复现 `LIKE '%kw%' ESCAPE '\'` 时必须用这个，不能用 `to_lowercase()`。
+fn ascii_fold(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_uppercase() {
+                c.to_ascii_lowercase()
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 fn stored_message_from_row(r: &Row) -> libsql::Result<StoredMessage> {
     let caption: Option<String> = r.get(2)?;
     let caption_segments = crate::media::caption_segments(caption.as_deref().unwrap_or(""));
@@ -2302,6 +2318,19 @@ impl Store {
     /// `LIKE '%' || keyword || '%'` 就丢了 `%`/`_` 的转义——规则里出现下划线时
     /// 会静默变成通配符，命中集合**多出用户没要的东西**。宁可多几条 SQL。
     pub async fn list_filters(&self) -> libsql::Result<Vec<MonitorFilter>> {
+        // BUG-1253：旧实现逐规则跑 2 条 `LIKE '%kw%'` 全表 COUNT（真栈 35 条规则
+        // ⇒ 70 次 media_message 全扫，单次 8.7–19.8s）。改成 3 次查询 + 内存聚合：
+        //   1) monitor_filter 规则表（小）；
+        //   2) monitored_channel 的 channel_id（小）→ HashSet，复现旧 SQL 的 JOIN 过滤；
+        //   3) media_message 全表**一次**扫描，caption 预折叠一遍。
+        // 计数口径逐字复现旧 count_filter_hits / count_filter_new_hits（两函数随之删除，
+        // 不留第二套口径）：
+        //   hits    = 匹配单元数（组按 channel+group 去重、单条按 channel+message_id），
+        //             且 date <= done_at（done_at=0 无上界）；
+        //   newHits = 单元最新时间 > last_read_at（组取整组 MAX、含不匹配项与 caption
+        //             为 NULL 的成员；单条取自身 date）；done_at>0 ⇒ 恒 0（BUG-649）。
+        //   LIKE '%kw%' ESCAPE '\' 且 kw 内 %/_/\ 已转义 ⇒ ASCII 大小写不敏感的子串匹配，
+        //   用 ascii_fold() 复现，不能用 Unicode 的 to_lowercase()。
         let stmt = self
             .conn
             .prepare(
@@ -2310,23 +2339,102 @@ impl Store {
             )
             .await?;
         let mut rows = stmt.query(()).await?;
-        let mut out = Vec::new();
+        let mut specs: Vec<(i64, String, String, i64, i64, i64)> = Vec::new();
         while let Some(r) = rows.next().await? {
-            let keyword: String = r.get(2)?;
-            let last_read_at: i64 = r.get(4)?;
-            let done_at: i64 = r.get(5)?;
-            // BUG-649：完成后的规则**命中集合封口**（上界 done_at），新命中恒 0。
-            let hits = self.count_filter_hits(&keyword, done_at).await?;
-            let new_hits = if done_at > 0 {
-                0
-            } else {
-                self.count_filter_new_hits(&keyword, last_read_at).await?
-            };
+            specs.push((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ));
+        }
+
+        // 旧两条 COUNT 都 JOIN monitored_channel；拉一次成集合即等价。
+        let mon_stmt = self
+            .conn
+            .prepare("SELECT channel_id FROM monitored_channel")
+            .await?;
+        let mut mon_rows = mon_stmt.query(()).await?;
+        let mut monitored: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        while let Some(r) = mon_rows.next().await? {
+            monitored.insert(r.get::<i64>(0)?);
+        }
+
+        // caption=NULL 的行也保留：旧 new_hits 的组 MAX 子查询不挑 caption。
+        let msg_stmt = self
+            .conn
+            .prepare(
+                "SELECT channel_id, group_id, message_id, caption,
+                        COALESCE(msg_date, created_at)
+                   FROM media_message",
+            )
+            .await?;
+        let mut msg_rows = msg_stmt.query(()).await?;
+        // (channel, group, message_id, ascii-folded caption, date)
+        let mut msgs: Vec<(i64, Option<i64>, i64, Option<String>, i64)> = Vec::new();
+        while let Some(r) = msg_rows.next().await? {
+            let caption: Option<String> = r.get(3)?;
+            let folded = caption.as_deref().map(ascii_fold);
+            msgs.push((r.get(0)?, r.get(1)?, r.get(2)?, folded, r.get(4)?));
+        }
+
+        // 组的 unit_date = 整组全部消息的最大时间（旧 SQL 子查询既无 JOIN 也无关键词过滤）。
+        let mut group_max: std::collections::HashMap<(i64, i64), i64> =
+            std::collections::HashMap::new();
+        for (ch, grp, _, _, date) in &msgs {
+            if let Some(g) = grp {
+                let slot = group_max.entry((*ch, *g)).or_insert(*date);
+                if *date > *slot {
+                    *slot = *date
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(specs.len());
+        for (id, label, keyword, created_at, last_read_at, done_at) in specs {
+            let needle = ascii_fold(&keyword);
+            let mut hits_seen: std::collections::HashSet<(i64, i64, i64)> =
+                std::collections::HashSet::new();
+            let mut new_seen: std::collections::HashSet<(i64, i64, i64)> =
+                std::collections::HashSet::new();
+            let mut hits = 0i64;
+            let mut new_hits = 0i64;
+            for (ch, grp, mid, caption, date) in &msgs {
+                // 复现 JOIN monitored_channel + caption IS NOT NULL（LIKE NULL 不匹配）。
+                if !monitored.contains(ch) {
+                    continue;
+                }
+                let Some(caption) = caption else {
+                    continue;
+                };
+                if !caption.contains(&needle) {
+                    continue;
+                }
+                // 组用 (ch, group, 0)、单条用 (ch, 0, message_id)，两命名空间不撞。
+                let unit = match grp {
+                    Some(g) => (*ch, *g, 0i64),
+                    None => (*ch, 0i64, *mid),
+                };
+                if (done_at == 0 || *date <= done_at) && hits_seen.insert(unit) {
+                    hits += 1;
+                }
+                if done_at == 0 {
+                    let unit_date = match grp {
+                        Some(g) => group_max.get(&(*ch, *g)).copied().unwrap_or(*date),
+                        None => *date,
+                    };
+                    if unit_date > last_read_at && new_seen.insert(unit) {
+                        new_hits += 1;
+                    }
+                }
+            }
             out.push(MonitorFilter {
-                id: r.get(0)?,
-                label: r.get(1)?,
+                id,
+                label,
                 keyword,
-                created_at: r.get(3)?,
+                created_at,
                 hits,
                 new_hits,
                 done_at,
@@ -2335,78 +2443,10 @@ impl Store {
         Ok(out)
     }
 
-    /// 单条规则的命中**单元**条数（跨全部监控频道；BUG-341：组内任一 member 的
-    /// caption **或** file_name 匹配 ⇒ 整个相册算 1 个单元；无 group_id 的单条
-    /// 消息算 1 个）。与 `filter_messages` 的呈现粒度同源——UI 显示组，计数就必须
-    /// 数组，否则左栏「命中 200」与面板「25 个相册」永远对不上。
-    async fn count_filter_hits(&self, keyword: &str, until: i64) -> libsql::Result<i64> {
-        let row = self
-            .row_opt(
-                // BUG-649：`?2` 是完成上界（0 = 无上界）。同一个 `?2 = 0 OR …`
-                // 写法让「未完成」与旧行为逐字等价 —— 不改既有规则的口径。
-                "SELECT
-                   (SELECT COUNT(DISTINCT m.channel_id || ':' || m.group_id)
-                      FROM media_message m
-                      JOIN monitored_channel c ON c.channel_id = m.channel_id
-                     WHERE m.group_id IS NOT NULL
-                       AND m.caption LIKE ?1 ESCAPE '\\'
-                       AND (?2 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?2))
-                 + (SELECT COUNT(*)
-                      FROM media_message m
-                      JOIN monitored_channel c ON c.channel_id = m.channel_id
-                     WHERE m.group_id IS NULL
-                       AND m.caption LIKE ?1 ESCAPE '\\'
-                       AND (?2 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?2))",
-                params![like_pattern(keyword), until],
-            )
-            .await?;
-        match row {
-            Some(r) => r.get(0),
-            None => Ok(0),
-        }
-    }
-
-    /// 自 `last_read_at` 以来**新增**的命中单元数（BUG-330 / TGM-06；BUG-341 起
-    /// 按单元口径）。
-    ///
-    /// 单元的「新」判据 = **unit_date > last_read_at**，unit_date 取整组最新消息
-    /// 时间（与 `filter_messages` 的定序同源）：组里来了新消息（哪怕它自己不匹配），
-    /// 这个相册也是「有新东西」——用户看到的是组，不是当初匹配上的那一条。
-    ///
-    /// **秒粒度边界**（游标与 msg_date 同为 unix 秒）：与点开同一秒内到达的命中
-    /// 落在 `>` 边界上不计 +N。消息本身仍在命中列表（费的只是徽标），且监控同步
-    /// 30s 一轮、点击是离散动作，同秒碰撞罕见——取 `>` 而不是 `>=`，是为了
-    /// 「点开时列表里已有的行一律不算新」（`>=` 会把刚看过的同秒行也算新）。
-    async fn count_filter_new_hits(&self, keyword: &str, last_read_at: i64) -> libsql::Result<i64> {
-        let row = self
-            .row_opt(
-                "SELECT COUNT(*) FROM (
-                    SELECT g.channel_id, g.group_id
-                      FROM (SELECT DISTINCT m.channel_id, m.group_id
-                              FROM media_message m
-                              JOIN monitored_channel c ON c.channel_id = m.channel_id
-                             WHERE m.group_id IS NOT NULL
-                               AND m.caption LIKE ?1 ESCAPE '\\') g
-                     WHERE (SELECT MAX(COALESCE(x.msg_date, x.created_at))
-                              FROM media_message x
-                             WHERE x.channel_id = g.channel_id
-                               AND x.group_id = g.group_id) > ?2
-                    UNION ALL
-                    SELECT m.channel_id, m.message_id
-                      FROM media_message m
-                      JOIN monitored_channel c ON c.channel_id = m.channel_id
-                     WHERE m.group_id IS NULL
-                       AND m.caption LIKE ?1 ESCAPE '\\'
-                       AND COALESCE(m.msg_date, m.created_at) > ?2
-                 )",
-                params![like_pattern(keyword), last_read_at],
-            )
-            .await?;
-        match row {
-            Some(r) => r.get(0),
-            None => Ok(0),
-        }
-    }
+    // BUG-1253：旧 count_filter_hits / count_filter_new_hits 已删除。它们的口径
+    // 逐字并入上面的 list_filters() 单次扫描聚合——不留第二套 COUNT 实现，避免
+    // 「命中数」出现两个真源。语义要点（组单元 MAX 取整组全量消息、秒粒度 `>`、
+    // done_at 上界封口）已作为判据写进 specs / verify。
 
     /// 新建（或复用）一条筛选规则，返回 id。
     ///
@@ -6753,6 +6793,129 @@ mod tests {
         );
         s.mark_filter_read(id).await.unwrap();
         assert_eq!(s.list_filters().await.unwrap()[0].new_hits, 0, "点开后归零");
+    }
+
+    /// BUG-1253：单扫聚合必须与旧逐规则 `LIKE '%kw%' ESCAPE '\'` 的两套 COUNT 逐字等价。
+    /// 期望值由**旧 SQL 原式**在本测试内现算（不复用被测代码），任何一处口径漂移
+    ///（ASCII 大小写、下划线转义、未监控频道、组整组 MAX、done_at 上界）都会判红。
+    #[tokio::test]
+    async fn bug1253_aggregate_matches_legacy_like_count() {
+        let s = store("bug1253_aggregate").await;
+        s.add_channel(1, "Monitored", None).await.unwrap();
+        s.add_channel(2, "Unmonitored", None).await.unwrap();
+
+        // BUG-1253 改写前的 count_filter_hits / count_filter_new_hits 原式。
+        async fn legacy(s: &Store, pat: &str, done_at: i64, cursor: i64) -> (i64, i64) {
+            let h = s
+                .row_opt(
+                    "SELECT
+                       (SELECT COUNT(DISTINCT m.channel_id || ':' || m.group_id)
+                          FROM media_message m JOIN monitored_channel c ON c.channel_id = m.channel_id
+                         WHERE m.group_id IS NOT NULL AND m.caption LIKE ?1 ESCAPE '\\'
+                           AND (?2 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?2))
+                     + (SELECT COUNT(*)
+                          FROM media_message m JOIN monitored_channel c ON c.channel_id = m.channel_id
+                         WHERE m.group_id IS NULL AND m.caption LIKE ?1 ESCAPE '\\'
+                           AND (?2 = 0 OR COALESCE(m.msg_date, m.created_at) <= ?2))",
+                    params![pat, done_at],
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let hits: i64 = h.get(0).unwrap();
+            let n = s
+                .row_opt(
+                    "SELECT COUNT(*) FROM (
+                        SELECT g.channel_id, g.group_id
+                          FROM (SELECT DISTINCT m.channel_id, m.group_id
+                                  FROM media_message m
+                                  JOIN monitored_channel c ON c.channel_id = m.channel_id
+                                 WHERE m.group_id IS NOT NULL AND m.caption LIKE ?1 ESCAPE '\\') g
+                         WHERE (SELECT MAX(COALESCE(x.msg_date, x.created_at))
+                                  FROM media_message x
+                                 WHERE x.channel_id = g.channel_id
+                                   AND x.group_id = g.group_id) > ?2
+                        UNION ALL
+                        SELECT m.channel_id, m.message_id
+                          FROM media_message m JOIN monitored_channel c ON c.channel_id = m.channel_id
+                         WHERE m.group_id IS NULL AND m.caption LIKE ?1 ESCAPE '\\'
+                           AND COALESCE(m.msg_date, m.created_at) > ?2
+                     )",
+                    params![pat, cursor],
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let new: i64 = n.get(0).unwrap();
+            (hits, if done_at > 0 { 0 } else { new })
+        }
+
+        // 关键词含下划线：LIKE ESCAPE 下必须是字面量，不能变通配符。
+        let pat = "%Alpha\\_%";
+        let base = now();
+        // 监控频道：单条 m1/m2（大小写混合）、m3 不匹配；组 100 的 m4 命中、m5 不匹配但更晚。
+        s.upsert_message(1, 1, Some("alpha_X"), None, None, None, Some(base - 50), None, None, None).await.unwrap();
+        s.upsert_message(1, 2, Some("ALPHA_Y"), None, None, None, Some(base - 40), None, None, None).await.unwrap();
+        s.upsert_message(1, 3, Some("alphaZ"), None, None, None, Some(base - 30), None, None, None).await.unwrap();
+        s.upsert_message(1, 4, Some("Alpha_A"), None, None, None, Some(base - 20), None, Some(100), None).await.unwrap();
+        s.upsert_message(1, 5, None, None, None, None, Some(base - 10), None, Some(100), None).await.unwrap();
+        // 未监控频道的命中不得计入（旧 SQL 的 JOIN monitored_channel）。
+        s.upsert_message(2, 6, Some("Alpha_Q"), None, None, None, Some(base - 5), None, None, None).await.unwrap();
+
+        let id = s.add_filter("alpha", "Alpha_").await.unwrap();
+        let check = |tag: &str, got: &MonitorFilter, exp: (i64, i64)| {
+            assert_eq!((got.hits, got.new_hits), exp, "{tag}")
+        };
+        async fn cursor_row(s: &Store, cid: i64) -> i64 {
+            let r = s
+                .row_opt("SELECT last_read_at FROM monitor_filter WHERE id = ?1", params![cid])
+                .await
+                .unwrap()
+                .unwrap();
+            r.get::<i64>(0).unwrap()
+        }
+
+        let cursor = cursor_row(&s, id).await;
+        check(
+            "建规则：存量全已读",
+            &s.list_filters().await.unwrap()[0],
+            legacy(&s, pat, 0, cursor).await,
+        );
+
+        // 组里来了自身不匹配的新消息：整组算 1 个新单元（unit_date 取全组 MAX）。
+        s.upsert_message(1, 7, None, None, None, None, Some(base + 30), None, Some(100), None).await.unwrap();
+        check(
+            "组整组新",
+            &s.list_filters().await.unwrap()[0],
+            legacy(&s, pat, 0, cursor).await,
+        );
+        // 新到的单条命中。
+        s.upsert_message(1, 8, Some("ALPHA_Z"), None, None, None, Some(base + 40), None, None, None).await.unwrap();
+        check(
+            "单条新",
+            &s.list_filters().await.unwrap()[0],
+            legacy(&s, pat, 0, cursor).await,
+        );
+
+        s.mark_filter_read(id).await.unwrap();
+        let cursor = cursor_row(&s, id).await;
+        check(
+            "点开归零",
+            &s.list_filters().await.unwrap()[0],
+            legacy(&s, pat, 0, cursor).await,
+        );
+
+        // done_at 上界：只留 date <= done_at 的单元，newHits 恒 0。
+        let done = base - 30;
+        s.conn
+            .execute("UPDATE monitor_filter SET done_at = ?1 WHERE id = ?2", params![done, id])
+            .await
+            .unwrap();
+        check(
+            "done_at 封口",
+            &s.list_filters().await.unwrap()[0],
+            legacy(&s, pat, done, cursor).await,
+        );
     }
 
     /// BUG-330 / TGM-06：老库升级后存量规则全为已读（不得一屏假「新命中」）。

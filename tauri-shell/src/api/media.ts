@@ -1361,6 +1361,12 @@ export async function deleteMediaItem(id: number): Promise<{ ok: boolean }> {
   return request(`/api/media/items/${id}`, { method: 'DELETE' })
 }
 
+/** BUG-1254（WM4）：来源行功能标记入口回读该 item 已挂 tag（纯读，零生成）。 */
+export async function getItemTags(id: number): Promise<number[]> {
+  const r = await request<{ tagIds?: number[] }>(`/api/media/items/${id}/tags`)
+  return r.tagIds ?? []
+}
+
 export async function setItemTags(id: number, tagIds: number[]): Promise<{ ok: boolean }> {
   return request(`/api/media/items/${id}/tags`, {
     method: 'PUT',

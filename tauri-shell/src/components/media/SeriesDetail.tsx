@@ -43,7 +43,6 @@ import type {
   MediaTag,
   ItemFormat,
   SeriesNormalizePlan,
-  WatermarkVerdict,
 } from '../../api/media'
 import {
   backfillContentHashes,
@@ -55,9 +54,7 @@ import {
   mediaItemSpriteMetaUrl,
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_DIRTY,
-  WATERMARK_VERDICT_UNKNOWN,
   watermarkVerdictLabelKey,
-  patchMediaItem,
   getSeries,
   getSeriesManifest,
   normalizeMediaSeries,
@@ -100,7 +97,7 @@ const SOURCE_TESTID_SUFFIX_ALT = '-alt'
 const SRC_TID = {
   fingerprint: 'episode-source-fingerprint',
   verdict: 'episode-source-verdict',
-  markDirty: 'episode-source-mark-dirty',
+  // BUG-1254：markDirty 写死按钮已退役（功能标记入口替代），testid 不再使用。
   quality: 'episode-source-quality',
   origin: 'episode-source-origin',
   path: 'episode-source-path',
@@ -441,6 +438,7 @@ import { EpisodeImagePickerDialog } from './EpisodeImagePickerDialog'
 import { ImagePickerDialogShell } from './ImagePickerDialogShell'
 import { Lightbox, type LightboxItem } from './Lightbox'
 import { TagToken } from './TagToken'
+import { SourceFunctionMarks } from './SourceFunctionMarks'
 import { CoverImage } from './CoverImage'
 import { Button, TONE_VARIANT } from '../ui/button'
 import { SecondaryToolbar } from '../ui/secondary-toolbar'
@@ -2026,13 +2024,9 @@ export function SeriesDetail(props: {
       .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
   }
 
-  /**
-   * BUG-1184（用户 R6：标记按钮仍未体现）：来源行就地标脏 / 取消。
-   * 只写 `watermarkVerdict`，不碰标题与 content type；复用 `applyChange` 的
-   * 成功重取，让徽标与列表筛选在同一刷新周期生效。
-   */
-  const markSourceWatermark = (itemId: number, verdict: WatermarkVerdict) =>
-    applyChange(() => patchMediaItem(itemId, { watermarkVerdict: verdict }))
+  // BUG-1254（WM4/WM7）：来源行标脏/标原厂已由 <SourceFunctionMarks> 承接，
+  // 它经同一 applyChange+patchMediaItem 路径写 verdict（组件内自持 onChanged）。
+  // 本文件不再保留第二份 markSourceWatermark，避免两处写入口分叉。
 
   /**
    * BUG-709（用户 2026-11-02 第 1 条）：「主栏换图, **仅允许选择**, 所以图全部都是从
@@ -5019,27 +5013,14 @@ export function SeriesDetail(props: {
                       className="flex flex-wrap items-center gap-1"
                       data-testid="episode-source-primary-actions"
                     >
-                      {/* BUG-1184：来源行就地标脏/取消；徽标只读，这里是唯一写入口。 */}
-                      <button
-                        type="button"
-                        onClick={() => markSourceWatermark(
-                          cur.itemId,
-                          cur.watermarkVerdict === WATERMARK_VERDICT_DIRTY
-                            ? WATERMARK_VERDICT_UNKNOWN
-                            : WATERMARK_VERDICT_DIRTY,
-                        )}
-                        className={
-                          cur.watermarkVerdict === WATERMARK_VERDICT_DIRTY
-                            ? 'rounded border border-rose-500/60 px-1.5 py-0.5 text-[10px] text-rose-500 hover:bg-rose-500/10'
-                            : 'rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid'
-                        }
-                        data-testid={SRC_TID.markDirty}
-                        data-verdict={cur.watermarkVerdict ?? 0}
-                      >
-                        {t(cur.watermarkVerdict === WATERMARK_VERDICT_DIRTY
-                          ? 'media.watermark.clearDirty'
-                          : 'media.watermark.markDirty')}
-                      </button>
+                      {/* BUG-1254（WM4/WM7）：写死标脏按钮退役，换成功能标记入口
+                          （三态 + 自定义 media_tag）；主备共用同一组件保证同口径。 */}
+                      <SourceFunctionMarks
+                        itemId={cur.itemId}
+                        verdict={cur.watermarkVerdict}
+                        onChanged={onChanged}
+                        onError={onError}
+                      />
                       {curTgAt && props.onViewInTg ? (
                         <button
                           type="button"
@@ -5290,27 +5271,15 @@ export function SeriesDetail(props: {
                                       className="flex flex-wrap items-center gap-1"
                                       data-testid="episode-source-alt-actions"
                                     >
-                                      {/* BUG-1184：备用源与主版本同一口径，标脏/取消只写本条 item。 */}
-                                      <button
-                                        type="button"
-                                        onClick={() => markSourceWatermark(
-                                          s.itemId,
-                                          s.watermarkVerdict === WATERMARK_VERDICT_DIRTY
-                                            ? WATERMARK_VERDICT_UNKNOWN
-                                            : WATERMARK_VERDICT_DIRTY,
-                                        )}
-                                        className={
-                                          s.watermarkVerdict === WATERMARK_VERDICT_DIRTY
-                                            ? 'rounded border border-rose-500/60 px-1.5 py-0.5 text-[10px] text-rose-500 hover:bg-rose-500/10'
-                                            : 'rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid'
-                                        }
-                                        data-testid={altSourceTestId(SRC_TID.markDirty)}
-                                        data-verdict={s.watermarkVerdict ?? 0}
-                                      >
-                                        {t(s.watermarkVerdict === WATERMARK_VERDICT_DIRTY
-                                          ? 'media.watermark.clearDirty'
-                                          : 'media.watermark.markDirty')}
-                                      </button>
+                                      {/* BUG-1254（WM4/WM7）：备用源与主版本同一口径——
+                                          同一个功能标记组件，只换 alt testid 后缀。 */}
+                                      <SourceFunctionMarks
+                                        itemId={s.itemId}
+                                        verdict={s.watermarkVerdict}
+                                        alt
+                                        onChanged={onChanged}
+                                        onError={onError}
+                                      />
                                       <button
                                         type="button"
                                         onClick={() => switchSource(cur, s.itemId)}

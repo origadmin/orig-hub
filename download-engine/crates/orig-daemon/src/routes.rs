@@ -3971,7 +3971,7 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/items/:id",
             get(orig_media::routes::get_media_item).patch(orig_media::routes::patch_media_item).delete(orig_media::routes::delete_media_item),
         )
-        .route("/api/media/items/:id/tags", axum::routing::put(orig_media::routes::set_media_item_tags))
+        .route("/api/media/items/:id/tags", get(orig_media::routes::get_media_item_tags).put(orig_media::routes::set_media_item_tags))
         .route("/api/media/items/:id/raw", get(orig_media::routes::media_item_raw))
         // 网格/封面用的**真缩略图**（`?w=`）：原图当缩略图是媒体库卡顿的根因。
         .route("/api/media/items/:id/thumb", get(orig_media::routes::media_item_thumb))

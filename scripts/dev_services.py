@@ -96,7 +96,7 @@ REDEPLOY_STOPPED = RUNTIME_DIR / "orighub-redeploy-stopped"
 REDEPLOY_BUILT = RUNTIME_DIR / "orighub-redeploy-built"
 REDEPLOY_DONE = RUNTIME_DIR / "orighub-redeploy-done"
 REDEPLOY_TIMEOUT_S = 120.0
-HEALTH_TIMEOUT_S = 20.0
+HEALTH_TIMEOUT_S = 60.0  # BUG-1252：/api/config 冷启动探测慢，20s 会误杀正在起来的 daemon
 # vite（BUG-481 追记，用户 2026-10-28 裁定：用户只验收，dev 工具链归脚本/AI）。
 VITE_DIR = REPO / "tauri-shell"
 try:
@@ -136,7 +136,12 @@ def resolve_data_dir(explicit: str | None) -> Path:
 
 
 def probe(port: int):
-    return http_get_json(f"{daemon_base(port)}/api/config", timeout=1.5)
+    """冷启动 `/api/config` 会同步跑一次 ffmpeg/yt-dlp 能力探测，
+    单次 1.5s 超时会把还在启动的 daemon 误判为不健康并在 20s 后杀掉它。
+    BUG-1252：配置端点不该替状态端点干活；在职责分离落地前，探活超时
+    放宽到 8s，HEALTH_TIMEOUT_S 相应 60s。「是真就绪」仍由 config 回执判定，
+    不是改成无条件放行。"""
+    return http_get_json(f"{daemon_base(port)}/api/config", timeout=8.0)
 
 
 def free_port(port: int) -> None:

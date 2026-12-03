@@ -1,0 +1,119 @@
+---
+status: decided
+topic: media-library
+module: shell
+date: 2026-12-03
+decided-by: 用户
+decided-at: 2026-12-03
+landed-in: —
+superseded-by: —
+scope: BUG-1254（WM4/WM7）：剧集详情来源行「功能标记入口」——替换写死标脏按钮，含原厂/脏/清除三态与复用 media_tag 的自定义标记；zero 后端新表、zero verdict 语义变更
+enforced-by: 规格先行于代码；watermarkVerdict 三态与 media_tag 正交，互不覆盖；主源与备用源同口径
+ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.1/§5.3/WM7；docs/design/decisions/watermark-candidate-frontend-assessment-2026-12-02.md §3/§7/WM7
+---
+
+# 来源行功能标记入口（WM4 功能设计书）
+
+## 0. 元数据
+
+| 项 | 值 |
+|---|---|
+| 模块名 | 剧集详情 · 来源行功能标记入口 |
+| 入口组件 | `tauri-shell/src/components/media/SeriesDetail.tsx`（`markSourceWatermark` / `SRC_TID` / 主源与备用源两处来源行） |
+| 关联文件 | `tauri-shell/src/components/media/TagManagerDialog.tsx`（`TagPicker`）；`tauri-shell/src/api/media.ts`（`listTags` / `createTag` / `setItemTags` / `patchMediaItem`）；`docs/standards/ui-entries.md`；`docs/audit/module-surfaces.md` |
+| 关联 BUG / 决策档 | BUG-1254；BUG-1184（被取代的写死标脏按钮，CLOSED）；上述两份决策档 WM4/WM7 |
+
+## 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| `WM4` | 来源行写死「标为第三方脏水印」按钮是功能缺失；「多配置功能标记」复用 `media_tag`，不另建表；`watermarkVerdict` 三态保留做筛选真源，二者正交 | 决策档 §4.1 / 前端评估 §3；本文件 §1/§6 | 2026-12-02「多配置功能标记(√)对应当前的错误(功能缺失)的->标为第三方脏水印 功能」 |
+| `WM7` | 范围拍板＝**完整三态 + 自定义 tag**（非只补标原厂）；基座＝现成 `media_tag`；主备同口径；另立 BUG-1254 | 两份决策档 WM7；本文件 §1/§3/§6 | 2026-12-03 用户验收 NG「仍然存在之前提出的多状态标记未实现问题」+ 范围二选一回答「完整多配置功能标记」 |
+
+## 1. 模块定位与边界
+
+- **职责**：在剧集详情的来源行就地完成两类人工标记——① `watermarkVerdict` 三态（原厂 1 / 第三方脏 2 / 未标注 0）；② 自定义 `media_tag`（名称 + 颜色、可挂多个）。两者互不替代。
+- **不做什么**：
+  - 不做自动检测、不判原厂/第三方（那是 BUG-1230 候选面板，机器只列候选、裁定权在人）。
+  - 不改 `title` / `sourceTitle` / `contentType`（`markSourceWatermark` 只写 `watermarkVerdict` 的既有纪律继续有效）。
+  - 不新建标记表、不给 verdict 造第二套持久化字段（`media_tag` + `media_item_tag` 是 tag 唯一真源；`media_item.watermark_verdict` 是判定唯一真源）。
+  - 不在文件管理页出现（M16：文件管理零需求）。
+- **单一真源**：
+  - 判定：`MediaItem.watermarkVerdict`（`PATCH /api/media/items/:id`）；徽标 `watermarkVerdictBadge()` 与全域筛选 `GET /api/media/items?watermarkVerdict=` 共用它。
+  - 自定义标记：`media_tag` / `media_item_tag`，客户端经 `listTags()` / `createTag()` / `setItemTags()`。
+- **分层归属**：`tauri-shell/src/components/media`（UI）→ `tauri-shell/src/api/media.ts`（端点封装）；不改 engine 表结构。
+
+## 2. 状态显示清单
+
+| # | 显示项 | 含义 | 数据来源 | 显示/隐藏条件 | 空 / 异常态处理 |
+|---|---|---|---|---|---|
+| 1 | 功能标记入口按钮 | 打开就地标记浮层的唯一入口（主源 + 备用源各一） | 无（纯动作） | 来源行展开态（`primarySourceOpen`）/备用源行常驻 | 按钮始终可点，失败只出错误提示不得静默 |
+| 2 | verdict 徽标 | 「一眼见真」的只读判定标签 | `watermarkVerdictBadge(cur.watermarkVerdict)` | 仅 `ORIGINAL(1)` / `DIRTY(2)` 渲染；`UNKNOWN(0)` 不渲染 | 缺省 0 不显示，绝不显示成「原厂优质」 |
+| 3 | 三态动作 | 标原厂 / 标脏 / 清除 | `patchMediaItem(id,{watermarkVerdict})` | 浮层展开时 | 写入失败保留旧值并显示原因 |
+| 4 | 已挂 tag 列表 | 该 item 已挂的自定义标记 | `setItemTags` 回读 / `GET /api/media/items/:id/tags`（只读） | 浮层展开且已挂 ≥1 | 空列表显示「未挂标记」，不是加载失败 |
+| 5 | TagPicker | 搜索 / 多选 / 就地新建 tag | `listTags()` / `createTag()` | 浮层展开时 | 空库显示 `media.tag.pickerEmpty`，可就地新建 |
+
+## 3. 渲染规范
+
+- **容器**：来源行操作区内，替换原 `episode-source-mark-dirty` 单按钮为 `episode-source-function-marks` 按钮；点击展开就地浮层（portal 到 body，非模态，BUG-701；点外面/Esc 关闭），不占据来源行常驻宽度。
+- **主备同口径**：备用源用 `altSourceTestId(...)` 生成同名后缀（BUG-687 / BUG-1184）；两处三态与 tag 写入走同一函数，不允许一份写 verdict、另一份写 tag。
+- **视觉密度**：按钮 ≥36px 命中区（BUG-327），正文 ≥13px、次级 ≥12px；徽标沿用 `watermarkVerdictBadge` 的 `text-[10px]` + emerald/rose token；浮层内 `TagPicker` 沿用既有 `h-7 text-[11px]` 刻度（P8 面板内次级允许 11px）。
+- **交互**：`aria-expanded` / `aria-controls` 指向浮层；`data-verdict={0|1|2}` 回显当前判定；浮层关闭不改变任何状态（写入只在点三态按钮或「应用」时发生）。
+- **交叉引用**：`docs/standards/page-structure-standard.md`（P6 动作层不占常驻宽度）、`docs/standards/buttons.md`（尺寸刻度）、`docs/standards/ui-entries.md`（testid 登记）。
+
+## 4. 数据来源与接口
+
+### 4.1 判定三态（已有端点，零改动）
+
+- **端点**：`PATCH /api/media/items/:id`，body `{ watermarkVerdict: 0|1|2 }`。
+- **客户端入口**：`src/api/media.ts#patchMediaItem` → `SeriesDetail.tsx#markSourceWatermark`。
+- **响应字段**：`{ ok: boolean }`；失败保留旧值。
+- **缓存**：`applyChange` 后按既有刷新链回读；不得在前端维护第二份 verdict 状态。
+
+### 4.2 自定义标记（复用既有端点，零新表）
+
+- **端点**：`GET /api/media/tags`（`listTags()`）、`POST /api/media/tags`（`createTag(name,color?)`，重名幂等）、`PUT /api/media/items/:id/tags`（`setItemTags(id,tagIds)`，覆盖式先清后写）。
+- **已挂 tag 读回**：`GET /api/media/items/:id/tags` 只读返回该 item 的 `tagIds`；后端复用 `media_item_tag`，不新建表、不改 schema。
+- **失败语义**：`createTag` 超长（`MAX_TAG_CHARS=64`）由 `TagPicker` 提前禁用；网络失败保留选中态并出错误提示，不假装写入成功。
+
+## 5. 更新频率与刷新模型
+
+- **通道**：单次拉（打开浮层时 `listTags()` + 已挂 tag 读回）+ 显式写入（点三态 / 应用 tag）。
+- **节奏**：无轮询、无 SSE；面板关闭即止。
+- **门控**：只在剧集详情来源面板打开时拉；主备同一浮层不同 target，切换 target 必须重读已挂 tag（禁止把主源选中态套到备用源）。
+- **同源纪律**：徽标、浮层三态高亮、全域筛选三处共用 `watermarkVerdict` 一源；tag 只在 TagPicker 一处选中态。
+
+## 6. 状态语义与判据
+
+### 6.1 三态判定式
+
+```
+verdict = item.watermarkVerdict ?? UNKNOWN(0)
+UNKNOWN  ⇒ 徽标不渲染；三态中「清除」高亮
+ORIGINAL ⇒ 徽标 emerald「原厂·优质」；「标原厂」高亮
+DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
+```
+
+### 6.2 正交判据（不可漂移）
+
+- 写 verdict 不得改 tag；写 tag 不得改 verdict。两条路径分别走 `patchMediaItem` 与 `setItemTags`，不得合并成一个 payload。
+- 一个 item 的自定义 tag 可挂多个；verdict 恒为单一三态值——不会出现「两个 verdict」或「tag 决定 verdict」。
+
+### 6.3 不变量
+
+- `primarySourceOpen` 折叠时入口按钮不常驻（动作层 P6）。
+- 主源与备用源共用同一 `markSourceWatermark` / 同一 tag 写入函数；判定与 tag 都按 `itemId` 落，不按展示位置落。
+
+## 7. 验收判据
+
+- **testid 清单**：`episode-source-function-marks`（主）、`episode-source-alt-function-marks`（备）、`episode-source-verdict-original|dirty|clear`（+ alt 后缀）、`episode-source-mark-float`；TagPicker 复用 `tag-picker-input` / `tag-option-N` / `tag-picker-create` / `tag-picked`。全部先登记 `ui-entries.md` 与 `module-surfaces.md`。旧 `episode-source-mark-dirty` 退役，其判据 `verify_bug1184_source_watermark_mark.cjs` 同步改为三态判据。
+- **判据脚本**：`tauri-shell/verify/verify_bug1254_wm4_function_marks.cjs`（静态 + 反向证伪 + 真栈 dev 5180 往返）。
+- **反向证伪（必须 FAIL + exit 1）**：① 删任一态按钮；② 主备不同口径；③ 另建标记表 / 绕过 `media_tag`；④ 写 tag 同时覆盖 verdict（或反之）；⑤ 入口退回写死单按钮；⑥ 折叠态常驻占宽度。
+- **几何判据**：入口按钮 ≥36px、正文 ≥13px、徽标沿用既有 token；浮层非模态且点外可关。
+- **门禁**：`check-docs.py --changed-only` C7、`verify_doc_first.py` V9、`module-boundary`；真栈按 BUG-1254 编号逐条交用户 bin 验收（`fixed` ≠ `closed`）。
+
+## 8. 变更记录
+
+| 日期 | 变更 | 证据 |
+|---|---|---|
+| 2026-12-03 | 初版规格：WM4/WM7 拍板后的来源行功能标记入口契约 | BUG-1254(`0aed19d`)；两份决策档 WM7 |

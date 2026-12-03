@@ -141,8 +141,15 @@
 | 媒体库 | `episode-source-detach` | components/media/SeriesDetail.tsx:4675 | 待验 |  |
 | 媒体库 | `episode-source-group` | components/media/SeriesDetail.tsx:4494 | 待验 |  |
 | 媒体库 | `episode-source-group-head` | components/media/SeriesDetail.tsx:4616 | OK | BUG-1183/R5′ · `verify_bug1183_card_body_toggle.cjs --teeth` 29/29：按 `hash:<contentHash>` 分组、逐组独立开合，拨动一组不改另一组 |
-| 媒体库 | `episode-source-mark-dirty` | components/media/SeriesDetail.tsx:4562 | OK | BUG-1184 · `verify_bug1184_source_watermark_mark.cjs --teeth` 25/25：主版本 PATCH body=2/0，徽标与按钮翻转；截图 `bug1184-primary-mark-dirty.png` |
-| 媒体库 | `episode-source-mark-dirty-alt` | components/media/SeriesDetail.tsx:4831 | OK | BUG-1184 · 同上：备用源 PATCH 仅写本 item，body 无 title/contentType，截图 `bug1184-source-mark-dirty.png` |
+| 媒体库 | `episode-source-mark-dirty` | — | 退役 | BUG-1254/WM4：写死标脏按钮由功能标记入口替代 |
+| 媒体库 | `episode-source-mark-dirty-alt` | — | 退役 | 同上 |
+| 媒体库 | `episode-source-function-marks` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254/WM4：三态 + 自定义 media_tag 入口；`verify_bug1254_wm4_function_marks.cjs` |
+| 媒体库 | `episode-source-alt-function-marks` | components/media/SourceFunctionMarks.tsx | 待验 | 同上，主备同口径 |
+| 媒体库 | `episode-source-verdict-original` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：标原厂(1) |
+| 媒体库 | `episode-source-verdict-dirty` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：标第三方脏(2) |
+| 媒体库 | `episode-source-verdict-clear` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：清除(0) |
+| 媒体库 | `episode-source-mark-float` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：非模态就地浮层 |
+| 媒体库 | `episode-source-tags-apply` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：自定义 tag 覆盖式写入 |
 | 媒体库 | `episode-source-group-items` | components/media/SeriesDetail.tsx:4566 | 待验 |  |
 | 媒体库 | `episode-source-group-quick` | components/media/SeriesDetail.tsx:4518 | 待验 |  |
 | 媒体库 | `episode-source-group-quick-jump-tg` | components/media/SeriesDetail.tsx:4543 | 待验 |  |
@@ -740,6 +747,7 @@
 | TG 插件 | `tg-filter-members` | components/TgFilterPanel.tsx:871 | 待验 |  |
 | TG 插件 | `tg-filter-new` | components/TgPanel.tsx:3169 | 待验 |  |
 | TG 插件 | `tg-filter-new-badge` | components/TgPanel.tsx:3427 | 待验 |  |
+| TG 插件 | `tg-filter-read-badge` | components/TgPanel.tsx:3728 | 待验 |  |
 | TG 插件 | `tg-filter-notice` | components/TgFilterPanel.tsx:1031 | 待验 |  |
 | TG 插件 | `tg-filter-panel` | components/TgFilterPanel.tsx:696 | 待验 |  |
 | TG 插件 | `tg-filter-reingest` | components/TgFilterPanel.tsx:814 | 待验 |  |

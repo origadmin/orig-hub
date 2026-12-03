@@ -1,0 +1,228 @@
+'use strict'
+
+/**
+ * verify_bug1254_wm4_function_marks.cjs — BUG-1254（WM4/WM7）带牙判据。
+ *
+ * 静态 S1–S8：
+ *   S1 主备来源行都渲染同一个 SourceFunctionMarks 组件（主备同口径的物理保证）；
+ *   S2 三态入口齐全（original/dirty/clear）且写 verdict 只带 watermarkVerdict；
+ *   S3 自定义 tag 走 media_tag 现成端点，不另建表、写 tag 不碰 verdict；
+ *   S4 已挂 tag 纯读：GET /api/media/items/:id/tags + get_item_tag_ids；
+ *   S5 浮层非模态、点外/Esc 关闭、只读打开时才拉 tags；
+ *   S6 12 语 i18n 齐备；
+ *   S7 testid 登记 ui-entries + module-surfaces；
+ *   S8 规格与决策档 WM7 台账齐备。
+ * 反向证伪：删任一态 / 主备不同口径 / verdict 写入带上 title / tag 写入覆盖 verdict /
+ *           另建标记表 / 入口退回写死按钮 —— 全部必须判红。
+ * 真栈：dev 5180 + engine；验 GET tags 只读、PUT tags 往返、三态 PATCH 只写 verdict；缺栈 SKIP 不假绿。
+ *
+ * Run: node tauri-shell/verify/verify_bug1254_wm4_function_marks.cjs [--teeth]
+ */
+const fs = require('node:fs')
+const path = require('node:path')
+const http = require('node:http')
+
+const ROOT = path.resolve(__dirname, '..', '..')
+const ENGINE = process.env.ORIG_ENGINE || 'http://127.0.0.1:29786'
+const TEETH = process.argv.includes('--teeth')
+const F = {
+  detail: 'tauri-shell/src/components/media/SeriesDetail.tsx',
+  marks: 'tauri-shell/src/components/media/SourceFunctionMarks.tsx',
+  mediaApi: 'tauri-shell/src/api/media.ts',
+  store: 'download-engine/crates/orig-media/src/media.rs',
+  routes: 'download-engine/crates/orig-media/src/routes.rs',
+  daemonRoutes: 'download-engine/crates/orig-daemon/src/routes.rs',
+  spec: 'docs/design/specs/feature-watermark-function-marks.md',
+  decision: 'docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md',
+  uiEntries: 'docs/standards/ui-entries.md',
+  audit: 'docs/audit/module-surfaces.md',
+}
+const src = {}
+for (const [k, rel] of Object.entries(F)) src[k] = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+const locales = {}
+for (const name of ['zh-CN', 'zh-HK', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'de-DE', 'fr-FR', 'es-ES', 'ru-RU', 'th-TH', 'vi-VN']) {
+  locales[name] = fs.readFileSync(path.join(ROOT, `tauri-shell/src/i18n/locales/${name}.json`), 'utf8')
+}
+
+let pass = 0
+const fails = []
+function check(name, ok, detail = '') {
+  if (ok) { pass += 1; console.log('  PASS ' + name) }
+  else { fails.push(name); console.log('  FAIL ' + name + (detail ? ' :: ' + detail : '')) }
+}
+/** 按函数/标记块截取，避免注释与同名字符串造成假绿。 */
+function between(code, start, end) {
+  const a = code.indexOf(start)
+  if (a < 0) return ''
+  const b = end ? code.indexOf(end, a + start.length) : -1
+  return b < 0 ? code.slice(a) : code.slice(a, b)
+}
+function inspect(s) {
+  // JSX 块只数行首（注释里的 `<SourceFunctionMarks>` 不算入口）。
+  const entries = (s.detail.match(/^\s*<SourceFunctionMarks\s*$/gm) || [])
+  const altEntry = entries[1] ? s.detail.slice(s.detail.indexOf(entries[1])) : ''
+  const applyTagsBody = between(s.marks, 'const applyTags = useCallback', 'const createLocal')
+  const markVerdictBody = between(s.marks, 'const markVerdict = useCallback', 'const applyTags')
+  const tagReader = between(s.store, 'pub async fn get_item_tag_ids', '/// 全量重设某内容')
+  const c = {
+    S1_same_component:
+      entries.length === 2 &&
+      s.detail.includes('itemId={cur.itemId}') &&
+      /^\s*alt\s*$/m.test(altEntry) && altEntry.includes('itemId={s.itemId}'),
+    S2_three_verdicts:
+      ['ORIGINAL', 'DIRTY', 'UNKNOWN'].every((k) => s.marks.includes(`WATERMARK_VERDICT_${k}`)) &&
+      s.marks.includes('tid(`verdict-${key}`)') &&
+      // 每态必须有一次 verdictButton 实参（只数独立成行的 `'<key>',`），
+      // 否则只留类型签名也会被判绿——这正是「删原厂态」牙齿要抓的。
+      ['original', 'dirty', 'clear'].every((k) =>
+        new RegExp(`^\\s*'${k}',\\s*$`, 'm').test(s.marks)) &&
+      /patchMediaItem\(itemId, \{ watermarkVerdict: next \}\)/.test(markVerdictBody),
+    S3_tag_via_media_tag:
+      s.marks.includes('listTags()') && s.marks.includes('createTag(name)') &&
+      /setItemTags\(itemId, picked\)/.test(applyTagsBody) &&
+      !/patchMediaItem|watermarkVerdict/.test(applyTagsBody) &&
+      !/createMediaTagTable|new TagTable/.test(s.marks),
+    S4_read_item_tags:
+      s.mediaApi.includes('getItemTags') && s.mediaApi.includes('/tags') &&
+      tagReader.includes('FROM media_item_tag') &&
+      s.routes.includes('get_media_item_tags') &&
+      s.daemonRoutes.includes('get(orig_media::routes::get_media_item_tags)'),
+    S5_float_nonmodal:
+      s.marks.includes('if (!open) return') &&
+      s.marks.includes('mousedown') && s.marks.includes('Escape') &&
+      !/setInterval|setTimeout\(\s*\(\)\s*=>\s*\{\s*listTags/.test(s.marks),
+    S6_i18n: Object.values(locales).every((v) =>
+      v.includes('"media.watermark.functionMarks"') &&
+      v.includes('"media.watermark.clearMark"') &&
+      v.includes('"media.watermark.customTags"')),
+    S7_entries: ['episode-source-function-marks', 'episode-source-verdict-original',
+      'episode-source-mark-float', 'episode-source-tags-apply'].every((id) =>
+        s.uiEntries.includes(`\`${id}\``) && s.audit.includes(`\`${id}\``)),
+    S8_docs: s.spec.includes('WM7') && s.spec.includes('## 讨论节点台账') &&
+      s.decision.includes('WM7') && s.decision.includes('BUG-1254'),
+  }
+  c.ok = Object.values(c).every(Boolean)
+  return c
+}
+const got = inspect(src)
+console.log('A. static contract')
+for (const [k, v] of Object.entries(got)) if (k !== 'ok') check(k, v)
+
+console.log('B. teeth — 每个变异后对应判据必须判红')
+if (TEETH) {
+  const cases = [
+    ['删掉原厂态按钮', (s) => ({ ...s, marks: s.marks.replace("'original',", "'originalRetired',") }), 'S2_three_verdicts'],
+    ['主备改成不同组件', (s) => ({ ...s, detail: s.detail.replace(/(^\s*)<SourceFunctionMarks(\s*\n\s*itemId=\{s\.itemId\})/m, '$1<LegacyMarkButton$2') }), 'S1_same_component'],
+    ['verdict 写入夹带 title', (s) => ({ ...s, marks: s.marks.replace('{ watermarkVerdict: next }', '{ watermarkVerdict: next, title: next }') }), 'S2_three_verdicts'],
+    ['tag 写入顺带覆盖 verdict', (s) => ({ ...s, marks: s.marks.replace('void setItemTags(itemId, picked)', 'void patchMediaItem(itemId, { watermarkVerdict: 2 })') }), 'S3_tag_via_media_tag'],
+    ['已挂 tag 改成另建表', (s) => ({ ...s, store: s.store.replace('SELECT tag_id FROM media_item_tag WHERE item_id = ?1', 'SELECT tag_id FROM media_custom_tag WHERE item_id = ?1') }), 'S4_read_item_tags'],
+    ['入口退回写死按钮', (s) => ({ ...s, detail: s.detail.replace(/(^\s*)<SourceFunctionMarks\s*$/gm, '$1<RetiredMarkDirtyButton') }), 'S1_same_component'],
+  ]
+  let teethOk = 0
+  for (const [name, mutate, key] of cases) {
+    const m = mutate(src)
+    const after = inspect(m)
+    const ok = after[key] === false
+    console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name} → ${key}=${after[key]}`)
+    if (ok) teethOk += 1
+    else fails.push('tooth:' + name)
+  }
+  check('反向证伪全部有牙', teethOk === cases.length, `${teethOk}/${cases.length}`)
+} else {
+  console.log('  SKIP teeth（加 --teeth 开启）')
+}
+
+function getJson(url) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: 8000 }, (res) => {
+      let buf = ''
+      res.setEncoding('utf8')
+      res.on('data', (c) => { buf += c })
+      res.on('end', () => { try { resolve(JSON.parse(buf)) } catch (e) { reject(e) } })
+    })
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+    req.on('error', reject)
+  })
+}
+function reqJson(url, method, body) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : JSON.stringify(body)
+    const req = http.request(url, {
+      method, timeout: 8000,
+      headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {},
+    }, (res) => {
+      let buf = ''
+      res.setEncoding('utf8')
+      res.on('data', (c) => { buf += c })
+      // 非 JSON 错误体（如路由 404 的纯文本）不得让判据脚本自身崩溃。
+      res.on('end', () => {
+        let body = {}
+        try { body = JSON.parse(buf || '{}') } catch (_) { body = { raw: buf.slice(0, 200) } }
+        resolve({ status: res.statusCode, body })
+      })
+    })
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+    req.on('error', reject)
+    if (data) req.write(data)
+    req.end()
+  })
+}
+
+async function live() {
+  console.log('C. live engine contract')
+  let items
+  try {
+    const list = await getJson(`${ENGINE}/api/media/items?limit=5`)
+    items = (list.items || []).map((x) => x.id)
+  } catch (e) {
+    console.log(`  SKIP 真栈 — engine 不可达（${e.message}）；静态/牙齿已独立验完`)
+    return
+  }
+  if (items.length === 0) {
+    console.log('  SKIP 真栈 — 库内无 media item；静态/牙齿已独立验完')
+    return
+  }
+  const id = items[0]
+  const before = await getJson(`${ENGINE}/api/media/items/${id}/tags`)
+  check('C1 GET item tags 只读返回 tagIds', Array.isArray(before.tagIds), JSON.stringify(before))
+  // daemon 冷启动后 reconcile 会短暂持写锁（实测 schema migrations 8–14s），
+  // 判据按有界重试等待，不做固定 sleep、不把锁误判为产品缺陷；
+  // 超过上界仍 500 就判红（有牙）。
+  let created = { status: 0, body: {} }
+  for (let i = 0; i < 12; i += 1) {
+    created = await reqJson(`${ENGINE}/api/media/tags`, 'POST', { name: `wm4-probe-${Date.now()}-${i}` })
+    if (created.status === 200 && typeof created.body.id === 'number') break
+    if (created.status !== 500 || !/locked/i.test(created.body?.error || '')) break
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  check('C2 就地新建 tag 走 media_tag', created.status === 200 && typeof created.body.id === 'number', JSON.stringify(created))
+  const tagId = created.body.id
+  try {
+    const applied = await reqJson(`${ENGINE}/api/media/items/${id}/tags`, 'PUT', { tagIds: [tagId] })
+    check('C3 PUT tags 覆盖式写入', applied.status === 200, JSON.stringify(applied))
+    const after = await getJson(`${ENGINE}/api/media/items/${id}/tags`)
+    check('C4 回读只含刚挂的 tag', Array.isArray(after.tagIds) && after.tagIds.includes(tagId), JSON.stringify(after))
+    const item = await getJson(`${ENGINE}/api/media/items/${id}`)
+    const verdictBefore = (item.items || [item])[0]?.watermarkVerdict ?? 0
+    const patched = await reqJson(`${ENGINE}/api/media/items/${id}`, 'PATCH', { watermarkVerdict: 1 })
+    check('C5 PATCH verdict 只写判定字段', patched.status === 200, JSON.stringify(patched))
+    const afterItem = await getJson(`${ENGINE}/api/media/items/${id}`)
+    const afterVerdict = (afterItem.items || [afterItem])[0]?.watermarkVerdict ?? 0
+    check('C6 verdict=1 落库且 tag 不受影响', afterVerdict === 1, JSON.stringify({ afterVerdict, verdictBefore }))
+    const tagsStill = await getJson(`${ENGINE}/api/media/items/${id}/tags`)
+    check('C7 写 verdict 后 tag 仍在（正交）', tagsStill.tagIds.includes(tagId), JSON.stringify(tagsStill))
+  } finally {
+    // 夹具自清：恢复 tag 集合与 verdict，反向验证不留痕。
+    await reqJson(`${ENGINE}/api/media/items/${id}/tags`, 'PUT', { tagIds: before.tagIds || [] })
+    const item = await getJson(`${ENGINE}/api/media/items/${id}`)
+    const v = (item.items || [item])[0]?.watermarkVerdict ?? 0
+    await reqJson(`${ENGINE}/api/media/items/${id}`, 'PATCH', { watermarkVerdict: v })
+    if (typeof tagId === 'number') await reqJson(`${ENGINE}/api/media/tags/${tagId}`, 'DELETE')
+    console.log(`  RESTORE item=${id} verdict=${v} tags=${JSON.stringify(before.tagIds || [])} tag=${tagId}`)
+  }
+}
+
+live().finally(() => {
+  console.log(`\nRESULT ${pass} PASS / ${fails.length} FAIL`)
+  if (fails.length) { console.log('FAILED: ' + fails.join(' | ')); process.exitCode = 1 }
+})

@@ -3,23 +3,28 @@
 /**
  * verify_bug1251_tg_data_flow.cjs — BUG-1251 ①②③ 主判据（静态 + 真栈 + 反向证伪）。
  *
- * 静态 S1–S10：
+ * 静态 S1–S11：
  *   S1 只读端点在 tgReadDedup 并发去重，settle 即清；
- *   S2 打开面板只有一个 loadOpenSnapshot，五个只读读全在同一批；
+ *   S2 打开面板只有一个 loadOpenSnapshot，五个只读读全在同一批、各自 settle 即写状态；
  *   S3 更新只有 updateTgDataOnce 一个宿主入口（backend 仍走 sync_once 单飞）；
- *   S4 活动规则按 newHits>0，历史全量，停止监听保留控制态；
+ *   S4 活动规则按 newHits>0或本次挂载内已读，历史全量，停止监听保留控制态；
  *   S5 未读徽标显示封顶 9999+ 且 data-count 保持真值；
  *   S6 暂停监控全链路：schema 迁移 / store / 同步+回溯跳过 / HTTP 端点 / UI / i18n；
  *   S7 upsert 幂等与 pause 保留游标的 Rust 单测存在；
- *   S8 新 testid 已登记 ui-entries + 审计分母。
+ *   S8 决策档台账存在；
+ *   S9 只读导入只走 tgReadDedup，宿主不直连原始只读函数；
+ *   S10 点击规则后保留已读行 + tg-filter-read-badge + 12 语 + testid 登记；
+ *   S11 BUG-1253 filters 单次扫描聚合：旧 count_filter_hits/new_hits 调用已删、
+ *       ascii_fold 复现 SQLite ASCII LIKE、口径对照单测存在。
  *
- * 真栈 R1–R6（dev 5180 + dev orig-tg；缺栈时 SKIP，不假绿）：
+ * 真栈 R1–R7（dev 5180 + dev orig-tg；缺栈时 SKIP，不假绿）：
  *   R1 打开面板 dialogs 首页 / channels / folders / filters / cache/tasks 各 1 次；
- *   R2 回读窗口内零悬挂请求（30s；BUG-1253 未修前 filters 单次 8.7–19.8s，原 8s 会误判）；
+ *   R2 回读窗口内零悬挂请求（filters 已由 BUG-1253 单扫聚合加速，窗口 30s 仍是上界）；
  *   R3 活动行数 = API 中 newHits>0 的规则数，历史行数 = 全量规则数；
  *   R4 newCount>9999 时徽标显示 9999+ 且 data-count 等于真实值；
  *   R5 暂停/恢复真实 API 往返，UI 与库值一致；
- *   R6 控制台零错误。
+ *   R6 控制台零错误；
+ *   R7 点击活动规则后该行仍在 DOM 且出现已读徽标（用户 NG「点击后条目消失」）。
  *
  * 用法：
  *   node tauri-shell/verify/verify_bug1251_tg_data_flow.cjs
@@ -137,7 +142,7 @@ function inspect(src) {
       !panel.includes('syncTgMonitor(') &&
       !rawImport.includes('syncTgMonitor'),
     S4_rule_history:
-      /filters\.filter\(\(f\) => \(f\.newHits \?\? 0\) > 0\)/.test(panel) &&
+      /\(f\.newHits \?\? 0\) > 0 \|\| readFilterIds\.has\(f\.id\)/.test(panel) &&
       /const historyFilters = useMemo\(\(\) => filters, \[filters\]\)/.test(panel) &&
       !/filters\.filter\(\(f\) => !f\.doneAt/.test(panel) &&
       (src.locales['zh-CN.json'] || '').includes('"tg.filterDone": "停止监听"') &&
@@ -173,6 +178,25 @@ function inspect(src) {
       ['listTgDialogs', 'listTgFolders', 'listTgMonitoredChannels', 'listTgMonitorFilters', 'getCacheTask'].every(
         (n) => dedupImport.includes(n) && !rawImport.includes(n),
       ),
+    // 用户 NG：点击收集规则后条目消失。已读行必须在本次挂载内保留并显示已读态。
+    S10_keep_clicked_rule:
+      /const \[readFilterIds, setReadFilterIds\] = useState<Set<number>>/.test(panel) &&
+      /setReadFilterIds\(\(prev\) => new Set\(prev\)\.add\(f\.id\)\)/.test(panel) &&
+      panel.includes('readFilterIds.has(f.id)') &&
+      panel.includes('data-testid="tg-filter-read-badge"') &&
+      localeNames.every((n) => src.locales[n].includes('"tg.filterReadMark"')) &&
+      src.uiEntries.includes('`tg-filter-read-badge`') &&
+      src.audit.includes('`tg-filter-read-badge`'),
+    // 用户 NG：Telegram 加载慢。filters 由 70 次全表 LIKE COUNT 改为单次扫描聚合，
+    // 且口径必须由「旧 SQL 原式」对照单测锁住——只改性能不改口径才算真修。
+    S11_filters_single_scan:
+      store.includes('fn ascii_fold') &&
+      store.includes('monitored.contains(ch)') &&
+      !store.includes('self.count_filter_hits(') &&
+      !store.includes('self.count_filter_new_hits(') &&
+      store.includes('bug1253_aggregate_matches_legacy_like_count') &&
+      // 打开快照的 filters 分支必须各自 settle 即写，不再 await Promise.all 等最慢者。
+      !/await Promise\.all\(\[[\s\S]*?listTgMonitorFilters\(\)/.test(panel),
   }
   checks.ok = Object.values(checks).every(Boolean)
   return { checks, snapshot, dedupImport, rawImport }
@@ -196,11 +220,13 @@ console.log('---- teeth: 反向证伪（变异后必须判红）----')
 const teeth = [
   ['去掉并发去重 map', (s) => ({ ...s, dedup: s.dedup.replace('const inflight = new Map<string, Promise<unknown>>()', 'const inflight = null') })],
   ['恢复打开面板第二份 filters 读取', (s) => ({ ...s, panel: s.panel.replace('  useEffect(() => {\n    void loadOpenSnapshot()', '  useEffect(() => {\n    void refreshFilters()\n    void loadOpenSnapshot()') })],
-  ['活动规则改回 doneAt 过滤', (s) => ({ ...s, panel: s.panel.replace('filters.filter((f) => (f.newHits ?? 0) > 0)', 'filters.filter((f) => !f.doneAt)') })],
+  ['活动规则改回 doneAt 过滤', (s) => ({ ...s, panel: s.panel.replace('(f) => (f.newHits ?? 0) > 0 || readFilterIds.has(f.id),', '(f) => !f.doneAt,') })],
   ['未读徽标改回裸数字', (s) => ({ ...s, panel: s.panel.replace("ch.newCount > 9999 ? '9999+' : ch.newCount", 'ch.newCount') })],
   ['同步集不再跳过暂停频道', (s) => ({ ...s, monitor: s.monitor.replace('if ch.paused {\n            continue;\n        }', '') })],
   ['恢复宿主直连 syncTgMonitor', (s) => ({ ...s, panel: s.panel.replace('await updateTgDataOnce()', 'await syncTgMonitor()') })],
   ['删掉 pause HTTP 端点注册', (s) => ({ ...s, tgRoutes: s.tgRoutes.replace('/api/tg/monitor/channels/:id/pause', '/api/tg/monitor/channels/:id/disabled') })],
+  ['点开规则后不再钉住已读行（点击即消失）', (s) => ({ ...s, panel: s.panel.replace(' || readFilterIds.has(f.id)', '') })],
+  ['filters 聚合丢掉监控频道过滤（口径漂移）', (s) => ({ ...s, store: s.store.replace('if !monitored.contains(ch) {', 'if false {') })],
 ]
 let teethOk = 0
 for (const [name, mutate] of teeth) {
@@ -360,6 +386,34 @@ async function main() {
       `活动行数=${activeExpected}`,
     )
     check('活动规则只显示有更新项（R3）', activeReady, `API=${activeExpected}`)
+
+    // R7（2026-12-03 用户 NG）：点击收集规则后条目当场消失。已读行必须保留并显示已读态。
+    if (activeExpected > 0) {
+      const beforeCount = await page.evaluate(
+        `document.querySelectorAll('[data-testid="tg-filter-row"]').length`,
+      )
+      await page.evaluate(
+        `document.querySelector('[data-testid="tg-filter-chip"]')?.click()`,
+      )
+      const readShown = await waitUntil(
+        () =>
+          page.evaluate(
+            `!!document.querySelector('[data-testid="tg-filter-read-badge"]')`,
+          ),
+        8000,
+        '点击后已读徽标出现',
+      )
+      const afterCount = await page.evaluate(
+        `document.querySelectorAll('[data-testid="tg-filter-row"]').length`,
+      )
+      check(
+        '点击规则后行保留且显示已读态（R7）',
+        readShown && afterCount === beforeCount,
+        `before=${beforeCount} after=${afterCount} badge=${readShown}`,
+      )
+    } else {
+      console.log('  SKIP R7 — 当前 dev 库无活动规则（静态 S10 已覆盖逻辑）')
+    }
 
     await page.evaluate(() => document.querySelector('[data-testid="tg-history-menu"]')?.click())
     const historyReady = await waitUntil(

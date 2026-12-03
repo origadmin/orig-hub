@@ -182,12 +182,15 @@ const PAGE_SIZE = 30
  * 历史记录是 4–19s（见下方 LOCATE 注释）。用户 2026-12-02 原话：
  * 「加载应该是异步的,点击就应该显示所有之前的内容. 但是当前点击是卡死的。」
  *
- * 契约：这三个快照**只用于首帧展示**，不参与任何状态/字节判定；后台刷新成功
+ * 契约：这四个快照**只用于首帧展示**，不参与任何状态/字节判定；后台刷新成功
  * 后覆盖。任一写入口都必须同步更新快照，否则切回来会看到上一轮的旧值。
+ * 2026-12-03 追记：filters 也必须进快照——它是打开面板最慢的一份只读数据，
+ * 没有快照时冷启动要等它回执才看得到任何收集规则（用户「Telegram 加载慢」）。
  */
 let lastKnownChannels: TgChannel[] = []
 let lastKnownFolders: TgFolder[] = []
 let lastKnownMonitored: TgMonitoredChannel[] = []
+let lastKnownFilters: TgMonitorFilter[] = []
 
 /** cache/tasks 等值短路签名（单一真源；首屏快照与显式刷新共用）。 */
 function cacheTasksSignature(task: TgCacheTask | null, queued: TgQueuedTask[]): string {
@@ -705,7 +708,20 @@ export function TgPanel(
    * 「多次作为多条，不是单一过滤。一条相当于一条监控」）⇒ 与监控频道**并列**
    * 渲染成多个条目，不是单频道内的复合条件。
    */
-  const [filters, setFilters] = useState<TgMonitorFilter[]>([])
+  const [filters, setFilters] = useState<TgMonitorFilter[]>(() => lastKnownFilters)
+  /*
+   * 2026-12-03 用户 NG「收集规则点击后条目消失，很不人性化」：
+   * 活动列表按 newHits>0 显示，但点击即 markRead 让 newHits 归零 ⇒ 行当场消失。
+   * 显示口径改为「本次挂载内有更新 **或** 已被点击读过」；已读行保留并显示已读态，
+   * 直到用户离开面板（重新挂载时读集清空，那时 newHits 已是 0，自然不再占位）。
+   * 这不是恢复 doneAt 显示过滤：doneAt 仍是停止监听控制态，不参与显示。
+   */
+  const [readFilterIds, setReadFilterIds] = useState<Set<number>>(() => new Set())
+  // 唯一快照回写点：所有 setFilters 写入口（打开快照 / 更新后回拉 / 点击已读）都
+  // 经这一条，避免六处各写一份快照而对不上（数据唯一性）。
+  useEffect(() => {
+    lastKnownFilters = filters
+  }, [filters])
   /**
    * BUG-470/484：「缓存入库」的目标（null = 未打开）。
    *
@@ -1143,33 +1159,43 @@ export function TgPanel(
   const loadOpenSnapshot = useCallback(async () => {
     if (tgBroken || openSnapshotLoadedRef.current) return
     openSnapshotLoadedRef.current = true
-    const [, monitoredResult, foldersResult, filtersResult, tasksResult] = await Promise.all([
-        fetchDialogs(false).catch(() => 0),
-        listTgMonitoredChannels().catch(() => null),
-        // 自定义分组（含 pin 顺序）驱动组内频道置顶排序（BUG-196）。
-        listTgFolders().catch(() => null),
-        listTgMonitorFilters().catch(() => null),
-        getCacheTask().catch(() => null),
-      ])
-    // dialogs 后端在缓存为空时会自己补一次扫描：这里不再发第二页 refresh，
-    // 否则「打开只读」那一步会多出一条全量扫描请求（BUG-1251 C1）。
-    if (monitoredResult) {
-      lastKnownMonitored = monitoredResult
-      setMonitoredList(monitoredResult)
-    }
-    if (foldersResult) {
-      lastKnownFolders = foldersResult
-      setFolders(foldersResult)
-    }
-    if (filtersResult) setFilters(filtersResult)
-    if (tasksResult) {
-      const sig = cacheTasksSignature(tasksResult.task, tasksResult.queued)
-      if (sig !== cacheTasksSigRef.current) {
+    // 2026-12-03 用户 NG「Telegram 插件加载慢」：旧写法 await Promise.all 等五份
+    // 全回执才 setState，最慢的 filters 把已返回的 channels/folders/tasks 一起拖住。
+    // 改成每份请求自己 settle 就写自己的状态：请求仍各一次、仍并发，但不再有
+    // 「最慢者决定首屏」的尾延迟。dialogs 由 fetchDialogs 自己回写状态。
+    // dialogs 后端在缓存为空时会自己补一次扫描：这里不再发第二页 refresh
+    // （BUG-1251 C1）。
+    void fetchDialogs(false).catch(() => 0)
+    void listTgMonitoredChannels()
+      .then((rows) => {
+        if (!rows) return
+        lastKnownMonitored = rows
+        setMonitoredList(rows)
+      })
+      .catch(() => {})
+    // 自定义分组（含 pin 顺序）驱动组内频道置顶排序（BUG-196）。
+    void listTgFolders()
+      .then((rows) => {
+        if (!rows) return
+        lastKnownFolders = rows
+        setFolders(rows)
+      })
+      .catch(() => {})
+    void listTgMonitorFilters()
+      .then((rows) => {
+        if (rows) setFilters(rows)
+      })
+      .catch(() => {})
+    void getCacheTask()
+      .then((task) => {
+        if (!task) return
+        const sig = cacheTasksSignature(task.task, task.queued)
+        if (sig === cacheTasksSigRef.current) return
         cacheTasksSigRef.current = sig
-        setCacheTask(tasksResult.task)
-        setQueuedTasks(tasksResult.queued)
-      }
-    }
+        setCacheTask(task.task)
+        setQueuedTasks(task.queued)
+      })
+      .catch(() => {})
   }, [tgBroken, fetchDialogs])
 
   useEffect(() => {
@@ -2160,14 +2186,16 @@ export function TgPanel(
      * 无更新的规则并不会消失，它们全部进历史弹层（historyFilters 现在是全量）。
      * 这样活动列表只剩真正需要处理的条目（真栈 35 条 → 8 条）。
      */
-    const active = filters.filter((f) => (f.newHits ?? 0) > 0)
+    const active = filters.filter(
+      (f) => (f.newHits ?? 0) > 0 || readFilterIds.has(f.id),
+    )
     const q = filterQuery.trim().toLowerCase()
     if (q === '') return active
     return active.filter(
       (f) =>
         f.label.toLowerCase().includes(q) || f.keyword.toLowerCase().includes(q),
     )
-  }, [filters, filterQuery])
+  }, [filters, filterQuery, readFilterIds])
   // 检索过滤后的全集直接渲染（BUG-861：不再 K 折叠）
   const visibleRules = shownRules
 
@@ -3648,6 +3676,8 @@ export function TgPanel(
                                     : x,
                                 ),
                               )
+                              // 钉住这一行，避免点击后 newHits 归零被活动过滤踢走。
+                              setReadFilterIds((prev) => new Set(prev).add(f.id))
                               void markTgFilterRead(f.id).catch(() => {})
                             }}
                             aria-label={t('tg.filterRowA11y', {
@@ -3694,6 +3724,14 @@ export function TgPanel(
                                 )}
                               >
                                 +{f.newHits}
+                              </span>
+                            ) : readFilterIds.has(f.id) ? (
+                              <span
+                                data-testid="tg-filter-read-badge"
+                                data-filter-id={f.id}
+                                className="shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] text-muted"
+                              >
+                                {t('tg.filterReadMark')}
                               </span>
                             ) : null}
                             {/* 命中计数（BUG-360）：`aria-hidden` —— 它已由行的 aria-label

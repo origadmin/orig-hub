@@ -6967,6 +6967,20 @@ pub async fn set_media_item_tags(
     Ok(Json(json!({"ok": true})))
 }
 
+/// BUG-1254（WM4）：来源行功能标记入口需要回读该 item 已挂的 tag。
+/// 纯读 `media_item_tag`，与写端点同源；item 不存在返回空集合（不假装失败）。
+pub async fn get_media_item_tags(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    let tag_ids = st
+        .store
+        .get_item_tag_ids(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({ "tagIds": tag_ids })))
+}
+
 /// 单次响应体上限（8 MiB）：超出则只回一段 206，浏览器会继续发后续 Range。
 /// 客户端显式闭区间 `bytes=S-E` 的单次回包上限（安全阀）。
 const MAX_CHUNK: u64 = 64 * 1024 * 1024;

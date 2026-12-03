@@ -65,8 +65,13 @@
 | `episode-source-group-quick-source` | 这一条来源自身的坐标标识（非入口） | 组头 · 快捷区 | `data-item-id` 区分同 hash 的两条来源；文字取 `originLabelOf`，只标识，不承载动作 |
 | `episode-source-group-quick-jump-tg` | 这一条来源在 TG 的消息 | 组头 · 快捷区 | 每条来源各自一颗，点开对应消息；与子项 `episode-source-jump-tg-alt` 同源，不因组折叠消失 |
 | `episode-source-group-quick-view` | 这一条来源的浏览器深链 | 组头 · 快捷区 | 每条来源各自一颗，无合法坐标不渲染；与子项 `episode-source-view-tg-alt` 同源 |
-| `episode-source-mark-dirty` | 主版本这一条来源的水印判定 | 剧集详情 · 主版本行动作条 | BUG-1184/R6：就地标第三方脏水印（2）或取消（0），只写本 item 的 `watermarkVerdict`，不改标题/主版本；徽标由详情重取即时更新 |
-| `episode-source-mark-dirty-alt` | 这一条备用来源的水印判定 | 剧集详情 · 备用源组展开后的动作条 | 同上，主备同口径；只写 `s.itemId`，不得影响同组其它来源 |
+| `episode-source-mark-dirty`（已退役） | 原写死标脏按钮 | — | BUG-1254/WM4：替换为下方功能标记入口；旧判据已迁移，不得再新增引用 |
+| `episode-source-mark-dirty-alt`（已退役） | 原备用源写死标脏按钮 | — | 同上 |
+| `episode-source-function-marks` | 主版本来源行的功能标记入口 | 剧集详情 · 主版本行动作条 | BUG-1254/WM4：打开就地浮层；三态（标原厂 1 / 标脏 2 / 清除 0）+ 自定义 `media_tag`；写 verdict 只带 `watermarkVerdict`，不改标题/主版本 |
+| `episode-source-alt-function-marks` | 备用来源行的功能标记入口 | 剧集详情 · 备用源组展开后的动作条 | 同上，主备共用同一组件只换后缀；只写本条 `s.itemId` |
+| `episode-source-verdict-original` / `episode-source-verdict-dirty` / `episode-source-verdict-clear`（+`-alt`） | 三态就地动作 | 功能标记浮层 | BUG-1254：三态齐全、互斥；`data-verdict` 回显，主备同口径 |
+| `episode-source-mark-float`（+`-alt`） | 功能标记浮层容器 | 剧集详情 · 来源行就地 | 非模态，点外/Esc 关闭；纯读打开时才拉 tags |
+| `episode-source-tags-apply`（+`-alt`） | 自定义 tag 覆盖式写入 | 功能标记浮层 | 只写 `PUT /api/media/items/:id/tags`，不碰 verdict；复用 `media_tag` |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
 | `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 六档 `data-state=playable|unplayable|processing|error|cancelled|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现。**2026-11-19 用户复报裁定：「已缓存」绝对废弃，媒体库/播放页可见词统一为「可直放」**，title 诊断串也不得再出现「已缓存」。BUG-1047 A：投递形态词（可直放/已转码/…）只进 `title` 诊断串 + `data-delivery-state`/`data-transcode-state` 锚点，**不进常驻可见位**（`cached` 与 `raw` 同义，并列显示=同一事实说两遍）；后端字段缺席则不渲染，前端禁止现拼 |
 | `player-generate-playable-copy` | 播放页「生成可播放副本」手动入口 | 播放器 · 失败态 | BUG-1044 A：播放会话内 ffmpeg 恒 0，解不动的片源不再自动切 compatSrc；本按钮是**唯一**允许起转码的用户显式出口，产物落盘后回放 0 ffmpeg。BUG-1049：仅当 `nativePlayable === false`（后端 `directPlayable=false`）时才下传回调；四条自动兜底路径不得入队，不得常驻误导 |
@@ -100,6 +105,7 @@
 | `tg-monitor-overlay` | 关闭监控面板（点面板外） | TG 域 · portal 到 body 的遮罩 | 只关闭；面板内部点击不冒泡（否则选日期就关了）。**不是**左栏一节，也不在任何滚动容器里 |
 | `tg-monitor-pause` | 暂停/恢复这一条监控频道（行级动作） | TG · 监控列表行 | BUG-1251 ③：只翻后端 `paused` 列；订阅关系、已入库消息与游标保留；`data-paused=0|1` |
 | `tg-monitor-paused-badge` | 该行已暂停的状态说明（非入口） | TG · 监控列表行 | BUG-1251 ③：与行 `data-paused` 同真源，暂停时仍可见可恢复 |
+| `tg-filter-read-badge` | 本次挂载内已点开读过的规则（非入口） | TG · 活动规则行 | 2026-12-03 用户 NG：点击后 `newHits` 归零，行不能当场消失；`data-filter-id` 指回规则；重新挂载即清，不是 `doneAt`（停止监听）|
 | `tg-filter-edit` | 这条收集规则（显示名 / 关键词） | 清单 · 规则行动作 | 受体是规则本身，不是命中内容；原地更新，不删规则（BUG-705） |
 | `tg-filter-edit-dialog` | 规则的编辑态 | 弹窗 | 与「+ 新建」同形态同位置；清空即非法（显示名与关键词都必填） |
 | `tg-filter-edit-label` | 规则的显示名 | 弹窗 · 输入 | 只改显示名，不影响命中计数 |
