@@ -124,5 +124,23 @@
 | 议题② 收集规则 / 历史分层 | TG 左栏收集规则节、顶栏 `tg-history-menu` | 35 条规则中 `newHits>0` 仅 8 条、`doneAt>0` 仅 1 条；历史当前只显示 1 条 done | **采纳**：活动只看 `newHits>0`（35→8），历史看全量 35 且带状态列。**不采纳原样删「完成」**：它是停止监听控制态，删掉 34 条规则永久监听；改为「停止监听」保留动作 | 活动行数 = newHits>0 数；历史行数 = 全量；停止后不再增长、可重新监听 | 评估档 §四（待用户拍板是否接受改名） |
 | 议题③ 监控频道增长 | 顶栏 `tg-monitor-menu` / 频道 `newCount` 徽标 | 11 个频道（用户手动加，无自动增生）；`newCount` 最大 42584、合计约 96289，只增不减 | 条数不会爆炸；计数会。游标唯一真源 + `newCount` 改派生/注入后清零；同步批上限 200；徽标 9999+ 封顶；30 天闲置提供「暂停监控」不删频道 | 7 天 newCount 不单调增长；单批 ≤200；徽标宽度不随位数增长 | 评估档 §五（待用户拍板 N=200 与实施顺序） |
 
+> **M9 推翻（2026-12-03 21:48）**：表中「议题② 收集规则 / 历史分层」的「活动只看 `newHits>0`」已被用户 bin 验收判为功能断层并作废。真栈 35 条规则 `newHits>0` 实测 **0 条**，活动列表 100% 空态。现行口径见 §九 BUG-1257 与 `docs/design/specs/feature-tg.md §5.3`。
+
 > 三项同属**内置 Telegram 面板**，不并入 BUG-1245 的 `tg-ref` 声明式插件布局改造；共同遵守用户「数据唯一性」裁定。
 > 评估档：`docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md`（含 M1–M5 讨论节点台账）。
+
+## 九、2026-12-03 夜间：配置边界 / 性能债 / WM4 / 重叠 / 状态断层
+
+> 本段只登记已发生的事实与当前阶段，不替用户签收。`fixed` ≠ `closed`，所有条目仍 OPEN 等用户按编号验收。
+
+| BUG | 页面 · 控件定位 | 现象（真栈 / 源码实测） | 对策内容 | 判据 | 当前 stage |
+|---|---|---|---|---|---|
+| BUG-1252 (`01b6e2c`) | daemon `/api/config`；`plugins[]` | `/api/config` 首次同步跑 ffmpeg/yt-dlp 探测约 2.5s，超过 dev 探活 1.5s 超时；`plugins[].running` 与真实进程不一致（BUG-1246 同源） | **用户裁定**：`/api/config` 只管配置不管状态；`plugins[]` 保留但只留配置/安装事实，运行字段移出。决策档 `config-status-boundary-2026-12-03.md` M1–M4。当前探活调宽只是过渡措施，不是修复 | 配置端点零状态字段；探活不再依赖二进制探测 | `stage:记录`（代码未实施） |
+| BUG-1253 (`5130c42`) | `/api/tg/monitor/filters` | 单次 8.7–19.8s：35 条规则逐条两次前导通配 LIKE 全表 COUNT | `store.rs::list_filters()` 改 3 次查询 + 内存聚合；新增 `ascii_fold()` 复现 SQLite ASCII-only LIKE；旧 `count_filter_hits/new_hits` 删除；旧 SQL 原式搬进单测对照 | Rust 21/21 + 对照单测；真栈 filters 不再拖首屏；口径漂移必红 | `stage:验证`（用户 bin 待签收） |
+| BUG-1254 (`0aed19d`) | 剧集详情 · 主源/备用源标记入口 | 写死「标为第三方脏水印」单按钮，缺多配置功能标记（WM4） | 用户拍板「完整多配置功能标记」：复用 `media_tag` 不另建表；新组件 `SourceFunctionMarks` 主备共用，三态 + 自定义 tag；verdict 与 tag 两条写入路径正交 | `verify_bug1254_wm4_function_marks.cjs` 16/16；BUG-1184 判据迁移；真栈正交复核 | `stage:完成`（用户 bin 待签收） |
+| BUG-1255 (`bf6a069`) | 剧集详情 · 分集行 | `episode-prefer-download` 嵌在 `episode-pick` 的 `<button>` 内，HTML 非法嵌套 + React hydration warning；非本轮 diff 引入 | 已建档，判据 B17 显式豁免并引用编号；真正修复后须移除豁免并补牙齿 | 移除 B17 豁免后判据仍全绿 | `stage:记录`（未修） |
+| BUG-1256 (`0485673`) | TG 收集规则行 ·「已读」徽标 / 动作层 | 用户 bin 复报「重叠好几个版本还没解决」，明确答「重启了新 bin 仍重叠」。首轮 `d2943b23` 靠 CSS `:hover` + React `active` 同步做 opacity 让位，Chromium CDP 11/11 过但 WebView2 实跑仍重叠 | **二轮改几何隔离**：「已读」徽标移到标题文本区前缀 `inline-flex`，与右端动作层物理不相交，不依赖 hover/transition 时序。判据改口径：静态 A1–A3 + teeth（装回右端必红）；真栈各态断言矩形永不相交 | `verify_bug1256_read_badge.cjs --teeth` 4/4；`verify_bug1256_live_overlap.cjs` 11/11 | `stage:分析`（复报退回，用户 bin 待签收） |
+| BUG-1257 (`da54385`) | TG 左栏收集规则 / 历史弹层行 | 用户原话「这是收集规则的收起，不是清除…所有见监听点无法查看=完全破坏无效」「功能是状态…功能断层了」。真栈 35 条规则 `newHits>0` **0 条** ⇒ 活动列表 100% 空态；历史行只有「重新监听」按钮、点不进命中 | **M9 推翻 M2/M3**：`newHits=0`/`doneAt>0` 是状态不是清除条件；全量规则常驻 + 三态徽标（新增 `tg-filter-listening-badge`），`readFilterIds` 只作视觉反馈；历史行 `role=button` 可点开进命中工作台 | `verify_bug1257_filter_state_not_clear.cjs` 静态 S1–S7 + teeth 4 + 真栈 R1–R6 共 13/13 | `stage:完成`（用户 bin 待签收） |
+
+> BUG-1256 与 BUG-1257 同批交付：提交 `cbcde32b`（功能）+ `00ace893`（文档同步），bin 三件套 22:17:43 重出，`check-delivery.py` PASS。
+> 截图证据 `.bugs/BUG-1256/shot-reopen-2026-12-03.png`、`.bugs/BUG-1257/shot-2026-12-03.png`。
