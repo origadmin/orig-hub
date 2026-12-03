@@ -3726,10 +3726,18 @@ export function TgPanel(
                                 +{f.newHits}
                               </span>
                             ) : readFilterIds.has(f.id) ? (
+                              /* BUG-1256：与 +N / 命中条数 / 完成徽标同源的 hover 让位。
+                                 本徽标此前是右端唯一漏网的常驻元素，动作层（编辑/✓/✗）
+                                 在 group-hover / focus-within / 当前项盖入时直接压住
+                                 「已读」二字（用户截图第 4、5 行）。 */
                               <span
                                 data-testid="tg-filter-read-badge"
                                 data-filter-id={f.id}
-                                className="shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] text-muted"
+                                className={cn(
+                                  'shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] text-muted transition-opacity',
+                                  'group-hover:opacity-0 group-focus-within:opacity-0',
+                                  active && 'opacity-0',
+                                )}
                               >
                                 {t('tg.filterReadMark')}
                               </span>

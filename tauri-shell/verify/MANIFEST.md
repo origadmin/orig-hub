@@ -523,6 +523,8 @@
 | verify_bug1243_image_fallback.cjs | shell/media（BUG-1243 坏图保底回退：A1 CoverImage 失败落统一占位、A2 换源自动复位（不吞「404 回落原图」链路）、A3 onError 先外部再占位、A4 占位按 kind 给图标、A5 剧集列表/条目详情改用 CoverImage；真栈 B1–B3 注入 404 后必现 `cover-image-fallback` 且无可见破图；`--teeth` 删 broken 分支 / 换源不复位 / 退回裸 img 必红；静态+teeth 11/11、真栈 8/8） | S2 |
 | ../../scripts/check-copy-redundancy.py | shell/i18n（BUG-1242 文案二次说明：R1 base/baseHint 值完全相同即红（刻意不判「包含关系」，避免把按钮+tooltip 误报）、R2 hint 复述 UI 结构黑名单（图来自/先选再选/点上方）、R3 渲染层 `REDUNDANT_REASON_KEYS` 与 `classifySpriteReason` 去重机制必须在位；`--self-test` 9/9 含三组反向必红） | S2 |
 | ../../scripts/check-dev-bin-boundary.py | 治理/规则（BUG-1244 dev/bin 职责边界：D1 `docs/rules/`+`AGENTS.md` 不得出现「dev/bin 验收」「dev 或 bin」（引用块与原话豁免）；D2 `bug-lifecycle.md` 边界纪律第 0 条；D3 `bug-flow-standard.md §六` 介入点② 名为「bin 验收」且用户不做列含「不起 dev」；`--self-test` 7/7） | S2 |
+| verify_bug1256_read_badge.cjs | shell/tg（BUG-1256 已读徽标让位：静态核 `tg-filter-read-badge` 接 `transition-opacity` + `group-hover/group-focus-within/active` 三态 opacity-0、动作层与三颗按钮保留、标题与命中条数让位不回退；`--teeth` 装回常驻 className 必红；常态 4/4） | S2 |
+| verify_bug1256_live_overlap.cjs | shell/tg（BUG-1256 真栈 CDP：活动规则行点开→已读徽标出现→active 让位→点第二行退出 active→常态已读可见/动作层隐藏→真实 `:hover` 已读 opacity=0、动作层 opacity=1、几何交集最上层是动作层→三颗按钮 28px 保留；截图落 `verify_shots/bug1256_read_badge.png`；装回旧实现 L4a/L5 必红；常态 11/11） | S2 |
 
 ## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
 
