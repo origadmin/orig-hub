@@ -100,14 +100,14 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 - **暂停监控**：`monitored_channel.paused` 是唯一控制态；暂停保留订阅关系/消息/游标，同步与回溯两腿都跳过该频道，恢复后从原游标续跑。
 - **验收**：`tauri-shell/verify/verify_bug1251_tg_data_flow.cjs`（静态 + 反向证伪 + 真栈 CDP），裁定真源 `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md`。
 
-### 5.2 修正归属恒定入口（BUG-1109 → BUG-1258 → BUG-1263 终局，2026-12-04）
+### 5.2 修正归属恒定入口（BUG-1109 → BUG-1258 → BUG-1263 → BUG-1267 终局，2026-12-04）
 
-- **用户裁定（BUG-1263）**：「它属于谁，绑定谁？谁必定需要显示？不因外因转变。同一模板不存在任何 2 种显示结果。」修正归属属于 TG 域，绑定 TG 消息 ref / 组，是 TG 卡片与规则行模板的恒定动作；登记态、字节态、缓存任务、是否在剧中都不是显示条件。
-- **A 面规则行**：每个可见命中单元的行尾恒定渲染唯一 `tg-filter-reingest`，文案「修正归属」；不再有 `tg-filter-repair-ingest` 第二形态。按钮只受 `onChooseIngestTitle` 是否存在与在途防重入控制，不受 `ingestedCount` / `downloaded` / `pickable` 控制。
-- **B 面链接卡**：`LinkEmbeds` 的展开动作区恒定渲染 `tg-link-reingest`；album 取整组、单条取该消息。不得再由 `findMediaItemIdsByRefs` 的异步结果决定渲染。
+- **用户裁定（BUG-1263 / BUG-1267）**：「它属于谁，绑定谁？谁必定需要显示？不因外因转变。同一模板不存在任何 2 种显示结果。」修正归属属于 TG 域，绑定 TG 消息 ref / 组，是 TG 卡片共享模板的恒定动作；登记态、字节态、缓存任务、是否在剧中都不是显示条件。
+- **唯一渲染出口（BUG-1267）**：所有 TG 面只能经 `TgCardSpec.tsx :: TgCardReingestButton` 渲染，位置固定在 `TgMediaCard.tsx :: TgCardRow` 的尾槽（与 `openInApp` 同槽）；`onReingest` 是模板必填 prop，类型层禁止任何面省略。展开详情动作区不再重复放第二颗，同一张卡任何时刻只有一颗「修正归属」。`testId` 只是各面验收锚点，不产生第二套外观/行为。
+- **覆盖域**：A 面收集规则命中行（`tg-filter-reingest`，成员行 `tg-filter-member-reingest`）、B 面链接卡（`tg-link-reingest`）、C 面频道流单条气泡（`tg-bubble-reingest`）与相册气泡（`tg-album-reingest`）、查询命中展开卡（`tg-hit-reingest`）。album 取整组、单条取该消息；不得再由 `findMediaItemIdsByRefs` 的异步结果决定渲染。
 - **写路径（同入口消化全状态）**：一次点击只弹一个目标剧集窗口（含季/起始集/逐行落位）。已登记成员按 `media_item.kind` 分流走 `moveItemToSlot` / `attachEpisodeImages`，只改归属/槽位、不写标题/contentType；未登记成员走同一目标剧集的入库补齐，按本轮 `landingRows` / `numbering` 落位。登记态只在写路径里读取，禁止反向决定入口显示。
 - **D 面禁入（BUG-1262 仍有效）**：剧集详情来源行不是纠错面，不得渲染 `episode-source-reingest[-alt]` 或任何 TG 重归弹窗；`SeriesDetail.tsx` 不得导入 `../TgPanel` / `../TgFilterPanel`。
-- **判据**：`verify_bug1263_reingest_invariant.cjs` 静态 + 牙齿 + 真栈 CDP 验 A/B 两面的恒定入口、统一写路径与跨模块禁入；装回 by-refs 显示门槛、恢复第二按钮、把 TG 弹窗挂回详情必须 FAIL + exit 1。
+- **判据**：`verify_bug1263_reingest_invariant.cjs` 验规则行/链接卡恒定入口与写路径；`verify_bug1267_shared_template_reingest.cjs` 验共享模板恒定出口、五面覆盖、同卡唯一、媒体详情禁入与真栈搜索命中/频道流/相册/链接卡 presence。装回 by-refs 显示门槛、恢复第二按钮、把按钮挪回各面手写、把 TG 弹窗挂回详情必须 FAIL + exit 1。
 
 ### 5.3 收集规则状态不是清除（BUG-1257，2026-12-03 用户裁定）
 

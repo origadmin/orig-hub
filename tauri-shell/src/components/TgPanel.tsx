@@ -4354,6 +4354,10 @@ export function TgPanel(
                                 onClick={() => onBubbleOpenLink(hitView.channelId, hitView.messageId)}
                               />
                             }
+                            /* BUG-1267：搜索命中展开卡此前整卡无「修正归属」；
+                               现在与所有 TG 面共用模板尾槽，写路径仍是 onLinkReingest。 */
+                            onReingest={() => onLinkReingest([item], hit.channelTitle)}
+                            reingestTestId="tg-hit-reingest"
                           >
                             {/* 展开详情 = 入库面模板 `TgHitDetail`（与收集规则命中同一份）；
                                 入库面动作 = 「缓存入库」（BUG-667：零播放）。 */}
@@ -4769,6 +4773,7 @@ export function TgPanel(
                         onPreview={onAlbumPreview}
                         /* §5：跳转唯一出口（必填），与入库面/链接卡同一条定位链。 */
                         onOpenLink={onBubbleOpenLink}
+                        onLinkReingest={onLinkReingest}
                         onTagClick={onBubbleTagClick}
                       />
                     ),
@@ -4947,8 +4952,9 @@ const LinkEmbeds = memo(function LinkEmbeds({
    * （FilterCacheDialog kind:'album' + enqueue），不新造第二套（BUG-768 动作集仍有效）。
    */
   onIngestGroup?: (items: FeedItem[]) => void
-  /** BUG-1258：已登记单元的纠错出口；入口真源由本组件按 by-refs 派生，写路径在宿主。 */
-  onReingest?: (items: FeedItem[], channelTitle?: string) => void
+  /** BUG-1267：修正归属是模板恒定动作，调用方必须提供同一条写路径；入口存在与否
+   *  不读登记/字节/异步结果。返回 Promise 的宿主回调可直接传入（void 契约兼容）。 */
+  onReingest: (items: FeedItem[], channelTitle?: string) => void
 }) {
   const { t } = useTranslation()
   const links = useMemo(() => (text ? extractTmeLinks(text) : []), [text])
@@ -5046,6 +5052,16 @@ const LinkEmbeds = memo(function LinkEmbeds({
                   onClick={() => onOpen(p.chatId, p.messageId)}
                 />
               }
+              /* BUG-1267：链接卡的「修正归属」由共享模板尾槽恒定渲染；
+                 展开详情动作区不再重复放第二颗，同一张卡永远只有一颗。 */
+              onReingest={() => {
+                const members: TgMediaItem[] = album ?? [{ ...p.item, id: p.messageId }]
+                const items = members.map((m) =>
+                  Object.assign(fromLive(p.chatId, m), { channelTitle }),
+                )
+                onReingest(items, channelTitle)
+              }}
+              reingestTestId="tg-link-reingest"
             >
               {/* BUG-1211 M4：展开详情收进本卡外壳，不再作为兄弟节点落到卡片边界之外。 */}
               {open ? (
@@ -5103,22 +5119,8 @@ const LinkEmbeds = memo(function LinkEmbeds({
                           }}
                         />
                       ) : null}
-                      {/* BUG-1263：TG 卡片模板恒定动作。归属只由 TG ref/组决定，
-                          不因登记态/字节态改变；点击后走同一目标弹窗与统一写路径。 */}
-                      {onReingest ? (
-                        <TgCardActionButton
-                          action="reingest"
-                          label={t('tg.filterReingest')}
-                          testId="tg-link-reingest"
-                          onClick={() => {
-                            const members: TgMediaItem[] = album ?? [{ ...p.item, id: p.messageId }]
-                            const items = members.map((m) =>
-                              Object.assign(fromLive(p.chatId, m), { channelTitle }),
-                            )
-                            onReingest(items, channelTitle)
-                          }}
-                        />
-                      ) : null}
+                      {/* BUG-1267：此处的 reingest 已上移到共享模板 TgCardRow 固定尾槽；
+                          详情动作区只保留入库类动作，杜绝同卡两颗纠错入口。 */}
                     </>
                   }
                 />
@@ -5158,7 +5160,8 @@ const MessageBubble = memo(function MessageBubble(props: {
   onOpenLink: (chatId: number, messageId: number) => void
   onLinkIngest?: (item: FeedItem) => void
   onLinkIngestGroup?: (items: FeedItem[]) => void
-  onLinkReingest?: (items: FeedItem[], channelTitle?: string) => void
+  /** BUG-1267：频道流气泡的修正归属必填，走宿主同一写路径。 */
+  onLinkReingest: (items: FeedItem[], channelTitle?: string) => void
   onTagClick?: (tag: string) => void
   full?: boolean
   sourceLabel?: string
@@ -5222,6 +5225,9 @@ const MessageBubble = memo(function MessageBubble(props: {
         tagTestId="caption-tag"
         dataAttrs={{ 'data-testid': 'tg-bubble-shell' }}
         onOpenContent={onOpenLink}
+        /* BUG-1267：频道流气泡曾整卡无修正归属；现在走共享模板固定尾槽。 */
+        onReingest={() => onLinkReingest([m])}
+        reingestTestId="tg-bubble-reingest"
       >
         {/* BUG-1211 M4：频道流展开详情同样收进唯一模板外壳，
             与查询命中 / 收集命中 / 链接卡四处同构，不再有按钮掉到卡片外。 */}
@@ -7072,10 +7078,12 @@ const AlbumBubble = memo(function AlbumBubble(props: {
   onTagClick?: (tag: string) => void
   /** §5 跳转唯一出口：切频道 + 定位该消息。必填。 */
   onOpenLink: (chatId: number, messageId: number) => void
+  /** BUG-1267：相册单元的修正归属必填，整组绑定同一个 TG ref/组。 */
+  onLinkReingest: (items: FeedItem[], channelTitle?: string) => void
 }) {
   const {
     items, cacheTargets, cachedTargets, progress, highlighted = false,
-    expanded = false, onToggleExpand, onCacheIngest, onOpenLink, onTagClick, onPreview,
+    expanded = false, onToggleExpand, onCacheIngest, onOpenLink, onLinkReingest, onTagClick, onPreview,
   } = props
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
@@ -7144,6 +7152,9 @@ const AlbumBubble = memo(function AlbumBubble(props: {
           'data-album-count': String(items.length),
         }}
         onOpenContent={onOpenLink}
+        /* BUG-1267：相册气泡整组一个修正归属，与单条 / 命中 / 链接卡同一模板尾槽。 */
+        onReingest={() => onLinkReingest(items)}
+        reingestTestId="tg-album-reingest"
       />
       {open ? (
         <div className="mx-2 mb-2">

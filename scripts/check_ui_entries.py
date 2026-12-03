@@ -44,10 +44,11 @@ REGISTRY = os.path.join(ROOT, "docs", "standards", "ui-entries.md")
 TESTID_RE = re.compile(r'data-testid="([^"]+)"')
 TEMPLATE_RE = re.compile(r"data-testid=\{\s*`([^`]+)`\s*\}")
 # 间接字面量：`testId="x"`（组件 prop）、`testid: 'x'`（配置对象）、`testid="x"`（属性）。
-# 这些字符串最终会由公共组件渲染成 `data-testid`，但旧扫描器只认 `data-testid="..."`，
-# 于是①登记表里明明存在的真实入口被误报 stale ②新增这类入口完全不触发 P8/P9 登记。
+# BUG-1267 补 `reingestTestId="x"`：修正归属下沉共享模板后，各面只传锚点 prop，
+# 真实 `data-testid` 由 TgCardReingestButton 渲染；扫描器必须认这个 prop，
+# 否则登记表里的真实入口被误报 stale、新增入口也不触发 P8/P9。
 # 负向后顾 `(?<![-\w])` 排除 `data-testid` 里的 `-testid`，避免与 TESTID_RE 混在一起。
-INDIRECT_RE = re.compile(r"(?<![-\w])(?:testId|testid)\s*[:=]\s*['\"]([^'\"]+)['\"]")
+INDIRECT_RE = re.compile(r"(?<![-\w])(?:reingestTestId|testId|testid)\s*[:=]\s*['\"]([^'\"]+)['\"]")
 SKIP_DIRS = {"node_modules", "dist", "verify"}
 
 
@@ -190,13 +191,14 @@ def self_test() -> int:
         '<div data-testid="lit-one" />\n'
         '<div data-testid={`dyn-${x}`} />\n'
         '<Button testId="via-prop" />\n'
+        '<TgCardRow reingestTestId="via-shared-anchor" />\n'
         "{ testid: 'via-object', onClick: noop }\n"
     )
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "A.tsx"), "w", encoding="utf-8") as fh:
             fh.write(src)
         literal, prefs = scan_testids(tmp)
-        want = {"lit-one", "via-prop", "via-object"}
+        want = {"lit-one", "via-prop", "via-shared-anchor", "via-object"}
         if literal != want:
             print(f"self-test FAIL: 字面量扫描得到 {literal}，期望 {want}")
             failed += 1
@@ -207,10 +209,10 @@ def self_test() -> int:
             failed += 1
         else:
             print("self-test ok: 模板串按前缀收")
-        # 反向证伪：旧形态（只扫 data-testid 字面量）必须漏掉两个间接入口，
+        # 反向证伪：旧形态（只扫 data-testid 字面量）必须漏掉三个间接入口，
         # 否则「加了 INDIRECT_RE」是恒绿装饰、撤掉也不会 FAIL。
         old_only = set(TESTID_RE.findall(src))
-        if "via-prop" in old_only or "via-object" in old_only:
+        if any(x in old_only for x in ("via-prop", "via-shared-anchor", "via-object")):
             print("self-test FAIL: 旧扫描器不该识别间接 testid（反向证伪前提被破坏）")
             failed += 1
         elif not covered("via-prop", set(), {"via-prop": "| `via-prop` | x | y | z |"}, set()):

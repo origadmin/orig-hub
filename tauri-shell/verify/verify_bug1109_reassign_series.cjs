@@ -46,8 +46,8 @@ function staticChecks(src) {
     /planReingestLandingFromChoice\(/.test(execute) &&
     /target\.episodeCount \?\? 0/.test(execute))
   check('S5 恒定入口不依赖登记/字节/勾选状态',
-    /data-testid="tg-filter-reingest"/.test(panel) &&
-    /\{onChooseIngestTitle \? \(/.test(panel) &&
+    /reingestTestId="tg-filter-reingest"/.test(panel) &&
+    /onReingest=\{\(\) => \{ void openReingest\(u\) \}\}/.test(panel) &&
     !/canReingest|canRepairIngest|ingestedByRef/.test(panel) &&
     !/data-testid="tg-filter-repair-ingest"/.test(panel))
   check('S6 未登记成员在同一动作里补登记',
@@ -61,15 +61,15 @@ function staticChecks(src) {
     /tg-filter-reingest/.test(src.uiEntries) &&
     /`tg-filter-repair-ingest`（已退役）/.test(src.uiEntries))
 
-  const restoredGate = panel.replace('{onChooseIngestTitle ? (', '{canReingest ? (')
+  const restoredGate = panel.replaceAll('onReingest={() => { void openReingest(u) }}',
+    'onReingest={canReingest ? () => { void openReingest(u) } : undefined}')
   check('T1 牙齿：恢复登记态门槛必判红',
-    /\{canReingest \? \(/.test(restoredGate) &&
-    !/\{onChooseIngestTitle \? \(/.test(restoredGate))
-  const restoredRepair = panel.replace('                        {/* BUG-1263：同一 TG 单元模板永远只有这一颗纠错动作；',
-    '                        <button data-testid="tg-filter-repair-ingest" />\n' +
-    '                        {/* BUG-1263：同一 TG 单元模板永远只有这一颗纠错动作；')
+    /canReingest \? \(/.test(restoredGate) &&
+    !/onReingest=\{\(\) => \{ void openReingest\(u\) \}\}/.test(restoredGate))
+  const restoredRepair = panel.replace('                  reingestTestId="tg-filter-reingest"',
+    '                  reingestTestId="tg-filter-repair-ingest"')
   check('T2 牙齿：恢复第二按钮必判红',
-    /data-testid="tg-filter-repair-ingest"/.test(restoredRepair))
+    /reingestTestId="tg-filter-repair-ingest"/.test(restoredRepair))
   const abortMissing = execute.replace('if (plan.unknown.length > 0) {', 'if (plan.unknown.length > 0) { throw new Error(t("tg.filterReingestPartialMissing"))')
   check('T3 牙齿：缺项即整条中止必判红',
     /throw new Error\(t\("tg\.filterReingestPartialMissing"\)/.test(abortMissing))

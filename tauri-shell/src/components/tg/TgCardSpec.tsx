@@ -79,9 +79,10 @@ export function TgCardActionButton(props: {
   label: ReactNode
   testId?: string
   title?: string
+  disabled?: boolean
   onClick: () => void
 }) {
-  const { action, label, testId, title, onClick } = props
+  const { action, label, testId, title, disabled, onClick } = props
   if (!(TG_CARD_SPEC.actions as readonly string[]).includes(action)) return null
   return (
     <button
@@ -89,11 +90,34 @@ export function TgCardActionButton(props: {
       data-testid={testId ?? `tg-card-action-${action}`}
       data-card-action={action}
       title={title}
+      disabled={disabled}
       className={TG_CARD_SPEC.actionClass}
       onClick={onClick}
     >
       {label}
     </button>
+  )
+}
+
+/**
+ * ★ BUG-1267：修正归属是 TG 卡片模板的恒定动作，不允许各面自己手写按钮。
+ * 所有 TG 面只能通过这一颗共享出口渲染；位置由 `TgCardRow` 的固定尾槽决定。
+ * `testId` 由面提供只是验收锚点，不改变外观/行为/可表达状态。
+ */
+export function TgCardReingestButton(props: {
+  label: ReactNode
+  testId?: string
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <TgCardActionButton
+      action="reingest"
+      label={props.label}
+      testId={props.testId ?? 'tg-card-reingest'}
+      disabled={props.disabled}
+      onClick={props.onClick}
+    />
   )
 }
 

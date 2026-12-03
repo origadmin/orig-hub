@@ -55,8 +55,8 @@ function staticChecks(detail, panel, specTg, specSources, entries) {
     !/export interface IngestChoice/.test(panel))
 
   check('S4 TG 域内仍保留 A/B 两个纠错入口',
-    panel.includes('testId="tg-link-reingest"') &&
-    /tg-filter-reingest/.test(read('tauri-shell/src/components/TgFilterPanel.tsx')))
+    panel.includes('reingestTestId="tg-link-reingest"') &&
+    /reingestTestId="tg-filter-reingest"/.test(read('tauri-shell/src/components/TgFilterPanel.tsx')))
 
   check('S5 规格与入口台账标注模块边界',
     /BUG-1262/.test(specTg) && /D 面禁入/.test(specTg) &&
@@ -84,7 +84,7 @@ function teeth() {
       panel.replace('function FilterCacheDialog(props: {', 'export function FilterCacheDialog(props: {'),
       specTg, specSources, entries), 3],
     ['删掉 TG 链接卡入口', () => staticChecks(detail,
-      panel.replace('testId="tg-link-reingest"', 'testId="tg-link-reingest-removed"'),
+      panel.replace('reingestTestId="tg-link-reingest"', 'reingestTestId="tg-link-reingest-removed"'),
       specTg, specSources, entries), 4],
   ]
   for (const [name, run, expect] of mutations) {

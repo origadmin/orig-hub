@@ -1285,33 +1285,21 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     </label>
                   }
                   tail={
-                    /* BUG-1148 / BUG-1263：动作簇固定在行尾，shrink-0 保证标题再长
-                       也不把「修正归属」挤到下一行；meta 行只放事实，不放按钮。 */
-                    onChooseIngestTitle || newest != null ? (
-                      <span className="flex shrink-0 items-center gap-2">
-                        {/* BUG-1263：同一 TG 单元模板永远只有这一颗纠错动作；
-                            未登记成员在同一写入链里补登记，不切成「修复入库」。 */}
-                        {onChooseIngestTitle ? (
-                          <button
-                            type="button"
-                            data-testid="tg-filter-reingest"
-                            className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2 disabled:opacity-50"
-                            disabled={reingestingKey != null}
-                            onClick={() => { void openReingest(u) }}
-                          >
-                            {t('tg.filterReingest')}
-                          </button>
-                        ) : null}
-                        {newest != null ? (
-                          <TgCardOpenInAppButton
-                            label={t('media.viewInTg')}
-                            testId="tg-filter-origin-link"
-                            onClick={() => onOpenContent(newest.channelId, newest.messageId)}
-                          />
-                        ) : null}
-                      </span>
-                    ) : null
+                    /* BUG-1148 / BUG-1267：tail 只放面专属「在 TG 中查看」；
+                       「修正归属」由共享模板 TgCardRow 固定在尾槽渲染，所有面同源。 */
+                    newest != null ? (
+                      <TgCardOpenInAppButton
+                        label={t('media.viewInTg')}
+                        testId="tg-filter-origin-link"
+                        onClick={() => onOpenContent(newest.channelId, newest.messageId)}
+                      />
+                    ) : undefined
                   }
+                  /* BUG-1267：规则行也走共享模板恒定动作；写路径仍是本文件唯一
+                     目标弹窗 + executeReingest，未登记成员在同一目标补登记。 */
+                  onReingest={() => { void openReingest(u) }}
+                  reingestTestId="tg-filter-reingest"
+                  reingestDisabled={reingestingKey != null}
                   children={open ? (
                   isAlbum ? (
                     /* 相册展开 = 组内全部成员（BUG-341「必须显示组数据」：
@@ -1379,6 +1367,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                   onClick={() => onOpenContent(m.channelId, m.messageId)}
                                 />
                               }
+                              /* BUG-1267：成员行与组行同模板同动作集；写路径仍绑定
+                                 同一 TG 组（u），不因「只是预览成员」而少一颗入口。 */
+                              onReingest={() => { void openReingest(u) }}
+                              reingestTestId="tg-filter-member-reingest"
+                              reingestDisabled={reingestingKey != null}
                             />
                           </div>
                         )

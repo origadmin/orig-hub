@@ -44,14 +44,15 @@ function staticChecks() {
   const cardRule = read('../docs/rules/tg-card-standard.md')
 
   check('S1 链接卡渲染修正归属且 testid 唯一',
-    /testId="tg-link-reingest"/.test(panel) &&
-    /label=\{t\('tg\.filterReingest'\)\}/.test(panel) &&
-    panel.split('testId="tg-link-reingest"').length === 2)
+    /reingestTestId="tg-link-reingest"/.test(panel) &&
+    /TgCardReingestButton/.test(read('src/components/tg/TgMediaCard.tsx')) &&
+    /label=\{t\('tg\.filterReingest'\)\}/.test(read('src/components/tg/TgMediaCard.tsx')))
   check('S2 入口绑定 TG ref/组，恒定渲染，不受登记/字节态驱动',
-    /\{onReingest \? \(/.test(panel) &&
+    /onReingest=\{\(\) => \{/.test(panel) &&
     !/ingestedCountByUrl/.test(panel) &&
     !/findMediaItemIdsByRefs/.test(panel) &&
-    !/downloaded \? onReingest/.test(panel))
+    !/downloaded \? onReingest/.test(panel) &&
+    !/\{onReingest \? \(/.test(panel))
   check('S3 写路径复用 A 面纯函数；未登记成员在同一目标补登记',
     /planReingestByKind\(/.test(panel) &&
     /planReingestLandingFromChoice\(/.test(panel) &&
@@ -69,13 +70,15 @@ function staticChecks() {
     /`reingest`/.test(cardRule) &&
     /BUG-1263/.test(feature))
 
-  const noButton = panel.replace('testId="tg-link-reingest"', 'testId="tg-link-reingest-removed"')
+  const noButton = panel.replace('reingestTestId="tg-link-reingest"',
+    'reingestTestId="tg-link-reingest-removed"')
   check('T1 牙齿：删掉链接卡按钮后 S1 必红',
-    !/testId="tg-link-reingest"/.test(noButton))
-  const oldGate = panel.replace('{onReingest ? (', '{onReingest && p.item.downloaded ? (')
+    !/reingestTestId="tg-link-reingest"/.test(noButton))
+  const oldGate = panel.replace('onReingest={() => {',
+    'onReingest={p.item.downloaded ? () => {')
   check('T2 牙齿：恢复字节态门槛后 S2 必红',
     /p\.item\.downloaded \? \(/.test(oldGate) &&
-    !/\{onReingest \? \(/.test(oldGate))
+    !/onReingest=\{\(\) => \{/.test(oldGate))
 }
 
 async function installStub(page) {

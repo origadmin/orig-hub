@@ -41,12 +41,15 @@ function staticChecks(d) {
   const execute = filter.slice(filter.indexOf('const executeReingest'), filter.indexOf('const openReingest'))
 
   check('S1 规则行恒定渲染唯一修正归属入口',
-    /data-testid="tg-filter-reingest"/.test(filter) &&
-    /\{onChooseIngestTitle \? \(/.test(filter) &&
+    /reingestTestId="tg-filter-reingest"/.test(filter) &&
+    /onReingest=\{\(\) => \{ void openReingest\(u\) \}\}/.test(filter) &&
     !/canReingest|canRepairIngest|ingestedByRef/.test(filter) &&
-    !/data-testid="tg-filter-repair-ingest"/.test(filter))
+    !/reingestTestId="tg-filter-repair-ingest"/.test(filter))
   check('S2 链接卡恒定渲染修正归属入口',
-    /\{onReingest \? \(/.test(panel) &&
+    /reingestTestId="tg-link-reingest"/.test(panel) &&
+    /onReingest=\{\(\) => \{/.test(panel) &&
+    /TgCardReingestButton/.test(d.card) &&
+    /onReingest: \(\) => void/.test(d.card) &&
     !/ingestedCountByUrl|findMediaItemIdsByRefs/.test(panel))
   check('S3 写路径按状态分流但只用一个动作',
     /findMediaItemsByRefs\('tg', ordered\.map\(\(x\) => x\.ref\)\)/.test(execute) &&
@@ -71,13 +74,14 @@ function teeth() {
   const d = {
     filter: read('tauri-shell/src/components/TgFilterPanel.tsx'),
     panel: read('tauri-shell/src/components/TgPanel.tsx'),
+    card: read('tauri-shell/src/components/tg/TgMediaCard.tsx'),
     detail: read('tauri-shell/src/components/media/SeriesDetail.tsx'),
     feature: read('docs/design/specs/feature-tg.md'),
     entries: read('docs/standards/ui-entries.md'),
   }
   const mutations = [
-    ['规则行恢复登记态门槛', () => staticChecks({ ...d, filter: d.filter.replace('{onChooseIngestTitle ? (', '{canReingest ? (') }), 1],
-    ['链接卡恢复登记态门槛', () => staticChecks({ ...d, panel: d.panel.replace('{onReingest ? (', '{onReingest && ingestedCountByUrl[url] ? (') }), 2],
+    ['规则行恢复登记态门槛', () => staticChecks({ ...d, filter: d.filter.replace('onReingest={() => { void openReingest(u) }}', 'onReingest={canReingest ? () => { void openReingest(u) } : undefined}') }), 1],
+    ['链接卡恢复登记态门槛', () => staticChecks({ ...d, panel: d.panel.replace('onReingest={() => {', 'onReingest={p.item.downloaded ? () => {') }), 2],
     ['未登记成员不再补登记', () => staticChecks({ ...d, filter: d.filter.replace('if (plan.unknown.length > 0) {', 'if (false) {') }), 3],
     ['详情重新导入 TG 弹窗', () => staticChecks({ ...d, detail: d.detail.replace("import { cleanTitle } from '../../lib/titleClean'", "import { FilterCacheDialog } from '../TgPanel'\nimport { cleanTitle } from '../../lib/titleClean'") }), 5],
   ]
@@ -202,6 +206,7 @@ async function live() {
 staticChecks({
   filter: read('tauri-shell/src/components/TgFilterPanel.tsx'),
   panel: read('tauri-shell/src/components/TgPanel.tsx'),
+  card: read('tauri-shell/src/components/tg/TgMediaCard.tsx'),
   detail: read('tauri-shell/src/components/media/SeriesDetail.tsx'),
   feature: read('docs/design/specs/feature-tg.md'),
   entries: read('docs/standards/ui-entries.md'),

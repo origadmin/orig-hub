@@ -660,6 +660,8 @@
 > `check_ui_entries.py` 在本次改动**之前**就因这 7 项 FAIL；这里只补「受体 / 层」陈述，
 > 不改任何组件行为，也不用 `--update-baseline` 把它们塞进历史豁免名单。
 
+> BUG-1267：共享出口 `TgCardReingestButton` 的缺省锚点是 `tg-card-reingest`；六面均传面专属锚点，故缺省值不单列入表。所有面 `reingestTestId` 只是验收锚点，不换外观/写路径。
+
 | `tg-tag-chip` | 消息标签 / 话题这一个筛选词 | TG · 内容卡 · 芯片（可点时是筛选入口） | 三面 caption 段 / 派生标签 / 组标签共用 `TgTagChips` 唯一组件；`onTag` 存在才是按钮，否则只是读数标签；点击只改筛选，不改内容字节 |
 | `tg-album-chip` | 这条消息所属相册的条数（读数，非入口） | TG · 内容卡 · 芯片 | `n` 为空或 ≤0 时不渲染；入库面 / 浏览面计数 / 链接卡组标签同源，不得各自手写一份芯片 |
 | `tg-filter-member-row` | 相册组里的这一条命中消息 | 收集规则 · 命中详情 · 成员行 | 与组行、频道流卡片同槽同集（`TgCardRow`）；热区是整行，点击只展开详情 |
@@ -667,7 +669,11 @@
 | `tg-link-row` | 被引用帖子的折叠行 | TG · 链接卡 · 折叠行 | 与三面折叠行逐字同构；来源芯片不进折叠行，只开合详情 |
 | `tg-link-detail` | 被引用帖子的详情（读数，非入口） | TG · 链接卡 · 展开区 | 来源标识只进详情；跳转唯一出口是 APP 内定位，不得复活 `<a target="_blank">` 网页外跳 |
 | `tg-link-ingest-group` | 这一整个相册组（整组入库） | TG · 链接卡 · 详情 · 动作区 | 仅当后端解出 `album` 才渲染；走 `onIngestGroup` 的 album 入队链路，成员归属取 `preview.chatId` |
-| `tg-link-reingest` | 这条链接卡所指 TG ref/组的归属（剧集/季/集槽位） | TG · 链接卡 · 详情 · 动作区 | BUG-1263：恒定渲染，绑定 TG ref/组，不因登记/字节/异步结果消失；与 `tg-filter-reingest` 同一目标弹窗，已登记成员只改归属/槽位，未登记成员在同一目标补登记；同一单元只渲染一颗纠错入口 |
+| `tg-link-reingest` | 这条链接卡所指 TG ref/组的归属（剧集/季/集槽位） | TG · 链接卡 · 折叠行 · 尾槽（共享模板） | BUG-1263 / BUG-1267：恒定渲染，绑定 TG ref/组，不因登记/字节/异步结果消失；与 `tg-filter-reingest` 同一目标弹窗，已登记成员只改归属/槽位，未登记成员在同一目标补登记；同一单元只渲染一颗纠错入口 |
+| `tg-hit-reingest` | 查询命中展开卡这条 TG 消息的归属 | TG · 查询命中 · 折叠行 · 尾槽 | BUG-1267：此前整卡缺失；现走共享模板恒定出口，写路径 = `onLinkReingest`，展开后仍只有一颗 |
+| `tg-bubble-reingest` | 频道流单条气泡这条 TG 消息的归属 | TG · 频道流 · 折叠行 · 尾槽 | BUG-1267：此前气泡本体缺失；现走共享模板恒定出口，写路径 = `onLinkReingest` |
+| `tg-album-reingest` | 相册气泡整组 TG ref/组的归属 | TG · 频道流 · 相册 · 折叠行 · 尾槽 | BUG-1267：整组绑定同一目标弹窗，走 `onLinkReingest`，与其他面同模板同外观 |
+| `tg-filter-member-reingest` | 相册组里这一条预览成员的归属 | 收集规则 · 命中详情 · 成员行 · 尾槽 | BUG-1267：成员行与组行同模板同动作集；写路径仍绑定同一 TG 组，不因「只是预览」少一颗入口 |
 | `guest-token-input` | 访客令牌输入框 | 访客页 · 令牌门 | 无令牌时唯一入口；从 URL `?token=` 捕获到 localStorage 后不再出现；密码框、8 位字母数字、`maxLength=8` |
 | `guest-token-submit` | 提交令牌进入 | 访客页 · 令牌门 | 空输入不提交；Enter 与点击同效；格式错误就地提示，不发请求 |
 | `guest-token-error` | 令牌门错误提示 | 访客页 · 令牌门 | 仅在格式错或 401 后出现；文案为可读中文，不陈述系统错误原文 |
@@ -734,7 +740,7 @@
 | `plugins-builtin-no-uninstall` | 内置组件不可卸载的说明（非入口） | 设置 · 插件管理 · 空态 | BUG-1090：空列表也须解释为什么没有删除按钮 |
 | `plugins-no-uninstallable-hint` | 无可卸载插件的空态容器 | 设置 · 插件管理 | BUG-1090：取不到≠没有；空态不等于「没有插件这回事」 |
 | `tg-filter-all-done` | 所有规则已完成的空态（非入口） | TG · 收集规则 | BUG-1084：与「没有匹配」分开，引导去历史查看 |
-| `tg-filter-reingest` | 打开「修正归属」入口（TG ref/组恒定绑定） | TG · 筛选结果行 | BUG-1263：每个可见单元恒定渲染；不按 `ingestedCount` / `downloaded` / `pickable` 切成第二种按钮；已登记成员 move-to-slot，未登记成员在同一目标弹窗内补登记 |
+| `tg-filter-reingest` | 打开「修正归属」入口（TG ref/组恒定绑定） | TG · 筛选结果行 · 折叠行 · 尾槽（共享模板） | BUG-1263 / BUG-1267：每个可见单元恒定渲染；不按 `ingestedCount` / `downloaded` / `pickable` 切成第二种按钮；已登记成员 move-to-slot，未登记成员在同一目标弹窗内补登记 |
 | `tg-filter-repair-ingest`（已退役） | 原「修复入库」第二按钮 | — | BUG-1263：与修正归属同模板二选一造成显示混乱；能力合并进唯一 `tg-filter-reingest` 写路径，不得再渲染 |
 | `tg-filter-reingest-target` | 修正弹窗里选定的目标剧集 | TG · 修正归属弹窗 | BUG-1109：显示当次选定的真标题；先证明条目存在，再创建/读取目标剧集，零写入空剧集 |
 | `tg-filter-reingest-confirm` | 确认重归到目标剧集 | TG · 修正归属弹窗 | BUG-1109：全部消息按 ref 查 itemId 逐个 moveItemToSlot；按 TG 发布序落位，零字节重下、标题禁止回退 |

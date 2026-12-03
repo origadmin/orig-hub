@@ -4,7 +4,7 @@ import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize, fmtTime } from '../../lib/tgmedia'
 import { TgThumb } from './TgThumb'
-import { TG_CARD_SPEC, TgCardOpenInAppButton } from './TgCardSpec'
+import { TG_CARD_SPEC, TgCardOpenInAppButton, TgCardReingestButton } from './TgCardSpec'
 import {
   tgCardShell,
   TgMetaLine,
@@ -135,6 +135,15 @@ export function TgCardRow(props: {
   onMediaActivate?: (view: TgCardView) => void
   /** §5 修补出口：仅「在 TG 中查看」文字链用，必填。不与媒体点击耦合。 */
   onOpenContent: (channelId: number, messageId: number) => void
+  /**
+   * ★ BUG-1267：修正归属绑定 TG ref/组，是折叠行固定尾槽的恒定动作。
+   * 必填 = 所有 TG 面在类型层都无法省掉它；登记态/字节态/缓存态不参与渲染判据。
+   */
+  onReingest: () => void
+  /** 验收锚点（面内唯一），只换 testid，不换外观/写路径。 */
+  reingestTestId?: string
+  /** 仅写路径在途防重入；不是显示判据，按钮本身恒定存在。 */
+  reingestDisabled?: boolean
   /** BUG-1211 M3：展开区属于本卡内部，不作为兄弟节点脱离外壳。 */
   children?: ReactNode
 }) {
@@ -142,15 +151,28 @@ export function TgCardRow(props: {
   const {
     view, open, onToggle, tone = 'primary', albumN, status, lead, primaryAction, tail,
     originLabel, withThumb = true, active = false, testId, dataAttrs, expandTestId,
-    expandable = true, variant = 'card', onTag, tagTestId, onMediaActivate, onOpenContent, children,
+    expandable = true, variant = 'card', onTag, tagTestId, onMediaActivate, onOpenContent,
+    onReingest, reingestTestId, reingestDisabled, children,
   } = props
   /* ★ 2026-11-24：openInApp 降级为兜底 —— 仅调用方未给专属 tail 时才出一个低调文字链；
-     它不再是折叠行主位、更不劫持媒体点击（媒体点击见 onMediaActivate/TgThumb 看图）。 */
-  const resolvedTail = tail ?? (
-    <TgCardOpenInAppButton
-      label={t('media.viewInTg')}
-      onClick={() => onOpenContent(view.channelId, view.messageId)}
-    />
+     它不再是折叠行主位、更不劫持媒体点击（媒体点击见 onMediaActivate/TgThumb 看图）。
+     ★ BUG-1267：两颗动作同处一个固定尾槽；展开详情动作区不再重复渲染 reingest，
+     同一张卡片任何时刻只有一颗「修正归属」。 */
+  const resolvedTail = (
+    <span className="flex shrink-0 items-center gap-2">
+      {tail ?? (
+        <TgCardOpenInAppButton
+          label={t('media.viewInTg')}
+          onClick={() => onOpenContent(view.channelId, view.messageId)}
+        />
+      )}
+      <TgCardReingestButton
+        label={t('tg.filterReingest')}
+        testId={reingestTestId}
+        disabled={reingestDisabled}
+        onClick={onReingest}
+      />
+    </span>
   )
   /* 标题/meta 块只写一次：可展开面包 button，成员面包静态 div（无二级入口）。
      两种包裹共用同一份 JSX，因此外观逐字一致，不存在第二套模板。 */

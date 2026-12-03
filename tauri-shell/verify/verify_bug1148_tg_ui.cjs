@@ -54,9 +54,10 @@ function scan(filter, media) {
     '「修正归属」仍在 status meta 行（长标题会随 flex-wrap 掉第二行）')
 
   const leadAt = f.indexOf('lead={')
-  const tailSeg = between(f, 'tail={', '/>', leadAt)
-  need('S2', tailSeg.includes('tg-filter-reingest') && tailSeg.includes('shrink-0'),
-    '「修正归属」未进入固定行尾 tail 动作簇')
+  const groupSeg = between(f, '<TgHitRow', 'children={open ? (', Math.max(0, leadAt - 4000))
+  need('S2', groupSeg.includes('reingestTestId="tg-filter-reingest"') &&
+    groupSeg.includes('onReingest=') && m.includes('flex shrink-0 items-center gap-2'),
+    '「修正归属」未进入共享模板固定行尾动作簇')
 
   need('S3', f.includes('expandable={false}'), '入库面成员行未关闭可展开能力')
   need('S4', !f.includes('memberExpanded') && !f.includes('tg-filter-member-detail'),
@@ -150,9 +151,9 @@ async function liveChecks() {
       const shellOf = (r) => r.closest('[data-card-shell="row"]')
       const shells = rows.map(shellOf)
       const container = document.querySelector('[data-testid="tg-filter-members"]')
-      const groupRow = container?.closest('[data-testid="tg-filter-group"]')
-        ?.querySelector('[data-card-shell="row"]')
-      const gr = groupRow?.getBoundingClientRect()
+      const groupHeader = container?.closest('[data-testid="tg-filter-group"]')
+        ?.querySelector('[data-card-shell="row"] > .flex')
+      const gh = groupHeader?.getBoundingClientRect()
       const cr = container?.getBoundingClientRect()
       const gaps = shells.slice(0, -1).map((s, i) => {
         const a = s?.getBoundingClientRect()
@@ -170,7 +171,9 @@ async function liveChecks() {
           shellOf(r)?.querySelector('[data-card-action="openInApp"]')).length,
         nestedCards: container ? [...container.querySelectorAll('[data-card-shell]')]
           .filter((e) => getComputedStyle(e).borderTopWidth !== '0px').length : -1,
-        gapToCard: gr && cr ? Math.round(gr.bottom - cr.top) : null,
+        /* BUG-1211 M3：展开区收在 row 外壳内部，整卡 bottom 必然低于展开区顶。
+           旧判据拿整卡 bottom 比容器 top，必然失败；真间距是折叠行 header 底 → 容器顶。 */
+        gapToCard: gh && cr ? Math.round(cr.top - gh.bottom) : null,
         memberGaps: gaps,
       }
     })
@@ -183,7 +186,8 @@ async function liveChecks() {
         `thumbs=${leaf.thumbs} links=${leaf.openInApp}`)
       record('L9 展开区无第二张卡片外壳（不卡片套卡片）', leaf.nestedCards === 0,
         `borderedShells=${leaf.nestedCards}`)
-      record('L10 展开区与组行有可见间距', leaf.gapToCard != null && leaf.gapToCard <= -6,
+      record('L10 展开区与组行折叠头有可见间距',
+        leaf.gapToCard != null && leaf.gapToCard >= 6 && leaf.gapToCard <= 24,
         `gap=${leaf.gapToCard}`)
       record('L11 成员行之间不重叠且有间隔',
         leaf.memberGaps.length > 0 && leaf.memberGaps.every((g) => g < 0),
