@@ -3245,6 +3245,33 @@ pub fn bitrate_kbps(size: Option<i64>, duration: Option<i64>) -> Option<i64> {
     }
 }
 
+/// BUG-1259：展示用的文件大小由「库字段 → 落盘字节」单一回退链得出。
+///
+/// `media_item.size` 是下载完成那一刻写入的快照；存量行可能为空，但文件仍在盘上。
+/// 详情出口若只读快照，用户就会看到「720p 12:41」却没有大小/码率，正是用户报的
+/// 「文件大小展示丢失」。这里只在快照缺失（null / 非正）时 stat 已解析的绝对路径，
+/// 拿到的字节数只用于展示和派生码率，不回写 DB、不改变字节真值判据。
+pub async fn effective_item_size(
+    lib_root: &Path,
+    file_path: Option<&str>,
+    db_size: Option<i64>,
+) -> Option<i64> {
+    if let Some(s) = db_size {
+        if s > 0 {
+            return Some(s);
+        }
+    }
+    let p = file_path?.trim();
+    if p.is_empty() {
+        return db_size.filter(|s| *s > 0);
+    }
+    let abs = crate::cache::resolve_item_path(lib_root, p);
+    match tokio::fs::metadata(&abs).await {
+        Ok(m) if m.is_file() => Some(m.len() as i64),
+        _ => db_size.filter(|s| *s > 0),
+    }
+}
+
 /// 备用来源引用（剧集详情里展示「N 源」并支持切换主源）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -5924,6 +5951,8 @@ impl Store {
             // 用户看到的就是「已缓存却一直转圈」。真能秒开的是带 +faststart 的代理。
             let kind: Option<String> = r.get(7)?;
             let content_hash: Option<String> = r.get(19)?;
+            // BUG-1259：存量行 size 为 null 但文件在盘时，展示值回退读实际字节。
+            let size = effective_item_size(&lib_root, file_path.as_deref(), r.get(17)?).await;
             let stream_ready = if kind.as_deref() == Some("video") {
                 let variant = crate::routes::proxy_variant(
                     &crate::routes::proxy_content_key(content_hash.as_deref(), r.get(1)?),
@@ -5968,8 +5997,8 @@ impl Store {
                 has_recacheable_source: false,
                 width: r.get(15)?,
                 height: r.get(16)?,
-                size: r.get(17)?,
-                bitrate_kbps: bitrate_kbps(r.get(17)?, r.get(6)?),
+                size,
+                bitrate_kbps: bitrate_kbps(size, r.get(6)?),
                 // BUG-1208：占位，get_series 出口随后按 item_id 批量附归属。
                 packed_ohc_ids: Vec::new(),
                 content_hash: content_hash.clone(),
@@ -6149,7 +6178,9 @@ impl Store {
                     }
                     None => false,
                 };
-                let size: Option<i64> = r.get(6)?;
+                // BUG-1259：备用源同样按「库快照 → 落盘字节」回退，避免只显示分辨率/时长。
+                let size: Option<i64> =
+                    effective_item_size(&lib_root, file_path.as_deref(), r.get(6)?).await;
                 let duration: Option<i64> = r.get(7)?;
                 let ref_key: Option<String> = r.get(5)?;
                 let (chat_id, message_id) = parse_tg_ref(ref_key.as_deref());
@@ -23060,5 +23091,33 @@ mod tests {
         let all = s.list_media_items(&Default::default()).await.unwrap();
         let packed_in_list = all.iter().find(|i| i.id == packed).unwrap();
         assert_eq!(packed_in_list.packed_ohc_ids.len(), 2, "列表出口口径须与单条一致");
+    }
+
+    /// BUG-1259 牙齿：库快照为 null 时必须回退读盘；快照存在时不得被 stat 覆盖。
+    #[tokio::test]
+    async fn effective_size_falls_back_to_disk_bug1259() {
+        let dir = std::env::temp_dir().join(format!("orig_eff_size_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("bytes.bin");
+        std::fs::write(&f, vec![7u8; 1234]).unwrap();
+
+        assert_eq!(
+            effective_item_size(&dir, Some("bytes.bin"), None).await,
+            Some(1234),
+            "库里 size=null 但文件在盘 ⇒ 展示必须取真实字节数"
+        );
+        assert_eq!(
+            effective_item_size(&dir, Some("bytes.bin"), Some(99)).await,
+            Some(99),
+            "库快照有效时不得被 stat 覆盖"
+        );
+        assert_eq!(
+            effective_item_size(&dir, Some("missing.bin"), None).await,
+            None,
+            "文件不存在且快照为空 ⇒ 如实无数据"
+        );
+
+        let _ = std::fs::remove_file(&f);
+        let _ = std::fs::remove_dir(&dir);
     }
 }

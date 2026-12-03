@@ -67,11 +67,10 @@
 | `episode-source-group-quick-view` | 这一条来源的浏览器深链 | 组头 · 快捷区 | 每条来源各自一颗，无合法坐标不渲染；与子项 `episode-source-view-tg-alt` 同源 |
 | `episode-source-mark-dirty`（已退役） | 原写死标脏按钮 | — | BUG-1254/WM4：替换为下方功能标记入口；旧判据已迁移，不得再新增引用 |
 | `episode-source-mark-dirty-alt`（已退役） | 原备用源写死标脏按钮 | — | 同上 |
-| `episode-source-function-marks` | 主版本来源行的功能标记入口 | 剧集详情 · 主版本行动作条 | BUG-1254/WM4：打开就地浮层；三态（标原厂 1 / 标脏 2 / 清除 0）+ 自定义 `media_tag`；写 verdict 只带 `watermarkVerdict`，不改标题/主版本 |
-| `episode-source-alt-function-marks` | 备用来源行的功能标记入口 | 剧集详情 · 备用源组展开后的动作条 | 同上，主备共用同一组件只换后缀；只写本条 `s.itemId` |
-| `episode-source-verdict-original` / `episode-source-verdict-dirty` / `episode-source-verdict-clear`（+`-alt`） | 三态就地动作 | 功能标记浮层 | BUG-1254：三态齐全、互斥；`data-verdict` 回显，主备同口径 |
-| `episode-source-mark-float`（+`-alt`） | 功能标记浮层容器 | 剧集详情 · 来源行就地 | 非模态，点外/Esc 关闭；纯读打开时才拉 tags |
-| `episode-source-tags-apply`（+`-alt`） | 自定义 tag 覆盖式写入 | 功能标记浮层 | 只写 `PUT /api/media/items/:id/tags`，不碰 verdict；复用 `media_tag` |
+| `episode-source-function-marks`（已退役） | 原主版本行功能标记入口 | — | BUG-1259：用户明确「功能标记是问题」，来源行动作条不再渲染；写入口收敛到 `ItemEditDialog` / 媒体库筛选 |
+| `episode-source-alt-function-marks`（已退役） | 原备用源功能标记入口 | — | 同上，主备同口径退役；徽标读数保留 |
+| `episode-source-reingest` | 这条已登记 TG 来源的归属（剧集/季/集槽位） | 剧集详情 · 主版本行展开后的动作条 | BUG-1259：仅 `source=tg` 且 ref 可解析时渲染；复用 `FilterCacheDialog` intent=reingest + `move-to-slot`，只改归属/槽位，不写标题/contentType、不重下字节 |
+| `episode-source-reingest-alt` | 同上（备用源行） | 剧集详情 · 备用源组展开后的动作条 | BUG-1259：与主版本同语义、同弹窗、同写路径；同一来源只渲染一颗 |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
 | `episode-play-state` | 这一集此刻能否播放（非入口） | 清单 · 选集行内 | 六档 `data-state=playable|unplayable|processing|error|cancelled|missing` 由字节 + 缓存任务 + 转码失败共同派生；`data-cached` 单独暴露字节是否落地。**判据与渲染的唯一实现在 `components/media/episodePlayState.tsx`**，播放页列表（`episode-list-play-state-*`）共用同一实现。**2026-11-19 用户复报裁定：「已缓存」绝对废弃，媒体库/播放页可见词统一为「可直放」**，title 诊断串也不得再出现「已缓存」。BUG-1047 A：投递形态词（可直放/已转码/…）只进 `title` 诊断串 + `data-delivery-state`/`data-transcode-state` 锚点，**不进常驻可见位**（`cached` 与 `raw` 同义，并列显示=同一事实说两遍）；后端字段缺席则不渲染，前端禁止现拼 |
 | `player-generate-playable-copy` | 播放页「生成可播放副本」手动入口 | 播放器 · 失败态 | BUG-1044 A：播放会话内 ffmpeg 恒 0，解不动的片源不再自动切 compatSrc；本按钮是**唯一**允许起转码的用户显式出口，产物落盘后回放 0 ffmpeg。BUG-1049：仅当 `nativePlayable === false`（后端 `directPlayable=false`）时才下传回调；四条自动兜底路径不得入队，不得常驻误导 |

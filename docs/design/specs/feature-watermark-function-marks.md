@@ -6,13 +6,15 @@ date: 2026-12-03
 decided-by: 用户
 decided-at: 2026-12-03
 landed-in: —
-superseded-by: —
+superseded-by: BUG-1259（2026-12-03 用户明确来源区「功能标记是问题」：来源行动作条移除该入口；verdict/tag 写入收敛到 ItemEditDialog 与媒体库既有入口）
 scope: BUG-1254（WM4/WM7）：剧集详情来源行「功能标记入口」——替换写死标脏按钮，含原厂/脏/清除三态与复用 media_tag 的自定义标记；zero 后端新表、zero verdict 语义变更
 enforced-by: 规格先行于代码；watermarkVerdict 三态与 media_tag 正交，互不覆盖；主源与备用源同口径
 ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.1/§5.3/WM7；docs/design/decisions/watermark-candidate-frontend-assessment-2026-12-02.md §3/§7/WM7
 ---
 
 # 来源行功能标记入口（WM4 功能设计书）
+
+> **已由 BUG-1259 局部作废（2026-12-03）**：以下 WM4/WM7 设计曾落地，但用户验收时明确指出「功能标记是问题」。剧集详情来源行动作条不再渲染该入口；三态判定与自定义 tag 继续由 `ItemEditDialog` / 媒体库筛选与徽标承载。本文件仅作历史决策留档，不再作为来源行入口规格真源。
 
 ## 0. 元数据
 

@@ -103,7 +103,7 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 ### 5.2 入库错误后的纠错出口（BUG-1109 复报，2026-12-03；BUG-1258 扩展，2026-12-03）
 
 - **用户裁定**：入库错误后的错误视频必须保留可继续的纠错入口；「已缓存但没有修复入口」= 逻辑链断裂。入口只能由登记态与字节态派生，禁止再拿 `downloaded` 冒充「已入库」。
-- **适用面（BUG-1258）**：A 面收集规则命中行与 B 面链接卡（`LinkEmbeds`）都按同一登记态判据渲染纠错动作；同一链接卡只渲染一个纠错出口，禁止在折叠行与展开详情各放一颗造成双入口。C 面频道流沿用「在 TG 中查看」定位，不在 Browse 卡内重复挂纠错动作。
+- **适用面（BUG-1258；BUG-1259 扩 D 面）**：A 面收集规则命中行、B 面链接卡（`LinkEmbeds`）与 D 面剧集详情来源行都按同一登记态判据渲染纠错动作；同一来源单元只渲染一个纠错出口，禁止在折叠行与展开详情各放一颗造成双入口。C 面频道流沿用「在 TG 中查看」定位，不在 Browse 卡内重复挂纠错动作。
 - **登记态唯一真源**：`findMediaItemIdsByRefs('tg', refs)` 的返回；`ingestedCount = 已登记成员数`。`downloaded` 只说明 TG 字节在盘，两者不得互相替代。
 - **三态出口**：
   1. `ingestedCount > 0`（全量或部分登记）：显示「修正归属」`tg-filter-reingest`；部分登记时只重归已登记成员，并在结果里如实报出未登记条数，禁止因缺项整条中止。
@@ -111,6 +111,7 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
   3. 仍缺字节的单元保持勾选入库路径；不把纠错按钮塞进可勾选单元，避免两套动作抢同一行主位。
 - **禁止条件**：不得再用 `ingestedCount === u.members.length` 作为唯一门槛；零登记但已缓存的单元不得因 `!pickable` 而完全无出口。
 - **B 面链接卡落点（BUG-1258）**：`LinkEmbeds` 对预览单元（album 时取整组）调用 `findMediaItemIdsByRefs('tg', refs)`；`ingestedCount > 0` ⇒ 展开详情动作区渲染 `tg-link-reingest`（文案「修正归属」），点击复用 `chooseIngestTitle(..., 'reingest')` 的同一个目标剧集弹窗，提交只调 `moveItemToSlot` / `attachEpisodeImages`，不写标题、不重新下载字节。
+- **D 面详情来源行落点（BUG-1259）**：主版本与备用源展开动作区各渲染一颗 `episode-source-reingest[-alt]`（文案「修正归属」），点击直接复用 `FilterCacheDialog` intent=reingest，提交复用 `planReingestByKind` / `planReingestLandingFromChoice` / `moveItemToSlot`；只改归属/槽位，不写标题/contentType、不重下字节。
 - **判据**：`tauri-shell/verify/verify_bug1109_reassign_series.cjs` 覆盖全量/部分/零登记三态与牙齿；装回旧门槛、删掉零登记出口、恢复「缺项即整条中止」都必须 FAIL + exit 1。B 面由 `verify_bug1258_link_reingest.cjs` 覆盖：静态白名单 + 真栈 CDP 捕获 by-refs、弹窗一次选择、move-to-slot wire，删掉按钮或改回 `downloaded` 判据必须 FAIL + exit 1。
 
 ### 5.3 收集规则状态不是清除（BUG-1257，2026-12-03 用户裁定）

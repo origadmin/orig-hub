@@ -49,8 +49,10 @@ function ok(n, c, d) {
         return { id, disp, visible, btns, stands: visible && btns > 0 }
       })
     })
-    const standing = rows.filter((r) => r.stands)
-    ok('L2 常驻含按钮横行 ≤2', standing.length <= 2, JSON.stringify(rows))
+    // BUG-1259 覆盖 BUG-1241：来源行「预览 / 展开」是内容查看动作，必须常驻，
+    // 不占本集二级工具条的 2 行预算；其余常驻含按钮横行仍 ≤2。
+    const standing = rows.filter((r) => r.stands && r.id !== 'episode-source-primary-row')
+    ok('L2 常驻含按钮横行 ≤2（来源行查看动作例外）', standing.length <= 2, JSON.stringify(rows))
     const sec = rows.find((r) => r.id === 'episode-action-secondary')
     ok('L3 本集动作条默认折叠', sec && sec.disp === 'none', JSON.stringify(sec))
 
@@ -87,7 +89,9 @@ function ok(n, c, d) {
       const el = document.querySelector('[data-testid="episode-source-inline-actions"]')
       return el ? { disp: getComputedStyle(el).display, collapsed: el.getAttribute('data-collapsed') } : null
     })
-    ok('L5b 来源行按钮同样默认折叠', srcInline && srcInline.disp === 'none' && srcInline.collapsed === '1', JSON.stringify(srcInline))
+    // BUG-1259 覆盖 BUG-1241：来源行的「预览 / 展开」是内容查看动作，不是本集二级工具；
+    // 全局动作条收起时它仍必须可见，否则主版本卡就是「无内容展示」。
+    ok('L5b 来源行查看动作默认可见（BUG-1259）', srcInline && srcInline.disp === 'flex' && srcInline.collapsed === '0', JSON.stringify(srcInline))
 
     const ids = await p.evaluate(() => ['episode-goto-item','episode-move-up','episode-move-down','episode-remove']
       .filter((id) => !document.querySelector(`[data-testid="${id}"]`)))
