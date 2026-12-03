@@ -1,13 +1,13 @@
 'use strict'
 /**
- * BUG-1256 静态契约门：TG 采集规则行「已读」徽标必须与 +N / 命中条数 / 完成徽标
- * 同源代码的 hover 让位，不能被绝对定位动作层（编辑/✓/✗）压住。
+ * BUG-1256 静态契约门（复报后改为几何隔离方案）：
+ * 「已读」徽标必须放在标题文本区内，与右端绝对定位动作层（编辑/✓/✗）物理隔离。
  *
  * 判据：
- *  A1 已读徽标接 transition + group-hover/group-focus-within/active 三态 opacity-0
+ *  A1 已读徽标在 tg-filter-row-label 的 <p> 内、用 inline-flex 小徽标
  *  A2 动作层与三颗按钮的 testid 保留（零功能删除）
- *  A3 内容区 pr-[100px] 让位与命中条数徽标让位不回退
- *  C  反向变异：把已读徽标装回纯静态 className 必须判红
+ *  A3 已读徽标不再依赖 opacity 让位（不接 group-hover/active opacity-0）
+ *  C  反向变异：把徽标装回右端常驻让位形态必须判红
  *
  * 用法：node tauri-shell/verify/verify_bug1256_read_badge.cjs [--teeth]
  */
@@ -25,67 +25,67 @@ function ok(name, cond, detail) {
 }
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
 
-function spanSeg(d, testid) {
-  const i = d.indexOf(`data-testid="${testid}"`)
+const ISOLATED_RE = /data-testid="tg-filter-row-label"[\s\S]{0,900}?data-testid="tg-filter-read-badge"/
+const OLD_BLOCK = `data-testid="tg-filter-read-badge"
+                                data-filter-id={f.id}
+                                className={cn(
+                                  'shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] text-muted transition-opacity',
+                                  'group-hover:opacity-0 group-focus-within:opacity-0',
+                                  active && 'opacity-0',
+                                )}`
+const NEW_BLOCK = `data-testid="tg-filter-read-badge"
+                                    data-filter-id={f.id}
+                                    className="ml-1.5 inline-flex shrink-0 items-center rounded border border-border-subtle px-1 py-0 text-[10px] align-middle text-muted"`
+
+function labelSeg(d) {
+  const i = d.indexOf('data-testid="tg-filter-row-label"')
   if (i < 0) return ''
-  const j = d.indexOf('</span>', i)
-  return d.slice(i, j < 0 ? i + 600 : j + 7)
+  const j = d.indexOf('data-testid="tg-filter-hits-count"', i)
+  return d.slice(i, j < 0 ? i + 1500 : j)
 }
-
-const OLD = 'className="shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] text-muted"'
-// CRLF 兼容：先统一 \n 再做正则/替换，写回时按原 EOL 还原（Edit 写 CRLF 的坑）。
-const YIELD_RE = /className=\{cn\(\s*'shrink-0 rounded-md border border-border-subtle px-1\.5 py-0\.5 text-\[12px\] text-muted transition-opacity',\s*'group-hover:opacity-0 group-focus-within:opacity-0',\s*active && 'opacity-0',\s*\)\}/
-
+function badgeSeg(d) {
+  const i = d.indexOf('data-testid="tg-filter-read-badge"')
+  return i < 0 ? '' : d.slice(i, d.indexOf('</span>', i) + 7)
+}
 function inspect(d) {
-  const readSeg = spanSeg(d, 'tg-filter-read-badge')
-  const hitsSeg = spanSeg(d, 'tg-filter-hits-count')
+  const badge = badgeSeg(d)
   return {
-    // A1：已读徽标从类字符串改为 cn(...) 且三态让位齐全
-    readYields:
-      readSeg.length > 0 &&
-      YIELD_RE.test(readSeg) &&
-      !readSeg.includes(OLD),
-    // A2：动作层 + 三颗按钮仍在，不因修重叠而删功能
+    isolated: ISOLATED_RE.test(d) && labelSeg(d).includes('tg-filter-read-badge') && badge.includes('inline-flex'),
     actionsIntact:
       d.includes('data-testid="tg-filter-row-actions"') &&
       d.includes('absolute right-0 top-0') &&
       ['tg-filter-edit', 'tg-filter-done', 'tg-filter-remove']
         .every((id) => d.includes(`data-testid="${id}"`)),
-    // A3：标题让位与命中条数徽标让位不回退
-    noRegression:
-      d.includes("'pr-[100px]'") &&
-      hitsSeg.includes('group-hover:opacity-0') &&
-      hitsSeg.includes('group-focus-within:opacity-0'),
+    noOpacityGating: !badge.includes('group-hover:opacity-0') && !badge.includes("active && 'opacity-0'"),
   }
 }
 
 function teeth() {
-  console.log('=== C 反向变异（装回旧实现必须判红）===')
+  console.log('=== C 反向变异（装回右端常驻徽标必须判红）===')
   const src = read(F)
   const crlf = src.includes('\r\n')
   const norm = crlf ? src.replace(/\r\n/g, '\n') : src
-  if (!YIELD_RE.test(norm)) {
-    ok('C0 变异锚点存在', false, 'yield anchor missing')
+  if (!norm.includes(NEW_BLOCK)) {
+    ok('C0 变异锚点存在', false, 'isolated badge anchor missing')
     return
   }
-  const mutant = norm.replace(YIELD_RE, OLD)
+  const mutant = norm.replace(NEW_BLOCK, OLD_BLOCK)
   fs.writeFileSync(path.join(ROOT, F), crlf ? mutant.replace(/\n/g, '\r\n') : mutant)
-  let red = []
+  const red = []
   try {
     const g = inspect(read(F))
-    if (!g.readYields) red.push('A1')
+    if (!g.isolated) red.push('A1')
+    if (!g.noOpacityGating) red.push('A3')
   } finally {
     fs.writeFileSync(path.join(ROOT, F), src)
   }
-  ok('C1 装回已读徽标常驻 → A1 判红', red.includes('A1'), 'red=' + JSON.stringify(red))
+  ok('C1 装回右端徽标 → A1/A3 判红', red.includes('A1') && red.includes('A3'), 'red=' + JSON.stringify(red))
 }
 
-;(async () => {
-  const g = inspect(read(F))
-  ok('A1 已读徽标三态让位（hover/focus/active）', g.readYields)
-  ok('A2 动作层与三颗按钮保留', g.actionsIntact)
-  ok('A3 标题与命中条数让位不回退', g.noRegression)
-  if (TEETH) teeth()
-  console.log(`总计: PASS=${pass} FAIL=${fail}`)
-  if (fail) process.exitCode = 1
-})()
+const g = inspect(read(F))
+ok('A1 已读徽标在标题文本区内（几何隔离）', g.isolated)
+ok('A2 动作层与三颗按钮完整', g.actionsIntact)
+ok('A3 已读徽标不依赖 opacity 让位', g.noOpacityGating)
+if (TEETH) teeth()
+console.log(`总计: PASS=${pass} FAIL=${fail}`)
+if (fail) process.exitCode = 1

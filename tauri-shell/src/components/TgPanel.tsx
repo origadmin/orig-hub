@@ -2181,21 +2181,20 @@ export function TgPanel(
    */
   const shownRules = useMemo(() => {
     /*
-     * 2026-12-03 用户裁定：活动列表「有更新就显示，没更新就不显示」。
-     * 判据从 doneAt 改为 newHits>0 —— doneAt 是停止监听的控制态，不是显示口径。
-     * 无更新的规则并不会消失，它们全部进历史弹层（historyFilters 现在是全量）。
-     * 这样活动列表只剩真正需要处理的条目（真栈 35 条 → 8 条）。
+     * BUG-1257 / M9（2026-12-03 用户裁定，推翻同日 M2/M3）：
+     * 「收起是状态，不是清除」—— newHits===0 与 doneAt>0 都是**状态**，
+     * 不得作为实体从列表消失的条件。真栈 35 条规则 newHits>0 实测 0 条，
+     * 旧口径把活动列表做成 100% 空态 = 功能断层。
+     * 全量规则常驻左栏，状态由每行的徽标表达；readFilterIds 只保留点击后的
+     * 「已读」视觉反馈，不再参与可见性判定。
      */
-    const active = filters.filter(
-      (f) => (f.newHits ?? 0) > 0 || readFilterIds.has(f.id),
-    )
     const q = filterQuery.trim().toLowerCase()
-    if (q === '') return active
-    return active.filter(
+    if (q === '') return filters
+    return filters.filter(
       (f) =>
         f.label.toLowerCase().includes(q) || f.keyword.toLowerCase().includes(q),
     )
-  }, [filters, filterQuery, readFilterIds])
+  }, [filters, filterQuery])
   // 检索过滤后的全集直接渲染（BUG-861：不再 K 折叠）
   const visibleRules = shownRules
 
@@ -3703,6 +3702,21 @@ export function TgPanel(
                                 data-testid="tg-filter-row-label"
                               >
                                 {f.label}
+                                {/* BUG-1256 复报（用户重启新 bin 仍重叠）：此前「已读」
+                                    放在行右端徽标区，与绝对定位动作层（编辑/✓/✗）
+                                    靠 opacity 让位互斥；WebView2 的 CSS :hover 与
+                                    React active 状态不同步时仍会压字。改到标题文本区
+                                    前缀，与右端动作层物理隔离 —— 几何上不可能重叠，
+                                    不依赖任何 hover / transition 时序。 */}
+                                {readFilterIds.has(f.id) && !(f.newHits && f.newHits > 0) ? (
+                                  <span
+                                    data-testid="tg-filter-read-badge"
+                                    data-filter-id={f.id}
+                                    className="ml-1.5 inline-flex shrink-0 items-center rounded border border-border-subtle px-1 py-0 text-[10px] align-middle text-muted"
+                                  >
+                                    {t('tg.filterReadMark')}
+                                  </span>
+                                ) : null}
                               </p>
                               {!sameAsKeyword && (
                                 <p className="truncate text-[12px] text-muted">“{f.keyword}”</p>
@@ -3724,22 +3738,6 @@ export function TgPanel(
                                 )}
                               >
                                 +{f.newHits}
-                              </span>
-                            ) : readFilterIds.has(f.id) ? (
-                              /* BUG-1256：与 +N / 命中条数 / 完成徽标同源的 hover 让位。
-                                 本徽标此前是右端唯一漏网的常驻元素，动作层（编辑/✓/✗）
-                                 在 group-hover / focus-within / 当前项盖入时直接压住
-                                 「已读」二字（用户截图第 4、5 行）。 */
-                              <span
-                                data-testid="tg-filter-read-badge"
-                                data-filter-id={f.id}
-                                className={cn(
-                                  'shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[12px] text-muted transition-opacity',
-                                  'group-hover:opacity-0 group-focus-within:opacity-0',
-                                  active && 'opacity-0',
-                                )}
-                              >
-                                {t('tg.filterReadMark')}
                               </span>
                             ) : null}
                             {/* 命中计数（BUG-360）：`aria-hidden` —— 它已由行的 aria-label
@@ -3772,6 +3770,21 @@ export function TgPanel(
                                 )}
                               >
                                 {t('tg.filterDoneBadge')}
+                              </span>
+                            ) : !(f.newHits && f.newHits > 0) ? (
+                              /* BUG-1257 / M9：无更新且未停止 = 「监听中」状态。
+                                 此前这一态无任何徽标，配合旧的新增过滤会让用户
+                                 把「没有新内容」误读成「规则被清除」。状态必须在行上表达。 */
+                              <span
+                                data-testid="tg-filter-listening-badge"
+                                title={t('tg.filterListeningHint')}
+                                className={cn(
+                                  'shrink-0 rounded-md border border-border-subtle px-1.5 py-0.5 text-[11px] text-muted transition-opacity',
+                                  'group-hover:opacity-0 group-focus-within:opacity-0',
+                                  active && 'opacity-0',
+                                )}
+                              >
+                                {t('tg.filterListeningBadge')}
                               </span>
                             ) : null}
                           </button>
@@ -4006,7 +4019,23 @@ export function TgPanel(
                   historyFilters.map((f) => (
                     <div
                       key={f.id}
-                      className="flex items-center gap-2 border-b border-border-subtle/40 px-3 py-2 last:border-b-0"
+                      role="button"
+                      tabIndex={0}
+                      /* BUG-1257 / M9：历史 = 「收起」状态，不是清除。收起的规则
+                         必须能点开查看命中工作台；只给「重新监听」一颗按钮等于
+                         状态可取、内容不可读，功能链断在这里。 */
+                      onClick={() => {
+                        enterTransient(`filter:${f.id}`)
+                        setHistoryMenuOpen(false)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          enterTransient(`filter:${f.id}`)
+                          setHistoryMenuOpen(false)
+                        }
+                      }}
+                      className="flex cursor-pointer items-center gap-2 border-b border-border-subtle/40 px-3 py-2 last:border-b-0 hover:bg-surface-2/70"
                       data-testid="tg-history-row"
                       data-filter-id={f.id}
                       data-status={
@@ -4042,7 +4071,10 @@ export function TgPanel(
                       </div>
                       <button
                         type="button"
-                        onClick={() => void toggleFilterDone(f)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void toggleFilterDone(f)
+                        }}
                         className="shrink-0 rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-fg-mid hover:bg-surface-2/70"
                         data-testid="tg-history-relisten"
                       >

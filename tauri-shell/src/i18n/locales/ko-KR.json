@@ -1535,6 +1535,8 @@
   "tg.filterKeywordTaken": "That keyword is already used by another rule",
   "tg.filterSaved": "Rule saved",
   "tg.filterDoneBadge": "Stopped",
+  "tg.filterListeningBadge": "수신 중",
+  "tg.filterListeningHint": "수신 중이며 새 항목이 없습니다. 삭제가 아닌 상태입니다.",
   "tg.filterDoneHint": "Stopped: no new hits are collected. Click ↺ to resume (e.g. when season 2 starts).",
   "tg.filterReopen": "Resume monitoring",
   "plugins.probeFailed": "Probe failed: {reason}",

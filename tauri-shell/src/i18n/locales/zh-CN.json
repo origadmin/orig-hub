@@ -1535,6 +1535,8 @@
   "tg.filterKeywordTaken": "这个关键词已被另一条规则占用",
   "tg.filterSaved": "规则已保存",
   "tg.filterDoneBadge": "已停止",
+  "tg.filterListeningBadge": "监听中",
+  "tg.filterListeningHint": "仍在监听，暂无新命中；状态不是清除，规则一直都在。",
   "tg.filterDoneHint": "已停止监听：不再收录新命中；点 ↺ 可以重新开始（例如第二季上线）",
   "tg.filterReopen": "重新监听",
   "plugins.probeFailed": "探测失败：{reason}",

@@ -1535,6 +1535,8 @@
   "tg.filterKeywordTaken": "That keyword is already used by another rule",
   "tg.filterSaved": "Rule saved",
   "tg.filterDoneBadge": "Stopped",
+  "tg.filterListeningBadge": "Отслеживается",
+  "tg.filterListeningHint": "Отслеживание активно, новых совпадений нет. Это состояние, а не удаление.",
   "tg.filterDoneHint": "Stopped: no new hits are collected. Click ↺ to resume (e.g. when season 2 starts).",
   "tg.filterReopen": "Resume monitoring",
   "plugins.probeFailed": "Probe failed: {reason}",

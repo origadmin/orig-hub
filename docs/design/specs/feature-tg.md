@@ -95,7 +95,7 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
   `domains/tg/tgUpdate.ts::updateTgDataOnce()`，注入由 orig-tg `sync_once` 单飞 + `upsert_message` 幂等完成。
   打开面板调用的 `loadOpenSnapshot()` 只发只读请求，不在其中触发同步。
 - **只读去重**：`api/tgReadDedup.ts` 按参数折叠同键并发请求，Promise settle 即清除；用户主动刷新仍走真实请求，禁止永久缓存。
-- **规则分层**：活动列表只显示 `newHits>0`；历史显示全部规则并显示三态（监听中/有更新/已停止）；`doneAt` 只表示停止监听控制态，不再参与显示过滤。
+- **规则分层（M9 已推翻，见 §5.3）**：~~活动列表只显示 `newHits>0`；历史显示全部规则并显示三态（监听中/有更新/已停止）；`doneAt` 只表示停止监听控制态，不再参与显示过滤。~~ 旧口径把「无更新」从显示状态变成实体不可见，已被用户 2026-12-03 21:48 裁定作废。
 - **未读徽标**：`newCount` 仍是 `message_id > last_read_message_id` 的派生值；显示封顶 `9999+`，`data-count` 保留真值。
 - **暂停监控**：`monitored_channel.paused` 是唯一控制态；暂停保留订阅关系/消息/游标，同步与回溯两腿都跳过该频道，恢复后从原游标续跑。
 - **验收**：`tauri-shell/verify/verify_bug1251_tg_data_flow.cjs`（静态 + 反向证伪 + 真栈 CDP），裁定真源 `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md`。
@@ -110,6 +110,16 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
   3. 仍缺字节的单元保持勾选入库路径；不把纠错按钮塞进可勾选单元，避免两套动作抢同一行主位。
 - **禁止条件**：不得再用 `ingestedCount === u.members.length` 作为唯一门槛；零登记但已缓存的单元不得因 `!pickable` 而完全无出口。
 - **判据**：`tauri-shell/verify/verify_bug1109_reassign_series.cjs` 覆盖全量/部分/零登记三态与牙齿；装回旧门槛、删掉零登记出口、恢复「缺项即整条中止」都必须 FAIL + exit 1。
+
+### 5.3 收集规则状态不是清除（BUG-1257，2026-12-03 用户裁定）
+
+- **用户裁定**（原话）：「收集规则历史 设计有严重问题，这是收集规则的收起，不是清除。当前设计所有见监听点无法查看=完全破坏无效。」「我说的是功能是状态…功能断层了懂不懂？」
+- **M9 推翻 M2/M3**：`newHits===0` 与 `doneAt>0` 都是**状态**，不得作为实体从列表消失的条件。35 条规则真栈实测 `newHits>0` 为 **0 条**，旧口径会使活动列表 100% 空态 —— 这是「功能断层」的成因，不是「用户没有新内容」。
+- **列表口径**：`shownRules` 显示全量规则（可按关键词检索、按状态排序），每条必须显示至少一个状态：`有更新 N` / `监听中` / `已停止`。`readFilterIds` 只保留点击后的视觉反馈（已读徽标），不得成为可见性判据。
+- **状态到动作映射**：`newHits>0` → 有更新徽标；`doneAt>0` → 已停止徽标 + 重新监听；其余 → 监听中。停止监听是状态切换，不删除、不隐藏实体。
+- **历史弹层**：历史行必须可点开进入该规则的命中工作台（`enterTransient('filter:<id>')`），不能只有「重新监听」一颗按钮；「收起」后仍可查看命中，这是状态而不是清除。
+- **反向证伪**：装回 `shownRules` 的 `newHits>0 || readFilterIds.has(id)` 过滤，或把历史行 onClick 去掉，判据必须 FAIL + exit 1。
+- **判据**：`tauri-shell/verify/verify_bug1257_filter_state_not_clear.cjs`（静态 + 牙齿 + 真栈 CDP）。
 
 ## 6. 状态语义与判据
 
@@ -133,9 +143,13 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 | 2026-11-13 | 序列判定抽为 `domains/tg/playbackSequence.ts` 纯函数模块，`TgPanel` 只消费 `createPlaybackSequence(albumUnits)`；新增带牙验收脚本并登记 MANIFEST | 反向证伪需要可执行旧实现而非静态字符串断言；`accept_tg_playback_sequence_bug950.cjs` 常态 10/10 / teeth 4 红 exit 1 |
 | 2026-12-03 | 新增 §5.1：打开只读快照 / 单一更新入口 / 规则与历史分层 / 未读徽标封顶 / 暂停监控 | BUG-1251；裁定档 `tg-data-flow-and-monitor-assessment-2026-12-03.md`；判据 `verify_bug1251_tg_data_flow.cjs` |
 | 2026-12-03 | 新增 §5.2：入库错误后的三态纠错出口，撤回「整组全登记才可修」的单一门槛 | BUG-1109 复报；用户截图与「修复入口全都不见了」原话；判据 `verify_bug1109_reassign_series.cjs` |
+| 2026-12-03 | 新增 §5.3，M9 推翻 M2/M3：规则状态不是清除，`newHits=0` / `doneAt>0` 不得让实体从列表消失；历史行可点开命中 | BUG-1257；用户「功能是状态，功能断层了」原话；真栈 35 条 `newHits>0` 为 0；判据 `verify_bug1257_filter_state_not_clear.cjs` |
 
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
 |---|---|---|---|
 | `M16` | 2026-12-03 用户 bin 验收：「所有修复入口全都不见了…入库错误后视频完全错误，没有修复入口…整块功能都崩溃了」 | 撤回「只有整组全部登记才挂修正归属」的判据：`downloaded` 与登记态分开；部分登记允许只重归已登记成员并如实报缺项；零登记但有字节必须给「修复入库」出口，且复用同一入库提交函数 | 本文件 §5.2；`TgFilterPanel.tsx`；`verify_bug1109_reassign_series.cjs`；git-bug BUG-1109（重开） |
+| `M2` | 2026-12-03 早些时候用户：「收集规则里面就显示有更新的，历史里面显示全部」 | 原裁定：活动列表按 `newHits>0` 过滤、历史全量；**已被 M9 推翻**（把状态做成清除，导致 35 条规则全不可见） | 原落点 §5.1；裁定档 `tg-data-flow-and-monitor-assessment-2026-12-03.md` M2；现见 §5.3 |
+| `M3` | 2026-12-03 早些时候用户：「这样都不需要完成按钮了」 | 原裁定：不删完成按钮，改名「停止监听」保留控制态；**其「移出活动列表」部分已被 M9 推翻**（停止状态须在列表表达，实体不消失） | 原落点 §5.1；裁定档 M3；现见 §5.3 |
+| `M9` | 2026-12-03 21:48 用户：「收集规则历史 设计有严重问题，这是收集规则的收起，不是清除。当前设计所有见监听点无法查看=完全破坏无效」；追问时答「我说的是功能是状态…功能断层了懂不懂？」 | **推翻 M2/M3**：`newHits=0` / `doneAt>0` 是状态而非清除条件；全量规则留列表并显示状态；历史行可点开看命中；`readFilterIds` 只作视觉反馈不作可见性判据 | 本文件 §5.3；`TgPanel.tsx::shownRules` / 历史弹层；`verify_bug1257_filter_state_not_clear.cjs`；git-bug BUG-1257 `da54385` |

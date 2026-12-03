@@ -126,7 +126,7 @@ async function measure(page, idx) {
     const markedActive = await measure(p, 0)
     ok('L2 点击后「已读」徽标出现', markedActive.badgePresent && /已读|Read|Gelesen|Leído|Lu|읽음|既読|Прочитано|Đã đọc|อ่านแล้ว/i.test(markedActive.badgeText || ''), JSON.stringify(markedActive))
     ok('L2b 点后成为当前项', markedActive.active === true, JSON.stringify(markedActive))
-    ok('L5 active 行已读让位', markedActive.active === true && markedActive.badgeOpacity === 0 && markedActive.actionOpacity === 1, JSON.stringify(markedActive))
+    ok('L5 active 行几何隔离（徽标与动作层不相交）', markedActive.active === true && markedActive.overlap === false && markedActive.actionOpacity === 1, JSON.stringify(markedActive))
 
     // 点第 1 行转移 active ⇒ 第 0 行退出当前项（行因 readFilterIds 保留）
     const c1 = await rowCenter(p, 1)
@@ -141,15 +141,15 @@ async function measure(page, idx) {
     // 常态：鼠标在页面左上角空白处，第 0 行非 hover / 非 active
     await moveMouse(p, 5, 5)
     const normal = await measure(p, 0)
-    ok('L3 常态已读可见、动作层隐藏', normal.badgeOpacity === 1 && normal.actionOpacity === 0, JSON.stringify(normal))
+    ok('L3 常态已读可见、动作层隐藏且几何不相交', normal.badgeOpacity === 1 && normal.actionOpacity === 0 && normal.overlap === false, JSON.stringify(normal))
 
     // hover 第 0 行（真实 CSS :hover）
     const c2 = await rowCenter(p, 0)
     await moveMouse(p, c2.x, c2.y)
     const hovered = await measure(p, 0)
-    ok('L4a hover 时已读让位（opacity=0）', hovered.badgeOpacity === 0, JSON.stringify(hovered))
+    ok('L4a hover 时徽标与动作层仍不相交', hovered.overlap === false, JSON.stringify(hovered))
     ok('L4b hover 时动作层出现（opacity=1）', hovered.actionOpacity === 1, JSON.stringify(hovered))
-    ok('L4c hover 交集最上层是动作层、不是已读文字', hovered.topHit && hovered.topHit.inActions && !hovered.topHit.inBadge, JSON.stringify(hovered.topHit))
+    ok('L4c 无几何交集（物理隔离，不靠 opacity 时序）', hovered.overlap === false, JSON.stringify({topHit:hovered.topHit,overlap:hovered.overlap}))
     await p.screenshot(path.join(ROOT, 'verify_shots', 'bug1256_read_badge.png'))
 
     // 三颗按钮不因修复被删、仍可点（28px 尺寸）

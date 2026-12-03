@@ -105,7 +105,9 @@
 | `tg-monitor-overlay` | 关闭监控面板（点面板外） | TG 域 · portal 到 body 的遮罩 | 只关闭；面板内部点击不冒泡（否则选日期就关了）。**不是**左栏一节，也不在任何滚动容器里 |
 | `tg-monitor-pause` | 暂停/恢复这一条监控频道（行级动作） | TG · 监控列表行 | BUG-1251 ③：只翻后端 `paused` 列；订阅关系、已入库消息与游标保留；`data-paused=0|1` |
 | `tg-monitor-paused-badge` | 该行已暂停的状态说明（非入口） | TG · 监控列表行 | BUG-1251 ③：与行 `data-paused` 同真源，暂停时仍可见可恢复 |
-| `tg-filter-read-badge` | 本次挂载内已点开读过的规则（非入口） | TG · 活动规则行 | 2026-12-03 用户 NG：点击后 `newHits` 归零，行不能当场消失；`data-filter-id` 指回规则；重新挂载即清，不是 `doneAt`（停止监听）|
+| `tg-filter-read-badge` | 本次挂载内已点开读过的规则（非入口） | TG · 活动规则行 · **标题文本区前缀** | 2026-12-03 用户 NG：点击后 `newHits` 归零，行不能当场消失；`data-filter-id` 指回规则；重新挂载即清，不是 `doneAt`（停止监听）。BUG-1256 复报后从右端徽标区移到标题前缀，与动作层几何隔离，不靠 opacity 让位 |
+| `tg-filter-listening-badge` | 规则「监听中、暂无新命中」状态（非入口） | TG · 活动规则行 | BUG-1257/M9：状态不是清除；`newHits===0 && !doneAt` 时显示，保证每条规则在列表都有可见状态 |
+| `tg-filter-done-badge` | 规则「已停止」状态（非入口） | TG · 活动规则行 | BUG-1257/M9：`doneAt>0` 是状态切换，实体仍在列表中，可「重新监听」恢复 |
 | `tg-filter-edit` | 这条收集规则（显示名 / 关键词） | 清单 · 规则行动作 | 受体是规则本身，不是命中内容；原地更新，不删规则（BUG-705） |
 | `tg-filter-edit-dialog` | 规则的编辑态 | 弹窗 | 与「+ 新建」同形态同位置；清空即非法（显示名与关键词都必填） |
 | `tg-filter-edit-label` | 规则的显示名 | 弹窗 · 输入 | 只改显示名，不影响命中计数 |
@@ -511,7 +513,7 @@
 | `tg-history-overlay` | 历史弹层遮罩 | 浏览面 · 遮罩 | 点击外部关闭；遮罩本身不承载确认/删除动作 |
 | `tg-history-close` | 关闭历史弹层 | 历史弹层 · 头部 | 只关闭，不改任何规则状态 |
 | `tg-history-empty` | 无已完成规则的空态 | 历史弹层 · 内容区 | 与 `tg-history-row` 列表互斥，不与空态文案并列渲染行 |
-| `tg-history-row` | 一条已完成收集规则 | 历史弹层 · 列表行 | 带 `data-filter-id`；只读展示 + 行内重新监听 |
+| `tg-history-row` | 一条收起的收集规则（可点开看命中） | 历史弹层 · 列表行 | 带 `data-filter-id`；BUG-1257/M9：整行 `role=button` 可点开进入该规则命中工作台（Enter/Space 同效），「收起是状态不是清除」；行内「重新监听」独立动作 `stopPropagation` |
 | `tg-history-relisten` | 该条规则重新启用监听 | 历史弹层 · 列表行 · 动作 | 只作用于本行的 `data-filter-id`，不批量重启全部规则 |
 
 #### 虚拟合集播放（domains/plugins/TranscodePanel.tsx · components/media/VirtualOhcPlayer.tsx）

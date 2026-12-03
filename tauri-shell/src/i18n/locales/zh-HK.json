@@ -1535,6 +1535,8 @@
   "tg.filterKeywordTaken": "That keyword is already used by another rule",
   "tg.filterSaved": "Rule saved",
   "tg.filterDoneBadge": "Stopped",
+  "tg.filterListeningBadge": "監聽中",
+  "tg.filterListeningHint": "仍在監聽，暫無新命中；狀態不是清除，規則一直都在。",
   "tg.filterDoneHint": "Stopped: no new hits are collected. Click ↺ to resume (e.g. when season 2 starts).",
   "tg.filterReopen": "Resume monitoring",
   "plugins.probeFailed": "Probe failed: {reason}",
