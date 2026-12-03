@@ -153,6 +153,7 @@
 | _probe_app_vs_bare.cjs | misc | S2 |
 | _probe_blank.cjs | misc | S2 |
 | _probe_bug1245_plugin_layout.cjs | plugin | S2 |
+| _probe_bug1249_extra_browse.cjs | media | S2 |
 | _probe_bug224_decode.cjs | playback | S2 |
 | _probe_bug231_title.cjs | misc | S2 |
 | _probe_bug324_hit_at_widths.cjs | misc | S2 |
