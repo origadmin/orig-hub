@@ -4201,20 +4201,10 @@ export function TgPanel(
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[12px] text-fg-mid" title={f.label}>
                           {f.label}
-                          {/* 2026-12-03：历史 = 全部规则，徽标改为三态而非只标「已完成」。
-                              testid 沿用旧名以免破坏既有判据锚点。 */}
-                          <span
-                            className="ml-1.5 rounded border border-border-subtle bg-surface-2 px-1 py-0.5 text-[10px] text-muted"
-                            data-testid="tg-history-done-badge"
-                          >
-                            {f.doneAt && f.doneAt > 0
-                              ? t('tg.filterDoneBadge')
-                              : (f.newHits ?? 0) > 0
-                                ? `${language !== 'en-US' ? '有更新' : 'updated'} ${f.newHits}`
-                                : language !== 'en-US'
-                                  ? '监听中'
-                                  : 'listening'}
-                          </span>
+                          {/* BUG-1273/M10：状态只在活动规则行表达一次。历史行同屏展示
+                              同一批规则时不再重复活动行的文字状态胶囊，避免与
+                              「停止监听」动作并列造成状态二次说明；机器可读状态
+                              由本行 data-status 保留。 */}
                         </p>
                         <p className="truncate text-[11px] text-muted">
                           {language !== 'en-US' ? '关键词' : 'keyword'}: {f.keyword}

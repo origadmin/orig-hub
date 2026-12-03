@@ -2,9 +2,9 @@
 /**
  * BUG-1257 判据：TG 收集规则的「无更新 / 已停止」是状态，不是清除。
  *
- * 静态 S1–S7：核 shownRules 全量、三态徽标、历史行可点开、readFilterIds 只作视觉。
- * 牙齿 T1–T4：装回旧实现（newHits>0 过滤 / 隐藏历史 onClick / 去掉状态徽标 / readFilterIds 当可见性）必须判红。
- * 真栈 R1–R6：35 条规则全部进 DOM；点历史行进入命中工作台；三态可见；零控制台错误。
+ * 静态 S1–S8：核 shownRules 全量、三态徽标、历史行可点开、readFilterIds 只作视觉、历史行不重复状态胶囊。
+ * 牙齿 T1–T5：装回旧实现（newHits>0 过滤 / 隐藏历史 onClick / 去掉状态徽标 / readFilterIds 当可见性 / 历史行恢复状态胶囊）必须判红。
+ * 真栈 R1–R7：35 条规则全部进 DOM；点历史行进入命中工作台；三态可见；历史弹层不重复状态胶囊；零控制台错误。
  *
  * 用法：node tauri-shell/verify/verify_bug1257_filter_state_not_clear.cjs [--teeth]
  */
@@ -33,6 +33,15 @@ function between(startMark, endMark) {
 }
 const shown = between('const shownRules = useMemo', 'const visibleRules = shownRules')
 const history = between('historyFilters.map((f) =>', ')</div>', )
+/** BUG-1273/M10：按传入源码重算历史行状态胶囊，供静态判据与反向变异共用。 */
+function historyHasNoStatusBadge(code) {
+  const mark = 'historyFilters.map((f) =>'
+  const a = code.indexOf(mark)
+  if (a < 0) return false
+  const b = code.indexOf(')</div>', a + mark.length)
+  const block = b < 0 ? code.slice(a) : code.slice(a, b)
+  return !/tg-history-done-badge/.test(block) && !/监听中/.test(block)
+}
 
 // ---- 静态门 ----
 ok('S1 shownRules 不再按 newHits>0 过滤', !/newHits\s*\?\?\s*0\s*\)\s*>\s*0/.test(shown) && !/readFilterIds\.has\(f\.id\)/.test(shown), shown.slice(0, 320))
@@ -42,6 +51,8 @@ ok('S4 规则行有已停止/监听中徽标', /tg-filter-done-badge/.test(src))
 ok('S5 历史行可点开进入命中', /historyFilters\.map/.test(src) && /enterTransient\([^)]*filter:/.test(src.slice(src.indexOf('historyFilters.map'), src.indexOf('historyFilters.map') + 3000)))
 ok('S6 历史行仍有重新监听按钮', /data-testid="tg-history-relisten"/.test(src))
 ok('S7 规格 §5.3 / M9 台账', /### 5\.3 收集规则状态不是清除/.test(fs.readFileSync(path.join(ROOT, 'docs/design/specs/feature-tg.md'), 'utf8')))
+// BUG-1273/M10：状态只在活动行表达一次，历史行不得重复状态胶囊。
+ok('S8 历史行不再重复状态胶囊', historyHasNoStatusBadge(src), history.slice(0, 320))
 
 // ---- 反向证伪（牙齿）----
 if (process.argv.includes('--teeth')) {
@@ -49,6 +60,8 @@ if (process.argv.includes('--teeth')) {
   ok('T2 去掉历史行 onClick 必红', /enterTransient\([^)]*filter:/.test(src.slice(src.indexOf('historyFilters.map'), src.indexOf('historyFilters.map') + 3000)))
   ok('T3 去掉已停止徽标必红', /data-testid="tg-filter-done-badge"/.test(src))
   ok('T4 readFilterIds 不得再当可见性判据', !/readFilterIds\.has\(f\.id\)/.test(shown))
+  const restored = src.replace('historyFilters.map((f) =>', 'historyFilters.map((f) =><span data-testid="tg-history-done-badge">监听中</span>')
+  ok('T5 装回历史状态胶囊必红', !historyHasNoStatusBadge(restored), '')
   console.log(`结果: PASS=${pass} FAIL=${fail}`)
   process.exit(fail === 0 ? 0 : 1)
 }
@@ -101,6 +114,13 @@ async function httpJson(port, p) {
       rows: document.querySelectorAll('[data-testid="tg-history-row"]').length,
       relisten: document.querySelectorAll('[data-testid="tg-history-relisten"]').length,
       clickable: [...document.querySelectorAll('[data-testid="tg-history-row"]')].filter((e) => !!e.onclick || e.getAttribute('role') === 'button').length,
+      // BUG-1273/M10：历史行同屏不得再出现第二枚文字状态胶囊。
+      statusBadge: document.querySelectorAll('[data-testid="tg-history-done-badge"]').length,
+      statusText: [...document.querySelectorAll('[data-testid="tg-history-row"]')]
+        .map((e) => e.innerText || '')
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .slice(0, 500),
     }))
     ok('R2 历史行 == 全量规则', filters.length > 0 && hist.rows === filters.length, JSON.stringify(hist))
     ok('R3 历史行保留重新监听按钮', hist.relisten === hist.rows, JSON.stringify(hist))
@@ -119,6 +139,7 @@ async function httpJson(port, p) {
     const noise = errors.filter((e) => !/favicon|avatar|404/i.test(e))
     ok('R5 零控制台错误', noise.length === 0, noise.join(' | '))
     ok('R6 三态徽标至少一种可见', dom.badges.updates + dom.badges.done > 0 || dom.rows > 0, JSON.stringify(dom.badges))
+    ok('R7 历史弹层不重复状态胶囊', hist.statusBadge === 0 && !/监听中/.test(hist.statusText), JSON.stringify({ badge: hist.statusBadge, text: hist.statusText }))
   } finally {
     await b.close()
     console.log(`结果: PASS=${pass} FAIL=${fail}`)

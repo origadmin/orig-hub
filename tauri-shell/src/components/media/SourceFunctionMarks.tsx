@@ -197,12 +197,15 @@ export function SourceFunctionMarks(props: {
         aria-expanded={open}
         aria-controls={`${base}-float`}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex min-h-9 items-center gap-1 rounded border px-2 py-1 text-[12px] ${
+        /* BUG-1271/WM8：与同排「在 TG 中查看 / 在浏览器打开 / 切为主版本」
+           使用同一尺寸 token，禁止单独 min-h-9（实测 36px vs 21px 同排错位）。
+           三态只改配色，不改几何。 */
+        className={`inline-flex items-center gap-1 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] hover:bg-surface-2 hover:text-fg-mid ${
           current === WATERMARK_VERDICT_DIRTY
             ? 'border-rose-500/60 text-rose-500'
             : current === WATERMARK_VERDICT_ORIGINAL
               ? 'border-emerald-500/60 text-emerald-500'
-              : 'border-border-subtle/70 text-muted hover:bg-surface-2 hover:text-fg-mid'
+              : 'text-muted'
         }`}
       >
         {t('media.watermark.functionMarks')}

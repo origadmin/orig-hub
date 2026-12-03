@@ -15,15 +15,23 @@
  * 反向证伪：删任一态 / 主备不同口径 / verdict 写入带上 title / tag 写入覆盖 verdict /
  *           另建标记表 / 入口退回写死按钮 —— 全部必须判红。
  * 真栈：dev 5180 + engine；验 GET tags 只读、PUT tags 往返、三态 PATCH 只写 verdict；缺栈 SKIP 不假绿。
+ * 几何（--ui）：dev 5180 真渲染量 `getBoundingClientRect().height`，触发按钮与同排动作差 ≤2px；
+ *               浏览器内装回 min-h-9 必须测出 >4px 落差，防止只看 class token 假绿。
  *
- * Run: node tauri-shell/verify/verify_bug1254_wm4_function_marks.cjs [--teeth]
+ * Run: node tauri-shell/verify/verify_bug1254_wm4_function_marks.cjs [--teeth] [--ui]
  */
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
+const cdp = require('./lib/cdp.cjs')
 
 const ROOT = path.resolve(__dirname, '..', '..')
 const ENGINE = process.env.ORIG_ENGINE || 'http://127.0.0.1:29786'
+const APP = process.env.ORIG_VERIFY_URL || 'http://127.0.0.1:5180/'
+const SERIES_ID_RAW = process.env.BUG1271_SERIES || process.env.BUG1264_SERIES || ''
+const SERIES_FALLBACK = 956
+const SHOTS = path.join(ROOT, 'verify_shots', 'bug1271')
+fs.mkdirSync(SHOTS, { recursive: true })
 const TEETH = process.argv.includes('--teeth')
 const F = {
   detail: 'tauri-shell/src/components/media/SeriesDetail.tsx',
@@ -56,6 +64,15 @@ function between(code, start, end) {
   if (a < 0) return ''
   const b = end ? code.indexOf(end, a + start.length) : -1
   return b < 0 ? code.slice(a) : code.slice(a, b)
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function waitFor(page, fn, timeoutMs = 15000, arg = undefined) {
+  const until = Date.now() + timeoutMs
+  while (Date.now() < until) {
+    if (await page.evaluate(fn, arg)) return true
+    await sleep(150)
+  }
+  return false
 }
 function inspect(s) {
   // JSX 块只数行首（注释里的 `<SourceFunctionMarks>` 不算入口）。
@@ -100,6 +117,14 @@ function inspect(s) {
         s.uiEntries.includes(`\`${id}\``) && s.audit.includes(`\`${id}\``)),
     S8_docs: s.spec.includes('WM7') && s.spec.includes('## 讨论节点台账') &&
       s.decision.includes('WM7') && s.decision.includes('BUG-1254'),
+    // BUG-1271/WM8：触发按钮必须与同排跳转/管理按钮同一尺寸 token。
+    // 只看入口存在不够——36px 的孤高大按钮正是用户截图的违规形态。
+    S9_action_height_token: (() => {
+      const block = between(s.marks, 'data-testid={base}', '{t(\'media.watermark.functionMarks\')}')
+      const cls = (block.match(/className=\{`([^`]*)`\}/) || [])[1] || ''
+      return cls.includes('px-1.5 py-0.5 text-[10px]') && !cls.includes('min-h-9') &&
+        s.spec.includes('BUG-1271') && s.spec.includes('同一尺寸 token')
+    })(),
   }
   c.ok = Object.values(c).every(Boolean)
   return c
@@ -119,6 +144,7 @@ if (TEETH) {
     ['tag 写入顺带覆盖 verdict', (s) => ({ ...s, marks: s.marks.replace('void setItemTags(itemId, picked)', 'void patchMediaItem(itemId, { watermarkVerdict: 2 })') }), 'S3_tag_via_media_tag'],
     ['已挂 tag 改成另建表', (s) => ({ ...s, store: s.store.replace('SELECT tag_id FROM media_item_tag WHERE item_id = ?1', 'SELECT tag_id FROM media_custom_tag WHERE item_id = ?1') }), 'S4_read_item_tags'],
     ['入口退回写死按钮', (s) => ({ ...s, detail: s.detail.replace(/(^\s*)<SourceFunctionMarks\s*$/gm, '$1<RetiredMarkDirtyButton') }), 'S1_same_component'],
+    ['触发按钮装回 36px 孤高大按钮', (s) => ({ ...s, marks: s.marks.replace('px-1.5 py-0.5 text-[10px]', 'min-h-9 px-2 py-1 text-[12px]') }), 'S9_action_height_token'],
   ]
   let teethOk = 0
   for (const [name, mutate, key] of cases) {
@@ -168,6 +194,80 @@ function reqJson(url, method, body) {
     if (data) req.write(data)
     req.end()
   })
+}
+
+/**
+ * BUG-1271/WM8 真渲染几何：class token 只是必要不充分条件。
+ * 量与功能标记同一动作组内的真实按钮/链接高度，并在浏览器内装回旧 36px class 做牙齿。
+ */
+async function uiGeometry() {
+  console.log('D. live UI geometry (BUG-1271/WM8)')
+  const browser = await cdp.launch({ headless: false })
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1480, height: 1000 })
+    await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
+    await page.evaluate(() => document.querySelector('[data-testid="nav-media"]')?.click())
+    if (!await waitFor(page, () => !!(window).__origPanel?.openSeries, 15000)) {
+      throw new Error('__origPanel.openSeries dev hook not available')
+    }
+    let candidates = []
+    if (SERIES_ID_RAW) candidates = [Number(SERIES_ID_RAW)]
+    else {
+      try {
+        const list = await getJson(`${ENGINE}/api/media/series?limit=30`)
+        candidates = (list.items || []).map((x) => x.id).filter(Number.isFinite)
+      } catch (_) { /* 下方用本地真栈样例兜底，不把发现失败写成假绿 */ }
+    }
+    if (!candidates.length) candidates = [SERIES_FALLBACK]
+    let opened = null
+    for (const sid of candidates.slice(0, 12)) {
+      await page.evaluate((id) => (window).__origPanel.openSeries(id), sid)
+      if (!await waitFor(page, () => !!document.querySelector('[data-testid="episode-source-primary-row"]'), 7000)) continue
+      // BUG-664/675：动作行只在展开态渲染，必须先走真实展开路径。
+      await page.evaluate(() => document.querySelector('[data-testid="episode-source-toggle"]')?.click())
+      if (await waitFor(page, () => !!document.querySelector('[data-testid="episode-source-primary-actions"]'), 7000)) {
+        opened = sid
+        break
+      }
+    }
+    if (!opened) throw new Error(`no series with source actions among ${candidates.slice(0, 12).join(',')}`)
+    console.log(`  series=${opened}`)
+    if (!await waitFor(page, () => !!document.querySelector('[data-testid="episode-source-group-head"]'), 15000)) {
+      throw new Error('source group not opened')
+    }
+    const geo = await page.evaluate(() => {
+      const row = document.querySelector('[data-testid="episode-source-primary-actions"]')
+      const trigger = row?.querySelector('[data-testid="episode-source-function-marks"]')
+      if (!row || !trigger) return null
+      const h = (e) => Math.round(e.getBoundingClientRect().height * 100) / 100
+      const siblings = [...row.children]
+        .filter((e) => e !== trigger && e.matches('button,a'))
+        .map((e) => ({ tid: e.getAttribute('data-testid') || e.tagName, height: h(e) }))
+      return { trigger: h(trigger), siblings, row: h(row) }
+    })
+    check('D1 触发按钮与同排动作高度一致',
+      !!geo && geo.siblings.length > 0 &&
+      geo.siblings.every((s) => Math.abs(s.height - geo.trigger) <= 2),
+      JSON.stringify(geo))
+    const mutated = await page.evaluate(() => {
+      const trigger = document.querySelector('[data-testid="episode-source-function-marks"]')
+      if (!trigger) return null
+      const original = trigger.className
+      const before = trigger.getBoundingClientRect().height
+      trigger.className = 'inline-flex min-h-9 items-center gap-1 rounded border px-2 py-1 text-[12px]'
+      const bad = trigger.getBoundingClientRect().height
+      trigger.className = original
+      const restored = trigger.getBoundingClientRect().height
+      return { before, bad, restored }
+    })
+    check('D2 装回 36px 孤高大按钮必红',
+      !!mutated && mutated.bad - mutated.before > 4 && Math.abs(mutated.restored - mutated.before) < 0.5,
+      JSON.stringify(mutated))
+    await page.screenshot(path.join(SHOTS, 'action-height.png'))
+  } finally {
+    await browser.close()
+  }
 }
 
 async function live() {
@@ -224,7 +324,19 @@ async function live() {
   }
 }
 
-live().finally(() => {
+async function maybeUiGeometry() {
+  if (!process.argv.includes('--ui')) {
+    console.log('  SKIP UI geometry（加 --ui 开启；BUG-1271 真渲染几何必跑）')
+    return
+  }
+  try {
+    await uiGeometry()
+  } catch (e) {
+    check('D 真栈几何可达', false, e.message)
+  }
+}
+
+live().then(maybeUiGeometry).finally(() => {
   console.log(`\nRESULT ${pass} PASS / ${fails.length} FAIL`)
   if (fails.length) { console.log('FAILED: ' + fails.join(' | ')); process.exitCode = 1 }
 })

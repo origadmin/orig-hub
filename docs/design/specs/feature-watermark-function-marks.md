@@ -32,6 +32,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 | `WM4` | 来源行写死「标为第三方脏水印」按钮是功能缺失；「多配置功能标记」复用 `media_tag`，不另建表；`watermarkVerdict` 三态保留做筛选真源，二者正交 | 决策档 §4.1 / 前端评估 §3；本文件 §1/§6 | 2026-12-02「多配置功能标记(√)对应当前的错误(功能缺失)的->标为第三方脏水印 功能」 |
 | `WM7` | 范围拍板＝**完整三态 + 自定义 tag**（非只补标原厂）；基座＝现成 `media_tag`；主备同口径；另立 BUG-1254 | 两份决策档 WM7；本文件 §1/§3/§6 | 2026-12-03 用户验收 NG「仍然存在之前提出的多状态标记未实现问题」+ 范围二选一回答「完整多配置功能标记」 |
 | `M16` | 文件管理页零需求；BUG-1262 只禁 TG 修正归属跨模块；BUG-1264 恢复来源行功能标记入口，主备同口径三态 + tag | 本文件 §1/§3；`docs/design/specs/feature-media-sources.md`；`docs/standards/ui-entries.md` | 2026-12-03「修正归属/标记完全不在同一模块」；2026-12-04「标记功能完全被破坏失败! 这不是回退,这是项目破坏」 |
+| `WM8` | 触发按钮高度必须与同排动作按钮一致：撤销本组件单独的「≥36px」例外，改用同排 `px-1.5 py-0.5 text-[10px]` token；36px 命中区只适用于独立控件 | 本文件 §3/§7；`SourceFunctionMarks.tsx`；`verify_bug1254_wm4_function_marks.cjs` S9 + `--ui` D1/D2；BUG-1271 `d622fe3` | 2026-12-04 04:04 用户截图 +「这么简单的高度问题也搞不定吗?」 |
 
 ## 1. 模块定位与边界
 
@@ -60,7 +61,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 
 - **容器**：来源行操作区内，替换原 `episode-source-mark-dirty` 单按钮为 `episode-source-function-marks` 按钮；点击展开就地浮层（portal 到 body，非模态，BUG-701；点外面/Esc 关闭），不占据来源行常驻宽度。
 - **主备同口径**：备用源用 `altSourceTestId(...)` 生成同名后缀（BUG-687 / BUG-1184）；两处三态与 tag 写入走同一函数，不允许一份写 verdict、另一份写 tag。
-- **视觉密度**：按钮 ≥36px 命中区（BUG-327），正文 ≥13px、次级 ≥12px；徽标沿用 `watermarkVerdictBadge` 的 `text-[10px]` + emerald/rose token；浮层内 `TagPicker` 沿用既有 `h-7 text-[11px]` 刻度（P8 面板内次级允许 11px）。
+- **视觉密度（BUG-1271 修订）**：来源行动作组内的触发按钮必须与同排「在 TG 中查看 / 在浏览器打开 / 切为主版本」等按钮使用**同一尺寸 token**：`rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px]`，不得单独写 `min-h-9`/36px（原「按钮 ≥36px 命中区」条款只适用于独立控件，不适用于同一动作组；保留整行可点作为命中区补偿）。正文 ≥13px、次级 ≥12px；徽标沿用 `watermarkVerdictBadge` 的 `text-[10px]` + emerald/rose token；浮层内 `TagPicker` 与三态按钮沿用既有 `min-h-9` 刻度（P8 浮层内独立控件）。同一动作组内出现两种高度即违规，判据须量 `getBoundingClientRect().height` 差 ≤2px。
 - **交互**：`aria-expanded` / `aria-controls` 指向浮层；`data-verdict={0|1|2}` 回显当前判定；浮层关闭不改变任何状态（写入只在点三态按钮或「应用」时发生）。
 - **交叉引用**：`docs/standards/page-structure-standard.md`（P6 动作层不占常驻宽度）、`docs/standards/buttons.md`（尺寸刻度）、`docs/standards/ui-entries.md`（testid 登记）。
 
@@ -110,9 +111,9 @@ DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
 ## 7. 验收判据
 
 - **testid 清单**：`episode-source-function-marks`（主）、`episode-source-alt-function-marks`（备）、`episode-source-verdict-original|dirty|clear`（+ alt 后缀）、`episode-source-mark-float`；TagPicker 复用 `tag-picker-input` / `tag-option-N` / `tag-picker-create` / `tag-picked`。全部先登记 `ui-entries.md` 与 `module-surfaces.md`。旧 `episode-source-mark-dirty` 退役，其判据 `verify_bug1184_source_watermark_mark.cjs` 同步改为三态判据。
-- **判据脚本**：`tauri-shell/verify/verify_bug1254_wm4_function_marks.cjs`（静态 + 反向证伪 + 真栈 dev 5180 往返）。
+- **判据脚本**：`tauri-shell/verify/verify_bug1254_wm4_function_marks.cjs`（静态 + 反向证伪 + 真栈 dev 5180 往返）；BUG-1271 几何必须带 `--ui` 跑 D1/D2，缺 `getBoundingClientRect()` 实测不算验收。
 - **反向证伪（必须 FAIL + exit 1）**：① 删任一态按钮；② 主备不同口径；③ 另建标记表 / 绕过 `media_tag`；④ 写 tag 同时覆盖 verdict（或反之）；⑤ 入口退回写死单按钮；⑥ 折叠态常驻占宽度。
-- **几何判据**：入口按钮 ≥36px、正文 ≥13px、徽标沿用既有 token；浮层非模态且点外可关。
+- **几何判据**：同一动作组内触发按钮与同排「在 TG 中查看 / 在浏览器打开 / 切为主版本」量得高度差 ≤2px；浮层内独立控件仍按 ≥36px；正文 ≥13px、徽标沿用既有 token；浮层非模态且点外可关。
 - **门禁**：`check-docs.py --changed-only` C7、`verify_doc_first.py` V9、`module-boundary`；真栈按 BUG-1254 编号逐条交用户 bin 验收（`fixed` ≠ `closed`）。
 
 ## 8. 变更记录

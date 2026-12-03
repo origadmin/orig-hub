@@ -156,3 +156,13 @@
 | BUG-1270 (`9230fbe`) | 下载行 ·「入库中」/ 取消 / 删除 | `TaskRow.tsx` 头部 `items-start`，徽标在标题行 `items-center`，动作按钮在右侧块 `items-center`，垂直上下文不同 ⇒ 三枚不在同一基线；截图 `.bugs/BUG-1270/shot-2026-12-04-01.png` | 未改代码。只动 `TaskRow.tsx`，把徽标并入同一视觉动作行；禁用 CSS 位移硬凑 | CDP 量徽标与首枚动作按钮中心 Y 差 ≤ 2px；引擎行 / TG 行 / 长标题各测；装回旧结构必红 | `stage:记录`（待规格） |
 
 > 治理：BUG-1265（`1d824f0`）已追加复报评论，冻结范围从「跨模块搬移」扩到「跨语义复用字段 / 同骨架多对齐容器」；判据最小集新增「同域既有能力 presence」；上一提交触及域再出新 BUG 时先 revert 再修。决策档 `docs/design/decisions/regression-freeze-expansion-2026-12-04.md`（M1–M5，draft，待用户按编号确认扩面）。
+
+## 十一、2026-12-04 04:04：功能标记高度 / 标记与标签混层 / 状态重复显示
+
+> 本段只登记已发生事实与当前阶段，不替用户签收；`fixed` ≠ `closed`。三项均来自用户 04:04 截图与原话「标记按钮违规看不出来吗?」「标记和标签没关系」「状态多处显示…脱裤子放屁」。截图 `.bugs/BUG-1271/shot-2026-12-04-01.png`、`.bugs/BUG-1273/shot-2026-12-04-01.png`。
+
+| BUG | 页面 · 控件定位 | 现象（源码 / 真栈实测） | 对策内容 | 判据 | 当前 stage |
+|---|---|---|---|---|---|
+| BUG-1271 (`d622fe3`) | 媒体库剧集详情 · 来源行「功能标记」触发按钮 | `SourceFunctionMarks.tsx` 触发按钮单独写 `min-h-9 px-2 py-1 text-[12px]`，截图量得 36px；同排「在 TG 中查看 / 在浏览器打开」21px | 已改触发按钮为同排 token `px-1.5 py-0.5 text-[10px]`；三态只改配色不改几何；规格 WM8 撤销「本组件 ≥36px」例外 | `verify_bug1254_wm4_function_marks.cjs --teeth --ui`：S9 静态 token + 浏览器内装回 36px 必红；D1/D2 真渲染量 `getBoundingClientRect().height` 差 ≤2px（series 956）→ 19 PASS / 0 FAIL | `stage:完成`（fixed，待用户 bin 验收） |
+| BUG-1272 (`dbee57b`) | 媒体库剧集详情 · 来源行「功能标记」浮层 | 功能标记（verdict 三态）与自定义 tag 混在同一浮层，保存语义混乱；二者无语义关系 | 未改代码。待用户在 A「拆成两个入口」/ B「保留一个入口但分区明确」中拍板后再规格化 | 两种方案都必须验 verdict 只写 `PATCH watermarkVerdict`、tag 只写 `PUT /tags`，且同域既有能力不回退；装回混层必红 | `stage:记录`（待用户选 A/B） |
+| BUG-1273 (`3b37d5b`) | Telegram 插件 · 收集规则历史弹层 | 活动规则行已有「监听中 / 有更新 / 已停止」胶囊，历史行同屏再把同一状态渲染一次；状态多处显示 | 删除历史行 `tg-history-done-badge` 文字胶囊，保留 `data-status` 机器可读态、可点开命中与「停止监听」动作；规格 M10 明确 M9 的全量常驻不回退 | `verify_bug1257_filter_state_not_clear.cjs`：S8 静态 + T5 装回状态胶囊必红 + R7 真栈历史弹层零胶囊；静态/牙齿 13 PASS / 0 FAIL，真栈 15 PASS / 0 FAIL | `stage:完成`（fixed，待用户 bin 验收） |
