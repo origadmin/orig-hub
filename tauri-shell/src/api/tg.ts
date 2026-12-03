@@ -268,6 +268,22 @@ export function setTgMonitorIngestTarget(
 }
 
 /**
+ * POST /api/tg/monitor/channels/:id/pause — 暂停/恢复监控（BUG-1251 ③）。
+ *
+ * 与「取消监控」不同：只退出同步/回溯集，订阅关系、已入库消息与游标保留。
+ * `paused=true` 后界面仍能看到这条频道，恢复后从原游标继续。
+ */
+export function setTgMonitorPaused(
+  channelId: number | string,
+  paused: boolean,
+): Promise<{ channelId: number; paused: boolean }> {
+  return request(`/api/tg/monitor/channels/${pathSegment(String(channelId))}/pause`, {
+    method: 'POST',
+    body: JSON.stringify({ paused }),
+  })
+}
+
+/**
  * POST /api/tg/monitor/channels/:id/read — 标记该频道已读。
  *
  * 「点开」的语义是「用户看过了」⇒ 服务端把该频道已读游标推到最新，未读计数归零。

@@ -13,7 +13,9 @@ import {
   ChevronDown,
   ChevronRight,
   History,
+  Pause,
   Pencil,
+  Play,
   Plus,
   RotateCcw,
   Search,
@@ -33,14 +35,17 @@ import { useEvent } from '../hooks/useEvent'
 import { trace } from '../lib/appTrace'
 import { getConfig, invalidateConfig } from '../api/daemon'
 import {
-  tgHealth,
   listTgDialogs,
   listTgFolders,
   listTgMonitoredChannels,
+  listTgMonitorFilters,
+  getCacheTask,
+} from '../api/tgReadDedup'
+import {
+  tgHealth,
   addTgMonitoredChannel,
   removeTgMonitoredChannel,
   markTgChannelRead,
-  listTgMonitorFilters,
   startTgMonitorBackfill,
   cancelTgMonitorBackfill,
   addTgMonitorFilter,
@@ -53,15 +58,14 @@ import {
   listTgMessages,
   getTgMessage,
   listTgDownloaded,
-  syncTgMonitor,
   tgFileUrl,
   tgLocalFileUrl,
   tgThumbUrl,
   fetchTgLinkPreview,
-  getCacheTask,
   enqueueCacheTask,
   cancelCacheTask,
   setTgMonitorIngestTarget,
+  setTgMonitorPaused,
 } from '../api/tg'
 import type { TgLinkPreview } from '../api/tg'
 import type {
@@ -90,6 +94,8 @@ import { TOOLBAR_FIELD_HEIGHT } from './TgGlobalSearch'
 import { TgOnboarding } from '../domains/tg/TgOnboarding'
 // BUG-950：播放序列判定抽到纯函数模块，验收脚本可对同一份实现做反向证伪。
 import { createPlaybackSequence, groupAlbums, isPlayable } from '../domains/tg/playbackSequence'
+// BUG-1251 ①：唯一更新入口；进入监控频道与手动拉取共用，宿主不再直连 sync API。
+import { updateTgDataOnce } from '../domains/tg/tgUpdate'
 // BUG-952 / BUG-1051：逐行落位抽到纯函数，徽标与提交共用，验收脚本可做反向证伪。
 import {
   parseEpisodeRange,
@@ -182,6 +188,14 @@ const PAGE_SIZE = 30
 let lastKnownChannels: TgChannel[] = []
 let lastKnownFolders: TgFolder[] = []
 let lastKnownMonitored: TgMonitoredChannel[] = []
+
+/** cache/tasks 等值短路签名（单一真源；首屏快照与显式刷新共用）。 */
+function cacheTasksSignature(task: TgCacheTask | null, queued: TgQueuedTask[]): string {
+  const queuedSig = queued.map((q) => q.id).join(',')
+  return task
+    ? `${task.id}:${task.status}:${task.done}:${task.currentId ?? ''}:${task.itemBytes ?? ''}:${task.error ?? ''}:${queuedSig}`
+    : ''
+}
 
 /**
  * BUG-305：定位循环参数 —— 轮询间隔（ms）与有界翻页上限（每页 30 条）。
@@ -346,6 +360,8 @@ interface MiddleChannel {
    * BUG-394：回溯表单默认日期的真源 —— 展开表单时用它预填，用户不再凭记忆猜。
    */
   oldestMessageDate?: number
+  /** 仅监控行有值：暂停后保留订阅关系但退出同步/回溯集（BUG-1251 ③）。 */
+  paused?: boolean
 }
 
 /**
@@ -1111,51 +1127,54 @@ export function TgPanel(
     [],
   )
 
-  useEffect(() => {
-    /*
-     * M14：**不再用 `alive` 当拉取门槛**。
-     *
-     * 旧实现 `if (!alive) return` ⇒ 必须等 `tgHealth()` 往返成功才开始拉数据，
-     * 而 `alive` 初值是 false，于是首屏多出一整段「什么都不发、界面全空」的等待。
-     * 健康检查回答的是「现在通不通」（决定是否出故障卡），不是「能不能读缓存」；
-     * 缓存本来就来自上一次成功响应，与本次连通性无关。
-     * 真不可用时的 503 由 `tgBroken` 拦截，错误照旧静默 + 记日志。
-     */
-    if (tgBroken) return
-    // 订阅列表**缓存优先**：频道变化极少，每次进面板都全量扫描既慢又让人迷惑
-    // （「缓存还是实时同步？」）。缓存即所得；只有冷启动（缓存为空）才自动补一次
-    // 扫描，之后一律走「重新扫描订阅」手动刷新。真正的持续监控点是**内容**，
-    // 由监控频道的同步/消息流承担，与这份静态列表解耦。
-    void (async () => {
-      try {
-        const cached = await fetchDialogs(false)
-        // 冷启动：缓存为空 → 自动补一次后台扫描（后端 total==0 时同样会自扫，双保险）
-        if (cached === 0) await fetchDialogs(true)
-      } catch {
-        // BUG-167：后台加载失败静默 —— 面板顶部的可用性横幅（引擎真相源）已如实表述，
-        // 瞬时传输错误不得再弹全局 toast 与三处连接灯矛盾（原文已记日志）。
+  /**
+   * BUG-1251 ①：打开面板**只读一份本地快照**，五个只读端点各一次。
+   *
+   * 真栈旧实现把这五份数据散在四条挂载 effect 里：dialogs 2 次、channels 2 次、
+   * folders 2 次、cache/tasks 4 次，8 秒内还有 3 个悬挂请求。这里收口成唯一
+   * `loadOpenSnapshot()`：首屏直接用 last-known 渲染（M14），后台一次性并行回读
+   * 真实值；`openSnapshotLoadedRef` 只拦同一挂载内的重复 effect（StrictMode
+   * 双调用），卸载再挂载仍会真实请求一次，不做永久缓存。
+   *
+   * 「更新」不在这里：新内容只能走 `updateTgDataOnce()`（进入监控频道 / 手动拉取），
+   * 更新完成后才回拉 filters/channels 这两份**派生**读数。
+   */
+  const openSnapshotLoadedRef = useRef(false)
+  const loadOpenSnapshot = useCallback(async () => {
+    if (tgBroken || openSnapshotLoadedRef.current) return
+    openSnapshotLoadedRef.current = true
+    const [, monitoredResult, foldersResult, filtersResult, tasksResult] = await Promise.all([
+        fetchDialogs(false).catch(() => 0),
+        listTgMonitoredChannels().catch(() => null),
+        // 自定义分组（含 pin 顺序）驱动组内频道置顶排序（BUG-196）。
+        listTgFolders().catch(() => null),
+        listTgMonitorFilters().catch(() => null),
+        getCacheTask().catch(() => null),
+      ])
+    // dialogs 后端在缓存为空时会自己补一次扫描：这里不再发第二页 refresh，
+    // 否则「打开只读」那一步会多出一条全量扫描请求（BUG-1251 C1）。
+    if (monitoredResult) {
+      lastKnownMonitored = monitoredResult
+      setMonitoredList(monitoredResult)
+    }
+    if (foldersResult) {
+      lastKnownFolders = foldersResult
+      setFolders(foldersResult)
+    }
+    if (filtersResult) setFilters(filtersResult)
+    if (tasksResult) {
+      const sig = cacheTasksSignature(tasksResult.task, tasksResult.queued)
+      if (sig !== cacheTasksSigRef.current) {
+        cacheTasksSigRef.current = sig
+        setCacheTask(tasksResult.task)
+        setQueuedTasks(tasksResult.queued)
       }
-    })()
-    listTgMonitoredChannels()
-      .then((m) => {
-        // M14：回写 last-known
-        lastKnownMonitored = m
-        setMonitoredList(m)
-      })
-      .catch(() => {
-        // BUG-167：同上，后台监控列表加载失败静默，不打脸连接灯。
-      })
-    // 自定义分组（含 pin 顺序）：驱动组内频道 pin 置顶排序（BUG-196 缺陷②）。
-    listTgFolders()
-      .then((f) => {
-        // M14：回写 last-known
-        lastKnownFolders = f
-        setFolders(f)
-      })
-      .catch(() => {
-        // BUG-167：后台分组加载失败静默，不打脸连接灯。
-      })
+    }
   }, [tgBroken, fetchDialogs])
+
+  useEffect(() => {
+    void loadOpenSnapshot()
+  }, [loadOpenSnapshot])
 
   // 扫描中轮询（2.5s），直到后端扫描结束。
   useEffect(() => {
@@ -1195,6 +1214,7 @@ export function TgPanel(
         backfillBeforeId: m.backfillBeforeId,
         lastMessageId: m.lastMessageId,
         oldestMessageDate: m.oldestMessageDate,
+        paused: m.paused ?? false,
       })),
     [monitoredList],
   )
@@ -1438,10 +1458,7 @@ export function TgPanel(
   const refreshCacheTasks = useCallback(async () => {
     try {
       const { task, queued } = await getCacheTask()
-      const queuedSig = queued.map((q) => q.id).join(',')
-      const sig = task
-        ? `${task.id}:${task.status}:${task.done}:${task.currentId ?? ''}:${task.itemBytes ?? ''}:${task.error ?? ''}:${queuedSig}`
-        : ''
+      const sig = cacheTasksSignature(task, queued)
       if (sig === cacheTasksSigRef.current) return
       cacheTasksSigRef.current = sig
       setCacheTask(task)
@@ -1451,11 +1468,10 @@ export function TgPanel(
     }
   }, [])
 
-  /** 挂载即拉一次：刷新/切页后由此恢复「缓存中 n/N」与已完成标记（本 BUG 的正解）。 */
-  useEffect(() => {
-    if (tgBroken) return
-    void refreshCacheTasks()
-  }, [tgBroken, refreshCacheTasks])
+  /*
+   * BUG-1251：原「挂载即拉一次」已并入 loadOpenSnapshot()（五个只读端点同批）。
+   * refreshCacheTasks 只服务后续显式事件，不再是第二条打开链。
+   */
 
   /**
    * BUG-505：任务进度**不再由本组件定时器驱动**。
@@ -1537,8 +1553,7 @@ export function TgPanel(
         messageIds: r.messageIds ?? [],
         total: r.total,
       }))
-    const queuedSig = queued.map((q) => q.id).join(',')
-    const sig = `${task.id}:${task.status}:${task.done}:${task.currentId ?? ''}:${task.itemBytes ?? ''}:${task.error ?? ''}:${queuedSig}`
+    const sig = cacheTasksSignature(task, queued)
     if (sig === cacheTasksSigRef.current) return
     cacheTasksSigRef.current = sig
     setCacheTask(task)
@@ -1557,10 +1572,14 @@ export function TgPanel(
   const setMonitorMenuOpen = useStore((s) => s.setTgMonitorMenuOpen)
   const historyMenuOpen = useStore((s) => s.tgHistoryMenuOpen)
   const setHistoryMenuOpen = useStore((s) => s.setTgHistoryMenuOpen)
+  const cacheManagerWasOpenRef = useRef(false)
   useEffect(() => {
-    if (tgBroken) return
-    if (cacheManagerOpen) return
-    void refreshCacheTasks()
+    // 只有「开 → 关」这一次状态边沿才算显式刷新；首次挂载的那份读已由
+    // loadOpenSnapshot() 发出，StrictMode 双挂载不再重复请求（BUG-1251 C1）。
+    if (!tgBroken && cacheManagerWasOpenRef.current && !cacheManagerOpen) {
+      void refreshCacheTasks()
+    }
+    cacheManagerWasOpenRef.current = cacheManagerOpen
   }, [tgBroken, cacheManagerOpen, refreshCacheTasks])
 
   /** feed 最新值（供不依赖 feed 身份的进度刷新读取） */
@@ -1779,7 +1798,7 @@ export function TgPanel(
     let cancelled = false
     const run = async () => {
       try {
-        const r = await syncTgMonitor()
+        const r = await updateTgDataOnce()
         if (!cancelled && r.added > 0) {
           setPendingNew((n) => n + r.added)
           // 新内容可能命中筛选规则、也会抬高未读徽标 ⇒ 两个数字都要跟着走，
@@ -2029,6 +2048,19 @@ export function TgPanel(
   }
 
   /**
+   * BUG-1251 ③：暂停 ≠ 取消监控。后端只翻 paused 列，不删行、不删游标；
+   * 本地写后回拉真值，避免界面自己猜一个「已暂停」却和库里不一致。
+   */
+  const toggleMonitorPaused = async (ch: MiddleChannel) => {
+    try {
+      await setTgMonitorPaused(ch.id, !ch.paused)
+      await refreshMonitored()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /**
    * 点开监控频道 = 已读（BUG-329）。
    *
    * 本地先把徽标归零（乐观），再让服务端推进该频道的已读游标。失败**不弹错**：
@@ -2122,10 +2154,13 @@ export function TgPanel(
    *   该理由在可滚动之后不再成立。
    */
   const shownRules = useMemo(() => {
-    // BUG-1084：已完成规则自动退出活动列表 —— 历史弹层（historyFilters）才是它的家。
-    // 此前 doneAt>0 仍留在活动列表占位，同一条规则在两处各占一格（用户原话「历史里
-    // 有了，但占位还在」）。重开仍从历史入口 tg-history-relisten 进入，功能不丢。
-    const active = filters.filter((f) => !(f.doneAt && f.doneAt > 0))
+    /*
+     * 2026-12-03 用户裁定：活动列表「有更新就显示，没更新就不显示」。
+     * 判据从 doneAt 改为 newHits>0 —— doneAt 是停止监听的控制态，不是显示口径。
+     * 无更新的规则并不会消失，它们全部进历史弹层（historyFilters 现在是全量）。
+     * 这样活动列表只剩真正需要处理的条目（真栈 35 条 → 8 条）。
+     */
+    const active = filters.filter((f) => (f.newHits ?? 0) > 0)
     const q = filterQuery.trim().toLowerCase()
     if (q === '') return active
     return active.filter(
@@ -2136,17 +2171,21 @@ export function TgPanel(
   // 检索过滤后的全集直接渲染（BUG-861：不再 K 折叠）
   const visibleRules = shownRules
 
-  /** 已完成（doneAt>0）的收集规则：右上角历史弹层的数据源（用户 2026-11-10 第 5 条）。 */
-  const historyFilters = useMemo(
-    () => filters.filter((f) => f.doneAt && f.doneAt > 0),
-    [filters],
-  )
+  /**
+   * 历史弹层 = **全部规则**（2026-12-03 用户裁定），不再只放 doneAt>0。
+   * 状态由每行自行显示（监听中 / 已停止 / 有更新 N），活动列表与历史共用同一份
+   * filters 真源，只是显示口径不同 —— 避免两处各维护一套筛选（数据唯一性）。
+   */
+  const historyFilters = useMemo(() => filters, [filters])
 
-  /** 同步已完成（doneAt>0）的收集规则数量到 store，供右上角历史入口的计数徽标。 */
+  /*
+   * 历史入口徽标 = 规则总数（2026-12-03：历史弹层已改为显示全部规则）。
+   * store 字段名沿用历史名 `tgDoneFilterCount`，语义已由「已完成数」改为「历史条目数」，
+   * 不改字段名是为了不动 verify_zero_868 等既有脚本的契约。
+   */
   const setDoneFilterCount = useStore((s) => s.setTgDoneFilterCount)
   useEffect(() => {
-    const n = filters.filter((f) => f.doneAt && f.doneAt > 0).length
-    setDoneFilterCount(n)
+    setDoneFilterCount(filters.length)
   }, [filters, setDoneFilterCount])
 
   const removeFilter = async (id: number) => {
@@ -2176,11 +2215,15 @@ export function TgPanel(
     }
   }
 
-  // 挂载即拉一次筛选规则（命中数由服务端算，前端不重算一遍口径）。
-  // 同步到新内容后也会重拉（见下方增量同步 effect），否则命中数会停在旧值。
+  /*
+   * BUG-1251：挂载首拉已并入 loadOpenSnapshot()。这里只保留「服务从不可用
+   * 变可用」这一次边沿：不是打开面板的第二条读取链，也不会在 StrictMode 下重复。
+   * 同步到新内容后的回拉仍走增量同步 effect（写后刷新，语义不同）。
+   */
+  const aliveWasTrueRef = useRef(alive)
   useEffect(() => {
-    if (!alive) return
-    void refreshFilters()
+    if (alive && !aliveWasTrueRef.current) void refreshFilters()
+    aliveWasTrueRef.current = alive
   }, [alive, refreshFilters])
 
   /**
@@ -2379,12 +2422,12 @@ export function TgPanel(
     setSyncing(true)
     try {
       /*
-       * BUG-505：手工通道**必须消费返回值**。旧实现 `await syncTgMonitor()` 之后
+       * BUG-505：手工通道**必须消费返回值**。旧实现 `await updateTgDataOnce()` 之后
        * 把 `{ started, added }` 整个丢掉 —— 用户点了「拉取新内容」，不管拉到几条
        * 界面都一模一样，只能靠猜（对照前端轮询分支：它用了 `added` 并联动未读与
        * 规则命中）。现在两者走同一套回报。
        */
-      const r = await syncTgMonitor()
+      const r = await updateTgDataOnce()
       if (!r.started) {
         // 另一轮正在跑：不是失败，如实说清，别装作拉过了。
         setToast(t('tg.syncBusy'))
@@ -2808,7 +2851,9 @@ export function TgPanel(
                         className={cn(
                           'group flex items-center gap-1 rounded-md pr-1 transition-colors',
                           active ? 'bg-accent/10' : 'hover:bg-surface-2/70',
+                          ch.paused && 'opacity-70',
                         )}
+                        data-paused={ch.paused ? '1' : '0'}
                       >
                         <button
                           onClick={() => openMonitored(ch.id)}
@@ -2818,10 +2863,18 @@ export function TgPanel(
                         >
                           {/* BUG-454：头像只取可辨识字符，装饰符号（「【」等）不再当头像 */}
                           <TgAvatar id={ch.id} title={ch.title} />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-medium text-fg-strong">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg-strong">
                               {ch.title}
                             </p>
+                            {ch.paused ? (
+                              <span
+                                data-testid="tg-monitor-paused-badge"
+                                className="shrink-0 rounded border border-border-subtle bg-surface-2 px-1 py-0.5 text-[10px] text-muted"
+                              >
+                                {t('tg.monitorPaused')}
+                              </span>
+                            ) : null}
                           </div>
                           {/* 未读徽标（BUG-329）：口径 =「自上次点开以来新增」。
                               0 条时不渲染 —— 一排「+0」既占位又暗示有新内容。 */}
@@ -2832,10 +2885,35 @@ export function TgPanel(
                               title={t('tg.monitorNewHint', { n: ch.newCount })}
                               className="shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent"
                             >
-                              +{ch.newCount}
+                              {/* 2026-12-03：newCount 累计至 4 万余，徽标宽度随位数增长会
+                                  压掉频道标题（BUG-765 前科）。显示封顶 9999+，
+                                  data-count 仍是真值，判据与提示不受影响。 */}
+                              +{ch.newCount > 9999 ? '9999+' : ch.newCount}
                             </span>
                           ) : null}
                         </button>
+                        {/*
+                         * BUG-1251 ③：暂停是**条目级动作**，只在这一行。
+                         * 与行尾 Switch（取消监控）分开：暂停保留订阅与游标，
+                         * 空闲频道不用被删掉就能退出同步/回溯集。
+                         */}
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          data-testid="tg-monitor-pause"
+                          data-channel-id={ch.id}
+                          data-paused={ch.paused ? '1' : '0'}
+                          title={ch.paused ? t('tg.monitorResume') : t('tg.monitorPause')}
+                          aria-label={ch.paused ? t('tg.monitorResume') : t('tg.monitorPause')}
+                          onClick={() => void toggleMonitorPaused(ch)}
+                          className="h-8 w-8 shrink-0 px-0"
+                        >
+                          {ch.paused ? (
+                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </Button>
                         {/* 回溯入口：**条目级动作**，只在这一行，不上提到节头
                             （层级纪律 BUG-324）。未在回溯时也渲染，只是不再展开表单。 */}
                         <Button
@@ -3520,7 +3598,7 @@ export function TgPanel(
                   ) : shownRules.length === 0 ? (
                     // 有活动规则但检索落空 => 「没有匹配」；活动集本身为空（全都已完成）
                     // => 「已完成移出，去历史看」。两者文案不同，不能混为一谈。
-                    filters.some((f) => !(f.doneAt && f.doneAt > 0)) ? (
+                    filters.some((f) => (f.newHits ?? 0) > 0) ? (
                       <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
                         {t('tg.filterNoRulesMatch')}
                       </p>
@@ -3876,7 +3954,7 @@ export function TgPanel(
                     className="px-3 py-6 text-center text-[12px] text-muted"
                     data-testid="tg-history-empty"
                   >
-                    {language !== 'en-US' ? '没有已完成的收集规则' : 'No completed rules yet'}
+                    {language !== 'en-US' ? '还没有收集规则' : 'No collection rules yet'}
                   </p>
                 ) : (
                   historyFilters.map((f) => (
@@ -3885,22 +3963,35 @@ export function TgPanel(
                       className="flex items-center gap-2 border-b border-border-subtle/40 px-3 py-2 last:border-b-0"
                       data-testid="tg-history-row"
                       data-filter-id={f.id}
+                      data-status={
+                        f.doneAt && f.doneAt > 0
+                          ? 'stopped'
+                          : (f.newHits ?? 0) > 0
+                            ? 'updated'
+                            : 'listening'
+                      }
                     >
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[12px] text-fg-mid" title={f.label}>
                           {f.label}
-                          {/* BUG-1084：完成徽标迁到历史行 —— 活动列表不再占位，
-                              历史弹层才是完成态的家（旧 testid 判据随之迁移）。 */}
+                          {/* 2026-12-03：历史 = 全部规则，徽标改为三态而非只标「已完成」。
+                              testid 沿用旧名以免破坏既有判据锚点。 */}
                           <span
                             className="ml-1.5 rounded border border-border-subtle bg-surface-2 px-1 py-0.5 text-[10px] text-muted"
                             data-testid="tg-history-done-badge"
                           >
-                            {t('tg.filterDoneBadge')}
+                            {f.doneAt && f.doneAt > 0
+                              ? t('tg.filterDoneBadge')
+                              : (f.newHits ?? 0) > 0
+                                ? `${language !== 'en-US' ? '有更新' : 'updated'} ${f.newHits}`
+                                : language !== 'en-US'
+                                  ? '监听中'
+                                  : 'listening'}
                           </span>
                         </p>
                         <p className="truncate text-[11px] text-muted">
                           {language !== 'en-US' ? '关键词' : 'keyword'}: {f.keyword}
-                          {f.doneAt ? ` · ${language !== 'en-US' ? '完成于' : 'done'} ${fmtTime(f.doneAt * 1000)}` : ''}
+                          {f.doneAt ? ` · ${language !== 'en-US' ? '停止于' : 'stopped'} ${fmtTime(f.doneAt * 1000)}` : ''}
                         </p>
                       </div>
                       <button
@@ -3909,7 +4000,9 @@ export function TgPanel(
                         className="shrink-0 rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-fg-mid hover:bg-surface-2/70"
                         data-testid="tg-history-relisten"
                       >
-                        {language !== 'en-US' ? '重新监听' : 'Re-listen'}
+                        {f.doneAt && f.doneAt > 0
+                          ? language !== 'en-US' ? '重新监听' : 'Re-listen'
+                          : t('tg.filterDone')}
                       </button>
                     </div>
                   ))

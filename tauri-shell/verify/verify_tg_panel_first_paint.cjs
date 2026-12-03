@@ -33,12 +33,21 @@ function stripComments(s) {
   return s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 }
 
-/** 数据加载 effect（含 fetchDialogs 的那个）。 */
+/**
+ * 数据加载入口（BUG-1251 后 = `loadOpenSnapshot()` + 触发它的 effect）。
+ *
+ * 旧判据找 `const cached = await fetchDialogs(false)` 所在的 useEffect；BUG-1251 把
+ * 打开面板的五份只读回读收进一个 `useCallback`，effect 只负责调用它。判据跟着结构走，
+ * 但断言的语义不变：**首帧不等 health 往返，且 effect 真实触发回读**。
+ */
 function dataEffect(code) {
-  const at = code.indexOf('const cached = await fetchDialogs(false)')
+  const at = code.indexOf('const loadOpenSnapshot = useCallback')
   if (at < 0) return null
-  const start = code.lastIndexOf('useEffect(', at)
-  return code.slice(start, at + 200)
+  const trigger = code.indexOf('void loadOpenSnapshot()', at)
+  if (trigger < 0) return null
+  const start = code.lastIndexOf('useEffect(', trigger)
+  if (start < at) return null
+  return code.slice(at, trigger + 'void loadOpenSnapshot()'.length)
 }
 
 function inspect(code) {
@@ -94,11 +103,11 @@ console.log(`PASS ${checks}/${checks}`)
 // ---- 反向证伪 ----
 const teeth = [
   [
-    '把 alive 门槛装回数据 effect',
+    '把 alive 门槛装回数据回读入口',
     (s) =>
       s.replace(
-        /if \(tgBroken\) return(\s*)void \(async/,
-        'if (!alive) return$1if (tgBroken) return$1void (async',
+        'if (tgBroken || openSnapshotLoadedRef.current) return',
+        'if (!alive) return\n    if (tgBroken || openSnapshotLoadedRef.current) return',
       ),
   ],
   [
@@ -108,6 +117,10 @@ const teeth = [
   [
     '删掉频道快照回写',
     (s) => s.replace('lastKnownChannels = next\n', ''),
+  ],
+  [
+    '删掉打开快照的 effect 触发',
+    (s) => s.replace('void loadOpenSnapshot()', 'void Promise.resolve()'),
   ],
 ]
 

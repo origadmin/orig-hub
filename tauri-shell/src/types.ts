@@ -386,6 +386,11 @@ export interface TgMonitoredChannel {
    * 记账坐标，不是中转站），故该字段只作开关用，不承载具体路径。
    */
   ingestTarget?: number
+  /**
+   * 暂停监控（BUG-1251 ③）：true = 保留订阅关系但退出同步/回溯集。
+   * 与「取消监控」分开：已入库消息与游标都不动，恢复后从原水位续跑。
+   */
+  paused?: boolean
 }
 
 /** 文字筛选规则（GET/POST /api/tg/monitor/filters）。

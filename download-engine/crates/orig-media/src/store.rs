@@ -78,6 +78,10 @@ pub struct MonitoredChannel {
     /// 直接走现有入库链路（复用缓存 worker，零新组件）；收藏夹只是记账坐标，不是中转站。
     #[serde(rename = "ingestTarget", default)]
     pub ingest_target: i64,
+    /// 暂停监控（BUG-1251 ③）：1 = 保留订阅关系但不再进入同步/回溯集；
+    /// 0 = 正常监控。与「移除监控」分开，暂停不删已入库消息、不删游标。
+    #[serde(rename = "paused", default)]
+    pub paused: bool,
     /// **自上次点开以来**新增的媒体条数（`message_id > last_read_message_id`）。
     ///
     /// 口径由用户 2026-10-19 裁定：「显示自上次点开以来新增条数」——不是
@@ -871,6 +875,30 @@ async fn migrate_monitored_channel_ingest_target(conn: &Connection) -> libsql::R
     Ok(true)
 }
 
+/// 迁移：为 `monitored_channel` 补 `paused` 列（BUG-1251 ③）。
+///
+/// 存量语义：一律 0（正常监控）——升级前没有暂停能力，行为不变。
+/// 暂停只影响同步/回溯集，不删监控行、不删消息、不重置游标。
+async fn migrate_monitored_channel_paused(conn: &Connection) -> libsql::Result<bool> {
+    let mut rows = conn.query("PRAGMA table_info(monitored_channel)", ()).await?;
+    let mut have = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        if name == "paused" {
+            have = true;
+        }
+    }
+    if have {
+        return Ok(false);
+    }
+    conn.execute(
+        "ALTER TABLE monitored_channel ADD COLUMN paused INTEGER NOT NULL DEFAULT 0",
+        (),
+    )
+    .await?;
+    Ok(true)
+}
+
 /// 迁移：为 `transcode_job` 补合集打包字段（BUG-851：kind / item_ids / slice / compress）。
 ///
 /// 用 PRAGMA table_info 探测列存在后再 ALTER（SQLite ADD COLUMN 无 IF NOT EXISTS）；
@@ -1280,7 +1308,10 @@ impl Store {
                 last_read_message_id INTEGER NOT NULL DEFAULT 0,
                 -- 自动归档目标（BUG-545）：0 = 关；非 0 = 目标对话 id。
                 -- 老库没有这列，由 migrate_monitored_channel_ingest_target 幂等补上。
-                ingest_target INTEGER NOT NULL DEFAULT 0
+                ingest_target INTEGER NOT NULL DEFAULT 0,
+                -- 暂停监控（BUG-1251 ③）：0 = 正常同步；1 = 保留订阅但退出同步集。
+                -- 老库没有这列，由 migrate_monitored_channel_paused 幂等补上。
+                paused INTEGER NOT NULL DEFAULT 0
             );
             -- 文字筛选规则（每条 = 一条虚拟监控，用户 2026-10-19 裁定）。
             CREATE TABLE IF NOT EXISTS monitor_filter (
@@ -1435,6 +1466,8 @@ impl Store {
         // 旧库的 monitored_channel 缺 last_read_message_id：幂等补列 + 存量视为已读。
         migrate_monitored_channel_last_read(&conn).await?;
         migrate_monitored_channel_ingest_target(&conn).await?;
+        // BUG-1251 ③：旧库幂等补 paused 列；存量一律正常监控（0）。
+        migrate_monitored_channel_paused(&conn).await?;
         // BUG-851：合集打包（模式 B 流畅度轴）需在 `transcode_job` 上挂 kind / item_ids /
         // slice / compress 四列。PRAGMA 探测后 ALTER，避免旧库二次启动 ALTER 报错。
         migrate_transcode_job_collection(&conn).await?;
@@ -1661,10 +1694,10 @@ impl Store {
         let t = now();
         self.conn
             .execute(
-                "INSERT INTO monitored_channel (channel_id, title, username, added_at, last_read_message_id, ingest_target)
+                "INSERT INTO monitored_channel (channel_id, title, username, added_at, last_read_message_id, ingest_target, paused)
                  VALUES (?1, ?2, ?3, ?4,
                          COALESCE((SELECT MAX(m.message_id) FROM media_message m
-                                    WHERE m.channel_id = ?1), 0), 0)
+                                    WHERE m.channel_id = ?1), 0), 0, 0)
                  ON CONFLICT(channel_id) DO UPDATE
                    SET title = excluded.title, username = excluded.username",
                 params![channel_id, title, username, t],
@@ -1695,7 +1728,8 @@ impl Store {
                            COALESCE 包住整个标量子查询（空集返 NULL，BUG-388 同型）。 */
                         COALESCE((SELECT MIN(COALESCE(m.msg_date, m.created_at)) FROM media_message m
                           WHERE m.channel_id = c.channel_id), 0),
-                        c.ingest_target
+                        c.ingest_target,
+                        c.paused
                  FROM monitored_channel c ORDER BY c.added_at",
             )
             .await?;
@@ -1713,6 +1747,7 @@ impl Store {
                 last_message_id: r.get(7)?,
                 oldest_message_date: r.get(8)?,
                 ingest_target: r.get(9)?,
+                paused: r.get::<i64>(10)? != 0,
             });
         }
         Ok(out)
@@ -1738,7 +1773,8 @@ impl Store {
                         /* BUG-394: 同 list_channels。 */
                         COALESCE((SELECT MIN(COALESCE(m.msg_date, m.created_at)) FROM media_message m
                           WHERE m.channel_id = c.channel_id), 0),
-                        c.ingest_target
+                        c.ingest_target,
+                        c.paused
                  FROM monitored_channel c WHERE c.channel_id = ?1",
                 params![channel_id],
             )
@@ -1755,6 +1791,7 @@ impl Store {
                 last_message_id: r.get(7)?,
                 oldest_message_date: r.get(8)?,
                 ingest_target: r.get(9)?,
+                paused: r.get::<i64>(10)? != 0,
             })),
             None => Ok(None),
         }
@@ -1810,6 +1847,20 @@ impl Store {
             .execute(
                 "UPDATE monitored_channel SET ingest_target = ?2 WHERE channel_id = ?1",
                 params![channel_id, target],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// 暂停/恢复监控（BUG-1251 ③）。
+    ///
+    /// 只翻 `paused` 这一列：订阅关系、`sync_cursor`、`media_message` 全不动。
+    /// 暂停期间 `run_sync_pass` / `run_backfill_pass` 跳过该频道，恢复后从原游标续跑。
+    pub async fn set_monitor_paused(&self, channel_id: i64, paused: bool) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "UPDATE monitored_channel SET paused = ?2 WHERE channel_id = ?1",
+                params![channel_id, if paused { 1i64 } else { 0i64 }],
             )
             .await?;
         Ok(())
@@ -5943,6 +5994,51 @@ mod tests {
             1,
             "点开之后再到的新消息才是「自上次点开以来新增」"
         );
+    }
+
+    /// BUG-1251 ③/C3：注入幂等的数据库真源 —— 同一 `(channel_id, message_id)`
+    /// 连续 upsert 两次仍只有一行，游标/字节状态不会被第二次覆盖成假值。
+    #[tokio::test]
+    async fn bug1251_upsert_message_is_idempotent() {
+        let s = store("bug1251_upsert_idem").await;
+        s.add_channel(42, "Ch", None).await.unwrap();
+        for caption in ["first", "second"] {
+            s.upsert_message(42, 7, Some(caption), None, None, None, None, None, None, None)
+                .await
+                .unwrap();
+        }
+        let mut rows = s
+            .conn
+            .query(
+                "SELECT COUNT(*) FROM media_message WHERE channel_id = 42 AND message_id = 7",
+                (),
+            )
+            .await
+            .unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        let n: i64 = row.get(0).unwrap();
+        assert_eq!(n, 1, "重复注入必须 upsert 到同一行，不能 insert 出副本");
+    }
+
+    /// BUG-1251 ③：暂停只翻 paused 列，不删订阅、不改已读水位；恢复后同一行回来。
+    #[tokio::test]
+    async fn bug1251_pause_keeps_subscription_and_cursor() {
+        let s = store("bug1251_pause").await;
+        s.add_channel(43, "Idle Ch", None).await.unwrap();
+        s.upsert_message(43, 5, Some("x"), None, None, None, None, None, None, None)
+            .await
+            .unwrap();
+        s.mark_channel_read(43).await.unwrap();
+
+        s.set_monitor_paused(43, true).await.unwrap();
+        let paused = s.get_channel(43).await.unwrap().unwrap();
+        assert!(paused.paused, "暂停位必须落库（跨重启仍有效）");
+        assert_eq!(paused.new_count, 0, "暂停不能把已读消息重新算成未读");
+
+        s.set_monitor_paused(43, false).await.unwrap();
+        let resumed = s.get_channel(43).await.unwrap().unwrap();
+        assert!(!resumed.paused, "恢复必须从原行回到同步集");
+        assert_eq!(resumed.title, "Idle Ch", "暂停/恢复都不能删订阅关系");
     }
 
     /// 加入监控那一刻库里的存量**不算未读**（否则升级/新加频道第一眼就是几百条假新增）。

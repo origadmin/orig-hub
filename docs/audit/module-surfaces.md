@@ -787,6 +787,8 @@
 | TG 插件 | `tg-monitor-list` | components/TgPanel.tsx:2652 | 待验 |  |
 | TG 插件 | `tg-monitor-new-badge` | components/TgPanel.tsx:2687 | 待验 |  |
 | TG 插件 | `tg-monitor-overlay` | components/TgPanel.tsx:3650 | 待验 |  |
+| TG 插件 | `tg-monitor-pause` | components/TgPanel.tsx:2897 | 待验 |  |
+| TG 插件 | `tg-monitor-paused-badge` | components/TgPanel.tsx:2865 | 待验 |  |
 | TG 插件 | `tg-monitor-row` | components/TgPanel.tsx:2672 | 待验 |  |
 | TG 插件 | `tg-monitor-row-switch-slot` | components/TgPanel.tsx:2732 | 待验 |  |
 | TG 插件 | `tg-onboard-bind` | domains/tg/TgOnboarding.tsx:183 | 待验 |  |

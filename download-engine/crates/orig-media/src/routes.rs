@@ -5140,6 +5140,32 @@ pub async fn set_monitor_ingest_target(
 }
 
 #[derive(Deserialize)]
+pub struct SetMonitorPausedReq {
+    #[serde(default)]
+    paused: bool,
+}
+
+/// POST /api/tg/monitor/channels/:id/pause — 暂停/恢复某监控频道（BUG-1251 ③）。
+///
+/// 与 DELETE 分开：暂停只退出同步/回溯集，订阅关系、已入库消息与游标都保留。
+/// 恢复后从原游标继续，不把暂停期间错过的消息算成「本轮新增」以外的东西。
+pub async fn set_monitor_paused(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(req): Json<SetMonitorPausedReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    st.store
+        .set_monitor_paused(id, req.paused)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    st.push_log(format!(
+        "/monitor pause channel {id} -> {}",
+        if req.paused { "paused" } else { "resumed" }
+    ));
+    Ok(Json(json!({ "channelId": id, "paused": req.paused })))
+}
+
+#[derive(Deserialize)]
 pub struct MonitorMsgQuery {
     #[serde(rename = "channelId")]
     channel_id: i64,

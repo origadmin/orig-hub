@@ -89,6 +89,17 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 - **门控条件**：只在浏览面（feed 气泡 / 相册）注入播放入口；入库面零播放入口（`ui-entries.md:145-146`，BUG-768 复评）。
 - **同源纪律**：`openPlayable` 是三个入口（气泡预览 `:2510`、相册预览 `:2560`、`album-open`）的唯一汇合点，禁止任一入口绕过它自己构造序列。
 
+### 5.1 面板数据流与监控信息分层（BUG-1251，2026-12-03）
+
+- **四步边界**：打开/显示只读本地快照（`dialog_cache`、`media_message`、`sync_cursor` 派生），更新只有一个宿主入口
+  `domains/tg/tgUpdate.ts::updateTgDataOnce()`，注入由 orig-tg `sync_once` 单飞 + `upsert_message` 幂等完成。
+  打开面板调用的 `loadOpenSnapshot()` 只发只读请求，不在其中触发同步。
+- **只读去重**：`api/tgReadDedup.ts` 按参数折叠同键并发请求，Promise settle 即清除；用户主动刷新仍走真实请求，禁止永久缓存。
+- **规则分层**：活动列表只显示 `newHits>0`；历史显示全部规则并显示三态（监听中/有更新/已停止）；`doneAt` 只表示停止监听控制态，不再参与显示过滤。
+- **未读徽标**：`newCount` 仍是 `message_id > last_read_message_id` 的派生值；显示封顶 `9999+`，`data-count` 保留真值。
+- **暂停监控**：`monitored_channel.paused` 是唯一控制态；暂停保留订阅关系/消息/游标，同步与回溯两腿都跳过该频道，恢复后从原游标续跑。
+- **验收**：`tauri-shell/verify/verify_bug1251_tg_data_flow.cjs`（静态 + 反向证伪 + 真栈 CDP），裁定真源 `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md`。
+
 ## 6. 状态语义与判据
 
 - **序列边界判定式**：`playbackSequence(item) ⊆ 包含 item 的 albumUnit`，且 `∀u ∈ 序列: isSameKind(u, item)`。
@@ -109,3 +120,4 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 |---|---|---|
 | 2026-11-13 | 初版：播放序列收窄到当前相册单元；新增 `ViewerItem.delivery` 显式声明；撤销 BUG-137 跨相邻单元连播 | BUG-950 / BUG-951；用户 2026-11-13 截图与「你继续修复」授权 |
 | 2026-11-13 | 序列判定抽为 `domains/tg/playbackSequence.ts` 纯函数模块，`TgPanel` 只消费 `createPlaybackSequence(albumUnits)`；新增带牙验收脚本并登记 MANIFEST | 反向证伪需要可执行旧实现而非静态字符串断言；`accept_tg_playback_sequence_bug950.cjs` 常态 10/10 / teeth 4 红 exit 1 |
+| 2026-12-03 | 新增 §5.1：打开只读快照 / 单一更新入口 / 规则与历史分层 / 未读徽标封顶 / 暂停监控 | BUG-1251；裁定档 `tg-data-flow-and-monitor-assessment-2026-12-03.md`；判据 `verify_bug1251_tg_data_flow.cjs` |

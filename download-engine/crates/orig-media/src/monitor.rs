@@ -127,6 +127,11 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
     let channels = state.store.list_channels().await.map_err(|e| e.to_string())?;
     let mut total = 0u64;
     for ch in channels {
+        // BUG-1251 ③：暂停 = 保留订阅关系，但不进入同步集。
+        // 不删行、不删游标 ⇒ 恢复后从原水位续跑，不会把旧消息重新算成新增。
+        if ch.paused {
+            continue;
+        }
         let cursor = state
             .store
             .get_cursor(ch.channel_id)
@@ -269,6 +274,17 @@ async fn run_backfill_pass(state: &Arc<AppState>) -> Result<(u64, u64), String> 
         .map_err(|e| e.to_string())?;
     let (mut stored, mut done) = (0u64, 0u64);
     for channel_id in pending {
+        // BUG-1251 ③：暂停频道同样退出回溯集；恢复后游标仍在，继续向旧翻。
+        let paused = state
+            .store
+            .get_channel(channel_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|c| c.paused)
+            .unwrap_or(false);
+        if paused {
+            continue;
+        }
         let (saved_before, until_ts) = state
             .store
             .get_backfill(channel_id)

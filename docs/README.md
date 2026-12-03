@@ -342,6 +342,7 @@
 | `docs/design/decisions/boot-gate-tg-nonblocking-2026-11-20.md` | tg | shell | decided | 2026-11-20 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/api/tg.ts、tauri-shell/verify/verify_bug1096_boot_gate_tg_timeout.cjs |
 | `docs/design/decisions/boot-time-regression-analysis-2026-12-01.md` | governance | engine+shell | draft | 2026-12-01 | 否 | 无（本轮只做查证 + 方案，未改产品代码） |
 | `docs/design/decisions/cdn-accel-plugin-2026-11-14.md` | governance | engine+shell | decided | 2026-11-14 | 否 | projects/orig-hub-cdn-accel 脚手架对齐（capabilities/resolver.json + plugin.toml + package.cjs + README，本轮）；hub 通用消费层 PluginRegistry::capabilities() 未落地（T02） |
+| `docs/design/decisions/config-status-boundary-2026-12-03.md` | governance | engine+shell | decided | 2026-12-03 | 否 | 已建档（BUG-1252），未实施；不在 BUG-1251 ①②③ 范围 |
 | `docs/design/decisions/dev-efficiency.md` | governance | docs | decided | 2026-11-06 | 否 | scripts/bin-update.py · scripts/dev-sandbox.py · scripts/dev_services.py · scripts/sync-sidecars.sh · docs/rules/dev-efficiency.md |
 | `docs/design/decisions/download-development-status-roadmap-2026-11-26.md` | download | engine+shell | draft | 2026-11-26 | 否 | 无 |
 | `docs/design/decisions/download-integrity-verification-2026-11-13.md` | download | engine+shell | decided | 2026-11-13 | 否 | 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手） |
@@ -391,7 +392,7 @@
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
 | `docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md` | tg | shell | decided | 2026-11-24 | 否 | tauri-shell/src/components/tg/TgCardSpec.tsx（viewMedia/primaryAction）、tauri-shell/src/components/tg/TgMediaCard.tsx（onMediaActivate/primaryAction）、tauri-shell/src/components/TgPanel.tsx（入库主位/相册单层网格/服务消息弱化）、docs/rules/tg-card-standard.md §5、tauri-shell/verify/verify_tg_card_standard.cjs（+2 牙） |
-| `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md` | tg | engine+shell | draft | 2026-12-03 | 否 | — |
+| `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md` | tg | engine+shell | decided | 2026-12-03 | 否 | 已实施（BUG-1251 ①②③；判据 verify_bug1251_tg_data_flow.cjs） |
 | `docs/design/decisions/tg-db-capability-and-plugin-security-review-2026-11-26.md` | tg-db-and-plugin-security | engine+shell | draft | 2026-11-26 | 否 | 无（本轮只出文档） |
 | `docs/design/decisions/tg-filter-precise-filter-evaluation-2026-11-26.md` | tg | engine+shell | draft | 2026-11-26 | 否 | 本档（问题评估与方案对比，不改产品代码） |
 | `docs/design/decisions/tg-ingest-surface-unification-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |

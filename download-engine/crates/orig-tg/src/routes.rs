@@ -108,6 +108,11 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/tg/monitor/channels/:id/read",
             axum::routing::post(orig_media::routes::mark_monitor_channel_read),
         )
+        // BUG-1251 ③：暂停/恢复 = 退出/回到同步集，不删订阅关系与游标。
+        .route(
+            "/api/tg/monitor/channels/:id/pause",
+            axum::routing::post(orig_media::routes::set_monitor_paused),
+        )
         // 文字筛选规则（每条 = 一条虚拟监控，用户 2026-10-19 裁定）。
         .route(
             "/api/tg/monitor/filters",
