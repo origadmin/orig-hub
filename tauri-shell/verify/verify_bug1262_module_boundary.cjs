@@ -2,6 +2,7 @@
 'use strict'
 /**
  * BUG-1262 验收：修正归属只在 TG 域，媒体剧集详情来源行不得跨模块混写。
+ * BUG-1264 后媒体域功能标记恢复，但不得因此重新挂 TG 弹窗。
  * 静态 + 牙齿 + 真栈 CDP（详情来源行零 TG 重归入口）。
  */
 const fs = require('node:fs')
@@ -41,10 +42,13 @@ function staticChecks(detail, panel, specTg, specSources, entries) {
     !detail.includes('FilterCacheDialog') &&
     !detail.includes('planReingestByKind'))
 
-  check('S2 媒体详情来源行无修正归属入口',
+  check('S2 媒体详情来源行无修正归属入口（功能标记允许且应存在）',
     !detail.includes('episode-source-reingest') &&
     !detail.includes('setSourceReingest') &&
-    !detail.includes('episode-source-function-marks'))
+    /import \{ SourceFunctionMarks \} from '\.\/SourceFunctionMarks'/.test(detail) &&
+    (detail.match(/<SourceFunctionMarks/g) || []).length === 2 &&
+    detail.includes('itemId={cur.itemId}') &&
+    detail.includes('itemId={s.itemId}'))
 
   check('S3 TG 弹窗与提交类型不跨模块导出',
     !/export function FilterCacheDialog/.test(panel) &&
@@ -72,9 +76,9 @@ function teeth() {
         "import { FilterCacheDialog } from '../TgPanel'\nimport { cleanTitle } from '../../lib/titleClean'"),
       panel, specTg, specSources, entries), 1],
     ['装回详情来源行按钮', () => staticChecks(
-      detail.replace('{/* BUG-1259/1262：来源行不放「功能标记」，也不放 TG 域「修正归属」；',
-        '{/* BUG-1259/1262：来源行不放「功能标记」，也不放 TG 域「修正归属」； */}\n' +
-        '                      <button data-testid="episode-source-reingest" />\n                      {/*'),
+      detail.replace('                      {/* BUG-1264：功能标记是媒体来源域能力，主源/备用源同口径恢复；',
+        '                      <button data-testid="episode-source-reingest" />\n' +
+        '                      {/* BUG-1264：功能标记是媒体来源域能力，主源/备用源同口径恢复；'),
       panel, specTg, specSources, entries), 2],
     ['TG 弹窗重新导出', () => staticChecks(detail,
       panel.replace('function FilterCacheDialog(props: {', 'export function FilterCacheDialog(props: {'),

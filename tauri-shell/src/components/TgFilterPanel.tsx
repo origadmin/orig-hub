@@ -28,7 +28,6 @@ import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
 import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
 import {
-  findMediaItemIdsByRefs,
   findMediaItemsByRefs,
   moveItemToSlot,
   createSeries,
@@ -476,13 +475,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    */
   const [reingestingKey, setReingestingKey] = useState<string | null>(null)
   const reingestBusyRef = useRef(false)
-  /**
-   * BUG-1109 复报：入口真源必须是「媒体库已登记」，不能是 `downloaded`。
-   * 后者只证明 TG 字节在盘，相册里大量已下载但未登记的消息会误挂「修正归属」，
-   * 点开后又因查不到 item 报错 —— 用户看到的就是「修了不存在的对象」。
-   */
-  const [ingestedByRef, setIngestedByRef] = useState<Record<string, number>>({})
-  const ingestRefsSeqRef = useRef(0)
+  /* BUG-1263：入口显示不再查 by-refs。归属绑定 TG ref/组，恒定显示；
+   * 登记态只在点击后的写路径里读取，禁止反向决定按钮是否存在。 */
 
   const units = useMemo(() => groupHits(hits), [hits])
 
@@ -498,28 +492,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   /** 被「只看缺失」隐去的单元数 —— 空态要说清「不是没有命中，是全都有了」。 */
   const hiddenByMissing = units.length - visibleUnits.length
 
-  /** 一次请求查出当前页全部单元的登记态；晚到响应用序号丢弃，避免竞态覆盖。 */
-  useEffect(() => {
-    const refs = units.flatMap((u) =>
-      u.members.map((m) => `${u.channelId}:${m.messageId}`),
-    )
-    const seq = ingestRefsSeqRef.current + 1
-    ingestRefsSeqRef.current = seq
-    if (refs.length === 0) {
-      setIngestedByRef({})
-      return
-    }
-    let cancelled = false
-    void findMediaItemIdsByRefs('tg', refs)
-      .then((ids) => {
-        if (!cancelled && seq === ingestRefsSeqRef.current) setIngestedByRef(ids)
-      })
-      .catch(() => {
-        if (!cancelled && seq === ingestRefsSeqRef.current) setIngestedByRef({})
-      })
-    return () => { cancelled = true }
-  }, [units])
-
   /** BUG-1109：组内落位顺序 = TG 发布序（messageId 升序），不是 itemId 升序。 */
   const unitRefs = useCallback(
     (u: (typeof units)[number]) =>
@@ -534,18 +506,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   )
 
   /**
-   * BUG-1168：dev-only 只读探针 —— CDP 需要知道当前页有哪些已入库单元，
-   * 但真实重归必须走行尾按钮 → 目标剧集弹窗一次选完，禁止 dev hook 绕过。
-   * 与 `__debugIngest` 同约定：`import.meta.env.DEV=false` 时整段 tree-shake。
+   * BUG-1168 / BUG-1263：dev-only 只读探针只暴露单元清单，不再暴露「登记态」。
+   * 入口恒定存在；真实重归必须走行尾按钮 → 目标剧集弹窗一次选完。
    */
   useEffect(() => {
     if (!import.meta.env.DEV) return
     ;(window as unknown as Record<string, unknown>).__debugReingest = {
       units: () => units.map((u) => ({ key: u.key, members: u.members.length })),
-      ingested: () => ingestedByRef,
     }
     return () => { delete (window as unknown as Record<string, unknown>).__debugReingest }
-  }, [units, ingestedByRef])
+  }, [units])
 
   /**
    * BUG-437：命中列表必须跟着监控内容走 —— 「显示总的全部数据」。
@@ -971,14 +941,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [units, selected, submitIngest])
 
   /**
-   * BUG-1109 复报（M16）：零登记但字节已缓存的单元，勾选通路被 downloaded 关掉，
-   * 必须用显式修复入口把整组送回同一个入库提交函数，补建媒体登记。
-   */
-  const repairUnregistered = useCallback(async (u: HitUnit) => {
-    await submitIngest([u], true)
-  }, [submitIngest])
-
-  /**
    * BUG-1168：重归只做一次选择。目标剧集弹窗提交后直接带着 `choice` 进这里，
    * 不再写第二套 reingestSeason/StartNo state，也不再渲染第二弹窗。
    *
@@ -991,6 +953,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       seriesId?: number
       title: string
       numbering?: { mode: 'append' | 'byTitle' | 'fromStart' | 'custom'; startNo?: number; season: number }
+      contentType?: ContentType
       landingRows?: LandingRow[]
       explicitNumbering?: boolean
     },
@@ -1008,16 +971,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       const found = await findMediaItemsByRefs('tg', ordered.map((x) => x.ref))
       /* BUG-1164：按 kind 分流——分集槽只收 video，photo 走集级挂图。 */
       const plan = planReingestByKind(ordered, found.ids, found.kinds)
-      const skippedMissing = plan.unknown.length
-      if (plan.videos.length === 0 && plan.photos.length === 0 && skippedMissing > 0) {
-        throw new Error(t('tg.filterReingestPartialMissing', { n: skippedMissing }))
-      }
       if (plan.rejected.length > 0) {
         throw new Error(t('tg.filterReingestUnsupportedType', {
           types: [...new Set(plan.rejected.map((x) => x.type))].join(', '),
         }))
       }
-      if (plan.videos.length === 0 && plan.photos.length === 0) return
+      const movedCount = plan.videos.length + plan.photos.length
+      if (movedCount === 0 && plan.unknown.length === 0) return
 
       // 目标剧集：选了已有就用它，否则用弹窗给出的真标题新建（标题禁止回退）。
       let targetSeriesId = choice.seriesId
@@ -1026,22 +986,28 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         targetSeriesId = made.id
       }
       const target = await getSeries(targetSeriesId)
-      /* BUG-1166/1168：几对应几 —— 落位真源是**本轮目标弹窗**的 landingRows / numbering。
-       * 选季 2 起点 4/5/6 就直接落 S2E4/E5/E6；不再弹第二套输入框。 */
+      /* BUG-1166/1168/1263：几对应几 —— 落位真源是本轮目标弹窗的 landingRows / numbering。
+       * 选季 2 起点 4/5/6 就直接落 S2E4/E5/E6；不再弹第二套输入框。未登记成员仍绑定
+       * 同一个 TG ref，走同一个目标剧集，不再因登记态切换按钮或改写既有 item。 */
+      const videoRefs = ordered.filter((m) => m.type !== 'photo')
       const landing = planReingestLandingFromChoice(
-        plan.videos, target.episodeCount ?? 0, choice,
+        videoRefs, target.episodeCount ?? 0, choice,
       )
+      const episodeByMessage = new Map<number, number>()
+      videoRefs.forEach((m, i) => {
+        const n = landing.episodes[i]
+        if (Number.isFinite(n)) episodeByMessage.set(m.messageId, n)
+      })
 
-      // 串行重归：同段落同一集时先到者为主源，顺序必须确定。
-      // BUG-1127：每个 moveItemToSlot 自带 reqId + trace；这里只按稳定 code 收敛文案。
       let photoHostEpisode: number | null = null
       for (let i = 0; i < plan.videos.length; i += 1) {
+        const episodeNo =
+          episodeByMessage.get(plan.videos[i].messageId) ?? landing.episodes[i]
         const rep = await moveItemToSlot(
-          plan.videos[i].id, targetSeriesId, landing.episodes[i], landing.season,
+          plan.videos[i].id, targetSeriesId, episodeNo, landing.season,
         )
         if (photoHostEpisode === null) photoHostEpisode = rep.targetEpisodeId
       }
-      // 图片挂到本单元第一个视频落位的集；纯图单元没有槽位宿主 → 明确报出，不静默丢。
       if (plan.photos.length > 0) {
         if (photoHostEpisode === null) {
           throw new Error(t('tg.filterReingestPhotoNoHost'))
@@ -1049,6 +1015,34 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         const host = target.episodes.find((e) => e.id === photoHostEpisode)
         const existingImages = (host?.images ?? []).map((im) => im.itemId)
         await attachEpisodeImages(photoHostEpisode, [...existingImages, ...plan.photos])
+      }
+
+      /* BUG-1263：未登记成员走同一个动作，把 TG ref 补登记到本轮目标；不再另开
+       * 「修复入库」按钮。这里只创建缺失登记，不改写任何已存在 media_item 的标题/类型。 */
+      if (plan.unknown.length > 0) {
+        const unknownSet = new Set(plan.unknown)
+        const missing = ordered.filter((m) => unknownSet.has(m.ref))
+        const wireMode =
+          choice.numbering?.mode === 'byTitle' ? 'fromStart' : choice.numbering?.mode ?? 'append'
+        await enqueueCacheTask({
+          chatId: u.channelId,
+          messageIds: missing.map((m) => m.messageId),
+          groupId: u.groupId,
+          titleHint: choice.title,
+          seriesHint: choice.title,
+          seriesId: targetSeriesId,
+          numberingMode: wireMode,
+          numberingStart: choice.numbering?.startNo,
+          seasonNo: landing.season,
+          contentType: choice.contentType ?? 'main',
+          ...(choice.explicitNumbering
+            ? {
+                explicitNumbering: true,
+                landingRows: (choice.landingRows ?? []).filter((r) =>
+                  missing.some((m) => m.messageId === r.messageId)),
+              }
+            : {}),
+        })
       }
       /* BUG-1169：写后先失效再回报成功。用户可能在写之前打开过目标剧详情，
        * `loadSeriesDetail` 的会话缓存会返回写前的分集列表（只见 EP5/6，不见 EP7）。
@@ -1061,15 +1055,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
        * 但桌面壳 SSE 不保证在场/及时，前端自身写路径再本地广播一次（与 patchSeries
        * 同纪律）。顺序：失效在前、广播在后，订阅者回调里才拿得到新数据。 */
       notifyMediaChanged()
-      const movedCount = plan.videos.length + plan.photos.length
-      setNotice(skippedMissing > 0
-        ? t('tg.filterReingestPartialDone', {
-          n: movedCount,
-          skip: skippedMissing,
-          title: choice.title,
-        })
-        : t('tg.filterReingestDone', { n: movedCount, title: choice.title }))
-      onIngested?.(0)
+      setNotice(t('tg.filterReingestDone', {
+        n: movedCount + plan.unknown.length,
+        title: choice.title,
+      }))
+      onIngested?.(plan.unknown.length)
     } catch (e) {
       // BUG-1127：后端对「孤儿条目（已入库但无分集槽位）」返回 409 +
       // code=item-not-in-any-episode。原始技术串（`API misuse`/状态码）不直出，
@@ -1206,12 +1196,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             // 可勾 = 组内还有缺字节成员、且本会话未提交（BUG-485：已提交 = 终态，
             // 与整组已入库同属不可勾；并给「已提交」徽标，不静默装没发生）。
             const pickable = !submitted.has(k) && u.members.some((m) => !m.downloaded)
-            // BUG-1109 复报（M16）：downloaded 只证明字节在盘，登记态只认 by-refs。
-            // 三态出口：>0 = 修正归属（部分登记也允许）；0 且有字节 = 修复入库。
-            const ingestedCount = unitRefs(u)
-              .filter((x) => typeof ingestedByRef[x.ref] === 'number').length
-            const canReingest = !pickable && ingestedCount > 0
-            const canRepairIngest = !pickable && ingestedCount === 0 && u.members.some((m) => m.downloaded)
+            /* BUG-1263：修正归属是 TG 单元模板的恒定动作，绑定 TG ref/组；
+             * 不因登记态、downloaded、提交态从一个按钮切成另一个按钮。 */
             const isNew = newUnitKeys.has(k)
             const isNewSinceVisit = newSinceVisitKeys.has(k)
             const newest = u.members.reduce<TgMonitorFilterHit | null>(
@@ -1299,12 +1285,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     </label>
                   }
                   tail={
-                    /* BUG-1148 复报：动作簇固定在行尾，shrink-0 保证标题再长也不把
-                       「修正归属」挤到下一行；meta 行只放事实，不放按钮。 */
-                    canReingest || canRepairIngest || newest != null ? (
+                    /* BUG-1148 / BUG-1263：动作簇固定在行尾，shrink-0 保证标题再长
+                       也不把「修正归属」挤到下一行；meta 行只放事实，不放按钮。 */
+                    onChooseIngestTitle || newest != null ? (
                       <span className="flex shrink-0 items-center gap-2">
-                        {/* BUG-1109 复报（M16）：已登记走重归，零登记走修复入库；两者共用同一行尾。 */}
-                        {canReingest ? (
+                        {/* BUG-1263：同一 TG 单元模板永远只有这一颗纠错动作；
+                            未登记成员在同一写入链里补登记，不切成「修复入库」。 */}
+                        {onChooseIngestTitle ? (
                           <button
                             type="button"
                             data-testid="tg-filter-reingest"
@@ -1313,17 +1300,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                             onClick={() => { void openReingest(u) }}
                           >
                             {t('tg.filterReingest')}
-                          </button>
-                        ) : null}
-                        {canRepairIngest ? (
-                          <button
-                            type="button"
-                            data-testid="tg-filter-repair-ingest"
-                            className="shrink-0 rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10.5px] text-fg-mid hover:bg-surface-2 disabled:opacity-50"
-                            disabled={ingesting}
-                            onClick={() => { void repairUnregistered(u) }}
-                          >
-                            {t('tg.filterRepairIngest')}
                           </button>
                         ) : null}
                         {newest != null ? (

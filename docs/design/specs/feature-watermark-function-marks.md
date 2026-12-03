@@ -6,7 +6,7 @@ date: 2026-12-03
 decided-by: 用户
 decided-at: 2026-12-03
 landed-in: —
-superseded-by: BUG-1259 / BUG-1262（2026-12-03 用户明确来源区「功能标记是问题」且「修正归属/标记完全不在同一模块」：来源行动作条移除功能标记与 TG 修正归属；verdict/tag 写入收敛到 ItemEditDialog 与媒体库既有入口，纠错只在 TG 面板）
+superseded-by: —（BUG-1264 于 2026-12-04 恢复；BUG-1262 仅禁 TG「修正归属」跨模块，不禁媒体域功能标记本身）
 scope: BUG-1254（WM4/WM7）：剧集详情来源行「功能标记入口」——替换写死标脏按钮，含原厂/脏/清除三态与复用 media_tag 的自定义标记；zero 后端新表、zero verdict 语义变更
 enforced-by: 规格先行于代码；watermarkVerdict 三态与 media_tag 正交，互不覆盖；主源与备用源同口径
 ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.1/§5.3/WM7；docs/design/decisions/watermark-candidate-frontend-assessment-2026-12-02.md §3/§7/WM7
@@ -14,7 +14,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 
 # 来源行功能标记入口（WM4 功能设计书）
 
-> **已由 BUG-1259 局部作废（2026-12-03）**：以下 WM4/WM7 设计曾落地，但用户验收时明确指出「功能标记是问题」。剧集详情来源行动作条不再渲染该入口；三态判定与自定义 tag 继续由 `ItemEditDialog` / 媒体库筛选与徽标承载。本文件仅作历史决策留档，不再作为来源行入口规格真源。
+> **BUG-1264 恢复（2026-12-04）**：2026-12-03 用户说的「功能标记是问题」指它和 TG「修正归属」被混写进同一动作区，不是删除媒体来源域能力。撤回 BUG-1259 对入口的删除；本文件重新成为剧集详情来源行功能标记的规格真源。TG 修正归属仍只在 TG 面板，禁止跨模块挂入来源行。
 
 ## 0. 元数据
 
@@ -31,7 +31,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 |---|---|---|---|
 | `WM4` | 来源行写死「标为第三方脏水印」按钮是功能缺失；「多配置功能标记」复用 `media_tag`，不另建表；`watermarkVerdict` 三态保留做筛选真源，二者正交 | 决策档 §4.1 / 前端评估 §3；本文件 §1/§6 | 2026-12-02「多配置功能标记(√)对应当前的错误(功能缺失)的->标为第三方脏水印 功能」 |
 | `WM7` | 范围拍板＝**完整三态 + 自定义 tag**（非只补标原厂）；基座＝现成 `media_tag`；主备同口径；另立 BUG-1254 | 两份决策档 WM7；本文件 §1/§3/§6 | 2026-12-03 用户验收 NG「仍然存在之前提出的多状态标记未实现问题」+ 范围二选一回答「完整多配置功能标记」 |
-| `M16` | 文件管理页零需求；BUG-1259/1262 后来源行入口整体退役，判定/tag 写入收敛到 `ItemEditDialog` 与媒体库既有入口 | 本文件 §1；`docs/design/specs/feature-media-sources.md`；`docs/standards/ui-entries.md` | 2026-12-03「功能标记是问题」「修正归属/标记完全不在同一模块」 |
+| `M16` | 文件管理页零需求；BUG-1262 只禁 TG 修正归属跨模块；BUG-1264 恢复来源行功能标记入口，主备同口径三态 + tag | 本文件 §1/§3；`docs/design/specs/feature-media-sources.md`；`docs/standards/ui-entries.md` | 2026-12-03「修正归属/标记完全不在同一模块」；2026-12-04「标记功能完全被破坏失败! 这不是回退,这是项目破坏」 |
 
 ## 1. 模块定位与边界
 

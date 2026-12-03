@@ -87,7 +87,10 @@ const WATCHDOG_PAUSE_AFTER_EXPLICIT: Duration = Duration::from_secs(30);
 /// 为什么不以常量端口为准（BUG-178）：端口可能顺延，壳若继续认 9876 就会连到一个
 /// 不存在（或属于别人）的服务上。写文件是唯一真源，扫端口只是它缺失时的兜底。
 fn daemon_endpoint_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    app.path().app_data_dir().ok().map(|d| d.join("daemon.endpoint"))
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("daemon.endpoint"))
 }
 
 /// 读端点文件里的端口。
@@ -139,10 +142,10 @@ fn shell_trace(msg: &str) {
 /// 身份判据取 daemon 独有的 `version` / `build` / `startedAt`（老 daemon 无这些字段
 /// ⇒ 判为不可用并由同版本壳重新拉起，不拿 TG 冒充）。
 fn health_identifies_daemon(v: &serde_json::Value) -> bool {
-    v.get("status").and_then(|x| x.as_str()) == Some("ok") &&
-        v.get("version").and_then(|x| x.as_str()).is_some() &&
-        v.get("build").and_then(|x| x.as_str()).is_some() &&
-        v.get("startedAt").and_then(|x| x.as_u64()).is_some()
+    v.get("status").and_then(|x| x.as_str()) == Some("ok")
+        && v.get("version").and_then(|x| x.as_str()).is_some()
+        && v.get("build").and_then(|x| x.as_str()).is_some()
+        && v.get("startedAt").and_then(|x| x.as_u64()).is_some()
 }
 
 /// 检查指定端口上的 daemon 是否真正可用：GET /health 200 且 JSON 带 daemon 身份。
@@ -235,11 +238,16 @@ fn http_get_body(path: &str, port: u16) -> Result<String, String> {
         .set_write_timeout(Some(Duration::from_millis(800)))
         .map_err(|e| e.to_string())?;
     let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| e.to_string())?;
     let mut out = String::new();
     stream.read_to_string(&mut out).map_err(|e| e.to_string())?;
     if !(out.starts_with("HTTP/1.1 200") || out.starts_with("HTTP/1.0 200")) {
-        return Err(format!("unexpected status: {}", out.lines().next().unwrap_or("")));
+        return Err(format!(
+            "unexpected status: {}",
+            out.lines().next().unwrap_or("")
+        ));
     }
     Ok(match out.split_once("\r\n\r\n") {
         Some((_, body)) => body.to_string(),
@@ -261,7 +269,10 @@ fn daemon_identity(port: u16) -> Option<DaemonIdentity> {
     let body = http_get_body("/health", port).ok()?;
     let v: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
     Some(DaemonIdentity {
-        version: v.get("version").and_then(|x| x.as_str()).map(str::to_string),
+        version: v
+            .get("version")
+            .and_then(|x| x.as_str())
+            .map(str::to_string),
         build: v.get("build").and_then(|x| x.as_str()).map(str::to_string),
         started_at: v.get("startedAt").and_then(|x| x.as_u64()),
     })
@@ -280,7 +291,10 @@ fn daemon_ready_on(port: u16, spawned_at_ms: u64) -> bool {
     if !daemon_alive_on(port) {
         return false;
     }
-    daemon_started_after_spawn(daemon_identity(port).and_then(|i| i.started_at), spawned_at_ms)
+    daemon_started_after_spawn(
+        daemon_identity(port).and_then(|i| i.started_at),
+        spawned_at_ms,
+    )
 }
 
 /// 本外壳自己的构建标识（`build.rs` 注入；取不到 git 时为 `unknown`）。
@@ -418,7 +432,9 @@ fn http_post(path: &str, port: u16) -> Result<String, String> {
         "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| e.to_string())?;
     let mut out = String::new();
     stream.read_to_string(&mut out).map_err(|e| e.to_string())?;
     Ok(out)
@@ -447,7 +463,11 @@ fn daemon_tg_data_dir(app: &tauri::AppHandle) -> Option<String> {
         .filter(|d| d.join("tg").join("store.db").exists())
         .unwrap_or(app_dir);
     let s = chosen.to_string_lossy().trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
 }
 
 /// 以**常驻**方式拉起 daemon（阻塞直到端口就绪或超时），返回实际端口。
@@ -517,8 +537,8 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let mut child = spawn_detached(&mut cmd)
-        .map_err(|e| format!("spawn {} failed: {e}", exe.display()))?;
+    let mut child =
+        spawn_detached(&mut cmd).map_err(|e| format!("spawn {} failed: {e}", exe.display()))?;
     let pid = child.id();
     shell_trace(&format!(
         "[spawn_daemon] detached pid={pid} exe={}",
@@ -574,7 +594,9 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
         let elapsed_ms = started.elapsed().as_millis() as u64;
         if elapsed_ms >= last_note + 500 {
             last_note = elapsed_ms;
-            shell_trace(&format!("[spawn_daemon] waiting for daemon… {elapsed_ms}ms"));
+            shell_trace(&format!(
+                "[spawn_daemon] waiting for daemon… {elapsed_ms}ms"
+            ));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -607,7 +629,12 @@ fn spawn_daemon_detached(app: &tauri::AppHandle) -> Result<(u32, u16), String> {
 ///   —— 早于就说明磁盘上已经换成新编译的二进制，而正在跑的还是旧的。
 ///   这条判据与 git 无关，未提交的本地重编译也能抓到；
 /// - `pid`：壳自己拉起的那一份（复用别人的实例时为 null）。
-fn daemon_report(app: &tauri::AppHandle, port: u16, alive: bool, pid: Option<u32>) -> serde_json::Value {
+fn daemon_report(
+    app: &tauri::AppHandle,
+    port: u16,
+    alive: bool,
+    pid: Option<u32>,
+) -> serde_json::Value {
     let id = if alive { daemon_identity(port) } else { None };
     let exe = daemon_exe_path(app);
     let exe_mtime = exe.as_deref().and_then(file_mtime_ms);
@@ -674,7 +701,10 @@ fn daemon_status(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
 /// 与 `netstat`/`tasklist` 进程 spawn。实测一次失败路径就冻结窗口 **5 秒**（旧时限），
 /// 用户体感是「一开就死」。加上之后阻塞工作跑在运行时线程池，UI 照常响应。
 #[tauri::command(async)]
-fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) -> Result<serde_json::Value, String> {
+fn ensure_daemon(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DaemonState>,
+) -> Result<serde_json::Value, String> {
     /*
      * ★ BUG-487：闸门必须在**判定之前**拿住，覆盖整个 check→spawn 区间。
      *
@@ -693,7 +723,11 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
     let port = resolve_daemon_port(&app);
     let alive = daemon_alive_on(port);
     let busy = port_busy(port);
-    let owner = if alive { port_owner_is_daemon_on(port) } else { None };
+    let owner = if alive {
+        port_owner_is_daemon_on(port)
+    } else {
+        None
+    };
     // BUG-1237：身份必须在**复用决策之前**取一次（旧实现只在复用分支内取，
     // 导致 stale 判定拿不到、无法参与决策）。「同一决策读两个时刻」会漂移，
     // 故这里只读一次，match 分支与 later 的返回值共用。
@@ -727,7 +761,10 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
                     let mut v = report;
                     if let Some(obj) = v.as_object_mut() {
                         obj.insert("started".into(), serde_json::Value::Bool(false));
-                        obj.insert("reason".into(), serde_json::Value::String("already-running".into()));
+                        obj.insert(
+                            "reason".into(),
+                            serde_json::Value::String("already-running".into()),
+                        );
                     }
                     return Ok(v);
                 }
@@ -741,7 +778,9 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
         }
     } else if busy {
         // 端口被占但 health 不可用 → 杀掉占用者（无论是否由本外壳托管）
-        shell_trace(&format!("[ensure_daemon] port {port} busy but unhealthy, will kill owner"));
+        shell_trace(&format!(
+            "[ensure_daemon] port {port} busy but unhealthy, will kill owner"
+        ));
         need_kill = true;
     }
     if need_kill {
@@ -753,7 +792,9 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
     }
     shell_trace("[ensure_daemon] spawning daemon");
     let (pid, actual) = spawn_daemon_detached(&app)?;
-    shell_trace(&format!("[ensure_daemon] daemon spawned ok on {actual} pid={pid}"));
+    shell_trace(&format!(
+        "[ensure_daemon] daemon spawned ok on {actual} pid={pid}"
+    ));
     *state.pid.lock().unwrap() = Some(pid);
     // BUG-1237：stale 替换是受控重启，kill→spawn 窗口内旧实例刚死、新实例未就绪，
     // watchdog 会连续 3 次探活失败误判为真崩溃并弹 toast。与 restart_daemon 同一
@@ -762,7 +803,8 @@ fn ensure_daemon(app: tauri::AppHandle, state: tauri::State<'_, DaemonState>) ->
         *state
             .watchdog_pause_until
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + WATCHDOG_PAUSE_AFTER_EXPLICIT);
+            .unwrap_or_else(|e| e.into_inner()) =
+            Some(Instant::now() + WATCHDOG_PAUSE_AFTER_EXPLICIT);
         shell_trace("[ensure_daemon] stale-replace: watchdog paused 30s");
     }
     let mut v = daemon_report(&app, actual, true, Some(pid));
@@ -846,13 +888,16 @@ fn spawn_daemon_watchdog(app: tauri::AppHandle) {
                     // 若 ensure_daemon 只复用了现有实例（started:false，如启动期 stale
                     // 受控换实例但 watchdog 恰好跑到），不得弹 toast 误导用户。
                     if v.get("started").and_then(|x| x.as_bool()) == Some(true) {
-                        let _ = app.emit("daemon-watchdog-recovered", serde_json::json!({
-                            "at": std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis())
-                                .unwrap_or(0),
-                            "reason": "consecutive health-check failures",
-                        }));
+                        let _ = app.emit(
+                            "daemon-watchdog-recovered",
+                            serde_json::json!({
+                                "at": std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis())
+                                    .unwrap_or(0),
+                                "reason": "consecutive health-check failures",
+                            }),
+                        );
                     }
                 }
                 Err(e) => {
@@ -1006,23 +1051,23 @@ fn kill_port_owner(port: u16) {
         if let Ok(out) = out {
             // 中文 Windows 的 netstat 输出含 GBK 字节，用 lossy 转换避免整段丢弃
             let text = String::from_utf8_lossy(&out.stdout);
-                let mut pids = std::collections::HashSet::new();
-                for line in text.lines() {
-                    // 找 LISTENING 且本地端口匹配的行
-                    if line.contains("LISTENING") && line.contains(&format!(":{port}")) {
-                        if let Some(pid) = line.split_whitespace().last() {
-                            if let Ok(pid) = pid.parse::<u32>() {
-                                pids.insert(pid);
-                            }
+            let mut pids = std::collections::HashSet::new();
+            for line in text.lines() {
+                // 找 LISTENING 且本地端口匹配的行
+                if line.contains("LISTENING") && line.contains(&format!(":{port}")) {
+                    if let Some(pid) = line.split_whitespace().last() {
+                        if let Ok(pid) = pid.parse::<u32>() {
+                            pids.insert(pid);
                         }
                     }
                 }
-                for pid in pids {
-                    let _ = Command::new("taskkill")
-                        .args(["/PID", &pid.to_string(), "/F"])
-                        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                        .output();
-                }
+            }
+            for pid in pids {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/F"])
+                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                    .output();
+            }
         }
     }
     #[cfg(not(windows))]
@@ -1092,7 +1137,9 @@ fn restart_daemon(
         .watchdog_pause_until
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + WATCHDOG_PAUSE_AFTER_EXPLICIT);
-    shell_trace(&format!("[restart_daemon] restarted on {actual} pid={pid}; watchdog paused 30s"));
+    shell_trace(&format!(
+        "[restart_daemon] restarted on {actual} pid={pid}; watchdog paused 30s"
+    ));
     Ok(daemon_report(&app, actual, true, Some(pid)))
 }
 
@@ -1155,7 +1202,9 @@ fn read_tg_config(app: &tauri::AppHandle) -> Result<Option<TgLaunchConfig>, Stri
         return Ok(None);
     }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map(Some).map_err(|e| e.to_string())
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 fn write_tg_config(app: &tauri::AppHandle, cfg: &TgLaunchConfig) -> Result<(), String> {
@@ -1191,12 +1240,18 @@ fn tg_save_config(
         &TgLaunchConfig {
             api_id: api_id.trim().into(),
             api_hash: api_hash.trim().into(),
-            proxy: if proxy.trim().is_empty() { default_tg_proxy() } else { proxy.trim().into() },
+            proxy: if proxy.trim().is_empty() {
+                default_tg_proxy()
+            } else {
+                proxy.trim().into()
+            },
         },
     )?;
     let port = resolve_daemon_port(&app);
     if !daemon_alive_on(port) {
-        return Ok(serde_json::json!({ "saved": true, "restarted": false, "reason": "daemon-not-running" }));
+        return Ok(
+            serde_json::json!({ "saved": true, "restarted": false, "reason": "daemon-not-running" }),
+        );
     }
     match http_post("/api/tg/restart", port) {
         Ok(resp) => {
@@ -1486,11 +1541,26 @@ mod watchdog_tests {
     /// BUG-1237 判据：只有 owner 确知 + stale 才替换；判不出（None）不杀是铁律。
     #[test]
     fn stale_replacement_only_when_owner_known() {
-        assert!(should_replace_stale(Some(true), Some(true)), "确知本项目 daemon 且 exe 更新 ⇒ 必须替换");
-        assert!(should_replace_stale(Some(false), Some(true)), "确知非本项目 daemon 且 exe 更新 ⇒ 也必须替换");
-        assert!(!should_replace_stale(None, Some(true)), "判不出 owner ⇒ 不杀（三态纪律）");
-        assert!(!should_replace_stale(Some(true), None), "stale 判不出 ⇒ 不杀");
-        assert!(!should_replace_stale(Some(true), Some(false)), "非 stale 健康实例 ⇒ 复用，不误杀");
+        assert!(
+            should_replace_stale(Some(true), Some(true)),
+            "确知本项目 daemon 且 exe 更新 ⇒ 必须替换"
+        );
+        assert!(
+            should_replace_stale(Some(false), Some(true)),
+            "确知非本项目 daemon 且 exe 更新 ⇒ 也必须替换"
+        );
+        assert!(
+            !should_replace_stale(None, Some(true)),
+            "判不出 owner ⇒ 不杀（三态纪律）"
+        );
+        assert!(
+            !should_replace_stale(Some(true), None),
+            "stale 判不出 ⇒ 不杀"
+        );
+        assert!(
+            !should_replace_stale(Some(true), Some(false)),
+            "非 stale 健康实例 ⇒ 复用，不误杀"
+        );
     }
 
     /// 反向证伪：显式 stop/restart 的暂停窗口内，即便连续失败也不许恢复
@@ -1514,11 +1584,20 @@ mod watchdog_tests {
         let daemon = serde_json::json!({
             "status": "ok", "version": "0.1.0", "build": "abc", "startedAt": 1796312837000u64
         });
-        assert!(!health_identifies_daemon(&tg), "orig-tg 只有 status=ok，不得判为 daemon");
-        assert!(health_identifies_daemon(&daemon), "daemon 身份三字段齐全必须判活");
+        assert!(
+            !health_identifies_daemon(&tg),
+            "orig-tg 只有 status=ok，不得判为 daemon"
+        );
+        assert!(
+            health_identifies_daemon(&daemon),
+            "daemon 身份三字段齐全必须判活"
+        );
         let mut no_build = daemon.clone();
         no_build.as_object_mut().unwrap().remove("build");
-        assert!(!health_identifies_daemon(&no_build), "缺 build 不得冒充 daemon");
+        assert!(
+            !health_identifies_daemon(&no_build),
+            "缺 build 不得冒充 daemon"
+        );
     }
 
     /// BUG-1260 牙齿：旧 daemon 的 startedAt 早于本次 spawn ⇒ 不算就绪。

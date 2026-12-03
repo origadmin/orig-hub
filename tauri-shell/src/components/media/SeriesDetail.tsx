@@ -78,6 +78,9 @@ import { cn, formatBytes } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
 import { SourceCompareDialog } from './SourceCompareDialog'
 import { CollectionPackDialog } from './CollectionPackDialog'
+/* BUG-1264：功能标记属于媒体来源域，恢复主源/备用源同一入口；
+ * 与 TG 域「修正归属」严格隔离，不导入 TgPanel / TgFilterPanel。 */
+import { SourceFunctionMarks } from './SourceFunctionMarks'
 import { NativeSelect } from '../ui/select'
 import { Input } from '../ui/input'
 import { ClearableInput } from '../ui/clearable-input'
@@ -5017,8 +5020,14 @@ export function SeriesDetail(props: {
                       className="flex flex-wrap items-center gap-1"
                       data-testid="episode-source-primary-actions"
                     >
-                      {/* BUG-1259/1262：来源行不放「功能标记」，也不放 TG 域「修正归属」；
-                          前者由 ItemEditDialog / 媒体库筛选承载，后者只在 TG 面板内提供。 */}
+                      {/* BUG-1264：功能标记是媒体来源域能力，主源/备用源同口径恢复；
+                          BUG-1262：TG 域「修正归属」不进详情来源区。 */}
+                      <SourceFunctionMarks
+                        itemId={cur.itemId}
+                        verdict={cur.watermarkVerdict}
+                        onChanged={onChanged}
+                        onError={onError}
+                      />
                       {curTgAt && props.onViewInTg ? (
                         <button
                           type="button"
@@ -5269,7 +5278,14 @@ export function SeriesDetail(props: {
                                       className="flex flex-wrap items-center gap-1"
                                       data-testid="episode-source-alt-actions"
                                     >
-                                      {/* BUG-1259/1262：备用源同主版本——不放功能标记，也不放 TG 修正归属。 */}
+                                      {/* BUG-1264：备用源同主版本——功能标记恢复；TG 修正归属仍只在 TG 域。 */}
+                                      <SourceFunctionMarks
+                                        itemId={s.itemId}
+                                        verdict={s.watermarkVerdict}
+                                        alt
+                                        onChanged={onChanged}
+                                        onError={onError}
+                                      />
                                       <button
                                         type="button"
                                         onClick={() => switchSource(cur, s.itemId)}

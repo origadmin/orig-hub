@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * BUG-1259 验收（BUG-1262 限缩后口径）：
- * 主版本查看动作默认可见；库 size=null 时按落盘字节回退；来源行移除功能标记；
+ * BUG-1259 验收（BUG-1262/1264 收敛后口径）：
+ * 主版本查看动作默认可见；库 size=null 时按落盘字节回退；媒体来源域功能标记恢复；
  * 剧集详情来源行不再挂 TG 修正归属，也不跨模块导入 TgPanel/TgFilterPanel。
  * 静态判据 + 反向牙齿 + 真栈 CDP。
  */
@@ -46,9 +46,11 @@ function staticChecks(srcText, storeText, docsText) {
     /data-testid="episode-source-inline-actions"[\s\S]{0,180}data-collapsed="0"/.test(srcText) &&
     !/data-testid="episode-source-inline-actions"[\s\S]{0,120}style=\{\{ display: episodeActionsOpen/.test(srcText))
 
-  check('S3 功能标记已从来源行退役',
-    !srcText.includes('SourceFunctionMarks') &&
-    !srcText.includes('episode-source-function-marks'))
+  check('S3 功能标记已在媒体来源域恢复',
+    /import \{ SourceFunctionMarks \} from '\.\/SourceFunctionMarks'/.test(srcText) &&
+    (srcText.match(/<SourceFunctionMarks/g) || []).length === 2 &&
+    srcText.includes('itemId={cur.itemId}') &&
+    srcText.includes('itemId={s.itemId}'))
 
   check('S4 媒体详情不导入 TG 域弹窗/规划函数',
     !/from '\.\.\/TgPanel'/.test(srcText) &&
@@ -63,10 +65,11 @@ function staticChecks(srcText, storeText, docsText) {
     /effective_item_size\(&lib_root, file_path\.as_deref\(\), r\.get\(6\)\?\)\.await/.test(storeText) &&
     /bitrate_kbps\(size, r\.get\(6\)\?\)/.test(storeText))
 
-  check('S6 入口/规格台账同步退役与限缩',
+  check('S6 入口/规格台账同步恢复与限缩',
     /`episode-source-reingest`（已退役）/.test(docsText.entries) &&
-    /BUG-1262/.test(docsText.sources) &&
-    /BUG-1262/.test(docsText.tg),
+    /`episode-source-function-marks` \|/.test(docsText.entries) &&
+    /BUG-1264/.test(docsText.sources) &&
+    /BUG-1263/.test(docsText.tg),
     'entries / feature-media-sources / feature-tg')
 }
 
@@ -80,9 +83,9 @@ function teeth() {
   }
   const mutations = [
     ['装回详情修正归属按钮', () => staticChecks(
-      src.replace('{/* BUG-1259/1262：来源行不放「功能标记」，也不放 TG 域「修正归属」；',
-        '{/* BUG-1259/1262：来源行不放「功能标记」，也不放 TG 域「修正归属」； */}\n' +
-        '                      <button data-testid="episode-source-reingest" />\n                      {/*'),
+      src.replace('                      {/* BUG-1264：功能标记是媒体来源域能力，主源/备用源同口径恢复；',
+        '                      <button data-testid="episode-source-reingest" />\n' +
+        '                      {/* BUG-1264：功能标记是媒体来源域能力，主源/备用源同口径恢复；'),
       store, docsText), 1],
     ['恢复更多操作门控', () => staticChecks(
       src.replace('data-collapsed="0"\n                    >',
@@ -135,14 +138,15 @@ async function live() {
       JSON.stringify(inline))
     await page.screenshot(path.join(SHOTS, '01-primary-actions-visible.png'))
 
-    const marks = await page.evaluate(() =>
-      document.querySelectorAll('[data-testid="episode-source-function-marks"], [data-testid="episode-source-alt-function-marks"]').length)
-    check('R2 来源区不再渲染功能标记', marks === 0, `marks=${marks}`)
-
+    // BUG-664/675：管理动作在展开态才出现，功能标记必须按真实路径展开后验收。
     await page.evaluate(() => document.querySelector('[data-testid="episode-source-toggle"]')?.click())
     if (!await waitFor(page, () => !!document.querySelector('[data-testid="episode-source-group-head"]'))) {
       throw new Error('source group not opened')
     }
+    const marks = await page.evaluate(() =>
+      document.querySelectorAll('[data-testid="episode-source-function-marks"], [data-testid="episode-source-alt-function-marks"]').length)
+    check('R2 媒体来源域功能标记已恢复', marks >= 1, `marks=${marks}`)
+
     const qualities = await page.evaluate(() =>
       [...document.querySelectorAll('li[data-item-id]')].map((li) => ({
         id: li.getAttribute('data-item-id'),

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * BUG-1258 验收：TG 链接卡已入库内容必须保留「修正归属」出口。
+ * BUG-1258 入口 + BUG-1263 恒定判据：TG 链接卡必须保留「修正归属」出口，
+ * 且它属于 TG ref/组，恒定显示，不因登记态或字节态出现第二种模板结果。
  *
- * 静态核白名单 / 登记态判据 / 唯一写路径；真栈 CDP 用桩预览 + 桩 by-refs
+ * 静态核白名单 / 恒定渲染 / 同一写路径；真栈 CDP 用桩预览 + 桩 by-refs
  * 打开链接卡，捕获从按钮到目标弹窗再到 move-to-slot 的真实 wire。
- * 反向证伪：删掉按钮渲染、把判据换回 downloaded，静态判据必须 FAIL。
+ * 反向证伪：删按钮或恢复登记态门槛，静态判据必须 FAIL。
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -46,15 +47,17 @@ function staticChecks() {
     /testId="tg-link-reingest"/.test(panel) &&
     /label=\{t\('tg\.filterReingest'\)\}/.test(panel) &&
     panel.split('testId="tg-link-reingest"').length === 2)
-  check('S2 入口真源是 by-refs 登记态，不是 downloaded',
-    /findMediaItemIdsByRefs\('tg',/.test(panel) &&
-    /ingestedCountByUrl\[url\] \?\? 0\) > 0/.test(panel) &&
+  check('S2 入口绑定 TG ref/组，恒定渲染，不受登记/字节态驱动',
+    /\{onReingest \? \(/.test(panel) &&
+    !/ingestedCountByUrl/.test(panel) &&
+    !/findMediaItemIdsByRefs/.test(panel) &&
     !/downloaded \? onReingest/.test(panel))
-  check('S3 写路径复用 A 面纯函数与 moveItemToSlot',
+  check('S3 写路径复用 A 面纯函数；未登记成员在同一目标补登记',
     /planReingestByKind\(/.test(panel) &&
     /planReingestLandingFromChoice\(/.test(panel) &&
     /moveItemToSlot\(/.test(panel) &&
-    !/enqueueCacheTask\(/.test(panel.slice(panel.indexOf('const onLinkReingest'),
+    /plan\.unknown\.length > 0/.test(panel) &&
+    /enqueueCacheTask\(\{/.test(panel.slice(panel.indexOf('const onLinkReingest'),
       panel.indexOf('const onAlbumCancel'))))
   check('S4 弹窗一次选择，仍用 reingest intent',
     /chooseIngestTitle\(title, ordered\.length, groups, 'reingest'\)/.test(panel) &&
@@ -64,17 +67,15 @@ function staticChecks() {
     /'reingest'\]/.test(spec) &&
     /`tg-link-reingest`/.test(entries) &&
     /`reingest`/.test(cardRule) &&
-    /BUG-1258/.test(feature))
+    /BUG-1263/.test(feature))
 
   const noButton = panel.replace('testId="tg-link-reingest"', 'testId="tg-link-reingest-removed"')
   check('T1 牙齿：删掉链接卡按钮后 S1 必红',
     !/testId="tg-link-reingest"/.test(noButton))
-  const oldGate = panel.replace(
-    /\(ingestedCountByUrl\[url\] \?\? 0\) > 0/,
-    '!!p.item.downloaded',
-  )
-  check('T2 牙齿：判据换回 downloaded 后 S2 必红',
-    !/ingestedCountByUrl\[url\] \?\? 0\) > 0/.test(oldGate))
+  const oldGate = panel.replace('{onReingest ? (', '{onReingest && p.item.downloaded ? (')
+  check('T2 牙齿：恢复字节态门槛后 S2 必红',
+    /p\.item\.downloaded \? \(/.test(oldGate) &&
+    !/\{onReingest \? \(/.test(oldGate))
 }
 
 async function installStub(page) {

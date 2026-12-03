@@ -104,19 +104,8 @@ function inspect(s) {
   c.ok = Object.values(c).every(Boolean)
   return c
 }
-// BUG-1259 局部作废：用户明确「功能标记是问题」，来源行入口退役。
-// 规格已标 superseded-by 且代码确实不再渲染该组件 ⇒ 只验退役状态，不跑旧入口判据。
-const retiredBy1259 =
-  src.spec.includes('superseded-by: BUG-1259') &&
-  !src.detail.includes('<SourceFunctionMarks') &&
-  !src.uiEntries.includes('| `episode-source-function-marks` | 主版本来源行的功能标记入口')
-if (retiredBy1259) {
-  console.log('A. BUG-1259 退役判据（WM4 来源行入口已作废）')
-  check('R0 来源行功能标记入口已退役且规格已标注', true)
-  console.log('\nRESULT 1 PASS / 0 FAIL（旧 WM4 判据按 BUG-1259 作废）')
-  process.exit(0)
-}
-
+// BUG-1264：用户复核后撤回「功能标记退役」口径；媒体来源域入口恢复，
+// 因此不再保留 BUG-1259 的退役短路，完整静态/牙齿/真栈判据必须常跑。
 const got = inspect(src)
 console.log('A. static contract')
 for (const [k, v] of Object.entries(got)) if (k !== 'ok') check(k, v)

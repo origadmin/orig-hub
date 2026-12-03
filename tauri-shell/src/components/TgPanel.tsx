@@ -86,7 +86,6 @@ import {
   CONTENT_TYPES,
   contentTypeLabelKey,
   createSeries,
-  findMediaItemIdsByRefs,
   findMediaItemsByRefs,
   moveItemToSlot,
   attachEpisodeImages,
@@ -2866,30 +2865,37 @@ export function TgPanel(
       found.ids,
       found.kinds,
     )
-    if (plan.rejected.length > 0 || plan.unknown.length > 0) {
-      setToast(
-        plan.rejected.length > 0
-          ? t('tg.filterReingestUnsupportedType', {
-            types: [...new Set(plan.rejected.map((x) => x.type))].join(', '),
-          })
-          : t('tg.filterReingestPartialMissing', { n: plan.unknown.length }),
-      )
+    if (plan.rejected.length > 0) {
+      setToast(t('tg.filterReingestUnsupportedType', {
+        types: [...new Set(plan.rejected.map((x) => x.type))].join(', '),
+      }))
       return
     }
-    if (plan.videos.length === 0 && plan.photos.length === 0) return
+    const movedCount = plan.videos.length + plan.photos.length
+    if (movedCount === 0 && plan.unknown.length === 0) return
     let targetSeriesId = choice.seriesId
     if (!targetSeriesId) {
       const made = await createSeries({ title: choice.title })
       targetSeriesId = made.id
     }
     const target = await getSeries(targetSeriesId)
+    /* BUG-1263：入口绑定 TG ref，恒定显示；未登记成员走同一目标剧集补登记，
+     * 不因 by-refs 结果切换按钮，也不改写已存在条目的标题/类型。 */
+    const videoItems = ordered.filter((m) => m.type !== 'photo')
     const landing = planReingestLandingFromChoice(
-      plan.videos, target.episodeCount ?? 0, choice,
+      videoItems, target.episodeCount ?? 0, choice,
     )
+    const episodeByMessage = new Map<number, number>()
+    videoItems.forEach((m, i) => {
+      const n = landing.episodes[i]
+      if (Number.isFinite(n)) episodeByMessage.set(m.messageId, n)
+    })
     let photoHostEpisode: number | null = null
     for (let i = 0; i < plan.videos.length; i += 1) {
+      const episodeNo =
+        episodeByMessage.get(plan.videos[i].messageId) ?? landing.episodes[i]
       const rep = await moveItemToSlot(
-        plan.videos[i].id, targetSeriesId, landing.episodes[i], landing.season,
+        plan.videos[i].id, targetSeriesId, episodeNo, landing.season,
       )
       if (photoHostEpisode === null) photoHostEpisode = rep.targetEpisodeId
     }
@@ -2902,12 +2908,37 @@ export function TgPanel(
       const existingImages = (host?.images ?? []).map((im) => im.itemId)
       await attachEpisodeImages(photoHostEpisode, [...existingImages, ...plan.photos])
     }
+    if (plan.unknown.length > 0) {
+      const unknownSet = new Set(plan.unknown)
+      const missing = ordered.filter((m) => unknownSet.has(`${m.chatId}:${m.messageId}`))
+      const wireMode =
+        choice.numbering?.mode === 'byTitle' ? 'fromStart' : choice.numbering?.mode ?? 'append'
+      await enqueueCacheTask({
+        chatId: first.chatId,
+        messageIds: missing.map((m) => m.messageId),
+        groupId: first.groupId,
+        titleHint: choice.title,
+        seriesHint: choice.title,
+        seriesId: targetSeriesId,
+        numberingMode: wireMode,
+        numberingStart: choice.numbering?.startNo,
+        seasonNo: landing.season,
+        contentType: choice.contentType,
+        ...(choice.explicitNumbering
+          ? {
+              explicitNumbering: true,
+              landingRows: (choice.landingRows ?? []).filter((r) =>
+                missing.some((m) => m.messageId === r.messageId)),
+            }
+          : {}),
+      })
+    }
     invalidateCache(cacheKey.seriesDetail(targetSeriesId))
     invalidateCache(cacheKey.seriesListPrefix())
     invalidateCache(cacheKey.mediaListPrefix())
     notifyMediaChanged()
     setToast(t('tg.filterReingestDone', {
-      n: plan.videos.length + plan.photos.length,
+      n: movedCount + plan.unknown.length,
       title: choice.title,
     }))
   })
@@ -4937,41 +4968,9 @@ const LinkEmbeds = memo(function LinkEmbeds({
    *   硬失败同样按「解不出」处理，降级为纯链接，不弹错。
    */
   const inFlight = useRef<Set<string>>(new Set())
-  /**
-   * BUG-1258：链接卡的「修正归属」不能靠 `downloaded` 猜。一次 by-refs 查当前页
-   * 所有预览单元（album 取整组成员），只给查到 itemId 的单元挂纠错出口；晚到
-   * 响应按序号丢弃，避免换规则/滚动后旧计数覆盖新页。
-   */
-  const [ingestedCountByUrl, setIngestedCountByUrl] = useState<Record<string, number>>({})
-  const ingestSeqRef = useRef(0)
-  useEffect(() => {
-    const pairs: { url: string; ref: string }[] = []
-    for (const [url, p] of Object.entries(previews)) {
-      if (!p) continue
-      const members = p.album && p.album.length > 1 ? p.album : [p.item]
-      for (const m of members) pairs.push({ url, ref: `${p.chatId}:${m.id}` })
-    }
-    if (pairs.length === 0) {
-      setIngestedCountByUrl({})
-      return
-    }
-    const seq = ingestSeqRef.current + 1
-    ingestSeqRef.current = seq
-    let cancelled = false
-    void findMediaItemIdsByRefs('tg', [...new Set(pairs.map((x) => x.ref))])
-      .then((ids) => {
-        if (cancelled || seq !== ingestSeqRef.current) return
-        const counts: Record<string, number> = {}
-        for (const { url, ref } of pairs) {
-          if (typeof ids[ref] === 'number') counts[url] = (counts[url] ?? 0) + 1
-        }
-        setIngestedCountByUrl(counts)
-      })
-      .catch(() => {
-        if (!cancelled && seq === ingestSeqRef.current) setIngestedCountByUrl({})
-      })
-    return () => { cancelled = true }
-  }, [previews])
+  /* BUG-1263：修正归属属于 TG 消息自身，绑定 TG ref/组，是 TG 卡片模板的恒定动作。
+   * 显示不依赖 by-refs 登记态、downloaded、缓存任务或任何异步响应：同一模板只有一种
+   * 显示结果。登记态只在点击后的写路径里读取，绝不反向决定入口是否存在。 */
 
   useEffect(() => {
     for (const url of links) {
@@ -5104,9 +5103,9 @@ const LinkEmbeds = memo(function LinkEmbeds({
                           }}
                         />
                       ) : null}
-                      {/* BUG-1258：已入库内容必须有纠错出口。登记态来自 by-refs，
-                          与整组入库互斥；点击只开同一个目标弹窗，不写标题、不重下字节。 */}
-                      {onReingest && (ingestedCountByUrl[url] ?? 0) > 0 ? (
+                      {/* BUG-1263：TG 卡片模板恒定动作。归属只由 TG ref/组决定，
+                          不因登记态/字节态改变；点击后走同一目标弹窗与统一写路径。 */}
+                      {onReingest ? (
                         <TgCardActionButton
                           action="reingest"
                           label={t('tg.filterReingest')}

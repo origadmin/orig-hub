@@ -67,8 +67,11 @@
 | `episode-source-group-quick-view` | 这一条来源的浏览器深链 | 组头 · 快捷区 | 每条来源各自一颗，无合法坐标不渲染；与子项 `episode-source-view-tg-alt` 同源 |
 | `episode-source-mark-dirty`（已退役） | 原写死标脏按钮 | — | BUG-1254/WM4：替换为下方功能标记入口；旧判据已迁移，不得再新增引用 |
 | `episode-source-mark-dirty-alt`（已退役） | 原备用源写死标脏按钮 | — | 同上 |
-| `episode-source-function-marks`（已退役） | 原主版本行功能标记入口 | — | BUG-1259：用户明确「功能标记是问题」，来源行动作条不再渲染；写入口收敛到 `ItemEditDialog` / 媒体库筛选 |
-| `episode-source-alt-function-marks`（已退役） | 原备用源功能标记入口 | — | 同上，主备同口径退役；徽标读数保留 |
+| `episode-source-function-marks` | 主版本来源行功能标记入口（三态 + 自定义 tag） | 媒体 · 剧集详情 · 来源行 · 展开动作区 | BUG-1264 恢复：与 TG 修正归属严格隔离；只写 `watermarkVerdict` / `media_item_tag`，不改 title/contentType |
+| `episode-source-alt-function-marks` | 备用源功能标记入口 | 媒体 · 剧集详情 · 备用源 · 展开动作区 | BUG-1264：与主源同一组件、同口径，只换 alt 后缀 |
+| `episode-source-verdict-original` | 水印三态：标原厂 | 媒体 · 剧集详情 · 功能标记浮层 | BUG-1264 恢复：只写 `watermarkVerdict=1`，不碰 tag/title/contentType |
+| `episode-source-mark-float` | 功能标记非模态浮层 | 媒体 · 剧集详情 · 来源行 | BUG-1264 恢复：点外/Esc 关闭，打开时才读 tags，只读不生成 |
+| `episode-source-tags-apply` | 自定义 tag 覆盖式写入 | 媒体 · 剧集详情 · 功能标记浮层 | BUG-1264 恢复：走 `PUT /api/media/items/:id/tags`，与 verdict 正交 |
 | `episode-source-reingest`（已退役） | 原剧集详情来源行 TG 修正归属入口 | — | BUG-1262：用户裁定「完全不在同一模块的东西胡乱弄到一起」；来源行动作条不再挂 TG 重归弹窗，纠错只在 TG 面板 A/B 面提供 |
 | `episode-source-reingest-alt`（已退役） | 同上（备用源行） | — | BUG-1262：主备同口径退役；媒体来源域仅保留来源查看/切换/文件信息动作 |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
@@ -664,7 +667,7 @@
 | `tg-link-row` | 被引用帖子的折叠行 | TG · 链接卡 · 折叠行 | 与三面折叠行逐字同构；来源芯片不进折叠行，只开合详情 |
 | `tg-link-detail` | 被引用帖子的详情（读数，非入口） | TG · 链接卡 · 展开区 | 来源标识只进详情；跳转唯一出口是 APP 内定位，不得复活 `<a target="_blank">` 网页外跳 |
 | `tg-link-ingest-group` | 这一整个相册组（整组入库） | TG · 链接卡 · 详情 · 动作区 | 仅当后端解出 `album` 才渲染；走 `onIngestGroup` 的 album 入队链路，成员归属取 `preview.chatId` |
-| `tg-link-reingest` | 这条链接卡所指单元的归属（剧集/季/集槽位） | TG · 链接卡 · 详情 · 动作区 | BUG-1258：仅 `findMediaItemIdsByRefs('tg', refs)` 返回 `ingestedCount > 0` 时渲染；与 `tg-filter-reingest` 同一目标弹窗、同一 move-to-slot 写路径，只改归属/槽位，不写标题、不重下字节；同一单元只渲染一颗纠错入口 |
+| `tg-link-reingest` | 这条链接卡所指 TG ref/组的归属（剧集/季/集槽位） | TG · 链接卡 · 详情 · 动作区 | BUG-1263：恒定渲染，绑定 TG ref/组，不因登记/字节/异步结果消失；与 `tg-filter-reingest` 同一目标弹窗，已登记成员只改归属/槽位，未登记成员在同一目标补登记；同一单元只渲染一颗纠错入口 |
 | `guest-token-input` | 访客令牌输入框 | 访客页 · 令牌门 | 无令牌时唯一入口；从 URL `?token=` 捕获到 localStorage 后不再出现；密码框、8 位字母数字、`maxLength=8` |
 | `guest-token-submit` | 提交令牌进入 | 访客页 · 令牌门 | 空输入不提交；Enter 与点击同效；格式错误就地提示，不发请求 |
 | `guest-token-error` | 令牌门错误提示 | 访客页 · 令牌门 | 仅在格式错或 401 后出现；文案为可读中文，不陈述系统错误原文 |
@@ -731,8 +734,8 @@
 | `plugins-builtin-no-uninstall` | 内置组件不可卸载的说明（非入口） | 设置 · 插件管理 · 空态 | BUG-1090：空列表也须解释为什么没有删除按钮 |
 | `plugins-no-uninstallable-hint` | 无可卸载插件的空态容器 | 设置 · 插件管理 | BUG-1090：取不到≠没有；空态不等于「没有插件这回事」 |
 | `tg-filter-all-done` | 所有规则已完成的空态（非入口） | TG · 收集规则 | BUG-1084：与「没有匹配」分开，引导去历史查看 |
-| `tg-filter-reingest` | 打开「修正归属」入口（已有登记成员，含部分登记） | TG · 筛选结果行 | BUG-1109 复报/M16：入口真源是 `findMediaItemIdsByRefs`，不是 `downloaded`；部分登记只重归已登记成员并如实报缺项 |
-| `tg-filter-repair-ingest` | 打开「修复入库」入口（零登记但字节已缓存） | TG · 筛选结果行 | BUG-1109 复报/M16：复用同一入库提交函数整组下发，补建媒体登记；禁止 `downloaded` 冒充已入库 |
+| `tg-filter-reingest` | 打开「修正归属」入口（TG ref/组恒定绑定） | TG · 筛选结果行 | BUG-1263：每个可见单元恒定渲染；不按 `ingestedCount` / `downloaded` / `pickable` 切成第二种按钮；已登记成员 move-to-slot，未登记成员在同一目标弹窗内补登记 |
+| `tg-filter-repair-ingest`（已退役） | 原「修复入库」第二按钮 | — | BUG-1263：与修正归属同模板二选一造成显示混乱；能力合并进唯一 `tg-filter-reingest` 写路径，不得再渲染 |
 | `tg-filter-reingest-target` | 修正弹窗里选定的目标剧集 | TG · 修正归属弹窗 | BUG-1109：显示当次选定的真标题；先证明条目存在，再创建/读取目标剧集，零写入空剧集 |
 | `tg-filter-reingest-confirm` | 确认重归到目标剧集 | TG · 修正归属弹窗 | BUG-1109：全部消息按 ref 查 itemId 逐个 moveItemToSlot；按 TG 发布序落位，零字节重下、标题禁止回退 |
 | `tg-filter-reingest-panel-body` | 修正归属确认弹窗的面板主体 | TG · 修正归属弹窗 | BUG-1162/1022：children 自己就是面板（bg-surface + border + rounded + shadow），杜绝弹窗透明 |
