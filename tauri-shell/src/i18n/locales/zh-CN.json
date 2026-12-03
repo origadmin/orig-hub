@@ -1541,6 +1541,8 @@
   "tg.filterIngest": "入库选中（{n}）",
   "tg.filterSubmittedTag": "已提交入库",
   "tg.filterReingest": "修正归属",
+  "tg.filterRepairIngest": "修复入库",
+  "tg.filterReingestPartialDone": "已把 {n} 条重归到《{title}》，另有 {skip} 条未登记未改动，可再点修复入库补齐",
   "tg.filterReingestTitle": "修正已入库条目的归属剧集",
   "tg.filterReingestHint": "把这条已入库内容的视频、图片与同源项一起重归到新选的剧集媒体库。不重新下载字节，标题保持原样、不会回退。",
   "tg.filterReingestTargetLabel": "重归到剧集",

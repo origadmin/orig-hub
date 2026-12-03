@@ -100,6 +100,17 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 - **暂停监控**：`monitored_channel.paused` 是唯一控制态；暂停保留订阅关系/消息/游标，同步与回溯两腿都跳过该频道，恢复后从原游标续跑。
 - **验收**：`tauri-shell/verify/verify_bug1251_tg_data_flow.cjs`（静态 + 反向证伪 + 真栈 CDP），裁定真源 `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md`。
 
+### 5.2 入库错误后的纠错出口（BUG-1109 复报，2026-12-03）
+
+- **用户裁定**：入库错误后的错误视频必须保留可继续的纠错入口；「已缓存但没有修复入口」= 逻辑链断裂。入口只能由登记态与字节态派生，禁止再拿 `downloaded` 冒充「已入库」。
+- **登记态唯一真源**：`findMediaItemIdsByRefs('tg', refs)` 的返回；`ingestedCount = 已登记成员数`。`downloaded` 只说明 TG 字节在盘，两者不得互相替代。
+- **三态出口**：
+  1. `ingestedCount > 0`（全量或部分登记）：显示「修正归属」`tg-filter-reingest`；部分登记时只重归已登记成员，并在结果里如实报出未登记条数，禁止因缺项整条中止。
+  2. `ingestedCount === 0 && 有已缓存字节`：显示「修复入库」`tg-filter-repair-ingest`；复用普通入库的**同一个提交函数**强制下发整组消息，补建媒体登记，不新开第二套入库逻辑。
+  3. 仍缺字节的单元保持勾选入库路径；不把纠错按钮塞进可勾选单元，避免两套动作抢同一行主位。
+- **禁止条件**：不得再用 `ingestedCount === u.members.length` 作为唯一门槛；零登记但已缓存的单元不得因 `!pickable` 而完全无出口。
+- **判据**：`tauri-shell/verify/verify_bug1109_reassign_series.cjs` 覆盖全量/部分/零登记三态与牙齿；装回旧门槛、删掉零登记出口、恢复「缺项即整条中止」都必须 FAIL + exit 1。
+
 ## 6. 状态语义与判据
 
 - **序列边界判定式**：`playbackSequence(item) ⊆ 包含 item 的 albumUnit`，且 `∀u ∈ 序列: isSameKind(u, item)`。
@@ -121,3 +132,10 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 | 2026-11-13 | 初版：播放序列收窄到当前相册单元；新增 `ViewerItem.delivery` 显式声明；撤销 BUG-137 跨相邻单元连播 | BUG-950 / BUG-951；用户 2026-11-13 截图与「你继续修复」授权 |
 | 2026-11-13 | 序列判定抽为 `domains/tg/playbackSequence.ts` 纯函数模块，`TgPanel` 只消费 `createPlaybackSequence(albumUnits)`；新增带牙验收脚本并登记 MANIFEST | 反向证伪需要可执行旧实现而非静态字符串断言；`accept_tg_playback_sequence_bug950.cjs` 常态 10/10 / teeth 4 红 exit 1 |
 | 2026-12-03 | 新增 §5.1：打开只读快照 / 单一更新入口 / 规则与历史分层 / 未读徽标封顶 / 暂停监控 | BUG-1251；裁定档 `tg-data-flow-and-monitor-assessment-2026-12-03.md`；判据 `verify_bug1251_tg_data_flow.cjs` |
+| 2026-12-03 | 新增 §5.2：入库错误后的三态纠错出口，撤回「整组全登记才可修」的单一门槛 | BUG-1109 复报；用户截图与「修复入口全都不见了」原话；判据 `verify_bug1109_reassign_series.cjs` |
+
+## 讨论节点台账
+
+| 代号 | 原话 / 时机 | 结论 | 落点 |
+|---|---|---|---|
+| `M16` | 2026-12-03 用户 bin 验收：「所有修复入口全都不见了…入库错误后视频完全错误，没有修复入口…整块功能都崩溃了」 | 撤回「只有整组全部登记才挂修正归属」的判据：`downloaded` 与登记态分开；部分登记允许只重归已登记成员并如实报缺项；零登记但有字节必须给「修复入库」出口，且复用同一入库提交函数 | 本文件 §5.2；`TgFilterPanel.tsx`；`verify_bug1109_reassign_series.cjs`；git-bug BUG-1109（重开） |

@@ -1541,6 +1541,8 @@
   "tg.filterIngest": "Ingest selected ({n})",
   "tg.filterSubmittedTag": "Submitted",
   "tg.filterReingest": "Fix series",
+  "tg.filterRepairIngest": "Repair ingest",
+  "tg.filterReingestPartialDone": "Moved {n} item(s) to \"{title}\"; {skip} unregistered item(s) left untouched. Use Repair ingest to finish.",
   "tg.filterReingestTitle": "Re-file ingested item to a series",
   "tg.filterReingestHint": "Move this already-ingested item — with its videos, photos and same-source entries — into the newly selected series in the media library. No bytes are re-downloaded; titles stay as-is and never revert.",
   "tg.filterReingestTargetLabel": "Re-file to series",

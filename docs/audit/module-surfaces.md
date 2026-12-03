@@ -750,7 +750,8 @@
 | TG 插件 | `tg-filter-read-badge` | components/TgPanel.tsx:3728 | 待验 |  |
 | TG 插件 | `tg-filter-notice` | components/TgFilterPanel.tsx:1031 | 待验 |  |
 | TG 插件 | `tg-filter-panel` | components/TgFilterPanel.tsx:696 | 待验 |  |
-| TG 插件 | `tg-filter-reingest` | components/TgFilterPanel.tsx:814 | 待验 |  |
+| TG 插件 | `tg-filter-reingest` | components/TgFilterPanel.tsx:1309 | 待验 | BUG-1109 复报：部分登记也显示，只重归已登记成员 |  |
+| TG 插件 | `tg-filter-repair-ingest` | components/TgFilterPanel.tsx:1319 | 待验 | BUG-1109 复报：零登记但有缓存字节时的纠错出口 |  |
 | TG 插件 | `tg-filter-reingest-confirm` | components/TgFilterPanel.tsx:1067 | 待验 |  |
 | TG 插件 | `tg-filter-reingest-target` | components/TgFilterPanel.tsx:1053 | OK | BUG-1109 · N1: 修正归属弹窗的目标剧集展示，CDP 断言真实可见文本 |
 | TG 插件 | `tg-filter-remove` | components/TgPanel.tsx:3541 | 待验 |  |

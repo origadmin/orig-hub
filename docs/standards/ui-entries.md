@@ -729,7 +729,8 @@
 | `plugins-builtin-no-uninstall` | 内置组件不可卸载的说明（非入口） | 设置 · 插件管理 · 空态 | BUG-1090：空列表也须解释为什么没有删除按钮 |
 | `plugins-no-uninstallable-hint` | 无可卸载插件的空态容器 | 设置 · 插件管理 | BUG-1090：取不到≠没有；空态不等于「没有插件这回事」 |
 | `tg-filter-all-done` | 所有规则已完成的空态（非入口） | TG · 收集规则 | BUG-1084：与「没有匹配」分开，引导去历史查看 |
-| `tg-filter-reingest` | 打开「修正归属」入口（仅整组已登记行） | TG · 筛选结果行 | BUG-1109 复报：入口真源是 `findMediaItemIdsByRefs`，不是 `downloaded`；视频/图片/内容全部已入库才可点 |
+| `tg-filter-reingest` | 打开「修正归属」入口（已有登记成员，含部分登记） | TG · 筛选结果行 | BUG-1109 复报/M16：入口真源是 `findMediaItemIdsByRefs`，不是 `downloaded`；部分登记只重归已登记成员并如实报缺项 |
+| `tg-filter-repair-ingest` | 打开「修复入库」入口（零登记但字节已缓存） | TG · 筛选结果行 | BUG-1109 复报/M16：复用同一入库提交函数整组下发，补建媒体登记；禁止 `downloaded` 冒充已入库 |
 | `tg-filter-reingest-target` | 修正弹窗里选定的目标剧集 | TG · 修正归属弹窗 | BUG-1109：显示当次选定的真标题；先证明条目存在，再创建/读取目标剧集，零写入空剧集 |
 | `tg-filter-reingest-confirm` | 确认重归到目标剧集 | TG · 修正归属弹窗 | BUG-1109：全部消息按 ref 查 itemId 逐个 moveItemToSlot；按 TG 发布序落位，零字节重下、标题禁止回退 |
 | `tg-filter-reingest-panel-body` | 修正归属确认弹窗的面板主体 | TG · 修正归属弹窗 | BUG-1162/1022：children 自己就是面板（bg-surface + border + rounded + shadow），杜绝弹窗透明 |
