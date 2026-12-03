@@ -391,13 +391,14 @@
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
 | `docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md` | tg | shell | decided | 2026-11-24 | 否 | tauri-shell/src/components/tg/TgCardSpec.tsx（viewMedia/primaryAction）、tauri-shell/src/components/tg/TgMediaCard.tsx（onMediaActivate/primaryAction）、tauri-shell/src/components/TgPanel.tsx（入库主位/相册单层网格/服务消息弱化）、docs/rules/tg-card-standard.md §5、tauri-shell/verify/verify_tg_card_standard.cjs（+2 牙） |
+| `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md` | tg | engine+shell | draft | 2026-12-03 | 否 | — |
 | `docs/design/decisions/tg-db-capability-and-plugin-security-review-2026-11-26.md` | tg-db-and-plugin-security | engine+shell | draft | 2026-11-26 | 否 | 无（本轮只出文档） |
 | `docs/design/decisions/tg-filter-precise-filter-evaluation-2026-11-26.md` | tg | engine+shell | draft | 2026-11-26 | 否 | 本档（问题评估与方案对比，不改产品代码） |
 | `docs/design/decisions/tg-ingest-surface-unification-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/tg-media-confusion-assessment-handover-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/decisions/tg-media-unified-style-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/tg-media-ux-confusion-assessment-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
-| `docs/design/decisions/tg-plugin-parity-assessment-2026-12-03.md` | — | — | draft | 2026-12-03 | 否 | 无 |
+| `docs/design/decisions/tg-plugin-parity-assessment-2026-12-03.md` | tg | engine+shell | draft | 2026-12-03 | 否 | — |
 | `docs/design/decisions/tg-plugin-reference-assessment-2026-12-01.md` | governance | engine+shell | draft | 2026-12-01 | 否 | 无（本轮只做查证 + 评估 + 完整方案，未改产品代码） |
 | `docs/design/decisions/tg-plugin-reference-migration-correction-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | docs/design/decisions/module-restructure-2026-10-13/08-plugin-architecture.md；BUG-1095 |
 | `docs/design/decisions/tg-plugin-reference-migration-plan-2026-11-19.md` | governance | engine+shell | draft | 2026-11-19 | 否 | 待落地：orig-daemon plugins/routes/state、shell TemplateRenderer/PluginPage/api/daemon、orig-tg 适配层 |
