@@ -87,7 +87,7 @@
 | BUG-1242 (`4cf7da7`) | 生成图面板 `preview-frames-status`/`-reason`；换图 hint；共享设置 hint | 「未生成 未生成浏览图」二次说明，项目大量存在 | `REDUNDANT_REASON_KEYS` 状态同义 reason 不渲染；`coverPickHint`/空态/`share.saveHint` 去掉复述 UI 的句子（12 语种）；规则 `dev.md §7.6` | `check-copy-redundancy.py` 常态 OK、`--self-test` 9/9（三组反向必红） | `stage:验证` |
 | BUG-1243 (`ac3d1a7`) | 媒体库卡片 `series-card`、剧集列表、条目详情 | 坏图裸露浏览器破图 ICON | `CoverImage` 内置失败占位（按 kind 给图标）+ `src` 变化复位；`EpisodeList`/`ItemDetailDialog` 改用 `CoverImage` | `verify_bug1243_image_fallback.cjs` 静态+牙齿 11/11、真栈 8/8（注入 404 必现占位） | `stage:验证` |
 | BUG-1244 (`ed2739e`) | 规则层（无 UI） | dev 栈启动/编译/真栈验证被写成用户职责 | `bug-lifecycle.md` 边界纪律第 0 条 + B 类改名「bin UAT」；`bug-flow-standard.md` 介入点② 改「bin 验收」+「不起 dev、不编译」；`AGENTS.md` 写用户原话；其余 4 档 `dev/bin 验收`→`bin/ 验收` | `check-dev-bin-boundary.py` 常态 OK、`--self-test` 7/7 | `stage:验证` |
-| BUG-1245 (`d8f808f`) | 设置 · 插件（内置 Telegram vs tg-ref） | 插件化未达功能对等 | 评估档：35 vs 8 端点差异矩阵；宿主需补 H1 mutate / H2 queue / H3 session / H4 事件 / H5 返回栈；P0–P3 改造清单 | 评估档 `tg-plugin-parity-assessment-2026-12-03.md`（check-docs 通过） | `stage:方案评审`（待拍板 P0 顺序 + H1 权限边界） |
+| BUG-1245 (`d8f808f`) | 设置 · 插件（内置 Telegram vs tg-ref）；插件页布局（追加） | ①插件化未达功能对等；②**插件页界面布局「完全不可用」**（追加） | ①评估档：35 vs 8 端点差异矩阵；宿主需补 H1 mutate / H2 queue / H3 session / H4 事件 / H5 返回栈；P0–P3 改造清单。②§七：真栈实测 L1 封面区无条件渲染（tg-ref 卡 232×366 中 220px 是 `▣` 空洞）/ L2 card 布局绕过列类型渲染器（时间渲染成 1795420990）/ L3 元信息 10px + `pinned` 直出布尔 / L4 加载态与空态同现 / L5 drill 页混进一级页签且无返回 / L6 空态不区分服务未运行；对策 = 下沉 P1–P7 宿主原语，不做单点修复 | ①评估档 §一–§六；②同档 §七 + 探针 `_probe_bug1245_plugin_layout.cjs`（4 张真栈截图 + 几何 JSON）；判据 C1–C8（L0 可先绿 C1–C4/C7/C8） | `stage:方案评审`（待拍板：P0 顺序 / H1 权限边界 / 布局是否按 L0→L3 顺序） |
 
 > **职责纠偏（BUG-1244 的直接后果）**：本轮 dev 栈 5180 已由 AI 自起并跑完真栈 CDP（27/27 + 8/8），
 > 不再把「起 dev / 编译 / 看 5180」写给你。你只需在 `bin/` 上验收观感。
