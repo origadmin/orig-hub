@@ -144,3 +144,15 @@
 
 > BUG-1256 与 BUG-1257 同批交付：提交 `cbcde32b`（功能）+ `00ace893`（文档同步），bin 三件套 22:17:43 重出，`check-delivery.py` PASS。
 > 截图证据 `.bugs/BUG-1256/shot-reopen-2026-12-03.png`、`.bugs/BUG-1257/shot-2026-12-03.png`。
+
+## 十、2026-12-04 凌晨：回退链复报与冻结扩面
+
+> 本段只登记已发生事实与当前阶段，不替用户签收；`fixed` ≠ `closed`。三条新报障均发生在 BUG-1265 冻结令交付 bin（02:36 `dc166adc`）之后。
+
+| BUG | 页面 · 控件定位 | 现象（源码 / 真栈实测） | 对策内容 | 判据 | 当前 stage |
+|---|---|---|---|---|---|
+| BUG-1268 (`b86fe50`) | 媒体库剧集封面 / 换图器「选择图片」 | 雪碧图生成后 `persist_browse_poster()` 把中间帧写 `media_item.poster`；无 `cover_item_id` 时 `list_series_filtered()` 取该 `poster` 当剧集封面；换图候选只列 `media_item` 实体，data-URI 浏览图不是实体 ⇒ 看不见也选不到 | 未改代码。字段双语义（浏览缓存 / 用户封面）需规格先行；决策档 `regression-freeze-expansion-2026-12-04.md` M2 | 候选列表必须解释并覆盖当前实际封面来源；派生浏览图不得静默改写 `cover_item_id`；装回旧行为必红 | `stage:记录`（待规格） |
+| BUG-1269 (`5f358e1`) | TG 收藏（Saved Messages）· t.me 链接卡 | `GET /api/tg/link` 真栈 200 且解出 album；`LinkEmbeds` 的 `缓存入库/整组入库` 接线在且 `dc166adc` 未碰；自动归档 `has_media=false` 纯链接不入队（BUG-726 起） | 未改代码。先分清 A 自动透传缺失 / B 手动按钮失效；需用户补一条「自动还是点击」事实 | A：只入队预览解出的媒体成员，不得入队链接消息本身；B：点击必须捕获唯一入队端点与任务 id；两者都要 presence + absence + 牙齿 | `stage:记录`（待事实） |
+| BUG-1270 (`9230fbe`) | 下载行 ·「入库中」/ 取消 / 删除 | `TaskRow.tsx` 头部 `items-start`，徽标在标题行 `items-center`，动作按钮在右侧块 `items-center`，垂直上下文不同 ⇒ 三枚不在同一基线；截图 `.bugs/BUG-1270/shot-2026-12-04-01.png` | 未改代码。只动 `TaskRow.tsx`，把徽标并入同一视觉动作行；禁用 CSS 位移硬凑 | CDP 量徽标与首枚动作按钮中心 Y 差 ≤ 2px；引擎行 / TG 行 / 长标题各测；装回旧结构必红 | `stage:记录`（待规格） |
+
+> 治理：BUG-1265（`1d824f0`）已追加复报评论，冻结范围从「跨模块搬移」扩到「跨语义复用字段 / 同骨架多对齐容器」；判据最小集新增「同域既有能力 presence」；上一提交触及域再出新 BUG 时先 revert 再修。决策档 `docs/design/decisions/regression-freeze-expansion-2026-12-04.md`（M1–M5，draft，待用户按编号确认扩面）。
