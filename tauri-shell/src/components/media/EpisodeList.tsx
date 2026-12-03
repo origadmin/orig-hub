@@ -3,6 +3,7 @@ import type { MediaEpisode } from '../../api/media'
 import { mediaItemUrl } from '../../api/media'
 import { cn } from '../../lib/utils'
 import { coverFit, fmtDuration } from '../../lib/tgmedia'
+import { CoverImage } from './CoverImage'
 import { useTranslation } from '../../i18n'
 import { sortEpisodes } from '../../hooks/useSeriesDetail'
 import { seriesLabel } from '../../lib/displayTitle'
@@ -245,12 +246,15 @@ export function EpisodeList({
                     )}
                     title={t('player.photoLabel')}
                   >
-                    <img
+                    {/* BUG-1243：裸 <img> 换成 CoverImage —— 加载失败落统一占位，
+                        不再把浏览器破图图标裸露在剧集列表里。 */}
+                    <CoverImage
                       src={ep.poster ?? mediaItemUrl(ep.itemId)}
                       alt={ep.title || t('player.photoLabel')}
-                      loading="lazy"
+                      kind={ep.kind}
                       /* 图片完整显示、不裁切（coverFit：photo → object-contain） */
-                      className={cn('h-full w-full', coverFit(ep.kind))}
+                      fit={coverFit(ep.kind)}
+                      className="h-full w-full"
                     />
                   </span>
                 ) : (

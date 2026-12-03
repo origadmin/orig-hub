@@ -64,7 +64,7 @@ enforced-by: `scripts/bug_flow_stack.py` + `scripts/hooks/pre-push` + CI `regist
 
 **P1 状态不可跳跃**：迁移到 N+1 前，N 的出口条件必须已在实体中可检出（`bug-lifecycle.md §一` 硬约束）。
 **P2 完成 ≠ 关闭**：`stage:完成` 只表示 AI 认为修好；关闭由用户按编号签收。
-**P3 阶段一律由 AI 推进**，用户只负责 dev/bin 验收与真冲突拍板。
+**P3 阶段一律由 AI 推进**，用户只负责 `bin/` 验收与真冲突拍板（dev 栈启动/编译/真栈验证归 AI）。
 
 ## 3. 正文机器可解析格式（新实体的必填头部）
 

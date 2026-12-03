@@ -40,7 +40,10 @@ import sys
 from pathlib import Path
 
 LOCALES_DIR = Path(__file__).resolve().parent.parent / "tauri-shell" / "src" / "i18n" / "locales"
-REFERENCE = "zh-CN.json"
+# BUG-1239：翻译源改为 en-US（用户 2026-12-03「以英语为基础」）；缺键回退基准
+# 仍是 zh-CN（DEFAULT_LANGUAGE，本次不变）。REFERENCE 只用于 {placeholder} 一致性比对，
+# en-US 与 zh-CN 的 key/占位符本就 1:1，切换不影响既有语言包。
+REFERENCE = "en-US.json"
 PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 
 # Keys whose `{...}` are NOT i18n placeholders but *documented template syntax*

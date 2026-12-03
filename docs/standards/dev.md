@@ -83,19 +83,33 @@ enforced-by: AGENTS.md（强制引用）+ 门禁脚本 + 验收探针
 4. 「已安装」只认可执行证据：`git hook run commit-msg -- <msgfile>` 必须真的执行；
    用一条中文提交信息验红、一条英文验绿（同一环境内两条都要成立，只验一条会被恒拒/恒过骗过）。
 
-## 7. 文案与语种：加一个语言包，不改代码（BUG-236 / BUG-141）
+## 7. 文案与语种：加一个语言包，不改代码（BUG-236 / BUG-141 / BUG-1239）
 
 1. **新增语种 = 放一个文件**：`tauri-shell/src/i18n/locales/<BCP-47>.json`（如 `de-DE.json`）。
    语言包的键集合由目录自动发现（`import.meta.glob`），语言选择列表、缺键回退链
    （当前语种 → `zh-CN` → 调用方 fallback → key）都在 `i18n/index.ts` 一处，无需改代码。
-2. 新语种必须**键完备**：缺的键运行期会回退 `zh-CN`（不会渲染空白），但
+2. **翻译源 = en-US**（BUG-1239，用户 2026-12-03「以英语为基础」）：新语种从 `en-US.json`
+   派生键与占位符；`scripts/check-i18n-keys.py` 的 `REFERENCE=en-US.json`，占位符一致性以英语为准。
+   注意**翻译源 ≠ 默认语种**：默认语种与缺键回退仍是 `zh-CN`（用户「默认仍中文」），`DEFAULT_LANGUAGE` 不动。
+3. 新语种必须**键完备**：缺的键运行期会回退 `zh-CN`（不会渲染空白），但
    `python scripts/check-i18n-keys.py` 按所有语种的并集比对，缺键即红 —— 回退是兜底，
    不是「可以只翻一半」的许可。该门禁同时校验占位符一致（`{name}` 改名会直出花括号）与空值。
-3. **禁止硬编码文案**：`python scripts/check_i18n_hardcoded.py` 扫描非注释行的中文字面量；
+   **骨架中间态**：`scripts/gen_locale_skeleton.py` 从 en-US 生成 12 语种骨架（全量键 +
+   高频核心词真译 + 其余继承英语），门禁绿只证明结构完备，不证明译文覆盖；后续补译只改对应 JSON 的值。
+4. **禁止硬编码文案**：`python scripts/check_i18n_hardcoded.py` 扫描非注释行的中文字面量；
    新增/修改 UI 文案一律 `t('ns.key')` 并同时补 `zh-CN` / `en-US`。
-4. 组件内用 `useTranslation()`（订阅 `settings.language`），不要裸 `t()`
+5. 组件内用 `useTranslation()`（订阅 `settings.language`），不要裸 `t()`
    —— `t` 不订阅语言，被 `memo` 包住的组件切语种不会重渲染。纯函数模块可以用 `t()`
    （调用方组件负责订阅）。
+6. **禁止二次说明（BUG-1242，用户 2026-12-03）**：用户原话「脱裤子放屁式说明仍然存在，
+   且项目中大量存在。『未生成 未生成浏览图』二次说明」。
+   - **状态词与原因词不得同义并列**：状态徽标已经说过的结论，`reason` / `hint` 不许再说一遍。
+     实现见 `SeriesDetail.tsx::REDUNDANT_REASON_KEYS` —— 与状态同义的 reason key 直接不渲染，
+     只有「状态之外还能多给信息」的才占文本节点。
+   - **说明文案不许复述 UI 结构**：`xxxHint` 里不写「图来自 A 或 B」「先选 X 再选 Y」这类
+     把屏幕上已有的按钮念一遍的句子。说明只讲**用户看不见的规则**（如「不会重新生成」）。
+   - **`base` 与 `baseHint` 不得语义重合**：前者是结论、后者只能是结论之外的补充。
+     判据 `python scripts/check-copy-redundancy.py`（字符重合度 > 0.75 即红 + 复述 UI 的句式黑名单）。
 
 ## 三级验收（BUG-402，2026-10-23 用户裁定）
 

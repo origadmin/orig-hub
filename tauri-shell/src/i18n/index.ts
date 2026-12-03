@@ -30,10 +30,24 @@ export const DEFAULT_LANGUAGE = 'zh-CN'
  */
 export type Language = string
 
-/** 少数语种的自称（其余由 `Intl.DisplayNames` 给本族语名，缺能力时回退语种码）。 */
+/**
+ * 语种自称（BUG-1239：8 国基础语种）。
+ * 手写覆盖保证在无 `Intl.DisplayNames` 的老运行时里也显示正确本族语名；
+ * 其余语种由 `languageLabel()` 走 `Intl.DisplayNames` 兜底。
+ */
 const LANGUAGE_LABELS: Record<string, string> = {
   'zh-CN': '简体中文',
   'en-US': 'English',
+  'ja-JP': '日本語',
+  'ko-KR': '한국어',
+  'zh-TW': '繁體中文',
+  'de-DE': 'Deutsch',
+  'fr-FR': 'Français',
+  'es-ES': 'Español',
+  'ru-RU': 'Русский',
+  'zh-HK': '繁體中文（香港）',
+  'th-TH': 'ไทย',
+  'vi-VN': 'Tiếng Việt',
 }
 
 /** 构建期收集的全部语言包：键 = 文件路径，值 = 该 JSON 的 default 导出。 */
@@ -73,14 +87,39 @@ export const SUPPORTED_LANGUAGES: { value: Language; label: string }[] = [
     .sort((a, b) => a.localeCompare(b)),
 ].map((code) => ({ value: code, label: languageLabel(code) }))
 
-/** 按浏览器环境推断默认语言（无需持久化时也给出合理默认值） */
+/**
+ * 按浏览器/系统语言推断默认语言（BUG-1239「读取系统语言显示正确的语言」）。
+ *
+ * 匹配优先级（从精确到宽松，全部只在**已装语种**里找，绝不返回不存在的码）：
+ *  1. 精确码：`zh-TW` → `zh-TW`（不再被旧 `startsWith('zh')` 霸道归到 zh-CN）；
+ *  2. 语言族优先保留地区变体：`zh-HK` 未装时退到 `zh-TW`（同族繁体），
+ *     而不是落到简体 zh-CN；`de-AT` → `de-DE`；
+ *  3. 仅语言前缀匹配：`fr` → `fr-FR`；
+ *  4. 都不中 → en-US（翻译源/国际通用兜底），再不济 DEFAULT_LANGUAGE。
+ */
 export function detectLanguage(): Language {
   if (typeof navigator === 'undefined') return DEFAULT_LANGUAGE
   const nav = navigator.language?.toLowerCase() ?? ''
-  if (nav.startsWith('zh')) return 'zh-CN'
-  // 浏览器语言与已装语言包前缀相同（如 de-AT → de-DE）时直接用该语种
-  const hit = Object.keys(MESSAGES).find((code) => code.toLowerCase().split('-')[0] === nav.split('-')[0])
-  return hit ?? (MESSAGES['en-US'] ? 'en-US' : DEFAULT_LANGUAGE)
+  const codes = Object.keys(MESSAGES)
+  // 1. 精确码（大小写不敏感）
+  const exact = codes.find((code) => code.toLowerCase() === nav)
+  if (exact) return exact
+  const lang = nav.split('-')[0]
+  // 2. 中文地区变体按书写体系分流：港澳用繁体(zh-TW)，其余中文地区用默认简体(zh-CN)。
+  //    关键：不再让 `zh-*` 一律落到 zh-CN，也不让 zh-HK 误落简体。
+  if (lang === 'zh') {
+    const traditional = nav === 'zh-hk' || nav === 'zh-mo' || nav === 'zh-tw'
+    if (traditional) {
+      const tw = codes.find((code) => code.toLowerCase() === 'zh-tw')
+      if (tw) return tw
+    }
+    return 'zh-CN'
+  }
+  // 3. 同语言族（de-AT → de-DE；fr-BE → fr-FR；es-MX → es-ES）：取同前缀的任一已装语种
+  const family = codes.find((code) => code.toLowerCase().split('-')[0] === lang)
+  if (family) return family
+  // 4. en-US 兜底（翻译源），最后才是 DEFAULT_LANGUAGE
+  return MESSAGES['en-US'] ? 'en-US' : DEFAULT_LANGUAGE
 }
 
 /**

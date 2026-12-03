@@ -86,7 +86,7 @@
 | 挡板 | 旧行为 | 新行为（不中断） |
 |---|---|---|
 | 冲突待确认（`bug-lifecycle.md §二`） | 停下等回复 | 按 `AGENTS.md §8` 三段式提醒发出 → 该项标 `BLOCKED:CONFIRM` → **立即取下一条**。确认前**仍禁止**改旧档/关旧号/按新结论动代码 |
-| dev/bin 验收确认（用户唯一动作，§一阶段机「关闭」） | 停下 | 当轮能回就标 `WAIT:USER`，备好可直接复制的命令；用户明示「异步确认」或当轮未回则转 `WAIT:ASYNC`（§七.6）→ 继续下一项。`fixed` 与 `closed` 不混 |
+| `bin/` 验收确认（用户唯一动作，§一阶段机「关闭」） | 停下 | 当轮能回就标 `WAIT:USER`，备好可直接复制的命令；用户明示「异步确认」或当轮未回则转 `WAIT:ASYNC`（§七.6）→ 继续下一项。`fixed` 与 `closed` 不混 |
 | **异步批量确认**（`WAIT:ASYNC`，2026-12-02 裁定） | 每条都等回复，队列被已修项淹没 | 平时**不跑会话、不按沉默关闭**；只在用户说「批量确认」时按编号 OK/NG，OK 才关、NG 退回。工具 `scripts/bug_async_confirm.py` |
 | **bin 更新时用户正在用**（`dev-efficiency.md §二`） | 停下，或直接覆盖 / 停 orig-tg | 只读 `bin-update.py probe` → §8 三段式提醒 → `prepare` 落同目录 `<exe>.pending` → 标 `WAIT:USER:REPLACE` → **立即取下一条**；同意走 `apply`/`watch`，取消走 `cancel` 标 `CANCELLED`。任一路径**不杀进程、不重启、不改代码** |
 | 常驻服务 start/stop/restart（用户 2026-11-05 裁定） | 停下 | 同上；AI 只做只读探查（netstat / Get-CimInstance / GraphQL query），**不代跑、不查杀** |

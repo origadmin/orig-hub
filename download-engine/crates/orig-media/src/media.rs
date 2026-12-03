@@ -7295,21 +7295,44 @@ impl Store {
         let stmt = self
             .conn
             .prepare(
+                // BUG-1236（用户 2026-12-03「其他图片层来源不明」）：归属有**两条**来源 ——
+                // ① 图片挂图：media_episode_image → media_episode → media_series；
+                // ② 视频本体：media_episode.item_id 直接指向 media_item。
+                // 旧实现只查 ①，于是 75 个 video 候选 owner 全 null，前端只能显示
+                // 「视频（取帧作封面）」而说不出是哪部剧 —— 层里出现无名条目正是用户报的混乱。
+                // 用 COALESCE(挂图归属, 视频归属) 两条都覆盖。
                 "SELECT i.id, COALESCE(i.title, ''), i.file_path, i.kind,
-                        (SELECT s.id FROM media_episode_image im
-                           JOIN media_episode e ON e.id = im.episode_id
-                           JOIN media_series s ON s.id = e.series_id
-                          WHERE im.item_id = i.id
-                          ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1) AS owner_sid,
-                        (SELECT s.title FROM media_episode_image im
-                           JOIN media_episode e ON e.id = im.episode_id
-                           JOIN media_series s ON s.id = e.series_id
-                          WHERE im.item_id = i.id
-                          ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1) AS owner_title,
-                        (SELECT e.episode_no FROM media_episode_image im
-                           JOIN media_episode e ON e.id = im.episode_id
-                          WHERE im.item_id = i.id
-                          ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1) AS owner_no
+                        COALESCE(
+                          (SELECT s.id FROM media_episode_image im
+                             JOIN media_episode e ON e.id = im.episode_id
+                             JOIN media_series s ON s.id = e.series_id
+                            WHERE im.item_id = i.id
+                            ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1),
+                          (SELECT s.id FROM media_episode e
+                             JOIN media_series s ON s.id = e.series_id
+                            WHERE e.item_id = i.id
+                            ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1)
+                        ) AS owner_sid,
+                        COALESCE(
+                          (SELECT s.title FROM media_episode_image im
+                             JOIN media_episode e ON e.id = im.episode_id
+                             JOIN media_series s ON s.id = e.series_id
+                            WHERE im.item_id = i.id
+                            ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1),
+                          (SELECT s.title FROM media_episode e
+                             JOIN media_series s ON s.id = e.series_id
+                            WHERE e.item_id = i.id
+                            ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1)
+                        ) AS owner_title,
+                        COALESCE(
+                          (SELECT e.episode_no FROM media_episode_image im
+                             JOIN media_episode e ON e.id = im.episode_id
+                            WHERE im.item_id = i.id
+                            ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1),
+                          (SELECT e.episode_no FROM media_episode e
+                            WHERE e.item_id = i.id
+                            ORDER BY e.season ASC, e.episode_no ASC, e.id ASC LIMIT 1)
+                        ) AS owner_no
                    FROM media_item i
                   WHERE i.kind IN ('photo', 'video')   -- BUG-960 A: video 可取帧作封面
                     AND NOT EXISTS (SELECT 1 FROM media_episode_image im2

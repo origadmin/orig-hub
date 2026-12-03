@@ -57,7 +57,7 @@
 **「开始」即启动连续处理循环**：触发词 `开始` / `继续` / `全做` / `开工` 一律直接按队列干活，
 **不再询问**「先做哪个 / 是否授权」。队列台账 `docs/bugs/QUEUE.md` 由
 `python scripts/check-flow.py --sync` 生成（`§6.2` 本地生成物，不入库）。
-**等确认、等 dev/bin 验收、等常驻服务重启、等 push 批准都不许中断回合**：
+**等确认、等 `bin/` 验收、等常驻服务重启、等 push 批准都不许中断回合**：
 该项挂 `BLOCKED:CONFIRM` / `WAIT:USER`，队列立即取下一条；只在 `READY=0` 时停下汇报，
 汇报是续跑点，用户回一条即自动恢复该项。规格 `docs/rules/continuous-flow.md`。
 **`WAIT:ASYNC` 是异步确认挂起态**（2026-12-02 裁定）：平时不跑会话、不按沉默关闭，
@@ -136,7 +136,10 @@
   见 `docs/rules/bug-registry.md`。索引表本身在 `docs/bugs/README.md`。
 - **生命周期（2026-11-06 用户裁定，同日 6 条纠正修订）**：`status`（git-bug 权威）回答「修没修完」，
   `stage` 回答「凭什么这么修」＝记录→分析→讨论→方案评审→确定→执行→完成→关闭（旁路 回退→分析、作废）。
-  **阶段一律由 AI 推进，用户只负责 dev/bin 验收确认**；阶段记在 git-bug `stage:*` 标签 + 迁移评论，
+  **阶段一律由 AI 推进；用户只对 `bin/` 双击验收确认（2026-12-03 用户裁定）**：用户原话
+  「dev 是你测试负责的任务，bin 才是我验收的，编译都是你负责。这是任务职责不允许越权，我不编译。」
+  ⇒ **dev 栈启动、编译、真栈 CDP/截图验证、`deliver.sh` 出 bin 全是 AI 的活**；把「起 dev / 编译 / 看 5180」
+  写成用户职责属越权。阶段记在 git-bug `stage:*` 标签 + 迁移评论，
   **不在 md 新增字段**（`check-bugs.py` 的 `NOW_FIELD_NAMES` 不认的字段会静默失效）。
   产物与退出通道复用既有标准（`bug-registry.md §一`、`acceptance-flow.md §4`、§3 状态机 `wontfix/closed`），不自造。
   规格 `docs/rules/bug-lifecycle.md`，门禁 `scripts/check-bug-lifecycle.py`。

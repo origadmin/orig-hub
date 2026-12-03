@@ -12,6 +12,7 @@ import {
   sourceLabelKey,
 } from '../../lib/mediaSources'
 import { resolveDisplayName } from '../../lib/displayName'
+import { CoverImage } from './CoverImage'
 
 /**
  * **内容详情**（BUG-403）—— 文件管理里单击一行的落地动作。
@@ -118,9 +119,19 @@ export function ItemDetailDialog(props: {
                 📄
               </span>
             ) : item.kind === 'photo' ? (
-              <img src={mediaItemUrl(item.id)} alt="" className="h-full w-full object-contain" />
+              <CoverImage
+                src={mediaItemUrl(item.id)}
+                kind="photo"
+                fit="object-contain"
+                className="h-full w-full"
+              />
             ) : item.poster ? (
-              <img src={item.poster} alt="" className={`h-full w-full ${coverFit(item.kind)}`} />
+              <CoverImage
+                src={item.poster}
+                kind={item.kind}
+                fit={coverFit(item.kind)}
+                className="h-full w-full"
+              />
             ) : (
               <span className="flex h-full w-full items-center justify-center text-2xl text-muted">
                 {item.kind === 'video' ? '🎬' : item.kind === 'audio' ? '🎵' : '📄'}

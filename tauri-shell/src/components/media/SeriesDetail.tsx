@@ -130,6 +130,23 @@ const PREVIEW_STATUS_KEYS: Record<SpriteViewStatus, string> = {
 }
 
 /**
+ * BUG-1242（用户 2026-12-03「未生成 未生成浏览图」二次说明，项目大量存在）：
+ * 这些 reason 与状态词**同义**，状态徽标已经说过一遍，再渲染 reason 就是复述。
+ * 只有「状态之外还能多给信息」的 reason（清单损坏 / 帧号越界 / 图片缺失 / 未知）
+ * 才值得再占一个文本节点。新增状态词时必须同步检查是否让某条 reason 变冗余。
+ */
+const REDUNDANT_REASON_KEYS: ReadonlySet<string> = new Set([
+  'media.previewFrames.reasonNotGenerated',
+  'media.previewFrames.reasonPosterMissing',
+  'media.previewFrames.notApplicable',
+  'media.previewFrames.notFound',
+  'media.previewFrames.disabled',
+  'media.previewFrames.noFfmpeg',
+  'media.previewFrames.exhausted',
+  'media.previewFrames.throttled',
+])
+
+/**
  * BUG-1085：来源行的「一眼见真」徽标。未标（0/undefined）不渲染 ——
  * 只有用户主动确认过的三态事实才配出现在来源选择界面上；自动检测尚未实现，
  * 绝不把缺省值显示成「原厂优质」。
@@ -431,7 +448,7 @@ import { DialogShell } from '../ui/dialog'
 import { RowCheckbox } from '../ui/selection-bar'
 import { addPollLane } from '../../lib/poller'
 import { describeUiError } from '../../lib/tgReason'
-import { describeSpriteReason } from '../../lib/spriteReason'
+import { describeSpriteReason, classifySpriteReason } from '../../lib/spriteReason'
 import { useTranslation } from '../../i18n'
 
 /**
@@ -2038,9 +2055,18 @@ export function SeriesDetail(props: {
     detail.episodes.find((e) => e.id === pickEpisodeId) ?? cur ?? detail.episodes[0] ?? null
 
   /** 本剧已用的图片条目（「其他剧集」层不重复列出本剧的图） */
+  /**
+   * BUG-1236（用户 2026-12-03「其他图片层混进本剧视频」）：本剧**视频本体**也属「本剧」，
+   * 必须一起排除。旧实现只收集 `ep.images`，于是本剧视频条目落在「其他图片」层 ——
+   * 那一层是「别的剧的图」，出现本剧视频既违背层语义，又让用户在本该「换一张别的图」
+   * 的地方看到「点我生成本集帧图」，是换图器最典型的认知混乱。
+   */
   const ownImageIds = (() => {
     const s = new Set<number>()
-    for (const ep of detail.episodes) for (const img of ep.images ?? []) s.add(img.itemId)
+    for (const ep of detail.episodes) {
+      if (ep.itemId > 0) s.add(ep.itemId)
+      for (const img of ep.images ?? []) s.add(img.itemId)
+    }
     for (const g of detail.album ?? []) for (const img of g.images) s.add(img.itemId)
     return s
   })()
@@ -5495,8 +5521,19 @@ export function SeriesDetail(props: {
       */}
       {coverPickOpen ? (
         <ImagePickerDialogShell
-          title={t('media.series.coverPick')}
-          hint={t('media.series.coverPickHint')}
+          /* BUG-1236（用户 2026-12-03）：受体由入口决定，弹窗内不再切换。
+             三个入口（剧集封面 / 本集主图 / 生成图面板）都显式传 target，
+             再摆一行「剧集封面 / 本集主图」让用户重选 = 冗余，且切了受体
+             候选层不重算 ⇒「这个好了那个坏」的死循环。标题直接写明受体。 */
+          title={
+            pickTarget === 'cover'
+              ? `${t('media.series.coverPick')} · ${t('media.series.coverTargetCover')}`
+              : `${t('media.series.coverPick')} · ${
+                  pickEp
+                    ? t('media.series.episodeIndex', { n: pickEp.episodeNo })
+                    : t('media.series.coverTargetEpisode')
+                }`
+          }
           onClose={() => setCoverPickOpen(false)}
           overlayClosable={!coverSaving}
           testId="series-cover-picker"
@@ -5523,35 +5560,69 @@ export function SeriesDetail(props: {
           }
         >
 
-            {/* 受体（C3）：剧集封面 / 本集主图 —— 两次独立的选择，同一个「选一张」动作。 */}
-            <div className="mb-2 flex flex-wrap items-center gap-1" data-testid="series-cover-target">
-              <button
-                type="button"
-                onClick={() => setPickTarget('cover')}
-                data-testid="series-cover-target-cover"
-                data-active={pickTarget === 'cover' ? '1' : '0'}
-                className={`rounded px-2 py-1 text-[12px] ${
-                  pickTarget === 'cover'
-                    ? 'bg-accent/15 text-accent'
-                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid'
-                }`}
-              >
-                {t('media.series.coverTargetCover')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPickTarget('episode')}
-                data-testid="series-cover-target-episode"
-                data-active={pickTarget === 'episode' ? '1' : '0'}
-                className={`rounded px-2 py-1 text-[12px] ${
-                  pickTarget === 'episode'
-                    ? 'bg-accent/15 text-accent'
-                    : 'text-muted hover:bg-surface-2 hover:text-fg-mid'
-                }`}
-              >
-                {t('media.series.coverTargetEpisode')}
-                {pickEp ? ` · ${t('media.series.episodeIndex', { n: pickEp.episodeNo })}` : ''}
-              </button>
+            {/* BUG-1236（用户 2026-12-03「4 栏冗余 / 3 栏一个按钮占一行」）：
+                原来四行各自成段 —— 受体行 / 层行 / 生成按钮独占行 / 搜索框行。
+                现在合并为**一行工具条**：层切换 · 生成 · 选帧 · 自动态。
+                受体行已删（入口即受体，见上方 title 注释）；搜索框只留在「其他图片」层
+                （本剧层最多几集×几张，过滤框没有信息可筛）。 */}
+            <div className="mb-2 flex flex-wrap items-center gap-1.5" data-testid="series-cover-toolbar">
+              <div className="flex flex-wrap items-center gap-1" data-testid="series-cover-layers">
+                {(
+                  [
+                    ['series', 'media.series.coverLayerSeries'],
+                    ['others', 'media.series.coverLayerOthers'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setPickLayer(key)}
+                    data-testid={`series-cover-layer-${key}`}
+                    data-active={pickLayer === key ? '1' : '0'}
+                    className={`rounded border px-2 py-1 text-[12px] ${
+                      pickLayer === key
+                        ? 'border-accent/60 bg-accent/10 text-accent'
+                        : 'border-border-subtle text-muted hover:text-fg-mid'
+                    }`}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
+              </div>
+              <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
+              {/* BUG-1201：换图器内单集入口 —— 换图加载卡死时用户不必关掉弹窗再去详情找入口。 */}
+              {pickLayer === 'series' && pickEp?.kind === 'video' && pickEp.itemId > 0 ? (
+                <Button
+                  variant={TONE_VARIANT.subtle}
+                  size="xs"
+                  className="h-7 shrink-0 px-2"
+                  disabled={previewBusy}
+                  onClick={() => runSpriteGenerate([pickEp.itemId])}
+                  title={t('media.previewFrames.openHint')}
+                  aria-label={t('media.previewFrames.generateOne')}
+                  data-testid="series-cover-generate"
+                >
+                  <Wand2 className="h-4 w-4" />
+                  {previewBusy ? t('media.previewFrames.generating') : t('media.previewFrames.generateOne')}
+                </Button>
+              ) : null}
+              {/* BUG-1215 L2：逐帧选择入口。只有该集视频候选已就绪（雪碧图在盘）才出现。
+                  M14：只对 `pickTarget === 'episode'` 开放（封面没有帧号列，不摆假按钮）。 */}
+              {pickLayer === 'series' && pickTarget === 'episode' &&
+               pickEp?.kind === 'video' && pickEp.itemId > 0 &&
+               pickLoaded[pickEp.itemId] === true ? (
+                <Button
+                  variant={TONE_VARIANT.subtle}
+                  size="xs"
+                  className="h-7 shrink-0 px-2"
+                  onClick={() => setFramePickItemId(pickEp.itemId)}
+                  aria-label={t('media.series.coverPickFrames')}
+                  data-testid="series-cover-pick-frame"
+                >
+                  <Grid3x3 className="h-4 w-4" />
+                  {t('media.series.coverPickFrames')}
+                </Button>
+              ) : null}
               {pickTarget === 'episode' && pickActiveIsAuto ? (
                 <span className="text-[11px] text-muted" data-testid="series-cover-target-auto">
                   {t('media.series.coverTargetAuto')}
@@ -5559,86 +5630,29 @@ export function SeriesDetail(props: {
               ) : null}
             </div>
 
-            {/* 层（C2）：层序固定，同层不混入另一层的条目。
-                BUG-717：只剩两层 —— 「其他图片」是一类，不按路径再拆。 */}
-            <div className="mb-2 flex flex-wrap items-center gap-1" data-testid="series-cover-layers">
-              {(
-                [
-                  ['series', 'media.series.coverLayerSeries'],
-                  ['others', 'media.series.coverLayerOthers'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setPickLayer(key)}
-                  data-testid={`series-cover-layer-${key}`}
-                  data-active={pickLayer === key ? '1' : '0'}
-                  className={`rounded border px-2 py-1 text-[12px] ${
-                    pickLayer === key
-                      ? 'border-accent/60 bg-accent/10 text-accent'
-                      : 'border-border-subtle text-muted hover:text-fg-mid'
-                  }`}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </div>
-
-            {/* BUG-1201：换图器内单集入口 —— 换图加载卡死时用户不必关掉弹窗再去详情找入口。
-                只对有本体的视频集渲染；生成成功后靠 previewNonce 让该集的 SpriteThumb 重挂载。 */}
-            {pickLayer === 'series' && pickEp?.kind === 'video' && pickEp.itemId > 0 ? (
-              <Button
-                variant={TONE_VARIANT.subtle}
-                size="xs"
-                className="mb-2 h-7 shrink-0 px-2"
-                disabled={previewBusy}
-                onClick={() => runSpriteGenerate([pickEp.itemId])}
-                title={t('media.previewFrames.openHint')}
-                aria-label={t('media.previewFrames.generateOne')}
-                data-testid="series-cover-generate"
-              >
-                <Wand2 className="h-4 w-4" />
-                {previewBusy ? t('media.previewFrames.generating') : t('media.previewFrames.generateOne')}
-              </Button>
+            {/* BUG-959（用户 2026-11-13 裁定）：过滤输入必须用统一模板 `ClearableInput`。
+                BUG-1236：只在「其他图片」层出现 —— 该层是跨剧平铺（数百条），过滤才有意义；
+                本剧层候选按集归组且数量个位数，摆过滤框属于无信息可筛的冗余。 */}
+            {pickLayer === 'others' ? (
+              <ClearableInput
+                value={imageSeriesFilter}
+                onChange={(v) => setImageSeriesFilter(v)}
+                onClear={() => setImageSeriesFilter('')}
+                placeholder={t('media.series.coverPickFilter', undefined, '按系列 / 归属过滤图片')}
+                ariaLabel={t('media.series.coverPickFilter', undefined, '按系列 / 归属过滤图片')}
+                testid="episode-image-series-filter"
+                containerClassName="mb-2 w-full"
+                leftAdornment={<Search className="h-3.5 w-3.5 shrink-0 text-muted" />}
+              />
             ) : null}
-            {/* BUG-1215 L2：逐帧选择入口。只有该集视频候选已就绪（雪碧图在盘）才出现 ——
-                未生成时先走上面的「生成本集浏览图」，面板内不会凭空触发 ffmpeg。
-                M14（2026-12-02）：**只对 `pickTarget === 'episode'` 开放**。
-                逐帧写的是 `media_episode.poster_item_id + poster_frame_index`，
-                而 `media_series` 根本没有 `cover_frame_index` 列 —— 从「更换主图」
-                进来点帧只能落到本集主图，封面纹丝不动，正是用户报的「两个换图功能
-                一个有效一个无效」。没有帧号可写的受体就不给选帧入口，不摆假按钮。 */}
-            {pickLayer === 'series' && pickTarget === 'episode' &&
-             pickEp?.kind === 'video' && pickEp.itemId > 0 &&
-             pickLoaded[pickEp.itemId] === true ? (
-              <Button
-                variant={TONE_VARIANT.subtle}
-                size="xs"
-                className="mb-2 h-7 shrink-0 px-2"
-                onClick={() => setFramePickItemId(pickEp.itemId)}
-                aria-label={t('media.series.coverPickFrames')}
-                data-testid="series-cover-pick-frame"
-              >
-                <Grid3x3 className="h-4 w-4" />
-                {t('media.series.coverPickFrames')}
-              </Button>
+            {/* BUG-1236：本层只剩当前生效的那一张时，直接说清「换不了是因为没别的图」，
+                并指向唯一有别的图的层 —— 用户报「无法更换」的体感多来自这里，
+                而不是写库失败（真栈已验证两条路径都真写库）。 */}
+            {pickLayer === 'series' && filteredPickCandidates.length <= 1 ? (
+              <p className="mb-2 text-[11px] text-muted" data-testid="series-cover-only-active">
+                {t('media.series.coverPickOnlyActive')}
+              </p>
             ) : null}
-
-            {/* BUG-959（用户 2026-11-13 裁定）：系列级过滤输入**必须使用统一模板**，
-                此前是裸 `<input type="text">` —— 与统一 Input/ClearableInput 铁律冲突。
-                改用 `ClearableInput`（清除按钮样式锁死在模板内）；`value` 由 `imageSeriesFilter`
-                state 驱动，变更即时重算 `filteredPickCandidates`，非死输入框。 */}
-            <ClearableInput
-              value={imageSeriesFilter}
-              onChange={(v) => setImageSeriesFilter(v)}
-              onClear={() => setImageSeriesFilter('')}
-              placeholder={t('media.series.coverPickFilter', undefined, '按系列 / 归属过滤图片')}
-              ariaLabel={t('media.series.coverPickFilter', undefined, '按系列 / 归属过滤图片')}
-              testid="episode-image-series-filter"
-              containerClassName="mb-2 w-full"
-              leftAdornment={<Search className="h-3.5 w-3.5 shrink-0 text-muted" />}
-            />
             {pickLayer === 'series' ? (
               <div className="flex min-h-[220px] gap-2">
                 {/* 左列选集：用户原话「核心是每一集中选整个的主图」⇒ 先选集，再选这一集的图。 */}
@@ -5949,7 +5963,8 @@ export function SeriesDetail(props: {
                       <span className="shrink-0 text-[11px] text-muted" data-testid="preview-frames-status">
                         {t(PREVIEW_STATUS_KEYS[status])}
                       </span>
-                      {result?.reason ? (
+                      {/* BUG-1242：状态词已表达的原因不再复述（「未生成 未生成浏览图」）。 */}
+                      {result?.reason && !REDUNDANT_REASON_KEYS.has(classifySpriteReason(result.reason)) ? (
                         <span
                           className="min-w-0 flex-1 truncate text-[11px] text-muted"
                           title={describeSpriteReason(result.reason, t)}

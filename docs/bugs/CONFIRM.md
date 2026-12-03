@@ -1,7 +1,7 @@
 # 待用户确认清单（方案 B · 流程补录 2026-12-02）
 
 > 生成时间：2026-12-02
-> 唯一事实来源：git-bug（webui `127.0.0.1:4631`）。本文件只是**本轮 9 条 + BUG-1230 后端实现的人读索引**，不是缺陷镜像档。
+> 唯一事实来源：git-bug（webui `127.0.0.1:3658`，端口会漂移，运行时探测；旧 4631 已失效）。本文件只是**本轮 9 条 + BUG-1230 后端实现的人读索引**，不是缺陷镜像档。
 > `scripts/bug-confirm.py ok|ng` 读写的是 legacy `docs/bugs/BUG-*.md`，对下列 git-bug issue **无效**。
 > 请直接按编号回 OK / NG；我方用 GraphQL 把判定写回 git-bug 的评论与标签。
 
@@ -60,4 +60,35 @@
 - **未闭合项（不是黑洞，是明确下一步）**：OCR 引擎路线 A（插件回环）/ B（内嵌库）/ C（夹具注入）仍待拍板；当前按 C 的边界只落骨架 + 明确 503。用户选 A 则扩 `PluginManifest.provides` 与后端回环调用契约；选 B 则引入 OCR 依赖并接 `detect` 端点；两种情况下候选表、时间判据、PATCH/DELETE 契约均可直接复用。
 - **git-bug 回填状态**：已通过 webui GraphQL 写回 BUG-1230（`2327de3`）评论；2026-12-02 异步清理后标签为 `WAIT:ASYNC,stage:完成`，`stage:记录` 已移除，状态仍 `OPEN`，按编号等批量会话 OK/NG，不关闭。
 
+## 五、2026-12-02 深夜新报 4 条（建档 + 页面定位，零产品代码改动）
+
+| BUG | 页面 · 控件定位 | 现象 | 已查明根因 / 裁定 | 当前 stage | 判定 |
+|---|---|---|---|---|---|
+| BUG-1237 (`a0e72d8`) | 全局 toast `daemon.autoRestarted`；shell trace `[daemon_report] stale` | 没停引擎却弹「下载引擎曾意外中断，已自动恢复」 | 真恢复事件，非 watchdog 误报；`ensure_daemon`（`lib.rs:685-701`）只读 `owner` 漏读 `stale`，启动期 `stale=true` 仍复用旧 daemon（19786），约 924s 后失联才拉起 19788 | `stage:分析` | 待方案评审，不进 OK |
+| BUG-1238 (`bbccd02`) | 媒体库详情 · 浏览图生成面板 `preview-frames-dialog` / `preview-frames-reason` | 说明中英混搭、内容重复、逻辑混乱；「未生成 sprite not generated yet」 | 后端 `routes.rs` 多处 `sprite not generated yet` → `SeriesDetail.tsx:2313` `e.message` 裸传 → `:5884` 直渲染，绕过已有 i18n `media.previewFrames.notGenerated`；`openHint` 重复挂两处 | `stage:分析` | 待方案评审，不进 OK |
+| BUG-1239 (`f61b8fc`) | 设置 · 通用 · 语言卡片 `SettingsPanel.tsx:3573-3590` | 配置只有中英切换，没有列表多语言切换 | **用户裁定读法 A＋三组语种都要（合并去重 12）＋英语为基础（只做翻译源、默认仍中文）**。已落地：10 个新语言包（ja/ko/zh-TW/de/fr/es/ru/zh-HK/th/vi）、`REFERENCE=en-US`、`detectLanguage` 精确匹配+繁简分流、`LANGUAGE_LABELS` 12 语种。规格 `locale-expansion-12.md`；判据 `verify_bug1239_locale_detection.cjs` 22/22 + i18n 门禁 12 locales/2105 keys + tsc exit 0 | `stage:验证` | 真机切 12 语种 GUI 终验交用户；**骨架中间态**：17 核心词真译、其余暂继承英语，补译只改 JSON 值 |
+| BUG-1236 (`0c93ae9`) | 媒体库详情 · 更换主图弹窗四行工具/菜单 | 仍然 4 行工具+菜单 | **用户二次报障「完全没法点，不是点了没反应」**。真因：photo 候选 `disabled` 退化为 `!ready`，靠 `<img onLoad>` 回填，缩略图加载失败即永久禁点。已修 `SeriesDetail.tsx`：`blocked` 只由 coverSaving / previewBusy&&canGenerate / isVideo&&failed 决定，photo 可点性与加载状态解耦；判据 A2/A3 同步修（旧判据把 bug 固化成"正确"）+ C3 装回 photo 门槛必红。`verify_bug1236_cover_pick.cjs --static-only --teeth` 8/8 + tsc exit 0 | `stage:验证`+`WAIT:USER` | 真栈 B 段（写库/画面变化/重开持久）因 dev 栈未起 SKIP，交用户 dev 栈终验；**4 行工具+菜单 ≤2 行收敛仍未做**，属首报第 4 项另案 |
+
+> 4 条的处理节奏：1237/1238 停在 `stage:分析`（待方案评审）；1236/1239 已实修推进 `stage:验证`（真机终验交用户）。`bug_reopen_ng.py`（单条 NG 退回）/ `bug_comment.py`（纯追加评论）/ `bug_search.py`（全量查重）/ `gen_locale_skeleton.py`（语种骨架）已落 `scripts/` 与 `.workbuddy-ai/`，均带反向自测。1236 的 4 行工具+菜单收敛（≤2 行）尚未实施，是明确的下一步，不是黑洞。
+
 > 未列入本清单的历史项（BUG-1213 进度语义、BUG-1217 P1/P2、BUG-1218 P1–P5）属于未完成工作，不是「fixed 待确认」，需另开执行轮次，本轮不动。
+
+## 六、2026-12-03 五条新报（3 新档 + 1 NG 复报 + 1 评估）
+
+> 用户原话：「1. 继续评估Telegram插件和Telegram · 参考插件（对照），插件化需要做的修改。
+> 2. dev测试流程有问题，整体规则需要重新评估修正。dev是你测试负责的任务，bin才是我验收的，
+> 编译都是你负责。这是任务职责不允许越权，我不编译。3. 坏图，无法加载的图没有保底回退。
+> 4. 生成浏览图 脱裤子放屁式说明仍然存在…『未生成 未生成浏览图』二次说明。
+> 5. 更换主图 逻辑问题最严重…4栏冗余设计仍然存在…3栏位置更是1个按钮占了一行。」
+
+| BUG | 页面 · 控件定位 | 现象 | 对策内容 | 判据 | 当前 stage |
+|---|---|---|---|---|---|
+| BUG-1236 (`0c93ae9`) **第四次 NG** | 媒体库详情 · 更换主图弹窗 `series-cover-picker` | 4 栏冗余 + 「这个好了那个坏」死循环 | 删受体切换行（入口即受体，标题写明）；四行收口为一行 `series-cover-toolbar`；搜索框只在「其他图片」层；`ownImageIds` 补 `ep.itemId` 排除本剧视频；后端归属改 `COALESCE(挂图, 视频)`；新增「本层只有当前图」切层引导 | `verify_bug1236_cover_pick.cjs` 静态+牙齿 17/17、真栈 27/27（含 B9a–B9e 本集主图入口独立写库）；`cargo check` PASS | `stage:验证`+`WAIT:USER` |
+| BUG-1242 (`4cf7da7`) | 生成图面板 `preview-frames-status`/`-reason`；换图 hint；共享设置 hint | 「未生成 未生成浏览图」二次说明，项目大量存在 | `REDUNDANT_REASON_KEYS` 状态同义 reason 不渲染；`coverPickHint`/空态/`share.saveHint` 去掉复述 UI 的句子（12 语种）；规则 `dev.md §7.6` | `check-copy-redundancy.py` 常态 OK、`--self-test` 9/9（三组反向必红） | `stage:验证` |
+| BUG-1243 (`ac3d1a7`) | 媒体库卡片 `series-card`、剧集列表、条目详情 | 坏图裸露浏览器破图 ICON | `CoverImage` 内置失败占位（按 kind 给图标）+ `src` 变化复位；`EpisodeList`/`ItemDetailDialog` 改用 `CoverImage` | `verify_bug1243_image_fallback.cjs` 静态+牙齿 11/11、真栈 8/8（注入 404 必现占位） | `stage:验证` |
+| BUG-1244 (`ed2739e`) | 规则层（无 UI） | dev 栈启动/编译/真栈验证被写成用户职责 | `bug-lifecycle.md` 边界纪律第 0 条 + B 类改名「bin UAT」；`bug-flow-standard.md` 介入点② 改「bin 验收」+「不起 dev、不编译」；`AGENTS.md` 写用户原话；其余 4 档 `dev/bin 验收`→`bin/ 验收` | `check-dev-bin-boundary.py` 常态 OK、`--self-test` 7/7 | `stage:验证` |
+| BUG-1245 (`d8f808f`) | 设置 · 插件（内置 Telegram vs tg-ref） | 插件化未达功能对等 | 评估档：35 vs 8 端点差异矩阵；宿主需补 H1 mutate / H2 queue / H3 session / H4 事件 / H5 返回栈；P0–P3 改造清单 | 评估档 `tg-plugin-parity-assessment-2026-12-03.md`（check-docs 通过） | `stage:方案评审`（待拍板 P0 顺序 + H1 权限边界） |
+
+> **职责纠偏（BUG-1244 的直接后果）**：本轮 dev 栈 5180 已由 AI 自起并跑完真栈 CDP（27/27 + 8/8），
+> 不再把「起 dev / 编译 / 看 5180」写给你。你只需在 `bin/` 上验收观感。
+

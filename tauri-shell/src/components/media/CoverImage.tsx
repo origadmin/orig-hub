@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Film, Image as ImageIcon, FileQuestion } from 'lucide-react'
 
 /**
  * 封面图：在 `coverFit(kind)` 的基础上，**再按源图实际方向兜底**。
@@ -16,11 +17,17 @@ import { useState } from 'react'
  *
  * 兜底是**单向**的：只在「源图竖版 + 当前判定要裁」时改判 `contain`。
  * 横版图照常走 `coverFit` 的结果，不改变既有观感。
+ *
+ * BUG-1243（用户 2026-12-03「坏图没有保底回退，全是错图 ICON」）：
+ * 加载失败**不得**把浏览器破图图标裸露给用户。这里内置一层占位 ——
+ * 统一底色 + 按内容类型给图标（图片/视频/未知），视觉上仍是「一个格子」，
+ * 不是「一张裂开的图」。`src` 变化时自动重置失败态，因此外部「缩略图 404
+ * 回落原图」的既有链路照常生效：外部换 src → 重置 → 重试；再失败才落占位。
  */
 export function CoverImage(props: {
   src: string
   alt?: string
-  /** 内容类型（photo/video/audio/file），决定基准判定 */
+  /** 内容类型（photo/video/audio/file），决定基准判定与失败图标 */
   kind?: string | null
   /** `coverFit(kind)` 的结果，由调用方算好传入 —— 保证基准判定单点不变 */
   fit: string
@@ -28,9 +35,17 @@ export function CoverImage(props: {
   /** 透传 onError（如缩略图端点 404 回落原图） */
   onError?: (e: React.SyntheticEvent<HTMLImageElement>) => void
 }) {
-  const { src, alt = '', fit, className = '', onError } = props
+  const { src, alt = '', kind, fit, className = '', onError } = props
   /** 源图是否竖版（仅在加载完成后可知） */
   const [portrait, setPortrait] = useState(false)
+  /** 加载失败：渲染占位，不裸露破图图标 */
+  const [broken, setBroken] = useState(false)
+
+  // 换源即重置：外部「404 回落原图」改 src 后必须重新尝试，否则永远停在占位。
+  useEffect(() => {
+    setBroken(false)
+    setPortrait(false)
+  }, [src])
 
   /*
    * 竖版兜底**必须替换** `fit`，不能追加。
@@ -44,12 +59,33 @@ export function CoverImage(props: {
    */
   const resolvedFit = portrait ? 'object-contain' : fit
 
+  if (broken) {
+    const Icon = kind === 'video' ? Film : kind === 'photo' ? ImageIcon : FileQuestion
+    return (
+      <span
+        className={`flex items-center justify-center bg-surface-2 text-muted/50 ${className}`}
+        data-testid="cover-image-fallback"
+        data-kind={kind ?? ''}
+        role="img"
+        aria-label={alt}
+        title={alt}
+      >
+        <Icon className="h-6 w-6" />
+      </span>
+    )
+  }
+
   return (
     <img
       src={src}
       alt={alt}
       loading="lazy"
-      onError={onError}
+      onError={(e) => {
+        // 先让外部处理（例如把 /thumb 换成 /raw）；再落本地占位。
+        // 外部若改了 src，上面的 effect 会把 broken 复位并重试。
+        onError?.(e)
+        setBroken(true)
+      }}
       onLoad={(e) => {
         const el = e.currentTarget
         // 只在「竖版 且 当前会裁」时改判：横版与本就 contain 的图不受影响
