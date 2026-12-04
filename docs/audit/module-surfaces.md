@@ -158,6 +158,8 @@
 | 媒体库 | `episode-source-mark-del-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：删除标记项 |
 | 媒体库 | `episode-source-mark-del-confirm-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：二次确认 |
 | 媒体库 | `episode-source-mark-input-error` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：误输入内联提示 |
+| 媒体库 | `episode-source-mark-picked-inline` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1279/WM12：浮层关闭时的来源行常驻标记名摘要；主备同口径 |
+| 媒体库 | `episode-source-alt-mark-picked-inline` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1279/WM12：备用源常驻摘要 |
 | 媒体库 | `episode-source-tags-apply` | — | 退役 | BUG-1272/WM9；BUG-1274/WM10 改用独立 `media_mark`；标签编辑归 `ItemEditDialog` / `SeriesEditPanel` |
 | 媒体库 | `episode-source-group-items` | components/media/SeriesDetail.tsx:4566 | 待验 |  |
 | 媒体库 | `episode-source-group-quick` | components/media/SeriesDetail.tsx:4518 | 待验 |  |

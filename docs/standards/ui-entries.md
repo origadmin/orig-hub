@@ -80,6 +80,8 @@
 | `episode-source-mark-del-<id>` | 删除标记项（进入二次确认） | 同上 | BUG-1274/WM11：全局删除，影响所有条目 |
 | `episode-source-mark-del-confirm-<id>` | 删除标记项二次确认 | 同上 | BUG-1274/WM11 |
 | `episode-source-mark-input-error` | 标记输入误用提示（空/超长/重名） | 同上 | BUG-1274/WM11：`role=alert` |
+| `episode-source-mark-picked-inline` | 来源行已挂自定义标记常驻摘要（主源） | 媒体 · 剧集详情 · 来源行 · 功能标记入口外侧 | BUG-1279/WM12：浮层关闭且已挂自定义标记时显示标记名；与浮层列表不同屏共存；按钮 textContent 恒为「功能标记」 |
+| `episode-source-alt-mark-picked-inline` | 来源行已挂自定义标记常驻摘要（备用源） | 媒体 · 剧集详情 · 备用源 · 功能标记入口外侧 | BUG-1279/WM12：主备同口径，只换 alt 后缀 |
 | `episode-source-tags-apply`（已退役） | 原功能标记浮层里的自定义 tag 写入按钮 | — | BUG-1272/WM9：标记与标签没有任何关系；BUG-1274/WM10 改用独立 `media_mark`；旧 testid 不得再挂载 |
 | `episode-source-reingest`（已退役） | 原剧集详情来源行 TG 修正归属入口 | — | BUG-1262：用户裁定「完全不在同一模块的东西胡乱弄到一起」；来源行动作条不再挂 TG 重归弹窗，纠错只在 TG 面板 A/B 面提供 |
 | `episode-source-reingest-alt`（已退役） | 同上（备用源行） | — | BUG-1262：主备同口径退役；媒体来源域仅保留来源查看/切换/文件信息动作 |

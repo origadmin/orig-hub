@@ -138,9 +138,12 @@ export function SourceFunctionMarks(props: {
     }
   }, [open])
 
-  /** 打开时一次性拉「全部标记项 + 本 item 已挂」；纯读，零生成。 */
+  /**
+   * 挂载与每次打开时拉「全部标记项 + 本 item 已挂」；纯读，零生成。
+   * WM12 / BUG-1279：挂载也要拉，因为来源行常驻摘要在浮层关闭时就要显示标记名；
+   * 不能只在 open 时读，否则互斥清 verdict 后用户关掉浮层完全看不到自定义标记。
+   */
   useEffect(() => {
-    if (!open) return
     let alive = true
     setLoading(true)
     void Promise.all([listMarks(), getItemMarks(itemId)])
@@ -160,21 +163,36 @@ export function SourceFunctionMarks(props: {
     }
   }, [open, itemId])
 
+  /**
+   * WM12 / BUG-1279：verdict（内置三态）与自定义标记**互斥**。
+   * 点 verdict ⇒ 先写 verdict（用户直接点的那一类），成功后清空本条自定义标记。
+   * 两次写非单事务，故先写主动作、成功后写被排他的另一类；任一步失败回滚并报原因。
+   */
   const markVerdict = useCallback(
     (next: WatermarkVerdict) => {
       setBusy(true)
+      const prevPicked = picked
       void patchMediaItem(itemId, { watermarkVerdict: next })
-        .then(() => {
+        .then(async () => {
+          // 有已挂自定义标记才需要清；本来就没有则不发多余写请求。
+          if (prevPicked.length > 0) {
+            await setItemMarks(itemId, [])
+            setPicked([])
+          }
           onChanged()
           setOpen(false)
         })
         .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
         .finally(() => setBusy(false))
     },
-    [itemId, onChanged],
+    [itemId, picked, onChanged],
   )
 
-  /** 勾选/取消一个标记：乐观更新，失败回滚并报原因。 */
+  /**
+   * 勾选/取消一个标记：乐观更新，失败回滚并报原因。
+   * WM12 / BUG-1279：从「无自定义标记」勾到第一个时（0→≥1），写 marks 成功后
+   * 清 verdict（互斥）；取消到 0 时不动 verdict（无法知道原判定，保持 UNKNOWN）。
+   */
   const toggleMark = useCallback(
     (markId: number) => {
       const prev = picked
@@ -182,7 +200,12 @@ export function SourceFunctionMarks(props: {
       setPicked(next)
       setBusy(true)
       void setItemMarks(itemId, next)
-        .then(() => onChanged())
+        .then(async () => {
+          if (prev.length === 0 && next.length > 0) {
+            await patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
+          }
+          onChanged()
+        })
         .catch((e: unknown) => {
           setPicked(prev)
           onErrorRef.current(e instanceof Error ? e.message : String(e))
@@ -227,6 +250,10 @@ export function SourceFunctionMarks(props: {
         const next = picked.includes(r.id) ? picked : [...picked, r.id]
         setPicked(next)
         await setItemMarks(itemId, next)
+        // WM12 / BUG-1279：新建即勾选，与 toggleMark 同语义——从 0→≥1 清 verdict。
+        if (picked.length === 0 && next.length > 0) {
+          await patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
+        }
         setInput('')
         onChanged()
       })
@@ -301,6 +328,17 @@ export function SourceFunctionMarks(props: {
       >
         {t('media.watermark.functionMarks')}
       </button>
+      {/* WM12 / BUG-1279：来源行常驻摘要——浮层关闭时唯一显示面；展开时隐藏，避免与列表双显示。 */}
+      {!open && pickedMarks.length > 0 ? (
+        <span
+          data-testid={tid('mark-picked-inline')}
+          data-mark-ids={pickedMarks.map((m) => m.id).join(',')}
+          title={pickedMarks.map((m) => m.name).join(' · ')}
+          className="max-w-[160px] truncate text-[10px] leading-none text-accent"
+        >
+          {pickedMarks.map((m) => m.name).join(' · ')}
+        </span>
+      ) : null}
       {open
         ? createPortal(
             <div
