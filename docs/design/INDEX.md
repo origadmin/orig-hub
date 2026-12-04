@@ -116,6 +116,7 @@
 | 入库流水线 | `specs/feature-ingest.md` + `architecture/ingest-fact-layer-2026-10-13.md` + `decisions/ingest-pipeline-boundary-2026-10-17.md` | 功能设计书 + 架构 + 边界 | ✅ 功能设计书已补；架构档仍有效 |
 | 播放 / 投递 | `architecture/play-to-ingest-design.md` + `architecture/playback-delivery-optimal-2026-10-13.md` | 架构 | ❌ 待补 |
 | 插件系统（含格式转换） | `architecture/plugin-standalone-and-db-separation-2026-10-30.md` + `decisions/plugin-system-roadmap-2026-10-29.md` + `decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md`；开发现状/路线见 `decisions/plugin-development-status-roadmap-2026-11-26.md`，作者入口见 `docs/PLUGIN_DEV_GUIDE.md` | 架构 + 路线图 + 开发路线档 | ❌ 待补 |
+| **进程生命周期 / 保活 / 容器化** | `decisions/process-lifecycle-containerization-assessment-2026-12-05.md`（draft·待拍板）+ `specs/daemon-keepalive.md`（桌面形态现行规格：单主人=壳） | 评估 + 现行规格 | ⚠️ draft：容器化下 Windows 进程树 watchdog 失效，保活须上移编排层；改 daemon/tg 生命周期前先对齐两档 |
 | 存储 / 字节 / DB | `architecture/blob-store-design.md` + `architecture/store-db-split-design-2026-09-29.md` + `architecture/storage-layout.md` + `architecture/byte-ownership-amendment-2026-09-24.md` | 架构 | ❌ 待补 |
 | 缓存 | `architecture/cache-root-unification-2026-09-28.md` + `architecture/content-type-and-cache-status.md` + `architecture/telegram-cache-storage-redesign.md` | 架构 | ❌ 待补 |
 | 引擎 / ffmpeg | `architecture/engine-lock-thread-ffmpeg-2026-10-13.md` | 架构 | ❌ 待补 |
