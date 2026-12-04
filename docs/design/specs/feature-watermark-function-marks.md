@@ -38,6 +38,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 | `WM11` | **撤销 WM10 的「chips 区 + 列表」双显示**（同一批标记渲染两遍，用户称 VVV 双重渲染）；补「删除标记项」（全局，二次确认，与「从本条移除」是两个动作）；误输入（空/超长/重名）必须内联提示；浮层分区标题由「自定义标记」改为「标记」，与「内容源判定」区分，避免两个「标记」互指 | 本文件 §2/§3/§4.3/§7；`SourceFunctionMarks.tsx`；i18n `media.watermark.marks*`；`verify_bug1274_marks_custom.cjs` S3/S3b/S8/T5/T6/T7/R3/R8/R9 | 2026-12-04 用户第四轮 NG「VVV出现了双重渲染显示…添加的标记不能删除的吗? 自定义可能错误输入」 |
 | `WM12` | **推翻 §6.2「verdict 与自定义标记正交可共存」**：内置三态（原厂/脏/清除）与自定义标记**互斥**。勾选任一自定义标记 ⇒ verdict 清为 UNKNOWN(0)；点任一 verdict 三态 ⇒ 清空本条所有自定义标记。二者仍用各自真源字段（`watermarkVerdict` / `media_item_mark`），互斥是**写入时的配套动作**，不是合并字段。显示仍需正确反映当前唯一生效的那一类：浮层内列表勾选态 + 浮层关闭时来源行常驻摘要，二者同一时刻只呈现一处 | 本文件 §2/§3/§6.2/§6.4/§7；`SourceFunctionMarks.tsx`；`verify_bug1279_mark_verdict_exclusive.cjs`；BUG-1279 | 2026-12-04 晚 用户「标记还是有问题. 无法正确显示自定义标记,无法和内置排他」+ 选择题确认「内置=原厂/脏/清除三态」 |
 | `WM13` | **WM12 NG 修正：互斥不变量必须覆盖存量共存态**。旧「正交可共存」留下 `markIds.length>0 && watermarkVerdict!=UNKNOWN` 的脏数据（实测 item 2066：`v` + 原厂1）。WM12 只在 0→≥1 时清 verdict，用户点已挂的 `V` 走取消分支，徽标继续显示「原厂·优质」。改为：只要最终仍有自定义标记就清 verdict；已挂标记 + 非 UNKNOWN 时点它＝保留标记并清 verdict，不是取消；打开来源行读到冲突态即自愈一次 | 本文件 §6.4/§7；`SourceFunctionMarks.tsx`（`legacyConflict` / `repairedRef` 自愈 effect）；`verify_bug1279_mark_verdict_exclusive.cjs` S8/S9/T6/T7/R6；BUG-1279 NG 评论 | 2026-12-04 21:15 用户「明确选了V 为什么显示的还是 原厂·优质」 |
+| `WM14` | **推翻 WM12 的旁路摘要：显示必须是同一固定徽标位的 1:1 替换**。用户 21:46「「原厂·优质」显示在哪? v 替换效果在哪? 1:1 替换! 效果呢?」——`V` 必须出现在原来「原厂·优质」的徽标位置、用同一 testid 与几何；没有自定义标记才回落内置三态徽标。删掉入口按钮旁的 `episode-source-mark-picked-inline` 旁路 | 本文件 §2/§3/§6.4/§7；`FunctionMarkBadge.tsx` + `useItemMarkLabels.ts`；`SeriesDetail.tsx` 主备两处徽标位；判据 R4/R5/R6 改查徽标位；BUG-1279 NG | 2026-12-04 21:46 用户「1:1 替换! 效果呢?」 |
 
 ## 1. 模块定位与边界
 
@@ -60,20 +61,20 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 | # | 显示项 | 含义 | 数据来源 | 显示/隐藏条件 | 空 / 异常态处理 |
 |---|---|---|---|---|---|
 | 1 | 功能标记入口按钮 | 打开就地标记浮层的唯一入口（主源 + 备用源各一） | 无（纯动作） | 来源行展开态（`primarySourceOpen`）/备用源行常驻 | 按钮始终可点，失败只出错误提示不得静默 |
-| 2 | verdict 徽标 | 「一眼见真」的只读判定标签 | `watermarkVerdictBadge(cur.watermarkVerdict)` | 仅 `ORIGINAL(1)` / `DIRTY(2)` 渲染；`UNKNOWN(0)` 不渲染 | 缺省 0 不显示，绝不显示成「原厂优质」 |
+| 2 | 功能标记徽标（原 verdict 徽标位，WM14） | 同一固定位置的 1:1 替换：有自定义标记显示标记名，否则显示内置判定 | `FunctionMarkBadge`：`useItemMarkLabels()` 或 `watermarkVerdictBadge(cur.watermarkVerdict)` | 徽标位恒在；有自定义标记 ⇒ 只显示标记名；无标记且 `ORIGINAL/DIRTY` ⇒ 显示内置徽标；两者都无 ⇒ 不渲染 | 缺省 0 不显示；绝不显示成「原厂优质」；主备用同一组件同口径 |
 | 3 | 三态动作 | 标原厂 / 标脏 / 清除 | `patchMediaItem(id,{watermarkVerdict})` | 浮层展开时 | 写入失败保留旧值并显示原因 |
 | 4 | 自定义标记输入框（WM10） | 新建一个标记项并自动勾选 | `POST /api/media/marks` | 浮层展开时 | 重名大小写不敏感幂等；超 64 字禁用提交 |
 | 5 | 标记列表（预设 + 自定义，WM10） | 可选标记项全集，多选 | `GET /api/media/marks` + `watermarkVerdict` | 浮层展开时 | 0 计数项照样列出；已挂项显示勾选 |
 | 6 | 已挂计数 + 列表勾选（WM11，替代 WM10 的 chips 区） | 已挂数量与逐项勾选态 | `GET /api/media/items/:id/marks` | 计数恒在（0 时空白）；列表恒在 | 同一事实只渲染一处：列表行 `aria-pressed` 即「已挂」 |
 | 6b | 删除标记项（WM11） | 从**所有**条目移除该标记项 | `DELETE /api/media/marks/:id` | 列表行尾 `×` → 二次确认 | 与「从本条移除」（勾选切换）语义不同，不得合并 |
 | 6c | 误输入提示（WM11） | 空 / 超 64 字 / 重名 三种误用说明 | 无（纯前端拦截） | 点「添加」或回车且不合法 | 重名不新建，直接勾到本条（幂等） |
-| 6d | 来源行已挂自定义标记摘要（WM12） | 浮层关闭时常驻显示本条已挂标记名，回答「当前显示的是哪一个自定义标记」 | `listMarks()` + `getItemMarks(itemId)` 交集 | 浮层关闭且 `picked.length > 0`；无标记不渲染 | 只显示标记名，不重开 chips 区；浮层展开时隐藏，避免与列表双显示 |
+| 6d | 徽标位 1:1 替换（WM14，替代 WM12 旁路摘要） | 在主/备来源行原 verdict 徽标位显示已挂标记名，位置与 testid 不迁移 | `listMarks()` + `getItemMarks(itemId)` 交集（`useItemMarkLabels`） | `picked.length > 0` 时替换 verdict 徽标；无标记回落内置三态 | 不再有 `episode-source-mark-picked-inline`；同一事实只在徽标位与浮层列表各呈现一次，且不同屏重复 chips |
 | 7 | 媒体库标签（本浮层恒不渲染） | `media_tag` 只在 `ItemEditDialog` / `SeriesEditPanel` 出现 | `setItemTags` / `GET /api/media/items/:id/tags` | 功能标记浮层恒不渲染 | WM9 继续有效：标签与标记零共享 |
 
 ## 3. 渲染规范
 
 - **容器**：来源行操作区内，替换原 `episode-source-mark-dirty` 单按钮为 `episode-source-function-marks` 按钮；点击展开就地浮层（portal 到 body，非模态，BUG-701；点外面/Esc 关闭），不占据来源行常驻宽度。
-- **常驻摘要（WM12）**：浮层关闭时，在入口按钮**外侧兄弟节点**渲染 `episode-source-mark-picked-inline`（主备各一后缀），只显示 `pickedMarks` 的名称（多个用 ` · ` 连接），`data-mark-ids` 暴露已挂 id 供判据核对；按钮自身文字恒为 `t('media.watermark.functionMarks')`，不得把标记名拼进按钮 textContent（旧判据依赖该稳定标签）。浮层展开即隐藏摘要，列表是当时唯一显示面；关闭后摘要恢复，两者永不同屏共存。
+- **1:1 替换（WM14，推翻 WM12 旁路摘要）**：来源行信息行的 `episode-source-verdict` / `episode-source-verdict-alt` 徽标位由 `FunctionMarkBadge` 统一渲染；有自定义标记时**就在该位置**显示标记名（多个用 ` · ` 连接），`data-mark-ids` 暴露 id，**不渲染内置 verdict 徽标**；无自定义标记时原样回落 `watermarkVerdictBadge`。位置、testid、几何 token（`shrink-0 rounded px-1.5 py-0.5 text-[10px]`）与内置徽标一致；入口按钮旁不再渲染 `episode-source-mark-picked-inline`。按钮自身文字恒为 `t('media.watermark.functionMarks')`。主备两处都走同一组件，读取共享 `useItemMarkLabels` 缓存，写入由 `notifyItemMarksChanged()` 广播刷新。
 - **主备同口径**：备用源用 `altSourceTestId(...)` 生成同名后缀（BUG-687 / BUG-1184）；两处三态与 tag 写入走同一函数，不允许一份写 verdict、另一份写 tag。
 - **视觉密度（BUG-1271 修订）**：来源行动作组内的触发按钮必须与同排「在 TG 中查看 / 在浏览器打开 / 切为主版本」等按钮使用**同一尺寸 token**：`rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px]`，不得单独写 `min-h-9`/36px（原「按钮 ≥36px 命中区」条款只适用于独立控件，不适用于同一动作组；保留整行可点作为命中区补偿）。正文 ≥13px、次级 ≥12px；徽标沿用 `watermarkVerdictBadge` 的 `text-[10px]` + emerald/rose token；浮层内三态按钮沿用既有 `min-h-9` 刻度（P8 浮层内独立控件），**但功能标记浮层内不得出现 `TagPicker` 或任何标签控件**（WM9）。同一动作组内出现两种高度即违规，判据须量 `getBoundingClientRect().height` 差 ≤2px。
 - **交互**：`aria-expanded` / `aria-controls` 指向浮层；`data-verdict={0|1|2}` 回显当前判定；浮层关闭不改变任何状态（写入只在点三态按钮或「应用」时发生）。
@@ -113,10 +114,10 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 
 ## 5. 更新频率与刷新模型
 
-- **通道**：单次拉（组件挂载与每次打开浮层时 `listMarks()` + `getItemMarks(itemId)`，WM12 挂载拉取供来源行常驻摘要）+ 显式写入（点三态 / 勾选标记）。
-- **节奏**：无轮询、无 SSE；面板关闭后常驻摘要沿用最后一次读回的 `picked/marks`，写入成功即同步本地态。
+- **通道**：单次拉（组件挂载与每次打开浮层时 `listMarks()` + `getItemMarks(itemId)`，WM14 由 `useItemMarkLabels` 模块缓存共享给徽标位）+ 显式写入（点三态 / 勾选标记），写入成功后 `notifyItemMarksChanged()` 广播刷新徽标位。
+- **节奏**：无轮询、无 SSE；徽标位沿用最后一次读回的标记名缓存，写入成功即同步所有挂载点。
 - **门控**：只在剧集详情来源面板打开时挂载；主备同一浮层不同 target，`itemId` 变化必须重读已挂标记（禁止把主源选中态套到备用源）。
-- **同源纪律**：徽标、浮层三态高亮、全域筛选三处共用 `watermarkVerdict` 一源；浮层列表勾选态与来源行常驻摘要共用 `picked/marks` 一源，不得各自维护第二份状态；tag 只在独立标签入口维护。
+- **同源纪律**：无自定义标记时，徽标、浮层三态高亮、全域筛选三处共用 `watermarkVerdict` 一源；有自定义标记时，**同一徽标位**与浮层列表共用 `listMarks()` + `getItemMarks(itemId)` 一源（`useItemMarkLabels` 缓存），不得各自维护第二份状态；tag 只在独立标签入口维护。
 
 ## 6. 状态语义与判据
 
@@ -161,7 +162,7 @@ DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
 | 打开来源行读到存量冲突（`picked.length>0 && verdict!=0`） | `repairedRef` 保证每个 `itemId` 自愈一次：`PATCH watermarkVerdict=UNKNOWN` → `onChanged()` 刷新 | 用户不必先点一下才看到正确状态 |
 
 **原子性纪律**：两次写非单事务，故有先后：先写"用户直接点的那一类"（勾选 → 写 marks；点 verdict → 写 verdict），成功后写"被排他的另一类"；任一步失败回滚乐观态并报错，不留半截状态。存量自愈是后台单写，失败只报错不改 marks。
-**显示纪律（用户两轮症状）**：浮层打开时列表必须反映 `listMarks()` + `getItemMarks(itemId)` 的真实结果；互斥只改写入，不改列表可见性——自定义标记项恒在列表里，勾选态由 `picked` 唯一决定。互斥清掉 verdict 后，来源行必须有常驻摘要显示已挂自定义标记名（§2 行 6d / §3），否则用户关掉浮层后看不到任何生效状态。摘要与浮层列表同一时刻只呈现一处：展开看列表，关闭看摘要。**存量冲突未自愈完成前不得把 `watermarkVerdict=1/2` 当作当前生效状态展示**——自愈完成后徽标自然消失。
+**显示纪律（用户三轮症状）**：浮层打开时列表必须反映 `listMarks()` + `getItemMarks(itemId)` 的真实结果；互斥只改写入，不改列表可见性——自定义标记项恒在列表里，勾选态由 `picked` 唯一决定。WM14 把生效状态**1:1 替换**到来源行原 verdict 徽标位（§2 行 2 / §3）：有自定义标记时该位置只显示标记名且 testid 不变，无标记才回落内置三态徽标；不再有旁路摘要。**存量冲突未自愈完成前不得把 `watermarkVerdict=1/2` 当作当前生效状态展示**——自愈完成后徽标位自然切到标记名。
 
 ### 6.3 不变量
 
@@ -171,14 +172,16 @@ DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
 
 ## 7. 验收判据
 
-- **testid 清单**：`episode-source-function-marks`（主）、`episode-source-alt-function-marks`（备）、`episode-source-verdict-original|dirty|clear`（+ alt 后缀）、`episode-source-mark-float`、`episode-source-mark-picked-inline`（+ alt 后缀，常驻摘要）。全部先登记 `ui-entries.md` 与 `module-surfaces.md`。旧 `episode-source-mark-dirty` 与 `episode-source-tags-apply` 退役；后者判据改查「功能标记浮层零标签控件 + 独立标签入口仍可用」。
+- **testid 清单**：`episode-source-function-marks`（主）、`episode-source-alt-function-marks`（备）、`episode-source-verdict-original|dirty|clear`（+ alt 后缀）、`episode-source-mark-float`、`episode-source-verdict` / `episode-source-verdict-alt`（徽标位，WM14 起有自定义标记时显示标记名，testid 不变）。全部先登记 `ui-entries.md` 与 `module-surfaces.md`。旧 `episode-source-mark-dirty`、`episode-source-tags-apply`、`episode-source-mark-picked-inline`（WM12 旁路摘要）退役；后两者判据改查「功能标记浮层零标签控件 + 徽标位 1:1 替换」。
 - **判据脚本**：`tauri-shell/verify/verify_bug1254_wm4_function_marks.cjs`（静态 + 反向证伪 + 真栈 dev 5180 往返）；BUG-1271 几何必须带 `--ui` 跑 D1/D2；BUG-1272 必须验 S3 改为标签不在本组件、独立入口 presence、以及「把 TagPicker 塞回浮层」必红。
 - **反向证伪（必须 FAIL + exit 1）**：① 删任一态按钮；② 主备不同口径；③ **把自定义标记写进 `media_tag`（而非 `media_mark`）**；④ 写 tag 同时覆盖 verdict（或反之）；⑤ 入口退回写死单按钮；⑥ 折叠态常驻占宽度；⑦ 功能标记浮层重新出现 `TagPicker` / `tag-picker-input` / `setItemTags` / 「应用」按钮；⑧ **浮层只剩三态、删掉自定义输入/列表**（WM10 回归）。
 - **WM10 判据**：`verify_bug1274_marks_custom.cjs`——静态查 `listMarks` / `createMark` / `setItemMarks` 存在且 `media_tag` / `TagPicker` 不在组件；后端真栈建标记 → 挂载 → 回读 → 标签入口不可见；浮层按钮高度 ≤28px；牙齿 ③⑧ 必红。
-- **WM12 互斥判据**（BUG-1279）：`verify_bug1279_mark_verdict_exclusive.cjs`——静态查 `markVerdict` 写 verdict 后清 marks、`toggleMark`/`addMark` 写 marks 后清 verdict、两类仍走各自真源字段、来源行常驻摘要与列表共用 `picked/marks` 且按钮文字不被污染；`--teeth` 装回正交（删清 marks / 删清 verdict）与删掉常驻摘要必红；`--live` 真栈勾自定义标记 ⇒ 读回 verdict=0 且关浮层后来源行显示标记名、点标脏 ⇒ 读回 marks=[] 且摘要消失，自清测试数据。
-- **WM12 反向证伪**：① 勾选自定义标记后不清 verdict ⇒ FAIL；② 点三态后不清自定义标记 ⇒ FAIL；③ 把两类合并进同一字段（如把 mark 写进 `media_tag`）⇒ FAIL；④ 取消最后一个自定义标记时擅自恢复旧 verdict ⇒ FAIL（无法知道原值，保持 UNKNOWN）；⑤ 关浮层后来源行零自定义标记显示 ⇒ FAIL；⑥ 把标记名拼进按钮 textContent 或与浮层列表同屏双显示 ⇒ FAIL。
-- **WM13 存量共存判据**（BUG-1279 NG）：同一判据脚本新增静态 S8「`picked.length>0 && current!=UNKNOWN` 时用 `repairedRef` 自愈清 verdict」、S9「已挂标记 + 非 UNKNOWN 时点它走保留标记分支而非取消」；`--teeth` 新增 T6 删自愈 effect、T7 删 `legacyConflict` 保留分支必红；`--live` 新增 R6：先以 API 构造 `marks=[测试标记] + verdict=1` 的存量冲突态，打开剧集详情后断言 verdict 自动归 0、「原厂·优质」徽标消失、来源行摘要显示该标记名，测试结束恢复初始态并删标记。
+- **WM12 互斥判据**（BUG-1279）：`verify_bug1279_mark_verdict_exclusive.cjs`——静态查 `markVerdict` 写 verdict 后清 marks、`toggleMark`/`addMark` 写 marks 后清 verdict、两类仍走各自真源字段、按钮文字不被污染；`--teeth` 装回正交（删清 marks / 删清 verdict）必红；`--live` 真栈勾自定义标记 ⇒ 读回 verdict=0、点标脏 ⇒ 读回 marks=[]，自清测试数据。
+- **WM12 反向证伪**：① 勾选自定义标记后不清 verdict ⇒ FAIL；② 点三态后不清自定义标记 ⇒ FAIL；③ 把两类合并进同一字段（如把 mark 写进 `media_tag`）⇒ FAIL；④ 取消最后一个自定义标记时擅自恢复旧 verdict ⇒ FAIL（无法知道原值，保持 UNKNOWN）；⑤ 把标记名拼进按钮 textContent ⇒ FAIL。
+- **WM13 存量共存判据**（BUG-1279 NG）：同一判据脚本新增静态 S8「`picked.length>0 && current!=UNKNOWN` 时用 `repairedRef` 自愈清 verdict」、S9「已挂标记 + 非 UNKNOWN 时点它走保留标记分支而非取消」；`--teeth` 新增 T6 删自愈 effect、T7 删 `legacyConflict` 保留分支必红；`--live` R6 构造 `marks=[测试标记] + verdict=1` 的存量冲突态，打开详情后断言 verdict 归 0 且原徽标位显示标记名（不再显示「原厂·优质」），结束自清。
 - **WM13 反向证伪**：① 退回 WM12 的 `prev.length===0` 窄判据 ⇒ FAIL；② 冲突态点已挂标记变成取消 ⇒ FAIL；③ 删打开时的自愈 ⇒ FAIL；④ 自愈反复写（无 `repairedRef`）⇒ FAIL；⑤ 徽标仍把存量冲突的 `verdict=1/2` 当生效状态显示 ⇒ FAIL。
+- **WM14 1:1 替换判据**（BUG-1279 NG）：静态 S10 `FunctionMarkBadge` 在 `SeriesDetail` 主备两处徽标位挂载、S11 `useItemMarkLabels` 从 `listMarks()+getItemMarks` 取标记名、S12 写入后 `notifyItemMarksChanged()` 广播、S13 旁路 `episode-source-mark-picked-inline` 已退役；`--teeth` T4 删徽标位包装、T8 把徽标位真源换成 `media_tag`、T9 在按钮旁装回旁路摘要必红；`--live` R4/R5/R6 一律查 `[data-testid="episode-source-verdict"]` 的文本与 `data-mark-ids`：勾 `V` ⇒ 该位显示 `V` 且无「原厂·优质」，点标脏 ⇒ 该位回落/消失，存量冲突自愈后同样显示 `V`。
+- **WM14 反向证伪**：① 有自定义标记时徽标位仍显示 `原厂·优质` ⇒ FAIL；② 标记名出现在入口按钮旁而非徽标位 ⇒ FAIL；③ 主备用不同徽标组件 ⇒ FAIL；④ 写入后徽标位不刷新 ⇒ FAIL。
 - **几何判据**：同一动作组内触发按钮与同排「在 TG 中查看 / 在浏览器打开 / 切为主版本」量得高度差 ≤2px；浮层内独立控件仍按 ≥36px；正文 ≥13px、徽标沿用既有 token；浮层非模态且点外可关。
 - **门禁**：`check-docs.py --changed-only` C7、`verify_doc_first.py` V9、`module-boundary`；真栈按 BUG-1254 编号逐条交用户 bin 验收（`fixed` ≠ `closed`）。
 
@@ -193,3 +196,4 @@ DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
 | 2026-12-04 | WM10 推翻 WM4 数据层与 WM9「只留三态」：标记独立建表 `media_mark`/`media_item_mark`，浮层恢复输入→列表→显示三段，与 `media_tag` 零共享 | BUG-1274 `e5a652b`；用户 16:46「标记自定义呢? 输入->列表->显示」+ 16:48「（复用 media_tag，不另建表）这是错误的」 |
 | 2026-12-04 | WM12 推翻「正交可共存」，内置三态与自定义标记互斥；补来源行常驻摘要，避免清 verdict 后自定义标记在关闭浮层时完全不可见 | BUG-1279 `f798f3c`；用户晚间「无法正确显示自定义标记,无法和内置排他」；判据 `verify_bug1279_mark_verdict_exclusive.cjs` |
 | 2026-12-04 | WM13（BUG-1279 NG）互斥不变量覆盖存量共存：最终有标记即清 verdict；冲突态点已挂标记＝保留标记清 verdict；打开详情自愈一次，徽标不再显示旧原厂/脏 | 用户 21:15「明确选了V 为什么显示的还是 原厂·优质」；release 实证 item 2066 `v + verdict=1`；判据 S8/S9/T6/T7/R6 |
+| 2026-12-04 | WM14（BUG-1279 NG）显示改为原 verdict 徽标位 1:1 替换：有自定义标记就在该位显示标记名（同 testid/几何），删掉入口旁旁路摘要；主备同口径，写入广播刷新 | 用户 21:46「「原厂·优质」显示在哪? v 替换效果在哪? 1:1 替换! 效果呢?」；`FunctionMarkBadge.tsx` / `useItemMarkLabels.ts`；判据 S10–S13/T8/T9 |

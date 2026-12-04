@@ -81,6 +81,7 @@ import { CollectionPackDialog } from './CollectionPackDialog'
 /* BUG-1264：功能标记属于媒体来源域，恢复主源/备用源同一入口；
  * 与 TG 域「修正归属」严格隔离，不导入 TgPanel / TgFilterPanel。 */
 import { SourceFunctionMarks } from './SourceFunctionMarks'
+import { FunctionMarkBadge } from './FunctionMarkBadge'
 import { NativeSelect } from '../ui/select'
 import { Input } from '../ui/input'
 import { ClearableInput } from '../ui/clearable-input'
@@ -5020,7 +5021,13 @@ export function SeriesDetail(props: {
                     <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent">
                       {t('media.episode.sourcePrimary')}
                     </span>
-                    {watermarkVerdictBadge(cur.watermarkVerdict, SRC_TID.verdict, t)}
+                    {/* WM14 / BUG-1279：同一徽标位 1:1 替换——有自定义标记就显示标记名，
+                        不再另开旁路摘要；没有才回落到内置三态徽标。 */}
+                    <FunctionMarkBadge
+                      itemId={cur.itemId}
+                      verdictBadge={watermarkVerdictBadge(cur.watermarkVerdict, SRC_TID.verdict, t)}
+                      testId={SRC_TID.verdict}
+                    />
                     {/* BUG-533：指纹 = **纯 hash**，次要色等宽；无 hash ⇒「hash 未计算」 */}
                     <span
                       className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted"
@@ -5313,11 +5320,16 @@ export function SeriesDetail(props: {
                                   data-open={open ? '1' : '0'}
                                 >
                                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-                                    {watermarkVerdictBadge(
-                                      s.watermarkVerdict,
-                                      altSourceTestId(SRC_TID.verdict),
-                                      t,
-                                    )}
+                                    {/* WM14 / BUG-1279：备用源同一徽标位 1:1 替换，主备同口径。 */}
+                                    <FunctionMarkBadge
+                                      itemId={s.itemId}
+                                      verdictBadge={watermarkVerdictBadge(
+                                        s.watermarkVerdict,
+                                        altSourceTestId(SRC_TID.verdict),
+                                        t,
+                                      )}
+                                      testId={altSourceTestId(SRC_TID.verdict)}
+                                    />
                                     {/* R1（用户 2026-11-25「内容重复显示」）：组头已渲染该组指纹，
                                         组内行再渲染同一 hash 就是同一内容一屏两行。组内不再重复指纹，
                                         来源坐标承担 flex-1 占位（信息不丢、布局不散）。 */}

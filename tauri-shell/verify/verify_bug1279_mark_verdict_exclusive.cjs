@@ -13,10 +13,14 @@
  *   S3 addMark 新建自动勾选同语义清 verdict
  *   S4 取消到 0 不动 verdict（无恢复原判定的写）
  *   S5 两类仍各走 patchMediaItem / setItemMarks（不合并成 tag）
- *   S6 来源行常驻摘要：浮层关闭且已挂标记时显示标记名（WM12 第一症状）
- *   S7 按钮 textContent 恒为「功能标记」，标记名只在摘要/列表，不污染按钮
+ *   S6 主备来源行 verdict 徽标位挂载 1:1 替换组件（WM14）
+ *   S7 按钮 textContent 恒为「功能标记」，标记名不污染按钮
  *   S8 存量冲突（有标记 + verdict 非 0）打开时 repairedRef 自愈一次（WM13）
  *   S9 冲突态点已挂标记＝保留标记并清 verdict，不是取消（WM13）
+ *   S10 徽标位名称来自独立标记真源 listMarks + getItemMarks（WM14）
+ *   S11 写入后广播 notifyItemMarksChanged 刷新徽标位（WM14）
+ *   S12 入口旁 mark-picked-inline 旁路摘要已退役（WM14）
+ *   S13 有标记时不再渲染内置 verdict 徽标（WM14）
  *   牙齿：
  *   T1 删 markVerdict 的清 marks 必红
  *   T2 删 toggleMark 的清 verdict 必红
@@ -25,6 +29,8 @@
  *   T5 把标记名拼进按钮 textContent 必红
  *   T6 删存量冲突自愈必红
  *   T7 删冲突态保留标记分支必红
+ *   T8 把徽标位真源换成 media_tag 必红
+ *   T9 装回入口旁旁路摘要必红
  *
  * 真栈（--live）：
  *   R1 勾自定义标记 ⇒ 读回 verdict=0
@@ -42,6 +48,18 @@ const path = require('node:path')
 const REPO = path.resolve(__dirname, '../..')
 const SRC = fs.readFileSync(
   path.join(REPO, 'tauri-shell/src/components/media/SourceFunctionMarks.tsx'),
+  'utf8',
+)
+const DETAIL = fs.readFileSync(
+  path.join(REPO, 'tauri-shell/src/components/media/SeriesDetail.tsx'),
+  'utf8',
+)
+const BADGE = fs.readFileSync(
+  path.join(REPO, 'tauri-shell/src/components/media/FunctionMarkBadge.tsx'),
+  'utf8',
+)
+const HOOK = fs.readFileSync(
+  path.join(REPO, 'tauri-shell/src/components/media/useItemMarkLabels.ts'),
   'utf8',
 )
 const code = SRC.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
@@ -106,10 +124,11 @@ function triggerButton(c) {
   const j = c.indexOf('</button>', i)
   return c.slice(i, j < 0 ? c.length : j)
 }
-const s6 = (c) =>
-  /!open && pickedMarks\.length > 0/.test(c) &&
-  /data-testid=\{tid\('mark-picked-inline'\)\}/.test(c) &&
-  /pickedMarks\.map\(\(m\) => m\.name\)\.join/.test(c)
+// WM14：显示位必须是原 verdict 徽标位的 1:1 替换，不是入口旁旁路摘要。
+const s6 = (d = DETAIL) =>
+  (d.match(/<FunctionMarkBadge/g) || []).length >= 2 &&
+  /data-testid=\{props\.testId\}/.test(BADGE) &&
+  /data-mark-ids=\{labels\.map/.test(BADGE)
 const s7 = (c) => {
   const b = triggerButton(c)
   return /\{t\('media\.watermark\.functionMarks'\)\}/.test(b) && !/pickedMarks/.test(b)
@@ -124,6 +143,19 @@ const s9 = (c) =>
   /const legacyConflict = prev\.includes\(markId\) && current !== WATERMARK_VERDICT_UNKNOWN/.test(c) &&
   /legacyConflict\s*\n\s*\? prev/.test(c) &&
   /if \(!picked\.includes\(dup\.id\) \|\| current !== WATERMARK_VERDICT_UNKNOWN\) toggleMark\(dup\.id\)/.test(c)
+/** WM14：徽标位名称来自独立标记真源 listMarks + getItemMarks。 */
+const s10 = (h = HOOK) =>
+  /listMarks\(\)/.test(h) && /getItemMarks\(itemId\)/.test(h) && /cache\.set\(itemId, next\)/.test(h)
+/** WM14：写入成功后广播刷新徽标位。 */
+const s11 = (c) =>
+  /notifyItemMarksChanged/.test(c) &&
+  (c.match(/notifyItemMarksChanged\(\)/g) || []).length >= 5
+/** WM14：旁路摘要彻底退役。 */
+const s12 = (src = SRC, det = DETAIL) => !/mark-picked-inline/.test(src) && !/mark-picked-inline/.test(det)
+/** WM14：有标记时不再渲染内置 verdict 徽标；无标记才回落。 */
+const s13 = () =>
+  BADGE.includes('if (labels.length === 0) return <>{props.verdictBadge}</>') &&
+  !/watermarkVerdictBadge/.test(BADGE)
 
 function bodyFrom(c, sig) {
   const i = c.indexOf(sig)
@@ -145,10 +177,14 @@ check('S2 toggleMark 最终有标记即清 verdict', s2(code))
 check('S3 addMark 最终有标记即清 verdict', s3(code))
 check('S4 取消到 0 不恢复旧 verdict', s4(code))
 check('S5 两类各走真源、不碰 tag', s5(code))
-check('S6 来源行常驻摘要显示已挂标记名', s6(code))
+check('S6 主备徽标位挂载 1:1 替换组件', s6())
 check('S7 入口按钮 textContent 恒为功能标记', s7(code))
 check('S8 存量冲突打开时自愈清 verdict', s8(code))
 check('S9 冲突态点已挂标记＝保留并清 verdict', s9(code))
+check('S10 徽标位名称来自独立标记真源', s10())
+check('S11 写入后广播刷新徽标位', s11(code))
+check('S12 旁路摘要已退役', s12())
+check('S13 有标记时不再渲染 verdict 徽标', s13())
 
 if (process.argv.includes('--teeth')) {
   check(
@@ -166,8 +202,8 @@ if (process.argv.includes('--teeth')) {
       false,
   )
   check(
-    'T4 删来源行常驻摘要必红',
-    s6(code.replace(/\{!open && pickedMarks\.length > 0 \? \([\s\S]*?\) : null\}/, '')) === false,
+    'T4 删徽标位 1:1 替换组件必红',
+    s6(DETAIL.replace(/<FunctionMarkBadge[\s\S]*?\/>/g, '')) === false,
   )
   check(
     'T5 标记名拼进按钮必红',
@@ -187,6 +223,14 @@ if (process.argv.includes('--teeth')) {
     'T7 删冲突态保留标记分支必红',
     s9(code.replace('const legacyConflict = prev.includes(markId) && current !== WATERMARK_VERDICT_UNKNOWN', 'const legacyConflict = false')) ===
       false,
+  )
+  check(
+    'T8 删徽标位独立标记真源必红',
+    s10(HOOK.replace(/listMarks\(\)/g, 'listTags()')) === false,
+  )
+  check(
+    'T9 装回入口旁旁路摘要必红',
+    s12(SRC + '\n<span data-testid={tid(\'mark-picked-inline\')} />') === false,
   )
 }
 
@@ -309,11 +353,11 @@ async function live() {
       )
       await sleep(300)
       const inline = await page.evaluate(() => {
-        const e = document.querySelector('[data-testid="episode-source-mark-picked-inline"]')
+        const e = document.querySelector('[data-testid="episode-source-verdict"]')
         return e ? { text: e.textContent.trim(), ids: e.getAttribute('data-mark-ids') || '' } : null
       })
       check(
-        'R4 关浮层后来源行常驻显示自定义标记',
+        'R4 原 verdict 徽标位显示自定义标记名',
         !!inline && inline.ids.split(',').includes(String(markId)) && inline.text.includes(targetName),
         JSON.stringify({ markId, inline }),
       )
@@ -327,10 +371,11 @@ async function live() {
       await sleep(700)
       const afterVerdict = await jget(`/api/media/items/${itemId}/marks`)
       check('R2 点标脏 ⇒ marks=[]', (afterVerdict.markIds || []).length === 0, JSON.stringify(afterVerdict))
-      const inlineAfter = await page.evaluate(
-        () => !!document.querySelector('[data-testid="episode-source-mark-picked-inline"]'),
-      )
-      check('R5 点标脏后来源行摘要消失', inlineAfter === false)
+      const badgeAfter = await page.evaluate((name) => {
+        const e = document.querySelector('[data-testid="episode-source-verdict"]')
+        return !!e && e.textContent.includes(name)
+      }, targetName)
+      check('R5 点标脏后徽标位不再显示该标记名', badgeAfter === false)
 
       // R6：WM13 用户 NG——构造旧「正交可共存」遗留态 marks=[V] + verdict=1，
       // 重新加载详情后应自愈：verdict=0、原厂徽标消失、来源行摘要显示 V。
@@ -358,7 +403,7 @@ async function live() {
         healed = await jget(`/api/media/items/${itemId}`)
         dom = await page.evaluate(() => ({
           badge: document.querySelector('[data-testid="episode-source-verdict"]')?.textContent.trim() || '',
-          inline: document.querySelector('[data-testid="episode-source-mark-picked-inline"]')?.textContent.trim() || '',
+          inline: document.querySelector('[data-testid="episode-source-verdict"]')?.textContent.trim() || '',
         }))
         if (healed.watermarkVerdict === 0 && !dom.badge.includes('原厂') && dom.inline.includes(targetName)) break
         await sleep(150)

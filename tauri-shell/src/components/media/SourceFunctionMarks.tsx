@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from '../../i18n'
+import { notifyItemMarksChanged } from './useItemMarkLabels'
 import {
   WATERMARK_VERDICT_DIRTY,
   WATERMARK_VERDICT_ORIGINAL,
@@ -180,7 +181,10 @@ export function SourceFunctionMarks(props: {
     if (repairedRef.current === itemId) return
     repairedRef.current = itemId
     void patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
-      .then(() => onChangedRef.current())
+      .then(() => {
+        notifyItemMarksChanged()
+        onChangedRef.current()
+      })
       .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
   }, [loading, picked, current, itemId])
 
@@ -199,6 +203,7 @@ export function SourceFunctionMarks(props: {
           if (prevPicked.length > 0) {
             await setItemMarks(itemId, [])
             setPicked([])
+            notifyItemMarksChanged()
           }
           onChanged()
           setOpen(false)
@@ -233,6 +238,7 @@ export function SourceFunctionMarks(props: {
           if (next.length > 0 && current !== WATERMARK_VERDICT_UNKNOWN) {
             await patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
           }
+          notifyItemMarksChanged()
           onChanged()
         })
         .catch((e: unknown) => {
@@ -284,6 +290,7 @@ export function SourceFunctionMarks(props: {
         if (next.length > 0 && current !== WATERMARK_VERDICT_UNKNOWN) {
           await patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
         }
+        notifyItemMarksChanged()
         setInput('')
         onChanged()
       })
@@ -304,6 +311,7 @@ export function SourceFunctionMarks(props: {
           setMarks(all)
           setPicked(mine)
           setConfirmDelete(null)
+          notifyItemMarksChanged()
           onChanged()
         })
         .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
@@ -358,17 +366,8 @@ export function SourceFunctionMarks(props: {
       >
         {t('media.watermark.functionMarks')}
       </button>
-      {/* WM12 / BUG-1279：来源行常驻摘要——浮层关闭时唯一显示面；展开时隐藏，避免与列表双显示。 */}
-      {!open && pickedMarks.length > 0 ? (
-        <span
-          data-testid={tid('mark-picked-inline')}
-          data-mark-ids={pickedMarks.map((m) => m.id).join(',')}
-          title={pickedMarks.map((m) => m.name).join(' · ')}
-          className="max-w-[160px] truncate text-[10px] leading-none text-accent"
-        >
-          {pickedMarks.map((m) => m.name).join(' · ')}
-        </span>
-      ) : null}
+      {/* WM14 / BUG-1279：已挂标记名的 1:1 显示位在 SeriesDetail 的 verdict 徽标处
+          （`FunctionMarkBadge`），不再在入口按钮旁另加旁路摘要。 */}
       {open
         ? createPortal(
             <div

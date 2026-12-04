@@ -80,8 +80,8 @@
 | `episode-source-mark-del-<id>` | 删除标记项（进入二次确认） | 同上 | BUG-1274/WM11：全局删除，影响所有条目 |
 | `episode-source-mark-del-confirm-<id>` | 删除标记项二次确认 | 同上 | BUG-1274/WM11 |
 | `episode-source-mark-input-error` | 标记输入误用提示（空/超长/重名） | 同上 | BUG-1274/WM11：`role=alert` |
-| `episode-source-mark-picked-inline` | 来源行已挂自定义标记常驻摘要（主源） | 媒体 · 剧集详情 · 来源行 · 功能标记入口外侧 | BUG-1279/WM12：浮层关闭且已挂自定义标记时显示标记名；与浮层列表不同屏共存；按钮 textContent 恒为「功能标记」 |
-| `episode-source-alt-mark-picked-inline` | 来源行已挂自定义标记常驻摘要（备用源） | 媒体 · 剧集详情 · 备用源 · 功能标记入口外侧 | BUG-1279/WM12：主备同口径，只换 alt 后缀 |
+| `episode-source-mark-picked-inline`（已退役） | WM12 的旁路摘要 | — | BUG-1279/WM14：用户裁定 1:1 替换——标记名必须在原 verdict 徽标位显示，入口旁摘要撤销 |
+| `episode-source-alt-mark-picked-inline`（已退役） | 同上（备用源） | — | BUG-1279/WM14：主备同口径退役 |
 | `episode-source-tags-apply`（已退役） | 原功能标记浮层里的自定义 tag 写入按钮 | — | BUG-1272/WM9：标记与标签没有任何关系；BUG-1274/WM10 改用独立 `media_mark`；旧 testid 不得再挂载 |
 | `episode-source-reingest`（已退役） | 原剧集详情来源行 TG 修正归属入口 | — | BUG-1262：用户裁定「完全不在同一模块的东西胡乱弄到一起」；来源行动作条不再挂 TG 重归弹窗，纠错只在 TG 面板 A/B 面提供 |
 | `episode-source-reingest-alt`（已退役） | 同上（备用源行） | — | BUG-1262：主备同口径退役；媒体来源域仅保留来源查看/切换/文件信息动作 |
@@ -788,7 +788,7 @@
 | `item-watermark-verdict` | 卡片上的水印判定徽标（读数，非入口） | 媒体卡片 · 文本区来源徽标旁 | BUG-1085：仅 1/2 渲染，一眼见真；未标不显示，禁止暗示已确认优质 |
 | `items-mark-original` | 把选中条目标为「仅原厂水印·优质」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
 | `items-mark-dirty` | 把选中条目标为「第三方脏水印」 | 媒体库 · 批量选择条 | BUG-1085：复用 selected + patch，人工标注；不改标题/来源 |
-| `episode-source-verdict` | 来源行的水印判定徽标（读数，非入口） | 剧集详情 · 来源 · 主备行 L1 | BUG-1085：主行原名、备行自动 `-alt` 后缀；未标不渲染 |
+| `episode-source-verdict` | 来源行徽标位（读数，非入口） | 剧集详情 · 来源 · 主备行 L1 | BUG-1085：主行原名、备行自动 `-alt` 后缀；未标不渲染。BUG-1279/WM14：有自定义标记时该位 1:1 显示标记名（`data-mark-ids`），不再显示「原厂·优质」；无标记回落内置三态徽标 |
 | `file-list-watermark-verdict` | 文件行的水印判定徽标（存量读数，非入口） | 文件管理 · Explorer 列表 · 名称列 | **M16（2026-12-02）：文件管理零需求，本徽标属存量外溢、待随代码清理删除；禁止新增任何文件域内容源标记功能**。BUG-1085 旧口径：文件域真实落地视图；仅 1/2 渲染，未标不显示 |
 | `settings-episode-patterns` | 缓存入库集号识别规则整卡（容器，非入口） | 设置 · 插件管理 | BUG-1192：内置只读清单 + 启用开关 + 自定义正则编辑同卡；解析规则唯一真源，不得在弹窗里另设一套 |
 | `settings-episode-patterns-builtin-toggle` | 是否启用内置识别规则 | 设置 · 插件管理 · 规则卡 | BUG-1192：关闭后仅自定义规则参与解析；点开关只改草稿，显式应用后才落盘 |
