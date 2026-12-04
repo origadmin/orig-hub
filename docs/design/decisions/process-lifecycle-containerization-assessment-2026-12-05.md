@@ -1,7 +1,7 @@
 ---
 status: draft
-topic: architecture
-module: engine+shell+plugin
+topic: deployment
+module: engine+shell
 date: 2026-12-05
 decided-by: 待用户拍板（本文为容器化前提下的流程方案评估，未定案）
 decided-at: —

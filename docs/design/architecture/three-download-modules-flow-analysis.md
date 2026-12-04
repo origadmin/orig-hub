@@ -1,8 +1,8 @@
 ---
-status: model-proposed
+status: decided
 date: 2026-11-25
 topic: download
-module: engine+shell+plugin
+module: engine+shell
 author: AI 三路只读调研 + 用户模型裁定
 decided-by: 用户（模型已给，落地待授权）
 decided-at: 2026-11-25

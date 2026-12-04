@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: draft
 date: 2026-11-25
 topic: download
 decided-by: 暂停实施

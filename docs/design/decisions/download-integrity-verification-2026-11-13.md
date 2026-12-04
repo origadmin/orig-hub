@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-13
 decided-by: 用户 2026-11-13 第 4 条问询「下载可以续传了，现在问题是是否需要下载完成后的完整性检查，以及怎么检查？包括普通下载也需要考虑」。判据部分由仓内既有裁定（BUG-711 / 309 / 420 / 655 / 943 / 945）与现行代码事实直接确定，无需另行选型
 decided-at: 2026-11-13
-landed-in: 无（裁定档；本轮不改产品代码。两条实现缺口另立 git-bug BUG-949，按 §3 缺陷流程待用户按编号确认后动手）
+landed-in: 裁定档不落地；两条缺口已建 git-bug BUG-949，2026-11-16 用户裁定作废（见该 BUG 作废评论）
 superseded-by: —
 scope: 下载完成后的完整性判据（三条正交问题）、普通下载与 TG/插件下载两条链路的现状与缺口、UI 语义、验收判据。不定义新端点、不新增状态词、不改数据库 schema
 enforced-by: 规格＝代码前置。实现须同时对齐 `docs/standards/download-status.md §1`（完整性不是状态）与本文 §4；`docs/design/specs/feature-download.md §7/§13/§14` 是检索入口

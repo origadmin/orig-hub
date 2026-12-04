@@ -1,6 +1,6 @@
 ---
 status: draft
-topic: tg-db-and-plugin-security
+topic: tg
 module: engine+shell
 date: 2026-11-26
 decided-by: 用户 2026-11-26 要求审查「TG 数据库能力 + 第三方插件机制」；本轮只审查与出改进设计，未改产品代码

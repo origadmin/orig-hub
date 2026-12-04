@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-09
 decided-by: 用户（2026-11-09「多种情况都试一下，然后拿出一个前端播放的最优方案和备选方案对比下，然后确认下选哪个」；由实测结果定案）
 decided-at: 2026-11-09
-landed-in: 无（裁定档；两轮均未改产品代码。实测脚本与原始数据在 .workbuddy-ai/probe-ohc/，gitignored）
+landed-in: 裁定档不落地；A′ 虚拟索引结论已承接于 docs/standards/ohc-format.md §2–§4 与 docs/design/specs/feature-ohc.md；实测数据在 .workbuddy-ai/probe-ohc/（gitignored）
 superseded-by: —
 scope: 前端播放投递方案的实测对比与定案。含两轮可复现判据、方案对比表、选择结论、代码落点，以及第二轮补测的不可解格式 / 音轨 / 解码器切换 / 空间占用等维度。本文不是容器规格，不定义 .ohc 字节布局、端点字段与任务表
 enforced-by: 代码前置规格。改动 MediaViewer.tsx / VideoPlayer.tsx / orig-media 投递层之前，须依 docs/standards/module-spec.md 补对应模块规格；本文只给出定案与判据

@@ -1,6 +1,6 @@
 ---
 status: draft
-topic: plugin-ingest
+topic: governance
 module: engine+shell
 date: 2026-11-26
 decided-by: 用户 2026-11-26 提出「不应让插件自己写入数据，hub 应提供路径与读写功能」；本轮只出待办档案与实现设计，未改产品代码

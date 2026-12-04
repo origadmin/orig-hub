@@ -1,10 +1,11 @@
 ---
-status: superseded-input
+status: superseded
 date: 2026-11-25
 topic: download
-decided-by: 待用户裁定
+decided-by: 用户 2026-11-26 裁定 C（作为决策过程输入保留，仅路径路线被推翻）
+decided-at: 2026-11-26
 landed-in: 本档（评估，不改产品代码）
-superseded-by: docs/design/specs/download-unified-view-implementation-2026-11-25.md（仅路径路线被推翻，方案 B「协议统合+执行分散」结论仍为输入）
+superseded-by: docs/design/specs/download-unified-view-implementation-2026-11-25.md
 ---
 
 > **状态（2026-11-26 用户裁定 C）：作为决策过程输入保留，不可直接执行。**
