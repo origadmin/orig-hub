@@ -37,6 +37,7 @@ function inputs(over = {}) {
     store: read('download-engine/crates/orig-media/src/store.rs'),
     routes: read('download-engine/crates/orig-media/src/routes.rs'),
     panel: read('tauri-shell/src/components/TgFilterPanel.tsx'),
+    tpanel: read('tauri-shell/src/components/TgPanel.tsx'),
     api: read('tauri-shell/src/api/tg.ts'),
     types: read('tauri-shell/src/types.ts'),
     feature: read('docs/design/specs/feature-tg.md'),
@@ -47,7 +48,7 @@ function inputs(over = {}) {
 }
 
 function staticChecks(d) {
-  const { store, routes, panel, api, types, feature, zh, en } = d
+  const { store, routes, panel, tpanel, api, types, feature, zh, en } = d
 
   // S1 登记态判据真源是 media_item source=tg + ref=<chat>:<msg>，不是 downloaded。
   check('S1 登记态判据=media_item source=tg + ref，非字节态',
@@ -55,13 +56,15 @@ function staticChecks(d) {
     /mi\.ref = m\.channel_id \|\| ':' \|\| m\.message_id/.test(store) &&
     /registered:\s*r\.get::<i64>\(13\)\? != 0/.test(store))
 
-  // S2 服务端一条 EXISTS 过滤单元（相册取组内任一成员），零 N+1。
-  check('S2 服务端单元级 EXISTS 过滤，一条子查询零 N+1',
+  // S2（M18）服务端单元级 EXISTS(有成员) + NOT EXISTS(未登记成员)，全成员登记才可见，零 N+1。
+  check('S2 服务端全成员登记过滤（EXISTS + NOT EXISTS），一条子查询零 N+1',
     /filter_messages_inner/.test(store) &&
     /only_registered: bool/.test(store) &&
     /let registered_sql = if only_registered/.test(store) &&
     /\{cursor_sql\}\{registered_sql\}/.test(store) &&
-    /EXISTS \(\s*SELECT 1 FROM media_message rm/.test(store))
+    /EXISTS \(\s*SELECT 1 FROM media_message rm/.test(store) &&
+    /NOT EXISTS \(\s*SELECT 1 FROM media_message rm/.test(store) &&
+    /NOT EXISTS \(\s*SELECT 1 FROM media_item mi/.test(store))
 
   // S3 薄包装保持旧签名，测试调用点不破；routes 走带参 inner。
   check('S3 薄包装保留旧签名 + routes 传 onlyRegistered',
@@ -86,7 +89,7 @@ function staticChecks(d) {
 
   // S6 可见集正交叠加 + 计数同源（隐藏可见不静默丢提交）。
   check('S6 字段缺失守卫下本地过滤 + 隐藏计数可见',
-    /if \(onlyRegistered && !registeredUnsupported\) \{\s*out = out\.filter\(\(u\) => u\.members\.some\(\(m\) => m\.registered\)\)/.test(panel) &&
+    /if \(onlyRegistered && !registeredUnsupported\) \{\s*out = out\.filter\(\(u\) => u\.members\.every\(\(m\) => m\.registered === true\)\)/.test(panel) &&
     /if \(onlyMissing\) out = out\.filter\(\(u\) => u\.members\.some\(\(m\) => !m\.downloaded\)\)/.test(panel) &&
     /data-hidden-registered=/.test(panel) &&
     /data-testid="tg-filter-hit-count"/.test(panel))
@@ -111,6 +114,12 @@ function staticChecks(d) {
     /filter_messages_inner\(id, 100, None, true\)/.test(store) &&
     /assert_eq!\(plain\.len\(\), 3/.test(store))
 
+  // S14（M18）：后端库级单测覆盖部分登记相册整组排除（真跑 SQL，非静态字符串）。
+  check('S14 M18 单测覆盖部分登记相册整组排除',
+    /async fn filter_registered_requires_all_album_members\(\)/.test(store) &&
+    /部分登记相册整组不得出现/.test(store) &&
+    /全登记相册必须完整出现/.test(store))
+
   // S11（M17）：两开关互斥排他——handler 互相清对方，不允许同时 true。
   check('S11 M17 两开关互斥排他（点一个关另一个）',
     /const toggleOnlyMissing = \(\) => \{[\s\S]{0,200}setOnlyRegistered\(false\)/.test(panel) &&
@@ -126,6 +135,23 @@ function staticChecks(d) {
     /if \(onlyRegistered && !registeredUnsupported\)/.test(panel) &&
     /data-testid="tg-filter-registered-unsupported"/.test(panel) &&
     /tg\.filterRegisteredUnsupported/.test(zh) && /tg\.filterRegisteredUnsupported/.test(en))
+
+  // S13（M18）状态唯一：未入库不可修正——入口守门 + by-refs 拒绝 + 禁止补登记/先建剧集。
+  const reingestBlock = panel.slice(panel.indexOf('const executeReingest'), panel.indexOf('const openReingest'))
+  const reingestGuard = reingestBlock.indexOf("if (plan.unknown.length > 0)")
+  const reingestCreate = reingestBlock.indexOf('createSeries(')
+  const linkBlock = tpanel.slice(tpanel.indexOf('const onLinkReingest'), tpanel.indexOf('const onAlbumCancel'))
+  const linkGuard = linkBlock.indexOf('if (plan.unknown.length > 0)')
+  const linkCreate = linkBlock.indexOf('createSeries(')
+  check('S13 M18 状态唯一：未入库不可修正、不补登记、不先建剧集',
+    /const unregistered = u\.members\.filter\(\(m\) => m\.registered === false\)\.length/.test(panel) &&
+    /setNotice\(t\('tg\.filterReingestPartialMissing', \{ n: unregistered \}\)\)/.test(panel) &&
+    reingestGuard >= 0 && reingestCreate > reingestGuard &&
+    !/enqueueCacheTask\(/.test(reingestBlock) &&
+    linkGuard >= 0 && linkCreate > linkGuard &&
+    !/enqueueCacheTask\(/.test(linkBlock) &&
+    /M18/.test(feature) && /状态唯一/.test(feature) &&
+    /"tg\.filterReingestPartialMissing"/.test(zh) && /"tg\.filterReingestPartialMissing"/.test(en))
 
   // S9 空态区分两开关，规格有台账，i18n 双语齐。
   check('S9 空态区分 + 规格台账 + 双语 i18n',
@@ -172,6 +198,27 @@ function teeth() {
     ['删字段缺失守卫（静默筛空）', () => staticChecks(inputs({
       panel: base.panel.replace('if (onlyRegistered && !registeredUnsupported) {', 'if (onlyRegistered) {'),
     })), 12],
+    ['单元判据退回 some()（部分登记相册重现）', () => staticChecks(inputs({
+      panel: base.panel.replace('u.members.every((m) => m.registered === true)', 'u.members.some((m) => m.registered)'),
+    })), 6],
+    ['后端 NOT EXISTS 退回 EXISTS（部分登记相册重现）', () => staticChecks(inputs({
+      store: base.store.replace(' AND NOT EXISTS (\n                    SELECT 1 FROM media_message rm', ' AND EXISTS (\n                    SELECT 1 FROM media_message rm'),
+    })), 2],
+    ['删入口守门（未入库可进目标弹窗）', () => staticChecks(inputs({
+      panel: base.panel.replace("if (unregistered > 0) {\n      setNotice(t('tg.filterReingestPartialMissing', { n: unregistered }))\n      return\n    }", ''),
+    })), 13],
+    ['删写路径 unknown 拒绝（可为未入库建剧集）', () => staticChecks(inputs({
+      panel: base.panel.replace("if (plan.unknown.length > 0) {\n        throw new Error(t('tg.filterReingestPartialMissing', { n: plan.unknown.length }))\n      }", ''),
+    })), 13],
+    ['恢复修正路径补登记（TgFilterPanel）', () => staticChecks(inputs({
+      panel: base.panel.replace('/* BUG-1280 NG：未登记成员不在此补登记', 'await enqueueCacheTask({ chatId: u.channelId })\n      /* BUG-1280 NG：未登记成员不在此补登记'),
+    })), 13],
+    ['恢复修正路径补登记（TgPanel）', () => staticChecks(inputs({
+      tpanel: base.tpanel.replace('/* BUG-1280 NG：未入库成员不在此补登记', 'await enqueueCacheTask({ chatId: first.chatId })\n    /* BUG-1280 NG：未入库成员不在此补登记'),
+    })), 13],
+    ['删部分登记相册单测', () => staticChecks(inputs({
+      store: base.store.replace('async fn filter_registered_requires_all_album_members()', 'async fn removed_partial_test()'),
+    })), 14],
   ]
   for (const [name, run, expect] of mutations) {
     const before = fail
@@ -207,11 +254,19 @@ async function installStub(page) {
       }
       if (url.includes('/api/tg/monitor/filters/') && url.includes('/messages')) {
         const only = /onlyRegistered=true/.test(url)
+        // M18：grp1280partial 是「部分登记相册」（101 已登记 / 102 未登记），
+        // 旧后端按成员过滤会把它整体带进来；前端 every 必须把整组筛掉。
         const all = [
           { channelId: -100123, messageId: 100, groupId: 'grp1280a', downloaded: true, registered: true, type: 'video', caption: 'EP1 ingested' },
-          { channelId: -100123, messageId: 101, groupId: 'grp1280b', downloaded: false, registered: false, type: 'video', caption: 'EP2 not ingested' },
+          { channelId: -100123, messageId: 101, groupId: 'grp1280partial', downloaded: true, registered: true, type: 'video', caption: 'EP2 partial ingested' },
+          { channelId: -100123, messageId: 102, groupId: 'grp1280partial', downloaded: false, registered: false, type: 'video', caption: 'EP3 partial missing' },
+          { channelId: -100123, messageId: 103, groupId: 'grp1280c', downloaded: false, registered: false, type: 'video', caption: 'EP4 not ingested' },
         ]
-        return json({ items: only ? all.filter((x) => x.registered) : all })
+        // 故意返回**超集**（不按 registered 裁成员）：真后端新 SQL 按单元整组排除，
+        // 这里用超集专门验前端 every 的幂等守门；后端语义由 S2 + S14 库级单测覆盖。
+        // 若按成员裁，partial 组会只剩已登记成员，前端无从得知组内有未入库项。
+        void only
+        return json({ items: all })
       }
       // 其它端点一律走真后端（与 verify_bug1263 同一纪律）——假数据会让
       // resolveTgFeatureReady 判假，规则区整块不渲染。
@@ -243,7 +298,8 @@ async function live() {
       total: document.querySelector('[data-testid="tg-filter-hit-count"]')?.getAttribute('data-total'),
       headerH: document.querySelector('[data-testid="tg-filter-panel"] header')?.getBoundingClientRect().height,
     }))
-    check('R1 默认全部可见（2 单元）', before.visible === '2' && before.total === '2', JSON.stringify(before))
+    check('R1 默认全部可见（3 单元：含部分登记相册）',
+      before.visible === '3' && before.total === '3', JSON.stringify(before))
 
     await page.click('[data-testid="tg-filter-only-registered"]')
     await sleep(300)
@@ -253,12 +309,15 @@ async function live() {
       hidden: document.querySelector('[data-testid="tg-filter-hit-count"]')?.getAttribute('data-hidden-registered'),
       headerH: document.querySelector('[data-testid="tg-filter-panel"] header')?.getBoundingClientRect().height,
       wire: window.__calls.filter((c) => /onlyRegistered=true/.test(c.url)).length,
+      partialVisible: document.body.innerText.includes('EP2 partial'),
     }))
     check('R2 开关切换发 onlyRegistered=true wire', after.wire > 0, JSON.stringify(after))
-    // 服务端已过滤 ⇒ units 本身就是已入库子集（visible=1、total=1）；
-    // data-hidden-registered 只在本地叠加（两个开关）额外筛掉时 >0，此处为 0 属正确。
-    check('R3 只显示已登记单元（服务端过滤，visible=1）',
+    // stub 故意返回超集（3 单元）；真后端按单元过滤时 total 会是 1。
+    // 此处验前端 every 幂等：visible=1，且 data-hidden-registered 报出被本地筛掉的 2 组。
+    check('R3 只显示已登记单元（前端幂等守门，visible=1）',
       after.active === '1' && after.visible === '1' && after.wire > 0, JSON.stringify(after))
+    check('R8 M18 部分登记相册整组不出现（状态唯一）',
+      after.partialVisible === false, JSON.stringify(after))
     check('R4 标题栏高度不因新增开关变化',
       Math.abs((after.headerH || 0) - (before.headerH || 0)) <= 1,
       `before=${before.headerH} after=${after.headerH}`)

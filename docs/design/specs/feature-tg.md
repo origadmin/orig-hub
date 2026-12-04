@@ -127,21 +127,25 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 > 立项原话（用户 2026-12-04 22:16）：「TG插件 筛选 需要添加过滤已入库,提供修正归属快速点击过滤的方案,而不是从几万条里面猜.」
 > 本档只定义列表**可见性**维度，不改 §5.2 的修正归属恒定入口——那颗按钮绑定 TG ref/组，恒定显示，不因本开关的过滤态切换。
 
-**判据口径（用户选择题确认）**
-- 「只看已入库」筛选口径 = `media_item` 表有 `source='tg'` + `ref='<chat>:<msg>'` 登记；与「已下载 / 字节在盘（`downloaded`）」**正交**。
+**判据口径（2026-12-05 用户 NG 裁定，状态唯一）**
+- 「已入库」是**唯一状态**：`media_item` 表有 `source='tg'` + `ref='<chat>:<msg>'` 登记即为已入库；与「已下载 / 字节在盘（`downloaded`）」**正交**。
   - 现有 `tg-filter-only-missing`（M14）按字节态，本开关按登记态；两者**互斥排他**（M17 NG 裁定，推翻 M13 的「可叠加」）：点其中一个必须关掉另一个，禁止同时生效。
-  - 单元语义：相册取「组内任一成员已登记」（组内只有部分登记也算可见，与 §5.2 部分登记重归同口径）；单条取自身登记态。
-- 修正动作：逐条 / 逐组点 `tg-filter-reingest`（§5.2 唯一入口），本需求**不新增**批量勾选与「一次修到同一剧」。
+  - 单元语义（M18 覆盖旧口径）：相册取**组内全部成员都已登记**（`NOT EXISTS` 未登记成员）；单条取自身登记态。旧的「组内任一成员已登记」口径作废——它把未入库成员当成可修正项，破坏状态唯一性。
+- 修正动作：逐条 / 逐组点 `tg-filter-reingest`（§5.2 唯一入口），本需求**不新增**批量勾选与「一次修到同一剧」。**只有已入库条目可修正**：单元内有未登记成员 ⇒ 入口点击即拒绝并提示「该组还有 N 条未入库，不能完整重归」，不进目标弹窗、不新建剧集、不补登记。BUG-1109 M16「部分登记只重归已登记成员」与 BUG-1263「未登记成员走同一目标补登记」口径一并作废——入库是独立路径（「入库选中」），修正归属不得代劳。
 
 **M17 NG（2026-12-04 23:08）两处推翻，必须同时满足**
 1. **开关互斥排他**：`onlyMissing` 与 `onlyRegistered` 不得同时为 true；切换一个显式清另一个。正交叠加口径作废。
 2. **旧后端缺字段不得静默筛空**：后端若未返回 `registered` 字段（旧 TG sidecar 进程/旧二进制），前端**不得**把 undefined 当 false 全筛空——必须识别「字段缺失」并显式报错提示「后端版本过旧，需重启 TG 插件/更新 bin」，而不是显示一个空白列表让用户以为没有已入库条目。字段存在时才按 true/false 正常过滤。
 
+**M18 NG（2026-12-05 00:28，用户原话「本质上是没有入库的视频也允许修正的错误逻辑……这是最简单的逻辑啊」）**
+1. **状态唯一**：已入库 = 可修正；未入库 = 不可修正。禁止在修正路径里补登记、禁止为纯未登记单元预先 `createSeries`（实测现象：修正后留下没有入库视频的剧集条目）。
+2. **单元全成员判据**：部分登记相册不再出现在「只看已入库」结果中（后端 SQL + 前端 `every` 同源）。
+
 **实现落点**
-- 后端 `Store::filter_messages` 增登记态参数，SQL 以 `media_item`（`source='tg' AND ref IN (...)`）判定单元可见性；ref 格式与既有 `item_kinds_by_refs` 一致（`<chat>:<msg>`），一条 IN 查询批量拿、零 N+1。
+- 后端 `Store::filter_messages` 增登记态参数，SQL 以 `media_item`（`source='tg' AND ref=<chat>:<msg>`）判定单元可见性；单元级 `EXISTS(有成员) AND NOT EXISTS(未登记成员)`，一条相关子查询、零 N+1；ref 格式与既有 `item_kinds_by_refs` 一致。
 - `MonitorFilterHit` 增 `registered`（登记态）字段；`TgMonitorFilterHit` 同步。过滤参数与返回字段共用同一真源，前端不得二次推断。
 - 前端 `TgFilterPanel.tsx` 标题栏加 `tg-filter-only-registered` 开关（与 `tg-filter-only-missing` 并排、`shrink-0` 定高动作行）——**禁止塞副条**（BUG-1227 NG：塞副条撑高布局）。
-- 开关切换即重拉首屏（服务端过滤），再本地对 `visibleUnits` 幂等筛一次；`selected` / `submitted` / 翻页增量合并 / BUG-1191 新增差集三条既有路径不动。服务端已过滤时 `units` 本身即已入库子集，`data-hidden-registered=0` 属正确；仅当两开关叠加在本地额外隐去单元时该计数 >0，隐藏已选中单元不静默丢弃提交。
+- 开关切换即重拉首屏（服务端过滤），再本地对 `visibleUnits` 幂等筛一次；`selected` / `submitted` / 翻页增量合并 / BUG-1191 新增差集三条既有路径不动。服务端已过滤时多数情况下 `data-hidden-registered=0`；M18 起本地 `every` 守门遇到「后端返回部分登记单元」也会筛掉，`data-hidden-registered>0` 属正确（隐藏计数必须可见），隐藏已选中单元不静默丢弃提交。
 - 「计数同源」真源是 `Store::list_filters()` 的单次扫描聚合（BUG-1253 已删 `count_filter_hits`）：`hits` 服务端口径不因本开关改变；面板头部 `data-visible` / `data-total` 表达过滤后可见数 / 单元总数。
 
 **反向证伪（必须 FAIL + exit 1）**
@@ -149,10 +153,12 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 2. 把开关塞进副条或覆盖标题栏布局；
 3. 开关隐藏已选中单元却不给计数提示（静默丢提交）；
 4. 让 `tg-filter-reingest` 入口随登记态 / 开关态切换显示；
-5. 后端过滤用逐条 by-ref N+1 而非一条 IN 查询；
-6. 前端用 `findMediaItemsByRefs` 二次推断登记态（与后端返回字段两套真源）；
-7. 两开关可同时为 true（M17 互斥被推翻）；
-8. 后端缺 `registered` 字段时前端静默筛空（应显式提示版本过旧）。
+5. 把单元判据改回 `some()` / `EXISTS(任一登记)` ⇒ 部分登记相册重现于已入库筛选 ⇒ FAIL；
+6. 对未登记成员执行补登记（`enqueueCacheTask`）或先 `createSeries` 再拒绝 ⇒ FAIL；
+7. 后端过滤用逐条 by-ref N+1 而非一条相关子查询；
+8. 前端用 `findMediaItemsByRefs` 二次推断登记态（与后端返回字段两套真源）；
+9. 两开关可同时为 true（M17 互斥被推翻）；
+10. 后端缺 `registered` 字段时前端静默筛空（应显式提示版本过旧）。
 
 - **判据**：`tauri-shell/verify/verify_bug1280_registered_filter.cjs`（静态 + 反向证伪 + 真栈 CDP），登记 `tauri-shell/verify/MANIFEST.md`。
 
@@ -303,3 +309,4 @@ flowchart LR
 | `M12` | 2026-12-04 用户第四轮 NG「已停止仍然存在,所有之前改的什么? 是不是改错了,遗漏了(基本可以100%确定)」+「收集规则 中的全部都是监听中的,这是常识」 | **推翻 M9 的「全量常驻」**：`filters` 按 `doneAt` 二分——`doneAt=0` 进「收集规则」，`doneAt>0` 进「收集规则历史」；活动列表不再有「已停止」态，`tg-filter-done-badge` 删除；历史入口徽标 = 已停止规则数；M9 真正要保的 `newHits=0 不得隐藏` 不回退 | 本文件 §5.3；`TgPanel.tsx` `shownRules` / `historyFilters`；`verify_bug1275_status_geometry.cjs` S2/S3/T4/T5；`verify_bug1084_done_rules_hidden.cjs`；`verify_bug1257_filter_state_not_clear.cjs` S4/T3；git-bug BUG-1275 NG 退回 |
 | `M13` | 2026-12-04 22:16 用户「TG插件 筛选 需要添加过滤已入库,提供修正归属快速点击过滤的方案,而不是从几万条里面猜」+ 两项选择题确认 | 登记态作为列表可见性维度：「只看已入库」按 `media_item` 登记、与字节态正交；修正归属仍逐条/逐组点、沿用 §5.2 恒定入口；服务端过滤 + 一条 IN 批量判登记态，禁前端二次推断。「正交可叠加」部分**已被 M17 推翻** | 本文件 §5.4；`TgFilterPanel.tsx` 标题栏 `tg-filter-only-registered`；`Store::filter_messages` + `MonitorFilterHit.registered`；`verify_bug1280_registered_filter.cjs`；git-bug BUG-1280 `87d6ce6` |
 | `M17` | 2026-12-04 23:08 用户 bin 验收 NG「只看缺失 / 只看已入库 1. 已入库筛选错误. 2. 2个的逻辑考虑了没有? 是否排他?」+ 选择题裁定「互斥排他」+「已入库(不可构选),筛选空!」 | **推翻 M13 的「可叠加」**：两开关互斥排他，点一个关另一个。另定位「筛选空」根因＝release TG sidecar 进程仍是 12/3 旧二进制（19787 端口，返回无 `registered` 字段、忽略 `onlyRegistered`），前端新代码把 undefined 当 false ⇒ 全筛空；前端必须识别字段缺失并显式提示版本过旧，禁止静默空列表 | 本文件 §5.4「M17 NG」段；`TgFilterPanel.tsx` 互斥切换 + 字段缺失守卫；`verify_bug1280_registered_filter.cjs` 增 S11/S12 + 牙齿；git-bug BUG-1280 `87d6ce6` NG 退回 `stage:分析` |
+| `M18` | 2026-12-05 00:28 用户「修正已入库条目的归属剧集 破限了，出现了没有剧集条目被创建的情况。本质上是没有入库的视频也允许修正的错误逻辑……这是最简单的逻辑啊」 | **推翻 M16 的「部分登记只重归已登记」与 BUG-1263 的「未登记成员同目标补登记」**：状态唯一——已入库才可修正；单元全成员登记才可出现在「只看已入库」；未入库不进修正、不补登记、不先建剧集（否则留下空剧集）。修正归属不做成复杂状态机 | 本文件 §5.4「M18 NG」；`store.rs::filter_messages_inner` 全成员 `NOT EXISTS` + 新单测；`TgFilterPanel.tsx` / `TgPanel.tsx` 守门；`verify_bug1280_registered_filter.cjs` S13/S14 + 4 条牙齿；git-bug BUG-1280 `87d6ce6` |

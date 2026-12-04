@@ -2722,9 +2722,10 @@ impl Store {
         } else {
             ""
         };
-        // BUG-1280：登记态过滤——判据真源是 media_item(source=tg, ref=<chat>:<msg>)。
-        // 单元级 EXISTS：单条取自身，相册取组内任一成员已登记（与部分登记重归同口径）。
-        // 一条相关子查询、零 N+1；Rust 侧 already 决定是否插入（薄包装路径为空串）。
+        // BUG-1280 NG / 2026-12-05 用户裁定：状态唯一——「已入库」= 单元内所有成员都已登记。
+        // 旧口径「组内任一成员已登记」会把未入库成员一并展开为可修正项，破坏状态唯一性，
+        // 且修正路径为纯未登记成员补登记时先建剧集 ⇒ 留下空剧集条目。
+        // EXISTS(有成员) 防止无消息单元误入；NOT EXISTS(未登记成员) 保证全成员登记。
         let registered_sql = if only_registered {
             " AND EXISTS (
                     SELECT 1 FROM media_message rm
@@ -2733,7 +2734,15 @@ impl Store {
                             (u.group_id IS NULL AND rm.message_id = u.message_id)
                          OR (u.group_id IS NOT NULL AND rm.group_id = u.group_id)
                        )
-                       AND EXISTS (
+                 )
+                 AND NOT EXISTS (
+                    SELECT 1 FROM media_message rm
+                     WHERE rm.channel_id = u.channel_id
+                       AND (
+                            (u.group_id IS NULL AND rm.message_id = u.message_id)
+                         OR (u.group_id IS NOT NULL AND rm.group_id = u.group_id)
+                       )
+                       AND NOT EXISTS (
                             SELECT 1 FROM media_item mi
                              WHERE mi.source = 'tg'
                                AND mi.ref = rm.channel_id || ':' || rm.message_id
@@ -6301,6 +6310,45 @@ mod tests {
         // 薄包装默认不过滤（旧签名契约）。
         let plain = s.filter_messages(id, 100, None).await.unwrap();
         assert_eq!(plain.len(), 3, "薄包装 filter_messages 必须与旧的不过滤行为一致");
+    }
+
+    /// BUG-1280 M18（2026-12-05 用户裁定）：状态唯一——部分登记相册整组不得出现在「只看已入库」。
+    /// 反向证伪：把 NOT EXISTS 退回 EXISTS ⇒ 本测必红。
+    #[tokio::test]
+    async fn filter_registered_requires_all_album_members() {
+        let s = store("bug1280_partial_album").await;
+        let chat = -100777i64;
+        s.add_channel(chat, "剧集频道", None).await.unwrap();
+        // A：部分登记相册（10 已登记 / 11 未登记）；B：全登记相册（12、13 都已登记）。
+        for (mid, gid, cap) in [
+            (10i64, 1000i64, "EP10"), (11, 1000, "EP11"),
+            (12, 2000, "EP12"), (13, 2000, "EP13"),
+        ] {
+            s.upsert_message(
+                chat, mid, Some(cap), Some("video/mp4"), None, Some("video"),
+                None, None, Some(gid), None,
+            ).await.unwrap();
+        }
+        for mid in [10i64, 12, 13] {
+            s.conn.execute(
+                "INSERT INTO media_item (source, ref, title, kind, file_path, added_at) \
+                 VALUES ('tg', ?1, ?2, 'video', '/v.mp4', 0)",
+                params![format!("{chat}:{mid}"), format!("EP{mid}")],
+            ).await.unwrap();
+        }
+        let id = s.add_filter("EP", "EP").await.unwrap();
+        let all = s.filter_messages_inner(id, 100, None, false).await.unwrap();
+        assert_eq!(all.len(), 4, "全量命中必须含两组全部成员");
+        let only = s.filter_messages_inner(id, 100, None, true).await.unwrap();
+        let mids: Vec<i64> = only.iter().map(|h| h.message_id).collect();
+        assert!(
+            !mids.contains(&10) && !mids.contains(&11),
+            "部分登记相册整组不得出现（实测 {mids:?}）"
+        );
+        assert!(
+            mids.contains(&12) && mids.contains(&13),
+            "全登记相册必须完整出现（实测 {mids:?}）"
+        );
     }
 
     /// 关键词里的 `%` / `_` 按字面匹配，不得变成通配符。

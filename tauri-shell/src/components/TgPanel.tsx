@@ -2880,16 +2880,22 @@ export function TgPanel(
       }))
       return
     }
+    // BUG-1280 NG（2026-12-05 用户裁定）：状态唯一——未入库成员不参与修正，
+    // 不新建剧集、不补登记；必须在 createSeries 之前拒绝。
+    if (plan.unknown.length > 0) {
+      setToast(t('tg.filterReingestPartialMissing', { n: plan.unknown.length }))
+      return
+    }
     const movedCount = plan.videos.length + plan.photos.length
-    if (movedCount === 0 && plan.unknown.length === 0) return
+    if (movedCount === 0) return
     let targetSeriesId = choice.seriesId
     if (!targetSeriesId) {
       const made = await createSeries({ title: choice.title })
       targetSeriesId = made.id
     }
     const target = await getSeries(targetSeriesId)
-    /* BUG-1263：入口绑定 TG ref，恒定显示；未登记成员走同一目标剧集补登记，
-     * 不因 by-refs 结果切换按钮，也不改写已存在条目的标题/类型。 */
+    /* BUG-1263/1280 NG：入口绑定 TG ref 恒定显示；未登记成员已在上方拒绝，
+     * 不补登记、不改写已存在条目的标题/类型。 */
     const videoItems = ordered.filter((m) => m.type !== 'photo')
     const landing = planReingestLandingFromChoice(
       videoItems, target.episodeCount ?? 0, choice,
@@ -2917,37 +2923,13 @@ export function TgPanel(
       const existingImages = (host?.images ?? []).map((im) => im.itemId)
       await attachEpisodeImages(photoHostEpisode, [...existingImages, ...plan.photos])
     }
-    if (plan.unknown.length > 0) {
-      const unknownSet = new Set(plan.unknown)
-      const missing = ordered.filter((m) => unknownSet.has(`${m.chatId}:${m.messageId}`))
-      const wireMode =
-        choice.numbering?.mode === 'byTitle' ? 'fromStart' : choice.numbering?.mode ?? 'append'
-      await enqueueCacheTask({
-        chatId: first.chatId,
-        messageIds: missing.map((m) => m.messageId),
-        groupId: first.groupId,
-        titleHint: choice.title,
-        seriesHint: choice.title,
-        seriesId: targetSeriesId,
-        numberingMode: wireMode,
-        numberingStart: choice.numbering?.startNo,
-        seasonNo: landing.season,
-        contentType: choice.contentType,
-        ...(choice.explicitNumbering
-          ? {
-              explicitNumbering: true,
-              landingRows: (choice.landingRows ?? []).filter((r) =>
-                missing.some((m) => m.messageId === r.messageId)),
-            }
-          : {}),
-      })
-    }
+    /* BUG-1280 NG：未入库成员不在此补登记；入库走「入库选中」独立路径。 */
     invalidateCache(cacheKey.seriesDetail(targetSeriesId))
     invalidateCache(cacheKey.seriesListPrefix())
     invalidateCache(cacheKey.mediaListPrefix())
     notifyMediaChanged()
     setToast(t('tg.filterReingestDone', {
-      n: movedCount + plan.unknown.length,
+      n: movedCount,
       title: choice.title,
     }))
   })
