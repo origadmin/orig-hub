@@ -70,13 +70,16 @@
 | `episode-source-function-marks` | 主版本来源行功能标记入口（判定三态 + 自定义标记） | 媒体 · 剧集详情 · 来源行 · 展开动作区 | BUG-1264 恢复；BUG-1272/WM9 与标签隔离；BUG-1274/WM10 恢复自定义标记（独立 `media_mark`，与 `media_tag` 零共享） |
 | `episode-source-alt-function-marks` | 备用源功能标记入口 | 媒体 · 剧集详情 · 备用源 · 展开动作区 | BUG-1264：与主源同一组件、同口径，只换 alt 后缀 |
 | `episode-source-verdict-original` | 水印三态：标原厂 | 媒体 · 剧集详情 · 功能标记浮层 | BUG-1264 恢复：只写 `watermarkVerdict=1`，不碰 tag/title/contentType |
-| `episode-source-mark-float` | 功能标记非模态浮层（判定三态 + 标记输入/列表/显示） | 媒体 · 剧集详情 · 来源行 | BUG-1264 恢复；BUG-1272/WM9：点外/Esc 关闭，零媒体库标签控件；BUG-1274/WM10：三段结构 |
+| `episode-source-mark-float` | 功能标记非模态浮层（内容源判定三态 + 标记输入/列表） | 媒体 · 剧集详情 · 来源行 | BUG-1264 恢复；BUG-1272/WM9：点外/Esc 关闭，零媒体库标签控件；BUG-1274/WM10 三段结构；WM11：删掉「已挂 chips」重复区，显示只有列表一处 |
 | `episode-source-mark-input` | 标记浮层内「新建标记」输入框 | 媒体 · 剧集详情 · 来源行 · 功能标记浮层 | BUG-1274/WM10：回车即建（重名幂等）并自动勾选 |
 | `episode-source-mark-submit` | 标记浮层内「添加」按钮 | 同上 | BUG-1274/WM10：与回车同语义 |
 | `episode-source-mark-list` | 标记项列表（媒体标记全集） | 同上 | BUG-1274/WM10：0 计数项照样列出，多选 |
-| `episode-source-mark-picked` | 已挂标记 chips 容器 | 同上 | BUG-1274/WM10：有挂载才渲染 |
+| `episode-source-mark-picked-count` | 已挂标记计数（不是第二份列表） | 同上 | BUG-1274/WM11：只报数量，显示只有列表一处 |
 | `episode-source-mark-item-<id>` | 标记项单行（勾选态） | 同上 | BUG-1274/WM10：`aria-pressed` 表达已挂 |
-| `episode-source-mark-chip-<id>` | 已挂标记 chip | 同上 | BUG-1274/WM10：只读显示 |
+| `episode-source-mark-row-<id>` | 标记项行容器（勾选按钮 + 删除按钮） | 同上 | BUG-1274/WM11 |
+| `episode-source-mark-del-<id>` | 删除标记项（进入二次确认） | 同上 | BUG-1274/WM11：全局删除，影响所有条目 |
+| `episode-source-mark-del-confirm-<id>` | 删除标记项二次确认 | 同上 | BUG-1274/WM11 |
+| `episode-source-mark-input-error` | 标记输入误用提示（空/超长/重名） | 同上 | BUG-1274/WM11：`role=alert` |
 | `episode-source-tags-apply`（已退役） | 原功能标记浮层里的自定义 tag 写入按钮 | — | BUG-1272/WM9：标记与标签没有任何关系；BUG-1274/WM10 改用独立 `media_mark`；旧 testid 不得再挂载 |
 | `episode-source-reingest`（已退役） | 原剧集详情来源行 TG 修正归属入口 | — | BUG-1262：用户裁定「完全不在同一模块的东西胡乱弄到一起」；来源行动作条不再挂 TG 重归弹窗，纠错只在 TG 面板 A/B 面提供 |
 | `episode-source-reingest-alt`（已退役） | 同上（备用源行） | — | BUG-1262：主备同口径退役；媒体来源域仅保留来源查看/切换/文件信息动作 |
@@ -163,6 +166,7 @@
 | `series-cover-option-pending` | 缩略图未就绪的占位 | 弹窗 · 候选格 | 未就绪的格子**不可点**（`data-ready=0`）；「黑框但可点」即 FAIL（C5，BUG-709 原始形态） |
 | `series-cover-loading` | 候选池加载中（文字） | 弹窗 | 只陈述状态；不得用空态冒充「没有图」 |
 | `series-cover-pick-more` | 候选滚动加载状态条 | 弹窗 · 网格底 | BUG-1059：`data-has-more=1` 时提示滚动加载，`0` 时「已全部加载」；首屏只渲染一批，不得一次性挂载全部候选（图片请求洪峰） |
+| `series-gap-inline` | 组清单未归位内容的中性信息行（含「补缓存缺失」动作） | 媒体库详情 · 总览信息列 | BUG-1276：**不是通知**、不阻断流程；`gap>0` 才渲染；动作 `series-recache-gap` 走同一 `recacheSeriesGap` 引擎 |
 | `series-preview-frames` | 详情级「生成浏览图」入口 | 媒体库详情 · `series-actions` | BUG-1201：只在本剧有视频集时渲染；非播放会话动作，点开生成面板而非直接起 ffmpeg |
 | `series-cover-generate` | 换图器内「生成本集浏览图」 | 换图弹窗 · 层选择下方 | BUG-1201：只对有本体的视频集渲染；生成成功后候选帧重挂载，不得关弹窗才能用 |
 | `preview-frames-dialog` | 生成 / 浏览面板 | 弹窗 · 主区 | BUG-1201：`DialogShell` 承载，点框外不关（BUG-560）；播放会话中不得渲染 |

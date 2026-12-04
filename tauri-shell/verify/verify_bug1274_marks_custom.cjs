@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * BUG-1274（WM10）判据：标记自定义「输入 → 列表 → 显示」，独立表、与标签零共享。
+ * BUG-1274（WM10 + WM11）判据：标记自定义「输入 → 列表 → 显示」，独立表、与标签零共享。
  *
  * 覆盖：
  *   S1  组件含 listMarks / createMark / setItemMarks / getItemMarks
  *   S2  组件不含 media_tag / TagPicker / setItemTags / listTags / createTag / getItemTags
- *   S3  浮层含输入框 / 提交 / 列表 / 已挂 chips 四个锚点
+ *   S3  浮层含输入框 / 提交 / 列表 / 删除 四个锚点
+ *   S3b **单一显示**：不得再出现 `mark-picked` / `mark-chip-`（WM11 删掉的双重渲染）
  *   S4  后端 schema 含 media_mark + media_item_mark
  *   S5  后端路由注册 /api/media/marks 与 /api/media/items/:id/marks
  *   S6  浮层内按钮 h-7（≤28px）、11px 字，且全组件无 min-h-9
- *   牙齿：删输入框 / 换回 setItemTags / 装回 min-h-9 各自必须 FAIL
- *   真栈（--live）：输入新标记 → 列表出现 → 勾选 → chip 显示 → 重开仍在 →
- *                 媒体库标签入口不可见 → 清理
+ *   S7  API 层有 listMarks/createMark/setItemMarks/deleteMark
+ *   S8  误输入有内联提示（marksErrEmpty / marksErrTooLong）
+ *   牙齿：删输入框 / 换回 setItemTags / 装回 min-h-9 / 删 createMark /
+ *         装回 chips 区 / 删删除按钮 各自必须 FAIL
+ *   真栈（--live）：输入新标记 → 列表出现 → 唯一显示（无 chips 重复）→ 落库 →
+ *                 重开仍在 → 误输入提示 → 删除标记项 → 清理
  *
  * 用法：
  *   node verify_bug1274_marks_custom.cjs [--teeth] [--live]
@@ -46,9 +50,12 @@ const s1 = (c) =>
 const s2 = (c) =>
   !/media_tag|media_item_tag|TagPicker|setItemTags|listTags|createTag|getItemTags/.test(c)
 const s3 = (c) =>
-  /mark-input/.test(c) && /mark-submit/.test(c) && /mark-list/.test(c) && /mark-chip-/.test(c)
+  /mark-input/.test(c) && /mark-submit/.test(c) && /mark-list/.test(c) && /mark-del-/.test(c)
+/** WM11：显示只有列表一处；`mark-picked` / `mark-chip-` 是同一事实的第二份渲染。 */
+const s3b = (c) => !/mark-picked"|mark-chip-/.test(c)
 const s6 = (c) =>
   /h-7/.test(c) && /text-\[11px\]/.test(c) && !/min-h-9/.test(c)
+const s8 = (c) => /marksErrEmpty/.test(c) && /marksErrTooLong/.test(c)
 
 function staticChecks() {
   const comp = stripComments(read(path.join(SRC, 'components/media/SourceFunctionMarks.tsx')))
@@ -58,7 +65,8 @@ function staticChecks() {
 
   check('S1 组件含标记三段 API', s1(comp))
   check('S2 组件与媒体库标签零共享', s2(comp))
-  check('S3 浮层四锚点齐备（输入/提交/列表/chips）', s3(comp))
+  check('S3 浮层四锚点齐备（输入/提交/列表/删除）', s3(comp))
+  check('S3b 单一显示（无 chips 二次渲染）', s3b(comp))
   check(
     'S4 后端独立表 media_mark + media_item_mark',
     /CREATE TABLE IF NOT EXISTS media_mark\b/.test(schema) &&
@@ -74,7 +82,8 @@ function staticChecks() {
       /set_media_item_marks/.test(routes),
   )
   check('S6 浮层按钮 h-7/11px 且无 min-h-9', s6(comp))
-  check('S7 API 层有 listMarks/createMark/setItemMarks', s1(api))
+  check('S7 API 层有 listMarks/createMark/setItemMarks', s1(api) && /deleteMark/.test(api))
+  check('S8 误输入有内联提示', s8(comp))
 }
 
 function teeth() {
@@ -84,6 +93,12 @@ function teeth() {
     ['T2 换回 setItemTags 必红', s2(comp.replace('setItemMarks', 'setItemTags'))],
     ['T3 装回 min-h-9 必红', s6(comp.replace(/h-7/g, 'min-h-9'))],
     ['T4 删 createMark 必红', s1(comp.replace(/createMark/g, 'zzzCreate'))],
+    [
+      'T5 装回 chips 区必红',
+      s3b(`${comp}\nconst zzChips = tid('mark-chip-1')\n`),
+    ],
+    ['T6 删删除按钮必红', s3(comp.replace(/mark-del-/g, 'zzzdel'))],
+    ['T7 删误输入提示必红', s8(comp.replace(/marksErrTooLong/g, 'zzzTooLong'))],
   ]
   for (const [name, survived] of cases) check(name, survived === false, `survived=${survived}`)
 }
@@ -168,10 +183,20 @@ async function live() {
         .some((b) => b.textContent.includes(name)), markName)
     check('R2 输入后标记出现在列表', listed)
 
-    const chip = await page.evaluate((name) =>
-      !!document.querySelector('[data-testid="episode-source-mark-picked"]') &&
-      document.querySelector('[data-testid="episode-source-mark-picked"]').textContent.includes(name), markName)
-    check('R3 新标记自动勾选并显示 chip', chip)
+    const chip = await page.evaluate((name) => {
+      const rows = [...document.querySelectorAll('[data-testid="episode-source-mark-list"] button')]
+      const hit = rows.find((b) => b.textContent.includes(name))
+      const dup = document.querySelector('[data-testid="episode-source-mark-picked"]')
+      const chips = document.querySelectorAll('[data-testid^="episode-source-mark-chip-"]')
+      // WM11：同一标记在浮层内只出现一次（列表行），不得另有 chips 区重复渲染
+      return {
+        pressed: hit ? hit.getAttribute('aria-pressed') : null,
+        dupChips: !!dup || chips.length > 0,
+        occurrences: rows.filter((b) => b.textContent.includes(name)).length,
+      }
+    }, markName)
+    check('R3 新标记自动勾选且只渲染一处', chip.pressed === 'true' && !chip.dupChips && chip.occurrences === 1,
+      JSON.stringify(chip))
 
     const all = await jget('/api/media/marks')
     markId = (all.items || []).find((m) => m.name === markName)?.id ?? null
@@ -204,6 +229,33 @@ async function live() {
       return { hs, max: Math.max(...hs) }
     })
     check('R7 浮层内按钮高度 ≤28px', geo.max <= 28, JSON.stringify(geo))
+
+    // R8：误输入必须当场说明（超长 = 65 字符 > MAX_MARK_CHARS 64）
+    const tooLong = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="episode-source-mark-input"]')
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+      // maxLength 会拦住键入，但粘贴/程序写入仍可能超长 —— 用 setter 绕过再点提交
+      setter.call(el, 'x'.repeat(65))
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      document.querySelector('[data-testid="episode-source-mark-submit"]')?.click()
+      return !!document.querySelector('[data-testid="episode-source-mark-input-error"]')
+    })
+    check('R8 超长输入有内联提示', tooLong)
+
+    // R9：删除标记项（二次确认后从列表消失）
+    const del = await page.evaluate((id) => {
+      document.querySelector(`[data-testid="episode-source-mark-del-${id}"]`)?.click()
+      const conf = document.querySelector(`[data-testid="episode-source-mark-del-confirm-${id}"]`)
+      if (!conf) return { confirmed: false, gone: false }
+      conf.click()
+      return { confirmed: true }
+    }, markId)
+    await sleep(1200)
+    const gone = await page.evaluate((name) =>
+      ![...document.querySelectorAll('[data-testid="episode-source-mark-list"] button')]
+        .some((b) => b.textContent.includes(name)), markName)
+    check('R9 删除标记项（确认后消失）', del.confirmed && gone, JSON.stringify({ del, gone }))
+    if (del.confirmed) markId = null
   } finally {
     await browser.close()
     if (markId) await jsend(`/api/media/marks/${markId}`, 'DELETE')

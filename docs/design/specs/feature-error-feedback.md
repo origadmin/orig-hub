@@ -140,6 +140,7 @@ i18n 新增 `notifications.dismiss`；复制诊断复用 `global.copyDiag` / `gl
 | BUG-971 页面内错误必须走 `TaskError` | 保留，本规格不碰 |
 | BUG-942 通知中心统一 | 继承，右下角仍为唯一浮层宿主 |
 | BUG-1261 缺口通知乱跳（2026-12-03 用户裁定） | 字节缺失（`series-cache-missing`）与组清单真缺口（`series-gap`）分属两条通知，禁止同一 id 在两种口径间换文案；`pushNotification` 对同 id 同语义保持原 `createdAt`，不重置 TTL、不重推动画。数字只取各自真源，manifest 异步到位不得把另一条通知替换掉 |
+| BUG-1276 组缺口不是告警（2026-12-04 用户第四轮 NG，收窄 BUG-1261） | **通知只有一条**：`series-cache-missing`（分集无字节 = 真·不可播）。组清单 `gap`（未编入 − 挂图）语义是「组内还有几条内容没归位」，不是「这部剧缺几集」，**禁止**再以 `series-gap` 通知或「缺 N 条」文案呈现；改为详情页内联信息行 `series-gap-inline`（中性配色、不阻断流程、不与通知抢位），动作仍是 `series-gap-inline` 内的「补缓存缺失」。判据：`verify_bug1261_notification_jitter.cjs`（S2 装回通知必红） |
 | BUG-953 toast 锚点 `bottom-9` | 保持 |
 | BUG-384 错误可跟踪（时间戳+复制） | 迁到右下角卡片，不丢 |
 | 沙箱不能跑 WebView2 GUI | 真机终验交用户双击 bin |

@@ -1683,27 +1683,21 @@ export function SeriesDetail(props: {
     })
   }, [missingCount, t])
 
-  useEffect(() => {
-    const store = useStore.getState()
-    const total = manifest?.total ?? 0
-    const slotted = manifest?.slotted ?? 0
-    if (manifest == null || total <= 0 || gapCount <= 0) {
-      store.dismissNotification('series-gap')
-      return
-    }
-    const actions: NotificationAction[] = [{
-      label: t('media.series.cacheGap'),
-      testid: 'series-recache-gap',
-      onClick: () => cacheGap(),
-    }]
-    store.pushNotification({
-      id: 'series-gap',
-      kind: 'warn',
-      message: t('media.series.gapBar', { gap: gapCount, total, slotted }),
-      actions,
-      ttl: 8000,
-    })
-  }, [manifest, gapCount, t])
+  /*
+   * BUG-1276 / WM11（2026-12-04 用户第四轮 NG）：**组清单缺口不再弹通知**。
+   *
+   * 用户原话：「组内共 60 条，已编入 5 条，缺 4 条 逻辑有严重问题。主版本完整，
+   * 确实的应该是补充源，弹窗影响观感和流程。且不符合基础逻辑，所有视频可播放且
+   * 完整 → 弹窗告诉你视频有缺失，有问题???」
+   *
+   * `manifest.gap` 的口径是「组内消息 − 已编入 − 挂图」，它回答的是
+   * **「组里还有几条内容没归位」**，不是「这部剧缺几集」。「缺 N 条」这个词把
+   * 未归位的补充源读成了内容缺失，而主版本每集都有字节时这条告警完全是噪音。
+   *
+   * 现在：真·不可播（`missingCount`，分集无字节）继续走通知；组清单缺口降级为
+   * 详情页内的**中性信息行 + 动作**（见 `series-gap-inline`），不进通知中心、
+   * 不打断流程、不与「缓存缺失 N 集」抢同一条通知。
+   */
 
   /**
    * 人工**拆剧**（D22-A⑥ / BUG-292 误并出口）：把选中条目移入新建手工剧集。
@@ -3465,6 +3459,33 @@ export function SeriesDetail(props: {
                   />
                 ) : null}
               </dl>
+              {/* BUG-1276：组清单缺口 = **中性信息**，不是告警。
+                  只在真有未归位内容时出现，措辞明确「不影响已编入的集」，
+                  动作仍是同一个「补缓存缺失」引擎（`recacheSeriesGap`）。 */}
+              {gapCount > 0 ? (
+                <div
+                  data-testid="series-gap-inline"
+                  data-gap={gapCount}
+                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-border-subtle bg-surface-2/50 px-2 py-1 text-[11px] leading-relaxed text-muted"
+                >
+                  <span className="min-w-0 flex-1">
+                    {t('media.series.gapInline', {
+                      gap: gapCount,
+                      slotted: manifest?.slotted ?? 0,
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="series-recache-gap"
+                    disabled={cachingGap}
+                    title={t('media.series.cacheGapHint')}
+                    onClick={() => cacheGap()}
+                    className="h-6 shrink-0 rounded border border-border-subtle px-2 text-[11px] text-fg-mid hover:bg-surface-2 disabled:opacity-50"
+                  >
+                    {cachingGap ? t('media.series.caching') : t('media.series.cacheGap')}
+                  </button>
+                </div>
+              ) : null}
               {/* 标签（BUG-632 → BUG-635 再判）。
                   BUG-632 曾把标签提到说明之前；用户 2026-10-31 复核第 2 条要求
                   「标签和说明上下互换」⇒ 说明回到上方、标签回到下方，

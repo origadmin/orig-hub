@@ -152,9 +152,12 @@
 | 媒体库 | `episode-source-mark-input` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：输入即建，`verify_bug1274_marks_custom.cjs` |
 | 媒体库 | `episode-source-mark-submit` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：与回车同语义 |
 | 媒体库 | `episode-source-mark-list` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：标记项全集，多选 |
-| 媒体库 | `episode-source-mark-picked` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：已挂 chips，有才渲染 |
+| 媒体库 | `episode-source-mark-picked-count` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：只报数量 |
 | 媒体库 | `episode-source-mark-item-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：`aria-pressed` 表达已挂 |
-| 媒体库 | `episode-source-mark-chip-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：只读 chip |
+| 媒体库 | `episode-source-mark-row-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：勾选 + 删除同行 |
+| 媒体库 | `episode-source-mark-del-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：删除标记项 |
+| 媒体库 | `episode-source-mark-del-confirm-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：二次确认 |
+| 媒体库 | `episode-source-mark-input-error` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM11：误输入内联提示 |
 | 媒体库 | `episode-source-tags-apply` | — | 退役 | BUG-1272/WM9；BUG-1274/WM10 改用独立 `media_mark`；标签编辑归 `ItemEditDialog` / `SeriesEditPanel` |
 | 媒体库 | `episode-source-group-items` | components/media/SeriesDetail.tsx:4566 | 待验 |  |
 | 媒体库 | `episode-source-group-quick` | components/media/SeriesDetail.tsx:4518 | 待验 |  |
@@ -328,6 +331,7 @@
 | 媒体库 | `player-timeline-mark` | components/media/VideoPlayer.tsx:1186 | 待验 |  |
 | 媒体库 | `series-actions` | components/media/SeriesDetail.tsx:2507 | 待验 |  |
 | 媒体库 | `series-actions-row` | components/media/SeriesDetail.tsx:2502 | 待验 |  |
+| 媒体库 | `series-gap-inline` | components/media/SeriesDetail.tsx | 待验 | BUG-1276：组缺口内联信息行，`verify_bug1261_notification_jitter.cjs` |
 | 媒体库 | `series-preview-frames` | components/media/SeriesDetail.tsx:2743 | 待验 | BUG-1201 详情级生成浏览图入口 |
 | 媒体库 | `series-cover-generate` | components/media/SeriesDetail.tsx:5284 | 待验 | BUG-1201 换图器内单集生成入口 |
 | 媒体库 | `preview-frames-dialog` | components/media/SeriesDetail.tsx:5384 | 待验 | BUG-1201 生成 / 浏览面板 |

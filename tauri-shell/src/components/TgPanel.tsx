@@ -2196,16 +2196,20 @@ export function TgPanel(
    */
   const shownRules = useMemo(() => {
     /*
-     * BUG-1257 / M9（2026-12-03 用户裁定，推翻同日 M2/M3）：
-     * 「收起是状态，不是清除」—— newHits===0 与 doneAt>0 都是**状态**，
-     * 不得作为实体从列表消失的条件。真栈 35 条规则 newHits>0 实测 0 条，
-     * 旧口径把活动列表做成 100% 空态 = 功能断层。
-     * 全量规则常驻左栏，状态由每行的徽标表达；readFilterIds 只保留点击后的
-     * 「已读」视觉反馈，不再参与可见性判定。
+     * BUG-1275 / WM11（2026-12-04 用户第四轮 NG，推翻 BUG-1257 的「全量常驻」）：
+     *
+     * 用户原话：「收集规则 中的全部都是监听中的,这是常识」「已停止仍然存在,
+     * 所有之前改的什么?」——`doneAt>0` 的规则不属于「收集规则」，它属于
+     * 「收集规则历史」。两者是**同一份 filters 的互斥分区**，不是一个列表加一枚
+     * 状态徽标：同一批规则在两个地方各渲染一遍，正是用户看到的重复与割裂。
+     *
+     * 保留 BUG-1257 真正要保的那条：`newHits===0` 是状态不是实体，**不得**据此隐藏
+     * （否则活动列表 100% 空态）。这里只按 `doneAt` 分区，与 newHits 无关。
      */
     const q = filterQuery.trim().toLowerCase()
-    if (q === '') return filters
-    return filters.filter(
+    const active = filters.filter((f) => !(f.doneAt && f.doneAt > 0))
+    if (q === '') return active
+    return active.filter(
       (f) =>
         f.label.toLowerCase().includes(q) || f.keyword.toLowerCase().includes(q),
     )
@@ -2214,21 +2218,26 @@ export function TgPanel(
   const visibleRules = shownRules
 
   /**
-   * 历史弹层 = **全部规则**（2026-12-03 用户裁定），不再只放 doneAt>0。
-   * 状态由每行自行显示（监听中 / 已停止 / 有更新 N），活动列表与历史共用同一份
-   * filters 真源，只是显示口径不同 —— 避免两处各维护一套筛选（数据唯一性）。
+   * 历史弹层 = **已停止（封口）的规则**（BUG-1275 / WM11 重新收窄）。
+   *
+   * 与活动列表构成 filters 的完整分区：任一规则只出现在其中一处。
+   * `tg.historyRuleHint` 本来就写着「已完成（封口）的收集规则列表，可重新监听」——
+   * 2026-12-03 把它扩成「全部规则」后，历史里出现了仍在监听的规则，
+   * 与活动列表 100% 重叠，入口徽标也变成规则总数（名不副实）。
    */
-  const historyFilters = useMemo(() => filters, [filters])
+  const historyFilters = useMemo(
+    () => filters.filter((f) => f.doneAt && f.doneAt > 0),
+    [filters],
+  )
 
   /*
-   * 历史入口徽标 = 规则总数（2026-12-03：历史弹层已改为显示全部规则）。
-   * store 字段名沿用历史名 `tgDoneFilterCount`，语义已由「已完成数」改为「历史条目数」，
-   * 不改字段名是为了不动 verify_zero_868 等既有脚本的契约。
+   * 历史入口徽标 = **已停止规则数**（与弹层内容同源同数，BUG-125/133 纪律）。
+   * store 字段名沿用历史名 `tgDoneFilterCount`，语义回到字面值。
    */
   const setDoneFilterCount = useStore((s) => s.setTgDoneFilterCount)
   useEffect(() => {
-    setDoneFilterCount(filters.length)
-  }, [filters, setDoneFilterCount])
+    setDoneFilterCount(historyFilters.length)
+  }, [historyFilters, setDoneFilterCount])
 
   const removeFilter = async (id: number) => {
     try {
@@ -3775,18 +3784,18 @@ export function TgPanel(
                       {t('tg.filterEmpty')}
                     </p>
                   ) : shownRules.length === 0 ? (
-                    // 有活动规则但检索落空 => 「没有匹配」；活动集本身为空（全都已完成）
-                    // => 「已完成移出，去历史看」。两者文案不同，不能混为一谈。
-                    filters.some((f) => (f.newHits ?? 0) > 0) ? (
-                      <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
-                        {t('tg.filterNoRulesMatch')}
-                      </p>
-                    ) : (
+                    // 有活动规则但检索落空 => 「没有匹配」；活动集本身为空
+                    // （全都已停止、已移入历史）=> 「去历史看」。两者文案不同，不能混为一谈。
+                    historyFilters.length > 0 ? (
                       <p
                         className="px-2 py-2 text-[12px] leading-relaxed text-muted"
                         data-testid="tg-filter-all-done"
                       >
                         {t('tg.filterAllDoneHint')}
+                      </p>
+                    ) : (
+                      <p className="px-2 py-2 text-[12px] leading-relaxed text-muted">
+                        {t('tg.filterNoRulesMatch')}
                       </p>
                     )
                   ) : (
@@ -3801,6 +3810,9 @@ export function TgPanel(
                         <div
                           key={f.id}
                           data-testid="tg-filter-row"
+                          /* BUG-1275：本列表只承载「监听中」规则，状态对机器可读；
+                             人眼不需要一枚「监听中」徽标（M11 继续有效）。 */
+                          data-status="listening"
                           /*
                            * BUG-668：两颗 36×36 动作钮（✓/↺ 与 ✕）原先常驻在行内，
                            * 占 80px / 276px = **29%**（用户「2个按钮占用了差不多1/3位置」），
@@ -3910,25 +3922,13 @@ export function TgPanel(
                               {t('tg.filterHits', { n: f.hits })}
                             </span>
                             {/*
-                              BUG-649：完成态徽标。完成 ≠ 删除 —— 规则、历史命中都还在，
-                              只是不再收新内容；徽标是让「为什么这条一直不涨」有答案。
-                              M11/BUG-1273：默认「监听中」是常识态，不再渲染文字徽标/按钮，
-                              只保留本行的 data-status="listening" 供机器读取。
+                              BUG-649：完成态徽标。
+                              BUG-1275 / WM11（2026-12-04 用户第四轮 NG）**删除**：
+                              已停止的规则不再留在本列表（分区到「收集规则历史」），
+                              所以本列表里不存在「已停止」这个态，徽标成为死代码；
+                              留着它就是用户反复报的「已停止仍然存在」。
+                              停止监听由行内动作层「✓ 停止监听」表达，状态只表达一次。
                             */}
-                            {f.doneAt && f.doneAt > 0 ? (
-                              <span
-                                data-testid="tg-filter-done-badge"
-                                title={t('tg.filterDoneHint')}
-                                className={cn(
-                                  /* BUG-1275：与「有更新」共用同一几何基类，只换颜色。 */
-                                  'shrink-0 rounded-md border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] leading-4 text-muted transition-opacity',
-                                  'group-hover:opacity-0 group-focus-within:opacity-0',
-                                  active && 'opacity-0',
-                                )}
-                              >
-                                {t('tg.filterDoneBadge')}
-                              </span>
-                            ) : null}
                           </button>
                           {/*
                            * BUG-668：动作层 —— 绝对定位在行右端，常态不占位。
@@ -4155,7 +4155,7 @@ export function TgPanel(
                     className="px-3 py-6 text-center text-[12px] text-muted"
                     data-testid="tg-history-empty"
                   >
-                    {language !== 'en-US' ? '还没有收集规则' : 'No collection rules yet'}
+                    {language !== 'en-US' ? '还没有已停止的规则' : 'No stopped rules yet'}
                   </p>
                 ) : (
                   historyFilters.map((f) => (

@@ -51,19 +51,26 @@ function activeHasNoListeningBadge(code) {
 ok('S1 shownRules 不再按 newHits>0 过滤', !/newHits\s*\?\?\s*0\s*\)\s*>\s*0/.test(shown) && !/readFilterIds\.has\(f\.id\)/.test(shown), shown.slice(0, 320))
 ok('S2 shownRules 走 filters 全量', /filters\.filter\(|filters\.map\(|return filters/.test(shown) && /const shownRules/.test(shown))
 ok('S3 规则行有有更新徽标', /tg-filter-new-badge/.test(src))
-ok('S4 规则行有已停止异常态徽标', /tg-filter-done-badge/.test(src))
+// BUG-1275/WM11（2026-12-04 用户第四轮 NG）：已停止规则**移出**活动列表进历史，
+// 活动列表里不再有「已停止」这个态 —— 原 S4「规则行有已停止徽标」被推翻。
+ok('S4 活动列表不再有已停止徽标（分区到历史）', !/tg-filter-done-badge/.test(src))
 ok('S5 历史行可点开进入命中', /historyFilters\.map/.test(src) && /enterTransient\([^)]*filter:/.test(src.slice(src.indexOf('historyFilters.map'), src.indexOf('historyFilters.map') + 3000)))
 ok('S6 历史行仍有重新监听按钮', /data-testid="tg-history-relisten"/.test(src))
 ok('S7 规格 §5.3 / M9 台账', /### 5\.3 收集规则状态不是清除/.test(fs.readFileSync(path.join(ROOT, 'docs/design/specs/feature-tg.md'), 'utf8')))
 // BUG-1273/M10：状态只在活动行表达一次，历史行不得重复状态胶囊。
 ok('S8 历史行不再重复状态胶囊', historyHasNoStatusBadge(src), history.slice(0, 320))
-ok('S9 默认监听态零文字徽标', activeHasNoListeningBadge(src), src.slice(src.indexOf('tg-filter-done-badge'), src.indexOf('tg-filter-done-badge') + 500))
+ok('S9 默认监听态零文字徽标', activeHasNoListeningBadge(src), src.slice(src.indexOf('tg-filter-new-badge'), src.indexOf('tg-filter-new-badge') + 500))
 
 // ---- 反向证伪（牙齿）----
 if (process.argv.includes('--teeth')) {
   ok('T1 装回 newHits>0 过滤必红', !/const active = filters\.filter\(\s*\(f\)\s*=>\s*\(f\.newHits\s*\?\?\s*0\)\s*>\s*0/.test(src) && !shown.includes('(f.newHits ?? 0) > 0'), '')
   ok('T2 去掉历史行 onClick 必红', /enterTransient\([^)]*filter:/.test(src.slice(src.indexOf('historyFilters.map'), src.indexOf('historyFilters.map') + 3000)))
-  ok('T3 去掉已停止徽标必红', /data-testid="tg-filter-done-badge"/.test(src))
+  ok(
+    'T3 装回已停止徽标必红',
+    /tg-filter-done-badge/.test(
+      src.replace('data-testid="tg-filter-row"', 'data-testid="tg-filter-done-badge"'),
+    ),
+  )
   ok('T4 readFilterIds 不得再当可见性判据', !/readFilterIds\.has\(f\.id\)/.test(shown))
   const restored = src.replace('historyFilters.map((f) =>', 'historyFilters.map((f) =><span data-testid="tg-history-done-badge">监听中</span>')
   ok('T5 装回历史状态胶囊必红', !historyHasNoStatusBadge(restored), '')

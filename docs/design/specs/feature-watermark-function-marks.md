@@ -35,6 +35,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 | `WM8` | 触发按钮高度必须与同排动作按钮一致：撤销本组件单独的「≥36px」例外，改用同排 `px-1.5 py-0.5 text-[10px]` token；36px 命中区只适用于独立控件 | 本文件 §3/§7；`SourceFunctionMarks.tsx`；`verify_bug1254_wm4_function_marks.cjs` S9 + `--ui` D1/D2；BUG-1271 `d622fe3` | 2026-12-04 04:04 用户截图 +「这么简单的高度问题也搞不定吗?」 |
 | `WM9` | **推翻 WM7 的「同入口 + 自定义 tag」范围**：标记（verdict）与标签（tag）没有任何关系，功能标记浮层只保留三态 verdict，零 TagPicker / 零 tag 写入 / 零「应用」按钮；标签编辑只走既有独立入口 `ItemEditDialog` / `SeriesEditPanel` | 本文件 §1/§2/§3/§6/§7；`SourceFunctionMarks.tsx`；`docs/standards/ui-entries.md`；`verify_bug1254_wm4_function_marks.cjs` S3/S10 + 牙齿；BUG-1272 `dbee57b` | 2026-12-04 04:51 用户「标记 和标签 没有任何关系!!! 说了多少遍了,还在往里面怼标签! NG」 |
 | `WM10` | **推翻 WM4 的数据层与 WM9 的「只留三态」**：标记是独立功能，**不复用 `media_tag`**。新建 `media_mark` + `media_item_mark` 独立表与端点；浮层恢复「输入 → 列表 → 显示」三段；`watermarkVerdict` 三态保留为**预设标记项**之一；标记与标签零共享 | 本文件 §1/§2/§3/§4.3/§6/§7；`schema.rs`；`media.rs`；`routes.rs`；`SourceFunctionMarks.tsx`；BUG-1274 `e5a652b` | 2026-12-04 16:46 用户「标记自定义呢? 输入->列表->显示,现在列表只有2个」+ 16:48「（复用 media_tag，不另建表）这是错误的. 完全不一样的功能需求」 |
+| `WM11` | **撤销 WM10 的「chips 区 + 列表」双显示**（同一批标记渲染两遍，用户称 VVV 双重渲染）；补「删除标记项」（全局，二次确认，与「从本条移除」是两个动作）；误输入（空/超长/重名）必须内联提示；浮层分区标题由「自定义标记」改为「标记」，与「内容源判定」区分，避免两个「标记」互指 | 本文件 §2/§3/§4.3/§7；`SourceFunctionMarks.tsx`；i18n `media.watermark.marks*`；`verify_bug1274_marks_custom.cjs` S3/S3b/S8/T5/T6/T7/R3/R8/R9 | 2026-12-04 用户第四轮 NG「VVV出现了双重渲染显示…添加的标记不能删除的吗? 自定义可能错误输入」 |
 
 ## 1. 模块定位与边界
 
@@ -48,6 +49,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 - **单一真源**：
   - 预设判定：`MediaItem.watermarkVerdict`（`PATCH /api/media/items/:id`）；徽标 `watermarkVerdictBadge()` 与全域筛选 `GET /api/media/items?watermarkVerdict=` 共用它。
   - **自定义标记（WM10）**：`media_mark`（标记项定义）+ `media_item_mark`（item 挂载），经 `GET/POST/DELETE /api/media/marks` 与 `GET/PUT /api/media/items/:id/marks` 读写。**与 `media_tag` / `media_item_tag` 零共享**。
+  - **显示唯一（WM11）**：标记项只在**列表**里出现一次（勾选态 + 计数 + 删除）；已挂数量只以计数文字呈现（`mark-picked-count`），**禁止**再另开 chips 区把同一批标记渲染第二遍。
   - 媒体库标签：`media_tag` / `media_item_tag`，只在条目编辑 `ItemEditDialog` 与剧集编辑 `SeriesEditPanel` 里经 `listTags()` / `createTag()` / `setItemTags()` 读写；功能标记组件不得 import 这些端点。
 - **分层归属**：`tauri-shell/src/components/media`（UI）→ `tauri-shell/src/api/media.ts`（端点封装）；不改 engine 表结构。
 
@@ -60,7 +62,9 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 | 3 | 三态动作 | 标原厂 / 标脏 / 清除 | `patchMediaItem(id,{watermarkVerdict})` | 浮层展开时 | 写入失败保留旧值并显示原因 |
 | 4 | 自定义标记输入框（WM10） | 新建一个标记项并自动勾选 | `POST /api/media/marks` | 浮层展开时 | 重名大小写不敏感幂等；超 64 字禁用提交 |
 | 5 | 标记列表（预设 + 自定义，WM10） | 可选标记项全集，多选 | `GET /api/media/marks` + `watermarkVerdict` | 浮层展开时 | 0 计数项照样列出；已挂项显示勾选 |
-| 6 | 行上标记 chips（WM10） | 已挂自定义标记的只读显示 | `GET /api/media/items/:id/marks` | 有挂载才渲染 | 与 verdict 徽标同一行，不挤压动作区 |
+| 6 | 已挂计数 + 列表勾选（WM11，替代 WM10 的 chips 区） | 已挂数量与逐项勾选态 | `GET /api/media/items/:id/marks` | 计数恒在（0 时空白）；列表恒在 | 同一事实只渲染一处：列表行 `aria-pressed` 即「已挂」 |
+| 6b | 删除标记项（WM11） | 从**所有**条目移除该标记项 | `DELETE /api/media/marks/:id` | 列表行尾 `×` → 二次确认 | 与「从本条移除」（勾选切换）语义不同，不得合并 |
+| 6c | 误输入提示（WM11） | 空 / 超 64 字 / 重名 三种误用说明 | 无（纯前端拦截） | 点「添加」或回车且不合法 | 重名不新建，直接勾到本条（幂等） |
 | 7 | 媒体库标签（本浮层恒不渲染） | `media_tag` 只在 `ItemEditDialog` / `SeriesEditPanel` 出现 | `setItemTags` / `GET /api/media/items/:id/tags` | 功能标记浮层恒不渲染 | WM9 继续有效：标签与标记零共享 |
 
 ## 3. 渲染规范

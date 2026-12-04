@@ -1897,6 +1897,20 @@ export function VideoPlayer({
   const attachActiveVideo = useCallback((el: HTMLVideoElement | null) => {
     if (el) videoRef.current = el
   }, [])
+  /**
+   * BUG-1278：空闲槽必须「先暂停、再静音」。
+   *
+   * A/B 双槽的目的是跨集接管已缓冲元素，所以非活动槽仍然留在 DOM 里，只是
+   * `display:none`。**`display:none` 不会让媒体元素停止解码或出声** —— 用户报
+   * 「多视频播放切换视频，后台还有前一个视频的声音」就是这条：旧槽的 `src` 还是
+   * 上一集，元素一直在播，只是看不见。切源时必须显式 pause + muted，
+   * 不能依赖「它反正是隐藏的」。
+   */
+  const attachIdleVideo = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return
+    el.muted = true
+    if (!el.paused) el.pause()
+  }, [])
   useEffect(() => {
     setSlots((prev) => {
       const idle = activeSlot === 'a' ? 'b' : 'a'
@@ -2503,7 +2517,9 @@ export function VideoPlayer({
 
   useEffect(() => {
     applyPrefs()
-  }, [applyPrefs])
+    /* BUG-1278：换槽时把音量/静音/倍速补到**新活动元素**上。空闲槽被
+       `attachIdleVideo` 强制静音过，不补就会「切换后没声音直到下一次事件」。 */
+  }, [applyPrefs, activeSlot])
 
   // ---------- 控件可见性：只由指针进出决定（BUG-490） ----------
   /**
@@ -3368,7 +3384,7 @@ export function VideoPlayer({
         return (
           <video
             key={slotKey}
-            ref={isActive ? attachActiveVideo : undefined}
+            ref={isActive ? attachActiveVideo : attachIdleVideo}
             src={slotSrc}
             poster={isActive ? poster ?? undefined : undefined}
             autoPlay={isActive && autoPlay && (!pendingRateSwitchRef.current || pendingRateSwitchRef.current.wasPlaying)}

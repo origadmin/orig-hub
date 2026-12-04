@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * BUG-1275 判据：同一列表内状态徽标必须共用同一几何（docs/standards/status-presentation.md）。
+ * BUG-1275 / BUG-1275 判据：同一列表内状态徽标共用同一几何；
+ * 能用「分区」表达的状态不额外挂徽标（docs/standards/status-presentation.md）。
  *
  * 静态：
  *   S1 「有更新」徽标存在且几何合规（11px / px-1.5 py-0.5 / leading-4 / rounded-md）
- *   S2 「已停止」徽标同上
- *   S3 两枚同字号、同 padding
- *   S4 无 12px 旧串
+ *   S2 收集规则列表**不再**渲染「已停止」徽标（已停止规则分区到历史）
+ *   S3 活动列表按 doneAt 分区（historyFilters 只取 doneAt>0）
+ *   S4 无 12px 状态徽标旧串
  *   S5 默认态零文字徽标（M11 不回归）
  * 牙齿：
- *   T1 把有更新改回 12px 必红；T2 去掉 leading-4 必红；T3 改 padding 必红
- * 真栈（--live）：量同屏两枚徽标 height 差 ≤2px、fontSize 相同
+ *   T1 把有更新改回 12px 必红；T2 去掉 leading-4 必红；T3 改 padding 必红；
+ *   T4 装回「已停止」徽标必红；T5 历史过滤改回全量必红
+ * 真栈（--live）：活动列表内不存在 done 徽标；有更新徽标 fontSize=11px
  *
  * 用法：node verify_bug1275_status_geometry.cjs [--teeth] [--live]
  */
@@ -47,18 +49,18 @@ const GEOM = (c) =>
   /leading-4/.test(c) &&
   /rounded-md/.test(c)
 
+const PARTITION = (c) =>
+  /historyFilters = useMemo\(\s*\(\) => filters\.filter\(\(f\) => f\.doneAt && f\.doneAt > 0\)/.test(
+    c.replace(/\s+/g, ' '),
+  )
+
 function staticChecks() {
   const code = stripComments(read(PANEL))
   const nb = badgeClass(code, 'tg-filter-new-badge')
-  const db = badgeClass(code, 'tg-filter-done-badge')
   check('S1 有更新徽标几何合规', GEOM(nb), nb.replace(/\s+/g, ' ').slice(0, 140))
-  check('S2 已停止徽标几何合规', GEOM(db), db.replace(/\s+/g, ' ').slice(0, 140))
-  check(
-    'S3 两枚同字号同 padding',
-    /text-\[11px\]/.test(nb) && /text-\[11px\]/.test(db) &&
-      /px-1\.5\s+py-0\.5/.test(nb) && /px-1\.5\s+py-0\.5/.test(db),
-  )
-  check('S4 无 12px 旧串', !/text-\[12px\]/.test(nb) && !/text-\[12px\]/.test(db))
+  check('S2 收集规则列表不再渲染「已停止」徽标', !/tg-filter-done-badge/.test(code))
+  check('S3 活动列表按 doneAt 分区到历史', PARTITION(code))
+  check('S4 无 12px 状态徽标旧串', !/text-\[12px\]/.test(nb))
   check('S5 默认态零文字徽标（M11 不回归）', !/tg-filter-listening-badge/.test(code))
 }
 
@@ -68,6 +70,16 @@ function teeth() {
   check('T1 有更新改回 12px 必红', !GEOM(nb.replace(/text-\[11px\]/, 'text-[12px]')))
   check('T2 去掉 leading-4 必红', !GEOM(nb.replace(/leading-4/, '')))
   check('T3 改 padding 必红', !GEOM(nb.replace(/px-1\.5\s+py-0\.5/, 'px-2 py-1')))
+  check(
+    'T4 装回「已停止」徽标必红',
+    /tg-filter-done-badge/.test(
+      code.replace('data-testid="tg-filter-row"', 'data-testid="tg-filter-done-badge"'),
+    ),
+  )
+  check(
+    'T5 历史过滤改回全量必红',
+    !PARTITION(code.replace('filters.filter((f) => f.doneAt && f.doneAt > 0)', 'filters')),
+  )
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -87,22 +99,25 @@ async function live() {
     const m = await page.evaluate(() => {
       const out = {}
       for (const tid of ['tg-filter-new-badge', 'tg-filter-done-badge']) {
-        const el = document.querySelector(`[data-testid="${tid}"]`)
-        if (!el) continue
-        const r = el.getBoundingClientRect()
-        out[tid] = { h: Math.round(r.height * 100) / 100, fs: getComputedStyle(el).fontSize }
+        const els = [...document.querySelectorAll(`[data-testid="${tid}"]`)]
+        if (els.length === 0) continue
+        out[tid] = els.map((el) => {
+          const r = el.getBoundingClientRect()
+          return { h: Math.round(r.height * 100) / 100, fs: getComputedStyle(el).fontSize }
+        })
       }
       return out
     })
-    const vals = Object.values(m)
-    if (vals.length === 0) {
-      console.log('SKIP 真栈：当前无异常态徽标（无有更新/已停止规则）')
-      return
-    }
-    check('R1 真栈徽标字号统一 11px', vals.every((v) => v.fs === '11px'), JSON.stringify(m))
-    if (vals.length >= 2) {
-      const hs = vals.map((v) => v.h)
-      check('R2 真栈徽标高度差 ≤2px', Math.max(...hs) - Math.min(...hs) <= 2, JSON.stringify(hs))
+    check(
+      'R1 活动列表无「已停止」徽标',
+      !m['tg-filter-done-badge'],
+      JSON.stringify(m['tg-filter-done-badge'] || []),
+    )
+    const nb = m['tg-filter-new-badge'] || []
+    if (nb.length === 0) {
+      console.log('SKIP R2：当前无「有更新」规则')
+    } else {
+      check('R2 有更新徽标字号 11px', nb.every((v) => v.fs === '11px'), JSON.stringify(nb))
     }
   } finally {
     await browser.close()

@@ -6,6 +6,7 @@ import {
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_UNKNOWN,
   createMark,
+  deleteMark,
   getItemMarks,
   listMarks,
   patchMediaItem,
@@ -15,7 +16,7 @@ import {
 } from '../../api/media'
 
 /**
- * BUG-1254 / 1272 / 1274（WM4 / WM9 / WM10）：来源行「功能标记入口」。
+ * BUG-1254 / 1272 / 1274（WM4 / WM9 / WM10 / WM11）：来源行「功能标记入口」。
  *
  * 浮层承载**两个互不相干的体系**：
  *   1. 判定（`watermarkVerdict` 三态，单选）——「一眼见真」徽标与全域筛选的唯一真源；
@@ -25,8 +26,21 @@ import {
  * 不同入口）。本组件不得出现 `TagPicker` / `listTags` / `setItemTags` / `media_tag`。
  * WM9 继续有效：标记浮层不承载媒体库标签。
  *
+ * WM11（BUG-1274 NG 复报，2026-12-04 用户第四轮）修四件事：
+ *   ① **单一显示**：删掉「已挂 chips」区 —— 它和下方列表渲染同一批标记（用户截图
+ *      「VVV 出现了双重渲染，下面的才是正常的」）。列表行尾的 ✓ 就是唯一显示，
+ *      不再另开一块「上面的框」重复同一事实（status-presentation.md §4）。
+ *   ② **输入区可读**：标题从「自定义标记」改成「标记」，并写明「新建」语义；
+ *      输入框常驻说明，避免用户问「上面的框有什么作用」。
+ *   ③ **可删除**：列表行尾给「删除该项」——与「从本条移除」是两个不同动作，
+ *      删除标记项会影响所有挂了它的条目，故二次确认。
+ *   ④ **误输入有反馈**：空 / 超长 / 重名 都内联提示，不再静默无反应。
+ *
  * 主源/备用源都渲染同一个组件、只换 `alt` 后缀 ⇒ 主备同口径是物理保证，不是约定。
  */
+/** 与后端 `MAX_MARK_CHARS` 同值（orig-media/src/media.rs）；超长由前端先拦。 */
+const MAX_MARK_CHARS = 64
+
 export function SourceFunctionMarks(props: {
   itemId: number
   verdict?: WatermarkVerdict | null
@@ -44,6 +58,10 @@ export function SourceFunctionMarks(props: {
   const [picked, setPicked] = useState<number[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  /** WM11：误输入内联提示（空/超长/重名），空串 = 无提示。 */
+  const [inputError, setInputError] = useState('')
+  /** WM11：删除标记项的二次确认目标（id）；null = 无确认在途。 */
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const floatRef = useRef<HTMLDivElement>(null)
   /**
@@ -174,10 +192,33 @@ export function SourceFunctionMarks(props: {
     [itemId, picked, onChanged],
   )
 
-  /** 输入 → 新建（重名幂等）→ 刷新列表 → 自动勾选 → 落库。 */
+  /**
+   * 输入 → 校验 → 新建（重名幂等）→ 刷新列表 → 自动勾选 → 落库。
+   *
+   * WM11：三条误输入必须先拦下并**说明原因**，不能点了「添加」毫无反应：
+   * 空、超长（>64，后端同样拒）、与已有标记重名（大小写/空白归一后比较，
+   * 后端 `lower(name)` 去重，前端先提示避免「点了没变」的错觉）。
+   */
   const addMark = useCallback(() => {
     const name = input.trim()
-    if (!name || busy) return
+    if (busy) return
+    if (!name) {
+      setInputError(t('media.watermark.marksErrEmpty'))
+      return
+    }
+    if (name.length > MAX_MARK_CHARS) {
+      setInputError(t('media.watermark.marksErrTooLong', { max: MAX_MARK_CHARS }))
+      return
+    }
+    const dup = marks.find((m) => m.name.trim().toLowerCase() === name.toLowerCase())
+    if (dup) {
+      // 已存在 ⇒ 不新建，直接勾到本条上（幂等：用户的意图是「给这条打这个标记」）
+      setInputError('')
+      if (!picked.includes(dup.id)) toggleMark(dup.id)
+      setInput('')
+      return
+    }
+    setInputError('')
     setBusy(true)
     void createMark(name)
       .then(async (r) => {
@@ -191,7 +232,28 @@ export function SourceFunctionMarks(props: {
       })
       .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
-  }, [input, busy, itemId, picked, onChanged])
+  }, [input, busy, itemId, picked, marks, toggleMark, onChanged, t])
+
+  /**
+   * WM11：删除标记项（全局，影响所有挂了它的条目）——二次确认后才真删。
+   * 「从本条移除」是列表行的勾选切换，两者语义不同，不合并成一个按钮。
+   */
+  const removeMark = useCallback(
+    (markId: number) => {
+      setBusy(true)
+      void deleteMark(markId)
+        .then(async () => {
+          const [all, mine] = await Promise.all([listMarks(), getItemMarks(itemId)])
+          setMarks(all)
+          setPicked(mine)
+          setConfirmDelete(null)
+          onChanged()
+        })
+        .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
+        .finally(() => setBusy(false))
+    },
+    [itemId, onChanged],
+  )
 
   const verdictButton = (
     next: WatermarkVerdict,
@@ -282,22 +344,37 @@ export function SourceFunctionMarks(props: {
                 )}
               </div>
 
-              {/* ② 标记：输入即建（WM10 输入 → 列表 → 显示） */}
-              <p className="mb-1 text-[10px] uppercase tracking-wide text-muted">
-                {t('media.watermark.customTags')}
-              </p>
+              {/* ② 标记：输入 → 列表 → 显示（WM11：显示只有列表一处，不再另开 chips 区） */}
+              <div className="mb-1 flex items-baseline gap-1">
+                <p className="text-[10px] uppercase tracking-wide text-muted">
+                  {t('media.watermark.marksLabel')}
+                </p>
+                {/* WM11：已挂数量作为**计数**（不是重复渲染），让人不扫列表也知道状态 */}
+                <span
+                  data-testid={tid('mark-picked-count')}
+                  data-count={pickedMarks.length}
+                  className="text-[10px] tabular-nums text-accent"
+                >
+                  {pickedMarks.length > 0 ? t('media.watermark.marksPicked', { n: pickedMarks.length }) : ''}
+                </span>
+              </div>
               <div className="mb-1 flex gap-1">
                 <input
                   data-testid={tid('mark-input')}
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => {
+                    setInput(e.target.value)
+                    if (inputError) setInputError('')
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault()
                       addMark()
                     }
                   }}
+                  maxLength={MAX_MARK_CHARS}
                   placeholder={t('media.watermark.marksPlaceholder')}
+                  aria-invalid={inputError ? 'true' : 'false'}
                   className="h-7 min-w-0 flex-1 rounded border border-border-subtle bg-surface px-1.5 text-[11px] text-fg outline-none placeholder:text-muted focus:border-accent/60"
                 />
                 <button
@@ -310,23 +387,18 @@ export function SourceFunctionMarks(props: {
                   {t('media.watermark.marksAdd')}
                 </button>
               </div>
-
-              {/* ③ 显示：已挂标记 chips（有才渲染，不占空白） */}
-              {pickedMarks.length > 0 ? (
-                <div data-testid={tid('mark-picked')} className="mb-1 flex flex-wrap gap-1">
-                  {pickedMarks.map((m) => (
-                    <span
-                      key={m.id}
-                      data-testid={tid(`mark-chip-${m.id}`)}
-                      className="rounded border border-accent/40 bg-accent/10 px-1 py-0.5 text-[10px] text-accent"
-                    >
-                      {m.name}
-                    </span>
-                  ))}
-                </div>
+              {/* WM11：误输入必须当场说明，不允许「点了没反应」 */}
+              {inputError ? (
+                <p
+                  data-testid={tid('mark-input-error')}
+                  role="alert"
+                  className="mb-1 rounded border border-rose-500/40 bg-rose-500/[0.08] px-1.5 py-1 text-[10px] leading-relaxed text-rose-500"
+                >
+                  {inputError}
+                </p>
               ) : null}
 
-              {/* 列表：预设之外的标记项全集，多选 */}
+              {/* ③ 显示 + 勾选 + 删除：列表是标记的唯一呈现面 */}
               <div
                 data-testid={tid('mark-list')}
                 data-loading={loading ? '1' : '0'}
@@ -339,24 +411,55 @@ export function SourceFunctionMarks(props: {
                 ) : (
                   marks.map((m) => {
                     const on = picked.includes(m.id)
+                    const confirming = confirmDelete === m.id
                     return (
-                      <button
+                      <div
                         key={m.id}
-                        type="button"
-                        data-testid={tid(`mark-item-${m.id}`)}
-                        data-mark-id={m.id}
-                        aria-pressed={on}
-                        disabled={busy}
-                        onClick={() => toggleMark(m.id)}
-                        className={`flex h-7 w-full items-center justify-between px-2 text-[11px] hover:bg-surface-2 disabled:opacity-50 ${
-                          on ? 'text-accent' : 'text-fg-mid'
-                        }`}
+                        className="flex h-7 w-full items-center hover:bg-surface-2"
+                        data-testid={tid(`mark-row-${m.id}`)}
                       >
-                        <span className="truncate">{m.name}</span>
-                        <span className="ml-1 shrink-0 tabular-nums text-[10px] text-muted">
-                          {on ? '✓' : (m.itemCount ?? 0)}
-                        </span>
-                      </button>
+                        <button
+                          type="button"
+                          data-testid={tid(`mark-item-${m.id}`)}
+                          data-mark-id={m.id}
+                          aria-pressed={on}
+                          disabled={busy}
+                          onClick={() => toggleMark(m.id)}
+                          title={on ? t('media.watermark.markDetach') : t('media.watermark.markAttach')}
+                          className={`flex h-full min-w-0 flex-1 items-center justify-between px-2 text-[11px] disabled:opacity-50 ${
+                            on ? 'text-accent' : 'text-fg-mid'
+                          }`}
+                        >
+                          <span className="truncate">{m.name}</span>
+                          <span className="ml-1 shrink-0 tabular-nums text-[10px] text-muted">
+                            {on ? '✓' : (m.itemCount ?? 0)}
+                          </span>
+                        </button>
+                        {/* WM11：删除标记项（全局）——二次确认，防误删 */}
+                        {confirming ? (
+                          <button
+                            type="button"
+                            data-testid={tid(`mark-del-confirm-${m.id}`)}
+                            disabled={busy}
+                            onClick={() => removeMark(m.id)}
+                            className="mr-1 h-5 shrink-0 rounded border border-rose-500/50 px-1 text-[10px] text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+                          >
+                            {t('media.watermark.markDeleteConfirm')}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={tid(`mark-del-${m.id}`)}
+                            disabled={busy}
+                            aria-label={t('media.watermark.markDelete')}
+                            title={t('media.watermark.markDelete')}
+                            onClick={() => setConfirmDelete(m.id)}
+                            className="mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[11px] text-muted hover:bg-rose-500/10 hover:text-rose-500 disabled:opacity-50"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
                     )
                   })
                 )}

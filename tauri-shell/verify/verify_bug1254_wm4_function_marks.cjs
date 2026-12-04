@@ -98,7 +98,11 @@ function inspect(s) {
         new RegExp(`^\\s*'${k}',\\s*$`, 'm').test(s.marks)) &&
       /patchMediaItem\(itemId, \{ watermarkVerdict: next \}\)/.test(markVerdictBody),
     S3_no_tag_in_marks:
-      !/TagPicker|tag-picker-input|episode-source-tags-apply|setItemTags|listTags|createTag|getItemTags|customTags/.test(s.marks),
+      // 去注释后再判：组件头部文档明确写着「本组件不得出现 TagPicker / listTags …」，
+      // 直接 grep 会把**禁令本身**当成违规（与 verify_bug1274 同一坑）。
+      !/TagPicker|tag-picker-input|episode-source-tags-apply|setItemTags|listTags|createTag|getItemTags|customTags/.test(
+        s.marks.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''),
+      ),
     S4_read_item_tags:
       s.mediaApi.includes('getItemTags') && s.mediaApi.includes('/tags') &&
       tagReader.includes('FROM media_item_tag') &&

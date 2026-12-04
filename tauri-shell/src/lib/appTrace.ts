@@ -31,9 +31,21 @@ import { isTauri } from './env'
 /** 环形缓冲上限：够还原一次崩溃前的动作序列，又不至于撑爆 localStorage（5MB 配额）。 */
 const MAX_ENTRIES = 240
 const BUFFER_KEY = 'orighub.trace.v1'
+/** BUG-1277：崩溃安全的「最后一条」键——每条 trace 只同步写这一条，O(1)。 */
+const LAST_KEY = 'orighub.trace.last.v1'
 const SESSION_KEY = 'orighub.session.v1'
 const HEARTBEAT_MS = 2000
 const FLUSH_DEBOUNCE_MS = 1200
+/**
+ * BUG-1277：整环持久化节流。
+ *
+ * 旧实现每条 trace 都 `getItem` + `JSON.parse` + `JSON.stringify` + `setItem`
+ * 整个环形缓冲（240 条 × 单条上限 4096 字 ≈ 1MB）。localStorage 是**同步** API，
+ * WebView2 落盘时直接堵主线程 —— 用户报「点调试 ICON 卡 5 秒」正是这条：
+ * 调试按钮唯一副作用是 `trace('debug.toggle')`，一次就够卡住一帧以上。
+ * 现在热路径只剩「数组 push + 写一条小 JSON」，整环退到节流 + 退出时补写。
+ */
+const PERSIST_DEBOUNCE_MS = 2000
 /** BUG-1207: 单条面包屑 data 序列化后的硬上限，防止任何大对象/递归串撑爆缓冲。 */
 const MAX_LINE_CHARS = 4096
 
@@ -56,7 +68,13 @@ interface Session {
 let sid = ''
 let pending: TraceEntry[] = []
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+let persistTimer: ReturnType<typeof setTimeout> | null = null
 let initialized = false
+/**
+ * BUG-1277：环形缓冲的**内存真源**。旧实现每次都从 localStorage 反序列化，
+ * 等于把「读日志」的成本摊到每一次写日志上。现在只在这里维护，落盘是派生动作。
+ */
+let memBuf: TraceEntry[] | null = null
 
 function randomSid(): string {
   return `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
@@ -84,19 +102,49 @@ function readBuffer(): TraceEntry[] {
   return Array.isArray(buf) ? buf : []
 }
 
-/** 追加一条面包屑（同步写 localStorage —— 崩溃前必须已经落盘）。 */
+/** 内存环形缓冲（首次访问时从 localStorage 冷启动一次，此后零反序列化）。 */
+function buffer(): TraceEntry[] {
+  if (memBuf === null) memBuf = readBuffer().slice(-MAX_ENTRIES)
+  return memBuf
+}
+
+/** 追加一条面包屑（热路径 O(1)：只同步落「最后一条」，整环走节流）。 */
 export function trace(ev: string, data?: Record<string, unknown>): void {
   if (!sid) {
     sid = readJSON<Session>(SESSION_KEY)?.sid || randomSid()
   }
   const entry: TraceEntry = { t: Date.now(), ev, data, sid }
-  const buf = readBuffer()
+  const buf = buffer()
   buf.push(entry)
-  writeJSON(BUFFER_KEY, buf.slice(-MAX_ENTRIES))
+  if (buf.length > MAX_ENTRIES) buf.splice(0, buf.length - MAX_ENTRIES)
+  /*
+   * BUG-1277 崩溃安全：崩溃可能发生在**下一条** trace 之前，所以「最后一条」必须
+   * 同步落盘；但只有这一条，体积是百字节级，不再重写整个环形缓冲。
+   */
+  writeJSON(LAST_KEY, entry)
   // 内存队列用于落盘（与 localStorage 环形缓冲解耦：落盘可能失败，不影响本地痕迹）
   pending.push(entry)
   if (pending.length > MAX_ENTRIES) pending = pending.slice(-MAX_ENTRIES)
+  schedulePersist()
   scheduleFlush()
+}
+
+/** 整环持久化（节流）：崩溃丢失上限 = 一个节流窗口内的尾部条目，末条始终在盘上。 */
+function schedulePersist(): void {
+  if (persistTimer != null) return
+  persistTimer = setTimeout(() => {
+    persistTimer = null
+    writeJSON(BUFFER_KEY, buffer())
+  }, PERSIST_DEBOUNCE_MS)
+}
+
+/** 立即把整环落盘（退出 / 可见性切换时调用，避免节流窗口内的尾部丢失）。 */
+function persistNow(): void {
+  if (persistTimer != null) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+  }
+  writeJSON(BUFFER_KEY, buffer())
 }
 
 function scheduleFlush(): void {
@@ -215,6 +263,7 @@ export function initAppTrace(): void {
       writeJSON(SESSION_KEY, session)
     }
     trace('visibility', { hidden: document.hidden })
+    persistNow()
     void flush()
   })
 
@@ -224,17 +273,18 @@ export function initAppTrace(): void {
     session.lastBeat = Date.now()
     writeJSON(SESSION_KEY, session)
     clearInterval(beat)
+    persistNow()
     void flush()
   }
   window.addEventListener('pagehide', markClean)
   window.addEventListener('beforeunload', markClean)
 
   // 网页调试模式：把缓冲导出到 console（`__orighubTrace()`），别让人以为能落盘
-  ;(window as unknown as Record<string, unknown>).__orighubTrace = () => readBuffer().map(fmt)
+  ;(window as unknown as Record<string, unknown>).__orighubTrace = () => buffer().map(fmt)
   ;(window as unknown as Record<string, unknown>).__orighubTraceFlush = flush
 }
 
 /** 供诊断面板/验收脚本读取当前缓冲（不写盘）。 */
 export function traceDump(): string[] {
-  return readBuffer().map(fmt)
+  return buffer().map(fmt)
 }

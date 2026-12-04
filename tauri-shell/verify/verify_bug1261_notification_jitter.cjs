@@ -1,19 +1,32 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * BUG-1261 验收：组缺口与缓存缺失不得共用一条通知并随 manifest 异步到位互相替换。
- * 静态 + 牙齿 + 真栈 CDP 通知序列捕获（series 967 的真实 total=60/slotted=5/gap=4）。
+ * BUG-1261 / BUG-1276 验收：组缺口与缓存缺失不得互相顶替。
+ *
+ * ## 判决变更（2026-12-04 用户第四轮 NG）
+ *
+ * BUG-1261 当时的处置是「拆成两条通知」：`series-cache-missing`（分集无字节）
+ * 与 `series-gap`（组清单未归位）。用户随后判定后者根本不该是通知：
+ * 「组内共 60 条，已编入 5 条，缺 4 条 逻辑有严重问题。主版本完整，确实的应该是
+ * 补充源，弹窗影响观感和流程……所有视频可播放且完整 → 弹窗告诉你视频有缺失？」
+ *
+ * 所以「两条通知互相顶替」这个缺陷**由构造消除**：只剩一条通知（真·不可播），
+ * 组缺口降级为详情页内联信息行。本判据随之从「两条通知的序列」改为
+ * 「一条通知 + 一条内联行」的静态守卫 —— 原真栈通知序列探针已无观测对象。
+ *
+ *   S1 分集无字节仍走通知（series-cache-missing）
+ *   S2 组缺口**不再**推通知（无 series-gap / 无 gapBar 文案进 pushNotification）
+ *   S3 组缺口以内联行呈现（series-gap-inline）+ 动作入口保留
+ *   S4 规格登记 BUG-1261 / BUG-1276 约束
+ *   牙齿：把组缺口装回通知必红；删内联行必红
+ *
+ * 用法：node verify_bug1261_notification_jitter.cjs [--teeth]
  */
 const fs = require('node:fs')
 const path = require('node:path')
-const cdp = require('./lib/cdp.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const REPO = path.resolve(ROOT, '..')
-const SHOTS = path.join(REPO, 'verify_shots', 'bug1261')
-fs.mkdirSync(SHOTS, { recursive: true })
-const APP = process.env.ORIG_VERIFY_URL || 'http://127.0.0.1:5180/'
-const SERIES_ID = Number(process.env.BUG1261_SERIES || 967)
 
 let pass = 0
 let fail = 0
@@ -23,161 +36,42 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? `  ${detail}` : ''}`)
 }
 const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function waitFor(page, fn, timeoutMs = 15000, arg = undefined) {
-  const until = Date.now() + timeoutMs
-  while (Date.now() < until) {
-    if (await page.evaluate(fn, arg)) return true
-    await sleep(150)
-  }
-  return false
+/** 去注释：源码里写着「不再推 series-gap 通知」这类说明，不能当违规证据。 */
+const stripComments = (c) =>
+  c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+
+const s1 = (d) =>
+  d.includes("id: 'series-cache-missing'") &&
+  d.includes("store.dismissNotification('series-cache-missing')")
+const s2 = (d) => !d.includes("id: 'series-gap'") && !/pushNotification\(\{[\s\S]{0,400}?gapBar/.test(d)
+const s3 = (d) => /data-testid="series-gap-inline"/.test(d) && /series-recache-gap/.test(d)
+
+function staticChecks(detail, spec) {
+  check('S1 分集无字节仍走通知（series-cache-missing）', s1(detail))
+  check('S2 组缺口不再推通知', s2(detail))
+  check('S3 组缺口以内联行呈现且动作入口保留', s3(detail))
+  check(
+    'S4 规格登记 BUG-1261 / BUG-1276 约束',
+    /BUG-1261/.test(spec) && /BUG-1276/.test(spec) && /不重置 TTL/.test(spec),
+  )
 }
 
-function staticChecks(detail, store, spec) {
-  check('S1 字节缺失与组缺口分属两条通知',
-    detail.includes("id: 'series-cache-missing'") &&
-    detail.includes("id: 'series-gap'") &&
-    detail.includes("store.dismissNotification('series-cache-missing')") &&
-    detail.includes("store.dismissNotification('series-gap')"))
-
-  check('S2 不再用一条通知在两种口径间切文案',
-    !detail.includes('const gapActive =') &&
-    !/message:\s*\n?\s*manifest != null/.test(detail) &&
-    !/media\.series\.gapBar[\s\S]{0,220}media\.series\.cacheMissing/.test(detail))
-
-  check('S3 同 id 同语义推送幂等，不重置 TTL',
-    /const signature = \(x: AppNotification\) =>/.test(store) &&
-    /if \(old && signature\(old\) === signature\(normalized\)\) return s/.test(store))
-
-  check('S4 规格登记 BUG-1261 约束',
-    /BUG-1261/.test(spec) &&
-    /series-cache-missing/.test(spec) &&
-    /不重置 TTL/.test(spec))
+function teeth(detail) {
+  const withToast = detail.replace(
+    'const missingCount =',
+    "useStore.getState().pushNotification({ id: 'series-gap', kind: 'warn', message: t('media.series.gapBar', { gap: 1 }) })\n  const missingCount =",
+  )
+  check('T 牙齿：把组缺口装回通知 ⇒ S2 必红', s2(withToast) === false, '')
+  const noInline = detail.replace(/data-testid="series-gap-inline"/g, 'data-testid="zzz"')
+  check('T 牙齿：删掉内联行 ⇒ S3 必红', s3(noInline) === false, '')
 }
 
-function teeth() {
-  const detail = read('tauri-shell/src/components/media/SeriesDetail.tsx')
-  const store = read('tauri-shell/src/store/useStore.ts')
-  const spec = read('docs/design/specs/feature-error-feedback.md')
-  const mutations = [
-    ['两条缺口合并回同一 id', () => staticChecks(
-      detail.replace("id: 'series-cache-missing'", "id: 'series-gap'"), store, spec), 1],
-    ['恢复一通知双文案', () => staticChecks(
-      detail.replace("message: t('media.series.cacheMissing', { n: missingCount }),",
-        "message: gapCount > 0 ? t('media.series.gapBar', { gap: gapCount, total: 0, slotted: 0 }) : t('media.series.cacheMissing', { n: missingCount }),"),
-      store, spec), 2],
-    ['去掉推送幂等', () => staticChecks(detail,
-      store.replace('if (old && signature(old) === signature(normalized)) return s', 'void old'),
-      spec), 3],
-  ]
-  for (const [name, run, expect] of mutations) {
-    const before = fail
-    run()
-    check(`T 牙齿：${name} ⇒ S${expect} 必红`, fail > before, `before=${before} after=${fail}`)
-    fail = before
-  }
-}
+const detail = stripComments(read('tauri-shell/src/components/media/SeriesDetail.tsx'))
+const spec = read('docs/design/specs/feature-error-feedback.md')
 
-async function installProbe(page) {
-  await page.evaluate((sid) => {
-    const native = window.fetch.bind(window)
-    const json = (b) => new Response(JSON.stringify(b), {
-      status: 200, headers: { 'content-type': 'application/json' },
-    })
-    let manifestDelayed = false
-    window.fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input.url
-      const method = (init && init.method) || 'GET'
-      if (url.includes(`/api/media/series/${sid}`) && !url.includes('/manifest') && method === 'GET') {
-        const r = await native(input, init)
-        const j = await r.json()
-        for (const ep of j.episodes || []) {
-          if (!ep.bytesPresence) ep.bytesPresence = 'missing'
-        }
-        return json(j)
-      }
-      if (url.includes(`/api/media/series/${sid}/manifest`) && method === 'GET') {
-        if (!manifestDelayed) {
-          manifestDelayed = true
-          await new Promise((r) => setTimeout(r, 900))
-        }
-      }
-      return native(input, init)
-    }
-    window.__bug1261Samples = []
-    window.__bug1261Timer = window.setInterval(() => {
-      const rows = [...document.querySelectorAll('[data-testid="notification-toast"]')].map((el) => ({
-        message: (el.innerText || '').split('\n')[0].trim(),
-        createdAt: Number(el.getAttribute('data-created-at') || 0),
-        actions: [...el.querySelectorAll('[data-testid^="series-recache-"]')]
-          .map((b) => b.getAttribute('data-testid')),
-      }))
-      window.__bug1261Samples.push({ t: Date.now(), rows })
-    }, 100)
-  }, SERIES_ID)
-}
+staticChecks(detail, spec)
+if (process.argv.includes('--teeth')) teeth(detail)
 
-async function live() {
-  const browser = await cdp.launch({ headless: false })
-  try {
-    const page = await browser.newPage()
-    await page.setViewport({ width: 1480, height: 1000 })
-    await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
-    await installProbe(page)
-    await page.evaluate(() => document.querySelector('[data-testid="nav-media"]')?.click())
-    if (!await waitFor(page, () => !!(window).__origPanel?.openSeries, 15000)) {
-      throw new Error('__origPanel.openSeries dev hook not available')
-    }
-    await page.evaluate((sid) => (window).__origPanel.openSeries(sid), SERIES_ID)
-    await sleep(2600)
-    const samples = await page.evaluate(() => {
-      window.clearInterval(window.__bug1261Timer)
-      return window.__bug1261Samples
-    })
-
-    const gap = (m) => /组内共\s*60\s*条/.test(m) && /已编入\s*5\s*条/.test(m) && /缺\s*4\s*条/.test(m)
-    const cache = (m) => /缓存缺失\s*\d+\s*集/.test(m)
-    const all = samples.flatMap((s) => s.rows)
-    const gapRows = all.filter((r) => gap(r.message))
-    const cacheRows = all.filter((r) => cache(r.message))
-    const together = samples.some((s) => s.rows.some((r) => gap(r.message)) && s.rows.some((r) => cache(r.message)))
-    check('R1 两类缺口同时可见且文案不被互换',
-      gapRows.length > 0 && cacheRows.length > 0 && together,
-      `gap=${gapRows.length} cache=${cacheRows.length} together=${together}`)
-    check('R2 两条通知动作各自独立',
-      gapRows.every((r) => r.actions.includes('series-recache-gap')) &&
-      cacheRows.every((r) => r.actions.includes('series-recache-missing')),
-      JSON.stringify({ gap: gapRows[0], cache: cacheRows[0] }))
-
-    const byStamp = new Map()
-    for (const r of all) {
-      const family = gap(r.message) ? 'gap' : cache(r.message) ? 'cache' : 'other'
-      if (!byStamp.has(r.createdAt)) byStamp.set(r.createdAt, new Set())
-      byStamp.get(r.createdAt).add(family)
-    }
-    const stable = [...byStamp.values()].every((families) => families.size === 1)
-    const stamps = (rows) => [...new Set(rows.map((r) => r.createdAt))]
-    check('R3 同一通知 createdAt 不被换文案/重置',
-      stable && stamps(gapRows).length === 1 && stamps(cacheRows).length === 1 &&
-      stamps(gapRows)[0] !== stamps(cacheRows)[0],
-      JSON.stringify({ gap: stamps(gapRows), cache: stamps(cacheRows), stable }))
-    await page.screenshot(path.join(SHOTS, '01-two-stable-notifications.png'))
-  } finally {
-    await browser.close()
-  }
-}
-
-staticChecks(
-  read('tauri-shell/src/components/media/SeriesDetail.tsx'),
-  read('tauri-shell/src/store/useStore.ts'),
-  read('docs/design/specs/feature-error-feedback.md'),
-)
-teeth()
-live().catch((e) => {
-  fail += 1
-  console.error('FAIL live error', e)
-}).finally(() => {
-  console.log(`\n${pass} passed, ${fail} failed`)
-  process.exitCode = fail ? 1 : 0
-})
+console.log(`\n${pass} PASS / ${fail} FAIL`)
+process.exitCode = fail ? 1 : 0

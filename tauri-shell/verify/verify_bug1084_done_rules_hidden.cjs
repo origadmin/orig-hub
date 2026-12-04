@@ -28,7 +28,8 @@ function staticChecks(s) {
   ok('S1 shownRules 先剔除 doneAt>0', /filters\.filter\(\(f\) => !\(f\.doneAt && f\.doneAt > 0\)\)/.test(block), block.slice(0, 220))
   ok('S2 检索也只作用于活动集', /return active\.filter\(/.test(block))
   ok('S3 全部完成时给专用空态', /data-testid="tg-filter-all-done"/.test(s.src) && /"tg.filterAllDoneHint"/.test(s.zh))
-  ok('S4 历史行承载完成徽标', /data-testid="tg-history-done-badge"/.test(s.src))
+  // BUG-1273/M10 + BUG-1275：历史行只保留机器可读的 data-status，不再渲染文字胶囊。
+  ok('S4 历史行以 data-status 承载状态（无文字胶囊）', /data-testid="tg-history-row"[\s\S]{0,900}?data-status=/.test(s.src) && !/tg-history-done-badge/.test(s.src))
   ok('S5 历史重开入口仍在', /data-testid="tg-history-relisten"/.test(s.src))
   return fails.length === 0
 }

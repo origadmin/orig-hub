@@ -117,7 +117,8 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 - **状态到动作映射**：`newHits>0` → 有更新徽标；`doneAt>0` → 已停止徽标 + 重新监听；其余（默认监听）→ 仅 `data-status="listening"`，零文字状态、零按钮。停止监听是状态切换，不删除、不隐藏实体。
 - **历史弹层**：历史行必须可点开进入该规则的命中工作台（`enterTransient('filter:<id>')`），不能只有「停止监听」一颗按钮；「收起」后仍可查看命中，这是状态而不是清除。
 - **状态只表达一次（M10）**：同一条规则的状态只在**活动规则行**显示一次；历史弹层同屏展示同一批规则时**不得重复状态胶囊**，只保留标题 / 关键词与「停止监听」控制动作；`data-status` 作为机器可读状态保留。
-- **默认态零文字（M11 / BUG-1273 二次 NG）**：用户 04:52 原话「收集规则 中的全部都是监听中的,这是常识需要你加一个按钮吗?」——M10 只删历史重复还不够，活动行也不得把默认监听态渲染成文字徽标。活动行只显示异常态 `有更新 N` / `已停止`；`newHits=0 && doneAt=0` 时只留 `data-status="listening"`，无徽标、无按钮。M9 的「全量常驻 + 历史可点开命中」不回退。
+- **默认态零文字（M11 / BUG-1273 二次 NG）**：用户 04:52 原话「收集规则 中的全部都是监听中的,这是常识需要你加一个按钮吗?」——M10 只删历史重复还不够，活动行也不得把默认监听态渲染成文字徽标。活动行只显示异常态 `有更新 N`；`newHits=0 && doneAt=0` 时只留 `data-status="listening"`，无徽标、无按钮。
+- **两个列表是分区，不是同一份加徽标（M12 / BUG-1275 NG 复报）**：`doneAt>0` 的规则**移出**「收集规则」进入「收集规则历史」，因此活动列表里不存在「已停止」态，也不再需要 `tg-filter-done-badge`。「停止监听」由行内动作层 `✓` 表达，状态只表达一次。历史入口徽标 = 已停止规则数（与弹层内容同源同数）。M9 的「`newHits=0` 是状态不是实体、不得隐藏」继续有效——分区只看 `doneAt`。
 - **反向证伪**：装回 `shownRules` 的 `newHits>0 || readFilterIds.has(id)` 过滤，或把历史行 onClick 去掉，或让活动行/历史行出现 `tg-filter-listening-badge` / 「监听中」文字，判据必须 FAIL + exit 1。
 - **判据**：`tauri-shell/verify/verify_bug1257_filter_state_not_clear.cjs`（静态 + 牙齿 + 真栈 CDP）。
 
@@ -147,6 +148,108 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 | 2026-12-04 | §5.3 收窄展示形态：状态只在活动行表达一次，历史行不再重复状态胶囊；M9 的全量常驻与历史可点开命中保留 | BUG-1273 `3b37d5b`；用户截图「状态多处显示…脱裤子放屁」；判据 `verify_bug1257_filter_state_not_clear.cjs` 增 S8/T5 |
 | 2026-12-04 | M11 推翻 M10 的默认态可见口径：活动行也不渲染「监听中」徽标/按钮，只留异常态；`data-status` 保留机器可读 | BUG-1273 二次 NG；用户 04:52「全部都是监听中的,这是常识需要你加一个按钮吗?…NG」；判据增 S9/T6/R8 |
 
+## 9. 三个面的关系（收集规则 / 收集规则历史 / 频道入库）
+
+> 立项原因（2026-12-04 用户第四轮 NG）：「收集规则 | 收集规则历史 | 频道入库 这3者的关系到底理清没有?
+> 没有流程图,每个流程涉及的页面,按钮,入口,动作,字段等等感觉都有缺陷.」
+> 本节是这三个面的**唯一关系真源**；任何一处新增按钮/入口，必须先在 §9.3 台账登记再动代码。
+
+### 9.1 一张图
+
+```mermaid
+flowchart LR
+  subgraph SRC[内容来源]
+    CH[监控频道<br/>monitored_channel]
+  end
+
+  subgraph RULE[规则面 · 只在监控频道内生效]
+    F1[收集规则<br/>tg_monitor_filter · doneAt=0]
+    F2[收集规则历史<br/>tg_monitor_filter · doneAt>0]
+  end
+
+  subgraph HIT[命中面]
+    H[命中工作台<br/>filter:&lt;id&gt; · newHits / hits]
+  end
+
+  subgraph ING[入库面]
+    C1[频道内容流<br/>channel:&lt;id&gt;]
+    C2[入库面板<br/>缓存入库（单条 / 相册 / 整组）]
+    C3[入库流水线<br/>cache_task · 底栏 tg.cacheManager]
+  end
+
+  LIB[(媒体库<br/>media_series / media_item)]
+
+  CH -->|关键词规则命中| F1
+  CH -->|直接浏览| C1
+  F1 -->|点行进入| H
+  H -->|勾选 + 入库选中（N）| C2
+  C1 -->|气泡/相册/链接卡「缓存入库」| C2
+  C2 --> C3
+  C3 --> LIB
+  F1 -->|✓ 停止监听 置 doneAt| F2
+  F2 -->|重新监听 清 doneAt| F1
+```
+
+三条边界必须同时成立：
+
+1. **规则只筛监控频道**（`filter_ignores_unmonitored_channels`）。未监控频道不产生命中，命中数恒 0 时由 `tg-filter-scope-hint` 解释，不改计数口径（BUG-390）。
+2. **规则面与入库面互不替代**：规则只是「把更新找出来」，入库必须显式动作（勾选 + 入库选中）。不存在「命中即入库」。
+3. **规则面内部是分区，不是状态徽标**：`doneAt` 决定归属，两个列表不重叠（M12 / BUG-1275 NG 复报）。
+
+### 9.2 逐面台账
+
+#### A. 收集规则（`tgMode` 不参与，左栏常驻）
+
+| 项 | 值 |
+|---|---|
+| 页面 | Telegram 域 · 左栏「收集规则」节 |
+| 数据源 | `GET /api/tg/filters` → `filters[]`，前端再按 `doneAt=0` 过滤 |
+| 入口 | 左栏节标题 + 「+ 新建规则」 |
+| 字段 | `id` / `label` / `keyword` / `hits` / `newHits` / `doneAt` |
+| 行内动作 | 点行 → `enterTransient('filter:<id>')` 进命中工作台；hover 动作层 `✓ 停止监听`（置 `doneAt`）/ `✎ 编辑` / `✕ 删除` |
+| 状态表达 | 只表达一次：`有更新 N`（`newHits>0`）；默认态零文字（`data-status="listening"`）；**没有「已停止」**（M12） |
+| 禁止 | 挂「监听中」按钮（M11）；挂「已停止」徽标（M12）；用 `newHits=0` 隐藏规则（M9 不回退） |
+
+#### B. 收集规则历史（上下文栏按钮 + 弹层）
+
+| 项 | 值 |
+|---|---|
+| 页面 | Telegram 域 · 上下文栏「收集规则历史」按钮 → 右上弹层 `tg-history-overlay` |
+| 数据源 | 同一份 `filters[]`，前端按 `doneAt>0` 过滤（与 A 构成完整分区） |
+| 入口 | `tg-history-menu`；徽标数 = 已停止规则数（与弹层内容同源同数） |
+| 字段 | 同 A，另显示「停止于 `fmtTime(doneAt)`」 |
+| 行内动作 | 点行 → `filter:<id>` 命中工作台（历史规则的内容仍可读）；`重新监听`（清 `doneAt`，规则回到 A） |
+| 状态表达 | 只留 `data-status`，不渲染文字胶囊（M10） |
+| 禁止 | 把仍在监听的规则放进历史（旧口径「全部规则」，已撤销）；在历史行重复活动行状态 |
+
+#### C. 频道入库（两条入口，同一个入库面板与同一份流水线）
+
+| 项 | 值 |
+|---|---|
+| 页面 | ① Telegram 域 · 频道内容流 `channel:<id>`；② 规则命中工作台 `filter:<id>` |
+| 入口 | ① 单条气泡 `bubble-cache-ingest` / 相册 `album-cache-ingest` / 链接卡 `tg-link-ingest`（整组 `tg-link-ingest-group`）；② 勾选后「入库选中（N）」`tg-filter-ingest`；③ 命中行 `tg-hit-cache-ingest` |
+| 动作 | 打开「缓存入库」面板 → 选目标剧集 / 季 / 起始集（`BUG-595` 预填上次选择）→ 提交 |
+| 字段 | `chatId` / `messageId`（+ 组 `unitMessageIds`）/ `groupKey` / `title`（**筛选名 = 剧集名**，BUG-484）/ `targetSeriesId` / `season` / `startNo` / 媒体类型 |
+| 落点 | `cache_task`（`MEDIA_RUNTIME_TABLES`）→ 底栏「入库流水线」`tg.cacheManager` → 完成后写 `media_series` / `media_item` |
+| 幂等 | 已入库（字节在盘）⇒ 后端拦下，不重下、不新建任务行（BUG-308） |
+| 禁止 | 浏览面带播放（`BUG-768` 面判定：入库面零播放）；把「入库」做成命中即触发 |
+
+### 9.3 三面之间的唯一连接点
+
+| 连接 | 载体 | 说明 |
+|---|---|---|
+| A → B | `tg_monitor_filter.done_at` | 唯一的规则归属键；`✓` 写入、`重新监听` 清除，两侧不各存一份 |
+| A → 命中面 | `tgMode='filter:<id>'` | 规则行的唯一跳转；历史行复用同一个 mode |
+| 命中面 → 入库面 | 勾选集 `selected` + `tg-filter-ingest` | 只传 id 列表，不传字节；入库面板是唯一提交口 |
+| 频道内容流 → 入库面 | `bubble/album/link-cache-ingest` | 与命中面共用 `cacheAndIngest` 同一个函数 |
+| 入库面 → 流水线 | `cache_task` | 前端不自己算进度；底栏读 `GET /api/activity` |
+
+### 9.4 判据
+
+- 静态：`tg-filter-done-badge` 不得存在（A 无「已停止」态）；`historyFilters` 必须按 `doneAt>0` 过滤。
+- 真栈：同一条规则不得同时出现在 A 与 B（按 `data-filter-id` 求交集必须为空）。
+- 反向证伪：历史过滤改回全量 ⇒ `verify_bug1275_status_geometry.cjs` T5 必红；装回已停止徽标 ⇒ T4 必红。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -157,3 +260,4 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 | `M9` | 2026-12-03 21:48 用户：「收集规则历史 设计有严重问题，这是收集规则的收起，不是清除。当前设计所有见监听点无法查看=完全破坏无效」；追问时答「我说的是功能是状态…功能断层了懂不懂？」 | **推翻 M2/M3**：`newHits=0` / `doneAt>0` 是状态而非清除条件；全量规则留列表并显示状态；历史行可点开看命中；`readFilterIds` 只作视觉反馈不作可见性判据 | 本文件 §5.3；`TgPanel.tsx::shownRules` / 历史弹层；`verify_bug1257_filter_state_not_clear.cjs`；git-bug BUG-1257 `da54385` |
 | `M10` | 2026-12-04 04:04 用户截图 +「状态多处显示,又出现脱裤子放屁问题」 | 收窄 M9 的展示形态：状态只在活动规则行表达一次；历史弹层同屏不再重复状态胶囊；不撤销全量常驻 | 本文件 §5.3；`TgPanel.tsx` 历史行；`verify_bug1257_filter_state_not_clear.cjs` S8/T5；git-bug BUG-1273 `3b37d5b` |
 | `M11` | 2026-12-04 04:52 用户「收集规则 中的全部都是监听中的,这是常识需要你加一个按钮吗?…NG」 | 推翻 M10 中默认态可见部分：活动行也零「监听中」文字/按钮，只留 `data-status="listening"`；异常态 `有更新 N` / `已停止` 保留；历史行仍零状态胶囊 | 本文件 §5.3；`TgPanel.tsx` 活动行；`verify_bug1257_filter_state_not_clear.cjs` S9/T6/R8；git-bug BUG-1273 NG 退回 |
+| `M12` | 2026-12-04 用户第四轮 NG「已停止仍然存在,所有之前改的什么? 是不是改错了,遗漏了(基本可以100%确定)」+「收集规则 中的全部都是监听中的,这是常识」 | **推翻 M9 的「全量常驻」**：`filters` 按 `doneAt` 二分——`doneAt=0` 进「收集规则」，`doneAt>0` 进「收集规则历史」；活动列表不再有「已停止」态，`tg-filter-done-badge` 删除；历史入口徽标 = 已停止规则数；M9 真正要保的 `newHits=0 不得隐藏` 不回退 | 本文件 §5.3；`TgPanel.tsx` `shownRules` / `historyFilters`；`verify_bug1275_status_geometry.cjs` S2/S3/T4/T5；`verify_bug1084_done_rules_hidden.cjs`；`verify_bug1257_filter_state_not_clear.cjs` S4/T3；git-bug BUG-1275 NG 退回 |
