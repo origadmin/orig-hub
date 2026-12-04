@@ -164,7 +164,9 @@ function check(texts) {
   need('S8', count(code.panel, LEAD) >= 3,
     'panel 的搜索命中/链接卡/单条/相册主卡未全部带同宽 lead 槽')
   need('S8', count(code.filter, LEAD) >= 1, 'A 面成员行未带同宽 lead 槽')
-  need('S8', code.mediaCard.includes('const resolvedTail = tail ??'),
+  /* BUG-1284 M19：尾槽改为「openInApp 兜底 + 按登记态条件修正归属」，
+     resolvedTail 不再是整段 tail ?? 表达式；兜底语义由 {tail ?? (…)} 保留。 */
+  need('S8', code.mediaCard.includes('const resolvedTail = (') && code.mediaCard.includes('{tail ?? ('),
     '模板缺 openInApp 降级兜底（无专属 tail 时才显示）')
   need('S8', count(code.panel, '<TgCardOpenInAppButton') >= 1,
     'panel 完全无 openInApp 修补出口')
@@ -261,8 +263,8 @@ const TEETH = [
     /* ★ 2026-11-24 重定义：旧 T8（注入播放器）已过时——新规允许视频点开进播放器。
        新牙验证核心裁定：把模板缩略图点击改回 onOpenContent 劫持，门禁必须判红。 */
     name: 'T8 把缩略图点击劫持回 onOpenContent',
-    inject: (t) => t.replace('const resolvedTail = tail ?? (',
-      'const legacy = <TgThumb onActivate={() => onOpenContent(view.channelId, view.messageId)} />\n  const resolvedTail = tail ?? ('),
+    inject: (t) => t.replace('const resolvedTail = (',
+      'const legacy = <TgThumb onActivate={() => onOpenContent(view.channelId, view.messageId)} />\n  const resolvedTail = ('),
     key: 'mediaCard',
   },
   {

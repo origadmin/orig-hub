@@ -312,6 +312,13 @@ interface FeedItem {
   groupId?: string
   downloaded?: boolean
   /**
+   * BUG-1280 NG / 2026-12-05：本条是否已登记入库（media_item 有
+   * source=tg + ref=<chat>:<msg>）。feed 扫描同源带出；与 downloaded 正交。
+   * 频道流据此在「入库动作 / 修正归属」间二选一，禁止用字节态推断。
+   * live 回补的路径未登记（false）；搜索命中端点暂不带此字段，按未登记处理。
+   */
+  registered?: boolean
+  /**
    * BUG-673：本条所属**内容单元**的成员消息号（仅搜索结果带；相册 = 全组成员）。
    *
    * 为什么放在 FeedItem 上而不是搜索行局部状态：`缓存入库` 的提交发生在气泡里
@@ -331,15 +338,17 @@ interface FeedItem {
    */
   channelTitle?: string
   /**
-   * ★ 2026-11-24 裁定 M2：无媒体的 bot 服务回执（如「✅ 已收录…/ 本消息30秒后自动删除」）。
-   * 弱化不隐藏 —— 以次要样式折叠展示，不占媒体卡片主位、不挂入库动作。
+   * ★ 2026-11-24 M2，2026-12-05 用户改判：无媒体的 bot 服务回执（如
+   * 「✅ 消息已收录到 @X / 本消息30秒后自动删除」）= 删除类消息，完全不显示。
+   * 旧「弱化不隐藏」口径作废；判据仍只按特征词，一刀切删所有纯文本会误伤正文。
    */
   serviceMessage?: boolean
 }
 
 /**
- * ★ 2026-11-24 M2：识别 bot 服务回执。判据 = 无媒体 + caption 命中服务话术特征词。
- * 一刀切删所有纯文本会误伤有价值的文字消息，故只按特征词判 + 弱化，不隐藏。
+ * ★ 2026-11-24 M2 / 2026-12-05 改判：识别 bot 删除类回执。
+ * 判据 = 无媒体 + caption 命中服务话术特征词；命中即整条不渲染（不再弱化显示）。
+ * 一刀切删所有纯文本会误伤有价值的文字消息，故仍只按特征词判。
  */
 const SERVICE_MSG_PATTERNS = [
   /自动删除/,
@@ -431,6 +440,7 @@ function fromStored(m: TgStoredMessage): FeedItem {
     filePath: m.filePath,
     groupId: m.groupId,
     downloaded: m.downloaded,
+    registered: m.registered === true,
     serviceMessage: isServiceMessage({
       type: resolveMediaType(m.type, m.mimeType, m.filePath, m.size),
       caption: m.caption,
@@ -454,6 +464,8 @@ function fromLive(chatId: number, m: TgMediaItem): FeedItem {
     date: m.date,
     duration: m.duration,
     groupId: m.groupId,
+    /* live 回补 = 本地尚未登记的消息；登记态由 feed 端点统一给出。 */
+    registered: false,
     serviceMessage: isServiceMessage({ type, caption: m.caption }),
   }
 }
@@ -4669,18 +4681,7 @@ export function TgPanel(
                   <p className="py-10 text-center text-sm text-muted">{t('tg.historyEmpty')}</p>
                 ) : (
                   albumUnits.map((unit) =>
-                    unit.length === 1 && unit[0].serviceMessage ? (
-                      /* ★ 2026-11-24 M2：服务回执弱化不隐藏 —— 次要色小字、不入主卡片流、
-                         无入库动作。既不当媒体候选，也不凭空丢失这条事实。 */
-                      <div
-                        key={unit[0].key}
-                        data-testid="tg-service-message"
-                        data-message-key={unit[0].key}
-                        className="mx-1 py-0.5 text-[11px] leading-snug text-muted/60"
-                      >
-                        {(unit[0].caption ?? '').split('\n')[0]}
-                      </div>
-                    ) : unit.length === 1 ? (
+                    unit.length === 1 && unit[0].serviceMessage ? null : unit.length === 1 ? (
                       <MessageBubble
                         key={unit[0].key}
                         item={unit[0]}
@@ -5014,8 +5015,9 @@ const LinkEmbeds = memo(function LinkEmbeds({
                   onClick={() => onOpen(p.chatId, p.messageId)}
                 />
               }
-              /* BUG-1267：链接卡的「修正归属」由共享模板尾槽恒定渲染；
-                 展开详情动作区不再重复放第二颗，同一张卡永远只有一颗。 */
+              /* BUG-1267 / BUG-1280 NG：链接卡 preview 端点不带登记态，无法确证
+                 已入库 ⇒ 按「未入库不得修正」不显示修正归属，只有入库动作。
+                 写路径与其余各面共用同一弹窗；登记态就绪后由 feed 面承担纠错。 */
               onReingest={() => {
                 const members: TgMediaItem[] = album ?? [{ ...p.item, id: p.messageId }]
                 const items = members.map((m) =>
@@ -5023,6 +5025,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
                 )
                 onReingest(items, channelTitle)
               }}
+              showReingest={false}
               reingestTestId="tg-link-reingest"
             >
               {/* BUG-1211 M4：展开详情收进本卡外壳，不再作为兄弟节点落到卡片边界之外。 */}
@@ -5147,10 +5150,10 @@ const MessageBubble = memo(function MessageBubble(props: {
       {fmtSize(progress.itemBytes ?? 0)}/{fmtSize(progress.itemBytesTotal)}
     </span>
   ) : undefined
-  /* ★ 2026-11-24 裁定 M3：入库是核心动作，常驻折叠行主位。
-     已入库不再让按钮凭空消失，而是留"已入库"状态痕迹（用户要状态可见、不要找不到按钮）。 */
+  /* ★ 2026-11-24 裁定 M3 / 2026-12-05 BUG-1280 NG 排他化：入库与修正归属按登记态二选一。
+     已登记留状态痕迹 + 尾槽修正归属；未登记只有入库动作，无修正归属。 */
   const ingestPrimary =
-    state === 'cached' ? (
+    m.registered === true ? (
       <span className="shrink-0 text-[12px] text-success" data-testid="bubble-ingested-mark">
         {t('tg.downloaded')}
       </span>
@@ -5187,8 +5190,9 @@ const MessageBubble = memo(function MessageBubble(props: {
         tagTestId="caption-tag"
         dataAttrs={{ 'data-testid': 'tg-bubble-shell' }}
         onOpenContent={onOpenLink}
-        /* BUG-1267：频道流气泡曾整卡无修正归属；现在走共享模板固定尾槽。 */
+        /* BUG-1267 / BUG-1280 NG：走共享模板固定尾槽，与入库动作按登记态互斥。 */
         onReingest={() => onLinkReingest([m])}
+        showReingest={m.registered === true}
         reingestTestId="tg-bubble-reingest"
       >
         {/* BUG-1211 M4：频道流展开详情同样收进唯一模板外壳，
@@ -7075,13 +7079,15 @@ const AlbumBubble = memo(function AlbumBubble(props: {
       {t('tg.albumPartial', { n: cachedTargets, total: cacheTargets })}
     </span>
   ) : null
-  /* ★ 2026-11-24 裁定 M3：入库常驻折叠行主位；已入库留状态痕迹，不再消失。
-     M1：相册展开 = 单层缩略图网格，点缩略图直接看图（无成员二级）。 */
-  const albumIngestPrimary = allDone ? (
+  /* ★ 2026-11-24 裁定 M3，2026-12-05 BUG-1280 NG 排他化：入库/修正归属按登记态二选一。
+     全部成员已登记 ⇒ 只留状态痕迹（修正归属走尾槽）；未登记 ⇒ 只有整组入库。
+     判据用 registered（后端 feed 同源带出），禁止用 downloaded 冒充。 */
+  const albumRegistered = items.length > 0 && items.every((it) => it.registered === true)
+  const albumIngestPrimary = albumRegistered ? (
     <span className="shrink-0 text-[12px] text-success" data-testid="album-ingested-mark">
       {t('tg.downloaded')}
     </span>
-  ) : onCacheIngest ? (
+  ) : !albumRegistered && onCacheIngest ? (
     <TgCardActionButton
       action="ingest"
       label={zh ? '整组入库' : 'Ingest group'}
@@ -7115,48 +7121,52 @@ const AlbumBubble = memo(function AlbumBubble(props: {
           'data-album-count': String(items.length),
         }}
         onOpenContent={onOpenLink}
-        /* BUG-1267：相册气泡整组一个修正归属，与单条 / 命中 / 链接卡同一模板尾槽。 */
+        /* BUG-1267 / BUG-1280 NG：相册气泡整组一个修正归属，与入库动作按登记态互斥。 */
         onReingest={() => onLinkReingest(items)}
+        showReingest={albumRegistered}
         reingestTestId="tg-album-reingest"
-      />
-      {open ? (
-        <div className="mx-2 mb-2">
-          {view.caption?.trim() ? (
-            <p className={TG_CARD_SPEC.bodyClass}>{view.caption}</p>
-          ) : null}
-          {/* ★ 2026-11-24 M1：单层网格（多列），一屏核对整组。
-              每个成员只有缩略图 + 已入库痕迹；点缩略图直接看图/播放，不再有二级展开。 */}
-          <div data-testid="album-grid" className="grid grid-cols-4 gap-1.5 sm:grid-cols-5">
-            {items.map((it, i) => (
-              <div
-                key={it.key}
-                data-testid={`tg-album-tile-${i}`}
-                data-message-key={it.key}
-                data-message-id={it.messageId}
-                data-card-action="expand"
-                className="relative"
-              >
-                <TgThumb
-                  channelId={it.chatId}
-                  messageId={it.messageId}
-                  type={it.type ?? ''}
-                  size="detail"
-                  alt={it.caption ?? `#${it.messageId}`}
-                  className="!h-auto !w-full"
-                  {...(albumMediaActivate && it.type === 'video'
-                    ? { onActivate: albumMediaActivate(i) }
-                    : {})}
-                />
-                {it.downloaded ? (
-                  <span className="absolute right-0.5 top-0.5 rounded bg-black/60 px-1 text-[10px] text-success">
-                    ✓
-                  </span>
-                ) : null}
-              </div>
-            ))}
+        /* BUG-1211 M6（2026-12-05 用户复报）：相册展开此前是 TgCardRow 的兄弟节点，
+           网格整块落在卡片外壳之外。与链接卡 / 单条 / 两处命中面一样收进 children，
+           用 border-t 分隔线表达层级，不再画第二张卡片。 */
+        children={open ? (
+          <div className="mx-2 mb-1 mt-2 border-t border-border-subtle/50 pt-2">
+            {view.caption?.trim() ? (
+              <p className={TG_CARD_SPEC.bodyClass}>{view.caption}</p>
+            ) : null}
+            {/* ★ 2026-11-24 M1：单层网格（多列），一屏核对整组。
+                每个成员只有缩略图 + 已入库痕迹；点缩略图直接看图/播放，不再有二级展开。 */}
+            <div data-testid="album-grid" className="grid grid-cols-4 gap-1.5 sm:grid-cols-5">
+              {items.map((it, i) => (
+                <div
+                  key={it.key}
+                  data-testid={`tg-album-tile-${i}`}
+                  data-message-key={it.key}
+                  data-message-id={it.messageId}
+                  data-card-action="expand"
+                  className="relative"
+                >
+                  <TgThumb
+                    channelId={it.chatId}
+                    messageId={it.messageId}
+                    type={it.type ?? ''}
+                    size="detail"
+                    alt={it.caption ?? `#${it.messageId}`}
+                    className="!h-auto !w-full"
+                    {...(albumMediaActivate && it.type === 'video'
+                      ? { onActivate: albumMediaActivate(i) }
+                      : {})}
+                  />
+                  {it.downloaded ? (
+                    <span className="absolute right-0.5 top-0.5 rounded bg-black/60 px-1 text-[10px] text-success">
+                      ✓
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      />
     </div>
   )
 }, (a, b) =>

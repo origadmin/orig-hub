@@ -1355,8 +1355,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                       />
                     ) : undefined
                   }
-                  /* BUG-1267/1280 NG：规则行走共享模板恒定动作；写路径仍是本文件唯一
-                     目标弹窗 + executeReingest，但未入库成员不参与修正。 */
+                  /* BUG-1284 M19：登记态决定唯一动作——全成员已登记才有修正归属，
+                     与整组入库互斥；未登记单元只有入库动作，不得点击后失败。 */
+                  showReingest={u.members.every((m) => m.registered === true)}
                   onReingest={() => { void openReingest(u) }}
                   reingestTestId="tg-filter-reingest"
                   reingestDisabled={reingestingKey != null}
@@ -1427,8 +1428,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                   onClick={() => onOpenContent(m.channelId, m.messageId)}
                                 />
                               }
-                              /* BUG-1267：成员行与组行同模板同动作集；写路径仍绑定
-                                 同一 TG 组（u），不因「只是预览成员」而少一颗入口。 */
+                              /* BUG-1284 M19：成员行与组行同口径——按登记态二选一，
+                                 写路径仍绑定同一 TG 组（u），不产生第二套动作。 */
+                              showReingest={u.members.every((m) => m.registered === true)}
                               onReingest={() => { void openReingest(u) }}
                               reingestTestId="tg-filter-member-reingest"
                               reingestDisabled={reingestingKey != null}

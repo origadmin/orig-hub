@@ -95,7 +95,7 @@ function staticChecks(d) {
   check('S8 规格/入口台账/卡片规则同步到共享模板',
     /BUG-1267/.test(d.feature) && /共享模板/.test(d.feature) && /恒定/.test(d.feature) &&
     /TgCardReingestButton/.test(d.entries) && /reingestTestId/.test(d.entries) &&
-    /BUG-1267/.test(d.rule) && /折叠行尾槽/.test(d.rule))
+    /BUG-1267/.test(d.rule) && /固定尾槽/.test(d.rule))
 }
 
 function teeth() {
@@ -147,18 +147,22 @@ async function installStub(page) {
       status,
       headers: { 'content-type': 'application/json' },
     })
+    /* BUG-1284 M19：feed 同源带出 registered；已登记才显示修正归属。 */
     const feedItems = [
       {
         id: 1001, caption: 'BUG1267 单条视频', mimeType: 'video/mp4',
         size: 1024, date: 1733220001, duration: 60, type: 'video',
+        registered: true,
       },
       {
         id: 1002, caption: 'BUG1267 相册首图', mimeType: 'image/jpeg',
         groupId: 'bug1267-album', size: 512, date: 1733220002, type: 'photo',
+        registered: true,
       },
       {
         id: 1003, caption: '', mimeType: 'image/jpeg',
         groupId: 'bug1267-album', size: 512, date: 1733220003, type: 'photo',
+        registered: true,
       },
     ]
     window.fetch = async (input, init) => {
@@ -167,6 +171,13 @@ async function installStub(page) {
       window.__calls.push({ url, method, body: (init && init.body) || null })
       if (/\/api\/tg\/messages\/[^/?]+/.test(url) && method === 'GET') {
         return json({ items: feedItems, hasMore: false })
+      }
+      /* BUG-1284：频道流排他判据取 feed 同源 registered，必须选中**已监控**频道；
+         真实 dialogs 列表不含夹具频道，这里显式造一条，避免误落到 live 回补路径。 */
+      if (url.includes('/api/tg/dialogs') && method === 'GET') {
+        return json({ items: [{
+          id: -1001267, title: 'BUG1267 验收频道', username: 'bug1267',
+        }], total: 1, hasMore: false, scanning: false })
       }
       if (url.includes('/api/tg/monitor/channels') && method === 'GET') {
         return json([{
@@ -189,16 +200,20 @@ async function installStub(page) {
             channelId: -1001267, messageId: 1001, caption: 'BUG1267 单条视频',
             mimeType: 'video/mp4', size: 1024, downloaded: false, createdAt: 1733220001,
             type: 'video',
+            /* BUG-1284：登记态由 feed 同源带出；已登记 ⇒ 显示修正归属。 */
+            registered: true,
           },
           {
             channelId: -1001267, messageId: 1002, caption: 'BUG1267 相册首图',
             mimeType: 'image/jpeg', groupId: 'bug1267-album', size: 512,
             downloaded: false, createdAt: 1733220002, type: 'photo',
+            registered: true,
           },
           {
             channelId: -1001267, messageId: 1003, caption: '',
             mimeType: 'image/jpeg', groupId: 'bug1267-album', size: 512,
             downloaded: false, createdAt: 1733220003, type: 'photo',
+            registered: true,
           },
         ], hasMore: false })
       }
@@ -287,7 +302,8 @@ async function live() {
       }))
       throw new Error(`tg-group-channel-open missing ${JSON.stringify(preFeed)}`)
     }
-    await page.evaluate(() => document.querySelector('[data-testid="tg-group-channel-open"]')?.click())
+    await page.evaluate(() =>
+      document.querySelector('[data-testid="tg-group-channel-open"][data-channel-id="-1001267"]')?.click())
     if (!await waitFor(page, () => document.querySelectorAll('[data-testid="tg-bubble-shell"]').length >= 2, 15000)) {
       const post = await page.evaluate(() => ({
         calls: window.__calls.filter((c) => /api\/tg\//.test(c.url))

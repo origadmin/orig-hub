@@ -108,6 +108,11 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 - **写路径（同入口消化全状态）**：一次点击只弹一个目标剧集窗口（含季/起始集/逐行落位）。已登记成员按 `media_item.kind` 分流走 `moveItemToSlot` / `attachEpisodeImages`，只改归属/槽位、不写标题/contentType；未登记成员走同一目标剧集的入库补齐，按本轮 `landingRows` / `numbering` 落位。登记态只在写路径里读取，禁止反向决定入口显示。
 - **D 面禁入（BUG-1262 仍有效）**：剧集详情来源行不是纠错面，不得渲染 `episode-source-reingest[-alt]` 或任何 TG 重归弹窗；`SeriesDetail.tsx` 不得导入 `../TgPanel` / `../TgFilterPanel`。
 - **判据**：`verify_bug1263_reingest_invariant.cjs` 验规则行/链接卡恒定入口与写路径；`verify_bug1267_shared_template_reingest.cjs` 验共享模板恒定出口、五面覆盖、同卡唯一、媒体详情禁入与真栈搜索命中/频道流/相册/链接卡 presence。装回 by-refs 显示门槛、恢复第二按钮、把按钮挪回各面手写、把 TG 弹窗挂回详情必须 FAIL + exit 1。
+- **M19 / 2026-12-05 用户裁定（BUG-1280 NG / BUG-1284）推翻「恒定显示」，改为按登记态排他**：「整组入库 修正归属 这两个不是排他的吗？现在又不排他了？什么原因，什么问题，什么逻辑？」恒定入口的**归属语义**（绑定 TG ref/组、同卡唯一、同写路径、D 面禁入）全部保留；被推翻的是「所有状态都显示修正归属」。新口径：
+  - **未入库单元**：只有入库动作（`ingest` / `ingestGroup`），零修正归属；**已入库单元**：只有修正归属，零入库按钮。
+  - **判据 = 登记态**（`media_item` 有 `source=tg AND ref=<chat>:<msg>`）。服务端 feed 扫描新增一条 `EXISTS` 投影 `registered`（零 N+1），与 `downloaded` 正交；前端禁止用 `downloaded` 推断，禁止异步 by-refs 查询显示（闪烁）。
+  - **落点**：`TgMediaCard.tsx` 增 `showReingest`（默认 true），`TgHitUnit` 透传；频道流单条/相册按 `registered` 二选一；链接卡 preview 无登记态证据 ⇒ 按未入库处理（只显示入库）。
+  - **反向证伪**：`verify_bug1284_card_actions.cjs` 五组牙齿——恢复服务消息弱化、展开退回兄弟节点、修正归属恒定、去掉 SQL 带出、相册退回字节态——全部判红。
 
 ### 5.3 收集规则状态不是清除（BUG-1257，2026-12-03 用户裁定）
 

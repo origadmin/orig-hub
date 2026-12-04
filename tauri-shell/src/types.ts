@@ -449,6 +449,8 @@ export interface TgMonitorFilterHit {
 export interface TgStoredMessage {
   channelId: number
   messageId: number
+  /** BUG-1280 NG：本条是否已登记入库（media_item source=tg + ref），与 downloaded 正交。 */
+  registered?: boolean
   caption?: string
   /**
    * BUG-099：caption 的渲染分段（后端派生，前端只渲染）。

@@ -72,7 +72,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | 2 | `openInApp` | 文字按钮「在 TG 中查看」 | 折叠行尾 + 展开详情动作区首 |
 | 3 | `ingest` | 文字按钮「缓存入库」 | 展开详情动作区（三面都有） |
 | 4 | `ingestGroup` | 文字按钮「整组入库」 | 仅相册单元，展开详情动作区末 |
-| 5 | `reingest` | 文字按钮「修正归属」 | BUG-1267：所有 TG 面（规则行 / 命中行 / 链接卡 / 频道流气泡 / 相册气泡 / 成员预览行）恒定渲染在**折叠行尾槽**，由 `TgCardReingestButton` 唯一出口产生；同一张卡只有一颗，展开详情不再重复。与规则行 `tg-filter-reingest` 同一语义、同一弹窗、同一写路径，不因登记态/字节态/异步结果出现两种显示结果 |
+| 5 | `reingest` | 文字按钮「修正归属」 | BUG-1267 固定尾槽 + `TgCardReingestButton` 唯一出口、同一张卡只有一颗、展开详情不重复；**BUG-1280 NG（2026-12-05 用户裁定）推翻「恒定显示」**：与入库动作按登记态二选一——未入库只有入库动作（无修正归属），已入库只有修正归属（无入库按钮）。判据 = `media_item` 登记态（feed 同源带出 `registered`），禁用 `downloaded` 冒充；不得异步 by-refs 推断（闪烁）。preview 无登记态证据时按未入库处理。 |
 
 - 所有文字按钮**只能**由 `TgCardActionButton` 渲染，外观从 `TG_CARD_SPEC.actionClass` 取。
 - **禁止动作**：`external` / `openInBrowser` / `<a target="_blank">` / `ExternalLink` 图标 /

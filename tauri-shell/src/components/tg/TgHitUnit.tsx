@@ -81,6 +81,8 @@ export function TgHitRow(props: {
   onOpenContent: (channelId: number, messageId: number) => void
   /** BUG-1267：修正归属必填，统一由 TgCardRow 固定尾槽渲染。 */
   onReingest: () => void
+  /** BUG-1280 NG：未入库单元传 false，与入库勾选互斥。 */
+  showReingest?: boolean
   reingestTestId?: string
   reingestDisabled?: boolean
   /** BUG-1211 M3：展开区作为本卡 children 收进外壳。 */
@@ -88,7 +90,7 @@ export function TgHitRow(props: {
 }) {
   const {
     item, open, onToggle, expandable = true, variant = 'card', albumN, status, lead, tail,
-    active = false, testId, onOpenContent, onReingest, reingestTestId, reingestDisabled, children,
+    active = false, testId, onOpenContent, onReingest, showReingest, reingestTestId, reingestDisabled, children,
   } = props
   return (
     <TgCardRow
@@ -106,6 +108,7 @@ export function TgHitRow(props: {
       testId={testId}
       onOpenContent={onOpenContent}
       onReingest={onReingest}
+      showReingest={showReingest}
       reingestTestId={reingestTestId}
       reingestDisabled={reingestDisabled}
     >

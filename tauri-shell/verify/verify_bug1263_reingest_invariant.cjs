@@ -51,12 +51,14 @@ function staticChecks(d) {
     /TgCardReingestButton/.test(d.card) &&
     /onReingest: \(\) => void/.test(d.card) &&
     !/ingestedCountByUrl|findMediaItemIdsByRefs/.test(panel))
-  check('S3 写路径按状态分流但只用一个动作',
+  /* BUG-1280 M18 / BUG-1284 M19：未登记成员不再补登记，by-refs 缺失直接中止；
+     只有已入库条目走 moveItemToSlot，不新建"空剧集"也不产生半截状态。 */
+  check('S3 写路径只改已登记条目，未登记直接中止',
     /findMediaItemsByRefs\('tg', ordered\.map\(\(x\) => x\.ref\)\)/.test(execute) &&
     /planReingestByKind\(/.test(execute) &&
     /moveItemToSlot\(/.test(execute) &&
-    /if \(plan\.unknown\.length > 0\)/.test(execute) &&
-    /enqueueCacheTask\(\{/.test(execute))
+    /if \(plan\.unknown\.length > 0\)[\s\S]*?throw new Error\(/.test(execute) &&
+    !/enqueueCacheTask\(\{/.test(execute))
   check('S4 已登记归属移动不写标题/内容类型',
     /moveItemToSlot\(\s*plan\.videos\[i\]\.id, targetSeriesId/.test(execute) &&
     !/targetTitle|contentType:\s*choice\.contentType[^)]*moveItemToSlot/.test(execute))
@@ -109,9 +111,13 @@ async function installStub(page) {
         return json({ items: [{ id: 777, keyword: '验收', label: '验收规则', doneAt: 0, newHits: 1 }] })
       }
       if (url.includes('/api/tg/monitor/filters/') && url.includes('/messages')) {
+        /* BUG-1284 M19：登记态由筛选端点同源带出；不得用 downloaded 冒充。
+           all = 全登记，partial = 组内一登记一未登记（整组不可修正），none = 全未登记。 */
+        const reg = (id) =>
+          window.__mode === 'all' || (window.__mode === 'partial' && id === 100)
         return json({ items: [
-          { channelId: -100123, messageId: 100, groupId: 'grp1263', downloaded: true, type: 'video', caption: 'BUG1263 EP1' },
-          { channelId: -100123, messageId: 101, groupId: 'grp1263', downloaded: true, type: 'video', caption: 'BUG1263 EP2' },
+          { channelId: -100123, messageId: 100, groupId: 'grp1263', downloaded: true, registered: reg(100), type: 'video', caption: 'BUG1263 EP1' },
+          { channelId: -100123, messageId: 101, groupId: 'grp1263', downloaded: true, registered: reg(101), type: 'video', caption: 'BUG1263 EP2' },
         ] })
       }
       if (url.includes('/api/media/items/by-refs')) {
@@ -153,11 +159,13 @@ async function reload(page, mode) {
 
 async function submit(page) {
   const el = await page.evaluate(() => !!document.querySelector('[data-testid="tg-filter-reingest"]'))
-  if (!el) throw new Error('reingest button missing')
+  /* M19：未登记单元根本没有修正归属入口 —— 这是正确行为，不是测试故障。 */
+  if (!el) return false
   await page.evaluate(() => document.querySelector('[data-testid="tg-filter-reingest"]')?.click())
   if (!await waitFor(page, () => !!document.querySelector('[data-testid="tg-filter-cache-dialog"]'))) throw new Error('dialog missing')
   await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-submit"]')?.click())
   await sleep(1200)
+  return true
 }
 
 async function live() {
@@ -176,18 +184,22 @@ async function live() {
         repair: document.querySelectorAll('[data-testid="tg-filter-repair-ingest"]').length,
       }))
     }
-    check('R1 三种登记态只有一种显示结果',
-      Object.values(counts).every((x) => x.reingest === 1 && x.repair === 0),
+    check('R1 已登记单元显示修正归属，未登记不显示（M19 排他）',
+      counts.all.reingest === 1 && counts.partial.reingest === 0 &&
+      counts.none.reingest === 0 &&
+      Object.values(counts).every((x) => x.repair === 0),
       JSON.stringify(counts))
     await page.screenshot(path.join(SHOTS, '01-constant-entry.png'))
 
     await reload(page, 'none')
-    await submit(page)
+    const noneSubmitted = await submit(page)
     const noneCalls = await page.evaluate(() => window.__calls.filter((c) =>
       /cache\/tasks|move-to-slot/.test(c.url)))
-    check('R2 零登记从同一入口补登记',
-      noneCalls.some((c) => /cache\/tasks/.test(c.url) && c.method === 'POST') &&
-      !noneCalls.some((c) => /move-to-slot/.test(c.url)),
+    /* BUG-1280 M18 / BUG-1284（2026-12-05 用户裁定）：状态唯一——未入库不得修正，
+       入口不再恒定显示，零登记单元点不进弹窗 ⇒ 写路径零调用。
+       旧判据「零登记从同一入口补登记」已被明确推翻，装回旧实现必须判红。 */
+    check('R2 零登记不进修正路径（M18 状态唯一，写入零调用）',
+      !noneSubmitted && !noneCalls.some((c) => c.method === 'POST' && /cache\/tasks|move-to-slot/.test(c.url)),
       JSON.stringify(noneCalls.map((c) => `${c.method} ${c.url}`)))
 
     await reload(page, 'all')

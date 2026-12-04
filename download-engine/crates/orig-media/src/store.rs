@@ -278,6 +278,11 @@ pub struct StoredMessage {
     /// 未入库/未缓存消息同样带此字段 ⇒ 高亮覆盖全部消息流（BUG-099 的灵魂）。
     #[serde(rename = "captionSegments")]
     pub caption_segments: Vec<CaptionSeg>,
+    /// BUG-1280 NG / 2026-12-05：本条是否已登记入库（`media_item` 有
+    /// source=tg + ref=<chat>:<msg>）。与 `downloaded` 正交；feed 扫描同源带出，
+    /// 频道流据此在「入库动作 / 修正归属」间二选一，前端禁止二次推断。
+    #[serde(rename = "registered")]
+    pub registered: bool,
 }
 
 /// 缓存库聚合行：媒体消息 + 所属频道标题（LEFT JOIN monitored_channel）。
@@ -1243,6 +1248,9 @@ fn stored_message_from_row(r: &Row) -> libsql::Result<StoredMessage> {
         group_id: r.get(11)?,
         file_name: r.get(12)?,
         caption_segments,
+        /* 此映射被四处共用、投影列不一致（有的第 12 列是 title 而非 file_name）。
+           registered 只在 feed 扫描路径单独从 EXISTS 列覆盖，不在此统一读。 */
+        registered: false,
     })
 }
 
@@ -2159,8 +2167,14 @@ impl Store {
                 where_clauses.push(format!("message_id < ?{}", args.len()));
             }
             args.push(libsql::Value::Integer(chunk as i64));
+            /* BUG-1280 NG：feed 同源带出登记态（一条 EXISTS，零 N+1）。频道流据此
+               在「入库动作 / 修正归属」间二选一；与 filter_messages 的 registered_sql
+               同一判据（source=tg + ref=<chat>:<msg>），禁止前端用 downloaded 推断。 */
             let sql = format!(
-                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name
+                "SELECT channel_id, message_id, caption, mime_type, size, downloaded, created_at, media_type, msg_date, duration, file_path, group_id, file_name,
+                        EXISTS (SELECT 1 FROM media_item mi
+                                 WHERE mi.source = 'tg'
+                                   AND mi.ref = media_message.channel_id || ':' || media_message.message_id) AS registered
                  FROM media_message WHERE {}
                  ORDER BY message_id DESC LIMIT ?{}",
                 where_clauses.join(" AND "),
@@ -2170,7 +2184,10 @@ impl Store {
             let mut rows = stmt.query(args).await?;
             let mut batch: Vec<StoredMessage> = Vec::new();
             while let Some(r) = rows.next().await? {
-                batch.push(stored_message_from_row(&r)?);
+                let mut msg = stored_message_from_row(&r)?;
+                /* 只有 feed 这条投影第 13 列是 registered，单独覆盖。 */
+                msg.registered = r.get::<i64>(13)? != 0;
+                batch.push(msg);
             }
             let got = batch.len();
             let next_cursor = batch.last().map(|m| m.message_id);
@@ -6349,6 +6366,43 @@ mod tests {
             mids.contains(&12) && mids.contains(&13),
             "全登记相册必须完整出现（实测 {mids:?}）"
         );
+    }
+
+    /// BUG-1284（2026-12-05）：频道流 feed 必须同源带出 registered，且与 downloaded 正交。
+    /// 反向证伪：去掉 scan_messages 的 EXISTS 列或覆盖 ⇒ 本测必红。
+    #[tokio::test]
+    async fn bug1284_feed_registered_orthogonal_to_downloaded() {
+        let s = store("bug1284_feed_registered").await;
+        let chat = -1001284i64;
+        s.add_channel(chat, "BUG1284", None).await.unwrap();
+        // ① 有字节、无登记；② 无字节、有登记。
+        s.upsert_message(
+            chat, 1, Some("bytes only"), Some("video/mp4"), Some(1024), Some("video"),
+            None, None, None, None,
+        ).await.unwrap();
+        s.conn.execute(
+            "UPDATE media_message SET downloaded = 1, file_path = '/v/1.mp4' \
+             WHERE channel_id = ?1 AND message_id = 1",
+            params![chat],
+        ).await.unwrap();
+        s.upsert_message(
+            chat, 2, Some("registered only"), Some("video/mp4"), None, Some("video"),
+            None, None, None, None,
+        ).await.unwrap();
+        s.conn.execute(
+            "INSERT INTO media_item (source, ref, title, kind, file_path, added_at) \
+             VALUES ('tg', ?1, 'EP2', 'video', '', 0)",
+            params![format!("{chat}:2")],
+        ).await.unwrap();
+
+        let page = s.list_messages(chat, None, 10, None).await.unwrap();
+        assert_eq!(page.items.len(), 2, "两条消息都要返回");
+        let by_mid: std::collections::HashMap<i64, (bool, bool)> = page.items
+            .iter()
+            .map(|m| (m.message_id, (m.registered, m.downloaded)))
+            .collect();
+        assert_eq!(by_mid.get(&1), Some(&(false, true)), "①有字节但未登记 ⇒ registered=false");
+        assert_eq!(by_mid.get(&2), Some(&(true, false)), "②已登记但无字节 ⇒ registered=true");
     }
 
     /// 关键词里的 `%` / `_` 按字面匹配，不得变成通配符。
