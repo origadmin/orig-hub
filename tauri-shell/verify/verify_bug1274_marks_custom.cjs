@@ -231,26 +231,36 @@ async function live() {
     check('R7 浮层内按钮高度 ≤28px', geo.max <= 28, JSON.stringify(geo))
 
     // R8：误输入必须当场说明（超长 = 65 字符 > MAX_MARK_CHARS 64）
-    const tooLong = await page.evaluate(() => {
+    const typed = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="episode-source-mark-input"]')
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
-      // maxLength 会拦住键入，但粘贴/程序写入仍可能超长 —— 用 setter 绕过再点提交
+      // maxLength 只拦键入，程序写入/粘贴仍可能超长 —— 用原生 setter 绕过再点提交
       setter.call(el, 'x'.repeat(65))
       el.dispatchEvent(new Event('input', { bubbles: true }))
-      document.querySelector('[data-testid="episode-source-mark-submit"]')?.click()
-      return !!document.querySelector('[data-testid="episode-source-mark-input-error"]')
+      return el.value.length
     })
-    check('R8 超长输入有内联提示', tooLong)
+    await sleep(200)
+    await page.evaluate(() =>
+      document.querySelector('[data-testid="episode-source-mark-submit"]')?.click(),
+    )
+    await sleep(400)
+    const tooLong = await page.evaluate(() =>
+      !!document.querySelector('[data-testid="episode-source-mark-input-error"]'),
+    )
+    check('R8 超长输入有内联提示', tooLong, `len=${typed}`)
 
     // R9：删除标记项（二次确认后从列表消失）
-    const del = await page.evaluate((id) => {
-      document.querySelector(`[data-testid="episode-source-mark-del-${id}"]`)?.click()
+    await page.evaluate((id) =>
+      document.querySelector(`[data-testid="episode-source-mark-del-${id}"]`)?.click(), markId)
+    await sleep(300)
+    const confirmed = await page.evaluate((id) => {
       const conf = document.querySelector(`[data-testid="episode-source-mark-del-confirm-${id}"]`)
-      if (!conf) return { confirmed: false, gone: false }
+      if (!conf) return false
       conf.click()
-      return { confirmed: true }
+      return true
     }, markId)
-    await sleep(1200)
+    await sleep(1500)
+    const del = { confirmed }
     const gone = await page.evaluate((name) =>
       ![...document.querySelectorAll('[data-testid="episode-source-mark-list"] button')]
         .some((b) => b.textContent.includes(name)), markName)

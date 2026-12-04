@@ -88,7 +88,6 @@ async function live() {
   const series = await r.json()
   const playable = series.episodes.filter((e) => e.itemId)
   if (playable.length < 2) throw new Error('need >= 2 episodes with itemId')
-  const [a, b] = playable
 
   const browser = await cdp.launch({ headless: false })
   try {
@@ -101,38 +100,60 @@ async function live() {
       await sleep(150)
     }
     await page.evaluate((sid) => window.__origPanel.openSeries(sid), SERIES)
-    for (let i = 0; i < 80; i++) {
-      if (await page.evaluate(() => !!document.querySelector('[data-testid="episode-row"]'))) break
+    for (let i = 0; i < 100; i++) {
+      if (await page.evaluate(() => !!document.querySelector('[data-testid="episode-row-play"]'))) break
       await sleep(150)
     }
-    const play = async (itemId) => {
-      await page.evaluate((id) => window.__origPanel?.playItem?.(id), itemId)
-      for (let i = 0; i < 80; i++) {
+    const play = async (idx) => {
+      await page.evaluate((i) => {
+        const btns = [...document.querySelectorAll('[data-testid="episode-row-play"]')]
+        btns[i]?.click()
+      }, idx)
+      for (let i = 0; i < 100; i++) {
         const ok = await page.evaluate(
           () => !!document.querySelector('[data-testid="player-btn-stats"]'),
         )
         if (ok) break
         await sleep(150)
       }
-      await sleep(2500)
+      // 等真正起播（readyState>=2 且未 paused），不用固定 sleep 冒充「等它发生」
+      for (let i = 0; i < 120; i++) {
+        const playing = await page.evaluate(() =>
+          [...document.querySelectorAll('video[data-slot]')].some((v) => !v.paused && v.readyState >= 2),
+        )
+        if (playing) break
+        await sleep(250)
+      }
     }
     const snap = () =>
       page.evaluate(() =>
         [...document.querySelectorAll('video[data-slot]')].map((v) => ({
           slot: v.getAttribute('data-slot'),
+          // 活动槽没有 next-episode-preload 标记（VideoPlayer 的 A/B 约定）
+          idle: v.getAttribute('data-testid') === 'next-episode-preload',
           paused: v.paused,
           muted: v.muted,
           t: Math.round(v.currentTime * 10) / 10,
         })),
       )
 
-    await play(a.itemId)
-    await play(b.itemId)
+    await play(0)
+    const s1 = await snap()
+    // 观测不到就等于没验 —— 不允许空数组静默 PASS
+    check('R0 能观测到 A/B 槽位', s1.length > 0, JSON.stringify(s1))
+
+    // 切到下一集（控制条 ›），触发 A/B 换槽
+    await page.evaluate(() => document.querySelector('[data-testid="player-next"]')?.click())
+    await sleep(1500)
     const s2 = await snap()
-    const idle = s2.filter((v) => v.paused === false && v.muted === false)
-    check('R1 非活动槽已暂停且静音', s2.every((v) => v.paused === true || v.muted === true), JSON.stringify(s2))
+    const idleSlots = s2.filter((v) => v.idle)
+    check('R1 空闲槽全部已暂停或已静音', idleSlots.every((v) => v.paused === true || v.muted === true), JSON.stringify(s2))
     check('R2 同时最多 1 个视频在播', s2.filter((v) => v.paused === false).length <= 1, JSON.stringify(s2))
-    check('R3 无「静音仍在播」的后台元素', idle.length === 0, JSON.stringify(idle))
+    check(
+      'R3 无「未静音仍在播」的空闲槽（用户报的留声）',
+      idleSlots.filter((v) => v.paused === false && v.muted === false).length === 0,
+      JSON.stringify(idleSlots),
+    )
   } finally {
     await browser.close()
   }
