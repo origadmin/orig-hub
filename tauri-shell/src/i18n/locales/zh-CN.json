@@ -1551,6 +1551,7 @@
   "tg.filterOnlyRegistered": "只看已入库",
   "tg.filterOnlyRegisteredHint": "只列已登记进媒体库的条目（按来源登记，不看是否已下载）；可与「只看缺失」叠加",
   "tg.filterAllRegistered": "{n} 条命中都已入库，已按登记态全部筛出",
+  "tg.filterRegisteredUnsupported": "后端版本过旧，无法按「已入库」筛选：请关闭并重新打开 Orig Hub，让 TG 插件随新版本重启后再试。",
   "tg.filterEpisodeUnknown": "集号未知",
   "tg.filterDone": "停止监听",
   "tg.filterEdit": "编辑这条规则",

@@ -1551,6 +1551,7 @@
   "tg.filterOnlyRegistered": "Only ingested",
   "tg.filterOnlyRegisteredHint": "List only items registered in the media library (by source ref, regardless of bytes on disk); combinable with Only missing",
   "tg.filterAllRegistered": "All {n} matches are ingested — filtered by registration state",
+  "tg.filterRegisteredUnsupported": "Backend is too old to filter by ingested state: close and reopen Orig Hub so the TG plugin restarts with the new build, then retry.",
   "tg.filterEpisodeUnknown": "episode ?",
   "tg.filterDone": "Stop monitoring",
   "tg.filterEdit": "Edit this rule",

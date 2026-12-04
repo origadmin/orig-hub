@@ -461,8 +461,29 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    * 切换即重新拉首屏——服务端按 `onlyRegistered` 过滤，才真正覆盖几万条命中；
    * 本地 `visibleUnits` 再按 `registered` 幂等过滤一次，保证计数与可见集同源。
    */
+  /**
+   * BUG-1280 / M17 NG 裁定：两个开关**互斥排他**，点一个必须关另一个。
+   * 禁用「正交可叠加」——用户 23:08「2个的逻辑考虑了没有? 是否排他?」明确要排他。
+   */
   const [onlyRegistered, setOnlyRegistered] = useState(false)
+  const toggleOnlyMissing = () => {
+    setOnlyMissing((v) => {
+      if (!v) setOnlyRegistered(false) // 开启「只看缺失」⇒ 关掉「只看已入库」
+      return !v
+    })
+  }
+  const toggleOnlyRegistered = () => {
+    setOnlyRegistered((v) => {
+      if (!v) setOnlyMissing(false) // 开启「只看已入库」⇒ 关掉「只看缺失」
+      return !v
+    })
+  }
   const [ingesting, setIngesting] = useState(false)
+  /**
+   * BUG-1280 / M17：后端缺 `registered` 字段（旧 TG sidecar 进程/二进制）时，
+   * 前端不得把 undefined 当 false 全筛空——显式提示版本过旧。
+   */
+  const [registeredUnsupported, setRegisteredUnsupported] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   /** 已展开（就地预览）的单元（BUG-151 范式：点行 = 展开，勾选/入库是各自独立的动作） */
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -495,11 +516,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     let out = units
     // BUG-1280：登记态（服务端已过滤，本地幂等再筛一次保计数同源）。
     // 相册单元取「组内任一成员已登记」，与后端 registered_sql 同一口径。
-    if (onlyRegistered) out = out.filter((u) => u.members.some((m) => m.registered))
-    // M14：字节态，与登记态正交，两个开关可叠加。
+    // M17：后端缺字段时不做本地过滤（undefined 当 false 会全筛空），保留列表 + 显式提示。
+    if (onlyRegistered && !registeredUnsupported) {
+      out = out.filter((u) => u.members.some((m) => m.registered))
+    }
+    // M14：字节态开关；M17 起与登记态互斥（handler 保证不会同时为 true）。
     if (onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))
     return out
-  }, [units, onlyMissing, onlyRegistered])
+  }, [units, onlyMissing, onlyRegistered, registeredUnsupported])
   /** 被过滤隐去的单元数 —— 空态要说清「不是没有命中，是被开关筛掉了」。 */
   const hiddenByMissing = units.length - visibleUnits.length
 
@@ -636,6 +660,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       try {
         const items = await listTgMonitorFilterMessages(filter.id, PAGE_SIZE, undefined, { onlyRegistered })
         if (!cancelled) {
+          // M17：旧后端不返回 registered 字段时，本地幂等过滤会把全部当 false ⇒ 筛空。
+          // 识别字段缺失（items 非空却没有一条带该字段）⇒ 显式提示，禁止静默空列表。
+          setRegisteredUnsupported(
+            onlyRegistered && items.length > 0 && !items.some((h) => typeof h.registered === 'boolean'),
+          )
           setHits(items)
           // BUG-1191：首访只建立基线（不把整页误标新增）；之后按差集标「上次访问后新增」。
           const currentKeys = groupHits(items).map((u) => u.key)
@@ -1150,7 +1179,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
               ? 'border-accent/60 bg-accent/10 text-accent'
               : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
           )}
-          onClick={() => setOnlyMissing((v) => !v)}
+          onClick={toggleOnlyMissing}
           aria-pressed={onlyMissing}
           title={t('tg.filterOnlyMissingHint')}
           data-testid="tg-filter-only-missing"
@@ -1168,8 +1197,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
               ? 'border-accent/60 bg-accent/10 text-accent'
               : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
           )}
-          onClick={() => setOnlyRegistered((v) => !v)}
+          onClick={toggleOnlyRegistered}
           aria-pressed={onlyRegistered}
+          data-aria-disabled={onlyMissing ? '1' : undefined}
           title={t('tg.filterOnlyRegisteredHint')}
           data-testid="tg-filter-only-registered"
           data-active={onlyRegistered ? '1' : '0'}
@@ -1197,6 +1227,17 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           ? t('tg.filterMatchOn')
           : `“${filter.keyword}” · ${t('tg.filterMatchOn')}`}
       </div>
+
+      {/* M17：旧后端（TG sidecar 进程未随 bin 更新）不返回 registered 字段 ⇒
+          显式提示，禁止把 undefined 当 false 静默筛空。 */}
+      {registeredUnsupported ? (
+        <p
+          className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[12px] text-rose-500"
+          data-testid="tg-filter-registered-unsupported"
+        >
+          {t('tg.filterRegisteredUnsupported')}
+        </p>
+      ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="tg-filter-hits">
         {loading ? (

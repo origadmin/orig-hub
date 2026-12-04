@@ -85,8 +85,8 @@ function staticChecks(d) {
     !/tg-filter-only-registered/.test(panel.slice(panel.indexOf('M15：副条恢复原样'), panel.indexOf('<div className="min-h-0 flex-1 overflow-y-auto'))))
 
   // S6 可见集正交叠加 + 计数同源（隐藏可见不静默丢提交）。
-  check('S6 登记态/字节态正交叠加 + 隐藏计数可见',
-    /if \(onlyRegistered\) out = out\.filter\(\(u\) => u\.members\.some\(\(m\) => m\.registered\)\)/.test(panel) &&
+  check('S6 字段缺失守卫下本地过滤 + 隐藏计数可见',
+    /if \(onlyRegistered && !registeredUnsupported\) \{\s*out = out\.filter\(\(u\) => u\.members\.some\(\(m\) => m\.registered\)\)/.test(panel) &&
     /if \(onlyMissing\) out = out\.filter\(\(u\) => u\.members\.some\(\(m\) => !m\.downloaded\)\)/.test(panel) &&
     /data-hidden-registered=/.test(panel) &&
     /data-testid="tg-filter-hit-count"/.test(panel))
@@ -110,6 +110,22 @@ function staticChecks(d) {
     /by_mid\.get\(&2\), Some\(&\(false, true\)\)/.test(store) &&
     /filter_messages_inner\(id, 100, None, true\)/.test(store) &&
     /assert_eq!\(plain\.len\(\), 3/.test(store))
+
+  // S11（M17）：两开关互斥排他——handler 互相清对方，不允许同时 true。
+  check('S11 M17 两开关互斥排他（点一个关另一个）',
+    /const toggleOnlyMissing = \(\) => \{[\s\S]{0,200}setOnlyRegistered\(false\)/.test(panel) &&
+    /const toggleOnlyRegistered = \(\) => \{[\s\S]{0,200}setOnlyMissing\(false\)/.test(panel) &&
+    /onClick=\{toggleOnlyMissing\}/.test(panel) &&
+    /onClick=\{toggleOnlyRegistered\}/.test(panel) &&
+    /M17/.test(feature) && /互斥排他/.test(feature))
+
+  // S12（M17）：后端缺 registered 字段时显式提示，禁止 undefined 当 false 静默筛空。
+  check('S12 M17 字段缺失守卫（不静默筛空 + 显式告警）',
+    /registeredUnsupported/.test(panel) &&
+    /typeof h\.registered === 'boolean'/.test(panel) &&
+    /if \(onlyRegistered && !registeredUnsupported\)/.test(panel) &&
+    /data-testid="tg-filter-registered-unsupported"/.test(panel) &&
+    /tg\.filterRegisteredUnsupported/.test(zh) && /tg\.filterRegisteredUnsupported/.test(en))
 
   // S9 空态区分两开关，规格有台账，i18n 双语齐。
   check('S9 空态区分 + 规格台账 + 双语 i18n',
@@ -138,8 +154,8 @@ function teeth() {
     ['开关塞回副条', () => staticChecks(inputs({
       panel: base.panel.replace('data-testid="tg-filter-only-registered"', 'data-testid="tg-filter-only-registered-subbar"'),
     })), 5],
-    ['开关叠加改成互斥覆盖', () => staticChecks(inputs({
-      panel: base.panel.replace('if (onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))', 'if (!onlyRegistered && onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))'),
+    ['删隐藏计数（静默丢提交）', () => staticChecks(inputs({
+      panel: base.panel.replace('data-hidden-registered={onlyRegistered ? units.length - visibleUnits.length : 0}', ''),
     })), 6],
     ['修正归属入口随开关切换', () => staticChecks(inputs({
       panel: base.panel.replace('reingestTestId="tg-filter-reingest"', 'reingestTestId="tg-filter-reingest"\n reingestDisabled={onlyRegistered}'),
@@ -150,6 +166,12 @@ function teeth() {
     ['删后端正交单测', () => staticChecks(inputs({
       store: base.store.replace('async fn filter_registered_state_orthogonal_to_downloaded()', 'async fn removed_test()'),
     })), 10],
+    ['恢复可叠加（M17 互斥被推翻）', () => staticChecks(inputs({
+      panel: base.panel.replace('if (!v) setOnlyRegistered(false) // 开启「只看缺失」⇒ 关掉「只看已入库」', ''),
+    })), 11],
+    ['删字段缺失守卫（静默筛空）', () => staticChecks(inputs({
+      panel: base.panel.replace('if (onlyRegistered && !registeredUnsupported) {', 'if (onlyRegistered) {'),
+    })), 12],
   ]
   for (const [name, run, expect] of mutations) {
     const before = fail
@@ -242,7 +264,56 @@ async function live() {
       `before=${before.headerH} after=${after.headerH}`)
     check('R5 修正归属入口仍常驻（逐条点不变）',
       await page.evaluate(() => !!document.querySelector('[data-testid="tg-filter-reingest"]')))
+
+    // R6（M17）：互斥排他——当前 onlyRegistered=on，点「只看缺失」后它必须自动 off。
+    await page.click('[data-testid="tg-filter-only-missing"]')
+    await sleep(350)
+    const excl = await page.evaluate(() => ({
+      reg: document.querySelector('[data-testid="tg-filter-only-registered"]')?.getAttribute('data-active'),
+      miss: document.querySelector('[data-testid="tg-filter-only-missing"]')?.getAttribute('data-active'),
+    }))
+    check('R6 M17 互斥：点「只看缺失」自动关「只看已入库」',
+      excl.reg === '0' && excl.miss === '1', JSON.stringify(excl))
     await page.screenshot(path.join(SHOTS, '01-only-registered.png'))
+
+    // R7（M17）：旧后端（无 registered 字段）不得静默筛空——显式告警 + 保留单元。
+    const p2 = await browser.newPage()
+    await p2.setViewport({ width: 1440, height: 1000 })
+    await p2.goto(APP, { waitForRoot: true, settleMs: 1200 })
+    await p2.evaluate(() => {
+      const native = window.fetch.bind(window)
+      const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } })
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input.url
+        const method = (init && init.method) || 'GET'
+        if (url.includes('/api/tg/monitor/filters') && !url.includes('/messages') && method === 'GET') {
+          return json({ items: [{ id: 778, keyword: '验收', label: '旧后端规则', doneAt: 0, newHits: 1 }] })
+        }
+        if (url.includes('/api/tg/monitor/filters/') && url.includes('/messages')) {
+          // 旧后端：完全没有 registered 字段（模拟 12/3 旧 TG sidecar）。
+          return json({ items: [
+            { channelId: -100123, messageId: 100, groupId: 'g1', downloaded: true, type: 'video', caption: 'old EP1' },
+          ] })
+        }
+        return native(input, init)
+      }
+    })
+    await p2.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
+    if (!await waitFor(p2, () => !!document.querySelector('[data-testid="nav-tg"]'))) throw new Error('p2 nav-tg missing')
+    await p2.evaluate(() => document.querySelector('[data-testid="nav-tg"]')?.click())
+    if (!await waitFor(p2, () => document.querySelectorAll('[data-testid="tg-filter-row"]').length > 0)) throw new Error('p2 filter rows missing')
+    await p2.evaluate(() => document.querySelector('[data-testid="tg-filter-row"] button')?.click())
+    if (!await waitFor(p2, () => !!document.querySelector('[data-testid="tg-filter-only-registered"]'))) throw new Error('p2 switch missing')
+    await p2.click('[data-testid="tg-filter-only-registered"]')
+    await sleep(400)
+    const legacy = await p2.evaluate(() => ({
+      warn: !!document.querySelector('[data-testid="tg-filter-registered-unsupported"]'),
+      visible: document.querySelector('[data-testid="tg-filter-hit-count"]')?.getAttribute('data-visible'),
+      hasRow: !!document.querySelector('[data-testid="tg-filter-hit"],[data-testid="tg-filter-group"]'),
+    }))
+    check('R7 M17 旧后端缺字段：显式告警 + 不静默筛空',
+      legacy.warn && Number(legacy.visible) >= 1 && legacy.hasRow, JSON.stringify(legacy))
+    await p2.screenshot(path.join(SHOTS, '02-legacy-backend-warning.png'))
   } finally {
     if (browser) await browser.close()
   }
