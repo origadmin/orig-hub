@@ -1496,7 +1496,10 @@ function PlayerDebugOverlay({
     <div
       data-testid="player-debug-overlay"
       className={cn(
-        'pointer-events-none absolute left-2 top-2 z-50 w-[300px] rounded-md border border-white/15 bg-black/80 px-3 py-2 text-[11px] leading-5 shadow-xl',
+        /* BUG-1277 NG 复报：视频上方的叠层在 WebView2 里逐帧做 alpha 合成 + 阴影重算，
+           真栈实测开启后面 p99 从 50ms 涨到 666ms。改为**不透明**背景、去 shadow，
+           只剩一层实色覆盖；信息不变，不引入 backdrop-filter 之类逐帧合成。 */
+        'pointer-events-none absolute left-2 top-2 z-50 w-[300px] rounded-md border border-white/15 bg-black px-3 py-2 text-[11px] leading-5',
         // BUG-1112/L8：去掉 backdrop-blur（视频上方逐帧采样模糊=合成负担）；隐藏用 display:none。
         !visible && 'hidden',
       )}
@@ -2519,6 +2522,16 @@ export function VideoPlayer({
     applyPrefs()
     /* BUG-1278：换槽时把音量/静音/倍速补到**新活动元素**上。空闲槽被
        `attachIdleVideo` 强制静音过，不补就会「切换后没声音直到下一次事件」。 */
+    /* BUG-1278 NG 复报：PiP 会话绑定的是 **DOM 元素**而不是逻辑剧集。A/B 换槽后
+       PiP 仍挂在旧槽上（旧槽随即被 pause+muted），于是「页面在播新集、小窗/音频
+       还指向旧集」。换槽时若 PiP 不在新活动元素上，必须退出，让音频跟着活动槽走。 */
+    if (
+      typeof document !== 'undefined' &&
+      document.pictureInPictureElement &&
+      document.pictureInPictureElement !== videoRef.current
+    ) {
+      void document.exitPictureInPicture?.().catch(() => {})
+    }
   }, [applyPrefs, activeSlot])
 
   // ---------- 控件可见性：只由指针进出决定（BUG-490） ----------

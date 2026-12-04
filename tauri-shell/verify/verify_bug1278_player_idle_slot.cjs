@@ -64,6 +64,8 @@ check('S1 存在 attachIdleVideo 回调', s1(code))
 check('S2 空闲槽同时 pause + muted', s2(code), idleBody(code).replace(/\s+/g, ' ').slice(0, 120))
 check('S3 槽位 ref 绑定空闲回调', s3(code))
 check('S4 applyPrefs 依赖含 activeSlot', s4(code))
+const s5 = (c) => /document\.pictureInPictureElement/.test(c) && /document\.exitPictureInPicture\?\.\(\)/.test(c)
+check('S5 换槽时 PiP 跟随活动槽（NG 复报）', s5(code))
 
 if (process.argv.includes('--teeth')) {
   check(
@@ -74,6 +76,7 @@ if (process.argv.includes('--teeth')) {
   const body = idleBody(code)
   check('T2 去掉 pause() 必红', s2(code.replace(body, body.replace('if (!el.paused) el.pause()', ''))) === false)
   check('T3 去掉 muted = true 必红', s2(code.replace(body, body.replace('el.muted = true', ''))) === false)
+  check('T4 删掉 PiP 换槽退场必红', s5(code.replace('void document.exitPictureInPicture?.().catch(() => {})', '')) === false)
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

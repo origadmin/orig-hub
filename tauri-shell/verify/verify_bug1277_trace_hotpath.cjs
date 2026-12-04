@@ -66,6 +66,13 @@ check('S3 有 LAST_KEY 单条同步写（崩溃安全）', s3(code))
 check('S4 有 schedulePersist + persistNow', s4(code))
 check('S5 traceDump / __orighubTrace 读内存缓冲', s5(code))
 check('S6 有内存真源 memBuf', s6(code))
+const vpc = fs.readFileSync(path.join(REPO, 'tauri-shell/src/components/media/VideoPlayer.tsx'), 'utf8')
+const s7 = (c) => {
+  const i = c.indexOf('data-testid="player-debug-overlay"')
+  const seg = i < 0 ? '' : c.slice(i, i + 500)
+  return /bg-black px-3 py-2 text-\[11px\]/.test(seg) && !/bg-black\/80/.test(seg) && !/shadow-xl/.test(seg)
+}
+check('S7 调试叠层不透明且无阴影（NG 复报：逐帧合成）', s7(vpc))
 
 if (process.argv.includes('--teeth')) {
   const body = traceBody(code)
@@ -80,6 +87,10 @@ if (process.argv.includes('--teeth')) {
   check(
     'T3 删掉 memBuf 内存真源必红',
     s6(code.replace('let memBuf: TraceEntry[] | null = null', '')) === false,
+  )
+  check(
+    'T4 叠层装回 bg-black/80 + shadow-xl 必红',
+    s7(vpc.replace("'pointer-events-none absolute left-2 top-2 z-50 w-[300px] rounded-md border border-white/15 bg-black px-3 py-2 text-[11px] leading-5'", "'pointer-events-none absolute left-2 top-2 z-50 w-[300px] rounded-md border border-white/15 bg-black/80 px-3 py-2 text-[11px] leading-5 shadow-xl'")) === false,
   )
 }
 

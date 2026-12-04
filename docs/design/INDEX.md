@@ -58,7 +58,7 @@
 | 媒体库 / 文件域 | `specs/feature-media-library.md` | ❌ 待补 | 暂查 `prd/media-library-*.md` + `standards/module.md` |
 | 剧集域 | `specs/feature-media-episode.md` | ❌ 待补 | 暂查 `architecture/series-module-boundary.md` 等 3 份 |
 | TG / 来源域 | [`specs/feature-tg.md`](specs/feature-tg.md) | ✅ **播放序列与投递声明**（2026-11-13 已裁定并落地） | §4.2 序列 = 当前相册单元（BUG-950）/ §4.3 `ViewerItem.delivery` / §6 撤销 BUG-137 跨相邻单元连播 / §7 反向证伪；其余 TG 行为仍暂查 `prd/tg-ux-requirements.md` + `decisions/tg-*` |
-| 入库流水线 | `specs/feature-ingest.md` | ❌ 待补 | 暂查 `architecture/ingest-fact-layer-2026-10-13.md`；**缓存入库弹窗的原型 / 设计标准 / px 级实现表已定稿** → [`standards/ingest-dialog-standard.md`](../standards/ingest-dialog-standard.md) |
+| 入库流水线 | [`specs/feature-ingest.md`](specs/feature-ingest.md) | ✅ **端到端流程已裁定**（2026-12-04，ING-1～4） | §1 三条入库入口 / §2 面板逻辑 / §3 cache_task→下载域关联 / §4 媒体库错误原因链（确认缺口+落点）/ §6 内容缺失标识（真缺口 `gapMsgIds` 与补缓存同源，排除挂图）；面板 px 仍以 [`standards/ingest-dialog-standard.md`](../standards/ingest-dialog-standard.md) 为准 |
 | 播放 / 投递 | [`specs/feature-playback.md`](specs/feature-playback.md) | ✅ **解码判定与在线流首帧**（2026-11-13 已裁定并落地） | §4.3 三种投递形态 / §6 零帧判定顺序与停载分流 / §7 反向证伪；**媒体库 HEVC 直出、不靠 ffmpeg 转码**（用户实测，`decodeHealth.ts:62-75`、`api/media.ts:774-780`）；其余投递链路仍暂查 `architecture/play-to-ingest-design.md` |
 | 转码资源预算 | [`specs/feature-transcode-budget.md`](specs/feature-transcode-budget.md) | ✅ **播放侧 ffmpeg 总量 ≤ 2**（2026-11-14 已裁定；源码已改、按用户要求未编译未生效） | §4 三条 spawn 通路 + 三个未过闸门的独立子系统（待办）/ §6 总量判据与显式取舍 / §7 进程数采样与反向证伪；触发 BUG-997，依据 `07-playback-performance-contract.md §4.3` |
 | 播放循环模式 | [`specs/feature-playback-loop.md`](specs/feature-playback-loop.md) | ✅ **循环 = 播放序列末尾的边界行为**（2026-11-14 裁定并落地） | §1 序列真源 = `MediaViewer` 同类可播链（非 `items.length`）/ §4.2 `ended` 判定顺序 / §6 粒度与优先级 / §7 验收与反向证伪；触发 BUG-996，不改写 `ui-entries.md` 段间契约两行 |
@@ -113,7 +113,7 @@
 | 媒体库 / 文件域 | `prd/media-library-layout-prd-2026-09-28.md` + `prd/media-library-management-prd-2026-09-22.md` | PRD | ❌ 待补 |
 | 剧集域 | `architecture/series-module-boundary.md` + `architecture/episode-binding-model-decision-2026-09-29.md` + `architecture/episode-segment-model-2026-09-29.md` | 架构 / 模型 | ❌ 待补 |
 | TG / 来源域 | `prd/tg-ux-requirements.md` + `decisions/tg-media-ux-confusion-assessment-2026-09-22.md` + `architecture/tg-plugin-decoupling-2026-10-30.md` | PRD + 评估 + 架构 | ❌ 待补 |
-| 入库流水线 | `architecture/ingest-fact-layer-2026-10-13.md` + `decisions/ingest-pipeline-boundary-2026-10-17.md` | 架构 + 边界 | ❌ 待补 |
+| 入库流水线 | `specs/feature-ingest.md` + `architecture/ingest-fact-layer-2026-10-13.md` + `decisions/ingest-pipeline-boundary-2026-10-17.md` | 功能设计书 + 架构 + 边界 | ✅ 功能设计书已补；架构档仍有效 |
 | 播放 / 投递 | `architecture/play-to-ingest-design.md` + `architecture/playback-delivery-optimal-2026-10-13.md` | 架构 | ❌ 待补 |
 | 插件系统（含格式转换） | `architecture/plugin-standalone-and-db-separation-2026-10-30.md` + `decisions/plugin-system-roadmap-2026-10-29.md` + `decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md`；开发现状/路线见 `decisions/plugin-development-status-roadmap-2026-11-26.md`，作者入口见 `docs/PLUGIN_DEV_GUIDE.md` | 架构 + 路线图 + 开发路线档 | ❌ 待补 |
 | 存储 / 字节 / DB | `architecture/blob-store-design.md` + `architecture/store-db-split-design-2026-09-29.md` + `architecture/storage-layout.md` + `architecture/byte-ownership-amendment-2026-09-24.md` | 架构 | ❌ 待补 |

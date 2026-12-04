@@ -1061,6 +1061,24 @@ export function SeriesDetail(props: {
    * 低频动作（随详情变化拉一次），不进轮询路径。
    */
   const [manifest, setManifest] = useState<GroupManifest | null>(null)
+  /**
+   * BUG-1276 第二轮 NG：用户要的不是把告警删掉就完了，而是「对应哪个视频、哪里缺失、
+   * 怎么补足、怎么修复」。所以缺口行必须可展开成**逐条明细**：每条给出内容标识
+   * （caption / 文件名）、缺失态（无条目 / 已登记未编入 / 无字节）与对应修复动作。
+   */
+  const [gapExpanded, setGapExpanded] = useState(false)
+  /**
+   * BUG-1276 / ING-4：明细只列后端 `gapMsgIds`（非 slotted 且非挂图），
+   * 与「补缓存缺口」`compute_series_gaps` 同源。挂图在 manifest 里也是
+   * registered_unslotted，直接 `filter(state !== 'slotted')` 会把「1 视频 + 51 图」
+   * 的 55 条全列成缺失，与文案「缺 4 条」自相矛盾。序号集合是真源；
+   * `manifest.gap`（saturating 减挂图行数）在挂图不属本组 items 时会压到 0，
+   * 那种情况下内联行不渲染，明细也看不到，故不硬绑 gap 字段。
+   */
+  const gapEntries = useMemo(() => {
+    const gapIds = new Set(manifest?.gapMsgIds ?? [])
+    return (manifest?.entries ?? []).filter((e) => gapIds.has(e.messageId))
+  }, [manifest])
   useEffect(() => {
     let alive = true
     setManifest(null)
@@ -3476,6 +3494,17 @@ export function SeriesDetail(props: {
                   </span>
                   <button
                     type="button"
+                    data-testid="series-gap-toggle"
+                    aria-expanded={gapExpanded}
+                    onClick={() => setGapExpanded((v) => !v)}
+                    className="h-6 shrink-0 rounded border border-border-subtle px-2 text-[11px] text-fg-mid hover:bg-surface-2"
+                  >
+                    {gapExpanded
+                      ? t('media.series.gapCollapse')
+                      : t('media.series.gapExpand', { n: gapEntries.length })}
+                  </button>
+                  <button
+                    type="button"
                     data-testid="series-recache-gap"
                     disabled={cachingGap}
                     title={t('media.series.cacheGapHint')}
@@ -3484,6 +3513,56 @@ export function SeriesDetail(props: {
                   >
                     {cachingGap ? t('media.series.caching') : t('media.series.cacheGap')}
                   </button>
+                </div>
+              ) : null}
+              {/* BUG-1276 第二轮 NG：逐条缺失明细 —— 回答「哪个视频 / 哪里缺失 / 怎么补」。 */}
+              {gapExpanded && gapEntries.length > 0 ? (
+                <div
+                  data-testid="series-gap-detail"
+                  className="rounded border border-border-subtle bg-surface-2/30"
+                >
+                  <p className="border-b border-border-subtle/60 px-2 py-1 text-[10px] leading-relaxed text-muted">
+                    {t('media.series.gapFixHint')}
+                  </p>
+                  {gapEntries.map((e) => {
+                    const label =
+                      e.caption?.trim() ||
+                      e.fileName ||
+                      t('media.series.gapUnknownTitle', { id: e.messageId })
+                    const where =
+                      e.state === 'missing'
+                        ? t('media.series.gapStateMissing')
+                        : e.state === 'registered_unslotted'
+                          ? t('media.series.gapStateUnslotted')
+                          : t('media.series.gapStateNoBytes')
+                    const fix =
+                      e.state === 'slotted'
+                        ? t('media.series.gapFixBytes')
+                        : t('media.series.gapFixRecache')
+                    return (
+                      <div
+                        key={e.messageId}
+                        data-testid={`series-gap-entry-${e.messageId}`}
+                        data-state={e.state}
+                        data-has-bytes={e.hasBytes ? '1' : '0'}
+                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-border-subtle/40 px-2 py-1 last:border-b-0"
+                      >
+                        <span
+                          className="min-w-0 flex-1 truncate text-[11px] text-fg-mid"
+                          title={label}
+                        >
+                          {label}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-rose-500">{where}</span>
+                        <span className="shrink-0 text-[10px] text-muted">{fix}</span>
+                        {e.msgDate ? (
+                          <span className="shrink-0 text-[10px] tabular-nums text-muted">
+                            {fmtDate(e.msgDate * 1000)}
+                          </span>
+                        ) : null}
+                      </div>
+                    )
+                  })}
                 </div>
               ) : null}
               {/* 标签（BUG-632 → BUG-635 再判）。

@@ -14652,30 +14652,16 @@ pub async fn compute_series_gaps(
         return Ok(None);
     }
     let m = store.series_group_manifest(id).await?;
-    let image_msgs: std::collections::HashSet<i64> = store
-        .series_image_msg_ids(id)
-        .await?
-        .into_iter()
-        .collect();
-
-    // 真缺口 = 未编入（非 slotted）且**不是挂图**的序号。
-    let mut by_chat: std::collections::BTreeMap<i64, Vec<i64>> = std::collections::BTreeMap::new();
-    for e in &m.entries {
-        if e.state == "slotted" || image_msgs.contains(&e.message_id) {
-            continue;
-        }
-        by_chat.entry(m.chat_id).or_default().push(e.message_id);
+    // BUG-1276：真缺口判定**唯一真源**已收敛到 manifest 的 `gap_msg_ids`
+    // （`derive_gap_msg_ids`：非 slotted 且非挂图）。补缓存缺口与前端组缺口明细
+    // 共用这一个集合，杜绝两处各算一遍造成的口径漂移。
+    if m.gap_msg_ids.is_empty() {
+        return Ok(Some(Vec::new()));
     }
-    Ok(Some(
-        by_chat
-            .into_iter()
-            .map(|(chat_id, mut message_ids)| {
-                message_ids.sort_unstable();
-                message_ids.dedup();
-                GapBatch { chat_id, message_ids }
-            })
-            .collect(),
-    ))
+    Ok(Some(vec![GapBatch {
+        chat_id: m.chat_id,
+        message_ids: m.gap_msg_ids,
+    }]))
 }
 
 // ---- BUG-261：剧集级「补缺」（缓存与来源绑定） ----

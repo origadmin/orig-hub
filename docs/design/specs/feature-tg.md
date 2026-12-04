@@ -171,8 +171,9 @@ flowchart LR
     H[命中工作台<br/>filter:&lt;id&gt; · newHits / hits]
   end
 
-  subgraph ING[入库面]
+  subgraph ING[入库面 · 三条入口]
     C1[频道内容流<br/>channel:&lt;id&gt;]
+    C4[查询筛选结果<br/>search · 按频道分组]
     C2[入库面板<br/>缓存入库（单条 / 相册 / 整组）]
     C3[入库流水线<br/>cache_task · 底栏 tg.cacheManager]
   end
@@ -181,9 +182,11 @@ flowchart LR
 
   CH -->|关键词规则命中| F1
   CH -->|直接浏览| C1
+  CH -->|全局查询筛选| C4
   F1 -->|点行进入| H
   H -->|勾选 + 入库选中（N）| C2
   C1 -->|气泡/相册/链接卡「缓存入库」| C2
+  C4 -->|展开命中 / 链接卡「缓存入库」| C2
   C2 --> C3
   C3 --> LIB
   F1 -->|✓ 停止监听 置 doneAt| F2
@@ -226,8 +229,8 @@ flowchart LR
 
 | 项 | 值 |
 |---|---|
-| 页面 | ① Telegram 域 · 频道内容流 `channel:<id>`；② 规则命中工作台 `filter:<id>` |
-| 入口 | ① 单条气泡 `bubble-cache-ingest` / 相册 `album-cache-ingest` / 链接卡 `tg-link-ingest`（整组 `tg-link-ingest-group`）；② 勾选后「入库选中（N）」`tg-filter-ingest`；③ 命中行 `tg-hit-cache-ingest` |
+| 页面 | ① 规则命中工作台 `filter:<id>`；② 频道内容流 `channel:<id>`；③ **查询筛选结果** `search`（按频道标题分组） |
+| 入口 | ① 勾选后「入库选中（N）」`tg-filter-ingest`、命中行 `tg-hit-cache-ingest`；② 单条气泡 `bubble-cache-ingest` / 相册 `album-cache-ingest` / 链接卡 `tg-link-ingest`（整组 `tg-link-ingest-group`）；③ 查询结果的 `tg-hit-row` 展开后 `tg-hit-cache-ingest` / `tg-hit-reingest` / `LinkEmbeds` 的 `onIngest`（整组 `onIngestGroup`）——**走的是同一个频道单组入库面板**，不是第三套逻辑 |
 | 动作 | 打开「缓存入库」面板 → 选目标剧集 / 季 / 起始集（`BUG-595` 预填上次选择）→ 提交 |
 | 字段 | `chatId` / `messageId`（+ 组 `unitMessageIds`）/ `groupKey` / `title`（**筛选名 = 剧集名**，BUG-484）/ `targetSeriesId` / `season` / `startNo` / 媒体类型 |
 | 落点 | `cache_task`（`MEDIA_RUNTIME_TABLES`）→ 底栏「入库流水线」`tg.cacheManager` → 完成后写 `media_series` / `media_item` |
@@ -242,6 +245,7 @@ flowchart LR
 | A → 命中面 | `tgMode='filter:<id>'` | 规则行的唯一跳转；历史行复用同一个 mode |
 | 命中面 → 入库面 | 勾选集 `selected` + `tg-filter-ingest` | 只传 id 列表，不传字节；入库面板是唯一提交口 |
 | 频道内容流 → 入库面 | `bubble/album/link-cache-ingest` | 与命中面共用 `cacheAndIngest` 同一个函数 |
+| 查询筛选 → 入库面 | `tg-hit-cache-ingest` / LinkEmbeds `onIngest` | 结果与频道流共用 `TgHitRow` / `TgHitDetail` / `LinkEmbeds` 同一套模板；按频道标题分组后落**该频道的单组**入库 |
 | 入库面 → 流水线 | `cache_task` | 前端不自己算进度；底栏读 `GET /api/activity` |
 
 ### 9.4 判据

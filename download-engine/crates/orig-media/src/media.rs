@@ -3658,6 +3658,15 @@ pub struct GroupManifest {
     /// BUG-296 §复报补充的红线：不先减 `media_episode_image` 会把「10 视频 + 9 图」
     /// 这类**设计形态**错报成「丢了 9 集」——两个方向都会错。
     pub gap: usize,
+    /// **真缺口序号**（BUG-1276）：`state != slotted` 且**不在挂图消息集合**里的
+    /// `messageId`，与 [`crate::routes::compute_series_gaps`] 同一判定。
+    ///
+    /// 前端组缺口明细**只列这里的序号**，条数恒等于 `gap`。挂图按 BUG-049 不落盘、
+    /// 是集级设计不是丢失，在 manifest 里也落 `registered_unslotted`，若前端直接
+    /// `filter(state != slotted)` 会把「1 视频 + 51 图」的 55 条全当缺失，与文案
+    /// 「缺 4 条」自相矛盾。判定真源是 `media_episode_image` 关联，不是 mediaType。
+    #[serde(rename = "gapMsgIds")]
+    pub gap_msg_ids: Vec<i64>,
     pub entries: Vec<ManifestEntry>,
 }
 
@@ -3678,6 +3687,7 @@ fn manifest_from(
     task_ids: Vec<i64>,
     entries: Vec<ManifestEntry>,
     image_count: usize,
+    gap_msg_ids: Vec<i64>,
 ) -> GroupManifest {
     let total = entries.len();
     let slotted = entries.iter().filter(|e| e.state == "slotted").count();
@@ -3694,8 +3704,27 @@ fn manifest_from(
         image_count,
         // 先减挂图：图集是设计，不是丢失（BUG-296 §复报补充 红线）。
         gap: unslotted.saturating_sub(image_count),
+        gap_msg_ids,
         entries,
     }
+}
+
+/// 真缺口序号 = 未编入（`state != slotted`）且**不是挂图消息**（BUG-1276）。
+///
+/// 与 [`crate::routes::compute_series_gaps`] 的「补缓存缺口」同一判定：挂图按 BUG-049
+/// 不落盘、是集级挂图设计，在 manifest 里也落 `registered_unslotted`，但**不是缺口**。
+/// 判定真源是 `media_episode_image` 关联（`image_msg_ids`），不是 mediaType 猜测。
+/// 前端组缺口明细只列这里返回的序号，条数恒等于 `manifest.gap`。
+pub(crate) fn derive_gap_msg_ids(entries: &[ManifestEntry], image_msg_ids: &[i64]) -> Vec<i64> {
+    let images: std::collections::HashSet<i64> = image_msg_ids.iter().copied().collect();
+    let mut out: Vec<i64> = entries
+        .iter()
+        .filter(|e| e.state != "slotted" && !images.contains(&e.message_id))
+        .map(|e| e.message_id)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// 从剧集组键（`media_series.source_key`）里解出 `chat_id`。
@@ -6319,8 +6348,16 @@ impl Store {
             return Ok(None);
         };
         let image_count = self.group_image_count(t.chat_id, &t.message_ids).await?;
+        let image_msg_ids = self.group_image_msg_ids(t.chat_id, &t.message_ids).await?;
         let entries = self.manifest_entries(t.chat_id, &t.message_ids, Some(task_id)).await?;
-        Ok(Some(manifest_from(t.chat_id, vec![task_id], entries, image_count)))
+        let gap_msg_ids = derive_gap_msg_ids(&entries, &image_msg_ids);
+        Ok(Some(manifest_from(
+            t.chat_id,
+            vec![task_id],
+            entries,
+            image_count,
+            gap_msg_ids,
+        )))
     }
 
     /// 派生**剧集级**组清单（BUG-296 的「缺集灰条」数据源）。
@@ -6362,8 +6399,16 @@ impl Store {
             .tasks_for_series(key.as_deref(), chat_id, &seed_msgs)
             .await?;
         let image_count = self.series_image_count(series_id).await?;
+        let image_msg_ids = self.series_image_msg_ids(series_id).await?;
         let entries = self.manifest_entries(chat_id, &all_msgs, None).await?;
-        Ok(manifest_from(chat_id, task_ids, entries, image_count))
+        let gap_msg_ids = derive_gap_msg_ids(&entries, &image_msg_ids);
+        Ok(manifest_from(
+            chat_id,
+            task_ids,
+            entries,
+            image_count,
+            gap_msg_ids,
+        ))
     }
 
     /// 全部任务的组清单**摘要**（无逐条明细、不 probe 字节）——供任务列表（5s 轮询）批量使用。
@@ -6420,6 +6465,37 @@ impl Store {
         let p: Vec<libsql::Value> = refs.into_iter().map(Into::into).collect();
         let row = self.row_opt(&sql, p).await?;
         Ok(row.map(|r| r.get::<i64>(0).unwrap_or(0)).unwrap_or(0) as usize)
+    }
+
+    /// 某组（chat + 消息全集）里**已被挂到某剧集当挂图**的消息号（BUG-1276）。
+    ///
+    /// 与 [`Self::series_image_msg_ids`] 同源（都走 `media_episode_image` 关联），
+    /// 区别在于按本组的消息号收窄而非按 series_id：任务级清单没有 series_id，
+    /// 只能凭 `chat:msg` ref 反查挂图所属剧集。供 `task_group_manifest` 算 `gapMsgIds`，
+    /// 保证任务级与剧集级明细口径一致。
+    async fn group_image_msg_ids(&self, chat_id: i64, msgs: &[i64]) -> libsql::Result<Vec<i64>> {
+        if msgs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let refs: Vec<String> = msgs.iter().map(|m| format!("{chat_id}:{m}")).collect();
+        let placeholders = refs.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT i.ref FROM media_episode_image m \
+               JOIN media_item i ON i.id = m.item_id \
+              WHERE i.source = 'tg' AND i.ref IN ({placeholders})"
+        );
+        let p: Vec<libsql::Value> = refs.into_iter().map(Into::into).collect();
+        let mut rows = self.conn.query(&sql, p).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            let ref_key: String = r.get(0)?;
+            if let Some((_chat, msg)) = crate::routes::parse_tg_ref(&ref_key) {
+                out.push(msg);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(out)
     }
 
     /// 剧集已认领的 TG 条目 ref 集合（分集主源 ∪ 备用源 ∪ 集级挂图）。
@@ -13002,6 +13078,42 @@ pub fn top_level_dirs(root: &Path) -> Vec<(PathBuf, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-1276 / ING-4：真缺口 = 非 slotted 且非挂图，去重排序。
+    /// 「1 视频编入 + 51 挂图 + 4 未编入」只能得到 4 条，不能是 55 条。
+    #[test]
+    fn derive_gap_msg_ids_excludes_slotted_and_images_bug1276() {
+        let mk = |id: i64, state: &'static str| ManifestEntry {
+            message_id: id,
+            state,
+            cache_state: "never_attempted",
+            has_bytes: false,
+            episode_id: None,
+            season: None,
+            episode_no: None,
+            file_name: None,
+            caption: None,
+            size: None,
+            msg_date: None,
+            media_type: None,
+            duration: None,
+            started_at: None,
+            accum_ms: None,
+        };
+        let entries = vec![
+            mk(1, "slotted"),
+            mk(2, "registered_unslotted"),
+            mk(3, "missing"),
+            mk(4, "registered_unslotted"),
+            mk(2, "registered_unslotted"), // 重复序号
+        ];
+        // 4 是挂图（media_episode_image 关联），必须排除；slotted=1 也排除。
+        let got = derive_gap_msg_ids(&entries, &[4]);
+        assert_eq!(got, vec![2, 3], "真缺口只含非 slotted 且非挂图，去重排序");
+        // 无挂图时 = 全部未编入（slotted 仍排除，重复仍去重）；挂图覆盖全部未编入时为空。
+        assert_eq!(derive_gap_msg_ids(&entries, &[]), vec![2, 3, 4]);
+        assert_eq!(derive_gap_msg_ids(&entries, &[2, 3, 4]), Vec::<i64>::new());
+    }
 
     // ── BUG-1067 / 1068 / 1070：媒体库详情回退 ───────────────────────
     // 三条判据全部直读表，不经过读模型 —— 「界面看着对」不能替代「表里没脏」。

@@ -195,9 +195,54 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 - **模块规格（2026-11-27 补齐）**：入口落媒体库详情、批量显式生成、逐条状态分型、帧格浏览与换图候选打通的完整契约见 [`feature-preview-frames.md`](feature-preview-frames.md)。本节继续作为**需求簇索引**，模块细节不在此重复。
 - **本轮状态**：规格已补齐，按 `feature-preview-frames.md §4–§7` 实施；用户复报的换图加载卡死按该规格的「先显式生成、换图器只读缓存」两段式节奏处置，不能凭静态绿结案。
 
+### 6.5 调试叠层零逐帧合成 + A/B 换槽 PiP 归位（BUG-1277 / BUG-1278，2026-12-04 NG 复报）
+
+用户 2026-12-04 复报两条播放器 NG 并明确「是之前的 NG，有改进，但是仍然存在问题」，
+选择题确认「切视频仍有残留声音」「调试面板持续卡顿」两条为真（另两条「起播慢/缓冲圈」
+「解码失败仍黑屏」用户答「可能有」，不在本轮范围）。
+
+**BUG-1277 持续卡顿 ≠ 点击瞬间卡顿**。首轮只把 `trace()` 整环重写降为 O(1)（`memBuf`
+内存真源 + `LAST_KEY` 单条同步写 + 节流落盘），消除点调试 ICON 约 5s 的同步阻塞；
+真栈复测发现面板**开着**就持续掉帧，说明还有第二个成本源。真栈 rVFC 取证（series 956，
+headful Edge，8s 窗口）：OFF 481 帧 / p50 16.7 p90 16.8 p99 50.1ms / longtask 0；
+ON 61 帧 / p99 666.7ms / longtask 1。定位为叠层 `bg-black/80` 半透明 + `shadow-xl`
+压在播放中的 `<video>` 上，WebView2 逐帧重算 alpha 合成与阴影。裁定：
+
+- 叠层背景改**不透明** `bg-black`、去 `shadow-xl`（BUG-1112 已去 `backdrop-blur`，本轮补完）
+  ——信息量、几何、开关方式全部不变，只去掉逐帧合成负担。
+- rVFC 帧样本只进 `frameStamps.current` ref，1s tick 快照读，不进任何 effect 依赖；
+  隐藏时只低频复查可见性，不发 probe / 不采 heap / 不触发重渲染（BUG-1112/L8 既有纪律不退让）。
+- 禁止在叠层引入 `backdrop-filter`、半透明模糊或动画阴影；任何新增视觉层必须以「视频上方
+  逐帧合成成本为零」为准入。
+
+**BUG-1278 残留声 ≠ 普通空闲槽未暂停**。首轮 `attachIdleVideo` 已对非活动槽做
+`muted=true` + `pause()`，真栈普通 A/B 切换取证显示空闲槽确实 `paused:true muted:true`，
+残留来自**未覆盖的第二条路径**：画中画绑定的是 DOM 元素而非逻辑剧集。A/B 换槽后旧槽
+被 pause+muted，但 PiP 小窗仍挂在旧元素上，出现「页面在播新集、小窗/音频指向旧集」。
+裁定：
+
+- 换槽 effect 检测到 `document.pictureInPictureElement` 存在且不等于新活动元素时，
+  必须 `exitPictureInPicture()`（catch 静默，不阻断换槽）——让音频跟活动槽走，
+  不允许 PiP 在换槽后留在旧槽。
+- `attachIdleVideo` 的静音/暂停与 `applyPrefs` 依赖 `activeSlot` 两条首轮纪律保留，
+  共同覆盖「普通切换」与「PiP 中切换」两条路径。
+
+**讨论节点台账**
+
+| 节点 | 时机 / 用户原话 | 结论与落点 |
+|---|---|---|
+| N1 | 2026-12-04 第四轮 NG 原话「播放器仍然有严重问题，调试 ICON 点击后会卡顿(5S左右)。多视频播放切换视频后台会有前视屏后台播放声音(这是最不能容忍的)」 | 新开 BUG-1277 / BUG-1278；首轮按 trace 热路径 + 空闲槽静音处置 |
+| N2 | 2026-12-04 交付后复报「播放器两条（新开 BUG-1277/1278）也是之前的NG，有改进，但是仍然存在问题」 | 首轮根因只覆盖一条路径，判为不完整，退回分析；不新开号 |
+| N3 | 选择题用户确认「切视频仍有残留声音，调试面板持续卡顿，前2条确定，后2条不确定，可能有」 | 收敛为真栈两条确定项：半透明叠层逐帧合成、PiP 绑定旧槽；「起播慢/解码黑屏」本轮不纳入 |
+| N4 | 真栈取证 ON/OFF 帧数与 long task 对比 | 定位持续卡顿为叠层合成成本（非 trace 热路径、非 probe 请求）；落点 `VideoPlayer.tsx` 叠层 className + `verify_bug1277` S7/T4 |
+| N5 | 真栈取证普通切换空闲槽已正确静音 | 推翻「空闲槽漏 pause」的初判，残留改为 PiP 换槽路径；落点换槽 effect + `verify_bug1278` S5/T4 |
+
 ## 7. 验收判据
 
 - **可核验探针**：`player-decode-error-halted[data-reason]`、`player-decode-error-hint` 文案 key、`viewer-sequence` 计数（见 `feature-tg.md §7`）。
+- **调试叠层零逐帧合成**（BUG-1277 NG）：`verify_bug1277_trace_hotpath.cjs --teeth` 常态 S1–S7 + T1–T4 全绿；S7 断言 `player-debug-overlay` 段内 `bg-black` 不透明且无 `shadow-xl`，装回 `bg-black/80 + shadow-xl` 必红。真栈 `verify_bug1277_debug_panel_live.cjs --live` 4/4：叠层常驻挂载、`bg=rgb(0,0,0)` 无阴影无模糊、播放器存活、无面板逻辑错误。
+- **★ 帧率不作硬判据（2026-12-04 方法论教训，写进来防复发）**：`headless:false` 自动化窗口失焦时 Chromium 节流/暂停 rAF，帧间隔出现 7–11s gap（远超测量窗口）；同期 CPU profile 主线程采样绝大多数在 `(idle)`，无 JS 同步热点。交替测量 ON-2 稳态帧率与 OFF 同量级（125 vs 241 帧）。曾据此误判「持续卡顿未修」，实为窗口焦点状态不是产品代码。以后播放器卡顿判据一律：根因用静态 teeth 锁死（trace 热路径 / 叠层合成），真栈只判可确定事实（叠层样式 / 播放器存活 / 无异常），**禁止**用自动化窗口的 rAF 帧率当代码质量硬判据。
+- **A/B 换槽 PiP 归位**（BUG-1278 NG）：`verify_bug1278_player_idle_slot.cjs --teeth` 常态 S1–S5 + T1–T4 全绿；S5 断言换槽 effect 含 `pictureInPictureElement` 判定与 `exitPictureInPicture`，删掉必红。`--live` 断言同一时刻最多 1 个 `<video>` 未暂停、无非活动槽「未静音仍在播」。
 - **播放期零 ffmpeg**：解不动样本 / 倍速 / 悬停进度条 / 深位拖动四场景全过程 `ffmpeg.exe` 恒 0，`/api/media/transcode/active.count` 恒 0；手动生成副本期间允许转码，回放仍 0。反向装回自动 compatSrc 必须判红（BUG-1044 A）。
 - **反向证伪**（必须 FAIL+exit1）：① 装回「在线流也用 12s 一律判死」⇒ 远程首字节慢的用例被判 unsupported；② 装回 `tg.decodeUnsupported` 旧文案（含 HEVC/H.265）⇒ 归因检查判红。脚本 `tauri-shell/verify/accept_online_zero_frame_bug951.cjs --teeth`（从源码副本剥掉三处补丁重新编译成旧模块，并剥掉产品侧接线）。**实测：常态 17/17 exit 0；teeth 11 红（P2/P3/P7/S1–S6/S8/S10）exit 1**。
 - **回归**：BUG-224 的 6 条判据（`verify_bug_224_decode_verdict.cjs`）全部仍通过；真 `MEDIA_ERR_SRC_NOT_SUPPORTED` 仍立即判死；本地文件零帧预算仍为 12000ms。
@@ -221,3 +266,5 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 | 2026-11-27 | 登记「一键生成雪碧图/视频抽帧浏览图」需求：明确底层能力在、显式入口没有、播放期不触发；§6.4 写判据，**本轮不改产品代码** | 用户「那个一键生成浏览图的BUG修复了吗? 可以说是需求.」+ 澄清「雪碧图,视频抽帧等等」 |
 | 2026-11-27 | 用户纠正漏记：视频详情换图加载卡死及大量相关项属于本需求延伸面；§6.4 补记录偏差、静态回归现状与簇边界，禁止用静态绿冒充真栈已修 | 用户「视频详情换图加载卡死,都在这个需求的延伸,还有大量的.我之前提过,你又忘记记录了.」；BUG-1057/1059/1157/1161/1158/960 不再作为孤立单看待 |
 | 2026-11-27 | 用户定位功能范围（媒体库详情 + 从视频生成所有浏览图），补完整模块规格 `feature-preview-frames.md`；§6.4 收敛为需求簇索引 | 用户「首先是功能位置,我定位是在媒体库或者媒体库详情...评估并补充完整功能,模块和设计,然后修复添加这个问题」；BUG-1201 |
+| 2026-12-04 | BUG-1277 NG：trace 热路径 O(1) 只解决点击卡顿；真栈定位持续卡顿为叠层 `bg-black/80 + shadow-xl` 逐帧合成，改不透明去阴影；§6.5 / §7 / 台账 N1/N2/N3/N4 | 用户「调试面板持续卡顿」确认；真栈 ON 61 帧 p99 666ms vs OFF 481 帧 p99 50ms；`verify_bug1277` S7/T4 |
+| 2026-12-04 | BUG-1278 NG：普通空闲槽已静音，推翻初判；残留来自 PiP 绑定旧 A/B 槽，换槽时若 PiP 不在新活动元素则退出；§6.5 / §7 / 台账 N5 | 用户「切视频仍有残留声音」确认；`verify_bug1278` S5/T4 |

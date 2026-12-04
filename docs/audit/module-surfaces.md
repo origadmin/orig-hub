@@ -332,6 +332,9 @@
 | 媒体库 | `series-actions` | components/media/SeriesDetail.tsx:2507 | 待验 |  |
 | 媒体库 | `series-actions-row` | components/media/SeriesDetail.tsx:2502 | 待验 |  |
 | 媒体库 | `series-gap-inline` | components/media/SeriesDetail.tsx | 待验 | BUG-1276：组缺口内联信息行，`verify_bug1261_notification_jitter.cjs` |
+| 媒体库 | `series-gap-toggle` | components/media/SeriesDetail.tsx | 待验 | BUG-1276：展开逐条明细，条数取 `gapMsgIds` |
+| 媒体库 | `series-gap-detail` | components/media/SeriesDetail.tsx | 待验 | BUG-1276/ING-4：逐条缺失（哪个视频/哪里缺失/怎么补），`verify_bug1276_gap_detail.cjs` |
+| 媒体库 | `series-gap-entry-<messageId>` | components/media/SeriesDetail.tsx | 待验 | BUG-1276：单条缺失明细行，排除挂图 |
 | 媒体库 | `series-preview-frames` | components/media/SeriesDetail.tsx:2743 | 待验 | BUG-1201 详情级生成浏览图入口 |
 | 媒体库 | `series-cover-generate` | components/media/SeriesDetail.tsx:5284 | 待验 | BUG-1201 换图器内单集生成入口 |
 | 媒体库 | `preview-frames-dialog` | components/media/SeriesDetail.tsx:5384 | 待验 | BUG-1201 生成 / 浏览面板 |
