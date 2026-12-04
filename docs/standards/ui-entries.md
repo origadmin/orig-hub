@@ -67,11 +67,17 @@
 | `episode-source-group-quick-view` | 这一条来源的浏览器深链 | 组头 · 快捷区 | 每条来源各自一颗，无合法坐标不渲染；与子项 `episode-source-view-tg-alt` 同源 |
 | `episode-source-mark-dirty`（已退役） | 原写死标脏按钮 | — | BUG-1254/WM4：替换为下方功能标记入口；旧判据已迁移，不得再新增引用 |
 | `episode-source-mark-dirty-alt`（已退役） | 原备用源写死标脏按钮 | — | 同上 |
-| `episode-source-function-marks` | 主版本来源行功能标记入口（仅 verdict 三态） | 媒体 · 剧集详情 · 来源行 · 展开动作区 | BUG-1264 恢复；BUG-1272/WM9 收窄：与 TG 修正归属、自定义标签均严格隔离；只写 `watermarkVerdict`，不改 title/contentType/tag |
+| `episode-source-function-marks` | 主版本来源行功能标记入口（判定三态 + 自定义标记） | 媒体 · 剧集详情 · 来源行 · 展开动作区 | BUG-1264 恢复；BUG-1272/WM9 与标签隔离；BUG-1274/WM10 恢复自定义标记（独立 `media_mark`，与 `media_tag` 零共享） |
 | `episode-source-alt-function-marks` | 备用源功能标记入口 | 媒体 · 剧集详情 · 备用源 · 展开动作区 | BUG-1264：与主源同一组件、同口径，只换 alt 后缀 |
 | `episode-source-verdict-original` | 水印三态：标原厂 | 媒体 · 剧集详情 · 功能标记浮层 | BUG-1264 恢复：只写 `watermarkVerdict=1`，不碰 tag/title/contentType |
-| `episode-source-mark-float` | 功能标记非模态浮层（仅 verdict 三态） | 媒体 · 剧集详情 · 来源行 | BUG-1264 恢复；BUG-1272/WM9：点外/Esc 关闭，零标签控件、零标签读取 |
-| `episode-source-tags-apply`（已退役） | 原功能标记浮层里的自定义 tag 写入按钮 | — | BUG-1272/WM9：标记与标签没有任何关系；标签编辑唯一入口为 `ItemEditDialog` / `SeriesEditPanel`，旧 testid 不得再挂载 |
+| `episode-source-mark-float` | 功能标记非模态浮层（判定三态 + 标记输入/列表/显示） | 媒体 · 剧集详情 · 来源行 | BUG-1264 恢复；BUG-1272/WM9：点外/Esc 关闭，零媒体库标签控件；BUG-1274/WM10：三段结构 |
+| `episode-source-mark-input` | 标记浮层内「新建标记」输入框 | 媒体 · 剧集详情 · 来源行 · 功能标记浮层 | BUG-1274/WM10：回车即建（重名幂等）并自动勾选 |
+| `episode-source-mark-submit` | 标记浮层内「添加」按钮 | 同上 | BUG-1274/WM10：与回车同语义 |
+| `episode-source-mark-list` | 标记项列表（媒体标记全集） | 同上 | BUG-1274/WM10：0 计数项照样列出，多选 |
+| `episode-source-mark-picked` | 已挂标记 chips 容器 | 同上 | BUG-1274/WM10：有挂载才渲染 |
+| `episode-source-mark-item-<id>` | 标记项单行（勾选态） | 同上 | BUG-1274/WM10：`aria-pressed` 表达已挂 |
+| `episode-source-mark-chip-<id>` | 已挂标记 chip | 同上 | BUG-1274/WM10：只读显示 |
+| `episode-source-tags-apply`（已退役） | 原功能标记浮层里的自定义 tag 写入按钮 | — | BUG-1272/WM9：标记与标签没有任何关系；BUG-1274/WM10 改用独立 `media_mark`；旧 testid 不得再挂载 |
 | `episode-source-reingest`（已退役） | 原剧集详情来源行 TG 修正归属入口 | — | BUG-1262：用户裁定「完全不在同一模块的东西胡乱弄到一起」；来源行动作条不再挂 TG 重归弹窗，纠错只在 TG 面板 A/B 面提供 |
 | `episode-source-reingest-alt`（已退役） | 同上（备用源行） | — | BUG-1262：主备同口径退役；媒体来源域仅保留来源查看/切换/文件信息动作 |
 | `episode-row-duration` | 这一集的时长（非入口） | 清单 · 选集行内 | 只陈述 `ep.duration`；缺失不渲染、不写 `--:--`；不得用来源数据（剧名/编号）冒充 |
@@ -108,7 +114,6 @@
 | `tg-monitor-pause` | 暂停/恢复这一条监控频道（行级动作） | TG · 监控列表行 | BUG-1251 ③：只翻后端 `paused` 列；订阅关系、已入库消息与游标保留；`data-paused=0|1` |
 | `tg-monitor-paused-badge` | 该行已暂停的状态说明（非入口） | TG · 监控列表行 | BUG-1251 ③：与行 `data-paused` 同真源，暂停时仍可见可恢复 |
 | `tg-filter-read-badge` | 本次挂载内已点开读过的规则（非入口） | TG · 活动规则行 · **标题文本区前缀** | 2026-12-03 用户 NG：点击后 `newHits` 归零，行不能当场消失；`data-filter-id` 指回规则；重新挂载即清，不是 `doneAt`（停止监听）。BUG-1256 复报后从右端徽标区移到标题前缀，与动作层几何隔离，不靠 opacity 让位 |
-| `tg-filter-listening-badge` | 规则「监听中、暂无新命中」状态（非入口） | TG · 活动规则行 | BUG-1257/M9：状态不是清除；`newHits===0 && !doneAt` 时显示，保证每条规则在列表都有可见状态 |
 | `tg-filter-done-badge` | 规则「已停止」状态（非入口） | TG · 活动规则行 | BUG-1257/M9：`doneAt>0` 是状态切换，实体仍在列表中，可「重新监听」恢复 |
 | `tg-filter-edit` | 这条收集规则（显示名 / 关键词） | 清单 · 规则行动作 | 受体是规则本身，不是命中内容；原地更新，不删规则（BUG-705） |
 | `tg-filter-edit-dialog` | 规则的编辑态 | 弹窗 | 与「+ 新建」同形态同位置；清空即非法（显示名与关键词都必填） |
@@ -745,7 +750,6 @@
 | `tg-filter-reingest-target` | 修正弹窗里选定的目标剧集 | TG · 修正归属弹窗 | BUG-1109：显示当次选定的真标题；先证明条目存在，再创建/读取目标剧集，零写入空剧集 |
 | `tg-filter-reingest-confirm` | 确认重归到目标剧集 | TG · 修正归属弹窗 | BUG-1109：全部消息按 ref 查 itemId 逐个 moveItemToSlot；按 TG 发布序落位，零字节重下、标题禁止回退 |
 | `tg-filter-reingest-panel-body` | 修正归属确认弹窗的面板主体 | TG · 修正归属弹窗 | BUG-1162/1022：children 自己就是面板（bg-surface + border + rounded + shadow），杜绝弹窗透明 |
-| `tg-history-done-badge` | 历史行的完成徽标（非入口） | TG · 历史弹层 | BUG-1084：完成后活动行消失，徽标迁到历史行 |
 | `tg-plugin-no-uninstall` | 服务插件不可卸载的说明（非入口） | 设置 · 插件管理 · TG 卡 | BUG-1090：可关停但不可删，原因就地说明 |
 | `cache-refresh` | 重新拉取入库任务列表 | 设置 · 入库流水线弹窗 · 头部 | BUG-1094：刷新按钮必须有 testid，与唯一关闭 X 严格分工 |
 | `settings-playback-compat-card` | 设置里的本机播放兼容性卡（容器，非入口） | 设置 · 通用 | BUG-1089：只承载真解码结论与重新检测，不改写后端 directPlayable |

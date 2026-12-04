@@ -53,6 +53,10 @@ pub const MEDIA_RUNTIME_TABLES: &[&str] = &[
     "transcode_job",
     "media_organize_snapshot",
     "media_watermark_candidate",
+    // BUG-1274（WM10）：标记是独立功能，不复用 media_tag。标记项定义与 item 挂载
+    // 都随库复制、不清零；不进 MEDIA_TABLES 历史迁移校验清单（新表不参与固定表数断言）。
+    "media_mark",
+    "media_item_mark",
 ];
 
 /// 属于 **TG 插件域**的表。用于反向证伪：迁移后新库里一张都不许出现。
@@ -140,6 +144,19 @@ pub const CORE_DDL: &str = r#"
             series_id INTEGER NOT NULL,
             tag_id    INTEGER NOT NULL,
             PRIMARY KEY (series_id, tag_id)
+        );
+        -- BUG-1274（WM10）：自定义标记是独立功能，与 media_tag 零共享。
+        -- 标记项定义（全局可复用）+ item 挂载（多对多）。随库复制、不清零。
+        CREATE TABLE IF NOT EXISTS media_mark (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            name       TEXT NOT NULL UNIQUE,
+            color      TEXT,
+            created_at INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS media_item_mark (
+            item_id INTEGER NOT NULL,
+            mark_id INTEGER NOT NULL,
+            PRIMARY KEY (item_id, mark_id)
         );
         CREATE INDEX IF NOT EXISTS idx_media_item_kind ON media_item(kind);
         CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id);

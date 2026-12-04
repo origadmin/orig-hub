@@ -2724,6 +2724,19 @@ pub struct TagView {
     pub series_count: i64,
 }
 
+/// 标记 + 挂载计数（标记列表用）。
+///
+/// BUG-1274（WM10）：标记是独立功能，与 [`TagView`] / `media_tag` **零共享**。
+/// 只承载「标记项定义 + 有多少 item 挂了它」，不参与标签云/侧栏。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkView {
+    pub id: i64,
+    pub name: String,
+    pub color: Option<String>,
+    pub item_count: i64,
+}
+
 /// 一条「已落盘字节」的引用：清理链的最小工作单元（条目 id + 归属 + 路径）。
 ///
 /// 只描述字节，不描述剧集/分集——缓存模块不得认剧集（MEDIA-DESIGN §0）。
@@ -11880,6 +11893,128 @@ impl Store {
         }
     }
 
+    /// BUG-1274（WM10）：标记项列表 + 挂载计数。
+    ///
+    /// 与 [`Store::list_tags`] 同型：`LEFT JOIN` 保证 0 计数项照样成行，
+    /// 否则「新建了标记却看不到」会再次出现。
+    pub async fn list_marks(&self) -> libsql::Result<Vec<MarkView>> {
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT m.id, m.name, m.color, COALESCE(c.cnt, 0)
+                   FROM media_mark AS m
+                   LEFT JOIN (SELECT mark_id, COUNT(*) AS cnt
+                                FROM media_item_mark GROUP BY mark_id) AS c
+                     ON c.mark_id = m.id
+                  ORDER BY m.name COLLATE NOCASE",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(MarkView {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                color: r.get(2)?,
+                item_count: r.get(3)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// BUG-1274（WM10）：新建标记项；重名（大小写不敏感）返回已有 id。
+    ///
+    /// 与 `create_tag` 同一套幂等语义（BUG-906 的教训：`UNIQUE(name)` 是大小写敏感的，
+    /// 查重必须走 `lower(name)`，否则 `ai短剧` / `Ai短剧` 会变成两条标记）。
+    pub async fn create_mark(&self, name: &str, color: Option<&str>) -> libsql::Result<i64> {
+        if name.chars().count() > MAX_MARK_CHARS {
+            return Err(libsql::Error::Misuse(format!(
+                "mark name exceeds {MAX_MARK_CHARS} chars"
+            )));
+        }
+        let norm = name.to_lowercase();
+        if let Some(r) = self
+            .row_opt("SELECT id FROM media_mark WHERE lower(name) = ?1", params![norm])
+            .await?
+        {
+            return r.get(0);
+        }
+        let row = self
+            .row_opt(
+                "INSERT INTO media_mark (name, color) VALUES (?1, ?2) RETURNING id",
+                params![name.to_string(), color.map(str::to_string)],
+            )
+            .await?;
+        match row {
+            Some(r) => r.get(0),
+            None => Ok(0),
+        }
+    }
+
+    /// BUG-1274（WM10）：删除标记项（挂载一并解除）。
+    pub async fn delete_mark(&self, id: i64) -> libsql::Result<()> {
+        self.conn
+            .execute("DELETE FROM media_item_mark WHERE mark_id = ?1", params![id])
+            .await?;
+        self.conn
+            .execute("DELETE FROM media_mark WHERE id = ?1", params![id])
+            .await?;
+        Ok(())
+    }
+
+    /// BUG-1274（WM10）：回读某 item 已挂标记 id（纯读；item 不存在返回空集合）。
+    pub async fn get_item_mark_ids(&self, item_id: i64) -> libsql::Result<Vec<i64>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT mark_id FROM media_item_mark WHERE item_id = ?1 ORDER BY mark_id")
+            .await?;
+        let mut rows = stmt.query(params![item_id]).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(r.get(0)?);
+        }
+        Ok(out)
+    }
+
+    /// BUG-1274（WM10）：全量重设 item 的标记集合。
+    ///
+    /// 事务语义与 [`Store::set_item_tags`] 完全一致：1 次 DELETE + N 次 INSERT 同处
+    /// 一个 `BEGIN IMMEDIATE`，失败整体 ROLLBACK —— 不会出现「清了一半」。
+    pub async fn set_item_marks(&self, item_id: i64, mark_ids: &[i64]) -> libsql::Result<()> {
+        self.conn.execute("BEGIN IMMEDIATE", ()).await?;
+        let res = async {
+            self.conn
+                .execute(
+                    "DELETE FROM media_item_mark WHERE item_id = ?1",
+                    params![item_id],
+                )
+                .await?;
+            for mid in mark_ids {
+                self.conn
+                    .execute(
+                        "INSERT OR IGNORE INTO media_item_mark (item_id, mark_id) VALUES (?1, ?2)",
+                        params![item_id, *mid],
+                    )
+                    .await?;
+            }
+            Ok::<(), libsql::Error>(())
+        }
+        .await;
+        match res {
+            Ok(()) => match self.conn.execute("COMMIT", ()).await {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let _ = self.conn.execute("ROLLBACK", ()).await;
+                    Err(e)
+                }
+            },
+            Err(e) => {
+                let _ = self.conn.execute("ROLLBACK", ()).await;
+                Err(e)
+            }
+        }
+    }
+
     /// 全量重设某剧集的标签集合（BUG-259 现象 4）。
     ///
     /// 事务语义同 [`Store::set_item_tags`]：先清后写在同一个 `BEGIN IMMEDIATE` 内，
@@ -12660,6 +12795,10 @@ pub struct CaptionSeg {
 /// 重命名 `update_tag` 与两个 HTTP handler 共用同一个值，不许各写一份。
 /// 取值沿用 `scan_tags` 原有的 64，**不是新裁定**；单条目标签「数量」上限仍待产品定。
 pub(crate) const MAX_TAG_CHARS: usize = 64;
+
+/// 自定义标记项名称上限（BUG-1274 / WM10）。与 `MAX_TAG_CHARS` 同刻度，
+/// 但两者是独立体系：改一个不影响另一个。
+pub(crate) const MAX_MARK_CHARS: usize = 64;
 
 pub fn scan_tags(caption: &str) -> Vec<(usize, usize, String)> {
     /// 允许出现在标签内部、但不算标签结尾的字符。

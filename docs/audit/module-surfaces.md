@@ -143,13 +143,19 @@
 | 媒体库 | `episode-source-group-head` | components/media/SeriesDetail.tsx:4616 | OK | BUG-1183/R5′ · `verify_bug1183_card_body_toggle.cjs --teeth` 29/29：按 `hash:<contentHash>` 分组、逐组独立开合，拨动一组不改另一组 |
 | 媒体库 | `episode-source-mark-dirty` | — | 退役 | BUG-1254/WM4：写死标脏按钮由功能标记入口替代 |
 | 媒体库 | `episode-source-mark-dirty-alt` | — | 退役 | 同上 |
-| 媒体库 | `episode-source-function-marks` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254/WM4，BUG-1272/WM9 收窄：仅 verdict 三态，零标签控件；`verify_bug1254_wm4_function_marks.cjs` |
+| 媒体库 | `episode-source-function-marks` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254/WM4；BUG-1272/WM9 与标签隔离；BUG-1274/WM10 恢复自定义标记（独立 `media_mark`）；`verify_bug1274_marks_custom.cjs` |
 | 媒体库 | `episode-source-alt-function-marks` | components/media/SourceFunctionMarks.tsx | 待验 | 同上，主备同口径 |
 | 媒体库 | `episode-source-verdict-original` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：标原厂(1) |
 | 媒体库 | `episode-source-verdict-dirty` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：标第三方脏(2) |
 | 媒体库 | `episode-source-verdict-clear` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254：清除(0) |
-| 媒体库 | `episode-source-mark-float` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254，BUG-1272/WM9：非模态就地浮层，只含三态 verdict |
-| 媒体库 | `episode-source-tags-apply` | — | 退役 | BUG-1272/WM9：标记与标签没有任何关系；标签编辑归 `ItemEditDialog` / `SeriesEditPanel` |
+| 媒体库 | `episode-source-mark-float` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1254；BUG-1272/WM9 非模态就地浮层；BUG-1274/WM10 三段（判定/输入/列表） |
+| 媒体库 | `episode-source-mark-input` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：输入即建，`verify_bug1274_marks_custom.cjs` |
+| 媒体库 | `episode-source-mark-submit` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：与回车同语义 |
+| 媒体库 | `episode-source-mark-list` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：标记项全集，多选 |
+| 媒体库 | `episode-source-mark-picked` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：已挂 chips，有才渲染 |
+| 媒体库 | `episode-source-mark-item-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：`aria-pressed` 表达已挂 |
+| 媒体库 | `episode-source-mark-chip-<id>` | components/media/SourceFunctionMarks.tsx | 待验 | BUG-1274/WM10：只读 chip |
+| 媒体库 | `episode-source-tags-apply` | — | 退役 | BUG-1272/WM9；BUG-1274/WM10 改用独立 `media_mark`；标签编辑归 `ItemEditDialog` / `SeriesEditPanel` |
 | 媒体库 | `episode-source-group-items` | components/media/SeriesDetail.tsx:4566 | 待验 |  |
 | 媒体库 | `episode-source-group-quick` | components/media/SeriesDetail.tsx:4518 | 待验 |  |
 | 媒体库 | `episode-source-group-quick-jump-tg` | components/media/SeriesDetail.tsx:4543 | 待验 |  |

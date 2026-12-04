@@ -15116,6 +15116,92 @@ pub async fn delete_media_tag(
     Ok(Json(json!({"ok": true})))
 }
 
+// ---- 自定义标记（BUG-1274 / WM10：与标签零共享）----
+
+/// `GET /api/media/marks`
+pub async fn list_media_marks(
+    State(st): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let list = st
+        .store
+        .list_marks()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"items": list})))
+}
+
+#[derive(Deserialize)]
+pub struct CreateMarkReq {
+    name: String,
+    color: Option<String>,
+}
+
+/// `POST /api/media/marks` — 重名幂等返回既有 id。
+pub async fn create_media_mark(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<CreateMarkReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    if body.name.trim().is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "mark name required"));
+    }
+    if body.name.trim().chars().count() > crate::media::MAX_MARK_CHARS {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            &format!("mark name exceeds {} chars", crate::media::MAX_MARK_CHARS),
+        ));
+    }
+    let id = st
+        .store
+        .create_mark(body.name.trim(), body.color.as_deref())
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"id": id})))
+}
+
+/// `DELETE /api/media/marks/:id`
+pub async fn delete_media_mark(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    st.store
+        .delete_mark(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+pub struct MarkSetReq {
+    #[serde(rename = "markIds", default)]
+    mark_ids: Vec<i64>,
+}
+
+/// `PUT /api/media/items/:id/marks`
+pub async fn set_media_item_marks(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(body): Json<MarkSetReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    st.store
+        .set_item_marks(id, &body.mark_ids)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// `GET /api/media/items/:id/marks` — 纯读，item 不存在返回空集合。
+pub async fn get_media_item_marks(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    let mark_ids = st
+        .store
+        .get_item_mark_ids(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({ "markIds": mark_ids })))
+}
+
 // ---- 本地目录扫描 ----
 
 #[derive(Deserialize)]

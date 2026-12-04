@@ -179,6 +179,19 @@ export interface MediaTag {
   seriesCount?: number
 }
 
+/**
+ * 自定义标记（BUG-1274 / WM10）。
+ *
+ * 与 {@link MediaTag} **零共享**：独立表 `media_mark` / `media_item_mark`，
+ * 独立端点 `/api/media/marks`。标记是来源/水印的人工判定项，不是内容分类标签。
+ */
+export interface MediaMark {
+  id: number
+  name: string
+  color?: string | null
+  itemCount?: number
+}
+
 /** 内容条目 */
 export interface MediaItem {
   id: number
@@ -1374,6 +1387,20 @@ export async function setItemTags(id: number, tagIds: number[]): Promise<{ ok: b
   })
 }
 
+/** BUG-1274（WM10）：回读该 item 已挂自定义标记（纯读，零生成）。 */
+export async function getItemMarks(id: number): Promise<number[]> {
+  const r = await request<{ markIds?: number[] }>(`/api/media/items/${id}/marks`)
+  return r.markIds ?? []
+}
+
+/** BUG-1274（WM10）：全量重设该 item 的自定义标记（覆盖式）。 */
+export async function setItemMarks(id: number, markIds: number[]): Promise<{ ok: boolean }> {
+  return request(`/api/media/items/${id}/marks`, {
+    method: 'PUT',
+    body: JSON.stringify({ markIds }),
+  })
+}
+
 // ────────────────── 剧集 ──────────────────
 
 /** 导出完备性单类问题（byte-ownership P5） */
@@ -2387,6 +2414,21 @@ export async function listTags(): Promise<MediaTag[]> {
 export async function createTag(name: string, color?: string): Promise<{ id: number }> {
   assertTagName(name)
   return request('/api/media/tags', { method: 'POST', body: JSON.stringify({ name, color }) })
+}
+
+/** BUG-1274（WM10）：自定义标记项列表（含 0 计数项）。 */
+export async function listMarks(): Promise<MediaMark[]> {
+  const r = await request<{ items: MediaMark[] }>('/api/media/marks')
+  return r.items ?? []
+}
+
+/** 重名幂等：已存在则返回既有 id（大小写不敏感，由后端保证）。 */
+export async function createMark(name: string, color?: string): Promise<{ id: number }> {
+  return request('/api/media/marks', { method: 'POST', body: JSON.stringify({ name, color }) })
+}
+
+export async function deleteMark(id: number): Promise<{ ok: boolean }> {
+  return request(`/api/media/marks/${id}`, { method: 'DELETE' })
 }
 
 export async function patchTag(

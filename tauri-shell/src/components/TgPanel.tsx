@@ -3884,7 +3884,9 @@ export function TgPanel(
                                 data-count={f.newHits}
                                 title={t('tg.filterNewBadge', { n: f.newHits })}
                                 className={cn(
-                                  'shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent transition-opacity',
+                                  /* BUG-1275：与「已停止」共用同一几何基类（11px / py-0.5 / leading-4 / rounded-md），
+                                     只留配色差异；禁止单枚写 12px 造成同列割裂。 */
+                                  'shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[11px] leading-4 tabular-nums text-accent transition-opacity',
                                   'group-hover:opacity-0 group-focus-within:opacity-0',
                                   active && 'opacity-0',
                                 )}
@@ -3918,7 +3920,8 @@ export function TgPanel(
                                 data-testid="tg-filter-done-badge"
                                 title={t('tg.filterDoneHint')}
                                 className={cn(
-                                  'shrink-0 rounded-md border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted transition-opacity',
+                                  /* BUG-1275：与「有更新」共用同一几何基类，只换颜色。 */
+                                  'shrink-0 rounded-md border border-border-subtle bg-surface-2 px-1.5 py-0.5 text-[11px] leading-4 text-muted transition-opacity',
                                   'group-hover:opacity-0 group-focus-within:opacity-0',
                                   active && 'opacity-0',
                                 )}

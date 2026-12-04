@@ -3972,6 +3972,11 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             get(orig_media::routes::get_media_item).patch(orig_media::routes::patch_media_item).delete(orig_media::routes::delete_media_item),
         )
         .route("/api/media/items/:id/tags", get(orig_media::routes::get_media_item_tags).put(orig_media::routes::set_media_item_tags))
+        // BUG-1274（WM10）：自定义标记挂载（与 tags 零共享，独立表）。
+        .route(
+            "/api/media/items/:id/marks",
+            get(orig_media::routes::get_media_item_marks).put(orig_media::routes::set_media_item_marks),
+        )
         .route("/api/media/items/:id/raw", get(orig_media::routes::media_item_raw))
         // 网格/封面用的**真缩略图**（`?w=`）：原图当缩略图是媒体库卡顿的根因。
         .route("/api/media/items/:id/thumb", get(orig_media::routes::media_item_thumb))
@@ -4234,6 +4239,15 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route(
             "/api/media/tags/:id",
             axum::routing::patch(orig_media::routes::patch_media_tag).delete(orig_media::routes::delete_media_tag),
+        )
+        // BUG-1274（WM10）：标记项定义（独立表，不复用 media_tag）。
+        .route(
+            "/api/media/marks",
+            get(orig_media::routes::list_media_marks).post(orig_media::routes::create_media_mark),
+        )
+        .route(
+            "/api/media/marks/:id",
+            axum::routing::delete(orig_media::routes::delete_media_mark),
         )
         .route("/api/media/scan", axum::routing::post(orig_media::routes::scan_media_dir))
         // BUG-420：内容 hash 覆盖率体检 + 存量回填（`hash_file` 的生产入口）。
