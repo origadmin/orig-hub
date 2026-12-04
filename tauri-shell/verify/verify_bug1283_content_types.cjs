@@ -172,10 +172,10 @@ async function apiLive() {
   }
 }
 
-async function waitFor(page, fn, timeout = 8000) {
+async function waitFor(page, fn, timeout = 8000, arg) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
-    const v = await page.evaluate(fn)
+    const v = await page.evaluate(fn, arg)
     if (v) return v
     await sleep(120)
   }
@@ -221,7 +221,12 @@ async function uiLive() {
     await fill('content-type-new-code', FIXTURE_CODE)
     await fill('content-type-new-label', '验收番外')
     await page.click('[data-testid="content-type-add"]')
-    const added = await waitFor(page, () => !!document.querySelector(`[data-testid="content-type-row-${FIXTURE_CODE}"]`))
+    const added = await waitFor(
+      page,
+      (tid) => !!document.querySelector(`[data-testid="${tid}"]`),
+      8000,
+      `content-type-row-${FIXTURE_CODE}`,
+    )
     check('U3 新增类型后列表即时出现（广播刷新）', !!added)
     await page.screenshot(path.join(SHOTS, '02-content-type-added.png'))
   } catch (e) {
